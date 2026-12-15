@@ -1,25 +1,25 @@
-# Delegated relationship: Ủy quyền truy cập qua quan hệ trong ReBAC
+# Delegated relationship: Delegating access through relationships in ReBAC
 
-Một người dùng có quyền xem tài liệu của mình nhưng đôi khi cần **ủy quyền cho một người khác** xem tài liệu đó trong thời gian giới hạn. Ví dụ, Mai sở hữu báo cáo `R42` thuộc tenant `alpha` và muốn cho Bình đọc trong ba ngày để hỗ trợ kiểm tra. Bình không phải chủ sở hữu và cũng không được cấp quyền `report:read` trên mọi báo cáo của tenant. Quyền đọc của Bình phát sinh từ **quan hệ được ủy quyền cụ thể** giữa Mai, Bình và `R42`.
+A user has permission to view their own documents yet sometimes needs to **delegate access to someone else** to view a specific document for a limited time. For example, Mai owns report `R42` in tenant `alpha` and wants to let Bình read it for three days to assist with a review. Bình is neither the owner nor granted `report:read` across every report in the tenant. Bình's read permission arises from a **specific delegated relationship** among Mai, Bình, and `R42`.
 
-Trong **Relationship-Based Access Control (ReBAC)**, quyết định quyền dựa trên quan hệ giữa **chủ thể, đối tượng, nhóm hoặc các tài nguyên liên quan**. Một **delegated relationship** là quan hệ ủy quyền được hình thành khi một chủ thể có thẩm quyền (delegator) trao cho chủ thể khác (delegatee) một khả năng xác định trên một tài nguyên hoặc phạm vi, theo điều kiện chính sách. Nó không phải là “copy role admin” hay chuyển toàn bộ quyền của người ủy quyền.
+In **Relationship-Based Access Control (ReBAC)**, authorization decisions depend on relationships among **subjects, objects, groups, or related resources**. A **delegated relationship** is a delegation edge formed when an authorized subject (the delegator) grants another subject (the delegatee) a defined capability on a resource or scope, subject to policy conditions. It is not "copying an admin role" or transferring all of the delegator's powers.
 
-Bài học thuộc chương **Relationship-based** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung gắn mô hình subject–action–resource–context với RBAC, ABAC, quyền cấp đối tượng và tenant; nhấn mạnh kiểm tra ở server, ranh giới ủy quyền, quản lý policy, kiểm toán và các trường hợp vượt quyền IDOR/BOLA.
+This lesson belongs to the **Relationship-based** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It connects the subject–action–resource–context model with RBAC, ABAC, object-level and tenant-level permissions; emphasizing server-side checks, delegation boundaries, policy management, auditing, and IDOR/BOLA privilege-bypass scenarios.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt quan hệ **trực tiếp** (`owner`, `member`), quan hệ **thừa kế** (`folder → document`) và quan hệ **được ủy quyền** (`delegated_reader`).
-2. Mô hình hóa một ủy quyền với người cấp, người nhận, tài nguyên, quyền, tenant, thời gian hiệu lực, nguồn thẩm quyền và trạng thái thu hồi.
-3. Chứng minh nguyên tắc **không khuếch đại quyền**: người cấp chỉ được ủy quyền những quyền và phạm vi mà policy cho phép họ chuyển giao.
-4. Thiết kế thao tác cấp, sử dụng và thu hồi ủy quyền tại PEP/PDP/PIP, kể cả khi owner, membership hoặc policy thay đổi.
-5. Xử lý ủy quyền một bước hoặc nhiều bước, độ sâu, chu trình, quyền nhóm và giới hạn tenant mà không mở đường truy cập ngoài dự kiến.
-6. Viết mô hình TypeScript/SQL minh họa và lập test bảo đảm không rò rỉ dữ liệu, không dùng quyền đã hết hạn và không tiếp tục hành động sau khi thu hồi.
+1. Distinguish **direct** relationships (`owner`, `member`), **inherited** relationships (`folder → document`), and **delegated** relationships (`delegated_reader`).
+2. Model a delegation with grantor, recipient, resource, permission, tenant, validity window, authority source, and revocation state.
+3. Demonstrate the principle of **no privilege amplification**: grantors may delegate only the permissions and scopes that policy permits them to transfer.
+4. Design creation, evaluation, and revocation of delegations across PEP/PDP/PIP, including when owners, memberships, or policies change.
+5. Handle single-hop or multi-hop delegation, depth, cycles, group rights, and tenant bounds without opening unintended access paths.
+6. Write illustrative TypeScript/SQL models and design tests ensuring no data leaks, no expired grants are accepted, and no actions continue after revocation.
 
-## 2. Quan hệ trong ReBAC và ý nghĩa của “delegated”
+## 2. Relationships in ReBAC and the meaning of "delegated"
 
-Giả sử có các thực thể `User`, `Report`, `Team`, `Folder` và `Tenant`. ReBAC mô tả các quan hệ dưới dạng cạnh trong đồ thị:
+Suppose there are entities `User`, `Report`, `Team`, `Folder`, and `Tenant`. ReBAC describes relationships as edges in a graph:
 
 ```text
 report:R42#owner@user:mai
@@ -28,66 +28,66 @@ report:R42#viewer@team:analyst#member
 report:R42#delegated_reader@user:binh
 ```
 
-Đây là **ký pháp minh họa dạng relation tuple**, không phải schema bắt buộc của một công cụ cụ thể. Một tuple thường đọc là “đối tượng X có quan hệ Y với chủ thể Z”.
+This is an **illustrative relation-tuple notation**, not a mandatory schema for a specific tool. A tuple typically reads "object X has relation Y with subject Z".
 
-| Loại quan hệ | Ví dụ | Nguồn tạo quan hệ và ý nghĩa |
+| Relationship type | Example | Origin and meaning |
 |---|---|---|
-| **Quan hệ trực tiếp** | `report:R42#owner@user:mai` | Metadata owner của report, do workflow/resource service xác nhận |
-| **Quan hệ thành viên** | `team:analyst#member@user:binh` | Membership do dịch vụ nhóm/tenant có thẩm quyền quản lý |
-| **Quan hệ gián tiếp** | `report:R42#viewer@team:analyst#member` | Quyền từ thành viên nhóm, theo policy của report |
-| **Quan hệ ủy quyền** | `report:R42#delegated_reader@user:binh` | Một grant được tạo hợp lệ bởi bên có quyền ủy quyền, có thể hết hạn/thu hồi |
+| **Direct relationship** | `report:R42#owner@user:mai` | Owner metadata on the report, confirmed by workflow/resource service |
+| **Membership relationship** | `team:analyst#member@user:binh` | Membership managed by the authoritative group/tenant service |
+| **Indirect relationship** | `report:R42#viewer@team:analyst#member` | Access via group members, per the report's policy |
+| **Delegated relationship** | `report:R42#delegated_reader@user:binh` | A valid grant created by an authorized delegator, expirable and revocable |
 
-Quan hệ `delegated_reader` chỉ nên góp vào `report:read` nếu policy nói rõ. Nó **không tự cấp** `report:update`, `report:delete`, `report:share` hoặc quyền xem mọi tài nguyên trong folder.
+The `delegated_reader` relation should contribute only to `report:read` if explicitly stated by policy. It **does not automatically grant** `report:update`, `report:delete`, `report:share`, or read access to every resource in a folder.
 
-Một mô hình có thể xem delegation là cạnh trực tiếp mới; mô hình khác ghi một bản ghi **grant** có metadata rồi suy cạnh hiệu lực. Cách thứ hai hữu ích khi cần audit ai cấp, tại sao, thời hạn, lý do thu hồi và ranh giới phạm vi.
+One model treats delegation as a new direct edge; another writes a **grant** record with metadata and derives the active edge. The second approach is useful when auditing who granted it, why, duration, revocation reason, and scope bounds.
 
-### Delegation không giống việc đổi chủ sở hữu
+### Delegation is not transferring ownership
 
-Giả sử Mai ủy quyền cho Bình đọc `R42`. Owner **vẫn là Mai**; Bình không có quyền chuyển tenant, sửa ACL, tiếp tục ủy quyền hoặc phê duyệt trừ khi có policy riêng. Nếu cần chuyển quyền sở hữu, hãy dùng hành động `report:transfer_ownership` với quy trình kiểm tra khác; không tái sử dụng API cấp quyền đọc.
+Suppose Mai delegates read access to `R42` to Bình. The owner **remains Mai**; Bình has no permission to switch tenants, edit ACLs, re-delegate, or approve unless a separate policy exists. To transfer ownership, use a `report:transfer_ownership` action with its own verification flow; never reuse the read-grant API.
 
-### Delegation không phải role assignment
+### Delegation is not role assignment
 
-Gán `viewer` ở cấp tenant có thể cho Bình xem nhiều báo cáo trong tenant. Ngược lại, grant `R42#delegated_reader@Binh` chỉ có hiệu lực với `R42`. Cần tránh biến một quan hệ hẹp cấp đối tượng thành một role có phạm vi rộng hơn.
+Assigning `viewer` at the tenant level could let Bình view many reports in the tenant. Conversely, the grant `R42#delegated_reader@Binh` applies solely to `R42`. Avoid turning a narrow object-level relationship into a broader role.
 
-## 3. Các thành phần bắt buộc của một delegated relationship
+## 3. Mandatory components of a delegated relationship
 
-Một hợp đồng grant tối thiểu nên nêu rõ:
+A minimal grant contract should specify:
 
-| Thuộc tính | Ví dụ | Vì sao quan trọng |
+| Attribute | Example | Why it matters |
 |---|---|---|
-| `grantId` | `g-702` | Định danh cấp quyền để quản lý và audit |
-| `grantorId` | `mai` | Ai cấp quyền; nguồn thẩm quyền cần kiểm tra |
-| `granteeId` | `binh` | Ai nhận; phải là subject/group hợp lệ |
-| `tenantId` | `alpha` | Không sử dụng grant giữa các tenant tùy tiện |
-| `resourceType`, `resourceId` | `report`, `R42` | Quyền áp dụng trên đối tượng cụ thể |
-| `permission` | `report:read` | Không suy ra các action khác |
-| `validFrom`, `expiresAt` | Trong ba ngày | Chặn dùng grant chưa có hiệu lực/đã hết hạn |
-| `revokedAt` | `null` hoặc thời điểm thu hồi | Cho phép hủy quyền trước hạn |
-| `parentGrantId` / `depth` | `null` hoặc ID grant cha | Quản lý ủy quyền tiếp nếu policy hỗ trợ |
-| `conditions` | Chỉ đọc nội bộ, yêu cầu MFA | Ràng buộc ABAC/assurance bổ sung |
-| `policyVersion` / `sourceVersion` | Phiên bản policy khi cấp | Phục vụ truy vết và kiểm soát thay đổi |
+| `grantId` | `g-702` | Identifier for grant management and auditing |
+| `grantorId` | `mai` | Who granted access; authority source to check |
+| `granteeId` | `binh` | Who receives it; must be a valid subject/group |
+| `tenantId` | `alpha` | Prevent arbitrary cross-tenant grant usage |
+| `resourceType`, `resourceId` | `report`, `R42` | Permission applies to a specific object |
+| `permission` | `report:read` | Do not infer other actions |
+| `validFrom`, `expiresAt` | Within three days | Block not-yet-valid or expired grants |
+| `revokedAt` | `null` or revocation timestamp | Enables early revocation |
+| `parentGrantId` / `depth` | `null` or parent grant ID | Controls sub-delegation if supported by policy |
+| `conditions` | Internal read only, MFA required | Additional ABAC/assurance constraints |
+| `policyVersion` / `sourceVersion` | Policy version at grant time | Supports traceability and change control |
 
-Các trường thời gian phải do server xác minh, không để client tự quyết định độ dài vượt chính sách. Dữ liệu nhạy cảm như lý do nghiệp vụ, chi tiết MFA hoặc tài liệu được chia sẻ không nên bị ghi vào log không kiểm soát.
+Time fields must be verified by the server; never let clients pick durations exceeding policy. Sensitive data such as business justification, MFA details, or shared document contents should not be written into uncontrolled logs.
 
-### Một câu chính sách có thể diễn đạt rõ
+### A clear policy statement
 
-> Mai, hiện là owner hợp lệ của report R42 trong tenant alpha, được phép cấp quyền `report:read` cho Bình (thành viên đang hoạt động trong alpha) đến thời điểm T, không được cấp quyền sửa và không cho Bình ủy quyền tiếp. Khi Mai không còn thẩm quyền owner, grant này mất hiệu lực theo chính sách của hệ thống.
+> Mai, currently the valid owner of report R42 in tenant alpha, may grant `report:read` to Bình (an active member in alpha) until timestamp T, without granting edit rights and without allowing Bình to re-delegate. When Mai no longer holds owner authority, this grant loses validity under system policy.
 
-Điều kiện “mất hiệu lực khi không còn owner” là **một quyết định chính sách** cần thiết kế, không phải hệ quả tự động của việc lưu grant. Một hệ thống có thể chọn grant bền vững sau khi owner thay đổi, nhưng phải ghi nhận cách cấp quyền hợp lệ và quy tắc quản trị phù hợp. Bài sử dụng mô hình **delegation phụ thuộc thẩm quyền hiện tại của grantor** để tránh quyền mồ côi.
+The condition "loses validity when no longer owner" is **a policy decision to design**, not an automatic side effect of storing a grant. A system may choose grants that survive owner changes, provided valid issuance and governance rules are documented. This lesson uses **delegation dependent on the grantor's current authority** to avoid orphaned privileges.
 
-## 4. Mô hình quyền theo đồ thị
+## 4. Graph-based permission model
 
 ```mermaid
 flowchart LR
     A["Mai (owner)"] -->|"owner"| R["Report R42 / tenant alpha"]
-    A -->|"cấp grant read, hết hạn"| G["Grant g-702"]
+    A -->|"creates expiring read grant"| G["Grant g-702"]
     G -->|"grantee"| B["Bình"]
     G -->|"resource"| R
-    B -. "report:read khi grant hợp lệ" .-> R
-    B -. "không có report:share" .-> X["Report R99 / quyền khác"]
+    B -. "report:read while grant valid" .-> R
+    B -. "no report:share" .-> X["Report R99 / other permissions"]
 ```
 
-Một quyết định authorization có thể gồm nhiều cách được phép:
+An authorization decision can combine multiple allowable paths:
 
 ```text
 can_read(user, report) =
@@ -96,60 +96,60 @@ can_read(user, report) =
   OR effective_delegated_reader(user, report)
 
 effective_delegated_reader(user, report) =
-  EXISTS grant hợp lệ
+  EXISTS valid grant
     grant.resource == report
     AND grant.grantee == user
     AND grant.permission == report:read
     AND grant.tenant == report.tenant == activeTenant
-    AND grant chưa hết hạn/chưa thu hồi
-    AND grantor còn có thẩm quyền theo policy
+    AND grant is not expired / not revoked
+    AND grantor still holds authority per policy
 
 final_permit =
   authenticated_subject
   AND active_membership
   AND resource/tenant boundary
-  AND permission/path hợp lệ
+  AND valid permission/path
   AND ABAC/classification/session requirements
   AND can_read(user, report)
-  AND không có Deny hoặc lỗi bắt buộc
+  AND no mandatory Deny or failure
 ```
 
-**Quan hệ cho phép chỉ là một phần của quyết định**, không thay thế tenant boundary, classification, MFA hoặc các quy tắc phủ định. Nếu báo cáo `restricted` mà Bình không có clearance tương ứng, delegated_reader vẫn **không đủ**.
+**An allowing relation is only one part of the decision**; it does not replace tenant boundaries, classification, MFA, or deny rules. If the report is `restricted` and Bình lacks matching clearance, `delegated_reader` is still **insufficient**.
 
-### Quy tắc không khuếch đại quyền
+### No privilege amplification rule
 
-Một grant an toàn thường thỏa:
+A safe grant typically satisfies:
 
 ```text
 grant.permissions ⊆ grantor.delegable_permissions
 grant.resources ⊆ grantor.delegable_resources
-grant.validity ⊆ thời hạn tối đa mà policy cho phép
-grant.context_requirements không yếu hơn giới hạn bắt buộc
+grant.validity ⊆ maximum duration allowed by policy
+grant.context_requirements are no weaker than mandatory limits
 grant.depth <= max_delegation_depth
 ```
 
-Các dấu `⊆` biểu diễn **phạm vi không được rộng hơn**. Nếu người cấp chỉ có `report:read` thông qua một grant nhận từ người khác, họ không mặc nhiên có `report:delegate` để tiếp tục trao quyền. Quyền **sử dụng** và quyền **ủy quyền** phải được phân biệt.
+The `⊆` symbols express **scope must not widen**. If a grantor holds only `report:read` via a grant received from someone else, they do not inherently hold `report:delegate` to pass it onward. **Usage** rights and **delegation** rights must be kept distinct.
 
-## 5. Ai được tạo delegation? Quyền can_delegate độc lập với can_read
+## 5. Who can create a delegation? `can_delegate` is independent of `can_read`
 
-Một rule nghiệp vụ minh họa:
+An illustrative business rule:
 
-- **Owner hợp lệ** của report, có `report:share`, có thể cấp `report:read` trên chính report đó cho thành viên cùng tenant.
-- **Editor được phân công** chỉ có `report:update`, **không** có `report:share` trừ khi policy cấp riêng.
-- **Delegated reader** chỉ đọc; không thể phát grant khác.
-- **Tenant admin** có thể quản lý grant theo chính sách riêng, nhưng không được suy là có quyền toàn tenant chỉ vì tên role; phải kiểm tra permission quản trị và phạm vi.
+- A **valid owner** of the report with `report:share` may grant `report:read` on that exact report to same-tenant members.
+- An **assigned editor** holds only `report:update`, **not** `report:share`, unless granted separately by policy.
+- A **delegated reader** can only read; cannot issue other grants.
+- A **tenant admin** may manage grants under a dedicated policy, yet must not be assumed to have tenant-wide powers merely from the role name; check admin permissions and scope.
 
-| Người gọi | Quan hệ với R42 | `report:read` | `report:share` / tạo delegation | Kết luận |
+| Caller | Relation to R42 | `report:read` | `report:share` / create delegation | Conclusion |
 |---|---|---|---|---|
-| Mai | Owner, thành viên alpha | Có nếu điều kiện thỏa | Có theo policy | Được ủy quyền read |
-| Bình | Nhận delegated_reader | Có khi grant hợp lệ | Không | Không được ủy quyền tiếp |
-| Lan | Editor được phân công | Có thể có | Không mặc định | Không được cấp grant |
-| Hà | Admin của tenant beta | Có ở beta theo policy | Không đối với alpha | Chặn vượt tenant |
-| Tuấn | Owner cũ, đã chuyển report cho Mai | Không còn quyền owner | Không | Không được tạo grant mới |
+| Mai | Owner, member of alpha | Yes if conditions met | Yes per policy | Authorized to delegate read |
+| Bình | Holds `delegated_reader` | Yes while grant valid | No | Cannot re-delegate |
+| Lan | Assigned editor | Possibly yes | No by default | Cannot issue grants |
+| Hà | Admin of tenant beta | Yes in beta per policy | No for alpha | Blocked cross-tenant |
+| Tuấn | Former owner, transferred report to Mai | No longer holds owner rights | No | Cannot create new grants |
 
-**Kiểm tra trên server**: route `POST /reports/R42/delegations` phải lấy `subjectId` từ identity đã xác thực, `ownerId/tenantId` từ report database và membership/permission từ nguồn có thẩm quyền. Không tin `grantorId`, `tenantId` hoặc `isOwner` trong body.
+**Server-side verification**: the route `POST /reports/R42/delegations` must derive `subjectId` from authenticated identity, `ownerId/tenantId` from the report database, and membership/permissions from authoritative sources. Never trust `grantorId`, `tenantId`, or `isOwner` in the body.
 
-## 6. Vòng đời cấp – sử dụng – thu hồi
+## 6. Lifecycle: grant – use – revoke
 
 ```mermaid
 sequenceDiagram
@@ -161,61 +161,61 @@ sequenceDiagram
     participant G as Grant store
     participant B as Bình / Client
     M->>E: POST /reports/R42/delegations {granteeId: binh, permission: read}
-    E->>I: Xác minh subject, tenant, owner, grantee membership
+    E->>I: Verify subject, tenant, owner, grantee membership
     I-->>E: Verified attributes
     E->>D: CanDelegate(Mai, R42, read, grantee=Bình)?
     D-->>E: Permit / Deny / Indeterminate
     alt Permit
-        E->>G: Ghi grant có điều kiện, hạn dùng, audit
+        E->>G: Conditionally write grant, expiry, audit
         G-->>E: Grant g-702
-        E-->>M: Grant ID / trạng thái
-    else Không có Permit
-        E-->>M: Từ chối, không tạo grant
+        E-->>M: Grant ID / status
+    else No Permit
+        E-->>M: Reject, do not create grant
     end
     B->>E: GET /reports/R42
-    E->>I: Nạp report, tenant, quyền hiện hành
-    E->>G: Nạp grant scoped theo report/tenant/grantee
-    G-->>E: Grant g-702 hoặc không có
+    E->>I: Load report, tenant, current permissions
+    E->>G: Load grants scoped to report/tenant/grantee
+    G-->>E: Grant g-702 or none
     E->>D: CanRead(Bình, R42, verified graph, context)?
-    D-->>E: Permit nếu mọi điều kiện đúng
-    E-->>B: Nội dung được phép hoặc từ chối
+    D-->>E: Permit if all conditions pass
+    E-->>B: Permitted content or deny
 ```
 
-Ba pha khác nhau cần kiểm soát:
+Three distinct phases require control:
 
-1. **Grant creation:** kiểm tra cả quyền của grantor, đối tượng thực, người nhận, tenant, loại quyền, phạm vi và giới hạn hiệu lực. Ghi bằng thao tác nhất quán.
-2. **Grant evaluation:** không chỉ hỏi “có hàng grant không?” mà còn phải kiểm tra chưa thu hồi, chưa hết hạn, đúng người/tenant/resource, thẩm quyền nguồn còn hiệu lực và mọi điều kiện ABAC áp dụng.
-3. **Grant revocation:** người có quyền quản lý grant thu hồi và sự thay đổi phải ảnh hưởng đến các quyết định/cache/job theo cam kết độ mới. Không xóa lịch sử audit chỉ để xóa một cạnh hiện hành.
+1. **Grant creation:** verify the grantor's rights, the real target object, recipient, tenant, permission type, scope, and validity limits. Write using a consistent operation.
+2. **Grant evaluation:** do not merely ask "does a grant row exist?", also verify it is unrevoked, unexpired, matches person/tenant/resource, source authority remains valid, and all applicable ABAC conditions pass.
+3. **Grant revocation:** an authorized grant manager revokes it, and the change must take effect across decisions/caches/jobs within the freshness commitment. Never delete audit history just to remove an active edge.
 
-### Ngữ nghĩa khi tạo grant
+### Semantics at grant creation
 
-- **Chỉ định rõ người nhận:** subject hoặc nhóm được định danh canonical và đã kiểm tra điều kiện membership; không gán grant cho chuỗi email chưa kiểm chứng như thể đó là identity.
-- **Giới hạn loại quyền:** nhận `report:read` khi policy chỉ cho đọc; từ chối `report:delete`, `report:approve` và `report:share` nếu không được ủy quyền.
-- **Giới hạn resource:** grant trên `R42` không được dùng với `R99`, bản ghi lồng nhau hoặc export theo tập trừ khi policy định nghĩa.
-- **Giới hạn hiệu lực:** từ server time, thời hạn ngắn theo policy; không cho client yêu cầu “không hết hạn” khi policy cấm.
-- **Idempotency và đồng thời:** không tạo hàng loạt grant giống nhau ngoài ý muốn do retry; quyền phải được kiểm tra lại bên trong transaction/conditional write.
+- **Specify exact recipient:** canonical subject or group identifier with verified membership; never bind a grant to an unverified email string as if it were an identity.
+- **Constrain permission type:** allow `report:read` when policy allows read-only delegation; reject `report:delete`, `report:approve`, and `report:share` if unauthorized.
+- **Constrain resource:** a grant on `R42` must not apply to `R99`, nested records, or bulk exports unless defined by policy.
+- **Constrain validity:** based on server time, short duration per policy; never let clients request "never expires" when policy forbids it.
+- **Idempotency and concurrency:** prevent duplicate grants from retries; re-check permissions inside a transaction/conditional write.
 
-## 7. Direct, transitive và chuỗi ủy quyền
+## 7. Direct, transitive, and delegation chains
 
-Không phải mọi hệ thống đều cho phép ủy quyền nhiều tầng. Có hai mô hình:
+Not every system allows multi-hop delegation. There are two models:
 
-| Mô hình | Ví dụ | Quy tắc |
+| Model | Example | Rule |
 |---|---|---|
-| **Một bước (non-transitive)** | Mai → Bình đọc R42 | Bình **không** thể ủy quyền cho Lan |
-| **Nhiều bước có kiểm soát** | Mai → Bình → Lan đọc R42 | Chỉ khi grant cấp cho Bình có quyền `can_delegate` riêng, độ sâu cho phép, quyền và thời hạn của Lan không vượt quyền nguồn |
+| **Single-hop (non-transitive)** | Mai → Bình reads R42 | Bình **cannot** delegate to Lan |
+| **Controlled multi-hop** | Mai → Bình → Lan reads R42 | Only when Bình's grant carries explicit `can_delegate`, allowed depth, and Lan's permissions/duration do not exceed source |
 
-**Mặc định nên thiết kế non-transitive** nếu sản phẩm không thật sự cần chuỗi ủy quyền. Nếu hỗ trợ nhiều tầng, cần quan tâm:
+**Design non-transitive by default** unless the product genuinely requires delegation chains. When supporting multiple hops, enforce:
 
-- **Depth limit:** ví dụ policy cho tối đa hai cạnh ủy quyền; không cho thêm tầng thứ ba.
-- **No escalation:** `read` không được chuyển thành `edit` hoặc `share`; không mở rộng resource, tenant, field hay thời hạn qua từng tầng.
-- **Parent grant:** mỗi grant cấp lại tham chiếu grant nguồn, cho phép xác minh và thu hồi toàn bộ hậu duệ.
-- **Revocation propagation:** thu hồi Mai → Bình khiến Bình → Lan không còn đường thẩm quyền hiệu lực (hoặc bị thu hồi vật lý theo cơ chế đã chọn).
-- **Cycle detection:** tránh Bình → Lan → Bình, tránh vòng qua group/hierarchy khiến thuật toán duyệt vô hạn.
-- **Multiple independent paths:** nếu Lan còn một grant hợp lệ khác trực tiếp từ owner, thu hồi một nhánh không tự xóa quyền từ nhánh còn lại. Quyết định phải dựa vào **tất cả đường hợp lệ**, có giới hạn duyệt.
+- **Depth limit:** e.g., policy allows at most two delegation edges; reject a third hop.
+- **No escalation:** `read` cannot become `edit` or `share`; never widen resources, tenants, fields, or durations across hops.
+- **Parent grant:** each re-delegated grant references its source grant, enabling verification and cascading revocation of descendants.
+- **Revocation propagation:** revoking Mai → Bình removes any valid authority path for Bình → Lan (or physically revokes downstream grants per chosen mechanism).
+- **Cycle detection:** prevent Bình → Lan → Bình, or cycles via groups/hierarchies that cause infinite traversal.
+- **Multiple independent paths:** if Lan holds another valid grant directly from the owner, revoking one branch does not automatically erase access from the remaining branch. Decisions must evaluate **all valid paths** within traversal bounds.
 
-### Đồ thị có quyền không đồng nghĩa được đi qua mọi cạnh
+### A permission graph does not mean every edge can be traversed
 
-Một engine ReBAC có thể hỗ trợ suy luận từ folder, team và project:
+A ReBAC engine may support derivation from folders, teams, and projects:
 
 ```text
 folder:F1#viewer@team:analyst#member
@@ -223,11 +223,11 @@ report:R42#parent@folder:F1
 team:analyst#member@user:binh
 ```
 
-Nếu policy định nghĩa `report.viewer` kế thừa `folder.viewer` thì Bình có thể xem R42 qua team/folder. Nhưng **quan hệ “member” không tự tạo quyền nếu policy không nối nó vào resource đó**. Khi delegation kết hợp với quan hệ nhóm, phải kiểm tra tenant và phân quyền quản lý nhóm; nếu ai cũng có thể tự thêm mình vào team nhận quyền, grant nhóm trở thành đường leo thang.
+If policy defines `report.viewer` as inheriting `folder.viewer`, Bình can view R42 via the team/folder. Yet **a "member" relation does not automatically create permission if policy does not connect it to that resource**. When combining delegation with group relations, check tenant and group-management permissions; if anyone can add themselves to a granted team, group grants become an escalation path.
 
-## 8. Phân tách phạm vi tenant và kiểm tra đối tượng thật
+## 8. Isolating tenant scopes and verifying real objects
 
-Một ID do client gửi chỉ là **ứng viên**. Ví dụ:
+A client-supplied ID is only a **candidate**. For example:
 
 ```http
 POST /tenants/alpha/reports/R42/delegations
@@ -243,15 +243,15 @@ Content-Type: application/json
 }
 ```
 
-Server phải dùng route/action đã định nghĩa, report `R42` được resolve trong tenant **đã xác minh**, và `grantorId` từ identity của người đang thao tác. `resourceId=R99` và `tenantId=beta` trong body **không được đổi đối tượng hoặc tenant đang cấp quyền**. Body có thể chứa `granteeId` và loại quyền muốn cấp, nhưng những trường đó phải được validate.
+The server must use the defined route/action, resolve report `R42` in the **verified** tenant, and take `grantorId` from the authenticated actor's identity. `resourceId=R99` and `tenantId=beta` in the body **must not switch the target object or tenant being granted**. The body may supply `granteeId` and requested permission, which must be validated.
 
-Một grant tạo tại `alpha` không được phép dùng để truy cập report tenant `beta` chỉ vì hai tenant dùng chung một user ID hoặc ID resource. Nếu quyền chia sẻ liên tenant thật sự là tính năng, phải thiết kế **cross-tenant sharing** riêng với consent, danh tính tenant đích, phép kiểm tra cả bên cấp và nhận, và giới hạn dữ liệu rõ ràng; không coi đó là mặc định của delegated_reader.
+A grant created in `alpha` must never be usable to access a report in tenant `beta` merely because both tenants share a user ID or resource ID. If cross-tenant sharing is truly a feature, design explicit **cross-tenant sharing** with consent, target tenant identity, checks on both grantor and recipient, and clear data boundaries; never treat it as default behavior of `delegated_reader`.
 
-Định danh quan hệ nên gồm `resourceType`, `resourceId` và `tenantId` (nếu ID chỉ duy nhất trong tenant). Cache của `canRead(user,R42)` không được dùng chung cho một R42 khác tenant. Nếu người nhận bị loại khỏi tenant, session không hợp lệ hoặc resource đổi classification, **grant vẫn có thể tồn tại trong database nhưng không còn đủ điều kiện tạo Permit**.
+Relationship identifiers should include `resourceType`, `resourceId`, and `tenantId` (if IDs are only tenant-unique). A cache entry for `canRead(user,R42)` must never be shared with an R42 in another tenant. If the recipient is removed from the tenant, their session becomes invalid, or the resource changes classification, **the grant may still exist in the database yet no longer suffice for Permit**.
 
-## 9. Lưu grant trong cơ sở dữ liệu
+## 9. Storing grants in the database
 
-Một thiết kế dùng quan hệ trực tiếp `report:read` có thể lưu trong bảng chuyên dụng. Ví dụ SQL theo cú pháp PostgreSQL minh họa:
+A design using a direct `report:read` relation can store records in a dedicated table. Illustrative SQL using PostgreSQL syntax:
 
 ```sql
 CREATE TABLE report_delegations (
@@ -274,15 +274,15 @@ CREATE INDEX report_delegations_lookup_idx
 ON report_delegations (tenant_id, report_id, grantee_id, permission);
 ```
 
-Đây là **schema rút gọn để học**, chưa phải migration production. Hệ thống thật cần xem xét foreign key theo cặp `(tenant_id, report_id)`, kiểm tra định danh người dùng, unique/idempotency, cách lưu lịch sử thay đổi, thời gian lưu audit, chuẩn hóa ID và ràng buộc dữ liệu liên tenant. Nếu hỗ trợ nhiều permission/resource type/chain, cần mô hình hóa thêm thay vì sửa ràng buộc `CHECK` cho qua mọi giá trị tùy ý.
+This is a **simplified educational schema**, not a production migration. Real systems must consider composite foreign keys on `(tenant_id, report_id)`, user identity validation, uniqueness/idempotency, change history storage, audit retention, ID normalization, and cross-tenant constraints. To support multiple permissions/resource types/chains, model them properly rather than relaxing `CHECK` constraints to allow arbitrary values.
 
-### Cấp grant bằng câu ghi có điều kiện
+### Creating grants with conditional writes
 
-Tại thời điểm tạo, PEP/PDP phải xác minh **quyền `report:share`** của người cấp, sự tồn tại và membership của người nhận, permission và hạn dùng. Trong transaction có thể kiểm tra lại các điều kiện **nằm trong cùng database**:
+At creation time, PEP/PDP must verify the grantor's **`report:share` permission**, the recipient's existence and membership, the permission, and expiration. Inside a transaction, conditions **within the same database** can be re-checked:
 
 ```sql
--- Giả định request đã qua xác thực/validate; :grantId do server tạo.
--- Transaction phải giữ các điều kiện cùng DB nhất quán cho đến commit.
+-- Assumes request passed authentication/validation; :grantId generated by server.
+-- Transaction must keep same-DB conditions consistent until commit.
 INSERT INTO report_delegations (
   id, tenant_id, report_id, grantor_id, grantee_id,
   permission, valid_from, expires_at, policy_version
@@ -305,11 +305,11 @@ WHERE r.id = :resolvedReportId
   AND :validatedExpiresAt > CURRENT_TIMESTAMP;
 ```
 
-Chỉ chấp nhận thành công khi số dòng được thêm đúng kỳ vọng. Câu lệnh ví dụ **không tự xác nhận quyền `report:share` và không tự giải quyết mọi race condition**: phải có kiểm soát đồng thời phù hợp (khóa report/membership, isolation/version hoặc mô hình entitlement nhất quán), và một bước kiểm tra policy hợp lệ. Nếu role/membership lấy từ dịch vụ bên ngoài, không thể tự tuyên bố transaction SQL bao trùm dịch vụ đó.
+Succeed only if the inserted row count matches expectations. This example statement **does not verify `report:share` by itself and does not resolve all race conditions**: proper concurrency control (locking report/membership, isolation/version, or a consistent entitlement model) and a valid policy check step are required. If roles/memberships come from an external service, never claim an SQL transaction spans that external service.
 
-### Đánh giá grant tại thời điểm đọc
+### Evaluating grants at read time
 
-Với mô hình **chỉ owner hiện tại được cấp read** và **grant mất hiệu lực khi owner đổi**, điều kiện truy vấn tối thiểu có thể là:
+Under the model where **only the current owner may grant read** and **grants lapse when ownership changes**, the minimal query condition can be:
 
 ```sql
 SELECT r.id
@@ -341,11 +341,11 @@ WHERE r.tenant_id = :verifiedTenantId
   );
 ```
 
-Truy vấn chưa thay thế PDP đánh giá role/scope, classification, session, field permission và các Deny khác; nó **minh họa cách chứng minh đường quan hệ** bằng dữ liệu có nguồn gốc trong DB. Nhánh owner còn cần membership của chính người owner, kiểm tra active account/session tại PEP/PDP. Không dùng câu SQL này một mình như mọi chính sách authorization.
+This query does not replace PDP evaluation of roles/scopes, classification, session, field permissions, and other Denies; it **illustrates proving a relationship path** using DB-authoritative data. The owner branch also requires the owner's membership and active account/session checks at PEP/PDP. Never treat this SQL alone as the entire authorization policy.
 
-## 10. TypeScript: Policy ủy quyền một bước, không mở rộng quyền
+## 10. TypeScript: single-hop, non-amplifying delegation policy
 
-Để thấy rõ ranh giới, ví dụ dưới đây chỉ cho phép **owner có vai trò cấp quyền riêng** cấp `report:read` cho **một user cùng tenant**, trong thời hạn tối đa ba ngày. Người được ủy quyền **không được ủy quyền tiếp**. PEP tạo `Subject`, `Report` và `ReadGrant` sau khi đã xác thực/validate nguồn tin cậy ở server.
+To make boundaries clear, the example below allows only an **owner holding the sharing role** to grant `report:read` to **one same-tenant user** for up to three days. The delegatee **cannot re-delegate**. The PEP constructs `Subject`, `Report`, and `ReadGrant` after server-side authentication/validation from trusted sources.
 
 ```ts
 type Role = "viewer" | "editor" | "sharer";
@@ -365,7 +365,7 @@ type Report = {
   id: string;
   tenantId: string;
   ownerId: string;
-  ownerSharePermissionActive: boolean; // PIP xác minh membership + quyền share hiện hành
+  ownerSharePermissionActive: boolean; // PIP verifies current membership + share permission
   classification: "normal" | "restricted";
   version: number;
 };
@@ -401,8 +401,8 @@ function clearanceOk(user: Subject, report: Report): boolean {
     user.clearance === "restricted";
 }
 
-// Input: requestedExpiresAtMs từ client đã parse/validate kiểu ở server;
-// grantor, recipient, report từ các nguồn đáng tin.
+// Input: requestedExpiresAtMs from client already parsed/type-validated server-side;
+// grantor, recipient, report from trusted sources.
 function authorizeDirectReadGrant(
   grantor: Subject,
   recipient: Subject,
@@ -421,17 +421,17 @@ function authorizeDirectReadGrant(
       !recipient.memberTenantIds.includes(tenant))
     return deny("tenant_or_identity_boundary");
 
-  // Không cho cấp cho chính mình; không coi delegated_reader là owner.
+  // Do not allow granting to self; do not treat delegated_reader as owner.
   if (grantor.id === recipient.id ||
       report.ownerId !== grantor.id)
     return deny("not_authorized_grantor");
 
-  // Quyền share là quyền độc lập với read/update.
+  // Share permission is independent of read/update.
   const roles = grantor.rolesByTenant[tenant];
   if (!Array.isArray(roles) || !roles.includes("sharer"))
     return deny("missing_share_permission");
 
-  // Grant vô ích/không hợp lệ nếu recipient không đủ clearance hiện tại.
+  // Grant is invalid/useless if recipient lacks current clearance.
   if (!clearanceOk(recipient, report))
     return deny("recipient_classification_restriction");
 
@@ -460,7 +460,7 @@ function authorizeReportRead(
     return permit("direct_owner");
   }
 
-  // Policy này CHỈ công nhận grant trực tiếp do owner hiện tại cấp.
+  // This policy ONLY recognizes direct grants issued by the current owner.
   const validGrant = report.ownerSharePermissionActive &&
     scopedGrants.some(g =>
     g.tenantId === tenant &&
@@ -480,21 +480,21 @@ function authorizeReportRead(
 }
 ```
 
-### Điều kiện nguồn tin cậy của mã ví dụ
+### Trusted-source requirements for the example code
 
-- `Subject.activeTenantId` phải do phiên đã xác minh quyết định; `memberTenantIds` và `rolesByTenant` cần tải từ entitlement/membership service có thẩm quyền.
-- `Report.ownerId`, `tenantId` và classification được lấy từ resource service/database, không từ body của người cấp hoặc người đọc. Thuộc tính `ownerSharePermissionActive` là **kết quả kiểm chứng hiện hành từ PIP** về membership và permission `report:share` của chính owner; nếu PIP không kiểm chứng được phải chặn, không mặc định `true`.
-- `ReadGrant` chỉ được dùng sau khi repository xác minh schema, resource, tenant và trạng thái thu hồi. Hàm `authorizeReportRead` ràng buộc grantor vào **owner hiện tại** và kiểm tra thuộc tính `ownerSharePermissionActive` từ PIP. SQL ở mục 9 minh họa riêng kiểm tra membership tại thời điểm đọc; quyền `report:share` cần kiểm tra thêm từ entitlement service hoặc điều kiện được bảo đảm tương đương.
-- `Role sharer` trong ví dụ biểu diễn quyền `report:share`; chỉ role thôi chưa đủ vì người cấp còn phải là **owner đúng report**. Người có grant read không được biến thành sharer. Người nhận cần identity và membership còn hoạt động khi được cấp quyền, **không cần có phiên đăng nhập đang mở** tại lúc grantor tạo grant.
-- Hàm `authorizeDirectReadGrant` chỉ đưa ra **quyết định**, không tạo grant. Việc ghi cần lặp lại những điều kiện có thể biến đổi bằng transaction/conditional write để tránh race giữa kiểm tra và lưu.
-- Hàm `authorizeReportRead` minh họa **một đường cấp quyền**: owner hoặc direct grant. Nếu hệ thống có ACL, folder inheritance hay nhóm, cần tích hợp các đường được policy cho phép nhưng vẫn áp mọi quy tắc bắt buộc như tenant, classification và Deny.
+- `Subject.activeTenantId` must be determined by the verified session; `memberTenantIds` and `rolesByTenant` must be loaded from an authoritative entitlement/membership service.
+- `Report.ownerId`, `tenantId`, and classification come from the resource service/database, never from the grantor's or reader's body. `ownerSharePermissionActive` is **the current verification result from the PIP** regarding the owner's own membership and `report:share` permission; if the PIP cannot verify it, block rather than defaulting to `true`.
+- `ReadGrant` may be used only after the repository verifies schema, resource, tenant, and revocation state. `authorizeReportRead` binds the grantor to the **current owner** and checks `ownerSharePermissionActive` from the PIP. The SQL in section 9 separately illustrates checking memberships at read time; the `report:share` permission must additionally be checked from the entitlement service or an equivalently guaranteed condition.
+- `Role sharer` in the example represents `report:share` permission; the role alone is insufficient because the grantor must also be the **owner of that exact report**. Holders of a read grant never become sharers. The recipient needs an active identity and membership when granted, **not an open login session** at the moment the grantor creates the grant.
+- `authorizeDirectReadGrant` produces only a **decision**; it does not create a grant. Persistence must repeat mutable checks using a transaction/conditional write to avoid races between check and save.
+- `authorizeReportRead` illustrates **one permission path**: owner or direct grant. If the system has ACLs, folder inheritance, or groups, integrate the policy-permitted paths while still applying all mandatory rules such as tenant, classification, and Deny.
 
-Đừng ép dữ liệu mạng sang kiểu TypeScript bằng `as Subject` rồi coi như đã xác thực. Để an toàn, PIP cần runtime validator cho role, membership, timestamp, tenant, ID và quan hệ; lỗi thiếu thuộc tính bắt buộc phải dẫn đến `Indeterminate`/fail closed ở tầng tích hợp.
+Never cast network data to a TypeScript type with `as Subject` and treat it as verified. To stay safe, the PIP needs runtime validators for roles, memberships, timestamps, tenants, IDs, and relationships; missing mandatory attributes must result in `Indeterminate`/fail closed at the integration layer.
 
-### Handler cấp ủy quyền minh họa
+### Illustrative grant-creation handler
 
 ```ts
-// Pseudocode: interface phụ thuộc framework, PIP và database cụ thể.
+// Pseudocode: interfaces depend on specific framework, PIP, and database.
 async function delegateReportRead(req: HttpRequest) {
   const grantor = await loadVerifiedSubject(req);
   const report = await loadReportInTenant(
@@ -502,8 +502,8 @@ async function delegateReportRead(req: HttpRequest) {
   );
   if (!report) return notFoundResponse();
 
-  // Xác định người nhận bằng ID từ body sau validate,
-  // nhưng membership/active từ nguồn tin cậy.
+  // Identify recipient by validated ID from body,
+  // but membership/active state comes from trusted source.
   const recipientId = validateSubjectId(req.body.granteeId);
   const recipient = await loadVerifiedRecipient(recipientId);
   const nowMs = Date.now();
@@ -521,8 +521,8 @@ async function delegateReportRead(req: HttpRequest) {
   });
   if (decision.effect !== "Permit") return forbiddenResponse();
 
-  // Repo phải kiểm tra lại owner/membership/phiên bản cần thiết
-  // trong transaction; grantor ID = verified subject, resource = resolved ID.
+  // Repo must re-check owner/membership/needed version
+  // in transaction; grantor ID = verified subject, resource = resolved ID.
   const grantId = await insertGrantConditionally({
     grantorId: grantor.id,
     granteeId: recipient.id,
@@ -536,26 +536,26 @@ async function delegateReportRead(req: HttpRequest) {
 }
 ```
 
-Không có câu lệnh `INSERT` cuối cùng nào được phép dùng `grantorId`, `tenantId`, `reportId` tự khai trong body. **Đổi ID khi ghi** sau khi kiểm tra (check R42, insert grant R99) là biến thể của lỗ hổng IDOR/BOLA.
+No final `INSERT` statement may use `grantorId`, `tenantId`, or `reportId` self-declared in the body. **Swapping IDs at write time** after checking (check R42, insert grant R99) is a variant of IDOR/BOLA.
 
-## 11. Thu hồi grant và mất quyền từ nguồn
+## 11. Grant revocation and loss of source authority
 
-Thu hồi có thể xảy ra vì nhiều lý do:
+Revocation can occur for many reasons:
 
-| Sự kiện | Hậu quả theo policy mẫu |
+| Event | Consequence under sample policy |
 |---|---|
-| Owner thu hồi grant trước hạn | Grant lập tức không được dùng cho quyết định mới theo cam kết cập nhật |
-| `expiresAt` đã qua | Không cần thao tác thủ công; grant không còn hiệu lực |
-| Người nhận rời tenant | Không còn active membership; grant không thể cho Permit |
-| Report chuyển owner từ Mai sang người khác | Grant do Mai cấp không còn thỏa `grantorId = current ownerId` |
-| Report bị chuyển thành `restricted` | Người nhận không có clearance cần thiết bị từ chối |
-| Người cấp mất thẩm quyền share/membership | Hệ thống cần vô hiệu hóa grant theo quy tắc nguồn thẩm quyền |
-| Một grant cha bị thu hồi | Mọi grant phụ thuộc nó phải bị vô hiệu hóa theo chính sách chuỗi |
-| Role/policy được thay đổi | Đánh giá lại các grant hiện hành theo policy version và quy tắc rollout |
+| Owner revokes grant early | Grant immediately stops counting for new decisions per update commitment |
+| `expiresAt` passes | No manual step required; grant is no longer valid |
+| Recipient leaves tenant | No longer has active membership; grant cannot yield Permit |
+| Report ownership changes from Mai to someone else | Grant issued by Mai no longer satisfies `grantorId = current ownerId` |
+| Report changes to `restricted` | Recipient lacking required clearance is denied |
+| Grantor loses share/membership authority | System must invalidate grants per source-authority rules |
+| Parent grant is revoked | All dependent grants must be invalidated per chain policy |
+| Role/policy is changed | Re-evaluate active grants per policy version and rollout rules |
 
-### Revocation không nên xóa audit
+### Revocation should not delete audit history
 
-Có thể đặt `revoked_at` thay vì xóa hàng:
+Set `revoked_at` instead of deleting rows:
 
 ```sql
 UPDATE report_delegations
@@ -565,52 +565,52 @@ WHERE id = :grantId
   AND revoked_at IS NULL
   AND (
     grantor_id = :verifiedActorId
-    -- Hoặc policy riêng xác nhận actor có quyền quản trị grant.
+    -- Or separate policy confirming actor has grant management rights.
   );
 ```
 
-Câu lệnh minh họa cho phép grantor thu hồi grant mình cấp; hệ thống thực cần kiểm tra `report:revoke_share`, resource và các trường hợp admin được thu hồi theo policy. Không dùng input `actorId` do client tự khai. Việc thu hồi nên có audit cho ai thu hồi, khi nào, grant nào, lý do nghiệp vụ được phép lưu và ảnh hưởng tới job/cache.
+This illustrative statement lets the grantor revoke grants they issued; real systems must check `report:revoke_share`, the resource, and admin-revocation cases per policy. Never use a client-claimed `actorId`. Revocation should audit who revoked, when, which grant, permissible business reason, and impact on jobs/caches.
 
-### Cache và độ mới khi thu hồi
+### Caching and freshness on revocation
 
-Một cached decision `Permit` có thể còn sống sau khi grant bị thu hồi. Cache key phải xét subject, tenant, action, resource, nguồn quan hệ, policy version và giới hạn thời gian. Với grant hết hạn ở T, **cache Permit không được còn hợp lệ sau T**; TTL hiệu lực có thể phải là giá trị nhỏ hơn giữa TTL mặc định và thời gian đến lúc grant hết hạn.
+A cached `Permit` decision can outlive grant revocation. Cache keys must account for subject, tenant, action, resource, relationship source, policy version, and time bounds. For a grant expiring at T, **a cached Permit must never remain valid past T**; the effective TTL may need to be the minimum of the default TTL and remaining time until expiry.
 
-Với thu hồi trước hạn, cần cơ chế invalidation, revision/epoch hoặc đọc lại graph từ nguồn có thẩm quyền phù hợp cam kết hiệu lực. Cache graph có thể lưu cạnh, nhưng PEP vẫn phải áp yêu cầu session/ABAC hiện hành; không tự trả lại một `Permit` cũ dựa vào điều kiện role/tenant đã đổi.
+For early revocation, use invalidation, revisions/epochs, or direct reads from the authoritative graph matching freshness commitments. A graph cache can store edges, yet the PEP must still enforce current session/ABAC rules; never replay an old `Permit` when role/tenant conditions changed.
 
-### Tác vụ nền và file đã tạo
+### Background tasks and generated files
 
-Nếu Bình tạo export job khi có delegated_reader, điều đó **không mặc định** cho Bình quyền `report:export` — một permission riêng phải được cấp và chính sách phải cho phép xuất dữ liệu từ quan hệ delegated_reader. Nếu job được cho phép tạo trước khi grant bị thu hồi, worker cần kiểm tra quyền theo mô hình thời điểm đã định nghĩa. File đã tải rồi không thể thu hồi vật lý từ mọi bản sao; với file còn nằm ở storage, phải có quyền download/TTL và cơ chế hủy phù hợp.
+If Bình starts an export job while holding `delegated_reader`, that **does not automatically** grant Bình `report:export` — a separate permission must be granted and policy must permit exporting via `delegated_reader`. If a job was legitimately created before revocation, the worker must check permissions per the defined point-in-time model. Already-downloaded files cannot be physically recalled from all copies; for files still in storage, enforce download permissions/TTLs and cancellation mechanisms.
 
-## 12. Những sai lầm phổ biến và cách phòng ngừa
+## 12. Common mistakes and prevention
 
-| Sai lầm | Hậu quả | Cơ chế phòng ngừa |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Kiểm tra có grant ID là cho phép | Dùng grant hết hạn, bị thu hồi hoặc không đúng người | Re-evaluate grant có nguồn, trạng thái, thời gian và tenant |
-| Người có quyền đọc được cấp quyền share | Delegated reader trở thành delegator ngoài ý định | `report:share` tách khỏi `report:read`, không tự cho quyền tái ủy quyền |
-| Cấp grant theo `resourceId` client đưa trong body | Check R42 nhưng cấp trên R99 | Dùng canonical resource đã resolve từ path/server |
-| Grant không ràng buộc tenant | Bình ở alpha truy cập đối tượng beta | So sánh active tenant, resource tenant, grant tenant và membership |
-| Không kiểm tra owner hiện tại | Grant của owner cũ tồn tại sau chuyển quyền | Phụ thuộc owner/source entitlement còn hiệu lực hoặc policy quản trị rõ |
-| Cho phép chuỗi delegation vô hạn | Khuếch đại quyền, graph cycle, truy vấn tốn tài nguyên | Giới hạn depth, parent chain, visited set, quota và deadline |
-| Cache `Permit` không xét grant version/expiry | Tiếp tục đọc sau thu hồi/hết hạn | Giới hạn TTL theo expiry, invalidation/revision, kiểm tra thời gian |
-| Cấp quyền cho email chưa xác minh | Sai người nhận hoặc chiếm quyền khi email được tái sử dụng | Resolve canonical identity và quy trình invitation có xác minh |
-| Role admin bỏ qua ranh giới tenant | Admin beta chia sẻ dữ liệu alpha | Policy admin có scope rõ, tenant/resource PEP |
-| Thu hồi bằng cách xóa log | Không truy vết được ai cấp quyền | Tách grant state và audit lịch sử |
-| Dùng grant read để chạy export/update | Chức năng khác được nâng quyền | Kiểm tra action/permission riêng trên từng đường |
-| PIP lỗi nhưng dùng cache stale vô điều kiện | Cấp quyền khi không còn biết quan hệ hợp lệ | Fail closed theo yêu cầu độ mới và policy |
+| Granting access merely if a grant ID exists | Uses expired, revoked, or wrong-user grants | Re-evaluate grant source, status, time, and tenant |
+| Read grantees given share permission | Delegated reader becomes an unintended delegator | Separate `report:share` from `report:read`; disallow re-delegation |
+| Issuing grant to body-supplied `resourceId` | Check R42, grant on R99 | Use canonical resource resolved from path/server |
+| Grant unbound to tenant | Bình in alpha accesses beta objects | Compare active tenant, resource tenant, grant tenant, and membership |
+| Not checking current owner | Former owner's grant survives transfer | Depend on active owner/source entitlement or clear governance policy |
+| Allowing unbounded delegation chains | Privilege amplification, graph cycles, costly queries | Limit depth, parent chains, visited sets, quotas, and deadlines |
+| Caching `Permit` without grant version/expiry | Continues reading after revocation/expiration | Cap TTL at expiry, invalidation/revisions, check time |
+| Granting to unverified email addresses | Wrong recipient or account takeover on email reuse | Resolve canonical identity and verified invitation workflow |
+| Admin role bypasses tenant boundaries | Beta admin shares alpha data | Scoped admin policies, tenant/resource PEPs |
+| Revoking by deleting logs | Cannot trace who granted access | Separate grant state from immutable audit history |
+| Using read grant to run export/update | Privilege escalation to other functions | Check dedicated action/permission on every path |
+| PIP fails and stale cache is used unconditionally | Grants access when validity is unknown | Fail closed per freshness requirements and policy |
 
-### Lỗ hổng “confused deputy” trong hệ thống nhiều dịch vụ
+### "Confused deputy" vulnerabilities in multi-service systems
 
-Ví dụ một service A nhận yêu cầu `shareReport(R42, grantee=Binh)` từ Mai rồi dùng token quản trị của service A gọi service B để tạo grant. Nếu B chỉ tin “A là service tin cậy” mà không xác minh **hành động thay mặt ai** và **phạm vi ủy quyền của Mai**, A vô tình trở thành *confused deputy*: kẻ gọi lợi dụng quyền rộng của dịch vụ để vượt phân quyền object-level.
+For example, service A receives `shareReport(R42, grantee=Binh)` from Mai and uses service A's admin token to call service B to create the grant. If B merely trusts "A is a trusted service" without verifying **on whose behalf it acts** and **Mai's delegation scope**, A inadvertently becomes a *confused deputy*: callers exploit the service's broad privilege to bypass object-level authorization.
 
-Luồng service-to-service nên truyền một ngữ cảnh ủy quyền đáng tin hoặc token ủy quyền có phạm vi, bảo đảm tại điểm ghi grant có kiểm tra **actor, action, resource, tenant, recipient, thời hạn**. Service identity xác định **dịch vụ gọi**, không tự chứng minh user cuối có quyền.
+Service-to-service flows should pass a trusted authorization context or scoped delegation token, ensuring the grant write point verifies **actor, action, resource, tenant, recipient, and duration**. Service identity identifies the **calling service**, never proving the end user is authorized.
 
-### Quyền từ nhóm không mặc định là quyền chuyển nhượng
+### Group-derived rights are not transferable by default
 
-Nếu Bình được đọc R42 vì là `team:analyst#member`, Bình không tự có quyền tạo `delegated_reader` cho người ngoài nhóm. Quyền membership do quản trị nhóm quyết định, còn quyền share do owner/policy tài nguyên quyết định. Nếu mọi thành viên nhóm được phép thêm thành viên tùy ý, quyền quản lý membership trở thành quyền gián tiếp chia sẻ tất cả resource thừa kế từ nhóm — cần cân nhắc rủi ro và audit ở API quản trị nhóm.
+If Bình reads R42 via `team:analyst#member`, Bình does not automatically have permission to create `delegated_reader` for outsiders. Membership rights are governed by group administration, while sharing is governed by the resource owner/policy. If any group member can add members arbitrarily, membership management becomes indirect sharing across every resource inherited by the group — evaluate risk and audit on group admin APIs.
 
-## 13. Chính sách kết hợp, lỗi và tính nhất quán
+## 13. Combining policies, errors, and consistency
 
-**Quan hệ ReBAC chỉ là một nguồn chứng cứ cấp quyền**. Quyết định cuối có thể kết hợp:
+**A ReBAC relationship is only one source of authorization evidence.** Final decisions may combine:
 
 ```text
 PEP.allow =
@@ -629,33 +629,33 @@ PEP.allow =
   AND evaluationSucceeded
 ```
 
-Nếu PDP trả `Indeterminate` vì không tải được membership hoặc revocation state, PEP **không biến nó thành Permit**. Nếu không có đường quan hệ hợp lệ, mặc định từ chối. Với engine có policy combining như deny-overrides, quy tắc Deny áp dụng phải có thứ tự/ý nghĩa rõ; không nên dừng ngay ở grant đầu tiên trả Allow mà bỏ qua chính sách classification hoặc session.
+If the PDP returns `Indeterminate` because membership or revocation state could not be loaded, the PEP **must not turn it into Permit**. If no valid relationship path exists, deny by default. In engines with combining algorithms such as deny-overrides, applicable Deny rules must have clear ordering/semantics; never short-circuit on the first Allow grant while skipping classification or session policies.
 
 ### Time-of-check to time-of-use (TOCTOU)
 
-Một tình huống điển hình:
+A classic scenario:
 
 ```text
-T1: Mai là owner R42 và có quyền share; PDP cho phép cấp grant.
-T2: Admin chuyển owner R42 sang Tuấn và đổi version của report.
-T3: API cấp grant dựa trên owner cũ của T1.
-T4: Bình dùng grant mới hoặc cached Permit để đọc R42.
+T1: Mai is owner of R42 with share rights; PDP permits creating grant.
+T2: Admin transfers R42 owner to Tuấn and increments report version.
+T3: API writes grant based on T1's stale owner.
+T4: Bình uses new grant or cached Permit to read R42.
 ```
 
-Cần tránh việc **kiểm tra một quan hệ rồi ghi quan hệ khác hoặc dựa trên phiên bản cũ**. Khi tạo grant, kiểm tra lại điều kiện owner/version trong cùng transaction hoặc conditional insert nếu dữ liệu ở một nguồn có thể quản lý nhất quán. Khi sử dụng grant, kiểm tra owner hiện tại và sự còn hiệu lực của nguồn thẩm quyền theo policy. Với hệ thống phân tán, phải xác định cách đồng bộ/revision và giới hạn thời gian thu hồi, không tuyên bố transaction ở một database bảo đảm trạng thái ở mọi hệ thống khác.
+Avoid **checking one relationship then writing another or relying on a stale version**. When creating a grant, re-check owner/version conditions inside the same transaction or conditional insert if data resides in one consistently manageable source. When using a grant, verify current owner and source authority validity per policy. In distributed systems, define synchronization/revisions and revocation windows rather than claiming a single-DB transaction protects state across external systems.
 
-### Kiểm soát số lượng và thời gian thực thi của graph evaluation
+### Bounding graph evaluation cardinality and runtime
 
-Đồ thị lớn, nhiều membership và quyền thừa kế có thể tạo truy vấn tốn tài nguyên. Áp giới hạn độ sâu, số node/cạnh duyệt, deadline PIP/PDP, cache có kiểm soát và quota cho thao tác share. Nếu phép duyệt bị cắt vì vượt giới hạn, kết quả phải là **không thể xác định/từ chối an toàn**, không xem việc chưa tìm thấy Deny là chứng cứ cho Permit. Tránh phát tán chi tiết quan hệ nhạy cảm trong lỗi gửi client.
+Large graphs, many memberships, and inheritance can produce expensive queries. Enforce depth limits, visited node/edge caps, PIP/PDP deadlines, controlled caching, and quotas on share operations. If traversal aborts due to exceeding limits, the result must be **indeterminate/safe deny**, never treating "found no Deny yet" as proof of Permit. Avoid leaking sensitive relationship details in client error messages.
 
-## 14. Kiểm toán và quản lý policy ủy quyền
+## 14. Auditing and managing delegation policies
 
-Delegation có hai loại sự kiện cần phân biệt:
+Delegation requires distinguishing two kinds of events:
 
-1. **Quan hệ được cấp/sửa/thu hồi:** ai là grantor, ai là grantee, trên resource/tenant nào, permission và giới hạn gì, theo policy version nào, ai phê duyệt, có cần consent không.
-2. **Quan hệ được sử dụng:** subject nào đã dùng đường quan hệ nào để thực hiện action nào, đối tượng thật, thời điểm, quyết định của PDP và kết quả nghiệp vụ.
+1. **Relationship granted/modified/revoked:** who is grantor, who is grantee, on which resource/tenant, which permission and limits, under which policy version, who approved, and whether consent was required.
+2. **Relationship exercised:** which subject used which relationship path to perform which action, on the real object, when, PDP decision, and business outcome.
 
-Một event audit minh họa:
+An illustrative audit event:
 
 ```json
 {
@@ -674,50 +674,50 @@ Một event audit minh họa:
 }
 ```
 
-Audit không cần chứa toàn bộ nội dung R42, secret, access token hoặc thông tin nhạy cảm ngoài nhiệm vụ điều tra. Có thể dùng correlation ID để nối sự kiện `grant_created`, `grant_revoked`, `authz_permit`, `authz_deny` và kết quả đọc dữ liệu. Sự kiện cho phép tạo grant **không đồng nghĩa** grant đã ghi thành công; cần log kết quả commit thực tế.
+Audits need not contain the full contents of R42, secrets, access tokens, or sensitive data irrelevant to investigations. Correlation IDs can link `grant_created`, `grant_revoked`, `authz_permit`, `authz_deny`, and data read outcomes. An event permitting grant creation **does not mean** the grant committed; log the actual commit outcome.
 
-### Thay đổi chính sách
+### Policy changes
 
-Khi cập nhật policy, cần xác định: grant hiện hành được **đánh giá theo policy mới** hay được giữ một số quyền theo bản quyền trước đó? Ai có quyền thu hồi tự động, chuyển owner, quản lý nhóm và chuyển tenant? Các thay đổi như “delegatee được ủy quyền tiếp” có thể làm nhiều grant cũ bỗng mở quyền ngoài dự kiến; nên phát hành permission mới, migration có kiểm chứng và test hồi quy, không âm thầm mở rộng ý nghĩa `delegated_reader`.
+When updating policies, specify: are existing grants **evaluated under the new policy** or grandfathered under prior rules? Who can trigger automatic revocation, transfer ownership, manage groups, and switch tenants? Changes such as "delegatees may re-delegate" can suddenly widen permissions on old grants; ship new permissions, verified migrations, and regression tests instead of silently broadening `delegated_reader`.
 
-Các metric hữu ích gồm số grant còn hiệu lực theo tenant, grant sắp hết hạn, grant bị từ chối do role/tenant/source thay đổi, số lần truy cập qua delegated path, số grant ngoài giới hạn chính sách, lỗi graph/PIP và độ trễ thu hồi. Không công bố danh sách người nhận/quyền liên quan cho một chủ thể chưa có quyền quản trị grant.
+Useful metrics include active grants by tenant, soon-to-expire grants, grants denied due to role/tenant/source changes, accesses via delegated paths, out-of-policy grants, graph/PIP errors, and revocation lag. Never disclose recipient lists or related grants to subjects lacking grant-management rights.
 
-## 15. Ma trận kiểm thử Delegated relationship
+## 15. Delegated relationship test matrix
 
-Thiết lập dữ liệu: tenant `alpha` và `beta`; Mai là owner `R42` tại alpha và có `report:share`; Bình là thành viên alpha, có clearance cần thiết; Lan là người khác trong alpha; `R99` thuộc alpha nhưng owner khác; `B17` thuộc beta. Mô hình áp dụng **direct read delegation**, thời hạn tối đa ba ngày và grant mất hiệu lực khi grantor mất quyền share/owner hiện hành.
+Data setup: tenants `alpha` and `beta`; Mai owns `R42` in alpha and holds `report:share`; Bình is an alpha member with required clearance; Lan is another person in alpha; `R99` is in alpha with a different owner; `B17` is in beta. Model applies **direct read delegation**, max three-day duration, and grants lapse when the grantor loses current share/owner rights.
 
-| ID | Tình huống | Kết quả cần chứng minh |
+| ID | Scenario | Expected outcome to verify |
 |---|---|---|
-| D01 | Mai tạo grant đọc R42 cho Bình, đúng tenant, hạn hợp lệ | Grant được tạo; audit ghi actor/resource/grantee |
-| D02 | Bình đọc R42 khi grant còn hiệu lực và đủ clearance | `Permit` cho `report:read` |
-| D03 | Bình cố `PATCH /reports/R42` bằng delegated_reader | `Deny`; không ghi |
-| D04 | Bình cố cấp grant cho Lan từ quyền đọc được ủy quyền | `Deny` vì không có `report:share` |
-| D05 | Mai muốn cấp `report:delete` qua API share-read | Từ chối/validation failure; không tạo grant |
-| D06 | Mai tạo grant cho user ngoài tenant alpha | Từ chối, không bỏ qua membership |
-| D07 | Admin beta tạo grant trên R42 alpha | Từ chối do tenant/resource scope |
-| D08 | Client ghi `resourceId=R99`, `grantorId=mai` trong body | Không thể khiến server cấp grant lên R99 |
-| D09 | Grant của R42 được dùng để đọc R99 | `Deny`, kể cả ID cùng định dạng |
-| D10 | Grant hết hạn hoặc chưa đến `validFrom` | Không có `Permit` |
-| D11 | Grant bị thu hồi sớm | Quyết định mới từ chối theo cam kết thu hồi |
-| D12 | Owner của R42 đổi từ Mai sang Tuấn | Grant cũ không còn hiệu lực trong policy mẫu |
-| D13 | Mai mất `report:share` nhưng vẫn là owner | Đường delegated bị chặn theo policy mẫu; owner trực tiếp xét riêng |
-| D14 | Bình bị loại khỏi alpha hoặc phiên hết hạn | Từ chối đọc, dù grant còn hàng trong DB |
-| D15 | R42 chuyển `normal` → `restricted`, Bình clearance thấp | Từ chối theo ABAC, không vì grant mà bỏ qua classification |
-| D16 | Role/membership/PIP không đọc được, schema grant lỗi | Fail closed, không giả định quyền hợp lệ |
-| D17 | Hai grant độc lập cho Bình; thu hồi một grant | Không vô hiệu hóa grant độc lập hợp lệ nếu policy cho nhiều đường |
-| D18 | Grant cha bị thu hồi trong mô hình ủy quyền nhiều tầng | Không còn đường hợp lệ cho grant con phụ thuộc |
-| D19 | Đồ thị có chu trình user/group/delegation | Không vòng lặp vô hạn, không tự cho phép vì cycle |
-| D20 | Tạo grant đồng thời lúc report đổi owner | Không commit grant trái thẩm quyền hiện hành |
-| D21 | Cache vẫn chứa `Permit` sau thu hồi | Tuân thủ giới hạn hiệu lực/invalidation, không rò dữ liệu |
-| D22 | Grant còn hạn nhưng user dùng export/download API | Chỉ được nếu có **permission export/download riêng** |
-| D23 | ID resource cục bộ trùng ở alpha và beta | Không trộn grant/cache giữa tenant |
-| D24 | User dò ID grant và gọi API xem/thu hồi của người khác | Không lộ metadata/grant ngoài quyền |
-| D25 | Callback/retry tạo grant lặp | Idempotency và audit không tạo nhiều quyền ngoài ý định |
+| D01 | Mai creates read grant on R42 for Bình, matching tenant, valid expiry | Grant created; audit records actor/resource/grantee |
+| D02 | Bình reads R42 while grant valid and clearance sufficient | `Permit` for `report:read` |
+| D03 | Bình attempts `PATCH /reports/R42` using `delegated_reader` | `Deny`; no write |
+| D04 | Bình attempts to grant Lan from delegated read access | `Deny` due to missing `report:share` |
+| D05 | Mai tries granting `report:delete` via share-read API | Reject/validation failure; no grant created |
+| D06 | Mai creates grant for user outside tenant alpha | Reject, do not bypass membership |
+| D07 | Beta admin creates grant on alpha's R42 | Reject due to tenant/resource scope |
+| D08 | Client puts `resourceId=R99`, `grantorId=mai` in body | Cannot trick server into granting on R99 |
+| D09 | Grant for R42 used to read R99 | `Deny`, even with identical ID format |
+| D10 | Grant expired or before `validFrom` | No `Permit` |
+| D11 | Grant revoked early | Subsequent decisions deny per revocation SLA |
+| D12 | Ownership of R42 changes from Mai to Tuấn | Old grant invalid under sample policy |
+| D13 | Mai loses `report:share` while still owner | Delegated path blocked under sample policy; direct owner evaluated separately |
+| D14 | Bình removed from alpha or session expired | Read denied despite grant row remaining in DB |
+| D15 | R42 changes `normal` → `restricted`, Bình has low clearance | Denied per ABAC; grant does not bypass classification |
+| D16 | Role/membership/PIP unreadable, malformed grant schema | Fail closed, never assume valid permission |
+| D17 | Two independent grants for Bình; one revoked | Does not invalidate remaining valid grant if policy permits multiple paths |
+| D18 | Parent grant revoked in multi-hop delegation model | No valid path remains for dependent child grants |
+| D19 | Graph contains user/group/delegation cycle | No infinite loop, no Permit from cycle |
+| D20 | Creating grant concurrently with report owner change | Does not commit grant violating current authority |
+| D21 | Cache still holds `Permit` after revocation | Respects validity bounds/invalidation; no data leak |
+| D22 | Unexpired grant used on export/download API | Allowed only with **dedicated export/download permission** |
+| D23 | Local resource IDs collide in alpha and beta | No cross-tenant grant/cache mixing |
+| D24 | User probes grant IDs to view/revoke others' grants | No unauthorized metadata/grant leakage |
+| D25 | Callback/retry creates duplicate grants | Idempotency and auditing prevent unintended extra permissions |
 
-### Unit test với policy TypeScript ở mục 10
+### Unit tests against the section 10 TypeScript policy
 
 ```ts
-// Giả định các kiểu và hàm của mục 10 được import trong Jest/Vitest.
+// Assumes types and functions from section 10 are imported in Jest/Vitest.
 const NOW = 1_800_000_000_000;
 const report: Report = {
   id: "R42",
@@ -751,14 +751,14 @@ expect(authorizeDirectReadGrant(
 ).effect).toBe("Permit");
 expect(authorizeDirectReadGrant(
   binh, mai, report, NOW + 60_000, NOW,
-).effect).toBe("Deny"); // Bình không phải owner
+).effect).toBe("Deny"); // Bình is not the owner
 expect(authorizeDirectReadGrant(
   { ...mai, rolesByTenant: { alpha: ["viewer"] } },
   binh, report, NOW + 60_000, NOW,
-).effect).toBe("Deny"); // thiếu quyền share
+).effect).toBe("Deny"); // missing share permission
 expect(authorizeDirectReadGrant(
   mai, { ...binh, sessionValid: false }, report, NOW + 60_000, NOW,
-).effect).toBe("Permit"); // người nhận không cần session đang mở khi cấp
+).effect).toBe("Permit"); // recipient need not have an active session at grant time
 
 expect(authorizeReportRead(binh, report, [grant], NOW).effect)
   .toBe("Permit");
@@ -782,41 +782,41 @@ expect(authorizeReportRead({
 }, report, [grant], NOW).effect).toBe("Deny");
 ```
 
-**Test đơn vị chỉ kiểm tra quyết định với dữ liệu được giả định là đáng tin.** Integration test phải xác nhận route share lấy actor từ session, nạp object/owner từ DB, kiểm tra entitlement PIP, ghi grant có điều kiện, index/tenant isolation, logic revocation thực tế, invalidation cache, đường download/export và kiểm tra kết quả database sau khi thất bại. Cần cả trường hợp `Permit` hợp lệ để không “đạt” chỉ vì hệ thống luôn trả `Deny`.
+**Unit tests evaluate decisions only on data assumed to be trusted.** Integration tests must confirm the share route reads actor from session, loads object/owner from DB, checks PIP entitlements, conditionally writes grants, enforces indexes/tenant isolation, executes real revocation logic, invalidates caches, checks download/export paths, and inspects DB state after failures. Include valid `Permit` cases so tests do not "pass" merely because the system always returns `Deny`.
 
-## 16. Bài tập tình huống
+## 16. Case study
 
-Một ứng dụng quản lý hồ sơ nội bộ có tenant `north` và `south`. An là owner hồ sơ `DOC-10` thuộc `north` và có quyền `document:share_read`. An cấp quyền đọc trong 48 giờ cho Bình, cùng tenant. Sau 12 giờ, Bình muốn:
+An internal records management app has tenants `north` and `south`. An owns record `DOC-10` in `north` and holds `document:share_read`. An grants 48-hour read access to Bình in the same tenant. Twelve hours later, Bình wants to:
 
-1. Gửi `POST /documents/DOC-10/delegations` để cấp quyền đọc cho Chi.
-2. Tải toàn bộ hồ sơ và tệp đính kèm qua `POST /documents/DOC-10/export`.
-3. Xem hồ sơ `DOC-11` trong cùng folder dù grant chỉ ghi `DOC-10`.
-4. Tiếp tục đọc `DOC-10` sau khi An bị chuyển sang tenant khác, owner của tài liệu chuyển sang Minh.
-5. Dùng một URL download cũ sau khi admin đã thu hồi grant.
+1. Send `POST /documents/DOC-10/delegations` to grant read access to Chi.
+2. Download the entire record and attachments via `POST /documents/DOC-10/export`.
+3. View record `DOC-11` in the same folder even though the grant names only `DOC-10`.
+4. Continue reading `DOC-10` after An moves to another tenant and document ownership transfers to Minh.
+5. Use an old download URL after an admin has revoked the grant.
 
-**Câu hỏi:**
+**Questions:**
 
-- Trong mô hình non-transitive, hành động (1) có được phép không? Điều kiện nào cần có nếu muốn hỗ trợ ủy quyền nhiều tầng?
-- Hành động (2) cần những permission độc lập nào? Đối tượng con/file đính kèm được cấp quyền theo chính sách nào?
-- Vì sao grant `DOC-10` không tự mở quyền `DOC-11`? Nếu có folder inheritance thì chính sách phải mô tả ra sao?
-- Khi owner thay đổi, cần xử lý đường grant và cache thế nào? Sự khác biệt giữa “thu hồi grant” và “thu hồi nội dung đã tải” là gì?
-- Hãy thiết kế bảy test HTTP/DB để chứng minh không có BOLA/IDOR khi client thay resource ID, grantee ID, tenant ID, thời hạn, depth, permission hoặc dùng grant cũ.
+- In a non-transitive model, is action (1) permitted? What conditions would be needed to support multi-hop delegation?
+- Which independent permissions does action (2) require? Under what policy are child objects/attachments authorized?
+- Why does a grant on `DOC-10` not automatically unlock `DOC-11`? If folder inheritance exists, how must policy specify it?
+- When the owner changes, how must grant paths and caches be handled? What is the difference between "revoking a grant" and "revoking already-downloaded content"?
+- Design seven HTTP/DB tests proving no BOLA/IDOR exists when a client swaps resource ID, grantee ID, tenant ID, duration, depth, permission, or uses an old grant.
 
-**Gợi ý:** Đọc không bao gồm chia sẻ tiếp, export hay đọc file con nếu chưa có policy rõ. Non-transitive chỉ cho Bình dùng quyền đọc `DOC-10`, không tạo grant khác. Khi owner/tenant/ACL thay đổi, xác minh lại nguồn thẩm quyền, kết hợp revocation và cache invalidation. Link ký thường có hiệu lực đến hạn nếu không có biện pháp thu hồi bổ sung; không thể lấy lại mọi bản sao file đã được tải.
+**Hints:** Reading does not include re-sharing, exporting, or reading child files unless explicitly defined by policy. Non-transitive allows Bình only to use read access on `DOC-10`, not create new grants. When owner/tenant/ACL changes, re-verify the source of authority combined with revocation and cache invalidation. Signed links remain valid until expiration without additional revocation controls; already-downloaded file copies cannot be reclaimed.
 
-## 17. Checklist thiết kế và ghi nhớ
+## 17. Design checklist and key takeaways
 
-Trước khi triển khai delegated relationship, xác nhận:
+Before deploying delegated relationships, confirm:
 
-1. **Canonical resource, action, tenant và subject:** mọi identity/relationship dùng nguồn đáng tin, không lấy grantor hoặc tenant từ body.
-2. **Can delegate khác can use:** chỉ actor được cấp riêng quyền share/delegate mới được tạo grant, trên đúng đối tượng mà họ còn thẩm quyền.
-3. **Không khuếch đại quyền:** giới hạn action, resource, trường, tenant, thời gian, người nhận và độ sâu; mặc định không cho ủy quyền tiếp.
-4. **Nguồn thẩm quyền hiện hành:** policy nói rõ grant còn hiệu lực thế nào khi owner, role, membership, classification hoặc policy thay đổi.
-5. **Đúng đời sống grant:** tạo, dùng, gia hạn, thu hồi, hết hạn, audit và cache đều có trạng thái/điều kiện rõ.
-6. **Graph evaluation có giới hạn:** tránh chu trình, chuỗi ủy quyền vô hạn, query tốn tài nguyên hoặc fail open khi timeout.
-7. **Dữ liệu nhiều tenant:** grant/resource/membership và cache key luôn xét tenant; cross-tenant sharing chỉ qua policy riêng.
-8. **Bảo vệ mọi API:** read, update, export, nested resolver, batch, job và file download không suy thêm quyền từ delegated_reader.
-9. **Fail closed:** khi thiếu nguồn PIP, thiếu attribute bắt buộc hoặc kết quả `Indeterminate`, PEP không cho thực hiện hành động.
-10. **Kiểm thử đường lỗi thật:** so sánh response, thay đổi DB/job, audit, cache sau revocation và hành vi đồng thời; không chỉ test hàm tính quyền.
+1. **Canonical resource, action, tenant, and subject:** all identities/relationships come from trusted sources; never take grantor or tenant from the body.
+2. **Can delegate differs from can use:** only actors explicitly granted share/delegate permissions may create grants, on exact objects over which they still hold authority.
+3. **No privilege amplification:** bound actions, resources, fields, tenants, durations, recipients, and depth; disallow re-delegation by default.
+4. **Current authority source:** policy clearly states how grants remain valid when owner, role, membership, classification, or policy changes.
+5. **Complete grant lifecycle:** creation, usage, extension, revocation, expiration, auditing, and caching all have explicit states/conditions.
+6. **Bounded graph evaluation:** prevent cycles, unbounded delegation chains, expensive queries, or fail-open on timeouts.
+7. **Multi-tenant data:** grants/resources/memberships and cache keys always check tenant; cross-tenant sharing goes only through a dedicated policy.
+8. **Protect every API:** read, update, export, nested resolvers, batch, jobs, and file downloads do not infer extra rights from `delegated_reader`.
+9. **Fail closed:** when PIP sources are missing, mandatory attributes are absent, or results are `Indeterminate`, PEP blocks execution.
+10. **Test real failure paths:** inspect responses, DB/job changes, audits, post-revocation caches, and concurrent behavior; do not test only pure decision functions.
 
-**Ghi nhớ:** **Delegated relationship** là một **đường quan hệ có điều kiện** từ người có thẩm quyền tới người nhận trên tài nguyên/phạm vi nhất định. Nó không phải chuyển quyền sở hữu, không phải role toàn cục và không tự cho phép tiếp tục ủy quyền. Muốn quyết định an toàn, PDP phải xác minh đường quan hệ hiện hành cùng subject, action, resource, tenant, context và các ràng buộc ABAC; PEP chỉ thực thi khi mọi điều kiện đều thỏa. Quyền ủy quyền hẹp, thời hạn rõ, thu hồi nhất quán, đánh giá đồ thị có giới hạn và kiểm thử BOLA/IDOR là nền tảng để ReBAC vận hành an toàn.
+**Key takeaway:** A **delegated relationship** is a **conditional relationship path** from an authorized grantor to a recipient on a defined resource/scope. It is neither ownership transfer, nor a global role, nor an automatic right to re-delegate. To make safe decisions, the PDP must verify the active relationship path alongside subject, action, resource, tenant, context, and ABAC constraints; the PEP executes only when all conditions pass. Narrow delegation rights, explicit expirations, consistent revocation, bounded graph evaluation, and BOLA/IDOR testing are the foundation for operating ReBAC safely.

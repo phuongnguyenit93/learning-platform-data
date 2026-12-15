@@ -1,54 +1,54 @@
-# Tách quyền xem, sửa, xuất và xóa
+# Separating view, edit, export, and delete permissions
 
-Một nhân viên hỗ trợ được phép **xem** tên và email của học viên để trả lời yêu cầu đăng nhập. Nếu hệ thống dùng duy nhất vai trò `student_admin` cho mọi thao tác, nhân viên này có thể vô tình được phép **sửa** điểm, **xuất** toàn bộ danh sách học viên của trường hoặc **xóa** hồ sơ chứng chỉ. Ngược lại, một học viên có quyền yêu cầu xóa dữ liệu của mình không có nghĩa người đó có thể gọi thẳng lệnh xóa mọi bản ghi, bao gồm dữ liệu của người khác hoặc các dữ liệu cần giữ theo điều kiện pháp luật.
+A support agent is permitted to **view** a learner's name and email to answer a login request. If the system uses a single `student_admin` role for all operations, that agent might inadvertently gain permission to **edit** grades, **export** the school's entire learner roster, or **delete** certificate records. Conversely, a learner having the right to request erasure of their data does not mean they can directly invoke deletion across every table, including others' data or records retained under legal obligations.
 
-Bài thuộc chương **Truy cập và ủy quyền** của module **SECURITY_DATA_PROTECTION_PRIVACY**. Chủ đề **tách quyền xem, sửa, xuất và xóa** (*action-level authorization / separation of privileges*) xem việc tiếp cận dữ liệu cá nhân là chuỗi quyết định theo **người thực hiện, hành động, tài nguyên, bản ghi, trường dữ liệu, mục đích, tenant, ngữ cảnh và vòng đời**. Đây là thành phần quan trọng của Privacy by Design, giới hạn mục đích, tối thiểu hóa, minh bạch, quản lý chia sẻ, lưu giữ/xóa dữ liệu, thực hiện quyền chủ thể và đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Access and Authorization** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module. **Separating view, edit, export, and delete permissions** (*action-level authorization / separation of privileges*) treats personal data access as a chain of decisions across **actor, action, resource, record, data fields, purpose, tenant, context, and lifecycle**. It is a core building block of Privacy by Design, purpose limitation, minimization, transparency, sharing governance, retention/deletion, subject rights, and privacy impact assessments.
 
-> **Nguyên tắc:** Quyền **xem** không kéo theo quyền **sửa**; quyền **sửa** không kéo theo quyền **xuất hàng loạt**; quyền **xuất** không kéo theo quyền **xóa**. Một người có thể được phép xem **một vài trường của một bản ghi trong một nhiệm vụ** nhưng bị từ chối bốn hành động tương tự trên bản ghi, tenant hoặc mục đích khác. **Mỗi hành động cần được cấp, thực thi và kiểm chứng độc lập.**
+> **Principle:** Permission to **view** does not imply permission to **edit**; permission to **edit** does not imply permission to **bulk export**; permission to **export** does not imply permission to **delete**. Someone may be permitted to view **a few fields of one record for one task** while being denied all four similar actions on another record, tenant, or purpose. **Every action must be granted, enforced, and verified independently.**
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt rõ **xem, sửa, xuất, xóa** theo khả năng tác động đến tính bí mật, toàn vẹn, tính sẵn có, quyền của chủ thể và luồng dữ liệu.
-2. Thiết kế ma trận quyền tối thiểu cho học viên, giảng viên, hỗ trợ, học vụ, phân tích, bảo mật, nhân sự phụ trách quyền riêng tư và tài khoản dịch vụ.
-3. Kết hợp **RBAC**, **ABAC**, **ReBAC**, **scope theo tenant**, kiểm tra sở hữu đối tượng và **purpose binding** để tránh cấp quyền quá rộng.
-4. Phân biệt **xác thực** (*authentication*), **ủy quyền** (*authorization*), **điều kiện pháp lý để xử lý** và **đồng ý** khi áp dụng.
-5. Đặt điểm kiểm soát quyền tại API, service, query, job nền, data warehouse, object storage và nhà cung cấp; không dựa vào việc ẩn nút trên UI.
-6. Thiết kế màn hình **xem tối thiểu**, luồng **sửa có đối chiếu**, **xuất có phạm vi/kiểm soát đầu ra**, **xóa qua workflow với trạng thái và ngoại lệ**.
-7. Áp dụng **separation of duties**, phê duyệt hai người, quyền tạm thời và break-glass theo mức rủi ro.
-8. Xây log kiểm toán đủ giải trình nhưng không sao chép nội dung cá nhân vào audit.
-9. Kiểm thử lỗi BOLA/IDOR, BFLA, phân quyền theo trường, mass assignment, bulk export, cross-tenant, stale token, replay và restore.
-10. Giải thích vì sao **một chủ thể có quyền yêu cầu xóa** khác với **quyền hệ thống thực thi thao tác DELETE**, và vì sao một lệnh xóa thành công chưa chứng minh đã xóa đúng phạm vi ở mọi đích.
+1. Clearly distinguish **view, edit, export, and delete** by their impacts on confidentiality, integrity, availability, subject rights, and data flows.
+2. Design a least-privilege matrix for learners, instructors, support, academic affairs, analysts, security, privacy personnel, and service accounts.
+3. Combine **RBAC**, **ABAC**, **ReBAC**, **tenant scoping**, object ownership checks, and **purpose binding** to prevent overbroad grants.
+4. Distinguish **authentication**, **authorization**, **lawful processing conditions**, and **consent** where applicable.
+5. Place enforcement checks at APIs, services, queries, background jobs, data warehouses, object storage, and vendors; never rely on hiding UI buttons.
+6. Design **minimal view** screens, **reconciled edit** flows, **scoped/output-controlled exports**, and **workflow-driven deletions with statuses and exceptions**.
+7. Apply **separation of duties**, two-person approval, temporary access, and break-glass commensurate with risk.
+8. Build audit logs sufficient for accountability without copying personal content into audits.
+9. Test BOLA/IDOR, BFLA, field-level authorization, mass assignment, bulk export, cross-tenant, stale tokens, replay, and restores.
+10. Explain why **a subject's right to request erasure** differs from **system permission to run DELETE**, and why one successful delete command does not prove complete removal across all destinations.
 
-## 2. Tại sao phải tách từng hành động?
+## 2. Why must each action be separated?
 
-Một khóa quyền chung như `can_manage_students=true` che giấu nhiều nguy cơ:
+A catch-all permission flag like `can_manage_students=true` hides multiple hazards:
 
-| Tác vụ người dùng cần | Quyền đúng mức | Nguy cơ khi cấp “quản lý tất cả” |
+| Task the user needs | Right-sized permission | Risk of granting "manage all" |
 | --- | --- | --- |
-| Hỗ trợ xác minh tài khoản | Xem một số trường, theo ticket và tenant | Sửa điểm hoặc xuất dữ liệu không cần |
-| Giảng viên chấm bài | Xem bài lớp mình và sửa điểm trong thời hạn | Xem học viên trường khác hoặc xóa chứng chỉ |
-| Học vụ cấp lại chứng chỉ | Xem hồ sơ và tạo yêu cầu sửa có kiểm soát | Sửa/xóa trực tiếp lịch sử đã cấp |
-| Nhà phân tích xem xu hướng | Xem metric tổng hợp theo scope | Drill-down sang email, bài nộp hoặc xuất toàn kho |
-| Chủ thể yêu cầu bản sao dữ liệu | Khởi tạo yêu cầu và nhận kết quả đã duyệt | Tự tải hồ sơ của người khác |
-| Nhân sự privacy xử lý yêu cầu xóa | Phân loại/duyệt phạm vi yêu cầu | Có quyền DBA xóa mọi bảng |
-| SRE khôi phục sự cố | Quyền hạ tầng tạm thời | Vô tình thay đổi nội dung hồ sơ nghiệp vụ |
+| Support verifies an account | View select fields, scoped by ticket and tenant | Unneeded grade edits or data exports |
+| Instructor grades work | View own class submissions and edit grades within window | Viewing other schools' learners or deleting certificates |
+| Academic affairs reissues certificates | View profile and create controlled edit request | Directly altering or deleting issued history |
+| Analyst views trends | View scoped aggregate metrics | Drilling down to emails, submissions, or exporting full warehouse |
+| Subject requests data copy | Initiate request and download approved result | Self-downloading others' profiles |
+| Privacy staff handles erasure request | Triage/approve request scope | Holding DBA rights to drop any table |
+| SRE recovers an incident | Temporary infrastructure rights | Accidentally altering business profile records |
 
-Không tách quyền làm tăng **blast radius**: một tài khoản bị chiếm, một lỗi API hoặc một thao tác nhầm sẽ ảnh hưởng nhiều người hơn.
+Failing to separate actions increases the **blast radius**: one compromised account, one API flaw, or one mistake impacts far more people.
 
-### 2.1. Bốn kiểu tác động
+### 2.1. Four types of impact
 
-- **Xem** (*view/read*): làm lộ thông tin; một lượt xem cũng có thể xâm phạm quyền riêng tư dù không thay đổi dữ liệu.
-- **Sửa** (*edit/update*): làm thay đổi tính đúng đắn của thông tin, điểm, quyền, trạng thái đồng ý hoặc kết quả học vụ.
-- **Xuất** (*export/download/share*): đưa dữ liệu ra một ranh giới kiểm soát khác, có thể nhân bản hàng loạt và kéo theo nghĩa vụ bên nhận.
-- **Xóa** (*delete/erase/destroy*): gây mất dữ liệu hoặc ngừng khả năng phục hồi; nếu thiếu kiểm soát có thể ảnh hưởng quyền chứng minh, lưu giữ và tính sẵn có.
+- **View** (*view/read*): exposes information; even a single read can infringe privacy without modifying any data.
+- **Edit** (*edit/update*): alters accuracy of profiles, grades, permissions, consent states, or academic records.
+- **Export** (*export/download/share*): moves data across a different control boundary, enabling bulk duplication and carrying recipient obligations.
+- **Delete** (*delete/erase/destroy*): removes data or stops recoverability; without controls, it can harm evidentiary rights, retention duties, and availability.
 
-Rủi ro không luôn tăng tuyến tính từ xem đến xóa: **xuất 100.000 hồ sơ** có thể gây hậu quả lớn hơn sửa một trường; xóa một bản ghi chưa chắc nghiêm trọng hơn **xem dữ liệu sức khỏe nhạy cảm**. Phân quyền phải xem **hành động × độ nhạy × phạm vi × hậu quả**.
+Risk does not always scale linearly from view to delete: **exporting 100,000 profiles** can cause greater harm than editing one field; deleting one record is not necessarily worse than **viewing sensitive health data**. Authorization must weigh **action × sensitivity × scope × consequence**.
 
-## 3. Mô hình ủy quyền: ai làm gì trên dữ liệu nào vì sao?
+## 3. Authorization model: who does what on which data and why?
 
-Một quyết định cấp quyền cần tối thiểu:
+An authorization decision requires at minimum:
 
 ```text
 ALLOW only if:
@@ -62,120 +62,120 @@ ALLOW only if:
   OTHERWISE DENY
 ```
 
-Đây là mô hình thiết kế, không phải một công thức thay thế luật. **Được cấp quyền kỹ thuật không tự có nghĩa hoạt động xử lý dữ liệu cá nhân là hợp pháp**. Một người có role `marketing_analyst` có thể bị chặn khi dùng bảng điểm cho quảng cáo dù nhóm IAM của người đó được gán một quyền đọc warehouse rộng.
+This is a design model, not a formula replacing law. **Technical permission does not automatically make personal data processing lawful.** Someone holding `marketing_analyst` may be blocked from using grade tables for ads even if their IAM group holds broad warehouse read privileges.
 
-### 3.1. Phân biệt các câu hỏi
+### 3.1. Distinguishing the questions
 
-| Thuật ngữ | Câu hỏi | Không nên nhầm với |
+| Term | Question | Do not confuse with |
 | --- | --- | --- |
-| Authentication | “Bạn là ai?” | “Bạn có quyền sửa điểm không?” |
-| Authorization | “Bạn được làm hành động này trên đối tượng này không?” | “Mục đích xử lý đã hợp lệ chưa?” |
-| Purpose/lawful review | “Hoạt động dữ liệu theo mục đích này đủ điều kiện không?” | “Người gọi có quyền export không?” |
-| Consent khi áp dụng | “Chủ thể đồng ý với phạm vi mục đích nào, còn hiệu lực không?” | “Người quản trị có quyền truy cập?” |
-| Ownership/relationship | “Bạn có quan hệ nào với đối tượng?” | “Biết ID của đối tượng” |
-| Workflow approval | “Thao tác rủi ro cao đã qua bước phê duyệt chưa?” | “JWT chứa chữ admin” |
+| Authentication | "Who are you?" | "Can you edit grades?" |
+| Authorization | "Can you perform this action on this object?" | "Is the processing purpose lawful?" |
+| Purpose/lawful review | "Does the data activity for this purpose meet conditions?" | "Does the caller have export rights?" |
+| Consent where applicable | "Which purpose scope did the subject consent to, and is it valid?" | "Does an admin have access rights?" |
+| Ownership/relationship | "What relationship do you have to the object?" | "Knowing the object's ID" |
+| Workflow approval | "Did the high-risk operation pass approval?" | "JWT contains the word admin" |
 
-Một hệ thống cần trả lời **tất cả câu hỏi liên quan**, thay vì dùng một checkbox hoặc một JWT role để quyết định mọi thứ.
+A system must answer **all relevant questions**, rather than letting one checkbox or one JWT role decide everything.
 
-## 4. Nguyên tắc pháp lý và thực hành tham chiếu
+## 4. Legal principles and reference practices
 
-### 4.1. Việt Nam
+### 4.1. Vietnam
 
-**Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15**, có hiệu lực từ **01/01/2026**, là cơ sở để đánh giá hoạt động sử dụng dữ liệu cá nhân theo trường hợp:
+**Personal Data Protection Law No. 91/2025/QH15**, effective **01/01/2026**, provides the basis for evaluating personal data usage per scenario:
 
-- **Điều 4** quy định các quyền của chủ thể dữ liệu cá nhân, trong đó có những quyền liên quan biết, đồng ý, truy cập, chỉnh sửa, yêu cầu xóa theo điều kiện pháp luật.
-- **Điều 9** quy định sự đồng ý khi là điều kiện áp dụng: chủ thể cần biết rõ phạm vi, mục đích, các bên và quyền liên quan; đồng ý phải rõ, cụ thể và theo từng mục đích; im lặng không là đồng ý.
-- **Điều 18** đề cập hoạt động lưu trữ, truy cập, truy xuất và các hoạt động khác tác động tới dữ liệu cá nhân theo pháp luật, thỏa thuận và các quy định liên quan.
-- **Điều 19** quy định những trường hợp xử lý không cần sự đồng ý theo điều kiện cụ thể. Không tự gán một mục đích vào ngoại lệ.
-- **Điều 37** đặt trách nhiệm của các bên về biện pháp quản lý/kỹ thuật, quyết định mục đích, bảo đảm quyền chủ thể và ngăn chặn thu thập trái phép.
+- **Article 4** specifies data subject rights, including rights related to knowledge, consent, access, rectification, and requesting erasure subject to statutory conditions.
+- **Article 9** governs consent where applicable: subjects must clearly know scope, purpose, parties, and related rights; consent must be clear, specific, and per purpose; silence is not consent.
+- **Article 18** addresses storage, access, retrieval, and other operations affecting personal data in accordance with law, agreements, and related regulations.
+- **Article 19** sets specific cases where processing does not require consent under strict conditions. Never shoehorn an arbitrary purpose into an exception.
+- **Article 37** assigns parties responsibilities for management/technical measures, determining purposes, safeguarding subject rights, and preventing unauthorized collection.
 
-**Nghị định 356/2025/NĐ-CP** hướng dẫn thi hành Luật, có thể liên quan đến thực hiện quyền, tổ chức biện pháp bảo vệ và đánh giá tác động tùy hoạt động. **Luật không quy định trực tiếp một bảng RBAC 4 cột áp dụng cho mọi ứng dụng**; tách quyền là biện pháp kỹ thuật/quản trị giúp thực thi trách nhiệm theo mức rủi ro.
+**Decree 356/2025/NĐ-CP** guides implementation of the Law, and may relate to exercising rights, organizing safeguards, and impact assessments depending on the activity. **The law does not mandate a single 4-column RBAC table for every app**; separating permissions is a technical/governance measure helping fulfill accountability commensurate with risk.
 
-### 4.2. GDPR và chuẩn kỹ thuật
+### 4.2. GDPR and technical standards
 
-Theo **GDPR**, nếu có phạm vi áp dụng:
+Under **GDPR**, where applicable:
 
-- **Điều 5(1)(b), (c), (e), (f)** liên quan giới hạn mục đích, tối thiểu hóa, lưu giữ và bảo mật.
-- **Điều 5(2)** về trách nhiệm giải trình.
-- **Điều 6/9** về căn cứ/điều kiện xử lý và dữ liệu đặc biệt.
-- **Điều 25** về bảo vệ dữ liệu theo thiết kế và mặc định, trong đó khả năng truy cập phải được giới hạn theo từng mục đích.
-- **Điều 32** về các biện pháp kỹ thuật/tổ chức phù hợp mức rủi ro, bảo đảm tính bí mật, toàn vẹn và khả dụng.
-- **Điều 12–23** về thông tin và quyền chủ thể, với các điều kiện/ngoại lệ tương ứng.
+- **Article 5(1)(b), (c), (e), (f)** address purpose limitation, minimization, storage limitation, and security.
+- **Article 5(2)** covers accountability.
+- **Articles 6/9** govern lawful bases/conditions for processing and special categories of data.
+- **Article 25** covers data protection by design and by default, under which accessibility must be limited per purpose.
+- **Article 32** covers technical/organizational measures appropriate to risk, ensuring confidentiality, integrity, and availability.
+- **Articles 12–23** govern transparency and data subject rights, with corresponding conditions/exceptions.
 
-**OWASP Authorization Cheat Sheet** khuyến nghị cấp quyền tối thiểu, **deny by default**, kiểm tra ủy quyền trên mọi request và thực thi ở backend. **OWASP API Security Top 10 — API1:2023 BOLA** cảnh báo nguy cơ dùng ID của đối tượng khác để đọc, sửa hoặc xóa tài nguyên. **NIST SP 800-53 Rev. 5** có các kiểm soát **AC-3** (access enforcement), **AC-5** (separation of duties), **AC-6** (least privilege).
+**OWASP Authorization Cheat Sheet** recommends least privilege, **deny by default**, checking authorization on every request, and backend enforcement. **OWASP API Security Top 10 — API1:2023 BOLA** warns against using another object's ID to read, modify, or delete resources. **NIST SP 800-53 Rev. 5** includes controls **AC-3** (access enforcement), **AC-5** (separation of duties), and **AC-6** (least privilege).
 
-**Phân biệt:** Luật Việt Nam và GDPR là khung pháp lý khác nhau; OWASP/NIST là hướng dẫn kiểm soát, không phải “giấy chứng nhận tuân thủ”. Mục tiêu của bài là chuyển yêu cầu bảo vệ quyền riêng tư thành các quyết định ủy quyền có thể kiểm thử.
+**Distinction:** Vietnamese law and GDPR are distinct legal frameworks; OWASP/NIST are control guidelines, not "compliance certificates". This lesson translates privacy requirements into testable authorization decisions.
 
-## 5. Phân loại tài nguyên và độ nhạy trước khi cấp quyền
+## 5. Classifying resources and sensitivity before granting access
 
-Tách hành động chỉ hiệu quả khi biết **cái gì được bảo vệ**.
+Separating actions works only when you know **what is being protected**.
 
-| Nhóm dữ liệu/tài nguyên | Ví dụ | Cân nhắc khi cấp quyền |
+| Data/resource group | Examples | Access considerations |
 | --- | --- | --- |
-| Tài khoản cơ bản | Email, ID đăng nhập, trạng thái xác thực | Người dùng tự xem một phần; Support xem hạn chế |
-| Hồ sơ liên hệ | Số điện thoại, địa chỉ, liên hệ khẩn cấp | Không mở cho mọi giảng viên |
-| Ghi danh | Lớp, môn, khóa | Scope lớp/tenant và vai trò nghiệp vụ |
-| Bài nộp cá nhân | File, nội dung tự do, metadata | Có thể chứa dữ liệu của nhiều người |
-| Điểm/chứng chỉ | Điểm, lịch sử sửa, chứng nhận | Tính toàn vẹn và phê duyệt sửa cao |
-| Consent/preferences | Lựa chọn theo mục đích, version, evidence | Không cho nhân viên tự bật thay chủ thể |
-| Yêu cầu quyền | DSAR, trạng thái, xác minh và kết quả | Có thể chứa hồ sơ nhạy cảm, truy cập hẹp |
-| Log/sự kiện | IP, ID, lỗi, event | Có thể vẫn là dữ liệu cá nhân |
-| Báo cáo/warehouse | Raw, pseudonym, aggregate | Cấp theo độ định danh, mục đích và khả năng suy luận |
-| Hồ sơ trẻ em/nhạy cảm | Dữ liệu học viên nhỏ tuổi hoặc sức khỏe | Phân quyền/bảo vệ bổ sung theo điều kiện áp dụng |
-| Backup, key, crosswalk | Snapshot, khóa ánh xạ ID | Quyền hạ tầng không đồng nhất quyền nghiệp vụ |
+| Basic account | Email, login ID, auth status | Users view partially; Support views limited |
+| Contact profile | Phone, address, emergency contact | Not open to all instructors |
+| Enrollment | Class, subject, course | Scoped by class/tenant and business role |
+| Individual submissions | Files, free text, metadata | May contain data of multiple people |
+| Grades/certificates | Scores, edit history, certificates | High integrity and edit-approval needs |
+| Consent/preferences | Per-purpose choices, versions, evidence | Staff must not toggle on behalf of subjects |
+| Rights requests | DSARs, status, verification, outputs | May hold sensitive files; narrow access |
+| Logs/events | IPs, IDs, errors, events | May still constitute personal data |
+| Reports/warehouse | Raw, pseudonymized, aggregate | Grant by identifiability, purpose, and inference risk |
+| Children/sensitive records | Minor learner or health data | Extra access limits/protections per applicable conditions |
+| Backups, keys, crosswalks | Snapshots, ID-mapping keys | Infra rights do not equal business rights |
 
-**Một object có thể gồm nhiều mức dữ liệu.** Xem bản ghi học viên không có nghĩa xem được trường ghi chú sức khỏe hay ticket hỗ trợ; sửa tên hiển thị không có nghĩa sửa điểm; xuất bảng tổng hợp không có nghĩa xuất raw rows.
+**One object can span multiple data tiers.** Viewing a learner record does not mean viewing health notes or support tickets; editing a display name does not mean editing grades; exporting a summary table does not mean exporting raw rows.
 
-## 6. Ma trận hành động: xem, sửa, xuất, xóa
+## 6. Action matrix: view, edit, export, delete
 
-| Hành động | Đơn vị kiểm soát | Rủi ro chính | Yêu cầu kiểm tra tối thiểu |
+| Action | Unit of control | Primary risk | Minimum verification required |
 | --- | --- | --- | --- |
-| **VIEW** | Resource, record, field, row, tenant | Tiết lộ nội dung không phù hợp | Quan hệ với đối tượng, purpose, field projection |
-| **EDIT** | Record, danh sách trường, phiên bản | Sai lệch dữ liệu, vượt thẩm quyền | Quyền update riêng, allowlist field, version/source-of-truth |
-| **EXPORT** | Dataset, phạm vi rows/fields, format, recipient | Sao chép hàng loạt và mất kiểm soát downstream | Export privilege riêng, purpose, volume, approval khi cần, expiry |
-| **DELETE** | Đối tượng, loại xóa, retention, destinations | Mất dữ liệu, xóa sai người, không đủ đích | Quyền riêng, scope, workflow, ngoại lệ, đối soát |
+| **VIEW** | Resource, record, field, row, tenant | Inappropriate disclosure | Relationship to object, purpose, field projection |
+| **EDIT** | Record, field list, version | Data corruption, exceeding authority | Separate update right, field allowlist, version/source-of-truth |
+| **EXPORT** | Dataset, row/field scope, format, recipient | Bulk duplication and lost downstream control | Dedicated export privilege, purpose, volume, approval if needed, expiry |
+| **DELETE** | Object, delete type, retention, destinations | Data loss, wrong person deleted, missed destinations | Separate right, scope, workflow, exceptions, reconciliation |
 
-### 6.1. Một số quyền phụ không được gộp
+### 6.1. Sub-permissions that must not be merged
 
-- `VIEW_LIST` khác `VIEW_DETAIL` hoặc `VIEW_SENSITIVE_FIELD`.
-- `EDIT_PROFILE` khác `EDIT_GRADE`, `EDIT_CONSENT` hay `EDIT_ROLE`.
-- `EXPORT_AGGREGATE` khác `EXPORT_PERSONAL_ROWS` và `EXPORT_BULK`.
-- `REQUEST_DELETE` khác `APPROVE_ERASURE`, `EXECUTE_ERASURE` và `PURGE_BACKUP`.
-- `READ_AUDIT` khác `CHANGE_POLICY`; người sửa policy không nên mặc định sửa audit evidence.
-- `DOWNLOAD_OWN_DATA` theo quy trình quyền chủ thể khác với export nội bộ danh sách toàn lớp.
+- `VIEW_LIST` differs from `VIEW_DETAIL` or `VIEW_SENSITIVE_FIELD`.
+- `EDIT_PROFILE` differs from `EDIT_GRADE`, `EDIT_CONSENT`, or `EDIT_ROLE`.
+- `EXPORT_AGGREGATE` differs from `EXPORT_PERSONAL_ROWS` and `EXPORT_BULK`.
+- `REQUEST_DELETE` differs from `APPROVE_ERASURE`, `EXECUTE_ERASURE`, and `PURGE_BACKUP`.
+- `READ_AUDIT` differs from `CHANGE_POLICY`; policy editors should not edit audit evidence by default.
+- `DOWNLOAD_OWN_DATA` under subject rights differs from internally exporting an entire class roster.
 
-Một hệ thống phức tạp có thể cần vài chục action IDs nhưng **không nên tạo quyền quá nhỏ vô nghĩa**. Hãy dựa trên rủi ro và nhiệm vụ thực, giữ tên quyền nhất quán, có owner và test.
+A complex system may need dozens of action IDs, yet **should not create pointlessly tiny permissions**. Base them on real risk and tasks, keep names consistent, and maintain owners and tests.
 
-## 7. Ma trận quyền theo vai trò của nền tảng học
+## 7. Role-based permission matrix for a learning platform
 
-Bảng dưới là **ví dụ thiết kế cần được đánh giá**, không phải phán quyết pháp lý. Dấu “✓” luôn đi kèm **tenant, lớp, loại dữ liệu và mục đích**.
+The table below is a **design example needing evaluation**, not a legal ruling. Every "✓" implies **tenant, class, data category, and purpose constraints**.
 
-| Vai trò | Xem | Sửa | Xuất | Xóa |
+| Role | View | Edit | Export | Delete |
 | --- | --- | --- | --- | --- |
-| Học viên | Hồ sơ/bài/điểm của mình được phép xem | Một số trường cá nhân tự quản lý | Yêu cầu/tải bản sao của mình theo quy trình | Gửi yêu cầu, không thực thi xóa trực tiếp |
-| Giảng viên | Bài nộp/tiến độ của lớp được phân công | Điểm trong quy trình/thời hạn | Báo cáo lớp được phép, không mặc định raw export | Không xóa hồ sơ chứng chỉ |
-| Nhân viên hỗ trợ | Trường hạn chế theo ticket | Sửa một số trường với xác minh | Không mặc định; có quy trình riêng nếu cần | Tiếp nhận yêu cầu, không tự xóa |
-| Học vụ | Hồ sơ khóa/chứng chỉ thuộc scope | Chỉnh sửa học vụ có audit/phê duyệt | Báo cáo được duyệt theo lớp/kỳ | Yêu cầu lưu giữ/xóa qua workflow |
-| Nhà phân tích | Aggregate/pseudonym theo datamart được duyệt | Không sửa source of truth | Aggregate theo output policy | Không xóa hồ sơ vận hành |
-| Marketing | Danh sách theo mục đích đã duyệt | Preference workflow có thẩm quyền giới hạn | Export được duyệt theo mục đích/căn cứ | Không xóa hồ sơ học tập |
-| Privacy/DSAR handler | Hồ sơ cần thiết cho case đã xác minh | Điều phối yêu cầu sửa theo owner | Trả dữ liệu cho đúng chủ thể theo scope được xét | Phân loại/điều phối xóa, không DBA đặc quyền |
-| Security/SRE | Log/metadata phục vụ nhiệm vụ | Hạ tầng/config được phép | Log tối thiểu khi ứng cứu có kiểm soát | Recovery/purge theo runbook, không sửa điểm |
-| Data owner | Xem chỉ số và dữ liệu trong nhiệm vụ | Phê duyệt thay đổi theo quyền | Phê duyệt export theo chính sách | Duyệt retention/erasure theo quy trình |
-| Tài khoản dịch vụ | Dataset tối thiểu cho chức năng | Chỉ bảng/trường cần thiết | Chỉ đích được duyệt | Chỉ thao tác lifecycle được giao |
+| Learner | Own permitted profile/work/scores | Certain self-managed personal fields | Request/download own copy per workflow | Submit request, no direct hard delete |
+| Instructor | Assigned class submissions/progress | Grades within workflow/window | Permitted class reports, no raw export by default | Never delete certificate records |
+| Support agent | Limited fields per ticket | Edit select fields with verification | Not by default; separate workflow if needed | Intake request, never self-delete |
+| Academic affairs | Scoped course/certificate records | Academic edits with audit/approval | Approved reports by class/term | Request retention/erasure via workflow |
+| Analyst | Aggregates/pseudonyms in approved datamart | Never edit source of truth | Aggregates per output policy | Never delete operational records |
+| Marketing | Lists for approved purposes | Limited preference workflows | Exports approved per purpose/basis | Never delete learning records |
+| Privacy/DSAR handler | Records needed for verified case | Coordinate corrections via owners | Deliver data to exact subject per evaluated scope | Triage/coordinate erasure, no DBA superuser |
+| Security/SRE | Logs/metadata for task | Permitted infra/configs | Minimal logs under controlled incident response | Recovery/purge per runbook, never edit grades |
+| Data owner | View metrics and data within task | Approve changes per authority | Approve exports per policy | Approve retention/erasure per workflow |
+| Service account | Minimal dataset for function | Only needed tables/fields | Only approved destinations | Only assigned lifecycle operations |
 
-### 7.1. Không gắn toàn bộ quyền vào một role “admin”
+### 7.1. Never bundle all permissions into an "admin" role
 
-**Platform admin** quản lý hệ thống không tự đương nhiên cần đọc bài nộp, xem ghi chú sức khỏe, sửa điểm hoặc tải danh sách học viên. **Tenant admin** của trường A không được có quyền trên trường B. **Database admin** có khả năng kỹ thuật rộng cần lớp phòng vệ, giám sát và quy trình riêng; không nên xem đó là quyền nghiệp vụ thông thường.
+A **Platform admin** managing systems does not automatically need to read submissions, view health notes, edit grades, or download learner lists. School A's **Tenant admin** must have zero access to School B. A **Database admin** with broad technical capability requires guardrails, monitoring, and dedicated processes—not treating it as a normal business permission.
 
-## 8. RBAC, ABAC, ReBAC và nguyên tắc cấp quyền tối thiểu
+## 8. RBAC, ABAC, ReBAC, and least privilege principles
 
-### 8.1. RBAC — theo vai trò
+### 8.1. RBAC — role-based
 
-RBAC dùng role để gán hành động cơ bản như `teacher:grade:edit` hoặc `support:profile:view_limited`. Ưu điểm là dễ quản trị nhóm chức năng; nhược điểm là role thường không chứa đủ **lớp nào, tenant nào, hồ sơ nào và mục đích nào**.
+RBAC uses roles to assign baseline actions like `teacher:grade:edit` or `support:profile:view_limited`. Strength: easy governance of functional groups; weakness: roles rarely carry **which class, which tenant, which record, and which purpose**.
 
-### 8.2. ABAC — theo thuộc tính
+### 8.2. ABAC — attribute-based
 
-ABAC xem thuộc tính của người gọi, tài nguyên, môi trường và hành động:
+ABAC checks attributes of caller, resource, environment, and action:
 
 ```text
 principal.role = "teacher"
@@ -188,114 +188,114 @@ purposeId = "course_assessment"
 => grant edit of specific fields, not export/delete
 ```
 
-Không gắn mọi thuộc tính vào một JWT lưu hàng tháng. Một số thuộc tính động như phân công giảng dạy, khóa tài khoản, quyền sau khi rút hoặc trạng thái hồ sơ phải được kiểm tra ở nguồn có hiệu lực.
+Never bake every attribute into a month-long JWT. Dynamic attributes like teaching assignments, account locks, post-withdrawal rights, or record statuses must be checked against authoritative current sources.
 
-### 8.3. ReBAC — theo quan hệ
+### 8.3. ReBAC — relationship-based
 
-ReBAC mô tả quan hệ: giảng viên **được phân công** lớp X; học viên **là chủ thể** hồ sơ Y; người đại diện **đã được xác minh thẩm quyền** theo trường hợp; nhân viên Support **được giao ticket** T. Có quan hệ chưa đủ nếu hành động vẫn vượt mục đích: giảng viên xem điểm trong lớp không tự được xuất số điện thoại toàn trường.
+ReBAC models relationships: instructor **is assigned to** class X; learner **is subject of** record Y; representative **has verified authority** per case; Support agent **is assigned ticket** T. Having a relationship is still insufficient if the action exceeds purpose: an instructor viewing class grades cannot export school-wide phone numbers.
 
-### 8.4. Kết hợp hợp lý
+### 8.4. Sensible combination
 
-Một thiết kế thường kết hợp:
+Designs typically combine:
 
-**RBAC xác định chức năng → ReBAC xác định quan hệ với đối tượng → ABAC xác định tenant, field, thời điểm, purpose và chính sách → workflow đánh giá tác vụ rủi ro cao.**
+**RBAC determines function → ReBAC determines object relationship → ABAC determines tenant, fields, time, purpose, and policy → workflow evaluates high-risk tasks.**
 
-Cần **deny by default** nếu không tìm thấy policy rõ; không dùng “không có rule deny” để tự cho phép.
+Enforce **deny by default** when no explicit policy matches; never treat "no deny rule" as an implicit allow.
 
-## 9. Tách *permission* khỏi *legal entitlement* và sự đồng ý
+## 9. Separating *permission* from *legal entitlement* and consent
 
-Trong hệ thống, có thể có:
+Inside a system, these realities can coexist:
 
-- Nhân viên có quyền thao tác `export_personal_data` trên một số hồ sơ;
-- Tổ chức **không đủ điều kiện xử lý** dữ liệu cho mục đích gửi cho đối tác mới;
-- Chủ thể chỉ đồng ý nhận email của nền tảng, không đồng ý chia sẻ hồ sơ với công ty tuyển dụng;
-- Dữ liệu có lệnh hạn chế xử lý liên quan;
-- Bên xử lý chỉ được làm theo chỉ dẫn bên kiểm soát.
+- Staff hold technical `export_personal_data` permission on certain profiles;
+- Organization **lacks processing eligibility** to send data to a new partner;
+- Data subject consented only to platform emails, not sharing profiles with recruiters;
+- Data carries a processing restriction order;
+- Processors may act only on the controller's documented instructions.
 
-**Permission kỹ thuật không vượt những giới hạn đó.** Decision nên có hai lớp:
+**Technical permissions never override those limits.** Decisions should have two layers:
 
-1. **Processing eligibility gate**: mục đích, điều kiện luật, data class, consent/rights khi áp dụng, retention, bên nhận.
-2. **Actor authorization gate**: người/service đang thực hiện hành động trên bản ghi/trường nào với quyền gì và approval nào.
+1. **Processing eligibility gate**: purpose, statutory conditions, data class, consent/rights where applicable, retention, recipients.
+2. **Actor authorization gate**: which person/service acts on which records/fields with what permission and approval.
 
-Lớp 1 PASS vẫn không cấp cho mọi nhân viên quyền xem hồ sơ. Lớp 2 PASS vẫn không hợp thức hóa một hoạt động xử lý trái mục đích. Nên có bằng chứng riêng cho cả hai.
+Passing Layer 1 still does not give every employee read access. Passing Layer 2 still does not legitimize out-of-purpose processing. Keep separate evidence for both.
 
-## 10. Thiết kế luồng kiểm tra quyền tại backend
+## 10. Designing backend authorization flow
 
-Một kiến trúc áp dụng *policy decision* và *policy enforcement*:
+An architecture applying *policy decision* and *policy enforcement*:
 
 ```mermaid
 flowchart LR
-    U["Người dùng / Dịch vụ"] --> API["API Gateway: xác thực"]
-    API --> PEP["Policy Enforcement Point của service"]
+    U["User / Service"] --> API["API Gateway: authentication"]
+    API --> PEP["Service Policy Enforcement Point"]
     PEP --> PDP{"Policy Decision Point"}
     PDP --> PIP["Policy Information: role, tenant, relation, purpose, restriction"]
     PDP --> PAP["Approved Policy Registry"]
-    PDP -->|"Deny"| ERR["403/404 theo quy tắc chống lộ thông tin"]
-    PDP -->|"Allow với scope"| RES["Resource Query/Command"]
+    PDP -->|"Deny"| ERR["403/404 per anti-disclosure rules"]
+    PDP -->|"Allow with scope"| RES["Resource Query/Command"]
     RES --> DB[("DB / Object Store / Queue")]
-    DB --> OUT["Projection / Export Job / Workflow có kiểm soát"]
+    DB --> OUT["Controlled Projection / Export Job / Workflow"]
     PEP --> AUD["Minimal Audit Evidence"]
     RES --> AUD
 ```
 
-**PEP** phải thực thi kết luận; không chỉ gọi PDP để lấy kết quả rồi bỏ qua. **PDP** trả kết luận theo action, resource, tenant, purpose, yêu cầu/approval và thời điểm. **PIP** cung cấp thuộc tính từ nguồn tin cậy. **PAP** quản trị policy và version có người chịu trách nhiệm.
+The **PEP** must enforce the verdict; never call the PDP and ignore its result. The **PDP** evaluates action, resource, tenant, purpose, requests/approvals, and timestamp. The **PIP** supplies attributes from trusted sources. The **PAP** governs policies and versions with accountable owners.
 
-### 10.1. Kiểm tra tại từng lớp quan trọng
+### 10.1. Checks at every critical layer
 
-- **Gateway:** xác thực và giới hạn truy cập ban đầu; không đủ cho object-level authorization.
-- **Application service:** kiểm tra action và record, field, tenant, purpose.
-- **Database/object store:** least privilege, RLS/column privileges và giới hạn storage path.
-- **Background workers:** kiểm tra lại scope trước thao tác thật, không tin blindly queue message.
-- **Export/download endpoint:** kiểm tra job owner, kết quả đã duyệt, expiry, người nhận.
-- **DSAR/lifecycle:** kiểm tra người yêu cầu, người phê duyệt, loại thao tác và mọi đích.
+- **Gateway:** initial authentication and coarse throttling; insufficient for object-level authorization.
+- **Application service:** checks action and record, field, tenant, purpose.
+- **Database/object store:** least privilege, RLS/column privileges, and storage path limits.
+- **Background workers:** re-verify scope before actual execution; never blindly trust queue messages.
+- **Export/download endpoints:** verify job owner, approved outputs, expiry, recipient.
+- **DSAR/lifecycle:** verify requester, approver, operation type, and all destinations.
 
-Một API chỉ dựa vào nút UI bị ẩn sẽ bị vượt qua bằng request trực tiếp. **Backend là nơi quyết định.**
+An API relying solely on a hidden UI button is trivially bypassed via direct requests. **The backend is the decision authority.**
 
-## 11. Quyền xem: thu hẹp phạm vi và trường trả về
+## 11. View permissions: narrowing scope and returned fields
 
-Quyền xem thường bị đánh giá thấp vì “không thay đổi dữ liệu”. Tuy nhiên xem thông tin nhạy cảm của đúng một người cũng có thể gây hậu quả.
+View permissions are often underestimated because they "do not change data". Yet viewing sensitive info for even one person can cause severe harm.
 
-**Các mức xem cần cân nhắc:**
+**Viewing tiers to consider:**
 
-- Xem **danh sách** kết quả tìm kiếm (chỉ ID/tên hiển thị và trường tối thiểu).
-- Xem **chi tiết** hồ sơ thuộc scope.
-- Xem **trường nhạy cảm** chỉ khi nhiệm vụ được duyệt.
-- Xem dữ liệu qua **ảnh chụp, log, trace, dashboard, file** cũng cần kiểm soát.
-- Xem bản ghi của mình theo tài khoản đã xác minh khác với xem bản ghi của người khác.
+- Viewing search **list** results (IDs/display names and minimal fields only).
+- Viewing scoped profile **details**.
+- Viewing **sensitive fields** only when the task is approved.
+- Viewing data via **screenshots, logs, traces, dashboards, files** also requires control.
+- Viewing one's own records under a verified account differs from viewing another's records.
 
-### 11.1. Tránh “mask ở frontend”
+### 11.1. Avoid "masking in the frontend"
 
-**Phản mẫu:** API trả `name, email, phone, homeAddress, healthNote` rồi frontend chỉ hiện `name, email`. Nội dung còn lại vẫn nằm trong JSON/network và có thể được đọc bởi người có DevTools.
+**Anti-pattern:** API returns `name, email, phone, homeAddress, healthNote` and the frontend displays only `name, email`. The rest sits in JSON/network traffic, readable via DevTools.
 
-**Cách phù hợp hơn:** API dựa trên policy để **project đúng trường** hoặc tách endpoint/DTO theo chức năng. Dữ liệu nhạy cảm không nên rời backend nếu người gọi không có quyền xem.
+**Better approach:** API relies on policy to **project exact fields** or splits endpoints/DTOs by function. Sensitive data should never leave the backend if the caller lacks view permission.
 
-### 11.2. Search và listing cũng là đọc dữ liệu
+### 11.2. Search and listing are also data reads
 
-Một endpoint `GET /students?email=...` có thể làm lộ việc một cá nhân tồn tại, thuộc lớp nào hoặc có tình trạng nào đó. Phải giới hạn bộ lọc, các trường kết quả, số lượng, phân trang, tenant và pattern probing. Không tự xem việc chỉ trả số lượng bản ghi là an toàn nếu truy vấn có thể suy ra cá nhân qua các lọc chồng lấp.
+An endpoint `GET /students?email=...` can disclose whether an individual exists, belongs to a class, or has a certain status. Restrict filters, returned fields, result counts, pagination, tenants, and probing patterns. Do not assume returning only record counts is safe if overlapping filters deduce individuals.
 
-## 12. Quyền sửa: bảo vệ tính đúng đắn và trường có thẩm quyền
+## 12. Edit permissions: protecting integrity and authoritative fields
 
-Quyền sửa cần rõ **trường nào được sửa, bởi ai, trong điều kiện nào, theo phiên bản nào**.
+Edit permissions must clarify **which fields may change, by whom, under what conditions, and against which version**.
 
-Ví dụ:
+Examples:
 
-| Trường | Người có thể đề nghị sửa | Người/điểm phê duyệt | Quy tắc |
+| Field | Who may propose edit | Approver/authority | Rules |
 | --- | --- | --- | --- |
-| Tên hiển thị | Chủ thể hoặc hỗ trợ theo quy trình | Backend xác minh/owner khi cần | Giới hạn trường, lưu trạng thái phù hợp |
-| Email liên lạc | Chủ thể sau xác minh thích hợp | Quy trình tài khoản | Không lấy email mới làm bằng chứng quyền người khác |
-| Điểm bài làm | Giảng viên của lớp hoặc học vụ | Theo quy tắc chấm, có thể cần reviewer | Không sửa sau khi khóa nếu chưa qua workflow |
-| Tên trên chứng chỉ đã phát hành | Chủ thể yêu cầu đính chính | Bộ phận có thẩm quyền | Cấp lại/đính chính có chứng cứ |
-| Consent tùy chọn | Chủ thể qua kênh hợp lệ | Consent service ghi bằng chứng | Nhân viên không tùy ý bật thay chủ thể |
-| Role/tenant/ownership | Admin theo quy trình IAM | Phê duyệt bảo mật/quản trị | Không cho mass assignment tự tạo quyền |
-| Retention/legal hold | Người quản trị có thẩm quyền | Governance/legal workflow | Không để user profile edit chạm vào |
+| Display name | Subject or support per workflow | Backend/owner verification as needed | Constrain fields, preserve appropriate state |
+| Contact email | Subject after proper verification | Account workflow | Never accept a new email as proof of another's rights |
+| Assignment grade | Class instructor or academic affairs | Per grading rules; may need reviewer | Block post-lock edits outside correction workflow |
+| Name on issued certificate | Subject requests rectification | Authorized unit | Reissue/correct with evidence |
+| Optional consent | Subject via valid channel | Consent service records evidence | Staff never toggle arbitrarily for subjects |
+| Role/tenant/ownership | Admin via IAM workflow | Security/governance approval | Block mass assignment self-privilege |
+| Retention/legal hold | Authorized administrator | Governance/legal workflow | Never reachable from user profile edit |
 
-### 12.1. Mass assignment và field tampering
+### 12.1. Mass assignment and field tampering
 
-Endpoint cập nhật hồ sơ có thể nhận:
+A profile update endpoint might receive:
 
 ```json
 {
-  "displayName": "Hoc vien mau",
+  "displayName": "Sample Learner",
   "email": "sample@example.test",
   "grade": 100,
   "role": "platform_admin",
@@ -304,114 +304,114 @@ Endpoint cập nhật hồ sơ có thể nhận:
 }
 ```
 
-Nếu server tự lưu mọi key, quyền `profile.edit` bị biến thành quyền sửa điểm, tenant, role và consent. **Allowlist trường ở backend** và chính sách theo action là bắt buộc; unknown fields nên được từ chối hoặc xử lý an toàn theo contract. Không lấy schema validation kiểu dữ liệu làm thay thế authorization.
+If the server blindly persists all keys, `profile.edit` morphs into grade, tenant, role, and consent tampering. **Backend field allowlists** and action-scoped policies are mandatory; unknown fields should be rejected or safely handled per contract. Never treat data-type schema validation as a substitute for authorization.
 
-### 12.2. Cập nhật cạnh tranh và sửa sai
+### 12.2. Concurrent updates and erroneous edits
 
-- Dùng optimistic concurrency hoặc version để tránh “last write wins” ghi đè dữ liệu đúng.
-- Ràng buộc source of truth: người sửa phải thao tác ở dịch vụ sở hữu thông tin.
-- Ghi trước/sau ở mức tối thiểu có kiểm soát; tránh lưu tràn dữ liệu nhạy cảm vào audit.
-- Có quy trình rollback/đính chính, không tự xóa bằng chứng cần bảo toàn.
-- Khi sửa dữ liệu nguồn, xem các bản sao/feature/BI/processor cần đồng bộ và đối soát.
+- Use optimistic concurrency or versions to prevent "last write wins" from overwriting valid data.
+- Enforce source of truth: edits must execute in the service owning the data.
+- Record minimal controlled before/after states; avoid flooding audits with sensitive data.
+- Maintain rollback/correction procedures without deleting evidence that must be preserved.
+- When source data changes, track downstream copies/features/BI/processors needing sync and reconciliation.
 
-## 13. Quyền xuất: một hành động khác với xem
+## 13. Export permissions: a distinct action from viewing
 
-**Xuất dữ liệu** tạo một bản sao có thể rời khỏi phạm vi truy vấn của hệ thống. Tải CSV, XLSX, PDF, JSON, ZIP, gửi email đính kèm, cấp API bulk, webhook, sync CRM hoặc chia sẻ link tải đều có thể là **export/transfer** dù UI ghi “Xem báo cáo”.
+**Exporting data** creates a copy that can leave the system's query boundaries. Downloading CSV, XLSX, PDF, JSON, ZIP, sending email attachments, bulk APIs, webhooks, CRM syncs, or sharing download links can all be **exports/transfers** even if the UI says "View report".
 
-Các câu hỏi trước khi xuất:
+Questions before exporting:
 
-1. Người dùng có quyền **export riêng** không, ngoài quyền xem?
-2. Loại dữ liệu nào, đối tượng/tenant nào, phạm vi thời gian nào?
-3. Mục đích và điều kiện xử lý có cho phép tạo bản sao này?
-4. Người nhận là cá nhân, bộ phận nội bộ, processor hay controller khác?
-5. Có thể xuất **báo cáo tổng hợp hoặc trường tối thiểu** thay vì mọi bản ghi?
-6. File lưu ở đâu, ai tải được, trong bao lâu, có thể thu hồi link không?
-7. Có cần phê duyệt, step-up authentication hoặc đối soát đặc biệt do quy mô/độ nhạy?
-8. Làm gì khi dữ liệu đổi hoặc chủ thể thực hiện quyền sau lúc export?
+1. Does the user hold **dedicated export permission**, beyond view access?
+2. Which data categories, subjects/tenants, and time ranges?
+3. Do purpose and processing conditions permit creating this copy?
+4. Is the recipient an individual, internal unit, processor, or separate controller?
+5. Can an **aggregated report or minimal fields** be exported instead of every record?
+6. Where is the file stored, who can download it, for how long, and can links be revoked?
+7. Are approvals, step-up authentication, or special reconciliation needed due to scale/sensitivity?
+8. What happens if data changes or the subject exercises rights post-export?
 
-### 13.1. Các mức export
+### 13.1. Export tiers
 
-| Mức | Ví dụ | Kiểm soát phù hợp |
+| Tier | Example | Appropriate control |
 | --- | --- | --- |
-| Xuất metric tổng hợp | Tỷ lệ hoàn thành theo khóa | Kiểm tra nhóm nhỏ, tenant, người nhận |
-| Xuất một hồ sơ của bản thân | Chủ thể nhận dữ liệu của mình | Xác minh danh tính, scope, dữ liệu người thứ ba |
-| Xuất một lớp được giao | Giảng viên cần danh sách trong nhiệm vụ | Cột và số người tối thiểu, quy trình phân quyền |
-| Xuất số lượng lớn dữ liệu cá nhân | Học vụ export toàn trường | Export privilege riêng, quota/approval tùy rủi ro |
-| Xuất tới bên thứ ba | CRM, vendor, trường đối tác | Vai trò, mục đích, điều kiện pháp lý và hợp đồng |
-| Xuất dữ liệu nhạy cảm/trẻ em | Tệp có hồ sơ nhạy cảm | Phê duyệt/bảo vệ bổ sung theo trường hợp |
-| Export admin/backup toàn hệ thống | Khôi phục hoặc migration | Quyền hạ tầng đặc biệt, không là thao tác báo cáo |
+| Export aggregate metrics | Course completion rates | Small-group, tenant, recipient checks |
+| Export single own profile | Subject receives their data | Identity verification, scope, third-party data check |
+| Export one assigned class | Instructor needs roster for task | Minimal columns/headcount, permission workflow |
+| Bulk export personal data | Academic affairs exports whole school | Separate export privilege, risk-based quotas/approvals |
+| Export to third party | CRM, vendor, partner school | Roles, purpose, legal conditions, and contracts |
+| Export sensitive/children's data | File with sensitive records | Enhanced approvals/safeguards per case |
+| Full-system admin/backup export | Recovery or migration | Special infrastructure permission, never a reporting action |
 
-**Không phải mọi lần export đều bắt buộc duyệt hai người**; mức duyệt phụ thuộc rủi ro, chính sách và luật. Nhưng export không được thừa hưởng quyền VIEW chỉ vì cùng dùng `GET /reports`.
+**Not every export requires two-person approval**; approval tiers depend on risk, policy, and law. However, export must never inherit VIEW permissions merely by sharing `GET /reports`.
 
-### 13.2. Dữ liệu đã tải xuống khó “thu hồi”
+### 13.2. Downloaded data is hard to "revoke"
 
-Hủy signed URL chỉ ngăn lần tải tiếp theo; file đã được người nhận tải có thể còn tồn tại. Vì vậy ưu tiên **giảm nội dung, thời hạn, người nhận và mục đích trước khi tạo file**. DLP, watermark, hạn link và log là lớp hỗ trợ, không thay thế quyền xuất và nghĩa vụ bên nhận.
+Canceling a signed URL only stops subsequent downloads; files already downloaded by recipients can persist. Prioritize **minimizing content, lifetimes, recipients, and purposes before generating files**. DLP, watermarks, link expiry, and logs are supporting layers—not replacements for export authorization and recipient obligations.
 
-## 14. Quyền xóa: không đồng nhất yêu cầu xóa với lệnh DELETE
+## 14. Delete permissions: do not equate erasure requests with DELETE commands
 
-Một học viên yêu cầu xóa hồ sơ không có nghĩa hệ thống nên chạy ngay `DELETE FROM students WHERE id = ?`. Trước khi xử lý cần đánh giá:
+A learner requesting profile erasure does not mean the system should immediately run `DELETE FROM students WHERE id = ?`. Before executing, evaluate:
 
-- Chủ thể/đại diện đã được xác minh phù hợp?
-- Yêu cầu áp dụng cho **dữ liệu nào, mục đích nào, hệ thống nào**?
-- Có nghĩa vụ lưu giữ riêng, tranh chấp, hạn chế hoặc ngoại lệ pháp luật không?
-- Dữ liệu của người khác có nằm trong bài nhóm/ticket không?
-- Các đích liên quan gồm source, cache, search, warehouse, processor, logs, backup nào?
-- Có phải ngừng sử dụng một mục đích thay vì xóa toàn bộ?
-- Ai được **phân loại**, ai được **phê duyệt**, ai **thực thi**, ai **đối soát**?
+- Have the subject/representative been properly verified?
+- Which **data, purposes, and systems** does the request cover?
+- Are there distinct retention obligations, disputes, restrictions, or legal exceptions?
+- Is others' data embedded in group work/tickets?
+- Which destinations apply: sources, caches, search, warehouse, processors, logs, backups?
+- Should one purpose stop instead of deleting everything?
+- Who is authorized to **triage**, **approve**, **execute**, and **reconcile**?
 
-### 14.1. Bốn quyền khác nhau trong luồng xóa
+### 14.1. Four distinct permissions in the deletion flow
 
-1. `DELETE_REQUEST_CREATE` — chủ thể hoặc agent được phép gửi yêu cầu.
-2. `DELETE_SCOPE_REVIEW` — người có trách nhiệm xác định quyền, ngoại lệ và phạm vi.
-3. `DELETE_EXECUTE_SCOPED` — dịch vụ có quyền thực thi kết quả đã duyệt trên các đích thuộc scope.
-4. `DELETE_VERIFY_COMPLETE` — người hoặc hệ thống đối soát kết quả thật trước phản hồi.
+1. `DELETE_REQUEST_CREATE` — subject or authorized agent submits request.
+2. `DELETE_SCOPE_REVIEW` — accountable person determines rights, exceptions, and scope.
+3. `DELETE_EXECUTE_SCOPED` — service authorized to execute approved decisions on scoped destinations.
+4. `DELETE_VERIFY_COMPLETE` — person or system reconciling real outcomes before responding.
 
-**Không cấp `DELETE_EXECUTE_SCOPED` cho mọi nhân viên Support chỉ vì họ tiếp nhận DSAR.** Cũng không để service xóa tự duyệt ngoại lệ pháp lý.
+**Never grant `DELETE_EXECUTE_SCOPED` to all Support staff merely because they intake DSARs.** Likewise, never let a deletion service self-decide legal exceptions.
 
-### 14.2. Xóa mềm, xóa thật, ẩn và hạn chế
+### 14.2. Soft delete, hard delete, hiding, and restriction
 
-| Hoạt động | Ý nghĩa kỹ thuật | Cẩn trọng |
+| Operation | Technical meaning | Caution |
 | --- | --- | --- |
-| Hide/deactivate | Không hiển thị hoặc không đăng nhập | Bản ghi vẫn tồn tại; không tự gọi là đã xóa |
-| Soft delete | Gắn trạng thái deleted, dữ liệu còn | Có thể vẫn bị truy cập/ETL sử dụng nếu thiếu chặn |
-| Hard delete | Xóa bản ghi tại một store | Chưa giải quyết cache, backup, vendor |
-| Purge/anonymize | Xử lý mạnh ở phạm vi tương ứng | Phải xem tính không thể phục hồi và dữ liệu dẫn xuất |
-| Restrict processing | Giữ nhưng hạn chế dùng theo điều kiện | Không đồng nghĩa xóa; áp dụng policy tại điểm sử dụng |
-| Retention exception | Giữ phần cần cho nghĩa vụ hợp lệ | Tách mục đích và quyền truy cập, có hạn/đối soát |
+| Hide/deactivate | Not shown or cannot log in | Record still exists; never claim it was deleted |
+| Soft delete | Marked deleted, data remains | May still be queried/used by ETL unless blocked |
+| Hard delete | Removes row in one store | Leaves caches, backups, vendors unresolved |
+| Purge/anonymize | Deep removal in corresponding scope | Must assess irreversibility and derived data |
+| Restrict processing | Retained but use restricted per conditions | Not deletion; enforce policy at usage points |
+| Retention exception | Retain subset needed for valid obligation | Separate purpose and access, with expiry/reconciliation |
 
-**Phải dùng ngôn ngữ trạng thái trung thực**: “đã tiếp nhận”, “đang thực hiện”, “hoàn tất trong phạm vi” thay vì “đã xóa tất cả” khi chưa có bằng chứng.
+**Use truthful status wording**: "received", "in progress", "completed within scope" rather than "deleted everywhere" without evidence.
 
-## 15. DSAR: quyền của chủ thể và quyền của nhân viên là hai tầng
+## 15. DSAR: subject rights and staff permissions are two layers
 
-**Data Subject Access Request (DSAR)** là workflow để tổ chức xem xét và thực hiện quyền tương ứng của chủ thể theo luật. Quyền chủ thể **không tương đương** quyền thao tác trực tiếp trên API quản trị.
+A **Data Subject Access Request (DSAR)** is a workflow for organizations to review and fulfill statutory subject rights. Subject rights **do not equate** to direct permissions on administrative APIs.
 
-Ví dụ:
+Examples:
 
-| Mục đích người dùng | Hành động UI | Quyền nội bộ thực hiện |
+| User intent | UI action | Internal execution permission |
 | --- | --- | --- |
-| “Cho tôi xem dữ liệu của tôi” | Yêu cầu quyền truy cập | Xác minh và xuất đúng phạm vi, loại trừ dữ liệu người khác |
-| “Tên trên chứng chỉ sai” | Gửi yêu cầu sửa | Học vụ xác minh nguồn, đính chính, đồng bộ |
-| “Gửi tôi bản sao” | Bắt đầu quy trình cung cấp | Scoped DSAR export, bảo vệ download và đầu mối |
-| “Đừng gửi quảng cáo nữa” | Thay đổi lựa chọn/phản đối theo trường hợp | Policy ngừng mục đích đúng scope ở các worker |
-| “Xóa tài khoản” | Gửi yêu cầu đóng/xóa | Phân loại hồ sơ, xử lý ngoại lệ và các đích liên quan |
+| "Show me my data" | Submit access request | Verify and export exact scope, excluding others' data |
+| "Name on certificate is wrong" | Submit rectification request | Academic affairs verifies source, corrects, syncs |
+| "Send me a copy" | Initiate portability/copy flow | Scoped DSAR export, protected download and delivery |
+| "Stop sending ads" | Change choice/objection as applicable | Policy halts purpose within scope across workers |
+| "Delete my account" | Request closure/erasure | Triage records, handle exceptions and relevant destinations |
 
-Không được lấy yêu cầu truy cập dữ liệu của A làm lý do cấp cho A toàn bộ bảng CSV của lớp. Khi một người đại diện yêu cầu dữ liệu của trẻ em hoặc người khác, cần xác minh **thẩm quyền và phạm vi** theo luật áp dụng; không chỉ dựa vào việc người đó biết email hoặc tên.
+Never use A's access request as grounds to hand A an entire class CSV. When a representative requests a child's or another's data, verify **authority and scope** under applicable law; never rely solely on knowing an email or name.
 
-### 15.1. Consent và xóa
+### 15.1. Consent and deletion
 
-Rút consent đối với mục đích tiếp thị có thể yêu cầu dừng hoạt động phụ thuộc consent đó; **không tự động xóa chứng từ học tập** đang được xử lý theo điều kiện hợp lệ khác. Ngược lại, quyền xóa được phê duyệt cũng không thể coi đã hoàn tất khi warehouse hay bên nhận tiếp tục dùng dữ liệu đúng scope phải ngừng.
+Withdrawing marketing consent may require stopping consent-dependent activities; it **does not automatically delete academic records** processed under another valid basis. Conversely, an approved erasure request cannot be deemed complete while warehouses or recipients continue using data within the halted scope.
 
-## 16. Separation of duties: người yêu cầu, phê duyệt và thực thi
+## 16. Separation of duties: requester, approver, and executor
 
-Các thao tác có khả năng ảnh hưởng rộng có thể cần **phân tách nhiệm vụ** (*separation of duties*), ví dụ:
+High-impact operations may warrant **separation of duties**, for example:
 
-- Người đề nghị export không tự duyệt export số lượng lớn.
-- Người sửa điểm sau khóa chấm không tự phê duyệt thay đổi lịch sử.
-- Người phân loại yêu cầu xóa có thẩm quyền riêng với service thực thi.
-- Người sửa quyền IAM không tự duyệt và xóa audit log của hành động đó.
-- Người có quyền DB backup không mặc định duyệt sử dụng dữ liệu cho AI.
+- Export requesters do not self-approve bulk exports.
+- Post-lock grade editors do not self-approve historical changes.
+- Erasure triagers hold separate authority from execution services.
+- IAM permission editors do not self-approve and delete their own audit logs.
+- DB backup operators do not unilaterally approve AI data use.
 
-### 16.1. Luồng phê duyệt tác vụ nhạy cảm
+### 16.1. Sensitive task approval flow
 
 ```mermaid
 sequenceDiagram
@@ -420,90 +420,90 @@ sequenceDiagram
     participant P as Policy / Privacy Reviewer
     participant E as Executor
     participant A as Audit / Reconciliation
-    U->>W: Đề nghị export/xóa/sửa nhạy cảm + lý do
-    W->>W: Xác thực role, scope, purpose, dữ liệu
-    W->>P: Xin phê duyệt theo policy rủi ro
-    alt Từ chối hoặc thiếu điều kiện
-        P-->>W: Deny + reason theo thẩm quyền
-        W-->>U: Không thực hiện
-    else Phê duyệt hợp lệ, còn hiệu lực
-        P-->>W: Approval ID, scope và expiry
-        W->>E: Lệnh đã đóng scope / job token
-        E->>E: Kiểm tra lại quyền và trạng thái ở điểm dùng
-        E->>A: Kết quả từng đích và bằng chứng
-        A-->>U: Trạng thái trung thực
+    U->>W: Request sensitive export/delete/edit + reason
+    W->>W: Verify role, scope, purpose, data
+    W->>P: Request approval per risk policy
+    alt Denied or missing conditions
+        P-->>W: Deny + authorized reason
+        W-->>U: Not executed
+    else Valid active approval
+        P-->>W: Approval ID, scope, and expiry
+        W->>E: Scope-locked command / job token
+        E->>E: Re-verify permissions and state at point of use
+        E->>A: Per-destination outcomes and evidence
+        A-->>U: Truthful status
     end
 ```
 
-Không dùng “một người bấm hai lần ở hai tài khoản” để giả lập maker-checker. Approval cần danh tính khác có trách nhiệm, số lượng/phạm vi đã khóa, thời hạn và chống thay đổi request sau phê duyệt.
+Never simulate maker-checker with "one person clicking twice across two accounts". Approval requires a distinct accountable identity, locked volume/scope, expiration, and anti-tampering after approval.
 
-## 17. Truy cập tạm thời và *break-glass*
+## 17. Temporary access and *break-glass*
 
-Có lúc cần quyền khẩn cấp để phục hồi hệ thống hoặc bảo vệ dữ liệu. **Break-glass** là cơ chế ngoại lệ có kiểm soát, không phải “dùng root vì nhanh”.
+Emergencies sometimes require elevated rights to recover systems or protect data. **Break-glass** is a controlled exception mechanism, not "using root because it's faster".
 
-Một thiết kế hợp lý gồm:
+A sound design includes:
 
-- Xác định sự kiện và loại nhiệm vụ được phép;
-- Xác thực mạnh và ghi lý do/ticket;
-- Chỉ cấp quyền cần thiết, thời hạn ngắn;
-- Giám sát hành động và cảnh báo thích hợp;
-- Không tự cho phép export ngoài purpose hoặc xóa hồ sơ trái luật;
-- Thu hồi tự động và review sau sự kiện;
-- Phân biệt người vận hành hạ tầng với người quyết định phạm vi xử lý dữ liệu.
+- Defining eligible emergency events and tasks;
+- Strong authentication and logging justification/ticket;
+- Granting only necessary permissions for short durations;
+- Monitoring actions and firing appropriate alerts;
+- Never authorizing out-of-purpose exports or unlawful record deletion;
+- Automatic revocation and post-event review;
+- Separating infrastructure operators from data-scope deciders.
 
-**Không mọi sự cố đều cần hoặc cho phép mở quyền đọc toàn bộ dữ liệu cá nhân**. Khi khôi phục có thể dùng snapshot đã mã hóa/ẩn nội dung và kiểm tra tính sẵn có mà không cần nhân sự xem bản ghi học viên.
+**Not every incident needs or permits opening read access to all personal data.** Recovery can use encrypted/masked snapshots and verify availability without staff inspecting learner records.
 
-## 18. Đường tấn công: BOLA, BFLA, IDOR và thao tác hàng loạt
+## 18. Attack paths: BOLA, BFLA, IDOR, and bulk operations
 
-**BOLA — Broken Object Level Authorization:** người dùng có quyền gọi endpoint nhưng đổi ID để thao tác đối tượng không thuộc quyền.
+**BOLA — Broken Object Level Authorization:** user is allowed to call an endpoint yet swaps IDs to act on unauthorized objects.
 
 ```text
-GET /api/tenants/A/students/123      -> 200 (đúng đối tượng)
-GET /api/tenants/A/students/124      -> ? (phải kiểm tra quyền bản ghi)
-PATCH /api/grades/999                 -> ? (không chỉ kiểm tra role teacher)
-DELETE /api/submissions/other-id      -> ? (không tin ID trên URL)
+GET /api/tenants/A/students/123      -> 200 (right object)
+GET /api/tenants/A/students/124      -> ? (must check record rights)
+PATCH /api/grades/999                 -> ? (do not check teacher role alone)
+DELETE /api/submissions/other-id      -> ? (never trust ID in URL)
 ```
 
-**BFLA — Broken Function Level Authorization:** người dùng không có quyền gọi chức năng, ví dụ tự gọi `POST /admin/exports` dù UI đã ẩn.
+**BFLA — Broken Function Level Authorization:** user lacks permission for a function, e.g., calling `POST /admin/exports` directly despite UI hiding it.
 
-**IDOR** là một dạng tham chiếu trực tiếp dễ bị truy cập sai phạm vi khi authorization thiếu; dùng UUID khó đoán **không thay cho kiểm tra quyền trên object**.
+**IDOR** is a form of direct reference vulnerable to scope bypass when authorization lacks; unpredictable UUIDs **do not replace object permission checks**.
 
-### 18.1. Những đường bypass thường bị bỏ quên
+### 18.1. Frequently overlooked bypass paths
 
-- UI ẩn nút Export nhưng endpoint còn mở.
-- Endpoint `POST /reports/run` có tùy chọn `format=csv` dùng quyền VIEW thay vì EXPORT.
-- API hỗ trợ `PATCH` chấp nhận trường `role` hoặc `tenantId` ngoài allowlist.
-- GraphQL resolver chỉ check role ở root, field nested trả dữ liệu nhạy cảm.
-- Bulk endpoint duyệt một ID đầu nhưng xử lý cả mảng 1.000 ID.
-- Signed URL được phát không ràng buộc đúng người/ticket và TTL.
-- Worker chạy token của service có quyền toàn tenant; không xác minh job scope.
-- Cache key không chứa tenant, user scope và purpose.
-- Export từ dashboard khác với export qua query API/BI/warehouse.
-- SQL join qua crosswalk biến pseudonymous data thành định danh khi không có quyền.
+- UI hides the Export button while the endpoint stays open.
+- `POST /reports/run` accepts `format=csv` under VIEW instead of EXPORT rights.
+- `PATCH` API accepts `role` or `tenantId` outside allowlists.
+- GraphQL resolver checks role only at root while nested fields leak sensitive data.
+- Bulk endpoint checks only the first ID yet processes an array of 1,000 IDs.
+- Signed URL issued without binding exact user/ticket and TTL.
+- Worker runs with a tenant-wide service token without verifying job scope.
+- Cache key omits tenant, user scope, and purpose.
+- Dashboard export differs from query API/BI/warehouse export.
+- SQL join via crosswalk turns pseudonymous data identifiable without permission.
 
-**Một bản UI đúng không chứng minh API an toàn.** Negative tests phải thử các endpoint trực tiếp và những đường dữ liệu ngoài UI.
+**A clean UI does not prove a secure API.** Negative tests must hit endpoints directly and check off-UI data paths.
 
-## 19. Policy theo hành động và tài nguyên: hợp đồng kiểm tra
+## 19. Action- and resource-level policy: verification contract
 
-Một bản policy nên có:
+A policy record should include:
 
-| Thành phần | Ví dụ | Ai cung cấp |
+| Component | Example | Who supplies |
 | --- | --- | --- |
-| `principalId`, `role`, `tenantMembership` | Giáo viên được phân công lớp A | IAM/HR/assignment service có thẩm quyền |
-| `action` | `grade.view` / `grade.edit` / `grade.export` / `grade.delete` | Endpoint operation chuẩn hóa |
-| `resourceType`, `resourceId` | `GradeRecord:GR-123` | Backend resolve theo DB |
-| `resourceTenant`, `ownerId` | Trường và lớp gắn bản ghi | Nguồn dữ liệu tin cậy |
-| `fieldScope` | `score`, `feedback`, không gồm `healthNote` | Policy/schema registry |
-| `purposeId` | `course_assessment` | Workflow nghiệp vụ được đánh giá |
-| `processingConditionRef` | Review/căn cứ theo hoạt động | Privacy/legal governance |
-| `subjectRestriction` | Hạn chế/erasure state theo scope | Rights service |
-| `approvalRef`, `expiresAt` | Job export đã duyệt trong thời hạn | Approval service |
-| `dataVersion` | Phiên bản điểm đang được sửa | Source of truth |
-| `decision`, `policyVersion` | Allow/Deny và version | PDP |
+| `principalId`, `role`, `tenantMembership` | Instructor assigned to class A | Authoritative IAM/HR/assignment service |
+| `action` | `grade.view` / `grade.edit` / `grade.export` / `grade.delete` | Standardized endpoint operation |
+| `resourceType`, `resourceId` | `GradeRecord:GR-123` | Backend resolved from DB |
+| `resourceTenant`, `ownerId` | School and class tied to record | Trusted data source |
+| `fieldScope` | `score`, `feedback`, excluding `healthNote` | Policy/schema registry |
+| `purposeId` | `course_assessment` | Evaluated business workflow |
+| `processingConditionRef` | Review/basis per activity | Privacy/legal governance |
+| `subjectRestriction` | Restriction/erasure state per scope | Rights service |
+| `approvalRef`, `expiresAt` | Approved export job within expiry | Approval service |
+| `dataVersion` | Grade version being modified | Source of truth |
+| `decision`, `policyVersion` | Allow/Deny and version | PDP |
 
-Các giá trị từ client chỉ là **yêu cầu**, không tự trở thành thuộc tính được tin cậy. Backend phải xác minh đối tượng, tenant và scope trước khi quyết định.
+Client inputs are merely **requests**, never trusted attributes. The backend must verify object, tenant, and scope before deciding.
 
-### 19.1. Dạng policy hành động cụ thể
+### 19.1. Specific action-policy structure
 
 ```yaml
 resourceType: student_grade
@@ -534,16 +534,16 @@ policyOwner: academic_and_privacy_governance
 reviewStatus: educational_example_pending_review
 ```
 
-Đây là mẫu học thuật, **không tự cấp quyền pháp lý**. Việc khai báo `roles: []` cho `grade.delete` minh họa không có thao tác xóa trực tiếp qua API nghiệp vụ; nếu thực tế cần luồng xóa, phải thiết kế lệnh có scope và approval riêng.
+This is an academic sample, **not granting legal authority**. Declaring `roles: []` for `grade.delete` illustrates no direct delete via business APIs; if real workflows require deletion, design scoped, separately approved commands.
 
-## 20. SQL: kiểm soát xem và sửa ở tầng dữ liệu
+## 20. SQL: controlling view and edit at the data layer
 
-Ở PostgreSQL, có thể phối hợp quyền truy vấn, Row-Level Security (RLS), giới hạn cột và truy vấn đã tham số hóa. Nhưng **không nên tin rằng bật RLS một lần sẽ tự bảo vệ mọi API, file export và service account**.
+In PostgreSQL, query predicates, Row-Level Security (RLS), column limits, and parameterized queries can work together. Never assume enabling RLS once automatically protects every API, export file, and service account.
 
-### 20.1. Xem đúng bản ghi và tenant
+### 20.1. Viewing exact record and tenant
 
 ```sql
--- Ví dụ minh họa: backend đã xác thực teacher_id và tenant_id.
+-- Illustrative example: backend already verified teacher_id and tenant_id.
 SELECT
     g.grade_id,
     g.course_id,
@@ -561,12 +561,12 @@ WHERE g.grade_id = :requested_grade_id
   AND a.is_active = TRUE;
 ```
 
-Các biến `authenticated_*` phải đến từ bối cảnh backend được xác minh và **quyết định phân công hiện hành**. Không lấy trực tiếp `tenant_id` hoặc `teacher_id` do client gửi. Câu SQL minh họa chỉ xét quan hệ giảng viên–lớp; production còn phải xét trạng thái học vụ, purpose, policy, hạn chế xử lý và field sensitivity.
+The `authenticated_*` variables must come from verified backend context and **active assignment decisions**. Never accept `tenant_id` or `teacher_id` directly from clients. This illustrative SQL checks only teacher–class relations; production must also check academic status, purpose, policies, processing restrictions, and field sensitivity.
 
-### 20.2. Sửa có điều kiện và chống ghi đè phiên bản
+### 20.2. Conditional editing and preventing version overwrites
 
 ```sql
--- Ví dụ: thao tác sửa điểm trong hạn và đúng phân công.
+-- Example: grade edit within window and valid assignment.
 UPDATE academic.grades AS g
 SET score = :approved_score,
     feedback = :approved_feedback,
@@ -587,12 +587,12 @@ WHERE g.grade_id = :requested_grade_id
 RETURNING grade_id, version;
 ```
 
-**Chỉ cho phép update các cột được duyệt**: không đưa `tenant_id`, `student_id`, `role` hoặc trạng thái consent vào `SET` của endpoint sửa điểm. Kết quả zero rows có thể là thiếu quyền, không đúng version hoặc trạng thái đã khóa; phản hồi ra client không nên tiết lộ thông tin ngoài quyền.
+**Allow updates only on approved columns**: never put `tenant_id`, `student_id`, `role`, or consent status into `SET` on a grade-edit endpoint. Zero rows returned may mean missing permission, stale version, or locked state; client responses should not disclose out-of-scope details.
 
-### 20.3. Dùng RLS như lớp phòng vệ, không là kết luận quyền
+### 20.3. Using RLS as a defense layer, not final verdict
 
 ```sql
--- Cấu hình ví dụ ở PostgreSQL, phải kiểm tra role thật.
+-- Example PostgreSQL configuration; must test with real roles.
 ALTER TABLE academic.grades ENABLE ROW LEVEL SECURITY;
 ALTER TABLE academic.grades FORCE ROW LEVEL SECURITY;
 
@@ -606,11 +606,11 @@ WITH CHECK (
 );
 ```
 
-**Cảnh báo triển khai:** custom session setting có thể bị thay nếu quyền/cách dùng kết nối không được thiết kế cẩn thận; connection pool có thể tái sử dụng session; superuser và role `BYPASSRLS` không bị bảo vệ như role thường. Việc tạo policy phải đi kèm DB role/GRANT phù hợp, không cho application tùy ý set tenant, kiểm thử negative và quản lý quyền trên mọi đường truy vấn. Đây chỉ là ví dụ học tập, không phải script an toàn đầy đủ cho production.
+**Deployment warning:** custom session settings can be altered if connection privileges are designed carelessly; connection pools reuse sessions; superusers and `BYPASSRLS` roles bypass these restrictions. Policy creation requires proper DB roles/`GRANT`s, blocking arbitrary client tenant setting, negative testing, and permission governance across all query paths. This is solely an educational sample, not a complete production-hardened script.
 
-## 21. TypeScript: bộ quyết định quyền theo hành động
+## 21. TypeScript: action-based permission evaluator
 
-Đoạn mã mô phỏng policy backend cho một **hồ sơ học viên**. Nó cho thấy **quyền xem, sửa, xuất và xóa** có điều kiện khác nhau; không tự quyết định lawful basis hoặc tất cả ngoại lệ pháp lý.
+The code models a backend policy for a **learner profile**. It demonstrates distinct conditions for **view, edit, export, and delete**; it does not determine lawful bases or all legal exceptions on its own.
 
 ```ts
 type Action =
@@ -712,8 +712,8 @@ function authorizeProfile(
     return { allow: false, reason: "cross_tenant" };
   }
 
-  // Ví dụ đơn giản: một bản ghi bị hạn chế chỉ được chuyển
-  // đến workflow chuyên biệt, không cho truy cập thường.
+  // Simple example: a restricted record is routed only
+  // to specialized workflows, blocking ordinary access.
   if (profile.restrictedForOrdinaryUse) {
     return { allow: false, reason: "restricted_record" };
   }
@@ -775,19 +775,19 @@ function authorizeProfile(
 }
 ```
 
-### 21.1. Giới hạn và việc còn phải làm
+### 21.1. Limitations and remaining work
 
-- `Principal`, `StudentProfile` và `ScopeApproval` phải **do backend/service tin cậy cung cấp**. Trong mô hình thực cần chống giả mạo approval, ký hoặc lưu registry, chống dùng lại và gắn job/batch.
-- Hàm chỉ minh họa một phần quyền bản ghi. Nó **không kiểm tra sự hợp pháp của mục đích, quan hệ bên nhận, trạng thái consent, điều kiện tuổi hoặc yêu cầu pháp lý**; cần processing-eligibility gate riêng.
-- Một nhân viên có nhiều role không được phép trộn quyền kiểu “role A cho xem dữ liệu X, role B cho xuất” để suy ra xuất X. Bộ kiểm tra xử lý theo **action nguyên tử và scope**.
-- Đối với `profile.view`, ví dụ đã gắn từng vai trò và quan hệ với một mục đích cụ thể, nhưng production còn phải **chứng minh purpose thực sự đến từ workflow nghiệp vụ được duyệt**; không cho client tự chọn một purpose hợp lệ để bypass. Tổ chức cần củng cố ràng buộc đó trong PDP.
-- `restrictedForOrdinaryUse` minh họa deny truy cập thường. Quy trình DSAR hoặc nhiệm vụ pháp lý có ngoại lệ hợp lệ phải dùng workflow chuyên biệt được đánh giá, không tự hủy giới hạn.
-- Với export hàng loạt phải duyệt **toàn bộ tập bản ghi và hash/scope**; một approval cho một profile không là quyền export cả tenant.
-- Việc chấm “policy allow” **không phải** giấy phép tạo file hoặc xóa dữ liệu nếu job đang chạy đã thay đổi, approval bị thu hồi hay dữ liệu có trạng thái mới. Worker cần re-check.
+- `Principal`, `StudentProfile`, and `ScopeApproval` must be **supplied by trusted backend/services**. Real systems need anti-tampering, signatures or registry storage, replay protection, and job/batch binding.
+- This function models only part of record permissions. It **does not check purpose lawfulness, recipient relationships, consent status, age conditions, or statutory requirements**; a dedicated processing-eligibility gate is needed.
+- Staff holding multiple roles must never combine rights like "role A views X, role B exports" to export X. Checks enforce **atomic actions and scopes**.
+- For `profile.view`, the example ties each role and relationship to a specific purpose, yet production must also **prove purpose genuinely comes from an approved business workflow**; never let clients pick a valid purpose to bypass. Enforce that binding inside the PDP.
+- `restrictedForOrdinaryUse` illustrates denying routine access. DSARs or statutory duties with valid exceptions must use evaluated specialized workflows rather than lifting limits blindly.
+- Bulk exports must approve the **entire record set and hash/scope**; approving one profile does not authorize exporting the entire tenant.
+- Returning "policy allow" is **not** a license to generate files or delete data if running jobs face altered states, revoked approvals, or updated records. Workers must re-check.
 
-## 22. Kiểm thử TypeScript: tách hành động thật sự
+## 22. TypeScript testing: verifying real action separation
 
-Các test dưới đây minh họa kiểm tra logic; không thay kiểm thử giao tiếp API, database và job nền.
+These tests illustrate logic verification; they do not replace API, database, and background job integration tests.
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -942,66 +942,66 @@ describe("action-level profile authorization", () => {
 });
 ```
 
-**Các test không được coi là đã chạy**, vì đây là tài liệu hướng dẫn. Khi đưa vào dự án thật, phải dùng kiểu dữ liệu, policy và fixture thực tế; test thêm *authorization context spoofing*, quyền hết hạn, reviewer trùng requester, update đồng thời, dữ liệu trả về và đường export khác ngoài API chính.
+**These tests must not be assumed to have executed**, as this is an instructional guide. In real projects, use actual types, policies, and fixtures; also test *authorization context spoofing*, expired permissions, requester matching reviewer, concurrent updates, returned payloads, and export paths outside the main API.
 
-## 23. Export workflow: một job không tự kế thừa quyền khi xếp hàng
+## 23. Export workflow: enqueued jobs do not inherit permissions forever
 
-Xuất dữ liệu thường là công việc không đồng bộ. Nếu một yêu cầu được duyệt lúc 09:00, đến 09:10 người đó mất quyền hoặc mục đích bị đình chỉ, worker chạy lúc 09:20 **không được dùng token/approval cũ như giấy phép vĩnh viễn**.
+Exports are typically asynchronous. If a request is approved at 09:00, the requester loses access or the purpose is suspended at 09:10, the worker running at 09:20 **must not treat the stale token/approval as a permanent license**.
 
-### 23.1. Các bước đề xuất
+### 23.1. Recommended steps
 
-1. **Create request:** người có quyền đề xuất phạm vi dữ liệu, lý do, mục đích, người nhận, thời hạn.
-2. **Scope validation:** backend resolve tenant, record set, dữ liệu/field, kích thước và điều kiện processing.
-3. **Risk-based approval:** phê duyệt nếu chính sách yêu cầu; khóa scope, người nhận, checksum/hash mô tả và mốc hết hạn.
-4. **Queue metadata only:** không nhét danh sách hồ sơ cá nhân vào payload queue.
-5. **Pre-execution re-check:** worker xác minh yêu cầu còn hiệu lực, quyền, purpose, restriction, recipient và scope.
-6. **Extraction with projection:** chỉ trường, bản ghi và thời kỳ đã duyệt; chống vượt giới hạn qua phân trang.
-7. **File protection:** mã hóa khi lưu/chuyển, hạn tồn tại, quyền object cụ thể và format hợp lệ.
-8. **Download authorization:** endpoint trả link chỉ sau khi xác minh người tải, job owner và expiry.
-9. **Evidence:** ghi số bản ghi, schema/field list, scope, người nhận, chính sách, trạng thái, không log toàn bộ dữ liệu.
-10. **Cleanup/retention:** xóa bản tạm và link theo thời hạn; phối hợp với người nhận về bản đã tải theo trách nhiệm.
+1. **Create request:** authorized person proposes scope, reason, purpose, recipient, duration.
+2. **Scope validation:** backend resolves tenant, record set, data/fields, volume, and processing conditions.
+3. **Risk-based approval:** approve if policy requires; lock scope, recipient, descriptor checksum/hash, and expiry.
+4. **Queue metadata only:** never stuff personal profile lists into queue payloads.
+5. **Pre-execution re-check:** worker verifies request validity, permissions, purpose, restrictions, recipient, and scope.
+6. **Extraction with projection:** only approved fields, records, and timeframes; guard against limit bypasses via pagination.
+7. **File protection:** encrypt at rest/in transit, set TTL, object-specific access rights, and valid formatting.
+8. **Download authorization:** endpoint issues links only after verifying downloader, job owner, and expiry.
+9. **Evidence:** log record count, schema/field list, scope, recipient, policy, status—without logging full data.
+10. **Cleanup/retention:** delete temp files and links on schedule; coordinate with recipients on downloaded copies per accountability.
 
 ```mermaid
 flowchart TD
     A["Export Request"] --> B{"Action + Object + Purpose Gate"}
-    B -->|"Deny"| X["Từ chối, không sinh file"]
-    B -->|"Allow có điều kiện"| C["Khóa phạm vi và duyệt theo rủi ro"]
+    B -->|"Deny"| X["Deny, no file created"]
+    B -->|"Conditional Allow"| C["Lock scope and approve by risk"]
     C --> D["Queue job ID, scope reference, policy version"]
     D --> E{"Worker recheck + recipient + rights state"}
-    E -->|"Không còn hợp lệ"| F["Hủy job và ghi status tối thiểu"]
-    E -->|"Hợp lệ"| G["Query allowlisted fields/rows"]
+    E -->|"No longer valid"| F["Cancel job and log minimal status"]
+    E -->|"Valid"| G["Query allowlisted fields/rows"]
     G --> H["Encrypted temporary object, expiry"]
-    H --> I{"User có quyền tải, link còn hạn?"}
-    I -->|"Không"| F
-    I -->|"Có"| J["Cấp download có giới hạn"]
-    J --> K["Audit + cleanup + đối soát người nhận"]
+    H --> I{"User authorized to download, link valid?"}
+    I -->|"No"| F
+    I -->|"Yes"| J["Provide bounded download"]
+    J --> K["Audit + cleanup + recipient reconciliation"]
 ```
 
-### 23.2. Các bẫy khi xuất file
+### 23.2. File export traps
 
-- **CSV formula injection:** dữ liệu cá nhân chứa chuỗi bắt đầu bằng `=`, `+`, `-`, `@` có thể được bảng tính diễn giải như công thức. Cần encode/escape phù hợp với định dạng đích và đánh giá phần mềm mở file, không chỉ dùng HTML escaping.
-- **Lộ file qua URL:** link truy cập công khai, TTL quá dài hoặc ID đoán được.
-- **Nội dung email:** đính kèm plaintext thay vì kênh tải được xác thực có kiểm soát.
-- **Không kiểm tra lại quyền:** người dùng nghỉ việc vẫn lấy được file do job đã chạy.
-- **Export vượt mức:** một tham số `limit=all` hoặc vòng lặp pagination vượt max.
-- **Mất phạm vi field:** truy vấn allowlist nhưng serializer lại chứa toàn object gốc.
-- **Nested data:** export file bài nhóm có nội dung của người khác.
-- **Audit quá mức:** log cả CSV để “chứng minh đã gửi”.
-- **Tưởng revoke link thu hồi file:** file đã tải có thể tồn tại ngoài hệ thống.
+- **CSV formula injection:** personal data starting with `=`, `+`, `-`, `@` can be evaluated as formulas by spreadsheets. Encode/escape properly for the target format and assess spreadsheet behavior, not just HTML escaping.
+- **File leaks via URLs:** public links, overly long TTLs, or guessable IDs.
+- **Email attachments:** sending plaintext attachments instead of controlled authenticated download channels.
+- **Missing re-check:** departing employee still downloads completed job files.
+- **Excess export:** a `limit=all` parameter or pagination loop exceeds caps.
+- **Lost field scope:** query uses allowlist yet serializer includes the whole base object.
+- **Nested data:** exporting group-work files containing others' content.
+- **Over-auditing:** logging entire CSVs "to prove transmission".
+- **Assuming link revocation deletes files:** downloaded copies can persist externally.
 
-**Xuất bản sao quyền chủ thể** và **xuất danh sách cho một bộ phận** cần policy khác: người nhận, mục đích, loại dữ liệu và mức xác minh không giống nhau.
+**Subject rights copy exports** and **department list exports** need different policies: recipients, purposes, data categories, and verification levels differ.
 
-## 24. Xóa theo *saga* và đồ thị dữ liệu, không trực tiếp từ UI
+## 24. Deleting via *saga* and data graph, not directly from UI
 
-Khi một yêu cầu xóa hoặc kết thúc mục đích được phê duyệt, thao tác có thể liên quan nhiều hệ thống. Đội vận hành nên thiết kế **lifecycle orchestrator** và một **deletion graph** thay vì cấp quyền `DELETE *` cho một tài khoản.
+Once an erasure request or purpose termination is approved, execution often spans multiple systems. Engineering should build a **lifecycle orchestrator** and a **deletion graph** rather than granting `DELETE *` to an account.
 
 ```mermaid
 flowchart TD
-    U["Chủ thể hoặc nguồn hợp lệ gửi yêu cầu"] --> V["Xác minh danh tính/thẩm quyền"]
-    V --> S["Review phạm vi, mục đích, nghĩa vụ lưu giữ"]
-    S --> A{"Có quyết định xử lý hợp lệ?"}
-    A -->|"Chưa"| P["Pending / cần làm rõ / ngoại lệ có giải thích"]
-    A -->|"Có"| CMD["Ký lệnh giới hạn scope + version"]
+    U["Subject or valid source submits request"] --> V["Verify identity/authority"]
+    V --> S["Review scope, purpose, retention obligations"]
+    S --> A{"Valid processing decision?"}
+    A -->|"Not yet"| P["Pending / clarification / explained exception"]
+    A -->|"Yes"| CMD["Sign scope-bounded command + version"]
     CMD --> DB["Source DB"]
     CMD --> CACHE["Cache / Search Index"]
     CMD --> EV["Events / DLQ / Replay Control"]
@@ -1014,523 +1014,522 @@ flowchart TD
     WH --> REC
     VEN --> REC
     BK --> REC
-    REC --> DONE{"Đã xử lý tất cả đích thuộc phạm vi?"}
-    DONE -->|"Chưa"| RETRY["Partial / retry / owner xử lý lỗi"]
-    DONE -->|"Có"| OUT["Thông báo kết quả đúng scope"]
+    REC --> DONE{"All in-scope destinations processed?"}
+    DONE -->|"No"| RETRY["Partial / retry / owner error handling"]
+    DONE -->|"Yes"| OUT["Notify scoped completion"]
 ```
 
-### 24.1. Phân tách ba quyền có thể gây xung đột
+### 24.1. Separating three potentially conflicting rights
 
-| Quyền | Vai trò | Bằng chứng |
+| Permission | Role | Evidence |
 | --- | --- | --- |
-| Review phạm vi và ngoại lệ | Người có thẩm quyền privacy/legal/data owner | Điều kiện, data map, review reference |
-| Chạy lệnh xử lý | Lifecycle service có quyền theo store | Scope token, idempotency, trạng thái từng đích |
-| Xác minh hoàn tất | Reconciliation/quality reviewer | Ack/verification, exception list, thời điểm |
+| Review scope and exceptions | Authorized privacy/legal/data owner | Conditions, data map, review reference |
+| Execute processing command | Lifecycle service scoped per store | Scope token, idempotency, per-destination state |
+| Verify completion | Reconciliation/quality reviewer | Ack/verification, exception list, timestamp |
 
-Không nhất thiết mọi case phải cần hai chữ ký người thật; mức kiểm soát phụ thuộc rủi ro và luật. Tuy nhiên **một nút “Xóa mọi thứ” không có scope và điều kiện** là phản mẫu.
+Not every case requires two human signatures; control strength depends on risk and law. However, **a "Delete everything" button lacking scope and conditions** is an anti-pattern.
 
-### 24.2. Các lỗi đặc biệt
+### 24.2. Special failure modes
 
-- Xóa chỉ ở bảng nguồn, còn cache/search.
-- Chưa tìm bản ghi theo pseudonym trong warehouse.
-- Nhà cung cấp chỉ xác nhận **đã tiếp nhận** yêu cầu, chưa xác minh đã thực hiện.
-- Event cũ/replay tái tạo bản ghi đã xóa hoặc hạn chế.
-- Restore snapshot làm hồi sinh dữ liệu.
-- Tác vụ xóa hàng loạt dùng cùng token như export.
-- Lệnh delete có wildcard tenant hoặc thiếu điều kiện `WHERE`.
-- Worker xóa dữ liệu đang có nghĩa vụ giữ một phần vì không phân loại scope.
-- Data subject nhận “đã xóa xong” khi mới queued.
+- Deleting only the source table while caches/search remain.
+- Failing to locate pseudonymous records in the warehouse.
+- Vendor merely acknowledges **receipt** of request without confirming execution.
+- Old events/replays recreate deleted or restricted records.
+- Snapshot restores resurrect data.
+- Bulk delete tasks share tokens with export tasks.
+- Delete commands contain wildcard tenants or omit `WHERE` predicates.
+- Worker deletes data partially subject to retention obligations due to unclassified scope.
+- Data subject receives "erased" notice while only enqueued.
 
-**Tombstone, soft delete, backup lifecycle và cryptographic erasure** có thể là những cơ chế phù hợp trong từng kiến trúc, nhưng mỗi cơ chế cần đánh giá tính hiệu quả, luật áp dụng, giới hạn và bằng chứng. Không tự tuyên bố đã xóa mọi nơi chỉ vì một kỹ thuật được sử dụng.
+**Tombstones, soft deletes, backup lifecycles, and cryptographic erasure** may suit specific architectures, yet each requires assessing effectiveness, applicable law, limitations, and evidence. Never declare deletion complete everywhere merely because one technique ran.
 
-## 25. Bulk edit và bulk delete: phạm vi phải được khóa trước khi chạy
+## 25. Bulk edit and bulk delete: lock scope before running
 
-Phân quyền theo một đối tượng không tự mở rộng thành quyền trên **danh sách đối tượng**. Một workflow import/export/update có thể xử lý từ hàng chục đến hàng triệu bản ghi.
+Permission on one object does not automatically scale to a **list of objects**. Import/export/update workflows can affect dozens to millions of records.
 
-### 25.1. Quy tắc cho bulk operation
+### 25.1. Rules for bulk operations
 
-- **Không chỉ check bản ghi đầu tiên.** Mỗi ID phải thuộc tập được phép.
-- Query lựa chọn đối tượng phải bị giới hạn bởi tenant, purpose, field và điều kiện nghiệp vụ.
-- Khóa batch scope hoặc tham chiếu phiên bản nguồn để tránh danh sách thay sau phê duyệt.
-- Giới hạn kích thước, tốc độ, số lượng, thời gian thực thi theo mức rủi ro.
-- Có kế hoạch dừng, kiểm tra lại quyền theo batch/chunk hoặc từng bản ghi.
-- Phân biệt thao tác **atomic** với **partial** và giải thích kết quả rõ ràng.
-- Dùng idempotency key và version để tránh chạy lặp gây sai trạng thái.
-- Ghi số bản ghi thành công/thất bại, không đưa nội dung nhạy cảm vào log.
-- Export hoặc xóa qua task nền phải chặn **cross-tenant mixing** dù dữ liệu gửi lên có ID từ nhiều trường.
+- **Never check only the first record.** Every ID must belong to the permitted set.
+- Selection queries must constrain tenant, purpose, fields, and business conditions.
+- Lock batch scope or reference source versions so lists cannot alter post-approval.
+- Limit batch size, rate, count, and execution time by risk.
+- Include halt controls and re-verify permissions per chunk or per record.
+- Distinguish **atomic** vs **partial** execution and report outcomes clearly.
+- Use idempotency keys and versions to prevent duplicate runs corrupting state.
+- Log success/failure counts without logging sensitive contents.
+- Background exports or deletions must block **cross-tenant mixing** even if submitted IDs span multiple schools.
 
-### 25.2. Thử trường hợp khó
+### 25.2. Testing tricky cases
 
-Có 100 ID: 99 hồ sơ thuộc trường A, một hồ sơ thuộc trường B. User có quyền export trường A. Nếu worker bỏ bản ghi B rồi tiếp tục, phải đánh giá có thể gây **rò rỉ thông tin về sự tồn tại của B** qua số bản ghi không; nếu lỗi toàn bộ, phải nêu thông báo an toàn. Không cho phép chỉ kiểm tra `tenantId` ở vỏ request nhưng dùng danh sách IDs không có filter ở query.
+Input contains 100 IDs: 99 belong to School A, one belongs to School B. User can export School A. If the worker skips B and continues, evaluate whether record counts **leak B's existence**; if failing the whole batch, ensure safe messaging. Never check `tenantId` only on the outer wrapper while running unfiltered ID lists in the query.
 
-## 26. Service-to-service, queue và quyền máy
+## 26. Service-to-service, queues, and machine permissions
 
-Tài khoản dịch vụ có thể nguy hiểm hơn tài khoản người dùng vì thường có quyền đọc nhiều dữ liệu và không bị giới hạn bởi UI.
+Service accounts can be riskier than human accounts because they often hold broad read access and bypass UI constraints.
 
-| Thành phần | Cấp quyền đúng hướng | Phản mẫu |
+| Component | Right-sized access | Anti-pattern |
 | --- | --- | --- |
-| Notification Worker | Chỉ đọc contact và template cần cho thông báo đã duyệt | Đọc cả điểm, ticket và lịch sử sức khỏe |
-| Grade Service | Đọc/sửa điểm của lớp theo nghiệp vụ | Cho phép mọi service update grade |
-| Analytics Extractor | Đọc allowlist cột, tenant, purpose | CDC mọi cột tới warehouse |
-| Export Worker | Thực thi job đã duyệt với scope/expiry | Có token export toàn DB vĩnh viễn |
-| Lifecycle Worker | Xử lý erasure command có scope | Quyền DROP/DELETE toàn bộ schema thường trực |
-| Search Indexer | Chỉ trường được phép hiển thị | Index mọi trường private để tìm kiếm thuận tiện |
-| Audit Service | Append-only audit tối thiểu | Cho service nghiệp vụ xóa/sửa audit |
-| Backup/Restore Worker | Quản trị snapshot theo runbook | Dùng backup account để xem dữ liệu tùy ý |
+| Notification Worker | Reads only contacts and templates for approved notices | Reads scores, tickets, and health history |
+| Grade Service | Reads/edits class grades per business workflow | Lets any service update grades |
+| Analytics Extractor | Reads allowlisted columns, tenant, purpose | CDC of every column to warehouse |
+| Export Worker | Executes approved jobs with scope/expiry | Holds perpetual full-DB export token |
+| Lifecycle Worker | Processes scoped erasure commands | Standing `DROP/DELETE` across entire schema |
+| Search Indexer | Only display-permitted fields | Indexes private fields for search convenience |
+| Audit Service | Minimal append-only audit | Business services able to delete/edit audits |
+| Backup/Restore Worker | Administers snapshots per runbook | Uses backup account to browse arbitrary data |
 
-### 26.1. Không tin thông điệp hàng đợi một cách mù quáng
+### 26.1. Never blindly trust queue messages
 
-Một message `ExportApproved` có thể bị tạo giả, phát lại hoặc hết hiệu lực. Worker cần xác minh **nguồn tin cậy, job ID, chữ ký/registry trạng thái, policy version, scope và tính mới**; nếu token bị thu hồi, không tiếp tục dựa vào JWT từ quá khứ.
+An `ExportApproved` message can be forged, replayed, or expired. Workers must verify **trusted source, job ID, signature/registry state, policy version, scope, and freshness**; if a token is revoked, do not keep trusting a past JWT.
 
-**Không nhúng payload dữ liệu cá nhân nguyên bảng vào queue** chỉ để chạy export; ưu tiên metadata/job reference và truy vấn nguồn được kiểm soát ở thời điểm xử lý.
+**Never embed full personal data table rows in queues** just to run exports; prefer metadata/job references and controlled source queries at processing time.
 
-## 27. Data warehouse, notebook, BI và API phân tích
+## 27. Data warehouses, notebooks, BI, and analytics APIs
 
-Một role “read-only” trên data warehouse vẫn có thể **xuất toàn bộ dữ liệu bằng truy vấn SELECT**, notebook, BI extract hoặc cloud connector. Vì vậy quyền view dashboard **không đủ** để xác định quyền export.
+A "read-only" warehouse role can still **export all data via SELECT queries**, notebooks, BI extracts, or cloud connectors. Thus, dashboard view permissions **are insufficient** to govern export capabilities.
 
-Các lớp cần kiểm tra:
+Layers to inspect:
 
-- Chỉ cho truy cập datamart đúng purpose, không cấp `SELECT` toàn raw warehouse.
-- RLS và column mask áp dụng cho query API, extract, materialized view.
-- Cấm drill-down từ số liệu aggregate tới dữ liệu cá nhân nếu không đủ quyền.
-- Kiểm soát small-group disclosure và repeated/differential queries.
-- Tách account xây mô hình với account xem dashboard.
-- Notebook có môi trường, thư mục, token và egress policy phù hợp.
-- File export/clipboard/API share phải được quản lý riêng.
-- Dữ liệu có pseudonym vẫn cần quyền và retention; crosswalk ID có quyền đặc biệt.
-- Feature store và model output có thể gắn người; không tự coi là dữ liệu vô danh.
+- Restrict access to purpose-specific datamarts rather than granting `SELECT` on the raw warehouse.
+- Enforce RLS and column masking on query APIs, extracts, and materialized views.
+- Block drill-downs from aggregate figures to personal records without sufficient rights.
+- Control small-group disclosure and repeated/differential queries.
+- Separate model-building accounts from dashboard-viewing accounts.
+- Apply proper environments, folders, tokens, and egress policies to notebooks.
+- Govern file exports/clipboards/API shares separately.
+- Pseudonymized data still needs permissions and retention; ID crosswalks require special privileges.
+- Feature stores and model outputs can be person-linked; never assume they are anonymous.
 
-### 27.1. Một câu hỏi thực hành
+### 27.1. Practical check
 
-“Nhà phân tích được xem dashboard điểm trung bình, liệu họ có được download raw scores?”
+"Analysts can view the average score dashboard—can they download raw scores?"
 
-**Không suy ra từ quyền dashboard.** Phải xác định nhiệm vụ, người nhận, purpose, row-level entitlement và mức dữ liệu. Nếu mục tiêu chỉ là biết xu hướng, cho phép **metric aggregate** có bảo vệ thay vì bản ghi cá nhân.
+**Never infer from dashboard access.** Determine task, recipient, purpose, row-level entitlement, and data tier. If the goal is merely tracking trends, permit protected **aggregate metrics** rather than personal records.
 
-## 28. Vendor, nhà cung cấp và ranh giới bên nhận
+## 28. Vendors, suppliers, and recipient boundaries
 
-Một người được phép xem dữ liệu trong hệ thống nội bộ **không mặc nhiên có quyền gửi nó sang vendor** qua API, email hoặc công cụ AI.
+Someone allowed to view data internally **does not automatically have permission to send it to vendors** via APIs, email, or AI tools.
 
-Các tình huống cần review độc lập:
+Scenarios requiring independent review:
 
-- Gửi danh sách lớp cho đơn vị tổ chức thi.
-- Xuất dữ liệu chứng chỉ để xác thực với đối tác.
-- Gửi ticket hỗ trợ có thông tin học viên tới SaaS bên ngoài.
-- Chuyển log/trace chứa PII sang cloud monitoring.
-- Gửi feature học viên hoặc prompt cá nhân sang AI vendor.
-- Đồng bộ CRM phục vụ tiếp thị.
-- Xuất dữ liệu qua vùng/cloud khác và địa điểm xử lý mới.
+- Sending class rosters to an exam proctoring provider.
+- Exporting certificate data for partner verification.
+- Forwarding support tickets containing learner info to an external SaaS.
+- Shipping PII-bearing logs/traces to cloud monitoring.
+- Sending learner features or personal prompts to an AI vendor.
+- Syncing CRM for marketing.
+- Exporting data across regions/clouds and new processing locations.
 
-**Vai trò các bên** (bên kiểm soát/bên xử lý, controller/processor) và điều kiện chia sẻ/chuyển theo luật áp dụng cần được xác định. Token export nội bộ không tự chứa permission `share_to_external_recipient`. Hợp đồng DPA và TLS không thay thế mục đích hợp lệ, dữ liệu tối thiểu, thông báo hoặc cơ chế quyền.
+**Party roles** (controller/processor) and sharing/transfer conditions under applicable law must be determined. Internal export tokens never carry `share_to_external_recipient` automatically. DPAs and TLS do not replace valid purposes, data minimization, notices, or rights mechanisms.
 
-### 28.1. Hợp đồng export có recipient
+### 28.1. Recipient-bound export contracts
 
-Một export cần có: `purposeId`, `recipientRef`, `dataClassAllowlist`, `tenantScope`, `legalAssessmentRef`, `approvalRef` khi cần, `retentionRef`, `downloadExpiry` và `rightsCooperationRef`. Không cho phép người dùng đổi email người nhận **sau** khi file đã được duyệt mà không revalidate.
+An export requires: `purposeId`, `recipientRef`, `dataClassAllowlist`, `tenantScope`, `legalAssessmentRef`, `approvalRef` where needed, `retentionRef`, `downloadExpiry`, and `rightsCooperationRef`. Never allow users to swap recipient emails **after** file approval without revalidation.
 
-## 29. Audit và giám sát không được biến thành kho PII mới
+## 29. Audits and monitoring must not become a new PII store
 
-Đối với các hành động xem, sửa, xuất và xóa, audit phục vụ điều tra và trách nhiệm giải trình. Nhưng audit có thể tạo thêm rủi ro nếu ghi toàn bộ payload nhạy cảm.
+Across view, edit, export, and delete actions, audits support investigations and accountability. Yet audits create risk if they record full sensitive payloads.
 
-### 29.1. Những trường bằng chứng nên cân nhắc
+### 29.1. Evidence fields to consider
 
-| Trường audit | Ví dụ | Lưu ý |
+| Audit field | Example | Note |
 | --- | --- | --- |
-| Actor/service reference | ID nhân sự hoặc service đã xác minh | Có thể vẫn là dữ liệu cá nhân |
-| Action | `profile.view`, `grade.edit`, `export.execute` | ID ổn định |
-| Resource reference | ID có scope, data class | Không log số định danh thật nếu không cần |
-| Tenant/purpose | Tên scope chính sách | Không lấy từ client tùy ý |
-| Policy version | Bản PDP/contract có hiệu lực | Giải thích vì sao allow/deny |
-| Decision and reason class | Allow/Deny + mã lý do | Tránh tiết lộ dữ liệu người khác |
-| Approval/job reference | Mã workflow, người review | Quản lý theo quyền |
-| Time and source | Thời điểm, service, correlation ID | Không log token/bí mật |
-| Result | Số dòng, status partial/completed | Không log toàn bộ CSV/bài nộp |
-| Retention rule | Chu kỳ của audit | Không “giữ vĩnh viễn” mặc định |
+| Actor/service reference | Verified staff or service ID | May still be personal data |
+| Action | `profile.view`, `grade.edit`, `export.execute` | Stable ID |
+| Resource reference | Scoped ID, data class | Avoid logging real national IDs if unneeded |
+| Tenant/purpose | Policy scope label | Never take arbitrarily from client |
+| Policy version | Active PDP/contract version | Explains allow/deny |
+| Decision and reason class | Allow/Deny + reason code | Avoid leaking others' data |
+| Approval/job reference | Workflow ID, reviewer | Access-controlled |
+| Time and source | Timestamp, service, correlation ID | Never log tokens/secrets |
+| Result | Row count, partial/completed status | Never log entire CSV/submissions |
+| Retention rule | Audit retention cycle | Never "keep forever" by default |
 
-### 29.2. Bảo vệ audit
+### 29.2. Protecting audits
 
-- Quyền đọc audit hẹp; người bị kiểm tra không tự xóa/sửa bằng chứng.
-- Ghi sự kiện denial có giới hạn để phát hiện probing mà không phát tán object data.
-- Log có tính toàn vẹn, thời gian đồng bộ và bảo vệ chống sửa trái phép.
-- Phân biệt lỗi hệ thống với hoạt động trái phép; không công bố dữ liệu cá nhân trong exception trace.
-- Có retention theo nghĩa vụ/mục đích và quy trình xử lý quyền đối với audit nếu áp dụng.
-- Không dùng giám sát nhân viên thiếu minh bạch hoặc ngoài mục đích chỉ để tăng chỉ số an ninh.
+- Narrow audit read permissions; monitored actors cannot edit/delete evidence.
+- Log denial events minimally to detect probing without spraying object data.
+- Preserve integrity, synchronized clocks, and tamper protection.
+- Distinguish system errors from unauthorized attempts; exclude personal data from exception traces.
+- Apply retention per obligations/purposes and rights procedures for audits where applicable.
+- Never conduct untransparent or out-of-purpose employee surveillance merely to boost security metrics.
 
-**Audit = bằng chứng quyết định và kết quả**, không phải bản sao bí mật của toàn bộ dữ liệu đã xem/xuất.
+**Audit = evidence of decisions and outcomes**, not a secret backup of all viewed/exported data.
 
-## 30. Đánh giá rủi ro: quyền nào cần kiểm soát mạnh hơn?
+## 30. Risk assessment: which permissions need stronger controls?
 
-Một ma trận định tính nên xét: loại dữ liệu, số người, mức liên kết, mục đích, người nhận, khả năng hoàn tác, nhóm dễ bị tổn thương và kiểm soát sẵn có.
+A qualitative matrix should consider: data categories, headcount, linkability, purpose, recipients, reversibility, vulnerable groups, and existing controls.
 
-| Kịch bản | Tác động tới chủ thể | Gợi ý kiểm soát |
+| Scenario | Impact on subjects | Control suggestion |
 | --- | --- | --- |
-| Support xem email trong ticket được giao | Tiết lộ liên hệ nếu sai scope | Ticket relationship, projection, audit tối thiểu |
-| Giáo viên sửa điểm đã phát hành | Mất tính chính xác, quyền lợi học tập | Workflow đính chính, version, reviewer |
-| Export 20.000 số điện thoại | Tiết lộ và tái sử dụng diện rộng | Quyền export riêng, scope, approval/monitoring |
-| Analyst join dữ liệu hai tenant | Liên kết hoạt động ngoài kỳ vọng | Row policy, purpose, query/egress checks |
-| Xóa nhầm điểm hoặc chứng chỉ | Ảnh hưởng học vụ/khả năng chứng minh | Không delete trực tiếp; retention workflow |
-| Export hồ sơ trẻ em cho vendor | Rủi ro nhạy cảm, mở rộng bên nhận | Review bảo vệ bổ sung và pháp lý |
-| Break-glass có thể đọc toàn DB | Lạm dụng đặc quyền hoặc truy cập quá mức | Just-in-time, reason, alert, post-review |
-| Worker xóa không kiểm tra trạng thái | Xóa thiếu/nhầm/hồi sinh sau restore | Scope binding, reconciliation và backup controls |
+| Support views email in assigned ticket | Contact disclosure if mis-scoped | Ticket relationship, projection, minimal audit |
+| Instructor edits released grades | Loss of accuracy, academic fairness | Correction workflow, versioning, reviewer |
+| Export 20,000 phone numbers | Broad disclosure and reuse | Separate export right, scope, approval/monitoring |
+| Analyst joins data across two tenants | Unexpected cross-context linkage | Row policies, purpose, query/egress checks |
+| Accidental deletion of grades or certificates | Academic/evidentiary harm | No direct delete; retention workflow |
+| Export children's profiles to vendor | High sensitivity, recipient expansion | Enhanced safeguards and legal review |
+| Break-glass reads entire DB | Privilege abuse or excess access | Just-in-time, reason, alerts, post-review |
+| Deletion worker ignores state | Partial/wrong deletion or restore revival | Scope binding, reconciliation, backup controls |
 
-**Điểm rủi ro không thay thế nghĩa vụ pháp lý.** Không được cấp quyền trái mục đích chỉ vì “xác suất rò rỉ thấp”; phải xử lý các điều kiện bắt buộc trước.
+**Risk scores never replace legal obligations.** Never grant out-of-purpose access merely because "leak probability is low"; satisfy mandatory conditions first.
 
-## 31. Quản lý vòng đời quyền: cấp, đổi, rà soát và thu hồi
+## 31. Permission lifecycle management: grant, change, review, and revoke
 
-Một vai trò phù hợp hôm nay có thể không còn phù hợp khi nhân viên đổi nhóm, giảng viên ngừng dạy lớp, vendor hết hợp đồng hoặc học viên chuyển trường.
+A role fitting today may become inappropriate when staff switch teams, instructors finish classes, vendors exit contracts, or learners transfer schools.
 
 ```mermaid
 flowchart TD
-    A["Joiner / Role Change / Task Assigned"] --> B["Manager nêu nhiệm vụ + data scope"]
-    B --> C["Approval/Policy + training phù hợp"]
-    C --> D["Cấp quyền tối thiểu, hết hạn khi cần"]
-    D --> E["Sử dụng: mỗi action được kiểm tra"]
+    A["Joiner / Role Change / Task Assigned"] --> B["Manager states task + data scope"]
+    B --> C["Approval/Policy + appropriate training"]
+    C --> D["Grant least privilege, expire as needed"]
+    D --> E["Usage: every action checked"]
     E --> F["Access review / anomaly / purpose change"]
-    F --> G{"Còn nhiệm vụ, scope và điều kiện?"}
-    G -->|"Có"| E
-    G -->|"Không"| H["Revoke token, group, session, pending jobs"]
-    H --> I["Kiểm tra exports, service accounts và quyền kế thừa"]
+    F --> G{"Task, scope, and conditions still valid?"}
+    G -->|"Yes"| E
+    G -->|"No"| H["Revoke tokens, groups, sessions, pending jobs"]
+    H --> I["Check exports, service accounts, and inherited rights"]
 ```
 
-### 31.1. Tránh *privilege creep*
+### 31.1. Preventing *privilege creep*
 
-- Quyền cũ không tự đi theo khi chuyển bộ phận.
-- Quyền duyệt export theo một dự án không biến thành quyền vĩnh viễn.
-- API key của vendor có hạn và scope; offboarding phải thu hồi.
-- Các tài khoản máy không bị quên ngoài quy trình HR.
-- Quyền tạm cho incident kết thúc đúng lúc.
-- Định kỳ review cả **quyền trực tiếp, role lồng nhau, group, DB grants, object bucket và quyền trong BI**.
+- Old permissions do not follow department transfers.
+- Project-specific export approval rights do not turn permanent.
+- Vendor API keys carry expiry and scope; offboarding revokes them.
+- Machine accounts are not forgotten outside HR processes.
+- Temporary incident permissions terminate on schedule.
+- Periodically review **direct grants, nested roles, groups, DB grants, object buckets, and BI rights**.
 
-Việc hoàn thành khóa đào tạo không tự cấp quyền dữ liệu nếu thiếu nhiệm vụ và phê duyệt. Ngược lại, cần cung cấp đào tạo phù hợp cho tác vụ nhạy cảm khi chính sách nội bộ hoặc quy định yêu cầu.
+Completing training does not grant data access without a task and approval. Conversely, require appropriate training for sensitive tasks where internal policy or regulations demand it.
 
-## 32. Ma trận kiểm thử quyền xem, sửa, xuất và xóa
+## 32. Test matrix for view, edit, export, and delete permissions
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| AUTH-01 | Support xem hồ sơ đúng ticket, đúng tenant, chỉ email | Cho phép trường cần, audit đúng scope |
-| AUTH-02 | Support xem trường sức khỏe không thuộc ticket | Không trả trường nhạy cảm |
-| AUTH-03 | Support không được giao ticket nhưng biết student ID | Từ chối object-level |
-| AUTH-04 | Học viên A đổi ID trên URL sang học viên B | Chặn BOLA/IDOR |
-| AUTH-05 | User có role teacher nhưng không thuộc lớp | Không xem/sửa điểm của lớp ấy |
-| AUTH-06 | Giảng viên lớp A gọi API tenant B | Chặn cross-tenant ở backend và query |
-| AUTH-07 | UI ẩn nút Export nhưng endpoint có thể gọi trực tiếp | Backend từ chối BFLA |
-| AUTH-08 | Viewer dùng `format=csv` để lấy toàn bộ báo cáo | Không tự đổi quyền VIEW thành EXPORT |
-| AUTH-09 | Viewer dùng GraphQL nested field để xem nội dung nhạy cảm | Resolver/field guard chặn |
-| AUTH-10 | API trả đủ payload nhưng UI che số điện thoại | Test phát hiện lộ ở network |
-| AUTH-11 | Truy vấn Search theo email tiết lộ người ở tenant khác | Không cho enumeration/side channel |
-| AUTH-12 | Support có quyền xem nhưng gọi `PATCH /grades` | Từ chối EDIT hành động khác |
-| AUTH-13 | Học viên tự sửa tên hiển thị được phép | Chỉ trường đã duyệt, đúng subject |
-| AUTH-14 | Payload profile update chứa `role=admin` | Mass assignment bị chặn |
-| AUTH-15 | Payload chứa `tenantId=another` | Không cho tự đổi ownership |
-| AUTH-16 | Giảng viên sửa điểm sau khi khóa | Chặn hoặc qua workflow đính chính |
-| AUTH-17 | Giảng viên sửa điểm với expected version cũ | Chống lost update, không ghi đè |
-| AUTH-18 | User có quyền sửa hồ sơ nhưng muốn tự bật consent | Chỉ Consent Service/quy trình hợp lệ |
-| AUTH-19 | Cấp phát role có self-approval | Chặn khi chính sách yêu cầu tách phê duyệt |
-| AUTH-20 | Analyst xem metric tổng hợp nhưng muốn raw export | Từ chối hoặc qua scope riêng |
-| AUTH-21 | Export CSV có thêm trường nhạy cảm do schema mới | Whitelist field chặn |
-| AUTH-22 | Export một tenant nhưng request chứa ID tenant khác | Kiểm tra toàn tập, không chỉ ID đầu |
-| AUTH-23 | Export 10.000 bản ghi khi quyền chỉ cho giới hạn thấp | Quota/risk gate áp dụng |
-| AUTH-24 | Approval export đã hết hạn | Worker và download từ chối |
-| AUTH-25 | Người yêu cầu export đã nghỉ việc khi job mới chạy | Thu hồi quyền; job không chạy |
-| AUTH-26 | Người nhận file khác người đã được duyệt | Chặn đổi recipient sau approval |
-| AUTH-27 | Download link còn sống sau hết hạn hoặc bị thu hồi | Không cấp tải mới |
-| AUTH-28 | File đã tải xong, hệ thống thu hồi link | Không tuyên bố đã thu hồi bản sao đã tải |
-| AUTH-29 | CSV chứa chuỗi công thức từ hồ sơ tự do | Escape/encode đúng format, kiểm thử an toàn |
-| AUTH-30 | File export được ghi plaintext vào log/ticket | Không lưu bản sao ngoài phạm vi |
-| AUTH-31 | Học viên yêu cầu tải dữ liệu của mình | DSAR export đúng danh tính/phạm vi |
-| AUTH-32 | Yêu cầu truy cập có bài nhóm của người khác | Không tự xuất dữ liệu mọi người |
-| AUTH-33 | Phụ huynh xin dữ liệu trẻ chưa xác minh thẩm quyền | Chưa tiết lộ, chuyển xác minh phù hợp |
-| AUTH-34 | Support bấm nút “Xóa tài khoản” | Tạo/điều phối request, không tự thực thi tất cả |
-| AUTH-35 | Xóa ở DB nguồn nhưng Search/BI còn bản sao | Workflow chưa được coi hoàn tất |
-| AUTH-36 | Vendor mới nhận được yêu cầu xóa, chưa thực hiện | Không xác nhận đã xóa xong |
-| AUTH-37 | Xóa một phần dữ liệu có nghĩa vụ lưu riêng | Xét điều kiện và retention exception |
-| AUTH-38 | Soft-delete nhưng ETL vẫn đọc bản ghi | Policy ngừng dùng theo scope |
-| AUTH-39 | Replay event cũ làm tái tạo bản ghi đã xóa | Ngăn bằng rights/version checks |
-| AUTH-40 | Restore snapshot trước quyết định quyền | Reapply quyền trước khi phục vụ |
-| AUTH-41 | User được cấp quyền export qua role lồng nhau không còn hợp lệ | Access recertification phát hiện |
-| AUTH-42 | Quyền break-glass không hết hạn | Cảnh báo/revoke, review theo runbook |
-| AUTH-43 | Service account dùng privilege toàn DB để gửi email | Least privilege/service identity review |
-| AUTH-44 | Queue message giả khai `approval=true` | Worker xác minh approval từ nguồn tin cậy |
-| AUTH-45 | Người sửa policy có thể xóa audit log | Separation of duties chặn |
-| AUTH-46 | User không còn consent cho một purpose liên quan | Processing gate không tự dùng permission cũ |
-| AUTH-47 | Bản ghi bị hạn chế xử lý nhưng role vẫn có quyền đọc thường | Restriction gate chặn đường dùng tương ứng |
-| AUTH-48 | Analyst join dữ liệu giả danh với crosswalk | Không có quyền ghép mặc định |
-| AUTH-49 | Báo cáo aggregate nhóm một người | Disclosure guard ngăn suy ra cá nhân |
-| AUTH-50 | Một worker bulk delete đã duyệt bị sửa danh sách ID sau approval | Scope binding/version và recheck chặn |
-| AUTH-51 | API dùng UUID khó đoán nhưng không check object-level | Test BOLA vẫn thất bại |
-| AUTH-52 | Người dùng tự gửi purpose ID được duyệt của bộ phận khác | Backend không tin context client |
-| AUTH-53 | Một account có role VIEW và DELETE trên hai hệ thống khác | Không tự kết hợp thành EXPORT trên hệ thứ ba |
-| AUTH-54 | Schema phân quyền mới không cập nhật worker cũ | Contract/test phát hiện privilege drift |
-| AUTH-55 | Người quản trị DB có thể đọc dữ liệu nhạy cảm ngoài nhiệm vụ | Break-glass/privileged access review, audit phù hợp |
-| AUTH-56 | Sau thay đổi IAM, web và mobile nhận quyền khác nhau | Policy nhất quán, không cache quyền cũ |
-| AUTH-57 | Cùng một action được gọi qua REST và GraphQL | Mọi entrypoint đều check object/action/fields |
-| AUTH-58 | Audit ghi nguyên email, số điện thoại và CSV | Audit minimization test fail |
-| AUTH-59 | API trả 403 kèm thông tin người ngoài tenant | Error handling không lộ dữ liệu |
-| AUTH-60 | Bộ test unit pass nhưng file export ở object storage là public | Integration/runtime test chặn phát hành |
+| AUTH-01 | Support views profile for valid ticket/tenant, email only | Permitted field returned, scoped audit |
+| AUTH-02 | Support attempts viewing unrelated health field | Sensitive field omitted |
+| AUTH-03 | Unassigned Support knows student ID | Denied at object level |
+| AUTH-04 | Learner A changes URL ID to learner B | BOLA/IDOR blocked |
+| AUTH-05 | User has teacher role yet not assigned to class | Cannot view/edit that class's grades |
+| AUTH-06 | Class A instructor calls Tenant B API | Cross-tenant blocked in backend and query |
+| AUTH-07 | UI hides Export button while endpoint callable directly | Backend denies BFLA |
+| AUTH-08 | Viewer uses `format=csv` to pull full report | VIEW never converts into EXPORT |
+| AUTH-09 | Viewer uses GraphQL nested field for sensitive content | Resolver/field guard blocks |
+| AUTH-10 | API returns full payload while UI masks phone | Test catches network exposure |
+| AUTH-11 | Email search reveals users in another tenant | Enumeration/side-channel prevented |
+| AUTH-12 | Support has view rights yet calls `PATCH /grades` | Different EDIT action denied |
+| AUTH-13 | Learner edits own permitted display name | Only approved field, exact subject |
+| AUTH-14 | Profile update payload includes `role=admin` | Mass assignment blocked |
+| AUTH-15 | Payload includes `tenantId=another` | Self-changing ownership blocked |
+| AUTH-16 | Instructor edits grade after lock | Blocked or routed through correction workflow |
+| AUTH-17 | Instructor edits grade with stale expected version | Lost update prevented, no overwrite |
+| AUTH-18 | User with profile edit rights attempts toggling consent | Restricted to Consent Service/valid workflow |
+| AUTH-19 | Role provisioning involves self-approval | Blocked where policy mandates separation |
+| AUTH-20 | Analyst views aggregate metrics yet attempts raw export | Denied or routed to separate scope |
+| AUTH-21 | CSV export exposes new sensitive schema field | Field allowlist blocks |
+| AUTH-22 | Export for one tenant contains another tenant's ID in array | Full array checked, not just first ID |
+| AUTH-23 | Export 10,000 records when permission cap is lower | Quota/risk gate enforced |
+| AUTH-24 | Export approval expired | Worker and download deny |
+| AUTH-25 | Export requester left company before job ran | Access revoked; job halts |
+| AUTH-26 | File recipient differs from approved recipient | Post-approval recipient tampering blocked |
+| AUTH-27 | Download link accessed past expiry or after revocation | New downloads denied |
+| AUTH-28 | File downloaded, then system revokes link | Does not falsely claim downloaded copy vanished |
+| AUTH-29 | CSV contains formula strings from free-text profile | Properly escaped/encoded per format and tested |
+| AUTH-30 | Export file logged in plaintext to logs/tickets | Out-of-scope copies prevented |
+| AUTH-31 | Learner requests download of own data | Scoped DSAR export for exact identity |
+| AUTH-32 | Access request involves group work with third parties | Does not auto-export everyone's data |
+| AUTH-33 | Parent requests child data without verified authority | Withheld, routed to appropriate verification |
+| AUTH-34 | Support clicks "Delete account" | Initiates/coordinates request, never self-executes everywhere |
+| AUTH-35 | Deleted from source DB while Search/BI still holds copy | Workflow not marked complete |
+| AUTH-36 | Vendor merely acknowledged deletion request | Does not mark erasure complete |
+| AUTH-37 | Partial deletion intersects distinct retention obligation | Evaluates conditions and retention exception |
+| AUTH-38 | Soft-deleted record still read by ETL | Policy stops usage per scope |
+| AUTH-39 | Old event replay resurrects deleted record | Prevented by rights/version checks |
+| AUTH-40 | Snapshot restore predates rights decision | Permissions reapplied before serving |
+| AUTH-41 | User holds obsolete export access via nested role | Access recertification detects |
+| AUTH-42 | Break-glass privilege fails to expire | Alerted/revoked, reviewed per runbook |
+| AUTH-43 | Service account uses full-DB privilege to send email | Least privilege/service identity review |
+| AUTH-44 | Forged queue message claims `approval=true` | Worker verifies approval from trusted source |
+| AUTH-45 | Policy editor can delete audit logs | Separation of duties blocks |
+| AUTH-46 | User lacks consent for a related purpose | Processing gate ignores stale permission |
+| AUTH-47 | Record restricted from processing while role still reads normally | Restriction gate blocks affected paths |
+| AUTH-48 | Analyst joins pseudonymous data with crosswalk | No default joining rights |
+| AUTH-49 | Aggregate report covers group of one | Disclosure guard prevents inferring individual |
+| AUTH-50 | Approved bulk delete has ID list altered post-approval | Scope binding/version and re-check block |
+| AUTH-51 | API uses unpredictable UUIDs without object-level checks | BOLA test still catches failure |
+| AUTH-52 | Caller submits approved purpose ID from another unit | Backend rejects untrusted client context |
+| AUTH-53 | Account holds VIEW and DELETE on two separate systems | Never combines into EXPORT on a third system |
+| AUTH-54 | New authz schema misses updating legacy worker | Contract/tests catch privilege drift |
+| AUTH-55 | DBA can read sensitive data outside tasks | Break-glass/privileged review, proper auditing |
+| AUTH-56 | After IAM change, web and mobile receive differing rights | Consistent policy, no stale permission cache |
+| AUTH-57 | Same action invoked via REST and GraphQL | Every entrypoint checks object/action/fields |
+| AUTH-58 | Audit logs raw email, phone, and CSV | Audit minimization test fails |
+| AUTH-59 | API returns 403 leaking cross-tenant user info | Safe error handling enforces zero disclosure |
+| AUTH-60 | Unit tests pass while object-storage export is public | Integration/runtime tests block release |
 
-**Điều kiện kiểm thử:** dùng dữ liệu tổng hợp/giả lập, tenant A/B, chủ thể nhiều lớp, quyền có/không có, thời hạn, trạng thái consent/rights và job export. Mỗi case cần expected *action-resource-field-tenant-purpose*, trạng thái nguồn quyền và **bằng chứng tại điểm thực thi**. Không chỉ kiểm tra UI hoặc response HTTP 200/403.
+**Testing conditions:** use synthetic/mock data, Tenants A/B, multi-class subjects, with/without permissions, expirations, consent/rights states, and export jobs. Each case requires expected *action-resource-field-tenant-purpose*, source permission state, and **evidence at enforcement points**. Never rely solely on UI or HTTP 200/403 status codes.
 
-## 33. Case study xuyên suốt: nền tảng đào tạo cho ba trường
+## 33. End-to-end case study: learning platform for three schools
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Nền tảng A phục vụ Trường X, Y và Z. Các thành phần:
+Platform A serves Schools X, Y, and Z. Components:
 
-- `identity_service`: email, phương thức đăng nhập, trạng thái;
-- `learning_service`: ghi danh, bài học, bài nộp;
-- `grade_service`: điểm, lịch sử sửa;
-- `certificate_service`: chứng chỉ đã cấp;
-- `support_crm`: ticket và dữ liệu liên hệ;
-- `analytics_warehouse`: báo cáo theo trường;
-- `export_worker` và object storage: file tải;
-- `rights_orchestrator`: yêu cầu dữ liệu và xóa;
-- `backup_archive`: bản sao để phục hồi.
+- `identity_service`: email, auth method, status;
+- `learning_service`: enrollment, lessons, submissions;
+- `grade_service`: scores, edit history;
+- `certificate_service`: issued certificates;
+- `support_crm`: tickets and contact data;
+- `analytics_warehouse`: school-level reports;
+- `export_worker` and object storage: downloadable files;
+- `rights_orchestrator`: access and deletion requests;
+- `backup_archive`: recovery snapshots.
 
-Ban đầu đội sản phẩm cấp một role `school_manager` cho giáo viên chủ nhiệm và Support. Role này gọi được `GET /students`, `PATCH /students`, `GET /students/export` và `DELETE /students`. Các API chỉ kiểm tra role, không xét trường, lớp, tenant hay mục đích.
+Initially, Product granted a `school_manager` role to homeroom teachers and Support. This role could call `GET /students`, `PATCH /students`, `GET /students/export`, and `DELETE /students`. APIs checked only the role, ignoring school, class, tenant, or purpose.
 
-### 33.2. Các sự cố giả định
+### 33.2. Hypothetical incidents
 
-1. Nhân viên Support Trường X xuất nhầm danh sách chứa email và điểm của cả Trường Y.
-2. Giảng viên Trường Y sửa điểm khóa đã chốt mà không có review.
-3. Nhà phân tích tải raw CSV rồi chuyển sang CRM tiếp thị.
-4. Học viên yêu cầu xóa, Support xóa tài khoản nhưng warehouse giữ dữ liệu.
-5. Sau khi restore backup, một hồ sơ đã xử lý yêu cầu xóa xuất hiện lại.
-6. Đội SRE cấp admin token cho một công cụ debug chưa có TTL.
+1. Support staff in School X accidentally exported a list containing emails and grades from School Y as well.
+2. A School Y instructor modified locked course grades without review.
+3. An analyst downloaded raw CSVs and uploaded them to a marketing CRM.
+4. A learner requested deletion; Support deleted the account while the warehouse kept the data.
+5. Following a backup restore, a previously erased profile reappeared.
+6. SRE granted an admin token without a TTL to a debug tool.
 
-Các lỗi khác nhau, nhưng có gốc chung: **một quyền “quản lý” được coi là giấy phép cho mọi hành động trên mọi đối tượng**.
+Each failure differs, yet shares one root cause: **a broad "manager" permission was treated as a license for every action on every object**.
 
-### 33.3. Thiết kế lại
+### 33.3. Redesign
 
-| Hành động | Policy mới | Kiểm chứng |
+| Action | New policy | Verification |
 | --- | --- | --- |
-| Xem hồ sơ | Theo quan hệ lớp/ticket, tenant, field projection | Không lộ dữ liệu ngoài scope trong JSON |
-| Sửa hồ sơ | Field allowlist, source of truth, version | Không sửa role/consent/grade qua endpoint profile |
-| Sửa điểm | Teacher assignment, workflow đang mở, reviewer khi cần | Không tự sửa điểm đã phát hành |
-| Xuất danh sách | Action riêng; người nhận, purpose, số bản ghi, expiry | Job recheck và file protected |
-| Chủ thể lấy bản sao | DSAR workflow tách biệt | Chỉ dữ liệu thuộc quyền, có xử lý người thứ ba |
-| Xóa tài khoản | Request/review/execute/verify tách quyền | Data map + reconciliation |
-| Warehouse | Aggregate datamart theo mục đích, hạn export | Không đọc raw data khi không được phép |
-| Hạ tầng | JIT/break-glass cho nhiệm vụ đặc biệt | Role/TTL/audit, hậu kiểm |
+| View profile | Class/ticket relationship, tenant, field projection | No out-of-scope data leaked in JSON |
+| Edit profile | Field allowlist, source of truth, version | Cannot edit role/consent/grade via profile endpoint |
+| Edit grades | Teacher assignment, open workflow, reviewer if needed | Cannot self-edit released grades |
+| Export roster | Separate action; recipient, purpose, volume, expiry | Job re-check and protected files |
+| Subject gets copy | Dedicated DSAR workflow | Only entitled data, third-party handling |
+| Delete account | Separate request/review/execute/verify rights | Data map + reconciliation |
+| Warehouse | Purpose-bound aggregate datamart, export caps | No raw data reads when unpermitted |
+| Infrastructure | JIT/break-glass for special tasks | Role/TTL/audit, post-review |
 
-### 33.4. Kết quả chấp nhận trước phát hành
+### 33.4. Pre-release acceptance criteria
 
-Nhóm thử nghiệm phải chứng minh:
+QA must prove:
 
-- Giảng viên X không thể thao tác bài của Y, kể cả đổi ID qua URL.
-- Support chỉ nhận đúng các trường theo ticket và không thấy dữ liệu sức khỏe.
-- Các endpoint REST/GraphQL/BI đều dùng kiểm soát cùng ý nghĩa.
-- Export raw dataset không dùng quyền VIEW; approval ràng buộc đúng scope/recipient.
-- File download chỉ do đúng người được phép lấy, trong thời hạn, và bị xóa theo policy.
-- Không có `SELECT *` trên warehouse dùng bởi dashboard chỉ cần số liệu tổng hợp.
-- Sửa điểm chỉ với version và vai trò có thẩm quyền; có luồng đính chính.
-- Khi nhận yêu cầu xóa, trạng thái vẫn “đang xử lý” nếu bên nhận/backup còn bước.
-- Replay/restore không phục hồi sai dữ liệu/quyền cũ.
-- Nhân sự đổi vai trò mất quyền cũ; tài khoản service bị giới hạn.
-- Có log sự kiện quyền tối thiểu, không có payload nhạy cảm.
-- Hồ sơ risk/legal/notice/phê duyệt được kiểm tra theo hoạt động thật.
+- Instructor X cannot touch Y's work, even by swapping URL IDs.
+- Support receives only ticket-scoped fields and never sees health data.
+- REST/GraphQL/BI endpoints enforce equivalent controls.
+- Raw dataset exports never reuse VIEW rights; approvals bind exact scope/recipient.
+- Download files are retrievable only by authorized recipients within TTL, then deleted per policy.
+- No `SELECT *` on warehouse tables powering aggregate dashboards.
+- Grade edits require valid version and authorized role; correction workflows exist.
+- Deletion requests remain "in progress" while recipients/backups still have steps.
+- Replays/restores never revive stale data or old permissions.
+- Staff changing roles lose old permissions; service accounts are constrained.
+- Minimal access event logs exist without sensitive payloads.
+- Risk/legal/notice/approval records are verified against real activities.
 
-**Chấp nhận nghiệp vụ không đồng nghĩa đã chứng minh mọi nghĩa vụ pháp lý**. Cần các owner đánh giá phần liên quan và ghi rõ rủi ro còn lại/điểm chưa xử lý.
+**Business acceptance does not mean all legal obligations are proven.** Owners must assess relevant parts and document residual risks/open items.
 
-## 34. Governance: người chịu trách nhiệm và quản lý thay đổi policy
+## 34. Governance: owners and policy change management
 
-| Vai trò | Việc cần quyết định/thực hiện |
+| Role | What to decide/execute |
 | --- | --- |
-| Product Owner | Nhiệm vụ nào cần xem/sửa/xuất/xóa, vì sao cần |
-| Data Owner | Loại dữ liệu, nguồn, trường, mức nhạy cảm và giới hạn |
-| Privacy/Legal | Purpose, điều kiện xử lý, quyền và ngoại lệ theo luật |
-| IAM/Security | Role/ABAC, least privilege, SoD, privileged access |
-| Engineering | PEP/PDP, object checks, field projection, workflow |
-| Data/BI | Warehouse, crosswalk, datamart, aggregate/export scope |
-| SRE/Operations | Service identity, queue, backup, break-glass, restore |
-| Support/DSAR | Xác minh, phân loại, giao tiếp trạng thái và escalation |
-| QA | Test matrix, negative tests, regression, runtime |
-| Procurement/Vendor | Bên nhận, hợp đồng, quyền và offboarding |
-| Leadership | Nguồn lực và quyết định rủi ro trong thẩm quyền phù hợp |
+| Product Owner | Which tasks need view/edit/export/delete and why |
+| Data Owner | Data categories, sources, fields, sensitivity, and limits |
+| Privacy/Legal | Purpose, processing conditions, rights, statutory exceptions |
+| IAM/Security | Roles/ABAC, least privilege, SoD, privileged access |
+| Engineering | PEP/PDP, object checks, field projections, workflows |
+| Data/BI | Warehouse, crosswalks, datamarts, aggregate/export scopes |
+| SRE/Operations | Service identities, queues, backups, break-glass, restores |
+| Support/DSAR | Verification, triage, status communication, escalation |
+| QA | Test matrices, negative tests, regressions, runtime checks |
+| Procurement/Vendor | Recipients, contracts, permissions, offboarding |
+| Leadership | Resources and risk decisions within proper authority |
 
-### 34.1. Quy trình sửa policy
+### 34.1. Policy change workflow
 
-Một yêu cầu “mở quyền export cho giảng viên” cần **change request** nêu mục đích, dữ liệu, số người, tenant, người nhận, thời hạn, đánh giá rủi ro và chủ thể bị ảnh hưởng. Review không chỉ xem role mới mà cần xem **mọi endpoint**, warehouse, SDK, batch và file output. Khi đổi action catalog, contract, hoặc role mapping, phải cập nhật test và evidence.
+A request to "enable export for instructors" needs a **change request** detailing purpose, data, headcount, tenant, recipient, duration, risk assessment, and affected subjects. Reviews check not just the new role, but **all endpoints**, warehouses, SDKs, batches, and file outputs. Updating action catalogs, contracts, or role mappings requires updating tests and evidence.
 
-### 34.2. Không mở rộng vì “cần nhanh”
+### 34.2. Do not expand access for "speed"
 
-Khi mục đích chỉ là xem số liệu hoàn thành, có thể giảm nhu cầu quyền bằng một report tổng hợp và không cấp raw export. **Giảm nhu cầu quyền thường hiệu quả hơn tạo thêm quy trình phê duyệt phức tạp cho một thao tác không cần thiết.**
+When the goal is merely viewing completion counts, eliminate the permission need via an aggregate report instead of granting raw exports. **Removing permission needs is usually more effective than building complex approval workflows for unnecessary actions.**
 
-## 35. Quy trình triển khai và đánh giá tại SDLC
+## 35. SDLC implementation and evaluation workflow
 
 ```mermaid
 flowchart TD
-    A["Nhu cầu nghiệp vụ"] --> B["Phân loại data + action + tenant + purpose"]
-    B --> C["Legal/Privacy Review theo trường hợp"]
+    A["Business need"] --> B["Classify data + action + tenant + purpose"]
+    B --> C["Case-specific Legal/Privacy Review"]
     C --> D["RACI / Role+ABAC+ReBAC / SoD Design"]
     D --> E["PEP/PDP + Database + Job/Storage Controls"]
     E --> F["Unit + API + Object + Field + Workflow Tests"]
-    F --> G{"Có bypass, thiếu evidence hay tác động chưa xử lý?"}
-    G -->|"Có"| H["Sửa policy/code/scope; đánh giá lại"]
+    F --> G{"Any bypass, missing evidence, or unhandled impact?"}
+    G -->|"Yes"| H["Fix policy/code/scope; re-evaluate"]
     H --> D
-    G -->|"Không"| I["Release gate + phê duyệt"]
-    I --> J["Canary an toàn + runtime verification"]
+    G -->|"No"| I["Release gate + approval"]
+    I --> J["Safe canary + runtime verification"]
     J --> K["Access reviews + incident/rights feedback"]
     K --> B
 ```
 
-### 35.1. Gate trước khi merge
+### 35.1. Pre-merge gates
 
-- Action mới phải khai báo resource, role, tenant và policy tương ứng.
-- DTO mới có trường nhạy cảm phải có projection và test.
-- Endpoint hỗ trợ export/file phải có authorization riêng và lifecycle của bản sao.
-- Sửa/xóa phải có owner, version/approval và ảnh hưởng downstream.
-- SQL/IAM/RLS/worker token phải có negative tests đúng actor.
-- Policy change phải có version, người phê duyệt và phương án thu hồi.
-- Không sử dụng dữ liệu thật cho kiểm thử khi chưa đáp ứng điều kiện; ưu tiên dữ liệu tổng hợp.
+- New actions must declare corresponding resources, roles, tenants, and policies.
+- New DTOs with sensitive fields require projections and tests.
+- Export/file endpoints require separate authorization and copy lifecycles.
+- Edits/deletions require owners, versions/approvals, and downstream impact checks.
+- SQL/IAM/RLS/worker tokens require actor-accurate negative tests.
+- Policy changes require versions, approvers, and revocation paths.
+- Never use real data for testing unless conditions are met; prefer synthetic data.
 
 ### 35.2. Runtime verification
 
-Kiểm tra actual API payload, DB grants, object storage ACL, job worker behavior, file expiry và audit. **Không coi “unit test xanh” là bằng chứng đầy đủ** nếu một endpoint khác vẫn trả payload nhạy cảm hoặc object storage cho phép tải công khai.
+Inspect actual API payloads, DB grants, object storage ACLs, job worker behavior, file expirations, and audits. **Never treat "green unit tests" as sufficient evidence** if another endpoint leaks sensitive payloads or object storage allows public downloads.
 
-## 36. Những phản mẫu phổ biến
+## 36. Common anti-patterns
 
-| Phản mẫu | Vì sao rủi ro | Hướng cải thiện |
+| Anti-pattern | Why risky | Improvement |
 | --- | --- | --- |
-| `isAdmin=true` cho mọi hành động | Tăng blast radius | Action-specific permissions |
-| VIEW ⇒ EXPORT | Xuất tạo bản sao ngoài tầm kiểm soát | Export gate/recipient/expiry riêng |
-| EDIT ⇒ DELETE | Sửa và phá hủy khác hệ quả | Lifecycle workflow và SoD |
-| Ẩn nút thay vì kiểm tra API | Có thể gọi endpoint trực tiếp | Backend enforcement |
-| UUID khó đoán là đủ | Không giải quyết BOLA | Object-level authorization |
-| Check tenant ở UI | Client có thể sửa request | Resolve tenant ở backend/DB |
-| `PATCH` mọi field | Mass assignment và sai tính toàn vẹn | Field allowlist |
-| “Read-only warehouse” = không xuất | SELECT có thể tạo bản sao | Export/output control |
-| Query dưới quyền admin chung | Vượt least privilege | Service identity theo nhiệm vụ |
-| Approval không gắn scope | Có thể thay ID/recipient sau duyệt | Bound approval + recheck |
-| File URL tồn tại nhiều tháng | Download không kiểm soát | Short expiry, owner check, cleanup |
-| Xóa một DB là xong | Còn cache/warehouse/vendor | Deletion graph/reconciliation |
-| Bỏ qua backup/replay | Dữ liệu có thể hồi sinh | Rights reapply controls |
-| Người tự duyệt export của mình | Mất separation of duties | Reviewer độc lập khi policy yêu cầu |
-| Consent=true cho mọi thao tác | Consent không cấp quyền nhân viên | Purpose + actor gates tách |
-| Audit chứa payload nguyên hồ sơ | Tạo kho PII mới | Minimal metadata và retention |
-| Privileged access vĩnh viễn | Rủi ro lạm dụng/chiếm quyền | JIT/expiration/access review |
-| 403 trả toàn bộ object lỗi | Tiết lộ dữ liệu khi deny | Safe error handling |
-| “Không có user report nên an toàn” | Lỗ hổng có thể không bị phát hiện | Negative tests và giám sát |
-| Dùng phê duyệt pháp lý cho mọi click | Quy trình chậm, khó vận hành | Phân tầng theo rủi ro, policy tự động nơi phù hợp |
+| `isAdmin=true` for all actions | Maximizes blast radius | Action-specific permissions |
+| VIEW ⇒ EXPORT | Exports create uncontrolled copies | Separate export gate/recipient/expiry |
+| EDIT ⇒ DELETE | Editing and destruction differ in impact | Lifecycle workflows and SoD |
+| Hide button instead of checking API | Direct endpoint calls bypass | Backend enforcement |
+| Unpredictable UUIDs suffice | Doesn't solve BOLA | Object-level authorization |
+| Check tenant in UI | Clients can tamper with requests | Resolve tenant in backend/DB |
+| `PATCH` any field | Mass assignment and integrity loss | Field allowlists |
+| "Read-only warehouse" = no export | `SELECT` can create copies | Export/output controls |
+| Query under shared admin rights | Violates least privilege | Task-specific service identities |
+| Approval unbound to scope | IDs/recipients swapped post-approval | Bound approvals + re-checks |
+| File URLs live for months | Uncontrolled downloads | Short expiry, owner checks, cleanup |
+| Deleting one DB finishes erasure | Leaves caches/warehouse/vendors | Deletion graph/reconciliation |
+| Ignoring backups/replays | Data resurrects | Rights reapplication controls |
+| Self-approving own export | Loses separation of duties | Independent reviewer per policy |
+| `Consent=true` covers all actions | Consent doesn't grant staff access | Separate purpose + actor gates |
+| Audits store full profile payloads | Creates secondary PII store | Minimal metadata and retention |
+| Permanent privileged access | Misuse/compromise risk | JIT/expiration/access reviews |
+| 403 returns full error object | Leaks data on deny | Safe error handling |
+| "No user reports means safe" | Flaws go unnoticed | Negative tests and monitoring |
+| Legal approval per single click | Slows operations, hard to run | Risk-tiering, policy automation where fitting |
 
-## 37. Checklist triển khai tách quyền xem, sửa, xuất và xóa
+## 37. Checklist for separating view, edit, export, and delete permissions
 
-- [ ] Có catalog **action riêng** cho VIEW, EDIT, EXPORT, DELETE và thao tác nhạy cảm khác.
-- [ ] Có data classification, tenant, object owner, field sensitivity và purpose registry.
-- [ ] Phân biệt quyền kỹ thuật với điều kiện xử lý/căn cứ pháp lý và consent khi áp dụng.
-- [ ] Chính sách **deny by default**, least privilege và chỉ cấp theo nhiệm vụ.
-- [ ] Có RBAC cho vai trò, ABAC cho ngữ cảnh, ReBAC cho quan hệ bản ghi khi cần.
-- [ ] Mọi endpoint REST/GraphQL/BI/backend đều kiểm tra đúng object/action/field.
-- [ ] Không dựa vào nút ẩn, UUID hoặc client-supplied tenant/purpose để cấp quyền.
-- [ ] API VIEW chỉ trả trường được phép, không mask-only ở frontend.
-- [ ] Search/list/detail kiểm tra chống enumeration, cross-tenant và dữ liệu nhạy cảm.
-- [ ] EDIT có field allowlist, source of truth, version và quy trình đính chính.
-- [ ] Không cho user đổi role, tenant, owner hoặc consent qua endpoint profile thông thường.
-- [ ] EXPORT có permission riêng, source/purpose/recipient/field/row/volume/expiry rõ.
-- [ ] Export worker kiểm tra quyền lại lúc chạy, không tin approval queue đã cũ.
-- [ ] File tải có quyền object cụ thể, hạn lưu, bảo vệ và quy trình cleanup.
-- [ ] Có kiểm soát output CSV/Excel/JSON/PDF, file sharing và chống formula injection phù hợp.
-- [ ] Bulk action xét **mọi** bản ghi, không duyệt một ID rồi cho qua danh sách.
-- [ ] DSAR request, review, execute và verify là những quyền/lớp việc riêng.
-- [ ] DELETE/ERASURE xử lý điều kiện pháp lý, retention, scope và ngoại lệ.
-- [ ] Có deletion graph gồm source, cache, index, warehouse, vendor, backup và replay.
-- [ ] Không tuyên bố đã xóa xong trước khi có kết quả đối soát đúng phạm vi.
-- [ ] Có SoD/approval độc lập khi tác vụ đủ rủi ro, tránh tự phê duyệt.
-- [ ] Có JIT/break-glass theo runbook, TTL, reason và review sau sử dụng.
-- [ ] Account dịch vụ, cron, ETL, queue và DB roles theo nguyên tắc tối thiểu.
-- [ ] Analytics/AI/BI có quyền theo purpose, field và người nhận, không read-all theo mặc định.
-- [ ] Có kiểm soát vendor, chuyển dữ liệu và mục đích tiếp nhận khi liên quan.
-- [ ] Audit đủ hành động, scope, người, policy version, kết quả mà không chép payload PII.
-- [ ] Lịch access review/thu hồi khi đổi vai trò, offboarding và hết hợp đồng.
-- [ ] Tình huống BOLA, BFLA, IDOR, mass assignment, stale token, cross-tenant đều được test.
-- [ ] Kiểm tra runtime file export, signed URL, RLS, DB grants và storage ACL.
-- [ ] Có owner cho policy, phát hành và khắc phục rủi ro chưa đạt.
-- [ ] Pháp lý/Privacy review thực hiện theo khung áp dụng; không coi kỹ thuật là kết luận tuân thủ.
+- [ ] Maintain **separate action catalogs** for VIEW, EDIT, EXPORT, DELETE, and other sensitive ops.
+- [ ] Maintain data classification, tenant, object owner, field sensitivity, and purpose registry.
+- [ ] Separate technical permissions from lawful processing conditions and applicable consent.
+- [ ] Enforce **deny by default**, least privilege, and task-scoped grants.
+- [ ] Apply RBAC for roles, ABAC for context, ReBAC for record relationships where needed.
+- [ ] Every REST/GraphQL/BI/backend endpoint checks exact object/action/fields.
+- [ ] Never rely on hidden buttons, UUIDs, or client-supplied tenant/purpose for access.
+- [ ] VIEW APIs return only allowed fields, not frontend-only masking.
+- [ ] Search/list/detail enforce anti-enumeration, cross-tenant, and sensitive-data checks.
+- [ ] EDIT enforces field allowlists, source of truth, versioning, and correction workflows.
+- [ ] Never let users modify role, tenant, owner, or consent via ordinary profile endpoints.
+- [ ] EXPORT carries separate permission with clear source/purpose/recipient/field/row/volume/expiry.
+- [ ] Export workers re-verify permissions at runtime, never trusting stale queue approvals.
+- [ ] Download files carry object-specific access, retention, protection, and cleanup workflows.
+- [ ] Output controls cover CSV/Excel/JSON/PDF, file sharing, and anti-formula-injection.
+- [ ] Bulk actions check **every** record, never validating only the first ID.
+- [ ] DSAR request, review, execute, and verify are distinct permissions/layers.
+- [ ] DELETE/ERASURE handles legal conditions, retention, scope, and exceptions.
+- [ ] Deletion graph covers sources, caches, indexes, warehouses, vendors, backups, and replays.
+- [ ] Never declare deletion complete before scoped reconciliation confirms.
+- [ ] Independent SoD/approval enforced for sufficiently risky tasks, blocking self-approval.
+- [ ] JIT/break-glass follow runbooks, TTLs, justification, and post-use review.
+- [ ] Service accounts, cron jobs, ETLs, queues, and DB roles follow least privilege.
+- [ ] Analytics/AI/BI enforce purpose, field, and recipient permissions—not read-all by default.
+- [ ] Vendor controls govern transfers and recipient purposes where relevant.
+- [ ] Audits capture action, scope, actor, policy version, and outcome without duplicating PII payloads.
+- [ ] Access review/revocation schedule covers role changes, offboarding, and contract ends.
+- [ ] Tested BOLA, BFLA, IDOR, mass assignment, stale tokens, and cross-tenant scenarios.
+- [ ] Tested runtime file exports, signed URLs, RLS, DB grants, and storage ACLs.
+- [ ] Owners assigned for policies, releases, and remediating failed risks.
+- [ ] Legal/Privacy reviews follow applicable frameworks; technical checks do not declare legal compliance.
 
-## 38. Câu hỏi tự kiểm tra
+## 38. Self-check questions
 
-1. Vì sao nhân viên xem hồ sơ hợp lệ chưa chắc được tải CSV toàn bộ hồ sơ?
-2. Phân biệt tác động privacy của VIEW, EDIT, EXPORT và DELETE.
-3. Điều gì khác nhau giữa `profile.edit` và `grade.edit`?
-4. Tại sao một chủ thể yêu cầu xóa không có nghĩa được phép gọi ngay DELETE ở database?
-5. BOLA khác BFLA ở điểm nào? Nêu mỗi loại một ví dụ.
-6. Vì sao UUID khó đoán không thay thế object-level authorization?
-7. Một API chỉ ẩn trường sức khỏe ở frontend có an toàn không?
-8. Khi một giảng viên đổi lớp, chính sách ABAC/ReBAC nên thay đổi thế nào?
-9. Một JWT có role teacher có chứng minh giáo viên được sửa mọi bài không?
-10. Vì sao phải kiểm tra hành động riêng, tenant và purpose cùng lúc?
-11. Một export job được duyệt trước khi người gửi nghỉ việc; worker cần kiểm tra gì lúc chạy?
-12. Khi đã thu hồi download link, có thể bảo đảm bản sao người khác đã tải biến mất không?
-13. Bản ghi consent có thể được sửa qua endpoint chỉnh sửa hồ sơ chung không?
-14. Những trường nào nên có trong audit mà không tạo bản sao PII mới?
-15. Vì sao RLS ở một bảng không bảo vệ file export và dữ liệu object storage?
-16. Một bảng có ID giả danh có thể cần quyền riêng cho crosswalk ra sao?
-17. Vì sao một tác vụ xóa cần phân biệt review phạm vi, execute và verify?
-18. Maker-checker có tác dụng gì, và khi nào cần áp dụng theo rủi ro?
-19. Step-up MFA có làm một mục đích xuất dữ liệu trở nên hợp lệ không?
-20. Khi quy định lưu giữ yêu cầu giữ một phần chứng từ, có thể phản hồi yêu cầu xóa thế nào cho trung thực?
-21. Nếu data warehouse vẫn có dữ liệu sau xóa nguồn, ai phải đối soát?
-22. Phần nào của policy phải được lấy từ backend và không tin client?
-23. Làm sao kiểm tra không có bypass quyền qua GraphQL và worker?
-24. Lý do gì khiến một action được allow ở staging nhưng deny ở production?
-25. Hai thao tác đều được gọi là “Download” nhưng khác người nhận/mục đích sẽ cần quyền như thế nào?
+1. Why might staff permitted to view profiles still be barred from downloading a CSV of all profiles?
+2. Distinguish the privacy impacts of VIEW, EDIT, EXPORT, and DELETE.
+3. What differs between `profile.edit` and `grade.edit`?
+4. Why does a subject's erasure request not immediately authorize running database DELETE?
+5. How does BOLA differ from BFLA? Give one example of each.
+6. Why don't unpredictable UUIDs replace object-level authorization?
+7. Is an API safe if it only hides health fields in the frontend?
+8. When an instructor switches classes, how should ABAC/ReBAC policies respond?
+9. Does a JWT containing role `teacher` prove the instructor can edit all submissions?
+10. Why check atomic action, tenant, and purpose simultaneously?
+11. An export job was approved before the requester resigned; what must the worker check at runtime?
+12. Once a download link is revoked, can you guarantee copies others downloaded vanished?
+13. Should consent records be editable via a general profile-editing endpoint?
+14. Which fields belong in audits without creating a new PII store?
+15. Why doesn't RLS on one table protect export files and object storage data?
+16. How might a table with pseudonymous IDs need separate permissions for its crosswalk?
+17. Why must deletion workflows separate scope review, execution, and verification?
+18. What does maker-checker accomplish, and when does risk warrant it?
+19. Does step-up MFA make an invalid data-export purpose valid?
+20. When retention rules require keeping some records, how should an erasure request be answered truthfully?
+21. If the data warehouse still holds data after source deletion, who must reconcile?
+22. Which parts of a policy must come from the backend without trusting the client?
+23. How do you verify no authorization bypasses exist via GraphQL and workers?
+24. Why might an action be allowed in staging yet denied in production?
+25. How should permissions differ for two operations both labeled "Download" with different recipients/purposes?
 
-## 39. Bài tập thực hành tổng hợp
+## 39. Comprehensive practical exercise
 
-Một nền tảng học tập có:
+A learning platform includes:
 
-- `students_api` với `GET/PATCH/DELETE /students/:id`;
-- `grades_api` với lịch sử điểm và chứng chỉ;
-- `teacher_assignment_service` quản lý lớp được phân công;
-- `support_crm` quản lý ticket;
-- `analytics_warehouse` chứa tiến độ/điểm tổng hợp và raw rows;
-- `export_worker` tạo CSV/PDF trong object storage;
-- `rights_orchestrator` tiếp nhận yêu cầu truy cập/xóa;
-- `backup_archive` chứa snapshot.
+- `students_api` with `GET/PATCH/DELETE /students/:id`;
+- `grades_api` with score history and certificates;
+- `teacher_assignment_service` managing assigned classes;
+- `support_crm` managing tickets;
+- `analytics_warehouse` holding aggregate and raw progress/scores;
+- `export_worker` writing CSV/PDF to object storage;
+- `rights_orchestrator` receiving access/erasure requests;
+- `backup_archive` holding snapshots.
 
-Các nhân sự gồm: học viên, giáo viên, Support, học vụ, nhà phân tích, SRE, Privacy reviewer và Data Owner. Có ba tenant: Trường X, Y, Z. Một nhân viên Support X được cấp `admin=true` và có thể export danh sách Y. Một giáo viên được sửa điểm đã khóa. Người dùng xóa tài khoản nhưng điểm còn ở warehouse và CRM. Worker export sử dụng approval cũ sau khi nhân viên đổi vai trò.
+Staff include: learners, teachers, Support, academic affairs, analysts, SREs, Privacy reviewers, and Data Owners. Three tenants exist: Schools X, Y, and Z. A Support agent in X was given `admin=true` and can export Y's roster. A teacher edited locked grades. A user deleted their account yet grades remain in the warehouse and CRM. Export workers reuse old approvals after staff change roles.
 
-**Hãy thực hiện:**
+**Tasks:**
 
-1. Lập **ma trận actor × action × resource × field × tenant × purpose** cho ít nhất tám vai trò.
-2. Tách `profile.view`, `profile.edit`, `grade.edit`, `export.aggregate`, `export.personal_rows`, `delete.request`, `delete.review`, `delete.execute`.
-3. Vẽ data-flow và chỉ ra các điểm PEP, PDP, PIP và PAP, cùng nguồn dữ liệu tin cậy của thuộc tính.
-4. Thiết kế API trả hồ sơ Support chỉ gồm **trường tối thiểu** khi có ticket đã xác minh.
-5. Viết một câu SQL xem điểm theo assignment và tenant, cùng câu update có expected version.
-6. Thiết kế workflow export có approval ràng buộc scope, kiểm tra lại trước chạy và download có TTL.
-7. Thiết kế deletion graph cho source, cache, warehouse, feature, CRM và backup; nêu trạng thái partial.
-8. Xây test BOLA/BFLA, field tampering, mass assignment, cross-tenant, bulk export và stale job.
-9. Viết ít nhất **15 ca kiểm thử âm tính** có expected deny và evidence tại backend.
-10. Phân tích một tình huống consent cho tiếp thị bị rút nhưng chứng chỉ còn phải lưu theo điều kiện hợp lệ.
-11. Đề xuất quyền JIT/break-glass cho SRE khi restore mà không mặc định mở nội dung hồ sơ.
-12. Lập audit schema không lưu payload, có policy version và scope.
-13. Nêu cách thực hiện access review và thu hồi khi nhân viên đổi role, vendor hết hợp đồng.
-14. Xác định tác vụ nào cần SoD/approval độc lập và giải thích bằng tác động tới chủ thể.
-15. Chọn những kiểm thử đưa vào CI/CD và những kiểm thử phải làm ở môi trường tích hợp hoặc diễn tập restore.
+1. Build an **actor × action × resource × field × tenant × purpose** matrix for at least eight roles.
+2. Separate `profile.view`, `profile.edit`, `grade.edit`, `export.aggregate`, `export.personal_rows`, `delete.request`, `delete.review`, `delete.execute`.
+3. Diagram data flows identifying PEP, PDP, PIP, and PAP points, plus trusted attribute sources.
+4. Design an API returning Support profiles containing only **minimal fields** given a verified ticket.
+5. Write a SQL query to view grades by assignment and tenant, plus an update query with expected version.
+6. Design an export workflow with scope-bound approvals, pre-execution re-checks, and TTL-limited downloads.
+7. Design a deletion graph covering sources, caches, warehouse, feature store, CRM, and backups; specify partial states.
+8. Build tests for BOLA/BFLA, field tampering, mass assignment, cross-tenant, bulk export, and stale jobs.
+9. Write at least **15 negative test cases** with expected denials and backend evidence.
+10. Analyze a scenario where marketing consent is withdrawn while certificates remain under valid retention conditions.
+11. Propose JIT/break-glass permissions for SREs during restores without opening profile contents by default.
+12. Design a payload-free audit schema with policy version and scope.
+13. Describe how to run access reviews and revocations upon role changes and vendor exits.
+14. Identify tasks needing SoD/independent approval and justify via impact on subjects.
+15. Choose which tests run in CI/CD vs integration environments or restore drills.
 
-**Tiêu chí đánh giá:** Lời giải tốt phải chứng minh quyền theo **hành động nguyên tử, đối tượng, tenant, field, purpose và điều kiện**, có từ chối mặc định, không có đường bypass qua job/DB/storage, và hoạt động export/xóa được kiểm soát theo vòng đời cùng bằng chứng đủ giải trình.
+**Evaluation criteria:** A strong solution proves authorization by **atomic action, object, tenant, field, purpose, and condition**, defaults to deny, leaves no bypasses across jobs/DB/storage, and governs exports/deletions across lifecycles with accountable evidence.
 
-## 40. Ghi nhớ và tài liệu tham khảo
+## 40. Takeaways and references
 
-- **Xem, sửa, xuất, xóa là bốn quyền khác nhau.** Không suy quyền cao hơn từ quyền thấp hơn.
-- **Quyền phải gắn với dữ liệu và ngữ cảnh:** record, field, tenant, class, purpose, recipient và trạng thái hiện hành.
-- **Authentication không phải authorization**; biết ID hay có JWT không tự cấp quyền truy cập object.
-- **Deny by default và kiểm tra ở backend** cho mọi đường: REST, GraphQL, SQL, BI, queue, export và storage.
-- **Quyền export riêng** vì file có thể rời hệ thống, được sao chép và rất khó thu hồi.
-- **Quyền DELETE riêng** vì cần xem điều kiện, nghĩa vụ lưu, chủ thể, đích và bằng chứng; DSAR request không tự là DELETE privilege.
-- **Maker-checker, JIT và break-glass** là những công cụ theo rủi ro; không thay căn cứ xử lý hoặc trách nhiệm các bên.
-- **Consent và quyền kỹ thuật khác nhau**; cả processing eligibility và actor authorization đều cần hợp lệ.
-- **Audit phải đủ giải trình nhưng không tạo kho PII mới.**
-- **Kiểm chứng phải gồm test đường sai và runtime**, đặc biệt cross-tenant, BOLA/BFLA, job cũ, bulk actions, file tải và khôi phục.
+- **View, edit, export, and delete are four distinct permissions.** Never infer a higher permission from a lower one.
+- **Permissions must bind to data and context:** record, field, tenant, class, purpose, recipient, and current state.
+- **Authentication is not authorization**; knowing an ID or holding a JWT does not grant object access.
+- **Deny by default and enforce on the backend** across all paths: REST, GraphQL, SQL, BI, queues, exports, and storage.
+- **Export permissions are separate** because files leave the system, duplicate easily, and resist revocation.
+- **DELETE permissions are separate** because conditions, retention obligations, subjects, destinations, and evidence must be assessed; a DSAR request is not a DELETE privilege.
+- **Maker-checker, JIT, and break-glass** are risk-based tools; they do not replace lawful basis or party accountability.
+- **Consent and technical access differ**; both processing eligibility and actor authorization must hold.
+- **Audits must prove accountability without creating a new PII store.**
+- **Verification requires negative-path and runtime testing**, especially cross-tenant, BOLA/BFLA, stale jobs, bulk actions, downloads, and restores.
 
-**Nguồn chính thức và tài liệu kỹ thuật để đối chiếu:**
+**Official sources and technical references:**
 
-1. [Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15](https://congbao.chinhphu.vn/tai-ve-van-ban-so-91-2025-qh15-45578-57730?format=pdf) — đặc biệt Điều 4, 9, 18, 19 và 37.
-2. [Nghị định 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — hướng dẫn thi hành Luật Bảo vệ dữ liệu cá nhân, đối chiếu các quy định liên quan.
-3. [GDPR — Quy định (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — Điều 5, 6, 9, 12–23, 25 và 32.
+1. [Personal Data Protection Law No. 91/2025/QH15](https://congbao.chinhphu.vn/tai-ve-van-ban-so-91-2025-qh15-45578-57730?format=pdf) — notably Articles 4, 9, 18, 19, and 37.
+2. [Decree 356/2025/NĐ-CP](https://vanban.chinhphu.vn/?docid=216387&pageid=27160) — guiding implementation of the Personal Data Protection Law; cross-reference relevant rules.
+3. [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng/) — Articles 5, 6, 9, 12–23, 25, and 32.
 4. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — least privilege, deny by default, permission checks on every request.
-5. [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) — kiểm tra quyền hành động theo từng object.
-6. [OWASP Authorization Patterns Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Patterns_Cheat_Sheet.html) — PEP, PDP, PIP, PAP và service-level enforcement.
-7. [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) — kiểm soát AC-3, AC-5, AC-6 về access enforcement, separation of duties và least privilege.
+5. [OWASP API Security Top 10 — API1:2023 Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) — object-level action authorization checks.
+6. [OWASP Authorization Patterns Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Patterns_Cheat_Sheet.html) — PEP, PDP, PIP, PAP, and service-level enforcement.
+7. [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) — controls AC-3, AC-5, AC-6 on access enforcement, separation of duties, and least privilege.
 
-Đây là bài học và hướng dẫn thiết kế, **không phải kết luận pháp lý cho hệ thống cụ thể**. Khi triển khai phải đối chiếu luật áp dụng, hoạt động thực tế, vai trò các bên, dữ liệu, quyền chủ thể và các quy trình được phê duyệt.
+This is a lesson and design guide, **not a legal determination for any specific system**. During implementation, cross-check applicable law, actual activities, party roles, data, subject rights, and approved procedures.
 
-Câu hỏi cuối cùng cho mỗi endpoint và tác vụ xử lý dữ liệu: **“Người hoặc dịch vụ này có cần và được phép thực hiện chính xác hành động này trên đúng trường, đúng bản ghi, đúng tenant, đúng mục đích — tại thời điểm này — và chúng ta có bằng chứng rằng mọi đường khác đều bị chặn không?”**
-
+Final question for every endpoint and data processing task: **"Does this user or service need and hold permission to perform this exact action on these exact fields, exact record, exact tenant, exact purpose—at this exact moment—and do we have evidence every other path is blocked?"**

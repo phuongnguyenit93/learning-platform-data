@@ -1,284 +1,284 @@
-# Privacy by design (bổ sung 2)
+# Privacy by design (Supplement 2)
 
-## 1. Mục đích và phạm vi của bài học
+## 1. Purpose and scope of the lesson
 
-**Privacy by design (PbD)** là cách đưa các yêu cầu bảo vệ quyền riêng tư và dữ liệu vào quyết định **thiết kế sản phẩm, kiến trúc, quy trình và vận hành ngay từ đầu**, thay vì chờ hệ thống hoàn tất mới thêm một màn hình đồng ý, một lớp mã hóa hoặc một yêu cầu xóa dữ liệu. Privacy by design xem xét cả **tính cần thiết của dữ liệu, mục đích, phạm vi sử dụng, quyền và lựa chọn của cá nhân, người nhận, thời gian lưu, các suy luận từ dữ liệu và khả năng kiểm chứng**.
+**Privacy by design (PbD)** is the practice of embedding privacy and data protection requirements into **product design, architecture, process, and operations decisions from the very beginning**, rather than waiting until a system is complete to bolt on a consent screen, an encryption layer, or a data deletion request. Privacy by design considers **data necessity, purpose, scope of use, individual rights and choices, recipients, retention duration, inferences drawn from data, and verifiability**.
 
-Bài **“Privacy by design (bổ sung 2)”** thuộc chương **Privacy by design** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích và phạm vi chia sẻ; thực hành masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. Bài bổ sung này nhấn mạnh **chuyển các nguyên tắc riêng tư thành yêu cầu kỹ thuật, cổng phê duyệt, bài kiểm thử và bằng chứng hoạt động**.
+The lesson **“Privacy by design (Supplement 2)”** belongs to the **Privacy by design** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. This module focuses on designing data classification and minimization policies from inventorying and sensitivity labeling to defining purposes and sharing scopes; practicing masking, collection limitation, retention, data deletion, and protecting logs, copies, and test data across the entire lifecycle. This supplement emphasizes **translating privacy principles into technical requirements, approval gates, test cases, and operational evidence**.
 
-**Tình huống mở đầu:** đội sản phẩm muốn tạo tính năng “gợi ý hỗ trợ thông minh”. Phương án ban đầu sao chép toàn bộ chat khách hàng vào kho AI, giữ không giới hạn để cải thiện mô hình, cho nhân viên xem tất cả cuộc hội thoại và lưu prompt gốc vào log. Đội phát triển dự định “bổ sung một thông báo quyền riêng tư” vào cuối dự án. Cách tiếp cận PbD bắt đầu sớm hơn: **mục đích nào thực sự cần AI, dữ liệu nào đủ để giải quyết mục đích, ai có quyền, loại dữ liệu nào cần chặn, có thể xử lý tại nguồn không, dùng bên nhận nào, giữ bao lâu và làm thế nào chứng minh các điều kiện được tuân thủ?**
+**Opening scenario:** A product team wants to build a “smart support suggestions” feature. The initial plan copies all customer chats into an AI repository, keeps them indefinitely to improve models, lets staff view all conversations, and logs raw prompts. The development team plans to “add a privacy notice” at the end of the project. The PbD approach starts earlier: **which purpose truly needs AI, what data is sufficient to fulfill that purpose, who is authorized, which data types must be blocked, can processing happen at the source, which recipients are involved, how long is data retained, and how can compliance with these conditions be proven?**
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt privacy by design, privacy by default, security by design, data minimization và tuân thủ pháp lý.
-2. Thiết kế privacy requirements dưới dạng **kiểm soát có thể kiểm thử**, không chỉ mô tả nguyên tắc chung.
-3. Xây dựng data map gồm nguồn, loại dữ liệu, mục đích, nhãn, người nhận, hệ thống trung gian, bản dẫn xuất, log, backup và vòng đời xóa.
-4. Thực hiện privacy design review và nhận diện rủi ro như liên kết hồ sơ, suy luận, thu thập quá mức, lạm dụng quyền, dùng sai mục đích hoặc không xóa được.
-5. Áp dụng các mẫu thiết kế như selective disclosure, progressive collection, bounded retention, scoped authorization, purpose-bound processing và privacy-preserving analytics.
-6. Tích hợp privacy vào backlog, API/schema, CI/CD, kiểm thử, thay đổi nhà cung cấp và vận hành.
-7. Đánh giá giải pháp qua ví dụ hệ thống hỗ trợ khách hàng, dữ liệu giao nhận, báo cáo và tác vụ AI.
+1. Distinguish privacy by design, privacy by default, security by design, data minimization, and legal compliance.
+2. Design privacy requirements as **testable controls**, rather than merely describing general principles.
+3. Build a data map covering sources, data types, purposes, labels, recipients, intermediary systems, derived copies, logs, backups, and deletion lifecycles.
+4. Conduct privacy design reviews and identify risks such as profile linking, inference, overcollection, privilege abuse, purpose misuse, or inability to delete.
+5. Apply design patterns such as selective disclosure, progressive collection, bounded retention, scoped authorization, purpose-bound processing, and privacy-preserving analytics.
+6. Integrate privacy into the backlog, APIs/schemas, CI/CD, testing, vendor changes, and operations.
+7. Evaluate solutions through examples of customer support systems, delivery data, reporting, and AI workflows.
 
-## 2. Phân biệt các khái niệm thường bị trộn lẫn
+## 2. Distinguishing commonly confused concepts
 
-| Khái niệm | Câu hỏi chính | Kết quả mong đợi |
+| Concept | Core question | Expected outcome |
 | --- | --- | --- |
-| **Privacy by design** | Những quyết định nào từ đầu giúp người và tổ chức kiểm soát hoạt động xử lý dữ liệu? | Kiến trúc, chính sách, UX và kiểm thử có tính riêng tư |
-| **Privacy by default** | Nếu người dùng không thay cài đặt, hệ thống mặc định xử lý tối đa bao nhiêu dữ liệu? | Chỉ mức dữ liệu, người nhận, thời gian và quyền phù hợp với mục đích |
-| **Security by design** | Làm sao ngăn truy cập, sửa đổi, gián đoạn và lộ dữ liệu trái phép? | IAM, mã hóa, phân vùng, kiểm thử bảo mật, quản lý lỗ hổng |
-| **Data minimization** | Dữ liệu nào thực sự cần được thu, lưu, dùng hoặc chia sẻ? | Loại bỏ phần không cần, giảm bản sao và độ chi tiết |
-| **Data classification** | Dữ liệu cần mức bảo vệ nào nếu bị lộ, sửa sai hoặc mất? | Nhãn, category và control theo tác động |
-| **Transparency/notice** | Người liên quan được cung cấp thông tin gì và ở thời điểm nào? | Notice đúng nội dung, kênh, ngôn ngữ và phiên bản |
-| **Consent** | Khi dùng sự đồng ý làm cơ sở/điều kiện, lựa chọn được thể hiện và quản lý thế nào? | Cơ chế lựa chọn phù hợp, bằng chứng và quy trình rút khi áp dụng |
-| **Authorization** | Principal này được sử dụng bản ghi/trường nào, cho action nào? | RBAC/ABAC, record/field scope, kiểm tra tại server |
-| **Retention/erasure** | Khi nào dữ liệu không còn được giữ và phải xử lý những bản sao nào? | Lịch giữ, lifecycle và bằng chứng xóa/ngoại lệ |
+| **Privacy by design** | Which upfront decisions enable people and organizations to govern data processing activities? | Architecture, policies, UX, and tests with built-in privacy |
+| **Privacy by default** | If a user changes no settings, what is the maximum data the system processes by default? | Only the data level, recipients, duration, and permissions aligned with the purpose |
+| **Security by design** | How do we prevent unauthorized access, modification, disruption, and data exposure? | IAM, encryption, segmentation, security testing, vulnerability management |
+| **Data minimization** | Which data truly needs to be collected, stored, used, or shared? | Eliminating unneeded data, reducing copies and granularity |
+| **Data classification** | What protection level does data require if exposed, altered, or lost? | Labels, categories, and impact-based controls |
+| **Transparency/notice** | What information are affected individuals given, and at what time? | Notices with accurate content, channel, language, and version |
+| **Consent** | When consent is used as a basis or condition, how are choices expressed and managed? | Appropriate choice mechanisms, evidence, and withdrawal workflows where applicable |
+| **Authorization** | Which records or fields may this principal use, and for which actions? | RBAC/ABAC, record/field scope, server-side enforcement |
+| **Retention/erasure** | When is data no longer retained, and which copies must be handled? | Retention schedules, lifecycles, and deletion/exception evidence |
 
-**Security không đồng nghĩa privacy.** Một hệ thống mã hóa mạnh có thể vẫn thu quá nhiều thông tin, giữ mãi mãi và dùng cho mục đích không được phép. **Transparency không đồng nghĩa permission.** Một notice diễn giải rõ hoạt động thu thập không tự tạo căn cứ pháp lý hoặc cho phép thu dữ liệu không cần thiết. **Nhãn không đồng nghĩa quyền.** Gắn CONFIDENTIAL không có nghĩa mọi nhân viên nội bộ đều được dùng dữ liệu đó.
+**Security is not synonymous with privacy.** A strongly encrypted system can still overcollect information, retain it forever, and use it for unauthorized purposes. **Transparency is not synonymous with permission.** A notice clearly explaining collection does not by itself create a legal basis or permit collecting unnecessary data. **A label is not synonymous with access permission.** Marking something CONFIDENTIAL does not mean every internal employee is allowed to use that data.
 
-### 2.1. Privacy by default trong thực tế
+### 2.1. Privacy by default in practice
 
-Mặc định có thể là **không bật chia sẻ ngoài**, không bật theo dõi vị trí liên tục, không ghi nội dung chat vào log, không tải tập dữ liệu thật vào staging, không tự tái sử dụng nội dung khách hàng cho training, và chỉ cấp quyền đọc những record thuộc nhiệm vụ. Mặc định còn phải **có đường hợp lệ** để thực hiện một chức năng cần thiết, thay vì khóa toàn bộ rồi thúc đẩy người dùng tìm cách lách chính sách.
+Defaults may mean **external sharing disabled**, continuous location tracking disabled, chat content excluded from logs, real datasets not loaded into staging, customer content not automatically reused for training, and read access granted only to records tied to an assigned task. Defaults must also provide a **valid pathway** to perform a necessary function, rather than locking everything down and pushing users to find policy workarounds.
 
-### 2.2. Không đồng nhất PbD với một khung pháp lý duy nhất
+### 2.2. Do not equate PbD with a single legal framework
 
-Một số quy định, ví dụ GDPR Điều 25, nhấn mạnh data protection by design and by default. Tuy vậy, **phạm vi nghĩa vụ cụ thể phụ thuộc luật áp dụng, vai trò các bên, loại thông tin, đối tượng và thời điểm triển khai**. Bài này trình bày kỹ thuật và quy trình thực hành; không coi ví dụ hay các nhãn minh họa là ý kiến pháp lý. Khi ra quyết định về căn cứ xử lý, chuyển dữ liệu, quyền của cá nhân hoặc nghĩa vụ đánh giá tác động, phải phối hợp người có thẩm quyền theo bối cảnh thực tế.
+Some regulations, such as GDPR Article 25, emphasize data protection by design and by default. However, **the exact scope of obligations depends on applicable law, the roles of the parties, the types of information, the data subjects, and deployment timing**. This lesson presents technical and operational practices; do not treat the examples or illustrative labels as legal advice. When making decisions about processing bases, data transfers, individual rights, or impact assessment obligations, coordinate with authorized legal/privacy personnel in the actual context.
 
-## 3. Những nguyên tắc nền cần chuyển thành yêu cầu
+## 3. Core principles that must become requirements
 
-Bảy nguyên tắc thường được dùng để diễn đạt Privacy by Design gồm: **chủ động phòng ngừa**, **riêng tư theo mặc định**, **tích hợp vào thiết kế**, **không coi riêng tư và chức năng là hai mục tiêu loại trừ nhau**, **bảo vệ xuyên suốt vòng đời**, **minh bạch có thể kiểm chứng**, và **tôn trọng người sử dụng**.
+Seven principles are commonly used to express Privacy by Design: **proactive prevention**, **privacy as the default**, **embedded into design**, **avoiding false trade-offs between privacy and functionality**, **end-to-end lifecycle protection**, **verifiable transparency**, and **respect for users**.
 
-Điểm khó không phải nhớ tên nguyên tắc, mà là chuyển chúng thành hành động quan sát được:
+The hard part is not memorizing the principle names, but turning them into observable actions:
 
-| Nguyên tắc | Ví dụ kiểm soát cụ thể | Ví dụ bằng chứng |
+| Principle | Concrete control example | Evidence example |
 | --- | --- | --- |
-| Chủ động thay vì xử lý hậu quả | Privacy review trước khi thêm trường, SDK, provider hoặc luồng mới | Design review/decision record |
-| Riêng tư theo mặc định | Tắt marketing reuse, public sharing và raw prompt logging nếu chưa có điều kiện | Cấu hình mặc định và test |
-| Tích hợp vào thiết kế | Field allowlist, policy tại API, index theo ACL | API/schema review, contract test |
-| Bảo vệ cùng chức năng | Chỉ trả trạng thái đơn mà không lộ hồ sơ khách hàng | Benchmark tác vụ và test quyền |
-| Bảo vệ toàn vòng đời | TTL cho queue/cache, lifecycle cho index và backup | Retention rule, deletion test |
-| Minh bạch và kiểm chứng | Notice đúng thời điểm, audit metadata tối thiểu | UI review, lịch sử phiên bản |
-| Tôn trọng người sử dụng | Quyền và lựa chọn được thực thi, không dùng dark pattern | UX test, preference test |
+| Proactive rather than reactive | Privacy review before adding a new field, SDK, provider, or flow | Design review / decision record |
+| Privacy as the default | Disable marketing reuse, public sharing, and raw prompt logging unless conditions are met | Default configuration and tests |
+| Embedded into design | Field allowlists, API policy enforcement, ACL-aware indexing | API/schema review, contract tests |
+| Protection alongside functionality | Return only order status without exposing the customer profile | Task benchmarks and permission tests |
+| Full lifecycle protection | TTLs for queues/caches, lifecycle rules for indexes and backups | Retention rules, deletion tests |
+| Visibility and verification | Just-in-time notices, minimal audit metadata | UI reviews, version history |
+| Respect for users | Rights and choices enforced without dark patterns | UX tests, preference tests |
 
-**Bảo vệ toàn vòng đời** bắt đầu trước thu thập: có thể quyết định **không cần tồn tại trường dữ liệu đó**. Các biện pháp thực hiện sau khi lưu vẫn quan trọng nhưng không thay được sự lựa chọn ban đầu này.
+**Full lifecycle protection** starts before collection: one can decide **that a data field should not exist at all**. Post-storage safeguards remain important, but they cannot replace that initial choice.
 
-## 4. Lấy mục đích làm đơn vị thiết kế, không lấy bảng dữ liệu làm trung tâm
+## 4. Using purpose—not database tables—as the unit of design
 
-Nhiều hệ thống bắt đầu bằng một bảng “khách hàng” chứa càng nhiều thuộc tính càng tốt, rồi chuyển nguyên entity qua mọi dịch vụ. PbD đi theo hướng ngược lại: xác định **kết quả nghiệp vụ**, đối tượng cần phục vụ, nhu cầu dữ liệu tối thiểu, sau đó mới quyết định nguồn và luồng.
+Many systems start with a “customer” table packing in as many attributes as possible, then pass the entire entity across every service. PbD works in reverse: define the **business outcome**, the target audience, and the minimum data needs first, and only then decide sources and flows.
 
-Ví dụ trong thương mại điện tử:
+E-commerce examples:
 
-| Use case | Đầu ra cần | Thông tin đủ dùng cần đánh giá | Không nên mặc định cấp |
+| Use case | Required output | Sufficient information to evaluate | Should not be granted by default |
 | --- | --- | --- | --- |
-| Xác nhận đơn đã giao | Mã đơn, trạng thái, mốc giao | Shipment reference, trạng thái từ nguồn đáng tin | Ngày sinh, lịch sử mua, card details |
-| Nhân viên xử lý một ticket | Diễn biến và bước tiếp theo | Tin nhắn liên quan thuộc ticket được phân công | Toàn bộ ticket khách khác |
-| Báo cáo số đơn theo tuần | Số lượng theo kỳ | Chỉ số tổng hợp đã đánh giá nhóm nhỏ | Địa chỉ và số liên hệ từng người |
-| Gợi ý nội dung FAQ | Câu trả lời tài liệu chính sách | Đoạn tài liệu đã công bố/được cấp quyền | Nội dung chat khách hàng không liên quan |
-| Đối tác vận chuyển liên hệ người nhận | Thực hiện giao cho đơn được phân công | Kênh liên hệ hoặc trường cần cho giao trong thời hạn | Toàn bộ hồ sơ người mua |
-| Debug một lỗi API | Mã lỗi, request ref, dấu vết kỹ thuật | Event ID và metadata vận hành tối thiểu | Raw body, token, thông tin sức khỏe |
+| Confirm order delivery | Order ID, status, delivery milestones | Shipment reference, status from a trusted source | Date of birth, purchase history, card details |
+| Agent handling a ticket | Progress and next steps | Relevant messages belonging to the assigned ticket | All tickets of other customers |
+| Weekly order count report | Period counts | Aggregated metrics evaluated for small-group risks | Individual addresses and contact numbers |
+| Suggest FAQ content | Policy documentation answers | Published/authorized documentation snippets | Unrelated customer chat content |
+| Delivery partner contacting recipient | Fulfill delivery for the assigned order | Contact channel or fields needed for delivery within the window | Entire buyer profile |
+| Debug an API error | Error code, request ref, technical trace | Event ID and minimal operational metadata | Raw body, tokens, health information |
 
-### 4.1. Phương pháp “năm lần hỏi về dữ liệu”
+### 4.1. The “five questions about data” method
 
-Với từng trường, hỏi: **(1)** chức năng cụ thể nào cần nó; **(2)** có thể thay bằng kết quả, khoảng giá trị hoặc mã tham chiếu không; **(3)** có thể thu muộn hơn, chỉ khi người dùng chọn chức năng không; **(4)** có thể xử lý tại nguồn mà không xuất bản sao không; **(5)** ai cần đọc và khi nào dữ liệu phải hết hiệu lực. Nếu không thể chứng minh sự cần thiết, hãy cân nhắc bỏ trường trước khi viết logic bảo mật quanh nó.
+For every field, ask: **(1)** which specific function requires it; **(2)** can it be replaced with a result, value range, or reference ID; **(3)** can collection be deferred until the user chooses that function; **(4)** can it be computed at the source without exporting a copy; **(5)** who needs to read it and when must the data expire. If necessity cannot be demonstrated, consider removing the field before writing security logic around it.
 
-### 4.2. Phân biệt cần cho nghiệp vụ với tiện cho phát triển
+### 4.2. Distinguishing business necessity from developer convenience
 
-“Để sau này phân tích”, “để tiện debug”, “có thể model sẽ hữu ích” không phải một mô tả đủ cụ thể. Có thể tồn tại nhu cầu phân tích hợp lệ, nhưng phải **xác định mục đích, trường, loại báo cáo, bên nhận và thời hạn**. Nếu một dataset dùng cho mục đích mới, đánh giá riêng và chỉ cấp phạm vi cần thiết.
+“For future analytics,” “for easier debugging,” or “the model might find it useful” are not sufficiently specific descriptions. Legitimate analytics needs may exist, but they must **specify the purpose, fields, report type, recipients, and retention limit**. If a dataset is used for a new purpose, evaluate it separately and grant only the required scope.
 
-## 5. Data map là đầu vào bắt buộc của Privacy by Design
+## 5. A data map is a mandatory input to Privacy by Design
 
-Không thể kiểm soát bản sao mà không biết dữ liệu đi đâu. Một **privacy-aware data map** phải bao gồm nguồn trực tiếp, dữ liệu từ đối tác, ingestion, xử lý, message, search, AI, công cụ quan sát và những điểm lưu thường bị quên.
+Copies cannot be controlled without knowing where data flows. A **privacy-aware data map** must cover direct sources, partner data, ingestion, processing, messaging, search, AI, observability tools, and commonly overlooked storage locations.
 
 ~~~mermaid
 flowchart TD
-    SUBJECT[Người cung cấp dữ liệu / nguồn hợp lệ] --> ENTRY[Form API Upload SDK]
-    ENTRY --> VALIDATE[Validate và giới hạn trường theo purpose]
+    SUBJECT[Data subject / valid source] --> ENTRY[Form API Upload SDK]
+    ENTRY --> VALIDATE[Validate and restrict fields by purpose]
     REG[Inventory purpose label owner] --> VALIDATE
-    VALIDATE --> SOURCE[(Kho nguồn với quyền theo nhãn)]
-    SOURCE --> APP[Ứng dụng nghiệp vụ và API có quyền]
-    SOURCE --> EVENT[Event DTO tối thiểu]
-    SOURCE --> SEARCH[Index / Preview / OCR cần thiết]
-    SOURCE --> ANALYTICS[BI aggregate có đánh giá]
-    SOURCE --> AI[AI RAG theo quyền và scope]
-    APP --> RECIPIENT[Người nhận / đối tác được duyệt]
-    EVENT --> QUEUE[(Broker Retry DLQ có TTL)]
-    APP --> AUDIT[(Audit metadata tối thiểu)]
+    VALIDATE --> SOURCE[(Source store with label-based permissions)]
+    SOURCE --> APP[Business application and authorized APIs]
+    SOURCE --> EVENT[Minimal event DTO]
+    SOURCE --> SEARCH[Necessary index / preview / OCR]
+    SOURCE --> ANALYTICS[Evaluated BI aggregates]
+    SOURCE --> AI[Authorized and scoped AI RAG]
+    APP --> RECIPIENT[Approved recipients / partners]
+    EVENT --> QUEUE[(Broker Retry DLQ with TTL)]
+    APP --> AUDIT[(Minimal audit metadata)]
     SOURCE --> BACKUP[(Backup / Snapshot)]
-    SEARCH --> LIFECYCLE[Retention và deletion workflow]
+    SEARCH --> LIFECYCLE[Retention and deletion workflow]
     ANALYTICS --> LIFECYCLE
     AI --> LIFECYCLE
     QUEUE --> LIFECYCLE
     RECIPIENT --> LIFECYCLE
-    BACKUP --> RESTORE[Kiểm soát restore và áp lại xóa/thu hồi]
+    BACKUP --> RESTORE[Restore controls and reapply delete/revoke]
     RESTORE --> LIFECYCLE
 ~~~
 
-### 5.1. Metadata tối thiểu cho từng data asset
+### 5.1. Minimum metadata for each data asset
 
-| Trường quản trị | Vai trò |
+| Governance field | Role |
 | --- | --- |
-| Asset ID, owner, steward, technical owner | Xác định trách nhiệm |
-| Loại dữ liệu và category tags | Phân biệt PII, secret, hồ sơ đặc biệt, dữ liệu dẫn xuất |
-| Approved classification và trạng thái xác minh | Chọn biện pháp bảo vệ, tránh dùng nhãn tự khai |
-| Purpose ID và necessity review | Cơ sở để giới hạn thu, dùng và chia sẻ |
-| Source và lineage | Biết dữ liệu đến từ đâu và bản dẫn xuất nào chịu tác động |
-| Data subjects/source relationship | Hiểu người bị ảnh hưởng, kể cả người thứ ba |
-| Phạm vi field/record/tenant | Thiết kế quyền truy cập tối thiểu |
-| Recipient và processor references | Nhận diện bên nhận thật, kể cả đối tác, AI và SaaS |
-| Processing condition/review reference | Liên kết quyết định được phê duyệt và nghĩa vụ áp dụng |
-| Retention và deletion workflow | Quản lý thời gian tồn tại và yêu cầu xóa |
-| Backup, cache, search, DLQ, export refs | Không quên bản sao phụ |
-| Review triggers và evidence refs | Khởi động đánh giá lại khi thay đổi |
+| Asset ID, owner, steward, technical owner | Establish accountability |
+| Data type and category tags | Distinguish PII, secrets, special records, and derived data |
+| Approved classification and verification status | Select safeguards and avoid relying on self-asserted labels |
+| Purpose ID and necessity review | Basis to limit collection, use, and sharing |
+| Source and lineage | Know where data originates and which derived copies are affected |
+| Data subjects / source relationship | Understand affected individuals, including third parties |
+| Field / record / tenant scope | Design least-privilege access |
+| Recipient and processor references | Identify actual recipients, including partners, AI, and SaaS |
+| Processing condition / review reference | Link approved decisions and applicable obligations |
+| Retention and deletion workflow | Manage lifespan and deletion requests |
+| Backup, cache, search, DLQ, export refs | Avoid overlooking secondary copies |
+| Review triggers and evidence refs | Trigger re-evaluation when changes occur |
 
-**Không sao chép raw PII hoặc secret vào catalog để ghi nhận metadata.** Tham chiếu có thể vẫn nhạy cảm nếu liên kết tới người; cần giới hạn quyền xem catalog, log và thời hạn lưu của thông tin quản trị.
+**Do not copy raw PII or secrets into a catalog just to record metadata.** Even references can remain sensitive if linkable to individuals; restrict catalog read permissions, logs, and retention of governance records.
 
-## 6. Mô hình rủi ro riêng tư khác với chỉ tìm lỗ hổng bảo mật
+## 6. Privacy threat modeling differs from vulnerability hunting alone
 
-Security threat modeling thường tập trung vào kẻ tấn công, điểm yếu xác thực, quyền truy cập, injection, thay đổi dữ liệu hoặc gián đoạn. Privacy threat modeling cần xem thêm **những tác động có thể phát sinh ngay cả khi các dịch vụ hoạt động đúng như được lập trình**, chẳng hạn thu quá nhiều dữ liệu, giám sát ngoài kỳ vọng, phân nhóm gây suy luận nhạy cảm, không có lựa chọn hợp lệ, liên kết hồ sơ giữa mục đích khác nhau hoặc retention vô hạn.
+Security threat modeling typically focuses on attackers, authentication weaknesses, access control, injection, data tampering, or availability disruption. Privacy threat modeling must also examine **impacts that can arise even when services operate exactly as programmed**, such as overcollection, unexpected monitoring, grouping that enables sensitive inferences, lack of valid choice, linking profiles across purposes, or indefinite retention.
 
-| Rủi ro | Ví dụ | Kiểm soát PbD |
+| Risk | Example | PbD control |
 | --- | --- | --- |
-| **Overcollection** | Form bắt ngày sinh dù chỉ giao đơn thông thường | Bỏ trường, hỏi theo ngữ cảnh và loại dịch vụ |
-| **Linkability** | Một ID cố định nối hành vi nhiều sản phẩm | Tách identifier theo mục đích, hạn người truy vấn mapping |
-| **Re-identification** | Báo cáo nhóm chỉ có 1–2 người | Kiểm tra nhóm nhỏ, lọc bộ lọc truy vấn, giảm độ chi tiết |
-| **Unintended inference** | AI suy ra thông tin sức khỏe từ nhiều điểm dữ liệu | Ràng buộc use case, hạn kết hợp nguồn và output review |
-| **Function creep** | Data hỗ trợ bị dùng cho quảng cáo không qua review | Purpose registry, chặn consumer ngoài mục đích |
-| **Unawareness** | SDK thu vị trí mà UI không giải thích | Inventory SDK/event, notice đúng điểm, lựa chọn phù hợp |
-| **Excessive access** | Support role xem mọi ticket | Record/tenant scope, phân công công việc ở server |
-| **Indefinite retention** | DLQ, prompt log và backup không có lịch hết hạn | Lifecycle, TTL, owner và kiểm tra xóa |
-| **Uncontrolled recipient** | Upload qua AI provider chưa được duyệt | Provider review, transfer controls và data selection |
-| **Inaccurate derived data** | Model gán nhãn rủi ro cho người sai | Human oversight, kiểm tra chất lượng và cơ chế sửa |
-| **Lack of agency** | Người dùng khó tắt thu thập tùy chọn | UX rõ và backend thực thi lựa chọn |
+| **Overcollection** | Form requires date of birth for standard order delivery | Remove field; prompt based on context and service type |
+| **Linkability** | One persistent ID connects behavior across multiple products | Scope identifiers per purpose; restrict mapping queries |
+| **Re-identification** | Group report contains only 1–2 individuals | Small-group checks, query filter restrictions, coarsening |
+| **Unintended inference** | AI infers health information from multiple data points | Constrain use cases, restrict source joins, review outputs |
+| **Function creep** | Support data used for advertising without review | Purpose registry, block out-of-purpose consumers |
+| **Unawareness** | SDK collects location while UI gives no explanation | SDK/event inventory, just-in-time notice, proper choices |
+| **Excessive access** | Support role can view all tickets | Record/tenant scoping, server-side work assignment |
+| **Indefinite retention** | DLQs, prompt logs, and backups lack expiration schedules | Lifecycles, TTLs, owners, and deletion verification |
+| **Uncontrolled recipient** | Uploads sent to an unapproved AI provider | Provider review, transfer controls, and data selection |
+| **Inaccurate derived data** | Model assigns a risk label to the wrong person | Human oversight, quality checks, and correction mechanisms |
+| **Lack of agency** | Users struggle to turn off optional collection | Clear UX and backend enforcement of user choices |
 
-### 6.1. Đánh giá khả năng xảy ra và tác động
+### 6.1. Assessing likelihood and impact
 
-Một rubric nội bộ có thể dùng **likelihood** và **impact** để ưu tiên case, nhưng không được coi “điểm thấp” là lý do miễn yêu cầu pháp lý bắt buộc. Rủi ro riêng tư có thể gây thiệt hại cho **cá nhân, nhóm người và tổ chức**; hãy xét số người, độ nhạy, khả năng liên kết, thời gian lộ, tính không thể đảo ngược và số người nhận. Những con số chỉ là **mô hình đánh giá đã được tổ chức phê duyệt**, không là công thức pháp lý toàn cầu.
+An internal rubric can use **likelihood** and **impact** to prioritize cases, but a “low score” must never excuse mandatory legal requirements. Privacy risks can harm **individuals, groups, and organizations**; consider the number of people, sensitivity, linkability, exposure duration, irreversibility, and number of recipients. Numeric scores are only **organizationally approved evaluation models**, not universal legal formulas.
 
-### 6.2. Khi nào cân nhắc đánh giá tác động
+### 6.2. When to consider an impact assessment
 
-Những thay đổi có thể cần privacy impact assessment, DPIA hoặc quy trình tương đương **tùy luật và rủi ro**: xử lý quy mô lớn, dữ liệu nhạy cảm, theo dõi có hệ thống, kết hợp nhiều nguồn, suy luận và quyết định ảnh hưởng đáng kể tới cá nhân, sử dụng AI mới hoặc chuyển dữ liệu qua ranh giới mới. Đội Privacy/Legal và chủ hệ thống xác định **nghĩa vụ thực tế, thời điểm và phê duyệt**. Không dùng bài này để kết luận mọi dự án đều bắt buộc cùng một mẫu DPIA.
+Changes that may require a privacy impact assessment, DPIA, or equivalent process **depending on applicable law and risk** include: large-scale processing, sensitive data, systematic monitoring, combining multiple sources, inference and decisions significantly affecting individuals, adopting new AI, or transferring data across new boundaries. Privacy/Legal teams and system owners determine **actual obligations, timing, and approvals**. Do not use this lesson to conclude that every project requires the exact same DPIA template.
 
-## 7. Privacy design gates trong vòng đời phát triển
+## 7. Privacy design gates in the development lifecycle
 
-PbD nên được thực thi như **các điều kiện phải đạt ở từng giai đoạn**, không chỉ một checklist ở cuối sprint.
+PbD should be enforced as **criteria that must be met at each stage**, not merely a checklist at the end of a sprint.
 
-| Giai đoạn | Câu hỏi quyết định | Deliverable / Bằng chứng |
+| Stage | Decision question | Deliverable / Evidence |
 | --- | --- | --- |
-| **Discovery** | Mục đích và kết quả nghiệp vụ có thật sự cần dữ liệu cá nhân không? | Use case, lựa chọn ít dữ liệu hơn |
-| **Requirements** | Mỗi trường có necessity, label, owner, recipient, retention không? | Field-purpose matrix và data inventory |
-| **Architecture** | Luồng, data boundary, bản dẫn xuất và quyền có được mô tả không? | DFD, trust boundary, threat model |
-| **UX/content** | Người dùng được thông tin và lựa chọn rõ, đúng thời điểm? | Notice copy, state, accessibility, UX review |
-| **Implementation** | Server có field allowlist, object ACL, default hạn chế, log tối thiểu? | Code review, policy-as-code, schema contract |
-| **Testing** | Có negative tests, lifecycle tests, test chất lượng và kịch bản lỗi? | Test report, bằng chứng triển khai |
-| **Release** | Phê duyệt có hiệu lực, provider/recipient đã được đánh giá, còn blocker không? | Decision record, go/no-go và owner |
-| **Operations** | Có drift, phát sinh trường, bất thường và deletion backlog không? | Metrics, review cadence và exception register |
-| **Decommission** | Có thể dừng luồng, xóa, hoàn trả dữ liệu và xử lý backup? | Decommission plan, deletion evidence |
+| **Discovery** | Do the purpose and business outcome truly require personal data? | Use case, lower-data alternatives |
+| **Requirements** | Does each field have a necessity check, label, owner, recipient, and retention? | Field-purpose matrix and data inventory |
+| **Architecture** | Are flows, data boundaries, derived copies, and permissions described? | DFD, trust boundaries, threat model |
+| **UX/content** | Are users given clear information and choices at the right time? | Notice copy, states, accessibility, UX review |
+| **Implementation** | Does the server enforce field allowlists, object ACLs, restrictive defaults, minimal logs? | Code review, policy-as-code, schema contracts |
+| **Testing** | Are there negative tests, lifecycle tests, quality tests, and failure scenarios? | Test reports, implementation evidence |
+| **Release** | Are approvals valid, providers/recipients assessed, and blockers resolved? | Decision record, go/no-go, and owner |
+| **Operations** | Is there drift, emerging fields, anomalies, or a deletion backlog? | Metrics, review cadence, and exception register |
+| **Decommission** | Can flows be stopped, data deleted/returned, and backups handled? | Decommission plan, deletion evidence |
 
-### 7.1. Privacy requirements phải kiểm thử được
+### 7.1. Privacy requirements must be testable
 
-Yêu cầu **mơ hồ**: “Ứng dụng phải bảo vệ thông tin khách hàng.”
+**Vague requirement:** “The application must protect customer information.”
 
-Yêu cầu **có thể kiểm thử**: “Khi nhân viên Support được giao ticket T, API chỉ trả các trường đã được phê duyệt của T; với ticket khác tenant hoặc không được giao, API từ chối trước khi đọc body; log lỗi không chứa nội dung ticket; file export có TTL và cleanup khi job kết thúc.”
+**Testable requirement:** “When Support agent is assigned ticket T, the API returns only approved fields for T; for tickets in another tenant or not assigned to the agent, the API denies access before reading the body; error logs contain no ticket content; export files have a TTL and are cleaned up when the job finishes.”
 
-Yêu cầu cần có **người chịu trách nhiệm, điểm thực thi, nguồn thuộc tính tin cậy, tiêu chí PASS/FAIL và bằng chứng**. Việc pass test không loại trừ hoàn toàn rủi ro, nhưng tạo cơ sở kiểm chứng tốt hơn lời cam kết chung.
+Requirements need an **accountable owner, enforcement point, trusted attribute source, PASS/FAIL criteria, and evidence**. Passing tests does not eliminate all risk, but it provides a far stronger verification baseline than broad assurances.
 
-### 7.2. Không yêu cầu một loại phê duyệt cho mọi thay đổi
+### 7.2. Do not require the same approval for every change
 
-Đổi nội dung câu hướng dẫn không nhạy cảm có thể cần review khác với thêm kết nối AI mới hoặc kéo dài retention của dữ liệu khách hàng. Cổng review nên **tỷ lệ với mức rủi ro và nghĩa vụ**, tập trung nặng vào thay purpose, data category, recipient, nơi xử lý, quyền và vòng đời. Đừng đặt thủ tục quá phức tạp cho tác vụ nhỏ đến mức người dùng tìm đường vòng.
+Changing non-sensitive instructional copy warrants a different review than adding a new AI integration or extending customer data retention. Review gates should be **proportional to risk and obligations**, focusing heavily on changes to purpose, data category, recipient, processing location, access rights, and lifecycle. Do not impose heavy bureaucracy on trivial tasks to the point that users seek workarounds.
 
-## 8. Các privacy-enhancing design patterns
+## 8. Privacy-enhancing design patterns
 
-Dưới đây là những **mẫu thiết kế hữu ích**, không phải công cụ thay thế sự đánh giá theo bối cảnh:
+Below are **useful design patterns**, not substitutes for context-specific evaluation:
 
-| Pattern | Ý tưởng | Khi dùng | Rủi ro/đánh đổi |
+| Pattern | Idea | When to use | Risks / trade-offs |
 | --- | --- | --- | --- |
-| **Do not collect** | Không tạo dữ liệu nếu không cần | Trường tuổi, GPS, ghi chú không liên quan | Cần kiểm chứng kết quả nghiệp vụ |
-| **Just-in-time collection** | Chỉ hỏi khi tính năng thật sự cần | Xin camera/vị trí lúc người dùng kích hoạt | Luồng offline và UX |
-| **Selective disclosure** | Chỉ tiết lộ trường/bản ghi cần | DTO giao nhận, API theo scope | Tránh lọt trường nested/ẩn |
-| **Pseudonymous reference** | Gửi mã tham chiếu thay định danh trực tiếp | Event/queue, tracking | Mapping vẫn cần được bảo vệ |
-| **Source-side computation** | Tính kết quả ở nơi có quyền rồi trả kết quả | BI, kiểm tra điều kiện, AI tool | Phụ thuộc hiệu năng nguồn |
-| **Aggregation** | Chia sẻ chỉ số thay row | Dashboard vận hành | Nhóm nhỏ/tái nhận dạng |
-| **Ephemeral processing** | Giữ dữ liệu tạm trong TTL phù hợp | Transcoding, AI inference, export | Cần xử lý crash/retry |
-| **Partition by purpose** | Tách datastore, quyền và policy theo mục đích | Marketing so với fulfillment | Tốn chi phí phối hợp dữ liệu |
-| **Progressive access** | Chỉ mở thêm dữ liệu sau khi chứng minh nhu cầu | Human review, Support workflow | Nhiều bước kiểm tra quyền |
-| **Bounded retention** | Mỗi copy có expiry và owner | Cache, DLQ, attachment, audit | Ngoại lệ giữ phải được quản trị |
-| **Privacy-safe observability** | Log mã và metrics thay raw payload | API, AI, tracing | Debug khó hơn nếu thiếu quy trình chuyên biệt |
-| **Synthetic testing** | Dùng dữ liệu giả phù hợp kịch bản | CI, staging, demo, eval | Synthetic không đại diện hết edge case |
+| **Do not collect** | Do not create data if unnecessary | Age, GPS, unrelated notes | Must verify business outcomes |
+| **Just-in-time collection** | Prompt only when the feature is actually needed | Camera/location permission on user activation | Offline flows and UX friction |
+| **Selective disclosure** | Expose only required fields/records | Delivery DTOs, scoped APIs | Avoid leaking nested/hidden fields |
+| **Pseudonymous reference** | Send reference IDs instead of direct identifiers | Events/queues, tracking | Mapping table still needs protection |
+| **Source-side computation** | Compute results where access is authorized and return results only | BI, eligibility checks, AI tools | Depends on source system performance |
+| **Aggregation** | Share metrics instead of rows | Operational dashboards | Small groups / re-identification |
+| **Ephemeral processing** | Hold temporary data within an appropriate TTL | Transcoding, AI inference, exports | Must handle crashes and retries |
+| **Partition by purpose** | Separate datastores, permissions, and policies by purpose | Marketing vs. fulfillment | Higher data coordination overhead |
+| **Progressive access** | Unlock more data only after proving need | Human review, Support workflows | Multiple authorization checks |
+| **Bounded retention** | Every copy has an expiry and an owner | Caches, DLQs, attachments, audits | Retention exceptions must be governed |
+| **Privacy-safe observability** | Log codes and metrics instead of raw payloads | APIs, AI, tracing | Harder debugging without dedicated workflows |
+| **Synthetic testing** | Use realistic fake data tailored to scenarios | CI, staging, demos, evals | Synthetic data may miss real edge cases |
 
-### 8.1. Chọn pattern dựa trên hệ thống, không dựa theo trào lưu
+### 8.1. Choose patterns based on the system, not trends
 
-Ví dụ, chuyển từ message có địa chỉ giao hàng sang event chỉ mang ID có thể giảm số bản sao trên broker, nhưng nếu endpoint tra cứu trả toàn bộ hồ sơ khách hàng cho mọi consumer thì **chỉ chuyển điểm lộ từ broker sang API**. Tương tự, dùng mã định danh giả không tạo ẩn danh nếu việc nối với cá nhân rất dễ.
+For example, switching from messages containing delivery addresses to ID-only events reduces copies on the broker, but if the lookup endpoint returns the entire customer profile to any consumer, **exposure has simply shifted from the broker to the API**. Likewise, using pseudonymous identifiers does not achieve anonymization if linking back to an individual is trivial.
 
-### 8.2. Privacy by design không chống lại khả năng vận hành
+### 8.2. Privacy by design does not oppose operability
 
-Một yêu cầu đối soát thanh toán có thể cần giữ **số tiền, tiền tệ, thời gian và mã giao dịch bất biến**; không nên cắt chúng chỉ để giảm byte và khiến audit sai. Mục tiêu là **tập thông tin nhỏ nhất vẫn đáp ứng độ đúng, an toàn và nghĩa vụ hợp lệ**.
+A payment reconciliation requirement may need to retain **immutable amount, currency, timestamp, and transaction ID**; they should not be stripped merely to save bytes and break auditing. The goal is **the smallest set of information that still preserves accuracy, safety, and valid obligations**.
 
-## 9. Mô hình kiểm soát theo loại dữ liệu và nhãn
+## 9. Control model by data type and label
 
-Một taxonomy nội bộ minh họa gồm PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED. Có thể bổ sung category như personal_contact, identity_document, health_context, financial, authentication_secret và derived_sensitive. **Nhãn và category là hai chiều khác nhau**.
+An illustrative internal taxonomy includes PUBLIC, INTERNAL, CONFIDENTIAL, and RESTRICTED. Categories such as `personal_contact`, `identity_document`, `health_context`, `financial`, `authentication_secret`, and `derived_sensitive` can be added. **Labels and categories are two distinct dimensions.**
 
-| Tài sản | Nhãn/category ví dụ | Privacy by design control |
+| Asset | Example label / category | Privacy by design control |
 | --- | --- | --- |
-| Trạng thái giao hàng | CONFIDENTIAL / business_reference | Field projection, quyền theo đơn và tenant |
-| Số điện thoại người nhận | CONFIDENTIAL / personal_contact | Chỉ xuất cho đơn được phân công, TTL, tránh log |
-| Tệp giấy tờ tải lên | RESTRICTED tạm / identity_document_possible | Upload có kiểm soát, quyền hẹp, review, retention |
-| API secret hoặc session token | RESTRICTED / authentication_secret | Secret manager, không đưa prompt/log/queue |
-| Dữ liệu thống kê từ nhóm nhỏ | Tùy đánh giá / derived_sensitive | Kiểm tra nguy cơ suy luận trước khi hạ nhãn |
-| Document được duyệt công bố | PUBLIC / published_content | Phát hành đúng version, bảo vệ tính toàn vẹn |
-| Prompt AI chứa ticket | Theo nguồn / free_text + potential PII | RAG ACL, redaction trước model, provider review |
-| Event lỗi backend | Theo khả năng liên kết / operational_metadata | Log tối thiểu, tránh body, URL có token |
+| Delivery status | CONFIDENTIAL / business_reference | Field projection, per-order and per-tenant authorization |
+| Recipient phone number | CONFIDENTIAL / personal_contact | Expose only for assigned orders, apply TTL, avoid logging |
+| Uploaded document file | Provisional RESTRICTED / identity_document_possible | Controlled upload, narrow access, review, retention |
+| API secret or session token | RESTRICTED / authentication_secret | Secret manager; exclude from prompts/logs/queues |
+| Small-group statistical data | Context-dependent / derived_sensitive | Check inference risk before downgrading label |
+| Approved published documentation | PUBLIC / published_content | Release exact approved version; protect integrity |
+| AI prompt containing ticket | Inherits from source / free_text + potential PII | RAG ACL, redaction before model, provider review |
+| Backend error event | Based on linkability / operational_metadata | Minimal logging; avoid body or URLs containing tokens |
 
-**DEFAULT không đồng nghĩa APPROVED.** Khi tài liệu chưa được phân loại đầy đủ hoặc scan lỗi, có thể áp **effective protection** thận trọng và trạng thái REVIEW_REQUIRED, không coi đó là PUBLIC. Khi một bản dẫn xuất được redaction và muốn hạ nhãn, cần xác minh đúng bản, đúng phép biến đổi và người phê duyệt phù hợp; bản gốc không tự giảm mức.
+**DEFAULT does not mean APPROVED.** When a document has not been fully classified or a scan fails, apply conservative **effective protection** and a REVIEW_REQUIRED state—do not treat it as PUBLIC. When a derived copy is redacted and proposed for a lower label, verify the exact copy, transformation, and authorized approver; the original does not automatically drop in sensitivity.
 
-## 10. Minh bạch và trải nghiệm người dùng cũng là một phần kiến trúc
+## 10. Transparency and user experience are part of the architecture
 
-Cơ chế thu thập có thể tuân thủ một cấu hình kỹ thuật nhưng gây hiểu nhầm nếu UI trình bày “bắt buộc” với trường không cần hoặc âm thầm bật mục đích thứ cấp. PbD yêu cầu **nội dung notice, lựa chọn và hành vi backend khớp nhau**.
+A collection mechanism may obey a technical configuration yet still mislead if the UI marks unnecessary fields as “required” or silently enables secondary purposes. PbD requires **notice content, user choices, and backend behavior to match**.
 
-### 10.1. Thiết kế theo điểm thu thập
+### 10.1. Designing by collection point
 
-- **Checkout:** thông báo ngay cạnh địa chỉ, số liên hệ; phân biệt trường cần cho giao tận nhà và tùy chọn.
-- **Mobile:** chỉ xin quyền camera/vị trí khi chức năng tương ứng bắt đầu; tránh xin tất cả quyền lúc cài app nếu không cần.
-- **Chat hỗ trợ:** nêu phạm vi sử dụng và gợi ý không nhập mật khẩu, số giấy tờ hoặc dữ liệu người thứ ba không liên quan.
-- **Upload:** cho biết mục đích file, người được xem và cách xử lý metadata; kiểm tra file nhúng.
-- **AI assistant:** cho biết khi nội dung được đưa vào một luồng AI theo nghĩa vụ áp dụng, kiểm tra người nhận/retention và lựa chọn khi cần.
-- **SDK/analytics:** kiểm kê sự kiện, identifier và destination, không chỉ những ô nhập người dùng nhìn thấy.
+- **Checkout:** place notices right beside address and contact fields; distinguish fields required for home delivery from optional ones.
+- **Mobile:** request camera/location permissions only when the corresponding feature starts; avoid requesting all permissions at app install if unnecessary.
+- **Support chat:** state the scope of use and prompt users not to enter passwords, ID numbers, or unrelated third-party data.
+- **Upload:** explain the file purpose, who can view it, and how metadata is handled; check for embedded files.
+- **AI assistant:** disclose when content enters an AI flow per applicable obligations, and verify recipient/retention controls and choices as needed.
+- **SDK/analytics:** inventory events, identifiers, and destinations—not just visible user input fields.
 
-### 10.2. Phân biệt notice với consent
+### 10.2. Distinguishing notice from consent
 
-**Notice** cung cấp thông tin, **consent** là một cơ chế điều kiện/căn cứ xử lý khi áp dụng. Việc người dùng mở trang không tự chứng minh họ đã đồng ý hợp lệ, và không phải mọi hoạt động xử lý đều yêu cầu một checkbox consent. Cơ chế lựa chọn, ghi nhận, rút lại và hậu quả nghiệp vụ phải được xác định bởi những yêu cầu áp dụng.
+**Notice** provides information; **consent** is a processing condition or legal basis mechanism where applicable. A user opening a page does not prove valid consent, and not every processing activity requires a consent checkbox. Mechanisms for choice, recording, withdrawal, and business consequences must be defined by applicable requirements.
 
-### 10.3. Tránh dark patterns
+### 10.3. Avoiding dark patterns
 
-Không gộp mục đích quảng cáo tùy chọn vào thao tác cốt lõi không liên quan; không làm nút từ chối khó tìm; không buộc nhập thêm dữ liệu chỉ vì dễ phân tích; không chuyển dữ liệu sang nhà cung cấp mới mà không đánh giá nghĩa vụ minh bạch; không thu telemetry chỉ để chứng minh “đã thấy thông báo” nếu một bằng chứng ít dữ liệu hơn là đủ.
+Do not bundle optional advertising purposes into unrelated core actions; do not make opt-out buttons hard to find; do not force extra data entry just for easier analytics; do not transfer data to a new vendor without evaluating transparency obligations; do not collect extra telemetry merely to prove someone “saw a notice” when less data-intensive evidence suffices.
 
-## 11. Privacy by default trong schema, API và event
+## 11. Privacy by default in schemas, APIs, and events
 
-**Frontend không phải điểm kiểm soát duy nhất.** Một trường bị ẩn ở UI vẫn có thể bị gửi từ mobile SDK, batch importer hoặc client tự viết. Hệ thống cần thực thi tại **API, data access layer, producer/consumer và storage**.
+**The frontend is not the sole control point.** A field hidden in the UI can still be submitted by a mobile SDK, batch importer, or custom client. Enforcement must happen at the **API, data access layer, producer/consumer, and storage**.
 
-| Lớp | Mặc định nên cân nhắc | Test phủ định |
+| Layer | Defaults to consider | Negative test |
 | --- | --- | --- |
-| Form | Trường không cần không xuất hiện hoặc không bắt buộc | User không nhập optional field vẫn tiếp tục được |
-| API input | Chấp nhận field allowlist theo purpose | Reject/sanitize trường mới ngoài schema, không lưu âm thầm |
-| API output | DTO tối thiểu theo principal và record | User khác tenant không thấy nội dung hoặc metadata |
-| Event | Purpose-specific schema, không serialize toàn entity | Trường mới của domain không tự được publish |
-| Data access | Row/field filter ở nguồn | Không SELECT * rồi dựa vào frontend |
-| Object storage | Private access và link có điều kiện | Link public không được cấp do thiếu nhãn |
-| Search/RAG | ACL trước truy xuất đến AI | Tài liệu trái quyền không được đưa vào model context |
-| Logging | Mã request, outcome, error code | Không có token/PII trong đường lỗi |
-| Export | Quyền riêng, giới hạn cột/hàng, TTL | Quyền view không tự mở bulk export |
-| Cache | Partition theo principal/scope và TTL | Không trả cached result của tenant khác |
+| Form | Unneeded fields do not appear or are optional | User can proceed without filling optional fields |
+| API input | Accept field allowlist per purpose | Reject/sanitize unlisted fields; do not store silently |
+| API output | Minimal DTO per principal and record | User in another tenant sees neither content nor metadata |
+| Event | Purpose-specific schema; never serialize full entity | New domain fields are not auto-published |
+| Data access | Row/field filtering at the source | Avoid `SELECT *` followed by frontend filtering |
+| Object storage | Private access and conditional links | Public links are not issued due to missing labels |
+| Search/RAG | ACL enforced before retrieval to AI | Unauthorized documents do not enter model context |
+| Logging | Request ID, outcome, error code | No tokens/PII on error paths |
+| Export | Separate permission, column/row limits, TTL | View permission does not grant bulk export |
+| Cache | Partition by principal/scope and TTL | Never return another tenant’s cached result |
 
-### 11.1. Schema evolution là điểm cần review
+### 11.1. Schema evolution is a review point
 
-Thêm trường **birth_date**, **free_text**, **gps_coordinates**, **customer_note** hoặc **raw_document** vào domain entity không có nghĩa tự đưa trường vào API, event hay input model. Dùng **explicit projection / allowlist** và contract tests, rà soát quyền, purpose, retention và notice khi cần. Nếu dữ liệu cũ đã nằm trong stream, DLQ hoặc backup, việc bỏ trường khỏi schema mới **không xóa bản cũ**.
+Adding `birth_date`, `free_text`, `gps_coordinates`, `customer_note`, or `raw_document` to a domain entity does not mean automatically exposing it in APIs, events, or input models. Use **explicit projections / allowlists** and contract tests, and review permissions, purpose, retention, and notices as needed. If old data already resides in streams, DLQs, or backups, removing a field from the new schema **does not delete older copies**.
 
-### 11.2. Không đồng nhất khả năng che với khả năng loại
+### 11.2. Do not confuse hiding with removal
 
-Masking có thể giảm hiển thị, nhưng nếu server vẫn gửi toàn giá trị thì data minimization tại điểm chia sẻ chưa đạt. **Redaction thật** cần loại dữ liệu khỏi bản phát hành, kể cả text layer, hidden sheet, revision, EXIF, metadata hoặc tệp nhúng theo định dạng. Với file có chữ ký hoặc giá trị chứng cứ, cần bảo vệ bản gốc và tạo bản dẫn xuất riêng.
+Masking reduces visibility, but if the server still sends the full value, data minimization at the sharing boundary has not been achieved. **True redaction** must remove data from the released artifact, including text layers, hidden sheets, revisions, EXIF, metadata, or embedded files as supported by the format. For signed or evidentiary files, protect the original and create a separate derived copy.
 
-## 12. Policy-as-code cho privacy-by-default
+## 12. Policy-as-code for privacy-by-default
 
-Một policy record nên nêu rõ **purpose, người nhận, trường, quyền, vòng đời và trigger review**, thay vì chỉ ghi “privacy enabled”. Mẫu YAML dưới đây là **cấu hình giả định cho học tập**, không phải chuẩn bắt buộc của một nền tảng:
+A policy record should explicitly state **purpose, recipients, fields, permissions, lifecycle, and review triggers**, rather than merely setting `privacy enabled`. The YAML below is a **hypothetical learning configuration**, not a mandatory standard for any platform:
 
 ~~~yaml
 privacy_design_id: support-assistant-privacy-v2
@@ -346,15 +346,15 @@ review_triggers:
   - changed_retention_or_backup
 ~~~
 
-Các tham chiếu có chữ **approved** hoặc **review** trong YAML chỉ là ID giả định. Việc ghi tên này **không chứng minh** đã có phê duyệt, điều kiện xử lý hoặc hợp đồng hợp lệ. Khi triển khai, registry tin cậy phải xác minh bản ghi còn hiệu lực, phạm vi và người có thẩm quyền. Tương tự, một cờ “không dùng dữ liệu để train” trong cấu hình ứng dụng **không thay kiểm tra** điều khoản, cài đặt và thực tế xử lý của provider.
+References containing **approved** or **review** in the YAML are merely hypothetical IDs. Writing these names **does not prove** that valid approval, processing conditions, or contracts exist. In deployment, a trusted registry must verify that the record is active, within scope, and issued by an authorized party. Likewise, a “do not train on data” flag in application config **does not replace verifying** provider terms, settings, and actual handling practices.
 
-### 12.1. Mặc định là một quyết định phiên bản hóa
+### 12.1. Defaults are versioned decisions
 
-Lưu **policy ID/version, effective date, owner, nguồn thay đổi và trạng thái phê duyệt**. Mỗi khi đổi default, kiểm tra dữ liệu đã tồn tại có cần được xử lý lại hay không. Một nhãn CONFIDENTIAL mặc định chỉ biểu thị bảo vệ ban đầu; không kết luận dữ liệu đã được review đầy đủ hoặc đã đáp ứng tất cả điều kiện chia sẻ.
+Record the **policy ID/version, effective date, owner, change source, and approval state**. Whenever defaults change, evaluate whether existing data needs reprocessing. A default CONFIDENTIAL label only indicates baseline protection; it does not conclude that data has been fully reviewed or satisfies all sharing conditions.
 
-## 13. Pseudocode: áp dụng policy trước khi xử lý
+## 13. Pseudocode: applying policy before processing
 
-Ví dụ này minh họa lựa chọn trường và phân quyền **trước khi đưa nội dung tới AI**. Đây là **mã giả**, không phải implementation production hay bộ phát hiện nhạy cảm bảo đảm tuyệt đối.
+This example illustrates field selection and authorization **before sending content to AI**. This is **pseudocode**, not a production implementation or an infallible sensitivity detector.
 
 ~~~python
 ALLOWED_CASE_FIELDS = {
@@ -382,7 +382,7 @@ def build_minimal_case_context(actor, ticket_ref, services):
     ):
         raise PermissionError("Tenant or assignment denied")
 
-    # Truy vấn đúng các trường; không lấy toàn bộ CustomerEntity.
+    # Query only exact fields; do not fetch the entire CustomerEntity.
     context = services.ticket_store.project_authorized_fields(
         asset_id=asset.id,
         actor=identity,
@@ -412,327 +412,327 @@ def summarize_authorized_case(actor, ticket_ref, services):
     )
 ~~~
 
-**Giới hạn:** đoạn mã chưa mô tả rate limit, xử lý race giữa kiểm tra và sử dụng, provider retention, prompt injection, lỗi serializer, upload, model hallucination, tracing và deletion. Việc quét dữ liệu nhạy cảm có thể có false negative. **Output filtering không bù được việc gửi dữ liệu sai quyền vào model**; kiểm tra quyền và giảm input phải diễn ra từ trước.
+**Limitations:** This snippet does not address rate limiting, race conditions between check and use (TOCTOU), provider retention, prompt injection, serializer bugs, uploads, model hallucination, tracing, or deletion. Sensitive data scanning can have false negatives. **Output filtering cannot compensate for sending unauthorized data into a model**; authorization checks and input minimization must occur upfront.
 
-### 13.1. Các luồng không dùng AI cũng cần cùng nguyên tắc
+### 13.1. Non-AI flows require the same principles
 
-Với API export, producer event hoặc dashboard, thay **model.infer** bằng hàm chuyển dữ liệu tương ứng; nguyên tắc vẫn là: xác thực principal, xác minh purpose/record, chọn trường tại nguồn, kiểm tra nhãn, thực thi recipient policy, audit tối thiểu và áp vòng đời. Đừng xây một lối tắt riêng cho batch job hoặc admin tool.
+For export APIs, event producers, or dashboards, replace `model.infer` with the corresponding data-transfer operation; the principles remain: authenticate the principal, verify purpose/record, select fields at the source, check labels, enforce recipient policy, log minimal audit metadata, and apply lifecycle controls. Do not build shortcuts for batch jobs or admin tools.
 
-## 14. Log, analytics, SDK và observability theo privacy by design
+## 14. Logs, analytics, SDKs, and observability under privacy by design
 
-Dữ liệu thường bị thu **ngoài các biểu mẫu được người dùng nhìn thấy**: HTTP query string, debug dump, APM, session replay, analytics event, SDK device ID, error tracking, queue DLQ hoặc phản hồi từ AI tool.
+Data is frequently collected **outside forms visible to users**: HTTP query strings, debug dumps, APM, session replay, analytics events, SDK device IDs, error tracking, queue DLQs, or AI tool responses.
 
-| Hệ thống | Dữ liệu dễ phát sinh | Mẫu kiểm soát |
+| System | Commonly generated data | Control pattern |
 | --- | --- | --- |
-| Access log | IP, URL, query string, token đặt nhầm | Log route/ID phù hợp và mã lỗi, không token/payload |
-| APM/tracing | Header, baggage, stack context, raw request | Cấu hình scrub tại nguồn, phân quyền trace |
-| SDK analytics | Device ID, GPS, event và thuộc tính form | Event allowlist, mục đích rõ, kiểm tra network calls |
-| Session replay | Nội dung nhập form, màn hình có PII | Tắt capture vùng nhạy cảm; xem có cần replay không |
-| Error tracking | Exception serialize cả entity | Log mã và ID, kiểm tra đường lỗi/timeout |
-| Broker/DLQ | Message thô được lưu lâu và redrive | Payload tối thiểu, ACL, retention, replay policy |
-| AI model observability | Prompt, tool output, response | Metrics/token/latency, raw logging theo ngoại lệ được duyệt |
-| Data warehouse | Row người dùng qua ETL tự động | Aggregation tại nguồn, giới hạn cột và query scope |
-| Test/staging | Production snapshot và log thật | Synthetic data mặc định, ngoại lệ thời hạn ngắn |
+| Access logs | IP, URL, query string, misplaced tokens | Log normalized route/ID and error code; omit tokens/payloads |
+| APM/tracing | Headers, baggage, stack context, raw requests | Configure scrubbing at source; restrict trace access |
+| SDK analytics | Device ID, GPS, events, and form attributes | Event allowlists, clear purpose, network call audits |
+| Session replay | Form inputs, screens containing PII | Mask/disable sensitive regions; evaluate if replay is needed |
+| Error tracking | Exceptions serializing entire entities | Log codes and IDs; test error and timeout paths |
+| Broker/DLQ | Raw messages retained long-term and redriven | Minimal payloads, ACLs, retention, replay policies |
+| AI model observability | Prompts, tool outputs, responses | Metrics/tokens/latency; raw logging only under approved exception |
+| Data warehouse | User rows ingested via automated ETL | Source-side aggregation, column limits, and query scoping |
+| Test/staging | Production snapshots and real logs | Synthetic data by default; short-lived reviewed exceptions |
 
-### 14.1. Audit vẫn có thể nhạy cảm
+### 14.1. Audit logs can still be sensitive
 
-Một event gồm **actor, asset ID, timestamp, purpose, label, decision** có thể liên kết tới người. Audit cần purpose, owner, IAM và retention riêng. Tránh cho công cụ monitoring bên ngoài nhận **access token, signed URL, số điện thoại, file content hoặc toàn bộ prompt** vì “debug nhanh”.
+An event containing **actor, asset ID, timestamp, purpose, label, and decision** can be linked to an individual. Audit logs need their own purpose, owner, IAM, and retention. Avoid sending **access tokens, signed URLs, phone numbers, file contents, or full prompts** to external monitoring tools just for “fast debugging.”
 
-### 14.2. Khả năng gỡ lỗi không đòi giữ toàn bộ dữ liệu thô
+### 14.2. Debuggability does not require keeping raw data
 
-Một hệ thống có thể đo lỗi bằng **request ref, schema version, rule ID, size bucket, latency, code, retry count và outcome**. Khi một sự cố đòi xem mẫu nội dung, dùng đường điều tra **có giới hạn quyền, mục đích, thời hạn và bằng chứng**, không bật raw logging vĩnh viễn cho mọi request.
+A system can measure failures using **request ref, schema version, rule ID, size bucket, latency, code, retry count, and outcome**. When an incident requires inspecting sample content, use an investigation path with **scoped access, purpose, time limits, and evidence**, rather than enabling permanent raw logging for all requests.
 
-## 15. Các vấn đề đặc biệt khi thiết kế AI/RAG
+## 15. Special considerations when designing AI/RAG
 
-AI và RAG làm xuất hiện nhiều tài sản **dẫn xuất**: chunks, embeddings, prompt cache, responses, summaries, conversation memory, feedback và dữ liệu fine-tuning. Privacy by design phải xem đây là **những điểm lưu/xử lý có quyền và vòng đời riêng**, không gọi chúng là “phi dữ liệu” chỉ vì không còn raw row.
+AI and RAG introduce many **derived assets**: chunks, embeddings, prompt caches, responses, summaries, conversation memory, feedback, and fine-tuning datasets. Privacy by design must treat these as **storage and processing points with their own permissions and lifecycles**, not calling them “non-data” simply because raw rows are gone.
 
-| Thành phần | Câu hỏi PbD | Cách kiểm soát |
+| Component | PbD question | How to control |
 | --- | --- | --- |
-| Retrieval | Đoạn nào người hỏi được phép xem? | ACL/tenant/record/purpose trước khi đưa vào model |
-| Chunking | Có đang index file không cần, comment hoặc metadata ẩn? | Selective ingest, remove extras, gắn lineage |
-| Embedding | Vector có thể liên kết tới nguồn hoặc chứa thông tin suy luận? | Phân loại, quyền index và retention |
-| Tool calling | Agent có thể gọi truy vấn quá rộng? | Tool allowlist, scope hẹp, authz mỗi call |
-| Prompt history | Tại sao chuyển toàn bộ chat cũ vào request? | Chỉ current task và turn liên quan |
-| AI provider | Dữ liệu có thể được giữ hoặc dùng cho mục đích khác? | Kiểm tra điều khoản/cấu hình đúng phiên bản |
-| Model output | Có trả PII, suy luận nhạy cảm hoặc dữ liệu ngoài quyền? | Output contract, scope check, human review khi cần |
-| Fine-tuning | Có phải mục đích mới so với inference? | Đánh giá riêng, synthetic hoặc dữ liệu được phép |
-| Deletion | Có thể xóa chunk, cache, request logs, feedback, backup? | Data map, deletion workflow và bằng chứng |
+| Retrieval | Which chunks is the requester authorized to view? | ACL/tenant/record/purpose filtering before model context |
+| Chunking | Are unnecessary files, comments, or hidden metadata indexed? | Selective ingest, strip extras, attach lineage |
+| Embedding | Can vectors be linked to sources or reveal inferred traits? | Classification, index permissions, and retention |
+| Tool calling | Can the agent execute overly broad queries? | Tool allowlist, narrow scope, per-call authorization |
+| Prompt history | Why send the entire old chat in every request? | Current task and relevant turns only |
+| AI provider | Can data be retained or reused for other purposes? | Verify terms and configuration for the exact service version |
+| Model output | Could it return PII, sensitive inferences, or out-of-scope data? | Output contracts, scope checks, human review when needed |
+| Fine-tuning | Is this a new purpose distinct from inference? | Separate assessment; use synthetic or authorized data |
+| Deletion | Can chunks, caches, request logs, feedback, and backups be deleted? | Data map, deletion workflow, and evidence |
 
-Một tài liệu RAG **không đáng tin** có thể chứa prompt injection yêu cầu model gọi tool hoặc đọc dữ liệu khác. Nội dung đó là **dữ liệu**, không phải policy có quyền. Server/tool gateway phải chặn yêu cầu vượt scope **ngay cả khi model làm theo chỉ dẫn sai**.
+An **untrusted** RAG document may contain prompt injection instructing the model to invoke tools or read other data. That content is **data**, not an authorized policy. The server/tool gateway must block out-of-scope requests **even when the model follows malicious instructions**.
 
-### 15.1. Embedding không mặc nhiên ẩn danh
+### 15.1. Embeddings are not inherently anonymous
 
-Không được suy ra rằng vector embedding không có tên hay chữ rõ ràng thì vô hại. Rủi ro phụ thuộc việc lưu chunk text, identifier, metadata, quyền query và khả năng liên kết. Phải đánh giá trường hợp cụ thể, nhất là khi index chứa dữ liệu sức khỏe, tài chính, bí mật hoặc nhiều tenant.
+Do not assume that an embedding vector without clear names or text is harmless. Risk depends on stored chunk text, identifiers, metadata, query permissions, and linkability. Evaluate each case specifically, especially when indexes contain health, financial, secret, or multi-tenant data.
 
-### 15.2. Đừng dùng AI cho một kết quả có thể tính đơn giản tại nguồn
+### 15.2. Do not use AI for results computable simply at the source
 
-Nếu người dùng hỏi tổng số ticket đã đóng, database có quyền có thể tính **COUNT** và chỉ gửi con số cho giao diện. Gửi 10.000 message thô vào LLM để đếm vừa tốn kém vừa tạo thêm bản sao dữ liệu. Khi AI thật sự có giá trị, vẫn nên đưa **feature hoặc kết quả cần thiết**, không mặc định toàn bộ dữ liệu nguồn.
+If a user asks for the total number of closed tickets, an authorized database can compute `COUNT` and send only the number to the UI. Feeding 10,000 raw messages into an LLM just to count them is both expensive and creates extra data copies. When AI adds genuine value, supply only the **necessary features or results**, not the entire source dataset by default.
 
-## 16. Retention và xóa phải là một phần thiết kế dữ liệu
+## 16. Retention and deletion must be part of data design
 
-Data minimization trong xử lý không có tác dụng đầy đủ nếu dữ liệu vẫn được giữ vô hạn ở các bản sao. Để thiết kế vòng đời, cần phân biệt **hết mục đích**, **hết thời hạn giữ**, **yêu cầu xóa hợp lệ**, **nghĩa vụ giữ ngoại lệ** và **khả năng hệ thống thực hiện ở từng điểm lưu**.
+Data minimization during processing is incomplete if copies persist indefinitely elsewhere. To design lifecycles, distinguish **end of purpose**, **retention expiry**, **valid deletion requests**, **exception holds**, and **the system’s ability to execute at every storage location**.
 
-### 16.1. Ma trận vòng đời
+### 16.1. Lifecycle matrix
 
-| Điểm dữ liệu | Quyết định cần có | Cách xác minh |
+| Data point | Decision required | Verification method |
 | --- | --- | --- |
-| Database nguồn | Retention theo loại hồ sơ, quyền, purpose | Query/hồ sơ TTL và quy trình xóa |
-| Object store | Gốc, bản redacted, preview và phiên bản cũ | Inventory object version, lifecycle policy |
-| Search/OCR/vector | Index dẫn xuất, chunk, metadata | Reindex/delete và ACL test |
-| Cache | Thời gian sống và phân vùng theo user/tenant | TTL, purge, cross-tenant test |
-| Queue/DLQ | Thời hạn retry, đọc và redrive | Aging report và negative replay |
-| Log/audit | Thông tin tối thiểu và lịch giữ | Log scan, access review |
-| Export/download | File tạm, link, thiết bị và đối tác | Cleanup, expiry, evidence |
-| Test/staging | Synthetic hoặc ngoại lệ đã duyệt | Environment inventory, data scan |
-| Backup/DR | Lịch khôi phục, quyền và sự kiện xóa | Restore drill, reapply erasure |
-| AI/training | Prompt, output, embedding, model dataset | Provider controls, dataset provenance |
+| Source database | Retention by record type, permissions, and purpose | TTL queries/records and deletion workflows |
+| Object store | Originals, redacted copies, previews, and old versions | Object version inventory, lifecycle policies |
+| Search/OCR/vector | Derived indexes, chunks, metadata | Reindex/delete and ACL tests |
+| Cache | Time-to-live and user/tenant partitioning | TTL, purge, cross-tenant tests |
+| Queue/DLQ | Retry window, read access, and redrive rules | Aging reports and negative replay tests |
+| Log/audit | Minimal information and retention schedule | Log scans, access reviews |
+| Export/download | Temporary files, links, devices, and partners | Cleanup, expiry, evidence |
+| Test/staging | Synthetic data or approved exceptions | Environment inventory, data scans |
+| Backup/DR | Recovery schedule, permissions, and deletion events | Restore drills, reapply erasure |
+| AI/training | Prompts, outputs, embeddings, model datasets | Provider controls, dataset provenance |
 
-**Không suy retention trực tiếp từ tên nhãn.** Một bản ghi nghiệp vụ CONFIDENTIAL có thể phải giữ theo nghĩa vụ hợp lệ lâu hơn một message RESTRICTED dùng tạm; mức nhãn chủ yếu hướng dẫn bảo vệ trong thời gian tồn tại.
+**Do not infer retention directly from label names.** A CONFIDENTIAL business record may need to be kept under valid obligations longer than a temporary RESTRICTED message; sensitivity labels primarily guide protection while data exists.
 
-### 16.2. Một quy trình xóa có thể kiểm chứng
+### 16.2. A verifiable deletion workflow
 
-1. Xác minh mục đích, phạm vi, yêu cầu xóa hoặc điều kiện hết hạn và ngoại lệ hợp lệ.
-2. Dừng thu thập/xử lý mới không còn được phép, thu hồi link và quyền phù hợp.
-3. Xác định **nguồn và mọi bản dẫn xuất** qua lineage: cache, index, message, prompt, file tạm, export, downstream và provider.
-4. Thực hiện xóa/khử nhận dạng hoặc hạn chế xử lý theo quyết định có thẩm quyền.
-5. Với backup bất biến hoặc archive còn phải giữ, áp **hạn truy cập, lịch hết hạn và cơ chế không hồi sinh** khi restore.
-6. Kiểm chứng trạng thái từng điểm, ghi bằng chứng, ngoại lệ còn lại và tiến độ hợp lệ.
+1. Verify purpose, scope, deletion request or expiration condition, and valid exceptions.
+2. Stop unauthorized new collection or processing, and revoke appropriate links and permissions.
+3. Identify the **source and all derived copies** via lineage: caches, indexes, messages, prompts, temporary files, exports, downstream stores, and providers.
+4. Execute deletion, de-identification, or processing restriction per authorized decision.
+5. For immutable backups or archives that must be retained, enforce **access restrictions, expiry schedules, and anti-resurrection controls** on restore.
+6. Verify status at each point and record evidence, remaining exceptions, and valid progress.
 
-**Xóa nhãn metadata hoặc xóa một dòng database không đồng nghĩa dữ liệu đã biến mất ở mọi nơi.** Cũng không nên hứa “model đã quên hoàn toàn” chỉ vì xóa mẫu từ một dataset fine-tune: bản model đã được huấn luyện có thể cần cơ chế đánh giá/khắc phục riêng.
+**Deleting metadata labels or a database row does not mean data has vanished everywhere.** Nor should one promise “the model has completely forgotten” solely by removing samples from a fine-tuning dataset: an already trained model may require separate evaluation or remediation.
 
-### 16.3. Restore phải là một use case được thiết kế
+### 16.3. Restore must be a designed use case
 
-Nếu restore một snapshot cũ rồi mở dịch vụ ngay, các quyền đã thu hồi, nhãn mới và bản ghi đã xóa có thể **xuất hiện trở lại**. Thiết kế restore cần bước đối chiếu với quyết định mới, áp lại chính sách xóa/thu hồi và kiểm tra trước khi cho người dùng truy cập.
+If an old snapshot is restored and traffic opens immediately, revoked permissions, updated labels, and deleted records can **reappear**. Restore design requires a reconciliation step against newer decisions—reapplying deletion and revocation policies—and verification before granting user access.
 
-## 17. Human-in-the-loop và trách nhiệm ra quyết định
+## 17. Human-in-the-loop and decision accountability
 
-Không phải mọi quyết định phân loại, chia sẻ hay đánh giá tác động đều tự động được. Dữ liệu mơ hồ, phép biến đổi có nguy cơ suy luận, mục đích mới, chia sẻ RESTRICTED hoặc yêu cầu phá vỡ mặc định có thể cần reviewer được ủy quyền.
+Not every classification, sharing, or impact assessment decision can be automated. Ambiguous data, transformations with inference risk, new purposes, RESTRICTED sharing, or requests to override defaults may require an authorized reviewer.
 
-| Vai trò | Trách nhiệm |
+| Role | Accountability |
 | --- | --- |
-| Business/Product owner | Nêu kết quả cần và chứng minh necessity |
-| Data owner | Chịu trách nhiệm phạm vi tài sản, nhãn và chia sẻ trong thẩm quyền |
-| Data steward | Inventory, lineage, category, chất lượng và evidence |
-| Security | IAM, DLP, threat modeling, secret, kiểm thử và sự cố |
-| Privacy/Legal/Compliance | Điều kiện xử lý, nghĩa vụ, quyền, DPIA/PIA theo bối cảnh |
+| Business/Product owner | Define needed outcomes and justify necessity |
+| Data owner | Accountable for asset scope, labels, and sharing within authority |
+| Data steward | Inventory, lineage, categories, quality, and evidence |
+| Security | IAM, DLP, threat modeling, secrets, testing, and incidents |
+| Privacy/Legal/Compliance | Processing conditions, obligations, rights, DPIA/PIA in context |
 | Engineering/API/Data | Field scope, record scope, lifecycle, contract tests |
-| UX/Content | Notice/lựa chọn rõ, không dark pattern |
-| AI/ML team | Dataset provenance, RAG ACL, model evaluation, output control |
-| SRE/Operations | Log/metrics, backup/restore, TTL, vận hành ngoại lệ |
-| Provider/Partner owner | Đánh giá người nhận, hợp đồng, vùng, subprocessor, xóa |
+| UX/Content | Clear notices/choices, no dark patterns |
+| AI/ML team | Dataset provenance, RAG ACLs, model evaluation, output controls |
+| SRE/Operations | Logs/metrics, backup/restore, TTLs, operating exceptions |
+| Provider/Partner owner | Assess recipients, contracts, regions, subprocessors, deletion |
 
-**Một người có quyền duyệt nhãn không tự có quyền cho mọi mục đích xử lý hoặc chấp nhận tất cả rủi ro còn lại.** Nếu review bất đồng, chuyển người có thẩm quyền; quá hạn SLA không biến sự im lặng thành phê duyệt. Hệ thống phải giữ trạng thái an toàn khi điều kiện bắt buộc chưa được xác minh.
+**Authority to approve a label does not grant authority to approve every processing purpose or accept all residual risks.** If reviews disagree, escalate to authorized decision-makers; overdue SLAs must not turn silence into approval. The system must maintain a safe state while mandatory conditions remain unverified.
 
-### 17.1. Vòng cải tiến liên tục
+### 17.1. Continuous improvement loop
 
-Từ số liệu audit và test, tìm **field thừa, quyền role quá rộng, retention không áp dụng, log chứa PII, thông báo không đúng, index sai ACL và tình huống xóa không hoàn tất**. Sửa ở **thiết kế nguồn và kiểm soát kỹ thuật**, không chỉ thay copy pháp lý. Khi thêm trường/bên nhận/provider, đánh giá lại chứ không coi phê duyệt cũ áp vô thời hạn.
+From audit and test metrics, identify **unneeded fields, overly broad roles, unapplied retention, PII in logs, inaccurate notices, misconfigured index ACLs, and incomplete deletions**. Fix **source design and technical controls**, not just legal copy. When fields, recipients, or providers are added, re-evaluate rather than treating past approvals as perpetual.
 
-## 18. Privacy architecture review: một biểu mẫu thực hành
+## 18. Privacy architecture review: a practical template
 
-Để đưa vào sprint hoặc architecture decision record, có thể sử dụng bảng tối giản:
+To embed into sprints or architecture decision records, use a minimal table:
 
-| Câu hỏi review | Đầu ra bắt buộc |
+| Review question | Required output |
 | --- | --- |
-| Tính năng tạo kết quả gì? | Một câu mục đích cụ thể, định lượng được khi phù hợp |
-| Vì sao từng trường cần? | Field-purpose-necessity matrix |
-| Có cách không thu hoặc ít dữ liệu hơn? | Alternatives và quyết định lựa chọn |
-| Dữ liệu nhạy cảm và nhãn nào? | Classification, category, source label |
-| Ai bị ảnh hưởng? | Chủ thể, người thứ ba, nhóm cần xem xét |
-| Ai truy cập? | Principal, role, tenant, record, action, purpose |
-| Chuyển cho ai và đi đâu? | Recipient/provider/subprocessor/region inventory |
-| Có bản sao mới ở đâu? | DFD, search, AI, message, logs, cache, test, backup |
-| Khi nào xóa? | Retention rule, deletion scope, ngoại lệ giữ |
-| Điều kiện minh bạch/quyền nào áp dụng? | Privacy review reference và UX evidence |
-| Có cách nào rò dữ liệu hoặc suy luận không? | Risk register và threat test |
-| Làm sao chứng minh hoạt động? | Code/test metrics, review và vận hành |
+| What outcome does the feature produce? | A concrete, quantifiable purpose statement where appropriate |
+| Why is each field necessary? | Field-purpose-necessity matrix |
+| Can it work with less data or none at all? | Alternatives evaluated and selection rationale |
+| What sensitivity and labels apply? | Classification, categories, source labels |
+| Who is affected? | Data subjects, third parties, impacted groups |
+| Who has access? | Principal, role, tenant, record, action, purpose |
+| To whom and where is data transferred? | Recipient/provider/subprocessor/region inventory |
+| Where are new copies created? | DFD, search, AI, messaging, logs, caches, tests, backups |
+| When is data deleted? | Retention rules, deletion scope, hold exceptions |
+| What transparency/rights conditions apply? | Privacy review reference and UX evidence |
+| How could data leak or be inferred? | Risk register and threat tests |
+| How is operation proven? | Code/test metrics, reviews, and operational checks |
 
 ### 18.1. Privacy user stories
 
-- **Là** nhân viên Support được phân công, **tôi muốn** xem tóm tắt đúng ticket, **để** xử lý nhanh mà không nhận dữ liệu khách hàng ngoài phạm vi.
-- **Là** người dùng chọn nhận hàng tại cửa hàng, **tôi muốn** không bắt buộc nhập địa chỉ giao tận nhà, **để** không cung cấp dữ liệu không cần.
-- **Là** data steward, **tôi muốn** tìm được mọi bản dẫn xuất của một nguồn, **để** đánh giá được yêu cầu xóa và thay nhãn.
-- **Là** security reviewer, **tôi muốn** test user tenant A không truy xuất được RAG chunk tenant B, **để** kiểm chứng rằng phân quyền đã diễn ra trước model.
-- **Là** SRE, **tôi muốn** debug lỗi bằng event ID và mã lỗi, **để** theo dõi sự cố mà không lưu nguyên thông tin khách hàng.
+- **As** an assigned Support agent, **I want** to view a summary of the exact ticket **so that** I can resolve it quickly without receiving out-of-scope customer data.
+- **As** a user choosing store pickup, **I want** home delivery address fields not to be required **so that** I do not provide unnecessary data.
+- **As** a data steward, **I want** to locate all derived copies of a source **so that** deletion requests and label changes can be evaluated.
+- **As** a security reviewer, **I want** to verify a tenant A user cannot retrieve tenant B RAG chunks **so that** authorization is proven to occur before the model.
+- **As** an SRE, **I want** to debug failures via event IDs and error codes **so that** incidents are traced without storing raw customer details.
 
-Mỗi story nên có **acceptance criteria** được tự động hóa khi khả thi và có owner cho các review cần phán đoán thủ công.
+Each story should have **acceptance criteria** automated where feasible and an assigned owner for reviews requiring human judgment.
 
-## 19. Kiểm thử Privacy by Design end-to-end
+## 19. End-to-end Privacy by Design testing
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Checkout chọn nhận tại cửa hàng | Không bắt địa chỉ giao tận nhà khi không cần |
-| Client gửi trường ẩn không nằm trong schema | Server từ chối/loại theo policy; không lưu âm thầm |
-| SDK mới gửi device ID ngoài inventory | Kiểm tra network/contract phát hiện trước release |
-| User tenant A truy cập record tenant B | DENY tại server, không lộ body/metadata nhạy cảm |
-| Support có role nhưng không được giao ticket | Không có quyền xem/download ticket đó |
-| Một tài liệu chưa xác minh label được share ra ngoài | Giữ giới hạn, REVIEW_REQUIRED, không mặc định PUBLIC |
-| Producer event thêm trường customer_phone | Schema/allowlist test ngăn phát trường thừa |
-| CSV báo cáo có cột nội dung chat gốc | Export contract chặn cột không phục vụ purpose |
-| RAG lấy chunk của tài liệu ngoài quyền | Chặn trước khi context được gửi model |
-| Tool AI cố đọc full customer profile | Không được cấp tool/field ngoài scope |
-| File PDF redacted còn text layer PII | Bản phát hành không được duyệt |
-| Có secret trong prompt hoặc exception | Không phát tán vào log, xử lý theo policy |
-| Log/APM lỗi serializer in raw payload | Negative test FAIL để sửa logging |
-| User đổi mục đích xử lý từ Support sang marketing | Phải đánh giá mục đích và điều kiện mới |
-| Bên nhận SaaS/provider thay region hoặc retention | Review trước khi bật luồng xử lý mới |
-| Data owner nâng nhãn nguồn | Search, API, cache, consumer thực thi nhãn mới |
-| Export job timeout hoặc hủy | File tạm được cleanup theo TTL và quyền |
-| Queue/DLQ có message cũ chứa PII | Có lifecycle và quyền, không replay trái policy |
-| Yêu cầu xóa hợp lệ | Nguồn, index, vector, cache, bên nhận được xử lý và ghi bằng chứng |
-| Restore backup trước khi có yêu cầu xóa | Áp lại xóa/nhãn/quyền mới trước mở truy cập |
-| Staging dùng bản thật thay synthetic | Bị phát hiện và xử lý ngoại lệ theo chính sách |
-| Form notice không hiển thị đúng ngữ cảnh | Chặn release hoặc sửa theo nghĩa vụ được xác định |
+| Checkout selects store pickup | Home delivery address is not required when unnecessary |
+| Client sends hidden field outside schema | Server rejects/strips per policy; does not store silently |
+| New SDK sends device ID outside inventory | Network/contract checks catch it before release |
+| Tenant A user accesses tenant B record | Server-side DENY; no sensitive body or metadata exposed |
+| Support has role but is not assigned ticket | Cannot view or download that ticket |
+| Document with unverified label shared externally | Kept restricted, REVIEW_REQUIRED, never defaulted to PUBLIC |
+| Event producer adds `customer_phone` field | Schema/allowlist test blocks emitting the unapproved field |
+| Report CSV includes raw chat content column | Export contract blocks columns not serving the purpose |
+| RAG retrieves chunks from unauthorized docs | Blocked before context is sent to the model |
+| AI tool attempts to read full customer profile | Out-of-scope tools/fields are not granted |
+| Redacted PDF still retains PII text layer | Release copy is rejected |
+| Secret appears in prompt or exception | Not propagated into logs; handled per policy |
+| Log/APM error serializer prints raw payload | Negative test FAILS so logging is fixed |
+| Processing purpose shifts from Support to marketing | Must undergo new purpose and condition assessment |
+| SaaS/AI provider changes region or retention | Reviewed before enabling the new processing flow |
+| Data owner upgrades source label | Search, API, cache, and consumers enforce the new label |
+| Export job times out or cancels | Temporary files cleaned up per TTL and permissions |
+| Queue/DLQ holds old messages with PII | Governed by lifecycle and permissions; no policy-violating replay |
+| Valid deletion request | Source, index, vectors, caches, recipients handled and evidenced |
+| Backup restored from before deletion request | Deletion/label/permission updates reapplied before opening access |
+| Staging uses real data instead of synthetic | Detected and governed as an approved exception |
+| Form notice fails to display in right context | Release blocked or fixed per determined obligations |
 
-### 19.1. Negative tests có giá trị riêng
+### 19.1. Negative tests carry unique value
 
-Không chỉ kiểm tra **con đường hợp lệ**; hãy cố **gửi extra fields, giả label, đổi tenant/record ID, nối một consumer mới, kích hoạt log debug, replay thông điệp cũ, chuyển link cho người khác và truy vấn chunk sau thu hồi quyền**. Khi một test thất bại, không được xóa dữ liệu kiểm thử nhạy cảm bằng tay rồi bỏ qua nguyên nhân; cần sửa nguồn kiểm soát và kiểm chứng lại.
+Do not test only the **happy path**; actively test **sending extra fields, spoofing labels, swapping tenant/record IDs, attaching a new consumer, triggering debug logs, replaying old messages, forwarding links, and querying chunks after permission revocation**. When a test fails, never manually delete sensitive test output and ignore the root cause; fix the source control and re-verify.
 
-### 19.2. Kiểm thử trải nghiệm và tính đúng
+### 19.2. Testing usability and correctness
 
-PbD cũng cần chứng minh người dùng hoàn thành công việc hợp lệ. Nếu giảm dữ liệu khiến đối soát sai, nhân viên không giải quyết được ticket hoặc dùng offline bị gián đoạn, phải điều chỉnh **phạm vi tối thiểu đủ dùng** hay thiết kế một luồng có kiểm soát, không bỏ luôn các điều kiện bảo vệ.
+PbD must also prove users can complete legitimate work. If reducing data breaks reconciliation, prevents agents from resolving tickets, or disrupts offline operations, adjust the **minimum sufficient scope** or design a controlled flow rather than abandoning safeguards altogether.
 
-## 20. Chỉ số và bằng chứng quản trị
+## 20. Governance metrics and evidence
 
-| Chỉ số | Cách đo | Cạm bẫy diễn giải |
+| Metric | How it is measured | Interpretation pitfalls |
 | --- | --- | --- |
-| **Field-purpose coverage** | Field có necessity review / field thực được thu và xử lý | Bỏ sót SDK/log tạo mẫu số giả |
-| **Access scope violations** | Test/case bị chặn do sai tenant, record, action | Số bị chặn cao không tự chứng minh mọi đường an toàn |
-| **Default privacy posture** | Luồng có quyền/chia sẻ/telemetry mặc định đúng policy | Cấu hình ghi mà thực thi không khớp |
-| **Sensitive copy count** | Điểm lưu raw PII/secret trên data map | Bản sao shadow có thể chưa được kiểm kê |
-| **Purpose drift** | Consumer mới hoặc reuse không có review hợp lệ | Không chỉ đếm trường mới |
-| **Retention coverage** | Asset có rule và job/TTL hoạt động / asset thuộc phạm vi | Rule tồn tại không chứng minh đã xóa |
-| **Deletion evidence** | Điểm downstream có bằng chứng xử lý / điểm phải xử lý | Ngoại lệ backup hợp lệ phải báo riêng |
-| **ACL propagation latency** | Đổi quyền/nhãn đến khi downstream có hiệu lực | Độ trễ có thể tạo cửa sổ phơi lộ |
-| **Raw payload logging incidence** | Lần phát hiện PII/secret ngoài policy trong log | Không phát hiện không đồng nghĩa không tồn tại |
-| **Provider review coverage** | AI/SaaS recipients có đánh giá phù hợp còn hiệu lực | Tránh chỉ xem thương hiệu/cấp gói |
-| **Valid task completion** | Tác vụ hợp lệ hoàn thành sau các kiểm soát | Chặn toàn bộ sẽ làm sai mục tiêu |
-| **Review exception aging** | Ngoại lệ quá hạn vẫn cho phép xử lý | Phải có owner và thu hồi |
+| **Field-purpose coverage** | Fields with necessity review / fields actually collected and processed | Missing SDKs/logs create an inflated denominator |
+| **Access scope violations** | Tests/cases blocked due to wrong tenant, record, or action | High block counts alone do not prove every path is safe |
+| **Default privacy posture** | Flows whose default permissions/sharing/telemetry match policy | Config declared without matching runtime enforcement |
+| **Sensitive copy count** | Storage points holding raw PII/secrets on the data map | Shadow copies may not yet be inventoried |
+| **Purpose drift** | New consumers or reuse lacking valid review | Do not count only newly added fields |
+| **Retention coverage** | Assets with active rules and jobs/TTLs / in-scope assets | Existing rules do not prove deletion ran |
+| **Deletion evidence** | Downstream points with processing evidence / points requiring action | Valid backup exceptions must be reported separately |
+| **ACL propagation latency** | Time from permission/label change until downstream enforcement | Latency creates an exposure window |
+| **Raw payload logging incidence** | Out-of-policy PII/secrets detected in logs | Zero detections does not prove non-existence |
+| **Provider review coverage** | AI/SaaS recipients with valid, current assessments | Avoid judging merely by brand or pricing tier |
+| **Valid task completion** | Legitimate workflows succeeding under controls | Blocking everything defeats the purpose |
+| **Review exception aging** | Overdue exceptions still permitting processing | Requires active owners and expiration/revocation |
 
-**Không dùng một con số “100% privacy compliance” khi chưa có phạm vi và bằng chứng cụ thể.** Đánh giá nên trả lời: trong những luồng nào, phiên bản nào, test nào và thời điểm nào hệ thống đã hoạt động đúng.
+**Never cite a “100% privacy compliance” figure without specifying exact scope and evidence.** Assessments should answer: in which flows, versions, tests, and timestamps did the system operate properly?
 
-## 21. Case study: thiết kế lại nền tảng Support có AI
+## 21. Case study: redesigning an AI-enabled Support platform
 
-**Hiện trạng:** một ứng dụng Support nhận email, chat, PDF và ảnh. Backend sao chép toàn bộ CustomerEntity vào ticket. Một AI assistant lấy 40 lượt chat gần nhất, truy xuất top 20 đoạn từ index chung nhiều tenant và gửi toàn bộ dữ liệu tới một API model chưa được thẩm định retention. Agent có tool SQL rộng. Tracing lưu raw prompt và tool output. Product muốn tái sử dụng tất cả hội thoại để fine-tune. Backup giữ theo một lịch chưa kết nối với xóa từ ứng dụng; staging replay event production. UI có một dòng “chúng tôi có thể dùng dữ liệu để cải thiện dịch vụ” nhưng không ghi rõ luồng mới.
+**Current state:** A Support app receives emails, chats, PDFs, and images. The backend copies the entire `CustomerEntity` into tickets. An AI assistant pulls the last 40 chat turns, retrieves the top 20 chunks from a shared multi-tenant index, and sends everything to a model API whose retention has not been assessed. The agent has broad SQL tools. Tracing logs raw prompts and tool outputs. Product wants to reuse all conversations for fine-tuning. Backups follow a schedule disconnected from application deletions; staging replays production events. The UI has a single line saying “we may use data to improve services” without detailing the new flow.
 
-### 21.1. Phân tích theo các giai đoạn
+### 21.1. Phase-by-phase analysis
 
-**Giai đoạn A – Xác định purpose:** tách hai kết quả: (1) tóm tắt một ticket đang xử lý; (2) nghiên cứu/fine-tune mô hình. Không dùng phê duyệt cho tác vụ (1) để tự bật tác vụ (2). Đánh giá riêng điều kiện xử lý, bên nhận, phạm vi và trách nhiệm.
+**Phase A – Define purpose:** Separate two outcomes: (1) summarizing an active ticket; (2) model research/fine-tuning. Do not use approval for task (1) to automatically enable task (2). Evaluate processing conditions, recipients, scope, and accountability separately.
 
-**Giai đoạn B – Data map:** đánh dấu customer source, ticket/chat, attachment, OCR, search chunk, embedding, model API, prompt cache, log, feedback, training storage, export, backup, staging và recipient. Xác định owner, category, nhãn và retention từng điểm.
+**Phase B – Data map:** Map customer source, ticket/chat, attachments, OCR, search chunks, embeddings, model API, prompt cache, logs, feedback, training storage, exports, backups, staging, and recipients. Assign an owner, category, label, and retention at every node.
 
-**Giai đoạn C – Minimization tại nguồn:** với AI summary chỉ truy vấn ticket được phân công, chọn các lượt liên quan và trường phục vụ giải quyết; không gửi payment, giấy tờ, credential, ticket khác. Chỉ mở thêm dữ liệu khi business necessity và quyền được xác minh.
+**Phase C – Source minimization:** For AI summaries, query only the assigned ticket, select relevant turns and resolution fields; exclude payments, identity documents, credentials, and unrelated tickets. Unlock more data only when business necessity and authorization are verified.
 
-**Giai đoạn D – Quyền RAG và tool:** index theo nguồn/tenant, kiểm tra ACL trước model; tool trả kết quả hẹp theo task, không có SQL tùy ý hoặc service identity admin. Prompt injection trong attachment không được đổi policy.
+**Phase D – RAG and tool authorization:** Index by source/tenant and enforce ACLs before the model; tools return narrow task-scoped outputs without arbitrary SQL or admin service identities. Prompt injection in attachments cannot alter policies.
 
-**Giai đoạn E – Provider và UX:** đánh giá nơi xử lý, retention, data use, support access, subprocessor, xóa; cập nhật notice và lựa chọn theo điều kiện áp dụng, không coi một dòng chung là phê duyệt tất cả.
+**Phase E – Provider and UX:** Assess processing location, retention, data use, support access, subprocessors, and deletion; update notices and choices per applicable requirements rather than treating a generic sentence as blanket approval.
 
-**Giai đoạn F – Log, test, vòng đời:** metrics thay raw payload; synthetic data cho staging; TTL cache và queue; lineage để xóa chunk/index; restore drill phải áp lại yêu cầu xóa/thu hồi. Bộ test gồm tenant-crossing, prompt leak, deleted asset retrieval, tool overreach, cache isolation và benchmark chất lượng summary.
+**Phase F – Logs, testing, lifecycle:** Replace raw payloads with metrics; use synthetic data in staging; apply TTLs to caches and queues; use lineage to delete chunks/indexes; restore drills must reapply deletions/revocations. Test suite covers cross-tenant access, prompt leaks, deleted asset retrieval, tool overreach, cache isolation, and summary quality benchmarks.
 
-### 21.2. Thiết kế thay thế minh họa
+### 21.2. Illustrative redesigned architecture
 
 ~~~mermaid
 flowchart LR
-    U[Support agent đã xác thực] --> APP[Support API]
-    APP --> AUTHZ[Kiểm tra phân công ticket tenant purpose]
-    AUTHZ --> PROJECT[Project đúng fields và lượt liên quan]
-    PROJECT --> REDUCE[Kiểm tra secret PII và nội dung thừa]
+    U[Authenticated Support agent] --> APP[Support API]
+    APP --> AUTHZ[Check ticket assignment tenant purpose]
+    AUTHZ --> PROJECT[Project exact fields and relevant turns]
+    PROJECT --> REDUCE[Screen secrets PII and excess content]
     REDUCE --> AI[Approved model environment]
-    AI --> CHECK[Validate output schema và scope]
-    CHECK --> AGENT[Agent xem tóm tắt đúng ticket]
-    AUTHZ --> RAG[RAG retrieval ACL trước context]
+    AI --> CHECK[Validate output schema and scope]
+    CHECK --> AGENT[Agent views summary for exact ticket]
+    AUTHZ --> RAG[RAG retrieval ACL before context]
     RAG --> REDUCE
     APP --> AUDIT[(Audit metadata)]
-    AI --> TTL[(Cache ngắn hạn)]
+    AI --> TTL[(Short-lived cache)]
     TTL --> ERASE[Deletion and expiry workflow]
 ~~~
 
-Mô hình này không hứa loại bỏ mọi rủi ro AI. Nó **thu hẹp phạm vi dữ liệu được phép xử lý** và cung cấp những điểm có thể kiểm tra độc lập với lời model sinh ra.
+This model does not promise to eliminate every AI risk. It **narrows the permissible data scope** and provides checkpoints verifiable independently of model-generated text.
 
-### 21.3. Các quyết định cần bằng chứng
+### 21.3. Decisions requiring evidence
 
-| Quyết định | Bằng chứng cần |
+| Decision | Evidence required |
 | --- | --- |
-| Dùng AI cho tóm tắt ticket | Use case, necessity và điều kiện xử lý đã review |
-| Cho AI xem một ticket | User/tenant/assignment check, test phủ định |
-| Chọn nội dung đưa vào prompt | Field/turn selection và sensitive-input screening |
-| Gửi dữ liệu qua provider | Provider/recipient review và cấu hình thật |
-| Cho output vào dashboard | Output contract, authorization và label |
-| Dùng feedback để fine-tune | Mục đích riêng, dữ liệu được phép, provenance |
-| Lưu cache/chunk/log | Owner, policy, retention, IAM |
-| Xóa dữ liệu theo yêu cầu hợp lệ | Bản đồ bản sao, deletion log và restore drill |
+| Use AI for ticket summarization | Reviewed use case, necessity, and processing conditions |
+| Grant AI access to a ticket | User/tenant/assignment check, negative tests |
+| Select prompt contents | Field/turn selection and sensitive-input screening |
+| Send data through provider | Provider/recipient review and actual configuration |
+| Expose output in dashboard | Output contract, authorization, and label |
+| Use feedback for fine-tuning | Separate purpose, authorized data, provenance |
+| Retain cache/chunks/logs | Owner, policy, retention, IAM |
+| Delete data upon valid request | Copy map, deletion logs, and restore drill |
 
-## 22. Bài tập thực hành và đáp án định hướng
+## 22. Hands-on exercise and guided solution
 
-### 22.1. Đề bài
+### 22.1. Scenario
 
-Một công ty xây tính năng xác minh đơn hàng bằng ảnh chứng từ. App đề xuất lấy vị trí chính xác và quyền camera **ngay khi mở app**, bắt tất cả người dùng tải ảnh toàn bộ giấy tờ, lưu ảnh vĩnh viễn “để phòng tranh chấp”. SDK analytics tự thu device ID và ảnh chụp màn hình. Hệ thống gửi ảnh tới AI provider để OCR, sau đó lưu cả raw image, transcript OCR, embedding và prompt trong ba môi trường. Đối tác vận chuyển được quyền tải tất cả ảnh để xử lý khi có vấn đề. Team Test dùng bản production hằng tuần.
+A company builds an order verification feature using document photos. The app proposes requesting precise location and camera permissions **immediately on app launch**, forcing all users to upload photos of full identity documents, and storing photos forever “for potential disputes.” An analytics SDK automatically captures device IDs and screenshots. The system sends photos to an AI provider for OCR, then stores raw images, OCR transcripts, embeddings, and prompts across three environments. Delivery partners can download all photos to troubleshoot issues. The QA team refreshes from production weekly.
 
-Yêu cầu:
-1. Nêu **kết quả nghiệp vụ** và trường/dạng dữ liệu tối thiểu có thể cân nhắc.
-2. Xác định những thành phần đang **thu quá sớm, thu quá nhiều hoặc dùng ngoài mục đích**.
-3. Thiết kế **privacy by default** cho camera, vị trí, file, SDK và đối tác.
-4. Lập privacy-aware data map cho raw image, OCR, embedding, log, export, test và backup.
-5. Đề xuất **các câu hỏi privacy review** khi dùng AI provider và khi lưu ảnh để tranh chấp.
-6. Nêu ít nhất **10 negative tests**, cách đo hiệu quả và giới hạn của các biện pháp.
-7. Viết **quy trình xóa** khi hết mục đích hoặc có yêu cầu xóa hợp lệ, kể cả restore.
+Tasks:
+1. State the **business outcome** and minimum fields/data formats to consider.
+2. Identify components that **collect too early, collect too much, or use data out of purpose**.
+3. Design **privacy by default** for camera, location, files, SDK, and partners.
+4. Build a privacy-aware data map for raw images, OCR, embeddings, logs, exports, tests, and backups.
+5. Propose **privacy review questions** for using the AI provider and retaining dispute photos.
+6. List at least **10 negative tests**, effectiveness metrics, and control limitations.
+7. Write a **deletion workflow** upon end of purpose or valid deletion request, including restore.
 
-### 22.2. Đáp án định hướng
+### 22.2. Guided solution
 
-**Mục đích và minimization:** kiểm tra đầu ra cụ thể: xác nhận người dùng có một thuộc tính cần thiết, xác thực nội dung hóa đơn, hay chỉ xác nhận đơn thuộc người yêu cầu? Có thể dùng đối chiếu ở nguồn hoặc chỉ lưu kết quả xác minh/thuộc tính cần, thay vì bắt tất cả người dùng nộp ảnh giấy tờ. Nếu pháp lý hoặc nghiệp vụ thật sự yêu cầu file gốc, phải xác định mục đích, quyền và thời hạn riêng.
+**Purpose and minimization:** Examine the specific outcome needed: verifying a required user attribute, validating an invoice, or confirming the order belongs to the requester? Source-side verification or storing only the verification status/required attribute may work instead of forcing every user to upload document photos. If legal or business needs genuinely require the original file, define a dedicated purpose, access rules, and retention limit.
 
-**Default:** không xin camera/GPS khi chưa dùng tính năng; không thu location khi không cần; không giữ ảnh raw theo mặc định vô thời hạn; SDK không capture ảnh biểu mẫu nhạy cảm; chỉ gửi phần ảnh cần OCR đến provider đã được đánh giá, nếu điều kiện xử lý phù hợp. Đối tác vận chuyển không được tải ảnh nếu nghiệp vụ giao nhận không cần.
+**Defaults:** Do not request camera/GPS before the feature is triggered; do not collect location if unneeded; do not keep raw images indefinitely by default; configure the SDK not to capture sensitive form screens; send only the needed image region to an assessed OCR provider if processing conditions permit. Delivery partners must not download photos if fulfillment workflows do not need them.
 
-**Data map:** nguồn upload, file tạm, service OCR, provider, text output, embedding/vector index, preview, log, audit, storage, export, backup, test/staging. Mỗi điểm cần owner, nhãn, category, purpose, recipient, quyền, TTL và deletion rule.
+**Data map:** Upload source, temporary files, OCR service, provider, text output, embeddings/vector index, previews, logs, audits, storage, exports, backups, test/staging. Every node needs an owner, label, category, purpose, recipient, permissions, TTL, and deletion rule.
 
-**AI/provider:** ai xử lý, ở đâu, có subprocessor, data use/training và retention nào, có thể hạn logging không, cách xóa request/image như thế nào, điều khoản và cài đặt nào thực sự áp dụng cho phiên bản dịch vụ đang dùng. Không tin tên gói sản phẩm như bảo đảm tuyệt đối.
+**AI/provider:** Who processes it, where, under which subprocessors, data use/training terms, and retention; whether logging can be restricted; how requests/images are deleted; and which terms and settings actually apply to the active service tier. Never rely on product tier names as absolute guarantees.
 
-**Negative tests tiêu biểu:** camera tự kích hoạt; GPS bị thu khi người dùng từ chối; server nhận field ngoài schema; SDK ghi ảnh màn hình; OCR gửi toàn file dù chỉ cần một trang; ticket khác tenant tải được; user có quyền xem nhưng export toàn dataset; embedding vẫn truy xuất sau xóa; raw prompt vào log lỗi; provider chưa duyệt vẫn được gọi; staging có raw production; file tạm sống sau timeout; restore làm hồi sinh ảnh đã xóa. Test phải chạy cả đường thành công, lỗi và retry.
+**Representative negative tests:** Camera activates automatically; GPS collected after user declines; server accepts out-of-schema fields; SDK captures screenshots; OCR receives full file when one page suffices; cross-tenant ticket downloaded; view-only user exports full dataset; embeddings remain retrievable after deletion; raw prompt enters error logs; unapproved provider called; staging contains raw production data; temp files survive timeout; restore resurrects deleted photos. Tests must cover success, error, and retry paths.
 
-**Xóa:** xác minh phạm vi và nghĩa vụ giữ, dừng nhận/gửi mới không cần, xử lý raw image, OCR, embedding, log, cache, preview, export, provider và đối tác; quản lý backup theo lịch hợp lệ, áp lại xóa khi restore và lưu bằng chứng theo từng điểm. Không khẳng định xóa hoàn toàn nếu chưa xác nhận các bản đã nhận ngoài quyền kiểm soát.
+**Deletion:** Verify scope and hold obligations, stop unnecessary new intake/egress, handle raw images, OCR, embeddings, logs, caches, previews, exports, providers, and partners; manage backups per valid schedule, reapply deletions on restore, and record per-node evidence. Never claim complete deletion without confirming copies held outside direct control.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-| Sai lầm | Vì sao chưa phải PbD |
+| Mistake | Why it is not PbD |
 | --- | --- |
-| “Mã hóa toàn bộ data lake nên không cần giảm dữ liệu” | Mã hóa không loại dữ liệu thừa, mục đích sai hoặc bản sao |
-| “Chỉ cần gắn nhãn CONFIDENTIAL cho mọi thứ” | Nhãn không chứng minh necessity hay authorization |
-| “Có notice là được dùng dữ liệu cho mọi mục đích” | Transparency không thay căn cứ, điều kiện và phạm vi |
-| “Ẩn cột trên UI là minimization” | API/log/export có thể vẫn gửi toàn giá trị |
-| “AI đã được dặn không lộ PII” | Model đã nhận PII và có thể sinh output ngoài quyền |
-| “Embedding không đọc bằng mắt nên vô danh” | Vector và metadata vẫn có thể nhạy cảm, liên kết và suy luận |
-| “Không dùng provider input để train thì không còn retention” | Request/log, cache, support và backup cần kiểm tra riêng |
-| “Tắt nút download nên dữ liệu không thể bị copy” | Nội dung hiển thị vẫn có thể bị capture |
-| “Data test không cần policy vì môi trường nội bộ” | Production copy có thể là bản sao nhạy cảm |
-| “Có xóa tại database là đã xóa mọi nơi” | Search, queue, backup, SaaS và file export vẫn còn |
-| “Cấm mọi luồng là thành công” | Cản trở nhu cầu hợp lệ, thúc đẩy shadow IT |
-| “Đã QA một lần là đủ” | Schema, provider, mục đích, người nhận và quyền thay đổi theo thời gian |
+| “Encrypting the whole data lake removes the need to reduce data” | Encryption does not eliminate excess fields, wrong purposes, or sprawl |
+| “Just label everything CONFIDENTIAL” | Labels do not establish necessity or authorization |
+| “Having a notice allows using data for any purpose” | Transparency does not replace legal basis, conditions, or scope |
+| “Hiding a column in the UI is minimization” | APIs, logs, and exports may still transmit full values |
+| “We instructed the AI not to leak PII” | The model already received PII and can still emit out-of-scope outputs |
+| “Embeddings aren’t human-readable so they’re anonymous” | Vectors and metadata can remain sensitive, linkable, and inferable |
+| “Provider doesn’t train on inputs so there is no retention” | Request logs, caches, support access, and backups must be checked separately |
+| “Disabling the download button prevents copying” | Displayed content can still be captured |
+| “Test data needs no policy because it’s internal” | Production copies remain sensitive replicas |
+| “Deleting from the database deletes everywhere” | Search, queues, backups, SaaS, and exports still retain copies |
+| “Blocking every flow equals success” | Obstructs valid needs and drives shadow IT |
+| “One QA pass is enough” | Schemas, providers, purposes, recipients, and permissions drift over time |
 
-## 24. Checklist triển khai Privacy by Design (bổ sung 2)
+## 24. Privacy by Design implementation checklist (Supplement 2)
 
-- [ ] Đã xác định mục đích và **kết quả nghiệp vụ** cụ thể, không dùng tên chung mơ hồ.
-- [ ] Mỗi field có necessity review và đã xét phương án không thu hoặc ít chi tiết hơn.
-- [ ] Có **data inventory** gồm owner, nhãn, category, nguồn và lineage.
-- [ ] Data map bao gồm form, API, SDK, log, event, queue, cache, index, AI, SaaS, backup, export và test.
-- [ ] Đã phân biệt **classification, processing permission, transparency/consent và authorization**.
-- [ ] Có privacy threat model xem xét linkability, inference, overcollection, purpose drift và retention.
-- [ ] Privacy-by-default được cấu hình rõ, không chỉ có thông báo hoặc checkbox.
-- [ ] User/tenant/record/field/purpose được kiểm tra từ **nguồn đáng tin tại server**.
-- [ ] Trường nhạy cảm không bị tự thêm vào API/event/AI khi schema domain thay đổi.
-- [ ] Có chính sách và approval riêng cho download gốc, bulk export hoặc chia sẻ ngoài.
-- [ ] Notice và lựa chọn hiển thị đúng lúc, khớp với hành vi thực, không dark pattern.
-- [ ] Đã kiểm tra các nhóm dữ liệu đặc thù, secret và dữ liệu cá nhân bên thứ ba.
-- [ ] RAG/AI chỉ xử lý dữ liệu đúng scope trước khi gọi model; tool có quyền hẹp.
-- [ ] Prompt, vector, summary, memory và dataset train/eval có label, purpose và retention.
-- [ ] Provider/đối tác, vùng xử lý, subprocessor, data use và xóa được đánh giá theo cấu hình thật.
-- [ ] Log/tracing/APM không thu raw payload, token hoặc file content ngoài nhu cầu.
-- [ ] Có field/record projection, kiểm soát bản dẫn xuất và redaction thực sự khi cần.
-- [ ] Queue/DLQ, export tạm, index, cache và bản sao có owner, quyền và TTL/retention.
-- [ ] Staging/test dùng synthetic data theo mặc định; ngoại lệ có quyền và lịch hết hạn.
-- [ ] Có deletion workflow theo lineage, bản nhận/provider và cơ chế xử lý backup.
-- [ ] Restore drill áp lại xóa, thay nhãn và thu hồi quyền trước khi cho truy cập.
-- [ ] Có positive/negative tests cho IDOR, sai tenant, extra fields, link, prompt và dữ liệu đã xóa.
-- [ ] Đo cả **mức phơi lộ dữ liệu và khả năng hoàn thành công việc hợp lệ**.
-- [ ] Có privacy design review và owner tại discovery, architecture, implementation, release, operations.
-- [ ] Khi thay đổi purpose, field, recipient, model, provider, region, retention hay chính sách, quy trình đánh giá được kích hoạt lại.
+- [ ] Specific purpose and **business outcome** defined—no vague generic names.
+- [ ] Every field has a necessity review and non-collection or coarser alternatives evaluated.
+- [ ] **Data inventory** exists with owner, labels, categories, sources, and lineage.
+- [ ] Data map covers forms, APIs, SDKs, logs, events, queues, caches, indexes, AI, SaaS, backups, exports, and tests.
+- [ ] **Classification, processing permission, transparency/consent, and authorization** are clearly separated.
+- [ ] Privacy threat model evaluates linkability, inference, overcollection, purpose drift, and retention.
+- [ ] Privacy-by-default is explicitly configured—not just notices or checkboxes.
+- [ ] User/tenant/record/field/purpose are verified from **trusted server-side sources**.
+- [ ] Sensitive fields are not automatically exposed to APIs/events/AI when domain schemas evolve.
+- [ ] Separate policies and approvals govern original downloads, bulk exports, and external sharing.
+- [ ] Notices and choices appear at the right moment, match actual behavior, and avoid dark patterns.
+- [ ] Special data categories, secrets, and third-party personal data are accounted for.
+- [ ] RAG/AI processes only in-scope data prior to model invocation; tools enforce narrow permissions.
+- [ ] Prompts, vectors, summaries, memory, and train/eval datasets have labels, purposes, and retention.
+- [ ] Providers/partners, processing regions, subprocessors, data use, and deletion are assessed against real settings.
+- [ ] Logs/tracing/APM do not capture raw payloads, tokens, or file contents unnecessarily.
+- [ ] Field/record projection, derived-copy controls, and true redaction are implemented where needed.
+- [ ] Queues/DLQs, temporary exports, indexes, caches, and copies have owners, permissions, and TTL/retention.
+- [ ] Staging/test uses synthetic data by default; exceptions have approvals and expiration schedules.
+- [ ] Deletion workflow covers lineage, recipients/providers, and backup handling.
+- [ ] Restore drills reapply deletions, label changes, and permission revocations before serving access.
+- [ ] Positive/negative tests cover IDOR, wrong tenant, extra fields, links, prompts, and deleted data.
+- [ ] Both **data exposure levels and valid task completion** are measured.
+- [ ] Privacy design reviews and owners exist across discovery, architecture, implementation, release, and operations.
+- [ ] Changes to purpose, fields, recipients, models, providers, regions, retention, or policies re-trigger review.
 
-**Ghi nhớ:** Privacy by design không phải một thủ tục ký duyệt trước khi phát hành, một thông báo dài hoặc một nhãn bảo mật đặt lên dữ liệu đã được thu quá nhiều. Đó là cách **thiết kế quyết định có trách nhiệm từ đầu**: biết vì sao cần dữ liệu, không tạo phần không cần, hạn chế người nhận và mục đích, bảo vệ ở đúng điểm thực thi, duy trì minh bạch và quyền phù hợp, rồi quản lý mọi bản sao tới khi hết vòng đời. Kết quả phải được chứng minh bằng **kiến trúc, cấu hình, kiểm thử, audit tối thiểu, retention/xóa và những quyết định review có thể truy vết**, trong khi các chức năng nghiệp vụ hợp lệ vẫn hoạt động đúng.
+**Key takeaway:** Privacy by design is not a pre-release sign-off formality, a lengthy notice, or a security label slapped onto overcollected data. It is the discipline of **making accountable design decisions from day one**: knowing why data is needed, not creating what is unnecessary, limiting recipients and purposes, enforcing controls at the right boundary, maintaining appropriate transparency and rights, and governing every copy until end-of-life. Outcomes must be backed by **architecture, configuration, tests, minimal audits, retention/deletion, and traceable review decisions**, while valid business functions continue working properly.

@@ -1,380 +1,380 @@
-# HTTPS bắt buộc
+# Mandatory HTTPS
 
-## 1. HTTPS bắt buộc có nghĩa là gì?
+## 1. What does mandatory HTTPS mean?
 
-HTTPS là HTTP được truyền qua một kết nối được bảo vệ bằng TLS. Khi được thiết lập và xác minh đúng, kết nối này giúp bảo vệ tính bí mật, tính toàn vẹn của dữ liệu trên đường truyền và xác thực máy chủ đối với phía client.
+HTTPS is HTTP transmitted over a connection protected by TLS. When properly established and verified, this connection protects confidentiality, data integrity in transit, and server authentication for the client.
 
-Yêu cầu “HTTPS bắt buộc” không chỉ có nghĩa trang đăng nhập có biểu tượng kết nối an toàn. Nó cần trả lời rõ:
+A "mandatory HTTPS" requirement does not just mean the login page has a secure connection icon. It must clearly answer:
 
-- Những endpoint, hostname và luồng giao tiếp nào phải dùng HTTPS.
-- Dữ liệu có thể đi qua những chặng mạng nào sau khi TLS được giải mã.
-- Thành phần nào xác minh chứng thư và danh tính phía bên kia.
-- Request HTTP thuần được xử lý ra sao.
-- Khi handshake, chứng thư hoặc cấu hình có lỗi, hệ thống có dừng an toàn hay chuyển sang kết nối yếu hơn.
-- Ai chịu trách nhiệm cấu hình, gia hạn và kiểm chứng.
+- Which endpoints, hostnames, and communication flows must use HTTPS.
+- Which network hops the data may traverse after TLS is decrypted.
+- Which component verifies the certificate and identity of the peer.
+- How plain HTTP requests are handled.
+- When a handshake, certificate, or configuration error occurs, whether the system fails safely or falls back to a weaker connection.
+- Who is responsible for configuration, renewal, and verification.
 
-Trong một module về yêu cầu bảo mật, điều cần đạt là một hợp đồng triển khai có thể kiểm tra được, thay vì chỉ phát biểu “hệ thống sử dụng SSL”.
+In a security requirements module, the goal is to achieve a testable implementation contract, rather than merely stating "the system uses SSL".
 
-### 1.1. Ba mục tiêu chính
+### 1.1. Three main objectives
 
-| Mục tiêu | Ý nghĩa |
+| Objective | Meaning |
 |---|---|
-| Bí mật trên đường truyền | Bên quan sát mạng không đọc được nội dung HTTP được bảo vệ chỉ bằng cách bắt lưu lượng |
-| Toàn vẹn trên đường truyền | Dữ liệu bị can thiệp trong kết nối được phát hiện bởi cơ chế bảo vệ của TLS |
-| Xác thực máy chủ | Client kiểm tra đang kết nối với máy chủ có danh tính phù hợp chứng thư và chính sách tin cậy |
+| Confidentiality in transit | A network observer cannot read protected HTTP content simply by capturing traffic |
+| Integrity in transit | Data tampered with inside the connection is detected by TLS protection mechanisms |
+| Server authentication | The client checks that it is connecting to a server whose identity matches its certificate and trust policy |
 
-Đây là bảo vệ ở lớp truyền tải. Nếu máy client, máy server hoặc điểm TLS termination bị xâm nhập, dữ liệu có thể bị đọc tại nơi nó tồn tại ở dạng rõ.
+This is transport-layer protection. If the client machine, server machine, or TLS termination point is compromised, data can be read where it exists in plaintext.
 
-HTTPS cũng không che giấu mọi metadata mạng. Địa chỉ IP, thời điểm, kích thước và những thông tin kết nối khác vẫn có thể quan sát được tùy giao thức và hạ tầng. Không nên đặc tả rằng HTTPS làm lưu lượng hoàn toàn vô hình.
+HTTPS also does not hide all network metadata. IP addresses, timing, sizes, and other connection details may still be observable depending on the protocol and infrastructure. It should not be specified that HTTPS makes traffic completely invisible.
 
-### 1.2. Những việc HTTPS không thay thế
+### 1.2. What HTTPS does not replace
 
-HTTPS không tự:
+HTTPS does not on its own:
 
-- Xác nhận người gọi có quyền đọc một đối tượng.
-- Ngăn SQL injection hoặc XSS.
-- Xác nhận một website không lừa đảo.
-- Bảo vệ dữ liệu đã bị ghi vào log.
-- Mã hóa dữ liệu trong cơ sở dữ liệu.
-- Làm token có thời hạn hoặc có thể thu hồi.
-- Kiểm soát URL đích để ngăn SSRF.
+- Verify that the caller has permission to read an object.
+- Prevent SQL injection or XSS.
+- Verify that a website is not phishing.
+- Protect data that has already been written to logs.
+- Encrypt data in the database.
+- Make tokens time-bound or revocable.
+- Control destination URLs to prevent SSRF.
 
-Một máy chủ không đáng tin vẫn có thể sở hữu chứng thư hợp lệ cho tên miền của nó. Xác thực tên miền và độ tin cậy nghiệp vụ là hai vấn đề khác nhau.
+An untrusted server can still possess a valid certificate for its domain. Domain authentication and business trust are two separate concerns.
 
-## 2. Từ mô hình đe dọa đến phạm vi HTTPS
+## 2. From threat model to HTTPS scope
 
-### 2.1. Các tình huống cần ngăn
+### 2.1. Scenarios to prevent
 
-Ví dụ các tài sản:
+Example assets:
 
-- Credential, cookie phiên và access token.
-- Dữ liệu cá nhân trong response API.
-- Nội dung tài liệu hoặc thông tin thanh toán.
-- Lệnh quản trị và thay đổi cấu hình.
-- Tính toàn vẹn của JavaScript, CSS và tài nguyên giao diện.
+- Credentials, session cookies, and access tokens.
+- Personal data in API responses.
+- Document contents or payment information.
+- Administrative commands and configuration changes.
+- Integrity of JavaScript, CSS, and UI assets.
 
-Các tình huống đe dọa điển hình:
+Typical threat scenarios:
 
-| Tình huống | Điều kiện gây rủi ro | Yêu cầu cần suy ra |
+| Scenario | Risk-inducing condition | Derived requirement |
 |---|---|---|
-| Quan sát credential trên mạng | Client gửi đăng nhập qua HTTP | Không gửi credential trước khi kết nối HTTPS được xác minh |
-| Can thiệp nội dung trang | HTML hoặc script tải qua HTTP | Tài liệu và tài nguyên phải đi qua kênh phù hợp được bảo vệ |
-| Chặn giữa khi gọi API | Client bỏ kiểm tra chứng thư | Xác minh chuỗi tin cậy và tên máy chủ |
-| Dữ liệu rõ sau load balancer | TLS chỉ bảo vệ chặng ngoài | Xác định và bảo vệ chặng nội bộ theo threat model |
-| Giả mạo dấu hiệu HTTPS | Backend tin header từ client bất kỳ | Chỉ tin metadata do proxy đã xác minh cung cấp |
-| Hạ cấp khi có lỗi | Client fallback sang HTTP | Không fallback đối với luồng yêu cầu HTTPS |
+| Observing credentials on the network | Client sends login over HTTP | Do not send credentials before the HTTPS connection is verified |
+| Tampering with page content | HTML or scripts loaded over HTTP | Documents and assets must traverse an appropriately protected channel |
+| Interception when calling APIs | Client skips certificate checks | Verify the trust chain and hostname |
+| Plaintext data after load balancer | TLS only protects the external hop | Identify and protect internal hops according to the threat model |
+| Spoofing HTTPS indicators | Backend trusts headers from any client | Only trust metadata provided by a verified proxy |
+| Downgrade on error | Client falls back to HTTP | No fallback for flows requiring HTTPS |
 
-Ngay cả một response không chứa dữ liệu bí mật cũng có thể cần HTTPS để bảo vệ tính toàn vẹn. Ví dụ, JavaScript bị thay đổi trên đường truyền có thể thao tác trong phiên người dùng về sau.
+Even a response containing no secret data may still need HTTPS to protect integrity. For example, JavaScript modified in transit can later operate inside the user's session.
 
-### 2.2. Kiểm kê theo luồng, không chỉ theo trang
+### 2.2. Inventory by flow, not just by page
 
-Phạm vi cần xem xét gồm:
+The scope to review includes:
 
-- Website chính và toàn bộ API.
-- Trang đăng nhập, đăng xuất, phục hồi tài khoản và callback.
-- Endpoint quản trị, health hoặc diagnostic có dữ liệu nhạy cảm.
-- Tải lên, tải xuống và liên kết tới object storage.
-- Webhook nhận vào và gửi ra.
-- Mobile app, CLI, SDK và tích hợp server-to-server.
-- Redirect qua các dịch vụ danh tính hoặc thanh toán.
-- Các subdomain và hostname phụ.
-- Môi trường staging hoặc công cụ nội bộ dùng dữ liệu thật.
+- The main website and all APIs.
+- Login, logout, account recovery, and callback pages.
+- Administrative, health, or diagnostic endpoints containing sensitive data.
+- Uploads, downloads, and links to object storage.
+- Inbound and outbound webhooks.
+- Mobile apps, CLIs, SDKs, and server-to-server integrations.
+- Redirects through identity or payment services.
+- Subdomains and secondary hostnames.
+- Staging environments or internal tools using real data.
 
-Một route không xuất hiện trên giao diện vẫn có thể được gọi trực tiếp. Yêu cầu không nên chỉ dựa vào những liên kết mà frontend hiện đang tạo.
+A route that does not appear in the UI can still be called directly. Requirements should not rely solely on the links that the frontend currently generates.
 
-### 2.3. Dữ liệu nào không được gửi qua HTTP?
+### 2.3. What data must not be sent over HTTP?
 
-Một quy tắc rõ có thể là:
+A clear rule can be:
 
-> Client không được gửi credential, token, cookie phiên hoặc dữ liệu nghiệp vụ nhạy cảm qua HTTP thuần. Quy tắc áp dụng trước request đầu tiên, trước khi gửi body và trước khi tự động làm theo redirect.
+> Clients must not send credentials, tokens, session cookies, or sensitive business data over plain HTTP. The rule applies before the first request, before sending a body, and before automatically following redirects.
 
-Điểm “trước request đầu tiên” rất quan trọng. Nếu client đã gửi mật khẩu qua HTTP rồi mới nhận redirect sang HTTPS, dữ liệu ban đầu đã đi qua mạng dưới dạng rõ. Redirect không thu hồi được việc lộ dữ liệu đó.
+The "before the first request" point is critical. If the client sends a password over HTTP and only then receives a redirect to HTTPS, the initial data has already traveled across the network in plaintext. A redirect does not undo that exposure.
 
-## 3. Chính sách đối với HTTP thuần
+## 3. Policy for plain HTTP
 
-### 3.1. Website công khai và API có nhu cầu khác nhau
+### 3.1. Public websites and APIs have different needs
 
-Với website, một hostname HTTP có thể được giữ để chuyển người dùng tới bản HTTPS.
+For websites, an HTTP hostname may be kept to redirect users to the HTTPS version.
 
-Với API, client nên được cấu hình HTTPS ngay từ đầu. Tự động chuyển một request API không an toàn sang HTTPS có thể tạo cảm giác rằng gửi credential qua HTTP là chấp nhận được.
+For APIs, clients should be configured with HTTPS from the start. Automatically redirecting an insecure API request to HTTPS can create the impression that sending credentials over HTTP is acceptable.
 
-Một hợp đồng minh họa:
+An illustrative contract:
 
-| Loại request | Chính sách |
+| Request type | Policy |
 |---|---|
-| Điều hướng GET/HEAD công khai, không có dữ liệu nhạy cảm | Có thể chuyển hướng tới hostname HTTPS cố định |
-| Request đăng nhập hoặc có credential qua HTTP | Không xử lý nghiệp vụ; client phải dùng HTTPS từ đầu |
-| POST/PUT/PATCH/DELETE qua HTTP | Không chuyển tiếp tới service nghiệp vụ |
-| API nội bộ không cần cổng HTTP | Chặn đường truy cập hoặc không mở listener HTTP |
-| Health check có ngoại lệ hạ tầng | Giới hạn riêng, dữ liệu tối thiểu, không dùng làm đường vào ứng dụng |
+| Public GET/HEAD navigation with no sensitive data | May redirect to a fixed HTTPS hostname |
+| Login request or request with credentials over HTTP | Do not process business logic; client must use HTTPS from the start |
+| POST/PUT/PATCH/DELETE over HTTP | Do not forward to business services |
+| Internal API not needing an HTTP port | Block access path or do not open an HTTP listener |
+| Health check with infrastructure exception | Dedicated restriction, minimal data, not used as an application entry point |
 
-Đây là ví dụ chính sách, không phải một quy định HTTP duy nhất cho mọi hệ thống. Điều bắt buộc là xác định hành vi phù hợp và bảo đảm HTTP thuần không trở thành đường sử dụng ứng dụng nhạy cảm.
+This is a policy example, not a single HTTP rule for every system. What is mandatory is defining appropriate behavior and ensuring plain HTTP does not become an entry path for using sensitive application features.
 
-Server nhận một request HTTP nhạy cảm rồi từ chối chỉ ngăn xử lý tiếp; nó không làm dữ liệu đã truyền tới server trở nên bí mật. Client cũng phải tuân thủ yêu cầu.
+A server receiving a sensitive HTTP request and rejecting it only prevents further processing; it does not make the data already transmitted to the server confidential. Clients must also comply with the requirement.
 
-### 3.2. Redirect không phải kiểm soát duy nhất
+### 3.2. Redirect is not the sole control
 
-Redirect hữu ích cho điều hướng nhưng có giới hạn:
+Redirects are useful for navigation but have limitations:
 
-- Request đầu tiên có thể đã bị quan sát hoặc can thiệp.
-- Client API có thể không theo redirect.
-- Một số client thay đổi method hoặc body tùy mã redirect và cấu hình.
-- Credential có thể bị chuyển tiếp ngoài ý muốn nếu client xử lý không đúng.
-- Redirect có thể bị tạo từ Host header hoặc tham số không tin cậy.
+- The first request may already have been observed or tampered with.
+- API clients may not follow redirects.
+- Some clients change the method or body depending on the redirect code and configuration.
+- Credentials may be forwarded unintentionally if the client handles them improperly.
+- Redirects may be constructed from an untrusted Host header or parameters.
 
-Do đó, không nên viết:
+Therefore, do not write:
 
-> Mọi HTTP request được redirect nên dữ liệu luôn được mã hóa.
+> Every HTTP request is redirected so data is always encrypted.
 
-Nên viết:
+Write:
 
-> Các client được cấu hình sử dụng HTTPS trực tiếp. Listener HTTP, nếu được giữ, chỉ thực hiện hành vi chuyển hướng công khai hoặc từ chối theo chính sách; không phục vụ luồng nhạy cảm.
+> Clients are configured to use HTTPS directly. The HTTP listener, if retained, only performs public redirect behavior or rejects per policy; it does not serve sensitive flows.
 
-### 3.3. Đích redirect phải được kiểm soát
+### 3.3. Redirect targets must be controlled
 
-Đích HTTPS nên dựa trên origin cấu hình hoặc danh sách hostname hợp lệ. Không ghép nguyên Host header không được xác minh thành Location.
+HTTPS targets should be based on a configured origin or a list of valid hostnames. Do not concatenate an unverified Host header verbatim into Location.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```text
-Đích cố định:
-https://portal.example + đường dẫn hợp lệ theo chính sách
+Fixed target:
+https://portal.example + policy-valid path
 
-Không dùng tùy tiện:
-"https://" + mọi giá trị Host do request gửi
+Do not use arbitrarily:
+"https://" + any Host value sent by the request
 ```
 
-Cần kiểm soát cả các tham số redirect lồng nhau. Chuyển sang một URL HTTPS bất kỳ vẫn có thể dẫn người dùng tới một đích ngoài chính sách.
+Nested redirect parameters must also be controlled. Redirecting to an arbitrary HTTPS URL can still lead the user to an out-of-policy destination.
 
-Nếu URL chứa dữ liệu nhạy cảm trong query, chuyển hướng không giải quyết rủi ro dữ liệu xuất hiện trong log, lịch sử hoặc các nơi ghi nhận URL.
+If a URL contains sensitive data in the query, redirecting does not resolve the risk of data appearing in logs, history, or URL-recording locations.
 
-## 4. TLS termination và những chặng sau đó
+## 4. TLS termination and subsequent hops
 
-### 4.1. HTTPS kết thúc ở đâu?
+### 4.1. Where does HTTPS terminate?
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ```mermaid
 flowchart LR
-    A["Trình duyệt / client"] -->|"TLS"| B["CDN / reverse proxy"]
-    B -->|"Chặng tới origin"| C["Load balancer / gateway"]
-    C -->|"Chặng tới ứng dụng"| D["Service"]
-    D -->|"Kết nối dữ liệu"| E["Database / dịch vụ khác"]
+    A["Browser / client"] -->|"TLS"| B["CDN / reverse proxy"]
+    B -->|"Hop to origin"| C["Load balancer / gateway"]
+    C -->|"Hop to application"| D["Service"]
+    D -->|"Data connection"| E["Database / other services"]
 ```
 
-TLS có thể được giải mã ở CDN, load balancer hoặc ứng dụng. Mỗi điểm termination nhìn thấy nội dung HTTP rõ để thực hiện chức năng của nó.
+TLS may be decrypted at the CDN, load balancer, or application. Each termination point sees plaintext HTTP content to perform its function.
 
-Vì vậy, phát biểu “end-to-end HTTPS” cần được định nghĩa. Một kết nối HTTPS từ browser đến CDN không có nghĩa dữ liệu được mã hóa xuyên suốt đến ứng dụng mà CDN không thể đọc.
+Therefore, the statement "end-to-end HTTPS" needs to be defined. An HTTPS connection from the browser to the CDN does not mean data is encrypted all the way to the application without the CDN being able to read it.
 
-### 4.2. Đặc tả từng chặng
+### 4.2. Specifying each hop
 
-Có thể dùng bảng:
+A table can be used:
 
-| Chặng | Yêu cầu truyền tải | Danh tính cần xác minh | Chủ sở hữu |
+| Hop | Transport requirement | Identity to verify | Owner |
 |---|---|---|---|
-| Client → edge | HTTPS bắt buộc | Hostname công khai và chuỗi tin cậy | Nhóm edge và ứng dụng |
-| Edge → origin | Kênh được bảo vệ theo chính sách | Danh tính origin phù hợp | Nhóm hạ tầng |
-| Gateway → service | TLS hoặc cơ chế được đánh giá cho ranh giới đó | Danh tính service | Nhóm nền tảng |
-| Service → API đối tác | HTTPS và xác minh endpoint | Tên máy chủ đối tác | Nhóm tích hợp |
-| Service → hệ dữ liệu | Chính sách truyền tải riêng của giao thức dữ liệu | Danh tính hệ dữ liệu | Nhóm dữ liệu |
+| Client → edge | Mandatory HTTPS | Public hostname and trust chain | Edge and application teams |
+| Edge → origin | Policy-protected channel | Appropriate origin identity | Infrastructure team |
+| Gateway → service | TLS or an evaluated mechanism for that boundary | Service identity | Platform team |
+| Service → partner API | HTTPS and endpoint verification | Partner hostname | Integration team |
+| Service → data system | Data-protocol-specific transport policy | Data system identity | Data team |
 
-Đối với hệ thống yêu cầu mã hóa trên mọi liên kết mạng, bảng phải ghi rõ TLS hoặc bảo vệ tương đương được phê duyệt ở từng chặng, không để một ô chung “nội bộ”.
+For systems requiring encryption on every network link, the table must specify TLS or approved equivalent protection at each hop, rather than leaving a generic "internal" cell.
 
-Nếu threat model cho phép một chặng rõ trong cùng một ranh giới rất hẹp, ngoại lệ cần nêu vị trí, lý do, quyền truy cập và kiểm soát bù. Không tự suy ra rằng mạng private luôn đáng tin.
+If the threat model allows a plaintext hop within a very narrow boundary, the exception must state the location, rationale, access rights, and compensating controls. Do not automatically assume private networks are always trustworthy.
 
-### 4.3. Không mở đường vòng tới origin
+### 4.3. No bypass paths to origin
 
-Nếu origin vẫn công khai qua HTTP hoặc listener khác không có cùng kiểm soát, người gọi có thể bỏ qua edge HTTPS.
+If the origin remains public over HTTP or another listener without the same controls, callers can bypass the HTTPS edge.
 
-Yêu cầu có thể gồm:
+Requirements may include:
 
-- Origin chỉ nhận lưu lượng từ thành phần được phép.
-- Listener và port không cần thiết bị đóng hoặc giới hạn.
-- Không có hostname phụ phục vụ cùng dữ liệu qua HTTP.
-- Health check không trở thành đường gọi API thông thường.
-- Cấu hình môi trường không tự tạo route không được bảo vệ.
+- Origin only accepts traffic from authorized components.
+- Unnecessary listeners and ports are closed or restricted.
+- No secondary hostname serves the same data over HTTP.
+- Health checks do not become a path for regular API calls.
+- Environment configurations do not automatically create unprotected routes.
 
-Cần kiểm chứng bằng đường mạng thực tế, không chỉ xem một file cấu hình của proxy.
+Verification must test actual network paths, not just inspect a single proxy configuration file.
 
-### 4.4. TLS nội bộ vẫn cần xác minh peer
+### 4.4. Internal TLS still requires peer verification
 
-Một kết nối có mã hóa nhưng bỏ kiểm tra chứng thư không cung cấp bảo đảm danh tính mong muốn. Với origin hoặc service nội bộ, cần trust anchor phù hợp, tên service hợp lệ và chính sách cấp chứng thư.
+An encrypted connection that skips certificate checks does not provide the intended identity assurance. For internal origins or services, appropriate trust anchors, valid service names, and certificate issuance policies are needed.
 
-mTLS có thể xác thực cả client và server khi thiết kế yêu cầu. Nó không tự thay thế authorization: một service có chứng thư hợp lệ chưa chắc được phép gọi mọi chức năng hoặc đọc mọi tenant.
+mTLS can authenticate both client and server when required by the design. It does not replace authorization on its own: a service with a valid certificate is not necessarily permitted to call every function or read every tenant.
 
-## 5. Chứng thư và xác minh danh tính
+## 5. Certificates and identity verification
 
-### 5.1. Mã hóa không đủ nếu không biết đang nói chuyện với ai
+### 5.1. Encryption is not enough without knowing who you are talking to
 
-Client cần xác minh theo stack và policy đã chọn, bao gồm:
+The client needs to verify according to the chosen stack and policy, including:
 
-- Chứng thư phù hợp với tên endpoint dự định kết nối.
-- Chuỗi chứng thư kết thúc ở trust anchor được chấp nhận.
-- Thời hạn hiệu lực phù hợp.
-- Mục đích sử dụng và các ràng buộc chứng thư theo cơ chế xác minh.
-- Những kiểm tra bổ sung mà chính sách hệ thống yêu cầu.
+- Certificate matches the endpoint name intended for connection.
+- Certificate chain terminates at an accepted trust anchor.
+- Validity period is appropriate.
+- Key usage and certificate constraints per the verification mechanism.
+- Additional checks required by system policy.
 
-Việc xử lý thu hồi chứng thư phụ thuộc môi trường, thư viện và chính sách. Nếu có yêu cầu cụ thể về revocation, phải đặc tả cách thực thi và hành vi khi không lấy được trạng thái, không giả định mọi client mặc định đều xử lý giống nhau.
+Certificate revocation handling depends on the environment, library, and policy. If there are specific revocation requirements, enforcement and behavior when status cannot be fetched must be specified, rather than assuming all clients behave identically by default.
 
-### 5.2. Những cấu hình phá vỡ bảo đảm
+### 5.2. Configurations that break assurances
 
-Các cách làm cần được kiểm soát nghiêm ngặt:
+Practices that must be strictly controlled:
 
-- Trust manager chấp nhận mọi chứng thư.
-- Hostname verifier luôn trả về true.
-- Bỏ kiểm tra lỗi chứng thư trong SDK.
-- Dùng tùy chọn bỏ xác minh khi gọi endpoint thật.
-- Tự động chuyển sang HTTP khi TLS handshake lỗi.
-- Thêm một CA hoặc chứng thư không rõ nguồn vào trust store chung.
+- Trust managers that accept all certificates.
+- Hostname verifiers that always return true.
+- Disabling certificate error checks in SDKs.
+- Using skip-verification options when calling real endpoints.
+- Automatically falling back to HTTP when the TLS handshake fails.
+- Adding a CA or certificate of unknown origin into a shared trust store.
 
-Yêu cầu không nên cho phép các cấu hình này hoạt động với dữ liệu thật dưới tên gọi “tạm thời để tích hợp”.
+Requirements should not allow these configurations to run against real data under the label "temporary for integration".
 
-Nếu môi trường thử nghiệm dùng CA nội bộ, cách phù hợp là cấp và tin cậy CA thử nghiệm theo phạm vi, vẫn kiểm tra hostname và thời hạn. Không cần tắt toàn bộ xác minh chỉ vì không dùng CA công khai.
+If a test environment uses an internal CA, the proper approach is to provision and trust the test CA within scope while still checking hostname and validity period. There is no need to disable all verification simply because a public CA is not used.
 
-### 5.3. Tên máy chủ, địa chỉ IP và URL
+### 5.3. Hostnames, IP addresses, and URLs
 
-Chứng thư được xác minh theo danh tính mà client dự định kết nối. Đổi URL từ hostname sang địa chỉ IP có thể khiến danh tính không còn khớp.
+Certificates are verified against the identity the client intends to connect to. Changing a URL from a hostname to an IP address may cause the identity to no longer match.
 
-Không xử lý bằng cách bỏ hostname verification. Cần dùng tên đúng hoặc chứng thư có danh tính phù hợp với hợp đồng kết nối.
+Do not resolve this by disabling hostname verification. Use the correct name or a certificate with an identity matching the connection contract.
 
-Nếu client tự resolve DNS hoặc gắn một Host header riêng, phải hiểu cách thư viện dùng hostname cho SNI, xác minh chứng thư và định tuyến. Không coi thay Host header là cách sửa lỗi chứng thư.
+If the client resolves DNS itself or attaches a custom Host header, you must understand how the library uses the hostname for SNI, certificate verification, and routing. Do not treat changing the Host header as a way to fix certificate errors.
 
-### 5.4. Quản lý vòng đời chứng thư
+### 5.4. Certificate lifecycle management
 
-HTTPS bắt buộc tạo ra yêu cầu vận hành:
+Mandatory HTTPS creates operational requirements:
 
-- Theo dõi thời hạn và cảnh báo trước khi hết hạn.
-- Tự động hoặc có quy trình gia hạn được kiểm chứng.
-- Cài đủ chuỗi trung gian cần thiết.
-- Phân phối chứng thư mới đến mọi điểm termination.
-- Giữ private key trong cơ chế quản lý bí mật phù hợp.
-- Giới hạn người và tiến trình có quyền đọc key.
-- Có quy trình thay key hoặc chứng thư khi nghi bị lộ.
-- Kiểm tra hostname mới được thêm có được bao phủ đúng không.
+- Track expiration dates and alert before expiry.
+- Automated or verified renewal process.
+- Install all required intermediate certificates.
+- Distribute new certificates to all termination points.
+- Store private keys in an appropriate secret management mechanism.
+- Restrict people and processes permitted to read keys.
+- Have a key/certificate replacement process when compromise is suspected.
+- Verify newly added hostnames are properly covered.
 
-Một chứng thư đã gia hạn trong kho bí mật nhưng chưa được nạp ở một node vẫn có thể làm một phần request thất bại. Bằng chứng vận hành cần quan sát endpoint phục vụ thực tế, không chỉ trạng thái tác vụ gia hạn.
+A certificate renewed in the secret store but not yet loaded on a node can still cause a portion of requests to fail. Operational evidence must observe the actual serving endpoints, not just the renewal job status.
 
-## 6. Chính sách TLS cần được quản lý
+## 6. TLS policy must be managed
 
-Yêu cầu HTTPS phải gắn với một baseline TLS của tổ chức hoặc sản phẩm:
+HTTPS requirements must be tied to an organizational or product TLS baseline:
 
-- Các phiên bản giao thức được phép.
-- Các nhóm thuật toán và cấu hình được chấp nhận.
-- Chính sách khóa và chứng thư.
-- Mức tương thích client cần hỗ trợ.
-- Quy trình cập nhật và loại bỏ cấu hình yếu.
-- Ngoại lệ có chủ sở hữu và thời hạn.
+- Allowed protocol versions.
+- Accepted cipher suites and configurations.
+- Key and certificate policies.
+- Client compatibility level to support.
+- Process for updating and removing weak configurations.
+- Exceptions with owners and expiration dates.
 
-Không nên ghi “dùng cấu hình mạnh” mà không có baseline để đối chiếu. Ngược lại, không sao chép một danh sách thuật toán cố định vào nhiều ứng dụng rồi không cập nhật khi chính sách thay đổi.
+Do not write "use strong configuration" without a baseline to check against. Conversely, do not copy a static list of algorithms into many applications and fail to update them when policy changes.
 
-Nếu sản phẩm cần hỗ trợ client cũ, phải đánh giá tác động và có kế hoạch thay thế. Không để một client hiếm gặp kéo mọi endpoint nhạy cảm xuống cấu hình không đạt chính sách.
+If the product must support legacy clients, impact must be evaluated and a replacement plan established. Do not let a rare client pull all sensitive endpoints down to a non-compliant configuration.
 
-Khả năng thương lượng một phiên TLS thành công cũng chưa chứng minh đúng baseline. Cần kiểm tra những cấu hình bị cấm không còn được chấp nhận.
+Successfully negotiating a TLS session also does not prove baseline compliance. You must verify that prohibited configurations are no longer accepted.
 
-### 6.1. Không fallback khi kết nối an toàn thất bại
+### 6.1. No fallback when a secure connection fails
 
-Một client có thể xử lý lỗi theo dạng:
+A client might handle errors like:
 
 ```text
-Thử https://...
-Nếu lỗi thì thử http://...
+Try https://...
+If error then try http://...
 ```
 
-Với luồng yêu cầu HTTPS, đây là vi phạm dù mục tiêu ban đầu là tăng khả dụng.
+For flows requiring HTTPS, this is a violation even if the initial goal is improving availability.
 
-Hành vi đúng là dừng request, báo lỗi có kiểm soát và quan sát nguyên nhân. Cần xử lý sự cố chứng thư hoặc mạng mà không âm thầm làm mất bảo vệ truyền tải.
+The correct behavior is to halt the request, report a controlled error, and observe the cause. Certificate or network incidents must be handled without silently losing transport protection.
 
-TLS bảo vệ kết nối, nhưng một số khả năng tối ưu như gửi dữ liệu sớm có thể có đặc tính replay riêng. Nếu hạ tầng bật những khả năng đó, các thao tác thay đổi trạng thái cần được đánh giá theo chính sách chống replay; không giả định HTTPS tự làm mọi request không thể bị lặp.
+TLS protects the connection, but some optimization capabilities such as early data may have specific replay characteristics. If infrastructure enables such capabilities, state-changing operations must be evaluated against anti-replay policy; do not assume HTTPS automatically makes every request non-replayable.
 
-## 7. HSTS và hành vi của trình duyệt
+## 7. HSTS and browser behavior
 
-### 7.1. HSTS bổ sung cho redirect
+### 7.1. HSTS complements redirects
 
-HTTP Strict Transport Security cho phép server thông báo cho trình duyệt hỗ trợ rằng hostname phải được truy cập qua HTTPS trong khoảng thời gian nhất định.
+HTTP Strict Transport Security allows a server to inform supporting browsers that a hostname must be accessed over HTTPS for a specified duration.
 
-Header minh họa cho một giai đoạn thăm dò có thời hạn ngắn:
+Illustrative header for a short probing phase:
 
 ```http
 Strict-Transport-Security: max-age=300
 ```
 
-Con số này chỉ minh họa cơ chế và không phải cấu hình production mặc định.
+This number only illustrates the mechanism and is not a default production configuration.
 
-Khi policy đã có hiệu lực, trình duyệt có thể nâng cấp việc truy cập HTTP của hostname theo chính sách HSTS thay vì gửi request HTTP trước rồi chờ redirect.
+Once the policy is in effect, the browser can upgrade HTTP accesses to the hostname according to the HSTS policy instead of sending an HTTP request first and waiting for a redirect.
 
-### 7.2. Những giới hạn cần hiểu
+### 7.2. Limitations to understand
 
-- HSTS phải được nhận qua kết nối HTTPS hợp lệ để tạo bảo đảm mong muốn.
-- Một HTTP response mang HSTS không thay thế bước thiết lập tin cậy đó.
-- Lần truy cập đầu có thể chưa được bảo vệ bởi policy đã lưu.
-- Không phải mọi HTTP client hoặc SDK đều thực thi HSTS.
-- Policy thường gắn với hostname và trạng thái phía client, không thay thế cấu hình mạng của origin.
+- HSTS must be received over a valid HTTPS connection to provide the intended assurance.
+- An HTTP response carrying HSTS does not replace that trust-establishment step.
+- The first visit may not yet be protected by a stored policy.
+- Not all HTTP clients or SDKs enforce HSTS.
+- Policy is typically tied to the hostname and client-side state, and does not replace origin network configuration.
 
-Có cơ chế preload để hỗ trợ một số trình duyệt biết trước chính sách cho tên miền. Việc tham gia cần được đánh giá theo quy trình và điều kiện hiện hành của hệ sinh thái liên quan; không nên coi đó là một tùy chọn thêm vào tùy ý.
+There is a preload mechanism to help some browsers know a domain's policy in advance. Participation must be evaluated against the current procedures and requirements of the relevant ecosystem; it should not be treated as an option to add arbitrarily.
 
-### 7.3. includeSubDomains có phạm vi rộng
+### 7.3. includeSubDomains has broad scope
 
-Một header có thể yêu cầu áp dụng tới subdomain:
+A header can request application to subdomains:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Đây là ví dụ cú pháp, không phải chỉ thị áp dụng ngay.
+This is a syntax example, not an instruction to apply immediately.
 
-Trước khi dùng includeSubDomains, phải kiểm kê các subdomain và bảo đảm chúng có thể đáp ứng HTTPS theo chính sách. Một subdomain legacy chưa sẵn sàng có thể không còn truy cập được với client đã nhận policy.
+Before using includeSubDomains, subdomains must be inventoried to ensure they can satisfy HTTPS per policy. A legacy subdomain that is not ready may become inaccessible to clients that have received the policy.
 
-Thời hạn dài cũng làm thay đổi khó đảo ngược ngay đối với client đã lưu chính sách. Cần có kế hoạch triển khai, quan sát và xử lý sự cố trước khi tăng phạm vi.
+A long duration also makes changes difficult to reverse immediately for clients that have cached the policy. A rollout, observation, and incident-handling plan is needed before expanding scope.
 
-### 7.4. HSTS không thay thế yêu cầu phía API client
+### 7.4. HSTS does not replace API client requirements
 
-Một ứng dụng backend gọi URL HTTP không được coi là an toàn chỉ vì hostname có HSTS cho trình duyệt.
+A backend application calling an HTTP URL must not be considered safe just because the hostname has HSTS for browsers.
 
-API client phải được cấu hình HTTPS trực tiếp và xác minh endpoint. HSTS là một lớp bổ sung cho những client hỗ trợ, không phải cơ chế ép buộc chung cho mọi phần mềm.
+API clients must be configured with HTTPS directly and verify endpoints. HSTS is an additional layer for supporting clients, not a universal enforcement mechanism for all software.
 
-## 8. Proxy headers và nhận biết request an toàn
+## 8. Proxy headers and recognizing secure requests
 
-### 8.1. Backend có thể không trực tiếp nhận TLS
+### 8.1. The backend may not receive TLS directly
 
-Nếu TLS kết thúc ở gateway, backend có thể nhìn thấy một kết nối khác và cần metadata cho biết request ngoài đã dùng HTTPS.
+If TLS terminates at a gateway, the backend may see a different connection and need metadata indicating whether the external request used HTTPS.
 
-Các hệ thống thường có header chuyển tiếp chứa thông tin protocol hoặc host. Vấn đề bảo mật là ai được quyền đặt các giá trị đó.
+Systems often have forwarding headers containing protocol or host information. The security concern is who is authorized to set those values.
 
-Một request từ bên ngoài có thể tự gửi header trông như:
+An external request can send a header looking like:
 
 ```http
 X-Forwarded-Proto: https
 ```
 
-Nếu backend tin nguyên giá trị này từ mọi nguồn, người gọi có thể giả mạo nhận định “request an toàn”.
+If the backend trusts this value verbatim from any source, callers can spoof the "secure request" assessment.
 
-### 8.2. Hợp đồng trust proxy
+### 8.2. Trust proxy contract
 
-Yêu cầu cần xác định:
+Requirements must define:
 
-- Những proxy nào được tin và qua đường mạng nào.
-- Proxy loại bỏ hoặc ghi đè header chuyển tiếp từ client ra sao.
-- Backend có thể bị gọi trực tiếp ngoài proxy hay không.
-- Cách xử lý chuỗi nhiều proxy.
-- Cách tạo absolute URL và redirect từ host/protocol đã xác minh.
+- Which proxies are trusted and over which network paths.
+- How the proxy strips or overwrites forwarding headers from clients.
+- Whether the backend can be called directly bypassing the proxy.
+- How multi-proxy chains are handled.
+- How absolute URLs and redirects are constructed from verified host/protocol.
 
-Không chỉ bật một tùy chọn “trust proxy” trên toàn bộ địa chỉ mà chưa đối chiếu kiến trúc triển khai.
+Do not simply enable a "trust proxy" option across all addresses without cross-checking the deployment architecture.
 
-Các metadata này có thể ảnh hưởng đến cookie Secure, callback URL, redirect và kiểm tra scheme. Sai cấu hình có thể gây redirect loop hoặc làm ứng dụng sinh liên kết không an toàn.
+This metadata can affect Secure cookies, callback URLs, redirects, and scheme checks. Misconfiguration can cause redirect loops or make the application generate insecure links.
 
-### 8.3. Cookie và tài nguyên trang
+### 8.3. Cookies and page assets
 
-Cookie phiên nên có thuộc tính Secure theo chính sách để không được gửi qua HTTP thông thường. Các thuộc tính HttpOnly và SameSite giải quyết những mục tiêu khác và cần được thiết kế riêng.
+Session cookies should have the Secure attribute per policy so they are not sent over plain HTTP. HttpOnly and SameSite attributes address different goals and must be designed separately.
 
-Secure không mã hóa giá trị cookie trong kho lưu trữ, không kiểm soát quyền đối tượng và không thay thế HTTPS.
+Secure does not encrypt cookie values in storage, does not control object permissions, and does not replace HTTPS.
 
-Trang HTTPS cũng phải tránh tải tài nguyên qua HTTP. Script, stylesheet, ảnh hoặc API không an toàn có thể gây mixed content hoặc tạo rủi ro tính toàn vẹn tùy loại tài nguyên và cách trình duyệt xử lý.
+HTTPS pages must also avoid loading resources over HTTP. Insecure scripts, stylesheets, images, or APIs can cause mixed content or create integrity risks depending on resource type and how browsers handle them.
 
-Không dựa vào hành vi chặn hoặc nâng cấp mặc định của một trình duyệt để làm hợp đồng ứng dụng. Các URL do ứng dụng tạo phải phù hợp ngay từ cấu hình.
+Do not rely on a single browser's default blocking or upgrading behavior as the application contract. URLs generated by the application must be compliant from configuration.
 
-## 9. Ví dụ Java: gọi đối tác bằng HTTPS mà không bỏ xác minh
+## 9. Java example: calling a partner over HTTPS without skipping verification
 
-Ví dụ dưới đây minh họa Java HttpClient trên Java 17 trở lên. Endpoint là hằng do ứng dụng kiểm soát, không nhận URL tùy ý từ request.
+The example below illustrates Java HttpClient on Java 17 and above. The endpoint is a constant controlled by the application, not receiving arbitrary URLs from requests.
 
 ```java
 import java.io.IOException;
@@ -435,236 +435,236 @@ public final class PartnerEventsClient {
 }
 ```
 
-Các điểm thiết kế:
+Design points:
 
-- Scheme HTTPS được kiểm tra trước khi gửi body.
-- Không có trust manager chấp nhận mọi chứng thư.
-- Không thay hostname verifier bằng một hàm luôn cho phép.
-- Không tự theo redirect tới một đích khác.
-- Không thử HTTP khi gửi thất bại.
-- Có timeout kết nối và request theo cấu hình minh họa.
+- The HTTPS scheme is checked before sending the body.
+- There is no trust manager that accepts all certificates.
+- The hostname verifier is not replaced with an always-allow function.
+- Does not automatically follow redirects to another destination.
+- Does not retry over HTTP when sending fails.
+- Includes connection and request timeouts per the illustrative configuration.
 
-Client vẫn phụ thuộc cấu hình trust store, chứng thư và môi trường chạy. Những cấu hình này phải được quản lý đúng; chỉ nhìn vào đoạn code không đủ chứng minh endpoint thực tế được xác minh theo policy mong muốn.
+The client still depends on trust store, certificate, and runtime environment configurations. These configurations must be properly managed; looking at the code snippet alone does not prove the actual endpoint is verified according to the desired policy.
 
-Ví dụ chưa triển khai toàn bộ retry, xác thực đối tác hoặc xử lý nghiệp vụ theo status. Nếu gửi sự kiện có tác dụng phụ, retry cần chính sách idempotency hoặc chống trùng phù hợp.
+The example does not yet implement full retries, partner authentication, or status-based business handling. If sending events has side effects, retries need an appropriate idempotency or deduplication policy.
 
-Nếu URL được lấy từ người dùng hoặc cấu hình động, còn cần chính sách đích, redirect và kiểm soát SSRF. Hàm requireHttpsEndpoint chỉ xác định một số thuộc tính cú pháp, không xác nhận đích có được phép gọi hay không.
+If URLs are obtained from users or dynamic configuration, destination policies, redirect policies, and SSRF controls are also needed. The `requireHttpsEndpoint` function only checks certain syntactic properties, not whether the destination is authorized to be called.
 
-### 9.1. Redirect của client tích hợp
+### 9.1. Integration client redirects
 
-Một request gửi tới HTTPS có thể nhận Location là HTTP hoặc một host khác. Không được mặc định mọi redirect đều được phép chỉ vì request đầu dùng HTTPS.
+A request sent to HTTPS may receive a Location pointing to HTTP or a different host. Do not assume all redirects are permitted just because the initial request used HTTPS.
 
-Nếu chức năng thực sự cần redirect, phải kiểm tra từng đích theo chính sách trước khi gửi credential hoặc body, bao gồm scheme, origin được phép và giới hạn số lần chuyển.
+If the feature genuinely requires redirects, each target must be checked against policy before sending credentials or body, including scheme, allowed origins, and hop limits.
 
-Không chuyển tiếp credential sang origin khác ngoài hợp đồng. Đối với một số tích hợp, cách đơn giản và dễ kiểm chứng hơn là không hỗ trợ redirect và yêu cầu endpoint cấu hình chính xác.
+Do not forward credentials to a different origin outside the contract. For some integrations, a simpler and more verifiable approach is disabling redirect support and requiring exact endpoint configuration.
 
-## 10. Chuyển quyết định thành yêu cầu bảo mật
+## 10. Turning decisions into security requirements
 
-### 10.1. Từ phát biểu mơ hồ đến hợp đồng rõ
+### 10.1. From vague statements to clear contracts
 
-Phát biểu mơ hồ:
+Vague statement:
 
-> Website phải dùng HTTPS.
+> The website must use HTTPS.
 
-Phát biểu cụ thể:
+Specific statement:
 
-> Tất cả route phục vụ nội dung ứng dụng, xác thực, API và tài nguyên giao diện trên các hostname đã kiểm kê phải được sử dụng qua HTTPS. Client không được gửi credential hoặc dữ liệu nhạy cảm trước khi TLS được xác minh. Listener HTTP, nếu tồn tại, không chuyển tiếp request nghiệp vụ nhạy cảm tới origin và chỉ thực hiện hành vi công khai đã định nghĩa.
+> All routes serving application content, authentication, APIs, and UI assets on inventoried hostnames must be accessed over HTTPS. Clients must not send credentials or sensitive data before TLS is verified. The HTTP listener, if present, must not forward sensitive business requests to the origin and must only perform defined public behavior.
 
-Yêu cầu về chứng thư:
+Certificate requirement:
 
-> Client phải xác minh danh tính endpoint và chuỗi chứng thư theo trust policy. Khi xác minh thất bại, request dừng với lỗi có kiểm soát; không có chế độ trust-all, bỏ kiểm tra hostname hoặc fallback HTTP trong luồng sử dụng dữ liệu thật.
+> Clients must verify the endpoint identity and certificate chain according to trust policy. When verification fails, the request halts with a controlled error; there must be no trust-all mode, disabled hostname checking, or HTTP fallback in flows handling real data.
 
-Yêu cầu về các chặng nội bộ:
+Internal hops requirement:
 
-> Mỗi liên kết sau TLS termination phải được ghi trong sơ đồ luồng dữ liệu cùng chính sách bảo vệ, danh tính cần xác minh và chủ sở hữu. Origin không được có đường truy cập không kiểm soát để bỏ qua edge.
+> Every link after TLS termination must be documented in the data flow diagram along with its protection policy, identity to verify, and owner. The origin must have no uncontrolled access path bypassing the edge.
 
-Yêu cầu về proxy:
+Proxy requirement:
 
-> Backend chỉ sử dụng protocol/host chuyển tiếp từ proxy đã xác minh; edge ghi đè metadata đầu vào theo chính sách và backend không nhận trực tiếp lưu lượng ngoài đường đã định nghĩa.
+> The backend only uses forwarded protocol/host from verified proxies; the edge overwrites incoming metadata per policy and the backend does not accept direct traffic outside defined paths.
 
-### 10.2. Mẫu yêu cầu truy vết
+### 10.2. Traceability requirement template
 
 ```text
 ID: HTTP-TLS-01
-Tài sản: credential, phiên và dữ liệu nghiệp vụ
-Phạm vi:
-    website, API, callback và hostname đã kiểm kê
-Quy tắc:
-    client dùng HTTPS từ request đầu
-    xác minh danh tính máy chủ
-    không fallback HTTP
-Điểm thực thi:
-    cấu hình client, edge, origin và service tích hợp
-HTTP thuần:
-    không thực thi nghiệp vụ nhạy cảm
-Chứng thư:
-    có chủ sở hữu, cảnh báo và quy trình gia hạn
-Bằng chứng:
-    kiểm tra kết nối, lỗi chứng thư, HTTP và đường origin
-Chủ sở hữu:
-    nhóm hạ tầng cùng nhóm ứng dụng theo từng chặng
+Assets: credentials, sessions, and business data
+Scope:
+    website, APIs, callbacks, and inventoried hostnames
+Rules:
+    clients use HTTPS from the first request
+    verify server identity
+    no HTTP fallback
+Enforcement points:
+    client, edge, origin, and integration service configurations
+Plain HTTP:
+    does not execute sensitive business logic
+Certificates:
+    have owners, alerts, and a renewal process
+Evidence:
+    connection checks, certificate error checks, HTTP checks, and origin path checks
+Owners:
+    infrastructure team together with application team per hop
 ```
 
-Mẫu phải được điền theo kiến trúc thực tế. Một yêu cầu không có danh sách hostname hoặc đầu mối quản lý sẽ khó kiểm chứng đầy đủ.
+The template must be filled in according to the actual architecture. A requirement without a hostname list or management contacts will be difficult to verify completely.
 
-### 10.3. Ma trận rủi ro, yêu cầu và bằng chứng
+### 10.3. Risk, requirement, and evidence matrix
 
-| Rủi ro | Yêu cầu | Bằng chứng chấp nhận |
+| Risk | Requirement | Acceptance evidence |
 |---|---|---|
-| Credential đi qua HTTP ban đầu | Client dùng HTTPS trước khi gửi dữ liệu | Không có credential/body nhạy cảm trên chặng rõ |
-| Chứng thư giả hoặc sai tên | Xác minh chuỗi và endpoint | Kết nối bị từ chối trước request ứng dụng |
-| HTTP origin bỏ qua edge | Chặn đường vòng | Không truy cập được nghiệp vụ qua listener ngoài policy |
-| Chặng nội bộ không được bảo vệ | Kiểm kê và bảo vệ từng liên kết | Kết nối thực tế khớp kiến trúc đã duyệt |
-| Giả X-Forwarded-Proto | Trust proxy có phạm vi | Header tự đặt từ client không đổi quyết định an toàn |
-| Redirect tới HTTP | Kiểm tra từng đích | Client không gửi tiếp dữ liệu tới đích không được phép |
-| Chứng thư hết hạn | Quản lý vòng đời và cảnh báo | Gia hạn được triển khai tới mọi node đúng hạn |
-| Mixed content | URL tài nguyên phù hợp | Giao diện không tạo request HTTP ngoài policy |
-| Fallback giảm bảo vệ | Fail closed khi TLS lỗi | Lỗi TLS không dẫn đến thử HTTP |
-| Cấu hình yếu còn được chấp nhận | Baseline TLS có version quản lý | Kết nối bị cấm không thương lượng thành công |
+| Credentials sent over initial HTTP | Client uses HTTPS before sending data | No credentials/sensitive bodies on plaintext hops |
+| Fake or wrong-name certificate | Verify chain and endpoint | Connection rejected before application request |
+| HTTP origin bypasses edge | Block bypass paths | Cannot access business logic via out-of-policy listeners |
+| Unprotected internal hops | Inventory and protect each link | Actual connections match approved architecture |
+| Spoofed X-Forwarded-Proto | Scoped proxy trust | Client-set headers do not alter security decisions |
+| Redirect to HTTP | Check each target | Client does not continue sending data to disallowed targets |
+| Expired certificate | Lifecycle management and alerts | Renewals deployed to all nodes on time |
+| Mixed content | Appropriate asset URLs | UI does not generate out-of-policy HTTP requests |
+| Downgrade fallback | Fail closed on TLS errors | TLS errors do not lead to HTTP attempts |
+| Weak configuration still accepted | Version-managed TLS baseline | Prohibited connections fail to negotiate |
 
-## 11. Tiêu chí chấp nhận
+## 11. Acceptance criteria
 
-Các tình huống dưới đây là cơ sở thiết kế kiểm thử, không phải kết quả kiểm thử đã chạy cho một hệ thống cụ thể.
+The scenarios below form a basis for test design, not test results already run for a specific system.
 
-### 11.1. Kiểm tra đường thành công
+### 11.1. Positive path checks
 
-Cần xác minh:
+Must verify:
 
-- Các hostname và route trong phạm vi đều sử dụng HTTPS.
-- Chứng thư đang phục vụ khớp endpoint và chuỗi tin cậy.
-- Client thật có thể kết nối mà không tắt xác minh.
-- Các redirect hợp lệ vẫn giữ scheme và đích theo chính sách.
-- Cookie phiên và URL tài nguyên được sinh phù hợp.
-- Luồng callback, tải file và API không quay về HTTP.
-- Các node, vùng hoặc đường CDN khác nhau cùng đáp ứng policy.
+- All hostnames and routes in scope use HTTPS.
+- The served certificate matches the endpoint and trust chain.
+- Real clients can connect without disabling verification.
+- Valid redirects preserve scheme and target per policy.
+- Session cookies and asset URLs are generated appropriately.
+- Callback, file transfer, and API flows do not revert to HTTP.
+- Different nodes, regions, or CDN paths consistently meet policy.
 
-Một lần gọi thành công tới trang chủ không chứng minh các endpoint phụ đã được bao phủ.
+One successful call to the homepage does not prove secondary endpoints are covered.
 
-### 11.2. Kiểm tra trường hợp phải bị từ chối
+### 11.2. Negative rejection checks
 
-Trong môi trường kiểm soát phù hợp, cần bao phủ:
+In an appropriate controlled environment, must cover:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Chứng thư không được tin cậy | Client từ chối theo policy |
-| Chứng thư không khớp tên endpoint | Client từ chối |
-| Chứng thư ngoài thời hạn hiệu lực | Client từ chối theo policy xác minh |
-| HTTP request tới API nhạy cảm | Không thực hiện nghiệp vụ |
-| HTTPS redirect sang HTTP | Client không gửi tiếp dữ liệu ngoài policy |
-| Host chuyển tiếp không hợp lệ | Không tạo redirect hoặc callback tùy ý |
-| Header protocol do client giả | Không làm backend tin request đã được bảo vệ |
-| Origin được gọi qua đường không được phép | Bị chặn hoặc từ chối |
-| TLS thất bại | Không có fallback HTTP |
-| Cấu hình giao thức bị cấm | Không thương lượng thành công |
+| Untrusted certificate | Client rejects per policy |
+| Certificate mismatching endpoint name | Client rejects |
+| Certificate outside validity period | Client rejects per verification policy |
+| HTTP request to sensitive API | Business logic not executed |
+| HTTPS redirect to HTTP | Client does not continue sending data outside policy |
+| Invalid forwarded host | Arbitrary redirect or callback not generated |
+| Client-spoofed protocol header | Does not make backend believe request was protected |
+| Origin called via unauthorized path | Blocked or rejected |
+| TLS failure | No HTTP fallback |
+| Prohibited protocol configuration | Fails to negotiate |
 
-Các kiểm tra chứng thư âm tính nên dùng endpoint hoặc môi trường thử nghiệm được kiểm soát. Không sửa client production thành trust-all để “xác nhận chức năng vẫn chạy”.
+Negative certificate checks should use controlled test endpoints or environments. Do not change production clients to trust-all to "confirm functionality still works".
 
-### 11.3. Kiểm tra HTTP không dùng credential thật
+### 11.3. Checking HTTP without real credentials
 
-Có thể kiểm tra hành vi listener HTTP bằng một request công khai không có token, cookie hoặc body nhạy cảm.
+HTTP listener behavior can be checked with a public request containing no tokens, cookies, or sensitive body.
 
-Ví dụ lệnh minh họa, không được thực thi trong bài học này:
+Illustrative command examples, not executed in this lesson:
 
 ```bash
 curl --head --max-redirs 0 http://portal.example/
 curl --head --max-redirs 0 https://portal.example/
 ```
 
-Lệnh HTTPS phải giữ xác minh chứng thư. Không thêm tùy chọn bỏ xác minh rồi dùng kết quả làm bằng chứng yêu cầu đã đạt.
+The HTTPS command must retain certificate verification. Do not add a skip-verification flag and use the result as evidence the requirement passed.
 
-HEAD chỉ phản ánh đường xử lý HEAD tại endpoint đó. Nếu chính sách khác nhau theo method, cần có tình huống riêng cho các method và route liên quan bằng dữ liệu thử phù hợp.
+HEAD only reflects the HEAD handling path at that endpoint. If policy differs by method, separate cases are needed for the relevant methods and routes using appropriate test data.
 
-### 11.4. Quan sát đường đi thực tế
+### 11.4. Observing the actual path
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Cấu hình listener và routing có phiên bản.
-- Kết quả bắt tay TLS từ các loại client được hỗ trợ.
-- Chứng thư thực tế trên từng điểm termination.
-- Kiểm tra khả năng gọi trực tiếp origin.
-- Quan sát request giữa edge và backend trong môi trường kiểm thử.
-- Kiểm tra URL, cookie và header được sinh sau proxy.
-- Kết quả kiểm tra vòng đời gia hạn và nạp lại chứng thư.
+- Versioned listener and routing configurations.
+- TLS handshake results from supported client types.
+- Actual certificates on each termination point.
+- Direct origin callability checks.
+- Request observation between edge and backend in a test environment.
+- Inspection of URLs, cookies, and headers generated behind proxies.
+- Certificate renewal and reload lifecycle test results.
 
-Ảnh chụp biểu tượng khóa trên một trình duyệt chỉ chứng minh rất ít về toàn bộ kiến trúc. Cần kết hợp bằng chứng cấu hình và hành vi.
+A browser padlock screenshot proves very little about the overall architecture. Configuration and behavioral evidence must be combined.
 
-## 12. Vận hành, sự cố và ngoại lệ
+## 12. Operations, incidents, and exceptions
 
-### 12.1. Quan sát những lỗi có ý nghĩa
+### 12.1. Observing meaningful errors
 
-Chỉ số và cảnh báo hữu ích:
+Useful metrics and alerts:
 
-- Lỗi handshake theo endpoint và loại nguyên nhân.
-- Thời hạn còn lại của chứng thư đang phục vụ.
-- Lỗi hostname hoặc chain trong các client tích hợp.
-- Request HTTP tới route nhạy cảm.
-- Redirect bất thường hoặc scheme không mong muốn.
-- Cấu hình TLS lệch baseline giữa node.
-- Lỗi gia hạn hoặc nạp lại key/certificate.
-- Truy cập origin ngoài đường đã cho phép.
+- Handshake errors by endpoint and failure reason.
+- Remaining validity duration of currently served certificates.
+- Hostname or chain errors in integration clients.
+- HTTP requests to sensitive routes.
+- Anomalous redirects or unexpected schemes.
+- TLS configuration drift from baseline across nodes.
+- Key/certificate renewal or reload failures.
+- Origin access outside allowed paths.
 
-Không ghi access token, private key hoặc toàn bộ dữ liệu HTTP nhạy cảm để phục vụ chẩn đoán TLS. Cần đủ thông tin định vị lỗi mà không tạo thêm nơi lộ dữ liệu.
+Do not log access tokens, private keys, or full sensitive HTTP data for TLS diagnostics. Enough information to locate the error is needed without creating another data exposure point.
 
-### 12.2. Khi HTTPS gặp sự cố
+### 12.2. When HTTPS encounters an incident
 
-Nếu chứng thư hết hạn hoặc cấu hình sai, phản ứng không nên là mở lại HTTP cho toàn bộ người dùng.
+If a certificate expires or is misconfigured, the response must not be reopening HTTP for all users.
 
-Quy trình nên bao gồm:
+The procedure should include:
 
-1. Xác định endpoint và phạm vi bị ảnh hưởng.
-2. Kiểm tra chứng thư, chuỗi, hostname và thời gian hệ thống.
-3. Khôi phục cấu hình đạt policy hoặc triển khai chứng thư hợp lệ.
-4. Xác minh các node và client thực tế.
-5. Theo dõi lỗi còn lại và cập nhật nguyên nhân gốc.
+1. Identify affected endpoints and scope.
+2. Check certificates, chains, hostnames, and system time.
+3. Restore policy-compliant configuration or deploy a valid certificate.
+4. Verify actual nodes and clients.
+5. Monitor remaining errors and update the root cause.
 
-Nếu cần một ngoại lệ khẩn cấp, nó phải được xử lý theo cơ chế quản trị rủi ro của hệ thống, có phạm vi và thời hạn. Không để một tùy chọn bỏ xác minh tồn tại âm thầm sau sự cố.
+If an emergency exception is required, it must be processed through the system's risk governance mechanism with defined scope and expiration. Do not allow a skip-verification option to persist silently after an incident.
 
-### 12.3. Môi trường phát triển và kiểm thử
+### 12.3. Development and testing environments
 
-Một ứng dụng local không dùng dữ liệu thật có thể có cách chạy khác production. Tuy nhiên, ngoại lệ đó phải có ranh giới:
+A local application not using real data may run differently from production. However, that exception must have boundaries:
 
-- Không được tự động áp dụng sang staging hoặc production.
-- Không dùng credential hoặc dữ liệu nhạy cảm thật qua HTTP.
-- Không commit cấu hình trust-all làm mặc định chung.
-- Có kiểm tra để ngăn endpoint không an toàn lọt vào môi trường thật.
-- Các bài thử bảo mật cần đại diện được cấu hình TLS production.
+- Must not automatically apply to staging or production.
+- Must not send real credentials or sensitive data over HTTP.
+- Must not commit trust-all configurations as a shared default.
+- Have checks to prevent insecure endpoints from leaking into live environments.
+- Security tests need to represent production TLS configurations.
 
-Nếu chỉ kiểm thử qua HTTP local, những vấn đề về Secure cookie, redirect sau proxy, chứng thư và callback có thể không được phát hiện.
+If testing only over local HTTP, issues with Secure cookies, redirects behind proxies, certificates, and callbacks may go undetected.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to avoid
 
-### 13.1. Chỉ bảo vệ trang đăng nhập
+### 13.1. Protecting only the login page
 
-Sau đăng nhập, cookie, token và dữ liệu vẫn cần được bảo vệ. Toàn bộ phiên và tài nguyên liên quan phải tuân theo chính sách HTTPS.
+After login, cookies, tokens, and data still require protection. The entire session and related assets must follow HTTPS policy.
 
-### 13.2. Có redirect thì coi request ban đầu an toàn
+### 13.2. Treating a redirect as making the initial request safe
 
-Dữ liệu đã gửi qua HTTP không được bảo vệ hồi tố. Client phải dùng HTTPS trước khi gửi dữ liệu.
+Data already sent over HTTP is not retroactively protected. Clients must use HTTPS before sending data.
 
-### 13.3. Mã hóa nhưng bỏ xác minh máy chủ
+### 13.3. Encrypting while skipping server verification
 
-Kết nối có mã hóa tới một đầu cuối không được xác thực không đạt mục tiêu danh tính. Không tắt hostname hoặc chain validation để vượt lỗi.
+An encrypted connection to an unauthenticated endpoint does not achieve the identity objective. Do not disable hostname or chain validation to bypass errors.
 
-### 13.4. Tin mọi thứ trong mạng nội bộ
+### 13.4. Trusting everything in the internal network
 
-Ranh giới mạng nội bộ có thể chứa nhiều hệ thống, quyền quản trị và điểm bị xâm nhập. Cần đánh giá từng chặng và danh tính peer thay vì chỉ dựa vào nhãn private network.
+An internal network boundary may contain multiple systems, administrative domains, and compromised points. Each hop and peer identity must be evaluated instead of relying solely on the private network label.
 
-### 13.5. Coi HSTS áp dụng cho mọi client
+### 13.5. Assuming HSTS applies to every client
 
-HSTS phụ thuộc client hỗ trợ và trạng thái chính sách. SDK và ứng dụng backend vẫn phải dùng HTTPS trực tiếp.
+HSTS depends on supporting clients and policy state. SDKs and backend applications must still use HTTPS directly.
 
-### 13.6. Tin header chuyển tiếp từ mọi nguồn
+### 13.6. Trusting forwarding headers from any source
 
-Metadata về scheme chỉ đáng tin khi được đưa qua một chuỗi proxy đã xác minh. Giá trị do request ngoài tự khai không chứng minh bảo vệ truyền tải.
+Scheme metadata is only trustworthy when supplied through a verified proxy chain. Values self-declared by external requests do not prove transport protection.
 
-### 13.7. Dùng HTTPS làm bằng chứng API an toàn toàn diện
+### 13.7. Using HTTPS as proof of comprehensive API security
 
-HTTPS bảo vệ đường truyền, không chứng minh đúng authentication, authorization, validation hoặc quản lý bí mật. Mỗi yêu cầu cần bằng chứng riêng.
+HTTPS protects transport; it does not prove proper authentication, authorization, validation, or secret management. Each requirement needs its own evidence.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-“HTTPS bắt buộc” là một yêu cầu trên toàn bộ luồng dữ liệu: client dùng kết nối được bảo vệ từ đầu, xác minh đúng endpoint, không fallback và không có đường HTTP bỏ qua kiểm soát.
+"Mandatory HTTPS" is a requirement across the entire data flow: clients use a protected connection from the start, verify endpoints properly, do not fall back, and have no HTTP paths bypassing controls.
 
-Thiết kế phải xác định các điểm TLS termination, từng chặng phía sau, trust proxy, chính sách chứng thư và trách nhiệm vận hành. Redirect, HSTS và cookie Secure hỗ trợ những mục tiêu cụ thể nhưng không thay thế toàn bộ hợp đồng.
+Design must define TLS termination points, every downstream hop, proxy trust, certificate policies, and operational responsibilities. Redirects, HSTS, and Secure cookies support specific objectives but do not replace the full contract.
 
-Bằng chứng chấp nhận cần cho thấy cả kết nối hợp lệ hoạt động và kết nối không đạt policy bị từ chối trước khi dữ liệu hoặc nghiệp vụ nhạy cảm được truyền tiếp. Một yêu cầu rõ phạm vi và có chủ sở hữu sẽ giúp việc cấu hình, gia hạn và xử lý sự cố duy trì đúng mức bảo vệ đã thiết kế.
+Acceptance evidence must show both that valid connections work and that non-compliant connections are rejected before sensitive data or business logic is transmitted. A requirement with clear scope and owners ensures configuration, renewal, and incident response maintain the designed level of protection.

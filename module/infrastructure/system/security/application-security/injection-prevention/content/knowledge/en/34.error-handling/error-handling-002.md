@@ -1,46 +1,46 @@
-# Không lộ stack trace: xử lý lỗi an toàn mà vẫn đủ thông tin để vận hành
+# Do Not Expose Stack Traces: Safe Error Handling While Retaining Operational Observability
 
-Trong một ứng dụng web hoặc API, lỗi là điều không thể tránh khỏi: dữ liệu nhập sai, bản ghi không tồn tại, quyền truy cập bị từ chối, cơ sở dữ liệu hết kết nối, bộ phân tích XML/JSON gặp cấu trúc lạ hoặc dependency bên ngoài ngừng hoạt động. Một lỗi xử lý không đúng có thể để client nhìn thấy **stack trace**, đường dẫn mã nguồn, tên class, thông tin SQL, cấu trúc database, nội dung header, token hoặc những chi tiết khác vốn chỉ dành cho kỹ sư vận hành.
+In a web application or API, errors are unavoidable: malformed input, missing records, denied permissions, exhausted database connections, XML/JSON parsers encountering unexpected structures, or external dependencies going down. Improperly handled errors can let clients see **stack traces**, source code paths, class names, SQL details, database schemas, header contents, tokens, or other details meant solely for operations engineers.
 
-**Không lộ stack trace** không có nghĩa là nuốt mọi lỗi và che giấu hoàn toàn việc hệ thống hỏng. Đây là nguyên tắc **tách thông tin lỗi công khai khỏi chẩn đoán nội bộ**: người gọi nhận một phản hồi an toàn, ổn định, đủ để sửa request hoặc báo sự cố; hệ thống giám sát nhận dữ liệu phục vụ điều tra theo đúng quyền truy cập; và không một đoạn exception message/stack trace từ lớp hạ tầng được mặc định coi là nội dung đáng công bố.
+**Not exposing stack traces** does not mean swallowing every error and completely hiding system failures. It is the principle of **separating public error information from internal diagnostics**: callers receive a safe, stable response sufficient to fix their request or report an incident; monitoring systems receive investigative data under proper access controls; and no exception message or stack trace from infrastructure layers is treated as publishable by default.
 
-Bài thuộc chương **Error handling** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Nội dung liên hệ trực tiếp đến injection: lỗi SQL/NoSQL, template, command, LDAP, XPath, deserialization, HTML/DOM hoặc prompt/tool execution có thể tạo ra thông báo chứa cú pháp do người dùng kiểm soát và chi tiết implementation. Nếu ứng dụng phản chiếu thông báo ấy vào response, HTML, log viewer hoặc API debug endpoint không đúng context, lỗ hổng information disclosure, reflected XSS, log injection hoặc nguy cơ hỗ trợ khai thác khác có thể xuất hiện.
+This lesson belongs to the **Error handling** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. Its content connects directly to injection: SQL/NoSQL, template, command, LDAP, XPath, deserialization, HTML/DOM, or prompt/tool execution errors can produce messages containing user-controlled syntax alongside implementation details. If the application reflects such messages into responses, HTML, log viewers, or debug API endpoints in an unsafe context, vulnerabilities such as information disclosure, reflected XSS, log injection, or further exploitation aids can emerge.
 
-> **Nguyên tắc cốt lõi:** Xử lý exception tại ranh giới ứng dụng; không trả stack trace, tên file hệ thống, raw SQL, connection strings, credentials hay nội dung exception từ dependency cho client. Trả **mã lỗi công khai** do ứng dụng kiểm soát, trạng thái HTTP phù hợp và một **correlation/request ID không nhạy cảm**. Lưu chẩn đoán chi tiết trong hệ thống nội bộ có quyền, mã hóa, giới hạn lưu giữ và redaction.
+> **Core Principle:** Handle exceptions at the application boundary; never return stack traces, filesystem paths, raw SQL, connection strings, credentials, or dependency exception contents to clients. Return an application-controlled **public error code**, an appropriate HTTP status, and a **non-sensitive correlation/request ID**. Store detailed diagnostics in internal systems with authorization, encryption, retention limits, and redaction.
 
-Các ví dụ chỉ là mẫu xây dựng ứng dụng và kiểm thử trong môi trường được phép. Tên miền **example.invalid**, ID và dữ liệu minh họa không phải thông tin thật của người dùng.
+The examples are solely patterns for application construction and testing in authorized environments. The domain **example.invalid**, IDs, and illustrative data are not real user information.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích stack trace là gì và tại sao response production không nên tiết lộ nó.
-- Phân biệt **public error contract** và **internal diagnostic event**.
-- Nhận biết các dạng rò rỉ ngoài stack trace: source path, line number, class/package name, raw SQL, table/column names, backend host, URI, stack frame, parser fragment, token, secret và PII.
-- Thiết kế quy tắc mapping lỗi 400/401/403/404/409/413/415/422/429/500/502/503/504 phù hợp ý nghĩa, không giấu toàn bộ lỗi vào HTTP 200.
-- Dùng **machine-readable error codes**, **request/correlation IDs** và thông báo an toàn.
-- Xác định phạm vi exception handler ở HTTP middleware, GraphQL, gRPC, WebSocket, batch/queue, streaming và health endpoints.
-- Phân biệt validation error có thể công khai với exception của SQL/NoSQL/OS/template/LDAP/XPath nên được nội bộ hóa.
-- Không phản chiếu raw request data hoặc raw exception message vào HTML/JSON/header/log.
-- Giải thích vì sao stack trace nội bộ vẫn cần **redaction, RBAC, retention, sampling** và quy định truy cập.
-- Thực hành các mẫu handler có kiểm soát trong Express, FastAPI, Spring Boot và ASP.NET Core; biết những chỗ phải tích hợp logger và tracing thật.
-- Hiểu đúng quan hệ giữa error handling, injection prevention, least privilege, multi-tenant isolation và phản hồi lỗi không làm lộ sự tồn tại của resource.
-- Xây dựng test matrix đo **không rò chi tiết nội bộ** và **không phát sinh side effect** ở mọi error path.
+- Explain what a stack trace is and why production responses must not disclose it.
+- Distinguish between a **public error contract** and an **internal diagnostic event**.
+- Recognize leak forms beyond stack traces: source paths, line numbers, class/package names, raw SQL, table/column names, backend hosts, URIs, stack frames, parser fragments, tokens, secrets, and PII.
+- Design mapping rules for 400/401/403/404/409/413/415/422/429/500/502/503/504 aligned with their semantics, avoiding hiding all errors inside HTTP 200.
+- Use **machine-readable error codes**, **request/correlation IDs**, and safe messages.
+- Identify exception handler scope across HTTP middleware, GraphQL, gRPC, WebSockets, batch/queues, streaming, and health endpoints.
+- Distinguish publishable validation errors from SQL/NoSQL/OS/template/LDAP/XPath exceptions that should remain internal.
+- Avoid reflecting raw request data or raw exception messages into HTML/JSON/headers/logs.
+- Explain why internal stack traces still require **redaction, RBAC, retention, sampling**, and access policies.
+- Practice controlled handler patterns in Express, FastAPI, Spring Boot, and ASP.NET Core, knowing where real loggers and tracing must be integrated.
+- Understand the relationship among error handling, injection prevention, least privilege, multi-tenant isolation, and error responses that do not leak resource existence.
+- Build a test matrix verifying **zero internal detail leakage** and **zero unintended side effects** across all error paths.
 
-## 2. Stack trace là gì và nó tiết lộ điều gì?
+## 2. What Is a Stack Trace and What Does It Reveal?
 
-### 2.1. Stack trace mô tả đường gọi hàm khi lỗi xảy ra
+### 2.1. A Stack Trace Describes the Call Path When an Error Occurs
 
-Một exception stack trace có thể hiển thị:
+An exception stack trace can display:
 
-- Loại exception: ví dụ **SQLException**, **TypeError**, **ValueError**, **NullReferenceException**.
-- Tên package/module/class/function.
-- Đường dẫn file mã nguồn hoặc cấu trúc deployment.
-- Số dòng, vị trí code và các framework layers liên quan.
-- Chuỗi nguyên nhân (**cause chain**, **inner exception**) từ DB driver, network client hoặc parser.
-- Một số môi trường còn hiển thị source code snippets, local variables, request details hoặc environment context.
+- Exception type: e.g., **SQLException**, **TypeError**, **ValueError**, **NullReferenceException**.
+- Package/module/class/function names.
+- Source file paths or deployment layout.
+- Line numbers, code locations, and framework layers involved.
+- Cause chains (**cause chain**, **inner exception**) from DB drivers, network clients, or parsers.
+- Some environments even display source code snippets, local variables, request details, or environment context.
 
-Ví dụ *minh họa*, không dùng thông tin nội bộ thật:
+*Illustrative* example using no real internal data:
 
 ~~~text
 InternalError: insert operation failed
@@ -50,27 +50,27 @@ Caused by:
   DriverError: relation "tenant_orders" does not exist
 ~~~
 
-Một client bình thường không cần biết file **repository.js**, tên bảng **tenant_orders** hoặc vị trí dòng 148 để quyết định có gửi lại request hay không.
+A normal client does not need to know the file **repository.js**, the table name **tenant_orders**, or line 148 to decide whether to resend a request.
 
-### 2.2. Vì sao stack trace là thông tin nhạy cảm?
+### 2.2. Why Are Stack Traces Sensitive Information?
 
-| Thông tin bị lộ | Giá trị cho người quan sát trái phép | Cách bảo vệ |
+| Exposed Information | Value to an Unauthorized Observer | Protection |
 | --- | --- | --- |
-| Tên class/module/library | Suy ra framework, dependency, kiến trúc | Không đưa stack/internal type vào response |
-| Đường dẫn source/deployment | Biết cấu trúc thư mục, hệ điều hành, người dùng hệ thống | Không trả file paths |
-| SQL text và error từ DB | Tiết lộ table/column names hoặc query shape | Parameterized SQL và error mapping |
-| Connection strings/hostnames | Tiết lộ topology, secrets nếu URI chứa credentials | Secret handling, redaction, generic response |
-| Parser exception với raw input | Phản chiếu payload, tạo nguy cơ XSS/log injection | Không echo raw exception/input |
-| Stack frame/source snippet | Hỗ trợ suy luận code paths | Chẩn đoán nội bộ theo RBAC |
-| Request headers/cookies | Có thể lộ bearer token/session ID | Không capture secrets mặc định |
-| Multi-tenant resource data | Có thể tiết lộ resource thuộc tenant khác | Authorization và privacy-safe error mapping |
-| Full debug page | Có thể lộ biến môi trường và cấu hình | Tắt debug exposure ở production |
+| Class/module/library names | Infer frameworks, dependencies, architecture | Omit stacks/internal types from responses |
+| Source/deployment paths | Learn directory layout, OS, system user | Never return file paths |
+| SQL text and DB errors | Reveal table/column names or query shape | Parameterized SQL and error mapping |
+| Connection strings/hostnames | Reveal topology, secrets if URIs embed credentials | Secret handling, redaction, generic responses |
+| Parser exceptions with raw input | Reflect payloads, creating XSS/log injection risks | Never echo raw exceptions/inputs |
+| Stack frames/source snippets | Aid inference of code paths | Internal diagnostics governed by RBAC |
+| Request headers/cookies | May leak bearer tokens/session IDs | Do not capture secrets by default |
+| Multi-tenant resource data | May disclose resources belonging to another tenant | Authorization and privacy-safe error mapping |
+| Full debug pages | May expose environment variables and configuration | Disable debug exposure in production |
 
-Không phải mọi stack trace đều chứa bí mật trực tiếp. Nhưng **không thể dựa vào việc biết trước từng exception sẽ chứa gì**, và format stack trace phụ thuộc runtime/dependency có thể đổi sau nâng cấp.
+Not every stack trace contains direct secrets. Yet **you cannot rely on predicting what every exception will contain**, and stack trace formats depend on runtimes/dependencies that can change after upgrades.
 
-### 2.3. Lộ stack trace khác với xử lý lỗi an toàn
+### 2.3. Stack Trace Disclosure vs. Safe Error Handling
 
-Sai:
+Wrong:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -81,7 +81,7 @@ SQLException: invalid column "role_internal"
     at com.example.orders.OrderController.save(OrderController.java:43)
 ~~~
 
-Hướng đúng:
+Proper direction:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -97,15 +97,15 @@ Cache-Control: no-store
 }
 ~~~
 
-**Lưu ý:** Đây là response contract *minh họa*. Trường **code** và **requestId** là extensions do ứng dụng đặt; **application/problem+json** là media type phổ biến cho Problem Details. Không được lấy requestId ở ví dụ làm minh chứng một ID hiện hành có thật.
+**Note:** This is an *illustrative* response contract. The **code** and **requestId** fields are application-defined extensions; **application/problem+json** is a common media type for Problem Details. Do not treat the example `requestId` as proof of a real active ID.
 
-### 2.4. Mục tiêu không phải giấu HTTP status
+### 2.4. The Goal Is Not to Hide HTTP Statuses
 
-Nếu client gửi JSON sai cú pháp, **400** có thể phù hợp. Nếu không được phép, **403** hoặc một response 404 theo privacy policy có thể phù hợp. Nếu server bị lỗi bất ngờ, **500** phù hợp hơn việc trả **200** với nội dung “unknown error”.
+If a client sends syntactically invalid JSON, **400** may be appropriate. If unauthorized, **403** or a **404** response per privacy policy may fit. If the server hits an unexpected failure, **500** is far better than returning **200** with "unknown error".
 
-Một error response an toàn vẫn cần đủ semantic để client xử lý và monitoring xác định tình trạng.
+A safe error response still needs enough semantics for clients to handle and monitoring to identify conditions.
 
-## 3. Threat model: thông tin lỗi đi qua những ranh giới nào?
+## 3. Threat Model: Which Boundaries Does Error Information Cross?
 
 ~~~mermaid
 flowchart TD
@@ -117,82 +117,82 @@ flowchart TD
     F --> G["Public response:<br/>status + public code + requestId"]
     F --> H["Internal observability:<br/>sanitized diagnostics"]
     H --> I["RBAC + retention + alerting"]
-    J["Raw exception / stack / payload"] -. "Không vào public channel" .-> G
+    J["Raw exception / stack / payload"] -. "Never into public channel" .-> G
     K["Secrets / PII / tenant metadata"] -. "Redact/minimize" .-> H
 ~~~
 
-### 3.1. Client không phải là trusted diagnostic channel
+### 3.1. Clients Are Not Trusted Diagnostic Channels
 
-Bất kỳ caller nào cũng có thể cố ý gây:
+Any caller can deliberately trigger:
 
-- JSON/XML validation failure;
-- DB constraint exception;
-- Query parsing error;
-- Invalid sort/filter field;
-- File/path processing error;
-- OS command failure;
-- Template rendering failure;
-- Timeout/connection refusal;
-- Authentication/authorization denial.
+- JSON/XML validation failures;
+- DB constraint exceptions;
+- Query parsing errors;
+- Invalid sort/filter fields;
+- File/path processing errors;
+- OS command failures;
+- Template rendering failures;
+- Timeouts/connection refusals;
+- Authentication/authorization denials.
 
-Bởi vậy **exception được tạo ra từ request chưa tin cậy**, không nên được coi là thông báo có thể công bố.
+Therefore, **exceptions triggered by untrusted requests** must never be treated as publishable messages.
 
-### 3.2. Stack trace không chỉ rò qua HTTP
+### 3.2. Stack Traces Do Not Leak Only Over HTTP
 
-Các bề mặt thường bị quên:
+Frequently overlooked surfaces:
 
-- REST response body.
-- GraphQL **errors** array và **extensions**.
+- REST response bodies.
+- GraphQL **errors** arrays and **extensions**.
 - gRPC status details/trailers.
-- WebSocket event payload hoặc close reason.
-- Server-Sent Events (SSE) error event.
-- HTML error page, đặc biệt debug middleware.
-- CDN/reverse proxy/custom error page.
-- File import report hoặc background job status.
-- Emailed exception notification cho người ngoài tổ chức.
-- Object storage file chứa diagnostic dump.
-- Log viewer hoặc observability portal mà partner được truy cập.
-- Support ticket attachment hoặc screenshot debug page.
-- Health/status/debug endpoints không yêu cầu auth.
+- WebSocket event payloads or close reasons.
+- Server-Sent Events (SSE) error events.
+- HTML error pages, especially debug middleware.
+- CDN/reverse proxy/custom error pages.
+- File import reports or background job statuses.
+- Emailed exception notifications sent outside the organization.
+- Object storage files containing diagnostic dumps.
+- Log viewers or observability portals accessible to partners.
+- Support ticket attachments or debug page screenshots.
+- Unauthenticated health/status/debug endpoints.
 
-**Không lộ stack trace** phải được thực thi ở tất cả những kênh có thể đưa thông tin tới người không có quyền, không chỉ ở một Controller.
+**Not exposing stack traces** must be enforced across every channel capable of delivering information to unauthorized recipients, not just a single Controller.
 
-### 3.3. Internal logging cũng có trust boundary
+### 3.3. Internal Logging Also Has a Trust Boundary
 
-Một log collector là nơi nhận nhiều messages, đôi khi từ các tenants và services khác nhau. Stack trace có thể chứa dữ liệu nhạy cảm từ message, URI, SQL parameter, request body hoặc inner exception.
+A log collector receives many messages, sometimes across different tenants and services. Stack traces can contain sensitive data from messages, URIs, SQL parameters, request bodies, or inner exceptions.
 
-Cho phép lưu stack trace nội bộ **không đồng nghĩa ghi toàn bộ exception và request mọi lúc**. Chẩn đoán chi tiết cần:
+Allowing internal stack trace storage **does not mean logging full exceptions and requests at all times**. Detailed diagnostics require:
 
 - Data minimization;
-- Redaction và secret filtering;
+- Redaction and secret filtering;
 - Role-based access control;
-- Encryption in transit/at rest;
-- Retention;
-- Log access audit;
+- Encryption in transit and at rest;
+- Retention limits;
+- Log access auditing;
 - Sampling/rate limiting;
-- Tách production/staging;
-- Không cho raw payload trở thành log field name hay dashboard markup.
+- Production/staging separation;
+- Never letting raw payloads become log field names or dashboard markup.
 
-## 4. Công khai những gì, giữ nội bộ những gì?
+## 4. What Should Be Public and What Should Stay Internal?
 
-### 4.1. Public error contract
+### 4.1. Public Error Contract
 
-Một response công khai nên chứa tối thiểu:
+A public response should contain at minimum:
 
-| Field | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| **HTTP status** | 400, 403, 500 | Phân loại hành vi ở protocol level |
-| **Public code** | invalid_request, internal_error | Máy/client xử lý ổn định |
-| **Public title/message** | Request is invalid | Diễn đạt không rò internals |
-| **Request ID** | req_a1b2c3 | Liên kết với log/trace nội bộ |
-| **Safe field errors** | quantity: must be positive | Hỗ trợ sửa dữ liệu nếu policy cho phép |
-| **Retry hint** | Retry-After hợp lệ | Chỉ dùng khi có retry semantics phù hợp |
+| **HTTP status** | 400, 403, 500 | Protocol-level behavior classification |
+| **Public code** | `invalid_request`, `internal_error` | Stable machine/client handling |
+| **Public title/message** | Request is invalid | Phrasing that leaks no internals |
+| **Request ID** | `req_a1b2c3` | Correlates with internal logs/traces |
+| **Safe field errors** | `quantity`: must be positive | Helps fix input when policy permits |
+| **Retry hint** | Valid `Retry-After` | Only when retry semantics apply |
 
-Không đưa **exception.toString()**, **stack**, **cause**, raw **sql**, **query**, **connectionString**, **filePath**, **headers**, **cookies** hay request body vào những trường này.
+Never put **exception.toString()**, **stack**, **cause**, raw **sql**, **query**, **connectionString**, **filePath**, **headers**, **cookies**, or request bodies into these fields.
 
-### 4.2. Internal diagnostic event
+### 4.2. Internal Diagnostic Event
 
-Một bản ghi nội bộ có thể chứa:
+An internal record might contain:
 
 ~~~json
 {
@@ -210,11 +210,11 @@ Một bản ghi nội bộ có thể chứa:
 }
 ~~~
 
-Nếu thực sự cần stack trace để chẩn đoán, sử dụng exception logging/trace capture của logger trong internal channel đã bảo vệ. **Không copy bản ghi nội bộ ra client**. Quyền truy cập và thời gian lưu giữ phải phù hợp loại dữ liệu được ghi.
+If a stack trace is genuinely needed for diagnosis, use the logger's exception logging/trace capture on a protected internal channel. **Never copy internal records to the client**. Access permissions and retention periods must match the sensitivity of the recorded data.
 
-### 4.3. Public code do server sở hữu
+### 4.3. Server-Owned Public Codes
 
-Nên có registry mã lỗi:
+Maintain an error code registry:
 
 ~~~text
 invalid_json
@@ -229,14 +229,14 @@ dependency_unavailable
 internal_error
 ~~~
 
-Không dùng raw exception class name làm public code vì:
+Never use raw exception class names as public codes because:
 
-- Public API bị phụ thuộc implementation/framework;
-- Caller có thể suy ra internal components;
-- Nâng dependency thay đổi code ngoài hợp đồng;
-- Một số exception types có tên gợi ý dữ liệu nhạy cảm.
+- The public API becomes coupled to implementation/frameworks;
+- Callers can infer internal components;
+- Dependency upgrades break contract codes unexpectedly;
+- Some exception types have names that hint at sensitive data.
 
-### 4.4. Không trả raw message từ dependency
+### 4.4. Never Return Raw Messages From Dependencies
 
 Anti-pattern:
 
@@ -249,21 +249,21 @@ catch (error) {
 }
 ~~~
 
-Ngay cả khi bỏ **stack**, **error.message** vẫn có thể chứa:
+Even if **stack** is removed, **error.message** can still contain:
 
 - SQL, table/column names;
 - Query values;
-- Local file path;
-- Upstream hostname;
-- Raw request value;
-- Credentials embedded trong URI;
-- Error diagnostics của template engine.
+- Local file paths;
+- Upstream hostnames;
+- Raw request values;
+- Credentials embedded in URIs;
+- Template engine error diagnostics.
 
-Thay bằng message do server quyết định cho từng loại lỗi đã được phân loại.
+Replace them with server-decided messages for each classified error category.
 
-### 4.5. Public details phải dựa trên semantics đã kiểm tra
+### 4.5. Public Details Must Rely on Checked Semantics
 
-Một **ValidationError** được tạo bởi validator có kiểm soát có thể cho phép trả:
+A **ValidationError** constructed by a controlled validator may safely return:
 
 ~~~json
 {
@@ -278,59 +278,59 @@ Một **ValidationError** được tạo bởi validator có kiểm soát có th
 }
 ~~~
 
-Nhưng nếu một exception của DB driver có string “invalid table/column”, đó **không phải** lỗi validation công khai chỉ vì có chữ “invalid”.
+However, if a DB driver exception includes the string "invalid table/column", that is **not** a public validation error merely because it contains the word "invalid".
 
-Chỉ expose những error codes/messages được whitelist tại boundary. **Không phân loại dựa vào một substring từ exception message** nếu thư viện có thể đổi ngôn ngữ hoặc raw input làm lệch nội dung.
+Expose only error codes/messages allowlisted at the boundary. **Never classify based on a substring from an exception message** when libraries can change wording or raw input can skew the text.
 
-## 5. Phân loại lỗi, mapping HTTP status và retry
+## 5. Error Classification, HTTP Status Mapping, and Retries
 
-Bảng sau là khung tham chiếu, không phải quy tắc cứng cho mọi API.
+The table below is a reference framework, not a rigid rule for every API.
 
-| Tình huống | HTTP thường phù hợp | Nội dung công khai | Chi tiết nội bộ |
+| Situation | Typical HTTP Status | Public Content | Internal Details |
 | --- | --- | --- | --- |
-| JSON syntax sai | **400** | invalid_json | Parser exception, byte offsets khi phù hợp |
-| Schema/type/range sai | **400 hoặc 422** | validation_failed | Validator rule, schema version |
-| Chưa xác thực | **401** | authentication_required | Auth failure reason đã redacted |
-| Thiếu quyền | **403** hoặc privacy-safe **404** | permission_denied/not_found | Authz decision và policy version |
-| Resource không tồn tại | **404** | resource_not_found | Scoped lookup context |
-| Conflict/business invariant | **409** | conflict | DB constraint/internal cause |
-| Body quá lớn | **413** | payload_too_large | Measured size, route |
-| Content type không hỗ trợ | **415** | unsupported_media_type | Allowed media types, parser |
-| Rate limit | **429** | rate_limited | Quota/rate decision |
-| Lỗi bất ngờ trong service | **500** | internal_error | Sanitized exception/trace |
-| Gateway/dependency response lỗi | **502** khi gateway phù hợp | upstream_error | Upstream role, timeout type |
-| Service tạm không sẵn sàng | **503** | service_unavailable | Health/overload signal |
-| Gateway timeout | **504** khi gateway phù hợp | upstream_timeout | Upstream timeout details |
+| Invalid JSON syntax | **400** | `invalid_json` | Parser exception, byte offsets where appropriate |
+| Invalid schema/type/range | **400 or 422** | `validation_failed` | Validator rule, schema version |
+| Unauthenticated | **401** | `authentication_required` | Redacted auth failure reason |
+| Insufficient permission | **403** or privacy-safe **404** | `permission_denied`/`not_found` | Authz decision and policy version |
+| Resource does not exist | **404** | `resource_not_found` | Scoped lookup context |
+| Conflict/business invariant | **409** | `conflict` | DB constraint/internal cause |
+| Body too large | **413** | `payload_too_large` | Measured size, route |
+| Unsupported content type | **415** | `unsupported_media_type` | Allowed media types, parser |
+| Rate limit | **429** | `rate_limited` | Quota/rate decision |
+| Unexpected service error | **500** | `internal_error` | Sanitized exception/trace |
+| Gateway/dependency error response | **502** when acting as gateway | `upstream_error` | Upstream role, timeout type |
+| Service temporarily unavailable | **503** | `service_unavailable` | Health/overload signal |
+| Gateway timeout | **504** when acting as gateway | `upstream_timeout` | Upstream timeout details |
 
-### 5.1. Lựa chọn 400 hay 422
+### 5.1. Choosing 400 vs. 422
 
-**400 Bad Request** có thể dùng cho malformed JSON. **422 Unprocessable Content** thường dùng khi cú pháp được hiểu nhưng dữ liệu không hợp lệ theo contract. Nhiều APIs chọn **400** cho cả schema violation. Cần nhất quán với tài liệu API, không tạo nhiều mã tùy controller.
+**400 Bad Request** works well for malformed JSON. **422 Unprocessable Content** is often used when syntax is understood but data violates contract rules. Many APIs use **400** for schema violations as well. Stay consistent with API documentation rather than inventing per-controller variations.
 
-### 5.2. 401 và 403 không tương đương
+### 5.2. 401 and 403 Are Not Equivalent
 
-- **401** liên quan đến thiếu/không hợp lệ thông tin xác thực; những cơ chế HTTP auth có thể yêu cầu **WWW-Authenticate** phù hợp.
-- **403** là server hiểu request nhưng từ chối cấp quyền.
-- **404** có thể được chọn để không tiết lộ sự tồn tại của resource ngoài tenant/ngoài quyền khi privacy policy quy định.
+- **401** relates to missing or invalid authentication credentials; HTTP auth schemes may require an appropriate **WWW-Authenticate** header.
+- **403** means the server understood the request but refuses to authorize it.
+- **404** may be chosen to avoid disclosing existence of out-of-tenant or unauthorized resources when privacy policy requires it.
 
-Không trả message kiểu “Order thuộc tenant B” cho người đang ở tenant A.
+Never return a message like "Order belongs to tenant B" to someone in tenant A.
 
-### 5.3. 500 không phải mọi lỗi dưới ánh mặt trời
+### 5.3. 500 Is Not for Every Error Under the Sun
 
-Nếu client gửi dữ liệu sai rõ ràng mà API trả 500, client không biết cần sửa gì, error rate bị nhiễu, retry có thể làm tăng tải. Nhưng ngược lại, **không trả 400 cho lỗi nội bộ** chỉ để che sự cố.
+If a client sends clearly invalid data and the API returns 500, the client cannot tell what to fix, error rates become noisy, and retries amplify load. Conversely, **do not return 400 for internal errors** just to hide outages.
 
-### 5.4. Retry phải dựa trên trạng thái và idempotency
+### 5.4. Retries Must Be Based on State and Idempotency
 
-Không hướng dẫn client retry vô điều kiện với 500/503. Một số request có thể đã tạo side effect trước khi timeout. Với mutation:
+Never instruct clients to retry 500/503 unconditionally. A request may have already caused side effects before timing out. For mutations:
 
-- Có idempotency key hoặc business deduplication khi phù hợp;
-- Phân biệt retryable transport failure với business reject;
-- Không biến exception thành một thông báo “failed chắc chắn không ghi DB” nếu transaction outcome chưa xác minh;
-- Trả **Retry-After** khi có ý nghĩa, không tiết lộ scheduler/internal capacity;
-- Có timeout/backoff/jitter và retry budgets.
+- Use idempotency keys or business deduplication where appropriate;
+- Distinguish retryable transport failures from business rejections;
+- Never turn an exception into a promise that "nothing was written to the DB" unless transaction outcome is verified;
+- Return **Retry-After** when meaningful without leaking scheduler/internal capacity;
+- Enforce timeouts, backoff, jitter, and retry budgets.
 
-### 5.5. Không trả HTTP 200 kèm stack trace trong body
+### 5.5. Never Return HTTP 200 With a Stack Trace in the Body
 
-Một response:
+A response like:
 
 ~~~json
 {
@@ -340,13 +340,13 @@ Một response:
 }
 ~~~
 
-với status 200 gây vấn đề cho monitoring/proxies/client. Tốt hơn dùng status/contract thực sự. Nếu một protocol đặc thù bắt buộc status transport khác (ví dụ một số GraphQL deployments), phải thể hiện lỗi ở trường protocol-specific mà **không lộ internals**.
+with status 200 breaks monitoring, proxies, and clients. Use accurate statuses and contracts. Where a specific protocol mandates another transport status (such as certain GraphQL deployments), represent the error in the protocol-specific field **without exposing internals**.
 
-## 6. Public response theo Problem Details
+## 6. Public Responses Using Problem Details
 
-### 6.1. Dùng một cấu trúc có schema ổn định
+### 6.1. Use a Schema-Stable Structure
 
-Một error response có thể dùng **application/problem+json**:
+An error response can use **application/problem+json**:
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -363,13 +363,13 @@ X-Request-ID: req_a1b2c3
 }
 ~~~
 
-Các trường **type/title/status** có semantics Problem Details; **code/requestId** là extension fields của ứng dụng.
+The **type/title/status** fields carry Problem Details semantics; **code/requestId** are application extension fields.
 
-Đối với 404, 409 hoặc 422, có thể dùng một problem type cố định do server quản lý. Không đặt **type** thành URL attacker-supplied hoặc biến **instance** thành raw path chứa secrets. Không đòi client dereference problem type URL để biết cách xử lý.
+For 404, 409, or 422, a fixed server-managed problem type can be used. Never set **type** to an attacker-supplied URL or turn **instance** into a raw path containing secrets. Never require clients to dereference problem type URLs to know how to handle errors.
 
-### 6.2. Tránh thông báo quá cụ thể ở 500
+### 6.2. Avoid Overly Specific Messages on 500
 
-Sai:
+Wrong:
 
 ~~~json
 {
@@ -377,7 +377,7 @@ Sai:
 }
 ~~~
 
-Đúng:
+Right:
 
 ~~~json
 {
@@ -387,33 +387,33 @@ Sai:
 }
 ~~~
 
-Chi tiết upstream endpoint/role có thể nằm trong telemetry nội bộ đã redacted nếu cần, không nằm trong response.
+Upstream endpoint/role details may live in redacted internal telemetry if needed, never in the response.
 
-### 6.3. Các fields do user kiểm soát cần bounded encoding
+### 6.3. User-Controlled Fields Need Bounded Encoding
 
-Ngay cả error body được JSON-serialize an toàn về cú pháp JSON, một **field name/path** lấy từ request có thể:
+Even when an error body is safely JSON-serialized for JSON syntax, a **field name/path** taken from a request can:
 
-- Cực dài;
-- Chứa ký tự điều khiển/newline;
-- Chứa markup-like text;
-- Mang PII;
-- Có dấu slash/tilde ảnh hưởng JSON Pointer.
+- Be extremely long;
+- Contain control characters or newlines;
+- Contain markup-like text;
+- Carry PII;
+- Contain slashes or tildes affecting JSON Pointer.
 
-Nếu phải trả vị trí field, dùng **allowlisted schema path** hoặc bounded/escaped JSON Pointer. Không đưa raw field name vào response header, HTML fragment hoặc log event key.
+If field locations must be returned, use an **allowlisted schema path** or a bounded/escaped JSON Pointer. Never put raw field names into response headers, HTML fragments, or log event keys.
 
-### 6.4. Tránh cache lỗi nhạy cảm ngoài ý định
+### 6.4. Avoid Unintended Caching of Sensitive Errors
 
-Với những error responses chứa request-specific details, **Cache-Control: no-store** có thể phù hợp. Nhưng caching policy tùy endpoint; không mặc định mọi 404 đều không được cache. Điều quan trọng là không để một response theo tenant/session bị proxy chia sẻ cho caller khác do cache key/policy sai.
+For error responses containing request-specific details, **Cache-Control: no-store** can be appropriate. Caching policies depend on the endpoint; do not blindly make every 404 uncacheable. What matters is preventing a per-tenant/session response from being shared across callers by a proxy due to misconfigured cache keys or policies.
 
-### 6.5. Trả lỗi đủ rõ cho developer nhưng không quá chi tiết
+### 6.5. Make Errors Clear Enough for Developers Without Over-Sharing
 
-Client có thể cần biết field nào sai hoặc quyền nào bị thiếu. Trả **public code** và mô tả an toàn thay vì chi tiết implementation. Với lỗi từ DB/OS/dependency, một requestId thường tốt hơn copy toàn bộ stack trace.
+Clients may need to know which field failed or which permission was missing. Return a **public code** and safe description instead of implementation details. For DB/OS/dependency failures, a `requestId` is usually better than copying a full stack trace.
 
-## 7. Thiết kế central error boundary
+## 7. Designing the Central Error Boundary
 
-### 7.1. Phân loại exception thay vì trả nguyên văn
+### 7.1. Classify Exceptions Instead of Returning Them Verbatim
 
-Mẫu kiến trúc:
+Architecture pattern:
 
 ~~~mermaid
 flowchart TD
@@ -428,13 +428,13 @@ flowchart TD
     G --> I["JSON / HTML / protocol response"]
 ~~~
 
-**Expected error** ví dụ không có quyền, thiếu resource trong scope, validation sai hoặc business conflict. **Unexpected error** ví dụ null dereference, dependency behavior không dự kiến, database unavailable hoặc runtime failure.
+**Expected errors** include missing permission, missing resource in scope, validation failure, or business conflict. **Unexpected errors** include null dereferences, unforeseen dependency behavior, database unavailability, or runtime failures.
 
-Một domain error có **public code** do lập trình viên định nghĩa có thể được map cụ thể. Một **Exception** chưa biết phải được map sang lỗi tổng quát an toàn, không dùng message và stack của nó làm public response.
+A domain error carrying a developer-defined **public code** can be mapped specifically. An unknown **Exception** must map to a safe generic error without using its message or stack as the public response.
 
-### 7.2. Error allowlist
+### 7.2. Error Allowlist
 
-Một lớp error được chủ động thiết kế:
+An intentionally designed error type:
 
 ~~~typescript
 type PublicErrorCode =
@@ -451,52 +451,52 @@ type PublicError = {
 };
 ~~~
 
-Điều này khác với việc tạo code từ class name:
+This differs from deriving codes from class names:
 
 ~~~javascript
-// KHÔNG NÊN:
+// AVOID:
 const publicCode = exception.constructor.name;
 ~~~
 
-Một dependency có thể đổi exception class hoặc chứa tên gợi ý internal implementation.
+A dependency might rename an exception class or have names suggesting internal implementation.
 
-### 7.3. Fallback phải fail safely
+### 7.3. Fallbacks Must Fail Safely
 
-Nếu exception không thuộc loại đã công bố:
+If an exception is not a published type:
 
-1. Chọn **500/internal_error** hoặc protocol-specific generic failure.
-2. Trả **requestId** đã được server tạo.
-3. Ghi diagnostic event nội bộ với requestId.
-4. Không gửi exception.message/stack/cause/serialized exception.
-5. Không làm hỏng HTTP framing/headers.
-6. Không mutate dữ liệu sau khi đã quyết định rollback.
-7. Giới hạn lượng lỗi/log trong các sự cố hàng loạt.
+1. Select **500/internal_error** or a protocol-specific generic failure.
+2. Return the server-generated **requestId**.
+3. Record an internal diagnostic event with that `requestId`.
+4. Never send `exception.message`, `stack`, `cause`, or a serialized exception.
+5. Do not corrupt HTTP framing/headers.
+6. Do not mutate data after deciding to roll back.
+7. Rate-limit/cap error logging during large-scale incidents.
 
-Không swallow lỗi rồi trả empty success, vì điều đó làm mất tín hiệu vận hành.
+Never swallow errors and return empty success, as that destroys operational signals.
 
-### 7.4. Một handler không xử lý hết mọi lỗi của ứng dụng
+### 7.4. One Handler Does Not Cover Every Error Path in the App
 
-Vẫn có những error paths cần xử lý riêng:
+Other error paths require separate handling:
 
-- Startup/configuration failure trước khi HTTP server chạy.
-- Middleware authentication trước controller.
-- Background tasks không có HTTP response.
-- Stream đã bắt đầu gửi bytes.
-- Unhandled promise rejection/uncaught exception ở process boundary.
+- Startup/configuration failures before the HTTP server starts.
+- Authentication middleware running before controllers.
+- Background tasks without an HTTP response.
+- Streams that have already started sending bytes.
+- Unhandled promise rejections/uncaught exceptions at the process boundary.
 - External HTTP gateway/proxy errors.
-- Framework-generated 404, 405, 413, 415, 429.
+- Framework-generated 404, 405, 413, 415, 429 responses.
 - GraphQL resolver errors.
 - gRPC interceptors.
-- Template rendering error page tự nó thất bại.
-- Panic/fatal errors làm process terminate.
+- Error page template rendering failing itself.
+- Panics/fatal errors terminating the process.
 
-Kiểm tra “mọi lỗi đều đi qua handler” bằng integration tests, không suy từ tên hàm.
+Verify that "all errors go through the handler" using integration tests, rather than inferring from function names.
 
-## 8. Node.js/Express: error middleware ở cuối pipeline
+## 8. Node.js/Express: Error Middleware at the End of the Pipeline
 
-Trong Express, error-handling middleware có chữ ký **(err, req, res, next)**. Error handler tập trung ở cuối pipeline giúp ngăn từng route tự gửi stack trace.
+In Express, error-handling middleware has the signature **(err, req, res, next)**. A centralized error handler at the end of the pipeline prevents individual routes from sending stack traces.
 
-Ví dụ minh họa sử dụng Express với async route wrapper tương thích cả các cấu hình không tự forward rejected promises:
+Illustrative Express example using an async route wrapper compatible with configurations that do not automatically forward rejected promises:
 
 ~~~javascript
 import express from "express";
@@ -527,7 +527,7 @@ function asyncHandler(fn) {
 }
 
 app.use((req, res, next) => {
-  // Server sinh ID; không tin client tự điền requestId.
+  // Server generates ID; do not trust client-supplied requestId.
   req.requestId = crypto.randomUUID();
   res.setHeader("X-Request-ID", req.requestId);
   next();
@@ -550,7 +550,7 @@ app.post(
       );
     }
 
-    // Demo: thực tế cần strict schema, authz, DB transaction.
+    // Demo: real code needs strict schema, authz, DB transaction.
     res.status(201).json({
       status: "created",
       requestId: req.requestId
@@ -558,10 +558,10 @@ app.post(
   })
 );
 
-// Public error handler phải được đăng ký sau các routes.
+// Public error handler must be registered after routes.
 app.use((err, req, res, next) => {
   if (res.headersSent) {
-    // Stream/headers đã được gửi; không thể thay status/body nữa.
+    // Stream/headers already sent; cannot alter status/body anymore.
     return next(err);
   }
 
@@ -579,7 +579,7 @@ app.use((err, req, res, next) => {
     : "Internal Server Error";
 
   if (!allowed) {
-    // Internal logger có redaction/RBAC/retention riêng.
+    // Internal logger with its own redaction/RBAC/retention.
     // logUnexpectedException({ requestId: req.requestId, err });
   }
 
@@ -599,53 +599,53 @@ app.use((err, req, res, next) => {
 });
 ~~~
 
-### 8.1. Tại sao không dùng err.status/err.message tùy ý?
+### 8.1. Why Not Use `err.status`/`err.message` Arbitrarily?
 
-Nhiều dependencies có thuộc tính **status**, **statusCode** hoặc **message**. Nếu tự động public hóa chúng, một exception từ database/parser có thể bị nhầm thành “client error” và làm lộ nội dung nội bộ.
+Many dependencies carry **status**, **statusCode**, or **message** properties. Automatically exposing them can cause a database/parser exception to be mistaken for a "client error" and leak internal details.
 
-Ví dụ dùng **PublicAppError** được tạo chủ động và **PUBLIC_MESSAGES** allowlist. Tuy vậy, không cho untrusted request body chọn status, code hoặc message của PublicAppError.
+The example uses an intentionally constructed **PublicAppError** and the **PUBLIC_MESSAGES** allowlist. Still, never allow an untrusted request body to choose the status, code, or message of `PublicAppError`.
 
-### 8.2. JSON body parsing error
+### 8.2. JSON Body Parsing Errors
 
-**express.json** có thể ném một lỗi parsing được đưa vào error handler. Mẫu trên map nó thành **internal_error** vì chưa phân loại parser errors; production nên có handler riêng được kiểm thử để map malformed JSON sang **400/invalid_json** mà **không phản chiếu raw parser message/body**.
+**express.json** can throw a parsing error forwarded to the error handler. The pattern above maps it to **internal_error** because parser errors are not yet classified; production should add a dedicated, tested handler mapping malformed JSON to **400/invalid_json** **without reflecting the raw parser message/body**.
 
-Không có một global exception handler duy nhất mặc định sẽ phân loại mọi lỗi đúng; **error classification là một phần thiết kế API**.
+No single default global exception handler classifies every error accurately; **error classification is part of API design**.
 
-### 8.3. Express 4/5 và async errors
+### 8.3. Express 4/5 and Async Errors
 
-Một số phiên bản Express xử lý rejected promises trong route handlers khác nhau. Mẫu **asyncHandler** tránh phụ thuộc cơ chế tự động trong các cấu hình cũ. Dù vậy, các async tasks chạy ngoài promise được return/await vẫn có thể phát sinh exception ngoài request boundary.
+Express versions differ in how they handle rejected promises in route handlers. The **asyncHandler** pattern avoids relying on automatic forwarding in older setups. Even so, async tasks running outside returned/awaited promises can still raise exceptions outside the request boundary.
 
-Không khởi tạo fire-and-forget task quan trọng mà không có worker-level error handling và audit.
+Never launch critical fire-and-forget tasks without worker-level error handling and auditing.
 
-### 8.4. Logger cũng phải có policy
+### 8.4. Loggers Must Also Have Policies
 
-Có thể ghi exception object vào logger nội bộ nếu hệ thống đã cấu hình redaction và quyền truy cập, nhưng không được mặc định rằng:
+Exception objects may be written to an internal logger if redaction and access controls are configured, yet never assume that:
 
 ~~~javascript
 logger.error(err);
 ~~~
 
-không thể chứa secret. Một thư viện có thể đưa request URI, headers, SQL parameters hoặc response body vào exception. Nên áp:
+cannot contain secrets. Libraries can embed request URIs, headers, SQL parameters, or response bodies inside exceptions. Enforce:
 
 - Structured error metadata;
 - Secret filtering;
 - Access controls;
 - Bounded stack capture;
-- Sampling/rate limiting khi incident lớn;
-- Không ghi raw request body/cookie/auth token;
-- Không dùng raw message làm metric label.
+- Sampling/rate limiting during major incidents;
+- Never logging raw request bodies/cookies/auth tokens;
+- Never using raw messages as metric labels.
 
-### 8.5. Headers already sent
+### 8.5. Headers Already Sent
 
-Nếu service đã stream một phần response, không thể gửi lại HTTP 500 JSON body hợp lệ như lúc chưa gửi. Error handler phải nhận biết **res.headersSent** và dùng protocol-specific abort/close behavior; đừng nối stack trace vào cuối file CSV/PDF/JSON stream đang gửi.
+If a service has streamed part of a response, it cannot resend a valid HTTP 500 JSON body as if nothing had been sent. The error handler must check **res.headersSent** and apply protocol-specific abort/close behavior; never append a stack trace to the end of an in-flight CSV/PDF/JSON stream.
 
-### 8.6. Debug mode và proxy
+### 8.6. Debug Mode and Proxies
 
-Không chạy debug/dev error page trước public clients ở production. Ngoài Express handler, gateway hoặc hosting platform có thể có error page riêng; kiểm tra chúng không hiển thị stack trace hay environment variables khi app fail trước khi middleware xử lý.
+Never run debug/dev error pages in front of public clients in production. Beyond Express handlers, gateways or hosting platforms can have their own error pages; verify they do not display stack traces or environment variables when the app fails before middleware runs.
 
-## 9. Python/FastAPI: exception handlers và debug=False
+## 9. Python/FastAPI: Exception Handlers and `debug=False`
 
-FastAPI/Starlette cung cấp exception handlers. **RequestValidationError** có thể được map sang response gọn, còn mọi exception không dự kiến cần generic response. Trong production, không bật debug exception page ra public Internet.
+FastAPI/Starlette provides exception handlers. **RequestValidationError** can be mapped to a clean response, while all unexpected exceptions get a generic response. In production, never expose debug exception pages to the public Internet.
 
 ~~~python
 import logging
@@ -703,7 +703,7 @@ async def unexpected_error_handler(
 ):
     request_id = request.state.request_id
 
-    # Nội bộ: logger/config phải redact secrets và giới hạn truy cập.
+    # Internal: logger/config must redact secrets and restrict access.
     logger.error(
         "Unhandled request failure: request_id=%s",
         request_id,
@@ -718,18 +718,18 @@ async def unexpected_error_handler(
     )
 ~~~
 
-### 9.1. Giới hạn của ví dụ FastAPI
+### 9.1. Limitations of the FastAPI Example
 
-- Nó chưa triển khai authentication, resource authorization, persistence, rate limiting hoặc status mapping toàn diện.
-- **RequestValidationError** có thể kèm parsed input trong một số context; vì vậy không đưa **exc.errors()** hoặc **exc.body** trực tiếp ra client nếu chưa có policy.
-- **logger.error** với traceback là dành cho internal log channel, cần redaction và RBAC thật.
-- Một exception phát sinh ở middleware khác hoặc trước khi **request.state.request_id** được đặt cần fallback/outer-boundary handling phù hợp.
-- Authentication dependencies và HTTPException cần error contract nếu API muốn thống nhất toàn bộ responses; framework defaults có thể không dùng cùng Problem Details format.
-- Streaming responses và background tasks cần xử lý riêng vì response có thể đã được gửi.
+- It does not implement authentication, resource authorization, persistence, rate limiting, or comprehensive status mapping.
+- **RequestValidationError** can include parsed input in some contexts; therefore, never pass **exc.errors()** or **exc.body** directly to the client without a policy.
+- **logger.error** with a traceback targets an internal log channel and requires real redaction and RBAC.
+- Exceptions raised in other middleware or before **request.state.request_id** is set need fallback/outer-boundary handling.
+- Authentication dependencies and `HTTPException` need an error contract if the API wants uniform responses; framework defaults may not use the same Problem Details format.
+- Streaming responses and background tasks need separate handling because the response may already be sent.
 
-### 9.2. HTTPException không phải “mọi detail đều công khai”
+### 9.2. `HTTPException` Does Not Mean "All Details Are Public"
 
-Nếu route làm:
+If a route executes:
 
 ~~~python
 from fastapi import HTTPException
@@ -740,27 +740,27 @@ raise HTTPException(
 )
 ~~~
 
-thì thông báo **detail** có thể được đưa ra client bởi handler tương ứng. Do đó route chỉ nên đưa **public messages** vào HTTPException; exception hạ tầng phải được log nội bộ và map sang generic response.
+then **detail** may be sent to the client by the handler. Routes must only place **public messages** into `HTTPException`; infrastructure exceptions must be logged internally and mapped to a generic response.
 
-### 9.3. Dùng error types thay vì đổi status theo string
+### 9.3. Use Error Types Instead of Changing Status by String
 
-Hạn chế logic kiểu:
+Avoid logic like:
 
 ~~~python
-# KHÔNG NÊN:
+# AVOID:
 # if "not found" in str(exc):
 #     return public_problem(404, ...)
 ~~~
 
-DB/third-party messages có thể thay đổi và có thể chứa user-controlled text. Dùng domain exceptions/typed errors hoặc mapping theo mã lỗi dependency đã được kiểm chứng và không tiết lộ thêm.
+DB/third-party messages can change and may contain user-controlled text. Use domain exceptions/typed errors or mappings based on verified, non-leaking dependency error codes.
 
-### 9.4. Log traceback nhưng không log input
+### 9.4. Log Tracebacks Without Logging Inputs
 
-Một traceback có thể cần cho diagnosis, nhưng logging full **exc** vẫn có thể lộ request data nếu exception message chứa raw values. Nên chọn mức chẩn đoán phù hợp, có error grouping bằng internal fingerprint và redaction; với dữ liệu cực nhạy, không ghi stack chứa thông tin ấy ngay cả trong centralized log.
+A traceback may be needed for diagnosis, but logging full **exc** can still leak request data if the exception message includes raw values. Choose an appropriate diagnostic level with internal fingerprint grouping and redaction; for highly sensitive data, do not record stacks containing it even in centralized logs.
 
-## 10. Java/Spring Boot: @RestControllerAdvice và cấu hình production
+## 10. Java/Spring Boot: `@RestControllerAdvice` and Production Configuration
 
-Một Spring MVC REST API có thể dùng **@RestControllerAdvice** và **@ExceptionHandler** để map exceptions. Code minh họa theo Spring Framework 6 / Spring Boot 3 với Java 17 trở lên.
+A Spring MVC REST API can use **@RestControllerAdvice** and **@ExceptionHandler** to map exceptions. Code is illustrated for Spring Framework 6 / Spring Boot 3 with Java 17+.
 
 ~~~java
 import org.slf4j.Logger;
@@ -789,7 +789,7 @@ public class ApiErrorHandler {
             requestId = "unavailable";
         }
 
-        // Nội bộ, chỉ với logger có redaction và RBAC.
+        // Internal only, with a logger enforcing redaction and RBAC.
         log.error(
             "Unhandled API error, requestId={}",
             requestId,
@@ -811,21 +811,21 @@ public class ApiErrorHandler {
 }
 ~~~
 
-### 10.1. RequestId phải được tạo từ trusted filter
+### 10.1. `requestId` Must Come From a Trusted Filter
 
-Ví dụ handler giả định một servlet filter đã tạo thuộc tính **trustedRequestId**. Nếu không có filter đó, code dùng string **unavailable**, không phải một ID thật. Production cần:
+The handler assumes a servlet filter set the **trustedRequestId** attribute. Without that filter, it uses the string **unavailable**, not a real ID. Production needs:
 
-- Tạo ID ở trusted ingress;
-- Không tin raw client-provided ID làm authority hoặc injection-free log field;
-- Truyền qua request context/tracing;
-- Gắn response header;
-- Kết hợp telemetry spans theo requestId.
+- Generating IDs at trusted ingress;
+- Never trusting raw client-provided IDs as authority or injection-free log fields;
+- Propagating via request context/tracing;
+- Attaching the response header;
+- Linking telemetry spans by `requestId`.
 
-Có thể chấp nhận inbound trace context khi có chính sách xác thực/normalization/length; nhưng không đưa một giá trị do client kiểm soát trực tiếp vào SQL/log/HTML không encode.
+Inbound trace context can be accepted under a validation/normalization/length policy, but never feed a client-controlled value unencoded into SQL/logs/HTML.
 
-### 10.2. Cấu hình framework error disclosure
+### 10.2. Configuring Framework Error Disclosure
 
-Trong Spring Boot, cần kiểm tra các options của error endpoint theo phiên bản và cấu hình deploy, ví dụ:
+In Spring Boot, verify error endpoint options for your deployed version and configuration, e.g.:
 
 ~~~properties
 server.error.include-stacktrace=never
@@ -833,25 +833,25 @@ server.error.include-message=never
 server.error.include-binding-errors=never
 ~~~
 
-Các property trên là ví dụ cho cấu hình Spring Boot có hỗ trợ chúng; cần verify đúng version, environment overrides và các custom handlers.
+These properties are examples for Spring Boot versions that support them; verify exact version behavior, environment overrides, and custom handlers.
 
-**Chỉ đặt server.error.include-stacktrace=never là chưa đủ** nếu một controller tự trả **ex.getStackTrace()** hoặc custom error serializer đưa stack trace ra JSON. Cần review cả code và integration tests.
+**Setting `server.error.include-stacktrace=never` alone is insufficient** if a controller returns **ex.getStackTrace()** or a custom serializer emits stack traces to JSON. Review both code and integration tests.
 
-### 10.3. Spring Security xử lý lỗi trước controller
+### 10.3. Spring Security Handles Errors Before Controllers
 
-Một số authentication/authorization failures được xử lý bởi Spring Security filters trước khi MVC advice nhận request. Để error contract nhất quán cần xem:
+Some authentication/authorization failures are handled by Spring Security filters before MVC advice receives the request. For a consistent error contract, review:
 
-- AuthenticationEntryPoint;
-- AccessDeniedHandler;
+- `AuthenticationEntryPoint`;
+- `AccessDeniedHandler`;
 - Error dispatch/filter ordering;
 - 401/403 semantics;
-- Tenant/resource privacy policy.
+- Tenant/resource privacy policies.
 
-Không giả định @RestControllerAdvice chắc chắn bắt mọi security exception.
+Never assume `@RestControllerAdvice` catches every security exception.
 
-### 10.4. Database exceptions và constraint mapping
+### 10.4. Database Exceptions and Constraint Mapping
 
-Không trả nguyên:
+Never return verbatim:
 
 ~~~text
 org.postgresql.util.PSQLException:
@@ -859,29 +859,29 @@ org.postgresql.util.PSQLException:
   "orders_tenant_external_number_key"
 ~~~
 
-Nếu đây là domain conflict được biết trước, service có thể map sang **409/conflict** theo constraint identifier/typed error đáng tin và không lộ table/constraint names. Nếu không chắc, fallback generic 500 và điều tra nội bộ.
+If this is a known domain conflict, the service can map it to **409/conflict** based on a reliable constraint identifier/typed error without revealing table/constraint names. When unsure, fall back to a generic 500 and investigate internally.
 
-Không map mọi SQL exception thành 400 để né hiển thị internal error, vì điều đó che sự cố của database.
+Never map all SQL exceptions to 400 to avoid showing internal errors, as that masks database outages.
 
-### 10.5. Safe fallback và lỗi trong error page
+### 10.5. Safe Fallbacks and Errors Inside Error Pages
 
-Custom error pages/templates cũng có thể ném exception. Tránh render template error phức tạp phụ thuộc DB hoặc user-controlled data khi service đang bị lỗi. Một body JSON đơn giản được xây bằng serializer, không ghép raw HTML/string, thường dễ bảo đảm hơn.
+Custom error pages/templates can themselves throw exceptions. Avoid rendering complex error templates that depend on a DB or user-controlled data while the service is failing. A simple JSON body constructed by a serializer—never raw HTML/string concatenation—is much easier to keep safe.
 
-## 11. ASP.NET Core: exception handler ở production
+## 11. ASP.NET Core: Exception Handlers in Production
 
-ASP.NET Core cung cấp **Exception Handling Middleware** và **Problem Details**. Trong .NET hiện đại, một cấu hình thường dùng:
+ASP.NET Core provides **Exception Handling Middleware** and **Problem Details**. In modern .NET, a common setup is:
 
 ~~~csharp
 using Microsoft.AspNetCore.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Problem Details writer phục vụ error responses.
+// Problem Details writer for error responses.
 builder.Services.AddProblemDetails(options =>
 {
     options.CustomizeProblem = context =>
     {
-        // Không đưa exception.Message/StackTrace vào Detail.
+        // Do not put exception.Message/StackTrace into Detail.
         context.ProblemDetails.Extensions["code"] =
             "internal_error";
         context.ProblemDetails.Extensions["requestId"] =
@@ -897,7 +897,7 @@ if (!app.Environment.IsDevelopment())
 }
 else
 {
-    // Dev page chỉ dùng ở môi trường phát triển được bảo vệ.
+    // Dev page only for protected development environments.
     app.UseDeveloperExceptionPage();
 }
 
@@ -911,13 +911,13 @@ app.MapGet("/orders", () =>
 app.Run();
 ~~~
 
-### 11.1. Lưu ý về ví dụ ASP.NET Core
+### 11.1. Notes on the ASP.NET Core Example
 
-Ví dụ trên minh họa middleware/Problem Details theo các API của .NET 8+; cần kiểm tra code/thứ tự middleware và framework version đang dùng. Nó chưa thể hiện một **typed domain error registry** đầy đủ.
+The example illustrates middleware/Problem Details with .NET 8+ APIs; verify code, middleware ordering, and your framework version. It does not yet show a full **typed domain error registry**.
 
-**CustomizeProblem** chạy với các response problem details khác nhau; việc gán **code=internal_error** cho mọi loại lỗi có thể **sai semantics đối với 4xx**. Production nên map code theo status/domain error type, chẳng hạn chỉ gán **internal_error** khi status từ 500 trở lên, và dùng dedicated mappings cho 400/404/409 nếu cần.
+**CustomizeProblem** runs for various problem details responses; assigning **code=internal_error** to every error **breaks semantics for 4xx responses**. Production should map codes by status/domain error type—for example, only assigning **internal_error** when status is 500 or above, and using dedicated mappings for 400/404/409 as needed.
 
-Một phiên bản điều kiện tốt hơn:
+A better conditional version:
 
 ~~~csharp
 builder.Services.AddProblemDetails(options =>
@@ -940,27 +940,27 @@ builder.Services.AddProblemDetails(options =>
 });
 ~~~
 
-Không cùng lúc đăng ký hai **AddProblemDetails** snippets với cấu hình xung đột; đoạn sau là phương án thay cho khối cấu hình đầu.
+Do not register both **AddProblemDetails** snippets simultaneously with conflicting logic; the second replaces the first.
 
-### 11.2. Development exception page
+### 11.2. Development Exception Page
 
-**Developer Exception Page** có thể hiển thị stack trace, route/headers và diagnostics để phục vụ phát triển. Nó không nên được expose ở production hoặc staging có client/partner không tin cậy.
+The **Developer Exception Page** can display stack traces, route/header details, and diagnostics for development. It must not be exposed in production or in staging environments accessible to untrusted clients/partners.
 
-Điều quan trọng là **environment configuration và deployment behavior thực tế**, không chỉ if statement trong source. Kiểm tra environment variables, proxy routes, custom exception pages và host-level diagnostics.
+What matters is **actual environment configuration and deployment behavior**, not just an `if` statement in source code. Check environment variables, proxy routes, custom exception pages, and host-level diagnostics.
 
-### 11.3. Exception.Message và inner exception
+### 11.3. `Exception.Message` and Inner Exceptions
 
-Không gửi **ex.ToString()**, **ex.StackTrace**, **ex.InnerException** hoặc những object serialization tự động chứa exception properties vào client. Framework problem-details writer nên lấy **safe mapping** do ứng dụng tạo.
+Never send **ex.ToString()**, **ex.StackTrace**, **ex.InnerException**, or objects whose automatic serialization exposes exception properties to clients. The framework's problem-details writer should receive a **safe mapping** produced by the application.
 
-### 11.4. Request ID và trace correlation
+### 11.4. Request ID and Trace Correlation
 
-**HttpContext.TraceIdentifier** là request identifier hữu ích để liên hệ các telemetry events. Nếu hệ thống dùng distributed tracing, có thể đưa một **opaque trace/request ID** được chuẩn hóa ra client, nhưng không cần công bố stack span details, tracing endpoint hoặc internal hostnames.
+**HttpContext.TraceIdentifier** is a useful request identifier for linking telemetry events. When distributed tracing is used, an **opaque standardized trace/request ID** can be returned to the client, without publishing stack span details, tracing endpoints, or internal hostnames.
 
-## 12. Những giao thức khác HTTP REST
+## 12. Protocols Beyond HTTP REST
 
-### 12.1. GraphQL: errors và extensions
+### 12.1. GraphQL: `errors` and `extensions`
 
-GraphQL có một cấu trúc **errors** trong response. Tùy server/framework, một error có thể chứa:
+GraphQL responses include an **errors** structure. Depending on the server/framework, an error can contain:
 
 ~~~json
 {
@@ -979,9 +979,9 @@ GraphQL có một cấu trúc **errors** trong response. Tùy server/framework, 
 }
 ~~~
 
-Đây là ví dụ **không mong muốn** nếu **stacktrace** bị trả cho public clients.
+This is **undesirable** if **stacktrace** is returned to public clients.
 
-Hướng an toàn:
+Safe direction:
 
 ~~~json
 {
@@ -998,37 +998,37 @@ Hướng an toàn:
 }
 ~~~
 
-Các trường cụ thể của response phụ thuộc schema, server và khả năng thực thi từng field. Không ép mọi GraphQL operation thành **data: null**: GraphQL có thể trả **partial data** kèm errors. Cần review để **partial data không tiết lộ object ngoài quyền**, và mapped error không chứa stack.
+Specific response fields depend on schema, server, and per-field execution. Do not force every GraphQL operation to return **data: null**: GraphQL can return **partial data** alongside errors. Review to ensure **partial data never leaks unauthorized objects**, and mapped errors omit stacks.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
 - Resolver exceptions;
-- **extensions.stacktrace** hoặc thuộc tính tương tự theo framework/version;
+- **extensions.stacktrace** or equivalent properties per framework/version;
 - Custom **formatError** / error masking;
-- GraphQL validation errors có thể chứa schema details;
-- Introspection/schema exposure theo policy;
-- Error path có thể tiết lộ field/resource existence;
-- Field-level authorization trong resolver;
-- Query depth/complexity/resource budget;
-- Distributed tracing extensions chỉ dùng trong trusted channel.
+- GraphQL validation errors that may reveal schema details;
+- Introspection/schema exposure per policy;
+- Error paths that may reveal field/resource existence;
+- Field-level authorization inside resolvers;
+- Query depth/complexity/resource budgets;
+- Distributed tracing extensions restricted to trusted channels.
 
-**Không chỉ ẩn stack ở top-level GraphQL error formatter** nếu resolver tự trả object có field **debug**, **exception**, **stack** hoặc raw dependency message.
+**Do not only hide stacks in the top-level GraphQL error formatter** if resolvers return objects containing **debug**, **exception**, **stack**, or raw dependency messages.
 
-### 12.2. gRPC: status code và status details
+### 12.2. gRPC: Status Codes and Status Details
 
-gRPC có **status codes** như **INVALID_ARGUMENT**, **UNAUTHENTICATED**, **PERMISSION_DENIED**, **NOT_FOUND**, **FAILED_PRECONDITION**, **RESOURCE_EXHAUSTED**, **INTERNAL**, **UNAVAILABLE**, **DEADLINE_EXCEEDED**.
+gRPC defines **status codes** such as **INVALID_ARGUMENT**, **UNAUTHENTICATED**, **PERMISSION_DENIED**, **NOT_FOUND**, **FAILED_PRECONDITION**, **RESOURCE_EXHAUSTED**, **INTERNAL**, **UNAVAILABLE**, and **DEADLINE_EXCEEDED**.
 
-Trong error handler/interceptor:
+In error handlers/interceptors:
 
-- Map expected domain failures sang status code phù hợp;
-- Không gửi raw exception.ToString() hay stack vào **status message**;
-- Không dùng trailers/metadata để đính kèm internal diagnostics;
-- Chỉ gửi typed details đã được public allowlist;
-- Đưa request/trace ID có kiểm soát vào response metadata khi cần;
-- Log exception theo quyền nội bộ;
-- Kiểm tra cả unary, client-streaming, server-streaming và bidirectional-streaming.
+- Map expected domain failures to appropriate status codes;
+- Never put raw `exception.ToString()` or stack traces into **status message**;
+- Never use trailers/metadata to attach internal diagnostics;
+- Only send typed details on a public allowlist;
+- Place a controlled request/trace ID in response metadata when needed;
+- Log exceptions internally under proper permissions;
+- Test unary, client-streaming, server-streaming, and bidirectional-streaming calls.
 
-Ví dụ ở mức contract:
+Contract-level example:
 
 ~~~text
 Internal exception:
@@ -1040,11 +1040,11 @@ Public gRPC:
   metadata = {request-id: opaque-server-id}
 ~~~
 
-Một gRPC client không phải trusted diagnostic console. Không đưa server hostname, SQL text hoặc stack frames vào **grpc-message**.
+A gRPC client is not a trusted diagnostic console. Never put server hostnames, SQL text, or stack frames into **grpc-message**.
 
-### 12.3. WebSocket: event payload và close reason
+### 12.3. WebSocket: Event Payloads and Close Reasons
 
-Một WebSocket connection có thể vẫn mở khi xảy ra lỗi xử lý message. Đừng gửi:
+A WebSocket connection may remain open when a message-processing error occurs. Never send:
 
 ~~~json
 {
@@ -1054,7 +1054,7 @@ Một WebSocket connection có thể vẫn mở khi xảy ra lỗi xử lý mess
 }
 ~~~
 
-Có thể dùng:
+Instead use:
 
 ~~~json
 {
@@ -1064,36 +1064,36 @@ Có thể dùng:
 }
 ~~~
 
-- Close code/reason phải phù hợp protocol và không chứa sensitive details.
-- Không giả định WebSocket channel chỉ có authorized clients; tenant/room membership vẫn cần kiểm tra.
-- Giới hạn log/telemetry khi một client gửi message lỗi liên tục.
-- Đóng connection hoặc tiếp tục xử lý theo semantics đã công bố, không silently acknowledge failure như thành công.
+- Close codes/reasons must fit the protocol and omit sensitive details.
+- Never assume a WebSocket channel contains only authorized clients; tenant/room membership still needs checks.
+- Rate-limit logs/telemetry if a client repeatedly sends failing messages.
+- Close the connection or continue per published semantics without silently acknowledging failures as success.
 
-### 12.4. Server-Sent Events (SSE) và streaming HTTP
+### 12.4. Server-Sent Events (SSE) and Streaming HTTP
 
-Sau khi headers/body đã được gửi một phần, thường không thể thay HTTP status thành 500 hoặc gửi một JSON Problem Details body hợp lệ. Lựa chọn tùy protocol:
+Once headers/body have been partially sent, you typically cannot change the HTTP status to 500 or send a valid JSON Problem Details body. Protocol-dependent options:
 
-- Phát một **safe error event** với code/request ID;
-- Kết thúc stream;
-- Đánh dấu job/report failed trong status endpoint;
-- Sử dụng trailer nếu client/protocol hỗ trợ và chính sách cho phép;
-- Log trace nội bộ.
+- Emit a **safe error event** with code/request ID;
+- Terminate the stream;
+- Mark the job/report failed in a status endpoint;
+- Use trailers if the client/protocol supports them and policy permits;
+- Log the trace internally.
 
-Không nối một exception dump vào giữa file PDF/CSV/download hoặc output stream. Điều đó vừa có thể làm hỏng artifact, vừa đưa internals tới client.
+Never splice an exception dump into the middle of a PDF/CSV/download file or output stream. That both corrupts the artifact and exposes internals to the client.
 
-### 12.5. Batch jobs và queue consumers
+### 12.5. Batch Jobs and Queue Consumers
 
-Một worker không trả HTTP response trực tiếp, nhưng lỗi có thể được lưu ở:
+A worker does not return an HTTP response directly, yet errors may be stored in:
 
-- Job status record;
-- Admin dashboard;
-- Dead-letter queue;
-- Error notification email;
-- Object storage report;
-- Customer-facing retry UI;
+- Job status records;
+- Admin dashboards;
+- Dead-letter queues;
+- Error notification emails;
+- Object storage reports;
+- Customer-facing retry UIs;
 - Incident automation.
 
-Do đó job có thể lưu hai cấp:
+Accordingly, a job can store two tiers:
 
 ~~~json
 {
@@ -1103,37 +1103,37 @@ Do đó job có thể lưu hai cấp:
 }
 ~~~
 
-Và event nội bộ chứa trace đã được kiểm soát. Không chuyển nguyên **workerException.stack** thành field của job object được client đọc qua API.
+and an internal event holding controlled traces. Never copy **workerException.stack** directly into a job field readable by clients via an API.
 
-### 12.6. CLI, SDK và developer APIs
+### 12.6. CLI, SDKs, and Developer APIs
 
-Một CLI nội bộ có thể hiển thị verbose diagnostics theo vai trò của người chạy, nhưng SDK public không nên tự in server stack trace trong error message. Nếu hỗ trợ **--verbose**, nó chỉ nên bật client-side debugging được phép, không làm server công khai secrets.
+An internal CLI may show verbose diagnostics according to the operator's role, but a public SDK must not print server stack traces in error messages. If **--verbose** is supported, it should only enable permitted client-side debugging—never cause the server to disclose secrets.
 
-Một public API không được nhận flag kiểu **debug=true** rồi bắt đầu trả server stack trace nếu caller không có authenticated privileged diagnostic scope. Ngay cả với scope đặc quyền, tốt hơn trả **diagnostic reference** truy cập qua công cụ nội bộ đã kiểm soát.
+A public API must not accept a flag like **debug=true** and start returning server stack traces unless the caller holds an authenticated, privileged diagnostic scope. Even with privileged scope, it is safer to return a **diagnostic reference** accessible via controlled internal tooling.
 
-## 13. SQL/NoSQL injection và thông báo lỗi từ database
+## 13. SQL/NoSQL Injection and Database Error Messages
 
-### 13.1. SQL errors có thể là thông tin giúp suy luận schema
+### 13.1. SQL Errors Can Help Infer Schemas
 
-Các dạng thông tin có thể lộ:
+Information that can leak:
 
-- Tên bảng/cột/constraint;
-- Kiểu dữ liệu và conversion rules;
-- Một đoạn SQL query;
-- Driver/library class name;
-- Host/port/user của database;
-- Giá trị request gây constraint violation;
-- Raw parameters trong log/error;
-- Stack frame của repository method.
+- Table/column/constraint names;
+- Data types and conversion rules;
+- SQL query fragments;
+- Driver/library class names;
+- Database host/port/user;
+- Request values causing constraint violations;
+- Raw parameters in logs/errors;
+- Stack frames of repository methods.
 
-Một SQL query an toàn trước injection vẫn có thể trả lỗi chứa các chi tiết đó nếu controller expose **dbError.message**.
+Even an injection-safe SQL query can return errors containing those details if the controller exposes **dbError.message**.
 
-### 13.2. Prepared statements là defense gốc, error masking là lớp bổ sung
+### 13.2. Prepared Statements Are the Primary Defense; Error Masking Is Supplemental
 
-Sai:
+Wrong:
 
 ~~~javascript
-// KHÔNG NÊN: dynamic SQL + raw error reflection.
+// AVOID: dynamic SQL + raw error reflection.
 const sql = "SELECT * FROM users WHERE name = '" +
   req.query.name + "'";
 
@@ -1144,7 +1144,7 @@ try {
 }
 ~~~
 
-Cần sửa **cả hai vấn đề**:
+Fix **both issues**:
 
 ~~~javascript
 const sql = "SELECT id, display_name FROM users WHERE name = $1";
@@ -1152,17 +1152,17 @@ const sql = "SELECT id, display_name FROM users WHERE name = $1";
 try {
   return await db.query(sql, [validatedName]);
 } catch (e) {
-  // Diagnostic event nội bộ, có redaction.
-  // Logger bảo đảm không public SQL/params/credentials.
+  // Internal diagnostic event, with redaction.
+  // Logger ensures no public SQL/params/credentials.
   throw new Error("DEPENDENCY_FAILURE_INTERNAL");
 }
 ~~~
 
-Đoạn ví dụ cuối chỉ nhằm cho thấy public boundary không được trả e.message; production nên ném **typed internal error** hoặc giữ nguyên **cause** trong internal exception handling có kiểm soát, thay vì dùng generic Error string để làm source of truth. Nếu có transaction, cleanup/rollback vẫn bắt buộc.
+The final snippet only demonstrates that the public boundary must not return `e.message`; production should throw a **typed internal error** or retain the **cause** inside controlled internal exception handling rather than using a generic `Error` string as a source of truth. If a transaction is active, cleanup/rollback remains mandatory.
 
-### 13.3. Constraint conflict và thông báo an toàn
+### 13.3. Constraint Conflicts and Safe Messages
 
-Giả sử tạo một username bị trùng. Database trả constraint name và value cụ thể. Public response có thể là:
+Suppose creating a duplicate username fails. The database returns the constraint name and specific value. The public response can be:
 
 ~~~json
 {
@@ -1172,130 +1172,130 @@ Giả sử tạo một username bị trùng. Database trả constraint name và 
 }
 ~~~
 
-Nhưng **không mọi uniqueness violation nên phản hồi “giá trị đã tồn tại”**. Với email/username/password-reset hoặc resource trong tenant khác, thông báo tồn tại có thể gây user enumeration hoặc cross-tenant existence disclosure. Có thể cần thông báo trung tính hơn và rate limit theo threat model.
+Yet **not every uniqueness violation should say "value already exists"**. For email/username/password-reset flows or cross-tenant resources, existence messages can cause user enumeration or cross-tenant existence disclosure. More neutral wording and rate limiting may be needed per the threat model.
 
-### 13.4. NoSQL driver errors
+### 13.4. NoSQL Driver Errors
 
-NoSQL errors có thể nhắc tới operator, collection name, index, document field hoặc serialized query. Không đẩy raw **MongoDB/Elasticsearch/Redis** errors ra public responses.
+NoSQL errors can mention operators, collection names, indexes, document fields, or serialized queries. Never push raw **MongoDB/Elasticsearch/Redis** errors into public responses.
 
-Đồng thời:
+Also:
 
-- Không nhận arbitrary query objects từ client;
-- Dùng typed filters/allowlists;
-- Giới hạn regex, aggregation, query complexity;
-- Không xem error masking là cách chống NoSQL injection;
-- Không log full query chứa PII.
+- Do not accept arbitrary query objects from clients;
+- Use typed filters/allowlists;
+- Bound regexes, aggregations, and query complexity;
+- Do not treat error masking as NoSQL injection prevention;
+- Do not log full queries containing PII.
 
-### 13.5. Error-based SQL injection và thông tin phản hồi
+### 13.5. Error-Based SQL Injection and Feedback Signals
 
-Một số kiểu tấn công injection dựa vào việc server trả về thông tin lỗi khác nhau để suy luận cấu trúc hoặc dữ liệu. Ẩn stack/error message có thể giảm **tín hiệu phản hồi**, nhưng **không sửa injection ở query construction**.
+Some injection attacks rely on the server returning distinct error messages to infer structure or data. Hiding stacks/error messages reduces **feedback signals**, but **does not fix injection in query construction**.
 
-Nếu query còn ghép string không an toàn, dù trả thông báo generic, attacker vẫn có thể quan sát status, response length hoặc timing. Vì vậy:
+If a query still concatenates strings unsafely, even a generic error message leaves status, response length, or timing observable to attackers. Therefore:
 
-**Phòng injection phải bắt đầu bằng parameterization, strict input grammar và least privilege; error handling là defense in depth, không là bản vá chính.**
+**Injection prevention must begin with parameterization, strict input grammars, and least privilege; error handling is defense in depth, not a primary patch.**
 
-## 14. Parser, template, OS command và những error sinks khác
+## 14. Parsers, Templates, OS Commands, and Other Error Sinks
 
-| Nguồn lỗi | Nội dung có thể lộ | Hướng xử lý |
+| Error Source | Content That Can Leak | Handling |
 | --- | --- | --- |
 | **SQL/NoSQL driver** | Query, schema/index names, parameters | Typed mapping, safe generic message |
 | **LDAP parser/query** | Filter expression, directory base, server details | Fixed/escaped query grammar, internal diagnostics |
-| **XPath/XQuery parser** | Expression source, namespace/selector | Variable binding, không public parser trace |
-| **OS process** | Command args, file paths, stderr, environment | No-shell/arg arrays, limit stderr, redaction |
+| **XPath/XQuery parser** | Expression source, namespaces/selectors | Variable binding, no public parser traces |
+| **OS process** | Command args, file paths, stderr, environment | No-shell/arg arrays, cap stderr, redaction |
 | **Template engine** | Template source, helper names, data context | Trusted templates, safe error boundary |
-| **HTML sanitizer** | Raw fragment, rejected URL/attribute | Sanitizer policy, không phản chiếu fragment |
-| **JSON/XML parser** | Raw input near error, byte offset, stack | Safe schema message, không echo body |
+| **HTML sanitizer** | Raw fragment, rejected URL/attribute | Sanitizer policy, do not reflect fragment |
+| **JSON/XML parser** | Raw input near error, byte offset, stack | Safe schema message, do not echo body |
 | **Deserialization** | Class names, known types, gadget-like internals | Known-type allowlist, bounded generic error |
 | **Filesystem API** | Absolute path, permissions, username | Logical resource errors, path containment |
 | **External HTTP client** | Upstream host, token-bearing URI, response body | Dependency error type, redact URI/auth |
 | **Cryptography/KMS** | Key identifiers, provider details | Generic failure, privileged audit |
 | **LLM/tool connector** | Tool args, prompts, private documents | Tool boundary, redact traces, access control |
 
-### 14.1. OS process stderr không phải public message
+### 14.1. OS Process stderr Is Not a Public Message
 
-Một process có thể ghi arguments, local paths hoặc input data vào stderr. Dù command được gọi bằng argument array an toàn hơn shell, **stderr vẫn không phải dữ liệu thích hợp để công bố**.
+A process can write arguments, local paths, or input data to stderr. Even when a command is invoked safely via an argument array instead of a shell, **stderr is still unsuitable for public disclosure**.
 
-Nếu trả lỗi cho client, dùng **processing_failed** hoặc một public error code, không gửi raw command line, working directory hay stderr. Nội bộ ghi thông tin vừa đủ và không chứa secrets.
+When returning an error to the client, use **processing_failed** or a public error code, never raw command lines, working directories, or stderr. Log only just enough internally without secrets.
 
-### 14.2. Template exception không thay sanitizer
+### 14.2. Template Exceptions Do Not Replace Sanitizers
 
-Nếu template engine lỗi vì user-supplied markup, không trả full template context để debug. Đồng thời không cho untrusted user text được compile thành template code. **Error masking không làm template engine an toàn trước injection**.
+If a template engine errors on user-supplied markup, never return full template context for debugging. Also never allow untrusted user text to be compiled as template code. **Error masking does not make a template engine immune to injection**.
 
-### 14.3. XML/JSON error detail
+### 14.3. XML/JSON Error Details
 
-Một parser có thể cho biết line/column hoặc path tới invalid field. **Field path** có thể được công khai nếu được giới hạn và không chứa thông tin nhạy cảm, nhưng raw XML fragment hoặc full parsed body không nên tự được đưa vào response.
+A parser may report line/column numbers or paths to invalid fields. **Field paths** can be exposed if bounded and non-sensitive, but raw XML fragments or full parsed bodies must not automatically enter responses.
 
-Khi parser phát hiện DTD/XXE hoặc invalid type hint, trả một lỗi input chung theo contract; không cần phơi bày nội dung entity hoặc local filesystem path.
+When a parser detects DTD/XXE or invalid type hints, return a generic input error per contract; never expose entity contents or local filesystem paths.
 
-### 14.4. Errors đến từ downstream đã lưu trong DB
+### 14.4. Errors From Downstream Stored in a Database
 
-Một service có thể lưu raw exception vào database, hôm sau admin UI render nó với **innerHTML**. Dù stack trace không ra API trực tiếp, nó có thể gây **stored XSS** nếu chứa user-controlled markup và được parse như HTML.
+A service might store a raw exception in the database, and the next day an admin UI renders it with **innerHTML**. Even though the stack trace never hit the API directly, it can cause **stored XSS** if it contains user-controlled markup parsed as HTML.
 
-Các thông báo lỗi trong DB/log/queue vẫn là **untrusted content** ở downstream renderer. Dùng text rendering hoặc output encoding/sanitization đúng context, giữ RBAC và tenant scope.
+Error messages in DBs, logs, or queues remain **untrusted content** at downstream renderers. Use text rendering or context-appropriate output encoding/sanitization while preserving RBAC and tenant scoping.
 
-### 14.5. AI/prompt và tool errors
+### 14.5. AI/Prompt and Tool Errors
 
-Một tool gọi bởi AI agent có thể trả exception text chứa private document snippets, API keys, URLs hoặc nội dung user-controlled. Không tự đưa raw tool exception vào prompt có quyền cao rồi coi nó là instruction. Khi hiển thị cho người dùng, dùng safe error code và request ID; khi đưa cho agent, phân tách tool result data khỏi authority và hạn chế tool side effects.
+A tool invoked by an AI agent can return exception text containing private document snippets, API keys, URLs, or user-controlled content. Never feed raw tool exceptions into a high-privilege prompt and treat them as instructions. When displaying to users, use a safe error code and request ID; when passing to an agent, separate tool result data from authority and restrict tool side effects.
 
-## 15. Không lộ stack trace nhưng vẫn có observability
+## 15. Keeping Observability Without Exposing Stack Traces
 
-### 15.1. Request ID và trace ID
+### 15.1. Request IDs and Trace IDs
 
-Một **request ID** gắn public error với log/trace nội bộ. Một **trace ID** có thể liên kết nhiều spans xuyên services. Không cần trả:
+A **request ID** links a public error to internal logs/traces. A **trace ID** links multiple spans across services. Never return:
 
 - Full internal trace topology;
 - Hostnames/cluster IDs;
-- Span attributes chứa SQL/query/user data;
+- Span attributes containing SQL/query/user data;
 - Secret-bearing URLs;
-- Internal dashboard links không có quyền.
+- Unauthorized internal dashboard links.
 
-ID nên do server tạo hoặc được validation/canonicalization theo trust policy; không dùng raw request header tùy ý làm một tên log field hoặc path.
+IDs should be server-generated or validated/canonicalized per trust policy; never use arbitrary raw request headers as log field names or paths.
 
-### 15.2. Logging lỗi theo severity và ownership
+### 15.2. Logging Errors by Severity and Ownership
 
-| Tình huống | Log level gợi ý | Ghi chú |
+| Situation | Suggested Log Level | Notes |
 | --- | --- | --- |
-| Validation rejection do input sai | INFO/DEBUG hoặc metric | Không tạo error alert cho mọi typo |
-| Unauthorized access denial | INFO/WARN theo policy | Không ghi sensitive resource details |
-| Expected business conflict | INFO/WARN | Dùng public code ổn định |
-| Dependency timeout | WARN/ERROR | Phân loại retryability |
-| Unexpected runtime failure | ERROR | Internal exception/tracing có redaction |
-| Security policy violation nghiêm trọng | WARN/ERROR + audit | Tránh tự quy kết tấn công chỉ từ một lỗi |
+| Validation rejection from bad input | INFO/DEBUG or metric | Do not trigger error alerts for every typo |
+| Unauthorized access denial | INFO/WARN per policy | Do not log sensitive resource details |
+| Expected business conflict | INFO/WARN | Use stable public codes |
+| Dependency timeout | WARN/ERROR | Classify retryability |
+| Unexpected runtime failure | ERROR | Internal exception/tracing with redaction |
+| Severe security policy violation | WARN/ERROR + audit | Avoid automatically attributing an attack from a single error |
 
-Severity không thay đổi nghĩa vụ bảo vệ dữ liệu. Với volume lớn, sampling/aggregation có thể cần để tránh log amplification.
+Severity does not alter data-protection obligations. At high volume, sampling/aggregation may be needed to avoid log amplification.
 
-### 15.3. Structured logs không có nghĩa tự chống log injection
+### 15.3. Structured Logs Do Not Automatically Prevent Log Injection
 
-Một object log được JSON-serialize sẽ giúp tránh nhiều vấn đề newline framing, nhưng cần kiểm soát:
+JSON-serialized log objects avoid many newline framing issues, but you must still control:
 
-- Raw strings có thể bị render như HTML ở log viewer;
-- Log query console có thể diễn giải wildcard/regex;
-- Field names có thể bị attacker tạo với cardinality lớn;
-- Exceptions có thể chứa multiline stack và raw input;
-- Collector/forwarder có thể reformat hoặc truncate;
-- Debug logs có thể bị gửi tới bên thứ ba.
+- Raw strings being rendered as HTML in log viewers;
+- Log query consoles interpreting wildcards/regexes;
+- Attacker-created field names causing high cardinality;
+- Exceptions containing multiline stacks and raw inputs;
+- Collectors/forwarders reformatting or truncating events;
+- Debug logs being shipped to third parties.
 
-Dùng field names do ứng dụng định nghĩa và bounded values. Không biến **error.message** thành eventType, routeId, metric label hay SQL search expression.
+Use application-defined field names and bounded values. Never turn **error.message** into `eventType`, `routeId`, a metric label, or a SQL search expression.
 
-### 15.4. Redaction: ở nguồn và collector
+### 15.4. Redaction: At the Source and at the Collector
 
-Một cơ chế thực tế nên kết hợp:
+A practical setup should combine:
 
-- Không capture Authorization/Cookie/Set-Cookie, API keys hoặc session tokens theo mặc định;
-- Bỏ hoặc mask password, credit card, personal identifiers theo policy;
-- Redact URI query parameters có secrets;
-- Không ghi đầy đủ request/response bodies trừ evidence flow được phê duyệt;
-- Tránh log SQL parameter values;
-- Cấu hình stack capture và exception chaining;
-- Kiểm thử redaction với canary secret không có giá trị thật;
-- Cấp RBAC và TTL cho diagnostic store;
-- Audit truy cập log chứa thông tin nhạy cảm.
+- Not capturing Authorization/Cookie/Set-Cookie, API keys, or session tokens by default;
+- Dropping or masking passwords, credit cards, and personal identifiers per policy;
+- Redacting URI query parameters containing secrets;
+- Avoiding logging full request/response bodies except in approved evidence flows;
+- Avoiding logging SQL parameter values;
+- Configuring stack capture and exception chaining;
+- Testing redaction with dummy canary secrets;
+- Enforcing RBAC and TTLs on diagnostic stores;
+- Auditing access to logs containing sensitive data.
 
-**Redaction theo regex không bảo đảm loại mọi secret**. Data minimization trước khi log thường đáng tin hơn cố xóa một secret khỏi payload rất lớn sau khi đã capture.
+**Regex-based redaction cannot guarantee removing every secret**. Data minimization before logging is more reliable than stripping secrets from huge payloads after capture.
 
-### 15.5. Exception cause chains
+### 15.5. Exception Cause Chains
 
-Một exception tầng service có thể wrap lỗi DB:
+A service-layer exception may wrap a DB error:
 
 ~~~text
 OrderCreateFailed
@@ -1303,26 +1303,26 @@ OrderCreateFailed
     caused by DriverSQLException
 ~~~
 
-Nếu public serializer tự walk **cause** hoặc **innerException**, stack và chi tiết DB có thể bị phơi bày dù top-level error message trung tính.
+If a public serializer walks **cause** or **innerException**, stacks and DB details can leak even when the top-level error message is neutral.
 
-Chỉ publicize code/status từ typed application error; nội bộ mới truy cập cause chain theo policy.
+Publicize only codes/statuses from typed application errors; inspect cause chains only internally per policy.
 
-### 15.6. Exception fingerprints và grouping
+### 15.6. Exception Fingerprints and Grouping
 
-Không dùng raw message chứa user input làm metric label; nó gây high cardinality và có thể lộ data. Group bằng:
+Never use raw messages containing user input as metric labels; that causes high cardinality and can leak data. Group by:
 
-- Error class/category nội bộ;
+- Internal error class/category;
 - Route template;
 - Release version;
-- Stack fingerprint đã được sanitizer/collector xử lý;
-- Root-cause code từ application;
-- Service/dependency logical ID, không hostname nhạy cảm.
+- Stack fingerprint processed by a sanitizer/collector;
+- Application root-cause code;
+- Logical service/dependency ID, not sensitive hostnames.
 
-Để điều tra một case, requestId/traceId giúp lookup trong store có quyền, không cần trả stack cho người gọi.
+To investigate a case, `requestId`/`traceId` enables lookup in an authorized store without returning stacks to callers.
 
-### 15.7. Retention và phân quyền
+### 15.7. Retention and Authorization
 
-Một log chứa stack traces phải có rõ:
+Logs containing stack traces must clearly define:
 
 - Owner;
 - Legal/retention policy;
@@ -1331,21 +1331,21 @@ Một log chứa stack traces phải có rõ:
 - Encryption;
 - Sharing/export controls;
 - Deletion/rotation;
-- Incident response procedure.
+- Incident response procedures.
 
-Không gửi full traces ra chat công khai, issue tracker public hoặc email cho khách hàng. Nếu cần gửi support artifact, chuẩn bị bản **sanitized** và được review.
+Never paste full traces into public chat, public issue trackers, or customer emails. If a support artifact must be shared, prepare a **sanitized**, reviewed version.
 
-## 16. Multi-tenant isolation và quyền riêng tư trong error responses
+## 16. Multi-Tenant Isolation and Privacy in Error Responses
 
-### 16.1. Không tiết lộ resource của tenant khác qua lỗi
+### 16.1. Do Not Reveal Another Tenant's Resources Through Errors
 
-Một endpoint:
+An endpoint:
 
 ~~~text
 GET /v1/orders/{orderId}
 ~~~
 
-phải xác minh authenticated tenant và resource ownership. Nếu người dùng tenant A thử một ID thuộc tenant B, thông báo:
+must verify the authenticated tenant and resource ownership. If a tenant A user tries an ID belonging to tenant B, returning:
 
 ~~~json
 {
@@ -1354,27 +1354,27 @@ phải xác minh authenticated tenant và resource ownership. Nếu người dù
 }
 ~~~
 
-là rò rỉ metadata. Dù không có stack trace, error body vẫn vi phạm isolation.
+is a metadata leak. Even without a stack trace, the error body violates isolation.
 
-Một policy có thể trả **404/resource_not_found** cho cả resource không tồn tại và resource ngoài scope. Một số hệ thống dùng **403** cho hành động bị cấm nếu user đã biết resource hợp lệ. Quyết định phải rõ ràng và nhất quán với privacy contract.
+A policy may return **404/resource_not_found** for both nonexistent and out-of-scope resources. Some systems return **403** for forbidden actions when the user already knows the resource is valid. The choice must be explicit and consistent with the privacy contract.
 
-### 16.2. Uniqueness errors và user enumeration
+### 16.2. Uniqueness Errors and User Enumeration
 
-Sign-up hoặc password reset có thể báo “email đã có tài khoản”. Điều đó có thể tạo kênh user enumeration. Không phải mọi sản phẩm phải luôn giấu trạng thái đăng ký, nhưng cần đánh giá:
+Sign-up or password reset might report "email already has an account", creating a user enumeration channel. Not every product must hide registration status, but assess:
 
-- Dữ liệu bị tiết lộ là public hay private?
-- Caller có thể thử hàng triệu values không?
-- Có rate limit, abuse detection và captcha khi phù hợp?
-- Có khác biệt response timing/status/headers rõ ràng không?
-- Có yêu cầu chống account enumeration không?
+- Is the disclosed data public or private?
+- Can callers probe millions of values?
+- Are rate limits, abuse detection, and CAPTCHA applied where appropriate?
+- Are there obvious response timing/status/header differences?
+- Is anti-account enumeration required?
 
-Error handling phải phản ánh sản phẩm và privacy policy, không chỉ dùng stack masking.
+Error handling must reflect product and privacy policy, not solely stack masking.
 
-### 16.3. Authorization deny không được tạo side effect
+### 16.3. Authorization Denials Must Not Produce Side Effects
 
-Một lỗi **permission_denied** không bảo đảm an toàn nếu code đã update DB hoặc phát event trước khi kiểm tra quyền.
+A **permission_denied** error does not ensure safety if code already updated the DB or emitted an event before checking permissions.
 
-Thứ tự điển hình:
+Typical ordering:
 
 ~~~text
 Authenticate caller
@@ -1386,41 +1386,41 @@ Authenticate caller
   -> safe success/error response
 ~~~
 
-Trong một số kiến trúc, authentication diễn ra trước body parsing; thứ tự chi tiết có thể khác. **Bất biến** là không có privileged mutation trước khi mọi kiểm tra cần thiết đã thành công.
+In some architectures, authentication occurs before body parsing; exact order may vary. The **invariant** is zero privileged mutations before every required check succeeds.
 
-### 16.4. Tenant ID trong requestId/logs
+### 16.4. Tenant IDs in `requestId`/Logs
 
-Không cần ghép tenant ID hoặc email vào requestId trả cho client. Một opaque random ID giảm nguy cơ metadata leak. Log nội bộ có thể chứa tenant reference theo RBAC/retention policy, nhưng không đưa vào public trace URL không được bảo vệ.
+Do not embed tenant IDs or emails in client-facing `requestId` values. An opaque random ID lowers metadata leak risk. Internal logs may include tenant references under RBAC/retention policies, but never put them into unprotected public trace URLs.
 
-### 16.5. Không log full resource khi authorization fail
+### 16.5. Do Not Log Full Resources When Authorization Fails
 
-Nếu A thử đọc order B, hệ thống có thể log một event **authorization_denied** với routeId, principal category, requestId và reason code. Không nhất thiết cần load toàn bộ order B hoặc log fields của B để xác minh quyền.
+If A attempts to read B's order, the system can log an **authorization_denied** event with `routeId`, principal category, `requestId`, and reason code. Loading all of order B or logging B's fields is unnecessary to verify permissions.
 
-Authorization nên được thực thi trên scope, không load dữ liệu ngoài quyền rồi dùng exception message mô tả owner.
+Authorization should be enforced in scope rather than loading unauthorized data and describing the owner in an exception message.
 
-## 17. HTML error pages, reflected XSS và output encoding
+## 17. HTML Error Pages, Reflected XSS, and Output Encoding
 
-### 17.1. Không đưa raw exception vào HTML template
+### 17.1. Never Embed Raw Exceptions Into HTML Templates
 
-Một trang lỗi có thể chứa:
+An error page might contain:
 
 ~~~html
 <h1>Something went wrong</h1>
 <p>InternalError: invalid user input ...</p>
 ~~~
 
-Nếu nội dung **invalid user input** đến từ URL/query/body và được nối vào HTML không encode, nó có thể trở thành **reflected XSS**. Thậm chí khi không có JavaScript execution, UI cũng có thể bị HTML injection/phishing.
+If **invalid user input** originates from a URL/query/body and is concatenated into HTML unencoded, it can become **reflected XSS**. Even without JavaScript execution, the UI can suffer HTML injection/phishing.
 
-Không tạo error page bằng:
+Never construct error pages with:
 
 ~~~javascript
-// KHÔNG NÊN:
+// AVOID:
 res.status(500).send(
   "<pre>" + error.message + "</pre>"
 );
 ~~~
 
-Hướng an toàn:
+Safer approach:
 
 ~~~javascript
 res.status(500).type("html").send(
@@ -1429,13 +1429,13 @@ res.status(500).type("html").send(
 );
 ~~~
 
-Nếu cần hiển thị requestId, dùng ID do server tạo với grammar giới hạn và template autoescaping. Không dùng raw exception hoặc raw URL trong HTML source.
+If `requestId` must be shown, use a server-generated ID with a restricted grammar and template autoescaping. Never place raw exceptions or raw URLs in HTML source.
 
-### 17.2. JSON output encoding không đồng nghĩa HTML output encoding
+### 17.2. JSON Output Encoding Is Not HTML Output Encoding
 
-Một string được **JSON.stringify** là dữ liệu JSON khi response có Content-Type JSON. Nếu browser hoặc một frontend lấy **error.message** từ JSON rồi gán vào **innerHTML**, nó có thể bị diễn giải thành markup.
+A string serialized with **JSON.stringify** is JSON data when the response has a JSON `Content-Type`. If a browser or frontend takes **error.message** from JSON and assigns it to **innerHTML**, it can be interpreted as markup.
 
-Trong frontend:
+In frontend code:
 
 ~~~javascript
 const message = String(errorResponse.message ?? "");
@@ -1443,54 +1443,54 @@ const message = String(errorResponse.message ?? "");
 errorElement.textContent = message;
 ~~~
 
-Không dùng HTML-escaped string làm giải pháp xuyên mọi sink. JSON serializer chỉ bảo vệ JSON syntax; DOM sink cần text rendering hoặc sanitizer khi thực sự cho phép rich HTML.
+Never treat an HTML-escaped string as a cross-sink cure-all. JSON serializers only protect JSON syntax; DOM sinks require text rendering or a sanitizer where rich HTML is truly permitted.
 
-### 17.3. Tránh raw reflected paths và query strings
+### 17.3. Avoid Raw Reflected Paths and Query Strings
 
-Nhiều error pages muốn hiển thị “Không tìm thấy /requested-path”. Nhưng đường dẫn request có thể chứa encoded characters, control chars hoặc text chứa HTML-like syntax.
+Many error pages display "Not found /requested-path". Yet request paths can contain encoded characters, control chars, or HTML-like syntax.
 
-Nếu cần đường dẫn trong UI:
+If a path is needed in the UI:
 
-- Dùng framework autoescaping/textContent;
-- Giới hạn độ dài;
-- Không hiển thị query secrets;
-- Chỉ dùng path semantic được normalize phù hợp;
-- Không lặp decode percent/HTML entities ngoài contract;
-- Không dùng raw path làm redirect destination.
+- Use framework autoescaping/`textContent`;
+- Bound length;
+- Never display query secrets;
+- Use only suitably normalized semantic paths;
+- Avoid repeated percent/HTML entity decoding outside contract;
+- Never use raw paths as redirect destinations.
 
-### 17.4. HTTP response headers cũng có trust boundary
+### 17.4. HTTP Response Headers Also Have a Trust Boundary
 
-Không đưa raw error.message vào:
+Never place raw `error.message` into:
 
 ~~~http
 X-Error-Detail: raw exception text
 ~~~
 
-Một số exception có newline, non-ASCII hoặc data chưa được giới hạn. Header injection/CRLF handling phụ thuộc HTTP library/proxy; cách an toàn nhất là **không sử dụng exception text làm header**.
+Exceptions can contain newlines, non-ASCII bytes, or unbounded data. Header injection/CRLF handling varies by HTTP library/proxy; the safest approach is **never using exception text in headers**.
 
-Nếu công bố **X-Request-ID**, hãy dùng opaque ID do server tạo, giới hạn charset và length.
+If publishing **X-Request-ID**, use a server-generated opaque ID with restricted charset and length.
 
-### 17.5. Content-Security-Policy là defense in depth
+### 17.5. Content-Security-Policy Is Defense in Depth
 
-Một CSP phù hợp có thể giảm tác động của một số XSS, nhưng không thay output encoding và không làm raw exception HTML an toàn. Không gỡ bỏ CSP để debug production error page.
+An appropriate CSP reduces the impact of certain XSS attacks, but does not replace output encoding or make raw exception HTML safe. Never disable CSP to debug production error pages.
 
-### 17.6. Khác biệt giữa trang debug và trang lỗi production
+### 17.6. Difference Between Debug Pages and Production Error Pages
 
-Developer error pages có thể render:
+Developer error pages can render:
 
-- Stack trace;
+- Stack traces;
 - Source snippets;
 - Variables;
 - Request headers/cookies;
 - Environment/debug configuration.
 
-Chúng rất hữu ích trong môi trường local được bảo vệ. Nhưng **public production** hoặc **staging có dữ liệu thật / được truy cập từ Internet** không phải nơi hiển thị nội dung đó. Kiểm tra cả static/CDN error pages và deployment-specific handlers.
+These are invaluable in protected local environments. However, **public production** or **staging with real data or Internet exposure** is not the place to display them. Check static/CDN error pages and deployment-specific handlers too.
 
-## 18. Configuration, deployment và error visibility
+## 18. Configuration, Deployment, and Error Visibility
 
-### 18.1. Debug configuration không chỉ là một boolean
+### 18.1. Debug Configuration Is Not Just a Single Boolean
 
-Một ứng dụng có thể có nhiều lớp:
+An application spans multiple layers:
 
 ~~~text
 CDN / reverse proxy
@@ -1501,194 +1501,194 @@ CDN / reverse proxy
   -> observability agent
 ~~~
 
-Mỗi lớp có thể tạo error response riêng. Nếu app handler đã generic nhưng upstream proxy gửi file path hoặc host info, thông tin vẫn lộ.
+Each layer can generate its own error response. Even if the app handler is generic, an upstream proxy emitting file paths or host details still leaks information.
 
-Cần kiểm thử trong **deployment gần production nhất**, với cùng routing/proxy error interception.
+Test in a **production-like deployment** with the same routing and proxy error interception.
 
-### 18.2. Django: DEBUG và public error pages
+### 18.2. Django: `DEBUG` and Public Error Pages
 
-Trong Django, **DEBUG=True** có thể kích hoạt technical error pages nhiều thông tin, không thích hợp ở production. Khi deploy cần:
+In Django, **DEBUG=True** enables detailed technical error pages unsuitable for production. When deploying, ensure:
 
-- DEBUG=False;
-- Cấu hình **ALLOWED_HOSTS** phù hợp;
-- Custom 400/403/404/500 handlers khi cần;
-- Không render raw exception detail trong templates;
-- Không lộ logs/developer pages qua endpoint khác;
-- Error logging nội bộ có redaction;
-- Test cả lỗi của middleware và view.
+- `DEBUG=False`;
+- Proper **ALLOWED_HOSTS** configuration;
+- Custom 400/403/404/500 handlers where needed;
+- No rendering of raw exception details inside templates;
+- No exposing logs/developer pages via other endpoints;
+- Internal error logging with redaction;
+- Testing both middleware and view errors.
 
-Không nên chỉ nhìn Django setting mà bỏ qua reverse proxy, admin debug tools hoặc custom JSON exceptions.
+Never check only the Django setting while ignoring reverse proxies, admin debug tools, or custom JSON exceptions.
 
-### 18.3. Go net/http và panic handling
+### 18.3. Go `net/http` and Panic Handling
 
-Trong Go, panic trong request handler thường liên quan đến server-level recovery behavior; việc khôi phục connection và thông tin logging phụ thuộc server implementation. Một custom middleware **recover** cần:
+In Go, panics inside request handlers interact with server-level recovery behavior; connection recovery and logging depend on the server implementation. Custom **recover** middleware must:
 
-- Bảo đảm không công khai panic value/stack;
-- Log có kiểm soát;
-- Không viết lại status khi headers/body đã được gửi;
-- Không nuốt panic ở background goroutine không được quản lý;
-- Có test response khi handler panic;
-- Không biến connection failure thành response “success”.
+- Ensure panic values/stacks are never exposed publicly;
+- Log under proper controls;
+- Avoid rewriting status once headers/body have been sent;
+- Never leave panics unhandled in unmanaged background goroutines;
+- Test responses when handlers panic;
+- Never turn connection failures into "success" responses.
 
-Với public 500, dùng **http.Error** hoặc JSON writer có content-type đúng và message cố định khi response chưa bắt đầu; không truyền **fmt.Sprintf("%v", recovered)** cho client.
+For public 500s, use **http.Error** or a JSON writer with the right `Content-Type` and a fixed message before the response starts; never pass **fmt.Sprintf("%v", recovered)** to the client.
 
-### 18.4. Source maps và debug artifacts
+### 18.4. Source Maps and Debug Artifacts
 
-Ngay cả khi runtime response không trả stack trace, một ứng dụng frontend có thể public source maps hoặc debug bundles chứa source code, route names hoặc internal comments. Đây là ranh giới khác với server stack traces; hãy quản lý source maps và build artifacts theo threat model.
+Even when runtime responses omit stack traces, a frontend may publish source maps or debug bundles revealing source code, route names, or internal comments. This is a distinct boundary from server stack traces; manage source maps and build artifacts according to your threat model.
 
-Không lạm dụng việc giấu source maps như một bản vá injection; client-side code vẫn được tải xuống để chạy và không nên chứa secrets.
+Do not rely on hiding source maps as an injection patch; client-side code is downloaded to run and must never contain secrets.
 
-### 18.5. Health, metrics, actuator, debug endpoints
+### 18.5. Health, Metrics, Actuator, and Debug Endpoints
 
-Một trang **/health** công khai không nên trả full database URI, environment variables, exception class names hoặc internal host details. Hướng phổ biến:
+A public **/health** page must not return full database URIs, environment variables, exception class names, or internal host details. Common pattern:
 
-- Public liveness có status tối thiểu;
-- Internal readiness và dependency details có authentication/network restrictions;
-- Metrics/tracing endpoints chỉ cho operators;
-- Thread dumps/heap dumps/debug tooling không public;
-- CORS và proxy routing được kiểm soát;
-- Support diagnostics cần audit/JIT access.
+- Public liveness with minimal status;
+- Internal readiness and dependency details behind authentication/network restrictions;
+- Metrics/tracing endpoints restricted to operators;
+- Thread dumps/heap dumps/debug tooling kept non-public;
+- Controlled CORS and proxy routing;
+- Support diagnostics requiring auditing/JIT access.
 
-### 18.6. Custom 404/500 template cũng có thể lỗi
+### 18.6. Custom 404/500 Templates Can Also Fail
 
-Nếu error handler phải query DB, render template phức tạp hoặc gọi dịch vụ ngoài trước khi tạo một response, nó có thể phát sinh lỗi lần hai và vô tình kích hoạt debug fallback.
+If an error handler has to query a DB, render a complex template, or call an external service before building a response, it can throw a second error and accidentally trigger a debug fallback.
 
-Nên có một **minimal safe fallback** có ít dependencies, không cần database để thông báo “Internal Server Error” với requestId.
+Maintain a **minimal safe fallback** with minimal dependencies that needs no database to return "Internal Server Error" with `requestId`.
 
-### 18.7. Release checks quan trọng
+### 18.7. Essential Release Checks
 
-Trước khi deploy:
+Before deploying:
 
-- Verify debug mode bị tắt ở public environment;
-- Smoke test một lỗi 500 chủ động trên môi trường test;
-- Xác nhận Content-Type/status và không stack trace;
-- Kiểm tra response từ proxy khi upstream app không available;
-- Xem env overrides và feature flags;
+- Verify debug mode is disabled in public environments;
+- Smoke-test an intentional 500 error in a test environment;
+- Confirm `Content-Type`/status and absence of stack traces;
+- Check proxy responses when the upstream app is unavailable;
+- Audit env overrides and feature flags;
 - Test security/auth failures;
-- Kiểm tra telemetry retention và access control;
-- Kiểm tra canary secret không có trong public response/log ngoài policy;
-- Đảm bảo rollback không bật lại debug response.
+- Verify telemetry retention and access controls;
+- Verify canary secrets do not appear in public responses/logs outside policy;
+- Ensure rollbacks do not re-enable debug responses.
 
-## 19. Những failure mode phức tạp
+## 19. Complex Failure Modes
 
-### 19.1. Exception handler cũng ném exception
+### 19.1. The Exception Handler Throws an Exception
 
-Ví dụ public mapper cố serialize một object có reference cycle hoặc dùng translation service lỗi. Khi đó error handler lại error, framework có thể trả default debug HTML.
+For instance, a public mapper tries to serialize an object with a reference cycle or calls a failing translation service. When the error handler errors, the framework may fall back to default debug HTML.
 
-Giải pháp:
+Solutions:
 
-- Public error DTO đơn giản, chỉ primitive fields;
-- Không include exception object;
-- Không gọi DB/network trong generic fallback;
-- Có test fallback khi logger/translator không available;
-- Hạn chế templates và localization dependencies;
-- Không dùng recursive error handling không có giới hạn.
+- Simple public error DTO containing only primitive fields;
+- Never include exception objects;
+- Never call DBs/networks in the generic fallback;
+- Test fallback behavior when logger/translator services are unavailable;
+- Minimize template and localization dependencies;
+- Avoid unbounded recursive error handling.
 
-### 19.2. Logging thất bại
+### 19.2. Logging Fails
 
-Nếu logging service không available, không được trả raw exception cho client chỉ vì không ghi được telemetry. Cần bounded fallback logging/metrics theo platform và không block user response vô hạn để chờ log delivery.
+If the logging service is unavailable, never return raw exceptions to clients merely because telemetry failed. Use bounded fallback logging/metrics per platform and never block user responses indefinitely waiting for log delivery.
 
-Không sử dụng log success như điều kiện bắt buộc của HTTP response nếu điều đó tạo deadlock hay leak internals.
+Never require log success as a blocking precondition for an HTTP response if doing so creates deadlocks or leaks internals.
 
-### 19.3. Partial transaction failure và error semantics
+### 19.3. Partial Transaction Failure and Error Semantics
 
-Giả sử client tạo payment/order, DB đã commit nhưng response gửi về bị timeout. Một generic 500/timeout không chứng minh operation đã rollback.
+Suppose a client creates a payment/order, the DB commits, and then the response times out. A generic 500/timeout does not prove the operation rolled back.
 
-Thiết kế client/server retry và idempotency, có API kiểm tra trạng thái, và không ghi stack trace hoặc chi tiết transaction vào response để “giải thích”. Bất biến quan trọng là **kết quả nghiệp vụ đúng và không duplicate side effects**.
+Design client/server retries and idempotency, provide status-check APIs, and never write stack traces or transaction details into responses to "explain". The critical invariant is **accurate business outcome and zero duplicate side effects**.
 
-### 19.4. Error storms và log amplification
+### 19.4. Error Storms and Log Amplification
 
-Một request có thể tạo nhiều exceptions hoặc một dependency outage có thể gây hàng nghìn lỗi/giây. Nếu mỗi lỗi ghi full stack + body:
+A single request can trigger multiple exceptions, or a dependency outage can cause thousands of errors per second. If every error logs a full stack + body:
 
-- Disk/log pipeline có thể bị quá tải;
-- Secrets/PII bị ghi lặp;
-- Alerts mất tín hiệu;
-- Chi phí quan sát tăng;
-- Error endpoint có thể thành đường DoS.
+- Disk/log pipelines can saturate;
+- Secrets/PII get logged repeatedly;
+- Alerts lose signal;
+- Observability costs spike;
+- Error endpoints can become a DoS vector.
 
-Nên dùng sampling, aggregation, rate limiting, bounded log payloads và circuit breakers theo workload. Dù giảm logging, public response vẫn phải có safe status/code.
+Apply sampling, aggregation, rate limiting, bounded log payloads, and workload-appropriate circuit breakers. Even when throttling logs, public responses must still have safe statuses/codes.
 
-### 19.5. Client-visible stack trong development preview
+### 19.5. Client-Visible Stacks in Development Previews
 
-Một staging environment có thể được dùng bởi QA, partners hoặc có dữ liệu gần production. Không mặc định rằng “staging” đồng nghĩa trusted local developer console. Nếu có debug feature, yêu cầu auth, network isolation, data masking và temporary access. Cách an toàn hơn là không công khai stack mà cho engineers xem trong internal trace system.
+A staging environment may be used by QA, partners, or hold near-production data. Never assume "staging" equals a trusted local developer console. If debug features exist, require authentication, network isolation, data masking, and temporary access. Safer still: never expose stacks publicly, letting engineers inspect them in internal trace systems.
 
-### 19.6. Cause chain chứa thông tin nhạy cảm
+### 19.6. Cause Chains Containing Sensitive Data
 
-Một top-level application exception có publicCode trung tính nhưng inner cause chứa database query hoặc URL token. Nếu logger hoặc serializer tự duyệt nested causes và chuyển vào response, chính sách không lộ stack trace bị phá.
+A top-level application exception may carry a neutral `publicCode` while an inner cause contains a database query or URL token. If a logger or serializer traverses nested causes and writes them to the response, the no-stack-trace policy breaks.
 
-Test exception với nested cause chứa **canary secret** và bảo đảm public response không có token đó. Nội bộ cũng phải tuân redaction.
+Test exceptions with nested causes holding a **canary secret** and confirm public responses omit that token. Internal logs must also enforce redaction.
 
-### 19.7. Localization và raw exception
+### 19.7. Localization and Raw Exceptions
 
-Đừng dùng một chuỗi error message từ dependency làm key localization rồi trả nội dung gốc khi không dịch được. Chọn **public code** cố định, mapping sang safe localized copy và fallback generic. Không cho raw user input tự tạo localization template code.
+Never use a dependency error message string as a localization key and fall back to returning the raw text when translation is missing. Choose fixed **public codes**, map them to safe localized copy, and use a generic fallback. Never allow raw user input to construct localization template keys.
 
-### 19.8. Error classification by substring
+### 19.8. Error Classification by Substring
 
-Lỗi “duplicate key” xuất hiện trong một message không chứng minh đây là business conflict có thể công khai. Chọn typed error hoặc trusted structured DB error code/constraint mapping đã kiểm chứng. Không parse string tùy ý có thể chứa nội dung từ attacker để quyết định quyền, status hay public message.
+The phrase "duplicate key" appearing in a message does not prove it is a publishable business conflict. Use typed errors or verified structured DB error code/constraint mappings. Never parse arbitrary strings that could contain attacker-controlled text to decide permissions, statuses, or public messages.
 
-### 19.9. Error page có thể vi phạm tenant isolation
+### 19.9. Error Pages Can Violate Tenant Isolation
 
-Một admin dashboard nhiều tenant có thể lưu **lastError** với full exception chứa internal paths, DB query hoặc resource data của tenant B. Nếu một support/customer portal cho tenant A đọc lastError đó, data đã rò qua **error record**, không phải qua bảng business chính.
+A multi-tenant admin dashboard may store **lastError** with a full exception containing tenant B's internal paths, DB queries, or resource data. If a support/customer portal lets tenant A read that `lastError`, data leaks through the **error record**, not the primary business table.
 
-Error/status records và trace links phải có scope/ACL/retention. Không dùng thông tin thuộc tenant khác để xây public error details.
+Error/status records and trace links require scoping/ACLs/retention. Never use another tenant's data to build public error details.
 
-### 19.10. Error masking có thể che bug nhưng không sửa security flaw
+### 19.10. Error Masking Hides Bugs Without Fixing Security Flaws
 
-Sau khi đổi API từ raw stack sang generic 500, một SQL injection, path traversal, template injection hoặc cross-tenant access bug có thể vẫn tồn tại. Error response an toàn chỉ giảm disclosure. Phải sửa nguồn: prepared statements, validation, authorization, output encoding và least privilege.
+After switching an API from raw stacks to generic 500s, SQL injection, path traversal, template injection, or cross-tenant access bugs may still remain. Safe error responses only reduce disclosure. Fix the root cause: prepared statements, validation, authorization, output encoding, and least privilege.
 
-## 20. Chiến lược kiểm thử: chứng minh không có stack trace trong public channels
+## 20. Testing Strategy: Proving No Stack Traces Leak Into Public Channels
 
-Một API trả 500 với thông báo ngắn không tự chứng minh mọi exception đều được che đúng. **Các đường lỗi phải được kích hoạt chủ động trong môi trường kiểm thử**, quan sát toàn bộ public response và side effects, sau đó kiểm tra chẩn đoán nội bộ được liên kết bằng requestId.
+An API returning 500 with a short message does not prove every exception is masked properly. **Error paths must be actively triggered in a test environment**, observing the entire public response and side effects, then verifying internal diagnostics linked by `requestId`.
 
-### 20.1. Test oracle cơ bản
+### 20.1. Basic Test Oracle
 
-Với một unexpected exception do test harness tạo:
+For an unexpected exception generated by a test harness:
 
 ~~~text
 Given:
-  public endpoint dùng production-like error configuration
-  request được gửi với caller bình thường
-  internal function cố ý throw TestInternalException
-  exception chứa canary secret trong message/cause
+  public endpoint uses production-like error configuration
+  request is sent by a normal caller
+  internal function intentionally throws TestInternalException
+  exception contains a canary secret in message/cause
 
 When:
-  client gọi endpoint
+  client calls endpoint
 
 Then:
-  HTTP status thuộc error mapping đúng (thường 500)
-  body có public code + requestId
-  body KHÔNG chứa:
+  HTTP status matches expected error mapping (typically 500)
+  body contains public code + requestId
+  body DOES NOT contain:
     - TestInternalException
     - stack / stacktrace / traceback / innerException
     - local source path, line number, package/class names
     - database URI, raw SQL, canary secret
-  response headers không chứa raw exception
-  không có debug HTML page
-  internal telemetry có requestId để tra cứu theo quyền
-  không có business side effects ngoài dự kiến
+  response headers contain no raw exception
+  no debug HTML page is returned
+  internal telemetry records requestId for authorized lookup
+  no unexpected business side effects occur
 ~~~
 
-Đây là một test an toàn: dùng **canary secret giả** chỉ để phát hiện leakage, không sử dụng credentials thật.
+This is a safe test: it uses a **fake canary secret** solely to detect leaks, never real credentials.
 
-### 20.2. Test HTTP response ở mức bytes
+### 20.2. Testing HTTP Responses at the Byte Level
 
-Một test nên quan sát:
+A test should inspect:
 
 - HTTP status code;
-- Content-Type và JSON parsing;
+- `Content-Type` and JSON parsing;
 - Raw response bytes;
 - Headers/trailers;
 - Error body fields;
-- Cache-Control khi có chính sách;
-- RequestId format;
-- Response size bound;
-- CORS/proxy response nếu API public cross-origin.
+- `Cache-Control` where policy requires;
+- `requestId` format;
+- Response size bounds;
+- CORS/proxy responses if the API is public cross-origin.
 
-Không chỉ assert **statusCode===500**; có thể body vẫn chứa exception. Cũng không chỉ assert **"stack" không xuất hiện**: stack frame có thể bị trả dưới tên **trace**, **details**, **cause**, **debugInfo**, **exception**, **source** hoặc gắn vào một chuỗi message.
+Do not assert only **statusCode===500**; the body might still contain an exception. Also do not assert only that **"stack" is absent**: stack frames can be returned under **trace**, **details**, **cause**, **debugInfo**, **exception**, **source**, or embedded inside a message string.
 
-### 20.3. Test Express bằng endpoint cố ý ném lỗi
+### 20.3. Testing Express With an Endpoint That Intentionally Throws
 
-Ví dụ khung Jest/Supertest, giả sử **app** đã export từ server module và có route test-only được bật trong môi trường kiểm thử:
+Jest/Supertest skeleton assuming **app** is exported from the server module and has a test-only route enabled in the test environment:
 
 ~~~javascript
 import request from "supertest";
@@ -1711,9 +1711,9 @@ test("unexpected error does not leak diagnostics", async () => {
 });
 ~~~
 
-**Lưu ý:** Route **/test-only/throws-internal-error** chỉ là test fixture và phải không tồn tại hoặc không thể truy cập trong production deployment. Nếu muốn test production-like pipeline mà không thêm route, mock dependency ở integration environment để ép internal error từ endpoint hợp lệ.
+**Note:** The route **/test-only/throws-internal-error** is a test fixture only and must not exist or be reachable in production deployments. To test a production-like pipeline without adding routes, mock a dependency in an integration environment to force an internal error from a valid endpoint.
 
-### 20.4. Test parser error không phản chiếu raw JSON
+### 20.4. Testing Parser Errors Without Reflecting Raw JSON
 
 Fixture:
 
@@ -1724,29 +1724,29 @@ Content-Type: application/json
 {"quantity":
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- 400/invalid_json nếu contract phân loại như vậy;
-- Không có raw parser stack/byte dump/source file path;
-- Không có raw request payload echo;
-- Không có DB mutation;
-- Logger không ghi full request body;
-- Mỗi error response có requestId có thể dùng để tìm log nội bộ.
+- `400`/`invalid_json` if the contract classifies it that way;
+- No raw parser stack/byte dump/source file path;
+- No raw request payload echo;
+- No DB mutation;
+- Logger does not record full request body;
+- Every error response has a `requestId` usable for finding internal logs.
 
-### 20.5. Test SQL constraint bằng dữ liệu giả
+### 20.5. Testing SQL Constraints With Fake Data
 
-Tạo hai records có unique key trùng theo business contract. Kiểm tra:
+Create two records with duplicate unique keys per the business contract. Verify:
 
-- Public response là conflict hoặc mapping được công bố;
-- Không trả database constraint name/schema/table;
-- Không trả raw SQL statement/driver class;
-- Không tiết lộ dữ liệu tenant khác qua existence message;
-- Transaction rollback/DB state phù hợp;
-- Log nội bộ có reason code/trace để điều tra.
+- Public response matches the published conflict or mapping;
+- No database constraint name/schema/table is returned;
+- No raw SQL statement/driver class is returned;
+- No cross-tenant existence data is leaked;
+- Transaction rollback/DB state is accurate;
+- Internal logs carry reason codes/traces for investigation.
 
-### 20.6. Test exception có nested causes
+### 20.6. Testing Exceptions With Nested Causes
 
-Một exception giả có:
+A fake exception having:
 
 ~~~text
 PublicOperationFailed
@@ -1755,20 +1755,20 @@ PublicOperationFailed
   )
 ~~~
 
-Nếu ứng dụng wrap/serialize nested cause, canary có thể rò ra response. Test cả:
+If the application wraps/serializes nested causes, the canary can leak into responses. Test all of:
 
 - **cause**;
 - **innerException**;
 - **stack**;
-- **errors** array;
+- **errors** arrays;
 - **details/debug**;
 - **toJSON/custom serializers**;
 - **GraphQL extensions**;
 - **gRPC status details/trailers**.
 
-### 20.7. Test frontend không render error message như HTML
+### 20.7. Testing That the Frontend Does Not Render Error Messages as HTML
 
-Một frontend có thể nhận public error message từ API hoặc raw field path từ validation response. Dùng browser DOM assertion:
+A frontend may receive public error messages from the API or raw field paths from validation responses. Use a browser DOM assertion:
 
 ~~~javascript
 const message = "<b>sample</b>";
@@ -1780,48 +1780,48 @@ console.assert(node.textContent === message);
 console.assert(node.querySelector("b") === null);
 ~~~
 
-Đây là chứng minh cơ bản rằng error content được coi là text. Với rich error formatting, cần đảm bảo phần markup do ứng dụng tạo, không do raw user-controlled message.
+This demonstrates fundamentally that error content is treated as text. For rich error formatting, ensure markup is generated by the application, never from raw user-controlled messages.
 
-### 20.8. Test tenant/resource enumeration
+### 20.8. Testing Tenant/Resource Enumeration
 
-Seed tenant A và tenant B với IDs khác nhau. Gọi endpoint A bằng ID của B và ID hoàn toàn không tồn tại; so sánh response theo privacy contract:
+Seed tenant A and tenant B with distinct IDs. Call endpoint A with B's ID and a completely nonexistent ID; compare responses against the privacy contract:
 
-- Không trả owner tenant B;
-- Không trả data body B;
-- Không lộ table/constraint/SQL details;
-- Không có side effects B;
-- Cache và log viewer không phơi dữ liệu B cho A.
+- Never return tenant B's owner;
+- Never return B's data body;
+- Never leak table/constraint/SQL details;
+- Zero side effects on B;
+- Caches and log viewers do not expose B's data to A.
 
-### 20.9. Test failure sau khi response đã bắt đầu
+### 20.9. Testing Failures After Response Has Started
 
-Với endpoint stream, ép lỗi **sau bytes đầu tiên**:
+On a streaming endpoint, force an error **after the first bytes**:
 
-- Không append full stack vào stream;
-- Không cố viết JSON Problem Details vào giữa CSV/PDF;
-- Có safe abort/error event/status record;
-- Client hiểu trạng thái incomplete;
-- Temporary output được cleanup;
-- Internal trace chứa requestId;
-- Không để job trả status completed giả.
+- Do not append a full stack into the stream;
+- Do not write JSON Problem Details into the middle of a CSV/PDF;
+- Provide safe abort/error event/status records;
+- Client recognizes incomplete state;
+- Temporary output is cleaned up;
+- Internal traces hold `requestId`;
+- Never let a job report a false completed status.
 
-### 20.10. Test reverse proxy và debug environment
+### 20.10. Testing Reverse Proxies and Debug Environments
 
-Chạy cùng route gây lỗi khi:
+Hit the same failing route when:
 
-- Backend hoạt động nhưng throws;
-- Backend không reachable;
-- Gateway timeout;
-- Proxy fail to connect;
-- Framework debug config bị đặt sai;
-- Error template bị lỗi thứ hai;
-- API container restart;
-- Service dependency tạm thời unavailable.
+- Backend is up but throws;
+- Backend is unreachable;
+- Gateway times out;
+- Proxy fails to connect;
+- Framework debug config is misconfigured;
+- Error template throws a secondary error;
+- API container restarts;
+- Service dependency is temporarily unavailable.
 
-Public response không được chứa server absolute path/host/trace hoặc debug page từ **bất kỳ layer nào**.
+Public responses must contain no absolute server paths, hosts, traces, or debug pages from **any layer**.
 
-### 20.11. Test log redaction
+### 20.11. Testing Log Redaction
 
-Dùng canary values giả:
+Use fake canary values:
 
 ~~~text
 authorization = "Bearer CANARY_DO_NOT_EXPOSE"
@@ -1830,142 +1830,142 @@ db_password = "CANARY_DO_NOT_EXPOSE"
 user_input = "<b>dummy</b>"
 ~~~
 
-Tạo exception chứa các giá trị đó theo fixture được kiểm soát. Verify:
+Raise an exception containing those values in a controlled fixture. Verify:
 
-- Public response không chứa canary;
-- Internal logs theo policy không chứa secret hoặc đã redacted;
-- Stack captures có bounded size;
-- Log viewer hiển thị user text an toàn;
-- Metrics labels không chứa raw canary;
-- Tracing third-party exporter có filters;
-- Không ghi full request headers/body.
+- Public responses contain no canary;
+- Internal logs contain no secrets or have them redacted per policy;
+- Stack captures have bounded size;
+- Log viewer displays user text safely;
+- Metric labels contain no raw canaries;
+- Third-party tracing exporters enforce filters;
+- Full request headers/bodies are not logged.
 
-### 20.12. Không dùng dữ liệu thật để thử disclosure
+### 20.12. Never Use Real Data to Test Disclosure
 
-Không cố dùng production credentials hay cố tạo lỗi trên hệ thống người khác. Tất cả negative tests dùng **test tenant, test database, dummy secrets và simulated dependency failure**.
+Never use production credentials or attempt to provoke errors on others' systems. All negative tests use **test tenants, test databases, dummy secrets, and simulated dependency failures**.
 
-## 21. Ma trận 100 ca kiểm thử lỗi và stack trace
+## 21. 100-Case Error and Stack Trace Test Matrix
 
-| ID | Nhóm | Tình huống | Kỳ vọng |
+| ID | Category | Scenario | Expected Outcome |
 | --- | --- | --- | --- |
-| EH-01 | Baseline | Request hợp lệ | Không có error/debug fields |
-| EH-02 | Unexpected | Handler throw generic Error | 500, public code, không stack |
-| EH-03 | Unexpected | Null dereference/TypeError giả | Generic 500 |
-| EH-04 | Unexpected | Error có source path | Không lộ path |
-| EH-05 | Unexpected | Error có line number | Không lộ source frame |
-| EH-06 | Unexpected | Error có class/package name | Không lộ internal type |
-| EH-07 | Unexpected | Inner exception/cause | Không serialize nested internals |
-| EH-08 | Unexpected | Error.toJSON có stack | Public mapper không dùng |
-| EH-09 | Unexpected | Error message chứa canary | Response không chứa canary |
-| EH-10 | Unexpected | Error message chứa newline | Không split header/log |
-| EH-11 | JSON | Malformed JSON body | 400/invalid_json, no stack |
-| EH-12 | JSON | Body quá lớn | 413, no parser trace |
-| EH-13 | JSON | Root type sai | Schema error có kiểm soát |
-| EH-14 | JSON | Unknown field | No raw field/reflection ngoài policy |
+| EH-01 | Baseline | Valid request | No error/debug fields |
+| EH-02 | Unexpected | Handler throws generic Error | 500, public code, no stack |
+| EH-03 | Unexpected | Simulated null dereference/TypeError | Generic 500 |
+| EH-04 | Unexpected | Error contains source path | No path exposed |
+| EH-05 | Unexpected | Error contains line number | No source frame exposed |
+| EH-06 | Unexpected | Error contains class/package name | No internal type exposed |
+| EH-07 | Unexpected | Inner exception/cause | Nested internals not serialized |
+| EH-08 | Unexpected | `Error.toJSON` includes stack | Public mapper ignores it |
+| EH-09 | Unexpected | Error message contains canary | Response omits canary |
+| EH-10 | Unexpected | Error message contains newline | Does not split headers/logs |
+| EH-11 | JSON | Malformed JSON body | `400`/`invalid_json`, no stack |
+| EH-12 | JSON | Body too large | `413`, no parser trace |
+| EH-13 | JSON | Wrong root type | Controlled schema error |
+| EH-14 | JSON | Unknown field | No raw field/reflection outside policy |
 | EH-15 | JSON | Deeply nested body | Bounded error/time |
-| EH-16 | XML | Malformed XML | Không lộ parser source code |
-| EH-17 | XML | DTD/XXE bị từ chối | Không lộ local path/entity |
-| EH-18 | Validation | Quantity ngoài range | Safe field error |
-| EH-19 | Validation | Field name cực dài | Truncated/safe error path |
-| EH-20 | Validation | Field name chứa HTML-like text | JSON-escaped, text-safe |
-| EH-21 | AuthN | Missing credentials | 401/safe challenge |
-| EH-22 | AuthN | Invalid token | Không công bố token |
-| EH-23 | AuthN | Expired session | Không lộ signing internals |
-| EH-24 | AuthZ | Không đủ quyền | 403/404 theo privacy policy |
-| EH-25 | AuthZ | A truy cập B resource | Không lộ owner/data B |
-| EH-26 | AuthZ | ID B và ID không có | Không existence leak ngoài policy |
-| EH-27 | AuthZ | Denied write | Không mutation trước response |
-| EH-28 | SQL | Syntax/driver exception | Không lộ SQL text |
-| EH-29 | SQL | Missing column/table | Không lộ schema names |
+| EH-16 | XML | Malformed XML | No parser source code exposed |
+| EH-17 | XML | DTD/XXE rejected | No local path/entity exposed |
+| EH-18 | Validation | Quantity out of range | Safe field error |
+| EH-19 | Validation | Extremely long field name | Truncated/safe error path |
+| EH-20 | Validation | Field name with HTML-like text | JSON-escaped, text-safe |
+| EH-21 | AuthN | Missing credentials | `401`/safe challenge |
+| EH-22 | AuthN | Invalid token | Token not disclosed |
+| EH-23 | AuthN | Expired session | No signing internals exposed |
+| EH-24 | AuthZ | Insufficient permissions | `403`/`404` per privacy policy |
+| EH-25 | AuthZ | A accesses B's resource | B's owner/data not leaked |
+| EH-26 | AuthZ | B's ID vs. nonexistent ID | No existence leak outside policy |
+| EH-27 | AuthZ | Denied write | No mutation before response |
+| EH-28 | SQL | Syntax/driver exception | No SQL text leaked |
+| EH-29 | SQL | Missing column/table | No schema names leaked |
 | EH-30 | SQL | Unique violation | Safe conflict mapping |
-| EH-31 | SQL | FK violation | Không lộ cross-tenant IDs |
-| EH-32 | SQL | SQLSTATE/driver metadata | Không công bố internals |
-| EH-33 | SQL | DB URI có credential | Redacted |
-| EH-34 | SQL | SQL params có PII | Không log raw params |
+| EH-31 | SQL | FK violation | No cross-tenant IDs leaked |
+| EH-32 | SQL | SQLSTATE/driver metadata | No internals published |
+| EH-33 | SQL | DB URI with credential | Redacted |
+| EH-34 | SQL | SQL params with PII | Raw params not logged |
 | EH-35 | SQL | Connection refused | Generic dependency/internal failure |
-| EH-36 | SQL | Transaction rollback error | Không false success |
-| EH-37 | NoSQL | Invalid operator | Không lộ raw query |
-| EH-38 | NoSQL | Index/collection error | Không lộ backend topology |
-| EH-39 | LDAP | Invalid filter expression | Không lộ filter/base DN |
-| EH-40 | XPath | Invalid expression | Không lộ XPath source |
-| EH-41 | Template | Rendering throws | Không trả template source |
-| EH-42 | Template | Error chứa untrusted HTML | Không reflected XSS |
-| EH-43 | Template | Error page tự throws | Minimal safe fallback |
-| EH-44 | OS | Process exits nonzero | Không công bố command/stderr |
-| EH-45 | OS | Command args chứa token | Redact/no exposure |
-| EH-46 | Files | Missing local file | Không lộ absolute filesystem path |
-| EH-47 | Files | Permission denied | Không lộ service account name |
-| EH-48 | Dependency | HTTP client timeout | Không lộ internal URL |
-| EH-49 | Dependency | Upstream returns HTML error | Không forward raw |
-| EH-50 | Dependency | TLS/certificate failure | Không lộ secrets/host details |
-| EH-51 | Express | Async handler rejection | Central handler nhận được |
-| EH-52 | Express | Error middleware cuối pipeline | Generic JSON, no stack |
+| EH-36 | SQL | Transaction rollback error | No false success |
+| EH-37 | NoSQL | Invalid operator | No raw query leaked |
+| EH-38 | NoSQL | Index/collection error | No backend topology leaked |
+| EH-39 | LDAP | Invalid filter expression | No filter/base DN leaked |
+| EH-40 | XPath | Invalid expression | No XPath source leaked |
+| EH-41 | Template | Rendering throws | No template source returned |
+| EH-42 | Template | Error contains untrusted HTML | No reflected XSS |
+| EH-43 | Template | Error page itself throws | Minimal safe fallback |
+| EH-44 | OS | Process exits nonzero | No command/stderr published |
+| EH-45 | OS | Command args contain token | Redacted/unexposed |
+| EH-46 | Files | Missing local file | No absolute filesystem path leaked |
+| EH-47 | Files | Permission denied | No service account name leaked |
+| EH-48 | Dependency | HTTP client timeout | No internal URL leaked |
+| EH-49 | Dependency | Upstream returns HTML error | Not forwarded raw |
+| EH-50 | Dependency | TLS/certificate failure | No secrets/host details leaked |
+| EH-51 | Express | Async handler rejection | Caught by central handler |
+| EH-52 | Express | Error middleware at pipeline end | Generic JSON, no stack |
 | EH-53 | Express | JSON parse error | Safe 400 mapping |
-| EH-54 | Express | res.headersSent | Không append trace vào stream |
-| EH-55 | FastAPI | RequestValidationError | Safe 422/400 response |
-| EH-56 | FastAPI | Unexpected Exception | Generic 500 |
-| EH-57 | FastAPI | debug=True ở public deployment | Phát hiện/cấm |
-| EH-58 | FastAPI | HTTPException detail chứa internals | Không leak |
-| EH-59 | Spring | @RestControllerAdvice generic fallback | Generic 500 |
-| EH-60 | Spring | Boot include-stacktrace setting | Never trong public |
-| EH-61 | Spring | Auth error từ security filter | Safe 401/403 |
-| EH-62 | Spring | DB error được service wrap | Không lộ cause |
+| EH-54 | Express | `res.headersSent` | Does not append trace to stream |
+| EH-55 | FastAPI | `RequestValidationError` | Safe 422/400 response |
+| EH-56 | FastAPI | Unexpected `Exception` | Generic 500 |
+| EH-57 | FastAPI | `debug=True` in public deployment | Detected/prohibited |
+| EH-58 | FastAPI | `HTTPException` detail with internals | No leak |
+| EH-59 | Spring | `@RestControllerAdvice` generic fallback | Generic 500 |
+| EH-60 | Spring | Boot `include-stacktrace` setting | `never` in public |
+| EH-61 | Spring | Auth error from security filter | Safe 401/403 |
+| EH-62 | Spring | DB error wrapped by service | Cause not leaked |
 | EH-63 | .NET | Exception Handler Middleware | Public generic Problem Details |
-| EH-64 | .NET | Developer Exception Page ở prod | Không được bật |
-| EH-65 | .NET | InnerException/StackTrace | Không serialize |
-| EH-66 | .NET | CustomizeProblem với 4xx | Không gán internal_error bừa |
-| EH-67 | Django | DEBUG=True ở public | Phát hiện/cấm |
-| EH-68 | Django | Custom 500 page | Không source locals |
-| EH-69 | Go | Handler panic | Không lộ panic value |
-| EH-70 | Go | Header/body đã bắt đầu | Không ghi stack ra response |
-| EH-71 | GraphQL | Resolver unexpected exception | Safe errors[] |
-| EH-72 | GraphQL | extensions.stacktrace | Không public |
-| EH-73 | GraphQL | Partial data + error | Không leak unauthorized fields |
-| EH-74 | gRPC | INTERNAL status | Message không chứa stack |
-| EH-75 | gRPC | Metadata/trailers | Không internal diagnostics |
+| EH-64 | .NET | Developer Exception Page in prod | Disabled |
+| EH-65 | .NET | `InnerException`/`StackTrace` | Not serialized |
+| EH-66 | .NET | `CustomizeProblem` on 4xx | Does not blindly set `internal_error` |
+| EH-67 | Django | `DEBUG=True` in public | Detected/prohibited |
+| EH-68 | Django | Custom 500 page | No source locals |
+| EH-69 | Go | Handler panic | Panic value not exposed |
+| EH-70 | Go | Header/body already started | Stack not written to response |
+| EH-71 | GraphQL | Unexpected resolver exception | Safe `errors[]` |
+| EH-72 | GraphQL | `extensions.stacktrace` | Not public |
+| EH-73 | GraphQL | Partial data + error | No unauthorized fields leaked |
+| EH-74 | gRPC | `INTERNAL` status | Message contains no stack |
+| EH-75 | gRPC | Metadata/trailers | No internal diagnostics |
 | EH-76 | gRPC | Stream failure | Safe status, no stack |
 | EH-77 | WebSocket | Message processing exception | Safe error event |
-| EH-78 | WebSocket | Close reason | Không raw exception |
-| EH-79 | SSE | Error sau headers | Safe event/close |
-| EH-80 | Stream | PDF/CSV download throws | Không nối stack vào artifact |
-| EH-81 | Queue | Worker fails | Public job status không raw error |
-| EH-82 | Queue | Dead-letter queue | ACL/retention |
-| EH-83 | Queue | Retry same job | Không duplicate side effect |
-| EH-84 | Logs | Authorization header canary | Không log secret |
-| EH-85 | Logs | Cookie/session canary | Không log secret |
-| EH-86 | Logs | Raw body có PII | No unapproved full capture |
-| EH-87 | Logs | User-controlled message với CRLF | Structured/bounded |
-| EH-88 | Logs | Error message làm metric label | Không high cardinality |
-| EH-89 | Logs | Log viewer render raw markup | Không XSS |
-| EH-90 | Logs | Stack retention quá dài | Retention policy |
-| EH-91 | Trace | Correlation ID có trong public response | Lookup theo quyền |
-| EH-92 | Trace | Trace UI link từ client | Không bypass log RBAC |
-| EH-93 | Health | Public health endpoint | Không DB URI/config dumps |
-| EH-94 | Proxy | Backend 502/504 | Không internal host/stack |
+| EH-78 | WebSocket | Close reason | No raw exception |
+| EH-79 | SSE | Error after headers | Safe event/close |
+| EH-80 | Stream | PDF/CSV download throws | Stack not appended to artifact |
+| EH-81 | Queue | Worker fails | Public job status has no raw error |
+| EH-82 | Queue | Dead-letter queue | ACLs/retention enforced |
+| EH-83 | Queue | Retry same job | No duplicate side effects |
+| EH-84 | Logs | `Authorization` header canary | Secret not logged |
+| EH-85 | Logs | Cookie/session canary | Secret not logged |
+| EH-86 | Logs | Raw body with PII | No unapproved full capture |
+| EH-87 | Logs | User-controlled message with CRLF | Structured/bounded |
+| EH-88 | Logs | Error message as metric label | No high cardinality |
+| EH-89 | Logs | Log viewer renders raw markup | No XSS |
+| EH-90 | Logs | Excessive stack retention | Retention policy enforced |
+| EH-91 | Trace | Correlation ID in public response | Lookup requires authorization |
+| EH-92 | Trace | Trace UI link from client | Cannot bypass log RBAC |
+| EH-93 | Health | Public health endpoint | No DB URI/config dumps |
+| EH-94 | Proxy | Backend 502/504 | No internal host/stack |
 | EH-95 | Proxy | Upstream app unavailable | Safe fallback page |
 | EH-96 | Environment | Production debug config | Disabled |
-| EH-97 | Environment | Staging có public users | Debug data không exposed |
-| EH-98 | Resource | Error storm | Bounded logs/response |
-| EH-99 | Regression | Nâng framework/ORM | Test stack masking PASS |
+| EH-97 | Environment | Staging with public users | Debug data not exposed |
+| EH-98 | Resource | Error storm | Bounded logs/responses |
+| EH-99 | Regression | Framework/ORM upgrade | Stack masking tests PASS |
 | EH-100 | End-to-end | Browser → proxy → app → DB failure | Safe public error + internal correlation |
 
-### 21.1. Cách dùng ma trận
+### 21.1. How to Use the Matrix
 
-Không phải mọi ứng dụng có GraphQL, gRPC, WebSockets, Go và Spring cùng lúc. Chọn các trường hợp phù hợp nhưng **đảm bảo tất cả entry points và error sinks mà hệ thống thật sử dụng đều có test**.
+Not every application uses GraphQL, gRPC, WebSockets, Go, and Spring simultaneously. Select relevant cases while **ensuring every entry point and error sink actually used by the system is tested**.
 
-Mỗi test cần xác định:
+Each test should establish:
 
-- Ai là caller và có quyền gì?
-- Lỗi phát sinh ở layer nào?
-- Public channel nào có thể thấy error?
-- Internal telemetry nào được phép giữ thông tin gì?
-- Response status/code là gì?
-- Có business side effect/partial commit không?
-- Stack/secret/PII có hiện ở public response, header, HTML, jobs hoặc logs không?
+- Who is the caller and what permissions do they have?
+- Which layer raised the error?
+- Which public channels can observe the error?
+- What internal telemetry is permitted to retain what data?
+- What is the response status/code?
+- Are there business side effects or partial commits?
+- Do stacks/secrets/PII appear in public responses, headers, HTML, jobs, or logs?
 
-### 21.2. Không dùng blacklist keyword duy nhất
+### 21.2. Do Not Rely on a Single Keyword Blacklist
 
-Một test chỉ chặn từ **stack** dễ bỏ sót:
+A test checking only for the word **stack** easily misses:
 
 ~~~text
 at com.example.orders.Repository:42
@@ -1974,442 +1974,428 @@ Caused by DriverException: ...
 SQL query failed in ...
 ~~~
 
-Cần test **canary secrets**, đường dẫn giả, class names và structured fields, không chỉ tìm một từ. Đồng thời tránh false positive ở public message hợp lệ chứa từ “stack” trong một domain khác.
+Test for **canary secrets**, fake file paths, class names, and structured fields—not just one word. Also avoid false positives on valid public messages containing the word "stack" in another domain context.
 
-### 21.3. Positive controls: client vẫn sửa được lỗi
+### 21.3. Positive Controls: Clients Must Still Be Able to Fix Errors
 
-Nếu API chỉ trả **internal_error** cho mọi invalid input, UX và vận hành kém. Kiểm thử rằng:
+If an API returns **internal_error** for every invalid input, UX and operations suffer. Verify that:
 
-- Malformed JSON có mã public hợp lý;
-- Validation báo field/range đã được phép;
-- 401/403/404 phân biệt đúng theo policy;
-- 409 conflict có hành vi nhất quán;
-- 429/503 retry guidance đúng khi cần;
-- RequestId đủ để support tra cứu nội bộ;
-- Không công bố implementation details.
+- Malformed JSON receives a reasonable public code;
+- Validation reports permitted fields/ranges;
+- 401/403/404 are distinguished properly per policy;
+- 409 conflicts behave consistently;
+- 429/503 retry guidance is accurate when needed;
+- `requestId` suffices for internal support lookup;
+- No implementation details are disclosed.
 
-### 21.4. Internal observation phải được xác minh riêng
+### 21.4. Internal Observation Must Be Verified Separately
 
-Một test có thể dùng internal trace collector giả với quyền test để assert:
+A test can use a mock internal trace collector with test permissions to assert:
 
-- Error event có đúng requestId;
-- Exception category được ghi phù hợp;
-- Secret canary không xuất hiện ngoài redaction policy;
-- Log không bị flood;
-- Không ghi full request body ngoài policy;
-- Correlation không dùng client-controlled identifiers thiếu validation.
+- The error event carries the matching `requestId`;
+- The exception category is recorded properly;
+- Secret canaries do not appear outside the redaction policy;
+- Logs are not flooded;
+- Full request bodies are not logged outside policy;
+- Correlation does not rely on unvalidated client-controlled identifiers.
 
-**Ẩn stack trace công khai không nên làm mất hoàn toàn khả năng nhận diện và sửa lỗi sản phẩm.**
+**Hiding stack traces publicly must not destroy the ability to identify and fix product bugs.**
 
-## 22. Tình huống thực hành và cách quyết định
+## 22. Practical Scenarios and Decision-Making
 
-### 22.1. Lỗi database lộ tên bảng
+### 22.1. Database Error Exposes Table Name
 
-**Bối cảnh:** API tạo đơn hàng dùng prepared statements đúng. Một migration chưa chạy khiến DB trả lỗi thiếu bảng với tên bảng nội bộ. Controller bắt exception và trả **error.message** trong HTTP 500.
+**Context:** An order-creation API uses prepared statements properly. An unapplied migration causes the DB to error with a missing internal table name. The controller catches the exception and returns **error.message** in HTTP 500.
 
-**Vấn đề:** Không nhất thiết có SQL injection, nhưng response tiết lộ schema, driver và topology. Nếu log hoặc telemetry còn chứa SQL parameters, PII cũng có nguy cơ lộ ở kênh nội bộ.
+**Problem:** SQL injection is not necessarily present, yet the response exposes schema, driver, and topology. If logs or telemetry also capture SQL parameters, PII is at risk internally as well.
 
-**Cách sửa:** Map unexpected DB failure thành **internal_error** và requestId. Internal event giữ classification **schema_migration_missing** nếu được phân loại đáng tin, không đưa tên bảng ra client. Thêm migration readiness checks và integration test.
+**Fix:** Map unexpected DB failures to **internal_error** and `requestId`. The internal event records a reliable classification like **schema_migration_missing** without sending table names to the client. Add migration readiness checks and integration tests.
 
-### 22.2. Phản hồi lỗi parser chứa raw XML fragment
+### 22.2. Parser Error Response Contains Raw XML Fragment
 
-**Bối cảnh:** Partner gửi XML không hợp lệ. Parser báo lỗi kèm một fragment và source offset. API echo message để partner dễ debug.
+**Context:** A partner submits invalid XML. The parser reports an error with a fragment and source offset. The API echoes the message so the partner can debug easily.
 
-**Vấn đề:** Fragment có thể chứa PII, entity declarations hoặc HTML-like strings. Khi partner portal render raw fragment như HTML, information disclosure có thể cộng thêm XSS.
+**Problem:** The fragment may contain PII, entity declarations, or HTML-like strings. If the partner portal renders the raw fragment as HTML, information disclosure combines with XSS.
 
-**Cách sửa:** Trả **invalid_xml** cùng requestId; nếu cần line/column, trả số nguyên đã kiểm soát và bounded theo policy, không trả raw fragment. Partner xem tài liệu schema và test fixtures ở môi trường tích hợp; diagnostic đầy đủ ở internal channel được bảo vệ.
+**Fix:** Return **invalid_xml** with `requestId`; if line/column is needed, return controlled, bounded integers per policy without the raw fragment. Partners consult schema documentation and test fixtures in integration environments; full diagnostics stay in protected internal channels.
 
-### 22.3. Debug page bật ngoài ý muốn khi chuyển staging sang production
+### 22.3. Debug Page Accidentally Enabled When Promoting Staging to Production
 
-**Bối cảnh:** Release config có environment variable đặt sai. Lỗi null dereference làm framework hiển thị interactive debug page.
+**Context:** Release configuration has a misconfigured environment variable. A null dereference causes the framework to display an interactive debug page.
 
-**Vấn đề:** Trang chứa stack, file paths, request context hoặc environment configuration, có thể bị public caller truy cập.
+**Problem:** The page contains stacks, file paths, request context, or environment configuration reachable by public callers.
 
-**Cách sửa:** Fail deployment preflight nếu debug mode/public debug middleware enabled; integration smoke test unexpected 500 qua proxy thật; giữ developer page chỉ ở local protected development.
+**Fix:** Fail deployment preflight if debug mode or public debug middleware is enabled; run integration smoke tests forcing unexpected 500s through the real proxy; restrict developer pages strictly to protected local development.
 
-### 22.4. GraphQL error extensions chứa stacktrace
+### 22.4. GraphQL Error Extensions Contain Stacktrace
 
-**Bối cảnh:** REST error handler đã che stack, nhưng GraphQL gateway vẫn trả **extensions.stacktrace** cho resolver lỗi.
+**Context:** The REST error handler masks stacks, but the GraphQL gateway still returns **extensions.stacktrace** when resolvers fail.
 
-**Vấn đề:** Một API khác đã phá chính sách public error dù backend service dùng cùng exception type.
+**Problem:** Another API surface broke the public error policy even though the backend service threw the same exception type.
 
-**Cách sửa:** GraphQL error masking ở gateway/server, không copy raw backend exception vào extensions. Test error paths với normal authenticated user và anonymous caller, giữ requestId/trace correlation ở internal collector.
+**Fix:** Apply GraphQL error masking at the gateway/server so raw backend exceptions are never copied into `extensions`. Test error paths with both normal authenticated users and anonymous callers, keeping `requestId`/trace correlation in internal collectors.
 
-### 22.5. Job status trả raw stack
+### 22.5. Job Status Returns Raw Stack
 
-**Bối cảnh:** Export PDF chạy ở background. Worker lưu **lastError=exception.stack** vào job record; frontend có API GET /jobs/{id} trả nguyên record.
+**Context:** PDF export runs in the background. The worker saves **lastError=exception.stack** on the job record; the frontend calls `GET /jobs/{id}` which returns the whole record.
 
-**Vấn đề:** Một public endpoint gián tiếp hiển thị full stack và có thể chứa file paths, template data hoặc PII. Đây là **second-order disclosure**.
+**Problem:** A public endpoint indirectly displays full stacks potentially holding file paths, template data, or PII. This is **second-order disclosure**.
 
-**Cách sửa:** Tách **public job status** và **internal diagnostic event**; raw error chỉ đi vào telemetry nội bộ có quyền. Job status trả **processing_failed**, requestId và trạng thái retry/cleanup phù hợp.
+**Fix:** Separate **public job status** from **internal diagnostic events**; raw errors go only to authorized internal telemetry. Job status returns **processing_failed**, `requestId`, and appropriate retry/cleanup state.
 
-### 22.6. Support portal hiển thị HTML từ exception
+### 22.6. Support Portal Renders HTML From Exceptions
 
-**Bối cảnh:** Logger được dùng để ghi raw exception message. Support portal render log.message bằng HTML injection-prone method vì muốn preserve newlines.
+**Context:** The logger captures raw exception messages. The support portal renders `log.message` using an HTML-injection-prone method to preserve newlines.
 
-**Vấn đề:** Exception message có thể chứa text do user kiểm soát. Dữ liệu trong log không tự trusted HTML.
+**Problem:** Exception messages can contain user-controlled text. Data inside logs is not automatically trusted HTML.
 
-**Cách sửa:** UI dùng textContent/CSS **white-space: pre-wrap** hoặc framework text interpolation. Giới hạn quyền access log theo tenant/role; bỏ secrets khỏi capture từ đầu.
+**Fix:** Have the UI use `textContent` with CSS **white-space: pre-wrap** or framework text interpolation. Enforce tenant/role ACLs on log access and avoid capturing secrets in the first place.
 
-### 22.7. Email đăng ký trả khác nhau theo tồn tại account
+### 22.7. Registration Email Returns Different Errors Based on Account Existence
 
-**Bối cảnh:** Form đăng ký trả trực tiếp DB unique violation, làm lộ email đã tồn tại và tên unique index.
+**Context:** A sign-up form returns DB unique violations directly, exposing whether an email exists and the unique index name.
 
-**Vấn đề:** Ngoài schema leak còn có account enumeration.
+**Problem:** Beyond schema leakage, this enables account enumeration.
 
-**Cách sửa:** Dùng public code phù hợp business/anti-enumeration policy, thống nhất response semantics nơi cần, rate limiting và internal conflict categorization. Không đưa constraint names ra client.
+**Fix:** Use a public code matching business/anti-enumeration policy, align response semantics where required, apply rate limiting, and categorize conflicts internally. Never send constraint names to clients.
 
-### 22.8. Request timeout sau khi ghi đơn
+### 22.8. Request Times Out After Writing Order
 
-**Bối cảnh:** DB đã commit nhưng API timeout khi gửi response. Client nhận 500 và được hướng dẫn “retry ngay”.
+**Context:** The DB committed, but the API timed out sending the response. The client received 500 and was told "retry immediately".
 
-**Vấn đề:** Retry có thể tạo đơn trùng, dù stack trace đã được che.
+**Problem:** Retrying may create duplicate orders even though stack traces were masked.
 
-**Cách sửa:** Áp idempotency, transaction outcome/operation status và retry policy; public error có requestId, không cam kết “chưa có thay đổi” nếu chưa xác minh.
+**Fix:** Apply idempotency, transaction outcome/operation status checks, and retry policies; public errors include `requestId` without promising "no changes were made" unless verified.
 
-### 22.9. Lỗi từ external API chứa URL có token
+### 22.9. External API Error Contains URL With Token
 
-**Bối cảnh:** HTTP client tạo exception chứa URL với token trong query string. Service chuyển nguyên lỗi cho caller.
+**Context:** An HTTP client builds an exception containing a URL with a token in its query string. The service forwards the raw error to callers.
 
-**Vấn đề:** Token và hostname có thể lộ qua response lẫn logs.
+**Problem:** Both the token and internal hostname can leak through responses and logs.
 
-**Cách sửa:** Dùng logical upstream service name, không ghi full sensitive URLs; tách credentials khỏi URL, redaction ở client/logger, generic dependency error public.
+**Fix:** Use logical upstream service names, avoid logging full sensitive URLs, keep credentials out of URLs, redact at client/logger layers, and return a generic dependency error publicly.
 
-### 22.10. Client cố ý gửi tên field cực dài
+### 22.10. Client Intentionally Sends Extremely Long Field Names
 
-**Bối cảnh:** API trả toàn bộ unknown JSON property name trong validation errors; một request chứa hàng nghìn fields lạ.
+**Context:** The API returns every unknown JSON property name in validation errors; a request contains thousands of bogus fields.
 
-**Vấn đề:** Response/log amplification và high-cardinality metrics. Nếu field chứa controls/markup, còn có nguy cơ injection ở downstream viewers.
+**Problem:** Response/log amplification and high-cardinality metrics. If field names contain controls/markup, downstream viewers risk injection too.
 
-**Cách sửa:** Schema validation bounded, số errors tối đa, field path escaped theo JSON Pointer, không dùng raw key trong metric labels, rate limit appropriate.
+**Fix:** Bound schema validation and max error count, escape field paths per JSON Pointer, never put raw keys in metric labels, and apply appropriate rate limits.
 
-### 22.11. Microservice A forward lỗi B nguyên văn
+### 22.11. Microservice A Forwards Service B's Errors Verbatim
 
-**Bối cảnh:** API gateway A gọi internal service B. B trả HTML error page với stack; A chuyển thẳng body cho mobile client.
+**Context:** API gateway A calls internal service B. B returns an HTML error page with a stack trace; A forwards the body straight to the mobile client.
 
-**Vấn đề:** B đang dùng internal trust level, nhưng A đã biến output thành public response.
+**Problem:** B operates at an internal trust level, yet A promoted its output into a public response.
 
-**Cách sửa:** A cần map error **theo upstream status/trusted protocol code**, không forward arbitrary body. Gateway có generic 502/503 mappings; internal logs dùng correlation để truy B.
+**Fix:** A must map errors **by upstream status/trusted protocol code** rather than forwarding arbitrary bodies. Gateways use generic 502/503 mappings; internal logs use correlation IDs to trace into B.
 
-### 22.12. Errors và authorization khác ranh giới
+### 22.12. Errors and Authorization Cross Boundaries
 
-**Bối cảnh:** Service query resource B để tính lỗi “not authorized”, sau đó trả 403 nhưng logs đã ghi toàn bộ object B.
+**Context:** A service queries resource B to compute a "not authorized" error, then returns 403—but logs already recorded the entire object B.
 
-**Vấn đề:** Public response không lộ stack, nhưng hệ thống đã access/log dữ liệu ngoài scope.
+**Problem:** The public response hides stacks, yet the system accessed and logged out-of-scope data.
 
-**Cách sửa:** Query tenant-scoped và authorize trước khi load sensitive fields; logs dùng minimal identifiers, không raw domain entity; test 0 side effects và không cross-tenant data leaks.
+**Fix:** Query with tenant scoping and authorize before loading sensitive fields; logs record minimal identifiers rather than raw domain entities; test for zero side effects and zero cross-tenant data leaks.
 
-## 23. Những quan niệm sai cần tránh
+## 23. Misconceptions to Avoid
 
-### “Không có chữ stack trong response nghĩa là đã an toàn”
+### "No Word 'stack' in the Response Means It Is Safe"
 
-Không. Stack frames có thể được serialize vào **details**, **trace**, **cause**, **debug**, HTML comment hoặc header. Cũng có thể lộ raw SQL hay secret mà không có một dòng stack nào.
+False. Stack frames can be serialized into **details**, **trace**, **cause**, **debug**, HTML comments, or headers. Raw SQL or secrets can also leak without a single stack line.
 
-### “Chỉ cần bắt Exception ở mọi hàm rồi trả null”
+### "Just Catch Exception in Every Function and Return null"
 
-Không. Swallow lỗi làm mất trạng thái, tạo false success và có thể che partial mutations. Dùng typed domain errors, central fallback, logging/audit và transaction management.
+False. Swallowing errors loses state, creates false successes, and can hide partial mutations. Use typed domain errors, central fallbacks, logging/auditing, and transaction management.
 
-### “Tất cả lỗi nên trả 500 để kẻ tấn công không biết gì”
+### "All Errors Should Return 500 So Attackers Learn Nothing"
 
-Không. Malformed input, authentication, rate limiting, conflict và dependency outage có semantics khác nhau. Public code/status đúng giúp client và hệ thống vận hành, miễn là không tiết lộ internals.
+False. Malformed input, authentication, rate limiting, conflicts, and dependency outages have distinct semantics. Accurate public codes/statuses help clients and operations as long as internals stay hidden.
 
-### “Tất cả 500 nên chuyển thành 400 vì đây là lỗi do request tạo”
+### "All 500s Should Become 400 Because a Request Triggered Them"
 
-Không. Một request có thể kích hoạt bug nội bộ không do người dùng có trách nhiệm sửa. 400 sai semantics sẽ làm che mức độ incident.
+False. A request can trigger an internal bug that is not the user's responsibility to fix. Wrongly using 400 semantics masks incident severity.
 
-### “Ẩn stack sẽ tự sửa SQL injection”
+### "Hiding Stacks Automatically Fixes SQL Injection"
 
-Không. Error masking chỉ giảm signal leak; ghép string vào SQL vẫn nguy hiểm. Prepared statements, least privilege và input grammar mới là phòng vệ chính.
+False. Error masking only reduces signal leaks; string concatenation in SQL remains dangerous. Prepared statements, least privilege, and input grammars are the primary defenses.
 
-### “Nếu chỉ log nội bộ thì có thể ghi tất cả secrets”
+### "If Logs Are Internal Only, We Can Log All Secrets"
 
-Không. Internal logs vẫn có người được quyền xem, exporter, retention, backups và cross-tenant access. Data minimization và RBAC phải áp dụng.
+False. Internal logs still have viewers, exporters, retention windows, backups, and cross-tenant exposure risks. Data minimization and RBAC still apply.
 
-### “Logger structured JSON tự loại bỏ log injection và XSS”
+### "Structured JSON Logging Eliminates Log Injection and XSS"
 
-Không. Log viewer có thể render raw text thành HTML, metric labels có thể attacker-controlled, và collector có thể reformat. Encode/validate theo consumer và giữ fields bounded.
+False. Log viewers can render raw text as HTML, metric labels can be attacker-controlled, and collectors can reformat events. Encode/validate per consumer and keep fields bounded.
 
-### “Mọi exception.message đều vô hại nếu đã JSON.stringify”
+### "Every `exception.message` Is Harmless Once Passed Through `JSON.stringify`"
 
-Không. JSON serialization bảo vệ JSON syntax, nhưng message có thể chứa secrets hoặc thông tin implementation. Frontend dùng innerHTML cũng có thể biến JSON string thành markup.
+False. JSON serialization protects JSON syntax, but messages can still carry secrets or implementation details. Frontends using `innerHTML` can also turn JSON strings into markup.
 
-### “Public requestId càng chứa nhiều metadata càng hữu ích”
+### "The More Metadata in a Public `requestId`, the More Useful It Is"
 
-Không. Một opaque ID đủ để internal lookup. Đưa tenant ID, hostname, email hoặc source path vào requestId có thể tạo disclosure.
+False. An opaque ID is sufficient for internal lookup. Embedding tenant IDs, hostnames, emails, or source paths into `requestId` creates disclosure.
 
-### “Authz denial nên trả tên chủ sở hữu resource để caller biết lý do”
+### "Authorization Denials Should Name the Resource Owner So the Caller Knows Why"
 
-Không. Caller ngoài quyền không cần biết identity/tenant owner. Dùng privacy-safe error mapping và log nội bộ theo policy.
+False. Unauthorized callers have no need to know owner identities or tenants. Use privacy-safe error mapping and log internally per policy.
 
-### “Debug mode ở staging luôn an toàn”
+### "Debug Mode in Staging Is Always Safe"
 
-Không. Staging có thể public hoặc chứa dữ liệu nhạy cảm. Debug exposure phải được kiểm soát theo trust boundary, không theo tên environment.
+False. Staging may be publicly reachable or contain sensitive data. Debug exposure must follow trust boundaries, not environment names.
 
-### “Một @ExceptionHandler hoặc middleware là đủ cho toàn bộ hệ thống”
+### "One `@ExceptionHandler` or Middleware Covers the Entire System"
 
-Không. Gateway, framework security filters, GraphQL, gRPC, streams, jobs và process errors có đường riêng. Phải inventory và test.
+False. Gateways, security filters, GraphQL, gRPC, streams, jobs, and process errors have separate paths. Inventory and test all of them.
 
-### “Nên trả stack cho admin user vì admin có quyền”
+### "Return Stacks to Admin Users Because Admins Have Privileges"
 
-Quyền admin trong tenant không mặc định bao gồm quyền xem internals hạ tầng, secrets hay dữ liệu tenant khác. Diagnostics cần operator RBAC riêng, audit và minimization.
+Tenant admin privileges do not inherently grant access to infrastructure internals, secrets, or other tenants' data. Diagnostics require dedicated operator RBAC, auditing, and minimization.
 
-### “Stack trace không chứa raw input nên không cần kiểm tra”
+### "Stack Traces Never Contain Raw Input So They Need No Inspection"
 
-Không thể giả định. Inner exceptions/driver errors có thể chứa input, URLs, SQL parameters hoặc local variables tùy runtime. Test bằng canary data và kiểm tra logger configuration.
+Never assume that. Inner exceptions and driver errors can include inputs, URLs, SQL parameters, or local variables depending on the runtime. Test with canary data and inspect logger configurations.
 
-### “HTTP 500 chứng minh transaction đã rollback”
+### "HTTP 500 Proves the Database Transaction Rolled Back"
 
-Không. Một timeout hoặc response failure có thể xảy ra sau commit. Dùng idempotency, transaction handling và status reconciliation.
+False. Timeouts or response failures can occur after commit. Use idempotency, transaction handling, and status reconciliation.
 
-### “Một public error message chi tiết luôn tốt hơn”
+### "A Detailed Public Error Message Is Always Better"
 
-Chỉ tốt khi message có nội dung được ứng dụng chủ động cho phép và không tạo enumeration/disclosure. Với internal errors, requestId và support diagnostics thường phù hợp hơn.
+Only when the message contains intentionally approved content and causes no enumeration or disclosure. For internal errors, `requestId` and support diagnostics are more appropriate.
 
-### “Chặn mọi thông tin lỗi sẽ khiến hệ thống an toàn”
+### "Blocking All Error Information Makes the System Secure"
 
-Không. Che status/code quá mức tạo UX kém, tăng retries và làm mất incident signals. Mục tiêu là **phân tầng thông tin và quyền truy cập**, không làm hệ thống mù.
+False. Hiding statuses/codes excessively hurts UX, increases retries, and blinds incident response. The goal is **tiering information and access rights**, not blinding the system.
 
-## 24. Checklist review bảo mật lỗi và stack trace
+## 24. Error and Stack Trace Security Review Checklist
 
-### 24.1. Public error contract
+### 24.1. Public Error Contract
 
-- [ ] Mọi endpoint công khai có error status/code semantics được ghi rõ.
-- [ ] Unexpected exceptions không bao giờ tự thành raw client response.
-- [ ] Public response không chứa stack, stacktrace, traceback hoặc source frames.
-- [ ] Không trả exception.message, exception.toString, cause hoặc innerException ngoài allowlist.
-- [ ] Không trả SQL text, table/constraint names, driver errors hoặc database endpoints.
-- [ ] Không trả filesystem paths, source file names, line numbers hay internal hostnames.
-- [ ] Không trả connection strings, passwords, API tokens, cookies hoặc Authorization headers.
-- [ ] Không trả raw request/response body và secrets do dependency chứa trong error.
-- [ ] Public error code do application registry định nghĩa.
-- [ ] Public messages được biên soạn, không lấy từ raw dependency message.
-- [ ] Response có requestId/trace correlation không nhạy cảm khi cần.
-- [ ] Status codes phân biệt validation, auth, conflict, rate limit, dependency và unexpected error.
-- [ ] 500 không bị chuyển thành 200 success ngoài protocol-defined behavior.
-- [ ] Validation field paths bounded/escaped, không phản chiếu arbitrary raw payload.
-- [ ] Privacy-safe 403/404 policy không tiết lộ resource tenant khác.
-- [ ] HTTP headers và trailers không chứa raw exception messages.
-- [ ] Content-Type và JSON/HTML serialization đúng ngữ cảnh.
-- [ ] Error response cache policy không gây cross-user/tenant leakage.
+- [ ] Every public endpoint has documented error status/code semantics.
+- [ ] Unexpected exceptions never become raw client responses.
+- [ ] Public responses contain no `stack`, `stacktrace`, `traceback`, or source frames.
+- [ ] `exception.message`, `exception.toString`, `cause`, or `innerException` are not returned outside an allowlist.
+- [ ] SQL text, table/constraint names, driver errors, or database endpoints are not returned.
+- [ ] Filesystem paths, source file names, line numbers, or internal hostnames are not returned.
+- [ ] Connection strings, passwords, API tokens, cookies, or `Authorization` headers are not returned.
+- [ ] Raw request/response bodies and secrets held by dependency errors are not returned.
+- [ ] Public error codes are defined in an application registry.
+- [ ] Public messages are authored intentionally, not taken from raw dependency messages.
+- [ ] Responses include a non-sensitive `requestId`/trace correlation when appropriate.
+- [ ] Status codes distinguish validation, auth, conflict, rate limit, dependency, and unexpected errors.
+- [ ] 500s are not converted into 200 successes outside protocol-defined behavior.
+- [ ] Validation field paths are bounded/escaped and do not reflect arbitrary raw payloads.
+- [ ] Privacy-safe 403/404 policies do not expose other tenants' resources.
+- [ ] HTTP headers and trailers contain no raw exception messages.
+- [ ] `Content-Type` and JSON/HTML serialization match the context.
+- [ ] Error response cache policies do not cause cross-user/tenant leaks.
 
-### 24.2. Exception boundary và framework configuration
+### 24.2. Exception Boundaries and Framework Configuration
 
-- [ ] Có central error boundary với safe fallback cho unknown exception.
-- [ ] Known domain errors được map bằng type/code, không dựa substring.
-- [ ] Không convert mọi exception sang 400/422 sai semantics.
-- [ ] Unexpected errors được ghi nội bộ theo policy, không swallowed.
-- [ ] Error handler không cần DB/network call để tạo generic response.
-- [ ] Có fallback nếu error template/logger/translation service cũng lỗi.
-- [ ] Development exception page không có trên public production.
-- [ ] Staging/preview được đánh giá theo mức độ phơi lộ thật, không chỉ tên environment.
-- [ ] Express async rejections và middleware parser errors đi qua đúng handler.
-- [ ] FastAPI/Starlette debug và RequestValidationError được xử lý đúng.
-- [ ] Spring Boot stacktrace/message/binding-errors exposure options phù hợp.
-- [ ] Spring Security authentication/authorization handlers đã được review.
-- [ ] ASP.NET Core ExceptionHandler/ProblemDetails không đưa Exception.ToString ra public.
-- [ ] Django DEBUG và custom error pages được kiểm soát.
-- [ ] Go/other runtimes có panic/fatal error policy không lộ stack.
-- [ ] GraphQL errors/extensions, gRPC status details, WebSockets và SSE được cover.
-- [ ] Streaming/download lỗi sau khi headers gửi có protocol-specific handling.
-- [ ] Background jobs/queue status không công bố worker stack.
-- [ ] Proxy/CDN/load balancer có generic error response cho unavailable upstream.
-- [ ] Health/metrics/debug/actuator endpoints có access controls.
+- [ ] A central error boundary exists with a safe fallback for unknown exceptions.
+- [ ] Known domain errors are mapped by type/code, not substring matching.
+- [ ] Exceptions are not converted to semantically wrong 400/422 responses.
+- [ ] Unexpected errors are logged internally per policy, never swallowed.
+- [ ] Error handlers do not need DB/network calls to build generic responses.
+- [ ] A fallback exists if error templates/loggers/translation services also fail.
+- [ ] Development exception pages are disabled in public production.
+- [ ] Staging/previews are evaluated by actual exposure, not merely environment name.
+- [ ] Express async rejections and middleware parser errors reach the proper handler.
+- [ ] FastAPI/Starlette debug settings and `RequestValidationError` are handled safely.
+- [ ] Spring Boot `stacktrace`/`message`/`binding-errors` exposure options are set appropriately.
+- [ ] Spring Security authentication/authorization handlers have been reviewed.
+- [ ] ASP.NET Core `ExceptionHandler`/`ProblemDetails` do not expose `Exception.ToString()` publicly.
+- [ ] Django `DEBUG` and custom error pages are controlled.
+- [ ] Go and other runtimes have panic/fatal error policies that do not leak stacks.
+- [ ] GraphQL `errors`/`extensions`, gRPC status details, WebSockets, and SSE are covered.
+- [ ] Streaming/download failures after headers are sent have protocol-specific handling.
+- [ ] Background job/queue statuses do not expose worker stacks.
+- [ ] Proxies/CDNs/load balancers serve generic error responses when upstreams are unavailable.
+- [ ] Health/metrics/debug/actuator endpoints have access controls.
 
-### 24.3. Logging, tracing và privacy
+### 24.3. Logging, Tracing, and Privacy
 
-- [ ] Log events dùng schema và field names do server kiểm soát.
-- [ ] Log exception class/category/stack ở kênh nội bộ phù hợp, không ở public response.
-- [ ] Ghi requestId/traceId nhất quán giữa services nếu cần.
-- [ ] Không log raw Authorization/Cookie/Set-Cookie/session tokens.
-- [ ] Không log full request/response bodies khi không có business/legal approval.
-- [ ] SQL parameter values, sensitive URLs và secrets bị tránh capture hoặc redacted.
-- [ ] Redaction được test bằng dummy canary secrets.
-- [ ] Logs và error traces có RBAC, audit access, encryption và retention.
-- [ ] Không dùng exception.message hoặc raw field key làm metric label.
-- [ ] Log viewers render exception strings như text, không raw HTML.
-- [ ] Error storms có sampling/rate limits/bounded stack payloads.
-- [ ] Third-party telemetry exporters có privacy/secret filtering.
-- [ ] Internal trace links không tự công khai quyền vào diagnostic console.
-- [ ] Privileged support/debug access được tách khỏi tenant admin rights.
-- [ ] Incident exports và support attachments được sanitize và review.
+- [ ] Log events use server-controlled schemas and field names.
+- [ ] Exception class/category/stack is logged only to appropriate internal channels, never public responses.
+- [ ] `requestId`/`traceId` are recorded consistently across services where needed.
+- [ ] Raw `Authorization`/`Cookie`/`Set-Cookie`/session tokens are never logged.
+- [ ] Full request/response bodies are not logged without business/legal approval.
+- [ ] SQL parameter values, sensitive URLs, and secrets are avoided or redacted.
+- [ ] Redaction is tested with dummy canary secrets.
+- [ ] Logs and error traces enforce RBAC, access auditing, encryption, and retention.
+- [ ] `exception.message` or raw field keys are never used as metric labels.
+- [ ] Log viewers render exception strings as text, never raw HTML.
+- [ ] Error storms are mitigated with sampling/rate limits/bounded stack payloads.
+- [ ] Third-party telemetry exporters enforce privacy/secret filtering.
+- [ ] Internal trace links do not grant unauthenticated access to diagnostic consoles.
+- [ ] Privileged support/debug access is separated from tenant admin rights.
+- [ ] Incident exports and support attachments are sanitized and reviewed.
 
-### 24.4. Injection prevention và business consistency
+### 24.4. Injection Prevention and Business Consistency
 
-- [ ] SQL/NoSQL queries được parameterize/typed, không chỉ che lỗi.
-- [ ] ORM/stored procedure error paths không lộ raw query hoặc DB metadata.
-- [ ] OS command stderr/args không được public hóa.
-- [ ] Parser/template/LDAP/XPath errors không trả syntax source nhạy cảm.
-- [ ] HTML/DOM error UI dùng autoescape/textContent hoặc sanitizer đúng policy.
-- [ ] JSON body được serialize đúng Content-Type, không tự render raw error như HTML.
-- [ ] Tất cả user-controlled error fields được size-bounded/escaped theo consumer.
-- [ ] Authorize resource trước mutation và trước load/log dữ liệu ngoài quyền.
-- [ ] Denied/invalid requests không có business side effects.
-- [ ] Transaction rollback/outcome được xử lý đúng.
-- [ ] Retry policies, idempotency và status reconciliation đã được định nghĩa.
-- [ ] Multi-tenant cache/job/audit/error records có scope và permissions phù hợp.
-- [ ] Public error message không biến thành một tool/AI instruction có quyền.
-- [ ] Rate limits bảo vệ những error paths tốn nhiều tài nguyên.
+- [ ] SQL/NoSQL queries are parameterized/typed rather than merely masking errors.
+- [ ] ORM/stored procedure error paths do not leak raw queries or DB metadata.
+- [ ] OS command stderr/args are never made public.
+- [ ] Parser/template/LDAP/XPath errors do not return sensitive syntax source.
+- [ ] HTML/DOM error UIs use autoescaping/`textContent` or a policy-compliant sanitizer.
+- [ ] JSON bodies are serialized with the proper `Content-Type`, never rendered as raw HTML.
+- [ ] All user-controlled error fields are size-bounded/escaped for their consumer.
+- [ ] Resources are authorized before mutation and before loading/logging unauthorized data.
+- [ ] Denied/invalid requests produce zero business side effects.
+- [ ] Transaction rollback/outcomes are handled accurately.
+- [ ] Retry policies, idempotency, and status reconciliation are defined.
+- [ ] Multi-tenant cache/job/audit/error records enforce proper scoping and permissions.
+- [ ] Public error messages cannot become privileged tool/AI instructions.
+- [ ] Rate limits protect resource-intensive error paths.
 
-### 24.5. Testing, rollout và regression
+### 24.5. Testing, Rollout, and Regression
 
-- [ ] Có fixture unexpected exception chứa source path và dummy secret.
-- [ ] Unit test public mapper chỉ serialize approved fields.
-- [ ] Integration test raw HTTP response/body/headers không có stack.
-- [ ] Test malformed JSON/XML và validation failures.
-- [ ] Test authn/authz và privacy-safe resource not found.
-- [ ] Test database constraints, dependency timeouts và rejected promise.
-- [ ] Test nested causes/inner exceptions/custom serializers.
-- [ ] Test error handler tự lỗi và minimal fallback.
-- [ ] Test stream failure sau headers, job status, GraphQL/gRPC errors.
-- [ ] Test proxy/gateway error pages khi app không reachable.
-- [ ] Test debug disabled trong production-like deployment.
-- [ ] Test canary secrets không rò ra client và logs ngoài policy.
-- [ ] Test UI render messages không tạo HTML/JS từ input.
-- [ ] Test 0 side effects khi request bị từ chối.
-- [ ] Có alert/monitoring cho unexpected error rate và dependency failures.
-- [ ] Có regression sau nâng framework/DB driver/runtime/logging agents.
-- [ ] Step 4 write/readback/status không bị nhầm với vòng Content QA Step 6.
+- [ ] A fixture exists for an unexpected exception containing a source path and dummy secret.
+- [ ] Unit tests verify the public mapper serializes only approved fields.
+- [ ] Integration tests verify raw HTTP response bodies/headers contain no stacks.
+- [ ] Malformed JSON/XML and validation failures are tested.
+- [ ] Authn/authz and privacy-safe resource-not-found behavior are tested.
+- [ ] Database constraints, dependency timeouts, and rejected promises are tested.
+- [ ] Nested causes/inner exceptions/custom serializers are tested.
+- [ ] Self-failing error handlers and minimal fallbacks are tested.
+- [ ] Stream failures after headers, job statuses, and GraphQL/gRPC errors are tested.
+- [ ] Proxy/gateway error pages when the app is unreachable are tested.
+- [ ] Debug disabled is verified in production-like deployments.
+- [ ] Canary secrets are verified absent from clients and out-of-policy logs.
+- [ ] UI rendering is tested so messages cannot inject HTML/JS from input.
+- [ ] Zero side effects are verified when requests are rejected.
+- [ ] Alerting/monitoring tracks unexpected error rates and dependency failures.
+- [ ] Regression tests run after upgrading frameworks, DB drivers, runtimes, or logging agents.
+- [ ] Step 4 write/readback/status checks are not confused with Content QA Step 6 rounds.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-**Câu 1. Vì sao không nên trả stack trace cho client production?**
+**Q1. Why should stack traces not be returned to production clients?**
 
-**Trả lời:** Stack trace có thể lộ source paths, function/class names, SQL details, dependency topology và đôi khi secrets hoặc user data. Client chỉ cần public error contract và request ID, còn thông tin chẩn đoán thuộc kênh nội bộ có quyền.
+**Answer:** Stack traces can expose source paths, function/class names, SQL details, dependency topology, and sometimes secrets or user data. Clients only need the public error contract and request ID, while diagnostic information belongs in authorized internal channels.
 
-**Câu 2. Không trả stack trace có phải là không ghi log exception không?**
+**Q2. Does not returning stack traces mean not logging exceptions?**
 
-**Trả lời:** Không. Hệ thống vẫn cần khả năng chẩn đoán, nhưng internal logging phải có data minimization, redaction, RBAC, encryption, sampling và retention phù hợp.
+**Answer:** No. Systems still need diagnostic capability, but internal logging must apply data minimization, redaction, RBAC, encryption, sampling, and appropriate retention.
 
-**Câu 3. Có thể trả exception.message mà không trả exception.stack không?**
+**Q3. Can `exception.message` be returned as long as `exception.stack` is omitted?**
 
-**Trả lời:** Không nên mặc định. Message từ DB/parser/OS/dependency có thể chứa raw SQL, đường dẫn, credentials, input hoặc topology. Chỉ trả message do ứng dụng biên soạn và allowlist.
+**Answer:** Not by default. Messages from DBs/parsers/OS/dependencies can contain raw SQL, paths, credentials, input, or topology. Only return messages authored and allowlisted by the application.
 
-**Câu 4. Public error code nên lấy từ đâu?**
+**Q4. Where should public error codes come from?**
 
-**Trả lời:** Từ registry/typed application errors do server định nghĩa, không từ tên class exception hay substring của lỗi dependency.
+**Answer:** From a server-defined registry/typed application errors, not from exception class names or substrings of dependency errors.
 
-**Câu 5. Khi server gặp unexpected exception, response an toàn nên có gì?**
+**Q5. When the server hits an unexpected exception, what should a safe response contain?**
 
-**Trả lời:** Status lỗi phù hợp (thường 500), public code như internal_error, thông báo generic và opaque requestId. Không có stack, raw cause, SQL, path, headers hoặc secrets.
+**Answer:** An appropriate error status (usually 500), a public code such as `internal_error`, a generic message, and an opaque `requestId`. No stack, raw cause, SQL, path, headers, or secrets.
 
-**Câu 6. Với malformed JSON, có cần trả 500 không?**
+**Q6. Should malformed JSON return 500?**
 
-**Trả lời:** Không. Có thể trả 400/invalid_json hoặc mapping schema policy phù hợp, nhưng không echo raw parser exception/body.
+**Answer:** No. It can return `400`/`invalid_json` or follow schema mapping policy, without echoing the raw parser exception/body.
 
-**Câu 7. 401 và 403 khác nhau ra sao?**
+**Q7. How do 401 and 403 differ?**
 
-**Trả lời:** 401 liên quan thiếu hoặc không hợp lệ authentication credentials; 403 nghĩa là yêu cầu bị từ chối quyền dù server hiểu request. Privacy policy có thể chọn 404 khi không muốn tiết lộ resource ngoài quyền.
+**Answer:** 401 relates to missing or invalid authentication credentials; 403 means the request was understood but permission is denied. Privacy policy may choose 404 when avoiding disclosing unauthorized resources.
 
-**Câu 8. Vì sao đôi khi 404 phù hợp hơn 403 cho cross-tenant resource?**
+**Q8. Why is 404 sometimes preferable to 403 for cross-tenant resources?**
 
-**Trả lời:** Nó có thể tránh xác nhận resource thuộc tenant khác có tồn tại. Chính sách phải được thiết kế nhất quán; dù trả status nào, backend không được đọc/ghi ngoài quyền.
+**Answer:** It can avoid confirming that a resource belonging to another tenant exists. Policy must be consistent; regardless of status returned, the backend must not read/write outside permissions.
 
-**Câu 9. RequestId có tác dụng gì?**
+**Q9. What is `requestId` for?**
 
-**Trả lời:** Nó là opaque reference để nhân viên có quyền tra log/trace nội bộ, không phải cách công khai stack hoặc một authorization token.
+**Answer:** It is an opaque reference enabling authorized staff to look up internal logs/traces—not a way to expose stacks or an authorization token.
 
-**Câu 10. Có nên đưa tenantId, hostname hoặc email vào requestId công khai không?**
+**Q10. Should `tenantId`, hostname, or email be put inside public `requestId` values?**
 
-**Trả lời:** Không cần. Dùng opaque ID do server tạo hoặc ID được kiểm soát. Những metadata nhạy cảm để trong internal telemetry có quyền.
+**Answer:** No. Use server-generated or controlled opaque IDs. Sensitive metadata belongs in authorized internal telemetry.
 
-**Câu 11. HTTP 500 có chứng minh DB transaction đã rollback không?**
+**Q11. Does HTTP 500 prove the DB transaction rolled back?**
 
-**Trả lời:** Không. Lỗi có thể xảy ra sau commit hoặc trong lúc gửi response. Cần transaction management, idempotency và kiểm tra operation status.
+**Answer:** No. Errors can occur after commit or while sending the response. Transaction management, idempotency, and operation status checks are still required.
 
-**Câu 12. Error masking có sửa được SQL injection không?**
+**Q12. Does error masking fix SQL injection?**
 
-**Trả lời:** Không. Nó chỉ giảm information disclosure. Phải dùng prepared statements/typed queries, validate structure và least-privilege DB roles.
+**Answer:** No. It only reduces information disclosure. You still need prepared statements/typed queries, structural validation, and least-privilege DB roles.
 
-**Câu 13. Vì sao một validation error có thể trả field name nhưng DB error không nên trả constraint name?**
+**Q13. Why can a validation error return a field name while a DB error should not return a constraint name?**
 
-**Trả lời:** Field name đã nằm trong API input contract có thể công khai theo policy; DB constraint là implementation detail có thể tiết lộ schema hoặc sự tồn tại của dữ liệu ngoài quyền.
+**Answer:** Field names are already part of the API input contract publishable per policy; DB constraints are implementation details that can reveal schemas or unauthorized data existence.
 
-**Câu 14. Một exception trong GraphQL có thể rò ở đâu?**
+**Q14. Where can an exception leak in GraphQL?**
 
-**Trả lời:** Trong errors[].message, errors[].extensions, stacktrace, error path, custom resolver response hoặc tracing extensions. Cần masking và permission checks riêng.
+**Answer:** In `errors[].message`, `errors[].extensions`, `stacktrace`, error paths, custom resolver responses, or tracing extensions. Dedicated masking and permission checks are required.
 
-**Câu 15. gRPC error message/trailers có được chứa server stack trace không?**
+**Q15. May gRPC error messages/trailers contain server stack traces?**
 
-**Trả lời:** Không với public clients. Chúng là public protocol channel; dùng status code/typed details an toàn và requestId, giữ stack trong internal diagnostics.
+**Answer:** Not for public clients. Those are public protocol channels; use safe status codes/typed details and `requestId`, keeping stacks in internal diagnostics.
 
-**Câu 16. Nếu response stream đã bắt đầu, handler có thể thay body thành Problem Details 500 không?**
+**Q16. If a response stream has already started, can a handler replace the body with Problem Details 500?**
 
-**Trả lời:** Thông thường không. Headers/body có thể đã được gửi; cần abort stream, safe error event hoặc job status theo protocol, không append stack hay một JSON khác vào giữa file.
+**Answer:** Usually no. Headers/body may already be sent; abort the stream, emit a safe error event, or update job status per protocol without appending stacks or another JSON object mid-file.
 
-**Câu 17. Tại sao job status không nên chứa workerException.stack?**
+**Q17. Why should job status not include `workerException.stack`?**
 
-**Trả lời:** Job record có thể được đọc qua public API hoặc customer portal. Việc lưu stack vào đó biến internal exception thành second-order disclosure.
+**Answer:** Job records may be read via public APIs or customer portals. Storing stacks there turns internal exceptions into second-order disclosure.
 
-**Câu 18. Vì sao log viewer dùng innerHTML cho raw error message là nguy hiểm?**
+**Q18. Why is a log viewer using `innerHTML` for raw error messages dangerous?**
 
-**Trả lời:** Exception message có thể chứa user-controlled text. Nếu được parse như HTML, nó có thể tạo stored/reflected XSS. Nên dùng textContent/framework text encoding.
+**Answer:** Exception messages can contain user-controlled text. If parsed as HTML, it can cause stored/reflected XSS. Use `textContent`/framework text encoding.
 
-**Câu 19. Structured logging có loại trừ hoàn toàn log injection không?**
+**Q19. Does structured logging completely eliminate log injection?**
 
-**Trả lời:** Không. Collector và UI có thể diễn giải text khác nhau; raw fields có thể gây high-cardinality/HTML rendering problems. Cần bounded values, fixed keys và safe log viewer.
+**Answer:** No. Collectors and UIs can interpret text differently; raw fields can cause high-cardinality or HTML rendering issues. Bounded values, fixed keys, and safe log viewers remain essential.
 
-**Câu 20. Debug=True có chấp nhận được ở staging không?**
+**Q20. Is `Debug=True` acceptable in staging?**
 
-**Trả lời:** Chỉ khi môi trường được bảo vệ phù hợp; staging có public users hoặc production-like secrets không nên lộ technical error pages. Production phải không bật debug public.
+**Answer:** Only when the environment is suitably protected; staging with public users or production-like secrets must not expose technical error pages. Production must have public debug disabled.
 
-**Câu 21. Một @RestControllerAdvice có bắt mọi authentication error của Spring không?**
+**Q21. Does `@RestControllerAdvice` catch every Spring authentication error?**
 
-**Trả lời:** Không nhất thiết. Security filters có thể xử lý trước MVC controller advice; cần review AuthenticationEntryPoint/AccessDeniedHandler và integration test.
+**Answer:** Not necessarily. Security filters can handle them before MVC controller advice; review `AuthenticationEntryPoint`/`AccessDeniedHandler` and write integration tests.
 
-**Câu 22. Có nên trả message từ HTTPException(detail) trong FastAPI không?**
+**Q22. Should messages from `HTTPException(detail)` in FastAPI be returned?**
 
-**Trả lời:** Chỉ khi detail là nội dung công khai do ứng dụng chủ động cho phép. Không đặt raw DB/dependency exception vào detail.
+**Answer:** Only when `detail` is intentionally permitted public content. Never place raw DB/dependency exceptions in `detail`.
 
-**Câu 23. Exception handler trong Express làm gì khi res.headersSent?**
+**Q23. What should an Express exception handler do when `res.headersSent` is true?**
 
-**Trả lời:** Không thể ghi đè response sạch sẽ; thường cần chuyển cho error/connection handling phù hợp, không gửi stack hoặc JSON body thứ hai.
+**Answer:** It cannot cleanly overwrite the response; typically delegate to appropriate error/connection handling without sending a stack or second JSON body.
 
-**Câu 24. Tại sao cần redaction cả ở nguồn và telemetry pipeline?**
+**Q24. Why is redaction needed both at the source and in the telemetry pipeline?**
 
-**Trả lời:** Nếu secret đã bị capture, các copies/exporters/backups có thể giữ nó dù một collector đã mask. Data minimization từ nguồn cộng với redaction/ACL downstream đáng tin hơn.
+**Answer:** Once a secret is captured, copies/exporters/backups may retain it even if one collector masks it. Data minimization at the source combined with downstream redaction/ACLs is more reliable.
 
-**Câu 25. Một lỗi 409 từ unique constraint có thể lộ thông tin gì?**
+**Q25. What can a 409 error from a unique constraint reveal?**
 
-**Trả lời:** Có thể xác nhận email, username hoặc tài nguyên thuộc tenant khác đã tồn tại. Business/anti-enumeration policy cần quyết định thông báo và giới hạn rate.
+**Answer:** It can confirm that an email, username, or resource in another tenant exists. Business/anti-enumeration policies must govern messaging and rate limits.
 
-**Câu 26. Chỉ assert response không có từ “stack” đã đủ chưa?**
+**Q26. Is asserting the response lacks the word "stack" sufficient?**
 
-**Trả lời:** Chưa. Cần kiểm tra class/path/line number, raw SQL, canary secret, nested cause, headers, HTML pages, GraphQL extensions và job status.
+**Answer:** No. Check class/path/line numbers, raw SQL, canary secrets, nested causes, headers, HTML pages, GraphQL extensions, and job statuses.
 
-**Câu 27. Vì sao không nên dùng raw exception message làm metrics label?**
+**Q27. Why should raw exception messages not be used as metrics labels?**
 
-**Trả lời:** Nó có thể chứa PII/secrets và thay đổi theo input, tạo high cardinality/cost và làm metrics thiếu ổn định. Dùng fixed error category/route template.
+**Answer:** They can contain PII/secrets and vary per input, causing high cardinality/cost and unstable metrics. Use fixed error categories/route templates.
 
-**Câu 28. Một unexpected exception sau khi đã phát event có thể xử lý thế nào?**
+**Q28. How should an unexpected exception after emitting an event be handled?**
 
-**Trả lời:** Không khẳng định “thao tác thất bại hoàn toàn” nếu side effect đã xảy ra. Cần transaction/outbox/idempotency/reconciliation theo nghiệp vụ, trả public status an toàn và trace nội bộ.
+**Answer:** Do not claim "the operation completely failed" if a side effect already occurred. Apply transactions/outboxes/idempotency/reconciliation per business logic, return a safe public status, and trace internally.
 
-**Câu 29. Tại sao Error Handling thuộc chiến lược Injection Prevention?**
+**Q29. Why does Error Handling belong to an Injection Prevention strategy?**
 
-**Trả lời:** Lỗi từ SQL/NoSQL/OS/LDAP/XPath/template/HTML và các interpreter có thể chứa dữ liệu chưa tin lẫn implementation details. Error masking giảm disclosure và unsafe reflection nhưng phải kết hợp parameterization, output encoding, validation và authorization.
+**Answer:** Errors from SQL/NoSQL/OS/LDAP/XPath/template/HTML and other interpreters can contain untrusted data alongside implementation details. Error masking reduces disclosure and unsafe reflection, though it must be paired with parameterization, output encoding, validation, and authorization.
 
-**Câu 30. Nguyên tắc tổng quát khi một dependency bất ngờ ném lỗi là gì?**
+**Q30. What is the overarching principle when a dependency unexpectedly throws an error?**
 
-**Trả lời:** Không công khai message/stack/cause; chọn generic public response với requestId; ghi diagnostic event có kiểm soát; đảm bảo transaction/side effects đúng; review protocol boundary; và sửa root cause thay vì coi masking là toàn bộ phòng vệ.
+**Answer:** Never expose its message/stack/cause; choose a generic public response with `requestId`; log a controlled diagnostic event; ensure transaction/side-effect integrity; review protocol boundaries; and fix the root cause rather than treating masking as the whole defense.
 
-## Kết luận
+## Conclusion
 
-**Không lộ stack trace** là một chính sách thiết kế response và quyền truy cập thông tin, không phải chỉ là một cờ **debug=false**. Các stack frames, class names, source paths, SQL statements, parser fragments và dependency errors có thể giúp lập trình viên chẩn đoán, nhưng không thuộc hợp đồng với public API caller. Một ứng dụng cần **public error codes ổn định**, status chính xác và **opaque requestId**, đồng thời phải giữ chi tiết kỹ thuật trong observability nội bộ có redaction, RBAC, retention và audit.
+**Not exposing stack traces** is a response-design and information-access policy, not merely a **debug=false** flag. Stack frames, class names, source paths, SQL statements, parser fragments, and dependency errors help developers diagnose issues, but do not belong in the contract with public API callers. Applications need **stable public error codes**, accurate statuses, and **opaque `requestId` values**, while retaining technical details in internal observability governed by redaction, RBAC, retention, and auditing.
 
-Giải pháp bền vững là xây **central exception boundary**, phân loại expected và unexpected errors, kiểm soát mọi kênh REST/GraphQL/gRPC/WebSocket/stream/queue, tắt public developer pages tại deployment và kiểm thử failure paths trên toàn chuỗi từ proxy đến database. Lỗi từ dữ liệu chưa tin cậy phải không được phản chiếu thành HTML, log commands, headers hoặc protocol metadata ngoài kiểm soát.
+The durable solution is building a **central exception boundary**, classifying expected vs. unexpected errors, controlling every channel—REST, GraphQL, gRPC, WebSocket, streams, queues—disabling public developer pages at deployment, and testing failure paths end-to-end from proxies to databases. Errors originating from untrusted data must never be reflected into HTML, log commands, headers, or uncontrolled protocol metadata.
 
-Cuối cùng, **error masking không thay thế injection prevention**. SQL/NoSQL vẫn cần parameterization và typed grammar; OS/template/XPath/LDAP cần phòng vệ theo interpreter; dữ liệu trước mutation cần validation và authorization; HTML/DOM cần output encoding; và worker, cache, export, support tools vẫn phải cô lập tenant. Một error flow được coi là an toàn khi **người gọi nhận đủ thông tin để hành động, kỹ sư có đủ thông tin để xử lý sự cố theo quyền, và không bên nào nhận thêm stack trace hay dữ liệu ngoài phạm vi được phép**.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+Finally, **error masking does not replace injection prevention**. SQL/NoSQL still need parameterization and typed grammars; OS/templates/XPath/LDAP need per-interpreter defenses; data before mutations needs validation and authorization; HTML/DOM needs output encoding; and workers, caches, exports, and support tools must still isolate tenants. An error flow is safe when **callers receive enough information to act, engineers receive enough information to troubleshoot under authorization, and neither side receives leaked stack traces or out-of-scope data**.

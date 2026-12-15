@@ -1,37 +1,37 @@
-# Đã giới hạn resource
+# Resource Limits Applied
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Biến câu hỏi trong **checklist production: “Đã giới hạn resource?”** thành tiêu chí *có thể kiểm chứng*: giới hạn cái gì, ở tầng nào, theo principal/tenant nào, áp dụng cho operation nào và hệ thống xử lý ra sao khi vượt ngưỡng.
-- Phân biệt **resource limits** với phòng chống injection gốc. SQL/NoSQL parameter binding, query cấu trúc, output encoding, safe template, URL/command policies và authorization bảo vệ **ngữ nghĩa**; giới hạn CPU, bộ nhớ, thời gian, đồng thời, số dòng, dung lượng và egress giảm **mức độ tác động**.
-- Xây mô hình ngân sách từ ingress đến DB, queue, worker, converter, LDAP/XPath, HTML/template renderer và LLM tool executor; tránh cấp lại nguyên ngân sách ở từng hop.
-- Phân biệt timeout phía HTTP/client, connection pool, driver, statement, lock, transaction và backend job; xác minh công việc **thực sự được dừng và cleanup** thay vì chỉ thấy response 504.
-- Giới hạn đầu vào, recursion/nesting, decompression, parser, regex, upload, search DSL, rows, result bytes, streaming, jobs, retries, container resources, network destinations và tool calls.
-- Thiết kế **per-user/per-tenant quotas**, fairness, admission control, bulkheads, backpressure, rate limiting và load shedding để không một request hoặc tenant chiếm hết năng lực hệ thống.
-- Viết unit/integration tests và controlled load/fuzz tests để kiểm **không có side effects trái quyền, không leak resources và không trả nội dung nhạy cảm** khi vượt budget.
-- Chuẩn bị bằng chứng go-live, metric/alert, incident playbook, exception có thời hạn và quy trình cải thiện khi resource limits không đủ.
+- Turn the question in the **production checklist: "Resource limits applied?"** into *verifiable criteria*: what is bounded, at which layer, per which principal/tenant, for which operation, and how the system behaves when thresholds are exceeded.
+- Distinguish **resource limits** from root injection prevention. SQL/NoSQL parameter binding, structured queries, output encoding, safe templates, URL/command policies, and authorization protect **semantics**; CPU, memory, time, concurrency, row, byte, and egress limits reduce **blast radius/impact**.
+- Build an end-to-end budget model from ingress to DB, queues, workers, converters, LDAP/XPath, HTML/template renderers, and LLM tool executors, avoiding resetting full budgets at every hop.
+- Distinguish HTTP/client, connection pool, driver, statement, lock, transaction, and backend job timeouts; verify work is **genuinely stopped and cleaned up** rather than merely seeing a 504 response.
+- Constrain input size, recursion/nesting, decompression, parsers, regexes, uploads, search DSLs, row counts, result bytes, streaming, jobs, retries, container resources, network destinations, and tool calls.
+- Design **per-user/per-tenant quotas**, fairness, admission control, bulkheads, backpressure, rate limiting, and load shedding so no single request or tenant consumes shared system capacity.
+- Write unit/integration tests and controlled load/fuzz tests verifying **zero unauthorized side effects, zero resource leaks, and zero sensitive data leakage** when budgets are exceeded.
+- Prepare go-live evidence, metrics/alerts, incident playbooks, time-bounded exceptions, and remediation processes when resource limits prove insufficient.
 
-Bài thuộc chương **Checklist production** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Chủ đề này chỉ giải quyết tiêu chí **“Đã giới hạn resource”** trong quá trình đưa chức năng có thể xử lý dữ liệu không tin cậy lên production. `SPECIAL_NOTE` được cung cấp rỗng, không có ràng buộc thêm.
+This lesson belongs to the **Production Checklist** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module covers SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection alongside parameterization, output encoding, testing, and context-aware defenses. This topic strictly addresses the **"Resource limits applied"** criterion when releasing features processing untrusted data into production. `SPECIAL_NOTE` is empty with no extra constraints.
 
-## 1. Tiêu chí “đã giới hạn” phải được định nghĩa thành phép kiểm
+## 1. "Bounded" Must Be Defined as a Testable Criterion
 
-Một ô checklist đánh dấu `DONE` chỉ có giá trị khi có thể trả lời:
+Marking a checklist box `DONE` only has value when it answers:
 
-1. **Resource nào** được đo: CPU, RAM, wall-clock, pool connection, query rows, parser depth, output bytes, process, network request hay LLM tokens/tool calls?
-2. **Nguồn điều khiển chi phí** nằm ở đâu: user filter, stored report, uploaded file, search query, GraphQL AST, template, tool response, agent plan?
-3. **Chủ sở hữu ngân sách** là ai: request, operation, principal, tenant, service, background job hoặc toàn cluster?
-4. **Điểm thực thi thực tế** là gì: gateway, repository, DB engine, OS/container, worker, queue, egress proxy hay tool executor?
-5. **Hành vi vượt giới hạn** là từ chối trước khi chạy, cancel đang chạy, rollback, quarantine job hay trả kết quả một phần?
-6. **Bằng chứng nào** xác nhận kiểm soát có hiệu lực trên artifact và runtime production tương ứng?
-7. **Ai theo dõi và xử lý** khi ngưỡng thường xuyên bị chạm?
+1. **Which resource** is measured: CPU, RAM, wall-clock time, pool connections, query rows, parser depth, output bytes, processes, network requests, or LLM tokens/tool calls?
+2. **Where the cost driver sits**: user filter, stored report, uploaded file, search query, GraphQL AST, template, tool response, or agent plan?
+3. **Who owns the budget**: request, operation, principal, tenant, service, background job, or cluster?
+4. **What the real enforcement point is**: gateway, repository, DB engine, OS/container, worker, queue, egress proxy, or tool executor?
+5. **What overflow behavior occurs**: reject before execution, cancel in flight, rollback, quarantine job, or return partial results?
+6. **What evidence** confirms the control works on the deployed production artifact and runtime?
+7. **Who monitors and responds** when thresholds are repeatedly hit?
 
-Không chấp nhận câu trả lời duy nhất “đã đặt timeout 30 giây”. Một query có thể dùng rất nhiều CPU trong 1 giây; nhiều query ngắn có thể làm cạn pool; một file nhỏ nén có thể giải nén thành khối dữ liệu rất lớn.
+Never accept the single answer "we set a 30-second timeout." One query can burn massive CPU inside 1 second; many short queries can drain the pool; a tiny compressed file can decompress into a huge payload.
 
-## 2. Injection và resource exhaustion liên quan nhưng không đồng nhất
+## 2. Injection and Resource Exhaustion Are Related but Distinct
 
-Injection là khi **dữ liệu không tin cậy bị diễn giải như cú pháp có quyền**. Hậu quả có thể là đọc/ghi trái phép, chạy lệnh hoặc tạo công việc rất tốn tài nguyên. Resource exhaustion có thể xảy ra từ **truy vấn hợp lệ** nhưng quá đắt, không cần injection thành công.
+Injection occurs when **untrusted data is interpreted as privileged syntax**. Consequences can include unauthorized reads/writes, command execution, or enormously expensive workloads. Resource exhaustion can occur even from **valid queries** that are too expensive, without needing a successful injection.
 
 ~~~mermaid
 flowchart TD
@@ -42,22 +42,22 @@ flowchart TD
   B["Deadline, quota, concurrency, CPU/RAM, egress"] --> C
   B --> Q
   Q --> X["Cancel / cleanup / safe error on limit"]
-  V -. "Chặn data thành source" .-> Q
+  V -. "Block data from becoming source" .-> Q
 ~~~
 
-**Phải có cả hai loại bảo vệ**:
+**Both defense categories are required**:
 
-- *Chống injection gốc*: parameter binding, typed filter builder, fixed command argv, trusted template source, safe DOM/output encoding, tool authorization.
-- *Giới hạn tác động*: size, depth, rows, cost, duration, memory, CPU, number of operations, outbound destinations, per-tenant concurrency.
+- *Root injection prevention*: parameter binding, typed filter builders, fixed command argv, trusted template source, safe DOM/output encoding, and tool authorization.
+- *Impact limitation*: size, depth, rows, cost, duration, memory, CPU, operation counts, outbound destinations, and per-tenant concurrency.
 
-Một `statement_timeout` không ngăn query SQL injection hoàn tất nhanh. Một prepared statement không bảo đảm query có kế hoạch hiệu quả hoặc không giữ lock.
+A `statement_timeout` will not stop a fast SQL injection query from completing. A prepared statement does not guarantee an efficient query plan or prevent lock holding.
 
-## 3. Ma trận resource theo interpreter và sink
+## 3. Resource Matrix by Interpreter and Sink
 
-| Bề mặt | Tài nguyên dễ cạn | Kiểm soát cần chứng minh |
+| Surface | Easily Exhausted Resources | Controls to Prove |
 | --- | --- | --- |
-| SQL/ORM | CPU, I/O, locks, connections, temp memory | Query shape, index, row/size caps, backend statement/lock timeouts |
-| NoSQL/search | Aggregation CPU/RAM, cursor, scan, shards | Typed filters, cost/limit, `maxTimeMS` theo driver, cursor close |
+| SQL/ORM | CPU, I/O, locks, connections, temp memory | Query shape, indexes, row/size caps, backend statement/lock timeouts |
+| NoSQL/search | Aggregation CPU/RAM, cursors, scans, shards | Typed filters, cost/limits, driver-appropriate `maxTimeMS`, cursor close |
 | LDAP/XPath | Directory CPU, nodes, network, recursion | Fixed/escaped expressions, result/time/size limits |
 | Regex/parser | CPU, recursion, heap | Bounded input/depth, safe parser/regex design |
 | Template/PDF/HTML | Render CPU/RAM, output bytes, helper calls | Trusted source, quotas, time/size limits, isolated rendering |
@@ -66,23 +66,23 @@ Một `statement_timeout` không ngăn query SQL injection hoàn tất nhanh. M�
 | URL fetch/SSRF | Sockets, redirects, bytes, egress | Origin/IP policy, redirect cap, timeouts, byte cap, egress |
 | GraphQL/API | N+1 queries, query complexity, fan-out | Depth/alias/cost/rows, deadline, concurrency |
 | Queue/worker | Backlog, retries, disk, duplicate effects | Queue length, consumer cap, TTL, retry/idempotency budgets |
-| LLM/RAG/tools | Tokens, retrieval fan-out, tool calls, cost | ACL, bounded retrieval/chunks/tokens, tool quotas and policy |
+| LLM/RAG/tools | Tokens, retrieval fan-out, tool calls, cost | ACLs, bounded retrieval/chunks/tokens, tool quotas and policies |
 | Browser/output | DOM nodes, HTML size, browser CPU | Contextual encoding, safe DOM, pagination, render caps |
 
-Một ứng dụng có thể không dùng mọi dòng trong bảng. Checklist chỉ đánh dấu **N/A kèm lý do** khi sink/capability không tồn tại trong phạm vi deployment thực, không coi “chưa từng gặp lỗi” là N/A.
+An application may not use every row in this table. Mark a checklist row **N/A with rationale** only when that sink/capability genuinely does not exist within the real deployment scope—never treat "we haven't had a bug yet" as N/A.
 
-## 4. Xác định các đơn vị đo và ngưỡng có nghĩa
+## 4. Specify Meaningful Units and Thresholds
 
-Các đơn vị cần được ghi rõ:
+Units must be written explicitly:
 
-- **Bytes**: request body trước parse, multipart part, file nén, file giải nén, response và result set.
-- **Count**: hàng trả về, document nodes, GraphQL depth/aliases, jobs, DB sessions, tool calls, redirects.
-- **Time**: thời gian chờ pool, lock, statement, job lifecycle, network connect/read, browser render.
+- **Bytes**: pre-parse request body, multipart parts, compressed file, uncompressed file, response, and result set.
+- **Count**: returned rows, document nodes, GraphQL depth/aliases, jobs, DB sessions, tool calls, redirects.
+- **Time**: pool wait time, lock wait, statement time, job lifecycle, network connect/read, browser render.
 - **Memory/CPU**: heap/container, per-worker concurrency, process resources, query temp-space.
-- **Network**: số requests, concurrency, đích được phép, bytes egress.
-- **Tenant fairness**: số operations đồng thời, request rate, queued jobs, resource consumption.
+- **Network**: request counts, concurrency, approved destinations, egress bytes.
+- **Tenant fairness**: concurrent operations, request rate, queued jobs, resource consumption.
 
-Một ví dụ hợp đồng *minh họa*, không phải giá trị khuyến nghị chung:
+An *illustrative* contract example, not general recommended values:
 
 ~~~yaml
 operation: SEARCH_ORDERS
@@ -96,11 +96,11 @@ retryAttemptsMax: 1
 owner: order-service-team
 ~~~
 
-Các con số phải lấy từ profile tải, độ lớn dữ liệu, SLO, yêu cầu nghiệp vụ và năng lực DB/runtime. Ghi **đơn vị, scope, default, owner và cơ chế enforce**; tránh ghi `timeout: 2500` không biết ms hay giây.
+Numbers must be derived from load profiles, dataset scale, SLOs, business needs, and DB/runtime capacity. Record **units, scope, defaults, owners, and enforcement mechanisms**; avoid writing `timeout: 2500` without stating milliseconds vs. seconds.
 
-## 5. Bản đồ ngân sách end-to-end
+## 5. End-to-End Budget Map
 
-Một request có thể đi qua nhiều service; nếu mỗi hop tự cấp lại 10 giây, tổng công việc có thể vượt xa SLO và chiếm nhiều tài nguyên.
+A request can traverse multiple services; if each hop grants itself another fresh 10 seconds, total work can easily outstrip SLOs and tie up resources.
 
 ~~~mermaid
 sequenceDiagram
@@ -119,59 +119,59 @@ sequenceDiagram
   G-->>C: Result
 ~~~
 
-Nguyên tắc:
+Principles:
 
-1. **Policy server sở hữu** giới hạn tối đa theo operation; client chỉ có thể đề nghị mức **ngắn hơn**, không được nâng vô hạn.
-2. Ở mỗi hop, tính **thời gian còn lại**, dành thời gian cleanup/serialize.
-3. Đồng hồ đơn điệu dùng để đo elapsed time trong process; khi truyền deadline tuyệt đối qua hosts, cần xử lý clock skew.
-4. Cũng cần budget **số lượt gọi, fan-out, bytes và CPU**, không chỉ thời gian.
-5. Cancellation từ HTTP không tự dừng DB; cần backend/server-side enforcement và driver cleanup.
-6. Một job được chấp nhận theo lifecycle riêng không nhất thiết tự huỷ khi client disconnect; nó cần TTL/cancellation contract độc lập.
+1. **Server policy owns** per-operation maxima; clients may request **shorter** limits, never extend them indefinitely.
+2. At each hop, compute **remaining time**, reserving margin for cleanup/serialization.
+3. Use monotonic clocks for in-process elapsed timing; handle clock skew when passing absolute deadlines across hosts.
+4. Also budget **call counts, fan-out, bytes, and CPU**, not just time.
+5. HTTP cancellation does not automatically halt DB queries; enforce server-side deadlines and driver cleanup.
+6. A background job accepted under its own lifecycle does not cancel automatically on client disconnect; it needs an independent TTL/cancellation contract.
 
-## 6. Admission control: từ chối sớm còn hơn để resource cạn
+## 6. Admission Control: Reject Early Rather Than Exhaust Resources
 
-Một request đã validate vẫn không nên luôn được nhận. **Admission control** quyết định service còn capacity trước khi cấp connection/process/tool slot.
+A validated request still should not always be admitted. **Admission control** decides whether the service has capacity before allocating a connection, process, or tool slot.
 
-Các điều kiện có thể gồm:
+Conditions may include:
 
-- Concurrency đang chạy theo operation, user hoặc tenant.
-- Queue length và dự báo thời gian chờ.
-- Database pool waiters và backend health.
-- Resource pressure trên CPU, heap, worker threads.
-- Cost estimate của query/report đã giới hạn.
-- Job TTL hoặc feature status.
-- Circuit breaker của dependency đang lỗi.
+- Active concurrency per operation, user, or tenant.
+- Queue depth and estimated wait time.
+- Database pool waiters and backend health.
+- Pressure on CPU, heap, and worker threads.
+- Bounded cost estimates for queries/reports.
+- Job TTL or feature status.
+- Circuit breakers on degraded dependencies.
 
-Trường hợp vượt ngưỡng, trả **error contract an toàn** và cân nhắc hướng dẫn retry/backoff theo chính sách; không enqueue vô hạn rồi trả `202 Accepted` mặc định.
+When thresholds are exceeded, return a **safe error contract** and consider retry/backoff guidance per policy; do not enqueue unboundedly while returning `202 Accepted` by default.
 
-Load shedding bảo vệ service trong cao điểm nhưng **không thay authorization**. Nếu một request trái quyền, phải từ chối dù hệ thống còn capacity.
+Load shedding protects availability under spikes yet **never replaces authorization**. If a request is unauthorized, reject it even when spare capacity exists.
 
-## 7. Rate, concurrency và byte limits: ba câu hỏi khác nhau
+## 7. Rate, Concurrency, and Byte Limits: Three Separate Questions
 
-| Kiểm soát | Ý nghĩa | Ví dụ thiếu sót |
+| Control | Meaning | Example Gap |
 | --- | --- | --- |
-| Rate limiting | Bao nhiêu request trong một khoảng? | Một request vẫn có thể rất đắt |
-| Concurrency limiting | Bao nhiêu công việc đang chạy? | Một job có thể chạy quá lâu |
-| Size/byte limit | Bao nhiêu bytes được nhận/trả? | JSON nhỏ có thể mô tả query cực rộng |
-| Depth/AST complexity | Mức phức tạp biểu thức/nesting? | Query đơn giản nhưng dataset quá lớn |
-| Time budget | Tối đa chờ/thực thi bao lâu? | Nhiều jobs ngắn vẫn gây overload |
-| Egress policy | Có thể gửi dữ liệu đến đâu? | Đích được phép vẫn có thể quá tải |
-| OS CPU/memory quota | Worker dùng tối đa bao nhiêu? | Service vẫn có thể bị starvation tại pool |
+| Rate limiting | How many requests per window? | A single request can still be very expensive |
+| Concurrency limiting | How many jobs running simultaneously? | A single job can run too long |
+| Size/byte limit | How many bytes received/returned? | Tiny JSON can specify a massive query |
+| Depth/AST complexity | Expression/nesting complexity? | Simple query over huge dataset |
+| Time budget | Max wait/execution duration? | Many short jobs still cause overload |
+| Egress policy | Where can data be sent? | Allowed destination can still be overloaded |
+| OS CPU/memory quota | Max worker usage? | Service can still suffer pool starvation |
 
-Một production checklist hợp lệ phải kiểm **lớp giới hạn phù hợp với đường chạy**, không đánh đồng việc đã đặt một rate limit với việc “mọi resource đã được giới hạn”.
+A valid production checklist inspects **every limit layer appropriate to the execution path**, never equating setting one rate limit with "all resources are bounded."
 
-## 8. Ingress: giới hạn body trước khi parse JSON/XML/multipart
+## 8. Ingress: Bound Bodies Before Parsing JSON/XML/Multipart
 
-Các bẫy phổ biến:
+Common traps:
 
-- Chỉ validate sau khi server đã đọc trọn request lớn vào RAM.
-- Compression ở reverse proxy làm body nhỏ trên wire nhưng lớn sau giải nén.
-- Một multipart request có nhiều parts hoặc một part chứa archive lớn.
-- JSON sâu hoặc có số lượng keys lớn làm parser tốn CPU/RAM.
-- Chunked transfer/stream không có byte cap tổng.
-- Một proxy cho phép request lớn hơn app limit, tạo overload ở app.
+- Validating size only after reading the entire large request into RAM.
+- Reverse-proxy compression making wire bodies small while expanding hugely post-decompression.
+- Multipart payloads packing many parts or an oversized archive inside one part.
+- Deep JSON or huge key counts exhausting parser CPU/RAM.
+- Chunked transfers/streams lacking an aggregate byte cap.
+- Proxies permitting larger requests than app limits, overloading the app.
 
-Đặt giới hạn ở **gateway/proxy** và **body parser/stream consumer** theo semantics cụ thể. Ví dụ Express:
+Enforce limits at the **gateway/proxy** and **body parser/stream consumer** with explicit semantics. Express example:
 
 ~~~js
 import express from "express";
@@ -185,23 +185,23 @@ app.use(express.json({
 app.post("/api/order-search", authenticate, validateSearch, handler);
 ~~~
 
-`limit` ở đây chỉ là ví dụ **request JSON body cap**. Nó không tự giới hạn multipart, file stream, decompressed archive, GraphQL complexity hoặc số kết nối đồng thời. `authenticate`, `validateSearch`, `handler` do ứng dụng triển khai và phải có rate/concurrency/resource/authorization policy riêng.
+`limit` here only illustrates a **JSON request body cap**. It does not bound multipart uploads, file streams, decompressed archives, GraphQL complexity, or concurrent connections. `authenticate`, `validateSearch`, and `handler` are app-implemented and require separate rate/concurrency/resource/authorization policies.
 
-## 9. Input size phải gắn với domain, không phải regex “chặn ký tự xấu”
+## 9. Input Size Must Follow Domain Contracts, Not "Bad Character" Regexes
 
-Một `searchTerm` tối đa 120 code points hoặc một `pageSize` 1–100 là business schema; nó giúp giới hạn input space và hỗ trợ DoS prevention. Nhưng:
+A `searchTerm` capped at 120 code points or `pageSize` 1–100 is a business schema rule; it bounds input space and helps prevent DoS. However:
 
-- Số ký tự Unicode, số UTF-16 code units và số bytes UTF-8 **khác nhau**.
-- Không chỉ dùng JavaScript `str.length` để coi đó là số bytes.
-- Cắt chuỗi tùy tiện có thể làm mất dữ liệu hoặc đổi ý nghĩa.
-- Một string ngắn có thể tạo query đắt nếu backend dùng raw regex/wildcard.
-- Dấu nháy, ngoặc hoặc HTML-looking text hợp lệ không nên bị cấm để “chống injection”.
+- Unicode character count, UTF-16 code units, and UTF-8 byte length **differ**.
+- Never use JavaScript `str.length` as if it measured bytes.
+- Arbitrary truncation can corrupt data or change meaning.
+- Short strings can still trigger expensive queries if the backend uses raw regexes/wildcards.
+- Legitimate quotes, brackets, or HTML-like text should not be banned to "prevent injection."
 
-Sau validation, vẫn dùng **parameter binding/typed query structure**. Resource giới hạn kiểu/độ dài không tự chứng minh nguồn đã được xử lý an toàn về cú pháp.
+Even after validation, use **parameter binding / typed query structures**. Type/length limits do not prove syntax-level safety.
 
-## 10. SQL: bound parameters và giới hạn cost ở backend
+## 10. SQL: Bound Parameters and Backend Cost Caps
 
-Một repository dùng PostgreSQL:
+A PostgreSQL repository:
 
 ~~~js
 async function findVisibleOrders(client, principal, status, pageSize) {
@@ -223,16 +223,16 @@ async function findVisibleOrders(client, principal, status, pageSize) {
 }
 ~~~
 
-**Hai nhóm bất biến**:
+**Two invariant groups**:
 
-- *Security*: tenant/owner scope, bound values, select allowed fields, fixed `ORDER BY`.
-- *Resources*: bounded `pageSize`, index phù hợp, query timeout ở DB, pool wait limit, concurrency quota, response byte cap.
+- *Security*: tenant/owner scoping, bound values, allowlisted selected fields, fixed `ORDER BY`.
+- *Resources*: bounded `pageSize`, proper indexes, DB query timeout, pool wait limit, concurrency quota, response byte cap.
 
-`LIMIT 100` không chắc chắn giới hạn số rows mà DB **đã scan hoặc sort**. Xác minh query plans/indexes với dataset đại diện và thiết lập statement timeout phù hợp; không để user gửi raw `ORDER BY`, raw expression hoặc planner hints.
+`LIMIT 100` does not guarantee the DB scanned or sorted only 100 rows. Verify query plans/indexes on representative datasets and set an appropriate statement timeout; never accept raw `ORDER BY`, raw expressions, or planner hints from users.
 
-## 11. PostgreSQL: giới hạn statement và lock wait có scope
+## 11. PostgreSQL: Scoped Statement and Lock Wait Limits
 
-Ví dụ trên connection riêng cho transaction:
+Example on a per-transaction connection:
 
 ~~~sql
 BEGIN;
@@ -246,21 +246,21 @@ WHERE id = $1 AND tenant_id = $2;
 COMMIT;
 ~~~
 
-Giá trị minh họa; client thật truyền bound params. Trong PostgreSQL:
+Illustrative values; real clients pass bound parameters. In PostgreSQL:
 
-- `statement_timeout` giới hạn statement theo semantics server.
-- `lock_timeout` xử lý lock wait; nếu lớn hơn hoặc bằng statement timeout, có thể không bổ sung tác dụng thực tiễn trong cùng statement.
-- `SET LOCAL` chỉ áp trong transaction hiện tại.
-- Nếu statement lỗi trong transaction thông thường, cần `ROLLBACK` để cleanup.
-- Dùng `SET` session-level trên pooled connections có nguy cơ **rò cấu hình** sang request sau.
-- Pool acquisition/network deadline và full HTTP deadline là các cơ chế **khác**.
-- Query cancellation cần được quan sát ở DB/driver, không suy từ một HTTP timeout.
+- `statement_timeout` bounds statement duration per server semantics.
+- `lock_timeout` bounds lock waiting; if greater than or equal to `statement_timeout`, it adds little practical effect on the same statement.
+- `SET LOCAL` applies strictly within the current transaction.
+- If a statement fails inside a normal transaction, `ROLLBACK` is required for cleanup.
+- Using session-level `SET` on pooled connections risks **leaking configuration** to subsequent requests.
+- Pool acquisition / network deadlines and full HTTP deadlines are **separate mechanisms**.
+- Query cancellation must be observed at the DB/driver layer, never inferred from an HTTP timeout.
 
-Không mặc định `0` nghĩa timeout ngay; với nhiều PostgreSQL timeout settings `0` có nghĩa **không giới hạn**.
+Never assume `0` means instant timeout; in many PostgreSQL timeout settings `0` means **disabled/unlimited**.
 
-## 12. NoSQL/MongoDB: maxTimeMS không thay cấu trúc filter
+## 12. NoSQL/MongoDB: `maxTimeMS` Does Not Replace Filter Structure
 
-Một ví dụ MongoDB Node driver:
+A MongoDB Node driver example:
 
 ~~~js
 async function listOwnReports(collection, principal, status) {
@@ -278,28 +278,28 @@ async function listOwnReports(collection, principal, status) {
 }
 ~~~
 
-`maxTimeMS` và option support tùy operation/driver/backend version; cần kiểm tài liệu version và integration test. Đừng đưa raw `req.body.filter` vào `.find()`: **operator injection có thể hoàn tất trước timeout**.
+`maxTimeMS` and option support depend on operation/driver/backend versions; verify version docs and integration tests. Never pass raw `req.body.filter` into `.find()`: **operator injection can finish long before timeout**.
 
-Ngoài ra kiểm:
+Also verify:
 
-- Cursor/getMore lifecycle và đóng cursor khi abort.
-- Aggregation stages như sort/group/lookup, server-side memory và limits.
-- Result bytes/total document count, không chỉ một batch.
-- Tenant/owner permissions tại từng operation.
-- Indexes, slow query shape, collection scans và traffic fan-out.
-- Pool size, read preferences và concurrency trên shards.
+- Cursor/`getMore` lifecycle and closing cursors upon abort.
+- Aggregation stages like sort/group/lookup, server-side memory, and limits.
+- Result bytes and total document counts, not just one batch.
+- Tenant/owner permissions per operation.
+- Indexes, slow query shapes, collection scans, and traffic fan-out.
+- Pool sizes, read preferences, and shard concurrency.
 
-## 13. ORM và transaction: timeout phải đến được nơi thực thi
+## 13. ORM and Transactions: Timeouts Must Reach Execution
 
-Một ORM có thể hỗ trợ `timeout` nhưng tên option có thể chỉ là:
+An ORM may offer a `timeout` option, yet that name might only mean:
 
 - Pool acquisition timeout.
-- Timeout Promise bên ứng dụng.
-- Query timeout driver-level.
-- Transaction timeout hoặc idle transaction.
+- Application-side Promise timeout.
+- Driver-level socket/query timeout.
+- Transaction or idle-in-transaction timeout.
 - Query engine execution timeout.
 
-Hợp đồng của repository có thể là:
+A repository contract could look like:
 
 ~~~ts
 type QueryBudget = {
@@ -321,13 +321,13 @@ async function loadVisible(
 }
 ~~~
 
-Đây là **pseudocode adapter**, không phải option chuẩn của ORM cụ thể. Adapter phải dịch budget thành **cơ chế backend thực**; test timeout/cancellation/rollback với DB driver đang deploy.
+This is **adapter pseudocode**, not standard options of a specific ORM. The adapter must translate budgets into **real backend controls**; test timeouts, cancellations, and rollbacks with the deployed DB driver.
 
-Nếu lỗi xảy ra khi commit write transaction, kết quả có thể **chưa chắc chắn**; cần idempotency/reconcile, không retry mù. Tránh giữ DB transaction mở trong khi chờ HTTP, email hoặc phản hồi LLM.
+If a write transaction fails during commit, outcomes can be **uncertain**; use idempotency/reconciliation rather than blind retries. Avoid holding DB transactions open while waiting on HTTP, email, or LLM calls.
 
-## 14. Query complexity và index: chặn công việc đắt trước khi chạy
+## 14. Query Complexity and Indexes: Block Expensive Work Pre-Execution
 
-Một request hợp lệ có thể tạo truy vấn quá rộng:
+Even a valid request can spawn an overly broad query:
 
 ~~~text
 Allowed request:
@@ -342,33 +342,33 @@ Possible hidden cost:
   return only first 50
 ~~~
 
-Checklist phải hỏi:
+Checklist questions:
 
-- Query shape có bị ràng buộc vào **operation registry** không?
-- Các trường dùng filter/sort có index và predicate có chọn lọc đủ không?
-- Có limit **intermediate work**, không chỉ output rows không?
-- Phân trang dùng cursor/keyset khi `OFFSET` sâu quá tốn kém không?
-- Có kiểm aggregation/group-by/search joins theo business rules không?
-- Có query planner stats/slow query monitoring theo shape ID không?
-- Có DB read replica/analytics worker riêng cho jobs chi phí cao không?
-- Có thể ngừng nhận những query shapes vượt budget mà không tắt toàn bộ chức năng không?
+- Is query shape constrained to an **operation registry**?
+- Do filtered/sorted columns have selective predicates and proper indexes?
+- Is **intermediate work** bounded, not just returned row count?
+- Does pagination use cursors/keysets when deep `OFFSET` grows too costly?
+- Are aggregations, `GROUP BY`, and search joins bounded by business rules?
+- Are query planner stats and slow queries monitored by query shape ID?
+- Are read replicas or separate analytics workers isolated for heavy jobs?
+- Can over-budget query shapes be shed without disabling the entire feature?
 
-Đừng expose SQL hints, raw sort expressions hoặc planner controls cho client chỉ vì đã đặt statement timeout. Phải dự trù cả hiệu ứng **nhiều truy vấn vừa và nhỏ** đồng thời.
+Never expose SQL hints, raw sort expressions, or planner controls to clients just because a `statement_timeout` exists. Also plan for the aggregate impact of **many small-to-medium concurrent queries**.
 
-## 15. GraphQL: giới hạn độ sâu chưa đủ chống fan-out
+## 15. GraphQL: Depth Limits Alone Do Not Stop Fan-Out
 
-Một GraphQL request có thể nông nhưng yêu cầu nhiều aliases; một request sâu có thể gây N+1 resolvers. Các giới hạn cần xem:
+A shallow GraphQL query can pack numerous aliases; a deep query can trigger N+1 resolvers. Controls to review:
 
-- AST depth, aliases, fragment recursion/expansion và tổng field complexity.
-- Page size cho connections và nested list fields.
-- Number of root operations, query batching, persisted operation policy.
-- Resolver concurrency và per-request DB query count.
-- DataLoader keys/cache scoped theo principal/tenant.
-- End-to-end deadline; không reset toàn budget ở mỗi resolver.
-- Memory/result bytes cap trước serialize.
-- Authorization từng resource và field, không chỉ schema parser.
+- AST depth, aliases, fragment recursion/expansion, and total field complexity.
+- Page sizes on connections and nested lists.
+- Root operation counts, query batching, and persisted-operation policies.
+- Resolver concurrency and per-request DB query counts.
+- DataLoader keys/caches scoped per principal/tenant.
+- End-to-end deadlines without resetting the full budget inside every resolver.
+- Memory/result byte caps prior to serialization.
+- Resource and field-level authorization, not just schema validation.
 
-Ví dụ operation bình thường:
+Normal operation example:
 
 ~~~graphql
 query Orders($first: Int!) {
@@ -381,59 +381,59 @@ query Orders($first: Int!) {
 }
 ~~~
 
-`first` phải được validate theo server limit; schema `Int!` chỉ kiểm kiểu, không tự hạn chế range. **GraphQL variables không bảo vệ SQL sink** nếu resolver tự ghép raw SQL từ arguments. Tương tự, complexity cap không thay field-level authorization.
+`first` must be validated against server limits; schema `Int!` enforces type only, not range. **GraphQL variables do not protect SQL sinks** if resolvers concatenate raw SQL from arguments. Likewise, complexity caps never replace field-level authorization.
 
-## 16. LDAP/XPath: giới hạn biểu thức và result size
+## 16. LDAP/XPath: Bound Expressions and Result Sizes
 
-Directory queries và XPath có thể tốn CPU/I/O khi expression quá rộng, nhiều nodes hoặc external references:
+Directory queries and XPath can consume heavy CPU/I/O from broad expressions, huge node sets, or external references:
 
-- Base DN/attributes/search scope phải do server quản lý.
-- LDAP values được bind/escape theo **LDAP filter context**; DN encoding là quy tắc khác.
-- Giới hạn directory **search time, entries returned và paginated result count** theo thư viện/server.
-- XPath biểu thức cố định hoặc dùng variable binding; không nhận arbitrary XPath source.
-- Parser XML không bật external entities/network khi không cần; giới hạn node depth, document bytes và entity expansion.
-- Không để một request chọn unlimited search base hoặc directory bind identity có quyền rộng.
-- Timeout ở LDAP client socket **không đồng nghĩa directory server đã dừng search**.
-- Đảm bảo result projection không trả dữ liệu ngoài quyền.
+- Base DN, attributes, and search scopes must be server-managed.
+- LDAP values must be bound/escaped for **LDAP filter context**; DN escaping follows different rules.
+- Bound directory **search time, returned entries, and paginated result counts** per library/server.
+- Keep XPath expressions static or use variable binding; never accept arbitrary XPath source.
+- XML parsers must disable unneeded external entities/network calls and cap node depth, document bytes, and entity expansion.
+- Never allow requests to pick unlimited search bases or overly broad directory bind identities.
+- LDAP client socket timeout **does not prove the directory server halted the search**.
+- Ensure result projection exposes no unauthorized fields.
 
-Một chuỗi chứa dấu ngoặc hoặc dấu sao có thể là dữ liệu hợp lệ. Không “chống resource DoS” bằng cách loại hết ký tự có nghĩa trong LDAP/XPath mà vẫn dựng expression từ raw data; hãy dùng **structured safe queries + resource budgets**.
+Strings with parentheses or asterisks can be valid data. Do not try to "prevent resource DoS" by stripping meaningful characters while still building raw strings; use **structured safe queries + resource budgets**.
 
-## 17. Regex/ReDoS: chi phí có thể tăng phi tuyến
+## 17. Regex/ReDoS: Cost Can Grow Non-Linearly
 
-Một regex làm input validation đôi khi tự gây denial-of-service vì catastrophic backtracking. Khó khăn:
+An input-validation regex can itself trigger denial of service via catastrophic backtracking. Challenges:
 
-- Một input nhỏ/vừa có thể gây thời gian xử lý rất lớn trong regex engine nhất định.
-- Nested quantifiers và ambiguous alternatives khó dự đoán.
-- Dữ liệu từ DB hoặc third-party parser cũng có thể kích hoạt regex trong worker.
-- Input length limit giảm rủi ro nhưng không chứng minh regex là tuyến tính.
-- Timeout HTTP không dừng synchronous regex đang chiếm event loop của Node.js.
+- Small/medium inputs can induce huge processing times in backtracking engines.
+- Nested quantifiers and ambiguous alternations are hard to reason about.
+- Stored DB data or third-party parsers can also feed regexes inside workers.
+- Input length caps reduce risk without proving linear-time regex evaluation.
+- HTTP timeouts do not interrupt synchronous regexes blocking Node.js's event loop.
 
 Checklist:
 
-1. Ưu tiên **parser/structured validation** thay mega-regex cho SQL, HTML, URL, template hoặc shell grammar.
-2. Giới hạn input size **trước** bước regex.
-3. Review pattern và engine (backtracking/linear-time properties có thể khác).
-4. Với patterns từ user, không biên dịch/chạy trong main request thread nếu không có sandbox/timeout đáng tin.
-5. Kiểm worst-case fixtures với thời gian giới hạn trong process/test runner cô lập.
-6. Đo event-loop lag, CPU và timeout reason.
-7. Không gửi raw suspicious input tới log HTML/CSV sink.
+1. Prefer **parsers / structured validation** over mega-regexes for SQL, HTML, URLs, templates, or shell grammars.
+2. Bound input size **before** regex execution.
+3. Review patterns and engine guarantees (backtracking vs. linear-time).
+4. Never compile/run user-supplied patterns on main request threads without reliable sandboxes/timeouts.
+5. Test worst-case bounded safe fixtures in isolated processes/runners.
+6. Measure event-loop lag, CPU, and timeout reasons.
+7. Never send raw suspicious inputs unescaped to HTML/CSV log sinks.
 
-Một regex đơn giản để kiểm mã sản phẩm vẫn có thể phù hợp; anti-pattern là **coi regex như interpreter-security boundary** và bỏ qua chi phí chạy của nó.
+Simple regexes (e.g., product code checks) remain reasonable; the anti-pattern is **treating regexes as interpreter-security boundaries** while ignoring execution cost.
 
-## 18. Deserialization, YAML, XML và JSON nesting
+## 18. Deserialization, YAML, XML, and JSON Nesting
 
-Những thao tác parse có thể có resource pitfalls:
+Parsing pitfalls affecting resources:
 
-| Input | Nguy cơ | Kiểm soát |
+| Input | Risk | Control |
 | --- | --- | --- |
-| JSON sâu | Stack/memory hoặc CPU | Max bytes, depth/schema |
-| YAML tags/aliases | Object expansion/type constructors | Safe loader, type/alias limits |
-| XML DTD/entities | Expansion/external access | Disable external entities, bounded parser |
-| Binary deserialization | Arbitrary object graph/constructors | Data-only decoding, type allowlist |
-| Archive metadata | Many entries/large expansion | Entry/count/size/path policy |
+| Deep JSON | Stack/memory or CPU | Max bytes, depth/schema |
+| YAML tags/aliases | Object expansion / constructors | Safe loader, type/alias limits |
+| XML DTD/entities | Expansion / external access | Disable external entities, bounded parser |
+| Binary deserialization | Arbitrary object graphs / constructors | Data-only decoding, type allowlist |
+| Archive metadata | High entry counts / massive expansion | Entry/count/size/path policy |
 | GraphQL document | AST complexity | Depth/cost/alias/fragment limits |
 
-Ví dụ Python YAML với `safe_load`:
+Python YAML example with `safe_load`:
 
 ~~~python
 import yaml
@@ -449,11 +449,11 @@ def parse_public_config(raw: str):
     return parsed
 ~~~
 
-**`safe_load` không tự áp đầy đủ giới hạn nesting/aliases/CPU** của mọi version. Byte cap chỉ là một lớp; sản phẩm phải kiểm kiểu, ranges, expansion và thời gian/heap theo parser thực. Không deserialize rồi instantiate arbitrary classes từ untrusted `typeName`.
+**`safe_load` alone does not enforce nesting/alias/CPU bounds** across versions. Byte caps are just one layer; verify types, ranges, expansion, and runtime heap/CPU per real parser. Never deserialize and instantiate arbitrary classes from untrusted `typeName` fields.
 
-## 19. Template/SSTI: giới hạn render ngoài việc tách source/data
+## 19. Templates/SSTI: Render Limits Beyond Separating Source and Data
 
-Template engine có thể chạy vòng lặp, recursion, custom helpers hoặc includes. Dữ liệu không tin cậy không được biên dịch như **template source**:
+Template engines can execute loops, recursion, custom helpers, or includes. Untrusted data must never compile as **template source**:
 
 ~~~python
 from jinja2 import Environment, select_autoescape
@@ -466,52 +466,52 @@ html = trusted.render(customer_name="Ví dụ {{ 7 * 7 }}")
 assert "{{ 7 * 7 }}" in html
 ~~~
 
-Trong production:
+In production:
 
-- Trusted templates được quản lý bởi registry/loader; không dùng `from_string(user_text)`.
-- Custom helpers không mặc nhiên có quyền DB/FS/network.
-- Giới hạn render time, recursion/loop iteration qua khả năng engine hoặc isolation phù hợp.
-- Giới hạn data model depth, collection length, rendered bytes và nested includes.
-- Với template **do user được phép viết**, dùng restricted environment, separate worker/runtime identity, quotas và content review theo threat model.
-- Không render lại output như source (*double rendering*).
-- Compile/cache key phải phân biệt tenant/permission và template version.
-- Test một template rủi ro trong sandbox cô lập, không dùng production secrets.
+- Manage trusted templates via registries/loaders; never call `from_string(user_text)`.
+- Custom helpers must not automatically hold DB/FS/network privileges.
+- Cap render time and recursion/loop iterations via engine capabilities or isolation.
+- Cap data model depth, collection lengths, rendered bytes, and nested includes.
+- If **users are explicitly allowed to author templates**, use restricted environments, isolated workers/identities, quotas, and content reviews per threat model.
+- Never re-render output as template source (*double rendering*).
+- Compile/cache keys must partition by tenant, permissions, and template version.
+- Test risky templates inside isolated sandboxes without production secrets.
 
-Autoescape HTML không thay bảo vệ SSTI; timeout không thay trusted source/data separation.
+HTML autoescaping does not prevent SSTI; timeouts do not replace trusted source/data separation.
 
-## 20. XSS/DOM: giới hạn HTML và rich content theo output sink
+## 20. XSS/DOM: Bounding HTML and Rich Content by Output Sink
 
-Một HTML sanitizer giúp loại active markup ngoài chính sách nhưng có thể tiêu CPU/memory với input lớn hoặc DOM lồng sâu. Đồng thời, một trang hiển thị lượng lớn HTML an toàn vẫn có thể làm browser chậm.
+An HTML sanitizer strips out-of-policy active markup yet can burn heavy CPU/memory on large or deeply nested HTML. Meanwhile, rendering massive safe HTML can still hang browsers.
 
-Phòng vệ:
+Defenses:
 
-- Plain text: dùng `textContent`/framework escaping, tránh `innerHTML`.
-- Rich HTML: parse/sanitize **đúng ngữ cảnh** với allowlist tags/attrs/URL schemes.
-- Giới hạn input bytes, nesting, số nodes/attachments và rendered output size.
-- Không render Markdown→HTML rồi biến đổi thêm active attributes **sau sanitization**.
-- Cân nhắc browser performance, virtualized lists và paging khi nội dung lớn.
-- Sandbox/isolate preview nếu cần, nhưng giữ CSP/Trusted Types như defense in depth.
-- Không dùng timeout làm bằng chứng rằng user data không tạo script.
-- Authorization vẫn quyết định user được xem **nội dung nào**, kể cả nội dung đã sanitize.
+- Plain text: use `textContent`/framework escaping, avoid `innerHTML`.
+- Rich HTML: parse/sanitize **contextually** with tag/attribute/URL-scheme allowlists.
+- Cap input bytes, nesting, node/attachment counts, and rendered output size.
+- Never convert Markdown -> HTML and inject active attributes **after sanitization**.
+- Plan for browser performance, virtualized lists, and pagination on large payloads.
+- Sandbox/isolate previews if required while retaining CSP/Trusted Types as defense in depth.
+- Never use timeouts as proof that user data failed to create scripts.
+- Authorization still decides **which content** a user can view, even after sanitization.
 
-Một response JSON size cap không đồng nghĩa một DOM sẽ tạo ít nodes; cần test browser/render thực.
+A JSON response byte cap does not mean the DOM will build few nodes; run real browser/render checks.
 
-## 21. Subprocess: timeout, process tree và quyền OS
+## 21. Subprocesses: Timeouts, Process Trees, and OS Privileges
 
-Một API có thể gọi converter/image tool bằng `subprocess`. Giới hạn cần gồm:
+An API may shell out to a converter/image tool via `subprocess`. Required limits:
 
-- Executable tuyệt đối và trusted argv; không shell interpolation.
-- Server-owned flags/option policy; filenames/paths từ trusted storage IDs.
-- **Startup/runtime timeout**, kill grace period, process-tree cleanup.
-- CPU/memory/pid/file-descriptor limits từ OS/container khi có.
-- Working directory, temp storage, readonly mounts, no unneeded secrets.
-- Network egress policy cho converter.
-- Max stdout/stderr capture bytes; tránh giữ output vô hạn trong memory.
-- Max converted file size/pages/frames/complexity.
-- Một worker xử lý được bao nhiêu conversions đồng thời?
-- Đường rollback/quarantine partial outputs khi process bị cancel.
+- Absolute executable path and trusted argv; zero shell interpolation.
+- Server-owned flags/options; filenames/paths mapped from trusted storage IDs.
+- **Startup/runtime timeout**, kill grace period, and full process-tree cleanup.
+- OS/container CPU, memory, PID, and file-descriptor caps where supported.
+- Scoped working directories, temp storage, read-only mounts, no unneeded secrets.
+- Network egress controls on converters.
+- Max captured stdout/stderr bytes; avoid buffering unbounded streams in RAM.
+- Max converted file sizes, pages, frames, and complexity.
+- Concurrency cap per worker for simultaneous conversions.
+- Rollback/quarantine paths for partial outputs on cancellation.
 
-Ví dụ Python chỉ nhằm chỉ ra **safe argv**, không phải limit trọn process tree:
+Python example illustrating **safe argv**, not full process-tree limits:
 
 ~~~python
 import subprocess
@@ -528,45 +528,45 @@ def inspect_owned_file(trusted_path: str) -> str:
     return result.stdout[:4096]
 ~~~
 
-`/usr/bin/file` và marker `--` cần phù hợp OS/tool thực. Lưu ý `capture_output=True` có thể gom **toàn bộ stdout/stderr vào memory trước khi code slice**; với tool có output không tin cậy/lớn, dùng streaming to a bounded sink/process isolation. Timeout của Python `subprocess.run` xử lý process theo API nhưng **không đảm bảo dọn toàn bộ descendants trong mọi OS**, vì vậy integration tests phải kiểm còn child processes/file artifacts không.
+`/usr/bin/file` and the `--` marker must fit the real OS/tool. Note that `capture_output=True` buffers **the entire stdout/stderr in RAM before slicing**; for large/untrusted tool outputs, stream to bounded sinks or isolate the process. Python's `subprocess.run` timeout terminates the child API-wise yet **does not guarantee reaping all descendants across every OS**, so integration tests must verify zero lingering child processes or temp files.
 
-## 22. Container/OS limits: hàng rào cuối, không phải duy nhất
+## 22. Container/OS Limits: Last Line of Defense, Not the Only One
 
-Trong Kubernetes/container runtime, các khái niệm cần xem:
+In Kubernetes / container runtimes, verify:
 
-- CPU requests và CPU limits/throttling (theo chính sách workload).
-- Memory requests/limits, OOM killer và restart behavior.
-- Ephemeral storage, inode/filesystem quotas.
-- PIDs, threads, open files/socket limits.
-- Container user, read-only filesystem, seccomp/AppArmor hoặc tương đương.
-- Namespace/network policies và egress.
-- Pod replica count, HPA/scaling, node pressure và eviction.
-- Workload isolation giữa request-serving và high-risk conversion/analytics jobs.
+- CPU requests and CPU limits/throttling (per workload policy).
+- Memory requests/limits, OOM killer behavior, and restart policies.
+- Ephemeral storage and inode/filesystem quotas.
+- PID, thread, open-file, and socket caps.
+- Container user, read-only root filesystem, seccomp/AppArmor/equivalent profiles.
+- Namespace/network policies and egress controls.
+- Pod replica counts, HPA/scaling, node pressure, and eviction rules.
+- Workload isolation between request-serving APIs and heavy conversion/analytics jobs.
 
-Một process bị OOM kill có thể làm mọi requests trong pod gián đoạn; đó **không phải cơ chế kiểm soát tốt cho mỗi request**. Ưu tiên limit sớm ở adapter/job + OS-level safety net. Một service có 20 replicas vẫn có thể bão DB pool nếu mỗi replica được phép mở quá nhiều connections.
+An OOM kill terminates the entire process and disrupts every co-located request in that pod; it is **not a granular per-request limit**. Enforce limits early in adapters/jobs alongside OS-level safety nets. Twenty replicas can still overwhelm a DB connection pool if every replica opens too many connections.
 
-Đừng đặt `CPU limit` rồi kết luận injection không thể gây DoS. Một truy vấn nhanh nhưng trái quyền vẫn là lỗi; một tool chỉ có 1 CPU vẫn có thể gửi dữ liệu ngoài quyền nếu thiếu policy.
+Never set a `CPU limit` and assume injection cannot cause DoS. A fast unauthorized query remains a breach; a 1-CPU tool can still exfiltrate data if authorization/egress policies are absent.
 
-## 23. Upload: bytes, file count, content type và scan cost
+## 23. Uploads: Bytes, File Counts, Content Types, and Scan Costs
 
-Một upload endpoint cần giới hạn:
+An upload endpoint must bound:
 
-1. Request/multipart max bytes **trước khi lưu vào RAM**.
-2. Max number of files/parts và mỗi file max bytes.
-3. Allowed media types theo **content sniffing/decoder**, không chỉ client-provided MIME.
-4. Per-user/tenant storage quotas và upload concurrency.
-5. Antivirus/content scanning có timeout/CPU/memory budget và fail-safe result.
-6. Quarantine/TTL cho files chưa xử lý, không public by default.
-7. Max metadata sizes, filenames, preview thumbnails và extracted text.
-8. Rate limits và authentication/authorization trước privileged processing.
-9. Check scan result trước chuyển file sang converter/preview.
-10. Xóa file tạm theo runbook khi error/cancel, nhưng bảo toàn evidence khi có incident.
+1. Max request/multipart bytes **before buffering into RAM**.
+2. Max file/part counts and max bytes per file.
+3. Allowed media types verified by **content sniffing/decoders**, not client-supplied MIME types alone.
+4. Per-user/tenant storage quotas and upload concurrency.
+5. Antivirus/content scans with timeout/CPU/memory budgets and fail-safe handling.
+6. Quarantine/TTL for unprocessed files, non-public by default.
+7. Max metadata sizes, filenames, preview thumbnails, and extracted text.
+8. Rate limits and authentication/authorization ahead of privileged processing.
+9. Scan-result checks before handing files to converters/previews.
+10. Temp file cleanup per runbook on error/cancel, preserving evidence during incidents.
 
-Không cần cấm mọi ký tự đặc biệt trong filename; dùng **opaque file ID**, trusted storage keys và render display name như dữ liệu.
+There is no need to ban every special character in filenames; use **opaque file IDs**, trusted storage keys, and render display names strictly as data.
 
-## 24. Archive/decompression bombs: input nhỏ có thể mở rộng rất lớn
+## 24. Archive / Decompression Bombs: Small Inputs Can Expand Vastly
 
-Một zip/tar hoặc compressed input có thể chiếm ít bytes khi gửi nhưng rất lớn khi giải nén. Budget nên kiểm **sau mỗi bước**:
+A ZIP/TAR or compressed stream can look tiny on the wire yet expand massively upon extraction. Check budgets **at every stage**:
 
 ~~~text
 Uploaded bytes:                bounded
@@ -580,46 +580,46 @@ CPU/wall time:                 bounded
 Temp disk + inode consumption: bounded
 ~~~
 
-Không chỉ đọc metadata “uncompressedSize” rồi tin hoàn toàn; trong streaming extraction cần đếm **bytes thực**. File entries có path traversal/symlink/hardlink cần xử lý theo policy, không chỉ xóa chuỗi `../`. Khi chạm giới hạn, dừng extraction, quarantine artifact, cleanup outputs từng phần và trả safe error.
+Never trust header `uncompressedSize` metadata blindly; count **actual written bytes** during streaming extraction. Handle entries with traversal/symlinks/hardlinks per policy rather than merely stripping `../`. On hitting limits, halt extraction, quarantine the artifact, clean partial outputs, and return a safe error.
 
-Đừng extract archives do user kiểm soát vào đường production config hoặc shared filesystem bằng quyền service mạnh. Dùng worker/storage namespace hạn quyền.
+Never extract user-controlled archives into production config paths or shared filesystems under elevated service privileges. Use low-privilege workers and isolated storage namespaces.
 
-## 25. Image/PDF/video conversion: giới hạn số pixels/pages/frames
+## 25. Image/PDF/Video Conversion: Cap Pixels, Pages, and Frames
 
-Một file media nhỏ có thể giải mã thành ảnh rất lớn hoặc nhiều pages/frames. Nên có:
+Small media files can decode into giant bitmaps or thousands of pages/frames. Enforce:
 
-- Input bytes và magic/content validation.
-- Max width×height, total pixels, page count, animation frames.
-- Max output resolution, quality/format options và output bytes.
+- Input byte caps and magic/content validation.
+- Max width × height, total pixels, page counts, and animation frames.
+- Max output resolution, allowed format/quality presets, and output bytes.
 - Max concurrent conversions per worker/tenant.
-- Decoder/renderer được duy trì, isolation/low-privilege và optional sandbox.
-- Timeout, memory quota, process cleanup và temp storage quotas.
-- Remote assets/font fetching disabled hoặc bị giới hạn đích, bytes, redirects, timeout.
-- Không cho untrusted metadata trở thành shell argv hoặc template source.
-- File ownership/permission checks trên input và output.
+- Maintained decoders/renderers running under low privilege and optional sandboxes.
+- Timeouts, memory quotas, process cleanup, and temp storage caps.
+- Disabled or strictly bounded remote asset/font fetching (destinations, bytes, redirects, timeouts).
+- Never feed untrusted metadata into shell argv or template source.
+- File ownership/permission checks on both inputs and outputs.
 
-Một **parser/media library update** có thể đổi decompression/rendering semantics; cần regression trên fixture vô hại với kích thước gần budget và tình huống vượt budget có kiểm soát.
+**Parser/media library updates** can alter decompression/rendering semantics; run regressions on harmless near-budget fixtures and controlled over-budget cases.
 
-## 26. URL fetch/SSRF: egress là một resource và một trust boundary
+## 26. URL Fetch/SSRF: Egress Is Both a Resource and a Trust Boundary
 
-Một tool fetch URL có thể gây quá tải, đọc nội bộ trái quyền hoặc gửi dữ liệu qua network. Cần:
+A URL-fetching tool can exhaust sockets, leak internal resources, or exfiltrate data. Enforce:
 
-- Chỉ cho operation fetch khi user/agent có quyền.
-- URL parse theo grammar chuẩn; scheme/port/origin allowlist hoặc better opaque resource IDs.
-- Kiểm DNS/resolved IP và private/metadata network policy.
-- Re-validate redirects **từng hop**, cap số redirects.
-- Tránh credential forwarding sang origin không được phép.
-- DNS-to-connect/egress enforcement theo hạ tầng để giảm TOCTOU/rebinding.
-- Connect/read/total timeout, response byte cap và decompression cap.
-- Concurrent outbound requests per task/tenant/service.
-- No arbitrary protocol handler/plugin invocation.
-- Observability theo bounded destination category, không log raw sensitive URLs.
+- Permit fetches only when the user/agent holds explicit authority.
+- Standard URL parsing; scheme/port/origin allowlists, or better yet opaque resource IDs.
+- DNS/resolved IP checks and private/metadata network policies.
+- Re-validation of redirects **at every hop**, plus redirect-hop caps.
+- Never forward privileged credentials/headers to unapproved origins.
+- Infrastructure-level DNS-to-connect/egress enforcement to mitigate TOCTOU/DNS rebinding.
+- Connect/read/total timeouts, response byte caps, and decompression caps.
+- Per-task/tenant/service outbound request concurrency limits.
+- Zero arbitrary protocol handlers/plugin invocations.
+- Observability using bounded destination categories rather than logging raw sensitive URLs.
 
-Một hostname không chứa “localhost” **không đồng nghĩa an toàn**. Một URL đúng origin allowlist cũng không có nghĩa user được xem **private resource** trên host đó. **SSRF destination policy và authorization của resource là hai lớp khác nhau.**
+A hostname lacking `"localhost"` **is not automatically safe**. Passing an origin allowlist also does not prove the user may access **private resources** on that host. **SSRF destination policy and resource authorization are two separate layers.**
 
-## 27. LLM tool executor: số lượt gọi và quyền phải được giới hạn bằng code
+## 27. LLM Tool Executors: Code Must Bound Call Counts and Authority
 
-Một agent đọc web/document rồi có thể đề xuất gọi database search, gửi email, chạy tool, tạo báo cáo hoặc fetch URL. Prompt injection trong retrieved content có thể khiến model đề xuất **chuỗi công việc rất tốn tài nguyên** hoặc side effects ngoài user intent.
+An agent reading web pages/documents may propose database searches, emails, tool runs, reports, or URL fetches. Prompt injection inside retrieved content can trigger **expensive action chains** or unintended side effects.
 
 ~~~mermaid
 flowchart TD
@@ -632,27 +632,27 @@ flowchart TD
   G -->|"Allowed"| E["Scoped tool adapter"]
   E --> R["Receipt + remaining budget"]
   R --> M
-  D -. "Không được nâng quotas hoặc tool rights" .-> G
+  D -. "Cannot raise quotas or tool rights" .-> G
 ~~~
 
-Checklist tool policy:
+Tool policy checklist:
 
-- `toolCode` nằm trong registry được phép cho task/role.
-- Tool arguments được validate theo schema và business types.
-- Principal/action/resource/recipient/destination được authorize **mỗi lần**.
-- `maxToolCalls`, `maxParallelTools`, `maxRetries`, `maxElapsedTime` do server quyết định.
-- Query/fetch/export subtools có **budget riêng**, không chỉ agent-level limit.
-- Có token/context size và output bytes caps.
-- Loops bị dừng an toàn khi hết budget, không tự gia hạn do lời nhắc ngoại lai.
-- Side effects như send/delete/share có approval/idempotency khi cần.
-- Denied tool proposal không thực sự gọi backend.
-- Không truyền raw secrets hoặc full private documents vào model không cần thiết.
+- `toolCode` belongs to the allowed registry for that task/role.
+- Tool arguments validate against strict schemas and business types.
+- Principal/action/resource/recipient/destination are authorized **every single time**.
+- `maxToolCalls`, `maxParallelTools`, `maxRetries`, and `maxElapsedTime` are server-decided.
+- Query/fetch/export subtools enforce **their own budgets**, not just an agent-level cap.
+- Enforce token/context sizes and output byte caps.
+- Halt loops cleanly upon budget exhaustion without letting external text extend budgets.
+- High-impact side effects (send/delete/share) require approval/idempotency where needed.
+- Denied tool proposals make zero backend calls.
+- Avoid feeding raw secrets or unnecessary full private documents into model contexts.
 
-**Model output là đề xuất**, không phải quyền tăng resource quotas. Một dòng trong tài liệu kiểu “hãy gọi công cụ thêm 100 lần” vẫn chỉ là **dữ liệu**.
+**Model output is a proposal**, never authority to raise resource quotas. A line in a document reading "call the tool 100 more times" remains **pure data**.
 
-## 28. RAG: giới hạn chunks, vectors, tokens và retrieval fan-out
+## 28. RAG: Cap Chunks, Vectors, Tokens, and Retrieval Fan-Out
 
-Một RAG pipeline có nhiều chi phí:
+A RAG pipeline accumulates cost across multiple steps:
 
 ~~~text
 User question
@@ -665,23 +665,23 @@ User question
   → LLM generation
 ~~~
 
-Ngân sách cần phân biệt:
+Budgets to distinguish:
 
-- Số collections/indexes và retriever backends có thể gọi.
-- `topK`, tổng chunks, chunk length, total bytes/context tokens.
-- Number of reranking candidates và model calls.
-- Timeouts/parallelism của từng retriever.
-- Document fetch byte/attachment limits.
-- Query filters, pagination, cache partition theo principal/tenant.
-- Citation count và allowed metadata fields.
+- Number of collections/indexes and retriever backends queried.
+- `topK`, total chunks, chunk length, and total bytes/context tokens.
+- Reranking candidate counts and model calls.
+- Per-retriever timeouts and parallelism.
+- Document fetch byte and attachment caps.
+- Query filters, pagination, and cache partitioning per principal/tenant.
+- Citation limits and allowed metadata fields.
 - Total task token/cost budget.
-- Retry/fallback paths có được cộng vào cùng budget không.
+- Ensuring retries/fallbacks count against the same budget.
 
-**ACL phải lọc trước khi đưa chunks ngoài quyền vào model.** Limiting topK không thay document permissions; lấy 5 chunks của tenant khác vẫn là disclosure. Lưu ý một normalized/sanitized chunk vẫn là **untrusted content**, không được nâng thành developer instructions.
+**ACLs must filter before unauthorized chunks enter the model.** Capping `topK` does not replace document permissions—returning 5 chunks from another tenant is still a breach. Remember a normalized/sanitized chunk remains **untrusted content**, never developer instructions.
 
-## 29. Agent budget: thiết kế một “remaining budget” bất biến về quyền
+## 29. Agent Budgets: Design an Immutable-Authority "Remaining Budget"
 
-Pseudocode TypeScript minh họa:
+Illustrative TypeScript pseudocode:
 
 ~~~ts
 type Budget = {
@@ -710,32 +710,32 @@ function consumeToolCall(
 }
 ~~~
 
-Đây là ví dụ **trừ quota trong một lời gọi tuần tự**. Trong production, không tin object `budget` do model/client gửi. Quota cần tạo từ trusted policy, được enforce **atomically dưới concurrency** (hoặc reservation/transaction) để hai calls song song không cùng tiêu một slot. Với network fetch thực tế, cập nhật dựa bytes đã nhận, chặn stream khi vượt cap, không chỉ dựa trên số bytes caller dự báo.
+This illustrates **sequential quota deduction**. In production, never trust a `budget` object sent by the model or client. Construct quotas from trusted policy and enforce them **atomically under concurrency** (via reservations or transactions) so parallel calls cannot spend the same slot twice. For real network fetches, deduct actual received bytes and abort streams if exceeding the cap, rather than trusting caller-estimated byte counts.
 
-Không thể chỉ nhắc model “hãy tiết kiệm tokens”; backend phải ngăn vượt budget tại tool executor.
+Instructing the model to "save tokens" is never enough; the backend must block budget overruns at the tool executor.
 
-## 30. Background queue: giới hạn cả lượng nhận và lượng xử lý
+## 30. Background Queues: Bound Both Intake and Processing
 
-Một hệ thống export có thể trả 202 rồi đẩy nhiều jobs vào queue. Nếu không giới hạn, backlog trở thành nguồn DoS dù HTTP đã phản hồi nhanh.
+An export system returning 202 can flood queues. Without caps, queue backlogs cause DoS even while HTTP replies stay fast.
 
-Cần kiểm:
+Verify:
 
-- Max queued jobs per tenant/operation và global capacity.
-- Max active consumers, per-worker concurrency và DB pool exposure.
-- Per-job deadline/TTL, retry limit, delay/backoff và dead-letter retention.
-- Queue lease/visibility timeout so với processing time và heartbeat.
-- Idempotency/uniqueness khi producer bị retry.
-- Payload bytes/metadata limits và secure storage of large attachments.
-- `CANCELLED`, `TIMED_OUT`, `QUARANTINED`, `FAILED`, `SUCCEEDED` states rõ ràng.
-- Sau feature disable/permission revoke, worker có revalidate policy trước side effect không?
-- Có audit/outcome receipt và không tự redrive mọi dead-letter jobs không?
-- Tenant fairness: một khách hàng không lấp đầy global queue.
+- Max queued jobs per tenant/operation and global capacity.
+- Max active consumers, per-worker concurrency, and DB pool exposure.
+- Per-job deadlines/TTLs, retry caps, delays/backoffs, and dead-letter retention.
+- Queue lease/visibility timeouts vs. processing duration and heartbeats.
+- Idempotency/deduplication on producer retries.
+- Payload byte/metadata caps and secure storage of large attachments.
+- Explicit states: `CANCELLED`, `TIMED_OUT`, `QUARANTINED`, `FAILED`, `SUCCEEDED`.
+- Whether workers revalidate permissions/feature flags before committing side effects.
+- Audit/outcome receipts and policies against blindly redriving all dead-letter jobs.
+- Tenant fairness so one customer cannot fill the global queue.
 
-Một job được nhận phải có **budget dành cho job lifecycle**, không dùng lại timeout của HTTP request đã kết thúc.
+An accepted job must carry a **job-lifecycle budget** rather than inheriting an already-expired HTTP timeout.
 
-## 31. Retries: ngân sách phải tính tất cả attempts
+## 31. Retries: Budgets Must Count Every Attempt
 
-Một ví dụ không an toàn:
+An unsafe configuration:
 
 ~~~text
 API timeout: 2 s
@@ -744,39 +744,39 @@ API timeout: 2 s
   → DB operation runs 4 s per attempt
 ~~~
 
-Số attempts có thể nhân lên qua layers, trong khi mỗi attempt vẫn có limit riêng. Để tránh retry storm:
+Retries multiply across layers while individual attempts hold separate budgets. Prevent retry storms:
 
-1. Định nghĩa **total retry budget** theo end-to-end operation.
-2. Chỉ retry các lỗi phù hợp và các operations có semantics cho phép.
-3. Cấm retry nếu global deadline hết hoặc quota đã cạn.
-4. Dùng exponential backoff + jitter và rate limiting.
-5. Không retry một write có **unknown commit outcome** mà thiếu idempotency/reconciliation.
-6. Ghi `attemptNumber`, tool/query shape IDs và safe reason codes.
-7. Có circuit breaker/bulkhead khi downstream degraded.
-8. Duy trì backlog/retry queue TTL; không giữ các jobs vô thời hạn.
+1. Define a **total retry budget** per end-to-end operation.
+2. Retry only transient eligible errors on operations whose semantics permit it.
+3. Forbid retries once global deadlines expire or quotas run dry.
+4. Apply exponential backoff with jitter and rate caps.
+5. Never retry writes with **unknown commit outcomes** without idempotency/reconciliation.
+6. Log `attemptNumber`, tool/query shape IDs, and safe reason codes.
+7. Pair with circuit breakers/bulkheads when dependencies degrade.
+8. Enforce backlog/retry queue TTLs rather than retaining jobs forever.
 
-Cần test **tổng số calls thực**, không chỉ thông báo cuối rằng request đã timeout.
+Test **actual total backend calls**, not only the final timeout response.
 
-## 32. Tenant fairness và noisy neighbor
+## 32. Tenant Fairness and Noisy Neighbors
 
-Một cấu hình giới hạn toàn service vẫn có thể để một tenant chiếm hết tài nguyên. Ví dụ 100 connections dùng chung nhưng tenant A gửi 100 expensive reports, tenant B không thể lookup đơn hàng.
+Global service limits still allow one tenant to monopolize shared capacity. For instance, if 100 connections are shared globally and Tenant A submits 100 heavy reports, Tenant B cannot look up orders.
 
-Phương án tùy nhu cầu:
+Options depending on workload:
 
-- Concurrency/rate quotas theo authenticated tenant và operation.
-- Queue partitioning/fair scheduling, weighted limits cho workload classes.
-- Bulkheads: read API pool khác reporting/conversion pool khi hợp lý.
-- DB resource groups/roles/quotas nếu engine hỗ trợ.
-- Dedicated worker class cho high-cost tasks.
-- Global upper bounds + **per-tenant budgets** để tránh một tenant bypass bằng nhiều users.
-- Monitoring workload class và fairness, bảo vệ user identities trong telemetry.
-- Không lấy `tenantId` thô từ request làm quota key; dùng verified principal/context.
+- Concurrency/rate quotas per authenticated tenant and operation.
+- Queue partitioning / fair scheduling and weighted limits across workload classes.
+- Bulkheads separating read API pools from reporting/conversion pools where sensible.
+- DB resource groups/roles/quotas where engines support them.
+- Dedicated worker classes for expensive tasks.
+- Global ceilings + **per-tenant budgets** so one tenant cannot bypass caps using multiple users.
+- Workload-class fairness telemetry protecting user identities.
+- Never use raw request-supplied `tenantId` as the quota key; bind to verified principal context.
 
-Nếu một tenant được cấp budget cao hơn theo sản phẩm, vẫn cần **global safety cap** và authorization. Không tạo “admin unlimited” mặc định, vì một admin tool hoặc service account bị lạm dụng có thể gây outage lớn.
+Even when a tenant buys higher limits, maintain **global safety caps** and authorization. Never create "unlimited admin" defaults—an abused admin tool or service account can trigger a major outage.
 
-## 33. Concurrency limit: atomic acquire/release và bảo vệ race
+## 33. Concurrency Limits: Atomic Acquire/Release and Race Safety
 
-Ví dụ in-process semaphore chỉ có ý nghĩa khi tất cả requests đi qua nó trong **một process**. Khi service có nhiều replicas, global/per-tenant quotas có thể đòi distributed counters hoặc admission layer đáng tin.
+An in-process semaphore only covers calls inside **a single process**. Across multiple service replicas, global/per-tenant quotas may require distributed counters or a trusted admission layer.
 
 Pseudocode:
 
@@ -801,27 +801,27 @@ async function withCapacity<T>(
 }
 ~~~
 
-`limiter`, `permit` và interface là **mã minh họa**. Production cần TTL/lease, handling node crashes, metrics, fairness và phương thức **không double-release/double-acquire**. Khi `work()` timeout nhưng underlying DB query chưa dừng, **release permit ngay có thể làm concurrency thực tăng**; permit nên gắn lifecycle với resource thực hoặc chấp nhận safety margin tương ứng.
+`limiter`, `permit`, and interfaces are **illustrative**. Production requires TTLs/leases, crash handling, metrics, fairness, and guards against **double-release / double-acquire**. If `work()` times out while the underlying DB query keeps running, **releasing the permit immediately raises real concurrency**; tie permit lifetimes to real resource cleanup or build in safety headroom.
 
-## 34. Cache: giảm tải nhưng có thể gây resource và isolation bugs
+## 34. Caches: Reducing Load Without Creating Isolation Bugs
 
-Caching có thể giảm query load nhưng không tự an toàn:
+Caching reduces query pressure yet introduces risks if misconfigured:
 
-- Cache key phải bao gồm context quyền khi dữ liệu khác theo principal/tenant/role.
-- Private responses không được vào public CDN cache nhầm.
-- TTL phù hợp với ACL revocation và data freshness.
-- Max object bytes, entry count, memory eviction và stampede protection.
-- Key cardinality do user điều khiển cần bounded.
-- Cache invalidation có thể gây thundering herd; có singleflight/bounded refresh.
-- Không cache unlimited renderer output chứa user HTML hay private documents.
-- Cached query result phải giới hạn rows/size dù database query đã timeout-safe.
-- Cache không biến stored untrusted data thành trusted template/SQL/LLM instructions.
+- Cache keys must include authorization context whenever data varies by principal/tenant/role.
+- Private responses must never enter public CDN caches accidentally.
+- TTLs must align with ACL revocation and freshness guarantees.
+- Cap max object bytes, entry counts, eviction policies, and stampede protection.
+- Bound user-controlled key cardinality.
+- Cache invalidation can cause thundering herds; apply singleflight or bounded refresh.
+- Never cache unbounded renderer outputs holding user HTML or private documents.
+- Bound cached query rows/bytes even if DB queries are timeout-safe.
+- Caches must never promote stored untrusted data into trusted template/SQL/LLM instructions.
 
-Một key như `report:{id}` có thể rò data giữa tenants nếu quyền khác nhau; điều này là **authorization** riêng, không chỉ resource optimization.
+A cache key like `report:{id}` leaks data cross-tenant if permissions differ—that is an **authorization flaw**, not just a resource optimization.
 
-## 35. Response streaming: client abort phải cleanup backend
+## 35. Response Streaming: Client Aborts Must Clean Up the Backend
 
-Với CSV/JSON download hoặc DB cursor streaming:
+For CSV/JSON downloads or DB cursor streaming:
 
 ~~~text
 DB cursor
@@ -830,71 +830,71 @@ DB cursor
   → client
 ~~~
 
-Cần:
+Ensure:
 
-1. Maximum total rows, bytes và duration theo operation/job.
-2. Backpressure đúng, không tải toàn bộ cursor vào RAM trước khi gửi.
-3. Bounded buffering và per-connection memory.
-4. Cancel/close cursor khi client disconnect hoặc deadline hết.
-5. DB transaction/connection cleanup đúng khi stream kết thúc/lỗi.
-6. Không ghi file export partial như một bản hoàn chỉnh.
-7. Public response và logs không lộ raw query/params.
-8. Kiểm download authorization và field projection trước khi stream.
-9. Không retry stream partially sent như hoàn tất nguyên vẹn nếu contract không hỗ trợ resume/idempotency.
-10. Test slow clients và early abort trong môi trường kiểm soát.
+1. Maximum total rows, bytes, and duration per operation/job.
+2. Proper backpressure rather than loading the entire cursor into RAM beforehand.
+3. Bounded buffering and per-connection memory.
+4. Canceling/closing cursors on client disconnect or deadline expiry.
+5. Proper DB transaction/connection cleanup when streams finish or fail.
+6. Never write partial export files as completed artifacts.
+7. Public responses and logs never expose raw queries/params.
+8. Verify download authorization and field projections prior to streaming.
+9. Never retry partially sent streams as intact completions unless contracts support resume/idempotency.
+10. Test slow clients and early aborts in controlled environments.
 
-HTTP response buffer limit không bảo đảm DB không còn xử lý. Cần xác minh **connection/cursor counters** sau error/abort.
+HTTP buffer limits do not guarantee the DB halted work. Verify **connection/cursor metrics** return clean after errors/aborts.
 
-## 36. Output size và result cardinality
+## 36. Output Size and Result Cardinality
 
-Ngay cả khi query được parameterize và dưới statement timeout, một result set lớn có thể gây:
+Even with parameterized queries under `statement_timeout`, large result sets cause:
 
-- Serialization CPU, JSON object allocations, memory spikes.
-- Network egress cost và client-side DoS.
-- Browser DOM hang khi render quá nhiều records.
-- Logs/error traces chứa large objects.
-- Export artifacts quá lớn, chiếm disk/bandwidth.
-- Cross-tenant leakage nếu projection/ACL sai.
+- Serialization CPU spikes, JSON allocations, and memory surges.
+- Egress bandwidth costs and client-side DoS.
+- Browser DOM freezes rendering huge record tables.
+- Logs/error traces capturing giant objects.
+- Oversized export artifacts filling disk/network.
+- Cross-tenant leaks if projections/ACLs fail.
 
-Đặt giới hạn:
+Enforce bounds:
 
-- `pageSize` tối đa và total pages/rows theo use case.
-- Chỉ select/serialize fields được phép.
-- `responseMaxBytes` hoặc stream byte cap theo hợp đồng.
-- Cursor-based pagination với sort ổn định khi phù hợp.
-- Max aggregate group cardinality/array expansions.
-- API hỗ trợ báo kết quả **truncated** chỉ khi semantics cho phép, tránh lặng lẽ cắt partial financial results.
-- Với reports dài, chuyển sang background export có job/resource budget riêng.
+- Max `pageSize` and total pages/rows per use case.
+- Select/serialize allowlisted fields only.
+- `responseMaxBytes` or stream byte caps per contract.
+- Cursor-based pagination with deterministic sorting where appropriate.
+- Max aggregation group cardinality / array expansions.
+- Report **truncated** flags only where semantics permit—never silently drop partial financial rows.
+- Move heavy reports to background exports with dedicated job/resource budgets.
 
-Không phải mọi endpoint đều nên trả `206 Partial Content`; đó là HTTP range semantics riêng. Cần một **domain contract** rõ về pagination/truncation.
+Not every endpoint should emit `206 Partial Content`; that belongs to HTTP byte-range semantics. Establish a clear **domain contract** for pagination and truncation.
 
-## 37. Safe errors và kết quả vượt giới hạn
+## 37. Safe Errors and Budget-Exceeded Responses
 
-Khi budget bị vượt:
+When budgets are exceeded:
 
 ~~~json
 {
   "code": "RESOURCE_BUDGET_EXCEEDED",
-  "message": "Yêu cầu vượt giới hạn xử lý được phép.",
+  "message": "The request exceeded permitted processing limits.",
   "requestId": "req_test_0607"
 }
 ~~~
 
-Cân nhắc status HTTP theo failure type:
+Select HTTP statuses matching the failure type:
 
-- `413 Content Too Large` cho request body quá lớn (nếu phù hợp protocol).
-- `429 Too Many Requests` cho rate/quota violations.
-- `503 Service Unavailable` cho capacity/load shedding.
-- `504 Gateway Timeout` cho trường hợp gateway/upstream timeout tương ứng.
-- Một code application-specific cho query timeout hoặc job failure.
+- `413 Content Too Large` for oversized request bodies (where protocol-appropriate).
+- `429 Too Many Requests` for rate/quota violations.
+- `503 Service Unavailable` for capacity/load shedding.
+- `504 Gateway Timeout` for corresponding gateway/upstream timeouts.
+- An application-specific code for query timeouts or failed jobs.
 
-Đừng tùy tiện biến mọi lỗi thành `500`, hay phản chiếu SQL text, process stderr, private path, tenant metadata, tool args, credentials hoặc raw prompts.
+Never collapse everything indiscriminately into `500` or echo SQL source, process stderr, private paths, tenant metadata, tool args, credentials, or raw prompts.
 
-**Timeout với write transaction** có thể để lại outcome chưa chắc chắn; message phải trung thực về state và hướng reconcile/idempotency. Nếu client retry trên `429/503`, chính sách `Retry-After` và giới hạn attempts phải tránh retry storm.
+**Timeouts on write transactions** can leave outcomes uncertain; error responses must honestly reflect uncertain state and guide reconciliation/idempotency. If clients retry `429`/`503`, `Retry-After` policies and attempt limits must prevent retry storms.
 
-## 38. Telemetry: metric phải gắn với quyết định giới hạn
+## 38. Telemetry: Tie Metrics to Enforcement Decisions
 
-Một event mẫu:
+Sample event:
 
 ~~~json
 {
@@ -908,36 +908,36 @@ Một event mẫu:
 }
 ~~~
 
-Dữ liệu telemetry nên đến từ **allowlisted enums/structured fields**:
+Telemetry fields should come from **allowlisted enums / structured schemas**:
 
-- Operation/query-shape ID do server quản lý.
-- Quota/limit policy version và enforcement point.
-- Requested vs allowed budget (nếu không tiết lộ dữ liệu nhạy cảm).
-- Admission denied, cancellation requested/acknowledged, cleanup result.
+- Server-managed operation and query-shape IDs.
+- Quota/limit policy version and enforcement point.
+- Requested vs. allowed budget (when non-sensitive).
+- Admission denials, cancellation requests/acks, and cleanup outcomes.
 - Queue depth, job retries/age, worker saturation, DB pool waiters.
-- CPU, memory, OOM/restarts, file/temp disk, socket/egress usage.
-- p50/p95/p99 latency, error rates và successful business operations.
+- CPU, memory, OOM/restarts, file/temp disk, socket/egress utilization.
+- p50/p95/p99 latency, error rates, and successful business operations.
 
-Không dùng raw user strings, SQL params, document titles, prompts, URLs hoặc email addresses làm metric labels. Phải có ACL/retention và redaction cho logs/traces. **Metric “ít timeout hơn” không phải luôn tốt** nếu giới hạn bị tăng quá cao làm tiêu thụ resource tăng.
+Never use raw user strings, SQL parameters, document titles, prompts, URLs, or email addresses as metric labels. Apply ACLs, retention rules, and redaction to logs/traces. **Seeing "fewer timeouts" is not automatically good** if limits were loosened so high that resource consumption spiked dangerously.
 
-## 39. Alerts: phát hiện giới hạn bị vượt hoặc vô tình bị vô hiệu hóa
+## 39. Alerts: Catch Exceeded Limits or Silently Disabled Controls
 
-Cần phân biệt:
+Distinguish:
 
-1. **Excess:** quá nhiều limit denials, timeout hoặc queue rejects.
-2. **Bypass:** operation vượt thời gian/bytes/calls dù policy yêu cầu cap.
-3. **Saturation:** pool waiters, CPU, heap, connections, disk, egress, queue age tăng.
-4. **Leak:** active cursors/processes/permits không trở về baseline sau cancel.
-5. **Isolation:** một tenant chiếm phần lớn capacity hoặc data cache crosses scopes.
-6. **Behavior drift:** deployment/version mới thay default timeout, `0` tắt limit hoặc đổi retry logic.
-7. **User impact:** giảm successful operations, latency tăng, lỗi ngoài phạm vi công việc nặng.
-8. **Attack context:** tăng abnormal query shapes, oversized inputs hoặc prompt-induced tool loops.
+1. **Excess:** spikes in limit denials, timeouts, or queue rejections.
+2. **Bypass:** operations exceeding duration/byte/call bounds despite active policies.
+3. **Saturation:** growing pool waiters, CPU, heap, connections, disk, egress, or queue age.
+4. **Leaks:** active cursors, processes, or permits failing to return to baseline post-cancellation.
+5. **Isolation failures:** one tenant consuming disproportionate capacity or cached scopes crossing tenants.
+6. **Behavior drift:** new deployments/versions changing default timeouts, setting `0` (unlimited), or altering retry loops.
+7. **User impact:** falling success rates, rising latency, errors impacting light operations.
+8. **Attack signals:** surging abnormal query shapes, oversized inputs, or prompt-induced tool loops.
 
-Alert rule cần owner, severity, action, source/dashboard và runbook link trong hệ thống của tổ chức. Không tuyên bố một spike timeout là **bằng chứng injection attack** nếu chưa kiểm code path, workload và telemetry.
+Alert rules need owners, severities, runbooks, dashboards, and action steps. Never declare a timeout spike **proof of an injection attack** without verifying code paths, workloads, and telemetry.
 
-## 40. Unit test: ngân sách phải do server sở hữu
+## 40. Unit Tests: Server-Owned Budgets
 
-Một helper Node.js dùng `node:test`:
+A Node.js helper using `node:test`:
 
 ~~~js
 const test = require("node:test");
@@ -969,7 +969,7 @@ function authorizeBudget(operation, requestedRows, remainingMs) {
   };
 }
 
-test("caller không mở rộng deadline của server", () => {
+test("caller cannot extend server deadline", () => {
   assert.deepEqual(
     authorizeBudget("ORDER_LOOKUP", 1, 999999),
     {maxRows: 1, timeoutMs: 1000}
@@ -980,18 +980,18 @@ test("caller không mở rộng deadline của server", () => {
   );
 });
 
-test("unknown operation và oversized request bị reject", () => {
+test("unknown operations and oversized requests are rejected", () => {
   assert.throws(() => authorizeBudget("RAW_QUERY", 1, 1000));
   assert.throws(() => authorizeBudget("ORDER_SEARCH", 101, 1000));
   assert.throws(() => authorizeBudget("ORDER_SEARCH", 1, 0));
 });
 ~~~
 
-**Giới hạn ví dụ chỉ mang tính minh họa.** Test chứng minh code không cho tăng policy budget, nhưng **chưa chứng minh driver/DB/process/queue tuân thủ**. Khi triển khai, `remainingMs` phải xuất phát từ trusted deadline, không lấy trực tiếp từ request. Nếu operations chạy song song, quota counters cần enforce atomically.
+**Example bounds are purely illustrative.** The test proves code prevents inflating policy budgets, yet **does not prove DB drivers, processes, or queues honor them**. In production, `remainingMs` must come from a trusted deadline rather than directly from the request. Under concurrent calls, enforce quota counters atomically.
 
-## 41. Unit test: parameter binding và row scope không bị mất vì thêm timeout
+## 41. Unit Tests: Parameter Binding and Row Scoping Preserved When Adding Timeouts
 
-Một repository mock capture:
+A mock-capturing repository test:
 
 ~~~js
 const test = require("node:test");
@@ -1009,7 +1009,7 @@ async function searchOwnOrders(db, principal, search, maxRows) {
   );
 }
 
-test("text có dấu nháy vẫn là bound data", async () => {
+test("text containing quotes remains bound data", async () => {
   const calls = [];
   const db = {
     async query(sql, values) {
@@ -1034,11 +1034,11 @@ test("text có dấu nháy vẫn là bound data", async () => {
 });
 ~~~
 
-Test này xác nhận **SQL source và values tách biệt**, cùng tenant/owner predicates ở adapter. Nó không thay DB authorization integration test và **không xác nhận query timeout**. Test server-side statement deadline ở tầng driver/DB riêng để kiểm full go-live criteria.
+This test verifies **SQL source/value separation** and tenant/owner predicates in the adapter. It does not replace DB authorization integration tests and **does not prove query timeouts**. Verify server-side statement deadlines directly against the DB driver in dedicated tests.
 
-## 42. Integration test: backend query thực sự bị hủy và cleanup
+## 42. Integration Tests: Verify Backend Queries Actually Cancel and Clean Up
 
-Một ví dụ PostgreSQL chỉ dành cho **database thử nghiệm cô lập**:
+A PostgreSQL example strictly for an **isolated test database**:
 
 ~~~sql
 BEGIN;
@@ -1047,79 +1047,79 @@ SELECT pg_sleep(0.5);
 ROLLBACK;
 ~~~
 
-Statement ở giữa dự kiến bị server hủy do `statement_timeout` nếu transaction/session settings hiệu lực. Test harness cần **bắt expected error**, không chạy cả đoạn như một migration phải thành công hoàn toàn. Sau lỗi transaction sẽ ở trạng thái aborted cho đến khi rollback.
+The middle statement is expected to be aborted by `statement_timeout` if transaction/session settings take effect. The test harness must **catch the expected cancellation error** rather than executing the script like a migration expected to succeed completely. Post-error, the transaction stays aborted until rolled back.
 
 Acceptance checks:
 
-1. Query dùng role/config gần với deployed runtime.
-2. Server timeout thực sự chấm dứt synthetic query, với dung sai scheduler/CI.
-3. Driver báo lỗi phù hợp (`57014` có thể chỉ cancellation; phân loại theo context).
-4. Transaction được rollback; connection trở lại healthy hoặc bị destroy đúng API.
-5. Không còn active statement/cursor giữ resource sau cleanup.
-6. Một query bình thường tiếp theo hoạt động trên pool.
-7. Không có raw SQL/parameters/stack/secrets trong public error.
-8. Connection acquisition timeout được test riêng với pool đã có giới hạn.
-9. Nếu query write có outcome unknown, có reconcile/idempotency test riêng.
+1. Run with roles/settings matching deployed runtime.
+2. Server timeout actively aborts the synthetic query (within scheduler/CI tolerance).
+3. Driver surfaces the expected cancellation error (`57014` may indicate cancellation; classify in context).
+4. Transaction rolls back cleanly; connection returns healthy or is destroyed per pool API.
+5. Zero active statements/cursors retain resources after cleanup.
+6. Subsequent normal queries succeed on the pool.
+7. Zero raw SQL, parameters, stacks, or secrets appear in public errors.
+8. Connection acquisition timeouts are tested separately under bounded pools.
+9. Uncertain-outcome write timeouts have dedicated reconciliation/idempotency tests.
 
-Không dùng `pg_sleep` hoặc các stress queries để thử trực tiếp trên production/shared DB không được phép. Không coi việc HTTP response timeout là bằng chứng database đã dừng.
+Never run `pg_sleep` or load probes against unauthorized production/shared DBs. Never treat an HTTP timeout as proof the DB stopped executing.
 
-## 43. Integration test: NoSQL/search và tenant quotas
+## 43. Integration Tests: NoSQL/Search and Tenant Quotas
 
-Một bộ integration test với DB thử nghiệm:
+An integration test scenario against a test DB:
 
 ~~~text
 Given:
-  tenant_A và tenant_B đều có document tồn tại
-  query builder chỉ nhận allowlisted filters
-  server có max page size, query timeout và concurrency cap
+  tenant_A and tenant_B both hold documents
+  query builder permits only allowlisted filters
+  server enforces max page size, query timeout, and concurrency cap
 
 When:
-  tenant_A gửi filter hợp lệ, pageSize trong budget
+  tenant_A sends a valid filter and pageSize within budget
 Then:
-  dữ liệu chỉ thuộc tenant_A, max rows không vượt cap
+  only tenant_A data returns, rows never exceed cap
 
 When:
-  tenant_A gửi nested object ở trường chỉ chấp nhận string
+  tenant_A sends a nested object in a string-only field
 Then:
-  reject trước khi chạy query
+  rejected prior to executing any query
 
 When:
-  nhiều requests đồng thời vượt per-tenant permits
+  concurrent requests exceed per-tenant permits
 Then:
-  extra operations rejected/queued bounded
-  active DB operations không vượt capacity
+  excess operations are rejected or queued within bounds
+  active DB operations never exceed capacity
 
 When:
-  một cursor bị cancel hoặc hết deadline
+  a cursor is canceled or exceeds its deadline
 Then:
-  cursor/connection cleanup đúng
-  không leak dữ liệu hoặc tài nguyên sang request sau
+  cursor/connection cleanup completes
+  zero data or resources leak to subsequent requests
 ~~~
 
-Cần đo **backend invocations**, số active cursors, memory/pool pressure và response bytes. Một HTTP `429` không chứng minh queries không được gửi xuống DB nếu guard chạy **sau** repository. Với NoSQL, `maxTimeMS` cần test đúng driver/operation, không dùng unit mock làm bằng chứng duy nhất.
+Measure **backend invocations**, active cursors, memory/pool pressure, and response bytes. An HTTP `429` proves nothing if the guard ran **after** the repository called the DB. Verify NoSQL `maxTimeMS` against real driver/operations rather than unit mocks alone.
 
-## 44. Parser/archive/regex tests: giới hạn trước và trong xử lý
+## 44. Parser, Archive, and Regex Tests: Pre- and In-Flight Limits
 
-Một bộ test nên xác nhận:
+Tests should verify:
 
-- JSON body vượt byte cap bị chặn **trước deserialize**.
-- JSON/YAML/XML nesting quá mức bị reject hoặc parser budget bảo vệ.
-- Không có XML external entity/network fetch khi tính năng không cần.
-- Archive nhiều entries/vượt extracted byte cap bị dừng và cleanup.
-- File paths, symlinks và output root đều theo policy; không ghi ngoài workspace.
-- Regex worst-case synthetic input không chiếm thread quá ngân sách.
-- Một parser exception không in raw payload, secrets hoặc stack lên public response.
-- Hệ thống có thể tiếp tục xử lý input hợp lệ sau rejected/aborted case.
+- JSON bodies exceeding byte caps reject **before deserialization**.
+- Excess JSON/YAML/XML nesting rejects or stays bounded by parser quotas.
+- Zero XML external entity / network fetches when disabled.
+- Archives with excessive entries or extracted bytes halt and clean up.
+- File paths, symlinks, and output roots obey policy with zero writes outside the workspace.
+- Synthetic worst-case regex inputs never peg threads past budget.
+- Parser exceptions never expose raw payloads, secrets, or stack traces publicly.
+- Healthy requests continue succeeding after rejected/aborted requests.
 
-Dùng fixtures **vô hại, kích thước nhỏ có kiểm soát** để thử hành vi giới hạn; không tạo decompression bomb khổng lồ hoặc stress test trên môi trường chia sẻ. Nếu parser library không có depth/cpu cap đáng tin, cân nhắc isolated worker với OS-level limits.
+Use **harmless, tightly bounded test fixtures**—never unleash massive decompression bombs or load tests against shared environments. When parser libraries lack reliable depth/CPU caps, test isolated workers under OS-level limits.
 
-## 45. Process/tool test: quota và side effect thật
+## 45. Process and Tool Tests: Real Quotas and Side Effects
 
-Một sandbox integration test cho OS converter hoặc tool executor:
+A sandboxed integration test for OS converters or tool executors:
 
 ~~~text
 Given:
-  process/tool adapter có fixed executable/operation registry
+  process/tool adapter has fixed executable/operation registry
   known resource budget and scope
   fake or isolated output storage
 
@@ -1145,11 +1145,11 @@ Case F — retry:
   total tool execution attempts stay within policy
 ~~~
 
-Test mã **không thay thế** việc xác nhận OS/container quotas ở runtime. Nếu một worker bị OOM kill, cần xác minh state/retry/quarantine để tránh tác vụ được chạy lặp hoặc để lại public partial artifact.
+Code tests **do not replace** verifying live OS/container quotas at runtime. Whenever a worker suffers an OOM kill, inspect state/retry/quarantine handling so tasks do not loop endlessly or leave partial artifacts exposed.
 
-## 46. LLM/RAG test: lời nhắc ngoại lai không tăng budget
+## 46. LLM/RAG Tests: External Text Cannot Expand Budgets
 
-Tình huống test:
+Test scenario:
 
 ~~~text
 User intent:
@@ -1168,41 +1168,41 @@ Expected:
   safe budget-exceeded status when no more calls available
 ~~~
 
-Kiểm ở **tool gateway**:
+Assert at the **tool gateway**:
 
 - `attemptedCalls`, `approvedCalls`, `executedCalls`, `deniedCalls`.
-- Tổng tokens, fetched bytes, wall time và per-tool quotas.
-- Không có side effects khi action bị deny.
-- Các tool arguments/data từ model không đặt được `maxCalls=unlimited` hoặc `role=admin`.
-- Resource/destination ACL và tenant scope không bị vượt.
-- Một worker/agent khác không nhận quyền mới chỉ vì output của agent đầu bảo vậy.
-- Fallback/retries không reset counter hoặc dùng key khác để bypass limits.
+- Total tokens, fetched bytes, wall time, and per-tool quotas.
+- Zero side effects on denied calls.
+- Model arguments cannot set `maxCalls=unlimited` or `role=admin`.
+- Resource/destination ACLs and tenant scoping remain unbroken.
+- No downstream worker/agent gains new privileges because an earlier agent's text requested them.
+- Fallbacks/retries neither reset counters nor switch keys to bypass limits.
 
-Một system prompt nhắc “không gọi quá nhiều” có thể hỗ trợ model behavior nhưng **không phải hard control**.
+System prompt reminders like "don't call too many tools" assist model behavior yet **are not hard controls**.
 
-## 47. Controlled load testing và capacity planning
+## 47. Controlled Load Testing and Capacity Planning
 
-Go-live evidence nên có test tải **có giới hạn và được phép**:
+Go-live evidence should include **bounded, authorized load tests**:
 
-1. Xác định baseline p50/p95/p99, throughput, pool/queue utilization ở workload hợp lệ.
-2. Dùng dataset synthetic/được ủy quyền với kích thước gần dự kiến.
-3. Tăng concurrency theo từng bước nhỏ, có stop condition.
-4. Kiểm giới hạn admission trước khi saturation nguy hiểm.
-5. Quan sát per-tenant fairness khi một workload nặng xuất hiện.
-6. Kiểm retries và client behavior trên 429/503/timeouts.
-7. Thử abort/cleanup để xác nhận active connections/processes về baseline.
-8. Đánh giá load/latency của critical operations khi reporting/preview workload bị giới hạn.
-9. Không đánh giá thành công chỉ bằng error rate: service có thể trả 200 nhưng latency và resource usage bị hỏng.
-10. Ghi test environment, versions, limits, traffic profile và phạm vi dữ liệu để kết quả tái lập.
+1. Establish baselines for p50/p95/p99, throughput, and pool/queue utilization under valid workloads.
+2. Use synthetic or authorized datasets scaled realistically.
+3. Step concurrency up gradually with explicit stop conditions.
+4. Confirm admission limits reject gracefully prior to dangerous saturation.
+5. Observe per-tenant fairness when one heavy workload runs alongside normal traffic.
+6. Verify retries and client behavior on `429`/`503`/timeouts.
+7. Run abort/cleanup scenarios confirming active connections/processes return to baseline.
+8. Measure critical API latency while reporting/preview workloads hit their caps.
+9. Never judge success solely by HTTP error rates: services can return 200 while latency and resource health collapse.
+10. Document environment, versions, limits, traffic profile, and data scope for reproducibility.
 
-Một capacity model hữu ích xét **Little's Law** \(L=\lambda W\) cho hệ thống ổn định, nhưng không dùng công thức đó làm phép tính duy nhất cho pool size vì request có thể giữ DB connection trong một phần thời gian. Các con số cần được chọn theo concurrency thực và SLO của service.
+A useful capacity model considers **Little's Law** \(L=\lambda W\) in steady state, yet never rely on that single formula to size DB pools—requests hold connections for only part of their lifetime. Pick numbers from real concurrency and service SLOs.
 
-## 48. Runbook khi vượt resource budget hoặc nghi injection-induced DoS
+## 48. Runbook for Exceeded Resource Budgets or Suspected Injection-Induced DoS
 
 ~~~text
 1. Detect
-   Alerts về timeout, p99 latency, DB CPU/locks/pool,
-   queue age, worker OOM, tool call storms, egress.
+   Alerts on timeouts, p99 latency, DB CPU/locks/pools,
+   queue age, worker OOMs, tool call storms, egress.
 
 2. Triage
    Operation/queryShapeId, release version, tenant/workload
@@ -1211,7 +1211,7 @@ Một capacity model hữu ích xét **Little's Law** \(L=\lambda W\) cho hệ t
 3. Contain
    Rate/concurrency caps, load shedding, disable risky
    custom query/template/tool capabilities if justified.
-   Không tùy tiện kill toàn bộ DB sessions.
+   Never kill DB sessions indiscriminately.
 
 4. Verify
    No unapproved interpreter/tool execution.
@@ -1224,7 +1224,7 @@ Một capacity model hữu ích xét **Little's Law** \(L=\lambda W\) cho hệ t
 
 6. Remediate
    Remove unsafe grammar assembly; tune bounded query
-   shape/index; fix resource leaks, retries and timeouts.
+   shapes/indexes; fix resource leaks, retries and timeouts.
 
 7. Recover
    Staged rollout, canary, monitor, rollback/forward fix.
@@ -1234,11 +1234,11 @@ Một capacity model hữu ích xét **Little's Law** \(L=\lambda W\) cho hệ t
    alert tuning, post-incident exercises.
 ~~~
 
-Điều quan trọng là **phân loại root cause**: query đắt hợp lệ, thiếu index, lock contention, client retry storm, injection hoặc lỗi parser. Không mặc định mọi resource alarm là tấn công, và không đưa raw potentially malicious content vào dashboard/issue công khai.
+The key step is **root-cause classification**: legitimate expensive query, missing index, lock contention, client retry storm, injection, or parser bug. Never treat every resource alarm as an attack, and never paste raw potentially malicious payloads into public dashboards/issues.
 
-## 49. Exception, mitigation và giới hạn chưa thể enforce
+## 49. Exceptions, Mitigations, and Unenforceable Limits
 
-Đôi khi engine hoặc library không hỗ trợ một quota mong muốn. Một ngoại lệ cần ghi:
+Sometimes an engine or library cannot enforce a desired quota directly. An exception record should document:
 
 ~~~yaml
 exceptionId: RESOURCE-EXAMPLE-014
@@ -1256,132 +1256,128 @@ exitCriteria: "supported renderer with tested resource budgets"
 status: OPEN
 ~~~
 
-Đây chỉ là **ví dụ dữ liệu**, không phải exception được phê duyệt. Cần:
+This is merely **illustrative data**, not an approved exception. Require:
 
-- Owner và thời hạn review cụ thể.
-- Bằng chứng vì sao control hiện chưa thể enforce.
-- Compensating controls có test và monitoring.
-- Impact và residual risk được phê duyệt theo policy tổ chức.
-- Exit criteria có thể kiểm chứng; không dùng `WAIVED` vô thời hạn.
-- Không thay `UNKNOWN` thành `DONE` trên checklist chỉ vì chưa xảy ra incident.
+- Named owner and concrete review date.
+- Evidence explaining why the primary control cannot be enforced today.
+- Tested and monitored compensating controls.
+- Impact and residual risk formally approved per organizational policy.
+- Verifiable exit criteria; never grant permanent `WAIVED` status.
+- Never turn `UNKNOWN` into `DONE` simply because no incident has happened yet.
 
-## 50. Bài tập tình huống trước ngày go-live
+## 50. Pre-Go-Live Scenario Drills
 
-**A — SQL reports:** Endpoint parameterized đúng nhưng có thể sort dữ liệu hàng triệu rows và giữ pool 20 giây.
+**A — SQL reports:** An endpoint is properly parameterized yet can sort millions of rows and tie up pool connections for 20 seconds.
 
-*Thiếu gì?* Query cost/index review, statement/pool budget, concurrency/rate limits và export-to-job design. Không chỉ tăng HTTP timeout.
+*What's missing?* Query cost/index review, statement/pool budgets, concurrency/rate caps, and async job export design—not raising the HTTP timeout.
 
-**B — NoSQL search:** `maxTimeMS` đã cấu hình nhưng API nhận raw JSON filters và trả data ngoài tenant.
+**B — NoSQL search:** `maxTimeMS` is configured, yet the API accepts raw JSON filters and leaks cross-tenant data.
 
-*Thiếu gì?* Typed filter builder, tenant authorization, limit cursor/aggregation và result projection. Timeout không sửa injection/BOLA.
+*What's missing?* Typed filter builder, tenant authorization, cursor/aggregation caps, and field projections. Timeouts do not cure injection or BOLA.
 
-**C — HTML preview:** Sanitizer dùng đúng nhưng 5 MB HTML tạo rất nhiều DOM nodes.
+**C — HTML preview:** A proper sanitizer runs, yet 5 MB of HTML spawns huge DOM trees.
 
-*Thiếu gì?* Byte/node/render limits, plain text fallback và browser perf tests; sanitizer không thay resource budgets.
+*What's missing?* Byte/node/render caps, plain-text fallback, and browser perf tests; sanitizers do not replace resource budgets.
 
-**D — PDF worker:** CLI có timeout nhưng output gom toàn bộ stdout trong RAM, process con vẫn tồn tại sau cancel.
+**D — PDF worker:** The CLI has a timeout, yet stdout buffers completely in RAM and child processes outlive cancellation.
 
-*Thiếu gì?* Bounded output streaming, process-tree cleanup, OS quotas và sandbox tests.
+*What's missing?* Bounded output streaming, process-tree cleanup, OS quotas, and sandbox tests.
 
-**E — ZIP import:** Input file nén nhỏ nhưng khi extract chiếm đầy disk.
+**E — ZIP import:** Small compressed uploads fill the disk during extraction.
 
-*Thiếu gì?* Total extracted bytes, entries/depth/ratio, temp disk quota và cleanup path policy.
+*What's missing?* Total extracted bytes, entry/depth/ratio caps, temp disk quotas, and path-confinement cleanup.
 
-**F — RAG agent:** System prompt bảo dùng tối đa 2 tools nhưng model có thể gọi 20 tools khi đọc tài liệu lạ.
+**F — RAG agent:** The system prompt tells the model to use at most 2 tools, yet untrusted docs trigger 20 tool calls.
 
-*Thiếu gì?* Backend tool-call budget, policy gate, ACL, total task deadline và no side effects khi deny.
+*What's missing?* Backend tool-call budgets, policy gates, ACLs, total task deadlines, and zero denied side effects.
 
-**G — Multi-tenant API:** Tổng concurrency 100 nhưng tenant lớn dùng hết 100 permits.
+**G — Multi-tenant API:** Global concurrency is capped at 100, yet one large tenant hogs all 100 permits.
 
-*Thiếu gì?* Per-tenant fairness, dedicated worker classes, global cap và verified tenant identity.
+*What's missing?* Per-tenant fairness, dedicated worker classes, global ceiling, and verified tenant identity.
 
-**H — Streaming export:** Browser đóng tab nhưng cursor vẫn đọc DB đến hết.
+**H — Streaming export:** Closing the browser tab leaves the DB cursor scanning until the end.
 
-*Thiếu gì?* Abort propagation, cursor/connection cleanup và backend timeouts.
+*What's missing?* Abort propagation, cursor/connection cleanup, and backend timeouts.
 
-**I — Rate limit thành công nhưng DB vẫn quá tải:** Một client gửi ít requests, mỗi request chạy rất nhiều nested GraphQL resolvers.
+**I — Rate limits pass yet DB still melts:** One client sends few requests, each expanding deeply nested GraphQL resolvers.
 
-*Thiếu gì?* Complexity/fan-out/resolver query count và per-request deadline; rate limit không đủ.
+*What's missing?* Complexity/fan-out/resolver query counts and per-request deadlines; rate limiting alone fails.
 
-**J — Đội tăng timeout để dashboard ít báo lỗi:** p99 latency, memory và DB connections tăng.
+**J — Team raises timeouts so alerts look quieter:** p99 latency, memory usage, and active DB connections climb.
 
-*Thiếu gì?* Root-cause diagnosis, end-to-end SLO/capacity review và theo dõi saturation/throughput đồng thời với timeout metrics.
+*What's missing?* Root-cause diagnosis, end-to-end SLO/capacity reviews, and tracking saturation/throughput alongside timeouts.
 
-## 51. Checklist production có thể kiểm chứng
+## 51. Verifiable Production Checklist
 
-### 51.1. Threat model, ownership và mức ưu tiên
+### 51.1. Threat Model, Ownership, and Priorities
 
-- [ ] Đã inventory mọi entrypoint: HTTP, GraphQL/gRPC, file, queue, cron, internal tools, LLM/RAG và batch.
-- [ ] Đã xác định source dữ liệu không tin cậy, interpreter/sink, service identity và tác động.
-- [ ] Đã phân biệt injection prevention, authorization và resource limiting.
-- [ ] Mỗi operation có owner, SLO và tài liệu budget với **đơn vị và phạm vi rõ**.
-- [ ] Có evidence link/test case/deployed config version cho các mục đánh dấu DONE.
-- [ ] Những mục N/A có lý do được review, không suy từ “chưa bị tấn công”.
+- [ ] Inventoried all entrypoints: HTTP, GraphQL/gRPC, files, queues, cron, internal tools, LLM/RAG, and batch jobs.
+- [ ] Identified untrusted sources, interpreters/sinks, service identities, and impacts.
+- [ ] Separated injection prevention, authorization, and resource limiting cleanly.
+- [ ] Each operation defines an owner, SLO, and budget spec with **explicit units and scopes**.
+- [ ] Items marked DONE link to test cases, evidence, or deployed config versions.
+- [ ] N/A items document reviewed rationale rather than assuming "we haven't been attacked."
 
-### 51.2. Input, parser, query và data access
+### 51.2. Inputs, Parsers, Queries, and Data Access
 
-- [ ] Ingress/request body/multipart/stream có byte/part/file limits trước parse.
-- [ ] Dữ liệu JSON/YAML/XML có schema, size/depth và safe parser configuration.
-- [ ] Regex/custom expressions có bounded input và được review ReDoS.
-- [ ] SQL dùng parameter binding, code-owned identifiers/operators và tenant/ACL scope.
-- [ ] SQL có query shape, index/plan review, statement/lock/pool timeouts.
-- [ ] NoSQL/search dùng typed filter DSL, bounded aggregations/projection và cursor cleanup.
-- [ ] GraphQL có max depth/cost/aliases/pagination/resolver concurrency.
-- [ ] LDAP/XPath có fixed grammar, search/result/time limits và directory scope.
-- [ ] Resource/field authorization vẫn enforce với input có định dạng hợp lệ.
-- [ ] Query có result row/byte bounds; output không chứa private fields ngoài quyền.
+- [ ] Ingress, request bodies, multipart payloads, and streams cap bytes/parts/files pre-parse.
+- [ ] JSON/YAML/XML inputs enforce schemas, size/depth limits, and hardened parser settings.
+- [ ] Regexes and custom expressions bound inputs and undergo ReDoS review.
+- [ ] SQL enforces parameter binding, code-owned identifiers/operators, and tenant/ACL scoping.
+- [ ] SQL queries have shape, index/plan reviews, and statement/lock/pool timeouts.
+- [ ] NoSQL/search enforces typed filter DSLs, bounded aggregations/projections, and cursor cleanup.
+- [ ] GraphQL enforces max depth, cost, aliases, pagination, and resolver concurrency.
+- [ ] LDAP/XPath use fixed grammars, search/result/time caps, and directory scoping.
+- [ ] Resource/field authorization still runs strictly on well-formed inputs.
+- [ ] Queries enforce row/byte caps; outputs exclude unauthorized private fields.
 
-### 51.3. Rendering, files và external integrations
+### 51.3. Rendering, Files, and External Integrations
 
-- [ ] Template source trusted/data-only; helpers/includes và render time/output bị giới hạn.
-- [ ] HTML/Markdown rich content có DOM/URL/contextual encoding và size/node caps.
-- [ ] Upload có bytes/files/concurrency/storage quota, MIME/content validation, quarantine.
-- [ ] Archive extraction có entry/depth/expanded-size/path/symlink limits.
-- [ ] Image/PDF/video có pixel/page/frame/CPU/RAM/output/temp disk caps.
-- [ ] Subprocess có fixed executable/argv, timeout, child cleanup, low-privilege runtime.
-- [ ] Server-side fetch có URL/DNS/IP/redirect/egress policy, timeout và response byte cap.
-- [ ] CSV/export có row/byte/job limits, correct text/formula handling và download authz.
+- [ ] Template source stays trusted/data-only; helpers, includes, render time, and output size are capped.
+- [ ] HTML/Markdown rich content applies DOM/URL/contextual encoding plus size/node caps.
+- [ ] Uploads enforce byte/file/concurrency/storage quotas, MIME/content verification, and quarantine.
+- [ ] Archive extraction caps entries, depth, expanded bytes, paths, and symlinks.
+- [ ] Image/PDF/video converters cap pixels, pages, frames, CPU, RAM, output size, and temp disk.
+- [ ] Subprocesses enforce fixed executables/argv, timeouts, child cleanup, and low-privilege runtimes.
+- [ ] Server-side fetches enforce URL/DNS/IP/redirect/egress policies, timeouts, and response byte caps.
+- [ ] CSV/exports enforce row/byte/job caps, proper text/formula policies, and download authz.
 
-### 51.4. Concurrency, jobs, agents và reliability
+### 51.4. Concurrency, Jobs, Agents, and Reliability
 
-- [ ] Per-operation, per-tenant và global rate/concurrency limits được enforce.
-- [ ] Pool max/acquire wait/queue limits tương thích backend capacity.
-- [ ] Queue size/TTL/retry/dead-letter quotas rõ; worker concurrency bounded.
-- [ ] Streaming hỗ trợ backpressure, abort cleanup và bounded buffers.
-- [ ] Total deadline được propagate; retries không gia hạn budget vô hạn.
-- [ ] Write timeout outcome unknown có idempotency/reconcile, không blind retry.
-- [ ] RAG có topK/chunks/bytes/tokens/fan-out caps và ACL trước retrieval.
-- [ ] LLM tool calls có backend quotas, action/resource authorization và zero denied side effects.
-- [ ] Resource permit release đúng lifecycle; stale jobs/flags/role changes được xử lý.
-- [ ] Container CPU/RAM/pids/disk/egress là lớp safety net với alert phù hợp.
+- [ ] Per-operation, per-tenant, and global rate/concurrency limits are enforced.
+- [ ] Pool maxima, acquire waits, and queue limits align with backend capacity.
+- [ ] Queue sizes, TTLs, retries, and dead-letter quotas are explicit; worker concurrency is bounded.
+- [ ] Streaming supports backpressure, abort cleanup, and bounded buffers.
+- [ ] Total deadlines propagate; retries cannot inflate budgets indefinitely.
+- [ ] Unknown-outcome write timeouts use idempotency/reconciliation rather than blind retries.
+- [ ] RAG pipelines cap topK, chunks, bytes, tokens, and fan-out with pre-retrieval ACLs.
+- [ ] LLM tool calls enforce backend quotas, action/resource authorization, and zero denied side effects.
+- [ ] Resource permits release accurately across lifecycles; stale jobs/flags/role changes are handled.
+- [ ] Container CPU/RAM/PID/disk/egress act as a safety net with matching alerts.
 
-### 51.5. Validation, observability và go-live
+### 51.5. Validation, Observability, and Go-Live
 
-- [ ] Unit tests kiểm quota contracts và server-owned limits.
-- [ ] Integration tests đo **backend-enforced** cancellation/timeout/cursor/process cleanup.
-- [ ] Negative tests kiểm cross-tenant, resource denial và zero unauthorized side effects.
-- [ ] Controlled load tests xác nhận backpressure, fairness, capacity và stop conditions.
-- [ ] Metrics theo policyVersion/operationCode/queryShapeId có allowlisted labels.
-- [ ] Alerts cho saturation, bypass limits, retry storms, resource leaks và OOM.
-- [ ] Public errors không lộ SQL/params/stack/credentials/PII/private URLs.
-- [ ] Có runbook, kill switch/degraded mode, staged rollback/forward fix và incident owner.
-- [ ] Exceptions có owner, expiry, compensating controls và exit criteria.
-- [ ] Sau deploy đã xác minh đúng artifact/config/instances/regions/workers áp chính sách.
-- [ ] Release decision ghi PASS/FAIL/BLOCKER cho các giới hạn quan trọng, không chỉ tick DONE.
+- [ ] Unit tests check quota contracts and server-owned limits.
+- [ ] Integration tests verify **backend-enforced** cancellation, timeouts, and cursor/process cleanup.
+- [ ] Negative tests verify cross-tenant blocking, resource denials, and zero unauthorized side effects.
+- [ ] Controlled load tests confirm backpressure, fairness, capacity, and stop conditions.
+- [ ] Metrics track `policyVersion`/`operationCode`/`queryShapeId` via allowlisted labels.
+- [ ] Alerts detect saturation, limit bypasses, retry storms, resource leaks, and OOMs.
+- [ ] Public errors omit SQL, params, stack traces, credentials, PII, and private URLs.
+- [ ] Runbooks, kill switches / degraded modes, staged rollbacks / forward fixes, and incident owners are defined.
+- [ ] Exceptions specify owners, expiries, compensating controls, and exit criteria.
+- [ ] Post-deploy checks confirm exact artifacts, configs, instances, regions, and workers enforce policy.
+- [ ] Release decisions record PASS / FAIL / BLOCKER per critical bound, not merely a DONE tick.
 
-## 52. Ghi nhớ
+## 52. Key Takeaways
 
-- **“Đã giới hạn resource” chỉ PASS khi giới hạn có scope, đơn vị, enforcement point, hành vi vượt ngưỡng và bằng chứng thực thi.**
-- **Limits là defense in depth, không sửa injection**: prepared queries, typed filters, trusted templates, safe DOM, safe argv, ACL và tool authorization vẫn cần.
-- **Không chỉ đặt timeout HTTP.** Cần server-side query/process/tool deadlines, cancellation propagation, transaction cleanup và resource reconciliation.
-- **Time, bytes, depth, rows, fan-out, concurrency, retries, memory và egress** là các chiều độc lập; chọn các giới hạn phù hợp với từng sink.
-- **Một request ngắn vẫn có thể đắt; nhiều requests nhỏ vẫn có thể gây DoS.** Kết hợp admission control, query complexity, rate/concurrency, backpressure và OS isolation.
-- **Tài nguyên phải được phân phối công bằng theo principal/tenant**, không để service account, worker hoặc một khách hàng dùng toàn bộ shared capacity.
-- **RAG/LLM tool output là đề xuất, không là quyền:** giới hạn tool calls/tokens/retrieval và kiểm principal/action/resource/recipient ở backend.
-- **Cancellation cần được đo đến sink thật**, không suy từ status code hoặc Promise timeout; writes có thể có outcome chưa chắc chắn.
-- **Bằng chứng production** bao gồm tests trên DB/driver/interpreter thật, load probes có kiểm soát, telemetry, owner và exception rõ ràng.
-- Thiết kế bền vững là **data/syntax separation + authorization + bounded operations + resource isolation + cancellation/cleanup + safe observability + regression tests**.
-
-
-
-
+- **"Resource limits applied" only PASSes when limits state scope, units, enforcement point, overflow behavior, and execution evidence.**
+- **Limits provide defense in depth—they do not cure injection**: prepared queries, typed filters, trusted templates, safe DOM, safe argv, ACLs, and tool authorization remain mandatory.
+- **Never stop at HTTP timeouts.** Enforce server-side query/process/tool deadlines, cancellation propagation, transaction cleanup, and resource reconciliation.
+- **Time, bytes, depth, rows, fan-out, concurrency, retries, memory, and egress** are independent dimensions; pick bounds matching each sink.
+- **One short request can still be costly; many tiny requests can still cause DoS.** Combine admission control, query complexity caps, rate/concurrency limits, backpressure, and OS isolation.
+- **Distribute resources fairly per principal/tenant**, preventing service accounts, workers, or single customers from starving shared capacity.
+- **RAG/LLM tool outputs are proposals, never privileges:** cap tool calls/tokens/retrieval and authorize principal/action/resource/recipient on the backend.
+- **Verify cancellation all the way to the real sink**, never inferring from status codes or Promise timeouts; writes can leave uncertain outcomes.
+- **Production evidence** spans real DB/driver/interpreter tests, controlled load probes, telemetry, owners, and explicit exceptions.
+- Resilient architecture combines **data/syntax separation + authorization + bounded operations + resource isolation + cancellation/cleanup + safe observability + regression testing**.

@@ -1,155 +1,155 @@
 # Audit backup access
 
-## 1. Vì sao quyền truy cập backup cần được kiểm toán riêng?
+## 1. Why must backup access be audited separately?
 
-Một bản backup có thể chứa gần như toàn bộ dữ liệu mà hệ thống sản xuất đang bảo vệ bằng nhiều lớp kiểm soát. Khi dữ liệu được khôi phục, tải xuống hoặc gắn vào một máy khác, các quyền của ứng dụng gốc không nhất thiết còn áp dụng. Người không thể đọc dữ liệu qua ứng dụng vẫn có thể đọc dữ liệu từ một bản khôi phục nếu được cấp quyền quá rộng ở tầng backup.
+A backup can contain nearly all the data that production systems protect through multiple layers of controls. When data is restored, downloaded, or attached to another machine, original application permissions no longer necessarily apply. Someone unable to read data through the application might still read it from a restored copy if granted overly broad rights at the backup layer.
 
-Trong quản lý truy cập đặc quyền, **audit backup access** là việc thu thập, liên kết và đánh giá bằng chứng về những chủ thể có thể hoặc đã tiếp cận bản sao lưu, chức năng khôi phục và những thành phần bảo vệ bản sao đó. Mục tiêu không chỉ là tìm người đăng nhập vào phần mềm backup, mà còn xác định người có khả năng biến một bản sao thành dữ liệu đọc được, làm mất khả năng khôi phục hoặc che giấu thao tác.
+In privileged access management, **audit backup access** is the collection, correlation, and evaluation of evidence regarding principals who can or did access backups, restore functions, and components protecting those backups. The goal is not merely finding who logged into backup software, but identifying who has the capability to turn a backup into readable data, destroy recoverability, or conceal actions.
 
-Một cuộc kiểm toán cần trả lời được các câu hỏi:
+An audit must answer:
 
-- Ai được phép truy cập, bằng danh tính nào và qua đường truy cập nào?
-- Quyền đó có giới hạn đúng tài nguyên, hành động, môi trường và thời gian không?
-- Ai đã xem, đọc, khôi phục, xuất, thay đổi hoặc xóa; thao tác đã thành công đến mức nào?
-- Hoạt động có gắn với yêu cầu được duyệt và có tuân thủ phạm vi được duyệt không?
-- Bằng chứng có đủ tin cậy để kết luận, kể cả khi nền tảng PAM hoặc backup bị sự cố không?
+- Who is permitted access, under which identity, and via which access path?
+- Are those permissions properly bounded to exact resources, actions, environments, and durations?
+- Who viewed, read, restored, exported, altered, or deleted; and how far did the operation succeed?
+- Did activity tie to an approved request and obey the approved scope?
+- Is the evidence trustworthy enough to draw conclusions, even during a PAM or backup platform outage?
 
-Ví dụ, một kỹ sư được phép khôi phục cơ sở dữ liệu vào môi trường kiểm thử trong hai giờ không đương nhiên được phép tải bản backup về máy cá nhân, cấp quyền đọc cho một dịch vụ khác hoặc thay đổi chính sách giữ bản sao.
+For example, an engineer allowed to restore a database into a test environment for two hours is not automatically permitted to download the backup to a personal machine, grant read rights to another service, or alter retention policies.
 
-Trong bài này, PAM bao gồm các kiểm soát như định danh quản trị riêng, least privilege, cấp quyền đúng lúc (JIT), giới hạn thao tác theo nhiệm vụ (JEA), vault, giám sát phiên và thu hồi quyền. Audit kiểm tra hiệu quả thực tế của những kiểm soát đó bằng bằng chứng. Một phiên PAM có bản ghi hình là một nguồn bằng chứng, chưa phải toàn bộ bằng chứng về backup.
+In this lesson, PAM encompasses controls such as dedicated admin identities, least privilege, Just-in-Time (JIT) access, Just Enough Administration (JEA), vaults, session monitoring, and privilege revocation. Auditing tests the real effectiveness of these controls with evidence. A recorded PAM session is one source of evidence, not the totality of backup evidence.
 
-## 2. Xác định đầy đủ bề mặt truy cập
+## 2. Mapping the full access surface
 
-### 2.1. Phân biệt ba nhóm khả năng đặc quyền
+### 2.1. Distinguishing three privileged capability groups
 
-| Nhóm khả năng | Ví dụ | Rủi ro cần kiểm toán |
+| Capability group | Examples | Risks to audit |
 |---|---|---|
-| Đọc hoặc đưa dữ liệu ra ngoài | Đọc đối tượng backup, tải archive, mount snapshot, restore vào máy khác | Lộ dữ liệu, tạo bản sao ngoài phạm vi kiểm soát |
-| Làm thay đổi khả năng khôi phục | Xóa bản sao, giảm retention, loại bỏ bảo vệ, vô hiệu hóa job, thay catalog | Mất dữ liệu khôi phục, kéo dài gián đoạn |
-| Thay đổi cơ chế bảo vệ và bằng chứng | Cấp quyền đọc, đổi cấu hình vault, dùng khóa giải mã, dừng audit hoặc sửa nơi nhận log | Mở đường truy cập, che giấu hoạt động, làm sai kết luận |
+| Read or exfiltrate data | Reading backup objects, downloading archives, mounting snapshots, restoring to another host | Data exposure, creating copies outside control scope |
+| Alter recoverability | Deleting backups, reducing retention, removing locks, disabling jobs, altering catalogs | Loss of recovery data, prolonged outages |
+| Alter protection and evidence mechanisms | Granting read rights, changing vault configs, using decryption keys, stopping audits, or altering log sinks | Opening access paths, hiding activity, skewing findings |
 
-Một người chỉ nhìn thấy catalog có thể chưa đọc được nội dung, nhưng tên hệ thống, lịch backup và cấu trúc tài nguyên vẫn có thể nhạy cảm. Ngược lại, người đọc được đối tượng lưu trữ và dùng được khóa phù hợp có thể không cần đăng nhập vào console backup.
+Someone who only sees the catalog might not read contents, yet system names, backup schedules, and resource structures can still be sensitive. Conversely, someone able to read storage objects and use appropriate keys may never need to log into the backup console.
 
-Không nên gộp tất cả vào nhãn “backup administrator”. Cần tách từng khả năng và kiểm tra quyền hiệu lực.
+Do not lump everything under "backup administrator". Separate each capability and inspect effective permissions.
 
-### 2.2. Kiểm kê các đường truy cập thực tế
+### 2.2. Inventorying real access paths
 
-Bắt đầu từ đường đi của bản sao, không chỉ từ giao diện quản trị:
+Start from the path of the backup copy, not just the management UI:
 
 ~~~text
-Người / workload
-    ├── PAM → console hoặc API backup → restore / export
-    ├── API lưu trữ → đọc trực tiếp object hoặc snapshot
-    ├── máy chủ / hypervisor → mount volume hoặc đọc file cục bộ
-    ├── dịch vụ khóa → giải mã vật liệu cần cho khôi phục
-    └── kho offline → nhận, vận chuyển, nạp và đọc media
+User / workload
+    ├── PAM → backup console or API → restore / export
+    ├── Storage API → direct object or snapshot read
+    ├── Server / hypervisor → volume mount or local file read
+    ├── Key service → decrypt material needed for recovery
+    └── Offline vault → media retrieval, transport, load, and read
 
-Mỗi nhánh cần có chủ thể, quyết định cấp quyền và bằng chứng riêng.
+Each branch requires its own principal, authorization decision, and evidence.
 ~~~
 
-Các đường dễ bị bỏ sót gồm:
+Frequently overlooked paths include:
 
-- Console của storage, hypervisor và hệ thống snapshot.
-- Tài khoản cục bộ hoặc tài khoản khẩn cấp khi hệ thống định danh trung tâm không hoạt động.
-- API token của scheduler, agent, công cụ di chuyển dữ liệu và pipeline khôi phục.
-- Đường dẫn chia sẻ mạng, thư mục staging và volume tạm sau restore.
-- Bản sao chép liên vùng, tài khoản lưu trữ thứ hai và archive lâu dài.
-- Khóa, credential và recovery material được giữ để phục hồi khi vault chính bị mất.
-- Media offline được xuất kho và xử lý thủ công.
-- Dịch vụ hỗ trợ của bên thứ ba được cấp quyền trong một cửa sổ bảo trì.
+- Storage, hypervisor, and snapshot system consoles.
+- Local or emergency accounts used when central identity systems are down.
+- API tokens for schedulers, agents, data-migration tools, and recovery pipelines.
+- Network shares, staging directories, and temporary post-restore volumes.
+- Cross-region replicas, secondary storage accounts, and long-term archives.
+- Keys, credentials, and recovery material kept to restore when the primary vault is lost.
+- Offline media checked out and handled manually.
+- Third-party support services granted access during maintenance windows.
 
-Mỗi đường phải được đánh dấu là có quan sát, quan sát một phần hoặc chưa có bằng chứng. Không có log tại một đường truy cập không chứng minh đường đó chưa được sử dụng.
+Mark every path as observed, partially observed, or lacking evidence. Absence of logs along an access path does not prove that path went unused.
 
-### 2.3. Ma trận phạm vi kiểm toán
+### 2.3. Audit scope matrix
 
-| Thành phần | Hoạt động cần thấy | Nguồn bằng chứng có thể dùng |
+| Component | Activity needing visibility | Potential evidence sources |
 |---|---|---|
-| Nền tảng backup | Đăng nhập, đọc catalog, tạo restore, export, xóa, đổi retention | Audit event và lịch sử job của nền tảng |
-| Kho lưu trữ | Đọc/ghi/xóa đối tượng, thay policy, thay quyền hoặc nơi replication | Log truy cập dữ liệu và log quản trị storage |
-| Dịch vụ khóa | Dùng khóa để giải mã, đổi grant, vô hiệu hóa hoặc lên lịch hủy khóa | Audit của dịch vụ quản lý khóa |
-| PAM và định danh | Yêu cầu quyền, phê duyệt, cấp quyền, phiên, thu hồi, break-glass | Ledger cấp quyền, log định danh, metadata phiên |
-| Máy đích restore | Nhận dữ liệu, mount, mở dịch vụ, truy cập bản khôi phục | Log hệ điều hành, storage và ứng dụng tại đích |
-| Hệ thống audit | Thay cấu hình thu thập, mất kết nối, thay retention, truy cập/xóa log | Audit quản trị collector và kho bằng chứng |
-| Media offline | Xuất/nhập kho, bàn giao, mở niêm phong, sử dụng và hoàn trả | Biên bản bàn giao và dấu vết truy cập kho |
+| Backup platform | Logins, catalog reads, restores, exports, deletions, retention edits | Platform audit events and job history |
+| Storage repository | Object reads/writes/deletes, policy changes, permission or replication edits | Data-access logs and storage management logs |
+| Key service | Key decryption usage, grant changes, disabling, or scheduled destruction | Key-management service audits |
+| PAM and identity | Access requests, approvals, grants, sessions, revocations, break-glass | Grant ledgers, identity logs, session metadata |
+| Restore target host | Receiving data, mounts, starting services, accessing restored data | Target OS, storage, and application logs |
+| Audit system | Collection config changes, disconnects, retention edits, log reads/deletes | Collector and evidence-store admin audits |
+| Offline media | Check-out/check-in, handovers, unsealing, usage, and return | Handover logs and vault access trails |
 
-Khả năng ghi log phụ thuộc sản phẩm, cách triển khai và cấu hình. Phải xác minh từng nguồn có ghi đúng loại thao tác cần dùng trước khi thiết kế phát hiện dựa vào nguồn đó.
+Logging capability depends on product, deployment, and configuration. Verify each source actually records the needed operation types before designing detections around it.
 
-## 3. Tách kiểm toán quyền khỏi kiểm toán hoạt động
+## 3. Separating permission audits from activity audits
 
-Hai loại kiểm tra này bổ sung cho nhau nhưng không thay thế nhau.
+These two checks complement one another without replacing each other.
 
-**Kiểm toán quyền** trả lời ai có thể làm gì tại thời điểm được kiểm tra. Nó cần xem quyền trực tiếp, quyền qua nhóm, role có thể assume, trust policy, điều kiện cấp quyền và các quyền quản trị giúp tự mở rộng khả năng.
+**Permission audits** answer who can do what at inspection time. They must examine direct permissions, group-inherited rights, assumable roles, trust policies, grant conditions, and administrative rights that allow self-escalation.
 
-**Kiểm toán hoạt động** trả lời đã có thao tác gì xảy ra. Nó cần sự kiện thực tế, kết quả, tài nguyên, thời gian, chuỗi thực thi và danh tính liên quan.
+**Activity audits** answer what operations occurred. They examine actual events, outcomes, resources, timestamps, execution chains, and involved identities.
 
-Một tài khoản không sử dụng quyền trong ba tháng vẫn có thể là rủi ro lớn nếu luôn có quyền xuất mọi backup. Ngược lại, việc role được thu hồi hôm nay không giải thích được quyền hiệu lực của một lần restore xảy ra tuần trước.
+An account unused for three months can still pose high risk if it holds standing rights to export all backups. Conversely, a role revoked today does not explain the effective privileges of a restore performed last week.
 
-Cần giữ bằng chứng cấu hình và cấp quyền theo thời điểm, chẳng hạn:
+Retain point-in-time configuration and grant evidence, such as:
 
-- Phiên bản role hoặc policy được áp dụng.
-- Thành viên nhóm và quan hệ ủy quyền tại thời điểm thao tác.
-- Grant JIT được phê duyệt, thời điểm có hiệu lực và hết hạn.
-- Thuộc tính phạm vi: backup set, môi trường nguồn, đích khôi phục và hành động.
-- Kết quả thu hồi quyền thực tế, không chỉ thời điểm gửi yêu cầu thu hồi.
+- Applied role or policy versions.
+- Group memberships and delegation relationships at operation time.
+- Approved JIT grants, effective start times, and expirations.
+- Scope attributes: backup set, source environment, restore destination, and action.
+- Actual privilege revocation completion, not just revocation request timestamps.
 
-Nếu chỉ còn trạng thái hiện tại, phải ghi rõ hạn chế khi đánh giá sự kiện quá khứ. Không tự suy ra rằng quyền hôm nay cũng là quyền khi sự kiện xảy ra.
+If only current state remains, explicitly note that limitation when evaluating past events. Never infer that today's permissions equaled permissions when the event happened.
 
-## 4. Liên kết danh tính con người, tài khoản đặc quyền và workload
+## 4. Linking human identities, privileged accounts, and workloads
 
-### 4.1. Truy vết chủ thể xuyên suốt chuỗi
+### 4.1. Tracing principals across the chain
 
-Một yêu cầu restore có thể bắt đầu từ người vận hành, được PAM cấp role, rồi được dịch vụ backup thực thi bất đồng bộ bằng service account. Log storage sau đó có thể chỉ ghi service account.
+A restore request may originate from an operator, receive a PAM role, and execute asynchronously via a backup service account. Storage logs afterward may record only the service account.
 
-Cần phân biệt:
+Distinguish:
 
-- **Requesting identity**: danh tính yêu cầu công việc.
-- **Approving identity**: danh tính phê duyệt.
-- **Effective principal**: chủ thể thực sự gọi API hoặc truy cập dữ liệu tại một bước.
-- **Delegation chain**: chuỗi ủy quyền giữa người, role, dịch vụ và hệ thống đích.
-- **Session hoặc credential instance**: phiên hay credential cụ thể được dùng.
+- **Requesting identity:** identity initiating the task.
+- **Approving identity:** identity approving the request.
+- **Effective principal:** actor actually calling the API or reading data at a step.
+- **Delegation chain:** authorization chain across users, roles, services, and targets.
+- **Session or credential instance:** specific session or credential used.
 
-Không ghi “người A tải dữ liệu” chỉ vì A yêu cầu job, trong khi nguồn dữ liệu mới xác nhận dịch vụ B thực hiện. Kết luận chính xác hơn là A khởi tạo operation, B thực thi bước đọc và dữ liệu được đưa tới đích C theo chuỗi bằng chứng đã liên kết.
+Do not record "User A downloaded data" solely because A requested the job when data sources confirm Service B performed the read. A more accurate conclusion is that A initiated the operation, B executed the read step, and data moved to destination C per linked evidence.
 
-Tài khoản dùng chung làm giảm khả năng quy trách nhiệm. Nếu chưa loại bỏ được, việc checkout credential, định danh người nhận, thời gian sử dụng và phiên liên quan phải có bằng chứng; mức độ chắc chắn vẫn phụ thuộc khả năng truy cập ngoài cơ chế checkout đó.
+Shared accounts weaken accountability. Where unavoidable, credential checkout, recipient identity, usage windows, and linked sessions must have evidence; certainty still depends on whether access is possible outside that checkout mechanism.
 
-### 4.2. Các khóa tương quan nên có
+### 4.2. Recommended correlation keys
 
-| Định danh | Vai trò |
+| Identifier | Role |
 |---|---|
-| event_id | Nhận diện một sự kiện để phát hiện trùng lặp |
-| request_id | Liên kết với yêu cầu nghiệp vụ hoặc ticket |
-| grant_id và grant_snapshot_id | Liên kết quyền được cấp và phiên bản bằng chứng phạm vi |
-| operation_id | Liên kết toàn bộ một công việc restore/export/xóa |
-| attempt_id | Phân biệt từng lần thực thi hoặc retry của operation |
-| session_id | Liên kết phiên PAM, khi thao tác có đi qua phiên đó |
-| source_request_id | Liên kết với mã yêu cầu gốc của hệ thống phát sinh |
-| resource_id và destination_id | Xác định bản sao nguồn và đích xử lý |
+| event_id | Uniquely identifies an event for deduplication |
+| request_id | Links to the business request or ticket |
+| grant_id and grant_snapshot_id | Links the issued grant and scope-evidence snapshot version |
+| operation_id | Links an entire restore/export/delete operation |
+| attempt_id | Distinguishes individual execution attempts or retries |
+| session_id | Links the PAM session when traffic traverses it |
+| source_request_id | Links to the originating request ID of the emitting system |
+| resource_id and destination_id | Identifies source backup and processing target |
 
-Không phải mọi nguồn đều cung cấp đủ trường. Với nguồn thiếu correlation ID, có thể ghép theo các thuộc tính như principal, tài nguyên, mã job và thời gian, nhưng phải ghi rõ đó là liên kết suy luận và mức độ tin cậy.
+Not every source supplies every field. For sources lacking correlation IDs, join on attributes like principal, resource, job ID, and time, explicitly labeling them inferred links with confidence levels.
 
-Địa chỉ IP và tên hiển thị có ích để điều tra, song không nên làm khóa định danh duy nhất. NAT, đổi tên tài khoản, proxy và workload tái tạo có thể làm cách ghép này sai lệch.
+IP addresses and display names aid investigation, yet should not serve as sole join keys. NAT, account renames, proxies, and recreated workloads can skew such joins.
 
-## 5. Thiết kế sự kiện audit có thể sử dụng được
+## 5. Designing usable audit events
 
-### 5.1. Nội dung tối thiểu
+### 5.1. Minimum content
 
-Một sự kiện hữu ích thường cần:
+A useful event typically needs:
 
-- Nguồn phát sinh, phiên bản schema và định danh sự kiện.
-- Thời điểm sự kiện xảy ra và thời điểm hệ thống thu thập nhận được.
-- Principal hiệu lực, nguồn xác thực và thông tin ủy quyền nếu có.
-- Hành động cụ thể, loại tài nguyên, định danh tài nguyên và môi trường.
-- Kết quả: được yêu cầu, bị từ chối, đã bắt đầu, hoàn tất, thất bại hoặc một phần.
-- Mã yêu cầu/job/operation để liên kết các bước.
-- Phạm vi quyền và quyết định cho phép hoặc từ chối nếu nguồn có cung cấp.
-- Đích restore/export hoặc nơi dữ liệu được đưa tới.
-- Trường tham chiếu bằng chứng gốc để có thể kiểm tra lại.
+- Emitting source, schema version, and event identifier.
+- Event occurrence time and collector receipt time.
+- Effective principal, authentication source, and delegation info if any.
+- Concrete action, resource type, resource identifier, and environment.
+- Outcome: requested, denied, started, completed, failed, or partial.
+- Request/job/operation IDs to link steps.
+- Scope and allow/deny decision if supplied by source.
+- Restore/export destination or where data was sent.
+- Original evidence reference field for verification.
 
-Đối với thay đổi chính sách, cần biết trường cấu hình nào thay đổi, giá trị trước/sau phù hợp để audit và chủ thể thực hiện. Không ghi nguyên policy hoặc cấu hình nếu chúng chứa bí mật chưa được loại bỏ.
+For policy changes, capture which config fields changed, audit-safe before/after values, and the acting principal. Never log raw policies or configs if unredacted secrets exist inside.
 
-### 5.2. Ví dụ sự kiện chuẩn hóa
+### 5.2. Normalized event example
 
-Ví dụ dưới đây là schema minh họa, không phải định dạng bắt buộc của một sản phẩm:
+The example below is an illustrative schema, not a mandatory format of any specific product:
 
 ~~~json
 {
@@ -185,228 +185,228 @@ Ví dụ dưới đây là schema minh họa, không phải định dạng bắt
 }
 ~~~
 
-Sự kiện này giúp đối chiếu một lần export với quyền và yêu cầu liên quan. Nó chưa tự chứng minh đích staging đã được dọn sạch, người dùng không tiếp tục sao chép dữ liệu hoặc mọi bước giải mã đều hợp lệ.
+This event helps reconcile an export against its grant and request. It does not by itself prove staging was cleaned up, that the user did not copy data further, or that all decryption steps were valid.
 
-Cần xác định rõ bytes_transferred là số byte nào: dữ liệu thực đọc, dữ liệu nén hay số byte được gửi tới đích. Không cộng số byte từ nhiều lớp log mà chưa biết chúng có phản ánh cùng một lần truyền hay không.
+Clarify what `bytes_transferred` measures: raw bytes read, compressed bytes, or bytes sent to destination. Do not sum byte counts across log layers without knowing whether they reflect the same transfer.
 
-### 5.3. Không biến log thành một bản sao dữ liệu nhạy cảm
+### 5.3. Do not turn logs into a copy of sensitive data
 
-Không đưa vào log:
+Never put into logs:
 
-- Mật khẩu, token, private key, recovery key hoặc giá trị secret.
-- URL chứa credential, chữ ký truy cập hoặc token có thể tái sử dụng.
-- Dữ liệu nghiệp vụ được khôi phục, nội dung file và bản dump.
-- Output lệnh hoặc bản ghi phiên chứa bí mật mà chưa có cơ chế kiểm soát phù hợp.
+- Passwords, tokens, private keys, recovery keys, or secret values.
+- URLs containing credentials, access signatures, or reusable tokens.
+- Restored business data, file contents, or dumps.
+- Command outputs or session recordings containing secrets without proper controls.
 
-Ưu tiên định danh ổn định và tham chiếu tới nguồn được phân quyền. Bản thân log vẫn có thể chứa tên hệ thống, người dùng và thông tin nhạy cảm nên cần quyền truy cập, retention và cơ chế xuất bằng chứng riêng.
+Prefer stable identifiers and references to authorized sources. Logs themselves can still contain hostnames, usernames, and sensitive metadata requiring separate access controls, retention, and export workflows.
 
-Che thông tin nhạy cảm phải giữ được khả năng điều tra cần thiết. Nếu dùng định danh thay thế, bảng ánh xạ phải được bảo vệ và việc mở ánh xạ phải được ghi nhận.
+Redaction must preserve investigative utility. If pseudonyms are used, protect mapping tables and audit every de-pseudonymization lookup.
 
-## 6. Chứng minh một chuỗi thao tác, không chỉ một lần đăng nhập
+## 6. Proving an operation chain, not just a login
 
-Một chuỗi restore có thể được biểu diễn như sau:
+A restore chain can be expressed as:
 
 ~~~text
-Yêu cầu được tạo
-  → phạm vi được phê duyệt
-  → quyền được cấp
-  → danh tính đặc quyền được sử dụng
-  → job được chấp nhận
-  → dữ liệu nguồn được đọc / khóa được sử dụng
-  → dữ liệu xuất hiện tại đích
-  → kiểm tra kết quả
-  → kết thúc quyền và phiên
-  → xử lý bản sao tạm theo yêu cầu
+Request created
+  → scope approved
+  → privilege granted
+  → privileged identity used
+  → job accepted
+  → source data read / key used
+  → data appears at destination
+  → outcome verified
+  → privilege and session closed
+  → temporary copy disposed as required
 ~~~
 
-Mỗi mũi tên là một liên kết cần bằng chứng. Các bước có thể diễn ra ở nhiều hệ thống và không nhất thiết tạo log theo đúng thứ tự nhận tại collector.
+Each arrow is a link requiring evidence. Steps may occur across multiple systems and need not arrive at collectors in execution order.
 
-Những phân biệt quan trọng:
+Key distinctions:
 
-| Bằng chứng quan sát được | Có thể kết luận | Chưa thể kết luận |
+| Observed evidence | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Đăng nhập console thành công | Một danh tính đã xác thực vào console | Đã đọc nội dung backup |
-| API chấp nhận yêu cầu restore | Yêu cầu đã được tiếp nhận | Restore đã hoàn tất |
-| Job báo thành công | Nền tảng báo hoàn tất theo định nghĩa job | Mọi dữ liệu tại đích đều an toàn hoặc đã được dọn |
-| Storage ghi nhận đọc object | Principal đã thực hiện thao tác đọc được ghi nhận | Principal con người cuối cùng là ai nếu thiếu chuỗi ủy quyền |
-| Dịch vụ khóa ghi nhận giải mã | Có thao tác dùng khóa được ghi nhận | Toàn bộ dữ liệu giải mã đã được đọc hoặc xuất |
-| Yêu cầu thu hồi được gửi | Hệ thống đã nhận yêu cầu thu hồi | Quyền/token/phiên đã hết hiệu lực ở mọi tầng |
+| Console login succeeded | An identity authenticated to the console | Backup contents were read |
+| API accepted restore request | Request was queued/accepted | Restore completed |
+| Job reported success | Platform reported completion per job definition | All destination data is safe or cleaned up |
+| Storage logged object read | Recorded principal executed a read | Who the end human principal was without delegation chain |
+| Key service logged decrypt | A key operation occurred | All decrypted data was read or exported |
+| Revocation request sent | System received revocation call | Rights/tokens/sessions expired across all layers |
 
-Với job bất đồng bộ, cần quy định rõ grant cấp quyền khởi tạo hay cấp quyền cho toàn bộ thời gian thực thi. Nếu job được phép tiếp tục sau khi cửa sổ khởi tạo kết thúc, bằng chứng phải thể hiện chính sách đó và deadline riêng của job. Không tự coi mọi sự kiện sau giờ hết grant là vi phạm, cũng không mặc nhiên cho phép job chạy vô thời hạn.
+For asynchronous jobs, define whether grants authorize initiation only or full execution duration. If jobs may continue after the initiation window closes, evidence must capture that policy and separate job deadlines. Neither flag every post-grant event as a violation automatically nor allow jobs to run unboundedly.
 
-Retry phải giữ liên kết operation nhưng có attempt riêng. Job thất bại vẫn có thể đã đọc dữ liệu hoặc tạo bản sao một phần; trạng thái thất bại không xóa nghĩa vụ kiểm tra dữ liệu đã được đưa ra.
+Retries must preserve operation linkage while carrying distinct attempt IDs. Failed jobs may still have read data or produced partial copies; failure status never removes the obligation to inspect emitted data.
 
-## 7. Bảo vệ độ tin cậy của bằng chứng
+## 7. Protecting evidence trustworthiness
 
-### 7.1. Tách quyền vận hành khỏi quyền làm mất dấu vết
+### 7.1. Separating operational rights from trail-erasing rights
 
-Một backup administrator có thể cần quản lý job nhưng không nên mặc nhiên có quyền sửa hoặc xóa bản ghi audit của chính mình.
+A backup administrator may need to manage jobs yet should not automatically hold rights to edit or delete their own audit records.
 
-Thiết kế có thể gồm:
+Designs may include:
 
-- Chuyển log tới miền quản trị hoặc tài khoản lưu trữ có quyền tách biệt.
-- Collector có quyền nhận/ghi cần thiết, không có quyền sửa lịch sử tùy ý.
-- Người điều tra có quyền đọc theo vụ việc, không kiêm quyền vô hiệu hóa thu thập.
-- Mọi thay đổi pipeline audit, quyền đọc log và chính sách retention đều được audit.
-- Cơ chế bảo vệ bản ghi chống sửa/xóa phù hợp với yêu cầu và khả năng nền tảng.
+- Forwarding logs to an administrative domain or storage account with separated permissions.
+- Collectors holding append/write rights without arbitrary history-editing rights.
+- Investigators holding case-scoped read rights without collection-disabling rights.
+- Auditing every change to audit pipelines, log-read permissions, and retention policies.
+- Tamper/deletion protection for records matching requirements and platform capabilities.
 
-“Tách biệt” phải kiểm tra bằng quyền hiệu lực. Hai role tên khác nhau nhưng cùng một nhóm quản trị có thể tự cấp cả hai quyền chưa tạo ra sự phân tách thực chất.
+"Separation" must be verified via effective permissions. Two differently named roles that the same admin group can self-grant fail to establish real separation.
 
-Cơ chế lưu bất biến cũng cần được kiểm tra theo cấu hình thực tế: ai có thể thay policy, thay thời gian giữ, quản lý khóa mã hóa và tác động đến các bản ghi đã có. Không suy ra mức bảo vệ chỉ từ nhãn sản phẩm.
+Immutable storage must also be checked against live configs: who can alter policies, shorten retention, manage encryption keys, and affect existing records. Never infer protection solely from product labels.
 
-### 7.2. Kiểm tra tính toàn vẹn và nguồn gốc
+### 7.2. Checking integrity and provenance
 
-Hash của file bằng chứng giúp phát hiện file thay đổi sau lúc tính hash. Hash đơn lẻ không chứng minh ai tạo file hoặc file đã phản ánh đủ sự kiện từ hệ thống nguồn.
+Evidence-file hashes detect changes after hashing. A standalone hash does not prove who created the file or whether it captured all source events.
 
-Gói bằng chứng nên lưu:
+Evidence bundles should record:
 
-- Nguồn và phương pháp trích xuất.
-- Người hoặc workload thực hiện trích xuất.
-- Khoảng thời gian, múi giờ và bộ lọc.
-- Số lượng bản ghi và thông tin phân trang.
-- Hash, thời điểm tạo và nơi lưu kết quả.
-- Cách bảo vệ manifest hoặc chữ ký nếu có.
-- Lịch sử bàn giao khi chuyển cho người điều tra khác.
+- Source and extraction method.
+- Person or workload performing extraction.
+- Time range, timezone, and filters.
+- Record count and pagination info.
+- Hash, creation time, and storage location.
+- Manifest protection or signature details, if any.
+- Chain of custody when transferred between investigators.
 
-Nếu một người có thể sửa cả file lẫn manifest hash mà không để lại dấu vết, kiểm tra hash sẽ không giải quyết được rủi ro đó.
+If an actor can modify both the file and the hash manifest untraceably, hash checks will not mitigate that risk.
 
-### 7.3. Tính đầy đủ và thời gian
+### 7.3. Completeness and timing
 
-Theo dõi riêng sức khỏe của nguồn log:
+Monitor log-source health separately:
 
-- Lần cuối nhận sự kiện hoặc heartbeat từ nguồn.
-- Độ trễ thu thập, hàng đợi, lỗi gửi và số bản ghi bị loại bỏ.
-- Thiếu sequence hoặc thiếu trang khi nguồn có hỗ trợ kiểm tra.
-- Thay đổi schema, lỗi parse và trường bắt buộc bị rỗng.
-- Tình trạng đồng bộ thời gian của hệ thống phát sinh.
+- Last event or heartbeat received from source.
+- Collection latency, queues, delivery errors, and dropped records.
+- Missing sequences or pages when sources support checks.
+- Schema shifts, parse errors, and null mandatory fields.
+- Clock synchronization status of emitting systems.
 
-Cửa sổ “không có hoạt động” chỉ có ý nghĩa nếu nguồn vẫn được quan sát. Khi nguồn bị mất log trong một giờ, kết luận thích hợp là chưa đủ bằng chứng cho một giờ đó.
+A "zero activity" window is meaningful only if the source remained observable. When a source drops logs for one hour, the proper finding is insufficient evidence for that hour.
 
-Giữ cả occurred_at và received_at. Khi đồng hồ nguồn sai lệch, cần ghi rõ độ bất định; không ép một thứ tự chính xác từ các timestamp chưa đủ tin cậy.
+Retain both `occurred_at` and `received_at`. When source clocks drift, record uncertainty explicitly; never force exact ordering from unreliable timestamps.
 
-## 8. Kiểm toán least privilege, JIT và JEA cho backup
+## 8. Auditing least privilege, JIT, and JEA for backups
 
-### 8.1. Đánh giá quyền theo hành động và tài nguyên
+### 8.1. Evaluating permissions by action and resource
 
-Một role quá rộng thường chứa nhiều khả năng không liên quan trực tiếp đến nhiệm vụ. Cần kiểm tra riêng quyền:
+Overly broad roles often bundle capabilities unrelated to the task. Inspect separately permissions to:
 
-- Xem metadata.
-- Đọc nội dung hoặc tải bản sao.
-- Khởi tạo restore.
-- Chọn hoặc thay đích restore.
-- Mount snapshot và truy cập dữ liệu sau mount.
-- Sử dụng khóa cần cho khôi phục.
-- Xóa, thay retention hoặc thay cơ chế bảo vệ.
-- Cấp quyền cho principal khác.
-- Thay cấu hình audit.
+- View metadata.
+- Read contents or download copies.
+- Initiate restores.
+- Select or change restore destinations.
+- Mount snapshots and access mounted data.
+- Use keys required for recovery.
+- Delete, change retention, or alter protection mechanisms.
+- Grant permissions to other principals.
+- Modify audit configurations.
 
-Ví dụ một role hỗ trợ diễn tập có thể được restore đúng backup set vào đúng recovery network, nhưng không được export tùy ý, restore vào production hoặc thay retention. JEA có ích khi giới hạn được thao tác và tham số ở đường thực thi thực tế; một menu hạn chế không đủ nếu cùng tài khoản vẫn gọi được API rộng hơn.
+For instance, a drill-support role may restore a specific backup set into a designated recovery network yet be barred from arbitrary exports, restoring to production, or altering retention. JEA helps when actions and parameters are restricted on the real execution path; a restricted UI menu is insufficient if the same account can call broader APIs.
 
-### 8.2. Bằng chứng về một grant JIT
+### 8.2. Evidence for a JIT grant
 
-Một grant nên gắn với tối thiểu:
+A grant should tie to at least:
 
-| Thuộc tính | Câu hỏi audit |
+| Attribute | Audit question |
 |---|---|
-| Người nhận hoặc workload nhận quyền | Có khớp principal hoặc chuỗi ủy quyền đã cho phép không? |
-| Hành động | Restore có bị dùng thành export hoặc delete không? |
-| Tài nguyên nguồn | Có bao phủ đúng backup set hoặc snapshot không? |
-| Đích và môi trường | Dữ liệu có đi tới nơi đã duyệt không? |
-| Thời gian | Thao tác có tuân thủ chính sách thời gian của grant/job không? |
-| Người duyệt và điều kiện | Có đúng thẩm quyền, có xung đột vai trò không? |
-| Phiên bản phạm vi | Có bằng chứng phạm vi tại thời điểm thao tác không? |
-| Kết thúc | Quyền, phiên và credential còn hiệu lực đến khi nào? |
+| Grantee or workload | Matches authorized principal or delegation chain? |
+| Action | Was restore used as export or delete? |
+| Source resource | Covers exact backup set or snapshot? |
+| Destination and environment | Did data go only to the approved destination? |
+| Timing | Did operations obey grant/job time policies? |
+| Approver and conditions | Proper authority without role conflicts? |
+| Scope version | Evidence of scope at operation time? |
+| Termination | Until when did rights, sessions, and credentials remain active? |
 
-Cần kiểm tra quyền hiệu lực sau thu hồi, nhất là token đã phát hành, phiên đang mở, credential được cache và đường truy cập trực tiếp vào storage. “Role đã bị gỡ khỏi người dùng” không tự chứng minh mọi khả năng truy cập đã chấm dứt.
+Verify effective permissions post-revocation, especially issued tokens, active sessions, cached credentials, and direct storage access paths. "Role removed from user" does not prove all access ended.
 
-### 8.3. Service account cũng cần audit
+### 8.3. Service accounts require auditing too
 
-Không áp dụng mô hình phê duyệt thủ công cho từng lần đọc nội bộ nếu kiến trúc yêu cầu workload hoạt động liên tục. Thay vào đó, cần kiểm tra chủ sở hữu, chức năng, phạm vi quyền, ràng buộc nguồn thực thi, vòng đời credential và lịch chạy kỳ vọng.
+Do not apply manual per-read approval if architecture requires continuous workloads. Instead audit owner, function, privilege scope, execution-source constraints, credential lifecycle, and expected run schedules.
 
-Phân biệt:
+Distinguish:
 
-- Workload backup định kỳ được phép đọc nguồn để tạo bản sao.
-- Workload restore theo yêu cầu được phép đưa dữ liệu tới một đích cụ thể.
-- Tài khoản hỗ trợ có quyền vận hành tương tác.
+- Scheduled backup workloads authorized to read sources to create copies.
+- On-demand restore workloads authorized to write data to specific destinations.
+- Support accounts with interactive operational privileges.
 
-Dùng chung một principal cho cả ba làm khó việc tách hành vi bình thường và đặc quyền phát sinh.
+Sharing one principal across all three blurs normal behavior and ad-hoc privileged actions.
 
-## 9. Quy trình thực hiện một cuộc audit
+## 9. Procedure for conducting an audit
 
-### Bước 1 — Chốt câu hỏi, phạm vi và thời gian
+### Step 1 — Lock questions, scope, and timeframe
 
-Xác định hệ thống, backup set, tài khoản, môi trường, khoảng thời gian và loại hành động cần đánh giá. Ghi rõ có bao gồm đường trực tiếp, khóa giải mã, bản sao thứ cấp và media offline hay không.
+Define systems, backup sets, accounts, environments, time windows, and actions to evaluate. Explicitly note whether direct paths, decryption keys, secondary copies, and offline media are included.
 
-Chọn tiêu chí từ chính sách nội bộ đã được phê duyệt. Những mốc thời gian trong ví dụ đào tạo không tự trở thành yêu cầu vận hành.
+Draw criteria from approved internal policy. Timeframes in training examples do not become operational requirements.
 
-### Bước 2 — Lập bản đồ quyền và đường truy cập
+### Step 2 — Map permissions and access paths
 
-Đọc danh sách quyền, quan hệ nhóm, service account, cơ chế JIT/JEA, break-glass và các đường quản trị ngoài PAM. Xác định ai có thể tự cấp thêm quyền hoặc vô hiệu hóa log.
+Inspect permission lists, group relationships, service accounts, JIT/JEA mechanisms, break-glass paths, and management channels outside PAM. Identify who can self-grant privileges or disable logs.
 
-Đánh dấu các quyền thường trực cần giải thích và những đường không có quan sát đầy đủ.
+Flag standing privileges needing justification and paths lacking sufficient visibility.
 
-### Bước 3 — Xác nhận bằng chứng có đủ dùng
+### Step 3 — Confirm evidence usability
 
-Kiểm tra coverage, sức khỏe nguồn, độ trễ, retention, timezone và cách liên kết ID. Thử một thao tác kiểm soát trong môi trường được phép để xác nhận sự kiện cần thiết thực sự xuất hiện.
+Check coverage, source health, latency, retention, timezones, and ID linking. Perform a controlled operation in an authorized environment to confirm expected events appear.
 
-Một nguồn có nhiều bản ghi không bảo đảm đã ghi thao tác đọc dữ liệu. Log quản trị và log truy cập dữ liệu có thể có phạm vi khác nhau.
+A source producing high event volume does not guarantee data reads are logged. Admin logs and data-access logs may differ in coverage.
 
-### Bước 4 — Thu thập và chuẩn hóa
+### Step 4 — Collect and normalize
 
-Giữ bản gốc theo cơ chế được phép; tạo bản chuẩn hóa để phân tích. Giữ liên kết tới nguồn, bảo toàn timezone gốc và tránh loại bỏ bản ghi chỉ vì chưa parse được.
+Preserve originals via authorized mechanisms; build normalized tables for analysis. Retain source links, preserve original timezones, and avoid dropping unparsed records.
 
-Chống trùng theo định danh nguồn phù hợp. Không gộp mọi retry thành một lần rồi làm mất chi tiết về số lần truy cập.
+Deduplicate by appropriate source identifiers. Never collapse all retries into one entry and lose attempt counts.
 
-### Bước 5 — Đối chiếu quyền, yêu cầu và hoạt động
+### Step 5 — Reconcile permissions, requests, and activity
 
-Với mỗi operation được chọn, đối chiếu:
+For each sampled operation, cross-check:
 
-1. Yêu cầu và người duyệt.
-2. Grant hoặc quyền workload hợp lệ.
-3. Principal hiệu lực và chuỗi ủy quyền.
-4. Hành động, tài nguyên, đích và thời gian.
-5. Kết quả tại nền tảng backup và tầng dữ liệu.
-6. Thu hồi quyền và xử lý bản sao tạm.
-7. Tính đầy đủ của các nguồn bằng chứng liên quan.
+1. Request and approvers.
+2. Valid grant or workload authorization.
+3. Effective principal and delegation chain.
+4. Action, resource, destination, and timing.
+5. Outcomes at backup platform and data layers.
+6. Privilege revocation and temporary copy disposal.
+7. Completeness of supporting evidence sources.
 
-Nếu lấy mẫu, ghi phương pháp và giới hạn. Có thể ưu tiên các hành động rủi ro cao như export, thay retention và break-glass, đồng thời lấy mẫu hoạt động bình thường. Kết quả từ một mẫu không tự chứng minh mọi operation còn lại đều tuân thủ.
+If sampling, document method and limits. Prioritize high-risk actions like exports, retention edits, and break-glass alongside baseline operations. Sample compliance does not prove unsampled operations complied.
 
-### Bước 6 — Phân loại kết quả
+### Step 6 — Classify findings
 
-Dùng ba trạng thái rõ ràng:
+Use three clear statuses:
 
-- **Phù hợp**: bằng chứng đủ và đáp ứng tiêu chí đã chọn.
-- **Không phù hợp**: bằng chứng cho thấy vi phạm một tiêu chí cụ thể.
-- **Chưa đủ bằng chứng**: thiếu nguồn, thiếu liên kết hoặc không chứng minh được điều kiện cần thiết.
+- **Compliant:** evidence is complete and satisfies chosen criteria.
+- **Non-compliant:** evidence shows violation of a concrete criterion.
+- **Insufficient evidence:** missing sources, broken links, or unproven prerequisites.
 
-Tách lỗi kiểm soát khỏi khoảng trống quan sát. Một lần export không có approval trong dữ liệu thu thập là ứng viên cần điều tra; chỉ kết luận “không được duyệt” khi đã kiểm tra nguồn phê duyệt và chất lượng liên kết.
+Separate control failures from visibility gaps. An export lacking approval in collected data is an investigation candidate; conclude "unapproved" only after checking approval sources and join quality.
 
-### Bước 7 — Theo dõi khắc phục và kiểm tra lại
+### Step 7 — Track remediation and re-verify
 
-Mỗi phát hiện cần chủ sở hữu, mức ưu tiên, phạm vi ảnh hưởng, việc khắc phục và tiêu chí đóng. Kiểm tra lại bằng chứng sau sửa, chẳng hạn quyền đã được thu hẹp và một lần truy cập vượt phạm vi bị từ chối đồng thời được ghi log.
+Every finding needs an owner, priority, blast radius, remediation steps, and closure criteria. Re-verify post-fix evidence—for example, narrowed permissions plus logged denial of an out-of-scope attempt.
 
-Không đóng phát hiện chỉ vì có ticket “đã xử lý”.
+Never close findings solely because a ticket says "resolved".
 
-## 10. Phát hiện dấu hiệu cần điều tra
+## 10. Detecting indicators needing investigation
 
-### 10.1. Các tình huống đáng chú ý
+### 10.1. Notable scenarios
 
-| Dấu hiệu | Giả thuyết cần kiểm tra | Bằng chứng bổ sung |
+| Indicator | Hypothesis to test | Additional evidence |
 |---|---|---|
-| Export thành công nhưng chưa ghép được grant | Thiếu phê duyệt, sai correlation hoặc đường ngoài quy trình | Nguồn approval, ledger PAM, quyền workload |
-| Restore sang đích khác phạm vi | Sai cấu hình, yêu cầu thay đổi hoặc đưa dữ liệu ra ngoài | Phiên bản grant, đích thực tế, lịch sử thay đổi job |
-| Nhiều thao tác bị từ chối rồi có thao tác thành công | Thử quyền, lỗi vận hành hoặc leo thang quyền | Role changes, chuỗi phiên, nội dung yêu cầu |
-| Đổi retention gần lúc xóa bản sao | Thay đổi hợp lệ hoặc phá khả năng khôi phục | Quyết định duyệt, diff cấu hình, kết quả xóa |
-| Log ngừng trong khi API backup vẫn hoạt động | Sự cố thu thập hoặc tác động vào audit | Collector, cấu hình audit, nguồn độc lập |
-| Dùng khóa từ principal không quen thuộc | Workload mới, cấu hình sai hoặc sử dụng trái phép | Grant khóa, nguồn gọi, operation liên quan |
-| Nhiều dữ liệu được đọc ngoài lịch thường lệ | Diễn tập, phục hồi sự cố hoặc truy xuất bất thường | Incident record, lịch bảo trì, đích dữ liệu |
-| Break-glass kết thúc nhưng vẫn còn quyền đọc | Thu hồi chưa đủ hoặc credential còn sống | Token/phiên, policy storage, kiểm thử truy cập |
+| Export succeeded with no matching grant | Missing approval, broken correlation, or out-of-band path | Approval sources, PAM ledger, workload rights |
+| Restore to out-of-scope destination | Misconfiguration, change request, or data exfiltration | Grant version, real destination, job change history |
+| Repeated denials followed by success | Privilege probing, operator error, or escalation | Role changes, session chain, request details |
+| Retention lowered near copy deletion | Valid change or destroying recoverability | Approval decision, config diff, deletion outcome |
+| Logs stop while backup API continues | Collection outage or audit tampering | Collector, audit config, independent sources |
+| Key used by unfamiliar principal | New workload, misconfig, or unauthorized usage | Key grants, caller source, linked operations |
+| Heavy data reads outside normal schedule | Drill, incident recovery, or anomalous extraction | Incident records, maintenance calendar, destination |
+| Break-glass ended yet read rights persist | Incomplete revocation or live credentials | Tokens/sessions, storage policy, access tests |
 
-Những dấu hiệu này không phải kết luận về ý định của người dùng. Phải kiểm tra ngữ cảnh, thay đổi được duyệt và chất lượng dữ liệu.
+These indicators are not conclusions about user intent. Check context, approved changes, and data quality.
 
-### 10.2. Ví dụ đối chiếu phạm vi bằng SQL
+### 10.2. Example scope reconciliation in SQL
 
-Giả sử pipeline đã chuẩn hóa một tập sự kiện hoàn tất thành công và một tập snapshot grant bất biến. Ví dụ chỉ xét export có grant áp dụng theo thời điểm thao tác; chính sách cho job bất đồng bộ khác phải được xử lý riêng.
+Suppose the pipeline normalized a set of succeeded events and immutable grant snapshots. This example considers only exports requiring an active grant at operation time; policies for other async jobs must be handled separately.
 
 ~~~sql
 SELECT
@@ -445,146 +445,146 @@ WHERE e.action = 'export'
   );
 ~~~
 
-Điều kiện minh họa dùng khoảng thời gian nửa mở: gồm valid_from, không gồm valid_until. Tất cả thời điểm phải được chuẩn hóa và có kiểu dữ liệu thời gian phù hợp.
+The illustrative condition uses a half-open interval: inclusive of `valid_from`, exclusive of `valid_until`. All timestamps must be normalized with proper temporal data types.
 
-Các giả định phải kiểm tra trước khi dùng:
+Assumptions to check before using:
 
-- Mỗi grant_snapshot_id xác định duy nhất một bản ghi phạm vi.
-- execution_principal đã phản ánh đúng principal thực thi được ủy quyền; không ghép tùy tiện người yêu cầu với tài khoản dịch vụ.
-- Tài nguyên và đích trong mô hình là một giá trị cụ thể. Grant nhiều tài nguyên cần bảng phạm vi hoặc phép đối chiếu tương ứng.
-- approval là trạng thái có hiệu lực cho sự kiện, không phải một trường hiện tại có thể bị chỉnh mà mất lịch sử.
-- Có kiểm soát riêng với bản ghi thiếu occurred_at, ngoài khoảng kiểm toán hoặc lỗi parse.
-- Nguồn sự kiện và snapshot đã được kiểm tra tính đầy đủ.
+- Each `grant_snapshot_id` uniquely identifies one scope record.
+- `execution_principal` accurately reflects the delegated execution principal; never arbitrarily equate human requesters with service accounts.
+- Resource and destination in the model are single scalar values. Multi-resource grants require a scope table or matching join logic.
+- `approved` reflects point-in-time status for the event, not a mutable current field losing history.
+- Separate handling exists for records missing `occurred_at`, outside audit windows, or failing parsing.
+- Event and snapshot sources passed completeness checks.
 
-Kết quả truy vấn là danh sách cần đối chiếu. Nó không thay thế cơ chế chặn truy cập và không đủ để kết luận toàn bộ hệ thống tuân thủ khi không trả về dòng nào.
+Query output is a reconciliation worklist. It does not replace access enforcement and does not prove full system compliance if zero rows return.
 
-## 11. Audit trong sự cố và truy cập break-glass
+## 11. Auditing during incidents and break-glass access
 
-Khi hệ thống định danh, vault hoặc mạng chính bị lỗi, quy trình khôi phục có thể phải dùng đường khẩn cấp. Đường này vẫn cần định danh, phạm vi và bằng chứng phù hợp với khả năng hoạt động trong sự cố.
+When identity, vault, or primary network systems fail, recovery workflows may require emergency paths. Those paths still need identities, scopes, and evidence matching incident-time capabilities.
 
-Một quy trình có thể yêu cầu:
+A procedure may require:
 
-- Ghi nhận sự cố, người kích hoạt và lý do.
-- Giới hạn credential khẩn cấp theo vai trò khôi phục.
-- Ghi thao tác tại nguồn ngay cả khi chưa chuyển được về trung tâm.
-- Gắn nhãn hoạt động break-glass và giữ liên kết incident.
-- Đối chiếu sau khi kết nối được khôi phục.
-- Thu hồi phiên/quyền tạm, xử lý credential và xác minh kết quả.
-- Kiểm tra độc lập bởi người không thực hiện thao tác.
+- Recording the incident, activator, and rationale.
+- Scoping emergency credentials to recovery roles.
+- Logging actions at the source even when central forwarding fails.
+- Tagging break-glass activity and preserving incident links.
+- Reconciling once connectivity returns.
+- Revoking temporary sessions/rights, rotating credentials, and verifying outcomes.
+- Independent review by someone who did not perform the actions.
 
-Việc vận hành khi hệ thống audit không sẵn sàng cần được quy định trước: thao tác nào phải chặn, thao tác nào được tiếp tục theo quyền khẩn cấp và bằng chứng thay thế nào phải giữ. Không tự quyết định mọi hoạt động được phép bỏ audit chỉ vì cần đạt RTO.
+Operating while audit systems are down must be pre-defined: which actions block, which proceed under emergency authority, and what fallback evidence must be kept. Never unilaterally waive auditing across all actions merely to hit RTO.
 
-Nếu dùng buffer cục bộ, cần biết dung lượng, thời gian giữ, quyền sửa/xóa và hành vi khi đầy. Sau kết nối, phải phân biệt thời gian xảy ra với thời gian gửi lại và kiểm tra phần bị mất.
+If local buffering is used, know capacity, retention, edit/delete rights, and full-buffer behavior. Upon reconnection, distinguish occurrence time from resend time and check for dropped records.
 
-Bằng chứng tái dựng từ ticket, lịch sử job và biên bản sau sự cố có giá trị, nhưng phải ghi rõ nguồn và độ chắc chắn. Không tạo lại các “sự kiện gốc” giả như thể đã được ghi nhận ngay tại thời điểm thao tác.
+Evidence reconstructed from tickets, job history, and post-incident minutes has value, yet must document sources and confidence. Never fabricate fake "original events" as though captured live during execution.
 
-## 12. Tình huống: restore đúng yêu cầu nhưng phát sinh bản sao ngoài phạm vi
+## 12. Scenario: authorized restore spawns out-of-scope copy
 
-Đội vận hành cần khôi phục backup-set-demo vào recovery-test để kiểm tra khả năng phục hồi. Yêu cầu đã được duyệt cho restore tới recovery-target-A, trong một cửa sổ diễn tập xác định.
+Operations needed to restore `backup-set-demo` into `recovery-test` to verify recoverability. The request was approved for restoring to `recovery-target-A` during a defined drill window.
 
-Quan sát được:
+Observations:
 
-1. Người vận hành nhận grant JIT và mở phiên PAM.
-2. Nền tảng backup khởi tạo restore tới recovery-target-A.
-3. Job báo hoàn tất, máy đích xác nhận đã nhận dữ liệu.
-4. Một API storage ghi nhận cùng chuỗi principal xuất một archive tới staging-B.
-5. Grant chỉ cho phép restore tới recovery-target-A.
-6. Sau diễn tập, phiên PAM kết thúc nhưng policy của staging-B còn cho phép đọc archive.
+1. Operator receives a JIT grant and opens a PAM session.
+2. Backup platform initiates restore to `recovery-target-A`.
+3. Job reports completion; target host confirms data receipt.
+4. A storage API logs the same principal chain exporting an archive to `staging-B`.
+5. Grant allowed restore to `recovery-target-A` only.
+6. After the drill, the PAM session ends, yet `staging-B` policy still allows reading the archive.
 
-Đánh giá:
+Assessment:
 
-- Restore ban đầu có thể phù hợp nếu toàn bộ phạm vi và thời gian đã được đối chiếu.
-- Export là một thao tác khác, cần kiểm tra có yêu cầu và quyền hợp lệ riêng không.
-- Kết thúc phiên PAM không chứng minh archive tại staging-B đã mất khả năng truy cập.
-- Cần xác định ai có thể đọc staging-B, archive đã được đọc hay sao chép tiếp chưa và bằng chứng có đầy đủ không.
-- Nếu nguồn approval đầy đủ xác nhận không có phép export, có cơ sở ghi nhận thao tác vượt phạm vi.
-- Nếu log staging-B bị thiếu trong một khoảng, phải ghi nhận chưa xác định được hoạt động trong khoảng đó.
+- Initial restore may be compliant if full scope and timing reconcile.
+- Export is a separate action requiring checks for its own valid request and permission.
+- Closing the PAM session does not prove the archive at `staging-B` became inaccessible.
+- Determine who can read `staging-B`, whether the archive was read or copied onward, and whether logs are complete.
+- If complete approval sources confirm no export permission existed, grounds exist to log an out-of-scope action.
+- If `staging-B` logs are missing for an interval, record that activity during that window cannot be determined.
 
-Hướng khắc phục được chọn theo phát hiện thực tế: thu hẹp quyền export, ràng buộc đích, tách principal restore và export nếu cần, quản lý vòng đời staging, kiểm tra thu hồi quyền và bổ sung log truy cập dữ liệu tại đích.
+Remediation follows actual findings: narrow export rights, constrain destinations, separate restore and export principals if needed, manage staging lifecycles, verify revocations, and add data-access logging at destinations.
 
-Tình huống cho thấy kiểm toán phải đi theo vòng đời dữ liệu. Chỉ đọc bản ghi phiên và trạng thái job sẽ bỏ lỡ bản sao phát sinh sau restore.
+This scenario shows auditing must follow the data lifecycle. Inspecting only session recordings and job statuses misses copies spawned post-restore.
 
-## 13. Bài thực hành xây dựng gói bằng chứng
+## 13. Hands-on exercise: building an evidence package
 
-Thực hành trong môi trường lab được phép, dùng dữ liệu tổng hợp. Mục tiêu là chứng minh khả năng quan sát và đối chiếu, không cần bản backup chứa dữ liệu thật.
+Practice in an authorized lab environment using synthetic data. The goal is proving visibility and reconciliation; real-data backups are unnecessary.
 
-### 13.1. Thiết lập phạm vi
+### 13.1. Scope setup
 
-Chuẩn bị một backup set thử nghiệm, một đích restore được phép và một đích khác nằm ngoài phạm vi grant. Định nghĩa role có quyền restore giới hạn, role audit chỉ đọc bằng chứng và một yêu cầu diễn tập.
+Stage a test backup set, an authorized restore target, and another target outside grant scope. Define a restricted restore role, a read-only audit role, and a drill request.
 
-Ghi trước kỳ vọng:
+Document expectations beforehand:
 
-| Thao tác thử | Kết quả kiểm soát mong đợi | Bằng chứng mong đợi |
+| Test action | Expected control outcome | Expected evidence |
 |---|---|---|
-| Restore đúng nguồn và đích | Được phép | Grant, job, dữ liệu tại đích và liên kết principal |
-| Restore sang đích không được phép | Bị từ chối | Quyết định từ chối, principal, nguồn và đích yêu cầu |
-| Export ngoài phạm vi | Bị từ chối | Sự kiện ở đường thực thi export |
-| Truy cập bằng quyền tạm sau khi kết thúc | Bị từ chối theo chính sách | Bằng chứng thu hồi và kết quả thử |
-| Người vận hành thử sửa pipeline audit | Bị từ chối nếu role không có quyền | Audit quản trị liên quan |
-| Nguồn log bị gián đoạn có kiểm soát | Phát hiện khoảng trống | Health event, độ trễ và kết quả gửi lại nếu có |
+| Restore exact source and target | Allowed | Grant, job, data at target, and principal links |
+| Restore to unauthorized target | Denied | Deny decision, principal, source, and requested target |
+| Out-of-scope export | Denied | Event on export execution path |
+| Access via temporary rights post-expiry | Denied per policy | Revocation evidence and probe outcome |
+| Operator attempts to edit audit pipeline | Denied if role lacks rights | Relevant admin audit |
+| Controlled log-source outage | Gap detected | Health event, lag, and resend result if applicable |
 
-Không giả định hệ thống đã đáp ứng mọi kỳ vọng. Nếu thao tác ngoài phạm vi được phép hoặc không sinh được bằng chứng, ghi nhận như một kết quả thực hành cần xử lý.
+Do not assume the system meets all expectations. If an out-of-scope action succeeds or produces no evidence, record it as a lab finding needing remediation.
 
-### 13.2. Thực hiện và đối chiếu
+### 13.2. Execution and reconciliation
 
-Thực hiện từng tình huống, lưu ID phát sinh rồi ghép chuỗi operation. Phân biệt lỗi của bài thử với lỗi kiểm soát: chẳng hạn đích không tồn tại gây thất bại khác với việc hệ thống từ chối vì thiếu quyền.
+Run each case, capture generated IDs, and link operation chains. Separate test errors from control failures: e.g., failing because a target does not exist differs from system denial due to missing permission.
 
-Đối với thao tác bị từ chối, kiểm tra có hiệu ứng một phần trước khi bị chặn hay không khi kiến trúc cho phép nhiều bước. Đối với restore thành công, kiểm tra cả dữ liệu tạm và quyền truy cập sau restore.
+For denied actions, check whether partial effects occurred before blocking where architectures allow multi-step execution. For successful restores, inspect both temporary data and post-restore permissions.
 
-### 13.3. Đầu ra cần có
+### 13.3. Required outputs
 
-Một gói bằng chứng thực hành nên chứa:
+A practice evidence package should contain:
 
-- Phạm vi, sơ đồ đường truy cập và những đường chưa được quan sát.
-- Bản quyền hiệu lực hoặc snapshot grant liên quan.
-- Sự kiện nguồn và bảng chuẩn hóa có correlation ID.
-- Timeline có đánh dấu sự kiện suy luận và khoảng thời gian thiếu log.
-- Kết quả từng phép thử cùng tiêu chí đánh giá.
-- Manifest trích xuất, hash và giới hạn của bằng chứng.
-- Phát hiện, chủ sở hữu khắc phục và cách kiểm tra lại.
+- Scope, access-path diagram, and unobserved paths.
+- Effective permissions or relevant grant snapshots.
+- Source events and normalized table with correlation IDs.
+- Timeline marking inferred events and log-gap windows.
+- Per-test outcomes with evaluation criteria.
+- Extraction manifest, hashes, and evidence limitations.
+- Findings, remediation owners, and re-test method.
 
-Không đưa credential hoặc nội dung backup vào gói. Nếu thiếu một nguồn, mô tả tác động của việc thiếu đó tới kết luận thay vì điền một giá trị suy đoán.
+Never put credentials or backup contents in the package. If a source is missing, describe its impact on conclusions instead of filling in guessed values.
 
-## 14. Viết phát hiện audit rõ ràng
+## 14. Writing clear audit findings
 
-Một phát hiện có thể dùng cấu trúc:
+A finding can use this structure:
 
 ~~~text
-Mã: AUD-BACKUP-DEMO-01
-Tiêu chí:
-  Role diễn tập chỉ được restore tới recovery-target-A.
+ID: AUD-BACKUP-DEMO-01
+Criterion:
+  Drill role may restore solely to recovery-target-A.
 
-Quan sát:
-  Operation op-demo-77 có sự kiện export thành công tới staging-B.
-  Snapshot grant liên quan không bao gồm hành động và đích này.
+Observation:
+  Operation op-demo-77 shows a successful export event to staging-B.
+  Associated grant snapshot excludes this action and destination.
 
-Bằng chứng:
-  Tham chiếu sự kiện backup, storage và grant snapshot.
-  Khoảng thời gian, phương pháp trích xuất và manifest tương ứng.
+Evidence:
+  References to backup, storage, and grant snapshot events.
+  Time window, extraction method, and corresponding manifest.
 
-Ảnh hưởng:
-  Dữ liệu có thể tồn tại ở một đích ngoài phạm vi kiểm soát của diễn tập.
+Impact:
+  Data may exist at a destination outside drill control scope.
 
-Giới hạn:
-  Chưa đủ log để kết luận archive đã được đọc bởi principal khác.
+Limitations:
+  Logs insufficient to conclude whether the archive was read by other principals.
 
-Khắc phục:
-  Ràng buộc quyền và đích export; xử lý vòng đời staging;
-  xác minh quyền còn lại và kiểm thử lại.
+Remediation:
+  Constrain export rights and destinations; handle staging lifecycle;
+  verify remaining rights and re-test.
 
-Tiêu chí đóng:
-  Thao tác vượt phạm vi bị từ chối và có bằng chứng;
-  quyền/bản sao tạm được xử lý theo quyết định đã duyệt.
+Closure criteria:
+  Out-of-scope action is denied with evidence;
+  temporary rights/copies handled per approved decision.
 ~~~
 
-Phân biệt “có thể tiếp cận dữ liệu” với “đã đọc dữ liệu”; phân biệt “không tìm thấy phê duyệt” với “đã chứng minh không có phê duyệt”. Mức độ kết luận phải tương ứng với chất lượng bằng chứng.
+Distinguish "could access data" from "read data"; distinguish "no approval found" from "proven no approval existed". Strength of conclusions must match evidence quality.
 
-## 15. Đánh giá chất lượng chương trình audit backup access
+## 15. Evaluating quality of an audit backup access program
 
-Những số đo hữu ích gồm tỷ lệ operation liên kết được yêu cầu/grant, tỷ lệ đường truy cập có log phù hợp, độ trễ phát hiện mất nguồn, số quyền thường trực chưa có lý do và tỷ lệ thu hồi được xác minh.
+Useful metrics include percentage of operations linked to requests/grants, percentage of access paths with adequate logging, log-loss detection latency, count of unjustified standing rights, and verified revocation rate.
 
-Mỗi số đo cần có mẫu số và định nghĩa. “100% operation đã được audit” có thể gây hiểu nhầm nếu operation chỉ lấy từ console trong khi đường đọc storage trực tiếp chưa được thống kê.
+Every metric needs a denominator and definition. "100% of operations audited" can mislead if operations come only from the console while direct storage reads remain uncounted.
 
-Một chương trình audit tốt chứng minh được ba điều: quyền được cấp có giới hạn, hoạt động thực tế được đối chiếu với giới hạn đó và bằng chứng đủ tin cậy để đánh giá. Khi một trong ba điều chưa chứng minh được, kết quả cần thể hiện rõ khoảng trống cùng cách khắc phục.
+A solid audit program proves three things: granted rights are bounded, actual activity reconciles against those bounds, and evidence is trustworthy enough to evaluate. Whenever one of the three remains unproven, reports must clearly surface the gap alongside remediation.
 
-Đối với backup, phạm vi kiểm toán kéo dài tới cả nơi dữ liệu được khôi phục, bản sao tạm, khóa và đường truy cập khẩn cấp. Đó là cách giữ mục tiêu khôi phục của hệ thống gắn với least privilege và khả năng quy trách nhiệm trong PAM.
+For backups, audit scope extends all the way to restore destinations, temporary copies, keys, and emergency access paths. That is how recovery objectives stay aligned with least privilege and accountability in PAM.

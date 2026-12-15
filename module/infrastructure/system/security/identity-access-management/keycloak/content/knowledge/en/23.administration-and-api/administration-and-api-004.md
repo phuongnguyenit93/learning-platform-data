@@ -1,96 +1,96 @@
-# Fine-grained admin permissions và kiểm tra quyền hiệu lực
+# Fine-Grained Admin Permissions and Effective Permission Verification
 
-## 1. Từ quyền quản trị một loại tài nguyên đến quyền trên tài nguyên cụ thể
+## 1. From Permission on a Resource Type to Permission on a Specific Resource
 
-Một nhân viên tích hợp cần xem cấu hình của client `billing-web`, nhưng không cần quản lý mọi client trong realm. Nếu cấp role quản trị quá rộng để màn hình hoạt động ngay, phạm vi quyền có thể vượt nhu cầu.
+An integration engineer needs to view the configuration of the `billing-web` client, without managing every client in the realm. If an overly broad admin role is granted just to make the screen work immediately, permission scope can exceed need.
 
-Fine-grained admin permissions là cơ chế phân quyền quản trị chi tiết của Keycloak. Mục tiêu là biểu diễn những quyền như một chủ thể được thực hiện hành động quản trị nào trên tài nguyên hoặc tập tài nguyên nào, trong phạm vi khả năng được phiên bản hỗ trợ.
+Fine-grained admin permissions are Keycloak's detailed administrative authorization mechanism. The goal is to express permissions such as which principal may perform which administrative action on which resource or set of resources, within the capabilities supported by the version.
 
-Cần phân biệt:
+Distinguish between:
 
-| Cơ chế | Ví dụ | Phạm vi cần hiểu |
+| Mechanism | Examples | Scope to understand |
 | --- | --- | --- |
-| Role quản trị dựng sẵn | `manage-users`, `manage-clients`, `realm-admin` | Thường cấp năng lực rộng trên nhóm tài nguyên hoặc realm |
-| Quyền quản trị chi tiết | Xem một client được chỉ định | Phụ thuộc resource, action, policy và cách endpoint đánh giá |
-| Quyền nghiệp vụ ứng dụng | Duyệt hóa đơn hoặc đọc tài liệu | Do ứng dụng hoặc Authorization Services cho dữ liệu nghiệp vụ thực thi |
+| Built-in admin role | `manage-users`, `manage-clients`, `realm-admin` | Typically grants broad capabilities over a resource group or realm |
+| Fine-grained admin permission | Viewing a designated client | Depends on resource, action, policy, and how the endpoint evaluates |
+| Application business permission | Approving invoices or reading documents | Enforced by the application or Authorization Services for business data |
 
-Fine-grained admin permissions không phải cách tự động biến mọi role rộng thành quyền hẹp. Nó cũng không thay thế phân quyền tại API nghiệp vụ của ứng dụng.
+Fine-grained admin permissions are not an automatic way to turn every broad role into a narrow permission. Nor do they replace authorization in the application's business API.
 
-## 2. Kiểm tra thế hệ tính năng trước khi cấu hình
+## 2. Check the Feature Generation Before Configuring
 
-Keycloak có các thế hệ cơ chế quản trị chi tiết, thường được phân biệt là V1 và V2 trong tài liệu hoặc cấu hình tính năng tương ứng. Không xem chúng là hai giao diện khác nhau của một mô hình hoàn toàn giống nhau.
+Keycloak has generations of fine-grained admin mechanisms, typically distinguished as V1 and V2 in documentation or corresponding feature configuration. Do not treat them as two different UIs over an identical model.
 
-Những khác biệt cần kiểm tra gồm:
+Differences to check include:
 
-- Cách bật và quản lý quyền.
-- Loại tài nguyên được hỗ trợ.
-- Hành động hoặc scope quản trị có thể cấp.
-- Cách policy nhận diện chủ thể.
-- Cách quyền áp dụng cho một resource, một tập resource hoặc loại tài nguyên.
-- Cách đánh giá danh sách, truy cập theo ID và những thao tác liên quan.
-- Hành vi khi cùng tồn tại role quản trị rộng.
+- How permissions are enabled and managed.
+- Supported resource types.
+- Administrative actions or scopes that can be granted.
+- How policies identify principals.
+- How permissions apply to a single resource, a set of resources, or a resource type.
+- How listings, ID-based access, and related operations are evaluated.
+- Behavior when broad administrative roles coexist.
 
-Ở mô hình cũ, có thể gặp cấu hình quản lý permission gắn với từng tài nguyên. Ở mô hình khác, giao diện và quy trình quản lý quyền được tổ chức tập trung hơn. Phải dùng đúng hướng dẫn của phiên bản triển khai, không sao chép các bước rồi tự chỉnh những đối tượng nội bộ cho đến khi màn hình giống ví dụ.
+In the older model, permission management configurations may appear attached to individual resources. In the other model, the permission management UI and workflow are organized more centrally. Follow the guide for the exact deployed version rather than copying steps and tweaking internal objects until the screen resembles an example.
 
-Không mặc định cấu hình V1 tự được chuyển thành V2 với ý nghĩa tương đương. Nâng cấp hoặc chuyển thế hệ là thay đổi mô hình bảo mật cần có kế hoạch và kiểm thử lại.
+Do not assume V1 configurations convert automatically to V2 with equivalent meaning. Upgrading or switching generations is a security model change requiring planning and re-testing.
 
-Tên mục trong Admin Console hoặc tên scope không phải bằng chứng đầy đủ về hành vi. Kết quả cuối cùng cần được xác nhận trên API thật.
+Menu names in the Admin Console or scope names are not sufficient proof of behavior. The final outcome must be confirmed against the real API.
 
-## 3. Mô hình resource, action, policy và permission
+## 3. The Resource, Action, Policy, and Permission Model
 
-Có thể hiểu một quyền quản trị chi tiết qua bốn thành phần:
+A fine-grained administrative permission can be understood through four components:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| Resource | Tài nguyên hoặc tập tài nguyên nào? | Client `billing-web` |
-| Action hoặc scope | Được thực hiện loại thao tác gì? | Xem cấu hình theo khả năng hỗ trợ |
-| Policy | Chủ thể nào hoặc điều kiện nào đáp ứng? | Thành viên nhóm vận hành tích hợp |
-| Permission | Liên kết resource/action với policy nào? | Nhóm đó được xem client đã chọn |
+| Resource | Which resource or resource set? | Client `billing-web` |
+| Action or scope | What kind of operation is permitted? | Viewing configuration per supported capability |
+| Policy | Which principal or condition satisfies it? | Members of the integration operations group |
+| Permission | Which resource/action is linked to which policy? | That group may view the selected client |
 
-Không phải mọi loại tài nguyên đều có cùng bộ action. Quyền xem client, quản lý user, thay membership group và gán role có thể có đường kiểm tra khác nhau.
+Not every resource type has the same set of actions. Viewing clients, managing users, changing group membership, and assigning roles can follow different verification paths.
 
-Đặc biệt, “manage” không tự có nghĩa chỉ sửa một field. Nếu yêu cầu chỉ cho cập nhật một thuộc tính cụ thể nhưng scope thực tế cho phép cập nhật rộng hơn, quyền đó chưa đáp ứng giới hạn mong muốn.
+In particular, "manage" does not automatically mean editing a single field. If the requirement allows updating only one specific attribute yet the actual scope permits broader updates, that permission does not satisfy the intended restriction.
 
-Ví dụ mục tiêu:
+Target example:
 
 ```text
 Realm: training
 Actor: integration-operator
-Resource được giao: billing-web
-Được phép: những thao tác xem cấu hình đã thống nhất
-Không được phép:
-  sửa hoặc xóa billing-web
-  xem hoặc sửa client ngoài phạm vi
-  quản lý user, role, IdP hoặc realm ngoài hợp đồng
+Assigned resource: billing-web
+Allowed: agreed configuration-viewing operations
+Not allowed:
+  editing or deleting billing-web
+  viewing or editing out-of-scope clients
+  managing users, roles, IdPs, or realms outside contract
 ```
 
-Dữ liệu nhạy cảm như client secret cần được phân loại riêng. Không suy rằng mọi endpoint GET đều là đọc ít rủi ro hoặc một scope có tên “view” tự loại trừ mọi thông tin xác thực.
+Sensitive data such as client secrets must be classified separately. Do not infer that every GET endpoint is a low-risk read or that a scope named "view" automatically excludes all credentials.
 
-## 4. Quyền hiệu lực đến từ nhiều đường
+## 4. Effective Permissions Come from Multiple Paths
 
-Khi một thao tác thành công, quyền có thể không đến từ permission chi tiết vừa tạo. Nó có thể đến từ một role rộng đã tồn tại hoặc một đường kế thừa khác.
+When an operation succeeds, the permission may not have come from the fine-grained permission just created. It may come from an existing broad role or another inheritance path.
 
-Cần rà soát:
+Audit the following:
 
 ```text
-Role trực tiếp
-Role qua composite
-Role qua group và quan hệ kế thừa liên quan
-Quyền quản trị được cấp ở phạm vi realm đích
-Quyền từ mô hình quản trị master hoặc đa realm khi áp dụng
-Fine-grained admin permissions liên quan
-Token, role scope mapping và ngữ cảnh được endpoint sử dụng
+Direct roles
+Roles via composites
+Roles via groups and related inheritance relationships
+Administrative permissions granted at target realm scope
+Permissions from master or multi-realm administration model when applicable
+Related fine-grained admin permissions
+Token, role scope mappings, and context used by the endpoint
 ```
 
-Một policy hẹp từ chối không tự trở thành “deny luôn thắng” trước mọi role quản trị rộng. Trong các đường kiểm tra quản trị, một role rộng có thể đã đủ để cho phép thao tác mà không bị giới hạn như người cấu hình kỳ vọng.
+A narrow denying policy does not automatically become an "always-winning deny" over every broad administrative role. In administrative check paths, a broad role may already suffice to allow the operation without being constrained as the configurator expected.
 
-Do đó, nếu muốn chứng minh một danh tính chỉ được xem `billing-web`, trước tiên phải loại bỏ những đường cấp quyền không cần thiết có thể cho xem hoặc quản lý toàn bộ client.
+Therefore, to prove an identity can only view `billing-web`, first remove unnecessary permission-granting paths that could allow viewing or managing all clients.
 
-Không chỉ xóa role trực tiếp. Một composite như `integration-team-admin` có thể chứa quyền rộng ở bên trong. Cần mở rộng role hiệu lực và kiểm tra membership group thực tế.
+Do not remove only direct roles. A composite such as `integration-team-admin` may contain broad privileges inside it. Expand effective roles and inspect actual group memberships.
 
-## 5. Không đọc toàn bộ quyền quản trị chỉ từ JWT
+## 5. Do Not Read Full Administrative Permissions from the JWT Alone
 
-Token giúp nhận diện chủ thể và có thể chứa role quản trị. Ví dụ trích đoạn:
+A token helps identify the principal and may contain administrative roles. Example excerpt:
 
 ```json
 {
@@ -104,73 +104,73 @@ Token giúp nhận diện chủ thể và có thể chứa role quản trị. V�
 }
 ```
 
-Trích đoạn này không phải danh sách đầy đủ mọi quyền quản trị hiệu lực. Một số quyết định chi tiết được đánh giá bởi cấu hình permission và policy phía server, không nhất thiết được liệt kê thành từng ACL trong token.
+This excerpt is not a complete list of all effective administrative permissions. Some fine-grained decisions are evaluated by server-side permission and policy configurations, not necessarily enumerated as individual ACLs inside the token.
 
-Ngược lại, chỉ thấy thiếu `realm-admin` trong token chưa chứng minh caller có quyền tối thiểu. Những role khác hoặc policy khác vẫn có thể cho phép thao tác rộng.
+Conversely, merely seeing `realm-admin` absent from the token does not prove the caller has minimal permissions. Other roles or other policies may still permit broad operations.
 
-Khi chẩn đoán, cần xem đồng thời:
+When diagnosing, examine simultaneously:
 
-1. Danh tính thật của caller.
-2. Role được cấp và role có hiệu lực trong token.
-3. Permission/policy phía server.
-4. Hành động và resource mà endpoint đang kiểm tra.
-5. Kết quả thực tế trên dữ liệu.
+1. Actual caller identity.
+2. Granted roles and effective roles in the token.
+3. Server-side permissions/policies.
+4. Action and resource checked by the endpoint.
+5. Actual outcome on data.
 
-Giải mã JWT chỉ phục vụ quan sát. Không đưa token thật lên công cụ công cộng, và không coi việc giải mã là xác minh chữ ký.
+Decoding a JWT is only for observation. Do not paste real tokens into public tools, and do not treat decoding as signature verification.
 
-## 6. Thiết kế bộ quyền trước khi chạm cấu hình
+## 6. Design the Permission Set Before Touching Configuration
 
-Lập một bảng yêu cầu cụ thể cho ví dụ `integration-operator`:
+Build a concrete requirement table for the `integration-operator` example:
 
-| Request hoặc nhóm thao tác | Mong muốn |
+| Request or operation group | Expectation |
 | --- | --- |
-| Đọc cấu hình client `billing-web` theo hợp đồng | Cho phép |
-| Tìm client đã được giao nếu giao diện cần | Chỉ có thông tin trong phạm vi được phép theo yêu cầu |
-| Đọc cấu hình client khác | Từ chối hoặc không tiết lộ dữ liệu theo chính sách |
-| Sửa redirect URI hoặc mapper của `billing-web` | Từ chối |
-| Xóa `billing-web` | Từ chối |
-| Đọc hoặc luân chuyển thông tin xác thực client | Phải có quyết định riêng, không tự được chấp thuận vì là thao tác đọc |
-| Quản lý role, user, IdP hoặc realm | Từ chối ngoài hợp đồng |
+| Read `billing-web` client config per contract | Allow |
+| Search assigned client if needed by UI | Return only permitted information per requirement |
+| Read other client configuration | Deny or do not disclose data per policy |
+| Edit redirect URI or mapper of `billing-web` | Deny |
+| Delete `billing-web` | Deny |
+| Read or rotate client credentials | Requires separate decision; not auto-approved as a read operation |
+| Manage roles, users, IdPs, or realm | Deny outside contract |
 
-Bảng này là tiêu chuẩn để đánh giá cơ chế có đủ khả năng hay không. Nếu một scope cần thiết cũng mở thêm thao tác ngoài hợp đồng mà không có cách thu hẹp, phải đổi mô hình thay vì bỏ qua ca thất bại.
+This table is the benchmark for evaluating whether the mechanism is capable enough. If a required scope also opens out-of-contract operations with no way to narrow it, change the model rather than ignoring the failing case.
 
-Có thể dùng một dịch vụ trung gian chỉ trả những field cho phép nếu khả năng quản trị chi tiết của nền tảng chưa đáp ứng nhu cầu trường dữ liệu. Dịch vụ đó vẫn cần bảo vệ danh tính có đặc quyền mà nó sử dụng.
+An intermediary service returning only allowed fields can be used if the platform's fine-grained capabilities do not meet field-level requirements. That service still must protect the privileged identity it uses.
 
-## 7. Quy trình cấu hình một delegation giới hạn
+## 7. Workflow for Configuring a Limited Delegation
 
-### Bước 1: xác định actor
+### Step 1: Identify the actor
 
-Chọn đúng người dùng, nhóm hoặc workload cần quản trị. Nếu dùng service account, kiểm tra cơ chế policy của phiên bản có nhận diện và áp dụng đúng cho chủ thể đó không.
+Select the exact user, group, or workload needing administration. If using a service account, check whether the version's policy mechanism identifies and applies properly to that principal.
 
-Không kiểm thử bằng một tài khoản toàn quyền rồi suy rằng tài khoản giới hạn cũng có cùng đường đánh giá.
+Do not test with a fully privileged account and assume a restricted account follows the same evaluation path.
 
-### Bước 2: rà soát quyền nền
+### Step 2: Audit baseline permissions
 
-Kiểm tra các role quản trị đã có. Loại quyền rộng không cần thiết trước khi đánh giá fine-grained permission.
+Inspect existing administrative roles. Remove unnecessary broad permissions before evaluating fine-grained permissions.
 
-Một số giao diện hoặc thao tác tìm kiếm có thể cần quyền truy vấn phù hợp. Không nhầm role query với quyền xem hoặc quản lý toàn bộ dữ liệu. Chỉ cấp sau khi hiểu ảnh hưởng và kiểm tra response thật.
+Some UI views or search operations may require appropriate query permissions. Do not confuse a query role with permission to view or manage all data. Grant it only after understanding its impact and checking actual responses.
 
-### Bước 3: chọn resource và action được hỗ trợ
+### Step 3: Select supported resources and actions
 
-Chọn client cụ thể hoặc phạm vi tài nguyên đúng với yêu cầu. Kiểm tra ID nội bộ và đối tượng thực tế, không chỉ tên hiển thị giống nhau.
+Choose the specific client or resource scope matching the requirement. Verify internal IDs and actual objects, not merely matching display names.
 
-Nếu dùng một tập resource hoặc quy tắc áp dụng chung, xác nhận nó không vô tình bao gồm client khác hoặc tài nguyên tạo mới ngoài phạm vi.
+If using a resource set or general rule, confirm it does not inadvertently include other clients or newly created out-of-scope resources.
 
-### Bước 4: tạo policy và liên kết permission
+### Step 4: Create policies and link permissions
 
-Dùng loại policy phù hợp, với nguồn dữ liệu đáng tin cậy. Nếu có nhiều policy hoặc nhiều tầng tổng hợp, kiểm tra cách kết hợp kết quả được thế hệ tính năng đó hỗ trợ.
+Use the appropriate policy type with a trusted data source. If multiple policies or aggregation layers exist, verify how result combination is supported by that feature generation.
 
-Không dựa vào một policy có tên `deny-other-clients` để suy rằng mọi quyền khác đều bị phủ quyết.
+Do not rely on a policy named `deny-other-clients` to infer that all other permissions are overridden.
 
-### Bước 5: lấy token mới và thử API
+### Step 5: Obtain a fresh token and test the API
 
-Dùng phiên hoặc token mới để kiểm tra cấu hình hiện tại. Sau đó thử riêng token cũ nếu mục tiêu là đo hiệu lực thu hồi.
+Use a fresh session or token to test the current configuration. Then test old tokens separately if the goal is to measure revocation effectiveness.
 
-Không kết thúc ở việc menu đã xuất hiện đúng. Cần kiểm tra API trực tiếp với cùng danh tính.
+Do not stop when the menu renders as expected. Test the API directly with the same identity.
 
-## 8. Thử endpoint theo ID và endpoint danh sách riêng
+## 8. Test ID-Based Endpoints and List Endpoints Separately
 
-Ví dụ đọc một client bằng ID nội bộ:
+Example reading a client by internal ID:
 
 ```http
 GET /admin/realms/training/clients/<billing-web-internal-id> HTTP/1.1
@@ -178,7 +178,7 @@ Host: sso.example.com
 Authorization: Bearer <operator-access-token>
 ```
 
-Sau đó thử một client khác:
+Then test another client:
 
 ```http
 GET /admin/realms/training/clients/<other-client-internal-id> HTTP/1.1
@@ -186,7 +186,7 @@ Host: sso.example.com
 Authorization: Bearer <same-operator-access-token>
 ```
 
-Việc truy cập theo ID bị chặn chưa chứng minh API danh sách không lộ thông tin. Cần thử các truy vấn phù hợp:
+Blocked ID-based access does not prove the list API leaks no information. Test appropriate queries:
 
 ```http
 GET /admin/realms/training/clients?clientId=billing-web HTTP/1.1
@@ -194,132 +194,132 @@ Host: sso.example.com
 Authorization: Bearer <operator-access-token>
 ```
 
-Kiểm tra cả nội dung danh sách, số đếm, phân trang và những trường được trả về theo hợp đồng.
+Inspect list contents, counts, pagination, and returned fields against the contract.
 
-Tùy phiên bản và quyền truy vấn, giao diện có thể cần những khả năng mà mô hình “chỉ một resource” không đáp ứng đúng như mong muốn. Nếu việc mở điều hướng làm lộ dữ liệu ngoài yêu cầu, không coi đó là chi phí mặc nhiên phải chấp nhận; cần xem lại cách truy cập hoặc dùng một giao diện giới hạn hơn.
+Depending on version and query permissions, the UI may require capabilities that a "single-resource only" model does not satisfy cleanly. If enabling navigation exposes data beyond requirements, do not treat that as an acceptable default cost; review the access method or use a more restricted interface.
 
-## 9. Các thao tác liên quan có thể cần kiểm tra khác nhau
+## 9. Related Operations May Require Separate Checks
 
-Một tài nguyên không chỉ có một endpoint. Với client, có thể có thao tác cấu hình, role, scope, mapper, thông tin xác thực và những dữ liệu liên quan. Với user, có hồ sơ, credentials, membership, role mapping và các hành động nhạy cảm khác.
+A resource rarely has just one endpoint. A client can involve configuration, roles, scopes, mappers, credentials, and related data operations. A user involves profiles, credentials, memberships, role mappings, and other sensitive actions.
 
-Vì vậy, kiểm tra một lệnh GET hoặc PUT duy nhất chưa chứng minh toàn bộ phạm vi đã đúng.
+Therefore, testing a single GET or PUT command does not prove the entire scope is correct.
 
-Ví dụ ma trận theo đối tượng:
+Example matrix by resource type:
 
-| Nhóm tài nguyên | Những đường cần xem xét |
+| Resource group | Paths to examine |
 | --- | --- |
-| User | Xem hồ sơ, sửa field, thông tin xác thực, role mapping, group, impersonation khi có |
-| Group | Xem group, thành viên, quản lý membership, group cha/con và role được kế thừa |
-| Role | Gán role, composite, những ảnh hưởng gián tiếp tới quyền |
-| Client | Xem, cấu hình, role, mapper, client scope và credentials |
-| Organization nếu được hỗ trợ | Metadata, thành viên, invitation và các tài nguyên liên kết |
+| User | View profile, edit fields, credentials, role mappings, groups, impersonation when available |
+| Group | View group, members, membership management, parent/child groups, and inherited roles |
+| Role | Role assignment, composites, indirect permission effects |
+| Client | View, configuration, roles, mappers, client scopes, and credentials |
+| Organization if supported | Metadata, members, invitations, and linked resources |
 
-Các tên action cụ thể và mức hỗ trợ phải lấy từ phiên bản thật, không suy rằng cùng một từ “manage” có cùng tác động ở mọi resource.
+Specific action names and support levels must come from the real version; do not assume the word "manage" has the same effect on every resource.
 
-Đặc biệt, một thao tác trên user có thể ảnh hưởng tài khoản dùng chung nhiều organization. Quyền quản trị chi tiết không tự tạo cách ly tenant nếu điều kiện chỉ kiểm tra target có liên quan tới một group hoặc organization nhưng hành động lại tác động toàn bộ danh tính.
+In particular, an operation on a user may affect an account shared across multiple organizations. Fine-grained admin permissions do not automatically provide tenant isolation if conditions only check whether the target relates to a group or organization while the action impacts the entire identity.
 
-## 10. Kiểm tra cả dữ liệu nhạy cảm và nâng quyền gián tiếp
+## 10. Check Both Sensitive Data and Indirect Escalation
 
-Một danh tính chỉ được xem cấu hình vẫn có thể gây rủi ro nếu xem được client secret, token đăng ký hoặc thông tin xác thực khác. Phải kiểm thử endpoint nhạy cảm và đánh giá kết quả theo hợp đồng cụ thể.
+An identity permitted only to view configuration can still pose a risk if it can read client secrets, registration tokens, or other credentials. Sensitive endpoints must be tested and evaluated against the specific contract.
 
-Một danh tính được quản lý membership group có thể gián tiếp thay quyền nếu group chứa role đặc quyền. Một role được phép gán có thể trở thành nguy hiểm sau khi nội dung composite đổi.
+An identity permitted to manage group memberships can indirectly alter permissions if a group holds privileged roles. A role allowed for assignment can become dangerous after composite contents change.
 
-Những câu hỏi cần đặt ra:
+Questions to ask:
 
-- Caller có thể gán cho chính mình hoặc người khác một role rộng hơn không?
-- Có thể sửa group hoặc attribute mà policy tin cậy không?
-- Có thể tác động tài khoản quản trị hoặc service account đặc quyền không?
-- Có thể thay cấu hình khiến token được phát hành thêm quyền không?
-- Có thể đọc bí mật rồi dùng một danh tính khác để vượt giới hạn ban đầu không?
+- Can the caller assign a broader role to themselves or someone else?
+- Can they modify groups or attributes that policies trust?
+- Can they affect administrative accounts or privileged service accounts?
+- Can they alter configuration so that issued tokens gain additional permissions?
+- Can they read secrets and then use another identity to bypass initial limits?
 
-Không chỉ kiểm tra quyền trực tiếp của một request. Cần xem những khả năng tiếp theo mà kết quả của request mở ra.
+Do not inspect only the direct permissions of a single request. Consider subsequent capabilities opened by that request's results.
 
-## 11. Công cụ đánh giá policy và API thật bổ sung cho nhau
+## 11. Policy Evaluation Tools and Real API Calls Complement Each Other
 
-Nếu thế hệ tính năng cung cấp giao diện hoặc công cụ đánh giá permission, nó có ích để xem policy nào tham gia và vì sao một kết quả được tạo ra.
+If the feature generation provides a permission evaluation UI or tool, it is useful to see which policies participate and why a result is produced.
 
-Nhưng kết quả đánh giá riêng chưa chứng minh:
+However, evaluation output alone does not prove:
 
-- Token thật mang đúng danh tính và role như ngữ cảnh đã mô phỏng.
-- Endpoint gọi đúng kiểm tra quyền mà người cấu hình kỳ vọng.
-- Danh sách và truy cập theo ID có cùng ranh giới.
-- API không bị cho phép qua một role rộng khác.
-- Tác dụng phụ đã bị chặn trước khi thay đổi dữ liệu.
+- That a real token carries the exact identity and roles simulated in context.
+- That the endpoint invokes the exact permission check expected by the configurator.
+- That list access and ID-based access share the same boundary.
+- That the API is not permitted via another broad role.
+- That side effects are blocked before modifying data.
 
-Một quy trình tốt đi từ policy evaluation tới request HTTP thật và đối chiếu trạng thái dữ liệu trước/sau.
+A sound process moves from policy evaluation to real HTTP requests and compares before/after data state.
 
-Nếu policy riêng lẻ từ chối nhưng API vẫn cho phép, không kết luận ngay hệ thống bỏ qua cấu hình. Trước hết tìm đường cấp quyền khác, target resource thật, phiên/token đang dùng và chế độ tính năng hiện tại.
+If an individual policy denies yet the API still allows access, do not immediately conclude the system ignores configuration. First look for another permission-granting path, the actual target resource, the session/token in use, and the current feature mode.
 
-## 12. Thu hồi quyền và thời điểm có hiệu lực
+## 12. Revocation and Effective Timing
 
-Quyền quản trị có thể phụ thuộc role trong token, policy phía server, cache hoặc các dữ liệu khác. Vì vậy, hiệu lực sau thay đổi không nên được suy từ một nơi duy nhất.
+Administrative permissions may depend on roles in tokens, server-side policies, caches, or other data. Therefore, post-change effective timing should not be inferred from a single place.
 
-Thực hiện hai nhóm kiểm tra riêng:
+Run two separate test groups:
 
 ```text
-Nhóm A: lấy token mới sau thay đổi
-Mục tiêu: cấu hình hiện tại cấp quyền gì?
+Group A: obtain a fresh token after the change
+Goal: what permissions does the current configuration grant?
 
-Nhóm B: dùng token đã tồn tại trước thay đổi
-Mục tiêu: quyền cũ còn có hiệu lực bao lâu và qua đường nào?
+Group B: use a token that existed before the change
+Goal: how long do old permissions remain effective and through which path?
 ```
 
-Không mặc định mọi thay đổi policy chỉ có hiệu lực sau khi cấp token mới, cũng không mặc định mọi lần xóa role sẽ lập tức làm token cũ mất quyền tại mọi endpoint. Đo hành vi thực tế của phiên bản và cấu hình.
+Do not assume every policy change takes effect only after issuing a new token, nor assume every role removal immediately strips old tokens of access at all endpoints. Measure actual behavior for the version and configuration.
 
-Với delegation nhạy cảm, cần xác định mức trễ thu hồi, thời hạn token, cache và phương án chặn khẩn cấp. Đăng xuất giao diện không tự chứng minh token đã bị thu hồi trên mọi đường sử dụng.
+For sensitive delegations, determine revocation latency, token lifetimes, caches, and emergency blocking procedures. UI logout does not prove tokens have been revoked on every usage path.
 
-## 13. Vòng đời resource và thay đổi cấu hình
+## 13. Resource Lifecycle and Configuration Changes
 
-Một client bị xóa rồi tạo lại với cùng client ID có thể có ID nội bộ khác. Permission cần được rà soát theo đối tượng thật, tránh giả định tên giống nhau sẽ có đúng quyền cũ.
+A client deleted and recreated with the same client ID may have a different internal ID. Permissions must be reviewed against actual objects rather than assuming identical names carry the old permissions.
 
-Những thay đổi cần kiểm thử lại gồm:
+Changes requiring re-testing include:
 
-- Thêm hoặc sửa composite role.
-- Đổi membership group của actor hoặc target.
-- Thêm resource vào tập được bảo vệ.
-- Đổi policy dùng chung.
-- Thay client scope hoặc role scope mapping.
-- Nâng cấp Keycloak hoặc chuyển thế hệ fine-grained admin permissions.
+- Adding or editing composite roles.
+- Changing group membership of the actor or target.
+- Adding resources to a protected set.
+- Changing shared policies.
+- Modifying client scopes or role scope mappings.
+- Upgrading Keycloak or switching fine-grained admin permission generations.
 
-Một policy dùng chung có thể ảnh hưởng nhiều permission. Trước khi đổi, xác định các nơi tham chiếu và các ca bị tác động; không sửa một policy tổng quát để khắc phục nhanh một trường hợp rồi bỏ qua những đối tượng khác.
+A shared policy can affect multiple permissions. Before changing it, identify references and impacted cases; do not edit a general policy as a quick fix for one case while ignoring other targets.
 
-Không chỉnh những cấu trúc nội bộ do tính năng quản lý như một cách thay thế giao diện hoặc API được hỗ trợ, trừ khi có hướng dẫn đúng phiên bản và hiểu tác động. Cấu hình hợp lệ về mặt lưu trữ chưa bảo đảm được hỗ trợ khi nâng cấp.
+Do not edit internal structures managed by the feature as a substitute for supported UI or APIs unless explicitly guided for the exact version and with full understanding of impact. Storage-valid configurations are not guaranteed to be upgrade-safe.
 
-## 14. Ma trận kiểm chứng quyền hiệu lực
+## 14. Effective Permission Verification Matrix
 
-| Ca thử | Kết quả mong muốn |
+| Test case | Expected result |
 | --- | --- |
-| Actor đọc resource được giao | Thành công và chỉ có dữ liệu trong hợp đồng |
-| Actor đọc resource ngoài phạm vi bằng ID biết trước | Không truy cập trái phép |
-| Actor truy vấn danh sách và phân trang | Không lộ dữ liệu ngoài chính sách |
-| Actor thử sửa hoặc xóa resource chỉ được xem | Bị từ chối, không có thay đổi |
-| Actor gọi endpoint thông tin xác thực | Kết quả đúng quyết định riêng về dữ liệu nhạy cảm |
-| Actor thử role mapping hoặc membership tạo nâng quyền | Bị chặn ngoài hợp đồng |
-| Actor có thêm một role rộng qua composite | Phát hiện quyền hiệu lực thay đổi, không mặc định policy hẹp còn giới hạn như cũ |
-| Thu hồi role hoặc permission | Hiệu lực mới và token cũ được đo riêng |
-| Service account dùng cùng delegation nếu được hỗ trợ | Đánh giá đúng danh tính dịch vụ và phạm vi |
-| Cùng cấu hình sau nâng cấp hoặc chuyển thế hệ | Kết quả khớp hợp đồng đã được kiểm thử lại |
-| Gọi trực tiếp API, bỏ qua menu | Giữ cùng ranh giới quyền |
-| Resource bị tạo lại hoặc đổi liên kết | Permission gắn đúng đối tượng và không mở ngoài ý muốn |
+| Actor reads assigned resource | Succeeds and returns only in-contract data |
+| Actor reads out-of-scope resource by known ID | No unauthorized access |
+| Actor queries lists and pagination | Does not expose data outside policy |
+| Actor tries to edit or delete view-only resource | Denied, no changes made |
+| Actor calls credentials endpoint | Outcome matches dedicated decision on sensitive data |
+| Actor attempts role mapping or membership causing escalation | Blocked outside contract |
+| Actor gains a broad role via composite | Effective permission change detected; do not assume narrow policy still constrains as before |
+| Revoke role or permission | New effectiveness and old token measured separately |
+| Service account uses same delegation if supported | Service identity and scope evaluated accurately |
+| Same configuration after upgrade or generation switch | Results match re-tested contract |
+| Call API directly, bypassing menus | Same permission boundary maintained |
+| Resource recreated or re-linked | Permissions bind to correct object without unintended exposure |
 
-Dùng dữ liệu kiểm thử riêng cho thao tác ghi. Kiểm tra cả response và trạng thái tài nguyên, không chấp nhận một mã lỗi nếu tác dụng phụ đã xảy ra.
+Use dedicated test data for write operations. Inspect both responses and resource state; do not accept an error status code if side effects occurred.
 
-## 15. Báo cáo quyền theo năng lực đã chứng minh
+## 15. Reporting Permissions by Proven Capabilities
 
-Một báo cáo ngắn có thể nêu:
+A concise report might state:
 
 ```text
 Actor: integration-operator
 Target realm: training
-Feature generation/configuration: đã xác định trong môi trường
-Allowed: các thao tác xem được liệt kê trên billing-web
-Denied: các thao tác ghi và resource ngoài phạm vi đã kiểm thử
-Sensitive endpoints: kết quả và giới hạn được ghi riêng
-Broad grant paths: đã rà soát role, composite và group
-Revocation: thời điểm và hành vi token mới/cũ được ghi nhận
-Remaining gaps: khả năng nền tảng chưa biểu diễn được, nếu có
+Feature generation/configuration: identified in environment
+Allowed: listed view operations on billing-web
+Denied: write operations and out-of-scope resources tested
+Sensitive endpoints: results and limits recorded separately
+Broad grant paths: audited roles, composites, and groups
+Revocation: timing and behavior of new/old tokens recorded
+Remaining gaps: platform capabilities unable to express requirement, if any
 ```
 
-Không ghi token, secret hoặc toàn bộ hồ sơ vào báo cáo. Audit nên đủ để nối actor, target, action, kết quả và mã liên kết request.
+Do not include tokens, secrets, or full user profiles in reports. Audits should suffice to link actor, target, action, outcome, and request correlation ID.
 
-Fine-grained admin permissions giúp thu hẹp năng lực quản trị khi được dùng đúng với phiên bản và phạm vi hỗ trợ. Quyền hiệu lực phải được đánh giá từ toàn bộ đường cấp quyền và hành vi API thực tế; một permission hẹp hoặc một menu bị ẩn chưa đủ chứng minh danh tính đã bị giới hạn.
+Fine-grained admin permissions help narrow administrative capabilities when used correctly for the supported version and scope. Effective permissions must be evaluated from all granting paths and real API behavior; a narrow permission or hidden menu alone is not proof that an identity is constrained.

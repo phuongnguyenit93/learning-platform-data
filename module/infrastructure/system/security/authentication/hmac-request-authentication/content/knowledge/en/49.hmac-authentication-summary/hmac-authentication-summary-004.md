@@ -1,37 +1,37 @@
-# Checklist key security: tổng kết bảo vệ khóa trong HMAC request authentication
+# Key Security Checklist: Summary of Key Protection in HMAC Request Authentication
 
-## 1. Mục tiêu và cách sử dụng checklist
+## 1. Objective and How to Use This Checklist
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, hai bên chia sẻ secret để tạo và xác minh **HMAC của HTTP request**. Phần được ký là **canonical request** theo hợp đồng: method, URI/path/query, những header được chọn và/hoặc hash của body. Timestamp/nonce giúp chống replay; key rotation, gateway/proxy và Spring Security quyết định tính nhất quán khi triển khai; **authentication** phải được phân biệt với **authorization**.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, two parties share a secret to generate and verify an **HTTP request HMAC**. The signed payload is a **canonical request** defined by contract: method, URI/path/query, selected headers, and/or body hash. Timestamps/nonces prevent replay; key rotation, gateways/proxies, and Spring Security govern runtime consistency; and **authentication** must be separated from **authorization**.
 
-Một triển khai có thể dùng HMAC-SHA256 đúng về mặt toán học nhưng vẫn không an toàn: secret nằm trong log, hai đối tác dùng chung khóa, client chọn algorithm tùy ý, server nhận key revoked từ cache, nonce store lỗi mà request vẫn được chấp nhận, hoặc chữ ký đúng bị hiểu nhầm thành quyền admin. Vì vậy, bài tổng kết này tổ chức các yêu cầu thành một **checklist key security có bằng chứng kiểm chứng**, xuyên suốt vòng đời credential.
+An implementation can be mathematically sound with HMAC-SHA256 yet still insecure: secrets end up in logs, two partners share one key, clients pick algorithms arbitrarily, servers accept revoked keys from cache, the nonce store fails and requests still go through, or a valid signature is mistaken for admin privileges. Therefore, this summary organizes the requirements into an **evidence-backed key security checklist** spanning the entire credential lifecycle.
 
-**Mục đích thực hành:** dùng checklist để rà soát thiết kế trước production, đánh giá thay đổi key/algorithm/canonical contract, chuẩn bị kiểm thử bảo mật và diễn tập incident response.
+**Practical purpose:** use this checklist for pre-production design reviews, evaluating key/algorithm/canonical contract changes, preparing security tests, and rehearsing incident response.
 
-### 1.1. Cách đánh dấu kết quả
+### 1.1. How to Record Results
 
-Mỗi kiểm soát có ba trạng thái:
+Each control has three possible statuses:
 
-- **PASS:** có bằng chứng thực tế từ code/config, test, audit và runtime phù hợp.
-- **FAIL:** phát hiện sai lệch; ghi owner, mức độ rủi ro, hành động khắc phục, deadline.
-- **N/A:** không áp dụng **có lý do được phê duyệt**; không dùng N/A để né một kiểm soát bắt buộc.
+- **PASS:** backed by concrete evidence from code/config, tests, audits, and matching runtime behavior.
+- **FAIL:** deviation detected; record owner, risk severity, remediation action, and deadline.
+- **N/A:** not applicable **with an approved justification**; never use N/A to evade a mandatory control.
 
-Một checkbox chỉ được tích `[x]` khi **có bằng chứng**, không phải khi tài liệu đơn thuần khẳng định “đã an toàn”.
+A checkbox may be ticked `[x]` only when **evidence exists**, not merely because documentation asserts "it is secure."
 
-### 1.2. Mức ưu tiên
+### 1.2. Priority Levels
 
-| Mức | Khi nào dùng | Phản ứng |
+| Level | When Used | Response |
 | --- | --- | --- |
-| **P0 — Không được mở traffic** | Có thể bỏ qua HMAC, replay guard, dùng key revoked, lộ secret hoặc cấp quyền sai | Chặn rollout/traffic liên quan, kích hoạt khắc phục hoặc IR |
-| **P1 — Phải sửa trước release** | Rủi ro cao: key chung nhiều tenant, rotation không có cutoff, ký thiếu field quan trọng, log nhạy cảm | Tạo remediation, kiểm thử lại |
-| **P2 — Cải thiện vận hành** | Thiếu dashboard/drill/golden vector một số trường hợp hoặc retention chưa đạt | Có owner và kế hoạch có hạn |
-| **N/A** | Không có thành phần đó trong kiến trúc và có bằng chứng | Ghi lý do, scope và người phê duyệt |
+| **P0 — Block traffic** | HMAC or replay guard can be bypassed, revoked keys accepted, secrets exposed, or wrong permissions granted | Block affected rollout/traffic, trigger remediation or IR |
+| **P1 — Fix before release** | High risk: key shared across tenants, rotation without cutoff, missing critical signed fields, sensitive logging | Create remediation, re-test |
+| **P2 — Operational improvement** | Missing dashboards/drills/golden vectors for some cases or incomplete retention | Assign owner and time-bound plan |
+| **N/A** | Component absent from architecture with proof | Document reason, scope, and approver |
 
-Đây là thang **gợi ý cho bài học**, không thay risk classification hoặc quy trình approval chính thức của tổ chức.
+This is an **illustrative scale for the lesson**, not a replacement for an organization's formal risk classification or approval workflow.
 
-## 2. Bức tranh toàn hệ thống: một khóa đi qua những đâu?
+## 2. System-Wide View: Where Does a Key Travel?
 
-Một secret HMAC tồn tại ở ít nhất **client signer** và **server verifier**. Key metadata, log, gateway và backup làm phát sinh các ranh giới khác.
+An HMAC secret exists at least at the **client signer** and **server verifier**. Key metadata, logs, gateways, and backups introduce additional boundaries.
 
 ```mermaid
 flowchart TD
@@ -53,31 +53,31 @@ flowchart TD
     O --> P["Backup / restore with anti-rollback"]
 ```
 
-**Bất biến cốt lõi:** một request được xử lý nghiệp vụ chỉ khi toàn bộ HMAC verification và anti-replay đã thành công, key policy hiện hành cho phép và principal có quyền theo authorization policy.
+**Core invariant:** a request reaches business execution only when full HMAC verification and anti-replay succeed, current key policy allows it, and the principal is authorized under authorization policy.
 
-### 2.1. Checklist ranh giới
+### 2.1. Boundary Checklist
 
-- [ ] **KS-01:** sơ đồ có **mọi nơi lưu/dùng khóa**: client, signer, key registry, secret manager, KMS/HSM, cache, CI, backup, gateway.
-- [ ] **KS-02:** phân biệt **raw shared secret**, **secret reference**, **key ID**, **key version**, **verified client identity**, **authorities** và **nonce state**.
-- [ ] **KS-03:** mỗi trust boundary có owner, IAM, encryption và đường xử lý khi dependency hỏng.
-- [ ] **KS-04:** không có endpoint business bị bỏ qua verifier vì matcher `permitAll`/routing/fallback.
+- [ ] **KS-01:** diagram covers **every location storing/using keys**: client, signer, key registry, secret manager, KMS/HSM, caches, CI, backups, and gateway.
+- [ ] **KS-02:** distinguishes **raw shared secret**, **secret reference**, **key ID**, **key version**, **verified client identity**, **authorities**, and **nonce state**.
+- [ ] **KS-03:** every trust boundary has an owner, IAM, encryption, and failure-handling behavior when dependencies break.
+- [ ] **KS-04:** no business endpoint bypasses the verifier via `permitAll` matchers, routing rules, or fallbacks.
 
-**Bằng chứng:** architecture diagram, threat model, route inventory, security chain configuration, một HTTP E2E test đi qua ingress và service.
+**Evidence:** architecture diagram, threat model, route inventory, security chain configuration, and an HTTP E2E test traversing ingress and service.
 
-## 3. Checklist sinh khóa: chất lượng bí mật quyết định an toàn
+## 3. Key Generation Checklist: Secret Quality Determines Security
 
-HMAC không mạnh hơn chất lượng shared secret và thuật toán/key management được dùng.
+HMAC is no stronger than the quality of the shared secret and the algorithm/key management behind it.
 
-### 3.1. Yêu cầu sinh secret
+### 3.1. Secret Generation Requirements
 
-- [ ] **KS-05 — CSPRNG:** secret được sinh từ cryptographically secure random source (`SecureRandom` phù hợp provider trong Java), không từ timestamp, UUID biến thể yếu, `Random`, password hoặc chuỗi dễ đoán.
-- [ ] **KS-06 — Entropy:** độ dài/entropy đạt security policy. Trong lab HMAC-SHA256, **32 byte random (256 bit)** là lựa chọn thực hành thông dụng; không kết luận một chuỗi dài 32 ký tự ASCII là 256 bit entropy.
-- [ ] **KS-07 — Khóa riêng:** mỗi client/tenant/credential version có secret riêng theo threat model; không chia sẻ một global secret cho tất cả đối tác.
-- [ ] **KS-08 — Purpose isolation:** không tái sử dụng shared secret để mã hóa backup, ký JWT, tạo password hash, CSRF token hay ký giao thức khác nếu chưa có key separation và đánh giá riêng.
-- [ ] **KS-09 — Environment isolation:** dev/test/staging/prod dùng khóa tách biệt; **public golden-vector secrets tuyệt đối không được production chấp nhận**.
-- [ ] **KS-10 — Inventory:** key có owner, environment, intended audience, algorithm/purpose, created-at, version và lifecycle state.
+- [ ] **KS-05 — CSPRNG:** secrets are generated from a cryptographically secure random source (provider-backed `SecureRandom` in Java), never from timestamps, weak UUID variants, `Random`, passwords, or predictable strings.
+- [ ] **KS-06 — Entropy:** length/entropy meets security policy. In the HMAC-SHA256 lab, **32 random bytes (256 bits)** is a common practical choice; never assume a 32-character ASCII string carries 256 bits of entropy.
+- [ ] **KS-07 — Isolated keys:** each client/tenant/credential version has its own secret per threat model; never share one global secret across all partners.
+- [ ] **KS-08 — Purpose isolation:** do not reuse the shared secret to encrypt backups, sign JWTs, hash passwords, generate CSRF tokens, or sign another protocol without explicit key separation and review.
+- [ ] **KS-09 — Environment isolation:** dev/test/staging/prod use separate keys; **public golden-vector secrets must never be accepted in production**.
+- [ ] **KS-10 — Inventory:** every key records owner, environment, intended audience, algorithm/purpose, created-at timestamp, version, and lifecycle state.
 
-### 3.2. Ví dụ Java sinh secret cho môi trường kiểm thử
+### 3.2. Java Example for Generating Test-Environment Secrets
 
 ```java
 import java.security.SecureRandom;
@@ -88,77 +88,77 @@ SecureRandom random = new SecureRandom();
 byte[] secret = new byte[32];
 random.nextBytes(secret);
 
-// Chỉ dùng bản mã hóa Base64 này trong fixture lab có kiểm soát.
-// Không print/log một secret production.
+// Use this Base64 representation only in controlled lab fixtures.
+// Never print or log a production secret.
 String testOnlySecretBase64 =
         Base64.getEncoder().encodeToString(secret);
 ```
 
-**Không** lưu `testOnlySecretBase64` vào source code production hoặc log. Base64 là **encoding, không phải encryption**: bất kỳ ai đọc được chuỗi đều lấy lại được key bytes.
+**Never** store `testOnlySecretBase64` in production source code or logs. Base64 is **encoding, not encryption**: anyone who reads the string can recover the key bytes.
 
-### 3.3. Mẫu lỗi đáng báo động
+### 3.3. Alarming Failure Patterns
 
 ```java
-// SAI: ngẫu nhiên không thích hợp cho khóa bí mật.
+// WRONG: unsuitable randomness for secret keys.
 byte[] secret = Long.toString(System.currentTimeMillis())
         .getBytes(StandardCharsets.UTF_8);
 
-// SAI: tất cả client dùng cùng một global signing key.
+// WRONG: all clients share one global signing key.
 byte[] secret = config.getSharedHmacSecretForAllClients();
 ```
 
-Một key chung mở rộng phạm vi ảnh hưởng của một lần lộ secret và làm khó thu hồi riêng từng đối tác.
+A shared key expands the blast radius of a single secret leak and prevents revoking an individual partner independently.
 
-## 4. Checklist cấp phát và phân phối khóa
+## 4. Key Provisioning and Distribution Checklist
 
-Khi tạo key mới, cả client và server phải biết **đúng value/version**, nhưng secret không được truyền qua một kênh chưa xác thực.
+When creating a new key, both client and server must hold the **exact value/version**, yet the secret must never traverse an unauthenticated channel.
 
-- [ ] **KS-11 — Secure enrollment:** cấp phát qua kênh provisioning đã xác thực và có quyền (ví dụ portal quản trị bảo vệ, API mTLS/chứng thực mạnh hoặc secret manager).
-- [ ] **KS-12 — Không đưa key vào URL:** không truyền shared secret qua query string, route path, referer, analytics, email/chat hoặc ticket.
-- [ ] **KS-13 — Không log secret khi provision:** không ghi response body chứa secret hoặc secret bytes vào HTTP access log, debug, tracing, exception hay audit.
-- [ ] **KS-14 — Client confirmation:** client xác minh service identity, key ID/version, algorithm, contract version và intended audience trước khi bật signer.
-- [ ] **KS-15 — Provisioning audit:** có event metadata về cấp phát/thu hồi, owner, approval, mốc hiệu lực; không chứa raw secret.
-- [ ] **KS-16 — Revocable:** mỗi credential có thể disable/revoke riêng mà không buộc tất cả client rotate.
-- [ ] **KS-17 — Kênh khôi phục:** khi client mất secret hoặc suspect exposure, dùng **re-provision/rotation** thay vì gửi lại secret qua email hoặc log.
+- [ ] **KS-11 — Secure enrollment:** provision through an authenticated, authorized provisioning channel (e.g., protected admin portal, mTLS/strongly authenticated API, or secret manager).
+- [ ] **KS-12 — Never put keys in URLs:** never pass shared secrets via query strings, route paths, referers, analytics, email/chat, or tickets.
+- [ ] **KS-13 — Never log secrets during provisioning:** never write response bodies containing secrets or secret bytes into HTTP access logs, debug logs, traces, exceptions, or audits.
+- [ ] **KS-14 — Client confirmation:** client verifies service identity, key ID/version, algorithm, contract version, and intended audience before enabling the signer.
+- [ ] **KS-15 — Provisioning audit:** emit metadata events for issuance/revocation, owner, approval, and effective timestamps; never include raw secrets.
+- [ ] **KS-16 — Revocable:** each credential can be disabled/revoked independently without forcing all clients to rotate.
+- [ ] **KS-17 — Recovery channel:** when a client loses a secret or suspects exposure, use **re-provisioning/rotation** instead of resending the secret via email or logs.
 
-**Bằng chứng:** demo enrollment bằng credential test, xác minh TLS/identity, kiểm tra hệ thống log/proxy, quy trình mất khóa và audit events.
+**Evidence:** enrollment demo with test credentials, TLS/identity verification, log/proxy inspection, lost-key procedure, and audit events.
 
-### 4.1. Phân phối một lần không đồng nghĩa “an toàn mãi mãi”
+### 4.1. One-Time Delivery Does Not Mean "Safe Forever"
 
-Một secret đã được đưa qua kênh tin cậy vẫn có thể lộ qua môi trường runtime, file cấu hình, CI artifact, crash dump hoặc logs. Checklist vì thế phải bao phủ **lưu giữ, sử dụng, rotate, revoke và điều tra** chứ không dừng tại onboarding.
+A secret delivered over a trusted channel can still leak through runtime environments, config files, CI artifacts, crash dumps, or logs. The checklist must therefore cover **storage, usage, rotation, revocation, and investigation**, not just onboarding.
 
-## 5. Checklist lưu giữ secret tại client và server
+## 5. Client and Server Secret Storage Checklist
 
-| Ranh giới | Nên làm | Tránh |
+| Boundary | Do | Avoid |
 | --- | --- | --- |
-| **Client signer** | Secret manager/credential store, identity và scope rõ | Hard-code trong SDK hoặc git |
-| **Server verifier** | Read/verify qua secret manager/KMS phù hợp, role giới hạn | Log key, key trong exception |
-| **KMS/HSM** | Dùng primitive HMAC do provider hỗ trợ hoặc key material lifecycle được cho phép | Giả định mọi KMS key “không export” có thể lấy bytes dùng `Mac` |
-| **Runtime cache** | TTL, memory access, revocation invalidation, least privilege | Cache vô hạn hoặc global mutable key |
-| **Backup** | Mã hóa, integrity, restore drill, tách key backup khỏi HMAC secret | Plaintext backup không kiểm soát |
-| **CI/test** | Secret test riêng, masking và quét artifact | Dùng prod key để tạo golden vectors |
-| **Logging/APM** | Structured allowlist, secret redaction và privacy | Dump canonical request/headers/expected MAC |
+| **Client signer** | Secret manager/credential store, explicit identity and scope | Hard-coding in SDK or git |
+| **Server verifier** | Read/verify via secret manager/KMS with scoped role | Logging keys, keys in exceptions |
+| **KMS/HSM** | Use provider-supported HMAC primitives or permitted key material lifecycle | Assuming every "non-exportable" KMS key yields raw bytes for `Mac` |
+| **Runtime cache** | TTL, memory access controls, revocation invalidation, least privilege | Unbounded cache or global mutable key |
+| **Backup** | Encryption, integrity, restore drills, separate backup keys from HMAC secrets | Uncontrolled plaintext backups |
+| **CI/test** | Dedicated test secrets, masking, and artifact scanning | Using prod keys to generate golden vectors |
+| **Logging/APM** | Structured allowlists, secret redaction, and privacy | Dumping canonical requests/headers/expected MACs |
 
-### 5.1. Checklist chi tiết
+### 5.1. Detailed Checklist
 
-- [ ] **KS-18:** raw secret không xuất hiện trong source, Docker image, environment dump được log, command-line arguments, unit snapshots hoặc frontend bundle.
-- [ ] **KS-19:** ứng dụng dùng workload identity/IAM phù hợp; quyền đọc secret tách biệt với quyền đọc key metadata, audit và backup.
-- [ ] **KS-20:** secret references **version-pinned** khi contract/rotation cần; không ngầm lấy `latest` rồi ký bằng một key khác.
-- [ ] **KS-21:** secret in-memory không bị chuyển qua `toString()`, SLF4J arguments, MDC, trace baggage hay exception serialization.
-- [ ] **KS-22:** mọi cache secret/key metadata có giới hạn, eviction và cách đảm bảo **revoke có hiệu lực** trên mọi replica.
-- [ ] **KS-23:** cấu hình KMS/HSM phù hợp với primitive HMAC và hiệu năng: nếu dùng remote MAC/verify service, provider phải thực sự hỗ trợ operation, quota và access policy cần thiết.
-- [ ] **KS-24:** khi secret manager/KMS unreachable, verifier **không chấp nhận request bằng cách bỏ qua kiểm tra hoặc thử một key khác**.
+- [ ] **KS-18:** raw secrets never appear in source code, Docker images, logged environment dumps, command-line arguments, unit snapshots, or frontend bundles.
+- [ ] **KS-19:** applications use proper workload identity/IAM; secret-read permissions are separated from key-metadata, audit, and backup permissions.
+- [ ] **KS-20:** secret references are **version-pinned** where contract/rotation requires it; never silently resolve `latest` and sign with a different key.
+- [ ] **KS-21:** in-memory secrets are never serialized via `toString()`, SLF4J arguments, MDC, trace baggage, or exception serialization.
+- [ ] **KS-22:** every secret/key-metadata cache has bounds, eviction, and a mechanism ensuring **revocation takes effect** across all replicas.
+- [ ] **KS-23:** KMS/HSM configuration matches HMAC primitives and performance needs: if using remote MAC/verify services, verify operation support, quotas, and access policies.
+- [ ] **KS-24:** when the secret manager/KMS is unreachable, the verifier **never accepts requests by skipping checks or falling back to another key**.
 
-**Ghi chú:** Java `SecretKeySpec` và các provider JCA có thể tạo bản sao secret trong heap/native memory. Việc `Arrays.fill(secret, (byte) 0)` chỉ xóa một mảng caller nắm giữ, **không chứng minh** mọi bản sao đã bị xóa. Quản lý exposure cần nhiều lớp, không dựa vào zeroization trong JVM như cam kết tuyệt đối.
+**Note:** Java `SecretKeySpec` and JCA providers may make copies of secrets in heap or native memory. Calling `Arrays.fill(secret, (byte) 0)` clears only one caller-held array, **not proving** all copies are erased. Exposure management needs defense in depth rather than relying on JVM zeroization as an absolute guarantee.
 
-## 6. Checklist metadata và key registry
+## 6. Metadata and Key Registry Checklist
 
-Key metadata mô tả **key nào được phép dùng**, nhưng không phải key material.
+Key metadata describes **which key is allowed**, not the key material itself.
 
-### 6.1. Schema tham chiếu
+### 6.1. Reference Schema
 
 ```yaml
-# Định dạng minh họa từ trusted registry, KHÔNG chứa secret bytes.
+# Illustrative format from a trusted registry; contains NO secret bytes.
 credential_id: "cred-lab-partner-a"
 client_id: "partner-a"
 tenant_id: "tenant-a"
@@ -176,35 +176,35 @@ security_policy_epoch: 244
 authority_policy_ref: "orders-reader-v3"
 ```
 
-`secret_ref` là metadata nhạy cảm, không được log bừa bãi. Nếu kho metadata chứa encrypted/wrapped key blobs thì đó vẫn là **key material đã mã hóa**, cần bảo vệ theo chính sách key recovery phù hợp.
+`secret_ref` is sensitive metadata and must not be logged indiscriminately. If a metadata store holds encrypted/wrapped key blobs, that is still **encrypted key material** and must be protected under an appropriate key recovery policy.
 
 ### 6.2. Checklist
 
-- [ ] **KS-25:** mỗi key ID map rõ tới một credential/secret version theo namespace; không để verifier thử một danh sách secret tùy ý.
-- [ ] **KS-26:** metadata chứa client/tenant binding, algorithm allowlist, contract version, created/expiry/revoked state và policy revision.
-- [ ] **KS-27:** key ID trong HTTP request là **lookup hint chưa xác thực**; lookup success không đồng nghĩa client identity đã được chứng thực.
-- [ ] **KS-28:** state transition có audit và validation (`PENDING → ACTIVE → PREVIOUS_ALLOWED → REVOKED/EXPIRED` theo policy).
-- [ ] **KS-29:** key đã `REVOKED` không được tự trở lại `ACTIVE` với cùng identity/version do restore hoặc rollback.
-- [ ] **KS-30:** authorities và tenant permissions lấy từ **trusted server-side policy**, không từ `X-Role`/`X-Tenant-Id` do client tự khai.
-- [ ] **KS-31:** key metadata cache có policy epoch/invalidation đủ để cấm key đã revoke, kể cả trong multi-region.
+- [ ] **KS-25:** each key ID maps unambiguously to one credential/secret version within its namespace; never let the verifier iterate through an arbitrary secret list.
+- [ ] **KS-26:** metadata tracks client/tenant binding, algorithm allowlist, contract version, created/expiry/revoked state, and policy revision.
+- [ ] **KS-27:** key ID in an HTTP request is an **unverified lookup hint**; lookup success does not mean client identity is proven.
+- [ ] **KS-28:** state transitions are audited and validated (`PENDING → ACTIVE → PREVIOUS_ALLOWED → REVOKED/EXPIRED` per policy).
+- [ ] **KS-29:** a `REVOKED` key must never return to `ACTIVE` with the same identity/version due to restore or rollback.
+- [ ] **KS-30:** authorities and tenant permissions come from **trusted server-side policy**, never from caller-declared `X-Role`/`X-Tenant-Id`.
+- [ ] **KS-31:** key metadata caches enforce policy epochs/invalidation sufficient to block revoked keys, including across multi-region deployments.
 
-### 6.3. Bản ghi không nhất quán phải bị chặn
+### 6.3. Inconsistent Records Must Be Blocked
 
-Ví dụ active pointer trỏ key v5 nhưng secret manager chỉ còn v4, hoặc `clientId=partner-a` lại map tới secret ref của `partner-b`. Không sửa bằng fallback “thử v4 rồi v3 tới khi chữ ký khớp”. Phải coi đó là inconsistency cần khắc phục an toàn.
+For example, the active pointer points to key v5 yet the secret manager holds only v4, or `clientId=partner-a` maps to `partner-b`'s secret ref. Never "fix" this by falling back to "try v4 then v3 until the signature matches." Treat it as an inconsistency requiring safe remediation.
 
-## 7. Checklist HMAC algorithm và key usage
+## 7. HMAC Algorithm and Key Usage Checklist
 
-HMAC-SHA256 là lựa chọn phổ biến, nhưng tên primitive không đủ mô tả một giao thức ký HTTP.
+HMAC-SHA256 is a common choice, yet a primitive name alone does not define an HTTP signing protocol.
 
-- [ ] **KS-32:** thuật toán nằm trong **global và per-credential allowlist**; không gọi `Mac.getInstance(rawAlgorithmHeader)`.
-- [ ] **KS-33:** client/server thống nhất tên wire (ví dụ `HMAC-SHA256`), implementation JCA (`HmacSHA256`), MAC length/encoding.
-- [ ] **KS-34:** version/algorithm/key ID được bind vào canonical bytes hoặc hợp đồng có cơ chế ràng buộc tương đương đã đánh giá.
-- [ ] **KS-35:** API HMAC-only không nhận `alg=none`, arbitrary MD5/SHA1, truncation không được đặc tả hoặc fallback qua scheme cũ.
-- [ ] **KS-36:** key có **purpose/audience separation**: không dùng cùng secret để ký request cho hai giao thức/dịch vụ độc lập nếu không có domain separation/chính sách phù hợp.
-- [ ] **KS-37:** không chuyển giữa HMAC-SHA256 và SHA512 **chỉ vì HTTP 401**; migration có policy xác thực, cutoff và golden vectors.
-- [ ] **KS-38:** mỗi operation ký/xác minh dùng `Mac` state đúng; không chia sẻ singleton mutable `Mac` không đồng bộ giữa threads.
+- [ ] **KS-32:** algorithms are constrained by **global and per-credential allowlists**; never call `Mac.getInstance(rawAlgorithmHeader)`.
+- [ ] **KS-33:** client and server agree on wire names (e.g., `HMAC-SHA256`), JCA names (`HmacSHA256`), and MAC length/encoding.
+- [ ] **KS-34:** version, algorithm, and key ID are bound into canonical bytes or an equivalently reviewed contract binding mechanism.
+- [ ] **KS-35:** HMAC-only APIs reject `alg=none`, arbitrary MD5/SHA1, unspecified truncation, or fallbacks to legacy schemes.
+- [ ] **KS-36:** keys enforce **purpose/audience separation**: never use the same secret across two independent protocols/services without domain separation and appropriate policy.
+- [ ] **KS-37:** never switch between HMAC-SHA256 and SHA512 **merely because of HTTP 401s**; migrations require validated policy, cutoffs, and golden vectors.
+- [ ] **KS-38:** each sign/verify operation uses isolated `Mac` state; never share an unsynchronized mutable `Mac` singleton across threads.
 
-### 7.1. Ví dụ enum allowlist
+### 7.1. Allowlist Enum Example
 
 ```java
 enum HmacAlgorithm {
@@ -233,13 +233,13 @@ enum HmacAlgorithm {
 }
 ```
 
-Dù parse được enum, verifier còn phải kiểm tra **thuật toán đó được phép đối với key đang dùng**. Tên algorithm từ client không tự là chứng thực đã có quyền sử dụng.
+Even after parsing the enum, the verifier must still confirm **that algorithm is permitted for the key in use**. A client-supplied algorithm name never proves authorization to use it.
 
-## 8. Checklist canonical request và key binding
+## 8. Canonical Request and Key Binding Checklist
 
-Một shared secret mạnh không cứu được contract ký **thiếu trường quan trọng**. Nếu method/path/body không được đưa vào MAC, attacker có thể dùng lại signature cho tác vụ khác trong điều kiện cho phép.
+A strong shared secret cannot rescue a signing contract **missing critical fields**. If method/path/body are omitted from the MAC, an attacker can repurpose the signature for another operation where permitted.
 
-### 8.1. Ví dụ canonical request có domain separation
+### 8.1. Example Canonical Request With Domain Separation
 
 ```text
 HMAC-REQ-V2
@@ -253,54 +253,54 @@ timestamp:<EPOCH_SECONDS>
 nonce:<FRESH_NONCE>
 ```
 
-Các giá trị `<...>` chỉ là placeholder, **không phải chữ literal để ký**. Protocol này là ví dụ riêng cho bài học, không phải một chuẩn HTTP HMAC tự động được các framework hỗ trợ.
+`<...>` tokens are placeholders only, **not literal text to sign**. This protocol is a lesson-specific example, not a standard HTTP HMAC automatically supported by frameworks.
 
 ### 8.2. Checklist
 
-- [ ] **KS-39:** protocol/canonicalization version được xác định rõ, có domain separation và test vectors.
-- [ ] **KS-40:** HTTP method thực tế được ký; không có `X-HTTP-Method-Override` làm đổi action sau verification ngoài contract.
-- [ ] **KS-41:** URI raw path/query hoặc canonical target được mô tả **byte-for-byte**, kể cả percent encoding, query order, empty query và duplicate parameters.
-- [ ] **KS-42:** các signed headers được xác định bởi allowlist; xử lý case của tên, whitespace của value, duplicates, encoding và missing value rõ ràng.
-- [ ] **KS-43:** nếu ký body, hash trên **exact request bytes** được server nhận tại trust boundary, không serialize lại JSON sau khi parse.
-- [ ] **KS-44:** key ID, algorithm, timestamp/nonce và version được ràng buộc phù hợp vào MAC; không chấp nhận nhiều cách diễn giải cùng signature.
-- [ ] **KS-45:** Base64/hex, padding, MAC byte length và charset được quy định; signature sai format/length bị từ chối.
-- [ ] **KS-46:** client signer và server verifier dùng **golden vectors độc lập**, không chia chung bug canonicalization.
-- [ ] **KS-47:** body/URI/header bị sửa sau khi ký phải fail; case negative có **positive control** và nonce mới.
-- [ ] **KS-48:** nếu API cần host/audience binding, contract ký/credential scope bảo vệ đúng boundary; không tái sử dụng key xuyên service tùy tiện.
+- [ ] **KS-39:** protocol/canonicalization version is explicitly defined with domain separation and test vectors.
+- [ ] **KS-40:** the actual HTTP method is signed; no `X-HTTP-Method-Override` changes the action post-verification outside the contract.
+- [ ] **KS-41:** URI raw path/query or canonical target is specified **byte-for-byte**, including percent-encoding, query order, empty queries, and duplicate parameters.
+- [ ] **KS-42:** signed headers are defined by an allowlist; header name casing, value whitespace, duplicates, encoding, and missing values are handled unambiguously.
+- [ ] **KS-43:** if signing the body, hash the **exact request bytes** received at the server trust boundary, without re-serializing JSON after parsing.
+- [ ] **KS-44:** key ID, algorithm, timestamp/nonce, and version are appropriately bound into the MAC; never accept multiple interpretations of the same signature.
+- [ ] **KS-45:** Base64/hex, padding, MAC byte length, and charset are specified; malformed or wrong-length signatures are rejected.
+- [ ] **KS-46:** client signer and server verifier validate against **independent golden vectors** so they cannot share the same canonicalization bug.
+- [ ] **KS-47:** tampering with body/URI/headers post-signing must fail; negative cases must have a **positive control** and fresh nonces.
+- [ ] **KS-48:** where host/audience binding is needed, signing contracts and credential scopes enforce that boundary; never reuse keys arbitrarily across services.
 
-**Bằng chứng:** contract document, Java/Python/Go golden vectors, end-to-end test qua gateway, kiểm thử Unicode, JSON whitespace, binary body, GET/POST, HTTP/1.1 và HTTP/2 khi có hỗ trợ.
+**Evidence:** contract spec, Java/Python/Go golden vectors, end-to-end tests through gateway, Unicode tests, JSON whitespace, binary bodies, GET/POST, and HTTP/1.1 and HTTP/2 if supported.
 
-## 9. Checklist timestamp, nonce và chống replay
+## 9. Timestamp, Nonce, and Anti-Replay Checklist
 
-HMAC chứng minh MAC trên message, **không tự chứng minh message chưa từng được gửi**. Freshness cần timestamp và anti-replay state đáng tin cậy.
+HMAC proves the MAC over a message, **not that the message was never sent before**. Freshness requires timestamps and reliable anti-replay state.
 
-- [ ] **KS-49:** timestamp có unit (Unix epoch seconds/millis), UTC và accepted skew/window rõ ràng; server từ chối timestamp quá cũ/quá tương lai.
-- [ ] **KS-50:** timestamp được **MAC-bind**, không phải header tự khai tách khỏi chữ ký.
-- [ ] **KS-51:** mỗi request dùng nonce có entropy/uniqueness phù hợp (`SecureRandom` cho client Java), nonce cũng MAC-bind.
-- [ ] **KS-52:** nonce store dùng **atomic reserve-once** trên tất cả replica; không dùng `exists()` rồi `set()` rời rạc.
-- [ ] **KS-53:** nonce namespace gồm credential scope/contract cần thiết, TTL phủ **toàn bộ thời gian timestamp còn có thể được chấp nhận**.
-- [ ] **KS-54:** replay được reject kể cả HMAC bytes đúng; một server/node khác không được nhận cùng nonce.
-- [ ] **KS-55:** nonce store timeout, failover không rõ kết quả hoặc bị xóa state → **fail closed**, không bỏ anti-replay.
-- [ ] **KS-56:** client retry có idempotency policy cho request ghi; nonce mới không bảo đảm giao dịch không bị lặp.
+- [ ] **KS-49:** timestamp defines explicit units (Unix epoch seconds/millis), UTC, and accepted skew/window; server rejects timestamps too far in the past or future.
+- [ ] **KS-50:** timestamp is **MAC-bound**, not an unsigned self-declared header.
+- [ ] **KS-51:** every request uses a nonce with appropriate entropy/uniqueness (`SecureRandom` on Java clients), and the nonce is also MAC-bound.
+- [ ] **KS-52:** nonce store performs **atomic reserve-once** across all replicas; never use separate `exists()` then `set()`.
+- [ ] **KS-53:** nonce namespace includes required credential/contract scope, and TTL covers **the entire period the timestamp can remain valid**.
+- [ ] **KS-54:** replays are rejected even when HMAC bytes match; no other server/node may accept the same nonce.
+- [ ] **KS-55:** nonce store timeouts, uncertain failovers, or lost state → **fail closed**, never drop anti-replay.
+- [ ] **KS-56:** client retries on write requests follow an idempotency policy; a fresh nonce does not prevent duplicated business transactions.
 
-### 9.1. Redis minh họa
+### 9.1. Redis Illustration
 
 ```text
 SET replay:<credential-scope>:<nonce-tag> 1 NX EX <ttl-seconds>
 ```
 
-Đây là minh họa primitive, không phải key pattern production được khuyên copy nguyên xi. Không lưu/log raw nonce khi không cần; cân nhắc bảo vệ định danh và giới hạn kích thước input. `NX` giúp atomic reservation trong một Redis authority, nhưng cần xem xét durability, replication/failover và TTL nếu hệ thống phải ngăn replay sau crash.
+This illustrates the primitive, not a production key pattern to copy blindly. Avoid storing/logging raw nonces unnecessarily; consider identifier protection and input length limits. `NX` gives atomic reservation on a single Redis authority, yet durability, replication/failover, and TTL must be evaluated if replay must be prevented across crashes.
 
-**Phân biệt kết quả:** `new` = có thể đi tiếp sau khi verify; `duplicate` = reject replay; `unavailable/unknown outcome` = fail closed. Không chuyển unavailable thành duplicate, vì điều đó che incident hạ tầng.
+**Distinguish outcomes:** `new` = may proceed after verification; `duplicate` = reject replay; `unavailable/unknown outcome` = fail closed. Never map unavailable to duplicate, as doing so masks infrastructure incidents.
 
-## 10. Checklist xác minh chữ ký và constant-time comparison
+## 10. Signature Verification and Constant-Time Comparison Checklist
 
-### 10.1. Luồng quyết định bảo mật
+### 10.1. Security Decision Flow
 
 ```mermaid
 flowchart TD
     A["Parse HMAC metadata\nformat + size + duplicates"] --> B{"Algorithm/version\nallowlisted?"}
-    B -->|No| X["401 / 400 theo contract"]
+    B -->|No| X["401 / 400 per contract"]
     B -->|Yes| C["Lookup trusted key metadata"]
     C -->|Unavailable| U["5xx fail closed"]
     C -->|Unknown/revoked| X
@@ -317,16 +317,16 @@ flowchart TD
 
 ### 10.2. Checklist
 
-- [ ] **KS-57:** request header/body có size limits, parse strict, reject ambiguous duplicates và encoded smuggling theo gateway contract.
-- [ ] **KS-58:** verifier không lấy raw secret, expected MAC hay canonical request từ HTTP header do client tự khai.
-- [ ] **KS-59:** secret key lookup chọn **một bản ghi có thẩm quyền** theo key ID/version/policy; revoked/expired key bị reject dù MAC đúng.
-- [ ] **KS-60:** decoded signature đúng độ dài thuật toán; compare bytes bằng primitive phù hợp giảm phụ thuộc thời gian vào dữ liệu.
-- [ ] **KS-61:** không dùng `String.equals` hoặc tự so byte rồi break sớm như MAC comparison chính.
-- [ ] **KS-62:** mismatch và unknown key không tiết lộ key existence hoặc expected signature qua response/log công khai.
-- [ ] **KS-63:** không phát authenticated principal chỉ vì lookup được key hoặc vì HMAC match nhưng nonce/key policy chưa hoàn tất.
-- [ ] **KS-64:** lỗi secret manager/provider/config/nonce store được phân biệt với invalid credential: **không catch mọi exception thành 401** và không fail open.
+- [ ] **KS-57:** request headers/bodies enforce size limits, strict parsing, and rejection of ambiguous duplicates and encoded smuggling per gateway contract.
+- [ ] **KS-58:** verifier never accepts raw secrets, expected MACs, or canonical requests from client-declared HTTP headers.
+- [ ] **KS-59:** secret key lookup selects **one authoritative record** by key ID/version/policy; revoked/expired keys are rejected even if the MAC matches.
+- [ ] **KS-60:** decoded signature has the exact algorithm byte length; byte comparison uses a suitable primitive minimizing data-dependent timing.
+- [ ] **KS-61:** never use `String.equals` or a manual early-exit byte loop as the primary MAC comparison.
+- [ ] **KS-62:** mismatches and unknown keys never disclose key existence or expected signatures via public responses/logs.
+- [ ] **KS-63:** never emit an authenticated principal solely from a successful key lookup or a MAC match before nonce/key policy finish.
+- [ ] **KS-64:** secret manager/provider/config/nonce store errors are distinguished from invalid credentials: **do not catch all exceptions into 401** and never fail open.
 
-### 10.3. Ví dụ Java JCA tối thiểu
+### 10.3. Minimal Java JCA Example
 
 ```java
 import java.security.MessageDigest;
@@ -350,109 +350,109 @@ if (!MessageDigest.isEqual(expected, suppliedSignature)) {
 }
 ```
 
-Đoạn code chỉ minh họa **MAC step**, không có registry, input limit, algorithm policy, replay, authorization hay exception translation. `MessageDigest.isEqual` là phương thức giảm rủi ro timing so với so sánh kết thúc sớm, **không đảm bảo** mọi code path, lookup và response đều hoàn toàn constant-time.
+This snippet illustrates **the MAC step only**—without registry, input limits, algorithm policy, replay, authorization, or exception translation. `MessageDigest.isEqual` reduces timing risk relative to early-exit comparisons, **not guaranteeing** that every code path, lookup, and response is completely constant-time.
 
-## 11. Checklist key rotation, expiration và revoke
+## 11. Key Rotation, Expiration, and Revocation Checklist
 
-Key rotation thay **secret/version**, không tự thay contract ký hoặc quyền truy cập.
+Key rotation changes the **secret/version**, without automatically altering signing contracts or access permissions.
 
-### 11.1. Lifecycle minh họa
+### 11.1. Illustrative Lifecycle
 
 ```text
 PENDING → ACTIVE → PREVIOUS_ALLOWED → REVOKED / EXPIRED
 ```
 
-Mô hình và tên trạng thái có thể khác trong hệ thống thật, nhưng transition phải được kiểm soát, audit và có mốc hiệu lực.
+Models and state names can vary in real systems, but transitions must be controlled, audited, and carry effective timestamps.
 
-| Tình huống | Điều nên xảy ra |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Key v4 active | Server verify nếu algorithm/contract/policy hợp lệ |
-| Key v3 previous allowed trong overlap | Chỉ verify trước cutoff đã định |
-| Key v3 revoked | Reject dù HMAC đúng |
-| Client còn dùng key cũ sau cutoff | Authentication reject; không fallback |
-| Key registry/secret manager lỗi | Fail closed `5xx` phù hợp, không thử key khác |
-| Permission bị rút nhưng key vẫn active | HMAC có thể accepted; authorization deny `403` |
+| Key v4 active | Server verifies if algorithm/contract/policy permit |
+| Key v3 previous allowed during overlap | Verified only before the defined cutoff |
+| Key v3 revoked | Rejected even if HMAC matches |
+| Client still uses old key after cutoff | Authentication rejected; no fallback |
+| Key registry/secret manager error | Fail closed with appropriate `5xx`, never try other keys |
+| Permission revoked while key stays active | HMAC may pass authn; authorization denies `403` |
 
 ### 11.2. Checklist
 
-- [ ] **KS-65:** có key owner, cryptoperiod/rotation policy và cảnh báo sắp hết hạn.
-- [ ] **KS-66:** key mới được provision từ CSPRNG, có key ID/version riêng; không tái dùng old secret và chỉ đổi tên.
-- [ ] **KS-67:** rotation có thứ tự rõ: issue → client adoption → overlap kiểm soát → cutoff → revoke/retire.
-- [ ] **KS-68:** overlap **giới hạn theo credential và thời gian**, không bật fallback toàn cục vô thời hạn.
-- [ ] **KS-69:** revoked/expired state được phân phối đến mọi verifier/cache/region với SLA có kiểm chứng.
-- [ ] **KS-70:** key đang revoked **không được hồi sinh bởi database restore hoặc deploy rollback**.
-- [ ] **KS-71:** mọi lần rotate/revoke có approval, audit metadata, monitoring và runbook khi client chưa kịp chuyển.
-- [ ] **KS-72:** một request key cũ bị từ chối không được tự retry bằng legacy scheme hoặc algorithm không còn được cho phép.
+- [ ] **KS-65:** keys have owners, cryptoperiod/rotation policies, and expiration alerts.
+- [ ] **KS-66:** new keys are provisioned from CSPRNG with distinct key ID/version; never reuse old secrets under a new name.
+- [ ] **KS-67:** rotations follow a defined sequence: issue → client adoption → controlled overlap → cutoff → revoke/retire.
+- [ ] **KS-68:** overlap is **scoped per credential and time-bound**, never an indefinite global fallback.
+- [ ] **KS-69:** revoked/expired states propagate to every verifier/cache/region within a verifiable SLA.
+- [ ] **KS-70:** revoked keys **must never be resurrected by database restores or deployment rollbacks**.
+- [ ] **KS-71:** every rotation/revocation records approval, audit metadata, monitoring, and a runbook when clients lag behind cutover.
+- [ ] **KS-72:** requests rejected for an old key must not auto-retry under a legacy scheme or disallowed algorithm.
 
-### 11.3. Kịch bản kiểm thử cutoff
+### 11.3. Cutoff Testing Scenario
 
-1. Tạo `key-v1` và `key-v2` là secret test khác nhau.
-2. Trong overlap, v1/v2 được accept **chỉ khi policy cho phép**; dùng nonce riêng cho mỗi request.
-3. Sau cutoff, dùng v1 ký đúng canonical request: phải reject.
-4. Dùng v2 ký cùng target với nonce mới: phải accepted.
-5. Ngắt cache invalidation một replica trong test: replica không được tiếp tục nhận revoked key, hoặc bị loại khỏi traffic protected.
-6. Restore snapshot metadata cũ: không cho phép v1 ACTIVE trở lại.
+1. Create `key-v1` and `key-v2` with distinct test secrets.
+2. During overlap, v1 and v2 are accepted **only as allowed by policy**; use distinct nonces per request.
+3. After cutoff, sign a valid canonical request with v1: must be rejected.
+4. Sign the same target with v2 and a fresh nonce: must be accepted.
+5. Disconnect cache invalidation on one replica in test: that replica must not keep accepting the revoked key, or must be fenced out of protected traffic.
+6. Restore an old metadata snapshot: v1 must not become ACTIVE again.
 
-## 12. Checklist backup, DR và chống rollback trạng thái khóa
+## 12. Backup, DR, and Key-State Anti-Rollback Checklist
 
-Backup metadata hữu ích nhưng có thể trở thành nguồn **rollback revocation** nếu chọn bản cũ.
+Metadata backups are essential yet can become a source of **revocation rollback** if an older snapshot is restored.
 
-- [ ] **KS-73:** phân biệt metadata backup (ID/state/policy/secret reference) với secret material recovery riêng.
-- [ ] **KS-74:** backup được mã hóa, có integrity/authenticity verification và IAM tách backup writer/restore approver.
-- [ ] **KS-75:** snapshot/PITR nhất quán giữa key records, active pointers, policy revisions và event journal positions.
-- [ ] **KS-76:** có trusted lifecycle/revocation authority hoặc policy epoch floor **không cùng rollback** với snapshot; chỉ checksum SHA-256 là **chưa đủ chống rollback**.
-- [ ] **KS-77:** restore vào staging, đối chiếu all committed revoke/permission changes trước publish.
-- [ ] **KS-78:** sau restore kiểm tra secret references/version, KMS access, cache invalidation và synthetic signed tests.
-- [ ] **KS-79:** nếu nonce store mất state, có chiến lược continuity/quarantine; không mở request protected với replay window chưa được bảo đảm.
-- [ ] **KS-80:** RPO/RTO và kết quả recovery drill được **đo thật**, không coi “backup job success” là đủ.
+- [ ] **KS-73:** separate metadata backups (ID/state/policy/secret reference) from secret material recovery.
+- [ ] **KS-74:** backups are encrypted, integrity/authenticity verified, with IAM separating backup writers from restore approvers.
+- [ ] **KS-75:** snapshots/PITR are consistent across key records, active pointers, policy revisions, and event journal positions.
+- [ ] **KS-76:** a trusted lifecycle/revocation authority or policy epoch floor exists that **does not roll back** with snapshots; a SHA-256 checksum alone is **insufficient for anti-rollback**.
+- [ ] **KS-77:** restore into staging and reconcile all committed revocations/permission changes before publishing.
+- [ ] **KS-78:** post-restore, verify secret references/versions, KMS access, cache invalidation, and synthetic signed tests.
+- [ ] **KS-79:** if the nonce store loses state, apply a continuity/quarantine strategy; never open protected traffic with an unguarded replay window.
+- [ ] **KS-80:** RPO/RTO and recovery drill results are **measured directly**, not assumed from "backup job succeeded."
 
-Ví dụ: snapshot lúc 09:00 chứa key v3 ACTIVE, nhưng key bị revoke lúc 09:30. Restore snapshot vào 10:00 và mở traffic ngay có thể **làm sống lại key bị cấm**. Chỉ được publish sau khi kiểm chứng authoritative revoke state và reconciled metadata.
+Example: a 09:00 snapshot contains key v3 ACTIVE, yet the key was revoked at 09:30. Restoring that snapshot at 10:00 and immediately opening traffic can **resurrect a banned key**. Publish only after verifying authoritative revocation state and reconciling metadata.
 
-Nếu ledger và snapshot đều mất và không thể xác minh các revoke mới hơn, không có căn cứ an toàn để tự đoán bản backup “mới nhất”. Tùy severity, cần fail closed và re-provision credentials hoặc recovery theo chính sách tổ chức.
+If both the ledger and snapshots are lost and recent revocations cannot be confirmed, there is no safe basis to guess the "latest" backup. Depending on severity, fail closed and re-provision credentials or recover per organizational policy.
 
-## 13. Checklist gateway/proxy và signed request target
+## 13. Gateway/Proxy and Signed Request Target Checklist
 
-Một request có thể đi qua TLS terminator, API gateway, reverse proxy, service mesh và Spring service. Mỗi hop có thể thay metadata.
+A request may traverse a TLS terminator, API gateway, reverse proxy, service mesh, and Spring service. Any hop can modify metadata.
 
 ```text
 Client signed target: /public/v2/orders?region=vn
-Gateway upstream:    /internal/orders?region=vn
+Gateway upstream:     /internal/orders?region=vn
 ```
 
-Nếu contract ký **public target**, verifier sau proxy phải biết đúng public representation thông qua trust boundary đáng tin, hoặc verify ngay tại edge trước rewrite. Không thử cả hai path cho đến khi MAC khớp.
+If the contract signs the **public target**, a verifier behind a proxy must obtain the exact public representation across a trusted boundary, or verify at the edge before rewriting. Never try both paths until the MAC matches.
 
-- [ ] **KS-81:** xác định **nơi HMAC được verify**: edge hay service; không có đường bypass chỉ dựa header client tự khai.
-- [ ] **KS-82:** gateway strip/overwrite forwarded identity/original URI headers từ nguồn chưa tin cậy.
-- [ ] **KS-83:** client/server thống nhất public/internal target, percent encoding, query order, signed headers và body bytes.
-- [ ] **KS-84:** kiểm thử HTTP/1.1 và HTTP/2 translation, header duplication, `Host`/`:authority` nếu contract bind authority.
-- [ ] **KS-85:** server không tin `X-Verified-Client`, `X-Role`, `X-Original-URI` từ Internet như bằng chứng HMAC.
-- [ ] **KS-86:** gateway không thay signed `Content-Type`, body, target một cách âm thầm; nếu cần transform, có kiến trúc verification/trust contract phù hợp.
-- [ ] **KS-87:** local bypass/direct backend route hoặc chain khác vẫn từ chối request chưa xác thực.
-- [ ] **KS-88:** lỗi canonical mismatch được xử lý bằng contract/gateway fix, **không bật lại scheme legacy**.
+- [ ] **KS-81:** define **where HMAC is verified**: edge or service; no bypass path exists relying solely on client-supplied headers.
+- [ ] **KS-82:** gateway strips/overwrites forwarded identity and original URI headers from untrusted sources.
+- [ ] **KS-83:** client and server agree on public/internal target, percent-encoding, query order, signed headers, and body bytes.
+- [ ] **KS-84:** test HTTP/1.1 and HTTP/2 translation, header duplication, and `Host`/`:authority` if the contract binds authority.
+- [ ] **KS-85:** server never trusts `X-Verified-Client`, `X-Role`, or `X-Original-URI` from the Internet as HMAC proof.
+- [ ] **KS-86:** gateway never silently alters signed `Content-Type`, body, or target; if transformation is needed, establish a matching verification/trust contract.
+- [ ] **KS-87:** local bypasses, direct backend routes, or secondary chains still reject unauthenticated requests.
+- [ ] **KS-88:** canonical mismatches are fixed via contract/gateway alignment, **never by re-enabling legacy schemes**.
 
-`Forwarded` theo RFC 7239 cung cấp thông tin `for`, `by`, `host`, `proto`, **không chuẩn hóa original path/query**. Header riêng như `X-Original-URI` phải có contract/trust policy và được gateway sanitize đúng.
+RFC 7239 `Forwarded` conveys `for`, `by`, `host`, and `proto`—**not a standardized original path/query**. Custom headers like `X-Original-URI` require explicit contracts, trust policies, and proper gateway sanitization.
 
-## 14. Checklist authentication và authorization — hai lớp không được gộp
+## 14. Authentication and Authorization Checklist — Two Layers Never to Merge
 
-Một client ký đúng `GET /tenants/B/orders/42` không chứng minh client có quyền đọc order của tenant B, ngay cả khi path/tenant ID nằm trong canonical request.
+A client validly signing `GET /tenants/B/orders/42` does not prove permission to read tenant B's order, even if the path/tenant ID is in the canonical request.
 
-| Bước | Câu hỏi | Nguồn quyết định |
+| Step | Question | Source of Truth |
 | --- | --- | --- |
-| Authentication | HMAC, key policy, timestamp/nonce có hợp lệ? | Verifier + trusted key registry + replay store |
-| Identity | Credential verified thuộc client/tenant nào? | Server-side key metadata |
-| Coarse authorization | Principal có `orders:read`/`orders:create`? | Trusted authority policy |
-| Resource authorization | Có quyền trên **order/tenant cụ thể** không? | Ownership/delegation/resource policy |
-| Business | Request và trạng thái nghiệp vụ có hợp lệ? | Controller/service, transaction rules |
+| Authentication | Are HMAC, key policy, and timestamp/nonce valid? | Verifier + trusted key registry + replay store |
+| Identity | Which client/tenant owns the verified credential? | Server-side key metadata |
+| Coarse authorization | Does the principal hold `orders:read`/`orders:create`? | Trusted authority policy |
+| Resource authorization | Is access permitted on **this specific order/tenant**? | Ownership/delegation/resource policy |
+| Business | Are request and business state valid? | Controller/service, transaction rules |
 
-- [ ] **KS-89:** không cấp `ROLE_ADMIN` hoặc scopes chỉ vì signature đúng.
-- [ ] **KS-90:** không lấy `X-Role`, `X-Tenant-Id`, `X-Requested-Scope` đã ký làm **granted authorities**.
-- [ ] **KS-91:** resource ownership/tenant delegation được kiểm tra **sau verified identity** và trước business side effects.
-- [ ] **KS-92:** HMAC đúng nhưng thiếu quyền trả `403` (hoặc `404` theo resource-hiding policy có chủ đích), không biến thành `401`.
-- [ ] **KS-93:** data queries/update được scope bởi **authorized tenant/resource**, tránh IDOR/BOLA và TOCTOU.
-- [ ] **KS-94:** policy store outage không được `onErrorReturn(true)`/default ALLOW; phải fail closed.
-- [ ] **KS-95:** authority cache và key cache có invalidation/epoch riêng; rotate secret không tự thay grants.
+- [ ] **KS-89:** never grant `ROLE_ADMIN` or scopes solely because a signature is valid.
+- [ ] **KS-90:** never treat signed `X-Role`, `X-Tenant-Id`, or `X-Requested-Scope` headers as **granted authorities**.
+- [ ] **KS-91:** resource ownership/tenant delegation is checked **after identity verification** and before business side effects.
+- [ ] **KS-92:** valid HMAC lacking permission returns `403` (or `404` under intentional resource-hiding policy), never `401`.
+- [ ] **KS-93:** data queries/updates are scoped by **authorized tenant/resource**, preventing IDOR/BOLA and TOCTOU.
+- [ ] **KS-94:** policy store outages never `onErrorReturn(true)` or default to ALLOW; must fail closed.
+- [ ] **KS-95:** authority caches and key caches have separate invalidations/epochs; secret rotation does not alter grants by itself.
 
-### 14.1. Mẫu outcome để test
+### 14.1. Outcome Patterns to Test
 
 ```text
 A. Valid MAC + fresh nonce + active key + correct tenant
@@ -471,32 +471,32 @@ E. Valid MAC + policy store outage
                        -> no business execution, fail closed
 ```
 
-Để chứng minh case B, test phải ký **chính path tenant khác** bằng credential hợp lệ và nonce mới. Nếu ký path A rồi sửa thành B, request fail ở signature trước khi kiểm tra quyền, không phải bằng chứng authorization hoạt động.
+To prove case B, the test must sign the **exact cross-tenant target** using a valid credential and fresh nonce. Signing tenant A's path and mutating it to B fails at signature check before authorization, proving nothing about authorization.
 
-## 15. Checklist Spring Security MVC/WebFlux
+## 15. Spring Security MVC/WebFlux Checklist
 
 ### 15.1. Servlet / Spring MVC
 
-- [ ] **KS-96:** HMAC `OncePerRequestFilter` chạy trên protected routes đúng `SecurityFilterChain`, không đăng ký trùng như container filter.
-- [ ] **KS-97:** không có matcher `permitAll` quá rộng hoặc Basic/API-key fallback bảo vệ nhầm route.
-- [ ] **KS-98:** authentication filter không tạo `Authentication` được đánh dấu authenticated trước HMAC/freshness/key state.
-- [ ] **KS-99:** filter gọi `AuthenticationEntryPoint` khi authn fail, **return**, không tiếp tục `chain.doFilter(...)`.
-- [ ] **KS-100:** chỉ catch authn exception quanh verifier, không bắt nhầm exception từ authorization/controller downstream thành `401`.
-- [ ] **KS-101:** `SecurityContextHolder` được cleanup đúng vòng đời dispatch/async.
-- [ ] **KS-102:** nếu verifier đọc body, request wrapper phát lại **exact bytes đã được ký** cho controller.
-- [ ] **KS-103:** method/resource security có kiểm thử qua proxy thực, không bị bypass do self-invocation.
+- [ ] **KS-96:** HMAC `OncePerRequestFilter` runs on protected routes in the right `SecurityFilterChain`, not double-registered as a container filter.
+- [ ] **KS-97:** no overly broad `permitAll` matchers or Basic/API-key fallbacks accidentally protecting the route.
+- [ ] **KS-98:** authentication filter never creates an authenticated `Authentication` before HMAC, freshness, and key state checks.
+- [ ] **KS-99:** filter invokes `AuthenticationEntryPoint` on authn failure and **returns**, without calling `chain.doFilter(...)`.
+- [ ] **KS-100:** catch only authn exceptions around the verifier; never swallow downstream authorization/controller exceptions into `401`.
+- [ ] **KS-101:** `SecurityContextHolder` is properly cleared across dispatch/async lifecycles.
+- [ ] **KS-102:** if the verifier reads the body, the request wrapper replays the **exact signed bytes** to the controller.
+- [ ] **KS-103:** method/resource security is tested through real proxies, avoiding self-invocation bypasses.
 
 ### 15.2. Reactive / Spring WebFlux
 
-- [ ] **KS-104:** `ServerAuthenticationConverter` chỉ tạo **candidate chưa verified**, không cấp principal/authority từ raw key ID.
-- [ ] **KS-105:** `ReactiveAuthenticationManager` verify MAC, key state, timestamp/nonce atomic trước khi emit authenticated token.
-- [ ] **KS-106:** key/nonce/policy stores dùng reactive driver hoặc offload blocking đúng cách, không `block()` trên Netty event loop.
-- [ ] **KS-107:** signed `Flux<DataBuffer>` có body size limit, release pooled buffers và replay exact bytes.
-- [ ] **KS-108:** reactor retry/cancel không phát accepted audit giả hoặc chạy side effect trước authz.
-- [ ] **KS-109:** identity dùng Reactor security context đúng cách, không gán raw secret/signature vào tracing baggage/MDC.
-- [ ] **KS-110:** `SecurityWebFilterChain` có matcher/order rõ, không bypass HMAC qua global WebFilter hoặc scheme khác.
+- [ ] **KS-104:** `ServerAuthenticationConverter` creates only an **unverified candidate**, never granting principal/authorities from a raw key ID.
+- [ ] **KS-105:** `ReactiveAuthenticationManager` verifies MAC, key state, timestamp, and atomic nonce before emitting an authenticated token.
+- [ ] **KS-106:** key/nonce/policy stores use reactive drivers or proper blocking offload, never `block()` on Netty event loops.
+- [ ] **KS-107:** signed `Flux<DataBuffer>` enforces body size limits, releases pooled buffers, and replays exact bytes.
+- [ ] **KS-108:** Reactor retries/cancellations never emit false accepted audits or trigger side effects prior to authz.
+- [ ] **KS-109:** identity uses the Reactor security context properly, never placing raw secrets/signatures into tracing baggage or MDC.
+- [ ] **KS-110:** `SecurityWebFilterChain` has clear matchers/order, preventing HMAC bypass via global `WebFilter`s or other schemes.
 
-Ví dụ minh họa thứ tự logic:
+Illustrative logical ordering:
 
 ```text
 HTTP HMAC filter / AuthenticationWebFilter
@@ -509,30 +509,30 @@ HTTP HMAC filter / AuthenticationWebFilter
     -> controller / handler
 ```
 
-Chỉ cần một nhánh gọi controller trước nonce check hoặc authorization đã có thể phá bảo đảm toàn hệ.
+A single path invoking the controller before nonce checks or authorization can break the entire system's guarantees.
 
-## 16. Checklist mã lỗi và fail-closed
+## 16. Error Codes and Fail-Closed Checklist
 
-| Nguyên nhân | Lớp | Phản hồi thường gặp | Không được |
+| Cause | Layer | Typical Response | Never Do |
 | --- | --- | --- | --- |
-| Missing/invalid HMAC credential | Authentication | `401` | Tiết lộ secret/key tồn tại |
-| Malformed/duplicate auth metadata | Parse/authentication | `400`/`401` theo contract | Bỏ qua duplicate rồi tự chọn |
-| Expired timestamp/replay nonce | Authentication/freshness | `401` theo contract | Chấp nhận vì MAC đúng |
-| Valid HMAC, missing authority | Authorization | `403` | Gộp thành invalid signature |
-| Resource ownership denied | Resource authorization | `403`/`404` có chủ đích | Trả dữ liệu cross-tenant |
-| Key/nonce store unavailable | Authentication dependency | `503`/`5xx` | Bỏ qua key lookup/nonce reserve |
-| Policy engine unavailable | Authorization dependency | `5xx`, deny execution | Mặc định ALLOW |
-| Business input invalid | Business validation | `400`/`422` tùy API | Đổ lỗi HMAC |
+| Missing/invalid HMAC credential | Authentication | `401` | Reveal secret/key existence |
+| Malformed/duplicate auth metadata | Parse/authentication | `400`/`401` per contract | Ignore duplicates and pick arbitrarily |
+| Expired timestamp / replayed nonce | Authentication/freshness | `401` per contract | Accept because MAC matched |
+| Valid HMAC, missing authority | Authorization | `403` | Collapse into invalid signature |
+| Resource ownership denied | Resource authorization | intentional `403`/`404` | Return cross-tenant data |
+| Key/nonce store unavailable | Authentication dependency | `503`/`5xx` | Skip key lookup or nonce reserve |
+| Policy engine unavailable | Authorization dependency | `5xx`, deny execution | Default to ALLOW |
+| Invalid business input | Business validation | `400`/`422` per API | Blame HMAC |
 
-- [ ] **KS-111:** response public không chứa expected HMAC, key state chi tiết, secret ref hoặc raw canonical bytes.
-- [ ] **KS-112:** lỗi store outage phân biệt được trong audit/metrics với credential sai; không gán nhầm mọi `Exception` thành `401`.
-- [ ] **KS-113:** không có retry/fallback sang key cũ, thuật toán cũ hay authentication scheme cũ chỉ vì `401`.
-- [ ] **KS-114:** mọi dependency không đưa ra quyết định an toàn phải **fail closed**, không tiếp tục handler.
-- [ ] **KS-115:** 429/5xx/timeouts có bounded retry và idempotency policy cho request ghi, không replay mù quáng.
+- [ ] **KS-111:** public responses never include expected HMACs, detailed key states, secret refs, or raw canonical bytes.
+- [ ] **KS-112:** store outages are distinguished in audits/metrics from bad credentials; never map every `Exception` to `401`.
+- [ ] **KS-113:** no retry/fallback to old keys, old algorithms, or legacy auth schemes just because of a `401`.
+- [ ] **KS-114:** any dependency unable to render a safe decision must **fail closed** and never reach the handler.
+- [ ] **KS-115:** 429/5xx/timeouts enforce bounded retries and idempotency policies on writes, never blind replays.
 
-## 17. Checklist log, metric và telemetry không lộ secret
+## 17. Logging, Metrics, and Non-Leaking Telemetry Checklist
 
-### 17.1. Security events nên có
+### 17.1. Expected Security Events
 
 ```json
 {
@@ -546,52 +546,52 @@ Chỉ cần một nhánh gọi controller trước nonce check hoặc authorizat
 }
 ```
 
-`verified_key_tag` chỉ được tạo từ **trusted stored key ID sau xác thực** và qua cơ chế pseudonymization nếu policy cần; không lấy raw `X-Key-Id` làm verified identity.
+`verified_key_tag` is derived only from **trusted stored key IDs post-authentication**, pseudonymized if policy requires; never use raw `X-Key-Id` as a verified identity.
 
 ### 17.2. Checklist
 
-- [ ] **KS-116:** logs không chứa shared secret, supplied/expected MAC, credential header đầy đủ, raw body hoặc canonical request nguyên văn.
-- [ ] **KS-117:** audit phân biệt `authentication.accepted`, `authentication.rejected`, `authentication.unavailable`, `authorization.denied`.
-- [ ] **KS-118:** `claimed_key_id` từ request chưa verified **không bị gán thành authenticated client**; failure logs không quy kết nhầm đối tác.
-- [ ] **KS-119:** metric labels chỉ dùng **bounded enum/route template**, không raw key ID, signature, nonce, URL, tenant/order ID.
-- [ ] **KS-120:** request ID/trace ID có nguồn tin cậy hoặc được ingress validate; log injection từ header/path bị chặn/escape.
-- [ ] **KS-121:** log/trace/audit có retention, access control, clock/ingestion timestamps và test không rò secret trên mọi sink.
-- [ ] **KS-122:** alerts theo accepted/rejected/replay/store timeout/key cutoff có owner và cách điều tra; không chỉ đếm HTTP `401`.
+- [ ] **KS-116:** logs never contain shared secrets, supplied/expected MACs, full credential headers, raw bodies, or verbatim canonical requests.
+- [ ] **KS-117:** audits distinguish `authentication.accepted`, `authentication.rejected`, `authentication.unavailable`, and `authorization.denied`.
+- [ ] **KS-118:** `claimed_key_id` from unverified requests is **never treated as an authenticated client**; failure logs must not misattribute blame to partners.
+- [ ] **KS-119:** metric labels use only **bounded enums/route templates**, never raw key IDs, signatures, nonces, URLs, or tenant/order IDs.
+- [ ] **KS-120:** request IDs / trace IDs come from trusted sources or are validated at ingress; log injection from headers/paths is blocked/escaped.
+- [ ] **KS-121:** logs/traces/audits enforce retention, access control, clock/ingestion timestamps, and secret non-leakage tests across all sinks.
+- [ ] **KS-122:** alerts on accepted/rejected/replay/store-timeout/key-cutoff events have owners and runbooks; never count HTTP `401`s alone.
 
-Metrics giúp phát hiện sự cố, nhưng metric `401` tăng không đồng nghĩa có tấn công; một signer client lỗi có thể tạo rất nhiều `401`. Ngược lại, credential bị lộ vẫn có thể tạo request HMAC **accepted**, cần correlation với hành vi nghiệp vụ, không chỉ failure rate.
+Metrics aid incident detection, yet a `401` spike does not automatically mean an attack; a broken client signer can generate massive `401` volume. Conversely, a compromised credential produces **accepted** HMAC requests, requiring correlation with business behavior rather than failure rates alone.
 
-## 18. Checklist test, golden vector và fault injection
+## 18. Testing, Golden Vectors, and Fault-Injection Checklist
 
-Không thể khẳng định key security an toàn bằng unit test tính MAC đúng. Cần chứng minh **lỗi đầu vào, race, restore, proxy và quyền truy cập**.
+Key security cannot be proven solely with unit tests computing valid MACs. You must prove **malformed inputs, races, restores, proxies, and access controls**.
 
-| Mã test | Thiết lập | Kết quả bắt buộc |
+| Test ID | Setup | Required Outcome |
 | --- | --- | --- |
-| **T01** | Secret CSPRNG test + vector độc lập | Java signer/verifier khớp canonical bytes/MAC |
-| **T02** | Thay method sau ký | Reject, không side effect |
-| **T03** | Thay path/query/percent encoding sau ký | Reject theo contract |
-| **T04** | Thay signed header/body bytes sau ký | Reject |
-| **T05** | Missing/duplicate/malformed signature metadata | Reject, không parser crash không kiểm soát |
-| **T06** | Wrong algorithm/`none`/unknown version | Reject, không fallback |
-| **T07** | Timestamp out-of-window | Reject |
-| **T08** | Replay signed request | Lần lặp bị reject |
-| **T09** | Hai replica nhận cùng nonce đồng thời | Tối đa một accepted |
+| **T01** | CSPRNG test secret + independent vector | Java signer/verifier match canonical bytes/MAC |
+| **T02** | Change method post-signing | Reject, zero side effects |
+| **T03** | Change path/query/percent-encoding post-signing | Reject per contract |
+| **T04** | Change signed header/body bytes post-signing | Reject |
+| **T05** | Missing/duplicate/malformed signature metadata | Reject without uncontrolled parser crash |
+| **T06** | Wrong algorithm/`none`/unknown version | Reject, no fallback |
+| **T07** | Out-of-window timestamp | Reject |
+| **T08** | Replay signed request | Repeat rejected |
+| **T09** | Two replicas receive same nonce concurrently | At most one accepted |
 | **T10** | Redis nonce store outage/unknown reserve | Fail closed |
-| **T11** | Credential key revoked, MAC tính đúng bằng secret cũ | Reject sau cutoff |
-| **T12** | Rotation overlap current + previous | Chỉ allowed versions/algorithms theo policy |
-| **T13** | Restore backup trước revoke | Không hồi sinh key đã thu hồi |
-| **T14** | HMAC valid, thiếu authority | `403`, controller không side effect |
-| **T15** | HMAC valid, truy cập tenant khác | Denied resource |
-| **T16** | Gateway public path rewrite đúng contract | Valid request accepted |
-| **T17** | Spoof forwarded/original URI/identity headers | Không bypass |
-| **T18** | Logger/trace/metrics có test-only sentinel | Không xuất hiện secret/signature/body token |
-| **T19** | Concurrent `Mac` signing/verifying | Không cross-request state/key leakage |
-| **T20** | Key/authorization store lỗi | `5xx` fail closed, không accepted |
-| **T21** | Legacy scheme disabled | Không nhận Basic/API key fallback |
-| **T22** | Rollback release/policy cache | Không chấp nhận key/scheme đã cấm |
+| **T11** | Revoked key with valid MAC from old secret | Reject after cutoff |
+| **T12** | Rotation overlap current + previous | Only policy-allowed versions/algorithms accepted |
+| **T13** | Restore pre-revocation backup | Does not resurrect revoked key |
+| **T14** | Valid HMAC, missing authority | `403`, no controller side effect |
+| **T15** | Valid HMAC, cross-tenant access | Resource denied |
+| **T16** | Gateway public path rewrite matching contract | Valid request accepted |
+| **T17** | Spoofed forwarded/original URI/identity headers | No bypass |
+| **T18** | Logger/trace/metrics tested with test-only sentinel | No secret/signature/body token appears |
+| **T19** | Concurrent `Mac` signing/verifying | No cross-request state/key leakage |
+| **T20** | Key/authorization store error | `5xx` fail closed, never accepted |
+| **T21** | Legacy scheme disabled | Does not accept Basic/API-key fallback |
+| **T22** | Release/policy cache rollback | Does not re-accept banned key/scheme |
 
-### 18.1. Kiểm thử HMAC hợp lệ nhưng thiếu quyền
+### 18.1. Testing Valid HMAC With Insufficient Permission
 
-Ví dụ input test:
+Example test input:
 
 ```text
 Client: tenant-a, authority=orders:read
@@ -601,61 +601,61 @@ Nonce: fresh, never used
 Expected: authentication accepted, authorization denied
 ```
 
-Nếu dùng lại chữ ký của target tenant A rồi đổi URL sang tenant B, case đó chỉ xác minh integrity, không phải authorization.
+If you reuse a signature for tenant A's target and change the URL to tenant B, that case verifies only integrity, not authorization.
 
-### 18.2. Kiểm thử tránh false positives
+### 18.2. Avoiding False Positives in Tests
 
-- Negative mutation dùng nonce **mới** nếu muốn chứng minh signature mismatch, không để replay che lỗi.
-- Positive control ký đúng target mới phải đi qua verifier thành công.
-- Test không được “pass” chỉ vì HTTP `404`, `403` hoặc gateway không route tới service.
-- Dùng test-only key; **không chạy DDoS/fuzz trên production**.
-- Test nhận biết log loss/sampling: không thấy event không có nghĩa chắc chắn không có request.
+- Negative mutations use **fresh** nonces when proving signature mismatch, so replay checks do not mask the failure.
+- Positive controls validly signing the new target must pass the verifier.
+- Tests must not "pass" merely due to HTTP `404`, `403`, or the gateway failing to route to the service.
+- Use test-only keys; **never run DDoS/fuzzing against production**.
+- Tests account for log loss/sampling: seeing no event does not guarantee no request occurred.
 
-## 19. Checklist incident response khi key bị lộ
+## 19. Incident Response Checklist for Key Compromise
 
-Một secret HMAC bị lộ có thể cho phép attacker ký request hợp lệ trong phạm vi quyền của credential và khi freshness/replay conditions cho phép. **HMAC không cung cấp non-repudiation** vì cả client và server đều biết shared secret; một MAC hợp lệ không đủ để chứng minh chính xác con người nào đã gửi.
+A leaked HMAC secret enables an attacker to sign valid requests within the credential's permissions while freshness/replay rules are met. **HMAC does not provide non-repudiation** because both client and server know the shared secret; a valid MAC alone cannot prove which human actor sent the request.
 
-### 19.1. Quy trình ứng phó
+### 19.1. Response Workflow
 
-1. **Triage:** phân loại suspected/confirmed exposure; xác định credential/version/environment có nguy cơ mà không sao chép secret vào ticket.
-2. **Containment:** giới hạn quyền truy cập artifact/log/secret manager, tạm khóa credential nếu cần theo mức độ.
-3. **Key rotation/revoke:** provision secret/key ID mới theo kênh tin cậy; revoke key có nguy cơ, rút ngắn overlap nếu threat model yêu cầu.
-4. **Cache/region enforcement:** xác minh mọi instance ngừng nhận revoked key, kể cả sau failover/restore.
-5. **Evidence:** thu security events, key lifecycle audit, deployment/config changes, access/traces có phân quyền; không dùng raw HMAC secret làm “bằng chứng mẫu”.
-6. **Impact:** tìm accepted requests đáng ngờ, đánh giá scope/tenant/authorization và business effects; không quy kết attacker chỉ dựa vào IP hoặc claimed key ID.
-7. **Recovery:** kiểm tra 401/403/5xx, nonce/clock, test active/revoked signed canaries và secret non-leakage.
-8. **Postmortem:** khắc phục đường lộ secret, cải thiện alert/log retention, tái đánh giá cryptoperiod và ownership.
+1. **Triage:** classify suspected vs. confirmed exposure; identify affected credentials/versions/environments without pasting secrets into tickets.
+2. **Containment:** restrict access to affected artifacts/logs/secret manager; temporarily disable credentials per severity.
+3. **Key rotation/revocation:** provision a new secret/key ID over a trusted channel; revoke compromised keys and shorten overlap if the threat model demands it.
+4. **Cache/region enforcement:** verify every instance stops accepting revoked keys, including across failovers/restores.
+5. **Evidence:** collect security events, key lifecycle audits, deployment/config changes, and access/traces with proper ACLs; never use raw HMAC secrets as "sample evidence."
+6. **Impact:** identify suspicious accepted requests, assess scope/tenant/authorization, and trace business side effects; never attribute attacks solely by IP or claimed key ID.
+7. **Recovery:** monitor `401`/`403`/`5xx`, nonce/clock health, run active/revoked signed canaries, and verify secret non-leakage.
+8. **Postmortem:** close the leakage vector, improve alerts/log retention, and re-evaluate cryptoperiod and ownership.
 
 ### 19.2. Checklist
 
-- [ ] **KS-123:** có runbook xác định owner, key ID/version, severity, cutoff, communication và revocation target.
-- [ ] **KS-124:** key compromise dẫn tới **rotate/revoke credential**, không chỉ xóa một log chứa secret.
-- [ ] **KS-125:** khi bảo toàn chứng cứ, không nhân bản raw secret vào chat/ticket/wiki không kiểm soát.
-- [ ] **KS-126:** rà accepted events sau thời điểm exposure, đánh giá quyền được cấp và side effects thực tế.
-- [ ] **KS-127:** kiểm tra backup, snapshots, replicas, logging sinks và CI artifacts có thể còn chứa secret sau cleanup.
-- [ ] **KS-128:** sau remediation, test chứng minh revoked key không được nhận ở tất cả route/region và sau rollback.
+- [ ] **KS-123:** runbook defines owner, key ID/version, severity, cutoff, communications, and revocation target.
+- [ ] **KS-124:** key compromise triggers **credential rotation/revocation**, not merely deleting a log line containing the secret.
+- [ ] **KS-125:** when preserving evidence, never replicate raw secrets into uncontrolled chat/tickets/wikis.
+- [ ] **KS-126:** review accepted events post-exposure, evaluating granted permissions and real side effects.
+- [ ] **KS-127:** inspect backups, snapshots, replicas, logging sinks, and CI artifacts that might retain secrets after cleanup.
+- [ ] **KS-128:** post-remediation, run tests proving the revoked key is rejected across all routes/regions and after rollbacks.
 
-## 20. Ma trận trách nhiệm: ai chứng minh từng kiểm soát?
+## 20. Responsibility Matrix: Who Proves Each Control?
 
-Một checklist không có owner/bằng chứng dễ biến thành tài liệu chỉ để tích ô.
+A checklist without owners and evidence quickly degrades into box-ticking.
 
-| Nhóm kiểm soát | Owner tham khảo | Bằng chứng tối thiểu |
+| Control Group | Reference Owner | Minimum Evidence |
 | --- | --- | --- |
 | Key generation/provisioning | Security + client integration | CSPRNG/provisioning review, sample key policy |
 | Secret storage/IAM | Platform/SRE | Secret manager policy, runtime identity, audit |
-| Metadata/key lifecycle | Identity/security backend | Registry schema, revision, rotation/revoke logs |
+| Metadata/key lifecycle | Identity/security backend | Registry schema, revisions, rotation/revoke logs |
 | Canonical contract | API/backend + SDK owner | Published contract, cross-language vectors |
 | Crypto/verifier | Backend/security engineer | Unit & integration tests, provider policy |
-| Anti-replay | Backend/SRE | Atomic reserve tests, failover/TTL drill |
+| Anti-replay | Backend/SRE | Atomic reserve tests, failover/TTL drills |
 | Gateway trust | Platform/API gateway owner | Route/header rewrite configs, E2E tests |
 | Authorization | API/product security | Tenant/resource isolation tests |
 | Telemetry/logging | SRE/security operations | Log redaction tests, dashboards, retention |
-| Backup/restore | Platform/DR owner | Restore drill, revocation floor verification |
-| Incident response | Security/operations | Runbook, tabletop results, tracked actions |
+| Backup/restore | Platform/DR owner | Restore drills, revocation floor verification |
+| Incident response | Security/operations | Runbooks, tabletop results, tracked actions |
 
-Trong một công ty nhỏ, cùng một nhóm có thể sở hữu nhiều mục; vẫn cần **trách nhiệm và bằng chứng phân định**.
+In smaller teams, one group may own several items; **explicit ownership and evidence** are still required.
 
-### 20.1. Mẫu bảng ghi nhận thực tế
+### 20.1. Practical Recording Example
 
 ```text
 Control ID:      KS-69 (revocation applied across replicas)
@@ -669,129 +669,129 @@ Release gate:    BLOCK
 Validation:      multi-node revoked-key negative test + rollback drill
 ```
 
-Không viết “PASS” khi chỉ thấy config có `revocationEnabled=true`; phải chứng minh runtime không chấp nhận old key.
+Never mark "PASS" just because config reads `revocationEnabled=true`; prove at runtime that old keys are rejected.
 
-## 21. Quy trình review trước production hoặc trước một thay đổi lớn
+## 21. Pre-Production or Major-Change Review Process
 
-### 21.1. Giai đoạn design review
+### 21.1. Design Review Phase
 
-1. Xác định threat model: attacker có thể kiểm soát header, path/query, body, forwarded metadata, client-side key hay không.
-2. Xác định **tập dữ liệu được ký** và trust boundary khi gateway rewrite.
-3. Kiểm tra client/tenant scope, secret entropy, audience và key/policy registry.
-4. Định nghĩa nonce namespace, atomic store, timestamp window và failure mode.
-5. Định nghĩa authorization riêng, route-level và resource-level.
-6. Chốt rotation/cutoff/revocation/backup recovery policy.
+1. Define the threat model: whether attackers can control headers, path/query, body, forwarded metadata, or client-side keys.
+2. Define the **signed data set** and trust boundaries when gateways rewrite.
+3. Review client/tenant scope, secret entropy, audience, and key/policy registry.
+4. Define nonce namespace, atomic store, timestamp window, and failure modes.
+5. Define separate route-level and resource-level authorization.
+6. Lock rotation, cutoff, revocation, and backup recovery policies.
 
-### 21.2. Giai đoạn implementation review
+### 21.2. Implementation Review Phase
 
-1. Review signer Java/JCA và canonicalization; không dùng raw algorithm trực tiếp.
-2. Review verifier: đúng secret version, MAC length, constant-time comparison, key state.
+1. Review Java/JCA signer and canonicalization; never pass raw algorithm strings directly.
+2. Review verifier: exact secret version, MAC length, constant-time comparison, key state.
 3. Review Spring MVC/WebFlux security chains: matcher precedence, filter registration, body replay.
-4. Review gateway: trusted forwarding/original URI, no identity spoof, no fallback.
-5. Review secret manager/IAM/logging và caches.
-6. Review semantics `401`/`403`/`5xx` và fail-closed paths.
+4. Review gateway: trusted forwarding/original URI, no identity spoofing, no fallbacks.
+5. Review secret manager, IAM, logging, and caches.
+6. Review `401`/`403`/`5xx` semantics and fail-closed paths.
 
-### 21.3. Giai đoạn test/release gate
+### 21.3. Test / Release Gate Phase
 
-1. Cross-language golden vectors và primitive HMAC known-answer.
-2. Negative mutation tests với fresh nonce và positive control.
-3. Multi-node replay/concurrency/chaos test.
-4. Revoked/expired key, rotation overlap và policy restore.
-5. HMAC valid nhưng authz denied/cross-tenant.
-6. End-to-end qua public gateway.
-7. Secret leakage sentinel scan ở log/trace/metrics/CI.
-8. Runbook và ownership ký duyệt theo mức P0/P1.
+1. Cross-language golden vectors and HMAC primitive known-answer tests.
+2. Negative mutation tests with fresh nonces and positive controls.
+3. Multi-node replay, concurrency, and chaos tests.
+4. Revoked/expired keys, rotation overlap, and policy restore tests.
+5. Valid HMAC with authz denied / cross-tenant tests.
+6. End-to-end tests through the public gateway.
+7. Secret leakage sentinel scans across logs, traces, metrics, and CI.
+8. Runbooks and ownership sign-offs per P0/P1 severity.
 
-**Không** mở release nếu còn lỗi P0 chưa có biện pháp loại bỏ rủi ro được phê duyệt.
+**Never** approve a release with unresolved P0 findings lacking approved risk elimination.
 
-## 22. Bài thực hành tổng kết: audit một hệ thống HMAC có chủ đích cài lỗi
+## 22. Capstone Exercise: Audit an Intentionally Flawed HMAC System
 
-Giả sử hệ thống `orders-api` có các đặc tính:
+Assume an `orders-api` system with these properties:
 
-- Client ký bằng HMAC-SHA256, canonical method/public URI/Content-Type/raw JSON body hash, timestamp/nonce.
-- Server chạy Spring Boot trên hai replica sau gateway, tra key version ở secret manager, Redis lưu nonce.
-- Một credential `client-A` chỉ được đọc đơn hàng tenant A.
-- Hệ thống đang rotate từ `key-v3` sang `key-v4`.
-- Bản metadata backup tạo **trước** thời điểm revoke key-v3.
-- Gateway đôi khi rewrite percent-encoded path.
-- Một pod dùng key cache không nhận cập nhật revoke ngay.
-- Khi Redis lỗi, một nhánh code đang bỏ qua nonce check.
-- Debug log có thể ghi raw signature/secret khi exception xảy ra.
-- HMAC filter có nhánh tạo `ROLE_ADMIN` sau MAC match.
+- Clients sign using HMAC-SHA256 over canonical method/public URI/Content-Type/raw JSON body hash, timestamp, and nonce.
+- Server runs Spring Boot on two replicas behind a gateway, resolving key versions from a secret manager and storing nonces in Redis.
+- Credential `client-A` is allowed only to read tenant A's orders.
+- The system is rotating from `key-v3` to `key-v4`.
+- A metadata backup was taken **before** `key-v3` was revoked.
+- The gateway occasionally rewrites percent-encoded paths.
+- One pod uses a key cache that does not pick up revocation updates immediately.
+- When Redis errors, a code branch skips the nonce check.
+- Debug logs may record raw signatures/secrets when exceptions occur.
+- The HMAC filter has a branch assigning `ROLE_ADMIN` upon MAC match.
 
-### 22.1. Nhiệm vụ
+### 22.1. Tasks
 
-1. Đối chiếu `KS-01…KS-128` và ghi các mục **PASS/FAIL/N/A** kèm bằng chứng.
-2. Gắn P0/P1/P2 cho lỗi; giải thích vì sao **fail-open nonce, revoked key accepted và ROLE_ADMIN mặc định** là P0.
-3. Viết golden vector độc lập với method, path, header, body, timestamp và nonce cụ thể bằng **secret test**.
-4. Viết negative test đổi public target sau signing; có nonce mới và positive control.
-5. Viết integration test HMAC đúng nhưng `client-A` đọc order tenant B → authorization denied.
-6. Dùng multi-node concurrency test gửi cùng signed request/nonce vào hai replica; tối đa một được accepted.
-7. Giả lập Redis timeout; mọi protected request phụ thuộc nonce phải fail closed và không gọi handler.
-8. Giả lập key-v3 đã revoke, một replica cache stale, snapshot metadata cũ; không node nào được accept key-v3.
-9. Kiểm tra secret leakage qua logback appender, response, gateway logs, trace và metrics bằng sentinel **test-only**.
-10. Viết runbook rotate/revoke + khôi phục backup với trusted epoch/revocation journal.
-11. Kiểm chứng key mới chỉ phục hồi authentication; authorities/tenant ownership không tự thay đổi.
-12. Nộp risk register, test outputs, owners, remediation deadlines và rollback plan không mở lại scheme yếu.
+1. Audit against `KS-01…KS-128`, marking **PASS/FAIL/N/A** with evidence.
+2. Assign P0/P1/P2 severities; explain why **fail-open nonces, accepted revoked keys, and default `ROLE_ADMIN`** are P0.
+3. Author an independent golden vector with concrete method, path, headers, body, timestamp, and nonce using a **test secret**.
+4. Write a negative test altering the public target post-signing, using a fresh nonce and a positive control.
+5. Write an integration test where HMAC succeeds yet `client-A` reads tenant B's order → authorization denied.
+6. Run a multi-node concurrency test sending the exact signed request/nonce to two replicas; at most one may be accepted.
+7. Simulate a Redis timeout; every nonce-dependent protected request must fail closed and never call the handler.
+8. Simulate `key-v3` revoked, one replica with stale cache, and an old metadata snapshot; zero nodes may accept `key-v3`.
+9. Verify secret non-leakage across logback appenders, responses, gateway logs, traces, and metrics using a **test-only** sentinel.
+10. Write a rotation/revocation + backup recovery runbook anchored by a trusted epoch/revocation journal.
+11. Verify that a new key restores only authentication; authorities and tenant ownership do not change implicitly.
+12. Deliver a risk register, test outputs, owners, remediation deadlines, and a rollback plan that does not reopen weak schemes.
 
-### 22.2. Ví dụ risk register
+### 22.2. Sample Risk Register
 
-| Finding | Severity | Test evidence | Remediation |
+| Finding | Severity | Test Evidence | Remediation |
 | --- | --- | --- | --- |
-| Redis outage → accept HMAC mà bỏ nonce | **P0** | Fault-injection test accepted request | Fail closed `5xx` |
-| Revoked v3 accepted trên pod stale | **P0** | Multi-node revoked-key test | Cache fencing + authoritative revoke |
-| HMAC match → `ROLE_ADMIN` | **P0** | Valid HMAC + cross-tenant mutation | Trusted policy authz |
-| Raw secret xuất hiện trong log | **P0** | Test-only sentinel scan | Stop leak, rotate affected key |
-| Missing gateway encoded-path vector | P1/P2 theo exposure | E2E route coverage gap | Contract vectors + ingress policy |
-| Không đo restore RTO | P2 thường gặp | DR drill missing | Lập lịch drill và báo cáo |
+| Redis outage → accept HMAC skipping nonce | **P0** | Fault-injection test accepted request | Fail closed `5xx` |
+| Revoked v3 accepted on stale pod | **P0** | Multi-node revoked-key test | Cache fencing + authoritative revoke |
+| MAC match → `ROLE_ADMIN` | **P0** | Valid HMAC + cross-tenant mutation | Trusted policy authz |
+| Raw secret appears in logs | **P0** | Test-only sentinel scan | Stop leak, rotate affected key |
+| Missing gateway encoded-path vector | P1/P2 per exposure | E2E route coverage gap | Contract vectors + ingress policy |
+| Restore RTO unmeasured | Common P2 | DR drill missing | Schedule drill and report |
 
-Đây là **case giả định có chủ đích cài lỗi**, không phải phát hiện ở production thật. Không thử với key production hoặc gửi request vào hệ thống ngoài phạm vi được phép.
+This is a **hypothetical intentionally flawed case**, not a real production finding. Never test against production keys or send requests to unauthorized systems.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-Assessment Questions
 
-1. Một secret 32 ký tự ASCII từ password của người dùng có mặc nhiên 256 bit entropy không? Vì sao?
-2. Key ID trong HTTP header có thể dùng làm authenticated principal ngay khi lookup ra record không?
-3. Tại sao mỗi client/tenant nên có secret riêng thay vì dùng một global HMAC key?
-4. Vì sao signer và verifier cùng tính MAC đúng chưa chứng minh canonicalization đúng?
-5. Tại sao algorithm ID và signing protocol version cần được ràng buộc với MAC/policy?
-6. HMAC signature đúng có đủ để chấp nhận một request replay nonce cũ không?
-7. Khi nonce store trả timeout hoặc unknown reserve result, nên trả gì và vì sao?
-8. Key v3 có MAC đúng nhưng đã revoke, server phải xử lý thế nào?
-9. Một backup có integrity checksum đúng nhưng được tạo trước khi key bị revoke có an toàn để publish không?
-10. Tại sao HMAC đã xác thực một client không chứng minh client đó được đọc mọi order của tenant khác?
-11. `Forwarded` có quy định original path/query chuẩn hay không? Proxy nên bảo vệ signed target như thế nào?
-12. Trước khi kết luận `401` tăng là tấn công, cần thêm loại bằng chứng nào?
-13. HMAC secret bị lộ vào CI log: xóa dòng log có đủ không, cần thêm hành động nào?
-14. Tại sao code retry `401` bằng Basic/API key cũ có thể tạo downgrade vulnerability?
-15. Một `Mac` singleton shared đa luồng có nguy cơ gì?
-16. Làm sao chứng minh revoked key không được accept sau deploy rollback và multi-region cache failover?
+1. Does a 32-character ASCII secret derived from a user password inherently have 256 bits of entropy? Why or why not?
+2. Can a key ID in an HTTP header serve as the authenticated principal as soon as a record lookup succeeds?
+3. Why should each client/tenant have its own secret instead of sharing a global HMAC key?
+4. Why does signer and verifier computing the same MAC not prove canonicalization is correct?
+5. Why must algorithm ID and signing protocol version be bound to the MAC and policy?
+6. Is a valid HMAC signature sufficient to accept a request replaying an old nonce?
+7. When the nonce store returns a timeout or unknown reserve result, what should be returned and why?
+8. If key v3 has a valid MAC yet is revoked, how must the server respond?
+9. Is a backup with a valid integrity checksum taken before key revocation safe to publish directly?
+10. Why does HMAC authenticating a client not prove that client may read orders of another tenant?
+11. Does `Forwarded` standardize the original path/query? How should a proxy protect the signed target?
+12. Before concluding a `401` spike is an attack, what other evidence is needed?
+13. An HMAC secret leaked into CI logs: is deleting the log line sufficient, or what else is required?
+14. Why can retrying `401` with legacy Basic/API-key auth create a downgrade vulnerability?
+15. What risks does a multi-threaded shared `Mac` singleton introduce?
+16. How do you prove a revoked key is rejected across deployment rollbacks and multi-region cache failovers?
 
-**Đáp án định hướng:** Secret cần CSPRNG/entropy thực; key ID chỉ là hint; MAC không tự chống replay hoặc cấp quyền; revocation cần authority chống rollback; gateway trust boundary phải rõ; lỗi dependency phải fail closed; secret exposure phải rotate/revoke và điều tra; bằng chứng kiểm thử phải bao phủ chính security stage được đánh giá.
+**Guiding answers:** secrets require CSPRNG/true entropy; key IDs are hints only; MACs do not prevent replay or grant permissions; revocation needs anti-rollback authority; gateway trust boundaries must be explicit; dependency errors must fail closed; secret exposures require rotation/revocation and investigation; test evidence must cover the exact security stage under evaluation.
 
-## 24. Checklist nghiệm thu cuối cùng và kết luận
+## 24. Final Acceptance Checklist and Conclusion
 
-### 24.1. Mười điều kiện bắt buộc trước khi chấp nhận hệ thống
+### 24.1. Ten Mandatory Pre-Acceptance Conditions
 
-- [ ] **K1:** shared secrets được sinh bằng CSPRNG, tách per credential/purpose/environment và không bị lộ qua provisioning/runtime/log.
-- [ ] **K2:** key ID/version/secret reference có registry tin cậy, lifecycle và audit; không có secret global/cross-tenant confusion.
-- [ ] **K3:** algorithm/contract được allowlist và domain/MAC-bound; canonical method/URI/header/body được test độc lập.
-- [ ] **K4:** verifier so sánh MAC đúng key/version, reject revoked/expired và malformed signature.
-- [ ] **K5:** timestamp/nonce chống replay toàn hệ phân tán bằng atomic state; dependency outage fail closed.
-- [ ] **K6:** key rotation có overlap giới hạn/cutoff; revoke được enforce qua cache, replica, region, restore.
-- [ ] **K7:** gateway giữ đúng signed request semantics hoặc cung cấp verified edge trust assertion; không chấp nhận spoofed identity/URI.
-- [ ] **K8:** authenticated principal và authorization được tách; không cấp quyền từ raw header hoặc HMAC match.
-- [ ] **K9:** logs/trace/metrics bảo vệ secret và có audit reason code/owners để điều tra.
-- [ ] **K10:** regression + fault-injection + DR + incident drills chứng minh các bất biến, không chỉ happy path.
+- [ ] **K1:** shared secrets are CSPRNG-generated, separated per credential/purpose/environment, and never exposed during provisioning, runtime, or logging.
+- [ ] **K2:** key IDs, versions, and secret references reside in a trusted registry with lifecycle and audit; no global secrets or cross-tenant confusion.
+- [ ] **K3:** algorithms/contracts are allowlisted and domain/MAC-bound; canonical method/URI/headers/body are independently tested.
+- [ ] **K4:** verifier compares MACs using the exact key/version, rejecting revoked/expired keys and malformed signatures.
+- [ ] **K5:** timestamps/nonces prevent replay across the distributed system via atomic state; dependency outages fail closed.
+- [ ] **K6:** key rotation uses bounded overlap/cutoffs; revocations are enforced across caches, replicas, regions, and restores.
+- [ ] **K7:** gateways preserve signed request semantics or supply verified edge trust assertions; spoofed identities/URIs are rejected.
+- [ ] **K8:** authenticated principal and authorization are separated; permissions never come from raw headers or MAC matches alone.
+- [ ] **K9:** logs, traces, and metrics protect secrets and carry audit reason codes and owners for investigation.
+- [ ] **K10:** regression, fault-injection, DR, and incident drills verify invariants—not just the happy path.
 
-### 24.2. Khi nào một checklist thực sự có giá trị?
+### 24.2. When Is a Checklist Truly Valuable?
 
-Một checklist có ích khi từng mục chỉ rõ **điều kiện đúng, người chịu trách nhiệm, bằng chứng có thể lặp lại và hành động khi không đạt**. Nó không thay threat model, không tự chứng minh compliance và không thay kiểm thử bảo mật thực tế. Nhưng nó biến câu “HMAC đã được cài” thành các câu hỏi cụ thể hơn:
+A checklist works when every item specifies **the right condition, responsible owner, repeatable evidence, and action on failure**. It does not replace threat modeling, automatically prove compliance, or substitute for real security testing. Yet it turns "HMAC is installed" into concrete questions:
 
-- Secret có entropy cao và đúng purpose không?
-- Request được ký có bao gồm các trường cần bảo vệ không?
-- Key bị revoke hoặc request replay còn có thể được chấp nhận không?
-- Gateway có đổi signed fields hoặc tạo trust confusion không?
-- HMAC hợp lệ nhưng thiếu authority có bị từ chối trước side effect không?
-- Restore hoặc rollback có làm sống lại một lỗ hổng cũ không?
+- Does the secret have high entropy and isolated purpose?
+- Does the signed request cover every field needing protection?
+- Can a revoked key or replayed request still be accepted?
+- Does the gateway alter signed fields or introduce trust confusion?
+- Are valid HMACs lacking authority rejected prior to side effects?
+- Can a restore or rollback resurrect an old vulnerability?
 
-**Kết luận:** Bảo vệ khóa HMAC là bài toán **lifecycle và hệ thống**, không phải chỉ là `Mac.getInstance("HmacSHA256")`. Một shared secret mạnh cần được cấp phát, lưu giữ, giới hạn scope, định danh phiên bản, rotate/revoke và phục hồi an toàn. Một canonical request đúng cần đồng nhất từ client, gateway đến verifier, cùng freshness/nonce atomic và chính sách authorization độc lập. Khi checklist đi kèm bằng chứng thực thi và kế hoạch ứng phó, người học có thể đánh giá một triển khai HMAC HTTP request theo **mức an toàn thực tế**, thay vì chỉ dựa vào việc chữ ký khớp trong một unit test.
+**Conclusion:** HMAC key security is a **lifecycle and systems** problem, not merely `Mac.getInstance("HmacSHA256")`. A strong shared secret must be provisioned, stored, scoped, versioned, rotated/revoked, and recovered safely. A sound canonical request must remain identical across client, gateway, and verifier, paired with atomic freshness/nonce checks and independent authorization policies. When backed by execution evidence and incident plans, learners can evaluate an HTTP HMAC implementation by its **real operational security**, rather than just seeing a signature match in a unit test.

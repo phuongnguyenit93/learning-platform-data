@@ -1,18 +1,18 @@
-# Ảnh hưởng của khoảng trắng, thứ tự thuộc tính và cách tuần tự hóa
+# Effects of Whitespace, Property Order, and Serialization
 
-## 1. Vì sao cách tuần tự hóa JSON ảnh hưởng đến JWT?
+## 1. Why Does JSON Serialization Affect JWT?
 
-JWT thường mang header và claims dưới dạng JSON. Trước khi đưa vào JWS hoặc JWE Compact, đối tượng JSON được chuyển thành văn bản JSON (*serialization*), sau đó thành byte UTF-8 và tiếp tục được xử lý theo định dạng JOSE.
+JWTs typically carry headers and claims as JSON. Before being placed into JWS or JWE Compact, a JSON object is converted into JSON text (*serialization*), then into UTF-8 bytes, and further processed under the JOSE format.
 
-Điểm cần hiểu là **chữ ký JWS gắn với chuỗi byte cụ thể**, không gắn với ý nghĩa trừu tượng của một JSON object. Vì vậy, hai văn bản JSON có thể biểu diễn cùng dữ liệu sau khi parse nhưng vẫn có byte khác nhau. Khi byte khác, Base64url segment và JWS Signing Input cũng khác; chữ ký được tạo cho cách biểu diễn này không xác minh được trên cách biểu diễn kia.
+The key point to understand is that **a JWS signature is bound to a specific byte sequence**, not to the abstract meaning of a JSON object. Therefore, two JSON texts can represent the same data after parsing while still having different bytes. When bytes differ, the Base64url segment and JWS Signing Input also differ; a signature generated for one representation cannot be verified against the other representation.
 
-Ví dụ:
+Example:
 
 ~~~json
 {"sub":"customer-42","scope":"orders:read"}
 ~~~
 
-và:
+and:
 
 ~~~json
 {
@@ -21,55 +21,55 @@ và:
 }
 ~~~
 
-Hai văn bản trên có thể được parse thành cùng một object. Nhưng chúng có khoảng trắng và xuống dòng khác nhau, nên byte UTF-8 khác nhau. Nếu dùng từng văn bản để tạo JWS, payload segment và chữ ký sẽ khác nhau.
+Both texts can be parsed into the same object. However, they have different whitespace and newlines, so their UTF-8 bytes differ. If each text is used to create a JWS, the payload segments and signatures will differ.
 
-Bài học này tập trung vào ba yếu tố thường làm thay đổi serialization:
+This lesson focuses on three factors that commonly alter serialization:
 
-- **Khoảng trắng và định dạng trình bày:** dấu cách, tab, xuống dòng và thụt lề.
-- **Thứ tự thuộc tính:** thứ tự các cặp tên/giá trị trong JSON object.
-- **Cách biểu diễn giá trị:** escape ký tự, Unicode, số và các tùy chọn của serializer.
+- **Whitespace and formatting:** spaces, tabs, newlines, and indentation.
+- **Property order:** the order of name/value pairs in a JSON object.
+- **Value representation:** character escaping, Unicode, numbers, and serializer options.
 
-Các yếu tố này cũng có thể ảnh hưởng đến JWE vì plaintext JSON được mã hóa từ byte cụ thể. Dù nội dung sau parse có cùng ý nghĩa, ciphertext vẫn có thể khác.
+These factors can also affect JWE because plaintext JSON is encrypted from specific bytes. Even if the parsed content has the same meaning, the ciphertext can still differ.
 
-## 2. Từ object đến byte: serialization nằm ở đâu?
+## 2. From Object to Bytes: Where Does Serialization Sit?
 
-Một object trong bộ nhớ không tự có định dạng byte duy nhất. Thư viện hoặc thành phần phát hành cần serialize object thành JSON text. Các tùy chọn serializer quyết định cách biểu diễn văn bản đó.
+An in-memory object does not inherently have a unique byte format. The library or issuing component must serialize the object into JSON text. Serializer options determine how that text is represented.
 
 ~~~mermaid
 flowchart TD
-    A["JSON object trong ứng dụng"] --> B["JSON serializer"]
-    B --> C["JSON text cụ thể"]
+    A["JSON object in application"] --> B["JSON serializer"]
+    B --> C["Specific JSON text"]
     C --> D["UTF-8 bytes"]
     D --> E["Base64url segment (JWS)"]
     E --> F["Signing Input"]
     F --> G["Signature/MAC"]
     D --> H["Plaintext bytes (JWE)"]
-    H --> I["Mã hóa có xác thực"]
+    H --> I["Authenticated encryption"]
 ~~~
 
-| Giai đoạn | Kết quả | Điều có thể thay đổi |
+| Stage | Output | What can change |
 | --- | --- | --- |
-| Object trong bộ nhớ | Cấu trúc thuộc tính và giá trị | Thứ tự lưu trữ nội bộ, kiểu số, kiểu chuỗi |
-| Serialization | JSON text | Thứ tự thuộc tính, khoảng trắng, escape, cách viết số |
-| UTF-8 encoding | Chuỗi byte | Byte phụ thuộc chính xác vào JSON text |
-| Base64url | Segment văn bản | Thay đổi nếu byte đầu vào thay đổi |
-| JWS Signing Input | ASCII của header segment, dấu chấm và payload segment | Thay đổi nếu một trong hai segment thay đổi |
-| JWE encryption | Ciphertext và authentication tag | Phụ thuộc plaintext bytes, CEK, IV, AAD và thuật toán |
+| In-memory object | Property and value structure | Internal storage order, numeric types, string types |
+| Serialization | JSON text | Property order, whitespace, escaping, number formatting |
+| UTF-8 encoding | Byte sequence | Bytes depend strictly on the JSON text |
+| Base64url | Text segment | Changes if input bytes change |
+| JWS Signing Input | ASCII of header segment, dot, and payload segment | Changes if either segment changes |
+| JWE encryption | Ciphertext and authentication tag | Depends on plaintext bytes, CEK, IV, AAD, and algorithm |
 
-Do đó, khi phân tích một token, cần tách biệt:
+Therefore, when analyzing a token, distinguish between:
 
-- **Giá trị dữ liệu:** object mà ứng dụng muốn biểu diễn.
-- **JSON text:** cách serializer viết object đó.
-- **Byte gốc:** kết quả UTF-8 của JSON text.
-- **Dữ liệu mật mã:** Signing Input của JWS hoặc plaintext/AAD của JWE.
+- **Data values:** the object the application wants to represent.
+- **JSON text:** how the serializer writes that object.
+- **Original bytes:** the UTF-8 output of the JSON text.
+- **Cryptographic data:** Signing Input of JWS or plaintext/AAD of JWE.
 
-Không thể suy ra byte gốc chỉ từ một object đã parse nếu không biết cách object đó đã được serialize.
+Original bytes cannot be deduced solely from a parsed object without knowing how that object was serialized.
 
-## 3. Khoảng trắng: không đổi cấu trúc nhưng đổi byte
+## 3. Whitespace: Does Not Change Structure, But Changes Bytes
 
-JSON cho phép khoảng trắng ở những vị trí cú pháp cho phép. Các ký tự thường gặp gồm dấu cách, tab, carriage return và line feed. Chúng giúp văn bản dễ đọc nhưng không nhất thiết là một phần của giá trị dữ liệu.
+JSON permits whitespace at syntactically allowed positions. Common characters include spaces, tabs, carriage returns, and line feeds. They make text easier to read but are not necessarily part of the data value.
 
-Ví dụ, ba cách viết sau có thể biểu diễn cùng object:
+For example, the following three writings can represent the same object:
 
 ~~~json
 {"sub":"u-42","active":true}
@@ -86,17 +86,17 @@ Ví dụ, ba cách viết sau có thể biểu diễn cùng object:
 }
 ~~~
 
-Nếu parse cả ba, ứng dụng có thể nhận cùng các cặp thuộc tính và giá trị. Tuy nhiên, các byte UTF-8 của chúng khác nhau:
+If all three are parsed, the application can receive the same property-value pairs. However, their UTF-8 bytes differ:
 
-- Cách thứ nhất không có khoảng trắng ngoài chuỗi.
-- Cách thứ hai có dấu cách quanh dấu hai chấm và dấu phẩy.
-- Cách thứ ba có xuống dòng và thụt lề.
+- The first has no whitespace outside strings.
+- The second has spaces around colons and commas.
+- The third has newlines and indentation.
 
-Với JWS, thay đổi này làm payload JSON bytes, payload Base64url segment và Signing Input thay đổi. Signature cũ không còn phù hợp với Signing Input mới.
+With JWS, this change alters the payload JSON bytes, payload Base64url segment, and Signing Input. The old signature no longer matches the new Signing Input.
 
-### Khoảng trắng bên trong chuỗi là dữ liệu
+### Whitespace Inside Strings Is Data
 
-Không phải mọi khoảng trắng đều có thể bỏ. Khoảng trắng nằm **bên trong giá trị string** là một phần của giá trị:
+Not all whitespace can be stripped. Whitespace **inside a string value** is part of the value:
 
 ~~~json
 {"name":"An Nguyen"}
@@ -106,17 +106,17 @@ Không phải mọi khoảng trắng đều có thể bỏ. Khoảng trắng n�
 {"name":"An  Nguyen"}
 ~~~
 
-Hai giá trị name khác nhau vì chuỗi thứ hai có hai dấu cách giữa hai từ. Một serializer không được tùy tiện thu gọn khoảng trắng bên trong chuỗi.
+The two `name` values differ because the second string has two spaces between the two words. A serializer must never arbitrarily collapse whitespace inside strings.
 
-### Khi nào có thể bỏ khoảng trắng?
+### When Can Whitespace Be Removed?
 
-Một serializer có thể tạo JSON dạng compact bằng cách loại bỏ khoảng trắng không cần thiết **bên ngoài string**, miễn là vẫn giữ đúng cú pháp và giá trị. Đây là lựa chọn định dạng khi phát hành token. Bên nhận không được tự xóa khoảng trắng trên token đã nhận rồi xác minh chữ ký cũ.
+A serializer can produce compact JSON by removing unnecessary whitespace **outside strings**, provided syntax and values remain intact. This is a formatting choice when issuing a token. The recipient must not strip whitespace from a received token and then verify the old signature.
 
-## 4. Thứ tự thuộc tính trong JSON object
+## 4. Property Order in a JSON Object
 
-Theo mô hình dữ liệu JSON, object là tập hợp các cặp tên/giá trị; thứ tự thuộc tính không mang ý nghĩa dữ liệu theo cách một mảng có thứ tự. Tuy nhiên, văn bản JSON vẫn phải viết các thuộc tính theo một thứ tự cụ thể.
+Under the JSON data model, an object is a collection of name/value pairs; property order carries no data meaning in the way an ordered array does. However, JSON text still has to write properties in a concrete order.
 
-Ví dụ:
+Example:
 
 ~~~json
 {"iss":"https://identity.example","sub":"u-42","aud":"orders-api"}
@@ -126,11 +126,11 @@ Ví dụ:
 {"aud":"orders-api","iss":"https://identity.example","sub":"u-42"}
 ~~~
 
-Sau khi parse, hai object có thể mang cùng các thuộc tính và giá trị. Nhưng chuỗi JSON và byte UTF-8 khác nhau. Do đó, nếu tạo JWS từ hai cách viết, payload segment và signature sẽ khác nhau.
+After parsing, both objects can carry the same properties and values. However, the JSON strings and UTF-8 bytes differ. Therefore, if a JWS is created from both writings, the payload segments and signatures will differ.
 
-### Thứ tự mảng khác thứ tự object
+### Array Order Differs from Object Order
 
-Mảng JSON có thứ tự. Hai mảng sau **không tương đương về cấu trúc dữ liệu**:
+JSON arrays are ordered. The following two arrays are **not structurally equivalent**:
 
 ~~~json
 {"roles":["reader","auditor"]}
@@ -140,19 +140,19 @@ Mảng JSON có thứ tự. Hai mảng sau **không tương đương về cấu 
 {"roles":["auditor","reader"]}
 ~~~
 
-Nếu ứng dụng gán ý nghĩa theo vị trí phần tử, đổi thứ tự mảng có thể làm thay đổi ý nghĩa nghiệp vụ, không chỉ thay đổi byte.
+If an application assigns meaning by element position, changing array order can change business semantics, not just bytes.
 
-### Không dựa vào thứ tự thuộc tính ngầm định
+### Do Not Rely on Implicit Property Order
 
-Các ngôn ngữ, runtime và thư viện JSON có thể giữ hoặc sắp xếp thuộc tính theo quy tắc riêng. Một số serializer giữ thứ tự chèn; một số dùng thứ tự của kiểu map; một số có thể thay đổi thứ tự sau khi object được tạo hoặc chuyển đổi.
+Languages, runtimes, and JSON libraries may preserve or sort properties according to their own rules. Some serializers preserve insertion order; some use map-type ordering; some may change order after the object is constructed or transformed.
 
-Nếu nhiều hệ thống cùng phát hành token và cần byte serialization ổn định, cần quy định rõ thứ tự thuộc tính hoặc dùng một chuẩn canonicalization mà tất cả các bên cùng hỗ trợ. Không nên giả định mọi serializer đều xuất ra cùng một thứ tự.
+If multiple systems issue tokens and require deterministic byte serialization, explicitly specify property order or use a canonicalization standard supported by all parties. Do not assume every serializer outputs the exact same order.
 
-## 5. Escape ký tự và cách viết chuỗi
+## 5. Character Escaping and String Formatting
 
-JSON có nhiều cách biểu diễn một số giá trị chuỗi. Các cách biểu diễn có thể khác byte nhưng sau khi parse lại cho cùng một giá trị.
+JSON has multiple ways to represent certain string values. Representations may differ in bytes while yielding the same value after parsing.
 
-Ví dụ dấu gạch chéo xuôi có thể viết trực tiếp hoặc escape:
+For instance, a forward slash can be written directly or escaped:
 
 ~~~json
 {"path":"/orders/42"}
@@ -162,9 +162,9 @@ Ví dụ dấu gạch chéo xuôi có thể viết trực tiếp hoặc escape:
 {"path":"\/orders\/42"}
 ~~~
 
-Cả hai có thể parse thành cùng giá trị string /orders/42, nhưng JSON text khác nhau.
+Both can parse into the same string value `/orders/42`, but the JSON texts differ.
 
-Ký tự điều khiển cũng có thể có nhiều cách viết escape:
+Control characters can also have multiple escape forms:
 
 ~~~json
 {"message":"line one\nline two"}
@@ -174,45 +174,45 @@ Ký tự điều khiển cũng có thể có nhiều cách viết escape:
 {"message":"line one\u000aline two"}
 ~~~
 
-Sau khi parse, hai chuỗi có thể chứa cùng ký tự line feed. Nhưng byte JSON đầu vào khác nhau.
+After parsing, both strings can contain the same line feed character. However, the input JSON bytes differ.
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Giá trị cần biểu diễn | Cách viết JSON có thể gặp | Tác động |
+| Value to represent | Possible JSON writing | Impact |
 | --- | --- | --- |
-| Dấu gạch chéo / | / hoặc \/ | Cùng giá trị sau parse, byte khác |
-| Xuống dòng | \n hoặc \u000a | Cùng ký tự điều khiển, byte khác |
-| Dấu ngoặc kép trong string | \" | Cần escape để không kết thúc string |
-| Dấu gạch chéo ngược | \\ | Cần escape chính dấu gạch chéo ngược |
-| Ký tự Unicode | Ký tự UTF-8 trực tiếp hoặc \uXXXX | Có thể cùng giá trị Unicode nhưng byte khác |
+| Forward slash `/` | `/` or `\/` | Same value after parsing, different bytes |
+| Newline | `\n` or `\u000a` | Same control character, different bytes |
+| Double quote in string | `\"` | Must be escaped to avoid terminating the string |
+| Backslash | `\\` | Must escape the backslash itself |
+| Unicode character | Direct UTF-8 character or `\uXXXX` | Can have same Unicode value but different bytes |
 
-Các serializer có thể cấu hình cách escape dấu /, ký tự ngoài ASCII, HTML-sensitive characters hoặc ký tự điều khiển. Nếu thay đổi cấu hình serializer, JSON bytes có thể thay đổi dù object đầu vào không đổi.
+Serializers can be configured on how to escape `/`, non-ASCII characters, HTML-sensitive characters, or control characters. Changing serializer configuration can alter JSON bytes even if the input object does not change.
 
-## 6. Unicode normalization và chuỗi nhìn giống nhau
+## 6. Unicode Normalization and Visually Identical Strings
 
-Một vấn đề tinh tế hơn là hai chuỗi có thể nhìn gần như giống nhau nhưng chứa chuỗi code point Unicode khác nhau.
+A more subtle issue is that two strings can look nearly identical while containing different Unicode code point sequences.
 
-Ví dụ, ký tự é có thể được biểu diễn bằng:
+For example, the character `é` can be represented by:
 
-- Ký tự dựng sẵn U+00E9.
-- Chữ e U+0065 kết hợp dấu sắc U+0301.
+- Precomposed character `U+00E9`.
+- Letter `e` `U+0065` combined with acute accent `U+0301`.
 
-Cả hai có thể hiển thị gần như giống nhau, nhưng chuỗi code point và byte UTF-8 khác nhau. JSON/JWT không tự động chuẩn hóa Unicode NFC hoặc NFD.
+Both can render nearly identically, yet their code point sequences and UTF-8 bytes differ. JSON/JWT does not automatically apply Unicode NFC or NFD normalization.
 
-Điều này quan trọng với claim định danh như sub, username, email hoặc tên tổ chức. Nếu ứng dụng coi hai dạng Unicode là cùng một định danh nhưng một hệ thống chuẩn hóa còn hệ thống khác không chuẩn hóa, có thể phát sinh sai khác trong tra cứu, phân quyền hoặc so sánh dữ liệu.
+This matters for identifier claims such as `sub`, `username`, `email`, or organization names. If an application treats both Unicode forms as the same identifier while one system normalizes and another does not, discrepancies can arise in lookups, authorization, or data comparisons.
 
-Nguyên tắc xử lý:
+Handling principles:
 
-1. Quy định rõ có chuẩn hóa Unicode cho từng trường nghiệp vụ hay không.
-2. Nếu cần, chuẩn hóa dữ liệu ở thời điểm nhập hoặc trước khi phát hành token theo cùng một chính sách.
-3. Không chuẩn hóa các segment của JWT đã nhận trước khi xác minh chữ ký.
-4. Không dùng hình thức hiển thị giống nhau để kết luận hai chuỗi có byte hoặc giá trị code point giống nhau.
+1. Explicitly specify whether to normalize Unicode for each business field.
+2. If needed, normalize data at input time or before issuing tokens under a single policy.
+3. Do not normalize segments of a received JWT before verifying the signature.
+4. Do not rely on identical visual appearance to conclude two strings have identical bytes or code point values.
 
-Chuẩn hóa Unicode là quyết định ở tầng dữ liệu ứng dụng; nó không phải bước tự động trong JWS.
+Unicode normalization is an application data-layer decision; it is not an automatic step in JWS.
 
-## 7. Cách viết số và kiểu dữ liệu JSON
+## 7. Number Formatting and JSON Data Types
 
-JSON có một kiểu Number, nhưng một giá trị số có thể có nhiều cách viết văn bản hợp lệ:
+JSON has a single Number type, yet a numeric value can have multiple valid text representations:
 
 ~~~json
 {"amount":1}
@@ -226,9 +226,9 @@ JSON có một kiểu Number, nhưng một giá trị số có thể có nhiều
 {"amount":1e0}
 ~~~
 
-Các biểu diễn này có thể được một ứng dụng hiểu là cùng giá trị số học, nhưng JSON text và byte khác nhau. Khi dùng trong JWS, chúng tạo ra payload segment và Signing Input khác nhau.
+These representations may be understood by an application as the same mathematical value, but the JSON text and bytes differ. When used in JWS, they produce different payload segments and Signing Inputs.
 
-Cũng cần phân biệt số với chuỗi:
+Numbers must also be distinguished from strings:
 
 ~~~json
 {"exp":1893456300}
@@ -238,19 +238,19 @@ Cũng cần phân biệt số với chuỗi:
 {"exp":"1893456300"}
 ~~~
 
-Hai payload này không tương đương về kiểu dữ liệu. Claim exp phải được biểu diễn theo kiểu NumericDate mà JWT quy định; chuỗi chứa chữ số không thay thế được Number.
+These two payloads are not equivalent in data type. The `exp` claim must be represented as the NumericDate type specified by JWT; a string containing digits cannot substitute for a Number.
 
-Một số hệ thống còn có giới hạn về độ chính xác số. Các giá trị integer lớn có thể bị làm tròn khi đi qua runtime chỉ biểu diễn Number theo độ chính xác hữu hạn. Với mã định danh lớn, nên cân nhắc dùng String theo quy ước ứng dụng thay vì Number.
+Some systems also have numeric precision limits. Large integer values can be rounded when passing through runtimes that represent Numbers with finite precision. For large identifiers, consider using String by application convention instead of Number.
 
-### NumericDate cần serialization nhất quán
+### NumericDate Requires Consistent Serialization
 
-Các claim exp, nbf và iat là NumericDate, biểu diễn số giây từ Unix epoch. Hệ thống phát hành nên thống nhất cách tạo giá trị số, tránh chuyển đổi qua lại giữa giây và mili giây hoặc giữa Number và String.
+The `exp`, `nbf`, and `iat` claims are NumericDates, representing seconds since the Unix epoch. Issuing systems should consistently generate numeric values, avoiding toggling between seconds and milliseconds or between Number and String.
 
-Không nên sửa giá trị exp chỉ để làm JSON dễ đọc hơn. Thay đổi giá trị thời gian thực sự sẽ làm thay đổi ý nghĩa và byte payload.
+Do not alter an `exp` value merely to make JSON more readable. Actually changing the timestamp changes both the meaning and the payload bytes.
 
-## 8. Tên thuộc tính trùng lặp và sự khác biệt giữa parser
+## 8. Duplicate Property Names and Parser Differences
 
-JSON object nên có tên thuộc tính duy nhất. Ví dụ sau có hai thuộc tính cùng tên:
+JSON objects should have unique property names. The following example has two properties with the same name:
 
 ~~~json
 {
@@ -259,15 +259,15 @@ JSON object nên có tên thuộc tính duy nhất. Ví dụ sau có hai thuộc
 }
 ~~~
 
-Các parser có thể xử lý tên trùng lặp khác nhau: giữ giá trị đầu tiên, giữ giá trị cuối cùng hoặc từ chối. Nếu một thành phần kiểm tra một giá trị nhưng thành phần khác sử dụng giá trị còn lại, hệ thống có thể hiểu cùng token theo hai cách.
+Parsers may handle duplicate names differently: keeping the first value, keeping the last value, or rejecting. If one component checks one value while another component uses the other value, the system can interpret the same token in two ways.
 
-Đây là vấn đề **không nhất quán khi diễn giải dữ liệu**, ngay cả khi chữ ký JWS hợp lệ. Chữ ký chỉ bảo vệ byte; nó không buộc mọi parser phải có cùng chính sách xử lý tên trùng lặp.
+This is an **inconsistent data interpretation** issue, even when the JWS signature is valid. The signature only protects bytes; it does not force every parser to share the same duplicate-name handling policy.
 
-Đối với JWT, nên dùng parser có hành vi xác định và từ chối tên claim hoặc tham số JOSE trùng lặp theo chính sách phù hợp. RFC 8259 khuyến nghị tên trong object nên duy nhất; các đặc tả JOSE cũng có quy tắc riêng về tên tham số trùng lặp.
+For JWT, use a parser with deterministic behavior and reject duplicate claim names or JOSE parameters per appropriate policy. RFC 8259 recommends names within an object should be unique; JOSE specifications also have explicit rules regarding duplicate parameter names.
 
-## 9. Tác động đến JWS: serialization tạo ra Signing Input
+## 9. Impact on JWS: Serialization Creates the Signing Input
 
-Quy trình JWS Compact có thể tóm tắt:
+The JWS Compact process can be summarized as:
 
 ~~~text
 headerJSON  -> UTF8 -> Base64url -> headerSegment
@@ -280,9 +280,9 @@ signature = SIGN(signingInput, key, algorithm)
 token = headerSegment + "." + payloadSegment + "." + BASE64URL(signature)
 ~~~
 
-Mọi thay đổi serialization của protected header cũng có thể làm header segment khác. Mọi thay đổi serialization của claims cũng có thể làm payload segment khác.
+Any serialization change in the protected header can also change the header segment. Any serialization change in claims can also change the payload segment.
 
-Ví dụ cùng một object claims nhưng hai serializer tạo hai payload segment:
+For example, the same claims object serialized by two serializers yields two payload segments:
 
 ~~~text
 Serializer A:
@@ -292,22 +292,22 @@ Serializer B:
 { "sub": "u-42", "scope": "read" }
 ~~~
 
-Do byte JSON khác nhau, payload segment khác nhau. Signing Input của hai token khác nhau, nên chữ ký được tạo cho Serializer A không thể dùng để xác minh token đã thay payload segment theo Serializer B.
+Because the JSON bytes differ, the payload segments differ. The Signing Inputs of the two tokens differ, so a signature generated for Serializer A cannot be used to verify a token whose payload segment was replaced using Serializer B.
 
-### Bên nhận phải xác minh segment nguyên bản
+### The Recipient Must Verify Original Segments
 
-Khi nhận JWS Compact:
+When receiving a JWS Compact:
 
-- Tách ba segment và giữ nguyên chuỗi gốc.
-- Tạo Signing Input từ nguyên văn headerSegment, dấu chấm ASCII và payloadSegment.
-- Xác minh signature bằng thuật toán được phép và khóa tin cậy.
-- Chỉ sau khi xác minh thành công mới parse claims để kiểm tra ý nghĩa và chính sách.
+- Split the three segments and preserve the original strings.
+- Build the Signing Input from the verbatim `headerSegment`, ASCII dot, and `payloadSegment`.
+- Verify the signature using an allowed algorithm and trusted key.
+- Only after verification succeeds should you parse claims to validate meaning and policy.
 
-Không decode JSON rồi serialize lại để tạo Signing Input. Không tự sắp xếp thuộc tính, xóa khoảng trắng, chuẩn hóa Unicode hoặc đổi cách viết số trước khi verify.
+Do not decode JSON and re-serialize it to construct the Signing Input. Do not reorder properties, strip whitespace, normalize Unicode, or alter number formatting before verifying.
 
-## 10. Tác động đến JWE: plaintext bytes cũng phụ thuộc serialization
+## 10. Impact on JWE: Plaintext Bytes Also Depend on Serialization
 
-Với JWE Compact, JWT Claims Set được serialize thành JSON text rồi encode UTF-8 thành plaintext bytes. Các byte này được đưa vào thuật toán mã hóa nội dung cùng CEK, IV và AAD.
+With JWE Compact, the JWT Claims Set is serialized to JSON text and UTF-8 encoded into plaintext bytes. These bytes are fed into the content encryption algorithm together with CEK, IV, and AAD.
 
 ~~~text
 claimsObject
@@ -325,57 +325,57 @@ Authenticated encryption (CEK, IV, AAD)
     +--> authentication tag
 ~~~
 
-Nếu serializer thay đổi khoảng trắng, thứ tự thuộc tính hoặc escape, plaintext bytes thay đổi; ciphertext và authentication tag vì vậy cũng thay đổi.
+If the serializer alters whitespace, property order, or escaping, the plaintext bytes change; ciphertext and authentication tag therefore also change.
 
-Ngoài serialization, JWE dùng thuật toán mã hóa có xác thực thường có IV/nonce. Khi tạo token mới, IV mới có thể khiến ciphertext khác ngay cả khi plaintext và CEK giống nhau. Vì vậy, không nên so sánh hai JWE Compact bằng cách kỳ vọng chuỗi token phải giống hệt nhau.
+In addition to serialization, JWE uses authenticated encryption algorithms that normally include an IV/nonce. When generating a new token, a new IV can produce different ciphertext even when plaintext and CEK are identical. Thus, do not compare two JWE Compacts by expecting identical token strings.
 
-Protected Header của JWE cũng được Base64url encode và tham gia AAD. Thay đổi cách serialize header làm header segment/AAD thay đổi; bên nhận phải xác thực theo chính xác segment gốc.
+The JWE Protected Header is also Base64url-encoded and participates in AAD. Changing how the header is serialized alters the header segment/AAD; the recipient must authenticate against the exact original segment.
 
-## 11. Canonicalization: khi nào cần một biểu diễn chuẩn?
+## 11. Canonicalization: When Is a Standard Representation Needed?
 
-**Canonicalization** là quá trình biến dữ liệu thành một dạng biểu diễn chuẩn theo quy tắc xác định. Mục tiêu là để cùng dữ liệu đầu vào tạo ra cùng chuỗi byte khi tất cả bên tham gia tuân thủ cùng quy tắc.
+**Canonicalization** is the process of converting data into a standard representation according to deterministic rules. The goal is for identical input data to produce identical byte sequences when all participating parties follow the same rules.
 
-Một lựa chọn cho JSON là **JSON Canonicalization Scheme (JCS), RFC 8785**. JCS quy định cách serialize JSON theo hướng ổn định, bao gồm thứ tự thuộc tính và cách biểu diễn số, để các hệ thống có thể tạo cùng byte canonical từ cùng dữ liệu JSON phù hợp với các ràng buộc của chuẩn.
+One option for JSON is **JSON Canonicalization Scheme (JCS), RFC 8785**. JCS defines how to serialize JSON deterministically, including property ordering and number representation, so systems can produce identical canonical bytes from the same JSON data conforming to the standard's constraints.
 
-JCS có một số đặc điểm cần biết:
+JCS has several characteristics worth knowing:
 
-- Sắp xếp tên thuộc tính theo thứ tự UTF-16 code units theo quy tắc JCS.
-- Dùng quy tắc serialization số tương thích với ECMAScript.
-- Không tự chuẩn hóa Unicode thành NFC/NFD.
-- Yêu cầu dữ liệu phù hợp với ràng buộc I-JSON; tên thuộc tính trùng lặp không được chấp nhận.
-- Không phải mọi giá trị số tùy ý hoặc mọi kiểu dữ liệu ngoài JSON đều có thể được chuyển đổi mà không mất tính tương thích.
+- Sorts property names in UTF-16 code unit order per JCS rules.
+- Uses number serialization rules compatible with ECMAScript.
+- Does not automatically normalize Unicode into NFC/NFD.
+- Requires data to comply with I-JSON constraints; duplicate property names are not accepted.
+- Not all arbitrary numeric values or non-JSON data types can be converted without losing compatibility.
 
-### JCS có bắt buộc với JWT/JWS không?
+### Is JCS Mandatory for JWT/JWS?
 
-**Không.** JWS Compact thông thường ký Signing Input được tạo từ các segment đã Base64url nhận được. Đặc tả JWS không yêu cầu bên nhận canonicalize JSON trước khi xác minh.
+**No.** Standard JWS Compact signs the Signing Input constructed from the received Base64url-encoded segments. The JWS specification does not require recipients to canonicalize JSON prior to verification.
 
-Một giao thức ứng dụng có thể quy định dùng JCS để tạo nội dung trước khi ký, nhưng khi đó tất cả bên phát hành và bên nhận phải thống nhất chính xác cách áp dụng. Không được tự ý canonicalize một JWT đã nhận rồi dùng chữ ký cũ để xác minh.
+An application protocol can specify using JCS to construct content prior to signing, but in that case all issuers and recipients must agree on the exact application rules. Never arbitrarily canonicalize a received JWT and attempt to verify it with the old signature.
 
-Cần phân biệt hai trường hợp:
+Two cases must be distinguished:
 
-- **Tạo token mới:** có thể áp dụng một serializer hoặc canonicalization đã thỏa thuận trước khi tạo JWS.
-- **Xác minh token đã nhận:** luôn dùng nguyên văn các segment Compact để tạo Signing Input theo JWS.
+- **Creating a new token:** an agreed-upon serializer or canonicalization may be applied before generating the JWS.
+- **Verifying a received token:** always use the verbatim Compact segments to build the Signing Input per JWS.
 
-## 12. Cách giữ serialization ổn định khi phát hành token
+## 12. How to Keep Serialization Stable When Issuing Tokens
 
-Nếu một hệ thống cần tạo token có byte ổn định giữa các lần phát hành trong cùng điều kiện, nên kiểm soát quy trình serialization ngay từ đầu.
+If a system needs to generate tokens with consistent bytes across issuances under identical conditions, control the serialization pipeline from the start.
 
-Một số thực hành hữu ích:
+Useful practices:
 
-1. **Chọn một JSON serializer rõ ràng:** thống nhất thư viện và phiên bản hoặc quy tắc serialization giữa các thành phần phát hành.
-2. **Cấu hình thứ tự thuộc tính:** nếu cần byte ổn định, dùng một quy tắc thứ tự xác định; không phụ thuộc vào thứ tự tình cờ của map hoặc object.
-3. **Thống nhất khoảng trắng:** thường dùng compact JSON để giảm khác biệt định dạng.
-4. **Thống nhất escaping:** quy định cách viết Unicode, dấu gạch chéo, ký tự điều khiển và các ký tự đặc biệt.
-5. **Thống nhất kiểu số:** không luân phiên giữa String và Number; thống nhất cách tạo NumericDate và xử lý số lớn.
-6. **Quy định Unicode:** xác định trường nào cần chuẩn hóa ở biên dữ liệu và dùng cùng quy tắc ở mọi bên.
-7. **Từ chối tên thuộc tính trùng lặp:** tránh cách hiểu khác nhau giữa parser.
-8. **Không thay đổi token sau khi ký:** lưu và truyền nguyên chuỗi Compact đã phát hành.
+1. **Choose a clear JSON serializer:** standardize library, version, or serialization rules across issuing components.
+2. **Configure property order:** if deterministic bytes are required, use an explicit ordering rule; do not depend on incidental map or object iteration order.
+3. **Standardize whitespace:** typically use compact JSON to reduce formatting variance.
+4. **Standardize escaping:** define how Unicode, slashes, control characters, and special characters are written.
+5. **Standardize numeric types:** do not alternate between String and Number; standardize NumericDate generation and large number handling.
+6. **Specify Unicode rules:** determine which fields need normalization at the data boundary and enforce the same rule everywhere.
+7. **Reject duplicate property names:** prevent differing interpretations across parsers.
+8. **Do not alter tokens after signing:** store and transmit the exact issued Compact string verbatim.
 
-Nếu cần canonicalization theo chuẩn, hãy chọn chuẩn phù hợp và kiểm thử tính tương thích giữa các bên trước khi triển khai. Không nên tự phát minh một quy tắc canonical JSON riêng mà không có đặc tả rõ ràng.
+If standard-based canonicalization is required, select an appropriate standard and test interoperability across parties before deployment. Do not invent a custom canonical JSON rule without a clear specification.
 
-## 13. Ví dụ thực tế: hai hệ thống serialize cùng claims
+## 13. Practical Example: Two Systems Serializing the Same Claims
 
-Một dịch vụ danh tính phát hành token cho API đơn hàng. Claims object:
+An identity service issues a token for the orders API. Claims object:
 
 ~~~json
 {
@@ -387,13 +387,13 @@ Một dịch vụ danh tính phát hành token cho API đơn hàng. Claims objec
 }
 ~~~
 
-Hệ thống A dùng serializer compact, giữ thứ tự thuộc tính theo lúc tạo object:
+System A uses a compact serializer, preserving property order from object creation:
 
 ~~~json
 {"iss":"https://identity.example","sub":"customer-42","aud":"orders-api","scope":"orders:read","exp":1893456300}
 ~~~
 
-Hệ thống B sắp xếp thuộc tính theo alphabet và thêm khoảng trắng:
+System B sorts properties alphabetically and adds whitespace:
 
 ~~~json
 {
@@ -405,43 +405,43 @@ Hệ thống B sắp xếp thuộc tính theo alphabet và thêm khoảng trắn
 }
 ~~~
 
-Nếu cả hai payload sau parse có cùng các claim, chúng vẫn có byte khác nhau. JWS phát hành từ mỗi cách serialization có payload segment và Signing Input riêng. Không thể lấy signature của token A rồi thay payload segment bằng payload của token B mà mong chữ ký vẫn hợp lệ.
+Even if both payloads contain the exact same claims after parsing, they still have different bytes. JWSs issued from each serialization have distinct payload segments and Signing Inputs. You cannot take the signature from token A and swap its payload segment with token B's payload while expecting the signature to remain valid.
 
-Nếu hai hệ thống muốn có cách biểu diễn canonical chung, chúng cần thống nhất một quy tắc serialization hoặc chuẩn như JCS trước khi ký. Nếu chỉ là API nhận token, API nên xác minh nguyên văn token nhận được, không serialize lại theo quy tắc nội bộ.
+If two systems want a shared canonical representation, they must agree on a serialization rule or standard like JCS before signing. If an API only receives tokens, the API should verify the received token verbatim rather than re-serializing under internal rules.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Nghĩ JSON có cùng ý nghĩa thì có cùng chữ ký | Bỏ qua khác biệt byte do serialization | Xác minh trên Signing Input gốc |
-| Xóa khoảng trắng trước khi verify | Thay đổi payload segment | Không sửa token nhận được |
-| Dựa vào thứ tự thuộc tính mặc định của runtime | Token phát hành giữa các thành phần có byte khác | Quy định serializer/thứ tự rõ ràng nếu cần |
-| Bỏ khoảng trắng bên trong giá trị string | Thay đổi dữ liệu nghiệp vụ | Chỉ xử lý whitespace ngoài string theo cú pháp JSON |
-| Chuẩn hóa Unicode ở một bên nhưng không ở bên kia | Khác biệt định danh và byte | Quy định normalization ở tầng dữ liệu |
-| Đổi Number thành String hoặc ngược lại | Thay đổi kiểu claim và có thể làm sai validation | Giữ kiểu theo đặc tả claim |
-| Không xử lý tên thuộc tính trùng lặp | Parser khác nhau có thể chọn giá trị khác nhau | Từ chối tên trùng lặp theo chính sách |
-| Tự canonicalize trước khi xác minh | Chữ ký gốc không khớp dữ liệu mới | Verify trên segment gốc; canonicalize chỉ khi giao thức yêu cầu lúc phát hành |
-| Mong JWE tạo cùng chuỗi ở mọi lần mã hóa | IV/nonce ngẫu nhiên và ciphertext có thể khác | So sánh plaintext sau giải mã có xác thực khi cần đối chiếu |
+| Thinking semantically identical JSON has the same signature | Overlooks byte differences caused by serialization | Verify on the original Signing Input |
+| Stripping whitespace before verify | Alters payload segment | Do not modify received tokens |
+| Relying on default runtime property order | Tokens issued across components have different bytes | Specify explicit serializer/ordering if needed |
+| Stripping whitespace inside string values | Alters business data | Only handle whitespace outside strings per JSON syntax |
+| Normalizing Unicode on one side but not the other | Identifier and byte discrepancies | Define normalization at the data layer |
+| Swapping Number to String or vice versa | Alters claim type and can break validation | Maintain types per claim specification |
+| Not handling duplicate property names | Different parsers may pick different values | Reject duplicate names per policy |
+| Self-canonicalizing before verification | Original signature mismatches new data | Verify on original segments; canonicalize only on issuance if required by protocol |
+| Expecting JWE to produce the same string on every encryption | Random IV/nonce and ciphertext can differ | Compare plaintext after authenticated decryption when comparing is needed |
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge Self-Check
 
-1. Vì sao hai JSON khác khoảng trắng có thể tạo ra hai chữ ký JWS khác nhau?
-2. Thứ tự thuộc tính object có thể khác mà vẫn parse ra cùng dữ liệu như thế nào?
-3. Vì sao không được thay đổi thứ tự phần tử trong một array nếu thứ tự mang ý nghĩa?
-4. Escape Unicode trực tiếp và dạng \uXXXX có thể giống nhau về giá trị nhưng khác byte ra sao?
-5. Vì sao chuỗi Unicode nhìn giống nhau vẫn có thể có code point sequence khác?
-6. `1`, `1.0` và `1e0` khác nhau thế nào ở lớp văn bản JSON?
-7. Tại sao tên thuộc tính trùng lặp có thể gây rủi ro ngay cả khi chữ ký hợp lệ?
-8. JCS giải quyết vấn đề serialization không ổn định ra sao?
-9. Vì sao JCS không phải bước mặc định khi xác minh JWS Compact?
-10. JWE có thể tạo ciphertext khác nhau dù plaintext JSON giống nhau vì lý do nào?
+1. Why can two JSONs differing only in whitespace produce two different JWS signatures?
+2. How can object property order differ while still parsing into the same data?
+3. Why must element order in an array not be changed if order carries meaning?
+4. How can direct Unicode and `\uXXXX` escapes match in value yet differ in bytes?
+5. Why can visually identical Unicode strings still have different code point sequences?
+6. How do `1`, `1.0`, and `1e0` differ at the JSON text layer?
+7. Why can duplicate property names pose a risk even when the signature is valid?
+8. How does JCS solve unstable serialization issues?
+9. Why is JCS not a default step when verifying JWS Compact?
+10. For what reason can JWE produce different ciphertexts even when plaintext JSON is identical?
 
-**Ghi nhớ:** Serialization quyết định JSON text; JSON text quyết định UTF-8 bytes; byte quyết định Base64url segment và dữ liệu mật mã tiếp theo. Khoảng trắng, thứ tự thuộc tính, escaping, Unicode và cách viết số đều có thể làm thay đổi byte dù dữ liệu sau parse có cùng ý nghĩa. Với JWS, bên nhận phải xác minh trên segment gốc; với JWE, plaintext bytes và AAD phải được xử lý đúng theo quy trình mã hóa có xác thực. Canonicalization chỉ được áp dụng khi giao thức đã quy định rõ.
+**Key takeaway:** Serialization determines JSON text; JSON text determines UTF-8 bytes; bytes determine the Base64url segment and subsequent cryptographic data. Whitespace, property order, escaping, Unicode, and number formatting can all alter bytes even when parsed data carries the same meaning. For JWS, the recipient must verify on original segments; for JWE, plaintext bytes and AAD must be handled properly under authenticated encryption. Canonicalization is only applied when explicitly specified by the protocol.
 
-### Tài liệu chuẩn để tra cứu
+### Standard References for Further Reading
 
-- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** cú pháp JSON, object, array, string, number và Unicode.
-- **RFC 7515 — JSON Web Signature (JWS):** Signing Input và cách xác minh JWS Compact.
-- **RFC 7516 — JSON Web Encryption (JWE):** plaintext, protected header và Additional Authenticated Data.
-- **RFC 8785 — JSON Canonicalization Scheme (JCS):** quy tắc tạo biểu diễn JSON canonical.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xử lý JWT an toàn và tránh diễn giải không nhất quán.
+- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** JSON syntax, objects, arrays, strings, numbers, and Unicode.
+- **RFC 7515 — JSON Web Signature (JWS):** Signing Input and how to verify JWS Compact.
+- **RFC 7516 — JSON Web Encryption (JWE):** plaintext, protected header, and Additional Authenticated Data.
+- **RFC 8785 — JSON Canonicalization Scheme (JCS):** rules for generating canonical JSON representations.
+- **RFC 8725 — JSON Web Token Best Current Practices:** secure JWT handling and avoiding inconsistent interpretations.

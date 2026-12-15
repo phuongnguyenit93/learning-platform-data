@@ -1,134 +1,134 @@
-# Phạm vi đánh giá trong đánh giá rủi ro bảo mật
+# Assessment Scope in Security Risk Assessment
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **phạm vi đánh giá rủi ro** (*risk assessment scope*) là gì, vì sao phải xác định phạm vi trước khi kết luận mức rủi ro hoặc hiệu quả kiểm soát bảo mật.
-2. Phân biệt phạm vi **nghiệp vụ, hệ thống, dữ liệu, tổ chức, môi trường, thời gian, phương pháp và bằng chứng**; chỉ rõ những phần phụ thuộc ngoài phạm vi kiểm tra trực tiếp vẫn có thể tạo rủi ro.
-3. Thiết lập ranh giới đánh giá dựa trên mục tiêu bảo mật, tài sản trọng yếu, luồng dữ liệu, *trust boundaries*, các tác nhân đe dọa và điều kiện thực tế.
-4. Ghi nhận phần **bao gồm, không bao gồm, giả định, giới hạn, bên chịu trách nhiệm và lý do lựa chọn** sao cho người khác có thể kiểm tra lại.
-5. Xác định độ sâu và độ phủ đánh giá tương xứng với rủi ro; nhận biết **khoảng trống phạm vi** làm suy yếu kết luận security assurance.
-6. Lập kế hoạch đánh giá lại khi thay đổi kiến trúc, dữ liệu, nhà cung cấp, cấu hình production hoặc môi trường đe dọa.
+1. Explain what **risk assessment scope** is and why scope must be defined before concluding risk levels or security control effectiveness.
+2. Distinguish **business, system, data, organizational, environmental, temporal, methodological, and evidence** scopes; identify how dependencies outside direct testing scope can still create risk.
+3. Establish assessment boundaries based on security objectives, critical assets, data flows, *trust boundaries*, threat actors, and real-world conditions.
+4. Document **inclusions, exclusions, assumptions, limitations, accountable parties, and rationale** so others can audit them.
+5. Determine assessment depth and coverage commensurate with risk; recognize **scope gaps** that weaken security assurance conclusions.
+6. Plan reassessments when architecture, data, vendors, production configurations, or threat environments change.
 
-Bài nằm trong chương **Đánh giá rủi ro** của module **SECURITY_SECURITY_ASSURANCE**. Mục tiêu module là xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, security requirements và controls đến kiểm thử, audit, khắc phục và giám sát liên tục. Để kết luận như vậy có ý nghĩa, trước hết phải biết chính xác **hệ thống, tài sản, tình huống và thời điểm nào đã được đánh giá**.
+This lesson belongs to the **Risk Assessment** chapter of the **SECURITY_SECURITY_ASSURANCE** module. The module's goal is to build an **evidence-based** approach demonstrating that systems meet security objectives—from risk analysis, security requirements, and controls to testing, auditing, remediation, and continuous monitoring. For such conclusions to be meaningful, one must first know precisely **which systems, assets, scenarios, and points in time were assessed**.
 
-## 2. Phạm vi đánh giá là gì?
+## 2. What is assessment scope?
 
-**Phạm vi đánh giá rủi ro** là tập các đối tượng, ranh giới, hoạt động, điều kiện và khoảng thời gian mà việc nhận diện, phân tích và đánh giá rủi ro sẽ xem xét. Một phạm vi đủ rõ cần nêu:
+**Risk assessment scope** is the set of targets, boundaries, activities, conditions, and timeframe examined during risk identification, analysis, and evaluation. A sufficiently clear scope must state:
 
-- **Đối tượng cần đánh giá:** dịch vụ, năng lực nghiệp vụ, thông tin, tài sản hỗ trợ, quy trình và các bên liên quan.
-- **Ranh giới hệ thống:** thành phần, API, môi trường, vùng mạng, nhà cung cấp và điểm kết nối nào nằm trong hoặc ảnh hưởng tới đối tượng.
-- **Mục tiêu quyết định:** đánh giá để duyệt kiến trúc, phát hành, cải thiện controls, rà soát định kỳ, tích hợp nhà cung cấp hay xử lý sự cố.
-- **Kịch bản rủi ro:** những sự kiện có thể gây ảnh hưởng đến bí mật, toàn vẹn, sẵn sàng và các mục tiêu bảo mật liên quan.
-- **Điều kiện áp dụng:** phiên bản phần mềm, cấu hình, dữ liệu, quyền truy cập, thời gian, giả định và nguồn bằng chứng.
-- **Giới hạn:** điều gì chưa được xem xét, tại sao, rủi ro do phần đó tạo ra được xử lý hoặc chuyển giao đánh giá ở đâu.
+- **Subjects under assessment:** services, business capabilities, information, supporting assets, processes, and stakeholders.
+- **System boundaries:** which components, APIs, environments, network zones, providers, and integration points lie within or affect the subjects.
+- **Decision objective:** whether the assessment supports architecture approval, release, control improvement, periodic review, vendor onboarding, or incident handling.
+- **Risk scenarios:** events that can affect confidentiality, integrity, availability, and related security objectives.
+- **Applicable conditions:** software version, configuration, data, access rights, time, assumptions, and evidence sources.
+- **Limitations:** what was not examined, why, and where risks from those areas are handled or handed off for assessment.
 
-Đây là **ranh giới của lập luận và quyết định**. Ví dụ, kết quả đánh giá API public trên môi trường staging không tự động hỗ trợ kết luận rằng toàn bộ hệ thống production, các background workers và thao tác quản trị đã an toàn.
+This forms the **boundary of arguments and decisions**. For example, assessment results for a public API on staging do not automatically support concluding that the entire production system, background workers, and administrative operations are secure.
 
-### 2.1. Phân biệt bốn ranh giới thường bị trộn lẫn
+### 2.1. Distinguishing four commonly confused boundaries
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Phạm vi đánh giá rủi ro** | Những tài sản, kịch bản, phụ thuộc và hậu quả nào cần được xem xét? | Nghiệp vụ chuyển tiền, database, worker, IdP, payment provider và các luồng liên quan |
-| **Phạm vi thiết kế/triển khai** | Nhóm trực tiếp kiểm soát và thay đổi được những gì? | API, cấu hình cloud và mã nguồn của nhóm |
-| **Phạm vi kiểm thử/kiểm toán** | Phương pháp hoặc người đánh giá có quyền và khả năng kiểm chứng trực tiếp những gì? | Pentest REST API từ bên ngoài, review IAM production theo quyền được cấp |
-| **Phạm vi kết luận assurance** | Bằng chứng thực tế hỗ trợ khẳng định nào, tại phiên bản và điều kiện nào? | Các endpoint đã thử và policy đã xác minh trên build cụ thể |
+| **Risk assessment scope** | Which assets, scenarios, dependencies, and consequences need examination? | Money transfer workflow, database, worker, IdP, payment provider, and related flows |
+| **Design/implementation scope** | What does the team directly control and modify? | The team's APIs, cloud configuration, and source code |
+| **Testing/auditing scope** | What does the method or assessor have authority and capability to verify directly? | External REST API pentest, production IAM review under granted permissions |
+| **Assurance conclusion scope** | Which claim does actual evidence support, at which version and under what conditions? | Tested endpoints and verified policies on a specific build |
 
-**Không nên đồng nhất “ngoài quyền kiểm thử” với “không có rủi ro”.** Đối tác thanh toán có thể ngoài quyền pentest trực tiếp, nhưng mất kết nối hoặc thay đổi API của đối tác vẫn là rủi ro đối với tài sản và mục tiêu của dịch vụ.
+**Never equate "outside testing authority" with "zero risk."** A payment partner may be outside direct pentest authority, yet partner outages or API changes remain risks to the service's assets and objectives.
 
-## 3. Vì sao xác định phạm vi quyết định chất lượng assurance?
+## 3. Why scoping determines assurance quality
 
-Giả sử một nhóm báo cáo: “Ứng dụng không còn phát hiện bảo mật nghiêm trọng”.
+Suppose a team reports: "The application has no remaining critical security findings."
 
-Câu này thiếu cơ sở nếu không trả lời:
+This statement lacks foundation unless it answers:
 
-1. “Ứng dụng” bao gồm những phiên bản, dịch vụ và môi trường nào?
-2. Chỉ quét mã nguồn, pentest API hay cả kiểm tra vận hành và các controls quan trọng?
-3. Có đánh giá quy trình tạo, sửa, hủy giao dịch và các đường đi qua message broker không?
-4. Có bao gồm account quản trị, service-to-service authentication và dữ liệu backup không?
-5. Những giả định và giới hạn nào khiến kết quả có thể không đại diện cho production?
-6. Mỗi control có **bằng chứng còn hiệu lực** và liên kết tới rủi ro hay không?
+1. Which versions, services, and environments does "the application" cover?
+2. Was it only source scanning, an API pentest, or also operational checks and critical controls?
+3. Were transaction creation, modification, cancellation, and message-broker paths assessed?
+4. Were admin accounts, service-to-service authentication, and backup data included?
+5. Which assumptions and limitations might prevent results from representing production?
+6. Does every control have **valid evidence** linked back to risk?
 
-Một đánh giá có kỹ thuật tốt nhưng phạm vi sai có thể **bỏ sót rủi ro quan trọng nhất**. Ngược lại, phạm vi quá rộng, không gắn mục tiêu sẽ làm tiêu tốn nguồn lực mà vẫn không có bằng chứng đủ sâu để quyết định.
+A technically strong assessment with the wrong scope can **miss the most critical risk**. Conversely, an overly broad, unfocused scope consumes resources without yielding deep enough evidence for decisions.
 
-Ví dụ:
+Examples:
 
-| Cách xác định phạm vi | Hệ quả |
+| Scoping approach | Consequence |
 | --- | --- |
-| “Đánh giá bảo mật hệ thống thanh toán” | Quá mơ hồ; không xác định được thành phần, phiên bản, rủi ro và tiêu chí hoàn thành |
-| “Chỉ quét repository API” | Có thể không bao phủ IAM cloud, runtime configuration, database, queue và dịch vụ ngoài |
-| “Chỉ đánh giá những gì đội backend sở hữu” | Bỏ qua tác động của IdP, pipeline deploy và bên thanh toán, dù chúng ảnh hưởng tới tài sản cốt lõi |
-| “Đánh giá chức năng chuyển tiền định kỳ phiên bản X trên API, worker, broker, DB và phụ thuộc; xác minh các rủi ro AuthZ, duplicate processing và audit trail theo ma trận yêu cầu” | Xác định được việc cần làm, giới hạn và loại bằng chứng để ra quyết định |
+| "Assess security of the payment system" | Too vague; fails to define components, versions, risks, and completion criteria |
+| "Only scan the API repository" | May miss cloud IAM, runtime configuration, databases, queues, and external services |
+| "Only assess what the backend team owns" | Ignores impacts from IdP, deployment pipelines, and payment partners, even though they affect core assets |
+| "Assess scheduled transfer vX across API, worker, broker, DB, and dependencies; verify AuthZ, duplicate processing, and audit trail risks against the requirements matrix" | Clarifies required work, boundaries, and evidence needed to decide |
 
-**Mục tiêu là đầy đủ theo rủi ro và mục đích quyết định**, không phải luôn mở rộng phạm vi tới mọi thành phần của tổ chức.
+**The goal is sufficiency for risk and decision purposes**, not endlessly expanding scope to every organizational component.
 
-## 4. Đầu vào cần có trước khi chốt phạm vi
+## 4. Inputs required before locking scope
 
-Người phụ trách đánh giá cần thu thập hoặc xác nhận tối thiểu:
+The assessment lead should gather or confirm at minimum:
 
-- **Mục tiêu kinh doanh và mục tiêu bảo mật:** dịch vụ cung cấp năng lực gì, mất tính bí mật/toàn vẹn/sẵn sàng có tác động gì.
-- **Các bên chịu trách nhiệm:** system owner, business/risk owner, security architect, assessor, engineering, platform, vận hành, pháp chế khi liên quan.
-- **Thông tin hệ thống:** context diagram, data flow, danh mục thành phần, API, trust boundaries, network và data stores.
-- **Thông tin tài sản:** chủ sở hữu, phân loại, mức quan trọng, data lifecycle, backups và bản sao dữ liệu.
-- **Thông tin thay đổi:** yêu cầu mới, kiến trúc/phiên bản sắp phát hành, điều kiện vận hành mục tiêu.
-- **Rủi ro đã biết:** threat models, incident lessons, báo cáo audit/pentest, phát hiện tồn đọng và ngoại lệ.
-- **Ràng buộc thực tế:** quyền truy cập và phạm vi được phép kiểm tra, thời gian, chuyên môn, dữ liệu thử, môi trường, hợp đồng với nhà cung cấp.
-- **Tiêu chí đánh giá:** thang tác động và khả năng xảy ra, ngưỡng chấp nhận, yêu cầu controls/bằng chứng và quyền phê duyệt.
+- **Business and security objectives:** what capability the service delivers, and the impact of losing confidentiality, integrity, or availability.
+- **Accountable parties:** system owner, business/risk owner, security architect, assessor, engineering, platform, operations, and legal where relevant.
+- **System information:** context diagrams, data flows, component inventory, APIs, trust boundaries, networks, and data stores.
+- **Asset information:** owners, classification, criticality, data lifecycle, backups, and data copies.
+- **Change information:** new requirements, upcoming architecture/release versions, target operating conditions.
+- **Known risks:** threat models, incident lessons, audit/pentest reports, open findings, and exceptions.
+- **Practical constraints:** authorized access and testing scope, timeline, expertise, test data, environments, vendor contracts.
+- **Evaluation criteria:** impact and likelihood scales, acceptance thresholds, control/evidence requirements, and approval authority.
 
-Nếu thiếu thông tin, không nên âm thầm thay “chưa biết” thành “không áp dụng”. Cần đưa chúng vào **assumptions, unknowns hoặc giới hạn** với owner và cách xác minh.
+If information is missing, do not silently turn "unknown" into "not applicable." Record it under **assumptions, unknowns, or limitations** with an owner and verification method.
 
-## 5. Các chiều của phạm vi đánh giá
+## 5. Dimensions of assessment scope
 
-Phạm vi không đơn thuần là một danh sách IP, domain hoặc tên repository. Có thể mô tả theo các chiều sau:
+Scope is not merely a list of IPs, domains, or repository names. It can be described across these dimensions:
 
-| Chiều | Phải nêu rõ | Ví dụ |
+| Dimension | Must specify | Example |
 | --- | --- | --- |
-| **Nghiệp vụ và mục tiêu** | Năng lực, quy trình, hậu quả, các mục tiêu cần bảo vệ | Tạo và hoàn tất lệnh chuyển tiền |
-| **Tài sản/dữ liệu** | Loại thông tin, mức quan trọng, nơi lưu/chuyển, vòng đời | Số dư, tài khoản, lệnh, khóa, log, backup |
-| **Thành phần và giao diện** | API, service, worker, broker, database, đường tích hợp | Gateway → Transfer API → Broker → Worker |
-| **Danh tính/quyền** | Người dùng, vai trò, service account, đặc quyền | User, admin, batch identity, provider credential |
-| **Môi trường triển khai** | Dev/test/staging/production, cloud account, region, tenant | Production region A và staging tương đương |
-| **Trust boundaries** | Điểm chuyển đổi mức tin cậy, xác thực, trách nhiệm | Internet → API; internal → external provider |
-| **Con người và quy trình** | Thay đổi, cấp quyền, vận hành, ứng phó, khôi phục | CI/CD deployment approval, on-call, backup restore |
-| **Bên thứ ba** | Sự phụ thuộc, trách nhiệm chung, bằng chứng sẵn có | Identity Provider, managed DB, payment service |
-| **Thời gian/trạng thái** | Phiên bản, thời điểm, giai đoạn vòng đời, kỳ đánh giá | Release candidate v2; bằng chứng tháng phát hành |
-| **Tác nhân và kịch bản** | Nhóm đe dọa, abuse cases, điều kiện lỗi | Token bị lộ, BOLA, retry trùng, outage |
-| **Phương pháp và bằng chứng** | Review, tests, audit, dữ liệu, mức độ sâu và giới hạn | Negative tests, IAM review, failure-injection |
-| **Ngoại lệ và khoảng trống** | Phần không thể kiểm tra trực tiếp và phương án xử lý | Không pentest hệ thống provider; đánh giá rủi ro kết nối và bằng chứng bên thứ ba |
+| **Business and objectives** | Capabilities, workflows, consequences, objectives to protect | Creating and completing transfer orders |
+| **Assets/data** | Information types, criticality, storage/transit locations, lifecycle | Balances, accounts, orders, keys, logs, backups |
+| **Components and interfaces** | APIs, services, workers, brokers, databases, integration paths | Gateway → Transfer API → Broker → Worker |
+| **Identities/permissions** | Users, roles, service accounts, privileges | Users, admins, batch identities, provider credentials |
+| **Deployment environments** | Dev/test/staging/production, cloud accounts, regions, tenants | Production region A and equivalent staging |
+| **Trust boundaries** | Points where trust level, identity, or authority changes | Internet → API; internal → external provider |
+| **People and processes** | Changes, provisioning, operations, response, recovery | CI/CD deployment approval, on-call, backup restore |
+| **Third parties** | Dependencies, shared responsibility, available evidence | Identity Provider, managed DB, payment service |
+| **Time/state** | Version, timestamp, lifecycle stage, assessment period | Release candidate v2; release-month evidence |
+| **Actors and scenarios** | Threat groups, abuse cases, failure conditions | Compromised token, BOLA, duplicate retry, outage |
+| **Methods and evidence** | Reviews, tests, audits, data, depth, and limits | Negative tests, IAM review, failure-injection |
+| **Exclusions and gaps** | Parts not directly testable and how they are handled | No pentest of provider systems; assess integration risks and third-party evidence |
 
-Những chiều này hỗ trợ xây **tuyên bố phạm vi** có thể kiểm toán. Trong tài liệu ngắn, có thể gom các chiều lại nhưng vẫn phải giữ nội dung quan trọng.
+These dimensions support building an auditable **scope statement**. In short documents, dimensions may be combined while keeping essential substance.
 
-## 6. Xác định phạm vi theo mục tiêu và quyết định cần đưa ra
+## 6. Defining scope by objective and decision
 
-Điểm xuất phát là câu hỏi: **kết quả đánh giá sẽ hỗ trợ quyết định nào?**
+The starting point is the question: **what decision will the assessment support?**
 
-| Mục đích | Phạm vi hợp lý cần nhấn mạnh |
+| Purpose | Reasonable scope emphasis |
 | --- | --- |
-| Phê duyệt kiến trúc mới | Data flow, trust boundaries, kịch bản lạm dụng, kiến trúc controls |
-| Đưa bản phát hành vào production | Release candidate, thay đổi từ bản trước, đường đi triển khai, controls trọng yếu và test |
-| Rà soát định kỳ | Tài sản đang vận hành, thay đổi, kết quả giám sát, lỗ hổng, trạng thái ngoại lệ |
-| Thay đổi Identity Provider | Issuer/audience, xác minh token, phân quyền, service identities, khả năng thu hồi |
-| Tích hợp nhà cung cấp | Dữ liệu chia sẻ, xác thực kết nối, SLA, phụ thuộc, rủi ro hợp đồng và xử lý sự cố |
-| Sau sự cố | Tài sản bị ảnh hưởng, đường tấn công, các vùng phụ thuộc, controls đã thất bại và nguy cơ tái diễn |
-| Đánh giá cho audit/compliance | Hệ thống và nghĩa vụ áp dụng, bằng chứng controls, quyền hạn, kỳ đánh giá |
-| Ngừng hệ thống | Dữ liệu, bản sao, token, khóa, tài khoản, nhà cung cấp, lưu trữ hồ sơ và kiểm chứng thu hồi |
+| Approve new architecture | Data flows, trust boundaries, abuse scenarios, control architecture |
+| Release to production | Release candidate, delta from prior release, deployment path, critical controls, and tests |
+| Periodic review | Operating assets, changes, monitoring results, vulnerabilities, exception status |
+| Change Identity Provider | Issuer/audience, token verification, authorization, service identities, revocation capability |
+| Vendor onboarding | Shared data, connection authentication, SLAs, dependencies, contractual and incident-handling risks |
+| Post-incident | Affected assets, attack paths, dependent areas, failed controls, and recurrence risk |
+| Audit/compliance assessment | Applicable systems and obligations, control evidence, authorities, assessment period |
+| System decommissioning | Data, copies, tokens, keys, accounts, vendors, record retention, and revocation verification |
 
-Cùng một hệ thống có thể cần **nhiều phạm vi đánh giá lồng nhau**. Ví dụ, review một API mới sẽ sâu ở endpoints mới; đánh giá phát hành xem cả phụ thuộc liên quan; chương trình assurance toàn tổ chức tổng hợp rủi ro giữa nhiều dịch vụ.
+The same system may require **multiple nested assessment scopes**. For example, reviewing a new API dives deep into new endpoints; a release assessment also examines related dependencies; an organization-wide assurance program aggregates risks across services.
 
-### 6.1. Câu tuyên bố mục đích tốt
+### 6.1. Example of a strong purpose statement
 
-> Đánh giá các rủi ro có thể gây truy cập trái quyền, thực hiện giao dịch trùng hoặc mất khả năng truy vết trong chức năng chuyển tiền định kỳ của release candidate X, bao gồm các thành phần và giao diện xử lý những hành vi này, để hỗ trợ quyết định phát hành theo tiêu chí rủi ro đã được phê duyệt.
+> Assess risks that could cause unauthorized access, duplicate transaction execution, or loss of traceability in the scheduled transfer feature of release candidate X, covering components and interfaces handling these behaviors, to support a release decision against approved risk criteria.
 
-Tuyên bố này giúp xác định **phần cần phân tích sâu**. Những rủi ro ảnh hưởng mục tiêu nhưng không thể kiểm tra trực tiếp vẫn phải được ghi là phụ thuộc/giới hạn cần xử lý.
+This statement identifies **areas needing deep analysis**. Risks affecting the objective that cannot be tested directly must still be recorded as dependencies/limitations requiring handling.
 
-## 7. Khoanh ranh giới hệ thống và luồng dữ liệu
+## 7. Drawing system boundaries and data flows
 
-Một cách thực hành tốt là bắt đầu từ nghiệp vụ rồi lần theo luồng dữ liệu và quyết định:
+A good practice is starting from the business workflow and tracing data and decision flows:
 
 ```mermaid
 flowchart LR
-    U["Người dùng / Mobile App"] --> GW["API Gateway"]
+    U["User / Mobile App"] --> GW["API Gateway"]
     GW --> API["Transfer API - Spring Boot"]
     API --> DB[("Transaction DB")]
     API --> MQ["Message Broker"]
@@ -138,244 +138,244 @@ flowchart LR
     API --> OBS["Security Logging"]
     WK --> OBS
     DB --> BK["Backup Storage"]
-    CI["CI/CD + Deploy Identity"] -. "triển khai" .-> API
-    CI -. "triển khai" .-> WK
+    CI["CI/CD + Deploy Identity"] -. "deploys" .-> API
+    CI -. "deploys" .-> WK
 ```
 
-Trong ví dụ này, **đường đi của một giao dịch** không kết thúc ở API. Một nguy cơ “giao dịch bị thực thi hai lần” có thể nằm ở broker, worker, tính nguyên tử khi ghi database và cơ chế xác nhận từ payment provider. Do đó, nếu mục tiêu đánh giá liên quan tính toàn vẹn giao dịch, chỉ giới hạn vào endpoint HTTP có thể không đầy đủ.
+In this example, **a transaction's path** does not end at the API. A risk of "executing a transaction twice" may reside in the broker, worker, database write atomicity, and confirmation handling from the payment provider. Thus, if the assessment objective concerns transaction integrity, limiting scope to HTTP endpoints alone may be insufficient.
 
-Đối với mỗi ranh giới, cần xác minh:
+For each boundary, verify:
 
-1. Dữ liệu hoặc quyền nào vượt qua ranh giới?
-2. Danh tính của caller được xác nhận thế nào và bởi thành phần nào?
-3. Ai kiểm tra authorization ở mức tài nguyên và nghiệp vụ?
-4. Dữ liệu có bị sửa, lặp, mất, chậm, sai thứ tự hoặc rò rỉ không?
-5. Thành phần hai bên do ai sở hữu và vận hành?
-6. Có cách quan sát, truy vết, khôi phục và kiểm chứng control không?
+1. What data or authority crosses the boundary?
+2. How is the caller's identity verified and by which component?
+3. Who enforces resource-level and business-level authorization?
+4. Can data be altered, duplicated, lost, delayed, reordered, or leaked?
+5. Who owns and operates the components on both sides?
+6. Are there ways to observe, trace, recover, and verify controls?
 
-### 7.1. Ranh giới tin cậy (*trust boundary*) là gì?
+### 7.1. What is a trust boundary?
 
-Trust boundary là nơi giả định về mức tin cậy, danh tính hoặc quyền thay đổi. Ví dụ:
+A trust boundary is where assumptions about trust level, identity, or privilege change. Examples:
 
 - Internet/client → API.
-- API → dịch vụ danh tính hoặc cơ sở dữ liệu quyền.
-- API → message broker → worker (event có thể bị phát lại hoặc sai thứ tự).
-- Workload nội bộ → payment provider ngoài tổ chức.
-- Application → hạ tầng quản trị/CI/CD và secrets.
-- Nhân sự vận hành → tài khoản có đặc quyền production.
-- Primary storage → backup hoặc log storage ở vùng/trust domain khác.
+- API → identity service or authorization database.
+- API → message broker → worker (events can be replayed or reordered).
+- Internal workload → external payment provider.
+- Application → administrative/CI/CD infrastructure and secrets.
+- Operations staff → privileged production accounts.
+- Primary storage → backup or log storage in another zone/trust domain.
 
-**“Mạng nội bộ” không tự động là vùng tin cậy duy nhất.** Một tài khoản workload bị chiếm hoặc permission bị cấu hình sai có thể vượt qua nhiều ranh giới.
+**The "internal network" is not automatically a single trust zone.** A compromised workload identity or misconfigured permission can cross multiple boundaries.
 
-## 8. Xác định phạm vi tài sản và mức tác động
+## 8. Scoping assets and impact levels
 
-Nên bắt đầu bằng **tài sản mang giá trị nghiệp vụ**, sau đó xác định tài sản hỗ trợ và quan hệ phụ thuộc. Nếu đánh giá API chuyển tiền:
+Start with **business-value assets**, then identify supporting assets and dependencies. When assessing a transfer API:
 
-| Tài sản/mục tiêu | Vì sao đưa vào phạm vi? | Thuộc tính ưu tiên |
+| Asset/objective | Why include in scope? | Priority attribute |
 | --- | --- | --- |
-| Tính đúng đắn của giao dịch | Chuyển sai đối tượng, sai số tiền hoặc lặp gây thiệt hại | Toàn vẹn |
-| Dữ liệu người dùng/tài khoản | Lộ thông tin nhạy cảm, truy cập xuyên tài khoản | Bí mật, toàn vẹn |
-| Khả năng thực hiện giao dịch | Mất kết nối hoặc sự cố xử lý kéo dài ảnh hưởng kinh doanh | Sẵn sàng |
-| Identity và authorization | Sai xác thực hoặc phân quyền có thể cho phép lệnh trái phép | Bí mật, toàn vẹn |
-| Worker, broker, database | Xử lý bất đồng bộ và trạng thái giao dịch | Toàn vẹn, sẵn sàng |
-| Khóa, service credentials | Quyền mạnh có thể ảnh hưởng nhiều thành phần | Bí mật, toàn vẹn |
-| Audit log, kết quả kiểm thử | Điều tra và kết luận assurance phụ thuộc tính đáng tin của hiện vật | Toàn vẹn, khả dụng |
-| CI/CD và artifact registry | Bản build giả hoặc quyền triển khai bị lạm dụng | Toàn vẹn, sẵn sàng |
+| Transaction correctness | Wrong recipient, wrong amount, or duplication causes direct loss | Integrity |
+| User/account data | Sensitive data exposure, cross-account access | Confidentiality, integrity |
+| Ability to execute transactions | Outages or prolonged processing failures hurt business | Availability |
+| Identity and authorization | Broken authN/authZ can allow unauthorized orders | Confidentiality, integrity |
+| Worker, broker, database | Asynchronous processing and transaction state | Integrity, availability |
+| Keys, service credentials | Broad privileges can affect multiple components | Confidentiality, integrity |
+| Audit logs, test results | Investigations and assurance conclusions rely on artifact trustworthiness | Integrity, availability |
+| CI/CD and artifact registry | Forged builds or abused deployment permissions | Integrity, availability |
 
-Không nhất thiết kiểm thử sâu mọi tài sản trong một đợt đánh giá. Nhưng cần biết tài sản trọng yếu nào **đã có đánh giá khác đủ tin cậy**, tài sản nào thiếu bằng chứng và rủi ro nào không thể kết luận nếu chưa mở rộng phạm vi.
+Not every asset needs deep testing in a single assessment cycle. However, you must know which critical assets **already have trustworthy assessments**, which lack evidence, and which risks cannot be concluded without expanding scope.
 
-### 8.1. Data classification và vòng đời dữ liệu
+### 8.1. Data classification and data lifecycle
 
-Phạm vi phải bao quát các nơi dữ liệu nhạy cảm thực sự xuất hiện, không chỉ nơi lưu chính:
+Scope must cover everywhere sensitive data actually appears, not just primary storage:
 
-- Input và API request/response.
-- Database chính, replica, cache, search index, object storage.
-- Broker, event payload, dead-letter queue, batch export.
-- Log, trace, telemetry, crash dump và dữ liệu trong công cụ hỗ trợ.
-- Backup, snapshot, bản sao khôi phục và dữ liệu thử.
-- Luồng chia sẻ bên thứ ba, công cụ phân tích và hệ thống nhân sự thao tác.
-- Giai đoạn lưu giữ, xóa, thu hồi quyền và ngừng dịch vụ.
+- Inputs and API requests/responses.
+- Primary databases, replicas, caches, search indices, object storage.
+- Brokers, event payloads, dead-letter queues, batch exports.
+- Logs, traces, telemetry, crash dumps, and data in support tools.
+- Backups, snapshots, recovery copies, and test data.
+- Third-party sharing flows, analytics tools, and staff-operated systems.
+- Retention, deletion, permission revocation, and decommissioning stages.
 
-Nếu kết luận về **bí mật dữ liệu khách hàng**, kiểm tra database chính mà bỏ qua bản sao trong log hoặc export có thể khiến phạm vi không tương xứng mục tiêu.
+If concluding on **customer data confidentiality**, checking the primary database while ignoring copies in logs or exports can make the scope disproportionate to the objective.
 
-## 9. Xác định phạm vi danh tính, vai trò và đặc quyền
+## 9. Scoping identities, roles, and privileges
 
-Tài sản kỹ thuật không thể được đánh giá rủi ro đầy đủ nếu bỏ qua **ai có khả năng tác động lên nó**.
+Technical assets cannot be fully risk-assessed while ignoring **who can act upon them**.
 
-Cần nhận diện các nhóm chủ thể:
+Identify subject groups:
 
-| Nhóm | Ví dụ | Vì sao quan trọng? |
+| Group | Example | Why does it matter? |
 | --- | --- | --- |
-| Người dùng hợp lệ | Chủ tài khoản, người được ủy quyền | Rủi ro phân quyền theo từng đối tượng |
-| Người dùng khác quyền | Người dùng B thử dữ liệu của A, tenant X thử tenant Y | BOLA/IDOR, cross-tenant access |
-| Nhân sự hỗ trợ | Customer support, operator | Quyền vượt nhu cầu, truy cập dữ liệu nhạy cảm |
-| Quản trị viên | Cloud admin, DB admin, release approver | Blast radius lớn, separation of duties |
-| Service/workload identity | API service account, worker identity | Khả năng gọi dịch vụ, đọc secret, thao tác dữ liệu |
-| Danh tính tạm thời | CI/CD job token, emergency break-glass | Rủi ro lộ token, thiếu thời hạn và audit |
-| Bên thứ ba | Provider API key, webhook sender | Xác thực, nguồn gốc và quyền theo hợp đồng |
+| Legitimate users | Account owners, delegated users | Object-level authorization risk |
+| Users with different permissions | User B tries A's data, tenant X tries tenant Y | BOLA/IDOR, cross-tenant access |
+| Support staff | Customer support, operators | Excessive privileges, access to sensitive data |
+| Administrators | Cloud admins, DB admins, release approvers | Large blast radius, separation of duties |
+| Service/workload identities | API service accounts, worker identities | Ability to call services, read secrets, modify data |
+| Ephemeral identities | CI/CD job tokens, emergency break-glass | Token leakage risk, missing expiry and audit |
+| Third parties | Provider API keys, webhook senders | Authentication, provenance, and contractual rights |
 
-Điều kiện đánh giá cần ghi rõ **role matrix, tenant, quyền, thời điểm, tình trạng token/secret**, nhất là khi kiểm thử authorization. Kiểm thử thất bại do token hết hạn không chứng minh được control phân quyền theo tài nguyên.
+Assessment conditions must specify the **role matrix, tenant, permissions, timestamp, and token/secret status**, especially when testing authorization. A test failing due to an expired token proves nothing about resource-level authorization controls.
 
-Đối với tài khoản đặc quyền, phạm vi có thể cần review IAM, tách nhiệm vụ, cấp/thu hồi quyền, logging và hành vi khi danh tính bị xâm phạm. Các biện pháp thử nghiệm có tác động phải được thực hiện trong phạm vi được cấp phép và môi trường phù hợp.
+For privileged accounts, scope may require IAM review, separation of duties, provisioning/revocation, logging, and behavior under identity compromise. Disruptive testing measures must remain within authorized scope and appropriate environments.
 
-## 10. Phạm vi môi trường, phiên bản và thời gian
+## 10. Environment, version, and time scope
 
-Kết luận đánh giá chỉ có giá trị khi người đọc biết **nó mô tả trạng thái nào**.
+Assessment conclusions are only valid when readers know **which state they describe**.
 
-| Thành phần mô tả | Ví dụ cần ghi | Lý do |
+| Descriptive element | Example to record | Reason |
 | --- | --- | --- |
-| Phiên bản ứng dụng | Git commit, build ID, image digest, release candidate | Phân biệt code đã thử và code đang chạy |
-| Cấu hình | IAM policy, network rules, secrets provider, feature flags | Cùng code nhưng quyền/luồng có thể khác |
-| Môi trường | Staging, production, canary, DR | Kiểm thử staging không tự chứng minh production giống hệt |
-| Cloud/account/region | Account và region triển khai, vùng dữ liệu | Khác biệt mạng, trách nhiệm, phụ thuộc |
-| Tenant/dữ liệu | Tenant test và bộ dữ liệu giả lập | Ảnh hưởng độ bao phủ cross-tenant và trường hợp biên |
-| Thời điểm thu thập | Ngày chạy test, ngày chụp cấu hình, kỳ audit | Bằng chứng có thể hết hiệu lực sau thay đổi |
-| Thời hạn dự báo rủi ro | Chu kỳ release/đánh giá và mốc kiểm tra lại | Hậu quả và xác suất có thể thay đổi |
-| Điều kiện vận hành | Bình thường, peak load, mất provider, failover | Một control có thể hỏng chỉ trong trường hợp lỗi |
+| Application version | Git commit, build ID, image digest, release candidate | Distinguishes tested code from running code |
+| Configuration | IAM policies, network rules, secrets provider, feature flags | Same code can have different permissions/flows |
+| Environment | Staging, production, canary, DR | Staging tests do not prove production is identical |
+| Cloud/account/region | Deployment account and region, data residency zone | Differences in network, responsibility, dependencies |
+| Tenant/data | Test tenants and simulated datasets | Affects cross-tenant and edge-case coverage |
+| Collection timestamp | Test run date, config snapshot date, audit window | Evidence can become stale after changes |
+| Risk forecast horizon | Release/assessment cycle and reassessment milestone | Consequences and probabilities can change |
+| Operating conditions | Normal, peak load, provider outage, failover | A control may fail only under error conditions |
 
-Một mẫu phát biểu giới hạn có trách nhiệm:
+An example of a responsible limitation statement:
 
-> Kiểm thử phân quyền được thực hiện trên release candidate v2.4, môi trường staging có cấu hình IAM tương đương theo danh sách đối chiếu đã lưu; chưa kiểm thử quyền truy cập đặc quyền ở production. Kết luận về production phụ thuộc vào kết quả so sánh cấu hình và bằng chứng triển khai bản build tương ứng.
+> Authorization testing was performed on release candidate v2.4 in a staging environment with equivalent IAM configurations per the recorded comparison checklist; privileged access in production was not tested. Conclusions for production depend on configuration comparison results and deployment evidence for the matching build.
 
-Đây là mô tả mức độ chắc chắn của kết luận, không phải dấu hiệu đánh giá thất bại.
+This describes the conclusion's degree of certainty, not a sign of a failed assessment.
 
-## 11. Thành phần bên thứ ba: ngoài quyền kiểm soát vẫn trong bức tranh rủi ro
+## 11. Third-party components: outside control, still in the risk picture
 
-Khi hệ thống dựa vào Identity Provider, cloud managed service, payment provider hoặc SaaS, cần phân biệt **phạm vi rủi ro** và **phạm vi có thể kiểm tra trực tiếp**.
+When a system relies on an Identity Provider, cloud managed service, payment provider, or SaaS, distinguish **risk scope** from **direct testing scope**.
 
-Ví dụ với payment provider:
+Example with a payment provider:
 
-- **Trong phạm vi phân tích rủi ro:** tác động nếu provider gián đoạn, phản hồi không xác định, xử lý giao dịch trùng, bị chiếm API credentials hoặc làm lộ dữ liệu được gửi.
-- **Có thể kiểm chứng từ phía mình:** xác thực kết nối, quyền API key, giới hạn dữ liệu chia sẻ, timeout, retry, idempotency và đối soát.
-- **Bằng chứng cần từ provider nếu áp dụng:** chính sách xử lý sự cố, mô tả nghĩa vụ kiểm soát, báo cáo kiểm toán/chứng nhận có phạm vi liên quan, hợp đồng hoặc kết quả kiểm tra kết nối.
-- **Ngoài quyền pentest trực tiếp:** hệ thống nội bộ của provider nếu chưa được phép.
-- **Giới hạn phải ghi nhận:** các controls của provider không có bằng chứng hoặc bằng chứng không đại diện cho luồng tích hợp cụ thể.
+- **Within risk analysis scope:** impact if the provider suffers an outage, returns ambiguous responses, duplicates transactions, suffers API credential compromise, or exposes transmitted data.
+- **Verifiable from our side:** connection authentication, API key scopes, limiting shared data, timeouts, retries, idempotency, and reconciliation.
+- **Evidence needed from provider where applicable:** incident handling policy, control responsibility descriptions, audit/certification reports with relevant scope, contracts, or connectivity test results.
+- **Outside direct pentest authority:** the provider's internal systems unless authorized.
+- **Limitations to record:** provider controls lacking evidence or evidence that does not represent the specific integration flow.
 
-Không được ghi “provider ngoài scope” rồi ngầm xem mọi rủi ro của phụ thuộc là bằng không. Nếu thiếu chứng cứ, có thể chọn **kiểm soát bù trừ ở phía mình**, đàm phán bằng chứng hợp lệ hoặc đưa rủi ro còn lại đến đúng người có thẩm quyền.
+Never write "provider out of scope" and implicitly treat all dependency risks as zero. Where evidence is lacking, choose **compensating controls on your side**, negotiate valid evidence, or escalate residual risk to the proper authority.
 
-## 12. Ghi nhận phần bao gồm, loại trừ, giả định và giới hạn
+## 12. Documenting inclusions, exclusions, assumptions, and limitations
 
-Bốn khái niệm nên tách rõ:
+Four concepts should be kept distinct:
 
-- **Included:** đối tượng được đánh giá và phương pháp dự kiến.
-- **Excluded:** đối tượng chủ động không đưa vào hoạt động đánh giá này, cùng lý do và người phê duyệt.
-- **Assumptions:** điều kiện được giả định đúng để thực hiện phân tích, kèm cách xác minh hoặc tác động nếu giả định sai.
-- **Limitations/unknowns:** hạn chế quyền, dữ liệu, thời gian, môi trường hoặc bằng chứng khiến kết luận có độ chắc chắn thấp hơn.
+- **Included:** objects being assessed and planned methods.
+- **Excluded:** objects deliberately omitted from this assessment activity, with rationale and approver.
+- **Assumptions:** conditions assumed true to perform the analysis, with verification method or impact if false.
+- **Limitations/unknowns:** constraints on access, data, time, environment, or evidence that lower conclusion certainty.
 
-Ví dụ:
+Examples:
 
-| Loại | Mô tả | Hành động với rủi ro |
+| Category | Description | Risk action |
 | --- | --- | --- |
-| Included | Transfer API, worker, DB, broker trong luồng tạo lịch chuyển tiền | Threat modeling, control review và test liên quan |
-| Included | IAM và CI/CD ảnh hưởng quyền triển khai release candidate | Review đặc quyền, bằng chứng đường deploy |
-| Excluded from direct test | API nội bộ của payment provider | Đánh giá phụ thuộc và evidence/hợp đồng; không thực hiện pentest trái phép |
-| Excluded with reason | Trang marketing độc lập, không chia sẻ identity/dữ liệu/tài nguyên với luồng thanh toán | Ghi lý do và kiểm chứng giả định độc lập |
-| Assumption | Worker chỉ nhận event từ producer được xác thực | Kiểm tra policy ở broker, service identities và quyền publish |
-| Limitation | Không có quyền kiểm tra toàn bộ production logs | Dùng dữ liệu thử có kiểm soát và nêu rõ phần không thể kết luận |
-| Unknown | Chưa xác minh các service account cũ có truy cập DB không | Giao owner, hạn rà soát IAM và cân nhắc mở rộng scope |
+| Included | Transfer API, worker, DB, broker in scheduled transfer creation flow | Threat modeling, control review, and relevant tests |
+| Included | IAM and CI/CD affecting release candidate deployment permissions | Privilege review, deployment path evidence |
+| Excluded from direct test | Payment provider internal APIs | Assess dependency and third-party evidence/contracts; no unauthorized pentesting |
+| Excluded with reason | Standalone marketing site sharing no identity/data/resources with payment flow | Record rationale and verify independence assumption |
+| Assumption | Worker only receives events from authenticated producers | Check broker policies, service identities, and publish permissions |
+| Limitation | No access to inspect all production logs | Use controlled test data and state what cannot be concluded |
+| Unknown | Unverified whether legacy service accounts still access the DB | Assign owner, IAM review deadline, consider expanding scope |
 
-**Không được dùng một dòng “out of scope” để xóa nghĩa vụ xử lý rủi ro trọng yếu.** Nếu một thành phần không được kiểm tra trong đợt này nhưng quyết định phụ thuộc vào nó, phải liên kết tới bằng chứng/đánh giá khác hoặc đưa ra rủi ro chưa được chứng minh.
+**Never use an "out of scope" line to erase accountability for critical risks.** If a component is untested in this round yet decisions depend on it, link to other evidence/assessments or surface the unverified risk.
 
-## 13. Lựa chọn độ sâu đánh giá theo mức rủi ro
+## 13. Selecting assessment depth proportionate to risk
 
-Phạm vi trả lời **đánh giá cái gì**; độ sâu trả lời **đánh giá kỹ đến đâu**.
+Scope answers **what to assess**; depth answers **how thoroughly to assess**.
 
-Một cách tổ chức theo rủi ro:
+One risk-based organization approach:
 
-| Đối tượng/kịch bản | Mức quan tâm | Cách đánh giá gợi ý |
+| Target/scenario | Concern level | Suggested assessment approach |
 | --- | --- | --- |
-| Giao dịch tài chính hoặc thay đổi quyền đặc biệt | Hậu quả toàn vẹn cao | Threat model chi tiết, review thiết kế, negative tests, kiểm thử concurrency/failure, independent review khi cần |
-| Tài khoản quản trị và production deploy credential | Blast radius cao | IAM review, kiểm tra separation of duties, nguồn gốc build và audit trail |
-| Lưu trữ dữ liệu nhạy cảm | Hậu quả lộ dữ liệu cao | Data flow, access policy, key management, backup/log exposure review |
-| Giao diện dữ liệu công khai, tác động thấp | Rủi ro có thể thấp hơn | Baseline security checks và thay đổi theo mức phơi nhiễm |
-| Nhà cung cấp quan trọng | Phụ thuộc ngoài quyền kiểm soát | Contract/evidence review, failure scenarios, contingency và operational tests |
-| Control cảnh báo và phục hồi | Hậu quả khi phát hiện chậm hoặc không phục hồi | Mô phỏng tín hiệu, tabletop, restore exercise theo yêu cầu |
+| Financial transactions or privilege changes | High integrity consequence | Detailed threat model, design review, negative tests, concurrency/failure testing, independent review where needed |
+| Admin accounts and production deploy credentials | High blast radius | IAM review, separation of duties checks, build provenance, and audit trail |
+| Sensitive data storage | High data-exposure consequence | Data flow, access policy, key management, backup/log exposure review |
+| Public data interface, low impact | Potentially lower risk | Baseline security checks and delta checks per exposure |
+| Critical vendors | External dependency beyond control | Contract/evidence review, failure scenarios, contingency, and operational tests |
+| Alerting and recovery controls | Consequence of slow detection or failed recovery | Signal simulation, tabletop, restore exercises per requirements |
 
-Các mức quan tâm trên mang tính **minh họa**. Phương pháp, thời điểm và ngưỡng phải dựa vào chính sách, bối cảnh và dữ liệu rủi ro của từng tổ chức.
+These concern levels are **illustrative**. Methods, timing, and thresholds must rely on each organization's policy, context, and risk data.
 
-### 13.1. Chiến lược “đi từ tài sản trọng yếu”
+### 13.1. "Start from critical assets" strategy
 
-Khi nguồn lực giới hạn:
+When resources are limited:
 
-1. Xác định tài sản/năng lực nghiệp vụ có hậu quả cao khi mất bí mật, toàn vẹn hoặc sẵn sàng.
-2. Theo luồng dữ liệu, quyền và phụ thuộc đến các thành phần có thể ảnh hưởng tài sản đó.
-3. Ưu tiên trust boundaries và kịch bản có khả năng vượt control hiện có.
-4. Chọn phương pháp kiểm chứng có khả năng chứng minh hoặc bác bỏ giả định quan trọng.
-5. Ghi rõ các phần chưa đủ bằng chứng; giữ owner và kế hoạch đánh giá bổ sung.
+1. Identify assets/business capabilities with severe consequences upon loss of confidentiality, integrity, or availability.
+2. Follow data flows, permissions, and dependencies to components that can affect those assets.
+3. Prioritize trust boundaries and scenarios capable of bypassing existing controls.
+4. Choose verification methods able to prove or refute critical assumptions.
+5. Clearly record areas lacking sufficient evidence; retain owners and follow-up assessment plans.
 
-**Không chỉ kiểm tra thành phần “nguy hiểm nhất” theo điểm scanner.** Một service ít lỗ hổng công khai nhưng có quyền triển khai toàn bộ production có thể là điểm rủi ro trọng yếu.
+**Do not test only the "most dangerous" component by scanner score.** A service with few public CVEs that holds deployment permissions over all of production can be a critical risk point.
 
-## 14. Phạm vi đánh giá rủi ro khác với phạm vi của từng kỹ thuật kiểm thử
+## 14. Risk assessment scope differs from individual testing technique scopes
 
-Một đợt đánh giá rủi ro có thể sử dụng nhiều nguồn bằng chứng:
+A single risk assessment round can draw from multiple evidence sources:
 
-| Hoạt động | Thường bao phủ | Không tự chứng minh được |
+| Activity | Typically covers | Cannot prove on its own |
 | --- | --- | --- |
-| Asset/data-flow review | Tài sản, ranh giới, dữ liệu, owner, dependencies | Code đang thực thi đúng control |
-| Threat modeling | Kịch bản đe dọa theo thiết kế và giả định | Mọi lỗ hổng triển khai đều đã phát hiện |
-| Source code / design review | Logic và thiết kế ở các file/luồng được xem | Cấu hình production và thao tác vận hành |
-| SAST/SCA/secret/IaC scan | Mẫu lỗi, thành phần phụ thuộc và cấu hình theo phạm vi công cụ | Authorization nghiệp vụ đúng ở mọi đường đi |
-| Dynamic/integration security tests | Hành vi chạy trong kịch bản và môi trường kiểm thử | Toàn bộ vai trò, dữ liệu, điều kiện production chưa thử |
-| Pentest theo phạm vi | Đường tấn công có thể khai thác trong thời gian kiểm thử | Không có lỗ hổng nào ngoài phạm vi/thời điểm |
-| Configuration/IAM review | Quyền và settings tại thời điểm chụp | Hành vi ứng dụng trong mọi điều kiện lỗi |
-| Audit | Mức đáp ứng tiêu chí chính sách/quy trình và mẫu bằng chứng | Kiểm thử sâu toàn bộ logic bảo mật |
-| Failure/restore exercise | Khả năng ứng phó, khôi phục trong tình huống thử | Mọi sự cố tương lai có cùng kết quả |
+| Asset/data-flow review | Assets, boundaries, data, owners, dependencies | Code correctly enforces controls |
+| Threat modeling | Design-level threat scenarios and assumptions | All implementation flaws have been found |
+| Source code / design review | Logic and design in reviewed files/flows | Production configuration and operational actions |
+| SAST/SCA/secret/IaC scan | Bug patterns, dependencies, and config within tool scope | Business authorization is correct on every path |
+| Dynamic/integration security tests | Runtime behavior under test scenarios and test environments | Untested production roles, data, and conditions |
+| Scoped pentest | Exploitable attack paths within testing window | No vulnerabilities exist outside scope/timeframe |
+| Configuration/IAM review | Permissions and settings at snapshot time | Application behavior under all failure conditions |
+| Audit | Conformance to policy/process criteria and evidence samples | Deep testing of all security logic |
+| Failure/restore exercise | Response and recovery capability in tested situation | Every future incident will have the same outcome |
 
-Security assurance tổng hợp các bằng chứng này để hỗ trợ **claim về mục tiêu bảo mật**. Khi mô tả phạm vi, không nên trình bày kết quả một phương pháp như đại diện cho toàn bộ risk assessment.
+Security assurance synthesizes these pieces of evidence to support **claims about security objectives**. When describing scope, do not present one method's results as representing the entire risk assessment.
 
-## 15. Ma trận bao phủ giúp phát hiện khoảng trống phạm vi
+## 15. Coverage matrix to spot scope gaps
 
-Một ma trận đơn giản nối **tài sản → kịch bản → control → phương pháp → bằng chứng → giới hạn**:
+A simple matrix connects **asset → scenario → control → method → evidence → limitations**:
 
-| Tài sản/luồng | Kịch bản rủi ro | Control chính | Kiểm chứng dự kiến | Khoảng trống cần theo dõi |
+| Asset/flow | Risk scenario | Primary control | Planned verification | Gaps to monitor |
 | --- | --- | --- | --- | --- |
-| Người dùng → Transfer API | Người dùng B thao tác tài khoản A | Object-level AuthZ | Positive/negative tests theo role, code/path review | Có đường batch/internal bypass không? |
-| Transfer API → DB | Lệnh thay đổi trạng thái không toàn vẹn | Transaction controls | Integration tests, error/failure tests | Có đánh giá race condition không? |
-| Broker → Worker → Provider | Redelivery gây xử lý trùng | Idempotency, reconciliation | Duplicate/concurrency test, timeout simulation | Phụ thuộc hành vi xác nhận provider |
-| IdP → API | Token giả, sai issuer/audience hoặc hết hạn được chấp nhận | Token validation, key policy | AuthN negative tests, config review | Cấu hình production khác staging? |
-| CI/CD → Production | Credential bị lạm dụng deploy artifact giả | Least privilege, approvals, artifact controls | IAM/pipeline review, provenance | Token tạm hoặc break-glass bị bỏ sót? |
-| DB → Backup | Mất khả năng phục hồi sau sự cố | Backup/restore control | Restore exercise, permission review | Chưa thử với điều kiện mất khóa? |
-| API/Worker → Log | Không đủ dấu vết hoặc log lộ dữ liệu | Security event schema, masking | Log/alert checks, access review | Thời gian retention và quyền đọc? |
+| User → Transfer API | User B manipulates A's account | Object-level AuthZ | Role-based positive/negative tests, code/path review | Are there batch/internal bypass paths? |
+| Transfer API → DB | Non-atomic state-changing command | Transaction controls | Integration tests, error/failure tests | Were race conditions assessed? |
+| Broker → Worker → Provider | Redelivery causes duplicate execution | Idempotency, reconciliation | Duplicate/concurrency tests, timeout simulation | Depends on provider confirmation behavior |
+| IdP → API | Forged, wrong issuer/audience, or expired token accepted | Token validation, key policy | AuthN negative tests, config review | Does production config differ from staging? |
+| CI/CD → Production | Compromised credential deploys forged artifact | Least privilege, approvals, artifact controls | IAM/pipeline review, provenance | Overlooked ephemeral tokens or break-glass accounts? |
+| DB → Backup | Inability to recover after incident | Backup/restore control | Restore exercise, permission review | Tested under key-loss conditions? |
+| API/Worker → Log | Insufficient trail or logs leak data | Security event schema, masking | Log/alert checks, access review | Retention duration and read permissions? |
 
-Trong thực hành, các cột có thể bổ sung ID, owner, mức rủi ro, phiên bản, ngày thu thập và trạng thái. Những dòng còn **“chưa có test”**, **“không rõ owner”**, hoặc **“chưa biết production config”** phải hiển thị rõ để không tạo cảm giác đã bao phủ toàn bộ.
+In practice, columns can add ID, owner, risk level, version, collection date, and status. Rows marked **"untested,"** **"unknown owner,"** or **"unknown production config"** must remain visible so they do not create a false sense of full coverage.
 
-### 15.1. Một ví dụ về khoảng trống nguy hiểm
+### 15.1. An example of a dangerous gap
 
-Nếu nhóm chỉ thử HTTP response của API mà không kiểm tra event phát sang broker, có thể bỏ sót kịch bản:
+If the team tests only the API's HTTP response without checking events published to the broker, they may miss this scenario:
 
-1. API trả lỗi sau khi đã gửi event.
-2. Client retry vì nghĩ chưa thực hiện.
-3. Broker hoặc worker xử lý cả hai event.
-4. Đối tác thực hiện hai giao dịch dù test HTTP chỉ kiểm tra status code.
+1. The API returns an error after publishing an event.
+2. The client retries thinking it did not execute.
+3. The broker or worker processes both events.
+4. The partner executes two transactions even though HTTP tests only checked the status code.
 
-Rủi ro này tồn tại **ngoài phạm vi kiểm thử API đơn lẻ**, nhưng nằm trong phạm vi đánh giá nghiệp vụ “không chuyển tiền hai lần”. Vì vậy phải mở rộng đối tượng phân tích tới worker và đường tích hợp, hoặc công bố rõ khoảng trống làm ảnh hưởng quyết định.
+This risk exists **outside isolated API testing scope**, yet sits squarely inside the business assessment scope of "no duplicate transfers." Thus, analysis must expand to the worker and integration path, or explicitly publish the gap affecting the decision.
 
-## 16. Xây dựng Scope Statement và kế hoạch đánh giá
+## 16. Building a Scope Statement and assessment plan
 
-Một **scope statement** đủ dùng thường có những trường:
+A practical **scope statement** typically includes these fields:
 
-1. **Purpose & decision:** đánh giá phục vụ quyết định gì, các mục tiêu bảo mật nào.
-2. **System and version:** định danh sản phẩm, service, build/commit, môi trường và thời điểm.
-3. **Business processes & assets:** luồng nghiệp vụ và tài sản cốt lõi.
-4. **Included components/flows:** entry points, services, stores, identities, boundaries, third-party integrations và con người/quy trình.
-5. **Threat and risk scenarios:** kịch bản được ưu tiên và lý do.
-6. **Assessment method:** phỏng vấn, review, threat model, test, audit, bằng chứng kỳ vọng.
-7. **Exclusions/dependencies:** phần không kiểm tra trực tiếp, lý do, các nguồn bảo đảm thay thế.
-8. **Assumptions & limitations:** điều kiện áp dụng, chưa chắc chắn, quyền truy cập và giới hạn môi trường.
-9. **Stakeholders:** risk owner, service owner, assessor, security, engineering, operations, bên ngoài liên quan.
-10. **Criteria and approval:** mức rủi ro và tiêu chí chấp nhận, người phê duyệt phạm vi và các thay đổi.
-11. **Validity & triggers:** khi nào cần mở lại scope và cập nhật bằng chứng.
-12. **Output:** risk register, traceability matrix, findings, assurance conclusions và hồ sơ quyết định.
+1. **Purpose & decision:** which decision and security objectives the assessment supports.
+2. **System and version:** product identifier, service, build/commit, environment, and timestamp.
+3. **Business processes & assets:** core business flows and assets.
+4. **Included components/flows:** entry points, services, stores, identities, boundaries, third-party integrations, and people/processes.
+5. **Threat and risk scenarios:** prioritized scenarios and rationale.
+6. **Assessment method:** interviews, reviews, threat model, tests, audits, expected evidence.
+7. **Exclusions/dependencies:** parts not directly tested, rationale, alternative assurance sources.
+8. **Assumptions & limitations:** applicability conditions, uncertainties, access and environment limits.
+9. **Stakeholders:** risk owner, service owner, assessor, security, engineering, operations, relevant external parties.
+10. **Criteria and approval:** risk ratings and acceptance criteria, approvers for scope and scope changes.
+11. **Validity & triggers:** when to reopen scope and refresh evidence.
+12. **Output:** risk register, traceability matrix, findings, assurance conclusions, and decision record.
 
-### 16.1. Mẫu YAML scope statement
+### 16.1. YAML scope statement template
 
-Đoạn YAML dưới đây chỉ là **ví dụ minh họa**, không phải scope đã được phê duyệt cho hệ thống thực:
+The YAML below is an **illustrative example**, not an approved scope for a real system:
 
 ```yaml
 assessment_id: RA-TRANSFER-EXAMPLE
 service: transfer-platform
-purpose: "Đánh giá rủi ro trước khi phát hành chuyển tiền định kỳ"
-decision: "Release go/no-go theo tiêu chí rủi ro của tổ chức"
+purpose: "Pre-release risk assessment for scheduled transfers"
+decision: "Release go/no-go per organization risk criteria"
 
 target:
   release: "<build-or-commit-id>"
@@ -384,55 +384,55 @@ target:
   production_equivalence: "<documented-differences>"
 
 business_scope:
-  - "Tạo, sửa, hủy lịch chuyển tiền"
-  - "Thực thi lệnh theo lịch, đối soát và theo dõi kết quả"
+  - "Create, edit, cancel scheduled transfers"
+  - "Execute scheduled orders, reconcile, and track outcomes"
 
 protected_assets:
-  - "Tính toàn vẹn và tính đúng đắn giao dịch"
-  - "Dữ liệu người dùng và tài khoản"
-  - "Khả năng truy vết và phục hồi"
+  - "Transaction integrity and correctness"
+  - "User and account data"
+  - "Traceability and recoverability"
 
 included:
   components:
-    - "API Gateway và Transfer API"
-    - "Transaction DB, broker và worker"
+    - "API Gateway and Transfer API"
+    - "Transaction DB, broker, and worker"
     - "Identity/authorization configuration"
-    - "Tài khoản triển khai và quyền runtime có liên quan"
-    - "Logging, backup và luồng khôi phục liên quan"
+    - "Relevant deployment accounts and runtime permissions"
+    - "Related logging, backups, and recovery flows"
   trust_boundaries:
     - "Client -> API"
     - "API -> DB/Broker -> Worker"
     - "Worker -> Payment Provider"
   identities:
-    - "Người dùng có và không có quyền"
-    - "Service/workload identity"
-    - "Admin/release identity liên quan"
+    - "Authorized and unauthorized users"
+    - "Service/workload identities"
+    - "Relevant admin/release identities"
 
 risks_in_focus:
-  - "R-AUTHZ: giao dịch trái quyền"
-  - "R-IDEMP: thực hiện giao dịch lặp"
-  - "R-AUDIT: thiếu khả năng điều tra"
-  - "R-DEPEND: phụ thuộc provider lỗi hoặc thay đổi"
+  - "R-AUTHZ: unauthorized transaction"
+  - "R-IDEMP: duplicate transaction execution"
+  - "R-AUDIT: lack of investigation capability"
+  - "R-DEPEND: provider failure or breaking change"
 
 exclusions_from_direct_testing:
-  - item: "Hệ thống nội bộ Payment Provider"
-    reason: "Không thuộc quyền kiểm thử của tổ chức"
-    risk_handling: "Đánh giá luồng tích hợp, hợp đồng và bằng chứng bên thứ ba"
+  - item: "Payment Provider internal systems"
+    reason: "Outside organization's testing authority"
+    risk_handling: "Assess integration flow, contracts, and third-party evidence"
 
 assumptions:
-  - statement: "Cấu hình IAM staging tương đương các điểm có ảnh hưởng tới production"
+  - statement: "Staging IAM config matches production on impactful points"
     validation: "<configuration-diff-evidence>"
     owner: "<team>"
 
 limitations:
-  - "Chưa có kết quả thử một số kịch bản lỗi hạ tầng đồng thời"
+  - "Concurrent infrastructure failure scenarios not yet tested"
 
 methods:
-  - "Threat modeling và architecture review"
+  - "Threat modeling and architecture review"
   - "IAM/configuration review"
-  - "Negative authorization và integration tests"
+  - "Negative authorization and integration tests"
   - "Retry/concurrency/failure testing"
-  - "Review security event và audit trail"
+  - "Security event and audit trail review"
 
 stakeholders:
   service_owner: "<role-or-team>"
@@ -453,236 +453,236 @@ approval:
   status: pending
 
 reassessment_triggers:
-  - "Thay đổi cơ chế AuthN/AuthZ hoặc luồng dữ liệu"
-  - "Thêm API/worker/nhà cung cấp ảnh hưởng giao dịch"
-  - "Phát hiện mới, sự cố hoặc thay đổi production quan trọng"
+  - "Changes to AuthN/AuthZ mechanisms or data flows"
+  - "New API/worker/provider affecting transactions"
+  - "New findings, incidents, or major production changes"
 ```
 
-Khi sử dụng trong dự án thật, cần liên kết tới tài liệu và hiện vật có thẩm quyền, tránh dùng YAML như bằng chứng tự thân rằng việc kiểm thử đã diễn ra.
+In real projects, link to authoritative documents and artifacts, avoiding treating the YAML itself as proof that testing occurred.
 
-## 17. Quy trình xác định phạm vi theo từng bước
+## 17. Step-by-step scoping process
 
-Một quy trình có thể lặp lại:
+A repeatable workflow:
 
 ```mermaid
 flowchart TD
-    A["1. Xác định quyết định và mục tiêu bảo mật"] --> B["2. Nhận diện tài sản, owner, tác động nghiệp vụ"]
-    B --> C["3. Vẽ thành phần, data flow và trust boundaries"]
-    C --> D["4. Nhận diện đe dọa, thay đổi và phụ thuộc"]
-    D --> E["5. Chọn đối tượng/độ sâu dựa trên rủi ro"]
-    E --> F["6. Ghi included, excluded, assumptions, limitations"]
-    F --> G{"Phạm vi đủ để hỗ trợ quyết định?"}
-    G -- "Chưa" --> H["Bổ sung đánh giá hoặc nêu rủi ro chưa có bằng chứng"]
+    A["1. Define decision and security objectives"] --> B["2. Identify assets, owners, business impact"]
+    B --> C["3. Map components, data flows, and trust boundaries"]
+    C --> D["4. Identify threats, changes, and dependencies"]
+    D --> E["5. Select targets/depth based on risk"]
+    E --> F["6. Record included, excluded, assumptions, limitations"]
+    F --> G{"Is scope sufficient to support the decision?"}
+    G -- "Not yet" --> H["Add assessment or surface unevidenced risk"]
     H --> E
-    G -- "Đủ cơ sở" --> I["7. Chốt scope, owner, tiêu chí, bằng chứng cần có"]
-    I --> J["8. Thực hiện, ghi kết quả và residual risks"]
-    J --> K["9. Phê duyệt/khắc phục/đánh giá lại khi thay đổi"]
+    G -- "Sufficient basis" --> I["7. Lock scope, owners, criteria, required evidence"]
+    I --> J["8. Execute, record results, and residual risks"]
+    J --> K["9. Approve/remediate/reassess on change"]
 ```
 
-### Bước 1 — Đặt mục tiêu và ngưỡng quyết định
+### Step 1 — Set objectives and decision thresholds
 
-Làm rõ tài sản nào phải đáp ứng mục tiêu gì và risk owner cần quyết định ra sao. Ví dụ, “phát hành chuyển tiền định kỳ có được chấp nhận khi còn rủi ro xử lý lặp không?” là câu hỏi giúp ưu tiên đúng.
+Clarify which assets must meet which objectives and what decision the risk owner must make. For example, "is releasing scheduled transfers acceptable while duplicate-processing risk remains?" helps prioritize properly.
 
-### Bước 2 — Lập ranh giới nghiệp vụ và kỹ thuật
+### Step 2 — Draw business and technical boundaries
 
-Dùng sơ đồ và inventory; xác minh với product, engineering, platform, security và operations. Đừng bỏ qua các trường hợp không có giao diện người dùng: batch, event, recovery, admin.
+Use diagrams and inventories; verify with product, engineering, platform, security, and operations. Do not overlook non-UI paths: batch jobs, events, recovery, admin interfaces.
 
-### Bước 3 — Nhận diện kịch bản và nguyên nhân gây tác động
+### Step 3 — Identify scenarios and impact causes
 
-Xem các sự kiện cố ý và vô ý, từ hacker, người dùng hợp lệ bị lạm quyền tới cấu hình sai, phụ thuộc lỗi, thao tác vận hành và supply chain.
+Consider both intentional and unintentional events—from attackers and abused legitimate users to misconfiguration, failing dependencies, operational mistakes, and supply chain issues.
 
-### Bước 4 — Quyết định độ sâu
+### Step 4 — Decide depth
 
-Ưu tiên những luồng chứa tài sản quan trọng hoặc ranh giới có khả năng thất bại nghiêm trọng. Cần chọn bằng chứng đủ để kiểm tra **những giả định nguy hiểm**, không chỉ các chức năng dễ test.
+Prioritize flows carrying critical assets or boundaries with severe failure consequences. Choose evidence strong enough to test **dangerous assumptions**, not just easy-to-test features.
 
-### Bước 5 — Công bố giới hạn và xử lý phụ thuộc
+### Step 5 — Publish limitations and handle dependencies
 
-Ghi phần chưa đủ dữ liệu, vì sao và ảnh hưởng tới kết luận; nếu có cách đánh giá gián tiếp thì mô tả cơ sở và giới hạn của cách đó.
+Document areas with insufficient data, why, and their effect on conclusions; if indirect assessment is used, describe its basis and limits.
 
-### Bước 6 — Chốt scope và thực thi có kiểm soát
+### Step 6 — Lock scope and execute under control
 
-Thống nhất người phê duyệt phạm vi, risk owners, testers, thời hạn và version. Trong lúc làm, khi phát hiện đường đi mới, phải cho phép **cập nhật scope có dấu vết**, không cố giữ một phạm vi lỗi thời.
+Agree on scope approver, risk owners, testers, deadlines, and version. During execution, if new paths surface, allow **tracked scope updates** rather than clinging to an outdated scope.
 
-### Bước 7 — Đối chiếu bằng chứng với phạm vi và quyết định
+### Step 7 — Reconcile evidence with scope and decisions
 
-Sau khi kiểm thử/review, lập danh sách những rủi ro có bằng chứng, những phát hiện tồn đọng, những chỗ không đủ bằng chứng và residual risks. Phạm vi thực tế có thể hẹp hơn kế hoạch; kết luận phải dựa trên **việc đã làm**, không dựa vào danh sách dự kiến.
+After testing/review, list risks with evidence, open findings, areas lacking evidence, and residual risks. Actual scope may end up narrower than planned; conclusions must reflect **work actually performed**, not the planned checklist.
 
-## 18. Phân công trách nhiệm đối với phạm vi
+## 18. Accountability for scope
 
-Phân quyền rõ tránh hai tình huống: assessor tự mở rộng kiểm tra ngoài quyền hoặc service owner thu hẹp phạm vi nhằm bỏ qua phát hiện khó xử lý.
+Clear accountability avoids two pitfalls: assessors expanding testing beyond authority, or service owners shrinking scope to skip difficult findings.
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibility |
 | --- | --- |
-| Business/Service Owner | Xác định mục tiêu, quy trình và tài sản trọng yếu; cung cấp phạm vi nghiệp vụ |
-| Risk Owner | Chịu trách nhiệm quyết định về rủi ro và thẩm quyền chấp nhận; đánh giá tác động của phần bị loại trừ |
-| Security Architect | Xác định trust boundaries, dependency graph, requirements và những assumptions cần kiểm tra |
-| AppSec/Security Assessor | Tư vấn tính đầy đủ của phạm vi theo đe dọa, phương pháp kiểm chứng và giới hạn bằng chứng |
-| Engineering Lead | Cung cấp sơ đồ hệ thống thực, code/deployment boundaries, luồng API/batch/event |
-| Platform/SRE | Cung cấp IAM, cấu hình production, vận hành, backup/logging, biến đổi môi trường |
-| Compliance/Legal/Procurement | Làm rõ nghĩa vụ dữ liệu, hợp đồng và giới hạn kiểm tra nhà cung cấp |
-| Audit/Independent Reviewer | Kiểm tra cách scope được xác định, giới hạn và kết luận có trung thực, phù hợp tiêu chí không |
+| Business/Service Owner | Defines objectives, processes, and critical assets; provides business scope |
+| Risk Owner | Accountable for risk decisions and acceptance authority; evaluates impact of excluded areas |
+| Security Architect | Defines trust boundaries, dependency graph, requirements, and assumptions needing checks |
+| AppSec/Security Assessor | Advises on threat-based scope sufficiency, verification methods, and evidence limits |
+| Engineering Lead | Provides actual system diagrams, code/deployment boundaries, API/batch/event flows |
+| Platform/SRE | Provides IAM, production configuration, operations, backup/logging, environment deltas |
+| Compliance/Legal/Procurement | Clarifies data obligations, contracts, and vendor testing restrictions |
+| Audit/Independent Reviewer | Verifies how scope, limits, and conclusions were established honestly against criteria |
 
-Một cách tham chiếu RACI:
+A RACI reference:
 
-| Hoạt động | Service/Risk Owner | Security Architect | Assessor/AppSec | Engineering/SRE |
+| Activity | Service/Risk Owner | Security Architect | Assessor/AppSec | Engineering/SRE |
 | --- | --- | --- | --- | --- |
-| Nêu mục tiêu và tài sản nghiệp vụ | **A/R** | C | C | C |
-| Xác định technical boundaries và dependencies | **A** | **R** | C | **R** |
-| Chọn phương pháp và độ sâu kiểm chứng | **A** | C | **R** | C |
-| Ghi giả định, giới hạn và phần loại trừ | **A** | **R** | **R** | C |
-| Thực hiện kiểm thử và thu bằng chứng | I | C | **A/R** | **R** (phần thuộc đội) |
-| Phê duyệt rủi ro còn lại | **A/R** trong thẩm quyền | C | C | C |
-| Tái đánh giá khi hệ thống thay đổi | **A** | **R** | C | **R** |
+| State business objectives and assets | **A/R** | C | C | C |
+| Define technical boundaries and dependencies | **A** | **R** | C | **R** |
+| Select verification methods and depth | **A** | C | **R** | C |
+| Record assumptions, limits, and exclusions | **A** | **R** | **R** | C |
+| Execute tests and collect evidence | I | C | **A/R** | **R** (team scope) |
+| Approve residual risk | **A/R** within authority | C | C | C |
+| Reassess on system changes | **A** | **R** | C | **R** |
 
-Mẫu RACI này là ví dụ tổ chức; những phê duyệt thực tế phải theo chính sách và cấp thẩm quyền. Trong hệ thống rủi ro cao, có thể cần đánh giá độc lập tương xứng mức tác động.
+This RACI template is an organizational example; actual approvals must follow policy and delegated authority. High-risk systems may require independent review commensurate with impact.
 
-## 19. Case study: Phạm vi đánh giá cho API chuyển tiền định kỳ
+## 19. Case study: Assessment scope for a scheduled transfer API
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Một dịch vụ Java/Spring Boot đang xử lý chuyển tiền đơn lẻ và dự kiến thêm **chuyển tiền định kỳ**. Người dùng lập lịch qua REST API; hệ thống lưu lịch vào database, phát event qua broker, worker thực thi lệnh với payment provider. Nhóm cần đánh giá rủi ro trước release.
+A Java/Spring Boot service currently handles one-off transfers and plans to add **scheduled transfers**. Users set schedules via a REST API; the system saves schedules in a database, emits events via a broker, and workers execute commands with a payment provider. The team needs a pre-release risk assessment.
 
-### 19.2. Xác định mục tiêu và các tài sản
+### 19.2. Defining objectives and assets
 
-Mục tiêu:
+Objectives:
 
-- Chỉ người có quyền mới tạo, sửa, hủy lịch của một tài khoản.
-- Mỗi kỳ lịch không tạo tác động tài chính trùng do retry hoặc duplicate event.
-- Thao tác và trạng thái giao dịch có thể truy vết, đối soát.
-- Hệ thống có cách phục hồi hoặc giữ trạng thái an toàn khi provider không phản hồi.
+- Only authorized parties can create, modify, or cancel an account's schedule.
+- Each scheduled occurrence causes no duplicate financial effect due to retries or duplicate events.
+- Operations and transaction states are traceable and reconcilable.
+- The system can recover or preserve safe state when the provider fails to respond.
 
-Tài sản: dữ liệu lịch, quyền sử dụng tài khoản, giao dịch, khóa và secret, tính liên tục của worker, audit trail, bản build và cấu hình triển khai.
+Assets: schedule data, account permissions, transactions, keys and secrets, worker continuity, audit trail, builds, and deployment configuration.
 
-### 19.3. Chốt phần bao gồm
+### 19.3. Locking inclusions
 
-| Included | Vì sao cần đánh giá? |
+| Included | Why assess? |
 | --- | --- |
-| API tạo/sửa/hủy lịch | Nguy cơ AuthZ và input validation ở các thao tác nhạy cảm |
-| Rule và dữ liệu phân quyền tài khoản | Quyết định ai được sửa lịch của ai |
-| Database schema/transaction flow | Lưu trạng thái và chống xử lý trùng |
-| Broker, worker và duplicate handling | Event có thể lặp, chậm hoặc sai thứ tự |
-| Payment provider integration | Tác động thực khi đối tác timeout hoặc trả trạng thái không rõ |
-| Workload identities và secrets liên quan | Quyền gọi DB, broker và provider |
-| Logging, event correlation, alerting | Kiểm chứng khả năng truy vết và phản ứng |
-| CI/CD và config phát hành của các thành phần trên | Bảo đảm control trong code được triển khai đúng |
-| Backup/recovery cho dữ liệu lịch và giao dịch | Duy trì integrity/availability khi có sự cố |
+| Create/edit/cancel schedule APIs | AuthZ and input validation risks on sensitive operations |
+| Account authorization rules and data | Determines who may edit whose schedule |
+| Database schema/transaction flow | State persistence and duplicate-processing prevention |
+| Broker, worker, and duplicate handling | Events may duplicate, lag, or arrive out of order |
+| Payment provider integration | Real impact on partner timeouts or ambiguous statuses |
+| Relevant workload identities and secrets | Permissions to call DB, broker, and provider |
+| Logging, event correlation, alerting | Verifies traceability and response capability |
+| CI/CD and release config for above components | Ensures code controls deploy correctly |
+| Backup/recovery for schedule and transaction data | Preserves integrity/availability during incidents |
 
-Không cần đưa mọi hệ thống của doanh nghiệp vào review sâu; nhưng **phụ thuộc có thể ảnh hưởng mục tiêu chuyển tiền** phải được đánh giá ở mức phù hợp.
+Deep review does not need to cover every enterprise system; however, **dependencies capable of affecting transfer objectives** must be assessed appropriately.
 
-### 19.4. Giới hạn và phần loại trừ
+### 19.4. Limitations and exclusions
 
-- Không pentest hạ tầng nội bộ của payment provider vì không thuộc quyền kiểm thử; đánh giá rủi ro tích hợp, bằng chứng provider có thể cung cấp, và cơ chế kiểm soát phía mình.
-- Không review sâu chức năng CMS marketing nếu đã xác minh nó không dùng chung dữ liệu, quyền và tài nguyên ảnh hưởng luồng giao dịch.
-- Không thực hiện phá hoại production để thử failover; thực hiện ở môi trường kiểm soát phù hợp, sau đó đối chiếu sự khác biệt cấu hình và giới hạn suy luận tới production.
-- Nếu chưa kiểm thử một kịch bản đồng thời giữa broker và provider, ghi đây là **khoảng trống bảo đảm**, không tự đánh dấu pass.
+- No pentesting of the payment provider's internal infrastructure since it is outside testing authority; assess integration risks, available provider evidence, and internal controls.
+- No deep review of the marketing CMS if verified not to share data, permissions, or resources affecting transaction flows.
+- No destructive production testing for failover; run in an appropriate controlled environment, then reconcile config differences and bound inferences to production.
+- If a concurrency scenario between broker and provider has not been tested, log it as an **assurance gap**, never mark it pass.
 
-### 19.5. Ma trận kiểm chứng và quyết định
+### 19.5. Verification and decision matrix
 
-| Risk/claim | Đối tượng cần có trong phạm vi | Bằng chứng tối thiểu đề xuất | Điều gì chưa được kết luận nếu thiếu? |
+| Risk/claim | Objects needed in scope | Suggested minimum evidence | What cannot be concluded if missing? |
 | --- | --- | --- | --- |
-| R-01: chỉ tài khoản được ủy quyền sửa lịch | API, AuthZ policy, nguồn dữ liệu quyền, service path | Review thiết kế và test A/B trên release candidate | Không biết đường nội bộ/batch có bypass kiểm tra hay không |
-| R-02: không xử lý tài chính trùng | DB, broker, worker, provider integration | Test concurrency, duplicate events, timeout, đối soát | Không thể dựa vào thành công của test HTTP để chứng minh idempotency |
-| R-03: bảo vệ bí mật kết nối | Secret store, workload identity, runtime config | IAM review, config/secret checks, rotation plan | Không biết thông tin xác thực có quyền quá rộng không |
-| R-04: sự kiện được truy vết | API, worker, log pipeline, correlation | End-to-end event/log verification | Không thể khẳng định điều tra được toàn bộ chuỗi giao dịch |
-| R-05: khôi phục đúng dữ liệu | DB, backups, keys, runbook | Restore test với phạm vi và giới hạn | Không chứng minh khả năng phục hồi theo mục tiêu nghiệp vụ |
+| R-01: only authorized accounts edit schedules | API, AuthZ policy, permission data source, service paths | Design review and A/B tests on release candidate | Whether internal/batch paths bypass checks |
+| R-02: no duplicate financial processing | DB, broker, worker, provider integration | Concurrency, duplicate event, timeout, reconciliation tests | Cannot rely on HTTP test success to prove idempotency |
+| R-03: protect connection secrets | Secret store, workload identity, runtime config | IAM review, config/secret checks, rotation plan | Whether credentials hold overly broad permissions |
+| R-04: events are traceable | API, worker, log pipeline, correlation | End-to-end event/log verification | Cannot claim the full transaction chain is investigable |
+| R-05: accurate data recovery | DB, backups, keys, runbook | Restore test with scope and limitations | Does not prove recovery meets business targets |
 
-Giả sử AuthZ tests đạt nhưng concurrency test cho thấy hai worker gọi provider cùng lúc. Kết luận đúng phải là: **claim phân quyền có bằng chứng hỗ trợ trong phạm vi đã thử; claim chống xử lý trùng chưa được chứng minh**. Engineering phải khắc phục; assessor kiểm chứng lại trên build mới; risk owner đánh giá residual risk và release gate theo thẩm quyền.
+Suppose AuthZ tests pass, yet concurrency testing shows two workers calling the provider simultaneously. The accurate conclusion is: **the authorization claim has supporting evidence within tested scope; the duplicate-prevention claim is unsubstantiated**. Engineering must remediate; the assessor re-verifies on a new build; the risk owner evaluates residual risk and release gate per authority.
 
-### 19.6. Khi phạm vi thay đổi sau kiểm thử
+### 19.6. When scope changes after testing
 
-Sau khi bắt đầu đánh giá, đội phát hiện có một **job dọn lịch hết hạn** với đặc quyền sửa lịch nhưng không đi qua Transfer API. Vì job có thể tác động cùng tài sản và bypass AuthZ control, nhóm phải:
+After starting the assessment, the team discovers an **expired-schedule cleanup job** with privileges to modify schedules without going through Transfer API. Because the job affects the same assets and bypasses API AuthZ controls, the team must:
 
-1. Bổ sung job và service identity vào sơ đồ/asset list.
-2. Phân tích quyền, đầu vào và ảnh hưởng tới transaction state.
-3. Cập nhật threat scenarios, controls và test cases.
-4. Ghi lại phiên bản scope statement, thay đổi và người đồng ý.
-5. Cập nhật kết luận theo **phạm vi thực tế cuối cùng**.
+1. Add the job and service identity to diagrams and asset lists.
+2. Analyze permissions, inputs, and effects on transaction state.
+3. Update threat scenarios, controls, and test cases.
+4. Record the scope statement version, changes, and approvers.
+5. Update conclusions to reflect the **final actual scope**.
 
-Đây là ví dụ vì sao phạm vi cần ổn định để quản lý, nhưng vẫn phải có **cơ chế thay đổi khi phát hiện thông tin mới**.
+This illustrates why scope needs stability for management, yet requires a **change mechanism when new facts emerge**.
 
-## 20. Khi nào phải đánh giá lại phạm vi?
+## 20. When must scope be reassessed?
 
-Không nên sử dụng một scope statement vô thời hạn. Cần đánh giá lại khi:
+A scope statement should never remain open-ended indefinitely. Reassess when:
 
-- Có thêm nghiệp vụ, role, tenant, API, batch job, webhook hoặc luồng dữ liệu.
-- Chuyển database, broker, key manager, Identity Provider hoặc cloud account/region.
-- Dữ liệu thay đổi mức nhạy cảm, mục đích sử dụng, phương thức chia sẻ hoặc retention.
-- Thay đổi cấu hình production, IAM, network policy, security baseline, CI/CD.
-- Có CVE hoặc kỹ thuật khai thác liên quan trực tiếp tới các thành phần và trust boundaries.
-- Phát sinh sự cố, control thất bại, phát hiện audit, pentest hoặc cảnh báo quan trọng.
-- Nhà cung cấp đổi chức năng, điều khoản, SLA, quyền truy cập hoặc cách xử lý dữ liệu.
-- Phạm vi nghiệp vụ được thu hẹp, mở rộng, chuyển giao hoặc ngừng sử dụng hệ thống.
+- Adding workflows, roles, tenants, APIs, batch jobs, webhooks, or data flows.
+- Switching databases, brokers, key managers, Identity Providers, or cloud accounts/regions.
+- Data changes sensitivity, processing purpose, sharing methods, or retention.
+- Changing production configuration, IAM, network policies, security baselines, or CI/CD.
+- A CVE or exploit technique directly relates to in-scope components and trust boundaries.
+- Incidents, control failures, audit/pentest findings, or critical alerts occur.
+- Vendors change features, terms, SLAs, access permissions, or data handling.
+- Business scope narrows, expands, transfers, or the system is decommissioned.
 
-Khi đánh giá lại, không nhất thiết làm lại **mọi phép kiểm tra từ đầu**. Phân tích tác động giúp xác định những tài sản, rủi ro, controls, assumptions và bằng chứng cần bổ sung hay thực hiện lại.
+When reassessing, you do not necessarily redo **every check from scratch**. Impact analysis identifies which assets, risks, controls, assumptions, and evidence need supplementation or re-execution.
 
-Một bảng change impact:
+A change-impact table:
 
-| Thay đổi | Tác động tới phạm vi | Đánh giá/kiểm chứng lại |
+| Change | Impact on scope | Reassessment/re-verification |
 | --- | --- | --- |
-| Thêm endpoint xuất lịch sử giao dịch | Có data flow và nguy cơ lộ dữ liệu mới | Data classification, AuthZ, log/export exposure, downstream access |
-| Đổi Identity Provider | Thay cơ chế trust token và quyền | Issuer/audience, key rotation, service identity, failure handling |
-| Thêm worker chạy lịch | Có đường đi mới qua business controls | AuthZ/identity, idempotency, tracing, test concurrency |
-| Đổi payment provider | Thay phụ thuộc và ngữ nghĩa trạng thái thanh toán | Retry/idempotency/reconciliation, contract/evidence, incident handling |
-| Thêm region dự phòng | Thêm môi trường và bản sao dữ liệu | IAM, data location, encryption keys, failover/restore |
-| Tìm thấy secret bị lộ | Mức đe dọa và các tài sản liên quan thay đổi | Blast radius, access path, revocation/rotation evidence |
+| Add transaction history export endpoint | Introduces new data flow and leakage risk | Data classification, AuthZ, log/export exposure, downstream access |
+| Switch Identity Provider | Changes token trust mechanism and permissions | Issuer/audience, key rotation, service identity, failure handling |
+| Add schedule-execution worker | Adds new path past business controls | AuthZ/identity, idempotency, tracing, concurrency tests |
+| Change payment provider | Alters dependency and payment state semantics | Retry/idempotency/reconciliation, contract/evidence, incident handling |
+| Add failover region | Adds environment and data replicas | IAM, data location, encryption keys, failover/restore |
+| Exposed secret discovered | Threat level and related assets change | Blast radius, access path, revocation/rotation evidence |
 
-## 21. Các sai lầm thường gặp
+## 21. Common mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Scope chỉ là danh sách URL/IP | Bỏ qua quy trình, dữ liệu, quyền, phụ thuộc và vận hành | Bắt đầu từ mục tiêu nghiệp vụ, data flow và trust boundaries |
-| Chỉ đánh giá code nhóm sở hữu | Bỏ sót rủi ro đến từ IdP, deployment và third party | Ghi các phụ thuộc có ảnh hưởng, xác định control owner và evidence |
-| Loại trừ không có lý do | Không biết phần bị bỏ có làm sai lệch kết luận không | Ghi rationale, risk impact và thẩm quyền |
-| Chọn scope theo công cụ có sẵn | Chỉ kiểm tra điều công cụ đo được | Xác định risk scenarios trước rồi chọn phương pháp |
-| Không gắn version/môi trường | Bằng chứng cũ dùng nhầm cho hệ thống mới | Ghi commit/build, configuration, deployment, time |
-| Đánh giá staging rồi khẳng định production | Khác biệt IAM, network, secrets làm kết luận thiếu căn cứ | Đối chiếu environment parity, ghi giới hạn và kiểm tra target |
-| Giả định hệ thống nội bộ đáng tin | Bỏ sót service identities và đường truy cập ngang | Phân tích boundary cho service-to-service, worker, admin |
-| Không tính backup/log/cache là bản sao dữ liệu | Rò rỉ hoặc mất dữ liệu từ luồng phụ | Theo dõi data lifecycle và các bản sao |
-| Scope không thay đổi sau discovery | Bỏ qua job/endpoint mới phát hiện | Cơ chế thay đổi scope có version và phê duyệt |
-| Report “mọi test đều pass” mà thiếu coverage | Không biết mục tiêu quan trọng có được chứng minh | Coverage matrix, limitations và residual risk |
-| Coi kết quả kiểm thử là rủi ro đã hết | Chưa xem xác suất, hậu quả và kịch bản ngoài phạm vi | Đánh giá residual risk và ghi rõ bất định |
-| Để người không có thẩm quyền quyết định loại trừ rủi ro | Tránh né responsibility | RACI, escalation và policy về risk acceptance |
+| Scope is only a list of URLs/IPs | Misses processes, data, permissions, dependencies, and operations | Start from business objectives, data flows, and trust boundaries |
+| Assessing only team-owned code | Misses risks from IdP, deployment, and third parties | Document impactful dependencies, control owners, and evidence |
+| Excluding items without rationale | Unclear whether omissions skew conclusions | Record rationale, risk impact, and approval authority |
+| Choosing scope by available tools | Tests only what tools can measure | Define risk scenarios first, then choose methods |
+| Not tying to version/environment | Stale evidence misapplied to new systems | Record commit/build, configuration, deployment, timestamp |
+| Testing staging then claiming production | IAM, network, and secret differences undermine conclusions | Check environment parity, note limits, and verify target |
+| Assuming internal systems are trusted | Misses service identities and lateral access paths | Analyze boundaries for service-to-service, worker, admin |
+| Ignoring backups/logs/caches as data copies | Data leakage or loss via secondary paths | Track data lifecycle and all copies |
+| Static scope after discovery | Misses newly discovered jobs/endpoints | Versioned scope-change mechanism with approval |
+| Reporting "all tests pass" without coverage | Unclear if critical objectives were proven | Coverage matrix, limitations, and residual risk |
+| Treating test pass as zero risk | Ignores probability, consequences, and out-of-scope scenarios | Assess residual risk and record uncertainty |
+| Letting unauthorized parties exclude risks | Accountability evasion | RACI, escalation, and risk acceptance policy |
 
-## 22. Checklist trước khi chốt phạm vi đánh giá
+## 22. Pre-lock scope checklist
 
-- [ ] Đã xác định **quyết định cần hỗ trợ**, mục tiêu bảo mật và chủ sở hữu?
-- [ ] Đã định danh hệ thống, build/config, môi trường, thời điểm và giới hạn hiệu lực?
-- [ ] Đã xác định năng lực nghiệp vụ, dữ liệu, tài sản trọng yếu và hậu quả C/I/A?
-- [ ] Đã vẽ ranh giới hệ thống, data flow, trust boundaries và dependency graph?
-- [ ] Đã bao gồm các API, batch, worker, event, admin paths có thể ảnh hưởng mục tiêu?
-- [ ] Đã bao gồm danh tính, roles, service accounts và quyền đặc biệt liên quan?
-- [ ] Đã rà soát log, cache, backup, secrets, CI/CD và nhà cung cấp có ảnh hưởng?
-- [ ] Đã chọn threat/risk scenarios và độ sâu đánh giá dựa trên hậu quả/phơi nhiễm?
-- [ ] Đã xác định phương pháp kiểm chứng phù hợp cho từng control quan trọng?
-- [ ] Đã ghi **included, excluded, assumptions, limitations** và xử lý rủi ro từ các khoảng trống?
-- [ ] Có người phê duyệt scope và người có thẩm quyền quyết định risk acceptance?
-- [ ] Có kế hoạch thu thập evidence đủ metadata: version, environment, result, date, owner, limits?
-- [ ] Có quy trình thay đổi phạm vi khi phát hiện thành phần hoặc kịch bản mới?
-- [ ] Có trigger tái đánh giá khi sản phẩm, provider, môi trường hoặc đe dọa thay đổi?
-- [ ] Kết luận dự kiến có thể được diễn đạt đúng **phạm vi bằng chứng đã có**?
+- [ ] Defined the **decision to support**, security objectives, and owners?
+- [ ] Identified system, build/config, environment, timestamp, and validity limits?
+- [ ] Identified business capabilities, data, critical assets, and C/I/A consequences?
+- [ ] Mapped system boundaries, data flows, trust boundaries, and dependency graph?
+- [ ] Included APIs, batch jobs, workers, events, and admin paths that can affect objectives?
+- [ ] Included relevant identities, roles, service accounts, and special privileges?
+- [ ] Reviewed logs, caches, backups, secrets, CI/CD, and impactful vendors?
+- [ ] Selected threat/risk scenarios and assessment depth based on impact/exposure?
+- [ ] Selected appropriate verification methods for each critical control?
+- [ ] Documented **included, excluded, assumptions, limitations** and handled gap risks?
+- [ ] Identified scope approver and authorized risk-acceptance decision-maker?
+- [ ] Planned evidence collection with metadata: version, environment, result, date, owner, limits?
+- [ ] Established a scope-change process when new components or scenarios emerge?
+- [ ] Defined reassessment triggers for product, provider, environment, or threat changes?
+- [ ] Can planned conclusions be stated strictly within the **available evidence scope**?
 
-Checklist không phải giấy xác nhận hệ thống an toàn. Nó giúp phát hiện thiếu sót trong **kế hoạch đánh giá**, trước khi một kết luận sai được đưa vào quyết định phát hành.
+A checklist is not a safety certificate. It helps catch gaps in the **assessment plan** before a flawed conclusion enters a release decision.
 
-## 23. Bài tập vận dụng
+## 23. Practice exercises
 
-**Bài 1 — Phạm vi không đủ.** Một nhóm chỉ pentest các URL public của hệ thống chuyển tiền rồi kết luận “hệ thống thanh toán an toàn”. Hãy nêu ít nhất sáu phần cần đánh giá hoặc tuyên bố giới hạn trước khi kết luận về toàn bộ hệ thống.
+**Exercise 1 — Insufficient scope.** A team pentests only public URLs of a money transfer system and concludes "the payment system is secure." List at least six areas requiring assessment or limitation statements before concluding on the whole system.
 
-**Bài 2 — So sánh mục đích.** Thiết kế hai phạm vi khác nhau cho cùng một hệ thống: (a) review thiết kế thêm API tra cứu giao dịch; (b) đánh giá sau khi lộ production deploy credential. Giải thích tại sao phạm vi và độ sâu khác nhau.
+**Exercise 2 — Comparing purposes.** Design two distinct scopes for the same system: (a) design review for adding a transaction lookup API; (b) assessment after leaking a production deploy credential. Explain why scope and depth differ.
 
-**Bài 3 — Sơ đồ luồng.** Với một ứng dụng bán hàng có web, API, database, queue, kho và bên giao vận, hãy vẽ data flow, chỉ ra bốn trust boundaries và các phụ thuộc có thể làm đơn hàng bị sửa hoặc mất trạng thái.
+**Exercise 3 — Data-flow diagram.** For an e-commerce app with web, API, database, queue, warehouse, and shipping partner, draw the data flow, mark four trust boundaries, and identify dependencies that could alter or lose order state.
 
-**Bài 4 — Xử lý third party.** Identity Provider thuộc nhà cung cấp ngoài tổ chức không cho phép pentest. Hãy ghi một mục exclusion đúng chuẩn, nêu các rủi ro vẫn nằm trong phạm vi và bằng chứng có thể thu thập hợp pháp.
+**Exercise 4 — Handling third parties.** An external Identity Provider prohibits pentesting. Write a compliant exclusion entry, list risks remaining in scope, and describe legally collectible evidence.
 
-**Bài 5 — Ma trận bằng chứng.** Chọn ba rủi ro của chức năng chuyển tiền định kỳ: thao tác trái quyền, event lặp, log không đủ dấu vết. Lập bảng asset → risk → control → tests → evidence → limits.
+**Exercise 5 — Evidence matrix.** Select three scheduled-transfer risks: unauthorized action, duplicate event, insufficient log trail. Build an asset → risk → control → tests → evidence → limits table.
 
-**Bài 6 — Đánh giá lại.** Sau khi kiểm thử và phê duyệt release, nhóm bật một worker mới có quyền sửa lịch chuyển tiền. Hãy xác định thay đổi phạm vi, claim nào bị ảnh hưởng và tiêu chí để kiểm chứng lại.
+**Exercise 6 — Reassessment.** After testing and release approval, the team enables a new worker permitted to modify transfer schedules. Identify scope changes, affected claims, and re-verification criteria.
 
-**Bài 7 — Giả định sai.** Một nhóm ghi “staging giống production” nhưng không có bằng chứng. Hãy đề xuất cách kiểm tra các khác biệt quan trọng, cách ghi giới hạn nếu chưa thể xác minh và tác động tới quyết định.
+**Exercise 7 — False assumption.** A team writes "staging matches production" without evidence. Propose how to check critical differences, document limitations if unverifiable, and describe decision impact.
 
-**Bài 8 — Scope statement.** Viết bản phạm vi đánh giá một dịch vụ chứa dữ liệu cá nhân, nêu rõ purpose, assets, systems, environments, identities, threats, included/excluded, assumptions, methods, evidence, owners, approvals và reassessment triggers.
+**Exercise 8 — Scope statement.** Write a scope statement for a service storing personal data, stating purpose, assets, systems, environments, identities, threats, included/excluded items, assumptions, methods, evidence, owners, approvals, and reassessment triggers.
 
-## 24. Kết luận
+## 24. Conclusion
 
-**Phạm vi đánh giá** quyết định một kết quả phân tích rủi ro hoặc báo cáo kiểm thử có thể hỗ trợ **khẳng định nào** về bảo mật hệ thống. Một phạm vi tốt bắt đầu từ mục tiêu và tài sản nghiệp vụ, đi theo luồng dữ liệu, danh tính, trust boundaries và phụ thuộc, chọn độ sâu dựa trên rủi ro, công bố rõ phần loại trừ và giới hạn, rồi gắn bằng chứng với phiên bản và điều kiện đánh giá.
+**Assessment scope** determines **which claims** about system security a risk analysis or test report can support. Strong scoping starts from business objectives and assets, follows data flows, identities, trust boundaries, and dependencies, chooses risk-proportionate depth, discloses exclusions and limitations transparently, and binds evidence to specific versions and conditions.
 
-Trong chương trình **SECURITY_SECURITY_ASSURANCE**, phạm vi là mắt xích nối **mục tiêu bảo mật → tài sản → kịch bản rủi ro → yêu cầu và controls → phương pháp kiểm chứng → bằng chứng → kết luận và rủi ro còn lại**. Nếu hệ thống hoặc điều kiện đe dọa thay đổi, phạm vi và bằng chứng phải được xem xét lại. Nhờ đó tổ chức biết **điều gì đã được chứng minh, điều gì chưa được kiểm chứng và ai cần quyết định bước tiếp theo**.
+In the **SECURITY_SECURITY_ASSURANCE** program, scope links **security objectives → assets → risk scenarios → requirements and controls → verification methods → evidence → conclusions and residual risk**. Whenever the system or threat conditions change, scope and evidence must be revisited—letting the organization know **what is proven, what remains unverified, and who must decide next steps**.

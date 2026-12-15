@@ -1,131 +1,131 @@
-# Write với key mới
+# Write with New Key
 
-## 1. “Write với key mới” nghĩa là gì?
+## 1. What Does "Write with New Key" Mean?
 
-**Write với key mới** là quy tắc vận hành của **key rotation**: sau thời điểm chuyển đổi (*cutover*), các thao tác **tạo dữ liệu mật mã mới** phải dùng **khóa hoặc phiên bản khóa đã được phê duyệt cho originator use**, còn khóa cũ được giữ lại **chỉ cho mục đích đọc/xác minh dữ liệu lịch sử** khi chính sách yêu cầu.
+**Write with new key** is an operational rule of **key rotation**: after the transition point (*cutover*), operations **creating new cryptographic data** must use the **key or key version approved for originator use**, while the old key is retained **solely for reading/verifying historical data** as policy requires.
 
-Trong hệ thống mã hóa dữ liệu, `write` thường bao gồm:
+In data-encryption systems, `write` commonly includes:
 
-- Mã hóa một bản ghi, object, file hoặc message mới.
-- Mã hóa lại dữ liệu bằng **DEK mới** trong một chiến dịch migration.
-- Tạo **wrapped DEK** dưới KEK mới, nếu chính sách đang rotate KEK.
-- Phát hành một key-encrypted object mới vào queue/storage.
-- Tạo chữ ký/MAC/token mới bằng signer/MAC key đang active — tương tự về quy tắc new-use nhưng khác phép toán và cách kiểm lịch sử.
+- Encrypting a new record, object, file, or message.
+- Re-encrypting data with a **new DEK** during a migration campaign.
+- Creating a **wrapped DEK** under a new KEK, if policy is rotating the KEK.
+- Emitting a newly key-encrypted object into a queue or storage.
+- Creating new signatures/MACs/tokens using the active signer/MAC key — analogous in new-use rules though differing in operations and historical validation.
 
-Nếu ứng dụng đã chuyển từ `kek:v4` sang `kek:v5`, **mọi writer được phép hoạt động sau cutover phải ngừng Wrap/Encrypt mới dưới v4**. Tuy nhiên một backup, ciphertext hoặc wrapped DEK đã được tạo trước cutover có thể vẫn cần v4 để `Unwrap/Decrypt`. **Không tự động hủy v4**, cũng không tự đổi key ID trong envelope và xem như đã migrate.
+If an application moved from `kek:v4` to `kek:v5`, **every writer permitted to run after cutover must stop new Wrap/Encrypt operations under v4**. However, backups, ciphertexts, or wrapped DEKs created before cutover may still need v4 for `Unwrap/Decrypt`. **Do not automatically destroy v4**, and never rewrite the key ID inside envelopes pretending migration occurred.
 
-Bài thuộc chương **Cryptoperiod và rotation** của module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. Mục tiêu module là hiểu vòng đời khóa từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy**, kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và kiểm toán. Trong vòng đời đó, “write với key mới” nằm ở **ranh giới giữa quyền tạo dữ liệu mới và quyền đọc dữ liệu lịch sử**.
+This lesson belongs to the **Cryptoperiods and rotation** chapter of module `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS`. The module's goal is understanding the key lifecycle from **generation, distribution, storage, usage, and rotation to revocation and destruction**, connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing. Within that lifecycle, "write with new key" sits at the **boundary between authority to create new data and authority to read historical data**.
 
-### 1.1. Tình huống mở đầu
+### 1.1. Opening Scenario
 
-Một nền tảng SaaS lưu hóa đơn dưới dạng envelope encryption:
+A SaaS platform stores invoices using envelope encryption:
 
 ```text
-Trước cutover:
+Before cutover:
   Invoice A -> DEK_A -> wrapped under KEK v4
   Invoice B -> DEK_B -> wrapped under KEK v4
 
-Tại cutover:
+At cutover:
   New-use alias/policy: v4 -> v5
-  KEK v4: DECRYPT_ONLY cho wrapped DEK lịch sử
+  KEK v4: DECRYPT_ONLY for historical wrapped DEKs
   KEK v5: ACTIVE_FOR_NEW_USE
 
-Sau cutover:
+After cutover:
   Invoice C -> DEK_C -> wrapped under KEK v5
   Invoice D -> DEK_D -> wrapped under KEK v5
 
 Reader:
-  A, B -> v4 (nếu retention/policy cho phép)
+  A, B -> v4 (if retention/policy permits)
   C, D -> v5
 ```
 
-Đây là mô hình chuẩn **new writes use new key; historical reads use exact recorded key**. Một writer “quên cập nhật” và vẫn tạo Invoice E dưới v4 là **vi phạm rotation**, ngay cả khi dữ liệu vẫn giải mã được.
+This is the standard model: **new writes use new key; historical reads use exact recorded key**. A writer that "forgot to update" and still creates Invoice E under v4 is a **rotation violation**, even if the data still decrypts.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cryptoperiod**, **originator-usage period** và **recipient-usage period**.
-2. Xác định “key mới” ở ba cấp: **DEK**, **KEK/application key resource** và **provider-managed internal key material**.
-3. Thiết kế **write path chỉ dùng active key**, read path chọn đúng version trong envelope; không sử dụng `current` cho historical decrypt một cách mù quáng.
-4. Thực hiện cutover theo các giai đoạn **provision → read readiness → activate new write → observe → migrate → retire**.
-5. Xử lý **distributed writers**, cache, queue, delayed jobs, race conditions, config drift, multi-region và idempotent retries.
-6. Dùng **trusted key registry, KMS/HSM, IAM và business authorization** để enforce new-write policy.
-7. Hiểu khi nào **rewrap DEK** mà không re-encrypt payload, và khi nào cần **DEK mới + re-encrypt**.
-8. Viết ví dụ **Java 17** minh họa KEK v1 đã retire, KEK v2 active, dữ liệu mới dùng v2, reader vẫn mở được v1.
-9. Thiết lập **audit, metrics, alert, rollback/incident và DR tests** để chứng minh cutover đã thực sự xảy ra.
-10. Dùng ma trận test/checklist để không destroy key cũ khi còn live/archive/backup dependencies.
+1. Distinguish **cryptoperiod**, **originator-usage period**, and **recipient-usage period**.
+2. Identify the "new key" across three levels: **DEK**, **KEK/application key resource**, and **provider-managed internal key material**.
+3. Design a **write path using only the active key** and a read path resolving the envelope's exact version—never blindly using `current` for historical decryption.
+4. Execute cutover across **provision → read readiness → activate new write → observe → migrate → retire**.
+5. Handle **distributed writers**, caches, queues, delayed jobs, race conditions, config drift, multi-region setups, and idempotent retries.
+6. Use **trusted key registries, KMS/HSM, IAM, and business authorization** to enforce new-write policies.
+7. Understand when to **rewrap DEKs** without re-encrypting payloads vs. when a **new DEK + re-encryption** is required.
+8. Write a **Java 17** example demonstrating retired KEK v1, active KEK v2, new data using v2, and readers still opening v1.
+9. Establish **audits, metrics, alerts, rollback/incident handling, and DR tests** proving cutover genuinely happened.
+10. Apply test matrices/checklists so old keys are never destroyed while live/archive/backup dependencies remain.
 
-## 2. Cryptoperiod: một khóa có thể “không được ghi mới” mà vẫn “được đọc cũ”
+## 2. Cryptoperiod: A Key Can Be "Blocked from New Writes" While Still "Readable for Old Data"
 
-**Cryptoperiod** mô tả khoảng thời gian sử dụng một khóa theo một tập hoạt động và chính sách xác định. Không có một thời hạn ngày cố định phù hợp cho tất cả algorithms, tenants và data classes.
+A **cryptoperiod** defines the interval a key may be used under a defined set of operations and policies. No single fixed day count fits all algorithms, tenants, and data classes.
 
-Cần tách ít nhất hai giai đoạn:
+Separate at least two phases:
 
-- **Originator-usage period:** khoảng được phép tạo đối tượng mật mã mới: `Encrypt`, `Wrap`, `Sign`, `GenerateMac`.
-- **Recipient-usage period:** khoảng được phép xử lý đối tượng đã tồn tại: `Decrypt`, `Unwrap`, `Verify` theo trust/retention.
+- **Originator-usage period:** window allowed to create new cryptographic artifacts: `Encrypt`, `Wrap`, `Sign`, `GenerateMac`.
+- **Recipient-usage period:** window allowed to process existing artifacts: `Decrypt`, `Unwrap`, `Verify` per trust/retention.
 
-### 2.1. Ví dụ về thời kỳ sử dụng
+### 2.1. Usage Window Example
 
 ```text
-Thời gian --------->
+Time -------------->
                      CUTOVER
 KEK v4:   [ NEW WRAP ]|[ LEGACY UNWRAP ONLY .......... ]
 KEK v5:                |[ NEW WRAP + APPROVED UNWRAP... ]
 
-               Quy tắc writer:
+               Writer rule:
                t < cutover -> v4
                t >= cutover -> v5
 ```
 
-Sơ đồ là chính sách logic, không nhất thiết là native state của mọi KMS. Một số KMS chỉ có `Enabled/Disabled/PendingDeletion`. Khi đó `DECRYPT_ONLY` cần được **enforce bằng IAM/grant, crypto broker hoặc các capability riêng**, không thể chỉ thêm một field YAML rồi tin provider sẽ chặn Encrypt.
+This diagram is logical policy, not necessarily a native state across all KMSs. Some KMSs expose only `Enabled/Disabled/PendingDeletion`. In those cases, `DECRYPT_ONLY` must be **enforced via IAM/grants, a crypto broker, or distinct capabilities**—never add a YAML field and assume the provider blocks `Encrypt`.
 
-### 2.2. Bảng quyết định theo operation
+### 2.2. Per-Operation Decision Table
 
-| Trạng thái chính sách | Encrypt/Wrap/Sign mới | Decrypt/Unwrap/Verify lịch sử | Ý nghĩa |
+| Policy State | New Encrypt/Wrap/Sign | Historical Decrypt/Unwrap/Verify | Meaning |
 | --- | --- | --- | --- |
-| `CREATED` / `PENDING_APPROVAL` | DENY | DENY, trừ test có phê duyệt | Chưa triển khai |
-| `ACTIVE_FOR_NEW_USE` | ALLOW theo IAM/purpose | ALLOW theo IAM/data policy | Phiên bản active |
-| `DECRYPT_ONLY` / `VERIFY_ONLY` | **DENY** | ALLOW có giới hạn retention/trust | Giữ dữ liệu/chữ ký cũ |
-| `DISABLED` / `SUSPENDED` | DENY | Thường DENY ở provider | Cô lập tạm |
-| `COMPROMISED` / `REVOKED_TRUST` | DENY | Quyết định riêng theo loại key và incident | Không mặc định chấp nhận |
-| `PENDING_DESTRUCTION` | DENY | Theo contract; thường bị giới hạn/chặn | Chờ hủy |
-| `DESTROYED` | DENY | DENY nếu material thật sự hủy | Không còn capability hợp lệ |
+| `CREATED` / `PENDING_APPROVAL` | DENY | DENY, except approved tests | Not yet deployed |
+| `ACTIVE_FOR_NEW_USE` | ALLOW per IAM/purpose | ALLOW per IAM/data policy | Active version |
+| `DECRYPT_ONLY` / `VERIFY_ONLY` | **DENY** | ALLOW bounded by retention/trust | Preserves old data/signatures |
+| `DISABLED` / `SUSPENDED` | DENY | Usually DENY at provider | Temporary isolation |
+| `COMPROMISED` / `REVOKED_TRUST` | DENY | Separate decision per key type and incident | Never accepted by default |
+| `PENDING_DESTRUCTION` | DENY | Per contract; usually restricted/blocked | Awaiting destruction |
+| `DESTROYED` | DENY | DENY if material truly destroyed | No valid capability remains |
 
-**Không đánh đồng `Decrypt only` với “chấp nhận mọi dữ liệu cũ”**: dữ liệu vẫn phải có authorization, đúng version, xác thực AEAD tag hoặc chữ ký/trust, và chưa vượt retention.
+**Do not equate `Decrypt only` with "accept all old data"**: data still requires authorization, exact version matching, AEAD tag or signature/trust verification, and compliance with retention.
 
-### 2.3. New write khác rotation tự động
+### 2.3. New Write vs. Automatic Rotation
 
-Rotate key thường có nhiều hành động:
+Key rotation typically spans multiple actions:
 
-1. **Tạo hoặc kích hoạt material mới.**
-2. **Chuyển producer mới sang material mới.**
-3. **Cho reader giải mã cả data lịch sử và mới.**
-4. **Migrate/rewrap/re-encrypt dữ liệu cũ** nếu policy yêu cầu.
-5. **Retire/destroy** material cũ khi hết dependency.
+1. **Create or activate new material.**
+2. **Switch new producers to the new material.**
+3. **Allow readers to decrypt both historical and new data.**
+4. **Migrate/rewrap/re-encrypt old data** if policy requires.
+5. **Retire/destroy** old material once dependencies clear.
 
-**“Đã rotate key” không nhất thiết có nghĩa mọi ciphertext lịch sử đã được mã hóa lại**, và “KMS tự động rotate” không luôn đồng nghĩa application sẽ thấy `keyVersion=v5` trong API.
+**"Key rotated" does not automatically mean all historical ciphertexts were re-encrypted**, and "KMS auto-rotated" does not always mean applications see `keyVersion=v5` in the API.
 
-## 3. “Key mới” là DEK mới, KEK mới hay key resource mới?
+## 3. Is "New Key" a New DEK, New KEK, or New Key Resource?
 
-Muốn triển khai đúng, trước tiên phải xác định **đúng tầng khóa đang được rotate**.
+To implement properly, first identify **which exact key tier is rotating**.
 
-| Kịch bản | “Key mới” nghĩa là gì? | New write phải làm gì? | Old read cần gì? |
+| Scenario | What Does "New Key" Mean? | What Must New Writes Do? | What Do Old Reads Need? |
 | --- | --- | --- | --- |
-| **DEK per record** | DEK ngẫu nhiên mới cho mỗi record | Tạo DEK mới bằng CSPRNG/KMS mỗi lần | Unwrap DEK gốc của record |
-| **DEK dùng theo epoch** | DEK v2 thay DEK v1 | Dữ liệu mới mã hóa bằng DEK v2; nonce đúng | Giữ v1 đọc historical records |
-| **KEK rotation trong envelope** | KEK v5 mới bọc DEKs | DEK mới hoặc theo policy; **Wrap với KEK v5** | V4 Unwrap wrapped DEKs cũ |
-| **Tạo KMS key resource mới** | Resource `billing-kek-new` | Resolve exact active resource cho Wrap/Encrypt | Resource cũ vẫn còn trong registry |
-| **Managed KMS automatic material rotation** | Provider đổi backing material bên trong logical key | Gọi API trên logical KMS key theo contract | KMS dùng encrypted blob/metadata nội bộ |
-| **Signing key rollover** | Private signer v5 mới | Ký token/artifact mới bằng v5 | Verify chữ ký cũ theo public trust policy |
-| **HMAC secret rotation** | Shared MAC secret v5 mới | Generate MAC mới bằng v5 | Verify cũ trong cửa sổ overlap hạn chế |
+| **Per-record DEK** | Fresh random DEK per record | Generate new DEK via CSPRNG/KMS every time | Unwrap the record's original DEK |
+| **Epoch-based DEK** | DEK v2 replaces DEK v1 | Encrypt new data with DEK v2; proper nonces | Retain v1 to read historical records |
+| **KEK rotation in envelope** | New KEK v5 wraps DEKs | New DEK or per policy; **Wrap with KEK v5** | v4 Unwraps old wrapped DEKs |
+| **New KMS key resource created** | Resource `billing-kek-new` | Resolve exact active resource for Wrap/Encrypt | Old resource stays in registry |
+| **Managed KMS automatic material rotation** | Provider rotates backing material inside logical key | Call API on logical KMS key per contract | KMS uses internal encrypted blob/metadata |
+| **Signing key rollover** | New private signer v5 | Sign new tokens/artifacts with v5 | Verify old signatures per public trust policy |
+| **HMAC secret rotation** | New shared MAC secret v5 | Generate new MACs with v5 | Verify old during bounded overlap window |
 
-### 3.1. DEK/KEK trong envelope encryption
+### 3.1. DEK/KEK in Envelope Encryption
 
 ```mermaid
 flowchart TD
-    T["Plaintext invoice"] --> AEAD["AES-GCM Encrypt với DEK"]
-    DEK["CSPRNG/KMS: DEK riêng object"] --> AEAD
+    T["Plaintext invoice"] --> AEAD["AES-GCM Encrypt with DEK"]
+    DEK["CSPRNG/KMS: per-object DEK"] --> AEAD
     DEK --> WRAP["KMS/HSM Wrap DEK"]
     KEK["ACTIVE KEK v5"] --> WRAP
     AEAD --> E1["Ciphertext + nonce + tag"]
@@ -135,54 +135,54 @@ flowchart TD
     IAM["Workload identity + key policy"] -.-> KEK
 ```
 
-Với kiến trúc này, nếu mỗi object đã có DEK mới, **write với key mới sau KEK rotation** chủ yếu nghĩa là **Wrap DEK của object mới dưới KEK active v5**. Không cần phải giải mã và mã hóa lại các object cũ chỉ để writer mới dùng v5.
+In this architecture, where every object already gets a fresh DEK, **writing with the new key after KEK rotation** primarily means **wrapping the new object's DEK under active KEK v5**. There is no need to decrypt and re-encrypt old objects just so new writers use v5.
 
-### 3.2. Khi KMS tự quản lý material versions
+### 3.2. When KMS Manages Material Versions Internally
 
-Một số KMS làm **automatic key-material rotation** giữ **logical key ID** không đổi. Provider ciphertext/wrapped-key blob có thể mang metadata cần thiết để nó chọn backing material cũ.
+Some KMSs perform **automatic key-material rotation** while keeping the **logical key ID** constant. Provider ciphertext/wrapped-key blobs may embed metadata allowing it to select old backing material.
 
-Khi đó:
+In that case:
 
-- Không bịa `v5` làm trường internal version nếu provider không expose.
-- Tách **logical resource reference**, **ứng dụng tự tạo separate KEK resource version**, **envelope format version** và **managed material generation**.
-- Tài liệu API/policy của provider quyết định liệu application có chọn được key version hay không.
-- Nếu application dùng alias trỏ từ *resource A* sang *resource B*, đó là **key resource cutover** và phải lưu reference thực tế theo contract.
+- Do not invent `v5` as an internal version field if the provider does not expose it.
+- Separate **logical resource reference**, **app-created separate KEK resource versions**, **envelope format version**, and **managed material generations**.
+- Provider API/policy documentation dictates whether applications can select specific key versions.
+- If the app points an alias from *resource A* to *resource B*, that is a **key resource cutover** and the actual reference must be persisted per contract.
 
-Sai lầm phổ biến là assume: “alias `current` vừa đổi nên KMS đã rewrap mọi DEK cũ.” **Không đúng.** Wrapped DEK lịch sử vẫn cần material/context tương thích.
+A common mistake is assuming: "alias `current` just switched so KMS rewrapped all old DEKs." **Incorrect.** Historical wrapped DEKs still need compatible material/context.
 
-## 4. Invariants của một quá trình chuyển sang key mới
+## 4. Invariants of Transitioning to a New Key
 
-Định nghĩa trước các bất biến để test và audit:
+Define invariants upfront for testing and auditing:
 
-| ID | Bất biến | Hệ quả nếu vi phạm |
+| ID | Invariant | Consequence If Violated |
 | --- | --- | --- |
-| **I1** | Sau **effective cutover**, mọi successful new write dùng key được phê duyệt cho originator use | Dữ liệu mới tiếp tục phụ thuộc key retired |
-| **I2** | Mỗi envelope lưu key ID/version hoặc provider blob đủ định tuyến lịch sử | Reader/DR có thể không giải mã được |
-| **I3** | Writer không tự lấy key reference từ untrusted client header | Cross-tenant/purpose key misuse |
-| **I4** | Key selection, wrapping và envelope metadata nhất quán theo **cùng actual key resource** | Key mismatch, mất dữ liệu |
-| **I5** | Old ciphertext vẫn đọc được bằng exact key khi còn recipient-use/retention | Cutover làm outage |
-| **I6** | Writer mới không cần raw KEK/private key export từ KMS/HSM | Mở rộng phạm vi secret |
-| **I7** | Tenant, object, algorithm, AAD và wrapped DEK được xác thực theo một format rõ | Metadata substitution/cross-tenant confusion |
-| **I8** | Retry/idempotency không tạo encrypted records có version mâu thuẫn | Duplicate/lost updates |
-| **I9** | Không destroy old key khi live/archive/backup còn phụ thuộc | Không thể restore |
-| **I10** | Có audit/metrics chứng minh writer thực tế đã chuyển | “Đã deploy” nhưng một số writer vẫn dùng v4 |
+| **I1** | After **effective cutover**, every successful new write uses the key approved for originator use | New data keeps depending on retired key |
+| **I2** | Every envelope stores key ID/version or provider blob sufficient for historical routing | Readers/DR may fail to decrypt |
+| **I3** | Writers never pull key references from untrusted client headers | Cross-tenant/purpose key misuse |
+| **I4** | Key selection, wrapping, and envelope metadata agree on the **same actual key resource** | Key mismatch, data loss |
+| **I5** | Old ciphertexts remain readable with the exact key while within recipient-use/retention | Cutover causes outage |
+| **I6** | New writers never require exporting raw KEKs/private keys from KMS/HSM | Expands secret exposure |
+| **I7** | Tenant, object, algorithm, AAD, and wrapped DEK are authenticated under an explicit format | Metadata substitution / cross-tenant confusion |
+| **I8** | Retries/idempotency never produce encrypted records with conflicting versions | Duplicates / lost updates |
+| **I9** | Never destroy old key while live/archive/backup dependencies exist | Restore becomes impossible |
+| **I10** | Audits/metrics prove writers actually transitioned | "Deployed" yet some writers still emit v4 |
 
-### 4.1. Phải xác định cutover boundary
+### 4.1. Cutover Boundaries Must Be Explicit
 
-Một hệ thống phân tán không có một nút nhấn “ngay lập tức” trên tất cả JVMs/regions nếu không thiết kế **distributed coordination/fencing**. Cần công bố rõ:
+A distributed system has no single "instant" button across all JVMs/regions without **distributed coordination/fencing**. Explicitly specify:
 
-- Thời điểm policy `T_cutover` hoặc **generation/epoch** có hiệu lực.
-- Những writer/queues/regions thuộc cohort nào.
-- Request đã được **admit/bắt đầu** trước cutover xử lý ra sao.
-- Khi nào một write được xem là **committed success**.
-- Có grace interval cho in-flight requests cũ không, và nếu có thì policy thực tế là gì.
-- Bằng chứng nào chứng minh **không còn write dưới old key** sau điểm kết thúc đã xác nhận.
+- When policy `T_cutover` or **generation/epoch** takes effect.
+- Which writers/queues/regions belong to which cohort.
+- How requests **admitted/started** before cutover are handled.
+- When a write counts as a **committed success**.
+- Whether any grace interval exists for in-flight legacy requests, and its exact policy.
+- What evidence proves **zero writes under the old key** after the confirmed boundary.
 
-Nếu policy là **hard cutover** (không được accept new write cũ sau T), backend phải dùng **fencing/check tại commit hoặc crypto capability enforcement**, không dựa vào cache TTL hay thông báo “hãy restart pod”.
+If policy demands **hard cutover** (rejecting old new-writes after T), the backend must use **commit-time fencing/checks or cryptographic capability enforcement**, rather than cache TTLs or telling operators "restart the pods."
 
-## 5. Schema envelope: key ID/version phải nằm cùng ciphertext
+## 5. Envelope Schema: Key ID/Version Must Travel with Ciphertext
 
-Một record mã hóa có thể được lưu:
+An encrypted record may be persisted as:
 
 ```json
 {
@@ -202,26 +202,26 @@ Một record mã hóa có thể được lưu:
 }
 ```
 
-Các chuỗi `<...>` là placeholder, không phải định dạng của provider cụ thể.
+Strings in `<...>` are placeholders, not a specific provider format.
 
-**Không đặt plaintext DEK, raw KEK, signing private key hoặc keystore password cạnh ciphertext.** Trường `keyPolicyEpoch` có thể hữu ích cho giám sát/fencing nhưng **chỉ có giá trị bảo mật nếu được kiểm tra với nguồn state tin cậy**, không vì attacker ghi một số lớn vào JSON.
+**Never store plaintext DEKs, raw KEKs, private signing keys, or keystore passwords beside ciphertexts.** `keyPolicyEpoch` is useful for monitoring/fencing, yet **has security value only when checked against a trusted state source**, not merely because an attacker put a large number in JSON.
 
-### 5.1. Phân biệt các loại version
+### 5.1. Distinguishing Version Types
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `formatVersion` | Phiên bản encoder/parser envelope |
-| `kekVersion` | Phiên bản theo registry ứng dụng, **khi có thật** |
-| `recordVersion` | Concurrency/version của object data |
-| `keyPolicyEpoch` | Generation của chính sách active key/cutover |
-| `providerCiphertextVersion` | Nếu provider định nghĩa và expose; không tự suy ra |
-| `dataSchemaVersion` | Version ngữ nghĩa của plaintext nghiệp vụ |
+| `formatVersion` | Envelope encoder/parser version |
+| `kekVersion` | Version per application registry, **when real** |
+| `recordVersion` | Object data concurrency/version |
+| `keyPolicyEpoch` | Generation of active-key/cutover policy |
+| `providerCiphertextVersion` | If defined and exposed by provider; never invent |
+| `dataSchemaVersion` | Semantic version of business plaintext |
 
-Đừng gộp tất cả vào một field `version` rồi dùng nó vừa chọn key, vừa kiểm optimistic lock.
+Do not collapse everything into a single `version` field used simultaneously for key selection and optimistic locking.
 
-### 5.2. Stable payload AAD và authenticated wrapping header
+### 5.2. Stable Payload AAD and Authenticated Wrapping Headers
 
-Nếu muốn **rewrap DEK nhanh** khi KEK rotate, payload AAD nên bind các dữ liệu *ổn định*:
+To support **fast DEK rewrapping** upon KEK rotation, payload AAD should bind *stable* fields:
 
 ```text
 payload-AAD:
@@ -239,44 +239,44 @@ wrap-AAD / KMS encryption context:
   kekVersion     = "v5"
 ```
 
-Khi đó đổi KEK và wrapped DEK **có thể** giữ nguyên payload ciphertext/tag, *nếu*:
+Changing the KEK and wrapped DEK **can** then leave the payload ciphertext/tag untouched, *provided*:
 
-- DEK không đổi, vẫn đủ an toàn.
-- Payload AAD **không chứa KEK reference mutable**.
-- Wrapping layer **xác thực key ID/version/tenant/object và data context**.
-- Record thay đổi **atomically**.
-- Old DEK được Unwrap bởi workflow có quyền và audit.
+- The DEK stays unchanged and still secure.
+- Payload AAD **omits mutable KEK references**.
+- The wrapping layer **authenticates key ID/version/tenant/object and data context**.
+- The record updates **atomically**.
+- The old DEK is unwrapped by an authorized, audited workflow.
 
-Ngược lại, nếu payload AAD bind `kekVersion=v4`, thay field thành v5 làm GCM tag cũ không khớp; phải **tạo lại authentication hợp lệ** theo schema, thường decrypt/verify rồi encrypt lại payload với nonce mới. **Không sửa header rồi bỏ tag verification**.
+Conversely, if payload AAD binds `kekVersion=v4`, changing that field to v5 breaks the old GCM tag; you must **recompute valid authentication** per schema—typically decrypting/verifying and re-encrypting the payload with a fresh nonce. **Never edit headers and disable tag checks.**
 
-### 5.3. AAD canonical và metadata integrity
+### 5.3. Canonical AAD and Metadata Integrity
 
-AAD là **bytes không được mã hóa nhưng được xác thực**. Các hệ thống phải định nghĩa encoding chính xác: length-prefix, canonical CBOR/JSON được kiểm thử, domain separation và format version. Không nối `tenant + "|" + object` nếu giá trị có thể chứa dấu phân cách làm ambiguity.
+AAD consists of **unencrypted yet authenticated bytes**. Systems must define exact encoding: length-prefixed, tested canonical CBOR/JSON, domain separation, and format version. Never concatenate `tenant + "|" + object` if values can contain delimiters causing ambiguity.
 
-Key ID là **metadata/hint**, không phải quyền. Reader vẫn phải xác thực principal, object ownership và trusted registry trước khi gọi KMS.
+Key ID is **metadata/a routing hint**, not authorization. Readers must still verify principal, object ownership, and trusted registry before calling KMS.
 
-## 6. Chuẩn bị cutover: tiền đề để writer không bị mất dữ liệu
+## 6. Cutover Preparation: Prerequisites So Writers Do Not Lose Data
 
-Trước khi chuyển một writer từ v4 sang v5 cần kiểm tra:
+Before shifting a writer from v4 to v5, verify:
 
-1. **Owner và purpose**: key v5 đúng tenant/environment/service/algorithm?
-2. **Material/custody**: v5 sinh bởi CSPRNG/KMS/HSM đúng policy; non-exportable KEK khi cần?
-3. **Key state**: v5 đã provision/enable và được phép originator use?
-4. **IAM**: production writer có quyền `Wrap/GenerateDataKey/Encrypt` đúng resource; reader có quyền legacy `Unwrap`?
-5. **Reader readiness**: các reader, batch jobs, DR paths đã biết format/reference v5 chưa?
-6. **Key registry**: active pointer và exact historical references được quản lý nguồn tin cậy, có audit/rollout?
-7. **Envelope schema**: lưu đúng actual key reference, wrapped DEK, nonce/tag và AAD?
-8. **Rollback**: nếu writer fail sau cutover, có thể rollback **code** mà vẫn đọc được ciphertext v5 không?
-9. **Backup**: restore test v4 pass; kế hoạch backup v5 và key continuity đã có?
-10. **Consumers**: service phụ, asynchronous workers, cron, import tools và external integrations có nhận policy mới không?
-11. **Multi-region**: những regions nào có replica/key mapping v5, quotas và IAM phù hợp?
-12. **Metrics**: có khả năng đếm new writes theo key version và cohort không?
-13. **Canary plan**: có thể thử ở tenant/test dataset với policy phê duyệt trước khi mở rộng không?
-14. **Emergency response**: nếu v5 disabled/compromised sẽ dừng new-write thế nào mà không làm mất dữ liệu đã committed?
+1. **Owner and purpose:** Is v5 scoped to the right tenant/environment/service/algorithm?
+2. **Material/custody:** Was v5 generated by CSPRNG/KMS/HSM per policy; non-exportable KEK where required?
+3. **Key state:** Is v5 provisioned/enabled and permitted for originator use?
+4. **IAM:** Do production writers hold `Wrap/GenerateDataKey/Encrypt` on the right resource; do readers hold legacy `Unwrap`?
+5. **Reader readiness:** Do all readers, batch jobs, and DR paths understand v5 format/references?
+6. **Key registry:** Are active pointer and exact historical references governed by a trusted source with audit/rollout?
+7. **Envelope schema:** Does it store exact actual key reference, wrapped DEK, nonce/tag, and AAD?
+8. **Rollback:** If writers fail post-cutover, can **code** roll back while still reading v5 ciphertexts?
+9. **Backups:** Did v4 restore tests pass; are v5 backup plans and key continuity ready?
+10. **Consumers:** Have auxiliary services, async workers, cron jobs, import tools, and external integrations received the new policy?
+11. **Multi-region:** Do target regions have v5 replicas/key mappings, quotas, and matching IAM?
+12. **Metrics:** Can you count new writes by key version and cohort?
+13. **Canary plan:** Can you validate on an approved test tenant/dataset before expanding?
+14. **Emergency response:** If v5 gets disabled/compromised, how will new writes halt without losing committed data?
 
-**Không kích hoạt new-write trước khi reader đã có thể đọc v5**, trừ khi có một protocol được thiết kế riêng và chấp nhận downtime có kiểm soát. Một writer thành công còn reader không hiểu key version là lỗi triển khai.
+**Never enable new writes before readers can read v5**, unless an explicit protocol tolerates controlled downtime. A writer succeeding while readers fail to understand the key version is a deployment defect.
 
-### 6.1. Thứ tự triển khai an toàn
+### 6.1. Safe Rollout Sequence
 
 ```mermaid
 flowchart TD
@@ -286,16 +286,16 @@ flowchart TD
     D --> E["Canary writers using v5"]
     E --> F["Activate new-write v5 policy/epoch"]
     F --> G["Fence old writers and drain stale jobs"]
-    G --> H["Observe metrics: no v4 new write"]
+    G --> H["Observe metrics: zero v4 new writes"]
     H --> I["Optional legacy rewrap/re-encrypt"]
     I --> J["Retire v4 after all dependencies clear"]
 ```
 
-### 6.2. “Reader biết v5” không đồng nghĩa được phép mở mọi dữ liệu
+### 6.2. "Readers Know v5" Does Not Mean Permitted to Open All Data
 
-Cấp grant `Unwrap` trên v5 phải đúng service, tenant/purpose và object authorization. Không đơn giản cho mọi reader/v4 principal quyền `Decrypt` với toàn bộ KMS keys rồi gọi đó là “backward compatibility”.
+Granting `Unwrap` on v5 must match exact service, tenant/purpose, and object authorization. Do not simply grant every v4 reader principal `Decrypt` across all KMS keys and call it "backward compatibility."
 
-## 7. Quy trình write path sau khi chuyển key
+## 7. Write Path Workflow After Switching Keys
 
 ```mermaid
 sequenceDiagram
@@ -316,49 +316,49 @@ sequenceDiagram
     DB-->>W: Success + committed record revision
 ```
 
-### 7.1. Những bước không được bỏ qua
+### 7.1. Mandatory Steps
 
-1. **Authenticate** workload và caller; validate tenant/object ownership.
-2. Resolve **current active key** theo domain/purpose tại trusted registry.
-3. **Pin exact key ID/version** cho *một encryption attempt* để wrapping và metadata không lệch.
-4. Enforce active-for-new-use policy; không fallback về old key nếu current bị lỗi.
-5. Sinh DEK mới từ approved CSPRNG/KMS; không dùng timestamp, tenant ID, seed cố định.
-6. Gọi KMS/HSM theo IAM/operation policy; nếu API trả plaintext DEK, giới hạn lifetime và không log.
-7. AES-GCM encrypt bằng **nonce mới/đúng policy** và AAD chuẩn; kiểm byte limits.
-8. **Ghi ciphertext, wrapped DEK, keyRef, nonce/tag và version atomically**.
-9. Nếu có hard cutover, kiểm **generation/fencing token ở admission/commit** theo protocol.
-10. Ghi audit metadata như writer instance, policy epoch, ref/version và outcome, không có secret bytes.
+1. **Authenticate** workload and caller; validate tenant/object ownership.
+2. Resolve **current active key** for domain/purpose from the trusted registry.
+3. **Pin exact key ID/version** for *one encryption attempt* so wrapping and metadata never diverge.
+4. Enforce active-for-new-use policy; never fall back to an old key if current fails.
+5. Generate a fresh DEK from approved CSPRNG/KMS; never derive from timestamps, tenant IDs, or fixed seeds.
+6. Call KMS/HSM per IAM/operation policy; if the API returns a plaintext DEK, bound its lifetime and never log it.
+7. AES-GCM encrypt using a **fresh/policy-compliant nonce** and canonical AAD; check byte limits.
+8. **Persist ciphertext, wrapped DEK, keyRef, nonce/tag, and version atomically**.
+9. Under hard cutover, verify **generation/fencing token at admission/commit** per protocol.
+10. Emit audit metadata (writer instance, policy epoch, ref/version, outcome) without secret bytes.
 
-### 7.2. “Pin” ở bước 3 giải quyết race nào?
+### 7.2. Which Race Does "Pinning" in Step 3 Prevent?
 
-Sai:
+Wrong:
 
 ```text
 10:00:00 service requests key "current" -> points to v4
 10:00:01 KMS Wrap(DEK) uses v4
 10:00:02 administrator changes alias "current" -> v5
 10:00:03 service reads alias "current" -> v5
-10:00:04 service stores envelope.kekVersion = v5   // SAI
+10:00:04 service stores envelope.kekVersion = v5   // WRONG
 ```
 
-Hệ thống có thể không Unwrap được record vì wrapped DEK thực tế dùng v4 nhưng metadata nói v5. Writer phải **lưu exact key ID/operation result của Wrap thực tế**, không resolve alias lần nữa để điền envelope.
+The system may fail to unwrap the record because the wrapped DEK actually used v4 while metadata claims v5. Writers must **persist the exact key ID / operation result of the actual Wrap call**, never re-resolving the alias afterward to populate the envelope.
 
-Một provider blob tự mô tả internal material có thể giúp KMS decrypt; **vẫn cần metadata/resource reference theo hợp đồng và policy**, không “đoán” phiên bản KMS.
+A self-describing provider blob may still let KMS decrypt; **still record metadata/resource references per contract and policy**, never "guessing" KMS versions.
 
-### 7.3. Stale active key selection trước cutover
+### 7.3. Stale Active Key Selection Before Cutover
 
-Nếu writer đã đọc `current=v4` trước khi policy cutover nhưng commit sau cutover, sẽ có “write cũ sau thời điểm mới”. Muốn đảm bảo bất biến **không có successful old-key commits sau barrier**, cần:
+If a writer read `current=v4` before policy cutover yet commits afterward, an "old write after the new boundary" occurs. To uphold the invariant **zero successful old-key commits past the barrier**, implement:
 
-- **Writer admission barrier**: dừng nhận job mới trên old epoch.
-- **Drain in-flight** hoặc hủy/retry requests cũ theo policy.
-- **Central authorization** chặn new-use old key qua IAM/broker khi thực thi được.
-- **Epoch/fencing check** tại điểm commit với source of truth mà writer không tự sửa.
-- **Idempotent replay** dưới new key khi một operation bị reject.
-- **Observability** theo committed timestamp, not just request start.
+- **Writer admission barrier:** stop accepting new jobs on the old epoch.
+- **In-flight drain** or cancel/retry old requests per policy.
+- **Central authorization** blocking new-use of the old key via IAM/broker where enforceable.
+- **Commit-time epoch/fencing check** against an authoritative source writers cannot forge.
+- **Idempotent replay** under the new key when an operation is rejected.
+- **Observability** keyed to committed timestamp, not just request start.
 
-Một TTL cache thấp **giảm** thời gian stale, nhưng **không tạo hard correctness guarantee** trong hệ phân tán.
+A short cache TTL **reduces** the stale window, yet **provides no hard correctness guarantee** in distributed systems.
 
-## 8. Read path: đọc key version từ envelope, không lấy `current`
+## 8. Read Path: Read Key Version from Envelope, Not `current`
 
 ```mermaid
 sequenceDiagram
@@ -376,38 +376,38 @@ sequenceDiagram
     C->>C: AEAD decrypt/verify tag and AAD
 ```
 
-### 8.1. Read old và read new cùng tồn tại
+### 8.1. Old Reads and New Reads Coexist
 
-Khi v5 active cho writes:
+Once v5 is active for writes:
 
-- Bản ghi cũ dưới **v4** vẫn phải được đọc theo `kekRef=v4` nếu còn retention và quyền.
-- Bản ghi mới dưới **v5** phải đọc theo `kekRef=v5`.
-- Một reader có thể cần cả hai **recipient-use capabilities**, nhưng không tự có quyền xem object khác tenant.
-- Chỉ giữ `v4 DECRYPT_ONLY` nếu policy/incident cho phép; key compromised có quy trình riêng.
-- Không thử mọi keys trong registry nếu Unwrap v4 fail — có thể tạo key existence oracle, quota/cost và audit mơ hồ.
+- Old records under **v4** must still read via `kekRef=v4` while within retention and authorization.
+- New records under **v5** must read via `kekRef=v5`.
+- A reader may hold both **recipient-use capabilities**, without ever gaining access to another tenant's objects.
+- Keep `v4 DECRYPT_ONLY` only while policy/incident status permits; compromised keys have separate workflows.
+- Never try all keys in the registry if v4 Unwrap fails—that creates key-existence oracles, quota/cost spikes, and noisy audits.
 
-### 8.2. Không xóa key version khi traffic đọc ít
+### 8.2. Do Not Delete a Key Version Just Because Read Traffic Is Quiet
 
-Một backup có thể chỉ được restore **mỗi quý hoặc mỗi năm**. Việc 30 ngày không thấy `Unwrap v4` không chứng minh dữ liệu không còn phụ thuộc v4.
+A backup might be restored only **quarterly or annually**. Seeing zero `Unwrap v4` calls for 30 days does not prove no data depends on v4.
 
-Dependency inventory cần bao gồm live DB, archives, snapshots, object versions, message queues, exported files, third-party consumers, legal hold và DR runbooks.
+Dependency inventories must span live DBs, archives, snapshots, object versions, message queues, exported files, third-party consumers, legal holds, and DR runbooks.
 
-## 9. Đồng bộ hóa writer khi chạy nhiều pods/regions
+## 9. Synchronizing Writers Across Multiple Pods/Regions
 
-Rotation không hoàn thành khi chỉ đổi một biến môi trường của deployment mới. Phải xử lý mọi producer có thể tạo ciphertext:
+Rotation is incomplete if you only update an environment variable for new deployments. Cover every producer capable of creating ciphertexts:
 
 - HTTP API writers.
-- Batch import, cron và scheduled jobs.
-- Queue consumers hoặc stream processors.
-- Retry workers và dead-letter queue replayers.
-- Data migration/backfill.
-- Disaster recovery region và failover cluster.
-- Mobile/desktop/offline clients nếu giao thức cho phép họ tạo ciphertext.
-- External partners/services có quyền gửi wrapped keys.
+- Batch imports, cron, and scheduled jobs.
+- Queue consumers and stream processors.
+- Retry workers and dead-letter queue replayers.
+- Data migrations/backfills.
+- Disaster recovery regions and failover clusters.
+- Mobile/desktop/offline clients if the protocol lets them create ciphertexts.
+- External partners/services permitted to submit wrapped keys.
 
-### 9.1. Generation/epoch và fencing token
+### 9.1. Generation/Epoch and Fencing Tokens
 
-Giả sử registry có:
+Suppose the registry holds:
 
 ```yaml
 tenantId: tenant-01
@@ -422,11 +422,11 @@ legacyReadAllowed:
 cutoverPolicy: reject-older-epoch-on-commit
 ```
 
-Trong hard-cutover design, writer lấy **policyEpoch** từ nguồn tin cậy. Lúc commit, storage/broker/transaction gate kiểm token epoch còn hợp lệ; nếu không, hủy attempt và **re-encrypt/re-wrap bằng active key** theo idempotency logic.
+In a hard-cutover design, writers fetch **`policyEpoch`** from the trusted source. At commit time, the storage/broker/transaction gate checks that the epoch token is still current; if not, abort the attempt and **re-encrypt/re-wrap with the active key** per idempotency logic.
 
-**Lưu epoch trong envelope không tự có hiệu lực**: phải có nơi **verify against current authoritative state** và chặn commit cũ. Kiểm tra tại admission mà không chặn stale in-flight hoàn thành có thể không đủ.
+**Storing an epoch inside the envelope does nothing by itself**: something must **verify against current authoritative state** and block stale commits. Checking only at admission without blocking slow in-flight completions may be insufficient.
 
-### 9.2. Giao thức cutover có khả năng chứng minh
+### 9.2. Verifiable Cutover Protocol
 
 ```text
 Phase PREPARED:
@@ -447,60 +447,60 @@ Phase VERIFIED:
   successful committed new writes with v4 = 0 after barrier
 ```
 
-Nếu KMS/provider không cho phân tách `Wrap v4` và `Unwrap v4` trong cùng resource, **application/broker policy + centralized commit fencing** cần thực thi originator restriction; đồng thời giới hạn principal có thể bypass broker.
+If KMS/provider cannot separate `Wrap v4` and `Unwrap v4` on the same resource, **application/broker policy + centralized commit fencing** must enforce the originator restriction while blocking principals from bypassing the broker.
 
-### 9.3. Multi-region và KMS replication
+### 9.3. Multi-Region and KMS Replication
 
-- v5 phải tồn tại/được route đúng region/account trước cutover vùng đó.
-- Resource ID, alias và wrapped DEK format **không nhất thiết portable** giữa providers/regions.
-- Phải kiểm actual provider replica/multi-region features.
-- Nếu regions cutover lệch, tài liệu phải ghi **điểm hoàn thành toàn cục** và cách đọc ciphertext v5 ở mọi vùng.
-- Replication lag có thể tạo record v5 ở region A trước khi reader B có permission; giải quyết bằng **read readiness**.
-- Đừng dùng plaintext master KEK global làm “fallback” khi failover.
+- v5 must exist and be routed properly in each region/account before cutting over that region.
+- Resource IDs, aliases, and wrapped DEK formats are **not necessarily portable** across providers/regions.
+- Verify actual provider replica/multi-region features.
+- If regions cut over at different times, document the **global completion criterion** and how v5 ciphertexts are read in every region.
+- Replication lag may create a v5 record in region A before readers in B get permissions; solve via **read readiness**.
+- Never use a global plaintext master KEK as a failover "fallback."
 
-## 10. Các job bất đồng bộ, queue và retry sau cutover
+## 10. Async Jobs, Queues, and Post-Cutover Retries
 
-Một job được **enqueue** khi v4 active nhưng **execute** sau khi v5 active. Hệ thống phải có quy tắc rõ: “thời điểm job được tạo” không nhất thiết quyết định key dùng để mã hóa khi execute.
+A job may be **enqueued** while v4 is active yet **execute** after v5 is active. Establish an explicit rule: "when the job was created" must not dictate which key encrypts when executed.
 
-| Tình huống | Kết quả an toàn thường mong muốn |
+| Situation | Desired Safe Outcome |
 | --- | --- |
-| Job được tạo trước cutover, chưa mã hóa | Khi execute, resolve **v5 hiện tại** và write mới với v5 |
-| Job đã mã hóa v4, chưa commit khi hard barrier bật | Reject stale attempt, retry bằng v5; không giữ stale ciphertext trong output |
-| Retry network sau khi commit v5 thành công | Dùng **idempotency key** trả về record đã commit, không tạo duplicate |
-| Queue item chứa wrapped DEK v4 | Đánh giá đó là **historical read** hay **new write/republish**; rule khác nhau |
-| Backfill đọc v4 và ghi object mới sau cutover | New output phải theo v5/policy, trừ documented migration exception |
-| DLQ replay nhiều tháng sau | Không dùng hardcoded key ref từ payload cũ để Wrap mới; lookup current |
-| Restore snapshot cũ | Decrypt lịch sử bằng v4; khi tạo **record mới**, Wrap theo v5 |
+| Job created pre-cutover, not yet encrypted | At execution, resolve **current v5** and write under v5 |
+| Job encrypted under v4, not yet committed when barrier activates | Reject stale attempt, retry under v5; never commit stale ciphertext |
+| Network retry after v5 commit succeeded | Use **idempotency key** to return committed record without duplicating |
+| Queue item contains wrapped DEK v4 | Classify as **historical read** vs. **new write/republish**; rules differ |
+| Backfill reads v4 and writes new object post-cutover | New output must follow v5/policy unless documented migration exception |
+| DLQ replayed months later | Never use hardcoded key ref from old payload for new Wrap; look up current |
+| Old snapshot restored | Decrypt history with v4; when creating **new records**, Wrap under v5 |
 
-### 10.1. Idempotency key không thay key ID/version
+### 10.1. Idempotency Keys Do Not Replace Key IDs/Versions
 
-`idempotencyKey` xác định một **operation nghiệp vụ**, `keyVersion` xác định key dùng. Với retry sau network timeout:
+An `idempotencyKey` identifies a **business operation**; `keyVersion` identifies the key used. On retry after a network timeout:
 
-- Nếu record đã committed dưới v5, trả lại kết quả đó.
-- Nếu attempt chưa commit và policy đã đổi, tạo attempt mới dưới v5.
-- Không dùng idempotency token như AES-GCM nonce; không suy DEK từ idempotency key.
-- Không cho cùng idempotency token trỏ đến hai object/tenants khác nhau.
-- Lưu trạng thái request/version theo transaction/consistency model.
+- If the record already committed under v5, return that committed result.
+- If the attempt never committed and policy changed, create a fresh attempt under v5.
+- Never use an idempotency token as an AES-GCM nonce; never derive a DEK from an idempotency key.
+- Never allow the same idempotency token to reference two different objects or tenants.
+- Persist request/version state per your transaction/consistency model.
 
-### 10.2. Dual-write với v4 và v5 có phải cần thiết?
+### 10.2. Is Dual-Writing with Both v4 and v5 Necessary?
 
-Thông thường **không cần và không nên tự động tạo hai ciphertext với hai KEKs** chỉ để “đề phòng”. Dual-write mở rộng surface, tạo bản sao khó thu hồi và có thể gây mismatch/tăng chi phí.
+Normally **you neither need nor should automatically write two ciphertexts under two KEKs** "just in case." Dual-writing expands surface area, creates hard-to-revoke copies, and risks mismatches and extra cost.
 
-Nếu có giai đoạn tương thích cần lưu nhiều wrapped DEKs cho **cùng DEK**, phải thiết kế một envelope multi-recipient versioned, authenticated recipient metadata, access control, exact read priority và cleanup. Không sao chép plaintext DEK qua nhiều nơi tùy tiện.
+If a compatibility phase requires storing multiple wrapped DEKs for **the same DEK**, design a versioned multi-recipient envelope with authenticated recipient metadata, access controls, explicit read precedence, and cleanup. Never copy plaintext DEKs carelessly across systems.
 
-## 11. Java 17: mô phỏng write bằng v2 và đọc dữ liệu v1
+## 11. Java 17: Simulating Writing with v2 and Reading v1 Data
 
-Ví dụ này tự chạy với **JDK 17+** có AES-256-GCM. Thiết kế:
+This self-contained example runs on **JDK 17+** with AES-256-GCM. Design:
 
-- Tenant `tenant-01` ban đầu dùng **KEK v1**.
-- Một record lịch sử được tạo với **DEK ngẫu nhiên** và Wrap dưới v1.
-- Registry provision KEK v2, reader đã được phép đọc v2, rồi **cutover**.
-- Writer sau cutover chọn **v2**, tuyệt đối không chọn `v1` cho new Wrap.
-- Reader dùng **exact key ref từ envelope** để mở cả v1 và v2.
-- AAD của payload **không chứa mutable KEK version**; wrapping AAD xác thực key ID/version, tenant/object.
-- Test phủ **old-write denied**, old/new decrypt success, cross-tenant denied, metadata/ciphertext tampering.
+- Tenant `tenant-01` starts on **KEK v1**.
+- A historical record is written with a **random DEK** wrapped under v1.
+- Registry provisions KEK v2, readers are ready for v2, then **cutover** occurs.
+- Post-cutover writers select **v2**, never `v1` for new Wraps.
+- Readers use the **exact key ref from the envelope** to open both v1 and v2.
+- Payload AAD **omits mutable KEK version**; wrapping AAD authenticates key ID/version and tenant/object.
+- Tests cover **old-write denied**, old/new decrypt success, cross-tenant denied, and metadata/ciphertext tampering.
 
-**Lưu ý:** KEK v1/v2 trong demo được giữ trong Java heap, không phải KMS thật; một instance `synchronized` không điều phối được nhiều pods. Production dùng **KMS/HSM non-exportable KEK, trusted key registry và distributed fencing**.
+**Note:** KEK v1/v2 live in the Java heap here, not a real KMS; single-instance `synchronized` cannot coordinate across pods. Production uses **non-exportable KMS/HSM KEKs, trusted key registries, and distributed fencing**.
 
 ### 11.1. Source: `WriteWithNewKeyDemo.java`
 
@@ -538,10 +538,10 @@ public final class WriteWithNewKeyDemo {
 
     record KeyRef(String id, String version) {}
 
-    // Từ identity layer đáng tin, KHÔNG từ request body tự khai.
+    // From trusted identity layer, NEVER from self-declared request body.
     record Principal(String name, String tenant, Set<String> roles) {}
 
-    // Production DTO phải defensive-copy byte[] trước/sau sử dụng.
+    // Production DTOs must defensively copy byte[] before/after use.
     record Envelope(
         int formatVersion,
         String tenant,
@@ -696,7 +696,7 @@ public final class WriteWithNewKeyDemo {
             throw new SecurityException("Invalid write object");
         }
 
-        // DEMO single-node fence. Không giải quyết multi-pod race.
+        // DEMO single-node fence. Does not solve multi-pod races.
         synchronized (registry) {
             KeySlot selected = registry.forNewWrite();
             SecretKey dek = newAesKey();
@@ -791,7 +791,7 @@ public final class WriteWithNewKeyDemo {
         KeyRef v1 = new KeyRef(KEY_ID, "v1");
         KeyRef v2 = new KeyRef(KEY_ID, "v2");
 
-        // Key material được sinh độc lập, không hardcode.
+        // Key material generated independently, not hardcoded.
         registry.add(v1, newAesKey());
         registry.activate(v1);
 
@@ -814,7 +814,7 @@ public final class WriteWithNewKeyDemo {
             registry, writer, "tenant-01", "OLD-42", oldText
         );
 
-        // Provision v2, cho reader sẵn sàng, rồi cutover.
+        // Provision v2, ensure reader readiness, then cut over.
         registry.add(v2, newAesKey());
         registry.activate(v2);
 
@@ -869,7 +869,7 @@ public final class WriteWithNewKeyDemo {
             "Cross-tenant denied: " + wrongTenantDenied
         );
 
-        // Metadata nói v1 dù wrapped DEK do v2 tạo.
+        // Metadata claims v1 even though wrapped DEK was created by v2.
         boolean wrongVersionRejected = false;
         try {
             decrypt(
@@ -915,16 +915,16 @@ public final class WriteWithNewKeyDemo {
 }
 ```
 
-### 11.2. Chạy demo
+### 11.2. Running the Demo
 
-Lưu source thành `WriteWithNewKeyDemo.java`. Với JDK 17+ có AES-256-GCM:
+Save the source as `WriteWithNewKeyDemo.java`. With JDK 17+ supporting AES-256-GCM:
 
 ```bash
 javac WriteWithNewKeyDemo.java
 java WriteWithNewKeyDemo
 ```
 
-Output dự kiến:
+Expected output:
 
 ```text
 Old record uses v1: true
@@ -937,37 +937,37 @@ Wrong-version rejected: true
 Tampered ciphertext rejected: true
 ```
 
-### 11.3. Những đặc điểm an toàn trong demo
+### 11.3. Security Properties Illustrated in the Demo
 
-- **v1 được giữ để đọc lịch sử**, nhưng không còn được phép tạo wrapped DEK mới sau `activate(v2)`.
-- v2 và v1 là **hai AES KEKs khác vật liệu**, không chỉ hai tên alias.
-- Mỗi encryption tạo một **DEK mới**, không reuse raw DEK giữa mọi object.
-- Payload AAD có **tenant/object**, wrap AAD có thêm **key ID/version**.
-- Thay `kekVersion` từ v2 thành v1 làm wrapping authentication thất bại.
-- **Authenticated tenant** được kiểm trước Unwrap và không lấy quyền từ envelope.
-- Code chỉ lưu `wrappedDek`, không persist raw DEK/KEK.
-- Một lock trong registry giúp mô phỏng cutover có thứ tự trong một JVM.
+- **v1 is retained for historical reads**, yet forbidden from wrapping new DEKs after `activate(v2)`.
+- v2 and v1 are **two distinct AES KEK materials**, not just two alias names.
+- Every encryption generates a **fresh DEK**, never reusing raw DEKs across objects.
+- Payload AAD binds **tenant/object**, while wrap AAD also binds **key ID/version**.
+- Altering `kekVersion` from v2 to v1 breaks wrapping authentication.
+- **Authenticated tenant** is verified before Unwrap rather than trusting permissions from the envelope.
+- The code stores only `wrappedDek`, never persisting raw DEKs/KEKs.
+- A registry lock simulates ordered cutover inside one JVM.
 
-### 11.4. Giới hạn của demo
+### 11.4. Demo Limitations
 
-1. **Không dùng KMS/HSM thật:** raw KEKs nằm trong process. Production cần provider key handles, non-exportability khi yêu cầu, IAM/grants và audit.
-2. **Không giải quyết distributed race:** `synchronized` chỉ bảo vệ **một JVM**. Các pods/regions cần authoritative epoch, fencing và commit semantics.
-3. **Không có persistence/serialization:** record `Envelope` là DTO minh họa, production cần schema, size limits, defensive copies, atomic writes và backups.
-4. **Không có object-level ACL hoàn chỉnh:** `expectedTenant/Object` phải do authenticated domain layer xác minh, không phải input user tự điền.
-5. **Random 96-bit GCM nonce:** cần usage bounds và nonce uniqueness strategy. Key v1/v2 Wrap nhiều DEKs dưới cùng KEK trong production có thể cần AES-KW/KWP hoặc KMS-native scheme.
-6. **Không có read-only enforcement ở HSM:** state `DECRYPT_ONLY` trong local registry chỉ là application policy.
-7. **Không có hard cutover across commit transactions:** lock không bảo vệ DB commit hoặc queue messages.
-8. **Không có retry/HA/circuit breaker/quotas:** thêm theo provider semantics, tránh retry non-idempotent mutations một cách mù quáng.
-9. **Không có tenant-per-key ring:** chỉ demo tenant-01; production cần tenant-aware trusted registry/IAM.
-10. **Không có timestamp/cryptoperiod enforcement:** ví dụ dùng lifecycle state đơn giản, cần clock/approvals/trust.
-11. **DEK bytes tạm hiện diện trong heap:** `Arrays.fill` một mảng không chứng minh tất cả bản copy trong JVM/provider được zeroize.
-12. **Không có migration/DR tests tự động:** phần dưới hướng dẫn cách bổ sung.
+1. **No real KMS/HSM:** raw KEKs reside in-process. Production needs provider key handles, non-exportability where required, IAM/grants, and auditing.
+2. **Does not solve distributed races:** `synchronized` guards only **one JVM**. Pods/regions need authoritative epochs, fencing, and commit semantics.
+3. **No persistence/serialization:** `Envelope` is an illustrative DTO; production needs schemas, size limits, defensive copies, atomic writes, and backups.
+4. **Incomplete object-level ACLs:** `expectedTenant/Object` must come from an authenticated domain layer, never user-supplied fields.
+5. **Random 96-bit GCM nonces:** require usage bounds and a nonce uniqueness strategy. Wrapping many DEKs under one key in production may prefer AES-KW/KWP or KMS-native schemes.
+6. **No HSM read-only enforcement:** `DECRYPT_ONLY` in the local registry is application policy only.
+7. **No hard cutover across commit transactions:** the lock does not span DB commits or queue messages.
+8. **No retries/HA/circuit breakers/quotas:** add per provider semantics while avoiding blind retries of non-idempotent mutations.
+9. **No multi-tenant key ring:** demonstrates `tenant-01` only; production needs a tenant-aware trusted registry/IAM.
+10. **No timestamp/cryptoperiod enforcement:** uses simple lifecycle states; requires clocks/approvals/trust.
+11. **Temporary DEK bytes sit on the heap:** `Arrays.fill` on one array does not prove all JVM/provider copies are zeroized.
+12. **No automated migration/DR tests:** covered in the sections below.
 
-Ví dụ dùng AES-GCM để Wrap chỉ nhằm làm rõ hai lớp. Trong hệ thống thực, chọn **KMS-native data-key wrap hoặc AES-KW/KWP/AEAD wrapping đã được duyệt**, với key context và nonces theo contract.
+The example uses AES-GCM for wrapping solely to make both layers explicit. In real systems, choose **KMS-native data-key wrapping or approved AES-KW/KWP/AEAD wrapping** with key context and nonces per contract.
 
-## 12. Triển khai KMS/HSM production: phân biệt alias, state và policy
+## 12. Production KMS/HSM Implementation: Separating Aliases, States, and Policies
 
-### 12.1. Pseudocode new-write theo trusted key registry
+### 12.1. Pseudocode for New Writes via Trusted Key Registry
 
 ```text
 function createEncryptedInvoice(authenticatedCaller, invoice, idempotencyKey):
@@ -986,7 +986,7 @@ function createEncryptedInvoice(authenticatedCaller, invoice, idempotencyKey):
     )
     requireApprovedKeyPurposeAlgorithmAndState(selection)
 
-    // Provider API có thể trả raw plaintext DEK tạm thời.
+    // Provider API may return a temporary raw plaintext DEK.
     dekResult = kms.generateDataKeyOrWrap(
         exactResource=selection.keyRef,
         authenticatedEncryptionContext=(tenant, invoice.objectId, purpose)
@@ -1016,11 +1016,11 @@ function createEncryptedInvoice(authenticatedCaller, invoice, idempotencyKey):
     return committedRecordReference
 ```
 
-**Pseudocode không phải SDK chung**. Nếu API/provider không expose actual material version, lưu logical key reference và opaque ciphertext theo contract, không tự chế `appVersion` thay cho internal backing version.
+**Pseudocode is not a generic SDK.** If an API/provider does not expose the actual material version, store the logical key reference and opaque ciphertext per contract rather than fabricating an `appVersion` in place of internal backing versions.
 
-### 12.2. Không dựa vào một alias mutable để đọc lịch sử
+### 12.2. Do Not Rely on a Mutable Alias for Historical Reads
 
-Trình tự sai:
+Wrong sequence:
 
 ```text
 encrypt:
@@ -1032,51 +1032,51 @@ later:
   decrypt old ciphertext by choosing v5 from alias
 ```
 
-Đúng hơn:
+Better:
 
-- Resolve **actual key identity** hoặc lưu **provider-native encrypted blob** theo contract.
-- Lưu metadata/schema đủ để reader tìm đúng material lịch sử.
-- Dùng `current` cho **new writes** ở thời điểm selection, **không làm bằng chứng rằng old data đã ở key mới**.
-- Ghi audit key resource/version và operation result khi provider cho phép.
+- Resolve the **actual key identity** or store the **provider-native encrypted blob** per contract.
+- Store metadata/schemas sufficient for readers to locate exact historical material.
+- Use `current` for **new writes** at selection time, **never as proof old data moved to the new key**.
+- Audit key resource/version and operation results where the provider permits.
 
-### 12.3. Nhà cung cấp KMS có thể không có “DECRYPT_ONLY” native
+### 12.3. KMS Providers May Not Have Native `DECRYPT_ONLY`
 
-Một KMS logical key có thể cho `Encrypt` và `Decrypt` bằng IAM actions riêng, hoặc provider có chính sách chi tiết khác. Nhưng nếu **cùng action/resource** được dùng cho cả old và new internal material generations, application có thể **không chặn new write bằng version cũ thông qua provider API**.
+A KMS logical key may separate `Encrypt` and `Decrypt` IAM actions, or use other granular policies. Yet if **the same action/resource** covers both old and new internal material generations, the application may **be unable to block new writes under an old version through the provider API**.
 
-Khi đó cần **trusted broker và writer-selection gate**, key/resource migration rõ ràng, hoặc thay đổi key hierarchy để tạo khả năng policy tách biệt. Không tuyên bố đã enforce `v4 decrypt-only` chỉ vì một field database nói vậy.
+In that case, combine a **trusted broker and writer-selection gate**, explicit key/resource migration, or key hierarchy changes to establish separable policies. Never claim `v4 decrypt-only` is enforced just because a database column says so.
 
-### 12.4. Giới hạn của non-exportability
+### 12.4. Limits of Non-Exportability
 
-Không export KEK giúp giảm khả năng mất raw material. Tuy nhiên, principal có quyền `Wrap/Unwrap/Decrypt` vẫn có thể lạm dụng API nếu business authorization yếu.
+Keeping the KEK non-exportable reduces raw-material leakage. Still, a principal holding `Wrap/Unwrap/Decrypt` can abuse the API if business authorization is weak.
 
-Bảo vệ còn cần:
+Defense also requires:
 
-- Workload identity riêng cho writer/reader.
-- Least privilege theo key/purpose/tenant.
-- Encryption context/AAD đúng.
-- Rate limit, quotas, anomaly detection.
-- Separation of duties cho policy change và key destruction.
-    - Audit correlation giữa business service, broker và KMS.
+- Distinct workload identities for writers and readers.
+- Least privilege per key/purpose/tenant.
+- Proper encryption context / AAD.
+- Rate limits, quotas, and anomaly detection.
+- Separation of duties for policy changes and key destruction.
+    - Audit correlation across business services, brokers, and KMS.
 
-## 13. Rewrap, re-encrypt và migration dữ liệu lịch sử
+## 13. Rewrap, Re-Encrypt, and Historical Data Migration
 
-**Write với key mới** giải quyết **new data path**. Nó không tự làm dữ liệu cũ được bảo vệ bằng key mới. Nếu mục tiêu rotation còn bao gồm giảm phụ thuộc KEK cũ, cần một **migration program** riêng.
+**Write with new key** governs the **new data path**. It does not automatically bring old data under the new key. If rotation also aims to retire dependency on an old KEK, run a separate **migration program**.
 
-### 13.1. Ba hành động khác nhau
+### 13.1. Three Distinct Actions
 
-| Hành động | Điều thay đổi | Điều giữ nguyên | Khi nào dùng? |
+| Action | What Changes | What Stays Unchanged | When Used |
 | --- | --- | --- | --- |
-| **New-write cutover** | Dữ liệu mới dùng KEK/DEK active | Old envelopes chưa đổi | Bắt đầu cryptoperiod mới |
-| **Rewrap DEK** | Wrapped DEK, KEK ref/version, wrap context | DEK và payload ciphertext có thể giữ | Migrate KEK không làm lộ DEK |
-| **Re-encrypt payload** | DEK mới, ciphertext/tag/nonce, wrapped DEK | Nội dung nghiệp vụ (trừ schema migration) | DEK lộ/yếu, đổi suite hoặc granularity |
-| **Signature re-sign** | Chữ ký và signer key trên bản phát hành mới | Tính toàn vẹn nội dung gốc nếu không đổi | Khi muốn chữ ký mới theo policy |
-| **Trust rollover** | Trusted verification keys/policy | Chữ ký cũ vẫn là kết quả toán học của khóa cũ | Khi rotate/revoke signing key |
+| **New-write cutover** | New data uses active KEK/DEK | Old envelopes remain unchanged | Start of a new cryptoperiod |
+| **Rewrap DEK** | Wrapped DEK, KEK ref/version, wrap context | DEK and payload ciphertext can remain | Migrating KEK when DEK is unexposed |
+| **Re-encrypt payload** | New DEK, ciphertext/tag/nonce, wrapped DEK | Business content (barring schema migration) | DEK exposed/weak, suite or granularity change |
+| **Signature re-sign** | New signature and signer key on reissued artifact | Original content integrity if unchanged | When policy demands a fresh signature |
+| **Trust rollover** | Trusted verification keys/policy | Old signature remains mathematical output of old key | When rotating/revoking a signing key |
 
-**Rewrap KEK không làm một DEK đã lộ trở nên bí mật trở lại.** Nếu attacker có DEK và ciphertext, họ có thể tiếp tục giải mã dữ liệu lịch sử đã thu thập. Tùy incident, cần **re-encrypt với DEK mới**, điều tra dữ liệu đã truy cập và xử lý copies/backups.
+**Rewrapping a KEK never makes an exposed DEK secret again.** If an attacker holds the DEK and ciphertexts, they can keep decrypting harvested historical data. Depending on the incident, **re-encrypt with a new DEK**, audit data access, and handle copies/backups.
 
-### 13.2. Rewrap DEK an toàn khi payload AAD ổn định
+### 13.2. Safe DEK Rewrap When Payload AAD Is Stable
 
-Giả sử:
+Suppose:
 
 ```text
 Payload:
@@ -1089,34 +1089,34 @@ New wrapping:
   Wrap(DEK_A; KEK_v5, AAD=(tenant, object, kekRef=v5))
 ```
 
-Khi payload AAD không thay đổi, rewrap có thể giữ nguyên ciphertext/tag. Tuy nhiên phải **khôi phục DEK hợp lệ dưới v4**, bảo vệ DEK trong process, bọc lại bằng v5 và thay **wrapped DEK + exact key ref/version + wrapping metadata** trong một transaction.
+When payload AAD does not change, rewrap can preserve ciphertext/tag. Still, **recover the valid DEK under v4**, protect it in-process, rewrap under v5, and swap **wrapped DEK + exact key ref/version + wrapping metadata** in a single transaction.
 
-### 13.3. Vì sao không thể chỉ sửa `kekVersion`?
+### 13.3. Why You Cannot Just Edit `kekVersion`
 
-Nếu wrapped DEK được xác thực dưới `KEK v4`, đổi metadata thành v5 **không tạo wrapping ciphertext hợp lệ dưới v5**. Nếu payload AAD lại chứa `kekVersion=v4`, đổi header sang v5 còn làm payload tag không khớp.
+If the wrapped DEK is authenticated under `KEK v4`, editing metadata to `v5` **does not produce a valid wrapping ciphertext under v5**. Moreover, if payload AAD contains `kekVersion=v4`, changing the header to `v5` breaks the payload tag.
 
-Vì vậy:
+Therefore:
 
-- **Rewrap** cần một cryptographic operation thật, không phải `UPDATE key_version='v5'`.
-- **Re-encrypt** phải xác thực plaintext cũ trước khi mã hóa lại; không “bỏ qua tag để migrate”.
-- **AAD schema** phải được versioned, canonical và nhất quán.
-- **Data authorization** phải có trước migration, không dùng một principal mọi quyền không giám sát.
+- **Rewrap** requires a real cryptographic operation, not `UPDATE key_version='v5'`.
+- **Re-encrypt** must authenticate old plaintext before re-encrypting; never "skip tag checks to migrate."
+- **AAD schemas** must be versioned, canonical, and consistent.
+- **Data authorization** must precede migration, never using an unmonitored god-mode principal.
 
-### 13.4. Migration job nên idempotent
+### 13.4. Migration Jobs Should Be Idempotent
 
-Một record có `recordVersion=28` và `kekVersion=v4`. Job:
+A record has `recordVersion=28` and `kekVersion=v4`. The job:
 
-1. Load envelope và optimistic-lock version.
-2. Check record vẫn thuộc source policy/tenant.
-3. Unwrap v4, verify payload tag/AAD.
-4. Rewrap DEK theo v5 và build authenticated header mới.
-5. Atomic compare-and-swap `recordVersion=28` để ghi result và increment version.
-6. Nếu compare-and-swap fail, reload và đánh giá object đã được xử lý hay bị user cập nhật đồng thời.
-7. Audit operation với job ID, old→new key ref và result.
-8. Không giữ raw DEK trong logs, queue, retry payload hoặc checkpoints.
+1. Loads the envelope and optimistic-lock version.
+2. Verifies the record still falls within source policy/tenant.
+3. Unwraps v4 and verifies the payload tag/AAD.
+4. Rewraps the DEK under v5 and builds the new authenticated header.
+5. Atomically compare-and-swaps `recordVersion=28` to persist the result and increment version.
+6. If CAS fails, reloads and determines whether the object was already processed or concurrently updated by a user.
+7. Audits the operation with job ID, old→new key ref, and outcome.
+8. Never persists raw DEKs in logs, queues, retry payloads, or checkpoints.
 
 ```sql
--- Minh họa: mọi field cryptographic thay đổi trong cùng update.
+-- Illustrative: all cryptographic fields change in the same update.
 UPDATE encrypted_invoices
 SET kek_reference = :new_kek_ref,
     kek_version   = :new_version,
@@ -1129,56 +1129,56 @@ WHERE tenant_id      = :tenant_id
   AND kek_version    = :expected_old_version;
 ```
 
-**Chú ý:** SQL này giả định **payload AAD ổn định và không cần cập nhật ciphertext/tag**. Nếu payload AAD phụ thuộc KEK metadata, phải tính toán lại authentication bằng một migration tương thích và cập nhật các field payload cần thiết **trong cùng transaction**.
+**Note:** This SQL assumes **payload AAD is stable and ciphertext/tag need no update**. If payload AAD depends on KEK metadata, recompute authentication via an appropriate migration and update all required payload fields **in the same transaction**.
 
-### 13.5. Không gộp backfill vào hard cutover khi không cần
+### 13.5. Avoid Bundling Backfill into Hard Cutover Unnecessarily
 
-Có thể:
+You can split:
 
-- **Tại T:** writer chuyển sang v5, reader biết cả v4/v5.
-- **T+1…T+N:** background migration rewrap old records theo batch/throughput limit.
-- **Sau migration:** xác minh remaining live dependencies và backup/DR.
-- **T+retention:** xem xét retirement/destruction v4.
+- **At T:** writers switch to v5; readers understand both v4 and v5.
+- **T+1…T+N:** background migration rewraps old records within batch/throughput caps.
+- **Post-migration:** reconcile remaining live dependencies and backup/DR.
+- **T+retention:** evaluate v4 retirement/destruction.
 
-Việc tách cutover khỏi backfill giảm rủi ro làm một chiến dịch update hàng tỷ records trở thành điều kiện bắt buộc để duy trì write availability.
+Decoupling cutover from backfill avoids making a multi-billion-row update a prerequisite for keeping write availability online.
 
-## 14. Rollout nhiều giai đoạn và rollback đúng mục tiêu
+## 14. Phased Rollout and Targeted Rollback
 
-Không phải “rollback” nào cũng có nghĩa “ghi mới lại bằng key cũ”.
+Not every "rollback" means "write new data with the old key again."
 
-### 14.1. Rollout nên theo ba trục
+### 14.1. Roll Out Along Three Axes
 
-1. **Read support:** tất cả readers hiểu envelope v5 và có quyền đúng mức.
-2. **Write selection:** writers mới dùng v5, các writers cũ bị fence.
-3. **Legacy migration:** v4 data được rewrap/re-encrypt theo lịch riêng.
+1. **Read support:** all readers understand v5 envelopes with scoped permissions.
+2. **Write selection:** new writers use v5; old writers are fenced.
+3. **Legacy migration:** v4 data is rewrapped/re-encrypted on its own schedule.
 
-Trong đa số hệ thống, trục (1) phải hoàn thành trước trục (2), còn trục (3) có thể kéo dài theo retention.
+In most systems, axis (1) must finish before axis (2), whereas axis (3) can span retention windows.
 
-### 14.2. Rollback code mà không rollback key
+### 14.2. Roll Back Code Without Rolling Back Keys
 
-Nếu v5 đã có ciphertext được ghi thành công:
+Once v5 ciphertexts have committed:
 
-- Rollback sang bản code **không hiểu v5** có thể làm reader outage.
-- Rollback writer sang v4 vi phạm originator policy và làm dữ liệu mới tiếp tục phụ thuộc v4.
-- Rollback cấu hình alias không khôi phục một key đã bị compromise.
-- Rollback key policy về v4 có thể bị cấm bởi cryptoperiod hoặc incident controls.
+- Rolling back to a build **unable to read v5** causes a reader outage.
+- Rolling writers back to v4 violates originator policy and creates new v4-dependent data.
+- Rolling back an alias config does not heal a compromised key.
+- Rolling key policy back to v4 may be forbidden by cryptoperiod or incident controls.
 
-**Ưu tiên:** rollback ứng dụng sang một bản **còn hỗ trợ đọc v5**, giữ new-write v5 nếu v5 vẫn an toàn, đồng thời sửa lỗi nghiệp vụ. Nếu v5 không thể sử dụng, cần **emergency key v6** hoặc cơ chế incident đã được phê duyệt.
+**Preferred path:** roll back the application to a version that **still supports reading v5**, keep new writes on v5 while v5 remains safe, and fix the application bug. If v5 is unusable, provision **emergency key v6** or an approved incident path.
 
-### 14.3. Khi nào có thể tạm dùng lại key cũ?
+### 14.3. When Can an Old Key Be Temporarily Reused?
 
-Chỉ khi policy cho phép rõ, v4 **chưa compromise, chưa hết cryptoperiod cho originator use**, và người có thẩm quyền chấp nhận mở lại khoảng sử dụng sau khi đánh giá rủi ro. Đây là **exception và policy change có audit**, không phải fallback tự động.
+Only when policy explicitly permits, v4 is **uncompromised and within its originator cryptoperiod**, and authorized approvers accept reopening usage after risk assessment. That is an **audited policy change and exception**, not an automatic fallback.
 
-Nếu v4 bị thu hồi vì lộ, **không cấp lại Encrypt/Wrap mới** chỉ để tránh downtime. Một exception phải ghi:
+If v4 was revoked for exposure, **never re-enable new Encrypt/Wrap** merely to avoid downtime. Any exception must record:
 
-- Key resource/version và data scope.
-- Thời hạn, mục đích và lý do.
-- Người yêu cầu, người duyệt độc lập.
-- Phạm vi quyền operation/IAM.
-- Giới hạn, monitoring và điều kiện đóng exception.
-- Kế hoạch re-encrypt/revoke sau đó nếu cần.
+- Key resource/version and data scope.
+- Expiration, purpose, and justification.
+- Requester and independent approver.
+- Permitted operation/IAM scope.
+- Guardrails, monitoring, and closure criteria.
+- Subsequent re-encryption/revocation plan if needed.
 
-### 14.4. Emergency replacement khi v5 bị compromise ngay sau cutover
+### 14.4. Emergency Replacement When v5 Is Compromised Right After Cutover
 
 ```mermaid
 flowchart TD
@@ -1192,13 +1192,13 @@ flowchart TD
     G --> H["DR verification + controlled retirement"]
 ```
 
-Dữ liệu ghi thành công dưới v5 trước sự cố cần được xử lý theo **mức lộ vật liệu/khả năng decrypt**, không bị bỏ mặc chỉ vì new writes đã chuyển v6.
+Data written under v5 prior to the incident must still be remediated according to **material exposure and decryption risk**, not ignored simply because new writes moved to v6.
 
-## 15. Key rotation trong hệ thống đa tenant
+## 15. Key Rotation in Multi-Tenant Systems
 
-Một SaaS có thể sử dụng **KEK riêng cho từng tenant** hoặc KEK chung với authenticated context. Cần tách **policy epoch theo tenant/purpose**, tránh một tenant rotate làm những tenant khác ngừng ghi.
+A SaaS may assign **dedicated KEKs per tenant** or a shared KEK with authenticated context. Separate **policy epochs per tenant/purpose** so rotating one tenant does not halt writes for others.
 
-### 15.1. Key registry theo tenant
+### 15.1. Per-Tenant Key Registry
 
 ```yaml
 tenantId: tenant-01
@@ -1217,90 +1217,90 @@ readiness:
   disasterRecoveryReady: true
 ```
 
-**Schema minh họa**; các cờ readiness phải được xác nhận bằng tests/configuration evidence. Không tin vì YAML tự khai rằng mọi region đã sẵn sàng.
+**Illustrative schema**; readiness flags must be backed by test/configuration evidence. Never trust YAML self-reporting that every region is ready.
 
-### 15.2. Shared KEK cần ràng buộc context
+### 15.2. Shared KEKs Require Context Binding
 
-Nếu nhiều tenants cùng dùng **một KEK**, encryption context/AAD có thể bind tenant/object, nhưng **không tạo KEK material độc lập**. Một raw KEK compromise hoặc principal có rights rộng vẫn có thể ảnh hưởng nhiều tenants.
+If multiple tenants share **one KEK**, encryption context/AAD binds tenant/object, yet **does not create separate KEK material**. A raw KEK compromise or overly broad principal still impacts multiple tenants.
 
-Nếu mục tiêu là giảm blast radius tenant-specific, cân nhắc **per-tenant KEK resources**, IAM tách tenant và DEKs riêng theo object/batch.
+To isolate blast radius per tenant, consider **per-tenant KEK resources**, tenant-scoped IAM, and per-object/batch DEKs.
 
-### 15.3. Tránh cross-tenant key selection ở cutover
+### 15.3. Preventing Cross-Tenant Key Selection at Cutover
 
-Một writer không được:
+A writer must never do:
 
 ```text
 newKeyRef = request.get("kekId")
 kms.wrap(newKeyRef, dek)
 ```
 
-kể cả khi `newKeyRef` trỏ tới v5. Nó phải resolve từ **authenticated tenant + approved purpose + environment**. Khi một user thuộc nhiều tenants, quyền chọn tenant phải dựa trên membership/object ownership, không chỉ chuỗi `tenantId` do client gửi.
+even when `newKeyRef` points to v5. It must resolve from **authenticated tenant + approved purpose + environment**. When a user belongs to multiple tenants, tenant selection must verify membership/object ownership, not just a client-sent `tenantId` string.
 
-### 15.4. Tenant offboarding khác rotate
+### 15.4. Tenant Offboarding vs. Rotation
 
-- **Rotation:** thay originator key, có thể giữ dữ liệu cũ đọc được.
-- **Offboarding:** ngừng quyền và xử lý dữ liệu theo retention/delete obligations.
-- **Crypto-erasure:** có thể làm ciphertext không giải mã khả thi nếu mọi đường lấy secret cần thiết trong scope được loại bỏ.
+- **Rotation:** replaces originator key while potentially keeping old data readable.
+- **Offboarding:** ends access and disposes of data per retention/deletion obligations.
+- **Crypto-erasure:** can render ciphertexts practically undecryptable if every path to the required secrets in scope is eliminated.
 
-Không destroy tenant v4 chỉ vì v5 active; backup A có thể còn phụ thuộc v4.
+Never destroy tenant v4 solely because v5 is active; backup A might still depend on v4.
 
-## 16. Cache, session, identity và secret handling
+## 16. Caches, Sessions, Identities, and Secret Handling
 
-### 16.1. Những thứ có thể stale
+### 16.1. What Can Go Stale?
 
-| Thành phần | Stale như thế nào? | Biện pháp |
+| Component | How It Goes Stale | Mitigation |
 | --- | --- | --- |
-| **Active key cache** | Vẫn chọn v4 sau cutover | Epoch/fencing, invalidation, short TTL chỉ là hỗ trợ |
-| **KMS key alias cache** | Alias current đã đổi mà client còn old mapping | Store exact actual key from Wrap, metadata consistency |
-| **IAM credentials** | Principal cũ vẫn có quyền new-use | Revoke grants, session/lease handling, monitor |
-| **HSM sessions/key handles** | Handle của v4 còn usable | Provider policy/session lifecycle, broker gate |
-| **Plaintext DEK cache** | Raw DEK cũ vẫn được dùng cho new Encrypt | Key-purpose/cryptoperiod bounds, cache eviction |
-| **Queue messages** | Chứa `keyVersion=v4` từ enqueue time | Resolve current at execution hoặc explicit migration policy |
-| **Config in process** | Pod không reload registry sau deploy | Health/epoch reporting, restart/fence old writers |
-| **DR images** | Failover khởi động software chỉ hiểu v4 | DR rollout/readiness verification |
+| **Active key cache** | Keeps picking v4 after cutover | Epoch/fencing, invalidation, short TTL as aid only |
+| **KMS key alias cache** | `current` alias moved while client keeps old mapping | Store exact actual key from Wrap, metadata consistency |
+| **IAM credentials** | Old principal keeps new-use rights | Revoke grants, session/lease handling, monitor |
+| **HSM sessions/key handles** | Handle for v4 remains usable | Provider policy/session lifecycle, broker gate |
+| **Plaintext DEK cache** | Old raw DEK keeps serving new Encrypts | Key-purpose/cryptoperiod bounds, cache eviction |
+| **Queue messages** | Carries `keyVersion=v4` from enqueue time | Resolve current at execution or explicit migration policy |
+| **In-process config** | Pod never reloaded registry after deploy | Health/epoch reporting, restart/fence old writers |
+| **DR images** | Failover boots software knowing only v4 | DR rollout/readiness verification |
 
-### 16.2. Cẩn thận với raw DEK trong memory
+### 16.2. Handling Raw DEKs in Memory
 
-Một số KMS `GenerateDataKey` APIs trả **plaintext DEK tạm** và wrapped DEK. Khi app sử dụng nó:
+Some KMS `GenerateDataKey` APIs return a **temporary plaintext DEK** alongside the wrapped DEK. When used in the app:
 
-- Không log plaintext key, key arrays, heap dump, debug traces.
-- Không persist raw DEK vào DB/cache/object storage nếu không có chính sách riêng.
-- Hạn chế thời gian sống và số bản sao memory khi có thể.
-- Dùng `byte[]`/key handles phù hợp, nhưng `Arrays.fill` không chứng minh mọi bản copy JVM/native đã zeroize.
-- Khi v4 bị compromise, không cho raw DEK đã cache tiếp tục tạo new ciphertext nếu policy yêu cầu DEK mới.
+- Never log plaintext keys, key arrays, heap dumps, or debug traces.
+- Never persist raw DEKs to DB/cache/object storage without explicit policy.
+- Minimize lifetime and in-memory copies where possible.
+- Use appropriate `byte[]`/key handles, noting `Arrays.fill` does not prove every JVM/native copy is zeroized.
+- If v4 is compromised, never let cached raw DEKs keep creating new ciphertexts when policy requires a new DEK.
 
-### 16.3. Cert/TLS không tự enforce cryptoperiod
+### 16.3. Certs/TLS Do Not Enforce Cryptoperiods
 
-TLS/mTLS bảo vệ kết nối KMS/broker **trên đường truyền**. Một workload có certificate hợp lệ vẫn có thể dùng wrong key nếu registry/IAM sai. Ngược lại, key reference đúng không thay thế certificate validation và workload identity.
+TLS/mTLS protects the KMS/broker connection **in transit**. A workload with a valid certificate can still use the wrong key if registry/IAM is wrong. Conversely, a valid key reference never replaces certificate validation and workload identity.
 
-**Không hardcode KEK hoặc cloud credential** vào source/JAR chỉ để vượt lỗi KMS outage trong giai đoạn rotation.
+**Never hardcode KEKs or cloud credentials** into source/JARs just to survive a KMS outage during rotation.
 
-## 17. Backup, disaster recovery và khả năng giải mã dài hạn
+## 17. Backups, Disaster Recovery, and Long-Term Decryption
 
-New writes under v5 có thể thành công trong production nhưng backup/DR fail nếu:
+New writes under v5 can succeed in production while backups/DR fail if:
 
-- Snapshot v5 không lưu wrapped DEK, key reference hoặc AAD version.
-- KMS resource v5 không có ở DR region, hoặc policy/credential chưa sẵn sàng.
-- Old key v4 bị hủy trước khi backup lịch sử hết retention.
-- Tenant key alias được đổi nhưng data backup chỉ lưu `current`.
-- Data schema mới bị rollback mà restore tool không biết parse.
-- Imported/BYOK material không có approved recovery arrangement.
-- Provider ciphertext blob bị sửa thủ công hoặc không portable giữa regions.
+- v5 snapshots omit wrapped DEKs, key references, or AAD versions.
+- KMS resource v5 does not exist in the DR region, or policies/credentials are unready.
+- Old key v4 is destroyed before historical backups expire.
+- Tenant key aliases rotated while backups recorded only `current`.
+- New data schemas rolled back to restore tools unable to parse them.
+- Imported/BYOK material lacks an approved recovery arrangement.
+- Provider ciphertext blobs were hand-edited or are non-portable across regions.
 
-### 17.1. Restore phải test cả hai thế hệ
+### 17.1. Restores Must Test Both Generations
 
-Một bài test DR đủ ý nghĩa gồm:
+A meaningful DR test verifies:
 
-1. Khôi phục encrypted record dưới **v4** từ backup cũ, đúng tenant/object.
-2. Khôi phục record dưới **v5** từ backup mới.
-3. Đọc đúng **key reference/opaque blob + AAD/schema**.
-4. Cho DR principal có time-bound `Unwrap` đủ scope qua approval.
-5. Verify AEAD tag và business data integrity.
-6. Kiểm IAM DENY với record ngoài tenant và wrong keys.
-7. Reconcile số lượng object, failed decrypts và dependency inventory.
-8. Thu hồi DR grants, lưu evidence mà không log raw keys/plaintext.
+1. Restoring a **v4** encrypted record from an old backup for the right tenant/object.
+2. Restoring a **v5** record from a new backup.
+3. Reading exact **key reference/opaque blob + AAD/schema**.
+4. Granting the DR principal scoped, time-bound `Unwrap` via approval.
+5. Verifying AEAD tags and business data integrity.
+6. Testing IAM `DENY` on cross-tenant records and wrong keys.
+7. Reconciling object counts, failed decrypts, and dependency inventories.
+8. Revoking DR grants and preserving evidence without logging raw keys/plaintext.
 
-### 17.2. Key dependency inventory trước retirement/destruction
+### 17.2. Key Dependency Inventory Before Retirement/Destruction
 
 ```yaml
 keyRef: billing/prod/invoice-kek:v4
@@ -1321,24 +1321,24 @@ nextReview: "2027-01-15"
 destructionApproved: false
 ```
 
-Các con số trên chỉ là **dữ liệu minh họa**, không phải thực trạng hệ thống. Inventory phải bao gồm downstream exports/partners/queue, không chỉ query DB hiện tại.
+The numbers above are **illustrative**, not real system state. Inventory must cover downstream exports, partners, and queues—not just querying the current DB.
 
-### 17.3. Key disabled không giống key destroyed
+### 17.3. Key Disabled Is Not Key Destroyed
 
-- **Disable**: provider chặn operations, vật liệu có thể vẫn tồn tại.
-- **Revoke IAM**: principal không được dùng key, material còn nguyên.
-- **Delete alias**: chỉ thay con trỏ, key material vẫn có thể còn.
-- **Schedule destruction**: cần chờ/quy trình provider.
-- **Destroyed/zeroized**: material bị hủy trong phạm vi được xác minh.
-- **Crypto-erasure**: phụ thuộc khả năng không còn key copy/DEK/backup plaintext và giả định mật mã.
+- **Disable:** provider blocks operations; material may still exist.
+- **Revoke IAM:** principal loses access; material remains intact.
+- **Delete alias:** removes pointer only; key material may remain.
+- **Schedule destruction:** requires provider waiting period/workflow.
+- **Destroyed/zeroized:** material destroyed within verified scope.
+- **Crypto-erasure:** depends on no remaining key copies/DEKs/backup plaintexts and cryptographic assumptions.
 
-Không khẳng định “đã hủy v4” chỉ từ việc v5 active hoặc `COUNT(new_writes_v4)=0`.
+Never claim "v4 is destroyed" solely because v5 is active or `COUNT(new_writes_v4)=0`.
 
-## 18. Audit và monitoring chứng minh “mọi new write dùng key mới”
+## 18. Auditing and Monitoring Proving "All New Writes Use the New Key"
 
-Điểm quan trọng nhất trong vận hành: **đã đổi cấu hình không phải đã cutover thành công**. Cần **evidence** từ record được commit và crypto operations.
+The most important operational principle: **changing config is not the same as completing cutover**. Require **evidence** from committed records and crypto operations.
 
-### 18.1. Trường audit hữu ích
+### 18.1. Useful Audit Fields
 
 ```yaml
 event: crypto.new_write
@@ -1359,30 +1359,30 @@ result: committed
 rawSecretLogged: false
 ```
 
-Schema **minh họa**, không thuộc KMS provider cụ thể. Audit phải được bảo vệ theo RBAC và retention; key IDs/object references cũng có thể nhạy cảm.
+**Illustrative** schema, not tied to a specific KMS provider. Audits must be protected by RBAC and retention; key IDs and object references can also be sensitive.
 
-### 18.2. Chỉ số cần quan sát
+### 18.2. Metrics to Observe
 
-| Metric/event | Mục tiêu/diễn giải |
+| Metric/Event | Target / Interpretation |
 | --- | --- |
-| **Committed new writes by key ref/version** | Sau hard barrier: **0 success với v4**, v5/v6 đúng policy |
-| **Rejected stale-key writes** | Cho thấy fencing đang hoạt động và có clients chưa cutover |
-| **Active key selection epoch drift** | Pod/region nào còn old registry generation |
-| **Reader decrypt success v4/v5** | Legacy và new data đều được hỗ trợ theo retention |
-| **Unexpected Wrap/Sign on retired key** | Vi phạm cryptoperiod/originator restriction |
-| **KMS denied / unavailable / throttle** | IAM mismatch, outage hoặc quota |
-| **Key metadata mismatch** | Writer lưu keyRef không đúng actual Wrap key |
-| **Envelope parse/tag failures** | Corrupt data, tampering hoặc AAD/schema migration bug |
-| **Backfill migration counts** | Tiến độ giảm live dependencies v4 |
-| **Backup dependencies by key ref** | Không destroy old material quá sớm |
-| **Idempotency conflicts/double-write** | Retry race và consistency lỗi |
-| **Noisy-neighbor tenant usage** | Một tenant ảnh hưởng latency/quota của tenant khác |
+| **Committed new writes by key ref/version** | Post hard barrier: **0 successes on v4**, v5/v6 per policy |
+| **Rejected stale-key writes** | Shows fencing works and flags un-cut-over clients |
+| **Active key selection epoch drift** | Identifies pods/regions on old registry generation |
+| **Reader decrypt success v4/v5** | Legacy and new data both readable per retention |
+| **Unexpected Wrap/Sign on retired key** | Cryptoperiod/originator restriction violation |
+| **KMS denied / unavailable / throttle** | IAM mismatch, outage, or quota exhaustion |
+| **Key metadata mismatch** | Writer stored wrong `keyRef` vs. actual Wrap key |
+| **Envelope parse/tag failures** | Corrupt data, tampering, or AAD/schema migration bug |
+| **Backfill migration counts** | Progress shrinking live v4 dependencies |
+| **Backup dependencies by key ref** | Prevents premature deletion of old material |
+| **Idempotency conflicts/double-writes** | Retry races and consistency bugs |
+| **Noisy-neighbor tenant usage** | One tenant degrading another's latency/quotas |
 
-### 18.3. Đếm dữ liệu mới bằng SQL
+### 18.3. Counting New Data with SQL
 
 ```sql
--- Chỉ tính record nghiệp vụ được committed trong khoảng đo,
--- không lấy created_at từ client làm authoritative timestamp.
+-- Count only business records committed during the measurement window;
+-- never use client-supplied created_at as authoritative timestamp.
 SELECT kek_reference, kek_version, COUNT(*) AS committed_new_records
 FROM encrypted_invoices
 WHERE committed_at >= :cutover_barrier_time
@@ -1390,84 +1390,84 @@ GROUP BY kek_reference, kek_version
 ORDER BY kek_reference, kek_version;
 ```
 
-Đây là query **minh họa**, chỉ đúng khi `committed_at` do database/backend đáng tin sinh và data model không ghi đè thời gian tạo khi migration. Nếu cập nhật envelope của bản ghi cũ, cần phân biệt **new business writes** với **rewrap/migration writes**.
+This query is **illustrative** and accurate only when `committed_at` is generated by the trusted database/backend and migrations do not overwrite creation timestamps. If envelopes of old records are updated, distinguish **new business writes** from **rewrap/migration writes**.
 
-### 18.4. Tính toàn diện của bằng chứng
+### 18.4. Completeness of Evidence
 
-Một báo cáo có “v4 new write = 0” không chứng minh tất cả nếu:
+A report stating "`v4 new writes = 0`" proves little if:
 
-- Chỉ tính một table, bỏ object storage hoặc queue.
-- Một vùng DR chưa gửi logs.
-- Broker KMS thấy request nhưng không có correlation với DB commit.
-- Timestamp đến từ client hoặc clock drift.
-- Scanner/monitor không bao phủ các legacy scripts.
-- Một service có raw key bytes và mã hóa local ngoài KMS audit.
-- Key ID ghi trong envelope do writer điền sai so với actual wrapping operation.
+- It queries only one table, missing object storage or queues.
+- A DR region failed to ship logs.
+- The KMS broker sees requests without correlation to DB commits.
+- Timestamps come from clients or suffer clock drift.
+- Scanners/monitors miss legacy scripts.
+- A service holds raw key bytes and encrypts locally outside KMS audits.
+- The key ID written into the envelope disagrees with the actual wrapping operation.
 
-Do đó cần đối chiếu **registry/config/allowlist, IAM, KMS audit, committed envelopes và deployment inventory**.
+Therefore reconcile **registry/config/allowlists, IAM, KMS audits, committed envelopes, and deployment inventories**.
 
-## 19. Canary rollout và readiness/acceptance gates
+## 19. Canary Rollouts and Readiness/Acceptance Gates
 
-### 19.1. Canary trên dữ liệu ít rủi ro
+### 19.1. Canarying on Low-Risk Data
 
-Một kế hoạch thực tế:
+A practical plan:
 
-1. Chọn **test tenant/tenant thử nghiệm được phê duyệt** và object không nhạy cảm.
-2. Provision v5, key origin/usage đúng policy.
-3. Reader v5 được triển khai trước.
-4. Writer canary tạo ciphertext mới dưới v5.
-5. Kiểm bằng **đọc lại đúng ciphertext**, không chỉ HTTP 200 của KMS.
-6. Negative tests: IAM denied, wrong object AAD, key version mismatch, tampered tag, KMS unavailable.
-7. Ghi verify evidence của metadata, wrapped DEK, active epoch, audit.
-8. Mở rộng nhóm writers theo kế hoạch và chuẩn bị hard fence.
+1. Select an **approved test/canary tenant** and non-sensitive objects.
+2. Provision v5 with policy-compliant key origin/usage.
+3. Deploy v5-capable readers first.
+4. Canary writers produce new ciphertexts under v5.
+5. Verify by **reading back the actual ciphertexts**, not just KMS HTTP 200.
+6. Run negative tests: IAM denied, wrong object AAD, key version mismatch, tampered tag, KMS unavailable.
+7. Capture verification evidence of metadata, wrapped DEKs, active epoch, and audits.
+8. Expand writer cohorts per plan and prepare hard fencing.
 
-**Canary không được tự chọn key ngoài approved tenant/purpose**, kể cả là test. Nếu một HSM signer dùng production private key, canary Sign phải bị giới hạn nội dung và approval.
+**Canaries must never pick keys outside approved tenant/purpose scopes**, even in tests. If an HSM signer uses production private keys, restrict canary Sign payloads and approvals.
 
-### 19.2. “Ready to activate” checklist
+### 19.2. "Ready to Activate" Checklist
 
-| Điều kiện | Cách xác minh |
+| Condition | How to Verify |
 | --- | --- |
-| v5 provision đúng owner/purpose/algorithm | Provider Describe/registry review |
-| v5 non-exportable theo requirement | Provider policy/attributes + negative test |
-| Writer Wrap/Encrypt được v5 | Integration test có IAM thực |
-| Writer không có unnecessary Unwrap/Destroy | Negative policy tests |
-| Reader có v5 capability và v4 legacy capability phù hợp | Readback/restore tests |
-| Envelope lưu actual version | Kiểm crypto operation response và DB |
-| AAD/nonce/tag đúng | Tampering/wrong-context tests |
-| Mọi region/worker sẵn sàng | Deployment inventory/health epoch |
-| Barrier/idempotency có hiệu lực | Concurrency/retry tests |
-| Audit/alerts hoạt động | Test events + ingestion |
-| DR restore v4/v5 | Restore drill |
-| Incident/rollback plan được phê duyệt | Runbook review |
+| v5 provisioned with right owner/purpose/algorithm | Provider Describe / registry review |
+| v5 non-exportable per requirement | Provider policy/attributes + negative test |
+| Writers can Wrap/Encrypt with v5 | Integration test under real IAM |
+| Writers lack unneeded Unwrap/Destroy | Negative policy tests |
+| Readers have v5 and appropriate v4 legacy capability | Readback/restore tests |
+| Envelopes store actual version | Inspect crypto operation response and DB |
+| AAD/nonce/tag valid | Tampering / wrong-context tests |
+| All regions/workers ready | Deployment inventory / epoch health |
+| Barrier/idempotency enforced | Concurrency/retry tests |
+| Audits/alerts operational | Test events + ingestion checks |
+| DR restore for v4/v5 | Restore drill |
+| Incident/rollback plan approved | Runbook review |
 
-### 19.3. Điều kiện “rotation completed”
+### 19.3. "Rotation Completed" Criteria
 
-Có thể công bố **write cutover completed** khi:
+You may declare **write cutover completed** when:
 
-- Authoritative policy epoch đã active.
-- Mọi new business writes **được commit** sau barrier dưới approved new key.
-- Old-key new-use bị từ chối ở những đường ghi có thể thực thi.
-- Read v4/v5 theo retention hoạt động.
-- Có bằng chứng logs, envelopes, integration tests và coverage scope.
+- Authoritative policy epoch is active.
+- All new business writes **committed** post-barrier use the approved new key.
+- Old-key new-use is rejected across enforceable write paths.
+- v4/v5 reads work per retention.
+- Evidence covers logs, envelopes, integration tests, and verified scope.
 
-**Không dùng “v4 đã Destroyed” làm điều kiện bắt buộc để tuyên bố write cutover hoàn thành.** Destruction là giai đoạn lifecycle khác, có thể chậm hơn nhiều.
+**Do not make "`v4 Destroyed`" a prerequisite for declaring write cutover complete.** Destruction is a separate lifecycle phase that can occur much later.
 
-## 20. Case study: dịch vụ hóa đơn nhiều worker ghi nhầm v4 sau cutover
+## 20. Case Study: Multi-Worker Invoice Service Accidentally Writes v4 After Cutover
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-`invoice-platform` có:
+`invoice-platform` runs:
 
-- 20 API pods tạo invoices.
-- 4 batch workers xử lý import.
-- 2 queue replayers từ DLQ.
-- 2 regions có DR failover.
-- DEK per invoice, KEK v4/v5 trong KMS.
-- Writer lưu wrapped DEK và `kekVersion` trong database.
+- 20 API pods creating invoices.
+- 4 batch workers running imports.
+- 2 queue replayers draining DLQs.
+- 2 regions with DR failover.
+- Per-invoice DEKs, KEK v4/v5 in KMS.
+- Writers storing wrapped DEKs and `kekVersion` in the DB.
 
-Đội vận hành chuyển alias `current` sang v5 lúc 10:00. APIs mới dùng v5; một DLQ replayer giữ cache `current=v4` từ buổi sáng. Nhiều record sau 10:00 vẫn được Wrap dưới v4.
+Operations switches alias `current` to v5 at 10:00. APIs start using v5; one DLQ replayer retains a cached `current=v4` from the morning. Multiple records after 10:00 are wrapped under v4.
 
-### 20.2. Lỗi vận hành
+### 20.2. Operational Failure
 
 ```text
 09:00  DLQ replayer resolves current KEK -> v4
@@ -1477,65 +1477,65 @@ Có thể công bố **write cutover completed** khi:
 10:30  Ops sees all API pods healthy, assumes rotation complete
 ```
 
-**Root cause:** chỉ đổi alias, không có barrier/fencing; chỉ kiểm health của APIs, bỏ các producers phụ; không có metric new writes by actual key version.
+**Root cause:** alias-only swap with no barrier/fencing; checking only API pod health while ignoring secondary producers; missing metrics on new writes by actual key version.
 
-### 20.3. Thiết kế sửa lỗi
+### 20.3. Fix Design
 
-1. Inventory **mọi producer** và dynamic configuration path.
-2. Provision v5 và reader-ready trước cutover.
-3. Trusted registry có `activeKeyRef=v5` và epoch.
-4. Writer phải resolve **active on execution**, không dùng queue payload `keyVersion=v4` cho new writes.
-5. Central commit gate bác stale epoch hoặc broker chặn v4 Wrap new-use; in-flight operations reattempt theo idempotency policy.
-6. Trên success, record giữ **actual KEK resource/version** used.
-7. Deployment báo current epoch; missing/stale cohorts gây alert.
-8. Scan committed new writes sau barrier để phát hiện v4 anomalies.
-9. Những records lỡ tạo v4 được xác minh và migrate **rewrap/re-encrypt đúng policy**, không sửa chuỗi metadata.
-10. DR failover test bảo đảm region phụ có v5 và chính sách chặn old writers.
+1. Inventory **all producers** and dynamic config paths.
+2. Provision v5 and reader readiness prior to cutover.
+3. Trusted registry holds `activeKeyRef=v5` and epoch.
+4. Writers must resolve **active key at execution time**, never reusing queue payload `keyVersion=v4` for new writes.
+5. Central commit gate rejects stale epochs or broker blocks v4 new wraps; in-flight ops retry per idempotency policy.
+6. Upon success, records store the **actual KEK resource/version** used.
+7. Deployments report current epoch; missing/stale cohorts trigger alerts.
+8. Scan committed new writes post-barrier to catch v4 anomalies.
+9. Records mistakenly written under v4 are verified and migrated via **policy-compliant rewrap/re-encrypt**, never just editing metadata strings.
+10. DR failover tests ensure the secondary region has v5 and blocks stale writers.
 
-### 20.4. Phân biệt “read old” với “new write cũ”
+### 20.4. Distinguishing "Old Read" from "Stale New Write"
 
-Một reader dùng `Unwrap(v4)` lúc 10:30 **không vi phạm** nếu đang mở Invoice A lịch sử có retention. Một writer dùng `Wrap(v4)` tạo Invoice Q mới lúc 10:30 **vi phạm** originator-use policy.
+A reader calling `Unwrap(v4)` at 10:30 **is not a violation** when opening historical Invoice A within retention. A writer calling `Wrap(v4)` to create new Invoice Q at 10:30 **is an originator-use policy violation**.
 
-Audit phải phân loại **operation và data provenance**, không chỉ đếm mọi KMS call tới v4 rồi báo đỏ.
+Audits must classify by **operation and data provenance**, rather than alarming red on every KMS call touching v4.
 
-## 21. Case study: rotate KEK theo tenant và backup dài hạn
+## 21. Case Study: Per-Tenant KEK Rotation with Long-Term Backups
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Tenant A yêu cầu rotate KEK từ v2 sang v3. Tenant B không có thay đổi. Live data của A có hàng triệu wrapped DEKs dưới v2; monthly backup 18 tháng còn retention.
+Tenant A requests rotating its KEK from v2 to v3. Tenant B has no changes. A's live data holds millions of wrapped DEKs under v2; 18-month monthly backups remain under retention.
 
-### 21.2. Thực hiện
+### 21.2. Execution
 
-- Tạo KEK A-v3, KMS IAM scope A.
-- Reader A có quyền legacy Unwrap A-v2 và new A-v3 theo authorization.
-- Writer A mới Wrap v3, writer B tiếp tục key hiện hành của B.
-- Envelope A lưu exact key ref/version; wrapped DEK không đổi tự động.
-- Migration rewrap live records A theo batch, không làm mất AAD integrity.
-- Backups cũ vẫn phụ thuộc A-v2; key owner quyết định giữ hay migrate/restamp backup theo policy và khả năng thực tế.
-- Kiểm restore A từ snapshot cũ và B từ snapshot hiện hành.
-- Trước khi hủy A-v2, kiểm đủ live/archive/backup/export dependencies.
+- Create KEK A-v3 with KMS IAM scoped to A.
+- Reader A holds legacy `Unwrap` on A-v2 and new `Unwrap` on A-v3 per authorization.
+- New writer A wraps with v3; writer B continues using B's current key.
+- Tenant A envelopes store exact key refs/versions; wrapped DEKs do not change automatically.
+- Migration rewraps A's live records in batches while preserving AAD integrity.
+- Old backups still depend on A-v2; the key owner decides whether to retain A-v2 or migrate/restamp backups per policy and feasibility.
+- Test restoring A from an old snapshot and B from a current snapshot.
+- Before destroying A-v2, audit all live/archive/backup/export dependencies.
 
-### 21.3. Vì sao không destroy A-v2 ngay?
+### 21.3. Why Not Destroy A-v2 Immediately?
 
-Bởi vì **originator-use kết thúc không có nghĩa recipient-use/retention kết thúc**. Hủy sớm có thể làm backup không thể decrypt hoặc tạo vi phạm lưu trữ.
+Because **ending originator-use does not end recipient-use/retention**. Premature destruction makes backups un-decryptable or violates retention obligations.
 
-### 21.4. Nếu customer-managed key bị disable
+### 21.4. If a Customer-Managed Key Is Disabled
 
-- Không fallback sang KEK dùng chung ngoài hợp đồng.
-- Phân biệt **disable key** với **destroy material**.
-- Xác định ciphertext/DEK cache đã tồn tại, consistency và SLA.
-- Ghi audit/time, thông báo theo quy trình support.
-- Không khẳng định khách đã chặn mọi plaintext access nếu app vẫn giữ raw DEK cache hoặc export.
+- Never fall back to a shared KEK out of contract.
+- Distinguish **disabled key** from **destroyed material**.
+- Assess existing ciphertexts/DEK caches, consistency, and SLAs.
+- Log audit/timestamps and notify per support procedures.
+- Never claim the customer blocked all plaintext access if apps retain raw DEK caches or exports.
 
-## 22. Case study: signing key rollover và “new signatures use new key”
+## 22. Case Study: Signing Key Rollover and "New Signatures Use New Key"
 
-Nguyên tắc **new-write** cũng có phiên bản trong chữ ký số: **chữ ký mới dùng private signer mới**, nhưng **chữ ký cũ có thể vẫn được xác minh** bằng public verification key cũ theo policy.
+The **new-write** principle has a digital-signature counterpart: **new signatures use the new private signer**, while **old signatures may continue verifying** with the old public verification key per policy.
 
-### 22.1. Ví dụ JWT issuer
+### 22.1. JWT Issuer Example
 
 ```text
 Before rollover:
-  issuer Sign JWT with privateKey:v3, header kid=v3
+  issuer signs JWT with privateKey:v3, header kid=v3
   verifier trusts issuer publicKey:v3
 
 Readiness:
@@ -1551,177 +1551,175 @@ After overlap:
   retire/destroy private v3 when obligations allow
 ```
 
-**Tránh hiểu nhầm:**
+**Avoid misunderstandings:**
 
-- Private `v3` bị xóa ở issuer **không làm chữ ký cũ tự sai** về toán học.
-- `kid` là key-selection hint, không chứng minh token hợp lệ; verifier vẫn cần issuer, audience, expiry, algorithm allowlist, claims và trusted JWKS.
-- Không dùng JWKS URL do token tùy ý chỉ định để chọn public key.
-- Nếu v3 bị compromise, cần **distrust/revocation và incident handling** phù hợp, không đơn giản giữ v3 verify vì “old tokens vẫn còn hiệu lực”.
-- Nếu issuer Sign v3 sau cutover, đó là **new-originator use violation** giống writer Wrap v4 sau cutover.
+- Deleting private `v3` at the issuer **does not make old signatures mathematically invalid**.
+- `kid` is a key-selection hint, not proof of token validity; verifiers still need issuer, audience, expiry, algorithm allowlist, claims, and trusted JWKS.
+- Never fetch an arbitrary JWKS URL specified by an untrusted token.
+- If v3 is compromised, apply **distrust/revocation and incident handling**, rather than leaving v3 verified just because "old tokens haven't expired."
+- If the issuer Signs with v3 post-cutover, that is a **new-originator-use violation** identical to a writer Wrapping with v4 post-cutover.
 
-### 22.2. HMAC và MAC version overlap
+### 22.2. HMAC and MAC Version Overlap
 
-Với HMAC, bên tạo MAC mới phải chuyển sang secret v4, trong khi verifier có thể chấp nhận v3/v4 **trong cửa sổ giới hạn** đã phê duyệt.
+With HMAC, new MAC producers must move to secret v4, while verifiers may accept v3/v4 **within an approved bounded window**.
 
-HMAC verifier biết raw secret có thể **tạo tag**, trừ khi dùng một KMS/HSM capability thực sự chỉ cho `VerifyMac` mà không xuất material. Một secret được đặt tên `verify-only` trong config không tạo ra enforcement.
+An HMAC verifier holding the raw secret can **create tags**, unless backed by a KMS/HSM capability truly restricted to `VerifyMac` without exporting material. Naming a secret `verify-only` in config provides zero enforcement.
 
-### 22.3. Những protocol không thể áp dụng chính sách một cách cơ học
+### 22.3. Protocols Where Mechanical Policy Does Not Fit
 
-TLS session traffic keys, ephemeral ECDHE keys, KEM public/secret keys và password pepper có lifecycle khác nhau. Không dùng duy nhất một bảng “Encrypt v2 / Decrypt v1” cho mọi loại khóa.
+TLS session traffic keys, ephemeral ECDHE keys, KEM public/secret keys, and password peppers have distinct lifecycles. Do not force one "Encrypt v2 / Decrypt v1" table across every key class:
 
-- **TLS:** certificate/handshake/session key rotation có điều kiện của protocol và session resumption.
-- **KEM:** public-key distribution phải authenticated, decapsulation private key có retention theo ciphertext/handshake archive.
-- **Password pepper:** thay pepper có thể cần quá trình rehash/migration khi người dùng đăng nhập; không có ciphertext rewrap đơn giản như KEK.
-- **Signing:** verification trust/PKI/revocation phức tạp hơn decrypt historical data.
+- **TLS:** certificate/handshake/session-key rotation follows protocol rules and session resumption.
+- **KEM:** public-key distribution must be authenticated; decapsulation private keys follow retention of ciphertext/handshake archives.
+- **Password pepper:** changing a pepper may require rehashing on user login rather than a simple KEK rewrap.
+- **Signing:** verification trust/PKI/revocation is more complex than historical decryption.
 
-Tuy vậy, triết lý chung vẫn là **định nghĩa originator vs recipient operations, cutover và dữ liệu phụ thuộc** theo từng primitive.
+Even so, the overarching philosophy remains: **define originator vs. recipient operations, cutover, and dependent data** per primitive.
 
-## 23. Sự cố: khi key mới bị lỗi hoặc old key bị compromise
+## 23. Incidents: When the New Key Fails or the Old Key Is Compromised
 
-### 23.1. Phân loại theo đúng mức độ
+### 23.1. Classify by Exact Severity
 
-| Sự cố | Điều bị đe dọa | Hướng xử lý |
+| Incident | What Is Threatened | Handling |
 | --- | --- | --- |
-| v5 tồn tại nhưng IAM writer chưa cấp | New-write availability | Sửa grant/policy đúng, không fallback v4 |
-| Reader chưa hỗ trợ v5 | Read outage dữ liệu mới | Rollout reader support trước, kiểm schema/grants |
-| Một writer vẫn dùng v4 sau hard cutover | Originator-use policy violation | Fence stale producer, điều tra affected records |
-| v4 raw KEK bị lộ | Wrapped DEKs lịch sử v4 có nguy cơ | Cô lập, điều tra, migrate/re-encrypt theo exposure |
-| v5 raw KEK bị lộ | New records v5 và DEKs có nguy cơ | Dừng new use, provision v6, scope impact |
-| KMS client credential bị lộ | API capability abuse dù key non-exportable | Revoke principal/grants, audit operations |
-| DEK đã lộ | Data encrypted dưới DEK đó có nguy cơ | Re-encrypt bằng DEK mới khi cần |
-| Envelope metadata sai version | Records có thể không decrypt | Trusted recovery, không thử keys hàng loạt |
-| KMS region bị outage | Read/write/DR availability | Fail closed, approved failover and key continuity |
-| Key v4 bị destroy sớm | Mất khả năng restore old ciphertext | Khôi phục nếu provider/copies hợp lệ còn; không tự suy key từ ID |
+| v5 exists yet writer lacks IAM | New-write availability | Fix grant/policy; never fall back to v4 |
+| Readers lack v5 support | Read outage on new data | Roll out reader support first; check schemas/grants |
+| Writer still uses v4 past hard cutover | Originator-use policy violation | Fence stale producer; inspect affected records |
+| v4 raw KEK exposed | Historical v4 wrapped DEKs at risk | Isolate, investigate, migrate/re-encrypt per exposure |
+| v5 raw KEK exposed | New v5 records and DEKs at risk | Halt new use, provision v6, scope impact |
+| KMS client credential exposed | API abuse despite non-exportable key | Revoke principal/grants; audit operations |
+| DEK exposed | Data encrypted under that DEK at risk | Re-encrypt with new DEK as required |
+| Envelope metadata version wrong | Records fail decryption | Trusted recovery; never brute-force keys |
+| KMS region outage | Read/write/DR availability | Fail closed; approved failover and key continuity |
+| v4 key destroyed prematurely | Lost restore path for old ciphertexts | Recover if valid provider/copies exist; never guess key from ID |
 
-### 23.2. Runbook rút gọn
+### 23.2. Short Runbook
 
-1. Xác nhận **key ID/version, tenant/purpose, time window, operation và principal**.
-2. Phân biệt **raw material exposure** với **unauthorized cryptographic API use** hoặc đơn thuần outage.
-3. Cô lập quyền/kênh/producer tương ứng; không vô hiệu mọi keys nếu chưa đánh giá availability/retention.
-4. Bảo toàn KMS/HSM audit, broker logs, committed envelopes, IAM change history, provider operation IDs.
-5. Xác định affected records, wrapped DEKs, backups/exports, in-flight jobs và other tenants.
-6. Provision material/credential sạch khi cần, kiểm reader readiness.
-7. Cut over new writes đến approved key/epoch.
-8. Rewrap/re-encrypt, trust rollover hoặc revoke theo loại khóa và mức exposure.
-9. Kiểm tests cả read legacy, new write, DR restore và tenant isolation.
-10. Chỉ destroy/close incident khi dependencies, legal hold, audit và approval đầy đủ.
+1. Confirm **key ID/version, tenant/purpose, time window, operation, and principal**.
+2. Distinguish **raw material exposure** from **unauthorized crypto API usage** or pure outage.
+3. Isolate affected permissions/channels/producers; avoid disabling every key before assessing availability/retention.
+4. Preserve KMS/HSM audits, broker logs, committed envelopes, IAM history, and provider operation IDs.
+5. Identify affected records, wrapped DEKs, backups/exports, in-flight jobs, and other tenants.
+6. Provision clean material/credentials if needed; verify reader readiness.
+7. Cut over new writes to the approved key/epoch.
+8. Rewrap/re-encrypt, roll over trust, or revoke per key class and exposure.
+9. Test legacy reads, new writes, DR restores, and tenant isolation.
+10. Destroy/close incident only once dependencies, legal holds, audits, and approvals are complete.
 
-**Không dùng quyền cấp key mới để tự động xóa bằng chứng về key cũ.** Incident investigation có thể đòi hỏi giữ các logs và snapshots theo quy trình bảo mật, kể cả khi quyền sử dụng raw material đã bị khóa.
+**Never use new-key provisioning rights to auto-delete old-key evidence.** Incident investigations may require preserving logs and snapshots under security workflows even after raw-material use is locked down.
 
-## 24. Những sai lầm phổ biến
+## 24. Common Pitfalls
 
-| Hiểu nhầm / anti-pattern | Hậu quả | Cách đúng |
+| Misconception / Anti-Pattern | Consequence | Correct Approach |
 | --- | --- | --- |
-| “Đã đổi alias `current` thì mọi dữ liệu tự chuyển sang v5.” | Old ciphertext vẫn phụ thuộc old material | New-write cutover khác data migration |
-| “Reader cũng phải luôn dùng `current`.” | Không đọc được historical ciphertext | Resolve exact recorded key/provider blob |
-| “Xóa v4 ngay sau cutover.” | Mất backup/archive không thể decrypt | Giữ recipient-use đến khi dependencies cleared |
-| “KMS tự rotate nghĩa API expose backing version.” | Ghi metadata giả, routing sai | Tuân provider contract |
-| “Chỉ update `kekVersion` trong DB là rewrap.” | Wrapping/payload tag không hợp lệ | Crypto rewrap thật, atomic update |
-| “Cứ dùng v4 nếu v5 unavailable.” | Vi phạm cryptoperiod, có thể dùng compromised key | Fail closed, incident/approved emergency key |
-| “Writer chọn key ID từ request.” | Cross-tenant misuse/confused deputy | Trusted registry từ authenticated context |
-| “TLS/mTLS đủ để chặn wrong key use.” | Peer auth khác IAM/key purpose | Enforce operation/resource/tenant policy |
-| “KEK non-exportable thì không bị lạm dụng.” | `Unwrap/Decrypt` qua API vẫn có thể abuse | Least privilege, broker auth, audit |
-| “Một lần reload config là hard cutover.” | Stale pods/queues có thể commit v4 | Epoch barrier/fencing/observability |
-| “Cache TTL 30 giây bảo đảm không có old writes.” | In-flight request sau barrier vẫn commit | Commit-time policy gate hoặc drain |
-| “Request đã enqueue trước cutover cứ dùng v4.” | New output sau T dùng retired key | Resolve current khi execute theo policy |
-| “Retry đổi nonce là đủ để idempotent.” | Duplicate encrypted records/charges | Transactional idempotency by operation/object |
-| “Dual-write v4+v5 luôn an toàn hơn.” | Tăng key copies, storage/mismatch risk | Chỉ khi protocol rõ ràng/được phê duyệt |
-| “AES-GCM random nonce chắc chắn unique.” | Collision risk dưới cùng key | Usage bounds, nonce strategy, monitoring |
-| “AAD chứa KEK version nhưng rewrap không chạm payload.” | Payload tag sai | Stable payload AAD hoặc re-encrypt/tag |
-| “Rewrap DEK bị lộ là xong.” | Attacker vẫn biết DEK | Đánh giá re-encrypt DEK mới |
-| “V4 Unwrap sau cutover là lỗi.” | Reader cần đọc data lịch sử | Phân biệt recipient vs originator operations |
-| “Không thấy v4 calls là đã xóa hết dependencies.” | Offline backup/queue/external copies | Inventory + DR restore tests |
-| “Thay code cũ là rollback an toàn.” | Old reader không hiểu v5; writer quay v4 | Preserve v5 read support, key policy |
-| “Mỗi tenant rotate cùng một lúc sẽ đơn giản.” | Noisy-neighbor, quota và blast radius | Phân phase/cohort/tenant |
-| “App chỉ cần log `keyVersion=v5` là đủ.” | Metadata có thể không phản ánh actual Wrap | Reconcile provider/committed envelope |
-| “Một key ID đúng chứng minh caller được Decrypt.” | Auth bypass | Business IAM + trusted registry |
-| “Nếu customer disable CMEK thì plaintext cache biến mất.” | Cache/export có thể còn | TTL, eviction, contractual controls |
-| “KMS `Decrypt success` nghĩa dữ liệu thuộc caller.” | Cross-tenant disclosure | Object-level authorization |
-| “Có 0 errors thì rotation xong.” | Có thể bỏ qua writers/regions không đo | Coverage audit và committed metrics |
+| "Once `current` alias changed, all data moved to v5." | Old ciphertexts still depend on old material | New-write cutover is not data migration |
+| "Readers should always use `current` too." | Cannot read historical ciphertexts | Resolve exact recorded key / provider blob |
+| "Delete v4 right after cutover." | Old backups/archives cannot decrypt | Retain recipient-use until dependencies clear |
+| "KMS auto-rotate means API exposes backing version." | Fake metadata written; broken routing | Follow provider contract |
+| "Updating `kekVersion` in DB equals rewrapping." | Invalid wrapping/payload tags | Real crypto rewrap + atomic update |
+| "Just use v4 if v5 is unavailable." | Violates cryptoperiod; may use compromised key | Fail closed; incident/approved emergency key |
+| "Writer picks key ID from request." | Cross-tenant misuse / confused deputy | Trusted registry from authenticated context |
+| "TLS/mTLS alone blocks wrong key usage." | Peer auth differs from IAM/key purpose | Enforce operation/resource/tenant policy |
+| "Non-exportable KEK cannot be abused." | `Unwrap/Decrypt` APIs can still be abused | Least privilege, broker auth, audit |
+| "One config reload is a hard cutover." | Stale pods/queues commit v4 | Epoch barriers / fencing / observability |
+| "30s cache TTL guarantees zero old writes." | In-flight requests past barrier still commit | Commit-time policy gate or drain |
+| "Pre-cutover enqueued requests can use v4." | Post-T new output uses retired key | Resolve current at execution per policy |
+| "Changing nonce on retry makes it idempotent." | Duplicate encrypted records/charges | Transactional idempotency by operation/object |
+| "Dual-writing v4+v5 is always safer." | More key copies, storage/mismatch risk | Only with explicit, approved protocol |
+| "AES-GCM random nonces are guaranteed unique." | Collision risk under same key | Usage bounds, nonce strategy, monitoring |
+| "AAD holds KEK version yet rewrap leaves payload untouched." | Payload tag fails | Stable payload AAD or re-encrypt/re-tag |
+| "Rewrapping an exposed DEK fixes it." | Attacker still knows DEK | Evaluate re-encryption under new DEK |
+| "v4 Unwrap post-cutover is a bug." | Readers need historical data | Separate recipient vs. originator operations |
+| "No v4 calls seen means zero dependencies." | Offline backups/queues/external copies remain | Inventory + DR restore tests |
+| "Rolling back to old code is safe." | Old readers fail on v5; writers revert to v4 | Preserve v5 read support and key policy |
+| "Rotating all tenants at once is simpler." | Noisy-neighbor, quotas, and blast radius | Stagger by phase/cohort/tenant |
+| "App logging `keyVersion=v5` suffices." | Metadata may disagree with actual Wrap | Reconcile provider/committed envelopes |
+| "Valid key ID proves caller may Decrypt." | Authorization bypass | Business IAM + trusted registry |
+| "Disabling CMEK clears plaintext caches." | Caches/exports may persist | TTL, eviction, contractual controls |
+| "KMS `Decrypt success` means caller owns data." | Cross-tenant disclosure | Object-level authorization |
+| "Zero errors means rotation succeeded." | Unmonitored writers/regions missed | Coverage audit and committed metrics |
 
-## 25. Ma trận kiểm thử “Write với key mới”
+## 25. Test Matrix for "Write with New Key"
 
-| Nhóm | Tình huống | Kỳ vọng |
+| Group | Scenario | Expected |
 | --- | --- | --- |
-| **Provision** | Key v5 chưa được duyệt/enable | Không kích hoạt new-write |
-| **Reader readiness** | Reader chưa hiểu v5 format | Chặn cutover hoặc xử lý theo approved plan |
-| **New write** | Writer tạo object sau cutover | Actual Wrap/Encrypt dưới v5 |
-| **Old write denial** | Cố new Wrap dưới retired v4 | Deny/fence theo policy |
-| **Legacy read** | Đọc record v4 còn retention | Success dưới exact v4 key |
-| **New read** | Đọc record v5 | Success dưới exact v5 key |
-| **Wrong version** | Envelope v5 bị sửa thành v4 | Authenticated Unwrap/tag fail |
-| **Wrong tenant** | Tenant A gửi ciphertext/keyRef của B | Deny trước KMS/data |
-| **Wrong object AAD** | Invoice A thay object ID thành B | AEAD tag/context fail |
-| **Tampered payload** | Sửa ciphertext/tag | AEAD decrypt fail |
-| **KMS unavailable** | v5 Wrap/GenerateDataKey fail | Fail closed; không fallback v4 |
-| **Stale cache** | Pod giữ v4 sau hard barrier | Commit reject + retry v5 |
-| **In-flight race** | v4 Wrap hoàn tất trước cutover, commit sau | Fencing/transaction policy đúng |
-| **Alias race** | Alias đổi giữa Wrap và metadata fill | Envelope lưu actual wrapping key |
-| **DLQ replay** | Job enqueue v4 được execute sau cutover | New output uses approved v5 |
-| **Retry duplicate** | Network timeout sau v5 commit | Idempotent trả same record, không tạo bản thứ hai |
-| **Concurrent update** | Rewrap job và normal writer cùng object | CAS/atomicity, không mất updated data |
-| **Migration** | Stable payload AAD, rewrap v4→v5 | Payload tag vẫn hợp lệ, wrap context mới xác thực |
-| **AAD with KEK ref** | Rewrap mà không update payload tag | Test fail; đòi migration đúng |
-| **DEK compromised** | Chỉ rewrap dưới KEK mới | Finding: chưa giải quyết data compromise |
-| **KMS managed rotation** | Logical ID không đổi sau internal rotation | Reader dùng opaque provider blob đúng |
-| **Multi-region** | DR reader chưa có v5 grants | Readiness gate và failover drill phát hiện |
-| **Multi-tenant** | Tenant A cutover, B không | Tenant B writes/reads không đổi |
-| **IAM** | Writer có Unwrap vô cớ | Negative test denied/grant remediation |
-| **Reader deny** | Reader không có object permission | Không trả plaintext dù KMS có thể Unwrap |
-| **Cryptoperiod** | Key v4 ngoài new-use period | Chặn tạo ciphertext mới |
-| **Audit** | Commit v4 sau barrier nhưng logs không ghi key ref | Finding về audit coverage |
-| **Metrics** | Một cron writer không gửi epoch status | Alert; không tuyên bố toàn cục complete |
-| **Backup** | Restore v4/v5 snapshots | Decrypt/verify thành công với approved DR access |
-| **Destroy** | Live DB hết v4 nhưng archive còn v4 | Destruction preflight chặn |
-| **Rollback** | Code cũ không parse v5 | Không rollout rollback thiếu read support |
-| **Emergency key** | v5 compromise, provision v6 | New writes dùng v6, v5 data được đánh giá |
-| **Raw DEK logging** | Middleware in GenerateDataKey response | Block/redact, incident handling |
+| **Provision** | Key v5 unapproved/disabled | Do not activate new-write |
+| **Reader readiness** | Readers cannot parse v5 format | Block cutover or follow approved plan |
+| **New write** | Writer creates object post-cutover | Actual Wrap/Encrypt under v5 |
+| **Old write denial** | Attempt new Wrap under retired v4 | Deny/fence per policy |
+| **Legacy read** | Read v4 record within retention | Succeeds under exact v4 key |
+| **New read** | Read v5 record | Succeeds under exact v5 key |
+| **Wrong version** | v5 envelope tampered to claim v4 | Authenticated Unwrap/tag fails |
+| **Wrong tenant** | Tenant A submits B's ciphertext/keyRef | Deny before KMS/data |
+| **Wrong object AAD** | Invoice A swaps object ID to B | AEAD tag/context fails |
+| **Tampered payload** | Modify ciphertext/tag | AEAD decrypt fails |
+| **KMS unavailable** | v5 Wrap/GenerateDataKey fails | Fail closed; never fall back to v4 |
+| **Stale cache** | Pod keeps v4 past hard barrier | Commit rejects + retries under v5 |
+| **In-flight race** | v4 Wrap finishes pre-cutover, commits after | Proper fencing/transaction policy applied |
+| **Alias race** | Alias flips between Wrap and metadata fill | Envelope stores actual wrapping key |
+| **DLQ replay** | Job enqueued on v4 executes post-cutover | New output uses approved v5 |
+| **Duplicate retry** | Network timeout after v5 commit | Idempotently returns same record without duplicate |
+| **Concurrent update** | Rewrap job and normal writer hit same object | CAS/atomicity prevents losing updates |
+| **Migration** | Stable payload AAD, rewrap v4→v5 | Payload tag stays valid; new wrap context authenticates |
+| **AAD with KEK ref** | Rewrap without updating payload tag | Test fails; demands proper migration |
+| **DEK compromised** | Only rewrapped under new KEK | Finding: data compromise unaddressed |
+| **KMS managed rotation** | Logical ID unchanged across internal rotation | Reader uses opaque provider blob cleanly |
+| **Multi-region** | DR reader lacks v5 grants | Readiness gate and failover drill catch it |
+| **Multi-tenant** | Tenant A cuts over, B does not | Tenant B reads/writes unaffected |
+| **IAM** | Writer holds unneeded Unwrap | Negative test denies / remediates grant |
+| **Reader deny** | Reader lacks object permission | No plaintext returned even if KMS could Unwrap |
+| **Cryptoperiod** | Key v4 past new-use period | Blocks creating new ciphertexts |
+| **Audit** | v4 commits post-barrier yet logs omit key ref | Audit coverage finding |
+| **Metrics** | One cron writer omits epoch telemetry | Alert; never declare global completion |
+| **Backup** | Restore v4/v5 snapshots | Decrypt/verify succeeds with approved DR access |
+| **Destroy** | Live DB cleared v4 yet archives keep v4 | Destruction preflight blocks |
+| **Rollback** | Old code cannot parse v5 | Reject rollback lacking read support |
+| **Emergency key** | v5 compromised; provision v6 | New writes use v6; v5 data assessed |
+| **Raw DEK logging** | Middleware prints `GenerateDataKey` response | Block/redact; incident response |
 
-## 26. Checklist production: chuyển sang ghi bằng key mới
+## 26. Production Checklist: Transitioning Writes to the New Key
 
-1. **Định nghĩa scope:** rotate DEK, KEK resource hay provider-managed internal material?
-2. **Purpose/algorithm:** key mới đúng tenant/environment/purpose, không dùng AES KEK để Sign JWT?
-3. **Originator period:** xác định ngày/epoch kết thúc new use của v4 và bắt đầu v5?
-4. **Recipient period:** reader có policy đọc v4 lịch sử, nhưng không Wrap mới bằng v4?
-5. **KMS semantics:** alias, key ID, app version và internal material version được phân biệt?
-6. **Key custody:** v5 được sinh bởi CSPRNG/KMS/HSM theo policy, KEK/private key không hardcode?
-7. **IAM:** writer có đúng v5 Wrap/GenerateDataKey, reader có v4/v5 Unwrap theo scope?
-8. **Business authorization:** kiểm tenant/object trước cryptographic operations?
-9. **Trusted registry:** active key selection lấy từ nguồn đã được xác thực, không từ client input?
-10. **Reader readiness:** mọi readers, restore tools, batch consumers, regions đã hiểu v5?
-11. **Envelope schema:** lưu exact actual key resource/version hoặc provider-native blob tương thích?
-12. **Wrapping:** DEK mới được bọc dưới v5 khi new-write, không dùng raw plaintext KEK ngoài KMS?
-13. **AAD:** tenant/object/key context canonical, đúng scheme, không phá rewrap?
-14. **Nonce:** GCM nonce không reuse dưới cùng DEK/KEK, usage bounds và multi-instance plan?
-15. **Atomicity:** wrapped DEK, ciphertext, nonce/tag, keyRef và policy epoch được commit nhất quán?
-16. **Concurrency:** có fencing/epoch/commit gate cho hard cutover, không chỉ TTL cache?
-17. **All producers:** HTTP APIs, queue consumers, batch, DLQ, cron, backfill, partners và DR writers đã chuyển?
-18. **Idempotency:** retry sau cutoff không tạo duplicate hoặc ghi ciphertext sai version?
-19. **No insecure fallback:** v5 outage không làm app chọn v4, HTTP, local hardcoded KEK hay bỏ certificate validation?
-20. **Rollback:** rollback code vẫn đọc v5; không mở lại v4 new-write nếu policy cấm?
-21. **Migration:** rewrap/re-encrypt lịch sử được lên lịch riêng, có thể chạy lại an toàn và không mất dữ liệu?
-22. **Key compromise:** quy trình phân biệt KEK lộ, DEK lộ, credential API bị chiếm và metadata lỗi?
-23. **Key states:** ACTIVE, DECRYPT_ONLY, DISABLED, DESTROYED được map đúng tới provider/actual IAM?
-24. **Multi-tenant:** tenant A rotate không làm tenant B mất quyền hoặc key?
-25. **Multi-region:** v5 đã sẵn sàng trong region/replica tương ứng, DR permissions đúng?
-26. **Cache/session:** stale ref, plaintext DEK cache, KMS/HSM handles và expired grants được xử lý?
-27. **Audit:** log committed write theo actual ref/version, epoch, principal, key purpose và outcome mà không lộ secret?
-28. **Metrics:** sau hard barrier v4 new-writes bằng 0 theo **scope và coverage đã kiểm**?
-29. **Canary:** có end-to-end encrypt→commit→decrypt, wrong-version/tag/tenant negative tests?
-30. **Backups:** live/archived/snapshot v4/v5 restore được với đúng key ring và AAD?
-31. **Dependency inventory:** biết records/backups/exports còn phụ thuộc v4 trước retirement?
-32. **Destruction:** legal hold, retention, copy inventory, approval, authoritative provider state được kiểm?
-33. **SoD:** người tạo key, duyệt policy, đổi alias, mở break-glass, destroy key có phân vai?
-34. **Capacity:** số KMS operations, cost, throttling, DR bursts và writer concurrency đã được tính?
-35. **Monitoring:** cảnh báo stale writer, old-key new-use, decrypt errors, key mismatches, unexpected Sign/Wrap?
-36. **Evidence:** có tài liệu chứng minh rollout, tests, logs, commit barrier và rollback/DR readiness?
+1. **Define scope:** Rotating DEK, KEK resource, or provider-managed internal material?
+2. **Purpose/algorithm:** New key matches tenant/environment/purpose—never use AES KEK to Sign JWTs?
+3. **Originator period:** Defined cutoff date/epoch ending v4 new use and starting v5?
+4. **Recipient period:** Do readers have policy for historical v4 without wrapping new data under v4?
+5. **KMS semantics:** Alias, key ID, app version, and internal material version distinguished?
+6. **Key custody:** v5 generated by CSPRNG/KMS/HSM per policy; KEK/private key never hardcoded?
+7. **IAM:** Writers hold scoped v5 Wrap/GenerateDataKey; readers hold scoped v4/v5 Unwrap?
+8. **Business authorization:** Checked tenant/object before cryptographic calls?
+9. **Trusted registry:** Active key selected from authenticated source, never client input?
+10. **Reader readiness:** All readers, restore tools, batch consumers, and regions understand v5?
+11. **Envelope schema:** Stores exact actual key resource/version or compatible provider-native blob?
+12. **Wrapping:** New DEKs wrapped under v5 on new writes; no raw plaintext KEK outside KMS?
+13. **AAD:** Canonical tenant/object/key context matching scheme without breaking rewrap?
+14. **Nonce:** Zero GCM nonce reuse under same DEK/KEK; usage bounds and multi-instance plan?
+15. **Atomicity:** Wrapped DEK, ciphertext, nonce/tag, `keyRef`, and policy epoch committed together?
+16. **Concurrency:** Fencing/epoch/commit gates for hard cutover, not just cache TTLs?
+17. **All producers:** HTTP APIs, queue consumers, batch, DLQ, cron, backfill, partners, and DR writers transitioned?
+18. **Idempotency:** Retries post-cutoff never create duplicates or write stale-version ciphertexts?
+19. **No insecure fallback:** v5 outage never falls back to v4, HTTP, local hardcoded KEK, or disabled cert checks?
+20. **Rollback:** Code rollback still reads v5; never re-enables v4 new-writes if policy forbids?
+21. **Migration:** Historical rewrap/re-encryption scheduled separately, safely rerunnable, zero data loss?
+22. **Key compromise:** Workflow distinguishes exposed KEK, exposed DEK, compromised API creds, and bad metadata?
+23. **Key states:** `ACTIVE`, `DECRYPT_ONLY`, `DISABLED`, `DESTROYED` mapped accurately to provider/actual IAM?
+24. **Multi-tenant:** Rotating tenant A never breaks tenant B's permissions or keys?
+25. **Multi-region:** v5 ready in matching regions/replicas with proper DR permissions?
+26. **Caches/sessions:** Stale refs, plaintext DEK caches, KMS/HSM handles, and expired grants handled?
+27. **Audit:** Committed writes logged by actual ref/version, epoch, principal, key purpose, and outcome without secrets?
+28. **Metrics:** Zero v4 new-writes post-barrier across **verified scope and coverage**?
+29. **Canary:** End-to-end encrypt→commit→decrypt plus wrong-version/tag/tenant negative tests?
+30. **Backups:** Live/archived/snapshot v4/v5 restores verified with proper key ring and AAD?
+31. **Dependency inventory:** Records/backups/exports still needing v4 known before retirement?
+32. **Destruction:** Legal holds, retention, copy inventory, approvals, and authoritative provider state verified?
+33. **SoD:** Key creator, policy approver, alias changer, break-glass operator, and key destroyer separated?
+34. **Capacity:** KMS ops, cost, throttling, DR bursts, and writer concurrency accounted for?
+35. **Monitoring:** Alerts for stale writers, old-key new-use, decrypt errors, key mismatches, unexpected Sign/Wrap?
+36. **Evidence:** Documented proof of rollout, tests, logs, commit barrier, and rollback/DR readiness?
 
-## 27. Kết luận: new writes và legacy reads cần được điều phối riêng
+## 27. Conclusion: New Writes and Legacy Reads Need Separate Orchestration
 
-Một key rotation thành công không chỉ là tạo **v5** và đổi `current`. **“Write với key mới”** đòi hệ thống chứng minh **mọi dữ liệu mới được commit sau thời điểm cutover đã được tạo bằng key/material được phép originator use**, trong khi reader vẫn có thể sử dụng **key lịch sử được phép recipient use** để đọc dữ liệu còn retention.
+A successful key rotation is far more than creating **v5** and flipping `current`. **"Write with new key"** requires proving **every new record committed after cutover used key material authorized for originator use**, while readers still retain **historical keys authorized for recipient use** to read retained data.
 
-Để đạt điều đó, hãy xây **trusted key registry và exact key version mapping**, tách **writer/reader IAM**, lưu **wrapped DEK + key ID/version + nonce/tag + AAD** trong encrypted envelope, đồng bộ mọi producer bằng **epoch/fencing/idempotency**, rồi kiểm chứng bằng **KMS audit, committed records, negative tests và DR restore**. Khi cần xử lý dữ liệu lịch sử, **rewrap** là việc chuyển lớp bảo vệ DEK, còn **re-encrypt** là thay DEK/ciphertext; hai công việc đó **không tự xảy ra khi alias đổi**.
+To achieve this, build a **trusted key registry and exact key-version mapping**, separate **writer/reader IAM**, store **wrapped DEK + key ID/version + nonce/tag + AAD** in encrypted envelopes, synchronize all producers via **epochs/fencing/idempotency**, and validate through **KMS audits, committed records, negative tests, and DR restores**. When remediating historical data, **rewrap** changes the DEK's wrapping layer whereas **re-encrypt** replaces the DEK/ciphertext; neither happens automatically when an alias changes.
 
-Cuối cùng, **đừng destroy old key chỉ vì nó đã hết quyền ghi mới**. Old material chỉ được hủy sau khi dependency inventory, retention, backup/DR, key copies, incident/legal hold và approvals đã được giải quyết. Khi phân biệt rõ **new write, historical read, migration và destruction**, hệ thống vừa bảo vệ dữ liệu mới theo chính sách mạnh hơn, vừa tránh tự làm mất khả năng giải mã dữ liệu lịch sử.
-
-
+Finally, **never destroy an old key merely because its new-write period ended**. Old material may be destroyed only once dependency inventories, retention, backups/DR, key copies, incident/legal holds, and approvals are cleared. Separating **new write, historical read, migration, and destruction** protects new data under stronger policies without ever blinding yourself to your own historical data.

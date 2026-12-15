@@ -1,93 +1,93 @@
-# Resource collection trong authorization
+# Resource collections in authorization
 
-Một ứng dụng quản lý tài liệu có API **GET /api/documents** để trả danh sách tài liệu. An đăng nhập hợp lệ, được phép đọc tài liệu của mình và một số tài liệu đồng nghiệp chia sẻ. Khi An gọi API danh sách, hệ thống phải trả những tài liệu nào?
+A document management application exposes the **GET /api/documents** API to return a list of documents. An is validly logged in and permitted to read her own documents as well as some documents shared by colleagues. When An calls the list API, which documents should the system return?
 
-Câu trả lời không chỉ phụ thuộc vào việc An có quyền gọi API hay không. Server còn phải xác định **những tài nguyên thành viên nào được phép xuất hiện trong kết quả**, cùng các thông tin phát sinh như tổng số bản ghi, gợi ý tìm kiếm, bộ lọc, số trang và dữ liệu xuất hàng loạt. Đây là vấn đề trung tâm của **resource collection** trong authorization (phân quyền).
+The answer does not depend solely on whether An is allowed to call the API. The server must also determine **which member resources are permitted to appear in the result**, along with derived information such as total record counts, search suggestions, filters, page counts, and bulk export data. This is the central problem of **resource collections** in authorization.
 
-Trong chương **Resource (bổ sung 2)**, bài học tập trung vào cách xác định, bảo vệ và truy vấn tập tài nguyên. Tư duy xuyên suốt module **SECURITY_AUTHORIZATION_FUNDAMENTALS** vẫn là: **subject (chủ thể) – action (hành động) – resource (tài nguyên) – context (ngữ cảnh)**; xác thực danh tính trước, sau đó quyết định quyền bằng chính sách được thực thi ở server.
+In the **Resource (Supplement 2)** chapter, this lesson focuses on how to identify, protect, and query collections of resources. The overarching principle across the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module remains: **subject – action – resource – context**; authenticate identity first, then decide permissions using policies enforced on the server.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **resource collection** và phân biệt collection, resource instance, resource type và kết quả truy vấn.
-2. Phân biệt **quyền thực hiện hành động trên collection** với **quyền được xem hoặc thao tác từng phần tử**.
-3. Thiết kế truy vấn danh sách giới hạn theo tenant, owner, quan hệ chia sẻ và thuộc tính tài nguyên dựa trên RBAC, ABAC hoặc quan hệ cấp đối tượng.
-4. Áp dụng cùng phạm vi phân quyền cho danh sách, tìm kiếm, COUNT, phân trang, tổng hợp, thống kê, export và thao tác hàng loạt.
-5. Nhận diện các lỗ hổng thông qua IDOR/BOLA, dữ liệu rò rỉ từ metadata, truy vấn quá rộng, cache, search index và lọc dữ liệu sau phân trang.
-6. Viết các ca kiểm thử kiểm soát quyền trên collection và từng resource được trả về.
+1. Explain **resource collection** and distinguish a collection, a resource instance, a resource type, and a query result.
+2. Distinguish **permission to perform an action on a collection** from **permission to view or operate on individual elements**.
+3. Design list queries constrained by tenant, owner, sharing relationships, and resource attributes based on RBAC, ABAC, or object-level relationships.
+4. Apply the same authorization scope across list, search, COUNT, pagination, aggregation, statistics, export, and bulk operations.
+5. Identify vulnerabilities involving IDOR/BOLA, metadata leakage, overly broad queries, caching, search indexes, and post-pagination filtering.
+6. Write test cases verifying access control over collections and each returned resource.
 
-## 2. Resource collection là gì?
+## 2. What is a resource collection?
 
-**Resource collection** là tập hợp các tài nguyên được xem xét cùng nhau theo một quy tắc phạm vi hoặc một thao tác nghiệp vụ. Ví dụ:
+A **resource collection** is a group of resources considered together under a scoping rule or a business operation. For example:
 
-- Danh sách tất cả tài liệu thuộc một dự án.
-- Danh sách đơn hàng của khách hàng trong một tenant.
-- Các hóa đơn đang chờ duyệt mà một nhân viên được phép xử lý.
-- Kết quả tìm kiếm tài liệu theo tiêu đề.
-- Tập 100 bản ghi người dùng yêu cầu xuất thành CSV.
-- Một tập con các tài nguyên được chọn để xóa hàng loạt.
+- The list of all documents belonging to a project.
+- The list of customer orders within a tenant.
+- Invoices awaiting approval that an employee is permitted to process.
+- Document search results matching a title.
+- A set of 100 records a user requests to export as CSV.
+- A subset of resources selected for bulk deletion.
 
-Collection có thể được biểu diễn bằng một endpoint, một truy vấn cơ sở dữ liệu, một kết quả search engine hoặc một tập ID. Nó **không nhất thiết** phải là một object được lưu riêng trong cơ sở dữ liệu.
+A collection may be represented by an endpoint, a database query, a search engine result, or a set of IDs. It does **not necessarily** have to be a separate object stored in the database.
 
-| Khái niệm | Ví dụ | Ý nghĩa với authorization |
+| Concept | Example | Meaning for authorization |
 |---|---|---|
-| **Resource type** | Document | Loại đối tượng và danh mục action tương ứng |
-| **Resource instance** | Document D-101 | Đối tượng cụ thể cần kiểm tra owner, tenant, trạng thái và quyền |
-| **Collection** | Các document trong Project P-10 | Tập tài nguyên chịu một thao tác list/search/export/bulk |
-| **Collection endpoint** | GET /api/projects/P-10/documents | Đường vào của API, không tự chứng minh quyền trên mọi phần tử |
-| **Collection result** | Trang gồm D-101, D-108 | Kết quả **đã áp dụng** phạm vi cho phép, filter, sort, pagination |
-| **Collection metadata** | total=8, nextCursor, facet status | Thông tin cũng có thể tiết lộ sự tồn tại của tài nguyên |
+| **Resource type** | Document | Object type and corresponding action catalog |
+| **Resource instance** | Document D-101 | Specific object requiring owner, tenant, state, and permission checks |
+| **Collection** | Documents in Project P-10 | Group of resources subject to a list/search/export/bulk operation |
+| **Collection endpoint** | GET /api/projects/P-10/documents | API entry point; does not by itself prove permission on every element |
+| **Collection result** | Page containing D-101, D-108 | Result **after applying** permitted scope, filter, sort, pagination |
+| **Collection metadata** | total=8, nextCursor, status facets | Information that can also disclose resource existence |
 
-Có hai góc nhìn quan trọng:
+There are two important perspectives:
 
-1. **Collection là đối tượng của một hành động**, ví dụ quyền **documents:list**, **invoices:export**, **tasks:bulk_update**.
-2. **Các phần tử trong collection cũng có quyền riêng**, ví dụ **document:read:own**, **document:read:shared**, **invoice:approve:tenant**.
+1. **A collection is the target of an action**, such as **documents:list**, **invoices:export**, or **tasks:bulk_update**.
+2. **Elements within the collection also have individual permissions**, such as **document:read:own**, **document:read:shared**, or **invoice:approve:tenant**.
 
-Quyền gọi API liệt kê không mặc nhiên có nghĩa được xem mọi tài liệu. Tương tự, có quyền đọc D-101 không tự động cho phép xuất toàn bộ tenant thành một file ZIP. Chính sách của hệ thống cần định nghĩa rõ cả hai mức.
+Permission to call a list API does not implicitly mean permission to view every document. Similarly, having read access to D-101 does not automatically allow exporting the entire tenant into a ZIP file. System policies must clearly define both levels.
 
-### Collection khác với một mảng dữ liệu thông thường
+### A collection differs from an ordinary data array
 
-Một mảng dữ liệu chỉ thể hiện cách biểu diễn kết quả. Collection trong authorization gắn với **phạm vi và chính sách**: ai được yêu cầu loại dữ liệu nào, phần tử nào hợp lệ, những trường nào được phép hiển thị và thao tác nào được phép thực hiện.
+A data array merely represents how results are formatted. A collection in authorization is bound to **scope and policy**: who may request which type of data, which elements are valid, which fields may be displayed, and which operations may be performed.
 
-Ví dụ cùng một kho dữ liệu nhưng ba người dùng có ba collection được phép nhìn thấy khác nhau:
+For instance, given the same data store, three users have three different visible collections:
 
-- Người dùng thường: tài liệu do họ sở hữu hoặc được chia sẻ.
-- Quản trị viên dự án: các tài liệu thuộc dự án được quản lý, theo phạm vi quyền cụ thể.
-- Quản trị viên tenant: tài liệu thuộc tenant của họ, trừ các ngoại lệ chính sách.
+- Regular user: documents they own or that are shared with them.
+- Project administrator: documents belonging to managed projects, within specific permission bounds.
+- Tenant administrator: documents within their tenant, subject to policy exceptions.
 
-Cùng gọi **GET /api/documents**, kết quả có thể khác nhau vì **subject và context khác nhau**, ngay cả khi bộ lọc client gửi giống hệt.
+Calling the same **GET /api/documents**, results can differ because **subject and context differ**, even when the client sends identical filters.
 
-## 3. Bài toán có hai lớp quyết định quyền
+## 3. A two-gate authorization decision problem
 
-Giả sử An (U-17) thuộc tenant **T-ALPHA**, có permission **documents:list** và **document:read:own**. Ngoài ra, An được chia sẻ một số tài liệu qua quyền **document:read:shared**.
+Suppose An (U-17) belongs to tenant **T-ALPHA**, holding **documents:list** and **document:read:own**. Additionally, An is shared certain documents via **document:read:shared**.
 
-Một chính sách có thể đặt hai cổng:
+A policy can establish two gates:
 
-**Cổng 1 – Quyền trên collection:** An có được sử dụng chức năng liệt kê tài liệu không? Cổng này xét **action=documents:list**, loại collection và phạm vi tenant.
+**Gate 1 – Permission on the collection:** Is An permitted to use the document listing feature? This gate evaluates **action=documents:list**, collection type, and tenant scope.
 
-**Cổng 2 – Quyền trên từng phần tử:** Đối với từng Document D, An có quyền đọc thông tin mà endpoint sẽ hiển thị không? Cổng này xét **action=document:read**, owner/tenant/chia sẻ và thuộc tính của D.
+**Gate 2 – Permission on each element:** For each Document D, is An permitted to read the information the endpoint will display? This gate evaluates **action=document:read**, owner/tenant/sharing, and attributes of D.
 
-| Trạng thái | Quyền list | Quyền đọc D-101 | Kết quả |
+| State | List permission | Permission to read D-101 | Outcome |
 |---|---|---|---|
-| A | Không | Có | Endpoint liệt kê bị từ chối theo policy |
-| B | Có | Có | D-101 có thể xuất hiện trong collection |
-| C | Có | Không | D-101 không xuất hiện trong kết quả hoặc dữ liệu được giới hạn theo policy |
-| D | Không | Không | Endpoint bị từ chối |
+| A | No | Yes | List endpoint is denied per policy |
+| B | Yes | Yes | D-101 can appear in the collection |
+| C | Yes | No | D-101 does not appear in results or data is restricted per policy |
+| D | No | No | Endpoint is denied |
 
-Trong một số sản phẩm, quyền xem **bản tóm tắt** và quyền xem **nội dung đầy đủ** được tách riêng. Khi đó, endpoint list có thể cho phép hiển thị tiêu đề công khai của một tài liệu mà endpoint detail vẫn chặn nội dung. Đây là **chính sách có chủ đích** (ví dụ **document:preview**) chứ không phải ngoại lệ ngầm. Hãy mô tả rõ những trường nào được phép hiển thị và với ai.
+In some products, permission to view a **summary** and permission to view **full content** are separated. In that case, a list endpoint might allow showing the public title of a document whose full content is still blocked by the detail endpoint. This is an **intentional policy** (e.g., **document:preview**) rather than an implicit exception. Clearly document which fields may be displayed and to whom.
 
-### Biểu diễn theo tập hợp
+### Set-based representation
 
-Gọi:
+Let:
 
-- **D** là tập tất cả tài liệu.
-- **s** là principal của người gọi đã xác thực.
-- **c** là ngữ cảnh truy cập (tenant, môi trường, quyền có hiệu lực).
-- **P(s, read, d, c)** là quyết định “s được đọc d trong c”.
-- **F(d, q)** là điều kiện bộ lọc tìm kiếm hợp lệ do người dùng yêu cầu.
+- **D** be the set of all documents.
+- **s** be the caller's authenticated principal.
+- **c** be the access context (tenant, environment, active permissions).
+- **P(s, read, d, c)** be the decision “s is allowed to read d in c”.
+- **F(d, q)** be the valid search filter condition requested by the user.
 
-Tập tài liệu được phép liệt kê có thể viết:
+The listable set of documents can be written as:
 
 \[
 C_{\mathrm{visible}}(s,c,q)
@@ -99,107 +99,107 @@ C_{\mathrm{visible}}(s,c,q)
 \}
 \]
 
-Điều kiện tiên quyết là chính sách đã cho phép **s** thực hiện hành động **list**. Nếu không, API từ chối yêu cầu thay vì trả một danh sách mặc định.
+The prerequisite is that policy already permits **s** to perform the **list** action. Otherwise, the API rejects the request rather than returning a default list.
 
-Sau khi xác định **C_visible**, hệ thống mới sắp xếp, phân trang và tính metadata cho tập kết quả đó.
+Only after determining **C_visible** does the system sort, paginate, and compute metadata for that result set.
 
-**Thứ tự logic đúng:**
+**Correct logical order:**
 
-> Xác thực → kiểm tra quyền gọi collection → xác lập phạm vi tài nguyên được phép → áp dụng filter → tính kết quả được phép → sort/paginate → lọc trường và trả response.
+> Authenticate → check collection action permission → establish permitted resource scope → apply filters → compute permitted results → sort/paginate → filter fields and return response.
 
-Các bước có thể được tối ưu hoặc thực thi kết hợp trong cơ sở dữ liệu, nhưng **ngữ nghĩa phân quyền phải tương đương**.
+Steps may be optimized or executed together inside the database, but **authorization semantics must remain equivalent**.
 
-## 4. Ví dụ đa tenant: tập hợp nhìn thấy được
+## 4. Multi-tenant example: the visible set
 
-Hệ thống có hai tenant **T-ALPHA** và **T-BETA**. Các document như sau:
+A system has two tenants **T-ALPHA** and **T-BETA**. Documents are as follows:
 
-| Document | Tenant | Owner | Project | Visibility | Trạng thái |
+| Document | Tenant | Owner | Project | Visibility | Status |
 |---|---|---|---|---|---|
 | D-101 | T-ALPHA | An (U-17) | P-10 | private | draft |
-| D-102 | T-ALPHA | Bình (U-29) | P-10 | private | approved |
-| D-103 | T-ALPHA | Bình (U-29) | P-10 | project | draft |
+| D-102 | T-ALPHA | Binh (U-29) | P-10 | private | approved |
+| D-103 | T-ALPHA | Binh (U-29) | P-10 | project | draft |
 | D-104 | T-ALPHA | Chi (U-34) | P-20 | private | draft |
-| D-201 | T-BETA | Dũng (U-70) | P-90 | project | approved |
+| D-201 | T-BETA | Dung (U-70) | P-90 | project | approved |
 
-Giả định:
+Assumptions:
 
-- An thuộc T-ALPHA, là thành viên Project P-10.
-- An có **documents:list**, **document:read:own**, **document:read:project** và **document:read:shared**.
-- D-102 được chia sẻ trực tiếp cho An; D-103 có phạm vi đọc dành cho thành viên P-10.
-- D-104 không được chia sẻ cho An và nằm trong dự án khác.
-- Tất cả quyền trên chỉ áp dụng trong T-ALPHA.
+- An belongs to T-ALPHA and is a member of Project P-10.
+- An holds **documents:list**, **document:read:own**, **document:read:project**, and **document:read:shared**.
+- D-102 is shared directly with An; D-103 is readable by P-10 members.
+- D-104 is not shared with An and resides in another project.
+- All permissions above apply only within T-ALPHA.
 
-Khi An gọi **GET /api/documents**, tập tài liệu nhìn thấy theo policy ví dụ là:
+When An calls **GET /api/documents**, the visible document set under the example policy is:
 
-| Document | Có trong collection? | Lý do |
+| Document | Included in collection? | Reason |
 |---|---|---|
-| D-101 | Có | Owner là An, có quyền read:own |
-| D-102 | Có | Được chia sẻ trực tiếp và có quyền read:shared |
-| D-103 | Có | An là thành viên P-10, tài liệu cho phép đọc trong project |
-| D-104 | Không | Không sở hữu, không được chia sẻ, không đủ quyền dự án |
-| D-201 | Không | Thuộc tenant khác |
+| D-101 | Yes | An is owner, holds read:own |
+| D-102 | Yes | Directly shared and holds read:shared |
+| D-103 | Yes | An is a P-10 member, document allows project reads |
+| D-104 | No | Not owned, not shared, insufficient project access |
+| D-201 | No | Belongs to another tenant |
 
-Vì vậy, collection logic của An có ba tài liệu: **D-101, D-102, D-103**. Nếu client tìm **status=draft**, kết quả còn **D-101 và D-103**. Nếu trang có **pageSize=1**, API chỉ trả một tài liệu trên một trang, nhưng **tổng số có thể xem** của bộ lọc hiện tại vẫn là hai.
+Thus, An's logical collection has three documents: **D-101, D-102, D-103**. If the client filters **status=draft**, the result narrows to **D-101 and D-103**. If a page has **pageSize=1**, the API returns one document per page, while the **visible total** for the current filter remains two.
 
-Đây là khác biệt giữa:
+This highlights the distinction between:
 
-- **Collection được phép:** ba tài liệu trước khi áp dụng filter nghiệp vụ.
-- **Collection khớp filter:** hai tài liệu draft.
-- **Trang kết quả:** một tài liệu theo thứ tự sắp xếp và giới hạn trang.
+- **Permitted collection:** three documents before applying business filters.
+- **Filter-matched collection:** two draft documents.
+- **Result page:** one document per sort order and page limit.
 
-**Không sử dụng** tổng số của toàn bộ tenant hoặc toàn bộ cơ sở dữ liệu để làm metadata cho trang của An, trừ khi sản phẩm có chính sách riêng thực sự cho phép tiết lộ con số đó.
+**Do not use** the total count of the entire tenant or entire database as metadata for An's page, unless the product has an explicit policy permitting disclosure of that number.
 
-## 5. Resource collection theo RBAC, ABAC và quan hệ
+## 5. Resource collections under RBAC, ABAC, and relationships
 
-Có thể kết hợp nhiều cơ chế phân quyền để tạo tập hợp được phép.
+Multiple authorization mechanisms can combine to construct the permitted set.
 
-| Cơ chế | Đầu vào | Ví dụ tác động đến collection |
+| Mechanism | Inputs | Example impact on collection |
 |---|---|---|
-| **RBAC** | Role/permission của subject | Có **documents:list**; có **document:read:own**, **read:tenant** |
-| **ABAC** | Thuộc tính subject, resource, action, context | Chỉ thấy tài liệu **classification=internal** khi đủ điều kiện |
-| **Kiểm tra quan hệ** | Owner, project membership, chia sẻ | Thấy tài liệu mình sở hữu hoặc được chia sẻ |
-| **Tenant scoping** | Tenant của subject và resource | Không trả tài liệu từ tenant khác |
-| **Policy hành động riêng** | List, search, export, delete, approve | Có quyền list không mặc định có quyền bulk delete/export |
+| **RBAC** | Subject's roles/permissions | Holds **documents:list**; holds **document:read:own**, **read:tenant** |
+| **ABAC** | Subject, resource, action, context attributes | Sees only **classification=internal** documents when eligible |
+| **Relationship checks** | Owner, project membership, shares | Sees owned or shared documents |
+| **Tenant scoping** | Subject's and resource's tenants | Never returns documents from other tenants |
+| **Action-specific policy** | List, search, export, delete, approve | Having list permission does not imply bulk delete/export permission |
 
-Với tập dữ liệu lớn, không nên giải bài toán bằng cách lấy mọi bản ghi rồi lần lượt gọi **canReadDocument** và loại bỏ trên ứng dụng. Cách này dễ tốn tài nguyên và gây lỗi phân trang. Thay vào đó, phần chính sách có thể được **biểu diễn thành điều kiện truy vấn** trên server, đồng thời duy trì cùng ngữ nghĩa với kiểm tra quyền ở API chi tiết.
+For large datasets, avoid solving this by fetching all records and calling **canReadDocument** one by one to discard unauthorized rows in application code. That approach wastes resources and breaks pagination. Instead, policy conditions can be **translated into query predicates** on the server while preserving identical semantics to detail-API permission checks.
 
-Một nguyên tắc quan trọng: **mọi nguồn thuộc tính quyết định quyền phải đáng tin cậy**. TenantId, ownerId, membership, classification và permission không được tự lấy từ body/header mà bỏ qua xác minh. Client chỉ được đề xuất bộ lọc nghiệp vụ trong phạm vi đã cho phép.
+A vital principle: **every attribute source used for authorization decisions must be trusted**. `tenantId`, `ownerId`, membership, classification, and permissions must never be taken unchecked from request bodies or headers. Clients may only propose business filters within already-permitted scope.
 
-## 6. Luồng API collection an toàn
+## 6. Secure collection API flow
 
 ~~~mermaid
 flowchart TD
-    A["GET /api/documents?status=draft"] --> B{"AuthN: token/session hợp lệ?"}
-    B -- "Không" --> C["401: cần xác thực"]
-    B -- "Có" --> D["Tạo principal và tenant đã xác minh"]
-    D --> E{"Có quyền documents:list?"}
-    E -- "Không" --> F["403: từ chối collection"]
-    E -- "Có" --> G["Chuẩn hóa filter, sort, limit/cursor"]
-    G --> H["Truy vấn dữ liệu với tenant + policy theo từng item"]
-    H --> I["Áp dụng filter nghiệp vụ"]
-    I --> J["Sắp xếp và phân trang trong tập được phép"]
-    J --> K["Lọc các trường nhạy cảm theo policy"]
-    K --> L["Trả items, nextCursor và metadata được phép"]
+    A["GET /api/documents?status=draft"] --> B{"AuthN: valid token/session?"}
+    B -- "No" --> C["401: authentication required"]
+    B -- "Yes" --> D["Build verified principal and tenant"]
+    D --> E{"Has documents:list permission?"}
+    E -- "No" --> F["403: collection denied"]
+    E -- "Yes" --> G["Normalize filter, sort, limit/cursor"]
+    G --> H["Query data with tenant + per-item policy"]
+    H --> I["Apply business filters"]
+    I --> J["Sort and paginate within permitted set"]
+    J --> K["Filter sensitive fields per policy"]
+    K --> L["Return items, nextCursor, and permitted metadata"]
 ~~~
 
-**Không có một mẫu triển khai duy nhất.** Trong thực tế, điều kiện tenant, policy theo item, filter và sorting thường được kết hợp vào một truy vấn SQL hoặc hệ thống tìm kiếm. Điều bắt buộc là **không đưa bất kỳ bản ghi không được phép nào vào kết quả hoặc metadata bị lộ**.
+**There is no single implementation pattern.** In practice, tenant conditions, item policies, filters, and sorting are often combined into one SQL query or search query. What is mandatory is **never including any unauthorized record in results or exposed metadata**.
 
-Có thể tách hai nhóm policy:
+Two policy groups can be separated:
 
-1. **Collection operation policy:** có cho phép hành động list/search/export/bulk không?
-2. **Item visibility/action policy:** từng phần tử có thể được đọc, sửa hoặc xuất không?
+1. **Collection operation policy:** is the list/search/export/bulk action permitted?
+2. **Item visibility/action policy:** can each element be read, edited, or exported?
 
-Tùy nghiệp vụ, API list có thể sử dụng permission **document:preview** chứ không phải **document:read**. Nếu dùng quyền preview, định nghĩa rõ trường được phép trả, cách truy cập detail và tác động lên count/search.
+Depending on business rules, a list API may use **document:preview** rather than **document:read**. If using a preview permission, explicitly define allowed returned fields, detail access behavior, and effects on count/search.
 
-## 7. Đẩy điều kiện quyền xuống truy vấn cơ sở dữ liệu
+## 7. Pushing authorization conditions down to database queries
 
-Giả sử server đã xác thực principal của An và xác minh tenant hoạt động. Các biến truy vấn như **:tenant_id**, **:user_id**, **:can_read_own**, **:can_read_shared**, **:can_read_project**, **:can_read_tenant** đều được server lấy từ principal và policy; client không được tự đặt các biến quyền này.
+Suppose the server has authenticated An's principal and verified active tenant standing. Query variables such as **:tenant_id**, **:user_id**, **:can_read_own**, **:can_read_shared**, **:can_read_project**, and **:can_read_tenant** are derived by the server from principal and policy; clients must never supply these permission variables.
 
-### 7.1. SQL minh họa
+### 7.1. Illustrative SQL
 
 ~~~sql
--- Permission documents:list được kiểm tra ở server trước khi gọi SQL.
--- Đây là PostgreSQL-style SQL với tham số bind an toàn.
+-- The documents:list permission is checked on the server before invoking SQL.
+-- This is PostgreSQL-style SQL using safe bound parameters.
 WITH visible_documents AS (
   SELECT d.id, d.tenant_id, d.project_id, d.owner_id,
          d.title, d.status, d.created_at
@@ -246,21 +246,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_limit;
 ~~~
 
-Những điểm cần chú ý:
+Key points to note:
 
-- **tenant_id được ràng buộc trước các nhánh OR**, tránh một nhánh chia sẻ hoặc quyền tenant vô tình đọc dữ liệu từ tổ chức khác.
-- Mỗi nhánh quyền có điều kiện đầy đủ; ví dụ **read:shared** cần có bản ghi chia sẻ còn hiệu lực.
-- Dùng **EXISTS** để kiểm tra quan hệ, tránh nhân bản tài liệu khi có nhiều hàng membership/share.
-- **:status_filter**, **:project_filter** chỉ là bộ lọc bổ sung, không cho phép “mở rộng” tập đã được quyền.
-- **ORDER BY** dùng thêm ID làm khóa phụ để thứ tự ổn định khi created_at trùng nhau.
-- Chỉ lấy các trường cần trả. Nếu trả trường mật, phải có policy ở mức trường phù hợp.
-- Với collection lớn, **LIMIT** cần kèm pagination/cursor và giới hạn kích thước trang từ phía server.
+- **`tenant_id` is constrained before the OR branches**, preventing a sharing or tenant-permission branch from accidentally reading data from another organization.
+- Each permission branch has complete conditions; for instance, **read:shared** requires an active share record.
+- **EXISTS** is used for relationship checks, avoiding duplicating document rows when multiple membership/share rows exist.
+- **:status_filter** and **:project_filter** are merely additional filters and cannot “expand” the authorized set.
+- **ORDER BY** adds ID as a tie-breaker so ordering stays deterministic when `created_at` values match.
+- Select only the fields needed for return. If returning confidential fields, enforce appropriate field-level policies.
+- For large collections, **LIMIT** should pair with pagination/cursors and a server-enforced page size cap.
 
-Đây là SQL minh họa cơ chế cấp quyền, **không phải toàn bộ đặc tả policy**. Nếu hệ thống có tài liệu phân loại mật, quyền kế thừa, trạng thái dự án hoặc chia sẻ hết hạn, hãy thêm các điều kiện tương ứng ở nguồn dữ liệu chính sách. Các phép kiểm tra ở API detail và collection phải thống nhất.
+This is SQL illustrating the authorization mechanism, **not a complete policy specification**. If the system includes classified documents, inherited rights, project states, or expired shares, add corresponding conditions from authoritative policy data sources. Checks across detail and collection APIs must agree.
 
-### 7.2. Count cũng phải dùng cùng tập được phép
+### 7.2. Count must also use the exact same permitted set
 
-Nếu API trả tổng số kết quả, COUNT phải áp dụng **cùng visible_documents và filter**:
+If the API returns total counts, COUNT must apply **the exact same `visible_documents` and filters**:
 
 ~~~sql
 WITH visible_documents AS (
@@ -301,15 +301,15 @@ FROM visible_documents
 WHERE (:status_filter IS NULL OR status = :status_filter);
 ~~~
 
-Ví dụ COUNT lặp lại nguyên tắc phạm vi tenant và các nhánh quyền của ví dụ list; khi triển khai, **nên sử dụng một biểu thức truy vấn chung hoặc helper sinh điều kiện quyền** để tránh sao chép và sửa lệch giữa **list**, **count** và các bộ lọc khác. Nếu API list còn nhận **project_filter**, COUNT cũng phải áp dụng filter đó.
+The COUNT example repeats the tenant scope and permission branches of the list example; in production, **use a shared query expression or predicate builder helper** to avoid duplicating and drifting between **list**, **count**, and other filters. If the list API also accepts `project_filter`, COUNT must apply that filter as well.
 
-Khi hai truy vấn chạy ở thời điểm khác nhau, tổng số và trang có thể tạm thời khác nhau vì tài liệu/quyền đã thay đổi. Nếu cần nhất quán mạnh, cân nhắc chạy trong cùng snapshot/transaction thích hợp; nếu không, tài liệu hóa tính nhất quán của API. **Không khắc phục sai lệch bằng cách dùng COUNT không lọc quyền.**
+When two queries run at different times, the total and page items may briefly diverge because documents or permissions changed. If strong consistency is needed, consider running within the same appropriate snapshot/transaction; otherwise, document the API's consistency guarantees. **Never resolve discrepancies by falling back to an unfiltered COUNT.**
 
-### 7.3. Tránh ghép chuỗi SQL từ client
+### 7.3. Avoid building SQL strings from client input
 
-Giá trị tìm kiếm, sort và filter có thể chứa ký tự đặc biệt hoặc tên trường không được hỗ trợ. Sử dụng **parameterized query** và **allowlist** cho trường sort/filter. Tên cột và chiều sort thường không bind giống giá trị nên phải ánh xạ từ lựa chọn được cho phép, không ghép trực tiếp từ client.
+Search, sort, and filter values may contain special characters or unsupported field names. Use **parameterized queries** and **allowlists** for sort/filter fields. Column names and sort directions typically cannot be bound like scalar values, so they must be mapped from permitted choices rather than concatenated directly from client input.
 
-Ví dụ:
+Example:
 
 ~~~ts
 const allowedSorts = {
@@ -325,21 +325,21 @@ function parseSort(raw: unknown): SortKey {
   return "newest";
 }
 
-// Chỉ nội suy một hằng số đã được allowlist; mọi filter value
-// vẫn đi vào truy vấn qua binding của thư viện DB.
+// Only interpolate an allowlisted constant; all filter values
+// still enter the query via DB library bindings.
 const orderBySql = allowedSorts[parseSort(req.query.sort)];
 ~~~
 
-Việc cho phép sắp xếp theo một trường nhạy cảm mà người dùng không được biết cũng có thể làm lộ thông tin qua thứ tự kết quả. Cần xem xét policy **đối với trường dùng cho search, sort và filter**, không chỉ trường được trả ra.
+Allowing sorting on a sensitive field the user is not permitted to know can also leak information via result ordering. Evaluate policies **for fields used in search, sort, and filter**, not only returned fields.
 
-## 8. Ví dụ API TypeScript: list an toàn
+## 8. TypeScript API example: safe list
 
-Ví dụ sau giả định:
+The following example assumes:
 
-- **requireAuthentication** đã kiểm tra token/session và tạo principal đáng tin cậy.
-- **activeTenantId** đã được server kiểm tra membership.
-- Repository nhận một **visible scope** từ server và đưa policy vào truy vấn thật. Những thao tác như **findVisibleDocuments** là giao diện mô tả, phải được triển khai tương ứng với SQL ở phần trước.
-- **documents:list** là quyền chức năng liệt kê, còn permission đọc xác định dữ liệu có thể xuất hiện.
+- **requireAuthentication** has validated the token/session and built a trusted principal.
+- **activeTenantId** has had membership verified by the server.
+- The repository receives a **visible scope** from the server and applies policy to the actual query. Operations like **findVisibleDocuments** are descriptive interfaces that must be implemented consistently with the SQL above.
+- **documents:list** is the functional permission to list, while read permissions determine which records may appear.
 
 ~~~ts
 type DocumentPrincipal = {
@@ -378,12 +378,12 @@ function visibleScopeFor(subject: DocumentPrincipal): VisibleScope {
 app.get("/api/documents", requireAuthentication, async (req, res) => {
   const subject = req.principal as DocumentPrincipal;
 
-  // Cổng thứ nhất: cho phép thao tác list hay không?
+  // First gate: is the list operation permitted?
   if (!subject.permissions.has("documents:list")) {
     return res.sendStatus(403);
   }
 
-  // Chỉ chấp nhận filter có trong đặc tả API.
+  // Accept only filters defined in the API specification.
   const status = req.query.status;
   if (
     status !== undefined &&
@@ -398,8 +398,8 @@ app.get("/api/documents", requireAuthentication, async (req, res) => {
     return res.status(400).json({ error: "Invalid page size" });
   }
 
-  // Cổng thứ hai: repository phải lọc theo quyền cấp item
-  // TRƯỚC khi sort và phân trang.
+  // Second gate: repository must filter by item-level permissions
+  // BEFORE sorting and paginating.
   const page = await documentsRepository.findVisibleDocuments({
     scope: visibleScopeFor(subject),
     statusFilter: status as "draft" | "approved" | undefined,
@@ -407,7 +407,7 @@ app.get("/api/documents", requireAuthentication, async (req, res) => {
     cursor: validateAndBindCursor(req.query.cursor, subject),
   });
 
-  // DTO chỉ gồm các trường đã được phép công bố ở list.
+  // DTO includes only fields permitted to be disclosed in list.
   const items: DocumentListItem[] = page.rows.map((doc) => ({
     id: doc.id,
     title: doc.title,
@@ -422,77 +422,77 @@ app.get("/api/documents", requireAuthentication, async (req, res) => {
 });
 ~~~
 
-**Lưu ý:** **validateAndBindCursor** là một hàm khái niệm: triển khai thật phải xác minh định dạng và, nếu cursor chứa thông tin nhạy cảm/đặc quyền hoặc trạng thái, bảo vệ tính toàn vẹn và ràng buộc với principal/tenant/filter thích hợp. **Cursor không phải quyền truy cập**; repository vẫn cần đánh giá policy hiện hành trên mọi yêu cầu.
+**Note:** **validateAndBindCursor** is a conceptual function: a real implementation must validate format and, if the cursor contains sensitive/privileged info or state, protect integrity and bind it to the appropriate principal/tenant/filter. **A cursor is not an access grant**; the repository must still evaluate current policy on every request.
 
-Nếu API có tổng số kết quả, thêm **visibleTotal** được tính trên **cùng scope và filter**. Nếu cần thông tin theo trường, ví dụ tiêu đề bị ẩn khi confidential, DTO và điều kiện truy vấn phải thực thi chính sách của trường đó.
+If the API includes total count, add **visibleTotal** computed on **the exact same scope and filters**. If field-level controls are needed, such as hiding titles when confidential, the DTO and query predicates must enforce that field's policy.
 
-### Vì sao lọc sau khi phân trang dễ sai?
+### Why is filtering after pagination error-prone?
 
-Giả sử bảng theo thứ tự thời gian có 10 tài liệu; An chỉ được xem tài liệu thứ 3 và thứ 9. Nếu hệ thống:
+Suppose a chronologically ordered table has 10 documents; An is permitted to view only the 3rd and 9th documents. If the system:
 
-1. Lấy 5 tài liệu đầu tiên bằng **LIMIT 5**.
-2. Sau đó mới loại các tài liệu không được phép.
+1. Fetches the first 5 documents using **LIMIT 5**.
+2. Discards unauthorized documents afterward.
 
-Trang đầu chỉ còn một tài liệu; trang thứ hai có thể cũng chỉ còn một. Tổng số, số trang và cursor sẽ không đại diện cho tập mà An được phép xem. Tệ hơn, server có thể để lộ **số bản ghi bị lọc** qua thông báo hoặc metadata.
+The first page ends up with only one document; the second page might also contain only one. Totals, page counts, and cursors will not represent the set An is permitted to view. Worse, the server may leak **the number of filtered records** via messages or metadata.
 
-Đúng hơn, **tạo tập hợp được phép trước**, rồi phân trang trên tập đó. Đối với hệ thống search hoặc policy service không đẩy được hết điều kiện vào một truy vấn, cần thiết kế cơ chế lọc/cursor nhất quán và giới hạn mức lộ thông tin thay vì trả page metadata không được kiểm soát.
+Better yet, **construct the permitted set first**, then paginate over that set. For search engines or policy services that cannot push every condition into one query, design a consistent filtering/cursor mechanism and limit metadata exposure instead of returning unchecked page metadata.
 
-## 9. Tìm kiếm, thống kê và phân trang cũng chịu chính sách
+## 9. Search, statistics, and pagination are also governed by policy
 
-Một API list có nhiều chức năng phụ, mỗi chức năng đều có thể là **kênh rò rỉ thông tin**.
+A list API has auxiliary features, each of which can become an **information leakage channel**.
 
-### 9.1. Search và autocomplete
+### 9.1. Search and autocomplete
 
-Kết quả tìm kiếm thường gồm cả **snippet**, **highlight**, title, URL, tag và mô tả. Các trường này có thể chứa dữ liệu nhạy cảm. Search index phải được lọc theo policy tương đương nguồn dữ liệu chính; không trả gợi ý tài liệu của tenant khác hoặc tài liệu chưa được chia sẻ.
+Search results often include **snippets**, **highlights**, titles, URLs, tags, and descriptions. These fields may contain sensitive data. Search indexes must be filtered by policies equivalent to the primary data source; never return suggestions for documents in other tenants or unshared documents.
 
-Nếu quyền hoặc ownership thay đổi nhưng search index cập nhật trễ, tài liệu đã bị thu hồi có thể vẫn xuất hiện. Hệ thống nên kiểm tra lại quyền ở nguồn đáng tin cậy trước khi công bố dữ liệu nhạy cảm hoặc có cơ chế đồng bộ/chặn phù hợp.
+If permissions or ownership change while the search index lags behind, revoked documents may still appear. The system should re-verify permissions against trusted sources before disclosing sensitive data or employ appropriate synchronization/blocking mechanisms.
 
-### 9.2. COUNT, facet và biểu đồ tổng hợp
+### 9.2. COUNT, facets, and summary charts
 
-Các metadata như **total=125**, **draft=27**, **classification=secret: 4** có thể làm lộ sự tồn tại hoặc phân bố tài liệu mà người dùng không có quyền xem. Bộ đếm, facet, grouping và biểu đồ phải lấy từ **tập đã được cấp quyền**.
+Metadata such as **total=125**, **draft=27**, and **classification=secret: 4** can reveal the existence or distribution of documents a user has no right to view. Counts, facets, groupings, and charts must come from **the authorized set**.
 
-Nếu sản phẩm cho phép thống kê tổng thể vượt quyền đọc từng hàng, cần định nghĩa một **quyền phân tích** riêng và chính sách về độ chi tiết, ngưỡng hiển thị hoặc kỹ thuật giảm lộ thông tin phù hợp. Không coi thống kê mặc nhiên là dữ liệu công khai.
+If a product allows aggregate statistics beyond row-level read rights, define a dedicated **analytics permission** and policies governing granularity, minimum display thresholds, or appropriate disclosure-reduction techniques. Never treat statistics as public data by default.
 
-### 9.3. Offset và cursor pagination
+### 9.3. Offset and cursor pagination
 
-| Cách phân trang | Điểm mạnh | Điểm cần chú ý với authorization |
+| Pagination method | Strengths | Authorization considerations |
 |---|---|---|
-| Offset + LIMIT | Dễ dùng với trang nhỏ | Trang có thể dịch khi dữ liệu thay đổi; cần lọc quyền trước OFFSET |
-| Cursor/keyset | Thường hiệu quả cho dữ liệu lớn và thứ tự ổn định | Cursor phải gắn với phạm vi, không thay thế việc kiểm tra quyền hiện hành |
-| Snapshot-based | Cho danh sách nhất quán theo một ảnh chụp dữ liệu | Cần xác định hành vi khi quyền bị thu hồi giữa các trang |
+| Offset + LIMIT | Simple for small pages | Pages can shift as data changes; filter permissions before OFFSET |
+| Cursor/keyset | Usually efficient for large datasets and stable ordering | Cursor must be bound to scope; never replaces current permission checks |
+| Snapshot-based | Provides consistent lists over a data snapshot | Must define behavior when permissions are revoked between pages |
 
-**Cursor không được chứa dữ liệu nhạy cảm ở dạng dễ đọc** nếu response/public URL có thể bị chia sẻ. Chữ ký cursor chống sửa đổi không đồng nghĩa mã hóa; mã hóa khi nội dung cần bảo mật. Dù cursor được ký, yêu cầu tiếp theo vẫn phải xác thực và cấp quyền.
+**Cursors must not contain readable sensitive data** if responses or public URLs can be shared. Signing a cursor against tampering is not encryption; encrypt when contents require confidentiality. Even with a signed cursor, subsequent requests must still authenticate and authorize.
 
-### 9.4. Sort, filter và sự tồn tại của resource
+### 9.4. Sort, filter, and resource existence
 
-Ngay cả khi không trả cột **salary** hoặc **confidentialityLevel**, cho phép sort/filter theo các cột đó có thể tiết lộ tương quan hoặc sự tồn tại của dữ liệu. Chỉ cung cấp filter/sort được định nghĩa rõ cho vai trò và loại collection. Đối với filter theo resource ID, hãy kiểm tra quyền trên các đối tượng tìm thấy, không trả khác biệt lỗi giúp dò ID ngoài phạm vi.
+Even when columns like **salary** or **confidentialityLevel** are omitted from output, allowing sorting or filtering by those columns can reveal correlations or existence of data. Expose only filters/sorts explicitly defined for the role and collection type. When filtering by resource IDs, check permissions on matched objects and avoid differing error responses that enable probing out-of-scope IDs.
 
-### 9.5. Cache và dữ liệu dẫn xuất
+### 9.5. Caching and derived data
 
-Đặt cache key chỉ theo **/api/documents?status=draft** có thể khiến kết quả của An bị trả cho Bình. Cache phải phân tách theo **principal, tenant, scope quyền và filter** hoặc dùng cách thiết kế bảo đảm người dùng không nhận dữ liệu của nhau. Cân nhắc invalidation khi membership/quyền đổi, và không cho cache nội bộ bỏ qua lớp kiểm tra quyền.
+Keying a response cache solely by **/api/documents?status=draft** can cause An's results to be served to Binh. Caches must be partitioned by **principal, tenant, permission scope, and filter**, or designed to ensure users never receive each other's data. Account for invalidation when membership/permissions change, and never let internal caches bypass authorization checks.
 
-Search index, materialized view, báo cáo đã tổng hợp và CDN cũng là **nguồn dữ liệu dẫn xuất**. Các bản sao này cần giữ đúng ranh giới tenant và chính sách quyền, đặc biệt khi cập nhật quyền chậm hơn cập nhật nội dung.
+Search indexes, materialized views, aggregated reports, and CDNs are also **derived data sources**. These copies must preserve tenant boundaries and permission policies, especially when permission updates lag behind content updates.
 
-## 10. Export và bulk operation: collection được tác động
+## 10. Exports and bulk operations: acting on a collection
 
-Không chỉ **GET** mới cần cấp quyền. Collection còn xuất hiện trong export, import, duyệt hàng loạt, xóa hàng loạt và thao tác theo điều kiện.
+Not only **GET** requires authorization. Collections also appear in exports, imports, bulk approvals, bulk deletions, and conditional operations.
 
-### 10.1. Export là hành động có quyền riêng
+### 10.1. Export is an action with its own permission
 
-**GET /api/documents** cho thấy danh sách, nhưng **POST /api/documents/export** có thể tạo file chứa hàng nghìn hàng và nhiều cột hơn. Cần xem xét đồng thời:
+**GET /api/documents** displays a list, whereas **POST /api/documents/export** may generate a file containing thousands of rows and additional columns. Evaluate all of the following together:
 
-- Có permission **documents:export** hay không?
-- Bộ tài liệu nào được phép xuất? Có phải cùng tập được đọc hoặc tập con chặt hơn?
-- Những trường nào được phép xuất?
-- Có ràng buộc theo tenant, dự án, thời gian hoặc độ nhạy cảm không?
-- Job chạy nền có tiếp tục thực thi chính sách khi quyền hoặc membership thay đổi không?
-- File xuất được lưu ở đâu, ai được tải, link tải tồn tại bao lâu?
+- Does the caller hold the **documents:export** permission?
+- Which set of documents may be exported? Is it the readable set or a stricter subset?
+- Which fields may be exported?
+- Are there constraints by tenant, project, time range, or sensitivity?
+- Does a background job continue enforcing policy if permissions or membership change?
+- Where is the export file stored, who may download it, and how long does the download link live?
 
-Không tái sử dụng bộ truy vấn **all_documents** cho export chỉ vì endpoint list đã lọc. Worker xuất dữ liệu cũng phải được cấp quyền theo job, tenant và tập tài liệu được phép.
+Never reuse an **all_documents** query for export simply because the list endpoint is filtered. Export workers must also be authorized per job, tenant, and permitted document set.
 
-### 10.2. Bulk update/delete: kiểm tra từng item
+### 10.2. Bulk update/delete: check every item
 
-Ví dụ client gửi:
+Suppose a client sends:
 
 ~~~json
 {
@@ -501,51 +501,51 @@ Ví dụ client gửi:
 }
 ~~~
 
-Server cần:
+The server must:
 
-1. Xác thực subject và kiểm tra permission **documents:bulk_archive**.
-2. Tra cứu các ID trong phạm vi tenant được xác minh, không tin tenantId client cung cấp.
-3. Đánh giá quyền **document:archive** trên **mỗi document**, đồng thời xét status và quan hệ sở hữu.
-4. Quyết định ngữ nghĩa nghiệp vụ: **all-or-nothing** (từ chối toàn bộ nếu một phần tử không hợp lệ) hay **partial success** (chỉ xử lý phần tử được phép).
-5. Tránh báo lỗi chi tiết làm lộ sự tồn tại của tài liệu ngoài phạm vi; ghi audit đủ để truy vết trong phạm vi bảo vệ.
+1. Authenticate the subject and verify the **documents:bulk_archive** permission.
+2. Look up the IDs within the verified tenant scope; never trust a client-supplied `tenantId`.
+3. Evaluate **document:archive** permission on **each document**, considering status and ownership relationships.
+4. Determine business semantics: **all-or-nothing** (reject the entire batch if one item is invalid) or **partial success** (process only permitted items).
+5. Avoid detailed error messages that leak the existence of out-of-scope documents; record sufficient audit entries for traceability within protected bounds.
 
-Với tác vụ nhạy cảm, mô hình **all-or-nothing** trong transaction thường dễ suy luận và tránh cập nhật nửa chừng, nhưng không phải lúc nào cũng phù hợp. Dù chọn cơ chế nào, kết quả cuối không được sửa hoặc xuất dữ liệu trái phép.
+For sensitive operations, an **all-or-nothing** model inside a transaction is often easier to reason about and prevents partial updates, though not always suitable. Whichever model is chosen, the final outcome must never modify or export unauthorized data.
 
-### 10.3. Trạng thái và điều kiện đồng thời
+### 10.3. State and concurrency conditions
 
-Một tác vụ bulk có thể mất thời gian. Trong khi xử lý, ownership, permission hoặc trạng thái resource có thể thay đổi. Kiểm tra ở thời điểm liệt kê rồi thực thi sau mà không đánh giá lại có thể dẫn đến **TOCTOU**.
+A bulk task can take time. During processing, ownership, permissions, or resource states may change. Checking at listing time and executing later without re-evaluating can cause **TOCTOU**.
 
-Khi ghi dữ liệu, nên kiểm tra điều kiện thiết yếu gần lúc cập nhật (trong transaction hoặc câu lệnh UPDATE có ràng buộc quyền/trạng thái). Với job async, xác định chính sách lúc job được tạo và lúc job chạy; không để token hợp lệ của worker thay thế quyền nghiệp vụ của job.
+When writing data, check essential conditions close to the update (within a transaction or an UPDATE statement constrained by permission/state). For async jobs, define policies at job creation time and execution time; never let a worker's valid service token substitute for the job's business authorization.
 
-## 11. Kiến trúc policy cho collection
+## 11. Policy architecture for collections
 
-Một hệ thống nhỏ có thể kiểm tra quyền bằng hàm service. Hệ thống lớn hơn có thể sử dụng policy engine hoặc quyền ở tầng cơ sở dữ liệu. Các lựa chọn đều cần ngữ nghĩa nhất quán.
+A small system may enforce permissions using service functions. Larger systems may use a policy engine or database-layer permissions. All choices must maintain consistent semantics.
 
-| Vị trí thực thi | Vai trò | Nguy cơ nếu thiết kế thiếu |
+| Enforcement point | Role | Risk if poorly designed |
 |---|---|---|
-| Middleware/API | Xác thực, kiểm tra permission list/export, kiểm tra tham số | Chỉ chặn endpoint nhưng để lộ qua đường API khác |
-| Application service | Phân tích hành động, tạo phạm vi quyền, quyết định policy | Các service tự sao chép điều kiện và dần lệch nhau |
-| Query/repository | Lọc tenant, owner, quan hệ, ABAC vào truy vấn | Quên điều kiện trong một query count/export/search |
-| Database Row-Level Security (RLS) | Có thể tăng lớp bảo vệ hàng dữ liệu | Session context sai hoặc bypass RLS có thể làm phạm vi sai |
-| Search/index/cache | Trả kết quả đã được đánh giá hoặc tái kiểm tra quyền | Dữ liệu/quyền cũ vẫn lộ qua chỉ mục hoặc cache |
-| Background worker | Thực thi export/bulk theo job có quyền hợp lệ | Worker có credential rộng và chấp nhận ID tùy ý |
+| Middleware/API | Authenticate, check list/export permissions, validate parameters | Blocks one endpoint while leaking via another API path |
+| Application service | Parse action, construct permission scope, evaluate policy | Services duplicate predicates and gradually drift apart |
+| Query/repository | Inject tenant, owner, relationship, ABAC filters into queries | Forgetting conditions in a count/export/search query |
+| Database Row-Level Security (RLS) | Can add a row-level protection layer | Wrong session context or RLS bypass leads to wrong scope |
+| Search/index/cache | Return evaluated results or re-check permissions | Stale data/permissions still leak through index or cache |
+| Background worker | Execute export/bulk per authorized job | Worker holds broad credentials and accepts arbitrary IDs |
 
-**RLS** (khi hệ quản trị hỗ trợ) có thể hỗ trợ bảo vệ theo dòng, nhưng phải thiết kế nghiêm túc cách truyền principal/tenant vào session, phân quyền database role và xử lý các đường truy cập có thể bypass. RLS không tự giải quyết toàn bộ policy nghiệp vụ, quyền theo trường, token hoặc authorization tại API.
+**RLS** (when supported by the DBMS) can reinforce row-level protection, but requires careful design for passing principal/tenant into session context, assigning database roles, and handling paths that might bypass it. RLS does not by itself resolve full business policies, field-level permissions, tokens, or API-level authorization.
 
-Nếu dùng mô hình **PEP/PDP**:
+If using the **PEP/PDP** model:
 
-- **PEP (Policy Enforcement Point)** là nơi đảm bảo query/API chỉ thực thi điều được cho phép.
-- **PDP (Policy Decision Point)** quyết định allow/deny và có thể trả **data scope/filter** để áp dụng cho collection.
-- **Policy/attribute source** lưu role, permission, membership, quan hệ chia sẻ và thuộc tính liên quan.
+- **PEP (Policy Enforcement Point)** ensures queries/APIs execute only what is permitted.
+- **PDP (Policy Decision Point)** decides allow/deny and may return a **data scope/filter** to apply to the collection.
+- **Policy/attribute source** stores roles, permissions, memberships, sharing relations, and relevant attributes.
 
-Một PDP chỉ trả **“allow documents:list”** là chưa đủ khi caller chỉ được xem một tập con. Hệ thống cần áp dụng **item visibility** theo từng resource hoặc một **predicate tương đương** ở query layer.
+A PDP returning merely **“allow documents:list”** is insufficient when the caller may view only a subset. The system must enforce **item visibility** per resource or an **equivalent predicate** at the query layer.
 
-## 12. Lỗi phổ biến cần nhận diện
+## 12. Common mistakes to spot
 
-### Lỗi A: Cho phép list là cho phép đọc tất cả
+### Mistake A: Allowing list means allowing reading everything
 
 ~~~ts
-// SAI: Kiểm tra quyền list nhưng trả toàn bộ document của tenant.
+// WRONG: Checks list permission but returns all tenant documents.
 if (subject.permissions.has("documents:list")) {
   return res.json(await db.documents.findMany({
     where: { tenantId: subject.activeTenantId }
@@ -553,78 +553,78 @@ if (subject.permissions.has("documents:list")) {
 }
 ~~~
 
-Một người có quyền liệt kê tài liệu của mình có thể xem tài liệu của đồng nghiệp. **documents:list** chỉ là cổng chức năng; tập tài liệu phải được lọc theo chính sách đọc phù hợp.
+Someone permitted to list their own documents can view colleagues' documents. **documents:list** is only a functional gate; the document set must be filtered according to appropriate read policies.
 
-### Lỗi B: Đã bảo vệ detail nên quên list và count
+### Mistake B: Protecting detail while forgetting list and count
 
-**GET /documents/D-102** trả 403, nhưng **GET /documents** vẫn trả D-102 hoặc **GET /documents/count** tiết lộ sự tồn tại của D-102. Các endpoint khác nhau phải chia sẻ cùng phạm vi visibility.
+**GET /documents/D-102** returns 403, yet **GET /documents** still returns D-102 or **GET /documents/count** exposes the existence of D-102. Different endpoints must share the same visibility scope.
 
-### Lỗi C: Lọc quyền ở frontend
+### Mistake C: Filtering permissions on the frontend
 
-Server trả toàn bộ dữ liệu cho client, sau đó frontend chỉ hiển thị hàng được phép. Người dùng vẫn có thể thấy dữ liệu trong network tab, devtools hoặc trực tiếp gọi API. **Authorization phải thực thi ở server**.
+The server returns all data to the client, and the frontend hides unauthorized rows. Users can still inspect the data in the network tab, devtools, or by calling the API directly. **Authorization must be enforced on the server.**
 
-### Lỗi D: Lọc sau LIMIT/OFFSET
+### Mistake D: Filtering after LIMIT/OFFSET
 
-Chọn một page từ tập không được phép rồi loại hàng không có quyền dẫn tới page rỗng không nhất quán, cursor sai, count lệch và nguy cơ lộ metadata. Hãy áp dụng policy trước khi phân trang về mặt ngữ nghĩa.
+Selecting a page from an unauthorized set and removing unauthorized rows leads to inconsistent empty pages, broken cursors, skewed counts, and metadata leakage risks. Apply policy semantically prior to pagination.
 
-### Lỗi E: Trộn tenant trong mệnh đề OR
+### Mistake E: Mixing tenants inside an OR clause
 
 ~~~sql
--- SAI: nhánh OR thứ hai không bị giới hạn tenant.
+-- WRONG: second OR branch is not constrained by tenant.
 WHERE (d.tenant_id = :tenant_id AND d.owner_id = :user_id)
    OR d.visibility = 'project'
 ~~~
 
-Điều kiện tenant phải áp dụng cho **tất cả các nhánh** cấp quyền, ví dụ bao cả biểu thức OR hoặc đặt ràng buộc tenant bên ngoài chúng.
+The tenant condition must apply to **all granting branches**, such as wrapping the entire OR expression or placing the tenant constraint outside it.
 
-### Lỗi F: Đếm toàn bộ trong khi list đã lọc
+### Mistake F: Counting everything while the list is filtered
 
-API trả **items** đúng nhưng **total** là số bản ghi của toàn tenant, còn facet ghi “secret: 3” cho tài liệu mà user không có quyền đọc. Metadata cũng có thể là dữ liệu nhạy cảm và cần policy tương ứng.
+The API returns the right **items**, yet **total** equals all tenant records and facets show “secret: 3” for documents the user has no right to read. Metadata is also sensitive data and needs corresponding policies.
 
-### Lỗi G: Cache không có scope danh tính
+### Mistake G: Caching without identity scope
 
-Nếu cache response dùng chung cho mọi caller của cùng URL, tenant hoặc người dùng khác có thể nhận dữ liệu đã lọc theo quyền của chủ thể trước đó. Kiểm tra phân vùng cache, hiệu lực quyền và vô hiệu hóa khi chính sách thay đổi.
+If a response cache is shared across all callers of the same URL, another tenant or user may receive data filtered for a previous subject's permissions. Verify cache partitioning, permission validity, and invalidation when policies change.
 
-### Lỗi H: Mở rộng tập từ filter do client gửi
+### Mistake H: Expanding the set from client-sent filters
 
-Client thêm **tenantId=T-BETA**, **includeArchived=true**, **ownerId=U-29** hoặc **includeAll=true**. Đây là yêu cầu lọc, không phải bằng chứng cấp quyền. Server phải giới hạn bằng principal và policy, bỏ qua hoặc từ chối các tham số không hợp lệ.
+The client appends **tenantId=T-BETA**, **includeArchived=true**, **ownerId=U-29**, or **includeAll=true**. These are filter requests, not authorization evidence. The server must constrain by principal and policy, ignoring or rejecting invalid parameters.
 
-## 13. Kiểm thử collection theo subject, action, resource và context
+## 13. Testing collections across subject, action, resource, and context
 
-Sử dụng dữ liệu ví dụ ở phần 4. Các test nên tạo fixture gồm **hai user cùng tenant, một user khác tenant, nhiều owner, quan hệ chia sẻ, role khác nhau và trạng thái resource khác nhau**.
+Use the example data from section 4. Tests should create fixtures with **two users in the same tenant, one user in another tenant, multiple owners, sharing relationships, different roles, and varying resource states**.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Không có session/token gọi GET /documents | Từ chối xác thực, thường là 401 |
-| 2 | An có read:own nhưng không có documents:list | Endpoint list bị từ chối |
-| 3 | An có documents:list + read:own | Chỉ tài liệu An sở hữu xuất hiện nếu không có quyền khác |
-| 4 | An có quyền shared và D-102 được chia sẻ | D-102 xuất hiện trong collection |
-| 5 | Thu hồi chia sẻ D-102 | D-102 biến mất theo chính sách hiệu lực quyền |
-| 6 | An có quyền read:project và membership P-10 còn hiệu lực | Tài liệu project-visible của P-10 có thể xuất hiện |
-| 7 | Xóa membership P-10 | Không còn thấy tài liệu chỉ dựa vào quyền project |
-| 8 | An cố lấy D-201 của T-BETA | Không thấy dữ liệu/metadata trái phép |
-| 9 | Admin T-ALPHA có read:tenant | Chỉ tài liệu trong T-ALPHA theo policy |
-| 10 | An lọc status=draft | Chỉ các tài liệu draft mà An được đọc |
-| 11 | An lọc project=P-20 | Không có D-104 nếu An thiếu quyền đọc nó |
-| 12 | Tìm theo title khớp tài liệu ẩn | Không trả tên, snippet hoặc gợi ý bị cấm |
-| 13 | COUNT / facet | Chỉ tính tập được phép và filter tương ứng |
-| 14 | Sort theo trường không được phép | Từ chối hoặc không hỗ trợ, không lộ thứ tự nhạy cảm |
-| 15 | pageSize=1 và nhiều bản ghi bị ẩn | Mọi trang/cursor đi qua tập được phép, không qua bản ghi ẩn |
-| 16 | Cursor lấy từ tenant/user khác | Không mở rộng quyền hay trả dữ liệu của người khác |
-| 17 | Quyền thay đổi giữa hai trang | Trang sau tuân thủ quyền hiện tại hoặc hợp đồng snapshot đã thiết kế |
-| 18 | Hai user gọi cùng URL khi cache bật | Không trộn kết quả giữa principal/tenant |
-| 19 | GET detail từ một ID trong list | Quyền xem nội dung phù hợp với loại quyền list/preview đã định nghĩa |
-| 20 | Field nhạy cảm trong collection | Chỉ trường được phép xuất hiện trong items/snippets |
-| 21 | An có quyền list nhưng không có quyền export | Export bị từ chối |
-| 22 | Export được cho phép nhưng có ID ngoài tenant | File xuất không chứa dữ liệu ngoài phạm vi |
-| 23 | Bulk archive gồm D-101 và D-201 | Không cập nhật D-201; kết quả đúng mô hình atomic/partial |
-| 24 | Bulk thao tác khi status hoặc owner đổi | Không ghi dựa trên quyền/trạng thái lỗi thời |
-| 25 | REST list an toàn nhưng GraphQL/search index chưa lọc | Các đường truy cập khác phải thực thi cùng phạm vi |
-| 26 | Permission/membership bị thu hồi | Kết quả truy vấn, cache và worker không tiếp tục lộ dữ liệu trái phép |
+| 1 | Calling GET /documents without session/token | Authentication rejected, typically 401 |
+| 2 | An has read:own but lacks documents:list | List endpoint denied |
+| 3 | An has documents:list + read:own | Only documents owned by An appear if no other grants exist |
+| 4 | An has shared permission and D-102 is shared | D-102 appears in collection |
+| 5 | Revoke share on D-102 | D-102 disappears per permission-validity policy |
+| 6 | An has read:project and active P-10 membership | Project-visible documents of P-10 can appear |
+| 7 | Remove P-10 membership | No longer sees documents relying solely on project access |
+| 8 | An tries to retrieve D-201 of T-BETA | Unauthorized data/metadata is not visible |
+| 9 | Admin of T-ALPHA with read:tenant | Only documents in T-ALPHA per policy |
+| 10 | An filters status=draft | Only draft documents An is allowed to read |
+| 11 | An filters project=P-20 | D-104 is absent if An lacks read permission on it |
+| 12 | Search by title matching hidden document | Does not return forbidden title, snippet, or suggestion |
+| 13 | COUNT / facets | Counts only permitted set and matching filters |
+| 14 | Sort by unauthorized field | Rejected or unsupported; does not leak sensitive ordering |
+| 15 | pageSize=1 with multiple hidden records | Every page/cursor traverses permitted set, skipping hidden records |
+| 16 | Cursor taken from another tenant/user | Does not expand rights or return others' data |
+| 17 | Permissions change between two pages | Next page obeys current permissions or designed snapshot contract |
+| 18 | Two users call same URL with caching enabled | Results are never mixed across principals/tenants |
+| 19 | GET detail using an ID from list | Content read permission aligns with defined list/preview permission type |
+| 20 | Sensitive fields in collection | Only permitted fields appear in items/snippets |
+| 21 | An has list permission but lacks export permission | Export denied |
+| 22 | Export permitted, includes out-of-tenant ID | Export file contains no out-of-scope data |
+| 23 | Bulk archive containing D-101 and D-201 | D-201 is not updated; outcome matches atomic/partial model |
+| 24 | Bulk operation when status or owner changes | Does not write based on stale permissions/states |
+| 25 | REST list is safe while GraphQL/search index lacks filtering | Alternative access paths must enforce the same scope |
+| 26 | Permission/membership revoked | Queries, caches, and workers stop exposing unauthorized data |
 
-Kiểm thử nên xác minh **mã HTTP, payload, số lượng, thứ tự, trường dữ liệu, file export, trạng thái cơ sở dữ liệu và audit**. API trả 403 nhưng đã ghi thay đổi hoặc xuất dữ liệu trước khi chặn vẫn là lỗi.
+Tests should verify **HTTP status codes, payloads, counts, ordering, fields, export files, database state, and audit logs**. An API returning 403 after already writing changes or exporting data before blocking is still a bug.
 
-### Ví dụ kiểm thử theo bảng quyết định
+### Decision-table test example
 
 ~~~text
 principal      action           scope        expected visible IDs
@@ -635,22 +635,22 @@ U-17           documents:list   tenant T-B   []
 admin-T-ALPHA  documents:list   tenant       [D-101, D-102, D-103, D-104]
 ~~~
 
-Đây là ví dụ trong mô hình giả định, không phải một cấu hình role mặc định. Với mỗi hàng, bổ sung kiểm thử **COUNT, search, page/cursor, export và detail** để phát hiện sai lệch giữa các đường truy cập.
+This is an example in a hypothetical model, not a default role configuration. For each row, add tests for **COUNT, search, page/cursor, export, and detail** to catch discrepancies across access paths.
 
-## 14. Audit và quan sát quyết định trên collection
+## 14. Auditing and observing collection decisions
 
-Đối với collection, ghi log từng phần tử có thể rất tốn kém hoặc rò rỉ danh tính đối tượng. Nên thiết kế audit theo mức độ nhạy cảm của hành động và nhu cầu điều tra.
+For collections, logging every single element can be expensive or leak object identities. Design auditing according to action sensitivity and investigation needs.
 
-Thông tin audit hữu ích thường gồm:
+Useful audit information typically includes:
 
-- **Subject/principal:** người dùng hoặc workload đã xác thực.
-- **Action:** documents:list, documents:search, documents:export hoặc documents:bulk_delete.
-- **Resource scope:** loại collection, tenant, project/filter đã chuẩn hóa, không tin raw input.
-- **Decision:** allow/deny và lý do hoặc policyVersion thích hợp.
-- **Result summary:** số phần tử được trả hoặc số phần tử bị tác động khi phù hợp; tránh log nội dung dữ liệu mật.
-- **Request ID / job ID:** nối các truy vấn API, worker, storage và cơ chế kiểm toán.
+- **Subject/principal:** authenticated user or workload.
+- **Action:** documents:list, documents:search, documents:export, or documents:bulk_delete.
+- **Resource scope:** collection type, tenant, normalized project/filters; never trust raw input.
+- **Decision:** allow/deny and appropriate reason or policyVersion.
+- **Result summary:** number of returned or affected elements when appropriate; avoid logging confidential data contents.
+- **Request ID / job ID:** correlates API queries, workers, storage, and auditing systems.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -666,46 +666,46 @@ Ví dụ:
 }
 ~~~
 
-Audit **không thay thế** việc lọc và chặn ở server. Log cũng cần chính sách quyền đọc và lưu giữ riêng; không ghi access token, mật khẩu hoặc nội dung document không cần thiết.
+Auditing **does not replace** server-side filtering and blocking. Logs also require their own read permissions and retention policies; do not log access tokens, passwords, or unnecessary document contents.
 
-## 15. Bài tập tình huống
+## 15. Scenario exercise
 
-Một công ty xây dựng trang “Tất cả tài liệu tôi được xem”. Backend triển khai:
+A company builds an “All documents I can view” page. The backend implements:
 
-1. Xác thực người dùng.
-2. Truy vấn **SELECT * FROM documents WHERE tenant_id = :tenantId ORDER BY created_at DESC LIMIT 20**.
-3. Gọi hàm **canReadDocument** trên 20 hàng đã chọn, loại hàng không được phép.
-4. Trả **total** bằng tổng số tài liệu của tenant.
-5. Cho phép tải CSV từ một endpoint khác sử dụng trực tiếp truy vấn ở bước 2 nhưng bỏ **LIMIT**.
+1. Authenticate the user.
+2. Query **SELECT * FROM documents WHERE tenant_id = :tenantId ORDER BY created_at DESC LIMIT 20**.
+3. Call **canReadDocument** on the 20 selected rows, discarding unauthorized rows.
+4. Return **total** equal to the tenant's total document count.
+5. Allow CSV download from another endpoint using the query in step 2 directly without **LIMIT**.
 
-**Yêu cầu:** Chỉ ra tối thiểu năm lỗi hoặc rủi ro và đề xuất hướng sửa.
+**Task:** Identify at least five bugs or risks and propose fixes.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Chưa kiểm tra riêng permission **documents:list** nếu chính sách yêu cầu quyền này.
-2. Lọc quyền sau LIMIT tạo trang thiếu dữ liệu và cursor/offset không phản ánh collection được phép.
-3. COUNT toàn tenant có thể làm lộ quy mô tài liệu người dùng không được xem.
-4. CSV export chưa thực thi quyền export hoặc quyền trên từng document.
-5. **SELECT \*** có thể lấy và vô tình trả/log trường nhạy cảm.
-6. Nếu tenantId lấy thẳng từ client, có thể truy cập chéo tenant.
-7. Search/sort/cache của ứng dụng có thể lặp lại lỗi nếu không dùng chung data scope.
+1. Missing separate check for **documents:list** permission if required by policy.
+2. Filtering permissions after LIMIT produces underfilled pages and cursors/offsets that do not reflect the permitted collection.
+3. Tenant-wide COUNT can expose the scale of documents the user cannot view.
+4. CSV export fails to enforce export permission or per-document permissions.
+5. **SELECT \*** may fetch and inadvertently return/log sensitive fields.
+6. If `tenantId` comes directly from the client, cross-tenant access is possible.
+7. Search/sort/cache across the app may repeat the bug if they do not share a common data scope.
 
-**Hướng sửa:** Xác thực và kiểm tra quyền collection; tạo **visibility predicate** từ principal và policy đáng tin; truy vấn đúng tenant và quyền từng document; áp dụng filter, sort, pagination, count trên tập đã được phép; lọc trường response; bảo vệ export bằng policy riêng; chạy test theo bảng quyết định và kiểm tra dữ liệu thực tế.
+**Remediation:** Authenticate and check collection permission; construct a **visibility predicate** from trusted principal and policy; query the exact tenant and per-document permissions; apply filters, sort, pagination, and count over the authorized set; filter response fields; protect exports with dedicated policy; run decision-table tests and verify actual data.
 
-## 16. Checklist khi triển khai resource collection
+## 16. Checklist for implementing resource collections
 
-- [ ] Xác định action trên collection (list/search/export/bulk), resource type và phạm vi tenant.
-- [ ] Phân biệt quyền gọi collection với quyền xem/thao tác từng phần tử.
-- [ ] Chỉ dùng principal, membership, owner và policy từ nguồn đã được server xác minh.
-- [ ] Mọi nhánh OR/EXISTS của visibility đều giữ nguyên ranh giới tenant.
-- [ ] Filter theo chính sách được áp dụng trước sort/pagination về mặt ngữ nghĩa.
-- [ ] COUNT, facet, search, sort, autocomplete và export tuân thủ phạm vi phù hợp.
-- [ ] Field nhạy cảm được ẩn, không lộ qua snippet hoặc metadata.
-- [ ] Cache, index, job nền và các API thay thế không mở rộng quyền.
-- [ ] Thao tác hàng loạt kiểm tra từng resource và xử lý thay đổi đồng thời.
-- [ ] Có test cho user cùng tenant, khác tenant, khác role, hết quyền và các trường hợp metadata.
-- [ ] Audit hỗ trợ điều tra mà không ghi nội dung/credential nhạy cảm.
+- [ ] Define collection actions (list/search/export/bulk), resource type, and tenant scope.
+- [ ] Distinguish collection invocation permission from per-element view/operation permissions.
+- [ ] Use principal, membership, owner, and policies solely from server-verified sources.
+- [ ] Ensure every visibility OR/EXISTS branch preserves the tenant boundary.
+- [ ] Apply policy filtering semantically before sort/pagination.
+- [ ] Ensure COUNT, facets, search, sort, autocomplete, and exports obey the proper scope.
+- [ ] Hide sensitive fields so they do not leak via snippets or metadata.
+- [ ] Ensure caches, indexes, background jobs, and alternative APIs do not broaden permissions.
+- [ ] Verify each resource in bulk operations and handle concurrent mutations.
+- [ ] Include tests for same-tenant users, cross-tenant users, different roles, revoked rights, and metadata cases.
+- [ ] Ensure audits support investigation without logging sensitive contents/credentials.
 
-## Ghi nhớ
+## Key takeaways
 
-**Resource collection là tập tài nguyên chịu một hành động như list, search, export hoặc bulk update.** Authorization cho collection có **hai lớp**: kiểm tra quyền thực hiện hành động trên tập và giới hạn **từng resource thành viên** theo subject, action, tenant, quan hệ và context. Phạm vi này phải được thực thi ở server và nhất quán cho **items, count, search, filter, sort, pagination, export, cache và background jobs**. Một endpoint đã xác thực hoặc có quyền **list** không có nghĩa người dùng được nhìn thấy mọi phần tử trong collection.
+**A resource collection is a group of resources acted upon by an operation such as list, search, export, or bulk update.** Collection authorization has **two layers**: checking permission to perform the action on the set, and constraining **each member resource** by subject, action, tenant, relationships, and context. This scope must be enforced on the server consistently across **items, count, search, filter, sort, pagination, export, cache, and background jobs**. An authenticated endpoint or having **list** permission does not mean the user may view every element in the collection.

@@ -1,342 +1,342 @@
-# DNS change monitoring (giám sát thay đổi DNS)
+# DNS change monitoring
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao thay đổi DNS có thể làm thay đổi bề mặt tấn công và đường đi của lưu lượng.
-- Kiểm kê zone, registrar, nameserver, delegation, record và chủ sở hữu domain trong phạm vi tổ chức.
-- Phân biệt thay đổi DNS hợp lệ, thay đổi ngoài dự kiến, record lỗi thời và dấu hiệu chiếm quyền domain.
-- Thiết kế giám sát thay đổi cho A/AAAA, CNAME, MX, NS, TXT, SRV, CAA, DNSSEC và TTL.
-- Kết hợp audit log của nhà cung cấp, DNS query, passive DNS và dữ liệu chứng thư để xác minh thay đổi.
-- Xây dựng quy trình cảnh báo, điều tra, khôi phục và kiểm thử liên tục.
+- Explain why DNS changes can alter the attack surface and traffic paths.
+- Inventory zones, registrars, nameservers, delegations, records, and domain owners within the organization's scope.
+- Distinguish legitimate DNS changes, unexpected changes, stale records, and indicators of domain takeover.
+- Design change monitoring for A/AAAA, CNAME, MX, NS, TXT, SRV, CAA, DNSSEC, and TTL.
+- Combine provider audit logs, DNS queries, passive DNS, and certificate data to verify changes.
+- Build alerting, investigation, recovery, and continuous testing workflows.
 
-## 1. DNS change monitoring là gì?
+## 1. What is DNS change monitoring?
 
-DNS (Domain Name System) ánh xạ tên miền và tên dịch vụ sang địa chỉ hoặc thông tin định tuyến. Ứng dụng, người dùng, hệ thống email, API gateway, load balancer và dịch vụ cloud dựa vào DNS để tìm endpoint. Một thay đổi DNS có thể chuyển lưu lượng tới máy chủ khác, mở endpoint mới, làm ngừng dịch vụ hoặc khiến một tên miền trỏ tới tài nguyên không còn được kiểm soát.
+DNS (Domain Name System) maps domain names and service names to addresses or routing information. Applications, users, email systems, API gateways, load balancers, and cloud services rely on DNS to locate endpoints. A DNS change can divert traffic to another server, expose a new endpoint, disrupt services, or cause a domain to point to an uncontrolled resource.
 
-**DNS change monitoring** là quá trình ghi nhận, so sánh và xác minh các thay đổi trong hệ thống DNS cùng các thành phần quản lý domain. Phạm vi gồm registrar, nameserver, zone delegation, DNS record, DNSSEC, TTL, dynamic update và cấu hình nhà cung cấp DNS.
+**DNS change monitoring** is the process of recording, comparing, and verifying changes in the DNS system and domain management components. Scope includes registrars, nameservers, zone delegations, DNS records, DNSSEC, TTLs, dynamic updates, and DNS provider configurations.
 
-Giám sát cần trả lời:
+Monitoring needs to answer:
 
-- Ai hoặc hệ thống nào thay đổi domain, zone, record hoặc nameserver?
-- Thay đổi nào đã được phê duyệt và thay đổi nào nằm ngoài kế hoạch?
-- Tên miền hiện trỏ tới endpoint nào, endpoint đó thuộc ai và có còn hoạt động không?
-- Một record cũ có tạo cơ hội subdomain takeover hoặc làm lộ dịch vụ không?
-- Thay đổi có ảnh hưởng tới website, API, email, xác thực, chứng thư hoặc luồng dữ liệu nào?
-- Có thể khôi phục trạng thái trước đó và xác minh propagation trên các resolver không?
+- Who or which system changed the domain, zone, record, or nameserver?
+- Which changes were approved, and which were unplanned?
+- Which endpoint does the domain currently point to, who owns that endpoint, and is it still active?
+- Does an old record create a subdomain takeover opportunity or expose a service?
+- Which websites, APIs, email flows, authentication, certificates, or data flows are affected by the change?
+- Can the previous state be restored and propagation verified across resolvers?
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, DNS là một phần của inventory tài sản và điểm vào. Thay đổi DNS có thể làm xuất hiện public endpoint mới, chuyển traffic qua hạ tầng khác, phá vỡ trust boundary hoặc mở đường tới dịch vụ không được kiểm soát. Vì vậy, DNS cần được theo dõi như một cấu hình bảo mật có lịch sử và owner.
+In the SECURITY_SECURITY_DESIGN_ATTACK_SURFACE module, DNS is part of the asset and entry-point inventory. DNS changes can introduce new public endpoints, route traffic through different infrastructure, break trust boundaries, or open paths to unmanaged services. Therefore, DNS must be tracked as a security configuration with history and ownership.
 
-## 2. Vì sao thay đổi DNS ảnh hưởng tới bề mặt tấn công?
+## 2. Why do DNS changes affect the attack surface?
 
-DNS không trực tiếp xác thực người dùng hay cấp quyền ứng dụng, nhưng nó điều khiển cách client tìm tới dịch vụ. Khi bản ghi hoặc delegation thay đổi, client có thể kết nối tới endpoint khác mà không cần thay đổi URL hoặc cấu hình ứng dụng.
+DNS does not directly authenticate users or authorize applications, but it controls how clients reach services. When a record or delegation changes, clients may connect to a different endpoint without changing URLs or application configuration.
 
-Các rủi ro thường gặp:
+Common risks:
 
-- **Traffic redirection:** A/AAAA hoặc CNAME bị đổi khiến client kết nối tới địa chỉ ngoài dự kiến.
-- **Subdomain takeover:** CNAME trỏ tới dịch vụ bên ngoài đã bị xóa hoặc bỏ liên kết; kẻ khác có thể đăng ký lại tài nguyên đích và kiểm soát subdomain.
-- **Domain/zone takeover:** nameserver, registrar hoặc delegation bị thay đổi trái phép, cho phép kiểm soát nhiều record.
-- **Email routing abuse:** MX, SPF, DKIM hoặc DMARC thay đổi làm gián đoạn nhận thư hoặc hỗ trợ giả mạo email.
-- **Certificate issuance risk:** DNS validation record hoặc quyền quản lý zone bị lạm dụng để chứng minh quyền kiểm soát tên miền.
-- **Service exposure:** record mới công bố hostname hoặc endpoint chưa được đánh giá bảo mật.
-- **Availability impact:** record bị xóa, TTL thay đổi hoặc delegation sai khiến dịch vụ không phân giải được.
-- **Trust boundary change:** dịch vụ nội bộ bị trỏ qua proxy, CDN, vendor hoặc endpoint ngoài mà chưa được đánh giá.
+- **Traffic redirection:** A/AAAA or CNAME changes cause clients to connect to an unexpected address.
+- **Subdomain takeover:** A CNAME points to an external service that has been deleted or unlinked; someone else can re-register the target resource and control the subdomain.
+- **Domain/zone takeover:** Nameservers, registrar settings, or delegations are altered without authorization, enabling control over multiple records.
+- **Email routing abuse:** MX, SPF, DKIM, or DMARC changes disrupt mail delivery or facilitate email spoofing.
+- **Certificate issuance risk:** DNS validation records or zone management permissions are abused to prove domain control.
+- **Service exposure:** New records publish hostnames or endpoints that have not undergone security review.
+- **Availability impact:** Deleted records, TTL changes, or misconfigured delegations prevent services from resolving.
+- **Trust boundary change:** Internal services are pointed through proxies, CDNs, vendors, or external endpoints without review.
 
-DNS change monitoring cũng giúp phát hiện thay đổi vô tình do automation, lỗi thao tác hoặc migration. Không phải mọi thay đổi bất thường đều là tấn công; cần đối chiếu change request, owner, thời điểm và bằng chứng từ nhà cung cấp.
+DNS change monitoring also helps detect accidental changes caused by automation, operator error, or migrations. Not every unusual change is an attack; cross-check change requests, owners, timestamps, and provider evidence.
 
-## 3. Kiểm kê domain và cấu trúc DNS
+## 3. Inventorying domains and DNS structure
 
-Trước khi giám sát, xác định toàn bộ tên miền và nơi quản lý:
+Before monitoring, identify all domains and where they are managed:
 
-- Domain đăng ký tại registrar nào, ai là registrant/contact và ngày gia hạn.
-- Nameserver authoritative đang được ủy quyền và nhà cung cấp DNS nào quản lý zone.
-- Zone nội bộ, public zone, split-horizon DNS và private DNS namespace.
-- Subdomain, wildcard record, delegated subzone và domain phụ do vendor quản lý.
-- Tên miền dùng cho website, API, email, SSO, VPN, admin, monitoring, staging và development.
-- Certificate, DNS validation, ACME challenge và các dịch vụ phụ thuộc record.
-- Tài khoản, API token, automation identity và quyền chỉnh sửa DNS.
+- Which registrar holds each domain, who the registrant/contact is, and renewal dates.
+- Currently delegated authoritative nameservers and the DNS provider managing each zone.
+- Internal zones, public zones, split-horizon DNS, and private DNS namespaces.
+- Subdomains, wildcard records, delegated subzones, and vendor-managed sub-domains.
+- Domains used for websites, APIs, email, SSO, VPN, admin, monitoring, staging, and development.
+- Certificates, DNS validation, ACME challenges, and services depending on records.
+- Accounts, API tokens, automation identities, and permissions to edit DNS.
 
-### Các loại record cần theo dõi
+### Record types to monitor
 
-| Record | Chức năng | Rủi ro khi thay đổi ngoài dự kiến |
+| Record | Function | Risk on unexpected change |
 |---|---|---|
-| A | Ánh xạ hostname sang IPv4. | Chuyển traffic tới IP không được kiểm soát hoặc endpoint mới. |
-| AAAA | Ánh xạ hostname sang IPv6. | Mở đường truy cập qua IPv6 dù IPv4 đã được bảo vệ. |
-| CNAME | Bí danh trỏ tới hostname khác. | Dangling CNAME hoặc chuyển hướng sang vendor/endpoint khác. |
-| MX | Xác định mail exchanger. | Chuyển luồng email hoặc làm gián đoạn nhận thư. |
-| NS | Xác định nameserver authoritative hoặc delegation. | Thay đổi quyền kiểm soát zone hoặc subzone. |
-| TXT | Chứa dữ liệu xác minh và policy như SPF, DKIM, DMARC. | Thay đổi xác minh domain, mail policy hoặc tích hợp SaaS. |
-| SRV | Công bố dịch vụ và cổng cho client. | Công bố endpoint dịch vụ hoặc chuyển client sang host khác. |
-| CAA | Giới hạn CA được phép cấp chứng thư. | Mở rộng hoặc thu hẹp quyền cấp certificate. |
-| PTR | Reverse DNS. | Làm sai ánh xạ địa chỉ về tên, ảnh hưởng kiểm tra và vận hành. |
-| DS/DNSKEY | Liên kết và xác minh DNSSEC. | Làm lỗi chuỗi tin cậy DNSSEC hoặc cho phép thay đổi dữ liệu không được xác thực. |
+| A | Maps a hostname to IPv4. | Redirects traffic to an uncontrolled IP or new endpoint. |
+| AAAA | Maps a hostname to IPv6. | Opens access over IPv6 even when IPv4 is protected. |
+| CNAME | Alias pointing to another hostname. | Dangling CNAME or redirection to a different vendor/endpoint. |
+| MX | Specifies mail exchangers. | Redirects email flows or disrupts mail delivery. |
+| NS | Specifies authoritative nameservers or delegation. | Alters control over a zone or subzone. |
+| TXT | Holds verification data and policies such as SPF, DKIM, DMARC. | Alters domain verification, mail policy, or SaaS integrations. |
+| SRV | Advertises services and ports to clients. | Exposes service endpoints or directs clients to another host. |
+| CAA | Restricts which CAs may issue certificates. | Expands or restricts certificate issuance authority. |
+| PTR | Reverse DNS. | Corrupts address-to-name mapping, affecting checks and operations. |
+| DS/DNSKEY | Links and verifies DNSSEC. | Breaks the DNSSEC trust chain or permits unauthenticated data changes. |
 
-Không phải mọi record đều có cùng mức quan trọng. Ưu tiên domain xác thực, API, admin, email, payment, customer portal, domain dùng cho certificate và domain có dữ liệu nhạy cảm.
+Not all records carry the same criticality. Prioritize authentication domains, APIs, admin portals, email, payments, customer portals, domains used for certificates, and domains handling sensitive data.
 
-## 4. Nguồn dữ liệu giám sát
+## 4. Monitoring data sources
 
-### 4.1 Audit log của registrar và DNS provider
+### 4.1 Registrar and DNS provider audit logs
 
-Đây thường là nguồn tốt để biết ai thay đổi zone, record, nameserver, DNSSEC, account, API token hoặc quyền truy cập. Thu thập actor, thời gian, source IP nếu có, operation, resource, before/after value, request ID và kết quả. Bật audit cho cả thao tác qua console, API và automation.
+These are typically the best sources for knowing who changed a zone, record, nameserver, DNSSEC, account, API token, or access permissions. Collect actor, timestamp, source IP if available, operation, resource, before/after values, request ID, and result. Enable auditing across console, API, and automation actions.
 
-### 4.2 DNS zone export và API snapshot
+### 4.2 DNS zone exports and API snapshots
 
-Lưu snapshot định kỳ hoặc theo sự kiện để so sánh trạng thái zone. Chuẩn hóa record name, type, value, TTL, routing policy, health check và metadata. Snapshot giúp phát hiện thay đổi nhưng không luôn cho biết ai thực hiện; cần kết hợp audit event.
+Store periodic or event-driven snapshots to compare zone state. Normalize record name, type, value, TTL, routing policy, health checks, and metadata. Snapshots help detect changes but do not always indicate who performed them; combine them with audit events.
 
-### 4.3 DNS query và resolver telemetry
+### 4.3 DNS query and resolver telemetry
 
-Resolver log cho biết client nào truy vấn tên nào và kết quả phân giải. Dữ liệu này hữu ích để xác định record còn được sử dụng, phát hiện tên mới hoặc truy vấn bất thường. Tuy nhiên, query log không thay thế audit thay đổi cấu hình và có thể không bao phủ resolver bên ngoài hoặc client dùng cache riêng.
+Resolver logs show which clients queried which names and the resolution results. This data is useful for determining whether records are still in use, spotting new names, or detecting anomalous queries. However, query logs do not replace configuration change audits and may not cover external resolvers or clients using private caches.
 
-### 4.4 Passive DNS và dữ liệu quan sát bên ngoài
+### 4.4 Passive DNS and external observation data
 
-Passive DNS có thể cho thấy lịch sử phân giải quan sát được từ các nguồn bên ngoài. Nó giúp phát hiện IP hoặc CNAME thay đổi, nhưng có thể trễ, không đầy đủ và không phải nguồn authoritative. Dùng như tín hiệu bổ sung, không làm bằng chứng duy nhất về trạng thái hiện tại.
+Passive DNS can reveal resolution history observed from external sources. It helps detect IP or CNAME changes, but may be delayed, incomplete, and non-authoritative. Use it as a supplementary signal, not as the sole proof of current state.
 
-### 4.5 Certificate Transparency và inventory chứng thư
+### 4.5 Certificate Transparency and certificate inventory
 
-Certificate Transparency log có thể phát hiện chứng thư mới được cấp cho domain hoặc subdomain. Kết hợp với DNS change monitoring để nhận diện hostname mới, tên miền thử nghiệm bị công bố hoặc thay đổi trong quá trình cấp chứng thư. Một chứng thư mới không tự chứng minh có thay đổi DNS trái phép; cần xác minh owner, CA, validation method và change request.
+Certificate Transparency logs can detect newly issued certificates for a domain or subdomain. Combine with DNS change monitoring to identify new hostnames, exposed test domains, or changes during certificate issuance. A new certificate alone does not prove an unauthorized DNS change; verify owner, CA, validation method, and change request.
 
-## 5. Thiết lập baseline và phân loại thay đổi
+## 5. Establishing baselines and classifying changes
 
-Baseline DNS là trạng thái mong muốn đã được owner xác nhận, bao gồm record, nameserver, DNSSEC, TTL, routing policy và quyền quản trị. Mỗi domain/zone cần có owner kỹ thuật, owner nghiệp vụ, mục đích, criticality và nguồn quản lý.
+A DNS baseline is the desired state confirmed by the owner, including records, nameservers, DNSSEC, TTLs, routing policies, and administrative permissions. Each domain/zone needs a technical owner, business owner, purpose, criticality, and management source.
 
-Phân loại thay đổi:
+Change classification:
 
-- **Approved:** có change request, owner và thời điểm triển khai hợp lệ.
-- **Expected automation:** do pipeline hoặc controller đã đăng ký thực hiện theo policy.
-- **Unplanned:** thay đổi không có trong lịch nhưng có thể là thao tác vận hành hợp lệ; cần xác minh.
-- **Unauthorized/suspicious:** actor, nguồn, giá trị hoặc phạm vi không phù hợp; cần điều tra ngay.
-- **Stale/deprecated:** record không còn owner hoặc target đã bị gỡ.
-- **Failed/inconsistent:** thay đổi một phần, propagation không đồng nhất hoặc DNSSEC validation lỗi.
+- **Approved:** has a valid change request, owner, and deployment window.
+- **Expected automation:** performed by a registered pipeline or controller according to policy.
+- **Unplanned:** unscheduled change that may be legitimate operational work; requires verification.
+- **Unauthorized/suspicious:** actor, source, value, or scope is inappropriate; requires immediate investigation.
+- **Stale/deprecated:** record has no owner or the target has been removed.
+- **Failed/inconsistent:** partial change, inconsistent propagation, or DNSSEC validation failure.
 
-Baseline cần lưu lịch sử thay đổi. Không ghi đè snapshot cũ vì nó có thể là bằng chứng để khôi phục và điều tra.
+Baselines must retain change history. Do not overwrite old snapshots because they serve as evidence for recovery and investigation.
 
-## 6. Quy trình giám sát thay đổi DNS
+## 6. DNS change monitoring workflow
 
-1. **Kiểm kê phạm vi:** lập danh sách domain, zone, registrar, nameserver, owner và provider.
-2. **Thu thập baseline:** lấy zone snapshot, DNSSEC state, TTL, delegation, account policy và quyền API.
-3. **Kết nối audit:** nhận event từ registrar, DNS provider, IAM và hệ thống change management.
-4. **Chuẩn hóa sự kiện:** chuyển record name, type, value, actor, time và resource ID về schema thống nhất.
-5. **So sánh trước/sau:** xác định record được thêm, sửa, xóa, đổi TTL, đổi routing hoặc thay delegation.
-6. **Đánh giá ngữ cảnh:** đối chiếu change request, owner, automation identity, môi trường và mức quan trọng.
-7. **Kiểm tra tác động:** xác định hostname, service, certificate, email flow, API và data flow liên quan.
-8. **Phát cảnh báo:** ưu tiên thay đổi nameserver, registrar, DNSSEC, record quản trị, auth, API và record trỏ tới tài nguyên chưa xác nhận.
-9. **Xác minh propagation:** kiểm tra authoritative server và một số recursive resolver phù hợp; ghi nhận TTL và thời gian quan sát.
-10. **Đóng hoặc điều tra:** cập nhật trạng thái, lưu bằng chứng, khôi phục nếu cần và điều chỉnh baseline sau thay đổi hợp lệ.
+1. **Scope inventory:** list domains, zones, registrars, nameservers, owners, and providers.
+2. **Baseline collection:** capture zone snapshots, DNSSEC state, TTLs, delegations, account policies, and API permissions.
+3. **Audit integration:** ingest events from registrars, DNS providers, IAM, and change management systems.
+4. **Event normalization:** convert record name, type, value, actor, time, and resource ID into a unified schema.
+5. **Before/after diffing:** identify added, modified, or deleted records, TTL changes, routing changes, or delegation changes.
+6. **Context evaluation:** cross-check change requests, owners, automation identities, environments, and criticality.
+7. **Impact analysis:** identify affected hostnames, services, certificates, email flows, APIs, and data flows.
+8. **Alerting:** prioritize changes to nameservers, registrars, DNSSEC, admin/auth/API records, and records pointing to unverified resources.
+9. **Propagation verification:** check authoritative servers and representative recursive resolvers; record TTL and observation times.
+10. **Closure or investigation:** update status, retain evidence, restore if needed, and update the baseline after legitimate changes.
 
 ```mermaid
 flowchart TD
-    A[Registrar / DNS provider / DNSSEC event] --> B[Chuẩn hóa sự kiện]
-    B --> C[So sánh với baseline]
-    C --> D{Có change request hoặc automation hợp lệ?}
-    D -- Có --> E[Xác minh owner và tác động]
-    D -- Không --> F[Phân loại bất thường]
-    F --> G[Điều tra và containment]
-    E --> H[Kiểm tra propagation và service]
+    A[Registrar / DNS provider / DNSSEC event] --> B[Normalize event]
+    B --> C[Compare against baseline]
+    C --> D{Valid change request or automation?}
+    D -- Yes --> E[Verify owner and impact]
+    D -- No --> F[Classify anomaly]
+    F --> G[Investigate and contain]
+    E --> H[Check propagation and services]
     G --> H
-    H --> I[Lưu bằng chứng và cập nhật baseline]
+    H --> I[Retain evidence and update baseline]
 ```
 
-## 7. Phát hiện thay đổi DNS nguy hiểm
+## 7. Detecting dangerous DNS changes
 
-### 7.1 Thay đổi registrar hoặc nameserver
+### 7.1 Registrar or nameserver changes
 
-Đây là thay đổi có phạm vi ảnh hưởng rộng vì có thể chuyển quyền quản lý domain hoặc toàn bộ zone. Cảnh báo khi registrant, account owner, recovery email, MFA, registrar lock, nameserver hoặc delegation thay đổi. Xác minh bằng kênh độc lập và quy trình phê duyệt domain.
+These are high-impact changes because they can transfer control over a domain or an entire zone. Alert when registrant, account owner, recovery email, MFA, registrar lock, nameservers, or delegation change. Verify via an independent channel and domain approval process.
 
-### 7.2 Thay đổi A/AAAA/CNAME
+### 7.2 A/AAAA/CNAME changes
 
-So sánh IP/target cũ và mới với inventory tài sản. Một địa chỉ mới có thể thuộc load balancer hợp lệ hoặc vendor, nhưng cũng có thể là endpoint chưa được quản lý. Kiểm tra ownership, TLS certificate, service response, routing và change ticket.
+Compare old and new IPs/targets against the asset inventory. A new address may belong to a valid load balancer or vendor, or it may be an unmanaged endpoint. Check ownership, TLS certificate, service response, routing, and change tickets.
 
-### 7.3 Dangling CNAME và subdomain takeover
+### 7.3 Dangling CNAMEs and subdomain takeover
 
-Dangling CNAME xảy ra khi record vẫn trỏ tới một dịch vụ bên ngoài nhưng tài nguyên đích đã bị xóa, bỏ liên kết hoặc không còn được tổ chức kiểm soát. Nếu nhà cung cấp cho phép người khác đăng ký lại tài nguyên cùng tên, kẻ tấn công có thể kiểm soát nội dung được phục vụ dưới subdomain của tổ chức.
+A dangling CNAME occurs when a record still points to an external service whose target resource has been deleted, unlinked, or is no longer controlled by the organization. If the provider allows others to re-register a resource with the same name, an attacker can control content served under the organization's subdomain.
 
-Quy trình kiểm tra:
+Verification workflow:
 
-1. Lập danh sách CNAME và target theo zone.
-2. Đối chiếu target với inventory dịch vụ/vendor và hợp đồng.
-3. Xác minh resource đích còn tồn tại và thuộc account của tổ chức hay vendor được ủy quyền.
-4. Kiểm tra trạng thái DNS, TLS và phản hồi dịch vụ trong phạm vi được phép.
-5. Nếu target không còn được kiểm soát, gỡ record hoặc khôi phục tài nguyên theo change process.
-6. Theo dõi các subdomain không có owner hoặc không có traffic nhưng vẫn được công bố.
+1. List CNAMEs and targets per zone.
+2. Cross-check targets against service/vendor inventories and contracts.
+3. Verify the target resource still exists and belongs to the organization's account or an authorized vendor.
+4. Check DNS state, TLS, and service responses within authorized scope.
+5. If the target is no longer controlled, remove the record or restore the resource via the change process.
+6. Monitor subdomains without owners or traffic that remain published.
 
-Không thử claim hoặc đăng ký tài nguyên của bên thứ ba để kiểm chứng takeover trên hệ thống thật nếu chưa có ủy quyền và kế hoạch kiểm thử riêng. Có thể xác minh bằng trạng thái provider, hợp đồng, account ownership và môi trường thử nghiệm.
+Do not attempt to claim or register third-party resources to prove takeover on live systems without specific authorization and a dedicated test plan. Verification can rely on provider status, contracts, account ownership, and test environments.
 
-### 7.4 Thay đổi MX, SPF, DKIM và DMARC
+### 7.4 MX, SPF, DKIM, and DMARC changes
 
-MX quyết định mail exchanger. TXT record có thể chứa SPF, DKIM selector hoặc DMARC policy. Thay đổi sai có thể chuyển email tới máy chủ khác, làm mất khả năng xác thực hoặc giảm chính sách chống giả mạo. Giám sát cả record và nội dung policy; tránh cảnh báo chỉ theo chuỗi thô nếu thứ tự hoặc format có thể thay đổi hợp lệ.
+MX determines the mail exchanger. TXT records may contain SPF, DKIM selectors, or DMARC policies. Incorrect changes can redirect email to another server, break authentication, or weaken anti-spoofing policies. Monitor both records and policy semantics; avoid alerting solely on raw string differences if ordering or formatting can legitimately change.
 
-### 7.5 Thay đổi CAA và DNS validation
+### 7.5 CAA and DNS validation changes
 
-CAA giới hạn CA được phép cấp chứng thư cho domain. Thay đổi CAA có thể mở rộng hoặc chặn CA. DNS TXT dùng cho ACME hoặc xác minh vendor có thể được thêm/xóa theo chu kỳ; cần xác định automation identity và thời hạn. Record validation tồn tại lâu hơn nhu cầu có thể tạo rủi ro quản trị và làm inventory khó hiểu.
+CAA restricts which CAs are authorized to issue certificates for a domain. CAA changes can widen or block CAs. DNS TXT records used for ACME or vendor verification may be added/removed cyclically; identify the automation identity and expiry. Validation records remaining longer than needed create governance risk and clutter the inventory.
 
-### 7.6 Thay đổi DNSSEC
+### 7.6 DNSSEC changes
 
-DNSSEC dùng chữ ký số để xác thực dữ liệu DNS. Theo dõi DNSKEY, DS, thuật toán, key tag, trạng thái ký zone, rollover và thời hạn chữ ký. Thay đổi DS ở parent không khớp DNSKEY của child có thể khiến resolver validating trả lỗi SERVFAIL. Xóa hoặc thay khóa không đúng thứ tự có thể làm mất khả năng phân giải.
+DNSSEC uses digital signatures to authenticate DNS data. Monitor DNSKEY, DS, algorithms, key tags, zone signing status, rollovers, and signature validity windows. A DS mismatch at the parent relative to the child's DNSKEY can cause validating resolvers to return SERVFAIL. Deleting or rotating keys out of order can break resolution.
 
-DNSSEC bảo vệ tính xác thực của dữ liệu DNS theo chuỗi tin cậy; nó không bảo đảm record trỏ tới ứng dụng an toàn hoặc người quản trị domain không bị chiếm. Quản lý registrar và quyền zone vẫn cần được bảo vệ.
+DNSSEC protects the authenticity of DNS data along the trust chain; it does not guarantee that a record points to a secure application or that the domain administrator has not been compromised. Registrar and zone permissions still require protection.
 
-## 8. TTL, cache và propagation
+## 8. TTL, caching, and propagation
 
-TTL (time to live) quyết định thời gian resolver có thể cache record. Khi thay đổi record, resolver có thể tiếp tục trả giá trị cũ cho tới khi cache hết hạn. Một số provider có routing policy, health check hoặc propagation riêng.
+TTL (time to live) determines how long resolvers may cache a record. When a record changes, resolvers may continue returning the old value until the cache expires. Some providers also have custom routing policies, health checks, or propagation delays.
 
-Khi điều tra:
+When investigating:
 
-- Ghi TTL trước và sau thay đổi.
-- Xác định thời điểm thay đổi tại authoritative provider.
-- Kiểm tra authoritative nameserver và một số recursive resolver đại diện.
-- Phân biệt propagation delay với thay đổi trái phép hoặc cấu hình split-horizon.
-- Không kết luận thay đổi đã có hiệu lực toàn cầu chỉ từ một resolver.
-- Với migration, hạ TTL trước theo kế hoạch và khôi phục TTL phù hợp sau khi hoàn tất.
+- Record TTL before and after the change.
+- Determine when the change occurred at the authoritative provider.
+- Query authoritative nameservers and representative recursive resolvers.
+- Distinguish propagation delay from unauthorized changes or split-horizon configurations.
+- Do not conclude a change is globally effective from a single resolver.
+- For migrations, lower TTL in advance according to plan and restore an appropriate TTL afterward.
 
-TTL thấp giúp thay đổi lan nhanh hơn nhưng tăng truy vấn và có thể ảnh hưởng hiệu năng. TTL cao giảm tải resolver nhưng kéo dài thời gian chuyển đổi hoặc khôi phục. Chọn TTL theo mục đích và khả năng vận hành.
+Low TTLs help changes propagate faster but increase query volume and can affect performance. High TTLs reduce resolver load but prolong transition or recovery times. Choose TTLs based on purpose and operational capability.
 
-## 9. Phân tích tác động tới attack surface
+## 9. Analyzing impact on the attack surface
 
-Mỗi thay đổi cần được nối với tài sản và luồng liên quan:
+Each change must be linked to related assets and flows:
 
-| DNS change | Tài sản/luồng cần kiểm tra | Tác động tiềm năng |
+| DNS change | Assets/flows to check | Potential impact |
 |---|---|---|
-| A/AAAA đổi IP | Load balancer, host, firewall, certificate, API. | Traffic tới endpoint mới hoặc public exposure. |
-| CNAME đổi target | Vendor service, CDN, SaaS, storage website. | Thay đổi trust boundary hoặc takeover risk. |
-| NS/delegation đổi | Domain, subdomain, DNS provider và registrar. | Mất quyền kiểm soát zone hoặc toàn domain. |
-| MX/TXT đổi | Mail gateway, SPF/DKIM/DMARC, vendor email. | Mail routing hoặc spoofing risk. |
-| CAA đổi | Certificate authority và TLS certificate lifecycle. | Mở rộng CA được phép cấp chứng thư. |
-| DS/DNSKEY đổi | DNSSEC chain và recursive resolver. | Lỗi phân giải hoặc suy giảm xác thực DNS. |
-| TTL đổi | Resolver cache, failover và migration. | Kéo dài exposure hoặc thay đổi availability. |
+| A/AAAA IP change | Load balancer, host, firewall, certificate, API. | Traffic sent to a new endpoint or public exposure. |
+| CNAME target change | Vendor service, CDN, SaaS, storage website. | Trust boundary change or takeover risk. |
+| NS/delegation change | Domain, subdomain, DNS provider, and registrar. | Loss of zone or full-domain control. |
+| MX/TXT change | Mail gateway, SPF/DKIM/DMARC, email vendor. | Mail routing change or spoofing risk. |
+| CAA change | Certificate authority and TLS certificate lifecycle. | Expansion of CAs permitted to issue certificates. |
+| DS/DNSKEY change | DNSSEC chain and recursive resolvers. | Resolution failure or degraded DNS authentication. |
+| TTL change | Resolver cache, failover, and migration. | Prolonged exposure or availability change. |
 
-Ví dụ, một subdomain `api` đổi CNAME từ load balancer do tổ chức quản lý sang target SaaS. Cần xác minh hợp đồng, account ownership, TLS, data processing, authentication, logging và quyền quản lý target. Chỉ kiểm tra record mới phân giải thành công là chưa đủ.
+For example, an `api` subdomain changes its CNAME from an organization-managed load balancer to a SaaS target. You need to verify contract, account ownership, TLS, data processing, authentication, logging, and target management permissions. Simply checking that the new record resolves successfully is not enough.
 
-## 10. Ví dụ thực tế: xử lý thay đổi CNAME bất thường
+## 10. Practical example: handling an unexpected CNAME change
 
-Một DNS monitoring system phát hiện `portal.example.test` đổi CNAME từ `portal-prod.vendor.example` sang `portal-new.vendor.example` vào ngoài cửa sổ thay đổi.
+A DNS monitoring system detects that `portal.example.test` changed its CNAME from `portal-prod.vendor.example` to `portal-new.vendor.example` outside the change window.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Lấy audit event từ DNS provider: actor, source, timestamp, before/after value và request ID.
-2. Kiểm tra registrar/zone account có thay đổi owner, token hoặc MFA gần đây không.
-3. Đối chiếu change request và owner của portal.
-4. Xác minh target mới thuộc vendor đã được phê duyệt và account của tổ chức.
-5. Kiểm tra certificate, endpoint, authentication và data flow của portal.
-6. Nếu không được phê duyệt, dùng quy trình containment để khôi phục record đã xác minh, thu hồi token/credential bị nghi ngờ và giữ audit evidence.
-7. Kiểm tra authoritative server và resolver sau khi khôi phục; ghi nhận propagation delay.
-8. Review các thay đổi khác trong zone và tài khoản quản lý cùng thời điểm.
+1. Pull the audit event from the DNS provider: actor, source, timestamp, before/after values, and request ID.
+2. Check whether the registrar/zone account had recent owner, token, or MFA changes.
+3. Cross-check change requests and the portal owner.
+4. Verify the new target belongs to an approved vendor and the organization's account.
+5. Check the portal's certificate, endpoint, authentication, and data flow.
+6. If unapproved, follow containment procedures to restore the verified record, revoke suspected tokens/credentials, and preserve audit evidence.
+7. Check authoritative servers and resolvers after restoration; note propagation delays.
+8. Review other changes in the zone and management accounts during the same timeframe.
 
 ```mermaid
 flowchart TD
-    A[CNAME change alert] --> B[Kiểm tra actor và before/after]
-    B --> C{Change được phê duyệt?}
-    C -- Có --> D[Xác minh target, owner và certificate]
-    C -- Không --> E[Kiểm tra account/credential và zone]
-    E --> F[Containment và restore record đã xác minh]
-    D --> G[Kiểm tra propagation và service]
+    A[CNAME change alert] --> B[Check actor and before/after]
+    B --> C{Approved change?}
+    C -- Yes --> D[Verify target, owner, and certificate]
+    C -- No --> E[Check account/credentials and zone]
+    E --> F[Contain and restore verified record]
+    D --> G[Check propagation and services]
     F --> G
-    G --> H[Giữ audit evidence và cập nhật baseline]
+    G --> H[Preserve audit evidence and update baseline]
 ```
 
-Không nên tự động hoàn nguyên mọi thay đổi không có ticket vì một số automation hợp lệ có thể không tạo change request truyền thống. Dùng allowlist có owner, identity, scope và thời hạn; các thay đổi còn lại cần xác minh.
+Do not automatically revert every change lacking a ticket because some legitimate automation may not create traditional change requests. Use an allowlist with owner, identity, scope, and expiry; all remaining changes require verification.
 
-## 11. Cảnh báo và ưu tiên
+## 11. Alerting and prioritization
 
-Mức ưu tiên nên dựa trên phạm vi ảnh hưởng và khả năng kiểm soát:
+Priority levels should be based on blast radius and degree of control:
 
-- **Critical:** registrar/account takeover, nameserver/delegation trái phép, DNSSEC bị thay đổi không rõ lý do cho domain trọng yếu, record auth/admin/payment chuyển tới endpoint không xác minh.
-- **High:** A/AAAA/CNAME của dịch vụ quan trọng đổi ngoài kế hoạch, dangling CNAME có khả năng takeover, MX hoặc mail policy thay đổi bất thường.
-- **Medium:** TTL, CAA, TXT hoặc SRV thay đổi không có owner rõ ràng nhưng tác động chưa xác định.
-- **Low/informational:** thay đổi hợp lệ đã được phê duyệt, record test trong scope riêng hoặc thay đổi metadata không ảnh hưởng luồng.
+- **Critical:** registrar/account takeover, unauthorized nameserver/delegation changes, unexplained DNSSEC changes for critical domains, auth/admin/payment records pointing to unverified endpoints.
+- **High:** unplanned A/AAAA/CNAME changes on critical services, dangling CNAMEs with takeover potential, abnormal MX or mail policy changes.
+- **Medium:** TTL, CAA, TXT, or SRV changes without a clear owner where impact is undetermined.
+- **Low/informational:** approved legitimate changes, test records in a separate scope, or metadata changes not affecting flows.
 
-Điều chỉnh theo criticality của domain, mức exposure, dữ liệu, danh tính và thời gian phát hiện. Một thay đổi TXT có thể rất quan trọng nếu nó liên quan tới xác minh quyền domain hoặc mail authentication.
+Adjust according to domain criticality, exposure level, data, identity, and time to detection. A TXT change can be very important if it relates to domain ownership verification or mail authentication.
 
-## 12. Quy trình ứng phó sự cố DNS
+## 12. DNS incident response workflow
 
-1. **Xác nhận alert:** kiểm tra nguồn event, timestamp, zone, record và thay đổi before/after.
-2. **Đánh giá quyền kiểm soát:** kiểm tra registrar, DNS provider, identity, API token, MFA và account recovery.
-3. **Đánh giá tác động:** xác định service, user, email, certificate, API và dữ liệu bị ảnh hưởng.
-4. **Containment:** thu hồi token, khóa session, giới hạn quyền hoặc khôi phục record theo change process đã xác minh.
-5. **Kiểm tra propagation:** xác minh authoritative DNS, recursive resolver và TTL/cache.
-6. **Rà soát liên quan:** kiểm tra các domain/zone khác, certificate mới, endpoint mới và thay đổi identity cùng thời điểm.
-7. **Khôi phục:** xác nhận dịch vụ, TLS, mail, authentication và logging hoạt động đúng.
-8. **Hậu kiểm:** lưu evidence, xác định root cause, cập nhật allowlist, baseline và quy trình phê duyệt.
+1. **Validate the alert:** check event source, timestamp, zone, record, and before/after diff.
+2. **Assess control:** check registrar, DNS provider, identity, API tokens, MFA, and account recovery settings.
+3. **Assess impact:** identify affected services, users, email, certificates, APIs, and data.
+4. **Containment:** revoke tokens, lock sessions, restrict permissions, or restore records via verified change procedures.
+5. **Check propagation:** verify authoritative DNS, recursive resolvers, and TTL/cache state.
+6. **Related review:** check other domains/zones, new certificates, new endpoints, and concurrent identity changes.
+7. **Recovery:** confirm services, TLS, mail, authentication, and logging operate properly.
+8. **Post-incident review:** preserve evidence, determine root cause, update allowlists, baselines, and approval processes.
 
-Nếu nghi ngờ registrar account bị chiếm, cần dùng kênh liên hệ độc lập đã đăng ký trước và quy trình khôi phục của registrar. Không dựa vào email hoặc số điện thoại xuất hiện trong một thông báo đáng ngờ để xác minh.
+If registrar account compromise is suspected, use pre-registered independent contact channels and the registrar's recovery process. Do not rely on email addresses or phone numbers appearing in a suspicious notification for verification.
 
-## 13. Kiểm thử DNS change monitoring
+## 13. Testing DNS change monitoring
 
-Kiểm thử trong zone thử nghiệm hoặc phạm vi được phê duyệt:
+Test within a test zone or approved scope:
 
-| Ca kiểm thử | Mục tiêu | Kết quả mong đợi |
+| Test case | Objective | Expected result |
 |---|---|---|
-| Record add/update/delete | Phát hiện thay đổi A/AAAA/CNAME/TXT. | Event có actor, timestamp và before/after. |
-| Registrar/NS change | Phát hiện thay đổi domain hoặc delegation. | Cảnh báo ưu tiên cao và yêu cầu xác minh độc lập. |
-| Unauthorized API token | Dùng identity thử nghiệm ngoài allowlist. | Thao tác bị từ chối hoặc cảnh báo ngay. |
-| Dangling CNAME | Tạo target thử nghiệm không còn được quản lý. | Inventory đánh dấu target cần xác minh; không tự claim tài nguyên. |
-| TTL change | Thay đổi TTL theo test plan. | Diff ghi nhận giá trị cũ/mới và đánh giá propagation. |
-| DNSSEC rollover | Thực hiện rollover trong zone test. | DS/DNSKEY chain hợp lệ, resolver validation thành công. |
-| Audit gap | Tạm ngừng collector hoặc audit stream. | Monitoring báo mất nguồn và không coi không có event là không có thay đổi. |
-| Propagation | Thay record trong zone test. | Xác minh authoritative và resolver theo TTL; ghi thời gian khác biệt. |
-| Approved automation | Pipeline được allowlist thay đổi record. | Event được nhận diện là expected và vẫn lưu audit. |
+| Record add/update/delete | Detect A/AAAA/CNAME/TXT changes. | Event includes actor, timestamp, and before/after. |
+| Registrar/NS change | Detect domain or delegation changes. | High-priority alert requiring independent verification. |
+| Unauthorized API token | Use a test identity outside the allowlist. | Operation is denied or triggers an immediate alert. |
+| Dangling CNAME | Create an unmanaged test target. | Inventory flags target for verification; do not claim resource. |
+| TTL change | Change TTL per test plan. | Diff records old/new values and evaluates propagation. |
+| DNSSEC rollover | Perform rollover in test zone. | DS/DNSKEY chain valid, resolver validation succeeds. |
+| Audit gap | Pause collector or audit stream. | Monitoring alerts on missing source and does not treat silence as no change. |
+| Propagation | Modify record in test zone. | Verify authoritative and resolvers per TTL; record discrepancy window. |
+| Approved automation | Allowlisted pipeline modifies record. | Event is recognized as expected and still audited. |
 
-Không kiểm thử bằng cách chiếm domain, thay đổi DNS production hoặc đăng ký tài nguyên của bên thứ ba khi chưa có ủy quyền cụ thể. Dùng zone test, domain do tổ chức kiểm soát và tài nguyên giả lập.
+Do not test by hijacking domains, modifying production DNS, or registering third-party resources without specific authorization. Use test zones, organization-controlled domains, and simulated resources.
 
-## 14. Chỉ số và giám sát liên tục
+## 14. Metrics and continuous monitoring
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ domain/zone có audit log và owner xác nhận.
-- Thời gian từ khi thay đổi xảy ra đến khi event được nhận và cảnh báo.
-- Số thay đổi DNS không có change request hoặc identity được phê duyệt.
-- Số record trỏ tới target không còn owner hoặc không xác minh được.
-- Số dangling CNAME, stale record và subdomain chưa có owner.
-- Số thay đổi NS, registrar, DNSSEC, MX, CAA và auth-related TXT.
-- Tỷ lệ DNSSEC validation thành công và số lỗi SERVFAIL liên quan delegation.
-- Số ngoại lệ allowlist sắp hết hạn và thời gian xử lý alert.
+- Percentage of domains/zones with audit logs and confirmed owners.
+- Time from when a change occurs to when the event is received and alerted.
+- Number of DNS changes without a change request or approved identity.
+- Number of records pointing to targets without owners or verification.
+- Number of dangling CNAMEs, stale records, and unowned subdomains.
+- Number of changes to NS, registrar, DNSSEC, MX, CAA, and auth-related TXT records.
+- DNSSEC validation success rate and delegation-related SERVFAIL count.
+- Number of expiring allowlist exceptions and alert handling time.
 
-Theo dõi mất audit stream, quyền API hết hạn, collector không đồng bộ và zone chưa được đăng ký. Một hệ thống không phát cảnh báo có thể đang thiếu dữ liệu, không nhất thiết DNS không có thay đổi.
+Monitor for lost audit streams, expired API permissions, unsynchronized collectors, and unregistered zones. A system emitting no alerts may be missing data rather than seeing no DNS changes.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why it is dangerous | How to improve |
 |---|---|---|
-| Chỉ kiểm tra DNS record định kỳ | Có thể bỏ lỡ thay đổi ngắn hạn hoặc actor. | Kết hợp event audit với snapshot định kỳ. |
-| Chỉ theo dõi A record | Bỏ qua NS, CNAME, MX, TXT, CAA và DNSSEC. | Theo dõi toàn bộ record và domain control plane liên quan. |
-| Xem passive DNS là nguồn authoritative | Dữ liệu có thể trễ hoặc thiếu. | Đối chiếu DNS provider và authoritative server. |
-| Không quản lý dangling CNAME | Subdomain có thể trỏ tới tài nguyên bên ngoài không còn được kiểm soát. | Đối soát target, owner và trạng thái provider định kỳ. |
-| Cảnh báo mọi TXT change như nhau | Tạo nhiễu và bỏ sót thay đổi SPF/DKIM/DMARC hoặc domain validation. | Phân tích nội dung, owner và mục đích của record. |
-| Không ghi TTL và propagation | Điều tra nhầm cache delay thành thay đổi khác. | Ghi TTL, authoritative state và resolver observations. |
-| Bỏ qua registrar account | Kẻ tấn công có thể đổi nameserver hoặc recovery settings. | Bảo vệ registrar, MFA, lock và audit account. |
-| Tắt cảnh báo khi automation chạy | Credential automation bị chiếm có thể thay đổi DNS mà không bị phát hiện. | Allowlist theo identity/scope/thời hạn nhưng vẫn audit và kiểm tra diff. |
+| Checking DNS records only periodically | Can miss short-lived changes or the actor. | Combine event audits with periodic snapshots. |
+| Monitoring only A records | Misses NS, CNAME, MX, TXT, CAA, and DNSSEC. | Monitor all records and the related domain control plane. |
+| Treating passive DNS as authoritative | Data may be delayed or incomplete. | Cross-check DNS providers and authoritative servers. |
+| Not managing dangling CNAMEs | Subdomains can point to uncontrolled external resources. | Reconcile targets, owners, and provider states periodically. |
+| Alerting on all TXT changes identically | Creates noise and misses SPF/DKIM/DMARC or domain validation changes. | Parse record content, owner, and purpose. |
+| Not recording TTL and propagation | Misinterprets cache delay as a different change. | Record TTL, authoritative state, and resolver observations. |
+| Ignoring registrar accounts | Attackers can change nameservers or recovery settings. | Protect registrars with MFA, locks, and account audits. |
+| Disabling alerts when automation runs | Compromised automation credentials can change DNS undetected. | Allowlist by identity/scope/expiry while still auditing and diffing. |
 
-## 16. Checklist DNS change monitoring
+## 16. DNS change monitoring checklist
 
-- [ ] Domain, registrar, zone, nameserver, owner và DNS provider đã được kiểm kê.
-- [ ] Baseline record, TTL, routing policy, delegation và DNSSEC được lưu có lịch sử.
-- [ ] Audit log registrar/provider và quyền API được giám sát.
-- [ ] A/AAAA/CNAME/MX/NS/TXT/SRV/CAA/PTR và DS/DNSKEY được theo dõi phù hợp.
-- [ ] Thay đổi có actor, timestamp, before/after value và request ID.
-- [ ] Allowlist automation có owner, scope và thời hạn; mọi thay đổi vẫn được audit.
-- [ ] Dangling CNAME, stale record và subdomain không owner được rà soát.
-- [ ] Thay đổi mail, certificate validation và DNSSEC có kiểm tra chuyên biệt.
-- [ ] TTL và propagation được ghi nhận khi điều tra hoặc migration.
-- [ ] Alert được nối với service, asset, identity và data flow liên quan.
-- [ ] Quy trình containment/restore và liên hệ registrar độc lập đã sẵn sàng.
-- [ ] Có kiểm thử event, audit gap, DNSSEC rollover và propagation trong zone test.
+- [ ] Domains, registrars, zones, nameservers, owners, and DNS providers are inventoried.
+- [ ] Baselines for records, TTLs, routing policies, delegations, and DNSSEC are stored with history.
+- [ ] Registrar/provider audit logs and API permissions are monitored.
+- [ ] A/AAAA/CNAME/MX/NS/TXT/SRV/CAA/PTR and DS/DNSKEY are tracked appropriately.
+- [ ] Changes include actor, timestamp, before/after values, and request ID.
+- [ ] Automation allowlists have owners, scopes, and expiries; all changes remain audited.
+- [ ] Dangling CNAMEs, stale records, and unowned subdomains are reviewed.
+- [ ] Mail, certificate validation, and DNSSEC changes have dedicated checks.
+- [ ] TTL and propagation are recorded during investigations or migrations.
+- [ ] Alerts are linked to related services, assets, identities, and data flows.
+- [ ] Containment/restore procedures and independent registrar contacts are ready.
+- [ ] Event detection, audit gaps, DNSSEC rollover, and propagation are tested in a test zone.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-**Tình huống 1:** Một CNAME trỏ tới dịch vụ SaaS không còn được đội ứng dụng sử dụng. Có thể chỉ xóa record ngay không?
+**Scenario 1:** A CNAME points to a SaaS service no longer used by the application team. Should the record simply be deleted immediately?
 
-**Gợi ý trả lời:** Trước hết xác minh owner, target, hợp đồng và phụ thuộc. Nếu target không còn được kiểm soát hoặc có nguy cơ takeover, xử lý theo change/incident process, lưu bằng chứng và gỡ record khi đã xác nhận không còn consumer hợp lệ.
+**Suggested answer:** First verify owner, target, contract, and dependencies. If the target is no longer controlled or poses a takeover risk, handle it through the change/incident process, preserve evidence, and remove the record once no valid consumers remain.
 
-**Tình huống 2:** DNS provider báo nameserver thay đổi nhưng website vẫn hoạt động bình thường. Có thể bỏ qua alert không?
+**Scenario 2:** The DNS provider reports a nameserver change, but the website is still working normally. Can the alert be ignored?
 
-**Gợi ý trả lời:** Không. Cache và TTL có thể khiến một số resolver vẫn dùng dữ liệu cũ. Cần xác minh registrar, actor, delegation, authoritative server, DNSSEC và account security; kiểm tra propagation từ nhiều resolver.
+**Suggested answer:** No. Caching and TTLs can keep some resolvers serving old data. Verify the registrar, actor, delegation, authoritative servers, DNSSEC, and account security; check propagation from multiple resolvers.
 
-**Tình huống 3:** Một pipeline hợp lệ thay đổi TXT record mỗi lần cấp chứng thư. Có nên tắt cảnh báo cho TXT không?
+**Scenario 3:** A legitimate pipeline modifies a TXT record on every certificate issuance. Should TXT alerts be turned off?
 
-**Gợi ý trả lời:** Không nên tắt toàn bộ. Allowlist identity và mục đích automation, giới hạn zone/record và thời hạn; vẫn ghi audit, so sánh giá trị và cảnh báo khi thay đổi vượt phạm vi.
+**Suggested answer:** Do not disable them completely. Allowlist the automation identity and purpose, scoped to specific zones/records with an expiry; continue auditing, comparing values, and alerting when changes exceed scope.
 
-**Bài tập áp dụng:** Chọn một domain do tổ chức kiểm soát. Lập inventory registrar, nameserver, zone và record; ghi owner, TTL, target, mục đích và dịch vụ phụ thuộc. Tạo baseline, xác định các thay đổi có mức ưu tiên cao, thiết kế alert cho NS, CNAME, MX, CAA và DNSSEC, rồi thử nghiệm trong zone riêng. Ghi lại bằng chứng, propagation, quy trình khôi phục và chỉ số theo dõi.
+**Applied exercise:** Select an organization-controlled domain. Inventory its registrar, nameservers, zones, and records; record owner, TTL, target, purpose, and dependent services. Create a baseline, identify high-priority changes, design alerts for NS, CNAME, MX, CAA, and DNSSEC, and test in a private zone. Document evidence, propagation, recovery procedures, and tracking metrics.
 
-## Kết luận
+## Conclusion
 
-DNS change monitoring giúp phát hiện khi cách hệ thống công bố và định tuyến dịch vụ thay đổi. Cần theo dõi cả registrar, delegation, record, DNSSEC và quyền quản trị; đối chiếu thay đổi với owner, automation và baseline; kiểm tra target cùng tác động tới service và trust boundary. Audit event, snapshot, resolver telemetry và quy trình ứng phó bổ sung cho nhau để phát hiện thay đổi trái phép, dangling record và lỗi cấu hình trước khi chúng trở thành đường tấn công hoặc sự cố sẵn sàng.
+DNS change monitoring detects when the way systems publish and route services changes. Monitor registrars, delegations, records, DNSSEC, and administrative permissions together; correlate changes against owners, automation, and baselines; and inspect targets alongside impacts on services and trust boundaries. Audit events, snapshots, resolver telemetry, and response workflows complement one another to catch unauthorized changes, dangling records, and misconfigurations before they become attack paths or availability incidents.

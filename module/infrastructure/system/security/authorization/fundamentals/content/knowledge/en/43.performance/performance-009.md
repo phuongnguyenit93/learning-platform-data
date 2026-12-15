@@ -1,67 +1,67 @@
-# Timeout budget trong phân quyền: kiểm soát độ trễ mà không mở quyền khi lỗi
+# Timeout budget in authorization: controlling latency without opening permissions on failure
 
-## 1. Mục tiêu bài học
+## 1. Learning objectives
 
-Một endpoint có thể kiểm tra quyền rất đúng về mặt logic nhưng vẫn gây gián đoạn nếu mỗi lần xác minh quyền đều chờ truy vấn database, cache hoặc dịch vụ policy quá lâu. **Timeout budget** là cách xác định **tổng thời gian tối đa** mà một request, một bước phân quyền và từng lời gọi phụ thuộc được phép sử dụng; các giới hạn này phối hợp thành một **deadline** chung để hệ thống trả lời hoặc từ chối có kiểm soát.
+An endpoint can enforce permission logic accurately and still cause outages if every permission check waits too long on a database, cache, or policy service. A **timeout budget** is how you specify the **maximum total time** a request, an authorization step, and each dependency call are allowed to spend; these bounds combine into a shared **deadline** so the system responds or fails in a controlled manner.
 
-Chương **Performance** thuộc module **SECURITY_AUTHORIZATION_FUNDAMENTALS** xem hiệu năng là một phần của thiết kế phân quyền theo **subject – action – resource – context**. Người học cần phân biệt xác thực danh tính với quyết định cấp quyền và bảo đảm RBAC, ABAC, quyền cấp đối tượng và tenant được thực thi tại server ngay cả khi request gần hết thời gian.
+The **Performance** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module treats performance as part of authorization design along **subject – action – resource – context**. Learners must distinguish identity authentication from authorization decisions and ensure RBAC, ABAC, object-level, and tenant permissions remain enforced server-side even when a request is nearly out of time.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt *request timeout*, *deadline*, *timeout budget*, *remaining budget*, *latency SLO* và *retry budget*.
-- Phân rã ngân sách end-to-end giữa gateway, authentication, PIP, PDP, service, database và phản hồi; tính đường găng khi có các bước chạy song song.
-- Lan truyền deadline và tín hiệu hủy qua các lời gọi kiểm tra quyền, tránh chờ đợi hoặc retry vượt thời gian còn lại.
-- Chọn hành vi **fail closed** khi PIP/PDP chậm hoặc lỗi, đồng thời phân biệt `DENY` với `UNAVAILABLE/TIMEOUT`.
-- Đánh giá đánh đổi giữa cache quyền, làm mới membership, timeout, độ sẵn sàng và rủi ro dùng dữ liệu quyền cũ.
-- Thiết kế metric, trace, log và kiểm thử tải/lỗi cho các tình huống tail latency, retry storm, cache miss và thu hồi quyền.
+- Distinguish *request timeout*, *deadline*, *timeout budget*, *remaining budget*, *latency SLO*, and *retry budget*.
+- Decompose an end-to-end budget across gateway, authentication, PIP, PDP, service, database, and response; compute the critical path when steps run in parallel.
+- Propagate deadlines and cancellation signals through permission-checking calls, avoiding waits or retries past remaining time.
+- Choose **fail closed** behavior when PIP/PDP is slow or failing, while distinguishing `DENY` from `UNAVAILABLE/TIMEOUT`.
+- Evaluate trade-offs among permission caching, membership refresh, timeouts, availability, and stale-permission risk.
+- Design metrics, traces, logs, and load/fault tests for tail latency, retry storms, cache misses, and permission revocation.
 
-## 2. Timeout budget là gì?
+## 2. What is a timeout budget?
 
-Giả sử API có giới hạn phục vụ request trong 300 ms. Nếu middleware xác thực mất 80 ms, authorization mất 150 ms và truy vấn nghiệp vụ mất 120 ms, tổng thời gian xử lý đã vượt 300 ms trước cả khi tính phản hồi. Chỉ đặt `timeout=300ms` cho **mỗi** downstream call sẽ làm request có thể chờ nhiều lần 300 ms và không đạt giới hạn tổng.
+Suppose an API has a 300 ms limit to serve a request. If authentication middleware takes 80 ms, authorization takes 150 ms, and the business query takes 120 ms, total processing time already exceeds 300 ms before preparing the response. Merely setting `timeout=300ms` on **each** downstream call allows a request to wait multiple 300 ms intervals and miss the overall limit.
 
-| Khái niệm | Ý nghĩa thực tế |
+| Concept | Practical meaning |
 | --- | --- |
-| **Latency** | Thời gian xử lý quan sát được, ví dụ từ lúc gateway nhận request đến lúc trả response. |
-| **SLO** | Mục tiêu dịch vụ, ví dụ “99% request hợp lệ hoàn tất trong 300 ms” tại điểm đo đã định nghĩa. SLO là mục tiêu thống kê, không đồng nghĩa mọi request đều được hoàn tất. |
-| **Deadline** | Thời điểm cuối cùng một thao tác còn được phép tiếp tục; deadline nên được lan truyền xuyên các thành phần. |
-| **Timeout** | Giới hạn một thao tác được chờ, ví dụ tối đa 40 ms để lấy membership từ DB. |
-| **Timeout budget** | Phần thời gian dành cho request hoặc một giai đoạn; ví dụ authorization được cấp tối đa 80 ms trong 300 ms tổng. |
-| **Remaining budget** | Khoảng thời gian từ thời điểm hiện tại đến deadline sau khi đã tiêu tốn thời gian thực tế. |
-| **Safety margin** | Khoảng dự phòng cho lịch trình thực thi, trả response và biến động nhỏ; không phải quyền tự động kéo dài deadline. |
-| **Retry budget** | Giới hạn số lần/chi phí retry để tránh nhân tải và phá deadline. |
+| **Latency** | Observed processing time, e.g., from when the gateway receives a request until it returns the response. |
+| **SLO** | Service-level objective, e.g., "99% of valid requests complete within 300 ms" at a defined measurement point. An SLO is a statistical target, not a guarantee that every request completes. |
+| **Deadline** | The final timestamp until which an operation may continue; deadlines should propagate across components. |
+| **Timeout** | Wait limit for one operation, e.g., at most 40 ms to fetch membership from the DB. |
+| **Timeout budget** | Time slice allocated to a request or phase; e.g., authorization gets at most 80 ms out of 300 ms total. |
+| **Remaining budget** | Duration from now until the deadline after accounting for time already spent. |
+| **Safety margin** | Reserve for execution scheduling, returning responses, and minor jitter; not permission to auto-extend deadlines. |
+| **Retry budget** | Cap on retry attempts/cost to avoid multiplying load and blowing the deadline. |
 
-Với thời gian được đo bằng **đồng hồ đơn điệu** trong cùng tiến trình:
+Measuring time with a **monotonic clock** within the same process:
 
 ~~~text
 remaining_ms = max(0, deadline_at_ms - monotonic_now_ms)
 child_timeout_ms = min(remaining_ms, dependency_limit_ms)
 ~~~
 
-Nếu `remaining_ms = 0`, không nên bắt đầu thêm truy vấn hay đánh giá policy có thể tốn thời gian. Khi truyền deadline qua mạng, cần dùng cơ chế của giao thức/thư viện để biểu diễn thời gian còn lại hoặc deadline có tính đến sai lệch đồng hồ; không tự trừ timestamp tuyệt đối từ hai máy có đồng hồ không đồng bộ.
+If `remaining_ms = 0`, do not start any new queries or potentially slow policy evaluations. When passing deadlines over the network, use protocol/library mechanisms expressing remaining time or clock-skew-aware deadlines; never subtract absolute timestamps across two machines with unsynchronized clocks.
 
-### 2.1. Request timeout không thay thế authorization timeout
+### 2.1. Request timeouts do not replace authorization timeouts
 
-- **Gateway timeout:** giới hạn thời gian gateway chờ upstream; có thể trả `504 Gateway Timeout` nếu upstream không phản hồi kịp.
-- **Application deadline:** giới hạn toàn bộ xử lý ở backend, bao gồm cả thời gian chờ trong queue và các dependency.
-- **Authorization budget:** một phần của deadline tổng dành cho tra cứu thuộc tính, lấy role/membership và đánh giá chính sách.
-- **Dependency timeout:** giới hạn riêng cho database, HTTP call hoặc policy engine, thường ngắn hơn authorization budget.
-- **Client timeout:** client có thể ngừng chờ sớm hơn; server cần nhận biết hủy và dừng công việc không cần thiết khi có thể.
+- **Gateway timeout:** how long the gateway waits on upstream; may return `504 Gateway Timeout` if upstream misses it.
+- **Application deadline:** cap for all backend processing, including queue wait time and dependencies.
+- **Authorization budget:** the slice of the overall deadline reserved for attribute lookups, role/membership fetches, and policy evaluation.
+- **Dependency timeout:** specific cap for a database, HTTP call, or policy engine, typically shorter than the authorization budget.
+- **Client timeout:** clients may stop waiting earlier; servers should detect cancellation and halt unneeded work when possible.
 
-Các mức này phải được cấu hình nhất quán. Một tầng không nên có timeout dài hơn nhiều so với deadline thực tế của request rồi tiếp tục chạy sau khi kết quả đã không còn được dùng.
+These levels must be configured consistently. One layer should never have a timeout far exceeding the request's actual deadline and keep running after the result is no longer usable.
 
-## 3. Phân chia ngân sách end-to-end
+## 3. Dividing the end-to-end budget
 
-Giả sử nhóm đặt **mục tiêu thiết kế** cho endpoint `GET /tenants/{tenantId}/documents/{id}` là tối đa **300 ms** trong điều kiện đã quy định. Đây là **số minh họa** để học cách phân bổ, không phải benchmark hoặc khuyến nghị dùng nguyên xi trong mọi môi trường.
+Suppose a team sets a **design target** for `GET /tenants/{tenantId}/documents/{id}` of at most **300 ms** under defined conditions. These are **illustrative numbers** for learning budget allocation, not benchmarks or recommendations to copy verbatim in every environment.
 
-| Giai đoạn | Ngân sách minh họa | Thành phần |
+| Stage | Illustrative budget | Component |
 | --- | ---: | --- |
-| Nhận request, định tuyến, queue và gateway | 30 ms | Gateway/ingress |
-| Xác thực token hoặc session | 35 ms | Authentication middleware |
+| Request ingress, routing, queue, and gateway | 30 ms | Gateway/ingress |
+| Token or session authentication | 35 ms | Authentication middleware |
 | **Authorization** | **80 ms** | PIP, PDP, policy adapter |
-| Xử lý nghiệp vụ, truy vấn/đọc dữ liệu | 115 ms | Service/repository |
-| Serialization và gửi phản hồi | 20 ms | API/response |
-| **Dự phòng** | **20 ms** | Biến động nhỏ, scheduling |
-| **Tổng** | **300 ms** | Deadline end-to-end |
+| Business processing, data queries/reads | 115 ms | Service/repository |
+| Serialization and sending response | 20 ms | API/response |
+| **Reserve** | **20 ms** | Minor variance, scheduling |
+| **Total** | **300 ms** | End-to-end deadline |
 
 ~~~mermaid
 flowchart LR
@@ -70,89 +70,89 @@ flowchart LR
     A --> Z[Authz 80 ms]
     Z --> B[Business 115 ms]
     B --> O[Response 20 ms]
-    O --> M[Dự phòng 20 ms]
+    O --> M[Reserve 20 ms]
 ~~~
 
-**Giới hạn quan trọng:** các con số trên là **phân bổ thiết kế**, không phải bằng chứng xác suất rằng p99 của tổng request bằng tổng p99 của từng thành phần. Latency có tương quan, có queue và có nhánh song song; phải đo **p95/p99 của request thực** và các đường xử lý chính. Tổng các budget bằng deadline giúp đặt ranh giới, còn SLO chỉ được xác nhận bằng số liệu quan sát.
+**Important limitation:** the numbers above are a **design allocation**, not probabilistic proof that total request p99 equals the sum of component p99s. Latencies correlate, queue, and run in parallel branches; measure **real request p95/p99** and major processing paths. Summing budgets to the deadline sets bounds, whereas SLOs are confirmed only through observed measurements.
 
-Nếu authn chỉ dùng 10 ms thay vì 35 ms, request có thể còn nhiều thời gian tổng; nhưng authorization vẫn nên có **trần riêng** để tránh một PIP bị treo chiếm hết phần của service. Ngược lại, nếu gateway/queue tiêu tốn quá lâu và deadline chung gần hết, PIP không được dùng trọn 80 ms theo cấu hình cứng.
+If authn takes 10 ms instead of 35 ms, the request has more total time remaining; yet authorization should still have its **own ceiling** so a hung PIP cannot consume the service's share. Conversely, if gateway/queueing took too long and the shared deadline is nearly exhausted, the PIP must not consume its full hardcoded 80 ms.
 
-### 3.1. Chia tiếp 80 ms cho authorization
+### 3.1. Subdividing the 80 ms for authorization
 
-Đối với tài liệu đa tenant, một quyết định phân quyền có thể cần: kiểm tra principal đã xác thực, lấy object để biết tenant/owner, tra membership/role hiện tại, lấy thuộc tính ABAC và chạy PDP.
+For multi-tenant documents, an authorization decision might need to check the verified principal, fetch the object to learn tenant/owner, look up current membership/roles, fetch ABAC attributes, and run the PDP.
 
-| Phần việc | Giới hạn minh họa | Quan hệ thời gian |
+| Task | Illustrative cap | Time relationship |
 | --- | ---: | --- |
-| Kiểm tra input và chuẩn hóa ngữ cảnh | 10 ms | Trước bước gọi dependency |
-| Đọc object và membership/thuộc tính từ PIP | 40 ms cho đường găng | Hai truy vấn độc lập có thể chạy song song, tùy tính đúng đắn |
-| Đánh giá policy qua PDP | 12 ms | Sau khi có dữ liệu cần thiết |
-| Ghi/đẩy audit theo yêu cầu thiết kế | 5 ms | Nếu phải đồng bộ, nằm trên đường găng |
-| Dự phòng nội bộ | 13 ms | Cho biến động ngắn |
-| **Tổng ngân sách authorization** | **80 ms** | Không vượt deadline cha |
+| Input validation and context normalization | 10 ms | Before dependency calls |
+| Read object and membership/attributes from PIP | 40 ms on critical path | Two independent queries can run in parallel, subject to correctness |
+| Policy evaluation via PDP | 12 ms | After required data arrives |
+| Write/push audit per design requirements | 5 ms | If synchronous, sits on critical path |
+| Internal reserve | 13 ms | For short variance |
+| **Total authorization budget** | **80 ms** | Must not exceed parent deadline |
 
-Giả sử hai truy vấn độc lập cùng bắt đầu sau bước chuẩn hóa: object cần 35 ms, membership cần 28 ms. Thời gian đường găng của hai truy vấn **xấp xỉ 35 ms** cộng overhead, không phải 63 ms. Tuy nhiên, điều kiện song song phải hợp lệ: nếu không biết tenant thật trước khi lấy membership, có thể truy vấn membership theo tenant trong route để tối ưu, **nhưng bắt buộc đối chiếu route tenant với tenant của object do server đọc được** trước khi cho phép.
+Suppose two independent queries start together after normalization: object lookup takes 35 ms, membership takes 28 ms. Critical-path duration of the two queries is **roughly 35 ms** plus overhead, not 63 ms. However, the condition for parallelism must be valid: if the true tenant is unknown before checking membership, you may query membership by the route tenant to optimize, **yet must cross-check the route tenant against the server-read object's tenant** before permitting access.
 
 ~~~mermaid
 flowchart TD
-    S[Principal đã xác minh] --> N[Chuẩn hóa yêu cầu]
-    N --> R[Đọc resource và tenant thật]
-    N --> I[Đọc membership theo tenant yêu cầu]
-    R --> V[Đối chiếu tenant và thuộc tính]
+    S[Verified principal] --> N[Normalize request]
+    N --> R[Read resource and real tenant]
+    N --> I[Read membership for requested tenant]
+    R --> V[Cross-check tenant and attributes]
     I --> V
     V --> P[PDP: RBAC / ABAC / object]
-    P -->|PERMIT| X[Tiếp tục nghiệp vụ]
-    P -->|DENY| D[Chặn]
-    P -->|ERROR hoặc TIMEOUT| E[Không cấp quyền, xử lý lỗi]
+    P -->|PERMIT| X[Proceed with business logic]
+    P -->|DENY| D[Block]
+    P -->|ERROR or TIMEOUT| E[Deny access, handle error]
 ~~~
 
-Nếu policy cần thêm một phép tra cứu phụ thuộc vào kết quả của truy vấn trước, bước đó là **tuần tự** và phải dành ngân sách riêng trên đường găng. Không tối ưu bằng cách bỏ kiểm tra tenant, owner, trạng thái tài liệu hay membership.
+If the policy needs an extra lookup depending on a prior query's result, that step is **sequential** and needs its own budget on the critical path. Never optimize by dropping tenant, owner, document state, or membership checks.
 
-## 4. Đặt deadline ở đúng chỗ trong luồng phân quyền
+## 4. Placing deadlines correctly in the authorization flow
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ~~~text
 HTTP request
   -> authn: verify issuer, signature, audience, expiry
   -> authz entry: remaining deadline + subject + action
      -> PIP: resource (tenantId, ownerId, state)
-     -> PIP: membership/role/attributes hiện hành
+     -> PIP: current membership/roles/attributes
      -> PDP: evaluate(subject, action, resource, context)
      -> decision: PERMIT | DENY | UNAVAILABLE
-  -> PEP: chỉ chạy nghiệp vụ nếu PERMIT và request còn hợp lệ
+  -> PEP: run business logic only if PERMIT and request still valid
   -> DB/action + audit + response
 ~~~
 
-Các nguyên tắc triển khai:
+Implementation principles:
 
-1. **Xác định deadline một lần** tại tầng nhận request hoặc ingress, sau khi đã tính cả thời gian request ở queue nếu có. Mỗi tầng con chỉ dùng thời gian **còn lại**.
-2. **Áp cả giới hạn tổng và giới hạn dependency**: `min(deadline còn lại, giới hạn PIP/PDP)`.
-3. **Truyền tín hiệu hủy (cancellation)** qua HTTP client, DB driver, PDP client và công việc xử lý; xác định driver nào thực sự hỗ trợ hủy.
-4. **Đừng retry theo timeout cố định** khi ngân sách không đủ cho lần tiếp theo, hoặc khi retry có thể nhân tải gây sự cố.
-5. **Kiểm tra quyền trước tác dụng nghiệp vụ**; khi deadline đã kết thúc, không “giả sử ALLOW” để hoàn thành request.
-6. **Ghi nhận trạng thái quyết định** rõ ràng: policy từ chối khác với PIP timeout. Tách hai trường hợp để trả lỗi, thống kê và điều tra đúng.
+1. **Set the deadline once** at request entry or ingress, after accounting for queue time if any. Every sub-layer uses only **remaining** time.
+2. **Enforce both total and dependency caps:** `min(remaining deadline, PIP/PDP cap)`.
+3. **Propagate cancellation signals** through HTTP clients, DB drivers, PDP clients, and processing tasks; verify which drivers genuinely support cancellation.
+4. **Never retry on fixed timeouts** when remaining budget is insufficient for another attempt, or when retries could amplify load into an outage.
+5. **Check permissions before business side effects**; once the deadline expires, never "assume ALLOW" to finish the request.
+6. **Record decision states clearly:** policy denial differs from PIP timeout. Separate the two for accurate error responses, metrics, and investigations.
 
-### 4.1. Vì sao phải truyền deadline thay vì để mỗi tầng tự đặt timeout?
+### 4.1. Why propagate deadlines instead of letting each layer set its own timeout?
 
-Giả sử giai đoạn gateway và authn đã mất 170 ms trên deadline 300 ms. Ở điểm bắt đầu authorization, chỉ còn 130 ms cho cả authorization, nghiệp vụ và phản hồi. Nếu PIP dùng timeout 100 ms, PDP tiếp tục 50 ms và business 100 ms, server đã vượt deadline từ lâu.
+Suppose gateway and authn already spent 170 ms of a 300 ms deadline. Entering authorization, only 130 ms remains for authorization, business logic, and response. If the PIP uses a 100 ms timeout, PDP uses 50 ms, and business uses 100 ms, the server blows past the deadline long before finishing.
 
-Deadline lan truyền giúp thành phần con biết request đã gần hết thời gian. Ngay cả khi PIP được cấu hình tối đa 40 ms, nó phải chọn mức thấp hơn nếu deadline còn lại nhỏ hơn 40 ms; PEP cần giữ ngân sách cho nghiệp vụ, đồng thời tuân thủ deadline chung.
+Deadline propagation lets sub-components see the request is nearly out of time. Even if the PIP is configured for up to 40 ms, it must pick a smaller cap if remaining deadline is under 40 ms; the PEP must preserve room for business work while honoring the overall deadline.
 
-### 4.2. Kết quả quyết định phải biểu diễn được lỗi
+### 4.2. Decision results must represent errors
 
-Hàm policy thường trả về `PERMIT` hoặc `DENY`; nhưng trên đường network còn có lỗi:
+Policy functions often return `PERMIT` or `DENY`; yet over the network, errors happen too:
 
-| Kết quả nội bộ | Ý nghĩa | Hành động của PEP |
+| Internal result | Meaning | PEP action |
 | --- | --- | --- |
-| `PERMIT` | Đã đánh giá đủ điều kiện và cho phép | Chỉ tiếp tục nếu request vẫn còn hiệu lực và không vượt điều kiện bảo mật khác |
-| `DENY` | Đã đánh giá policy và từ chối | Không thực hiện nghiệp vụ; thường `403` hoặc `404` che tồn tại |
-| `UNAVAILABLE` / `TIMEOUT` | Không có được quyết định tin cậy do PIP/PDP/deadline lỗi | **Không thực hiện nghiệp vụ**; trả lỗi phù hợp, ví dụ `503`, hoặc `504` tại gateway |
+| `PERMIT` | All conditions evaluated and granted | Proceed only if request remains valid and violates no other security constraints |
+| `DENY` | Policy evaluated and denied | Do not execute business logic; typically `403` or `404` to mask existence |
+| `UNAVAILABLE` / `TIMEOUT` | No trustworthy decision due to PIP/PDP/deadline error | **Do not execute business logic**; return appropriate error, e.g., `503`, or `504` at gateway |
 
-Hết hạn chờ không tương đương user thiếu quyền, vì vậy không nên ghi mọi timeout là `DENY` trong analytics. Về **thực thi**, cả `DENY` và `UNAVAILABLE` đều **không được phép**; về **quan sát và khắc phục**, lý do phải được tách rõ.
+Timing out does not mean the user lacks permissions, so never log every timeout as `DENY` in analytics. For **enforcement**, both `DENY` and `UNAVAILABLE` are **forbidden from executing**; for **observability and remediation**, the reasons must stay separated.
 
-## 5. Ví dụ TypeScript: deadline cho điểm phân quyền
+## 5. TypeScript example: deadlines at the enforcement point
 
-Pseudocode dưới đây minh họa một endpoint tài liệu. Các hàm `loadDocument`, `loadMembership`, `policy.evaluate` và `verifyAccessToken` đại diện cho adapter thật, được cấu hình tin cậy. Ứng dụng cần xác định rõ khả năng hủy của database driver và HTTP client.
+The pseudocode below illustrates a document endpoint. `loadDocument`, `loadMembership`, `policy.evaluate`, and `verifyAccessToken` represent real, trust-configured adapters. Applications must verify the cancellation support of their database drivers and HTTP clients.
 
 ~~~ts
 type AuthzDecision =
@@ -171,7 +171,7 @@ type AuthorizationInput = {
   action: "documents:read" | "documents:update";
   documentId: string;
   requestedTenantId: string;
-  deadlineAtMs: number;      // performance.now() + budget còn lại
+  deadlineAtMs: number;      // performance.now() + remaining budget
   requestSignal: AbortSignal;
 };
 
@@ -183,15 +183,15 @@ async function authorizeDocument(
     return { kind: "UNAVAILABLE", reason: "TIMEOUT" };
   }
 
-  // Node.js hiện đại: timeout signal và hủy từ request cha cùng có hiệu lực.
+  // Modern Node.js: both parent cancellation and timeout signal take effect.
   const signal = AbortSignal.any([
     input.requestSignal,
     AbortSignal.timeout(remainingMs)
   ]);
 
   try {
-    // Có thể song song vì membership được tra theo tenant trong route,
-    // và tenant route sẽ được đối chiếu với tenant thật của document.
+    // Safe to parallelize because membership is queried by route tenant,
+    // and route tenant is cross-checked against the document's real tenant.
     const [document, membership] = await Promise.all([
       loadDocument({
         id: input.documentId,
@@ -230,60 +230,60 @@ async function authorizeDocument(
     if (result === "DENY") {
       return { kind: "DENY", reason: "POLICY_DENIED" };
     }
-    // Không coi trạng thái bất thường từ PDP là quyết định policy hợp lệ.
+    // Never treat abnormal PDP statuses as valid policy decisions.
     return { kind: "UNAVAILABLE", reason: "DEPENDENCY_ERROR" };
   } catch (error) {
     if (signal.aborted) return { kind: "UNAVAILABLE", reason: "TIMEOUT" };
-    // Ghi error đã loại bỏ dữ liệu nhạy cảm trong tầng logging/monitoring.
+    // Log sanitized error without sensitive data in logging/monitoring layer.
     return { kind: "UNAVAILABLE", reason: "DEPENDENCY_ERROR" };
   }
 }
 ~~~
 
-Điểm cần đọc kỹ:
+Points to examine carefully:
 
-- Deadline dùng `performance.now()` là đồng hồ đơn điệu **trong một tiến trình**. Tạo deadline từ thời gian còn lại của request cha; không chuyển nguyên số này sang tiến trình khác.
-- `AbortSignal.any` ghép hủy do client/ngữ cảnh cha và hủy do hết ngân sách. Với hệ Node.js cũ, cần adapter tương đương đã được kiểm thử.
-- Hai lời gọi PIP phải **thực sự truyền** tín hiệu hủy tới adapter. Chỉ timeout Promise bọc ngoài, để SQL/HTTP vẫn chạy, có thể tạo tải ẩn khi hệ thống chậm.
-- `loadDocument` phải lọc theo tenant tin cậy trong điều kiện truy vấn, và kết quả vẫn được đối chiếu tenant. Role/membership phải lấy từ nguồn server, không từ body của client.
-- Hàm ví dụ chỉ cho `PERMIT` khi đủ dữ liệu và policy có quyết định hoàn chỉnh. Nếu PDP hỗ trợ `NotApplicable` hoặc `Indeterminate`, adapter phải ánh xạ các trạng thái đó sang đường **không cấp quyền** theo hợp đồng đã chốt.
-- Nếu hủy đến sát thời điểm cho phép, handler vẫn phải kiểm tra deadline và điều kiện trước khi ghi. Đối với thao tác cập nhật có race giữa kiểm tra và ghi, cần transaction hoặc điều kiện ghi phù hợp để bảo đảm quyền/trạng thái tài nguyên không bị thay đổi ngoài ý muốn.
+- Deadlines use `performance.now()`, which is monotonic **within a single process**. Compute deadlines from the parent request's remaining time; never pass that raw number across processes.
+- `AbortSignal.any` combines client/parent cancellation with budget expiration. On older Node.js runtimes, use an equivalent tested adapter.
+- Both PIP calls must **actually pass** the abort signal into adapters. Timing out only an outer Promise while letting SQL/HTTP keep running creates hidden load during slowdowns.
+- `loadDocument` must filter by trusted tenant in the query, and the result is still cross-checked for tenant. Roles/memberships must come from server sources, never client bodies.
+- The example grants `PERMIT` only when data is complete and policy returns a clean decision. If the PDP supports `NotApplicable` or `Indeterminate`, adapters must map them to **non-permitting** paths per contract.
+- If cancellation arrives right around permission approval, handlers must still check deadline and preconditions before writing. For updates susceptible to races between check and write, use transactions or write preconditions so permissions/resource states do not change unexpectedly.
 
-**PEP/handler minh họa:**
+**Illustrative PEP/handler:**
 
 ~~~ts
 const decision = await authorizeDocument(authzInput);
 
 switch (decision.kind) {
   case "DENY":
-    return response.sendStatus(403); // hoặc 404 khi cần che object
+    return response.sendStatus(403); // or 404 when concealing objects
   case "UNAVAILABLE":
-    // Không tạo side effect nghiệp vụ khi chưa có quyết định đáng tin.
+    // Never trigger business side effects without a trusted decision.
     return response.sendStatus(503);
   case "PERMIT":
     break;
 }
 
-// Handler phải tiếp tục tuân thủ deadline và policy nghiệp vụ trước khi ghi.
+// Handler must still honor deadline and business policy before writing.
 if (requestSignal.aborted || performance.now() >= requestDeadlineAtMs) {
   return response.sendStatus(503);
 }
 return documentService.executeAuthorizedAction();
 ~~~
 
-Mã là ví dụ về **cách sử dụng kết quả và deadline**, chưa đủ để chạy độc lập. Ứng dụng thật phải có response mapping, log và transaction nhất quán; không được tùy tiện đổi `503` thành `200` hoặc đi vào code nghiệp vụ khi policy engine không trả được quyết định. Nếu gateway đã đóng kết nối vì timeout, backend vẫn phải hủy công việc hoặc ngăn tác dụng không mong muốn theo hợp đồng.
+This code illustrates **how to consume results and deadlines**, and is not standalone. Real applications need consistent response mapping, logging, and transactions; never arbitrarily flip `503` to `200` or enter business logic when the policy engine fails to decide. If the gateway already closed the connection on timeout, the backend must still cancel work or prevent unwanted side effects per contract.
 
-## 6. Retry, circuit breaker và giới hạn tài nguyên
+## 6. Retries, circuit breakers, and resource limits
 
-Khi authz chậm do PIP/PDP, retry có thể giúp một lỗi mạng thoáng qua; nhưng cũng có thể nhân lưu lượng và làm dịch vụ đang nghẽn tệ hơn. Giả sử một request gọi PIP tối đa ba lần, và mỗi lần có timeout 40 ms: chỉ riêng chuỗi retry đã có thể dùng 120 ms, vượt ngân sách authz 80 ms.
+When authz slows down at the PIP/PDP, retries can recover from transient network blips—yet can also multiply traffic and worsen congestion. Suppose a request calls the PIP up to three times with a 40 ms timeout each: retries alone can take 120 ms, exceeding an 80 ms authz budget.
 
-### 6.1. Quy tắc retry có giới hạn
+### 6.1. Bounded retry rules
 
-1. Chỉ retry **lỗi có khả năng tạm thời** và thao tác có tính idempotent hoặc cơ chế retry an toàn; không retry `DENY` do chính sách.
-2. Có **giới hạn số lần thử**, jitter/backoff hợp lý và cả ngân sách retry tổng; không để nhiều tầng cùng retry không phối hợp.
-3. Trước lần retry, kiểm tra `remaining budget`: nếu không còn đủ thời gian tối thiểu để thử và trả kết quả, dừng, trả lỗi an toàn.
-4. Không kéo dài deadline cha khi retry. Hạn chờ của lần thử tiếp theo là mức nhỏ hơn giữa trần per-attempt và thời gian còn lại.
-5. Dùng metric để phát hiện retry storm, đặc biệt khi PIP chứa dữ liệu membership dùng cho mọi request.
+1. Retry only **likely transient errors** on idempotent operations or safe retry mechanisms; never retry a policy `DENY`.
+2. Enforce **attempt limits**, sensible jitter/backoff, and an overall retry budget; prevent multiple layers from retrying uncoordinatedly.
+3. Before retrying, check `remaining budget`: if insufficient minimum time remains to try and respond, stop and return a safe error.
+4. Never extend the parent deadline on retry. The next attempt's cap is the smaller of the per-attempt cap and remaining time.
+5. Track metrics to detect retry storms, especially when the PIP holds membership data needed by every request.
 
 ~~~text
 remaining = deadline - now
@@ -292,62 +292,62 @@ if remaining <= required_minimum:
 attempt_timeout = min(per_attempt_limit, remaining - response_margin)
 ~~~
 
-Ví dụ: authorization còn 25 ms, khoảng dự phòng trả response 8 ms, per-attempt timeout 40 ms. Lời gọi PIP kế tiếp tối đa chỉ có **17 ms**. Nếu mức thấp đó không đủ khả năng hoàn tất có ích, bỏ retry và từ chối có kiểm soát.
+Example: authorization has 25 ms left, response margin is 8 ms, per-attempt timeout is 40 ms. The next PIP call has at most **17 ms**. If that short window cannot usefully complete, skip the retry and fail cleanly.
 
-### 6.2. Circuit breaker và bulkhead
+### 6.2. Circuit breakers and bulkheads
 
-- **Circuit breaker:** sau nhiều lỗi/timeout, có thể tạm ngừng gọi phụ thuộc hỏng và trả `UNAVAILABLE` nhanh. Nó **không** được biến thành “bỏ qua policy để giữ hệ thống hoạt động”.
-- **Bulkhead/concurrency limit:** giới hạn số request authz cùng chờ PIP/PDP để tránh một dependency chậm chiếm hết connection pool và worker của API.
-- **Queue timeout:** thời gian nằm trong queue cũng tiêu tốn deadline. Nếu request đã quá hạn trước khi vào worker, từ chối sớm.
-- **Load shedding:** khi quá tải, từ chối request có kiểm soát để giảm nghẽn; không nới quyền hoặc tắt xác minh token.
+- **Circuit breaker:** after repeated errors/timeouts, temporarily stop calling the broken dependency and return `UNAVAILABLE` fast. It must **never** become "skip policy to keep the system up."
+- **Bulkhead/concurrency limit:** cap concurrent authz calls waiting on PIP/PDP so one slow dependency cannot exhaust the API's connection pool and workers.
+- **Queue timeout:** time spent queued consumes deadline too. If a request expires before reaching a worker, reject early.
+- **Load shedding:** under overload, reject requests cleanly to relieve congestion; never relax permissions or disable token checks.
 
-Cẩn trọng với **hedged request** (gửi cùng truy vấn sang nhiều replica để giảm tail latency): chỉ phù hợp nếu nghiệp vụ truy vấn đọc được phép, dữ liệu các replica đủ nhất quán cho quyết định quyền và có giới hạn tải. Không dùng nó như cách tự động xử lý việc quyền vừa bị thu hồi nhưng các replica vẫn chưa đồng bộ.
+Be careful with **hedged requests** (sending the same query to multiple replicas to cut tail latency): suitable only for permitted read queries where replicas are sufficiently consistent for permission decisions and load is bounded. Never use it as a crutch for recently revoked permissions on unsynchronized replicas.
 
-## 7. Cache giúp hiệu năng nhưng có ranh giới bảo mật
+## 7. Caching helps performance but carries security boundaries
 
-Cache có thể giảm thời gian tra membership, thuộc tính tài nguyên hoặc kết quả policy. Tuy nhiên, cache một quyết định `PERMIT` quá lâu có thể khiến user đã bị gỡ quyền vẫn thực hiện được hành động.
+Caches can cut membership, resource attribute, or policy evaluation latency. However, caching a `PERMIT` decision too long can allow a user whose permissions were removed to keep acting.
 
-| Loại dữ liệu cache | Lợi ích | Rủi ro và điều kiện bắt buộc |
+| Cached item | Benefit | Risks and mandatory conditions |
 | --- | --- | --- |
-| Khóa công khai/JWKS của issuer đáng tin | Giảm gọi network khi xác minh chữ ký | Cần tôn trọng cơ chế quay vòng khóa và issuer/algorithm allowlist |
-| Membership/role hiện tại | Giảm độ trễ PIP | Thiết lập TTL, invalidation khi đổi quyền, cache key gắn issuer + subject + tenant |
-| Thuộc tính resource | Giảm DB read | Dữ liệu owner, tenant, classification, state có thể thay đổi; cần kiểm soát version |
-| Kết quả `DENY` | Có thể giảm tải các request không có quyền | Chú ý việc cấp quyền mới và TTL; cache phải gắn đúng context |
-| Kết quả `PERMIT` | Giảm đánh giá PDP | **Nhạy cảm nhất** với thu hồi role, membership hoặc cập nhật object/policy |
+| Public keys/JWKS of trusted issuer | Cuts network calls for signature verification | Must honor key rotation and issuer/algorithm allowlists |
+| Current membership/roles | Cuts PIP latency | Set TTLs, invalidate on permission changes, key by issuer + subject + tenant |
+| Resource attributes | Cuts DB reads | Owner, tenant, classification, and state can change; require version control |
+| `DENY` results | Can cut load from unauthorized requests | Mind new grants and TTLs; key with full context |
+| `PERMIT` results | Cuts PDP evaluations | **Most sensitive** to role/membership revocations or object/policy updates |
 
-Ví dụ cache decision theo `subjectId` đơn thuần là lỗi: quyền còn phụ thuộc **issuer, tenant, action, resource, policy version và các thuộc tính ngữ cảnh**. Cache key phải bao gồm hoặc liên kết an toàn tới những yếu tố ảnh hưởng kết quả; đồng thời có TTL và chiến lược vô hiệu hóa khi dữ liệu thay đổi.
+For example, caching decisions solely by `subjectId` is flawed: permissions also depend on **issuer, tenant, action, resource, policy version, and context attributes**. Cache keys must include or safely bind to every decision-affecting factor, paired with TTLs and invalidation on data changes.
 
-### 7.1. Có được dùng quyết định PERMIT cũ khi PIP/PDP timeout?
+### 7.1. Can stale PERMIT decisions be used when PIP/PDP times out?
 
-**Mặc định: không.** Nếu không có một chính sách đã được phê duyệt về mức độ tươi mới và hiệu lực của dữ liệu, việc dùng `PERMIT` cũ khi phụ thuộc bị lỗi là **fail open** dưới hình thức cache.
+**Default: no.** Without an explicitly approved policy governing data freshness and validity, using a stale `PERMIT` during dependency outages is **fail open** disguised as caching.
 
-Đối với trường hợp thực sự được phép chấp nhận dữ liệu có độ trễ, hệ thống cần quy định cụ thể:
+Where delayed data is genuinely acceptable, the system must explicitly specify:
 
-- Loại hành động nào được phép dựa trên cache và trong tối đa bao lâu.
-- Cách ràng buộc cache với subject, tenant, resource, action, phiên bản policy và trạng thái thu hồi.
-- Điều kiện không được dùng cache, chẳng hạn xóa dữ liệu, đổi quyền, export nhạy cảm hoặc tài khoản bị khóa.
-- Cách đo và kiểm thử **thời gian hiệu lực của việc thu hồi quyền**.
+- Which action types may rely on cache and for how long at most.
+- How caches bind to subject, tenant, resource, action, policy version, and revocation state.
+- Conditions forbidding cache usage, such as data deletion, permission changes, sensitive exports, or locked accounts.
+- How **effective revocation propagation time** is measured and tested.
 
-Không để timeout tự động nới TTL. Nếu nguồn quyền bắt buộc phải mới mà PIP/PDP không khả dụng, trả lỗi và không thực hiện hành động. Có thể ưu tiên cache **dữ liệu ít nhạy cảm và đúng quy tắc**, prefetch hoặc tính toán trước khi request đến; nhưng mọi tối ưu vẫn phải duy trì bất biến phân quyền.
+Never let timeouts auto-extend TTLs. If a permission source must be fresh and PIP/PDP is unavailable, return an error and do not execute the action. Prefer caching **low-sensitivity, rule-compliant data**, prefetching, or precomputing before requests arrive; all optimizations must still uphold authorization invariants.
 
-## 8. Đo latency và quan sát timeout
+## 8. Measuring latency and observing timeouts
 
-Tối ưu khi chưa đo thường dẫn tới điều chỉnh sai điểm nghẽn. Một request đã mất thời gian ở gateway, authentication hoặc queue thì tăng timeout PDP có thể không giải quyết được vấn đề.
+Optimizing without measurement often tunes the wrong bottleneck. When a request loses time at the gateway, authentication, or queues, raising PDP timeouts will not fix the problem.
 
-### 8.1. Metric nên theo dõi
+### 8.1. Metrics to monitor
 
-| Metric | Câu hỏi trả lời |
+| Metric | Question answered |
 | --- | --- |
-| End-to-end latency (p50, p95, p99) theo route và loại request | Người dùng có đạt SLO không; tail latency ở đâu? |
-| Authentication latency và lỗi token validation | Xác thực đang chiếm bao nhiêu ngân sách? |
-| Authorization latency tổng, PIP và PDP riêng | Bước nào là điểm nghẽn trên đường găng? |
-| Timeout rate / unavailable rate theo dependency | PIP/PDP/DB có đang hết budget hay ngắt kết nối? |
-| Deny rate theo policy reason code | Tỷ lệ từ chối do chính sách có thay đổi bất thường không? |
-| Cache hit/miss, eviction, invalidation lag | Cache có giảm latency mà vẫn tôn trọng thu hồi quyền không? |
-| Retry attempts, queue wait, active concurrency | Có dấu hiệu retry storm hoặc saturation không? |
-| Remaining budget tại điểm vào/ra authz | Authorization có nhận được đủ thời gian từ các tầng trước không? |
+| End-to-end latency (p50, p95, p99) by route and request type | Are users meeting SLOs; where is tail latency? |
+| Authentication latency and token validation errors | How much budget is authentication consuming? |
+| Total authorization latency, PIP and PDP separately | Which step is the bottleneck on the critical path? |
+| Timeout rate / unavailable rate by dependency | Are PIP/PDP/DB running out of budget or dropping connections? |
+| Deny rate by policy reason code | Is the policy denial rate shifting abnormally? |
+| Cache hit/miss, evictions, invalidation lag | Does caching cut latency while respecting permission revocations? |
+| Retry attempts, queue wait, active concurrency | Are there signs of retry storms or saturation? |
+| Remaining budget at authz entry/exit | Is authorization receiving enough time from upstream layers? |
 
-Định nghĩa rõ cách đo: latency tính tại gateway hay ứng dụng; thời gian chờ queue có bao gồm không; phân vị tính theo khoảng thời gian và traffic nào; các request timeout có được ghi đúng vào thống kê không. Không đánh giá hiệu năng chỉ bằng trung bình: một số ít request rất chậm có thể gây lỗi với client và làm queue tăng đột biến.
+Define measurement cleanly: whether latency is measured at the gateway or application; whether queue wait is included; which time window and traffic mix percentiles cover; and whether timed-out requests are accurately recorded. Never evaluate performance on averages alone: a few very slow requests can time out clients and spike queues.
 
 ### 8.2. Distributed tracing
 
@@ -356,7 +356,7 @@ HTTP GET /documents/{id}                 total: 248 ms
   gateway + queue                        22 ms
   authentication                         17 ms
   authorization                          68 ms
-    PIP resource lookup                  32 ms ──┐ song song
+    PIP resource lookup                  32 ms ──┐ parallel
     PIP membership lookup                44 ms ──┘
     PDP evaluation                       11 ms
     adapter / validation / overhead      13 ms
@@ -364,36 +364,36 @@ HTTP GET /documents/{id}                 total: 248 ms
   response / serialization               25 ms
 ~~~
 
-Các số trong trace giả lập trên là ví dụ. Khi có lời gọi song song, thời gian các span con **có thể chồng lấn**; tổng của chúng không bằng chính xác span cha. Dùng timeline thực để tìm đường găng, queue, số lần retry, thời gian chờ connection pool và vị trí hủy bị chậm.
+Numbers in this simulated trace are illustrative. With parallel calls, child spans **can overlap**; their sum does not equal the parent span. Use real timelines to inspect the critical path, queues, retry counts, connection pool waits, and slow cancellations.
 
-Trong log/audit, ghi request ID/trace ID, action, policy version, effect/reason code, dependency name, `remaining_budget_ms` và thời gian dùng **ở mức an toàn**. Không log raw access token/refresh token, dữ liệu tài nguyên nhạy cảm hoặc nội dung policy bí mật. Các ID nhạy cảm cần được xử lý theo quy định dữ liệu.
+In logs/audits, record request ID/trace ID, action, policy version, effect/reason code, dependency name, `remaining_budget_ms`, and elapsed duration **safely**. Never log raw access tokens/refresh tokens, sensitive resource data, or confidential policy contents. Sensitive IDs must follow data-handling rules.
 
-## 9. Kiểm thử timeout budget và các trường hợp lỗi
+## 9. Testing timeout budgets and failure cases
 
-Không chỉ kiểm thử rằng một dependency chậm dẫn đến HTTP error. Cần chứng minh **không có hành động trái phép xảy ra trước hoặc sau khi đã hết deadline**.
+Do not merely test that a slow dependency produces an HTTP error. Prove **no unauthorized action occurs before or after the deadline expires**.
 
-| Tình huống test | Kỳ vọng |
+| Test scenario | Expected |
 | --- | --- |
-| Token hợp lệ, PIP/PDP nhanh | Quyền được đánh giá đúng, request hợp lệ hoàn tất trong budget |
-| Thiếu scope/role hoặc cross-tenant | `DENY` theo policy; không bị đổi thành `PERMIT` vì cần tối ưu |
-| PIP timeout trước khi trả membership | Không cho phép; PEP trả lỗi hoặc từ chối an toàn theo hợp đồng |
-| PDP timeout | Không dùng quyết định mặc định `ALLOW`; không thực hiện nghiệp vụ |
-| Deadline đã hết trước authorization | Không bắt đầu truy vấn PIP mới; trả lỗi an toàn |
-| Client hủy request trong lúc chờ PIP | Lan truyền cancellation tới adapter; dừng việc không còn cần thiết |
-| Retry PIP với ngân sách chỉ còn vài ms | Không retry vượt deadline, số attempt không vượt giới hạn |
-| Cache PERMIT đã cũ sau khi gỡ role | Không tiếp tục cấp quyền ngoài SLA thu hồi đã quy định |
-| Cache key thiếu tenant/action/resource | Test phải phát hiện việc tái sử dụng quyết định giữa các ngữ cảnh |
-| Dữ liệu thuộc tính thiếu hoặc sai kiểu | Không cấp quyền; lý do rõ ràng, không có side effect |
-| DB trả permission rồi treo khi ghi | Không lặp thao tác không idempotent vô hạn; xử lý trạng thái/transaction theo hợp đồng |
-| Lưu lượng tăng và connection pool cạn | Tỷ lệ timeout được báo động; không tự tắt authz để giải tỏa tải |
+| Valid token, fast PIP/PDP | Permissions evaluated accurately, valid request finishes within budget |
+| Missing scope/role or cross-tenant | Policy `DENY`; never flipped to `PERMIT` for optimization |
+| PIP times out before returning membership | Access denied; PEP returns error or safe denial per contract |
+| PDP timeout | Never defaults to `ALLOW`; zero business execution |
+| Deadline already expired before authz | No new PIP queries started; returns safe error |
+| Client cancels request while waiting on PIP | Cancellation propagates to adapters; stops unneeded work |
+| PIP retry with only a few ms left | No retry past deadline; attempts stay within cap |
+| Stale PERMIT cache after role removal | Stops granting access past defined revocation SLA |
+| Cache key missing tenant/action/resource | Tests catch cross-context decision reuse |
+| Missing or wrong-type attribute data | Access denied; clear reason, zero side effects |
+| DB grants permission then hangs on write | No infinite non-idempotent repeats; transaction/state handled per contract |
+| Traffic surge and connection pool exhaustion | Timeout rate alarms; authz never disabled to shed load |
 
-### 9.1. Ví dụ kiểm thử bằng đồng hồ giả
+### 9.1. Example test with fake clocks
 
-Đoạn pseudocode sử dụng Vitest để xác nhận authz không cấp quyền khi PIP không trả lời. Phần fixture có thể hiện thực bằng fake dependency **tôn trọng AbortSignal**; trong hệ thống thật cần thêm integration test với adapter/driver thực.
+The Vitest pseudocode confirms authz does not grant access when the PIP fails to reply. Fixtures can be implemented with fake dependencies that **honor AbortSignal**; real systems also need integration tests against real adapters/drivers.
 
 ~~~ts
 it("fails closed when membership lookup exceeds the deadline", async () => {
-  // Một fixture giả lập lookup không hoàn tất trước khi bị abort.
+  // Fixture simulating a lookup that never finishes before abort.
   const h = createAuthzHarness({
     membership: ({ signal }) => new Promise((_resolve, reject) => {
       signal.addEventListener(
@@ -417,78 +417,78 @@ it("fails closed when membership lookup exceeds the deadline", async () => {
 });
 ~~~
 
-Ví dụ trên tạo deadline rất ngắn để kiểm thử logic; test có thể cần **fake clock hoặc kiểm soát scheduler** để tránh phụ thuộc vào thời gian wall clock trên CI. Mỗi test phải dọn listener/timer và kiểm tra không có công việc nền tồn đọng. Để chứng minh lỗi thật không gây side effect, viết thêm integration test qua endpoint với DB và policy adapter thử nghiệm, không chỉ unit test một wrapper timer.
+This example uses a very short deadline to test logic; tests may need **fake clocks or scheduler control** to avoid CI wall-clock flakiness. Every test should clean up listeners/timers and ensure no dangling background work. To prove real faults cause zero side effects, add endpoint integration tests against test DBs and policy adapters rather than unit-testing a timer wrapper alone.
 
-### 9.2. Load test và chaos/fault injection
+### 9.2. Load tests and chaos/fault injection
 
-1. **Baseline:** đo p50/p95/p99 của request có quyền và bị từ chối, với hit/miss cache riêng.
-2. **Tăng tải:** tăng đồng thời và QPS có kiểm soát; quan sát queueing, connection pool, PDP/PIP latency và số timeout.
-3. **Chèn lỗi có chủ đích:** thêm chậm 30/60/120 ms ở PIP hoặc PDP, ngắt kết nối, trả 5xx, giả lập token/membership vừa bị thu hồi.
-4. **Kiểm tra hành vi:** request vượt budget không ghi dữ liệu ngoài quyền; retry không tăng vô hạn; circuit breaker không bypass policy.
-5. **Điều chỉnh:** chọn timeout và concurrency limit từ phân phối thực và rủi ro nghiệp vụ, rồi chạy lại đúng workload để so sánh.
+1. **Baseline:** measure p50/p95/p99 for permitted and denied requests, separating cache hits and misses.
+2. **Ramp load:** increase concurrency and QPS safely; watch queueing, connection pools, PDP/PIP latency, and timeouts.
+3. **Deliberate fault injection:** inject 30/60/120 ms delays in PIP or PDP, drop connections, return 5xx, simulate recently revoked tokens/memberships.
+4. **Verify behavior:** over-budget requests never write unauthorized data; retries never grow unbounded; circuit breakers never bypass policy.
+5. **Tune:** pick timeouts and concurrency limits from real distributions and business risk, then re-run the exact workload to compare.
 
-Các phép thử cần cách ly dữ liệu và phụ thuộc thử nghiệm; không dùng quyền admin production hay token thật. Khi khảo sát các endpoint nhạy cảm như thay role, export và xóa, ưu tiên bất biến an toàn hơn việc cố duy trì throughput bằng một quyết định quyền cũ.
+Isolate test data and dependencies; never use production admin credentials or real tokens. For sensitive endpoints like role changes, exports, and deletions, prioritize safety invariants over trying to sustain throughput with stale permission decisions.
 
-## 10. Các lỗi thiết kế timeout thường gặp
+## 10. Common timeout design mistakes
 
-**Lỗi 1 – đặt timeout độc lập 300 ms tại mọi service.** Nhiều tầng có thể chờ tuần tự, khiến một request mất nhiều giây. **Sửa:** dùng một deadline chung, mỗi lời gọi lấy `min(remaining, per-dependency cap)`.
+**Mistake 1 – setting an independent 300 ms timeout in every service.** Multiple layers can wait sequentially, stretching a single request to several seconds. **Fix:** use one shared deadline, capping each call at `min(remaining, per-dependency cap)`.
 
-**Lỗi 2 – hết thời gian thì mặc định cho phép.** PIP bị chậm và handler chạy business logic vì “không kịp kiểm tra”. **Sửa:** trạng thái `UNAVAILABLE/TIMEOUT` phải chặn side effect và được ghi nhận riêng.
+**Mistake 2 – defaulting to allow on timeout.** PIP is slow so the handler runs business logic because "it couldn't check in time." **Fix:** `UNAVAILABLE/TIMEOUT` must block side effects and be recorded separately.
 
-**Lỗi 3 – retry nhiều lớp.** Gateway retry API, API retry PDP và PDP retry PIP, làm bùng tải khi phụ thuộc lỗi. **Sửa:** chỉ rõ tầng sở hữu retry, giới hạn attempt và budget tổng.
+**Mistake 3 – multi-layer retries.** Gateway retries API, API retries PDP, and PDP retries PIP, multiplying traffic during outages. **Fix:** designate retry ownership, cap attempts, and enforce an overall retry budget.
 
-**Lỗi 4 – cache PERMIT không có ràng buộc ngữ cảnh.** Cùng subject nhưng khác tenant/resource bị dùng lại kết quả cũ. **Sửa:** cache key và invalidation theo tập thuộc tính ảnh hưởng đến quyền; kiểm thử thu hồi.
+**Mistake 4 – caching PERMIT without context bounds.** Same subject across different tenants/resources reuses old outcomes. **Fix:** key and invalidate caches by all permission-affecting attributes; test revocations.
 
-**Lỗi 5 – timeout Promise nhưng không hủy I/O.** HTTP response được trả nhanh hơn nhưng DB query và các kết nối vẫn chạy, gây cạn pool. **Sửa:** truyền cancellation xuống driver, đo tác vụ tiếp tục sau abort và giới hạn concurrency.
+**Mistake 5 – timing out a Promise without cancelling I/O.** HTTP responses return faster yet DB queries and connections keep running, exhausting pools. **Fix:** pass cancellation down to drivers, measure post-abort work, and bound concurrency.
 
-**Lỗi 6 – dùng mỗi p50 hoặc average.** Phần lớn request nhanh nhưng p99 quá chậm làm client timeout. **Sửa:** đo tail latency, queue, cache miss và đường găng cho từng loại request.
+**Mistake 6 – relying solely on p50 or averages.** Most requests are fast while a slow p99 times out clients. **Fix:** measure tail latency, queues, cache misses, and critical paths per request type.
 
-**Lỗi 7 – đánh đồng `403` và `503`.** Monitoring không phân biệt bị từ chối theo policy với timeout của dịch vụ cấp quyền. **Sửa:** tách effect/reason code; trả lỗi theo hợp đồng, nhưng mọi lỗi đều không cấp quyền.
+**Mistake 7 – conflating `403` and `503`.** Monitoring fails to distinguish policy denials from permission-service timeouts. **Fix:** separate effect/reason codes; map errors per contract while ensuring neither grants access.
 
-**Lỗi 8 – phản hồi 503 nhưng vẫn ghi dữ liệu.** Handler timeout ở ngoài nhưng một tác vụ ghi đã được enqueue. **Sửa:** kiểm tra deadline trước ghi, cancellation, transaction và cơ chế chống thao tác lặp khi retry.
+**Mistake 8 – returning 503 while still writing data.** Outer handler times out after a write was already enqueued. **Fix:** check deadlines before writes, propagate cancellation, use transactions, and guard against duplicate writes on retry.
 
-## 11. Bài thực hành: thiết kế budget cho API đa tenant
+## 11. Practice exercise: designing a budget for a multi-tenant API
 
-**Bài toán:** API đọc và cập nhật tài liệu có mục tiêu request latency **300 ms**. Token/session được xác minh ở server; policy cần subject, action, resource, tenant membership và context. Tenant A và B phải cách ly, editor chỉ sửa object mình sở hữu. Khi PIP/PDP không đáp ứng, hệ thống phải từ chối có kiểm soát.
+**Problem:** A document read/update API has a **300 ms** request latency target. Tokens/sessions are verified server-side; policies require subject, action, resource, tenant membership, and context. Tenants A and B must stay isolated, and editors may only edit objects they own. When PIP/PDP is unresponsive, the system must fail in a controlled manner.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ đường đi request từ gateway đến response, chỉ ra các bước cần có trước khi kết luận `PERMIT`.
-2. Dùng bảng budget ở mục 3 làm điểm bắt đầu; thay bằng số đo của hệ thống thử nghiệm và giải thích các bước nào chạy tuần tự/song song.
-3. Thêm `requestDeadline` và `authorizationDeadline` vào handler. Dùng thời gian còn lại trước mỗi PIP/PDP call và dừng khi không đủ budget.
-4. Cài đặt cancellation ở dependency adapter và giới hạn retry; chứng minh một request bị hủy không để lại quá nhiều truy vấn nền.
-5. Thiết kế cache membership hoặc policy decision nếu cần, nêu rõ key, TTL, invalidation và thời gian thu hồi quyền cam kết.
-6. Viết test cho PIP timeout, PDP timeout, client abort, role bị gỡ, cache miss và request có quyền trong giới hạn.
-7. Chạy load test có kiểm soát; ghi lại p50/p95/p99, timeout rate và số request bị từ chối do policy so với do dependency.
+1. Diagram the request path from gateway to response, marking every step required before concluding `PERMIT`.
+2. Start from the Section 3 budget table; substitute measurements from a test system and explain which steps run sequentially vs. in parallel.
+3. Add `requestDeadline` and `authorizationDeadline` to the handler. Compute remaining time before every PIP/PDP call and abort when budget is exhausted.
+4. Implement cancellation in dependency adapters and cap retries; prove a cancelled request leaves no runaway background queries.
+5. Design membership or policy decision caching if needed, specifying keys, TTLs, invalidation, and committed revocation propagation time.
+6. Write tests for PIP timeout, PDP timeout, client abort, removed role, cache miss, and valid requests within budget.
+7. Run a controlled load test; record p50/p95/p99, timeout rates, and counts of policy denials vs. dependency errors.
 
-**Câu hỏi tính nhanh:** Authorization còn 80 ms. Chuẩn hóa mất 10 ms, PIP resource và membership chạy song song lần lượt 31 ms và 39 ms, PDP 12 ms, audit đồng bộ 5 ms. Bỏ qua overhead khác, thời gian đường găng là:
+**Quick calculation:** Authorization has 80 ms left. Normalization takes 10 ms, parallel resource and membership PIP calls take 31 ms and 39 ms respectively, PDP takes 12 ms, and synchronous audit takes 5 ms. Ignoring other overhead, critical-path time is:
 
 ~~~text
 10 + max(31, 39) + 12 + 5 = 66 ms
-80 - 66 = 14 ms dự phòng
+80 - 66 = 14 ms reserve
 ~~~
 
-Nếu hai PIP bắt buộc chạy tuần tự, thời gian trở thành **10 + 31 + 39 + 12 + 5 = 97 ms** và vượt 80 ms. Hãy xem có thể gộp/truy vấn song song một cách **đúng nghiệp vụ**, giảm round trip hoặc tăng hiệu năng nguồn thuộc tính hay không; **không** loại bỏ điều kiện quyền để lấy đủ thời gian.
+If the two PIP calls had to run sequentially, time becomes **10 + 31 + 39 + 12 + 5 = 97 ms**, exceeding 80 ms. Investigate whether they can be combined or parallelized **safely per business rules**, reduce round trips, or speed up attribute sources; **never** drop permission checks just to make the budget fit.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Vì sao timeout của PIP không được trả về PERMIT?** Vì hệ thống chưa có đủ dữ liệu tin cậy để kết luận quyền. Timeout phải dẫn tới đường không cấp quyền.
+**1. Why must a PIP timeout never return PERMIT?** Because the system lacks trustworthy data to establish permission. Timeouts must take a non-permitting path.
 
-**2. Authz có budget 80 ms, nhưng deadline cha chỉ còn 25 ms; có được chờ đủ 80 ms không?** Không. Trần thực tế là phần thời gian còn lại của request, thường còn phải trừ phần dành cho xử lý/response.
+**2. Authz has an 80 ms budget, yet parent deadline only has 25 ms left; may it wait the full 80 ms?** No. The real ceiling is the request's remaining time, minus any margin needed for processing/response.
 
-**3. Hai PIP chạy song song lần lượt 30 ms và 45 ms; có cộng thành 75 ms không?** Không, nếu thực sự độc lập và cùng khởi chạy, phần truy vấn trên đường găng gần 45 ms cộng overhead.
+**3. Two parallel PIP calls take 30 ms and 45 ms; do they add up to 75 ms?** No—if truly independent and launched together, critical-path query time is roughly 45 ms plus overhead.
 
-**4. Quyết định PERMIT vừa được cache nhưng role admin bị gỡ; request sau có thể dùng nó không?** Chỉ khi hợp đồng bảo mật chấp nhận độ trễ thu hồi đó và cache có kiểm soát version/TTL/invalidation. Với hành động nhạy cảm cần tính tươi mới cao, không được dùng cache cũ như một fallback mặc định.
+**4. A PERMIT decision was just cached, then the admin role was revoked; can the next request reuse it?** Only if the security contract accepts that revocation delay and the cache enforces versioning/TTL/invalidation. Sensitive actions needing high freshness must never default to stale cache fallbacks.
 
-**5. Tại sao cần phân biệt timeout với policy DENY trong metric?** Vì nguyên nhân và cách khắc phục khác nhau: sai/thiếu quyền khác với dependency quá tải; cả hai đều phải ngăn thao tác trái phép.
+**5. Why distinguish timeouts from policy DENYs in metrics?** Root causes and fixes differ: missing/insufficient permissions vs. overloaded dependencies; both must prevent unauthorized operations.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-Timeout budget đặt **giới hạn thời gian có phối hợp** cho toàn bộ request và đặc biệt cho đường xác minh quyền. Một thiết kế đúng phải lan truyền deadline, đo thời gian còn lại, giới hạn lời gọi phụ thuộc/retry, hủy công việc không cần thiết và giữ kiểm tra **RBAC, ABAC, object-level, tenant** ở phía server. Khi không có quyết định phân quyền đáng tin vì lỗi hoặc timeout, PEP phải **không cho phép thực hiện nghiệp vụ**. Mọi cải thiện hiệu năng bằng cache, song song hóa, circuit breaker và bulkhead chỉ có giá trị khi các bất biến bảo mật và cam kết thu hồi quyền tiếp tục được giữ.
+A timeout budget imposes **coordinated time bounds** across the entire request and especially along the permission verification path. A proper design propagates deadlines, tracks remaining time, bounds dependency calls/retries, cancels unneeded work, and keeps **RBAC, ABAC, object-level, and tenant** checks server-side. Whenever a trustworthy authorization decision is unavailable due to errors or timeouts, the PEP must **prevent business execution**. Every performance gain via caching, parallelism, circuit breakers, and bulkheads holds value only as long as security invariants and revocation commitments remain intact.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — kiểm tra quyền phía server và mặc định từ chối.
-- [gRPC — Deadlines](https://grpc.io/docs/guides/deadlines/) — deadline và cơ chế lan truyền thời gian còn lại qua lời gọi dịch vụ.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/) — quan sát đường xử lý và latency của lời gọi phụ thuộc.
-- [Node.js — AbortSignal](https://nodejs.org/api/globals.html#class-abortsignal) — tín hiệu hủy và timeout trong các API hỗ trợ.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — server-side permission checks and default deny.
+- [gRPC — Deadlines](https://grpc.io/docs/guides/deadlines/) — deadlines and propagating remaining time across service calls.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/) — observing execution paths and dependency latencies.
+- [Node.js — AbortSignal](https://nodejs.org/api/globals.html#class-abortsignal) — cancellation and timeout signals in supported APIs.

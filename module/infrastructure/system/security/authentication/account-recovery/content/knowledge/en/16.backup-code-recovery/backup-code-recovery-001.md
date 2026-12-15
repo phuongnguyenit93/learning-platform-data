@@ -1,342 +1,342 @@
-# Backup code purpose: Mục đích của mã dự phòng
+# Backup code purpose: Purpose of backup codes
 
-## 1. Mã dự phòng giải quyết tình huống nào?
+## 1. What scenario do backup codes solve?
 
-Mã dự phòng, thường gọi là *backup code* hoặc *recovery code*, là bí mật được cấp trước để người dùng có một đường tiếp tục truy cập hoặc khôi phục tài khoản khi phương thức xác thực thông thường không còn sử dụng được.
+A backup code, commonly called a *backup code* or *recovery code*, is a pre-issued secret that gives a user a path to continue accessing or recovering an account when their regular authentication method is no longer usable.
 
-Ví dụ, Lan vẫn nhớ mật khẩu nhưng mất điện thoại chứa ứng dụng tạo mã TOTP. Nếu hệ thống cứ yêu cầu mã trên điện thoại đã mất, Lan bị kẹt. Một mã dự phòng đã lưu từ trước có thể được dùng trong bước thay thế phù hợp, theo chính sách của dịch vụ.
+For example, Lan still remembers her password but loses the phone containing her TOTP generator app. If the system keeps demanding a code from the lost phone, Lan is stuck. A previously saved backup code can be used in the appropriate fallback step, according to the service's policy.
 
-Điểm cốt lõi là **chuẩn bị một bằng chứng dự phòng trước sự cố**, thay vì tìm cách bỏ kiểm tra danh tính sau sự cố.
+The core idea is **preparing a backup proof before an incident occurs**, rather than trying to bypass identity verification after an incident.
 
-Mã dự phòng thường có các đặc điểm:
+Backup codes typically have the following characteristics:
 
-- Được hệ thống cấp cho một tài khoản cụ thể.
-- Có giá trị bí mật khó đoán.
-- Được người dùng cất giữ để dùng khi cần.
-- Mỗi mã chỉ được chấp nhận thành công một lần.
-- Có thể bị thu hồi khi cấp bộ mới hoặc khi phát hiện rủi ro.
-- Chỉ mở quyền mà chính sách xác thực hoặc khôi phục cho phép.
+- Issued by the system for a specific account.
+- Have a hard-to-guess secret value.
+- Stored by the user for use when needed.
+- Each code is accepted successfully only once.
+- Can be revoked when a new set is issued or when risk is detected.
+- Only unlock permissions permitted by the authentication or recovery policy.
 
-Trong bài này, “mã dự phòng” chỉ loại mã đã cấp trước và được lưu giữ. Nó khác với mã khôi phục mới gửi qua email hoặc SMS sau khi người dùng bắt đầu một yêu cầu.
+In this lesson, "backup code" refers to a pre-issued code that is saved and retained. It differs from a new recovery code sent via email or SMS after the user initiates a request.
 
-NIST phân biệt *saved recovery codes* với *issued recovery codes* trong các phương thức khôi phục tài khoản. Xem [NIST SP 800-63B-4, Account Recovery Methods](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery-methods).
+NIST distinguishes *saved recovery codes* from *issued recovery codes* among account recovery methods. See [NIST SP 800-63B-4, Account Recovery Methods](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery-methods).
 
-## 2. Mục đích chính: có đường dự phòng mà vẫn kiểm soát quyền truy cập
+## 2. Primary purpose: providing a fallback path while maintaining access control
 
-### Tránh phụ thuộc vào một thiết bị duy nhất
+### Avoiding dependence on a single device
 
-Một thiết bị có thể bị mất, hỏng, hết pin, bị xóa dữ liệu hoặc không sử dụng được vào thời điểm cần đăng nhập. Nếu mọi đường xác thực đều phụ thuộc thiết bị đó, khả năng bảo vệ tài khoản sẽ đi kèm nguy cơ tự khóa người dùng hợp lệ.
+A device can be lost, damaged, out of battery, wiped, or unusable at the time login is needed. If every authentication path depends on that device, account protection comes with the risk of locking out the legitimate user.
 
-Mã dự phòng tạo một đường có thể tách khỏi thiết bị chính. Người dùng không cần lấy mã từ authenticator đã mất hoặc chờ nhận SMS trên số không còn kiểm soát.
+Backup codes create a path that can be separated from the primary device. The user does not need to retrieve a code from a lost authenticator or wait to receive SMS on a number they no longer control.
 
-Tuy nhiên, nếu bản mã duy nhất nằm trong chính điện thoại vừa mất, lợi ích dự phòng gần như không còn.
+However, if the only copy of the codes is stored on the very phone that was just lost, the backup benefit is virtually gone.
 
-### Giảm nhu cầu xử lý ngoại lệ thiếu căn cứ
+### Reducing the need for ad-hoc exception handling
 
-Khi không có phương thức đã chuẩn bị, người dùng có thể phải liên hệ hỗ trợ. Nhân viên hỗ trợ dễ bị đặt vào tình huống phải quyết định dựa trên lời khai, thông tin công khai hoặc áp lực “mở tài khoản ngay”.
+When no prepared method exists, the user may have to contact support. Support staff can easily be put in a position where they must make decisions based on verbal claims, public information, or pressure to "unlock the account immediately."
 
-Mã dự phòng cung cấp một bằng chứng mà hệ thống đã gắn với tài khoản từ trước. Nó không loại bỏ mọi yêu cầu xác minh khác, nhưng giúp giảm sự phụ thuộc vào quyết định tùy ý.
+Backup codes provide proof that the system bound to the account beforehand. They do not eliminate all other verification requirements, but they help reduce reliance on arbitrary decisions.
 
-OWASP nêu mã khôi phục dùng một lần được cấp khi thiết lập MFA là một phương án giúp xử lý mất yếu tố xác thực, đồng thời nhấn mạnh đường khôi phục phải được đánh giá để không tạo cơ hội chiếm đoạt. Xem [OWASP Multifactor Authentication Cheat Sheet, Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
+OWASP lists one-time recovery codes issued during MFA setup as an option for handling the loss of an authentication factor, while emphasizing that recovery paths must be evaluated so they do not create opportunities for account takeover. See [OWASP Multifactor Authentication Cheat Sheet, Resetting MFA](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#resetting-mfa).
 
-### Duy trì kiểm soát khi đổi phương thức
+### Maintaining control when replacing methods
 
-Mã dự phòng có thể hỗ trợ một bước đăng nhập dự phòng hoặc cấp quyền giới hạn để người dùng thiết lập lại phương thức xác thực. Mục tiêu sau cùng là đưa tài khoản trở lại trạng thái có phương thức chính hoạt động được.
+A backup code can support a fallback sign-in step or grant limited privileges so the user can re-establish their authentication method. The ultimate goal is to return the account to a state with an active primary method.
 
-Không nên biến mã dự phòng thành lý do tắt MFA vĩnh viễn hoặc cho phép thay mọi thông tin bảo mật mà không xét mục đích.
+Backup codes should not be turned into an excuse to permanently disable MFA or allow changing all security details without considering intent and purpose.
 
-## 3. Phân biệt mã dự phòng với những bí mật khác
+## 3. Distinguishing backup codes from other secrets
 
-| Thành phần | Cách có được | Vai trò chính | Điểm khác mã dự phòng |
+| Component | How it is obtained | Primary role | Difference from a backup code |
 | --- | --- | --- | --- |
-| Mật khẩu | Người dùng tạo hoặc được cấp theo chính sách | Xác thực trong luồng thường ngày | Thường được dùng nhiều lần cho tới khi thay |
-| Mã TOTP | Authenticator tính từ seed và thời gian | Cung cấp mã trong bước xác thực tương ứng | Người dùng cần còn phương thức tạo mã |
-| Mã SMS hoặc email cấp theo yêu cầu | Máy chủ gửi khi bắt đầu một thao tác | Xác minh quyền nhận thông tin tại kênh đó | Phụ thuộc việc nhận được thông điệp vào thời điểm sử dụng |
-| Mã dự phòng đã lưu | Được cấp trước và được cất giữ | Đường thay thế khi phương thức thông thường không khả dụng | Không cần nhận mã mới để có giá trị đã lưu |
-| Seed của authenticator | Được cấp khi thiết lập ứng dụng OTP | Tạo ra nhiều mã OTP theo thời gian hoặc bộ đếm | Là bí mật lâu dài, không phải một mã tiêu thụ sau một lần dùng |
-| Passkey | Được tạo và đăng ký qua cơ chế khóa công khai | Xác thực bằng credential của thiết bị hoặc hệ sinh thái hỗ trợ | Không phải một chuỗi mã để nhập thay thế tùy ý |
-| Liên kết đặt lại mật khẩu | Được cấp cho một yêu cầu cụ thể | Cho phép đặt mật khẩu mới trong phạm vi được cấp | Không tự thay thế mọi yêu cầu MFA |
-| Session hoặc refresh token | Được cấp sau một sự kiện xác thực hoặc ủy quyền | Duy trì quyền truy cập | Không phải bản mã dự phòng mà người dùng được hướng dẫn cất giữ |
+| Password | Created by the user or issued by policy | Authentication in the daily flow | Usually reused multiple times until changed |
+| TOTP code | Computed by the authenticator from seed and time | Provides a code in the corresponding authentication step | User still needs the code-generating method |
+| On-demand SMS or email code | Sent by the server when an operation begins | Verifies ability to receive messages at that channel | Depends on receiving the message at the time of use |
+| Saved backup code | Pre-issued and stored | Fallback path when the regular method is unavailable | Does not require receiving a new code to obtain the stored value |
+| Authenticator seed | Issued when setting up an OTP app | Generates multiple OTP codes based on time or counter | A long-lived secret, not a code consumed after a single use |
+| Passkey | Created and registered via a public-key mechanism | Authenticates using a credential on a supported device or ecosystem | Not a code string to type in as an arbitrary substitute |
+| Password reset link | Issued for a specific request | Allows setting a new password within the granted scope | Does not automatically replace all MFA requirements |
+| Session or refresh token | Issued after an authentication or authorization event | Maintains access | Not a backup code set that the user is instructed to store |
 
-Một bộ mã dự phòng cũng không phải bản sao lưu dữ liệu tài khoản. Nó không chứa tệp, lịch sử giao dịch hay cấu hình cần khôi phục.
+A set of backup codes is also not an account data backup. It does not contain files, transaction history, or configurations to restore.
 
-Đặc biệt, mã dự phòng không phục hồi khóa riêng của passkey đã mất. Nếu đủ điều kiện, luồng khôi phục có thể cho đăng ký một phương thức mới; đó là một hành động được cấp quyền, không phải giải mã để lấy lại khóa cũ.
+In particular, a backup code does not recover the private key of a lost passkey. If eligible, the recovery flow may allow registering a new method; that is an authorized action, not decryption to retrieve the old key.
 
-## 4. Khi nào mã dự phòng hữu ích?
+## 4. When are backup codes useful?
 
-| Tình huống | Vai trò có thể có của mã dự phòng | Điều cần kiểm tra thêm |
+| Scenario | Possible role of a backup code | Additional checks needed |
 | --- | --- | --- |
-| Nhớ mật khẩu nhưng mất ứng dụng TOTP | Thay bước chứng minh mà authenticator không còn cung cấp được | Chính sách có chấp nhận mã trong bước đó không? |
-| Hỏng điện thoại hoặc khóa bảo mật chính | Dùng đường dự phòng đã chuẩn bị | Có phương thức khác còn dùng được và phù hợp hơn không? |
-| Không nhận được SMS | Tránh phụ thuộc vào giao nhận tại thời điểm đó | Mã có được cấp cho tài khoản và mục đích tương ứng không? |
-| Quên mật khẩu và mất MFA | Cung cấp một phần bằng chứng khôi phục | Một mã có đủ không, hay cần thêm bằng chứng? |
-| Mất passkey trên một thiết bị | Có thể hỗ trợ quy trình đăng ký phương thức mới | Có passkey khác còn sử dụng được không? |
-| Mất cả phương thức chính lẫn mã dự phòng | Không còn đường này để sử dụng | Cần đi theo phương thức khôi phục khác được cho phép |
-| Nghi ngờ có người đã sao chép bộ mã | Bộ mã có thể đã mất tính bí mật | Cần thu hồi, cấp lại và đánh giá ảnh hưởng |
+| Remembers password but lost TOTP app | Replaces the proof step that the authenticator can no longer provide | Does policy accept a backup code in that step? |
+| Primary phone or security key is broken | Uses the prepared fallback path | Is another usable and more suitable method available? |
+| Unable to receive SMS | Avoids depending on delivery at that moment | Was the code issued for the corresponding account and purpose? |
+| Forgot password and lost MFA | Provides part of the recovery proof | Is one code sufficient, or is additional proof required? |
+| Lost passkey on one device | May support the workflow to register a new method | Is another passkey still usable? |
+| Lost both primary method and backup codes | This path is no longer available | Must follow another permitted recovery method |
+| Suspected that someone copied the code set | The code set may have lost confidentiality | Must revoke, reissue, and assess impact |
 
-Một ví dụ thực tế là GitHub mô tả recovery codes như các mã dùng một lần để hỗ trợ khi không truy cập được phương thức 2FA, đồng thời hướng dẫn lưu giữ an toàn. Xem [GitHub Docs, About the recovery codes file](https://docs.github.com/en/authentication/securing-your-account-with-two-factor-authentication-2fa/configuring-two-factor-authentication-recovery-methods#about-the-recovery-codes-file).
+A practical example is GitHub, which describes recovery codes as one-time codes to assist when 2FA methods cannot be accessed, while providing instructions for safe storage. See [GitHub Docs, About the recovery codes file](https://docs.github.com/en/authentication/securing-your-account-with-two-factor-authentication-2fa/configuring-two-factor-authentication-recovery-methods#about-the-recovery-codes-file).
 
-Đây là ví dụ sản phẩm, không phải cam kết rằng mọi dịch vụ đều cho mã dự phòng cùng quyền hoặc cùng cách sử dụng.
+This is a product example, not a guarantee that every service grants backup codes the same privileges or usage flow.
 
-### Không dùng mã dự phòng để giải quyết sai vấn đề
+### Do not use backup codes to solve the wrong problem
 
-Nếu chỉ tạm thời không thấy điện thoại nhưng vẫn có một phương thức mạnh khác, người dùng có thể chọn phương thức đó theo giao diện của dịch vụ. Không nhất thiết tiêu thụ mã dự phòng trong mọi tình huống bất tiện.
+If a phone is only temporarily out of sight while another strong method is still available, the user can choose that method through the service's interface. There is no need to consume a backup code for every minor inconvenience.
 
-Nếu người dùng muốn khôi phục dữ liệu đã xóa, mã dự phòng không giải quyết được vấn đề đó.
+If a user wants to restore deleted data, backup codes do not solve that problem.
 
-Nếu người dùng muốn truy cập tài khoản của người khác hoặc một tài khoản quản trị chung, mã dự phòng cá nhân không thay thế quy trình phân quyền, bàn giao hoặc quản lý tài khoản khẩn cấp của tổ chức.
+If someone wants to access another person's account or a shared administrative account, personal backup codes do not replace an organization's delegation, handover, or break-glass account management procedures.
 
-## 5. Một mã đúng chứng minh điều gì?
+## 5. What does a valid code prove?
 
-Một mã hợp lệ cho thấy người yêu cầu biết một bí mật dự phòng đã được cấp cho tài khoản và vẫn được hệ thống chấp nhận. Nó không tự chứng minh danh tính ngoài đời, ý định của người dùng hoặc mức độ an toàn của thiết bị đang sử dụng.
+A valid code shows that the requester knows a backup secret that was issued to the account and is still accepted by the system. It does not by itself prove real-world identity, user intent, or the security posture of the device being used.
 
-Bởi vậy, cần phân biệt:
+Therefore, it is necessary to distinguish:
 
-- **Mã đúng:** dữ liệu nhập khớp một mã còn hợp lệ.
-- **Đủ bằng chứng:** các điều kiện của hành động hiện tại đã được đáp ứng.
-- **Được cấp quyền:** hệ thống đã cho phép một hành động cụ thể trong một ngữ cảnh xác định.
+- **Valid code:** the submitted input matches a still-valid code.
+- **Sufficient proof:** the requirements for the current action have been met.
+- **Authorized:** the system has permitted a specific action within a defined context.
 
-Ba kết quả này không phải lúc nào cũng xuất hiện cùng lúc.
+These three outcomes do not always occur together.
 
-Ví dụ, một dịch vụ có thể chấp nhận mật khẩu cộng mã dự phòng để hoàn tất bước đăng nhập thay cho TOTP. Một dịch vụ khác có thể chỉ dùng mã dự phòng để tiếp tục luồng thay authenticator, rồi yêu cầu kiểm tra bổ sung.
+For example, one service might accept a password plus a backup code to complete a sign-in step in place of TOTP. Another service might only use a backup code to continue an authenticator-replacement flow, then require additional verification.
 
-Trong bài toán khôi phục, có thể mô tả như sau:
+In account recovery, this can be modeled as:
 
 ~~~text
-Bằng chứng đã có
-    + Mã dự phòng hợp lệ
-    + Kiểm tra chính sách của hành động
-    = Quyết định tiếp tục, yêu cầu thêm bằng chứng hoặc từ chối
+Existing proof
+    + Valid backup code
+    + Action policy check
+    = Decision to proceed, require more proof, or deny
 ~~~
 
-Không suy luận rằng một mã dự phòng bất kỳ luôn đủ để đặt lại mật khẩu, xóa MFA, thay email và thu hồi mọi passkey trong cùng một lần.
+Do not assume that any backup code is always sufficient to reset a password, remove MFA, change an email, and revoke all passkeys in a single action.
 
-### Nhiều mã trong một bộ không mặc nhiên là nhiều yếu tố độc lập
+### Multiple codes in one set are not automatically independent factors
 
-Nếu người dùng nhập hai mã từ cùng một tờ giấy, hệ thống đã nhận hai giá trị bí mật. Điều đó không tự biến thành hai yếu tố độc lập hoặc hai phương thức khôi phục có rủi ro tách biệt.
+If a user enters two codes from the same sheet of paper, the system has received two secret values. That does not automatically turn them into two independent factors or two recovery methods with isolated risk.
 
-Nếu cả bộ mã đã bị sao chép, người giữ bản sao có thể biết nhiều mã cùng lúc. Việc xác định đủ bằng chứng cần dựa trên chính sách, không chỉ dựa vào số ô nhập đã hoàn thành.
+If the entire code set was copied, the holder of the copy may know multiple codes at once. Determining sufficient proof must be based on policy, not merely on the number of input boxes filled.
 
-## 6. Mã dự phòng phải được chuẩn bị trước khi mất quyền truy cập
+## 6. Backup codes must be prepared before losing access
 
-Một vòng đời minh họa gồm:
+An illustrative lifecycle includes:
 
-1. Người dùng đã đáp ứng yêu cầu để thiết lập hoặc quản lý phương thức bảo mật.
-2. Hệ thống cấp một mã hoặc một bộ mã dự phòng.
-3. Người dùng lưu ở nơi phù hợp và biết cách tìm lại.
-4. Khi cần, người dùng chọn đúng đường sử dụng mã.
-5. Máy chủ kiểm tra và tiêu thụ mã được chấp nhận.
-6. Người dùng hoàn tất bước được phép, khôi phục phương thức chính và bổ sung phương án dự phòng.
+1. The user meets the requirements to set up or manage security methods.
+2. The system issues a backup code or a set of backup codes.
+3. The user stores them in an appropriate place and knows how to retrieve them.
+4. When needed, the user chooses the right flow to use a code.
+5. The server verifies and consumes the accepted code.
+6. The user completes the permitted step, restores their primary method, and replenishes fallback options.
 
-Giá trị của mã dự phòng nằm ở giai đoạn chuẩn bị. Một API cho phép người chưa xác minh tải bộ mã chỉ bằng tên đăng nhập sẽ phá hỏng chính mục đích bảo vệ tài khoản.
+The value of backup codes lies in the preparation stage. An API that allows an unverified caller to download a code set using only a username defeats the entire purpose of account protection.
 
-### Vì sao cần bí mật ngẫu nhiên đủ mạnh?
+### Why is a sufficiently strong random secret required?
 
-Mã dự phòng có thể nằm trong thời gian dài trước khi được sử dụng. Nếu dễ đoán hoặc được suy ra từ thông tin cá nhân, người tấn công có thể tìm được đường vào mà không cần kiểm soát thiết bị chính.
+Backup codes can sit unused for a long time before being needed. If they are easy to guess or derived from personal information, an attacker can gain entry without controlling the primary device.
 
-Độ mạnh phụ thuộc phần bí mật thực sự được sinh, không phụ thuộc số dấu gạch nối hoặc cách in đẹp. Chia nhóm ký tự giúp đọc và nhập; nó không làm tăng tính ngẫu nhiên.
+Strength depends on the actual secret portion generated, not on the number of hyphens or pretty formatting. Grouping characters aids reading and entry; it does not increase randomness.
 
-NIST yêu cầu saved recovery code có ít nhất 64 bit từ bộ sinh ngẫu nhiên được chấp thuận, lưu ở dạng băm, giới hạn thử và vô hiệu hóa sau khi dùng; hướng dẫn cũng yêu cầu cấp mã thay thế sau sử dụng. Tham khảo [NIST SP 800-63B-4, Saved Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b.html#saved-recovery-codes). Đây là yêu cầu trong phạm vi hướng dẫn đó; thiết kế dịch vụ vẫn cần xem xét toàn bộ chính sách liên quan.
+NIST requires saved recovery codes to have at least 64 bits from an approved random number generator, be stored in hashed form, be rate-limited against attempts, and be invalidated after use; the guidance also requires issuing a replacement code after use. See [NIST SP 800-63B-4, Saved Recovery Codes](https://pages.nist.gov/800-63-4/sp800-63b.html#saved-recovery-codes). This is a requirement within the scope of that guideline; service design still needs to consider all applicable policies.
 
-Đối với bài học này, điều cần nhớ là mã phải khó đoán và được quản lý như một bí mật xác thực, thay vì một số tham chiếu hỗ trợ khách hàng.
+For this lesson, the key takeaway is that codes must be hard to guess and managed as authentication secrets rather than customer-support reference numbers.
 
-### Hiệu lực không giống OTP ngắn hạn
+### Validity is unlike short-lived OTPs
 
-Mã dự phòng đã lưu không cần đổi liên tục như TOTP. Nó có thể còn hiệu lực cho tới khi được dùng, bị thu hồi, bị thay thế hoặc hết hạn nếu chính sách có đặt thời hạn.
+Saved backup codes do not need to rotate continuously like TOTP. They can remain valid until used, revoked, replaced, or expired if policy defines an expiration period.
 
-Do đó, không được mặc định một mã đã cũ là an toàn để đăng công khai. Nếu chưa bị vô hiệu hóa, bản lưu nhiều tháng trước vẫn có thể mang giá trị xác thực.
+Accordingly, an old code must never be assumed safe to post publicly. If not invalidated, a copy saved months ago can still carry authentication value.
 
-Một mô hình trạng thái đơn giản:
+A simple state model:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> UNUSED: Cấp mã
-    UNUSED --> USED: Xác minh và tiêu thụ thành công
-    UNUSED --> REVOKED: Thu hồi hoặc thay bộ mã
-    UNUSED --> EXPIRED: Hết hạn nếu chính sách có quy định
+    [*] --> UNUSED: Issue code
+    UNUSED --> USED: Verified and consumed successfully
+    UNUSED --> REVOKED: Revoked or code set replaced
+    UNUSED --> EXPIRED: Expired if policy specifies
     USED --> [*]
     REVOKED --> [*]
     EXPIRED --> [*]
 ~~~
 
-Các tên trạng thái là minh họa cho mô hình dữ liệu. Mã đã dùng không được tự trở lại UNUSED chỉ vì người dùng đóng trình duyệt.
+State names illustrate the data model. A used code must never revert to UNUSED simply because the user closes the browser.
 
-## 7. Lưu giữ để còn sử dụng được khi sự cố xảy ra
+## 7. Storing codes so they remain usable during an incident
 
-Mã dự phòng vừa cần bí mật, vừa cần có thể lấy ra lúc phương thức chính hỏng. Chỉ đáp ứng một trong hai yêu cầu là chưa đủ.
+Backup codes must be both secret and retrievable when the primary method fails. Satisfying only one of these requirements is not enough.
 
-| Cách lưu | Điểm cần đánh giá |
+| Storage method | Points to evaluate |
 | --- | --- |
-| Bản in ở nơi có kiểm soát | Có chống người khác đọc và có thể tìm lại khi cần không? |
-| Trình quản lý mật khẩu đáng tin cậy | Có truy cập được nếu mất điện thoại chính không? |
-| Tệp được bảo vệ trên phương tiện khác | Ai có thể đọc và người dùng có biết vị trí, cách mở không? |
-| Chỉ chụp màn hình trên điện thoại chính | Có thể mất cùng thiết bị đang cần khôi phục |
-| Chỉ lưu trong chính tài khoản đang bảo vệ | Có nguy cơ phải đăng nhập tài khoản mới đọc được mã |
-| Gửi cho người khác qua kênh trò chuyện | Tạo thêm người và bản sao có thể sử dụng bí mật |
+| Printed copy in a controlled location | Is it protected from others reading it and retrievable when needed? |
+| Trusted password manager | Can it be accessed if the primary phone is lost? |
+| Protected file on another medium | Who can read it, and does the user know its location and how to open it? |
+| Screenshot only on the primary phone | May be lost along with the very device needing recovery |
+| Saved only inside the account being protected | Risk of needing to sign in to the account just to read the codes |
+| Sent to someone else over a chat channel | Creates additional people and copies who can use the secret |
 
-“Lưu ở nơi khác” không nhất thiết chỉ là dùng thiết bị vật lý khác. Cần xét **chuỗi phụ thuộc thực tế**.
+"Stored elsewhere" does not necessarily mean just using another physical device. The **actual dependency chain** must be examined.
 
-Ví dụ, mã nằm trong kho được mã hóa trên máy tính khác vẫn không giúp được nếu khóa mở kho chỉ có trên điện thoại đã mất. Ngược lại, một trình quản lý mật khẩu có cách truy cập độc lập và được bảo vệ phù hợp có thể là lựa chọn khả dụng.
+For example, codes kept in an encrypted vault on another computer still cannot help if the key to unlock the vault resides only on the lost phone. Conversely, a password manager with an independent access path and appropriate protection can be a viable choice.
 
-Nếu mật khẩu và mã dự phòng cùng nằm trong một nơi, việc nơi đó bị xâm phạm có thể làm lộ cả hai. Cần hiểu ảnh hưởng này khi quyết định cách lưu, thay vì mặc định mọi dữ liệu lưu cùng chỗ đều tạo ra bằng chứng độc lập.
+If both the password and backup codes reside in the same location, compromising that location can expose both. This impact should be understood when deciding how to store them, rather than assuming all data stored together constitutes independent proof.
 
-### Hướng dẫn người dùng cần cụ thể
+### User instructions need to be specific
 
-Một hướng dẫn có thể ghi:
+Instructions might state:
 
-> Đây là mã dùng khi bạn không sử dụng được phương thức xác thực thông thường. Mỗi mã chỉ dùng một lần. Lưu ở nơi an toàn mà bạn vẫn truy cập được nếu mất thiết bị chính. Không gửi mã cho người khác.
+> Use these codes when you cannot use your regular authentication method. Each code can only be used once. Store them in a safe place you can still access if you lose your primary device. Do not share them with anyone.
 
-Người dùng cần biết mã thuộc dịch vụ hoặc tài khoản nào, nhưng bản lưu không nên gom thêm mật khẩu và dữ liệu cá nhân không cần thiết.
+Users need to know which service or account the codes belong to, but the saved copy should not bundle unnecessary passwords and personal data.
 
-Không yêu cầu người dùng đăng một mã thật vào biểu mẫu khảo sát hoặc gửi cả bộ mã cho hỗ trợ để chứng minh đã lưu.
+Do not ask users to enter a real code into a survey form or send their entire code set to support to prove they saved it.
 
-## 8. Một lần sử dụng phải dẫn tới một kết quả được kiểm soát
+## 8. A single use must lead to a controlled outcome
 
-Luồng dưới đây minh họa dịch vụ cho phép dùng mã dự phòng trong một bước xác minh. Bằng chứng ban đầu có thể khác nhau tùy chính sách.
+The flow below illustrates a service allowing backup code usage in a verification step. Initial proof may vary depending on policy.
 
 ~~~mermaid
 flowchart TD
-    A[Bắt đầu đăng nhập hoặc khôi phục] --> B[Bằng chứng ban đầu theo chính sách]
-    B --> C[Chọn sử dụng mã dự phòng]
-    C --> D[Nhập một mã chưa dùng]
-    D --> E[Máy chủ kiểm tra mã, tài khoản và ngữ cảnh]
-    E --> F{Mã còn hợp lệ?}
-    F -- Không --> G[Phản hồi phù hợp và giới hạn thử]
-    F -- Có --> H[Tiêu thụ mã và ghi bằng chứng nguyên tử]
-    H --> I{Đã đủ điều kiện hành động?}
-    I -- Chưa --> J[Thực hiện bước xác minh bổ sung]
-    I -- Đủ --> K[Cấp quyền hoặc session đúng phạm vi]
-    J --> L[Hoàn tất chính sách]
+    A[Start sign-in or recovery] --> B[Initial proof per policy]
+    B --> C[Choose to use backup code]
+    C --> D[Enter an unused code]
+    D --> E[Server checks code, account, and context]
+    E --> F{Code still valid?}
+    F -- No --> G[Appropriate response and attempt limit]
+    F -- Yes --> H[Consume code and record proof atomically]
+    H --> I{Action conditions met?}
+    I -- Not yet --> J[Perform additional verification step]
+    I -- Sufficient --> K[Grant properly scoped privilege or session]
+    J --> L[Complete policy requirements]
     L --> K
-    K --> M[Khôi phục phương thức chính và rà soát bảo mật]
+    K --> M[Restore primary method and review security]
 ~~~
 
-### Dùng một lần phải do máy chủ thực thi
+### Single-use must be enforced by the server
 
-Ẩn một mã trên giao diện hoặc để người dùng tự gạch mã trên giấy không đủ. Hai bản sao của tờ giấy vẫn chứa cùng giá trị.
+Hiding a code in the UI or letting the user cross it off on paper is not enough. Two copies of the same sheet still contain the same value.
 
-Khi mã được chấp nhận, máy chủ phải cập nhật trạng thái để cùng mã không được chấp nhận lần nữa. Nếu hai yêu cầu tới đồng thời, chúng không được cùng đọc “chưa dùng” rồi cùng thành công.
+Once a code is accepted, the server must update its state so the same code is never accepted again. If two requests arrive concurrently, they must not both read "unused" and both succeed.
 
-Ở mức trách nhiệm, có thể mô tả:
+At the responsibility level, this can be described as:
 
 ~~~text
-Khi chấp nhận một mã dự phòng:
-    kiểm tra mã thuộc đúng tài khoản và còn hiệu lực
-    trong một cập nhật nguyên tử:
-        tiêu thụ mã nếu vẫn chưa dùng
-        ghi bằng chứng vào đúng luồng
-        ghi kết quả cần thiết để tiếp tục theo chính sách
-    chỉ cho bước tiếp theo dựa trên kết quả đã lưu
+When accepting a backup code:
+    verify the code belongs to the right account and is still valid
+    within an atomic update:
+        consume the code if still unused
+        record proof in the right flow
+        record the outcome needed to proceed per policy
+    allow the next step only based on the saved outcome
 ~~~
 
-Đoạn mô tả không thay thế việc thiết kế giao dịch cụ thể. Nó cho thấy tiêu thụ mã và ghi nhận bằng chứng không được tách rời theo cách có thể tạo hai lần chấp nhận.
+This description does not replace concrete transaction design. It shows that code consumption and proof recording must not be separated in a way that could allow double acceptance.
 
-Nếu mạng bị ngắt sau khi mã đã được tiêu thụ, có thể cho người dùng kiểm tra lại trạng thái bằng phiên đã liên kết. Không tự bật lại mã cũ chỉ để giải quyết việc phản hồi bị mất.
+If the network drops after a code has been consumed, the user can be allowed to recheck the status via the bound session. Never re-enable an old code just to work around a lost response.
 
-### Giới hạn thử và phạm vi quyền
+### Attempt limits and privilege scope
 
-Hệ thống cần hạn chế thử sai theo các phạm vi phù hợp, chẳng hạn tài khoản, luồng và nguồn yêu cầu. Không chỉ vô hiệu hóa nút trên trình duyệt.
+The system must rate-limit guessing across appropriate scopes, such as account, flow, and request source. Do not rely solely on disabling a button in the browser.
 
-Thông báo lỗi ở điểm vào công khai không nên cho biết chi tiết tài khoản có tồn tại, bộ mã có bao nhiêu mã hay giá trị vừa nhập đã từng được dùng. Chi tiết cần thiết có thể chỉ dành cho xử lý nội bộ và người đã được phép xem.
+Error messages at public entry points should not disclose whether an account exists, how many codes are in a set, or whether the entered value was previously used. Necessary details may be reserved for internal processing and authorized viewers.
 
-Sau khi đủ điều kiện, quyền có thể là hoàn thành một bước đăng nhập hoặc cho phép thay một authenticator cụ thể. Không cần cấp toàn bộ quyền tài khoản chỉ để người dùng có thể bắt đầu sửa phương thức xác thực.
+Once conditions are met, the granted privilege might be completing a sign-in step or allowing replacement of a specific authenticator. There is no need to grant full account privileges just so the user can start fixing their authentication method.
 
-## 9. Giới hạn bảo vệ: dùng một lần vẫn có thể bị đánh cắp
+## 9. Protection limits: single-use codes can still be stolen
 
-Mã dự phòng không bị phụ thuộc vào việc nhận SMS tại thời điểm dùng, nhưng có những rủi ro riêng.
+Backup codes do not depend on receiving SMS at the time of use, but they carry their own risks.
 
-### Người khác có thể dùng trước chủ tài khoản
+### Someone else can use a code before the account owner
 
-Nếu đối tượng khác chụp được bộ mã, một mã chưa dùng có thể trở thành bằng chứng cho họ. Cơ chế dùng một lần ngăn lần sử dụng sau; nó không phân biệt ai là người dùng mã đầu tiên.
+If another party photographs or captures the code set, an unused code can serve as proof for them. Single-use enforcement prevents subsequent uses; it does not distinguish who used the code first.
 
-Vì vậy, phát hiện hoặc nghi ngờ lộ mã là căn cứ để thu hồi và đánh giá ảnh hưởng. Không chờ tới khi có một mã bị dùng mới xử lý.
+Therefore, discovering or suspecting code exposure is grounds for revoking the set and assessing impact. Do not wait until a code is actually used before acting.
 
-### Mã có thể bị lấy qua phishing
+### Codes can be captured via phishing
 
-Một trang giả có thể yêu cầu người dùng nhập mã dự phòng rồi dùng mã đó trong luồng thật. Chuỗi mã người dùng nhập không tự được ràng buộc mật mã với tên miền như một cơ chế xác thực chống phishing thích hợp.
+A fake site can prompt a user to enter a backup code and immediately replay that code in the real flow. A code string typed by the user is not cryptographically bound to the domain like a proper phishing-resistant authentication mechanism.
 
-Cảnh báo và giao diện rõ ràng giúp giảm nhầm lẫn, nhưng không thay đổi bản chất bí mật có thể sao chép.
+Warnings and clear UI reduce confusion, but they do not change the nature of a copyable secret.
 
-Dịch vụ nên hướng dẫn nhập mã trên trang chính thức của hành động đã chủ động bắt đầu, không đọc mã cho người tự xưng là nhân viên hỗ trợ.
+Services should instruct users to enter codes only on the official page of an action they initiated themselves, and never to read codes aloud to someone claiming to be support staff.
 
-### Để lộ cả bộ làm mất nhiều cơ hội dự phòng
+### Exposing the entire set loses multiple fallback opportunities
 
-Trong luồng sử dụng, chỉ nên yêu cầu giá trị cần thiết, thường là một mã theo chính sách. Không thu cả bộ để “kiểm tra nhanh”.
+During normal use, only the required value should be requested—typically one code per policy. Never collect the entire set for a "quick check."
 
-Nếu kẻ tấn công có toàn bộ bản lưu, việc mỗi mã chỉ dùng một lần không ngăn họ sử dụng các mã khác chưa bị thu hồi.
+If an attacker obtains the entire saved copy, single-use enforcement per code does not stop them from using the remaining unrevoked codes.
 
-### Mã dự phòng không khắc phục thiết bị đang bị kiểm soát
+### Backup codes do not fix a compromised device
 
-Nếu máy tính đang có phần mềm độc hại hoặc trình duyệt bị can thiệp, nhập mã dự phòng có thể làm lộ thêm bí mật và tạo quyền truy cập cho đối tượng khác.
+If a computer has malware or a tampered browser, entering a backup code can leak additional secrets and grant access to someone else.
 
-Khi nghi thiết bị không còn tin cậy, cần xử lý ngữ cảnh sử dụng và lựa chọn thiết bị phù hợp. Tiêu thụ thêm nhiều mã trên cùng thiết bị không tự giải quyết sự cố.
+When a device is suspected to be untrusted, the usage context and choice of device must be addressed. Consuming more codes on the same compromised device will not solve the incident.
 
-## 10. Sau khi dùng, mục tiêu là phục hồi trạng thái bảo mật bền vững
+## 10. After use, the goal is restoring a sustainable security posture
 
-Sử dụng mã dự phòng là bước chuyển tiếp. Sau đó, người dùng và hệ thống cần xem xét nguyên nhân khiến phương thức chính không dùng được.
+Using a backup code is a transitional step. Afterward, the user and system need to examine why the primary method was unavailable.
 
-### Phương thức chính chỉ tạm thời không khả dụng
+### Primary method only temporarily unavailable
 
-Nếu điện thoại chỉ hết pin và không có dấu hiệu mất kiểm soát, người dùng có thể tiếp tục dùng phương thức chính khi khả dụng. Mã dự phòng đã tiêu thụ vẫn không được dùng lại.
+If the phone simply ran out of battery and there is no sign of loss of control, the user can resume using the primary method once it is available. The consumed backup code must still remain unusable.
 
-### Thiết bị hoặc bí mật xác thực đã mất
+### Lost device or authentication secret
 
-Nếu điện thoại chứa TOTP bị đánh cắp, có thể cần thay seed và thu hồi liên kết cũ theo quy trình được cấp quyền. Nếu mất khóa bảo mật hoặc passkey trên một thiết bị, cần quản lý đúng credential bị ảnh hưởng và thiết lập phương thức mới khi đủ điều kiện.
+If a phone containing TOTP was stolen, it may be necessary to rotate the seed and revoke the old binding through an authorized workflow. If a security key or passkey on a device was lost, the affected credential must be managed properly and a new method set up when eligible.
 
-Việc dùng mã dự phòng không tự thực hiện các bước này.
+Using a backup code does not automatically perform these steps.
 
-### Session cũ cần được đánh giá riêng
+### Existing sessions must be evaluated separately
 
-Thu hồi authenticator hoặc tiêu thụ mã không nhất thiết chấm dứt session đã tồn tại. Nếu sự cố liên quan thiết bị bị mất hoặc nghi chiếm đoạt, cần áp dụng chính sách đối với session, refresh token và thiết bị đã ghi nhớ.
+Revoking an authenticator or consuming a code does not necessarily terminate existing sessions. If the incident involves a lost or suspected-compromised device, policies must be applied to active sessions, refresh tokens, and remembered devices.
 
-Tương tự, một quyền khôi phục giới hạn không tự chuyển thành session đầy đủ chỉ vì người dùng đã tới trang cuối của giao diện.
+Likewise, a limited recovery privilege does not automatically turn into a full session just because the user reached the final page of the UI.
 
-### Duy trì phương án dự phòng còn dùng được
+### Maintaining usable fallback options
 
-Sau khôi phục, cần cho người dùng biết có phải bổ sung mã hoặc cấp bộ mới không. Khi còn rất ít mã, dịch vụ có thể nhắc chuẩn bị tiếp trong ngữ cảnh đã được xác minh.
+After recovery, the user should be informed whether they need to replenish codes or issue a new set. When very few codes remain, the service can remind them to prepare replacements within a verified context.
 
-Không hiển thị nguyên bộ mã còn lại ở nơi không có kiểm soát chỉ để thuận tiện đếm số lượng.
+Do not display the entire remaining code set in an uncontrolled location merely for convenience when counting them.
 
-Một thông báo về việc mã dự phòng vừa được dùng hoặc bộ mã vừa được thay có thể hỗ trợ phát hiện lạm dụng. Thông báo không chứa chính mã đó và cần gửi qua kênh phù hợp với tình huống.
+A notification that a backup code was just used or that the code set was replaced can help detect abuse. The notification must not contain the code itself and should be sent via a channel appropriate to the situation.
 
-## 11. Cấp lại bộ mã khác với xem lại hoặc dùng lại mã cũ
+## 11. Reissuing a code set differs from viewing or reusing old codes
 
-Trong một thiết kế lưu mã bằng bản biểu diễn một chiều, máy chủ kiểm tra giá trị người dùng gửi mà không cần giữ bản rõ để đọc lại. Nếu người dùng mất bản lưu, có thể cần cấp mã mới sau khi đáp ứng yêu cầu bảo mật, thay vì tìm cách khôi phục giá trị cũ từ bản băm.
+In a design that stores codes using a one-way representation, the server verifies submitted values without keeping plaintext to read back later. If the user loses their saved copy, a new set may need to be issued after meeting security requirements, rather than attempting to recover old values from a hash.
 
-Chính sách phát bộ mới phải nói rõ ảnh hưởng:
+The policy for issuing a new set must clearly state the impact:
 
-| Thao tác | Câu hỏi cần được trả lời |
+| Operation | Question that must be answered |
 | --- | --- |
-| Cấp bộ mới | Toàn bộ mã cũ còn chưa dùng có bị vô hiệu hóa không? |
-| Bổ sung một mã thay thế | Mã nào còn giữ hiệu lực và người dùng phân biệt được ra sao? |
-| Thu hồi vì lộ bí mật | Có vô hiệu hóa mọi mã trong bộ bị ảnh hưởng không? |
-| Mất quyền truy cập trước khi lưu bộ mới | Có đường tiếp tục nào đã được kiểm soát không? |
+| Issuing a new set | Are all remaining unused old codes invalidated? |
+| Replenishing a single replacement code | Which codes remain valid, and how can the user tell them apart? |
+| Revocation due to secret exposure | Are all codes in the affected set invalidated? |
+| Losing access before saving the new set | Is there an already-controlled continuation path? |
 
-Một chính sách dễ hiểu là phát bộ mới và thu hồi bộ cũ. Nếu chọn cách này, việc thay trạng thái cần nhất quán và người dùng phải biết bản in cũ không còn dùng được.
+An easy-to-understand policy is issuing a new set and revoking the old set. If this approach is chosen, the state transition must be consistent and the user must know that old printed copies are no longer valid.
 
-Không chỉ thêm mã mới rồi để các bộ cũ tồn tại vô thời hạn ngoài ý muốn. Ngược lại, không hủy bộ đang dùng trước khi quyết định thiết kế đã giải quyết rủi ro người dùng bỏ dở thao tác cấp lại.
+Do not simply add new codes and leave old sets active indefinitely by accident. Conversely, do not destroy the active set before the design addresses the risk of the user abandoning the reissuance flow midway.
 
-Quyền phát mã mới cũng là quyền nhạy cảm. Một người chiếm được session không nên mặc nhiên có thể tạo bộ mã cho mình mà không qua kiểm tra phù hợp với hành động.
+The permission to issue new codes is itself sensitive. Someone who hijacks a session should not automatically be able to generate a code set for themselves without passing checks appropriate for the action.
 
-Các sản phẩm có thể có chính sách hiển thị, tải lại và lưu trữ khác nhau. Điều cần đánh giá là cách bảo vệ bản rõ, quyền truy cập và vòng đời hiệu lực, thay vì suy rằng mọi chức năng tên “recovery codes” đều giống nhau.
+Products may have different display, re-download, and storage policies. What matters is evaluating plaintext protection, access control, and validity lifecycle, rather than assuming every feature named "recovery codes" behaves identically.
 
-## 12. Tình huống tổng hợp
+## 12. End-to-end scenario
 
-Lan đã bật MFA, lưu mã dự phòng ở nơi có thể truy cập độc lập và sau đó mất điện thoại. Cô vẫn nhớ mật khẩu.
+Lan enabled MFA, stored her backup codes in an independently accessible place, and later lost her phone. She still remembers her password.
 
-Trong một chính sách minh họa:
+In an illustrative policy:
 
-1. Lan truy cập trang chính thức và hoàn thành bước mật khẩu.
-2. Lan chọn sử dụng mã dự phòng.
-3. Hệ thống chấp nhận một mã chưa dùng, tiêu thụ mã và hoàn tất bước được phép.
-4. Vì điện thoại bị mất, Lan thực hiện quy trình thay authenticator hoặc đăng ký phương thức mới phù hợp.
-5. Hệ thống xử lý credential và session bị ảnh hưởng theo tình huống.
-6. Lan chuẩn bị lại phương án dự phòng và cất bản lưu theo chính sách mới.
+1. Lan goes to the official site and completes the password step.
+2. Lan chooses to use a backup code.
+3. The system accepts an unused code, consumes it, and completes the permitted step.
+4. Because her phone is lost, Lan goes through the workflow to replace her authenticator or register an appropriate new method.
+5. The system handles the affected credentials and sessions according to the situation.
+6. Lan prepares her fallback option again and stores the new copy according to the new policy.
 
-Nếu Lan cũng quên mật khẩu, bước 1 không thể được coi là đã hoàn thành. Mã dự phòng khi đó có thể là một bằng chứng trong luồng khôi phục khác; hệ thống phải quyết định cần thêm gì.
+If Lan also forgot her password, step 1 cannot be treated as completed. The backup code may then serve as one piece of proof in a different recovery flow; the system must decide what else is required.
 
-Nếu Lan chưa từng lưu mã, không có thao tác an toàn nào biến một tên đăng nhập công khai thành bộ mã đã cấp trước. Cô cần dùng phương thức khác còn hợp lệ hoặc quy trình hỗ trợ được thiết kế.
+If Lan never saved her codes, no safe operation turns a public username into a previously issued code set. She must use another still-valid method or a designed support workflow.
 
-Nếu Lan nghi bộ mã đã bị chụp lại, ưu tiên là xử lý nguy cơ lộ bí mật. Dùng một mã rồi giữ nguyên các mã còn lại mà không đánh giá rủi ro có thể để đường truy cập cho người khác.
+If Lan suspects her code set was photographed, the priority is addressing the exposure risk. Using one code and leaving the remaining codes active without a risk assessment can leave an access path open for someone else.
 
-**Mục đích của mã dự phòng là giúp người dùng đã chuẩn bị trước vượt qua sự cố của phương thức xác thực chính, trong giới hạn quyền được thiết kế.** Để đạt mục đích đó, mã phải còn bí mật, còn lấy ra được khi cần, chỉ được chấp nhận một lần và dẫn tới bước khôi phục phù hợp.
+**The purpose of backup codes is to help a prepared user overcome a failure of their primary authentication method within designed privilege boundaries.** To achieve that purpose, codes must stay secret, remain retrievable when needed, be accepted only once, and lead to an appropriate recovery step.

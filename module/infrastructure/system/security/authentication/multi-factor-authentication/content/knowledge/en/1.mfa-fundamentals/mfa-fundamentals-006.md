@@ -1,598 +1,597 @@
-# Vì sao mật khẩu bị lộ, bị dùng lại và bị dò khiến cần có MFA
+# Why Exposed, Reused, and Guessed Passwords Make MFA Necessary
 
-> **Chương:** Nền tảng xác thực đa yếu tố  
-> **Phạm vi:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — hiểu bản chất xác thực đa yếu tố (Multi-Factor Authentication, MFA) và các yếu tố liên quan. Đây là kiến thức **bảo mật chung** áp dụng cho tài khoản cá nhân, dịch vụ trực tuyến, hệ thống doanh nghiệp và hoạt động số; **không gắn với một ngôn ngữ lập trình hay nền tảng công nghệ cụ thể**.
+> **Chapter:** Multi-Factor Authentication Fundamentals  
+> **Scope:** `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` — understanding the nature of Multi-Factor Authentication (MFA) and related factors. This is **general security** knowledge applicable to personal accounts, online services, enterprise systems, and digital operations; **not tied to any specific programming language or technology platform**.
 
-## 1. Vấn đề cốt lõi: một mật khẩu đúng chưa chứng minh đúng người
+## 1. The Core Problem: A Correct Password Does Not Prove the Right Person
 
-Hãy xét tình huống: An dùng một địa chỉ email để đăng nhập vào cửa hàng trực tuyến, diễn đàn và ứng dụng làm việc. Mật khẩu ở ba nơi giống nhau. Một diễn đàn bị xâm nhập; dữ liệu xác thực bị lấy cắp. Sau một thời gian, kẻ tấn công biết được cặp email–mật khẩu của An và thử đăng nhập vào ứng dụng làm việc.
+Consider this scenario: An uses one email address to sign in to an online store, a forum, and a work application. The password is the same across all three. The forum is breached; authentication data is stolen. Sometime later, an attacker obtains An's email–password pair and tries signing in to the work application.
 
-Ở hệ thống **chỉ có mật khẩu**, nếu cặp thông tin ấy còn hợp lệ và không có kiểm soát khác chặn lại, kẻ tấn công có thể đăng nhập dù **không phải An**. Máy chủ chỉ xác minh rằng người gửi biết một bí mật; nó không biết bí mật đó đã bị lộ hoặc đang bị người khác sử dụng.
+In a **password-only** system, if that credential pair remains valid and no other control intervenes, the attacker can sign in despite **not being An**. The server only verifies that the sender knows a secret; it does not know whether that secret has leaked or is being used by someone else.
 
-Nếu hệ thống yêu cầu thêm một yếu tố xác thực **độc lập**, ví dụ sử dụng khóa bảo mật hoặc passkey gắn với người dùng, việc biết mật khẩu **không còn đủ** để hoàn tất lần đăng nhập. Đây là động lực quan trọng của MFA.
+If the system additionally requires an **independent** authentication factor—for example, using a security key or passkey bound to the user—knowing the password **is no longer enough** to complete sign-in. This is a primary motivation for MFA.
 
-Tuy nhiên, MFA không phải lá chắn tuyệt đối: loại MFA được chọn, cách đăng ký/khôi phục, cách quản lý phiên và hành vi người dùng sẽ quyết định mức độ bảo vệ thực tế.
+However, MFA is not an absolute shield: the chosen MFA type, enrollment/recovery workflows, session management, and user behavior determine actual protection levels.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích các con đường mật khẩu bị lộ mà không nhất thiết do chủ tài khoản cố tình tiết lộ.
-2. Phân biệt **lộ mật khẩu**, **dùng lại mật khẩu**, **đoán/dò mật khẩu**, **credential stuffing** và **password spraying**.
-3. Hiểu vì sao một yếu tố “người dùng biết” không còn đủ khi kẻ tấn công cũng biết nó.
-4. Phân biệt những loại yếu tố xác thực và nhận diện tình huống nhiều bước nhưng **không thực sự đa yếu tố**.
-5. Nêu tác dụng của MFA đối với mật khẩu bị lộ và giới hạn của từng phương thức.
-6. Giải thích vì sao khóa bảo mật/passkey chuẩn FIDO2/WebAuthn có khả năng chống phishing tốt hơn OTP nhập tay.
-7. Đề xuất biện pháp bảo vệ nhiều lớp: mật khẩu riêng biệt, trình quản lý mật khẩu, rate limiting, MFA, quản lý phiên và khôi phục tài khoản an toàn.
-8. Phân tích tình huống bị tấn công và lập quy trình xử lý khi nghi ngờ thông tin đăng nhập bị lộ.
+1. Explain the pathways through which passwords are exposed without the account owner necessarily disclosing them intentionally.
+2. Distinguish **password exposure**, **password reuse**, **password guessing/cracking**, **credential stuffing**, and **password spraying**.
+3. Understand why a "something you know" factor is insufficient once an attacker knows it too.
+4. Distinguish authentication factor categories and recognize multi-step flows that are **not truly multi-factor**.
+5. Describe the effect of MFA against exposed passwords and the limits of each method.
+6. Explain why FIDO2/WebAuthn security keys/passkeys provide stronger phishing resistance than manually entered OTPs.
+7. Propose layered defenses: unique passwords, password managers, rate limiting, MFA, session management, and secure account recovery.
+8. Analyze attack scenarios and establish incident response steps when credential compromise is suspected.
 
-## 2. Những khái niệm phải tách biệt
+## 2. Concepts That Must Be Kept Separate
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 |---|---|---|
-| **Định danh (identification)** | Người dùng tự khai mình là ai? | Nhập email/tên tài khoản |
-| **Xác thực (authentication)** | Có bằng chứng đủ tin cậy rằng họ là chủ thể đã khai không? | Mật khẩu, authenticator, passkey |
-| **Phân quyền (authorization)** | Sau khi xác thực, chủ thể được làm gì? | Chỉ được xem hồ sơ, không được đổi quyền quản trị |
-| **Phiên đăng nhập (session)** | Sau lần xác thực, hệ thống ghi nhớ truy cập bằng cách nào? | Session cookie/token có thời hạn |
-| **Yếu tố xác thực (factor)** | Bằng chứng thuộc nhóm nào? | Biết, sở hữu, đặc điểm sinh trắc |
-| **MFA** | Có phối hợp ít nhất hai **loại yếu tố khác nhau** không? | Mật khẩu + OTP từ ứng dụng xác thực |
+| **Identification** | Who does the user claim to be? | Entering email/username |
+| **Authentication** | Is there reliable evidence they are the claimed subject? | Password, authenticator, passkey |
+| **Authorization** | After authentication, what is the subject allowed to do? | Allowed only to view records, not change admin rights |
+| **Session** | After authentication, how does the system remember access? | Time-bounded session cookie/token |
+| **Authentication factor** | Which category does the evidence belong to? | Knowledge, possession, biometric traits |
+| **MFA** | Does it combine at least two **different factor types**? | Password + OTP from authenticator app |
 
-Một tài khoản có thể có **mật khẩu rất mạnh** nhưng vẫn bị xâm nhập nếu mật khẩu bị đánh cắp. Một tài khoản có **MFA** nhưng vẫn chịu rủi ro nếu quy trình khôi phục cho phép vượt qua yếu tố thứ hai quá dễ, hoặc kẻ tấn công đã chiếm được phiên đăng nhập hợp lệ.
+An account can have a **very strong password** yet still be compromised if that password is stolen. An account can have **MFA** yet remain at risk if the recovery flow lets someone bypass the second factor too easily, or if an attacker hijacks an already-valid session.
 
-### 2.1. Đâu là bằng chứng, đâu chỉ là thông tin nhận dạng?
+### 2.1. What Is Evidence vs. Merely Identifying Information?
 
-Email, username, mã nhân viên và số điện thoại thường là **định danh**, không phải bí mật có thể bảo vệ tài khoản. Không nên coi việc biết địa chỉ email của người dùng là một yếu tố xác thực.
+Email addresses, usernames, employee IDs, and phone numbers are typically **identifiers**, not secrets capable of protecting an account. Knowing a user's email address should not be treated as an authentication factor.
 
-Câu hỏi bảo mật kiểu “Tên trường tiểu học của bạn là gì?” cũng chỉ là dạng **thông tin người dùng biết**; nhiều câu trả lời có thể đoán hoặc tìm qua mạng xã hội. Nó không trở thành yếu tố sở hữu hoặc sinh trắc chỉ vì được hỏi ở bước thứ hai.
+Security questions such as "What was the name of your elementary school?" are likewise just **something the user knows**; many answers can be guessed or found on social media. They do not become possession or biometric factors simply by being asked in a second step.
 
-### 2.2. “Hai bước” chưa chắc là “hai yếu tố”
+### 2.2. "Two Steps" Are Not Necessarily "Two Factors"
 
-- Nhập **mật khẩu + PIN khác**: cả hai đều thuộc nhóm *thứ người dùng biết*; không phải MFA thực sự chỉ vì có hai ô nhập.
-- Nhập **mật khẩu rồi trả lời câu hỏi bảo mật**: vẫn là hai bí mật thuộc cùng nhóm.
-- Nhập **mật khẩu + mã TOTP từ một ứng dụng xác thực riêng**: thường là hai loại yếu tố khác nhau, nếu hệ thống triển khai và bảo vệ authenticator phù hợp.
-- Sử dụng **khóa bảo mật FIDO2 với thao tác chạm/PIN hoặc xác minh sinh trắc cục bộ**: có thể là authenticator đa yếu tố theo cách thiết kế; không nhất thiết phải hiện hai trang nhập liệu.
-- **Passkey** có thể cho trải nghiệm không cần mật khẩu nhưng vẫn cung cấp cơ chế xác thực mạnh bằng khóa mật mã và xác minh người dùng tại thiết bị.
+- Entering **password + another PIN**: both belong to *something you know*; not true MFA simply for having two input boxes.
+- Entering **password then answering a security question**: still two secrets in the same category.
+- Entering **password + TOTP code from a separate authenticator app**: usually two different factor categories, if the system deploys and protects the authenticator properly.
+- Using a **FIDO2 security key with touch/PIN or local biometric verification**: can be a multi-factor authenticator by design; does not require showing two entry pages.
+- **Passkeys** can deliver a passwordless experience while still providing strong authentication via cryptographic keys and on-device user verification.
 
-Đếm số màn hình hoặc số mã đã nhập **không phải** cách xác định MFA. Cần xét **loại bằng chứng và tính độc lập** của chúng.
+Counting screens or entered codes **is not** how MFA is determined. One must evaluate **the category of evidence and its independence**.
 
-## 3. Con đường thứ nhất: mật khẩu bị lộ
+## 3. First Pathway: Exposed Passwords
 
-Mật khẩu là bí mật dạng **có thể sao chép**. Khi nó đã xuất hiện ở nơi không được phép, người khác có thể nhập chính chuỗi ấy tại hệ thống đăng nhập mà không cần sở hữu thiết bị hoặc danh tính thật.
+Passwords are **copyable** secrets. Once a password appears where it should not, anyone else can type that exact string into the login system without possessing the real device or identity.
 
-### 3.1. Lừa đảo giả mạo (phishing)
+### 3.1. Phishing
 
-Kẻ tấn công dựng trang đăng nhập trông giống dịch vụ thật hoặc gửi tin nhắn giả danh bộ phận hỗ trợ. Người dùng tưởng đang xác thực cho dịch vụ quen thuộc và nhập mật khẩu. Thông tin được chuyển tới kẻ tấn công.
+Attackers build login pages mimicking the legitimate service or send messages impersonating support. Users believe they are authenticating to a familiar service and enter their passwords. The credentials are sent to the attacker.
 
-Những dấu hiệu thường thấy:
+Common signs:
 
-- Email báo “tài khoản sẽ bị khóa trong 10 phút” và thúc ép hành động.
-- Trang web có tên miền **gần giống** tên miền chính thức.
-- Tin nhắn yêu cầu “xác minh tài khoản” bằng liên kết không khởi phát từ ứng dụng gốc.
-- Người gọi tự xưng nhân viên hỗ trợ và đề nghị đọc mật khẩu hoặc mã xác thực.
+- Emails warning "your account will be locked in 10 minutes" and pressuring urgent action.
+- Websites with domain names **very similar** to the official domain.
+- Messages asking to "verify your account" via links not originating from the official app.
+- Callers claiming to be support staff asking users to read out passwords or verification codes.
 
-Không có quy tắc đơn giản rằng trang có HTTPS là thật: kẻ tấn công cũng có thể bật TLS cho tên miền giả. Hãy dùng địa chỉ đã lưu, ứng dụng chính thức hoặc kênh hỗ trợ được xác minh độc lập.
+There is no simple rule that a site with HTTPS is real: attackers can enable TLS on fake domains too. Use bookmarked addresses, official apps, or independently verified support channels.
 
-### 3.2. Dịch vụ lưu trữ thông tin đăng nhập bị xâm nhập
+### 3.2. Breached Credential-Storing Services
 
-Một dịch vụ có thể bị khai thác và làm lộ cơ sở dữ liệu tài khoản. Dữ liệu bị lộ có thể gồm địa chỉ email, tên người dùng và:
+A service can be exploited and leak its account database. Leaked data may include email addresses, usernames, and:
 
-- Mật khẩu **bản rõ** nếu dịch vụ xử lý cực kỳ yếu.
-- Mật khẩu được mã hóa theo cách không phù hợp hoặc khóa giải mã cũng bị lộ.
-- **Password hash**: không phải mật khẩu bản rõ, nhưng kẻ tấn công có thể thử đoán ngoại tuyến để tìm chuỗi khớp.
+- **Plaintext passwords** if the service's handling is extraordinarily weak.
+- Passwords encrypted improperly or whose decryption key also leaked.
+- **Password hashes**: not plaintext passwords, yet attackers can guess offline to find matching strings.
 
-**Hash không đồng nghĩa mật khẩu đã bị giải mã.** Dịch vụ được thiết kế đúng sẽ dùng hàm băm mật khẩu chuyên dụng, có salt riêng và thông số chi phí đủ cao. Điều này giúp làm chậm việc đoán ngoại tuyến. Nhưng mật khẩu yếu hoặc được dùng lại vẫn tạo nguy cơ khi dữ liệu xác thực bị lấy cắp.
+**A hash does not mean the password has been decrypted.** Properly designed services use dedicated password-hashing functions with unique salts and high enough cost parameters. This slows offline guessing. Still, weak or reused passwords create risk when authentication data is stolen.
 
-### 3.3. Phần mềm độc hại và thiết bị bị chiếm quyền
+### 3.3. Malware and Compromised Devices
 
-Một chương trình đánh cắp thông tin (*infostealer*) có thể thu dữ liệu trình duyệt, clipboard, thông tin phiên hoặc thông tin người dùng nhập. Một máy bị kiểm soát từ xa cũng có thể làm mất lợi thế của nhiều phương thức MFA, đặc biệt khi kẻ tấn công chiếm được phiên đã xác thực.
+An *infostealer* program can harvest browser data, clipboards, session info, or typed credentials. A remotely controlled machine can also nullify advantages of many MFA methods, especially when attackers hijack an authenticated session.
 
-Vì vậy, bảo vệ thiết bị, cập nhật phần mềm và chống phần mềm độc hại **bổ trợ** cho MFA chứ không được thay thế bởi MFA.
+Hence, device protection, software patching, and anti-malware **complement** MFA rather than being replaced by it.
 
-### 3.4. Rò rỉ trong nội bộ và quy trình vận hành
+### 3.4. Internal Leaks and Operational Workflows
 
-Mật khẩu có thể vô tình xuất hiện trong:
+Passwords can inadvertently appear in:
 
-- File tài liệu, bảng tính hoặc ghi chú chia sẻ rộng.
-- Ảnh chụp màn hình, lịch sử chat/ticket hỗ trợ.
-- File sao lưu, log ứng dụng, thông điệp chẩn đoán.
-- Email có mật khẩu khởi tạo hoặc đường dẫn đổi mật khẩu thiếu an toàn.
-- Thiết bị dùng chung, trình duyệt/tiện ích mở rộng không đáng tin.
+- Broadly shared documents, spreadsheets, or notes.
+- Screenshots, chat histories/support tickets.
+- Backups, application logs, diagnostic messages.
+- Emails containing initial passwords or insecure password-change links.
+- Shared devices, untrusted browsers/extensions.
 
-Thực hành đúng là **không thu hoặc ghi mật khẩu khi không cần thiết**, dùng cơ chế quản lý bí mật phù hợp và hạn chế quyền truy cập tới dữ liệu xác thực.
+Proper practice is **never collecting or logging passwords unnecessarily**, using appropriate secrets management, and restricting access to authentication data.
 
-### 3.5. Nhìn trộm, ghi chép và kỹ thuật xã hội
+### 3.5. Shoulder Surfing, Writing Down, and Social Engineering
 
-Mật khẩu có thể bị quan sát lúc nhập, bị chụp qua camera hoặc bị lừa tiết lộ qua cuộc gọi. Kẻ tấn công không cần vượt qua hệ thống mã hóa nếu có thể khiến chính người dùng chia sẻ bí mật.
+Passwords can be observed while typed, captured on camera, or solicited via phone calls. Attackers do not need to defeat encryption if they can get users themselves to share the secret.
 
-**Kết luận của nhóm rủi ro này:** việc yêu cầu người dùng “đặt mật khẩu mạnh” là cần thiết nhưng không đủ; mật khẩu mạnh vẫn có thể **bị đánh cắp nguyên vẹn**.
+**Conclusion for this risk group:** telling users to "pick a strong password" is necessary yet insufficient; strong passwords can still be **stolen intact**.
 
-## 4. Con đường thứ hai: dùng lại mật khẩu tạo hiệu ứng dây chuyền
+## 4. Second Pathway: Password Reuse Creates Domino Effects
 
-### 4.1. Tái sử dụng mật khẩu là gì?
+### 4.1. What Is Password Reuse?
 
-Người dùng có thể dùng **cùng một chuỗi mật khẩu** cho nhiều tài khoản. Khi một dịch vụ kém an toàn bị lộ, cùng chuỗi đó có thể mở tài khoản ở một dịch vụ quan trọng hơn.
+Users may use the **same password string** across multiple accounts. When a less-secure service suffers a breach, that same string can open an account on a far more critical service.
 
-Biến thể gần giống như `Company2025!`, `Company2026!` cũng rủi ro vì mẫu cấu trúc dễ suy ra, đặc biệt khi kẻ tấn công đã biết một biến thể.
+Close variations such as `Company2025!`, `Company2026!` are also risky because patterns are easy to deduce, especially once an attacker already knows one variant.
 
-Ví dụ:
+Example:
 
-| Dịch vụ | Mức độ quan trọng | Mật khẩu người dùng chọn |
+| Service | Criticality | Password Chosen by User |
 |---|---|---|
-| Diễn đàn cũ | Thấp | `MauXanh-Example-01` |
-| Email chính | Cao | `MauXanh-Example-01` |
-| Dịch vụ thanh toán | Rất cao | `MauXanh-Example-01` |
+| Old forum | Low | `MauXanh-Example-01` |
+| Primary email | High | `MauXanh-Example-01` |
+| Payment service | Very high | `MauXanh-Example-01` |
 
-Chuỗi trên là **giá trị giả chỉ để giải thích**, không phải gợi ý đặt mật khẩu. Nếu một nơi bị lộ, tài khoản email và thanh toán cùng bị đặt vào rủi ro. Email đặc biệt quan trọng vì thường là kênh nhận thông báo và khôi phục các tài khoản khác.
+The string above is a **dummy illustrative value**, not a password suggestion. If one place leaks, both email and payment accounts are placed at risk. Email is particularly critical because it often receives alerts and resets other accounts.
 
-### 4.2. Credential stuffing: thử lại cặp thông tin đã bị lộ
+### 4.2. Credential Stuffing: Replaying Leaked Credential Pairs
 
-**Credential stuffing** là kiểu tấn công tự động thử các **cặp username/email + password có sẵn** từ một vụ rò rỉ trên những dịch vụ khác.
+**Credential stuffing** is automated testing of **existing leaked username/email + password pairs** from one breach against other services.
 
 ~~~mermaid
 flowchart TD
-    A["Dịch vụ A rò rỉ cặp email–mật khẩu"] --> B["Kẻ tấn công có thông tin đăng nhập hợp lệ ở A"]
-    B --> C["Thử cùng cặp tại dịch vụ B"]
-    C --> D{"Mật khẩu có được dùng lại?"}
-    D -->|Không| E["Không đăng nhập được bằng cặp này"]
-    D -->|Có| F{"B có kiểm soát bổ sung?"}
-    F -->|Không đủ| G["Có nguy cơ chiếm tài khoản"]
-    F -->|MFA phù hợp| H["Cần vượt thêm yếu tố xác thực"]
+    A["Service A leaks email–password pairs"] --> B["Attacker obtains valid credentials from A"]
+    B --> C["Tries same pair on service B"]
+    C --> D{"Is password reused?"}
+    D -->|No| E["Cannot sign in with this pair"]
+    D -->|Yes| F{"Does B have extra controls?"}
+    F -->|Insufficient| G["Risk of account takeover"]
+    F -->|Appropriate MFA| H["Must pass additional authentication factor"]
 ~~~
 
-MFA có thể ngăn việc **dùng riêng cặp thông tin đã lộ** để hoàn tất đăng nhập, dù không thể ngăn kẻ tấn công thử mật khẩu. Những vụ chiếm tài khoản vẫn có thể xảy ra nếu MFA bị lừa, bị reset hoặc session đã bị chiếm.
+MFA can stop attackers from **using leaked credential pairs alone** to finish signing in, though it cannot stop them from attempting passwords. Takeovers can still occur if MFA is phished, reset, or sessions are hijacked.
 
-### 4.3. Vì sao đặt lại một mật khẩu chưa giải quyết hết?
+### 4.3. Why Resetting One Password Does Not Solve Everything
 
-Nếu cùng một mật khẩu đã được dùng ở năm nơi, đổi mật khẩu **chỉ tại một dịch vụ** không giải quyết rủi ro ở bốn nơi còn lại. Khi nghi ngờ bị lộ, cần rà soát tất cả tài khoản dùng chung hoặc gần giống mật khẩu cũ.
+If the same password was used in five places, changing the password **at only one service** leaves the other four exposed. When compromise is suspected, audit all accounts reusing the old password or close variants.
 
-Thứ tự thường ưu tiên:
+Typical priority order:
 
-1. Tài khoản email và danh tính dùng để khôi phục các tài khoản khác.
-2. Tài khoản công việc hoặc có quyền quản trị.
-3. Tài khoản ngân hàng, thanh toán hoặc chứa dữ liệu nhạy cảm.
-4. Những dịch vụ còn lại có dùng cùng hoặc biến thể mật khẩu.
+1. Email and identity accounts used to recover other accounts.
+2. Work accounts or accounts with administrative privileges.
+3. Banking, payment, or sensitive-data accounts.
+4. Remaining services sharing the password or variants.
 
-Không cần dùng lại mật khẩu cũ để “kiểm tra nó có bị lộ không”. Hãy đổi sang mật khẩu **dài, duy nhất** và bật MFA phù hợp.
+Do not reuse an old password to "test whether it leaked." Change to a **long, unique** password and enable appropriate MFA.
 
-## 5. Con đường thứ ba: mật khẩu bị đoán hoặc bị dò
+## 5. Third Pathway: Guessed or Brute-Forced Passwords
 
-Không phải mọi vụ đăng nhập trái phép đều bắt đầu từ một vụ lộ dữ liệu. Kẻ tấn công có thể **suy đoán** dựa trên mật khẩu phổ biến, thông tin công khai hoặc thử nhiều khả năng.
+Not every unauthorized login starts from a data breach. Attackers can **guess** using common passwords, public information, or trying many candidates.
 
-### 5.1. Online password guessing và brute force
+### 5.1. Online Password Guessing and Brute Force
 
-Khi thử đăng nhập trực tiếp qua một dịch vụ, kẻ tấn công bị ràng buộc bởi:
+When testing logins directly against a service, attackers are constrained by:
 
-- Số lượt có thể gửi và độ trễ mỗi lượt.
-- Rate limiting, độ trễ tăng dần và phát hiện hành vi bất thường.
-- Khả năng xác minh danh tính của hệ thống.
-- MFA ở bước tiếp theo nếu mật khẩu bị đoán đúng.
+- Number of attempts allowed and delay per attempt.
+- Rate limiting, progressive delays, and anomalous behavior detection.
+- System identity verification controls.
+- MFA at the next step if the password is guessed correctly.
 
-**Brute force** theo nghĩa rộng là thử nhiều ứng viên. Trong thực tế, kẻ tấn công thường ưu tiên danh sách mật khẩu phổ biến, biến thể theo tên tổ chức hoặc thông tin đã biết thay vì liệt kê mọi chuỗi khả dĩ.
+**Brute force** broadly means trying many candidates. In practice, attackers prioritize common-password lists, organization-name variants, or known personal details rather than enumerating all possible strings.
 
-Một mật khẩu dài, ngẫu nhiên và duy nhất làm việc đoán khó hơn. MFA bổ sung lớp kiểm soát khi mật khẩu vẫn bị đoán đúng.
+A long, random, unique password makes guessing harder. MFA adds a control layer if the password is still guessed.
 
-### 5.2. Password spraying: một vài mật khẩu trên rất nhiều tài khoản
+### 5.2. Password Spraying: A Few Passwords Across Many Accounts
 
-**Password spraying** khác với việc thử hàng nghìn mật khẩu cho **một** tài khoản: kẻ tấn công thử **một số ít mật khẩu phổ biến trên nhiều tài khoản** để né một số cơ chế khóa theo tài khoản.
+**Password spraying** differs from trying thousands of passwords against **one** account: attackers try **a few common passwords across many accounts** to evade per-account lockout thresholds.
 
-Ví dụ ở mức khái niệm: một tổ chức có nhiều người dùng và một số người vẫn chọn mật khẩu yếu. Kẻ tấn công không nhất thiết phải tấn công một tài khoản đến mức bị khóa; họ tìm tài khoản yếu nhất trong cả tập.
+Conceptual example: an organization has many users, and a few still pick weak passwords. An attacker need not hammer one account until lockout; they find the weakest account across the entire population.
 
-Biện pháp phòng vệ gồm:
+Defenses include:
 
-- Không cho dùng mật khẩu phổ biến hoặc đã bị rò rỉ.
-- Rate limiting và phát hiện hành vi ở nhiều chiều, không chỉ một username.
-- MFA cho tất cả tài khoản, đặc biệt tài khoản quan trọng.
-- Giám sát mẫu đăng nhập thất bại phân tán giữa nhiều user.
-- Bảo vệ luồng reset hoặc khôi phục, không để kẻ tấn công chuyển hướng sang đường yếu hơn.
+- Disallowing common or breached passwords.
+- Multi-dimensional rate limiting and behavioral detection, not just per-username.
+- MFA for all accounts, especially critical ones.
+- Monitoring distributed failed-login patterns across multiple users.
+- Protecting reset or recovery flows so attackers cannot pivot to a weaker route.
 
-### 5.3. Offline password cracking sau khi hash bị lộ
+### 5.3. Offline Password Cracking After Hash Leaks
 
-Khi lấy được password hashes, kẻ tấn công có thể thử ứng viên **ngoài dịch vụ đăng nhập**. Rate limiting ở website không ngăn được quá trình ngoại tuyến đó.
+Once password hashes are obtained, attackers can test candidates **outside the login service**. Website rate limiting cannot stop that offline process.
 
-Do vậy phía dịch vụ cần sử dụng cơ chế lưu mật khẩu **salted, chuyên dụng và có chi phí tính toán thích hợp**, cùng với bảo vệ database, sao lưu và quyền truy cập. Người dùng vẫn cần mật khẩu mạnh, duy nhất. MFA ở bước đăng nhập trực tuyến có thể giảm tác động của việc mật khẩu gốc bị tìm ra, nhưng không xóa hậu quả của vụ xâm nhập cơ sở dữ liệu.
+Thus, services must store passwords using **salted, dedicated functions with suitable computational cost**, paired with database, backup, and access protections. Users still need strong, unique passwords. Online login MFA reduces the impact of a cracked password, yet does not erase the consequences of a database breach.
 
-### 5.4. Tấn công quy trình khôi phục thay vì dò mật khẩu
+### 5.4. Attacking Recovery Workflows Instead of Guessing Passwords
 
-Khi tài khoản khó đoán mật khẩu, kẻ tấn công có thể chuyển sang:
+When an account's password is hard to guess, attackers may pivot to:
 
-- Lừa bộ phận hỗ trợ đặt lại mật khẩu.
-- Chiếm quyền số điện thoại hoặc email nhận mã khôi phục.
-- Lạm dụng recovery link hoặc recovery code bị lộ.
-- Đăng ký thêm yếu tố xác thực trên tài khoản đã bị chiếm một phần.
+- Tricking support staff into resetting the password.
+- Taking over the phone number or email receiving recovery codes.
+- Abusing leaked recovery links or recovery codes.
+- Enrolling an extra authentication factor on a partially compromised account.
 
-Vì vậy mức bảo vệ của hệ thống **không thể cao hơn đường khôi phục yếu nhất**. MFA phải đi cùng quản lý vòng đời authenticator và quy trình khôi phục an toàn.
+Hence a system's protection **cannot exceed its weakest recovery path**. MFA must go hand in hand with authenticator lifecycle management and secure recovery workflows.
 
-## 6. Ba con đường tấn công: khác nhau ở đầu vào nhưng gặp nhau tại mật khẩu
+## 6. Three Attack Pathways: Different Inputs, Same Password Bottleneck
 
-| Con đường | Kẻ tấn công có gì? | Vì sao mật khẩu đơn lẻ dễ thất bại? | Biện pháp có hiệu lực |
+| Pathway | What Does the Attacker Have? | Why Does Password-Only Easily Fail? | Effective Controls |
 |---|---|---|---|
-| **Lộ bí mật** | Mật khẩu bị lấy qua phishing, malware hoặc log | Bí mật có thể bị sao chép và gửi lại | MFA, chống phishing, bảo vệ thiết bị và bí mật |
-| **Dùng lại** | Cặp email–mật khẩu từ dịch vụ khác | Mật khẩu của hệ thống mới giống dịch vụ đã lộ | Mật khẩu duy nhất, kiểm tra compromised passwords, MFA |
-| **Dò online** | Danh sách mật khẩu phổ biến, thông tin tài khoản | Hệ thống có thể chấp nhận một ứng viên đoán đúng | Mật khẩu mạnh, throttling/rate limiting, MFA |
-| **Password spraying** | Một số mật khẩu yếu, danh sách nhiều tài khoản | Chỉ một tài khoản yếu có thể đủ bị chiếm | Password blocklist, phát hiện liên tài khoản, MFA |
-| **Dò offline** | Dữ liệu hash bị đánh cắp | Kẻ tấn công thử ứng viên không qua login endpoint | Salt + password hash KDF an toàn, mật khẩu mạnh, MFA cho login |
-| **Khôi phục bị lạm dụng** | Khả năng thuyết phục helpdesk hoặc kiểm soát kênh recovery | Hệ thống cấp lại quyền truy cập mà không xác minh đủ | Recovery có mức bảo đảm tương đương, giám sát và thông báo |
+| **Secret exposure** | Password captured via phishing, malware, or logs | Secret can be copied and replayed | MFA, phishing resistance, device and secret protection |
+| **Reuse** | Email–password pair from another service | New system shares password with breached service | Unique passwords, compromised password checks, MFA |
+| **Online guessing** | Common password lists, account details | System may accept a lucky guess | Strong passwords, throttling/rate limiting, MFA |
+| **Password spraying** | A few weak passwords, list of many accounts | Just one weak account can suffice for compromise | Password blocklists, cross-account detection, MFA |
+| **Offline cracking** | Stolen hash data | Attacker tests candidates bypassing login endpoint | Salt + secure password-hash KDF, strong passwords, login MFA |
+| **Abused recovery** | Ability to persuade helpdesk or control recovery channel | System restores access without sufficient verification | Equivalent-assurance recovery, monitoring, and alerts |
 
-MFA đặc biệt hữu ích khi **mật khẩu không còn bí mật**. Nhưng việc chọn phương thức MFA quyết định mức kháng cự trước phishing, chiếm số điện thoại và tấn công phiên.
+MFA is especially valuable when **passwords are no longer secret**. Yet the choice of MFA method determines resilience against phishing, phone-number hijacking, and session attacks.
 
-## 7. MFA hoạt động như thế nào?
+## 7. How Does MFA Work?
 
-### 7.1. Ba nhóm yếu tố phổ biến
+### 7.1. Three Common Factor Categories
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Category | Meaning | Examples |
 |---|---|---|
-| **Something you know** — thứ bạn biết | Bí mật hoặc kiến thức được yêu cầu | Mật khẩu, PIN |
-| **Something you have** — thứ bạn sở hữu | Authenticator/thiết bị hoặc khóa mật mã do bạn kiểm soát | Khóa bảo mật FIDO2, thiết bị tạo TOTP, một số phần cứng OTP |
-| **Something you are** — đặc điểm của bạn | Đặc điểm sinh trắc được sử dụng trong quá trình xác minh | Vân tay, khuôn mặt qua cơ chế xác minh phù hợp |
+| **Something you know** | Required secret or knowledge | Password, PIN |
+| **Something you have** | Authenticator/device or cryptographic key you control | FIDO2 security key, TOTP-generating device, certain OTP hardware |
+| **Something you are** | Biometric trait used during verification | Fingerprint, face via appropriate verification mechanism |
 
-**Sinh trắc học không phải mật khẩu có thể thay mới.** Một cảm biến sinh trắc không nên được xem là yếu tố đủ dùng một mình trong mọi mô hình; trong các hệ thống passkey phổ biến, vân tay/khuôn mặt thường **mở khóa authenticator cục bộ**, còn máy chủ xác minh chữ ký từ khóa mật mã, không nhận trực tiếp ảnh vân tay hay khuôn mặt.
+**Biometrics are not rotatable passwords.** A biometric sensor should not be viewed as sufficient on its own in all models; in common passkey systems, fingerprint/face typically **unlocks a local authenticator**, while the server verifies a cryptographic key signature rather than receiving raw fingerprint or face photos.
 
-### 7.2. Tính độc lập quan trọng hơn số lượng thao tác
+### 7.2. Independence Matters More Than Step Count
 
-Ví dụ mật khẩu và câu hỏi “Tên thú cưng?” đều thuộc nhóm *biết*. Nếu kẻ tấn công thu được toàn bộ thông tin từ cùng một vụ phishing hoặc từ hồ sơ công khai, hai bước đó không tạo sự độc lập như kỳ vọng.
+For example, a password and the question "Pet's name?" both belong to *knowledge*. If an attacker gathers all info from the same phishing attack or public profile, those two steps fail to create expected independence.
 
-Ngược lại, mật khẩu + authenticator sở hữu riêng buộc kẻ tấn công vượt thêm một rào cản. Sự độc lập cũng **không tuyệt đối**: một thiết bị bị kiểm soát có thể làm lộ mật khẩu, OTP và session nếu người dùng thao tác tất cả trên thiết bị ấy.
+Conversely, password + separate possession authenticator forces attackers over an extra hurdle. Even independence is **not absolute**: a compromised device can expose passwords, OTPs, and sessions if the user handles all of them on that same device.
 
-### 7.3. Một luồng xác thực điển hình
+### 7.3. A Typical Authentication Flow
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng mở dịch vụ thật"] --> B["Nhập định danh và mật khẩu"]
-    B --> C{"Mật khẩu hợp lệ?"}
-    C -->|Không| X["Từ chối, ghi nhận và giới hạn thử"]
-    C -->|Có| D["Yêu cầu yếu tố bổ sung"]
-    D --> E{"Authenticator chứng minh được quyền kiểm soát?"}
-    E -->|Không| X
-    E -->|Có| F["Kiểm tra chính sách/rủi ro bổ sung"]
-    F --> G["Tạo session theo quyền và thời hạn thích hợp"]
+    A["User opens real service"] --> B["Enter identifier and password"]
+    B --> C{"Password valid?"}
+    C -->|No| X["Deny, log, and rate-limit"]
+    C -->|Yes| D["Prompt for additional factor"]
+    D --> E{"Does authenticator prove control?"}
+    E -->|No| X
+    E -->|Yes| F["Evaluate additional policy/risk checks"]
+    F --> G["Create session with proper permissions and lifetime"]
 ~~~
 
-Trong một số mô hình **passwordless**, bước mật khẩu được thay bằng cơ chế chứng minh sở hữu khóa mật mã kết hợp xác minh người dùng cục bộ. **MFA không đồng nghĩa bắt buộc luôn có mật khẩu rồi mới có mã OTP.**
+In some **passwordless** models, the password step is replaced by proving possession of a cryptographic key paired with local user verification. **MFA does not automatically require a password followed by an OTP code.**
 
-### 7.4. Tác dụng trong kịch bản mật khẩu bị lộ
+### 7.4. Effect in an Exposed-Password Scenario
 
-Kẻ tấn công có thể biết mật khẩu đúng, nhưng server vẫn từ chối hoàn tất đăng nhập nếu không có yếu tố bổ sung thỏa chính sách. Đây là lý do MFA làm giảm đáng kể rủi ro từ credential stuffing hoặc password guessing.
+An attacker may know the correct password, yet the server still refuses to complete login without an additional factor satisfying policy. This is why MFA sharply reduces risks from credential stuffing or password guessing.
 
-Không nên dùng một phép tính xác suất đơn giản kiểu “xác suất lộ mật khẩu × xác suất lộ thiết bị” nếu **các sự kiện không độc lập** hoặc đường bypass tồn tại. Đánh giá rủi ro cần xem thêm phishing, chiếm phiên, reset MFA và việc đăng ký authenticator mới.
+Do not apply naive probability math like "probability of leaked password × probability of compromised device" when **events are not independent** or bypass paths exist. Risk assessment must also consider phishing, session hijacking, MFA resets, and enrolling new authenticators.
 
-## 8. Các phương thức MFA không bảo vệ ngang nhau
+## 8. Not All MFA Methods Protect Equally
 
-| Phương thức | Cách người dùng thực hiện | Điểm mạnh | Hạn chế đáng chú ý |
+| Method | How the User Performs It | Strengths | Notable Limitations |
 |---|---|---|---|
-| **SMS OTP** | Nhận mã qua SMS và nhập | Phổ biến, dễ bắt đầu | SIM swap, chuyển hướng số, phishing và nhập mã vào trang giả |
-| **Email OTP** | Nhận mã qua email | Dễ triển khai cho một số kịch bản | Phụ thuộc an toàn email; nếu email bị chiếm có thể mất tính độc lập |
-| **TOTP app** | Nhập mã thay đổi theo thời gian từ app | Không phụ thuộc SMS và sóng di động | Mã vẫn có thể bị phishing/relay trong thời gian hiệu lực |
-| **Push approval** | Chấp nhận yêu cầu trên thiết bị | Tiện lợi, nhanh | MFA fatigue/push bombing và chấp thuận nhầm |
-| **Push có number matching/bối cảnh** | Đối chiếu số và thông tin lượt đăng nhập | Giảm phê duyệt vô thức | Không phải mặc nhiên chống phishing; người dùng vẫn có thể bị lừa |
-| **Hardware OTP token** | Nhập mã từ thiết bị phần cứng | Không cần smartphone | Mã nhập tay vẫn có thể bị relay/phishing |
-| **FIDO2/WebAuthn security key** | Sử dụng khóa mật mã đăng ký với dịch vụ | Chống phishing tốt nhờ ràng buộc nguồn gốc (origin) | Cần hỗ trợ dịch vụ, quy trình backup/recovery |
-| **Passkey** | Dùng authenticator/thiết bị và xác minh cục bộ | Đăng nhập mạnh, tiện và có khả năng chống phishing | Phụ thuộc bảo vệ thiết bị hoặc hệ sinh thái đồng bộ, khôi phục và chính sách |
-| **Sinh trắc trên thiết bị** | Vân tay/khuôn mặt mở khóa authenticator | Tiện lợi, khó chia sẻ trực tiếp | Chất lượng cảm biến, thiết bị và quy trình fallback; không phải bí mật có thể đổi |
+| **SMS OTP** | Receives code via SMS and enters it | Widespread, easy to start | SIM swap, number forwarding, phishing and typing codes into fake sites |
+| **Email OTP** | Receives code via email | Easy to implement for some cases | Depends on email security; if email is compromised, independence may be lost |
+| **TOTP app** | Enters time-rotating code from app | Independent of SMS and mobile signal | Codes can still be phished/relayed while valid |
+| **Push approval** | Approves prompt on device | Convenient, fast | MFA fatigue/push bombing and accidental approval |
+| **Push with number matching/context** | Matches number and login details | Reduces mindless approvals | Not inherently phishing-resistant; users can still be tricked |
+| **Hardware OTP token** | Enters code from hardware device | No smartphone needed | Manually typed codes can still be relayed/phished |
+| **FIDO2/WebAuthn security key** | Uses cryptographic key registered with service | Strong phishing resistance via origin binding | Requires service support, backup/recovery workflows |
+| **Passkey** | Uses device/authenticator and local verification | Strong, convenient, and phishing-resistant login | Depends on device or sync-ecosystem protection, recovery, and policy |
+| **On-device biometrics** | Fingerprint/face unlocks authenticator | Convenient, hard to share directly | Sensor/device quality and fallbacks; not a rotatable secret |
 
-**Lựa chọn tốt không chỉ dựa vào “có MFA hay chưa” mà còn vào loại phương thức, mức rủi ro và kênh khôi phục.** Tài khoản quản trị và hệ thống giá trị cao nên ưu tiên phương thức **chống phishing**, như FIDO2/WebAuthn, khi được hỗ trợ.
+**Good selection depends not just on "MFA on or off" but on method type, risk level, and recovery channels.** Admin accounts and high-value systems should prioritize **phishing-resistant** methods, such as FIDO2/WebAuthn, where supported.
 
-### 8.1. Vì sao OTP không nhất thiết chống phishing?
+### 8.1. Why Are OTPs Not Necessarily Phishing-Resistant?
 
-Khi người dùng nhập mã TOTP hoặc SMS vào một trang giả, kẻ tấn công có thể chuyển mã ngay đến dịch vụ thật trong khoảng hiệu lực. MFA có OTP vẫn tốt hơn **chỉ mật khẩu** trước nhiều rủi ro, nhưng không ngăn được mọi cuộc tấn công lừa đảo có khả năng chuyển tiếp mã.
+When a user enters a TOTP or SMS code into a fake site, the attacker can relay the code immediately to the real service while it remains valid. OTP-based MFA still outperforms **password-only** against many risks, yet cannot stop all phishing attacks capable of relaying codes.
 
-Không nên dùng thuật ngữ “phishing-resistant” cho mọi phương thức MFA. **TOTP, SMS OTP và phê duyệt push thông thường không mặc nhiên phishing-resistant.**
+Do not apply the term "phishing-resistant" to all MFA methods. **TOTP, SMS OTP, and standard push approvals are not inherently phishing-resistant.**
 
-### 8.2. Vì sao FIDO2/WebAuthn khó bị chuyển tiếp như OTP?
+### 8.2. Why Is FIDO2/WebAuthn Harder to Relay Like OTPs?
 
-Trong xác thực dựa trên khóa công khai:
+In public-key authentication:
 
-1. Authenticator tạo/giữ khóa riêng và đăng ký khóa công khai với dịch vụ.
-2. Khi đăng nhập, dịch vụ gửi một thử thách (challenge).
-3. Authenticator ký thử thách trong ngữ cảnh ứng dụng/tên miền đã đăng ký.
-4. Dịch vụ kiểm tra chữ ký bằng khóa công khai và các ràng buộc của giao thức.
+1. The authenticator creates/holds a private key and registers the public key with the service.
+2. At sign-in, the service sends a challenge.
+3. The authenticator signs the challenge within the registered application/domain context.
+4. The service verifies the signature using the public key and protocol constraints.
 
-Tên miền/nguồn gốc (*origin*) được kiểm tra giúp ngăn một trang giả ở tên miền khác sử dụng chứng thực như thể nó thuộc dịch vụ thật. Khóa riêng **không được gửi tới dịch vụ** như mật khẩu. Đây là khác biệt cốt lõi so với “nhập một mã mà bên kia có thể sao chép”.
+Checking the domain/origin helps prevent a fake page on another domain from using credentials as if belonging to the real service. The private key **is never sent to the service** like a password. This is the core difference from "typing a code the other side can copy."
 
-Điều đó **không** bảo đảm toàn bộ tài khoản bất khả xâm phạm. Mã độc trên thiết bị, session token đã bị chiếm, thủ tục recovery yếu và quản lý authenticator sai vẫn có thể tạo rủi ro.
+That **does not** guarantee the entire account is invulnerable. Endpoint malware, stolen session tokens, weak recovery procedures, and mismanaged authenticators can still create risk.
 
-### 8.3. Passkey đồng bộ và passkey gắn thiết bị
+### 8.3. Synced Passkeys vs. Device-Bound Passkeys
 
-Passkey có thể được **đồng bộ** qua hệ sinh thái do nhà cung cấp quản lý hoặc **gắn với thiết bị/khóa phần cứng**. Cả hai có thể cung cấp đặc tính chống phishing theo chuẩn giao thức, nhưng mô hình rủi ro khác nhau:
+Passkeys can be **synced** across a vendor-managed ecosystem or **bound to a device/hardware key**. Both can provide protocol-standard phishing resistance, yet threat models differ:
 
-- Đồng bộ hỗ trợ sử dụng trên nhiều thiết bị và phục hồi thuận tiện hơn; cần bảo vệ tài khoản đồng bộ, thiết bị và kênh khôi phục.
-- Device-bound giới hạn cách di chuyển credential; có thể phù hợp môi trường yêu cầu mức kiểm soát chặt hơn, nhưng cần backup authenticator hoặc quy trình khôi phục.
+- Syncing supports multi-device use and more convenient recovery; requires protecting the sync account, devices, and recovery channels.
+- Device-bound restricts credential portability; may fit environments needing tighter control, yet requires backup authenticators or recovery workflows.
 
-Đừng kết luận một phương thức đạt mức bảo đảm cụ thể chỉ vì mang tên “passkey”. Cần kiểm tra cách triển khai, xác minh người dùng, quản lý thiết bị và tiêu chuẩn bảo đảm áp dụng.
+Do not conclude a method satisfies a specific assurance level merely because it is named "passkey." Check implementation, user verification, device management, and applicable assurance standards.
 
-## 9. MFA giảm rủi ro nào, nhưng không giải quyết rủi ro nào?
+## 9. Which Risks Does MFA Mitigate, and Which Does It Not Solve?
 
-### 9.1. Đánh giá theo đường tấn công
+### 9.1. Assessment by Attack Vector
 
-| Tình huống | MFA thường giúp thế nào? | Rủi ro còn lại |
+| Situation | How MFA Typically Helps | Residual Risk |
 |---|---|---|
-| Mật khẩu bị lộ từ diễn đàn khác | Chặn dùng riêng mật khẩu để đăng nhập | Kẻ tấn công có thể tìm cách lừa lấy mã/thay yếu tố |
-| Kẻ tấn công đoán được mật khẩu | Yêu cầu thêm bằng chứng | Rate limiting và bảo vệ recovery vẫn bắt buộc |
-| Người dùng truy cập trang giả | Phương thức chống phishing có thể từ chối origin sai | OTP có thể bị relay; người dùng có thể bị lừa qua quy trình khác |
-| Kẻ tấn công kiểm soát số điện thoại | SMS OTP có thể không còn đáng tin | Cần phương thức mạnh hơn và bảo vệ chuyển số |
-| Người dùng nhận nhiều push liên tục | Yêu cầu vẫn bị chặn nếu không được duyệt | MFA fatigue nếu người dùng bấm đồng ý để thoát thông báo |
-| Browser session cookie bị đánh cắp | MFA đã diễn ra trước đó | Kẻ tấn công có thể lợi dụng session còn hợp lệ |
-| Helpdesk đặt lại MFA thiếu xác minh | Không bảo đảm | Kẻ tấn công lợi dụng đường khôi phục yếu |
-| Thiết bị chứa passkey bị đánh cắp | Xác minh người dùng cục bộ tăng cản trở | Tùy khóa thiết bị/PIN, trạng thái phiên và năng lực phục hồi |
-| Người dùng cấp quyền OAuth/app giả | MFA khi login có thể không ngăn cấp quyền nguy hiểm | Phải kiểm soát consent, scopes và revoke access |
+| Password leaked from another forum | Blocks signing in with password alone | Attackers may try phishing codes / changing factors |
+| Attacker guesses password | Requires extra evidence | Rate limiting and recovery protection remain mandatory |
+| User visits a fake site | Phishing-resistant methods can reject wrong origin | OTPs can be relayed; users can be tricked via other workflows |
+| Attacker controls phone number | SMS OTP may no longer be trustworthy | Needs stronger methods and number-porting protections |
+| User receives continuous push prompts | Requests stay blocked unless approved | MFA fatigue if user taps approve to stop alerts |
+| Browser session cookie stolen | MFA already happened earlier | Attackers can abuse still-valid sessions |
+| Helpdesk resets MFA without verification | No guarantee | Attackers exploit weak recovery path |
+| Device holding passkey stolen | Local user verification adds barrier | Depends on device lock/PIN, session state, and recovery capability |
+| User grants OAuth/fake app permissions | Login MFA may not block dangerous consent | Must govern consent, scopes, and revoke access |
 
-### 9.2. Chiếm phiên đăng nhập là lớp rủi ro riêng
+### 9.2. Session Hijacking Is a Separate Risk Layer
 
-Sau khi một phiên đăng nhập hợp lệ được tạo, hệ thống có thể dùng cookie hoặc token để nhận biết người dùng. Nếu token phiên bị lấy cắp, kẻ tấn công có thể tìm cách dùng nó mà không cần nhập lại mật khẩu hoặc OTP ở mỗi request.
+Once a valid session is created, systems may use cookies or tokens to recognize the user. If a session token is stolen, an attacker can try using it without re-entering a password or OTP on every request.
 
-Biện pháp cần có ngoài MFA:
+Controls needed alongside MFA:
 
-- Session token khó đoán, truyền qua HTTPS và cookie được cấu hình an toàn.
-- Thời hạn phiên hợp lý, idle timeout hoặc absolute timeout theo rủi ro.
-- Có thể xem và thu hồi phiên trên các thiết bị.
-- Yêu cầu **step-up authentication** cho hành động nhạy cảm như đổi MFA, chuyển tiền hoặc thay phương thức khôi phục.
-- Phát hiện và đánh giá đăng nhập bất thường; không dựa duy nhất vào địa chỉ IP.
-- Bảo vệ thiết bị và hạn chế script/tiện ích mở rộng không tin cậy.
+- Unpredictable session tokens transmitted over HTTPS and securely configured cookies.
+- Reasonable session lifetimes, idle timeouts, or absolute timeouts matched to risk.
+- Ability to view and revoke sessions across devices.
+- Requiring **step-up authentication** for sensitive actions like changing MFA, transferring funds, or altering recovery methods.
+- Detecting and evaluating anomalous logins; never rely solely on IP address.
+- Protecting devices and curbing untrusted scripts/extensions.
 
-### 9.3. MFA fatigue và yêu cầu xác thực bất ngờ
+### 9.3. MFA Fatigue and Unexpected Prompts
 
-Kẻ tấn công biết mật khẩu có thể kích hoạt nhiều yêu cầu push. Người dùng mệt mỏi và chọn “Approve” để dừng thông báo, hoặc bị gọi điện lừa rằng phải xác nhận.
+Attackers knowing a password can trigger repeated push prompts. Users grow exhausted and tap "Approve" to silence alerts, or get phoned and tricked into confirming.
 
-Nguyên tắc cho người dùng:
+Rules for users:
 
-- **Không phê duyệt bất kỳ thông báo nào mà bạn không vừa chủ động bắt đầu.**
-- Khi có yêu cầu bất ngờ, từ chối và báo cáo theo kênh chính thức.
-- Kiểm tra lịch sử truy cập, đổi mật khẩu nếu nghi bị lộ và thu hồi phiên đáng ngờ.
-- Với tổ chức, ưu tiên number matching/bối cảnh hoặc MFA chống phishing thay vì push một chạm khi rủi ro cao.
+- **Never approve any notification you did not just actively initiate.**
+- On unexpected prompts, deny and report via official channels.
+- Review access history, change passwords if compromise is suspected, and revoke suspicious sessions.
+- For organizations, prioritize number matching/context or phishing-resistant MFA over one-tap push when risk is high.
 
-Một thông báo MFA bất ngờ có thể là dấu hiệu mật khẩu đã bị lộ, nhưng **không tự chứng minh** đã có đăng nhập thành công.
+An unexpected MFA notification can signal that a password has leaked, yet **does not by itself prove** a login succeeded.
 
-## 10. Quy trình đăng ký và khôi phục quyết định chất lượng MFA
+## 10. Enrollment and Recovery Workflows Determine MFA Quality
 
-### 10.1. Đăng ký yếu tố: giai đoạn nhạy cảm
+### 10.1. Factor Enrollment: A Sensitive Stage
 
-Khi thêm một authenticator, dịch vụ nên có cơ chế bảo đảm người yêu cầu thực sự là chủ tài khoản. Nếu kẻ tấn công chiếm một session tạm thời và có thể thêm authenticator mới không cần xác minh mạnh, MFA có thể bị chuyển từ bảo vệ sang công cụ duy trì quyền truy cập trái phép.
+When adding an authenticator, services need mechanisms ensuring the requester is genuinely the account owner. If an attacker hijacks a temporary session and can add a new authenticator without strong verification, MFA turns from protection into a persistence tool.
 
-Các kiểm soát thường có ích:
+Helpful controls:
 
-1. Yêu cầu xác thực lại hoặc step-up khi thêm, xóa hay thay yếu tố.
-2. Gửi thông báo qua kênh độc lập về việc thay đổi yếu tố.
-3. Có giới hạn số lần thay đổi, ghi audit event và phát hiện rủi ro bất thường.
-4. Bảo vệ hoặc trì hoãn có điều kiện các thay đổi nguy hiểm theo chính sách.
-5. Quản lý yếu tố dự phòng ngay từ lúc đăng ký ban đầu để không phải dùng recovery yếu sau này.
+1. Require re-authentication or step-up when adding, removing, or replacing factors.
+2. Send alerts via an independent channel about factor changes.
+3. Limit change frequency, log audit events, and detect anomalous risks.
+4. Protect or conditionally delay dangerous changes per policy.
+5. Manage backup factors right from initial enrollment to avoid weak recovery later.
 
-### 10.2. Mất điện thoại hoặc khóa bảo mật thì sao?
+### 10.2. What If a Phone or Security Key Is Lost?
 
-Một hệ thống an toàn **không nên biến mất thiết bị thành mất tài khoản vĩnh viễn**, nhưng cũng không nên cho bất kỳ ai chỉ biết email gọi hỗ trợ để xóa MFA.
+A safe system **should not turn losing a device into permanently losing an account**, yet must not let anyone knowing an email address call support to strip MFA.
 
-Quy trình phục hồi có thể kết hợp:
+Recovery workflows can combine:
 
-- Authenticator dự phòng đã đăng ký từ trước.
-- Recovery codes ngẫu nhiên, dùng một lần, được lưu ngoại tuyến/an toàn.
-- Xác minh danh tính/khôi phục ở mức bảo đảm phù hợp với tài khoản.
-- Thông báo thay đổi tới các kênh liên hệ đã xác minh.
-- Thời gian chờ/đánh giá thủ công cho tài khoản có rủi ro cao.
+- Pre-registered backup authenticators.
+- Random, one-time recovery codes stored offline/securely.
+- Identity/recovery verification at an assurance level matched to the account.
+- Change alerts sent to verified contact channels.
+- Waiting periods / manual review for high-risk accounts.
 
-Không nên gửi recovery code cho người gọi tự xưng “hỗ trợ kỹ thuật”. Không lưu ảnh chụp recovery codes ở thư mục chia sẻ công khai.
+Never send recovery codes to callers claiming to be "tech support." Never store screenshots of recovery codes in publicly shared folders.
 
-### 10.3. Các đường bypass nguy hiểm
+### 10.3. Dangerous Bypass Paths
 
-- “Nếu quên OTP, chỉ cần trả lời tên thú cưng” — đường yếu hơn MFA.
-- Helpdesk được phép tắt MFA chỉ dựa vào cuộc gọi không xác minh.
-- Thay số điện thoại xác thực mà không có kiểm tra lại.
-- Tự động tin thiết bị vĩnh viễn không đánh giá thay đổi bối cảnh.
-- Cho phép tài khoản quản trị dùng phương thức yếu trong khi các tài khoản thường dùng khóa mạnh.
-- Không thu hồi các session cũ sau khi thay đổi yếu tố trong tình huống rủi ro.
+- "Forgot OTP? Just answer your pet's name" — weaker than MFA.
+- Helpdesk allowed to disable MFA based solely on an unverified call.
+- Changing an authentication phone number without re-verification.
+- Automatically trusting devices forever without assessing context shifts.
+- Letting admin accounts use weak methods while regular users use strong keys.
+- Failing to revoke old sessions after factor changes in risky situations.
 
-**Mức an toàn của tài khoản phụ thuộc cả đường đăng nhập chính lẫn đường thay thế và khôi phục.**
+**Account security depends on both the primary login path and alternative/recovery paths.**
 
-## 11. Các lớp phòng vệ cần triển khai bên cạnh MFA
+## 11. Defense Layers to Deploy Alongside MFA
 
-MFA không thay thế các kiểm soát nền tảng đối với mật khẩu và tài khoản.
+MFA does not replace foundational password and account controls.
 
-### 11.1. Đối với người dùng
+### 11.1. For Users
 
-- Dùng **mật khẩu dài, khó đoán, duy nhất cho từng dịch vụ**; trình quản lý mật khẩu có thể giúp tạo và lưu trữ.
-- Ưu tiên **passkey hoặc khóa bảo mật chống phishing** ở nơi dịch vụ hỗ trợ, đặc biệt email và tài khoản có quyền cao.
-- Khi chưa có phương thức mạnh, dùng **ứng dụng xác thực TOTP** hoặc phương án tốt nhất mà dịch vụ cung cấp; SMS vẫn có thể tăng bảo vệ so với chỉ mật khẩu trong nhiều trường hợp nhưng không nên là lựa chọn mạnh nhất cho tài khoản rủi ro cao.
-- Bảo vệ chính email và tài khoản đồng bộ authenticator vì chúng là điểm khôi phục quan trọng.
-- Đăng ký phương thức dự phòng và cất recovery codes theo cách an toàn.
-- Không phê duyệt push hoặc cung cấp OTP/recovery code cho người khác.
-- Cập nhật thiết bị, hệ điều hành và trình duyệt; khóa màn hình và báo mất thiết bị nhanh chóng.
+- Use **long, hard-to-guess, unique passwords for each service**; password managers help generate and store them.
+- Prioritize **phishing-resistant passkeys or security keys** where supported, especially for email and privileged accounts.
+- Where strong methods are unavailable, use a **TOTP authenticator app** or the best option offered; SMS still adds protection over password-only in many cases yet should not be the strongest choice for high-risk accounts.
+- Protect primary email and authenticator-sync accounts since they are critical recovery points.
+- Enroll backup methods and store recovery codes securely.
+- Never approve pushes or give OTPs/recovery codes to others.
+- Patch devices, OS, and browsers; lock screens and report lost devices promptly.
 
-### 11.2. Đối với tổ chức/cung cấp dịch vụ
+### 11.2. For Organizations / Service Providers
 
-| Lớp bảo vệ | Hướng thực hiện | Vì sao cần dù đã có MFA? |
+| Defense Layer | Implementation Direction | Why Still Needed Despite MFA? |
 |---|---|---|
-| **Mật khẩu đầu vào** | Kiểm tra danh sách mật khẩu phổ biến/đã lộ, khuyến khích độ dài | Giảm guessing và reuse |
-| **Lưu mật khẩu** | Hàm băm mật khẩu có salt riêng, chi phí thích hợp | Giảm nguy cơ khi database bị đánh cắp |
-| **Rate limiting** | Throttling đa chiều, phát hiện thử bất thường | Giảm online guessing/spraying |
-| **MFA/Passkeys** | Mặc định cho nhóm quan trọng, ưu tiên phishing-resistant | Thêm bằng chứng không dựa riêng vào mật khẩu |
-| **Enrollment & reset** | Step-up, audit, xác minh mạnh khi thay yếu tố | Ngăn MFA bypass qua helpdesk/recovery |
-| **Session security** | Thời hạn phiên, revoke, anomaly detection | Xử lý session hijacking sau login |
-| **Phân quyền** | Least privilege, tách tài khoản quản trị | Giảm hậu quả khi một tài khoản bị chiếm |
-| **Monitoring** | Theo dõi login failure, MFA denial, reset, token/session changes | Phát hiện sớm credential stuffing và tấn công có chủ đích |
-| **Thông báo an toàn** | Báo hoạt động bất thường không lộ secret | Giúp người dùng phản ứng |
-| **Hướng dẫn sử dụng** | Diễn tập phishing và xử lý MFA prompt bất ngờ | Giảm chấp thuận nhầm |
-| **Bảo vệ thiết bị** | Cập nhật, chống malware, khóa thiết bị | Giảm rủi ro chiếm phiên và authenticator |
+| **Password intake** | Check common/breached password lists; encourage length | Reduces guessing and reuse |
+| **Password storage** | Salted password hashing functions with suitable cost | Reduces risk if database is stolen |
+| **Rate limiting** | Multi-dimensional throttling, anomalous attempt detection | Curbs online guessing/spraying |
+| **MFA/Passkeys** | Default for critical groups; prioritize phishing-resistant | Adds evidence not relying solely on passwords |
+| **Enrollment & reset** | Step-up, audits, strong verification on factor changes | Prevents MFA bypass via helpdesk/recovery |
+| **Session security** | Session lifetimes, revocation, anomaly detection | Addresses post-login session hijacking |
+| **Authorization** | Least privilege, separate admin accounts | Limits damage when one account is compromised |
+| **Monitoring** | Track login failures, MFA denials, resets, token/session changes | Detects credential stuffing and targeted attacks early |
+| **Security alerts** | Notify anomalous activity without exposing secrets | Helps users respond |
+| **User guidance** | Phishing drills and handling unexpected MFA prompts | Reduces accidental approvals |
+| **Device protection** | Patching, anti-malware, device locking | Lowers risk of session and authenticator theft |
 
-### 11.3. Có nên bắt đổi mật khẩu định kỳ?
+### 11.3. Should Periodic Password Changes Be Forced?
 
-Không nên coi việc bắt người dùng đổi mật khẩu theo lịch quá thường xuyên là giải pháp chính: nó có thể dẫn tới biến thể dễ đoán. Các hướng dẫn hiện đại thường ưu tiên **mật khẩu dài, duy nhất**, kiểm tra compromised password và **yêu cầu đổi khi có bằng chứng bị lộ hoặc có rủi ro**.
+Do not rely on forcing users to rotate passwords on frequent schedules as a primary solution: it encourages predictable variations. Modern guidance prioritizes **long, unique passwords**, breached-password checks, and **requiring changes when compromise or risk is evidenced**.
 
-Chính sách tổ chức có thể có yêu cầu tuân thủ riêng; cần điều chỉnh theo mức bảo đảm, tiêu chuẩn hiện hành và rủi ro thực tế.
+Organizational policies may have specific compliance mandates; adapt to target assurance levels, current standards, and actual risk.
 
-### 11.4. Rate limiting không nên thành công cụ khóa tài khoản hàng loạt
+### 11.4. Rate Limiting Must Not Become a Mass Lockout Tool
 
-Giới hạn thử là cần thiết, nhưng khóa cứng tài khoản chỉ vì một số lần sai có thể bị lợi dụng để gây từ chối dịch vụ. Thiết kế nên cân bằng: tăng độ trễ, xác minh rủi ro, phát hiện phân tán, ngăn bot và không để thông báo lỗi làm lộ tài khoản tồn tại hay không.
+Attempt limits are necessary, yet hard-locking accounts after just a few failures can be abused for denial of service. Design should balance: progressive delays, risk checks, distributed detection, bot mitigation, and error messages that do not leak whether an account exists.
 
-Cơ chế CAPTCHA có thể hỗ trợ trong một số trường hợp, nhưng **không thay thế rate limiting hoặc MFA**.
+CAPTCHA can assist in certain scenarios, yet **does not replace rate limiting or MFA**.
 
-## 12. So sánh ba kịch bản bằng một ma trận rủi ro
+## 12. Comparing Three Scenarios via a Risk Matrix
 
-### Kịch bản A — Mật khẩu diễn đàn bị lộ và được dùng lại
+### Scenario A — Forum Password Leaked and Reused
 
-**Quan sát:** dịch vụ giải trí từng bị xâm nhập; người dùng dùng cùng mật khẩu tại email cá nhân.
+**Observation:** an entertainment site was breached; the user used the same password on personal email.
 
-**Nếu không có MFA:** cặp email–mật khẩu có thể đủ để đăng nhập email nếu chưa đổi, gây thêm nguy cơ reset các tài khoản khác.
+**Without MFA:** the email–password pair may suffice to log into email if unchanged, adding risk of resetting other accounts.
 
-**Nếu email có TOTP:** kẻ tấn công cần thêm mã/khả năng vượt kiểm soát khác; credential stuffing đơn thuần không đủ, nhưng phishing mã vẫn là rủi ro.
+**If email has TOTP:** attackers need codes or other bypasses; credential stuffing alone is insufficient, yet code phishing remains a risk.
 
-**Nếu email có passkey chống phishing và recovery an toàn:** việc dùng lại mật khẩu kém hữu ích hơn đối với luồng đăng nhập sử dụng passkey, nhưng vẫn cần bảo vệ các đường đăng nhập khác, tài khoản đồng bộ và session.
+**If email has phishing-resistant passkey and secure recovery:** password reuse is less useful against passkey login flows, yet other login paths, sync accounts, and sessions still need protection.
 
-**Hành động:** đổi mật khẩu dùng lại ở mọi nơi, ưu tiên email; kích hoạt MFA mạnh, kiểm tra phiên và kênh khôi phục.
+**Action:** change reused passwords everywhere, prioritizing email; enable strong MFA; inspect sessions and recovery channels.
 
-### Kịch bản B — Một mật khẩu phổ biến được thử trên nhiều tài khoản
+### Scenario B — One Common Password Tried Across Many Accounts
 
-**Quan sát:** hệ thống có nhiều lần đăng nhập sai phân tán trên nhiều user từ các nguồn mạng đa dạng.
+**Observation:** the system sees distributed failed logins across many users from diverse network sources.
 
-**Dấu hiệu:** có thể phù hợp kiểu password spraying, không nhất thiết một tài khoản bị thử quá nhiều lần.
+**Signs:** consistent with password spraying, without necessarily exceeding thresholds on any single account.
 
-**Biện pháp:** password blocklist, phát hiện mẫu đăng nhập liên tài khoản, throttling/risk controls, MFA và bảo vệ thông báo đăng nhập. Không dựa riêng vào khóa từng user khi số lần sai vượt ngưỡng nhỏ.
+**Controls:** password blocklists, cross-account login-pattern detection, throttling/risk controls, MFA, and login alert protection. Do not rely solely on per-user lockouts at low failure thresholds.
 
-**Hành động nếu nghi tài khoản đã bị dùng:** xem audit logs, session, yếu tố đã đăng ký, thao tác nhạy cảm và thay credential theo đánh giá.
+**Action if an account is suspected used:** inspect audit logs, sessions, registered factors, sensitive operations, and rotate credentials per assessment.
 
-### Kịch bản C — Người dùng nhận push liên tục sau giờ làm
+### Scenario C — User Receives Repeated Push Prompts After Hours
 
-**Quan sát:** không có lần đăng nhập hợp lệ do người dùng chủ động bắt đầu, nhưng thiết bị nhận yêu cầu xác thực.
+**Observation:** no legitimate login was initiated by the user, yet the device receives authentication prompts.
 
-**Rủi ro:** mật khẩu có thể đã bị lộ hoặc kẻ tấn công đang thử chuỗi đăng nhập; người dùng có thể bấm Approve nhầm.
+**Risk:** password may have leaked or an attacker is triggering login sequences; user might tap Approve mistakenly.
 
-**Hành động:** từ chối, báo cáo, kiểm tra thiết bị và tài khoản qua địa chỉ chính thức, đổi mật khẩu nếu cần; tổ chức đánh giá bật number matching hoặc chuyển sang phishing-resistant MFA.
+**Action:** deny, report, check device and account via official URLs, change password if needed; organization evaluates enabling number matching or migrating to phishing-resistant MFA.
 
-**Không kết luận:** “Đã có prompt thì tài khoản chắc chắn đã bị chiếm”. Cần kiểm tra kết quả đăng nhập và session thực tế.
+**Do not conclude:** "A prompt arrived so the account is definitely compromised." Verify actual login results and active sessions.
 
-## 13. Người dùng nên làm gì khi nghi mật khẩu bị lộ?
+## 13. What Should Users Do When Password Compromise Is Suspected?
 
-### 13.1. Quy trình phản ứng theo mức độ ưu tiên
+### 13.1. Priority Response Workflow
 
-1. **Dừng tương tác với liên kết hoặc bên yêu cầu đáng ngờ.** Mở dịch vụ qua ứng dụng chính thức hoặc địa chỉ đã xác minh.
-2. **Đổi mật khẩu trên thiết bị đáng tin cậy.** Dùng mật khẩu mới dài và duy nhất; nếu nghi thiết bị có malware, xử lý thiết bị trước hoặc dùng thiết bị sạch.
-3. **Bật/củng cố MFA**; ưu tiên passkey/khóa bảo mật khi được hỗ trợ.
-4. **Kiểm tra và thu hồi session đáng ngờ**, nếu dịch vụ cung cấp chức năng này.
-5. **Rà soát yếu tố và phương thức recovery** đã đăng ký: số điện thoại, email dự phòng, passkey, khóa bảo mật.
-6. **Kiểm tra hoạt động sau đăng nhập**: email forwarding rules, giao dịch, quyền app đã cấp, thay đổi profile hoặc API tokens.
-7. **Đổi mật khẩu ở các dịch vụ có reuse/biến thể giống nhau**.
-8. **Báo cáo cho tổ chức hoặc nhà cung cấp** nếu liên quan công việc, tài chính hoặc có dấu hiệu tài khoản đã bị chiếm.
+1. **Stop interacting with suspicious links or requesters.** Open the service via the official app or verified URL.
+2. **Change the password on a trusted device.** Use a long, unique new password; if malware on the device is suspected, clean the device first or use a clean one.
+3. **Enable/strengthen MFA**; prefer passkeys/security keys where supported.
+4. **Inspect and revoke suspicious sessions**, if the service offers that feature.
+5. **Audit registered factors and recovery methods**: phone numbers, backup emails, passkeys, security keys.
+6. **Check post-login activity**: email forwarding rules, transactions, granted app permissions, profile edits, or API tokens.
+7. **Change passwords on any services with reuse/similar variants**.
+8. **Report to your organization or provider** if work-related, financial, or signs of takeover appear.
 
-Nếu thông báo yêu cầu nhập mã MFA xuất hiện **ngoài quy trình đăng nhập do bạn chủ động bắt đầu**, không chia sẻ mã đó qua điện thoại/chat và không bấm xác nhận.
+If a prompt asking for an MFA code appears **outside a sign-in flow you actively started**, never share that code via phone/chat and never confirm it.
 
-### 13.2. Nếu tài khoản công việc bị nghi xâm nhập
+### 13.2. If a Work Account Is Suspected Compromised
 
-Nhóm vận hành cần phối hợp với bộ phận ứng phó sự cố để:
+Operations teams should coordinate with incident response to:
 
-- Giới hạn quyền hoặc khóa tạm tài khoản theo mức độ ảnh hưởng.
-- Thu hồi token/session, reset hoặc vô hiệu hóa credential có rủi ro.
-- Kiểm tra lịch sử đăng nhập, thay đổi MFA/recovery, truy cập tài nguyên và phân quyền.
-- Bảo tồn bằng chứng theo quy trình; không gửi log chứa bí mật lên kênh rộng.
-- Xác định con đường đầu tiên: phish, reuse, guessing, recovery hay chiếm phiên.
-- Khôi phục dịch vụ và theo dõi đăng nhập bất thường sau khi xử lý.
+- Restrict permissions or temporarily lock the account per impact severity.
+- Revoke tokens/sessions, reset or disable at-risk credentials.
+- Audit login history, MFA/recovery changes, resource access, and permission modifications.
+- Preserve evidence per procedure; never post logs containing secrets to broad channels.
+- Identify the initial entry vector: phish, reuse, guessing, recovery, or session hijack.
+- Restore service and monitor anomalous logins post-remediation.
 
-Không chỉ thay password rồi đóng sự cố nếu kẻ tấn công đã có session/token hoặc đã đăng ký thêm authenticator.
+Do not merely change the password and close the incident if the attacker already obtained sessions/tokens or enrolled an extra authenticator.
 
-## 14. Hướng dẫn chọn MFA theo mức rủi ro
+## 14. Guide to Choosing MFA by Risk Level
 
-| Loại tài khoản | Mức tác động nếu bị chiếm | Lựa chọn ưu tiên | Điểm cần kiểm soát thêm |
+| Account Type | Impact If Compromised | Preferred Choice | Extra Points to Control |
 |---|---|---|---|
-| Diễn đàn/giải trí | Thường thấp, vẫn có dữ liệu cá nhân | Mật khẩu duy nhất + MFA sẵn có | Không tái sử dụng mật khẩu |
-| Email chính | Cao vì là kênh reset | Passkey/khóa bảo mật nếu hỗ trợ | Recovery, forwarding rules, backup authenticator |
-| Tài khoản doanh nghiệp thường | Trung bình đến cao | MFA rộng rãi, ưu tiên chống phishing | Conditional access, quản lý thiết bị, session |
-| Tài khoản quản trị | Rất cao | Authenticator chống phishing, chính sách mạnh | Tách account, least privilege, step-up, audit |
-| Tài khoản tài chính/thanh toán | Cao | Phương thức mạnh theo khả năng dịch vụ | Phê duyệt giao dịch riêng, cảnh báo và hạn mức |
-| Tài khoản đồng bộ passkey/password manager | Rất cao | MFA mạnh, bảo vệ thiết bị và recovery | Mất/chuyển thiết bị, backup và nhà cung cấp sync |
+| Forums/entertainment | Usually low, still holds personal data | Unique password + available MFA | Never reuse passwords |
+| Primary email | High as reset channel | Passkey/security key if supported | Recovery, forwarding rules, backup authenticator |
+| Regular enterprise accounts | Medium to high | Broad MFA, prioritizing phishing-resistant | Conditional access, device management, sessions |
+| Admin accounts | Very high | Phishing-resistant authenticator, strong policy | Account separation, least privilege, step-up, audits |
+| Financial/payment accounts | High | Strongest method service supports | Separate transaction approval, alerts, and limits |
+| Passkey/password manager sync accounts | Very high | Strong MFA, device protection, and recovery | Device loss/transfer, backups, and sync provider |
 
-Một tổ chức có thể triển khai theo giai đoạn: bảo vệ tài khoản quản trị và khôi phục trước, triển khai MFA cho người dùng còn lại, nâng dần lên chống phishing, sau đó theo dõi đăng ký/recovery và mức độ sử dụng thực tế.
+Organizations can roll out in phases: protect admin and recovery accounts first, deploy MFA to remaining users, progressively upgrade to phishing resistance, then track enrollment/recovery and real usage.
 
-### 14.1. Chỉ số theo dõi có ý nghĩa
+### 14.1. Meaningful Tracking Metrics
 
-- Tỷ lệ tài khoản **đã đăng ký** MFA và tỷ lệ thực sự **phải dùng MFA** khi đăng nhập.
-- Tỷ lệ dùng phương thức chống phishing so với OTP/SMS.
-- Số tài khoản quan trọng chỉ có một authenticator, không có phương án dự phòng.
-- Số lần thay/yêu cầu reset MFA và kết quả kiểm tra rủi ro.
-- Số lần người dùng từ chối push bất ngờ và báo cáo phishing.
-- Số vụ đăng nhập trái phép thành công sau khi có MFA.
-- Tuổi phiên và tỷ lệ session/token bị thu hồi đúng khi có sự cố.
+- Share of accounts **enrolled** in MFA and share actually **required to use MFA** at login.
+- Share using phishing-resistant methods vs. OTP/SMS.
+- Count of critical accounts with only one authenticator and no backup.
+- Count of MFA changes/reset requests and risk-check outcomes.
+- Count of unexpected push denials and phishing reports.
+- Count of successful unauthorized logins after MFA adoption.
+- Session ages and share of sessions/tokens properly revoked during incidents.
 
-**Không chỉ đo “100% tài khoản bật MFA”.** Tỷ lệ ấy không nói rõ phương thức yếu hay mạnh, liệu có đường bypass, hoặc một tài khoản dùng session tồn tại lâu không được yêu cầu xác thực lại.
+**Do not measure only "100% of accounts enabled MFA."** That figure says nothing about weak vs. strong methods, bypass paths, or accounts keeping long-lived sessions without re-authentication.
 
-## 15. Bài tập thực hành: phân tích và thiết kế kiểm soát mà không cần phần mềm riêng
+## 15. Hands-On Exercise: Analyzing and Designing Controls Without Special Software
 
-Bài tập dùng tình huống giả định. **Không cần thử đăng nhập tài khoản thật của người khác, không thu thập mật khẩu và không yêu cầu người học chia sẻ OTP/recovery code.**
+Exercises use hypothetical scenarios. **Never attempt to sign in to others' real accounts, never collect passwords, and never ask learners to share OTPs/recovery codes.**
 
-### Bài 1 — Phân loại sự cố mật khẩu
+### Exercise 1 — Classify Password Incidents
 
-Phân loại từng tình huống thành *lộ*, *dùng lại*, *dò online*, *spraying*, *dò offline* hoặc *khôi phục bị lạm dụng*. Một tình huống có thể thuộc nhiều nhóm.
+Classify each scenario as *exposure*, *reuse*, *online guessing*, *spraying*, *offline cracking*, or *abused recovery*. A scenario may fit multiple categories.
 
-| Tình huống | Câu trả lời của người học |
+| Scenario | Learner's Answer |
 |---|---|
-| Một người nhập mật khẩu vào website giả mạo | … |
-| Mật khẩu từ dịch vụ A được thử ở dịch vụ B | … |
-| Nhiều user nhận thông báo sai mật khẩu với một vài ứng viên phổ biến | … |
-| Database password hashes bị trộm; kẻ tấn công thử đoán ngoài hệ thống | … |
-| Helpdesk bỏ MFA sau cuộc gọi chưa xác minh | … |
-| Mật khẩu nằm trong bản chụp màn hình ticket | … |
+| Someone enters a password into a fake website | … |
+| A password from service A is tried on service B | … |
+| Many users receive wrong-password alerts from a few common candidates | … |
+| Password hash database is stolen; attackers test guesses outside the system | … |
+| Helpdesk removes MFA after an unverified call | … |
+| Password appears in a ticket screenshot | … |
 
-**Đáp án định hướng:** phishing = lộ; thử mật khẩu A tại B = dùng lại + credential stuffing; thử ít mật khẩu trên nhiều tài khoản = password spraying; thử trên hash bị đánh cắp = dò offline; reset helpdesk thiếu kiểm soát = recovery bypass; ảnh chụp ticket = lộ bí mật qua quy trình vận hành.
+**Guided answers:** phishing = exposure; trying password from A on B = reuse + credential stuffing; trying few passwords across many accounts = password spraying; testing stolen hashes = offline cracking; uncontrolled helpdesk reset = recovery bypass; ticket screenshot = operational secret exposure.
 
-### Bài 2 — Hai bước hay đa yếu tố?
+### Exercise 2 — Two Steps or Multi-Factor?
 
-Xác định yếu tố và mức độ bảo vệ của từng phương án:
+Identify factors and protection level for each option:
 
-1. Mật khẩu + câu hỏi “Bạn sinh ở đâu?”.
-2. Mật khẩu + mã TOTP từ ứng dụng xác thực.
-3. Mật khẩu + mã OTP nhận qua email mà tài khoản email dùng cùng mật khẩu.
-4. Dùng passkey với khóa riêng và xác minh PIN/sinh trắc trên thiết bị.
-5. Một mã SMS dùng để khôi phục tài khoản quản trị mà không kiểm tra thêm.
+1. Password + question "Where were you born?".
+2. Password + TOTP code from authenticator app.
+3. Password + OTP code received via email where email uses the same password.
+4. Passkey with private key and on-device PIN/biometric verification.
+5. An SMS code used to recover an admin account without further checks.
 
-**Gợi ý:** (1) hai bước cùng loại “biết”; (2) thường là MFA; (3) tính độc lập yếu nếu email cũng bị chiếm; (4) có thể là cơ chế passwordless mạnh, kiểm tra chuẩn và user verification; (5) là đường recovery yếu, không thể lấy sự hiện diện của mã SMS làm bằng chứng đủ bảo vệ tài khoản quản trị.
+**Hints:** (1) two steps of the same "knowledge" category; (2) usually MFA; (3) weak independence if email is also compromised; (4) can be a strong passwordless mechanism—verify standards and user verification; (5) weak recovery path—presence of an SMS code cannot serve as sufficient proof for protecting admin accounts.
 
-### Bài 3 — Mô hình đe dọa theo lớp
+### Exercise 3 — Layered Threat Model
 
-Tạo sơ đồ cho một tài khoản email giả định. Đánh dấu:
+Diagram a hypothetical email account. Mark:
 
-- Nơi người dùng nhập hoặc tạo mật khẩu.
-- Nơi dịch vụ xác minh mật khẩu.
-- Nơi authenticator thứ hai được đăng ký và chứng minh.
-- Lúc hệ thống phát hành session.
-- Đường thay authenticator, reset password và khôi phục tài khoản.
-- Log và thông báo gửi khi có sự kiện rủi ro.
+- Where the user enters or creates a password.
+- Where the service verifies the password.
+- Where the second authenticator is enrolled and proved.
+- When the system issues a session.
+- Paths to change authenticators, reset passwords, and recover the account.
+- Logs and alerts emitted on risky events.
 
-Sau đó chỉ ra **ít nhất ba con đường** kẻ tấn công có thể cố đi vòng qua MFA, cùng biện pháp làm giảm từng rủi ro: phishing OTP, chiếm session, social engineering helpdesk, SIM swap hoặc malware.
+Then point out **at least three paths** an attacker might try to bypass MFA, along with mitigations for each risk: OTP phishing, session hijacking, helpdesk social engineering, SIM swap, or malware.
 
-### Bài 4 — Thiết kế chính sách bảo vệ một tổ chức nhỏ
+### Exercise 4 — Designing Protection Policy for a Small Organization
 
-Giả định tổ chức có 60 nhân viên, 4 quản trị viên, email doanh nghiệp, dịch vụ lưu trữ và ứng dụng công việc:
+Suppose an organization has 60 staff, 4 admins, corporate email, storage services, and work apps:
 
-1. Xác định hệ thống có tác động cao và tài khoản quản trị.
-2. Đề xuất phương thức MFA ưu tiên cho quản trị viên, phương thức cho người dùng phổ thông và đường nâng cấp theo giai đoạn.
-3. Thiết kế quy trình thêm authenticator, mất thiết bị và khôi phục không phụ thuộc duy nhất vào cuộc gọi.
-4. Xác định ba chỉ số đo hiệu quả và hai sự kiện cần cảnh báo.
-5. Viết hướng dẫn một trang cho nhân viên khi thấy push bất ngờ hoặc email yêu cầu mã OTP.
-6. Phân tích rủi ro của việc cho phép “Remember this device” vô thời hạn.
-7. Nêu cách rà soát phiên đăng nhập và ứng dụng bên thứ ba khi mật khẩu bị lộ.
+1. Identify high-impact systems and admin accounts.
+2. Propose preferred MFA methods for admins, general staff, and a phased upgrade path.
+3. Design workflows for adding authenticators, lost devices, and recovery not relying solely on phone calls.
+4. Define three effectiveness metrics and two events requiring alerts.
+5. Draft a one-page guide for staff receiving unexpected pushes or emails requesting OTPs.
+6. Analyze the risk of permitting indefinite "Remember this device."
+7. Outline how to review login sessions and third-party apps when a password leaks.
 
-### Bài 5 — Quyết định kiểm soát theo tình huống
+### Exercise 5 — Situational Control Decisions
 
-| Dấu hiệu | Quyết định nên cân nhắc | Vì sao? |
+| Signal | Decision to Consider | Why? |
 |---|---|---|
-| Mật khẩu bị lộ trong một vụ breach | Đổi mật khẩu dùng lại; rà soát session; bật MFA | Cắt đường reuse và login chỉ bằng mật khẩu |
-| Có nhiều login failure trên nhiều tài khoản | Giám sát spraying; tăng throttling theo rủi ro | Khóa theo từng tài khoản có thể chưa đủ |
-| Người dùng nhận push ngoài ý muốn | Từ chối, báo cáo, kiểm tra phiên/credential | Tránh MFA fatigue |
-| Tài khoản email chính chỉ dùng SMS OTP | Nâng lên passkey/security key nếu được hỗ trợ | Giảm rủi ro SIM swap và phishing |
-| Helpdesk có thể tắt MFA chỉ qua điện thoại | Thiết kế lại xác minh khôi phục và audit | Đường bypass có thể phủ định MFA |
-| Session bị chiếm | Revoke session/token, điều tra thiết bị và quyền | Đổi password/MFA thôi có thể chưa đủ |
+| Password exposed in a breach | Change reused passwords; review sessions; enable MFA | Cuts off reuse and password-only login |
+| Many login failures across multiple accounts | Monitor spraying; escalate risk-based throttling | Per-account lockouts may not suffice |
+| User receives unwanted push prompts | Deny, report, inspect sessions/credentials | Prevents MFA fatigue |
+| Primary email uses only SMS OTP | Upgrade to passkey/security key if supported | Reduces SIM swap and phishing risk |
+| Helpdesk can disable MFA over phone alone | Redesign recovery verification and audits | Bypass paths can negate MFA |
+| Session hijacked | Revoke sessions/tokens, investigate device and rights | Changing password/MFA alone may not suffice |
 
-**Tiêu chí đạt:** giải thích đúng cả ba nhóm nguyên nhân mật khẩu mất an toàn; phân biệt hai bước với đa yếu tố; chỉ ra được MFA giảm rủi ro login nhưng không chống mọi cuộc tấn công; đề xuất được phương thức chống phishing, recovery an toàn và bảo vệ phiên theo mức rủi ro.
+**Pass criteria:** accurately explain all three causes of password insecurity; distinguish two steps from multi-factor; demonstrate that MFA mitigates login risks yet does not stop every attack; propose phishing-resistant methods, secure recovery, and risk-appropriate session protection.
 
-## 16. Tổng kết và nguồn tham khảo
+## 16. Summary and Reliable References
 
-Mật khẩu có ba nhược điểm lớn: **có thể bị sao chép khi lộ**, **có thể tạo hiệu ứng dây chuyền khi dùng lại**, và **có thể bị đoán khi yếu hoặc bị thử có hệ thống**. Cả ba nhóm nguy cơ đều chỉ ra rằng một chuỗi bí mật do người dùng biết **không phải bằng chứng đủ mạnh trong mọi hoàn cảnh**.
+Passwords have three major weaknesses: **copyable when leaked**, **cascading impact when reused**, and **guessable when weak or systematically probed**. All three threat groups show that a user-known secret string **is not strong enough evidence in all circumstances**.
 
-**MFA bổ sung một bằng chứng xác thực thuộc loại khác hoặc một authenticator đa yếu tố**, làm cho việc biết mật khẩu thôi chưa đủ để chiếm tài khoản. Nhưng không phải mọi MFA ngang nhau: OTP và push thông thường vẫn có thể bị phishing, còn FIDO2/WebAuthn/passkeys được thiết kế để chống phishing nhờ ràng buộc tên miền và mật mã khóa công khai.
+**MFA adds authentication proof from a different category or a multi-factor authenticator**, ensuring knowing the password alone is insufficient to take over an account. Yet not all MFA is equal: traditional OTP and push can still be phished, whereas FIDO2/WebAuthn/passkeys are designed to resist phishing via domain binding and public-key cryptography.
 
-Để bảo vệ tài khoản thực sự, hãy kết hợp **mật khẩu duy nhất, phương thức MFA thích hợp, bảo vệ thiết bị, giới hạn dò, bảo mật phiên, khôi phục an toàn và giám sát sự kiện**. Cách tiếp cận nhiều lớp đó áp dụng cho mọi môi trường số, không phụ thuộc ngôn ngữ lập trình hoặc hệ thống cụ thể.
+To genuinely protect accounts, combine **unique passwords, appropriate MFA methods, device protection, guessing limits, session security, safe recovery, and event monitoring**. That layered approach applies across all digital environments, regardless of programming language or specific system.
 
-### Tài liệu tham khảo đáng tin cậy
+### Reliable References
 
-- [NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): nguyên tắc xác thực, authenticator, các mức bảo đảm và quản lý vòng đời.
-- [CISA — More than a Password / Turn On MFA](https://www.cisa.gov/secure-our-world/turn-mfa): lợi ích của MFA, lựa chọn phương thức và bảo vệ người dùng.
-- [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/resources-tools/resources/implementing-phishing-resistant-mfa): định hướng ưu tiên xác thực chống phishing.
-- [OWASP Cheat Sheet — Multifactor Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): lựa chọn yếu tố, threat model, reset và recovery.
-- [OWASP Cheat Sheet — Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): mật khẩu, credential attacks, login throttling và kiểm soát đăng nhập.
-- [OWASP Cheat Sheet — Credential Stuffing Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): phân biệt credential stuffing, spraying và cách phòng vệ.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): nguyên lý passkeys, trải nghiệm người dùng và hệ sinh thái FIDO.
-
+- [NIST SP 800-63B — Digital Identity Guidelines: Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authentication principles, authenticators, assurance levels, and lifecycle management.
+- [CISA — More than a Password / Turn On MFA](https://www.cisa.gov/secure-our-world/turn-mfa): MFA benefits, method selection, and user protection.
+- [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/resources-tools/resources/implementing-phishing-resistant-mfa): guidance prioritizing phishing-resistant authentication.
+- [OWASP Cheat Sheet — Multifactor Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): factor choices, threat models, resets, and recovery.
+- [OWASP Cheat Sheet — Authentication](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): passwords, credential attacks, login throttling, and login controls.
+- [OWASP Cheat Sheet — Credential Stuffing Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html): distinguishing credential stuffing, spraying, and defenses.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkey principles, UX, and the FIDO ecosystem.

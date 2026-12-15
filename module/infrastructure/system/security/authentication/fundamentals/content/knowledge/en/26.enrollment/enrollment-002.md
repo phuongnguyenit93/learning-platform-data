@@ -1,547 +1,547 @@
-# User enrollment — Đăng ký và thiết lập danh tính người dùng an toàn
+# User enrollment — Secure user identity registration and setup
 
-> **Chương:** Enrollment  
-> **Chủ đề:** User enrollment
+> **Chapter:** Enrollment  
+> **Topic:** User enrollment
 
-**User enrollment** là quy trình đưa một người dùng mới vào hệ thống danh tính: tiếp nhận yêu cầu đăng ký, xác minh thông tin cần thiết, tạo hoặc liên kết tài khoản, thiết lập phương thức xác thực ban đầu và kích hoạt quyền truy cập theo chính sách. Enrollment là điểm bắt đầu của vòng đời danh tính; nếu quy trình này yếu, kẻ tấn công có thể tạo tài khoản giả, chiếm tài khoản của người khác, đăng ký credential do họ kiểm soát hoặc tự nhận quyền trong một tổ chức.
+**User enrollment** is the process of onboarding a new user into an identity system: receiving the registration request, verifying required information, creating or linking an account, setting up initial authentication methods, and activating access according to policy. Enrollment is the starting point of the identity lifecycle; if this process is weak, an attacker can create fake accounts, hijack another person's account, register credentials they control, or self-assign privileges within an organization.
 
-Đăng ký tài khoản không chỉ là thu thập email và password. Một hệ thống cần xác định **người đang đăng ký là ai theo mức bảo đảm nào, họ có quyền tham gia tenant/tổ chức nào, credential được gắn với tài khoản ra sao, và ai có thể thay đổi hoặc thu hồi các liên kết đó**. Mức xác minh phải phù hợp với rủi ro và mục đích sử dụng; xác minh email chứng minh quyền truy cập hộp thư tại thời điểm kiểm tra, không tự chứng minh danh tính pháp lý hay tư cách thành viên của tổ chức.
+Account registration is not merely collecting an email and password. A system must determine **who is registering and at what level of assurance, which tenant/organization they are permitted to join, how credentials are bound to the account, and who can modify or revoke those bindings**. Verification strength must match risk and intended use; email verification proves mailbox access at the time of the check, not legal identity or organizational membership.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối enrollment với credential, password, MFA, passkey, certificate, token, session, SSO, account linking và recovery. Trọng tâm là mô hình hóa ranh giới tin cậy trong đăng ký, chống chiếm dụng danh tính, bảo vệ enrollment token, thiết lập credential an toàn và quản lý vòng đời tài khoản.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting enrollment with credentials, passwords, MFA, passkeys, certificates, tokens, sessions, SSO, account linking, and recovery. The focus is on modeling trust boundaries in registration, preventing identity appropriation, protecting enrollment tokens, establishing credentials securely, and managing the account lifecycle.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt account registration, identity proofing, credential enrollment, authentication và authorization.
-2. Chọn mức xác minh phù hợp với mục đích tài khoản và tác động nếu danh tính bị giả mạo.
-3. Thiết kế luồng đăng ký có invitation, email/phone verification, approval hoặc identity proofing khi cần.
-4. Bảo vệ enrollment token, activation link, OTP và transaction chống replay, brute force và account enumeration.
-5. Thiết lập password, passkey, MFA hoặc client certificate với xác thực lại và ràng buộc đúng tài khoản.
-6. Ngăn account pre-hijacking, duplicate identity, tenant confusion và account linking sai.
-7. Thiết kế trạng thái tài khoản, audit, thông báo, deprovisioning và recovery.
-8. Xây dựng test plan cho enrollment abuse, credential binding và các race condition.
+1. Distinguish account registration, identity proofing, credential enrollment, authentication, and authorization.
+2. Select a verification level suited to the account's purpose and the impact if the identity is spoofed.
+3. Design registration flows incorporating invitations, email/phone verification, approvals, or identity proofing when required.
+4. Protect enrollment tokens, activation links, OTPs, and transactions against replay, brute force, and account enumeration.
+5. Set up passwords, passkeys, MFA, or client certificates with re-authentication and binding to the right account.
+6. Prevent account pre-hijacking, duplicate identities, tenant confusion, and improper account linking.
+7. Design account states, auditing, notifications, deprovisioning, and recovery.
+8. Build a test plan for enrollment abuse, credential binding, and race conditions.
 
-## 2. Enrollment khác gì với đăng ký một biểu mẫu?
+## 2. How does enrollment differ from submitting a form?
 
-Một biểu mẫu có thể thu thập tên, email, số điện thoại và password, nhưng những dữ liệu này chưa đủ để kết luận một người có danh tính hoặc quyền truy cập như họ khai báo.
+A form can collect a name, email, phone number, and password, yet that data is insufficient to conclude that a person holds the identity or access rights they claim.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| **Registration** | Có yêu cầu tạo tài khoản mới không? | Người dùng gửi biểu mẫu đăng ký |
-| **Identity proofing** | Bằng chứng nào cho thấy người này là người/đối tượng họ khai? | Kiểm tra giấy tờ hoặc đối chiếu nguồn có thẩm quyền khi cần |
-| **Contact verification** | Người đăng ký có kiểm soát kênh liên hệ không? | Xác minh email hoặc số điện thoại |
-| **Credential enrollment** | Phương thức nào được gắn vào tài khoản? | Tạo password, đăng ký passkey, MFA hoặc certificate |
-| **Account activation** | Điều kiện nào phải đạt trước khi tài khoản hoạt động? | Xác minh email và được quản trị viên duyệt |
-| **Authorization/provisioning** | Người dùng được truy cập tenant, nhóm và tài nguyên nào? | Gán vai trò học viên cho lớp đã được duyệt |
-| **Authentication** | Người dùng chứng minh quyền kiểm soát credential ra sao ở lần đăng nhập? | Dùng passkey hoặc password + MFA |
+| **Registration** | Is there a request to create a new account? | A user submits a sign-up form |
+| **Identity proofing** | What evidence shows this person is the individual/subject they claim? | Checking ID documents or matching against an authoritative source when required |
+| **Contact verification** | Does the registrant control the contact channel? | Verifying an email address or phone number |
+| **Credential enrollment** | Which method is bound to the account? | Creating a password, registering a passkey, MFA, or certificate |
+| **Account activation** | Which conditions must be met before the account becomes active? | Verifying email and receiving administrator approval |
+| **Authorization/provisioning** | Which tenants, groups, and resources may the user access? | Assigning the student role for an approved class |
+| **Authentication** | How does the user prove control over a credential at login? | Using a passkey or password + MFA |
 
-Các bước có thể diễn ra trong một trải nghiệm liền mạch, nhưng phải giữ rõ mục đích và bằng chứng của từng bước. **Email verified không đồng nghĩa identity verified; account created không đồng nghĩa access granted.**
+Steps may occur in a seamless user experience, but the purpose and evidence of each step must remain distinct. **Email verified does not mean identity verified; account created does not mean access granted.**
 
-## 3. Xác định mức bảo đảm cần có
+## 3. Determining the required assurance level
 
-Không phải mọi tài khoản đều cần cùng mức xác minh. Một tài khoản đọc tài liệu công khai có thể chỉ cần xác minh kênh liên hệ; tài khoản truy cập hồ sơ học viên, dữ liệu thanh toán hoặc quyền quản trị cần bằng chứng mạnh hơn.
+Not every account requires the same level of verification. An account reading public documentation may only need contact channel verification; an account accessing student records, billing data, or administrative privileges requires stronger evidence.
 
-### 3.1. Đánh giá rủi ro enrollment
+### 3.1. Enrollment risk assessment
 
-Trước khi thiết kế luồng, xác định:
+Before designing a flow, determine:
 
-- Tài khoản đại diện cho cá nhân, nhân viên, học viên, thiết bị hay workload?
-- Dữ liệu và hành động nào tài khoản có thể truy cập?
-- Nếu đăng ký sai người, thiệt hại là gì?
-- Tổ chức nào có quyền mời, xác minh hoặc phê duyệt?
-- Có nguồn dữ liệu có thẩm quyền để kiểm tra tư cách không?
-- Tài khoản có thể được tạo tự do hay phải có invitation/approval?
-- Credential ban đầu có thể bị kẻ khác đăng ký trước không?
-- Người dùng có thể tự phục hồi khi mất credential không, và recovery mạnh tới đâu?
+- Does the account represent an individual, employee, student, device, or workload?
+- What data and actions can the account access?
+- If the wrong person is enrolled, what is the damage?
+- Which organization has authority to invite, verify, or approve?
+- Is there an authoritative data source to verify eligibility?
+- Can accounts be created freely or must they have an invitation/approval?
+- Could initial credentials be pre-registered by someone else?
+- Can users self-recover when losing credentials, and how strong is recovery?
 
-### 3.2. Mức kiểm tra theo bối cảnh
+### 3.2. Context-based verification levels
 
-| Mức kiểm tra | Bằng chứng ví dụ | Phù hợp khi |
+| Verification level | Example evidence | Appropriate when |
 | --- | --- | --- |
-| **Contact control** | Link email hoặc OTP điện thoại | Chức năng rủi ro thấp, cần xác nhận kênh liên hệ |
-| **Organization membership** | Invitation dùng một lần hoặc xác nhận từ quản trị viên | Tài khoản thuộc trường, doanh nghiệp hoặc tenant |
-| **Account-to-person binding** | Đối chiếu mã hồ sơ nội bộ với kênh đã xác minh | Cần liên kết tài khoản với bản ghi người dùng có sẵn |
-| **Identity proofing** | Kiểm tra bằng chứng định danh và đối chiếu theo quy trình phù hợp | Dịch vụ cần mức bảo đảm danh tính cao |
-| **Credential assurance** | Passkey, MFA, certificate hoặc thiết bị quản lý | Cần chứng minh quyền kiểm soát authenticator sau khi xác minh danh tính |
+| **Contact control** | Email link or phone OTP | Low-risk features needing contact channel confirmation |
+| **Organization membership** | Single-use invitation or administrator confirmation | Accounts belonging to a school, enterprise, or tenant |
+| **Account-to-person binding** | Matching an internal record ID with a verified channel | Needing to bind an account to an existing user record |
+| **Identity proofing** | Checking identity evidence and matching via an appropriate workflow | Services requiring high identity assurance |
+| **Credential assurance** | Passkey, MFA, certificate, or managed device | Needing proof of authenticator control after identity verification |
 
-Đây là các nhóm kiểm soát khái quát, không phải thang cấp độ pháp lý. Nếu sản phẩm cần tuân thủ một tiêu chuẩn identity assurance cụ thể, phải áp dụng đúng tiêu chuẩn và quy trình được tổ chức phê duyệt. Không tự gán mức assurance chỉ từ việc người dùng tải ảnh giấy tờ hoặc hoàn tất một cuộc gọi video.
+These are general control groupings, not legal assurance tiers. If a product must comply with a specific identity assurance standard, apply the exact standard and workflow approved by the organization. Never self-assign an assurance level merely because a user uploaded an ID photo or completed a video call.
 
-### 3.3. Thu thập dữ liệu tối thiểu
+### 3.3. Data minimization
 
-Chỉ yêu cầu thuộc tính phục vụ mục đích đã xác định. Nếu chỉ cần tài khoản đăng nhập bằng email, không thu thập ngày sinh, địa chỉ nhà hoặc ảnh giấy tờ một cách mặc định. Nếu cần đối chiếu học viên với hồ sơ do trường quản lý, ưu tiên mã định danh nội bộ hoặc luồng invitation thay vì sao chép nhiều dữ liệu nhạy cảm.
+Request only attributes serving a defined purpose. If only an email-authenticated account is needed, do not collect date of birth, home address, or ID photos by default. If matching a student against school-managed records is needed, prefer an internal identifier or invitation flow rather than copying extensive sensitive data.
 
-## 4. Các mô hình enrollment phổ biến
+## 4. Common enrollment models
 
 ### 4.1. Self-service registration
 
-Người dùng tự tạo tài khoản qua trang đăng ký. Hệ thống có thể xác minh email, yêu cầu password/passkey và giới hạn quyền ban đầu. Phù hợp sản phẩm cho phép người dùng tự tham gia.
+Users create accounts themselves via a registration page. The system may verify email, require a password/passkey, and restrict initial privileges. Suited for products allowing open user sign-up.
 
-Rủi ro chính là bot, spam, email giả, account enumeration, đăng ký trước danh tính người khác và lạm dụng trial/quota. Cần rate limit, abuse detection, xác minh contact và quy trình xử lý duplicate.
+Primary risks are bots, spam, fake emails, account enumeration, pre-registering another person's identity, and trial/quota abuse. Requires rate limiting, abuse detection, contact verification, and duplicate handling procedures.
 
 ### 4.2. Invitation-based enrollment
 
-Quản trị viên hoặc tổ chức mời người dùng. Invitation gắn với tenant, vai trò ban đầu, người mời, thời hạn và địa chỉ/kênh nhận. Người nhận phải chứng minh kiểm soát invitation và hoàn tất các bước credential theo policy.
+An administrator or organization invites a user. The invitation binds to a tenant, initial role, inviter, expiration, and recipient address/channel. The recipient must prove control of the invitation and complete credential steps per policy.
 
-Invitation không được tự động cấp quyền cao chỉ vì link còn hiệu lực. Cần kiểm tra người nhận có phù hợp với danh tính đã được mời và quyền đã được phê duyệt hay không.
+An invitation must not automatically grant high privileges just because the link is valid. Check whether the recipient matches the invited identity and approved privileges.
 
 ### 4.3. Admin-assisted enrollment
 
-Nhân viên hỗ trợ tạo tài khoản hoặc hỗ trợ người dùng đăng ký. Cần phân quyền rõ: ai được tạo, ai được duyệt, bằng chứng nào phải ghi nhận, và nhân viên có được biết password/OTP của người dùng hay không. Nhân viên không nên đặt password dùng chung hoặc yêu cầu người dùng đọc OTP qua điện thoại.
+Support staff create accounts or assist users with registration. Requires clear authorization: who may create, who may approve, what evidence must be recorded, and whether staff are permitted to know a user's password/OTP. Staff should not set shared passwords or ask users to read OTPs over the phone.
 
 ### 4.4. Federated/SSO enrollment
 
-Người dùng đăng nhập qua IdP của tổ chức. RP xác minh kết quả OIDC/SAML rồi tạo hoặc liên kết tài khoản theo issuer + subject/NameID và tenant policy. Thành công ở IdP không tự chứng minh người dùng được cấp membership trong mọi tenant của RP.
+Users sign in via their organization's IdP. The RP verifies the OIDC/SAML result and then creates or links the account by `issuer + subject/NameID` and tenant policy. Success at the IdP does not automatically prove the user has membership in every RP tenant.
 
 ### 4.5. Just-in-time provisioning
 
-JIT provisioning tạo tài khoản khi người dùng lần đầu đăng nhập SSO. Cần xác định nguồn thuộc tính đáng tin, quyền mặc định, tenant mapping, duplicate policy và trạng thái khi IdP deactivate người dùng. Không cấp role đặc quyền chỉ vì IdP gửi một group claim chưa được ánh xạ/cho phép.
+JIT provisioning creates an account when a user first signs in via SSO. Must define trusted attribute sources, default privileges, tenant mapping, duplicate policy, and status when the IdP deactivates a user. Never grant privileged roles simply because the IdP sent an unmapped/unapproved group claim.
 
-## 5. Luồng enrollment an toàn tổng quát
+## 5. General secure enrollment flow
 
-Một luồng có thể gồm các giai đoạn sau:
+A flow may consist of the following stages:
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu đăng ký / nhận invitation"] --> B["Kiểm tra eligibility và rate limit"]
-    B --> C["Thu thập dữ liệu tối thiểu"]
-    C --> D["Xác minh contact / invitation"]
-    D --> E["Identity proofing hoặc organization approval nếu cần"]
-    E --> F["Tạo hoặc liên kết account"]
-    F --> G["Enrollment credential ban đầu"]
-    G --> H["Áp dụng policy MFA / passkey / certificate"]
-    H --> I["Kích hoạt account theo policy"]
-    I --> J["Tạo session giới hạn và thông báo"]
-    J --> K["Theo dõi, audit và quản lý vòng đời"]
+    A["Start registration / receive invitation"] --> B["Check eligibility and rate limits"]
+    B --> C["Collect minimal data"]
+    C --> D["Verify contact / invitation"]
+    D --> E["Identity proofing or organization approval if needed"]
+    E --> F["Create or link account"]
+    F --> G["Initial credential enrollment"]
+    G --> H["Apply MFA / passkey / certificate policy"]
+    H --> I["Activate account per policy"]
+    I --> J["Create restricted session and notify"]
+    J --> K["Monitor, audit, and manage lifecycle"]
 ~~~
 
-Không phải sản phẩm nào cũng cần tất cả bước. Hãy bỏ bước không phục vụ mục đích, nhưng không bỏ bằng chứng mà rủi ro yêu cầu. Nếu invitation hoặc approval chưa đạt, tài khoản có thể ở trạng thái pending và chưa có quyền truy cập dữ liệu.
+Not every product needs all steps. Omit steps that serve no purpose, but never omit evidence required by risk. If an invitation or approval is not yet satisfied, the account can remain pending with no data access.
 
-### 5.1. Transaction enrollment
+### 5.1. Enrollment transactions
 
-Mỗi lần đăng ký nên có transaction ID ngẫu nhiên, purpose rõ, subject/tenant dự kiến, thời điểm tạo/hết hạn và trạng thái. Link verification, OTP, invitation và credential enrollment phải gắn với đúng transaction; không để một token xác minh email được dùng để thay đổi password hoặc thêm passkey ngoài mục đích ban đầu.
+Each registration should have a random transaction ID, clear purpose, intended subject/tenant, creation/expiration timestamps, and status. Verification links, OTPs, invitations, and credential enrollment must bind to the exact transaction; do not let an email verification token be used to change a password or add a passkey outside its original purpose.
 
-### 5.2. Tách bước xác minh khỏi bước kích hoạt
+### 5.2. Separating verification from activation
 
-Một email được xác minh có thể chỉ đánh dấu contact là verified. Account vẫn có thể pending approval, chưa có tenant membership hoặc chưa được phép truy cập dữ liệu. Trạng thái phải thể hiện rõ và server-side policy phải kiểm tra trước khi cấp session/quyền.
+A verified email may only mark the contact as verified. The account may still be pending approval, lack tenant membership, or not yet be permitted to access data. Statuses must be explicit and server-side policy must enforce them before issuing sessions/privileges.
 
-## 6. Xác minh email và số điện thoại
+## 6. Email and phone number verification
 
-Contact verification chứng minh người đăng ký có khả năng nhận thông điệp tại một địa chỉ/kênh tại thời điểm kiểm tra. Nó không chứng minh chắc chắn chủ sở hữu pháp lý, nhân viên hiện tại hay người được trường cấp quyền.
+Contact verification proves the registrant can receive messages at an address/channel at the time of checking. It does not definitively prove the legal owner, current employee, or person authorized by a school.
 
-### 6.1. Email verification link
+### 6.1. Email verification links
 
-Một link xác minh nên:
+A verification link should:
 
-- Chứa token ngẫu nhiên đủ mạnh, khó đoán;
-- Được lưu server-side dưới dạng hash hoặc tham chiếu không tiết lộ token;
-- Gắn với account/enrollment transaction và purpose cụ thể;
-- Có thời hạn ngắn, giới hạn lần thử và chỉ sử dụng một lần;
-- Được tiêu thụ nguyên tử để hai request đồng thời không cùng xác minh;
-- Không chứa email, user ID nhạy cảm hoặc quyền trong URL;
-- Không tự động tạo session đặc quyền chỉ vì link được mở.
+- Contain a sufficiently strong, unpredictable random token;
+- Be stored server-side as a hash or non-disclosing reference;
+- Be bound to the specific account/enrollment transaction and purpose;
+- Have a short lifetime, attempt limits, and single-use semantics;
+- Be consumed atomically so two concurrent requests cannot both verify;
+- Not contain email, sensitive user ID, or privileges in the URL;
+- Not automatically create a privileged session merely because the link was opened.
 
-Một số hệ thống email security scanner tự động mở link. Vì vậy, không nên để HTTP GET đơn thuần lập tức tiêu thụ token và kích hoạt account theo cách khiến scanner có thể hoàn tất thao tác. Có thể hiển thị trang xác nhận và yêu cầu thao tác chủ động bằng POST, đồng thời bảo vệ CSRF và kiểm tra transaction.
+Some email security scanners automatically open links. Therefore, a plain HTTP GET should not immediately consume the token and activate the account in a way that lets a scanner complete the operation. Display a confirmation page and require an explicit POST action, along with CSRF protection and transaction validation.
 
-### 6.2. OTP qua SMS/email
+### 6.2. OTP via SMS/email
 
-OTP cần:
+OTPs require:
 
-- Được sinh ngẫu nhiên, có entropy phù hợp độ dài;
-- Có TTL ngắn và giới hạn số lần thử;
-- Gắn với đúng account, purpose và transaction;
-- Chỉ dùng một lần;
-- Không ghi plaintext vào log;
-- Rate limit theo account, destination, IP/device signal và toàn dịch vụ;
-- Không gửi mã mới liên tục mà không có cooldown.
+- Random generation with entropy appropriate for their length;
+- Short TTL and attempt limits;
+- Binding to the right account, purpose, and transaction;
+- Single-use semantics;
+- Never logging plaintext;
+- Rate limiting per account, destination, IP/device signal, and service-wide;
+- Not sending new codes continuously without a cooldown.
 
-OTP ngắn có thể bị đoán nếu không giới hạn thử. Không dùng cùng một OTP cho xác minh email, reset password và thêm MFA. Nếu dùng SMS, đánh giá rủi ro SIM swap, chuyển tiếp tin nhắn và chiếm số điện thoại; SMS không nên là lựa chọn mạnh nhất cho tài khoản đặc quyền.
+Short OTPs can be guessed if attempts are not limited. Never reuse the same OTP across email verification, password reset, and adding MFA. If using SMS, evaluate SIM swap, message forwarding, and phone number takeover risks; SMS should not be the strongest option for privileged accounts.
 
-### 6.3. Thông báo lỗi và account enumeration
+### 6.3. Error messages and account enumeration
 
-Thông báo như “email này đã có tài khoản” có thể giúp attacker dò danh sách người dùng. Cân nhắc phản hồi chung ở điểm công khai, ví dụ thông báo rằng nếu địa chỉ đủ điều kiện thì hướng dẫn tiếp theo sẽ được gửi. Trải nghiệm hỗ trợ có thể cung cấp thêm thông tin sau khi người dùng chứng minh quyền kiểm soát kênh.
+Messages like "this email already has an account" help attackers enumerate user lists. Consider generic responses on public endpoints, such as stating that if the address is eligible, further instructions will be sent. Authenticated or support experiences can reveal more details after the user proves control of the channel.
 
-## 7. Invitation và mã tham gia tổ chức
+## 7. Invitations and organization join codes
 
-Invitation thường cấp quyền bắt đầu enrollment trong một tenant hoặc nhóm. Nó là một credential tạm thời và cần được bảo vệ như vậy.
+Invitations typically grant permission to start enrollment in a tenant or group. They are temporary credentials and must be protected as such.
 
-### 7.1. Thuộc tính invitation
+### 7.1. Invitation attributes
 
-Một invitation record nên gắn:
+An invitation record should bind:
 
-- Invitation ID và token hash;
+- Invitation ID and token hash;
 - Tenant/organization;
-- Người mời và quyền mời;
-- Email hoặc subject dự kiến nếu policy yêu cầu ràng buộc;
-- Vai trò/quyền dự kiến, tốt nhất ở mức tối thiểu;
-- Purpose và thời điểm hết hạn;
-- Trạng thái pending, accepted, expired, revoked;
-- Account/subject đã chấp nhận và thời điểm.
+- Inviter and invitation authority;
+- Intended email or subject if policy requires binding;
+- Intended role/privileges, ideally minimal;
+- Purpose and expiration timestamp;
+- Status: pending, accepted, expired, revoked;
+- Accepting account/subject and timestamp.
 
-### 7.2. Quy tắc chấp nhận
+### 7.2. Acceptance rules
 
-1. Xác minh token tồn tại, còn hạn và chưa bị thu hồi/tiêu thụ.
-2. Xác minh người chấp nhận đúng recipient hoặc đáp ứng chính sách tổ chức.
-3. Kiểm tra tenant vẫn active và người mời còn quyền cấp invitation.
-4. Hiển thị tổ chức và vai trò dự kiến để người dùng hiểu họ đang tham gia đâu.
-5. Tạo/liên kết account theo policy; không gộp chỉ vì email giống nhau.
-6. Tiêu thụ invitation và gán membership trong một transaction nguyên tử.
-7. Ghi audit và thông báo cho người mời/người nhận theo policy.
+1. Verify the token exists, is unexpired, and has not been revoked/consumed.
+2. Verify the acceptor is the right recipient or meets organizational policy.
+3. Verify the tenant is still active and the inviter still holds authority to issue invitations.
+4. Display the intended organization and role so the user understands what they are joining.
+5. Create/link the account per policy; never merge merely because email addresses match.
+6. Consume the invitation and assign membership within one atomic transaction.
+7. Log an audit event and notify the inviter/recipient per policy.
 
-### 7.3. Mã tham gia dùng chung
+### 7.3. Shared join codes
 
-Mã lớp hoặc mã tổ chức dùng chung tiện lợi nhưng dễ bị phát tán. Nếu dùng, giới hạn thời hạn, quota, quyền mặc định và khả năng thu hồi; không cho mã đó tự cấp vai trò quản trị. Có thể yêu cầu quản trị viên duyệt membership sau khi người dùng nhập mã.
+Shared class or organization codes are convenient but easily leaked. If used, limit lifetime, quota, default privileges, and revocability; never allow such a code to self-grant administrative roles. Consider requiring administrator approval of membership after a user enters the code.
 
-## 8. Identity proofing và xác minh tư cách
+## 8. Identity proofing and eligibility verification
 
-Khi hệ thống cần biết người đăng ký là một cá nhân cụ thể hoặc có tư cách tham gia tổ chức, contact verification không đủ. Cần nguồn bằng chứng phù hợp.
+When the system needs to know the registrant is a specific individual or is eligible to join an organization, contact verification is insufficient. Appropriate evidence sources are required.
 
-### 8.1. Các loại bằng chứng
+### 8.1. Types of evidence
 
-- Hồ sơ người dùng đã có trong hệ thống của tổ chức;
-- Invitation do quản trị viên có thẩm quyền gửi;
-- Mã nhân viên/học viên được đối chiếu với nguồn authoritative;
-- Xác minh qua IdP doanh nghiệp/trường học đã được tin cậy;
-- Giấy tờ hoặc quy trình kiểm tra danh tính khi mục đích và quy định yêu cầu;
-- Xác nhận trực tiếp từ người có trách nhiệm.
+- An existing user record in the organization's system;
+- An invitation sent by an authorized administrator;
+- An employee/student ID matched against an authoritative source;
+- Verification via a trusted corporate/school IdP;
+- Identity documents or verification workflows when purpose and regulations require them;
+- Direct confirmation from an accountable person.
 
-Không có một loại bằng chứng phù hợp mọi trường hợp. Dữ liệu giấy tờ có thể giả, lỗi OCR hoặc không còn cập nhật; email tổ chức có thể được tái cấp; invitation có thể bị chuyển tiếp. Kết hợp các tín hiệu theo rủi ro và quy trình xử lý ngoại lệ.
+No single type of evidence fits all cases. Document data can be forged, suffer OCR errors, or become stale; organizational emails can be recycled; invitations can be forwarded. Combine signals according to risk and exception-handling processes.
 
 ### 8.2. Human review
 
-Nếu cần người duyệt, xác định rõ:
+If human approval is needed, clearly define:
 
-- Reviewer có quyền và được đào tạo không;
-- Reviewer nhìn thấy bằng chứng tối thiểu nào;
-- Có yêu cầu phân tách người đề nghị và người phê duyệt không;
-- Cách xử lý xung đột hoặc hồ sơ nghi ngờ;
-- Lý do duyệt/từ chối và audit được lưu ra sao;
-- Cách người dùng khiếu nại hoặc bổ sung bằng chứng.
+- Whether reviewers are authorized and trained;
+- What minimal evidence reviewers see;
+- Whether separation between requester and approver is required;
+- How conflicts or suspicious records are handled;
+- How approval/rejection reasons and audits are stored;
+- How users appeal or supplement evidence.
 
-Không để nhân viên hỗ trợ tự nâng quyền chỉ bằng việc người gọi biết email, tên hoặc vài thông tin công khai.
+Never allow support staff to escalate privileges merely because a caller knows an email, name, or a few pieces of public information.
 
-### 8.3. Quyền riêng tư
+### 8.3. Privacy
 
-Identity proofing có thể thu thập dữ liệu nhạy cảm. Chỉ thu thập những gì cần, giải thích mục đích, hạn lưu, ai có thể truy cập và cách xóa. Không giữ bản sao giấy tờ lâu hơn yêu cầu; nếu chỉ cần kết quả kiểm tra, cân nhắc lưu trạng thái/bằng chứng tối thiểu thay vì toàn bộ hình ảnh.
+Identity proofing may collect sensitive data. Collect only what is necessary, explain the purpose, retention limit, who can access it, and how it is deleted. Do not retain document copies longer than required; if only the verification result is needed, consider storing minimal status/evidence rather than full images.
 
-## 9. Tạo tài khoản và xử lý danh tính trùng
+## 9. Creating accounts and handling duplicate identities
 
-Trước khi tạo account, cần kiểm tra xem đã có principal tương ứng chưa và nguồn nào có thẩm quyền xác định uniqueness.
+Before creating an account, check whether a corresponding principal already exists and which source authoritatively determines uniqueness.
 
-### 9.1. Không dựa riêng vào email
+### 9.1. Do not rely solely on email
 
-Email có thể thay đổi, được tái cấp, có alias hoặc dùng chung. Một email giống nhau không đủ chứng minh hai yêu cầu đăng ký thuộc cùng một người. Với OIDC, identity key thường là issuer + sub; với SAML, dùng issuer/entity ID kết hợp NameID theo format/namespace; với tài khoản nội bộ, dùng ID bất biến do hệ thống cấp.
+Emails can change, be recycled, have aliases, or be shared. Matching emails do not prove two registration requests belong to the same person. For OIDC, the identity key is typically `issuer + sub`; for SAML, use `issuer/entity ID` combined with `NameID` per format/namespace; for internal accounts, use a system-assigned immutable ID.
 
-### 9.2. Unique constraint và race
+### 9.2. Unique constraints and races
 
-Hai request đăng ký cùng email hoặc cùng external subject có thể đến đồng thời. Kiểm tra rồi insert không có transaction có thể tạo duplicate. Dùng unique constraint ở database cho khóa danh tính đã chọn, transaction và xử lý conflict rõ ràng.
+Two registration requests with the same email or external subject may arrive concurrently. Checking and then inserting without a transaction can create duplicates. Enforce database unique constraints on the chosen identity key, transactions, and explicit conflict handling.
 
-Không tự động chuyển một account đã có sang người đăng ký mới chỉ vì email vừa được xác minh. Nếu email được tái cấp, cần quy trình đổi chủ hoặc liên kết có xác thực lại.
+Never automatically transfer an existing account to a new registrant merely because an email was just verified. If an email is recycled, require an ownership transfer or re-authenticated linking workflow.
 
 ### 9.3. Account linking
 
-Khi người dùng thêm IdP hoặc credential khác vào tài khoản hiện có:
+When a user adds another IdP or credential to an existing account:
 
-1. Yêu cầu reauthentication với tài khoản hiện tại bằng phương thức phù hợp;
-2. Tạo linking transaction có purpose, state/nonce và TTL;
-3. Xác minh IdP/credential mới theo đúng giao thức;
-4. Kiểm tra danh tính mới chưa thuộc account khác;
-5. Yêu cầu xác nhận rõ hành động liên kết;
-6. Ghi liên kết nguyên tử và audit;
-7. Thông báo qua kênh đã đăng ký;
-8. Cung cấp cách gỡ liên kết có xác thực lại và không làm mất phương thức đăng nhập cuối cùng ngoài ý muốn.
+1. Require re-authentication to the current account using an appropriate method;
+2. Create a linking transaction with purpose, state/nonce, and TTL;
+3. Verify the new IdP/credential according to protocol;
+4. Verify the new identity does not already belong to another account;
+5. Require explicit confirmation of the linking action;
+6. Record the link atomically and audit;
+7. Notify via a registered channel;
+8. Provide an unlinking mechanism with re-authentication that avoids accidentally removing the last login method.
 
-Không liên kết account chỉ vì người dùng đăng nhập bằng một email trùng. Nếu xung đột, yêu cầu quy trình support có xác minh và lưu dấu vết.
+Never link accounts simply because a user signed in with a matching email. Upon conflict, require a verified support workflow with an audit trail.
 
-## 10. Enrollment password an toàn
+## 10. Secure password enrollment
 
-Nếu hệ thống cho phép password, enrollment phải bảo vệ password ngay khi nhận:
+If the system allows passwords, enrollment must protect the password upon receipt:
 
-- Gửi qua HTTPS và không ghi password vào log/analytics;
-- Kiểm tra độ dài và blocklist password phổ biến/bị lộ theo policy;
-- Không áp đặt quy tắc composition vô ích khiến người dùng chọn password dễ đoán;
-- Không yêu cầu đổi password định kỳ nếu không có dấu hiệu compromise hoặc yêu cầu chính sách;
-- Hash bằng password KDF chuyên dụng với salt riêng và tham số phù hợp;
-- Không dùng SHA-256 đơn lẻ hoặc mã hóa reversible để lưu password;
-- Không trả password ban đầu qua email hoặc cho nhân viên hỗ trợ biết.
+- Transmit over HTTPS and never write passwords to logs/analytics;
+- Check length and blocklists of common/breached passwords per policy;
+- Avoid useless composition rules that push users toward predictable passwords;
+- Do not require periodic password rotation absent signs of compromise or policy requirements;
+- Hash using a dedicated password KDF with a unique salt and appropriate parameters;
+- Never use bare SHA-256 or reversible encryption to store passwords;
+- Never return initial passwords via email or expose them to support staff.
 
-Nếu user được cấp temporary password, bắt buộc đổi sau lần đăng nhập đầu tiên và bảo vệ quy trình chuyển giao. Tốt hơn, dùng activation link ngắn hạn để người dùng tự thiết lập password hoặc passkey.
+If a user is issued a temporary password, force a change upon first login and protect the delivery flow. Better yet, use a short-lived activation link for the user to set their own password or passkey.
 
-## 11. Enrollment passkey/WebAuthn
+## 11. Passkey/WebAuthn enrollment
 
-Passkey là credential khóa công khai. Khi đăng ký, authenticator tạo key pair; private key được giữ trong authenticator, server lưu public key và credential metadata. Server cần xác minh registration response theo WebAuthn, không chỉ lưu public key client gửi.
+A passkey is a public-key credential. During registration, the authenticator generates a key pair; the private key stays in the authenticator, and the server stores the public key and credential metadata. The server must verify the registration response per WebAuthn rather than blindly storing a client-submitted public key.
 
-### 11.1. Trước khi đăng ký
+### 11.1. Before registration
 
-- Người dùng phải đang ở đúng account và có session đủ assurance;
-- Với tài khoản mới, enrollment transaction phải gắn với account vừa được xác minh;
-- Thêm passkey vào account hiện có cần reauthentication hoặc step-up;
-- UI phải giải thích passkey sẽ được gắn với tài khoản nào và tên thiết bị là gì.
+- The user must be on the right account with a session of sufficient assurance;
+- For new accounts, the enrollment transaction must bind to the newly verified account;
+- Adding a passkey to an existing account requires re-authentication or step-up;
+- The UI must explain which account the passkey will bind to and what the device name is.
 
-### 11.2. Luồng đăng ký khái quát
+### 11.2. High-level registration flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng / Browser
+    participant U as User / Browser
     participant R as RP server
     participant A as Authenticator
-    U->>R: Bắt đầu thêm passkey
-    R->>R: Kiểm tra session, quyền và purpose
-    R->>R: Tạo challenge ngẫu nhiên, lưu transaction
+    U->>R: Start adding passkey
+    R->>R: Verify session, permission, and purpose
+    R->>R: Generate random challenge, store transaction
     R-->>U: PublicKeyCredentialCreationOptions
-    U->>A: Tạo credential
-    A->>A: Tạo key pair và giữ private key
+    U->>A: Create credential
+    A->>A: Generate key pair and keep private key
     A-->>U: Attestation/registration response
-    U->>R: Gửi registration response
-    R->>R: Kiểm tra challenge, origin, RP ID hash, flags, credential ID
-    R->>R: Xác minh attestation theo policy nếu yêu cầu
-    R->>R: Lưu public key và credential metadata
-    R-->>U: Passkey được đăng ký
+    U->>R: Submit registration response
+    R->>R: Verify challenge, origin, RP ID hash, flags, credential ID
+    R->>R: Verify attestation per policy if required
+    R->>R: Store public key and credential metadata
+    R-->>U: Passkey enrolled
 ~~~
 
-### 11.3. Kiểm tra registration response
+### 11.3. Verifying the registration response
 
-Server cần xác minh theo WebAuthn:
+The server must verify per WebAuthn:
 
-- Challenge khớp transaction đang chờ và chưa dùng;
-- Origin đúng allowlist của RP;
-- RP ID hash khớp RP ID dự kiến;
-- Type và dữ liệu client/authenticator hợp lệ;
-- User presence/user verification flags đáp ứng policy;
-- Credential ID chưa bị gắn với principal khác theo uniqueness policy;
-- Public key và credential data được parse bằng thư viện chuẩn;
-- Attestation được xử lý theo policy, không mặc định tin mọi attestation.
+- Challenge matches the pending transaction and is unused;
+- Origin is in the RP's allowlist;
+- RP ID hash matches the expected RP ID;
+- Type and client/authenticator data are valid;
+- User presence/user verification flags satisfy policy;
+- Credential ID is not already bound to another principal per uniqueness policy;
+- Public key and credential data are parsed with a standard library;
+- Attestation is handled per policy without trusting arbitrary attestations by default.
 
-Attestation không phải lúc nào cũng cần thiết hoặc có thể xác định chính xác danh tính người dùng. Nhiều passkey consumer dùng attestation none/anonymized; mức xác minh danh tính vẫn đến từ enrollment/proofing riêng.
+Attestation is not always required or capable of definitively identifying a user. Many consumer passkeys use `none`/anonymized attestation; identity assurance still comes from separate enrollment/proofing.
 
-### 11.4. Bảo vệ thao tác thêm passkey
+### 11.4. Protecting passkey addition
 
-Attacker chiếm session có thể thêm passkey của họ rồi duy trì quyền sau khi password được đổi. Vì vậy, thêm passkey cần xác thực lại đủ mạnh, thông báo qua kênh đã đăng ký và audit. Gỡ passkey cuối cùng hoặc thay phương thức recovery cũng cần kiểm soát tương đương.
+An attacker who hijacks a session can add their own passkey and retain access after the password changes. Therefore, adding a passkey requires sufficiently strong re-authentication, notification via registered channels, and auditing. Removing the last passkey or changing recovery methods requires equivalent controls.
 
-## 12. Enrollment MFA và authenticator khác
+## 12. MFA and other authenticator enrollment
 
-MFA enrollment gắn một authenticator với account để dùng ở lần đăng nhập sau. Đây là thao tác thay đổi credential và cần ràng buộc với đúng người dùng.
+MFA enrollment binds an authenticator to an account for future logins. This is a credential modification operation and must bind to the right user.
 
 ### 12.1. TOTP authenticator
 
-Server tạo secret TOTP riêng cho account, hiển thị QR/provisioning URI qua một phiên bảo mật, rồi yêu cầu người dùng nhập mã hiện tại để xác nhận họ đã cấu hình ứng dụng. Sau khi xác minh, server mới kích hoạt credential. Secret TOTP phải được lưu có bảo vệ vì server cần dùng để xác minh mã.
+The server generates a unique TOTP secret for the account, displays a QR/provisioning URI over a secure session, and requires the user to enter a current code to confirm they configured the app. Only after verification does the server activate the credential. The TOTP secret must be stored with protection because the server needs it to verify future codes.
 
-Không ghi provisioning URI hoặc secret vào log, analytics hay screenshot support. Nếu người dùng chưa hoàn tất xác nhận, giữ enrollment ở trạng thái pending và xóa secret pending sau TTL.
+Never write the provisioning URI or secret to logs, analytics, or support screenshots. If the user does not complete confirmation, keep enrollment pending and delete the pending secret after its TTL.
 
 ### 12.2. Push authenticator
 
-Thiết bị cần được liên kết qua ứng dụng đã xác thực và transaction enrollment. Hiển thị context, number matching nếu có, chống push fatigue và giới hạn số lần thử. Không cho phép đăng ký thiết bị mới chỉ bằng một push gửi tới thiết bị chưa được tin cậy.
+The device must be bound via an authenticated app and enrollment transaction. Display context, use number matching where available, defend against push fatigue, and limit attempts. Never allow enrolling a new device solely via a push sent to an untrusted device.
 
-### 12.3. Security key và client certificate
+### 12.3. Security keys and client certificates
 
-Security key/WebAuthn cần xác minh challenge/origin/RP ID theo giao thức. Client certificate cần quy trình cấp phát PKI, kiểm tra subject/SAN, bảo vệ private key và mapping principal. Một thiết bị được enrollment không tự chứng minh người đang sử dụng nó là người dùng cụ thể.
+Security keys/WebAuthn require protocol verification of challenge/origin/RP ID. Client certificates require a PKI issuance workflow, subject/SAN checks, private key protection, and principal mapping. An enrolled device does not by itself prove which individual is currently using it.
 
-### 12.4. Recovery code
+### 12.4. Recovery codes
 
-Recovery code nên được sinh ngẫu nhiên, chỉ hiển thị một lần, lưu dạng hash nếu chỉ cần xác minh và tiêu thụ một lần. Người dùng cần được hướng dẫn lưu an toàn. Tạo bộ recovery code mới phải vô hiệu bộ cũ và thông báo.
+Recovery codes should be randomly generated, displayed once, stored as hashes if only verification is needed, and consumed once. Users must be instructed to store them safely. Generating a new set of recovery codes must invalidate the old set and trigger a notification.
 
-## 13. Enrollment token, activation link và OTP
+## 13. Enrollment tokens, activation links, and OTPs
 
-Các token tạm thời trong enrollment là credential có thời hạn. Mỗi token phải gắn đúng purpose, account, transaction và trạng thái.
+Temporary tokens in enrollment are time-bound credentials. Every token must bind to the right purpose, account, transaction, and state.
 
 ### 13.1. Token design
 
-Một token enrollment nên:
+An enrollment token should:
 
-- Có entropy cao từ CSPRNG;
-- Không chứa dữ liệu cá nhân hoặc quyền ở dạng đọc được;
-- Lưu hash hoặc tham chiếu an toàn phía server;
-- Có TTL ngắn, một lần và có thể revoke;
-- Gắn với account/tenant/purpose cụ thể;
-- Bị tiêu thụ nguyên tử;
-- Không được dùng lại cho reset password, link account hoặc thay MFA nếu purpose khác.
+- Have high entropy from a CSPRNG;
+- Not contain readable personal data or privileges;
+- Be stored as a hash or secure reference server-side;
+- Have a short TTL, single-use semantics, and be revocable;
+- Be bound to a specific account/tenant/purpose;
+- Be consumed atomically;
+- Not be reused for password resets, account linking, or MFA changes if the purpose differs.
 
-### 13.2. Tránh token leakage
+### 13.2. Preventing token leakage
 
-- Dùng HTTPS;
-- Không đặt token trong URL query nếu có thể tránh; nếu link cần token, giảm rò rỉ qua Referer, analytics và access log;
-- Trang activation dùng Referrer-Policy phù hợp và không tải tài nguyên bên thứ ba không cần thiết;
-- Không hiển thị token trong log hoặc error message;
-- Sau khi xác minh, chuyển sang URL sạch và xóa token khỏi browser history khi có thể;
-- Không để token xuất hiện trong screenshot/ticket support.
+- Use HTTPS;
+- Avoid placing tokens in URL query strings where avoidable; if links require tokens, mitigate leakage via `Referer`, analytics, and access logs;
+- Activation pages should use an appropriate `Referrer-Policy` and avoid loading unnecessary third-party resources;
+- Never expose tokens in logs or error messages;
+- After verification, redirect to a clean URL and clear the token from browser history where possible;
+- Prevent tokens from appearing in support screenshots/tickets.
 
 ### 13.3. One-time consumption
 
-Nếu hai request cùng dùng activation token, chỉ một request được phép thành công. Kiểm tra trạng thái và đánh dấu consumed phải nguyên tử. Request thứ hai phải nhận kết quả đã dùng/hết hạn và không tạo session hoặc lặp lại tác vụ.
+If two requests use the same activation token simultaneously, only one may succeed. State checking and marking consumed must be atomic. The second request must receive an already-used/expired result and must not create a session or repeat the side effect.
 
-## 14. Chống account pre-hijacking và enrollment abuse
+## 14. Preventing account pre-hijacking and enrollment abuse
 
-**Account pre-hijacking** xảy ra khi attacker tạo hoặc chiếm trước một tài khoản dựa trên thông tin của nạn nhân, rồi chờ nạn nhân hoàn tất đăng ký hoặc liên kết dịch vụ. Một số biến thể liên quan tới email chưa được xác minh, password do attacker đặt trước hoặc federation account linking sai.
+**Account pre-hijacking** occurs when an attacker pre-creates or pre-claims an account based on a victim's information and waits for the victim to complete registration or link the service. Variants involve unverified emails, attacker-preset passwords, or improper federation account linking.
 
-### 14.1. Kịch bản thường gặp
+### 14.1. Common scenarios
 
-- Attacker đăng ký email của nạn nhân và đặt password; nạn nhân sau đó xác minh email và tưởng tài khoản là của mình;
-- Attacker mời địa chỉ email sai hoặc chuyển tiếp invitation;
-- RP tự động liên kết account theo email, khiến IdP của attacker được gắn vào account nạn nhân;
-- Attacker tạo tenant membership trước khi người có thẩm quyền xác minh;
-- Bot tạo hàng loạt account và chiếm quota hoặc tên người dùng.
+- An attacker registers the victim's email and sets a password; the victim later verifies the email and assumes the account is theirs;
+- An attacker invites the wrong email address or forwards an invitation;
+- An RP automatically links accounts by email, attaching the attacker's IdP to the victim's account;
+- An attacker creates tenant membership before an authorized party verifies it;
+- Bots create bulk accounts to exhaust quotas or hoard usernames.
 
-### 14.2. Kiểm soát
+### 14.2. Controls
 
-- Không cấp quyền hoặc coi account là đã thuộc về một người trước khi hoàn tất xác minh cần thiết;
-- Với account pre-created từ dữ liệu tổ chức, dùng invitation/activation gắn với subject và tenant, không cho người biết email tự nhận account;
-- Không cho phép password do một bên đặt trước được giữ sau khi người dùng thật nhận account mà không có quy trình reset/claim an toàn;
-- Không tự động account-link theo email;
-- Giới hạn số lần đăng ký, gửi OTP và tạo invitation;
-- Có cảnh báo khi credential hoặc IdP mới được thêm;
-- Xử lý duplicate và conflict bằng quy trình có xác minh.
+- Never grant access or treat an account as owned by a person before completing required verification;
+- For pre-created accounts from organizational data, use invitations/activations bound to subject and tenant, rather than letting anyone knowing the email claim the account;
+- Do not allow a preset password by one party to remain active after the real user claims the account without a secure reset/claim process;
+- Never auto-link accounts solely by email;
+- Rate-limit registrations, OTP dispatches, and invitation creation;
+- Alert when a new credential or IdP is added;
+- Handle duplicates and conflicts through verified workflows.
 
-### 14.3. Rate limit và bot defense
+### 14.3. Rate limiting and bot defense
 
-Áp dụng quota theo IP/source, account identifier đã chuẩn hóa, destination, tenant, device signal và toàn dịch vụ. CAPTCHA hoặc challenge bổ sung có thể giúp chống bot nhưng không thay thế rate limit và không nên là bằng chứng danh tính. Tránh khóa cứng một email chỉ vì nhiều request; attacker có thể dùng cơ chế đó để gây DoS cho nạn nhân.
+Apply quotas by IP/source, normalized account identifier, destination, tenant, device signal, and globally. CAPTCHAs or additional challenges can help mitigate bots, but do not replace rate limits and are not identity proof. Avoid permanently locking out an email solely due to high request volume; attackers can abuse that for DoS against victims.
 
-## 15. Trạng thái tài khoản và kích hoạt
+## 15. Account states and activation
 
-Account lifecycle cần trạng thái rõ ràng để không cấp quyền trước khi điều kiện enrollment hoàn tất.
+The account lifecycle needs explicit states so privileges are never granted before enrollment conditions are met.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Requested: Đăng ký hoặc invitation
-    Requested --> PendingVerification: Chờ xác minh contact/bằng chứng
-    PendingVerification --> PendingApproval: Contact/proofing đạt, cần duyệt
-    PendingVerification --> Rejected: Bằng chứng không đạt
-    PendingApproval --> Active: Được phê duyệt
-    PendingApproval --> Rejected: Bị từ chối
-    Requested --> Active: Luồng tự đăng ký rủi ro thấp đạt policy
-    Active --> Suspended: Vi phạm/rủi ro/tạm ngừng
-    Active --> Deprovisioned: Rời tổ chức hoặc đóng account
-    Suspended --> Active: Khôi phục theo quy trình
-    Suspended --> Deprovisioned: Chấm dứt
+    [*] --> Requested: Registration or invitation
+    Requested --> PendingVerification: Awaiting contact/proof verification
+    PendingVerification --> PendingApproval: Contact/proofing passed, needs approval
+    PendingVerification --> Rejected: Proof failed
+    PendingApproval --> Active: Approved
+    PendingApproval --> Rejected: Rejected
+    Requested --> Active: Low-risk self-registration meets policy
+    Active --> Suspended: Violation/risk/suspension
+    Active --> Deprovisioned: Left org or account closed
+    Suspended --> Active: Restored per workflow
+    Suspended --> Deprovisioned: Terminated
     Rejected --> [*]
     Deprovisioned --> [*]
 ~~~
 
-Tên trạng thái có thể khác nhau theo hệ thống. Phải xác định hành động nào được phép ở từng trạng thái:
+State names may vary by system. Define which actions are permitted in each state:
 
-| Trạng thái | Đăng nhập? | Truy cập dữ liệu? | Hành động tiếp theo |
+| State | Login? | Data access? | Next action |
 | --- | --- | --- | --- |
-| **Requested** | Không | Không | Xác minh hoặc hủy |
-| **Pending verification** | Chỉ vào luồng enrollment giới hạn | Không | Hoàn tất contact/proofing |
-| **Pending approval** | Có thể cho session giới hạn nếu cần | Không hoặc rất hạn chế | Chờ reviewer/admin |
-| **Active** | Có theo policy | Theo authorization | Sử dụng bình thường |
-| **Suspended** | Từ chối hoặc chỉ vào recovery/support | Không | Điều tra/khôi phục |
-| **Rejected** | Không | Không | Khiếu nại hoặc đăng ký lại theo policy |
-| **Deprovisioned** | Không | Không | Retention/xóa theo chính sách |
+| **Requested** | No | No | Verify or cancel |
+| **Pending verification** | Only into restricted enrollment flow | No | Complete contact/proofing |
+| **Pending approval** | Restricted session if needed | None or highly restricted | Wait for reviewer/admin |
+| **Active** | Yes per policy | Per authorization | Normal usage |
+| **Suspended** | Denied or recovery/support only | No | Investigate/restore |
+| **Rejected** | No | No | Appeal or re-register per policy |
+| **Deprovisioned** | No | No | Retain/delete per policy |
 
-Không chỉ ẩn nút trên UI. Backend phải kiểm tra account state ở các endpoint đăng nhập, session refresh, API và thay đổi credential.
+Do not merely hide UI buttons. The backend must check account state across login, session refresh, API, and credential change endpoints.
 
-## 16. Phân quyền ban đầu và tenant membership
+## 16. Initial authorization and tenant membership
 
-Tạo account và cấp quyền nên là hai quyết định riêng. Một user có thể có account toàn cục nhưng chưa thuộc tenant nào, hoặc thuộc nhiều tenant với role khác nhau.
+Account creation and privilege granting should be two separate decisions. A user can have a global account without belonging to any tenant, or belong to multiple tenants with different roles.
 
-### 16.1. Quyền tối thiểu
+### 16.1. Least privilege
 
-- Account mới không mặc định là admin;
-- Invitation chỉ cấp role đã được người mời có thẩm quyền phê duyệt;
-- Group/role claim từ IdP phải qua mapping allowlist;
-- Tenant được xác định từ trust registry hoặc invitation server-side;
-- Người dùng không thể tự gửi tenant ID/role trong form để tự cấp quyền;
-- Quyền nhạy cảm cần approval/step-up riêng.
+- New accounts are not admins by default;
+- Invitations grant only roles approved by an authorized inviter;
+- Group/role claims from an IdP must go through an allowlist mapping;
+- Tenants are determined from a trust registry or server-side invitation;
+- Users cannot submit a tenant ID/role in a form to self-grant privileges;
+- Sensitive privileges require separate approval/step-up.
 
-### 16.2. Ví dụ nền tảng học tập
+### 16.2. Learning platform example
 
-Một học viên có thể tự đăng ký tài khoản nhưng chỉ được xem nội dung công khai. Để vào lớp của trường A, học viên cần invitation hoặc mã hồ sơ được trường xác minh. Giáo viên cần được quản trị viên trường phê duyệt vai trò; không được cấp role instructor chỉ vì người đăng ký chọn “Teacher” trong biểu mẫu.
+A student can self-register an account but only view public content. To join school A's class, the student needs an invitation or record ID verified by the school. An instructor needs their role approved by a school administrator; the instructor role must never be granted just because the registrant selected "Teacher" in a form.
 
-### 16.3. Tài khoản dịch vụ và workload
+### 16.3. Service accounts and workloads
 
-Service account/workload enrollment khác người dùng. Không tạo service credential qua biểu mẫu self-service dành cho con người. Cần workload identity, quyền tạo principal được kiểm soát, certificate/token ngắn hạn, scope tối thiểu và deprovisioning khi workload bị xóa.
+Service account/workload enrollment differs from human users. Never create service credentials via human self-service forms. Require workload identity, controlled principal creation permissions, short-lived certificates/tokens, minimal scopes, and deprovisioning when the workload is deleted.
 
-## 17. Thông báo, audit và bảo vệ quyền riêng tư
+## 17. Notifications, auditing, and privacy protection
 
-Enrollment làm thay đổi bề mặt xác thực của account. Người dùng và tổ chức cần biết khi credential hoặc liên kết mới được thêm.
+Enrollment alters an account's authentication surface. Users and organizations need to know when new credentials or links are added.
 
-### 17.1. Sự kiện nên ghi
+### 17.1. Events to log
 
-- Enrollment request được tạo, duyệt, từ chối hoặc hết hạn;
-- Email/phone được xác minh (không lưu OTP);
-- Invitation được phát hành/thu hồi/chấp nhận;
-- Identity proofing result và reviewer reference;
-- Password/passkey/MFA/certificate được thêm hoặc gỡ;
-- Account linking/unlinking và tenant membership thay đổi;
+- Enrollment requests created, approved, rejected, or expired;
+- Email/phone verified (do not store OTPs);
+- Invitations issued/revoked/accepted;
+- Identity proofing results and reviewer references;
+- Passwords/passkeys/MFA/certificates added or removed;
+- Account linking/unlinking and tenant membership changes;
 - Account activation, suspension, deprovisioning;
-- Session/token được tạo hoặc thu hồi trong các thao tác nhạy cảm.
+- Sessions/tokens created or revoked during sensitive operations.
 
-### 17.2. Không ghi bí mật
+### 17.2. Never log secrets
 
-Không ghi password, OTP, activation token, invitation token, private key, TOTP secret, recovery code, session cookie hoặc access/refresh token nguyên dạng. Log nên dùng event ID, subject reference, key ID/credential ID đã được bảo vệ và reason code.
+Never log passwords, OTPs, activation tokens, invitation tokens, private keys, TOTP secrets, recovery codes, session cookies, or raw access/refresh tokens. Logs should use event IDs, subject references, protected key IDs/credential IDs, and reason codes.
 
-### 17.3. Thông báo người dùng
+### 17.3. User notifications
 
-Thông báo qua kênh đã đăng ký khi:
+Notify via registered channels when:
 
-- Account được kích hoạt;
-- Passkey/MFA/certificate mới được thêm;
-- Email/phone/recovery channel thay đổi;
-- IdP mới được liên kết;
-- Invitation được chấp nhận vào tenant;
-- Account bị suspend hoặc có thay đổi nhạy cảm.
+- An account is activated;
+- A new passkey/MFA/certificate is added;
+- An email/phone/recovery channel changes;
+- A new IdP is linked;
+- An invitation into a tenant is accepted;
+- An account is suspended or undergoes sensitive changes.
 
-Thông báo không nên chứa credential hay link có quyền quá rộng. Nếu cần link xử lý sự cố, link phải có purpose, TTL và xác thực bổ sung.
+Notifications must not contain credentials or overly broad action links. If an incident-response link is needed, it must have a narrow purpose, TTL, and additional authentication.
 
-## 18. Recovery và thay đổi sau enrollment
+## 18. Recovery and post-enrollment changes
 
-Enrollment tốt cần tính đến tình huống người dùng mất thiết bị hoặc không còn truy cập email/phone ban đầu.
+Good enrollment anticipates scenarios where users lose devices or lose access to their initial email/phone.
 
-- Đăng ký nhiều phương thức xác thực dự phòng khi phù hợp;
-- Sinh recovery code sau khi account được kích hoạt;
-- Có quy trình đổi email/phone yêu cầu xác minh kênh mới và kiểm tra kênh cũ;
-- Thay recovery channel hoặc gỡ authenticator cuối cùng cần reauthentication/step-up;
-- Helpdesk không được bypass MFA chỉ dựa trên thông tin công khai;
-- Recovery phải audit, thông báo và có thời gian chờ/kiểm soát bổ sung nếu rủi ro cao;
-- Sau recovery do compromise, thu hồi session/token/credential đáng ngờ.
+- Enroll multiple backup authentication methods where appropriate;
+- Generate recovery codes after the account is activated;
+- Provide an email/phone change process requiring verification of the new channel and checks on the old channel;
+- Changing recovery channels or removing the last authenticator requires re-authentication/step-up;
+- Helpdesk must not bypass MFA based solely on public information;
+- Recovery must be audited, notified, and include waiting periods/extra controls when risk is high;
+- After recovery from compromise, revoke suspicious sessions/tokens/credentials.
 
-Recovery không nên yếu hơn đáng kể so với enrollment và authentication. Nếu người dùng có thể bỏ qua passkey mạnh bằng cách trả lời vài câu hỏi công khai, kẻ tấn công sẽ nhắm vào recovery.
+Recovery must not be substantially weaker than enrollment and authentication. If a user can bypass a strong passkey by answering a few public questions, attackers will target recovery.
 
-## 19. Provisioning và deprovisioning trong tổ chức
+## 19. Organizational provisioning and deprovisioning
 
-Với tổ chức, enrollment thường gắn với vòng đời nhân sự/học viên:
+In organizations, enrollment often ties to HR/student lifecycles:
 
-- **Pre-provisioning:** tạo account record từ nguồn authoritative trước ngày bắt đầu;
-- **Claim/activation:** người dùng chứng minh quyền nhận account và thiết lập credential;
-- **Provisioning:** tạo membership/group/role theo policy;
-- **Update:** đổi tên, tenant, department hoặc trạng thái;
-- **Deprovisioning:** thu hồi membership, credential, session và token khi người dùng rời tổ chức.
+- **Pre-provisioning:** create account records from an authoritative source before the start date;
+- **Claim/activation:** the user proves authority to claim the account and sets up credentials;
+- **Provisioning:** create memberships/groups/roles per policy;
+- **Update:** update name, tenant, department, or status;
+- **Deprovisioning:** revoke memberships, credentials, sessions, and tokens when the user leaves the organization.
 
-SCIM có thể đồng bộ user/group lifecycle giữa IdP và ứng dụng, nhưng SCIM provisioning không tự chứng minh người dùng đang đăng nhập là chủ thể hợp lệ. RP vẫn cần xác thực qua OIDC/SAML hoặc phương thức phù hợp.
+SCIM can synchronize user/group lifecycles between an IdP and applications, but SCIM provisioning does not prove a logging-in user is the legitimate subject. The RP still needs authentication via OIDC/SAML or an appropriate method.
 
-Khi deprovision, không chỉ đặt cờ inactive. Cần xử lý session cục bộ, refresh token, access token còn hạn, API key, certificate, linked identity và quyền ở tenant theo SLA.
+When deprovisioning, do not merely flip an `inactive` flag. Handle local sessions, refresh tokens, unexpired access tokens, API keys, certificates, linked identities, and tenant privileges within SLA.
 
-## 20. Ví dụ xuyên suốt: enrollment cho nền tảng học tập
+## 20. End-to-end example: enrollment for a learning platform
 
-Một trường triển khai portal cho học viên, giảng viên và quản trị viên. Tài khoản học viên được tạo từ danh sách do trường cung cấp; giảng viên cần được trưởng bộ môn phê duyệt; quản trị viên dùng passkey hoặc security key.
+A school deploys a portal for learners, instructors, and administrators. Learner accounts are created from school-provided rosters; instructors require department head approval; administrators use passkeys or security keys.
 
-### 20.1. Học viên
+### 20.1. Learners
 
-1. Trường tạo invitation gắn với mã hồ sơ và tenant A.
-2. Học viên mở link, hệ thống kiểm tra token còn hạn và chưa dùng.
-3. Học viên xác minh email hoặc kênh được trường đăng ký.
-4. RP đối chiếu mã hồ sơ với nguồn authoritative; không chỉ dựa trên email.
-5. Học viên tạo passkey hoặc password theo policy.
-6. Invitation được tiêu thụ nguyên tử, account active với role learner.
-7. Hệ thống thông báo và ghi audit.
+1. The school creates an invitation bound to a record ID and tenant A.
+2. The learner opens the link; the system verifies the token is unexpired and unused.
+3. The learner verifies their email or school-registered channel.
+4. The RP matches the record ID against the authoritative source; it does not rely solely on email.
+5. The learner creates a passkey or password per policy.
+6. The invitation is consumed atomically, and the account becomes active with the learner role.
+7. The system sends a notification and logs an audit event.
 
-### 20.2. Giảng viên
+### 20.2. Instructors
 
-1. Giảng viên được mời qua email tổ chức hoặc IdP của trường.
-2. RP xác minh issuer + subject và tư cách thành viên.
-3. Reviewer có thẩm quyền phê duyệt role instructor.
-4. Giảng viên đăng ký passkey/MFA và xác thực lại để hoàn tất.
-5. Role được gán từ nguồn approval server-side, không lấy từ form người dùng.
+1. The instructor is invited via organizational email or the school's IdP.
+2. The RP verifies `issuer + subject` and organizational membership.
+3. An authorized reviewer approves the instructor role.
+4. The instructor registers a passkey/MFA and re-authenticates to complete.
+5. The role is assigned from the server-side approval source, not from a user form.
 
-### 20.3. Quản trị viên
+### 20.3. Administrators
 
-1. Account được tạo qua quy trình admin có phân tách nhiệm vụ.
-2. Danh tính và quyền quản trị được xác minh qua nguồn authoritative.
-3. Admin đăng ký passkey/security key; thao tác này yêu cầu session đủ assurance.
-4. Có phương thức dự phòng được kiểm soát, recovery code và thông báo.
-5. Mọi thay đổi credential/role đều được audit và có thể thu hồi.
+1. The account is created via an admin workflow with separation of duties.
+2. Identity and administrative rights are verified via an authoritative source.
+3. The admin enrolls a passkey/security key; this operation requires a sufficiently high-assurance session.
+4. Controlled backup methods, recovery codes, and notifications are in place.
+5. Every credential/role change is audited and revocable.
 
-## 21. Pseudocode enrollment tham khảo
+## 21. Reference enrollment pseudocode
 
 ~~~text
 complete_enrollment(transaction_id, proof, credential_response):
@@ -576,110 +576,110 @@ complete_enrollment(transaction_id, proof, credential_response):
     notify_user_through_verified_channel()
 ~~~
 
-Đây là pseudocode mô tả trách nhiệm, không phải mã production. Cần xử lý unique constraint, concurrent enrollment, transaction rollback, notification retry, credential verification theo giao thức và các trường hợp account đã tồn tại.
+This pseudocode describes responsibilities, not production code. Must handle unique constraints, concurrent enrollment, transaction rollbacks, notification retries, protocol-compliant credential verification, and existing-account cases.
 
-## 22. Kiểm thử user enrollment
+## 22. Testing user enrollment
 
-Kiểm thử trong môi trường staging với tenant, invitation, email và credential thử nghiệm.
+Test in a staging environment using test tenants, invitations, emails, and credentials.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected result |
 | --- | --- | --- |
-| Contact verification | Link email đúng, còn hạn | Đánh dấu contact verified cho đúng transaction |
-| Expired token | Activation link hết hạn | Từ chối, không kích hoạt account |
-| Replay | Dùng lại link/OTP đã tiêu thụ | Request sau bị từ chối |
-| Concurrent consume | Hai request cùng dùng invitation | Chỉ một request chấp nhận |
-| Wrong purpose | Dùng email token để reset password hoặc link IdP | Từ chối |
-| Wrong recipient | Người khác nhận invitation gắn recipient cụ thể | Từ chối hoặc yêu cầu quy trình chuyển giao có duyệt |
-| Tenant confusion | Invitation tenant A được dùng cho tenant B | Từ chối |
-| Account enumeration | Thử email đã tồn tại và chưa tồn tại | Phản hồi công khai không làm lộ danh sách account |
-| Duplicate identity | Hai request đồng thời tạo cùng identity key | Unique constraint/transaction ngăn duplicate |
-| Pre-hijacking | Attacker tạo account trước chủ sở hữu email | Claim/activation flow không giữ credential do attacker đặt |
-| Password storage | Kiểm tra database/log | Không có plaintext password; dùng password KDF |
-| Passkey origin | Registration response từ origin khác | Từ chối |
-| Passkey challenge | Challenge sai hoặc đã dùng | Từ chối |
-| MFA enrollment | TOTP/push chưa xác minh | Credential vẫn pending, không active |
-| Credential binding | Credential đã gắn với account khác | Từ chối hoặc xử lý conflict có xác minh |
-| Role assignment | Người dùng tự gửi role admin trong form | Bị bỏ qua; role chỉ từ nguồn có thẩm quyền |
-| Approval | Reviewer không có quyền duyệt | Từ chối |
-| Rate limit | Bot gửi nhiều OTP/invitation request | Quota/cooldown được áp dụng |
-| Notification | Thêm passkey hoặc đổi recovery channel | Gửi thông báo không chứa bí mật |
-| Deprovision | User bị deactivate | Session/token/credential/membership được xử lý theo SLA |
-| Logging | Bật debug và tracing | Không log password, OTP, token hoặc private key |
+| Contact verification | Valid, unexpired email link | Mark contact verified for the right transaction |
+| Expired token | Expired activation link | Rejected, account not activated |
+| Replay | Reusing consumed link/OTP | Subsequent request rejected |
+| Concurrent consume | Two requests using the same invitation simultaneously | Only one request accepted |
+| Wrong purpose | Using email token to reset password or link IdP | Rejected |
+| Wrong recipient | Someone else accepts a recipient-bound invitation | Rejected or requires approved transfer workflow |
+| Tenant confusion | Tenant A invitation used for tenant B | Rejected |
+| Account enumeration | Testing existing vs. non-existent emails | Public response does not leak account list |
+| Duplicate identity | Two concurrent requests create the same identity key | Unique constraint/transaction prevents duplicates |
+| Pre-hijacking | Attacker creates account before email owner | Claim/activation flow does not retain attacker-set credentials |
+| Password storage | Inspect database/logs | No plaintext passwords; dedicated password KDF used |
+| Passkey origin | Registration response from different origin | Rejected |
+| Passkey challenge | Wrong or already-used challenge | Rejected |
+| MFA enrollment | Unverified TOTP/push | Credential stays pending, not active |
+| Credential binding | Credential already bound to another account | Rejected or handled via verified conflict workflow |
+| Role assignment | User submits admin role in form | Ignored; role comes only from authoritative source |
+| Approval | Reviewer lacks approval authority | Rejected |
+| Rate limit | Bot sends many OTP/invitation requests | Quota/cooldown enforced |
+| Notification | Adding passkey or changing recovery channel | Notification sent without secrets |
+| Deprovision | User deactivated | Sessions/tokens/credentials/membership handled per SLA |
+| Logging | Enable debug and tracing | No passwords, OTPs, tokens, or private keys logged |
 
-### 22.1. Bất biến bảo mật
+### 22.1. Security invariants
 
-- Không có account active hoặc quyền truy cập trước khi đạt điều kiện enrollment;
-- Mỗi token chỉ dùng cho đúng purpose, subject, tenant và một lần;
-- Credential mới chỉ gắn vào account sau khi xác minh response và transaction;
-- Một external identity không thể bị gắn vào hai account ngoài policy;
-- Người đăng ký không tự cấp role hoặc tenant bằng dữ liệu client gửi;
-- Thêm/gỡ authenticator và recovery channel được xác thực lại, audit và thông báo;
-- Request lặp hoặc đồng thời không tạo duplicate account/membership;
-- Không ghi bí mật vào log hoặc thông báo.
+- No active account or access privileges before enrollment conditions are met;
+- Each token is valid only for the right purpose, subject, tenant, and a single use;
+- New credentials bind to an account only after verifying the response and transaction;
+- One external identity cannot be bound to two accounts outside policy;
+- Registrants cannot self-assign roles or tenants via client-supplied data;
+- Adding/removing authenticators and recovery channels are re-authenticated, audited, and notified;
+- Repeated or concurrent requests do not create duplicate accounts/memberships;
+- No secrets written to logs or notifications.
 
-## 23. Những lỗi triển khai thường gặp
+## 23. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi email verified là identity proofed | Người kiểm soát mailbox được cấp danh tính/quyền quá mức | Tách contact verification khỏi proofing và approval |
-| Account active ngay khi tạo biểu mẫu | Tài khoản giả truy cập trước khi xác minh | Pending state và activation policy |
-| Invitation không ràng buộc tenant/recipient | Link bị chuyển tiếp để nhận sai quyền | Token gắn tenant, recipient và purpose |
-| Token không hết hạn hoặc dùng nhiều lần | Replay và account takeover | TTL, one-time atomic consumption |
-| GET link tự kích hoạt ngay | Email scanner có thể tiêu thụ token | Trang xác nhận và thao tác chủ động |
-| Gộp account theo email | Liên kết nhầm danh tính | Issuer + subject/identity key và xác thực lại |
-| Thêm passkey không reauthenticate | Session bị chiếm có thể cài credential attacker | Step-up, thông báo và audit |
-| OTP không rate limit | Brute force và SMS/email bombing | Attempt limit, quota và cooldown |
-| Password lưu plaintext hoặc SHA-256 | Credential bị lộ khi DB compromise | Password KDF chuyên dụng |
-| Role lấy từ form | Người dùng tự nâng quyền | Server-side approval và allowlist mapping |
-| Tạo account rồi gán tenant từ body | Cross-tenant enrollment | Trust registry/invitation server-side |
-| Không xử lý account pre-hijacking | Attacker đặt credential trước nạn nhân | Claim flow, credential reset và identity binding |
-| Support tự đặt password | Nhân viên biết credential của người dùng | Activation link và self-service setup |
-| Deprovision chỉ tắt login mới | Session/token cũ còn hoạt động | Revoke session/token/credential và membership |
+| Treating verified email as proofed identity | Anyone controlling the mailbox gets excessive identity/privileges | Separate contact verification from proofing and approval |
+| Activating account immediately upon form creation | Fake accounts gain access before verification | Pending state and activation policy |
+| Invitations not bound to tenant/recipient | Links forwarded to gain wrong privileges | Bind token to tenant, recipient, and purpose |
+| Non-expiring or reusable tokens | Replay and account takeover | TTL, single-use atomic consumption |
+| GET link auto-activates immediately | Email scanners can consume the token | Confirmation page and explicit action |
+| Merging accounts by email | Misbound identities | `Issuer + subject`/identity key and re-authentication |
+| Adding passkey without re-authentication | Hijacked session can install attacker credential | Step-up, notification, and audit |
+| Unthrottled OTPs | Brute force and SMS/email bombing | Attempt limits, quotas, and cooldowns |
+| Passwords stored in plaintext or SHA-256 | Credentials exposed on DB compromise | Dedicated password KDF |
+| Taking roles from form input | Users self-escalate privileges | Server-side approval and allowlist mapping |
+| Creating account then assigning tenant from body | Cross-tenant enrollment | Server-side trust registry/invitation |
+| Not mitigating account pre-hijacking | Attacker sets credentials before victim | Claim flow, credential reset, and identity binding |
+| Support setting passwords directly | Staff know user credentials | Activation link and self-service setup |
+| Deprovisioning only blocks new logins | Old sessions/tokens remain active | Revoke sessions/tokens/credentials and memberships |
 
-## 24. Checklist production
+## 24. Production checklist
 
-1. **Purpose:** Account dành cho ai và phục vụ mục đích gì?
-2. **Assurance:** Mức contact verification, organization proofing và identity proofing có phù hợp rủi ro?
-3. **Data minimization:** Chỉ thu thập thuộc tính cần thiết; có retention/deletion policy?
-4. **Enrollment model:** Self-service, invitation, admin-assisted, SSO/JIT hay workload enrollment?
-5. **Eligibility:** Ai có quyền mời, duyệt và cấp tenant membership?
-6. **Transaction:** Enrollment ID, purpose, subject, tenant và expiry được ràng buộc server-side?
-7. **Tokens:** Activation/invitation/OTP có entropy, TTL, one-time use, rate limit và replay protection?
-8. **Account uniqueness:** Có khóa identity ổn định, unique constraint và xử lý concurrent duplicate?
-9. **Credential binding:** Password/passkey/MFA/certificate được xác minh trước khi active?
-10. **Step-up:** Thêm/gỡ credential hoặc recovery channel có reauthentication phù hợp?
-11. **Authorization:** Quyền ban đầu tối thiểu, role/group mapping có nguồn authoritative?
-12. **Account state:** Pending, active, suspended, rejected và deprovisioned có semantics rõ?
-13. **Anti-abuse:** Có chống bot, enumeration, pre-hijacking, invitation abuse và OTP bombing?
-14. **Notifications/audit:** Thay đổi danh tính/credential được thông báo và audit không chứa bí mật?
-15. **Recovery:** Người dùng mất thiết bị/kênh liên hệ có quy trình an toàn và không yếu hơn login?
-16. **Lifecycle:** Provisioning, update, deprovisioning, session/token revocation có owner và SLA?
-17. **Testing:** Có test replay, race, wrong tenant, credential binding, account linking và privilege escalation?
+1. **Purpose:** Who is the account for and what purpose does it serve?
+2. **Assurance:** Are contact verification, organization proofing, and identity proofing levels suited to risk?
+3. **Data minimization:** Are only necessary attributes collected; is there a retention/deletion policy?
+4. **Enrollment model:** Self-service, invitation, admin-assisted, SSO/JIT, or workload enrollment?
+5. **Eligibility:** Who is authorized to invite, approve, and grant tenant membership?
+6. **Transaction:** Are enrollment ID, purpose, subject, tenant, and expiry bound server-side?
+7. **Tokens:** Do activation/invitation/OTP tokens have entropy, TTL, single-use, rate limits, and replay protection?
+8. **Account uniqueness:** Are there stable identity keys, unique constraints, and concurrent duplicate handling?
+9. **Credential binding:** Are passwords/passkeys/MFA/certificates verified before activation?
+10. **Step-up:** Does adding/removing credentials or recovery channels require appropriate re-authentication?
+11. **Authorization:** Are initial privileges minimal, and do role/group mappings come from authoritative sources?
+12. **Account state:** Do pending, active, suspended, rejected, and deprovisioned states have clear semantics?
+13. **Anti-abuse:** Are there defenses against bots, enumeration, pre-hijacking, invitation abuse, and OTP bombing?
+14. **Notifications/audit:** Are identity/credential changes notified and audited without secrets?
+15. **Recovery:** Do users who lose devices/contact channels have a safe workflow not weaker than login?
+16. **Lifecycle:** Do provisioning, updates, deprovisioning, and session/token revocation have owners and SLAs?
+17. **Testing:** Are replay, races, wrong tenant, credential binding, account linking, and privilege escalation tested?
 
-## 25. Bài tập tình huống
+## 25. Case study exercise
 
-Một nền tảng học tập nhập danh sách học viên từ trường. Hệ thống tạo trước account bằng email và mã học viên, đặt password tạm thời giống nhau cho cả lớp rồi gửi qua email. Ai nhập email và mã học viên đều có thể kích hoạt account. Sau khi kích hoạt, người dùng tự chọn tenant và role trong form. Hệ thống tự động gộp account theo email. Người dùng có thể thêm passkey khi đang có session bình thường mà không xác thực lại.
+A learning platform imports a student roster from a school. The system pre-creates accounts using email and student ID, sets the same temporary password for the whole class, and sends it via email. Anyone entering an email and student ID can activate an account. After activation, users choose their own tenant and role in a form. The system automatically merges accounts by email. Users can add a passkey during a normal session without re-authentication.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **tám rủi ro** về identity proofing, invitation, pre-hijacking, credential exposure, tenant isolation và privilege assignment.
-2. Thiết kế lại quy trình claim account từ dữ liệu pre-provisioned của trường.
-3. Đề xuất cách gửi invitation và xác minh đúng recipient mà không chia sẻ password tạm.
-4. Xác định nguồn authoritative cho tenant, student identity và role.
-5. Thiết kế bước đăng ký passkey/MFA có reauthentication, challenge binding, audit và notification.
-6. Viết test cho invitation replay, account duplicate, sai tenant, role injection và concurrent enrollment.
+1. Identify at least **eight risks** across identity proofing, invitations, pre-hijacking, credential exposure, tenant isolation, and privilege assignment.
+2. Redesign the account claim flow from the school's pre-provisioned data.
+3. Propose how to deliver invitations and verify the right recipient without sharing temporary passwords.
+4. Identify authoritative sources for tenant, student identity, and role.
+5. Design the passkey/MFA registration step with re-authentication, challenge binding, auditing, and notifications.
+6. Write tests for invitation replay, duplicate accounts, wrong tenant, role injection, and concurrent enrollment.
 
-**Gợi ý đối chiếu:** dùng invitation/claim token có purpose, TTL và one-time use; xác minh mã học viên với nguồn của trường; không gửi password chung; tenant/role lấy từ server-side approval; account key ổn định; passkey enrollment yêu cầu step-up; request đồng thời phải được xử lý nguyên tử.
+**Reference hints:** use invitation/claim tokens with purpose, TTL, and single-use semantics; verify student ID against the school source; never send shared passwords; obtain tenant/role from server-side approval; use stable account keys; require step-up for passkey enrollment; handle concurrent requests atomically.
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-- **User enrollment** thiết lập tài khoản, bằng chứng danh tính, credential và quyền truy cập ban đầu; đây là một phần của identity lifecycle.
-- Xác minh email/số điện thoại chứng minh quyền kiểm soát kênh liên hệ, không tự chứng minh danh tính pháp lý hoặc tư cách tổ chức.
-- Invitation, activation link và OTP là credential tạm thời: phải có entropy, purpose, subject/tenant binding, TTL và one-time consumption.
-- Không gộp account chỉ vì email trùng; dùng identity key ổn định và quy trình account linking có xác thực lại.
-- Password, passkey, MFA và certificate chỉ được gắn sau khi xác minh đúng transaction và account; thay đổi credential cần step-up, audit và notification.
-- Account creation, activation, tenant membership và authorization là các quyết định riêng; quyền ban đầu phải tối thiểu.
-- Enrollment cần chống account pre-hijacking, enumeration, bot abuse, replay, duplicate và race condition.
-- Recovery, provisioning và deprovisioning phải tiếp nối enrollment để giữ danh tính và quyền truy cập đúng trong toàn bộ vòng đời.
+- **User enrollment** establishes the account, identity evidence, credentials, and initial access privileges; it is part of the identity lifecycle.
+- Email/phone verification proves control over a contact channel, not legal identity or organizational membership.
+- Invitations, activation links, and OTPs are temporary credentials: they must have entropy, purpose, subject/tenant binding, TTL, and single-use consumption.
+- Never merge accounts merely due to matching emails; use stable identity keys and re-authenticated account-linking flows.
+- Passwords, passkeys, MFA, and certificates bind only after verifying the right transaction and account; credential changes require step-up, auditing, and notifications.
+- Account creation, activation, tenant membership, and authorization are separate decisions; initial privileges must be minimal.
+- Enrollment must defend against account pre-hijacking, enumeration, bot abuse, replay, duplicates, and race conditions.
+- Recovery, provisioning, and deprovisioning must follow enrollment to maintain accurate identities and access across the entire lifecycle.
 
-Enrollment an toàn khi hệ thống có thể giải thích **ai được tạo tài khoản, bằng chứng nào gắn người đó với danh tính, credential nào được đăng ký, tenant/quyền nào được cấp và cách thu hồi mọi liên kết khi niềm tin thay đổi**.
+Enrollment is secure when the system can explain **who created the account, what evidence binds that person to the identity, which credentials are registered, which tenant/privileges were granted, and how to revoke every binding when trust changes**.

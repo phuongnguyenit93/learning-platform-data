@@ -1,114 +1,114 @@
-# Attribute source trong ABAC: Chọn đúng nguồn dữ liệu để quyết định cấp quyền
+# Attribute source in ABAC: Choosing the right data sources for authorization decisions
 
-Trong **Attribute-Based Access Control (ABAC)**, hệ thống không chỉ hỏi một người có role gì mà còn xét những **thuộc tính (attribute)** liên quan tới người đó, hành động, tài nguyên và môi trường. Ví dụ: “chỉ người thuộc tenant của báo cáo, có mức bảo mật phù hợp và đang sử dụng phiên đã xác minh mới được đọc báo cáo mật”.
+In **Attribute-Based Access Control (ABAC)**, a system does not merely ask what role a person holds; it also evaluates **attributes** describing that person, the action, the resource, and the environment. For example: “only someone belonging to the report's tenant, holding the required security clearance, and using a verified session may read a confidential report.”
 
-Tuy nhiên, một biểu thức ABAC đúng về mặt logic vẫn có thể cấp quyền sai khi dữ liệu đầu vào đến từ **nguồn không đáng tin**, quá cũ, sai tenant hoặc bị thiếu. Một client có thể gửi `{"role":"admin","classification":"public"}`; nếu PDP tin các trường này, chính sách sẽ bị thao túng. Vì vậy, câu hỏi **attribute lấy từ đâu, có ai chịu trách nhiệm, tin đến mức nào và còn hiệu lực hay không** quan trọng không kém câu hỏi “so sánh thuộc tính như thế nào?”.
+However, a logically sound ABAC expression can still grant unauthorized access if its inputs come from an **untrusted source**, are stale, belong to the wrong tenant, or are missing. A client might send `{"role":"admin","classification":"public"}`; if the PDP trusts those fields, the policy can be manipulated. Therefore, **where an attribute comes from, who owns it, how much it can be trusted, and whether it is still valid** matter just as much as “how attributes are compared.”
 
-Bài học thuộc chương **ABAC nền tảng** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Trọng tâm là **Attribute source** — nguồn dữ liệu thuộc tính cho phân quyền dựa trên subject, action, resource và context. Bài kết nối ABAC với RBAC, quyền ở cấp đối tượng và tenant, thực thi ở server, chính sách, kiểm toán và kiểm thử những lỗi truy cập.
+This lesson belongs to the **ABAC Basics** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. Its focus is **Attribute source**—attribute data sources for authorization over subject, action, resource, and context. The lesson connects ABAC with RBAC, object- and tenant-level permissions, server-side enforcement, policies, auditing, and access-control testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại attribute theo **subject, action, resource, environment/context** và xác định nguồn có thẩm quyền cho từng loại.
-2. Phân biệt **dữ liệu client cung cấp**, **claim trong token đã xác minh**, **metadata do server truy vấn** và **thuộc tính do hệ thống tự tính**.
-3. Giải thích vai trò **PIP** trong việc cung cấp attribute cho **PDP**, cùng với trách nhiệm của **PEP** và **PAP**.
-4. Thiết kế hợp đồng attribute gồm kiểu dữ liệu, nguồn gốc, tenant, thời điểm cập nhật, độ mới và phiên bản.
-5. Xử lý dữ liệu thiếu, sai schema, mâu thuẫn nguồn, lỗi mạng và cache cũ theo nguyên tắc **fail closed**.
-6. Viết và kiểm thử quyết định ABAC ở server để ngăn vượt quyền cấp đối tượng/tenant, truy cập dựa trên claim lỗi thời và lỗi TOCTOU.
+1. Classify attributes by **subject, action, resource, and environment/context** and identify the authoritative source for each.
+2. Distinguish **client-supplied data**, **claims inside verified tokens**, **server-queried metadata**, and **system-derived attributes**.
+3. Explain the role of the **PIP** in supplying attributes to the **PDP**, alongside the responsibilities of the **PEP** and **PAP**.
+4. Design an attribute contract covering data types, provenance, tenant, update timestamps, freshness, and versioning.
+5. Handle missing data, schema mismatches, conflicting sources, network errors, and stale caches according to **fail closed**.
+6. Write and test server-side ABAC decisions to prevent object/tenant privilege escalation, reliance on stale claims, and TOCTOU bugs.
 
-## 2. Một quyết định ABAC cần những dữ kiện nào?
+## 2. What facts does an ABAC decision need?
 
-Xét yêu cầu:
+Consider the request:
 
 ```http
 PATCH /api/reports/R42
 Authorization: Bearer <verified-access-token>
 Content-Type: application/json
 
-{"title":"Kế hoạch mới"}
+{"title":"New plan"}
 ```
 
-Giả sử chính sách nghiệp vụ là:
+Suppose the business policy is:
 
-> Chỉ cho phép chỉnh sửa báo cáo khi chủ thể còn hoạt động, có quyền `report:update` trong tenant hiện hành, báo cáo nằm trong tenant đó, người gọi là chủ sở hữu hoặc được phân công sửa, báo cáo đang ở trạng thái `draft` và phiên đáp ứng các điều kiện bảo mật cần thiết.
+> Allow editing a report only when the subject is active, holds `report:update` permission in the active tenant, the report resides in that tenant, the caller is the owner or assigned editor, the report is in `draft` status, and the session meets required security conditions.
 
-PDP phải có một bộ attribute phù hợp:
+The PDP needs an appropriate set of attributes:
 
-| Nhóm | Attribute ví dụ | Tại sao cần |
+| Group | Example attributes | Why needed |
 |---|---|---|
-| **Subject** | `subject.id`, `subject.active`, `subject.rolesByTenant`, `subject.clearance` | Định danh, trạng thái, vai trò và mức được phép của người gọi |
-| **Action** | `action = report:update` | Xác định thao tác nghiệp vụ đang được yêu cầu |
-| **Resource** | `report.id`, `report.tenantId`, `report.ownerId`, `report.status`, `report.classification` | Biết đúng đối tượng, chủ sở hữu, ranh giới tenant và điều kiện thao tác |
-| **Context/environment** | `activeTenantId`, `session.valid`, `session.mfaVerifiedAt`, thời gian server | Kiểm tra phiên, tenant đang hoạt động và điều kiện ngữ cảnh |
+| **Subject** | `subject.id`, `subject.active`, `subject.rolesByTenant`, `subject.clearance` | Caller identity, status, roles, and clearance level |
+| **Action** | `action = report:update` | Identifies the requested business operation |
+| **Resource** | `report.id`, `report.tenantId`, `report.ownerId`, `report.status`, `report.classification` | Identifies exact target object, owner, tenant boundary, and operational conditions |
+| **Context/environment** | `activeTenantId`, `session.valid`, `session.mfaVerifiedAt`, server time | Verifies session, active tenant, and contextual conditions |
 
-**Authentication** xác minh người gọi là ai, còn **authorization** quyết định người đó có được thực hiện `report:update` trên **R42** trong **ngữ cảnh hiện tại** hay không. Việc một JWT có `sub` hợp lệ không làm các attribute owner, trạng thái tài nguyên hoặc membership trở nên tự động đáng tin.
+**Authentication** verifies who the caller is, whereas **authorization** decides whether that caller may perform `report:update` on **R42** in the **current context**. A JWT having a valid `sub` does not automatically make owner, resource status, or membership attributes trustworthy.
 
-Một quyền từ RBAC như `editor` có thể đóng góp vào quyết định ABAC; nó **không tự vượt qua** chính sách tenant, ownership, classification hay trạng thái `locked`.
+An RBAC permission such as `editor` can contribute to an ABAC decision; it **never overrides** tenant, ownership, classification, or `locked` state policies on its own.
 
-## 3. Attribute source là gì? “Có dữ liệu” khác với “tin được dữ liệu”
+## 3. What is an attribute source? “Having data” vs. “trusting data”
 
-**Attribute source** là nơi phát sinh hoặc được xem là có thẩm quyền cung cấp một thuộc tính phục vụ quyết định. Source có thể là kho identity, entitlement service, session store, cơ sở dữ liệu tài nguyên, policy service, tín hiệu mạng đã được gateway xác minh hoặc giá trị do server tính tại thời điểm đánh giá.
+An **attribute source** is the origin or authoritative provider of an attribute used in an authorization decision. A source may be an identity store, entitlement service, session store, resource database, policy service, gateway-verified network signal, or a value computed by the server at evaluation time.
 
-Trong kiến trúc phân quyền, **Policy Information Point (PIP)** thường là thành phần đóng vai trò **truy xuất, chuẩn hóa và cung cấp attribute** cho PDP. PIP có thể truy vấn nhiều nguồn; không bắt buộc là một dịch vụ hay một bảng dữ liệu duy nhất.
+In authorization architecture, the **Policy Information Point (PIP)** is typically the component responsible for **retrieving, normalizing, and supplying attributes** to the PDP. A PIP may query multiple sources; it does not have to be a single service or database table.
 
-### Phân loại nguồn theo độ tin cậy và trách nhiệm
+### Classifying sources by trust and responsibility
 
-| Nguồn | Ví dụ | Có thể dùng để cấp quyền trực tiếp? |
+| Source | Examples | Usable directly to grant access? |
 |---|---|---|
-| **Identity provider/session store đã xác minh** | `subjectId`, session còn hạn, active tenant, MFA | Có, trong giới hạn thuộc tính mà nguồn đó thật sự quản lý và thời hạn hiệu lực |
-| **Directory/entitlement service** | Account active, membership, role và permission theo tenant | Có, nếu là nguồn có thẩm quyền, đã xác thực và dữ liệu đủ mới |
-| **Resource database/service** | `resource.tenantId`, owner, ACL, status, classification | Có, nếu truy vấn đúng record và validate dữ liệu |
-| **Nguồn ngữ cảnh được kiểm soát ở server** | Thời gian hệ thống, trạng thái môi trường vận hành | Có, với điều kiện chất lượng/tính chính xác của nguồn đáp ứng policy |
-| **JWT đã xác minh chữ ký** | `sub`, `scope`, một số role claim | Chỉ trong phạm vi và độ mới mà hệ thống đã thiết kế; token hợp lệ không bảo đảm role chưa bị thu hồi |
-| **Path/query/body/header do client gửi** | `reportId`, `tenantId`, `isAdmin=true`, `X-Role: admin` | Không được dùng làm **bằng chứng quyền** nếu chưa kiểm tra với nguồn có thẩm quyền |
-| **Giá trị tự tính từ thuộc tính tin cậy** | `sameTenant = subject.tenant == resource.tenant` | Có, nếu các đầu vào đã được xác minh và phép tính được định nghĩa rõ |
+| **Verified identity provider / session store** | `subjectId`, valid session, active tenant, MFA | Yes, within the attributes that source truly governs and its validity window |
+| **Directory / entitlement service** | Account active, memberships, tenant-scoped roles and permissions | Yes, if authoritative, authenticated, and sufficiently fresh |
+| **Resource database / service** | `resource.tenantId`, owner, ACL, status, classification | Yes, when querying the exact record and validating data |
+| **Server-controlled context source** | System clock, operational environment state | Yes, provided source quality/accuracy meets policy |
+| **Signature-verified JWT** | `sub`, `scope`, some role claims | Only within designed scope and freshness; a valid token does not guarantee roles were not revoked |
+| **Client-sent path/query/body/headers** | `reportId`, `tenantId`, `isAdmin=true`, `X-Role: admin` | Must not be used as **permission evidence** without checking authoritative sources |
+| **Derived values from trusted attributes** | `sameTenant = subject.tenant == resource.tenant` | Yes, if inputs are verified and the calculation is well defined |
 
-**Không phải mọi dữ liệu do client gửi đều vô dụng.** `reportId` trong URL là **định danh ứng viên** để server tìm đúng báo cáo; `startDate` là dữ liệu yêu cầu có thể dùng lọc; `selectedTenant` có thể là lựa chọn người dùng. Nhưng các giá trị này **chỉ trở thành dữ kiện cấp quyền sau khi server xác nhận ý nghĩa và điều kiện ràng buộc**. Ví dụ, khi chọn tenant, server phải xác minh membership rồi mới coi đó là active tenant hợp lệ.
+**Not all client-sent data is useless.** `reportId` in a URL is a **candidate identifier** for the server to locate the report; `startDate` is request data usable for filtering; `selectedTenant` may indicate user selection. Yet these values **become authorization facts only after the server confirms their meaning and constraints**. For example, when selecting a tenant, the server must verify membership before treating it as a valid active tenant.
 
-## 4. Gắn mỗi attribute với một nguồn có thẩm quyền
+## 4. Binding every attribute to an authoritative source
 
-Thiết kế ABAC bắt đầu bằng **attribute inventory**. Trước khi viết policy, nhóm phát triển xác định ai sở hữu dữ liệu, nơi đọc, schema, độ mới và độ nhạy của từng khóa:
+ABAC design starts with an **attribute inventory**. Before writing policies, the team identifies who owns the data, where it is read from, its schema, freshness, and sensitivity for each key:
 
-| Attribute | Authoritative source | Rủi ro nếu chọn sai nguồn |
+| Attribute | Authoritative source | Risk of choosing the wrong source |
 |---|---|---|
-| `subject.id` | Middleware identity đã kiểm tra issuer/audience/chữ ký/phiên | Dùng `userId` client đưa ra dẫn đến mạo danh |
-| `subject.active` | Account directory/trạng thái phiên có thẩm quyền | Token còn hạn nhưng account đã bị khóa |
-| `subject.rolesByTenant` | Entitlement/role assignment service | Dùng role token quá cũ hoặc gộp role giữa các tenant |
-| `subject.memberTenantIds` | Tenant membership service | Role ở tenant A bị áp dụng cho tenant B |
-| `resource.tenantId` | Bảng resource/metadata service | Client sửa body để giả tenant của tài nguyên |
-| `resource.ownerId` | Resource database hoặc service sở hữu quan hệ | Đổi ID trong URL để đọc/sửa record không được phân công |
-| `resource.classification` | Classification service hoặc trường được quản trị có quy trình riêng | Thiếu nhãn bị coi là `public` |
-| `resource.status` | Workflow/resource service | Cho phép sửa tài liệu đã chốt/khóa |
-| `context.activeTenantId` | Session đã xác thực + kiểm chứng membership | Nhận `X-Tenant` từ client như quyền tự cấp |
-| `context.mfaVerifiedAt` | Identity/session service có thẩm quyền | Tin `mfa=true` trong JSON body |
-| `context.now` | Clock phía server được vận hành phù hợp | Client tự gửi thời gian để vượt hạn mức |
+| `subject.id` | Identity middleware verifying issuer/audience/signature/session | Using client-supplied `userId` leads to impersonation |
+| `subject.active` | Account directory / authoritative session state | Token still valid after account was disabled |
+| `subject.rolesByTenant` | Entitlement / role assignment service | Using stale token roles or merging roles across tenants |
+| `subject.memberTenantIds` | Tenant membership service | Role in tenant A applied to tenant B |
+| `resource.tenantId` | Resource table / metadata service | Client edits body to spoof resource tenant |
+| `resource.ownerId` | Resource database or relationship-owning service | Changing ID in URL to read/edit unassigned records |
+| `resource.classification` | Classification service or governed field with dedicated workflow | Missing label treated as `public` |
+| `resource.status` | Workflow / resource service | Allowing edits to finalized/locked documents |
+| `context.activeTenantId` | Authenticated session + membership verification | Accepting client `X-Tenant` as self-granted authority |
+| `context.mfaVerifiedAt` | Authoritative identity / session service | Trusting `mfa=true` in JSON body |
+| `context.now` | Properly operated server clock | Client sends fake timestamp to bypass limits |
 
-Một thuộc tính có thể **hiển thị ở nhiều nơi** nhưng không có nghĩa tất cả nơi đó đều có quyền **định nghĩa giá trị** của nó. Ví dụ, JWT chứa bản sao `role=editor`; entitlement service mới là nơi quản lý trạng thái thu hồi role hiện tại. Khi cần hiệu lực thu hồi nhanh, PDP phải đọc hoặc nhận tín hiệu cập nhật từ nguồn có thẩm quyền, không phụ thuộc vô thời hạn vào claim đã ký.
+An attribute may **appear in many places**, which does not mean every place has authority to **define its value**. For instance, a JWT carries a copy of `role=editor`, while the entitlement service manages current role revocation state. When fast revocation is required, the PDP must read or receive updates from the authoritative source rather than relying indefinitely on signed claims.
 
-### Attribute source cho RBAC kết hợp ABAC
+### Attribute sources for combined RBAC and ABAC
 
-RBAC trả lời một phần câu hỏi “role nào cấp permission nào?”. ABAC bổ sung “trong điều kiện nào?”. Với cùng `report:update`:
+RBAC partially answers “which role grants which permission?”. ABAC adds “under what conditions?”. For the same `report:update`:
 
 ```text
-subject.rolesByTenant["alpha"] chứa "editor"     # role service
-AND subject.memberTenantIds chứa "alpha"          # membership service
+subject.rolesByTenant["alpha"] contains "editor"   # role service
+AND subject.memberTenantIds contains "alpha"       # membership service
 AND resource.tenantId == "alpha"                   # resource database
 AND resource.ownerId == subject.id                 # resource database + identity
 AND resource.status == "draft"                     # workflow/resource database
 AND context.sessionValid == true                   # session service
 ```
 
-Để chính sách có ý nghĩa, **sáu thuộc tính phải được lấy và xác minh với phạm vi đúng**. Một permission hợp lệ không thể bù cho `resource.tenantId` sai hoặc thiếu.
+For the policy to be meaningful, **all six attributes must be fetched and verified with the right scope**. A valid permission cannot compensate for a wrong or missing `resource.tenantId`.
 
-## 5. Luồng PEP – PDP – PIP – PAP để truy xuất thuộc tính
+## 5. The PEP – PDP – PIP – PAP flow for retrieving attributes
 
-| Thành phần | Trách nhiệm liên quan tới attribute |
+| Component | Attribute-related responsibility |
 |---|---|
-| **PEP – Policy Enforcement Point** | Chặn request tại server, xác thực ngữ cảnh yêu cầu, gọi quyết định và thi hành chỉ khi có `Permit` hợp lệ |
-| **PDP – Policy Decision Point** | Xác định attribute policy cần, đối chiếu điều kiện và thuật toán kết hợp policy, trả kết quả |
-| **PIP – Policy Information Point** | Kết nối nguồn có thẩm quyền, chuẩn hóa, kiểm tra, trả attribute cùng thông tin nguồn và lỗi |
-| **PAP – Policy Administration Point** | Quản lý policy, tên/kiểu attribute, phiên bản và điều kiện sử dụng |
+| **PEP – Policy Enforcement Point** | Intercepts server requests, authenticates request context, requests a decision, and enforces only upon a valid `Permit` |
+| **PDP – Policy Decision Point** | Determines attributes needed by policy, evaluates conditions and policy combining, returns decision |
+| **PIP – Policy Information Point** | Connects to authoritative sources, normalizes, validates, returns attributes with provenance and errors |
+| **PAP – Policy Administration Point** | Manages policies, attribute names/types, versions, and usage conditions |
 
 ```mermaid
 sequenceDiagram
@@ -120,37 +120,37 @@ sequenceDiagram
     participant S as Identity/Entitlement/Resource stores
     participant P as PAP / Policy store
     U->>E: PATCH /reports/R42
-    E->>E: Xác thực; action=report:update, resourceId=R42
+    E->>E: Authenticate; action=report:update, resourceId=R42
     E->>D: Evaluate(verifiedSubject, action, resourceId)
-    D->>P: Lấy policy/phiên bản đã triển khai
-    P-->>D: Quy tắc và các attribute cần dùng
-    D->>I: Lấy role, membership, resource, session
-    I->>S: Truy vấn nguồn có thẩm quyền
-    S-->>I: Attribute + dữ liệu phiên bản/thời điểm
-    I-->>D: Attribute được chuẩn hóa hoặc lỗi
-    D->>D: Kiểm tra nguồn, kiểu, tenant, độ mới; đánh giá policy
+    D->>P: Fetch deployed policy/version
+    P-->>D: Rules and required attributes
+    D->>I: Fetch role, membership, resource, session
+    I->>S: Query authoritative sources
+    S-->>I: Attributes + version/timestamp data
+    I-->>D: Normalized attributes or errors
+    D->>D: Verify source, type, tenant, freshness; evaluate policy
     D-->>E: Permit / Deny / Indeterminate
-    alt Permit và ràng buộc khi ghi vẫn đúng
-      E->>E: Thực thi chỉ đúng resource đã kiểm tra
-      E-->>U: Kết quả được phép
-    else Không có Permit hợp lệ
-      E-->>U: Từ chối an toàn
+    alt Permit and write constraints still hold
+      E->>E: Execute strictly on checked resource
+      E-->>U: Authorized result
+    else No valid Permit
+      E-->>U: Safe denial
     end
 ```
 
-Sơ đồ minh họa **PDP pull**: PDP chủ động lấy attribute từ PIP. Hệ thống cũng có thể dùng **PEP push**: PEP lấy dữ liệu qua các adapter PIP đáng tin rồi gửi kèm yêu cầu đến PDP. Với cả hai, cần kiểm soát nguồn và không tin attribute do client tự khai. PDP có thể cache policy đã được PAP phân phối thay vì gọi PAP trên mỗi request.
+The diagram illustrates **PDP pull**: the PDP actively pulls attributes from the PIP. Systems may also use **PEP push**: the PEP fetches data through trusted PIP adapters and sends them with the request to the PDP. In both models, sources must be controlled and client-asserted attributes rejected. The PDP can cache PAP-distributed policies instead of calling the PAP on every request.
 
-### Chỉ lấy attribute mà policy cần
+### Fetch only the attributes the policy needs
 
-Không nhất thiết đọc mọi trường của user và resource cho mỗi yêu cầu. Nếu policy `report:read` không quan tâm `resource.locked` thì không cần truy xuất trạng thái khóa chỉ để đọc; nếu policy `report:update` phụ thuộc `locked` và ownership thì bắt buộc tải các thuộc tính đó. Truy xuất có chọn lọc giúp giảm độ trễ và hạn chế xử lý dữ liệu nhạy cảm không cần thiết.
+You do not necessarily need to load every user and resource field for every request. If the `report:read` policy does not care about `resource.locked`, there is no need to fetch lock state just for reads; if `report:update` depends on `locked` and ownership, fetching them is mandatory. Selective retrieval lowers latency and limits unnecessary handling of sensitive data.
 
-Trong engine phức tạp, PDP có thể gọi PIP nhiều vòng vì phải biết `resource.type` rồi mới chọn policy/attribute phụ thuộc. Thiết kế cần giới hạn số vòng, timeout và tổng deadline để không treo request.
+In complex engines, a PDP may call the PIP in multiple rounds because it must know `resource.type` before selecting dependent policies/attributes. The design must bound rounds, timeouts, and overall deadlines so requests do not hang.
 
-## 6. Hợp đồng thuộc tính: schema, provenance, version và độ mới
+## 6. Attribute contract: schema, provenance, version, and freshness
 
-Để attribute đáng tin, hệ thống phải có **hợp đồng (attribute contract)** thay vì chỉ một object JSON không quy tắc.
+To make attributes trustworthy, the system needs an **attribute contract** rather than an unstructured JSON object.
 
-Ví dụ yêu cầu tra cứu từ PDP:
+Example lookup request from PDP:
 
 ```json
 {
@@ -170,9 +170,9 @@ Ví dụ yêu cầu tra cứu từ PDP:
 }
 ```
 
-`sessionId` được minh họa như định danh **do middleware xác thực cấp**, không phải chuỗi PIP tin trực tiếp từ client. Kênh PDP–PIP cần xác thực dịch vụ và ủy quyền truy vấn loại attribute tương ứng.
+`sessionId` is illustrated as an identifier **issued by the authentication middleware**, not a string the PIP trusts straight from the client. The PDP–PIP channel must authenticate services and authorize queries for the corresponding attribute types.
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -195,40 +195,40 @@ Phản hồi minh họa:
 }
 ```
 
-Đây là **hợp đồng ví dụ**, không phải chuẩn định dạng bắt buộc. Những yếu tố cần xác định rõ:
+This is an **example contract**, not a mandatory standard format. Elements that must be clearly specified:
 
-- **Kiểu và miền giá trị:** `subject.active` phải là boolean, `tenantId` là định danh hợp lệ, `classification` thuộc allowlist; không ép mọi chuỗi thành truthy.
-- **Nguồn có thẩm quyền:** ai được quyền cập nhật role, classification, session và resource ownership.
-- **Đúng identity và scope:** subject ID trong phản hồi phải khớp identity đã xác thực; resource ID/type và tenant phải khớp tài nguyên được yêu cầu.
-- **Độ mới (freshness):** dữ liệu tuổi tối đa bao lâu, khi quyền bị thu hồi thì cache bị vô hiệu ra sao.
-- **Version/consistency:** role revision, resource version, policy version; không gộp các snapshot khác nhau mà không biết ảnh hưởng.
-- **Tính đầy đủ:** trường policy yêu cầu bị thiếu là lỗi đánh giá, không đồng nghĩa với giá trị `false`, `[]` hoặc `public`.
-- **Bảo mật nguồn:** xác thực dịch vụ, phân quyền tối thiểu cho PIP, truyền dữ liệu qua kênh an toàn và log có chọn lọc.
+- **Types and value domains:** `subject.active` must be boolean, `tenantId` a valid identifier, `classification` within an allowlist; never coerce arbitrary strings to truthy.
+- **Authoritative sources:** who has authority to update roles, classification, sessions, and resource ownership.
+- **Identity and scope match:** subject ID in the response must match the authenticated identity; resource ID/type and tenant must match the requested resource.
+- **Freshness:** maximum acceptable data age and how caches are invalidated upon permission revocation.
+- **Versioning/consistency:** role revision, resource version, policy version; do not merge disparate snapshots without understanding the consequences.
+- **Completeness:** a missing policy-required field is an evaluation error, not equivalent to `false`, `[]`, or `public`.
+- **Source security:** service authentication, least privilege for the PIP, secure transport, and selective logging.
 
-## 7. Thiếu attribute, sai kiểu và mâu thuẫn nguồn: Không được đoán quyền
+## 7. Missing attributes, type mismatches, and source conflicts: Never guess permissions
 
-PDP cần phân biệt **giá trị hợp lệ không thỏa điều kiện** và **không có dữ kiện đáng tin để đánh giá**:
+The PDP must distinguish **valid values that fail conditions** from **lack of trustworthy facts to evaluate**:
 
-| Dữ liệu PIP | Ý nghĩa | Cách xử lý |
+| PIP data | Meaning | Handling |
 |---|---|---|
-| `rolesByTenant["alpha"] = []` từ nguồn đúng, schema hợp lệ | Đã tra cứu; user không có role ở alpha | Không cấp quyền dựa trên role |
-| `rolesByTenant["alpha"]` không có key dù policy bắt buộc kiểm tra | Attribute thiếu/chưa xác định | `Indeterminate`; PEP chặn |
-| `resource.status = "locked"` đúng schema | Tài liệu đang bị khóa | `Deny` khi policy cấm sửa |
-| `resource.classification = null` không được policy hỗ trợ | Thiếu giá trị bắt buộc | Không biến thành `public`; chặn |
-| `subject.active = "false"` (string) | Sai kiểu; string `"false"` có thể truthy trong code | Lỗi schema; chặn |
-| PIP timeout, lỗi mạng, lỗi dịch vụ | Không lấy được attribute đáng tin | `Indeterminate`; PEP chặn |
-| Session store nói activeTenant A, resource DB nói tenant B | Dữ liệu có thật nhưng không thỏa tenant boundary | `Deny` |
-| Hai nguồn role mâu thuẫn | Không rõ nguồn nào có thẩm quyền hoặc dữ liệu đã đổi | Theo quy tắc ưu tiên nguồn đã phê duyệt; nếu không phân giải an toàn được, chặn |
+| `rolesByTenant["alpha"] = []` from right source, valid schema | Looked up; user has no role in alpha | Grant no role-based permission |
+| `rolesByTenant["alpha"]` key missing when policy requires it | Missing/undefined attribute | `Indeterminate`; PEP blocks |
+| `resource.status = "locked"` matching schema | Document is locked | `Deny` when policy forbids edits |
+| `resource.classification = null` unsupported by policy | Missing required value | Never coerce to `public`; block |
+| `subject.active = "false"` (string) | Type mismatch; string `"false"` can be truthy in code | Schema error; block |
+| PIP timeout, network error, service error | Cannot obtain trustworthy attributes | `Indeterminate`; PEP blocks |
+| Session store says activeTenant A, resource DB says tenant B | Real data violates tenant boundary | `Deny` |
+| Conflicting role sources | Unclear which source is authoritative or data changed | Follow approved source-precedence rule; if not safely resolvable, block |
 
-**Default deny**: không có policy nào cho phép → từ chối. **Explicit deny**: một policy áp dụng và chủ động từ chối. **Fail closed**: policy không thể đánh giá tin cậy do lỗi hoặc thiếu dữ kiện → không thực thi hành động. Cách phân loại kết quả nội bộ có thể khác giữa các engine, nhưng PEP **chỉ chấp nhận `Permit` hợp lệ**.
+**Default deny**: no policy permits → deny. **Explicit deny**: an applicable policy actively denies. **Fail closed**: policy cannot evaluate reliably due to errors or missing facts → do not execute the action. Internal result categories may vary across engines, yet the PEP **accepts only a valid `Permit`**.
 
-### Tránh ưu tiên “nguồn thuận lợi hơn”
+### Avoid favoring the “more permissive source”
 
-Ví dụ JWT cũ nói `role=editor`, còn entitlement service hiện hành nói đã bị thu hồi. Nếu entitlement service là nguồn hiện hành có thẩm quyền, không chọn role từ JWT chỉ vì nó cấp quyền. Nếu yêu cầu chính sách cho phép token tự mang role trong thời hạn nhất định, phải **thiết kế rõ cam kết thu hồi**, vòng đời token và giới hạn sử dụng; không âm thầm chuyển nguồn khi hệ thống lỗi.
+For instance, an old JWT states `role=editor`, while the current entitlement service says it was revoked. If the entitlement service is the authoritative source for current roles, never pick the JWT role simply because it grants access. If policy allows tokens to carry roles for a bounded duration, you must **explicitly design revocation commitments**, token lifetimes, and usage bounds—never silently switch sources during failures.
 
-## 8. Ví dụ TypeScript: Đọc attribute từ nhiều nguồn rồi đánh giá ABAC
+## 8. TypeScript example: Reading attributes from multiple sources and evaluating ABAC
 
-Ví dụ dùng API báo cáo. PEP cung cấp identity đã xác minh và action do server ánh xạ. PIP tập hợp dữ kiện subject, session và resource; PDP từ chối an toàn khi thiếu thông tin. Dữ liệu PIP đi qua mạng được xem là `unknown` để nhấn mạnh **kiểm tra schema ở runtime**, không dùng ép kiểu `as` thay cho validate.
+This example uses a reporting API. The PEP supplies the verified identity and server-mapped action. The PIP gathers subject, session, and resource facts; the PDP fails safely when information is missing. Networked PIP responses are typed as `unknown` to emphasize **runtime schema validation**, rather than using `as` casts in place of validation.
 
 ```ts
 type Action = "report:read" | "report:update";
@@ -238,7 +238,7 @@ type VerifiedIdentity = { subjectId: string; sessionId: string };
 type AuthzRequest = {
   identity: VerifiedIdentity;
   resourceId: string;
-  action: Action; // handler chọn, không nhận quyền từ request body
+  action: Action; // chosen by handler, never accepted from request body
 };
 
 type SubjectFacts = {
@@ -330,7 +330,7 @@ async function authorize(req: AuthzRequest, pip: PIP): Promise<Decision> {
   if (!isSubject(subjectRaw) || !isSession(sessionRaw) || !isReport(reportRaw))
     return indeterminate("missing_or_invalid_attributes");
 
-  // Kiểm chứng dữ liệu trả về đúng subject/session và resource đã yêu cầu.
+  // Verify returned records match the exact requested subject/session and resource.
   if (subjectRaw.id !== req.identity.subjectId ||
       sessionRaw.subjectId !== subjectRaw.id ||
       reportRaw.id !== req.resourceId)
@@ -339,12 +339,12 @@ async function authorize(req: AuthzRequest, pip: PIP): Promise<Decision> {
   if (!subjectRaw.active || !sessionRaw.valid)
     return deny("inactive_account_or_session", reportRaw.version);
 
-  const tenant = sessionRaw.activeTenantId; // do session store xác nhận
+  const tenant = sessionRaw.activeTenantId; // confirmed by session store
   if (!subjectRaw.memberTenantIds.includes(tenant) ||
       reportRaw.tenantId !== tenant)
     return deny("tenant_boundary", reportRaw.version);
 
-  // Policy yêu cầu tập role của tenant phải tồn tại và đúng schema.
+  // Policy requires the tenant's role array to exist and match schema.
   const roles = subjectRaw.rolesByTenant[tenant];
   if (!Array.isArray(roles))
     return indeterminate("missing_tenant_roles");
@@ -374,20 +374,20 @@ async function authorize(req: AuthzRequest, pip: PIP): Promise<Decision> {
 }
 ```
 
-**Đọc kết quả của ví dụ:**
+**Reading the example's outcomes:**
 
-- `isSubject`, `isSession` và `isReport` kiểm tra kiểu dữ liệu trước khi dùng. `active="false"` (chuỗi) sẽ không vượt qua validator boolean.
-- `subject.id`, `session.subjectId` và `resource.id` phải khớp với định danh trong yêu cầu **đã được xác thực/chuẩn hóa**, tránh PIP trả một record khác.
-- `rolesByTenant[tenant]` chỉ lấy role trong **tenant hiện hoạt**, không gộp mọi role của subject ở các tenant khác nhau.
-- Role `editor` chưa đủ để sửa: report còn phải đúng tenant, owner, trạng thái và classification.
-- Lỗi mạng, thiếu metadata hoặc dữ kiện sai schema trả `Indeterminate`; **PEP phải chặn**, không được coi đó là quyền cho phép.
+- `isSubject`, `isSession`, and `isReport` validate data types before use. `active="false"` (a string) will fail the boolean validator.
+- `subject.id`, `session.subjectId`, and `resource.id` must match the **authenticated/normalized** request identifiers, preventing the PIP from returning an unrelated record.
+- `rolesByTenant[tenant]` reads roles solely within the **active tenant**, never merging roles across different tenants.
+- The `editor` role alone is insufficient to edit: the report must also match tenant, owner, status, and classification.
+- Network errors, missing metadata, or schema-invalid facts return `Indeterminate`; **the PEP must block** rather than treating them as permission.
 
-Mẫu mã **không xử lý đầy đủ cơ chế timeout, authn của service-to-service, version của từng nguồn, cache, policy combining hay kiểm soát MFA**. Trong triển khai thật, adapter PIP cần giới hạn deadline, kết nối tin cậy và bổ sung metadata provenance/độ mới; PDP hoặc PEP cần xử lý policy version và các obligation. Nếu client có token scope giới hạn action, phải kiểm tra scope đã xác minh như một chốt chặn bổ sung.
+This code snippet **does not cover timeouts, service-to-service authn, per-source versions, caching, policy combining, or MFA controls**. In production, PIP adapters need bounded deadlines, trusted connections, and provenance/freshness metadata; the PDP or PEP must handle policy versions and obligations. If the client carries a token with action-limiting scopes, verify those scopes as an additional guardrail.
 
-### PEP thực thi quyết định trên server
+### Server-side PEP enforcing the decision
 
 ```ts
-// Pseudocode: helper tùy thuộc framework và database của ứng dụng.
+// Pseudocode: helpers depend on application framework and database.
 async function patchReportHandler(req: HttpRequest, pip: PIP) {
   const identity = requireVerifiedIdentity(req);
   const reportId = req.params.reportId;
@@ -398,7 +398,7 @@ async function patchReportHandler(req: HttpRequest, pip: PIP) {
   await auditDecision(identity.subjectId, reportId, decision);
   if (decision.effect !== "Permit") return forbidOrUnavailable(decision);
 
-  const patch = validateEditableFields(req.body); // chỉ cho title/description
+  const patch = validateEditableFields(req.body); // title/description only
   const updated = await updateReportIfCurrent({
     id: reportId,
     expectedVersion: decision.resourceVersion!,
@@ -409,43 +409,43 @@ async function patchReportHandler(req: HttpRequest, pip: PIP) {
 }
 ```
 
-Hàm `updateReportIfCurrent` phải xác minh lại các điều kiện quan trọng ở thời điểm ghi (tenant, owner, trạng thái và version) bằng transaction/conditional update phù hợp. Ví dụ handler chỉ cho thấy **nơi đặt PEP**, không phải triển khai hoàn chỉnh. Không dùng `req.body.tenantId` hay `req.body.ownerId` để quyết định quyền; không dùng `requestId` sai khác đối tượng PDP đã kiểm tra để ghi database.
+`updateReportIfCurrent` must re-verify critical conditions at write time (tenant, owner, status, and version) using an appropriate transaction/conditional update. The handler example shows **where the PEP lives**, not a complete implementation. Never use `req.body.tenantId` or `req.body.ownerId` to make authorization decisions; never write to the database using a `resourceId` different from the object the PDP evaluated.
 
-## 9. Độ mới (freshness), cache và thu hồi quyền
+## 9. Freshness, caching, and permission revocation
 
-ABAC có thể sai ngay cả khi mọi attribute từng đúng tại một thời điểm. Ví dụ:
+ABAC can fail even when every attribute was accurate at one point in time. Example:
 
 ```text
-09:00  PIP lưu role editor của Alice trong cache.
-09:05  Quản trị viên thu hồi role editor ở nguồn entitlement.
-09:10  Alice gửi report:update.
-09:10  PDP dùng cache 09:00 và trả Permit nếu không kiểm soát độ mới.
+09:00  PIP caches Alice's editor role.
+09:05  Administrator revokes the editor role in the entitlement source.
+09:10  Alice submits report:update.
+09:10  PDP uses the 09:00 cache and returns Permit if freshness is unchecked.
 ```
 
-Nếu hệ thống cam kết role bị thu hồi có hiệu lực ngay hoặc trong một giới hạn ngắn, **cache phải tuân thủ cam kết đó**. Giải pháp có thể là TTL phù hợp mức rủi ro, invalidation qua sự kiện, kiểm tra revision, hoặc đọc lại nguồn có thẩm quyền cho hành động nhạy cảm. Không có một TTL mặc định phù hợp cho mọi nghiệp vụ.
+If a system promises that a revoked role takes effect immediately or within a tight window, **caching must honor that commitment**. Solutions include risk-appropriate TTLs, event-driven invalidation, revision checks, or re-reading the authoritative source for sensitive actions. No single default TTL fits all workflows.
 
-### Cache key cần bao gồm phạm vi
+### Cache keys must include scope
 
-Không cache role chỉ theo `subjectId` rồi dùng cho mọi tenant. Khóa cache thuộc tính/decision phải phản ánh phạm vi và các yếu tố có thể đổi quyết định:
+Never cache roles solely by `subjectId` and reuse them across all tenants. Attribute/decision cache keys must reflect scope and factors that can alter the decision:
 
-| Loại cache | Thuộc tính/khóa cần cân nhắc | Rủi ro nếu thiếu |
+| Cache type | Attributes/keys to consider | Risk if omitted |
 |---|---|---|
-| Membership/roles | Subject, tenant, nguồn, revision, giới hạn tuổi | Role tenant A áp dụng cho tenant B |
-| Resource metadata | Resource type, canonical ID, tenant/namespace, version | Quyết định hoặc dữ liệu của đối tượng khác bị tái sử dụng |
-| Session/MFA | Session ID, subject, trạng thái, expiration, thời điểm MFA | Dùng phiên hết hạn hoặc xác minh MFA đã quá cũ |
-| Authorization decision | Subject, action, resource, tenant, policy version và thuộc tính phụ thuộc | Dùng lại `Permit` sau khi policy/owner/status đổi |
+| Membership/roles | Subject, tenant, source, revision, max age | Tenant A role applied in tenant B |
+| Resource metadata | Resource type, canonical ID, tenant/namespace, version | Another object's decision or data reused |
+| Session/MFA | Session ID, subject, state, expiration, MFA timestamp | Expired session or stale MFA reused |
+| Authorization decision | Subject, action, resource, tenant, policy version, and dependent attributes | `Permit` reused after policy/owner/status changes |
 
-Không có snapshot nhất quán tự động khi PDP gọi các nguồn khác nhau. Một kết quả có thể chứa role mới từ entitlement nhưng `resource.ownerId` cũ từ database. Với thao tác rủi ro cao, cần thiết kế version, transaction, conditional write hoặc kiểm tra lại trong giới hạn mà hệ thống có thể bảo đảm.
+There is no automatic consistent snapshot when a PDP calls different sources. A response might contain a fresh role from entitlement alongside a stale `resource.ownerId` from the database. For high-risk operations, design versioning, transactions, conditional writes, or re-checks within the consistency bounds the system can guarantee.
 
-### TOCTOU: Attribute đúng lúc kiểm tra nhưng sai lúc thực thi
+### TOCTOU: Attribute valid at check time, invalid at execution time
 
 ```text
-T1: PDP đọc report.status = draft, version = 18 -> Permit.
-T2: Workflow khác đổi status thành locked, version = 19.
-T3: API cố ghi bằng quyết định dựa trên version 18.
+T1: PDP reads report.status = draft, version = 18 -> Permit.
+T2: Another workflow changes status to locked, version = 19.
+T3: API attempts to write using the decision based on version 18.
 ```
 
-Một phương án bảo vệ tại database:
+One database-level safeguard:
 
 ```sql
 UPDATE reports
@@ -457,59 +457,59 @@ WHERE id = :verifiedReportId
   AND version = :expectedVersion;
 ```
 
-Nếu số bản ghi bị cập nhật bằng `0`, không báo thành công. Với role/membership ở service khác, cần lựa chọn mức độ nhất quán và thu hồi quyền phù hợp; một câu SQL không tạo transaction xuyên các hệ thống một cách tự động.
+If affected rows equal `0`, do not report success. For roles/memberships residing in another service, choose an appropriate consistency and revocation strategy; a single SQL statement does not automatically create a distributed transaction across systems.
 
-## 10. Quy tắc an toàn cho nguồn context và dữ liệu do client mang đến
+## 10. Safety rules for context sources and client-carried data
 
-Một số attribute môi trường khó xác minh hơn dữ liệu database:
+Some environmental attributes are harder to verify than database records:
 
-- **Thời gian:** dùng đồng hồ phía server và xử lý timezone/quy tắc thời gian rõ ràng; không tin `requestedTime` do client tự khai để vượt điều kiện giờ hành chính.
-- **IP client:** phải hiểu chuỗi proxy tin cậy. Header `X-Forwarded-For` có thể bị client giả nếu gateway không chặn/ghi đè đúng; cần xác định IP qua hạ tầng reverse proxy được cấu hình an toàn. IP/địa lý không nên là bằng chứng danh tính duy nhất.
-- **Thiết bị/độ tin cậy:** một cờ `deviceTrusted=true` do client tự khai không đủ; tín hiệu cần nguồn xác minh thực tế và thời hạn phù hợp.
-- **MFA:** dựa trên identity/session service đã xác nhận, không dựa vào JSON body hoặc chỉ thông báo UI “đã xác thực”.
-- **Nhãn phân loại tài nguyên:** không đặt mặc định `public` khi dữ liệu thiếu hoặc service phân loại lỗi. Có thể lưu ở trạng thái chờ phân loại với policy truy cập hạn chế.
-- **Active tenant:** nếu client được phép chọn tenant qua path/header, server phải kiểm tra membership và ngữ cảnh phiên; không lấy lựa chọn đó làm một “bằng chứng quyền”.
+- **Time:** use the server clock and clear timezone/schedule rules; never trust client-asserted `requestedTime` to bypass business-hour restrictions.
+- **Client IP:** understand the trusted proxy chain. Clients can spoof `X-Forwarded-For` if the gateway fails to block/overwrite it; extract the IP via safely configured reverse-proxy infrastructure. IP/geolocation should not be the sole identity proof.
+- **Device/trust:** a client-asserted `deviceTrusted=true` flag is insufficient; signals need an actual verification source and appropriate expiration.
+- **MFA:** rely on a verified identity/session service, never a JSON body or merely a UI “verified” message.
+- **Resource classification labels:** never default to `public` when data is missing or a classification service errors. Store in a pending-classification state with restricted access policy.
+- **Active tenant:** if clients may select a tenant via path/header, the server must verify membership and session context; never treat that selection as “permission evidence.”
 
-Đặc biệt, các attribute **suy ra từ client** (địa lý thiết bị, thời gian thiết bị, cờ tính năng) có thể dùng hỗ trợ trải nghiệm hoặc đánh giá rủi ro, nhưng không nên nâng thành bằng chứng cấp quyền mạnh nếu không có quy trình xác minh thích hợp.
+Specifically, **client-derived** attributes (device geolocation, device clock, feature flags) may assist UX or risk scoring, but should not be elevated into strong authorization evidence without an appropriate verification process.
 
-## 11. Bảo mật và quyền riêng tư khi PIP tập hợp attribute
+## 11. Security and privacy when the PIP aggregates attributes
 
-PIP có thể đọc nhiều thông tin hơn người dùng cuối được phép thấy. Vì vậy **least privilege** cũng áp dụng cho bản thân hệ thống cung cấp attribute:
+The PIP may read more information than an end user is allowed to see. Thus **least privilege** applies to the attribute-supply system itself:
 
-1. **Xác thực dịch vụ:** PDP/PIP dùng service identity riêng với kênh xác thực, không dựa vào IP nội bộ để mặc định tin tưởng.
-2. **Chỉ truy vấn attribute cần thiết:** policy chỉ cần tenant và role thì không gửi toàn bộ hồ sơ cá nhân, token hoặc tài liệu.
-3. **Phân quyền trên nguồn dữ liệu:** PIP không nên được cấp quyền sửa role/ACL chỉ để phục vụ truy vấn đọc; tách quyền đọc và quản trị.
-4. **Validate và chuẩn hóa:** dùng schema version, kiểu dữ liệu, định danh canonical và mapping nguồn được duyệt; không âm thầm thay thế lỗi bằng giá trị có lợi.
-5. **Bảo vệ tenant:** kiểm tra scope truy vấn, key cache và đối tượng đích; tránh trộn dữ liệu giữa tenant chỉ vì ID nội bộ trùng.
-6. **Kiểm soát log và trace:** ghi nguồn, version, reason code, độ trễ; không ghi toàn bộ attribute nhạy cảm hoặc dữ liệu định danh không cần thiết.
-7. **Giám sát vận hành:** theo dõi PIP timeout, schema mismatch, missing attribute, cache stale và quyết định `Indeterminate`.
+1. **Service authentication:** PDP/PIP use dedicated service identities over authenticated channels, never implicitly trusting internal IPs.
+2. **Query only needed attributes:** if policy only needs tenant and role, do not ship full personal profiles, tokens, or documents.
+3. **Least privilege on data sources:** the PIP should not hold permissions to modify roles/ACLs just to serve read queries; separate read and admin privileges.
+4. **Validate and normalize:** enforce schema versions, data types, canonical identifiers, and approved source mappings; never silently replace errors with permissive defaults.
+5. **Tenant isolation:** validate query scopes, cache keys, and target objects; prevent cross-tenant data mixing if internal IDs collide.
+6. **Control logs and traces:** log sources, versions, reason codes, and latency; avoid logging full sensitive attributes or unnecessary identifiers.
+7. **Operational monitoring:** track PIP timeouts, schema mismatches, missing attributes, cache staleness, and `Indeterminate` decisions.
 
-Khi cần kiểm toán, một bản ghi quyết định có thể gồm `requestId`, subject ID đã xác minh, action, resource type/ID, tenant, policy version, effect, reason code, attribute source/version và thời điểm đánh giá. Thông tin đủ để điều tra **không đồng nghĩa** phải lưu toàn bộ giá trị thuộc tính nhạy cảm.
+For auditability, a decision record may include `requestId`, verified subject ID, action, resource type/ID, tenant, policy version, effect, reason code, attribute source/version, and evaluation timestamp. Having enough detail to investigate **does not require** storing raw sensitive attribute values.
 
-## 12. Ma trận kiểm thử Attribute source
+## 12. Attribute source test matrix
 
-Giả sử Alice thuộc tenant `alpha`, có role `editor`, là owner của `R42`; báo cáo đang `draft` và có classification `public`. Test cần kiểm tra **nguồn và độ tin cậy** của attribute, không chỉ đưa một object đã chuẩn bị vào PDP.
+Suppose Alice belongs to tenant `alpha`, holds the `editor` role, and owns `R42`; the report is `draft` with `public` classification. Tests must verify **attribute provenance and trustworthiness**, not merely feed a pre-built object into the PDP.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| A01 | Attribute từ nguồn đúng, account/session hợp lệ, editor là owner | `Permit` cho `report:update` nếu thỏa đủ điều kiện |
-| A02 | Client gửi `{"roles":["admin"]}`, PIP trả roles không có editor | Không cấp quyền theo body |
-| A03 | Client gửi `tenantId=alpha`, resource DB nói `beta` | `Deny` vì sai tenant |
-| A04 | Client đổi URL từ `R42` sang report của người khác | Quyết định trên record thật; không tự dùng owner của `R42` |
-| A05 | PIP trả `subject.active="false"` (chuỗi) | Lỗi schema, không cấp quyền |
-| A06 | PIP role trả `rolesByTenant.alpha=[]` hợp lệ | Không có grant từ role; `Deny` nếu không có đường cấp khác |
-| A07 | PIP thiếu `rolesByTenant.alpha` | `Indeterminate`; PEP chặn |
-| A08 | PIP report thiếu `classification` bắt buộc | Không mặc định `public`; PEP chặn |
-| A09 | PIP không phản hồi/timeout | `Indeterminate`; không có side effect |
-| A10 | Session có subject ID khác với directory | Không được cấp quyền do identity mismatch |
-| A11 | Metadata resource có ID khác với ID được hỏi | Không dùng metadata sai đối tượng để cấp quyền |
-| A12 | Token có role cũ, entitlement đã thu hồi | Tuân thủ nguồn có thẩm quyền và cam kết độ mới/thu hồi |
-| A13 | Cache role tenant A được dùng cho request tenant B | Test phải phát hiện; không cấp quyền vượt tenant |
-| A14 | Report đổi `draft` thành `locked` trước lúc ghi | Conditional update chặn thao tác cũ |
-| A15 | IP header do client giả, gateway không xác thực | Không coi header giả là thuộc tính tin cậy để cấp quyền |
-| A16 | Role `editor` đúng nhưng resource classification `restricted`, clearance thấp | `Deny` theo ABAC |
+| A01 | Attributes from right sources, valid account/session, editor is owner | `Permit` for `report:update` if all conditions met |
+| A02 | Client sends `{"roles":["admin"]}`, PIP returns roles without editor | Do not grant access from body |
+| A03 | Client sends `tenantId=alpha`, resource DB says `beta` | `Deny` due to tenant mismatch |
+| A04 | Client changes URL from `R42` to another user's report | Decision evaluated on real record; never reuse `R42`'s owner |
+| A05 | PIP returns `subject.active="false"` (string) | Schema error, no access granted |
+| A06 | Role PIP legitimately returns `rolesByTenant.alpha=[]` | No role-based grant; `Deny` unless another allow path exists |
+| A07 | PIP omits `rolesByTenant.alpha` | `Indeterminate`; PEP blocks |
+| A08 | Report PIP omits required `classification` | Never default to `public`; PEP blocks |
+| A09 | PIP unresponsive/timeout | `Indeterminate`; no side effects |
+| A10 | Session has different subject ID than directory | Access denied due to identity mismatch |
+| A11 | Resource metadata carries a different ID than requested | Never use mismatched metadata to grant access |
+| A12 | Token has old role, entitlement revoked | Honor authoritative source and freshness/revocation SLA |
+| A13 | Tenant A role cache reused for tenant B request | Test must catch this; no cross-tenant grant |
+| A14 | Report flips from `draft` to `locked` before write | Conditional update blocks stale operation |
+| A15 | Client spoofs IP header with unauthenticated gateway | Spoofed header not treated as trusted attribute |
+| A16 | Valid `editor` role, `restricted` resource classification, low clearance | `Deny` per ABAC |
 
-Ví dụ unit test cho hàm `authorize`:
+Unit test example for `authorize`:
 
 ```ts
 const subject = {
@@ -555,38 +555,38 @@ expect((await authorize(req, fakePip({
 }))).effect).toBe("Indeterminate");
 ```
 
-Các `expect` giả định Jest/Vitest. `fakePip` minh họa cách thay dữ liệu, không phải integration test với nguồn thật. Lưu ý toán tử `??` trong helper chỉ phù hợp với những fixture không cần mô phỏng giá trị `null`; khi kiểm thử resource không tồn tại, cần xây helper phân biệt **key không được truyền** với **key có giá trị null**.
+These `expect` calls assume Jest/Vitest. `fakePip` illustrates substituting inputs, not an integration test against real sources. Note that `??` in the helper only works for fixtures that do not need to simulate `null`; when testing non-existent resources, build a helper that distinguishes **omitted key** from **key with value null**.
 
-Integration test cần chứng minh: middleware không tin header/body role, PIP thật chỉ đọc tenant/owner từ nguồn có thẩm quyền, cache có khóa và độ mới đúng, PDP xử lý timeout đúng, PEP chặn khi không có `Permit`, và database không thay đổi khi resource bị khóa hoặc quyền bị thu hồi.
+Integration tests must prove: middleware does not trust role headers/bodies, real PIP reads tenant/owner strictly from authoritative sources, caches use proper keys and freshness, PDP handles timeouts properly, PEP blocks whenever `Permit` is absent, and the database stays unchanged when a resource is locked or permissions are revoked.
 
-## 13. Bài tập tình huống
+## 13. Scenario exercise
 
-Một nền tảng đa tenant lưu tài liệu có ba nguồn thông tin:
+A multi-tenant document platform has three information sources:
 
-- **JWT** chứa `sub="mai"` và `role="editor"` được phát hành 30 phút trước.
-- **Entitlement service** vừa gỡ quyền editor của Mai trong tenant `north` nhưng vẫn cho Mai membership ở đó.
-- **Document database** xác định tài liệu `D9` thuộc tenant `south`, owner là Bình, classification `restricted`.
+- **JWT** containing `sub="mai"` and `role="editor"` issued 30 minutes ago.
+- **Entitlement service** just removed Mai's editor role in tenant `north`, while keeping Mai's membership there.
+- **Document database** records document `D9` as belonging to tenant `south`, owner Bình, classification `restricted`.
 
-Mai gửi request:
+Mai sends the request:
 
 ```http
 PATCH /documents/D9
 X-Tenant: north
 X-Role: admin
 
-{"title":"Đã sửa","classification":"public","ownerId":"mai"}
+{"title":"Edited","classification":"public","ownerId":"mai"}
 ```
 
-**Hãy trả lời:**
+**Answer:**
 
-1. Mỗi attribute quan trọng của request phải đến từ nguồn nào? Có thể tin `X-Role` và body `classification`/`ownerId` không?
-2. JWT còn hợp lệ có đủ chứng minh Mai vẫn là editor trong `north` không? Quyết định phụ thuộc cam kết thu hồi nào?
-3. Nếu Mai là thành viên `north` nhưng `D9` thuộc `south`, PDP phải kết luận gì?
-4. Nếu entitlement service timeout trong lúc quyết định, PDP và PEP xử lý thế nào?
-5. Nếu một report/document vừa đổi tenant hoặc trạng thái sau khi PDP kiểm tra, cần kiểm soát gì tại thời điểm ghi?
+1. Which source must each critical request attribute come from? Can `X-Role` and body `classification`/`ownerId` be trusted?
+2. Is a still-valid JWT sufficient to prove Mai is still an editor in `north`? Which revocation commitment does the decision depend on?
+3. If Mai is a member of `north` yet `D9` belongs to `south`, what must the PDP conclude?
+4. If the entitlement service times out during evaluation, how must the PDP and PEP respond?
+5. If a report/document changes tenant or state right after the PDP checks it, what control is needed at write time?
 
-**Gợi ý:** Identity từ token/session đã xác minh, role/membership từ nguồn entitlement có thẩm quyền, owner/tenant/classification từ database, active tenant từ ngữ cảnh phiên đã kiểm tra membership. Không tin body/header tự khai. Tài liệu `D9` không cùng tenant hiện hoạt nên phải từ chối; role đã thu hồi không được tự dùng lại trái cam kết độ mới. PIP lỗi thì không có `Permit` an toàn. Khi ghi cần transaction/điều kiện theo ID, tenant, owner, trạng thái và version phù hợp.
+**Hint:** Identity comes from the verified token/session, role/membership from the authoritative entitlement source, owner/tenant/classification from the database, and active tenant from membership-verified session context. Never trust self-asserted body/header claims. Document `D9` is outside the active tenant and must be denied; revoked roles must not be reused in violation of freshness SLAs. If the PIP fails, no safe `Permit` exists. At write time, use transactions/conditional checks against ID, tenant, owner, status, and version.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Attribute source** là nền tảng độ tin cậy của ABAC. Một điều kiện policy chỉ đúng khi các attribute dùng để xét nó có **nguồn có thẩm quyền, định danh chính xác, kiểu dữ liệu hợp lệ, phạm vi tenant đúng và độ mới phù hợp**. PIP cung cấp dữ kiện, PDP đánh giá policy, PEP thực thi quyết định ở server và PAP quản lý chính sách. Claim đã ký, client body, cache hay một bản ghi thiếu thuộc tính không được tự nâng thành bằng chứng cấp quyền. Khi thiếu dữ kiện bắt buộc hoặc nguồn không đáng tin, phải từ chối an toàn; kiểm thử, version và audit giúp chứng minh quyết định vẫn đúng khi hệ thống thay đổi hoặc gặp sự cố.
+**Attribute source** is the trust foundation of ABAC. A policy condition is only as sound as its attributes' **authoritative source, accurate identity binding, valid data type, matching tenant scope, and appropriate freshness**. The PIP supplies facts, the PDP evaluates policies, the PEP enforces decisions on the server, and the PAP manages policies. Signed claims, client bodies, caches, or records missing attributes must never be elevated into permission evidence. When required facts are missing or sources are untrusted, fail closed; testing, versioning, and auditing prove decisions remain sound when the system changes or experiences failures.

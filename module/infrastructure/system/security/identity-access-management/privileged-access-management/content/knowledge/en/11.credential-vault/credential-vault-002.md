@@ -1,86 +1,86 @@
-# Tách môi trường trong vault
+# Environment Separation in the Vault
 
-## 1. Mục tiêu của việc tách môi trường
+## 1. Objective of Environment Separation
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), vault lưu giữ hoặc quản lý credential cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Những credential này có thể mở quyền tại máy chủ, cơ sở dữ liệu, nền tảng cloud hoặc hệ thống tự động hóa.
+In a Privileged Access Management (PAM) system, the vault stores or manages credentials for administrative accounts, service accounts, and sensitive infrastructure. These credentials can unlock access to servers, databases, cloud platforms, or automation systems.
 
-Tách môi trường trong vault là xây dựng ranh giới để danh tính, ứng dụng, người quản trị và tác vụ tự động hóa của một môi trường chỉ được sử dụng những credential thuộc phạm vi được phép. Một workload development bị xâm nhập không nên vì thế lấy được mật khẩu quản trị production hoặc yêu cầu luân chuyển credential của production.
+Environment separation in the vault means building boundaries so that identities, applications, administrators, and automation tasks of one environment can only use credentials within their authorized scope. A compromised development workload should not be able to retrieve production administrative passwords or trigger rotation of production credentials.
 
-Mục tiêu không chỉ là làm cây thư mục dễ đọc. Cần kiểm soát đồng thời:
+The goal is not merely to make a directory tree readable. You must control simultaneously:
 
-- Nơi secret được tổ chức và định danh.
-- Danh tính nào được xác thực, thuộc tính nào được tin cậy và policy nào được áp dụng.
-- Quyền đọc, dùng, tạo, sửa, luân chuyển, cấp quyền và xóa secret.
-- Credential thực sự truy cập tài nguyên nào, với mức quyền nào.
-- Quyền quản trị nền tảng, khóa mã hóa, backup, restore và luồng bằng chứng.
+- Where secrets are organized and identified.
+- Which identities are authenticated, which attributes are trusted, and which policies are applied.
+- Permissions to read, use, create, modify, rotate, grant access to, and delete secrets.
+- Which resources the credential actually accesses, and at what privilege level.
+- Platform administration privileges, encryption keys, backups, restores, and evidence streams.
 
-Tách môi trường hỗ trợ least privilege và giảm phạm vi ảnh hưởng của sự cố. Nó cũng giúp áp dụng quy trình khác nhau cho JIT/JEA, phê duyệt, rotation, giám sát và kiểm toán theo mức nhạy cảm.
+Environment separation supports least privilege and reduces incident blast radius. It also enables applying different processes for JIT/JEA, approvals, rotation, monitoring, and auditing according to sensitivity.
 
-### Xác định môi trường theo ranh giới thực tế
+### Defining Environments by Real Boundaries
 
-| Môi trường hoặc khu vực | Câu hỏi cần làm rõ |
+| Environment or Zone | Questions to Clarify |
 |---|---|
-| Development | Ai có thể triển khai code, sửa cấu hình hoặc kiểm tra bộ nhớ tiến trình? |
-| Test / staging | Có dữ liệu hoặc kết nối thật tới production không? Quy trình quản trị có độc lập không? |
-| Production | Credential nào có khả năng thay đổi dịch vụ đang phục vụ hoặc dữ liệu nhạy cảm? |
-| Dự phòng / khôi phục thảm họa | Đây là một phần của production hay một môi trường thử nghiệm riêng? |
-| Sandbox hoặc môi trường dùng tạm | Ai tạo, ai xóa và credential bị thu hồi khi hết vòng đời thế nào? |
+| Development | Who can deploy code, modify configurations, or inspect process memory? |
+| Test / staging | Is there real production data or connectivity? Are administrative processes independent? |
+| Production | Which credentials can alter live services or sensitive data? |
+| Standby / disaster recovery | Is this part of production or a separate testing environment? |
+| Sandbox or temporary environment | Who creates it, who deletes it, and how are credentials revoked at end of lifecycle? |
 
-Một cụm dự phòng chứa dữ liệu và credential production vẫn thuộc ranh giới bảo vệ production dù không xử lý tải thường xuyên. Một môi trường staging có credential truy cập production cũng không thể được coi là có mức rủi ro thấp chỉ dựa vào tên gọi.
+A standby cluster holding production data and credentials still belongs to the production protection boundary even if it does not serve regular traffic. A staging environment holding credentials that access production cannot be treated as low-risk based solely on its name.
 
-## 2. Tên thư mục và ranh giới bảo vệ là hai lớp khác nhau
+## 2. Folder Names and Protection Boundaries Are Different Layers
 
-Đường dẫn `prod/payments/database` giúp biểu diễn mục đích, nhưng chỉ ngăn truy cập khi nền tảng có cơ chế phân quyền đúng trên đường dẫn hoặc đối tượng đó. Nếu token được cấp quyền toàn bộ kho, các thư mục `dev`, `staging` và `prod` vẫn cùng nằm trong phạm vi của token.
+A path like `prod/payments/database` expresses intent, but it only prevents access when the platform enforces authorization on that path or object. If a token is granted access to the entire store, the `dev`, `staging`, and `prod` folders all fall within that token's scope.
 
-Có thể lựa chọn nhiều mức tách, tùy khả năng nền tảng và yêu cầu cách ly:
+Multiple separation levels can be chosen depending on platform capabilities and isolation requirements:
 
-| Mức tách | Tác dụng | Giới hạn cần hiểu |
+| Separation Level | Effect | Limitations to Understand |
 |---|---|---|
-| Nhãn hoặc quy ước tên | Dễ tìm kiếm, phân loại và rà soát | Không tự tạo kiểm soát truy cập |
-| Đối tượng, đường dẫn, collection hoặc namespace có ACL/policy | Giới hạn truy cập logic trong cùng nền tảng | Có thể vẫn dùng chung quản trị cấp cao, khóa, tài nguyên vận hành hoặc cơ chế phục hồi |
-| Miền quản trị hoặc tenant riêng theo khả năng sản phẩm | Tách cấu hình danh tính và quyền quản trị ở mức cao hơn | Phải xác minh quyền của quản trị viên nền tảng và những dịch vụ dùng chung |
-| Instance/cụm và tài khoản hạ tầng riêng | Có thể thu hẹp tác động của lỗi, quyền quản trị và tải giữa môi trường | Cần vận hành nhiều thành phần; vẫn có thể còn chung hệ thống danh tính, pipeline hoặc khóa gốc |
-| Khóa và ranh giới hạ tầng độc lập phù hợp | Tăng kiểm soát trên dữ liệu, backup và quyền quản trị hạ tầng | Chỉ hiệu quả khi danh tính sử dụng khóa và đường restore cũng được phân quyền đúng |
+| Labels or naming conventions | Facilitates search, classification, and review | Does not create access control on its own |
+| Objects, paths, collections, or namespaces with ACLs/policies | Restricts logical access within the same platform | May still share high-level administrators, keys, operational resources, or recovery mechanisms |
+| Separate administrative domains or tenants per product capability | Separates identity configurations and administrative rights at a higher level | Must verify platform administrator rights and shared services |
+| Separate instances/clusters and infrastructure accounts | Can narrow the impact of failures, admin privileges, and load between environments | More components to operate; may still share identity systems, pipelines, or root keys |
+| Appropriate independent keys and infrastructure boundaries | Increases control over data, backups, and infrastructure admin rights | Effective only when key-using identities and restore paths are also properly authorized |
 
-Tên gọi `namespace`, `project`, `safe`, `folder` hay `tenant` không có cùng ngữ nghĩa ở mọi sản phẩm. Cần xác định đơn vị đó có phân quyền thật không, có phân tách quản trị không và cấp quyền cha ảnh hưởng cấp con thế nào.
+Terms such as `namespace`, `project`, `safe`, `folder`, or `tenant` do not share identical semantics across all products. You need to determine whether the unit actually enforces authorization, separates administration, and how parent grants affect child scopes.
 
-Một thiết kế tách logic có thể đáp ứng nhu cầu trong một phạm vi cụ thể. Với production nhạy cảm, có thể cần tăng mức cách ly ở cụm, quản trị hoặc khóa. Quyết định phải dựa trên quyền thực tế và mức ảnh hưởng chấp nhận được, thay vì mặc định mọi môi trường đều cần một cụm riêng hoặc mọi thư mục riêng đều đủ an toàn.
+A logical separation design may meet needs within a specific scope. For sensitive production workloads, stronger isolation at the cluster, administration, or key level may be warranted. Decisions must be grounded in actual privileges and acceptable impact, rather than assuming every environment needs a separate cluster or every separate folder is secure enough.
 
-## 3. Vẽ ranh giới từ workload đến tài nguyên đích
+## 3. Drawing Boundaries from Workload to Target Resource
 
 ```mermaid
 flowchart LR
-    D[Workload development] -->|Danh tính dev| AD[Xác thực và policy dev]
-    AD --> VD[Phạm vi secret dev]
-    VD --> TD[Tài nguyên dev]
-    P[Workload production] -->|Danh tính prod| AP[Xác thực và policy prod]
-    AP --> VP[Phạm vi secret prod]
-    VP --> TP[Tài nguyên prod]
-    O[Quản trị PAM được phân quyền] --> AD
+    D[Development workload] -->|Dev identity| AD[Dev authentication and policy]
+    AD --> VD[Dev secret scope]
+    VD --> TD[Dev resources]
+    P[Production workload] -->|Prod identity| AP[Prod authentication and policy]
+    AP --> VP[Prod secret scope]
+    VP --> TP[Prod resources]
+    O[Authorized PAM administration] --> AD
     O --> AP
-    AD --> L[Bằng chứng truy cập]
+    AD --> L[Access evidence]
     AP --> L
 ```
 
-Sơ đồ mô tả hai đường được phép; việc không vẽ một đường nối chưa chứng minh hệ thống đã chặn đường đó. Cần kiểm tra các đường chéo: workload dev dùng secret prod, token dev gọi API quản trị prod, connector dev đổi mật khẩu prod hoặc credential dev đăng nhập được vào đích prod.
+The diagram depicts two permitted paths; omitting a connecting line does not prove the system blocks that path. Cross-paths must be tested: a dev workload using a prod secret, a dev token calling a prod admin API, a dev connector resetting a prod password, or a dev credential authenticating to a prod target.
 
-Trong mô hình broker, workload có thể chỉ nhận kết nối thay vì nhận secret. Khi đó, broker vẫn phải xác định đúng môi trường và tài nguyên. Che giấu plaintext credential không bù cho việc broker cho phép chọn tùy ý một địa chỉ production.
+In a broker model, a workload may receive only a connection rather than the secret itself. Even then, the broker must resolve the correct environment and resource. Concealing plaintext credentials does not compensate for a broker allowing arbitrary selection of a production address.
 
-Ranh giới phải bao phủ cả control plane và data plane: quyền sửa policy, phát hành token, cấu hình connector thuộc đường điều khiển; việc đọc secret, mở phiên hoặc thay credential thuộc đường sử dụng/thực thi. Chặn một API đọc secret chưa đủ nếu người dùng còn có thể tự sửa policy để cấp quyền đọc cho mình.
+Boundaries must cover both the control plane and the data plane: modifying policies, issuing tokens, and configuring connectors belong to the control path; reading secrets, opening sessions, or rotating credentials belong to the usage/execution path. Blocking a secret-read API is insufficient if a user can still modify a policy to grant themselves read access.
 
-## 4. Lập danh mục và mô hình đặt tên
+## 4. Inventory and Naming Model
 
-Trước khi phân chia vault, cần kiểm kê secret đang tồn tại và những tài nguyên chúng thực sự mở quyền. Những trường cần có gồm:
+Before partitioning the vault, inventory existing secrets and the resources they actually unlock. Required fields include:
 
-- ID ổn định của secret và tài khoản đặc quyền được quản lý.
-- Môi trường, ứng dụng/dịch vụ, chủ sở hữu và mức nhạy cảm.
-- Tài nguyên đích, loại credential và quyền thực tế tại đích.
-- Workload, người dùng hoặc broker được sử dụng credential.
-- Danh tính thực hiện rotation, vòng đời credential và cơ chế thu hồi.
-- Policy, phạm vi lưu trữ, tham chiếu khóa mã hóa nếu được quản lý ở mức đó.
-- Các bản sao, phiên bản cũ, backup và ngoại lệ liên quan.
+- Stable IDs of secrets and managed privileged accounts.
+- Environment, application/service, owner, and sensitivity level.
+- Target resource, credential type, and actual privileges on the target.
+- Workloads, users, or brokers authorized to use the credential.
+- Rotation identity, credential lifecycle, and revocation mechanism.
+- Policies, storage scope, and encryption key reference if managed at that level.
+- Copies, old versions, backups, and related exceptions.
 
-Đường dẫn minh họa có thể là:
+Illustrative paths might be:
 
 ```text
 dev/payments/database/reconcile-service
@@ -89,9 +89,9 @@ prod/payments/database/reconcile-service
 prod/payments/host/operations-account
 ```
 
-Đây là quy ước khái niệm, không phải cú pháp policy hay API của một sản phẩm cụ thể. Nếu nền tảng có ID bất biến, nên liên kết policy, grant và bằng chứng với ID phù hợp để tránh nhầm khi đổi tên hoặc di chuyển đối tượng.
+This is a conceptual convention, not the policy or API syntax of a specific product. If the platform provides immutable IDs, bind policies, grants, and evidence to the appropriate IDs to avoid confusion when objects are renamed or moved.
 
-Một hồ sơ metadata có thể biểu diễn như sau, không chứa giá trị secret:
+A metadata record might be represented as follows, containing no secret values:
 
 ```json
 {
@@ -106,282 +106,282 @@ Một hồ sơ metadata có thể biểu diễn như sau, không chứa giá tr�
 }
 ```
 
-Nhãn môi trường phải do nguồn có thẩm quyền quản lý. Nếu một requester có thể tự sửa nhãn `prod` thành `dev` để nhận policy dễ hơn, nhãn đó không còn là cơ sở phân quyền đáng tin cậy. Thay đổi nhãn, di chuyển secret và đổi ánh xạ đích cần quyền riêng cùng bằng chứng.
+Environment labels must be managed by an authoritative source. If a requester can change a `prod` label to `dev` to receive a looser policy, that label is no longer a trustworthy basis for authorization. Label changes, secret moves, and target mapping updates require dedicated permissions and evidence.
 
-### Không đặt secret vào metadata
+### Do Not Place Secrets in Metadata
 
-Tên, mô tả và nhãn có thể được nhìn thấy bởi nhiều người hơn giá trị secret. Không đưa password, token, private key hoặc thông tin đủ để khôi phục credential vào những trường này. Quyền liệt kê cũng cần được xem xét vì tên tài khoản, hostname hoặc tên ứng dụng có thể là thông tin nhạy cảm.
+Names, descriptions, and labels may be visible to a wider audience than secret values. Do not place passwords, tokens, private keys, or information sufficient to reconstruct a credential in those fields. List permissions must also be reviewed because account names, hostnames, or application names can be sensitive.
 
-## 5. Tách danh tính và chuỗi tin cậy
+## 5. Separating Identities and Trust Chains
 
-Workload dev và workload prod cần có danh tính và phạm vi được cấp quyền riêng, ngay cả khi chạy cùng một codebase. Cấp cho cả hai một token vault chung có quyền đọc mọi môi trường làm mất ranh giới ở lớp danh tính.
+Dev workloads and prod workloads require distinct identities and authorized scopes, even when running the same codebase. Issuing both a shared vault token with access across all environments eliminates the boundary at the identity layer.
 
-Với con người, cần phân biệt danh tính công việc thường ngày và quyền quản trị production. Việc một kỹ sư được sửa cấu hình development không mặc nhiên cho phép xem secret production. Nếu cần quyền đặc biệt, dùng quy trình cấp quyền có phạm vi và thời hạn phù hợp, chẳng hạn JIT với MFA và phê duyệt theo policy.
+For humans, separate day-to-day work identities from production administrative privileges. An engineer authorized to edit development configuration should not implicitly be allowed to view production secrets. When special privileges are needed, use a scoped, time-bound grant process, such as JIT with MFA and policy-driven approval.
 
-Với workload, không dựa vào chuỗi tự khai như `environment=prod` trong request. Môi trường phải được suy ra từ danh tính hoặc thuộc tính đã được kiểm chứng: cơ chế của nền tảng chạy workload, nhà phát hành danh tính được tin cậy, subject, audience và các ràng buộc liên quan.
+For workloads, do not rely on self-asserted strings like `environment=prod` in a request. The environment must be derived from a verified identity or attributes: the workload runtime platform's attestation mechanism, a trusted identity issuer, subject, audience, and related constraints.
 
-Nếu dùng token hoặc cơ chế federation, cần xác minh đúng nhà phát hành, người nhận, chủ thể, thời hạn và điều kiện cấp quyền. Kiểm tra `audience` đơn lẻ không chứng minh workload thuộc production. Một hệ thống phát hành danh tính có quyền tùy ý tạo subject production cũng nằm trong ranh giới tin cậy production.
+When using tokens or federation, verify the issuer, audience, subject, validity window, and issuance conditions. Checking `audience` alone does not prove a workload belongs to production. An identity issuer capable of arbitrarily minting production subjects also lies inside the production trust boundary.
 
-### CI/CD là một đường đi xuyên môi trường cần thiết kế rõ
+### CI/CD Is a Cross-Environment Path Requiring Explicit Design
 
-Pipeline có thể xây dựng artifact trong một khu vực rồi triển khai production. Điều đó không đòi hỏi mọi job build đều có quyền lấy credential production.
+A pipeline may build an artifact in one zone and deploy it to production. That does not require every build job to have access to production credentials.
 
-Nên tách quyền build, kiểm thử, phê duyệt và triển khai theo quy trình đã chọn. Credential hoặc danh tính triển khai production chỉ được cấp cho bước đủ điều kiện, có phạm vi, thời hạn và bằng chứng. Cần xem ai có thể sửa pipeline, thay đổi code được chạy trong bước có quyền hoặc điều khiển runner; những quyền này có thể gián tiếp dẫn đến quyền truy cập secret.
+Separate build, test, approval, and deployment permissions according to the chosen workflow. Production deployment credentials or identities must only be granted to eligible steps, with defined scope, duration, and evidence. Examine who can modify the pipeline, alter code executed in privileged steps, or control runners; those rights can indirectly yield secret access.
 
-Đưa một secret production vào biến cấu hình pipeline rồi che ký tự trên log không tạo ra cách ly nếu code không đáng tin cậy trong job vẫn đọc và gửi secret ra ngoài được.
+Putting a production secret into a pipeline configuration variable and masking characters in logs does not create isolation if untrusted code in the job can still read and exfiltrate the secret.
 
-## 6. Thiết kế policy theo môi trường và hành động
+## 6. Designing Policies by Environment and Action
 
-Policy nên nêu rõ **chủ thể nào, được làm hành động gì, trên đối tượng nào, trong điều kiện nào**. Không gộp quyền “dùng secret” với quyền quản trị toàn bộ kho.
+Policies should state clearly **which subject, may perform which action, on which object, under which conditions**. Do not conflate "use secret" with full store administration.
 
-| Vai trò minh họa | Quyền cần thiết | Quyền không mặc nhiên đi kèm |
+| Illustrative Role | Necessary Permissions | Permissions That Should Not Be Implied |
 |---|---|---|
-| Workload dev | Dùng đúng secret dev cho tài nguyên dev đã đăng ký | Đọc secret prod, sửa policy, rotation tài khoản prod |
-| Workload prod | Dùng đúng credential cho chức năng production | Liệt kê toàn bộ secret prod hoặc quản trị vault |
-| Người vận hành dev | Quản lý phạm vi dev được giao | Cấp quyền production cho bản thân hoặc cho workload dev |
-| Connector rotation prod | Thay credential của các tài khoản prod được giao | Xem mọi secret, sửa policy hoặc thay credential tùy ý |
-| Người phê duyệt truy cập prod | Duyệt yêu cầu thuộc phạm vi trách nhiệm | Tự sử dụng mọi secret đã phê duyệt |
-| Người kiểm toán | Đọc metadata và bằng chứng trong phạm vi | Đọc giá trị credential hoặc thay cấu hình |
-| Quản trị nền tảng vault | Thao tác hạ tầng/quản trị theo phạm vi đã quy định | Cần xem xét quyền gián tiếp thay vì mặc định không thể đọc secret |
+| Dev workload | Use the exact dev secret for registered dev resources | Read prod secrets, modify policies, rotate prod accounts |
+| Prod workload | Use the exact credential for production functionality | List all prod secrets or administer the vault |
+| Dev operator | Manage the assigned dev scope | Grant production permissions to themselves or dev workloads |
+| Prod rotation connector | Change credentials for assigned prod accounts | View arbitrary secrets, modify policies, or change arbitrary credentials |
+| Prod access approver | Approve requests within responsibility scope | Self-use every approved secret |
+| Auditor | Read metadata and evidence within scope | Read credential values or modify configurations |
+| Vault platform admin | Perform infrastructure/admin tasks per defined scope | Must review indirect privileges instead of assuming inability to read secrets |
 
-Tác vụ đọc giá trị secret, sử dụng secret qua broker, liệt kê, ghi phiên bản mới, xóa, rotation, di chuyển và thay ACL có thể là các quyền khác nhau. Cần xác minh sản phẩm thực tế hỗ trợ phân tách đến mức nào.
+Reading a secret value, using a secret via a broker, listing, writing a new version, deleting, rotating, moving, and changing ACLs may be distinct permissions. Verify the granularity actually supported by the product.
 
-Mô hình chính sách khái niệm:
+Conceptual policy model:
 
 ```text
-allow use(secret) khi:
-    subject là workload đã được xác thực
-    AND environment của subject từ nguồn tin cậy là prod
-    AND subject.id là workload được cấp quyền cho secret.id
-    AND secret.environment là prod
-    AND target_resource_id khớp tài nguyên đã đăng ký
-    AND yêu cầu còn trong hiệu lực và đủ điều kiện vận hành
+allow use(secret) when:
+    subject is an authenticated workload
+    AND subject's environment from a trusted source is prod
+    AND subject.id is an authorized workload for secret.id
+    AND secret.environment is prod
+    AND target_resource_id matches the registered resource
+    AND request is within validity and meets operational conditions
 
-các yêu cầu ngoài phạm vi: từ chối
+requests outside scope: deny
 ```
 
-Mã giả trên không diễn tả cú pháp hoặc thứ tự ưu tiên của một engine cụ thể. Cần quy định rõ hành vi khi thiếu thuộc tính, nhiều rule cùng khớp hoặc có rule cấp rộng ở cấp cha. Không giả định việc không có một rule cho phép tại thư mục con sẽ phủ định quyền đã được cấp ở nơi khác.
+This pseudocode does not express the syntax or precedence rules of a specific engine. Explicitly define behavior when attributes are missing, multiple rules match, or a broad rule exists at a parent level. Do not assume that omitting an allow rule on a subfolder negates a permission granted elsewhere.
 
-Đặc biệt thận trọng với wildcard, nhóm quản trị rộng, policy mặc định và token phát hành sẵn. Một rule cho mọi đường dẫn của ứng dụng có thể bao gồm production nếu cấu trúc đường dẫn không khớp giả định.
+Be especially cautious with wildcards, broad administrative groups, default policies, and pre-issued tokens. A rule covering all paths of an application might encompass production if path structure does not match assumptions.
 
-## 7. Tách credential tại đích và quản lý khóa mã hóa
+## 7. Separating Target Credentials and Managing Encryption Keys
 
-Ba bản ghi vault thuộc ba môi trường nhưng cùng chứa một credential có quyền truy cập production không tạo ra ba ranh giới. Cần tách tài khoản, key, role hoặc cơ chế xác thực tại tài nguyên theo thiết kế.
+Three vault records across three environments that all hold the same credential with production access do not create three boundaries. Separate accounts, keys, roles, or authentication mechanisms on the target resources by design.
 
-Những điểm phải kiểm tra gồm:
+Items to verify include:
 
-- Credential dev có đăng nhập được vào hệ thống prod hay không.
-- Tài khoản có quyền chéo môi trường qua nhóm, role, trust hoặc API quản trị không.
-- Broker/connector có thể nhận một secret dev nhưng kết nối tới đích prod không.
-- Credential prod có bị sao chép sang staging để chạy thử hoặc phục hồi dữ liệu không.
-- Cấu hình backup, triển khai hoặc script khôi phục có đưa credential về cùng một chỗ không.
+- Can a dev credential log into a prod system?
+- Does the account have cross-environment permissions via groups, roles, trusts, or management APIs?
+- Can a broker/connector receive a dev secret yet connect to a prod target?
+- Are prod credentials copied to staging for testing or data restoration?
+- Do backup, deployment, or recovery scripts place credentials into the same location?
 
-### Khóa mã hóa bảo vệ phạm vi nào?
+### Which Scope Do Encryption Keys Protect?
 
-Tách khóa theo môi trường có thể giúp giới hạn quyền giải mã dữ liệu hoặc backup, nhưng cần xem khóa đó thực sự bảo vệ đối tượng nào và danh tính nào có quyền dùng nó. Một khóa riêng chỉ có ý nghĩa khi policy khóa, quyền quản trị và đường sử dụng cũng được kiểm soát.
+Separating keys by environment can help restrict decryption of data or backups, but you must check which objects the key actually protects and which identities may use it. A separate key is meaningful only when key policies, admin permissions, and usage paths are also controlled.
 
-Mã hóa khi lưu không ngăn một vault đang chạy trả plaintext cho một caller được cấp quyền sai. Ngược lại, việc caller không được đọc secret qua API cũng chưa đủ nếu họ có quyền lấy backup và sử dụng khóa giải mã hoặc restore vào một hệ thống mình quản trị.
+Encryption at rest does not stop a running vault from returning plaintext to an improperly authorized caller. Conversely, blocking a caller from reading secrets via the API is insufficient if they can obtain a backup and use a decryption key or restore it into a system they control.
 
-Không nên khẳng định namespace hoặc thư mục tự có khóa mã hóa độc lập nếu sản phẩm chưa bảo đảm điều đó. Cần phân biệt khóa bảo vệ dữ liệu lưu trữ, khóa bọc khóa, khóa ký token và khóa xác thực credential; chúng có mục đích và vòng đời khác nhau.
+Do not claim a namespace or folder automatically has an independent encryption key unless the product guarantees it. Distinguish between data-at-rest encryption keys, key-wrapping keys, token-signing keys, and credential authentication keys; they have different purposes and lifecycles.
 
-Quyền sửa policy, điều khiển hạ tầng chạy vault, đổi cấu hình xác thực, quản lý khóa hoặc phục hồi dữ liệu có thể tạo ra quyền truy cập gián tiếp. Phân tách nhiệm vụ và kiểm soát thay đổi cần xem những đường này, không chỉ quyền đọc secret trên giao diện.
+Permissions to edit policies, control vault runtime infrastructure, alter authentication configuration, manage keys, or restore data can create indirect access. Separation of duties and change control must cover these paths, not merely the UI's secret-read permission.
 
-## 8. Tách connector, rotation và quyền thực thi
+## 8. Separating Connectors, Rotation, and Execution Privileges
 
-Luân chuyển credential thường cần một connector có quyền thay đổi tài khoản ở đích. Nếu connector dev giữ credential hoặc quyền mạng để đổi password của tài khoản prod, ranh giới đã bị mở dù quyền đọc secret vẫn tách.
+Credential rotation typically requires a connector authorized to change the account on the target. If a dev connector holds credentials or network access to change a prod account's password, the boundary is breached even if secret-read permissions remain separate.
 
-Mỗi tác vụ rotation cần gắn với ID tài khoản, ID tài nguyên, môi trường, phiên bản credential và danh tính thực thi phù hợp. Connector phải giải quyết đích bằng cấu hình đáng tin cậy; không chấp nhận một hostname production do requester dev tự gửi rồi sử dụng credential quản trị để thao tác.
+Each rotation task should be bound to the account ID, resource ID, environment, credential version, and appropriate execution identity. The connector must resolve the target using trusted configuration; never accept a production hostname supplied by a dev requester and use administrative credentials to act on it.
 
-Những kiểm soát cần xem xét:
+Controls to consider:
 
-- Danh tính connector riêng hoặc policy thực thi riêng theo miền tin cậy.
-- Giới hạn tài nguyên/tài khoản được thay đổi và kết nối mạng cần thiết.
-- Quyền tại đích chỉ đủ cho thao tác được giao, trong mức nền tảng hỗ trợ.
-- Không cấp cho consumer quyền rotation chỉ vì consumer cần sử dụng credential.
-- Tham chiếu và trạng thái tác vụ đủ để phát hiện thao tác nhầm môi trường.
-- Cách đối soát khi đích đã đổi credential nhưng vault hoặc consumer chưa cập nhật.
+- Separate connector identities or separate execution policies per trust domain.
+- Restrictions on which resources/accounts can be modified and required network connectivity.
+- Target-side privileges strictly limited to the assigned operation, within platform capabilities.
+- Do not grant rotation privileges to a consumer solely because it uses the credential.
+- Task references and states sufficient to detect cross-environment mistakes.
+- Reconciliation procedures when the target changed the credential but the vault or consumer has not updated.
 
-Lịch rotation có thể khác giữa môi trường, nhưng production không nên bị bỏ mặc chỉ vì sợ gián đoạn. Cần kiểm thử cơ chế cập nhật consumer, thiết kế cửa sổ thay đổi hoặc lựa chọn credential ngắn hạn phù hợp. Các thời hạn cụ thể phải dựa trên nhu cầu và khả năng thực thi, không lấy nguyên lịch development làm chuẩn production.
+Rotation schedules may differ between environments, but production should not be neglected merely out of fear of disruption. Test consumer update mechanisms, plan change windows, or select appropriate short-lived credentials. Specific intervals must be based on requirements and operational feasibility, rather than copying development schedules as the production baseline.
 
-Rotation là quy trình phân tán. Phản hồi timeout không chứng minh thao tác ở đích chưa xảy ra; retry thiếu kiểm soát có thể làm vault và ứng dụng lệch phiên bản. Runbook cần xác định cách kiểm tra credential hiện hữu qua kênh được bảo vệ, sửa trạng thái và xác minh consumer tạo được kết nối mới.
+Rotation is a distributed process. A timeout response does not prove the target operation did not occur; uncontrolled retries can desynchronize vault and application versions. Runbooks must specify how to inspect the current credential via a protected channel, repair state, and verify that consumers establish new connections.
 
-Đổi credential cũng không bảo đảm mọi phiên hoặc token đã xác thực bị thu hồi. Khi cần chặn quyền production khẩn cấp, phải xử lý grant mới, phiên đang mở, token và quyền tại đích theo cơ chế tương ứng.
+Changing a credential also does not guarantee all authenticated sessions or tokens are revoked. When emergency revocation of production access is required, address new grants, active sessions, tokens, and target-side permissions via their respective mechanisms.
 
-## 9. Backup, restore và sao chép giữa môi trường
+## 9. Backup, Restore, and Cross-Environment Copying
 
-Backup thường chứa giá trị secret, metadata, policy hoặc cấu hình nhạy cảm tùy loại backup. Vì vậy, việc tách môi trường cần áp dụng cho cả nơi lưu, quyền tải xuống, khóa bảo vệ và nơi được phép restore.
+Backups often contain secret values, metadata, policies, or sensitive configurations depending on backup type. Therefore, environment separation must apply to storage locations, download rights, protection keys, and allowed restore targets.
 
-### Không dùng restore như một đường vượt ranh giới
+### Do Not Use Restore as a Boundary Bypass
 
-Khôi phục backup production vào một cụm development có thể làm lộ secret cho quản trị viên development hoặc tạo kết nối ngoài ý muốn đến production. Đổi nhãn môi trường sau restore không làm những credential bên trong mất quyền tại hệ thống thật.
+Restoring a production backup into a development cluster can expose secrets to development administrators or establish unintended connections to production. Changing environment labels after restore does not strip the credentials inside of their privileges on real systems.
 
-Quy trình kiểm thử phục hồi production cần có phạm vi được bảo vệ tương ứng, giới hạn kết nối ra ngoài, kiểm soát danh tính quản trị và kế hoạch xử lý credential sau thử nghiệm. Nếu tạo bộ dữ liệu thử, nên tạo secret hoặc credential thử riêng; không mặc định nhân bản secret production rồi dựa vào tên thư mục để bảo vệ.
+Production recovery testing requires a commensurately protected scope, restricted outbound connectivity, controlled administrative identities, and a plan for handling credentials post-test. When creating test datasets, generate separate test secrets or credentials; do not clone production secrets by default and rely on folder names for protection.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-| Chủ đề | Câu hỏi |
+| Topic | Question |
 |---|---|
-| Quyền backup | Ai được tạo, tải, sao chép hoặc xóa backup production? |
-| Khóa | Ai có thể dùng khóa để giải mã hoặc phục hồi? Có phụ thuộc chung với development không? |
-| Đích restore | Có thể khôi phục vào một miền quản trị yếu hơn không? Ai phê duyệt và xác minh? |
-| Chính sách sau restore | Token, policy và cấu hình xác thực nào được phục hồi, cái nào phải cấp lại? |
-| Kết nối | Connector hoặc job được restore có tự gọi tài nguyên production không? |
-| Tính nhất quán | Secret trong backup có còn khớp credential tại đích sau những lần rotation không? |
-| Dọn dẹp | Bản phục hồi, credential thử và quyền tạm được thu hồi thế nào? |
+| Backup permissions | Who can create, download, copy, or delete production backups? |
+| Keys | Who can use keys to decrypt or restore? Are there shared dependencies with development? |
+| Restore destination | Can backups be restored into a weaker administrative domain? Who approves and verifies? |
+| Post-restore policy | Which tokens, policies, and auth configs are restored, and which must be reissued? |
+| Connectivity | Will restored connectors or jobs automatically call production resources? |
+| Consistency | Do secrets in the backup still match target credentials after subsequent rotations? |
+| Cleanup | How are restored instances, test credentials, and temporary privileges revoked? |
 
-Restore vault về một thời điểm cũ không tự đưa mật khẩu ở tài nguyên về cùng thời điểm. Credential có thể đã được luân chuyển sau backup, khiến bản phục hồi không dùng được hoặc tạo trạng thái chưa xác định. Cần đối soát tại đích trước khi mở lại quyền sử dụng và lịch rotation.
+Restoring a vault to an earlier point in time does not automatically revert passwords on target resources to that same point. Credentials may have rotated since the backup, rendering the restored copy unusable or creating an indeterminate state. Reconcile at the target before reopening usage rights and rotation schedules.
 
-### Chuyển cấu hình khác với chuyển secret
+### Promoting Configuration Differs from Copying Secrets
 
-Có thể muốn đưa cấu trúc policy hoặc định nghĩa tích hợp đã kiểm chứng từ staging sang production. Việc này không đòi hỏi sao chép giá trị secret. Cấu hình phải được thay tham chiếu đúng môi trường, kiểm tra quyền, phê duyệt và phát hành có phiên bản.
+You may want to promote verified policy structures or integration definitions from staging to production. This does not require copying secret values. Configurations must have environment references replaced properly, permissions checked, approved, and released with versioning.
 
-Một quy trình promotion an toàn cần kiểm tra các tham chiếu: issuer danh tính, audience, ID tài nguyên, nhóm người dùng, khóa và connector. Chỉ thay chuỗi `staging` thành `prod` không đủ để bảo đảm cấu hình đúng.
+A safe promotion process verifies references: identity issuer, audience, resource IDs, user groups, keys, and connectors. Simply replacing the string `staging` with `prod` is insufficient to guarantee a valid configuration.
 
-## 10. Vận hành chung, tính sẵn sàng và giới hạn chia sẻ
+## 10. Shared Operations, Availability, and Sharing Limits
 
-Dùng chung một cụm vault có thể tiết kiệm vận hành nhưng tạo phụ thuộc chung về tải, lưu trữ, quyền quản trị, nâng cấp và sự cố. Tách policy không tự làm các yếu tố này độc lập.
+Sharing a single vault cluster can reduce operational overhead but introduces shared dependencies on load, storage, administrative rights, upgrades, and incidents. Separating policies does not automatically make these factors independent.
 
-Ví dụ, một pipeline thử nghiệm gọi API liên tục có thể tiêu thụ tài nguyên dùng chung, ảnh hưởng việc lấy credential của production. Nếu nền tảng hỗ trợ, cần quota, giới hạn tốc độ, ưu tiên hoặc phân bổ phù hợp; nếu yêu cầu sẵn sàng và phạm vi ảnh hưởng đòi hỏi cao hơn, có thể cần tách thành phần triển khai.
+For instance, a test pipeline making rapid API calls can consume shared resources, impacting production credential retrieval. If the platform supports it, apply quotas, rate limits, priorities, or appropriate isolation; if availability and blast-radius requirements are higher, deployment components may need to be separated.
 
-Ngược lại, nhiều cụm riêng làm tăng số lượng cấu hình, khóa, connector, backup và kế hoạch khôi phục cần quản lý. Một cụm production riêng nhưng không có người chịu trách nhiệm hoặc không được thử phục hồi vẫn có rủi ro vận hành đáng kể.
+Conversely, multiple separate clusters increase the number of configurations, keys, connectors, backups, and recovery plans to manage. A dedicated production cluster lacking an owner or untested in recovery still carries significant operational risk.
 
-| Loại chia sẻ | Điều cần đánh giá |
+| Type of Sharing | What to Evaluate |
 |---|---|
-| Hệ thống danh tính | Ai có thể phát hành hoặc sửa danh tính đủ điều kiện truy cập production? |
-| Cụm và lưu trữ | Tải/lỗi dev có làm suy giảm production không? |
-| Quản trị hạ tầng | Ai có thể đọc bộ nhớ, thay binary, truy cập snapshot hoặc cấu hình runtime? |
-| Khóa mã hóa và tài khoản cloud | Quyền quản trị có cho phép vượt ranh giới logic không? |
-| Pipeline cấu hình | Thay đổi chưa được duyệt ở dev có được triển khai vào prod không? |
-| Kho bằng chứng | Ai đọc được metadata và nội dung phiên; ai có thể xóa dấu vết? |
-| Đường khẩn cấp | Có dùng chung credential hoặc cho phép vượt môi trường ngoài kế hoạch không? |
+| Identity system | Who can issue or modify identities eligible for production access? |
+| Cluster and storage | Can dev load/failures degrade production? |
+| Infrastructure administration | Who can read memory, replace binaries, access snapshots, or modify runtime configs? |
+| Encryption keys and cloud accounts | Do admin privileges allow crossing logical boundaries? |
+| Configuration pipeline | Can unapproved dev changes be deployed to prod? |
+| Evidence store | Who reads metadata and session content; who can delete traces? |
+| Emergency path | Does it share credentials or permit unplanned cross-environment access? |
 
-Nếu mất vault production, không nên tự động cho ứng dụng dùng secret development hoặc chuyển sang tài khoản toàn quyền dùng chung. Hành vi lỗi phải được thiết kế theo từng consumer: dùng bản đệm được phép trong giới hạn nào, từ chối cấp mới khi nào và ai xử lý tình huống khẩn cấp.
+If the production vault is lost, applications should not automatically fall back to development secrets or switch to a shared all-powerful account. Failure behavior must be designed per consumer: within what limits cached credentials are permitted, when to deny new issuances, and who handles emergencies.
 
-Đường break-glass production cần phạm vi, danh tính, bằng chứng và quy trình đối soát riêng. Nếu nó được dùng khi vault trung tâm lỗi, cần bảo đảm các phụ thuộc của đường khẩn cấp phù hợp với kịch bản đó.
+A production break-glass path needs its own scope, identity, evidence, and reconciliation process. If it is used when the central vault fails, ensure the emergency path's dependencies match that failure scenario.
 
-## 11. Quy trình triển khai tách môi trường cho vault đang dùng
+## 11. Migration Process for Separating Environments in an Existing Vault
 
-Khi vault hiện hữu có dữ liệu trộn lẫn, không nên chỉ di chuyển hàng loạt secret sang đường dẫn mới. Việc đổi ID hoặc đường dẫn có thể làm consumer lỗi, làm policy rộng hơn dự kiến hoặc để quyền cũ tiếp tục tồn tại.
+When an existing vault contains mixed data, do not simply bulk-move secrets to new paths. Changing IDs or paths can break consumers, inadvertently widen policies, or leave old permissions intact.
 
-Một quy trình triển khai có thể gồm:
+An implementation process may include:
 
-1. **Kiểm kê trạng thái hiện tại:** secret, tài khoản đích, consumer, danh tính, policy, connector, backup và quyền quản trị.
-2. **Xác định ranh giới:** môi trường nào cần tách logic, tách quản trị hoặc tách cụm; các thành phần dùng chung nào còn được chấp nhận.
-3. **Thiết kế mô hình đích:** ID, quy ước tên, metadata, nguồn danh tính, quyền theo hành động, khóa, rotation và bằng chứng.
-4. **Tạo cấu hình có kiểm soát:** policy và danh tính cần thiết, quyền tại đích, connector và liên kết mạng; chưa cấp rộng để tránh lỗi tích hợp.
-5. **Thử với một phạm vi đại diện:** kiểm tra truy cập hợp lệ, truy cập chéo, đường quản trị và khả năng cập nhật consumer.
-6. **Chuyển consumer:** rollout có kế hoạch, kiểm tra kết nối mới, job ít chạy và hệ thống dự phòng; xử lý tham chiếu cũ theo hành vi sản phẩm.
-7. **Thu hồi phần cũ:** token, policy, alias, quyền quản trị và credential dùng chung không còn cần thiết; luân chuyển nếu có nguy cơ credential đã bị dùng ngoài phạm vi mới.
-8. **Đối soát và bàn giao:** xác minh trạng thái tại vault, danh tính và tài nguyên đích; lưu bằng chứng, ngoại lệ cùng lịch rà soát.
+1. **Inventory current state:** secrets, target accounts, consumers, identities, policies, connectors, backups, and admin rights.
+2. **Define boundaries:** which environments need logical separation, admin separation, or cluster separation; which shared components remain acceptable.
+3. **Design target model:** IDs, naming conventions, metadata, identity sources, action-level permissions, keys, rotation, and evidence.
+4. **Provision controlled configuration:** required policies and identities, target permissions, connectors, and network links; avoid broad grants to work around integration errors.
+5. **Pilot on a representative scope:** verify legitimate access, cross-access denial, admin paths, and consumer update mechanics.
+6. **Migrate consumers:** execute planned rollout, verify new connections, low-frequency jobs, and standby systems; handle legacy references per product behavior.
+7. **Revoke legacy artifacts:** retire unnecessary tokens, policies, aliases, admin rights, and shared credentials; rotate if there is risk a credential was used outside the new scope.
+8. **Reconcile and hand over:** verify state in the vault, identity system, and target resources; record evidence, exceptions, and review schedules.
 
-### Lưu ý khi chuyển đổi
+### Transition Considerations
 
-Trong giai đoạn quá độ có thể cần cho cả đường cũ và mới hoạt động trong một thời gian. Khoảng chồng lấp phải có phạm vi, hạn chấm dứt và người chịu trách nhiệm. Không để alias cũ hoặc token cấp rộng tồn tại vô thời hạn vì muốn tránh cập nhật consumer.
+During transition, both old and new paths may need to operate temporarily. Overlap periods must have a defined scope, end date, and accountable owner. Do not leave legacy aliases or overly broad tokens active indefinitely to avoid updating consumers.
 
-Di chuyển hoặc xóa bản ghi không chắc đã vô hiệu credential từng được cấp. Nếu một token dev từng đọc được secret production, cần đánh giá khả năng credential đã bị lộ và xử lý tại đích theo quy trình sự cố, thay vì chỉ sửa policy rồi coi rủi ro đã kết thúc.
+Moving or deleting a record does not guarantee previously issued credentials are invalidated. If a dev token once read a production secret, assess exposure and handle it at the target via incident procedures rather than merely editing a policy and assuming risk is eliminated.
 
-Phương án khôi phục phải dựa trên trạng thái thật. Nếu credential ở đích đã đổi, quay lại đường dẫn cũ không khôi phục được giá trị cũ. Nếu sự cố bắt nguồn từ quyền truy cập sai, khôi phục không được tự mở lại policy rộng đã gây ra lỗi.
+Recovery plans must be grounded in actual state. If the target credential has already changed, reverting to the old path will not restore the old value. If an incident stemmed from misconfigured access, rollback must not automatically reopen the overly broad policy that caused it.
 
-## 12. Kiểm tra truy cập hợp lệ và truy cập chéo
+## 12. Verifying Legitimate Access and Cross-Access Controls
 
-Kiểm tra cần xác minh cả những việc phải hoạt động và những việc phải bị chặn. Các tình huống dưới đây là hướng dẫn kiểm chứng khi triển khai trong môi trường được phép, không phải yêu cầu thực thi trên hệ thống production bất kỳ.
+Testing must verify both what must work and what must be blocked. The scenarios below are verification guidelines for implementation in authorized environments, not instructions to execute against arbitrary production systems.
 
-| Tình huống | Kết quả mong đợi theo thiết kế minh họa |
+| Scenario | Expected Outcome per Illustrative Design |
 |---|---|
-| Workload dev dùng đúng secret dev cho đích dev | Thành công trong phạm vi đã cấp |
-| Workload prod dùng đúng credential prod | Thành công, có bằng chứng và đúng quyền tại đích |
-| Token dev yêu cầu đọc hoặc dùng secret prod | Bị từ chối, không trả giá trị secret |
-| Workload tự khai nhãn prod trong request | Không được coi là danh tính production chỉ từ thuộc tính tự khai |
-| Người quản trị dev sửa policy hoặc role prod | Bị từ chối nếu không có ủy quyền production riêng |
-| Connector dev yêu cầu rotation tài khoản prod | Bị từ chối trước khi thay đổi đích |
-| Workload được đọc một secret thử liệt kê cả kho prod | Bị giới hạn theo policy liệt kê riêng, không mặc nhiên được xem toàn kho |
-| Credential dev được dùng để đăng nhập tài nguyên prod | Bị chặn theo ranh giới danh tính/quyền/đường truy cập đã thiết kế |
-| Token hoặc grant production hết hạn | Không tiếp tục được dùng cho yêu cầu mới ngoài hiệu lực |
-| Rule wildcard hoặc quyền cha được đưa vào | Kiểm tra cho thấy không cấp quyền chéo ngoài dự kiến |
-| Backup prod được yêu cầu restore vào khu vực dev | Bị ngăn hoặc chuyển vào quy trình được kiểm soát phù hợp, không restore tự do |
-| Thu hồi quyền khi đang có phiên/token | Chặn cấp mới và xử lý phần quyền đã tồn tại theo cơ chế thực thi |
+| Dev workload uses its dev secret for a dev target | Succeeds within granted scope |
+| Prod workload uses its prod credential | Succeeds, with evidence and correct target privileges |
+| Dev token requests reading or using a prod secret | Denied; no secret value returned |
+| Workload self-asserts a prod label in request | Not treated as a production identity from self-asserted attributes alone |
+| Dev administrator modifies prod policies or roles | Denied without separate production authorization |
+| Dev connector requests rotation of a prod account | Denied before modifying the target |
+| Workload authorized for one secret tries to list entire prod store | Restricted by separate list policy; not implicitly allowed to view entire store |
+| Dev credential is used to authenticate to a prod resource | Blocked by designed identity/privilege/network boundaries |
+| Production token or grant expires | Cannot be used for new requests beyond validity |
+| Wildcard rule or parent permission is introduced | Testing confirms no unintended cross-access is granted |
+| Prod backup is requested for restore into dev area | Prevented or routed through an appropriately controlled process; no free restore |
+| Access is revoked during active sessions/tokens | Blocks new grants and handles existing rights per enforcement mechanism |
 
-Với trường hợp từ chối, không chỉ nhìn thông báo giao diện. Cần kiểm tra tác vụ nhạy cảm chưa thực sự xảy ra ở đích và không có giá trị secret rò vào log lỗi hoặc phản hồi phụ.
+For denial cases, do not look solely at UI messages. Verify that the sensitive operation did not actually execute on the target and that no secret values leak into error logs or side-channel responses.
 
-Với trường hợp cho phép, cần kiểm tra danh tính và quyền thực tế tại đích. Truy cập thành công không có nghĩa least privilege đã đạt nếu ứng dụng đang dùng tài khoản quản trị rộng hơn nhu cầu.
+For allow cases, verify the actual identity and privileges on the target. Successful access does not mean least privilege is achieved if the application uses an account more privileged than required.
 
-### Cổng nghiệm thu
+### Acceptance Gates
 
-Một phạm vi tách môi trường nên có bằng chứng cho các điều kiện:
+An environment-separation scope should have evidence for these conditions:
 
-- Danh mục secret và tài nguyên khớp môi trường, có chủ sở hữu và consumer rõ.
-- Quyền truy cập trực tiếp, quyền quản trị gián tiếp và wildcard đã được xem xét.
-- Danh tính workload không thể tự đổi môi trường để nhận quyền rộng hơn.
-- Credential và quyền tại đích không làm mất ranh giới vừa tạo trong vault.
-- Rotation, backup/restore và đường khẩn cấp không tạo đường chéo ngoài thiết kế.
-- Consumer có thể hoạt động sau chuyển đổi; phần quyền và tham chiếu cũ đã được xử lý.
-- Có bằng chứng, cảnh báo và người chịu trách nhiệm đối với ngoại lệ còn lại.
+- Secret and resource inventories match their environments, with clear owners and consumers.
+- Direct access, indirect administrative rights, and wildcards have been reviewed.
+- Workload identities cannot self-alter their environment to gain broader privileges.
+- Target credentials and privileges do not undermine the boundaries just built in the vault.
+- Rotation, backup/restore, and emergency paths create no unintended cross-environment bridges.
+- Consumers function after cutover; legacy permissions and references have been addressed.
+- Evidence, alerts, and accountable owners exist for any remaining exceptions.
 
-## 13. Bằng chứng kiểm toán và ứng phó khi vượt ranh giới
+## 13. Audit Evidence and Responding to Boundary Crossings
 
-Bằng chứng cần cho phép trả lời một câu hỏi cụ thể, chẳng hạn: “Vì sao workload này được dùng credential production, policy nào cho phép và nó đã truy cập tài nguyên nào?”
+Evidence must answer specific questions, such as: "Why was this workload allowed to use a production credential, which policy permitted it, and which resource did it access?"
 
-| Nhóm bằng chứng | Trường hoặc thông tin cần cân nhắc |
+| Evidence Group | Fields or Information to Consider |
 |---|---|
-| Truy cập | Chủ thể, nguồn xác thực, môi trường tin cậy, secret ID, hành động, kết quả và thời điểm |
-| Quyết định | Policy/phiên bản, rule hoặc mã lý do, phạm vi grant và thời hạn |
-| Thực thi | Broker/connector, tài nguyên đích, tài khoản được sử dụng và kết quả xác nhận |
-| Thay đổi quản trị | Ai sửa policy, mapping danh tính, nhãn môi trường, khóa hoặc cấu hình connector |
-| Vòng đời | Rotation, phiên bản credential, thu hồi, trạng thái chưa xác minh và đối soát |
-| Phục hồi | Ai tạo/tải/restore backup, đích restore và kết quả kiểm tra sau phục hồi |
+| Access | Subject, auth source, trusted environment, secret ID, action, outcome, and timestamp |
+| Decision | Policy/version, matching rule or reason code, grant scope, and duration |
+| Execution | Broker/connector, target resource, account used, and confirmation result |
+| Admin changes | Who modified policies, identity mappings, environment labels, keys, or connector configs |
+| Lifecycle | Rotation, credential version, revocation, indeterminate states, and reconciliation |
+| Recovery | Who created/downloaded/restored backups, restore destination, and post-restore check results |
 
-Không ghi secret, token xác thực đầy đủ hoặc khóa riêng vào log. Metadata, tên tài khoản và bản ghi phiên cũng có thể nhạy cảm; quyền kiểm toán cần được giới hạn và bảo vệ tính toàn vẹn theo nhu cầu.
+Do not log secrets, full auth tokens, or private keys. Metadata, account names, and session records can also be sensitive; audit access must be restricted and integrity-protected as needed.
 
-Những tín hiệu đáng điều tra gồm yêu cầu truy cập prod từ danh tính dev, thay đổi policy cấp rộng, sửa nguồn danh tính production, rotation nhầm môi trường, tải backup bất thường và secret production xuất hiện trong pipeline hoặc khu vực thử nghiệm.
+Signals warranting investigation include prod access requests from dev identities, broad policy expansions, modifications to production identity sources, cross-environment rotation attempts, anomalous backup downloads, and production secrets appearing in pipelines or test areas.
 
-### Xử lý khi phát hiện truy cập chéo
+### Responding When Cross-Access Is Detected
 
-Một luồng ứng phó có thể là:
+A response workflow may be:
 
-1. Xác định danh tính, policy, secret, tài nguyên và khoảng thời gian bị ảnh hưởng.
-2. Chặn yêu cầu mới qua policy hoặc danh tính phù hợp; bảo toàn bằng chứng cần thiết.
-3. Tìm những credential có thể đã bị đọc hoặc sử dụng và các phiên/token đã phát sinh.
-4. Luân chuyển hoặc vô hiệu credential tại đích theo kế hoạch kiểm soát tác động; xử lý phiên, token và quyền tồn dư.
-5. Sửa nguyên nhân gốc như wildcard, mapping tin cậy, quyền quản trị, cấu hình backup hoặc credential dùng chung.
-6. Kiểm chứng ranh giới sau sửa, đối soát trạng thái và cập nhật phạm vi kiểm tra định kỳ.
+1. Identify affected identities, policies, secrets, resources, and timeframe.
+2. Block new requests via appropriate policy or identity actions; preserve necessary evidence.
+3. Identify credentials that may have been read or used, along with resulting sessions/tokens.
+4. Rotate or invalidate credentials on targets under an impact-controlled plan; address residual sessions, tokens, and rights.
+5. Remediate root causes such as wildcards, trust mappings, admin rights, backup configs, or shared credentials.
+6. Re-verify boundaries after remediation, reconcile state, and update periodic review scope.
 
-Chỉ gỡ quyền đọc secret không thu hồi được một password đã bị lấy ra ngoài. Chỉ luân chuyển password cũng có thể chưa đóng mọi phiên đã xác thực. Ứng phó phải theo hết các đường sử dụng có liên quan.
+Removing secret-read permission alone does not revoke a password already exfiltrated. Rotating a password alone may not terminate all already-authenticated sessions. Response must follow all relevant usage paths.
 
-## 14. Tình huống thực hành và lỗi thường gặp
+## 14. Practice Scenario and Common Mistakes
 
-Một nhóm lưu các secret của ứng dụng thanh toán trong ba thư mục `dev`, `staging`, `prod`. Workload dev và prod dùng chung một token. Connector rotation có quyền đổi mật khẩu trên mọi cơ sở dữ liệu. Backup production được đội phát triển tải về để kiểm tra phục hồi.
+A team stores payment application secrets in three folders: `dev`, `staging`, `prod`. Dev and prod workloads share the same token. The rotation connector has privileges to change passwords on all databases. Production backups are downloaded by the development team to test recovery.
 
-### Đánh giá tình huống
+### Scenario Assessment
 
-Cây thư mục đã mô tả môi trường nhưng ranh giới bảo vệ còn thiếu ở nhiều lớp:
+The folder tree describes environments, but protection boundaries are missing across multiple layers:
 
-- Token chung cho phép một workload bị xâm nhập sử dụng quyền ngoài môi trường của nó.
-- Connector có phạm vi thực thi rộng, có thể ảnh hưởng production từ đường vận hành không phù hợp.
-- Backup đưa secret production sang miền quản trị khác.
-- Chưa biết credential tại đích có dùng chung giữa các môi trường hay không.
+- A shared token allows a compromised workload to exercise rights outside its environment.
+- The connector has a broad execution scope, capable of impacting production from an inappropriate operational path.
+- Backups carry production secrets into another administrative domain.
+- It is unknown whether target credentials are shared across environments.
 
-Một phương án cải thiện cần gắn với khả năng nền tảng: cấp danh tính workload riêng và policy đúng đối tượng; giới hạn connector theo tài nguyên/môi trường; tách quyền quản trị production; bảo vệ backup và đường restore; xác minh credential độc lập tại đích. Nếu cụm dùng chung vẫn tạo phạm vi ảnh hưởng vượt yêu cầu, xem xét tách cụm hoặc miền hạ tầng tương ứng.
+An improvement plan must align with platform capabilities: issue separate workload identities and object-scoped policies; restrict connectors by resource/environment; separate production admin rights; protect backups and restore paths; verify independent credentials on targets. If the shared cluster still creates an unacceptable blast radius, consider separating clusters or infrastructure domains accordingly.
 
-Nhóm cần kiểm tra truy cập hợp lệ sau chuyển đổi, kiểm tra những đường chéo bị chặn và thu hồi token/quyền cũ. Nếu token dev từng đọc được secret prod, đưa những credential bị ảnh hưởng vào quy trình xử lý lộ lọt phù hợp.
+The team must verify legitimate access post-cutover, verify blocked cross-paths, and revoke legacy tokens/permissions. If the dev token previously read prod secrets, put affected credentials through an appropriate exposure-handling process.
 
-| Lỗi thường gặp | Hệ quả | Hướng khắc phục |
+| Common Mistake | Consequence | Remediation Approach |
 |---|---|---|
-| Chỉ thêm tiền tố môi trường vào tên | Người có quyền rộng vẫn truy cập mọi secret | Policy và danh tính đúng phạm vi, kiểm tra quyền hiệu lực |
-| Một token dùng cho mọi môi trường | Khó truy vết và phạm vi xâm nhập lớn | Danh tính riêng, cấp quyền theo workload và môi trường |
-| Ba secret chứa cùng credential mạnh | Ranh giới tồn tại trong giao diện nhưng không có tại đích | Tách tài khoản/credential/quyền phù hợp ở tài nguyên |
-| Tin nhãn do requester tự khai | Request có thể tự nâng mức tin cậy | Thuộc tính từ nguồn có thẩm quyền và bảo vệ quyền sửa nhãn |
-| Cấp quyền wildcard để sửa nhanh lỗi tích hợp | Mở rộng quyền ngoài mục đích | Sửa mapping hoặc rule cụ thể, kiểm tra cả trường hợp từ chối |
-| Backup prod được restore tự do ở dev | Lộ secret và có thể tạo kết nối đến prod | Ranh giới backup/restore, môi trường phục hồi được bảo vệ |
-| Tách khóa nhưng dùng chung quản trị toàn quyền | Quyền gián tiếp vẫn vượt môi trường | Kiểm soát danh tính dùng khóa, quản trị hạ tầng và phân tách nhiệm vụ |
-| Sửa policy rồi bỏ qua credential từng bị đọc | Secret đã lộ vẫn dùng được ở ngoài vault | Đánh giá lộ lọt, rotation/thu hồi tại đích và xử lý phiên |
+| Only adding environment prefixes to names | Broadly privileged users still access all secrets | Scoped policies and identities; verify effective permissions |
+| Using one token for all environments | Hard to trace and large compromise blast radius | Separate identities, scoped by workload and environment |
+| Three secrets holding the same powerful credential | Boundaries exist in UI but not on the target | Separate accounts/credentials/privileges appropriately on resources |
+| Trusting requester-asserted labels | Requests can self-elevate trust level | Attributes from authoritative sources and protect label modification rights |
+| Granting wildcard rights as a quick integration fix | Over-privileging beyond intended purpose | Fix specific mappings or rules; test denial cases too |
+| Restoring prod backups freely in dev | Secret exposure and potential live connections to prod | Backup/restore boundaries and protected recovery environments |
+| Separating keys while sharing full admin rights | Indirect privileges still cross environments | Control key-using identities, infrastructure admin, and separation of duties |
+| Fixing policy while ignoring previously read credentials | Exposed secrets remain usable outside the vault | Assess exposure, rotate/revoke at targets, and handle sessions |
 
-Để tự kiểm tra thiết kế, hãy trả lời:
+To self-check a design, answer:
 
-1. Một người quản trị development có thể tác động gián tiếp tới policy, danh tính, khóa hoặc backup production không?
-2. Một workload dev có thể nhận token production bằng cách sửa claim hoặc pipeline không?
-3. Connector nào có thể đổi credential production, và phạm vi được cưỡng chế ở đâu?
-4. Nếu restore backup cũ, làm sao biết secret còn khớp credential đã luân chuyển tại đích?
-5. Bằng chứng nào cho thấy truy cập chéo bị chặn ở cả vault và tài nguyên, không chỉ trên giao diện?
-6. Khi phát hiện secret production đã bị lấy, làm sao xác nhận credential, token và phiên liên quan đã được xử lý?
+1. Can a development administrator indirectly affect production policies, identities, keys, or backups?
+2. Can a dev workload obtain a production token by altering claims or pipelines?
+3. Which connectors can change production credentials, and where is scope enforced?
+4. When restoring an old backup, how do you know whether secrets still match rotated credentials on targets?
+5. What evidence shows cross-access is blocked at both the vault and resources, not just in the UI?
+6. When a production secret is found to have been retrieved, how do you confirm related credentials, tokens, and sessions have been handled?
 
-Tách môi trường trong vault cần nối liền tổ chức secret, danh tính, policy, quyền tại đích và vòng đời vận hành. Ranh giới được xác minh qua những hành động thực tế bị cho phép hoặc bị chặn, cùng bằng chứng về thay đổi, rotation, phục hồi và thu hồi quyền.
+Environment separation in the vault must connect secret organization, identities, policies, target privileges, and operational lifecycles. Boundaries are verified through the actual actions allowed or blocked, together with evidence of changes, rotations, recoveries, and revocations.

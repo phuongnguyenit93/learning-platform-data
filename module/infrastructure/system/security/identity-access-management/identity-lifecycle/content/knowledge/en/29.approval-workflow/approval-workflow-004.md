@@ -1,145 +1,145 @@
-# Resource owner approval – phê duyệt quyền truy cập bởi chủ sở hữu tài nguyên
+# Resource Owner Approval – Access Approval by the Resource Owner
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **resource owner approval** trong **Identity and Access Management (IAM)**, phân biệt quyết định của chủ sở hữu tài nguyên với xác thực người dùng, phê duyệt cấp quản lý và thao tác provision tài khoản.
-- Nhận diện **resource owner, application owner, data owner, manager, requester, approver, IAM/IGA operator, Policy Decision Point (PDP) và Policy Enforcement Point (PEP)**; hiểu trách nhiệm của từng vai trò.
-- Thiết kế **resource ownership registry** đủ tin cậy để định tuyến yêu cầu tới đúng người có thẩm quyền, bao gồm delegation, owner vắng mặt và thay đổi owner.
-- Mô hình hóa yêu cầu quyền theo **subject, resource, action, scope, tenant, environment, justification, time window, approval chain** và các ràng buộc.
-- Áp dụng **least privilege, Segregation of Duties (SoD), maker–checker, deny by default** và kiểm soát phê duyệt chính mình.
-- Mô tả vòng đời **submitted → evaluated → pending approval → approved/rejected → provisioned → verified → revoked/expired** và xử lý timeout, retry, concurrency, request cũ.
-- Giải thích mối liên hệ giữa phê duyệt, **Joiner–Mover–Leaver (JML)**, **IdP/SSO**, **SCIM**, **RBAC/ABAC**, quyền đặc quyền, service account và kiểm toán.
-- Xây dựng dữ liệu audit, tiêu chí reconciliation, bộ kiểm thử âm tính và quy trình xử lý ngoại lệ để giảm **quyền truy cập tồn dư**.
+- Explain **resource owner approval** in **Identity and Access Management (IAM)**, distinguishing the resource owner's decision from user authentication, manager approval, and account provisioning.
+- Identify **resource owner, application owner, data owner, manager, requester, approver, IAM/IGA operator, Policy Decision Point (PDP), and Policy Enforcement Point (PEP)**; understand each role's responsibilities.
+- Design a **resource ownership registry** trustworthy enough to route requests to the right authorized person, including delegation, absent owners, and ownership changes.
+- Model access requests by **subject, resource, action, scope, tenant, environment, justification, time window, approval chain**, and constraints.
+- Apply **least privilege, Segregation of Duties (SoD), maker–checker, deny by default**, and self-approval controls.
+- Describe the lifecycle **submitted → evaluated → pending approval → approved/rejected → provisioned → verified → revoked/expired** and handle timeouts, retries, concurrency, and stale requests.
+- Explain relationships among approvals, **Joiner–Mover–Leaver (JML)**, **IdP/SSO**, **SCIM**, **RBAC/ABAC**, privileged access, service accounts, and auditing.
+- Build audit data, reconciliation criteria, negative test suites, and exception-handling processes to minimize **residual access**.
 
-## 1. Resource owner approval là gì?
+## 1. What Is Resource Owner Approval?
 
-**Resource owner approval** là bước **chủ sở hữu có thẩm quyền của một tài nguyên xem xét và chấp thuận hoặc từ chối một yêu cầu cấp/quản lý quyền truy cập vào tài nguyên đó** theo mục đích, phạm vi và chính sách của tổ chức.
+**Resource owner approval** is the step where an **authorized owner of a resource reviews and approves or denies a request to grant/manage access to that resource** according to organizational purpose, scope, and policy.
 
-Ví dụ: nhân viên phòng kinh doanh xin quyền xem bộ dữ liệu doanh thu của đơn vị Finance. Người quản lý trực tiếp có thể xác nhận nhân viên có nhu cầu công việc; nhưng **chủ sở hữu dữ liệu Finance** mới là người chịu trách nhiệm đánh giá yêu cầu có phù hợp với **mức nhạy cảm, phạm vi dữ liệu, chính sách chia sẻ và trách nhiệm sử dụng** hay không.
+For example: a sales employee requests read access to Finance's revenue dataset. Their direct manager can confirm the employee has a business need; however, **Finance's data owner** is the one accountable for assessing whether the request matches **data sensitivity, scope, sharing policies, and usage accountability**.
 
-Phê duyệt không tự động có nghĩa hệ thống đã cấp quyền. Trong một workflow an toàn:
+Approval does not automatically mean the system has granted access. In a secure workflow:
 
-1. Xác minh danh tính và trạng thái quan hệ làm việc.
-2. Xác định chính xác tài nguyên và quyền được yêu cầu.
-3. Kiểm tra policy, role eligibility, SoD và mức rủi ro.
-4. Định tuyến tới **resource owner đúng thẩm quyền**.
-5. Ghi quyết định phê duyệt hoặc từ chối cùng phạm vi và thời hạn.
-6. Nếu được phép, provisioning hoặc JIT activation thực thi quyền ở hệ thống đích.
-7. **Reconciliation/PEP** kiểm chứng quyền thực tế đúng với quyết định; tiếp tục thu hồi khi hết hạn, Mover hoặc Leaver.
+1. Verify identity and employment/relationship status.
+2. Identify the exact resource and requested permission.
+3. Evaluate policy, role eligibility, SoD, and risk tier.
+4. Route to the **authorized resource owner**.
+5. Record the approval or rejection decision along with scope and time limit.
+6. If permitted, provisioning or JIT activation implements the permission at the target system.
+7. **Reconciliation/PEP** verifies actual permissions match the decision; continues to revoke upon expiry, Mover, or Leaver.
 
-**Điểm cốt lõi:** phê duyệt là **một điều kiện quản trị quyền**, không thay thế kiểm tra chính sách hay thực thi quyền tại API.
+**Core Point:** approval is **an access governance condition**, not a substitute for policy evaluation or API-level enforcement.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, resource owner approval nối dữ liệu HRIS, identity proofing và hồ sơ quyền với vòng đời **Joiner–Mover–Leaver**. Nó giúp bảo đảm quyền ở **IdP, SSO, SCIM, ứng dụng, cloud, RBAC/ABAC và tài khoản dịch vụ** chỉ được cấp trong phạm vi hợp lệ, rồi được đối soát và thu hồi thay vì tích lũy vô thời hạn.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, resource owner approval links HRIS data, identity proofing, and entitlement records to the **Joiner–Mover–Leaver** lifecycle. It ensures access across **IdP, SSO, SCIM, applications, cloud, RBAC/ABAC, and service accounts** is granted solely within valid scope, then reconciled and revoked rather than accumulating indefinitely.
 
-### 1.1. Phê duyệt không đồng nghĩa những việc gì?
+### 1.1. What Does Approval NOT Mean?
 
-| Hoạt động | Mục đích | Tại sao khác resource owner approval? |
+| Activity | Purpose | Why is it distinct from resource owner approval? |
 | --- | --- | --- |
-| **Authentication** | Chứng minh ai đang đăng nhập | Đăng nhập đúng không chứng minh nhu cầu đọc dữ liệu |
-| **Identity proofing** | Xác minh danh tính ngoài đời/hồ sơ | Không quyết định người đó được dùng tài nguyên nào |
-| **Manager approval** | Xác nhận nhu cầu công việc, nhiệm vụ hoặc ngân sách | Manager không mặc nhiên là owner của dữ liệu đích |
-| **Resource owner approval** | Quyết định yêu cầu có phù hợp với quyền sở hữu tài nguyên | Không tự kích hoạt một role trên hệ thống đích |
-| **Security/SoD review** | Kiểm chính sách bảo mật, xung đột nhiệm vụ và rủi ro | Owner không được tự bỏ qua một security DENY |
-| **Provisioning** | Thực thi tạo account, group, entitlement | Kết quả kỹ thuật có thể chậm hoặc thất bại |
-| **Authorization enforcement** | Chặn/cho phép từng thao tác tại tài nguyên | Có thể từ chối dù trước đó đã được duyệt |
-| **Access certification** | Rà soát lại quyền đã tồn tại | Là kiểm tra định kỳ hoặc theo sự kiện, không thay phê duyệt ban đầu |
+| **Authentication** | Proves who is signing in | Valid sign-in does not prove a need to read data |
+| **Identity proofing** | Verifies real-world/profile identity | Does not decide which resources that person may use |
+| **Manager approval** | Confirms business need, duties, or budget | Managers are not automatically owners of target data |
+| **Resource owner approval** | Decides whether request fits resource ownership rules | Does not itself activate a role on the target system |
+| **Security/SoD review** | Checks security policy, conflicts of duty, and risk | Owners cannot unilaterally override a security DENY |
+| **Provisioning** | Executes creating accounts, groups, entitlements | Technical execution may be delayed or fail |
+| **Authorization enforcement** | Blocks/allows each operation at the resource | Can deny even if previously approved |
+| **Access certification** | Reviews existing access | Periodic or event-driven review; does not replace initial approval |
 
-## 2. Các vai trò và ranh giới trách nhiệm
+## 2. Roles and Boundaries of Responsibility
 
-| Vai trò | Trách nhiệm chính | Không nên được phép mặc định |
+| Role | Primary responsibility | Should not be permitted by default |
 | --- | --- | --- |
-| **Requester** | Nêu nhu cầu, resource, action, lý do và thời hạn | Tự phê duyệt quyền của mình |
-| **Beneficiary / Subject** | Identity thực nhận quyền; có thể khác requester | Tự nâng quyền bằng cách đổi đối tượng trong request |
-| **Line manager** | Xác nhận vai trò công việc, trách nhiệm và thời gian cần quyền | Duyệt thay resource owner ngoài thẩm quyền |
-| **Resource owner** | Chịu trách nhiệm quyết định ai được dùng resource ở phạm vi nào | Bỏ qua security deny/SoD hoặc tự cấu hình quyền vượt policy |
-| **Data owner** | Quyết định mục đích sử dụng dữ liệu, phân loại và chia sẻ | Cấp quyền hạ tầng nếu không sở hữu hạ tầng |
-| **Application/system owner** | Xác định trách nhiệm vận hành hệ thống và phạm vi ứng dụng | Tự đại diện cho mọi data owner nếu không có ủy quyền |
-| **Delegated approver** | Duyệt thay owner trong phạm vi và thời gian được ủy quyền | Mở rộng quyền ủy quyền hoặc tự ủy quyền |
-| **Security/IAM/IGA** | Policy, SoD, định tuyến, workflow, giám sát và đối soát | Hợp thức hóa yêu cầu chỉ vì workflow cần hoàn thành |
-| **Provisioning connector** | Áp thay đổi tới hệ thống đích qua API/SCIM | Tự chọn phạm vi entitlement ngoài quyết định |
-| **PDP/PEP** | Đánh giá và thực thi authorization hiện hành | Chấp nhận approval như quyền vượt mọi policy |
-| **Auditor/reviewer** | Kiểm chứng chuỗi yêu cầu, phê duyệt và tác động | Sửa lịch sử approval đã được lưu |
+| **Requester** | States need, resource, action, rationale, and duration | Self-approving own access |
+| **Beneficiary / Subject** | Identity actually receiving access; may differ from requester | Self-escalating by altering target subject in request |
+| **Line manager** | Confirms job role, duties, and required timeframe | Approving on behalf of resource owner outside authority |
+| **Resource owner** | Accountable for deciding who uses the resource and at what scope | Bypassing security deny/SoD or configuring access beyond policy |
+| **Data owner** | Decides data usage purpose, classification, and sharing | Granting infrastructure privileges unless owning infrastructure |
+| **Application/system owner** | Defines system operational duties and application scope | Representing all data owners without delegation |
+| **Delegated approver** | Approves for owner within delegated scope and timeframe | Expanding delegated authority or self-delegating |
+| **Security/IAM/IGA** | Policies, SoD, routing, workflow, monitoring, and reconciliation | Legitimizing requests just to push workflows through |
+| **Provisioning connector** | Applies changes to targets via API/SCIM | Picking entitlement scopes outside the decision |
+| **PDP/PEP** | Evaluates and enforces current authorization | Accepting approval as a trump card over all policies |
+| **Auditor/reviewer** | Verifies chain of request, approval, and impact | Editing stored approval history |
 
-### 2.1. Chủ sở hữu tài nguyên không nhất thiết là người quản lý nhân sự
+### 2.1. Resource Owners Are Not Necessarily HR Managers
 
-Giả sử người dùng **Lan** thuộc nhóm Operations xin truy cập cơ sở dữ liệu khách hàng do Product sở hữu:
+Suppose user **Lan** in Operations requests access to the customer database owned by Product:
 
-- Manager Operations biết Lan có đang làm dự án hay không.
-- Data owner Product biết phạm vi dữ liệu, mức phân loại và giới hạn chia sẻ.
-- System owner Database biết tác động kỹ thuật của việc tạo DB account.
-- Security kiểm điều kiện về dữ liệu nhạy cảm, SoD hoặc quyền đặc quyền.
-- IAM/IGA điều phối để không tạo nhiều quyền độc lập không có trách nhiệm rõ ràng.
+- The Operations manager knows whether Lan is assigned to the project.
+- The Product data owner knows data scope, classification, and sharing limits.
+- The Database system owner knows the technical impact of creating a DB account.
+- Security checks sensitive-data conditions, SoD, or privileged access rules.
+- IAM/IGA coordinates so independent grants do not accumulate without clear accountability.
 
-Có thể cần **một hoặc nhiều bước phê duyệt**, tùy loại quyền và policy. Không mặc định luôn cần tất cả vai trò vì điều đó có thể gây chậm trễ không cần thiết.
+**One or multiple approval steps** may be needed depending on access type and policy. Do not default to requiring every role when unnecessary, as that introduces avoidable delay.
 
-### 2.2. Ai là người chịu trách nhiệm cuối cùng?
+### 2.2. Who Holds Ultimate Accountability?
 
-**Accountable resource owner** chịu trách nhiệm về quyết định liên quan quyền sử dụng tài nguyên. Tuy nhiên trách nhiệm này bị giới hạn bởi **chính sách an ninh, pháp lý, quyền riêng tư và mô hình phân tách nhiệm vụ**. Owner có thể từ chối quyền dù manager đã chấp thuận, và cũng không thể cấp một quyền mà chính sách toàn hệ thống đã cấm.
+The **accountable resource owner** is responsible for decisions regarding resource usage rights. However, this authority is bounded by **security, legal, privacy policies, and Segregation of Duties**. An owner can deny access even after manager consent, and cannot grant permissions forbidden by organization-wide policy.
 
-## 3. Resource ownership registry – nguồn thẩm quyền để định tuyến
+## 3. Resource Ownership Registry – Authoritative Source for Routing
 
-Không thể triển khai resource owner approval đáng tin nếu hệ thống không biết **ai sở hữu tài nguyên nào**, với phạm vi và trạng thái hiện hành ra sao.
+Reliable resource owner approval cannot be implemented if the system does not know **who owns which resource**, at what scope, and in what current state.
 
-Một **resource ownership registry** có thể chứa:
+A **resource ownership registry** may contain:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| **resourceId** | `fin-dataset-2026` | Định danh ổn định của tài nguyên |
-| **resourceType** | `DATASET`, `APPLICATION`, `CLOUD_ROLE` | Loại tài nguyên và cách kiểm quyền |
-| **tenant / environment** | `tenant-a`, `production` | Phạm vi sở hữu |
-| **ownerIdentityId** | `person-502` | Người được công nhận là owner |
-| **ownerTeamId** | `finance-data-owners` | Nhóm chịu trách nhiệm nếu được phép |
-| **ownerEffectiveFrom / Until** | Timestamp có timezone | Thời gian hiệu lực của ownership |
-| **classification** | `CONFIDENTIAL` | Cấp độ dữ liệu và điều kiện phê duyệt |
-| **approvalPolicyId/version** | `finance-access/v4` | Quy tắc định tuyến và kiểm tra |
-| **delegateReferences** | `delegation-71` | Các ủy quyền có giới hạn |
-| **lifecycleStatus** | `ACTIVE`, `RETIRED` | Trạng thái tài nguyên |
-| **lastVerifiedAt** | Timestamp | Lần xác minh gần nhất |
-| **sourceSystem / version** | Catalog, CMDB, resource registry | Nguồn xác nhận và version |
+| **resourceId** | `fin-dataset-2026` | Stable resource identifier |
+| **resourceType** | `DATASET`, `APPLICATION`, `CLOUD_ROLE` | Resource type and access control mechanism |
+| **tenant / environment** | `tenant-a`, `production` | Ownership boundary |
+| **ownerIdentityId** | `person-502` | Recognized owner |
+| **ownerTeamId** | `finance-data-owners` | Accountable group if permitted |
+| **ownerEffectiveFrom / Until** | Timestamp with timezone | Ownership validity period |
+| **classification** | `CONFIDENTIAL` | Data tier and approval conditions |
+| **approvalPolicyId/version** | `finance-access/v4` | Routing and evaluation rules |
+| **delegateReferences** | `delegation-71` | Scoped delegations |
+| **lifecycleStatus** | `ACTIVE`, `RETIRED` | Resource status |
+| **lastVerifiedAt** | Timestamp | Most recent verification |
+| **sourceSystem / version** | Catalog, CMDB, resource registry | Verification source and version |
 
-**Tên resource hoặc email của owner không nên là khóa bền vững duy nhất.** Tên có thể đổi hoặc email có thể được tái sử dụng. Nên dùng ID do nguồn đáng tin quản lý, cùng version/quan hệ sở hữu.
+**Resource names or owner emails should not be the sole durable key.** Names can change and emails can be reused. Use IDs managed by trusted sources along with version/ownership links.
 
-### 3.1. Owner có thể thay đổi
+### 3.1. Owners Can Change
 
-Tài nguyên Finance chuyển quyền quản lý từ một nhóm sang nhóm khác. Nếu workflow đã mở trước sự kiện chuyển owner, yêu cầu phê duyệt vẫn đang nằm trong inbox của người cũ.
+Finance transfers management of a resource from one group to another. If a workflow opened before the transfer event, the approval task still sits in the former owner's inbox.
 
-Hệ thống phải quy định:
+The system must specify:
 
-1. Ownership nào có hiệu lực khi yêu cầu được tạo?
-2. Ownership nào phải được dùng **khi người duyệt bấm Approve**?
-3. Khi owner thay đổi, quyết định đang chờ có cần định tuyến lại không?
-4. Một approval từ owner cũ còn hợp lệ để cấp quyền sau thời điểm bàn giao không?
+1. Which ownership was active when the request was created?
+2. Which ownership must be checked **when the approver clicks Approve**?
+3. When ownership changes, must pending decisions be rerouted?
+4. Is an approval from a former owner still valid to grant access after handover?
 
-Đối với quyền nhạy cảm, nên **kiểm lại thẩm quyền tại thời điểm quyết định và trước provisioning**. Không cho phép một owner đã hết thẩm quyền duyệt quyền mới chỉ vì request được tạo từ trước.
+For sensitive permissions, **recheck authority at decision time and before provisioning**. Never allow a former owner who lost authority to approve new access simply because the request was created earlier.
 
-### 3.2. Tài nguyên không có owner
+### 3.2. Resources Without an Owner
 
-Nếu registry không có owner đáng tin:
+If the registry lacks a trusted owner:
 
-- Không tự chọn người đầu tiên có role Admin làm approver.
-- Không mặc định requester hoặc manager thành resource owner.
-- Đưa yêu cầu vào trạng thái **OWNER_UNRESOLVED** hoặc chặn cấp quyền.
-- Chuyển xử lý ownership qua quy trình đã được phê duyệt, có accountable team.
-- Chỉ tiếp tục workflow khi ownership được xác minh hoặc có ngoại lệ hợp lệ.
+- Do not automatically pick the first user with an Admin role as approver.
+- Do not default the requester or manager to resource owner.
+- Put the request in **`OWNER_UNRESOLVED`** state or block provisioning.
+- Route ownership resolution through an approved process with an accountable team.
+- Resume the workflow only when ownership is verified or a valid exception exists.
 
-**Không có owner không đồng nghĩa bỏ qua bước owner approval.**
+**Lacking an owner does not mean skipping owner approval.**
 
-## 4. Xác định và ủy quyền cho approver
+## 4. Identifying and Delegating Approvers
 
-Một người được phép approve khi **đúng identity, quyền sở hữu hoặc ủy quyền còn hiệu lực, resource scope và loại quyết định**.
+Someone is permitted to approve when **identity, active ownership or delegation, resource scope, and decision type** all match.
 
-### 4.1. Owner cá nhân, owner nhóm và delegated owner
+### 4.1. Individual Owners, Group Owners, and Delegated Owners
 
-- **Named owner:** identity cụ thể được registry chỉ định.
-- **Owner group:** nhóm có trách nhiệm; policy xác định ai trong nhóm có quyền ra quyết định và có cần quorum hay không.
-- **Delegated approver:** người được ủy quyền trong một thời gian, tài nguyên và cấp độ quyền cụ thể.
-- **Fallback/escalation owner:** người/nhóm tiếp nhận khi owner vắng hoặc quá hạn theo policy.
+- **Named owner:** specific identity designated by the registry.
+- **Owner group:** accountable group; policy defines who in the group may decide and whether quorum applies.
+- **Delegated approver:** person delegated for a specific duration, resource, and permission tier.
+- **Fallback/escalation owner:** person/group stepping in when the owner is absent or overdue per policy.
 
-Không phải ai là thành viên của một nhóm chat `finance-owners` đều được phép Approve. Phải kiểm **membership trong hệ thống định danh đáng tin và thẩm quyền áp dụng cho resource**.
+Not everyone sitting in a chat group `finance-owners` is permitted to Approve. Check **membership in a trusted identity system and authority applicable to the resource**.
 
-### 4.2. Ví dụ bản ghi delegation
+### 4.2. Delegation Record Example
 
 ~~~json
 {
@@ -156,41 +156,41 @@ Không phải ai là thành viên của một nhóm chat `finance-owners` đều
 }
 ~~~
 
-Đây là **JSON minh họa**, không phải schema bắt buộc của một sản phẩm IGA.
+This is **illustrative JSON**, not a mandatory schema of a specific IGA product.
 
-Tại thời điểm duyệt phải xác minh **delegator thực sự sở hữu tài nguyên, delegate còn ACTIVE, delegation không hết hạn/chưa bị thu hồi, loại permission và risk tier nằm trong scope**.
+At approval time, verify **the delegator actually owns the resource, the delegate is ACTIVE, the delegation is unexpired/unrevoked, and permission kind and risk tier fall within scope**.
 
-### 4.3. Ủy quyền không mở rộng quyền
+### 4.3. Delegation Does Not Expand Authority
 
-Một delegate được duyệt READ_ACCESS không được tự nâng thành OWNER_ADMIN hoặc cấp wildcard cho production. Người được ủy quyền cũng không được **ủy quyền tiếp** nếu không có quy định rõ ràng.
+A delegate authorized to approve `READ_ACCESS` must not escalate themselves to `OWNER_ADMIN` or grant production wildcards. Delegates also must not **sub-delegate** unless explicitly governed.
 
-Một owner đã Leaver hoặc bị thay thế có thể không còn thẩm quyền; những delegation phụ thuộc owner đó cũng cần được đánh giá và thu hồi theo policy.
+An owner who became Leaver or was replaced may no longer hold authority; delegations tied to that owner must also be evaluated and revoked per policy.
 
-## 5. Một access request cần có những dữ liệu nào?
+## 5. What Data Must an Access Request Contain?
 
-Resource owner cần thông tin **đủ chính xác để quyết định**, không phải một nút Approve cho yêu cầu mơ hồ.
+Resource owners need **precise enough information to decide**, not an Approve button for a vague request.
 
-### 5.1. Mô hình dữ liệu yêu cầu
+### 5.1. Request Data Model
 
-| Thuộc tính | Ví dụ | Tại sao cần |
+| Attribute | Example | Why needed |
 | --- | --- | --- |
-| **requestId** | `access-req-884` | Theo dõi duy nhất, idempotency |
-| **requesterIdentityId** | `person-1042` | Ai mở yêu cầu |
-| **beneficiaryIdentityId** | `person-1042` | Ai thực nhận quyền |
-| **resourceId** | `fin-dataset-2026` | Tài nguyên cụ thể |
-| **resourceVersion** | `32` | Phát hiện owner/classification thay đổi |
-| **action/entitlement** | `dataset.read` | Quyền chính xác |
-| **scope** | `tenant-a`, Finance only | Không cấp rộng hơn nhu cầu |
-| **environment** | `production` | Phân biệt dev/prod |
-| **purpose/justification** | `quarterly-report` | Lý do nghiệp vụ |
-| **requestedFrom/Until** | Khoảng thời gian có timezone | Tránh quyền không hạn |
-| **relationshipId** | `employment-1042-A` | Xác định quan hệ công việc |
-| **riskTier** | `HIGH` | Xác định chuỗi approval và controls |
-| **approvalPolicyVersion** | `finance-access/v4` | Quy tắc áp dụng |
-| **sourceTicket** | `CHG-2041` | Gắn bối cảnh thay đổi |
-| **requestStatus** | `PENDING_RESOURCE_OWNER` | Trạng thái workflow |
+| **requestId** | `access-req-884` | Unique tracking, idempotency |
+| **requesterIdentityId** | `person-1042` | Who opened the request |
+| **beneficiaryIdentityId** | `person-1042` | Who actually receives access |
+| **resourceId** | `fin-dataset-2026` | Specific resource |
+| **resourceVersion** | `32` | Detects owner/classification changes |
+| **action/entitlement** | `dataset.read` | Exact permission |
+| **scope** | `tenant-a`, Finance only | Avoids granting beyond need |
+| **environment** | `production` | Distinguishes dev/prod |
+| **purpose/justification** | `quarterly-report` | Business rationale |
+| **requestedFrom/Until** | Time window with timezone | Prevents unbounded access |
+| **relationshipId** | `employment-1042-A` | Identifies employment relationship |
+| **riskTier** | `HIGH` | Determines approval chain and controls |
+| **approvalPolicyVersion** | `finance-access/v4` | Applicable rules |
+| **sourceTicket** | `CHG-2041` | Links change context |
+| **requestStatus** | `PENDING_RESOURCE_OWNER` | Workflow state |
 
-### 5.2. JSON minh họa
+### 5.2. Illustrative JSON
 
 ~~~json
 {
@@ -217,43 +217,43 @@ Resource owner cần thông tin **đủ chính xác để quyết định**, kh�
 }
 ~~~
 
-Tất cả giá trị trên chỉ để **minh họa cấu trúc**. Trong sản phẩm thực tế, nguồn của `resourceVersion`, `riskTier`, actor và scope phải được xác minh; không coi JSON từ frontend là dữ liệu quyền đã được kiểm chứng.
+All values above merely **illustrate structure**. In real products, sources for `resourceVersion`, `riskTier`, actor, and scope must be verified; never treat frontend JSON as verified authorization data.
 
-### 5.3. Yêu cầu mơ hồ nên xử lý thế nào?
+### 5.3. How Should Ambiguous Requests Be Handled?
 
-Yêu cầu “cấp toàn quyền Finance cho Lan” không xác định:
+A request to "grant Lan full Finance access" fails to specify:
 
-- Tài nguyên nào thuộc Finance?
-- Read, write, approve, delete hay grant role?
-- Dữ liệu của tenant/pháp nhân nào?
-- Production hay test?
-- Có quyền export toàn bộ không?
-- Trong bao lâu, liên quan nhiệm vụ nào?
+- Which Finance resources?
+- Read, write, approve, delete, or role grant?
+- Which tenant's/legal entity's data?
+- Production or test?
+- Full data export permitted?
+- For how long, tied to which assignment?
 
-Chính sách an toàn nên **yêu cầu bổ sung thông tin, chọn role được định nghĩa sẵn hoặc từ chối**, không tự diễn giải thành một nhóm quyền quản trị rộng.
+Secure policy should **request additional info, require selecting a pre-defined role, or reject**, rather than interpreting it into a broad administrative group.
 
-## 6. Phê duyệt là điều kiện, không phải quyền đã thực thi
+## 6. Approval Is a Precondition, Not Enforced Access
 
-Một approval có thể là **bằng chứng điều kiện cấp quyền**: owner chấp thuận một subject dùng resource/action trong scope và thời hạn đã nêu.
+An approval can serve as **evidence of a provisioning precondition**: the owner consents to a subject using a resource/action within the stated scope and timeframe.
 
-Nhưng còn các bước khác:
+Remaining steps include:
 
 ~~~text
-Request hợp lệ
-  -> Resource owner quyết định
-  -> Security/SoD policy cho phép
-  -> IAM/IGA tạo desired entitlement
-  -> Connector provision role/account
-  -> Target xác nhận applied state
-  -> PEP đánh giá và thực thi quyền ở từng thao tác
-  -> Reconciliation kiểm tra observed access
+Valid request
+  -> Resource owner decides
+  -> Security/SoD policy permits
+  -> IAM/IGA creates desired entitlement
+  -> Connector provisions role/account
+  -> Target confirms applied state
+  -> PEP evaluates and enforces access per action
+  -> Reconciliation checks observed access
 ~~~
 
-### 6.1. Approval không thể bỏ qua explicit DENY
+### 6.1. Approval Cannot Override an Explicit DENY
 
-Ví dụ người dùng đã bị security block nhưng resource owner vẫn nhấn Approve. PDP/IGA phải từ chối cấp quyền hoặc không thực thi request vì security block cao hơn approval.
+Suppose a user has a security block, yet the resource owner still clicks Approve. PDP/IGA must reject provisioning or refuse execution because the security block outranks approval.
 
-Một policy minh họa:
+Illustrative policy:
 
 ~~~text
 PERMIT access.grant WHEN
@@ -268,23 +268,23 @@ PERMIT access.grant WHEN
 ELSE DENY
 ~~~
 
-Đây là mã giả, không phải cú pháp PBAC/ABAC chuẩn.
+This is pseudocode, not standard PBAC/ABAC syntax.
 
-### 6.2. Phê duyệt và trạng thái ứng dụng đích
+### 6.2. Approval and Target Application State
 
-Nếu connector SCIM/API báo success, điều đó chưa chứng minh role đã được áp theo đúng phạm vi, còn API có thể cache quyền trước đó.
+If a SCIM/API connector reports success, that still does not prove the role was applied with exact scope, and APIs may cache prior permissions.
 
-Phải phân biệt:
+Distinguish:
 
-- **APPROVED:** chủ sở hữu đồng ý trong phạm vi yêu cầu.
-- **PROVISIONING:** đang áp thay đổi.
-- **PROVISIONED:** hệ thống đích báo đã áp.
-- **VERIFIED:** đọc lại hoặc kiểm tra hiệu lực quyền đã đúng.
-- **ACTIVE_ACCESS:** quyền đang có hiệu lực trong thời gian được phép.
-- **REVOKED/EXPIRED:** đường cấp quyền không còn hợp lệ.
-- **EXCEPTION:** trạng thái chưa thể xác minh, có owner xử lý.
+- **APPROVED:** owner consented within request scope.
+- **PROVISIONING:** applying change.
+- **PROVISIONED:** target system reported applied.
+- **VERIFIED:** readback or effectiveness check confirmed accuracy.
+- **ACTIVE_ACCESS:** permission currently active within permitted window.
+- **REVOKED/EXPIRED:** grant path no longer valid.
+- **EXCEPTION:** unverifiable state, assigned to an owner.
 
-## 7. Kiến trúc workflow với IAM/IGA, PDP/PEP và SCIM
+## 7. Workflow Architecture with IAM/IGA, PDP/PEP, and SCIM
 
 ~~~mermaid
 flowchart LR
@@ -307,22 +307,22 @@ flowchart LR
     PEP --> AUD
 ~~~
 
-Sơ đồ thể hiện các vai trò logic, không bắt buộc tất cả doanh nghiệp sử dụng một dịch vụ workflow hay một PDP độc lập. Điều quan trọng là **nguồn dữ liệu, thẩm quyền owner, quyết định policy, thao tác cấp quyền và bằng chứng** được liên kết không mơ hồ.
+The diagram shows logical roles without mandating that every enterprise deploy a standalone workflow service or PDP. What matters is that **data sources, owner authority, policy decisions, provisioning actions, and evidence** are unambiguously linked.
 
-### 7.1. Điểm kiểm tra tại từng ranh giới
+### 7.1. Checkpoints at Each Boundary
 
-1. **Submit request:** xác thực requester; kiểm beneficiary không bị giả mạo.
-2. **Resolve owner:** đọc registry có nguồn và độ mới, không nhận email approver từ request.
-3. **Evaluate eligibility:** xác định JML status, tenant, workerType, role, SoD và classification.
-4. **Owner decision:** kiểm đúng actor có thẩm quyền, approval scope và expiry.
-5. **Provisioning:** kiểm lại trạng thái hiện hành, không cấp vì một approval cũ.
-6. **Enforcement:** chặn thao tác ngoài resource/action/scope dù role đã được cấp.
-7. **Reconciliation:** xác nhận actual entitlement và kiểm quyền tồn dư.
-8. **Audit:** lưu chain từ request tới decision và observed state.
+1. **Submit request:** authenticate requester; verify beneficiary is not spoofed.
+2. **Resolve owner:** read registry with provenance and freshness; never accept approver emails from the request.
+3. **Evaluate eligibility:** check JML status, tenant, `workerType`, role, SoD, and classification.
+4. **Owner decision:** verify authorized actor, approval scope, and expiry.
+5. **Provisioning:** recheck current state; never grant from a stale approval.
+6. **Enforcement:** block out-of-scope resource/action/scope operations even if role was granted.
+7. **Reconciliation:** verify actual entitlements and check for residual access.
+8. **Audit:** store chain from request to decision and observed state.
 
-## 8. State machine của resource owner approval
+## 8. State Machine of Resource Owner Approval
 
-Một workflow có thể có các trạng thái:
+A workflow may have states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -352,98 +352,98 @@ stateDiagram-v2
     REVOKED --> [*]
 ~~~
 
-Đây là **state machine minh họa**, không phải tiêu chuẩn bắt buộc. Từng sản phẩm có thể tách bước manager, owner, security review hoặc JIT activation.
+This is an **illustrative state machine**, not a mandatory standard. Specific products may separate manager, owner, security review, or JIT activation steps.
 
-### 8.1. Các invariant an toàn
+### 8.1. Safety Invariants
 
-- Không có `PENDING_OWNER → ACTIVE` khi thiếu các bước authorization và provisioning.
-- Một `REJECTED` hoặc `EXPIRED` không tự chuyển thành APPROVED chỉ vì retry kỹ thuật.
-- Một approval không được áp cho **beneficiary, resource, action hoặc tenant khác**.
-- Approval cũ không được dùng để cấp lại quyền sau `REVOKED` nếu policy yêu cầu request mới.
-- Nếu request bị sửa **tăng scope hoặc thời gian**, approval cũ không còn bao phủ phần mở rộng.
-- Chỉ đánh dấu `VERIFIED` khi có chứng cứ từ hệ thống đích, không dựa vào trạng thái UI.
-- Lỗi provisioning phải lưu nguyên **approval và request ID** để xử lý có kiểm soát, không cấp thêm permission tùy tiện.
+- Never transition `PENDING_OWNER → ACTIVE` while skipping authorization and provisioning steps.
+- A `REJECTED` or `EXPIRED` request never turns into `APPROVED` solely from technical retries.
+- An approval must never apply to a **different beneficiary, resource, action, or tenant**.
+- Old approvals must not be reused to re-grant access after `REVOKED` when policy requires a new request.
+- If a request is edited to **expand scope or duration**, the old approval no longer covers the expansion.
+- Mark `VERIFIED` only with evidence from the target system, not from UI state.
+- Provisioning errors must preserve **approval and request IDs** for controlled remediation, without granting extra arbitrary permissions.
 
-### 8.2. APPROVED khác ACTIVE
+### 8.2. APPROVED Differs from ACTIVE
 
-Một owner đã duyệt nhưng connector chưa cấp role: người dùng **chưa có quyền** tại target. Ngược lại, target có role do cấp thủ công ngoài workflow: đó có thể là **quyền trái phép** dù không có approval. Reconciliation phải phát hiện cả hai.
+Owner approved, yet the connector has not provisioned the role: the user **lacks access** at the target. Conversely, the target holds a role from manual out-of-band assignment: that may be **unauthorized access** despite having no approval. Reconciliation must detect both.
 
-## 9. Segregation of Duties và chống self-approval
+## 9. Segregation of Duties and Preventing Self-Approval
 
-**Segregation of Duties (SoD)** nhằm tránh một người hoặc một nhóm kiểm soát đồng thời các bước xung đột.
+**Segregation of Duties (SoD)** prevents one person or group from controlling conflicting steps simultaneously.
 
-### 9.1. Maker–checker
+### 9.1. Maker–Checker
 
-Một mẫu kiểm soát phổ biến:
+A common control pattern:
 
-- **Maker:** người tạo yêu cầu.
-- **Checker:** người có thẩm quyền đánh giá và duyệt.
-- **Provisioner:** dịch vụ hoặc người thực thi quyền theo quyết định.
-- **Auditor:** bên đánh giá lại, độc lập với hành động cấp quyền khi cần.
+- **Maker:** person creating the request.
+- **Checker:** authorized person reviewing and approving.
+- **Provisioner:** service or person executing permissions per decision.
+- **Auditor:** reviewing party, independent of provisioning actions where needed.
 
-Không mặc định một identity có thể vừa **tạo, duyệt, cấp và xóa audit** của chính quyền admin.
+Never assume a single identity can simultaneously **create, approve, provision, and delete audit logs** for its own admin privileges.
 
-### 9.2. Những xung đột thường gặp
+### 9.2. Common Conflicts
 
-| Tình huống | Rủi ro | Kiểm soát |
+| Situation | Risk | Control |
 | --- | --- | --- |
-| Requester = resource owner | Tự duyệt quyền đặc biệt của mình | Định tuyến approver độc lập/higher authority |
-| Approver = beneficiary | Approver hưởng trực tiếp quyền | Chặn hoặc yêu cầu độc lập theo policy |
-| Delegator = delegate có quan hệ xung đột | Ủy quyền vòng tránh SoD | Validation chain và review |
-| Người duyệt có thể sửa owner registry | Tự tạo thẩm quyền approve | SoD, ownership change approval và audit |
-| Resource owner vừa tạo vừa duyệt giao dịch tài chính | Thiếu kiểm tra nhiệm vụ xung đột | Business SoD ở tài nguyên |
-| Requester đổi người nhận sau approval | Approval bị tái sử dụng | Bind approval với beneficiary immutable |
-| Người có quyền cấp role tự approve grant admin | Nâng quyền không độc lập | PAM/IGA approval và evidence riêng |
+| Requester = resource owner | Self-approving special permissions | Route to independent approver/higher authority |
+| Approver = beneficiary | Approver directly benefits from access | Block or require independence per policy |
+| Delegator and delegate share conflict | Circular delegation bypassing SoD | Chain validation and review |
+| Approver can edit owner registry | Self-granting approval authority | SoD, ownership-change approval, and audit |
+| Resource owner both creates and approves financial transactions | Missing check on conflicting duties | Business SoD at the resource |
+| Requester swaps beneficiary post-approval | Approval reused for someone else | Bind approval to immutable beneficiary |
+| Role-granting admin self-approves admin grant | Non-independent privilege elevation | PAM/IGA approval and separate evidence |
 
-**Không phải mọi yêu cầu đều cấm owner tự xin quyền xem dữ liệu mình sở hữu**, nhưng những trường hợp có thể tự phê duyệt phải được **policy định nghĩa rõ theo rủi ro**, không phải do workflow bỏ qua kiểm tra.
+**Not every request forbids an owner from requesting read access to data they own**, but self-approvable cases must be **explicitly defined by risk-based policy**, never left to the workflow skipping checks.
 
-### 9.3. SoD theo giao dịch chứ không chỉ theo role
+### 9.3. Transaction-Level SoD, Not Just Role-Level
 
-Ví dụ người tạo hóa đơn không được tự phê duyệt chính hóa đơn đó. Dù cả hai role được cấp hợp lệ, PEP cần kiểm:
+For example, an invoice creator must not approve that very invoice. Even when both roles were validly granted, the PEP must check:
 
 ~~~text
 DENY payment.approve WHEN
     payment.createdByIdentityId == currentActor.identityId
 ~~~
 
-Đây là policy nghiệp vụ minh họa. Resource owner approval cho một role không thể tự vô hiệu hóa các kiểm soát SoD tại giao dịch cụ thể.
+This is an illustrative business policy. Resource owner approval for a role cannot disable transaction-specific SoD controls.
 
-## 10. Định tuyến approval theo mức rủi ro
+## 10. Risk-Based Approval Routing
 
-Không phải mọi permission đều yêu cầu cùng một số người duyệt.
+Not every permission requires the same number of approvers.
 
-| Loại truy cập | Ví dụ | Workflow gợi ý |
+| Access type | Example | Suggested workflow |
 | --- | --- | --- |
-| **Low risk** | Đọc tài liệu nội bộ đã phân loại công khai với nhân viên | Có thể auto-approve theo policy được owner phê duyệt trước |
-| **Medium risk** | Đọc dataset nội bộ theo dự án | Manager hoặc resource owner tùy phân quyền |
-| **High risk** | Export dữ liệu nhạy cảm, sửa cấu hình production | Resource owner + security/SoD review và time-bound |
-| **Privileged** | Cloud admin, DBA production, IAM role.grant | JIT, step-up, owner approval và PAM controls |
-| **Regulated/sensitive** | Dữ liệu chịu quy định bảo vệ chặt | Data owner, purpose/need-to-know và compliance controls theo policy |
-| **Non-human** | Service principal truy cập secret/API | Resource owner + workload owner, expiry/audience/scope |
-| **Emergency** | Break-glass ứng phó sự cố | Quy trình ngoại lệ có trách nhiệm, TTL, giám sát và hậu kiểm |
+| **Low risk** | Reading internal documents classified open to employees | May auto-approve under policy pre-approved by owner |
+| **Medium risk** | Reading project-scoped internal datasets | Manager or resource owner depending on governance |
+| **High risk** | Exporting sensitive data, editing production configs | Resource owner + security/SoD review and time-bound |
+| **Privileged** | Cloud admin, production DBA, IAM `role.grant` | JIT, step-up, owner approval, and PAM controls |
+| **Regulated/sensitive** | Data under strict protection rules | Data owner, purpose/need-to-know, and compliance controls per policy |
+| **Non-human** | Service principal accessing secrets/APIs | Resource owner + workload owner, expiry/audience/scope |
+| **Emergency** | Break-glass incident response | Accountable exception process, TTL, monitoring, post-review |
 
-Các hàng chỉ là **mẫu thiết kế**, không phải quy định của một chuẩn hoặc doanh nghiệp cụ thể. Tổ chức phải xác định mức rủi ro, quyền cần auto-approve và thứ tự kiểm soát.
+Rows represent **design patterns**, not mandates of a specific standard or enterprise. Organizations must define risk tiers, auto-approvable permissions, and control sequences.
 
-### 10.1. Approval tuần tự và song song
+### 10.1. Sequential and Parallel Approvals
 
-- **Sequential:** manager chấp thuận nhu cầu trước, resource owner duyệt quyền sau.
-- **Parallel:** data owner và security đánh giá đồng thời, chỉ cấp khi đủ tất cả quyết định bắt buộc.
-- **Conditional:** quyền nhạy cảm mới cần DPO/security hoặc PAM owner bổ sung.
-- **Quorum:** một tập approver nhất định phải duyệt theo policy, ví dụ 2/3 người; không mặc định một người duyệt thay cả nhóm.
+- **Sequential:** manager approves need first, resource owner approves access afterward.
+- **Parallel:** data owner and security evaluate concurrently; grant only when all mandatory decisions pass.
+- **Conditional:** sensitive permissions trigger additional DPO/security or PAM owner steps.
+- **Quorum:** a specific set of approvers must vote per policy, e.g., 2 of 3; never let one person approve for the whole group by default.
 
-Workflow phải định nghĩa **quy tắc kết hợp**: một DENY có phủ quyết không, có được bỏ qua approver quá hạn không, kết quả của approver rời công ty có còn hiệu lực không.
+Workflows must define **combining rules**: does one DENY veto, can overdue approvers be skipped, and does a departed approver's vote remain valid?
 
-### 10.2. Pre-approved access models
+### 10.2. Pre-Approved Access Models
 
-Một resource owner có thể phê duyệt **mẫu role/access package** từ trước để các yêu cầu thỏa điều kiện được cấp tự động. Đây là **phê duyệt policy/access package**, không phải mặc định mọi requester sau này đều đủ điều kiện.
+A resource owner may pre-approve a **role/access package template** so qualifying requests are auto-granted. This is **policy/access-package approval**, not assuming every future requester is eligible.
 
-Tự động cấp vẫn phải kiểm membership, JML, risk, scope, SoD, expiry và ghi evidence rằng quyền dựa trên **approved package version** nào.
+Auto-provisioning must still validate membership, JML, risk, scope, SoD, expiry, and record evidence specifying which **approved package version** authorized the grant.
 
-## 11. Quyết định của owner phải ràng buộc đúng phạm vi
+## 11. Owner Decisions Must Bind to Exact Scope
 
-Một approval không nên chỉ là boolean `true`.
+An approval must not be just a boolean `true`.
 
-### 11.1. Decision contract minh họa
+### 11.1. Illustrative Decision Contract
 
 ~~~json
 {
@@ -467,56 +467,56 @@ Một approval không nên chỉ là boolean `true`.
 }
 ~~~
 
-Đây là dữ liệu minh họa. Nội dung thực tế cần có kiểm soát integrity, actor authentication và quyền xem.
+Illustrative data. Production requires integrity controls, actor authentication, and access restrictions.
 
-### 11.2. Quyết định thu hẹp scope
+### 11.2. Scope-Narrowing Decisions
 
-Owner có thể nhận yêu cầu `dataset.read + export` trong 90 ngày nhưng chỉ duyệt **read không export, 14 ngày**. Nếu workflow hỗ trợ **counter-offer/partial approval**, phải:
+An owner may receive a request for `dataset.read + export` for 90 days, yet approve only **read without export for 14 days**. If the workflow supports **counter-offers/partial approval**, it must:
 
-- Hiển thị rõ phạm vi được duyệt khác yêu cầu ban đầu.
-- Lưu decision và scope bất biến, không chỉnh request gốc âm thầm.
-- Provision **chỉ phần được duyệt**.
-- Xử lý sự chấp nhận hoặc xác nhận lại khi policy yêu cầu.
-- Từ chối nếu hệ thống đích không biểu diễn được scope hẹp.
+- Explicitly display that approved scope differs from the initial request.
+- Store decision and scope immutably rather than silently editing the original request.
+- Provision **only the approved portion**.
+- Handle acceptance or reconfirmation if policy requires.
+- Reject if the target system cannot express the narrowed scope.
 
-**Không được coi “owner đã APPROVE” là cho phép mọi quyền từng xuất hiện trong yêu cầu.**
+**Never treat "owner clicked APPROVE" as authorizing every permission that appeared anywhere in the request.**
 
-### 11.3. Approval có điều kiện
+### 11.3. Conditional Approval
 
-Nếu owner ghi “Approve nếu có MFA”, điều kiện MFA phải được **mô hình hóa và PEP/PAM kiểm tra**, không chỉ lưu trong comment mà connector bỏ qua.
+If the owner notes "Approve if MFA is used," the MFA requirement must be **modeled and enforced by the PEP/PAM**, not left in a comment ignored by connectors.
 
-Điều kiện như **time window, classification, approval ticket, assurance, device health, network zone, rate limit hoặc export restriction** cần có nơi thực thi và chứng cứ.
+Conditions such as **time window, classification, approval ticket, assurance, device health, network zone, rate limit, or export restriction** require enforcement points and evidence.
 
-## 12. Kiểm thẩm quyền tại thời điểm ra quyết định
+## 12. Checking Authority at Decision Time
 
-Một yêu cầu có thể chờ trong nhiều ngày; trong thời gian đó owner có thể đổi vai trò, bị Leaver hoặc resource có thể đổi mức phân loại.
+A request may wait for days; meanwhile, the owner might change roles, become a Leaver, or the resource might change classification.
 
-Khi approver nhấn Approve, workflow nên kiểm:
+When the approver clicks Approve, the workflow should check:
 
-1. **Actor đã xác thực** qua IdP/SSO và đủ assurance nếu yêu cầu.
-2. `approverIdentityId` là identity được công nhận, không chỉ email/username.
-3. Actor đang là owner/delegate hợp lệ cho resource.
-4. Delegation còn thời gian, scope, risk tier, không bị thu hồi.
-5. Request chưa hết hạn, bị hủy hoặc có một decision xung đột.
-6. Resource còn ACTIVE, tenant và classification vẫn như điều kiện duyệt.
-7. Beneficiary còn quan hệ làm việc phù hợp, không có security block.
-8. Approval không vi phạm SoD hoặc luật phê duyệt cấp bậc.
-9. Các entitlement được yêu cầu vẫn hợp lệ theo policy phiên bản hiện hành.
-10. Quyết định được ghi bằng **atomic state transition** để chống nhấn lặp.
+1. **Actor is authenticated** via IdP/SSO with sufficient assurance if required.
+2. `approverIdentityId` is a recognized identity, not merely email/username.
+3. Actor is currently a valid owner/delegate for the resource.
+4. Delegation is within time bounds, scope, risk tier, and not revoked.
+5. Request is not expired, cancelled, or carrying a conflicting decision.
+6. Resource is still ACTIVE, with tenant and classification matching approval conditions.
+7. Beneficiary retains an eligible employment relationship, with no security block.
+8. Approval does not violate SoD or hierarchical approval rules.
+9. Requested entitlements remain valid under the active policy version.
+10. Decision is persisted via an **atomic state transition** to prevent double-clicks.
 
-### 12.1. Không tin link trong email như bằng chứng quyền
+### 12.1. Do Not Trust Email Links as Proof of Authority
 
-Email có thể chứa deep link tới request. Link giúp mở giao diện nhưng **không nên là chứng cứ approver đã xác thực**; nếu ai có link đều có thể approve, link bị lộ hoặc chuyển tiếp sẽ tạo bypass.
+Emails may contain deep links to requests. Links open the UI, but **must not serve as proof of an authenticated approver**; if anyone holding the link could approve, leaked or forwarded emails would enable bypass.
 
-Cần yêu cầu đăng nhập, xác minh authority tại server và có CSRF/replay protection phù hợp.
+Require login, verify authority server-side, and apply appropriate CSRF/replay protection.
 
-### 12.2. Approval cũ sau thay đổi owner
+### 12.2. Stale Approvals After Ownership Change
 
-Nếu người cũ đã duyệt khi còn là owner nhưng provisioning chưa chạy sau một lần đổi ownership, policy có thể yêu cầu **revalidation hoặc tái phê duyệt**. Tính hợp lệ phải được xác định bằng **thời điểm, ownership transition và mức rủi ro**, không tự động vô hiệu hóa mọi approval lịch sử cũng không tự động giữ mãi.
+If the former owner approved while still owner, yet provisioning had not run before an ownership transfer, policy may require **revalidation or re-approval**. Validity must be determined by **timing, ownership transition, and risk level**—neither blindly invalidating all historical approvals nor keeping them valid forever.
 
-## 13. Bằng chứng phê duyệt và audit trail
+## 13. Approval Evidence and Audit Trail
 
-Một workflow quản trị cần để lại chuỗi bằng chứng có thể kiểm tra:
+A governance workflow must leave a verifiable chain of evidence:
 
 ~~~text
 Access request
@@ -530,103 +530,103 @@ Access request
     -> Revocation / expiration evidence
 ~~~
 
-### 13.1. Metadata quyết định nên có
+### 13.1. Decision Metadata to Capture
 
-| Nhóm | Ví dụ thông tin | Tác dụng |
+| Group | Sample info | Purpose |
 | --- | --- | --- |
-| **Yêu cầu** | requestId, requesterId, beneficiaryId, resourceId, role, scope, thời gian | Tìm lại điều đã xin |
-| **Thẩm quyền** | ownerRegistryVersion, delegationId, approverId | Vì sao người này được phép duyệt |
-| **Policy** | policyId/version, riskTier, SoD result | Vì sao workflow yêu cầu phê duyệt này |
-| **Quyết định** | APPROVE/DENY, reason, timestamp, approved scope | Nội dung quyết định |
-| **Provisioning** | taskId, connector, targetAccount, appliedAt | Đã cấp gì và ở đâu |
-| **Đối soát** | desired vs observed, verifiedAt, exception | Phát hiện sai lệch |
-| **Thu hồi** | revoke request, target result, session/token status | Bằng chứng ngừng quyền |
-| **Bảo vệ log** | actor, integrity, access/review events, retention | Điều tra và tránh sửa trái phép |
+| **Request** | `requestId`, `requesterId`, `beneficiaryId`, `resourceId`, role, scope, time | Reconstruct what was asked |
+| **Authority** | `ownerRegistryVersion`, `delegationId`, `approverId` | Why this person was allowed to approve |
+| **Policy** | `policyId`/version, `riskTier`, SoD result | Why the workflow required this approval |
+| **Decision** | APPROVE/DENY, reason, timestamp, approved scope | Content of decision |
+| **Provisioning** | `taskId`, connector, `targetAccount`, `appliedAt` | What was granted and where |
+| **Reconciliation** | desired vs. observed, `verifiedAt`, exception | Detects discrepancies |
+| **Revocation** | revoke request, target result, session/token status | Evidence access ceased |
+| **Log protection** | actor, integrity, access/review events, retention | Investigation and tamper prevention |
 
-Không ghi token thô, mật khẩu, OTP, private key hoặc toàn bộ dữ liệu cá nhân không cần thiết vào approval log. Audit phải **được bảo vệ khỏi người có lợi ích xung đột**, và có retention theo chính sách.
+Do not log raw tokens, passwords, OTPs, private keys, or unnecessary full personal data in approval logs. Audits must be **protected from parties with conflicting interests** and adhere to retention policies.
 
-### 13.2. Audit log không tự chứng minh quyền đích
+### 13.2. Audit Logs Do Not Prove Target Access
 
-Một dòng `OWNER_APPROVED` có giá trị chứng minh **quyết định chủ sở hữu**. Nó không chứng minh `SCIM_PATCH_SUCCEEDED`, càng không chứng minh `TARGET_PERMISSION_VERIFIED`.
+A line reading `OWNER_APPROVED` proves **the owner's decision**. It does not prove `SCIM_PATCH_SUCCEEDED`, much less `TARGET_PERMISSION_VERIFIED`.
 
-Để kết luận đã cấp hoặc thu hồi đúng, cần đối chiếu **observed state** tại target và trạng thái phiên/token khi có liên quan.
+To conclude provisioning or revocation succeeded, reconcile **observed state** at the target plus session/token status where relevant.
 
-### 13.3. Thay đổi lịch sử approval
+### 13.3. Modifying Approval History
 
-Quyết định đã ghi nên có **tính bất biến logic**. Nếu phát hiện duyệt nhầm, tạo event **CANCELED/REVOKED/SUPERSEDED** với nguồn và lý do; không sửa lén nội dung approval cũ rồi xem đó là lịch sử duy nhất.
+Recorded decisions should exhibit **logical immutability**. If an erroneous approval is discovered, emit a **`CANCELED`/`REVOKED`/`SUPERSEDED`** event with source and rationale; never secretly overwrite the old approval and treat it as the sole history.
 
-## 14. SLA, reminder và escalation
+## 14. SLA, Reminders, and Escalation
 
-Resource owner có thể bận, nghỉ phép hoặc nghỉ việc. Workflow cần xử lý chậm trễ mà **không tự mở quyền sai**.
+Resource owners may be busy, on leave, or departed. Workflows must handle delays **without opening wrong access**.
 
-### 14.1. SLA xử lý
+### 14.1. Processing SLAs
 
-Một tổ chức có thể phân loại:
+An organization may classify:
 
-- Quyền thông thường: deadline theo ngày làm việc và mức ưu tiên.
-- Quyền dữ liệu nhạy cảm: review chặt, có thể cần nhiều bên.
-- Quyền đặc quyền khẩn cấp: deadline ngắn, có cơ chế escalation hoặc break-glass riêng.
-- Workflow chưa định danh owner: deadline xử lý **ownership** chứ không auto-approve.
+- Standard access: deadlines by business days and priority.
+- Sensitive data access: stricter review, potentially multi-party.
+- Emergency privileged access: short deadline, dedicated escalation or break-glass.
+- Unresolved ownership workflow: deadline to resolve **ownership**, not auto-approve.
 
-Những khoảng thời gian cụ thể là **quy định nội bộ**, không có SLA chung áp dụng cho mọi hệ thống.
+Specific durations are **internal rules**; no universal SLA applies to every system.
 
-### 14.2. Khi quá hạn
+### 14.2. On Overdue Tasks
 
-- Gửi reminder an toàn, tránh lộ dữ liệu nhạy cảm qua email.
-- Escalate tới **delegate/fallback approver có thẩm quyền** theo registry.
-- Chuyển `EXPIRED` hoặc `OWNER_UNRESOLVED` nếu không tìm được thẩm quyền.
-- Cho requester chỉnh/hủy yêu cầu, nhưng **không bypass các phê duyệt bắt buộc**.
-- Ghi audit số lần nhắc, lần định tuyến lại, SLA và người xử lý.
+- Send secure reminders avoiding exposure of sensitive data over email.
+- Escalate to an **authorized delegate/fallback approver** per the registry.
+- Transition to `EXPIRED` or `OWNER_UNRESOLVED` if no authority can be found.
+- Allow requester to edit/cancel requests, while **never bypassing mandatory approvals**.
+- Audit reminder counts, reroutes, SLAs, and handlers.
 
-**Timeout không đồng nghĩa APPROVED.** Nếu chính sách có auto-approval ở một tập quyền ít rủi ro, đó phải là **quy tắc được owner phê duyệt từ trước**, không phải tác dụng phụ của việc inbox không ai trả lời.
+**Timeout does not mean APPROVED.** If policy permits auto-approval for a low-risk permission set, that must be a **rule pre-approved by the owner**, not a side effect of an unanswered inbox.
 
-## 15. Tính toàn vẹn của workflow và xử lý lỗi
+## 15. Workflow Integrity and Failure Handling
 
-Những lỗi hệ thống thường dễ bị nhầm với quyết định nghiệp vụ:
+System errors are often mistaken for business decisions:
 
-| Tình huống | Không được suy luận | Cách xử lý |
+| Situation | Must NOT infer | Proper handling |
 | --- | --- | --- |
-| Không gửi được email approver | Owner đã từ chối | Retry thông báo, giữ request đúng trạng thái |
-| Owner login thất bại | Decision DENY về quyền tài nguyên | Ghi lỗi authentication riêng |
-| PIP/owner registry timeout | Manager mặc nhiên được duyệt | Chặn hoặc đưa exception xử lý ownership |
-| Hai approver cùng nhấn | Cấp hai lần hai quyền | Atomic decision, idempotency |
-| Connector trả HTTP timeout | Chắc chắn chưa cấp quyền | Query target và dùng idempotent retry |
-| SCIM trả success nhưng target role sai | Quyền đã VERIFIED | Readback và reconciliation |
-| Request hủy trong lúc provisioning | Lệnh cấp cũ cứ hoàn tất là hợp lệ | Version guard và compensating revoke |
-| Resource bị xóa/đổi owner | Approval cũ luôn còn hiệu lực | Revalidate resource và policy |
-| Approver Leaver | Inbox vẫn để owner cũ duyệt | Reroute đến owner mới có thẩm quyền |
-| IAM outage trong phiên đặc quyền | Có approval nên cho mọi hành động | Fail-safe hoặc break-glass được kiểm soát |
+| Failed to email approver | Owner denied | Retry notification, keep request in proper state |
+| Owner sign-in failure | Decision DENY on resource access | Log authentication error separately |
+| PIP/owner registry timeout | Manager automatically approved | Block or raise ownership exception |
+| Two approvers click simultaneously | Grant twice for two permissions | Atomic decision, idempotency |
+| Connector returns HTTP timeout | Definitely not granted | Query target and use idempotent retry |
+| SCIM returns success, yet target role wrong | Access VERIFIED | Readback and reconciliation |
+| Request cancelled mid-provisioning | Old grant command completing is valid | Version guard and compensating revoke |
+| Resource deleted/ownership changed | Old approval always remains valid | Revalidate resource and policy |
+| Approver Leaver | Inbox left for former owner to approve | Reroute to new authorized owner |
+| IAM outage during privileged session | Approved means any action permitted | Fail-safe or controlled break-glass |
 
-### 15.1. Idempotency và event ordering
+### 15.1. Idempotency and Event Ordering
 
-Một yêu cầu có `requestId` và `idempotencyKey` giúp hạn chế cấp quyền nhiều lần khi retry. Nhưng **idempotency một mình không ngăn task cũ chạy sau khi người dùng bị Leaver**.
+Having `requestId` and `idempotencyKey` helps limit duplicate grants on retry. However, **idempotency alone does not stop an old task from running after a user becomes a Leaver**.
 
-Cần thêm:
+Also require:
 
-- **State/version guard** trước khi ghi quyết định và trước khi provision.
-- So sánh event version hoặc effectiveAt từ nguồn có thẩm quyền.
-- Chặn replay các quyết định/handoff đã bị hủy hoặc hết hạn.
-- **Revoke/compensation** nếu đã cấp quyền sau khi yêu cầu không còn hợp lệ.
-- Chỉ đóng workflow khi reconciliation xác minh kết quả.
+- **State/version guards** before recording decisions and before provisioning.
+- Comparing event versions or `effectiveAt` from authoritative sources.
+- Blocking replay of cancelled or expired decisions/handoffs.
+- **Revoke/compensation** if access was granted after the request ceased to be valid.
+- Closing workflows only after reconciliation verifies the outcome.
 
-## 16. Resource owner approval trong Joiner lifecycle
+## 16. Resource Owner Approval in the Joiner Lifecycle
 
-Trong **Joiner**, HRIS hoặc nguồn hợp đồng xác nhận mối quan hệ làm việc, identity proofing xác minh danh tính, IdP tạo tài khoản, nhưng **quyền trên một tài nguyên cụ thể vẫn phải được cấp theo chính sách và approval tương ứng**.
+In **Joiner**, HRIS or contract sources confirm the employment relationship, identity proofing verifies identity, and the IdP creates accounts, yet **access to a specific resource must still be granted per corresponding policy and approval**.
 
-### 16.1. Quy trình Joiner
+### 16.1. Joiner Flow
 
-1. HRIS cung cấp identityId, relationshipId, workerType, manager và `effectiveAt`.
-2. IGA liên kết identity với account và tính những access package có thể cấp.
-3. Các quyền ít rủi ro có thể tự động cấp nếu resource owner đã phê duyệt policy/package từ trước.
-4. Quyền nhạy cảm cần yêu cầu chỉ rõ resource, action, tenant, scope, mục đích và thời hạn.
-5. Resource owner được xác minh thẩm quyền trước khi đưa ra quyết định.
-6. SoD/security review hoàn tất nếu policy yêu cầu.
-7. Connector SCIM/API/Directory cấp quyền không sớm hơn thời điểm hợp lệ.
-8. PEP ứng dụng kiểm quyền tại mỗi hành động; reconciliation xác minh đúng trạng thái đích.
+1. HRIS supplies `identityId`, `relationshipId`, `workerType`, manager, and `effectiveAt`.
+2. IGA links identity to accounts and computes eligible access packages.
+3. Low-risk permissions may be auto-granted if the resource owner pre-approved the policy/package.
+4. Sensitive permissions require requests specifying resource, action, tenant, scope, purpose, and duration.
+5. Resource owner authority is verified prior to decision.
+6. SoD/security reviews complete if required by policy.
+7. SCIM/API/Directory connectors grant permissions no earlier than the valid timestamp.
+8. Application PEP checks permissions per action; reconciliation verifies target state.
 
-### 16.2. Preboarding khác production access
+### 16.2. Preboarding Differs from Production Access
 
-Một nhân viên có account IdP từ ngày 25/11 nhưng bắt đầu làm việc ngày 01/12. Owner có thể duyệt trước để chuẩn bị cấp quyền, song approval **không có nghĩa quyền production được mở ngay**.
+An employee gets an IdP account on Nov 25 but starts work on Dec 01. The owner may pre-approve to prepare provisioning, yet approval **does not mean production access opens immediately**.
 
 ~~~text
 approvedAt = 2026-11-25T14:00:00+07:00
@@ -637,101 +637,101 @@ Before grantFrom: DENY production access.
 After grantUntil: entitlement must expire/revoke.
 ~~~
 
-Một cổng preboarding có thể có quyền rất hạn chế theo policy riêng. Không nhầm tài khoản đã được tạo với quyền đã được phê duyệt và có hiệu lực.
+A preboarding portal may carry tightly restricted access under separate policy. Never confuse a created account with approved and active access.
 
-### 16.3. Hủy hoặc dời ngày bắt đầu
+### 16.3. Cancellation or Start-Date Delay
 
-Nếu ứng viên không nhận việc, workflow phải hủy pending/approved grants chưa thực thi, chặn task cũ qua version guard, gỡ quyền đã cấp và xác minh ở ứng dụng đích. Nếu ngày bắt đầu đổi, phải xem có cần revalidation hoặc reapproval.
+If a candidate declines the offer, the workflow must cancel pending/approved unexecuted grants, block old tasks via version guards, remove granted access, and verify at target apps. If the start date shifts, assess whether revalidation or reapproval is needed.
 
-**Không dùng approval của Joiner đã hủy để tự động cấp quyền ở một sự kiện tuyển dụng mới.**
+**Never reuse a cancelled Joiner's approval to auto-grant access in a subsequent hiring event.**
 
-## 17. Resource owner approval trong Mover lifecycle
+## 17. Resource Owner Approval in the Mover Lifecycle
 
-**Mover** thay đổi nhiệm vụ, vị trí, department, dự án, pháp nhân hoặc manager. Người dùng có thể vẫn ACTIVE nhưng mất nhu cầu sử dụng tài nguyên cũ.
+**Mover** changes duties, position, department, project, legal entity, or manager. The user may remain ACTIVE while losing need for old resources.
 
 ~~~text
-Trước Mover:
+Before Mover:
   role = SupportAgent
   access = CRM-CustomerRecords/read
   approval = CRM Resource Owner
 
-Sau Mover:
+After Mover:
   role = FinanceAnalyst
   desired access = Finance-Reports/read
   approver = Finance Data Owner
   CRM access = revoke
 ~~~
 
-### 17.1. Không tái sử dụng approval của tài nguyên cũ
+### 17.1. Do Not Reuse Approvals from Old Resources
 
-Approval của CRM owner không cấp quyền Finance Reports. Yêu cầu Finance phải được định tuyến tới đúng owner, tenant và scope, dù user đang có account SSO hợp lệ.
+Approval from the CRM owner does not grant Finance Reports. Finance requests must route to the right owner, tenant, and scope even when the user already has a valid SSO account.
 
-### 17.2. Thời hạn approval không chứng minh nhu cầu còn hợp lệ
+### 17.2. Unexpired Approval Does Not Prove Continuing Need
 
-Nếu role/dự án đã thay đổi, approval có thể **còn hạn trên giấy** nhưng không còn cơ sở nghiệp vụ. IGA nên:
+If role/project changed, an approval may be **unexpired on paper** yet lack business basis. IGA should:
 
-- Tính lại desired entitlements theo quan hệ hiện hành.
-- Rà approval ràng buộc vào role/project/manager cũ.
-- Gỡ EXTRA_ACCESS, xử lý role local và group ở SaaS.
-- Hủy request cũ chưa provision nếu điều kiện không còn đúng.
-- Thu hồi hoặc đánh giá lại session/token khi cần.
-- Yêu cầu approval mới cho tài nguyên mới.
-- Reconciliation xác minh trạng thái ở từng target.
+- Recompute desired entitlements from current relationships.
+- Review approvals bound to the old role/project/manager.
+- Remove `EXTRA_ACCESS`, handle local roles and SaaS groups.
+- Cancel pending unprovisioned requests when conditions no longer hold.
+- Revoke or re-evaluate sessions/tokens as needed.
+- Require new approvals for new resources.
+- Reconcile state across each target.
 
-### 17.3. Thay manager không đồng nghĩa đổi resource owner
+### 17.3. Changing Manager Does Not Mean Changing Resource Owner
 
-Manager mới xác nhận người dùng có nhiệm vụ mới; nhưng quyền sử dụng dữ liệu do một owner độc lập quản trị. Không tự gửi request tới manager thay vì owner khi policy bắt buộc owner review.
+The new manager confirms the user's new duties, whereas data usage rights are governed by an independent owner. Never route requests to the manager instead of the owner when policy mandates owner review.
 
-## 18. Resource owner approval trong Leaver lifecycle
+## 18. Resource Owner Approval in the Leaver Lifecycle
 
-**Leaver** đòi hỏi chặn đường truy cập thực tế khi quan hệ làm việc/hợp đồng hết hiệu lực.
+**Leaver** requires blocking actual access paths when employment/contract ends.
 
 ~~~mermaid
 flowchart TD
-    HR["HRIS: Leaver effectiveAt"] --> IAM["IGA: xác định revoke scope"]
-    IAM --> PEND["Cancel pending/approved grants chưa áp"]
-    IAM --> PROV["SCIM/API/Directory: disable và gỡ roles"]
-    IAM --> PEP["PDP/PEP: chặn quyền hiện hành"]
-    IAM --> SESS["IdP/PAM/SaaS: session và token controls"]
+    HR["HRIS: Leaver effectiveAt"] --> IAM["IGA: determine revoke scope"]
+    IAM --> PEND["Cancel pending/unapplied approved grants"]
+    IAM --> PROV["SCIM/API/Directory: disable and remove roles"]
+    IAM --> PEP["PDP/PEP: block current permissions"]
+    IAM --> SESS["IdP/PAM/SaaS: session and token controls"]
     PEND --> REC["Audit + reconciliation"]
     PROV --> REC
     PEP --> REC
     SESS --> REC
-    REC --> Q{"Đường truy cập trong scope đã chặn?"}
-    Q -->|"Chưa"| EX["Exception + owner + escalation"]
-    Q -->|"Đã xác minh"| DONE["Đóng Leaver"]
+    REC --> Q{"Scoped access paths blocked?"}
+    Q -->|"Not yet"| EX["Exception + owner + escalation"]
+    Q -->|"Verified"| DONE["Close Leaver"]
     EX --> REC
 ~~~
 
-### 18.1. Approve trước Leaver, provision sau Leaver
+### 18.1. Approved Before Leaver, Provisioned After Leaver
 
-Giả sử owner nhấn Approve lúc 17:59; quan hệ kết thúc lúc 18:00; connector chạy lúc 18:03.
+Suppose the owner clicks Approve at 17:59; relationship ends at 18:00; connector executes at 18:03.
 
-Nếu worker chỉ nhìn `approvalStatus=APPROVED`, nó có thể cấp quyền cho một Leaver. Cần kiểm **lifecycle status và version tại thời điểm áp quyền**, chặn task cũ hoặc compensation nếu lệnh đã chạy.
+If the worker checks only `approvalStatus=APPROVED`, it may grant access to a Leaver. Check **lifecycle status and version at provisioning time**, block stale tasks, or run compensation if the command already fired.
 
-### 18.2. Các lớp còn có quyền
+### 18.2. Residual Access Layers
 
-- IdP khóa account không tự chấm dứt mọi ứng dụng đã lập session.
-- SCIM disable user không tự revoke mọi credential đã phát.
-- Cloud IAM role, VPN, SSH key hoặc local admin có thể độc lập.
-- PAM JIT grant và privileged session có thể còn hoạt động.
-- Access token chứa role cũ có thể còn hạn; API cần policy kiểm trạng thái phù hợp.
+- Locking the IdP account does not terminate every established application session.
+- Disabling a user via SCIM does not revoke every issued credential.
+- Cloud IAM roles, VPN, SSH keys, or local admins may remain independent.
+- PAM JIT grants and privileged sessions may still be active.
+- Access tokens holding old roles may still be valid; APIs need appropriate status-check policies.
 
-**Owner approval không miễn trừ Leaver.** Quyền truy cập sau ngày kết thúc phải dựa trên một quan hệ/quy trình đủ thẩm quyền mới, không tái dùng approval cũ.
+**Owner approval does not exempt a Leaver.** Access after the end date must rely on a newly authorized relationship/process, not old approvals.
 
-### 18.3. Nhiều quan hệ việc làm
+### 18.3. Multiple Employment Relationships
 
-Một người kết thúc hợp đồng ở pháp nhân A nhưng còn hợp đồng hợp lệ ở B. Cần xét **relationship nào cấp quyền cho resource** để thu hồi chính xác. Không chỉ dựa trên email hoặc một cờ TERMINATED ở một nguồn mà hủy nhầm quyền hợp lệ còn lại.
+A person ends a contract in legal entity A yet retains a valid contract in B. Determine **which relationship granted access to the resource** to revoke accurately. Never rely solely on email or a single `TERMINATED` flag from one source to wrongly delete valid remaining access.
 
-## 19. Resource owner approval và RBAC/ABAC/PBAC
+## 19. Resource Owner Approval and RBAC/ABAC/PBAC
 
-### 19.1. RBAC: vai trò có thể thay đổi định nghĩa
+### 19.1. RBAC: Role Definitions Can Change
 
-Role `FinanceReader` có thể ban đầu chỉ cho phép xem hóa đơn, rồi được sửa thành có thể export. Approval ban đầu cho READ **không nhất thiết bao phủ permission mới**.
+Role `FinanceReader` might initially allow only viewing invoices, then get edited to allow exports. The original approval for READ **does not necessarily cover the new permission**.
 
-Đối với quyền nhạy cảm, nên lưu role ID, version, permission scope và theo dõi thay đổi role definition. Không cho một lần owner approval biến thành quyền wildcard khi role map mở rộng.
+For sensitive permissions, store role ID, version, permission scope, and track role definition changes. Never let one owner approval turn into a wildcard grant when role mappings expand.
 
-### 19.2. ABAC: approval là một điều kiện
+### 19.2. ABAC: Approval Is One Condition
 
 ~~~text
 PERMIT dataset.read WHEN
@@ -748,47 +748,47 @@ PERMIT dataset.read WHEN
 ELSE DENY
 ~~~
 
-Mã giả này thể hiện **approval là một đầu vào cho authorization**. PEP vẫn phải kiểm resource ownership, classification, scope và policy hiện hành.
+This pseudocode illustrates that **approval is an authorization input**. The PEP must still evaluate resource ownership, classification, scope, and current policy.
 
-### 19.3. PBAC: version và yêu cầu mới
+### 19.3. PBAC: Versions and New Requirements
 
-Policy v3 có thể chỉ yêu cầu owner; policy v4 thêm review của security cho dữ liệu CONFIDENTIAL. Một approval từ v3 **không tự đáp ứng mọi yêu cầu v4**. Cần revalidation theo policy đang active trước provisioning hoặc hành động rủi ro cao.
+Policy v3 might require only the owner; policy v4 adds a security review for CONFIDENTIAL data. An approval from v3 **does not automatically satisfy all v4 requirements**. Require revalidation against the active policy prior to provisioning or high-risk actions.
 
-## 20. IdP, SSO, SCIM và authorization thực tế
+## 20. IdP, SSO, SCIM, and Effective Authorization
 
-| Thành phần | Nhiệm vụ | Không tự bảo đảm |
+| Component | Role | Does NOT guarantee |
 | --- | --- | --- |
-| **IdP/SSO/OIDC/SAML** | Xác thực và cung cấp phiên/token | Owner đã duyệt quyền resource |
-| **IGA/workflow** | Thu thập nhu cầu, routing, review, approval | Role đã được cấp đúng |
-| **SCIM/API/Directory** | Provision/deprovision account hoặc group | Mọi token, session và role local bị thu hồi |
-| **RBAC/ABAC/PBAC** | Định nghĩa logic quyền | Hành động thực tế được chặn nếu không có PEP |
-| **PEP** | Chặn hoặc thực hiện thao tác theo policy | Audit/approval chain được lưu đúng nếu nguồn khác lỗi |
-| **Reconciliation** | So desired và observed access | Không tự chặn truy cập nếu runtime vẫn PERMIT |
+| **IdP/SSO/OIDC/SAML** | Authenticates and provides sessions/tokens | That the owner approved resource access |
+| **IGA/workflow** | Collects needs, routing, reviews, approvals | That the role was provisioned accurately |
+| **SCIM/API/Directory** | Provisions/deprovisions accounts or groups | That all tokens, sessions, and local roles are revoked |
+| **RBAC/ABAC/PBAC** | Defines permission logic | That actual actions are blocked without a PEP |
+| **PEP** | Blocks or executes actions per policy | That audit/approval chains are stored accurately if another source fails |
+| **Reconciliation** | Compares desired and observed access | Does not block access itself if runtime still permits |
 
-### 20.1. Token có role cũ
+### 20.1. Tokens Holding Old Roles
 
-Sau khi approval bị revoke, token SSO hoặc session có thể còn group/role cũ. Nếu API chỉ kiểm token còn hạn, quyền có thể tồn dư. Với tài nguyên nhạy cảm, cần **current entitlement check, token/session invalidation, TTL hoặc revocation/introspection** theo khả năng nền tảng.
+After approval revocation, SSO tokens or sessions may retain old groups/roles. If APIs only check token expiration, residual access can persist. For sensitive resources, require **current entitlement checks, token/session invalidation, short TTLs, or revocation/introspection** as supported by the platform.
 
-### 20.2. JIT provisioning không được bỏ qua approval
+### 20.2. JIT Provisioning Must Not Bypass Approval
 
-Một SaaS có thể tạo tài khoản tại lần SSO đầu tiên. Nếu JIT tự gán role Finance theo email domain, nó có thể bỏ qua owner approval. Cần kiểm **issuer + subject, identity link, eligibility, lifecycle status và access package được duyệt**.
+A SaaS app may create an account upon first SSO sign-in. If JIT auto-assigns a Finance role based on email domain, it bypasses owner approval. Check **issuer + subject, identity link, eligibility, lifecycle status, and approved access packages**.
 
-### 20.3. Bằng chứng từ target
+### 20.3. Evidence from the Target
 
-`SCIM PATCH succeeded` không đồng nghĩa API có thể thực thi ngay, cũng không chứng minh scope nhỏ hơn đã được áp. Phải **đọc lại quyền đích**, và khi cần kiểm PEP với hành động/resource cụ thể.
+`SCIM PATCH succeeded` does not mean the API immediately enforces it, nor does it prove a narrower scope took effect. Always **read back target permissions**, and verify the PEP with specific actions/resources when required.
 
-## 21. Quyền đặc quyền, JIT và resource owner approval
+## 21. Privileged Access, JIT, and Resource Owner Approval
 
-Quyền production admin hoặc IAM role.grant thường có rủi ro cao. Nên tách:
+Production admin or IAM `role.grant` permissions are high risk. Separate:
 
-- **Eligibility:** người dùng đủ điều kiện xin quyền.
-- **Owner decision:** chấp thuận target/action/purpose/time cụ thể.
-- **Security/SoD review:** xác định xung đột và các điều kiện bổ sung.
-- **JIT activation:** mở quyền trong khoảng ngắn.
-- **PAM/session control:** broker credential, audit, recording khi phù hợp.
-- **Expiry/revocation:** kết thúc grant và xử lý phiên, token/credential.
+- **Eligibility:** user is eligible to request access.
+- **Owner decision:** approves specific target/action/purpose/time.
+- **Security/SoD review:** checks conflicts and extra conditions.
+- **JIT activation:** opens access for a short window.
+- **PAM/session control:** credential brokering, auditing, recording where appropriate.
+- **Expiry/revocation:** ends grant and handles sessions, tokens/credentials.
 
-### 21.1. Ví dụ request JIT
+### 21.1. JIT Request Example
 
 ~~~text
 Requester: SRE-1042
@@ -801,28 +801,28 @@ Window: 22:00-22:30
 Additional controls: MFA, approval, PAM session, audit
 ~~~
 
-Đây là dữ liệu minh họa. Owner đồng ý migration ở một DB **không cho phép dùng credential DBA toàn quyền trên mọi database**.
+Illustrative data. Owner consent for a migration on one DB **does not permit using full-privilege DBA credentials across all databases**.
 
-### 21.2. JIT hết hạn nhưng phiên còn mở
+### 21.2. JIT Expired Yet Session Remains Open
 
-Hết 30 phút grant không chắc làm SSH/RDP/DB session hoặc background process kết thúc. Cần điều khiển phiên, kiểm thời điểm, thu hồi quyền target và đối soát. **Session recording chỉ là chứng cứ, không phải công cụ thu hồi tự động**.
+Expiration of a 30-minute grant does not guarantee SSH/RDP/DB sessions or background processes terminate. Enforce session controls, time checks, target permission revocation, and reconciliation. **Session recording is evidence, not an automatic revocation tool**.
 
-### 21.3. Break-glass
+### 21.3. Break-Glass
 
-Trong khẩn cấp có thể dùng quy trình riêng đã định trước với incident ID, actor được xác thực, scope hẹp, TTL, giám sát, audit và hậu kiểm owner. Không giả vờ đây là owner approval thường lệ.
+In emergencies, a pre-defined process may be used with an incident ID, authenticated actor, narrow scope, TTL, monitoring, auditing, and owner post-review. Never pretend it is routine owner approval.
 
-## 22. Service account, workload identity và resource owner
+## 22. Service Accounts, Workload Identities, and Resource Owners
 
-Tài khoản dịch vụ, bot, pipeline CI/CD và managed identity cần **purpose, owner, expiry và scope**, dù không có người ngồi đăng nhập.
+Service accounts, bots, CI/CD pipelines, and managed identities require **purpose, owner, expiry, and scope**, even without interactive human sign-ins.
 
-### 22.1. Hai dạng owner
+### 22.1. Two Types of Owners
 
-- **Workload owner:** đội chịu trách nhiệm chạy pipeline/service.
-- **Resource owner:** người/đội có thẩm quyền cho phép resource được truy cập.
+- **Workload owner:** team accountable for running the pipeline/service.
+- **Resource owner:** person/team authorized to permit access to the resource.
 
-Một service principal muốn đọc secret production có thể cần cả hai cấp review theo policy. Không tự coi người tạo pipeline là chủ sở hữu secret.
+A service principal wanting to read production secrets may need both review levels per policy. Never assume the pipeline creator owns the secret.
 
-### 22.2. Yêu cầu quyền workload minh họa
+### 22.2. Illustrative Workload Access Request
 
 ~~~json
 {
@@ -842,34 +842,34 @@ Một service principal muốn đọc secret production có thể cần cả hai
 }
 ~~~
 
-Đây là JSON minh họa. Chủ thể workload có thể dùng OIDC federation ngắn hạn nhưng vẫn cần **permission ở cloud/API và approval tương ứng**. Không cho wildcard chỉ vì credential có TTL ngắn.
+Illustrative JSON. Workload principals may use short-lived OIDC federation yet still require **cloud/API permissions and corresponding approvals**. Never grant wildcards simply because credentials have short TTLs.
 
 ### 22.3. Owner Mover/Leaver
 
-Khi người phụ trách service nghỉ hoặc đổi vai trò, cần bàn giao owner, gỡ quyền cá nhân cũ, rà token/secret/trust, đánh giá approval còn hiệu lực và reconcile actual access.
+When the service maintainer leaves or changes roles, hand over ownership, remove old personal access, review tokens/secrets/trusts, evaluate active approvals, and reconcile actual access.
 
-Không xóa ngay workload đang phục vụ production nếu chỉ vì owner cũ Leaver; nhưng cũng không để workload **mồ côi hoặc dùng credential của người cũ**.
+Do not immediately delete a production workload solely because its former owner became a Leaver; however, never leave workloads **orphaned or using a departed person's credentials**.
 
-## 23. Đọc, export, chia sẻ và xóa dữ liệu là các action khác nhau
+## 23. Reading, Exporting, Sharing, and Deleting Data Are Distinct Actions
 
-| Action | Ý nghĩa | Tác động tới phê duyệt |
+| Action | Meaning | Impact on approval |
 | --- | --- | --- |
-| **dataset.read** | Đọc dữ liệu trong scope | Owner có thể duyệt đọc |
-| **dataset.export** | Mang dữ liệu khỏi phạm vi xem | Có thể cần điều kiện riêng |
-| **dataset.share** | Mở cho identity hoặc tenant khác | Cần kiểm recipient, scope và privacy |
-| **dataset.delete** | Xóa dữ liệu | Có thể cần SoD/approval bổ sung |
-| **dataset.grant** | Cấp quyền cho người khác | Kiểm quyền grant và ownership |
-| **dataset.admin** | Quản lý cấu hình toàn hệ | Workflow đặc quyền/JIT |
+| **dataset.read** | Read data within scope | Owner may approve reading |
+| **dataset.export** | Take data outside viewing scope | May require separate conditions |
+| **dataset.share** | Open to another identity or tenant | Must check recipient, scope, and privacy |
+| **dataset.delete** | Delete data | May require SoD/additional approval |
+| **dataset.grant** | Grant permissions to others | Check grant rights and ownership |
+| **dataset.admin** | Manage system-wide settings | Privileged/JIT workflow |
 
-**Approval READ không tự bao gồm EXPORT, DELETE hoặc SHARE.** PEP phải kiểm action thực tế, không chỉ tên role.
+**Approving READ does not include EXPORT, DELETE, or SHARE.** The PEP must check the actual action, not just role names.
 
-Nếu classification của resource đổi từ INTERNAL sang CONFIDENTIAL, những approval còn hiệu lực có thể cần re-review theo policy mới; không để phạm vi cũ âm thầm bao phủ dữ liệu nhạy cảm hơn.
+If a resource's classification changes from `INTERNAL` to `CONFIDENTIAL`, active approvals may need re-review under the new policy; never let an old scope silently cover higher-sensitivity data.
 
-## 24. Mẫu triển khai workflow phía backend
+## 24. Backend Workflow Implementation Patterns
 
-Backend phải lấy **actor identity từ security context**, tra resource registry và state request ở nguồn đáng tin. Không tin `approverId`, `role=OWNER` hay `approved=true` do client tự khai.
+The backend must obtain **actor identity from security context**, querying resource registries and request state from trusted sources. Never trust client-supplied `approverId`, `role=OWNER`, or `approved=true`.
 
-### 24.1. Mã giả duyệt request
+### 24.1. Request Approval Pseudocode
 
 ~~~text
 decide(authenticatedActor, requestId, requestedDecision):
@@ -904,12 +904,12 @@ decide(authenticatedActor, requestId, requestedDecision):
     return event.decisionReference
 ~~~
 
-Mã giả không phải API của một framework. Quyết định và đổi trạng thái nên được xử lý bằng **transaction/outbox** phù hợp, tránh ghi log APPROVED nhưng state không đổi do một lần ghi thất bại.
+Pseudocode is not a framework API. Decisions and state transitions should use proper **transactions/outbox**, preventing logging `APPROVED` without transitioning state on a partial write failure.
 
-### 24.2. Java/Spring service skeleton
+### 24.2. Java/Spring Service Skeleton
 
 ~~~java
-// Mẫu định hướng, không phải code độc lập có thể chạy.
+// Illustrative pattern, not standalone runnable code.
 @Service
 class ResourceApprovalService {
     private final RequestRepository requests;
@@ -947,62 +947,62 @@ class ResourceApprovalService {
 }
 ~~~
 
-Các class/service là giả định. Implementation phải bổ sung authentication, CSRF, SoD, delegation expiry, error handling, database locking, validation, audit và retry đúng kiến trúc. **Không dùng annotation hay transaction riêng như bằng chứng đã chống mọi race condition.**
+Classes/services are hypothetical. Implementations must add authentication, CSRF, SoD, delegation expiry, error handling, database locking, validation, auditing, and retries fitting the architecture. **Never treat annotations or standalone transactions as proof against all race conditions.**
 
-### 24.3. Connector worker
+### 24.3. Connector Worker
 
-Worker nhận event APPROVED nên kiểm lại:
+The worker receiving an `APPROVED` event should recheck:
 
-- request chưa CANCELLED/REVOKED/EXPIRED;
-- lifecycle status của beneficiary;
-- resource còn tồn tại, đúng owner và classification theo policy;
-- scope/role không bị tăng;
-- approval và security gates còn hiệu lực;
-- event version không cũ hơn trạng thái mới;
-- grant TTL/target identity đúng.
+- Request is not `CANCELLED`/`REVOKED`/`EXPIRED`;
+- Beneficiary lifecycle status;
+- Resource still exists with matching owner and classification per policy;
+- Scope/role was not escalated;
+- Approvals and security gates remain valid;
+- Event version is not older than newer states;
+- Grant TTL/target identity match.
 
-Sau đó mới apply bằng SCIM/API/Directory, đọc lại kết quả và ghi observed state. Nếu trạng thái thay đổi sau apply, cần **compensating revoke** và exception.
+Only then apply via SCIM/API/Directory, read back results, and record observed state. If state changed after applying, run a **compensating revoke** and raise an exception.
 
-## 25. Race condition, idempotency và approval replay
+## 25. Race Conditions, Idempotency, and Approval Replay
 
-### 25.1. TOCTOU giữa approve và provision
+### 25.1. TOCTOU Between Approve and Provision
 
 ~~~text
-09:00 Owner duyệt dataset.read
-09:01 IAM xếp task cấp quyền
-09:02 Security block identity
-09:03 Connector xử lý task cũ
-09:04 Nếu không revalidate: quyền vẫn được cấp
+09:00 Owner approves dataset.read
+09:01 IAM queues provisioning task
+09:02 Security blocks identity
+09:03 Connector processes old task
+09:04 Without revalidation: access is still granted
 ~~~
 
-Đây là **Time-of-check to time-of-use (TOCTOU)**. Kiểm tra lúc Approve chưa đủ cho hành động cấp quyền ở thời điểm sau.
+This is **Time-of-check to time-of-use (TOCTOU)**. Checking at Approve time does not suffice for provisioning later.
 
-### 25.2. Chống replay
+### 25.2. Preventing Replay
 
-- Gắn decision với requestId, beneficiary, resource, action, tenant, scope và expiry.
-- Yêu cầu state transition nguyên tử, tránh hai nút Approve cùng gây cấp nhiều lần.
-- Dùng idempotency key khi gửi API với retry có thể lặp.
-- Không dùng approval EXPIRED/REVOKED/CANCELLED để cấp lại.
-- Kiểm version guard trước khi xử lý queue event.
-- Nếu yêu cầu mở rộng từ READ sang EXPORT, cần decision mới.
+- Bind decisions to `requestId`, beneficiary, resource, action, tenant, scope, and expiry.
+- Enforce atomic state transitions, preventing two Approve clicks from triggering multiple grants.
+- Use idempotency keys when calling APIs that may retry.
+- Never use `EXPIRED`/`REVOKED`/`CANCELLED` approvals to re-provision.
+- Verify version guards before processing queued events.
+- If a request expands from `READ` to `EXPORT`, require a new decision.
 
-### 25.3. Bulk approval
+### 25.3. Bulk Approval
 
-Approve hàng loạt có thể hữu ích nhưng phải kiểm **từng request** có approver, SoD, target, scope, policy, expiry riêng. Không dùng một quyết định chung mở rộng quyền ngoài tập đã xem xét.
+Bulk approvals can be useful, yet must validate **each individual request** for its own approver, SoD, target, scope, policy, and expiry. Never let one blanket decision expand permissions beyond the reviewed items.
 
-## 26. Thu hồi, hết hạn và recertification
+## 26. Revocation, Expiration, and Recertification
 
-Một approval không có nghĩa quyền tồn tại vĩnh viễn. Nó có thể mất giá trị khi:
+An approval does not mean access lasts forever. It can lose validity when:
 
-- Hết thời hạn hoặc dự án kết thúc.
-- Owner rút chấp thuận.
-- Mover đổi vai trò/department.
-- Leaver hoặc security block.
-- SoD conflict mới.
-- Resource đổi owner, tenant hoặc classification.
-- Workload decommissioned hoặc mất owner.
+- Duration expires or the project concludes.
+- Owner withdraws approval.
+- Mover changes role/department.
+- Leaver or security block occurs.
+- A new SoD conflict arises.
+- Resource changes owner, tenant, or classification.
+- Workload is decommissioned or loses its owner.
 
-### 26.1. Ba trạng thái khác nhau
+### 26.1. Three Distinct States
 
 ~~~text
 APPROVAL_REVOKED
@@ -1010,135 +1010,135 @@ APPROVAL_REVOKED
     != EFFECTIVE_ACCESS_DENIED
 ~~~
 
-Khi owner rút approval, phải xử lý quyền ở target, session/token khi cần và **reconciliation**.
+When an owner withdraws approval, remediate target permissions, sessions/tokens where needed, and run **reconciliation**.
 
-### 26.2. Access certification
+### 26.2. Access Certification
 
-Owner định kỳ hoặc khi có sự kiện cần review quyền đã cấp: người dùng còn phù hợp không, mục đích còn tồn tại không, scope có rộng hơn nhu cầu không, có local permission ngoài workflow không, service account còn owner không.
+Periodically or on triggers, owners must review granted access: is the user still appropriate, does the purpose still exist, is scope wider than needed, are there out-of-band local permissions, and does the service account still have an owner?
 
-**Certification nhìn quyền hiệu lực hiện tại**, không chỉ xem lại một approval cũ. Những quyền không còn cần phải revoke và xác minh.
+**Certification inspects current effective access**, not merely an old approval record. Unneeded permissions must be revoked and verified.
 
-## 27. Ngoại lệ và break-glass có kiểm soát
+## 27. Controlled Exceptions and Break-Glass
 
-Một yêu cầu khẩn cấp có thể không đủ thời gian để xin owner approval theo luồng thường. Quy trình break-glass phải được định nghĩa **trước sự cố**, có:
+Urgent requests may lack time to obtain standard owner approval. Break-glass processes must be defined **before an incident**, including:
 
-- Incident/ticket và lý do bắt buộc.
-- Principal được xác thực, MFA/step-up phù hợp.
-- Scope/action/target/TTL hẹp.
-- Quyền kích hoạt ngoại lệ riêng, không do requester tự tạo.
-- Giám sát, recording/target audit khi phù hợp.
-- Thông báo resource owner và security.
-- Hậu kiểm, thu hồi, reconciliation và báo cáo.
+- Mandatory incident/ticket and justification.
+- Authenticated principal with appropriate MFA/step-up.
+- Narrow scope/action/target/TTL.
+- Separate exception activation rights, never self-created by requester.
+- Monitoring, recording/target auditing where appropriate.
+- Notification to resource owner and security.
+- Post-review, revocation, reconciliation, and reporting.
 
-Không biến **owner bận hoặc deadline thông thường** thành lý do bypass, và không ghi `APPROVED_BY_OWNER` cho quyết định khẩn cấp không do owner đưa ra.
+Never turn **a busy owner or normal deadline** into an excuse for bypass, and never log `APPROVED_BY_OWNER` for emergency decisions not made by the owner.
 
-## 28. Reconciliation: chứng minh quyền thực tế
+## 28. Reconciliation: Proving Actual Access
 
-| Trạng thái approval/desired | Observed tại target | Kết luận |
+| Approval/desired state | Observed at target | Conclusion |
 | --- | --- | --- |
-| Approved READ, còn hạn | READ đúng resource/tenant | **MATCH** |
-| Approved READ | READ và EXPORT | **EXTRA_ACCESS** |
-| Approved READ | Không thấy READ | **MISSING_ACCESS** |
-| DENIED | Target có READ | **UNAUTHORIZED_ACCESS** |
-| PENDING | Target đã cấp role | **PREMATURE_PROVISIONING** |
-| EXPIRED/REVOKED | Quyền vẫn tồn tại | **RESIDUAL_ACCESS** |
-| Approved, target unavailable | Không biết actual rights | **UNKNOWN**, không đánh dấu VERIFIED |
-| Owner đã thay đổi | Request còn gán owner cũ | **ROUTING_DRIFT** |
-| Beneficiary Leaver | Provision job cấp role mới | **LIFECYCLE_VIOLATION** |
+| Approved READ, unexpired | READ on right resource/tenant | **MATCH** |
+| Approved READ | READ and EXPORT | **EXTRA_ACCESS** |
+| Approved READ | READ missing | **MISSING_ACCESS** |
+| DENIED | Target has READ | **UNAUTHORIZED_ACCESS** |
+| PENDING | Target granted role | **PREMATURE_PROVISIONING** |
+| EXPIRED/REVOKED | Permission still exists | **RESIDUAL_ACCESS** |
+| Approved, target unavailable | Actual rights unknown | **UNKNOWN**, do not mark `VERIFIED` |
+| Owner changed | Request still assigned to old owner | **ROUTING_DRIFT** |
+| Beneficiary Leaver | Provision job grants new role | **LIFECYCLE_VIOLATION** |
 
-### 28.1. Dữ liệu cần đối chiếu
+### 28.1. Data to Cross-Check
 
-- HRIS/identity registry: relationship, active status và effectiveAt.
+- HRIS/identity registry: relationships, active status, and `effectiveAt`.
 - Ownership registry: owner/delegate, resource/classification/tenant.
 - Approval engine: decision, scope, policy version, expiry.
-- SCIM/Directory/API: user/account/role thực tế.
-- IdP/SSO: session/token và claim mapping.
-- PAM/cloud/PEP: privilege còn hiệu lực, active sessions.
-- Audit/SIEM: correlation IDs, exceptions và remediation.
+- SCIM/Directory/API: actual user/account/role.
+- IdP/SSO: sessions/tokens and claim mappings.
+- PAM/cloud/PEP: active privileges, active sessions.
+- Audit/SIEM: correlation IDs, exceptions, and remediation.
 
-Một workflow chỉ nên **đóng VERIFIED** sau khi có bằng chứng ở scope yêu cầu, không chỉ dựa vào connector đã gửi lệnh.
+A workflow should **close as `VERIFIED`** only with evidence within the required scope, not solely because a connector sent a command.
 
-## 29. Chỉ số vận hành approval
+## 29. Operational Metrics for Approvals
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Owner coverage** | Tỷ lệ tài nguyên có owner còn hiệu lực |
-| **Correct routing rate** | Yêu cầu gửi đúng người có thẩm quyền |
-| **Decision latency / SLA** | Thời gian từ request tới owner decision |
-| **Unresolved owner rate** | Tài nguyên thiếu owner hoặc delegation rõ |
-| **Self-approval prevented** | SoD chặn các yêu cầu tự cấp quyền |
-| **Stale approval count** | Approval cũ vì owner/role/JML/policy đổi |
-| **Approval-to-verified latency** | Từ quyết định tới khi target đúng |
-| **Post-approval extra access** | Quyền thực tế vượt scope được duyệt |
-| **Expired access still active** | Quyền tồn dư sau expiry/revoke |
-| **Mover/Leaver pending grants** | Task chờ hoặc cấp sai sau JML |
-| **Workload owner coverage** | Service principal có owner/purpose |
-| **Break-glass review completion** | Ngoại lệ đã được kiểm hậu sự cố |
-| **Audit completeness** | Đủ actor, resource, decision, policy, outcome |
+| **Owner coverage** | Percentage of resources with an active owner |
+| **Correct routing rate** | Requests routed to the right authorized person |
+| **Decision latency / SLA** | Time from request to owner decision |
+| **Unresolved owner rate** | Resources lacking clear owner or delegation |
+| **Self-approval prevented** | SoD blocks on self-grant attempts |
+| **Stale approval count** | Approvals invalidated by owner/role/JML/policy changes |
+| **Approval-to-verified latency** | From decision until target matches |
+| **Post-approval extra access** | Actual permissions exceeding approved scope |
+| **Expired access still active** | Residual access past expiry/revocation |
+| **Mover/Leaver pending grants** | Pending tasks or mis-grants post-JML |
+| **Workload owner coverage** | Service principals with owner/purpose |
+| **Break-glass review completion** | Exceptions reviewed post-incident |
+| **Audit completeness** | Full actor, resource, decision, policy, outcome trail |
 
-Một hệ thống có số request APPROVED cao chưa chắc tốt. Chất lượng thể hiện ở **đúng owner, đúng scope, đúng thời gian, đúng enforcement và quyền được thu hồi khi không còn hợp lệ**.
+A system with a high count of `APPROVED` requests is not necessarily healthy. Quality is shown by **right owner, right scope, right timing, right enforcement, and timely revocation when no longer valid**.
 
-## 30. Tình huống tổng hợp: dữ liệu Finance
+## 30. Composite Scenario: Finance Data
 
-### 30.1. Joiner: phê duyệt quyền đúng scope
+### 30.1. Joiner: Scoped Access Approval
 
-**Minh** vào nhóm Analytics ngày 01/12/2026, cần đọc bộ dữ liệu Finance trong 14 ngày.
+**Minh** joins Analytics on Dec 01, 2026 and needs to read the Finance dataset for 14 days.
 
-- HRIS xác nhận identity/effectiveAt.
-- Manager xác nhận nhu cầu dự án.
-- Finance Data Owner duyệt `dataset.read` thuộc tenant-a, không export.
-- IGA kiểm policy/SoD; SCIM cấp role đúng scope.
-- PEP chặn export dù user đăng nhập SSO hợp lệ.
-- Reconciliation xác minh không có FinanceAdmin/EXPORT.
+- HRIS confirms identity/`effectiveAt`.
+- Manager confirms project need.
+- Finance Data Owner approves `dataset.read` for `tenant-a`, no export.
+- IGA validates policy/SoD; SCIM grants scoped role.
+- PEP blocks export even though user signed in via valid SSO.
+- Reconciliation confirms no `FinanceAdmin`/`EXPORT`.
 
-### 30.2. Mover: role cũ không được giữ
+### 30.2. Mover: Old Role Must Not Be Retained
 
-Minh chuyển sang Operations. Mặc dù approval Finance chưa hết hạn, IGA đánh giá lại nhu cầu, thu hồi role cũ và yêu cầu owner Operations duyệt tài nguyên mới. Token cũ có thể chứa role Finance, nên API phải kiểm quyền hiện hành phù hợp.
+Minh transfers to Operations. Even though the Finance approval has not expired, IGA re-evaluates need, revokes the old role, and routes new Operations resource requests to the Operations owner. Old tokens may contain the Finance role, so APIs must enforce appropriate current-permission checks.
 
-### 30.3. Leaver: queue task cũ
+### 30.3. Leaver: Stale Queued Task
 
-Nhà thầu An được Approve lúc 17:58, hợp đồng kết thúc lúc 18:00, connector chạy lúc 18:03. **State guard** chặn cấp role; nếu lệnh đã chạy do race, hệ thống revoke, mở exception và xác minh target.
+Contractor An receives Approve at 17:58, contract ends at 18:00, and connector runs at 18:03. **State guards** block granting the role; if a race let it execute, the system revokes, opens an exception, and verifies the target.
 
-### 30.4. Owner bàn giao
+### 30.4. Owner Handover
 
-Trong khi một request đang PENDING, data owner mới được bổ nhiệm. Workflow đọc ownerRegistryVersion mới, hủy thẩm quyền của owner cũ cho quyết định mới và định tuyến lại, giữ audit của bước chuyển.
+While a request is `PENDING`, a new data owner is appointed. The workflow reads the new `ownerRegistryVersion`, terminates the former owner's authority for new decisions, reroutes, and preserves audit records of the transition.
 
-### 30.5. Security block
+### 30.5. Security Block
 
-Resource owner đã Approve nhưng subject bị security block. IGA không provision, PEP DENY và audit phân biệt **approval hợp lệ trong lịch sử** với **quyền hiện tại không được phép**.
+The resource owner Approved, yet the subject has a security block. IGA does not provision, PEP returns DENY, and audits distinguish **historically valid approval** from **currently disallowed access**.
 
-## 31. Ma trận kiểm thử âm tính
+## 31. Negative Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Requester tự Approve khi SoD cấm | DENY |
-| Manager không phải resource owner | Không cho owner decision |
-| Delegation hết hạn hoặc chỉ có READ nhưng xin ADMIN | DENY |
-| Resource không có owner xác minh được | OWNER_UNRESOLVED |
-| Owner đã Leaver | Không duyệt được request mới |
-| Resource đổi owner khi PENDING | Revalidate/reroute |
-| Beneficiary Leaver trước provisioning | Không cấp, audit task stale |
-| Beneficiary Mover mất nhu cầu | Revoke hoặc re-review |
-| Approval READ được dùng cho EXPORT | DENY |
-| Approval tenant-a được dùng tenant-b | DENY |
-| Approval hết hạn nhưng connector retry | Không cấp |
-| Hai approver bấm gần như đồng thời | Một state transition hợp lệ |
-| Request bị Cancel khi provisioning đang chạy | Chặn hoặc compensating revoke |
-| SCIM báo success nhưng role vượt scope | EXTRA_ACCESS |
-| Target API timeout | UNKNOWN, query trước khi retry |
-| Token role cũ sau revoke | PEP chặn theo policy hiện hành |
-| Security block sau owner Approve | DENY |
-| Link email được forward cho người khác | Không được approve |
-| Bulk approve chứa một item không đủ SoD | Item đó không được cấp |
-| Break-glass không có incident/authority | DENY |
-| Workload thiếu owner hợp lệ | Không cấp hoặc xử lý ngoại lệ có thẩm quyền |
-| JIT đã hết hạn nhưng phiên còn mở | Áp policy session revoke/terminate |
-| Resource registry unavailable | Không tự chọn approver giả định |
-| Quyền đích không thể kiểm chứng | UNKNOWN, không tuyên bố VERIFIED |
+| Requester self-approves when SoD forbids | DENY |
+| Manager who is not resource owner | Disallow owner decision |
+| Delegation expired, or READ-only requesting ADMIN | DENY |
+| Resource lacks verifiable owner | `OWNER_UNRESOLVED` |
+| Owner became Leaver | Cannot approve new requests |
+| Resource ownership changes while `PENDING` | Revalidate/reroute |
+| Beneficiary Leaver prior to provisioning | Do not grant; audit stale task |
+| Beneficiary Mover loses need | Revoke or re-review |
+| READ approval used for EXPORT | DENY |
+| `tenant-a` approval used for `tenant-b` | DENY |
+| Approval expired, yet connector retries | Do not grant |
+| Two approvers click near-simultaneously | Single valid state transition |
+| Request cancelled mid-provisioning | Block or compensating revoke |
+| SCIM reports success, yet role exceeds scope | `EXTRA_ACCESS` |
+| Target API timeout | `UNKNOWN`; query before retry |
+| Token carries old role post-revoke | PEP blocks per current policy |
+| Security block after owner Approve | DENY |
+| Email link forwarded to another person | Cannot approve |
+| Bulk approve contains one item failing SoD | That item is not granted |
+| Break-glass without incident/authority | DENY |
+| Workload lacks valid owner | Do not grant or handle via authorized exception |
+| JIT expired, yet session remains open | Apply session revoke/terminate policy |
+| Resource registry unavailable | Never pick a guessed approver |
+| Target permissions unverifiable | `UNKNOWN`; do not declare `VERIFIED` |
 
-### 31.1. Kiểm thử end-to-end
+### 31.1. End-to-End Testing
 
-Một phép thử đủ mạnh không dừng khi UI đổi sang APPROVED. Cần xác minh:
+A robust test does not stop when the UI flips to `APPROVED`. Verify:
 
 ~~~text
 Authenticated request
@@ -1153,89 +1153,89 @@ Authenticated request
   -> reconciliation evidence
 ~~~
 
-## 32. Checklist triển khai
+## 32. Implementation Checklist
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Có registry owner theo resourceId/tenant/environment? | Versioned ownership records |
-| Owner hiện còn ACTIVE và đúng phạm vi? | JML + owner validation |
-| Phân biệt line manager, data owner, app owner? | RACI và approval policy |
-| Có delegation với scope, TTL và audit? | Delegation registry |
-| Có ngăn self-approval và SoD conflict? | Policy và negative tests |
-| Request có beneficiary riêng với requester? | Identity IDs |
-| Action/resource/scope/expiry đủ chi tiết? | Immutable request |
-| Có kiểm classification và risk tier? | Risk-based routing |
-| Có xử lý owner unresolved/vắng mặt? | Escalation không auto-approve |
-| Approval có authority/policy version? | Decision artifact |
-| Có revalidate owner tại thời điểm nhấn? | Server-side check |
-| Có chống link forwarding/CSRF/replay? | Authentication và binding |
-| Có phân biệt APPROVED, PROVISIONED, VERIFIED? | State machine, target readback |
-| Connector kiểm lại JML trước provision? | State/version guard |
-| Có idempotent retry và compensating revoke? | Outbox/queue tests |
-| Mover/Leaver có hủy request cũ? | Lifecycle event tests |
-| Approval expiry dẫn tới thực thu hồi? | Scheduled revoke + reconciliation |
-| Có tách READ/EXPORT/SHARE/ADMIN? | Action-level permissions |
-| IdP/SSO không được nhầm với approval? | Integration tests |
-| SCIM/API cấp đúng scope và role? | Observed entitlement evidence |
-| Privileged JIT có xử lý session quá hạn? | PAM controls |
-| Workload có owner, audience, purpose? | Non-human inventory |
-| Break-glass có hậu kiểm và thời hạn? | Incident evidence |
-| Audit có correlation IDs, decision, outcome? | Protected log |
-| Có giám sát extra/residual access? | KPI, exception owner |
+| Is there an owner registry by `resourceId`/tenant/environment? | Versioned ownership records |
+| Is the current owner ACTIVE and within scope? | JML + owner validation |
+| Are line manager, data owner, app owner distinguished? | RACI and approval policy |
+| Are delegations scoped with TTL and auditing? | Delegation registry |
+| Are self-approval and SoD conflicts prevented? | Policy and negative tests |
+| Does the request separate beneficiary from requester? | Identity IDs |
+| Are action/resource/scope/expiry detailed enough? | Immutable request |
+| Are classification and risk tier checked? | Risk-based routing |
+| Are unresolved/absent owners handled safely? | Escalation without auto-approve |
+| Does approval include authority/policy version? | Decision artifact |
+| Is owner revalidated at click time? | Server-side check |
+| Are link forwarding/CSRF/replay prevented? | Authentication and binding |
+| Are `APPROVED`, `PROVISIONED`, `VERIFIED` separated? | State machine, target readback |
+| Does the connector recheck JML before provisioning? | State/version guard |
+| Are idempotent retries and compensating revokes supported? | Outbox/queue tests |
+| Do Mover/Leaver events cancel old requests? | Lifecycle event tests |
+| Does approval expiry trigger actual revocation? | Scheduled revoke + reconciliation |
+| Are READ/EXPORT/SHARE/ADMIN separated? | Action-level permissions |
+| Is IdP/SSO not confused with approval? | Integration tests |
+| Do SCIM/APIs provision exact scope and role? | Observed entitlement evidence |
+| Does privileged JIT handle expired sessions? | PAM controls |
+| Do workloads have owner, audience, purpose? | Non-human inventory |
+| Does break-glass have post-review and time limits? | Incident evidence |
+| Do audits include correlation IDs, decisions, outcomes? | Protected log |
+| Is extra/residual access monitored? | KPIs, exception owner |
 
-## 33. Những nhầm lẫn thường gặp
+## 33. Common Misconceptions
 
-1. **“Manager duyệt thì data owner đã duyệt.”** Hai vai trò có thể khác.
-2. **“Ai có role Admin đều là resource owner.”** Cần ownership registry.
-3. **“Approval chỉ cần một boolean.”** Phải gắn subject/resource/action/scope/expiry.
-4. **“Gửi email tới người nhận là đã xác minh thẩm quyền.”** Phải kiểm lại ở server.
-5. **“Timeout thì tự động cấp quyền.”** Chỉ auto-approve nếu policy cho phép từ trước.
-6. **“Owner có thể tự duyệt bất kỳ quyền nào của mình.”** SoD có thể cấm.
-7. **“Owner đồng ý thì bỏ qua security DENY.”** Không được vượt policy.
-8. **“APPROVED nghĩa là role đã có.”** Còn provisioning và verification.
-9. **“SCIM success là toàn bộ quyền đúng scope.”** Cần readback.
-10. **“Approval chưa hết hạn nên quyền cũ vẫn hợp lệ sau Mover.”** Nhu cầu công việc đã đổi.
-11. **“Disable IdP là Leaver hoàn tất.”** Session, token, SaaS và cloud vẫn cần xử lý.
-12. **“READ tự bao gồm EXPORT.”** Action khác cần permission tương ứng.
-13. **“Owner mới tự kế thừa mọi pending decision.”** Phải revalidation.
-14. **“Dùng email đủ để liên kết account.”** Email có thể đổi/tái sử dụng.
-15. **“Rút approval là quyền tự mất ở mọi hệ thống.”** Cần revoke và đối soát.
-16. **“Owner bận là lý do dùng break-glass.”** Không phải nếu chưa đạt điều kiện khẩn cấp.
-17. **“Workload không cần approval.”** Non-human identity có owner và impact.
-18. **“JIT hết hạn thì shell sẽ tự ngừng.”** Session/process cần kiểm riêng.
-19. **“Log APPROVED chứng minh người dùng được phép mọi thao tác.”** PEP vẫn phải check từng action.
-20. **“Certification thay thế runtime authorization.”** Rà soát và enforcement là hai lớp khác nhau.
+1. **"Manager approved means data owner approved."** Two roles may be distinct.
+2. **"Anyone with an Admin role is a resource owner."** Requires an ownership registry.
+3. **"Approval only needs a boolean."** Must bind subject/resource/action/scope/expiry.
+4. **"Emailing the recipient verifies authority."** Must verify server-side.
+5. **"Timeout automatically grants access."** Auto-approve only if pre-permitted by policy.
+6. **"Owners can self-approve any access of their own."** SoD may forbid it.
+7. **"Owner consent overrides a security DENY."** Cannot bypass policy.
+8. **"`APPROVED` means the role is active."** Provisioning and verification remain.
+9. **"SCIM success means full scoped correctness."** Requires readback.
+10. **"Unexpired approval means old access stays valid post-Mover."** Business need changed.
+11. **"Disabling IdP completes Leaver."** Sessions, tokens, SaaS, and cloud still require handling.
+12. **"READ includes EXPORT."** Different actions require corresponding permissions.
+13. **"New owners automatically inherit all pending decisions."** Requires revalidation.
+14. **"Email suffices to link accounts."** Emails can change/be reused.
+15. **"Withdrawing approval automatically removes access everywhere."** Requires revocation and reconciliation.
+16. **"Busy owner justifies break-glass."** Not unless emergency criteria are met.
+17. **"Workloads don't need approval."** Non-human identities have owners and impact.
+18. **"When JIT expires, the shell closes automatically."** Sessions/processes need separate checks.
+19. **"An `APPROVED` log proves all actions are allowed."** PEP still checks every action.
+20. **"Certification replaces runtime authorization."** Reviews and enforcement are separate layers.
 
-## 34. Câu hỏi tự đánh giá
+## 34. Self-Assessment Questions
 
-1. Resource owner approval giải quyết yêu cầu quản trị nào?
-2. Line manager, application owner và resource/data owner khác nhau thế nào?
-3. Vì sao ownership registry cần resourceId, owner identityId, version và effectiveAt?
-4. Owner không tìm thấy thì workflow nên xử lý thế nào?
-5. Delegated approver cần thỏa những điều kiện nào?
-6. Vì sao link từ email không đủ để chứng minh actor có quyền Approve?
-7. Một request cần những thông tin nào để quyết định có trách nhiệm?
-8. Owner Approve READ có cho phép provision EXPORT không? Giải thích.
-9. Các trạng thái APPROVED, PROVISIONED và VERIFIED khác nhau ra sao?
-10. Maker–checker và SoD ngăn lỗi nào trong workflow?
-11. Trong Joiner, vì sao tài khoản có thể tồn tại trước khi quyền có hiệu lực?
-12. Trong Mover, approval còn hạn có thể bị thu hồi vì sao?
-13. Leaver effective lúc 18:00, task cấp chạy 18:03: guard nào cần có?
-14. Vì sao SCIM trả success chưa thể xác nhận effective access?
-15. OIDC SSO có thay thế owner approval hay không?
-16. Service principal xin quyền secret production cần xem những owner nào?
-17. Owner đổi khi request PENDING: giải pháp nào giảm sai thẩm quyền?
-18. Tại sao phải phân biệt requester và beneficiary?
-19. TOCTOU có thể xảy ra ở bước nào giữa approval và provisioning?
-20. Làm sao chống approve hai lần hoặc replay quyết định cũ?
-21. Sau khi rút approval, làm sao chứng minh quyền đã bị chặn?
-22. Break-glass cần điều kiện và evidence nào?
-23. Viết ba negative tests cho self-approval, wrong tenant và Leaver.
-24. Nêu năm KPI đánh giá chất lượng workflow ngoài tốc độ duyệt.
-25. Vì sao policy DENY có thể phủ quyết resource owner approval?
+1. What governance requirement does resource owner approval solve?
+2. How do line manager, application owner, and resource/data owner differ?
+3. Why does an ownership registry need `resourceId`, owner `identityId`, version, and `effectiveAt`?
+4. How should a workflow proceed if an owner cannot be resolved?
+5. What conditions must a delegated approver satisfy?
+6. Why is an email link insufficient to prove an actor has Approve authority?
+7. What information does a request need for an accountable decision?
+8. Does owner approval of `READ` permit provisioning `EXPORT`? Explain.
+9. How do `APPROVED`, `PROVISIONED`, and `VERIFIED` differ?
+10. Which workflow flaws do maker–checker and SoD prevent?
+11. In Joiner, why might an account exist before permissions take effect?
+12. In Mover, why can an unexpired approval still be revoked?
+13. Leaver effective at 18:00, provisioning task runs at 18:03: what guard is needed?
+14. Why can SCIM returning success not confirm effective access?
+15. Does OIDC SSO replace owner approval?
+16. A service principal requesting production secrets needs which owners checked?
+17. Owner changes while a request is `PENDING`: what solution reduces wrong authority?
+18. Why must requester and beneficiary be distinguished?
+19. Where can TOCTOU occur between approval and provisioning?
+20. How do you prevent double approval or replaying stale decisions?
+21. After withdrawing approval, how do you prove access is blocked?
+22. What conditions and evidence does break-glass require?
+23. Write three negative tests for self-approval, wrong tenant, and Leaver.
+24. List five workflow quality KPIs beyond approval speed.
+25. Why can policy `DENY` veto resource owner approval?
 
-## 35. Ghi nhớ
+## 35. Takeaways
 
-**Resource owner approval** là **quyết định có thẩm quyền của chủ sở hữu tài nguyên** về việc cho phép **một beneficiary cụ thể** truy cập **đúng resource, action, tenant, scope và khoảng thời gian**. Quyết định phải dựa trên **ownership registry đáng tin, approver đã xác thực, delegation hợp lệ, policy/SoD, nhu cầu nghiệp vụ và các điều kiện của vòng đời danh tính**, đồng thời có audit đủ để tái hiện.
+**Resource owner approval** is an **authoritative decision by a resource's owner** permitting a **specific beneficiary** to access **exact resources, actions, tenants, scope, and timeframe**. Decisions must rely on a **trusted ownership registry, authenticated approver, valid delegation, policy/SoD, business need, and identity lifecycle conditions**, backed by reproducible audit trails.
 
-Trong **Joiner–Mover–Leaver**, **HRIS/identity proofing** xác lập danh tính và quan hệ làm việc, **IdP/SSO** xác thực, **IGA/approval workflow** quyết định điều kiện cấp quyền, **SCIM/API/Directory** provision hoặc revoke account/role, **RBAC/ABAC/PBAC và PEP** thực thi quyền, còn **reconciliation** xác minh trạng thái thực. **APPROVED không có nghĩa quyền đã được cấp; approval còn hạn không chứng minh quyền vẫn hợp lệ sau Mover/Leaver; owner không được vượt explicit security DENY.** Thiết kế đúng phải chống **self-approval, sai owner, replay, race condition, vượt phạm vi, request cũ và quyền truy cập tồn dư**.
+In **Joiner–Mover–Leaver**, **HRIS/identity proofing** establishes identity and employment relationships, **IdP/SSO** authenticates, **IGA/approval workflows** evaluate provisioning conditions, **SCIM/API/Directory** provisions or revokes accounts/roles, **RBAC/ABAC/PBAC and PEPs** enforce permissions, and **reconciliation** verifies actual state. **`APPROVED` does not mean access is granted; an unexpired approval does not prove validity after Mover/Leaver; owners cannot override an explicit security `DENY`.** Proper designs prevent **self-approval, wrong owners, replays, race conditions, scope overreach, stale requests, and residual access**.

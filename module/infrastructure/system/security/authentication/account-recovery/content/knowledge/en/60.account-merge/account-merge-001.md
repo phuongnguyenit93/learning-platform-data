@@ -1,51 +1,51 @@
 # Account merge eligibility
 
-## 1. Account merge giải quyết vấn đề gì?
+## 1. What problem does account merge solve?
 
-Một người có thể tạo nhiều tài khoản ngoài ý muốn: đăng ký một lần bằng email cá nhân, một lần bằng đăng nhập liên kết, hoặc tạo tài khoản mới sau khi mất thiết bị MFA. Khi lấy lại được tài khoản cũ, người đó có thể muốn gom dữ liệu và hoạt động về một tài khoản duy nhất.
+A person may create multiple accounts unintentionally: registering once with a personal email, once with federated login, or creating a new account after losing an MFA device. After regaining access to the old account, that person may want to consolidate data and activity into a single account.
 
-**Account merge eligibility** là tập điều kiện xác định một cặp tài khoản có được phép hợp nhất trong một phạm vi cụ thể hay không. Việc đánh giá phải xem xét quyền kiểm soát tài khoản, quan hệ chủ thể, tính tương thích dữ liệu, quyền truy cập, trạng thái bảo mật và khả năng thực hiện an toàn.
+**Account merge eligibility** is the set of conditions that determine whether a pair of accounts is permitted to merge within a specific scope. The evaluation must consider account control, subject relationship, data compatibility, access privileges, security state, and safe executability.
 
-Trong module account recovery, hợp nhất đặc biệt nhạy cảm vì người yêu cầu có thể vừa trải qua một quy trình khôi phục với mức bảo đảm khác với đăng nhập thông thường. Nếu hệ thống chỉ yêu cầu đăng nhập được vào một tài khoản rồi cho phép chọn tài khoản khác để nhập dữ liệu, chức năng merge có thể trở thành một đường chiếm đoạt tài khoản.
+In the account recovery module, merging is especially sensitive because the requester may have just gone through a recovery flow with a different assurance level than normal login. If the system only requires signing in to one account and then lets the user select another account to import data from, the merge feature can become an account takeover vector.
 
-Mục tiêu không phải hợp nhất càng nhiều tài khoản càng tốt. Mục tiêu là chỉ cho phép một thay đổi đã xác định rõ khi có đủ căn cứ cho cả hai tài khoản và không làm mở rộng quyền hoặc làm mất dữ liệu ngoài phạm vi được cho phép.
+The goal is not to merge as many accounts as possible. The goal is to allow only a well-defined change when there is sufficient basis for both accounts and without expanding privileges or losing data outside the permitted scope.
 
-## 2. Phân biệt merge, link, transfer và recovery
+## 2. Distinguishing merge, link, transfer, and recovery
 
-Những thao tác dưới đây có thể cùng xuất hiện trong trải nghiệm người dùng nhưng có ranh giới bảo mật khác nhau:
+The operations below may appear together in the user experience, yet they have different security boundaries:
 
-| Thao tác | Kết quả chính | Câu hỏi phải giải quyết |
+| Operation | Primary outcome | Question to resolve |
 |---|---|---|
-| Account recovery | Lấy lại khả năng truy cập một tài khoản | Người yêu cầu có đủ bằng chứng để khôi phục tài khoản này không? |
-| Account linking | Thiết lập liên kết giữa các danh tính hoặc cách đăng nhập | Ai có quyền gắn liên kết và liên kết cho phép điều gì? |
-| Account merge | Hợp nhất những phần được phép của hai tài khoản về một kết quả đã chọn | Cả hai tài khoản và dữ liệu có đủ điều kiện hợp nhất không? |
-| Ownership transfer | Chuyển quyền sở hữu tài nguyên hoặc tài khoản cho chủ thể khác | Ai có quyền chuyển và ai có quyền nhận? |
+| Account recovery | Regain access to an account | Does the requester have sufficient evidence to recover this account? |
+| Account linking | Establish a link between identities or sign-in methods | Who has authority to attach the link and what does the link permit? |
+| Account merge | Consolidate permitted parts of two accounts into a chosen outcome | Are both accounts and their data eligible to be merged? |
+| Ownership transfer | Transfer ownership of a resource or account to another subject | Who has authority to transfer and who is eligible to receive? |
 
-Hợp nhất không chỉ là đổi email của một tài khoản thành email của tài khoản còn lại. Nó cũng không mặc nhiên là phép hợp các tập quyền. Một thiết kế merge có thể chỉ chuyển dữ liệu học tập cá nhân, trong khi giữ nguyên các bản ghi giao dịch và không chuyển quyền tổ chức.
+Merging is not merely changing one account's email to the other's email. Nor is it implicitly a union of privilege sets. A merge design may transfer only personal learning data while keeping transaction records unchanged and without transferring organizational privileges.
 
-Ví dụ, tài khoản A chứa tiến độ học tập cá nhân, còn tài khoản B chứa tiến độ khác của cùng một người. Một sản phẩm có thể cho hợp nhất tiến độ sau khi xác minh đầy đủ. Nhưng nếu B còn là thành viên của một doanh nghiệp, quyền sử dụng tài nguyên doanh nghiệp không tự động đi theo dữ liệu cá nhân sang A.
+For example, account A holds personal learning progress, while account B holds other progress belonging to the same person. A product might allow merging progress after full verification. However, if B is also a member of an enterprise, permission to use enterprise resources does not automatically follow the personal data over to A.
 
-Nếu mục tiêu chỉ là thêm một cách đăng nhập cho cùng tài khoản, account linking có thể phù hợp hơn merge. Nếu mục tiêu là chuyển tài nguyên giữa hai người, đó là bài toán chuyển quyền sở hữu với điều kiện riêng; không nên gọi là merge để bỏ qua kiểm soát.
+If the goal is only to add a sign-in method to the same account, account linking may be more appropriate than merge. If the goal is to transfer resources between two different people, that is an ownership transfer problem with its own conditions; it should not be called a merge in order to bypass controls.
 
-## 3. Xác định cặp tài khoản và hướng hợp nhất
+## 3. Identifying the account pair and merge direction
 
-Một yêu cầu cần chỉ rõ:
+A request must specify:
 
-- **Source account:** tài khoản có dữ liệu được xem xét chuyển hoặc hợp nhất.
-- **Target account:** tài khoản dự kiến tiếp tục tồn tại như tài khoản sử dụng chính.
-- **Merge scope:** chính xác những loại dữ liệu, định danh và quan hệ nào nằm trong phạm vi.
-- **Surviving identity:** định danh nội bộ nào tiếp tục đại diện cho tài khoản sau khi hoàn tất.
-- **Conflict policy:** cách xử lý những mục có giá trị khác nhau hoặc không thể kết hợp.
+- **Source account:** the account whose data is considered for transfer or consolidation.
+- **Target account:** the account expected to continue existing as the primary active account.
+- **Merge scope:** exactly which data categories, identifiers, and relationships are in scope.
+- **Surviving identity:** which internal identity continues to represent the account after completion.
+- **Conflict policy:** how to handle items that have differing values or cannot be combined.
 
-Hai hướng `A → B` và `B → A` có thể có kết quả khác nhau. Chúng có thể khác về thông tin đăng nhập được giữ, quyền sở hữu tài nguyên, hồ sơ thanh toán hoặc liên kết với tổ chức. Vì vậy, bằng chứng chấp thuận cho một hướng không nên dùng lại cho hướng đảo ngược.
+The two directions `A → B` and `B → A` can produce different outcomes. They may differ in retained login credentials, resource ownership, billing profiles, or organizational affiliations. Therefore, consent evidence for one direction should not be reused for the reverse direction.
 
-Định danh nội bộ của tài khoản cần được dùng để ràng buộc thao tác. Email hoặc tên hiển thị có thể thay đổi, nên không đủ để xác định cặp tài khoản trong toàn bộ vòng đời xử lý.
+The internal account identifier must be used to bind the operation. Email addresses or display names can change, so they are insufficient to identify the account pair across the entire processing lifecycle.
 
-Hệ thống cũng phải từ chối yêu cầu source và target là cùng một tài khoản. Nếu một tài khoản đã được hợp nhất trước đó, cần nhận diện trạng thái và tham chiếu hiện tại theo chính sách, không âm thầm tạo một chuỗi hợp nhất mới chỉ từ một alias cũ.
+The system must also reject requests where source and target are the same account. If an account has already been merged previously, its state and current reference must be recognized according to policy, rather than silently creating a new merge chain from an old alias.
 
-## 4. Các nhóm điều kiện đủ tư cách
+## 4. Eligibility condition groups
 
-Một mô hình hữu ích tách điều kiện bắt buộc khỏi tín hiệu hỗ trợ:
+A useful model separates mandatory conditions from supporting signals:
 
 ```text
 Eligible(A, B, scope) =
@@ -59,170 +59,170 @@ Eligible(A, B, scope) =
     AND ExecutableUnderCurrentVersions(A, B, scope)
 ```
 
-Đây là biểu diễn tư duy, không phải một biểu thức nên được tính từ các cờ do client gửi lên. Mỗi điều kiện cần có nguồn dữ liệu, cách kiểm tra và cách xử lý khi chưa đủ thông tin.
+This is a conceptual representation, not an expression to be computed from flags submitted by the client. Each condition needs a data source, a verification method, and handling for insufficient information.
 
-| Nhóm | Ví dụ điều kiện | Ví dụ chưa đủ căn cứ |
+| Group | Example condition | Example insufficient basis |
 |---|---|---|
-| Thẩm quyền | Có bằng chứng phù hợp để cho phép thao tác trên cả hai tài khoản | Chỉ đăng nhập được vào target |
-| Chủ thể | Quan hệ giữa hai tài khoản phù hợp với chính sách merge | Tên hiển thị hoặc ảnh đại diện giống nhau |
-| Ngữ cảnh | Loại tài khoản và ranh giới tổ chức tương thích | Cùng tên miền email nhưng khác tenant |
-| Dữ liệu | Có kế hoạch xử lý từng nhóm dữ liệu và xung đột | Chỉ thấy tổng số bản ghi có vẻ giống nhau |
-| Bảo mật | Không có trạng thái đang chặn merge | Một tài khoản vừa recovery nhưng chưa đánh giá giới hạn sau recovery |
-| Chấp thuận | Đồng ý với hướng, phạm vi và kết quả đã trình bày | Đồng ý chung chung với điều khoản sử dụng |
+| Authority | Appropriate evidence authorizing the operation on both accounts | Only able to sign in to target |
+| Subject | Relationship between the two accounts complies with merge policy | Same display name or profile picture |
+| Context | Account types and organizational boundaries are compatible | Same email domain but different tenants |
+| Data | A plan exists for each data group and conflict | Only total record counts look similar |
+| Security | No state currently blocks merge | One account just completed recovery without post-recovery restriction evaluation |
+| Consent | Agreement to the presented direction, scope, and outcome | Generic agreement to terms of service |
 
-Không nên cộng các yếu tố thành một điểm tổng rồi cho phép điểm tốt bù cho điều kiện bắt buộc bị thiếu. Nhiều dấu hiệu hai tài khoản có vẻ cùng người vẫn không thay thế thẩm quyền hợp lệ trên tài khoản chưa được xác minh.
+Factors should not be summed into an aggregate score where a high score compensates for a missing mandatory condition. Many signals suggesting two accounts look like the same person still do not replace valid authority over an unverified account.
 
-## 5. Chứng minh quyền đối với cả hai tài khoản
+## 5. Proving authority over both accounts
 
-### 5.1. Phiên của một tài khoản không chứng minh tài khoản còn lại
+### 5.1. A session on one account does not prove the other account
 
-Một người đăng nhập vào B có thể biết email, username hoặc số khách hàng của A. Những dữ liệu đó không cho phép người đó nhập dữ liệu của A vào B.
+A person signed in to B may know the email, username, or customer number of A. That data does not authorize that person to import A's data into B.
 
-Thiết kế an toàn cần một cách xác minh quyền đối với từng tài khoản. Tùy chính sách, có thể yêu cầu xác thực lại riêng cho A và B, hoặc hoàn tất recovery của tài khoản không còn truy cập được trước khi đánh giá merge. Một luồng hành chính khác chỉ hợp lệ khi có căn cứ và thẩm quyền riêng được quy định rõ; không dùng khả năng của nhân viên hỗ trợ để thay thế bằng chứng còn thiếu một cách tùy tiện.
+A secure design requires a way to verify authority over each account. Depending on policy, it may require separate re-authentication for A and B, or completing recovery of the inaccessible account before evaluating merge. An alternative administrative flow is valid only when backed by clearly defined grounds and authority; support staff capabilities must not be used to arbitrarily substitute for missing evidence.
 
-Các bằng chứng cần được ràng buộc với đúng cặp tài khoản và mục đích hợp nhất. Một OTP được cấp để đổi mật khẩu của A không tự động trở thành quyền chuyển toàn bộ dữ liệu của A sang B.
+Evidence must be bound to the exact account pair and the merge purpose. An OTP issued to change A's password does not automatically become authority to transfer all of A's data to B.
 
-### 5.2. Quyền kiểm soát và quan hệ chủ thể là hai câu hỏi khác nhau
+### 5.2. Account control and subject relationship are two distinct questions
 
-Một người có thể kiểm soát hai tài khoản nhưng chính sách vẫn không cho hợp nhất. Ví dụ, một tài khoản đại diện cho hoạt động cá nhân, tài khoản còn lại đại diện cho một đơn vị có tài nguyên thuộc tổ chức.
+A person may control two accounts yet policy still prohibits merging them. For instance, one account represents personal activity while the other represents a unit holding organization-owned resources.
 
-Ngược lại, có nhiều bằng chứng cho thấy hai hồ sơ thuộc cùng một người nhưng một tài khoản đang bị chiếm quyền hoặc bị chặn recovery. Sự tương đồng về danh tính không cấp quyền thực hiện merge ngay lập tức.
+Conversely, there may be strong evidence that two profiles belong to the same person, yet one account is compromised or blocked from recovery. Identity similarity does not grant permission to execute a merge immediately.
 
-Nếu sản phẩm cho phép người đại diện hoặc quản trị viên thực hiện một phần thao tác, cần thể hiện rõ phạm vi đại diện. Quyền quản trị tenant có thể cho phép quản lý thành viên mà không cho phép chuyển dữ liệu cá nhân sang tài khoản ngoài tenant.
+If the product allows a delegate or administrator to perform part of the operation, the scope of delegation must be stated explicitly. Tenant administration privileges may allow managing members without allowing transfer of personal data to an account outside the tenant.
 
-### 5.3. Hai lần xác minh không luôn là hai nguồn độc lập
+### 5.3. Two verifications are not always two independent sources
 
-Hai tài khoản cùng dùng một hộp thư hoặc hai địa chỉ chuyển tiếp về cùng một nơi có thể cùng bị ảnh hưởng bởi một sự cố. Việc gửi hai OTP đến những địa chỉ đó không tạo ra hai nguồn kiểm soát độc lập chỉ vì có hai mã khác nhau.
+Two accounts sharing the same mailbox or two addresses forwarding to the same destination can both be affected by a single incident. Sending two OTPs to those addresses does not create two independent sources of control merely because two different codes were issued.
 
-Hệ thống cần đánh giá mức bảo đảm thực tế và loại thao tác. Không mô tả số lần nhập mã như một bảo đảm mạnh hơn những kênh thực sự được sử dụng. Với thao tác rủi ro cao, chính sách có thể cần thêm xác thực, thời gian chờ hoặc xét duyệt phù hợp.
+The system must evaluate the actual assurance level and operation type. Do not represent the number of code entries as a stronger guarantee than the channels actually used. For high-risk operations, policy may require additional authentication, a waiting period, or appropriate review.
 
-## 6. Những thuộc tính không đủ để kết luận cùng chủ thể
+## 6. Attributes insufficient to conclude the same subject
 
-### 6.1. Email giống nhau hoặc được chuẩn hóa thành giống nhau
+### 6.1. Identical or normalized-identical emails
 
-Email có thể thay đổi, được tái cấp hoặc bị chiếm quyền. Một email đã từng được xác minh ở thời điểm trước không chứng minh người hiện giữ email là chủ hợp lệ của mọi tài khoản có liên quan trong lịch sử.
+Emails can change, be recycled, or be compromised. An email verified at some earlier point does not prove the current holder of that email is the legitimate owner of every historically associated account.
 
-Không tự áp dụng quy tắc như bỏ dấu chấm hoặc bỏ mọi phần sau dấu `+` cho tất cả nhà cung cấp email rồi coi hai tài khoản là một. Ý nghĩa của những phần này phụ thuộc hệ thống email; chuẩn hóa quá mức có thể gộp những địa chỉ thực sự khác nhau.
+Do not blindly apply rules such as stripping dots or stripping everything after `+` across all email providers and treating two accounts as one. The semantics of those parts depend on the email system; over-normalization can conflate genuinely distinct addresses.
 
-Ngay cả khi hệ thống có quy tắc chuẩn hóa phù hợp cho việc tra cứu, kết quả trùng chỉ là một đầu vào đánh giá, không phải quyền hợp nhất.
+Even when the system has appropriate normalization rules for lookup, a matching result is only an evaluation input, not authority to merge.
 
-### 6.2. Danh tính liên kết
+### 6.2. Federated identities
 
-Với đăng nhập liên kết, một định danh thường cần được hiểu trong phạm vi nhà phát hành tương ứng. Hai giá trị subject giống nhau từ hai nhà phát hành khác nhau không mặc nhiên đại diện cho cùng một người. Email do một bên cung cấp cũng không nên thay thế định danh liên kết ổn định của bên đó.
+With federated login, an identifier generally must be interpreted within the scope of its corresponding issuer. Two identical subject values from two different issuers do not implicitly represent the same person. An email supplied by one provider should also not replace that provider's stable federated identifier.
 
-Nếu thay đổi cấu hình liên kết hoặc chuyển tổ chức quản lý danh tính, cần có quy trình xác minh riêng. Không dùng merge như một cách tự động sửa mọi xung đột định danh phát sinh từ cấu hình.
+If federation configuration changes or an organization migrates identity management, a separate verification process is required. Do not use merge as a way to automatically resolve every identity collision caused by configuration.
 
-### 6.3. Dữ liệu hồ sơ và hành vi
+### 6.3. Profile and behavioral data
 
-Tên, ngày sinh, số điện thoại, ảnh, địa chỉ IP và lịch sử thiết bị có thể hỗ trợ tìm hồ sơ hoặc đánh giá rủi ro. Chúng cũng có thể bị biết trước, dùng chung hoặc bị giả mạo. Một thuật toán tìm tài khoản trùng không nên tự thực hiện merge dựa trên độ giống nhau.
+Name, date of birth, phone number, photo, IP address, and device history can assist in finding profiles or assessing risk. They can also be known beforehand, shared, or spoofed. A duplicate-account detection algorithm must not automatically execute a merge based on similarity.
 
-## 7. Tương thích loại tài khoản và ranh giới tenant
+## 7. Account type compatibility and tenant boundaries
 
-Một cặp tài khoản có thể thuộc các loại khác nhau: cá nhân, thành viên doanh nghiệp, tài khoản quản trị, tài khoản dịch vụ hoặc tài khoản dùng chung theo mô hình của sản phẩm. Không nên giả định mọi cặp đều có cùng quy tắc hợp nhất.
+A pair of accounts may belong to different types: personal, enterprise member, administrative, service, or shared accounts depending on the product model. It should not be assumed that every pair shares the same merge rules.
 
-| Cặp ngữ cảnh | Vấn đề cần làm rõ |
+| Context pair | Issues to clarify |
 |---|---|
-| Cá nhân với cá nhân | Quan hệ chủ thể, dữ liệu trùng, phương thức đăng nhập sẽ giữ |
-| Cá nhân với tài khoản do tổ chức quản lý | Quyền của tổ chức đối với dữ liệu, khả năng đăng nhập và giới hạn chuyển |
-| Hai tài khoản ở hai tenant | Thẩm quyền của từng tenant và tính hợp lệ của việc di chuyển dữ liệu |
-| Tài khoản đặc quyền với tài khoản thường | Nguy cơ kế thừa đặc quyền hoặc thay đổi đường xác thực quản trị |
-| Tài khoản người dùng với tài khoản dịch vụ | Khác mục đích, vòng đời thông tin xác thực và quyền sở hữu |
+| Personal with personal | Subject relationship, duplicate data, login methods to keep |
+| Personal with organization-managed account | Organization's rights over data, login capability, and transfer limits |
+| Two accounts in two tenants | Authority of each tenant and validity of moving data |
+| Privileged account with standard account | Risk of privilege inheritance or altering administrative authentication paths |
+| User account with service account | Different purposes, credential lifecycles, and ownership |
 
-Trong nhiều thiết kế, một số cặp nên bị từ chối merge và được hướng sang quy trình khác. Đây là một lựa chọn an toàn có chủ đích, không phải lỗi cần “sửa” bằng cách sao chép dữ liệu trực tiếp.
+In many designs, certain pairs should be rejected from merging and directed to another workflow. This is an intentional security choice, not a bug to be "fixed" by copying data directly.
 
-Hai tài khoản thuộc cùng tenant cũng chưa chắc tương thích. Chúng có thể gắn với hai đơn vị khác nhau hoặc những tài nguyên có ranh giới quyền riêng. Ngược lại, nếu sản phẩm hỗ trợ chuyển xuyên tenant, điều đó cần một contract cụ thể chứ không suy ra từ quyền merge thông thường.
+Two accounts in the same tenant are not necessarily compatible either. They may be attached to different organizational units or resources with separate permission boundaries. Conversely, if a product supports cross-tenant transfer, that requires a specific contract rather than being inferred from ordinary merge rights.
 
-Quy tắc về lưu giữ, phân loại và quyền xử lý dữ liệu phải đến từ chính sách có thẩm quyền của tổ chức. Công cụ merge thực thi những ranh giới đã xác định, không tự quyết định rằng dữ liệu nào cũng có thể chuyển vì người dùng đã nhấn đồng ý.
+Rules on retention, classification, and data processing rights must come from the organization's authoritative policy. The merge tool enforces established boundaries; it does not decide on its own that any data may be transferred just because the user clicked agree.
 
-## 8. Không hợp quyền theo phép cộng
+## 8. Do not merge privileges by union
 
-Một rủi ro lớn là dùng cách triển khai đơn giản: lấy toàn bộ role, membership, quyền tài nguyên và entitlement của A cộng vào B. Khi đó, một tài khoản được recovery bằng luồng yếu hơn có thể trở thành tài khoản mang quyền mạnh hơn.
+A major risk is using a naive implementation: taking all roles, memberships, resource permissions, and entitlements of A and adding them to B. When that happens, an account recovered via a weaker flow can become an account carrying stronger privileges.
 
-Đánh giá eligibility phải chỉ rõ phần nào được giữ, phần nào được tính lại và phần nào không được chuyển:
+Eligibility evaluation must specify what is kept, what is recomputed, and what must not be transferred:
 
-- Quyền quản trị và quyền được ủy quyền cần được xem xét theo chính sách cấp quyền hiện tại.
-- Membership của tổ chức cần tiếp tục tuân theo quyền của tổ chức và điều kiện gia nhập.
-- Giấy phép, gói dịch vụ hoặc hạn mức cần quy tắc sản phẩm riêng; không mặc nhiên cộng dồn.
-- Khóa API, mật khẩu ứng dụng và bí mật tích hợp cần kế hoạch xử lý rõ ràng.
-- Các quyền đã hết hạn hoặc bị thu hồi không được sống lại qua tài khoản đích.
+- Administrative and delegated privileges must be reviewed under current authorization policy.
+- Organization memberships must continue to obey organization permissions and joining conditions.
+- Licenses, service plans, or quotas require dedicated product rules; do not add them together by default.
+- API keys, app passwords, and integration secrets require an explicit handling plan.
+- Expired or revoked privileges must not be resurrected via the target account.
 
-Một merge hợp lệ về dữ liệu vẫn có thể bị từ chối nếu chưa có cách bảo đảm kết quả quyền truy cập. Nếu chỉ một phần dữ liệu tương thích, hệ thống có thể đề xuất phạm vi nhỏ hơn, nhưng phải trình bày lại và lấy chấp thuận cho chính phạm vi đó.
+A merge that is valid for data may still be rejected if there is no way to guarantee the resulting access permissions. If only part of the data is compatible, the system may propose a smaller scope, but it must re-present and obtain consent for that exact scope.
 
-Chủ thể hợp lệ và dữ liệu hợp lệ không làm mọi phương thức đăng nhập của source trở nên phù hợp cho target. Những thông tin xác thực cũ, đặc biệt khi source vừa bị nghi ngờ chiếm đoạt, cần được đánh giá riêng thay vì chuyển nguyên trạng.
+A valid subject and valid data do not make all login methods of the source suitable for the target. Old credentials, especially when the source was recently suspected of compromise, must be evaluated separately rather than transferred as-is.
 
-## 9. Kiểm kê dữ liệu và xử lý xung đột trước khi cho phép
+## 9. Inventory data and resolve conflicts before allowing
 
-Eligibility không chỉ là kiểm tra bảo mật danh tính. Hệ thống cần biết có thể thực hiện một kế hoạch hợp nhất nhất quán hay không.
+Eligibility is not solely an identity security check. The system needs to know whether a consistent merge plan can actually be executed.
 
-| Nhóm dữ liệu | Câu hỏi cần trả lời trước merge |
+| Data group | Questions to answer before merge |
 |---|---|
-| Hồ sơ cá nhân | Giữ giá trị nào, lấy xác nhận nào khi giá trị khác nhau? |
-| Tiến độ hoặc lịch sử hoạt động | Hợp theo khóa nào, xử lý bản ghi trùng ra sao? |
-| Tài nguyên do người dùng tạo | Ai là chủ sau merge, những người khác còn quyền gì? |
-| Thành viên và chia sẻ | Có làm lộ dữ liệu sang nhóm hoặc tenant khác không? |
-| Giao dịch và hóa đơn | Giữ tham chiếu lịch sử thế nào, có được đổi chủ thể hiển thị không? |
-| Thông tin xác thực | Giữ, thu hồi hay đăng ký lại loại nào? |
-| Audit | Làm sao giữ được actor và tài khoản gốc của sự kiện cũ? |
-| Dữ liệu đang chờ xử lý | Job, yêu cầu xóa hoặc quy trình recovery đang hoạt động sẽ ra sao? |
+| Personal profile | Which value to keep, what confirmation to obtain when values differ? |
+| Progress or activity history | By what key to merge, how to handle duplicate records? |
+| User-created resources | Who is the owner after merge, what permissions do others retain? |
+| Memberships and sharing | Could this expose data to another group or tenant? |
+| Transactions and billing | How to preserve historical references, may the displayed subject be changed? |
+| Credentials | Which types to keep, revoke, or re-enroll? |
+| Audit | How to preserve the actor and original account of past events? |
+| Pending data | What happens to active jobs, deletion requests, or recovery flows? |
 
-Một số dữ liệu không nên được viết lại như thể luôn thuộc về target. Ví dụ, bản ghi audit cần giữ được tài khoản đã thực hiện hành động trong quá khứ, cùng liên kết giải thích việc hợp nhất sau đó. Nếu thay toàn bộ actor lịch sử bằng target, khả năng điều tra có thể bị mất.
+Some data should not be rewritten as if it had always belonged to the target. For example, audit records must preserve the account that performed the past action, along with a link explaining the subsequent merge. If every historical actor is replaced with the target, investigative capability can be lost.
 
-Nếu có xung đột chưa có quy tắc giải quyết, trạng thái phù hợp là cần làm rõ hoặc không đủ điều kiện cho phạm vi hiện tại. Không nên cho phép trước rồi để một tác vụ nền tùy ý chọn dữ liệu nào còn lại.
+If there are conflicts without resolution rules, the appropriate state is needing clarification or being ineligible for the current scope. Do not approve first and leave a background job to arbitrarily choose which data survives.
 
-## 10. Trạng thái bảo mật có thể chặn merge
+## 10. Security states that can block a merge
 
-Một tài khoản có thể có trạng thái đăng nhập hoạt động nhưng vẫn chưa đủ điều kiện merge. Những tình huống cần chính sách rõ gồm:
+An account may have an active login state yet still be ineligible for merging. Situations requiring explicit policy include:
 
-- Có dấu hiệu account takeover chưa được giải quyết.
-- Recovery đang diễn ra hoặc vừa hoàn tất với giới hạn hậu recovery.
-- Yếu tố xác thực hay kênh liên hệ vừa thay đổi theo cách làm tăng rủi ro.
-- Tài khoản đang bị hạn chế vì lạm dụng hoặc chờ xác minh.
-- Có một yêu cầu merge khác đang hoạt động.
-- Tài khoản đang trong quy trình xóa, khóa dữ liệu hoặc xử lý nghiệp vụ xung đột.
+- Unresolved indicators of account takeover.
+- Recovery in progress or recently completed with post-recovery restrictions.
+- Authentication factors or contact channels recently changed in a way that increases risk.
+- Account restricted for abuse or awaiting verification.
+- Another active merge request exists.
+- Account is undergoing deletion, data lock, or conflicting business workflows.
 
-Không cho merge trở thành cách né các biện pháp hạn chế. Nếu source bị cấm một hành động, việc chuyển dữ liệu sang target không nên tự làm mất dấu vết hoặc khôi phục khả năng thực hiện hành động đó.
+Do not allow merge to become a way to evade restrictions. If the source is banned from an action, transferring data to the target should not automatically erase the trail or restore the ability to perform that action.
 
-Thời gian chờ có thể là một lớp bảo vệ sau recovery hoặc thay đổi yếu tố. Thời lượng và trường hợp áp dụng cần đến từ chính sách rủi ro của sản phẩm, không từ một con số dùng chung cho mọi hệ thống. Hết thời gian chờ cũng không thay thế việc giải quyết cảnh báo đang tồn tại.
+A cooldown period can serve as a protective layer after recovery or factor changes. Duration and applicability must come from the product's risk policy, not a one-size-fits-all number across all systems. Expiration of a cooldown also does not replace resolving existing alerts.
 
-Các tín hiệu như IP hay thiết bị mới nên được đánh giá trong ngữ cảnh. Chúng có thể làm tăng yêu cầu xác thực hoặc chuyển xét duyệt, nhưng không nên được dùng như bằng chứng duy nhất rằng hai tài khoản thuộc cùng một người.
+Signals such as a new IP or device should be evaluated in context. They may raise authentication requirements or route to review, but they must not be used as sole proof that two accounts belong to the same person.
 
-## 11. Chấp thuận phải gắn với kế hoạch cụ thể
+## 11. Consent must be bound to a specific plan
 
-Trước khi người dùng xác nhận, hệ thống cần trình bày những tác động có ý nghĩa:
+Before the user confirms, the system must present meaningful impacts:
 
-1. Tài khoản nào sẽ được giữ để tiếp tục đăng nhập.
-2. Những nhóm dữ liệu sẽ được chuyển hoặc hợp nhất.
-3. Những dữ liệu không được chuyển và các xung đột chưa giải quyết.
-4. Những thay đổi về phương thức đăng nhập, phiên và liên kết tổ chức.
-5. Phần nào không thể hoàn tác bằng thao tác thông thường.
+1. Which account will be kept for continued sign-in.
+2. Which data groups will be transferred or merged.
+3. Which data will not be transferred and unresolved conflicts.
+4. Changes to login methods, sessions, and organizational affiliations.
+5. Which parts cannot be undone through normal operations.
 
-Chấp thuận phải ràng buộc với định danh source, target, hướng merge, phạm vi, phiên bản kế hoạch và thời hạn. Một màn hình ghi “Tôi đồng ý hợp nhất tài khoản” nhưng không nêu tài khoản nào sống sót là chưa đủ rõ để xác nhận tác động.
+Consent must be bound to the source identity, target identity, merge direction, scope, plan version, and expiration. A screen saying "I agree to merge accounts" without stating which account survives is not clear enough to confirm impact.
 
-Nếu kế hoạch thay đổi, chẳng hạn bổ sung dữ liệu doanh nghiệp hoặc đổi target, xác nhận cũ không còn áp dụng. Không dùng một token cho phép A → B để thực hiện A → C dù người yêu cầu có cùng phiên đăng nhập.
+If the plan changes—for example, adding enterprise data or changing the target—the old confirmation no longer applies. Do not use a token authorizing `A → B` to execute `A → C` even if the requester uses the same login session.
 
-Với dữ liệu hoặc quyền do tổ chức quản lý, chấp thuận của cá nhân có thể chưa đủ. Hệ thống cần lấy đúng phê duyệt có thẩm quyền theo chính sách đã đặt ra. Người có quyền duyệt phải được kiểm tra độc lập với quyền của người yêu cầu.
+For data or privileges managed by an organization, individual consent may be insufficient. The system must obtain the proper authoritative approval per established policy. The approver's authority must be checked independently of the requester's permissions.
 
-## 12. Kết quả đánh giá không chỉ có có hoặc không
+## 12. Evaluation results are not just yes or no
 
-Một mô hình kết quả có thể dùng các trạng thái sau:
+An evaluation result model can use the following statuses:
 
-| Kết quả | Ý nghĩa | Hành động tiếp theo |
+| Result | Meaning | Next action |
 |---|---|---|
-| `ELIGIBLE` | Đủ điều kiện cho kế hoạch hiện tại tại thời điểm đánh giá | Tạo kế hoạch có hạn, chờ xác nhận hoặc thực thi theo quy trình |
-| `REQUIRES_VERIFICATION` | Thiếu bằng chứng bắt buộc nhưng có đường xác minh được phép | Hoàn tất xác minh rồi đánh giá lại |
-| `REQUIRES_REVIEW` | Cần quyết định của người có thẩm quyền theo chính sách | Chuyển hồ sơ và giữ nguyên ràng buộc |
-| `TEMPORARILY_BLOCKED` | Có trạng thái tạm thời đang ngăn merge | Giải quyết trạng thái hoặc chờ điều kiện hợp lệ |
-| `INELIGIBLE` | Cặp tài khoản hoặc phạm vi không được hỗ trợ theo chính sách | Không thực hiện merge; trình bày lựa chọn khác nếu có |
+| `ELIGIBLE` | Eligible for the current plan at evaluation time | Create a time-bound plan, await confirmation or execute per workflow |
+| `REQUIRES_VERIFICATION` | Missing mandatory evidence but an allowed verification path exists | Complete verification then re-evaluate |
+| `REQUIRES_REVIEW` | Requires decision by an authorized person per policy | Route case and keep bindings intact |
+| `TEMPORARILY_BLOCKED` | A temporary state is currently blocking merge | Resolve state or wait for valid conditions |
+| `INELIGIBLE` | Account pair or scope is unsupported under policy | Do not execute merge; present alternatives if available |
 
-`ELIGIBLE` không phải quyền merge vĩnh viễn. Nó chỉ có ý nghĩa với cặp tài khoản, kế hoạch và phiên bản đã được đánh giá.
+`ELIGIBLE` is not a permanent right to merge. It is meaningful only for the evaluated account pair, plan, and version.
 
-`REQUIRES_REVIEW` cũng không phải một lối đi cho phép reviewer bỏ qua mọi điều kiện bắt buộc. Ví dụ, một ngoại lệ về cách xử lý dữ liệu có thể được xét nếu chính sách cho phép, nhưng chưa xác định được ai có quyền đối với source thì không được giải quyết bằng một nút “approve anyway”.
+`REQUIRES_REVIEW` is also not a bypass allowing a reviewer to skip all mandatory conditions. For example, a data-handling exception might be considered if policy permits, but failing to establish who has authority over the source cannot be resolved with an "approve anyway" button.
 
-Thông báo cho người chưa chứng minh quyền đối với cả hai tài khoản cần tránh làm lộ việc một tài khoản tồn tại, trạng thái bảo mật hay liên kết tổ chức của tài khoản đó. Chi tiết lý do có thể được lưu nội bộ và hiển thị có kiểm soát sau khi quyền truy cập đã được xác minh.
+Messages shown to someone who has not proven authority over both accounts must avoid disclosing whether an account exists, its security state, or its organizational affiliation. Detailed reasons can be stored internally and displayed in a controlled manner after access rights have been verified.
 
-## 13. Mô hình bằng chứng và kế hoạch có phiên bản
+## 13. Evidence model and versioned plan
 
-Một kế hoạch hợp nhất có thể tham chiếu những dữ liệu sau:
+A merge plan may reference the following data:
 
 ```text
 mergePlanId
@@ -244,22 +244,22 @@ expiresAt
 status
 ```
 
-`proofReferences` là tham chiếu tới kết quả xác minh được kiểm soát phía máy chủ. Không lưu mật khẩu, OTP còn hiệu lực hoặc token recovery thô trong kế hoạch hay log. Nếu một bằng chứng được dùng để tạo kế hoạch theo mục đích cụ thể, việc đánh giá lại không được vô tình biến nó thành một quyền có thể phát lại cho những cặp tài khoản khác.
+`proofReferences` are references to server-controlled verification results. Do not store passwords, active OTPs, or raw recovery tokens in the plan or logs. If a piece of evidence was used to create a plan for a specific purpose, re-evaluation must not inadvertently turn it into a replayable authorization for other account pairs.
 
-Các phiên bản bảo mật giúp phát hiện việc đổi yếu tố xác thực, thu hồi phiên hoặc thay đổi quyền quan trọng sau preflight. Các phiên bản dữ liệu giúp phát hiện rằng một phần của kế hoạch không còn đúng với trạng thái đã được người dùng xem.
+Security versions help detect factor changes, session revocations, or critical privilege changes after preflight. Data versions help detect that part of the plan no longer matches the state the user reviewed.
 
-Không phải hệ thống nào cũng có một số phiên bản duy nhất bao phủ mọi dữ liệu. Cần xác định các mốc hoặc snapshot phù hợp cho từng loại tài nguyên, đồng thời nêu rõ thay đổi nào buộc đánh giá lại. Một timestamp tùy ý do client gửi không thay thế kiểm soát đồng thời ở máy chủ.
+Not every system has a single version number covering all data. Appropriate milestones or snapshots must be defined for each resource type, along with specifying which changes force re-evaluation. An arbitrary timestamp sent by the client does not replace server-side concurrency control.
 
-## 14. Pseudocode đánh giá eligibility
+## 14. Eligibility evaluation pseudocode
 
-Pseudocode sau tập trung vào các cổng kiểm soát. Nó không triển khai thuật toán di chuyển dữ liệu và không phải mã production:
+The following pseudocode focuses on control gates. It does not implement data migration algorithms and is not production code:
 
 ```java
 EligibilityDecision evaluateMerge(MergeRequest request,
                                   AuthenticatedActor actor) {
     require(!request.sourceId().equals(request.targetId()));
 
-    // Xác minh thẩm quyền trên cả hai trước khi trả chi tiết tài khoản.
+    // Verify authority over both accounts before returning account details.
     PairAuthority authority = proofVerifier.requirePairAuthority(
         actor,
         request.sourceId(),
@@ -298,93 +298,93 @@ EligibilityDecision evaluateMerge(MergeRequest request,
 }
 ```
 
-Các mã lý do trong ví dụ là nội bộ. API không nhất thiết trả nguyên văn cho mọi người gọi. Một quyết định từ chối quyền cũng cần có phản hồi phù hợp, không để việc khác nhau về thông báo trở thành công cụ dò tài khoản.
+The reason codes in the example are internal. The API should not necessarily return them verbatim to every caller. An authorization denial decision also needs an appropriate response so that differences in error messages do not become an account enumeration tool.
 
-`loadConsistentPair` và kế hoạch được tạo phải gắn với trạng thái đã đọc. Nếu có thay đổi giữa lúc phân tích và lúc lưu kế hoạch, cần cơ chế phát hiện hoặc tạo lại kế hoạch. Một kiểm tra thuần đọc không tự ngăn thay đổi xảy ra sau đó.
+`loadConsistentPair` and the generated plan must be bound to the state that was read. If changes occur between analysis and saving the plan, a mechanism is needed to detect or regenerate the plan. A read-only check does not by itself prevent subsequent changes.
 
-Tạo candidate plan chưa thực thi merge và chưa làm người dùng mất quyền đăng nhập vào source. Hành động thực thi cần xác nhận, bằng chứng còn hiệu lực và kiểm tra lại các ràng buộc hiện tại.
+Creating a candidate plan does not execute the merge and does not cause the user to lose login access to the source. Execution requires confirmation, valid evidence, and re-verification of current constraints.
 
-## 15. Từ đủ điều kiện đến thực thi: kiểm tra lại điều gì?
+## 15. From eligible to execution: what to re-check?
 
-Một cặp tài khoản đủ điều kiện lúc 10 giờ có thể không còn đủ điều kiện lúc 10 giờ 05. Một tài khoản có thể vừa bị khóa, xuất hiện cảnh báo chiếm đoạt hoặc nhận thêm dữ liệu không được chuyển.
+An account pair that is eligible at 10:00 may no longer be eligible at 10:05. An account may have just been locked, raised a takeover alert, or received additional data that cannot be transferred.
 
 ```mermaid
 flowchart TD
-    A[Xác minh quyền trên cả hai tài khoản] --> B[Đánh giá chủ thể và ngữ cảnh]
-    B --> C[Phân tích dữ liệu, quyền và trạng thái bảo mật]
-    C --> D{Đủ điều kiện cho kế hoạch?}
-    D -->|Chưa đủ| E[Chặn, xác minh thêm hoặc xét duyệt]
-    D -->|Đủ| F[Tạo kế hoạch có phiên bản và thời hạn]
-    F --> G[Hiển thị tác động và lấy chấp thuận]
-    G --> H[Kiểm tra lại quyền, phiên bản và trạng thái]
-    H --> I{Kế hoạch vẫn hợp lệ?}
-    I -->|Không| J[Đánh giá lại và xác nhận lại khi cần]
-    I -->|Có| K[Thực thi theo cơ chế nhất quán và idempotency]
+    A[Verify authority over both accounts] --> B[Evaluate subject and context]
+    B --> C[Analyze data, privileges, and security state]
+    C --> D{Eligible for plan?}
+    D -->|Not yet| E[Block, verify further, or review]
+    D -->|Yes| F[Create versioned, time-bound plan]
+    F --> G[Display impacts and obtain consent]
+    G --> H[Re-check authority, versions, and state]
+    H --> I{Plan still valid?}
+    I -->|No| J[Re-evaluate and re-confirm as needed]
+    I -->|Yes| K[Execute with consistency and idempotency]
 ```
 
-Trước thực thi, cần kiểm tra kế hoạch chưa hết hạn hoặc bị hủy, proof và consent đúng phạm vi, phê duyệt còn áp dụng, quyền và trạng thái hiện tại đáp ứng chính sách, đồng thời không có merge khác đang xung đột.
+Before execution, verify that the plan has not expired or been cancelled, proof and consent match the scope, approvals still apply, current permissions and state satisfy policy, and no other conflicting merge is active.
 
-Các thao tác đồng thời như `A → B` và `A → C` phải được phối hợp để không cùng chiếm một source. Tương tự, hai hướng `A → B` và `B → A` không được chạy như hai công việc độc lập. Có thể dùng đặt chỗ, ràng buộc duy nhất hoặc khóa với thứ tự ổn định tùy kiến trúc.
+Concurrent operations such as `A → B` and `A → C` must be coordinated so they do not both claim the same source. Likewise, opposing directions `A → B` and `B → A` must not run as two independent jobs. Reservations, unique constraints, or consistent-order locking may be used depending on architecture.
 
-Nếu dữ liệu ở nhiều dịch vụ, một transaction cơ sở dữ liệu không tự bao phủ toàn bộ quá trình. Eligibility cần đánh giá khả năng thực thi kế hoạch bằng cơ chế xử lý lỗi, retry và khôi phục phù hợp. Trạng thái “đủ điều kiện” không bảo đảm không có lỗi hạ tầng, nhưng hệ thống phải biết giữ tính nhất quán khi lỗi xảy ra.
+If data spans multiple services, a single database transaction does not automatically cover the entire process. Eligibility must assess whether the plan can be executed with appropriate error handling, retry, and recovery mechanisms. An "eligible" status does not guarantee zero infrastructure failures, but the system must know how to maintain consistency when failures occur.
 
-Khóa idempotency ngăn thực hiện trùng một lệnh không thay thế bằng chứng quyền. Request retry vẫn cần được nhận diện và phân quyền phù hợp, đồng thời phải khớp cặp tài khoản và digest kế hoạch đã lưu.
+An idempotency key preventing duplicate execution of a command does not replace proof of authority. Retried requests still require proper identification and authorization, and must match the stored account pair and plan digest.
 
-## 16. Phiên, token và định danh sau merge
+## 16. Sessions, tokens, and identifiers after merge
 
-Kế hoạch phải nêu rõ những phiên và thông tin xác thực nào tiếp tục có hiệu lực. Nếu một phiên cũ của source tự động truy cập toàn bộ dữ liệu mới ở target, merge có thể mở rộng quyền cho bất kỳ ai đang giữ phiên đó.
+The plan must explicitly specify which sessions and credentials remain valid. If an old session of the source automatically gains access to all new data on the target, the merge can escalate privileges for whoever holds that session.
 
-Các lựa chọn thiết kế có thể bao gồm thu hồi những phiên bị ảnh hưởng, yêu cầu đăng nhập lại, vô hiệu hóa token recovery cũ, kiểm tra lại các liên kết đăng nhập và cho người dùng đăng ký lại yếu tố khi cần. Lựa chọn phải theo rủi ro và được thực thi ở nơi xác nhận quyền, không chỉ xóa cookie trong trình duyệt hiện tại.
+Design choices may include revoking affected sessions, requiring re-authentication, invalidating old recovery tokens, re-checking login links, and having the user re-enroll factors as needed. Choices must be risk-based and enforced where authority is verified, not merely by clearing cookies in the current browser.
 
-Không tự cộng recovery codes hoặc coi toàn bộ thiết bị đã tin cậy ở hai tài khoản đều tiếp tục đáng tin. Một thiết bị được tin cậy trước sự cố của source có thể không phù hợp để truy cập dữ liệu target sau merge.
+Do not automatically combine recovery codes or treat all trusted devices across both accounts as still trustworthy. A device trusted prior to the source's incident may not be appropriate for accessing target data after the merge.
 
-Định danh source có thể cần được giữ dưới dạng bản ghi ngừng hoạt động hoặc ánh xạ có kiểm soát để bảo toàn tham chiếu. Ánh xạ này không được trở thành một cách đăng nhập thay thế bỏ qua kiểm tra. Cũng cần tránh tái sử dụng một định danh cũ theo cách khiến chủ mới nhận dữ liệu hay thông báo của chủ trước.
+The source identifier may need to be retained as a deactivated record or controlled mapping to preserve references. This mapping must not become an alternate login path that bypasses checks. Also avoid reusing an old identifier in a way that causes a new owner to receive the previous owner's data or notifications.
 
-## 17. Tình huống phân tích
+## 17. Analysis scenarios
 
-### 17.1. Hai tài khoản cá nhân của cùng một người
+### 17.1. Two personal accounts of the same person
 
-Người dùng đăng nhập được vào cả A và B, thực hiện xác thực theo yêu cầu và muốn giữ B. Dữ liệu chỉ gồm hai tập tiến độ học tập có quy tắc gộp rõ ràng; không có quyền đặc biệt hoặc trạng thái chặn.
+The user can sign in to both A and B, completes the required authentication, and wants to keep B. The data consists only of two sets of learning progress with clear merge rules; there are no special privileges or blocking states.
 
-Cặp này có thể đủ điều kiện nếu chính sách cho phép, kế hoạch giải quyết được các mục trùng, và người dùng chấp thuận tác động. Hệ thống vẫn cần kiểm tra lại trước thực thi và xử lý các phiên cũ theo kế hoạch.
+This pair may be eligible if policy permits, the plan resolves duplicate items, and the user consents to the impacts. The system must still re-verify before execution and handle old sessions according to the plan.
 
-### 17.2. Đăng nhập được vào B nhưng chỉ biết email của A
+### 17.2. Signed in to B but only knows A's email
 
-Người yêu cầu nói A là tài khoản cũ và cung cấp email trùng một hồ sơ. Chưa có bằng chứng phù hợp về quyền trên A.
+The requester claims A is an old account and provides an email matching a profile. There is no valid evidence of authority over A.
 
-Không đủ điều kiện merge. Hệ thống hướng người dùng vào luồng xác minh hoặc recovery được phép cho A, đồng thời tránh tiết lộ dữ liệu của A. Việc lịch sử học tập ở B có vẻ giống A không sửa được thiếu sót này.
+Ineligible for merge. The system directs the user into an allowed verification or recovery flow for A while avoiding disclosure of A's data. The fact that learning history on B looks similar to A does not fix this gap.
 
-### 17.3. Tài khoản vừa recovery và tài khoản có đặc quyền
+### 17.3. Recently recovered account and privileged account
 
-A vừa được khôi phục sau mất MFA. B có quyền quản trị tổ chức. Người yêu cầu muốn nhập B vào A và giữ các phiên đang hoạt động của A.
+A was recently recovered after losing MFA. B has organization administrator privileges. The requester wants to merge B into A and keep A's active sessions.
 
-Ngay cả khi cùng chủ thể, kế hoạch này có thể tạo ra đường truy cập yếu hơn tới quyền mạnh hơn. Cần áp dụng chính sách hậu recovery, quyền quản trị và phiên. Kết quả có thể là chặn, xét duyệt hoặc chỉ cho phép một phạm vi dữ liệu không chuyển đặc quyền; không có phép cộng quyền mặc định.
+Even with the same subject, this plan could create a weaker access path to stronger privileges. Post-recovery, administrative privilege, and session policies must be applied. The outcome may be blocked, routed for review, or allowed only for a data scope without transferring privileges; there is no default privilege union.
 
-### 17.4. Dữ liệu thuộc tổ chức khác
+### 17.4. Data belonging to another organization
 
-A là tài khoản cá nhân, B thuộc tenant doanh nghiệp. Người dùng kiểm soát cả hai nhưng muốn đưa toàn bộ tài nguyên chia sẻ của B sang A.
+A is a personal account and B belongs to an enterprise tenant. The user controls both but wants to move all of B's shared resources to A.
 
-Quyền kiểm soát tài khoản không đồng nghĩa quyền chuyển mọi tài nguyên. Cần tôn trọng phạm vi sở hữu, chia sẻ và phê duyệt của tổ chức. Nếu sản phẩm không hỗ trợ kế hoạch phù hợp, cặp hoặc phạm vi này là không đủ điều kiện.
+Account control does not equal the right to transfer all resources. Organizational ownership, sharing, and approval boundaries must be respected. If the product does not support a suitable plan, this pair or scope is ineligible.
 
-### 17.5. Source đang bị hạn chế vì lạm dụng
+### 17.5. Source restricted due to abuse
 
-A bị hạn chế và B hoạt động bình thường. Người yêu cầu muốn merge để tiếp tục dùng các chức năng đã bị chặn ở A.
+A is restricted while B operates normally. The requester wants to merge in order to continue using features blocked on A.
 
-Hệ thống phải xem xét tác động của biện pháp hạn chế đối với kết quả. Không xóa lịch sử hay khôi phục quyền bị chặn chỉ vì định danh đích khác đi. Nếu chưa giải quyết được trạng thái, merge không được dùng làm đường vòng.
+The system must consider the impact of the restriction on the outcome. Do not erase history or restore blocked capabilities merely because the target identifier changes. Until the state is resolved, merge must not be used as a workaround.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common design mistakes
 
-| Lỗi | Nguy cơ | Hướng kiểm soát |
+| Mistake | Risk | Control direction |
 |---|---|---|
-| Cùng email là tự hợp nhất | Nhầm chủ thể hoặc chiếm đoạt qua email | Xác minh thẩm quyền và quan hệ chủ thể riêng |
-| Chỉ xác thực target | Người giữ một tài khoản có thể lấy dữ liệu của tài khoản khác | Căn cứ hợp lệ cho cả source và target |
-| Gộp toàn bộ role và membership | Leo thang đặc quyền hoặc vượt tenant | Kế hoạch quyền rõ ràng, cấp quyền theo chính sách hiện tại |
-| Dùng proof recovery cho mọi thao tác | Một token vượt mục đích ban đầu | Ràng buộc proof với loại hành động và kế hoạch |
-| Giữ mọi phiên cũ sau merge | Người giữ phiên source nhận dữ liệu target | Đánh giá lại phiên và thu hồi theo phạm vi tác động |
-| Cho phép rồi mới tìm cách xử lý dữ liệu | Mất dữ liệu hoặc kết quả không nhất quán | Hoàn tất phân tích tương thích và xung đột trước |
-| Kế hoạch không có phiên bản | Consent và phê duyệt áp dụng nhầm nội dung | Digest, mốc phiên bản và kiểm tra lại trước thực thi |
-| Tự đổi actor lịch sử thành target | Mất khả năng điều tra | Giữ nguồn gốc và liên kết merge có kiểm soát |
-| Xét duyệt thủ công bỏ qua quyền sở hữu | Nhân viên trở thành đường chiếm đoạt | Chỉ cho ngoại lệ đúng thẩm quyền và điều kiện được phép |
-| Retry tạo merge lần hai | Chuyển dữ liệu trùng hoặc xung đột | Idempotency ràng buộc với lệnh và điều phối tài khoản |
+| Same email triggers automatic merge | Subject confusion or takeover via email | Verify authority and subject relationship separately |
+| Authenticating only the target | Holder of one account can take data from another | Valid basis for both source and target |
+| Unioning all roles and memberships | Privilege escalation or tenant boundary crossing | Explicit privilege plan; grant per current policy |
+| Using recovery proof for all operations | One token exceeds its original purpose | Bind proof to action type and plan |
+| Keeping all old sessions after merge | Source session holder receives target data | Re-evaluate sessions and revoke by impact scope |
+| Approving first, figuring out data handling later | Data loss or inconsistent state | Complete compatibility and conflict analysis beforehand |
+| Unversioned plans | Consent and approval apply to wrong content | Digest, version markers, and pre-execution re-check |
+| Replacing historical actor with target | Loss of investigative capability | Preserve origin and controlled merge link |
+| Manual review bypassing ownership | Staff become an attack vector for takeover | Allow exceptions only with proper authority and permitted conditions |
+| Retry triggers a second merge | Duplicate data transfer or conflicts | Idempotency bound to command and account coordination |
 
-Một cặp tài khoản đủ điều kiện hợp nhất khi có căn cứ cho cả hai phía, phạm vi dữ liệu và quyền được xác định, trạng thái bảo mật cho phép, và kế hoạch có thể được thực hiện nhất quán. Trong account recovery, merge cần duy trì mức bảo đảm đó đến thời điểm thực thi để việc lấy lại quyền truy cập không trở thành cách lấy thêm quyền đối với tài khoản khác.
+A pair of accounts is eligible to merge when there is a valid basis for both sides, data and privilege scope are defined, security state permits it, and the plan can be executed consistently. In account recovery, merge must maintain that assurance up to execution time so that regaining access does not become a way to gain unauthorized access to another account.

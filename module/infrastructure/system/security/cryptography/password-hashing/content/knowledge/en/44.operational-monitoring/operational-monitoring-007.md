@@ -1,139 +1,139 @@
-# Phát hiện tải bất thường
+# Detecting Anomalous Load
 
-Một hệ thống xác minh mật khẩu có thể bị quá tải ngay cả khi kẻ tấn công không đoán đúng mật khẩu nào. Mỗi lần đăng nhập thường phải đọc bản ghi tài khoản, áp dụng thuật toán băm mật khẩu có chủ đích tốn tài nguyên rồi mới so sánh kết quả. Khi số yêu cầu tăng đột ngột, phần xử lý băm có thể chiếm CPU, bộ nhớ và worker của dịch vụ xác thực.
+A password verification system can become overloaded even when an attacker never guesses a single password correctly. Each login typically has to read an account record, run an intentionally resource-intensive password hashing algorithm, and then compare the result. When request volume spikes suddenly, hashing can consume the authentication service's CPU, memory, and workers.
 
-Giám sát tốt giúp phát hiện sớm thay đổi này, phân biệt tấn công với lưu lượng hợp lệ hoặc lỗi cấu hình, rồi chọn biện pháp giảm tải mà vẫn giữ nguyên yêu cầu xác minh mật khẩu an toàn.
+Good monitoring detects these changes early, distinguishes attacks from legitimate traffic or misconfigurations, and guides load-shedding measures while keeping secure password verification intact.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao luồng đăng nhập có thể trở thành điểm nóng tài nguyên khi có nhiều lần xác minh mật khẩu.
-- Chọn các chỉ số cần theo dõi ở lớp HTTP, xác thực, thuật toán băm và hạ tầng.
-- Nhận biết dấu hiệu của credential stuffing, brute force trực tuyến, từ chối dịch vụ và lỗi cấu hình.
-- Thiết lập ngưỡng cảnh báo dựa trên đường cơ sở, tỷ lệ và độ trễ.
-- Điều tra một cảnh báo và giảm tải mà không vô hiệu hóa cơ chế băm mật khẩu.
+- Explain why the login flow can become a resource hotspot during heavy password verification volume.
+- Select metrics to monitor across HTTP, authentication, password hashing, and infrastructure layers.
+- Recognize signs of credential stuffing, online brute force, denial of service, and misconfigurations.
+- Set alert thresholds based on baselines, ratios, and latency.
+- Investigate an alert and shed load without disabling password hashing.
 
-## Vì sao xác minh mật khẩu tạo ra tải đáng kể?
+## Why Does Password Verification Create Significant Load?
 
-Khi người dùng đăng nhập, dịch vụ thường thực hiện các bước sau:
+When a user logs in, the service typically executes these steps:
 
-1. Nhận yêu cầu và áp dụng kiểm soát lưu lượng ban đầu.
-2. Tra cứu tài khoản và lấy chuỗi hash đã lưu cùng tham số thuật toán.
-3. Chạy thuật toán xác minh với mật khẩu người dùng vừa gửi.
-4. So sánh kết quả theo cách chống rò rỉ thông tin qua thời gian thực thi.
-5. Ghi nhận kết quả và tạo phiên nếu thông tin hợp lệ.
+1. Receive the request and apply initial traffic controls.
+2. Look up the account and retrieve the stored hash string along with algorithm parameters.
+3. Run the verification algorithm against the user-submitted password.
+4. Compare the result in a manner resistant to timing leaks.
+5. Record the outcome and create a session if credentials are valid.
 
-Thuật toán băm mật khẩu được thiết kế để mỗi lần xác minh tiêu tốn tài nguyên đủ lớn nhằm làm chậm việc thử nhiều mật khẩu. Argon2id và scrypt chủ động sử dụng bộ nhớ; bcrypt và PBKDF2 chủ yếu tạo chi phí tính toán CPU. Chi phí cao giúp chống dò đoán ngoại tuyến khi cơ sở dữ liệu hash bị lộ, nhưng cũng khiến endpoint đăng nhập cần được bảo vệ trước lưu lượng trực tuyến bất thường.
+Password hashing algorithms are designed so each verification consumes substantial resources to slow down password guessing. Argon2id and scrypt actively consume memory; bcrypt and PBKDF2 primarily impose CPU cost. High cost helps defend against offline guessing if a hash database is leaked, but it also means the login endpoint must be protected against abnormal online traffic.
 
-Ví dụ, nếu mỗi lần xác minh Argon2id cần khoảng 64 MiB bộ nhớ và dịch vụ cho phép 100 lần xác minh chạy đồng thời, riêng phần bộ nhớ làm việc của các phép xác minh có thể đạt xấp xỉ 6,25 GiB. Con số thực tế còn phụ thuộc cách triển khai, mức song song, runtime và bộ nhớ của các thành phần khác. Vì vậy, tăng số worker hoặc tăng mức đồng thời một cách thiếu kiểm soát có thể làm máy chủ hết bộ nhớ.
+For example, if each Argon2id verification requires roughly 64 MiB of memory and the service allows 100 concurrent verifications, the working memory for verifications alone can reach approximately 6.25 GiB. Actual usage also depends on implementation, parallelism, runtime, and memory used by other components. Therefore, raising worker counts or concurrency without limits can exhaust server memory.
 
-Cần phân biệt hai tình huống:
+Two scenarios must be distinguished:
 
-- **Dò đoán trực tuyến:** kẻ tấn công gửi nhiều yêu cầu đến dịch vụ đăng nhập. Các yêu cầu này tạo tải có thể quan sát qua request rate, thời gian xác minh và tài nguyên máy chủ.
-- **Dò đoán ngoại tuyến:** kẻ tấn công đã lấy được hash và thử đoán trên thiết bị của họ. Hoạt động này không tạo request đến dịch vụ xác thực, vì vậy dashboard đăng nhập không thể trực tiếp phát hiện tốc độ dò đoán ngoại tuyến.
+- **Online guessing:** an attacker sends many requests to the login service. These requests generate load observable via request rate, verification latency, and server resources.
+- **Offline guessing:** an attacker has already obtained the hashes and guesses passwords on their own hardware. This activity generates no requests to the authentication service, so login dashboards cannot directly detect offline guessing speed.
 
-Giám sát tải đăng nhập tập trung vào tình huống trực tuyến và sức khỏe của hệ thống. Việc bảo vệ dữ liệu hash bị đánh cắp vẫn cần kiểm soát quyền truy cập, phát hiện truy cập dữ liệu bất thường, quy trình ứng phó sự cố và chính sách hash phù hợp.
+Login load monitoring focuses on online scenarios and system health. Protecting stolen hash data still requires access controls, anomalous data-access detection, incident response procedures, and sound hashing policies.
 
-## Những kiểu tải bất thường thường gặp
+## Common Anomalous Load Patterns
 
-| Kiểu hoạt động | Dấu hiệu thường thấy | Điều cần xác minh |
+| Activity Pattern | Typical Signs | What to Verify |
 |---|---|---|
-| Credential stuffing | Nhiều tài khoản khác nhau, tỷ lệ đăng nhập thất bại cao, nguồn truy cập phân tán | Có nhiều tài khoản bị thử trong cùng khoảng thời gian không; có cụm IP, ASN, thiết bị hoặc mẫu request liên quan không |
-| Brute force trực tuyến | Một hoặc một nhóm nhỏ tài khoản nhận rất nhiều lần thử; đôi khi một nguồn gửi liên tục | Tần suất thử trên từng tài khoản và từng nguồn; có dấu hiệu phân tán để né giới hạn không |
-| Từ chối dịch vụ nhắm vào đăng nhập | Request rate hoặc số phép xác minh đồng thời tăng mạnh; CPU, bộ nhớ, hàng đợi và độ trễ xấu đi | Tải có tập trung ở endpoint xác minh mật khẩu không; request có bị chặn trước khi chạy hash không |
-| Thay đổi cấu hình hash ngoài dự kiến | Lưu lượng không đổi nhưng thời gian xác minh, CPU hoặc bộ nhớ tăng sau một lần triển khai | Thuật toán, phiên bản profile, memory cost, time cost hoặc số worker có vừa thay đổi không |
-| Đợt nâng cấp hash | Số phép rehash tăng sau khi người dùng đăng nhập; tải tăng trong giai đoạn chuyển đổi | Có thay đổi chính sách hash hoặc lượng lớn tài khoản dùng profile cũ không |
-| Lưu lượng hợp lệ tăng | Request rate và số lần đăng nhập thành công cùng tăng; mẫu người dùng và nguồn truy cập phù hợp hoạt động kinh doanh | Có chiến dịch, đợt mở bán, ngày đầu tuần, kỳ nhập học hoặc thay đổi sản phẩm giải thích được mức tăng không |
-| Sự cố phụ thuộc | Request đăng nhập tăng độ trễ nhưng thời gian chạy hash ổn định | Cơ sở dữ liệu, dịch vụ định danh, bộ nhớ đệm, DNS hoặc dịch vụ rate limit có đang chậm không |
+| Credential stuffing | Many distinct accounts, high login failure rate, distributed traffic sources | Are many accounts targeted in the same window; are there correlated IP clusters, ASNs, devices, or request patterns |
+| Online brute force | One or a small group of accounts receives many attempts; sometimes sent continuously from one source | Attempt rate per account and per source; signs of distribution to evade limits |
+| Denial of service targeting login | Request rate or concurrent verifications spike sharply; CPU, memory, queues, and latency degrade | Is load concentrated on the password verification endpoint; are requests blocked before running the hash |
+| Unexpected hash configuration change | Traffic is steady while verify duration, CPU, or memory rises after a deployment | Did algorithm, profile version, memory cost, time cost, or worker count just change |
+| Hash upgrade wave | Rehashes rise as users log in; load rises during migration | Was there a hash policy change or a large pool of accounts on legacy profiles |
+| Legitimate traffic surge | Both request rate and successful logins rise; user patterns and sources align with business activity | Does a campaign, launch, Monday morning peak, school term, or product change explain the increase |
+| Dependency issue | Login request latency rises while hash execution time stays stable | Are the database, identity service, cache, DNS, or rate-limit service running slowly |
 
-Không kết luận có tấn công chỉ từ một chỉ số. Tỷ lệ thất bại cao có thể do người dùng nhập sai mật khẩu, nhà cung cấp SSO gặp lỗi hoặc một bản phát hành làm hỏng luồng đăng nhập. Ngược lại, credential stuffing phân tán có thể giữ request rate ở mức vừa phải trên từng máy chủ nhưng vẫn tạo tổng tải lớn trên toàn hệ thống.
+Do not conclude an attack from a single metric. High failure rates can come from users mistyping passwords, an SSO provider outage, or a release breaking the login flow. Conversely, distributed credential stuffing may keep per-server request rates moderate while creating heavy total load across the fleet.
 
-## Xây dựng bộ chỉ số giám sát
+## Building a Monitoring Metric Suite
 
-Một dashboard hữu ích cần cho thấy được mối liên hệ giữa lưu lượng đầu vào, công việc xác minh mật khẩu và tài nguyên tiêu thụ. Nên đo ở nhiều lớp để biết tải tăng ở đâu.
+A useful dashboard should show the relationship between incoming traffic, password verification work, and resource consumption. Measure across multiple layers to pinpoint where load is growing.
 
-### Lưu lượng và kết quả đăng nhập
+### Login Traffic and Outcomes
 
-Theo dõi tối thiểu:
+Monitor at minimum:
 
-- Tổng số yêu cầu đăng nhập theo phút hoặc giây.
-- Số lần đăng nhập thành công và thất bại.
-- Số yêu cầu bị rate limit, từ chối hoặc lỗi trước khi xác minh.
-- Tỷ lệ thất bại trên tổng số lần xác minh thực sự được xử lý.
-- Số tài khoản phân biệt và số nhóm nguồn truy cập phân biệt trong một cửa sổ thời gian.
+- Total login requests per minute or second.
+- Successful and failed login counts.
+- Requests rate-limited, rejected, or errored before verification.
+- Failure ratio over verifications actually processed.
+- Distinct accounts and distinct source groups within a time window.
 
-Cần định nghĩa rõ thời điểm ghi nhận từng bộ đếm. Ví dụ, một request bị chặn ở gateway không nên bị tính là một lần hash verification. Một request đi đến bước xác minh nhưng mật khẩu sai vẫn phải được tính là một phép xác minh thất bại. Định nghĩa nhất quán giúp so sánh lưu lượng giữa gateway, ứng dụng và worker hash.
+Define clearly when each counter is recorded. For instance, a request blocked at the gateway must not be counted as a hash verification. A request reaching verification with the wrong password must still be counted as a failed verification. Consistent definitions enable comparing traffic across the gateway, application, and hash workers.
 
-### Chi phí của thuật toán băm
+### Hashing Cost
 
-Đo riêng công việc băm mật khẩu để không nhầm nó với độ trễ của toàn bộ endpoint:
+Measure password hashing work separately so it is not confused with overall endpoint latency:
 
-- Thời gian xác minh mật khẩu, nên dùng histogram để tính p50, p95 và p99.
-- Số phép xác minh đang chạy đồng thời.
-- Số phép tạo hash mới và số phép rehash.
-- Tỷ lệ phép xác minh theo thuật toán hoặc profile cấu hình đã được cho phép.
-- Số lỗi như timeout, hết bộ nhớ hoặc worker bị hủy khi xử lý hash.
+- Password verification duration, preferably using histograms to calculate p50, p95, and p99.
+- Currently running concurrent verifications.
+- New hash creations and rehashes.
+- Share of verifications by allowlisted algorithm or configuration profile.
+- Errors such as timeouts, out-of-memory errors, or killed workers during hashing.
 
-Có thể dùng tên metric minh họa sau:
+Illustrative metric names:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| auth_login_attempts_total | Counter | Số request đăng nhập theo kết quả đã chuẩn hóa |
-| password_verify_duration_seconds | Histogram | Thời gian thực hiện một phép xác minh mật khẩu |
-| password_hash_operations_total | Counter | Số thao tác verify, create hoặc rehash |
-| password_verifier_inflight | Gauge | Số phép xác minh đang chạy đồng thời |
-| auth_rate_limited_total | Counter | Số request bị giới hạn theo phạm vi nguồn, tài khoản hoặc toàn cục |
-| auth_queue_depth | Gauge | Số request đang chờ được xử lý |
-| auth_login_errors_total | Counter | Số lỗi của luồng đăng nhập, phân loại theo nhóm lỗi ổn định |
+| `auth_login_attempts_total` | Counter | Login requests by standardized outcome |
+| `password_verify_duration_seconds` | Histogram | Execution time of a single password verification |
+| `password_hash_operations_total` | Counter | Counts of verify, create, or rehash operations |
+| `password_verifier_inflight` | Gauge | Currently running concurrent verifications |
+| `auth_rate_limited_total` | Counter | Requests limited by source, account, or global scope |
+| `auth_queue_depth` | Gauge | Requests waiting to be processed |
+| `auth_login_errors_total` | Counter | Login flow errors classified by stable error group |
 
-Tên metric có thể khác tùy hệ thống. Điều quan trọng là giữ định nghĩa và nhãn nhất quán giữa các phiên bản triển khai.
+Metric names may vary by system. What matters is keeping definitions and labels consistent across deployments.
 
-### Tài nguyên và phụ thuộc
+### Resources and Dependencies
 
-Theo dõi thêm:
+Also monitor:
 
-- CPU sử dụng, mức bão hòa CPU và thời gian chờ CPU.
-- Bộ nhớ đang dùng, bộ nhớ khả dụng, garbage collection nếu runtime có sử dụng, số lần OOM kill và restart.
-- Số worker đang hoạt động, số worker chờ và độ sâu hàng đợi.
-- Độ trễ truy vấn cơ sở dữ liệu tài khoản và tỷ lệ lỗi kết nối.
-- Độ trễ của rate limiter, cache, dịch vụ SSO hoặc nhà cung cấp định danh.
-- Tỷ lệ lỗi HTTP 429, 5xx và timeout trên endpoint đăng nhập.
+- CPU utilization, CPU saturation, and CPU wait/throttling time.
+- Memory in use, available memory, garbage collection if applicable, OOM kills, and restarts.
+- Active workers, waiting workers, and queue depth.
+- Account database query latency and connection error rates.
+- Latency of rate limiters, caches, SSO services, or identity providers.
+- HTTP 429, 5xx, and timeout rates on login endpoints.
 
-Nếu thời gian verify tăng cùng CPU hoặc bộ nhớ, cần điều tra nhánh băm mật khẩu. Nếu thời gian verify ổn định nhưng độ trễ endpoint tăng, hãy kiểm tra các bước khác như database hoặc dịch vụ định danh.
+If verify duration rises alongside CPU or memory, investigate the password hashing path. If verify duration stays stable while endpoint latency rises, inspect other steps such as the database or identity provider.
 
-### Log và dữ liệu phục vụ điều tra
+### Logs and Investigative Data
 
-Một sự kiện đăng nhập có thể ghi nhận thời điểm, request ID, endpoint, kết quả chuẩn hóa, thời gian xử lý, quyết định rate limit, phiên bản profile hash và mã định danh tài khoản đã được giả danh hóa. Dữ liệu nguồn mạng hoặc thiết bị chỉ nên được lưu và truy cập theo chính sách bảo mật, quyền riêng tư và thời hạn lưu trữ của tổ chức.
+A login event can record timestamp, request ID, endpoint, standardized outcome, processing duration, rate-limit decision, hash profile version, and a pseudonymized account identifier. Network source or device data should be stored and accessed strictly according to organizational security, privacy, and retention policies.
 
-Không ghi mật khẩu, chuỗi hash đầy đủ, salt, token phiên, cookie xác thực hoặc nội dung bí mật vào log. Không dùng email, username, IP hay request ID có độ phân biệt cao làm nhãn metric không giới hạn trong Prometheus; việc này có thể làm tăng cardinality và khiến chính hệ thống giám sát quá tải. Hãy dùng metric tổng hợp với tập nhãn hữu hạn, còn phân tích theo tài khoản hoặc nguồn cụ thể nên thực hiện trong hệ thống log hoặc công cụ phát hiện chuyên dụng có kiểm soát truy cập.
+Never log passwords, full hash strings, salts, session tokens, authentication cookies, or secret contents. Never use high-cardinality values like email, username, IP, or request ID as unbounded Prometheus metric labels; doing so inflates cardinality and can overload the monitoring system itself. Use aggregated metrics with finite label sets, and perform per-account or per-source analysis in access-controlled log systems or specialized detection tools.
 
-Nếu cần liên kết nhiều sự kiện của cùng một tài khoản, có thể dùng mã giả danh tạo bằng HMAC với khóa được bảo vệ. Hash thông thường của email hoặc username không đủ để ẩn danh vì các giá trị phổ biến có thể bị dò ngược bằng từ điển.
+If events for the same account must be correlated, use a pseudonym created with HMAC and a protected key. Plain hashes of emails or usernames do not adequately anonymize because common values can be reversed via dictionary lookups.
 
-## Thiết lập đường cơ sở và cảnh báo
+## Establishing Baselines and Alerts
 
-Không có một ngưỡng request rate phù hợp cho mọi hệ thống. Một dịch vụ nội bộ có vài chục người dùng có đường cơ sở rất khác một nền tảng có hàng triệu tài khoản. Hãy xây dựng đường cơ sở từ dữ liệu vận hành bình thường, tách theo khung giờ, ngày trong tuần, khu vực triển khai và nhóm sản phẩm nếu các nhóm đó có hành vi khác nhau.
+No single request-rate threshold fits every system. An internal service with a few dozen users has a completely different baseline from a platform with millions of accounts. Build baselines from normal operational data, split by time of day, day of week, deployment region, and product tier if those groups behave differently.
 
-Các phép so sánh hữu ích gồm:
+Useful comparisons include:
 
-- Lưu lượng hiện tại so với trung vị hoặc phân vị cao của cùng khung giờ trong các tuần trước.
-- Tỷ lệ thất bại hiện tại so với đường cơ sở.
-- Số tài khoản hoặc nhóm nguồn phân biệt trong cùng cửa sổ thời gian.
-- p95 và p99 của thời gian verify so với SLO.
-- Mức sử dụng CPU, bộ nhớ, worker và hàng đợi.
-- Tỷ lệ thành công trước và sau khi lưu lượng tăng.
+- Current traffic versus the median or high percentiles for the same time slot in prior weeks.
+- Current failure rate versus baseline.
+- Distinct accounts or source groups within the same window.
+- Verify latency p95 and p99 versus SLO.
+- CPU, memory, worker, and queue utilization.
+- Success rate before and after traffic increases.
 
-Nên dùng cửa sổ ngắn để phát hiện burst và cửa sổ dài hơn để xác định tình trạng kéo dài. Một cảnh báo tốt thường kết hợp nhiều điều kiện, chẳng hạn request rate cao hơn nhiều lần đường cơ sở, tỷ lệ thất bại tăng mạnh và CPU hoặc độ trễ verify tiến gần giới hạn. Các tỷ lệ như 80% thất bại hoặc mức tăng gấp ba chỉ là ví dụ ban đầu; phải điều chỉnh bằng dữ liệu thật và kiểm tra false positive.
+Use short windows to detect bursts and longer windows to confirm sustained conditions. A good alert typically combines multiple conditions—such as request rate several times baseline, sharply elevated failure rate, and CPU or verify latency approaching limits. Figures like 80% failure rate or a 3x jump are only starting examples; tune them with real data and check for false positives.
 
-Ví dụ truy vấn Prometheus dưới đây giả định hệ thống đã phát hành các metric có tên như trong bảng. Đây là mẫu để điều chỉnh theo cách đặt tên và nhãn thực tế.
+The Prometheus query examples below assume the system exports the metrics shown in the table. Adapt them to actual naming and labels.
 
-Tốc độ request đăng nhập trong năm phút:
+Login request rate over five minutes:
 
 ~~~promql
 sum(rate(auth_login_attempts_total[5m]))
 ~~~
 
-Tỷ lệ xác minh thất bại trong số request đã đi đến bước xác minh:
+Failed verification ratio among requests reaching verification:
 
 ~~~promql
 sum(rate(auth_login_attempts_total{result="failure"}[5m]))
@@ -144,7 +144,7 @@ clamp_min(
 )
 ~~~
 
-Phân vị 95 của thời gian xác minh mật khẩu:
+95th percentile of password verification duration:
 
 ~~~promql
 histogram_quantile(
@@ -155,7 +155,7 @@ histogram_quantile(
 )
 ~~~
 
-Tốc độ thao tác băm theo loại thao tác:
+Hashing operation rate by operation type:
 
 ~~~promql
 sum by (operation) (
@@ -163,154 +163,152 @@ sum by (operation) (
 )
 ~~~
 
-Khi thiết kế cảnh báo, hãy phân biệt request bị chặn trước xác minh với request đã chạy thuật toán hash. Nếu trộn hai loại vào cùng mẫu số, tỷ lệ thất bại có thể bị hiểu sai. Cũng cần kiểm tra trường hợp không có request trong cửa sổ đo để tránh phép chia cho 0.
+When designing alerts, separate requests blocked before verification from requests that executed the hashing algorithm. Mixing both into the same denominator distorts the failure rate. Also guard against windows with zero requests to avoid division by zero.
 
-Một cảnh báo có thể được nâng mức khi đồng thời có các dấu hiệu sau:
+An alert can be escalated when these signals appear together:
 
-1. Request rate cao bất thường so với đường cơ sở.
-2. Tỷ lệ thất bại hoặc số lần thử trên mỗi tài khoản tăng rõ rệt.
-3. p95 verify, CPU, bộ nhớ hoặc hàng đợi xấu đi.
-4. Mẫu nguồn truy cập hoặc phân bố tài khoản khác đáng kể so với hoạt động bình thường.
+1. Abnormally high request rate compared to baseline.
+2. Marked increase in failure ratio or attempts per account.
+3. Degrading verify p95, CPU, memory, or queues.
+4. Source patterns or account distributions differing substantially from normal activity.
 
-Cảnh báo nên chứa liên kết đến dashboard, khoảng thời gian, cụm dịch vụ bị ảnh hưởng và các chỉ số đã kích hoạt. Tránh tạo một cảnh báo riêng cho mỗi tài khoản hoặc IP vì có thể tạo ra hàng nghìn thông báo trong một đợt tấn công.
+Alerts should link to dashboards, specify the time range, affected service cluster, and triggering metrics. Avoid firing separate alerts per account or IP, which can generate thousands of notifications during an attack.
 
-## Quy trình điều tra khi tải tăng đột ngột
+## Investigation Procedure During a Sudden Load Spike
 
-### 1. Xác nhận phạm vi và tác động
+### 1. Confirm Scope and Impact
 
-Kiểm tra cảnh báo có đang xảy ra trên một instance, một vùng hay toàn bộ dịch vụ. So sánh request rate, tỷ lệ thành công, p95/p99, CPU, bộ nhớ, số worker và hàng đợi. Xác định người dùng có bị timeout hoặc không thể đăng nhập hay chưa.
+Check whether the alert affects one instance, one region, or the entire service. Compare request rate, success rate, p95/p99, CPU, memory, active workers, and queues. Determine whether users are experiencing timeouts or unable to log in.
 
-Nếu chỉ một instance bất thường, hãy kiểm tra tình trạng máy đó, phân phối tải và sự kiện triển khai cục bộ. Nếu tất cả instance cùng tăng tải, hãy xem xét lưu lượng đầu vào, thay đổi cấu hình dùng chung hoặc sự cố ở dịch vụ phụ thuộc.
+If only one instance is abnormal, inspect that host's health, load balancing, and local deployment events. If all instances show rising load, examine incoming traffic, shared configuration changes, or dependency outages.
 
-### 2. Xác định tải nằm ở bước nào
+### 2. Identify Which Step Carries the Load
 
-So sánh thời gian tra cứu tài khoản, thời gian verify hash và thời gian còn lại của request. Nếu verify chiếm phần lớn độ trễ, xem số phép xác minh đồng thời, loại thuật toán và profile đang dùng. Nếu verify ổn định nhưng request chậm, kiểm tra database, SSO, cache và rate limiter.
+Compare account lookup time, hash verify time, and remaining request processing time. If verify dominates latency, check concurrent verifications, algorithm types, and active profiles. If verify is stable while requests are slow, inspect the database, SSO, cache, and rate limiter.
 
-Không suy ra thuật toán băm bị chậm chỉ từ CPU tổng thể. Các worker khác, tác vụ nền hoặc một phụ thuộc bị lỗi cũng có thể làm CPU tăng.
+Do not infer that hashing is slow from overall CPU alone. Other workers, background jobs, or a failing dependency can also spike CPU.
 
-### 3. Phân tích mẫu request
+### 3. Analyze Request Patterns
 
-Trong hệ thống log có kiểm soát truy cập, xem xét:
+In an access-controlled log system, check:
 
-- Một tài khoản có nhận nhiều lần thử trong thời gian ngắn không?
-- Nhiều tài khoản có bị thử từ cùng một nhóm nguồn không?
-- Có nhiều nguồn khác nhau cùng thử trên một nhóm tài khoản không?
-- User agent, mẫu thiết bị, vùng địa lý hoặc thời điểm có bất thường không?
-- Tỷ lệ thành công có thay đổi theo nhóm nguồn hoặc nhóm tài khoản không?
+- Is a single account receiving many attempts in a short period?
+- Are many accounts being tried from the same source group?
+- Are many different sources hitting a set of accounts?
+- Are user agents, device patterns, geographies, or timing abnormal?
+- Does the success rate shift by source group or account group?
 
-Credential stuffing thường tạo ra nhiều lần thử trên nhiều tài khoản và có thể phân tán qua nhiều nguồn. Brute force có thể tập trung vào một tài khoản hoặc một số ít tài khoản. Tuy nhiên, các mẫu này chỉ là tín hiệu điều tra; không nên tự động quy kết người dùng hợp lệ là kẻ tấn công dựa trên một thuộc tính đơn lẻ.
+Credential stuffing typically produces many attempts across many accounts and may be distributed across many sources. Brute force may focus on one or a few accounts. However, these patterns are investigative signals; do not automatically label legitimate users as attackers based on a single attribute.
 
-### 4. Đối chiếu với thay đổi gần đây
+### 4. Correlate with Recent Changes
 
-Kiểm tra thời điểm triển khai, thay đổi cấu hình hash, thay đổi số worker, cập nhật rate limit và các chiến dịch sản phẩm. Nếu lưu lượng không tăng nhưng p95 verify tăng ngay sau khi phát hành, hãy kiểm tra profile hash và môi trường thực thi.
+Check deployment timestamps, hash config changes, worker count changes, rate-limit updates, and product campaigns. If traffic did not increase yet verify p95 jumped right after a release, inspect hash profiles and runtime environments.
 
-Với chuỗi hash theo định dạng PHC, ứng dụng có thể đọc thuật toán và tham số đã lưu để chọn đúng quy trình xác minh. Khi giám sát, chỉ nên phát hành nhãn profile hoặc phiên bản cấu hình nằm trong danh sách cho phép. Không đưa toàn bộ chuỗi hash vào metric hoặc log.
+With PHC-formatted hash strings, applications can read the stored algorithm and parameters to select the right verification routine. For monitoring, emit only allowlisted profile labels or config versions. Never put full hash strings into metrics or logs.
 
-### 5. Phân loại nguyên nhân và ghi nhận bằng chứng
+### 5. Classify Root Cause and Document Evidence
 
-Ghi lại thời điểm bắt đầu, dịch vụ bị ảnh hưởng, metric liên quan, phiên bản triển khai, mẫu request đã được làm sạch và quyết định ứng phó. Phân loại sơ bộ thành tấn công trực tuyến, lưu lượng hợp lệ, lỗi cấu hình, sự cố phụ thuộc hoặc chưa xác định. Nếu chưa đủ bằng chứng, giữ trạng thái chưa xác định và tiếp tục thu thập dữ liệu.
+Record start time, affected services, relevant metrics, deployment version, sanitized request samples, and response decisions. Provisionally classify as online attack, legitimate traffic, misconfiguration, dependency incident, or undetermined. If evidence is insufficient, keep status undetermined and continue gathering data.
 
-## Giảm tải mà vẫn bảo vệ xác minh mật khẩu
+## Shedding Load While Protecting Password Verification
 
-Khi đã xác nhận tải bất thường, biện pháp ứng phó cần giảm số request đi đến phép xác minh đắt đỏ và giữ cho tài nguyên có giới hạn.
+Once anomalous load is confirmed, mitigations must reduce requests reaching expensive verification while keeping resources bounded.
 
-### Áp dụng giới hạn ở nhiều lớp
+### Apply Layered Limits
 
-Có thể kết hợp:
+You can combine:
 
-- Giới hạn tốc độ tổng thể tại gateway để bảo vệ dịch vụ.
-- Giới hạn theo nguồn hoặc nhóm mạng để giảm burst từ một nguồn.
-- Giới hạn theo tài khoản để giảm số lần thử nhắm vào một danh tính.
-- Giới hạn số phép verify đồng thời để bảo vệ bộ nhớ và CPU.
-- Challenge bổ sung hoặc xác thực đa yếu tố khi tín hiệu rủi ro tăng.
+- Overall rate limits at the gateway to protect the service.
+- Per-source or network-group limits to curb bursts from one origin.
+- Per-account limits to reduce attempts targeting a single identity.
+- Concurrency limits on verifications to protect memory and CPU.
+- Additional challenges or multi-factor authentication when risk signals rise.
 
-Giới hạn chỉ theo IP có thể bị né bằng botnet hoặc proxy phân tán. Giới hạn cứng theo tài khoản có thể bị lợi dụng để khóa người dùng hợp lệ bằng cách liên tục gửi mật khẩu sai. Nên dùng kết hợp nhiều tín hiệu, tăng độ trễ hoặc yêu cầu challenge theo rủi ro và có cơ chế khôi phục phù hợp.
+IP-only limits can be bypassed by botnets or distributed proxies. Hard per-account lockouts can be abused to lock out legitimate users by repeatedly sending wrong passwords. Combine multiple signals, apply progressive delays or risk-based challenges, and provide proper recovery flows.
 
-Rate limit cần được áp dụng trước khi chạy phép hash tốn tài nguyên, nhưng thông báo cho người dùng vẫn phải tránh tiết lộ tài khoản có tồn tại hay không. Nếu hệ thống dùng phép hash giả để giảm rò rỉ thời gian cho tài khoản không tồn tại, hãy tính cả chi phí của phép hash giả vào ngân sách tài nguyên và bảo vệ luồng này bằng giới hạn phù hợp.
+Rate limits should apply before expensive hashing runs, while user-facing messages still avoid disclosing whether an account exists. If the system uses dummy hashes to reduce timing leaks on non-existent accounts, include dummy hash costs in the resource budget and protect that path with appropriate limits.
 
-### Giới hạn đồng thời và hàng đợi
+### Concurrency Limits and Queues
 
-Đặt giới hạn số phép xác minh chạy đồng thời dựa trên benchmark và ngân sách bộ nhớ thực tế. Ví dụ, nếu một phép verify có thể cần 64 MiB, không nên cho phép hàng trăm phép chạy đồng thời trên một container chỉ có vài GiB bộ nhớ khả dụng. Chừa dung lượng cho runtime, database client, cache và các request khác.
+Set concurrent verification caps based on benchmarks and real memory budgets. For instance, if one verification can require 64 MiB, do not allow hundreds to run concurrently inside a container with only a few GiB of available memory. Reserve headroom for runtime, database clients, caches, and other requests.
 
-Hàng đợi cần có giới hạn kích thước và thời gian chờ. Khi đã đầy, trả phản hồi tạm thời phù hợp như 429 hoặc 503 kèm Retry-After nếu kiến trúc hỗ trợ. Một hàng đợi vô hạn chỉ chuyển tình trạng quá tải thành độ trễ rất dài và có thể làm hệ thống sụp đổ muộn hơn.
+Queues must have bounded size and wait timeouts. When full, return appropriate temporary responses such as 429 or 503 with `Retry-After` if supported by the architecture. An unbounded queue merely converts overload into extreme latency and can crash the system later.
 
-### Bảo vệ cấu hình hash
+### Protect Hash Configuration
 
-Không hạ thấp tham số Argon2id, bcrypt, scrypt hoặc PBKDF2 trên toàn hệ thống chỉ để làm giảm CPU trong một sự cố. Việc đó làm giảm chi phí của mỗi lần đoán mật khẩu nếu hash bị đánh cắp. Trước hết hãy kiểm soát lưu lượng, giới hạn đồng thời, xử lý hàng đợi và mở rộng năng lực đã được kiểm chứng.
+Do not lower Argon2id, bcrypt, scrypt, or PBKDF2 parameters system-wide just to cut CPU during an incident. Doing so reduces the cost of offline password guessing if hashes are stolen. First control traffic, limit concurrency, manage queues, and scale verified capacity.
 
-Nếu phát hiện cấu hình mới làm chi phí verify tăng ngoài dự kiến, xác minh thay đổi và khôi phục về profile đã được phê duyệt theo quy trình vận hành. Mọi thay đổi tham số phải được benchmark, thử tải, triển khai có kiểm soát và theo dõi sau phát hành.
+If a new configuration unexpectedly raises verify cost, confirm the change and roll back to the approved profile per operational procedures. Every parameter change must be benchmarked, load-tested, rolled out under control, and monitored post-release.
 
-Nếu hệ thống đang nâng cấp hash khi người dùng đăng nhập, hãy theo dõi riêng số phép rehash và tốc độ chuyển đổi. Tránh tạo một đợt rehash nền không giới hạn làm tranh chấp tài nguyên với đăng nhập bình thường. Có thể giới hạn tốc độ tác vụ nền và ưu tiên request xác thực tương tác trong ngân sách tài nguyên đã định.
+If the system upgrades hashes upon user login, track rehash counts and conversion rates separately. Avoid unbounded background rehash bursts that contend with normal logins for resources. Rate-limit background tasks and prioritize interactive authentication requests within the allocated resource budget.
 
-### Duy trì hành vi xác thực an toàn
+### Maintain Safe Authentication Behavior
 
-Trong sự cố quá tải, không bỏ qua bước verify, không coi lỗi timeout là đăng nhập thành công và không fail open cho endpoint xác thực. Nếu không thể xử lý an toàn, hãy từ chối tạm thời hoặc yêu cầu thử lại sau. Duy trì phản hồi lỗi chung để tránh tiết lộ tài khoản hợp lệ, đồng thời ghi nhận đủ thông tin vận hành để điều tra.
+During overload incidents, never skip verification, never treat timeouts as successful logins, and never fail open on authentication endpoints. If requests cannot be processed safely, reject temporarily or ask users to retry later. Maintain generic error responses to avoid leaking valid accounts while logging enough operational details for investigation.
 
-## Ví dụ điều tra: lưu lượng đăng nhập tăng gấp nhiều lần
+## Investigation Example: Multi-Fold Login Traffic Surge
 
-Giả sử đường cơ sở của dịch vụ là 40 request đăng nhập mỗi giây, khoảng 20% thất bại, p95 verify là 120 ms, CPU ở mức 45% và bộ nhớ ở mức 55%.
+Suppose a service's baseline is 40 login requests/second, roughly 20% failure rate, 120 ms p95 verify latency, 45% CPU, and 55% memory.
 
-Trong một khoảng thời gian ngắn, dashboard ghi nhận:
+Within a short period, the dashboard reports:
 
-- Lưu lượng tăng lên 300 request mỗi giây.
-- 94% lần xác minh thất bại.
-- Nhiều tài khoản khác nhau bị thử trong cùng cửa sổ thời gian.
-- Nguồn truy cập phân tán qua nhiều nhóm mạng.
-- p95 verify tăng lên 350 ms, CPU gần bão hòa và bộ nhớ tăng nhanh.
-- Tỷ lệ đăng nhập thành công không tăng tương ứng.
+- Traffic jumps to 300 requests/second.
+- 94% of verifications fail.
+- Many distinct accounts are targeted in the same time window.
+- Traffic sources are distributed across many network groups.
+- Verify p95 rises to 350 ms, CPU approaches saturation, and memory climbs rapidly.
+- Successful logins do not increase proportionally.
 
-Tổ hợp tín hiệu này phù hợp với khả năng credential stuffing hoặc một đợt thử mật khẩu tự động. Nhóm vận hành cần kiểm tra mẫu tài khoản, nguồn truy cập, quyết định rate limit và phân bố tải giữa các instance. Nếu xác nhận request đã đi đến bước verify với tần suất lớn, áp dụng giới hạn ở gateway và theo tài khoản, giới hạn số verify đồng thời, rồi theo dõi xem hàng đợi và p95 có giảm hay không.
+This combination of signals matches potential credential stuffing or automated password guessing. Operations should inspect account patterns, traffic sources, rate-limit decisions, and load distribution across instances. If confirmed that requests are reaching verification at high rates, enforce gateway and per-account limits, cap concurrent verifications, and verify whether queues and p95 drop.
 
-Một tình huống khác có biểu hiện gần giống nhưng nguyên nhân khác: request rate giữ nguyên, tỷ lệ thành công không đổi, nhưng p95 verify và bộ nhớ tăng ngay sau khi triển khai. Khi đó, cần ưu tiên kiểm tra tham số hash, số worker và giới hạn đồng thời. Tăng rate limit trong trường hợp này có thể làm người dùng bị chặn mà không giải quyết được nguyên nhân cấu hình.
+Another scenario has similar symptoms but a different root cause: request rate stays flat and success rate stays unchanged, yet verify p95 and memory rise immediately after a deployment. In that case, prioritize checking hash parameters, worker counts, and concurrency limits. Tightening rate limits here could block legitimate users without fixing the configuration cause.
 
-Hai ví dụ cho thấy cần đọc đồng thời lưu lượng, kết quả, thời gian verify và tài nguyên. Một metric đơn lẻ hiếm khi đủ để xác định nguyên nhân.
+Both examples show why traffic, outcomes, verify latency, and resources must be read together. A single metric rarely suffices to determine root cause.
 
-## Chuẩn bị trước để phản ứng nhanh
+## Preparing Ahead for Rapid Response
 
-Trước khi có sự cố, đội vận hành nên:
+Before an incident occurs, operations teams should:
 
-1. Định nghĩa SLO cho độ trễ đăng nhập và tỷ lệ lỗi, bao gồm p95 hoặc p99 phù hợp với trải nghiệm người dùng.
-2. Benchmark từng profile hash trên đúng loại máy, container limit và runtime dự kiến triển khai.
-3. Thử tải với các mức đồng thời khác nhau để xác định giới hạn CPU, bộ nhớ và worker an toàn.
-4. Đặt giới hạn cho hàng đợi, số phép verify đồng thời và tốc độ rehash nền.
-5. Xây dashboard nối request rate, tỷ lệ thành công/thất bại, thời gian verify, tài nguyên và phụ thuộc.
-6. Kiểm tra cảnh báo bằng dữ liệu lịch sử hoặc thử tải có kiểm soát để giảm cảnh báo giả.
-7. Diễn tập quy trình giảm tải, khôi phục cấu hình và thông báo cho bộ phận hỗ trợ.
-8. Rà soát quyền truy cập log, dữ liệu giả danh hóa và thời hạn lưu trữ.
+1. Define SLOs for login latency and error rates, including p95 or p99 aligned with user experience.
+2. Benchmark every hash profile on the exact machine type, container limits, and target runtime.
+3. Load-test at varying concurrency levels to determine safe CPU, memory, and worker bounds.
+4. Set caps for queues, concurrent verifications, and background rehash rates.
+5. Build dashboards linking request rate, success/failure ratios, verify duration, resources, and dependencies.
+6. Test alerts using historical data or controlled load tests to reduce false positives.
+7. Rehearse load-shedding, config rollback, and support communication procedures.
+8. Review log access permissions, pseudonymized data, and retention periods.
 
-Mỗi thay đổi thuật toán hoặc tham số hash cần có phiên bản cấu hình được quản lý. Dashboard nên cho thấy phiên bản đang hoạt động và số thao tác theo profile để đội vận hành liên hệ được một thay đổi cấu hình với biến động tài nguyên.
+Every hash algorithm or parameter change needs a managed configuration version. Dashboards should show active versions and operation counts by profile so operations can correlate configuration changes with resource shifts.
 
-## Danh sách kiểm tra khi nhận cảnh báo
+## Alert Response Checklist
 
-- [ ] Xác định thời điểm bắt đầu, phạm vi instance và người dùng bị ảnh hưởng.
-- [ ] So sánh request rate, tỷ lệ thất bại và số tài khoản phân biệt với đường cơ sở.
-- [ ] Kiểm tra p95/p99 verify, số phép verify đồng thời, CPU, bộ nhớ và hàng đợi.
-- [ ] Phân biệt thời gian chạy hash với thời gian database và dịch vụ phụ thuộc.
-- [ ] Kiểm tra mẫu nguồn truy cập, tài khoản và thay đổi triển khai gần thời điểm cảnh báo.
-- [ ] Áp dụng giới hạn lưu lượng và giới hạn đồng thời theo chính sách đã phê duyệt.
-- [ ] Theo dõi tác động đến đăng nhập hợp lệ và điều chỉnh biện pháp giảm tải.
-- [ ] Lưu bằng chứng đã làm sạch, ghi nhận quyết định và cập nhật kết quả sự cố.
+- [ ] Determine start time, affected instances, and impacted users.
+- [ ] Compare request rate, failure rate, and distinct account counts against baseline.
+- [ ] Check verify p95/p99, concurrent verifications, CPU, memory, and queues.
+- [ ] Separate hash execution time from database and dependency latency.
+- [ ] Inspect source patterns, account patterns, and recent deployments near alert onset.
+- [ ] Apply rate limits and concurrency caps per approved policy.
+- [ ] Monitor impact on legitimate logins and tune mitigations.
+- [ ] Save sanitized evidence, document decisions, and record incident outcomes.
 
-## Tự kiểm tra
+## Self-Check
 
-**1. Vì sao tỷ lệ đăng nhập thất bại tăng có thể làm CPU và bộ nhớ tăng?**
+**1. Why can an increase in failed logins spike CPU and memory?**
 
-Vì mỗi lần thử vẫn có thể chạy thuật toán xác minh mật khẩu trước khi kết luận mật khẩu sai. Nếu request không bị chặn sớm, nhiều phép verify đồng thời có thể tiêu thụ lượng CPU và bộ nhớ lớn.
+Because each attempt may still run the password verification algorithm before concluding the password is wrong. If requests are not blocked early, many concurrent verifications can consume substantial CPU and memory.
 
-**2. Vì sao không nên dùng IP làm nhãn metric cho mọi request?**
+**2. Why should IP addresses not be used as metric labels for every request?**
 
-IP có độ phân biệt cao và thay đổi liên tục, khiến cardinality tăng nhanh. Điều này có thể làm hệ thống metric tiêu tốn quá nhiều bộ nhớ và khó vận hành. Phân tích theo nguồn cụ thể nên dùng hệ thống log hoặc công cụ phát hiện chuyên dụng với quyền truy cập và thời hạn lưu trữ phù hợp.
+IPs have high cardinality and change constantly, causing label cardinality to explode. This can make the metric system consume excessive memory and become hard to operate. Per-source analysis belongs in log systems or specialized detection tools with appropriate access controls and retention.
 
-**3. Nếu request rate không đổi nhưng p95 verify và bộ nhớ tăng sau triển khai, nên kiểm tra gì trước?**
+**3. If request rate is unchanged yet verify p95 and memory rise after a deployment, what should be checked first?**
 
-Kiểm tra thay đổi thuật toán hoặc profile hash, memory cost, time cost, mức song song, số worker và giới hạn đồng thời. Đồng thời xác minh benchmark có phản ánh đúng môi trường triển khai không.
+Check changes to the hashing algorithm or profile, memory cost, time cost, parallelism, worker counts, and concurrency caps. Also verify whether benchmarks accurately reflect the deployment environment.
 
-**4. Vì sao không nên giảm chi phí hash ngay khi dịch vụ quá tải?**
+**4. Why should hash cost not be lowered immediately when the service is overloaded?**
 
-Vì chi phí hash thấp hơn làm việc thử mật khẩu ngoại tuyến nhanh hơn nếu dữ liệu hash bị đánh cắp. Nên giảm tải bằng kiểm soát request, giới hạn đồng thời, hàng đợi có giới hạn và khôi phục cấu hình ngoài dự kiến theo quy trình được phê duyệt.
+Because lower hash cost makes offline password guessing faster if hash data is stolen. Load should instead be shed through request controls, concurrency limits, bounded queues, and rolling back unexpected configuration changes via approved processes.
 
-**5. Dashboard đăng nhập có phát hiện trực tiếp việc kẻ tấn công đang dò hash ngoại tuyến không?**
+**5. Can login dashboards directly detect attackers guessing hashes offline?**
 
-Không. Dò đoán ngoại tuyến diễn ra trên thiết bị của kẻ tấn công và không gửi request đến dịch vụ xác thực. Cần các biện pháp bảo vệ dữ liệu hash và phát hiện truy cập dữ liệu bất thường riêng.
-
-
+No. Offline guessing occurs on the attacker's hardware and sends no requests to the authentication service. Separate protections for stored hashes and anomalous data-access detection are required.

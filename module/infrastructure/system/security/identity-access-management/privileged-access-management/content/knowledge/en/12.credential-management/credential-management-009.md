@@ -1,106 +1,106 @@
-# Credential reconciliation trong PAM
+# Credential Reconciliation in PAM
 
-## 1. Credential reconciliation giải quyết vấn đề gì?
+## 1. What Problem Does Credential Reconciliation Solve?
 
-Trong hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), vault giữ một phiên bản credential để broker, người dùng được phép hoặc ứng dụng xác thực đến tài nguyên. Tuy nhiên, credential ở hệ thống đích có thể thay đổi ngoài luồng PAM, hoặc một tác vụ rotation có thể hoàn tất ở đích nhưng chưa cập nhật được vault.
+In a Privileged Access Management (PAM) system, the vault holds a credential version so brokers, authorized users, or applications can authenticate to resources. However, the credential on the target system may change outside the PAM workflow, or a rotation task may finish on the target without updating the vault.
 
-Khi đó xuất hiện **credential drift**: trạng thái mà PAM đang quản lý không còn khớp trạng thái xác thực thực tế. Vault có thể trả một mật khẩu cũ, broker không mở được phiên, ứng dụng lỗi khi tạo kết nối mới và dịch vụ rotation không thể dùng credential hiện tại để đổi tiếp.
+This creates **credential drift**: a state where what PAM manages no longer matches the actual authentication state. The vault may return an old password, the broker fails to open sessions, applications fail when opening new connections, and the rotation service cannot use the current credential to rotate further.
 
-**Credential reconciliation** là quá trình đưa credential được quản lý và trạng thái xác thực tại đích về một trạng thái nhất quán, có thể xác minh. Với nhiều sản phẩm PAM quản lý password, reconciliation thường được thực hiện bằng cách dùng một danh tính khôi phục được ủy quyền để đặt lại password của tài khoản đích, rồi đồng bộ giá trị được bảo vệ vào vault. Tên gọi và trình tự cụ thể phụ thuộc sản phẩm và connector.
+**Credential reconciliation** is the process of bringing the managed credential and the authentication state at the target back into a consistent, verifiable state. For many PAM products managing passwords, reconciliation is typically performed using an authorized recovery identity to reset the target account's password, then synchronizing the protected value into the vault. Exact names and sequences depend on the product and connector.
 
-Reconciliation không nhất thiết là đọc password đang tồn tại ở đích để chép ngược về vault. Nhiều hệ thống không cung cấp khả năng đọc lại password hiện tại. Cách khôi phục thường là đặt một credential mới được phép, không phải cố khôi phục plaintext từ dữ liệu xác thực của hệ thống.
+Reconciliation does not necessarily mean reading the existing password on the target and copying it back to the vault. Many systems do not provide the ability to read back current passwords. Recovery typically means setting an authorized new credential, rather than trying to recover plaintext from the system's authentication store.
 
-Trong quản lý tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm, mục tiêu không dừng ở việc “mật khẩu đã đổi”. Cần biết đúng tài khoản đã được xử lý, vault và đích đã khớp, consumer đã nhận đúng credential, quyền được giới hạn và bằng chứng đủ để kiểm toán hoặc ứng phó sự cố.
+In managing administrative accounts, service accounts, and sensitive infrastructure, the goal does not stop at "the password changed." You must know the right account was handled, the vault and target match, consumers received the right credential, privileges are bounded, and evidence suffices for audits or incident response.
 
-## 2. Phân biệt verify, rotation và reconciliation
+## 2. Distinguishing Verification, Rotation, and Reconciliation
 
-| Hoạt động | Mục đích chính | Có cần biết credential hiện tại không? | Điểm kết thúc cần xác minh |
+| Activity | Primary purpose | Needs to know current credential? | Endpoint that must be verified |
 |---|---|---|---|
-| Verification | Kiểm tra credential hoặc trạng thái xác thực được quản lý có còn hợp lệ | Thường dùng credential hoặc cơ chế kiểm tra hiện có | Kết quả hợp lệ/không hợp lệ hoặc chưa xác định, trên đúng đích |
-| Rotation | Thay credential theo lịch, policy hoặc sự kiện | Tùy giao thức: dùng credential hiện tại hoặc một danh tính được ủy quyền khác | Credential mới được chấp nhận, vault và consumer được cập nhật |
-| Reconciliation | Khôi phục tính nhất quán khi credential không khớp, mất đồng bộ hoặc không còn dùng được theo trạng thái đã quản lý | Có thể dùng quyền đặt lại độc lập với credential bị sai | Trạng thái vault–đích nhất quán và ảnh hưởng vận hành đã được xử lý |
+| Verification | Check whether managed credential or auth state remains valid | Typically uses existing credential or checking mechanism | Valid/invalid or unknown result, on the right target |
+| Rotation | Change credential per schedule, policy, or event | Protocol-dependent: uses current credential or another authorized identity | New credential accepted; vault and consumers updated |
+| Reconciliation | Restore consistency when credential mismatches, desynchronizes, or becomes unusable per managed state | Can use reset privilege independent of the mismatched credential | Vault–target state consistent and operational impact addressed |
 
-Trong một số sản phẩm, rotation và reconciliation dùng các tài khoản hoặc API khác nhau. Một số khác gộp nhiều bước dưới cùng một workflow. Khi thiết kế, cần mô tả hành vi thật thay vì dựa vào tên nút trong giao diện.
+In some products, rotation and reconciliation use different accounts or APIs. Others combine multiple steps under one workflow. When designing, describe actual behavior rather than relying on UI button labels.
 
-Ví dụ:
+For example:
 
-- Vault giữ phiên bản `v41`; đích đã nhận credential mới từ một tác vụ rotation nhưng cập nhật vault thất bại. Đây là trạng thái mất đồng bộ sau thay đổi.
-- Một quản trị viên đổi password trực tiếp tại đích. Credential trong vault không còn dùng được, nhưng nguyên nhân và tính hợp lệ của thay đổi cần được điều tra.
-- Tài khoản bị khóa, đích mất kết nối hoặc connector gọi nhầm tài nguyên. Những tình huống này có thể gây lỗi xác thực nhưng chưa đủ để kết luận password drift.
+- Vault holds version `v41`; the target received a new credential from a rotation task, but updating the vault failed. This is post-change desynchronization.
+- An administrator changed the password directly on the target. The vault credential no longer works, yet the cause and legitimacy of the change must be investigated.
+- The account is locked, the target lost connectivity, or the connector called the wrong resource. These cases can cause authentication errors without being enough to conclude password drift.
 
-Không nên kích hoạt đặt lại credential cho mọi lỗi đăng nhập. Chẩn đoán sai có thể gây gián đoạn, che khuất sự cố hoặc thay đổi nhầm một tài khoản vẫn đang hoạt động.
+Do not trigger credential resets for every login error. Misdiagnosis can cause disruption, mask security incidents, or mistakenly alter an account that is still working.
 
-## 3. Mô hình trạng thái giữa vault, đích và consumer
+## 3. State Model Between Vault, Target, and Consumers
 
-Có thể phân tích ba phía chính:
+You can analyze three primary sides:
 
-| Phía | Trạng thái cần biết |
+| Side | State that must be known |
 |---|---|
-| Vault/PAM | Secret ID, tài khoản đích, phiên bản đã công bố, phiên bản đang xử lý, tác vụ hiện hữu và policy |
-| Hệ thống đích | Tài khoản chính xác, trạng thái hoạt động/khóa/hết hạn, cơ chế xác thực và kết quả thao tác được xác nhận |
-| Consumer | Broker, replica, service, job hoặc pipeline đang dùng phiên bản nào và cách nhận bản mới |
+| Vault/PAM | Secret ID, target account, published version, pending version, active tasks, and policy |
+| Target system | Exact account, active/locked/expired state, authentication mechanism, and confirmed operation outcomes |
+| Consumer | Which version brokers, replicas, services, jobs, or pipelines are using and how they receive new versions |
 
-Dữ liệu ở phía đích không nhất thiết cho biết giá trị credential hiện tại. Một API có thể chỉ cho biết tài khoản tồn tại, có khóa nào được cài, token nào còn hiệu lực hoặc thao tác đổi password đã thành công. Cần dùng những bằng chứng được nền tảng hỗ trợ, không coi một nhãn phiên bản trong vault là chứng minh trạng thái thực tế ở đích.
+Data on the target side does not necessarily expose the current credential value. An API may only report whether the account exists, which keys are installed, which tokens remain valid, or whether a password change succeeded. Use platform-supported evidence rather than treating a vault version label as proof of actual target state.
 
 ```mermaid
 flowchart LR
-    V[Vault: credential được quản lý] --> C[Broker hoặc consumer]
-    C -->|Xác thực| T[Tài khoản tại đích]
-    D[Verification và tín hiệu lỗi] --> O[Điều phối reconciliation]
-    O -->|Kiểm tra policy và phạm vi| R[Connector / danh tính reconciliation]
-    R -->|Đặt lại hoặc thay credential được phép| T
-    O -->|Cập nhật phiên bản có kiểm soát| V
-    T -->|Kết quả và bằng chứng| A[Đối soát và kiểm toán]
+    V[Vault: managed credential] --> C[Broker or consumer]
+    C -->|Authenticate| T[Account at target]
+    D[Verification and error signals] --> O[Reconciliation coordination]
+    O -->|Check policy and scope| R[Connector / reconciliation identity]
+    R -->|Reset or replace authorized credential| T
+    O -->|Controlled version update| V
+    T -->|Outcome and evidence| A[Reconciliation and auditing]
     V --> A
     C --> A
 ```
 
-Sơ đồ mô tả quan hệ logic. Thứ tự cập nhật vault và đích phải theo thiết kế connector; không có giả định rằng các phía cùng nằm trong một giao dịch nguyên tử.
+The diagram shows logical relationships. The order of updating the vault and target must follow connector design; do not assume all sides participate in a single atomic transaction.
 
-## 4. Nhận diện drift và loại trừ lỗi khác
+## 4. Identifying Drift and Ruling Out Other Errors
 
-Những tín hiệu thường dẫn đến yêu cầu kiểm tra gồm lỗi đăng nhập tăng sau rotation, một tác vụ đặt lại bị timeout, phát hiện thay đổi ngoài PAM hoặc consumer mới khởi động không kết nối được.
+Signals that commonly trigger investigation include rising login errors after rotation, a reset task timing out, detection of out-of-PAM changes, or newly started consumers failing to connect.
 
-Trước khi thay credential, cần kiểm tra:
+Before changing credentials, check:
 
-1. **Đúng đối tượng:** Secret ID có trỏ đúng tài nguyên, môi trường, tenant/domain và tài khoản không? Có nhầm tài khoản cùng tên ở hệ thống khác không?
-2. **Đường kết nối:** DNS, mạng, TLS/host identity, endpoint và giao thức có đúng không?
-3. **Trạng thái tài khoản:** Tài khoản có bị khóa, vô hiệu, hết hạn hoặc bị hạn chế đăng nhập theo policy không?
-4. **Trạng thái tác vụ:** Có rotation/reconciliation đang chạy, vừa timeout hoặc còn chờ cập nhật không?
-5. **Phiên bản:** Consumer có dùng bản cũ trong cache không? Broker có đọc đúng đối tượng hoặc alias không?
-6. **Đích phân tán:** Việc đổi credential có đang chờ sao chép giữa những nút xác thực hay không, nếu nền tảng có cơ chế này?
-7. **Dấu vết thay đổi:** Có sự kiện thay đổi ngoài quy trình, hoạt động khẩn cấp hoặc dấu hiệu xâm nhập không?
+1. **Right object:** Does the Secret ID point to the right resource, environment, tenant/domain, and account? Is it confused with a same-named account on another system?
+2. **Connectivity path:** Are DNS, network, TLS/host identity, endpoint, and protocol correct?
+3. **Account state:** Is the account locked, disabled, expired, or barred from login by policy?
+4. **Task state:** Is a rotation/reconciliation currently running, recently timed out, or awaiting update?
+5. **Version:** Is the consumer using an old cached version? Is the broker reading the right object or alias?
+6. **Distributed targets:** Is the credential change waiting to replicate across authentication nodes, if the platform has that mechanism?
+7. **Change traces:** Are there out-of-band change events, emergency activities, or signs of intrusion?
 
-Verification cũng có thể tạo dấu vết và làm tăng bộ đếm đăng nhập thất bại. Không nên gọi kiểm tra liên tục với nhiều phiên bản nghi ngờ cho đến khi khóa tài khoản. Cần giới hạn tần suất, số lần thử và dùng tín hiệu chẩn đoán phù hợp.
+Verification also leaves traces and increments failed-login counters. Do not repeatedly test multiple candidate versions until the account locks. Limit frequency, attempt counts, and use appropriate diagnostic signals.
 
-Một kết nối cũ còn sống không chứng minh credential trong vault còn hợp lệ. Connection pool hoặc phiên đã xác thực có thể tiếp tục hoạt động dù credential dùng cho lần đăng nhập mới đã thay đổi.
+A surviving old connection does not prove the vault credential remains valid. Connection pools or already authenticated sessions can keep working even after credentials for new logins have changed.
 
-| Kết quả quan sát | Kết luận phù hợp |
+| Observed outcome | Appropriate conclusion |
 |---|---|
-| Credential được quản lý tạo được kết nối mới tới đúng đích | Có bằng chứng credential được chấp nhận tại thời điểm kiểm tra |
-| Đích trả lỗi xác thực với tài khoản đúng | Cần phân tích password/key, trạng thái tài khoản và policy; chưa tự suy ra nguyên nhân |
-| Không đến được endpoint | Chưa xác định tính hợp lệ của credential |
-| Tác vụ đổi bị timeout | Kết quả thay đổi chưa xác định; có thể đích đã thực hiện |
-| Một consumer lỗi, các consumer khác hoạt động | Kiểm tra phiên bản, cache và đường kết nối của consumer đó trước |
+| Managed credential establishes a new connection to the right target | Evidence exists that the credential was accepted at check time |
+| Target returns authentication error for the right account | Analyze password/key, account state, and policy; do not jump to a single cause |
+| Endpoint unreachable | Credential validity remains undetermined |
+| Change task timed out | Change outcome is unknown; the target may already have executed it |
+| One consumer fails while others work | Check that consumer's version, cache, and connection path first |
 
-## 5. Xác định nguồn có thẩm quyền và phạm vi khôi phục
+## 5. Determining Authoritative Source and Recovery Scope
 
-Reconciliation cần một quy tắc rõ về trạng thái mong muốn. Không thể luôn chọn “vault đúng” hoặc “đích đúng” mà bỏ qua policy và ngữ cảnh.
+Reconciliation needs a clear rule on desired state. You cannot always pick "vault is right" or "target is right" while ignoring policy and context.
 
-Một thiết kế có thể quy định PAM điều phối credential của tài khoản được onboard; thay đổi ngoài luồng phải được xem xét và khi được phép sẽ thiết lập một credential mới qua reconciliation. Trong một tích hợp khác, một hệ thống danh tính hoặc dịch vụ cấp credential bên ngoài là nguồn có thẩm quyền, PAM cần làm mới tham chiếu hoặc tích hợp đúng quy trình thay vì tự đặt password.
+One design may specify that PAM governs credentials of onboarded accounts; out-of-band changes must be reviewed and, when authorized, establish a new credential via reconciliation. In another integration, an external identity system or credential issuer is authoritative, so PAM must refresh references or integrate properly rather than overwriting passwords itself.
 
-Trước khi thực hiện, cần xác định:
+Before executing, determine:
 
-- Loại credential và thao tác được hệ thống đích hỗ trợ.
-- Ai phê duyệt khôi phục, trong phạm vi tài nguyên và môi trường nào.
-- Có được tự động thực hiện khi phát hiện drift hay cần người quyết định.
-- Điều kiện chặn: sự cố đang điều tra, dependency chưa biết, thay đổi khác đang chạy hoặc thiếu quyền an toàn.
-- Consumer, phiên và dịch vụ nào chịu ảnh hưởng khi credential được đổi.
-- Cách xác minh, khôi phục vận hành và xử lý kết quả chưa xác định.
+- Credential types and operations supported by the target system.
+- Who approves recovery, within which resource and environment scope.
+- Whether it may execute automatically upon drift detection or requires human decision.
+- Blocking conditions: ongoing incident investigation, unknown dependencies, other active changes, or lack of safe permissions.
+- Which consumers, sessions, and services are affected when the credential changes.
+- How to verify, restore operations, and handle uncertain outcomes.
 
-Nếu nghi ngờ tài khoản bị chiếm dụng, đặt lại password có thể cần thiết nhưng chưa hoàn thành ứng phó. Cần bảo toàn bằng chứng phù hợp, chặn đường truy cập trái phép, xem quyền/khóa mới được tạo và xử lý phiên hoặc token hiện hữu.
+If account compromise is suspected, resetting the password may be necessary yet insufficient to finish response. Preserve appropriate evidence, block unauthorized access paths, review newly created permissions/keys, and handle active sessions or tokens.
 
-### Một yêu cầu reconciliation nên chứa gì?
+### What Should a Reconciliation Request Contain?
 
 ```json
 {
@@ -115,233 +115,233 @@ Nếu nghi ngờ tài khoản bị chiếm dụng, đặt lại password có th�
 }
 ```
 
-Ví dụ chỉ chứa định danh và metadata, không có secret. Đây không phải schema của một sản phẩm. Dịch vụ thực thi vẫn phải xác minh chủ thể, phạm vi, phê duyệt và tính toàn vẹn; dữ liệu requester tự gửi không tự tạo quyền đặt lại credential.
+The example contains only identifiers and metadata, no secrets. This is not a product schema. The executing service must still verify principal, scope, approval, and integrity; requester-submitted data does not by itself grant credential-reset authority.
 
-## 6. Quản lý tài khoản hoặc danh tính reconciliation
+## 6. Managing the Reconciliation Account or Identity
 
-Danh tính reconciliation thường có quyền đặt lại credential mà không cần biết credential đang sai. Đây là một quyền đặc biệt nhạy cảm: kẻ kiểm soát nó có thể thay credential và làm gián đoạn hoặc chiếm quyền một tài khoản khác.
+A reconciliation identity often holds permission to reset credentials without knowing the invalid credential. This is an especially sensitive privilege: anyone controlling it can change credentials and disrupt or hijack another account.
 
-Nguyên tắc least privilege cần áp dụng cho chính cơ chế khôi phục:
+Least privilege must apply to the recovery mechanism itself:
 
-| Miền quyền | Giới hạn cần xem xét |
+| Privilege domain | Limits to consider |
 |---|---|
-| Tài khoản đích | Chỉ những tài khoản hoặc nhóm tài nguyên được giao |
-| Môi trường | Tách phạm vi production với development và các miền tin cậy khác |
-| Thao tác | Đặt lại/thay credential theo nhu cầu; không mặc nhiên kèm shell, quản trị toàn hệ thống hoặc quyền đọc mọi secret |
-| Truy cập vault | Chỉ dùng credential khôi phục và ghi các đối tượng được quản lý theo workflow |
-| Cấu hình connector | Không cho requester đổi hostname, account hoặc hành vi thực thi tùy ý |
-| Vòng đời | Có chủ sở hữu, bảo vệ, rotation, kiểm tra hiệu lực và cách thu hồi riêng |
+| Target accounts | Only assigned accounts or resource groups |
+| Environments | Separate production from development and other trust domains |
+| Operations | Reset/replace credentials as needed; do not implicitly include shells, system-wide admin, or rights to read all secrets |
+| Vault access | Only use recovery credentials and write managed objects per workflow |
+| Connector config | Do not let requesters arbitrarily swap hostnames, accounts, or execution behavior |
+| Lifecycle | Dedicated owner, protection, rotation, validity checks, and revocation method |
 
-Nếu đích cho phép, dùng cơ chế ủy quyền chuyên biệt hoặc quyền tạm JIT thay cho tài khoản quản trị toàn quyền thường trực. Nếu chưa thể thu hẹp đủ, phải ghi rõ phạm vi tin cậy và kiểm soát bù đắp phù hợp; không coi tên “reconcile account” là một bảo đảm quyền tối thiểu.
+Where the target permits, use specialized delegated mechanisms or temporary JIT privileges instead of standing full-privilege admin accounts. If privileges cannot yet be narrowed sufficiently, document the trust scope and appropriate compensating controls; never treat the name `"reconcile account"` as a guarantee of minimal privilege.
 
-Cần tách người sử dụng credential, người đề nghị reconciliation, người phê duyệt và quyền sửa policy/connector theo mức rủi ro. Một người có thể tự sửa connector để reset tài khoản bất kỳ rồi tự phê duyệt sẽ làm mất ranh giới kiểm soát.
+Separate credential consumers, reconciliation requesters, approvers, and policy/connector editors according to risk level. Someone able to modify a connector to reset any account and then self-approve destroys control boundaries.
 
-### Tránh vòng phụ thuộc không khôi phục được
+### Avoiding Unrecoverable Dependency Cycles
 
-Credential của danh tính reconciliation cũng có thể hết hạn hoặc mất đồng bộ. Cần biết ai hoặc cơ chế nào có thể khôi phục nó, bảo vệ quyền đó ra sao và liệu kịch bản lỗi có làm mất cả đường bình thường lẫn đường cứu hộ không.
+The reconciliation identity's own credential can also expire or desynchronize. Know who or what mechanism can recover it, how that authority is protected, and whether failure scenarios break both normal and rescue paths.
 
-Không giả định một tài khoản có thể luôn tự khôi phục khi chính credential của nó không dùng được. Đường break-glass hoặc cấp lại đặc biệt cần được thiết kế trước, có phạm vi, người được ủy quyền và bằng chứng.
+Do not assume an account can always self-recover when its own credential stops working. Break-glass or special re-issuance paths must be designed upfront with scope, authorized personnel, and evidence.
 
-## 7. Quy trình reconciliation cho password được quản lý
+## 7. Reconciliation Workflow for Managed Passwords
 
-Một workflow mẫu gồm các cổng sau. Thứ tự chi tiết phải phù hợp sản phẩm và giao thức, nhưng mỗi cổng cần có kết quả đủ rõ.
+A sample workflow includes the following gates. Exact ordering must match the product and protocol, yet each gate requires a clear outcome.
 
-1. **Tiếp nhận và phân loại:** xác định tín hiệu, tài khoản, tài nguyên, mức khẩn cấp và nguyên nhân đã biết/chưa biết.
-2. **Xác minh điều kiện:** loại trừ nhầm mapping, lỗi kết nối hoặc tài khoản bị khóa; kiểm tra policy và phê duyệt.
-3. **Điều phối:** chặn tác vụ thay đổi xung đột, ghi task ID và revision dự kiến; xử lý yêu cầu checkout mới theo policy.
-4. **Chuẩn bị:** kiểm kê consumer, cửa sổ thay đổi, khả năng khôi phục, danh tính reconciliation và cách giữ credential mới an toàn.
-5. **Thực hiện:** tạo/đặt credential mới qua connector được ủy quyền trên đúng tài khoản đích.
-6. **Đồng bộ:** cập nhật phiên bản trong vault theo cơ chế kiểm soát đồng thời; không ghi đè thay đổi mới của một tác vụ khác.
-7. **Xác minh đích:** dùng cơ chế được phép để kiểm tra một lần xác thực mới hoặc trạng thái tương đương trên đúng tài nguyên.
-8. **Cập nhật consumer:** reload, cấp lại cấu hình, tạo kết nối mới hoặc rollout theo thiết kế ứng dụng.
-9. **Đối soát:** xác nhận các phía, xử lý credential/phiên/quyền cũ theo policy và ghi những phần chưa hoàn tất.
-10. **Đóng tác vụ:** chỉ đánh dấu theo mức hoàn thành đã chứng minh; lưu bằng chứng và nguyên nhân để ngăn lặp lại.
+1. **Intake and triage:** identify signal, account, resource, urgency, and known/unknown causes.
+2. **Verify preconditions:** rule out mis-mapping, connectivity failures, or locked accounts; check policy and approval.
+3. **Coordinate:** block conflicting change tasks, record task ID and expected revision; handle new checkout requests per policy.
+4. **Prepare:** inventory consumers, change windows, recovery capability, reconciliation identity, and how to hold the new credential safely.
+5. **Execute:** generate/set the new credential via an authorized connector on the exact target account.
+6. **Synchronize:** update the vault version with concurrency control; do not overwrite newer changes from another task.
+7. **Verify target:** use an authorized mechanism to test a fresh authentication or equivalent state on the right resource.
+8. **Update consumers:** reload, redistribute configuration, establish new connections, or roll out per application design.
+9. **Reconcile:** confirm all sides and handle old credentials/sessions/privileges per policy, recording incomplete parts.
+10. **Close task:** mark completion only to the proven level; retain evidence and root cause to prevent recurrence.
 
-Không cần trả credential mới cho người đề nghị để họ xác minh thủ công nếu broker hoặc connector có thể thực hiện kiểm tra. Luồng checkout không hiển thị plaintext vẫn có thể được duy trì trong reconciliation.
+There is no need to return the new credential to the requester for manual verification if a broker or connector can execute the check. Checkout flows without plaintext disclosure can still be preserved during reconciliation.
 
-Nếu sản phẩm hỗ trợ giữ phiên bản chờ trước khi thay đổi tại đích, trạng thái chờ phải được bảo vệ và không cấp nhầm cho consumer. Nếu cập nhật vault sau khi đổi ở đích, cần phương án xử lý khi bước cập nhật đó lỗi. Không tự giả định mọi connector dùng cùng một trình tự.
+If the product supports holding a pending version before changing the target, protect that pending state and avoid prematurely issuing it to consumers. If updating the vault after changing the target, plan how to handle failures in that update step. Do not assume all connectors share the same sequence.
 
-## 8. Điều phối đồng thời và kết quả chưa xác định
+## 8. Concurrency Coordination and Uncertain Outcomes
 
-Reconciliation phải phối hợp với rotation, checkout, thao tác thủ công và những bộ điều khiển khác. Một khóa theo secret ID có thể chưa đủ nếu hai bản ghi khác nhau cùng trỏ tới một tài khoản đích. Phạm vi điều phối cần dựa trên định danh chuẩn của tài nguyên và tài khoản thực sự bị thay đổi.
+Reconciliation must coordinate with rotation, checkouts, manual operations, and other controllers. A lock keyed on secret ID may be insufficient if two different records point to the same target account. Coordination scope must rely on canonical identifiers of the resource and account actually being modified.
 
-Các cơ chế có thể cần gồm:
+Required mechanisms may include:
 
-- Một tác vụ chủ động cho cùng tài khoản trong phạm vi được điều phối.
-- Task ID và trạng thái để nhận diện retry của cùng yêu cầu.
-- Kiểm tra revision hoặc cơ chế tương đương khi cập nhật vault để tránh ghi đè trạng thái mới hơn.
-- Giới hạn thời gian giữ quyền điều phối và cách xử lý worker thực thi cũ còn chạy sau timeout.
-- Đối soát định kỳ để tìm tác vụ dở dang và thay đổi ngoài luồng.
+- One active task per account within the coordinated scope.
+- Task IDs and state to recognize retries of the same request.
+- Revision checks or equivalent mechanisms when updating the vault to prevent overwriting newer state.
+- Bounds on coordination-lock duration and handling for stale execution workers continuing after timeout.
+- Periodic reconciliation sweeps to detect stalled tasks and out-of-band changes.
 
-Khóa phân tán trong bộ điều phối không tự ngăn một runner cũ tiếp tục đổi password ở đích sau khi mất lease. Nếu giao thức/đích hỗ trợ fencing hoặc kiểm tra thế hệ tác vụ, có thể dùng để hạn chế tình huống này; nếu không, phải thừa nhận giới hạn và thiết kế điều phối, hủy tác vụ, kiểm tra trạng thái phù hợp.
+A distributed lock in the coordinator does not automatically stop a stale runner from changing the target password after losing its lease. Where protocol/target supports fencing or generation checks, use them to mitigate this; otherwise, acknowledge the limit and design appropriate coordination, cancellation, and state checks.
 
-Tương tự, kiểm tra revision ở vault bảo vệ bản ghi vault, không tự bảo vệ thao tác ngoài hệ thống đích. Không được coi một lần ghi có điều kiện thành công là bằng chứng toàn bộ giao dịch phân tán đã nguyên tử.
+Similarly, vault revision checks protect the vault record, not external target operations. A successful conditional write must not be treated as proof that the entire distributed operation was atomic.
 
-### Bảng xử lý điểm lỗi
+### Failure-Point Handling Table
 
-| Điểm lỗi | Trạng thái có thể xảy ra | Cách xử lý cần thiết kế |
+| Failure point | Possible state | Behavior to design |
 |---|---|---|
-| Chưa gửi thay đổi đến đích | Chưa có bằng chứng đích thay đổi | Dừng an toàn, giải phóng phần chuẩn bị và ghi nguyên nhân |
-| Đích trả lỗi rõ ràng | Có thể từ chối do quyền hoặc policy | Xác minh ngữ nghĩa lỗi; không công bố credential chưa được chấp nhận |
-| Timeout sau khi gửi yêu cầu | Đích có thể đã đổi hoặc chưa đổi | Giữ trạng thái chưa xác định, đối soát trước khi thử lại |
-| Đích đã đổi, cập nhật vault thất bại | Credential mới có thể chỉ nằm trong trạng thái tác vụ được bảo vệ | Khôi phục đồng bộ qua cơ chế đã thiết kế, không lộ giá trị vào log/ticket |
-| Revision vault đã thay đổi | Có tác vụ khác hoặc thay đổi mới hơn | Không ghi đè mù quáng; xác định thứ tự và trạng thái đích |
-| Vault và đích khớp, consumer chưa cập nhật | Nghiệp vụ có thể gián đoạn khi kết nối mới | Giữ hạng mục consumer chưa hoàn tất, triển khai cập nhật có kiểm chứng |
+| Change not yet sent to target | No evidence target changed | Halt safely, release prep state, and log reason |
+| Target returns explicit error | May be rejected due to permissions or policy | Verify error semantics; do not publish unaccepted credential |
+| Timeout after sending request | Target may or may not have changed | Keep uncertain state; reconcile before retrying |
+| Target changed, vault update failed | New credential may exist only in protected task state | Restore sync via designed mechanism without leaking value to logs/tickets |
+| Vault revision already changed | Another task or newer change occurred | Do not blindly overwrite; determine ordering and target state |
+| Vault and target match, consumers un-updated | Business operations may disrupt on new connections | Keep incomplete consumer items; roll out verified updates |
 
-Một thao tác đặt lại password không nhất thiết idempotent theo cách API thể hiện. Retry có thể tạo password khác hoặc đụng chính sách lịch sử mật khẩu. Cần dùng ngữ nghĩa cụ thể của connector và task ID, không tạo một secret mới cho mỗi vòng retry rồi mất dấu bản đang có hiệu lực.
+A password-reset operation is not necessarily idempotent regardless of API appearance. Retries may generate different passwords or hit password-history policies. Use exact connector semantics and task IDs rather than generating a new secret on every retry loop and losing track of which one is active.
 
-Không thử tuần tự nhiều password nghi ngờ một cách không giới hạn để tìm bản đúng. Ngoài nguy cơ khóa tài khoản, cách làm này còn mở rộng số nơi xử lý secret và làm khó xác định trạng thái. Dùng quy trình đối soát được sản phẩm/đích hỗ trợ và quyền khôi phục được bảo vệ.
+Do not sequentially try multiple suspected passwords without bounds to find the working one. Beyond lockout risk, this expands where secrets are handled and obscures state. Use product/target-supported reconciliation procedures and protected recovery privileges.
 
-## 9. Consumer, cửa sổ thay đổi và khôi phục vận hành
+## 9. Consumers, Change Windows, and Operational Recovery
 
-Reconciliation cho tài khoản dịch vụ có thể tác động đến nhiều consumer: replica, batch, scheduled job, hệ thống dự phòng hoặc pipeline. Cần kiểm kê cả những consumer ít chạy, không chỉ những kết nối đang hoạt động.
+Reconciliation for a service account can impact many consumers: replicas, batches, scheduled jobs, standby systems, or pipelines. Inventory infrequent consumers too, not just active connections.
 
-| Consumer | Điều cần xác minh sau reconciliation |
+| Consumer | What to verify post-reconciliation |
 |---|---|
-| Broker mở phiên quản trị | Lấy đúng phiên bản, kết nối đúng tài nguyên và áp dụng profile được phép |
-| Dịch vụ nhiều replica | Mỗi replica nhận credential mới theo cơ chế reload/rollout |
-| Connection pool | Có thể tạo kết nối mới; kết nối cũ không che giấu lỗi cấu hình |
-| Job ít chạy | Có kiểm tra đại diện hoặc hạng mục nghiệm thu chưa đóng |
-| Hệ thống dự phòng | Có quyền lấy bản mới và không giữ cấu hình cũ ngoài quản lý |
+| Admin session broker | Fetches right version, connects to right resource, and applies permitted profile |
+| Multi-replica service | Each replica receives new credential per reload/rollout mechanism |
+| Connection pool | Can establish new connections; old connections do not mask config errors |
+| Infrequent job | Has representative test or open acceptance item |
+| Standby system | Holds permission to fetch new version and retains no unmanaged old config |
 
-Cách cập nhật phụ thuộc ứng dụng: đọc secret theo nhu cầu, nhận qua agent, reload cấu hình hoặc restart có kiểm soát. Nếu ứng dụng và đích chỉ hỗ trợ một password tại một thời điểm, không nên cam kết không gián đoạn khi chưa có cơ chế chuyển đổi đã kiểm chứng.
+Update methods depend on the application: on-demand secret reads, agent delivery, config reloads, or controlled restarts. If application and target support only one password at a time, do not promise zero disruption without a verified cutover mechanism.
 
-Nếu đích hỗ trợ nhiều credential đồng thời, có thể sử dụng một khoảng chồng lấp có giới hạn để chuyển consumer. Nếu dùng hai tài khoản thay phiên, phải kiểm tra quyền, chủ sở hữu đối tượng, dấu vết audit và phạm vi ảnh hưởng của cả hai. Không mặc định mọi hệ thống hỗ trợ mô hình này.
+If the target supports multiple concurrent credentials, a bounded overlap window can migrate consumers. If alternating two accounts, verify permissions, object owners, audit trails, and blast radius of both. Do not assume all systems support this model.
 
-### Khôi phục không nhất thiết là quay lại password cũ
+### Recovery Is Not Necessarily Reverting to the Old Password
 
-Sau khi đích đã đổi, khôi phục cấu hình consumer cũ có thể chỉ làm nó tiếp tục gửi credential không còn hợp lệ. Restore một bản backup vault cũ cũng không làm tài khoản ở đích quay về cùng thời điểm.
+Once the target changed, restoring old consumer configs may only keep sending an invalid credential. Restoring an old vault backup also does not rewind the target account back to the same point in time.
 
-Runbook cần chỉ rõ:
+Runbooks must specify:
 
-1. Ai quyết định dừng thay đổi hoặc chuyển sang khôi phục.
-2. Cách xác định credential hoặc cơ chế xác thực đang có hiệu lực mà không đưa giá trị vào kênh không được phép.
-3. Cách khôi phục một trạng thái nhất quán, có thể bằng một credential mới khác thay vì dùng lại bản cũ.
-4. Consumer nào cần reload/rollout và tiêu chí dịch vụ đã hồi phục.
-5. Cách xử lý các tác vụ còn chạy, lease, phiên và quyền tạm.
+1. Who decides to halt changes or shift to recovery.
+2. How to identify the active credential or authentication mechanism without sending values over unauthorized channels.
+3. How to restore consistent state, potentially using a different new credential rather than reusing the old one.
+4. Which consumers need reload/rollout and criteria for service recovery.
+5. How to handle running tasks, leases, sessions, and temporary privileges.
 
-Một credential cũ có thể không được dùng lại do policy hoặc vì nghi ngờ đã lộ. Trong trường hợp đó, ưu tiên tạo trạng thái mới an toàn và cập nhật consumer theo quy trình, thay vì cố rollback về một giá trị không còn phù hợp.
+An old credential may be barred from reuse by policy or suspected compromise. In that case, prioritize establishing a safe new state and updating consumers per procedure, rather than trying to roll back to an unsuitable value.
 
-### Reconciliation không thay thế thu hồi quyền
+### Reconciliation Does Not Replace Privilege Revocation
 
-Đổi password thường không chấm dứt mọi phiên đã xác thực. Token, kết nối cơ sở dữ liệu hoặc quyền được cấp trước đó có thể còn sống. Với sự cố xâm nhập, cần xử lý riêng phiên, token, quyền, khóa được cài thêm và những đường truy cập tồn dư theo khả năng của hệ thống.
+Changing a password typically does not terminate all authenticated sessions. Previously issued tokens, database connections, or privileges may survive. In compromise incidents, handle sessions, tokens, privileges, added keys, and residual access paths separately per system capabilities.
 
-## 10. Reconciliation theo từng loại credential
+## 10. Reconciliation by Credential Type
 
-Không thể áp dụng nguyên xi thao tác reset password cho mọi credential. Cần phân tích trạng thái và quyền theo loại tích hợp.
+Password-reset procedures cannot be copy-pasted unchanged to every credential. Analyze state and privileges per integration type.
 
-| Loại credential | Vấn đề có thể cần đối soát | Hướng xử lý theo khả năng nền tảng |
+| Credential type | Issues potentially needing reconciliation | Handling direction per platform capability |
 |---|---|---|
-| Password hệ điều hành/directory/database | Password trong vault không được đích chấp nhận | Xác minh tài khoản, đặt lại qua quyền ủy quyền và đồng bộ consumer |
-| SSH key | Private key được quản lý không khớp public key được cho phép hoặc chính sách đăng nhập | Kiểm tra key ID/fingerprint và cấu hình tin cậy; cài khóa mới/thu hồi khóa cũ trong phạm vi được phép |
-| API key | Key ID bị vô hiệu, secret mất hoặc quyền thay đổi | Kiểm tra trạng thái qua API quản trị; cấp key thay thế, chuyển consumer và vô hiệu bản cũ khi phù hợp |
-| Chứng thư | Hết hạn, sai danh tính, trust hoặc không khớp private key | Cấp/triển khai chứng thư đúng quy trình; kiểm tra trust và xử lý khóa bị nghi lộ |
-| Credential động/lease | Lease bị mất theo dõi, backend thu hồi hoặc trạng thái không nhất quán | Đối soát với dịch vụ cấp, cấp lại/thu hồi theo cơ chế hỗ trợ; không tự biến thành password tĩnh |
-| Danh tính workload/federation | Subject, audience, issuer, thời hạn hoặc trust sai | Sửa quan hệ tin cậy/ánh xạ có kiểm soát, cấp lại token theo quy trình, xử lý token cũ khi cần |
+| OS/directory/database password | Vault password rejected by target | Verify account, reset via delegated privilege, and sync consumers |
+| SSH key | Managed private key mismatches authorized public key or login policy | Check key ID/fingerprint and trust config; install new/revoke old within scope |
+| API key | Key ID disabled, secret lost, or permissions changed | Check state via management API; issue replacement key, migrate consumers, disable old when ready |
+| Certificate | Expired, wrong identity, trust issue, or private-key mismatch | Issue/deploy cert per workflow; verify trust and handle suspected compromised keys |
+| Dynamic credential/lease | Lease tracking lost, backend revoked, or inconsistent state | Reconcile with issuer; re-issue/revoke per supported mechanism; do not convert into static password |
+| Workload/federated identity | Wrong subject, audience, issuer, lifetime, or trust | Fix trust/mapping in controlled way; re-issue tokens per procedure; handle old tokens if needed |
 
-Với SSH, máy chủ thường giữ public key được phép hoặc tin cậy một cơ chế xác thực tương ứng; không thể lấy lại private key chỉ từ public key. Nếu private key mất hoặc bị lộ, cần một quy trình cấp/cài khóa và thu hồi phù hợp, không tìm cách “đọc ngược” từ máy chủ.
+For SSH, hosts typically keep authorized public keys or trust a corresponding authentication mechanism; private keys cannot be reconstructed from public keys alone. If a private key is lost or exposed, use an appropriate key issuance/installation and revocation workflow rather than trying to "read it back" from the host.
 
-Với API key, một số dịch vụ chỉ trả secret tại lúc tạo. Nếu giá trị không còn truy xuất được, có thể cần tạo key mới thay vì đồng bộ lại giá trị cũ. Số key đồng thời, thời gian chuyển đổi và quyền tạo/xóa phụ thuộc dịch vụ.
+For API keys, some services return the secret only at creation time. If the value is no longer retrievable, creating a new key may be needed instead of re-syncing the old value. Concurrent key limits, transition windows, and create/delete permissions depend on the service.
 
-Với chứng thư hoặc token, cần phân biệt hiệu lực mật mã, trust, quyền và trạng thái thu hồi. Cấp một chứng thư mới không tự vô hiệu mọi chứng thư hoặc token cũ. Mức bảo đảm thu hồi còn phụ thuộc cách hệ thống sử dụng thông tin thu hồi và thời hạn.
+For certificates or tokens, distinguish cryptographic validity, trust, permissions, and revocation status. Issuing a new certificate does not automatically invalidate all older certificates or tokens. Revocation assurance also depends on how systems consume revocation info and lifetimes.
 
-## 11. Trạng thái kết quả, bằng chứng và chỉ số
+## 11. Outcome Levels, Evidence, and Metrics
 
-Một báo cáo reconciliation nên nói rõ đã xác minh đến đâu. Có thể tách các mức kết quả logic:
+A reconciliation report should clearly state how far verification reached. You can separate logical outcome levels:
 
-| Mức kết quả | Ý nghĩa |
+| Outcome level | Meaning |
 |---|---|
-| Chưa xác định | Chưa đủ bằng chứng để biết thao tác đích đã xảy ra hay credential nào đang được chấp nhận |
-| Đã đồng bộ vault–đích | Credential được quản lý đã được kiểm chứng tại đích theo cơ chế hỗ trợ |
-| Đã kiểm chứng consumer | Những consumer trong phạm vi đã dùng được cơ chế/phiên bản mới |
-| Đã xử lý phần quyền cũ | Credential, phiên, token và quyền tồn dư được xử lý theo policy hoặc ghi ngoại lệ rõ |
+| Undetermined | Insufficient evidence to know whether target operation occurred or which credential is accepted |
+| Vault–target synchronized | Managed credential verified at target per supported mechanism |
+| Consumers verified | In-scope consumers successfully used the new mechanism/version |
+| Old access handled | Residual credentials, sessions, tokens, and privileges handled per policy or explicitly excepted |
 
-Các mức này là mô hình quản trị vận hành, không phải tên trạng thái bắt buộc của sản phẩm. Không nên báo “đã khôi phục toàn bộ” khi mới xác nhận một lần đăng nhập từ connector.
+These levels are an operational governance model, not mandatory product status names. Do not report `"fully recovered"` when only a single connector login was confirmed.
 
-### Bằng chứng tối thiểu theo nhu cầu
+### Minimum Evidence Based on Need
 
-- Task ID, tài khoản được quản lý, tài nguyên đích và secret ID.
-- Tín hiệu khởi phát, phân loại nguyên nhân và trạng thái trước khi thực hiện.
-- Chủ thể đề nghị, phê duyệt, policy và danh tính/connector thực thi.
-- Revision/phiên bản liên quan, thời điểm gửi yêu cầu và kết quả xác nhận.
-- Phương pháp verification, đích thực tế, kết quả và thời điểm quan sát.
-- Consumer đã cập nhật, hạng mục chưa kiểm chứng và ảnh hưởng dịch vụ.
-- Tác vụ thu hồi/rotation bổ sung, quyền tồn dư, lỗi và cách khắc phục.
+- Task ID, managed account, target resource, and secret ID.
+- Triggering signal, root-cause classification, and pre-action state.
+- Requester, approval, policy, and executing identity/connector.
+- Relevant revision/version, request timestamp, and confirmation outcome.
+- Verification method, actual target, result, and observation timestamp.
+- Updated consumers, unverified items, and service impact.
+- Supplementary revocation/rotation tasks, residual privileges, errors, and remediation.
 
-Không ghi password cũ/mới, private key, token đầy đủ hoặc credential reconciliation vào log. Request ID, phiên bản và kết quả xác minh thường đủ để liên kết workflow mà không cần sao chép secret vào hệ thống bằng chứng.
+Do not log old/new passwords, private keys, full tokens, or reconciliation credentials. Request IDs, versions, and verification outcomes typically suffice to link workflows without copying secrets into evidence systems.
 
-Những chỉ số hữu ích gồm thời gian phát hiện đến xác minh đồng bộ, số tác vụ chưa xác định, số tài khoản lặp lại drift, tỷ lệ consumer chưa cập nhật và số tác vụ ngoài cửa sổ cho phép. Cần phân biệt lỗi mạng, lỗi mapping, lỗi quyền và drift thật để chỉ số không dẫn tới hành động tự động sai.
+Useful metrics include time from detection to verified sync, number of undetermined tasks, accounts experiencing repeated drift, un-updated consumer rate, and tasks outside permitted windows. Distinguish network errors, mapping errors, permission errors, and true drift so metrics do not drive wrong automated actions.
 
-Việc drift lặp lại có thể cho thấy còn thao tác ngoài luồng, hai bộ điều khiển cùng quản lý một tài khoản, policy không phù hợp hoặc consumer dùng cấu hình cũ. Reconciliation liên tục mà không sửa nguyên nhân có thể che dấu một vấn đề quản trị hoặc sự cố bảo mật.
+Repeated drift may indicate ongoing out-of-band operations, two controllers managing the same account, unsuitable policies, or consumers using stale configurations. Reconciling repeatedly without fixing root causes can mask a governance flaw or security incident.
 
-## 12. Tình huống minh họa: rotation bị mất phản hồi
+## 12. Illustrative Scenario: Rotation Loses Response
 
-Một tài khoản `svc_settlement_prod` phục vụ ba replica và một job cuối tháng. Vault đang công bố revision `rev-41`. Trong tác vụ rotation, connector gửi yêu cầu đổi password rồi gặp timeout trước khi ghi kết quả đầy đủ. Sau đó, một replica khởi động lại bị lỗi đăng nhập; hai replica còn kết nối cũ vẫn hoạt động.
+An account `svc_settlement_prod` serves three replicas and one month-end job. The vault publishes revision `rev-41`. During rotation, the connector sends the password-change request and times out before recording full results. Later, one replica restarts and fails to log in; the two replicas with existing connections keep running.
 
-### Cách xử lý phù hợp
+### Appropriate Handling
 
-1. Ghi nhận kết quả rotation chưa xác định; không kết luận đích chưa đổi chỉ vì timeout.
-2. Kiểm tra đúng tài khoản/đích, trạng thái tài khoản, mạng và những bằng chứng tác vụ có thể lấy theo cơ chế được hỗ trợ.
-3. Ngăn một rotation/reconciliation khác chạy xung đột cho cùng tài khoản trong phạm vi điều phối.
-4. Xác định phạm vi ảnh hưởng và kế hoạch cập nhật replica/job; hoàn tất điều kiện thực hiện reconciliation nếu cần.
-5. Dùng danh tính reconciliation được ủy quyền để thiết lập một credential mới theo workflow của connector.
-6. Đồng bộ vault có kiểm tra revision, xác minh đăng nhập mới tại đúng đích và cập nhật các replica theo kế hoạch.
-7. Kiểm tra job cuối tháng bằng phương pháp đại diện được chấp nhận hoặc giữ hạng mục đó chưa nghiệm thu.
-8. Xử lý phiên/quyền cũ theo policy, lưu kết quả và điều tra vì sao rotation không hoàn tất.
+1. Record the rotation result as undetermined; do not conclude the target never changed just because of a timeout.
+2. Verify the right account/target, account state, network, and any task evidence retrievable via supported mechanisms.
+3. Prevent another conflicting rotation/reconciliation for the same account within coordination scope.
+4. Determine impact scope and replica/job update plan; fulfill preconditions to run reconciliation if needed.
+5. Use the authorized reconciliation identity to establish a new credential via the connector workflow.
+6. Sync the vault with revision checks, verify fresh login on the exact target, and update replicas per plan.
+7. Test the month-end job via an accepted representative method or keep that item unaccepted.
+8. Handle old sessions/privileges per policy, store outcomes, and investigate why rotation failed to complete.
 
-Hai replica vẫn chạy không phải bằng chứng rằng `rev-41` còn đúng. Chúng có thể chỉ đang giữ kết nối đã xác thực trước thay đổi. Ngược lại, một replica lỗi chưa đủ để đặt lại password ngay nếu nguyên nhân chỉ là nó đọc nhầm secret hoặc không đến được endpoint.
+Two replicas still running is not proof that `rev-41` remains valid. They may simply be holding connections authenticated prior to the change. Conversely, one failing replica is not enough to immediately reset the password if it merely read the wrong secret or could not reach the endpoint.
 
-Nếu một tác vụ khác đã thay đổi revision vault trong lúc khôi phục, tác vụ hiện tại không được ghi đè mù quáng. Cần đối soát tác vụ và trạng thái đích để xác định bước tiếp theo.
+If another task updated the vault revision during recovery, the current task must not blindly overwrite it. Reconcile tasks and target state to determine the next step.
 
-### Cách báo cáo kết quả
+### How to Report Results
 
-Một báo cáo có thể nêu vault–đích đã đồng bộ, ba replica đã tạo kết nối mới thành công, job cuối tháng chưa kiểm chứng và một hạng mục điều tra còn mở. Báo cáo này chính xác hơn việc chỉ ghi “reconciliation thành công” dù còn dependency chưa được xác nhận.
+An accurate report might state: vault–target synchronized, three replicas successfully established new connections, month-end job unverified, and one investigation item open. This report is more accurate than simply writing `"reconciliation succeeded"` while unconfirmed dependencies remain.
 
-## 13. Các tình huống cần kiểm tra khi triển khai
+## 13. Scenarios to Verify During Implementation
 
-Các kiểm tra dưới đây dành cho thiết kế hoặc thử nghiệm trong phạm vi được cho phép. Không cần đặt lại credential production chỉ để chứng minh một nhánh workflow.
+The checks below are for design or testing within authorized scope. Do not reset production credentials solely to prove a workflow branch.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Credential hiện tại hợp lệ | Không đặt lại không cần thiết; lưu verification phù hợp |
-| Đích không truy cập được | Giữ kết quả xác thực chưa xác định, không coi là password drift |
-| Tài khoản bị khóa | Phân loại đúng; chỉ mở khóa nếu policy/quyền riêng cho phép |
-| Mapping sai môi trường/tài khoản | Dừng trước thay đổi, không reset đối tượng ngoài phạm vi |
-| Người không đủ quyền đề nghị hoặc thực thi | Bị từ chối, có bằng chứng, không lộ credential |
-| Credential drift được xác nhận và đủ điều kiện | Thực hiện trên đúng đích, đồng bộ và kiểm chứng kết quả |
-| Timeout sau yêu cầu đổi | Giữ trạng thái chưa xác định và đối soát trước retry |
-| Hai tác vụ cùng nhắm một tài khoản | Không đồng thời thay đổi ngoài ngữ nghĩa điều phối được thiết kế |
-| Revision vault mới hơn dự kiến | Không ghi đè, yêu cầu đối soát |
-| Danh tính reconciliation hết hạn hoặc sai quyền | Dừng/khôi phục qua đường được phép, không tự nâng quyền |
-| Một consumer chưa nhận bản mới | Không đóng nghiệm thu consumer; cảnh báo và khắc phục |
-| Reset sau nghi ngờ xâm nhập | Có xử lý phiên/token/quyền liên quan, không chỉ đổi password |
+| Current credential valid | No unnecessary reset; appropriate verification retained |
+| Target unreachable | Verification outcome stays undetermined; not treated as password drift |
+| Account locked | Classified accurately; unlocked only if separate policy/permission permits |
+| Wrong environment/account mapping | Halts before changes; does not reset out-of-scope objects |
+| Unauthorized requester or executor | Denied with evidence; no credential leaked |
+| Credential drift confirmed and eligible | Executes on right target, synchronizes, and verifies outcome |
+| Timeout after change request | Keeps undetermined state and reconciles before retry |
+| Two tasks target same account | No concurrent mutations violating designed coordination semantics |
+| Vault revision newer than expected | No overwrite; requires reconciliation |
+| Reconciliation identity expired or wrong privileges | Halts/recovers via authorized path; no self-escalation |
+| One consumer lacks new version | Consumer acceptance not closed; alerts and remediates |
+| Reset after suspected compromise | Handles related sessions/tokens/privileges, not just password change |
 
-Cần kiểm tra cả log lỗi, payload và dữ liệu chẩn đoán để bảo đảm không lộ secret. Với kiểm tra tác vụ thành công, cần dùng bằng chứng từ đích và consumer phù hợp; chỉ một trạng thái xanh trên portal không chứng minh toàn bộ chuỗi đã hoàn tất.
+Inspect error logs, payloads, and diagnostics to ensure no secrets leak. For verifying successful tasks, use evidence from targets and appropriate consumers; a green portal status alone does not prove the full chain completed.
 
-## 14. Lỗi thường gặp và câu hỏi tự kiểm tra
+## 14. Common Mistakes and Self-Check Questions
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Reset cho mọi lỗi đăng nhập | Đổi credential không cần thiết, có thể gián đoạn dịch vụ | Chẩn đoán mapping, mạng, trạng thái tài khoản và phiên bản trước |
-| Cho rằng reconciliation luôn đọc password từ đích | Thiết kế không phù hợp khả năng hệ thống | Xác định cơ chế reset/cấp lại/đối soát theo loại credential |
-| Danh tính khôi phục có quyền toàn miền không được quản lý | Phạm vi ảnh hưởng lớn nếu bị chiếm dụng | Giới hạn tài nguyên/thao tác, bảo vệ và quản lý vòng đời riêng |
-| Timeout được coi là thất bại chắc chắn | Retry có thể đổi lần nữa và làm lệch trạng thái | Giữ kết quả chưa xác định, đối soát theo giao thức |
-| Hai controller cùng quản lý một tài khoản | Credential liên tục bị ghi đè và drift lặp lại | Chốt quyền điều phối, kiểm tra đồng thời và phát hiện tác vụ ngoài luồng |
-| Chỉ cập nhật vault rồi báo xong | Credential có thể chưa hợp lệ tại đích | Verification và bằng chứng thực thi tại đúng tài nguyên |
-| Dùng kết nối cũ để kiểm chứng | Không phát hiện consumer không đăng nhập mới được | Kiểm tra kết nối mới hoặc cơ chế xác minh tương đương |
-| Rollback chỉ bằng restore vault cũ | Vault có thể lại không khớp password ở đích | Khôi phục dựa trên trạng thái thật, đối soát các phía |
-| Reset password được coi là đã thu hồi mọi quyền | Phiên, token hoặc khóa khác còn hoạt động | Xử lý quyền và phiên/token theo từng cơ chế |
-| Reconciliation lặp lại mà không điều tra | Che khuất thay đổi ngoài luồng hoặc xâm nhập | Phân tích nguyên nhân và sửa kiểm soát gốc |
+| Resetting on every login error | Unnecessary credential changes; potential service outages | Diagnose mapping, network, account state, and versions first |
+| Assuming reconciliation always reads passwords from target | Design mismatches system capabilities | Define reset/re-issuance/reconciliation mechanics per credential type |
+| Unmanaged domain-wide recovery identity | Huge blast radius if compromised | Restrict resources/operations, protect, and manage dedicated lifecycle |
+| Treating timeouts as certain failures | Retries may change again and desynchronize state | Retain undetermined outcome; reconcile per protocol |
+| Two controllers managing one account | Credentials repeatedly overwritten and drift recurs | Lock coordination authority, check concurrency, detect out-of-band tasks |
+| Updating vault only and reporting done | Credential may be invalid at target | Verification and execution evidence on the right resource |
+| Using old connections to verify | Misses consumers unable to make new logins | Test fresh connections or equivalent verification mechanisms |
+| Rolling back solely by restoring old vault | Vault mismatches target password again | Recover based on real state; reconcile across sides |
+| Treating password reset as full privilege revocation | Sessions, tokens, or other keys remain active | Handle privileges and sessions/tokens per mechanism |
+| Repeated reconciliation without investigation | Masks out-of-band changes or intrusion | Analyze root cause and fix underlying controls |
 
-Để tự kiểm tra thiết kế, hãy trả lời:
+To self-check your design, answer:
 
-1. Bằng chứng nào phân biệt drift với lỗi mạng, sai mapping hoặc tài khoản bị khóa?
-2. Ai hoặc hệ thống nào có thẩm quyền quyết định trạng thái credential mong muốn?
-3. Danh tính reconciliation có thể reset những tài khoản nào, và ai khôi phục chính danh tính đó?
-4. Nếu timeout xảy ra sau khi đích đã đổi, cách nào xác định và đồng bộ lại trạng thái mà không lộ secret?
-5. Một runner cũ còn chạy sau khi mất lease có thể tiếp tục thay đổi đích không?
-6. Consumer ít chạy, hệ thống dự phòng và kết nối cũ được kiểm chứng thế nào?
-7. Những phiên, token hoặc quyền nào có thể còn sống sau khi đặt lại credential?
-8. Báo cáo có phân biệt đã đồng bộ vault–đích, đã hồi phục consumer và đã xử lý quyền tồn dư không?
+1. What evidence distinguishes drift from network errors, mis-mappings, or locked accounts?
+2. Who or which system holds authority to decide desired credential state?
+3. Which accounts can the reconciliation identity reset, and who recovers that identity itself?
+4. If a timeout occurs after the target changed, how is state determined and resynchronized without exposing secrets?
+5. Can a stale runner continuing after losing its lease keep mutating the target?
+6. How are infrequent consumers, standby systems, and existing connections verified?
+7. Which sessions, tokens, or privileges may survive after resetting the credential?
+8. Does reporting distinguish vault–target sync, consumer recovery, and residual privilege handling?
 
-Credential reconciliation cần được vận hành như một workflow khôi phục đặc quyền có kiểm soát. Kết quả có giá trị khi đúng tài khoản được xử lý, trạng thái vault–đích được xác minh, consumer được cập nhật và những phần quyền còn tồn tại được nhận diện bằng bằng chứng.
+Credential reconciliation must operate as a controlled privileged recovery workflow. Outcomes carry value when the right account is handled, vault–target consistency is verified, consumers are updated, and remaining privileges are accounted for with evidence.

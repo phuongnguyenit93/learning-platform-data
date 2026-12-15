@@ -1,116 +1,116 @@
-# Privilege elevation request trên endpoint
+# Privilege elevation request on endpoints
 
-## 1. Yêu cầu nâng quyền giải quyết vấn đề gì?
+## 1. What problem does an elevation request solve?
 
-Trong Endpoint Privileged Access Management (Endpoint PAM), **privilege elevation request** là yêu cầu cho phép một chủ thể thực hiện một công việc cần quyền cao hơn quyền hiện tại trên một thiết bị đầu cuối. Ví dụ, kỹ sư cần cài công cụ chẩn đoán đã được duyệt, nhân viên hỗ trợ cần sửa một dịch vụ, hoặc quản trị viên cần chạy một lệnh bảo trì trên máy trạm.
+In Endpoint Privileged Access Management (Endpoint PAM), a **privilege elevation request** is a request to allow a subject to perform a task requiring higher privileges than their current privileges on an endpoint device. For example, an engineer needs to install an approved diagnostic tool, a support staff member needs to repair a service, or an administrator needs to run a maintenance command on a workstation.
 
-Một yêu cầu tốt không chỉ nói “cho tôi quyền admin”. Nó mô tả được **ai cần thực hiện hành động nào, bằng chương trình nào, trên thiết bị nào, trong khoảng thời gian nào và vì lý do gì**. Endpoint PAM sử dụng thông tin này để quyết định và cưỡng chế phạm vi cho phép.
+A good request does not just say "give me admin privileges." It describes **who needs to perform which action, with which program, on which device, during which time window, and for what reason**. Endpoint PAM uses this information to decide and enforce the permitted scope.
 
-Mục tiêu của bài là thiết kế được vòng đời yêu cầu nâng quyền có thể vận hành và kiểm toán: từ lúc người dùng bị chặn vì thiếu quyền, gửi yêu cầu, được xét duyệt, thực thi tác vụ, cho đến khi quyền hết hiệu lực và kết quả được đối soát.
+The goal of this lesson is to design an operational and auditable elevation request lifecycle: from when a user is blocked due to insufficient privileges, submits a request, gets reviewed, executes the task, until the privilege expires and results are reconciled.
 
-Phạm vi là quản lý truy cập đặc quyền đối với endpoint trong chương trình PAM: kiểm kê quyền, least privilege, quyền đúng lúc và vừa đủ, giám sát, lưu bằng chứng và ứng phó sự cố. Bài không giả định một sản phẩm PAM cụ thể và không yêu cầu người dùng biết mật khẩu quản trị cục bộ.
+The scope is privileged access management for endpoints within a PAM program: privilege inventory, least privilege, just-in-time and just-enough privileges, monitoring, evidence retention, and incident response. This lesson does not assume a specific PAM product and does not require users to know local administrator passwords.
 
-### Một tình huống mở đầu
+### An opening scenario
 
-Lan là kỹ sư hỗ trợ. Tài khoản thường của Lan không thuộc nhóm quản trị cục bộ. Lan cần chạy công cụ sửa hàng đợi in trên máy được giao.
+Lan is a support engineer. Lan's regular account is not in the local administrators group. Lan needs to run a print queue repair tool on an assigned machine.
 
-Yêu cầu “thêm Lan vào local Administrators trong ngày hôm nay” có phạm vi rất rộng: trong thời gian đó, nhiều chương trình khác có thể dùng quyền quản trị.
+A request to "add Lan to local Administrators for today" has a very broad scope: during that time, many other programs could use administrative privileges.
 
-Yêu cầu có phạm vi hẹp hơn là:
+A narrower-scope request is:
 
-> Cho Lan chạy đúng công cụ sửa hàng đợi in đã được kiểm tra, trên đúng máy cần hỗ trợ, một lần trong cửa sổ bảo trì 15 phút, với đầu vào đã xác định.
+> Allow Lan to run the exact verified print queue repair tool, on the exact machine needing support, once within a 15-minute maintenance window, with defined inputs.
 
-Đây là hướng áp dụng least privilege và Just Enough Administration (JEA). Thời điểm được cấp và thời hạn áp dụng thể hiện Just-in-Time (JIT). Tuy nhiên, “chỉ có hiệu lực 15 phút” chưa đủ để biến một yêu cầu admin rộng thành quyền vừa đủ.
+This is the direction for applying least privilege and Just Enough Administration (JEA). When it is granted and its duration reflect Just-in-Time (JIT). However, "valid for only 15 minutes" is not enough to turn a broad admin request into just-enough privilege.
 
-## 2. Phân biệt yêu cầu, phê duyệt và nâng quyền thực tế
+## 2. Distinguishing request, approval, and actual elevation
 
-Ba khái niệm này cần được tách biệt khi thiết kế:
+These three concepts must be separated when designing:
 
-| Khái niệm | Ý nghĩa | Bằng chứng cần có |
+| Concept | Meaning | Required evidence |
 |---|---|---|
-| Yêu cầu | Người dùng mô tả nhu cầu thực hiện một tác vụ đặc quyền | Người yêu cầu, mục tiêu, phạm vi, lý do, thời điểm |
-| Quyết định | Chính sách hoặc người có thẩm quyền cho phép hay từ chối phạm vi đó | Quyết định, người hoặc cơ chế quyết định, phiên bản chính sách, điều kiện |
-| Thực thi | Thành phần tin cậy trên endpoint xác minh và chạy tác vụ được phép | Định danh endpoint, tiến trình, danh tính thực thi, kết quả, thời gian |
+| Request | User describes the need to perform a privileged task | Requester, target, scope, reason, timestamp |
+| Decision | Policy or authorized person allows or denies that scope | Decision, decision maker or mechanism, policy version, conditions |
+| Execution | Trusted component on the endpoint verifies and runs the permitted task | Endpoint ID, process, execution identity, outcome, timestamp |
 
-Một phê duyệt có thể không bao giờ được sử dụng. Một lần người dùng bấm chạy có thể bị chặn dù trước đó đã được duyệt, chẳng hạn file thực thi đã thay đổi hoặc thiết bị không còn đạt yêu cầu.
+An approval might never be used. A user click to run might be blocked even though previously approved, for example if the executable changed or the device no longer meets requirements.
 
-Do đó:
+Therefore:
 
-- `Approved` không chứng minh tác vụ đã chạy.
-- `Executed` không chứng minh tác vụ đã thành công.
-- Tác vụ thành công không chứng minh mọi thay đổi của nó đều đã được hoàn tác khi thời hạn kết thúc.
+- `Approved` does not prove the task ran.
+- `Executed` does not prove the task succeeded.
+- A successful task does not prove all its changes were rolled back when the duration ended.
 
-Một dấu nhắc nâng quyền của hệ điều hành cũng không mặc nhiên là quy trình phê duyệt nghiệp vụ. Việc người dùng xác nhận một cửa sổ hệ thống không thay thế cho kiểm tra phạm vi, vai trò người duyệt, thời hạn và bằng chứng của Endpoint PAM.
+An operating system elevation prompt is also not inherently a business approval workflow. A user confirming a system dialog does not replace Endpoint PAM checks on scope, approver role, duration, and evidence.
 
-### Hai kiểu cấp quyền thường gặp
+### Two common grant types
 
-**Nâng quyền cho một tác vụ hoặc ứng dụng** cho phép một tiến trình thực hiện công việc nhất định. Mô hình này thường có thể giới hạn tốt hơn, nhưng vẫn phải kiểm tra tham số, tiến trình con, file cấu hình và các tài nguyên chương trình đọc hoặc thực thi.
+**Elevating a task or application** allows a process to perform a specific job. This model can usually be restricted better, but still requires checking parameters, child processes, configuration files, and resources the program reads or executes.
 
-**Cấp quyền cho tài khoản trong một thời gian** thay đổi khả năng của tài khoản, chẳng hạn tạm thêm vào nhóm đặc quyền. Phạm vi thường rộng hơn. Việc gỡ tài khoản khỏi nhóm không bảo đảm mọi tiến trình đã tạo lập tức mất khả năng đã nhận; hiệu lực còn phụ thuộc cơ chế token, phiên đăng nhập, bộ nhớ đệm và hệ điều hành.
+**Granting privileges to an account for a duration** changes the account's capabilities, such as temporarily adding it to a privileged group. The scope is usually broader. Removing the account from the group does not guarantee already-created processes immediately lose received capabilities; effective behavior also depends on token mechanisms, logon sessions, caches, and the operating system.
 
-Vì vậy, khi tác vụ cụ thể có thể được giới hạn đáng tin cậy, ưu tiên mô tả yêu cầu theo tác vụ. Nếu phải cấp quyền theo tài khoản, cần ghi rõ lý do, phạm vi rủi ro, cách kết thúc và cách xác minh thu hồi.
+Therefore, when a specific task can be reliably constrained, prefer describing requests by task. If privileges must be granted per account, explicitly document the justification, risk scope, termination method, and revocation verification method.
 
-## 3. Các thành phần của một quy trình
+## 3. Components of a workflow
 
-Một quy trình tối thiểu có các vai trò sau:
+A minimum workflow has the following roles:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Người yêu cầu | Khai báo mục đích và phạm vi công việc, cung cấp ticket hoặc bằng chứng cần thiết |
-| Bộ máy chính sách | Phân loại tác vụ, đánh giá điều kiện, chọn đường tự động hoặc phê duyệt thủ công |
-| Người phê duyệt | Kiểm tra tính cần thiết và thẩm quyền đối với phạm vi được yêu cầu |
-| Dịch vụ cấp phép | Phát hành quyền thực thi có thời hạn, ràng buộc với yêu cầu đã được duyệt |
-| Thành phần thực thi trên endpoint | Xác minh cấp phép, kiểm tra lại điều kiện và cưỡng chế tác vụ |
-| Hệ thống ghi nhận và giám sát | Thu thập sự kiện, liên kết với ticket, hỗ trợ điều tra và rà soát |
-| Chủ sở hữu kiểm soát | Duy trì chính sách, xử lý ngoại lệ và đánh giá xu hướng cấp quyền |
+| Requester | Declares job purpose and scope, provides ticket or required evidence |
+| Policy engine | Classifies task, evaluates conditions, selects automatic path or manual approval |
+| Approver | Verifies necessity and authority for the requested scope |
+| Granting service | Issues time-bound execution permission bound to the approved request |
+| Endpoint enforcement component | Verifies the grant, re-checks conditions, and enforces the task |
+| Logging and monitoring system | Collects events, links to tickets, supports investigation and review |
+| Control owner | Maintains policies, handles exceptions, and reviews grant trends |
 
-Việc xác định ai chịu trách nhiệm quan trọng không kém công nghệ. Nếu không có chủ sở hữu rõ ràng, hàng đợi yêu cầu dễ trở thành nơi mọi người bấm duyệt để giảm tồn đọng.
+Defining who is accountable is just as important as technology. Without clear ownership, the request queue easily becomes a place where people click approve just to clear the backlog.
 
-Người yêu cầu không tự phê duyệt yêu cầu của mình khi chính sách đòi hỏi phân tách nhiệm vụ. Với tác vụ rủi ro cao, người phê duyệt cần hiểu được phạm vi kỹ thuật hoặc có hỗ trợ từ nhóm đủ năng lực; chức danh quản lý trực tiếp không tự động tạo ra năng lực này.
+Requesters must not self-approve their own requests when policy requires separation of duties. For high-risk tasks, approvers need to understand the technical scope or have support from a capable team; a direct manager title does not automatically confer this capability.
 
-## 4. Dữ liệu cần có trong yêu cầu
+## 4. Data required in a request
 
-### 4.1. Xác định chủ thể và thiết bị
+### 4.1. Identifying the subject and device
 
-Không chỉ lưu tên hiển thị. Hệ thống cần định danh ổn định của người yêu cầu, tổ chức hoặc nhóm liên quan, và endpoint dự kiến thực thi.
+Do not store only display names. The system needs stable identifiers for the requester, relevant organization or group, and intended execution endpoint.
 
-Một yêu cầu được duyệt trên máy của Lan không được tự động dùng trên máy khác. Tên máy dễ đọc có ích cho vận hành, nhưng không nên là bằng chứng duy nhất để xác minh thiết bị.
+A request approved on Lan's machine must not automatically work on another machine. Readable hostnames are helpful for operations, but should not be the sole evidence for verifying a device.
 
-Thông tin về trạng thái thiết bị có thể gồm trạng thái quản lý, tình trạng thành phần PAM, đồng bộ thời gian, khả năng gửi log và tín hiệu an ninh được tổ chức chấp nhận. Các điều kiện thực tế phải được định nghĩa trong chính sách, không suy ra từ một trường “compliant” không có nguồn gốc.
+Device state information may include management status, PAM component health, time synchronization, log-shipping capability, and security signals accepted by the organization. Actual conditions must be defined in policy, not inferred from an unsourced "compliant" field.
 
-### 4.2. Xác định tác vụ và đối tượng thực thi
+### 4.2. Identifying the task and execution target
 
-Tùy loại tác vụ, mô tả có thể cần:
+Depending on task type, the description may require:
 
-- File thực thi, gói cài đặt hoặc script dự kiến.
-- Dấu vân tay nội dung, nhà phát hành hoặc tiêu chí tin cậy được chính sách chấp nhận.
-- Tham số được phép, thư mục làm việc và tài nguyên đích.
-- Phạm vi file, thư mục, dịch vụ hoặc cấu hình được phép tác động.
-- Quy tắc đối với tiến trình con.
-- Danh tính đặc quyền sẽ được hệ thống sử dụng.
-- Giới hạn số lần thực thi và cách xử lý chạy lại.
+- Intended executable, installer package, or script.
+- Content fingerprint, publisher, or trust criteria accepted by policy.
+- Permitted parameters, working directory, and target resources.
+- Scope of files, directories, services, or configurations allowed to be modified.
+- Rules for child processes.
+- Privileged identity the system will use.
+- Execution count limits and retry handling.
 
-Đường dẫn không đủ để định danh chương trình nếu người dùng có thể thay file tại đường dẫn đó. Chữ ký số hợp lệ cũng không đồng nghĩa chương trình được phép thực hiện mọi tác vụ trong mọi ngữ cảnh. Cần xét tác vụ và khả năng chương trình diễn giải đầu vào.
+A path is insufficient to identify a program if users can replace the file at that path. A valid digital signature also does not mean the program is allowed to perform every task in every context. Consider the task and how the program interprets inputs.
 
-### 4.3. Lý do và thời gian
+### 4.3. Justification and timing
 
-Lý do nên gắn với công việc cụ thể: “khôi phục dịch vụ in cho ticket INC-DEMO-421”, thay vì “cần làm việc”.
+Justification should tie to specific work: "restore print service for ticket INC-DEMO-421," rather than "need to work."
 
-Phần thời gian cần phân biệt:
+Timing details must distinguish:
 
-| Mốc | Câu hỏi cần trả lời |
+| Milestone | Question to answer |
 |---|---|
-| Hạn chờ quyết định | Yêu cầu có còn giá trị nếu chưa ai xét sau thời gian này? |
-| Cửa sổ được phép bắt đầu | Người dùng có thể khởi chạy tác vụ từ lúc nào đến lúc nào? |
-| Số lần sử dụng | Được chạy một lần hay nhiều lần? |
-| Giới hạn thời gian chạy | Nếu tiến trình vẫn chạy thì hệ thống xử lý thế nào? |
-| Hạn của ngoại lệ | Nếu tồn tại ngoại lệ, khi nào phải rà soát hoặc loại bỏ? |
+| Decision pending timeout | Is the request still valid if nobody reviews it after this time? |
+| Permitted start window | From when to when can the user launch the task? |
+| Usage count | Can it run once or multiple times? |
+| Runtime limit | If the process is still running, how does the system handle it? |
+| Exception expiration | If an exception exists, when must it be reviewed or removed? |
 
-“Hết hạn phê duyệt” và “dừng tiến trình” là hai cơ chế khác nhau. Nếu hệ thống chỉ chặn khởi chạy mới khi hết hạn, bài toán quản trị vẫn cần quyết định cách xử lý các tiến trình đang chạy.
+"Approval expiration" and "process termination" are two different mechanisms. If the system only blocks new launches upon expiration, governance still needs to decide how running processes are handled.
 
-### 4.4. Ví dụ bản ghi yêu cầu
+### 4.4. Example request record
 
-Ví dụ sau là mô hình dữ liệu minh họa, không phải cấu hình có thể nạp trực tiếp vào một sản phẩm:
+The following example is an illustrative data model, not a configuration loadable directly into a product:
 
 ~~~yaml
 requestId: ELEV-DEMO-1042
@@ -119,14 +119,14 @@ endpointId: endpoint-demo-017
 task:
   type: approved-maintenance-tool
   artifactId: print-repair-package-v3
-  artifactDigest: sha256:<DIGEST_CUA_GOI_DA_KIEM_TRA>
+  artifactDigest: sha256:<DIGEST_OF_VERIFIED_PACKAGE>
   argumentsProfile: repair-local-print-queue
   targetResource: local-print-service
   childProcessPolicy: deny-unless-explicitly-allowed
   executionIdentityProfile: endpoint-maintenance
 businessContext:
   ticketId: INC-DEMO-421
-  reason: Khoi phuc hang doi in tren endpoint duoc giao
+  reason: Restore print queue on assigned endpoint
 requestedWindow:
   start: "2026-11-27T09:00:00+07:00"
   end: "2026-11-27T09:15:00+07:00"
@@ -137,221 +137,221 @@ constraints:
   requireOnlineDecision: true
 ~~~
 
-Một digest giả hoặc ký hiệu giữ chỗ không được đưa vào chính sách thật. Ví dụ chỉ thể hiện rằng quyền cần gắn với một gói đã được định danh và kiểm tra bằng một cơ chế cụ thể.
+A fake digest or placeholder symbol must never be put into real policy. The example only shows that permission needs to bind to a package identified and verified through a concrete mechanism.
 
-Không đặt mật khẩu, token phiên, khóa riêng hoặc dữ liệu người dùng không cần thiết vào phần lý do. Trường văn bản tự do thường được sao chép vào ticket, log và thông báo, khiến bí mật lan rộng ngoài dự kiến.
+Do not place passwords, session tokens, private keys, or unnecessary user data in the reason field. Free-text fields are frequently copied into tickets, logs, and notifications, spreading secrets unexpectedly.
 
-## 5. Vòng đời yêu cầu và các trạng thái
+## 5. Request lifecycle and states
 
-Một mô hình vòng đời có thể biểu diễn như sau:
+A lifecycle model can be represented as follows:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Submitted
-    Submitted --> PendingReview: Cần người duyệt
-    Submitted --> Approved: Chính sách tự động cho phép
-    Submitted --> Denied: Không đạt điều kiện
-    PendingReview --> Approved: Duyệt phạm vi cụ thể
-    PendingReview --> Denied: Từ chối
-    PendingReview --> Cancelled: Người yêu cầu hủy
-    PendingReview --> Expired: Quá hạn chờ
-    Approved --> Executing: Endpoint xác minh và tiêu thụ quyền
-    Approved --> Expired: Hết cửa sổ bắt đầu
-    Approved --> Revoked: Thu hồi trước khi dùng
-    Executing --> Completed: Có kết quả thực thi
-    Executing --> Failed: Lỗi thực thi
-    Executing --> TerminationRequested: Có yêu cầu dừng
-    TerminationRequested --> Terminated: Xác minh đã dừng
-    TerminationRequested --> TerminationFailed: Chưa dừng được
+    Submitted --> PendingReview: Needs approver
+    Submitted --> Approved: Auto-allowed by policy
+    Submitted --> Denied: Fails conditions
+    PendingReview --> Approved: Approve specific scope
+    PendingReview --> Denied: Deny
+    PendingReview --> Cancelled: Requester cancels
+    PendingReview --> Expired: Pending timeout
+    Approved --> Executing: Endpoint verifies and consumes grant
+    Approved --> Expired: Start window ended
+    Approved --> Revoked: Revoked before use
+    Executing --> Completed: Execution result received
+    Executing --> Failed: Execution error
+    Executing --> TerminationRequested: Stop requested
+    TerminationRequested --> Terminated: Verified stopped
+    TerminationRequested --> TerminationFailed: Not yet stopped
 ~~~
 
-Tên trạng thái có thể khác giữa các hệ thống. Điều quan trọng là ngữ nghĩa không mơ hồ và các chuyển trạng thái được kiểm soát.
+State names may differ across systems. What matters is unambiguous semantics and controlled state transitions.
 
-### 5.1. Gửi và chuẩn hóa
+### 5.1. Submission and normalization
 
-Thành phần tiếp nhận xác minh người dùng, chuẩn hóa tác vụ và kiểm tra dữ liệu bắt buộc. Thiếu định danh gói hoặc thiếu tài nguyên đích thì không nên biến thành một yêu cầu rộng hơn để “cho chạy được”.
+The intake component authenticates the user, normalizes the task, and validates mandatory fields. Missing package identifiers or missing target resources should not be turned into a broader request just to "make it run."
 
-Có thể gợi ý cho người dùng chọn tác vụ có sẵn thay vì bắt họ tự nhập lệnh. Việc này giảm lỗi và giúp đội phê duyệt so sánh các yêu cầu đồng nhất.
+Users can be guided to pick predefined tasks instead of typing commands manually. This reduces errors and helps approvers compare requests consistently.
 
-### 5.2. Đánh giá và quyết định
+### 5.2. Evaluation and decision
 
-Quyết định cần gắn với một **ảnh chụp phạm vi yêu cầu** hoặc phiên bản bất biến của nó. Nếu người dùng thay file, thêm tham số hoặc chuyển endpoint sau khi duyệt, hệ thống phải đánh giá lại.
+The decision must bind to a **snapshot of the request scope** or an immutable version of it. If the user swaps files, adds parameters, or switches endpoints after approval, the system must re-evaluate.
 
-Nếu người phê duyệt cho phép phạm vi hẹp hơn, hệ thống tạo phạm vi hiệu lực rõ ràng và cho người yêu cầu biết. Không âm thầm diễn giải “duyệt” thành một phạm vi khác với nội dung người duyệt đã xem.
+If the approver permits a narrower scope, the system creates a clear effective scope and notifies the requester. Do not silently interpret "approve" as a scope different from what the approver viewed.
 
-### 5.3. Cấp phép và sử dụng
+### 5.3. Granting and consumption
 
-Quyền thực thi cần được bảo vệ chống sửa và giả mạo, đồng thời ràng buộc với người dùng, endpoint, tác vụ, thời gian và số lần sử dụng.
+Execution grants must be protected against tampering and spoofing, while binding to user, endpoint, task, time, and usage count.
 
-Với quyền dùng một lần, việc tiêu thụ quyền phải ngăn được hai yêu cầu khởi chạy đồng thời cùng sử dụng thành công. Nếu không có sự phối hợp phù hợp giữa các thành phần, “maxExecutions: 1” chỉ là một nhãn trong dữ liệu.
+For single-use grants, grant consumption must prevent two concurrent launch requests from both succeeding. Without proper coordination among components, `maxExecutions: 1` is just a label in data.
 
-Cần xác định khi nào tính một lần sử dụng: khi đặt chỗ, khi khởi chạy thành công hay khi tác vụ hoàn tất. Một thiết kế thường dùng cơ chế đặt chỗ, ghi nhận khởi chạy và đối soát lỗi để tránh cả chạy trùng lẫn mất quyền do sự cố truyền thông.
+Define when one use is counted: at reservation, at successful launch, or at task completion. One common design uses reservation, launch logging, and failure reconciliation to avoid both duplicate runs and lost permissions due to communication errors.
 
-### 5.4. Đóng và đối soát
+### 5.4. Closure and reconciliation
 
-Khi tác vụ kết thúc, ghi nhận kết quả cùng mã tương quan. Nếu endpoint mất kết nối trước khi gửi kết quả, trạng thái hợp lý có thể là “chưa xác định kết quả”, thay vì tự kết luận thành công.
+When the task finishes, record the outcome along with the correlation ID. If the endpoint disconnects before sending results, a reasonable state may be "outcome undetermined" rather than automatically concluding success.
 
-Quy trình đối soát cần tìm được:
+The reconciliation process should detect:
 
-- Quyền đã duyệt nhưng không dùng.
-- Quyền đã sử dụng nhưng thiếu kết quả.
-- Tiến trình chạy quá thời gian đã cho phép.
-- Trường hợp đã thu hồi nhưng endpoint chưa xác nhận.
-- Yêu cầu bị hủy hoặc hết hạn nhưng vẫn có nỗ lực sử dụng.
+- Grants approved but unused.
+- Grants used but missing outcomes.
+- Processes running past allowed duration.
+- Cases revoked where the endpoint has not acknowledged.
+- Cancelled or expired requests with attempted usage.
 
-Đóng ticket nghiệp vụ và đóng vòng đời cấp quyền là hai sự kiện có liên quan nhưng không thay thế nhau.
+Closing the business ticket and closing the grant lifecycle are two related events, not substitutes for each other.
 
-## 6. Chọn đường phê duyệt theo rủi ro
+## 6. Choosing the approval path by risk
 
-Không phải mọi yêu cầu đều cần một người bấm duyệt, và không phải mọi tác vụ đều phù hợp với tự động hóa.
+Not every request needs a human click to approve, and not every task is suited for automation.
 
-### 6.1. Tự động cho phép có điều kiện
+### 6.1. Conditional automatic allow
 
-Có thể áp dụng cho tác vụ lặp lại, có phạm vi rõ, đã kiểm thử và có người sở hữu. Ví dụ: chạy một gói chẩn đoán nội bộ chỉ thu thập trạng thái hệ thống trong phạm vi đã xác định.
+Can be applied to repeatable, clearly scoped, tested tasks with an accountable owner. Example: running an internal diagnostic package that only collects system status within a defined scope.
 
-Các điều kiện cần được thực thi bằng máy: đúng gói, đúng nhóm người dùng, đúng thiết bị, đúng tham số, đúng cửa sổ thời gian và đúng tình trạng endpoint.
+Conditions must be machine-enforced: right package, right user group, right device, right parameters, right time window, and right endpoint posture.
 
-Một chính sách tự động cũng là quyết định cấp quyền. Nó cần có phiên bản, người chịu trách nhiệm, lịch rà soát và khả năng thu hồi.
+An automatic policy is still an authorization decision. It requires versioning, an accountable owner, a review schedule, and revocation capability.
 
-### 6.2. Phê duyệt thủ công
+### 6.2. Manual approval
 
-Phù hợp khi tác vụ mới, tác động lớn hoặc cần xem xét bối cảnh nghiệp vụ. Người duyệt cần xem được phạm vi thực tế, không chỉ lý do văn bản.
+Appropriate when the task is new, has high impact, or needs business context review. Approvers need to see the actual scope, not just a text justification.
 
-Ví dụ màn hình duyệt nên thể hiện rõ:
+For example, the approval screen should clearly show:
 
-> Người dùng Lan đề nghị chạy gói sửa dịch vụ in phiên bản đã xác định trên endpoint-demo-017, một lần trước 09:15. Gói chạy dưới hồ sơ bảo trì cục bộ; tiến trình con bị giới hạn. Ticket liên quan: INC-DEMO-421.
+> User Lan proposes running the identified print service repair package on endpoint-demo-017, once before 09:15. The package runs under the local maintenance profile; child processes are restricted. Linked ticket: INC-DEMO-421.
 
-Một nút “Approve admin” che giấu các giới hạn này và khó tạo ra bằng chứng về quyết định có hiểu biết.
+An "Approve admin" button hides these limits and makes it hard to produce evidence of an informed decision.
 
-### 6.3. Từ chối hoặc chuyển sang quy trình khác
+### 6.3. Denial or routing to another workflow
 
-Một số yêu cầu không nên được giải quyết bằng đường nâng quyền thông thường, chẳng hạn chạy công cụ chưa xác định nguồn gốc hoặc mở shell quản trị để thực hiện “bất kỳ thao tác nào cần thiết”.
+Some requests should not be solved via standard elevation paths, such as running a tool of unverified origin or opening an administrative shell to perform "whatever operations are necessary."
 
-Nếu nhu cầu hợp lệ nhưng phạm vi quá rộng, có thể đề nghị tách thành tác vụ xác định, dùng gói triển khai đã duyệt hoặc chuyển sang quy trình bảo trì có giám sát. Tình huống khẩn cấp cần đi theo cơ chế break-glass đã định nghĩa, thay vì biến mọi yêu cầu khẩn thành ngoại lệ không thời hạn.
+If the need is valid but the scope is too broad, suggest splitting into defined tasks, using an approved deployment package, or moving to a monitored maintenance workflow. Emergency situations must follow a defined break-glass mechanism rather than turning every urgent request into an indefinite exception.
 
-### 6.4. Bảng định hướng quyết định
+### 6.4. Decision guidance table
 
-| Tình huống | Hướng xử lý minh họa | Điều kiện cần làm rõ |
+| Scenario | Illustrative handling | Conditions to clarify |
 |---|---|---|
-| Công cụ chẩn đoán đã được quản lý | Có thể tự động cho phép | Phạm vi thu thập, đầu ra, tham số và phiên bản |
-| Cài gói nội bộ đã kiểm tra | Chính sách hoặc người duyệt tùy tác động | Nguồn gói, thay đổi hệ thống, yêu cầu khởi động lại |
-| Sửa cấu hình dịch vụ dùng chung | Phê duyệt thủ công theo thẩm quyền | Thiết bị đích, thay đổi dự kiến, phương án phục hồi |
-| Chạy trình thông dịch hoặc shell quản trị | Đánh giá riêng với phạm vi rộng | Khả năng giới hạn thực tế và giám sát |
-| Tắt kiểm soát bảo vệ endpoint | Quy trình ngoại lệ riêng hoặc từ chối | Thẩm quyền an ninh, thời hạn, biện pháp bù trừ |
+| Managed diagnostic tool | May be auto-allowed | Collection scope, outputs, parameters, and version |
+| Installing tested internal package | Policy or approver depending on impact | Package source, system changes, reboot requirements |
+| Modifying shared service configuration | Manual approval per authority | Target devices, expected changes, recovery plan |
+| Running interpreter or admin shell | Separate assessment due to broad scope | Actual restriction capability and monitoring |
+| Disabling endpoint protection controls | Separate exception process or denial | Security authority, expiration, compensating controls |
 
-Bảng này không phải một chính sách phổ quát. Tổ chức phải gắn mức rủi ro với tài sản, dữ liệu và tác động vận hành cụ thể.
+This table is not a universal policy. Organizations must map risk levels to specific assets, data, and operational impacts.
 
-## 7. Cưỡng chế phạm vi tại thời điểm chạy
+## 7. Enforcing scope at runtime
 
-Phê duyệt ở máy chủ chỉ có ý nghĩa nếu endpoint thực thi đúng phạm vi đó.
+Server-side approval only matters if the endpoint enforces that exact scope.
 
-### 7.1. Xác minh lại đối tượng
+### 7.1. Re-verifying the object
 
-Giữa lúc gửi yêu cầu và lúc chạy, file có thể bị thay, gói có thể được cập nhật hoặc tham số có thể đổi. Thành phần thực thi phải kiểm tra lại các thuộc tính đã được dùng để ra quyết định.
+Between request submission and run time, files can be swapped, packages updated, or parameters altered. The enforcement component must re-verify the attributes used to make the decision.
 
-Một rủi ro điển hình là **time-of-check to time-of-use**: hệ thống kiểm tra một file, sau đó thực thi một file khác vì file hoặc đường dẫn đã thay đổi trong khoảng giữa hai bước. Việc xác minh và cách hệ điều hành mở, giữ và thực thi đối tượng cần được thiết kế đồng bộ để giảm khoảng trống này; chỉ tính hash ở bước gửi yêu cầu là chưa đủ.
+A classic risk is **time-of-check to time-of-use**: the system checks one file, then executes another because the file or path changed in between. Verification and how the OS opens, holds, and executes the object must be designed cohesively to reduce this gap; computing a hash only at request submission is not enough.
 
-Nếu thuộc tính khác với phạm vi đã duyệt, từ chối lần chạy đó và ghi lý do. Không tự mở rộng sang “cùng tên file” hoặc “phiên bản mới hơn” trừ khi chính sách có chủ đích cho phép và các điều kiện đã được xác định.
+If attributes differ from the approved scope, deny that run and record the reason. Do not automatically expand to "same filename" or "newer version" unless policy intentionally permits it and conditions are defined.
 
-### 7.2. Kiểm soát đầu vào và môi trường
+### 7.2. Controlling inputs and environment
 
-Một chương trình được tin cậy vẫn có thể nhận đầu vào khiến nó thực hiện hành vi quá rộng. Ví dụ:
+A trusted program can still accept inputs causing overly broad behavior. Examples:
 
-- Tham số trỏ đến script khác do người dùng chỉnh sửa.
-- Thư mục làm việc chứa thành phần được chương trình nạp.
-- File cấu hình điều khiển đường dẫn đầu ra đặc quyền.
-- Tính năng gọi tiện ích ngoài hoặc tạo tiến trình con.
-- Đường dẫn hoặc tên tài nguyên được diễn giải khác với dự kiến.
+- Parameters pointing to another script edited by the user.
+- Working directory containing components loaded by the program.
+- Configuration files controlling privileged output paths.
+- Features invoking external utilities or spawning child processes.
+- Paths or resource names interpreted differently than expected.
 
-Vì vậy, allowlist một file thực thi không đồng nghĩa đã giới hạn toàn bộ hành vi của nó. Nếu sản phẩm không cưỡng chế được giới hạn mong muốn, cần ghi nhận giới hạn đó và chọn tác vụ đóng gói hoặc đường xử lý phù hợp hơn.
+Thus, allowlisting an executable does not equate to restricting all of its behavior. If the product cannot enforce the desired limits, document that limitation and choose packaged tasks or a more suitable handling path.
 
-### 7.3. Danh tính thực thi và bí mật
+### 7.3. Execution identity and secrets
 
-Người yêu cầu được phép thực hiện một tác vụ không có nghĩa họ cần nhận credential của tài khoản thực thi.
+Authorizing a requester to run a task does not mean they need the execution account's credentials.
 
-Nếu giải pháp sử dụng tài khoản quản trị do vault quản lý, thành phần tin cậy phải xử lý việc truy xuất, sử dụng và luân chuyển credential theo chính sách. Log không được ghi credential hoặc dữ liệu đủ để tái sử dụng quyền.
+If the solution uses a vault-managed administrative account, the trusted component must handle credential retrieval, usage, and rotation per policy. Logs must not record credentials or data sufficient to reuse privileges.
 
-Cũng cần phân biệt người khởi tạo và danh tính chạy tiến trình. Khi tiến trình chạy dưới tài khoản dịch vụ hoặc tài khoản hệ thống, log vẫn phải truy ngược được về yêu cầu và người khởi tạo.
+Also distinguish the initiator from the process execution identity. When a process runs under a service or system account, logs must still trace back to the request and initiator.
 
-### 7.4. Kiểm tra điều kiện thay đổi
+### 7.4. Checking changing conditions
 
-Trước khi bắt đầu, endpoint cần đánh giá lại những điều kiện mà chính sách yêu cầu còn hiệu lực: quyền chưa bị thu hồi, thiết bị vẫn đủ điều kiện, cửa sổ thời gian chưa đóng và tác vụ vẫn khớp.
+Before starting, the endpoint must re-evaluate conditions policy requires to remain valid: grant not revoked, device still eligible, time window not closed, and task still matching.
 
-Khi quyết định phụ thuộc tín hiệu trực tuyến mà không xác minh được, thiết kế cần có hành vi xác định. Không nên âm thầm bỏ qua điều kiện chỉ vì dịch vụ phê duyệt tạm thời không truy cập được.
+When a decision depends on an online signal that cannot be verified, the design must have deterministic behavior. Do not silently skip checks merely because the approval service is temporarily unreachable.
 
-## 8. Hết hạn, thu hồi và kết thúc tiến trình
+## 8. Expiration, revocation, and process termination
 
-Ba thao tác dưới đây giải quyết các vấn đề khác nhau:
+The three operations below solve different problems:
 
-| Thao tác | Hiệu lực dự kiến | Không được mặc định suy ra |
+| Operation | Expected effect | What must not be assumed |
 |---|---|---|
-| Hết hạn quyền khởi chạy | Chặn khởi chạy mới sau mốc quy định | Tiến trình đang chạy tự động dừng |
-| Thu hồi quyền cấp | Vô hiệu hóa khả năng sử dụng tiếp theo theo cơ chế hỗ trợ | Endpoint ngoại tuyến đã nhận được thu hồi |
-| Kết thúc tác vụ | Dừng tiến trình hoặc phiên trong phạm vi kiểm soát | Mọi thay đổi hệ thống đã được hoàn tác |
+| Launch grant expiration | Blocks new launches after the set point | Running processes automatically stop |
+| Grant revocation | Disables further use per supported mechanism | Offline endpoints have received the revocation |
+| Task termination | Stops process or session within controllable scope | All system changes have been undone |
 
-Chính sách có thể yêu cầu dừng tác vụ khi quá giờ, nhưng phải kiểm tra sản phẩm và hệ điều hành hỗ trợ gì, có kiểm soát được tiến trình con hay không, và dừng như vậy có làm hỏng công việc đang thực hiện không.
+Policy may require stopping an overdue task, but verify what the product and OS support, whether child processes are controllable, and whether stopping it corrupts ongoing work.
 
-Đối với tác vụ cài đặt, hết thời gian không làm ứng dụng tự biến mất. Đối với thay đổi cấu hình, thu hồi quyền không tự đưa cấu hình về trạng thái cũ. Phương án hoàn tác là một phần riêng của quản lý thay đổi.
+For installation tasks, timing out does not make the application vanish. For configuration changes, revoking privileges does not automatically restore old configurations. Rollback planning is a separate part of change management.
 
-Khi nghi ngờ lạm dụng đang xảy ra, hệ thống cần ghi nhận yêu cầu thu hồi hoặc kết thúc, trạng thái xác nhận từ endpoint và biện pháp tiếp theo nếu không cưỡng chế được. Không đánh dấu “đã xử lý” chỉ vì máy chủ đã phát thông điệp.
+When abuse is suspected, the system must record the revocation or termination request, acknowledgment status from the endpoint, and next steps if enforcement fails. Do not mark "handled" merely because the server sent a message.
 
-## 9. Thiết bị ngoại tuyến và tình huống lỗi
+## 9. Offline devices and error scenarios
 
-### 9.1. Endpoint không kết nối được dịch vụ cấp quyền
+### 9.1. Endpoint cannot reach the granting service
 
-Có hai hướng thiết kế phổ biến:
+Two common design approaches exist:
 
-**Yêu cầu trực tuyến:** không có quyết định hợp lệ thì không nâng quyền. Đây là cách đơn giản hơn để duy trì nhất quán về thu hồi và số lần sử dụng, nhưng có thể ảnh hưởng công việc khi mạng hoặc dịch vụ gián đoạn.
+**Online required:** no valid decision means no elevation. This is simpler for maintaining consistency on revocation and usage counts, though it can impact work during network or service outages.
 
-**Ủy quyền ngoại tuyến có giới hạn:** chỉ dành cho tác vụ được chính sách cho phép trước, có thời hạn và bằng chứng xác thực được kiểm tra tại thiết bị. Hướng này cần xử lý thêm chống phát lại, bảo vệ trạng thái cục bộ, đồng hồ, log tồn đọng và đối soát khi kết nối trở lại.
+**Limited offline authorization:** only for policy-preapproved tasks, with expiration and verifiable proof checked on the device. This approach additionally needs anti-replay, local state protection, clock handling, buffered logs, and reconciliation upon reconnection.
 
-Ủy quyền ngoại tuyến không bảo đảm thu hồi tức thời nếu thiết bị không liên lạc được. Đây là giới hạn cần được chấp nhận có chủ đích, thay vì được che bởi nhãn “revoked” trên bảng điều khiển.
+Offline authorization does not guarantee instant revocation if the device is unreachable. This is a limitation to accept deliberately, rather than mask with a "revoked" label on a dashboard.
 
-### 9.2. Thành phần thực thi lỗi
+### 9.2. Enforcement component failure
 
-Nếu agent không xác minh được chính sách hoặc quyền cấp, không nên giải quyết bằng cách tự cấp admin rộng hơn.
+If the agent cannot verify policy or grants, do not work around it by granting broader admin privileges automatically.
 
-Quy trình hỗ trợ cần cho phép chẩn đoán lỗi, ghi nhận ticket và dùng đường khôi phục đã được kiểm soát nếu thực sự cần thiết. Người dùng không phải tự tìm mật khẩu quản trị để vượt qua lỗi agent.
+Support processes should allow diagnosing errors, logging tickets, and using a controlled recovery path if genuinely necessary. Users should not have to hunt for administrative passwords to bypass agent errors.
 
-### 9.3. Lỗi ghi log
+### 9.3. Logging failure
 
-Cần xác định tác vụ nào bắt buộc có kênh ghi log hoạt động trước khi chạy, tác vụ nào được phép đệm sự kiện cục bộ, dung lượng đệm tối đa và hành vi khi đệm đầy.
+Define which tasks require an active logging channel before running, which may buffer events locally, maximum buffer capacity, and behavior when the buffer is full.
 
-Nếu có đệm, log phải được bảo vệ khỏi sửa đổi trái phép và được chuyển đi khi kết nối trở lại. Mất log hoặc khoảng trống chuỗi sự kiện cần tạo tín hiệu điều tra.
+If buffered, logs must be protected from unauthorized modification and forwarded when connectivity returns. Lost logs or sequence gaps must trigger investigation signals.
 
-### 9.4. Gửi lặp, nhấn nhiều lần và lỗi phản hồi
+### 9.4. Resubmission, multiple clicks, and lost responses
 
-Người dùng có thể bấm lại vì giao diện chậm. Dịch vụ cũng có thể gửi lại thông điệp khi không nhận được phản hồi.
+Users may click again because the UI is slow. Services may also retry messages when no response arrives.
 
-Một mã yêu cầu hoặc khóa chống xử lý lặp giúp liên kết những lần thử đó. Tuy nhiên, chống trùng tại cổng API không thay thế cho kiểm soát một lần sử dụng ở nơi thực thi. Cần kiểm thử cả trường hợp gửi lại, đồng thời và mất phản hồi sau khi tiến trình đã khởi chạy.
+A request ID or idempotency key helps link those attempts. However, deduplication at the API gateway does not replace single-use enforcement at execution time. Test retries, concurrency, and lost responses after a process has already launched.
 
-## 10. Nhật ký và bằng chứng kiểm toán
+## 10. Logs and audit evidence
 
-Một chuỗi bằng chứng hữu ích nối được các sự kiện sau:
+A useful evidence chain connects the following events:
 
 ~~~text
 request.submitted
   -> policy.evaluated
-  -> decision.approved hoặc decision.denied
+  -> decision.approved or decision.denied
   -> grant.issued
   -> grant.consumed
   -> execution.started
-  -> execution.completed hoặc execution.failed
+  -> execution.completed or execution.failed
   -> request.closed
 ~~~
 
-Các nhánh hủy, hết hạn, thu hồi, từ chối tại endpoint và thất bại kết thúc cũng phải được ghi nhận.
+Branches for cancellation, expiration, revocation, endpoint denial, and termination failure must also be recorded.
 
-Mỗi sự kiện nên có:
+Each event should include:
 
-- Định danh sự kiện và mã tương quan yêu cầu.
-- Thời gian xảy ra cùng thời gian hệ thống tiếp nhận nếu cần phân biệt.
-- Người yêu cầu, người hoặc cơ chế quyết định và endpoint.
-- Phiên bản chính sách, phạm vi được duyệt và thuộc tính đối tượng thực thi.
-- Kết quả, mã nguyên nhân và nguồn phát sự kiện.
-- Quan hệ với tiến trình hoặc phiên để hỗ trợ đối soát.
+- Event identifier and request correlation ID.
+- Occurrence time along with system ingestion time if distinction is needed.
+- Requester, decision maker or mechanism, and endpoint.
+- Policy version, approved scope, and execution object attributes.
+- Outcome, reason code, and event source.
+- Process or session relationship to support reconciliation.
 
-Ví dụ một sự kiện minh họa:
+Example of an illustrative event:
 
 ~~~json
 {
@@ -369,169 +369,169 @@ Ví dụ một sự kiện minh họa:
 }
 ~~~
 
-Không đưa dòng lệnh chứa bí mật, toàn bộ biến môi trường hoặc nội dung file người dùng vào log một cách mặc định. Cần cân bằng khả năng điều tra với tối thiểu hóa dữ liệu, phân quyền đọc, bảo vệ tính toàn vẹn và thời hạn lưu theo yêu cầu của tổ chức.
+Do not log command lines containing secrets, full environment variables, or user file contents by default. Balance investigation capability with data minimization, read permissions, integrity protection, and retention periods per organizational requirements.
 
-Ghi hình phiên, nếu có, là một loại bằng chứng bổ sung. Nó không thay thế log quyết định và không nên được mặc định khả dụng cho mọi kiểu tiến trình đặc quyền.
+Session recording, if available, is a supplemental type of evidence. It does not replace decision logs and should not be assumed available for every type of privileged process.
 
-## 11. Ví dụ xuyên suốt: sửa dịch vụ in theo yêu cầu
+## 11. End-to-end example: repairing a print service on demand
 
-### Bối cảnh
+### Context
 
-Máy endpoint-demo-017 bị lỗi hàng đợi in. Lan có ticket INC-DEMO-421 và được phép hỗ trợ thiết bị này. Tổ chức đã quản lý gói sửa dịch vụ in với tham số cố định, có lịch sử kiểm thử và phương án phục hồi.
+Machine `endpoint-demo-017` has a print queue failure. Lan holds ticket `INC-DEMO-421` and is authorized to support this device. The organization manages a print service repair package with fixed parameters, testing history, and a recovery plan.
 
-### Bước 1: Gửi yêu cầu
+### Step 1: Submit request
 
-Lan chọn tác vụ trong danh mục, chọn endpoint và liên kết ticket. Hệ thống xác nhận gói thực thi cùng các thuộc tính định danh được chính sách yêu cầu.
+Lan selects the task from the catalog, selects the endpoint, and links the ticket. The system confirms the execution package along with identifying attributes required by policy.
 
-Lan đề nghị chạy một lần trong 15 phút. Cửa sổ này là thời gian bắt đầu được phép; giới hạn thời gian chạy và xử lý khi vượt giới hạn được khai báo riêng trong hồ sơ tác vụ.
+Lan proposes running once within 15 minutes. This window is the permitted start time; runtime limits and overtime handling are declared separately in the task profile.
 
-### Bước 2: Đánh giá
+### Step 2: Evaluation
 
-Chính sách xác minh Lan thuộc nhóm hỗ trợ đúng phạm vi, endpoint đang được quản lý và tác vụ nằm trong danh mục.
+Policy verifies Lan belongs to the properly scoped support group, the endpoint is managed, and the task is in the catalog.
 
-Nếu chính sách chỉ cho phép tự động với nhóm máy thử nghiệm mà endpoint này thuộc máy nghiệp vụ quan trọng, hệ thống chuyển sang người duyệt có thẩm quyền. Không suy diễn quyền tự động từ việc cùng dùng một gói sửa lỗi.
+If policy only permits automatic approval for test machine groups and this endpoint belongs to critical business machines, the system routes to an authorized approver. Do not infer automatic permission simply from using the same repair package.
 
-### Bước 3: Phê duyệt
+### Step 3: Approval
 
-Người duyệt xem tác vụ, endpoint, ảnh hưởng có thể xảy ra, cửa sổ thời gian và ticket. Họ duyệt đúng phạm vi một lần, không cấp cho Lan quyền quản trị thường trực.
+The approver reviews task, endpoint, potential impact, time window, and ticket. They approve the exact single-use scope, without granting Lan standing administrative privileges.
 
-Quyết định được gắn với phiên bản bất biến của yêu cầu.
+The decision is bound to an immutable version of the request.
 
-### Bước 4: Khởi chạy
+### Step 4: Launch
 
-Agent nhận quyền cấp, xác minh ràng buộc và kiểm tra lại gói. Nếu gói đã thay đổi từ lúc được duyệt, lần chạy bị chặn.
+The agent receives the grant, verifies bindings, and re-checks the package. If the package changed since approval, the run is blocked.
 
-Nếu hợp lệ, agent tiêu thụ quyền theo cơ chế chống sử dụng lặp và khởi chạy tác vụ dưới danh tính thực thi đã định nghĩa. Lan không nhận mật khẩu quản trị.
+If valid, the agent consumes the grant under an anti-replay mechanism and launches the task under the defined execution identity. Lan never receives an administrative password.
 
-### Bước 5: Kết thúc và đối soát
+### Step 5: Completion and reconciliation
 
-Hệ thống ghi thời điểm bắt đầu, kết quả tiến trình và kiểm tra vận hành tương ứng. Ticket ghi rõ sự cố in đã được xác nhận khôi phục hay vẫn còn lỗi; mã thoát thành công của công cụ không tự động chứng minh toàn bộ dịch vụ hoạt động đúng.
+The system records start time, process outcome, and corresponding operational checks. The ticket records whether the print issue was confirmed restored or still failing; a tool's success exit code does not automatically prove the entire service works properly.
 
-Lần chạy thứ hai bằng cùng quyền cấp bị từ chối. Nếu cần chạy lại, Lan gửi yêu cầu mới hoặc sử dụng cơ chế thử lại có kiểm soát được định nghĩa sẵn, kèm lý do và liên kết với lần trước.
+A second run using the same grant is denied. If a rerun is needed, Lan submits a new request or uses a predefined controlled retry mechanism, with justification and a link to the previous attempt.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-### “Duyệt một lần để chạy mọi thứ trong 30 phút”
+### "Approve once to run anything for 30 minutes"
 
-Mô hình này có thể là cấp admin tạm thời, không phải nâng quyền theo tác vụ. Nếu tổ chức chấp nhận nó cho một trường hợp đặc biệt, phải nhận diện đây là phạm vi rộng và áp dụng kiểm soát tương ứng.
+This model can be temporary admin granting, not task-based elevation. If the organization accepts it for a special case, recognize it as broad scope and apply corresponding controls.
 
-### “File nằm trong thư mục tin cậy nên an toàn”
+### "The file is in a trusted folder so it's safe"
 
-Cần kiểm tra ai có thể ghi vào thư mục, thay file, chỉnh cấu hình hoặc ảnh hưởng đường dẫn. Tên thư mục không chứng minh tính toàn vẹn.
+Check who can write to the folder, replace files, edit configs, or affect paths. Folder names do not prove integrity.
 
-### “Cùng nhà phát hành thì chương trình nào cũng được”
+### "Same publisher means any program is fine"
 
-Một nhà phát hành có thể cung cấp cả công cụ quản trị rất mạnh. Tin cậy danh tính nhà phát hành không đồng nghĩa cho phép mọi hành vi của mọi chương trình do họ ký.
+One publisher can provide very powerful administrative tools. Trusting a publisher's identity does not equate to permitting every behavior of every program they sign.
 
-### “Đã có ticket nên tự động duyệt”
+### "There's already a ticket so auto-approve"
 
-Ticket chỉ là một phần của bối cảnh. Nó có thể sai thiết bị, đã đóng, không thuộc người yêu cầu hoặc không phê duyệt tác vụ cụ thể.
+A ticket is only part of the context. It may have the wrong device, already be closed, not belong to the requester, or not approve the specific task.
 
-### “Người duyệt nhấn đồng ý là đủ bằng chứng”
+### "Approver clicking yes is sufficient evidence"
 
-Cần lưu phạm vi họ đã xem, phiên bản yêu cầu, thời điểm và thẩm quyền. Nếu yêu cầu bị thay đổi sau đó, một dòng log “approved” không còn giải thích được lần thực thi.
+Store the scope they viewed, request version, timestamp, and authority. If the request is modified afterward, a single `"approved"` log line no longer explains the execution.
 
-### “Gỡ nhóm admin là thu hồi toàn bộ quyền ngay”
+### "Removing admin group revokes all privileges immediately"
 
-Phải kiểm tra hiệu lực với token, phiên và tiến trình tồn tại. Có thể cần kết thúc phiên hoặc biện pháp bổ sung tùy cơ chế thực tế.
+Verify effect on existing tokens, sessions, and processes. Session termination or extra measures may be needed depending on actual mechanisms.
 
-### “Hết hạn đồng nghĩa hoàn tác”
+### "Expiration means rollback"
 
-Hết hạn thường kiểm soát khả năng bắt đầu hoặc tiếp tục thực thi theo chính sách, không phải công cụ khôi phục trạng thái hệ thống.
+Expiration usually controls ability to start or continue execution under policy, not restoring system state.
 
-### “Mọi yêu cầu bị từ chối đều là hành vi xấu”
+### "Every denied request is malicious activity"
 
-Từ chối có thể do chọn nhầm tác vụ, gói mới chưa được đưa vào chính sách hoặc chính sách quá chặt. Cần phân biệt lỗi sử dụng, nhu cầu hợp lệ chưa được đáp ứng và tín hiệu lạm dụng.
+Denials can stem from picking the wrong task, a new package not yet in policy, or overly tight policy. Distinguish user errors, unmet legitimate needs, and abuse signals.
 
-## 13. Kiểm thử quy trình trước khi áp dụng rộng
+## 13. Testing the workflow before wide rollout
 
-Bài kiểm thử nên sử dụng endpoint và tác vụ thử nghiệm được quản lý, không dùng bí mật hoặc tài sản sản xuất.
+Tests should use managed test endpoints and tasks, without production secrets or assets.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Người hợp lệ, đúng thiết bị và đúng gói | Thực thi trong phạm vi được duyệt, đủ chuỗi bằng chứng |
-| Người khác sử dụng cùng quyền cấp | Bị từ chối và có mã nguyên nhân |
-| Dùng quyền cấp trên thiết bị khác | Bị từ chối tại nơi cưỡng chế |
-| Thay gói sau khi được duyệt | Không thực thi đối tượng khác phạm vi |
-| Thêm tham số hoặc thay tài nguyên đích | Yêu cầu đánh giá lại hoặc từ chối |
-| Khởi chạy đồng thời hai lần với quyền một lần | Không có hai lần thực thi thành công trái phạm vi |
-| Khởi chạy sau hạn bắt đầu | Bị từ chối, không tự nới thời hạn |
-| Thu hồi trước khi thực thi | Lần thực thi bị chặn theo cơ chế đã công bố |
-| Thu hồi khi endpoint ngoại tuyến | Thể hiện đúng giới hạn và trạng thái xác nhận |
-| Tiến trình sinh tiến trình con | Cưỡng chế hoặc phát hiện theo hồ sơ tác vụ |
-| Tác vụ chạy quá giới hạn | Hành vi khớp chính sách, có bằng chứng kết quả xử lý |
-| Mất phản hồi sau khi tác vụ đã khởi chạy | Đối soát được, không tự động chạy trùng |
-| Log không gửi được | Hành vi khớp chính sách ghi log và phục hồi |
-| Yêu cầu bị sửa sau khi duyệt | Không dùng quyết định cũ cho phạm vi mới |
+| Valid user, right device, and right package | Executes within approved scope, complete evidence chain |
+| Another person uses the same grant | Denied with reason code |
+| Using the grant on another device | Denied at the enforcement point |
+| Package replaced after approval | Out-of-scope object is not executed |
+| Added parameters or changed target resource | Requires re-evaluation or is denied |
+| Two concurrent launches with single-use grant | No two successful out-of-scope executions |
+| Launch after start deadline | Denied, does not auto-extend deadline |
+| Revoked before execution | Execution blocked per published mechanism |
+| Revoked while endpoint is offline | Accurately reflects limitation and acknowledgment state |
+| Process spawns child processes | Enforced or detected per task profile |
+| Task runs past limit | Behavior matches policy, with handling outcome evidence |
+| Lost response after task launched | Reconciled, does not auto-run duplicate |
+| Log cannot be shipped | Behavior matches logging and recovery policy |
+| Request edited after approval | Old decision not reused for new scope |
 
-Không chỉ kiểm thử đường thành công trên giao diện. Cần kiểm tra nơi thực thi có thực sự từ chối và sự kiện có đủ để giải thích quyết định.
+Do not test only the happy path in the UI. Verify the enforcement point actually denies and events are sufficient to explain decisions.
 
-Với chức năng dừng tác vụ, thử cả tiến trình con và hậu quả vận hành. Một bài thử “đã gửi lệnh terminate” chưa xác minh được tác vụ đã dừng.
+For task termination features, test child processes and operational aftermath too. A test showing "terminate command sent" does not verify the task actually stopped.
 
-## 14. Đo lường để cải thiện chính sách
+## 14. Measuring to improve policy
 
-Theo dõi ít nhất ba mặt: trải nghiệm xử lý yêu cầu, mức thu hẹp quyền và độ đầy đủ của bằng chứng.
+Track at least three aspects: request handling experience, privilege narrowing level, and evidence completeness.
 
-Các chỉ số có thể gồm:
+Metrics may include:
 
-- Thời gian chờ quyết định theo loại tác vụ, dùng các phân vị thay vì chỉ trung bình.
-- Tỷ lệ yêu cầu bị từ chối kèm nhóm nguyên nhân.
-- Tỷ lệ tác vụ nằm trong danh mục có thể tự động xử lý.
-- Tỷ lệ cấp quyền rộng theo tài khoản so với cấp quyền theo tác vụ.
-- Số quyền hết hạn không sử dụng và số quyền bị sử dụng ngoài phạm vi.
-- Tỷ lệ chuỗi thực thi thiếu sự kiện bắt đầu, kết thúc hoặc quyết định.
-- Số trường hợp thu hồi hoặc kết thúc chưa được endpoint xác nhận.
-- Tần suất sử dụng ngoại lệ và số ngoại lệ quá hạn rà soát.
+- Decision wait time by task type, using percentiles rather than averages alone.
+- Request denial rate with reason categories.
+- Percentage of tasks in the catalog eligible for automatic handling.
+- Ratio of broad account-level grants versus task-level grants.
+- Unused expired grants and out-of-scope usage attempts.
+- Percentage of execution chains missing start, end, or decision events.
+- Count of revocations or terminations unacknowledged by endpoints.
+- Exception usage frequency and overdue exception reviews.
 
-Phải định nghĩa mẫu số và phạm vi đo. Ví dụ:
+Define denominators and measurement scopes. For example:
 
 ~~~text
-Tỷ lệ thiếu bằng chứng kết thúc
-  = Số lần thực thi quá thời gian đối soát mà chưa có kết quả hợp lệ
-    / Tổng số lần thực thi đã đến hạn phải có kết quả trong kỳ
+Missing completion evidence rate
+  = Executions past reconciliation timeout without a valid outcome
+    / Total executions due for an outcome within the period
 ~~~
 
-Một lần chạy vừa bắt đầu chưa đến hạn báo kết quả không nên bị tính như mất bằng chứng.
+A run that just started and is not yet due to report an outcome should not be counted as missing evidence.
 
-Không tối ưu riêng tỷ lệ duyệt nhanh. Nếu mục tiêu này khiến người duyệt chấp nhận yêu cầu rộng hoặc bỏ qua kiểm tra, chỉ số đẹp nhưng kiểm soát yếu đi. Ngược lại, tỷ lệ từ chối cao có thể cho thấy danh mục tác vụ không đáp ứng công việc thực tế.
+Do not optimize solely for fast approval rate. If that goal causes approvers to accept broad requests or skip checks, metrics look good while controls weaken. Conversely, a high denial rate may show the task catalog fails to meet real work needs.
 
-## 15. Bài tập thực hành thiết kế
+## 15. Design practice exercise
 
-### Đề bài
+### Prompt
 
-Một nhóm hỗ trợ 200 máy trạm đang dùng tài khoản quản trị cục bộ chung để cài công cụ và sửa dịch vụ. Tổ chức muốn thay bằng yêu cầu nâng quyền.
+A team supporting 200 workstations currently uses a shared local administrator account to install tools and repair services. The organization wants to replace it with elevation requests.
 
-Chọn một tác vụ bảo trì cụ thể và xây dựng:
+Choose a specific maintenance task and design:
 
-1. Bản ghi yêu cầu có chủ thể, endpoint, tác vụ, lý do, thời gian và phạm vi.
-2. Quy tắc quyết định, người sở hữu và đường xử lý khi cần duyệt thủ công.
-3. Ràng buộc quyền cấp và kiểm tra lại tại thời điểm thực thi.
-4. Cách xử lý hết hạn, thu hồi, mất kết nối và tác vụ chạy quá lâu.
-5. Chuỗi bằng chứng cùng ba bài kiểm thử từ chối quan trọng.
+1. A request record with subject, endpoint, task, reason, timing, and scope.
+2. Decision rules, owners, and handling path when manual approval is needed.
+3. Grant bindings and runtime re-verification.
+4. Handling for expiration, revocation, connectivity loss, and long-running tasks.
+5. An evidence chain along with three key negative test cases.
 
-### Gợi ý triển khai
+### Implementation hints
 
-Chọn tác vụ càng rõ càng tốt, ví dụ sửa một dịch vụ đã biết bằng gói bảo trì được quản lý. Tránh bắt đầu với “mở shell để sửa mọi lỗi”.
+Choose as clear a task as possible, such as repairing a known service with a managed maintenance package. Avoid starting with "open a shell to fix all errors."
 
-Giữ phân biệt giữa quyền khởi chạy, thời gian chạy và trạng thái thay đổi sau tác vụ. Chỉ ghi khả năng thu hồi hoặc kết thúc mà cơ chế thực tế có thể cưỡng chế.
+Keep launch permission, runtime duration, and post-task state changes distinct. Only document revocation or termination capabilities that the actual mechanism can enforce.
 
-### Tiêu chí tự đánh giá
+### Self-evaluation criteria
 
-Thiết kế đạt yêu cầu khi người khác có thể trả lời từ dữ liệu và bằng chứng:
+The design meets requirements when someone else can answer from data and evidence:
 
-- Ai yêu cầu và ai hoặc chính sách nào cho phép?
-- Phạm vi nào được duyệt và có bị thay đổi không?
-- Đúng tác vụ đó đã chạy trên đúng endpoint chưa?
-- Người dùng có nhận được quyền rộng hơn cần thiết không?
-- Quyền có thể bị sử dụng lại hay chuyển sang người hoặc máy khác không?
-- Hết hạn và thu hồi có hiệu lực thực tế đến đâu?
-- Nếu thiếu kết quả, ai chịu trách nhiệm đối soát?
-- Nếu tác vụ gây lỗi, có đường xử lý vận hành rõ ràng không?
+- Who requested and which person or policy permitted it?
+- What scope was approved and was it modified?
+- Did that exact task run on the right endpoint?
+- Did the user receive broader privileges than necessary?
+- Can the grant be reused or transferred to another person or machine?
+- How effective are expiration and revocation in practice?
+- If outcomes are missing, who is accountable for reconciliation?
+- If the task causes errors, is there a clear operational recovery path?
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Một privilege elevation request có chất lượng là một mô tả quyền có thể kiểm tra và cưỡng chế, không chỉ là biểu mẫu xin admin.
+A quality privilege elevation request is a verifiable and enforceable privilege specification, not just an admin request form.
 
-Phê duyệt phải gắn với phạm vi bất biến; endpoint phải kiểm tra lại phạm vi đó trước khi chạy. JIT giới hạn thời điểm và thời hạn, còn quyền vừa đủ giới hạn hành vi. Cần cả hai để giảm quyền tồn tại và giảm khả năng lạm dụng.
+Approval must bind to an immutable scope; endpoints must re-verify that scope before running. JIT limits when and how long, while just-enough privilege limits behavior. Both are needed to reduce standing privileges and abuse potential.
 
-Bằng chứng phải nối được người yêu cầu, quyết định, quyền cấp và thực thi. Hết hạn không tự dừng mọi tiến trình; thu hồi không tự hoàn tác thay đổi; một quyết định được duyệt cũng không chứng minh công việc đã hoàn tất.
+Evidence must link requester, decision, grant, and execution. Expiration does not automatically stop all processes; revocation does not automatically undo changes; and an approved decision does not prove the work completed.

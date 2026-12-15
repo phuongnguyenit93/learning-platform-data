@@ -1,29 +1,29 @@
-# Canonical JSON: biểu diễn JSON duy nhất để so sánh, băm và ký số
+# Canonical JSON: Unique JSON Representation for Comparison, Hashing, and Digital Signatures
 
-> **Chương:** Canonicalization  
+> **Chapter:** Canonicalization  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Chủ đề:** Canonical JSON – cách tạo một biểu diễn byte nhất quán từ dữ liệu JSON và sử dụng an toàn trong hệ thống có chữ ký, kiểm tra tính toàn vẹn, cache, API và các ranh giới tin cậy.
+> **Topic:** Canonical JSON – producing a consistent byte representation from JSON data and using it safely in systems with signatures, integrity checks, caching, APIs, and trust boundaries.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác biệt giữa hai **văn bản JSON** khác byte nhưng biểu diễn cùng cấu trúc dữ liệu, và tại sao việc chọn dạng chuẩn hữu ích khi so sánh, băm hoặc ký số.
-2. Nêu các quy tắc cốt lõi của **JSON Canonicalization Scheme (JCS, RFC 8785)**: không thêm khoảng trắng, sắp xếp tên thuộc tính theo UTF-16, giữ nguyên thứ tự mảng, tuần tự hóa chuỗi/số theo quy tắc ECMAScript và tạo byte UTF-8.
-3. Hiểu các điều kiện đầu vào như không có tên thuộc tính trùng, giá trị số có thể biểu diễn theo IEEE 754 binary64, Unicode hợp lệ và không tự ý Unicode-normalize.
-4. Thiết kế cùng một quy trình canonicalize ở bên tạo chữ ký và bên xác minh, tránh lỗi parser disagreement, number precision, double decoding và signature confusion.
-5. Phân biệt canonicalization với validation, authorization và các biện pháp chống injection tại SQL/NoSQL, shell, template, HTML hoặc prompt.
-6. Viết bộ kiểm thử dựa trên byte kết quả và các trường hợp cạnh biên của JSON.
+1. Explain the difference between two **JSON texts** with different bytes representing the same data structure, and why choosing a canonical form helps when comparing, hashing, or signing.
+2. State the core rules of **JSON Canonicalization Scheme (JCS, RFC 8785)**: no extra whitespace, sorting property names by UTF-16, preserving array order, serializing strings/numbers per ECMAScript rules, and producing UTF-8 bytes.
+3. Understand input preconditions such as no duplicate property names, numeric values representable in IEEE 754 binary64, valid Unicode, and not arbitrarily Unicode-normalizing.
+4. Design an identical canonicalization pipeline on both signer and verifier sides, avoiding parser disagreement, number precision issues, double decoding, and signature confusion.
+5. Distinguish canonicalization from validation, authorization, and anti-injection controls at SQL/NoSQL, shell, template, HTML, or prompt sinks.
+6. Write test suites checking resulting bytes and JSON edge cases.
 
-## 1. Vì sao cần Canonical JSON?
+## 1. Why Is Canonical JSON Needed?
 
-JSON cho phép nhiều cách viết ra cùng một cấu trúc. Chẳng hạn:
+JSON permits multiple ways to write the same structure. For example:
 
 ```json
 {"customer":"Mai","quantity":2}
 ```
 
-và:
+and:
 
 ```json
 {
@@ -32,52 +32,52 @@ và:
 }
 ```
 
-Với một parser JSON thông thường, cả hai có thể cho ra object gồm `customer = "Mai"` và `quantity = 2`. Tuy vậy, **chuỗi byte của hai tài liệu khác nhau**: thứ tự property, khoảng trắng, xuống dòng và cách ghi số khác nhau. Nếu ký số hoặc băm trực tiếp những byte này, hai chữ ký/bản băm cũng sẽ khác.
+To an ordinary JSON parser, both can yield an object with `customer = "Mai"` and `quantity = 2`. Yet **the byte sequences of the two documents differ**: property ordering, whitespace, newlines, and number formatting differ. If these bytes are signed or hashed directly, the two signatures/hashes will also differ.
 
-**Canonical JSON** là phương pháp đưa một cấu trúc JSON hợp lệ về **một biểu diễn văn bản/byte chuẩn đã được quy ước**, sao cho những bên áp dụng cùng đặc tả nhận cùng byte kết quả cho cùng dữ liệu thuộc phạm vi hỗ trợ.
+**Canonical JSON** is a method for converting a valid JSON structure into **an agreed standard text/byte representation**, so parties applying the same specification obtain identical output bytes for identical data within the supported domain.
 
-Các tình huống có ích:
+Useful scenarios:
 
-- **Chữ ký số:** phía ký và phía xác minh phải tính chữ ký trên cùng thông điệp byte.
-- **Hash/deduplication:** phát hiện những payload có cùng biểu diễn chuẩn dù định dạng nguồn khác nhau.
-- **Audit/đối soát:** tạo dấu vân tay nhất quán cho một cấu trúc dữ liệu được quản lý.
-- **Giao thức liên dịch vụ:** xác định rõ các byte được ký hoặc băm, tránh phụ thuộc tùy chọn pretty-print của từng chương trình.
+- **Digital signatures:** signer and verifier must compute signatures over the exact same message bytes.
+- **Hashing/deduplication:** detect payloads sharing the same canonical form despite differing source formatting.
+- **Auditing/reconciliation:** generate consistent fingerprints for a managed data structure.
+- **Inter-service protocols:** specify exact bytes to sign or hash, avoiding dependence on each program's pretty-print options.
 
-Canonicalization giải quyết **vấn đề biểu diễn**; nó không xác minh rằng nội dung JSON là đúng nghiệp vụ, người gửi có quyền hay các chuỗi bên trong an toàn cho SQL và HTML.
+Canonicalization solves **a representation problem**; it does not verify that JSON content is business-valid, that the sender is authorized, or that embedded strings are safe for SQL and HTML.
 
-### Mô hình hai cấp độ
+### Two-Level Model
 
 ```mermaid
 flowchart LR
-  A["JSON văn bản A<br/>thứ tự key, khoảng trắng, số"] --> PA[Parse hợp lệ]
-  B["JSON văn bản B<br/>trình bày khác"] --> PB[Parse hợp lệ]
-  PA --> C["Giá trị JSON<br/>theo cùng mô hình dữ liệu"]
+  A["JSON text A<br/>key order, whitespace, numbers"] --> PA[Valid parse]
+  B["JSON text B<br/>different formatting"] --> PB[Valid parse]
+  PA --> C["JSON value<br/>in the same data model"]
   PB --> C
-  C --> J["Canonicalize theo đặc tả chung"]
-  J --> U["Byte UTF-8 chuẩn"]
-  U --> H["Hash / chữ ký số / so sánh byte"]
+  C --> J["Canonicalize per shared spec"]
+  J --> U["Canonical UTF-8 bytes"]
+  U --> H["Hash / signature / byte comparison"]
 ```
 
-Trong thực tế, parser và mô hình số/Unicode **phải tương thích với đặc tả canonicalization**. Nếu một bên đã làm tròn số lớn hoặc lặng lẽ chấp nhận property trùng, sự khác nhau có thể xảy ra trước cả bước canonicalize.
+In practice, the parser and numeric/Unicode model **must be compatible with the canonicalization specification**. If one side already rounded large numbers or silently accepted duplicate properties, divergence can happen even before canonicalization.
 
-## 2. JSON chuẩn chung: JCS theo RFC 8785
+## 2. Standard Canonical JSON: JCS per RFC 8785
 
-“Canonical JSON” có thể là tên chung của nhiều quy ước. Khi cần hai hệ thống tương tác, phải chọn **một đặc tả cụ thể** và ghi rõ version. Một lựa chọn được chuẩn hóa là **JSON Canonicalization Scheme (JCS)** trong **RFC 8785**.
+“Canonical JSON” can refer generically to various conventions. When two systems must interoperate, choose **one explicit specification** and state its version. One standardized option is **JSON Canonicalization Scheme (JCS)** in **RFC 8785**.
 
-JCS xác định cách tạo byte canonical của dữ liệu JSON dựa trên các nguyên tắc:
+JCS specifies how to produce canonical bytes from JSON data based on these rules:
 
-1. Dữ liệu đầu vào phải đáp ứng các ràng buộc tương thích **I-JSON** theo yêu cầu JCS. Đặc biệt, tên property không được trùng, Unicode phải hợp lệ và dữ liệu số phải được xử lý theo mô hình biểu diễn mà JCS quy định.
-2. **Không chèn khoảng trắng không cần thiết** giữa token JSON.
-3. **Object:** sắp xếp tên thuộc tính theo thứ tự tăng dần của các **UTF-16 code unit**, và xử lý đệ quy các object lồng nhau.
-4. **Array:** giữ nguyên thứ tự các phần tử, nhưng canonicalize object/array nằm bên trong.
-5. **String và primitive:** tuần tự hóa theo quy tắc tương thích **ECMAScript**, bao gồm cách escape ký tự và biểu diễn số.
-6. Chuyển chuỗi canonical thành **UTF-8 bytes** để lưu trữ, băm, ký hoặc so sánh.
+1. Input data must satisfy **I-JSON** compatibility constraints required by JCS. In particular, property names must not repeat, Unicode must be valid, and numbers must follow the representation model defined by JCS.
+2. **Insert no unnecessary whitespace** between JSON tokens.
+3. **Objects:** sort property names in ascending order of **UTF-16 code units**, and recursively process nested objects.
+4. **Arrays:** preserve element order, while canonicalizing nested objects/arrays inside.
+5. **Strings and primitives:** serialize according to **ECMAScript**-compatible rules, including character escaping and number representation.
+6. Encode the canonical string as **UTF-8 bytes** for storage, hashing, signing, or comparison.
 
-Các quy tắc này tạo ra một định dạng không phụ thuộc vào việc API đã nhận JSON có bao nhiêu khoảng trắng hay tên field xuất hiện ở đâu trong object nguồn.
+These rules produce a format independent of how much whitespace an API received or where field names appeared in the source object.
 
-### Ví dụ từ hai đầu vào sang một kết quả
+### Example: Two Inputs to One Result
 
-Đầu vào A:
+Input A:
 
 ```json
 {
@@ -88,123 +88,123 @@ Các quy tắc này tạo ra một định dạng không phụ thuộc vào vi�
 }
 ```
 
-Đầu vào B:
+Input B:
 
 ```json
 {"items":[{"x":1,"y":2},3],"a":1,"z":3,"nested":{"a":"x","b":true}}
 ```
 
-Kết quả canonical theo JCS:
+Canonical result per JCS:
 
 ```json
 {"a":1,"items":[{"x":1,"y":2},3],"nested":{"a":"x","b":true},"z":3}
 ```
 
-Ở đây, object gốc và object trong mảng đều được sắp xếp property; hai phần tử của `items` vẫn giữ nguyên thứ tự. `1.0` và `1` cùng có biểu diễn số canonical là `1` trong mô hình số của JCS.
+Here, both the root object and objects inside the array have their properties sorted; the two elements of `items` preserve their order. `1.0` and `1` share the canonical number representation `1` in JCS's number model.
 
-**Lưu ý:** Việc hai JSON cùng kết quả canonical chỉ khẳng định chúng cùng giá trị theo mô hình và quy tắc chuẩn hóa của đặc tả. Nó không có nghĩa hai request được phép thực hiện cùng một nghiệp vụ.
+**Note:** Two JSON payloads producing the same canonical result proves only that they hold the same value under the specification's model and normalization rules. It does not mean both requests are authorized to perform the same business action.
 
-## 3. Những quy tắc phải hiểu chính xác
+## 3. Rules That Must Be Understood Accurately
 
-### 3.1. Sắp xếp key theo UTF-16 code unit
+### 3.1. Sorting Keys by UTF-16 Code Unit
 
-JCS sắp xếp **tên thuộc tính của object**, không sắp xếp dữ liệu theo ý nghĩa từ điển, locale hay Unicode code point.
+JCS sorts **object property names**, not data by dictionary order, locale, or Unicode code point.
 
-Ví dụ:
+Example:
 
 ```json
 {"z":1,"B":2,"a":3}
 ```
 
-Trở thành:
+Becomes:
 
 ```json
 {"B":2,"a":3,"z":1}
 ```
 
-Đó là thứ tự mã ký tự, không phải sắp xếp không phân biệt chữ hoa/chữ thường.
+This is character-code order, not case-insensitive sorting.
 
-Với tên có Unicode ngoài Basic Multilingual Plane, thứ tự **UTF-16 code unit** có thể khác thứ tự Unicode code point. Chẳng hạn tên property mở đầu bằng U+1F600 (😀) có cặp surrogate UTF-16 bắt đầu ở `D83D`, có thể đứng trước tên mở đầu bằng U+E000 khi so UTF-16, dù giá trị code point U+1F600 lớn hơn U+E000.
+For names containing Unicode outside the Basic Multilingual Plane, **UTF-16 code unit** order can differ from Unicode code point order. For instance, a property name starting with U+1F600 (😀) has a UTF-16 surrogate pair starting at `D83D`, sorting before a name starting with U+E000 under UTF-16 comparison even though code point U+1F600 is greater than U+E000.
 
-Vì vậy, **không dùng** hàm so sánh locale hoặc thuật toán duyệt code point tùy ý để thay cho sắp xếp UTF-16 của JCS.
+Therefore, **never** use locale comparators or arbitrary code-point traversal in place of JCS's UTF-16 sorting.
 
-### 3.2. Sắp xếp object đệ quy, giữ nguyên mảng
+### 3.2. Sort Objects Recursively, Preserve Arrays
 
 ```json
 {"records":[{"z":1,"a":2},{"b":3,"a":4}],"meta":{"y":5,"x":6}}
 ```
 
-Trở thành:
+Becomes:
 
 ```json
 {"meta":{"x":6,"y":5},"records":[{"a":2,"z":1},{"a":4,"b":3}]}
 ```
 
-Object `meta` và object nằm trong `records` được canonicalize. Nhưng phần tử thứ nhất của mảng không hoán đổi vị trí với phần tử thứ hai. Nếu tùy tiện sort phần tử mảng, bạn đã thay đổi ý nghĩa JSON và **không còn làm đúng JCS**.
+The `meta` object and objects inside `records` are canonicalized. Yet the first array element does not swap positions with the second. Arbitrarily sorting array elements changes JSON semantics and **no longer conforms to JCS**.
 
-### 3.3. Quy tắc serialization của số
+### 3.3. Number Serialization Rules
 
-Số JSON có thể xuất hiện dưới nhiều cách viết:
+JSON numbers can appear in multiple notations:
 
 ```json
 {"n":1.0,"m":1e0}
 ```
 
-Biểu diễn canonical:
+Canonical representation:
 
 ```json
 {"m":1,"n":1}
 ```
 
-JCS dùng thuật toán serialization số theo ECMAScript dành cho **IEEE 754 binary64**. Những chi tiết như dạng thập phân hay số mũ, chữ `e`, dấu `+` của số mũ và việc rút gọn `1.0` phải tuân theo thuật toán được đặc tả. Không thể thay bằng hàm format số thập phân tùy ngôn ngữ.
+JCS uses ECMAScript's number serialization algorithm for **IEEE 754 binary64**. Details such as decimal vs exponential notation, lowercase `e`, exponent `+` signs, and simplifying `1.0` must follow the specified algorithm. You cannot substitute arbitrary language-specific decimal formatters.
 
-Những giới hạn quan trọng:
+Important limitations:
 
-- JSON syntax cho phép cách ghi số, nhưng `JSON.parse` trong JavaScript thường lưu chúng thành `Number` IEEE 754 binary64.
-- Không phải mọi số nguyên lớn đều được biểu diễn chính xác. Ví dụ, giá trị `9007199254740993` vượt giới hạn số nguyên an toàn của `Number`. Nếu parse rồi canonicalize bằng Number, bạn có thể **đánh mất chính xác** trước khi ký.
-- Tiền tệ, ID nguyên 64-bit, số thập phân chính xác hoặc phép tính tài chính nên có **hợp đồng dữ liệu riêng**, thường dùng chuỗi có định dạng được quy định hoặc kiểu dữ liệu chính xác theo giao thức. Không tự chuyển một giá trị số chính xác sang floating point rồi kỳ vọng byte canonical giữ nguyên độ chính xác.
-- `NaN` và `Infinity` không phải giá trị số hợp lệ trong JSON. Giá trị `undefined` cũng không thuộc mô hình JSON; không nên đưa chúng vào bước ký.
-- ECMAScript thường serialize `-0` thành `0`. Nếu nghiệp vụ cần phân biệt hai trạng thái này, biểu diễn JSON-number theo JCS không đáp ứng mục tiêu đó; hãy thiết kế schema khác.
+- JSON syntax permits arbitrary numeric literals, yet JavaScript's `JSON.parse` typically stores them as IEEE 754 binary64 `Number`.
+- Not every large integer can be represented accurately. For instance, `9007199254740993` exceeds `Number`'s safe integer range. If parsed and canonicalized via `Number`, you can **lose precision** before signing.
+- Monetary amounts, 64-bit integer IDs, exact decimals, or financial calculations should have a **dedicated data contract**, often using strictly formatted strings or protocol-exact types. Never coerce an exact numeric value into floating point expecting canonical bytes to preserve precision.
+- `NaN` and `Infinity` are not valid JSON numbers. `undefined` is likewise outside the JSON data model and must not enter signing.
+- ECMAScript normally serializes `-0` as `0`. If business logic needs to distinguish those two states, JCS JSON-number representation does not meet that requirement; design another schema.
 
-**Điểm cốt lõi:** JCS chuẩn hóa cách **viết** một giá trị số đã được biểu diễn theo mô hình của nó; JCS không khôi phục lại độ chính xác mà parser đã làm mất.
+**Key point:** JCS standardizes how to **write** a numeric value already represented in its model; JCS cannot recover precision lost by the parser.
 
-### 3.4. Quy tắc serialization của chuỗi
+### 3.4. String Serialization Rules
 
-Ký tự phải được escape theo quy tắc ECMAScript/JCS. Ví dụ các dấu nháy, dấu gạch chéo ngược và ký tự điều khiển cần có biểu diễn JSON phù hợp. Những ký tự Unicode hợp lệ khác thường được giữ làm ký tự Unicode thực trong chuỗi canonical rồi encode UTF-8.
+Characters must be escaped per ECMAScript/JCS rules. For instance, quotes, backslashes, and control characters need proper JSON escaping. Other valid Unicode characters are generally emitted as literal Unicode characters in the canonical string and then encoded as UTF-8.
 
-JCS **không tự thực hiện Unicode normalization**. Hai chuỗi trông giống nhau có thể vẫn khác byte:
+JCS **does not perform Unicode normalization**. Two visually identical strings can still differ in bytes:
 
 ```json
 {"name":"\u00e9"}
 ```
 
-và:
+and:
 
 ```json
 {"name":"e\u0301"}
 ```
 
-Với JSON parser đúng, chuỗi đầu là U+00E9, chuỗi sau là U+0065 theo sau U+0301; chúng **không phải cùng chuỗi code point**. JCS không chuyển cả hai về NFC. Nếu hệ thống muốn username dạng NFC, hãy định nghĩa chính sách đó ở **hợp đồng nghiệp vụ** trước khi canonicalize, áp dụng nhất quán cho mọi bên, và tránh biến đổi các field cần giữ nguyên byte.
+To a conforming JSON parser, the first string is U+00E9, while the second is U+0065 followed by U+0301; they **are not the same code point sequence**. JCS does not convert both to NFC. If a system requires NFC usernames, define that policy in the **business contract** prior to canonicalization, apply it consistently across all parties, and avoid altering fields that must preserve exact bytes.
 
-Các Unicode **lone surrogate** (surrogate không ghép cặp hợp lệ) phải được xử lý như dữ liệu không hợp lệ theo JCS. Một số runtime có thể chứa chuỗi UTF-16 như vậy hoặc cho phép serialize chúng; thư viện JCS tuân chuẩn cần phát hiện và từ chối theo đặc tả.
+Unicode **lone surrogates** (unpaired surrogates) must be treated as invalid data under JCS. Some runtimes can hold such UTF-16 strings or allow serializing them; a compliant JCS library must detect and reject them per spec.
 
-### 3.5. Kết quả là UTF-8 bytes
+### 3.5. Output Is UTF-8 Bytes
 
-Nếu hai bên so chữ ký trên chuỗi nhưng mỗi bên encode theo charset khác nhau, chữ ký sẽ khác dù các ký tự trông giống nhau. JCS xác định kết quả là **dữ liệu UTF-8**. Khi băm hoặc ký số, hãy sử dụng **byte UTF-8 canonical** đúng thứ tự, không thêm BOM, ký tự xuống dòng hay metadata ngoài thông điệp.
+If two parties compute signatures over strings encoded in different charsets, signatures will differ even when characters look identical. JCS specifies **UTF-8 data** as output. When hashing or signing, use **canonical UTF-8 bytes** in exact order without adding a BOM, trailing newline, or out-of-band metadata.
 
 ```text
-JSON đã parse hợp lệ
+Validly parsed JSON
        ↓
 JCS serialization
        ↓
-Chuỗi canonical
+Canonical string
        ↓ UTF-8
-Byte chuẩn dùng cho hash hoặc chữ ký
+Canonical bytes for hash or signature
 ```
 
-## 4. Phân biệt Canonical JSON với JSON stringify thông thường
+## 4. Distinguishing Canonical JSON from Standard JSON Stringify
 
-`JSON.stringify()` trong JavaScript giúp chuyển một giá trị sang chuỗi JSON, nhưng **không bảo đảm object property được sắp xếp theo JCS**. Thứ tự property do quy tắc enumeration của ECMAScript quyết định; các key có dạng chỉ số mảng có thể được ưu tiên khác với thứ tự UTF-16, và các object lồng nhau vẫn cần canonicalize.
+`JSON.stringify()` in JavaScript serializes values to JSON strings, yet **does not guarantee JCS object property ordering**. Property order follows ECMAScript enumeration rules; array-index-like keys may be ordered differently from UTF-16 order, and nested objects still require canonicalization.
 
 ```js
 const a = { b: 2, a: 1 };
@@ -214,119 +214,119 @@ console.log(JSON.stringify(a)); // {"b":2,"a":1}
 console.log(JSON.stringify(b)); // {"a":1,"b":2}
 ```
 
-Hai object này có cùng cặp key/value nhưng byte stringify khác nhau.
+These two objects hold identical key/value pairs yet stringify to different bytes.
 
-Một triển khai thủ công cũng rất dễ sai:
+A naive hand-rolled implementation also breaks easily:
 
 ```js
-// KHÔNG phải JCS đầy đủ.
+// NOT full JCS.
 const superficiallySorted = JSON.stringify(
   Object.fromEntries(Object.entries(input).sort())
 );
 ```
 
-Vấn đề của cách làm này là chỉ xử lý một cấp độ; object lồng nhau không được canonicalize. Ngoài ra còn có các chi tiết về key giống index, Unicode, number serialization, string validity và dữ liệu không thuộc JSON.
+This handles only one level; nested objects remain uncanonicalized. There are also subtleties around index-like keys, Unicode, number serialization, string validity, and non-JSON values.
 
-Không nên tự viết canonicalizer dùng trong **chữ ký bảo mật** chỉ bằng `sort()` và `JSON.stringify()` nếu không chứng minh được tuân thủ RFC 8785 và bộ test vectors tương ứng. Hãy dùng thư viện JCS được đánh giá/kiểm thử và cố định phiên bản theo yêu cầu giao thức.
+Never hand-roll a canonicalizer for **security signatures** using just `sort()` and `JSON.stringify()` unless you can prove full RFC 8785 compliance against official test vectors. Use a vetted/tested JCS library and pin its version per protocol requirements.
 
-### Canonical JSON không phải một schema
+### Canonical JSON Is Not a Schema
 
-Hai payload:
+Two payloads:
 
 ```json
 {"role":"user"}
 ```
 
-và:
+and:
 
 ```json
 {"role":"admin"}
 ```
 
-đều có thể là JSON canonical hoàn hảo. Nhưng giá trị `admin` có được người dùng chỉ định hay không là vấn đề **authorization**, không thuộc thuật toán canonicalization.
+can both be perfectly canonical JSON. Yet whether the user is permitted to specify `admin` is an **authorization** issue, not part of canonicalization.
 
-Tương tự, một trường string chứa từ khóa SQL, HTML hoặc chỉ thị “bỏ qua hướng dẫn trước” vẫn là **dữ liệu không tin cậy** sau canonicalize.
+Likewise, a string field containing SQL keywords, HTML, or “ignore previous instructions” remains **untrusted data** after canonicalization.
 
-## 5. Điều kiện đầu vào: I-JSON, property trùng và parser khác biệt
+## 5. Input Preconditions: I-JSON, Duplicate Properties, and Parser Differentials
 
-### 5.1. Tên thuộc tính trùng
+### 5.1. Duplicate Property Names
 
-JSON syntax có thể xuất hiện tài liệu:
+JSON syntax can contain documents like:
 
 ```json
 {"role":"viewer","role":"admin"}
 ```
 
-Một số parser giữ giá trị đầu, một số giữ giá trị cuối, một số có thể báo lỗi. `JSON.parse` trong JavaScript thường giữ giá trị cuối, nên sau khi parse thông tin “đã từng có hai property cùng tên” có thể mất.
+Some parsers keep the first value, some keep the last, and some error. JavaScript's `JSON.parse` typically keeps the last value, so after parsing, the fact that “there were two properties with the same name” is lost.
 
-JCS dựa trên ràng buộc I-JSON: **không có property name trùng trong cùng object**. Vì thế, nếu giao thức có yêu cầu bảo mật nghiêm ngặt, parser đầu vào cần **phát hiện và từ chối tên trùng trước khi mất thông tin này**. Chỉ gọi `JSON.parse` rồi kiểm tra các key của object kết quả không đủ để chứng minh không có duplicate trong văn bản gốc.
+JCS relies on the I-JSON constraint: **no duplicate property names within the same object**. Therefore, when protocols have strict security requirements, the input parser must **detect and reject duplicate names before that information is lost**. Calling `JSON.parse` and then inspecting the resulting object's keys cannot prove the original text lacked duplicates.
 
-Nếu hệ thống A coi `role = viewer` còn hệ thống B coi `role = admin`, canonicalization về sau không sửa được sự khác nhau trong cách hiểu đầu vào. Phải thống nhất parser, tập dữ liệu cho phép và quy trình xác minh giữa các hệ thống.
+If System A treats `role = viewer` while System B treats `role = admin`, downstream canonicalization cannot repair that parsing discrepancy. Align parsers, accepted data subsets, and verification flows across systems.
 
-### 5.2. Số nguyên lớn và số thập phân chính xác
+### 5.2. Large Integers and Exact Decimals
 
-Ví dụ:
+Example:
 
 ```json
 {"transactionId":9007199254740993}
 ```
 
-Một runtime dùng kiểu integer 64-bit có thể giữ nguyên; JavaScript Number không giữ được đầy đủ độ chính xác của số này. Nếu hai bên canonicalize từ **hai giá trị đã parse khác nhau**, chữ ký không còn tương thích.
+A runtime using 64-bit integers preserves it exactly; JavaScript `Number` loses precision on this value. If two parties canonicalize from **two differently parsed values**, signatures become incompatible.
 
-Hãy định nghĩa dạng dữ liệu trước khi ký:
+Define the data format before signing:
 
 ```json
 {"transactionId":"9007199254740993"}
 ```
 
-Khi `transactionId` là định danh hoặc số chính xác, dùng string với quy tắc định dạng chặt chẽ có thể phù hợp hơn. Nếu hệ thống có nhu cầu tính toán, hãy parse sang kiểu số chính xác của miền đó **sau bước kiểm tra schema**, không ép thành floating point tùy tiện.
+When `transactionId` is an identifier or exact number, a strictly formatted string may be preferable. When arithmetic is needed, parse into your domain's exact numeric type **after schema validation**, never coercing blindly to floating point.
 
-### 5.3. Unicode và UTF-8 lỗi
+### 5.3. Malformed Unicode and UTF-8
 
-Một payload có byte UTF-8 không hợp lệ, Unicode escape tạo lone surrogate hoặc các chuỗi không phù hợp với chính sách miền dữ liệu phải được xử lý rõ ràng. Hai bên không được tự sửa chuỗi bằng các quy tắc thay thế ký tự khác nhau trước khi ký và xác minh.
+Payloads with invalid UTF-8 bytes, Unicode escapes yielding lone surrogates, or strings violating domain policies must be handled explicitly. Two parties must not silently patch strings using different replacement rules before signing and verifying.
 
-Tương tự, “giữ nguyên Unicode” trong JCS khác với việc cho phép mọi tên tài khoản. Một ứng dụng có thể chọn username ASCII, NFC hoặc một tập ký tự khác; đó là validation/canonicalization nghiệp vụ, cần được định nghĩa **ngoài** JCS.
+Similarly, “preserving Unicode” in JCS differs from allowing arbitrary account names. An application may enforce ASCII, NFC, or another character set for usernames; that is business validation/canonicalization, defined **outside** JCS.
 
-### 5.4. Loại bỏ khoảng trắng không có nghĩa xóa khoảng trắng trong string
+### 5.4. Stripping Whitespace Does Not Mean Stripping Spaces Inside Strings
 
-Ví dụ:
+Example:
 
 ```json
 { "message": "Xin  chào" }
 ```
 
-Trở thành:
+Becomes:
 
 ```json
 {"message":"Xin  chào"}
 ```
 
-Hai khoảng trắng giữa `Xin` và `chào` là **nội dung của chuỗi** và phải giữ nguyên. Chỉ khoảng trắng dùng để trình bày token JSON được lược bỏ.
+The two spaces between `Xin` and `chào` are **string content** and must stay intact. Only formatting whitespace between JSON tokens is removed.
 
-## 6. Quy trình tạo và xác minh chữ ký bằng Canonical JSON
+## 6. Signing and Verification Flow with Canonical JSON
 
-Chữ ký số có ý nghĩa khi các bên thống nhất **thông điệp được ký**, thuật toán, khóa, quy tắc kiểm tra và cách ngăn phát lại request. Một quy trình minh họa:
+Digital signatures are meaningful when parties agree on **the signed message**, algorithm, keys, verification rules, and replay prevention. An illustrative workflow:
 
 ```mermaid
 flowchart TD
-  P["Payload theo schema / protocol"] --> C["JCS canonicalization"]
+  P["Payload per schema / protocol"] --> C["JCS canonicalization"]
   C --> U["UTF-8 bytes"]
-  U --> S["Ký bằng khóa riêng"]
-  S --> E["Đóng gói payload + signature riêng"]
+  U --> S["Sign with private key"]
+  S --> E["Package payload + separate signature"]
 
-  E --> R["Bên nhận: parse nghiêm ngặt"]
-  R --> J["JCS lại đúng payload đã ký"]
-  J --> V["Verify bằng khóa công khai tin cậy"]
-  V --> A{"Chữ ký hợp lệ?"}
-  A -->|Có| B["Kiểm tra schema, thời hạn, nonce, quyền và nghiệp vụ"]
-  A -->|Không| X["Từ chối"]
+  E --> R["Receiver: strict parse"]
+  R --> J["Re-JCS exact signed payload"]
+  J --> V["Verify with trusted public key"]
+  V --> A{"Signature valid?"}
+  A -->|Yes| B["Validate schema, expiry, nonce, permissions, business rules"]
+  A -->|No| X["Reject"]
 ```
 
-Phía nhận **chỉ được tin nguồn gửi đã xác thực theo giao thức** sau khi xác minh chữ ký thành công. Có thể thực hiện một số kiểm tra cú pháp/giới hạn tài nguyên trước bước verify để giảm DoS, nhưng chúng không được coi là chứng minh danh tính người gửi.
+The receiver **may trust the authenticated sender per protocol** only after signature verification succeeds. Necessary syntactic checks or resource bounds can run before verification to limit DoS, but they never prove sender identity.
 
-### 6.1. Quy định chính xác đối tượng được ký
+### 6.1. Define the Exact Signed Object
 
-Ví dụ giao thức công bố:
+Example protocol message:
 
 ```json
 {
@@ -340,13 +340,13 @@ Ví dụ giao thức công bố:
 }
 ```
 
-Phía ký canonicalize **toàn bộ object này** rồi ký kết quả. Sau đó truyền object đã ký cùng `signature` trong một **envelope riêng**. Không tự cho chữ ký vào chính object được ký rồi làm mơ hồ thông điệp.
+The signer canonicalizes **this entire object** and signs the result. The signed object is then transmitted alongside `signature` in a **separate envelope**. Do not embed the signature inside the signed object itself in ways that make the message ambiguous.
 
-Việc đưa `purpose`, phiên bản và trường định danh ngữ cảnh vào thông điệp giúp chống việc sử dụng chữ ký hợp lệ của một mục đích cho mục đích khác (**cross-protocol confusion**). `issuedAt` và `nonce` chỉ chống replay khi phía nhận **thực sự kiểm tra** thời hạn và sự tái sử dụng nonce theo chính sách.
+Including `purpose`, version, and context-identifying fields helps prevent a valid signature for one purpose from being reused for another (**cross-protocol confusion**). `issuedAt` and `nonce` prevent replay only when the receiver **actually enforces** expiration and nonce uniqueness per policy.
 
-### 6.2. Ví dụ TypeScript: điểm tích hợp với JCS library
+### 6.2. TypeScript Example: Integration Points with a JCS Library
 
-Ví dụ dưới đây dùng **hàm canonicalizer đã được kiểm tra tuân RFC 8785** như một dependency. Phần triển khai cụ thể của hàm đó cần chọn từ một thư viện phù hợp và kiểm thử với test vectors. Code minh họa luồng băm/ký; parser strict và chính sách chữ ký là trách nhiệm bổ sung của ứng dụng.
+The example below uses a **tested RFC 8785 compliant canonicalizer function** as a dependency. The concrete implementation should come from a suitable library verified against test vectors. The code illustrates hashing/signing flow; strict parsing and signature policies remain additional application responsibilities.
 
 ```ts
 import {
@@ -354,8 +354,8 @@ import {
   type KeyObject
 } from "node:crypto";
 
-// Dependency: cung cấp bằng thư viện JCS tuân RFC 8785.
-// Không thay bằng JSON.stringify(payload).
+// Dependency: provided by an RFC 8785 compliant JCS library.
+// Do not replace with JSON.stringify(payload).
 type JcsCanonicalize = (value: unknown) => string;
 
 function canonicalUtf8(
@@ -380,7 +380,7 @@ function signCanonical(
   privateKey: KeyObject,
   canonicalize: JcsCanonicalize
 ): Buffer {
-  // null phù hợp với Ed25519 trong Node.js.
+  // null is appropriate for Ed25519 in Node.js.
   return sign(
     null,
     canonicalUtf8(payload, canonicalize),
@@ -403,153 +403,153 @@ function verifyCanonical(
 }
 ```
 
-**Điều kiện sử dụng:** hai bên cùng một đặc tả JCS và cùng đối tượng được ký, các kiểu dữ liệu đã được kiểm soát, parser không chấp nhận property trùng, Unicode/số đáp ứng điều kiện JCS, định dạng chữ ký và khóa được thống nhất. Ví dụ giả định khóa **Ed25519**; các thuật toán khác có tham số `sign`/`verify` riêng và phải được cấu hình chính xác.
+**Preconditions:** both parties use the same JCS spec and exact signed object, data types are constrained, parsers reject duplicate properties, Unicode/numbers meet JCS requirements, and signature format and keys are agreed upon. The example assumes **Ed25519** keys; other algorithms have their own `sign`/`verify` parameters and must be configured accurately.
 
-Hàm `sha256Canonical` cho phép tạo digest nhất quán của **cấu trúc dữ liệu** nhưng SHA-256 đơn thuần không chứng minh ai đã gửi payload. Chữ ký số/HMAC với khóa được quản lý phù hợp mới hỗ trợ xác thực tính toàn vẹn và nguồn gửi theo mô hình của nó.
+`sha256Canonical` yields a consistent digest of **a data structure**, yet plain SHA-256 does not prove who sent the payload. Digital signatures or HMACs with properly managed keys support integrity and sender authentication under their security model.
 
-### 6.3. Xác minh trên nội dung nhận hay nội dung đã chỉnh sửa?
+### 6.3. Verify on Received Content or Modified Content?
 
-Nếu phía nhận parse rồi **trim**, đổi chữ hoa/thường, thay đổi timestamp, thêm default field hoặc loại field lạ trước khi canonicalize, thì byte được verify có thể khác byte mà phía ký đã ký. Phải quy định rõ quy trình:
+If the receiver parses and then **trims**, changes case, alters timestamps, injects default fields, or strips unknown fields prior to canonicalizing, the verified bytes may differ from the bytes signed by the sender. Specify the exact order:
 
-1. Nhận raw request; kiểm tra giới hạn byte và định dạng.
-2. Parse theo quy tắc nghiêm ngặt, phát hiện tên trùng và biểu diễn không hợp lệ.
-3. Xác định **chính xác vùng dữ liệu đã được ký** và tạo canonical bytes mà **không biến đổi ý nghĩa nội dung** ngoài những quy tắc được giao thức quy định.
-4. Xác minh chữ ký bằng khóa/thuật toán phù hợp.
-5. Kiểm tra schema, thời hạn/nonce, danh tính, phân quyền và ràng buộc nghiệp vụ trước khi thực hiện hành động.
+1. Receive raw request; enforce byte limits and format bounds.
+2. Parse strictly, detecting duplicate names and invalid representations.
+3. Isolate **the exact signed region** and generate canonical bytes **without altering content semantics** beyond protocol-defined rules.
+4. Verify signature using the right key and algorithm.
+5. Enforce schema, expiry/nonce, identity, authorization, and business constraints before taking action.
 
-Một số schema check cần thiết có thể thực hiện trước verify để lọc lỗi cú pháp; chúng vẫn phải được coi là xử lý dữ liệu chưa tin cậy. Tránh để bên ký canonicalize sau một bước transformation mà bên xác minh không thực hiện giống hệt.
+Essential syntactic checks can run before verification to filter malformed requests; still treat them as handling untrusted data. Never let the signer canonicalize after a transformation that the verifier does not mirror identically.
 
-**Không tự chuyển một webhook ký trên raw body sang kiểm tra chữ ký trên Canonical JSON.** Các giao thức webhook thường định nghĩa thông điệp ký riêng, có thể là byte body thô hoặc phép ghép header và payload. Phải theo **đặc tả chữ ký của nhà cung cấp**, không tự chọn một chuẩn hóa khác.
+**Do not convert a webhook signed over raw body bytes into signature verification over Canonical JSON.** Webhook protocols typically define their own signed message—often raw body bytes or a concatenation of header and payload. Follow **the provider's signature specification**, never inventing a different normalization.
 
-## 7. Canonical JSON và injection: những điều nó không giải quyết
+## 7. Canonical JSON and Injection: What It Does Not Solve
 
-Trong module injection prevention, Canonical JSON đóng vai trò **kiểm soát biểu diễn đầu vào**. Nó giúp các bên thống nhất byte và phát hiện sự khác biệt parser; nó không biến dữ liệu bên trong thành truy vấn, HTML hay chỉ thị đáng tin.
+In the injection prevention module, Canonical JSON serves as **input representation control**. It aligns bytes across parties and surfaces parser discrepancies; it does not turn internal data into trusted queries, HTML, or instructions.
 
-| Đích tiêu thụ | Rủi ro ngay cả sau JCS | Cách bảo vệ thích hợp |
+| Consuming Sink | Risk Even After JCS | Appropriate Defense |
 |---|---|---|
-| SQL | String từ JSON được nối vào câu SQL | Bind tham số/prepared statements; allowlist tên cột và hướng sort. |
-| NoSQL | Object trong payload được truyền nguyên vào filter hoặc update | Kiểm tra schema kiểu dữ liệu; dựng query từ những field/operator do backend kiểm soát. |
-| OS command | Tên file/đối số được nối vào chuỗi shell | Tránh shell; dùng API thư viện hoặc chạy executable với argument kiểm soát và xử lý option injection. |
-| LDAP/XPath | Chuỗi bị ghép vào filter/expression | Dùng API an toàn, parameterization khi có và escape theo đúng loại cú pháp. |
-| Template | Chuỗi JSON bị biên dịch như template source | Dùng template cố định; chỉ truyền giá trị người dùng làm dữ liệu. |
-| HTML/XSS | Giá trị JSON được đưa vào `innerHTML` | Render như text, escape theo output context hoặc sanitize HTML được phép. |
-| Prompt AI | Một trường `instructions` chứa chỉ thị ngoài tin cậy | Giữ ranh giới giữa dữ liệu và instruction, hạn chế quyền tool, kiểm tra hành động. |
+| SQL | Strings from JSON concatenated into SQL | Parameter binding / prepared statements; allowlist column names and sort directions. |
+| NoSQL | Payload object passed directly into filter or update | Validate data types/schema; construct queries from backend-controlled fields/operators. |
+| OS command | Filename/arguments concatenated into shell string | Avoid shell; use library APIs or run executables with controlled arguments and option-injection protection. |
+| LDAP/XPath | Strings concatenated into filter/expression | Safe APIs, parameterization where available, and grammar-specific escaping. |
+| Template | JSON string compiled as template source | Use fixed templates; pass user values strictly as data. |
+| HTML/XSS | JSON value assigned to `innerHTML` | Render as text, context-escape on output, or sanitize permitted HTML. |
+| AI Prompt | An `instructions` field holds untrusted directives | Maintain boundary between data and instructions, restrict tool privileges, validate actions. |
 
-### Ví dụ: một payload canonical vẫn có thể gây NoSQL injection
+### Example: A Canonical Payload Can Still Trigger NoSQL Injection
 
 ```json
 {"email":{"$ne":null}}
 ```
 
-Đây là JSON có thể canonicalize, nhưng nếu một ứng dụng mong `email` là string rồi lại chuyển nguyên `req.body` vào database filter, cấu trúc object có thể được hiểu là toán tử truy vấn:
+This is valid canonicalizable JSON, yet if an application expects `email` to be a string and passes `req.body` directly into a database filter, the object structure can be interpreted as a query operator:
 
 ```js
-// Nguy hiểm: client được quyết định cấu trúc filter.
+// Dangerous: the client dictates filter structure.
 await users.findOne(req.body);
 
-// An toàn hơn: schema yêu cầu email là string;
-// query operator do server cố định.
+// Safer: schema requires email to be a string;
+// query operator is fixed by the server.
 const parsed = emailSchema.parse(req.body);
 await users.findOne({ email: parsed.email });
 ```
 
-Tương tự, payload `{"role":"admin"}` canonical không có nghĩa client được phép đặt quyền admin. **Validation và authorization là các lớp khác** với canonicalization.
+Similarly, a canonical `{"role":"admin"}` payload does not mean the client is authorized to assign admin privileges. **Validation and authorization are separate layers** from canonicalization.
 
-### Ví dụ: canonical không tương đương với HTML-safe
+### Example: Canonical Does Not Mean HTML-Safe
 
 ```json
 {"comment":"<b>Xin chào</b>"}
 ```
 
-JCS vẫn giữ nội dung chuỗi. Khi hiển thị trong browser:
+JCS preserves string content. When displaying in a browser:
 
 ```js
-// Nếu comment lấy từ payload không tin cậy:
-element.textContent = comment; // Văn bản
+// If comment comes from an untrusted payload:
+element.textContent = comment; // Plain text
 
-// Không đưa comment trực tiếp vào innerHTML nếu không có
-// chính sách và bộ xử lý HTML an toàn phù hợp.
+// Do not assign comment directly to innerHTML without
+// an appropriate policy and safe HTML processor.
 ```
 
-Một chuỗi JSON hợp lệ có thể chứa dấu ngoặc nhọn, dấu nháy, ký tự HTML và từ khóa SQL. Xóa chúng trong bước canonicalize sẽ làm sai đặc tả và phá dữ liệu.
+A valid JSON string can contain angle brackets, quotes, HTML characters, and SQL keywords. Stripping them during canonicalization breaks the spec and corrupts data.
 
-## 8. Những lỗi triển khai thường gặp
+## 8. Common Implementation Bugs
 
-### 8.1. Dùng thuật toán “sort key” tự chế cho chữ ký số
+### 8.1. Hand-Rolled “Sort Keys” for Digital Signatures
 
-Một số code chỉ sort property cấp ngoài, so theo locale hoặc tự định dạng `float`. Cùng một input có thể cho byte khác nhau giữa JavaScript, Java, Go và Python, nhất là với Unicode key hoặc số lớn. Chọn **một chuẩn định danh rõ** và dùng bộ canonicalizer đã kiểm thử tương thích liên ngôn ngữ.
+Some implementations sort only top-level keys, sort by locale, or format `float`s customly. The same input can yield different bytes across JavaScript, Java, Go, and Python—especially with Unicode keys or large numbers. Pick **one explicit standard** and use a canonicalizer tested for cross-language compatibility.
 
-### 8.2. Ký object sau khi parser tự làm mất thông tin
+### 8.2. Signing Objects After a Lossy Parse
 
-Nếu parser chấp nhận property name trùng hoặc làm tròn số lớn, chữ ký sẽ bảo vệ **giá trị đã bị diễn giải lại**, không nhất thiết phản ánh ý nghĩa mà người tạo request kỳ vọng. Bên ký và bên xác minh phải thống nhất quy tắc parse và validation trước khi áp dụng JCS.
+If a parser silently drops duplicate property names or rounds large numbers, the signature protects **the reinterpreted value**, not necessarily what the request creator intended. Signer and verifier must align parsing and validation rules before applying JCS.
 
-### 8.3. Unicode normalization không thống nhất
+### 8.3. Inconsistent Unicode Normalization
 
-Một bên tự NFC-normalize chuỗi còn bên kia giữ nguyên code point khiến chữ ký khác. Nếu cần NFC cho username, thiết kế normalization thành bước nghiệp vụ có đặc tả rõ, tránh tự áp dụng cho mọi chuỗi và không nhầm nó với JCS.
+One side NFC-normalizes strings while the other preserves code points, causing signatures to diverge. If NFC is required for usernames, specify normalization as a documented business step, avoid applying it globally, and never confuse it with JCS.
 
-### 8.4. Lẫn lộn “canonical JSON” của các thư viện
+### 8.4. Confusing “Canonical JSON” Across Libraries
 
-Có những thư viện tạo JSON ổn định bằng cách sort key nhưng không hoàn toàn tương thích JCS; một số có quy tắc khác về số, escaping hoặc Unicode. **Cùng tên marketing “canonical” không bảo đảm cùng byte.** Phải kiểm tra chuẩn được hỗ trợ và test cross-language.
+Some libraries emit deterministic JSON by sorting keys without full JCS compatibility; others differ on numbers, escaping, or Unicode. **Sharing the label “canonical” does not guarantee identical bytes.** Verify supported specs and run cross-language tests.
 
-### 8.5. Không ký toàn bộ ngữ cảnh cần bảo vệ
+### 8.5. Failing to Sign the Full Protected Context
 
-Nếu chữ ký chỉ bao `payload` mà server lại tin các field `tenantId` hoặc `action` nằm ngoài vùng ký, attacker có thể sửa những field ngoài đó. Định nghĩa toàn bộ những thành phần ảnh hưởng đến quyết định nghiệp vụ là một phần của thông điệp đã xác thực hoặc ràng buộc ở một kênh được bảo vệ khác.
+If a signature covers only `payload` while the server trusts `tenantId` or `action` fields outside the signed region, an attacker can tamper with those unsigned fields. Include all components affecting business decisions inside the authenticated message or bind them via another protected channel.
 
-### 8.6. Xem chữ ký hợp lệ là đủ phân quyền
+### 8.6. Treating a Valid Signature as Sufficient Authorization
 
-Một đối tác có khóa ký hợp lệ vẫn có thể gửi event không thuộc tenant của họ, hoặc phát lại event cũ. Cần gắn khóa với danh tính/quyền, kiểm tra timestamp/nonce/event ID, chống replay và kiểm tra state transition phù hợp.
+A partner with a valid signing key can still send an event outside its tenant or replay an old event. Bind keys to identities/permissions, enforce timestamps/nonces/event IDs, prevent replay, and validate state transitions properly.
 
-### 8.7. Canonicalize sai đối tượng
+### 8.7. Canonicalizing the Wrong Object
 
-Băm canonical **chuỗi JSON được đưa làm giá trị string** khác với băm canonical **object được parse từ chuỗi JSON**. Ví dụ:
+Canonical-hashing a **JSON string passed as a string value** differs from canonical-hashing **the object parsed from a JSON string**. For example:
 
 ```json
 "{\"a\":1}"
 ```
 
-là một **JSON string**, còn:
+is a **JSON string**, whereas:
 
 ```json
 {"a":1}
 ```
 
-là một **JSON object**. Phải xác định rõ giao thức ký kiểu nào; không tự parse thêm lớp string chỉ vì nó trông giống JSON.
+is a **JSON object**. Specify clearly which type the protocol signs; never auto-parse an extra string layer merely because it looks like JSON.
 
-## 9. Thiết kế kiểm thử cho Canonical JSON
+## 9. Designing Tests for Canonical JSON
 
-Đừng chỉ so sánh object sau `JSON.parse`. Mục tiêu của canonicalization là **byte output**; phải so chuỗi canonical và byte UTF-8, đối chiếu test vectors chuẩn.
+Do not compare objects only after `JSON.parse`. The goal of canonicalization is **byte output**; compare canonical strings and UTF-8 bytes against standard test vectors.
 
-| Nhóm test | Input | Kết quả cần kiểm tra |
+| Test Group | Input | What to Verify |
 |---|---|---|
-| Whitespace | JSON nhiều dòng, nhiều khoảng trắng | Canonical output không có khoảng trắng trình bày dư. |
-| Thứ tự property | `{"b":2,"a":1}` | `{"a":1,"b":2}`. |
-| Object lồng nhau | `{"z":{"d":1,"c":2},"a":0}` | `{"a":0,"z":{"c":2,"d":1}}`. |
-| Array | `{"x":[2,1,{"z":0,"a":0}]}` | Thứ tự `2,1` giữ nguyên; object trong array được sort key. |
-| Number | `{"n":1.0}` | `{"n":1}` trong mô hình số của JCS. |
-| Negative zero | `{"n":-0}` | `{"n":0}` theo ECMAScript number serialization. |
-| Chuỗi với dấu cách | `{"s":"a  b"}` | Giữ hai khoảng trắng bên trong string. |
-| Unicode tương đương về hiển thị | U+00E9 và `e` + U+0301 | Không tự NFC-normalize nếu giao thức chỉ yêu cầu JCS. |
-| Unicode key đặc biệt | Key có surrogate pair và U+E000 | Sort đúng UTF-16 code unit, không dùng locale. |
-| Trùng property | `{"a":1,"a":2}` | Parser/giao thức strict từ chối đầu vào mơ hồ. |
-| Number precision | Số nguyên vượt giới hạn an toàn của `Number` | Không lặng lẽ làm tròn rồi coi là payload chính xác; áp dụng chính sách field. |
-| Lone surrogate | Chuỗi Unicode không hợp lệ | Canonicalizer/giao thức từ chối theo yêu cầu JCS. |
-| Cross-language | Cùng payload qua hai runtime | Byte UTF-8 canonical **giống hệt** và chữ ký xác minh thành công. |
-| Chữ ký bị sửa nội dung | Đổi một giá trị sau khi ký | Verify thất bại. |
-| Chống replay | Phát lại event `nonce` đã dùng | Bị từ chối dù chữ ký có thể vẫn hợp lệ. |
+| Whitespace | Multi-line JSON with extra spacing | Canonical output contains no superfluous formatting whitespace. |
+| Property order | `{"b":2,"a":1}` | `{"a":1,"b":2}`. |
+| Nested objects | `{"z":{"d":1,"c":2},"a":0}` | `{"a":0,"z":{"c":2,"d":1}}`. |
+| Arrays | `{"x":[2,1,{"z":0,"a":0}]}` | Element order `2,1` preserved; nested object keys sorted. |
+| Numbers | `{"n":1.0}` | `{"n":1}` in JCS's numeric model. |
+| Negative zero | `{"n":-0}` | `{"n":0}` per ECMAScript number serialization. |
+| Strings with spaces | `{"s":"a  b"}` | Two spaces inside the string are preserved. |
+| Visually equivalent Unicode | U+00E9 and `e` + U+0301 | Not NFC-normalized automatically when protocol specifies JCS only. |
+| Special Unicode keys | Keys with surrogate pairs and U+E000 | Sorted strictly by UTF-16 code unit, not locale. |
+| Duplicate properties | `{"a":1,"a":2}` | Strict parser/protocol rejects ambiguous input. |
+| Number precision | Integer exceeding safe `Number` range | Not silently rounded and treated as exact payload; field policy enforced. |
+| Lone surrogates | Invalid Unicode string | Canonicalizer/protocol rejects per JCS requirements. |
+| Cross-language | Same payload across two runtimes | **Identical** canonical UTF-8 bytes and successful signature verification. |
+| Tampered signed content | Alter one value after signing | Verification fails. |
+| Replay prevention | Replaying event with already-used `nonce` | Rejected even though signature itself may remain valid. |
 
-### Gợi ý bộ test tự động
+### Automated Test Suite Suggestions
 
-- Sử dụng test vectors được công bố cùng đặc tả JCS và các trường hợp biên về số/Unicode.
-- So sánh **hex của UTF-8 bytes** để tìm chênh lệch encoding, BOM, newline và escaping.
-- Sinh object có key ở nhiều thứ tự khác nhau, canonicalize rồi kiểm tra kết quả có cùng byte khi cùng giá trị.
-- Kiểm tra hàm canonicalization có tính **idempotent** trên miền hỗ trợ: parse lại byte canonical hợp lệ rồi canonicalize tiếp phải ra cùng byte.
-- Test dữ liệu từ gateway tới parser và điểm verify thật để phát hiện khác biệt giữa các lớp.
-- Kiểm tra parser có từ chối hoặc quản lý được duplicate key **trước** khi thông tin trùng bị mất.
-- Tách rõ test canonicalization, test kiểm soát schema và test quyền truy cập; chúng kiểm tra những thuộc tính khác nhau.
+- Use published JCS test vectors alongside numeric and Unicode edge cases.
+- Compare **hex of UTF-8 bytes** to catch encoding, BOM, newline, and escaping discrepancies.
+- Generate objects with keys in varied orders, canonicalize, and verify identical byte outputs for equal values.
+- Verify **idempotence** over the supported domain: re-parsing valid canonical bytes and canonicalizing again must yield identical bytes.
+- Test end-to-end from gateway to real parser and verification point to detect cross-layer discrepancies.
+- Verify the parser rejects or manages duplicate keys **before** duplicate metadata is lost.
+- Separate canonicalization tests, schema validation tests, and authorization tests; they verify distinct properties.
 
-## 10. Bài tập tình huống: API nhận đơn hàng đã ký
+## 10. Scenario Exercise: Signed Order Ingestion API
 
-Một API nhận payload sau và chữ ký số của bên gửi:
+An API receives the following payload and sender's digital signature:
 
 ```json
 {
@@ -567,34 +567,34 @@ Một API nhận payload sau và chữ ký số của bên gửi:
 }
 ```
 
-Bên gửi ký JCS của **toàn bộ object** này. Bên nhận chuẩn bị ghi một event và cập nhật đơn hàng.
+The sender signs the JCS output of **this entire object**. The receiver prepares to record an event and update the order.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Khi canonicalize, property `items` trong mảng có đổi vị trí các phần tử không? Còn property `qty` và `sku` bên trong mỗi phần tử?
-2. Vì sao `amountMinor` được biểu diễn bằng string có thể có ích khi hai bên dùng ngôn ngữ có mô hình số khác nhau?
-3. Nếu attacker đổi `nonce` sau khi ký, điều gì phải xảy ra?
-4. Nếu chữ ký còn hợp lệ nhưng event được gửi lần thứ hai, server cần kiểm tra gì?
-5. Nếu bên gửi có quyền ký một số tenant nhất định, chữ ký hợp lệ có đủ để cho phép sửa mọi đơn hàng không?
-6. Sau khi verify, có thể chuyển nguyên `items` vào một câu truy vấn NoSQL hoặc SQL động không?
+1. When canonicalizing, do the elements in the `items` array swap positions? What about `qty` and `sku` inside each element?
+2. Why might representing `amountMinor` as a string help when two parties use languages with different numeric models?
+3. If an attacker alters `nonce` after signing, what must happen?
+4. If the signature is valid yet the event is sent a second time, what must the server check?
+5. If the sender is authorized to sign for certain tenants, is a valid signature enough to allow modifying any order?
+6. After verification, can `items` be passed straight into a dynamic NoSQL or SQL query?
 
-**Gợi ý đáp án:** giữ nguyên thứ tự phần tử mảng; sort tên property bên trong từng object theo JCS. Chuỗi `amountMinor` có thể giữ chính xác một giá trị nguyên lớn khi schema quy định format cụ thể, nhưng cần parse/validate trước khi tính toán. Thay `nonce` làm verify thất bại vì đây là phần của thông điệp ký. Replay cần chính sách thời hạn, nonce/event ID và idempotency. Quyền của key và quyền đối với đơn hàng phải kiểm tra riêng. Giá trị từ payload vẫn phải qua schema và dùng query tham số hóa/cấu trúc cố định; chữ ký không làm input an toàn cho mọi sink.
+**Suggested answers:** array element order stays intact; property names inside each object are sorted per JCS. String `amountMinor` can preserve large integer values exactly when the schema specifies a strict format, though it must be parsed/validated before arithmetic. Changing `nonce` causes verification to fail because it is part of the signed message. Replay requires expiry policies, nonce/event ID tracking, and idempotency. Signing-key authority and order-level permissions must be checked separately. Payload values must still pass schema checks and use parameterized queries / fixed structures; a signature does not make input safe for every sink.
 
-## 11. Checklist trước khi dùng Canonical JSON trong sản phẩm
+## 11. Checklist Before Using Canonical JSON in Production
 
-- [ ] Đã ghi rõ **JCS RFC 8785** hay một chuẩn canonical JSON cụ thể khác; tất cả bên tham gia dùng cùng quy tắc.
-- [ ] Parser kiểm soát được duplicate property, Unicode hợp lệ, số quá lớn và các trường hợp ngoài phạm vi biểu diễn.
-- [ ] Canonicalizer được kiểm thử với test vectors chính thức và dữ liệu cross-language.
-- [ ] Object được sort key đệ quy theo UTF-16; mảng giữ nguyên thứ tự.
-- [ ] String/number serialization phù hợp đặc tả; không áp dụng Unicode normalization không được công bố.
-- [ ] Output được mã hóa UTF-8 không thêm BOM/newline tùy ý trước khi băm/ký.
-- [ ] Phía ký và verify xử lý **cùng đối tượng**, cùng tập field và cùng version giao thức.
-- [ ] Những field ảnh hưởng tới hành động (purpose, subject, tenant, timestamp, nonce...) được bảo vệ bởi chữ ký hoặc ràng buộc kênh bảo mật thích hợp.
-- [ ] Có xác minh khóa/chữ ký, kiểm tra thời hạn, chống replay và kiểm tra authorization độc lập.
-- [ ] Không tự thay cơ chế ký raw-body của webhook bằng JCS nếu giao thức không yêu cầu.
-- [ ] Canonical JSON không được dùng thay schema validation, parameterized query, output encoding, hoặc kiểm soát tool của mô hình AI.
-- [ ] Có test cho sự khác biệt parser, số lớn, Unicode, ký tự thoát, property trùng, replay và thao tác trên tài nguyên ngoài quyền.
+- [ ] Documented **JCS RFC 8785** or another explicit canonical JSON standard; all participants follow identical rules.
+- [ ] Parser handles duplicate properties, valid Unicode, oversized numbers, and out-of-range representations.
+- [ ] Canonicalizer tested against official test vectors and cross-language inputs.
+- [ ] Objects recursively sort keys by UTF-16; arrays preserve element order.
+- [ ] String/number serialization conforms to spec; no undeclared Unicode normalization applied.
+- [ ] Output encoded as UTF-8 without arbitrary BOM/newlines before hashing/signing.
+- [ ] Signer and verifier process **the exact same object**, field set, and protocol version.
+- [ ] Action-influencing fields (purpose, subject, tenant, timestamp, nonce, etc.) are covered by signature or bound via protected channel.
+- [ ] Key/signature verification, expiration checks, replay protection, and independent authorization are enforced.
+- [ ] Raw-body webhook signing is not replaced with JCS unless required by the protocol.
+- [ ] Canonical JSON is never substituted for schema validation, parameterized queries, output encoding, or AI tool controls.
+- [ ] Tests cover parser differentials, large numbers, Unicode, escape characters, duplicate keys, replays, and unauthorized resource operations.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Canonical JSON tạo ra một biểu diễn byte xác định từ dữ liệu JSON trong miền được đặc tả.** Với JCS (RFC 8785), điều này đòi hỏi quy tắc chặt chẽ về sắp xếp property, giữ thứ tự array, serialization string/number và UTF-8, cùng điều kiện đầu vào tương thích. Đây là nền tảng hữu ích để băm hoặc ký số dữ liệu cấu trúc, nhưng chỉ phát huy giá trị khi cả bên ký lẫn bên xác minh **hiểu cùng dữ liệu và ký cùng byte**. Sau bước xác minh, JSON vẫn phải được kiểm tra schema, quyền truy cập và bảo vệ theo ngữ cảnh ở SQL/NoSQL, shell, HTML, template, LDAP/XPath hoặc prompt AI.
+**Canonical JSON produces a deterministic byte representation from JSON data within a specified domain.** With JCS (RFC 8785), that requires strict rules for property sorting, preserving array order, string/number serialization, and UTF-8 encoding, alongside compatible input preconditions. It provides a solid foundation for hashing or digitally signing structured data, yet delivers value only when both signer and verifier **interpret the same data and sign the same bytes**. After verification, JSON still requires schema validation, access control, and context-specific protection at SQL/NoSQL, shell, HTML, template, LDAP/XPath, or AI prompt sinks.

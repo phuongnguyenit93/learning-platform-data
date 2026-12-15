@@ -1,291 +1,291 @@
-# Continuous authentication — Xác thực liên tục trong Zero Trust IAM
+# Continuous Authentication — Continuous Authentication in Zero Trust IAM
 
-> **Chương:** Zero Trust IAM  
-> **Chủ đề:** Continuous authentication (xác thực liên tục và đánh giá lại mức tin cậy của phiên)  
-> **Phạm vi:** Quản lý vòng đời danh tính trong IAM theo **Joiner–Mover–Leaver (JML)**, từ xác minh danh tính, tạo tài khoản, cấp quyền đến rà soát và thu hồi khi vai trò thay đổi. Nội dung liên hệ IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư.
+> **Chapter:** Zero Trust IAM  
+> **Topic:** Continuous authentication (continuous authentication and re-evaluating session trust)  
+> **Scope:** Identity lifecycle management in IAM under **Joiner–Mover–Leaver (JML)**, from identity verification, account creation, and provisioning to reviews and revocation when roles change. Content connects IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài này, người học có thể:
+Upon completing this lesson, learners can:
 
-1. Giải thích **continuous authentication** theo cách tiếp cận Zero Trust và phân biệt với **đăng nhập một lần**, **xác thực lại**, **step-up authentication** và **continuous access evaluation**.
-2. Xác định những tín hiệu ảnh hưởng đến **độ tin cậy của một phiên** theo thời gian: trạng thái danh tính, sự kiện JML, phương thức và thời điểm xác thực, thiết bị, phiên, rủi ro và hành động được yêu cầu.
-3. Phác thảo luồng phối hợp giữa **IdP/SSO**, **PEP/PDP**, hệ thống quản lý vòng đời, nguồn rủi ro, SCIM và ứng dụng.
-4. Thiết kế phản ứng tương xứng cho các biến cố: tiếp tục phiên, yêu cầu xác thực tăng cường, từ chối một hành động hoặc thu hồi phiên và credential.
-5. Mô tả giới hạn thu hồi đối với **JWT access token**, **refresh token**, phiên ứng dụng và tài khoản đích khi xảy ra Mover/Leaver.
-6. Vận dụng nguyên tắc vào người dùng, nhà thầu, **service account/workload identity**, đồng thời thiết kế kiểm thử, kiểm toán và chỉ số phù hợp.
+1. Explain **continuous authentication** under the Zero Trust approach and distinguish it from **single sign-on**, **reauthentication**, **step-up authentication**, and **continuous access evaluation**.
+2. Identify signals that affect **session trustworthiness** over time: identity status, JML events, authentication method and time, device, session, risk, and requested action.
+3. Sketch the coordination flow across **IdP/SSO**, **PEP/PDP**, lifecycle management systems, risk feeds, SCIM, and applications.
+4. Design proportionate responses to events: continue session, require step-up authentication, deny an action, or revoke sessions and credentials.
+5. Describe revocation limits for **JWT access tokens**, **refresh tokens**, application sessions, and target accounts during Mover/Leaver events.
+6. Apply these principles to employees, contractors, and **service accounts/workload identities**, while designing appropriate tests, audits, and metrics.
 
-## 2. Vì sao xác thực một lần không đủ?
+## 2. Why One-Time Authentication Is Not Enough
 
-Người dùng Mai đăng nhập lúc 08:00 qua IdP bằng phương thức đáp ứng chính sách MFA. Ở thời điểm đăng nhập, Mai có quyền xem tài liệu nhóm Sales. Đến 10:00, Mai chuyển sang Finance; đến 10:15, thiết bị Mai được đánh dấu không còn đáp ứng yêu cầu bảo mật. Nếu ứng dụng tiếp tục cho phép mọi thao tác dựa vào phiên SSO khởi tạo lúc 08:00, **thông tin tin cậy đã cũ** sẽ được sử dụng cho những hành động mới.
+User Mai signs in at 08:00 via the IdP using a method satisfying MFA policy. At sign-in time, Mai has permission to view Sales team documents. At 10:00, Mai transfers to Finance; at 10:15, Mai's device is flagged as non-compliant with security requirements. If the application keeps permitting every operation based on the SSO session initiated at 08:00, **stale trust information** will be used for new actions.
 
-**Continuous authentication** trong ngữ cảnh Zero Trust là cách duy trì và **đánh giá lại mức bảo đảm của danh tính, phiên và ngữ cảnh** trong quá trình sử dụng hệ thống. Khi xuất hiện hành động nhạy cảm hoặc tín hiệu quan trọng thay đổi, hệ thống phải quyết định có thể tiếp tục sử dụng phiên, cần xác thực tăng cường, hay phải giới hạn/thu hồi truy cập.
+**Continuous authentication** in Zero Trust is the practice of maintaining and **re-evaluating the assurance of identity, session, and context** throughout system usage. When a sensitive action occurs or critical signals shift, the system must decide whether the session can continue, requires stronger authentication, or must have access restricted/revoked.
 
-Điều này không có nghĩa máy chủ yêu cầu mật khẩu hoặc MFA cho **mọi HTTP request**. Một mô hình hiệu quả kết hợp:
+This does not mean servers demand a password or MFA prompt for **every HTTP request**. An effective model combines:
 
-- **Xác thực ban đầu đủ mạnh**, gắn với danh tính rõ ràng và phiên được quản lý.
-- **Kiểm tra hợp lệ của credential** ở nơi xử lý request.
-- **Đánh giá lại theo sự kiện hoặc theo rủi ro** với các phiên/tài nguyên cần bảo vệ.
-- **Step-up authentication** cho hành động nhạy cảm hoặc khi mức tin cậy hiện tại chưa đủ.
-- **Quản lý tuổi phiên, trạng thái token, thu hồi và cấp lại quyền** khi danh tính, vai trò hoặc rủi ro thay đổi.
+- **Strong initial authentication**, bound to a clear identity and managed session.
+- **Credential validity checks** where requests are handled.
+- **Event-driven or risk-driven re-evaluation** for sessions/resources requiring protection.
+- **Step-up authentication** for sensitive actions or when current trust is insufficient.
+- **Session-age management, token status tracking, revocation, and re-authorization** when identity, role, or risk changes.
 
-Hệ thống cần cân bằng giữa độ mới của tín hiệu, bảo mật, hiệu năng, quyền riêng tư và trải nghiệm người dùng. Không có một chu kỳ tái xác thực duy nhất phù hợp cho mọi dữ liệu hay công việc.
+Systems must balance signal freshness, security, performance, privacy, and user experience. No single reauthentication interval fits all data or tasks.
 
-### Câu hỏi cốt lõi tại thời điểm request
+### Core Question at Request Time
 
-> “Danh tính này đã được xác thực trước đó. **Các bằng chứng hiện tại có còn đủ để cho phép hành động cụ thể này trên tài nguyên cụ thể này không?**”
+> "This identity was authenticated earlier. **Is the current evidence still sufficient to allow this specific action on this specific resource?**"
 
-Một access token có chữ ký hợp lệ có thể chứng minh bên phát hành và những claim đã được cấp. Nó không tự chứng minh thiết bị **vẫn an toàn**, nhân viên **vẫn giữ vai trò cũ** hoặc thao tác **vẫn nằm trong phạm vi được ủy quyền**.
+An access token with a valid signature proves its issuer and issued claims. It does not by itself prove the device **is still safe**, the employee **still holds the old role**, or the operation **is still within authorized scope**.
 
-## 3. Phân biệt các cơ chế dễ bị nhầm lẫn
+## 3. Distinguishing Easily Confused Mechanisms
 
-| Khái niệm | Câu hỏi giải quyết | Khi nào sử dụng? |
+| Concept | Question Addressed | When Used? |
 |---|---|---|
-| **Identity proofing** | Chủ thể khai báo có đúng là người/đối tượng đang đăng ký không? | Thiết lập danh tính, khôi phục danh tính ở mức rủi ro phù hợp |
-| **Authentication (AuthN)** | Bên đang đăng nhập có chứng minh được quyền sử dụng danh tính không? | Đăng nhập, tạo phiên, xác thực API client/workload |
-| **Session management** | Phiên được duy trì, ràng buộc và kết thúc thế nào? | Trong suốt thời gian dùng ứng dụng |
-| **Reauthentication** | Có cần người dùng chứng minh lại danh tính sau một khoảng thời gian/sự kiện không? | Phiên quá cũ, đổi credential, hành động nhạy cảm |
-| **Step-up authentication** | Có cần **mức bảo đảm cao hơn hoặc mới hơn** cho hành động này không? | Xuất dữ liệu, duyệt thanh toán, thay chính sách IAM |
-| **Continuous authentication** | Mức tin cậy của người dùng/phiên có còn đủ qua thời gian không? | Khi ngữ cảnh và rủi ro thay đổi, hoặc khi chính sách cần đánh giá lại |
-| **Continuous access evaluation** | Quyết định **tiếp tục cho phép truy cập** có còn hợp lệ khi quyền/ngữ cảnh thay đổi không? | Sự kiện JML, thu hồi phiên, thiết bị không tuân thủ, thay đổi quyền |
-| **Authorization (AuthZ)** | Chủ thể có được thực hiện action trên resource này không? | Tại điểm thực thi chính sách của ứng dụng/API |
+| **Identity proofing** | Is the claimed subject truly the person/entity registering? | Establishing or recovering an identity at appropriate risk levels |
+| **Authentication (AuthN)** | Has the signing-in party proven the right to use this identity? | Login, session creation, authenticating API clients/workloads |
+| **Session management** | How is a session maintained, bound, and terminated? | Throughout application usage |
+| **Reauthentication** | Must the user re-prove identity after a period/event? | Session too old, credential changes, sensitive actions |
+| **Step-up authentication** | Is a **stronger or fresher assurance level** needed for this action? | Data export, payment approval, IAM policy edits |
+| **Continuous authentication** | Does user/session trust remain sufficient over time? | When context and risk change, or policy requires re-evaluation |
+| **Continuous access evaluation** | Does the decision to **continue permitting access** stay valid as rights/context change? | JML events, session revocation, non-compliant device, permission changes |
+| **Authorization (AuthZ)** | Is the subject allowed to perform this action on this resource? | At application/API policy enforcement points |
 
-**Xác thực liên tục và đánh giá truy cập liên tục có liên hệ chặt chẽ nhưng khác phạm vi.** Một phiên có thể vẫn xác thực đúng là Mai, trong khi quyền đọc dữ liệu Sales đã bị thu hồi do Mover; kết quả phải là **deny**, không cần giả định Mai là kẻ giả mạo. Ngược lại, Mai có thể còn quyền Finance hợp lệ nhưng phiên chưa đáp ứng mức xác thực cho việc duyệt thanh toán; lúc đó có thể yêu cầu **step-up**.
+**Continuous authentication and continuous access evaluation are closely linked yet differ in scope.** A session may still authentically belong to Mai, while Sales read permissions were revoked due to a Mover event; the outcome must be **deny**, without assuming Mai is an impersonator. Conversely, Mai may hold valid Finance rights while her session lacks the authentication strength required to approve payments; **step-up** can then be requested.
 
-Đối với **workload không có người đăng nhập tương tác**, “liên tục” thường thể hiện qua đánh giá credential, định danh workload, audience, trạng thái triển khai và quyền theo mỗi yêu cầu hoặc sự kiện, thay vì hiển thị màn hình MFA.
+For **workloads without interactive human sign-in**, "continuous" typically means evaluating credentials, workload identity, audience, deployment status, and permissions per request or event rather than displaying an MFA prompt.
 
-## 4. Những tín hiệu thay đổi theo thời gian
+## 4. Signals That Change Over Time
 
-Một quyết định truy cập có thể mô tả:
+An access decision can be expressed as:
 
 **Decision(t) = Policy(subject(t), session(t), device(t), resource, action, context(t))**
 
-Ký hiệu **t** nhấn mạnh: một số tín hiệu có thể đổi sau thời điểm đăng nhập. Công thức là mô hình tư duy, không phải một giao diện API tiêu chuẩn.
+The **t** notation emphasizes that several signals can change after login time. This formula is a mental model, not a standard API interface.
 
-| Nhóm tín hiệu | Ví dụ | Nguồn phù hợp | Điều cần cân nhắc |
+| Signal Group | Examples | Suitable Sources | Considerations |
 |---|---|---|---|
-| **Danh tính/vòng đời** | Active/disabled, loại hợp đồng, phòng ban, role, ngày hiệu lực | HRIS, hệ thống quản trị danh tính, IdP, workflow JML | Độ trễ đồng bộ và độ mới; nguồn nào là authoritative |
-| **Bằng chứng xác thực** | Phương thức đăng nhập, mức bảo đảm, thời điểm xác thực, xác thực lại | IdP/SSO, thông tin phiên có xác minh | Các claim như auth_time, amr, acr có ngữ nghĩa theo IdP và cấu hình |
-| **Phiên/token** | Token còn hạn, đã bị thu hồi, audience, scope, sender constraint | IdP, phiên ứng dụng, introspection/revocation, resource server | JWT tự chứa và cache có thể giữ quyền cũ |
-| **Thiết bị/client** | Tuân thủ chính sách, thiết bị được quản trị, dấu hiệu mất bảo vệ | MDM/EDR/thiết bị hoặc hệ thống quản trị endpoint | Tín hiệu có thể trễ, thiếu hoặc không áp dụng cho mọi loại client |
-| **Rủi ro** | Phiên có dấu hiệu bất thường, hành vi API đột biến, thay đổi phương thức MFA | Risk engine, giám sát IdP/API/SIEM | Một tín hiệu yếu không đủ kết luận chiếm quyền |
-| **Tài nguyên** | Tenant, chủ sở hữu, phân loại dữ liệu, trạng thái nghiệp vụ | Backend và hệ thống sở hữu tài nguyên | Không tin tenant/owner do client tự khẳng định |
-| **Hành động** | Read, export, approve, create-key, assume-role | API và chính sách nghiệp vụ | Action nhạy cảm cần mức kiểm tra khác hành động thông thường |
+| **Identity/lifecycle** | Active/disabled, contract type, department, role, effective date | HRIS, identity governance, IdP, JML workflows | Sync latency and freshness; which source is authoritative |
+| **Authentication proof** | Sign-in method, assurance level, auth timestamp, reauthentication | IdP/SSO, verified session info | Claims like `auth_time`, `amr`, `acr` depend on IdP and configuration |
+| **Session/token** | Unexpired, unrevoked, audience, scope, sender constraint | IdP, app sessions, introspection/revocation, resource server | Self-contained JWTs and caches may retain old permissions |
+| **Device/client** | Policy compliance, managed device, loss-of-protection signs | MDM/EDR/device or endpoint management systems | Signals can lag, go missing, or not apply to all client types |
+| **Risk** | Anomalous session signs, API traffic spikes, MFA method changes | Risk engines, IdP/API/SIEM monitoring | A single weak signal does not prove compromise |
+| **Resource** | Tenant, owner, data classification, business state | Backend and resource-owning systems | Never trust client-asserted tenant/owner values |
+| **Action** | Read, export, approve, create-key, assume-role | APIs and business policies | Sensitive actions require different checks than routine actions |
 
-### Độ mới quan trọng hơn số lượng tín hiệu
+### Freshness Matters More Than Signal Count
 
-Đọc nhiều thuộc tính không giúp ích nếu chúng đã lỗi thời. Với từng tín hiệu, thiết kế cần trả lời:
+Reading many attributes does not help if they are stale. For every signal, design must answer:
 
-1. **Nguồn phát hành và tính xác thực:** tín hiệu đến từ đâu, có thể bị giả mạo không?
-2. **Phạm vi và ràng buộc:** tín hiệu nói về user, thiết bị, session hay workload nào?
-3. **Thời điểm hiệu lực:** được quan sát khi nào, còn được phép dùng trong bao lâu?
-4. **Thay đổi và vô hiệu hóa:** nguồn phát thông báo ra sao khi role, thiết bị hay phiên thay đổi?
-5. **Xử lý khi không có dữ liệu:** ứng dụng từ chối, yêu cầu xác minh thêm hay dùng cache còn hạn theo chính sách?
+1. **Issuer and authenticity:** where does the signal originate, and can it be spoofed?
+2. **Scope and binding:** which user, device, session, or workload does it describe?
+3. **Validity window:** when was it observed, and how long can it be relied upon?
+4. **Changes and invalidation:** how does the source notify consumers when roles, devices, or sessions change?
+5. **Handling missing data:** does the app deny, ask for extra verification, or use an unexpired cache per policy?
 
-Không nên coi trạng thái “compliant” của thiết bị quan sát từ nhiều ngày trước tương đương trạng thái đang được cập nhật, nhất là ở tác vụ yêu cầu bảo đảm cao.
+A "compliant" device status observed days ago should not be treated as equivalent to live updated state, especially for high-assurance operations.
 
-## 5. Những sự kiện nào kích hoạt đánh giá lại?
+## 5. What Events Trigger Re-Evaluation?
 
-Các hệ thống thực tế thường kết hợp **đánh giá tại request**, **theo thời gian**, **theo sự kiện** và **theo hành vi**.
+Real systems commonly combine **per-request**, **time-based**, **event-driven**, and **behavior-based** evaluation.
 
-| Loại kích hoạt | Ví dụ | Phản ứng có thể phù hợp |
+| Trigger Type | Example | Potentially Appropriate Response |
 |---|---|---|
-| Đăng nhập hoặc tạo phiên mới | Người dùng mở ứng dụng Finance | Xác thực theo chính sách; tạo phiên với thời hạn/ràng buộc phù hợp |
-| Hành động có rủi ro cao | Export dữ liệu số lượng lớn, tạo API key, thay role | Kiểm tra quyền và mức xác thực; yêu cầu step-up/phê duyệt nếu cần |
-| Sự kiện **Mover** | User chuyển Sales → Finance | Đánh giá lại quyền, thu hồi scope cũ, cập nhật phiên/token hoặc từ chối theo quyền hiện tại |
-| Sự kiện **Leaver** | Người dùng kết thúc hợp đồng hoặc bị chấm dứt truy cập khẩn cấp | Chặn đăng nhập, kết thúc phiên/refresh token, vô hiệu hóa quyền ở đích, kiểm chứng thu hồi |
-| Tín hiệu thiết bị | Thiết bị mất trạng thái tuân thủ | Chặn thao tác nhạy cảm, yêu cầu thiết bị đủ điều kiện hoặc giới hạn phiên |
-| Tín hiệu phiên | Phiên bị nghi chiếm, thay phương thức MFA bất thường | Đánh giá mức rủi ro, bắt xác thực lại, thu hồi hoặc cô lập phiên |
-| Token/phiên quá cũ | Hết TTL hoặc vượt tuổi xác thực cho thao tác | Tái xác thực/cấp phiên mới theo chính sách |
-| Thay đổi chính sách | Owner dữ liệu giảm scope hoặc cập nhật SoD | Kiểm tra phiên/yêu cầu đang hoạt động với chính sách mới |
-| Workload thay đổi | Job bị hủy, service decommission, credential nghi lộ | Thu hồi workload identity, giảm scope, xoay credential |
+| Sign-in or new session | User opens Finance application | Authenticate per policy; create session with bounded lifetime/constraints |
+| High-risk action | Bulk data export, API key creation, role edits | Check rights and auth strength; require step-up/approval if needed |
+| **Mover** event | User transfers Sales → Finance | Re-evaluate rights, revoke old scopes, update session/token or deny by current rights |
+| **Leaver** event | Contractor ends term or emergency access termination | Block sign-ins, terminate sessions/refresh tokens, disable target rights, verify revocation |
+| Device signal | Device loses compliance | Block sensitive operations, require eligible device, or restrict session |
+| Session signal | Suspected hijack, unusual MFA change | Assess risk level, force reauthentication, revoke or isolate session |
+| Stale token/session | TTL expired or auth age exceeded for operation | Reauthenticate/issue fresh session per policy |
+| Policy change | Data owner narrows scope or updates SoD | Evaluate active sessions/requests under updated policy |
+| Workload change | Job canceled, service decommissioned, secret suspected leaked | Revoke workload identity, narrow scope, rotate credentials |
 
-**Step-up phải gắn với lý do cụ thể.** Nếu hệ thống liên tục gửi yêu cầu MFA không có ngữ cảnh, người dùng có thể bị mệt mỏi vì thông báo xác thực (MFA fatigue), còn hệ thống vẫn không chặn được quyền sai tenant. Chỉ tăng cường xác thực khi điều đó giải quyết đúng mức bảo đảm còn thiếu.
+**Step-up must tie to a specific reason.** If a system repeatedly pushes contextless MFA prompts, users suffer MFA fatigue while the system still fails to stop wrong-tenant access. Escalate authentication only when doing so supplies the missing assurance level.
 
-## 6. Kiến trúc thực thi: IdP, PEP, PDP và nguồn tín hiệu
+## 6. Enforcement Architecture: IdP, PEP, PDP, and Signal Sources
 
-Trong Zero Trust IAM, quá trình đánh giá lại thường đi qua hai đường khác nhau:
+In Zero Trust IAM, re-evaluation typically traverses two distinct paths:
 
-- **Control plane:** nhận sự kiện vòng đời từ HRIS/hợp đồng, cập nhật IdP và chính sách, provisioning qua SCIM/API, gửi tín hiệu thu hồi.
-- **Data plane:** ứng dụng/API kiểm tra token/phiên, yêu cầu quyết định phân quyền và thực thi trên tài nguyên thực.
+- **Control plane:** receives lifecycle events from HRIS/contracts, updates IdP and policies, provisions via SCIM/API, dispatches revocation signals.
+- **Data plane:** application/API validates tokens/sessions, requests authorization decisions, and enforces them on real resources.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng / Client
+    actor U as User / Client
     participant I as IdP / SSO
     participant A as API / PEP
     participant P as PDP / Policy
-    participant S as Nguồn trạng thái & rủi ro
-    participant R as Tài nguyên
+    participant S as State & Risk Sources
+    participant R as Resource
     participant L as Audit
 
-    U->>I: Đăng nhập, tạo phiên với AuthN
-    I-->>U: Phiên / access token phù hợp
-    U->>A: Request action trên resource
-    A->>A: Kiểm tra token, issuer, audience, thời hạn
+    U->>I: Sign in, establish session with AuthN
+    I-->>U: Session / appropriate access token
+    U->>A: Request action on resource
+    A->>A: Verify token, issuer, audience, expiry
     A->>P: Subject, action, resource, context
-    P->>S: Lấy role hiện tại, JML, phiên, thiết bị, rủi ro
-    S-->>P: Tín hiệu có thời điểm và độ tin cậy
+    P->>S: Fetch current role, JML, session, device, risk
+    S-->>P: Signals with timestamps and trust level
     P-->>A: Allow / Deny / Need stronger AuthN
     alt Allow
-        A->>R: Kiểm tra thêm quyền đối tượng và xử lý
-        R-->>U: Dữ liệu được phép
+        A->>R: Check object-level rights and execute
+        R-->>U: Permitted data
     else Need stronger AuthN
-        A-->>U: Yêu cầu step-up theo chính sách
-        U->>I: Xác thực lại / tăng mức bảo đảm
-        I-->>U: Bằng chứng mới
+        A-->>U: Request step-up per policy
+        U->>I: Reauthenticate / raise assurance
+        I-->>U: Fresh evidence
     else Deny
-        A-->>U: Từ chối thao tác
+        A-->>U: Deny operation
     end
-    A->>L: Ghi quyết định, policy, thời điểm
-    Note over S,P: Mover/Leaver hoặc tín hiệu mới làm thay đổi đánh giá tiếp theo
+    A->>L: Log decision, policy, timestamp
+    Note over S,P: Mover/Leaver or new signals alter subsequent evaluations
 ~~~
 
-PEP/PDP là **vai trò kiến trúc**, không bắt buộc là hai sản phẩm riêng. PEP có thể nằm trong gateway, API, service mesh hoặc ứng dụng; PDP có thể là policy engine tập trung hoặc phần logic trong backend. Mô hình NIST SP 800-207 còn mô tả Policy Administrator (PA) để quản lý việc thiết lập/chấm dứt đường truy cập theo quyết định.
+PEP/PDP are **architectural roles**, not necessarily two separate products. A PEP may reside in a gateway, API, service mesh, or application; a PDP may be a centralized policy engine or backend logic. The NIST SP 800-207 model also defines a Policy Administrator (PA) to manage establishing/terminating access paths per decisions.
 
-**Điều quan trọng:** gateway đã xác thực token vẫn chưa bảo đảm API kiểm tra quyền trên **đúng tài nguyên**. Backend cần kiểm tra tenant, chủ sở hữu, loại dữ liệu và action tại nơi có dữ liệu đáng tin.
+**Important:** token validation at a gateway still does not guarantee the API checks rights on the **exact resource**. The backend must verify tenant, owner, data type, and action where trusted data lives.
 
-### Tín hiệu từ IdP có thể được truyền tới ứng dụng bằng cách nào?
+### How Can IdP Signals Reach Applications?
 
-Kiến trúc có thể dùng các phương thức phù hợp với sản phẩm:
+Architectures can employ mechanisms supported by their products:
 
-1. **Request-time lookup / token introspection:** API hoặc thành phần chính sách hỏi nguồn đáng tin về trạng thái khi cần.
-2. **Phiên/token có thời hạn ngắn:** giảm thời gian quyền cũ có thể được dùng, kết hợp refresh flow an toàn.
-3. **Sự kiện thay đổi trạng thái:** IdP hoặc hệ thống IAM thông báo khi tài khoản bị khóa, quyền bị thu hồi hoặc rủi ro phiên tăng.
-4. **Session/claim version:** API kiểm tra phiên hoặc phiên bản quyền có còn phù hợp với trạng thái mới; cần nguồn tin cậy để so sánh.
-5. **Cache có giới hạn:** lưu quyết định/tín hiệu nhằm giảm tải nhưng buộc có TTL, phạm vi và cơ chế invalidation thích hợp.
+1. **Request-time lookup / token introspection:** the API or policy component queries a trusted source when needed.
+2. **Short-lived sessions/tokens:** reduce how long stale permissions can be used, paired with secure refresh flows.
+3. **State-change events:** the IdP or IAM system emits notifications when accounts are locked, permissions revoked, or session risk increases.
+4. **Session/claim versions:** the API checks whether the session or entitlement version still matches current state; requires a trusted source for comparison.
+5. **Bounded caching:** caches decisions/signals to reduce load, strictly requiring TTLs, scopes, and invalidation mechanisms.
 
-Các hệ sinh thái có thể hỗ trợ **Continuous Access Evaluation (CAE)** hoặc chia sẻ tín hiệu bảo mật qua giao thức như **Shared Signals/CAEP**, nhưng tên gọi và khả năng giữa nhà cung cấp khác nhau. Không được giả định “bật CAE” sẽ làm mọi ứng dụng, token tự chứa và tài khoản cục bộ lập tức tuân theo chính sách mới.
+Ecosystems may support **Continuous Access Evaluation (CAE)** or share security signals over protocols like **Shared Signals/CAEP**, though naming and capabilities vary by vendor. Never assume "turning on CAE" instantly forces all apps, self-contained tokens, and local accounts to obey new policies.
 
-## 7. Từ đánh giá lại đến quyết định cụ thể
+## 7. From Re-Evaluation to Concrete Decisions
 
-Có thể mô tả trạng thái phiên theo một máy trạng thái đơn giản:
+Session state can be modeled as a simple state machine:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> ChuaXacThuc
-    ChuaXacThuc --> PhienDuDieuKien: Xác thực thành công
-    PhienDuDieuKien --> PhienDuDieuKien: Request đủ quyền và ngữ cảnh
-    PhienDuDieuKien --> CanXacThucTangCuong: Hành động nhạy cảm / mức tin cậy thiếu
-    CanXacThucTangCuong --> PhienDuDieuKien: Step-up thành công
-    CanXacThucTangCuong --> GioiHan: Không đạt chính sách
-    PhienDuDieuKien --> GioiHan: Rủi ro tăng / quyền bị giảm
-    GioiHan --> PhienDuDieuKien: Điều kiện mới được xác minh và cho phép
-    PhienDuDieuKien --> ThuHoi: Leaver / xác nhận chiếm phiên / hết hạn
-    CanXacThucTangCuong --> ThuHoi: Thu hồi theo chính sách
-    GioiHan --> ThuHoi: Thu hồi hoặc hết hiệu lực
-    ThuHoi --> [*]
+    [*] --> Unauthenticated
+    Unauthenticated --> EligibleSession: Authentication succeeds
+    EligibleSession --> EligibleSession: Request meets rights and context
+    EligibleSession --> StepUpRequired: Sensitive action / insufficient trust
+    StepUpRequired --> EligibleSession: Step-up succeeds
+    StepUpRequired --> Restricted: Fails policy
+    EligibleSession --> Restricted: Risk rises / permissions reduced
+    Restricted --> EligibleSession: New conditions verified and allowed
+    EligibleSession --> Revoked: Leaver / confirmed hijack / expired
+    StepUpRequired --> Revoked: Revoked per policy
+    Restricted --> Revoked: Revoked or expired
+    Revoked --> [*]
 ~~~
 
-Sơ đồ chỉ là mô hình trạng thái logic. Một hệ thống có thể có nhiều phiên trên nhiều thiết bị và nhiều ứng dụng; cần xác định rõ **thu hồi phiên nào, token nào và principal nào**.
+The diagram is only a logical state model. A system may have multiple sessions across multiple devices and applications; clearly identify **which session, which token, and which principal** is revoked.
 
-### Ma trận ra quyết định minh họa
+### Illustrative Decision Matrix
 
-| Tình huống | Danh tính/quyền | Phiên/ngữ cảnh | Phản ứng |
+| Scenario | Identity/Permissions | Session/Context | Response |
 |---|---|---|---|
-| Nhân viên đọc ticket được phân công | Active, đúng role và tenant | Phiên đủ mức yêu cầu | **Allow** |
-| Nhân viên mở chức năng export nhạy cảm | Active, có quyền export | Lần xác thực phù hợp đã quá cũ | **Step-up** hoặc deny theo policy |
-| Nhân viên mở hóa đơn tenant khác | Active, MFA tốt | Sai phạm vi tài nguyên | **Deny**, MFA mới cũng không tạo thêm quyền |
-| Người dùng vừa Mover khỏi Sales | Role Sales đã bị thu hồi | JWT cũ còn claim Sales | **Deny** khi nguồn quyền hiện tại được áp dụng |
-| Người dùng Leaver | Danh tính inactive | Token có thể vẫn hợp lệ về mặt chữ ký | **Deny** nếu đường chặn hiện hành đã có hiệu lực |
-| Thiết bị bị đánh dấu không compliant | Quyền nghiệp vụ còn | Không đạt điều kiện thiết bị cho dữ liệu nhạy cảm | **Deny/giới hạn** cho thao tác yêu cầu thiết bị compliant |
-| Workload đúng danh tính | Scope chỉ đọc | Thử tạo quyền IAM admin | **Deny** vì không có authorization |
+| Employee reads assigned ticket | Active, matching role and tenant | Session meets requirements | **Allow** |
+| Employee opens sensitive export | Active, holds export permission | Last suitable auth is too old | **Step-up** or deny per policy |
+| Employee opens another tenant's invoice | Active, strong MFA | Wrong resource scope | **Deny**; fresh MFA does not create permissions |
+| User just Moved out of Sales | Sales role already revoked | Old JWT still carries Sales claim | **Deny** when current permission source applies |
+| Leaver user | Inactive identity | Token may still have valid signature | **Deny** if active blocking path is in effect |
+| Device marked non-compliant | Business rights remain | Device condition unmet for sensitive data | **Deny/restrict** operations requiring compliant device |
+| Valid workload identity | Read-only scope | Attempts to create IAM admin rights | **Deny** due to lack of authorization |
 
-**Một kết quả deny không nhất thiết cần yêu cầu người dùng xác thực lại.** Nếu thiếu quyền, sai tenant hoặc đã hết hợp đồng, giải pháp là chính sách và cấp quyền hợp lệ; MFA không thể khắc phục việc không được ủy quyền.
+**A deny result does not always mean prompting the user to reauthenticate.** If permissions are missing, tenant is wrong, or a contract ended, the fix is policy and legitimate provisioning; MFA cannot cure lack of authorization.
 
-## 8. Xác thực liên tục qua Joiner–Mover–Leaver
+## 8. Continuous Authentication Across Joiner–Mover–Leaver
 
-Việc duy trì mức tin cậy của phiên phụ thuộc vào **vòng đời danh tính**. Thông tin chỉ đúng lúc tạo tài khoản sẽ không còn đáng tin sau khi vai trò, hợp đồng hoặc quyền sở hữu thay đổi.
+Maintaining session trust depends on the **identity lifecycle**. Facts accurate only at account creation lose trustworthiness after roles, contracts, or ownership change.
 
-### 8.1. Joiner: đặt nền tảng cho các quyết định tiếp theo
+### 8.1. Joiner: Laying the Foundation for Later Decisions
 
-Một nhân viên mới cần được liên kết với **subject ID ổn định**, nguồn nhân sự/hợp đồng đáng tin, người quản lý, đơn vị, ngày hiệu lực và các phương thức xác thực phù hợp.
+A new employee must be linked to a **stable subject ID**, trusted HR/contract source, manager, organizational unit, effective date, and appropriate authentication methods.
 
-Quy trình ví dụ:
+Example workflow:
 
-1. Nguồn nhân sự xác nhận người tham gia, vai trò, thời điểm bắt đầu và phạm vi làm việc.
-2. IAM tạo user tại IdP và cấp quyền chuẩn tối thiểu theo RBAC/ABAC.
-3. Quy trình đăng ký phương thức đăng nhập đáp ứng mức bảo đảm phù hợp với tài nguyên dự kiến.
-4. SCIM/API đồng bộ tài khoản và nhóm tới ứng dụng, có xác nhận hoàn tất và xử lý lỗi.
-5. Khi người dùng bắt đầu phiên, API vẫn kiểm tra trạng thái active, quyền và điều kiện của tài nguyên thực.
+1. HR source confirms the joiner, role, start time, and work scope.
+2. IAM creates the user in the IdP and provisions baseline least-privilege RBAC/ABAC rights.
+3. Enrollment sets up sign-in methods meeting the assurance level needed for intended resources.
+4. SCIM/API syncs accounts and groups to applications with completion confirmation and error handling.
+5. When the user starts a session, APIs still check active status, permissions, and actual resource conditions.
 
-Với nhà thầu thời hạn ngắn, **ngày hết hợp đồng** phải là điều kiện có thể làm quyền/phiên ngừng hợp lệ; không chờ người quản lý nhớ gửi yêu cầu thu hồi.
+For fixed-term contractors, **contract end date** must be a condition capable of invalidating permissions/sessions automatically; do not wait for a manager to remember submitting a revocation ticket.
 
-### 8.2. Mover: xử lý quyền thay đổi giữa phiên
+### 8.2. Mover: Handling Mid-Session Permission Changes
 
-Giả sử nhân viên Linh chuyển từ Support sang Finance lúc 09:00. Linh đăng nhập SSO lúc 08:40 và nhận access token CRM có hạn tới 10:40.
+Suppose employee Linh transfers from Support to Finance at 09:00. Linh logged in via SSO at 08:40 and received a CRM access token expiring at 10:40.
 
-| Thời điểm | Sự kiện | Khả năng tác động |
+| Time | Event | Potential Impact |
 |---|---|---|
-| 08:40 | Token CRM được cấp khi Linh còn role Support | Token phản ánh quyền tại thời điểm phát hành |
-| 09:00 | HRIS ghi Mover có hiệu lực | Quyền Support cần bị đánh giá lại |
-| 09:01 | IdP cập nhật nhóm và role mới | Dữ liệu IdP đổi, token cũ có thể chưa đổi |
-| 09:02 | SCIM đẩy thay đổi, CRM nhận chậm | Quyền ứng dụng đích có thể lệch desired state |
-| 09:05 | Linh gọi API đọc dữ liệu Support | Nếu API dựa duy nhất vào claim cũ, có thể vẫn allow |
-| 09:06 | API đánh giá quyền theo trạng thái mới | Deny quyền Support, audit lý do thu hồi |
+| 08:40 | CRM token issued while Linh holds Support role | Token reflects rights at issuance time |
+| 09:00 | HRIS records Mover effective | Support rights must be re-evaluated |
+| 09:01 | IdP updates new groups and roles | IdP data changes; old tokens may not yet reflect it |
+| 09:02 | SCIM pushes update, CRM ingests slowly | Target app rights may drift from desired state |
+| 09:05 | Linh calls API to read Support data | If API relies solely on old claims, may still allow |
+| 09:06 | API evaluates rights against current state | Denies Support permission, audits revocation reason |
 
-Thiết kế nên có:
+Design should include:
 
-- Luồng tính lại **desired entitlements** và đối soát **actual/effective permissions**.
-- Xóa role, group, quyền trực tiếp và quyền kế thừa không còn phù hợp; rà SoD khi cấp role mới.
-- Cơ chế giảm khoảng hở của **token/phiên**: kiểm tra quyền hiện tại, version hoặc revoke khi nền tảng hỗ trợ.
-- Kiểm soát chính sách tại API: **role + action + resource + tenant**.
-- Theo dõi lỗi provisioning, retry và bằng chứng ứng dụng đích đã áp dụng quyền mới.
+- Workflows recomputing **desired entitlements** and reconciling **actual/effective permissions**.
+- Removing roles, groups, direct grants, and inherited rights no longer applicable; checking SoD when granting new roles.
+- Controls shrinking the **token/session** window: checking current permissions, versions, or revoking where platforms support it.
+- Policy checks at APIs: **role + action + resource + tenant**.
+- Tracking provisioning failures, retries, and evidence that target apps applied updated rights.
 
-**Thành công của SCIM không đồng nghĩa mọi token đã cũ tự bị vô hiệu hóa.** Cần xác nhận việc truy cập bằng token/phiên cũ đã bị chặn trong SLA.
+**SCIM success does not mean stale tokens automatically become invalid.** Verify that access using old tokens/sessions is blocked within SLA.
 
-### 8.3. Leaver: kết thúc phiên và mọi đường truy cập còn lại
+### 8.3. Leaver: Ending Sessions and All Residual Access Paths
 
-Khi người dùng rời tổ chức, nhiệm vụ không kết thúc ở bước disable user tại IdP. Một quy trình hoàn chỉnh cần:
+When someone leaves the organization, work does not end at disabling the IdP user. A complete workflow must:
 
-- Chặn đăng nhập mới và hạn chế những phiên đang hoạt động.
-- Thu hồi refresh token/ủy quyền, xử lý session tại IdP và ứng dụng.
-- Vô hiệu hóa quyền và tài khoản đích qua SCIM/API, bao gồm local account không dùng SSO.
-- Thu hồi hoặc quay vòng API key, PAT, SSH key, chứng chỉ, secret và delegation gắn với người rời đi.
-- Xem xét bot/service account do người đó quản lý; chuyển ownership cho nhóm hợp lệ hoặc ngừng tài khoản.
-- Kiểm tra thực tế các endpoint nhạy cảm, theo dõi mọi đích chưa xác nhận và lưu audit theo chính sách.
+- Block new logins and constrain active sessions.
+- Revoke refresh tokens/authorizations and handle sessions in the IdP and applications.
+- Disable rights and target accounts via SCIM/API, including local accounts not using SSO.
+- Revoke or rotate API keys, PATs, SSH keys, certificates, secrets, and delegations tied to the departing person.
+- Review bots/service accounts they managed; transfer ownership to an eligible team or retire them.
+- Practically test sensitive endpoints, track any unconfirmed targets, and retain audits per policy.
 
-**Phân biệt rõ:** tài khoản bị vô hiệu hóa, phiên bị kết thúc, quyền bị thu hồi và dữ liệu được lưu/xóa là các thao tác khác nhau. Hồ sơ nghiệp vụ và bằng chứng kiểm toán có thể vẫn phải được bảo quản trong khi quyền truy cập đã bị chặn.
+**Distinguish clearly:** disabling an account, terminating sessions, revoking permissions, and retaining/deleting data are separate operations. Business records and audit evidence may still require preservation while access is blocked.
 
-## 9. JWT, refresh token và giới hạn thu hồi
+## 9. JWTs, Refresh Tokens, and Revocation Limits
 
-Đây là phần quyết định khả năng ứng dụng phản ứng với sự kiện xác thực/truy cập thay đổi.
+This governs how well applications react to changing authentication/access events.
 
-### 9.1. Khi nhận access token, API phải kiểm tra gì?
+### 9.1. What Must an API Verify When Receiving an Access Token?
 
-Với một JWT access token đã ký, các kiểm tra thường cần gồm:
+For a signed JWT access token, required checks typically include:
 
-1. **Chữ ký và thuật toán được chấp nhận**, với khóa của issuer đã cấu hình tin cậy.
-2. **Issuer (iss)** và **audience (aud)** đúng nguồn phát hành và API đích.
-3. **Hạn hiệu lực** như exp/nbf khi áp dụng, loại token và các ràng buộc giao thức khác.
-4. **Scope hoặc quyền ban đầu**, theo cách resource server diễn giải và chính sách.
-5. **Trạng thái hiện tại của subject/phiên** khi cần để đáp ứng SLA thu hồi và rủi ro.
-6. **Authorization tại tài nguyên**: hành động, tenant, owner, classification và điều kiện phù hợp.
+1. **Signature and accepted algorithm**, using keys from a trusted configured issuer.
+2. **Issuer (iss)** and **audience (aud)** matching the trusted issuer and target API.
+3. **Validity window** such as `exp`/`nbf` where applicable, token type, and other protocol constraints.
+4. **Scope or initial rights**, per resource server interpretation and policy.
+5. **Current subject/session state** when needed to meet revocation SLAs and risk requirements.
+6. **Resource-level authorization**: action, tenant, owner, classification, and appropriate conditions.
 
-Với **opaque token**, API có thể cần xác minh qua introspection hoặc cơ chế tương ứng. **ID token** của OIDC phục vụ client và thông tin xác thực; không dùng nó như access token mặc định của API.
+For **opaque tokens**, the API may need verification via introspection or equivalent mechanisms. An OIDC **ID token** serves the client and authentication info; do not use it as a default API access token.
 
-### 9.2. Vì sao “revoke ở IdP” có thể chưa đủ?
+### 9.2. Why "Revoke at the IdP" May Be Insufficient
 
-JWT tự chứa được API kiểm tra offline có thể còn được chấp nhận đến **exp**, ngay cả khi IdP đã disable user, nếu resource server không có cách nhận thay đổi trạng thái. Thu hồi **refresh token** ngăn lấy access token mới theo cơ chế tương ứng nhưng không tự bảo đảm access token cũ hết hạn trước thời điểm được phát hành.
+Self-contained JWTs verified offline by APIs may still be accepted until **`exp`**, even after the IdP disables the user, if resource servers have no way to receive status updates. Revoking a **refresh token** blocks minting new access tokens through that flow, yet does not automatically expire existing access tokens earlier than issued.
 
-Các cách giảm khoảng hở:
+Ways to narrow the exposure gap:
 
-| Cơ chế | Ưu điểm | Giới hạn và điều kiện |
+| Mechanism | Benefit | Limits and Conditions |
 |---|---|---|
-| **Access token ngắn hạn** | Giảm cửa sổ sử dụng token cũ | Không thu hồi tức thời; phải cân nhắc tải refresh và UX |
-| **Introspection hoặc kiểm tra quyền hiện tại** | Có thể thấy trạng thái thay đổi nhanh hơn | Phụ thuộc độ sẵn sàng của nguồn; cần thiết kế cache/fail-closed |
-| **Event-driven revocation / continuous access evaluation** | Đẩy thay đổi quyền/phiên tới điểm thực thi phù hợp | Chỉ hiệu quả ở hệ thống nhận và thực thi sự kiện đúng cách |
-| **Session/token version hoặc revocation list** | Cho phép so sánh với trạng thái cập nhật | Cần phối hợp version, lưu trữ, TTL và chống bỏ sót event |
-| **Sender-constrained token** | Giảm khả năng replay token bị lấy cắp nếu bên tấn công không có khóa | Không thay thế phân quyền; cần quản lý khóa và hỗ trợ giao thức |
-| **Step-up authentication** | Tăng mức bảo đảm trước thao tác nhạy cảm | Không chữa được quyền sai scope hoặc tài khoản đã bị thu hồi |
+| **Short-lived access tokens** | Shrinks window for using stale tokens | Not instantaneous revocation; weigh refresh load and UX |
+| **Introspection or current-permission checks** | Sees state changes faster | Depends on source availability; requires cache/fail-closed design |
+| **Event-driven revocation / continuous access evaluation** | Pushes right/session changes to enforcement points | Effective only on systems receiving and enforcing events properly |
+| **Session/token version or revocation list** | Enables comparison against updated state | Requires version coordination, storage, TTL, and drop protection |
+| **Sender-constrained tokens** | Reduces replay of stolen tokens if attacker lacks key | Does not replace authorization; needs key management and protocol support |
+| **Step-up authentication** | Raises assurance before sensitive operations | Cannot cure wrong scope or revoked accounts |
 
-Không có một kỹ thuật đơn lẻ giải quyết mọi trường hợp. Một số hệ thống cần kết hợp token giới hạn, event, quyền hiện tại và kiểm tra object-level theo rủi ro.
+No single technique covers every scenario. Systems often need a blend of bounded tokens, events, current permission lookups, and risk-calibrated object-level checks.
 
-### 9.3. Ví dụ policy phiên mang tính mô tả
+### 9.3. Descriptive Session Policy Example
 
 ~~~yaml
-# Pseudocode chính sách; không phải cấu hình trực tiếp của IdP hay PDP nào.
+# Policy pseudocode; not direct config for any IdP or PDP.
 policy_id: finance.payment.approve
 default: deny
 subject:
@@ -310,133 +310,133 @@ outcomes:
   missing_authorization: deny
 ~~~
 
-**“10 phút” và “medium” chỉ là giá trị minh họa**, phải được quyết định qua phân loại tài nguyên và mức rủi ro của tổ chức. Một policy engine cụ thể có thể chỉ trả Permit/Deny/Indeterminate; ứng dụng tự triển khai quy trình step-up khi kết quả cho biết mức xác thực chưa đủ.
+**"10 minutes" and "medium" are illustrative values only**, to be chosen according to organizational resource classification and risk tolerance. A specific policy engine may return only Permit/Deny/Indeterminate; the application handles running step-up workflows when results indicate insufficient authentication strength.
 
-## 10. Thiết kế tích hợp SSO và step-up đúng cách
+## 10. Properly Designing SSO and Step-Up Integration
 
-Giả sử ứng dụng Finance cho phép analyst xem hóa đơn mà không cần xác thực lại thường xuyên, nhưng yêu cầu **MFA chống phishing và phiên vừa xác thực** trước khi duyệt thanh toán.
+Suppose the Finance app lets analysts view invoices without frequent reauthentication, yet requires **phishing-resistant MFA and a fresh session** before approving payments.
 
-Luồng hợp lý:
+Sound flow:
 
-1. Người dùng đăng nhập qua IdP; ứng dụng thiết lập phiên và giữ những thông tin cần để đánh giá phương thức/thời điểm xác thực.
-2. Khi yêu cầu **invoice.read**, backend xác minh token và quyền tài nguyên. Nếu policy đạt, cho phép.
-3. Khi yêu cầu **payment.approve**, backend phát hiện mức bảo đảm hiện tại chưa đạt. Ứng dụng khởi tạo **step-up qua IdP** bằng cơ chế được giao thức và nền tảng hỗ trợ.
-4. IdP xác thực theo phương thức cần thiết và trả bằng chứng mới; ứng dụng kiểm tra phản hồi đúng phiên, đúng client và các điều kiện an toàn của giao thức.
-5. Backend **đánh giá lại authorization** cho payment cụ thể, nhất là SoD, tenant, trạng thái lệnh và thời gian hiệu lực.
-6. Chỉ khi tất cả điều kiện đạt mới cho phép duyệt; ghi audit của step-up và decision mà không log token.
+1. User signs in through the IdP; the app establishes a session retaining information needed to evaluate auth method/timestamp.
+2. When requesting **invoice.read**, the backend verifies token and resource permissions. If policy passes, allow.
+3. When requesting **payment.approve**, the backend detects current assurance is insufficient. The app initiates **step-up via the IdP** using protocol- and platform-supported mechanisms.
+4. The IdP authenticates with the required method and returns fresh proof; the app validates the response matches the session, client, and protocol security constraints.
+5. The backend **re-evaluates authorization** for the specific payment, notably SoD, tenant, order status, and validity window.
+6. Allow approval only when all conditions pass; audit both step-up and decision without logging tokens.
 
-**Step-up tăng mức xác thực, không tự động tăng role.** Người chỉ có quyền xem hóa đơn không được phê duyệt thanh toán sau khi hoàn thành MFA.
+**Step-up raises authentication assurance, never roles.** Someone permitted only to view invoices still cannot approve payments after completing MFA.
 
-### Lưu ý về claim auth_time, acr, amr
+### Notes on `auth_time`, `acr`, and `amr` Claims
 
-Các hệ thống OIDC có thể cung cấp thông tin thời điểm hoặc mức xác thực theo claim như **auth_time**, **acr**, **amr**, nếu cấu hình và luồng hỗ trợ. Tuy nhiên:
+OIDC systems can supply authentication timing or level via claims such as **`auth_time`**, **`acr`**, and **`amr`**, when supported by configuration and flow. However:
 
-- Không suy đoán từ tên claim rằng mức đảm bảo đã đủ cho mọi chính sách; cần biết ý nghĩa do IdP công bố.
-- Không tin giá trị do frontend tự điền vào header hoặc request body.
-- Cần liên kết kết quả step-up với phiên/request phù hợp, kiểm tra các ràng buộc bảo mật của luồng OIDC.
-- Khi IdP không cung cấp bằng chứng đủ độ tin cậy, không tự coi thao tác là đã step-up.
+- Never guess from claim names that assurance meets every policy; know the exact semantics published by your IdP.
+- Never trust values inserted by the frontend into headers or request bodies.
+- Bind step-up results to the right session/request and validate OIDC flow security constraints.
+- When the IdP provides insufficient reliability in evidence, do not assume the operation completed step-up.
 
-## 11. Adaptive authentication và hành vi có thể thay đổi
+## 11. Adaptive Authentication and Changing Behavior
 
-Một hệ thống theo dõi rủi ro có thể quan sát:
+A risk-monitoring system may observe:
 
-- Xác thực từ thiết bị mới hoặc thiết bị vừa mất tuân thủ.
-- Một phiên gọi API nhanh và nhiều hơn hoạt động thông thường.
-- Thay đổi phương thức MFA, recovery factor hoặc tạo credential mới.
-- Request export dữ liệu số lượng lớn ở tenant không thường sử dụng.
-- Nhiều lần bị từ chối do sai scope hoặc cố truy cập tính năng quyền cao.
-- Một access token hoặc service principal được sử dụng ở ngữ cảnh không phù hợp với lần cấp phát.
+- Authentication from a new device or one that just lost compliance.
+- A session calling APIs much faster or more broadly than normal activity.
+- Changes to MFA methods, recovery factors, or creation of new credentials.
+- Bulk data export requests in an infrequently accessed tenant.
+- Multiple denials due to wrong scope or attempts to hit high-privilege features.
+- An access token or service principal used in a context inconsistent with issuance.
 
-Các tín hiệu cần được kết hợp, đánh giá độ tin cậy và giảm **false positive**. Ví dụ vị trí mạng thay đổi có thể do VPN hoặc công tác; một cảnh báo đơn lẻ không chứng minh tài khoản bị chiếm.
+Signals must be correlated, assessed for confidence, and tuned to reduce **false positives**. For example, a network location change could come from a VPN or business travel; a single alert does not prove takeover.
 
-| Mức rủi ro theo chính sách nội bộ | Hành động minh họa | Lưu ý |
+| Internal Policy Risk Level | Illustrative Action | Notes |
 |---|---|---|
-| Thấp, bằng chứng đủ | Tiếp tục request trong phạm vi quyền | Vẫn kiểm tra authorization |
-| Trung bình, thiếu mức xác thực | Step-up hoặc hạn chế thao tác nhạy cảm | Người dùng có đường hoàn thành công việc hợp lệ |
-| Cao, có dấu hiệu nghi chiếm quyền | Chặn action, giảm scope, thu hồi phiên phù hợp, điều tra | Ghi lý do và mốc thời gian; cân nhắc ảnh hưởng hoạt động |
-| Không xác định vì mất nguồn tín hiệu quan trọng | Fail closed cho tài nguyên nhạy cảm hoặc dùng quyết định đã cache nếu được cho phép rõ ràng | Tránh suy diễn “không thấy rủi ro = an toàn” |
+| Low, sufficient proof | Continue request within permission scope | Still enforce authorization |
+| Medium, missing auth strength | Step-up or restrict sensitive actions | Legitimate user has a path to finish work |
+| High, suspected takeover signs | Block action, narrow scope, revoke appropriate sessions, investigate | Record reason and timestamps; consider operational impact |
+| Unknown due to lost critical signal | Fail closed for sensitive resources or use cached decisions only if explicitly allowed | Avoid inferring "no risk seen = safe" |
 
-**Không nên dùng “risk score” như nguồn sự thật duy nhất.** Quyền nghiệp vụ, tenant và trạng thái hợp đồng phải được kiểm tra độc lập. Một người có điểm rủi ro thấp vẫn không được phép xem tài nguyên ngoài quyền.
+**Do not use a "risk score" as the sole source of truth.** Business permissions, tenant, and contract status must be verified independently. A low risk score still does not permit viewing out-of-scope resources.
 
-## 12. Continuous authentication cho workload/service account
+## 12. Continuous Authentication for Workloads/Service Accounts
 
-Danh tính máy không thể nhập MFA tương tác trên mỗi request. Áp dụng tư duy tương đương: **workload nào, ở môi trường nào, được cấp credential ra sao, đang có quyền gì và còn hợp lệ không?**
+Machine identities cannot enter interactive MFA on every request. Apply equivalent reasoning: **which workload, in which environment, how was its credential issued, what rights does it hold, and is it still valid?**
 
-### Các lớp kiểm soát
+### Control Layers
 
-- **Workload identity riêng:** xác định service principal theo ứng dụng/môi trường; có owner, mục đích, hệ thống nguồn và vòng đời.
-- **Credential phù hợp:** ưu tiên federation hoặc token ngắn hạn/mTLS khi nền tảng hỗ trợ; hạn chế secret dài hạn và dùng chung.
-- **Xác minh ở request:** audience, issuer, chữ ký/chứng chỉ, sender constraint và scope của credential; kiểm tra authorization tới tài nguyên.
-- **Đánh giá theo sự kiện:** ngừng job, xóa namespace, thay owner, thay policy, lộ secret hoặc service decommission cần làm credential/quyền cũ mất hiệu lực theo quy trình.
-- **Giới hạn phạm vi:** service A gọi service B không vì cùng cluster mà được phép đọc dữ liệu mọi tenant.
-- **Audit:** dùng workload ID và correlation ID để phát hiện sử dụng ngoài hành vi mong đợi.
+- **Dedicated workload identity:** define service principals per application/environment; maintain owner, purpose, source system, and lifecycle.
+- **Appropriate credentials:** prefer federation or short-lived tokens/mTLS where supported; restrict long-lived and shared secrets.
+- **Per-request verification:** audience, issuer, signature/certificate, sender constraints, and credential scope; enforce resource authorization.
+- **Event-driven evaluation:** job termination, namespace deletion, owner change, policy updates, leaked secrets, or service decommissioning must invalidate old credentials/rights per process.
+- **Scope limits:** service A calling service B does not gain access to all tenants' data just from sharing a cluster.
+- **Audit:** use workload ID and correlation ID to detect out-of-baseline behavior.
 
-Ví dụ một job đối soát hàng đêm chỉ cần đọc hóa đơn tenant A và ghi kết quả vào vùng báo cáo. Nếu job bị chiếm, token chỉ có quyền hẹp sẽ hạn chế thiệt hại hơn một API key quyền admin không hết hạn.
+For example, a nightly reconciliation job needs only to read tenant A invoices and write results to a reporting zone. If compromised, a narrowly scoped token limits damage compared to a non-expiring admin API key.
 
-### Kịch bản credential bị lộ
+### Leaked Credential Scenario
 
-Giả sử API key của một bot bị phát hiện trong kho mã công khai. Việc chỉ khóa tài khoản của lập trình viên tạo bot không giải quyết vấn đề: bot là **danh tính độc lập**. Tổ chức cần xác định owner, thu hồi hoặc xoay key của bot, đánh giá quyền, giám sát các lần dùng sau sự kiện và cập nhật cơ chế cấp phát credential. Nếu có thể, chuyển sang workload identity với token ngắn hạn và scope giới hạn.
+Suppose a bot's API key is found in a public code repository. Disabling only the developer's account who created the bot fails to solve the problem: the bot is an **independent identity**. The organization must identify the owner, revoke or rotate the bot's key, review permissions, monitor post-incident usage, and upgrade credential issuance. Where feasible, move to workload identity with short-lived tokens and narrow scopes.
 
-## 13. Xử lý mất tín hiệu, cache và khả năng sẵn sàng
+## 13. Handling Signal Loss, Caching, and Availability
 
-Continuous authentication phụ thuộc nhiều nguồn; không thể yêu cầu mọi API call chờ toàn bộ HRIS, IdP, EDR và risk engine trả lời trực tiếp. Cần thiết kế:
+Continuous authentication depends on multiple sources; API calls cannot wait synchronously on HRIS, IdP, EDR, and risk engines every time. Design:
 
-1. **Phân loại quyền nhạy cảm:** thao tác thường, thao tác có dữ liệu nhạy cảm, và hành động đặc quyền.
-2. **Độ mới theo tín hiệu:** trạng thái Mover/Leaver thường cần phản ánh nhanh hơn metadata ít thay đổi.
-3. **TTL/cache/invalidation:** mỗi quyết định cache có phạm vi tài nguyên và thời hạn; có cơ chế xử lý sự kiện thu hồi.
-4. **Giới hạn tác động lỗi:** timeout, circuit breaker và dự phòng phù hợp; không mặc định allow khi nguồn chính sách lỗi.
-5. **Hành vi thiếu tín hiệu:** fail closed cho hành động nhạy cảm; chỉ dùng cache theo điều kiện đã được phê duyệt rõ ràng.
-6. **Bảo vệ luồng sự kiện:** xác thực nguồn, chống giả mạo và replay, xử lý idempotent, thứ tự/sự kiện trễ và đối soát khi mất event.
-7. **Quan sát lỗi:** ghi nhận hệ thống đích không áp dụng event, trạng thái tín hiệu cũ, số phiên chưa thu hồi và số request fail-closed.
+1. **Sensitivity classification:** routine operations, sensitive-data operations, and privileged actions.
+2. **Per-signal freshness:** Mover/Leaver state typically needs faster reflection than slowly changing metadata.
+3. **TTL/cache/invalidation:** each cached decision carries resource scope and lifetime; support revocation event handling.
+4. **Failure isolation:** timeouts, circuit breakers, and appropriate fallbacks; never default allow on policy source error.
+5. **Missing-signal behavior:** fail closed for sensitive actions; use cache only under explicitly approved conditions.
+6. **Protect event streams:** verify sources, prevent spoofing and replay, handle idempotency, ordering/late events, and reconcile missed events.
+7. **Failure observability:** track targets failing to apply events, stale signal states, unrevoked sessions, and fail-closed request counts.
 
-Ví dụ sự kiện Mover đến hai lần không được tạo hai grant mới. Nếu sự kiện “role cũ” đến sau sự kiện “role mới”, hệ thống phải có version hoặc mốc hiệu lực để tránh **khôi phục quyền đã thu hồi**. Khi nguồn sự kiện không sẵn sàng, reconciliation định kỳ vẫn phải phát hiện khác biệt desired–actual.
+For example, a Mover event delivered twice must not mint two grants. If an "old role" event arrives after a "new role" event, versioning or effective timestamps must prevent **re-granting revoked permissions**. When event streams go down, periodic reconciliation must still catch desired–actual mismatches.
 
-### Dòng thời gian minh họa
+### Illustrative Timeline
 
 ~~~text
-08:50  Access token CRM được phát hành, có hạn đến 10:50.
-09:00  HRIS phát Mover: nhân viên không còn vai trò Support.
-09:01  IdP cập nhật nhóm và gửi sự kiện thay đổi.
-09:02  Ứng dụng A nhận event, invalidate cache, từ chối quyền Support.
-09:03  Ứng dụng B mất kết nối đến luồng event.
-09:05  Người dùng dùng token cũ gọi API Support ở cả hai ứng dụng.
-09:05  A từ chối theo trạng thái mới; B có nguy cơ allow nếu chỉ dựa vào claim.
-09:07  Reconciliation phát hiện B chưa cập nhật, đánh dấu sự cố và áp dụng chặn phù hợp.
+08:50  CRM access token is issued, expiring at 10:50.
+09:00  HRIS emits Mover: employee no longer holds Support role.
+09:01  IdP updates groups and emits change event.
+09:02  App A receives event, invalidates cache, denies Support permissions.
+09:03  App B loses connection to the event stream.
+09:05  User calls Support APIs on both apps using the old token.
+09:05  A denies using current state; B risks allowing if relying solely on claims.
+09:07  Reconciliation discovers B has not updated, flags incident, applies appropriate block.
 ~~~
 
-Để đánh giá đúng, phải đo **thời điểm cuối cùng request còn được cho phép trái quyền hiện tại** và **thời điểm quyền không còn dùng được**, chứ không chỉ tính từ lúc IdP xác nhận cập nhật group.
+To measure accurately, track **the last time a request was still allowed against current permissions** and **when permissions became unusable**, rather than measuring only from when the IdP updated a group.
 
-## 14. An toàn và quyền riêng tư của tín hiệu liên tục
+## 14. Safety and Privacy of Continuous Signals
 
-Việc đánh giá rủi ro không phải giấy phép thu thập mọi dữ liệu cá nhân. Nguyên tắc phù hợp:
+Risk evaluation is not a license to collect all personal data. Appropriate principles:
 
-- **Data minimization:** chỉ lấy tín hiệu cần cho quyết định cụ thể; tránh dùng định vị chính xác nếu không thật sự cần.
-- **Purpose limitation:** dùng tín hiệu theo mục đích bảo mật đã được thông báo và kiểm soát; hạn chế tái sử dụng vào mục đích không liên quan.
-- **Không lưu bí mật vào log:** access/refresh token, mật khẩu, private key và dữ liệu nghiệp vụ nguyên văn không thuộc log quyết định.
-- **Giới hạn retention/quyền xem:** log chứa lịch sử truy cập phải có thời hạn lưu giữ và kiểm soát truy cập phù hợp.
-- **Giải thích quyết định:** lưu reason code, policy ID/version và nguồn tín hiệu theo mức cần thiết để điều tra false deny.
-- **Hạn chế MFA fatigue:** step-up theo rủi ro, kết hợp phương thức chống phishing, có quy trình khôi phục khi thiết bị/phương thức xác thực không còn dùng được.
-- **Tránh thiên lệch và tín hiệu yếu:** đánh giá chất lượng rủi ro, kể cả người làm việc từ xa, mạng di động và trường hợp thay thiết bị hợp lệ.
+- **Data minimization:** collect only signals needed for specific decisions; avoid precise geolocation unless genuinely necessary.
+- **Purpose limitation:** use signals for communicated and governed security purposes; restrict repurposing for unrelated ends.
+- **No secrets in logs:** access/refresh tokens, passwords, private keys, and raw business data do not belong in decision logs.
+- **Retention and viewing limits:** access-history logs require defined retention and access controls.
+- **Explainable decisions:** store reason codes, policy ID/version, and signal sources as needed to investigate false denies.
+- **Prevent MFA fatigue:** step-up by risk, pair with phishing-resistant methods, maintain recovery processes when devices/factors become unavailable.
+- **Avoid bias and weak signals:** evaluate risk signal quality, accounting for remote work, mobile networks, and legitimate device replacements.
 
-Một phiên bị hạn chế vì thiếu tín hiệu thiết bị nên có hướng khắc phục rõ ràng cho người dùng hợp lệ; đồng thời hệ thống vẫn thực thi quyền nghiệp vụ và yêu cầu bảo vệ dữ liệu.
+A session restricted due to missing device signals should offer a clear remediation path for legitimate users, while the system continues enforcing business permissions and data protection.
 
-## 15. Audit: chứng minh quyết định dựa trên bằng chứng nào
+## 15. Audit: Proving Which Evidence Drove Decisions
 
-Để kiểm chứng continuous authentication, sự kiện audit nên cho biết:
+To audit continuous authentication, audit events should show:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Timestamp, correlation ID | Liên kết request với phiên, event JML và điều tra |
-| Subject/workload ID | Ai hoặc tiến trình nào yêu cầu |
-| Application, resource, action, tenant scope | Tài nguyên và hành động đang xét |
-| Authentication context | Mức/tuổi xác thực hoặc tham chiếu ngữ cảnh đủ để chứng minh chính sách |
-| Identity/lifecycle state/version | Trạng thái quyền nào đã được sử dụng khi ra quyết định |
-| Risk/device signals | Tín hiệu nào ảnh hưởng đến kết quả; không cần lưu dữ liệu nhạy cảm nguyên văn |
-| Policy ID/version | Quy tắc nào được áp dụng |
-| Decision, reason code | Allow, deny, yêu cầu step-up hoặc thu hồi, kèm lý do |
-| Event/target confirmation | Hệ thống nào nhận và hoàn thành sự kiện thu hồi |
+| Timestamp, correlation ID | Links request to session, JML event, and investigation |
+| Subject/workload ID | Which user or process requested access |
+| Application, resource, action, tenant scope | Resource and action under evaluation |
+| Authentication context | Auth strength/age or context reference sufficient to prove policy compliance |
+| Identity/lifecycle state/version | Which permission state was used in the decision |
+| Risk/device signals | Which signals influenced the outcome; avoid logging raw sensitive details |
+| Policy ID/version | Which rule applied |
+| Decision, reason code | Allow, deny, step-up request, or revocation, with reason |
+| Event/target confirmation | Which systems received and completed revocation events |
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -458,124 +458,124 @@ Ví dụ:
 }
 ~~~
 
-Đây chỉ là một cấu trúc minh họa, không phải schema bắt buộc. **Không log token hoặc session identifier nguyên văn nếu chúng có thể bị lạm dụng.** Audit cần bảo đảm toàn vẹn, đồng bộ thời gian, quyền đọc/sửa và thời hạn lưu thích hợp. Dữ liệu “lifecycle_version” chỉ có giá trị nếu ứng dụng thật sự lấy từ nguồn tin cậy.
+This is merely an illustrative structure, not a mandatory schema. **Do not log tokens or raw session identifiers if they can be abused.** Audits need integrity protection, synchronized clocks, read/modify controls, and suitable retention. A `lifecycle_version` field is only valuable if the app actually obtains it from a trusted source.
 
-## 16. Kiểm thử và chỉ số vận hành
+## 16. Testing and Operational Metrics
 
-### Ma trận kiểm thử
+### Testing Matrix
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| C1 | Phiên còn hạn, user active, đúng quyền, thiết bị đạt yêu cầu | Cho phép action hợp lệ |
-| C2 | Analyst đọc hóa đơn đúng tenant, không yêu cầu mức xác thực mới | Allow, tránh MFA không cần thiết |
-| C3 | Cùng analyst yêu cầu duyệt thanh toán nhưng không có role approve | Deny; step-up không tạo role mới |
-| C4 | Approver đủ quyền nhưng phiên thiếu mức MFA hoặc quá tuổi quy định | Step-up hoặc deny theo policy |
-| C5 | Người dùng vừa Mover, token cũ còn role trước đây | Deny quyền cũ trong SLA thu hồi |
-| C6 | Người dùng Leaver, IdP đã disable nhưng app có local session | Session/đường truy cập bị chặn trong SLA đã đặt |
-| C7 | Token có audience của API A đem gọi API B | Deny |
-| C8 | Đúng role, sai tenant/owner của tài nguyên | Deny ở backend |
-| C9 | Thiết bị bị mất compliance giữa phiên | Reevaluate và giới hạn action nhạy cảm |
-| C10 | Risk engine không có dữ liệu bắt buộc | Không ngầm allow; phản ứng theo chính sách |
-| C11 | Event Mover trễ, duplicate hoặc sai thứ tự | Không tái cấp quyền cũ; có đối soát/lỗi quan sát được |
-| C12 | Một workload bị retire nhưng token còn hạn | Chặn truy cập khi trạng thái/thu hồi có hiệu lực |
-| C13 | Credential bot bị nghi lộ | Có thể revoke/rotate, audit, xác nhận API không tiếp tục allow |
-| C14 | PDP/IdP tạm mất kết nối | Fail closed với action nhạy cảm, tránh mở quyền ngoài ý muốn |
+| C1 | Session unexpired, active user, right permissions, compliant device | Permit legitimate action |
+| C2 | Analyst reads invoice in right tenant, no fresh auth level required | Allow, avoiding unnecessary MFA |
+| C3 | Same analyst requests payment approval without approve role | Deny; step-up does not create new roles |
+| C4 | Approver has rights yet session lacks MFA level or exceeds max auth age | Step-up or deny per policy |
+| C5 | User just Moved, old token still holds previous role | Deny old permission within revocation SLA |
+| C6 | Leaver user, IdP disabled yet app holds local session | Session/access path blocked within SLA |
+| C7 | Token with API A audience sent to API B | Deny |
+| C8 | Right role, wrong resource tenant/owner | Deny in backend |
+| C9 | Device loses compliance mid-session | Re-evaluate and restrict sensitive actions |
+| C10 | Risk engine lacks mandatory data | Do not silently allow; respond per policy |
+| C11 | Mover event delayed, duplicated, or out of order | Do not re-grant old permissions; observable reconciliation/error |
+| C12 | Workload retired yet token unexpired | Block access once status/revocation takes effect |
+| C13 | Bot credential suspected leaked | Can revoke/rotate, audit, confirm API no longer allows |
+| C14 | PDP/IdP temporarily loses connectivity | Fail closed on sensitive actions, avoid unintended access |
 
-**Kiểm thử C5/C6 phải gọi thử endpoint thực tế trong môi trường có ủy quyền**, bằng token/phiên được chuẩn bị cho kiểm thử; chỉ xem group ở IdP hoặc trạng thái SCIM “đã gửi” chưa chứng minh quyền đã mất hiệu lực tại API.
+**Testing C5/C6 must invoke real endpoints in an authorized environment**, using prepared test tokens/sessions; checking IdP groups or SCIM "sent" status alone does not prove permissions ceased working at the API.
 
-### Các chỉ số cần đo
+### Metrics to Measure
 
-| Chỉ số | Cách đo | Mục đích |
+| Metric | How to Measure | Purpose |
 |---|---|---|
-| **Revocation latency** | Từ thời điểm Mover/Leaver/revoke có hiệu lực đến khi quyền không còn sử dụng được ở API/ứng dụng đích | Đo khoảng hở do token, event và provisioning; theo dõi p95/p99 |
-| **Session-risk response time** | Từ alert rủi ro được xác nhận đến khi phiên/action bị hạn chế | Đo tốc độ phản ứng khi điều kiện thay đổi |
-| **Step-up success/failure/abandonment** | Tỷ lệ người dùng hoàn thành hoặc bỏ dở step-up theo loại hành động | Tìm vấn đề UX, lỗi tích hợp hoặc MFA fatigue |
-| **False deny/false challenge** | Các quyết định bị từ chối hoặc yêu cầu thêm một cách không phù hợp sau điều tra | Đánh giá chất lượng tín hiệu và chính sách |
-| **Stale-signal exposure** | Số request hoặc thời lượng mà policy dùng trạng thái vượt TTL đã quy định | Phát hiện cache, event lag và nguồn không đồng bộ |
-| **JML propagation lag** | Thời gian từ sự kiện nguồn đến các đích xác nhận nhận/applied | Khoanh vùng điểm nghẽn trong hệ thống |
-| **Policy coverage** | Tỷ lệ action/tài nguyên nhạy cảm có kiểm tra AuthZ + ngữ cảnh phù hợp | Tránh chỉ triển khai ở điểm đăng nhập |
-| **Orphaned sessions/credentials** | Số phiên, key và service account còn active sau khi chủ thể/owner không còn hợp lệ | Đánh giá quyền tồn dư |
+| **Revocation latency** | From Mover/Leaver/revoke effective time until rights are unusable at target APIs/apps | Measures gaps from tokens, events, and provisioning; track p95/p99 |
+| **Session-risk response time** | From confirmed risk alert until session/action is constrained | Measures response speed when conditions shift |
+| **Step-up success/failure/abandonment** | Rate at which users complete or abandon step-up by action type | Surfaces UX friction, integration bugs, or MFA fatigue |
+| **False deny/false challenge** | Denials or extra prompts confirmed erroneous after investigation | Evaluates signal and policy quality |
+| **Stale-signal exposure** | Count of requests or duration where policy used state past defined TTL | Detects caches, event lag, and out-of-sync sources |
+| **JML propagation lag** | Time from source event until targets confirm receipt/application | Pinpoints bottlenecks in the pipeline |
+| **Policy coverage** | Share of sensitive actions/resources enforcing AuthZ + appropriate context | Prevents enforcing only at login |
+| **Orphaned sessions/credentials** | Count of active sessions, keys, and service accounts after subject/owner invalidation | Evaluates residual access |
 
-Cần định nghĩa mốc đo rõ ràng, có người phụ trách và hành động khắc phục nếu vượt SLA. **Số lần MFA được kích hoạt** không phải thước đo trực tiếp chất lượng continuous authentication.
+Define clear measurement milestones, owners, and corrective actions when SLAs are breached. **MFA trigger counts** are not a direct measure of continuous authentication quality.
 
-## 17. Bài tập tình huống: một phiên có còn được tin cậy không?
+## 17. Scenario Exercise: Is a Session Still Trustworthy?
 
-### Bối cảnh
+### Context
 
-Công ty vận hành hệ thống CRM và Finance với IdP/SSO chung, SCIM để đồng bộ tài khoản. Nhân viên An đăng nhập lúc 08:00 bằng phương thức MFA đáp ứng chính sách thông thường. Diễn biến:
+A company operates CRM and Finance systems with a shared IdP/SSO and SCIM for account sync. Employee An signs in at 08:00 with an MFA method meeting routine policy. Timeline:
 
-1. **09:00:** An chuyển từ Support sang Finance theo HRIS; IdP cập nhật nhóm mới lúc 09:01.
-2. **09:05:** CRM chưa xử lý SCIM Mover, trong khi access token CRM cấp lúc 08:00 còn hạn đến 10:00.
-3. **09:10:** Thiết bị của An được đánh dấu **compliance = unknown** do mất kết nối MDM.
-4. **09:15:** An cố export 20.000 bản ghi khách hàng trong CRM bằng token cũ.
-5. **09:20:** An mở Finance và yêu cầu đọc một hóa đơn đúng tenant.
-6. **09:25:** An yêu cầu duyệt một khoản thanh toán mà chính An đã tạo trước đó.
-7. **09:30:** Risk engine ghi nhận một số request từ phiên CRM có hành vi bất thường; chưa có bằng chứng chắc chắn bị chiếm quyền.
+1. **09:00:** An transfers from Support to Finance per HRIS; IdP updates new groups at 09:01.
+2. **09:05:** CRM has not processed the SCIM Mover, while the CRM access token issued at 08:00 remains valid until 10:00.
+3. **09:10:** An's device is marked **compliance = unknown** due to MDM disconnect.
+4. **09:15:** An attempts to export 20,000 customer records in CRM with the old token.
+5. **09:20:** An opens Finance and requests to read an invoice in the matching tenant.
+6. **09:25:** An requests to approve a payment that An previously created.
+7. **09:30:** The risk engine records anomalous requests from the CRM session; no conclusive proof of hijack yet.
 
-### Yêu cầu
+### Questions
 
-- A. Với ba hành động lúc 09:15, 09:20 và 09:25, chọn allow/deny/step-up và giải thích dựa trên quyền, phiên, ngữ cảnh.
-- B. Nêu ít nhất ba nơi cần đồng bộ hoặc đánh giá lại để quyền Support cũ không tiếp tục dùng được.
-- C. Nếu SCIM/MDM có độ trễ, hệ thống nên xử lý thiếu tín hiệu ra sao để không mở quyền nhạy cảm?
-- D. Những dữ liệu kiểm toán nào giúp phân biệt Mover hợp lệ, độ trễ kỹ thuật và khả năng chiếm phiên?
-- E. Đề xuất hai chỉ số và một bộ kiểm thử để chứng minh việc cải tiến đã có hiệu lực.
+- A. For the three actions at 09:15, 09:20, and 09:25, choose allow/deny/step-up and explain based on permissions, session, and context.
+- B. List at least three places that must sync or re-evaluate so old Support rights cannot continue working.
+- C. If SCIM/MDM lags, how should the system handle missing signals to avoid opening sensitive access?
+- D. What audit data helps distinguish a legitimate Mover, technical lag, and possible session hijacking?
+- E. Propose two metrics and a test suite to prove improvements took effect.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**A. Quyết định theo action:**
+**A. Decisions by action:**
 
-- **09:15 export CRM:** **deny** vì quyền Support/export cũ phải được thu hồi theo Mover, dù token chưa hết hạn. Thiết bị unknown và hành động export lớn cũng cần kiểm tra theo policy nhưng không phải lý do duy nhất.
-- **09:20 đọc invoice:** có thể **allow** nếu role Finance đã được phê duyệt, hóa đơn đúng tenant và chính sách đọc cho phép phiên/thiết bị hiện tại. Nếu Finance yêu cầu thiết bị compliant cho dữ liệu này, phải **deny hoặc yêu cầu khắc phục**, không giả định unknown là compliant.
-- **09:25 duyệt payment do chính mình tạo:** **deny** theo SoD, bất kể MFA đủ hay không. Step-up không giải quyết xung đột người tạo/người duyệt.
+- **09:15 CRM export:** **deny** because old Support/export rights must be revoked on Mover, even though the token has not expired. Unknown device state and bulk export also require policy evaluation, though they are not the sole reason.
+- **09:20 read invoice:** may **allow** if the Finance role is approved, invoice matches the tenant, and read policy allows the current session/device. If Finance requires a compliant device for this data, **deny or require remediation**—never assume unknown means compliant.
+- **09:25 approve self-created payment:** **deny** per SoD, regardless of MFA strength. Step-up cannot resolve creator/approver conflicts.
 
-**B. Đường đồng bộ/đánh giá lại:** trạng thái nhóm/quyền hiện tại tại IdP và hệ thống IAM; quyền thực tế tại CRM qua SCIM/API; phiên/token CRM và điểm kiểm tra API; dữ liệu tenant/ownership ở backend; kiểm tra các quyền trực tiếp, local account hoặc key phụ nếu tồn tại.
+**B. Sync/re-evaluation paths:** current group/permission status in IdP and IAM; actual permissions in CRM via SCIM/API; CRM sessions/tokens and API checkpoints; backend tenant/ownership data; check direct grants, local accounts, or secondary keys if any exist.
 
-**C. Tín hiệu trễ:** ghi nhận nguồn và độ mới; dùng nguồn quyền hiện hành hoặc cơ chế chặn thích hợp cho export, theo dõi SCIM lỗi/lag; fail closed với hành động nhạy cảm nếu không xác minh được điều kiện bắt buộc. Không ngầm allow dựa vào token cũ hoặc device status unknown.
+**C. Delayed signals:** record source and freshness; use current entitlement sources or appropriate blocking mechanisms for export, monitor SCIM errors/lag; fail closed on sensitive actions if mandatory conditions cannot be verified. Never implicitly allow from stale tokens or unknown device status.
 
-**D. Audit:** sự kiện Mover và ngày hiệu lực, trạng thái user/role/version được dùng, SCIM command/ack/error, time của token/phiên, subject, resource/action, device status và timestamp, risk signal, policy decision/reason code, correlation ID. Không thu thập credential hoặc dữ liệu khách hàng nguyên văn vào log.
+**D. Audit:** Mover event and effective date, user/role/version state used, SCIM command/ack/error, token/session timestamps, subject, resource/action, device status and timestamp, risk signals, policy decision/reason code, correlation ID. Do not capture credentials or raw customer data in logs.
 
-**E. Đo/kiểm thử:** revocation latency p95 và tỷ lệ request dùng quyền cũ được chặn sau Mover; test token cũ tại CRM, kiểm tra quyền chéo tenant, test thiếu MDM, SCIM lỗi và request payment vi phạm SoD. Xác nhận kết quả **ở API thực**, không chỉ trên màn hình IAM.
+**E. Measurement/tests:** p95 revocation latency and rate of requests using old rights blocked after Mover; test old token at CRM, cross-tenant checks, missing MDM tests, SCIM error tests, and SoD-violating payment requests. Verify results **at real APIs**, not just IAM screens.
 
-## 18. Checklist triển khai và nguồn học thêm
+## 18. Implementation Checklist and Further Learning
 
 ### Checklist
 
-- [ ] Mô tả được sự khác nhau giữa AuthN, AuthZ, continuous authentication, access evaluation và step-up.
-- [ ] IdP/SSO phát hành bằng chứng với thời hạn, mức bảo đảm và ràng buộc phù hợp.
-- [ ] API xác minh issuer, audience, thời hạn và loại token; thực thi quyền theo action/resource/tenant.
-- [ ] Có tín hiệu đáng tin về trạng thái JML, thiết bị, phiên và rủi ro; biết độ mới/giới hạn của từng tín hiệu.
-- [ ] Có điều kiện rõ để đánh giá lại, step-up, hạn chế action và thu hồi phiên.
-- [ ] Quyền sau Mover/Leaver phản ánh ở những điểm truy cập quan trọng trong SLA.
-- [ ] Hiểu giới hạn JWT tự chứa, refresh token, cache, local session và SCIM bất đồng bộ.
-- [ ] Khi tín hiệu/policy không khả dụng, không mặc định mở quyền nhạy cảm.
-- [ ] Workload/service account có identity, owner, scope, lifecycle và credential riêng được quản lý.
-- [ ] Sự kiện thay đổi được xác minh nguồn, có version/idempotency và đối soát nếu mất hoặc đảo thứ tự.
-- [ ] Có audit cho trạng thái bằng chứng, policy decision, step-up và revocation mà không lộ credential.
-- [ ] Đo được độ trễ thu hồi, lỗi step-up, false deny và chênh lệch quyền hiện hành.
+- [ ] Can distinguish AuthN, AuthZ, continuous authentication, access evaluation, and step-up.
+- [ ] IdP/SSO issues credentials with appropriate lifetimes, assurance levels, and constraints.
+- [ ] APIs verify issuer, audience, expiration, and token type; enforce permissions by action/resource/tenant.
+- [ ] Trusted signals exist for JML state, device, session, and risk; freshness and limits of each signal are known.
+- [ ] Clear triggers exist to re-evaluate, step up, restrict actions, and revoke sessions.
+- [ ] Post-Mover/Leaver permission changes reflect at critical access points within SLA.
+- [ ] Understand limits of self-contained JWTs, refresh tokens, caches, local sessions, and async SCIM.
+- [ ] When signals/policies are unavailable, sensitive access is not permitted by default.
+- [ ] Workloads/service accounts have dedicated, managed identities, owners, scopes, lifecycles, and credentials.
+- [ ] Change events verify sources, use versioning/idempotency, and reconcile dropped or out-of-order events.
+- [ ] Audits capture evidence state, policy decisions, step-up, and revocations without exposing credentials.
+- [ ] Revocation lag, step-up errors, false denies, and current-entitlement drift are measured.
 
-### Thuật ngữ cần nhớ
+### Terms to Remember
 
-| Thuật ngữ | Giải thích |
+| Term | Explanation |
 |---|---|
-| **Continuous authentication** | Duy trì/đánh giá lại mức tin cậy của danh tính và phiên theo thời gian, rủi ro và hành động |
-| **Adaptive/risk-based authentication** | Điều chỉnh yêu cầu xác thực theo tín hiệu rủi ro phù hợp |
-| **Step-up** | Yêu cầu xác thực mạnh hơn hoặc mới hơn cho thao tác cụ thể |
-| **Continuous Access Evaluation (CAE)** | Đánh giá lại truy cập khi trạng thái và tín hiệu thay đổi; khả năng tùy nền tảng |
-| **AuthN / AuthZ** | Xác thực chủ thể / phân quyền hành động trên tài nguyên |
-| **IdP / SSO / SCIM** | Nguồn xác thực tập trung / đăng nhập liên kết / đồng bộ vòng đời user/group |
-| **RBAC / ABAC** | Quyền theo vai trò / quyền theo thuộc tính và ngữ cảnh |
-| **PEP / PDP** | Thành phần thực thi / ra quyết định theo chính sách |
-| **Reauthentication** | Thực hiện lại bước chứng minh danh tính trong phiên hoặc sau sự kiện |
-| **Revocation latency** | Độ trễ đến lúc quyền/phiên đã bị thu hồi không còn dùng được ở điểm truy cập |
-| **Session/token freshness** | Độ mới của bằng chứng phiên/token so với yêu cầu bảo đảm của hành động |
+| **Continuous authentication** | Maintaining/re-evaluating identity and session trust over time, risk, and actions |
+| **Adaptive/risk-based authentication** | Adjusting authentication requirements based on appropriate risk signals |
+| **Step-up** | Requiring stronger or fresher authentication for a specific operation |
+| **Continuous Access Evaluation (CAE)** | Re-evaluating access as state and signals change; capability varies by platform |
+| **AuthN / AuthZ** | Subject authentication / authorizing actions on resources |
+| **IdP / SSO / SCIM** | Centralized auth source / federated sign-in / user-group lifecycle synchronization |
+| **RBAC / ABAC** | Role-based permissions / attribute- and context-based permissions |
+| **PEP / PDP** | Policy enforcement / policy decision component |
+| **Reauthentication** | Repeating identity proof during a session or after an event |
+| **Revocation latency** | Delay until revoked permissions/sessions become unusable at access points |
+| **Session/token freshness** | Freshness of session/token proof relative to an action's assurance requirements |
 
-### Tài liệu tham khảo để học sâu
+### References for Deeper Study
 
-- **NIST SP 800-207 — Zero Trust Architecture:** ra quyết định truy cập theo chính sách, tín hiệu ngữ cảnh và sự thay đổi của mức tin cậy.
-- **NIST SP 800-63 — Digital Identity Guidelines:** khái niệm về bằng chứng danh tính, xác thực, quản lý phiên và thời điểm xác thực lại.
-- **OpenID Connect Core:** các thành phần xác thực liên kết, ID token và thông tin về phương thức/thời điểm xác thực.
-- **OAuth 2.0 và hướng dẫn bảo mật liên quan:** access token, resource server, sender constraint và thực hành quản lý phiên phù hợp.
-- **RFC 7643/RFC 7644 — SCIM:** mô hình dữ liệu và giao thức đồng bộ user/group qua vòng đời.
-- **NIST SP 800-207A (nếu nghiên cứu ứng dụng cloud-native) và OWASP API Security Top 10:** định hướng thực thi chính sách và giảm lỗi authorization tại API.
+- **NIST SP 800-207 — Zero Trust Architecture:** making access decisions based on policies, contextual signals, and shifting trust levels.
+- **NIST SP 800-63 — Digital Identity Guidelines:** concepts of identity proofing, authentication, session management, and reauthentication timing.
+- **OpenID Connect Core:** federated authentication components, ID tokens, and claims regarding authentication method/time.
+- **OAuth 2.0 and related security guidance:** access tokens, resource servers, sender constraints, and sound session management practices.
+- **RFC 7643/RFC 7644 — SCIM:** data model and protocol for user/group sync across the lifecycle.
+- **NIST SP 800-207A (for cloud-native applications) and OWASP API Security Top 10:** guidance on policy enforcement and reducing API authorization flaws.
 
-**Điểm cần ghi nhớ:** Continuous authentication giúp hệ thống không mặc định tin rằng **một lần xác thực đúng sẽ mãi đúng cho mọi hành động**. Khi vai trò, trạng thái phiên, thiết bị hoặc rủi ro đổi, chính sách phải có khả năng đánh giá lại và phản ứng tương xứng. Trong vòng đời IAM, giá trị thực tế của cơ chế này được thể hiện ở **truy cập còn đúng quyền sau Joiner, giảm quyền đúng lúc sau Mover và chặn được mọi đường truy cập cần thu hồi sau Leaver**.
+**Key takeaway:** Continuous authentication prevents a system from assuming **one valid authentication remains valid forever for every action**. When roles, session status, devices, or risks change, policy must be able to re-evaluate and respond proportionately. Within the IAM lifecycle, its practical value shows up as **accurate access after Joiner, timely privilege reduction after Mover, and complete blocking of revoked paths after Leaver**.

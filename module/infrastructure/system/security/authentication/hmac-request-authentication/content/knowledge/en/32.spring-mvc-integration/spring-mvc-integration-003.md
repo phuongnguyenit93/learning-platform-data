@@ -1,73 +1,73 @@
-# HttpServletRequest trong Spring MVC: đọc chính xác HTTP request để xác thực HMAC
+# HttpServletRequest in Spring MVC: Reading HTTP Requests Accurately for HMAC Authentication
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` hướng dẫn thiết kế xác thực HTTP request bằng HMAC sử dụng shared secret. Client ký **canonical request** chứa những thành phần đã được thỏa thuận, chẳng hạn HTTP method, URI, header và/hoặc body; server phải dựng lại đúng nội dung đó để xác minh chữ ký. Cơ chế còn phải chống replay bằng timestamp/nonce, hỗ trợ key rotation, hoạt động đúng qua proxy/gateway và tách riêng xác thực khỏi phân quyền.
+Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` guides the design of HTTP request authentication using HMAC with a shared secret. The client signs a **canonical request** containing agreed-upon components such as HTTP method, URI, headers, and/or body; the server must reconstruct that exact content to verify the signature. The mechanism must also prevent replay via timestamp/nonce, support key rotation, operate properly behind proxies/gateways, and separate authentication from authorization.
 
-Trong ứng dụng Java sử dụng **Spring MVC**, đối tượng `HttpServletRequest` là cửa ngõ để filter HMAC đọc dữ liệu HTTP mà servlet container đã chuyển vào ứng dụng. Hiểu sai đối tượng này có thể gây hai kiểu lỗi: **chữ ký hợp lệ bị từ chối** vì client và server canonicalize khác nhau, hoặc **request nguy hiểm được chấp nhận** do những thành phần của request mà ứng dụng xử lý không được xác minh nhất quán.
+In Java applications using **Spring MVC**, `HttpServletRequest` is the entry point for an HMAC filter to read the HTTP data passed into the application by the servlet container. Misunderstanding this object causes two classes of bugs: **valid signatures being rejected** because client and server canonicalize differently, or **dangerous requests being accepted** because request components processed by the application are not verified consistently.
 
-Bài thuộc chương **Spring MVC integration** và đi sâu vào một chủ đề: **`HttpServletRequest`**. Sau bài học, người học có thể:
+This lesson belongs to the **Spring MVC integration** chapter and dives deep into one topic: **`HttpServletRequest`**. After this lesson, learners will be able to:
 
-- Xác định thời điểm custom authentication filter tiếp cận `HttpServletRequest` trong chuỗi xử lý Spring Security → Spring MVC.
-- Đọc method, request URI, query string, header và body chính xác theo hợp đồng ký.
-- Nhận diện giới hạn của servlet API: dữ liệu nhìn thấy có thể đã được proxy, container hoặc filter trước đó biến đổi.
-- Tránh làm mất body trước khi `@RequestBody` hoặc controller sử dụng; chọn giải pháp buffering có giới hạn.
-- Chuyển kết quả xác thực HMAC thành `Authentication` mà không đánh đồng với việc cấp quyền.
-- Thiết kế kiểm thử cho encoding, duplicate header, replay, body, gateway rewrite và ranh giới bảo mật.
+- Identify when a custom authentication filter accesses `HttpServletRequest` in the Spring Security → Spring MVC pipeline.
+- Read method, request URI, query string, headers, and body accurately according to the signing contract.
+- Recognize Servlet API limitations: observed values may have been transformed by proxies, the container, or earlier filters.
+- Avoid consuming the body before `@RequestBody` or the controller uses it; choose a bounded buffering approach.
+- Turn HMAC verification results into an `Authentication` without conflating authentication with authorization.
+- Design tests for encoding, duplicate headers, replay, body handling, gateway rewrites, and security boundaries.
 
-> Ví dụ áp dụng cho Servlet stack với Jakarta Servlet (`jakarta.servlet.*`), Spring Boot 3.x và Spring Security 6.x. Trên Spring WebFlux, request được biểu diễn bằng API khác và có mô hình body/stream khác; không áp dụng nguyên xi code Servlet.
+> Examples apply to the Servlet stack with Jakarta Servlet (`jakarta.servlet.*`), Spring Boot 3.x, and Spring Security 6.x. On Spring WebFlux, requests use a different API and body/stream model; do not copy Servlet code verbatim.
 
-## 2. HttpServletRequest nằm ở đâu trong luồng Spring MVC?
+## 2. Where Does HttpServletRequest Sit in the Spring MVC Flow?
 
-`HttpServletRequest` là interface của Jakarta Servlet đại diện request hiện tại sau khi nó đi vào web container. Spring MVC không tự tạo một request HTTP mới cho controller; `DispatcherServlet` nhận request đã được truyền qua chuỗi servlet filter, ánh xạ endpoint và giải quyết các tham số controller.
+`HttpServletRequest` is a Jakarta Servlet interface representing the current request after it enters the web container. Spring MVC does not create a brand-new HTTP request for the controller; `DispatcherServlet` receives the request passed through the servlet filter chain, maps the endpoint, and resolves controller parameters.
 
 ```mermaid
 flowchart TD
-    A["Client: HTTP request + HMAC headers"] --> B["Reverse proxy / gateway nếu có"]
-    B --> C["Servlet container tạo HttpServletRequest"]
-    C --> D["Các servlet filter; Spring Security FilterChainProxy"]
-    D --> E["Custom HMAC filter đọc method / URI / header / body"]
-    E --> F{"Xác minh chữ ký, timestamp, nonce, key?"}
-    F -- "Thất bại" --> G["401 Unauthorized"]
-    F -- "Thành công" --> H["Đặt Authentication vào SecurityContext"]
-    H --> I{"Authorization cho route/tài nguyên?"}
-    I -- "Thiếu quyền" --> J["403 Forbidden"]
-    I -- "Đủ quyền" --> K["DispatcherServlet"]
+    A["Client: HTTP request + HMAC headers"] --> B["Reverse proxy / gateway if present"]
+    B --> C["Servlet container creates HttpServletRequest"]
+    C --> D["Servlet filters; Spring Security FilterChainProxy"]
+    D --> E["Custom HMAC filter reads method / URI / headers / body"]
+    E --> F{"Verify signature, timestamp, nonce, key?"}
+    F -- "Failed" --> G["401 Unauthorized"]
+    F -- "Succeeded" --> H["Store Authentication in SecurityContext"]
+    H --> I{"Authorization for route/resource?"}
+    I -- "Missing permission" --> J["403 Forbidden"]
+    I -- "Authorized" --> K["DispatcherServlet"]
     K --> L["HandlerMapping → argument resolvers → Controller"]
 ```
 
-Một số hệ quả thực tế:
+Practical implications:
 
-1. Custom filter thường chạy **trước controller và trước `@RequestBody`**. Nếu filter đọc body từ `getInputStream()`, controller có thể không còn byte nào để đọc.
-2. `HttpServletRequest` là cùng request logic có thể được **bọc qua `HttpServletRequestWrapper`** bởi các filter; đối tượng được truyền tới controller có thể là một wrapper.
-3. Spring Security dùng request để chọn `SecurityFilterChain`, xét `RequestMatcher` và đặt `SecurityContext`. `HttpServletRequest` tự nó không xác minh HMAC.
-4. Filter/ngăn xếp phía trước có thể xử lý URI, header, request encoding và request body. Verifier cần hiểu rõ mình đang ký/xác minh **representation nào**.
+1. Custom filters normally run **before the controller and before `@RequestBody`**. If a filter reads the body from `getInputStream()`, the controller may have zero bytes left to read.
+2. `HttpServletRequest` is the same logical request and may be **wrapped via `HttpServletRequestWrapper`** by filters; the object passed to the controller may be a wrapper.
+3. Spring Security uses the request to select a `SecurityFilterChain`, evaluate `RequestMatcher`, and set `SecurityContext`. `HttpServletRequest` itself does not verify HMAC.
+4. Upstream filters/stacks may process the URI, headers, request encoding, and request body. The verifier must know clearly **which representation** it is signing and verifying.
 
-## 3. Các phương thức quan trọng của HttpServletRequest
+## 3. Key Methods of HttpServletRequest
 
-| API | Dữ liệu thu được | Lưu ý cho HMAC |
+| API | Data obtained | Notes for HMAC |
 | --- | --- | --- |
-| `getMethod()` | Method HTTP như `GET`, `POST` | Phải nằm trong hợp đồng ký; method khác là thông điệp khác |
-| `getRequestURI()` | Phần request URI chỉ chứa path, không có query string | Không giống URL đầy đủ; có thể chứa phần path đã mã hóa tùy container |
-| `getQueryString()` | Chuỗi query như xuất hiện với servlet request, hoặc `null` | Không tự sắp xếp hoặc decode nếu hợp đồng chưa quy định |
-| `getContextPath()` | Prefix context của ứng dụng, có thể là chuỗi rỗng | Cần nhất quán khi ký external path và đường dẫn nội bộ |
-| `getServletPath()` | Phần path dùng để ánh xạ servlet | Dễ nhầm với `getRequestURI()` khi ứng dụng có servlet mapping |
-| `getPathInfo()` | Path bổ sung sau servlet path, có thể `null` | Không mặc nhiên bằng path của endpoint controller |
-| `getHeader(name)` | Một giá trị header hoặc `null` | Không đủ nếu có nhiều header trùng tên |
-| `getHeaders(name)` | Tất cả giá trị mà servlet API cung cấp cho tên header | Cần quy tắc rõ khi header bị lặp/gộp |
-| `getHeaderNames()` | Danh sách tên header có thể truy xuất | Chuẩn hóa tên theo hợp đồng, không dựa vào thứ tự ban đầu |
-| `getInputStream()` | Byte stream request body | Thường chỉ đọc được một lần nếu không dùng wrapper phù hợp |
-| `getReader()` | Character reader cho body | Việc chuyển byte thành ký tự phụ thuộc encoding; không thích hợp để hash raw body |
-| `getContentType()` | Media type, có thể kèm charset | Nếu được ký, cần quy tắc chuẩn hóa rõ |
-| `getContentLengthLong()` | Content length hoặc giá trị âm nếu không biết | Không chứng minh body thực sự có đúng số byte |
-| `getParameter*()` | Tham số query hoặc form đã parse | Mất nhiều thông tin wire representation; không nên dùng làm nguồn canonical raw URI/body |
-| `getAttribute()/setAttribute()` | Dữ liệu nội bộ gắn với request | Phù hợp lưu metadata trung gian, không phải header do client ký |
-| `getRemoteAddr()` | Địa chỉ peer kết nối đến container | Qua proxy thường là IP proxy; không thay thế client authentication |
-| `getRequestURL()` | URL được container tái tạo từ request | Có thể chịu ảnh hưởng proxy/forwarded handling; không phải byte URL nguyên gốc |
+| `getMethod()` | HTTP method such as `GET`, `POST` | Must be in the signing contract; a different method is a different message |
+| `getRequestURI()` | Path portion of the request URI without query string | Not the full URL; may contain encoded path segments depending on container |
+| `getQueryString()` | Query string as seen by the servlet request, or `null` | Do not auto-sort or decode unless specified by the contract |
+| `getContextPath()` | Application context prefix, may be empty string | Must stay consistent when signing external paths vs. internal routes |
+| `getServletPath()` | Path portion used for servlet mapping | Easily confused with `getRequestURI()` when servlet mappings exist |
+| `getPathInfo()` | Extra path after servlet path, may be `null` | Not automatically equal to the controller endpoint path |
+| `getHeader(name)` | A single header value or `null` | Insufficient when multiple headers share the same name |
+| `getHeaders(name)` | All values provided by the servlet API for the header name | Requires clear rules when headers are repeated/coalesced |
+| `getHeaderNames()` | Enumeration of accessible header names | Normalize names per contract; do not rely on initial ordering |
+| `getInputStream()` | Request body byte stream | Usually single-read unless an appropriate wrapper is used |
+| `getReader()` | Character reader for the body | Byte-to-character conversion depends on encoding; unsuitable for hashing raw body |
+| `getContentType()` | Media type, possibly with charset | If signed, needs clear normalization rules |
+| `getContentLengthLong()` | Content length or negative if unknown | Does not prove the body actually contains that many bytes |
+| `getParameter*()` | Parsed query or form parameters | Loses wire representation details; avoid as source for canonical raw URI/body |
+| `getAttribute()/setAttribute()` | Internal data attached to the request | Suitable for intermediate metadata, not client-signed headers |
+| `getRemoteAddr()` | Address of peer connected to container | Behind a proxy this is usually the proxy IP; does not replace client authentication |
+| `getRequestURL()` | URL reconstructed by the container from the request | Affected by proxy/forwarded handling; not the original wire URL bytes |
 
-### 3.1. Ví dụ quan sát method, path và query
+### 3.1. Example observing method, path, and query
 
-Client gửi:
+Client sends:
 
 ```http
 POST /shop/internal/orders?currency=VND&mode=fast HTTP/1.1
@@ -81,39 +81,39 @@ X-Signature: <base64-hmac>
 {"orderId":"O-1001","amount":125000}
 ```
 
-Giả sử ứng dụng có context path `/shop` và `DispatcherServlet` được map ở `/`; những giá trị thường quan sát được là:
+Assuming the application has context path `/shop` and `DispatcherServlet` is mapped at `/`, typical observed values are:
 
 ```java
 request.getMethod();       // "POST"
 request.getRequestURI();   // "/shop/internal/orders"
 request.getContextPath();  // "/shop"
-request.getServletPath();  // Phụ thuộc cách servlet được map
+request.getServletPath();  // Depends on how the servlet is mapped
 request.getQueryString();  // "currency=VND&mode=fast"
 ```
 
-Không tự ghép `getServletPath() + getPathInfo()` rồi coi đó là `getRequestURI()` ở mọi deployment. Với context path, servlet mapping và forwarding khác nhau, các giá trị có thể không trùng nhau. Hãy xác định **canonical path** theo hợp đồng: ký public path client nhìn thấy, internal path gateway chuyển đến, hay một URI chuẩn đã được xác định và bảo vệ ở ranh giới tin cậy.
+Do not assume `getServletPath() + getPathInfo()` equals `getRequestURI()` across all deployments. Across different context paths, servlet mappings, and forwardings, values can diverge. Define the **canonical path** by contract: sign the public path seen by the client, the internal path forwarded by the gateway, or a canonical URI defined and protected at a trust boundary.
 
-### 3.2. Vì sao getParameter() có thể làm sai chữ ký?
+### 3.2. Why can `getParameter()` break signature verification?
 
-Hai chuỗi query dưới đây có thể được giải mã thành các cặp key/value tương tự nhưng khác nhau ở mức byte:
+The two query strings below decode to similar key/value pairs yet differ at the byte level:
 
 ```text
 name=red%20fox&flag=1
 flag=1&name=red+fox
 ```
 
-`getParameter("name")` có thể trả về cùng một giá trị ở cả hai request, trong khi raw query, thứ tự cặp tham số và cách encode khác nhau. Với HMAC, phải quy định rõ:
+`getParameter("name")` may return the same value for both requests, while the raw query, parameter order, and encoding differ. For HMAC, explicitly define:
 
-- Có sắp xếp key và value không? Xử lý key trùng như thế nào?
-- Chuẩn hóa percent encoding, dấu `+`, ký tự Unicode, tham số rỗng và khoảng trắng ra sao?
-- Method, path, query, header và body được nối bằng byte separator nào?
-- Nếu loại bỏ một thành phần khi ký, có bảo đảm thành phần đó không ảnh hưởng đến hành động hoặc quyền hạn hay không?
+- Are keys and values sorted? How are duplicate keys handled?
+- How are percent-encoding, `+` signs, Unicode characters, empty parameters, and whitespace normalized?
+- Which byte separator joins method, path, query, headers, and body?
+- If a component is excluded from signing, is it guaranteed not to affect actions or permissions?
 
-Một hợp đồng dễ kiểm thử là canonicalize theo quy tắc độc lập với thư viện parse query, rồi tạo **test vector** có input và expected canonical string/bytes. Không lấy `Map<String,String[]>` từ `getParameterMap()` làm bằng chứng đủ để tái tạo request gốc.
+An easily testable contract canonicalizes using rules independent of query-parsing libraries, and publishes **test vectors** with inputs and expected canonical strings/bytes. Never use `Map<String,String[]>` from `getParameterMap()` as sufficient evidence to reconstruct the original request.
 
-## 4. Header: tên không phân biệt hoa thường, giá trị phải được định nghĩa rõ
+## 4. Headers: Case-Insensitive Names, Well-Defined Values
 
-Theo HTTP, **tên header không phân biệt chữ hoa/chữ thường**. Trong Servlet API:
+In HTTP, **header names are case-insensitive**. In the Servlet API:
 
 ```java
 String clientId = request.getHeader("X-Client-Id");
@@ -122,11 +122,11 @@ String nonce = request.getHeader("X-Request-Nonce");
 String signature = request.getHeader("X-Signature");
 ```
 
-Đọc được header không có nghĩa header đáng tin. Kẻ tấn công cũng có thể gửi `X-Client-Id: admin`. Client ID chỉ dùng để **tìm key candidate** và các thông tin liên quan; danh tính chỉ được xác nhận sau khi HMAC khớp và key được cấp phép cho client đó.
+Reading a header does not mean the header is trustworthy. An attacker can also send `X-Client-Id: admin`. The client ID is only used to **look up a key candidate** and related metadata; identity is confirmed only after the HMAC matches and the key is authorized for that client.
 
-### 4.1. Duplicate header và header bị gộp
+### 4.1. Duplicate headers and coalesced headers
 
-`getHeader("X-Client-Id")` chỉ lấy một giá trị. Một request chứa hai giá trị của header định danh có thể bị các proxy/container diễn giải khác nhau.
+`getHeader("X-Client-Id")` retrieves only one value. A request containing two values for an identity header may be interpreted differently by different proxies/containers.
 
 ```java
 import java.util.Collections;
@@ -154,13 +154,13 @@ static String singleRequiredHeader(
 }
 ```
 
-Đây là kiểm tra độ duy nhất ở **mức giá trị mà Servlet API nhìn thấy**. Nếu một proxy đã tự gộp nhiều header thành một chuỗi, servlet có thể không còn biết giá trị ban đầu là trùng lặp. Vì vậy gateway và application phải có **chính sách nhất quán**: từ chối/gộp header ra sao, header HMAC nào bắt buộc đơn trị và có thể xuất hiện dưới dạng list hay không.
+This checks uniqueness at **the value level seen by the Servlet API**. If a proxy has already coalesced multiple headers into a single string, the servlet may no longer know the original values were duplicated. Therefore, the gateway and application must share a **consistent policy**: how headers are rejected/coalesced, which HMAC headers must be single-valued, and whether list syntax is allowed.
 
-Đừng tự ý gọi `trim()` với mọi header rồi cho rằng đã chuẩn hóa an toàn. Chỉ thực hiện những phép biến đổi được hợp đồng canonicalization định nghĩa. Đặc biệt, dấu cách trong một giá trị có thể có ý nghĩa, và thay đổi header sau khi ký sẽ làm verifier tính ra byte khác.
+Do not blindly call `trim()` on every header and assume safe normalization. Perform only transformations defined by the canonicalization contract. In particular, spaces inside a value can be significant, and altering headers after signing causes the verifier to compute different bytes.
 
-### 4.2. Signed headers và các trường bắt buộc
+### 4.2. Signed headers and required fields
 
-Một hợp đồng có thể yêu cầu chữ ký bảo vệ:
+A contract might require the signature to cover:
 
 ```text
 x-client-id
@@ -170,46 +170,46 @@ content-type
 x-content-sha256
 ```
 
-Danh sách này **chỉ là ví dụ**: thực tế phải định nghĩa chính xác field nào nằm trong canonical request và thứ tự xuất hiện. Nên đưa timestamp/nonce vào thông điệp ký để kẻ tấn công không thể sửa metadata chống replay mà vẫn giữ nguyên chữ ký.
+This list is **only an example**: in practice, define the exact fields included in the canonical request and their ordering. Timestamp and nonce should be included in the signed message so attackers cannot modify anti-replay metadata while preserving the signature.
 
-Nếu response/chức năng phụ thuộc vào `Host`, tenant header hoặc target resource, thiết kế phải ràng buộc những thành phần đó bằng chữ ký, kiểm tra quyền server-side hoặc chính sách mạng đáng tin. Ngược lại, việc ký các header dễ bị gateway sửa (ví dụ header hop-by-hop) mà không có hợp đồng rõ ràng sẽ gây lỗi vận hành.
+If responses or functionality depend on `Host`, a tenant header, or a target resource, the design must bind those components via the signature, server-side authorization checks, or trusted network policies. Conversely, signing headers likely to be altered by gateways (such as hop-by-hop headers) without a clear contract causes operational failures.
 
-## 5. Đọc body: điểm tích hợp dễ sai nhất
+## 5. Reading the Body: The Most Error-Prone Integration Point
 
-### 5.1. InputStream thường không tự tua lại
+### 5.1. `InputStream` typically does not rewind
 
-`HttpServletRequest.getInputStream()` cho phép đọc byte body mà container cung cấp. Sau khi filter đã đọc hết stream, việc controller gọi `@RequestBody` có thể nhận body rỗng:
+`HttpServletRequest.getInputStream()` reads the body bytes supplied by the container. Once a filter reads the stream to the end, a controller calling `@RequestBody` may receive an empty body:
 
 ```java
-// Không đủ nếu downstream cần đọc body lần nữa.
+// Insufficient if downstream needs to read the body again.
 byte[] raw = request.getInputStream().readAllBytes();
 verifyHmac(raw);
 filterChain.doFilter(request, response);
-// Controller có thể không còn body để parse JSON.
+// The controller may have no body left for JSON parsing.
 ```
 
-`getReader()` cũng không giải quyết được vấn đề. Reader chuyển raw bytes thành ký tự theo encoding, có thể làm thay đổi representation của payload. Khi ký **raw body digest**, phải tính SHA-256 trên byte phù hợp với hợp đồng, không reserialize đối tượng JSON:
+`getReader()` does not solve this either. A Reader converts raw bytes into characters according to an encoding, potentially altering the payload representation. When signing a **raw body digest**, SHA-256 must be computed over bytes matching the contract—not by re-serializing a JSON object:
 
 ```text
 {"x":1,"y":2}
 {"y":2, "x":1}
 ```
 
-Hai JSON object có thể biểu diễn dữ liệu tương đương ở cấp nghiệp vụ nhưng mang byte khác nhau. Chúng sẽ có digest khác nếu ký raw body. Chỉ dùng canonical JSON nếu client và server có đặc tả canonical JSON thống nhất; nếu không, ký raw byte body là lựa chọn dễ giải thích hơn.
+Two JSON objects can represent equivalent business data while having different bytes. They will yield different digests when signing the raw body. Use canonical JSON only if client and server share an agreed canonical JSON specification; otherwise, signing raw body bytes is easier to reason about.
 
-### 5.2. ContentCachingRequestWrapper có giới hạn gì?
+### 5.2. What are the limitations of `ContentCachingRequestWrapper`?
 
-Spring cung cấp `ContentCachingRequestWrapper` để **cache bytes khi body được đọc** và truy xuất bằng `getContentAsByteArray()`. Tuy nhiên:
+Spring provides `ContentCachingRequestWrapper` to **cache bytes as the body is read** and retrieve them with `getContentAsByteArray()`. However:
 
-- Wrapper **không tự đọc trước body**; nếu chưa có thành phần nào đọc, cache có thể còn rỗng.
-- Nó **không tự biến request body đã đọc hết thành stream đọc lại được** cho controller.
-- Cache limit chỉ giới hạn số byte *lưu cache*, không mặc nhiên giới hạn tổng byte đã đi qua mạng hoặc bảo đảm toàn bộ nội dung được giữ.
+- The wrapper **does not eagerly read the body**; if nothing has read it yet, the cache may be empty.
+- It **does not automatically turn an exhausted request body into a re-readable stream** for the controller.
+- The cache limit only caps the number of bytes *cached*; it does not inherently bound total network bytes transferred or guarantee the entire payload is retained.
 
-Vì thế, không triển khai filter HMAC bằng cách đọc sạch `ContentCachingRequestWrapper.getInputStream()` rồi kỳ vọng `@RequestBody` có thể đọc lại nguyên body chỉ vì có cache. Muốn verifier và Spring MVC dùng cùng bytes, cần thiết kế một **repeatable request wrapper** hoặc cơ chế buffering/body replay có giới hạn và được kiểm thử.
+Therefore, do not implement an HMAC filter by draining `ContentCachingRequestWrapper.getInputStream()` and expecting `@RequestBody` to re-read the body simply because caching is enabled. For both the verifier and Spring MVC to read the same bytes, build a **repeatable request wrapper** or a bounded, tested body buffering/replay mechanism.
 
-### 5.3. Ví dụ wrapper đơn giản cho JSON đồng bộ
+### 5.3. Simple wrapper example for synchronous JSON
 
-Đoạn code dưới đây minh họa việc đã có `byte[]` body và cần cung cấp lại cho Spring MVC. Nó dùng cho **request đồng bộ, JSON nhỏ**; ứng dụng có multipart, form binding, Servlet async hoặc streaming phải sử dụng giải pháp chuyên biệt thích hợp.
+The snippet below illustrates already having a `byte[]` body and needing to expose it again to Spring MVC. It is meant for **synchronous requests with small JSON payloads**; applications using multipart, form binding, Servlet async, or streaming must use specialized solutions.
 
 ```java
 import jakarta.servlet.ReadListener;
@@ -287,16 +287,16 @@ public final class RepeatableJsonBodyRequest
 }
 ```
 
-Vì mỗi lần gọi `getInputStream()` tạo một `ByteArrayInputStream` mới, verifier có thể xử lý `bodyBytes()` còn controller JSON có thể đọc nội dung từ wrapper. Việc sao chép body tránh thành phần khác sửa trực tiếp mảng dữ liệu đã dùng để kiểm chữ ký.
+Because each call to `getInputStream()` creates a fresh `ByteArrayInputStream`, the verifier can inspect `bodyBytes()` while the JSON controller reads the content from the wrapper. Cloning the body prevents other components from mutating the array used for signature verification.
 
-**Giới hạn rõ ràng của ví dụ:** `setReadListener(...)` chưa hỗ trợ nonblocking I/O; `getParameter*()` cho `application/x-www-form-urlencoded` có thể phụ thuộc quá trình parse request gốc; multipart/streaming không nên bị nạp toàn bộ vào RAM. Cần test riêng các trường hợp đó thay vì tái sử dụng wrapper mẫu.
+**Explicit limitations of the example:** `setReadListener(...)` does not support nonblocking I/O; `getParameter*()` for `application/x-www-form-urlencoded` may depend on original request parsing; multipart/streaming payloads should not be loaded entirely into RAM. Test those cases separately rather than reusing this sample wrapper.
 
-### 5.4. Giới hạn kích thước trước khi buffer
+### 5.4. Bounding size before buffering
 
-Không nên dùng `readAllBytes()` vô điều kiện cho request từ mạng. Hãy giới hạn byte đọc và từ chối request vượt ngân sách trước khi tạo mảng lớn:
+Do not call `readAllBytes()` unconditionally on network requests. Bound the bytes read and reject requests exceeding the budget before allocating large arrays:
 
 ```java
-final int maxBodyBytes = 1024 * 1024; // Ví dụ: 1 MiB cho JSON
+final int maxBodyBytes = 1024 * 1024; // Example: 1 MiB for JSON
 byte[] rawBody =
     request.getInputStream().readNBytes(maxBodyBytes + 1);
 
@@ -313,18 +313,18 @@ HttpServletRequest repeatable =
 filterChain.doFilter(repeatable, response);
 ```
 
-Đây là đoạn minh họa **buffering và replay**; trong filter HMAC đầy đủ phải **xác thực HMAC trước khi gọi `filterChain.doFilter(...)`**. Không dựa duy nhất vào `Content-Length` vì giá trị có thể thiếu, sai hoặc request gửi kiểu chunked. Giới hạn body, timeout, giới hạn header và reverse proxy cần được phối hợp để giảm nguy cơ tiêu hao tài nguyên.
+This snippet illustrates **buffering and replay**; in a complete HMAC filter you must **verify the HMAC before calling `filterChain.doFilter(...)`**. Do not rely solely on `Content-Length`, as it may be missing, incorrect, or sent with chunked encoding. Body limits, timeouts, header limits, and reverse-proxy rules should work together to mitigate resource exhaustion risks.
 
-## 6. Ví dụ tích hợp HttpServletRequest với custom HMAC filter
+## 6. Example Integrating `HttpServletRequest` with a Custom HMAC Filter
 
-Thiết kế theo ranh giới trách nhiệm:
+Design by responsibility boundaries:
 
-- `HmacRequestAuthenticator` kiểm chứng thông điệp ký và trả `Authentication` khi mọi điều kiện hợp lệ.
-- `HttpServletRequest` và mảng raw body là đầu vào của verifier.
-- `OncePerRequestFilter` giới hạn body, chuyển request wrapper xuống Spring MVC và đặt `SecurityContext` cho request hợp lệ.
-- `SecurityFilterChain` và authorization xác định endpoint bắt buộc HMAC cũng như quyền được thực hiện.
+- `HmacRequestAuthenticator` validates the signed message and returns `Authentication` when all conditions are satisfied.
+- `HttpServletRequest` and the raw body byte array are inputs to the verifier.
+- `OncePerRequestFilter` bounds the body, passes the wrapped request down to Spring MVC, and sets `SecurityContext` for valid requests.
+- `SecurityFilterChain` and authorization determine which endpoints require HMAC and which permissions are allowed.
 
-Định nghĩa hợp đồng verifier:
+Verifier contract definition:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -339,7 +339,7 @@ public interface HmacRequestAuthenticator {
 }
 ```
 
-Filter minh họa cho endpoint JSON đồng bộ:
+Illustrative filter for synchronous JSON endpoints:
 
 ```java
 import jakarta.servlet.FilterChain;
@@ -416,7 +416,7 @@ public final class HmacJsonAuthenticationFilter
 }
 ```
 
-Trong cấu hình ứng dụng, filter phải được gắn vào **đúng Spring Security chain** bảo vệ API cần ký. Ví dụ:
+In application configuration, the filter must be attached to **the right Spring Security chain** protecting the signed API. For example:
 
 ```java
 http
@@ -435,22 +435,22 @@ http
     );
 ```
 
-Đây là đoạn trích từ nơi đang cấu hình `HttpSecurity` với các dependency Spring Security phù hợp. Phải có chain fallback hoặc chính sách tổng quát bảo vệ request ngoài `/internal/**`. Trong ứng dụng hỗn hợp, chỉ vô hiệu hóa CSRF cho API machine-to-machine stateless; không áp dụng tùy tiện cho endpoint sử dụng session/cookie.
+This snippet is taken from where `HttpSecurity` is configured with the appropriate Spring Security dependencies. There must be a fallback chain or overarching policy protecting routes outside `/internal/**`. In mixed applications, disable CSRF only for stateless machine-to-machine APIs; do not apply it indiscriminately to session/cookie-based endpoints.
 
-**Lưu ý:** Giới hạn `/internal/**` ở mức chain vẫn làm filter HMAC chạy cho mọi request khớp vùng này. Nếu route `/internal/**` có method/path khác, filter có thể trả 401 trước khi authorization có cơ hội trả 403. Để kết quả chính sách rõ ràng, hãy thống nhất phạm vi matcher của chain và filter với danh sách endpoint HMAC cần hỗ trợ, rồi kiểm thử các method không công bố. Không dùng sự tồn tại của `X-Signature` làm điều kiện duy nhất để chọn chain.
+**Note:** Scoping `/internal/**` at the chain level still causes the HMAC filter to run for every request matching that prefix. If `/internal/**` routes receive other methods/paths, the filter may return 401 before authorization gets a chance to return 403. For clear policy outcomes, align the chain and filter matchers with the supported HMAC endpoints and test unadvertised methods. Never use the presence of `X-Signature` as the sole criterion for selecting a chain.
 
-### 6.1. Chính xác verifier cần làm gì với request?
+### 6.1. What exactly must the verifier do with the request?
 
-Một verifier thực tế nên xử lý theo thứ tự có kiểm soát:
+A real-world verifier should process in a controlled sequence:
 
-1. Đọc các security header bắt buộc (`keyId`, timestamp, nonce, signature, phiên bản giao thức) với chính sách duplicate/format nghiêm ngặt.
-2. Chọn key đang hoạt động theo `keyId` và tenant/client đã khai báo; kiểm tra key lifecycle, trạng thái và quyền phạm vi trước/sau xác minh theo thiết kế.
-3. Xây canonical bytes theo đúng giao thức: method, canonical path/query, signed headers, digest của `rawBody`. Phân biệt URI do client nhìn thấy và URI mà server thực tế nhận.
-4. Tính HMAC (ví dụ `HmacSHA256`), giải mã chữ ký nhận được theo format đã quy định và so sánh các byte chữ ký bằng hàm so sánh phù hợp chống rò rỉ thời gian.
-5. Kiểm timestamp trong cửa sổ clock skew, đồng thời thực hiện thao tác **check-and-record nonce nguyên tử** với scope key/client và thời hạn lưu phù hợp. Chỉ đánh dấu một nonce là đã sử dụng theo chính sách rõ ràng khi xác thực thành công hoặc dùng chiến lược reservation an toàn trước đó.
-6. Tạo `Authentication` đã xác thực với danh tính client và `GrantedAuthority` lấy từ **registry phía server**, không tin authority do header tự tuyên bố.
+1. Read the required security headers (`keyId`, timestamp, nonce, signature, protocol version) with strict duplicate/format rules.
+2. Select an active key by `keyId` and declared tenant/client; check key lifecycle, status, and scope permissions before/after verification as designed.
+3. Build canonical bytes per the protocol: method, canonical path/query, signed headers, and `rawBody` digest. Distinguish between the client-visible URI and the URI actually received by the server.
+4. Compute HMAC (e.g., `HmacSHA256`), decode the received signature per the defined format, and compare signature bytes using an operation resistant to timing leaks.
+5. Check the timestamp within the clock-skew window while performing an **atomic check-and-record nonce** operation scoped to the key/client with an appropriate retention period. Mark a nonce as used under a clear policy only upon valid authentication, or use a safe prior reservation strategy.
+6. Build an authenticated `Authentication` with the client identity and `GrantedAuthority` values loaded from the **server-side registry**; never trust header-declared authorities.
 
-Ví dụ lõi thuật toán tính HMAC cho canonical bytes:
+Example core HMAC computation primitive for canonical bytes:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -470,37 +470,37 @@ static boolean verifyHmacSha256(
 }
 ```
 
-Đây chỉ là primitive kiểm chứng chữ ký. Ở nơi gọi phải có key management, kiểm input và độ dài/encoding signature, canonicalization, freshness và replay protection hoàn chỉnh. Không log shared secret hoặc full body có dữ liệu nhạy cảm.
+This is only the signature verification primitive. Callers must enforce key management, input validation and signature length/encoding checks, canonicalization, freshness, and full replay protection. Never log shared secrets or full bodies containing sensitive data.
 
-### 6.2. Phân biệt 401 và 403
+### 6.2. Distinguishing 401 and 403
 
-Sau khi xác thực thành công, filter tạo `SecurityContext` để authorization xem principal và authorities. Nếu chữ ký sai, nonce đã dùng hoặc key hết hiệu lực, phản hồi thường là **401 Unauthorized**. Nếu HMAC đúng nhưng client thiếu `ORDER_CREATE`, authorization từ chối với **403 Forbidden**. Với hệ thống multi-tenant, service/controller còn phải kiểm tra quyền đối với order cụ thể.
+After authentication succeeds, the filter populates `SecurityContext` so authorization can inspect the principal and authorities. If the signature is wrong, the nonce is already used, or the key is invalid, the response is typically **401 Unauthorized**. If the HMAC is valid but the client lacks `ORDER_CREATE`, authorization denies with **403 Forbidden**. In multi-tenant systems, the service/controller must also verify permissions for the specific order.
 
-## 7. HttpServletRequest khi chạy sau proxy/gateway
+## 7. `HttpServletRequest` Behind a Proxy/Gateway
 
-Reverse proxy có thể đổi hoặc tái tạo một phần HTTP request trước khi Spring MVC nhận. Do đó Servlet API không thể tự bảo đảm đó là **byte-for-byte request nguyên bản từ client ngoài internet**.
+A reverse proxy can alter or reconstruct parts of an HTTP request before Spring MVC receives it. Consequently, the Servlet API cannot by itself guarantee a **byte-for-byte original request from an external internet client**.
 
-| Thay đổi trong hạ tầng | Giá trị có thể bị ảnh hưởng | Nguy cơ |
+| Infrastructure change | Values potentially affected | Risk |
 | --- | --- | --- |
-| Rewrite `/public/v1/orders` → `/internal/orders` | `getRequestURI()`, servlet mapping | Client ký external URI, server lại xác minh internal URI |
-| Decode/normalize `%2F`, dấu `+`, đoạn `..` hoặc slash kép | Path/query sau proxy/container | Khác cách hiểu URI giữa matcher, verifier và controller |
-| Gateway thêm/bỏ/gộp header | `getHeader(...)`, `getHeaders(...)` | Signed header có giá trị khác so với đầu gửi |
-| Thay đổi `Host`, scheme, port | `getRequestURL()`, forwarding metadata | Canonical authority không nhất quán |
-| Body transformation, decompress, parse hoặc reserialize JSON | `getInputStream()` | Raw byte digest không khớp hoặc diễn giải sai |
-| Load balancer chuyển request giữa các instance | Không đổi API `HttpServletRequest` | Nonce store cục bộ không đủ để ngăn replay phân tán |
+| Rewrite `/public/v1/orders` → `/internal/orders` | `getRequestURI()`, servlet mapping | Client signs external URI, server verifies internal URI |
+| Decode/normalize `%2F`, `+` signs, `..` segments, or double slashes | Path/query after proxy/container | Different URI interpretations across matcher, verifier, and controller |
+| Gateway adds/drops/coalesces headers | `getHeader(...)`, `getHeaders(...)` | Signed header value differs from what was sent |
+| Changing `Host`, scheme, port | `getRequestURL()`, forwarding metadata | Inconsistent canonical authority |
+| Body transformation, decompression, JSON parsing or re-serialization | `getInputStream()` | Raw byte digest mismatch or misinterpretation |
+| Load balancer distributes requests across instances | Does not change `HttpServletRequest` API | Local nonce store is insufficient to stop distributed replay |
 
-Một hợp đồng vận hành hợp lý cần xác định:
+A sound operational contract must clarify:
 
-- Chữ ký được xác minh ở **gateway trước khi rewrite**, hay ở application **sau khi rewrite**?
-- Nếu verifier ở application cần public URI, metadata đó được truyền qua cơ chế nào và **chỉ nguồn proxy đáng tin** mới được phép đặt giá trị?
-- Container, firewall và route matcher có đồng ý về cách giải thích path đặc biệt, percent encoding và semicolon không?
-- Những header nào gateway có thể sửa, có được ký hay không, và phiên bản canonicalization xử lý ra sao?
+- Is the signature verified at the **gateway before rewriting**, or in the application **after rewriting**?
+- If the application verifier needs the public URI, how is that metadata passed and how are **only trusted proxy sources** permitted to set those values?
+- Do the container, firewall, and route matcher agree on special paths, percent-encoding, and semicolons?
+- Which headers may the gateway modify, are they signed, and how does the canonicalization version handle them?
 
-Không tin vô điều kiện `X-Forwarded-Host`, `X-Forwarded-Prefix` hoặc `Forwarded` do bất cứ client nào gửi. Nếu dùng `ForwardedHeaderFilter` hoặc chiến lược xử lý forwarded header ở container, cần khóa đầu vào từ các nguồn không tin cậy và xác minh chính xác request values sau các lớp proxy. `getRequestURL()` là URL được dựng lại, không tự động thay thế được một canonical URI đã được đặc tả.
+Never unconditionally trust `X-Forwarded-Host`, `X-Forwarded-Prefix`, or `Forwarded` sent by arbitrary clients. If using `ForwardedHeaderFilter` or container-level forwarded-header handling, lock down inputs from untrusted sources and verify exact request values after proxy hops. `getRequestURL()` is a reconstructed URL and does not automatically substitute for a specified canonical URI.
 
-## 8. Quan hệ giữa request body, Spring MVC binding và SecurityContext
+## 8. Relationship Between Request Body, Spring MVC Binding, and `SecurityContext`
 
-Một controller có thể trông như sau:
+A controller might look like this:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -524,53 +524,53 @@ class InternalOrderController {
         Authentication authentication
     ) {
         String clientId = authentication.getName();
-        // Service phải tiếp tục kiểm tra scope/tenant và dữ liệu nghiệp vụ.
-        // Ví dụ: orderService.create(clientId, body);
+        // Service must still verify scope/tenant and business data.
+        // Example: orderService.create(clientId, body);
     }
 }
 ```
 
-Trước khi MVC deserialization diễn ra, custom HMAC filter phải đã đọc **đúng byte body**, kiểm tra chữ ký và truyền **request wrapper có thể đọc lại**. `@RequestBody` xử lý việc giải mã JSON sang đối tượng Java, còn `Authentication` phản ánh kết quả xác thực đã được Spring Security đặt vào context.
+Before MVC deserialization occurs, the custom HMAC filter must have read **the exact body bytes**, verified the signature, and passed a **re-readable request wrapper**. `@RequestBody` handles decoding JSON into Java objects, while `Authentication` reflects the authentication result placed in the context by Spring Security.
 
-Nếu request có JSON không hợp lệ nhưng chữ ký đúng, thứ tự xử lý thông thường là:
+If a request has invalid JSON but a valid signature, the usual processing order is:
 
-1. Filter xác nhận chữ ký trên byte JSON được gửi, timestamp/nonce và quyền cơ bản của client.
-2. MVC cố parse JSON và có thể trả **400 Bad Request** do nội dung không hợp lệ.
+1. Filter verifies the signature over the sent JSON bytes, timestamp/nonce, and basic client eligibility.
+2. MVC attempts to parse JSON and may return **400 Bad Request** due to invalid content.
 
-Điều này không mâu thuẫn: HMAC bảo vệ tính xác thực/toàn vẹn của **bytes đã ký**; validation JSON và luật nghiệp vụ là các tầng khác. Không dùng object được parse rồi serialize lại để xác minh chữ ký trừ khi giao thức đã quy định canonical serialization thống nhất.
+There is no contradiction here: HMAC protects the authenticity/integrity of **the signed bytes**; JSON validation and business rules belong to separate layers. Never re-serialize parsed objects to verify signatures unless the protocol defines a unified canonical serialization.
 
-Trong Spring MVC, request attribute thích hợp cho metadata ít nhạy cảm đã xác minh, ví dụ:
+In Spring MVC, request attributes are suitable for low-sensitivity verified metadata, for example:
 
 ```java
 request.setAttribute("verified.hmac.keyId", verifiedKeyId);
 request.setAttribute("verified.hmac.requestId", verifiedRequestId);
 ```
 
-Nhưng thuộc tính request chỉ là kênh truyền dữ liệu nội bộ; đừng thay thế `SecurityContext` bằng attribute rồi mong `hasAuthority(...)` hiểu nó. Hạn chế lưu secret, raw signed body nhạy cảm hoặc thông tin không cần thiết vào request attribute, MDC và log.
+However, request attributes are only an internal data channel; do not replace `SecurityContext` with attributes and expect `hasAuthority(...)` to understand them. Avoid storing secrets, sensitive raw signed bodies, or unnecessary data in request attributes, MDC, or logs.
 
-## 9. Ma trận kiểm thử từ HttpServletRequest đến controller
+## 9. Test Matrix from `HttpServletRequest` to Controller
 
-Với `MockMvc` tích hợp Spring Security filter chain và fixture ký HMAC, kiểm tra ít nhất:
+With `MockMvc` integrated with the Spring Security filter chain and an HMAC signing fixture, test at least:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected outcome |
 | --- | --- |
-| `POST /internal/orders`, body và chữ ký hợp lệ, client có `ORDER_CREATE` | Controller nhận nguyên body và principal đúng; trả trạng thái nghiệp vụ dự kiến |
-| Không có `X-Signature` hoặc key ID | 401; controller không được gọi |
-| HMAC sai do sửa đúng một byte trong JSON | 401 |
-| JSON đổi thứ tự property nhưng giữ signature cũ | 401 nếu giao thức ký raw body |
-| Timestamp quá hạn hoặc nằm ngoài cửa sổ cho phép | 401 |
-| Gửi lại cùng nonce với cùng key/client | Lần thứ hai bị chặn |
-| Key đã bị revoke, quá hạn hoặc hết thời gian chấp nhận khi rotate | 401 theo chính sách |
-| HMAC hợp lệ nhưng không có `ORDER_CREATE` | 403 |
-| Query khác thứ tự/encoding so với canonicalization được thiết kế | Kết quả nhất quán với hợp đồng; không có bypass |
-| Header HMAC trùng hoặc bị gateway gộp | Từ chối trường hợp ambiguous theo chính sách đã chọn |
-| Body đúng giới hạn và vượt giới hạn 1 byte | Đúng giới hạn được xử lý; vượt giới hạn trả 413 |
-| Body đọc ở filter, controller cũng dùng `@RequestBody` | Controller đọc đủ bytes, không rỗng |
-| Proxy rewrite path và sửa header | Client và verifier vẫn có canonical bytes nhất quán hoặc request bị từ chối rõ ràng |
-| Hai request khác client trên thread tái sử dụng | Không rò `SecurityContext` giữa request |
-| Servlet async/error dispatch nếu ứng dụng sử dụng | Không bypass xác thực hoặc mất context ngoài ý muốn |
+| `POST /internal/orders`, valid body and signature, client has `ORDER_CREATE` | Controller receives intact body and right principal; returns expected business status |
+| Missing `X-Signature` or key ID | 401; controller not invoked |
+| Invalid HMAC caused by altering a single byte in JSON | 401 |
+| JSON property order changed while keeping old signature | 401 if protocol signs raw body |
+| Expired timestamp or outside accepted window | 401 |
+| Replaying the same nonce with the same key/client | Second attempt blocked |
+| Key revoked, expired, or past rotation grace period | 401 per policy |
+| Valid HMAC but missing `ORDER_CREATE` | 403 |
+| Query order/encoding differs from designed canonicalization | Consistent with contract; no bypass |
+| Duplicate HMAC headers or coalesced by gateway | Ambiguous cases rejected per chosen policy |
+| Body at exact limit and 1 byte over limit | At limit succeeds; over limit returns 413 |
+| Body read in filter, controller also uses `@RequestBody` | Controller reads full bytes, not empty |
+| Proxy rewrites path and alters headers | Client and verifier produce consistent canonical bytes or request is explicitly rejected |
+| Two requests from different clients on a reused thread | No `SecurityContext` leakage across requests |
+| Servlet async/error dispatch if used by the app | No authentication bypass or unintended context loss |
 
-Ví dụ kiểm tra header thiếu bằng `MockMvc`:
+Example checking missing headers with `MockMvc`:
 
 ```java
 @Test
@@ -584,18 +584,18 @@ void unsignedOrderRequestIsRejected() throws Exception {
 }
 ```
 
-Ví dụ này giả định test context nạp **filter HMAC thật**, endpoint khớp chain bảo vệ và không có header chữ ký. Đừng dùng `@WithMockUser` làm bằng chứng rằng HMAC verifier hoạt động; annotation tạo context kiểm thử mà có thể bỏ qua hẳn đường xác minh request. Hãy tạo test vector HMAC (secret giả, canonical bytes cố định, clock cố định, nonce store kiểm thử) và gửi các HTTP request thực trong test.
+This example assumes the test context loads the **real HMAC filter**, the endpoint matches the protected chain, and no signature headers are present. Do not use `@WithMockUser` as proof that the HMAC verifier works; that annotation creates a synthetic test context that can bypass request verification entirely. Build HMAC test vectors (test secrets, fixed canonical bytes, fixed clock, test nonce store) and send real HTTP requests in tests.
 
-Để quan sát chính xác request mà Spring MVC nhận, có thể đặt breakpoint tại đầu filter và ngay trước controller, so sánh `getMethod()`, `getRequestURI()`, `getQueryString()`, danh sách signed headers và SHA-256 digest của body. Trong log sản xuất, chỉ ghi metadata đã được giảm nhạy cảm như request ID, mã lỗi, canonicalization version và key ID đã che; tránh in secret, signature kỳ vọng và raw request body.
+To observe the exact request Spring MVC receives, set breakpoints at the start of the filter and just before the controller, comparing `getMethod()`, `getRequestURI()`, `getQueryString()`, the list of signed headers, and the body SHA-256 digest. In production logs, log only redacted metadata such as request ID, error code, canonicalization version, and masked key ID; avoid printing secrets, expected signatures, and raw request bodies.
 
-## 10. Quy trình triển khai thực tế
+## 10. Practical Implementation Workflow
 
-1. **Định nghĩa hợp đồng HTTP cần ký.** Ghi rõ method, canonical URI/query, danh sách header và body representation, charset, byte separator và version của giao thức.
-2. **Xác định điểm quan sát request.** Đo giá trị thực của `HttpServletRequest` sau proxy, container và các filter trước đó; kiểm tra context path, servlet mapping và forwarded metadata.
-3. **Chọn endpoint HMAC bằng method/path.** Dùng matcher và `SecurityFilterChain` rõ ràng, có fallback cho route chưa khai báo; không chọn bằng header `X-Signature`.
-4. **Thiết kế body handling trước MVC.** Với JSON nhỏ, dùng repeatable wrapper có giới hạn; với streaming/multipart, chọn cơ chế chuyên biệt bảo toàn bytes và giới hạn tài nguyên.
-5. **Xác minh HMAC và chống replay.** Xác minh key lifecycle/rotation, canonical bytes, signature, timestamp và nonce nguyên tử trước khi đánh dấu Authentication thành công.
-6. **Đặt `SecurityContext` và xét quyền.** Chỉ tạo principal từ nguồn tin cậy; authorization kiểm authority cùng điều kiện tài nguyên/tenant ở tầng phù hợp.
-7. **Kiểm thử ở biên thực.** Bao gồm duplicate headers, URI encoding, body được đọc hai lần, clock skew, nonce phân tán, gateway rewrite, error dispatch và tình huống quá giới hạn dữ liệu.
+1. **Define the HTTP contract to sign.** Specify method, canonical URI/query, header list and body representation, charset, byte separator, and protocol version.
+2. **Identify the request observation point.** Measure actual `HttpServletRequest` values after proxies, containers, and earlier filters; verify context path, servlet mapping, and forwarded metadata.
+3. **Select HMAC endpoints by method/path.** Use explicit matchers and `SecurityFilterChain` configurations with a fallback for undeclared routes; never select based on the `X-Signature` header.
+4. **Design body handling ahead of MVC.** For small JSON, use a bounded repeatable wrapper; for streaming/multipart, choose a dedicated mechanism preserving bytes and bounding resources.
+5. **Verify HMAC and prevent replay.** Verify key lifecycle/rotation, canonical bytes, signature, timestamp, and atomic nonce before marking `Authentication` as authenticated.
+6. **Set `SecurityContext` and enforce permissions.** Build the principal only from trusted sources; authorization checks authorities along with resource/tenant conditions at the appropriate layer.
+7. **Test at real boundaries.** Include duplicate headers, URI encoding, double-read bodies, clock skew, distributed nonces, gateway rewrites, error dispatches, and oversized payloads.
 
-**Điểm cần ghi nhớ:** `HttpServletRequest` là giao diện để Spring Security và Spring MVC quan sát một HTTP request trong phạm vi servlet container. Với HMAC, chất lượng xác thực phụ thuộc vào việc xác định **đúng request representation được ký**, đọc body mà không phá vỡ binding của Spring MVC và giữ ranh giới rõ giữa **xác thực danh tính** và **quyền thực hiện hành động**.
+**Key takeaway:** `HttpServletRequest` is the interface through which Spring Security and Spring MVC observe an HTTP request inside the servlet container. With HMAC, authentication quality depends on identifying **the exact signed request representation**, reading the body without breaking Spring MVC binding, and maintaining a clear boundary between **identity authentication** and **permission to perform an action**.

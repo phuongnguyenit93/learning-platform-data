@@ -1,87 +1,87 @@
-# Ngăn người dùng tự sửa thuộc tính dùng để cấp quyền
+# Preventing users from self-editing authorization attributes
 
-Một claim có chữ ký Keycloak chỉ đáng tin cho mục đích phân quyền khi dữ liệu nguồn và đường ghi dữ liệu được kiểm soát đúng. Nếu người dùng tự sửa được thuộc tính `tenant_id`, `approval_level` hoặc `is_admin`, còn mapper phát thuộc tính ấy vào token để API tin dùng, người dùng có thể tự nâng quyền mà không cần giả mạo chữ ký.
+A Keycloak-signed claim is trustworthy for authorization only when its source data and write paths are properly controlled. If a user can modify their own `tenant_id`, `approval_level`, or `is_admin` attribute while a mapper emits that attribute into tokens trusted by an API, the user can escalate privileges without forging any signature.
 
-Vấn đề nằm ở ranh giới giữa **dữ liệu người dùng tự khai báo** và **dữ liệu do hệ thống có thẩm quyền cấp**. Protocol mapper chuyển dữ liệu sang token; nó không tự xác minh rằng người dùng có quyền sở hữu giá trị đó.
+The flaw lies at the boundary between **user self-declared data** and **data provisioned by an authoritative system**. Protocol mappers transfer data into tokens; they do not verify whether the user had authority to hold that value.
 
-Bài học thuộc chương **Scopes và mappers**, tập trung vào bảo vệ nguồn thuộc tính, quyền ghi tại Keycloak và các API trung gian. Nội dung áp dụng cho hệ thống danh tính tập trung, OIDC/SAML và nhiều nền tảng ứng dụng, không phụ thuộc ngôn ngữ hay framework bảo mật.
+This lesson belongs to the **Scopes and mappers** chapter, focusing on protecting attribute sources, write permissions in Keycloak, and intermediate APIs. The content applies to centralized identity systems, OIDC/SAML, and diverse application platforms, independent of programming language or security framework.
 
-## 1. Một đường nâng quyền không cần sửa token
+## 1. A privilege-escalation path without tampering with tokens
 
-Giả sử hệ thống có:
+Suppose a system has:
 
 ```text
 User attribute: tenant_id
-Mapper: tenant_id → app_context.tenant_id trong access token
-API: dùng app_context.tenant_id để chọn dữ liệu tổ chức
+Mapper: tenant_id → app_context.tenant_id in access token
+API: uses app_context.tenant_id to select organization data
 ```
 
-Người dùng An thuộc tổ chức A. Nếu Account Console hoặc API hồ sơ cho An sửa `tenant_id` thành B, lần cấp token tiếp theo có thể phát ra claim B theo đúng mapper đã cấu hình.
+User An belongs to organization A. If the Account Console or a profile API allows An to edit `tenant_id` to B, the next token issuance can emit claim B exactly as the mapper is configured.
 
 ```mermaid
 flowchart LR
-    U[Người dùng sửa thuộc tính] --> P[Hồ sơ lưu tenant_id của tổ chức khác]
-    P --> M[Mapper đọc giá trị]
-    M --> T[Keycloak ký token]
-    T --> A[API tin claim để chọn dữ liệu]
-    A --> E[Truy cập ngoài quyền nếu thiếu kiểm tra nguồn và membership]
+    U[User edits attribute] --> P[Profile stores another org's tenant_id]
+    P --> M[Mapper reads value]
+    M --> T[Keycloak signs token]
+    T --> A[API trusts claim to select data]
+    A --> E[Unauthorized access if source and membership checks are missing]
 ```
 
-Token có thể hoàn toàn hợp lệ về chữ ký, issuer và thời hạn. API vẫn sai nếu tin một giá trị mà chủ thể có thể tự cấp cho mình.
+The token can be completely valid in signature, issuer, and expiration. Yet the API makes the wrong decision if it trusts a value the subject could grant themselves.
 
-Do đó, xác minh token và bảo vệ nguồn claim là hai yêu cầu bổ sung cho nhau.
+Therefore, token verification and protecting claim sources are complementary requirements.
 
-## 2. Phân loại thuộc tính theo mức tin cậy
+## 2. Classifying attributes by trust level
 
-Không phải mọi trường hồ sơ đều cần khóa như nhau.
+Not every profile field needs identical locking.
 
-| Nhóm dữ liệu | Ví dụ | Chính sách ghi tham khảo |
+| Data category | Examples | Reference write policy |
 |---|---|---|
-| Tùy chọn trải nghiệm | Ngôn ngữ, tên hiển thị | Người dùng có thể sửa trong giới hạn phù hợp |
-| Thông tin cần xác minh | Email dùng cho khôi phục, trạng thái xác minh | Theo quy trình xác minh và nguồn có thẩm quyền |
-| Liên kết tổ chức | Mã nhân viên, mã tổ chức, tư cách thành viên | Hệ thống nhân sự, quản trị tổ chức hoặc bộ cấp phát đáng tin |
-| Dữ liệu ảnh hưởng quyền | Cấp phê duyệt, phạm vi tác nghiệp, cờ quản trị | Quy trình cấp quyền có kiểm soát |
-| Dữ liệu chỉ là yêu cầu | Tổ chức muốn gia nhập, quyền muốn xin | Có thể do người dùng gửi, nhưng không coi là quyền đã được cấp |
+| UX preferences | Language, display name | User may edit within appropriate bounds |
+| Verified info | Recovery email, verification status | Via verification workflow and authoritative source |
+| Organizational links | Employee ID, org code, membership | HR system, org governance, or trusted provisioning |
+| Authorization-affecting data | Approval level, operational scope, admin flags | Controlled permission-granting workflow |
+| Request-only data | Requested org to join, requested role | May be submitted by user, never treated as granted permission |
 
-Tên trường không quyết định mức bảo vệ. Một trường tên `department` tưởng như chỉ để hiển thị có thể trở thành trường nhạy cảm nếu API dùng nó để cho xem dữ liệu lương.
+Field names do not determine protection levels. A field named `department` that seems purely cosmetic becomes sensitive the moment an API uses it to grant access to payroll data.
 
-Cần kiểm kê **cách dữ liệu được sử dụng**, không chỉ phân loại theo tên.
+Inventory **how data is consumed**, not just its label.
 
-## 3. Xác định nguồn có thẩm quyền
+## 3. Identifying authoritative sources
 
-Mỗi thuộc tính ảnh hưởng quyền nên có một nguồn ghi được xác định rõ:
+Every authorization-affecting attribute should have a clearly defined write source:
 
 ```text
-employee_id → hệ thống nhân sự
-organization_id → hệ thống quản trị tổ chức
-approval_level → quy trình phê duyệt quyền
-preferred_language → người dùng
+employee_id → HR system
+organization_id → organization management system
+approval_level → permission approval workflow
+preferred_language → user
 ```
 
-Với mỗi trường, cần trả lời:
+For each field, answer:
 
-1. Ai được tạo giá trị đầu tiên?
-2. Ai được thay đổi và theo quy trình nào?
-3. Keycloak là nơi sở hữu dữ liệu hay bản sao từ hệ thống khác?
-4. Đồng bộ xảy ra khi nào?
-5. Nếu có xung đột, nguồn nào thắng?
-6. Claim nào và ứng dụng nào sử dụng giá trị này?
-7. Hành vi khi giá trị thiếu hoặc sai là gì?
+1. Who creates the initial value?
+2. Who can change it and through which workflow?
+3. Is Keycloak the system of record or a replica from another system?
+4. When does synchronization happen?
+5. If conflicts occur, which source wins?
+6. Which claims and applications consume this value?
+7. What happens if the value is missing or invalid?
 
-Không để đồng thời người dùng tự sửa, quản trị viên sửa và IdP ghi đè cùng một thuộc tính cấp quyền mà không có quy tắc rõ ràng.
+Do not allow user self-edits, admin edits, and IdP overwrites to simultaneously mutate the same authorization attribute without explicit rules.
 
-## 4. Bảo vệ bằng User Profile permissions
+## 4. Protecting with User Profile permissions
 
-### 4.1. Quyền xem khác quyền sửa
+### 4.1. View permission differs from edit permission
 
-Trong cấu hình User Profile, thuộc tính có thể có quyền xem và chỉnh sửa theo ngữ cảnh. Một trường có thể cho người dùng xem để đối chiếu nhưng chỉ cho ngữ cảnh quản trị sửa.
+In User Profile configuration, attributes can specify view and edit permissions by context. A field can be visible to users for reference while editable only in administrative contexts.
 
-Ví dụ minh họa một phần cấu hình thuộc tính:
+Illustrative excerpt of an attribute definition:
 
 ```json
 {
   "name": "department_code",
-  "displayName": "Mã phòng ban",
+  "displayName": "Department code",
   "permissions": {
     "view": ["admin", "user"],
     "edit": ["admin"]
@@ -95,80 +95,80 @@ Ví dụ minh họa một phần cấu hình thuộc tính:
 }
 ```
 
-Đoạn trên minh họa một định nghĩa thuộc tính, không phải toàn bộ cấu hình User Profile để ghi đè lên realm. Tên field và cấu trúc phải được đối chiếu với phiên bản đang dùng.
+This snippet illustrates a single attribute definition, not a complete User Profile configuration to overwrite a realm with. Field names and structures must match your running version.
 
-Với ý nghĩa này, người dùng có thể nhìn thấy mã phòng ban nhưng không được tự sửa qua các luồng người dùng tuân theo chính sách hồ sơ.
+With this setting, users can see their department code yet cannot edit it via user flows obeying profile policy.
 
-### 4.2. admin và user là ngữ cảnh, không phải tên role tùy ý
+### 4.2. admin and user are contexts, not arbitrary role names
 
-Trong phần permission của User Profile, các giá trị như `admin` và `user` biểu diễn ngữ cảnh quản lý thuộc tính theo cơ chế của Keycloak. Chúng không có nghĩa cứ tạo một role tên `admin` là người dùng có quyền ghi trường đó.
+In User Profile permissions, values like `admin` and `user` represent attribute-management contexts in Keycloak's mechanism. They do not mean creating a role named `admin` gives a user write access to that field.
 
-Quyền của người gọi Admin API hoặc quản trị viên vẫn phải được kiểm soát riêng. Nếu một API trung gian dùng management token có quyền rộng để ghi dữ liệu thay người dùng, việc field chỉ cho ngữ cảnh quản trị sửa không tự bảo vệ API trung gian đó khỏi chuyển tiếp dữ liệu trái quyền.
+Permissions of Admin API callers or administrators must still be controlled separately. If an intermediate API uses a broad management token to write data on behalf of users, restricting a field to the admin context does not stop that intermediate API from forwarding unauthorized updates.
 
-### 4.3. Validator không thay thế quyền ghi
+### 4.3. Validators do not replace write permissions
 
-Regex trên giúp giới hạn định dạng, nhưng cả `CONTENT` và `FINANCE` đều có thể hợp lệ về cú pháp. Người thuộc phòng nội dung vẫn không được tự chuyển sang phòng tài chính chỉ vì chuỗi đúng định dạng.
+The regex above constrains syntax, yet both `CONTENT` and `FINANCE` can pass syntax checks. A user in Content must still not switch themselves to Finance merely because the string matches the pattern.
 
-Cần đồng thời:
+You need all of:
 
 ```text
-Đúng quyền ghi
-+ đúng nguồn có thẩm quyền
-+ dữ liệu đúng định dạng
-+ giá trị phù hợp quan hệ nghiệp vụ
+Proper write permissions
++ authoritative source
++ valid data format
++ value matching business relationships
 ```
 
-### 4.4. Không bảo vệ bằng cách giấu trường
+### 4.4. Do not protect by hiding fields
 
-Các cách sau không đủ:
+The following are insufficient:
 
-- Ẩn input bằng CSS.
-- Không render trường trong frontend.
-- Đặt input thành disabled nhưng máy chủ vẫn chấp nhận giá trị.
-- Chặn nút lưu trong JavaScript.
+- Hiding an input with CSS.
+- Not rendering the field in the frontend.
+- Setting an input to disabled while the server still accepts the field.
+- Blocking the save button in JavaScript.
 
-Người dùng có thể gửi HTTP request trực tiếp. Máy chủ phải từ chối hoặc không chấp nhận cập nhật trái quyền theo hợp đồng, và trạng thái sau yêu cầu phải giữ nguyên.
+Users can send direct HTTP requests. The server must reject or refuse unauthorized updates per contract, leaving stored state unchanged.
 
-## 5. Kiểm soát thuộc tính chưa được quản lý
+## 5. Controlling unmanaged attributes
 
-Realm có thể có chính sách xử lý các thuộc tính chưa được khai báo trong User Profile, tùy phiên bản và cấu hình. Không nên mặc định mọi tên thuộc tính tùy ý đều được nhận từ người dùng.
+A realm may have a policy governing attributes not declared in User Profile, depending on version and configuration. Do not assume arbitrary attribute names should be accepted from users.
 
-Nếu cho phép thuộc tính chưa được quản lý, cần đánh giá:
+If unmanaged attributes are allowed, evaluate:
 
-- Người dùng có thể tạo một tên trùng với nguồn mà mapper đọc không?
-- API trung gian có nhận mọi key trong `attributes` không?
-- Một thay đổi mapper tương lai có vô tình bắt đầu tin trường từng do người dùng tự tạo không?
-- Có alias, khác biệt chữ hoa/thường hoặc nhiều đường ánh xạ cùng ý nghĩa không?
+- Can a user create an attribute whose name matches a source read by a mapper?
+- Does an intermediate API accept arbitrary keys inside `attributes`?
+- Could a future mapper change accidentally begin trusting a field previously created by a user?
+- Are there aliases, case differences, or multiple mapping paths with the same meaning?
 
-Ưu tiên quản lý rõ các thuộc tính được phép thay vì chỉ cấm một vài tên nhạy cảm. Chính sách cho thuộc tính chưa khai báo phải phù hợp nhu cầu, không mở rộng toàn bộ để giải quyết một lỗi nhập liệu nhỏ.
+Prefer explicitly managing permitted attributes rather than merely blocklisting a few sensitive names. Unmanaged-attribute policies should fit actual needs, not be opened wide to fix a minor input error.
 
-Không trông chờ việc mapper chưa tồn tại hôm nay sẽ bảo vệ một thuộc tính người dùng có thể tự ghi mãi về sau. Trước khi dùng một trường cũ để phân quyền, phải kiểm tra lịch sử và nguồn dữ liệu của nó.
+Do not rely on a mapper not existing today to keep a user-writable attribute harmless forever. Before using an existing field for authorization, audit its history and provenance.
 
-## 6. Kiểm kê mọi đường có thể ghi dữ liệu
+## 6. Inventorying every write path
 
-Một trường chỉ đọc trong Account Console vẫn có thể bị sửa qua một API khác nếu API đó dùng quyền mạnh hơn.
+A field that is read-only in the Account Console can still be altered via another API if that API runs with higher privileges.
 
-| Đường ghi | Điểm cần kiểm tra |
+| Write path | What to inspect |
 |---|---|
-| Account Console | User Profile permissions được thực thi ở máy chủ |
-| Form tự đăng ký | Thuộc tính cấp quyền không được tự nhận như dữ liệu đã phê duyệt |
-| Required action cập nhật hồ sơ | Không mở thêm quyền ghi cho trường nhạy cảm ngoài chính sách |
-| API hồ sơ của ứng dụng | Allowlist field và kiểm tra đúng chủ thể |
-| Admin API qua backend | Không chuyển tiếp payload tùy ý bằng management token |
-| Đồng bộ LDAP/nguồn liên bang | Đúng nguồn, khả năng ghi và quy tắc đồng bộ |
-| Broker login từ IdP | Claim đầu vào có nguồn tin cậy và mapping đúng mục đích |
-| Import hoặc tác vụ cấp phát | Schema, quyền thao tác và dữ liệu nguồn được kiểm tra |
-| Extension tùy chỉnh | Không bỏ qua chính sách hoặc trực tiếp ghi dữ liệu ngoài ranh giới đã thiết kế |
+| Account Console | User Profile permissions enforced server-side |
+| Self-registration form | Authorization attributes not accepted as approved data |
+| Update-profile required action | Does not open write access to sensitive fields beyond policy |
+| Application profile API | Field allowlist and exact subject verification |
+| Admin API via backend | Never forward arbitrary payloads using a management token |
+| LDAP/federation sync | Right source, write capability, and sync rules |
+| IdP broker login | Inbound claims come from trusted sources and map properly |
+| Imports or provisioning jobs | Schema, actor permissions, and source data verified |
+| Custom extensions | Do not bypass policies or write directly outside designed boundaries |
 
-Mục tiêu là không có một đường ít được chú ý biến dữ liệu tự khai báo thành dữ liệu quản trị.
+The goal is ensuring no overlooked path turns self-declared data into administrative data.
 
-## 7. Ngăn mass assignment trong API trung gian
+## 7. Preventing mass assignment in intermediate APIs
 
-### 7.1. Mẫu nguy hiểm
+### 7.1. Dangerous pattern
 
-Giả sử ứng dụng có endpoint cập nhật hồ sơ. Backend nhận một object từ trình duyệt rồi chuyển toàn bộ sang Admin API bằng management token.
+Suppose an application exposes a profile update endpoint. The backend accepts an object from the browser and forwards all of it to the Admin API using a management token.
 
-Payload người dùng gửi:
+User-submitted payload:
 
 ```json
 {
@@ -179,13 +179,13 @@ Payload người dùng gửi:
 }
 ```
 
-Nếu backend tự động ánh xạ mọi field vào hồ sơ, nó đã dùng quyền quản trị của mình để thực hiện thay đổi mà người dùng không được phép làm trực tiếp.
+If the backend blindly maps every field into the profile, it uses its own administrative privileges to perform changes the user could never make directly.
 
-Đây là lỗi kiểm soát dữ liệu đầu vào, không được giải quyết chỉ bằng việc ẩn trường trong Account Console.
+This is an input-authorization flaw; hiding fields in the Account Console does not fix it.
 
-### 7.2. Dùng allowlist theo tác vụ
+### 7.2. Use per-operation allowlists
 
-Ví dụ logic cho một API tự phục vụ:
+Example logic for a self-service API:
 
 ```text
 allowedFields = {display_name, preferred_language}
@@ -199,194 +199,194 @@ update only the approved fields for userId
 record outcome without sensitive values
 ```
 
-Mã đích được xác định từ phiên/danh tính đã xác thực, không lấy nguyên từ một field `user_id` mà người dùng tự gửi.
+The target account is resolved from the authenticated session/identity, never copied directly from a user-supplied `user_id` field.
 
-Nếu endpoint cho quản trị viên sửa thuộc tính nhạy cảm, đó nên là tác vụ quản trị riêng với quyền, kiểm tra đối tượng và audit tương ứng. Không dùng một endpoint chung rồi hy vọng frontend chỉ gửi dữ liệu phù hợp.
+If an endpoint lets administrators edit sensitive attributes, it must be a distinct administrative operation with corresponding roles, object checks, and auditing. Do not share one generic endpoint and hope the frontend sends only appropriate fields.
 
-### 7.3. Không dựa vào blacklist ngắn
+### 7.3. Do not rely on short blocklists
 
-Chỉ xóa `is_admin` khỏi payload có thể bỏ sót `tenant_id`, `approvalLevel` hoặc một key mới được thêm vào mapper sau này. Allowlist mô tả rõ dữ liệu mà tác vụ thực sự được quyền sửa và an toàn hơn trước sự mở rộng schema ngoài ý muốn.
+Stripping only `is_admin` from payloads can miss `tenant_id`, `approvalLevel`, or a new key added to a mapper later. Allowlists explicitly state what the operation is authorized to modify and resist accidental schema expansion.
 
-Cần xử lý cả cấu trúc lồng, đa trị và các alias mà ứng dụng hỗ trợ. Một kiểm tra ở field ngoài cùng không bảo vệ được mọi dữ liệu bên trong object `attributes`.
+Also handle nested structures, multivalued fields, and supported aliases. Checking only top-level keys will not protect arbitrary keys nested inside an `attributes` object.
 
-## 8. Mapping từ IdP và nguồn liên bang cũng là đường cấp dữ liệu
+## 8. Inbound IdP and federation mappings are also data-provisioning paths
 
-### 8.1. Chữ ký của IdP không tự xác nhận mọi giá trị là do quản trị viên cấp
+### 8.1. An IdP signature does not prove every value was admin-provisioned
 
-Một IdP đáng tin có thể ký một claim lấy từ hồ sơ mà người dùng của IdP được tự sửa. Nếu Keycloak ánh xạ claim đó vào `tenant_id` rồi API coi là quan hệ tổ chức đã được cấp, ranh giới tin cậy vẫn sai.
+A trusted IdP can sign a claim taken from a profile field that its own users can edit. If Keycloak maps that claim into `tenant_id` and an API treats it as an assigned organization membership, trust boundaries remain broken.
 
-Cần hiểu nguồn gốc từng claim ở IdP, không chỉ xác minh issuer của token đầu vào.
+Understand the provenance of each IdP claim rather than merely verifying the inbound token issuer.
 
-### 8.2. Đồng bộ có thể khôi phục giá trị cũ hoặc sai
+### 8.2. Synchronization can restore old or wrong values
 
-Nếu sửa `department_code` cục bộ nhưng nguồn LDAP vẫn có giá trị khác, lần đồng bộ có thể cập nhật lại theo cấu hình. Nếu nguồn ngoài là nơi có thẩm quyền, thay đổi cần được thực hiện tại đó.
+If `department_code` is edited locally while LDAP holds another value, the next sync may overwrite it per configuration. If the external source is authoritative, changes must occur there.
 
-Ngược lại, nếu nguồn ngoài không được phép quyết định một thuộc tính cấp quyền, mapper từ nguồn đó không được ghi đè giá trị quản trị đáng tin cậy.
+Conversely, if the external source is not authorized to determine an authorization attribute, mappers from that source must never overwrite trusted administrative values.
 
-### 8.3. Kiểm tra cả lần đăng nhập đầu và các lần sau
+### 8.3. Test both first login and subsequent logins
 
-Một mapping có thể chỉ chạy lúc tạo tài khoản hoặc tiếp tục cập nhật ở những lần đăng nhập/đồng bộ sau, tùy chế độ. Phải kiểm thử cả hai giai đoạn để tránh việc tài khoản ban đầu đúng nhưng về sau bị ghi đè từ nguồn kém tin cậy hơn.
+A mapping may run only on account creation or continue updating on later logins/syncs depending on mode. Test both phases so accounts that start right are not later overwritten from a less trusted source.
 
-## 9. Không thay role bằng một cờ hồ sơ tùy ý
+## 9. Do not replace roles with arbitrary profile flags
 
-Nếu quyền thực chất là một vai trò, dùng role/group và quy trình cấp quyền phù hợp thường dễ kiểm toán hơn một thuộc tính tự đặt.
+When a permission is effectively a role, using roles/groups and proper provisioning workflows is usually far more auditable than a custom attribute.
 
-Ví dụ cần thận trọng:
+Example requiring caution:
 
 ```text
 User attribute is_admin = true
-Mapper phát app_context.is_admin
-API cho phép mọi thao tác nếu claim truthy
+Mapper emits app_context.is_admin
+API permits all operations if claim is truthy
 ```
 
-Rủi ro gồm quyền sửa nguồn, ép kiểu chuỗi và cách xử lý giá trị thiếu. Chuỗi `"false"` vẫn có thể bị một ứng dụng xử lý như giá trị đúng nếu dùng phép kiểm tra không chặt.
+Risks include write permissions on the source, string coercion, and missing-value handling. The string `"false"` can still evaluate as true if an application uses loose truthy checks.
 
-Không phải mọi chính sách đều phải chuyển thành role. Thuộc tính có thể là đầu vào hợp lệ cho phân quyền theo ngữ cảnh, nhưng cần nguồn có thẩm quyền, schema rõ và điểm thực thi chính sách có kiểm tra kiểu/giá trị.
+Not every policy must become a role. Attributes can be valid inputs for contextual authorization, provided they have authoritative sources, clear schemas, and type/value checks at enforcement points.
 
-Role cũng cần được bảo vệ: người dùng không được tự tham gia group cấp quyền hoặc dùng API quản trị mở rộng để gán role cho mình. Khóa thuộc tính chỉ xử lý một phần bề mặt nâng quyền.
+Roles must also be protected: users must not be able to join privileged groups or use broad admin APIs to assign roles to themselves. Locking attributes addresses only part of the escalation surface.
 
-## 10. Cho phép chọn tenant khác với cho phép tự cấp membership
+## 10. Allowing tenant switching differs from allowing self-granted membership
 
-Một người có thể hợp lệ thuộc nhiều tổ chức và cần chọn tổ chức đang làm việc. Không nên giải quyết bằng cách cấm mọi thao tác chọn tenant, cũng không cho phép viết tự do quan hệ tổ chức.
+A user may legitimately belong to multiple organizations and need to pick an active workspace. Do not solve this by banning all tenant selection, nor by letting users write organization memberships freely.
 
-Mô hình phù hợp:
+Appropriate model:
 
 ```text
-1. Người dùng gửi tenant muốn sử dụng.
-2. Máy chủ kiểm tra membership từ nguồn có thẩm quyền.
-3. Chỉ khi được phép, hệ thống thiết lập ngữ cảnh tenant theo thiết kế.
-4. API tiếp tục đối chiếu tài nguyên với tenant và quyền của chủ thể.
+1. User submits desired tenant.
+2. Server verifies membership against an authoritative source.
+3. Only if permitted, the system establishes tenant context per design.
+4. API continues matching resource tenant and subject permissions.
 ```
 
-Giá trị người dùng chọn là một **yêu cầu chuyển ngữ cảnh**. Nó không tự tạo ra tư cách thành viên mới.
+The user-selected value is a **context-switch request**. It does not create new membership.
 
-Nếu token mang active tenant, phải bảo đảm giá trị được tạo sau bước kiểm tra và ràng buộc đúng phiên/client. Không phát lại nguyên một tham số từ trình duyệt như claim đã được phê duyệt.
+If a token carries an active tenant, ensure the value is generated after verification and bound to the right session/client. Never echo a browser parameter straight into a claim as an approved membership.
 
-## 11. Rà soát mapper và mọi đích phát claim
+## 11. Reviewing mappers and all claim emission targets
 
-Khi một thuộc tính ảnh hưởng quyền, kiểm tra:
+When an attribute affects permissions, check:
 
-- Mapper nào đọc thuộc tính đó?
-- Mapper nằm ở client hay client scope dùng chung?
-- Claim phát vào access token, ID token, UserInfo hay SAML assertion?
-- Có mapper khác đọc alias hoặc bản sao của cùng thông tin không?
-- Có hardcoded/custom mapper tạo quyền theo đường khác không?
-- Những client và API nào đang tin claim này?
+- Which mappers read that attribute?
+- Do mappers sit on a client or a shared client scope?
+- Does the claim emit into access tokens, ID tokens, UserInfo, or SAML assertions?
+- Do other mappers read aliases or copies of the same info?
+- Do hardcoded/custom mappers generate permissions via another path?
+- Which clients and APIs trust this claim?
 
-Một sửa đổi quyền ghi có thể không xử lý được dữ liệu đã sao chép vào ứng dụng hoặc session note trước đó. Cần hiểu toàn bộ đường dữ liệu.
+Fixing write permissions may not clean up data already copied into applications or session notes earlier. Understand the full data path.
 
-Không mặc định giới hạn role scope mapping sẽ ngăn mọi mapper thuộc tính phát một claim có tên giống role. Role mapper và user attribute mapper có nguồn và quy tắc riêng.
+Do not assume role scope mappings stop an attribute mapper from emitting a claim named like a role. Role mappers and user attribute mappers follow separate sources and rules.
 
-## 12. Token cũ và dữ liệu đã bị sửa
+## 12. Old tokens and already altered data
 
-Khóa quyền ghi chỉ ngăn thay đổi tiếp theo theo đường đã bảo vệ. Nó không tự sửa dữ liệu sai đang lưu và không viết lại JWT đã phát.
+Locking write permissions only prevents future changes through the protected path. It does not automatically fix corrupted stored values or rewrite already issued JWTs.
 
-Ví dụ:
+For example:
 
 ```text
-09:00  Người dùng ghi tenant_id trái quyền
-09:01  Token chứa tenant_id đó được phát
-09:05  Quản trị viên khóa quyền sửa thuộc tính
-09:06  Token cũ vẫn giữ claim đã phát
+09:00  User writes unauthorized tenant_id
+09:01  Token containing that tenant_id is issued
+09:05  Admin locks attribute edit permissions
+09:06  Old token still carries the emitted claim
 ```
 
-Khi xử lý một lỗi đã được khai thác hoặc có khả năng làm dữ liệu sai, cần:
+When remediating an exploited bug or potentially corrupted data:
 
-1. Chặn đường ghi không hợp lệ.
-2. Xác định các tài khoản và giá trị cần đối soát.
-3. Khôi phục dữ liệu từ nguồn có thẩm quyền, không đoán chỉ từ giá trị hiện tại.
-4. Xử lý phiên, refresh token, access token cũ và cache theo yêu cầu thu hồi.
-5. Kiểm tra tác động lên dữ liệu nghiệp vụ và các bản sao hồ sơ.
+1. Block the invalid write path.
+2. Identify accounts and values requiring reconciliation.
+3. Restore data from authoritative sources rather than guessing from current values.
+4. Handle sessions, refresh tokens, old access tokens, and caches per revocation requirements.
+5. Assess impact on business data and profile copies.
 
-API chỉ xác minh JWT cục bộ có thể tiếp tục tin claim cũ tới khi token hết hạn hoặc biện pháp thu hồi bổ sung có hiệu lực. Kế hoạch khắc phục phải bao phủ giai đoạn này.
+APIs verifying JWTs only locally may keep trusting old claims until tokens expire or supplemental revocation takes effect. Remediation plans must cover this window.
 
-## 13. Kiểm thử bằng yêu cầu trực tiếp
+## 13. Testing with direct requests
 
-Không chỉ mở Account Console để thấy trường không có nút sửa. Cần dùng tài khoản thử nghiệm và gửi yêu cầu qua từng đường tự phục vụ mà hệ thống hỗ trợ.
+Do not merely open the Account Console and see that a field lacks an edit button. Use a test account and send direct requests against every self-service path the system exposes.
 
-Với mỗi đường, kiểm tra:
+For each path, verify:
 
 ```text
-Người không có quyền cố đổi trường nhạy cảm
-→ máy chủ không chấp nhận thay đổi
-→ đọc lại nguồn xác nhận giá trị giữ nguyên
-→ token mới không mang giá trị trái quyền
+Unprivileged user attempts to alter sensitive field
+→ server refuses the change
+→ reading back the source confirms the value is unchanged
+→ fresh token does not carry the unauthorized value
 ```
 
-Chỉ thấy response báo lỗi chưa đủ nếu dữ liệu vẫn bị ghi trước khi lỗi xảy ra. Ngược lại, một hệ thống có thể bỏ qua field không được phép thay vì trả lỗi; tiêu chí cốt lõi là thay đổi trái quyền không xảy ra và hành vi khớp hợp đồng.
+Seeing an error response alone is insufficient if the value was still persisted before the error occurred. Conversely, a system might ignore disallowed fields instead of throwing an error; the core criterion is that no unauthorized change persists and behavior matches the contract.
 
-### Ma trận kiểm tra tham khảo
+### Reference test matrix
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Result to confirm |
 |---|---|
-| Người dùng sửa ngôn ngữ hợp lệ | Cho phép theo chính sách |
-| Người dùng sửa department_code | Không thay đổi nếu chỉ nguồn quản trị được ghi |
-| Người dùng gửi thêm tenant_id vào API hồ sơ | Không được chuyển tiếp thành cập nhật quản trị |
-| Payload lồng trong attributes chứa field nhạy cảm | Vẫn bị kiểm soát đúng |
-| Form đăng ký có field quyền ngoài schema | Không tự tạo giá trị cấp quyền |
-| Required action cập nhật hồ sơ | Không mở quyền ghi ngoài User Profile policy |
-| Broker trả claim từ trường upstream tự sửa | Không được coi là nguồn thẩm quyền ngoài chính sách |
-| Đồng bộ LDAP chạy lại | Giá trị theo đúng nguồn và chế độ đã định |
-| Người dùng chọn tenant không có membership | Bị từ chối chuyển ngữ cảnh |
-| Admin đúng thẩm quyền cập nhật giá trị hợp lệ | Thành công và có bằng chứng quản trị |
-| Admin nhập giá trị sai định dạng | Validator hoặc lớp nghiệp vụ xử lý theo hợp đồng |
-| Token phát sau khi sửa nguồn hợp lệ | Có claim đúng kiểu và giá trị |
-| Token cũ chứa claim trước khắc phục | Hành vi truy cập khớp kế hoạch thu hồi |
-| API nhận token có role nhưng sai tenant tài nguyên | Không cho vượt ranh giới dữ liệu |
+| User edits allowed language | Permitted per policy |
+| User edits `department_code` | Unchanged when only admin context may write |
+| User injects `tenant_id` into profile API | Not forwarded into an administrative update |
+| Nested payload inside `attributes` with sensitive key | Still properly controlled |
+| Registration form includes unauthorized permission field | Does not create privileged value |
+| Update-profile required action | Does not open write access beyond User Profile policy |
+| Broker returns claim from upstream user-editable field | Not treated as authoritative outside policy |
+| LDAP sync reruns | Values follow authoritative source and configured mode |
+| User selects tenant without membership | Context switch denied |
+| Authorized admin updates valid value | Succeeds with administrative audit trail |
+| Admin enters invalid format | Validator or business layer handles per contract |
+| Token issued after valid source update | Claim reflects right type and value |
+| Old token containing pre-remediation claim | Access behavior matches revocation plan |
+| API receives token with role yet wrong resource tenant | Data boundary enforced |
 
-## 14. Quan sát và kiểm toán thay đổi
+## 14. Observability and auditing changes
 
-Nên ghi nhận metadata đủ để truy vết cập nhật nhạy cảm:
+Capture sufficient metadata to trace sensitive updates:
 
-- Chủ thể hoặc hệ thống thực hiện.
-- Người dùng đích và phạm vi realm/tenant.
-- Tên thuộc tính bị tác động.
-- Nguồn yêu cầu và mã phê duyệt nếu có.
-- Kết quả, thời điểm và mã tương quan.
+- Acting subject or system.
+- Target user and realm/tenant scope.
+- Affected attribute name.
+- Request source and approval reference if any.
+- Outcome, timestamp, and correlation ID.
 
-Cần cấu hình sự kiện và log theo khả năng phiên bản. Không mặc định mọi thay đổi qua mọi provider đều có cùng lịch sử sẵn dùng.
+Configure events and logs per version capabilities. Do not assume all changes across every provider share identical built-in history.
 
-Không ghi password, token, bí mật credential hoặc toàn bộ hồ sơ vào log để thuận tiện điều tra. Với giá trị thuộc tính nhạy cảm, quyết định cách ghi nhận theo mục đích và quyền truy cập log.
+Do not log passwords, tokens, credential secrets, or entire profiles for troubleshooting convenience. For sensitive attribute values, decide logging policy based on purpose and log access controls.
 
-Một lỗi lặp lại từ người dùng thường có thể là thao tác không hợp lệ hoặc ứng dụng gửi nhầm payload. Điều tra theo bằng chứng trước khi kết luận ý định, nhưng vẫn phải chặn thay đổi trái quyền.
+Repeated errors from a normal user may reflect invalid usage or an application sending buggy payloads. Investigate from evidence before assuming intent, while still blocking unauthorized edits.
 
-## 15. Quy trình triển khai thay đổi bảo vệ thuộc tính
+## 15. Rollout workflow for protecting attributes
 
-Khi một trường đang được tự sửa nhưng sắp được dùng để phân quyền, không chỉ thêm mapper rồi khóa giao diện.
+When a currently self-editable field is about to be used for authorization, do not merely add a mapper and lock the UI.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác định ý nghĩa quyền mới và nguồn có thẩm quyền.
-2. Kiểm kê mọi đường ghi và mọi nơi đọc thuộc tính.
-3. Đối soát dữ liệu hiện có để loại bỏ giá trị tự khai không đủ tin cậy.
-4. Cấu hình User Profile permissions, validators và chính sách thuộc tính chưa quản lý.
-5. Sửa API trung gian bằng allowlist và kiểm tra đối tượng.
-6. Kiểm tra mapping từ IdP/federation và các tác vụ import.
-7. Cấu hình mapper cùng hợp đồng claim rõ ràng.
-8. Kiểm thử quyền ghi, token mới và quyền tài nguyên.
-9. Xử lý token/cache cũ nếu việc chuyển đổi thay đổi mức tin cậy hoặc quyền.
-10. Theo dõi sau triển khai và có chủ sở hữu dữ liệu lâu dài.
+1. Define the new permission semantics and authoritative source.
+2. Inventory every write path and every reader of the attribute.
+3. Reconcile existing data to purge untrusted self-declared values.
+4. Configure User Profile permissions, validators, and unmanaged-attribute policies.
+5. Harden intermediate APIs with allowlists and target-subject checks.
+6. Inspect IdP/federation mappings and import jobs.
+7. Configure mappers with an explicit claim contract.
+8. Test write permissions, fresh tokens, and resource authorization.
+9. Handle old tokens/caches if the transition shifts trust levels or permissions.
+10. Monitor post-deployment and assign long-term data ownership.
 
-Nếu nhiều client dùng chung scope, đánh giá phạm vi ảnh hưởng trước khi phát một claim mới mang ý nghĩa cấp quyền.
+If multiple clients share a scope, evaluate blast radius before emitting a new authorization-bearing claim.
 
-## 16. Bài thực hành
+## 16. Lab exercise
 
-Trong realm thử nghiệm, tạo:
+In a test realm, create:
 
 ```text
-preferred_language: người dùng có thể sửa
-department_code: người dùng có thể xem, chỉ ngữ cảnh quản trị được sửa
-tenant_id: lấy từ nguồn quản trị hoặc membership đáng tin cậy
+preferred_language: user-editable
+department_code: user-viewable, editable only in admin context
+tenant_id: sourced from administrative provisioning or trusted membership
 ```
 
-Thêm mapper để quan sát claim trong token, rồi thực hiện:
+Add mappers to inspect claims in tokens, then perform:
 
-1. Đổi ngôn ngữ qua luồng tự phục vụ và xác nhận thành công.
-2. Thử sửa department_code qua giao diện và yêu cầu trực tiếp.
-3. Đọc lại hồ sơ và phát token mới để xác nhận không có thay đổi trái quyền.
-4. Thử gửi tenant_id qua một API hồ sơ minh họa có allowlist.
-5. Dùng tác vụ quản trị được phép cập nhật department_code hợp lệ.
-6. Kiểm tra token mới có giá trị đúng và token cũ giữ ảnh chụp trước đó.
-7. Thử truy cập tài nguyên tenant khác dù token có claim tổ chức.
+1. Change language through self-service and confirm success.
+2. Attempt to edit `department_code` via UI and direct requests.
+3. Read back the profile and issue a fresh token to verify no unauthorized change occurred.
+4. Attempt to submit `tenant_id` through an illustrative profile API using an allowlist.
+5. Use an authorized admin operation to update a valid `department_code`.
+6. Verify the new token has the updated value while old tokens keep the prior snapshot.
+7. Attempt to access another tenant's resource even with an organization claim present.
 
-Kết quả cần đạt là chứng minh người dùng chỉ sửa được dữ liệu họ được quyền kiểm soát, còn thuộc tính cấp quyền đi từ nguồn có thẩm quyền qua mapper tới điểm thực thi đã được kiểm tra. Bảo vệ chữ ký token chỉ có ý nghĩa đầy đủ khi bảo vệ cả dữ liệu mà máy chủ ký.
+The expected outcome is proving users can modify only data they are authorized to control, while authorization-bearing attributes flow from authoritative sources through mappers to tested enforcement points. Protecting token signatures delivers full value only when the data the server signs is protected too.

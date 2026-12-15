@@ -1,22 +1,22 @@
-# PATCH request: Cập nhật một phần tài nguyên và xác thực đúng hành động bằng HMAC
+# PATCH Requests: Partial Resource Updates and Accurate Action Authentication with HMAC
 
-Trong chương **HTTP method**, `PATCH` là phương thức yêu cầu máy chủ áp dụng một **patch document** lên tài nguyên đích. Ví dụ, client gửi `PATCH /v1/orders/42` để sửa hướng dẫn giao hàng mà không phải gửi lại toàn bộ đơn hàng. `PATCH` không chỉ mang ý nghĩa “sửa vài trường JSON”; **media type của body** quyết định cách các thay đổi được áp dụng, còn quyền thao tác và điều kiện phiên bản do API kiểm soát.
+In the **HTTP method** chapter, `PATCH` is the method that requests the server to apply a **patch document** to a target resource. For example, a client sends `PATCH /v1/orders/42` to update delivery instructions without resending the entire order. `PATCH` does not merely mean "edit a few JSON fields"; the **media type of the body** dictates how changes are applied, while operation permissions and version preconditions are controlled by the API.
 
-Đây là bài **PATCH request** thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mục tiêu của module là xác thực HTTP request bằng **HMAC với shared secret** và **canonical request** bao gồm method, URI, header hoặc body theo hợp đồng ký; xác minh chữ ký, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền. Vì thế bài học sẽ đi sâu vào cả **ngữ nghĩa PATCH** lẫn **các byte phải được ký** để yêu cầu cập nhật không bị chuyển thành hành động khác.
+This is the **PATCH request** lesson in the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module's goal is authenticating HTTP requests using **HMAC with a shared secret** and a **canonical request** including the method, URI, headers, or body per signing contract; verifying signatures, preventing replay with timestamps/nonces, managing key rotation, testing proxies/gateways, and distinguishing authentication from authorization. Therefore, this lesson examines both **PATCH semantics** and **which bytes must be signed** so an update request cannot be turned into another action.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt `PATCH` với `PUT`, `POST`; giải thích vì sao PATCH **không mặc định idempotent** và cần xử lý cập nhật **nguyên tử**.
-2. Đọc được JSON Patch và JSON Merge Patch, phân tích `Content-Type`, JSON Pointer, các operation và rủi ro sửa nhầm trường.
-3. Thiết kế hợp đồng HMAC ký chính xác `PATCH`, raw path/query, media type, `If-Match`, body digest, timestamp, nonce và audience.
-4. Kết hợp `If-Match`/strong ETag để tránh lost update; phân biệt **precondition**, **replay prevention** và **idempotency**.
-5. Viết lõi tạo/xác minh HMAC-SHA256 trong Java 17; tổ chức kiểm thử proxy, gateway, JSON Patch engine và phân quyền mức trường.
+1. Distinguish `PATCH` from `PUT` and `POST`; explain why PATCH is **not idempotent by default** and requires **atomic** update processing.
+2. Read JSON Patch and JSON Merge Patch, analyzing `Content-Type`, JSON Pointer, operations, and the risk of modifying unintended fields.
+3. Design an HMAC contract that signs exact `PATCH`, raw path/query, media type, `If-Match`, body digest, timestamp, nonce, and audience.
+4. Combine `If-Match`/strong ETag to prevent lost updates; distinguish **precondition**, **replay prevention**, and **idempotency**.
+5. Implement HMAC-SHA256 signing/verification core logic in Java 17; structure tests for proxies, gateways, the JSON Patch engine, and field-level authorization.
 
-## 2. Ngữ nghĩa HTTP PATCH
+## 2. HTTP PATCH Semantics
 
-Theo RFC 5789, phần thân của PATCH chứa tập chỉ dẫn thay đổi tài nguyên. Server cần hiểu định dạng patch document do API công bố:
+Per RFC 5789, the body of a PATCH contains a set of instructions for modifying a resource. The server must understand the patch document format published by the API:
 
 ```http
 PATCH /v1/orders/42 HTTP/1.1
@@ -27,29 +27,29 @@ If-Match: "order-42-v7"
 [{"op":"replace","path":"/deliveryInstructions","value":"Leave at reception"}]
 ```
 
-Ý định: chỉ cập nhật `deliveryInstructions` của đơn 42, **với điều kiện** resource hiện tại vẫn khớp strong ETag `"order-42-v7"`.
+Intent: update only `deliveryInstructions` on order 42, **provided** the current resource still matches strong ETag `"order-42-v7"`.
 
-| Phương thức | Hành vi thông thường | Đặc điểm cần lưu ý |
+| Method | Typical behavior | Key point to note |
 | --- | --- | --- |
-| `GET` | Lấy biểu diễn của resource. | Safe; việc đọc vẫn có thể cần HMAC và phân quyền. |
-| `PUT` | Tạo/thay thế trạng thái resource đích theo biểu diễn gửi lên. | Idempotent theo ngữ nghĩa HTTP. |
-| **`PATCH`** | Áp dụng các lệnh thay đổi từ patch document. | **Không mặc định idempotent**; phụ thuộc các lệnh cụ thể. |
-| `POST` | Xử lý biểu diễn theo ngữ nghĩa của tài nguyên nhận. | Thường tạo mới hoặc thực hiện hành động; không đồng nghĩa PATCH. |
-| `DELETE` | Yêu cầu loại bỏ liên kết resource đích. | Idempotent về mặt ngữ nghĩa HTTP; vẫn cần quyền xóa. |
+| `GET` | Retrieve a representation of a resource. | Safe; reading may still require HMAC and authorization. |
+| `PUT` | Create/replace target resource state with the submitted representation. | Idempotent in HTTP semantics. |
+| **`PATCH`** | Apply modification instructions from a patch document. | **Not idempotent by default**; depends on specific operations. |
+| `POST` | Process representation per target resource semantics. | Often creates or triggers an action; not equivalent to PATCH. |
+| `DELETE` | Request removal of target resource association. | Idempotent in HTTP semantics; still requires delete permission. |
 
-Một PATCH `replace /status` với cùng giá trị có thể tạo cùng trạng thái khi gọi nhiều lần. Ngược lại, `add /tags/-` chèn thêm phần tử cuối mảng sẽ tạo trùng nếu áp dụng lại. Vì vậy không xem mọi PATCH là idempotent chỉ vì “cập nhật một phần”.
+A `PATCH` `replace /status` with the same value can produce the same state when called repeatedly. Conversely, `add /tags/-` appending an element to the end of an array will create duplicates if reapplied. Therefore, do not assume every PATCH is idempotent merely because it is a "partial update."
 
-**Tính nguyên tử:** PATCH phải được áp dụng **toàn bộ hoặc không áp dụng phần nào**; nếu operation thứ ba thất bại, kết quả của hai operation đầu phải được rollback. Không để request khác quan sát trạng thái cập nhật dở. Với database, nên đặt kiểm tra phiên bản và thay đổi trong cùng một transaction hoặc cơ chế cập nhật điều kiện tương đương.
+**Atomicity:** PATCH must be applied **all-or-nothing**; if the third operation fails, the effects of the first two operations must be rolled back. Never let another request observe a partially applied update. With databases, place the version check and changes inside the same transaction or equivalent conditional update mechanism.
 
-Phản hồi thành công có thể là `204 No Content` hoặc `200 OK` khi trả biểu diễn cập nhật. Server có thể gửi ETag mới, ví dụ `ETag: "order-42-v8"`, để client làm điều kiện cho lần sửa tiếp theo.
+A successful response may be `204 No Content` or `200 OK` when returning the updated representation. The server may return a new ETag, such as `ETag: "order-42-v8"`, for the client to use as the precondition on the next edit.
 
-## 3. JSON Patch và JSON Merge Patch không giống nhau
+## 3. JSON Patch and JSON Merge Patch are not the same
 
-`PATCH` quy định phương thức, còn **`Content-Type`** quy định cách hiểu body. Hai định dạng phổ biến:
+`PATCH` specifies the method, whereas **`Content-Type`** specifies how to interpret the body. Two common formats:
 
 ### 3.1. JSON Patch — `application/json-patch+json`
 
-JSON Patch (RFC 6902) là **mảng operation có thứ tự**:
+JSON Patch (RFC 6902) is an **ordered array of operations**:
 
 ```json
 [
@@ -59,22 +59,22 @@ JSON Patch (RFC 6902) là **mảng operation có thứ tự**:
 ]
 ```
 
-| Operation | Ý nghĩa | Rủi ro khi xử lý |
+| Operation | Meaning | Processing risk |
 | --- | --- | --- |
-| `add` | Thêm/đặt giá trị. | `/tags/-` có thể thêm trùng khi retry. |
-| `remove` | Xóa giá trị tại path. | Phải kiểm tra sự tồn tại và quyền xóa. |
-| `replace` | Thay giá trị tại path tồn tại. | Kiểm tra quyền sửa trường và ràng buộc giá trị. |
-| `move` | Di chuyển từ `from` đến `path`. | Kiểm tra quyền đọc/xóa ở nguồn và ghi ở đích. |
-| `copy` | Sao chép từ `from` đến `path`. | Tránh sao chép dữ liệu nhạy cảm sang nơi ít bảo vệ. |
-| `test` | So sánh giá trị hiện tại và thất bại nếu không khớp. | Không được bỏ qua khi test thất bại; rollback toàn patch. |
+| `add` | Add/set a value. | `/tags/-` can append duplicates on retry. |
+| `remove` | Remove value at path. | Must verify existence and delete permission. |
+| `replace` | Replace value at existing path. | Check field edit permission and value constraints. |
+| `move` | Move from `from` to `path`. | Check read/delete permission on source and write permission on destination. |
+| `copy` | Copy from `from` to `path`. | Prevent copying sensitive data to a less-protected location. |
+| `test` | Compare current value and fail if mismatched. | Must not ignore a failed test; roll back the entire patch. |
 
-`path` và `from` dùng **JSON Pointer** (RFC 6901), khác với URL path. Khóa tên `a/b` được biểu diễn thành `/a~1b`; dấu `~` được mã hóa `~0`. Backend phải kiểm tra đường dẫn **sau khi engine giải mã JSON Pointer**. Kiểm tra quyền với chuỗi raw rồi để engine diễn giải đường khác có thể tạo lỗ hổng vượt quyền.
+`path` and `from` use **JSON Pointer** (RFC 6901), which differs from a URL path. A key named `a/b` is represented as `/a~1b`; `~` is escaped as `~0`. The backend must validate paths **after the engine decodes the JSON Pointer**. Checking permissions against the raw string while letting the engine resolve a different path can create an authorization bypass vulnerability.
 
-Không được thực thi một phần các operation. Nếu `test` thất bại, hoặc operation sau cùng không hợp lệ, server phải từ chối toàn bộ patch mà không để lại thay đổi trung gian.
+Never execute operations partially. If `test` fails, or the final operation is invalid, the server must reject the entire patch leaving no intermediate changes.
 
 ### 3.2. JSON Merge Patch — `application/merge-patch+json`
 
-JSON Merge Patch (RFC 7396) dùng một đối tượng mô tả phần muốn trộn:
+JSON Merge Patch (RFC 7396) uses an object describing the portion to merge:
 
 ```json
 {
@@ -83,15 +83,15 @@ JSON Merge Patch (RFC 7396) dùng một đối tượng mô tả phần muốn t
 }
 ```
 
-Trong Merge Patch, member có giá trị `null` biểu thị **xóa member** ở object đích; nó không luôn biểu thị “ghi giá trị null”. Mảng thường bị **thay toàn bộ**, không có operation thêm ở vị trí `-` như JSON Patch. Merge Patch phù hợp một số thay đổi thuộc tính đơn giản, nhưng cần thận trọng với resource có nhiều giá trị null hợp lệ hoặc mảng lớn.
+In Merge Patch, a member with value `null` means **delete that member** from the target object; it does not generally mean "write a null value." Arrays are typically **replaced wholesale**, with no append-at-`-` operation like JSON Patch. Merge Patch suits certain simple property updates, though caution is needed for resources with many legitimate null values or large arrays.
 
-**Hợp đồng V1 xuyên suốt bài chọn JSON Patch.** Endpoint chỉ chấp nhận `application/json-patch+json`. Nếu API hỗ trợ Merge Patch, phải khai báo media type riêng và kiểm thử parser, validation và authorization tương ứng. Không được dùng cùng chữ ký khi kẻ trung gian đổi `Content-Type` làm body được diễn giải theo định dạng khác.
+**The V1 contract throughout this lesson selects JSON Patch.** The endpoint accepts only `application/json-patch+json`. If an API supports Merge Patch, it must declare a separate media type and test the corresponding parser, validation, and authorization. Never allow the same signature to remain valid if an intermediary changes `Content-Type` so the body is interpreted under a different format.
 
-Có thể dùng header `Accept-Patch` trong phản hồi `OPTIONS` để công bố các patch media type API hỗ trợ. Chính sách xác thực cho `OPTIONS`/preflight là một vấn đề định tuyến riêng.
+An `Accept-Patch` header can be used in `OPTIONS` responses to advertise supported patch media types. Authentication policy for `OPTIONS`/preflight is a separate routing concern.
 
-## 4. If-Match và ETag: bảo vệ trạng thái mà PATCH sẽ sửa
+## 4. If-Match and ETag: protecting the state that PATCH will modify
 
-PATCH thường phụ thuộc vào **trạng thái hiện tại**. Nếu client A và B cùng đọc resource ở phiên bản `v7`, client B cập nhật trước, PATCH từ A có thể ghi đè thay đổi mới nếu không ràng buộc phiên bản.
+PATCH often depends on **current state**. If clients A and B both read a resource at version `v7` and client B updates first, a PATCH from A could overwrite the new change if not version-bound.
 
 ```mermaid
 sequenceDiagram
@@ -106,33 +106,33 @@ sequenceDiagram
     S-->>A: 412 Precondition Failed
 ```
 
-`If-Match` dùng **strong comparison** với entity-tag của biểu diễn hiện hành. Weak ETag dạng `W/"..."` không thỏa strong comparison của `If-Match`. Nếu precondition không còn đúng, server thường trả **`412 Precondition Failed`**. Nếu API yêu cầu điều kiện mà client không gửi, nó có thể dùng **`428 Precondition Required`**.
+`If-Match` uses **strong comparison** against the current representation's entity-tag. Weak ETags of the form `W/"..."` do not satisfy strong comparison for `If-Match`. If the precondition no longer holds, the server typically returns **`412 Precondition Failed`**. If the API requires a precondition and the client omits it, it can return **`428 Precondition Required`**.
 
-ETag là **opaque token** do server phát hành. Chuỗi `"order-42-v7"` chỉ là ví dụ dễ hiểu; đừng xây logic nghiệp vụ dựa vào việc bóc ký tự “v7” từ ETag.
+An ETag is an **opaque token** issued by the server. Strings like `"order-42-v7"` are just easy-to-read examples; do not build business logic by parsing `"v7"` out of the ETag.
 
-Kiểm tra ETag và áp dụng thay đổi phải là **một thao tác nguyên tử đối với trạng thái tài nguyên**. Đọc ETag ở một transaction rồi áp dụng patch ở transaction khác có thể tạo race condition.
+Checking the ETag and applying changes must be **one atomic operation on resource state**. Reading the ETag in one transaction and applying the patch in another can create a race condition.
 
-**Trong hợp đồng HMAC của bài, `If-Match` là một header được ký.** Nếu chữ ký chỉ bảo vệ method/URI/body mà bỏ qua `If-Match`, một bên có thể thay điều kiện cập nhật trên đường truyền mà chữ ký vẫn hợp lệ. Khi client quyết định cập nhật theo phiên bản mới sau `412`, client phải tạo **request mới, timestamp/nonce mới và signature mới**.
+**In this lesson's HMAC contract, `If-Match` is a signed header.** If the signature protects only method/URI/body while omitting `If-Match`, an intermediary could alter the update condition in transit while the signature stays valid. When a client decides to update against the new version after a `412`, it must create a **new request, new timestamp/nonce, and new signature**.
 
-## 5. Chọn những thành phần của PATCH cần ký
+## 5. Selecting which PATCH components to sign
 
-Không tồn tại một canonical request chung cho mọi hệ thống HMAC. Bên gửi và bên nhận phải tuân theo cùng hợp đồng, ở đây đặt tên **HMAC-SHA256-V1**:
+There is no universal canonical request across all HMAC systems. Sender and receiver must follow the same contract, named **HMAC-SHA256-V1** here:
 
-| Phần dữ liệu | Quy tắc minh họa |
+| Data part | Illustrative rule |
 | --- | --- |
-| Thuật toán | HMAC-SHA256, **đầy đủ 32 byte** tag. |
-| Dạng chữ ký | `X-Signature: v1=<Base64 chuẩn có padding>`. |
-| Key ID | Header `X-Key-Id` tham chiếu một credential ACTIVE và secret của client. |
-| Method | Chính xác **`PATCH`**, không tự chuyển `patch` thành `PATCH`. |
-| Request target | Raw origin-form path + raw query nếu có; giữ thứ tự và percent-encoding. |
-| Audience | Giá trị cố định `orders-api-prod` được ký để ràng buộc môi trường/dịch vụ. |
-| Content type | Giá trị header duy nhất, chính xác `application/json-patch+json`. |
-| Điều kiện cập nhật | Strong ETag từ `If-Match`, được ký. |
-| Timestamp/nonce | Các header `X-Timestamp` và `X-Nonce` đã ký, có kiểm tra freshness/replay. |
-| Body | Hex chữ thường của SHA-256 trên **raw body bytes**. |
-| Nối dòng | UTF-8, LF (`\n`) giữa các dòng; **không có LF cuối**. |
+| Algorithm | HMAC-SHA256, **full 32-byte** tag. |
+| Signature format | `X-Signature: v1=<standard padded Base64>`. |
+| Key ID | `X-Key-Id` header referencing an ACTIVE credential and client secret. |
+| Method | Exact **`PATCH`**, never auto-converting `patch` to `PATCH`. |
+| Request target | Raw origin-form path + raw query if present; preserve ordering and percent-encoding. |
+| Audience | Fixed value `orders-api-prod` signed to bind environment/service. |
+| Content type | Single header value, exact `application/json-patch+json`. |
+| Update precondition | Strong ETag from `If-Match`, signed. |
+| Timestamp/nonce | Signed `X-Timestamp` and `X-Nonce` headers, checked for freshness/replay. |
+| Body | Lowercase hex of SHA-256 over **raw body bytes**. |
+| Line joining | UTF-8, LF (`\n`) between lines; **no trailing LF**. |
 
-Request gửi đi:
+Outbound request:
 
 ```http
 PATCH /v1/orders/42 HTTP/1.1
@@ -147,7 +147,7 @@ X-Signature: v1=<BASE64_HMAC_SHA256>
 [{"op":"replace","path":"/deliveryInstructions","value":"Leave at reception"}]
 ```
 
-Canonical string tương ứng:
+Corresponding canonical string:
 
 ```text
 HMAC-SHA256-V1
@@ -162,29 +162,29 @@ x-nonce:Zq8DxKtUokcwPGNj3d_yvQ
 sha256:<LOWERCASE_HEX_OF_SHA256_RAW_BODY>
 ```
 
-Các đoạn trong `<...>` là **placeholder**, không phải giá trị signature hoặc digest thực. Client tính SHA-256 trên **chính xác byte JSON Patch gửi đi**, điền digest vào dòng cuối, rồi tính:
+Segments in `<...>` are **placeholders**, not actual signature or digest values. The client computes SHA-256 over the **exact JSON Patch bytes sent**, fills the digest into the last line, and then computes:
 
 \[
 \text{signatureBytes} = \operatorname{HMAC}_{\mathrm{SHA256}}
   (\text{sharedSecret}, \operatorname{UTF8}(\text{canonicalRequest}))
 \]
 
-Chữ ký được Base64 rồi gắn prefix `v1=`. Server phải **tự dựng canonical request từ method/URI/header/body đã nhận**, tìm shared secret qua key ID và tính lại HMAC để so sánh. Header `X-Signature` không được đưa vào dữ liệu ký.
+The signature is Base64-encoded and prefixed with `v1=`. The server must **reconstruct the canonical request itself from the received method/URI/headers/body**, look up the shared secret via key ID, and recompute the HMAC for comparison. The `X-Signature` header is not included in the signed data.
 
-### Thay gì thì chữ ký phải khác?
+### What changes must produce a different signature?
 
-| Thay đổi | Vì sao thay đổi MAC |
+| Change | Why the MAC changes |
 | --- | --- |
-| `PATCH` → `PUT` hoặc `POST` | Method là một dòng có ký. |
-| `/v1/orders/42` → `/v1/orders/43` | Raw request target được ký. |
-| `If-Match: "order-42-v7"` → `"order-42-v8"` | Điều kiện phiên bản được ký. |
-| JSON Patch → JSON Merge Patch | Media type được ký, và ngữ nghĩa parser cũng thay đổi. |
-| Thêm whitespace, đổi thứ tự operation hoặc sửa giá trị body | Raw body digest khác, dù JSON đôi khi có thể tương đương về ngữ nghĩa. |
-| Đổi timestamp/nonce | Dữ liệu ký khác và phải kiểm tra độ mới. |
+| `PATCH` -> `PUT` or `POST` | Method is a signed line. |
+| `/v1/orders/42` -> `/v1/orders/43` | Raw request target is signed. |
+| `If-Match: "order-42-v7"` -> `"order-42-v8"` | Version precondition is signed. |
+| JSON Patch -> JSON Merge Patch | Media type is signed, and parser semantics change as well. |
+| Add whitespace, reorder operations, or alter body values | Raw body digest differs, even if JSON may sometimes be semantically equivalent. |
+| Change timestamp/nonce | Signed data differs and freshness must be checked. |
 
-Không băm một đối tượng JSON đã parse và serialize lại nếu hợp đồng yêu cầu **raw body**. Các SDK phải gửi đúng byte mà chúng đã ký.
+Never hash a parsed and re-serialized JSON object if the contract requires **raw body**. SDKs must transmit the exact bytes they signed.
 
-## 6. Luồng xử lý PATCH: xác thực khác với cập nhật
+## 6. PATCH processing flow: authentication vs. updating
 
 ```mermaid
 sequenceDiagram
@@ -194,35 +194,35 @@ sequenceDiagram
     participant N as Shared nonce store
     participant B as Business API/DB
     C->>G: PATCH + keyId + If-Match + nonce + signature + body
-    G->>K: Tra keyId đúng audience và hiệu lực
+    G->>K: Look up keyId for right audience and validity
     K-->>G: Secret + clientId
-    G->>G: Tạo canonical bytes và verify full HMAC
-    G->>N: Claim nonce nguyên tử sau khi MAC đúng
-    N-->>G: Fresh hoặc replay
+    G->>G: Build canonical bytes and verify full HMAC
+    G->>N: Atomic nonce claim after valid MAC
+    N-->>G: Fresh or replay
     alt Authenticated + fresh
-        G->>B: Principal đã xác thực + request
-        B->>B: Kiểm tra tenant/resource/field permissions
+        G->>B: Authenticated principal + request
+        B->>B: Check tenant/resource/field permissions
         B->>B: Atomic strong ETag check + apply all operations
-        B-->>C: 204 + ETag mới hoặc lỗi PATCH/precondition
-    else Chữ ký hoặc replay không hợp lệ
-        G-->>C: Từ chối, không tạo side effect
+        B-->>C: 204 + new ETag or PATCH/precondition error
+    else Invalid signature or replay
+        G-->>C: Reject, produce no side effects
     end
 ```
 
-Thứ tự áp dụng trong backend:
+Processing order in the backend:
 
-1. **Validate HTTP:** chỉ chấp nhận token `PATCH` đúng byte, raw target phù hợp, header ký không trùng, Content-Type đúng, body trong giới hạn kích thước.
-2. **Tra credential:** key ID phải có trạng thái ACTIVE, đúng audience/môi trường, chưa bị thu hồi và ánh xạ tới **một** secret. Không dùng `X-Key-Id` chưa xác minh làm danh tính client.
-3. **Verify HMAC:** tự băm raw body, dựng canonical request rồi tính HMAC-SHA256; so toàn bộ 32 byte bằng API so sánh an toàn.
-4. **Check freshness:** timestamp nằm trong cửa sổ; claim `(keyId, nonce)` bằng thao tác nguyên tử trên kho dùng chung **sau khi chữ ký đúng và trước mutation**.
-5. **Authorize:** kiểm tra quyền client trên resource và tất cả trường/JSON Pointer mà patch đọc, ghi, xóa hoặc di chuyển.
-6. **Conditional atomic patch:** kiểm tra strong ETag hiện tại bằng `If-Match` trong transaction rồi áp dụng tất cả operation hoặc rollback. Trả status/ETag theo hợp đồng.
+1. **Validate HTTP:** accept only exact-byte `PATCH` token, valid raw target, non-duplicate signed headers, exact Content-Type, body within size limits.
+2. **Look up credential:** key ID must be ACTIVE, match audience/environment, not be revoked, and map to **one** secret. Never use unverified `X-Key-Id` as client identity.
+3. **Verify HMAC:** hash raw body directly, build canonical request, compute HMAC-SHA256; compare all 32 bytes using a safe comparison API.
+4. **Check freshness:** timestamp within window; claim `(keyId, nonce)` atomically in a shared store **after signature validation and before mutation**.
+5. **Authorize:** verify client permissions on the resource and every field/JSON Pointer that the patch reads, writes, removes, or moves.
+6. **Conditional atomic patch:** verify current strong ETag with `If-Match` inside a transaction, then apply all operations or roll back. Return status/ETag per contract.
 
-Nếu `If-Match` không khớp, nonce của request vừa xác minh có thể **đã được claim**. Client đọc lại trạng thái, quyết định patch mới, tạo timestamp/nonce mới và ký lại; không dùng lại signature/nonce cũ.
+If `If-Match` mismatches, the verified request's nonce may **already have been claimed**. The client re-reads the state, decides on the new patch, generates a new timestamp/nonce, and re-signs; never reuse the old signature/nonce.
 
-## 7. Java 17: tạo canonical PATCH và xác minh HMAC-SHA256
+## 7. Java 17: generating canonical PATCH and verifying HMAC-SHA256
 
-Ví dụ sau tập trung vào **phần lõi mật mã**. Nó chưa có JSON Patch engine, HTTP middleware, credential registry, nonce store hay transaction. `PatchRequest` phải do HTTP adapter tạo từ method, raw target, header và **raw body bytes thực nhận** ở ranh giới đáng tin.
+The following example focuses on the **cryptographic core**. It does not include a JSON Patch engine, HTTP middleware, credential registry, nonce store, or transactions. `PatchRequest` must be built by the HTTP adapter from the method, raw target, headers, and **actual raw body bytes received** at the trust boundary.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -272,8 +272,8 @@ public final class SignedPatchV1 {
                 || r.rawBody().length > 65536) {
             throw new IllegalArgumentException("Invalid PATCH signing fields");
         }
-        // Chỉ là kiểm tra tối thiểu; adapter/gateway còn phải chống
-        // path normalization, encoded delimiter và parser ambiguity.
+        // Minimal check only; adapter/gateway must still prevent
+        // path normalization, encoded delimiters, and parser ambiguity.
         for (int i = 0; i < r.rawTarget().length(); i++) {
             char c = r.rawTarget().charAt(i);
             if (c < 0x21 || c > 0x7e || c == '#' || c == '\\') {
@@ -311,7 +311,7 @@ public final class SignedPatchV1 {
 
     private static byte[] hmac(byte[] secret, byte[] data)
             throws GeneralSecurityException {
-        // Chính sách credential production của ví dụ: >= 32 byte ngẫu nhiên.
+        // Production credential policy for the example: >= 32 random bytes.
         if (secret == null || secret.length < 32) {
             throw new IllegalStateException("Invalid HMAC credential");
         }
@@ -348,7 +348,7 @@ public final class SignedPatchV1 {
     }
 
     public static void main(String[] args) throws Exception {
-        byte[] testSecret = new byte[32]; // Chỉ dành cho test
+        byte[] testSecret = new byte[32]; // For test only
         Arrays.fill(testSecret, (byte) 0x4b);
         byte[] body = ("[{\"op\":\"replace\",\"path\":\"/deliveryInstructions\","
                 + "\"value\":\"Leave at reception\"}]")
@@ -381,23 +381,23 @@ public final class SignedPatchV1 {
 }
 ```
 
-Trong ví dụ trên, Java `MessageDigest.isEqual` so sánh **MAC output dạng byte**, còn Base64 chỉ là cách gửi 32 byte qua header HTTP. Hợp đồng yêu cầu Base64 chuẩn có padding, nên code kiểm tra bằng cách encode lại và so với input để loại dạng không canonical. Trường hợp chữ ký không khớp trả `false`; lỗi secret/provider là lỗi cấu hình hạ tầng cần xử lý riêng.
+In this example, Java's `MessageDigest.isEqual` compares the **MAC output in bytes**, whereas Base64 is merely how the 32 bytes are transmitted in the HTTP header. The contract requires standard padded Base64, so the code checks by re-encoding and comparing against the input to reject non-canonical forms. Signature mismatch returns `false`; secret/provider errors are infrastructure configuration errors to be handled separately.
 
-**Giới hạn cần bổ sung khi tích hợp:**
+**Limitations to address during integration:**
 
-- HTTP adapter phải loại bỏ header ký trùng, kiểm tra request target và method từ parser đáng tin, giới hạn body/header và bảo toàn byte gốc. Code này chưa tự giải quyết tất cả dạng path traversal, double decoding hoặc khác biệt router.
-- Registry ánh xạ `keyId` đến **đúng một** secret ACTIVE, kèm audience/môi trường và client ID. Secret phải được cấp từ bộ sinh ngẫu nhiên mật mã và quản lý an toàn.
-- Timestamp phải được parse bằng `Instant.parse` và so với đồng hồ server; nonce phải có entropy đủ mạnh (ví dụ 128 bit ngẫu nhiên), claim nguyên tử trong store dùng chung. Regex ở ví dụ **chỉ kiểm tra định dạng**, chưa thực thi replay prevention.
-- JSON Patch engine parse đúng RFC 6902, kiểm tra đường dẫn và quyền theo field, áp dụng thay đổi nguyên tử với kiểm tra `If-Match`. Lõi mật mã không thực thi patch.
-- Với `PatchRequest` chứa `byte[]`, tránh mutation body sau khi ký; ở lớp production có thể copy mảng khi nhận/đọc hoặc dùng immutable byte container.
-- Nếu thêm `Idempotency-Key` vào header quyết định hành vi retry, phải đưa nó vào hợp đồng ký và ràng buộc key với client/target/fingerprint request.
+- The HTTP adapter must reject duplicate signed headers, validate request target and method from a trusted parser, enforce body/header limits, and preserve raw bytes. This code does not by itself address all forms of path traversal, double decoding, or router discrepancies.
+- The registry maps `keyId` to **exactly one** ACTIVE secret, along with audience/environment and client ID. Secrets must be provisioned from a cryptographic random generator and managed securely.
+- Timestamp must be parsed with `Instant.parse` and compared against the server clock; nonce must have sufficient entropy (e.g., 128 random bits) and be claimed atomically in a shared store. Regex checks in the example **only validate format** and do not enforce replay prevention.
+- The JSON Patch engine parses per RFC 6902, checks paths and field-level permissions, and applies changes atomically with the `If-Match` check. The cryptographic core does not execute patches.
+- With `PatchRequest` holding `byte[]`, avoid mutating the body after signing; in a production layer, copy the array on receipt/read or use an immutable byte container.
+- If adding `Idempotency-Key` to headers governing retry behavior, include it in the signing contract and bind the key to client/target/request fingerprint.
 
-### Java HttpClient gửi phương thức PATCH
+### Java HttpClient sending the PATCH method
 
-Java 17 `java.net.http.HttpRequest.Builder` có thể gửi PATCH bằng `method("PATCH", BodyPublishers.ofByteArray(rawBody))`:
+Java 17's `java.net.http.HttpRequest.Builder` can send PATCH using `method("PATCH", BodyPublishers.ofByteArray(rawBody))`:
 
 ```java
-// uri, rawBody, timestamp, nonce và signature đã được tạo từ cùng request.
+// uri, rawBody, timestamp, nonce, and signature are built from the same request.
 java.net.http.HttpRequest request =
         java.net.http.HttpRequest.newBuilder(uri)
         .header("Content-Type", "application/json-patch+json")
@@ -411,118 +411,118 @@ java.net.http.HttpRequest request =
         .build();
 ```
 
-Đây là **mảnh tích hợp**, không phải một class có thể chạy độc lập: `uri`, `rawBody` và các biến header phải được tạo cùng bộ dữ liệu mà client đã ký. Kiểm thử URI thực gửi (đặc biệt `:path` ở HTTP/2), body bytes và việc proxy biến đổi request để bảo đảm verifier dựng lại đúng canonical string.
+This is an **integration snippet**, not a standalone runnable class: `uri`, `rawBody`, and header variables must be constructed from the exact dataset the client signed. Test the actual URI transmitted (especially `:path` in HTTP/2), body bytes, and proxy request transformations to ensure the verifier reconstructs the identical canonical string.
 
-## 8. Replay, retry, ETag và idempotency giải quyết các vấn đề khác nhau
+## 8. Replay, retry, ETag, and idempotency solve different problems
 
-| Cơ chế | Bảo vệ điều gì? | Ví dụ PATCH |
+| Mechanism | What does it protect? | PATCH example |
 | --- | --- | --- |
-| **HMAC** | Tính toàn vẹn những thành phần đã ký và possession của shared secret. | Sửa `PATCH` thành `POST` hoặc sửa body mà giữ signature cũ sẽ bị chặn. |
-| **Timestamp + nonce** | Giới hạn tuổi và chặn gửi lại **cùng request đã ký**. | Copy nguyên request và nonce lần thứ hai bị từ chối. |
-| **`If-Match`** | Cập nhật chỉ khi phiên bản resource vẫn khớp. | ETag đã từ `v7` thành `v8` thì trả `412`. |
-| **Idempotency key** (nếu hỗ trợ) | Retry cùng ý định nghiệp vụ không bị thực thi nhiều lần. | `add /tags/-` được ký lại với nonce mới nhưng không được chèn trùng ngoài dự tính. |
+| **HMAC** | Integrity of signed components and possession of the shared secret. | Changing `PATCH` to `POST` or altering body while keeping old signature is blocked. |
+| **Timestamp + nonce** | Bounds age and blocks resending the **same signed request**. | Copying the exact request and nonce a second time is rejected. |
+| **`If-Match`** | Updates only if the resource version still matches. | If ETag changed from `v7` to `v8`, returns `412`. |
+| **Idempotency key** (if supported) | Retries of the same business intent are not executed multiple times. | `add /tags/-` re-signed with a new nonce is not inserted twice unexpectedly. |
 
-Với cửa sổ timestamp **±300 giây**, một request có timestamp ở tương lai 300 giây có thể được nhận rất sớm và còn hợp lệ đến khoảng 600 giây sau lần nhận đầu. Nonce phải được giữ **đến sau `timestamp + window`, cộng biên an toàn**, hoặc có TTL đủ dài; giữ 300 giây từ lần nhận đầu có thể mở lại cửa sổ replay. Kho nonce dùng chung giữa các instance, thao tác claim nguyên tử (*insert-if-absent*), và **fail closed** nếu store hỏng.
+With a **±300-second** timestamp window, a request timestamped 300 seconds in the future can be received early and remain valid up to roughly 600 seconds after initial receipt. The nonce must be retained **until after `timestamp + window`, plus a safety margin**, or have a sufficiently long TTL; keeping it for 300 seconds from first receipt can reopen the replay window. The nonce store must be shared across instances, claim atomically (*insert-if-absent*), and **fail closed** if the store fails.
 
-Khi retry, client nên tạo timestamp/nonce mới và tính lại signature. Nếu PATCH không idempotent, cần idempotency nghiệp vụ hoặc xác định lại phiên bản qua ETag. `If-Match` giúp chặn cập nhật trên phiên bản cũ, nhưng không bảo đảm chống mọi dạng side effect lặp, ví dụ một operation không làm đổi ETag hoặc tạo sự kiện ngoài tài nguyên.
+On retry, the client should generate a fresh timestamp/nonce and recompute the signature. If the PATCH is non-idempotent, business idempotency or re-checking the version via ETag is required. `If-Match` helps prevent updates against stale versions, though it does not guarantee protection against all repeated side effects—for example, an operation that does not change the ETag or emits events outside the resource.
 
-## 9. Key rotation không thay quyền trên PATCH
+## 9. Key rotation does not change permissions on PATCH
 
-Trong khoảng rotation, một client có thể có hai phiên bản credential:
+During rotation, a client may have two credential versions:
 
-| Key ID | Secret | Client principal | Trạng thái |
+| Key ID | Secret | Client principal | Status |
 | --- | --- | --- | --- |
-| `partner-a-202611` | Secret A | `partner-a` | ACTIVE trong thời gian overlap. |
-| `partner-a-202702` | Secret B | `partner-a` | ACTIVE mới. |
-| `partner-a-202608` | Đã thu hồi | `partner-a` | REVOKED; không chấp nhận. |
+| `partner-a-202611` | Secret A | `partner-a` | ACTIVE during overlap period. |
+| `partner-a-202702` | Secret B | `partner-a` | New ACTIVE. |
+| `partner-a-202608` | Revoked | `partner-a` | REVOKED; rejected. |
 
-Khi request khai key ID nào, verifier chỉ dùng **secret của chính key ID đó**. Không thử tất cả secret khi chữ ký sai. Sau khi thu hồi credential, cập nhật trạng thái nhanh trên gateway/cache; nếu secret lộ, phải thay secret thực, không chỉ đổi tên key ID.
+Whichever key ID the request declares, the verifier uses **only that key ID's secret**. Never try all secrets when a signature fails. Once a credential is revoked, propagate status quickly to gateways/caches; if a secret leaks, replace the actual secret rather than just renaming the key ID.
 
-**Xác thực không phải phân quyền:** HMAC đúng dưới principal `partner-a` không cấp quyền sửa mọi trường trong đơn hàng. Ví dụ client chỉ được sửa `/deliveryInstructions` nhưng gửi:
+**Authentication is not authorization:** a valid HMAC under principal `partner-a` does not grant permission to edit every field in an order. For example, a client allowed to edit only `/deliveryInstructions` sends:
 
 ```json
 [{"op":"replace","path":"/totalAmount","value":0}]
 ```
 
-Server phải **từ chối vì thiếu quyền**, dù chữ ký, timestamp, nonce và ETag đều hợp lệ. Đối với `move` và `copy`, cần xét cả `from` lẫn `path`; tránh sao chép dữ liệu như `paymentToken` sang trường công khai. JSON Pointer phải được parse/giải mã theo chuẩn trước khi áp chính sách field. Sau authorization còn có business validation: trạng thái đơn, giá trị tiền, khả năng sửa khi đã giao hàng, v.v.
+The server must **deny due to insufficient permissions**, even when signature, timestamp, nonce, and ETag are all valid. For `move` and `copy`, inspect both `from` and `path`; avoid copying data like `paymentToken` into a public field. JSON Pointers must be parsed/decoded per specification before applying field policies. Beyond authorization comes business validation: order status, monetary values, editability after shipment, etc.
 
-## 10. Kiểm thử PATCH qua proxy/gateway
+## 10. Testing PATCH through proxies/gateways
 
-| Biến đổi trung gian | Tác động đến xác thực và thực thi |
+| Intermediate transformation | Impact on authentication and execution |
 | --- | --- |
-| `PATCH` bị chuyển thành `POST` hoặc middleware dùng `X-HTTP-Method-Override`. | Canonical method khác; không chấp nhận override ngoài hợp đồng ký. |
-| Gateway rewrite `/public/v1/orders/42` thành `/v1/orders/42`. | Raw target khác; xác minh trước rewrite hoặc chuyển raw target gốc qua kênh tin cậy. |
-| Proxy sửa `If-Match`. | Nếu header được ký đúng, HMAC phát hiện thay đổi. |
-| `Content-Type` bị chỉnh hoặc header trùng bị gộp. | Có thể đổi media type parser hoặc canonical bytes, cần từ chối nhập nhằng. |
-| JSON Patch được parse rồi serialize lại. | Raw body bytes/digest thay đổi, dẫn tới MAC mismatch. |
-| HTTP/2 `:method`/`:path` chuyển sang HTTP/1.1. | Phải bảo toàn method và raw target theo hợp đồng; test cả percent-encoding/query. |
-| Client ngoài gửi `X-Authenticated-Client` giả. | Gateway phải xóa header tự khai; backend chỉ tin principal từ kênh nội bộ bảo vệ. |
+| `PATCH` changed to `POST` or middleware uses `X-HTTP-Method-Override`. | Canonical method differs; disallow overrides outside signing contract. |
+| Gateway rewrites `/public/v1/orders/42` to `/v1/orders/42`. | Raw target differs; verify before rewrite or forward original raw target over a trusted channel. |
+| Proxy alters `If-Match`. | When the header is properly signed, HMAC detects the change. |
+| `Content-Type` modified or duplicate headers merged. | May switch media type parser or canonical bytes; reject ambiguity. |
+| JSON Patch parsed and re-serialized. | Raw body bytes/digest change, causing MAC mismatch. |
+| HTTP/2 `:method`/`:path` translated to HTTP/1.1. | Must preserve method and raw target per contract; test percent-encoding/queries too. |
+| External client sends forged `X-Authenticated-Client`. | Gateway must strip self-asserted headers; backend trusts principal only from protected internal channel. |
 
-Nơi xác minh HMAC nên được chọn theo **ranh giới tin cậy trước các phép rewrite** khi có thể. Nếu backend xác minh sau rewrite, phải thiết kế rõ đường truyền dữ liệu gốc đáng tin và kiểm thử thực tế. Không lấy `X-Original-URI` hay `X-Forwarded-*` do client tự khai làm nguồn canonical request.
+Choose the HMAC verification point along a **trust boundary before rewrites** whenever possible. If the backend verifies after rewrites, design an explicit trusted channel carrying original data and test it end-to-end. Never take client-supplied `X-Original-URI` or `X-Forwarded-*` as the source for the canonical request.
 
-## 11. Mã lỗi và cách báo lỗi an toàn
+## 11. Error codes and safe error reporting
 
-| Tình huống | Mã HTTP thường phù hợp |
+| Situation | Usually appropriate HTTP code |
 | --- | --- |
-| Chữ ký thiếu/sai, credential không hợp lệ hoặc replay | `401 Unauthorized` hay mã lỗi xác thực tương ứng hợp đồng. |
-| HMAC đúng nhưng thiếu quyền resource/trường | `403 Forbidden`. |
-| JSON sai cú pháp hoặc JSON Patch sai cấu trúc | `400 Bad Request`. |
-| Media type PATCH không được hỗ trợ | `415 Unsupported Media Type`. |
-| Patch hợp lệ về cú pháp nhưng vi phạm ràng buộc nội dung/nghiệp vụ | `422 Unprocessable Content`. |
-| Trạng thái resource xung đột mà không thuộc lỗi precondition cụ thể | `409 Conflict` khi thích hợp. |
-| Strong ETag trong `If-Match` không khớp | `412 Precondition Failed`. |
-| Endpoint yêu cầu `If-Match` nhưng request thiếu | `428 Precondition Required`, nếu API áp dụng. |
-| Thành công không trả body / có trả body | `204 No Content` / `200 OK`. |
+| Missing/invalid signature, invalid credential, or replay | `401 Unauthorized` or corresponding auth error code per contract. |
+| Valid HMAC, lacking resource/field permission | `403 Forbidden`. |
+| Malformed JSON or invalid JSON Patch structure | `400 Bad Request`. |
+| Unsupported PATCH media type | `415 Unsupported Media Type`. |
+| Syntactically valid patch violating content/business constraints | `422 Unprocessable Content`. |
+| Resource state conflict outside specific precondition error | `409 Conflict` when appropriate. |
+| Strong ETag in `If-Match` does not match | `412 Precondition Failed`. |
+| Endpoint requires `If-Match` and request omits it | `428 Precondition Required`, if enforced by API. |
+| Success without body / with body | `204 No Content` / `200 OK`. |
 
-Tài nguyên không tồn tại thường là `404 Not Found`. Với sự cố secret manager/provider hoặc nonce store, cần **fail closed** và ghi nhận lỗi vận hành thích hợp (`5xx` khi cần), không tự biến lỗi hạ tầng thành lời khẳng định “client ký sai”. Thông điệp cho bên ngoài không chứa secret, canonical request có dữ liệu nhạy cảm, thông tin key registry hay MAC đầy đủ.
+Non-existent resources typically return `404 Not Found`. On secret manager/provider or nonce store failures, **fail closed** and record appropriate operational errors (`5xx` when appropriate), rather than turning infrastructure outages into claims that "the client signed wrongly." External error messages must never contain secrets, canonical requests with sensitive data, key registry details, or full MACs.
 
-## 12. Ma trận kiểm thử PATCH request
+## 12. PATCH request test matrix
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| PATCH hợp lệ, key ACTIVE, strong ETag đúng, nonce mới và đủ quyền. | Xác thực và cập nhật nguyên tử, trả ETag mới. |
-| Giữ chữ ký PATCH nhưng đổi method `POST`/`PUT`. | Từ chối method/chữ ký theo V1. |
-| Đổi `/v1/orders/42` thành `/v1/orders/43`. | MAC cũ không khớp. |
-| Đổi `application/json-patch+json` thành `application/merge-patch+json`. | MAC khác và/hoặc từ chối media type. |
-| Sửa `If-Match` nhưng giữ signature. | MAC cũ không khớp. |
-| HMAC đúng nhưng strong ETag đã đổi từ v7 sang v8. | `412`; không sửa dữ liệu. |
-| HMAC đúng nhưng `If-Match` không có trên endpoint bắt buộc. | Từ chối (`428` theo policy). |
-| JSON Patch `test` thất bại trước operation sau. | Rollback toàn bộ patch, không cập nhật dở. |
-| Operation thứ ba lỗi sau hai operation hợp lệ. | Không còn thay đổi nào trên DB. |
-| `add /tags/-` được retry với nonce mới. | Idempotency hoặc logic nghiệp vụ chống chèn lặp ngoài ý muốn. |
-| `copy` từ trường bị cấm tới trường được phép. | Từ chối vì thiếu quyền trên `from`. |
-| Patch thay `totalAmount` ngoài scope. | Authentication có thể đúng; authorization từ chối. |
-| Body cùng ý nghĩa nhưng khác thứ tự/whitespace. | Nếu raw bytes khác, digest và MAC khác. |
-| Gửi lại cùng nonce tới hai gateway cùng lúc. | Kho nonce nguyên tử chỉ cho phép một claim. |
-| Timestamp ngoài cửa sổ hoặc credential REVOKED. | Từ chối dù chữ ký có thể được tạo với secret cũ. |
-| Gateway thay method, URI, header ký hoặc body. | Integration test phát hiện mismatch và kiểm tra router thực thi đúng target/method đã ký. |
+| Valid PATCH, ACTIVE key, matching strong ETag, fresh nonce, authorized. | Authenticated and updated atomically; returns new ETag. |
+| Keep PATCH signature but change method to `POST`/`PUT`. | Method/signature rejected under V1. |
+| Change `/v1/orders/42` to `/v1/orders/43`. | Old MAC does not match. |
+| Change `application/json-patch+json` to `application/merge-patch+json`. | MAC differs and/or media type rejected. |
+| Modify `If-Match` while keeping signature. | Old MAC does not match. |
+| Valid HMAC, but strong ETag changed from v7 to v8. | `412`; data untouched. |
+| Valid HMAC, but `If-Match` missing on required endpoint. | Rejected (`428` per policy). |
+| JSON Patch `test` fails before a later operation. | Whole patch rolled back; no partial update. |
+| Third operation fails after two valid operations. | Zero changes remain in DB. |
+| `add /tags/-` retried with a new nonce. | Idempotency or business logic prevents unintended duplicate insertion. |
+| `copy` from forbidden field to allowed field. | Rejected for lacking permission on `from`. |
+| Patch edits `totalAmount` outside scope. | Authentication may succeed; authorization denies. |
+| Semantically identical body with different order/whitespace. | If raw bytes differ, digest and MAC differ. |
+| Replay same nonce to two gateways simultaneously. | Atomic nonce store allows only one claim. |
+| Timestamp outside window or REVOKED credential. | Rejected even if signature was computed with the old secret. |
+| Gateway alters method, URI, signed header, or body. | Integration test detects mismatch and confirms router executes the exact signed target/method. |
 
-Nên duy trì **test vector liên ngôn ngữ** với secret thử nghiệm, method, raw target, signed headers, timestamp, nonce, raw body bytes, body hash, canonical UTF-8 và HMAC output dạng hex/Base64. Đồng thời chạy integration test qua gateway, JSON Patch engine và DB transaction; unit test HMAC trên một chuỗi có sẵn không bắt được lỗi parser, concurrency hoặc phân quyền trường.
+Maintain **cross-language test vectors** with test secret, method, raw target, signed headers, timestamp, nonce, raw body bytes, body hash, canonical UTF-8, and HMAC output in hex/Base64. Also run integration tests through the gateway, JSON Patch engine, and DB transactions; unit testing HMAC on a pre-built string will not catch parser, concurrency, or field-authorization bugs.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Bài 1 — Retry PATCH có an toàn?** Body chứa `{"op":"add","path":"/tags/-","value":"rush"}`. Client gửi lại với nonce mới. Có chắc resource không đổi thêm không?
+**Exercise 1 — Is retrying PATCH safe?** The body contains `{"op":"add","path":"/tags/-","value":"rush"}`. The client resends with a new nonce. Is it guaranteed that the resource will not change further?
 
-*Đáp án:* Không. Lệnh `add` vào cuối mảng có thể thêm phần tử thứ hai. HMAC và nonce chứng minh/chống replay request, không tự cung cấp idempotency nghiệp vụ.
+*Answer:* No. An `add` to the end of an array can append a second element. HMAC and nonces authenticate and prevent request replay; they do not automatically provide business idempotency.
 
-**Bài 2 — If-Match có phải ký?** Một client ký method/path/body nhưng không ký `If-Match`. Proxy thay `"order-42-v7"` thành `"order-42-v8"`. HMAC có phát hiện không?
+**Exercise 2 — Must If-Match be signed?** A client signs method/path/body without signing `If-Match`. A proxy alters `"order-42-v7"` to `"order-42-v8"`. Will HMAC detect it?
 
-*Đáp án:* Không, vì HMAC chỉ bảo vệ trường nằm trong canonical request. Với V1, `If-Match` cần được ký để ràng buộc precondition và chính sách cập nhật.
+*Answer:* No, because HMAC protects only fields included in the canonical request. In V1, `If-Match` must be signed to bind the precondition and update policy.
 
-**Bài 3 — JSON Pointer và phân quyền.** Client được sửa `/deliveryInstructions` nhưng gửi JSON Patch `{"op":"copy","from":"/paymentToken","path":"/deliveryInstructions"}`. Chữ ký đúng. Có chấp nhận không?
+**Exercise 3 — JSON Pointer and authorization.** A client is permitted to edit `/deliveryInstructions` but sends JSON Patch `{"op":"copy","from":"/paymentToken","path":"/deliveryInstructions"}`. The signature is valid. Should it be accepted?
 
-*Đáp án:* Không. Phải kiểm tra quyền đọc nguồn, ghi đích và bảo vệ dữ liệu nhạy cảm; authentication không trao quyền tự động.
+*Answer:* No. You must check read permission on the source, write permission on the destination, and protection of sensitive data; authentication does not grant automatic authorization.
 
-**Bài 4 — Vì sao `412` vẫn tiêu thụ nonce?** Request đã xác minh HMAC và claim nonce, nhưng ETag không khớp. Client có được gửi lại cùng nonce không?
+**Exercise 4 — Why does `412` still consume the nonce?** A request passed HMAC verification and claimed the nonce, but the ETag did not match. Can the client resend using the same nonce?
 
-*Đáp án:* Không. Nonce đã được dùng cho request đó. Client đọc lại resource, quyết định điều chỉnh patch, phát hành timestamp/nonce mới và ký request mới.
+*Answer:* No. That nonce has already been consumed by that request. The client reads the resource again, decides on an updated patch, issues a new timestamp/nonce, and signs a new request.
 
-**Bài 5 — Middleware đổi PATCH thành POST.** Verifier thấy PATCH, backend lại thực thi POST. Có thể “sửa” bằng cách tự uppercase/đổi method trong canonical string không?
+**Exercise 5 — Middleware turns PATCH into POST.** The verifier sees PATCH, while the backend executes POST. Can this be "fixed" by uppercasing/changing the method inside the canonical string?
 
-*Đáp án:* Không. Phải bảo toàn method đã xác thực tới handler hoặc xây hợp đồng riêng ràng buộc method gốc và method thực thi; không tự thay đổi ngữ nghĩa sau khi chữ ký đã được kiểm tra.
+*Answer:* No. The verified method must be preserved all the way to the handler, or a dedicated contract must bind both original and effective methods; never silently alter semantics after signature verification.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**PATCH yêu cầu áp dụng một patch document theo media type cụ thể, cập nhật nguyên tử và không mặc định idempotent.** JSON Patch và JSON Merge Patch khác ngữ nghĩa; backend phải thực thi đúng định dạng và kiểm tra quyền đối với toàn bộ đường dẫn sửa đổi.
+**PATCH requests applying a patch document according to a specific media type, with atomic updates, and is not idempotent by default.** JSON Patch and JSON Merge Patch have different semantics; the backend must enforce the proper format and check permissions across all modified paths.
 
-Đối với HMAC HTTP authentication, cần ký **`PATCH` + raw request target + `Content-Type` + `If-Match` + digest raw body + timestamp/nonce + audience** theo hợp đồng cố định. Xác minh chữ ký chỉ là bước chứng minh credential và tính toàn vẹn các trường đã ký. Để PATCH an toàn còn cần freshness, key rotation, strong ETag trong transaction, phân quyền mức tài nguyên/trường, giới hạn payload và kiểm thử thực tế qua proxy/gateway.
+For HMAC HTTP authentication, sign **`PATCH` + raw request target + `Content-Type` + `If-Match` + raw body digest + timestamp/nonce + audience** according to a fixed contract. Verifying the signature only proves the credential and integrity of signed fields. Making PATCH safe also requires freshness, key rotation, strong ETags in transactions, resource/field-level authorization, payload limits, and real testing across proxies/gateways.

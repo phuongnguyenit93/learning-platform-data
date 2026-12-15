@@ -1,97 +1,97 @@
 # Privileged route
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích privileged route và phân biệt route đặc quyền với route nghiệp vụ thông thường.
-- Xác định route, method, action, principal và resource có khả năng thay đổi quyền hoặc trạng thái nhạy cảm.
-- Thiết kế authentication và authorization theo action, resource, tenant và environment.
-- Phát hiện nguy cơ vertical privilege escalation, horizontal access và confused deputy.
-- Bảo vệ thứ tự middleware, route matching, method handling và API version để tránh bypass kiểm soát.
-- Áp dụng least privilege, deny by default, separation of duties và step-up authentication.
-- Bảo vệ browser session, token, CSRF, CORS và service-to-service privileged route.
-- Thiết kế audit, rate limit, error handling và monitoring cho thao tác đặc quyền.
-- Kiểm thử route bằng ma trận role/resource/action và xác minh không có đường truy cập thay thế.
-- Ứng phó khi privileged route bị truy cập hoặc sử dụng trái phép.
+- Explain privileged routes and distinguish privileged routes from regular business routes.
+- Identify routes, methods, actions, principals, and resources capable of modifying permissions or sensitive state.
+- Design authentication and authorization by action, resource, tenant, and environment.
+- Detect risks of vertical privilege escalation, horizontal access, and confused deputy.
+- Protect middleware ordering, route matching, method handling, and API versions to prevent control bypasses.
+- Apply least privilege, deny by default, separation of duties, and step-up authentication.
+- Protect browser sessions, tokens, CSRF, CORS, and service-to-service privileged routes.
+- Design auditing, rate limiting, error handling, and monitoring for privileged operations.
+- Test routes using a role/resource/action matrix and verify that no alternate access paths exist.
+- Respond when a privileged route is accessed or used without authorization.
 
-## 1. Privileged route là gì?
+## 1. What is a privileged route?
 
-**Privileged route** là một route hoặc endpoint cho phép thực hiện hành động có quyền cao hoặc tác động nhạy cảm lên hệ thống, dữ liệu, danh tính hay cấu hình. Route có thể là HTTP endpoint, RPC method, GraphQL mutation, controller action hoặc internal service route. Nó thường phục vụ quản trị, vận hành, hỗ trợ khách hàng, security operations hoặc automation.
+A **privileged route** is a route or endpoint that allows performing high-privilege actions or sensitive operations affecting the system, data, identities, or configuration. The route can be an HTTP endpoint, RPC method, GraphQL mutation, controller action, or internal service route. It typically serves administration, operations, customer support, security operations, or automation.
 
-Ví dụ về privileged route:
+Examples of privileged routes:
 
-- Thay đổi role, permission hoặc membership của người dùng.
-- Tạo, thu hồi hoặc rotation API key, certificate và service credential.
-- Xem hoặc export dữ liệu nhạy cảm của tenant.
-- Thay đổi cấu hình security, firewall, identity provider hoặc access policy.
-- Khóa tài khoản, thu hồi session hoặc reset yếu tố xác thực.
-- Deploy, rollback, restart hoặc thực hiện maintenance.
-- Xóa dữ liệu, restore backup hoặc thay đổi retention.
-- Truy cập chức năng support có thể impersonate người dùng.
-- Thực hiện hành động trên nhiều tenant hoặc resource.
+- Modifying a user's roles, permissions, or membership.
+- Creating, revoking, or rotating API keys, certificates, and service credentials.
+- Viewing or exporting sensitive tenant data.
+- Changing security, firewall, identity provider, or access policy configurations.
+- Locking accounts, revoking sessions, or resetting authentication factors.
+- Deploying, rolling back, restarting, or performing maintenance.
+- Deleting data, restoring backups, or changing retention settings.
+- Accessing support functionality that can impersonate users.
+- Performing actions across multiple tenants or resources.
 
-Một route có thể mang tên bình thường nhưng vẫn có đặc quyền. Ví dụ endpoint cập nhật hồ sơ có thể cho phép sửa owner, tenant, role hoặc trạng thái xác minh nếu server bind toàn bộ request vào model nội bộ. Ngược lại, route có tiền tố /admin không tự động an toàn chỉ vì tên của nó cho thấy mục đích quản trị.
+A route may have an ordinary name and still be privileged. For example, a profile update endpoint could allow modifying owner, tenant, role, or verification status if the server binds the entire request directly into an internal model. Conversely, a route prefixed with `/admin` is not automatically secure simply because its name indicates administrative intent.
 
-Privileged route là một phần của **access control attack surface**. Rủi ro nằm ở danh tính được chấp nhận, policy được áp dụng, resource được chọn, thứ tự xử lý request và các đường truy cập thay thế có thể bỏ qua kiểm soát.
+Privileged routes are part of the **access control attack surface**. Risks reside in the accepted identities, applied policies, selected resources, request processing order, and alternate access paths that can bypass controls.
 
-### 1.1. Privilege là quyền thực tế
+### 1.1. Privilege is effective permission
 
-Không chỉ xem role hoặc tên route. Cần xác định hành động thực tế mà route có thể thực hiện và quyền hiệu lực của principal phía sau route. Một route chỉ đọc có thể vẫn đặc quyền nếu nó tiết lộ secret, dữ liệu cross-tenant hoặc thông tin giúp chiếm quyền.
+Do not inspect only role names or route names. You must determine the actual actions a route can execute and the effective permissions of the principal behind the route. A read-only route can still be privileged if it discloses secrets, cross-tenant data, or information that facilitates privilege takeover.
 
-### 1.2. Vì sao route đặc quyền có blast radius lớn?
+### 1.2. Why do privileged routes have a large blast radius?
 
-Một route có thể thực hiện thay đổi trên nhiều resource, gọi downstream service bằng service identity mạnh hơn caller hoặc thay đổi chính sách dùng để bảo vệ các route khác. Nếu authorization sai, tác động có thể lan ra toàn hệ thống.
+A single route may modify many resources, call downstream services using a service identity stronger than the caller, or alter policies used to protect other routes. If authorization is wrong, the impact can spread across the entire system.
 
-## 2. Phân loại route và mức độ đặc quyền
+## 2. Classifying routes and privilege levels
 
-Phân loại route giúp xác định mức kiểm soát cần thiết.
+Classifying routes helps determine the required level of control.
 
-| Nhóm route | Ví dụ | Rủi ro chính |
+| Route group | Examples | Primary risks |
 |---|---|---|
-| Public | Login, public content, health endpoint đã giới hạn | Abuse, enumeration, information disclosure |
-| Authenticated user | Xem hồ sơ hoặc dữ liệu của chính user | Horizontal access, IDOR |
-| Tenant operator | Quản lý resource trong một tenant | Cross-tenant access |
-| Privileged operator | Thay đổi cấu hình hoặc quyền | Vertical escalation, destructive action |
-| Security/admin | Quản lý identity, policy, key hoặc audit | Control-plane compromise |
-| Internal service | RPC/API giữa các workload | Confused deputy, identity spoofing |
-| Break-glass | Emergency access | Quyền tồn tại lâu, thiếu audit |
+| Public | Login, public content, restricted health endpoint | Abuse, enumeration, information disclosure |
+| Authenticated user | Viewing the user's own profile or data | Horizontal access, IDOR |
+| Tenant operator | Managing resources within a single tenant | Cross-tenant access |
+| Privileged operator | Modifying configurations or permissions | Vertical escalation, destructive action |
+| Security/admin | Managing identities, policies, keys, or audit | Control-plane compromise |
+| Internal service | RPC/API between workloads | Confused deputy, identity spoofing |
+| Break-glass | Emergency access | Long-lived privileges, missing audit |
 
-### 2.1. Phân loại theo action
+### 2.1. Classification by action
 
-- Read: xem trạng thái hoặc dữ liệu.
-- Write: tạo hoặc sửa resource.
-- Approve: phê duyệt thay đổi.
-- Execute: chạy job hoặc thao tác.
-- Grant/revoke: cấp hoặc thu hồi quyền.
-- Export: trích xuất dữ liệu.
-- Delete/purge: xóa hoặc hủy dữ liệu.
-- Impersonate: thực hiện hành động thay user khác.
+- Read: viewing state or data.
+- Write: creating or modifying resources.
+- Approve: approving changes.
+- Execute: running jobs or operations.
+- Grant/revoke: granting or revoking permissions.
+- Export: extracting data.
+- Delete/purge: deleting or destroying data.
+- Impersonate: acting on behalf of another user.
 
-Cùng một resource có thể có nhiều action với mức rủi ro khác nhau. Quyền đọc không nên tự động bao gồm quyền sửa, và quyền sửa không nên tự động bao gồm quyền cấp quyền cho người khác.
+The same resource can have multiple actions with different risk levels. Read permission should not automatically include modify permission, and modify permission should not automatically include granting permissions to others.
 
 ### 2.2. Route inventory
 
-Với mỗi route, ghi:
+For each route, record:
 
-- Method, path, protocol và API version.
-- Controller/handler và downstream service.
-- Business action và mức tác động.
+- Method, path, protocol, and API version.
+- Controller/handler and downstream services.
+- Business action and impact level.
 - Authentication mechanism.
-- Authorization policy và principal type.
+- Authorization policy and principal type.
 - Resource/tenant/environment scope.
-- Input ảnh hưởng resource hoặc quyền.
-- Middleware và thứ tự thực thi.
-- Network exposure và gateway.
-- Audit event, rate limit và owner.
+- Inputs affecting resources or permissions.
+- Middleware and execution order.
+- Network exposure and gateway.
+- Audit events, rate limits, and owner.
 
-### 2.3. Phát hiện route không được khai báo
+### 2.3. Discovering undeclared routes
 
-Route có thể được tạo bởi framework convention, plugin, router tự động, GraphQL resolver, RPC registration hoặc legacy controller. Cần đối chiếu route inventory với runtime route map và gateway configuration. Không chỉ tìm chuỗi /admin trong source code.
+Routes can be created by framework conventions, plugins, automatic routers, GraphQL resolvers, RPC registrations, or legacy controllers. Compare the route inventory against the runtime route map and gateway configuration. Do not merely search for `/admin` strings in source code.
 
-## 3. Privilege boundary và trust model
+## 3. Privilege boundaries and trust model
 
-Một privileged route thường nằm tại ranh giới giữa caller và một hệ thống có quyền cao hơn.
+A privileged route often sits at the boundary between a caller and a higher-privilege system.
 
 ~~~text
 Human / Service caller
@@ -118,126 +118,126 @@ Service identity / Control plane
 Audit + result
 ~~~
 
-### 3.1. Caller và execution identity
+### 3.1. Caller and execution identity
 
-Caller có thể là user, support agent, administrator, scheduled job hoặc service. Handler có thể dùng service account để gọi database, cloud API hoặc identity provider. Nếu route không kiểm tra quyền của caller trên resource cụ thể, nó có thể trở thành confused deputy: dùng quyền mạnh của service để thực hiện yêu cầu mà caller không được phép làm.
+The caller can be a user, support agent, administrator, scheduled job, or service. The handler may use a service account to call a database, cloud API, or identity provider. If the route does not verify the caller's permissions on the specific resource, it can become a confused deputy: using the service's strong privileges to execute requests the caller is not permitted to perform.
 
-### 3.2. Trust boundary cần xác định
+### 3.2. Trust boundaries to identify
 
-- Browser/mobile client và API gateway.
-- Gateway và application router.
-- Authentication provider và session/token validation.
-- Authorization engine và resource service.
-- Privileged handler và downstream service identity.
-- Tenant context và data store.
-- Human operator và support tooling.
-- Internal network và service-to-service route.
-- Audit pipeline và log storage.
+- Browser/mobile client and API gateway.
+- Gateway and application router.
+- Authentication provider and session/token validation.
+- Authorization engine and resource service.
+- Privileged handler and downstream service identity.
+- Tenant context and data store.
+- Human operator and support tooling.
+- Internal network and service-to-service routes.
+- Audit pipeline and log storage.
 
 ### 3.3. Threat modeling questions
 
-- Ai có thể gọi route?
-- Principal nào được dùng để thực thi hành động phía sau?
-- Route có thay đổi quyền hoặc security control không?
-- Caller có thể chọn user, tenant, resource hoặc environment không?
-- Authorization có kiểm tra quyền trên resource cụ thể không?
-- Có thể gọi cùng hành động qua route, method hoặc API version khác không?
-- Middleware nào chạy trước handler?
-- Request có thể bị gửi từ browser mà không có CSRF protection không?
-- Policy service lỗi thì route từ chối hay cho phép?
-- Có audit đủ để xác định actor và tác động không?
+- Who can call the route?
+- Which principal is used to execute the underlying action?
+- Does the route modify permissions or security controls?
+- Can the caller select the user, tenant, resource, or environment?
+- Does authorization verify permissions on the specific resource?
+- Can the same action be invoked via another route, method, or API version?
+- Which middleware executes before the handler?
+- Can requests be sent from a browser without CSRF protection?
+- If the policy service fails, does the route deny or allow?
+- Is auditing sufficient to identify the actor and impact?
 
-## 4. Authentication cho privileged route
+## 4. Authentication for privileged routes
 
-Authentication xác minh danh tính caller. Privileged route cần kiểm tra danh tính mạnh và đúng ngữ cảnh.
+Authentication verifies the caller's identity. Privileged routes require strong, context-appropriate identity verification.
 
 ### 4.1. Human identity
 
-Ưu tiên identity provider tập trung, SSO và MFA theo mức rủi ro. Với thao tác thay đổi quyền, credential, policy hoặc dữ liệu diện rộng, cân nhắc step-up authentication hoặc phương thức phishing-resistant.
+Prefer centralized identity providers, SSO, and MFA aligned with risk levels. For operations modifying permissions, credentials, policies, or broad datasets, consider step-up authentication or phishing-resistant methods.
 
 ### 4.2. Token validation
 
-Với bearer token hoặc JWT, kiểm tra:
+For bearer tokens or JWTs, verify:
 
-- Signature theo thuật toán và key được tin cậy.
-- Issuer và audience.
-- Expiration và not-before.
+- Signature using a trusted algorithm and key.
+- Issuer and audience.
+- Expiration and not-before.
 - Subject/principal.
-- Scope và claim cần thiết.
-- Token revocation/session status theo kiến trúc.
-- Tenant hoặc organization context đã xác minh.
+- Required scopes and claims.
+- Token revocation/session status per architecture.
+- Verified tenant or organization context.
 
-Không chấp nhận token chỉ vì payload decode được. Không tự tin thuật toán hoặc key identifier do request chọn.
+Do not accept a token simply because its payload can be decoded. Do not blindly trust an algorithm or key identifier chosen by the request.
 
 ### 4.3. Session assurance
 
-Session được xác thực từ lâu không nhất thiết đủ cho thao tác nhạy cảm hiện tại. Step-up nên gắn với action, resource và thời hạn ngắn. Khi tài khoản bị khóa, role bị thu hồi hoặc có dấu hiệu compromise, session và refresh token liên quan cần được xử lý theo policy.
+A long-authenticated session is not necessarily sufficient for current sensitive operations. Step-up should be bound to the action, resource, and a short lifetime. When an account is locked, a role is revoked, or signs of compromise appear, related sessions and refresh tokens must be handled according to policy.
 
-### 4.4. Authentication không thay authorization
+### 4.4. Authentication does not replace authorization
 
-Một administrator đã đăng nhập vẫn cần bị giới hạn theo phạm vi được giao. Authentication mạnh không hợp thức hóa việc truy cập mọi tenant hoặc mọi resource.
+A logged-in administrator must still be restricted to their assigned scope. Strong authentication does not legitimize access across all tenants or all resources.
 
-## 5. Authorization theo action và resource
+## 5. Authorization by action and resource
 
-Authorization phải kiểm tra hành động cụ thể trên resource cụ thể.
+Authorization must check the specific action on the specific resource.
 
 ### 5.1. Action-level policy
 
-Policy cần mô tả principal nào được thực hiện action nào. Tránh chỉ kiểm tra một role chung như admin rồi cho phép mọi handler. Các quyền như view-audit, export-data, rotate-key, grant-role và delete-resource nên được phân biệt.
+Policies should state which principal is permitted to perform which action. Avoid checking only a generic role such as `admin` and allowing every handler. Permissions such as `view-audit`, `export-data`, `rotate-key`, `grant-role`, and `delete-resource` should be separated.
 
 ### 5.2. Resource-level policy
 
-Kiểm tra quyền trên object được yêu cầu. Không giả định rằng biết ID hoặc có thể đoán ID nghĩa là có quyền. Với route nhận resource ID, server phải resolve resource và kiểm tra ownership, tenant, project hoặc scope tương ứng.
+Verify permissions on the requested object. Do not assume that knowing an ID or being able to guess an ID implies permission. For routes accepting a resource ID, the server must resolve the resource and verify the corresponding ownership, tenant, project, or scope.
 
 ### 5.3. Tenant boundary
 
-Tenant context phải đến từ session/token đã xác minh hoặc server-side mapping. Không tin tenant ID do client gửi. Nếu operator có quyền cross-tenant, quyền đó cần được biểu diễn rõ trong policy, giới hạn theo mục đích và audit.
+Tenant context must come from a verified session/token or server-side mapping. Do not trust client-sent tenant IDs. If an operator holds cross-tenant permissions, those permissions must be explicitly represented in policy, scoped to the purpose, and audited.
 
 ### 5.4. Deny by default
 
-Nếu policy thiếu, không xác định được resource owner hoặc authorization engine không trả lời, privileged action phải bị từ chối an toàn. Không fallback sang role mặc định rộng.
+If a policy is missing, the resource owner cannot be determined, or the authorization engine is unresponsive, privileged actions must fail safely by denying. Do not fall back to a broad default role.
 
-### 5.5. Policy centralized và testable
+### 5.5. Centralized and testable policy
 
-Dùng policy engine hoặc authorization layer thống nhất khi phù hợp. Tránh mỗi route tự viết điều kiện role khác nhau. Policy cần có test allow/deny, versioning, owner và audit khi thay đổi.
+Use a unified policy engine or authorization layer where appropriate. Avoid writing different role checks manually in each route. Policies need allow/deny tests, versioning, an owner, and auditing upon modification.
 
-## 6. Vertical và horizontal privilege escalation
+## 6. Vertical and horizontal privilege escalation
 
-Hai dạng escalation thường gặp trong route đặc quyền.
+Two common escalation patterns in privileged routes.
 
 ### 6.1. Vertical privilege escalation
 
-User có quyền thấp gọi route hoặc sửa request để thực hiện action chỉ dành cho role cao hơn. Ví dụ user thường gọi endpoint cấp role hoặc thay đổi MFA policy.
+A low-privilege user calls a route or modifies a request to perform an action reserved for a higher role. For example, a regular user calls an endpoint to grant roles or modify MFA policy.
 
-Biện pháp:
+Mitigations:
 
-- Kiểm tra permission cho từng action phía server.
-- Không dựa vào nút hoặc menu ẩn ở frontend.
-- Không tin role trong request body hoặc header do client tự đặt.
-- Kiểm tra authorization ở handler và service boundary.
-- Test role thấp với route đặc quyền.
+- Check permissions per action on the server side.
+- Do not rely on hidden buttons or menus in the frontend.
+- Do not trust roles in request bodies or client-set headers.
+- Enforce authorization at both handler and service boundaries.
+- Test low-privilege roles against privileged routes.
 
 ### 6.2. Horizontal privilege escalation
 
-User có quyền hợp lệ nhưng truy cập resource của user/tenant khác cùng mức role. Ví dụ support operator của tenant A đọc credential metadata của tenant B.
+A user with valid privileges accesses resources belonging to another user/tenant at the same role level. For example, a support operator for tenant A reads credential metadata for tenant B.
 
-Biện pháp:
+Mitigations:
 
-- Kiểm tra object ownership và tenant scope.
-- Dùng query scope phía server.
-- Kiểm tra nested relation và bulk operation.
-- Không dựa vào UUID hoặc ID khó đoán.
-- Test thay ID, tenant context và parent resource.
+- Verify object ownership and tenant scope.
+- Use server-side query scoping.
+- Check nested relations and bulk operations.
+- Do not rely on UUIDs or hard-to-guess IDs.
+- Test modifying IDs, tenant contexts, and parent resources.
 
 ### 6.3. Privilege chaining
 
-Một route có thể không nguy hiểm riêng lẻ nhưng kết hợp với route khác tạo escalation. Ví dụ route tạo API key cộng với route gán role có thể tạo credential mới với quyền rộng. Threat model cần xem chuỗi hành động và quyền tích lũy.
+A route may not be dangerous in isolation, but combining it with another route creates an escalation path. For example, an API key creation route combined with a role assignment route can create a new credential with broad permissions. Threat modeling must examine action chains and cumulative privileges.
 
-## 7. Middleware order và route guard
+## 7. Middleware order and route guards
 
-Thứ tự xử lý request có thể quyết định authorization có được áp dụng hay không.
+Request processing order can determine whether authorization is enforced.
 
-### 7.1. Chuỗi xử lý khuyến nghị
+### 7.1. Recommended processing chain
 
 ~~~text
 Request
@@ -267,364 +267,364 @@ Privileged handler
 Audit + response
 ~~~
 
-Thứ tự cụ thể phụ thuộc framework, nhưng route không được thực thi trước authentication và authorization. Audit nên ghi cả request bị từ chối ở mức phù hợp.
+Exact ordering depends on the framework, but the route must not execute before authentication and authorization. Auditing should also record denied requests at an appropriate level.
 
 ### 7.2. Fail-open middleware
 
-Lỗi trong middleware, policy lookup hoặc dependency có thể khiến handler được gọi mà không có quyết định quyền hợp lệ. Kiểm tra exception path, timeout, missing claim và null principal. Với action đặc quyền, lỗi policy phải dẫn tới deny hoặc trạng thái chờ an toàn.
+Errors in middleware, policy lookups, or dependencies can cause a handler to be invoked without a valid permission decision. Inspect exception paths, timeouts, missing claims, and null principals. For privileged actions, policy failures must result in denial or a safe pending state.
 
-### 7.3. Route guard nhất quán
+### 7.3. Consistent route guards
 
-Không chỉ gắn guard vào router cha nếu có thể tồn tại route con, route alias hoặc handler được đăng ký ngoài nhóm. Dùng kiểm tra tự động để phát hiện route nhạy cảm không có guard bắt buộc.
+Do not attach guards solely to parent routers if child routes, route aliases, or handlers registered outside the group can exist. Use automated checks to detect sensitive routes missing mandatory guards.
 
-### 7.4. Authorization ở service layer
+### 7.4. Authorization at the service layer
 
-Nếu cùng một service method được gọi từ HTTP route, job hoặc message consumer, policy quan trọng nên được bảo vệ tại service boundary hoặc một lớp dùng chung. Tuy nhiên, service layer vẫn cần nhận actor/context đáng tin và không được bỏ qua route-specific control.
+If the same service method is called from an HTTP route, job, or message consumer, critical policies should be protected at the service boundary or a shared layer. However, the service layer must still receive a trusted actor/context and must not bypass route-specific controls.
 
-## 8. Route matching, HTTP method và bypass
+## 8. Route matching, HTTP methods, and bypasses
 
-Framework và proxy có thể diễn giải route khác nhau. Sai khác này tạo ra đường bypass ngoài dự kiến.
+Frameworks and proxies may interpret routes differently. This discrepancy creates unintended bypass paths.
 
 ### 8.1. Path normalization
 
-Kiểm tra cách gateway và application xử lý:
+Check how the gateway and application handle:
 
-- Chữ hoa/chữ thường.
-- Slash kép hoặc slash cuối.
-- URL encoding và percent-encoding.
-- Dot segment và path traversal normalization.
-- Unicode hoặc ký tự tương đương.
-- Prefix rewrite và path base.
-- Duplicate route hoặc route alias.
+- Case sensitivity.
+- Double slashes or trailing slashes.
+- URL encoding and percent-encoding.
+- Dot segments and path traversal normalization.
+- Unicode or equivalent characters.
+- Prefix rewrites and base paths.
+- Duplicate routes or route aliases.
 
-Gateway và application nên có cách canonicalize nhất quán. Không để gateway bảo vệ một path nhưng backend nhận path tương đương khác.
+The gateway and application should canonicalize paths consistently. Never let the gateway protect one path while the backend receives another equivalent path.
 
-### 8.2. HTTP method
+### 8.2. HTTP methods
 
-Authorization cần gắn với method/action. Một route GET không nên vô tình thay đổi trạng thái; HEAD, OPTIONS, PUT, PATCH, DELETE và method override cần được kiểm soát. Không cho phép method override header nếu gateway và application không áp dụng policy tương ứng.
+Authorization must be tied to the method/action. A GET route should not inadvertently mutate state; HEAD, OPTIONS, PUT, PATCH, DELETE, and method overrides must be controlled. Disallow method override headers unless both the gateway and application enforce the corresponding policies.
 
-### 8.3. Content negotiation và alternate handler
+### 8.3. Content negotiation and alternate handlers
 
-Cùng path có thể đi tới handler khác theo content type, API version hoặc header. Kiểm tra mọi handler tương ứng và bảo đảm policy giống nhau hoặc được định nghĩa riêng.
+The same path may dispatch to different handlers depending on content type, API version, or headers. Check every corresponding handler and ensure policies are identical or explicitly defined.
 
-### 8.4. Route fallback
+### 8.4. Route fallbacks
 
-Fallback route, wildcard route hoặc static file handler không được làm lộ endpoint quản trị. Không dùng route catch-all trước khi route guard hoàn tất.
+Fallback routes, wildcard routes, or static file handlers must not expose administrative endpoints. Do not place catch-all routes ahead of route guards.
 
-## 9. API version, legacy route và alternate path
+## 9. API versions, legacy routes, and alternate paths
 
-Route cũ thường tồn tại lâu sau khi chức năng mới được phát hành. Nếu policy mới chỉ áp dụng cho version mới, attacker có thể dùng route legacy.
+Old routes often remain active long after new functionality is released. If new policies apply only to new versions, attackers can use legacy routes.
 
-### 9.1. Inventory mọi version
+### 9.1. Inventory every version
 
-Kiểm kê URL versioned, unversioned, internal alias, beta, deprecated và route được gateway rewrite. Kiểm tra route có còn reachable trong production hay không.
+Inventory versioned URLs, unversioned URLs, internal aliases, beta routes, deprecated routes, and gateway-rewritten routes. Check whether routes remain reachable in production.
 
 ### 9.2. Policy parity
 
-Route cũ phải có authorization tương đương hoặc bị vô hiệu hóa. Không để endpoint legacy giữ quyền rộng vì client cũ chưa migrate.
+Older routes must enforce equivalent authorization or be disabled. Do not leave legacy endpoints with overly broad privileges because old clients have not migrated yet.
 
-### 9.3. Deprecation và removal
+### 9.3. Deprecation and removal
 
-Có owner, deadline, telemetry sử dụng và kế hoạch chuyển client. Sau khi tắt route, xác minh gateway, backend và cache không còn phục vụ route đó.
+Establish an owner, deadline, usage telemetry, and client migration plan. After disabling a route, verify the gateway, backend, and caches no longer serve that route.
 
-### 9.4. Shadow endpoint
+### 9.4. Shadow endpoints
 
-Debug, diagnostics, internal callback hoặc endpoint thử nghiệm có thể bị expose ngoài dự kiến. Chỉ bật trong môi trường cần thiết, xác thực rõ và không chứa bypass flag có thể bật từ request.
+Debug, diagnostics, internal callbacks, or experimental endpoints may be unexpectedly exposed. Enable them only in required environments, authenticate them explicitly, and include no bypass flags toggleable via requests.
 
-## 10. Browser session, cookie và CSRF
+## 10. Browser sessions, cookies, and CSRF
 
-Privileged route được gọi từ browser bằng cookie session có thể bị khai thác thông qua Cross-Site Request Forgery (CSRF) nếu browser tự gửi credential theo cơ chế cookie.
+Privileged routes invoked from browsers using cookie sessions can be exploited via Cross-Site Request Forgery (CSRF) because browsers automatically attach cookies.
 
 ### 10.1. CSRF protection
 
-- Dùng anti-CSRF token cho request thay đổi trạng thái.
-- Kiểm tra Origin/Referer theo policy khi phù hợp.
-- Dùng cookie Secure, HttpOnly và SameSite phù hợp.
-- Không dùng GET cho hành động thay đổi trạng thái.
-- Không dựa vào CORS như biện pháp chống CSRF.
-- Step-up authentication cho action nhạy cảm.
+- Use anti-CSRF tokens for state-changing requests.
+- Validate `Origin`/`Referer` per policy where appropriate.
+- Use `Secure`, `HttpOnly`, and appropriate `SameSite` cookies.
+- Do not use GET for state-changing actions.
+- Do not rely on CORS as a CSRF defense.
+- Apply step-up authentication for sensitive actions.
 
-### 10.2. SameSite không phải kiểm soát duy nhất
+### 10.2. SameSite is not the sole control
 
-SameSite có thể giảm một số kiểu request cross-site nhưng không thay thế CSRF token và kiểm tra server-side. Cần đánh giá subdomain, browser behavior và flow SSO.
+`SameSite` can mitigate certain cross-site requests but does not replace CSRF tokens and server-side checks. Evaluate subdomains, browser behavior, and SSO flows.
 
-### 10.3. Confirmation và intent binding
+### 10.3. Confirmation and intent binding
 
-Với thao tác xóa hoặc cấp quyền, confirmation flow cần gắn với action, target và parameter cụ thể. Một trang xác nhận có thể bị lừa submit nếu thiếu CSRF protection hoặc request context.
+For deletions or permission grants, confirmation flows should bind to the specific action, target, and parameters. A confirmation page can be tricked into submitting if CSRF protection or request context is missing.
 
-## 11. CORS, browser origin và trusted proxy
+## 11. CORS, browser origins, and trusted proxies
 
-CORS quyết định browser JavaScript có thể đọc response cross-origin trong một số trường hợp. Nó không thay thế authentication hoặc authorization và không ngăn mọi request cross-site được gửi.
+CORS governs whether browser JavaScript can read cross-origin responses under certain conditions. It does not replace authentication or authorization and does not prevent cross-site requests from being sent.
 
 ### 11.1. CORS policy
 
-- Allowlist origin cần thiết.
-- Không phản chiếu Origin tùy ý.
-- Không dùng wildcard cùng credentialed request.
-- Giới hạn method và header.
-- Xử lý preflight nhất quán.
-- Không coi CORS deny là authorization deny.
+- Allowlist necessary origins.
+- Do not reflect arbitrary `Origin` values.
+- Do not use wildcards alongside credentialed requests.
+- Restrict methods and headers.
+- Handle preflight requests consistently.
+- Do not treat CORS denials as authorization denials.
 
-### 11.2. Origin và Host validation
+### 11.2. Origin and Host validation
 
-Với route nhạy cảm, xác minh host/origin theo kiến trúc và bảo vệ khỏi host header injection hoặc URL generation sai. Không tin forwarded host từ proxy không được xác thực.
+For sensitive routes, verify host/origin per architecture and protect against host header injection or incorrect URL generation. Do not trust forwarded hosts from unauthenticated proxies.
 
 ### 11.3. Trusted proxy headers
 
-Chỉ nhận forwarded identity, client IP hoặc scheme từ proxy đã xác minh. Proxy phải xóa header do client gửi và tự đặt lại. Nếu backend có thể truy cập trực tiếp, header giả có thể bypass IP-based policy hoặc audit attribution.
+Accept forwarded identity, client IP, or scheme only from verified proxies. Proxies must strip client-sent headers and re-set them. If the backend is directly reachable, forged headers can bypass IP-based policies or audit attribution.
 
-## 12. Service-to-service privileged route
+## 12. Service-to-service privileged routes
 
-Internal route vẫn cần authentication và authorization. “Internal network” không chứng minh service caller đáng tin.
+Internal routes still require authentication and authorization. An "internal network" does not prove a service caller is trustworthy.
 
 ### 12.1. Workload identity
 
-Dùng identity riêng cho từng service, workload hoặc environment. Ưu tiên mTLS hoặc token federation phù hợp với kiến trúc. Xác minh issuer, audience, subject và trust condition.
+Use distinct identities for each service, workload, or environment. Prefer mTLS or token federation suited to the architecture. Verify issuer, audience, subject, and trust conditions.
 
 ### 12.2. Service authorization
 
-Service A được gọi API của Service B không có nghĩa nó được thực hiện mọi action của B. B cần kiểm tra service principal, action và resource scope. Không tin tên service trong header do client tự gửi.
+Service A being permitted to call Service B's API does not mean it may execute all of B's actions. B must check the service principal, action, and resource scope. Do not trust service names in client-supplied headers.
 
 ### 12.3. Confused deputy
 
-Nếu một service có quyền rộng thay mặt caller, nó phải giữ caller context và kiểm tra delegated permission. Không cho phép caller dùng service identity để truy cập resource ngoài quyền của caller.
+If a service holds broad privileges on behalf of callers, it must preserve caller context and verify delegated permissions. Do not allow callers to use the service identity to access resources beyond the caller's permissions.
 
 ### 12.4. Network segmentation
 
-Hạn chế route quản trị theo network và workload identity. Network control là lớp bổ sung; không thay authorization ở ứng dụng.
+Restrict administrative routes by network and workload identity. Network controls are an additional layer; they do not replace application-level authorization.
 
-## 13. Delegation, impersonation và support access
+## 13. Delegation, impersonation, and support access
 
-Một số hệ thống cho phép support agent hoặc administrator thao tác thay người dùng khác. Đây là chức năng đặc quyền cao.
+Some systems allow support agents or administrators to act on behalf of another user. This is a high-privilege capability.
 
 ### 13.1. Delegation scope
 
-- Xác định ai được delegate và cho mục đích gì.
-- Giới hạn tenant, user, action và thời hạn.
-- Không cho phép delegation tự nâng quyền.
-- Phân biệt view-as với act-as.
-- Yêu cầu approval hoặc ticket cho thao tác nhạy cảm.
-- Hiển thị rõ identity gốc và identity được đại diện.
+- Define who can delegate and for what purpose.
+- Restrict tenant, user, action, and duration.
+- Disallow self-escalation via delegation.
+- Distinguish view-as from act-as.
+- Require approval or a ticket for sensitive operations.
+- Clearly display both the original identity and the impersonated identity.
 
-### 13.2. Impersonation audit
+### 13.2. Impersonation auditing
 
-Audit cần ghi operator gốc, subject được impersonate, action, resource, lý do và session/job ID. Không ghi nhận hành động như thể user cuối đã tự thực hiện.
+Audits must record the original operator, impersonated subject, action, resource, reason, and session/job ID. Do not record actions as if the end user performed them directly.
 
-### 13.3. Không cấp credential của user
+### 13.3. Never issue user credentials
 
-Impersonation nên dùng delegated context có kiểm soát, không đọc hoặc tiết lộ password, refresh token hay private key của user.
+Impersonation should use a controlled delegated context without reading or exposing the user's password, refresh token, or private key.
 
-## 14. Input binding và mass assignment
+## 14. Input binding and mass assignment
 
-Một privileged route có thể bị lạm dụng nếu request body được bind trực tiếp vào domain model có các field nội bộ.
+A privileged route can be abused if the request body is bound directly into domain models containing internal fields.
 
-### 14.1. Allowlist field
+### 14.1. Field allowlisting
 
-Tạo request DTO/command riêng cho action. Chỉ nhận field cần thiết. Các field như role, owner, tenant, approved, isAdmin, securityLevel hoặc credentialState không được sửa nếu caller không có quyền cụ thể.
+Create dedicated request DTOs/commands for actions. Accept only required fields. Fields such as `role`, `owner`, `tenant`, `approved`, `isAdmin`, `securityLevel`, or `credentialState` must not be modifiable unless the caller holds specific permissions.
 
-### 14.2. Server-owned field
+### 14.2. Server-owned fields
 
-Server tự xác định actor, tenant context, approval status, timestamp và resource owner. Không lấy các giá trị này từ request body hoặc header tùy ý.
+The server determines actor, tenant context, approval status, timestamps, and resource owner. Never take these values from arbitrary request bodies or headers.
 
-### 14.3. Validate transition
+### 14.3. Transition validation
 
-Không chỉ kiểm tra kiểu dữ liệu. Kiểm tra state transition hợp lệ, ví dụ tài khoản bị khóa không thể tự bật lại qua route profile; credential đã revoke không thể được kích hoạt lại bằng update thông thường.
+Do not validate only data types. Validate legal state transitions—for example, a locked account cannot re-enable itself through a profile route; a revoked credential cannot be reactivated through a standard update.
 
-### 14.4. Nested object và bulk update
+### 14.4. Nested objects and bulk updates
 
-Nested relation hoặc bulk payload có thể chứa field nhạy cảm sâu bên trong. Validate từng object và từng target, không chỉ kiểm tra top-level schema.
+Nested relations or bulk payloads can embed sensitive fields deeply inside. Validate each object and each target rather than checking only top-level schemas.
 
-## 15. Privileged action, approval và step-up
+## 15. Privileged actions, approvals, and step-up
 
-Một số action cần kiểm soát bổ sung ngoài role thông thường.
+Some actions require controls beyond standard roles.
 
-### 15.1. Khi nào cần step-up?
+### 15.1. When is step-up needed?
 
-Cân nhắc yêu cầu xác thực lại hoặc step-up cho:
+Consider requiring re-authentication or step-up for:
 
-- Cấp quyền administrator hoặc security role.
-- Tạo hoặc export credential.
-- Thay đổi MFA/identity provider.
-- Xóa dữ liệu hoặc backup.
-- Thay trust root, signing key hoặc policy.
-- Mở network access rộng.
-- Impersonate user hoặc thực hiện cross-tenant action.
+- Granting administrator or security roles.
+- Creating or exporting credentials.
+- Modifying MFA/identity providers.
+- Deleting data or backups.
+- Changing trust roots, signing keys, or policies.
+- Opening broad network access.
+- Impersonating users or performing cross-tenant actions.
 
 ### 15.2. Approval binding
 
-Approval cần gắn với actor, action, resource, parameter, environment và thời hạn. Nếu request thay đổi sau khi duyệt, approval không còn hợp lệ.
+Approvals must be bound to the actor, action, resource, parameters, environment, and expiration. If the request changes after approval, the approval is no longer valid.
 
 ### 15.3. Separation of duties
 
-Người yêu cầu không nên tự phê duyệt các hành động có impact cao. Tách role request, approve và execute khi phù hợp. Audit phải ghi đủ các bước.
+Requesters should not self-approve high-impact actions. Separate request, approve, and execute roles where appropriate. Audits must record all steps.
 
 ### 15.4. Break-glass
 
-Emergency route cần identity riêng, MFA, expiry, scope hẹp, alert và post-review. Không để break-glass bỏ qua audit hoặc trở thành route thường dùng.
+Emergency routes require dedicated identities, MFA, expiration, narrow scope, alerting, and post-review. Never allow break-glass paths to bypass auditing or become routine operational routes.
 
-## 16. Rate limit, abuse và availability
+## 16. Rate limiting, abuse, and availability
 
-Privileged route có thể bị lạm dụng để khóa tài khoản hàng loạt, tạo credential, export dữ liệu hoặc kích hoạt job nặng.
+Privileged routes can be abused to mass-lock accounts, generate credentials, export data, or trigger heavy jobs.
 
-### 16.1. Rate và concurrency
+### 16.1. Rate and concurrency
 
-Giới hạn theo principal, action, resource, tenant và environment. Không chỉ dựa vào IP vì nhiều operator có thể đi qua cùng gateway hoặc attacker có thể phân tán nguồn.
+Limit by principal, action, resource, tenant, and environment. Do not rely solely on IP because multiple operators may share a gateway or attackers may distribute sources.
 
-### 16.2. Action-specific quota
+### 16.2. Action-specific quotas
 
-Đặt quota riêng cho export, role change, key rotation, password reset, account lock, purge và bulk operation. Một action nhạy cảm có thể cần quota thấp hoặc approval.
+Set dedicated quotas for exports, role changes, key rotations, password resets, account locks, purges, and bulk operations. Sensitive actions may require low quotas or approval.
 
 ### 16.3. Idempotency
 
-Với action có side effect, hỗ trợ idempotency key hoặc request ID. Retry không được tạo nhiều credential, job hoặc thay đổi lặp lại.
+For side-effecting actions, support idempotency keys or request IDs. Retries must not create duplicate credentials, jobs, or repeated mutations.
 
 ### 16.4. Abuse detection
 
-Theo dõi action ngoài baseline, nhiều target bất thường, role escalation liên tiếp, export spike và truy cập từ network/device lạ. Kết hợp rate limit với alert và quy trình điều tra.
+Monitor for off-baseline actions, unusually many targets, consecutive role escalations, export spikes, and access from unfamiliar networks/devices. Combine rate limiting with alerting and investigation procedures.
 
-## 17. Error handling và information disclosure
+## 17. Error handling and information disclosure
 
-Error response của privileged route không nên tiết lộ thông tin giúp attacker dò role, resource hoặc topology.
+Error responses from privileged routes should not disclose information helping attackers enumerate roles, resources, or topology.
 
 ### 17.1. Error contract
 
-- Trả mã lỗi ổn định và thông điệp phù hợp.
-- Không trả stack trace, raw SQL, command hoặc secret.
-- Không tiết lộ resource tồn tại nếu caller không được biết.
-- Cung cấp correlation ID để support tra cứu.
-- Phân biệt validation, authentication, authorization, conflict và server error.
+- Return stable error codes and appropriate messages.
+- Never return stack traces, raw SQL, commands, or secrets.
+- Do not reveal whether a resource exists if the caller is unauthorized to know.
+- Provide a correlation ID for support lookup.
+- Distinguish validation, authentication, authorization, conflict, and server errors.
 
 ### 17.2. Enumeration
 
-Khác biệt status, body hoặc timing có thể cho biết user, tenant, key hoặc resource có tồn tại. Dùng response policy phù hợp với sensitivity. Không che lỗi đến mức làm mất khả năng vận hành; log nội bộ cần đủ chi tiết nhưng có access control và redaction.
+Differences in status, body, or timing can reveal whether a user, tenant, key, or resource exists. Apply a response policy aligned with sensitivity. Do not obscure errors to the point of losing operability; internal logs should retain sufficient detail with access controls and redaction.
 
 ### 17.3. Fail closed
 
-Nếu authorization, approval hoặc identity provider không khả dụng, privileged action phải bị từ chối hoặc chuyển sang trạng thái chờ an toàn. Không cho phép vì policy lookup timeout.
+If authorization, approval, or the identity provider is unavailable, privileged actions must be denied or placed in a safe pending state. Never allow an action because a policy lookup timed out.
 
-## 18. Audit, monitoring và alert
+## 18. Auditing, monitoring, and alerting
 
-Privileged route cần audit có thể truy vết từ caller tới hành động thực tế.
+Privileged routes require auditing traceable from caller to actual action.
 
 ### 18.1. Audit fields
 
-- Actor/principal và authentication context.
-- Role, scope và policy decision.
-- Method, route, API version và action.
-- Resource ID, tenant và environment.
+- Actor/principal and authentication context.
+- Role, scope, and policy decision.
+- Method, route, API version, and action.
+- Resource ID, tenant, and environment.
 - Request/correlation ID.
-- Approval, ticket hoặc incident reference.
-- Parameter đã redacted/canonicalized.
-- Thời điểm, kết quả và error category.
-- Downstream service identity hoặc job ID.
+- Approval, ticket, or incident reference.
+- Redacted/canonicalized parameters.
+- Timestamp, outcome, and error category.
+- Downstream service identity or job ID.
 
-### 18.2. Bảo vệ audit trail
+### 18.2. Protecting the audit trail
 
-Tách quyền ghi log khỏi quyền sửa/xóa log. Dùng centralized hoặc tamper-resistant storage khi phù hợp. Bảo vệ retention, integrity, time synchronization và access control. Không ghi token, password hoặc private key.
+Separate log writing permissions from log modification/deletion permissions. Use centralized or tamper-resistant storage where appropriate. Protect retention, integrity, time synchronization, and access control. Never log tokens, passwords, or private keys.
 
-### 18.3. Dấu hiệu cần cảnh báo
+### 18.3. Alerting indicators
 
-- User thường gọi route đặc quyền.
-- Role hoặc permission thay đổi ngoài change window.
-- Một principal truy cập nhiều tenant.
-- Nhiều lần denied access vào route nhạy cảm.
-- Token audience/issuer bất thường.
-- Break-glass hoặc impersonation ngoài incident đã ghi nhận.
-- Admin route được gọi từ public network hoặc direct backend path.
-- Audit pipeline bị gián đoạn.
-- Một request tạo nhiều side effect hoặc export lớn.
+- Regular users calling privileged routes.
+- Role or permission changes outside change windows.
+- One principal accessing multiple tenants.
+- Repeated denied access attempts to sensitive routes.
+- Unusual token audience/issuer.
+- Break-glass or impersonation outside recorded incidents.
+- Admin routes called from public networks or direct backend paths.
+- Audit pipeline disruptions.
+- One request generating multiple side effects or large exports.
 
 ### 18.4. Correlation
 
-Liên kết API request với approval, job, downstream audit event và resource change. Nhờ đó có thể xác định ai yêu cầu, policy nào cho phép và service identity nào thực thi.
+Link API requests with approvals, jobs, downstream audit events, and resource changes. This makes it possible to determine who made the request, which policy permitted it, and which service identity executed it.
 
-## 19. Kiểm thử privileged route có phạm vi
+## 19. Scoped testing of privileged routes
 
-Kiểm thử cần xác định route, method, API version, role, tenant, resource và environment. Dùng account/resource thử nghiệm; không thực hiện thao tác phá hủy hoặc truy cập dữ liệu production ngoài phạm vi được phê duyệt.
+Testing must define routes, methods, API versions, roles, tenants, resources, and environments. Use test accounts/resources; never perform destructive actions or access production data outside the approved scope.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Category | Case to verify | Expected result |
 |---|---|---|
-| Authentication | Request thiếu/sai token | Bị từ chối |
-| Token | Sai issuer/audience/expiry | Bị từ chối |
-| Vertical access | User role thấp gọi privileged action | Bị từ chối |
-| Horizontal access | User đổi resource ID sang owner khác | Bị từ chối |
-| Tenant boundary | Thay tenant context | Không truy cập chéo tenant |
-| Action scope | Role chỉ được read nhưng gọi write/export | Bị từ chối |
-| Route alias | Gọi qua alias hoặc API version cũ | Policy tương đương hoặc route bị tắt |
-| Method | Dùng method override hoặc method khác | Không bypass authorization |
+| Authentication | Missing/invalid token | Denied |
+| Token | Wrong issuer/audience/expiry | Denied |
+| Vertical access | Low-privilege user invokes privileged action | Denied |
+| Horizontal access | User swaps resource ID to another owner | Denied |
+| Tenant boundary | Swapping tenant context | No cross-tenant access |
+| Action scope | Read-only role invokes write/export | Denied |
+| Route alias | Calling via alias or old API version | Equivalent policy or route disabled |
+| Method | Using method override or another method | No authorization bypass |
 | Middleware | Policy service timeout/exception | Fail closed |
-| Path normalization | Encoded path, slash hoặc case variation | Không bypass route guard |
-| CSRF | Browser session gửi state-changing request cross-site | Bị chặn |
-| CORS | Origin không được phép | Không được cấp quyền đọc response; auth vẫn bắt buộc |
-| Proxy header | Giả mạo forwarded identity/IP | Bị bỏ qua hoặc từ chối |
-| Mass assignment | Gửi field role/owner/tenant ngoài schema | Bị loại hoặc từ chối |
-| Delegation | Impersonate ngoài scope/expiry | Bị từ chối và audit |
-| Approval | Thay target/parameter sau approval | Approval mất hiệu lực |
-| Rate limit | Lặp action nhạy cảm | Throttling/quota hoạt động |
-| Idempotency | Retry cùng request | Không lặp side effect |
-| Audit | Privileged action thành công/thất bại | Actor, scope, action và result được ghi |
-| Error | Resource ngoài quyền hoặc handler lỗi | Không lộ dữ liệu nội bộ |
-| Network | Truy cập trực tiếp bỏ qua gateway | Bị chặn |
+| Path normalization | Encoded path, slash, or case variation | No route guard bypass |
+| CSRF | Browser session sends cross-site state-changing request | Blocked |
+| CORS | Disallowed origin | Not granted read access; auth still mandatory |
+| Proxy header | Spoofing forwarded identity/IP | Ignored or denied |
+| Mass assignment | Sending role/owner/tenant fields outside schema | Rejected or stripped |
+| Delegation | Impersonating outside scope/expiry | Denied and audited |
+| Approval | Modifying target/parameters after approval | Approval invalidated |
+| Rate limit | Repeating sensitive actions | Throttling/quotas activate |
+| Idempotency | Retrying identical request | No duplicate side effects |
+| Audit | Privileged action succeeds/fails | Actor, scope, action, and result recorded |
+| Error | Out-of-scope resource or handler error | No internal data leaked |
+| Network | Direct access bypassing gateway | Blocked |
 
-### 19.1. Ma trận role/action
+### 19.1. Role/action matrix
 
-Tạo ma trận kiểm thử cho từng route:
+Build a test matrix per route:
 
 | Principal | Read | Update | Grant role | Export | Delete |
 |---|---:|---:|---:|---:|---:|
 | Anonymous | Deny | Deny | Deny | Deny | Deny |
-| Regular user | Own scope | Own fields | Deny | Own data nếu được phép | Deny |
-| Tenant operator | Tenant scope | Tenant scope | Theo policy | Tenant scope/approval | Theo policy |
-| Security admin | Theo nhiệm vụ | Theo nhiệm vụ | Theo nhiệm vụ | Approval nếu nhạy cảm | Dual control nếu cần |
-| Automation | Job scope | Job scope | Chỉ khi được cấp | Job scope | Explicit allowlist |
+| Regular user | Own scope | Own fields | Deny | Own data if permitted | Deny |
+| Tenant operator | Tenant scope | Tenant scope | Per policy | Tenant scope/approval | Per policy |
+| Security admin | Per duty | Per duty | Per duty | Approval if sensitive | Dual control if needed |
+| Automation | Job scope | Job scope | Only if granted | Job scope | Explicit allowlist |
 
-Ma trận phải phản ánh policy thực tế; không mặc định mọi security admin hoặc automation đều được phép mọi hành động.
+The matrix must reflect actual policy; never assume every security admin or automation principal is permitted every action.
 
-### 19.2. Kiểm thử sau thay đổi
+### 19.2. Testing after changes
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm route, method, resolver hoặc API version.
-- Thay router, gateway, reverse proxy hoặc middleware order.
-- Thay identity provider, token claim hoặc session policy.
-- Thay RBAC/ABAC, role mapping hoặc tenant model.
-- Thêm support impersonation hoặc delegation.
-- Thay privileged action, approval hoặc break-glass.
-- Thay request DTO, resource selector hoặc bulk endpoint.
-- Thay audit, rate limit, network exposure hoặc policy engine.
+- Adding routes, methods, resolvers, or API versions.
+- Changing routers, gateways, reverse proxies, or middleware order.
+- Changing identity providers, token claims, or session policies.
+- Changing RBAC/ABAC, role mappings, or tenant models.
+- Adding support impersonation or delegation.
+- Changing privileged actions, approvals, or break-glass flows.
+- Changing request DTOs, resource selectors, or bulk endpoints.
+- Changing auditing, rate limits, network exposure, or policy engines.
 
-Mỗi finding cần gắn route, method, principal, action, resource, tenant, policy, evidence và kết quả retest.
+Each finding must record route, method, principal, action, resource, tenant, policy, evidence, and retest results.
 
-## 20. Ví dụ: route cấp quyền quản trị cho thành viên tenant
+## 20. Example: route granting administrative privileges to a tenant member
 
-Một ứng dụng SaaS có route cho phép tenant owner cấp role cho thành viên. Route nhận member ID và role mới.
+A SaaS application has a route allowing a tenant owner to grant roles to members. The route accepts a member ID and a new role.
 
-### 20.1. Thiết kế có rủi ro
+### 20.1. Risky design
 
-- Server chỉ kiểm tra caller đã đăng nhập.
-- Request body có thể gửi tenant ID, member ID và role bất kỳ.
-- Model binding cập nhật trực tiếp trường role.
-- Không kiểm tra caller có phải owner của tenant đó.
-- Không giới hạn role được cấp.
-- Route legacy dùng middleware khác.
-- Không có audit hoặc approval cho role nhạy cảm.
+- The server only checks that the caller is logged in.
+- The request body can supply any tenant ID, member ID, and role.
+- Model binding directly updates the `role` field.
+- Does not verify that the caller is an owner of that tenant.
+- Does not restrict which roles can be granted.
+- Legacy routes use different middleware.
+- No auditing or approval for sensitive roles.
 
-Attacker có thể sửa tenant/member ID, cấp role cao hơn quyền của mình hoặc gọi route legacy để bypass policy.
+An attacker can modify tenant/member IDs, grant roles higher than their own permissions, or invoke a legacy route to bypass policy.
 
-### 20.2. Thiết kế an toàn hơn
+### 20.2. Safer design
 
-- Xác thực caller và yêu cầu step-up cho role đặc quyền.
-- Lấy tenant context từ identity đã xác minh.
-- Resolve member trong tenant phía server.
-- Kiểm tra caller có permission grant-role trên member đó.
-- Allowlist role mà caller được phép cấp; không cho tự cấp role cao hơn.
-- Dùng command DTO chỉ nhận member ID và role hợp lệ.
-- Kiểm tra state transition và separation of duties.
-- Route legacy bị tắt hoặc áp dụng policy tương đương.
-- Audit actor, tenant, member, old/new role, approval và kết quả.
-- Alert khi role nhạy cảm được cấp hoặc có nhiều lần bị từ chối.
+- Authenticate the caller and require step-up for privileged roles.
+- Derive tenant context from the verified identity.
+- Resolve the member within the tenant on the server side.
+- Verify the caller holds `grant-role` permission on that member.
+- Allowlist roles the caller is permitted to grant; disallow self-granting higher roles.
+- Use a command DTO accepting only valid member IDs and roles.
+- Validate state transitions and separation of duties.
+- Disable legacy routes or apply equivalent policies.
+- Audit actor, tenant, member, old/new role, approval, and outcome.
+- Alert when sensitive roles are granted or repeated denials occur.
 
-### 20.3. Luồng tham khảo
+### 20.3. Reference flow
 
 ~~~text
 Authenticated tenant owner
@@ -651,66 +651,65 @@ Approval if privileged role
 Update membership + audit
 ~~~
 
-### 20.4. Kiểm soát theo lớp
+### 20.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Controls |
 |---|---|
-| Identity | SSO, MFA và session assurance |
-| Route | Method/path canonicalization và middleware guard |
-| Authorization | Action, resource, tenant và role ceiling |
-| Input | DTO allowlist và server-owned context |
-| Workflow | Step-up, approval và separation |
-| Service | Recheck policy và atomic state transition |
-| Operations | Audit, alert, rate limit và incident response |
+| Identity | SSO, MFA, and session assurance |
+| Route | Method/path canonicalization and middleware guard |
+| Authorization | Action, resource, tenant, and role ceiling |
+| Input | DTO allowlist and server-owned context |
+| Workflow | Step-up, approval, and separation |
+| Service | Recheck policy and atomic state transitions |
+| Operations | Auditing, alerting, rate limiting, and incident response |
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-- **Chỉ ẩn route trên frontend:** attacker vẫn có thể gọi trực tiếp endpoint.
-- **Chỉ kiểm tra đăng nhập:** authenticated không đồng nghĩa authorized.
-- **Dựa vào tên /admin:** route có tên quản trị vẫn có thể thiếu policy.
-- **Chỉ kiểm tra role chung:** bỏ qua action và resource scope.
-- **Tin resource ID hoặc tenant ID từ client:** có thể dẫn tới horizontal escalation.
-- **Dùng service identity quá rộng:** route trở thành confused deputy.
-- **Middleware fail-open:** policy service lỗi nhưng handler vẫn chạy.
-- **Chỉ bảo vệ API version mới:** legacy route trở thành đường bypass.
-- **Cho GET thay đổi trạng thái:** tăng nguy cơ CSRF và cache side effect.
-- **Coi CORS là authorization:** CORS không quyết định quyền nghiệp vụ.
-- **Tin forwarded header:** client có thể giả mạo identity/IP nếu proxy không làm sạch.
-- **Bind trực tiếp domain model:** mass assignment có thể thay role hoặc owner.
-- **Approval không gắn parameter:** target có thể thay sau khi duyệt.
-- **Không audit read/export:** bỏ sót hoạt động trích xuất dữ liệu.
-- **Không giới hạn rate:** một route có thể khóa user hoặc export dữ liệu hàng loạt.
-- **Không kiểm tra alternate route:** alias, method override hoặc path normalization có thể bỏ qua guard.
+- **Hiding routes only in the frontend:** attackers can still call endpoints directly.
+- **Checking login only:** authenticated does not mean authorized.
+- **Relying on `/admin` naming:** routes with administrative names can still lack policies.
+- **Checking only generic roles:** ignores action and resource scope.
+- **Trusting client-supplied resource IDs or tenant IDs:** can lead to horizontal escalation.
+- **Using overly broad service identities:** turns the route into a confused deputy.
+- **Fail-open middleware:** policy service errors allow the handler to run anyway.
+- **Protecting only new API versions:** legacy routes become bypass paths.
+- **Allowing GET to mutate state:** increases CSRF and cache side-effect risks.
+- **Treating CORS as authorization:** CORS does not decide business permissions.
+- **Trusting forwarded headers:** clients can spoof identity/IP if proxies do not sanitize them.
+- **Binding domain models directly:** mass assignment can alter roles or owners.
+- **Approvals without parameter binding:** targets can be swapped after approval.
+- **Not auditing reads/exports:** misses data exfiltration activity.
+- **Missing rate limits:** a single route can lock users or mass-export data.
+- **Not testing alternate routes:** aliases, method overrides, or path normalization can bypass guards.
 
-## 22. Checklist rà soát Privileged route
+## 22. Privileged route review checklist
 
-- [ ] Privileged route được inventory theo method, path, action, version và owner.
-- [ ] Route được phân loại theo mức tác động và loại dữ liệu.
-- [ ] Authentication xác minh identity, issuer, audience, expiry và session state.
-- [ ] MFA/step-up áp dụng cho action có impact cao.
-- [ ] Authorization kiểm tra action và resource cụ thể.
-- [ ] Tenant/environment context lấy từ nguồn server-side đáng tin.
-- [ ] Vertical và horizontal privilege escalation được kiểm thử.
-- [ ] Service-to-service route xác minh workload identity và delegated scope.
-- [ ] Middleware chạy theo thứ tự an toàn và fail closed.
-- [ ] Route matching, path normalization và HTTP method không tạo bypass.
-- [ ] Legacy/API version/alias có policy tương đương hoặc đã bị tắt.
-- [ ] Browser session có CSRF protection cho state-changing action.
-- [ ] CORS không được dùng thay authentication/authorization.
-- [ ] Trusted proxy header được làm sạch và chỉ nhận từ proxy tin cậy.
-- [ ] Request DTO allowlist, server-owned field và state transition được kiểm soát.
-- [ ] Delegation/impersonation có scope, expiry và audit.
-- [ ] Privileged action có step-up, approval hoặc dual control khi cần.
-- [ ] Break-glass có identity riêng, expiry, alert và post-review.
-- [ ] Rate limit, quota và idempotency được cấu hình.
-- [ ] Error response không lộ secret, stack trace hoặc resource nhạy cảm.
-- [ ] Audit ghi actor, action, resource, tenant, approval và kết quả.
-- [ ] Audit log có integrity, retention và quyền truy cập tách biệt.
-- [ ] Có alert cho escalation, cross-tenant access, export và policy drift.
-- [ ] Có runbook revoke session/token, disable route và điều tra sự cố.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] Privileged routes are inventoried by method, path, action, version, and owner.
+- [ ] Routes are classified by impact level and data type.
+- [ ] Authentication verifies identity, issuer, audience, expiry, and session state.
+- [ ] MFA/step-up is applied to high-impact actions.
+- [ ] Authorization checks the specific action and resource.
+- [ ] Tenant/environment context is derived from trusted server-side sources.
+- [ ] Vertical and horizontal privilege escalation are tested.
+- [ ] Service-to-service routes verify workload identity and delegated scope.
+- [ ] Middleware runs in a safe order and fails closed.
+- [ ] Route matching, path normalization, and HTTP methods create no bypasses.
+- [ ] Legacy/API versions/aliases enforce equivalent policies or are disabled.
+- [ ] Browser sessions have CSRF protection for state-changing actions.
+- [ ] CORS is not used in place of authentication/authorization.
+- [ ] Trusted proxy headers are sanitized and accepted only from trusted proxies.
+- [ ] Request DTO allowlists, server-owned fields, and state transitions are controlled.
+- [ ] Delegation/impersonation has scope, expiry, and auditing.
+- [ ] Privileged actions have step-up, approval, or dual control where needed.
+- [ ] Break-glass has a dedicated identity, expiry, alerting, and post-review.
+- [ ] Rate limits, quotas, and idempotency are configured.
+- [ ] Error responses do not leak secrets, stack traces, or sensitive resources.
+- [ ] Audits record actor, action, resource, tenant, approval, and outcome.
+- [ ] Audit logs have integrity, retention, and separate access controls.
+- [ ] Alerts exist for escalation, cross-tenant access, exports, and policy drift.
+- [ ] Runbooks exist to revoke sessions/tokens, disable routes, and investigate incidents.
+- [ ] Testing is conducted within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Privileged route là đường truy cập có thể thay đổi quyền, dữ liệu hoặc trạng thái hệ thống với tác động lớn. Bảo vệ route cần xác thực mạnh, authorization theo action và resource, tenant isolation, kiểm soát middleware và loại bỏ đường bypass qua alias, method hoặc API version cũ. Service identity, delegation, approval và break-glass phải có scope và thời hạn rõ. Audit, rate limit, error handling và kiểm thử theo ma trận role/action giúp phát hiện việc cấp quyền sai hoặc sử dụng route trái phép. Khi mỗi request được gắn với principal, action, resource và policy decision cụ thể, tổ chức có thể giảm nguy cơ privilege escalation và giới hạn blast radius của control plane.
-
+Privileged routes are access paths capable of changing permissions, data, or system state with high impact. Protecting them requires strong authentication, authorization by action and resource, tenant isolation, middleware controls, and eliminating bypasses via aliases, methods, or legacy API versions. Service identities, delegation, approvals, and break-glass mechanisms must have clear scopes and expirations. Auditing, rate limiting, error handling, and testing against a role/action matrix help detect misconfigured permissions or unauthorized route usage. When every request is bound to a specific principal, action, resource, and policy decision, organizations can reduce privilege escalation risk and limit control-plane blast radius.

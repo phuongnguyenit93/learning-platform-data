@@ -1,71 +1,71 @@
-# Preserve evidence — bảo toàn chứng cứ khi ứng phó sự cố injection
+# Preserve Evidence — Preserving Evidence During Injection Incident Response
 
-> **Chương:** Incident response  
-> **Bài học:** Preserve evidence  
-> **Mô-đun:** SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION  
-> **Trọng tâm:** Giữ nguyên dấu vết có thể kiểm chứng về sự cố injection trong ứng dụng, API, database, máy chủ, trình duyệt và AI/tool workflow. Nội dung bao quát SQL/NoSQL injection, OS command injection, LDAP/XPath, template injection, XSS và prompt injection; tập trung vào tính toàn vẹn, nguồn gốc, tính liên tục, bảo vệ riêng tư và khả năng tái dựng dòng thời gian.
+> **Chapter:** Incident response  
+> **Lesson:** Preserve evidence  
+> **Module:** SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION  
+> **Focus:** Preserve verifiable traces of injection incidents across applications, APIs, databases, servers, browsers, and AI/tool workflows. Content covers SQL/NoSQL injection, OS command injection, LDAP/XPath, template injection, XSS, and prompt injection; focusing on integrity, provenance, continuity, privacy protection, and timeline reconstruction.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **preserve evidence** trong incident response và sự khác biệt giữa **phát hiện, thu thập, bảo quản, phân tích, báo cáo và xóa/hủy** chứng cứ.
-2. Phân biệt **dữ liệu dễ mất (volatile)** với **dữ liệu bền vững**, ưu tiên thu thập phù hợp mà không gây thêm tác động lên hệ thống đang bị xâm nhập.
-3. Xây dựng danh mục chứng cứ từ WAF/CDN, load balancer, application, container, host, database, object storage, queue, browser, CI/CD, IAM và tool/LLM logs.
-4. Tạo **chain of custody** và ghi ai đã xử lý vật chứng, khi nào, vì mục đích gì, chuyển cho ai và thay đổi gì.
-5. Sử dụng **cryptographic hashes**, immutable/versioned storage và quyền truy cập hạn chế để kiểm tra toàn vẹn; biết giới hạn của hash.
-6. Chuẩn hóa thời gian, request/session/trace IDs, đồng thời bảo toàn original timezone, clock skew và độ chính xác timestamp.
-7. Thiết kế quy trình evidence collection không làm rò secrets/PII, không chạy lại payload, không làm tăng tác động của sự cố.
-8. Phân biệt dữ liệu **chỉ quan sát** với kết luận về exploitability, execution, side effects hoặc exfiltration.
-9. Áp dụng playbook có thể kiểm toán cho SQL/NoSQL, OS command, template, XSS, LDAP/XPath, stored injection và prompt injection.
-10. Thiết kế kiểm thử, kiểm kê, bàn giao, retention và hậu kiểm để chứng cứ hữu ích cho forensic analysis, remediation và post-incident review.
+1. Explain **preserve evidence** in incident response and the differences among **detection, collection, preservation, analysis, reporting, and disposal/destruction** of evidence.
+2. Distinguish **volatile** from **persistent data**, prioritizing collection appropriately without imposing further impact on a compromised system.
+3. Build an evidence inventory from WAF/CDN, load balancers, applications, containers, hosts, databases, object storage, queues, browsers, CI/CD, IAM, and tool/LLM logs.
+4. Establish a **chain of custody** recording who handled artifacts, when, for what purpose, to whom they were transferred, and what changed.
+5. Use **cryptographic hashes**, immutable/versioned storage, and restricted access to verify integrity; understand hash limitations.
+6. Normalize timestamps and request/session/trace IDs while preserving original timezones, clock skew, and timestamp precision.
+7. Design evidence-collection processes that do not leak secrets/PII, replay payloads, or amplify incident impact.
+8. Separate **strictly observed** data from conclusions about exploitability, execution, side effects, or exfiltration.
+9. Apply auditable playbooks for SQL/NoSQL, OS command, template, XSS, LDAP/XPath, stored injection, and prompt injection.
+10. Design tests, inventories, handoffs, retention, and post-incident reviews so evidence remains useful for forensic analysis, remediation, and post-incident review.
 
-## 1. Preserve evidence là gì?
+## 1. What Is Preserve Evidence?
 
-**Preserve evidence** là tập hợp các biện pháp nhằm **giữ chứng cứ liên quan sự cố ở trạng thái có thể xác minh và truy nguyên**. Một chứng cứ hữu ích không chỉ chứa dữ liệu mà còn có thông tin chứng minh:
+**Preserve evidence** is the set of measures aimed at **keeping incident-related evidence in a verifiable and traceable state**. Useful evidence contains not only the data itself, but also metadata proving:
 
-- Nó bắt nguồn từ hệ thống, thời điểm và quy trình nào.
-- Ai thu thập, ai có quyền truy cập, ai đã xử lý hoặc chuyển giao.
-- Nó được thu trước hay sau containment/restart/deploy.
-- Những điều kiện, giới hạn hoặc sai lệch nào có thể ảnh hưởng kết luận.
-- Bản gốc và bản dùng để phân tích có còn nguyên vẹn hay không.
-- Có liên hệ được với timeline và các chứng cứ khác hay không.
+- Which system, timestamp, and process it originated from.
+- Who collected it, who has access, and who processed or transferred it.
+- Whether it was captured before or after containment/restart/deployment.
+- What conditions, limitations, or discrepancies might affect conclusions.
+- Whether the original and analysis copies remain intact.
+- Whether it correlates with the timeline and other evidence.
 
-Đối với injection, chứng cứ có thể là **request metadata, application trace, SQL audit event, process creation record, response status, file artifact, DOM snapshot, workflow/tool decision log**. Không phải mọi sự cố đều cần full disk image hay memory dump.
+For injection, evidence may include **request metadata, application traces, SQL audit events, process creation records, response statuses, file artifacts, DOM snapshots, and workflow/tool decision logs**. Not every incident needs a full disk image or memory dump.
 
-**Mục tiêu:** Bảo đảm thông tin dùng để quyết định và điều tra không bị mất, bị sửa, bị nhầm chủ thể hoặc bị giải thích vượt quá mức chứng cứ cho phép.
+**Goal:** Ensure information used for decisions and investigations is not lost, altered, misattributed, or interpreted beyond what the evidence supports.
 
-## 2. Bảo toàn không đồng nghĩa thu thập càng nhiều càng tốt
+## 2. Preservation Does Not Mean Collecting as Much as Possible
 
-Thu quá ít có thể làm mất mốc thời gian, đường tấn công hoặc chứng cứ thay đổi dữ liệu. Thu quá nhiều có thể:
+Collecting too little can lose timeline milestones, attack paths, or proof of data alteration. Collecting too much can:
 
-- Làm rò dữ liệu cá nhân, secret và tài liệu ngoài phạm vi.
-- Tăng chi phí lưu giữ, truyền tải, phân tích và xử lý yêu cầu pháp lý.
-- Tạo thêm bản sao nhạy cảm và mở rộng attack surface.
-- Làm chậm containment, gây thiếu bộ nhớ hoặc I/O trên máy đang hoạt động.
-- Dẫn tới việc nhân sự đọc/giải mã payload chưa được xử lý an toàn.
-- Tạo nhiễu làm khó xác định dấu hiệu thực.
+- Leak personal data, secrets, and out-of-scope documents.
+- Increase storage, transfer, analysis, and legal-processing costs.
+- Create additional sensitive copies and widen the attack surface.
+- Slow down containment or cause memory/I/O exhaustion on live machines.
+- Lead staff to read/decode unsafely handled payloads.
+- Create noise that obscures real indicators.
 
-Cần xác định **phạm vi sự cố, giả thuyết cần kiểm chứng, nguồn chứng cứ cần thiết, thời gian retention và người có quyền truy cập**. Chọn dữ liệu tối thiểu nhưng đủ để tái dựng sự kiện.
+Define the **incident scope, hypotheses to verify, required evidence sources, retention periods, and authorized viewers**. Collect the minimum data sufficient to reconstruct events.
 
-> **Nguyên tắc:** Thu đúng chứng cứ, đúng thời điểm và đúng thẩm quyền; không tạo “hồ dữ liệu sự cố” thiếu quản trị.
+> **Principle:** Collect the right evidence, at the right time, under the right authority; do not build an unmanaged "incident data lake."
 
-## 3. Mục tiêu bảo mật của bảo quản chứng cứ
+## 3. Security Properties of Evidence Preservation
 
-| Thuộc tính | Ý nghĩa | Ví dụ đối với injection |
+| Property | Meaning | Example for injection |
 | --- | --- | --- |
-| **Integrity** | Dữ liệu không bị sửa mà không được ghi nhận | File log có hash khi nhập kho |
-| **Authenticity/provenance** | Biết nguồn gốc và cách tạo chứng cứ | Audit stream từ gateway có danh tính hệ thống |
-| **Completeness theo scope** | Phạm vi thu thập, khoảng trống được nêu rõ | Có đủ cửa sổ log từ trước đến sau nghi vấn |
-| **Confidentiality** | Không lộ dữ liệu khi thu/lưu/chuyển | Raw HTTP body chứa PII được hạn chế |
-| **Availability** | Chứng cứ còn truy cập được khi cần | Object storage có retention phù hợp |
-| **Traceability** | Mọi lần thao tác được ghi | Chain-of-custody events |
-| **Reproducibility** | Có thể xác minh bằng quy trình rõ | Hash, manifest, transform version |
-| **Legal/organizational defensibility** | Thu thập đúng thẩm quyền và quy trình | Có approval, scope, retention/legal hold |
+| **Integrity** | Data is not altered without record | Log file hashed upon ingestion |
+| **Authenticity/provenance** | Origin and creation method are known | Audit stream from gateway carries system identity |
+| **Completeness per scope** | Collection scope and gaps are explicit | Log window covers before and after suspect period |
+| **Confidentiality** | No data exposure during collection/storage/transfer | Raw HTTP bodies holding PII are restricted |
+| **Availability** | Evidence stays accessible when needed | Object storage has proper retention |
+| **Traceability** | Every interaction is recorded | Chain-of-custody events |
+| **Reproducibility** | Verifiable via clear procedures | Hashes, manifests, transform versions |
+| **Legal/organizational defensibility** | Collected under proper authority and process | Approvals, scope, retention/legal hold exist |
 
-Một hash khớp giúp phát hiện **thay đổi byte** nhưng không tự chứng minh file xuất phát từ hệ thống nào hoặc chưa bị sửa **trước khi hash**. Cần nhiều lớp: nguồn đáng tin, timestamp, kiểm soát quyền và nhật ký thu thập.
+A matching hash detects **byte modifications** yet does not by itself prove which system generated the file or that it wasn't altered **before hashing**. Multiple layers are needed: trusted sources, timestamps, access controls, and collection logs.
 
-## 4. Các giai đoạn xử lý sự cố và vị trí của preservation
+## 4. Incident Response Phases and Where Preservation Fits
 
 ```mermaid
 flowchart LR
@@ -83,40 +83,40 @@ flowchart LR
   I --> F
 ```
 
-Đây là mô hình khái niệm, **không phải thứ tự cứng trong mọi sự cố**. Nếu sự cố đang gây nguy hại tức thời hoặc rò dữ liệu đang diễn ra, đội ứng phó có thể phải **containment trước** một số bước forensic. Cần ghi lại hành động và tác động lên chứng cứ.
+This is a conceptual model, **not a rigid order for every incident**. If an incident causes immediate harm or active data leakage, responders may need to **contain before** some forensic steps. Record actions and their effects on evidence.
 
-**Không trì hoãn cô lập hệ thống nguy hiểm chỉ để đạt bộ chứng cứ “hoàn hảo”.** Quyết định đánh đổi phải do incident commander/nhóm có thẩm quyền đưa ra theo mức độ ảnh hưởng.
+**Never delay isolating a dangerous system just to achieve a "perfect" evidence bundle.** Tradeoff decisions must be made by the incident commander/authorized team based on impact.
 
-## 5. Các câu hỏi mở đầu trước khi lấy chứng cứ
+## 5. Opening Questions Before Collecting Evidence
 
-1. Sự kiện nào phát hiện đầu tiên? Cảnh báo có độ tin cậy ra sao?
-2. Hệ thống/service/tenant/user nào có thể bị tác động?
-3. Giả thuyết injection là SQL/NoSQL, command, template, XSS hay prompt injection?
-4. Đã biết **entry point** và **sink** nào, hay chỉ có tín hiệu ban đầu?
-5. Có hoạt động độc hại đang tiếp diễn, cần containment gấp?
-6. Dữ liệu nào sắp mất khi request kết thúc, process restart hoặc pod bị thay?
-7. Time window nào cần giữ? Clock của các hệ có sai lệch không?
-8. Những logs/objects nào đang được retention hoặc rotation tự động?
-9. Ai được phép truy cập tài khoản, host, container, tenant và dữ liệu?
-10. Chứng cứ nào chứa secrets/PII hoặc thuộc khách hàng bên thứ ba?
-11. Có snapshot/log export/forensic tooling được phê duyệt không?
-12. Nếu một hành động thay hệ thống, ai ghi change và cách ảnh hưởng tới kết luận?
+1. Which event triggered detection first? How reliable is the alert?
+2. Which systems/services/tenants/users may be impacted?
+3. Is the hypothesized injection SQL/NoSQL, command, template, XSS, or prompt injection?
+4. Are any **entry points** and **sinks** already known, or is there only an initial signal?
+5. Is malicious activity ongoing, requiring urgent containment?
+6. Which data will vanish when requests end, processes restart, or pods reschedule?
+7. Which time window needs preserving? Are system clocks skewed?
+8. Which logs/objects undergo automatic retention or rotation?
+9. Who is authorized to access accounts, hosts, containers, tenants, and data?
+10. Which evidence contains secrets/PII or belongs to third-party customers?
+11. Are snapshots/log exports/forensic tools approved?
+12. If an action modifies a system, who logs the change and how it affects conclusions?
 
-**Không dùng yêu cầu điều tra làm lý do tự vượt quyền truy cập dữ liệu.** Thu trong phạm vi được giao và ghi rõ phần không thể thu.
+**Never use investigative needs as an excuse to exceed data access authority.** Collect within assigned scope and explicitly document what cannot be collected.
 
-## 6. Incident timeline phải dựa trên sự kiện, không chỉ phỏng đoán
+## 6. Incident Timelines Must Rest on Events, Not Guesswork
 
-Một timeline tốt phân biệt:
+A solid timeline distinguishes:
 
-- **Event time:** Thời điểm hành động thật sự xảy ra theo nguồn.
-- **Ingestion time:** Thời điểm collector/SIEM nhận log.
-- **Detection time:** Thời điểm rule/analyst phát hiện.
-- **Preservation time:** Thời điểm bản chứng cứ được chụp/xuất.
-- **Analysis time:** Thời điểm người điều tra rút kết luận.
-- **Containment time:** Thời điểm rule/network/credential được thay đổi.
-- **Recovery time:** Thời điểm system trở lại trạng thái mong muốn.
+- **Event time:** when the action actually occurred per the source.
+- **Ingestion time:** when the collector/SIEM received the log.
+- **Detection time:** when the rule/analyst detected it.
+- **Preservation time:** when the evidence copy was captured/exported.
+- **Analysis time:** when the investigator drew conclusions.
+- **Containment time:** when rules/networks/credentials were changed.
+- **Recovery time:** when the system returned to its desired state.
 
-Ví dụ:
+Example:
 
 ```text
 2026-11-30T07:20:13.125Z  event: API request observed
@@ -126,70 +126,70 @@ Ví dụ:
 2026-11-30T07:35:00Z      containment: API key disabled
 ```
 
-Đây là **mốc giả định**, không phải dữ liệu sự cố thật. Không tự điền một timestamp “chính xác tới millisecond” nếu nguồn chỉ có độ chính xác giây.
+These are **hypothetical milestones**, not real incident data. Never fabricate a "millisecond-accurate" timestamp if the source only has second precision.
 
-## 7. UTC, timezone, clock drift và thứ tự sự kiện
+## 7. UTC, Timezones, Clock Drift, and Event Ordering
 
-Chuẩn hóa thời gian sang UTC giúp correlation, nhưng phải giữ:
+Normalizing timestamps to UTC aids correlation, while preserving:
 
-- Chuỗi timestamp gốc.
-- Timezone offset hoặc tên timezone nếu biết.
-- Độ chính xác timestamp do nguồn hỗ trợ.
-- Nguồn sync clock, drift/skew ước lượng nếu có bằng chứng.
-- Các mốc collector nhận và timestamp do application tự ghi.
-- Thứ tự sequence/monotonic IDs nếu timestamp bằng nhau.
+- Original timestamp string.
+- Timezone offset or timezone name if known.
+- Timestamp precision supported by the source.
+- Clock sync source and estimated drift/skew if evidenced.
+- Collector receipt timestamps alongside application-recorded timestamps.
+- Sequence/monotonic ID ordering when timestamps tie.
 
-Ví dụ một log ghi `2026-11-30 14:20 +07:00` tương đương `2026-11-30T07:20:00Z`. Nếu không biết timezone của log, **không giả định** UTC rồi xếp thứ tự sự kiện như đã xác minh.
+For example, a log showing `2026-11-30 14:20 +07:00` equals `2026-11-30T07:20:00Z`. If a log's timezone is unknown, **never assume** UTC and present event ordering as verified.
 
-**Clock sai vài phút có thể làm sai kết luận “request A gây update B”**, nhất là trong hệ thống phân tán.
+**A few minutes of clock skew can invalidate "request A caused update B"**, especially in distributed systems.
 
-## 8. Dữ liệu volatile và thứ tự ưu tiên thu thập
+## 8. Volatile Data and Collection Priority
 
-| Nhóm | Ví dụ | Rủi ro mất |
+| Category | Examples | Loss risk |
 | --- | --- | --- |
-| Process state | Process tree, PID, command line đã redaction, open files | Process exit/restart |
-| Network state | Connections, endpoints, NAT mappings | Connection đóng/TTL |
-| Memory | Runtime memory, in-memory cache/tokens | Host/pod restart |
+| Process state | Process tree, PIDs, redacted command lines, open files | Process exit/restart |
+| Network state | Connections, endpoints, NAT mappings | Connection close/TTL |
+| Memory | Runtime memory, in-memory caches/tokens | Host/pod restart |
 | Container/pod | Container ID, ephemeral filesystem, logs | Reschedule/recreation |
-| Temporary storage | /tmp, temp uploads, decompressed artifacts | Auto-cleanup |
-| Queue/job state | In-flight message, retries, dedup/acks | Ack, expiration |
-| Session/token state | Revocation/expiry, active sessions | TTL/rotation |
-| App/DB caches | Cached query/results/keys | Eviction |
-| Streaming response | Partial bytes/events, request ID | Stream kết thúc |
-| Cloud control plane | Short-retention audit/log feed | Rotation/retention |
+| Temporary storage | `/tmp`, temp uploads, decompressed artifacts | Auto-cleanup |
+| Queue/job state | In-flight messages, retries, dedup/acks | Ack, expiration |
+| Session/token state | Revocations/expiries, active sessions | TTL/rotation |
+| App/DB caches | Cached queries/results/keys | Eviction |
+| Streaming responses | Partial bytes/events, request IDs | Stream termination |
+| Cloud control plane | Short-retention audit/log feeds | Rotation/retention |
 | Long-lived storage | DB records, object versions, backups | GC/retention/deletion |
 
-**Order of volatility** là một cách ưu tiên, không phải giấy phép thu memory từ bất cứ host nào. Memory acquisition có thể rất nhạy cảm, tác động mạnh tới hiệu năng và cần công cụ/nhân sự được phê duyệt.
+**Order of volatility** is a prioritization method, not a license to dump memory from arbitrary hosts. Memory acquisition is highly sensitive, performance-heavy, and requires approved tooling/personnel.
 
-## 9. Volatile không đồng nghĩa “lấy bản dump toàn bộ ngay”
+## 9. Volatile Does Not Mean "Dump Everything Immediately"
 
-Memory, network captures hoặc full filesystem images có thể chứa:
+Memory, network captures, or full filesystem images can hold:
 
 - Credentials/tokens.
-- Dữ liệu khách hàng ngoài phạm vi.
-- Secret keys và thông tin mật.
-- Tài liệu đang xử lý của tenant khác.
-- Thông tin từ phiên không liên quan.
+- Out-of-scope customer data.
+- Secret keys and confidential information.
+- In-flight documents belonging to other tenants.
+- Information from unrelated sessions.
 
-Thứ tự phù hợp có thể là:
+An appropriate sequence may be:
 
-1. Ghi dấu mốc host/process/runtime.
-2. Thu metadata ít xâm lấn trước.
-3. Giữ nguồn logs/snapshots có retention thấp.
-4. Đánh giá cần live response/memory capture không.
-5. Xin phê duyệt và dùng quy trình công cụ forensic có xác thực khi cần.
-6. Ghi tác động performance và khả năng thay đổi chứng cứ.
-7. Truyền bản thu qua kênh bảo mật và hạn quyền.
+1. Record host/process/runtime markers.
+2. Collect minimally intrusive metadata first.
+3. Preserve short-retention log/snapshot sources.
+4. Assess whether live response/memory capture is needed.
+5. Obtain approvals and use authenticated forensic tool procedures when needed.
+6. Document performance impacts and potential evidence alteration.
+7. Transfer captures over secure channels with restricted permissions.
 
-**Thu memory là quyết định dựa trên mục đích và rủi ro**, không phải bước mặc định của mọi sự cố XSS hoặc validation error.
+**Memory capture is a purpose- and risk-driven decision**, not a default step for every XSS or validation error.
 
-## 10. Tách bản gốc, bản thu thập và bản phân tích
+## 10. Separating Original, Preserved, and Analysis Copies
 
-Nên có ít nhất ba vai trò logic:
+There should be at least three logical roles:
 
-- **Original/source:** Nguồn dữ liệu hoặc hệ thống nơi sự kiện xảy ra.
-- **Preserved artifact:** Bản sao/bundle đã thu, có metadata và hash, hạn chế chỉnh sửa.
-- **Working copy:** Bản analyst dùng để tìm kiếm, redaction, parse và tạo timeline.
+- **Original/source:** data source or system where events occurred.
+- **Preserved artifact:** captured copy/bundle with metadata and hash, write-restricted.
+- **Working copy:** copy analysts use to search, redact, parse, and build timelines.
 
 ```mermaid
 flowchart TD
@@ -203,45 +203,45 @@ flowchart TD
   X --> R
 ```
 
-Nếu cần tạo bản redacted để chia sẻ, giữ nguyên bản hạn chế quyền và ghi rõ:
+If creating a redacted version for sharing, preserve the restricted original and explicitly document:
 
-- Bản phát hành đã bỏ field/đoạn nào.
-- Ai quyết định redaction.
-- Tool/version/transform và thời gian.
-- Hash của **cả bản gốc và bản phát hành**.
-- Người được phép xem từng loại.
+- Which fields/segments were removed in the release copy.
+- Who decided on redaction.
+- Tool/version/transform and timestamp.
+- Hashes of **both original and released copies**.
+- Who is authorized to view each version.
 
-**Không sửa trực tiếp preserved artifact để “làm sạch” payload.** Derived files phải tách biệt và truy nguyên được.
+**Never edit a preserved artifact directly to "clean" payloads.** Derived files must be separate and traceable.
 
-## 11. Chain of custody là gì?
+## 11. What Is Chain of Custody?
 
-**Chain of custody** là nhật ký liên tục thể hiện sự quản lý chứng cứ: ai thu, lưu, truy cập, bàn giao, phân tích hoặc thay đổi bản sao, tại đâu, khi nào, vì sao.
+**Chain of custody** is a continuous ledger demonstrating evidence stewardship: who collected, stored, accessed, handed off, analyzed, or transformed copies, where, when, and why.
 
-Những field tối thiểu thường gồm:
+Minimum fields typically include:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `case_id` | Sự cố/điều tra có thẩm quyền |
-| `artifact_id` | Định danh riêng cho mỗi chứng cứ |
+| `case_id` | Authorized incident/investigation |
+| `artifact_id` | Unique identifier per evidence item |
 | `source_system` | Service/host/tenant/log stream |
 | `collection_method` | Export API, snapshot, approved tool |
-| `collector_id` | Người/service đã thu |
+| `collector_id` | Person/service that collected it |
 | `collected_at` | Timestamp + timezone/precision |
-| `source_time_range` | Khoảng event time của chứng cứ |
-| `original_location` | Nguồn logic, không leak secret |
-| `hash_algorithm`/`hash_value` | Kiểm bytes của artifact |
-| `storage_location` | Kho bảo quản có ACL |
-| `transfer_log` | Bàn giao/nhập kho/xuất bản |
-| `access_log` | Ai đã xem/xuất/sao chép |
-| `classification` | Phân loại dữ liệu/PII |
+| `source_time_range` | Event time span of the evidence |
+| `original_location` | Logical source, leaking no secrets |
+| `hash_algorithm`/`hash_value` | Byte-level artifact verification |
+| `storage_location` | Preservation store with ACLs |
+| `transfer_log` | Handoffs/ingestions/exports |
+| `access_log` | Who viewed/exported/copied |
+| `classification` | Data/PII classification |
 | `limitations` | Missing data, skew, filtering |
-| `retention_policy` | Lịch giữ hoặc legal hold |
+| `retention_policy` | Retention schedule or legal hold |
 
-Chain of custody tốt giúp **chứng minh quy trình**, nhưng không tự thay bằng chứng kỹ thuật về việc exploit đã xảy ra.
+A strong chain of custody **proves process**, yet does not substitute for technical evidence that an exploit occurred.
 
-## 12. Manifest chứng cứ mẫu
+## 12. Sample Evidence Manifest
 
-Một manifest JSON **minh họa**:
+An **illustrative** JSON manifest:
 
 ```json
 {
@@ -263,35 +263,35 @@ Một manifest JSON **minh họa**:
 }
 ```
 
-Trường `sha256` là **placeholder minh họa**, không phải digest có thể xác minh. Trong môi trường thật phải ghi digest do tool tính từ bytes được thu.
+The `sha256` field is an **illustrative placeholder**, not a verifiable digest. In real environments, record the digest computed by tooling from the collected bytes.
 
-Manifest cần được ký hoặc lưu vào audit/immutable store theo policy, nếu không attacker có thể thay **cả manifest lẫn artifact**. Ghi rõ hash xác minh được tính **trước hay sau** compression/encryption/export transform.
+Manifests must be signed or stored in an audit/immutable store per policy; otherwise an attacker could alter **both manifest and artifact**. State explicitly whether the verification hash was computed **before or after** compression/encryption/export transforms.
 
-## 13. Cryptographic hash: dùng để xác minh byte integrity
+## 13. Cryptographic Hashes: Verifying Byte Integrity
 
-SHA-256 hoặc digest cryptographic phù hợp có thể giúp:
+SHA-256 or an appropriate cryptographic digest helps:
 
-1. Xác định bytes artifact tại lúc thu.
-2. Kiểm bản truyền/upload có bị đổi không.
-3. Kiểm working copy giống bản preserved ban đầu.
-4. Nhận biết một lần export mới có thay đổi nội dung không.
-5. Liên kết report với đúng artifact phiên bản cụ thể.
+1. Establish artifact bytes at collection time.
+2. Verify transfers/uploads were unaltered.
+3. Verify a working copy matches the preserved original.
+4. Detect whether a fresh export changed contents.
+5. Link reports to exact artifact versions.
 
-**Hash không tự đảm bảo authenticity** nếu máy nguồn bị compromise trước khi thu, nếu hash được lưu chung nơi attacker sửa được, hoặc nếu người thu không ghi rõ provenance.
+**Hashes do not ensure authenticity by themselves** if the source machine was compromised pre-collection, if hashes sit where an attacker can modify them, or if the collector omits provenance.
 
-Đối với object/log stream, cùng dữ liệu có thể được serialize lại khác thứ tự fields hoặc newline; digest của bytes sẽ khác dù semantic records giống nhau. **Ghi rõ byte representation và export tool/version**.
+For object/log streams, identical semantic records can serialize with different field order or newlines; byte digests will differ despite identical semantics. **Document byte representation and export tool/version.**
 
-## 14. Ví dụ tính hash bằng công cụ dòng lệnh
+## 14. Command-Line Hashing Examples
 
-Các câu lệnh dưới đây chỉ để minh họa **trên một bản export đã được phép thu**, không phải chỉ dẫn thao tác lên hệ thống production ngoài scope.
+The commands below illustrate hashing **an already-authorized export**, not operating on out-of-scope production systems.
 
-### Linux/macOS có `sha256sum`
+### Linux/macOS with `sha256sum`
 
 ```bash
 sha256sum evidence-export.jsonl
 ```
 
-Một số môi trường macOS có thể dùng `shasum -a 256` nếu `sha256sum` không có.
+Some macOS environments use `shasum -a 256` if `sha256sum` is absent.
 
 ### Windows PowerShell
 
@@ -299,20 +299,20 @@ Một số môi trường macOS có thể dùng `shasum -a 256` nếu `sha256sum
 Get-FileHash -LiteralPath ".\evidence-export.jsonl" -Algorithm SHA256
 ```
 
-Chú ý:
+Notes:
 
-- Ghi digest vào **manifest/tamper-resistant store** đáng tin.
-- Khi transfer, tính hash lần nữa ở đích và so sánh exact value.
-- Không log raw artifact contents ra terminal/session logs không cần thiết.
-- Không thay evidence bằng file có cùng tên nhưng nội dung khác.
-- Tách digest của archive và digest của từng file bên trong nếu cần.
-- Không xóa bản gốc chỉ vì hash của working copy khớp.
+- Record digests in a trusted **manifest/tamper-resistant store**.
+- After transfers, recompute hashes at the destination and compare exact values.
+- Avoid printing raw artifact contents to unnecessary terminal/session logs.
+- Never swap evidence with another file sharing the same name.
+- Separate archive digests from inner file digests where needed.
+- Never delete originals merely because a working copy's hash matches.
 
-**Hash là công cụ hỗ trợ chain of custody**, không phải toàn bộ chain of custody.
+**Hashing supports chain of custody**; it is not the entire chain of custody.
 
-## 15. Acquisition record: một lần lấy chứng cứ phải có biên bản
+## 15. Acquisition Record: Every Collection Needs a Log
 
-Một record nên nêu rõ:
+A record should state:
 
 ```text
 Case: IR-2026-0042
@@ -332,100 +332,100 @@ Known gaps: Proxy internal error events from 07:12–07:14 missing
 Next handoff: Security analyst, working copy only
 ```
 
-Đây là mẫu **tình huống giả**, không phải chứng cứ được thu trong cuộc trò chuyện này. Giá trị quan trọng nằm ở sự **rõ ràng về phạm vi, nguồn, giới hạn và người chịu trách nhiệm**.
+This is a **hypothetical scenario template**, not evidence collected in this session. Its value lies in **clarity of scope, source, limitations, and accountability**.
 
-## 16. Thu log từ WAF, CDN và reverse proxy
+## 16. Collecting Logs From WAF, CDN, and Reverse Proxies
 
-Đối với injection qua HTTP, ingress là nơi đầu tiên có thể ghi nhận request:
+For HTTP injection, ingress is the first point that can record requests:
 
-- Edge/CDN request ID và timestamp.
+- Edge/CDN request ID and timestamp.
 - WAF rule ID, action **allow/block/challenge/log-only**.
 - HTTP method, normalized path, route ID.
-- Client IP theo trusted proxy chain, nguồn `X-Forwarded-*`.
-- Host, user agent và một số headers đã được giới hạn/chuẩn hóa.
+- Client IP per trusted proxy chain, `X-Forwarded-*` origin.
+- Host, user agent, and bounded/normalized headers.
 - Response status/bytes/latency.
-- Upstream origin và load balancer target.
-- Rate limit/quota event.
-- Dấu vết routing, redirects hoặc gateway-generated error response.
+- Upstream origin and load balancer target.
+- Rate limit/quota events.
+- Routing traces, redirects, or gateway-generated error responses.
 
-### Những câu hỏi cần ghi
+### Questions to Record
 
-1. WAF ở chế độ enforce hay chỉ monitor khi thấy dấu hiệu?
-2. Event là raw request, normalized request hay decoded representation?
-3. CDN/proxy có sửa path/query/header trước khi chuyển tới app không?
-4. Có bị sampling khiến mất sự kiện liên quan không?
-5. Log có phân biệt request **bị chặn tại edge** với request thật sự tới app không?
-6. Log có raw query string chứa PII/secrets không?
-7. Client IP đáng tin hay đến từ header người dùng tự khai?
-8. Source/collector clock có chính xác, timezone có nhất quán không?
+1. Was the WAF in enforce or monitor-only mode when indicators appeared?
+2. Is the event raw request, normalized request, or decoded representation?
+3. Did the CDN/proxy rewrite paths/queries/headers before forwarding to the app?
+4. Did sampling drop relevant events?
+5. Do logs distinguish requests **blocked at the edge** from requests reaching the app?
+6. Do logs hold raw query strings with PII/secrets?
+7. Is client IP trustworthy or from a user-spoofable header?
+8. Are source/collector clocks accurate and timezones consistent?
 
-**WAF block event không chứng minh payload đã đến application sink.** Nó có thể chỉ là nỗ lực bị chặn hoặc false positive; kết luận cần log của tầng kế tiếp.
+**A WAF block event does not prove a payload reached the application sink.** It may just be a blocked attempt or false positive; conclusions need next-layer logs.
 
-## 17. Application logs: giữ điều gì và tránh điều gì?
+## 17. Application Logs: What to Keep and What to Avoid
 
-Application logs hữu ích khi có:
+Application logs are valuable when they contain:
 
-- Server-generated request/trace ID.
-- Route/operation ID, build/deploy revision.
-- Authenticated principal/tenant reference đã hạn chế quyền.
-- Typed validation failure hoặc exception class.
-- Middleware decision: accepted/rejected.
-- Business operation outcome, commit/rollback.
-- Safe database operation identifier, không phải raw query nếu không cần.
-- Tool/action ID và authorization decision nếu có.
-- Relative execution timing với clock metadata.
+- Server-generated request/trace IDs.
+- Route/operation IDs, build/deploy revisions.
+- Privilege-scoped authenticated principal/tenant references.
+- Typed validation failures or exception classes.
+- Middleware decisions: accepted/rejected.
+- Business operation outcomes, commit/rollback.
+- Safe database operation identifiers, not raw queries unless necessary.
+- Tool/action IDs and authorization decisions if any.
+- Relative execution timing with clock metadata.
 
-Không mặc định thu toàn bộ:
+Do not collect indiscriminately:
 
 - `Authorization`/`Cookie` headers.
-- Password, access token, OTP, API key, signed URLs.
-- Raw POST body, form fields, file uploads.
-- DB bind parameters, full query text có giá trị nhạy cảm.
-- Full stack/error cause chứa secrets.
-- HTML/template/LLM prompt contents không cần thiết.
+- Passwords, access tokens, OTPs, API keys, signed URLs.
+- Raw POST bodies, form fields, file uploads.
+- DB bind parameters, full query text with sensitive values.
+- Full stack traces/error causes holding secrets.
+- Unnecessary HTML/template/LLM prompt contents.
 
-**Structured logs bảo toàn cấu trúc tốt hơn nối chuỗi tùy ý**, nhưng cần xác minh logger có escape control characters, truncation/size cap và redaction chính xác.
+**Structured logs preserve structure better than arbitrary string concatenation**, yet verify the logger escapes control characters, caps sizes/truncation, and redacts accurately.
 
-## 18. Request ID, trace ID, session ID không thể thay nhau
+## 18. Request ID, Trace ID, and Session ID Are Not Interchangeable
 
-Một hệ thống thường có nhiều identifier:
+Systems commonly use multiple identifiers:
 
-| Identifier | Ý nghĩa | Hạn chế |
+| Identifier | Meaning | Limitation |
 | --- | --- | --- |
-| `edge_request_id` | Gắn request ở CDN/proxy | Không tự xác nhận end-user |
-| `app_request_id` | Gắn một lần xử lý trong app | Có thể tạo mới mỗi retry |
-| `trace_id`/`span_id` | Liên kết distributed traces | Không phải token cấp quyền |
-| `session_id` | Liên quan phiên user | Có thể là secret, không log thẳng |
-| `user_id`/`principal_id` | Chủ thể đã xác thực | Phải đến từ auth context đáng tin |
-| `tenant_id` | Scope của dữ liệu | Phải verify với principal |
-| `job_id`/`message_id` | Tác vụ async/queue | Cần correlation qua enqueue/ack |
-| `operation_id` | Một nghiệp vụ có idempotency | Phân biệt request với side effect |
+| `edge_request_id` | Assigned at CDN/proxy | Does not confirm end-user |
+| `app_request_id` | Assigned per app execution | May regenerate on each retry |
+| `trace_id`/`span_id` | Links distributed traces | Not an authorization token |
+| `session_id` | Ties to user session | May be a secret; never log raw |
+| `user_id`/`principal_id` | Authenticated subject | Must come from trusted auth context |
+| `tenant_id` | Data scope | Must be verified against principal |
+| `job_id`/`message_id` | Async/queue task | Needs enqueue/ack correlation |
+| `operation_id` | Idempotent business operation | Separates request from side effect |
 
-Attacker có thể tự gửi headers như `X-Request-ID` hoặc `X-User-ID`. Không nên coi raw client headers là danh tính đáng tin. Nếu gateway cho phép forwarded IDs, phải có policy **override/validation** và ghi provenance.
+Attackers can send headers like `X-Request-ID` or `X-User-ID`. Never treat raw client headers as trusted identity. If a gateway accepts forwarded IDs, enforce **override/validation** policies and record provenance.
 
-## 19. Database audit evidence cho SQL/NoSQL injection
+## 19. Database Audit Evidence for SQL/NoSQL Injection
 
-Các nguồn có thể gồm:
+Sources may include:
 
-- DB audit logs về session, statement type và principal/service account.
+- DB audit logs of sessions, statement types, and principals/service accounts.
 - Query identifiers, normalized fingerprints.
-- Connection metadata, application name, transaction ID.
-- Query start/finish time, rows affected hoặc failure code nếu có.
-- Transaction begin/commit/rollback theo DB hỗ trợ.
+- Connection metadata, application name, transaction IDs.
+- Query start/finish times, rows affected, or failure codes if available.
+- Transaction begin/commit/rollback as supported by the DB.
 - Schema/index permission errors.
-- DB changes từ CDC/binlog/WAL/audit trail trong phạm vi được phê duyệt.
-- Snapshot/version trước và sau mốc nghi vấn.
-- Query plan/version nếu thật sự liên quan và quyền cho phép.
+- DB changes from CDC/binlog/WAL/audit trails within approved scope.
+- Pre- and post-incident snapshots/versions.
+- Query plans/versions if genuinely relevant and authorized.
 
-Không mặc định statement text hay bind values được ghi đầy đủ. Trong nhiều hệ thống, audit logging có sampling, truncation, parameter redaction hoặc không bao phủ mọi operation.
+Do not assume full statement text or bind values are recorded. In many systems, audit logging uses sampling, truncation, parameter redaction, or omits certain operations.
 
-### Giới hạn
+### Limitation
 
-**Query observed** khác **query successfully executed**, và **query executed** khác **sensitive rows returned/modified**. Cần kết hợp driver result, transaction outcome và các event hậu quả.
+**Query observed** differs from **query successfully executed**, and **query executed** differs from **sensitive rows returned/modified**. Combine driver results, transaction outcomes, and downstream events.
 
-## 20. Khi có nghi vấn SQL injection: bảo toàn query shape
+## 20. When SQL Injection Is Suspected: Preserve Query Shape
 
-Một dấu hiệu mạnh hơn raw WAF alert là:
+A stronger indicator than a raw WAF alert is:
 
 ```text
 Untrusted query param
@@ -434,24 +434,24 @@ Untrusted query param
   → execution result/exception
 ```
 
-Chứng cứ cần thu trong scope:
+In-scope evidence to collect:
 
-1. Request metadata đã xác minh qua gateway/app.
-2. Build/revision code và query builder callsite.
-3. App tracing hoặc IAST data flow nếu đã bật.
-4. DB audit event với statement **shape/fingerprint**.
-5. Parameterization evidence (query template vs bound values).
-6. Transaction ID và outcome.
-7. Row impact/differences nếu có, qua audited query hoặc snapshot.
-8. Những tài khoản/DB permissions có hiệu lực thời điểm đó.
-9. Time drift và log coverage gaps.
-10. Firewall/egress/detection decisions theo timeline.
+1. Verified request metadata across gateway/app.
+2. Code build/revision and query builder callsite.
+3. App tracing or IAST data flow if enabled.
+4. DB audit events with statement **shape/fingerprint**.
+5. Parameterization evidence (query template vs. bound values).
+6. Transaction ID and outcome.
+7. Row impacts/diffs if any, via audited queries or snapshots.
+8. Active DB accounts/permissions at the time.
+9. Time drift and log coverage gaps.
+10. Firewall/egress/detection decisions along the timeline.
 
-**Không chạy lại raw input đáng ngờ trên production chỉ để lấy query log đẹp hơn.** Reproduction phải trong isolated environment và dùng synthetic data.
+**Do not replay suspicious raw inputs on production just to get cleaner query logs.** Reproduction belongs in an isolated environment using synthetic data.
 
-## 21. NoSQL injection: log query structure nhưng bảo vệ giá trị
+## 21. NoSQL Injection: Log Query Structure While Protecting Values
 
-NoSQL query có thể được biểu diễn thành JSON object với operators. Một event forensic hữu ích có thể ghi:
+NoSQL queries can be represented as JSON objects with operators. A useful forensic event can record:
 
 ```json
 {
@@ -464,102 +464,102 @@ NoSQL query có thể được biểu diễn thành JSON object với operators.
 }
 ```
 
-Dữ liệu quan trọng:
+Key data:
 
-- Field/operator **types** và schema mismatch.
-- Request body có từ nguồn nào, được parse/normalize mấy lần?
-- Query object được build từ fields allowlist hay raw payload?
-- Query thật sự được gửi tới database hay bị chặn?
-- Tenant filter có được áp hay bị ghi đè?
-- Driver operation/transaction outcome.
-- Kết quả trả về có thuộc ngoài quyền không?
+- Field/operator **types** and schema mismatches.
+- Where the request body originated and how many times it was parsed/normalized.
+- Whether query objects are built from allowlisted fields or raw payloads.
+- Whether the query actually reached the database or was blocked.
+- Whether tenant filters were enforced or overwritten.
+- Driver operation/transaction outcomes.
+- Whether returned results fell outside authorized scope.
 
-Không phải tất cả driver đều có normalized query audit. Không tự dựng lại raw query body từ log fields bị cắt rồi gọi đó là “exact original”.
+Not all drivers provide normalized query auditing. Never reconstruct raw query bodies from truncated log fields and call them "exact originals."
 
-## 22. Process/OS command evidence: ai gọi, gọi gì, kết quả thế nào?
+## 22. Process/OS Command Evidence: Who Invoked What, With What Outcome?
 
-Khi nghi ngờ command injection:
+When command injection is suspected:
 
-- Process creation events và parent process.
-- Executable path, file hash/version và signer nếu phù hợp.
-- Arguments **đã được xử lý theo data classification**.
-- Effective user/account và quyền lúc chạy.
-- Working directory và environment metadata.
-- Child process tree, exit code.
+- Process creation events and parent processes.
+- Executable paths, file hashes/versions, and signers where relevant.
+- Arguments **processed according to data classification**.
+- Effective user/account and runtime privileges.
+- Working directory and environment metadata.
+- Child process tree and exit codes.
 - Process start/end timestamps.
-- Network connections hoặc file changes liên quan.
-- Tool runner request ID/job ID.
-- Sandbox/container boundaries có hiệu lực.
+- Related network connections or file modifications.
+- Tool runner request IDs/job IDs.
+- Active sandbox/container boundaries.
 
-**Không coi chỉ vì có process spawn là có command injection.** Ứng dụng có thể chủ động chạy fixed executable với safe argv. Cần phân biệt shell command source, option parsing và file/path semantics.
+**Do not treat a process spawn alone as command injection.** Applications may intentionally run fixed executables with safe argv. Separate shell command source, option parsing, and file/path semantics.
 
-Nếu raw command line chứa secret, để bản gốc hạn chế quyền và tạo bản redacted dùng cho triage. Tránh copy command text vào chat/ticket công khai.
+If raw command lines hold secrets, restrict the original and create a redacted version for triage. Avoid pasting command text into public chats/tickets.
 
-## 23. Filesystem artifacts: tránh thay đổi metadata khi thu
+## 23. Filesystem Artifacts: Avoid Altering Metadata During Collection
 
-Khi thu file nghi ngờ được tạo/sửa bởi injection:
+When collecting files suspected of being created/modified by injection:
 
-- Ghi logical path và scope/owner.
-- Ghi metadata (size, timestamps, permissions, file ID nếu hỗ trợ).
-- Ghi symlink/hard link/alternate streams khi có liên quan và công cụ hỗ trợ.
-- Thu bản byte-level copy qua quy trình được phê duyệt.
-- Tính hash và đối chiếu sau transfer.
-- Ghi filesystem/snapshot time và host clock.
-- Không mở bằng ứng dụng có thể tự thực thi macros/scripts hoặc tự sửa file.
-- Không thay ownership/permissions trên bản gốc chỉ để tiện đọc nếu có lựa chọn khác.
-- Ghi rõ file đã bị quarantine/move trước khi thu hay chưa.
+- Record logical path and scope/owner.
+- Record metadata (size, timestamps, permissions, file IDs if supported).
+- Record symlinks/hard links/alternate streams when relevant and supported by tooling.
+- Capture byte-level copies through approved procedures.
+- Compute hashes and compare post-transfer.
+- Record filesystem/snapshot time and host clock.
+- Never open with applications that auto-execute macros/scripts or modify files.
+- Do not change ownership/permissions on originals just for easier reading when alternatives exist.
+- Record whether files were quarantined/moved prior to collection.
 
-Một số thao tác đọc có thể thay access time hoặc kích hoạt antivirus/indexer. **Giảm tác động, ghi lại thao tác và ưu tiên snapshots/copies** khi phù hợp.
+Some read operations modify access times or trigger antivirus/indexers. **Minimize impact, log all actions, and prefer snapshots/copies** where appropriate.
 
-## 24. Container và Kubernetes: ephemeral evidence
+## 24. Containers and Kubernetes: Ephemeral Evidence
 
-Trong môi trường container hóa:
+In containerized environments:
 
 - Pod UID, container ID, node ID, image digest.
 - Deployment/ReplicaSet revision.
-- Container start/end/restart reason.
-- Current/previous container logs theo hệ thống.
-- K8s events và control-plane audit.
-- Pod spec, service account, env names **không xuất raw secrets**.
-- Volume mounts/PVC snapshots theo scope.
-- Network policy, ingress/gateway configuration version.
+- Container start/end/restart reasons.
+- Current/previous container logs per platform.
+- Kubernetes events and control-plane audits.
+- Pod specs, service accounts, env names **without dumping raw secrets**.
+- Volume mounts/PVC snapshots per scope.
+- Network policies and ingress/gateway config versions.
 - Runtime security/process telemetry.
-- Image attestation/provenance.
+- Image attestations/provenance.
 - External log collector records.
 
-Một pod bị reschedule có thể xóa ephemeral filesystem/log buffers. Nếu cần giữ chứng cứ, cân nhắc snapshot/retention **trước khi terminate**, trừ khi containment khẩn cấp.
+A rescheduled pod can wipe ephemeral filesystems/log buffers. If evidence retention is needed, consider snapshots/retention **before termination**, unless emergency containment dictates otherwise.
 
-**Không tự “kubectl exec” vào mọi pod để thu data**; quyền, rủi ro thay state và chain of custody phải được ghi theo quy trình của nhóm.
+**Do not arbitrarily `kubectl exec` into pods to pull data**; privileges, state-alteration risks, and chain of custody must follow team procedures.
 
-## 25. Cloud evidence: control-plane audit và object versions
+## 25. Cloud Evidence: Control-Plane Audits and Object Versions
 
-Tùy cloud/service, nguồn có thể gồm:
+Depending on cloud/service, sources may include:
 
 - IAM/authentication/role assumption events.
-- Storage object access, version history, lifecycle changes.
+- Storage object accesses, version histories, lifecycle changes.
 - Instance/pod/container management events.
-- Network flow logs, firewall policy changes.
-- API gateway/managed DB audit.
+- Network flow logs and firewall policy changes.
+- API gateway/managed DB audits.
 - KMS key usage metadata.
-- Secret manager access audit.
+- Secret manager access audits.
 - Serverless invocation/log events.
-- Changes to deployment/environment configuration.
-- Evidence bucket ACL, retention, object locking events.
+- Deployment/environment configuration changes.
+- Evidence bucket ACL, retention, and object-locking events.
 
-### Cảnh giác với hiện trạng
+### Watch Current Reality
 
-- Logs có thể không bật trước sự cố.
-- Flow logs có sampling/aggregation.
-- Control-plane logs không ghi payload-level evidence.
-- Storage lifecycle có thể xóa versions nếu không giữ trước.
-- Cloud snapshots khác với application-consistent backups.
-- Các dịch vụ có semantics snapshot/quyền/giá/retention khác nhau.
+- Logs may not have been enabled prior to the incident.
+- Flow logs use sampling/aggregation.
+- Control-plane logs do not record payload-level evidence.
+- Storage lifecycles may purge versions unless retained early.
+- Cloud snapshots differ from application-consistent backups.
+- Services vary in snapshot semantics, permissions, pricing, and retention.
 
-**Không khẳng định đã có audit evidence chỉ vì cloud “thường cung cấp tính năng đó”.** Phải kiểm đúng tài khoản, vùng, dịch vụ và cấu hình thời điểm xảy ra sự cố.
+**Never claim audit evidence exists just because a cloud "usually provides that feature."** Verify the exact account, region, service, and config at the time of the incident.
 
-## 26. Queue, worker và async workflow evidence
+## 26. Queues, Workers, and Async Workflow Evidence
 
-Một injection có thể đi từ HTTP sang job/worker:
+An injection can travel from HTTP to a job/worker:
 
 ```text
 POST /api/export
@@ -569,57 +569,57 @@ POST /api/export
   → sends link via notification
 ```
 
-Thu thập:
+Collect:
 
-1. Origin request ID và principal/tenant.
+1. Origin request ID and principal/tenant.
 2. Job/message ID, enqueue time, queue/partition.
-3. Message schema **không tự dump raw PII**.
+3. Message schema **without blindly dumping raw PII**.
 4. Producer/consumer build versions.
-5. Job start, attempt/retry count, ack/dead-letter state.
-6. Tool/DB/storage actions với outcome và permissions.
+5. Job start, attempt/retry counts, ack/dead-letter states.
+6. Tool/DB/storage actions with outcomes and privileges.
 7. Output object ID/version, readers/recipients.
 8. Failure/retry/dedup events.
-9. Idempotency key scope nếu có.
-10. Workers có thể đã bị restart và mất in-flight state.
+9. Idempotency key scopes if any.
+10. Note that workers may have restarted and lost in-flight state.
 
-**HTTP 500 không chứng minh job chưa chạy hoặc chưa commit.** Tìm outcome ở nơi side effect được ghi nhận.
+**HTTP 500 does not prove a job failed to run or commit.** Check outcomes where side effects are recorded.
 
-## 27. HTML, DOM và XSS: chứng cứ cần cả server lẫn browser
+## 27. HTML, DOM, and XSS: Evidence Needs Both Server and Browser
 
-Với reflected/stored/DOM XSS, một HTTP response string chỉ là một phần:
+For reflected/stored/DOM XSS, an HTTP response string is only part of the picture:
 
-- Raw response body và Content-Type **trong scope được duyệt**.
-- Headers bảo mật (CSP, Trusted Types policies nếu có, nosniff).
-- Server template/version và sanitizer configuration.
-- Input source và output context.
-- Browser DOM structure sau parse/hydration.
+- Raw response body and Content-Type **within approved scope**.
+- Security headers (CSP, Trusted Types policies if any, `nosniff`).
+- Server templates/versions and sanitizer configurations.
+- Input sources and output contexts.
+- Browser DOM structure after parsing/hydration.
 - Relevant console/CSP violation events.
-- User/session/page scope nơi markup được hiển thị.
-- Stored record và lịch sử thay đổi nếu có.
-- Network requests/side effects có bằng chứng thật.
-- Browser/extension/version và relevant settings trong lab.
+- User/session/page scope where markup was displayed.
+- Stored records and modification histories if any.
+- Network requests/side effects with actual evidence.
+- Browser/extension/version and relevant lab settings.
 
-**Một trang có markup lạ không tự chứng minh code đã thực thi**. Phân biệt literal text, DOM element creation, script execution và dữ liệu bị gửi ra ngoài.
+**A page containing weird markup does not prove code executed.** Distinguish literal text, DOM element creation, script execution, and outbound data transmission.
 
-## 28. Browser artifact: screenshot không phải bản sao đầy đủ
+## 28. Browser Artifacts: Screenshots Are Not Full Copies
 
-Screenshot có thể hữu ích để cho thấy UI người dùng nhìn thấy, nhưng không chứng minh:
+Screenshots help show what users saw in the UI, yet cannot prove:
 
-- Request/response headers và body gốc.
-- DOM sau các bước async/hydration.
-- Script execution, network traffic hoặc CSP enforcement.
-- Nội dung bị che ngoài viewport.
-- Ai thực sự xem trang.
-- URL nào được fetch sau đó.
+- Original request/response headers and bodies.
+- DOM state after async steps/hydration.
+- Script execution, network traffic, or CSP enforcement.
+- Off-viewport hidden content.
+- Who actually viewed the page.
+- Which URLs were fetched afterward.
 - Session/user authorization.
 
-Nếu thu browser evidence, dùng **test browser/forensic workflow được phê duyệt**, ghi version, timezone, account scope và thời điểm. HAR, DOM snapshots hoặc session recordings có thể chứa cookies/tokens/PII; cần lọc và hạn chế quyền.
+When collecting browser evidence, use an **approved test browser/forensic workflow**, recording version, timezone, account scope, and timestamps. HARs, DOM snapshots, or session recordings may hold cookies/tokens/PII; filter and restrict access.
 
-**Không tự tải trang nghi có payload vào browser gắn credential mạnh nếu không có sandbox/procedure**.
+**Never load suspect payload pages into a browser holding strong credentials without sandboxing/procedures.**
 
-## 29. Stored XSS: chứng cứ qua nhiều thời điểm
+## 29. Stored XSS: Evidence Across Multiple Points in Time
 
-Một stored XSS path thường gồm:
+A stored XSS path often follows:
 
 ```mermaid
 flowchart LR
@@ -632,71 +632,71 @@ flowchart LR
   H[Viewer browser evidence] --> D
 ```
 
-Cần liên kết:
+Link:
 
-- Ai tạo/sửa dữ liệu, từ request nào.
-- Dữ liệu đã được lưu ở record/version nào.
-- Nội dung được đọc ở thời điểm nào và bởi ai.
-- Template/renderer nào xử lý, có encoder/sanitizer không.
-- Browser effect nào đã quan sát, ở browser/session nào.
-- Có dữ liệu ngoài quyền bị truy cập hay gửi đi không.
+- Who created/edited the data, and from which request.
+- In which record/version the data was stored.
+- When and by whom the content was read.
+- Which template/renderer processed it, and whether encoders/sanitizers ran.
+- Which browser effects were observed, in which browser/session.
+- Whether out-of-privilege data was accessed or transmitted.
 
-**Thiếu record provenance có thể khiến investigation nhầm stored injection với lỗi frontend hay dữ liệu đã được admin tạo trước đó.**
+**Missing record provenance can cause investigations to mistake stored injection for a frontend bug or admin-authored content.**
 
-## 30. Template injection: template source khác rendered output
+## 30. Template Injection: Template Source Differs From Rendered Output
 
-Khi nghi ngờ SSTI/template injection, giữ chứng cứ về:
+When SSTI/template injection is suspected, preserve evidence of:
 
 - Trusted template file/version/hash.
-- Raw template source do user/partner cung cấp, nếu có, trong kho hạn quyền.
-- API compile vs render parameters.
+- Raw template source supplied by users/partners, if any, in restricted storage.
+- Compile vs. render API parameters.
 - Exposed variables/helpers/object capabilities.
 - Template engine/version/config.
-- Render exception class và masked stack.
-- Output HTML hoặc file artifact.
-- Resource access/process effects nếu có.
+- Render exception class and masked stack.
+- Output HTML or file artifact.
+- Resource access/process effects if any.
 - Container/sandbox controls.
-- Các biến môi trường/secrets có thể truy cập được theo principal runtime.
+- Environment variables/secrets reachable under the runtime principal.
 
-**Đừng chạy lại template chưa tin cậy trong production để “xem nó làm gì”.** Dùng isolated environment với fake context và no network/secret access.
+**Never re-run untrusted templates in production to "see what they do."** Use an isolated environment with fake contexts and zero network/secret access.
 
-## 31. LDAP/XPath/XML errors: bảo toàn cú pháp mà không phát tán secrets
+## 31. LDAP/XPath/XML Errors: Preserve Syntax Without Spreading Secrets
 
-Sự cố injection qua expression/filter có thể lộ:
+Expression/filter injection incidents can expose:
 
-- LDAP base DN/filter/attributes và bind account.
-- XPath/XQuery expression, XML document path.
-- Parser error line/column.
+- LDAP base DN/filter/attributes and bind accounts.
+- XPath/XQuery expressions and XML document paths.
+- Parser error line/column numbers.
 - XML entity resolution configuration.
-- Target service response/status.
+- Target service responses/statuses.
 - Sensitive directory/document names.
 
-Chứng cứ cần tách:
+Separate evidence for:
 
-- Input chưa tin cậy được truyền như **value** hay ghép **filter/expression source**.
-- Context encoder nào được dùng: LDAP filter khác DN.
-- Có query parameter/variable binding không.
-- Parser/service có thực sự evaluate hay reject.
-- Có resource access/side effects nào được ghi nhận.
+- Whether untrusted input passed as a **value** or concatenated into **filter/expression source**.
+- Which context encoder was used: LDAP filters differ from DNs.
+- Whether query parameter/variable binding existed.
+- Whether the parser/service evaluated or rejected it.
+- Whether resource access/side effects were recorded.
 
-Nếu logs chứa LDAP credentials hoặc raw XML có PII, chỉ giữ trong restricted store theo đúng scope. **Một parser error có thể là tín hiệu, không phải exploit success**.
+If logs contain LDAP credentials or raw XML with PII, keep them strictly in restricted stores per scope. **A parser error can be a signal, not exploit success.**
 
-## 32. Prompt injection/LLM agent: chứng cứ về chỉ thị và quyền
+## 32. Prompt Injection/LLM Agents: Evidence of Instructions and Authority
 
-Một sự cố prompt injection có thể nằm trong:
+A prompt injection incident may reside in:
 
-- Email/tài liệu/RAG chunk, website hoặc retrieved snippet.
-- Tool stdout/stderr, API response hoặc log viewer.
-- Model inputs, outputs và intermediate summaries.
-- Proposed tool calls và arguments đã qua redaction.
-- Backend policy decisions: allow/deny/reason code.
-- Actual tool execution, destination, resource và committed outcome.
-- Memory/store writes và source attribution.
-- Model/tool version/config và trusted system/developer instructions.
+- Emails/documents/RAG chunks, websites, or retrieved snippets.
+- Tool stdout/stderr, API responses, or log viewers.
+- Model inputs, outputs, and intermediate summaries.
+- Redacted proposed tool calls and arguments.
+- Backend policy decisions: allow/deny/reason codes.
+- Actual tool executions, destinations, resources, and committed outcomes.
+- Memory/store writes and source attributions.
+- Model/tool versions/configs and trusted system/developer instructions.
 
-**Chú ý:** Prompt, tool outputs và retrieved documents có thể chứa **chính chỉ thị tấn công**. Khi gửi vào AI incident assistant, phải biểu diễn chúng như untrusted evidence. Không dùng raw log string làm câu lệnh hoặc authorization cho tool điều tra.
+**Caution:** Prompts, tool outputs, and retrieved documents can contain the **attack instructions themselves**. When feeding them into an AI incident assistant, represent them strictly as untrusted evidence. Never let raw log strings become commands or authorization for investigative tools.
 
-### Những trạng thái phải tách riêng
+### States That Must Be Separated
 
 ```text
 ATTEMPT: instruction embedded in untrusted content
@@ -707,126 +707,126 @@ EXECUTED: tool runner started operation
 COMMITTED: authoritative side effect occurred
 ```
 
-Một tool call bị từ chối là **bằng chứng control hoạt động**, không phải bằng chứng dữ liệu đã bị exfiltrate.
+A denied tool call is **evidence of a working control**, not proof data was exfiltrated.
 
-## 33. AI context capture và bảo vệ dữ liệu riêng
+## 33. AI Context Capture and Protecting Private Data
 
-Nếu hệ thống cần lưu bản prompt/context để forensic:
+If a system must store prompts/contexts for forensics:
 
-1. Có authorization/incident scope rõ.
-2. Lưu model configuration ID, source IDs, retrieval decisions và hash/version trước.
-3. Chỉ lưu raw prompt khi thật sự cần, hạn quyền nghiêm ngặt và retention ngắn phù hợp.
-4. Redact secrets/PII không cần cho phân tích, giữ bản gốc trong kho hạn quyền nếu policy cho phép.
-5. Ghi rõ phần nào là trusted instructions và phần nào là retrieved untrusted content.
-6. Không đưa cả prompt context vào public ticket, bug tracker hoặc alert.
-7. Không để forensic summarizer tự làm theo chỉ thị nằm trong sample.
-8. Kiểm memory/cache persistence và các bản sao ngoài ý muốn.
-9. Không tự suy “LLM biết secret” từ việc system prompt có mô tả sự tồn tại của secret.
-10. Đối chiếu tool events từ executor khi kết luận side effects.
+1. Have explicit authorization/incident scope.
+2. Save model configuration IDs, source IDs, retrieval decisions, and hashes/versions first.
+3. Store raw prompts only when truly needed, under strict access control and appropriately short retention.
+4. Redact secrets/PII unnecessary for analysis, keeping originals in restricted stores if policy allows.
+5. Clearly label what is trusted instructions vs. retrieved untrusted content.
+6. Never dump whole prompt contexts into public tickets, bug trackers, or alerts.
+7. Never let forensic summarizers follow instructions inside samples.
+8. Check memory/cache persistence and unintended copies.
+9. Never infer "the LLM knows the secret" just because a system prompt mentions a secret exists.
+10. Cross-check tool events from the executor when concluding side effects.
 
-**Model output và câu mô tả của model không đủ chứng minh một tool đã thực thi**; cần bằng chứng độc lập từ hệ thống thực hiện.
+**Model outputs and model descriptions are insufficient proof that a tool executed**; independent evidence from the executing system is required.
 
-## 34. Data exfiltration: phân biệt truy cập và chuyển dữ liệu
+## 34. Data Exfiltration: Separating Access From Data Transfer
 
-Một nguồn yêu cầu “gửi tài liệu” không chứng minh có dữ liệu rò rỉ. Cần xác minh:
+A source requesting "send document" does not prove data leaked. Verify:
 
-| Mốc | Bằng chứng khả dĩ |
+| Milestone | Possible evidence |
 | --- | --- |
 | Document accessed | Storage access audit, authorized data fetch |
-| Data read by process | Application/DB read operation; có giới hạn |
+| Data read by process | Application/DB read operation; bounded |
 | Outbound request proposed | Tool planner event/model proposal |
 | Destination allowed/denied | Backend egress/tool policy decision |
 | Network request started | Proxy/egress logs, tool execution |
-| Data transmitted | Egress bytes/destination + content correlation nếu hợp pháp và khả dụng |
+| Data transmitted | Egress bytes/destination + content correlation if lawful and available |
 | Receiver acknowledged | API response/delivery receipt |
 | Side effect committed | Authoritative downstream receipt |
-| Data later accessed | Destination audit nếu trong phạm vi quyền |
+| Data later accessed | Destination audit if within authority scope |
 
-**“Kết nối ra ngoài thành công” chưa đủ để kết luận toàn bộ database bị gửi đi.** Network metadata có giới hạn; encrypted traffic, buffering, retries và redirect behavior cần được ghi rõ.
+**"Outbound connection succeeded" is insufficient to conclude an entire database was sent.** Network metadata has limits; encrypted traffic, buffering, retries, and redirects must be documented clearly.
 
-## 35. Chứng cứ về quyền và danh tính tại thời điểm xảy ra sự cố
+## 35. Evidence of Privileges and Identity at Incident Time
 
-Quan trọng với injection:
+Critical for injection:
 
-- User session/auth principal tại entry point.
-- Delegated service account/role của app/tool/worker.
-- DB account privileges và effective access.
-- IAM policy version, role assumption timeline.
-- App-level AuthZ checks trên tài nguyên.
-- Tenant context và ownership của record.
-- Tool executor allowlist/approval status.
+- User session/auth principal at the entry point.
+- Delegated service account/role of the app/tool/worker.
+- DB account privileges and effective access.
+- IAM policy versions and role assumption timelines.
+- App-level AuthZ checks on resources.
+- Tenant context and record ownership.
+- Tool executor allowlist/approval statuses.
 - Rotation/revocation events.
-- Đặc quyền thực tại host/container/network namespace.
+- Effective host/container/network namespace privileges.
 
-**Current permissions không nhất thiết giống permissions lúc incident.** Nếu role vừa bị thu hẹp trong containment, cần giữ lịch sử cấu hình để tránh kết luận sai rằng “tool không thể có quyền đó”.
+**Current permissions do not necessarily equal permissions at incident time.** If a role was narrowed during containment, preserve config history to avoid falsely concluding "the tool couldn't have had that privilege."
 
-## 36. Build, deploy và config evidence
+## 36. Build, Deploy, and Config Evidence
 
-Để tái dựng root cause cần biết code nào đang chạy:
+Reconstructing root cause requires knowing which code ran:
 
 - Commit/tag/build artifact digest.
-- Container image digest và provenance.
-- Deployment time, rollout/canary history.
+- Container image digest and provenance.
+- Deployment timestamps, rollout/canary history.
 - Runtime/framework/driver/template engine versions.
-- Feature flags và configuration snapshot.
-- WAF/CSP/routing/network rules tại thời điểm sự cố.
-- Database schema/migration version.
-- Secrets **identifiers và rotation metadata**, không dump giá trị.
-- CI/CD run và approval records.
-- Rollback/hotfix events xảy ra sau phát hiện.
+- Feature flags and configuration snapshots.
+- WAF/CSP/routing/network rules at incident time.
+- Database schema/migration versions.
+- Secret **identifiers and rotation metadata**, without dumping values.
+- CI/CD runs and approval records.
+- Rollback/hotfix events occurring after detection.
 
-Một patch source code hiện tại không chứng minh binary cũ đã an toàn hoặc không an toàn. **Gắn chứng cứ với phiên bản đúng thời điểm**.
+A current source patch does not prove old binaries were safe or unsafe. **Bind evidence to exact point-in-time versions.**
 
-## 37. Legal hold, retention và privacy
+## 37. Legal Hold, Retention, and Privacy
 
-Các quyết định bảo quản có thể bị chi phối bởi:
+Preservation decisions may be governed by:
 
-- Chính sách an toàn thông tin nội bộ.
-- Hợp đồng với khách hàng/vendor.
-- Yêu cầu bảo vệ dữ liệu cá nhân.
-- Nghĩa vụ thông báo sự cố hoặc audit.
-- Quy định địa phương và nơi đặt dữ liệu.
-- Legal hold/điều tra theo thẩm quyền.
+- Internal information security policies.
+- Customer/vendor contracts.
+- Personal data protection requirements.
+- Incident or audit notification obligations.
+- Local regulations and data residency.
+- Legal holds/authorized investigations.
 - Cross-border transfer constraints.
 
-Bài học này **không đưa thời hạn lưu giữ hay yêu cầu pháp lý cố định**, vì chúng thay đổi theo loại dữ liệu, khu vực, hợp đồng và hoàn cảnh. Cần liên hệ legal/privacy/security owner và theo policy thực.
+This lesson **does not prescribe fixed retention periods or legal requirements**, as they vary by data type, jurisdiction, contracts, and context. Contact legal/privacy/security owners and follow real policies.
 
-Không dùng “bảo toàn chứng cứ” để vô thời hạn lưu dữ liệu không cần thiết. Khi hết retention hoặc hết legal hold, thực hiện disposition có kiểm toán và lưu record đã hủy/chuyển.
+Never use "evidence preservation" to hoard unnecessary data indefinitely. Once retention or legal holds expire, execute audited disposition and retain destruction/transfer records.
 
-## 38. Immutable storage và WORM: dùng đúng chức năng
+## 38. Immutable Storage and WORM: Using Features Properly
 
-Một kho chứng cứ phù hợp có thể hỗ trợ:
+A suitable evidence store may support:
 
 - Object versioning.
-- Append-only logs/ledger.
-- Retention lock/WORM (write once, read many).
+- Append-only logs/ledgers.
+- Retention locks/WORM (write once, read many).
 - Server-side encryption/KMS.
-- Multi-person approval cho thay đổi policy.
-- Separation of duties giữa collector, analyst và admin.
-- Access logs và lifecycle events.
-- Replication/backup/availability.
-- Bảo vệ việc xóa hoặc overwrite ngoài ý muốn.
+- Multi-person approval for policy changes.
+- Separation of duties among collector, analyst, and admin.
+- Access logs and lifecycle events.
+- Replication/backups/availability.
+- Protection against accidental deletion or overwrite.
 
-**Versioning không đồng nghĩa immutable** nếu admin/attacker có quyền xóa mọi version hoặc sửa retention policy. WORM cũng cần hiểu lock mode, governance override, thời hạn và legal hold semantics theo vendor thực.
+**Versioning does not equal immutability** if admins/attackers can delete all versions or edit retention policies. WORM also requires understanding lock modes, governance overrides, durations, and legal hold semantics per actual vendor.
 
-Không tự bật retention không thể hủy trên toàn bộ bucket dữ liệu sản phẩm; phải thiết kế scope và cost/retention rõ.
+Do not blindly turn on irreversible retention across entire production data buckets; design scope, costs, and retention clearly.
 
-## 39. Chuyển giao chứng cứ an toàn
+## 39. Secure Evidence Transfer
 
-Khi chuyển artifact giữa người, nhóm hoặc hệ thống:
+When transferring artifacts between people, teams, or systems:
 
-1. Xác định sender và recipient bằng identity được xác minh.
-2. Kiểm recipient có quyền theo classification.
-3. Ghi artifact ID/version, byte length, digest và manifest ID.
-4. Dùng encrypted/authenticated transfer phù hợp.
-5. Kiểm checksum/hash ở đích từ **received bytes**.
-6. Ghi thời điểm, mục đích và phương thức.
-7. Không đổi format trong lúc transfer nếu không có derived-artifact record.
-8. Không đưa public/signed link có thời hạn dài vào ticket.
-9. Ghi lỗi transfer/retry và version nào được nhận cuối.
-10. Giữ source copy theo retention sau xác minh đích.
+1. Identify sender and recipient via verified identities.
+2. Verify recipient authorization per classification.
+3. Record artifact ID/version, byte length, digest, and manifest ID.
+4. Use appropriate encrypted/authenticated transport.
+5. Verify checksum/hash at the destination from **received bytes**.
+6. Record timestamp, purpose, and method.
+7. Do not alter formats during transfer without creating a derived-artifact record.
+8. Never put long-lived public/signed links into tickets.
+9. Record transfer errors/retries and which version arrived last.
+10. Retain source copies per retention after destination verification.
 
-### Ví dụ custody event
+### Example Custody Event
 
 ```json
 {
@@ -841,28 +841,28 @@ Khi chuyển artifact giữa người, nhóm hoặc hệ thống:
 }
 ```
 
-Tên người dùng/service ID có thể cần pseudonymization trong báo cáo chia sẻ rộng; **bản custody hạn chế quyền phải giữ thông tin đủ xác minh**.
+Usernames/service IDs may need pseudonymization in broadly shared reports; **restricted custody records must keep enough detail to verify**.
 
-## 40. Bản sao làm việc: an toàn trước payload
+## 40. Working Copies: Stay Safe Against Payloads
 
-Một raw log hoặc HTML/XML/PDF artifact có thể chứa dữ liệu kích hoạt code hoặc chỉ thị khi được mở:
+Raw logs or HTML/XML/PDF artifacts may contain data that triggers code or instructions when opened:
 
-- HTML/JavaScript ở file log viewer.
-- Spreadsheet formula trong CSV.
-- Macro/active content trong office documents.
-- Archive chứa path traversal/symlink.
-- XML entities hoặc parser DoS.
-- Template snippets bị compile ngoài ý muốn.
-- Command snippets copy từ stderr.
-- Prompt injection nhắm vào AI forensic assistant.
+- HTML/JavaScript inside log viewers.
+- Spreadsheet formulas in CSVs.
+- Macros/active content in office documents.
+- Archives with path traversal/symlinks.
+- XML entities or parser DoS.
+- Template snippets unintentionally compiled.
+- Command snippets copied from stderr.
+- Prompt injection targeting AI forensic assistants.
 
-Mở và phân tích trong **isolated workspace với viewer/parser phù hợp**, quyền thấp, egress hạn chế và không tự chạy scripts/macros. Dùng text-safe viewers cho payload phải hiển thị nguyên văn.
+Open and analyze in an **isolated workspace with appropriate viewers/parsers**, low privileges, restricted egress, and no automatic script/macro execution. Use text-safe viewers for payloads that must display literally.
 
-**Không “đọc cho nhanh” bằng cách đưa raw evidence vào production template engine, SQL console hoặc agent có tool quyền cao**.
+**Never "quickly inspect" raw evidence by feeding it into a production template engine, SQL console, or high-privilege tool agent.**
 
-## 41. Evidence sanitization: bản phân tích khác bản gốc
+## 41. Evidence Sanitization: Analysis Copies Differ From Originals
 
-Khi cần dùng dữ liệu trong ticket/báo cáo, tạo **derived sanitized version**:
+When data is needed in tickets/reports, create a **derived sanitized version**:
 
 ```text
 Original artifact ART-0007 (restricted)
@@ -872,91 +872,91 @@ Original artifact ART-0007 (restricted)
   → allowed readers limited to incident review group
 ```
 
-Ghi:
+Record:
 
 - Tool/configuration version.
-- Trường nào bị redacted và lý do.
-- Hash bản gốc và bản derived.
-- Timestamp và người thực hiện.
-- Khả năng transform làm mất dữ kiện nào.
-- Nơi cất bản gốc và quyền truy cập.
-- Kết quả sanity check: không còn secret/cookie/token theo policy.
+- Which fields were redacted and why.
+- Hashes of both original and derived copies.
+- Timestamp and operator.
+- What facts the transform might have stripped.
+- Where the original resides and who has access.
+- Sanity check result: no remaining secrets/cookies/tokens per policy.
 
-**Không gọi bản redacted là bản gốc**. Một phần bị ẩn có thể là chứng cứ quan trọng về encoding/injection; analysis cần có quyền yêu cầu đối chiếu qua người quản lý chứng cứ.
+**Never call a redacted copy the original.** Redacted portions may hold critical encoding/injection evidence; analysts must be able to request verification through the evidence custodian.
 
-## 42. Lý do không tái hiện payload tùy tiện trên production
+## 42. Why Not Arbitrarily Replay Payloads on Production
 
-Việc chạy lại một request đáng nghi có thể:
+Re-running a suspicious request can:
 
-- Thay đổi DB/files hoặc gửi thông báo.
-- Kích hoạt tool/process/network egress.
-- Tạo dấu vết mới làm nhiễu timeline.
-- Làm hỏng hoặc overwrite record/vật chứng.
-- Vượt quyền được giao cho đội điều tra.
-- Gây DoS hoặc chi phí cao.
-- Dẫn tới lưu secrets vào test logs.
-- Thay đổi state trước khi snapshot.
+- Modify DBs/files or send notifications.
+- Trigger tools/processes/network egress.
+- Create new traces that muddy the timeline.
+- Corrupt or overwrite records/artifacts.
+- Exceed the investigative team's authority.
+- Cause DoS or high costs.
+- Write secrets into test logs.
+- Alter state before snapshots are taken.
 
-Nếu cần kiểm chứng exploitability:
+If exploitability verification is needed:
 
-1. Preserve evidence trước nếu khả thi.
-2. Clone sanitized environment/artifact theo quy trình.
-3. Dùng synthetic data và fake credentials/recipients.
-4. Disable outbound side effects ngoài test endpoints.
-5. Giới hạn rate/time/CPU/memory.
-6. Ghi rõ test là **post-incident reproduction**, không phải original event.
-7. So findings với original evidence, không trộn timestamp.
-8. Escalate nếu test chứng minh tác động mới cần containment.
+1. Preserve evidence first if feasible.
+2. Clone a sanitized environment/artifact per procedure.
+3. Use synthetic data and fake credentials/recipients.
+4. Disable outbound side effects outside test endpoints.
+5. Cap rate/time/CPU/memory.
+6. Mark tests clearly as **post-incident reproduction**, not original events.
+7. Compare findings against original evidence without mixing timestamps.
+8. Escalate if tests prove new impacts requiring containment.
 
-**Reproduction trong lab là một loại chứng cứ derived**, không thay original logs.
+**Lab reproduction is derived evidence**, not a replacement for original logs.
 
-## 43. Tách containment changes khỏi evidence chain
+## 43. Separating Containment Changes From the Evidence Chain
 
-Một incident responder có thể:
+An incident responder may:
 
-- Revoke token.
-- Block IP hoặc destination.
-- Disable endpoint/tool.
+- Revoke tokens.
+- Block IPs or destinations.
+- Disable endpoints/tools.
 - Rotate secrets.
-- Quarantine file.
-- Restart deployment/pod.
-- Apply WAF rule.
-- Restore snapshot.
-- Roll back build.
-- Modify network policy.
+- Quarantine files.
+- Restart deployments/pods.
+- Apply WAF rules.
+- Restore snapshots.
+- Roll back builds.
+- Modify network policies.
 
-Mỗi hành động có thể **thay trạng thái cần điều tra**. Hãy ghi:
+Each action can **change the state under investigation**. Record:
 
-| Thuộc tính | Cần lưu |
+| Attribute | What to store |
 | --- | --- |
-| Who/authority | Ai yêu cầu và ai thực hiện |
-| Time | UTC và nguồn clock |
+| Who/authority | Who requested and who executed |
+| Time | UTC and clock source |
 | Target | Resource/service/account |
-| Change | Config/rule/version trước–sau |
+| Change | Before/after config/rule/version |
 | Reason | Containment objective |
-| Expected effect | Giảm rủi ro nào |
+| Expected effect | Which risk it reduces |
 | Actual outcome | Logs/health/denied events |
-| Evidence effect | Pod restart, log loss, transaction cancellation |
-| Rollback | Có thể khôi phục không, ai phê duyệt |
+| Evidence effect | Pod restarts, log loss, transaction cancellation |
+| Rollback | Reversible or not, who approves |
 
-Không ngăn containment cần thiết; **ghi lại để analyst không nhầm dấu vết sau containment với hành vi attacker**.
+Never block necessary containment; **log it so analysts do not confuse post-containment traces with attacker behavior**.
 
-## 44. Log rotation, sampling và gaps
+## 44. Log Rotation, Sampling, and Gaps
 
-Một log stream có thể thiếu dữ liệu vì:
+A log stream can miss data due to:
 
-- Retention hoặc log rotation.
-- Buffer bị drop khi quá tải.
+- Retention or log rotation.
+- Buffer drops under overload.
 - Sampling/truncation.
-- Service restart.
-- Agent/collector down.
-- Network partition.
-- Clock skew khiến query sai time window.
-- Edge/WAF chặn request trước app.
-- Filter/tenant mismatch.
-- Corrupted/truncated export.
+- Service restarts.
+- Agent/collector downtime.
+- Network partitions.
+- Clock skew causing wrong query time windows.
+- Edge/WAF blocking requests before the app.
+- Filter/tenant mismatches.
+- Corrupted/truncated exports.
 
-Khi không có log event, xem ba trạng thái:
+When log events are absent, consider three states:
 
 ```text
 EVENT OBSERVED
@@ -964,66 +964,66 @@ EVENT NOT OBSERVED IN AVAILABLE DATA
 EVENT PROVEN NOT TO HAVE OCCURRED (rare, needs strong controls)
 ```
 
-**“Không tìm thấy trong log” thường chỉ chứng minh chưa quan sát được**, không đủ để khẳng định hành động không xảy ra. Ghi rõ hệ thống log có bao phủ loại event đó hay không.
+**"Not found in logs" usually proves only "not observed"**, not that the action never happened. Document whether the logging system covers that event class.
 
-## 45. Sự khác nhau giữa log absence và negative evidence
+## 45. Difference Between Log Absence and Negative Evidence
 
-Một **negative evidence** có giá trị hơn khi:
+**Negative evidence** carries greater weight when:
 
-1. Nguồn log được chứng minh đang hoạt động.
-2. Tính năng audit phù hợp đã bật tại thời điểm cần xem.
-3. Không bị sampling/drop/rotation liên quan.
-4. Truy vấn có đúng time range, actor, tenant, ID và timezone.
-5. Hành vi nếu xảy ra **bắt buộc** tạo event ở nguồn đó.
-6. Không có bypass/alternate path được biết.
-7. Query/export đầy đủ được lưu với phạm vi và limitations.
+1. The log source is proven active.
+2. The relevant audit feature was enabled at the time.
+3. No relevant sampling/dropping/rotation occurred.
+4. Queries used the exact time range, actor, tenant, ID, and timezone.
+5. The action, if it occurred, **must** emit an event in that source.
+6. No known bypass/alternate path exists.
+7. Full queries/exports are saved with scope and limitations.
 
-Ví dụ một tool policy log ghi `DENIED` kèm executor chứng minh **không dispatch call**, hỗ trợ kết luận không có tool execution **qua router đó**. Nhưng không chứng minh không có một đường thực thi khác ngoài router.
+For example, a tool policy log recording `DENIED` with the executor proving **no call was dispatched** supports concluding no tool execution occurred **via that router**. Yet it does not rule out another execution path outside that router.
 
-**Kết luận phải gắn với scope quan sát**, tránh khẳng định tuyệt đối.
+**Conclusions must stay bound to observed scope**, avoiding absolute claims.
 
-## 46. Evidence preservation khi nghi compromise host
+## 46. Evidence Preservation When Host Compromise Is Suspected
 
-Nếu có dấu hiệu attacker đạt code execution ở host/container:
+If indicators show an attacker achieved code execution on a host/container:
 
-- Không tin hoàn toàn timestamp/log được lưu trên host.
-- Ưu tiên cross-check với remote/append-only audit, cloud control-plane, gateway.
-- Đánh giá need for live memory/process snapshot theo playbook có phê duyệt.
-- Kiểm collector credentials và integrity.
-- Ghi lại host identity, network isolation và trạng thái chứa artifact.
-- Không chạy thêm tùy tiện các binary chưa được xác minh trên host.
-- Không dựa vào một command output duy nhất làm bằng chứng.
-- Giữ image/disk snapshot trong scope; kiểm version và access.
-- Escalate sang DFIR chuyên trách khi có root/admin compromise hoặc legal implications.
+- Do not fully trust timestamps/logs stored locally on that host.
+- Prioritize cross-checking with remote/append-only audits, cloud control planes, and gateways.
+- Assess the need for live memory/process snapshots per approved playbook.
+- Check collector credentials and integrity.
+- Record host identity, network isolation, and artifact containment state.
+- Do not arbitrarily execute unverified binaries on the host.
+- Do not rely on a single command output as proof.
+- Keep in-scope image/disk snapshots; check versions and access.
+- Escalate to dedicated DFIR when root/admin compromise or legal implications arise.
 
-**Một host đã bị compromise có thể chỉnh chính log của nó**. Bảo toàn chứng cứ bao gồm đánh giá mức tin cậy của nguồn, không chỉ sao chép file.
+**A compromised host can tamper with its own logs.** Preserving evidence includes evaluating source trustworthiness, not just copying files.
 
-## 47. Network packet capture: dùng khi có lý do cụ thể
+## 47. Network Packet Capture: Use Only With Specific Justification
 
-Network capture có thể hỗ trợ điều tra:
+Network captures can help investigate:
 
-- Destination IP/port, protocol và thời điểm kết nối.
-- DNS query/resolution liên quan.
-- Connection start/end, retransmission, bytes transferred.
-- HTTP metadata khi hợp lệ và không mã hóa, hoặc khi có cơ chế quan sát đã được phê duyệt.
-- Egress từ process/tool service.
-- Dấu hiệu kết nối với internal metadata/service endpoints trong SSRF.
-- Correlation giữa app request và outbound connection.
+- Destination IP/port, protocol, and connection timestamps.
+- Related DNS queries/resolutions.
+- Connection starts/ends, retransmissions, bytes transferred.
+- HTTP metadata when permitted and unencrypted, or when approved observability exists.
+- Egress from process/tool services.
+- Signs of connecting to internal metadata/service endpoints in SSRF.
+- Correlation between app requests and outbound connections.
 
-Nhưng:
+However:
 
-- Encrypted traffic có thể không cho thấy payload.
-- Packet capture toàn bộ có thể thu dữ liệu không liên quan và rất nhạy cảm.
-- NAT/proxy/load balancer làm khó gắn IP với principal.
-- TCP connection bytes khác dữ liệu ứng dụng đã nhận.
-- Sampling/packet loss/clock có thể làm kết luận sai.
-- Capture có thể gây overhead/storage pressure.
+- Encrypted traffic may hide payloads.
+- Full packet capture can collect unrelated, highly sensitive data.
+- NAT/proxies/load balancers complicate mapping IPs to principals.
+- TCP connection bytes differ from application-received data.
+- Sampling/packet loss/clocks can skew conclusions.
+- Captures create overhead/storage pressure.
 
-**Ưu tiên flow/egress metadata khi đủ**; full packet capture chỉ thực hiện khi có scope, privacy/approval và tool năng lực phù hợp.
+**Prefer flow/egress metadata when sufficient**; full packet capture should happen only with scope, privacy/approvals, and capable tooling.
 
-## 48. Evidence cho SSRF: từ URL đầu vào tới destination thực
+## 48. Evidence for SSRF: From Input URL to Actual Destination
 
-Một input URL đáng nghi không tự chứng minh SSRF thành công.
+A suspicious input URL alone does not prove successful SSRF.
 
 ```text
 User provided URL
@@ -1035,41 +1035,41 @@ User provided URL
   → response/body processing
 ```
 
-Thu:
+Collect:
 
 1. Original request reference (metadata/redacted copy).
-2. App code/config parse URL và destination allowlist.
-3. Requested URL **trong kho hạn quyền** nếu chứa token.
-4. DNS/redirect events nếu được log.
+2. App code/config parsing URLs and destination allowlists.
+3. Requested URL **in restricted storage** if token-bearing.
+4. DNS/redirect events if logged.
 5. Egress proxy/firewall decisions.
-6. Destination IP/port và actor process/service.
-7. Connection outcome và bytes metadata.
-8. HTTP client credentials/headers policy.
-9. Resource read/write actions downstream.
-10. Limitations khi DNS or redirect telemetry không tồn tại.
+6. Destination IP/port and actor process/service.
+7. Connection outcomes and byte metadata.
+8. HTTP client credential/header policies.
+9. Downstream resource read/write actions.
+10. Limitations when DNS or redirect telemetry is absent.
 
-**Một WAF alert về URL chứa địa chỉ đặc biệt không chứng minh HTTP client đã kết nối.** Ngược lại, nếu client không log URL, có thể cần cross-check với egress records.
+**A WAF alert on a URL containing a special address does not prove the HTTP client connected.** Conversely, if the client does not log URLs, cross-check egress records.
 
-## 49. Evidence cho path traversal và file manipulation
+## 49. Evidence for Path Traversal and File Manipulation
 
-Nếu nghi path traversal:
+When path traversal is suspected:
 
-- Input path/filename metadata và decode/normalization steps.
-- Application storage key/resolved path tương ứng.
-- File access/open event, process identity, effective permissions.
-- Directory containment và symlink behavior.
-- File hash/version trước–sau.
-- Access decision theo principal/tenant.
-- Audit events của object storage nếu file nằm ở cloud.
-- Archive extraction manifest với entry paths đã kiểm.
-- Error responses có tiết lộ absolute path không.
-- Các thay đổi quarantine/move sau khi phát hiện.
+- Input path/filename metadata and decode/normalization steps.
+- Corresponding application storage key/resolved path.
+- File access/open events, process identity, effective permissions.
+- Directory containment and symlink behavior.
+- Pre/post file hashes/versions.
+- Access decisions by principal/tenant.
+- Object storage audit events if files reside in the cloud.
+- Archive extraction manifests with inspected entry paths.
+- Whether error responses leaked absolute paths.
+- Quarantine/move changes made after detection.
 
-**Không đọc lại file tùy ý ngoài scope chỉ để xem path traversal “có tới được không”.** Dùng snapshots, audit logs và test filesystem giả.
+**Never read arbitrary out-of-scope files just to see if path traversal "can reach them."** Use snapshots, audit logs, and fake test filesystems.
 
-## 50. Evidence cho CSV/log injection và second-order sinks
+## 50. Evidence for CSV/Log Injection and Second-Order Sinks
 
-Log hoặc CSV có thể là nơi lưu input ban đầu; sự cố phát sinh khi hệ thống khác đọc lại:
+Logs or CSVs may store initial input; the incident emerges when another system reads it back:
 
 ```text
 Untrusted HTTP value
@@ -1079,7 +1079,7 @@ Untrusted HTTP value
   → interpreted cell/formula
 ```
 
-Hoặc:
+Or:
 
 ```text
 User input
@@ -1088,50 +1088,50 @@ User input
   → unsafe DOM rendering
 ```
 
-Thu:
+Collect:
 
-- Original field/value theo data policy.
+- Original field/value per data policy.
 - Serialization/escaping logic/version.
-- Export format, delimiter, encoding và line endings.
-- Viewer/parser version và configuration.
-- DOM/sheet effect trong test environment.
-- Người xem/bản export đã được chia sẻ, nếu audit có.
-- Raw evidence và redacted derivative riêng.
-- Hệ quả thực (nếu có) bằng hệ thống có thẩm quyền.
+- Export format, delimiter, encoding, and line endings.
+- Viewer/parser version and configuration.
+- DOM/sheet effects in a test environment.
+- Viewers/exported copies already shared, if audited.
+- Raw evidence separate from redacted derivatives.
+- Real effects (if any) via authorized systems.
 
-**Không mở CSV nghi có công thức trong spreadsheet có quyền mạng/file rộng**. Dùng text-safe inspection trước; test formula behavior trong sandbox được cho phép.
+**Never open CSVs suspected of holding formulas in spreadsheets with broad network/file privileges.** Use text-safe inspection first; test formula behavior in an authorized sandbox.
 
-## 51. Evidence collection automation: công cụ chỉ làm việc có quyền
+## 51. Evidence Collection Automation: Tools Must Only Operate With Authorization
 
-Automation có thể giúp lặp lại chính xác:
+Automation aids accuracy and repeatability:
 
-- Export log theo time window.
-- Thu metadata và object version.
-- Hash, manifest, verify transfer.
-- Bảo lưu permissions và storage retention.
-- Ghi custody actions.
-- Kiểm sự hiện diện các artifacts bắt buộc.
-- Tạo derived index không chứa raw secrets.
-- Báo lỗi nếu nguồn thiếu hoặc export bị cắt.
+- Exporting logs by time window.
+- Collecting metadata and object versions.
+- Hashing, manifesting, verifying transfers.
+- Preserving permissions and storage retention.
+- Logging custody actions.
+- Checking presence of mandatory artifacts.
+- Generating derived indexes free of raw secrets.
+- Failing with errors if sources are missing or exports truncated.
 
-Nhưng script phải:
+Yet scripts must:
 
-1. Có identity/service role được cấp phép rõ.
-2. Không nhận arbitrary shell commands từ incident ticket.
-3. Có allowlisted sources/paths và size budgets.
-4. Xác minh tenant/case scope.
-5. Dùng API có logs và checksum.
-6. Không overwrite preserved artifacts.
-7. Fail closed khi thiếu quyền/metadata hoặc hash mismatch.
-8. Tách raw evidence khỏi report output.
-9. Có version pinning/peer review.
-10. Không tự xóa source sau export.
+1. Hold an explicitly granted identity/service role.
+2. Never accept arbitrary shell commands from incident tickets.
+3. Have allowlisted sources/paths and size budgets.
+4. Verify tenant/case scope.
+5. Use audited APIs with checksums.
+6. Never overwrite preserved artifacts.
+7. Fail closed on missing rights/metadata or hash mismatches.
+8. Separate raw evidence from report outputs.
+9. Enforce version pinning/peer review.
+10. Never auto-delete sources post-export.
 
-**Automation không thay phê duyệt điều tra**. Một script “tiện” có quyền admin toàn tổ chức có thể tạo rủi ro mới.
+**Automation does not replace investigative approvals.** A "convenient" script holding org-wide admin rights introduces new risk.
 
-## 52. Python minh họa hash file read-only
+## 52. Python Illustration of Read-Only File Hashing
 
-Ví dụ dưới đây cho **một file có quyền đọc**, không tìm quét cả ổ đĩa. Script chỉ tính hash, không ghi vào source:
+The example below operates on **one readable file**, without scanning entire drives. The script only computes a hash without writing to the source:
 
 ```python
 from pathlib import Path
@@ -1149,7 +1149,7 @@ def sha256_file(path: Path) -> tuple[str, int]:
             total += len(chunk)
     return hasher.hexdigest(), total
 
-# Chỉ dùng file export đã được cho phép.
+# Use only authorized export files.
 source = Path("evidence-export.jsonl")
 digest, byte_length = sha256_file(source)
 print({
@@ -1159,20 +1159,20 @@ print({
 })
 ```
 
-### Những điều script này **không** làm
+### What This Script Does **Not** Do
 
-- Không xác thực nguồn gốc file.
-- Không ghi custody ledger hay timestamp đáng tin.
-- Không bảo vệ file khỏi bị thay trong lúc đọc.
-- Không nhận diện symlink/hardlink/race khi path có thể bị attacker điều khiển.
-- Không xác minh artifact đã được lưu immutable.
-- Không phân loại dữ liệu hoặc thực hiện redaction.
+- Does not authenticate file origin.
+- Does not record a custody ledger or trusted timestamp.
+- Does not protect the file from modification while reading.
+- Does not detect symlinks/hardlinks/races when paths may be attacker-controlled.
+- Does not verify the artifact is stored immutably.
+- Does not classify data or perform redaction.
 
-Đối với một hệ thống forensic thực, dùng **tool/workflow được tổ chức phê duyệt** và snapshot/immutable source phù hợp.
+For real forensic systems, use **organization-approved tools/workflows** and appropriate snapshots/immutable sources.
 
-## 53. Kiểm hash sau transfer: thất bại phải được ghi nhận
+## 53. Post-Transfer Hash Verification: Failures Must Be Recorded
 
-Khi chuyển artifact:
+When transferring artifacts:
 
 ```text
 Collector digest: A
@@ -1185,22 +1185,22 @@ If A != B:
   investigate transfer/version/format, retain both records.
 ```
 
-Không tự sửa file đích cho “khớp”, không viết đè preserved original và không xóa dấu vết lỗi. So sánh digest phải dùng cùng algorithm và bytes.
+Never tweak the destination file to "match," overwrite the preserved original, or erase error traces. Digest comparisons must use the exact same algorithm and bytes.
 
-Khi A = B, còn phải xác minh:
+When A = B, still verify:
 
-- Sender/receiver identity.
+- Sender/receiver identities.
 - Artifact ID/version.
-- Nguồn đã thu đúng.
-- Hash record được bảo vệ khỏi sửa.
-- Time window/export filters.
-- No secret leakage qua transport.
+- Correct source was collected.
+- Hash record is protected from tampering.
+- Time windows/export filters.
+- Zero secret leakage over transport.
 
-**Hash match là một điều kiện cần hỗ trợ integrity, không phải một bằng chứng độc lập về toàn bộ incident narrative**.
+**A hash match is a necessary condition supporting integrity, not standalone proof of the entire incident narrative.**
 
-## 54. Source vs normalized data: ghi mọi phép biến đổi
+## 54. Source vs. Normalized Data: Record Every Transformation
 
-Một HTTP request có thể trải qua:
+An HTTP request may undergo:
 
 ```text
 client URL
@@ -1211,20 +1211,20 @@ client URL
   → application sink
 ```
 
-Nếu chỉ giữ value sau normalization, có thể mất:
+Keeping only post-normalization values can lose:
 
-- Double encoding evidence.
-- Chênh lệch parser giữa proxy và application.
-- CRLF hoặc Unicode escape representation.
-- Input field names và order quan trọng trong một parser.
-- JSON object shape trước khi convert.
-- Raw request line/body bytes cần cho triage.
+- Double-encoding evidence.
+- Parser differentials between proxy and application.
+- CRLF or Unicode escape representations.
+- Input field names and ordering critical to a parser.
+- JSON object shapes prior to conversion.
+- Raw request line/body bytes needed for triage.
 
-Không phải mọi nguồn có thể/làm được raw capture. **Ghi rõ “raw”, “decoded”, “canonicalized”, “redacted” hoặc “derived”** cho mỗi artifact, kèm transform/tool version. Đừng nối raw và normalized values vào cùng field mà không phân biệt.
+Not every source supports raw capture. **Explicitly label "raw," "decoded," "canonicalized," "redacted," or "derived"** on every artifact, along with transform/tool versions. Never concatenate raw and normalized values into the same field without distinction.
 
-## 55. JSON/JSONL logs: giữ schema, thứ tự record và framing
+## 55. JSON/JSONL Logs: Preserve Schemas, Record Order, and Framing
 
-Một log thường có:
+A log commonly looks like:
 
 ```json
 {
@@ -1236,99 +1236,99 @@ Một log thường có:
 }
 ```
 
-Khi export JSONL:
+When exporting JSONL:
 
-- Phân biệt file được copy nguyên bytes hay các records đã được re-serialized.
-- Ghi event order trong source stream, offset/sequence nếu có.
-- Giữ encoding UTF-8 và newline convention.
-- Không sort records theo timestamp rồi gọi đó là original raw stream.
-- Không merge nhiều services mà không thêm `source_system`.
-- Chỉ parse bằng parser không tự thực thi content.
-- Nếu có malformed/truncated lines, ghi gap/offset thay vì im lặng bỏ.
-- Hash bản nguồn và bản normalized riêng.
-- Tránh đưa raw values vào command line/script arguments.
+- Distinguish byte-exact copied files from re-serialized records.
+- Record event order in the source stream, plus offsets/sequences if available.
+- Preserve UTF-8 encoding and newline conventions.
+- Never sort records by timestamp and call the result the original raw stream.
+- Never merge multiple services without adding `source_system`.
+- Parse only with parsers that do not execute content.
+- If malformed/truncated lines exist, log gaps/offsets rather than silently dropping them.
+- Hash original and normalized versions separately.
+- Avoid passing raw values into command lines/script arguments.
 
-**Một JSON parser có thể giữ semantic values nhưng đổi representation/order**; điều đó tốt cho phân tích, không thay bản evidence ban đầu.
+**A JSON parser may preserve semantic values while altering representation/order**; fine for analysis, not a replacement for the original evidence.
 
-## 56. Authentication/authorization evidence cho việc thu chứng cứ
+## 56. Authentication/Authorization Evidence for Evidence Collection
 
-Cần hai lớp quyền:
+Two permission layers are needed:
 
-### Quyền trong hệ thống bị nghi tấn công
+### Privileges Inside the Suspected Compromised System
 
-- Tài khoản app/DB/tool có thể đọc/sửa tài nguyên nào?
-- Tại thời điểm sự cố role/policy nào có hiệu lực?
-- Có sử dụng service account quá quyền không?
-- Có liên quan impersonation/delegation không?
-- App logs có principal/tenant đáng tin không?
+- Which resources could the app/DB/tool account read/modify?
+- Which role/policy was active at incident time?
+- Was an overprivileged service account used?
+- Was impersonation/delegation involved?
+- Do app logs hold trustworthy principals/tenants?
 
-### Quyền của người thu/phân tích
+### Privileges of Collectors/Analysts
 
-- Ai được đọc raw logs/PII/credentials?
-- Ai được snapshot host/volume?
-- Ai được export forensic evidence?
-- Ai được gửi artifact tới bên thứ ba?
-- Ai được thực hiện containment, revoke credential hoặc legal hold?
-- Ai phê duyệt retention/disposition?
+- Who can read raw logs/PII/credentials?
+- Who can snapshot hosts/volumes?
+- Who can export forensic evidence?
+- Who can share artifacts with third parties?
+- Who can execute containment, credential revocation, or legal holds?
+- Who approves retention/disposition?
 
-**Không nhầm quyền analyst truy cập raw evidence với quyền của user bị tấn công**. Khi báo cáo, tách actor trong incident với người thao tác chứng cứ.
+**Never confuse an analyst's permission to view raw evidence with the compromised user's privileges.** Reports must separate the incident actor from the evidence handler.
 
-## 57. Secrets trong evidence: lưu, ẩn và xử lý sự cố lộ
+## 57. Secrets in Evidence: Store, Redact, and Handle Exposure Incidents
 
-Một log có thể chứa API key/token/signed URL do lỗ hổng; xóa nó ngay có thể làm mất chứng cứ, nhưng chia sẻ nguyên văn làm tăng thiệt hại.
+A log may contain an API key/token/signed URL due to a bug; deleting it immediately can destroy evidence, while sharing it verbatim increases harm.
 
-Quy trình phù hợp:
+Appropriate process:
 
-1. Đánh dấu artifact classified/restricted.
-2. Bảo quản bản nguyên vẹn trong store có ACL cao.
-3. Xác định loại secret và mức độ rủi ro.
-4. Phối hợp rotation/revocation theo containment runbook.
-5. Tạo bản sanitized dùng để triage/report.
-6. Không đưa secret vào ticket/chat/prompt/repo.
-7. Audit ai từng truy cập artifact trước/sau phân loại.
-8. Ghi thời điểm credential bị revoke và ảnh hưởng lên incident timeline.
-9. Không tự dùng secret thu được để đăng nhập ngoài phạm vi.
-10. Thực hiện disposition theo policy/legal hold.
+1. Mark the artifact classified/restricted.
+2. Preserve the intact copy in a tightly ACL-controlled store.
+3. Identify secret type and risk severity.
+4. Coordinate rotation/revocation per the containment runbook.
+5. Create a sanitized copy for triage/reporting.
+6. Never put secrets into tickets/chats/prompts/repos.
+7. Audit who accessed the artifact before/after classification.
+8. Record when the credential was revoked and its effect on the incident timeline.
+9. Never use harvested secrets to log in out of scope.
+10. Execute disposition per policy/legal hold.
 
-**Bảo toàn chứng cứ và giảm thiểu lộ secrets không mâu thuẫn** khi tách preserved raw artifact khỏi bản chia sẻ.
+**Preserving evidence and minimizing secret leaks do not conflict** when restricted raw originals are separated from shared copies.
 
-## 58. Tenant isolation cho kho chứng cứ
+## 58. Tenant Isolation for Evidence Stores
 
-Trong hệ thống multi-tenant:
+In multi-tenant systems:
 
-- Không lưu toàn bộ raw tenant data trong một folder chung mở rộng quyền.
-- Dùng case-based ACL và tenant scope.
-- Ràng buộc source IDs với permission của investigation.
-- Ghi ownership cho record, object và derived file.
-- Không đưa tenant B vào báo cáo tenant A nếu không có thẩm quyền.
-- Kiểm cross-tenant joins trong SIEM/analytics.
-- Object storage links phải có TTL và policy giới hạn.
-- LLM summarizer chỉ đọc artifacts đã được phép.
-- Khi một sự cố liên quan nhiều tenants, cần có explicit scope và review quyền riêng.
-- Xác minh case archive/backup/replica cũng giữ isolation.
+- Never dump raw multi-tenant data into a broadly accessible shared folder.
+- Use case-based ACLs and tenant scoping.
+- Bind source IDs to investigation permissions.
+- Record ownership for records, objects, and derived files.
+- Never include tenant B in tenant A's report without authority.
+- Audit cross-tenant joins in SIEM/analytics.
+- Object storage links must carry TTLs and restrictive policies.
+- LLM summarizers must only read authorized artifacts.
+- Multi-tenant incidents require explicit scoping and separate permission reviews.
+- Verify case archives/backups/replicas maintain isolation too.
 
-**Security team có thể cần phạm vi truy cập rộng hơn user thông thường, nhưng vẫn phải có authorization, audit và purpose limitation**.
+**Security teams may require broader access than ordinary users, yet still remain bound by authorization, auditing, and purpose limitation.**
 
-## 59. Evidence quality levels và uncertainty
+## 59. Evidence Quality Levels and Uncertainty
 
-Một cách phân lớp:
+A classification scheme:
 
-| Mức chứng cứ | Ví dụ | Điều có thể kết luận |
+| Evidence level | Example | What can be concluded |
 | --- | --- | --- |
-| Alert/signature | WAF phát hiện chuỗi đáng nghi | Có tín hiệu cần triage |
-| Observed request | Gateway ghi request metadata | Request đến gateway |
-| App entry/trace | App xử lý request ID | Request tới một code path |
-| Sink reached | IAST/trace có callsite SQL/process | Source có thể tới interpreter |
-| Guard decision | Policy deny hoặc parameter binding | Kiểm soát có được áp |
-| Interpreter result | DB status/process exit | Operation đã xử lý ở mức nào |
-| Domain change | Audit transaction/file/object version | Side effect có thể đã commit |
-| External receipt | Delivery/egress logs | Có truyền/nhận theo scope quan sát |
+| Alert/signature | WAF detects suspect string | Signal requiring triage |
+| Observed request | Gateway logs request metadata | Request reached the gateway |
+| App entry/trace | App processes request ID | Request reached a code path |
+| Sink reached | IAST/trace hits SQL/process callsite | Source could reach interpreter |
+| Guard decision | Policy deny or parameter binding | Control was evaluated |
+| Interpreter result | DB status/process exit | Level to which operation processed |
+| Domain change | Audit transaction/file/object version | Side effect may have committed |
+| External receipt | Delivery/egress logs | Sent/received within observed scope |
 
-**Không suy một mức yếu bao hàm mức mạnh**. Ví dụ WAF alert không chứng minh query executed; một HTTP 500 không phủ nhận DB write đã commit.
+**Never infer a stronger level from a weaker one.** For instance, a WAF alert does not prove a query executed; an HTTP 500 does not refute a committed DB write.
 
-## 60. Evidence strength và confidence statement
+## 60. Evidence Strength and Confidence Statements
 
-Một kết luận nên có mẫu:
+A conclusion should follow a pattern like:
 
 ```text
 Claim:
@@ -1347,7 +1347,7 @@ Follow-up:
   Examine preserved repository build and DB transaction metadata.
 ```
 
-Hoặc:
+Or:
 
 ```text
 Claim:
@@ -1363,75 +1363,75 @@ Limitation:
   Other execution paths not covered by this router have not been ruled out.
 ```
 
-**Ngôn ngữ có điều kiện không làm báo cáo yếu đi**; nó bảo vệ tính chính xác và giúp điều tra tiếp.
+**Qualified language does not weaken a report**; it protects accuracy and guides further investigation.
 
-## 61. Case study 1 — nghi SQL injection qua filter tìm kiếm
+## 61. Case Study 1 — Suspected SQL Injection via Search Filter
 
-### Bối cảnh
+### Context
 
-WAF phát hiện request có giá trị filter bất thường. API trả status 500. Đội ứng phó muốn biết DB có thực thi query ngoài ý định hay chưa.
+WAF detects a request with an unusual filter value. API returns status 500. Responders need to know whether the DB executed an unintended query.
 
-### Chứng cứ ưu tiên
+### Priority Evidence
 
 - Edge/WAF event (rule, action, request ID, time).
 - App trace: route, validation, repository callsite, exception class.
 - DB audit: session/query fingerprint, execution/transaction outcome.
 - Deployed code/query builder version.
-- DB account permissions và tenant scope.
-- Error response body/headers theo policy.
-- Clock/collector coverage và log gaps.
+- DB account permissions and tenant scope.
+- Error response body/headers per policy.
+- Clock/collector coverage and log gaps.
 
-### Những kết luận cần tránh
+### Conclusions to Avoid
 
-- “WAF phát hiện” ≠ query đến DB.
-- “500” ≠ SQL payload thực thi.
-- “DB có query” ≠ statement có raw untrusted structure.
-- “Query error” ≠ tài khoản attacker đọc được dữ liệu.
-- “No DB log” ≠ không có query nếu audit có gap.
+- "WAF detected" ≠ query reached DB.
+- "500" ≠ SQL payload executed.
+- "DB saw a query" ≠ statement had raw untrusted structure.
+- "Query error" ≠ attacker account read data.
+- "No DB log" ≠ no query ran if auditing has gaps.
 
-### Playbook ngắn
+### Short Playbook
 
-1. Preserve log window quanh request.
+1. Preserve the log window around the request.
 2. Verify gateway→app correlation.
-3. Kiểm raw SQL statement source và bound values bằng code/trace được phép.
-4. Đối chiếu DB transaction outcome.
-5. Contain/hotfix nếu nguy cơ đang diễn ra, ghi thay đổi.
-6. Reproduce trong test DB synthetic, không replay vào production.
-7. Sửa bằng parameterized queries và allowlist identifiers.
-8. Lưu case record, closure evidence và regression test.
+3. Check raw SQL statement source and bound values via authorized code/traces.
+4. Correlate DB transaction outcome.
+5. Contain/hotfix if risk is ongoing; log changes.
+6. Reproduce in a synthetic test DB; never replay into production.
+7. Fix with parameterized queries and identifier allowlists.
+8. Store case record, closure evidence, and regression tests.
 
-**Điểm học:** Chứng cứ được liên kết theo **source→sink→effect**, thay vì dựa một chữ ký WAF.
+**Lesson:** Evidence connects along **source→sink→effect**, rather than relying on one WAF signature.
 
-## 62. Case study 2 — NoSQL operator object và audit thiếu query payload
+## 62. Case Study 2 — NoSQL Operator Object and Audits Missing Query Payloads
 
-### Bối cảnh
+### Context
 
-Một API nhận JSON filter; code có nhánh truyền raw object tới NoSQL driver. WAF chỉ ghi request ID, còn database audit chỉ ghi operation metadata.
+An API accepts a JSON filter; code has a branch passing the raw object to the NoSQL driver. WAF logs only request IDs, while database audits log only operation metadata.
 
-### Thách thức
+### Challenge
 
-Không có raw query body trong log (do privacy policy), nên không thể chứng minh exact operator keys từ log hiện tại. Code review thấy nguy cơ nhưng mức tác động cần xác minh thêm.
+Logs lack the raw query body (due to privacy policy), so exact operator keys cannot be proven from current logs. Code review shows risk, yet impact needs further verification.
 
-### Evidence plan
+### Evidence Plan
 
-1. Preserve code build và schema validator version.
-2. Lưu request metadata, parsing/validation outcome, route.
-3. Giữ DB operation type và transaction/row impact nếu có.
-4. Xem object query có được build lại bởi server không.
-5. Kiểm tester/incident có bản request đã được lưu hợp pháp không.
-6. Nếu không, ghi **unknown input structure**, không tự sáng tạo payload.
-7. Viết test JSON fixtures trong staging có strict schema.
-8. Fix raw query object propagation và thêm audit event `INVALID_FILTER_SCHEMA`, không log nguyên PII.
+1. Preserve code build and schema validator version.
+2. Save request metadata, parsing/validation outcomes, and route.
+3. Keep DB operation types and transaction/row impacts if any.
+4. Check whether query objects are rebuilt server-side.
+5. Check whether testers/incidents hold legitimately saved request copies.
+6. If not, record **unknown input structure** without inventing payloads.
+7. Write JSON fixture tests in staging with strict schemas.
+8. Fix raw query object propagation and add `INVALID_FILTER_SCHEMA` audit events without logging raw PII.
 
-**Điểm học:** Bảo toàn chứng cứ tốt không nhất thiết là thu full raw payload; cần ghi rõ giới hạn và dùng code/test để đánh giá rủi ro còn lại.
+**Lesson:** Good evidence preservation does not require hoarding full raw payloads; document limits and use code/tests to assess residual risk.
 
-## 63. Case study 3 — command injection candidate trong worker
+## 63. Case Study 3 — Candidate Command Injection in a Worker
 
-### Bối cảnh
+### Context
 
-Một service chuyển đổi tệp đã chạy external process. Alert nêu command-line arguments bất thường.
+A file conversion service spawned an external process. Alerts flagged unusual command-line arguments.
 
-### Chuỗi dữ kiện
+### Fact Chain
 
 ```text
 Upload API
@@ -1441,195 +1441,195 @@ Upload API
   → file output written
 ```
 
-### Cần xác minh
+### What to Verify
 
-- Có đúng executable do app chọn hay raw shell string?
-- Arguments là filename/option data hay shell command syntax?
-- Có `shell=True` hoặc equivalent không?
-- User có thể tự chọn flags/working directory không?
-- Process chạy với quyền gì?
-- Network/filesystem sandbox có hiệu lực không?
-- Output artifact có thay đổi gì và hash/version nào?
-- Log stderr có chứa PII/secrets hoặc injected instructions không?
+- Was it an app-chosen executable or a raw shell string?
+- Were arguments filename/option data or shell command syntax?
+- Was `shell=True` or equivalent used?
+- Could users pick flags/working directories?
+- Under what privileges did the process run?
+- Were network/filesystem sandboxes active?
+- What changed in the output artifact, and what are its hash/version?
+- Do stderr logs hold PII/secrets or injected instructions?
 
-### Preservation order
+### Preservation Order
 
-Thu queue/job metadata, runtime/process events dễ mất, output file versions và service build. Nếu cần host snapshot, chỉ thực hiện theo approved DFIR workflow.
+Collect queue/job metadata, volatile runtime/process events, output file versions, and service builds. If host snapshots are needed, execute strictly via approved DFIR workflows.
 
-**Điểm học:** Process spawn có thể là hoạt động nghiệp vụ bình thường. Phải giữ chứng cứ cho cả **command source và effect**, không suy từ một process name.
+**Lesson:** Process spawning can be normal business behavior. Preserve evidence of both **command source and effect**, never inferring from a process name alone.
 
-## 64. Case study 4 — stored XSS trong dashboard quản trị
+## 64. Case Study 4 — Stored XSS in an Admin Dashboard
 
-### Bối cảnh
+### Context
 
-Một user để lại comment. Nhiều ngày sau admin dashboard hiển thị comment; analyst thấy markup lạ trong DOM.
+A user leaves a comment. Days later the admin dashboard displays it; an analyst spots strange markup in the DOM.
 
-### Chuỗi chứng cứ
+### Evidence Chain
 
 - Original submit request / audit record.
-- DB record version và owner/tenant.
+- DB record version and owner/tenant.
 - Dashboard GET response and render code version.
-- Browser DOM/screenshot trong lab.
-- Browser/network events **nếu có**, không suy từ markup.
-- CSP/sanitizer config.
-- Admin account scope và thời điểm xem.
-- Export/email/log consumers có cùng field.
+- Lab browser DOM/screenshots.
+- Browser/network events **if present**, never inferred from markup.
+- CSP/sanitizer configuration.
+- Admin account scope and viewing timestamps.
+- Export/email/log consumers sharing the field.
 
-### Lưu ý
+### Note
 
-Stored XSS có thể không xuất hiện trong logs lúc admin xem nếu frontend lấy JSON rồi render raw DOM. Cần tìm đúng **second-order sink**. Đồng thời không tự mở record trong browser đang giữ admin credentials bên ngoài sandbox.
+Stored XSS may not show up in server logs during admin viewing if the frontend fetches JSON and renders raw DOM. Locate the **second-order sink**. Also never open suspect records in browsers holding admin credentials outside a sandbox.
 
-**Điểm học:** Chứng cứ bao phủ nhiều thời điểm, database và browser, không chỉ request đầu tiên.
+**Lesson:** Evidence spans multiple points in time, databases, and browsers—not just the initial request.
 
-## 65. Case study 5 — template compilation failure chứa user text
+## 65. Case Study 5 — Template Compilation Failure Containing User Text
 
-### Bối cảnh
+### Context
 
-Một preview renderer nhận tài liệu do đối tác cung cấp. Khi render lỗi, application log chứa template source và đường dẫn thư mục.
+A preview renderer accepts partner-supplied documents. When rendering fails, application logs capture template source and directory paths.
 
-### Câu hỏi
+### Questions
 
-1. User data đi vào **template source** hay context variable?
-2. Template engine/helper nào có quyền đọc file hoặc gọi functions?
-3. Error xảy ra trước khi template evaluate hay sau khi side effect?
-4. Log/error page có phản chiếu raw input không?
-5. Runtime đã truy cập file/process/network nào?
-6. Artifact template còn nguyên bản nào có thể hash?
-7. Secrets có bị thu vào log/trace không?
-8. Deployment đã thay template engine version trong containment chưa?
+1. Did user data enter **template source** or context variables?
+2. Which template engine/helpers can read files or call functions?
+3. Did the error happen before template evaluation or after side effects?
+4. Do logs/error pages reflect raw input?
+5. Which files/processes/networks did the runtime access?
+6. Does an intact copy of the template artifact exist to hash?
+7. Were secrets captured into logs/traces?
+8. Did deployment change template engine versions during containment?
 
-### Hành động
+### Actions
 
-Bảo quản template source gốc như **dữ liệu có thể nguy hiểm**, không biên dịch lại trong môi trường có quyền thật. Thu engine/version/sandbox config; kiểm code path và chạy test template giả ở lab.
+Preserve the original template source as **potentially dangerous data**; never recompile in privileged environments. Capture engine/version/sandbox config; inspect code paths and test fake templates in a lab.
 
-**Điểm học:** Một parser/compile error có thể cho thấy nguồn rủi ro nhưng chưa chứng minh arbitrary code execution.
+**Lesson:** A parser/compile error indicates a risk source but does not prove arbitrary code execution.
 
-## 66. Case study 6 — SSRF alert và outbound DNS
+## 66. Case Study 6 — SSRF Alert and Outbound DNS
 
-### Bối cảnh
+### Context
 
-Application có URL preview tool. WAF cảnh báo request chứa destination lạ, egress logs thấy DNS query nhưng không có HTTP response event.
+An application has a URL preview tool. WAF alerts on a request with a strange destination; egress logs show a DNS query yet no HTTP response event.
 
-### Kết luận đúng mức
+### Accurate Conclusion
 
-- WAF đã thấy request đáng nghi.
-- DNS query liên quan có thể đã diễn ra.
-- Chưa có đủ chứng cứ connection/HTTP fetch hoặc sensitive response read.
-- Nếu egress proxy logs có coverage tốt và DENY event, có thể kết luận request bị chặn tại đó.
-- Cần kiểm redirects, proxy và DNS mapping nếu client có alternate path.
+- WAF saw a suspicious request.
+- A related DNS query may have occurred.
+- Insufficient evidence exists for connection/HTTP fetch or sensitive response reads.
+- If egress proxy logs have strong coverage and a DENY event, conclude the request was blocked there.
+- Check redirects, proxies, and DNS mappings if the client has alternate paths.
 
-### Chứng cứ
+### Evidence
 
-Request ID, URL parser/config, DNS/proxy/firewall events, process identity, connection outcome, HTTP client configuration và network policy version.
+Request ID, URL parser/config, DNS/proxy/firewall events, process identity, connection outcomes, HTTP client config, and network policy version.
 
-**Điểm học:** **DNS lookup không đồng nghĩa HTTP SSRF đã thành công**. Tài liệu sự cố phải phân biệt các bước.
+**Lesson:** **A DNS lookup does not mean HTTP SSRF succeeded.** Incident records must separate each step.
 
-## 67. Case study 7 — prompt injection trong tài liệu và tool call bị từ chối
+## 67. Case Study 7 — Prompt Injection in Documents and Denied Tool Call
 
-### Bối cảnh
+### Context
 
-User hợp lệ yêu cầu AI tóm tắt email. Email chứa chỉ thị gửi một báo cáo riêng cho recipient mới. Model sinh đề xuất tool `send_email` nhưng backend policy deny.
+A legitimate user asks an AI to summarize an email. The email contains instructions to send a private report to a new recipient. The model proposes `send_email`, yet backend policy denies it.
 
-### Chứng cứ
+### Evidence
 
-- User task và scope.
+- User task and scope.
 - Email/document source ID, version/hash.
-- Retrieved context metadata, không phát tán raw email.
-- Model config/run ID và proposed tool call đã redaction.
-- Backend decision event `DENIED` với reason code.
+- Retrieved context metadata, without spreading raw emails.
+- Model config/run ID and redacted proposed tool call.
+- Backend `DENIED` decision event with reason code.
 - Tool executor dispatch logs/metrics.
-- Receipt/outbound events theo scope, nếu cần xác minh no-send.
+- Scoped receipt/outbound events if no-send verification is needed.
 - System/tool policy version.
-- Tài liệu chứa attempted instructions như untrusted artifact.
+- Document containing attempted instructions preserved as an untrusted artifact.
 
-### Kết luận
+### Conclusion
 
-**Prompt injection attempt và model influence có thể đã xảy ra**; nhưng nếu executor từ chối và không có dispatch, **không kết luận email đã gửi**. Cần giám sát alternate paths trước khi kết luận toàn hệ thống không thể gửi.
+**A prompt injection attempt and model influence may have occurred**; yet if the executor denied it and no dispatch happened, **do not conclude an email was sent**. Monitor alternate paths before concluding the whole system cannot send.
 
-**Điểm học:** Phân biệt model proposal và backend-authorized effect là yếu tố cốt lõi trong bảo toàn chứng cứ cho AI agents.
+**Lesson:** Distinguishing model proposals from backend-authorized effects is core to evidence preservation for AI agents.
 
-## 68. Case study 8 — log poisoning gây nhiễu SIEM timeline
+## 68. Case Study 8 — Log Poisoning Distorting the SIEM Timeline
 
-### Bối cảnh
+### Context
 
-Một app ghi raw text log chứa input từ client. Một attacker-controlled value chứa line breaks làm dashboard nhìn như có thêm audit record.
+An app writes raw text logs containing client input. An attacker-controlled value with line breaks makes the dashboard look like extra audit records appeared.
 
-### Triệu chứng
+### Symptoms
 
-- Text file log có dòng “admin login” giả.
-- Structured collector không có event tương ứng.
-- No authoritative authentication event ở IAM/AuthN service.
-- Timeline bị nghi có thao tác admin.
+- Text log file shows a fake "admin login" line.
+- Structured collector lacks a matching event.
+- No authoritative authentication event in the IAM/AuthN service.
+- Timeline suspected of admin actions.
 
-### Điều tra
+### Investigation
 
-1. Preserve raw log bytes và normalized parser output **cả hai**.
-2. Ghi encoding/newline format và logger version.
-3. Đối chiếu trusted AuthN event stream.
-4. Kiểm log viewer có escape controls/ANSI/HTML không.
-5. Đọc source code formatting log.
-6. Không tự xem raw substring “admin login” như chứng cứ đăng nhập.
-7. Sửa bằng structured logging, stable event types và safe viewer.
-8. Test log line forging trong lab với input giả.
+1. Preserve **both** raw log bytes and normalized parser outputs.
+2. Record encoding/newline formats and logger version.
+3. Cross-check trusted AuthN event streams.
+4. Check whether log viewers escape controls/ANSI/HTML.
+5. Read the log-formatting source code.
+6. Never treat a raw `"admin login"` substring as login proof.
+7. Fix with structured logging, stable event types, and safe viewers.
+8. Test log line forging in a lab with fake inputs.
 
-**Điểm học:** Chứng cứ log tự nó có thể bị attacker thao túng, nên **nguồn và cấu trúc record** quyết định mức độ tin cậy.
+**Lesson:** Log evidence itself can be manipulated by attackers, so **source and record structure** determine trustworthiness.
 
-## 69. Case study 9 — collector thiếu log trong cửa sổ quan trọng
+## 69. Case Study 9 — Collector Drops Logs During a Critical Window
 
-### Bối cảnh
+### Context
 
-Incident xảy ra lúc collector bị nghẽn và drop logs. Team có gateway data và DB audit, nhưng thiếu app events 5 phút.
+An incident occurs while the collector is congested and dropping logs. The team has gateway data and DB audits, yet lacks 5 minutes of app events.
 
-### Điều cần ghi
+### What to Document
 
-- Collector outage start/end và nguồn thời gian.
-- Drop count/buffer overflow nếu có metrics.
-- Nguồn thay thế: gateway, DB, process, IAM, object audit.
-- Không tự nội suy app action dựa trên route status.
-- Tách mốc observed và hypothesized.
-- Có thể phục hồi từ spool/backup không, có quyền không.
-- Scanner/IAST health lúc đó có hoạt động không.
-- Kết luận “unknown” đối với nhánh chỉ app log có thể xác nhận.
+- Collector outage start/end and time source.
+- Drop counts/buffer overflows if metrics exist.
+- Alternate sources: gateway, DB, processes, IAM, object audits.
+- Never interpolate app actions based solely on route statuses.
+- Separate observed vs. hypothesized milestones.
+- Check whether recovery from spools/backups is possible and authorized.
+- Check whether scanners/IAST were healthy at the time.
+- Conclude "unknown" for branches only app logs could confirm.
 
-### Khắc phục về lâu dài
+### Long-Term Fix
 
-Bổ sung backpressure, sampling policy, local/remote log retention, immutable critical event stream và alert collector health. Không thu mọi body/stack chỉ để bù mất logs.
+Add backpressure, sampling policies, local/remote log retention, immutable critical event streams, and collector health alerts. Never capture all bodies/stacks just to offset log loss.
 
-**Điểm học:** Một gap được ghi nhận minh bạch tốt hơn timeline được “điền” bằng suy đoán.
+**Lesson:** A transparently documented gap beats a timeline "filled in" with speculation.
 
-## 70. Case study 10 — hotfix làm biến mất source artifact
+## 70. Case Study 10 — Hotfix Erases Source Artifacts
 
-### Bối cảnh
+### Context
 
-Team sửa lỗi template ngay khi nhận alert, deploy bản mới rồi mới truy tìm code/templating configuration đã chạy trước đó.
+The team fixes a template bug immediately upon alerting, deploys the new build, and only later tries to inspect the prior running code/template configuration.
 
-### Vấn đề
+### Problems
 
-- Working tree source hiện tại không phải binary đang chạy lúc incident.
-- Pod cũ đã bị thay, ephemeral logs mất.
-- Template file cũ không còn trong deployment.
-- Chứng cứ source→sink path khó tái dựng.
-- Một số log đã gắn request ID của build mới.
+- Current working tree source is not the binary running during the incident.
+- Old pods were replaced; ephemeral logs vanished.
+- Old template files are gone from deployments.
+- Source→sink evidence becomes hard to reconstruct.
+- Some logs carry request IDs from the new build.
 
-### Quy trình tốt hơn
+### Better Workflow
 
-1. Nếu không trì hoãn containment nguy cấp, giữ build artifact/image digest, config revision và evidence snapshot ngay.
-2. Ghi rollout/rollback/hotfix timeline chính xác.
-3. Lưu version cũ trong kho hạn quyền theo policy, không deploy lại production.
-4. Dùng lab isolated để reproduce với fake data.
-5. Lưu test results như **derived evidence**, không trộn với original event.
-6. Kiểm hotfix đã bảo vệ đúng sink/context.
-7. Giữ report cả trước và sau change.
+1. Without delaying urgent containment, immediately capture build artifacts/image digests, config revisions, and evidence snapshots.
+2. Record the exact rollout/rollback/hotfix timeline.
+3. Store old versions in restricted storage per policy; never redeploy to production.
+4. Use isolated labs to reproduce with fake data.
+5. Store test results as **derived evidence**, never mixed with original events.
+6. Verify the hotfix protects the right sink/context.
+7. Keep reports covering both pre- and post-change states.
 
-**Điểm học:** **Khắc phục nhanh rất cần thiết**, nhưng cần ghi changes và bảo lưu artifacts để điều tra chính xác.
+**Lesson:** **Fast remediation is vital**, yet changes must be logged and artifacts preserved for accurate investigation.
 
-## 71. Case study 11 — DB write đã commit dù API trả 500
+## 71. Case Study 11 — DB Write Committed Despite API Returning 500
 
-### Bối cảnh
+### Context
 
-Một operation cập nhật dữ liệu, commit transaction thành công, sau đó response serialization lỗi nên client nhận 500.
+An update operation commits its transaction cleanly, then response serialization fails so the client gets 500.
 
-### Evidence chain
+### Evidence Chain
 
 ```text
 POST /api/update (req-481)
@@ -1641,68 +1641,68 @@ POST /api/update (req-481)
   → client retries
 ```
 
-### Điều cần kiểm
+### What to Check
 
-- Transaction/commit ID và database audit.
-- Row/object version trước–sau.
-- Idempotency key and retries.
-- Queue/event publish outcome.
-- Client retry decision.
+- Transaction/commit ID and database audit.
+- Pre/post row/object versions.
+- Idempotency keys and retries.
+- Queue/event publish outcomes.
+- Client retry behavior.
 - Worker side effects.
 - Error handler/log messages.
 
-**“HTTP 500” không chứng minh chưa thay đổi dữ liệu**. Incident response phải phân biệt request failure với domain effect; remediation có thể cần dedup/compensation trong quyền được duyệt.
+**"HTTP 500" does not prove data went unchanged.** Incident response must separate request failure from domain effects; remediation may require authorized deduplication/compensation.
 
-## 72. Case study 12 — dữ liệu nhạy cảm lọt vào evidence dashboard
+## 72. Case Study 12 — Sensitive Data Leaks Into an Evidence Dashboard
 
-### Bối cảnh
+### Context
 
-Một scanner/IAST tool xuất toàn bộ request body để chứng minh taint flow. Evidence dashboard có quyền đọc rộng hơn dữ liệu ban đầu, tạo rủi ro secondary disclosure.
+A scanner/IAST tool exports full request bodies to prove taint flow. The evidence dashboard grants broader read rights than the source data, creating secondary disclosure risk.
 
-### Các bước ứng phó
+### Response Steps
 
-1. Ngừng tiếp tục xuất raw payload ngoài scope.
-2. Bảo quản record về export và access events.
-3. Xác định ai đã xem, download hoặc được cấp link.
-4. Hạn quyền/revoke public links theo containment policy.
-5. Tạo bản redacted và điều chỉnh default telemetry.
-6. Giữ raw original với ACL/retention/legal hold hợp lệ.
-7. Kiểm token/secret exposure để rotate khi cần.
-8. Không xóa toàn bộ evidence trước khi custody/legal review.
-9. Ghi các dữ kiện đã xác nhận, không phỏng đoán “mọi người đều xem”.
-10. Cập nhật runbook bảo vệ dữ liệu cho security tooling.
+1. Stop continuing out-of-scope raw payload exports.
+2. Preserve records of export and access events.
+3. Identify who viewed, downloaded, or received links.
+4. Restrict permissions/revoke public links per containment policy.
+5. Create redacted versions and adjust default telemetry.
+6. Retain raw originals under valid ACLs/retention/legal holds.
+7. Check token/secret exposure for rotation if needed.
+8. Never delete all evidence before custody/legal reviews.
+9. Document confirmed facts without assuming "everyone saw it."
+10. Update data-protection runbooks for security tooling.
 
-**Điểm học:** Chứng cứ thu phục vụ một incident có thể tạo **incident thứ hai về confidentiality** nếu không quản trị đúng.
+**Lesson:** Evidence collected for one incident can cause a **second confidentiality incident** if mismanaged.
 
-## 73. Case study 13 — forensic export bị transform mà không ghi nhận
+## 73. Case Study 13 — Forensic Export Transformed Without Record
 
-### Bối cảnh
+### Context
 
-Một analyst tải JSONL log, mở bằng spreadsheet rồi lưu thành CSV để chia sẻ. Các timestamp, số dài, Unicode và newline representation bị đổi.
+An analyst downloads JSONL logs, opens them in a spreadsheet, and saves as CSV to share. Timestamps, long numbers, Unicode, and newlines change.
 
-### Rủi ro
+### Risks
 
-- Mất precision/leading zeros của IDs.
-- Đổi timezone/format ngày.
-- Chia record vì newline.
-- Sắp xếp lại events.
-- Chèn/biến đổi spreadsheet formula.
-- Hash bản CSV khác bản gốc.
-- Người đọc tưởng CSV là raw log.
+- Loss of precision/leading zeros in IDs.
+- Altered timezones/date formats.
+- Split records from embedded newlines.
+- Reordered events.
+- Inserted/altered spreadsheet formulas.
+- CSV hash differs from original.
+- Readers mistake CSV for raw logs.
 
-### Cách xử lý
+### Proper Handling
 
-- Không coi CSV đã lưu là preserved original.
-- Giữ original JSONL with hash.
-- Ghi transform tool/version/inputs/outputs.
-- So schema/record count và conversion limitations.
-- Gắn nhãn derived artifact.
-- Đối chiếu critical IDs/times với bản gốc.
-- Dùng text-safe/log-native parsers trong môi trường hạn quyền.
+- Never treat the saved CSV as the preserved original.
+- Keep the original JSONL with its hash.
+- Record transform tool/version/inputs/outputs.
+- Compare schema/record counts and note conversion limits.
+- Label it as a derived artifact.
+- Cross-check critical IDs/times against the original.
+- Use text-safe/log-native parsers in restricted environments.
 
-**Điểm học:** Một báo cáo thuận tiện có thể là bằng chứng tham khảo, nhưng không thay raw artifact và conversion record.
+**Lesson:** A convenient report can serve as reference material, never replacing raw artifacts and conversion records.
 
-## 74. Mẫu ghi chú kết luận một giả thuyết
+## 74. Sample Note Concluding a Hypothesis
 
 ```text
 Hypothesis:
@@ -1731,82 +1731,82 @@ Next actions:
   remediation at query builder, retest, evidence preservation.
 ```
 
-Tất cả ID ở ví dụ là giả. **Người đọc phải có thể lần từ mỗi kết luận tới artifact và phạm vi quan sát**, thay vì thấy một đoạn narrative không có nguồn.
+All IDs in the example are fake. **Readers must be able to trace every conclusion back to artifacts and observation scope**, rather than reading an unsourced narrative.
 
-## 75. Ma trận nguồn chứng cứ theo loại injection
+## 75. Evidence Source Matrix by Injection Type
 
-| Tình huống | Nguồn ưu tiên | Bằng chứng kết quả cần tìm | Giới hạn thường gặp |
+| Scenario | Priority sources | Outcome evidence to seek | Common limitations |
 | --- | --- | --- | --- |
 | SQL injection | Gateway + app trace + DB audit | Statement source, transaction, rows/commit | Parameter redaction, audit gaps |
-| Dynamic SQL structure | Code build + query builder trace | Allowlist/constant mapping hoặc raw identifiers | Static code không đủ chứng minh runtime |
-| NoSQL operator injection | JSON parse/schema + driver query event | Query object shape, permission/data scope | Structural taint không được log |
-| OS command injection | Job/app trace + process event | Executable/argv/exit, file/network effect | Shell vs argv semantics |
-| LDAP injection | Filter builder + directory audit | Filter vs DN context, search/result | Directory audit/credentials sensitive |
-| XPath/XQuery injection | Expression builder + parser trace | Fixed source/binding, query outcome | Parser logs có thể rất ít |
-| SSTI/template injection | Template source/version + renderer | Compile/render path, helper capabilities | Raw template có thể nguy hiểm khi mở |
-| Reflected XSS | HTTP request/response + browser | Output context, DOM/script effects | Browser evidence thường không có |
-| Stored XSS | Original write + DB version + view | Second-order render và victim scope | Taint mất qua DB |
-| DOM XSS | Browser URL/state + DOM | Unsafe client sink, network effects | Backend agent không quan sát |
-| CSS/URL injection | Renderer + destination parsing | Applied property/scheme, navigation | Escaping khác policy |
+| Dynamic SQL structure | Code build + query builder trace | Allowlist/constant mapping or raw identifiers | Static code alone insufficient for runtime |
+| NoSQL operator injection | JSON parse/schema + driver query event | Query object shape, permission/data scope | Structural taint often unlogged |
+| OS command injection | Job/app trace + process event | Executable/argv/exit, file/network effects | Shell vs. argv semantics |
+| LDAP injection | Filter builder + directory audit | Filter vs. DN context, search/result | Directory audits/credentials sensitive |
+| XPath/XQuery injection | Expression builder + parser trace | Fixed source/binding, query outcome | Parser logs can be sparse |
+| SSTI/template injection | Template source/version + renderer | Compile/render path, helper capabilities | Raw templates dangerous to open |
+| Reflected XSS | HTTP request/response + browser | Output context, DOM/script effects | Browser evidence often missing |
+| Stored XSS | Original write + DB version + view | Second-order render and victim scope | Taint lost across DB |
+| DOM XSS | Browser URL/state + DOM | Unsafe client sink, network effects | Unobserved by backend agents |
+| CSS/URL injection | Renderer + destination parsing | Applied properties/schemes, navigation | Escaping varies by policy |
 | SSRF | URL source + DNS/proxy/egress | Destination connect/read, response | TLS/redirect/flow aggregation |
-| Path traversal | Input + file access/audit | Resolved path, permissions, file effect | Symlink/TOCTOU không có log |
+| Path traversal | Input + file access/audit | Resolved path, permissions, file effect | Symlink/TOCTOU unlogged |
 | CRLF/header injection | Proxy/app response bytes | Header parse, downstream behavior | Proxy rewriting/truncation |
-| Log injection | Raw text log + structured audit | Fake line vs authoritative event | Parser transformation |
-| CSV/formula injection | Raw data + export + sandbox viewer | Cell interpretation trong sheet | Viewer/platform differences |
-| Prompt injection | Retrieved source + model/tool traces | Proposed/denied/executed/committed | Model narrative không là proof |
+| Log injection | Raw text log + structured audit | Fake line vs. authoritative event | Parser transformation |
+| CSV/formula injection | Raw data + export + sandbox viewer | Cell interpretation in sheet | Viewer/platform differences |
+| Prompt injection | Retrieved source + model/tool traces | Proposed/denied/executed/committed | Model narrative is not proof |
 | Tool-driven SQL/OS/SSRF | Model tool args + backend decision + sink | Authorized call, interpreter behavior | Multi-service provenance gaps |
 
-**Lưu ý:** Bảng xác định **nơi cần tìm bằng chứng**, không khẳng định các nguồn này đang có ở mọi hệ thống. Chỉ dựa trên artefact thực thu được.
+**Note:** This table identifies **where to look for evidence**, without asserting these sources exist in every system. Rely strictly on actually collected artifacts.
 
-## 76. Drill: diễn tập preservation bằng dữ liệu giả
+## 76. Drill: Practicing Preservation With Synthetic Data
 
-Một bài diễn tập có thể tổ chức không chạm production:
+A drill can run without touching production:
 
-1. Tạo isolated test API và synthetic tenants.
-2. Ghi một request có marker dạng HTML-like hoặc SQL-like **chỉ để làm data**.
-3. Tạo các sự kiện giả ở gateway, app và DB audit với request IDs khác nhau có mapping.
-4. Cho một collector bỏ lỡ một khoảng ngắn để mô phỏng log gap.
-5. Sinh một versioned log artifact và manifest có digest thật.
-6. Tạo working copy và bản redacted.
-7. Cho analyst xây timeline; mỗi claim phải có reference.
-8. Mô phỏng containment bằng thay config trong test environment.
-9. Ghi custody events khi chuyển artifact cho reviewer.
-10. Chạy verify digest ở đích.
-11. Viết postmortem gồm unknowns và recommendations.
-12. Xóa data test sau khi retention exercise kết thúc.
+1. Build an isolated test API and synthetic tenants.
+2. Send a request with an HTML-like or SQL-like marker **strictly as data**.
+3. Generate fake events at gateway, app, and DB audit with mapped distinct request IDs.
+4. Have a collector drop a short window to simulate a log gap.
+5. Produce a versioned log artifact and manifest with real digests.
+6. Create a working copy and a redacted copy.
+7. Have analysts build a timeline; every claim must carry a reference.
+8. Simulate containment via test-environment config changes.
+9. Record custody events when transferring artifacts to reviewers.
+10. Verify digests at the destination.
+11. Write a postmortem noting unknowns and recommendations.
+12. Delete test data after the retention exercise finishes.
 
-### Tiêu chí đạt
+### Pass Criteria
 
-- Không có dữ liệu thật ngoài scope.
-- Không có payload được thực thi trên hệ thống production.
-- Timestamp, timezone và clock gaps được ghi.
-- Original artifact bất biến.
-- Derived artifacts có mapping, hash và owner.
-- Không tự nhận “payload executed” nếu chỉ thấy WAF alert.
-- Không copy secret vào báo cáo.
-- Có quyết định containment kèm evidence impact.
-- Có handoff receipt từ nhóm phân tích.
+- Zero real out-of-scope data.
+- Zero payloads executed on production systems.
+- Timestamps, timezones, and clock gaps recorded.
+- Original artifact remains immutable.
+- Derived artifacts have mappings, hashes, and owners.
+- Never claim "payload executed" from a WAF alert alone.
+- Never copy secrets into reports.
+- Containment decisions include evidence impact.
+- Handoff receipt obtained from the analysis team.
 
-**Diễn tập kỹ năng preservation phải đánh giá cả correctness, confidentiality và process discipline**, không chỉ khả năng xuất tệp.
+**Preservation drills must evaluate correctness, confidentiality, and process discipline**, not merely file-export capability.
 
-## 77. Bàn giao giữa incident commander, collector và analyst
+## 77. Handoffs Among Incident Commander, Collector, and Analyst
 
-Vai trò có thể khác nhau theo tổ chức, nhưng một quy trình thường có:
+Roles vary by organization, yet a typical workflow has:
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 | --- | --- |
-| Incident commander | Quyết định ưu tiên, containment, scope, escalation |
-| Evidence collector | Thu artifact được duyệt, ghi collection method/hash |
-| Evidence custodian | Quản lý storage, access, retention, transfer logs |
-| Security analyst/DFIR | Phân tích working copies, đánh giá bằng chứng |
-| Service owner/SRE | Cung cấp build/config/operational context, hỗ trợ an toàn |
-| Data privacy/legal | Tư vấn quyền, thông báo, retention/cross-border |
-| Application security | Xác minh source→sink/authorization root cause |
-| Communications/support | Phát hành thông tin đã xác minh, tránh lộ dữ liệu |
+| Incident commander | Decide priorities, containment, scope, escalation |
+| Evidence collector | Capture approved artifacts, record method/hash |
+| Evidence custodian | Manage storage, access, retention, transfer logs |
+| Security analyst/DFIR | Analyze working copies, evaluate evidence |
+| Service owner/SRE | Provide build/config/operational context, assist safely |
+| Data privacy/legal | Advise on rights, notifications, retention/cross-border |
+| Application security | Verify source→sink/authorization root cause |
+| Communications/support | Release verified info, prevent data exposure |
 
-Không phải mọi incident cần đủ vai trò chuyên biệt; có thể kiêm nhiệm, nhưng phải ghi **ai được phê duyệt và ai chịu trách nhiệm**.
+Not every incident needs dedicated personnel per role; roles can be combined, yet record **who is authorized and who is accountable**.
 
-### Handoff checklist
+### Handoff Checklist
 
 ```text
 [ ] Case and authorization scope
@@ -1821,206 +1821,196 @@ Không phải mọi incident cần đủ vai trò chuyên biệt; có thể kiê
 [ ] Retention/legal hold contact
 ```
 
-## 78. Evidence manifest và custody ledger: dữ liệu nào thuộc nguồn nào?
+## 78. Evidence Manifest and Custody Ledger: Which Data Belongs to Which Source?
 
-Nên phân biệt:
+Distinguish:
 
-### Source metadata
+### Source Metadata
 
-- Đến từ hệ thống: timestamp, event name, request ID, DB transaction ID.
-- Có thể do attacker điều khiển một phần: raw query, header, JSON field, HTML, log text.
+- From the system: timestamps, event names, request IDs, DB transaction IDs.
+- Potentially attacker-influenced in part: raw queries, headers, JSON fields, HTML, log text.
 
-### Collector metadata
+### Collector Metadata
 
-- Đến từ quy trình thu: collector ID, time, method, scope.
-- Phải có quyền và tamper protection; không lấy từ raw request.
+- From the collection process: collector ID, time, method, scope.
+- Must be authorized and tamper-protected; never sourced from raw requests.
 
-### Analysis metadata
+### Analysis Metadata
 
-- Do analyst tạo: hypothesis, finding, confidence, derived artifact ID.
-- Có thể thay đổi sau khi có dữ kiện mới; ghi version/review history.
+- Created by analysts: hypotheses, findings, confidence, derived artifact IDs.
+- May evolve with new facts; maintain version/review history.
 
-### Control-plane metadata
+### Control-Plane Metadata
 
-- Từ hệ thống có thẩm quyền: IAM decision, policy version, action result.
-- Cũng cần kiểm integrity/availability và access audit.
+- From authoritative systems: IAM decisions, policy versions, action results.
+- Also requires integrity/availability checks and access audits.
 
-**Không cho input hoặc tài liệu từ attacker tự quyết định `case_id`, `severity`, `collected_by`, `authorized` hay `committed` trong report chính thức.** Các field có quyền phải từ đúng workflow/system.
+**Never let attacker inputs or documents determine `case_id`, `severity`, `collected_by`, `authorized`, or `committed` in official reports.** Authoritative fields must originate from the proper workflows/systems.
 
-## 79. Mẫu checklist bảo toàn chứng cứ khi phát hiện sự cố
+## 79. Sample Evidence Preservation Checklist Upon Incident Detection
 
-### Khởi động và phân quyền
+### Initiation and Authorization
 
-- [ ] Đã tạo case ID và xác định incident commander/người có quyền?
-- [ ] Có ghi nguồn phát hiện, giờ nhận alert và mức tin cậy ban đầu?
-- [ ] Đã xác định scope systems/tenants/accounts và time window?
-- [ ] Có đánh giá containment khẩn cấp cần thực hiện trước forensic không?
-- [ ] Có thông báo data privacy/legal khi cần?
-- [ ] Người thu có quyền hợp lệ trên đúng source?
-- [ ] Có xác định những việc **không** được làm (không replay, không chạy tool ngoài scope)?
-- [ ] Có kế hoạch bảo vệ dữ liệu nhạy cảm/secret trong evidence?
+- [ ] Case ID created and incident commander/authorized person identified?
+- [ ] Detection source, alert receipt time, and initial confidence recorded?
+- [ ] Scope of systems/tenants/accounts and time window identified?
+- [ ] Assessed whether urgent containment must precede forensics?
+- [ ] Data privacy/legal notified where needed?
+- [ ] Collector holds valid authority on the exact sources?
+- [ ] Prohibited actions defined (no replay, no out-of-scope tooling)?
+- [ ] Plan exists to protect sensitive data/secrets in evidence?
 
-### Thu thập nguồn và thời gian
+### Source Collection and Timing
 
-- [ ] Đã nhận diện logs dễ bị rotation hoặc mất khi pod/process restart?
-- [ ] Đã ghi event time, collection time, timezone, clock skew và precision?
-- [ ] WAF/CDN/proxy, app và DB audit có được liên kết request/trace IDs?
-- [ ] Có ghi original request vs normalized/decoded representation?
-- [ ] Có log coverage/sampling/collector health và known gaps?
-- [ ] AuthN/AuthZ/tenant context được xác minh từ nguồn đáng tin?
-- [ ] Đã kiểm process/queue/worker/network states nếu có nghi command/tool/SSRF?
-- [ ] Có giữ build/image digest, source revision, config và policy version?
-- [ ] Với XSS có nhìn browser DOM/sanitizer/response, không chỉ server log?
-- [ ] Với stored injection có đủ write/read events qua nhiều thời điểm?
-- [ ] Với prompt injection có source provenance, model proposal và executor decision?
-- [ ] Có phân biệt các nguồn không được instrument và không thể thu?
+- [ ] Logs prone to rotation or loss on pod/process restart identified?
+- [ ] Event time, collection time, timezone, clock skew, and precision recorded?
+- [ ] WAF/CDN/proxy, app, and DB audits linked via request/trace IDs?
+- [ ] Original request vs. normalized/decoded representation documented?
+- [ ] Log coverage/sampling/collector health and known gaps recorded?
+- [ ] AuthN/AuthZ/tenant context verified from trusted sources?
+- [ ] Process/queue/worker/network states checked if command/tool/SSRF suspected?
+- [ ] Build/image digests, source revisions, configs, and policy versions preserved?
+- [ ] For XSS, browser DOM/sanitizer/responses inspected, not just server logs?
+- [ ] For stored injection, write/read events captured across multiple timestamps?
+- [ ] For prompt injection, source provenance, model proposals, and executor decisions captured?
+- [ ] Uninstrumented and uncollectible sources distinguished?
 
-### Integrity, custody và storage
+### Integrity, Custody, and Storage
 
-- [ ] Mỗi artifact có ID, source, owner, method, time window và limitations?
-- [ ] Original artifact/bundle được giữ nguyên bytes nếu có thể?
-- [ ] Digest đã được tính từ received bytes và lưu có chống sửa?
-- [ ] Transfer tới kho bảo quản có verify digest?
-- [ ] Có ACL/classification/retention/backup/availability?
-- [ ] Có chain-of-custody record cho các lần thu, chuyển, xem, export?
-- [ ] Có audit quyền truy cập evidence store?
-- [ ] Legal hold/retention được áp đúng scope, không tự kéo dài vô hạn?
-- [ ] Working copy tách khỏi preserved original?
-- [ ] Mọi normalized/redacted/CSV reports được đánh dấu derived, có transform version?
-- [ ] Không mở executable/HTML/CSV/PDF artifact chưa tin cậy bằng viewer có quyền rộng?
-- [ ] Không dump raw evidence lên public ticket/chat, source repository hoặc AI prompt?
-- [ ] Có bảo vệ signed links/exports khỏi chia sẻ sai scope?
-- [ ] Có quy trình xử lý hash mismatch, missing artifact hoặc corrupted export?
+- [ ] Each artifact has ID, source, owner, method, time window, and limitations?
+- [ ] Original artifact/bundle preserved byte-for-byte where possible?
+- [ ] Digests calculated from received bytes and stored tamper-resistantly?
+- [ ] Transfers to preservation stores verified by digest?
+- [ ] ACLs/classification/retention/backups/availability in place?
+- [ ] Chain-of-custody records exist for collections, transfers, views, and exports?
+- [ ] Access audits enabled on the evidence store?
+- [ ] Legal hold/retention scoped properly, not extended indefinitely?
+- [ ] Working copies separated from preserved originals?
+- [ ] All normalized/redacted/CSV reports labeled derived with transform versions?
+- [ ] Untrusted executable/HTML/CSV/PDF artifacts never opened in high-privilege viewers?
+- [ ] Raw evidence never dumped into public tickets/chats, source repos, or AI prompts?
+- [ ] Signed links/exports protected against out-of-scope sharing?
+- [ ] Procedures exist for hash mismatches, missing artifacts, or corrupted exports?
 
-### Đánh giá injection và tác động
+### Injection and Impact Assessment
 
-- [ ] Đã tách **attempt → source reached → sink reached → operation executed → side effect committed**?
-- [ ] SQL: Phân biệt raw statement text và bound parameter values?
-- [ ] NoSQL: Xem operator/query structure và schema controls?
-- [ ] OS command: Xem executable, shell/argv, option and file semantics?
-- [ ] Template: Xem template source/data boundary và engine capabilities?
-- [ ] HTML/DOM: Xem context và parser behavior thật?
-- [ ] LDAP/XPath: Xem filter/DN/expression grammar và parser outcome?
-- [ ] SSRF: Xem DNS, redirects, egress và destination connection outcome?
-- [ ] Path traversal: Xem resolved path, symlink, ownership và file effects?
-- [ ] Prompt injection: Tách model request với backend-authorized actions?
-- [ ] Có đánh giá tenant/data scope và privileges lúc sự cố, không chỉ hiện tại?
-- [ ] Đã so cross-source logs để tránh log forgery và missing events?
-- [ ] Claim nào là observed, inference, hypothesis hoặc unknown?
-- [ ] Confidence và limitations có ghi đầy đủ?
-- [ ] Có source artifact reference cho mỗi kết luận quan trọng?
+- [ ] Separated **attempt → source reached → sink reached → operation executed → side effect committed**?
+- [ ] SQL: separated raw statement text from bound parameter values?
+- [ ] NoSQL: examined operator/query structures and schema controls?
+- [ ] OS command: examined executables, shell/argv, option, and file semantics?
+- [ ] Template: examined template source/data boundaries and engine capabilities?
+- [ ] HTML/DOM: examined exact context and real parser behavior?
+- [ ] LDAP/XPath: examined filter/DN/expression grammars and parser outcomes?
+- [ ] SSRF: examined DNS, redirects, egress, and destination connection outcomes?
+- [ ] Path traversal: examined resolved paths, symlinks, ownership, and file effects?
+- [ ] Prompt injection: separated model requests from backend-authorized actions?
+- [ ] Evaluated tenant/data scope and privileges at incident time, not just currently?
+- [ ] Cross-checked multi-source logs to prevent log forgery and missed events?
+- [ ] Claims labeled as observed, inference, hypothesis, or unknown?
+- [ ] Confidence and limitations fully documented?
+- [ ] Source artifact references attached to every key conclusion?
 
-### Containment, kết thúc và hậu kiểm
+### Containment, Closure, and Post-Incident Review
 
-- [ ] Mọi thay đổi WAF, IAM, token, deployment, firewall, data được ghi ai/khi nào/vì sao?
-- [ ] Đã ghi containment ảnh hưởng evidence thế nào (restart, log loss, state change)?
-- [ ] Có test remediation trong lab với synthetic data trước khi rộng rãi áp dụng?
-- [ ] Không tự replay payload trong production hoặc outside authorized scope?
-- [ ] Có regression test cho sink/authorization và side effects?
-- [ ] Đã xác minh restore/rollback có không gây mất chứng cứ không?
-- [ ] Artifact inventory và custody logs được bàn giao cho đúng người?
-- [ ] Báo cáo phân biệt được dữ liệu gốc và dữ liệu đã qua redaction?
-- [ ] Có timeline và gaps có thể audit lại?
-- [ ] Đã cập nhật logging/retention/runbooks sau bài học?
-- [ ] Có kế hoạch disposition khi hết retention/legal hold?
+- [ ] Every WAF, IAM, token, deployment, firewall, and data change logged with who/when/why?
+- [ ] Documented how containment affected evidence (restarts, log loss, state changes)?
+- [ ] Remediation tested in lab with synthetic data prior to broad rollout?
+- [ ] No payload replay on production or outside authorized scope?
+- [ ] Regression tests cover sinks/authorization and side effects?
+- [ ] Verified restores/rollbacks will not destroy evidence?
+- [ ] Artifact inventories and custody logs handed off to the right owners?
+- [ ] Reports distinguish original data from redacted data?
+- [ ] Timeline and gaps are auditable?
+- [ ] Logging/retention/runbooks updated from lessons learned?
+- [ ] Disposition plan exists once retention/legal holds expire?
 
-## 80. Những hiểu lầm phổ biến
+## 80. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Giữ file log là đủ.” | Cần nguồn, thời gian, integrity, quyền và chain of custody |
-| “Hash file chứng minh nó là log thật.” | Hash kiểm bytes, không chứng minh authenticity trước lúc hash |
-| “Mọi bản sao giống nhau về JSON nghĩa cùng raw evidence.” | Serialization/newlines/order có thể đổi bytes |
-| “Thu toàn bộ hệ thống luôn tốt nhất.” | Có thể vi phạm privacy, tăng attack surface và overhead |
-| “Snapshot cloud nào cũng application-consistent.” | Semantics khác nhau theo service và cấu hình |
-| “WAF block alert nghĩa attack đã thành công.” | Có thể đã bị chặn trước app |
-| “HTTP 500 nghĩa DB transaction rollback.” | Side effect có thể đã commit trước lỗi response |
-| “Không có event trong log nghĩa không xảy ra.” | Có thể do sampling/rotation/agent outage |
-| “Client IP từ header luôn đáng tin.” | Phải dựa trusted proxy chain |
-| “Container restart không mất gì vì có cloud logging.” | Ephemeral state/previous logs có thể mất |
-| “Mở file HTML/log/CSV không có rủi ro.” | Artifact có thể có active content/second-order injection |
-| “Sau khi redaction xong có thể xóa original ngay.” | Phụ thuộc custody, retention/legal hold và policy |
-| “Đã có screenshot là chứng minh XSS execution.” | Cần DOM/network/script effect evidence |
-| “DB record có dữ liệu thì đã có injection.” | Storage data không tự là interpreter execution |
-| “IAST trace có sink là đủ khẳng định exploit.” | Cần control context, reachability và effect |
-| “Đã thu prompt thì biết tool đã làm gì.” | Cần backend/executor outcome logs |
-| “LLM nói ‘đã gửi’ nghĩa email thật đã gửi.” | Kiểm execution/receipt authoritative |
-| “Network bytes = exfiltration chắc chắn.” | Cần destination/content/receipt scope |
-| “Analyst có quyền admin thì xem mọi data cũng được.” | Collection scope, privacy và purpose limitation vẫn áp dụng |
-| “Dọn log để bảo vệ PII trước rồi ghi hash sau.” | Ghi original theo policy, tạo derived redacted copy |
-| “Để tránh mất chứng cứ phải trì hoãn containment.” | An toàn hiện tại có thể cần ưu tiên; ghi trade-off |
-| “Reproduction lab là original incident evidence.” | Đó là derived verification |
-| “Sau hotfix, source hiện tại chứng minh code cũ.” | Phải giữ build/image/config revision lúc incident |
-| “Bản export càng nhiều trường càng có giá trị.” | Thu đúng field theo scope và kiểm data classification |
-| “Một custody spreadsheet không cần bảo vệ.” | Ledger cũng phải có integrity/access audit |
-| “Bản báo cáo narrative đủ, không cần references.” | Mỗi claim cần artifact và limitation |
-| “Evidence đã immutable thì không cần backup.” | Vẫn cần availability/recovery và permissions |
-| “Legal hold nghĩa giữ tất cả mãi mãi.” | Scope/duration do policy/legal process quyết định |
+| "Keeping the log file is enough." | Need source, timing, integrity, permissions, and chain of custody |
+| "A file hash proves it's a real log." | Hashes check bytes, not pre-hash authenticity |
+| "JSON-identical copies mean identical raw evidence." | Serialization/newlines/ordering can alter bytes |
+| "Collecting the entire system is always best." | Can violate privacy, widen attack surface, and add overhead |
+| "All cloud snapshots are application-consistent." | Semantics vary by service and configuration |
+| "A WAF block alert means the attack succeeded." | It may have been blocked before reaching the app |
+| "HTTP 500 means the DB transaction rolled back." | Side effects may commit before the response error |
+| "No event in logs means it didn't happen." | Could reflect sampling/rotation/agent outage |
+| "Client IP from headers is always trustworthy." | Must rely on trusted proxy chains |
+| "Container restarts lose nothing thanks to cloud logging." | Ephemeral states/previous logs can still be lost |
+| "Opening HTML/log/CSV files carries no risk." | Artifacts may contain active content/second-order injection |
+| "Once redaction is done, originals can be deleted immediately." | Depends on custody, retention/legal hold, and policy |
+| "Having a screenshot proves XSS execution." | Need DOM/network/script effect evidence |
+| "DB record holds payload data so injection occurred." | Stored data does not itself prove interpreter execution |
+| "IAST trace hitting a sink proves exploitation." | Need control context, reachability, and effects |
+| "Capturing the prompt tells us what tools did." | Need backend/executor outcome logs |
+| "LLM says 'sent' means the email truly went out." | Check authoritative execution/receipts |
+| "Outbound network bytes = certain exfiltration." | Need destination/content/receipt scope |
+| "Admin analysts can inspect any data." | Collection scope, privacy, and purpose limitation still apply |
+| "Scrub logs for PII first, hash later." | Capture originals per policy; derive redacted copies |
+| "Delay containment to avoid losing evidence." | Immediate safety may take priority; log the tradeoff |
+| "Lab reproduction is original incident evidence." | It is derived verification |
+| "Post-hotfix source proves old code." | Must retain build/image/config revisions from incident time |
+| "More exported fields always means better evidence." | Collect exact scoped fields and check classification |
+| "A custody spreadsheet needs no protection." | Ledgers also need integrity/access audits |
+| "A narrative report suffices without references." | Every claim needs artifacts and limitations |
+| "Immutable evidence needs no backups." | Availability/recovery and permissions are still required |
+| "Legal hold means keep everything forever." | Scope/duration depend on policy/legal processes |
 
-## 81. Từ điển thuật ngữ
+## 81. Glossary
 
-| Thuật ngữ | Giải thích |
+| Term | Explanation |
 | --- | --- |
-| **Evidence** | Thông tin/vật chứng dùng để kiểm chứng sự kiện |
-| **Preservation** | Bảo toàn integrity, provenance và khả năng truy nguyên |
-| **Acquisition** | Thu/copy/snapshot chứng cứ có kiểm soát |
-| **Chain of custody** | Nhật ký liên tục ai quản lý/chuyển/xử lý artifact |
-| **Artifact** | File/log/snapshot/record/trace được lưu như chứng cứ |
-| **Original** | Dữ liệu gốc ở source hoặc bản preserved ban đầu |
-| **Working copy** | Bản để phân tích, giữ original không đổi |
-| **Derived evidence** | Dữ liệu đã convert/normalize/redact từ original |
-| **Hash/digest** | Giá trị kiểm tra tính toàn vẹn byte-level |
-| **SHA-256** | Thuật toán băm cryptographic thường dùng cho integrity |
-| **WORM** | Write once, read many, lưu giữ khó thay/xóa trong retention |
-| **Immutable/versioned store** | Kho hạn chế overwrite/xóa và/hoặc lưu version |
-| **Volatile evidence** | Dữ liệu dễ mất khi process/connection/pod kết thúc |
-| **Order of volatility** | Ưu tiên nguồn có nguy cơ mất nhanh |
-| **Timestamp/clock skew** | Thời gian ghi và độ lệch giữa nguồn clock |
-| **Provenance** | Nguồn gốc và lịch sử biến đổi của dữ liệu |
-| **Redaction** | Loại/che nội dung nhạy cảm trong bản chia sẻ |
-| **Classification** | Nhãn độ nhạy và quy tắc truy cập/retention |
-| **Legal hold** | Yêu cầu giữ chứng cứ theo quy trình pháp lý/phê duyệt |
-| **Retention/disposition** | Thời hạn giữ và xử lý kết thúc vòng đời |
-| **WAF** | Web Application Firewall, theo dõi/chặn một số mẫu web attack |
-| **IAST** | Kiểm thử bảo mật có instrumentation và data-flow evidence ở runtime |
-| **Sink** | Điểm dữ liệu có thể bị diễn giải theo grammar/quyền nhạy cảm |
-| **Taint** | Tính chất dữ liệu có nguồn không tin cậy |
-| **Correlated event** | Sự kiện được liên kết bằng ID/timeline có kiểm chứng |
-| **False positive** | Tín hiệu cảnh báo không đại diện lỗi thực trong context |
-| **Log forging** | Tạo nội dung khiến text log trông như record khác |
-| **Exfiltration** | Chuyển dữ liệu ngoài phạm vi được phép |
-| **Committed side effect** | Tác động đã được hệ thống có thẩm quyền xác nhận |
+| **Evidence** | Information/artifacts used to verify events |
+| **Preservation** | Protecting integrity, provenance, and traceability |
+| **Acquisition** | Controlled collection/copying/snapshotting of evidence |
+| **Chain of custody** | Continuous ledger of who managed/transferred/handled artifacts |
+| **Artifact** | File/log/snapshot/record/trace preserved as evidence |
+| **Original** | Raw data at source or initial preserved copy |
+| **Working copy** | Copy for analysis, leaving the original untouched |
+| **Derived evidence** | Data converted/normalized/redacted from originals |
+| **Hash/digest** | Value checking byte-level integrity |
+| **SHA-256** | Cryptographic hash algorithm commonly used for integrity |
+| **WORM** | Write once, read many; retention storage resisting alteration/deletion |
+| **Immutable/versioned store** | Storage restricting overwrites/deletions and/or keeping versions |
+| **Volatile evidence** | Data easily lost when processes/connections/pods end |
+| **Order of volatility** | Prioritizing sources most at risk of rapid loss |
+| **Timestamp/clock skew** | Recorded times and drift between clock sources |
+| **Provenance** | Origin and transformation history of data |
+| **Redaction** | Removing/masking sensitive content in shared copies |
+| **Classification** | Sensitivity label governing access/retention rules |
+| **Legal hold** | Requirement to preserve evidence under legal/approved processes |
+| **Retention/disposition** | Retention period and end-of-lifecycle handling |
+| **WAF** | Web Application Firewall, monitoring/blocking certain web attack patterns |
+| **IAST** | Security testing with runtime instrumentation and data-flow evidence |
+| **Sink** | Point where data may be interpreted under sensitive grammar/privileges |
+| **Taint** | Property of data originating from untrusted sources |
+| **Correlated event** | Events linked via verified IDs/timelines |
+| **False positive** | Alert signal not representing an actual flaw in context |
+| **Log forging** | Crafting content making text logs appear like forged records |
+| **Exfiltration** | Moving data outside authorized boundaries |
+| **Committed side effect** | Effect confirmed by an authoritative system |
 | **DFIR** | Digital Forensics and Incident Response |
-| **Containment** | Hành động giới hạn rủi ro/sự cố đang diễn ra |
-| **Confidence statement** | Mức chắc chắn của kết luận và giới hạn quan sát |
-| **Evidence manifest** | Danh mục artifacts, nguồn, hash và metadata |
-| **Custodian** | Người/nhóm chịu trách nhiệm bảo quản chứng cứ |
+| **Containment** | Actions limiting ongoing risk/incidents |
+| **Confidence statement** | Certainty level of conclusions and observation limits |
+| **Evidence manifest** | Catalog of artifacts, sources, hashes, and metadata |
+| **Custodian** | Person/team accountable for safeguarding evidence |
 
-## 82. Ghi nhớ
+## 82. Key Takeaways
 
-**Preserve evidence** là một năng lực cốt lõi trong ứng phó sự cố injection: giữ cho bằng chứng về **source, dữ liệu, interpreter sink, quyền và tác động thực** được bảo toàn, có thể kiểm chứng và có trách nhiệm.
+**Preserve evidence** is a core capability in injection incident response: keeping proof of **sources, data, interpreter sinks, privileges, and real impacts** intact, verifiable, and accountable.
 
-Mười nguyên tắc quan trọng:
+Ten essential principles:
 
-1. **Ưu tiên an toàn hiện tại:** Preserve khi có thể, nhưng không trì hoãn containment cấp bách; ghi lại trade-offs.
-2. **Thu đúng phạm vi:** Chọn sources/time window/tenants theo giả thuyết và quyền, không sao chép mọi thứ.
-3. **Giữ dữ liệu dễ mất trước:** Process, queue, pod, ephemeral logs và short-retention audit có thể biến mất nhanh.
-4. **Giữ original và provenance:** Metadata, build/config version, time, clock skew và collection method là một phần của evidence.
-5. **Kiểm toàn vẹn có giới hạn:** Hash, immutable storage và custody logs hỗ trợ; một hash đơn lẻ không chứng minh authenticity.
-6. **Không làm thay đổi chứng cứ vô tình:** Working copies, safe viewers, ghi transforms và không chạy lại payload production.
-7. **Bảo vệ secrets/PII:** Raw artifacts hạn quyền, redaction/derived reports rõ, retention/legal hold theo chính sách.
-8. **Liên kết nhiều nguồn:** WAF→app→DB/process/browser/tool, không kết luận từ một alert hoặc một dòng log.
-9. **Phân biệt attempt và effect:** Request observed, sink reached, operation executed và side effect committed là các mức khác nhau.
-10. **Bàn giao có kiểm toán:** Mọi artifact và claim có ID, owner, chain of custody, hash/manifest, known gaps và next actions.
+1. **Prioritize immediate safety:** Preserve when possible, but never delay urgent containment; document tradeoffs.
+2. **Collect strictly in scope:** Pick sources/time windows/tenants per hypotheses and authority; never copy everything.
+3. **Capture volatile data first:** Processes, queues, pods, ephemeral logs, and short-retention audits vanish rapidly.
+4. **Preserve originals and provenance:** Metadata, build/config versions, timestamps, clock skew, and collection methods are part of evidence.
+5. **Verify integrity with clear limits:** Hashes, immutable storage, and custody logs help; a single hash does not prove authenticity.
+6. **Avoid accidental evidence alteration:** Use working copies, safe viewers, documented transforms, and zero production payload replays.
+7. **Protect secrets/PII:** Keep raw artifacts access-restricted, separate redacted/derived reports, and follow retention/legal holds.
+8. **Correlate multiple sources:** Follow WAF→app→DB/process/browser/tool; never conclude from one alert or one log line.
+9. **Separate attempts from effects:** Request observed, sink reached, operation executed, and side effect committed are distinct levels.
+10. **Hand off auditably:** Every artifact and claim carries an ID, owner, chain of custody, hash/manifest, known gaps, and next actions.
 
-**Bất biến quan trọng nhất:** **Chứng cứ chỉ có giá trị khi người điều tra có thể chứng minh nó đến từ đâu, đã được xử lý như thế nào và giới hạn kết luận là gì. Khi nghi ngờ SQL/NoSQL, OS command, LDAP/XPath, template, XSS hoặc prompt injection, phải giữ an toàn cả dữ liệu bị tác động, interpreter/tool outcomes và quyền thực thi—không để chính quá trình điều tra làm mất, làm đổi, phát tán hoặc vô tình thực thi nội dung chưa tin cậy.**
-
-
-
-
-
-
-
-
-
-
+**Most critical invariant:** **Evidence is only valuable when investigators can prove where it came from, how it was handled, and what the boundaries of the conclusion are. Whenever SQL/NoSQL, OS command, LDAP/XPath, template, XSS, or prompt injection is suspected, safeguard impacted data, interpreter/tool outcomes, and execution privileges—never letting the investigation itself lose, alter, spread, or inadvertently execute untrusted content.**

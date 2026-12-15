@@ -1,166 +1,166 @@
-# Kiểm tra privacy trên các nền tảng
+# Cross-Platform Privacy Testing
 
-> **Chương:** Ứng dụng di động và thiết bị  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Mobile Applications and Devices  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, data minimization, transparent notice, and data subject rights to Privacy by Design, sharing management, retention, deletion, and privacy impact assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xây dựng quy trình **kiểm tra quyền riêng tư liên nền tảng** cho ứng dụng Android, iOS/iPadOS và các biến thể như ứng dụng lai, WebView hoặc thiết bị có cảm biến.
-2. Đối chiếu dữ liệu thực sự được ứng dụng/SDK truy cập và gửi đi với mục đích, thông báo, lựa chọn người dùng, quyền hệ điều hành và thông tin khai báo trên cửa hàng ứng dụng.
-3. Thiết kế **ma trận kiểm thử theo trạng thái quyền**, bao gồm lần mở đầu tiên, cho phép, từ chối, cấp quyền giới hạn, thu hồi quyền, chạy nền, đăng xuất và gỡ cài đặt.
-4. Phát hiện dữ liệu cá nhân rò rỉ qua network, crash log, analytics, backup, clipboard, notification, deep link và thư viện bên thứ ba.
-5. Ghi nhận bằng chứng, phân loại phát hiện, phối hợp sửa lỗi và nghiệm thu theo Privacy by Design trong toàn bộ vòng đời dữ liệu.
+1. Build a **cross-platform privacy verification workflow** for Android, iOS/iPadOS, and variants such as hybrid apps, WebViews, or sensor-equipped devices.
+2. Reconcile data actually accessed and transmitted by apps/SDKs against stated purposes, notices, user choices, OS permissions, and app store disclosures.
+3. Design a **permission-state test matrix** covering first launch, grant, denial, limited permission, revocation, background execution, logout, and uninstall.
+4. Detect personal data leaks across networks, crash logs, analytics, backups, clipboards, notifications, deep links, and third-party libraries.
+5. Document evidence, classify findings, coordinate fixes, and sign off on Privacy by Design across the entire data lifecycle.
 
-## 1. “Kiểm tra privacy trên các nền tảng” nghĩa là gì?
+## 1. What Does "Cross-Platform Privacy Testing" Mean?
 
-Ứng dụng di động thường được phát hành trên **iOS/iPadOS** và **Android**, nhưng cùng một tính năng có thể có hành vi thu thập dữ liệu khác nhau giữa các hệ điều hành, bản OS, SDK, nhà sản xuất, trạng thái đăng nhập và cơ chế cấp quyền. Một kiểm thử “đã hiện hộp thoại xin quyền” không chứng minh rằng ứng dụng đang bảo vệ quyền riêng tư.
+Mobile apps commonly ship on both **iOS/iPadOS** and **Android**, yet the same feature may collect data differently across OSes, OS versions, SDKs, manufacturers, login states, and permission models. Passing a test that "the permission prompt appeared" does not prove the app protects privacy.
 
-Ví dụ: ứng dụng tìm điểm nhận hàng muốn sử dụng vị trí. Trên một thiết bị, người dùng chỉ cấp vị trí gần đúng; trên thiết bị khác, họ chọn “chỉ khi dùng ứng dụng”; trên thiết bị thứ ba, họ từ chối. Nếu SDK bản đồ vẫn truyền vị trí chính xác hoặc định danh thiết bị cho đối tác khi người dùng chọn giới hạn, thì tính năng chưa đạt yêu cầu privacy dù ứng dụng có màn hình giới thiệu quyền truy cập.
+For example, a store-locator app wants location access. On one device, the user grants only approximate location; on another, "while using the app"; on a third, they deny. If a map SDK still sends precise coordinates or device identifiers to a partner when the user chose limited access, the feature fails privacy requirements despite having a permission explainer screen.
 
-Kiểm tra privacy là hoạt động **xác minh hành vi xử lý dữ liệu thực tế** trên từng nền tảng, so sánh với:
+Privacy testing is **verifying actual data processing behavior** on each platform and comparing it against:
 
-- **Mục đích nghiệp vụ:** thu thập thông tin gì để thực hiện chức năng nào?
-- **Dữ liệu tối thiểu:** có cách thực hiện bằng dữ liệu ít chi tiết hơn hoặc xử lý ngay trên thiết bị không?
-- **Minh bạch và lựa chọn:** nội dung giải thích, quyền OS, cơ sở xử lý, đồng ý hoặc lựa chọn khác được áp dụng thế nào?
-- **Luồng dữ liệu:** dữ liệu nằm trong bộ nhớ, lưu trên máy, đi tới backend hay nhà cung cấp nào?
-- **Quyền của chủ thể dữ liệu:** xem, sửa, xuất, xóa, rút lại hoặc giới hạn xử lý được thực hiện ra sao?
-- **Vòng đời:** dữ liệu tồn tại bao lâu trong cache, backup, thiết bị cũ, hàng đợi, log và bên nhận?
+- **Business purpose:** what info is collected to deliver which feature?
+- **Minimum data:** can the task work with coarser data or on-device processing?
+- **Transparency and choice:** how are explanations, OS permissions, processing bases, consent, or other choices applied?
+- **Data flow:** where does data sit in memory, local storage, backends, or vendors?
+- **Data subject rights:** how are access, rectification, export, deletion, withdrawal, or restriction executed?
+- **Lifecycle:** how long does data persist in caches, backups, old devices, queues, logs, and recipients?
 
-**Quyền hệ điều hành (OS permission) chỉ là một lớp kiểm soát kỹ thuật.** Người dùng cấp quyền truy cập camera hay vị trí không mặc nhiên cho phép ứng dụng sử dụng dữ liệu ấy cho phân tích hành vi, quảng cáo hoặc chia sẻ mục đích khác. Việc xác định cơ sở xử lý phù hợp còn phụ thuộc bối cảnh và pháp luật áp dụng.
+**OS permissions are only one technical control layer.** A user granting camera or location access does not automatically permit using that data for behavioral analytics, advertising, or secondary sharing. Identifying an appropriate processing basis depends on context and applicable law.
 
-## 2. Lập bản đồ dữ liệu trước khi mở máy kiểm thử
+## 2. Map Data Flows Before Opening Test Devices
 
-Một danh mục quyền và dữ liệu có ích hơn danh sách “màn hình nào hiện popup”:
+An inventory of permissions and data is more useful than a list of "which screens show popups":
 
-| Dữ liệu hoặc nguồn | Ví dụ mục đích có thể hợp lệ | Nguồn và bên nhận cần xem xét | Rủi ro phổ biến |
+| Data or Source | Example Valid Purpose | Sources and Recipients to Inspect | Common Risks |
 | --- | --- | --- | --- |
-| Vị trí | Gợi ý điểm nhận hàng gần nhất | GPS/network location, bản đồ, backend, analytics | Gửi tọa độ chính xác khi chỉ cần vùng gần đúng; theo dõi nền |
-| Ảnh và video | Chọn ảnh hồ sơ hoặc đính kèm hóa đơn | Camera, thư viện ảnh, SDK xử lý ảnh, cloud storage | Quét toàn thư viện khi chỉ cần một tệp; lộ metadata EXIF |
-| Microphone | Gửi tin nhắn thoại | API ghi âm, bộ nhớ, dịch vụ nhận dạng giọng nói | Thu âm ngoài thời điểm người dùng mong đợi; chuyển âm thanh sang đối tác |
-| Contacts | Mời người quen bằng lựa chọn riêng | Danh bạ hệ thống, backend mời, dịch vụ nhắn tin | Đồng bộ toàn bộ danh bạ khi chỉ cần chọn một liên hệ |
-| Camera | Quét mã QR hoặc tài liệu | Camera, OCR, analytics/crash SDK | Ghi lại khuôn mặt, giấy tờ, ảnh chụp hoặc frame ngoài mục đích |
-| Thiết bị và advertising ID | Chống gian lận, đánh giá chất lượng, quảng cáo | SDK ứng dụng, nền tảng quảng cáo, dịch vụ phân tích | Theo dõi ổn định qua phiên/app hoặc thu định danh dù đã từ chối |
-| Push token và thông báo | Gửi trạng thái đơn hàng | Push provider, backend, lock screen | Token bị gắn với sai tài khoản; hiện nội dung nhạy cảm khi màn hình khóa |
-| Dữ liệu sức khỏe/cảm biến | Theo dõi hoạt động thể chất | Sensor, health platform, SDK liên kết | Thu thông tin nhạy cảm quá mức; chia sẻ chéo mục đích |
-| Tệp cục bộ, cache, log | Đảm bảo tốc độ/khôi phục lỗi | Keychain/Keystore, database, filesystem, backup | Bản rõ ở log, thumbnail, cache và backup ngoài ý muốn |
+| Location | Suggest nearest pickup points | GPS/network location, maps, backend, analytics | Sending precise coords when rough region suffices; background tracking |
+| Photos and video | Select profile photo or attach receipt | Camera, photo library, image SDKs, cloud storage | Scanning full library when one file suffices; leaking EXIF metadata |
+| Microphone | Send voice message | Recording APIs, storage, speech-recognition vendors | Recording outside user expectations; transferring audio to partners |
+| Contacts | Invite acquaintances via user pick | System contacts, invite backend, messaging service | Syncing full address book when selecting one contact suffices |
+| Camera | Scan QR codes or documents | Camera, OCR, analytics/crash SDKs | Capturing faces, IDs, photos, or frames beyond purpose |
+| Device and advertising IDs | Fraud prevention, quality metrics, ads | App SDKs, ad platforms, analytics services | Persistent tracking across sessions/apps or collecting IDs despite opt-out |
+| Push tokens and notifications | Deliver order status | Push provider, backend, lock screen | Token bound to wrong account; sensitive content shown on lock screen |
+| Health / sensor data | Track physical activity | Sensors, health platforms, linked SDKs | Over-collecting sensitive info; cross-purpose sharing |
+| Local files, caches, logs | Performance / crash recovery | Keychain/Keystore, databases, filesystem, backups | Plaintext in logs, thumbnails, caches, and unintended backups |
 
-**Cần kiểm tra cả định danh gián tiếp:** user ID, installation ID, push token, cookie, IP, advertising ID, model thiết bị, thời điểm sử dụng và tổ hợp tín hiệu có thể tạo dấu vân tay thiết bị. Một ID đã băm hoặc token hóa vẫn có thể là dữ liệu cá nhân nếu dùng để liên kết với một người.
+**Indirect identifiers must also be checked:** user IDs, installation IDs, push tokens, cookies, IPs, advertising IDs, device models, usage timestamps, and signal combinations that create device fingerprints. A hashed or tokenized ID can still be personal data if used to link to an individual.
 
-### 2.1. Lập sơ đồ luồng dữ liệu
+### 2.1. Draw Data Flow Diagrams
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> OS["Quyền OS<br/>và lựa chọn ứng dụng"]
-    OS --> APP["Ứng dụng Android/iOS"]
-    APP --> LOCAL[("Lưu trên thiết bị<br/>cache / DB / secure storage")]
+    U["User"] --> OS["OS Permissions<br/>and App Choices"]
+    OS --> APP["Android / iOS App"]
+    APP --> LOCAL[("On-Device Storage<br/>cache / DB / secure storage")]
     APP -->|"HTTPS / API"| BACK["Backend"]
-    APP -->|"SDK / event / request"| VENDOR["Analytics / crash / bản đồ / push"]
-    BACK --> STORE[("DB / log / backup")]
-    BACK --> PARTNER["Đối tác xử lý"]
-    VENDOR --> VSTORE[("Kho và bên phụ<br/>của nhà cung cấp")]
+    APP -->|"SDK / event / request"| VENDOR["Analytics / crash / maps / push"]
+    BACK --> STORE[("DB / logs / backups")]
+    BACK --> PARTNER["Processing Partners"]
+    VENDOR --> VSTORE[("Vendor Stores and<br/>Sub-processors")]
 ~~~
 
-Sơ đồ này cần được lập riêng cho mỗi luồng quan trọng (vị trí, ảnh, xác thực, analytics, hỗ trợ khách hàng...). Với mỗi mũi tên, ghi rõ **trường dữ liệu, mục đích, hệ thống nhận, thời điểm gửi, căn cứ xử lý, nơi lưu, thời hạn, quyền truy cập và cách xóa**. Khi nền tảng dùng SDK khác nhau, sơ đồ phải phản ánh sự khác biệt ấy.
+Create this diagram separately for each critical flow (location, photos, auth, analytics, customer support...). For every arrow, document **data fields, purpose, receiving system, transmission trigger, processing basis, storage location, retention, access rights, and deletion method**. Where platforms use different SDKs, reflect those differences.
 
-## 3. Những điểm kiểm tra riêng trên iOS/iPadOS và Android
+## 3. Platform-Specific Checkpoints on iOS/iPadOS and Android
 
-Hệ điều hành thay đổi API và cơ chế cấp quyền theo từng phiên bản. Danh sách sau nêu **nhóm kiểm soát cần xác minh**, không thay thế việc đối chiếu tài liệu nền tảng tương ứng với phiên bản sản phẩm đang hỗ trợ.
+Operating systems evolve APIs and permission models across versions. The table below outlines **control areas to verify**, not a replacement for official platform docs matching supported product versions.
 
-| Chủ đề | iOS / iPadOS | Android | Câu hỏi nghiệm thu chung |
+| Topic | iOS / iPadOS | Android | Common Acceptance Questions |
 | --- | --- | --- | --- |
-| Khai báo mục đích quyền | Các chuỗi giải thích quyền trong `Info.plist` (ví dụ quyền camera, vị trí) | Khai báo permission trong `AndroidManifest.xml`; xin quyền runtime với quyền thuộc nhóm yêu cầu | Nội dung giải thích có đúng mục đích, rõ ràng và nhất quán với hành vi thật không? |
-| Vị trí | Quyền khi dùng app, cấp theo tình huống, mức chính xác giảm và hành vi chạy nền theo cấu hình | Quyền vị trí gần đúng/chính xác, khi dùng app, quyền nền theo phiên bản/chính sách | Từ chối hoặc chỉ cấp gần đúng có thực sự ngăn thu/gửi tọa độ chi tiết không? |
-| Ảnh/thư viện | Các giao diện chọn ảnh do hệ thống cung cấp và quyền thư viện giới hạn | Photo Picker hoặc cơ chế chọn nội dung; quyền media phụ thuộc phiên bản Android | Có thể chọn đúng một ảnh mà không cấp quyền toàn bộ thư viện không? |
-| Camera và microphone | Xin quyền và tín hiệu hệ thống khi cảm biến đang dùng | Xin quyền và các chỉ báo/hạn chế quyền theo nền tảng | Thiết bị có ngừng thu ngay sau khi kết thúc thao tác hay thu hồi quyền không? |
-| Theo dõi quảng cáo | App Tracking Transparency (ATT) trong các trường hợp theo dõi thuộc định nghĩa và yêu cầu của Apple | Advertising ID, lựa chọn quảng cáo và chính sách nền tảng theo bản OS/dịch vụ | Từ chối tracking có ngăn hoạt động liên kết nhận diện thuộc phạm vi tương ứng không? |
-| Khai báo với store | App Privacy Details và những yêu cầu liên quan Privacy Manifest / required-reason API tùy trường hợp | Data safety trên Google Play, permission declaration và chính sách sử dụng SDK | Khai báo có khớp **tất cả dữ liệu thực sự thu/chia sẻ**, gồm SDK không? |
-| Lưu bí mật trên thiết bị | Keychain, Data Protection và biện pháp bảo vệ phù hợp | Android Keystore, cơ chế lưu trữ bảo vệ dữ liệu và chính sách backup | Token/khóa có bị giữ ở tệp bản rõ, log hoặc bản sao lưu không? |
-| Quyền và hạn chế nền | Trạng thái app, giới hạn chạy nền, lifecycle và cấu hình vị trí nền | Foreground service, quyền nền, quyền thông báo và các hạn chế theo phiên bản | Có hoạt động thu thập ngoài ý định khi app không hiển thị không? |
-| WebView và liên kết ngoài | WKWebView, Universal Links và cơ chế bridge khi có | WebView, App Links và JavaScript interface khi có | Web/cookie/bridge có gửi PII đến miền ngoài hoặc mở liên kết không kiểm soát không? |
+| Permission purpose declarations | Usage description strings in `Info.plist` (e.g., camera, location) | Manifest declarations in `AndroidManifest.xml`; runtime requests for applicable groups | Are explanations accurate, clear, and consistent with real behavior? |
+| Location | While-in-use, one-time, reduced accuracy, and background behavior per config | Approximate/precise, while-in-use, background location per OS version/policy | Does denying or granting approximate truly stop precise coord collection/sending? |
+| Photos / Library | System photo picker UIs and limited library access | Photo Picker or content selection mechanisms; media permissions by Android version | Can a single photo be chosen without granting full library read access? |
+| Camera and microphone | Permission prompts and system active-sensor indicators | Permission prompts and platform sensor indicators/restrictions | Does capture stop immediately on task completion or permission revocation? |
+| Ad tracking | App Tracking Transparency (ATT) for tracking under Apple's definition/rules | Advertising ID, ad preferences, and platform policies by OS/service version | Does declining tracking stop corresponding cross-context identity linking? |
+| Store disclosures | App Privacy Details and Privacy Manifest / required-reason API compliance as applicable | Google Play Data safety, permission declarations, and SDK policies | Do disclosures match **all data actually collected/shared**, including SDKs? |
+| On-device secret storage | Keychain, Data Protection, and appropriate safeguards | Android Keystore, protected storage, and backup policies | Are tokens/keys kept out of plaintext files, logs, or backups? |
+| Background permissions & limits | App states, background limits, lifecycle, and background location configs | Foreground services, background permissions, notification permissions, version rules | Is there unintended collection when the app is not visible? |
+| WebView and external links | WKWebView, Universal Links, and bridges if present | WebView, App Links, and JavaScript interfaces if present | Can web/cookies/bridges send PII to external domains or open unvalidated links? |
 
-### 3.1. Các khác biệt không nên quy về một nhãn “đã cấp quyền”
+### 3.1. Differences That Must Not Collapse Into One "Granted" Label
 
-**Vị trí:** trạng thái “được cấp” có thể chỉ áp dụng khi app đang sử dụng hoặc có độ chính xác hạn chế. Test cần đo cả giá trị thực tế được đọc và dữ liệu gửi đi. Nếu yêu cầu chỉ là đề xuất cửa hàng gần khu vực, hãy ưu tiên vùng gần đúng hoặc để người dùng nhập địa điểm thủ công.
+**Location:** "granted" may apply only while in use or at reduced accuracy. Tests must measure both values read locally and data transmitted. If only nearby regional stores are needed, prioritize approximate areas or manual entry.
 
-**Ảnh:** người dùng có thể muốn chọn một ảnh hóa đơn thay vì cho ứng dụng đọc toàn bộ thư viện. Giao diện picker của hệ thống thường giúp hạn chế phạm vi cấp quyền, nhưng ứng dụng vẫn phải quản lý dữ liệu ảnh sau khi được chọn và không được âm thầm tải lên trước khi người dùng hoàn tất thao tác.
+**Photos:** users may want to pick one invoice photo rather than exposing their whole library. System pickers help restrict access scope, yet the app must still manage the chosen photo responsibly and never silently upload before user confirmation.
 
-**Tracking:** ATT là cơ chế của Apple cho hoạt động theo dõi thuộc phạm vi chính sách tương ứng; nó **không phải** phép đồng ý chung cho mọi xử lý dữ liệu cá nhân. Tương tự, trạng thái advertising ID của Android không thay thế việc đánh giá mục đích, cơ sở xử lý và lựa chọn phù hợp với pháp luật.
+**Tracking:** ATT is Apple's mechanism for tracking within its policy scope; it is **not** blanket consent for all personal data processing. Likewise, Android's advertising ID state does not replace legal assessment of purpose, processing basis, and user choice.
 
-**Khai báo cửa hàng:** App Privacy Details, Privacy Manifest và Google Play Data safety liên quan đến những nghĩa vụ và phạm vi khác nhau. Không nên coi việc nộp khai báo lên cửa hàng là bằng chứng rằng SDK đã ngừng thu dữ liệu; phải xác minh bằng thực nghiệm.
+**Store disclosures:** App Privacy Details, Privacy Manifests, and Google Play Data safety relate to distinct obligations and scopes. Submitting store forms never proves an SDK stopped collecting data; verify empirically.
 
-## 4. Ma trận kiểm thử quyền và lựa chọn
+## 4. Permission and Choice Test Matrix
 
-Mỗi dữ liệu nhạy cảm cần kiểm tra **trạng thái trước, trong và sau khi cấp quyền**, và cả khi người dùng thay đổi quyết định trong phần cài đặt của hệ điều hành.
+Every sensitive data type must be tested **before, during, and after permission grants**, and when users change choices in OS settings.
 
-| Trạng thái/tình huống | Hành vi mong đợi |
+| State / Scenario | Expected Behavior |
 | --- | --- |
-| Cài mới, chưa có lựa chọn | Không truy cập tài nguyên hoặc khởi tạo luồng tracking vượt mục đích/cơ sở xử lý đã được cho phép |
-| Người dùng chưa dùng tính năng | Không xin quyền không liên quan ngay khi mở app nếu quyền chỉ cần cho thao tác sau |
-| Người dùng nhấn “Dùng vị trí của tôi” | Có giải thích mục đích đúng lúc, xin quyền phù hợp và chỉ gọi API khi được cấp quyền cần thiết |
-| Người dùng từ chối | Không “đi đường vòng” bằng SDK hoặc cache cũ; có phương án thủ công nếu chức năng cho phép |
-| Người dùng chỉ cấp quyền giới hạn/gần đúng | Ứng dụng chấp nhận mức giới hạn; không nâng lên chính xác/toàn bộ thư viện khi chưa cần |
-| Người dùng chỉ cấp một lần/theo thời gian | Quyền không bị hiểu nhầm là vĩnh viễn; lần sau kiểm tra lại trạng thái hiện hành |
-| Người dùng thu hồi quyền trong Settings | Ngừng truy cập tài nguyên thuộc quyền đã thu hồi và xử lý mọi task/queue còn chờ theo chính sách |
-| Ứng dụng chạy nền hoặc bị hệ thống kết thúc | Không thu thêm dữ liệu ngoài phạm vi đã thông báo/cho phép; hạn chế queue và retry |
-| Đăng xuất, chuyển tài khoản | Token/ID, cache và dữ liệu cục bộ của tài khoản cũ không lộ sang tài khoản mới |
-| Gỡ cài đặt/cài lại và khôi phục backup | Dữ liệu cũ, ID và phiên đăng nhập được khôi phục đúng chính sách; không tự kéo dài việc theo dõi ngoài dự kiến |
-| Mất mạng rồi có mạng lại | Queue không gửi sự kiện đã hết hạn hoặc không còn được phép sau khi lựa chọn thay đổi |
-| Thiết bị không có dịch vụ/hardware tương ứng | Tính năng suy giảm an toàn, không thu thập thêm dữ liệu chỉ để “bù” chức năng |
+| Fresh install, no choice made | Does not access resources or start tracking beyond permitted purposes/bases |
+| User hasn't used feature | Does not prompt unrelated permissions at launch if needed only later |
+| User taps "Use my location" | Contextual purpose explanation shown, appropriate permission requested, API called only once granted |
+| User denies | No workarounds via SDKs or stale caches; manual fallback provided if feature permits |
+| User grants limited/approximate | App honors reduced scope; does not escalate to precise/full library unless required |
+| User grants one-time/session | Permission not assumed permanent; re-checks current state next time |
+| User revokes in Settings | Stops accessing revoked resource and handles pending tasks/queues per policy |
+| App backgrounded or terminated | No collection beyond disclosed/permitted scope; limits queues and retries |
+| Logout, account switch | Prior account tokens/IDs, caches, and local data never leak to next account |
+| Uninstall/reinstall & backup restore | Old data, IDs, and sessions restore per policy; does not unexpectedly extend tracking |
+| Network lost then restored | Queue does not transmit expired or disallowed events after preferences changed |
+| Device lacks service/hardware | Feature degrades gracefully; does not collect extra data to compensate |
 
-Một trường hợp dễ bỏ sót: người dùng bật vị trí trong một lần truy cập, sau đó tắt quyền và đăng xuất trong khi ứng dụng đang offline. Khi có mạng lại, hàng đợi telemetry có thể gửi tọa độ đã lưu. Phải có quy tắc về **hợp lệ tại thời điểm thu thập, tại thời điểm gửi, thời hạn lưu và trạng thái thu hồi**, không chỉ kiểm tra một cờ ở màn hình UI.
+An easily missed scenario: a user enables location once, then turns off permission and logs out while offline. Upon reconnect, a telemetry queue might transmit buffered coordinates. Rules must govern **validity at collection time, send time, retention window, and revocation state**, not merely a UI flag.
 
-### 4.1. Không ép người dùng cấp quyền ngoài mục đích
+### 4.1. Never Coerce Users Into Extra Permissions
 
-Nếu ứng dụng chỉ cần gửi ảnh đại diện, không nên yêu cầu truy cập toàn bộ ảnh hoặc danh bạ. Nếu người dùng từ chối vị trí nhưng có thể tự nhập địa chỉ, thiết kế nên duy trì lựa chọn thủ công đó. Nếu một quyền là điều kiện thực sự thiết yếu của tính năng cụ thể, giải thích rõ phạm vi và cách tính năng bị giới hạn; không dùng lời giải thích chung chung gây hiểu nhầm.
+If an app only needs a profile photo, never demand full photo library or contacts access. If a user denies location yet can enter an address manually, preserve that manual option. When a permission is genuinely mandatory for a specific feature, clearly explain its scope and how the feature is limited; avoid vague, misleading prompts.
 
-## 5. Quy trình kiểm tra privacy liên nền tảng
+## 5. Cross-Platform Privacy Testing Workflow
 
-### Bước 1 — Khóa phạm vi và mục đích xử lý
+### Step 1 — Lock Scope and Processing Purposes
 
-Ghi các luồng dữ liệu cần kiểm tra, chẳng hạn `location.search_nearby`, `profile.photo_upload`, `analytics.screen_view` và `push.order_status`. Với từng luồng, nêu rõ tiêu chí thành công và **dữ liệu không được phép xuất hiện** ở đầu ra.
+List data flows to test—such as `location.search_nearby`, `profile.photo_upload`, `analytics.screen_view`, and `push.order_status`. For each flow, specify pass criteria and **data forbidden from appearing** in outputs.
 
-### Bước 2 — Đối chiếu khai báo và mã ứng dụng
+### Step 2 — Audit Declarations and App Code
 
-Đọc danh sách permission thực tế được đóng gói trong bản build, phần giải thích quyền, cấu hình tracking/consent, danh mục SDK và phiên bản SDK. Đối chiếu với nội dung thông báo quyền riêng tư và khai báo trên App Store/Google Play phù hợp bản phát hành.
+Inspect actual packaged permissions in the build, usage strings, tracking/consent configs, SDK inventory, and SDK versions. Cross-check against privacy policies and App Store/Google Play disclosures for that release.
 
-Không chỉ xem tệp source chính: manifest có thể được **merge** từ thư viện; bản build release có thể khác debug; SDK bên thứ ba có thể tự thêm service, receiver, permission hoặc mạng endpoint.
+Do not inspect main source files alone: manifests can be **merged** from libraries; release builds can differ from debug; third-party SDKs can inject services, receivers, permissions, or network endpoints.
 
-### Bước 3 — Tạo thiết bị và tài khoản kiểm thử
+### Step 3 — Provision Test Devices and Accounts
 
-Dùng dữ liệu giả và thiết bị hoặc môi trường test được cho phép, tối thiểu gồm một cấu hình iOS/iPadOS và một cấu hình Android thuộc phiên bản được hỗ trợ, cùng những biến thể OS/SDK quan trọng. Kiểm tra trạng thái cài mới, upgrade từ bản cũ, cấp quyền giới hạn, từ chối và thu hồi quyền. Khi dữ liệu cảm biến liên quan, kiểm tra cả trường hợp thiết bị không hỗ trợ hoặc đã tắt cảm biến.
+Use synthetic data and authorized test devices/environments, including at least one supported iOS/iPadOS and one Android configuration plus major OS/SDK variants. Test fresh installs, upgrades, limited grants, denials, and revocations. Where sensors apply, test hardware-unavailable or sensor-disabled states too.
 
-### Bước 4 — Quan sát **hành vi thực tế**
+### Step 4 — Observe **Actual Behavior**
 
-Theo dõi các điểm đọc dữ liệu nhạy cảm, request mạng, sự kiện telemetry, dữ liệu lưu cục bộ, log và các bản sao do SDK tạo. Với lưu lượng TLS, sử dụng cấu hình debug/staging đã cho phép để quan sát payload; không hạ hoặc phá cơ chế bảo vệ của ứng dụng production chỉ để kiểm tra.
+Monitor sensitive read points, network requests, telemetry events, local storage, logs, and SDK-created copies. For TLS traffic, use authorized debug/staging configs to inspect payloads; never strip or weaken production app protections merely to test.
 
-### Bước 5 — Kiểm tra quyền, chia sẻ, lưu giữ và xóa
+### Step 5 — Verify Rights, Sharing, Retention, and Deletion
 
-Xác minh dữ liệu được truy xuất có giới hạn, endpoint nhận đúng danh sách, không có gửi ngoài ý định sau từ chối/rút lại. Kiểm tra logout, chuyển tài khoản, xóa nội dung, xóa tài khoản và cách xử lý ở backend hoặc nhà cung cấp.
+Confirm accessed data is bounded, endpoints match approved lists, and no unintended sends occur post-denial/withdrawal. Test logout, account switching, content deletion, account deletion, and backend/vendor handling.
 
-### Bước 6 — Ghi bằng chứng, khắc phục và kiểm thử lại
+### Step 6 — Record Evidence, Remediate, and Retest
 
-Lưu phiên bản OS, bản build, phiên bản SDK, điều kiện quyền, thao tác, đầu ra quan sát, mức ảnh hưởng và khuyến nghị. Sửa tại **điểm phát sinh hoặc điều kiện gửi**, sau đó chạy lại test trên cả hai nền tảng và đường dữ liệu liên quan.
+Record OS version, build number, SDK versions, permission state, steps, observed output, impact, and recommendations. Fix at the **emission source or gating condition**, then retest both platforms and related data paths.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định mục đích và dữ liệu"] --> B["Đối chiếu quyền OS,<br/>store disclosure và SDK"]
-    B --> C["Chạy ma trận thiết bị,<br/>tài khoản và trạng thái quyền"]
-    C --> D["Quan sát network, storage,<br/>log, background và bên nhận"]
-    D --> E{"Khớp với mục đích<br/>và lựa chọn?"}
-    E -->|"Chưa"| F["Ghi phát hiện và sửa<br/>ở điểm thu/gửi/lưu"]
+    A["Define purpose and data"] --> B["Audit OS permissions,<br/>store disclosures, and SDKs"]
+    B --> C["Run device, account,<br/>and permission matrix"]
+    C --> D["Observe network, storage,<br/>logs, background, recipients"]
+    D --> E{"Matches purpose<br/>and choices?"}
+    E -->|"No"| F["Log finding and fix at<br/>collection/send/storage point"]
     F --> C
-    E -->|"Có"| G["Lưu bằng chứng nghiệm thu<br/>và theo dõi thay đổi"]
+    E -->|"Yes"| G["Archive sign-off evidence<br/>and monitor changes"]
 ~~~
 
-## 6. Kỹ thuật kiểm thử thực tế
+## 6. Practical Testing Techniques
 
-### 6.1. Network: phát hiện dữ liệu đi đâu
+### 6.1. Network: Discovering Where Data Goes
 
-Kiểm tra request tới **API của tổ chức** và tới **SDK/nhà cung cấp**. Xem hostname/đích, thời điểm gửi, body, query string, header, cookie, event parameters, số lần retry và dữ liệu được gửi trong nền.
+Inspect requests to **first-party APIs** and **SDKs/vendors**. Check destination hostnames, send timing, bodies, query strings, headers, cookies, event parameters, retry counts, and background traffic.
 
-Ví dụ payload thử nghiệm có nguy cơ:
+Example risky test payload:
 
 ~~~json
 {
@@ -174,7 +174,7 @@ Ví dụ payload thử nghiệm có nguy cơ:
 }
 ~~~
 
-Nếu mục đích chỉ là đo lượt xem màn hình checkout, các trường `email`, tọa độ, advertising ID và mã khách hàng ổn định thường cần được **loại khỏi event**; đánh giá riêng nếu có lý do xử lý cụ thể. Một payload tối thiểu hơn:
+If the purpose is solely counting checkout screen views, `email`, coordinates, advertising ID, and persistent customer ID typically must be **removed from the event**; justify separately if a specific purpose exists. A more minimal payload:
 
 ~~~json
 {
@@ -185,52 +185,52 @@ Nếu mục đích chỉ là đo lượt xem màn hình checkout, các trường
 }
 ~~~
 
-Ngay cả mẫu thứ hai vẫn có thể đi kèm **IP, cookie, installation ID hoặc SDK metadata** ngoài object JSON. Vì vậy phải xác nhận request thực tế và cấu hình thu thập tự động, không chỉ kiểm tra hàm tạo payload.
+Even the second sample may be accompanied by **IP, cookies, installation IDs, or SDK metadata** outside the JSON object. Always verify actual wire requests and auto-collection settings rather than inspecting payload-builder functions alone.
 
-### 6.2. Local storage, backup và dữ liệu ngoài màn hình
+### 6.2. Local Storage, Backups, and Off-Screen Data
 
-Kiểm tra nơi ứng dụng lưu:
+Inspect where the app stores data:
 
-- Access token, refresh token, credential và khóa có ở secure storage thích hợp (ví dụ Keychain, cơ chế dựa trên Android Keystore) thay vì file cấu hình, preferences hoặc log bản rõ không?
-- Cache database, thumbnail, ảnh tạm, file export, crash dump và tệp download có chứa dữ liệu nhận diện không; có được bảo vệ và dọn khi hết mục đích không?
-- Dữ liệu nào có thể được sao lưu/khôi phục qua cơ chế hệ điều hành? Có loại trừ session secret và dữ liệu nhạy cảm khỏi backup hoặc bảo vệ theo mô hình đe dọa không?
-- Khi logout/chuyển tài khoản, cache của người dùng A có còn đọc được khi người dùng B đăng nhập cùng thiết bị không?
-- Những nội dung nhạy cảm trên **màn hình ứng dụng, app switcher, screenshot, notification preview và clipboard** có bị lộ ngoài tình huống sử dụng được mong đợi không?
+- Are access tokens, refresh tokens, credentials, and keys in proper secure storage (e.g., Keychain, Android Keystore-backed stores) rather than config files, preferences, or plaintext logs?
+- Do database caches, thumbnails, temp photos, exports, crash dumps, and downloads contain identifying data; are they protected and purged when purpose ends?
+- What data gets backed up/restored via OS mechanisms? Are session secrets and sensitive data excluded from backups or protected per threat model?
+- On logout/account switch, can Account A's cache still be read after Account B logs into the same device?
+- Is sensitive content on **app screens, app switcher, screenshots, notification previews, or clipboard** exposed outside expected usage?
 
-Lưu trữ trong sandbox ứng dụng giúp giới hạn truy cập giữa app nhưng không thay thế mã hóa, bảo vệ backup và chính sách xóa. Mức độ cần thiết của các biện pháp tùy loại dữ liệu và mô hình đe dọa.
+App sandboxing isolates apps yet does not replace encryption, backup exclusions, and deletion policies. Necessary controls depend on data type and threat model.
 
-### 6.3. SDK và telemetry
+### 6.3. SDKs and Telemetry
 
-SDK analytics, crash reporting, bản đồ, push, quảng cáo, hỗ trợ khách hàng hoặc A/B testing có thể tự đọc metadata, tạo installation ID và gửi dữ liệu trước khi người dùng tương tác. Cần đối chiếu:
+Analytics, crash reporting, map, push, ad, customer support, or A/B testing SDKs may auto-read metadata, generate installation IDs, and transmit data before user interaction. Verify:
 
-| Điểm kiểm tra SDK | Cách xác minh |
+| SDK Checkpoint | How to Verify |
 | --- | --- |
-| Khởi tạo SDK | Quan sát request ngay khi cold start, trước khi đăng nhập/đồng ý |
-| Auto collection | Kiểm tra màn hình, event, ID cài đặt, địa chỉ IP, device info và crash metadata mặc định |
-| Từ chối/rút lại lựa chọn | Quan sát sau khi đổi trạng thái, force stop và mở lại; kiểm tra cả event tồn trong queue |
-| Chia sẻ bên thứ ba | Đối chiếu domain request, cấu hình export, chế độ kết hợp dữ liệu và bên nhận phụ |
-| Ghi log lỗi | Tạo lỗi bằng canary; xem stack trace, breadcrumb, user property, raw HTTP request |
-| Nâng cấp SDK | Kiểm lại quyền, dữ liệu tự thu, manifest merge, Privacy Manifest/Data safety và thay đổi network |
+| SDK initialization | Watch network requests immediately on cold start, prior to login/consent |
+| Auto-collection | Inspect default screens, events, install IDs, IP addresses, device info, and crash metadata |
+| Denial / withdrawal | Observe after toggling choice, force-stopping, and relaunching; check queued events too |
+| Third-party sharing | Audit request domains, export settings, data-combining modes, and sub-recipients |
+| Error logging | Trigger errors with canary data; inspect stack traces, breadcrumbs, user properties, raw HTTP requests |
+| SDK upgrades | Re-audit permissions, auto-collected fields, merged manifests, Privacy Manifest/Data safety, and network changes |
 
-Với SDK có tính năng **screen recording/session replay**, phải bảo đảm masking các trường nhạy cảm từ trước khi thu, kiểm tra cả keyboard input, ảnh giấy tờ, màn hình thanh toán và dữ liệu phát sinh trong WebView. Việc che một số ô giao diện bằng CSS hoặc UI layer có thể chưa đủ nếu recorder nhận nội dung ở tầng khác.
+For SDKs with **screen recording / session replay**, ensure sensitive fields are masked prior to capture, checking keyboard inputs, ID photos, payment screens, and WebView contents. Masking UI fields via CSS or view layers alone may fail if the recorder captures at a different layer.
 
-### 6.4. Deep link, clipboard và thông báo đẩy
+### 6.4. Deep Links, Clipboard, and Push Notifications
 
-Các link kiểu `myapp://profile?email=...` hoặc `https://app.example.test/reset?token=...` có thể xuất hiện trong log, clipboard, lịch sử truy cập và được chuyển sang ứng dụng không mong đợi. Dùng deep link đã kiểm soát, xác minh miền/handler, tránh đặt bí mật trong URL; mã callback xác thực phải có thời hạn và kiểm tra ràng buộc giao thức tương ứng.
+Links like `myapp://profile?email=...` or `https://app.example.test/reset?token=...` can surface in logs, clipboards, browsing history, and unexpected handler apps. Use validated deep links, verify domains/handlers, keep secrets out of URLs; auth callback codes must expire and bind to appropriate protocol checks.
 
-Push token không phải tên người dùng nhưng có thể gắn với một tài khoản và thiết bị; sau logout/chuyển tài khoản cần **hủy liên kết hoặc cập nhật mapping**. Không để thông báo màn hình khóa hiển thị thông tin nhạy cảm ngoài chính sách hoặc lựa chọn của người dùng. Khi người dùng từ chối thông báo, ứng dụng không nên tự suy ra được phép gửi dữ liệu khác vì push vẫn có token cũ.
+Push tokens are not usernames yet can link to an account and device; on logout/account switch, **unbind or update mappings**. Never show sensitive lock screen alerts violating policy or user preferences. When users decline notifications, the app must not infer permission to send other data merely because an old push token exists.
 
-## 7. Ví dụ kỹ thuật: kiểm soát truy cập vị trí theo nhu cầu
+## 7. Technical Example: Demand-Driven Location Access Control
 
-Đoạn pseudocode sau minh họa thiết kế dùng chung cho iOS và Android. Mục đích là **tìm cửa hàng gần người dùng**, không phải theo dõi lộ trình.
+The following pseudocode illustrates a shared design across iOS and Android. The goal is **finding nearby stores**, not route tracking.
 
 ~~~text
-onUserTap("Tìm cửa hàng gần tôi"):
-    explainPurpose("Dùng vị trí hiện tại để tìm cửa hàng gần đây")
+onUserTap("Find stores near me"):
+    explainPurpose("Use current location to find nearby stores")
 
     if permissionNeededAndNotGranted():
         requestMinimumNecessaryLocationPermission()
-        return  // Chờ callback kết quả; không đọc vị trí trước đó
+        return  // Wait for result callback; do not read location beforehand
 
     if permissionDeniedOrUnavailable():
         showManualCityOrAddressInput()
@@ -240,8 +240,8 @@ onUserTap("Tìm cửa hàng gần tôi"):
     nearby = findStoresWithLeastPreciseDataNeeded(location)
     showStores(nearby)
 
-    // Không tự tạo analytics event chứa latitude/longitude.
-    // Không tiếp tục theo dõi nền sau khi kết thúc nhu cầu.
+    // Do not auto-emit analytics events with latitude/longitude.
+    // Do not continue background tracking after task ends.
     clearTemporaryLocationWhenNoLongerNeeded()
 
 onPermissionRevokedOrAccountChanged():
@@ -250,142 +250,142 @@ onPermissionRevokedOrAccountChanged():
     clearTemporaryLocationAccordingToRetentionPolicy()
 ~~~
 
-Khi hiện thực, mỗi nền tảng cần xử lý lifecycle và callback của API quyền tương ứng. Các tình huống cần thử gồm **chưa cấp quyền**, **từ chối**, **cho phép khi dùng app**, **chỉ cấp gần đúng**, **chỉ cấp một lần**, **thu hồi trong Settings** và **dừng tác vụ trong khi app chạy nền**. Cả hai hệ điều hành đều có cơ chế thay đổi/giới hạn quyền theo phiên bản, do đó không cache một kết quả “granted” rồi dùng mãi.
+During implementation, each platform must handle lifecycle events and permission API callbacks. Test scenarios include **not determined**, **denied**, **while in use**, **approximate only**, **one-time**, **revoked in Settings**, and **stopping tasks when backgrounded**. Both OSes adjust/limit permissions across versions, so never cache a "granted" result permanently.
 
-Nếu backend cần tọa độ để tính cửa hàng gần nhất, hãy làm tròn hoặc giới hạn độ chính xác ở mức đáp ứng mục đích, truyền qua kết nối an toàn, kiểm soát thời hạn lưu và không đưa tọa độ thô vào log/API analytics. Nếu có thể tính trên thiết bị bằng danh sách cửa hàng đã tải, cân nhắc cách đó để giảm dữ liệu gửi đi.
+If the backend needs coordinates to compute nearest stores, round or limit precision to what fits the purpose, transmit over secure channels, enforce retention limits, and exclude raw coordinates from logs/analytics APIs. If computation can run on-device using a downloaded store list, consider doing so to reduce transmitted data.
 
-### 7.1. Điều kiện cho chức năng sử dụng dữ liệu nhạy cảm
+### 7.1. Conditions for Features Using Sensitive Data
 
-Ví dụ QR scan chỉ cần **camera trong thời gian mở màn hình quét**. Sau khi đọc được QR, tắt camera, không lưu frame và không chuyển ảnh lên máy chủ trừ khi tính năng thật sự cần. Trường hợp quét tài liệu cần gửi ảnh để xác minh, cần làm rõ mục đích, quyền và thời hạn của ảnh, metadata và kết quả OCR ở cả thiết bị, backend và nhà cung cấp.
+For instance, QR scanning needs the **camera only while the scan screen is open**. Once decoded, shut off the camera, discard frames, and never upload images unless genuinely required. For document scanning needing upload verification, specify purpose, access rights, and retention for images, metadata, and OCR outputs across device, backend, and vendors.
 
-## 8. Kiểm tra minh bạch và tính nhất quán giữa các bề mặt
+## 8. Checking Transparency and Consistency Across Surfaces
 
-Người dùng có thể nhìn thấy nhiều mô tả về cùng một luồng dữ liệu: màn hình giải thích trong ứng dụng, lời nhắc quyền OS, phần quyền riêng tư trên cửa hàng, chính sách quyền riêng tư, cài đặt trong app và giao diện yêu cầu xóa dữ liệu.
+Users see multiple descriptions of the same data flow: in-app explainer screens, OS permission prompts, app store privacy labels, privacy policies, in-app settings, and deletion request flows.
 
-**Các bề mặt phải thống nhất với hành vi thật.** Nếu app nói “chỉ dùng vị trí khi bạn tìm cửa hàng” nhưng SDK nhận vị trí khi khởi động ứng dụng, kiểm thử phải ghi đây là sai lệch kể cả khi quyền vị trí của OS đang được cấp.
+**All surfaces must match actual behavior.** If an app claims "we only use location when you search stores" while an SDK reads location on app launch, testing must flag this discrepancy even if OS location permission was granted.
 
-| Bề mặt | Cần kiểm tra |
+| Surface | What to Verify |
 | --- | --- |
-| Giới thiệu trước khi xin quyền | Giải thích ngắn, đúng mục đích, dễ hiểu; không tạo áp lực hoặc đánh lạc hướng |
-| Hộp thoại quyền OS | Permission phù hợp; chuỗi giải thích chính xác; không xin quá rộng |
-| Chính sách quyền riêng tư | Loại dữ liệu, mục đích, bên nhận, lưu giữ, quyền và kênh liên hệ có khớp hành vi? |
-| App Store / Google Play | App Privacy Details / Data safety và các khai báo khác có phản ánh SDK và bản build thực tế? |
-| Cài đặt privacy trong app | Từ chối/rút lại có tác dụng với các luồng gửi mới và queue theo chính sách không? |
-| Dịch vụ khách hàng / yêu cầu quyền | Có cách truy xuất, sửa, xuất, xóa hoặc giới hạn xử lý theo phạm vi/quy định áp dụng? |
+| Pre-permission explainer | Concise, accurate purpose, understandable; no coercion or misdirection |
+| OS permission dialog | Appropriate permission; accurate purpose string; not overly broad |
+| Privacy policy | Do data types, purposes, recipients, retention, rights, and contacts match behavior? |
+| App Store / Google Play | Do App Privacy Details / Data safety and other disclosures reflect actual SDKs and release builds? |
+| In-app privacy settings | Do opt-outs/withdrawals halt new sends and govern queues per policy? |
+| Customer support / rights requests | Can users access, rectify, export, delete, or restrict processing per applicable scope/law? |
 
-Một app không nên chỉ cập nhật lời hứa trong chính sách rồi bỏ quên code cũ. Ngược lại, nếu đã dừng một luồng thu thập, cần cập nhật thông báo/kê khai cho đúng, xét đến dữ liệu lịch sử còn giữ hoặc chia sẻ ở nơi khác.
+Never update promises in policy docs while leaving old code unchanged. Conversely, when stopping a collection flow, update disclosures accurately while addressing historical retained or shared data.
 
-## 9. Quyền của chủ thể dữ liệu và vòng đời trên thiết bị
+## 9. Data Subject Rights and Device Lifecycles
 
-Thông tin người dùng có thể nằm ở **thiết bị**, **máy chủ**, **nền tảng mobile** và **bên thứ ba**. Xóa tài khoản ở backend không mặc nhiên xóa file cache, sự kiện offline chờ gửi hoặc bản sao do SDK giữ.
+User data can reside on **devices**, **servers**, **mobile platforms**, and **third parties**. Deleting a backend account does not automatically purge local caches, queued offline events, or SDK-held copies.
 
-| Giai đoạn | Kiểm soát và kiểm thử |
+| Stage | Controls and Testing |
 | --- | --- |
-| **Thu thập** | Mục đích, lượng dữ liệu cần, thông báo, cơ sở xử lý và lựa chọn phù hợp trước khi truy cập/gửi |
-| **Sử dụng trong phiên** | Chỉ đọc dữ liệu khi tính năng cần, tắt cảm biến khi kết thúc và tránh chuyển mục đích |
-| **Lưu cục bộ** | Tách dữ liệu theo tài khoản, bảo vệ secret, cache và file tạm; dọn khi hết mục đích |
-| **Chia sẻ** | Chỉ gửi trường cần thiết tới dịch vụ/phía nhận được phê duyệt; kiểm soát SDK và dữ liệu đi kèm |
-| **Đồng bộ offline** | Quy định TTL, mã hóa queue và kiểm tra lại trạng thái quyền/lựa chọn trước khi gửi |
-| **Yêu cầu truy cập/sửa/xóa** | Ánh xạ dữ liệu liên quan trên máy chủ, thiết bị, bên phụ; hỗ trợ xác minh và xử lý theo pháp luật áp dụng |
-| **Đăng xuất/chuyển tài khoản** | Vô hiệu hóa phiên, xóa hoặc cách ly dữ liệu cũ, cập nhật mapping push/installation ID |
-| **Gỡ app/khôi phục** | Không dựa hoàn toàn vào sự kiện uninstall để xóa server; thử khôi phục backup và tái cài đặt |
-| **Hết thời hạn** | Xóa hoặc ẩn danh theo chính sách ở các bản sao, không “hồi sinh” dữ liệu đã xóa sau restore |
+| **Collection** | Purpose, minimal fields, notice, processing basis, and valid choices before access/send |
+| **In-session use** | Read only when feature needs it, turn off sensors afterward, prevent purpose creep |
+| **Local storage** | Partition by account, protect secrets, caches, and temp files; purge when purpose ends |
+| **Sharing** | Send only needed fields to approved services/recipients; govern SDKs and bundled metadata |
+| **Offline sync** | Enforce TTLs, encrypt queues, and re-verify permission/choice state before sending |
+| **Access / rectification / deletion requests** | Map related data across servers, devices, sub-processors; support verification and lawful execution |
+| **Logout / account switch** | Invalidate sessions, purge or isolate old data, update push/installation ID mappings |
+| **Uninstall / restore** | Do not rely solely on uninstall for server deletion; test backup restores and reinstalls |
+| **Retention expiry** | Delete or anonymize across copies per policy; prevent "resurrection" of deleted data via restore |
 
-**Rút quyền OS** có thể chặn việc đọc dữ liệu mới, nhưng không tự xóa dữ liệu đã thu hoặc đã chuyển cho nhà cung cấp. Cần có quy trình xử lý dữ liệu tồn theo quyền của người dùng và nghĩa vụ lưu giữ áp dụng. Nếu pháp luật yêu cầu giữ một số thông tin, phải xác định phạm vi ngoại lệ thay vì hứa xóa mọi bản sao ngay lập tức.
+**Revoking OS permissions** blocks reading new data, yet does not delete previously collected or vendor-transferred data. Workflows must handle residual data per user rights and retention duties. If law requires keeping certain records, define exception scopes rather than promising instant erasure of all copies.
 
-### 9.1. Trường hợp đặc biệt: thiết bị dùng chung hoặc bị thay
+### 9.1. Special Case: Shared or Replaced Devices
 
-Với thiết bị gia đình/dùng chung, dữ liệu ở gần đây, màn hình chuyển ứng dụng, lịch sử tìm kiếm và thông báo có thể lộ cho người dùng tiếp theo. Với thiết bị bị mất hoặc bán lại, hệ thống cần giới hạn tồn tại token, hỗ trợ thu hồi phiên và áp dụng chính sách lưu trữ bảo vệ dữ liệu phù hợp. Đây là rủi ro riêng của mobile mà kiểm tra backend API đơn thuần không phát hiện hết.
+On family/shared devices, recents, app switchers, search histories, and notifications can expose data to the next user. For lost or resold devices, systems must bound token lifetimes, support session revocation, and enforce appropriate local storage protection. These are mobile-specific risks that backend API tests alone miss.
 
-## 10. Đánh giá tác động quyền riêng tư (DPIA) trong sản phẩm mobile
+## 10. Privacy Impact Assessment (DPIA) in Mobile Products
 
-Đánh giá tác động cần phù hợp rủi ro và nghĩa vụ pháp lý áp dụng. Khi app xử lý vị trí chính xác liên tục, dữ liệu sức khỏe, sinh trắc học, danh bạ quy mô lớn hoặc theo dõi hành vi trên nhiều dịch vụ, có thể cần xem xét sâu hơn trước khi phát hành.
+Impact assessments must align with risk and legal obligations. Continuous precise location, health data, biometrics, large-scale contacts, or cross-service behavioral tracking typically require deeper pre-release review.
 
-Khung câu hỏi thực hành:
+Practical question framework:
 
-1. **Mục đích và tính cần thiết:** điều gì không thể đạt được nếu chỉ dùng dữ liệu ít hơn?
-2. **Chủ thể dữ liệu:** người dùng bình thường, trẻ em hoặc nhóm dễ bị ảnh hưởng có rủi ro gì?
-3. **Nguồn và loại dữ liệu:** cảm biến, ảnh, bản ghi âm, định danh, cookie, telemetry nào được dùng?
-4. **Khả năng theo dõi và liên kết:** một ID/SDK có giúp xây dựng lịch sử hành vi hoặc kết hợp dữ liệu từ bên khác không?
-5. **Bên nhận và chuyển giao:** SDK, nền tảng cloud, nhân viên hỗ trợ và bên phụ ở đâu? Phân quyền thế nào?
-6. **Biện pháp giảm thiểu:** xử lý trên thiết bị, precision reduction, allowlist, giới hạn nền, hạn chế quyền, retention và kiểm toán.
-7. **Rủi ro còn lại và quyết định:** ai chịu trách nhiệm xử lý, kiểm chứng và chấp thuận trước khi đưa vào production?
+1. **Purpose and necessity:** what cannot be achieved using less data?
+2. **Data subjects:** what risks affect ordinary users, children, or vulnerable groups?
+3. **Sources and data types:** which sensors, photos, audio, identifiers, cookies, or telemetry are used?
+4. **Tracking and linkability:** can an ID/SDK build behavioral histories or combine external data?
+5. **Recipients and transfers:** where are SDKs, cloud platforms, support staff, and sub-processors located? How is access controlled?
+6. **Mitigations:** on-device processing, precision reduction, allowlists, background caps, RBAC, retention, and audits.
+7. **Residual risk and sign-off:** who owns treatment, verification, and production approval?
 
-Không nên viết DPIA chỉ dựa trên tài liệu marketing của SDK. Cần dựa trên bằng chứng từ network, build cấu hình, ma trận quyền và kiểm thử các bản sao dữ liệu.
+Never write a DPIA solely from SDK marketing brochures. Base it on evidence from network traces, build configs, permission matrices, and tests of actual data copies.
 
-## 11. Tình huống thực hành: ứng dụng chăm sóc sức khỏe trên hai nền tảng
+## 11. Applied Scenario: Healthcare App on Two Platforms
 
-Một ứng dụng cho phép người dùng ghi nhật ký vận động, đính kèm ảnh và nhận nhắc nhở. Nhóm sản phẩm bổ sung SDK analytics và SDK crash reporting. Trên Android app tự động thu một installation ID; trên iOS app có yêu cầu truy cập ảnh trước khi người dùng vào tính năng đính kèm. Khi người dùng từ chối analytics, SDK vẫn gửi event cùng ID cài đặt trong lần mở app tiếp theo.
+An app lets users log exercise, attach photos, and receive reminders. The product team adds an analytics SDK and crash reporting SDK. On Android, the app auto-collects an installation ID; on iOS, it requests photo access before the user enters the attachment feature. When users decline analytics, the SDK still sends events with the install ID on the next launch.
 
-### 11.1. Phân tích vấn đề
+### 11.1. Problem Analysis
 
-- **Thiết kế xin quyền chưa theo ngữ cảnh:** quyền thư viện chỉ phục vụ chọn ảnh, không nên hiện trước khi người dùng sử dụng tính năng.
-- **Analytics không tôn trọng lựa chọn:** SDK vẫn hoạt động khi người dùng đã từ chối đối với mục đích cần lựa chọn đó.
-- **Định danh bền vững:** installation ID có thể tạo lịch sử tương tác; mức nhạy cảm tăng vì event gắn với ứng dụng chăm sóc sức khỏe.
-- **Sai lệch nền tảng:** hai bản iOS và Android có thể thu các trường khác nhau, trong khi khai báo và test hiện chỉ dựa vào một bản.
-- **Nguy cơ từ crash report:** tên màn hình, thông điệp lỗi hoặc breadcrumb có thể tiết lộ nội dung nhật ký hoạt động.
+- **Non-contextual permission request:** library permission serves photo attachment and should not appear before the feature is used.
+- **Analytics ignores choice:** SDK keeps firing after user declined for that purpose.
+- **Persistent identifier:** installation ID builds interaction history; heightened sensitivity because events belong to a healthcare app.
+- **Platform divergence:** iOS and Android builds may collect different fields while disclosures and tests assumed parity.
+- **Crash report risk:** screen names, error messages, or breadcrumbs may leak exercise log contents.
 
-### 11.2. Kế hoạch kiểm thử và cải tiến
+### 11.2. Test and Remediation Plan
 
-1. Lập sơ đồ riêng cho ảnh, nhật ký vận động, push và analytics. Tách loại dữ liệu cần thiết cho chức năng khỏi dữ liệu phân tích sản phẩm.
-2. Đưa chọn ảnh vào thời điểm người dùng nhấn “Đính kèm”; ưu tiên system picker, chỉ nhận ảnh đã chọn và xem xét loại metadata EXIF không cần thiết.
-3. Rà soát SDK analytics ở cả hai nền tảng: thời điểm khởi tạo, auto collect, ID cài đặt, dữ liệu network và khả năng chặn/khởi tạo theo mục đích được phép.
-4. Với crash reporting, chỉ ghi mã lỗi, phiên bản ứng dụng và dữ liệu cần chẩn đoán; loại nội dung nhật ký sức khỏe, token và dữ liệu nhập của người dùng.
-5. Kiểm thử các trạng thái cho phép/từ chối/rút lại, chuyển tài khoản, offline/online, chạy nền và gỡ cài đặt; xác nhận SDK không phát request trái chính sách.
-6. Đối chiếu lại khai báo với store, tài liệu privacy và hợp đồng với SDK; kiểm tra quyền xóa và retention cả dữ liệu trước đây.
-7. Ghi bằng chứng riêng cho từng OS, build và phiên bản SDK; đặt ngưỡng chặn phát hành nếu dữ liệu nhạy cảm vẫn bị gửi trái thiết kế.
+1. Map photos, exercise logs, pushes, and analytics separately. Separate functional data from product analytics.
+2. Defer photo selection until user taps "Attach"; prefer system picker, receive only selected photo, and consider stripping unneeded EXIF metadata.
+3. Audit analytics SDKs on both platforms: init timing, auto-capture, install IDs, network traffic, and gating by permitted purpose.
+4. For crash reporting, log only error codes, app version, and diagnostic essentials; strip health log contents, tokens, and user inputs.
+5. Test grant/deny/withdraw, account switch, offline/online, background, and uninstall; verify SDK emits no out-of-policy requests.
+6. Reconcile app store disclosures, privacy docs, and SDK contracts; verify deletion rights and retention for historical data too.
+7. Archive evidence per OS, build, and SDK version; set release blockers if sensitive data still transmits against design.
 
-**Tiêu chí thành công:** người dùng chỉ cấp quyền ảnh khi cần, từ chối analytics được tôn trọng trên hai nền tảng, các bản ghi sức khỏe không có trong telemetry và quá trình xóa dữ liệu có đầu mối xử lý rõ ràng.
+**Success criteria:** users grant photo access only when needed, analytics opt-out is honored on both platforms, health records stay out of telemetry, and deletion requests have clear execution ownership.
 
-## 12. Ma trận nghiệm thu mẫu
+## 12. Sample Sign-Off Matrix
 
-| Mã kiểm thử | Nền tảng/trạng thái | Thao tác | Kết quả cần chứng minh |
+| Test ID | Platform / State | Action | Result to Prove |
 | --- | --- | --- | --- |
-| PRIV-01 | iOS, cài mới | Mở app nhưng chưa dùng tính năng ảnh | Không yêu cầu quyền thư viện quá sớm hoặc tải nội dung ảnh |
-| PRIV-02 | Android, cài mới | Từ chối vị trí và tìm điểm nhận hàng | Có chọn địa chỉ thủ công; không gửi tọa độ qua SDK/API |
-| PRIV-03 | Cả hai, cấp quyền giới hạn | Chọn 1 ảnh | Chỉ xử lý ảnh được chọn; không quét toàn bộ thư viện |
-| PRIV-04 | Cả hai, chỉ gần đúng | Tìm cửa hàng gần | Không đòi tọa độ chính xác nếu mục đích không cần; output phù hợp mức quyền |
-| PRIV-05 | Cả hai, từ chối analytics | Cold start, chuyển màn hình | Không gửi event/định danh thuộc phạm vi đã từ chối |
-| PRIV-06 | Cả hai, rút lại lựa chọn | Chạy offline rồi online | Không phát event chờ gửi trái trạng thái hiệu lực; xử lý queue theo chính sách |
-| PRIV-07 | Cả hai, chuyển tài khoản | Logout A, login B | Không xem được cache của A; mapping push/token được cập nhật |
-| PRIV-08 | Cả hai, luồng lỗi | Tạo lỗi bằng dữ liệu canary | Không có canary trong crash report, APM, alert hoặc SDK thứ ba ngoài quy định |
-| PRIV-09 | Cả hai, thiết bị khóa | Nhận thông báo nhạy cảm | Nội dung hiển thị phù hợp privacy setting và chính sách của app |
-| PRIV-10 | Cả hai, yêu cầu xóa | Xóa tài khoản và khởi động lại | Dữ liệu thuộc phạm vi xóa được xử lý ở thiết bị, backend và bên nhận; ngoại lệ lưu giữ có căn cứ |
-| PRIV-11 | Android/iOS bản build release | Đối chiếu cấu hình | Quyền, SDK, đường truyền và kê khai store khớp hành vi thật |
-| PRIV-12 | Cả hai, nâng cấp SDK | Mở lại luồng kiểm thử trọng điểm | Không xuất hiện endpoint, auto event, permission hoặc identifier mới ngoài allowlist |
+| PRIV-01 | iOS, fresh install | Open app without using photo feature | No premature library permission prompt or photo reading |
+| PRIV-02 | Android, fresh install | Deny location and search pickup points | Manual address available; no coordinates sent via SDK/API |
+| PRIV-03 | Both, limited grant | Select 1 photo | Processes only selected photo; does not scan whole library |
+| PRIV-04 | Both, approximate only | Find nearby stores | Does not demand precise coords if unneeded; output fits grant level |
+| PRIV-05 | Both, decline analytics | Cold start, switch screens | No events/identifiers sent within declined scope |
+| PRIV-06 | Both, withdraw choice | Run offline then go online | Does not flush queued events violating current choice; handles queue per policy |
+| PRIV-07 | Both, switch accounts | Logout A, login B | A's cache inaccessible; push/token mappings updated |
+| PRIV-08 | Both, error path | Trigger fault with canary data | No canary in crash reports, APM, alerts, or unapproved third-party SDKs |
+| PRIV-09 | Both, locked device | Receive sensitive notification | Displayed content respects privacy settings and app policy |
+| PRIV-10 | Both, deletion request | Delete account and relaunch | In-scope data handled on device, backend, and recipients; retention exceptions justified |
+| PRIV-11 | Android/iOS release builds | Audit configs | Permissions, SDKs, traffic, and store disclosures match real behavior |
+| PRIV-12 | Both, SDK upgrade | Re-run critical test flows | No new unapproved endpoints, auto-events, permissions, or identifiers appear |
 
-Mỗi dòng nên kèm **mã build, phiên bản OS, điều kiện thiết bị, ID tài khoản test, bước tái hiện, bằng chứng đã che PII, kết quả thực tế, chủ sở hữu sửa lỗi và trạng thái kiểm thử lại**. Với dữ liệu kiểm thử, dùng canary giả như `privacy.mobile.canary@example.test`, `CANARY_DEVICE_ID_001` hoặc `CANARY_LOCATION_001` thay cho dữ liệu thật.
+Each row should include **build number, OS version, device conditions, test account ID, repro steps, PII-redacted evidence, actual outcome, remediation owner, and retest status**. For test data, use synthetic canaries such as `privacy.mobile.canary@example.test`, `CANARY_DEVICE_ID_001`, or `CANARY_LOCATION_001` instead of real data.
 
-## 13. Lỗi thường gặp và cách phát hiện
+## 13. Common Mistakes and How to Detect Them
 
-| Nhận định hoặc lỗi | Vì sao sai | Cách kiểm chứng |
+| Claim or Mistake | Why It Is Wrong | How to Verify |
 | --- | --- | --- |
-| “Người dùng đã bấm Allow nên mọi SDK được dùng dữ liệu đó” | OS permission không tương đương quyền dùng cho mọi mục đích | Kiểm tra sự tách biệt giữa chức năng chính, analytics, quảng cáo và chia sẻ |
-| “Không có email trong event tức không có PII” | Installation ID, IP, device fingerprint hoặc vị trí vẫn có thể nhận diện | Phân tích request thực tế và khả năng liên kết |
-| “iOS đã test đạt nên Android tương tự” | SDK, OS permission và cấu hình build khác nhau | Chạy ma trận riêng cho từng nền tảng và phiên bản hỗ trợ |
-| “Đã cập nhật App Store/Google Play declaration là đủ” | Khai báo không chặn SDK thu thập hoặc gửi request | Đối chiếu build, network, storage và bên nhận |
-| “Thu hồi quyền sẽ tự xóa dữ liệu cũ” | OS thường chỉ điều chỉnh quyền truy cập mới; dữ liệu đã gửi có thể còn | Kiểm tra cache, queue, backend, nhà cung cấp và retention |
-| “Chỉ cần mã hóa Keychain/Keystore là dữ liệu trên máy an toàn” | Log, ảnh tạm, notification, clipboard và backup còn nhiều điểm lộ | Kiểm kê mọi nơi lưu/hiển thị và kiểm thử logout/restore |
-| “Chạy SDK theo chế độ server-side sẽ bỏ qua quyền riêng tư” | Dữ liệu vẫn có thể được nhận, liên kết và chuyển tiếp | Kiểm tra cơ sở xử lý, sự lựa chọn, schema và luồng tới bên nhận |
-| “Ẩn thông tin trên giao diện sẽ ngăn session replay lấy được” | SDK ghi ở tầng khác có thể vẫn thu nội dung | Kiểm thử payload và cấu hình SDK từ đầu đến cuối |
+| "User tapped Allow so all SDKs can use that data" | OS permission does not grant arbitrary processing purposes | Check isolation between core feature, analytics, ads, and sharing |
+| "No email in event means no PII" | Install ID, IP, device fingerprint, or location can still identify | Analyze actual requests and linkability |
+| "iOS passed so Android is identical" | SDKs, OS permissions, and build configs differ | Run separate test matrices per supported platform and version |
+| "Updating App Store / Google Play labels is enough" | Labels do not block SDKs from collecting or sending requests | Cross-check builds, network, storage, and recipients |
+| "Revoking permission automatically deletes old data" | OS usually only blocks new access; sent data remains | Inspect caches, queues, backends, vendors, and retention |
+| "Keychain/Keystore encryption means device data is safe" | Logs, temp photos, notifications, clipboard, and backups still leak | Inventory all storage/display points and test logout/restore |
+| "Running SDK server-side bypasses privacy obligations" | Data can still be received, linked, and forwarded | Check processing basis, choices, schemas, and downstream flows |
+| "Hiding UI fields stops session replay from capturing them" | SDKs hooking other layers may still capture content | Test end-to-end payloads and SDK configs |
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] Các mục đích xử lý và trường dữ liệu được ghi rõ cho từng chức năng, nền tảng và SDK.
-- [ ] Có sơ đồ luồng thu thập, lưu, chia sẻ và xóa dữ liệu từ thiết bị đến backend và bên thứ ba.
-- [ ] Permission trong build và lời giải thích đều phục vụ đúng mục đích, xin đúng lúc và đúng phạm vi.
-- [ ] Đã thử từ chối, giới hạn, một lần, thu hồi, chạy nền, offline/online và chuyển tài khoản trên các bản OS được hỗ trợ.
-- [ ] Vị trí, ảnh, microphone, camera, danh bạ và thông tin nhạy cảm không được truy cập khi không cần.
-- [ ] SDK analytics, crash, bản đồ, push, quảng cáo và session replay đã được kiểm tra cơ chế auto collection, định danh và network request.
-- [ ] Thông tin privacy trên App Store/Google Play và trong app nhất quán với **bản build phát hành**, bao gồm SDK.
-- [ ] Không lộ token, email, tọa độ, ảnh, ID ổn định hoặc dữ liệu nhạy cảm qua URL, log, trace, notification, clipboard, backup và telemetry ngoài chính sách.
-- [ ] Có phương án secure storage, logout, tài khoản dùng chung, session revocation và xử lý dữ liệu sau cài lại/restore.
-- [ ] Yêu cầu của chủ thể dữ liệu có quy trình ở thiết bị, server và nhà cung cấp, có xét ngoại lệ pháp lý và thời hạn lưu giữ.
-- [ ] Các phát hiện rủi ro, bằng chứng kiểm thử và trách nhiệm khắc phục đã được ghi nhận; đánh giá tác động khi cần.
-- [ ] Có quy trình chạy lại ma trận trọng điểm sau khi cập nhật OS, SDK, manifest, privacy setting hoặc tính năng mới.
+- [ ] Processing purposes and data fields documented per feature, platform, and SDK.
+- [ ] Flow diagrams cover collection, storage, sharing, and deletion from device to backend and third parties.
+- [ ] Build permissions and usage explanations serve genuine purposes, requested just in time with proper scope.
+- [ ] Tested denial, limited, one-time, revocation, background, offline/online, and account switching across supported OS versions.
+- [ ] Location, photos, microphone, camera, contacts, and sensitive info are never accessed when unneeded.
+- [ ] Analytics, crash, map, push, ad, and session replay SDKs audited for auto-collection, IDs, and network calls.
+- [ ] App Store/Google Play and in-app privacy info match **release builds**, including SDKs.
+- [ ] No tokens, emails, coordinates, photos, persistent IDs, or sensitive data leaked via URLs, logs, traces, notifications, clipboard, backups, or telemetry out of policy.
+- [ ] Controls cover secure storage, logout, shared accounts, session revocation, and post-reinstall/restore behavior.
+- [ ] Data subject request workflows span device, server, and vendors, accounting for legal exceptions and retention.
+- [ ] Risk findings, test evidence, and remediation owners documented; DPIAs completed when needed.
+- [ ] Process exists to re-run core matrices after OS, SDK, manifest, privacy setting, or feature updates.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Kiểm tra privacy trên các nền tảng là đối chiếu lời hứa với hành vi dữ liệu thực tế.** iOS/iPadOS và Android có cơ chế quyền, SDK, công cụ khai báo và điều kiện chạy nền khác nhau; bài kiểm tra phải bao gồm từng trạng thái lựa chọn của người dùng và toàn bộ luồng từ cảm biến đến bên nhận.
+**Cross-platform privacy testing compares promises against real data behavior.** iOS/iPadOS and Android differ in permissions, SDKs, disclosure tooling, and background rules; tests must cover every user choice state and full pipelines from sensors to recipients.
 
-Áp dụng **Privacy by Design** bằng cách bắt đầu với mục đích rõ ràng, chỉ thu phần tối thiểu, giải thích minh bạch, tôn trọng quyền giới hạn/từ chối, theo dõi dữ liệu qua network và nơi lưu, rồi bảo đảm việc chia sẻ, lưu giữ, xóa và thực hiện quyền chủ thể được vận hành thống nhất. Một tính năng mobile chỉ được xem là phù hợp khi có **bằng chứng kiểm thử trên các nền tảng được hỗ trợ**, không chỉ có hộp thoại xin quyền hoặc một tài liệu khai báo.
+Apply **Privacy by Design** by starting with clear purpose, collecting minimally, explaining transparently, honoring limits/denials, tracing data across networks and storage, and ensuring sharing, retention, deletion, and subject rights operate consistently. A mobile feature is compliant only when backed by **test evidence across supported platforms**, not merely a permission dialog or disclosure form.

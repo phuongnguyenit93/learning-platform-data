@@ -1,12 +1,12 @@
-# Resource là gì trong Authorization?
+# What Is a Resource in Authorization?
 
-## 1. Resource là đối tượng nào đang được bảo vệ?
+## 1. Which Object Is the Resource Being Protected?
 
-Trong **authorization (phân quyền)**, **resource (tài nguyên)** là đối tượng hoặc phạm vi mà hệ thống phải kiểm soát khi một **subject (chủ thể)** yêu cầu thực hiện một **action (hành động)** trong một **context (ngữ cảnh)** nhất định.
+In **authorization**, a **resource** is the object or scope that a system must protect when a **subject** requests to perform an **action** in a given **context**.
 
-Ví dụ, khi người dùng An gửi yêu cầu `GET /reports/R42`, hệ thống cần trả lời: **An có được đọc báo cáo `R42` tại thời điểm này không?** Ở đây, An là subject; `report:read` là action; báo cáo `R42` là resource; tenant đang làm việc, vai trò, trạng thái báo cáo và mức bảo đảm phiên đăng nhập có thể là dữ kiện trong context hoặc thuộc tính phục vụ quyết định.
+For example, when user An sends the request `GET /reports/R42`, the system needs to answer: **Is An allowed to read report `R42` at this moment?** Here, An is the subject; `report:read` is the action; report `R42` is the resource; and the active tenant, role, report status, and session assurance level can be facts in the context or attributes used to make the decision.
 
-Mô hình cơ bản:
+Basic model:
 
 ```text
 Authorization request = (subject, action, resource, context)
@@ -14,60 +14,60 @@ Authorization request = (subject, action, resource, context)
 ALLOW / DENY = evaluate(policy, subject, action, resource, context)
 ```
 
-Resource **không nhất thiết là một tệp hoặc bản ghi cơ sở dữ liệu**. Đó có thể là đơn hàng, dự án, thư mục, báo cáo, cấu hình hệ thống, không gian làm việc (workspace), một tính năng quản trị hoặc một phạm vi dữ liệu. Điều cốt lõi là xác định được **đối tượng nào cần bảo vệ và quyền đang tác động lên đối tượng ấy**.
+A resource **is not necessarily a file or a database record**. It can be an order, project, folder, report, system configuration, workspace, administrative feature, or data scope. The core requirement is identifying **which object needs protection and which permission applies to that object**.
 
-Trong chương **Resource (bổ sung 2)** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, việc hiểu resource giúp người học thiết kế phân quyền theo chủ thể – hành động – tài nguyên – ngữ cảnh; kết hợp RBAC, ABAC, quyền trên đối tượng và tenant; thực thi kiểm tra ở server, quản lý chính sách, kiểm toán và kiểm thử các lỗ hổng truy cập.
+In the **Resource (supplement 2)** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, understanding resources helps learners design authorization around subject–action–resource–context; combine RBAC, ABAC, object-level permissions, and tenants; enforce checks on the server; manage policies; audit decisions; and test for access control vulnerabilities.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định **resource thực sự** trong một yêu cầu API, phân biệt resource với đường dẫn API, action và subject.
-2. Phân biệt **loại tài nguyên**, **đối tượng cụ thể**, **tập tài nguyên** và **phần dữ liệu bên trong tài nguyên**.
-3. Giải thích cách thuộc tính và quan hệ của resource như `tenantId`, `ownerId`, trạng thái, mức độ nhạy cảm ảnh hưởng đến quyết định cấp quyền.
-4. Thiết kế kiểm tra quyền trên từng đối tượng ở server và tránh lỗi **BOLA/IDOR** hoặc truy cập chéo tenant.
-5. Đề xuất các ca kiểm thử để xác nhận resource được bảo vệ nhất quán ở API, truy vấn danh sách, tải tệp và thao tác hàng loạt.
+1. Identify the **actual resource** in an API request, distinguishing the resource from the API path, action, and subject.
+2. Distinguish **resource types**, **specific instances**, **resource collections**, and **data fields inside a resource**.
+3. Explain how resource attributes and relationships such as `tenantId`, `ownerId`, status, and sensitivity level affect authorization decisions.
+4. Design server-side per-object permission checks and prevent **BOLA/IDOR** or cross-tenant access.
+5. Propose test cases to verify that resources are protected consistently across APIs, list queries, file downloads, and bulk operations.
 
-## 2. Phân biệt resource với các thành phần liên quan
+## 2. Distinguishing a Resource from Related Concepts
 
-Xét yêu cầu: `PATCH /api/tenants/T1/projects/P9/tasks/K5` với người dùng `u17`.
+Consider the request: `PATCH /api/tenants/T1/projects/P9/tasks/K5` by user `u17`.
 
-| Khái niệm | Ý nghĩa trong yêu cầu | Ví dụ |
+| Concept | Meaning in the request | Example |
 | --- | --- | --- |
-| **Subject** | Ai muốn thực hiện thao tác? | `user:u17`, thành viên tenant `T1` |
-| **Action** | Thao tác cụ thể là gì? | `task:update` |
-| **Resource type** | Loại đối tượng cần bảo vệ | `task` |
-| **Resource instance** | Đối tượng cụ thể là mục tiêu | `task:K5` thuộc `project:P9` |
-| **Resource scope** | Phạm vi mà đối tượng tồn tại và quyền có hiệu lực | Tenant `T1`, dự án `P9` |
-| **Resource attributes** | Dữ liệu mô tả đối tượng để đánh giá quyền | `status=open`, `assigneeId=u17`, `classification=internal` |
-| **Context** | Điều kiện của lần truy cập | Phiên đăng nhập hợp lệ, tenant hiện hành, MFA, thời điểm |
-| **Policy** | Quy tắc quyết định | Chỉ người được phân công mới được sửa task đang mở trong đúng tenant |
+| **Subject** | Who wants to perform the operation? | `user:u17`, member of tenant `T1` |
+| **Action** | What is the specific operation? | `task:update` |
+| **Resource type** | Type of object to protect | `task` |
+| **Resource instance** | Specific target object | `task:K5` belonging to `project:P9` |
+| **Resource scope** | Scope in which the object exists and permissions apply | Tenant `T1`, project `P9` |
+| **Resource attributes** | Data describing the object for permission evaluation | `status=open`, `assigneeId=u17`, `classification=internal` |
+| **Context** | Conditions of the access attempt | Valid login session, current tenant, MFA, timestamp |
+| **Policy** | Decision rule | Only the assignee may update an open task in the correct tenant |
 
-**Endpoint không đồng nghĩa với resource.** Đường dẫn `/tasks/K5` là cách client định vị đối tượng trong API; hệ thống phải tra cứu task thật và xác định tenant, project, owner, trạng thái từ nguồn tin cậy. Cùng một task có thể đi qua nhiều endpoint (`GET`, `PATCH`, export, download), nhưng yêu cầu quyền cần nhất quán. Ngược lại, một endpoint `/tasks/search` có thể trả về **nhiều resource** và cần lọc từng đối tượng theo chính sách.
+**An endpoint is not synonymous with a resource.** The path `/tasks/K5` is how the client locates the object in the API; the system must look up the real task and determine its tenant, project, owner, and status from a trusted source. The same task may be accessed through multiple endpoints (`GET`, `PATCH`, export, download), yet permission requirements must stay consistent. Conversely, an endpoint like `/tasks/search` may return **multiple resources** and must filter each object according to policy.
 
-**Resource không phải action:** `report` là loại tài nguyên; `report:read` và `report:export` là hai hành động. Một người được đọc báo cáo không mặc nhiên được xuất báo cáo. Tương tự, `ownerId` là thuộc tính/quan hệ có thể dùng trong policy, **không phải bằng chứng rằng người sở hữu tự động được phép mọi thao tác**.
+**A resource is not an action:** `report` is a resource type; `report:read` and `report:export` are two actions. Being allowed to read a report does not automatically allow exporting it. Similarly, `ownerId` is an attribute/relationship that can be used in a policy, **not proof that the owner is automatically permitted to perform every operation**.
 
-**Resource không phải entitlement:** việc gán vai trò `editor`, quyền `document:write` hoặc quan hệ cộng tác cho người dùng là dữ kiện quyền đã cấp. Authorization còn phải kiểm tra entitlement đó có áp dụng cho **resource cụ thể** và ngữ cảnh hiện tại hay không.
+**A resource is not an entitlement:** assigning the `editor` role, the `document:write` permission, or a collaborator relationship to a user is a granted-entitlement fact. Authorization must still check whether that entitlement applies to the **specific resource** and current context.
 
-## 3. Những mức độ và hình thức của resource
+## 3. Granularity Levels and Forms of Resources
 
-Việc xác định đúng độ hạt (*granularity*) của resource quyết định khả năng thiết kế chính sách an toàn.
+Determining the right resource *granularity* determines whether policies can be designed safely.
 
-| Mức độ | Resource minh họa | Câu hỏi cần giải quyết |
+| Level | Illustrative resource | Question to resolve |
 | --- | --- | --- |
-| **Loại tài nguyên (type)** | `invoice`, `project`, `document` | Hành động nào được định nghĩa cho loại này? |
-| **Đối tượng (instance)** | Hóa đơn `INV-481`, tài liệu `DOC-22` | Subject có quyền với **chính ID này** không? |
-| **Tập hợp (collection)** | Danh sách hóa đơn của tenant `T1` | Người dùng được liệt kê **những đối tượng nào**? |
-| **Tài nguyên cha/con** | Workspace → project → task | Quyền ở cha có được kế thừa xuống con không, theo quy tắc nào? |
-| **Trường/thuộc tính** | `employee.salary`, `customer.taxId` | Có cần ẩn/sửa riêng một trường nhạy cảm không? |
-| **Tệp hoặc bản xuất dữ liệu** | PDF hóa đơn, CSV xuất báo cáo | Quyền tải tệp có được kiểm tra tại lúc phát hành liên kết không? |
-| **Resource ảo/logical** | Cấu hình SSO của tenant, ngân sách dự án | Đối tượng nghiệp vụ được bảo vệ dù không tương ứng một hàng DB duy nhất |
+| **Resource type** | `invoice`, `project`, `document` | Which actions are defined for this type? |
+| **Instance** | Invoice `INV-481`, document `DOC-22` | Does the subject have permission on **this exact ID**? |
+| **Collection** | Invoice list of tenant `T1` | **Which objects** is the user allowed to list? |
+| **Parent/child resources** | Workspace → project → task | Are parent permissions inherited down to children, and under what rules? |
+| **Field/attribute** | `employee.salary`, `customer.taxId` | Does a specific sensitive field need to be hidden or restricted for editing? |
+| **File or data export** | Invoice PDF, CSV report export | Is download permission checked when issuing the link? |
+| **Virtual/logical resource** | Tenant SSO configuration, project budget | Business object protected even when it does not map to a single DB row |
 
-Ví dụ, chính sách `document:read` ở mức **loại** chỉ có ý nghĩa như điều kiện chung. Để trả về tài liệu `DOC-22`, server có thể cần kiểm tra thêm mức **đối tượng**: tài liệu thuộc tenant nào, người dùng có liên quan đến tài liệu này không và có điều kiện đặc biệt không.
+For example, a `document:read` policy at the **type** level only serves as a general condition. To return document `DOC-22`, the server may also need **instance**-level checks: which tenant the document belongs to, whether the user has a relationship to this document, and whether special conditions apply.
 
-Tương tự, trả về một **collection** không có nghĩa mọi bản ghi bên trong đều được đọc. Khi truy vấn danh sách, hệ thống phải áp dụng giới hạn truy cập ngay trong truy vấn hoặc lớp lọc dữ liệu đáng tin cậy, tránh trả về các đối tượng mà người dùng không được thấy.
+Similarly, returning a **collection** does not mean every record inside it is readable. When querying a list, the system must enforce access boundaries directly in the query or in a trusted filtering layer to avoid returning objects the user is not allowed to see.
 
-### Tài nguyên cha/con và quy tắc kế thừa
+### Parent/Child Resources and Inheritance Rules
 
 ```mermaid
 flowchart TD
@@ -78,88 +78,88 @@ flowchart TD
     D --> F["Attachment F2"]
 ```
 
-Một mô hình thường gặp là `tenant → workspace → project → document → attachment`. Nhưng **quan hệ cha/con không tự tạo ra quyền kế thừa**. Hệ thống phải ghi rõ, ví dụ:
+A common model is `tenant → workspace → project → document → attachment`. However, **a parent/child relationship does not automatically create inherited permissions**. The system must specify rules explicitly, for example:
 
-- Thành viên workspace được **xem** dự án trong workspace, nhưng không đương nhiên được **xóa** dự án.
-- Chủ sở hữu project có thể quản lý task thuộc project, nhưng không nhất thiết được đọc các tài liệu phân loại `restricted`.
-- Tệp đính kèm có thể kế thừa quyền đọc từ tài liệu cha; nếu dùng quy tắc này, server phải kiểm tra được liên kết tệp–tài liệu thật từ cơ sở dữ liệu.
-- Di chuyển một document sang project khác có thể làm thay đổi quyền; cần tính lại quyền theo cha mới, không giữ nhầm cache hoặc liên kết tải dữ liệu từ phạm vi cũ.
+- Workspace members may **view** projects in the workspace, but are not automatically allowed to **delete** projects.
+- A project owner may manage tasks belonging to the project, but is not necessarily allowed to read documents classified as `restricted`.
+- Attachments may inherit read permission from their parent document; if this rule is used, the server must verify the real file–document link from the database.
+- Moving a document to another project may change permissions; permissions must be recomputed from the new parent without mistakenly keeping stale cache entries or download links from the old scope.
 
-Nếu một endpoint nhận `projectId` và `taskId`, đừng chỉ so sánh `projectId` trong URL với vai trò của người dùng; hãy xác minh **task thực sự thuộc project đó** và toàn bộ chuỗi cha được dùng trong policy là có thật.
+If an endpoint receives `projectId` and `taskId`, do not merely compare `projectId` in the URL against the user's role; verify that **the task actually belongs to that project** and that the entire parent chain used in the policy is real.
 
-## 4. Mô hình hóa danh tính, phạm vi và thuộc tính resource
+## 4. Modeling Resource Identity, Scope, and Attributes
 
-Một resource cần có đủ thông tin để policy đánh giá. Tùy nghiệp vụ, mô hình thường bao gồm:
+A resource needs enough information for policies to evaluate. Depending on the business domain, the model typically includes:
 
-| Thuộc tính/quan hệ | Ví dụ | Vai trò trong authorization |
+| Attribute/relationship | Example | Role in authorization |
 | --- | --- | --- |
-| `id` | `R42` | Nhận diện đối tượng cụ thể; không mặc nhiên là bí mật hoặc quyền truy cập |
-| `type` | `report` | Chọn tập action và chính sách phù hợp |
-| `tenantId` / `organizationId` | `T1` | Bảo vệ ranh giới tổ chức, tránh truy cập chéo tenant |
-| `parentId` / `projectId` | `P9` | Kiểm tra quan hệ cha/con và quy tắc kế thừa nếu được định nghĩa |
-| `ownerId` / `assigneeId` | `u17` | Phục vụ chính sách theo chủ sở hữu, người phụ trách hoặc quan hệ |
-| `status` | `draft`, `locked`, `deleted` | Cho phép/chặn thao tác theo vòng đời đối tượng |
-| `classification` | `public`, `internal`, `restricted` | Xác định điều kiện truy cập dữ liệu nhạy cảm |
-| `createdBy`, `createdAt` | `u17`, thời điểm tạo | Hỗ trợ nghiệp vụ, audit hoặc ràng buộc thời gian nếu policy cần |
-| `sharing` / ACL | Danh sách chủ thể có `read`, `write` | Dữ liệu cấp quyền theo đối tượng |
+| `id` | `R42` | Identifies a specific object; not inherently a secret or an access grant |
+| `type` | `report` | Selects the applicable set of actions and policies |
+| `tenantId` / `organizationId` | `T1` | Protects organizational boundaries and prevents cross-tenant access |
+| `parentId` / `projectId` | `P9` | Verifies parent/child relationships and inheritance rules when defined |
+| `ownerId` / `assigneeId` | `u17` | Supports policies based on owner, assignee, or relationship |
+| `status` | `draft`, `locked`, `deleted` | Allows/blocks operations based on object lifecycle |
+| `classification` | `public`, `internal`, `restricted` | Determines access conditions for sensitive data |
+| `createdBy`, `createdAt` | `u17`, creation timestamp | Supports business rules, auditing, or time constraints if needed by policy |
+| `sharing` / ACL | List of subjects with `read`, `write` | Object-level permission grant data |
 
-Đây chỉ là các thuộc tính **ứng viên**. Không phải resource nào cũng có `ownerId` hoặc `tenantId`; với tài nguyên dùng chung toàn hệ thống, phạm vi có thể là `global`, nhưng cần chính sách rõ ai được truy cập. Nếu một resource có nhiều nhóm cùng sở hữu, mô hình quan hệ hoặc ACL có thể phù hợp hơn một cột `ownerId` duy nhất.
+These are only **candidate** attributes. Not every resource has `ownerId` or `tenantId`; for system-wide shared resources, the scope may be `global`, while still requiring a clear policy on who can access them. If multiple groups co-own a resource, a relationship model or ACL may fit better than a single `ownerId` column.
 
-### Định danh tài nguyên phải rõ nghĩa
+### Resource Identifiers Must Be Unambiguous
 
-Một định danh có thể duy nhất toàn hệ thống (ví dụ UUID) hoặc chỉ duy nhất trong một tenant (`invoiceNo=2026-001` trong `T1`). Thiết kế cần biết khóa xác định đối tượng là `id` hay tổ hợp `(tenantId, id)` và sử dụng nhất quán khi truy vấn, cập nhật, cache, ghi log và đánh giá policy.
+An identifier may be globally unique (such as a UUID) or unique only within a tenant (`invoiceNo=2026-001` in `T1`). The design must establish whether the key identifying the object is `id` or the tuple `(tenantId, id)` and use it consistently across queries, updates, caching, logging, and policy evaluation.
 
-`UUID`, ID khó đoán hoặc URL chứa mã ngẫu nhiên **không thay thế kiểm tra authorization**. Người dùng có thể biết ID qua URL chia sẻ, thông báo, lịch sử trình duyệt hoặc rò rỉ dữ liệu. Hệ thống phải từ chối truy cập sai quyền kể cả khi ID hoàn toàn hợp lệ.
+A `UUID`, hard-to-guess ID, or URL containing a random code **does not replace authorization checks**. Users can learn IDs through shared URLs, notifications, browser history, or data leaks. The system must deny unauthorized access even when the ID is completely valid.
 
-Các thuộc tính dùng để quyết định phải lấy từ **nguồn tin cậy phía server**. Ví dụ, khi client gửi `tenantId=T1`, `ownerId=u17`, `status=draft`, đó chỉ là dữ liệu đầu vào cần kiểm tra, không được dùng trực tiếp như thuộc tính resource đã xác thực. Với thao tác ghi, server kiểm tra cả **quyền sửa trường thuộc tính**; không cho client tự đổi `tenantId`, `ownerId` hoặc `classification` nếu chính sách không cho phép.
+Attributes used for decisions must come from a **trusted server-side source**. For example, when the client sends `tenantId=T1`, `ownerId=u17`, `status=draft`, that is only input to validate and must not be used directly as verified resource attributes. For write operations, the server must also check **permission to modify attribute fields**; do not let the client alter `tenantId`, `ownerId`, or `classification` unless policy allows it.
 
-## 5. Ví dụ: cùng subject, khác resource sẽ có quyết định khác nhau
+## 5. Example: Same Subject, Different Resources Produce Different Decisions
 
-Giả sử hệ thống quản lý báo cáo SaaS có hai tenant: `T1` và `T2`. An là `analyst` còn hiệu lực tại `T1`, còn Bình là `lead` tại `T1`. Chính sách đọc báo cáo minh họa:
+Suppose a SaaS report management system has two tenants: `T1` and `T2`. An is an active `analyst` in `T1`, and Bình is a `lead` in `T1`. Illustrative report-reading policy:
 
-1. Resource phải thuộc tenant hiện hành đã xác minh, subject có membership đang hoạt động tại tenant đó, resource chưa bị xóa.
-2. Subject được đọc báo cáo thông thường (`normal`) nếu chính mình là `owner` hoặc có vai trò `lead`.
-3. Báo cáo `restricted` chỉ được `lead` đọc khi phiên đáp ứng MFA.
-4. Thiếu điều kiện `ALLOW` thì mặc định `DENY`.
+1. The resource must belong to the verified active tenant, the subject must have an active membership in that tenant, and the resource must not be deleted.
+2. A subject may read normal reports (`normal`) if they are the `owner` or have the `lead` role.
+3. `restricted` reports may only be read by a `lead` when the session satisfies MFA.
+4. Without a matching `ALLOW` condition, default to `DENY`.
 
-| Yêu cầu | Resource đích | Kết quả | Lý do |
+| Request | Target resource | Decision | Reason |
 | --- | --- | --- | --- |
-| An đọc `R1` | `T1`, `owner=An`, `normal`, chưa xóa | `ALLOW` | Cùng tenant và là owner |
-| An đọc `R2` | `T1`, `owner=Bình`, `normal`, chưa xóa | `DENY` | Cùng tenant nhưng không sở hữu và không có vai trò `lead` |
-| An đọc `R3` | `T2`, `owner=An`, `normal`, chưa xóa | `DENY` | Khác tenant, dù `ownerId` trùng |
-| Bình đọc `R2` | `T1`, `normal`, chưa xóa | `ALLOW` | Vai trò `lead` hợp lệ trong tenant |
-| Bình đọc `R4` | `T1`, `restricted`, chưa xóa, chưa MFA | `DENY` | Thiếu điều kiện ngữ cảnh |
-| Bình đọc `R4` | `T1`, `restricted`, chưa xóa, MFA hợp lệ | `ALLOW` | Thỏa điều kiện nhạy cảm |
-| Bình đọc `R5` | `T1`, `deleted` | `DENY` | Trạng thái tài nguyên bị chặn |
+| An reads `R1` | `T1`, `owner=An`, `normal`, not deleted | `ALLOW` | Same tenant and is owner |
+| An reads `R2` | `T1`, `owner=Bình`, `normal`, not deleted | `DENY` | Same tenant, but neither owner nor `lead` |
+| An reads `R3` | `T2`, `owner=An`, `normal`, not deleted | `DENY` | Different tenant, even though `ownerId` matches |
+| Bình reads `R2` | `T1`, `normal`, not deleted | `ALLOW` | Valid `lead` role in tenant |
+| Bình reads `R4` | `T1`, `restricted`, not deleted, no MFA | `DENY` | Missing context condition |
+| Bình reads `R4` | `T1`, `restricted`, not deleted, valid MFA | `ALLOW` | Satisfies sensitivity condition |
+| Bình reads `R5` | `T1`, `deleted` | `DENY` | Blocked by resource status |
 
-Chỉ nhìn vai trò `analyst` hoặc `lead` không đủ để ra quyết định. Phải biết **báo cáo nào**, thuộc tenant nào, có quan hệ gì với subject và đang ở trạng thái gì. Đây là điểm phân biệt **phân quyền tại đối tượng** với việc chỉ kiểm tra permission trên một loại resource.
+Looking only at the `analyst` or `lead` role is not enough to decide. You must know **which report**, which tenant it belongs to, what relationship it has to the subject, and what state it is in. This distinguishes **object-level authorization** from merely checking a permission on a resource type.
 
-## 6. Luồng phân giải resource và đánh giá quyền ở server
+## 6. Server-Side Resource Resolution and Permission Evaluation Flow
 
-Quy trình nên tách rõ việc **xác định đối tượng đáng tin cậy** và **đánh giá quyền trên đối tượng ấy**:
+The flow should clearly separate **resolving the trusted object** from **evaluating permissions on that object**:
 
 ```mermaid
 flowchart TD
-    A["Client gọi API với resourceId"] --> B["Xác thực session, xác định subject"]
-    B --> C["Xác minh tenant hiện hành và membership"]
-    C --> D["Truy vấn resource trong phạm vi tenant"]
-    D --> E{"Tìm được resource hợp lệ?"}
-    E -->|Không| F["Không trả dữ liệu; 404 hoặc phản hồi được quy định"]
-    E -->|Có| G["Đọc thuộc tính và quan hệ cần thiết"]
-    G --> H["Đánh giá policy: subject + action + resource + context"]
-    H --> I{"Quyết định cuối = ALLOW?"}
-    I -->|Không| J["Từ chối 403 hoặc 404 theo hợp đồng API"]
-    I -->|Có| K["Thực hiện thao tác đúng phạm vi"]
-    F --> L["Ghi sự kiện kiểm toán phù hợp"]
+    A["Client calls API with resourceId"] --> B["Authenticate session, identify subject"]
+    B --> C["Verify current tenant and membership"]
+    C --> D["Query resource within tenant scope"]
+    D --> E{"Valid resource found?"}
+    E -->|No| F["Return no data; 404 or defined response"]
+    E -->|Yes| G["Load required attributes and relationships"]
+    G --> H["Evaluate policy: subject + action + resource + context"]
+    H --> I{"Final decision = ALLOW?"}
+    I -->|No| J["Deny with 403 or 404 per API contract"]
+    I -->|Yes| K["Execute operation within valid scope"]
+    F --> L["Record appropriate audit event"]
     J --> L
     K --> L
 ```
 
-Ở đây, **Policy Decision Point (PDP)** tính quyết định, còn **Policy Enforcement Point (PEP)** tại API/service chịu trách nhiệm không thực thi thao tác khi không có `ALLOW`. Hai vai trò có thể được cài trong cùng service. Nếu truy vấn không tìm thấy resource vì nó không tồn tại **hoặc** nằm ngoài tenant cho phép, API có thể trả `404` để tránh lộ sự tồn tại; khi từ chối truy cập tới đối tượng có thể biết được, API có thể dùng `403`. Chọn cách trả mã phản hồi nhất quán và không làm lộ thông tin qua nội dung lỗi, thời gian phản hồi hoặc các API phụ liên quan.
+Here, the **Policy Decision Point (PDP)** computes the decision, while the **Policy Enforcement Point (PEP)** in the API/service is responsible for not executing the operation without `ALLOW`. Both roles can be implemented within the same service. If the query finds no resource because it does not exist **or** lies outside the allowed tenant, the API may return `404` to avoid leaking existence; when denying access to a discoverable object, the API may use `403`. Choose status codes consistently and avoid leaking information through error messages, response timing, or related auxiliary APIs.
 
-### Mẫu TypeScript kiểm tra quyền ở mức đối tượng
+### TypeScript Pattern for Object-Level Permission Checks
 
-Đoạn mã sau dùng chính sách đọc báo cáo ở phần 5. Các hàm truy xuất dữ liệu/phiên là **hợp đồng minh họa** do ứng dụng triển khai thực tế:
+The following snippet implements the report-reading policy from Section 5. Data-access and session helper functions are **illustrative contracts** implemented by the application:
 
 ```ts
 type Role = "analyst" | "lead";
@@ -186,7 +186,7 @@ type ReadReportInput = {
   mfaVerified: boolean;
 };
 
-// Hàm policy thuần: thiếu dữ liệu, khác tenant hoặc không khớp rule đều DENY.
+// Pure policy function: missing data, tenant mismatch, or unmatched rules all DENY.
 function canReadReport(input: ReadReportInput): boolean {
   const { userId, activeTenantId, membership, report, mfaVerified } = input;
 
@@ -206,7 +206,7 @@ async function readReport(request: Request, reportId: string) {
   const tenantId = await resolveVerifiedActiveTenant(session);
   const membership = await getCurrentMembership(session.userId, tenantId);
 
-  // Đưa ranh giới tenant vào truy vấn. ID do client gửi không cấp quyền.
+  // Enforce the tenant boundary in the query. Client-supplied IDs grant no rights.
   const report = await findReportByIdAndTenant(reportId, tenantId);
   const allowed = canReadReport({
     userId: session.userId,
@@ -224,25 +224,25 @@ async function readReport(request: Request, reportId: string) {
     decision: allowed ? "ALLOW" : "DENY",
   });
 
-  // Cùng một đáp ứng đối với resource không tồn tại và resource không được xem.
+  // Same response for non-existent resources and unauthorized resources.
   if (!allowed || !report) throw new NotFoundError();
 
   return toAuthorizedReportView(report);
 }
 ```
 
-Hàm `toAuthorizedReportView` phải chỉ trả những trường được phép công khai cho subject. Nếu báo cáo có trường dữ liệu cần quyền riêng, cần thêm kiểm tra quyền cấp trường hoặc chiếu dữ liệu (*projection*) theo chính sách. Trong ví dụ, `resolveVerifiedActiveTenant` phải xác minh tenant mà user được phép sử dụng, chứ không đơn giản chấp nhận giá trị do client gửi.
+`toAuthorizedReportView` must return only the fields authorized for exposure to the subject. If the report contains fields requiring separate permissions, add field-level checks or policy-driven data *projection*. In the example, `resolveVerifiedActiveTenant` must verify the tenant the user is allowed to use, rather than blindly accepting a client-supplied value.
 
-Một lượt đọc thành công chỉ chứng minh quyền **tại thời điểm kiểm tra**. Với thao tác sửa, xóa, chuyển chủ sở hữu hoặc tải nội dung nhạy cảm, phải cân nhắc việc resource đổi trạng thái/quyền giữa kiểm tra và thực thi (*time-of-check to time-of-use*). Có thể dùng điều kiện cập nhật theo tenant, trạng thái, phiên bản bản ghi, transaction hoặc kiểm tra lại ngay sát thao tác tùy đặc điểm hệ thống.
+A successful read check only proves permission **at the time of evaluation**. For edits, deletions, ownership transfers, or downloads of sensitive content, you must consider changes to resource state or permissions between check and execution (*time-of-check to time-of-use*). Depending on system characteristics, use conditional updates on tenant/status/record version, transactions, or re-checks immediately before the operation.
 
-## 7. Resource ở API danh sách, tìm kiếm và thao tác hàng loạt
+## 7. Resources in List, Search, and Bulk Operations APIs
 
-Các lỗi phân quyền thường xuất hiện khi một API trả về **nhiều resource**. Ví dụ, `GET /reports` nhận bộ lọc `tenantId`, `ownerId`, `status` từ client; nếu server áp dụng trực tiếp các giá trị này mà không ràng buộc quyền, người dùng có thể tìm kiếm hoặc đếm tài liệu của tenant khác.
+Authorization bugs frequently appear when an API returns **multiple resources**. For example, `GET /reports` accepts `tenantId`, `ownerId`, and `status` filters from the client; if the server applies these values directly without permission constraints, users can search or count documents belonging to other tenants.
 
-Đối với chính sách ví dụ (chỉ owner hoặc lead được đọc báo cáo thường, report restricted đòi lead + MFA), điều kiện truy vấn có thể được diễn giải thành:
+For the example policy (only owners or leads may read normal reports; restricted reports require lead + MFA), the query condition can be expressed as:
 
 ```sql
--- SQL minh họa: các tham số phải do server xác minh và bind an toàn.
+-- Illustrative SQL: parameters must be server-verified and safely bound.
 SELECT id, tenant_id, owner_id, classification, status
 FROM reports
 WHERE tenant_id = :verified_tenant_id
@@ -258,70 +258,70 @@ ORDER BY id
 LIMIT :page_size;
 ```
 
-`is_tenant_lead` được tính từ membership hiện hành còn hiệu lực ở đúng tenant; không lấy từ request. Trước khi chạy truy vấn, server phải xác thực phiên và membership, cũng như giới hạn `page_size` để tránh lạm dụng tài nguyên. SQL này chỉ minh họa **phần lọc tài nguyên**, không thay thế các kiểm tra toàn cục của endpoint (chẳng hạn quyền sử dụng tính năng hoặc policy khác).
+`is_tenant_lead` is derived from the active current membership in the right tenant; it is never taken from the request. Before executing the query, the server must authenticate the session and membership and cap `page_size` to prevent resource abuse. This SQL illustrates only **the resource filtering portion** and does not replace endpoint-wide checks (such as feature access permissions or other policies).
 
-Với danh sách, bộ lọc phân quyền nên được áp dụng **trước khi phân trang và tính tổng số kết quả**. Nếu phân trang trước rồi mới loại bỏ đối tượng bị cấm, số lượng/trang có thể thiếu hoặc lộ thông tin; `totalCount`, thống kê, gợi ý tìm kiếm và tên file cũng có thể làm lộ metadata. Khi policy phụ thuộc vào quan hệ phức tạp, cần triển khai phép lọc có thể chứng minh tương đương với quyết định ở mức đối tượng, rồi kiểm thử tính tương đương đó.
+For list endpoints, authorization filters should be applied **before pagination and total-count calculation**. If pagination runs first and forbidden items are stripped afterward, page sizes can come up short or leak information; `totalCount`, statistics, search suggestions, and filenames can also leak metadata. When a policy depends on complex relationships, implement a filter provably equivalent to the object-level decision and test that equivalence.
 
-Các thao tác hàng loạt như `POST /reports/bulk-export` cần đánh giá **từng resource** trong tập được yêu cầu. Chính sách nghiệp vụ phải quyết định xử lý khi chỉ một phần đối tượng được phép: từ chối toàn bộ hoặc chỉ xử lý tập được phép và phản hồi rõ; không được lấy quyền trên resource đầu tiên làm quyền cho cả danh sách.
+Bulk operations such as `POST /reports/bulk-export` must evaluate **each resource** in the requested set. Business policy must decide how to handle partial authorization: reject the entire batch or process only the permitted subset and respond clearly; never treat permission on the first resource as permission for the entire list.
 
-## 8. Resource và ranh giới tenant
+## 8. Resources and Tenant Boundaries
 
-Trong SaaS đa tenant, cùng một loại tài nguyên (`report`, `document`, `invoice`) được các tổ chức khác nhau sử dụng. Vì vậy, một resource thường có **phạm vi sở hữu và quản lý** tường minh:
+In multi-tenant SaaS, the same resource type (`report`, `document`, `invoice`) is used by different organizations. Therefore, a resource typically has an explicit **ownership and management scope**:
 
 ```text
 Tenant T1                    Tenant T2
   Project P1                   Project P2
     Report R1                    Report R2
 
-Membership(user, T1) không suy ra Membership(user, T2).
+Membership(user, T1) does not imply Membership(user, T2).
 ```
 
-Một người có thể có nhiều membership, ví dụ là `admin` của `T1` và `viewer` của `T2`. Quyết định phải dựa vào **membership tại tenant được xác minh cho yêu cầu**, không dùng vai trò lớn nhất của người đó ở mọi tenant.
+A user can hold multiple memberships, such as `admin` of `T1` and `viewer` of `T2`. Decisions must rely on the **membership at the verified tenant for the request**, not the user's highest role across all tenants.
 
-Ba bất biến thường hữu ích:
+Three invariants are generally useful:
 
-1. Mọi resource cấp tenant phải có tenant đúng với phạm vi truy cập đã xác minh (trừ ngoại lệ rõ ràng có chính sách và kiểm soát riêng).
-2. Việc một resource có `ownerId` bằng user hiện tại không được bỏ qua điều kiện tenant.
-3. Quan hệ cha/con không được nối giữa hai tenant nếu mô hình dữ liệu không cho phép; nếu có trường hợp chia sẻ liên tenant, phải có cơ chế cấp phép và kiểm toán riêng thay vì tự bỏ qua kiểm tra.
+1. Every tenant-scoped resource must belong to the verified access scope's tenant (barring an explicit exception with dedicated policy and controls).
+2. A resource having `ownerId` equal to the current user must never bypass the tenant condition.
+3. Parent/child relationships must not span two tenants unless the data model allows it; if cross-tenant sharing exists, it must have dedicated granting and auditing mechanisms rather than skipping checks.
 
-Một lớp bảo vệ bổ sung là dùng **row-level security (RLS)** hoặc truy vấn được giới hạn tenant tại database. Tuy nhiên, RLS không tự thay thế mọi quy tắc nghiệp vụ như `owner`, trạng thái, classification và quyền theo action. Cần đặc biệt kiểm tra các worker nền, service account, tác vụ chuyển dữ liệu và các đường truy cập database có quyền cao hơn người dùng cuối.
+An additional defense layer is **row-level security (RLS)** or tenant-scoped queries at the database level. However, RLS does not automatically replace all business rules such as `owner`, status, classification, and action-level permissions. Pay special attention to background workers, service accounts, data migration tasks, and database access paths that run with higher privileges than end users.
 
-## 9. Những lỗ hổng điển hình khi nhận diện resource sai
+## 9. Common Vulnerabilities When Resources Are Identified Incorrectly
 
-| Sai lầm | Ví dụ tấn công | Cách phòng tránh |
+| Mistake | Attack example | Mitigation |
 | --- | --- | --- |
-| **BOLA/IDOR** (thiếu phân quyền mức đối tượng) | Đổi `GET /reports/R1` thành `/reports/R2` để đọc báo cáo người khác | Kiểm tra quyền trên resource thật sau khi tra cứu, không chỉ kiểm tra role chung |
-| **Truy cập chéo tenant** | Người ở `T1` gửi ID báo cáo của `T2` | Ràng buộc tenant đã xác minh ở truy vấn và policy |
-| **Tin quan hệ trong URL** | URL ghi `projects/P1/tasks/K5`, nhưng `K5` thực sự thuộc `P2` | Xác minh quan hệ cha/con tại server |
-| **Chỉ kiểm tra resource cha** | Được xem dự án nên được tải file mật của tài liệu con | Định nghĩa quyền kế thừa và ngoại lệ tại từng cấp |
-| **Field-level authorization bị bỏ qua** | Có quyền xem hồ sơ nên API trả cả số định danh hoặc lương | Chiếu/trả dữ liệu theo quyền cấp trường và mức nhạy cảm |
-| **Mass assignment** | Gửi `PATCH` đổi `tenantId`, `ownerId`, `classification` | Danh sách trường được phép sửa, validate và kiểm tra action tương ứng |
-| **Tải tệp bỏ qua policy** | Có URL trực tiếp tới object storage dù quyền tài liệu đã bị thu hồi | Chỉ phát hành liên kết tải sau khi kiểm tra quyền; giới hạn hạn dùng/phạm vi và phương án thu hồi |
-| **Danh sách/thống kê lộ dữ liệu** | `search`, `count`, `export` trả thông tin của resource bị cấm | Ràng buộc tập dữ liệu có quyền trước lọc nghiệp vụ, phân trang, tổng hợp |
-| **Quyền cũ trong cache** | Tài liệu được chuyển tenant/chủ sở hữu nhưng vẫn dùng quyền cache cũ | Cache có phạm vi tenant, version và chiến lược vô hiệu hóa khi thay đổi |
-| **Kiểm tra–thực thi không nhất quán** | Task bị khóa sau khi policy cho sửa nhưng trước lúc ghi | Kiểm tra điều kiện cập nhật hoặc dùng transaction phù hợp |
+| **BOLA/IDOR** (missing object-level authorization) | Change `GET /reports/R1` to `/reports/R2` to read another user's report | Check permissions on the actual resource after lookup, not just a general role |
+| **Cross-tenant access** | User in `T1` submits a report ID belonging to `T2` | Enforce verified tenant constraints in both queries and policies |
+| **Trusting URL relationships** | URL says `projects/P1/tasks/K5`, but `K5` actually belongs to `P2` | Verify parent/child relationships on the server |
+| **Checking only the parent resource** | Allowed to view a project, so allowed to download a confidential file of a child document | Define inheritance rules and exceptions at each level |
+| **Bypassed field-level authorization** | Permitted to view a profile, so API also returns national ID or salary | Project/return fields based on field-level permissions and sensitivity |
+| **Mass assignment** | Send `PATCH` to modify `tenantId`, `ownerId`, or `classification` | Allowlist editable fields, validate input, and check the corresponding action |
+| **File downloads bypassing policy** | Direct object storage URL still works after document access was revoked | Issue download links only after permission checks; limit expiry/scope and plan revocation |
+| **List/statistics data leakage** | `search`, `count`, or `export` returns info about forbidden resources | Constrain the authorized dataset before business filters, pagination, and aggregation |
+| **Stale cached permissions** | Document moved to another tenant/owner while stale cached permissions still apply | Tenant-scoped, versioned caches with invalidation on state changes |
+| **Inconsistent check-to-execution** | Task locked after policy allowed editing but before the write executes | Enforce conditional updates or appropriate transactions |
 
-### Resource trong URL chia sẻ và tệp tải xuống
+### Resources in Shared URLs and File Downloads
 
-Một liên kết chia sẻ có token mang tính năng lực (*capability URL*) đôi khi **chính là cơ chế cấp quyền theo thiết kế**. Nếu hệ thống dùng cách này, cần coi token là bí mật có thể cấp phạm vi truy cập cụ thể, thiết kế hạn dùng, phạm vi tài nguyên, action, thu hồi và chống rò rỉ. Điều đó khác với việc dùng một ID khó đoán rồi mặc nhiên bỏ qua authorization.
+A sharing link containing a capability token (*capability URL*) is sometimes **the intended authorization mechanism by design**. If the system uses this approach, treat the token as a secret capable of granting a specific access scope, and design expiration, resource scope, allowed actions, revocation, and anti-leakage controls. That differs from using a hard-to-guess ID and skipping authorization.
 
-Với object storage, đường dẫn tệp hoặc signed URL không thể tự chứng minh quyền của người dùng hiện tại. Chính sách có thể cho phép tải khi kiểm tra quyền ở thời điểm phát hành URL, nhưng phải xác định hậu quả của việc URL còn hiệu lực sau khi quyền gốc bị thu hồi. Tài liệu nhạy cảm có thể yêu cầu URL ngắn hạn, proxy tải qua service hoặc cơ chế thu hồi chặt hơn.
+With object storage, a file path or signed URL cannot by itself prove the current user's permission. Policy may permit downloading when checking permissions at URL issuance time, but you must account for the impact of the URL remaining valid after underlying permissions are revoked. Sensitive documents may require short-lived URLs, service-proxied downloads, or stricter revocation mechanisms.
 
-## 10. Resource trong quản lý chính sách và kiểm toán
+## 10. Resources in Policy Management and Auditing
 
-Để thiết kế policy dễ bảo trì, hãy xây một **bảng phân loại resource** cho hệ thống:
+To keep policies maintainable, build a **resource taxonomy table** for the system:
 
-| Resource type | ID/scope | Các action chính | Dữ liệu cần cho quyết định |
+| Resource type | ID/scope | Core actions | Data needed for decisions |
 | --- | --- | --- | --- |
 | `project` | `(tenantId, projectId)` | `read`, `create`, `update`, `delete` | Membership, owner, status |
 | `task` | `(tenantId, taskId)` + `projectId` | `read`, `assign`, `update` | Parent project, assignee, status |
 | `report` | `(tenantId, reportId)` | `read`, `export`, `publish` | Owner, classification, status, MFA |
-| `attachment` | `(tenantId, fileId)` + `documentId` | `read`, `download`, `delete` | Quyền của document cha, classification, sharing |
-| `tenant-settings` | `tenantId` | `read`, `manage` | Vai trò quản trị và yêu cầu xác thực mạnh |
+| `attachment` | `(tenantId, fileId)` + `documentId` | `read`, `download`, `delete` | Parent document permissions, classification, sharing |
+| `tenant-settings` | `tenantId` | `read`, `manage` | Admin role and strong authentication requirements |
 
-Mỗi loại resource nên có **nguồn dữ liệu xác thực**, cấu trúc ID, các quan hệ, vòng đời, người quản lý chính sách và nơi thực thi quyền. Tên action phải nhất quán giữa API, backend job, policy engine, log và bộ kiểm thử.
+Each resource type should have an **authoritative data source**, ID structure, relationships, lifecycle, policy owner, and enforcement points. Action names must be consistent across APIs, backend jobs, policy engines, logs, and test suites.
 
-Log authorization cần đủ để giải thích **yêu cầu đã tác động vào resource nào**, ví dụ:
+Authorization logs must capture enough detail to explain **which resource the request acted on**, for example:
 
 ```json
 {
@@ -336,58 +336,58 @@ Log authorization cần đủ để giải thích **yêu cầu đã tác động
 }
 ```
 
-Đây là ví dụ một sự kiện kiểm toán, không phải thông báo lỗi công khai cho client: mã lý do chi tiết như `tenant-mismatch` có thể chỉ nên xuất hiện trong log nội bộ để tránh tiết lộ sự tồn tại của resource. Không ghi token, nội dung tệp, dữ liệu cá nhân nhạy cảm hoặc metadata quá mức vào log. Với thao tác cấp/thu hồi quyền chia sẻ cho resource, cần kiểm toán cả **thay đổi entitlement/ACL** lẫn **quyết định runtime**.
+This is an example audit event, not a public error message returned to the client: detailed reason codes such as `tenant-mismatch` should likely appear only in internal logs to avoid disclosing resource existence. Do not log tokens, file contents, sensitive personal data, or excessive metadata. For granting/revoking sharing permissions on a resource, audit both **entitlement/ACL changes** and **runtime decisions**.
 
-## 11. Bảng kiểm thử quyền theo resource
+## 11. Resource-Based Permission Test Matrix
 
-Để phát hiện sai sót, hãy kiểm thử những trường hợp chỉ khác **một thuộc tính hoặc quan hệ của resource**:
+To catch defects, test cases that vary by **a single resource attribute or relationship**:
 
-| Ca kiểm thử | Biến thể resource / context | Kỳ vọng theo chính sách ví dụ |
+| Test case | Resource / context variant | Expected outcome under example policy |
 | --- | --- | --- |
-| Đọc báo cáo chính chủ | `normal`, cùng tenant, `ownerId=userId`, membership active | `ALLOW` |
-| Đọc báo cáo người khác | `normal`, cùng tenant, không phải owner, role `analyst` | `DENY` |
-| Lead đọc báo cáo cùng tenant | `normal`, `lead`, membership active | `ALLOW` |
-| ID báo cáo tenant khác | `resource.tenantId=T2`, active tenant `T1` | `DENY` |
-| Sai membership tenant | Membership `T2`, active tenant `T1` | `DENY` |
-| Membership bị thu hồi | `membership.active=false` | `DENY` |
-| Resource bị xóa | `status=deleted` | `DENY` |
-| Báo cáo mật thiếu MFA | `restricted`, `lead`, `mfaVerified=false` | `DENY` |
-| Báo cáo mật có MFA | `restricted`, `lead`, `mfaVerified=true` | `ALLOW` |
-| Không tìm thấy resource | `report=null` | `DENY`, phản hồi không lộ dữ liệu |
-| Giả mạo owner/tenant | Client tự gửi `ownerId`, `tenantId` khác dữ liệu server | Quyết định chỉ dùng dữ liệu đáng tin cậy |
-| Thao tác hàng loạt hỗn hợp | Một phần ID có quyền, một phần ID không có quyền | Không xử lý ID bị cấm; tuân thủ quy tắc atomic/partial đã định nghĩa |
+| Owner reads own report | `normal`, same tenant, `ownerId=userId`, active membership | `ALLOW` |
+| Reading someone else's report | `normal`, same tenant, not owner, `analyst` role | `DENY` |
+| Lead reads same-tenant report | `normal`, `lead`, active membership | `ALLOW` |
+| Other tenant's report ID | `resource.tenantId=T2`, active tenant `T1` | `DENY` |
+| Wrong tenant membership | Membership `T2`, active tenant `T1` | `DENY` |
+| Revoked membership | `membership.active=false` | `DENY` |
+| Deleted resource | `status=deleted` | `DENY` |
+| Confidential report without MFA | `restricted`, `lead`, `mfaVerified=false` | `DENY` |
+| Confidential report with MFA | `restricted`, `lead`, `mfaVerified=true` | `ALLOW` |
+| Resource not found | `report=null` | `DENY`, non-leaking response |
+| Spoofed owner/tenant | Client sends `ownerId`, `tenantId` differing from server data | Decision uses only trusted server data |
+| Mixed bulk operation | Some IDs authorized, some unauthorized | Forbidden IDs are not processed; adheres to defined atomic/partial rules |
 
-Ngoài kiểm thử đơn vị cho hàm policy, hãy có kiểm thử tích hợp cho **đường đi thực tế**: gọi API bằng token thật, xác nhận lọc dữ liệu, cache, quy tắc cho resource cha/con, truy vấn danh sách và phát hành URL tải tệp. Một bất biến quan trọng là:
+In addition to unit tests for policy functions, include integration tests for **real execution paths**: call APIs with real tokens and verify data filtering, caching, parent/child resource rules, list queries, and download URL issuance. An important invariant is:
 
 ```text
-Với mọi resource của tenant T2,
-không có subject chỉ có membership ở T1 nào được ALLOW,
-trừ khi tồn tại một quy tắc chia sẻ liên tenant hợp lệ, tường minh.
+For every resource of tenant T2,
+no subject with membership only in T1 is ever ALLOWED,
+unless a valid, explicit cross-tenant sharing rule exists.
 ```
 
-Kiểm thử bất biến này trên nhiều ID, action và vai trò có thể phát hiện lỗi mà một test thành công đơn lẻ không phát hiện được.
+Testing this invariant across many IDs, actions, and roles catches bugs that a single happy-path test misses.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Một hệ thống hỗ trợ khách hàng lưu `ticket` có các trường: `id`, `tenantId`, `projectId`, `assigneeId`, `status`, `containsPersonalData`. Có ba vai trò `agent`, `lead`, `auditor`.
+A customer support system stores `ticket` records with the fields: `id`, `tenantId`, `projectId`, `assigneeId`, `status`, `containsPersonalData`. There are three roles: `agent`, `lead`, and `auditor`.
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- `agent` được **xem và cập nhật** ticket đang `open` được phân công cho mình trong cùng tenant.
-- `lead` được **xem và phân công lại** ticket trong tenant của mình, nhưng không được truy cập tenant khác.
-- `auditor` được **đọc** ticket trong tenant mình; nếu `containsPersonalData=true`, phiên phải thỏa điều kiện MFA.
-- Ticket đã `deleted` không được đọc/sửa qua API thông thường; membership hết hiệu lực không có quyền.
+- `agent` may **view and update** `open` tickets assigned to them within the same tenant.
+- `lead` may **view and reassign** tickets within their own tenant, but must not access other tenants.
+- `auditor` may **read** tickets in their tenant; if `containsPersonalData=true`, the session must satisfy MFA.
+- `deleted` tickets must not be read or edited through normal APIs; inactive memberships have no permissions.
 
-Hãy thực hiện lần lượt:
+Complete the following steps in order:
 
-1. Chỉ ra **resource type**, resource instance, khóa định danh, resource cha (nếu có) và các thuộc tính cần cho quyết định.
-2. Đề xuất các action tách biệt: `ticket:read`, `ticket:update`, `ticket:assign`.
-3. Viết điều kiện `ALLOW` và rào chắn `DENY` cho từng action theo subject, resource và context.
-4. Chỉ ra nơi tải `ticket` đáng tin cậy, vị trí kiểm tra quan hệ tenant/project và nơi server thực thi quyết định.
-5. Lập ít nhất tám ca kiểm thử, bao gồm: đổi ID ticket để đọc của người khác, truy cập chéo tenant, giả mạo `assigneeId`, thiếu MFA, ticket đã xóa, membership bị thu hồi, truy vấn danh sách và export hàng loạt.
+1. Identify the **resource type**, resource instance, identifying key, parent resource (if any), and attributes needed for decisions.
+2. Propose separate actions: `ticket:read`, `ticket:update`, `ticket:assign`.
+3. Write `ALLOW` conditions and `DENY` guardrails for each action across subject, resource, and context.
+4. Identify where the trusted `ticket` is loaded, where tenant/project relationships are verified, and where the server enforces the decision.
+5. Design at least eight test cases, covering: swapping ticket ID to read someone else's ticket, cross-tenant access, spoofing `assigneeId`, missing MFA, deleted ticket, revoked membership, list queries, and bulk export.
 
-**Gợi ý tự đối chiếu:** Đối với `ticket:update`, việc có role `agent` là chưa đủ; cần `ticket.tenantId` khớp tenant đã xác minh, `ticket.assigneeId` khớp subject, `ticket.status=open` và membership còn hiệu lực. Với `ticket:assign`, chỉ role `lead` được thực hiện trên ticket cùng tenant; việc **thay đổi `assigneeId`** cũng cần kiểm tra người được phân công thuộc phạm vi hợp lệ nếu nghiệp vụ yêu cầu. Với `auditor`, điều kiện MFA có thể chỉ áp dụng cho ticket nhạy cảm. Không dùng thuộc tính do client tự khai làm nguồn quyết định.
+**Self-check hint:** For `ticket:update`, having the `agent` role is not enough; `ticket.tenantId` must match the verified tenant, `ticket.assigneeId` must match the subject, `ticket.status=open`, and membership must be active. For `ticket:assign`, only the `lead` role may perform it on same-tenant tickets; **changing `assigneeId`** must also check that the new assignee belongs to a valid scope if required by business rules. For `auditor`, the MFA condition may apply only to sensitive tickets. Never use client-asserted attributes as a decision source.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Resource là mục tiêu cụ thể của hành động cần phân quyền**, có danh tính, phạm vi, thuộc tính và đôi khi có quan hệ cha/con hoặc ACL riêng. Một permission hoặc role chung không đủ để cho phép truy cập mọi instance. Thiết kế an toàn phải xác định được **resource thật ở server**, áp dụng policy theo **subject – action – resource – context**, bảo vệ ranh giới tenant, kiểm tra quyền nhất quán trên từng đối tượng/tập đối tượng và kiểm thử cả những đường truy cập trực tiếp không đi qua giao diện.
+**A resource is the specific target of an action requiring authorization**, carrying an identity, scope, attributes, and sometimes parent/child relationships or per-object ACLs. A broad permission or role is not enough to allow access to every instance. Secure design must resolve the **real resource on the server**, apply policy across **subject – action – resource – context**, protect tenant boundaries, check permissions consistently on each object and collection, and test direct access paths that bypass the UI.

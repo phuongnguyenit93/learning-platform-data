@@ -1,73 +1,73 @@
-# Login form — Thiết kế biểu mẫu đăng nhập web an toàn và dễ sử dụng
+# Login form — Designing secure and usable web login forms
 
-> **Chương:** Authentication trong web  
-> **Chủ đề:** Login form  
-> **Phạm vi:** Security Authentication Fundamentals — thiết kế biểu mẫu đăng nhập trên trình duyệt, xử lý credential an toàn, tích hợp session/MFA/passkey, chống CSRF và account enumeration, bảo vệ quyền riêng tư và khả năng tiếp cận.
+> **Chapter:** Web Authentication  
+> **Topic:** Login form  
+> **Scope:** Security Authentication Fundamentals — designing browser-based login forms, handling credentials securely, integrating sessions/MFA/passkeys, preventing CSRF and account enumeration, and protecting privacy and accessibility.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả vai trò của login form trong toàn bộ authentication flow của ứng dụng web.
-2. Thiết kế form HTML đúng ngữ nghĩa, tương thích password manager và browser autofill.
-3. Gửi credential qua HTTPS bằng phương thức phù hợp, tránh đưa secret vào URL hoặc log.
-4. Bảo vệ login form trước CSRF, XSS, clickjacking, brute force và account enumeration.
-5. Xử lý lỗi đăng nhập, MFA và step-up mà không cấp session quá sớm.
-6. Quản lý session cookie an toàn sau khi xác thực thành công.
-7. Tích hợp passkey hoặc chuyển hướng tới identity provider mà không tự thu thập mật khẩu của IdP.
-8. Bảo đảm form có label, keyboard navigation, thông báo lỗi và hỗ trợ công nghệ trợ năng.
-9. Xây dựng bộ kiểm thử cho browser, server, session, security headers và các luồng lỗi.
+1. Describe the role of a login form in the overall web application authentication flow.
+2. Design semantic HTML forms compatible with password managers and browser autofill.
+3. Transmit credentials over HTTPS using appropriate methods while keeping secrets out of URLs and logs.
+4. Protect login forms against CSRF, XSS, clickjacking, brute force, and account enumeration.
+5. Handle login errors, MFA, and step-up without issuing sessions prematurely.
+6. Manage session cookies securely after successful authentication.
+7. Integrate passkeys or redirect to an identity provider without collecting IdP passwords directly.
+8. Ensure forms include proper labels, keyboard navigation, error messages, and assistive technology support.
+9. Build test suites covering browsers, servers, sessions, security headers, and error paths.
 
-## 1. Login form nằm ở đâu trong authentication flow?
+## 1. Where does a login form fit in the authentication flow?
 
-**Login form** là giao diện web để người dùng bắt đầu một quy trình xác thực. Form thường thu thập username/email và password, hoặc khởi tạo một phương thức khác như passkey, security key, one-time code hay đăng nhập liên kết.
+A **login form** is the web interface where users initiate an authentication workflow. The form typically collects a username/email and password, or initiates another method such as a passkey, security key, one-time code, or federated login.
 
-Form chỉ là một phần của authentication system. Việc người dùng nhập đúng dữ liệu vào giao diện chưa chứng minh danh tính. Server hoặc identity provider vẫn phải xác minh credential, áp dụng policy, hoàn tất MFA nếu cần và tạo session an toàn.
+The form is only one part of the authentication system. Entering valid data into the UI does not prove identity. The server or identity provider must still verify credentials, enforce policy, complete MFA if required, and create a secure session.
 
-Một flow đơn giản:
+A simple flow:
 
 `````````mermaid
 flowchart TD
-    A["Người dùng mở trang đăng nhập"] --> B["Browser tải form qua HTTPS"]
-    B --> C["Người dùng nhập credential hoặc chọn passkey"]
-    C --> D["Gửi request tới authentication endpoint"]
-    D --> E{"Credential hợp lệ?"}
-    E -- "Không" --> F["Trả lỗi an toàn và áp dụng risk controls"]
+    A["User opens login page"] --> B["Browser loads form over HTTPS"]
+    B --> C["User enters credentials or selects passkey"]
+    C --> D["Send request to authentication endpoint"]
+    D --> E{"Credentials valid?"}
+    E -- "No" --> F["Return safe error and apply risk controls"]
     F --> C
-    E -- "Có" --> G{"Cần MFA/step-up?"}
-    G -- "Có" --> H["Xác minh yếu tố bổ sung"]
-    H --> I{"MFA thành công?"}
-    I -- "Không" --> F
-    I -- "Có" --> J["Tạo session mới"]
-    G -- "Không" --> J
-    J --> K["Đặt session cookie an toàn"]
-    K --> L["Chuyển tới trang được phép"]
+    E -- "Yes" --> G{"MFA/step-up required?"}
+    G -- "Yes" --> H["Verify additional factor"]
+    H --> I{"MFA succeeded?"}
+    I -- "No" --> F
+    I -- "Yes" --> J["Create new session"]
+    G -- "No" --> J
+    J --> K["Set secure session cookie"]
+    K --> L["Redirect to permitted page"]
 `````````
 
-### Các thành phần tham gia
+### Participating components
 
-- **Browser:** hiển thị form, quản lý autofill và gửi request;
-- **Web application:** render trang, xử lý CSRF và điều phối flow;
-- **Authentication service:** xác minh password, passkey hoặc factor;
-- **Identity provider:** có thể chịu trách nhiệm đăng nhập qua OIDC/SAML;
-- **Session store:** lưu trạng thái session phía server;
-- **Risk engine:** đánh giá hành vi, thiết bị và tín hiệu bất thường;
-- **Audit pipeline:** ghi kết quả xác thực mà không ghi secret.
+- **Browser:** renders the form, manages autofill, and dispatches requests;
+- **Web application:** renders pages, enforces CSRF, and orchestrates the flow;
+- **Authentication service:** verifies passwords, passkeys, or other factors;
+- **Identity provider:** may handle login via OIDC/SAML;
+- **Session store:** stores server-side session state;
+- **Risk engine:** evaluates behavior, device, and anomaly signals;
+- **Audit pipeline:** logs authentication outcomes without logging secrets.
 
-Form không được tự quyết định rằng người dùng đã xác thực chỉ vì JavaScript trả về thành công. Quyết định authentication phải được server xác minh và lưu bằng trạng thái có thẩm quyền.
+A form must never decide that a user is authenticated merely because client-side JavaScript returns success. Authentication decisions must be verified by the server and backed by authoritative state.
 
-## 2. Thiết kế HTML form đúng ngữ nghĩa
+## 2. Semantic HTML form design
 
-HTML form tiêu chuẩn thường tương thích tốt với browser, password manager, autofill, accessibility tool và các công cụ kiểm thử.
+Standard HTML forms are typically well compatible with browsers, password managers, autofill, accessibility tools, and testing frameworks.
 
-### Ví dụ form password cơ bản
+### Basic password form example
 
 `````````html
 <form method="post" action="/login" autocomplete="on">
   <input type="hidden" name="csrf_token" value="SERVER_GENERATED_TOKEN">
 
   <div>
-    <label for="username">Email hoặc tên đăng nhập</label>
+    <label for="username">Email or username</label>
     <input
       id="username"
       name="username"
@@ -80,7 +80,7 @@ HTML form tiêu chuẩn thường tương thích tốt với browser, password m
   </div>
 
   <div>
-    <label for="password">Mật khẩu</label>
+    <label for="password">Password</label>
     <input
       id="password"
       name="password"
@@ -90,232 +90,232 @@ HTML form tiêu chuẩn thường tương thích tốt với browser, password m
     >
   </div>
 
-  <button type="submit">Đăng nhập</button>
+  <button type="submit">Sign in</button>
 </form>
 `````````
 
-Đây là ví dụ cấu trúc. CSRF token phải được tạo và kiểm tra ở server, không dùng chuỗi minh họa trong production. Endpoint phải chạy qua HTTPS và xử lý request theo policy.
+This is a structural example. The CSRF token must be generated and verified on the server—never use placeholder strings in production. The endpoint must operate over HTTPS and handle requests per policy.
 
-### Dùng đúng input type và autocomplete
+### Using appropriate input types and autocomplete
 
-| Trường | HTML gợi ý | Mục đích |
+| Field | Suggested HTML | Purpose |
 | --- | --- | --- |
-| Username/email | type="text" hoặc type="email" theo định danh | Cho phép browser/password manager nhận diện username |
-| Password đăng nhập | type="password" | Che ký tự trên giao diện |
-| Password đăng ký/đổi | type="password" | Dùng autocomplete="new-password" |
-| OTP | type="text" hoặc type="tel" theo UX | Dùng autocomplete="one-time-code" |
-| Submit | button type="submit" | Kích hoạt submit form chuẩn |
+| Username/email | `type="text"` or `type="email"` per identifier | Enables browser/password manager username recognition |
+| Login password | `type="password"` | Masks characters in the UI |
+| Registration/change password | `type="password"` | Uses `autocomplete="new-password"` |
+| OTP | `type="text"` or `type="tel"` per UX | Uses `autocomplete="one-time-code"` |
+| Submit | `button type="submit"` | Triggers standard form submission |
 
-Đối với username, autocomplete="username" giúp password manager ghép đúng credential. Với mật khẩu đăng nhập, dùng autocomplete="current-password"; khi tạo hoặc thay password, dùng autocomplete="new-password". OTP có thể dùng autocomplete="one-time-code" để hỗ trợ autofill trên nền tảng tương thích.
+For usernames, `autocomplete="username"` helps password managers match the right credential. For sign-in passwords, use `autocomplete="current-password"`; when creating or changing passwords, use `autocomplete="new-password"`. OTP inputs can use `autocomplete="one-time-code"` to support autofill on compatible platforms.
 
-Không đặt autocomplete="off" một cách tùy tiện cho form đăng nhập. Chặn password manager thường làm người dùng chọn password yếu, tái sử dụng password hoặc lưu bí mật ở nơi kém an toàn hơn.
+Do not arbitrarily set `autocomplete="off"` on login forms. Blocking password managers often pushes users to choose weak passwords, reuse passwords, or store secrets in less secure locations.
 
-### Không chỉ dùng placeholder
+### Do not rely solely on placeholders
 
-Mỗi input cần label có thể truy cập bằng công nghệ trợ năng. Placeholder có thể cung cấp gợi ý ngắn nhưng không thay thế label vì nó biến mất khi người dùng nhập và thường có độ tương phản thấp.
+Every input needs a label accessible to assistive technologies. Placeholders can offer brief hints, yet cannot replace labels because they disappear once a user types and often lack sufficient contrast.
 
-### Không dùng JavaScript làm điều kiện duy nhất
+### Do not rely exclusively on JavaScript
 
-Form nên submit được theo HTML chuẩn. JavaScript có thể tăng trải nghiệm như hiển thị trạng thái đang gửi hoặc xác thực định dạng nhẹ ở client, nhưng server vẫn phải kiểm tra mọi dữ liệu và quyết định kết quả.
+Forms should be submittable via standard HTML. JavaScript can enhance UX—such as showing a loading state or lightweight client-side format validation—but the server must still validate all inputs and determine outcomes.
 
-## 3. Gửi credential an toàn
+## 3. Transmitting credentials securely
 
-Credential là dữ liệu nhạy cảm. Cách form truyền dữ liệu và cách ứng dụng xử lý request có ảnh hưởng trực tiếp tới nguy cơ lộ password.
+Credentials are sensitive data. How the form transmits data and how the application handles requests directly influence password exposure risk.
 
-### Dùng HTTPS
+### Use HTTPS
 
-- Chỉ phục vụ trang đăng nhập và endpoint xác thực qua HTTPS;
-- Chuyển hướng HTTP sang HTTPS trước khi form được hiển thị;
-- Bật HSTS theo kế hoạch triển khai domain;
-- Dùng certificate hợp lệ và cấu hình TLS hiện đại;
-- Không tải script, image hoặc stylesheet đăng nhập qua HTTP;
-- Tránh mixed content.
+- Serve the login page and authentication endpoints exclusively over HTTPS;
+- Redirect HTTP to HTTPS before rendering the form;
+- Enable HSTS according to the domain rollout plan;
+- Use valid certificates and modern TLS configurations;
+- Never load login scripts, images, or stylesheets over HTTP;
+- Eliminate mixed content.
 
-HTTPS bảo vệ dữ liệu trên đường truyền giữa browser và endpoint, nhưng không bảo vệ password nếu browser, server, extension, script bên thứ ba hoặc log bị compromise.
+HTTPS protects data in transit between browser and endpoint, but does not protect passwords if the browser, server, extensions, third-party scripts, or logs are compromised.
 
-### Dùng POST, không dùng GET
+### Use POST, never GET
 
-Password không được đưa vào query string hoặc URL. URL có thể xuất hiện trong browser history, proxy log, referrer, analytics và screenshot. Dùng POST body với content type phù hợp.
+Passwords must never be placed in query strings or URLs. URLs can appear in browser history, proxy logs, referrers, analytics, and screenshots. Use a `POST` body with an appropriate content type.
 
-POST không tự mã hóa dữ liệu; TLS mới bảo vệ đường truyền. Server cũng không được log raw request body hoặc Authorization header.
+`POST` does not encrypt data by itself; TLS protects transport. Servers must also avoid logging raw request bodies or `Authorization` headers.
 
-### Không phản chiếu password
+### Never echo passwords
 
-Khi trả lỗi, không echo username/password hoặc toàn bộ payload đã nhận. Không đưa credential vào:
+When returning errors, never echo back the username/password or the entire received payload. Never put credentials into:
 
-- URL hoặc redirect parameter;
-- HTML error page;
+- URLs or redirect parameters;
+- HTML error pages;
 - JavaScript console;
-- Application log/APM trace;
-- Analytics event;
-- Crash report;
-- Support ticket tự động.
+- Application logs/APM traces;
+- Analytics events;
+- Crash reports;
+- Automated support tickets.
 
-### Giới hạn request
+### Request limits
 
-Server nên giới hạn kích thước body, số field, độ dài username/password và thời gian xử lý. Giới hạn cần đủ rộng để chấp nhận passphrase dài hợp lệ và Unicode; không cắt ngắn password âm thầm.
+The server should enforce limits on body size, field count, username/password lengths, and processing time. Length limits should be generous enough for valid long passphrases and Unicode; never silently truncate passwords.
 
-## 4. CSRF và login CSRF
+## 4. CSRF and login CSRF
 
-Cross-Site Request Forgery (CSRF) thường được nhắc tới với thao tác đã đăng nhập, nhưng login endpoint cũng có thể bị tấn công.
+Cross-Site Request Forgery (CSRF) is often discussed for authenticated actions, yet login endpoints can also be targeted.
 
-### Login CSRF là gì?
+### What is login CSRF?
 
-Attacker có thể khiến browser của nạn nhân gửi form đăng nhập bằng credential thuộc về attacker. Nếu đăng nhập thành công, browser nạn nhân bị gắn vào account của attacker. Nạn nhân có thể tải lên dữ liệu, lưu thông tin thanh toán hoặc tạo nội dung trong account mà attacker kiểm soát, rồi attacker truy cập lại dữ liệu đó.
+An attacker can force a victim's browser to submit a login form using credentials belonging to the attacker. If login succeeds, the victim's browser is attached to the attacker's account. The victim may then upload data, save payment details, or create content inside an account the attacker controls, allowing the attacker to later retrieve that data.
 
-### Kiểm soát
+### Controls
 
-- Dùng synchronizer CSRF token hoặc cơ chế tương đương cho login transaction;
-- Gắn token với session/pre-auth state và kiểm tra server-side;
-- Kiểm tra Origin khi có và phù hợp;
-- Dùng Fetch Metadata như tín hiệu bổ sung;
-- Cấu hình SameSite cookie phù hợp;
-- Không dựa duy nhất vào SameSite để chống mọi CSRF;
-- Không cho phép login endpoint thay đổi account hoặc session theo tham số tùy ý.
+- Use synchronizer CSRF tokens or an equivalent mechanism for login transactions;
+- Bind the token to session/pre-auth state and verify it server-side;
+- Validate `Origin` when present and appropriate;
+- Use Fetch Metadata as an additional signal;
+- Configure appropriate `SameSite` cookies;
+- Do not rely solely on `SameSite` to stop all CSRF;
+- Do not allow login endpoints to switch accounts or sessions via arbitrary parameters.
 
-### CSRF token
+### CSRF tokens
 
-Token phải được tạo bằng nguồn ngẫu nhiên an toàn, gắn với transaction/session, có thời hạn và được kiểm tra ở server. Không dùng token cố định trong HTML tĩnh hoặc một giá trị chung cho mọi người dùng.
+Tokens must be generated from a secure random source, bound to the transaction/session, time-limited, and verified server-side. Never embed static tokens in cached HTML or share a single value across users.
 
 ### SameSite
 
-SameSite=Lax hoặc Strict có thể giảm một số request cookie cross-site. Tuy nhiên, lựa chọn phụ thuộc vào luồng SSO, redirect và yêu cầu sản phẩm. Cần kiểm tra hành vi browser thật và vẫn có CSRF protection phù hợp.
+`SameSite=Lax` or `Strict` can reduce certain cross-site cookie requests. However, selection depends on SSO flows, redirects, and product needs. Real browser behavior must be verified alongside appropriate CSRF protections.
 
-## 5. XSS, clickjacking và bảo vệ trang đăng nhập
+## 5. XSS, clickjacking, and protecting the login page
 
-Nếu attacker chạy được script trong origin của ứng dụng, họ có thể đọc dữ liệu người dùng nhập, thao tác DOM, gửi request hoặc đánh cắp session tùy cấu hình. Trang đăng nhập cần được bảo vệ như một trang nhạy cảm.
+If an attacker executes scripts in the application's origin, they can read user inputs, manipulate the DOM, issue requests, or steal sessions depending on configuration. The login page must be hardened as a high-sensitivity page.
 
-### Chống XSS
+### XSS prevention
 
-- Encode output theo ngữ cảnh HTML/attribute/JavaScript;
-- Tránh đưa dữ liệu không tin cậy vào innerHTML;
-- Dùng template engine có auto-escaping;
-- Sanitize nội dung HTML nếu sản phẩm thực sự cho phép HTML;
-- Dùng Content Security Policy phù hợp;
-- Hạn chế script bên thứ ba trên trang đăng nhập;
-- Tránh inline script hoặc giới hạn bằng nonce/hash CSP;
-- Cập nhật dependency và kiểm soát supply chain.
+- Context-aware output encoding for HTML/attribute/JavaScript contexts;
+- Avoid passing untrusted data into `innerHTML`;
+- Use template engines with auto-escaping;
+- Sanitize HTML content if the product legitimately permits HTML;
+- Deploy an appropriate Content Security Policy;
+- Restrict third-party scripts on login pages;
+- Avoid inline scripts or restrict them with CSP nonces/hashes;
+- Keep dependencies updated and manage supply chain security.
 
 ### Content Security Policy
 
-Một policy có thể giới hạn script, style, form destination và frame ancestor. Cấu hình phải dựa trên ứng dụng thật; không sao chép một policy mẫu rồi thêm unsafe-inline/unsafe-eval cho tới khi mọi thứ chạy.
+A policy can restrict scripts, styles, form destinations, and frame ancestors. Configurations must match the actual application; never copy a sample policy and add `unsafe-inline`/`unsafe-eval` until everything runs.
 
 ### Clickjacking
 
-Attacker có thể nhúng trang đăng nhập vào frame trong trang giả để dụ người dùng click. Dùng CSP frame-ancestors và/hoặc X-Frame-Options phù hợp với yêu cầu embedding. Nếu ứng dụng cần được nhúng bởi một domain tin cậy, chỉ allowlist domain cụ thể.
+Attackers can embed a login page inside a frame on a deceptive page to trick users into clicking. Use CSP `frame-ancestors` and/or `X-Frame-Options` aligned with embedding requirements. If the app needs to be embedded by a trusted domain, allowlist only that specific domain.
 
-### Giảm script trên trang login
+### Minimize scripts on the login page
 
-Không tải analytics, chat widget, advertising script hoặc tag manager không cần thiết trên trang thu thập password. Script bên thứ ba có thể đọc input hoặc can thiệp form nếu chạy cùng quyền trong origin.
+Do not load analytics, chat widgets, advertising scripts, or unnecessary tag managers on pages collecting passwords. Third-party scripts running with origin privileges can read inputs or tamper with forms.
 
-## 6. Xác minh password ở server
+## 6. Server-side password verification
 
-Browser không phải nơi xác minh password cuối cùng. Client-side check chỉ giúp trải nghiệm; attacker có thể bỏ qua JavaScript và gửi request trực tiếp.
+The browser is not the final authority for password verification. Client-side checks only improve UX; attackers can bypass JavaScript and send requests directly.
 
-### Luồng server-side
+### Server-side flow
 
-1. Parse request và xác minh CSRF;
-2. Chuẩn hóa username theo policy định danh;
-3. Tra cứu account bằng cơ chế chống enumeration;
-4. Lấy password hash và metadata từ credential store;
-5. Dùng password hashing library chuẩn để verify;
-6. Đánh giá rate limit, risk và trạng thái account;
-7. Nếu cần, yêu cầu MFA/step-up;
-8. Chỉ sau khi hoàn tất toàn bộ bước, tạo session authenticated;
-9. Ghi audit outcome mà không lưu password.
+1. Parse the request and verify CSRF;
+2. Normalize the username per identity policy;
+3. Look up the account using anti-enumeration controls;
+4. Fetch the password hash and metadata from the credential store;
+5. Verify using a standard password hashing library;
+6. Evaluate rate limits, risk, and account status;
+7. If required, prompt for MFA/step-up;
+8. Only after all steps pass, create an authenticated session;
+9. Record the audit outcome without storing the password.
 
 ### Password storage
 
-Không lưu password plaintext hoặc dùng SHA-256 đơn lẻ. Dùng password hashing function chuyên dụng như Argon2id hoặc lựa chọn phù hợp theo nền tảng/chính sách; salt riêng cho từng password và tham số cost được benchmark.
+Never store plaintext passwords or use bare SHA-256. Use a dedicated password hashing function such as Argon2id or an approved platform/policy option, with a unique salt per password and benchmarked cost parameters.
 
-Pepper có thể là lớp bổ sung nếu được lưu tách khỏi database trong secret manager/KMS/HSM. Không tự triển khai thuật toán mật mã.
+A pepper may serve as an added layer if stored separately from the database in a secret manager/KMS/HSM. Never invent custom cryptographic algorithms.
 
-### Không tin dữ liệu từ client
+### Do not trust client-supplied fields
 
-Các field như user_id, role, is_admin, authenticated=true hoặc account_status gửi từ browser không được dùng để quyết định danh tính/quyền. Server phải xác định principal từ credential đã xác minh và authorization policy.
+Fields such as `user_id`, `role`, `is_admin`, `authenticated=true`, or `account_status` sent by the browser must never dictate identity or permissions. The server must derive the principal from verified credentials and authorization policy.
 
-## 7. Chống brute force, spraying và credential stuffing
+## 7. Preventing brute force, spraying, and credential stuffing
 
-Login form là mục tiêu tự nhiên của bot và automation. Bảo vệ cần nhiều chiều để tránh vừa bỏ lọt tấn công phân tán vừa khóa nhầm người dùng hợp lệ.
+Login forms are natural targets for bots and automation. Defenses need multiple dimensions to avoid both missing distributed attacks and locking out legitimate users.
 
-### Rate limiting nhiều chiều
+### Multi-dimensional rate limiting
 
-- Theo account/subject;
-- Theo IP hoặc network;
-- Theo device/session signal;
-- Theo tenant/application;
-- Theo toàn bộ authentication service;
-- Theo hành vi và risk.
+- By account/subject;
+- By IP or network;
+- By device/session signal;
+- By tenant/application;
+- Globally across the authentication service;
+- By behavior and risk.
 
-Không dùng một ngưỡng IP duy nhất vì nhiều người có thể dùng chung NAT, VPN hoặc mạng di động. Không khóa account vô thời hạn chỉ vì người ngoài gửi password sai.
+Never rely on a single IP threshold because many legitimate users share NAT, VPNs, or mobile networks. Never lock accounts indefinitely just because an outsider sends wrong passwords.
 
-### Progressive delay và adaptive challenge
+### Progressive delays and adaptive challenges
 
-Có thể tăng delay, yêu cầu challenge bổ sung hoặc step-up khi có pattern đáng ngờ. CAPTCHA chỉ là lớp bổ sung; cần phương án accessibility và không dùng nó thay MFA hoặc rate limiting.
+Increase delays, trigger extra challenges, or require step-up when suspicious patterns emerge. CAPTCHA is only a supplemental layer; accessibility alternatives are needed, and it never replaces MFA or rate limiting.
 
-### Thông báo lỗi không tiết lộ account
+### Error messages that do not leak accounts
 
-Tránh trả message khác nhau cho username không tồn tại, password sai và account bị hạn chế nếu điều đó cho phép enumeration. Public response có thể chung; audit nội bộ giữ reason code chính xác.
+Avoid returning distinct messages for nonexistent usernames, wrong passwords, and restricted accounts if doing so allows enumeration. Public responses can remain generic while internal audits capture exact reason codes.
 
 ### Breached-password screening
 
-Khi tạo hoặc đổi password, kiểm tra password có phổ biến hoặc đã xuất hiện trong breach corpus hay không. Bảo vệ password candidate trong quá trình tra cứu; không gửi plaintext tới bên thứ ba hoặc ghi vào log.
+During password creation or rotation, check whether a password is common or appears in breach corpora. Protect candidate passwords during lookup; never send plaintext to third parties or write them to logs.
 
-## 8. Thông báo lỗi và trạng thái form
+## 8. Error messages and form states
 
-Form cần cho người dùng biết phải làm gì tiếp theo mà không tiết lộ thông tin giúp attacker.
+Forms must tell users what to do next without disclosing details that aid attackers.
 
-### Message cho credential sai
+### Message for invalid credentials
 
-Một thông báo chung có thể là:
+A generic message can read:
 
 `````````text
-Không thể đăng nhập bằng thông tin đã cung cấp. Hãy kiểm tra lại và thử lần nữa.
+Unable to sign in with the provided credentials. Please check them and try again.
 `````````
 
-Không nói rõ username có tồn tại hay account đang bị khóa nếu caller chưa được xác thực và việc tiết lộ có thể tạo rủi ro.
+Do not disclose whether a username exists or whether an account is locked if the caller is unauthenticated and disclosure poses risk.
 
-### Lỗi có thể khắc phục
+### Actionable errors
 
-Có thể cung cấp hướng dẫn phù hợp:
+Provide helpful guidance where appropriate:
 
-- Kết nối tạm thời không khả dụng: thử lại sau;
-- Quá nhiều lần thử: chờ theo hướng dẫn, không tiếp tục gửi tự động;
-- MFA cần thiết: hoàn tất bước xác minh tiếp theo;
-- Password hết hạn theo policy hợp lệ: chuyển sang flow đổi password an toàn;
-- Account cần hỗ trợ: cung cấp kênh liên hệ đã được công bố.
+- Temporary connectivity failure: try again shortly;
+- Too many attempts: wait as instructed rather than retrying rapidly;
+- MFA required: complete the next verification step;
+- Password expired per valid policy: transition into a secure password-change flow;
+- Account needs assistance: point to published support channels.
 
-### Accessibility cho lỗi
+### Error accessibility
 
-- Đặt lỗi gần field liên quan;
-- Dùng aria-describedby để liên kết input và mô tả lỗi;
-- Dùng aria-invalid khi field có lỗi;
-- Có summary lỗi dễ tìm khi submit thất bại;
-- Đưa focus tới vùng lỗi hoặc field đầu tiên cần sửa theo thiết kế;
-- Không chỉ dùng màu đỏ để báo lỗi;
-- Không xóa dữ liệu username nếu không cần, nhưng luôn cân nhắc xóa password sau failure;
-- Không tự động xóa nội dung người dùng đang nhập khi một request mạng thất bại.
+- Place errors near the relevant field;
+- Use `aria-describedby` to associate inputs with error descriptions;
+- Set `aria-invalid` when a field fails validation;
+- Provide an easily discoverable error summary on failed submissions;
+- Move focus to the error summary or first invalid field by design;
+- Never rely solely on red coloring to indicate errors;
+- Preserve username input unless clearing is necessary, while always considering clearing passwords after failure;
+- Do not automatically clear user input when a network request fails.
 
-### Tránh lỗi quá chung gây khó sử dụng
+### Avoid overly vague errors that hurt usability
 
-Không tiết lộ account state không có nghĩa là không thể giúp người dùng. Có thể đưa liên kết “Quên mật khẩu?”, hướng dẫn kiểm tra bàn phím, caps lock hoặc lựa chọn phương thức khác mà không xác nhận account có tồn tại.
+Avoiding account state disclosure does not mean refusing to help users. Include a "Forgot password?" link, hints to check keyboard layout or Caps Lock, or alternative sign-in options without confirming whether the account exists.
 
-## 9. MFA và step-up sau password
+## 9. MFA and step-up after passwords
 
-Nếu account yêu cầu MFA, password đúng mới chỉ hoàn thành một bước. Không tạo session có đầy đủ quyền trước khi yếu tố bổ sung được xác minh.
+If an account requires MFA, a valid password completes only the first step. Never create a fully privileged session before additional factors are verified.
 
 ### Pre-authentication state
 
-Sau khi password đúng, server có thể tạo một trạng thái pre-authentication ngắn hạn:
+After a valid password, the server can issue a short-lived pre-authentication state:
 
-- Gắn với đúng account và login transaction;
-- Có expiry ngắn;
-- Chỉ cho phép gọi endpoint MFA;
-- Không được dùng như session authenticated;
-- Có rate limit và attempt limit;
-- Được consume khi MFA thành công hoặc hết hạn.
+- Bound to the specific account and login transaction;
+- Short expiry;
+- Authorized solely to invoke MFA endpoints;
+- Never accepted as an authenticated session;
+- Protected by rate limits and attempt caps;
+- Consumed once MFA succeeds or expires.
 
-### Flow minh họa
+### Illustrative flow
 
 `````````mermaid
 sequenceDiagram
@@ -335,150 +335,150 @@ sequenceDiagram
 
 ### MFA controls
 
-- Không log OTP hoặc push approval secret;
-- Giới hạn số lần thử;
-- Gắn challenge với transaction;
-- Không cho phép approve một challenge không do người dùng khởi tạo;
-- Có context như ứng dụng, vị trí hoặc hành động khi phù hợp;
-- Chống MFA fatigue bằng giới hạn prompt và cảnh báo;
-- Ưu tiên phương thức phishing-resistant cho account nhạy cảm.
+- Never log OTPs or push approval secrets;
+- Limit failed attempts;
+- Bind challenges to transactions;
+- Never allow approval of unsolicited challenges;
+- Include context such as application, location, or action where suitable;
+- Mitigate MFA fatigue using prompt throttling and alerts;
+- Prefer phishing-resistant methods for sensitive accounts.
 
-## 10. Passkey và passwordless login
+## 10. Passkeys and passwordless login
 
-Login form có thể hỗ trợ passkey song song với password hoặc trở thành passwordless.
+Login forms can support passkeys alongside passwords or operate passwordlessly.
 
 ### Passkey flow
 
-1. Browser yêu cầu server tạo WebAuthn challenge;
-2. Server lưu challenge gắn với login transaction;
-3. Browser gọi WebAuthn API;
-4. Authenticator thực hiện user verification và ký assertion;
-5. Browser gửi assertion về server;
-6. Server xác minh challenge, origin, RP ID, credential, chữ ký và trạng thái transaction;
-7. Server consume challenge và tạo session mới.
+1. The browser requests a WebAuthn challenge from the server;
+2. The server stores the challenge bound to the login transaction;
+3. The browser calls the WebAuthn API;
+4. The authenticator performs user verification and signs the assertion;
+5. The browser sends the assertion to the server;
+6. The server verifies the challenge, origin, RP ID, credential, signature, and transaction state;
+7. The server consumes the challenge and creates a new session.
 
-### Không tự xác minh ở browser
+### Never verify in the browser
 
-Browser chỉ chuyển kết quả WebAuthn. Server phải kiểm tra chữ ký và toàn bộ điều kiện protocol. Không tin cờ JavaScript như passkeySuccess=true.
+The browser merely transports the WebAuthn result. The server must verify the signature and all protocol requirements. Never trust a JavaScript flag like `passkeySuccess=true`.
 
 ### UX
 
-- Cho phép password manager/passkey autofill;
-- Có thể cung cấp nút “Đăng nhập bằng passkey”;
-- Dùng conditional mediation/autofill khi nền tảng hỗ trợ;
-- Có hướng dẫn khi người dùng không có passkey trên thiết bị;
-- Recovery/fallback phải có assurance phù hợp, không làm yếu toàn bộ hệ thống.
+- Support password manager/passkey autofill;
+- Optionally provide a "Sign in with a passkey" button;
+- Use conditional mediation/autofill where platform support exists;
+- Offer clear guidance when users lack a passkey on the current device;
+- Recovery/fallbacks must have commensurate assurance and not weaken the entire system.
 
 ### Password fallback
 
-Nếu vẫn giữ password fallback, nó phải có rate limit, password storage, MFA và recovery policy tương xứng. Một fallback yếu có thể trở thành con đường bỏ qua passkey.
+If password fallback remains enabled, it must maintain matching rate limits, password storage, MFA, and recovery policies. A weak fallback becomes a bypass around passkeys.
 
-## 11. Đăng nhập liên kết qua OIDC/SAML
+## 11. Federated login via OIDC/SAML
 
-Khi ứng dụng dùng identity provider bên ngoài hoặc IdP doanh nghiệp, browser nên được chuyển hướng tới endpoint đăng nhập của IdP. Ứng dụng không nên yêu cầu người dùng nhập password IdP vào form riêng của mình.
+When an app uses an external or corporate identity provider, the browser should redirect to the IdP's sign-in endpoint. The application should not prompt users to type their IdP password into its own form.
 
 ### OpenID Connect
 
-Với Authorization Code Flow cho web application:
+For web applications using Authorization Code Flow:
 
-- Dùng state để liên kết callback với browser transaction;
-- Dùng nonce để liên kết ID token với authentication request;
-- Dùng PKCE để bảo vệ authorization code;
-- Kiểm tra issuer, audience, signature, expiry và nonce;
-- Chỉ redirect tới URI đã đăng ký;
-- Không chấp nhận callback lặp hoặc state không khớp.
+- Use `state` to bind callbacks to browser transactions;
+- Use `nonce` to bind ID tokens to authentication requests;
+- Use PKCE to protect authorization codes;
+- Verify issuer, audience, signature, expiry, and `nonce`;
+- Redirect only to registered URIs;
+- Reject duplicate callbacks or mismatched `state`.
 
 ### SAML
 
-SP cần kiểm tra chữ ký, issuer, audience, recipient/destination, điều kiện thời gian, InResponseTo khi phù hợp và assertion ID replay. Không tạo session chỉ vì browser gửi một XML assertion chưa được xác minh.
+The SP must check signature, issuer, audience, recipient/destination, time conditions, `InResponseTo` when applicable, and assertion ID replay. Never establish a session simply because the browser posted an unverified XML assertion.
 
 ### Account linking
 
-Không tự động liên kết account chỉ dựa vào email claim nếu trust policy chưa cho phép. Cần kiểm tra issuer/subject ổn định, verified email semantics và yêu cầu reauthentication/consent khi liên kết danh tính nhạy cảm.
+Never auto-link accounts solely on an email claim unless trust policy permits it. Verify stable issuer/subject pairs, verified email semantics, and require reauthentication/consent for sensitive identity linking.
 
-## 12. Session cookie sau đăng nhập
+## 12. Session cookies after login
 
-Sau khi hoàn tất authentication và MFA, server tạo session mới. Cookie là bearer credential nên cần được bảo vệ cẩn thận.
+Once authentication and MFA finish, the server creates a new session. Because cookies are bearer credentials, protect them carefully.
 
 ### Session fixation
 
-Attacker có thể cố khiến nạn nhân dùng session ID mà attacker đã biết. Sau khi đăng nhập thành công, server phải rotate/regenerate session ID và không nâng quyền cho session ID cũ.
+Attackers may try to force victims onto a known session ID. Upon successful login, the server must rotate/regenerate the session ID and never elevate a pre-existing session ID.
 
 ### Cookie attributes
 
-Ví dụ:
+Example:
 
 `````````http
 Set-Cookie: __Host-session=OPAQUE_SESSION_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 `````````
 
-Đây là ví dụ minh họa. Prefix __Host- yêu cầu Secure, Path=/ và không có Domain attribute theo quy tắc browser; cần xác minh tương thích với domain/deployment thực tế.
+This is an illustrative example. The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute per browser rules; confirm compatibility with real domain/deployment setups.
 
-| Attribute | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Secure | Chỉ gửi cookie qua HTTPS |
-| HttpOnly | JavaScript không đọc trực tiếp cookie |
-| SameSite | Giảm một số request cookie cross-site |
-| Path | Giới hạn path gửi cookie |
-| Domain | Không khai báo nếu không cần chia sẻ subdomain |
-| Max-Age/Expires | Xác định thời hạn cookie |
+| `Secure` | Send cookie over HTTPS only |
+| `HttpOnly` | Prevent direct JavaScript reads |
+| `SameSite` | Reduce certain cross-site cookie requests |
+| `Path` | Restrict request paths receiving the cookie |
+| `Domain` | Omit unless subdomain sharing is required |
+| `Max-Age`/`Expires` | Define cookie lifetime |
 
-Cookie nên chứa session identifier ngẫu nhiên, không chứa password hoặc toàn bộ profile/quyền nhạy cảm. Session state và authorization phải được kiểm tra phía server.
+Cookies should hold random session identifiers—not passwords or full sensitive profiles/permissions. Session state and authorization must be enforced on the server.
 
 ### Session lifecycle
 
-- Idle timeout và absolute timeout;
-- Logout thu hồi session phía server;
-- Password change/recovery có thể revoke session khác;
-- Step-up có thể rotate session ID;
-- Theo dõi session bất thường;
-- Không lưu session token trong URL hoặc log;
-- Dùng CSRF protection cho thao tác thay đổi dữ liệu.
+- Idle and absolute timeouts;
+- Logout revokes server-side sessions;
+- Password changes/recovery may revoke other sessions;
+- Step-up may rotate the session ID;
+- Monitor anomalous sessions;
+- Never place session tokens in URLs or logs;
+- Apply CSRF protections for data-modifying operations.
 
-## 13. Remember me và thiết bị tin cậy
+## 13. Remember me and trusted devices
 
-Remember me giúp người dùng duy trì trạng thái đăng nhập lâu hơn, nhưng làm tăng giá trị của credential bị đánh cắp.
+"Remember me" extends login persistence for convenience, yet increases the value of stolen credentials.
 
-### Không lưu password
+### Never store passwords
 
-Không lưu password vào localStorage, cookie hoặc browser database để tự điền lại. Dùng session/persistent token được thiết kế cho mục đích này và quản lý vòng đời ở server.
+Never store passwords in `localStorage`, cookies, or browser databases for auto-refill. Use dedicated session/persistent tokens managed server-side.
 
-### Persistent session
+### Persistent sessions
 
-- Token ngẫu nhiên, đủ entropy;
-- Lưu verifier/hash phía server nếu phù hợp;
-- Rotation khi sử dụng;
-- Reuse detection;
-- Có thể revoke từng thiết bị;
-- Giới hạn thời gian và phạm vi;
-- Bảo vệ cookie bằng Secure/HttpOnly/SameSite;
-- Cho người dùng xem và thu hồi thiết bị/session.
+- Random tokens with high entropy;
+- Store server-side verifiers/hashes where appropriate;
+- Rotate tokens on use;
+- Detect token reuse;
+- Support per-device revocation;
+- Bound lifetime and scope;
+- Protect cookies with `Secure`/`HttpOnly`/`SameSite`;
+- Let users inspect and revoke devices/sessions.
 
-Không đánh dấu một thiết bị là trusted chỉ vì nó từng đăng nhập. Device signal là một yếu tố risk, không tự thay thế authentication.
+Never mark a device as permanently trusted merely because it logged in once. Device signals inform risk scoring rather than replacing authentication.
 
-## 14. Redirect sau đăng nhập
+## 14. Post-login redirects
 
-Ứng dụng thường chuyển người dùng tới trang họ muốn truy cập trước khi login. Nếu tham số return URL không được kiểm tra, attacker có thể lợi dụng open redirect để lừa người dùng hoặc đưa authorization response tới nơi không tin cậy.
+Applications often forward users to their intended destination after login. If return URLs are unchecked, attackers can exploit open redirects to phish users or steal authorization responses.
 
-### Kiểm soát
+### Controls
 
-- Ưu tiên lưu relative path đã được chuẩn hóa trong server-side transaction;
-- Nếu cho phép absolute URL, dùng allowlist origin rõ ràng;
-- Không chấp nhận javascript:, data: hoặc scheme không tin cậy;
-- Kiểm tra host, port, path và encoding sau canonicalization;
-- Không lấy redirect target trực tiếp từ hidden field mà không xác minh;
-- Giữ state/correlation để ràng buộc login transaction.
+- Prefer storing canonicalized relative paths in server-side transactions;
+- If absolute URLs are allowed, enforce an explicit origin allowlist;
+- Reject `javascript:`, `data:`, or untrusted schemes;
+- Check host, port, path, and encoding after canonicalization;
+- Never take redirect targets directly from unverified hidden fields;
+- Maintain `state`/correlation binding for login transactions.
 
-### Ví dụ
+### Examples
 
-Chấp nhận:
+Accept:
 
 `````````text
 /account
 /orders?filter=open
 `````````
 
-Từ chối:
+Reject:
 
 `````````text
 https://attacker.example/collect
@@ -486,238 +486,238 @@ https://attacker.example/collect
 javascript:alert(1)
 `````````
 
-Ví dụ chỉ minh họa. Quy tắc URL cần dựa trên router và deployment; canonicalization không đúng có thể làm allowlist bị bypass.
+Examples are illustrative. URL rules must match your router and deployment; improper canonicalization can allowlist-bypass.
 
-## 15. Accessibility và trải nghiệm người dùng
+## 15. Accessibility and user experience
 
-Một login form an toàn cần dùng được với nhiều thiết bị, phương thức nhập và công nghệ trợ năng. UX kém có thể khiến người dùng tạo password yếu, bỏ MFA hoặc tìm cách né kiểm soát.
+A secure login form must work across devices, input methods, and assistive technologies. Poor UX pushes users toward weak passwords, skipping MFA, or circumventing controls.
 
-### Checklist UX
+### UX checklist
 
-- Label rõ cho mọi field;
-- Có thể thao tác hoàn toàn bằng bàn phím;
-- Focus indicator nhìn thấy được;
-- Thứ tự tab hợp lý;
-- Error summary và inline error có thể được screen reader đọc;
-- Không chỉ dựa vào màu sắc;
-- Hỗ trợ zoom và màn hình nhỏ;
-- Password manager và autofill hoạt động;
-- Cho phép paste password;
-- Có nút show/hide password với accessible name và trạng thái rõ;
-- Không tự động submit khi người dùng chưa chủ động xác nhận;
-- Không yêu cầu câu đố hoặc thao tác không cần thiết;
-- Cung cấp phương thức thay thế nếu CAPTCHA hoặc biometric không phù hợp.
+- Clear labels for every field;
+- Full keyboard operability;
+- Visible focus indicators;
+- Logical tab order;
+- Screen-reader-accessible error summaries and inline errors;
+- Never rely on color alone;
+- Support zoom and small screens;
+- Ensure password managers and autofill work;
+- Allow pasting passwords;
+- Provide a show/hide password toggle with an accessible name and clear state;
+- Never auto-submit before explicit user confirmation;
+- Avoid puzzles or unnecessary friction;
+- Provide alternatives if CAPTCHAs or biometrics are unsuitable.
 
 ### Show/hide password
 
-Nút hiện/ẩn password có thể cải thiện trải nghiệm. Nó không được thay đổi giá trị input, gửi password tới server hoặc ghi vào log. Nút phải có type=button để không vô tình submit form và có trạng thái accessible.
+A password visibility toggle improves usability. It must never modify the input value, send the password to servers, or log values. The button must have `type="button"` to avoid accidentally submitting the form and maintain accessible state attributes.
 
-### Không ép password policy gây hại
+### Avoid harmful password policies
 
-Cho phép passphrase dài, password manager, paste và Unicode theo policy. Tránh ép thay ký tự máy móc hoặc đổi password định kỳ không có lý do.
+Permit long passphrases, password managers, pasting, and Unicode per policy. Avoid forcing arbitrary character substitutions or pointless periodic rotations.
 
-## 16. Privacy và data minimization
+## 16. Privacy and data minimization
 
-Login page thường xử lý username, password, IP, device signal, MFA context và đôi khi thông tin cá nhân khác. Chỉ thu thập dữ liệu cần thiết cho authentication, abuse prevention và audit.
+Login pages commonly process usernames, passwords, IPs, device signals, MFA contexts, and occasionally other personal data. Collect only data needed for authentication, abuse prevention, and auditing.
 
-### Nguyên tắc
+### Principles
 
-- Không log password/OTP/recovery code;
-- Giới hạn dữ liệu fingerprint và retention;
-- Không gửi input field tới analytics;
-- Không dùng session replay/heatmap script trên vùng nhập credential;
-- Không để error page chứa PII không cần thiết;
-- Giới hạn quyền truy cập audit;
-- Công bố mục đích sử dụng device/risk signal;
-- Bảo vệ backup, trace và support bundle.
+- Never log passwords/OTPs/recovery codes;
+- Limit fingerprinting data and retention;
+- Never send input fields to analytics;
+- Never run session replay/heatmap scripts on credential entry areas;
+- Keep unnecessary PII out of error pages;
+- Restrict access to audit logs;
+- Disclose usage of device/risk signals;
+- Protect backups, traces, and support bundles.
 
-### Third-party script
+### Third-party scripts
 
-Mỗi script trên login origin có thể có khả năng quan sát DOM hoặc input. Rà soát dependency, pin/version policy, CSP, SRI khi phù hợp và chỉ tải thành phần cần thiết.
+Any script executing on the login origin can observe the DOM or inputs. Audit dependencies, enforce version pinning policies, CSP, SRI where suitable, and load only essential components.
 
-## 17. Logging và giám sát login form
+## 17. Logging and monitoring login forms
 
-Audit cần đủ để phát hiện tấn công và điều tra nhưng không được ghi credential thô.
+Audits must capture enough detail to detect attacks and investigate incidents without recording raw credentials.
 
-### Event gợi ý
+### Suggested events
 
-| Event | Trường an toàn gợi ý |
+| Event | Suggested safe fields |
 | --- | --- |
-| auth.login.page_viewed | Request ID, route, coarse client context |
-| auth.login.started | Interaction ID, subject reference nếu có, client |
-| auth.login.failed | Reason code nội bộ, subject reference, source/device reference |
-| auth.login.succeeded | Subject, method, session reference |
-| auth.mfa.required | Transaction reference, factor type |
-| auth.mfa.failed/succeeded | Factor reference, outcome, transaction |
-| auth.passkey.started/completed | Credential reference, challenge transaction, outcome |
-| auth.session.created | Session reference, subject, method |
-| auth.session.revoked | Session reference, reason, actor |
-| auth.rate_limited | Dimension, policy version, result |
+| `auth.login.page_viewed` | Request ID, route, coarse client context |
+| `auth.login.started` | Interaction ID, subject reference if available, client |
+| `auth.login.failed` | Internal reason code, subject reference, source/device reference |
+| `auth.login.succeeded` | Subject, method, session reference |
+| `auth.mfa.required` | Transaction reference, factor type |
+| `auth.mfa.failed/succeeded` | Factor reference, outcome, transaction |
+| `auth.passkey.started/completed` | Credential reference, challenge transaction, outcome |
+| `auth.session.created` | Session reference, subject, method |
+| `auth.session.revoked` | Session reference, reason, actor |
+| `auth.rate_limited` | Dimension, policy version, result |
 
-Không ghi password, OTP, TOTP seed, private key, raw assertion, raw access token, refresh token, cookie hoặc CSRF token.
+Never log passwords, OTPs, TOTP seeds, private keys, raw assertions, raw access tokens, refresh tokens, cookies, or CSRF tokens.
 
-### Chỉ số cần theo dõi
+### Metrics to monitor
 
-- Login success/failure rate;
-- Failure theo route, client, network và account cohort;
-- MFA challenge completion/failure;
-- Passkey adoption và fallback rate;
-- Rate-limit activation;
-- Login success sau chuỗi failure;
+- Login success/failure rates;
+- Failures by route, client, network, and account cohort;
+- MFA challenge completion/failure rates;
+- Passkey adoption and fallback rates;
+- Rate-limit activations;
+- Login successes following sequences of failures;
 - Session creation/revocation latency;
-- Error response distribution;
-- Tỷ lệ request thiếu CSRF hoặc origin bất thường;
-- Browser compatibility/accessibility issue.
+- Error response distributions;
+- Rates of missing CSRF tokens or anomalous origins;
+- Browser compatibility/accessibility issues.
 
-Không dùng metrics để tự động khóa account hàng loạt nếu chưa phân tích NAT, VPN, mạng di động và baseline.
+Do not use metrics to automatically lock accounts en masse without analyzing NAT, VPN, mobile networks, and baselines.
 
-## 18. Threat model: lỗi phổ biến của login form
+## 18. Threat model: common login form flaws
 
-| Rủi ro | Cách xảy ra | Kiểm soát |
+| Risk | How it happens | Control |
 | --- | --- | --- |
-| Credential interception | Form gửi qua HTTP hoặc mixed content | HTTPS, HSTS, không tải tài nguyên HTTP |
-| Password in URL | Dùng GET hoặc redirect query | POST body, redaction |
-| CSRF/login CSRF | Attacker ép browser submit login | CSRF token, Origin/Fetch Metadata, SameSite |
-| XSS | Script độc hại đọc password hoặc session | Output encoding, CSP, dependency control |
-| Clickjacking | Form bị nhúng trong trang giả | CSP frame-ancestors/X-Frame-Options |
-| Brute force | Thử nhiều password | Multi-dimensional rate limit, progressive delay |
-| Password spraying | Thử ít password trên nhiều account | Detection theo subject/source/campaign |
-| Credential stuffing | Dùng cặp password bị lộ | Breach screening, MFA/passkey, detection |
-| Account enumeration | Response tiết lộ account tồn tại | Generic public response và timing review |
-| Session fixation | Giữ session ID trước login | Rotate session ID sau authentication |
-| Premature session | Tạo full session trước MFA | Pre-auth state giới hạn và short-lived |
-| Open redirect | return URL trỏ ra domain attacker | Relative path/allowlist và canonicalization |
-| Token theft | Token lưu trong URL/localStorage/log | Secure cookie, short lifetime, rotation/revocation |
-| MFA fatigue | Prompt lặp để dụ approve | Rate limit, number matching/context, alert |
-| Weak fallback | Password/recovery yếu hơn passkey | Assurance nhất quán trên mọi entry path |
-| Third-party script | Script bên ngoài đọc DOM/input | Minimize scripts, CSP, integrity/review |
-| Cache leakage | Trang/response login bị cache sai | Cache-Control phù hợp, no-store cho nội dung nhạy cảm |
-| Information leakage | Error trả stack trace hoặc account state | Response sanitization và request ID |
+| Credential interception | Form sent over HTTP or mixed content | HTTPS, HSTS, no HTTP assets |
+| Password in URL | Using GET or redirect query parameters | POST body, redaction |
+| CSRF/login CSRF | Attacker forces browser to submit login | CSRF tokens, `Origin`/Fetch Metadata, `SameSite` |
+| XSS | Malicious script reads passwords or sessions | Output encoding, CSP, dependency controls |
+| Clickjacking | Form embedded in deceptive frame | CSP `frame-ancestors`/`X-Frame-Options` |
+| Brute force | Trying many passwords | Multi-dimensional rate limits, progressive delays |
+| Password spraying | Trying few passwords across many accounts | Detection by subject/source/campaign |
+| Credential stuffing | Reusing breached password pairs | Breach screening, MFA/passkeys, detection |
+| Account enumeration | Responses reveal account existence | Generic public responses and timing review |
+| Session fixation | Reusing pre-login session ID | Rotate session ID after authentication |
+| Premature session | Creating full session prior to MFA | Limited, short-lived pre-auth state |
+| Open redirect | `returnUrl` points to attacker domain | Relative paths/allowlists and canonicalization |
+| Token theft | Tokens stored in URL/`localStorage`/logs | Secure cookies, short lifetimes, rotation/revocation |
+| MFA fatigue | Repeated prompts tricking approval | Rate limits, number matching/context, alerts |
+| Weak fallback | Password/recovery weaker than passkey | Consistent assurance across all entry paths |
+| Third-party scripts | External scripts inspect DOM/inputs | Minimize scripts, CSP, integrity/review |
+| Cache leakage | Login page/response improperly cached | Appropriate `Cache-Control`, `no-store` for sensitive content |
+| Information leakage | Errors expose stack traces or account state | Response sanitization and request IDs |
 
-## 19. Tình huống thiết kế: login form cho cổng nhân viên
+## 19. Design scenario: login form for an employee portal
 
-Một cổng nhân viên dùng username/password, TOTP và session cookie. Trang đăng nhập có analytics, nút nhớ mật khẩu, redirect parameter và thông báo lỗi riêng cho account không tồn tại.
+An employee portal uses username/password, TOTP, and session cookies. The login page includes analytics, a remember-password toggle, a redirect parameter, and distinct error messages for nonexistent accounts.
 
-### Thiết kế ban đầu có vấn đề
+### Flaws in the initial design
 
-1. Form dùng GET nên password xuất hiện trong URL;
-2. Browser bị chặn autofill vì autocomplete=off;
-3. Endpoint không kiểm tra CSRF;
-4. Error message tiết lộ account tồn tại;
-5. Rate limit chỉ theo IP;
-6. Session authenticated được tạo ngay sau password trước khi TOTP hoàn tất;
-7. Session ID không đổi sau login;
-8. returnUrl được redirect trực tiếp;
-9. Analytics script chạy trên trang nhập password;
-10. Cookie thiếu Secure và HttpOnly.
+1. Form uses `GET`, putting passwords in the URL;
+2. Autofill blocked via `autocomplete="off"`;
+3. Endpoint lacks CSRF validation;
+4. Error messages leak account existence;
+5. Rate limiting keys solely on IP;
+6. Authenticated session created immediately after password before TOTP finishes;
+7. Session ID unchanged after login;
+8. `returnUrl` redirected directly;
+9. Analytics script executes on password entry page;
+10. Cookie lacks `Secure` and `HttpOnly`.
 
-### Thiết kế lại
+### Redesign
 
-1. Form POST tới endpoint HTTPS, có CSRF token gắn với pre-auth transaction.
-2. Dùng autocomplete=username/current-password và label đúng ngữ nghĩa.
-3. Không tải analytics/session replay script trên vùng credential.
-4. Response lỗi công khai nhất quán, audit nội bộ giữ reason code.
-5. Rate limit theo account, source, device, tenant và service; có progressive delay.
-6. Password được verify bằng password hash chuyên dụng phía server.
-7. Sau password hợp lệ, tạo pre-auth state ngắn hạn chỉ cho phép TOTP.
-8. Sau TOTP thành công, rotate session ID và tạo authenticated session.
-9. Đặt cookie Secure, HttpOnly, SameSite phù hợp và host-only.
-10. Validate return path bằng relative path hoặc allowlist.
-11. Áp dụng CSP, frame-ancestors và cache policy phù hợp.
-12. Ghi audit không có password/OTP/session cookie.
+1. Form `POST`s to an HTTPS endpoint with a CSRF token bound to the pre-auth transaction.
+2. Use `autocomplete="username"`/`"current-password"` and semantic labels.
+3. Remove analytics/session replay scripts from credential inputs.
+4. Consistent public error responses while internal audits keep reason codes.
+5. Rate limits across account, source, device, tenant, and service with progressive delays.
+6. Verify passwords server-side with a dedicated password hashing function.
+7. After a valid password, create a short-lived pre-auth state permitting only TOTP verification.
+8. After TOTP succeeds, rotate the session ID and create an authenticated session.
+9. Set `Secure`, `HttpOnly`, appropriate `SameSite`, and host-only cookies.
+10. Validate return paths via relative paths or an allowlist.
+11. Apply CSP, `frame-ancestors`, and appropriate cache policies.
+12. Record audits without passwords, OTPs, or session cookies.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-- Credential không xuất hiện trong URL hoặc log;
-- Password manager/autofill hoạt động;
-- Attacker khó dùng login CSRF hoặc enumeration;
-- Không có session đầy đủ trước MFA;
-- Session cũ không được nâng quyền;
-- Redirect không thể đưa người dùng tới origin tùy ý;
-- Có thể điều tra login failure/success bằng request ID và audit reference.
+- Credentials never appear in URLs or logs;
+- Password managers and autofill function smoothly;
+- Attackers cannot easily exploit login CSRF or enumeration;
+- No full session exists prior to MFA;
+- Pre-auth sessions cannot be elevated;
+- Redirects cannot send users to arbitrary origins;
+- Login failures/successes can be investigated via request IDs and audit references.
 
-## 20. Bộ kiểm thử chấp nhận
+## 20. Acceptance test suite
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | How to test | Expected result |
 | --- | --- | --- |
-| HTTPS only | Mở login qua HTTP | Chuyển sang HTTPS trước khi gửi credential |
-| HSTS | Kiểm tra response security header | HSTS đúng policy |
-| POST method | Submit form | Password không xuất hiện trong URL |
-| Autocomplete | Kiểm tra username/password fields | Dùng username/current-password đúng |
-| Password manager | Thử autofill/paste | Hoạt động bình thường |
-| Label | Dùng screen reader | Field có accessible name |
-| Keyboard | Chỉ dùng bàn phím | Có thể hoàn tất flow và nhìn thấy focus |
-| CSRF missing | Submit không có token | Server từ chối |
-| CSRF replay | Dùng token transaction đã hết hạn/đã consume | Server từ chối theo policy |
-| Login CSRF | Ép browser submit account attacker | Không tạo session gắn nạn nhân vào account attacker |
-| Origin mismatch | Gửi request từ origin không được phép | Bị từ chối/đánh giá theo policy |
-| XSS payload | Đưa payload vào username/error context | Không thực thi script |
-| Clickjacking | Nhúng login trong frame không tin cậy | Bị chặn |
-| Mixed content | Kiểm tra tài nguyên login | Không có tài nguyên HTTP |
-| Account enumeration | So sánh account có/không tồn tại | Không có khác biệt công khai dễ khai thác |
-| Brute force | Thử nhiều password | Rate limit/progressive delay hoạt động |
-| Distributed attempts | Phân tán request qua nguồn | Detection đa chiều |
-| Password hash | Kiểm tra credential store | Không có plaintext hoặc fast hash đơn lẻ |
-| Password logging | Kiểm tra log/APM | Không có password candidate |
-| MFA required | Nhập password đúng nhưng bỏ MFA | Không có authenticated session |
-| MFA replay | Dùng lại OTP/challenge | Bị từ chối theo one-time policy |
-| Session fixation | Giữ pre-login session ID rồi login | Session ID mới được cấp |
-| Cookie flags | Kiểm tra Set-Cookie | Secure, HttpOnly, SameSite đúng policy |
-| Logout | Logout rồi dùng lại cookie | Session bị revoke |
-| Password reset | Reset password | Session/token bị xử lý theo policy |
-| Passkey challenge | Gửi assertion hợp lệ | Server verify challenge/origin/RP ID |
-| Passkey replay | Gửi lại assertion cũ | Bị từ chối |
-| OIDC state mismatch | Gửi callback state khác | Client từ chối |
-| OIDC nonce mismatch | ID token nonce không khớp | Client từ chối |
-| Open redirect | Gửi returnUrl tới domain ngoài | Bị từ chối hoặc thay bằng safe destination |
-| Third-party script | Kiểm tra login page requests | Không tải script không cần thiết |
-| Cache | Kiểm tra response nhạy cảm | Cache-Control phù hợp |
-| Error accessibility | Submit lỗi và dùng screen reader | Lỗi được thông báo rõ |
-| Unicode/password length | Dùng passphrase dài/Unicode hợp lệ | Không cắt ngắn hoặc normalize không nhất quán |
-| Rate-limit recovery | Thử endpoint quên mật khẩu | Cũng có rate limit và anti-enumeration |
-| Audit redaction | Kiểm tra event | Không có OTP, password, cookie hoặc token |
+| HTTPS only | Open login over HTTP | Redirects to HTTPS before credential entry |
+| HSTS | Inspect response security headers | HSTS matches policy |
+| POST method | Submit form | Password does not appear in URL |
+| Autocomplete | Inspect username/password fields | Correctly uses `username`/`current-password` |
+| Password manager | Test autofill/paste | Works properly |
+| Labels | Test with screen reader | Fields have accessible names |
+| Keyboard | Navigate solely via keyboard | Flow completes with visible focus |
+| Missing CSRF | Submit without token | Server rejects |
+| CSRF replay | Submit expired/consumed transaction token | Server rejects per policy |
+| Login CSRF | Force browser to submit attacker account | Does not bind victim to attacker's session |
+| Origin mismatch | Send request from disallowed origin | Rejected/evaluated per policy |
+| XSS payload | Inject payload in username/error context | Script does not execute |
+| Clickjacking | Embed login in untrusted frame | Blocked |
+| Mixed content | Inspect login assets | No HTTP resources loaded |
+| Account enumeration | Compare existing vs. nonexistent accounts | No easily exploitable public difference |
+| Brute force | Try repeated passwords | Rate limit/progressive delay activates |
+| Distributed attempts | Spread requests across sources | Multi-dimensional detection triggers |
+| Password hashes | Inspect credential store | No plaintext or bare fast hashes |
+| Password logging | Inspect logs/APM | No candidate passwords recorded |
+| MFA required | Enter right password but skip MFA | No authenticated session granted |
+| MFA replay | Reuse OTP/challenge | Rejected per one-time policy |
+| Session fixation | Hold pre-login session ID and log in | New session ID issued |
+| Cookie flags | Inspect `Set-Cookie` | `Secure`, `HttpOnly`, `SameSite` match policy |
+| Logout | Log out then reuse cookie | Session revoked |
+| Password reset | Reset password | Sessions/tokens handled per policy |
+| Passkey challenge | Submit valid assertion | Server verifies challenge/origin/RP ID |
+| Passkey replay | Resubmit old assertion | Rejected |
+| OIDC state mismatch | Send mismatched callback `state` | Client rejects |
+| OIDC nonce mismatch | Mismatched ID token `nonce` | Client rejects |
+| Open redirect | Supply `returnUrl` to external domain | Rejected or replaced with safe destination |
+| Third-party scripts | Inspect login page requests | No unnecessary scripts loaded |
+| Caching | Inspect sensitive responses | Appropriate `Cache-Control` set |
+| Error accessibility | Trigger error and test with screen reader | Errors announced clearly |
+| Unicode/password length | Use long passphrases/valid Unicode | Not truncated or inconsistently normalized |
+| Rate-limit recovery | Probe forgot-password endpoint | Also rate-limited and anti-enumeration |
+| Audit redaction | Inspect events | No OTPs, passwords, cookies, or tokens |
 
-Kiểm thử cần chạy trên browser thật, API, session store, identity provider và audit pipeline. Một unit test cho HTML không chứng minh CSRF, cookie, redirect hoặc session lifecycle an toàn trong production.
+Tests must run across real browsers, APIs, session stores, identity providers, and audit pipelines. Unit tests on HTML alone do not prove CSRF, cookie, redirect, or session lifecycle safety in production.
 
-## 21. Checklist triển khai Login form
+## 21. Login form implementation checklist
 
-- **Transport:** Login page và endpoint chỉ dùng HTTPS?
-- **HTML:** Form dùng POST, input type và autocomplete phù hợp?
-- **Accessibility:** Có label, keyboard flow, focus, error summary và screen reader support?
-- **Password manager:** Cho phép autofill và paste?
-- **Credential handling:** Password không xuất hiện trong URL, log, analytics hoặc error body?
-- **CSRF:** Login transaction có CSRF protection và Origin/Fetch Metadata policy phù hợp?
-- **XSS:** Có output encoding, CSP và kiểm soát third-party script?
-- **Clickjacking:** Có frame-ancestors/X-Frame-Options?
-- **Abuse protection:** Rate limit đa chiều, progressive delay và detection?
-- **Enumeration:** Response công khai không tiết lộ account state?
-- **Password storage:** Password hash chuyên dụng, salt và parameters phù hợp?
-- **MFA:** Không tạo full session trước khi factor bắt buộc hoàn tất?
-- **Passkey:** Challenge được tạo/xác minh/consume ở server?
-- **Federation:** OIDC/SAML được xử lý theo protocol, không thu thập password IdP?
-- **Session:** Session ID rotate, cookie Secure/HttpOnly/SameSite và revocation?
-- **Redirect:** return path được kiểm tra, không có open redirect?
-- **Remember me:** Không lưu password; persistent token có rotation/revocation?
-- **Privacy:** Không thu thập/log quá mức; login page giảm script bên thứ ba?
-- **Cache:** Response nhạy cảm không bị cache sai?
-- **Audit:** Event có request ID/reason code nhưng không có secret?
-- **Testing:** Đã thử CSRF, XSS, brute force, MFA, session fixation, redirect và accessibility?
+- **Transport:** Login page and endpoints strictly HTTPS?
+- **HTML:** Form uses `POST`, proper input types, and `autocomplete`?
+- **Accessibility:** Labels, keyboard flow, focus, error summary, and screen reader support?
+- **Password managers:** Autofill and paste permitted?
+- **Credential handling:** Passwords absent from URLs, logs, analytics, or error bodies?
+- **CSRF:** Login transactions protected with CSRF tokens and `Origin`/Fetch Metadata policies?
+- **XSS:** Output encoding, CSP, and third-party script controls active?
+- **Clickjacking:** `frame-ancestors`/`X-Frame-Options` configured?
+- **Abuse protection:** Multi-dimensional rate limiting, progressive delays, and detection?
+- **Enumeration:** Public responses hide account existence/state?
+- **Password storage:** Dedicated password hashing, unique salts, tuned parameters?
+- **MFA:** Full session withheld until required factors succeed?
+- **Passkeys:** Challenges generated/verified/consumed server-side?
+- **Federation:** OIDC/SAML follow protocol without collecting IdP passwords?
+- **Sessions:** Session IDs rotated; `Secure`/`HttpOnly`/`SameSite` cookies and revocation?
+- **Redirects:** Return paths validated; zero open redirects?
+- **Remember me:** No stored passwords; persistent tokens rotate/revoke properly?
+- **Privacy:** Minimal collection/logging; login page trims third-party scripts?
+- **Cache:** Sensitive responses protected against improper caching?
+- **Audit:** Events carry request IDs/reason codes without secrets?
+- **Testing:** CSRF, XSS, brute force, MFA, session fixation, redirects, and accessibility verified?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao login form chỉ là giao diện bắt đầu authentication, không phải bằng chứng người dùng đã xác thực?
-2. Tại sao password field nên dùng autocomplete=current-password?
-3. Vì sao POST không đủ nếu trang không dùng HTTPS?
-4. Login CSRF có thể khiến nạn nhân bị gắn vào account của attacker như thế nào?
-5. Vì sao không nên tạo authenticated session trước khi MFA hoàn tất?
-6. Session fixation được ngăn bằng cách nào?
-7. Vì sao error message cần tránh account enumeration?
-8. Tại sao không nên tải analytics hoặc session replay script trên trang nhập password?
-9. OIDC state, nonce và PKCE bảo vệ những phần nào của login flow?
-10. Vì sao password fallback yếu có thể làm giảm giá trị bảo vệ của passkey?
-11. SameSite cookie có thay thế hoàn toàn CSRF token không?
-12. Những kiểm thử nào cần chạy trên browser thật thay vì chỉ unit test HTML?
+1. Why is a login form only the starting interface for authentication rather than proof that a user is authenticated?
+2. Why should password fields use `autocomplete="current-password"`?
+3. Why is `POST` insufficient if the page does not use HTTPS?
+4. How can login CSRF attach a victim to an attacker's account?
+5. Why must an authenticated session not be created before MFA finishes?
+6. How is session fixation prevented?
+7. Why should error messages avoid account enumeration?
+8. Why should analytics or session-replay scripts not be loaded on password entry pages?
+9. Which parts of a login flow do OIDC `state`, `nonce`, and PKCE protect?
+10. Why can a weak password fallback undermine the security value of passkeys?
+11. Does a `SameSite` cookie completely replace CSRF tokens?
+12. Which tests must run in a real browser rather than HTML unit tests alone?
 
-## Kết luận
+## Conclusion
 
-**Login form an toàn kết hợp HTML đúng ngữ nghĩa, truyền credential qua HTTPS, xác minh hoàn toàn ở server và quản lý session sau khi mọi bước authentication hoàn tất.** Form cần hỗ trợ password manager, autofill và accessibility; bảo vệ CSRF/login CSRF, XSS, clickjacking, brute force và account enumeration; không đưa secret vào URL, log hoặc analytics. Khi có MFA, passkey hoặc federation, mỗi transaction phải được ràng buộc và xác minh theo giao thức trước khi cấp session. Session cookie cần được rotate và đặt thuộc tính phù hợp; redirect phải được kiểm tra; error response và audit phải cung cấp đủ thông tin vận hành mà không làm lộ credential hoặc trạng thái tài khoản. Trải nghiệm dễ sử dụng và kiểm soát bảo mật phải được thiết kế cùng nhau để người dùng có thể đăng nhập an toàn trên browser và thiết bị khác nhau.
+**A secure login form combines semantic HTML, HTTPS credential transport, complete server-side verification, and post-authentication session management.** Forms must support password managers, autofill, and accessibility; defend against CSRF/login CSRF, XSS, clickjacking, brute force, and account enumeration; and keep secrets out of URLs, logs, and analytics. When MFA, passkeys, or federation are involved, each transaction must be bound and verified per protocol before issuing a session. Session cookies must be rotated and properly attributed; redirects must be validated; and error responses and audits must provide operational visibility without exposing credentials or account states. Usability and security controls must be engineered together so users can sign in safely across browsers and devices.

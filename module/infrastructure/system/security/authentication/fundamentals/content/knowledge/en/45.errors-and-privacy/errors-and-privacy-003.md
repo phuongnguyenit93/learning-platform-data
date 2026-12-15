@@ -1,427 +1,427 @@
-# Generic error — Thông báo lỗi chung an toàn trong hệ thống xác thực
+# Generic error — Safe generic error messages in authentication systems
 
-Một người dùng nhập email vào màn hình đăng nhập và nhận được thông báo “Mật khẩu không đúng”. Attacker có thể thử nhiều địa chỉ email rồi quan sát phản hồi để biết tài khoản nào tồn tại. Ở màn hình khôi phục, nếu hệ thống trả “Không tìm thấy tài khoản” cho email chưa đăng ký nhưng trả “Đã gửi liên kết” cho email hợp lệ, endpoint khôi phục trở thành công cụ dò tài khoản. Một lỗi tưởng như giúp người dùng hiểu rõ hơn có thể tiết lộ dữ liệu danh tính và trạng thái bảo mật.
+A user enters an email on a sign-in screen and receives the message "Incorrect password." An attacker can test many email addresses and observe the responses to learn which accounts exist. On a recovery screen, if the system returns "Account not found" for unregistered emails but "Link sent" for valid ones, the recovery endpoint becomes an account-probing tool. An error that seems helpful to users can inadvertently leak identity data and security state.
 
-**Generic error (thông báo lỗi chung)** là phản hồi được thiết kế để cung cấp đủ hướng dẫn cho người dùng hoặc client mà không tiết lộ chi tiết nội bộ, dữ liệu cá nhân hay trạng thái xác thực nhạy cảm. Trong hệ thống authentication, generic error thường dùng để làm cho các trường hợp không nên phân biệt công khai — chẳng hạn tài khoản không tồn tại và mật khẩu sai — có phản hồi tương đương. Hệ thống vẫn cần lưu nguyên nhân chi tiết trong kênh chẩn đoán nội bộ có kiểm soát.
+A **generic error** is a response designed to give the user or client sufficient guidance without disclosing internal details, personal data, or sensitive authentication state. In authentication systems, generic errors are commonly used so scenarios that should not be publicly distinguished—such as a non-existent account and an incorrect password—produce equivalent responses. The system still needs to record detailed causes in controlled internal diagnostic channels.
 
-Bài học thuộc chương **Error và privacy** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Nội dung kết nối generic error với credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Người học sẽ biết mô hình hóa ranh giới tin cậy, phòng chống account enumeration, phishing, replay và lạm dụng đăng nhập; đồng thời thiết kế phản hồi lỗi vừa bảo vệ quyền riêng tư vừa hỗ trợ người dùng khắc phục sự cố.
+This lesson belongs to the **Error and privacy** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. It connects generic errors to credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners will understand how to model trust boundaries, prevent account enumeration, phishing, replay, and login abuse, and design error responses that protect privacy while still helping users resolve issues.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích generic error và phân biệt thông báo công khai với diagnostic detail nội bộ.
-- Nhận diện account enumeration qua message, HTTP status, response size, timing, header và hành vi phụ.
-- Thiết kế phản hồi nhất quán cho login, registration, password reset, MFA, account recovery và federation.
-- Chọn HTTP status và response schema phù hợp mà không làm lộ trạng thái tài khoản.
-- Dùng correlation ID và structured logging để hỗ trợ điều tra mà không ghi secret hoặc PII dư thừa.
-- Giảm timing side-channel bằng cách cân bằng đường xử lý và kiểm thử phân bố thời gian.
-- Bảo vệ dữ liệu trong error page, API response, log, trace, analytics và support workflow.
-- Cân bằng thông tin hữu ích, accessibility, localization và chống phishing.
-- Xử lý rate limit, lockout, upstream failure và lỗi một phần mà không tạo thông báo gây hiểu nhầm.
-- Viết tiêu chí kiểm thử cho enumeration, response parity, timing, privacy và observability.
+- Explain generic errors and distinguish public messages from internal diagnostic details.
+- Identify account enumeration across messages, HTTP statuses, response sizes, timing, headers, and side effects.
+- Design consistent responses for login, registration, password reset, MFA, account recovery, and federation.
+- Select appropriate HTTP statuses and response schemas without leaking account state.
+- Use correlation IDs and structured logging to aid investigations without recording secrets or unnecessary PII.
+- Mitigate timing side channels by balancing execution paths and testing latency distributions.
+- Protect data across error pages, API responses, logs, traces, analytics, and support workflows.
+- Balance helpful guidance, accessibility, localization, and phishing resistance.
+- Handle rate limits, lockouts, upstream failures, and partial failures without misleading messages.
+- Write acceptance criteria for enumeration, response parity, timing, privacy, and observability.
 
-## 2. Generic error là gì?
+## 2. What is a generic error?
 
-Một lỗi có hai góc nhìn:
+Every error has two perspectives:
 
-- **Public response:** thông tin mà người dùng, browser, mobile app hoặc API client được phép biết.
-- **Internal diagnostic:** nguyên nhân kỹ thuật và bảo mật để đội vận hành điều tra.
+- **Public response:** information that the user, browser, mobile app, or API client is permitted to see.
+- **Internal diagnostic:** technical and security root cause used by operations teams to investigate.
 
-Hai góc nhìn không cần giống nhau. Public response có thể nói “Không thể hoàn tất đăng nhập với thông tin đã cung cấp” trong khi internal diagnostic ghi nhận một trong các reason code: PRINCIPAL_NOT_FOUND, PASSWORD_MISMATCH, ACCOUNT_DISABLED, ACCOUNT_LOCKED, PASSWORD_VERIFIER_ERROR hoặc RISK_POLICY_DENIED.
+These two perspectives do not need to match. A public response might say "Unable to complete sign-in with the provided information," while internal diagnostics record one of the following reason codes: `PRINCIPAL_NOT_FOUND`, `PASSWORD_MISMATCH`, `ACCOUNT_DISABLED`, `ACCOUNT_LOCKED`, `PASSWORD_VERIFIER_ERROR`, or `RISK_POLICY_DENIED`.
 
-Generic error không có nghĩa là mọi lỗi đều trả cùng một chuỗi hoặc che giấu mọi vấn đề. Nó là cách giảm thông tin nhạy cảm ở ranh giới không tin cậy, trong khi vẫn giữ diagnostic đủ chính xác ở nơi có quyền truy cập.
+Generic error does not mean returning the exact same string for every failure or hiding all problems. It means stripping sensitive information at untrusted boundaries while preserving accurate diagnostics where authorized access exists.
 
-### 2.1. Ví dụ phản hồi công khai và nội bộ
+### 2.1. Examples of public responses vs. internal diagnostics
 
-| Trường hợp nội bộ | Phản hồi công khai có thể dùng | Diagnostic nội bộ |
+| Internal case | Usable public response | Internal diagnostic |
 | --- | --- | --- |
-| Email chưa đăng ký | “Không thể hoàn tất đăng nhập với thông tin đã cung cấp.” | PRINCIPAL_NOT_FOUND |
-| Mật khẩu sai | Cùng thông báo như trường hợp trên | PASSWORD_MISMATCH |
-| Tài khoản bị khóa | Thông báo đăng nhập chung; cung cấp đường khôi phục an toàn | ACCOUNT_LOCKED |
-| Tài khoản bị disable | Thông báo chung trước khi xác minh danh tính | ACCOUNT_DISABLED |
-| OTP sai hoặc hết hạn | “Mã xác minh không hợp lệ hoặc đã hết hạn.” | MFA_CODE_INVALID hoặc MFA_CHALLENGE_EXPIRED |
-| Refresh token đã bị thu hồi | “Phiên đã hết hạn. Vui lòng đăng nhập lại.” | REFRESH_TOKEN_REVOKED |
-| Identity provider lỗi | “Hiện không thể hoàn tất đăng nhập. Vui lòng thử lại sau.” | UPSTREAM_IDP_TIMEOUT |
+| Unregistered email | "Unable to complete sign-in with the provided information." | PRINCIPAL_NOT_FOUND |
+| Wrong password | Same message as above | PASSWORD_MISMATCH |
+| Account locked | Generic sign-in message; provide safe recovery path | ACCOUNT_LOCKED |
+| Account disabled | Generic message prior to identity verification | ACCOUNT_DISABLED |
+| Invalid or expired OTP | "Verification code is invalid or has expired." | MFA_CODE_INVALID or MFA_CHALLENGE_EXPIRED |
+| Revoked refresh token | "Your session has expired. Please sign in again." | REFRESH_TOKEN_REVOKED |
+| Identity provider failure | "Unable to complete sign-in right now. Please try again later." | UPSTREAM_IDP_TIMEOUT |
 
-Reason code ở cột nội bộ chỉ dành cho log/metric có kiểm soát; không đưa nguyên văn ra response cho unauthenticated client nếu nó tiết lộ trạng thái tài khoản hoặc cấu trúc hệ thống.
+Reason codes in the internal column are strictly for controlled logs/metrics; do not return them verbatim to unauthenticated clients if they disclose account state or system internals.
 
-### 2.2. Generic error không được làm người dùng bế tắc
+### 2.2. Generic errors must not leave users stuck
 
-Một phản hồi tốt vẫn chỉ ra hành động an toàn tiếp theo: kiểm tra lại thông tin, thử phương thức đăng nhập khác đã đăng ký, mở ứng dụng chính thức để khôi phục hoặc thử lại sau. Tránh các câu mơ hồ như “Lỗi 12345” hoặc “Có vấn đề xảy ra” mà không có hướng dẫn.
+A good response still points to a safe next action: double-checking credentials, trying another registered sign-in method, opening the official app for recovery, or trying again later. Avoid unhelpful strings like "Error 12345" or "Something went wrong" with no guidance.
 
-Khi người dùng đã được xác thực đủ mức, giao diện có thể cung cấp thông tin cụ thể hơn về phiên, phương thức MFA hoặc trạng thái tài khoản, miễn là không tiết lộ dữ liệu cho người khác đang dùng chung thiết bị hay session yếu.
+Once the user is sufficiently authenticated, the UI can provide more specific information about sessions, MFA methods, or account status, provided it does not expose data to others sharing the same device or holding a weak session.
 
-## 3. Vì sao lỗi authentication có thể làm lộ dữ liệu?
+## 3. Why can authentication errors leak data?
 
-Một endpoint đăng nhập hoặc khôi phục thường nhận định danh do client cung cấp, chẳng hạn email, username, số điện thoại hoặc tenant. Nếu response thay đổi theo việc principal có tồn tại hay không, attacker có thể kiểm tra danh sách định danh và suy ra:
+A login or recovery endpoint typically accepts a client-supplied identifier such as an email, username, phone number, or tenant. If the response changes based on whether the principal exists, an attacker can test a list of identifiers and infer:
 
-- Ai có tài khoản trong dịch vụ.
-- Email/số điện thoại nào được liên kết với tài khoản.
-- Tài khoản nào bị khóa, disable hoặc chưa xác minh.
-- Người dùng đã đăng ký MFA/passkey hay chưa.
-- Một external identity đã được liên kết với tài khoản nào.
-- Tenant, tổ chức hoặc khách hàng nào đang sử dụng hệ thống.
-- Một token/reset challenge có hợp lệ hay đã được dùng.
+- Who holds an account on the service.
+- Which email/phone number is linked to an account.
+- Which accounts are locked, disabled, or unverified.
+- Whether a user has enrolled MFA/passkeys.
+- Which account an external identity is linked to.
+- Which tenants, organizations, or customers use the system.
+- Whether a reset token/challenge is valid or already consumed.
 
-Thông tin này có thể hỗ trợ phishing có mục tiêu, credential stuffing, social engineering, dò recovery channel hoặc tấn công nhân viên của tổ chức.
+This information can aid targeted phishing, credential stuffing, social engineering, recovery channel probing, or attacks against an organization's employees.
 
-### 3.1. Account enumeration không chỉ đến từ câu chữ
+### 3.1. Account enumeration goes beyond wording
 
-Attacker có thể quan sát nhiều tín hiệu:
+Attackers can observe multiple signals:
 
-- Message text, error code và response JSON.
-- HTTP status code, header và redirect.
-- Response length, HTML template hoặc trường JSON có/không có.
-- Thời gian phản hồi và số bước xử lý.
-- Email/SMS/push có được gửi hay không.
-- Khác biệt trong rate limit, CAPTCHA hoặc lockout.
-- Khác biệt giữa các endpoint hoặc giữa web và mobile.
+- Message text, error codes, and JSON payloads.
+- HTTP status codes, headers, and redirects.
+- Response length, HTML templates, or presence/absence of JSON fields.
+- Response time and number of processing steps.
+- Whether an email, SMS, or push notification is sent.
+- Differences in rate limits, CAPTCHAs, or lockouts.
+- Discrepancies across endpoints or between web and mobile.
 
-Chỉ đổi câu chữ nhưng vẫn trả status, kích thước response hoặc thời gian khác biệt rõ ràng có thể chưa đủ chống enumeration.
+Changing the wording alone while still returning noticeably different statuses, response sizes, or timings is often insufficient against enumeration.
 
-### 3.2. Privacy là một thuộc tính của toàn bộ luồng
+### 3.2. Privacy is a property of the entire flow
 
-Generic error cần được áp dụng đồng bộ giữa login, register, forgot password, MFA enrollment, account linking, invitation, SSO callback và support tooling. Nếu login không tiết lộ tài khoản tồn tại nhưng registration trả “Email đã được sử dụng”, attacker vẫn có thể dò danh tính qua registration endpoint.
+Generic errors must be applied consistently across login, registration, forgot password, MFA enrollment, account linking, invitations, SSO callbacks, and support tooling. If login hides account existence while registration returns "Email already in use," attackers can still enumerate identities via the registration endpoint.
 
-## 4. Nguyên tắc thiết kế phản hồi lỗi
+## 4. Error response design principles
 
-### 4.1. Tiết lộ tối thiểu
+### 4.1. Minimal disclosure
 
-Chỉ gửi thông tin cần để client hiển thị và người dùng chọn hành động tiếp theo. Không trả:
+Send only what the client needs to render UI and let the user pick the next action. Never return:
 
-- Principal ID nội bộ, database key hoặc tên bảng.
-- Password verifier, token, cookie, OTP, recovery code hoặc private key.
-- Stack trace, exception class, file path, hostname, IP nội bộ hoặc service topology.
-- Trạng thái tài khoản nhạy cảm trước khi xác minh danh tính.
-- Danh sách authenticator, email/phone đầy đủ hoặc tenant membership nếu chưa được phép xem.
-- Reason code nội bộ có thể tiết lộ logic phát hiện/risk policy.
+- Internal principal IDs, database keys, or table names.
+- Password verifiers, tokens, cookies, OTPs, recovery codes, or private keys.
+- Stack traces, exception classes, file paths, hostnames, internal IPs, or service topology.
+- Sensitive account states before identity verification.
+- Lists of authenticators, full emails/phone numbers, or tenant memberships if unauthorized.
+- Internal reason codes that reveal detection logic or risk policies.
 
-### 4.2. Nhất quán giữa các trường hợp tương đương
+### 4.2. Consistency across equivalent cases
 
-Nếu hai tình huống không nên phân biệt công khai, hãy dùng cùng:
+If two cases should not be publicly distinguished, keep the following consistent:
 
-- Message và error code public.
-- HTTP status theo contract của endpoint.
-- Response shape và trường dữ liệu.
+- Public message and error code.
+- HTTP status per endpoint contract.
+- Response shape and fields.
 - Redirect/next step.
-- Hành vi phụ có thể quan sát, trong giới hạn thực tế.
+- Observable side effects, within practical limits.
 
-Không nhất thiết mọi lỗi của toàn hệ thống phải có cùng status. Ví dụ, request sai định dạng có thể là 400, unauthenticated request là 401, rate limit là 429 và upstream outage là 503. Mục tiêu là tránh khác biệt tiết lộ trạng thái tài khoản giữa các trường hợp cần giữ kín, không phá vỡ semantics HTTP.
+Not every error across the entire system needs the exact same status. For example, malformed requests can return 400, unauthenticated requests 401, rate-limited requests 429, and upstream outages 503. The objective is to avoid differences that leak account state among cases that should stay private, without breaking HTTP semantics.
 
-### 4.3. Tách public code và internal reason
+### 4.3. Separate public codes from internal reasons
 
-Public code nên ổn định, ít chi tiết và không mã hóa lý do nhạy cảm. Internal reason code nên có taxonomy rõ để vận hành phân loại được lỗi. Không dùng một chuỗi exception tự do làm mã public.
+Public codes should be stable, coarse-grained, and free of sensitive details. Internal reason codes should follow a clear taxonomy so operations can categorize failures. Never expose raw exception strings as public codes.
 
-### 4.4. Không xác nhận thành công khi chưa thành công
+### 4.4. Never confirm success when an operation failed
 
-Generic error không được dùng để che một thao tác thất bại theo cách khiến người dùng tin rằng credential đã đổi, phiên đã revoke hoặc recovery đã hoàn tất. Phản hồi có thể chung về trạng thái tài khoản, nhưng vẫn phải trung thực về việc hệ thống đã nhận yêu cầu, đang xử lý hay đã commit.
+Generic errors must not mask a failed action in a way that misleads users into believing credentials were changed, sessions were revoked, or recovery completed. Responses can be generic regarding account existence, yet must remain truthful about whether the system accepted, queued, or committed an operation.
 
-## 5. Login: tránh tiết lộ tài khoản có tồn tại
+## 5. Login: avoiding disclosing account existence
 
-Một endpoint login thường cần giữ phản hồi tương đương cho principal không tồn tại, password sai, tài khoản chưa được phép đăng nhập hoặc credential không hợp lệ trước khi xác minh đủ danh tính.
+A login endpoint generally needs equivalent responses for non-existent principals, wrong passwords, ineligible accounts, or invalid credentials before sufficient identity verification.
 
-### 5.1. Phản hồi nên dùng
+### 5.1. Recommended responses
 
-Ví dụ:
-
-~~~text
-Không thể hoàn tất đăng nhập với thông tin đã cung cấp.
-Hãy kiểm tra thông tin hoặc sử dụng phương thức khôi phục tài khoản
-trong ứng dụng chính thức nếu bạn không thể đăng nhập.
-~~~
-
-Không nên trả các thông báo công khai như:
-
-- “Email này chưa đăng ký.”
-- “Mật khẩu sai nhưng email đúng.”
-- “Tài khoản bị khóa vì có 5 lần đăng nhập thất bại.”
-- “Người dùng này đã bật TOTP nhưng chưa đăng ký passkey.”
-
-Thông báo cụ thể có thể phù hợp sau khi người dùng đã chứng minh quyền kiểm soát tài khoản qua một kênh đáng tin cậy. Trước thời điểm đó, thông tin nên được giới hạn.
-
-### 5.2. Cân bằng đường xử lý
-
-Nếu principal không tồn tại, server có thể trả ngay; nếu tồn tại nhưng password sai, server phải chạy password KDF. Chênh lệch này tạo timing side-channel. Một kỹ thuật phổ biến là dùng dummy verifier có cấu hình KDF tương đương cho principal không tồn tại, rồi chạy cùng đường xác minh mật khẩu.
-
-Điều này cần kết hợp rate limit/admission control vì KDF tốn CPU/RAM. Không dùng delay cố định dài cho mọi request: nó có thể gây DoS và vẫn không loại bỏ được timing signal trong mọi môi trường.
-
-### 5.3. Lockout và disabled account
-
-Không tiết lộ trạng thái locked/disabled trước khi xác minh. Sau khi người dùng chứng minh quyền kiểm soát bằng phương thức còn tin cậy, hệ thống có thể giải thích trạng thái và cung cấp recovery/support path. Thông báo bảo mật có thể gửi tới contact đã xác minh khi có thay đổi trạng thái, nhưng không nên dùng email đó làm bằng chứng duy nhất để mở khóa.
-
-## 6. Registration và account recovery
-
-Registration và recovery là hai bề mặt enumeration phổ biến vì người dùng thường nhập email/phone trước khi xác thực.
-
-### 6.1. Đăng ký tài khoản
-
-Nếu hệ thống không muốn tiết lộ email đã tồn tại, phản hồi có thể trung lập:
+Example:
 
 ~~~text
-Nếu thông tin này đủ điều kiện đăng ký hoặc đã có tài khoản liên quan,
-bạn sẽ nhận được hướng dẫn qua kênh phù hợp.
-Hãy kiểm tra hộp thư hoặc mở ứng dụng chính thức.
+Unable to complete sign-in with the provided information.
+Please check your details or use the account recovery method
+in the official application if you cannot sign in.
 ~~~
 
-Luồng backend cần tránh khác biệt dễ quan sát giữa tài khoản mới và tài khoản cũ. Có thể dùng email verification hoặc sign-in/recovery flow để người dùng hợp pháp tiếp tục mà không công khai trạng thái principal.
+Avoid public messages such as:
+
+- "This email is not registered."
+- "Wrong password, though the email is valid."
+- "Account locked due to 5 failed login attempts."
+- "This user has TOTP enabled but no passkey registered."
+
+Specific details may be appropriate after the user proves account control over a trusted channel. Until then, information should remain restricted.
+
+### 5.2. Balancing execution paths
+
+If a principal does not exist, the server might return immediately; if it exists with a wrong password, the server runs the password KDF. That gap creates a timing side channel. A common mitigation is running a dummy verifier with an equivalent KDF profile for non-existent principals and executing the same password verification path.
+
+This must be paired with rate limiting and admission control because KDFs consume CPU/RAM. Do not add a long fixed delay to every request: that invites DoS and still fails to eliminate timing signals in all environments.
+
+### 5.3. Lockouts and disabled accounts
+
+Do not disclose locked or disabled states prior to verification. Once the user proves control using an eligible trusted method, the system can explain the state and offer a recovery or support path. Security notifications can be sent to verified contacts on state changes, but email alone should not serve as sole proof to unlock an account.
+
+## 6. Registration and account recovery
+
+Registration and recovery are frequent enumeration targets because users supply an email or phone number before authenticating.
+
+### 6.1. Account registration
+
+If the system aims to hide whether an email is already registered, the response can be neutral:
+
+~~~text
+If this information is eligible for registration or already associated with an account,
+you will receive instructions through the appropriate channel.
+Please check your inbox or open the official application.
+~~~
+
+Backend flows should avoid easily observable differences between new and existing accounts. Email verification or a safe sign-in/recovery flow allows legitimate users to proceed without publicly exposing principal state.
 
 ### 6.2. Forgot password
 
-Một phản hồi phù hợp:
+An appropriate response:
 
 ~~~text
-Nếu có tài khoản phù hợp với thông tin bạn cung cấp,
-hướng dẫn khôi phục sẽ được gửi tới kênh đã đăng ký.
-Nếu không nhận được, hãy mở ứng dụng chính thức hoặc liên hệ hỗ trợ.
+If an account matches the information you provided,
+recovery instructions will be sent to the registered channel.
+If you do not receive them, open the official application or contact support.
 ~~~
 
-Backend chỉ tạo reset challenge và gửi thông báo khi principal tồn tại và đủ điều kiện. Public response vẫn giữ nhất quán. Gửi email/SMS bất đồng bộ qua queue/outbox để giảm chênh lệch timing; rate limit theo nguồn và recipient reference để chống email/SMS bombing.
+The backend creates a reset challenge and dispatches a notification only when the principal exists and is eligible. The public response remains consistent. Dispatch email/SMS asynchronously via a queue/outbox to reduce timing gaps; rate limit by source and recipient reference to prevent email/SMS bombing.
 
-### 6.3. Token khôi phục
+### 6.3. Recovery tokens
 
-Reset token phải gắn với:
+Reset tokens must bind to:
 
-- Principal đã xác định.
-- Purpose cụ thể (password reset, email verification, MFA recovery...).
-- Thời hạn ngắn.
-- Một lần sử dụng hoặc trạng thái consume rõ.
-- Transaction/audience phù hợp.
+- A specific principal.
+- A specific purpose (password reset, email verification, MFA recovery, etc.).
+- A short expiration window.
+- One-time use or explicit consumption state.
+- An appropriate transaction/audience.
 
-Response khi token sai, hết hạn hoặc đã dùng có thể dùng cùng thông báo “Liên kết không hợp lệ hoặc đã hết hạn”. Internal diagnostic phân biệt nguyên nhân. Không trả token hoặc lý do chi tiết trong URL/log.
+Responses for invalid, expired, or already-used tokens can share the message "This link is invalid or has expired." Internal diagnostics distinguish the cause. Never expose tokens or detailed reasons in URLs or logs.
 
-### 6.4. Recovery không được yếu hơn login
+### 6.4. Recovery must not be weaker than login
 
-Nếu login dùng passkey/MFA nhưng recovery chỉ cần biết email, attacker có thể đi vòng qua lớp xác thực mạnh. Generic error giúp tránh enumeration nhưng không làm recovery an toàn tự động. Recovery cần proofing, kiểm tra risk, notification tới kênh đã xác minh, delay/hold khi thích hợp và audit.
+If login requires passkeys or MFA while recovery requires only knowing an email, attackers can bypass strong authentication. Generic errors prevent enumeration, not weak recovery. Recovery requires proper proofing, risk checks, notifications to verified channels, delays/holds where appropriate, and auditing.
 
-## 7. MFA, passkey, certificate và federation
+## 7. MFA, passkeys, certificates, and federation
 
-Generic error cần nhất quán trên các phương thức xác thực nhưng không được làm mất hướng dẫn cần thiết.
+Generic errors must stay consistent across authentication methods without stripping away necessary guidance.
 
-### 7.1. MFA challenge
+### 7.1. MFA challenges
 
-Public response có thể nói “Mã xác minh không hợp lệ hoặc đã hết hạn” cho các trường hợp mã sai, challenge hết hạn hoặc challenge không còn active. Không tiết lộ:
+Public responses can say "Verification code is invalid or has expired" for wrong codes, expired challenges, or inactive challenges. Do not disclose:
 
-- Tài khoản có đăng ký TOTP/SMS/push hay không.
-- Số điện thoại đầy đủ hoặc email recovery.
-- Số lần thử còn lại nếu điều đó giúp attacker tối ưu guessing.
-- Challenge ID, seed, OTP hoặc recovery code.
+- Whether the account has TOTP/SMS/push enrolled.
+- Full phone numbers or recovery emails.
+- Remaining attempt counts if they help attackers optimize guessing.
+- Challenge IDs, seeds, OTPs, or recovery codes.
 
-Sau khi người dùng đã vào được security settings, có thể hiển thị danh sách authenticator đã đăng ký ở dạng đã che và cho phép quản lý theo policy.
+Once inside security settings, masked details of enrolled authenticators can be shown and managed per policy.
 
-### 7.2. Passkey/WebAuthn
+### 7.2. Passkeys/WebAuthn
 
-Không trả lỗi chi tiết giúp attacker dò credential ID, số passkey, thiết bị hoặc account binding. Có thể dùng thông báo chung như “Không thể xác minh bằng phương thức này. Hãy thử lại hoặc chọn phương thức khác đã đăng ký.”
+Never return detailed errors that let attackers probe credential IDs, passkey counts, devices, or account bindings. Use a generic message such as "Unable to verify using this method. Please try again or choose another registered method."
 
-Client cần xử lý các trường hợp user cancel, authenticator unavailable, timeout và assertion invalid theo UX phù hợp; không biến lỗi nội bộ WebAuthn thành stack trace công khai. Khi có thể phân biệt thao tác người dùng hủy với lỗi bảo mật mà không tiết lộ account state, hãy đưa hướng dẫn phù hợp.
+Clients must handle user cancellation, unavailable authenticators, timeouts, and invalid assertions with appropriate UX without surfacing internal WebAuthn errors as public stack traces. When user cancellation can be distinguished from security failures without leaking account state, provide helpful guidance.
 
-### 7.3. Certificate và client authentication
+### 7.3. Certificates and client authentication
 
-Không trả thông tin nhạy cảm về CA nội bộ, certificate subject, serial number, trust bundle, key ID hoặc chính sách client certificate cho unauthenticated caller. Diagnostic nội bộ có thể ghi reason như chain invalid, expired, revoked, EKU mismatch hoặc issuer untrusted.
+Do not return sensitive details about internal CAs, certificate subjects, serial numbers, trust bundles, key IDs, or client certificate policies to unauthenticated callers. Internal diagnostics can record reasons like invalid chain, expired, revoked, EKU mismatch, or untrusted issuer.
 
-### 7.4. Federation và SSO
+### 7.4. Federation and SSO
 
-Lỗi SSO có thể phát sinh từ issuer không tin cậy, audience mismatch, state/nonce sai, assertion hết hạn, subject không được liên kết hoặc IdP tạm lỗi. Public response nên hướng dẫn thử lại hoặc dùng kênh hỗ trợ chính thức, không tiết lộ tenant/user mapping hoặc trạng thái liên kết danh tính.
+SSO failures can stem from untrusted issuers, audience mismatches, invalid state/nonce values, expired assertions, unlinked subjects, or temporary IdP outages. Public responses should advise retrying or using official support channels without leaking tenant/user mappings or identity linking state.
 
-Không hiển thị raw SAML assertion, OIDC ID token, authorization code, state hoặc nonce trong trang lỗi. Các giá trị này có thể bị phát lại hoặc làm lộ thông tin.
+Never display raw SAML assertions, OIDC ID tokens, authorization codes, state, or nonce values on error pages. Those values can be replayed or leak sensitive data.
 
-## 8. HTTP status và response schema
+## 8. HTTP status and response schemas
 
-Generic error vẫn cần tuân thủ semantics giao thức. Không dùng HTTP 200 cho mọi lỗi authentication chỉ để che trạng thái; client, gateway và monitoring cần hiểu request thất bại ở đâu.
+Generic errors must still respect protocol semantics. Do not return HTTP 200 for every authentication error just to mask state; clients, gateways, and monitoring need to know where requests fail.
 
-| Status | Ý nghĩa thường dùng | Lưu ý bảo mật |
+| Status | Common meaning | Security notes |
 | --- | --- | --- |
-| 400 Bad Request | Request sai định dạng hoặc thiếu trường bắt buộc | Không phản ánh account existence trong response |
-| 401 Unauthorized | Thiếu hoặc credential xác thực không hợp lệ | Với HTTP authentication scheme, cần header WWW-Authenticate phù hợp |
-| 403 Forbidden | Caller đã được xác thực nhưng không được phép | Chỉ trả sau khi identity đã được xác minh; tránh lộ resource existence nếu policy yêu cầu |
-| 404 Not Found | Resource không tồn tại hoặc được cố ý che giấu | Có thể dùng để tránh resource enumeration khi contract cho phép |
-| 409 Conflict | Xung đột trạng thái nghiệp vụ | Không dùng để tiết lộ email/account đã tồn tại nếu endpoint công khai cần ẩn |
-| 429 Too Many Requests | Đã chạm rate limit | Có thể kèm Retry-After; không tiết lộ ngưỡng nội bộ chi tiết |
-| 500 Internal Server Error | Lỗi không dự kiến | Body chung; không trả stack trace/exception |
-| 503 Service Unavailable | Dịch vụ tạm thời không sẵn sàng | Có thể cho Retry-After; không tiết lộ dependency nội bộ |
+| 400 Bad Request | Malformed request or missing required fields | Do not reflect account existence in the response |
+| 401 Unauthorized | Missing or invalid authentication credentials | With HTTP authentication schemes, include an appropriate `WWW-Authenticate` header |
+| 403 Forbidden | Caller is authenticated but not permitted | Return only after verifying identity; avoid leaking resource existence if required by policy |
+| 404 Not Found | Resource does not exist or is intentionally hidden | Can prevent resource enumeration when permitted by the contract |
+| 409 Conflict | Business state conflict | Do not use to reveal that an email/account already exists if public endpoints must hide it |
+| 429 Too Many Requests | Rate limit exceeded | May include `Retry-After`; do not disclose detailed internal thresholds |
+| 500 Internal Server Error | Unexpected error | Generic body; never return stack traces/exceptions |
+| 503 Service Unavailable | Service temporarily unavailable | May include `Retry-After`; do not expose internal dependencies |
 
 ### 8.1. Problem Details
 
-RFC 9457 định nghĩa Problem Details cho HTTP API, thường dùng media type application/problem+json. Một response có thể có type, title, status, detail và instance. Với endpoint authentication, trường detail cần giữ ở mức công khai an toàn; có thể bổ sung public error code ổn định, nhưng không đưa internal reason hoặc account state vào extension.
+RFC 9457 defines Problem Details for HTTP APIs, typically using the `application/problem+json` media type. A response can include `type`, `title`, `status`, `detail`, and `instance`. For authentication endpoints, keep `detail` at a safe public level; a stable public error code can be added, but never put internal reasons or account states into extension fields.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "type": "https://api.example.com/problems/authentication-failed",
-  "title": "Không thể hoàn tất đăng nhập",
+  "title": "Unable to complete sign-in",
   "status": 401,
-  "detail": "Hãy kiểm tra thông tin hoặc sử dụng phương thức khôi phục chính thức.",
+  "detail": "Please check your information or use official recovery methods.",
   "instance": "/auth/login/requests/req_opaque_..."
 }
 ~~~
 
-Đây là ví dụ minh họa. Instance/correlation reference phải là giá trị opaque, không chứa email, user ID hoặc token. Không trả internal stack, database query, service name hay secret trong body.
+This is an illustrative example. `instance`/correlation references must be opaque values containing no email, user ID, or token. Never return internal stacks, database queries, service names, or secrets in the body.
 
-### 8.2. Public error code
+### 8.2. Public error codes
 
-Public code nên:
+Public codes should:
 
-- Ổn định qua các phiên bản API.
-- Không chứa email, tenant ID, user ID hoặc trạng thái nhạy cảm.
-- Có tài liệu để client hiển thị nội dung phù hợp.
-- Không làm lộ internal reason chi tiết.
-- Có thể ánh xạ nhiều internal reason vào một public code.
+- Remain stable across API versions.
+- Contain no email, tenant ID, user ID, or sensitive state.
+- Be documented so clients can display appropriate UX.
+- Avoid exposing detailed internal reasons.
+- Allow mapping multiple internal reasons to one public code.
 
-Ví dụ, nhiều nguyên nhân login failure có thể ánh xạ về AUTHENTICATION_FAILED; nhiều nguyên nhân reset link không hợp lệ có thể ánh xạ về RECOVERY_LINK_INVALID.
+For instance, multiple login failure causes can map to `AUTHENTICATION_FAILED`, and multiple invalid reset link reasons can map to `RECOVERY_LINK_INVALID`.
 
-## 9. Timing side-channel và response parity
+## 9. Timing side channels and response parity
 
-Nếu unknown account được xử lý trong 2 ms nhưng account tồn tại với password sai mất 150 ms do KDF, attacker có thể gửi nhiều request và phân loại principal theo thời gian. Message giống nhau không giải quyết được timing side-channel.
+If an unknown account is processed in 2 ms while an existing account with a wrong password takes 150 ms due to the KDF, an attacker can send batches of requests and classify principals by latency. Identical messages alone do not eliminate timing side channels.
 
-### Biện pháp
+### Mitigations
 
-- Chạy dummy KDF cho principal không tồn tại với profile tương đương đường xác minh thông thường.
-- Cân bằng các nhánh xử lý trước khi trả response, trong giới hạn không tạo DoS.
-- Dùng asynchronous processing cho email/SMS recovery thay vì chờ provider chỉ ở nhánh account tồn tại.
-- Tránh response body/header/redirect khác biệt theo account state nhạy cảm.
-- Giới hạn tốc độ và theo dõi enumeration patterns.
-- Kiểm thử phân bố thời gian trên nhiều lần chạy, không chỉ so sánh một request.
-- Theo dõi chênh lệch do cache, database lookup, KDF version và network path.
+- Run a dummy KDF for non-existent principals using a profile matching the normal verification path.
+- Balance execution branches before returning a response, within bounds that do not enable DoS.
+- Process recovery email/SMS asynchronously rather than waiting on the provider only when the account exists.
+- Avoid differing response bodies, headers, or redirects based on sensitive account state.
+- Rate limit and monitor enumeration patterns.
+- Test latency distributions across many runs rather than comparing a single request.
+- Watch for gaps caused by caches, database lookups, KDF versions, and network paths.
 
-### 9.1. Không dựa vào random delay đơn thuần
+### 9.1. Do not rely solely on random delays
 
-Thêm random sleep có thể làm nhiễu phép đo nhưng không xóa nguyên nhân timing. Nếu hai nhánh vẫn có phân bố thời gian khác nhau, attacker có thể thu thập đủ mẫu để phân biệt. Delay dài còn tiêu tốn worker/connection và tạo điều kiện DoS.
+Adding random sleeps can add measurement noise, but it does not remove the underlying timing cause. If two paths still have distinct timing distributions, attackers can collect enough samples to separate them. Long delays also tie up workers/connections and invite DoS.
 
-Ưu tiên cân bằng đường xử lý thực tế, dùng dummy verifier và asynchronous side effects. Randomization chỉ là biện pháp phụ nếu được đánh giá, không thay thế thiết kế.
+Prioritize balancing real execution paths using dummy verifiers and asynchronous side effects. Randomization is at most a secondary measure if evaluated, never a substitute for proper design.
 
-### 9.2. KDF migration có thể tạo timing khác nhau
+### 9.2. KDF migrations can introduce timing differences
 
-Một số tài khoản có verifier cũ với cost thấp, tài khoản khác dùng Argon2id mới. Timing có thể tiết lộ nhóm tài khoản hoặc trạng thái migration. Cần đặt deadline nâng cấp, theo dõi nhóm legacy và cân nhắc dummy work/normalization phù hợp. Không làm mọi request tốn tài nguyên quá mức chỉ để đạt thời gian giống hệt tuyệt đối.
+Some accounts may hold legacy verifiers with lower cost while others use modern Argon2id. Timing could reveal account cohorts or migration state. Set upgrade deadlines, monitor legacy cohorts, and consider appropriate dummy work/normalization. Avoid making every request excessively expensive just to chase absolute timing equality.
 
-## 10. Lỗi ở hệ thống phân tán và upstream dependency
+## 10. Failures in distributed systems and upstream dependencies
 
-Authentication thường phụ thuộc identity provider, database, KMS/HSM, message broker, email/SMS provider, fraud/risk engine và service mesh. Lỗi ở dependency không nên bị trình bày thành lỗi credential của người dùng.
+Authentication often depends on identity providers, databases, KMS/HSM, message brokers, email/SMS providers, fraud/risk engines, and service meshes. Dependency failures should never be presented as user credential errors.
 
-### 10.1. Phân loại nội bộ
+### 10.1. Internal classification
 
-- **User/action error:** dữ liệu đầu vào không hợp lệ hoặc challenge hết hạn.
-- **Authentication failure:** credential không chứng minh được danh tính.
-- **Authorization denial:** principal hợp lệ nhưng không có quyền.
-- **Policy decision:** step-up, hold hoặc deny theo risk policy.
+- **User/action error:** invalid input or expired challenge.
+- **Authentication failure:** credential did not prove identity.
+- **Authorization denial:** valid principal lacks permission.
+- **Policy decision:** step-up, hold, or deny based on risk policy.
 - **Dependency failure:** IdP timeout, KMS unavailable, database connection error.
-- **Internal defect:** bug, invariant violation hoặc unexpected exception.
+- **Internal defect:** bug, invariant violation, or unexpected exception.
 
-Public response có thể dùng một thông báo tạm thời chung cho dependency outage, nhưng internal diagnostics cần giữ dependency category để vận hành không nhầm lỗi người dùng với lỗi hệ thống.
+Public responses can use a generic temporary outage message for dependency failures, while internal diagnostics preserve the dependency category so operators do not confuse user errors with system outages.
 
-### 10.2. Retry và side effect
+### 10.2. Retries and side effects
 
-Không retry mù quáng các thao tác có side effect như tạo recovery challenge, gửi SMS, tạo session hoặc rotate refresh token. Dùng idempotency key/operation ID và trạng thái transaction. Nếu response bị mất sau khi commit, retry cần trả kết quả đã lưu theo thiết kế, không tạo nhiều token/challenge.
+Never blindly retry operations with side effects such as creating recovery challenges, sending SMS, creating sessions, or rotating refresh tokens. Use idempotency keys/operation IDs and explicit transaction states. If a response is lost after commit, retries must return the stored outcome per design rather than issuing duplicate tokens or challenges.
 
-### 10.3. Fail open và fail closed
+### 10.3. Fail open vs. fail closed
 
-Nếu risk engine hoặc revocation store không khả dụng, policy phải xác định hành động nào fail closed. Không bỏ qua MFA, revocation hoặc audience validation chỉ để giảm lỗi hiển thị. Với tính năng ít nhạy cảm có thể dùng cache còn hợp lệ, nhưng phải kiểm tra expiry, tenant và policy version.
+If a risk engine or revocation store is unavailable, policy must dictate which actions fail closed. Never skip MFA, revocation checks, or audience validation just to suppress error displays. Lower-sensitivity features might rely on valid cached data, provided expiry, tenant, and policy version are verified.
 
-## 11. Internal diagnostics: ghi đủ để điều tra
+## 11. Internal diagnostics: recording enough to investigate
 
-Generic public response chỉ an toàn khi hệ thống vẫn có khả năng chẩn đoán lỗi nội bộ. Structured logging nên ghi các trường tối thiểu:
+Generic public responses are safe only when the system retains strong internal diagnostic capability. Structured logging should capture at minimum:
 
-- Timestamp và service/environment.
-- Correlation/request ID do server sinh hoặc đã xác minh.
-- Public error code và internal reason code.
-- Authentication flow/endpoint và bước xử lý.
-- Kết quả policy ở mức reason category.
-- Principal reference đã pseudonymize hoặc opaque ID nếu thực sự cần.
-- Dependency/status/latency và retry count.
-- Event/operation reference để liên kết audit.
+- Timestamp and service/environment.
+- Server-generated or verified correlation/request ID.
+- Public error code and internal reason code.
+- Authentication flow/endpoint and processing stage.
+- Policy decision at the reason-category level.
+- Pseudonymized principal reference or opaque ID if genuinely required.
+- Dependency/status/latency and retry count.
+- Event/operation reference for audit correlation.
 
-### 11.1. Không log secret
+### 11.1. Never log secrets
 
-Không ghi:
+Never log:
 
-- Password, password verifier đầy đủ nếu không có mục đích đặc biệt và kiểm soát được phê duyệt.
-- OTP, TOTP seed, recovery code hoặc reset token.
-- Access token, refresh token, ID token, authorization code hoặc session cookie.
-- Private key, client secret, API key hoặc HMAC secret.
-- Toàn bộ request body chứa dữ liệu xác thực.
-- Raw SAML assertion, OIDC token hoặc DPoP proof nếu không cần.
+- Passwords, or full password verifiers without an explicit purpose and approved controls.
+- OTPs, TOTP seeds, recovery codes, or reset tokens.
+- Access tokens, refresh tokens, ID tokens, authorization codes, or session cookies.
+- Private keys, client secrets, API keys, or HMAC secrets.
+- Full request bodies containing authentication data.
+- Raw SAML assertions, OIDC tokens, or DPoP proofs unless strictly necessary.
 
-Redaction nên được áp dụng ở nhiều lớp: application logger, reverse proxy, API gateway, tracing SDK, crash reporting và analytics. Đừng chỉ dựa vào lập trình viên nhớ bỏ qua một header.
+Redaction should be enforced across multiple layers: application loggers, reverse proxies, API gateways, tracing SDKs, crash reporting, and analytics. Never rely solely on developers remembering to omit a header.
 
-### 11.2. Correlation ID
+### 11.2. Correlation IDs
 
-Correlation ID giúp người dùng cung cấp mã tham chiếu khi liên hệ hỗ trợ. ID cần ngẫu nhiên/opaque, không chứa PII và không được dùng làm credential. Nếu client gửi correlation ID, server cần kiểm tra định dạng/độ dài hoặc tạo ID mới; không tin nó để truy cập log hoặc dữ liệu của người khác.
+Correlation IDs give users a reference code when contacting support. IDs must be random/opaque, free of PII, and unusable as credentials. If a client supplies a correlation ID, the server must validate its format/length or issue a new one; never trust it to grant access to another user's logs or data.
 
-Public response có thể hiển thị “Mã tham chiếu: …”. Nhân viên hỗ trợ dùng mã đó để tìm diagnostic theo quyền được cấp. Không cho người dùng tra cứu log tùy ý chỉ bằng ID.
+Public responses may show "Reference ID: …". Support staff use that ID to locate authorized diagnostics. Never allow arbitrary user log lookups solely by ID.
 
-### 11.3. Log access và retention
+### 11.3. Log access and retention
 
-Log authentication là dữ liệu nhạy cảm. Cần phân quyền, audit truy cập, bảo vệ integrity, retention có mục đích và xóa đúng hạn. Hạn chế đưa email/IP/phone nguyên vẹn vào dashboard rộng. Có thể dùng keyed hash/pseudonymous reference cho phân tích xu hướng; không coi hash email là dữ liệu vô danh tuyệt đối.
+Authentication logs are sensitive data. Apply authorization, access auditing, integrity protection, purpose-bound retention, and timely deletion. Avoid exposing raw emails, IPs, or phone numbers on broad dashboards. Keyed hashes or pseudonymous references can support trend analysis; never treat hashed emails as truly anonymous data.
 
-## 12. Privacy trong error handling
+## 12. Privacy in error handling
 
-Thông báo lỗi có thể chứa PII ngay cả khi không chứa password. Ví dụ, echo lại email người dùng nhập, số điện thoại, tenant name, địa chỉ IP, thiết bị hoặc vị trí có thể làm lộ dữ liệu trên thiết bị dùng chung hay trong screenshot/support ticket.
+Error messages can leak PII even without passwords. Echoing back a user's entered email, phone number, tenant name, IP address, device, or location can expose data on shared devices or in screenshots and support tickets.
 
-### Nguyên tắc data minimization
+### Data minimization principles
 
-- Không echo input nhạy cảm trong response hoặc HTML.
-- Che email/phone khi hiển thị trong khu vực đã xác thực; trước xác thực tránh tiết lộ account state.
-- Không đưa token, email hoặc user ID vào URL, query string hay referrer.
-- Dùng Cache-Control: no-store cho response authentication/recovery nhạy cảm.
-- Cấu hình Referrer-Policy phù hợp, thường không gửi referrer từ trang chứa dữ liệu xác thực.
-- Không tải third-party analytics/script không cần trên trang login/recovery.
-- Escape dữ liệu người dùng trong HTML để tránh reflected XSS qua error message.
-- Hạn chế lưu IP/device signal và chỉ dùng cho mục đích bảo mật đã xác định.
-- Đặt retention và quyền truy cập cho error log/trace.
+- Do not echo sensitive inputs in responses or HTML.
+- Mask emails/phone numbers when displayed in authenticated areas; before authentication, avoid disclosing account state.
+- Never place tokens, emails, or user IDs in URLs, query strings, or referrers.
+- Set `Cache-Control: no-store` on sensitive authentication/recovery responses.
+- Configure an appropriate `Referrer-Policy`, typically omitting referrers from pages carrying authentication data.
+- Do not load unnecessary third-party analytics/scripts on login or recovery pages.
+- Escape user data in HTML to prevent reflected XSS via error messages.
+- Limit storage of IP/device signals strictly to defined security purposes.
+- Enforce retention limits and access controls on error logs/traces.
 
-### 12.1. Không biến error page thành phishing surface
+### 12.1. Do not turn error pages into phishing surfaces
 
-Error page không nên hiển thị liên kết ngoài tùy ý, nút cài ứng dụng không rõ nguồn hoặc yêu cầu nhập lại credential trên domain khác. Dùng domain chính thức, HTTPS, nội dung nhất quán và hướng người dùng tự mở ứng dụng/trang đã biết khi cần recovery.
+Error pages should avoid arbitrary external links, untrusted app-install buttons, or prompts to re-enter credentials on another domain. Use official domains, HTTPS, consistent wording, and advise users to open the known app or site directly for recovery.
 
 ### 12.2. Multi-tenant privacy
 
-Không tiết lộ tenant có tồn tại, tenant nào chứa email hoặc user thuộc tổ chức nào qua lỗi đăng nhập công khai. Với admin đã xác thực và có quyền, giao diện quản trị có thể hiển thị chi tiết theo audit policy. Public API cần kiểm tra tenant boundary ở cả lookup, error mapping và cache.
+Never expose via public login errors whether a tenant exists, which tenant holds an email, or which organization a user belongs to. Authenticated, authorized admins can view details in admin consoles per audit policy. Public APIs must enforce tenant boundaries across lookups, error mapping, and caching.
 
-## 13. UX, localization và accessibility
+## 13. UX, localization, and accessibility
 
-Thông báo chung vẫn cần hữu ích:
+Generic messages must still be helpful:
 
-- Viết ngắn, rõ và không đổ lỗi.
-- Nêu bước tiếp theo an toàn, ví dụ thử lại, dùng phương thức đã đăng ký hoặc mở recovery chính thức.
-- Không chỉ dùng màu sắc/icon để biểu đạt lỗi.
-- Hỗ trợ screen reader, keyboard navigation và text scaling.
-- Không tự xóa thông báo quá nhanh hoặc làm mất nội dung khi focus chuyển.
-- Dùng localization nhất quán; không để bản dịch tiết lộ thêm trạng thái so với ngôn ngữ khác.
-- Hiển thị mã tham chiếu có thể sao chép nếu cần hỗ trợ.
-- Không yêu cầu người dùng gửi password/OTP/recovery code cho nhân viên hỗ trợ.
+- Keep wording short, clear, and non-blaming.
+- State safe next steps, such as retrying, using a registered method, or opening official recovery.
+- Do not rely solely on color or icons to convey errors.
+- Support screen readers, keyboard navigation, and text scaling.
+- Do not auto-dismiss messages too quickly or lose focus context.
+- Maintain consistent localization; ensure no translation leaks more account state than other languages.
+- Display a copyable reference code if support is needed.
+- Never instruct users to send passwords, OTPs, or recovery codes to support staff.
 
-### 13.1. Hướng dẫn có điều kiện
+### 13.1. Conditional guidance
 
-Nếu tài khoản đã được xác thực, hệ thống có thể hiển thị phương thức recovery đã che, ví dụ email dạng a***@example.com. Trước xác thực, không nên trả mask cụ thể nếu nó vẫn giúp attacker xác nhận email hoặc phone đã đăng ký. Hãy chọn nội dung dựa trên mức xác thực hiện tại.
+Once an account is authenticated, the system can show masked recovery methods such as `a***@example.com`. Before authentication, avoid returning specific masks if they still help attackers confirm registered emails or phone numbers. Tailor content to the current level of authentication.
 
-### 13.2. Thông báo bảo mật sau sự kiện
+### 13.2. Post-event security notifications
 
-Generic error không thay thế security notification. Khi password reset, MFA thay đổi, passkey thêm/xóa hoặc session bị revoke, hệ thống có thể gửi cảnh báo tới contact đã xác minh. Notification cần được phát sau khi sự kiện commit và không chứa bí mật. Nếu email bị nghi compromise, không dùng email đó làm bằng chứng duy nhất để recovery.
+Generic errors do not replace security notifications. When a password is reset, MFA changes, a passkey is added/removed, or sessions are revoked, the system can alert verified contacts. Notifications must be sent only after the event commits and contain no secrets. If an email is suspected compromised, do not rely on it as sole proof for recovery.
 
-## 14. Rate limiting, lockout và chống abuse
+## 14. Rate limiting, lockouts, and abuse prevention
 
-Một attacker có thể dùng endpoint login/reset để dò tài khoản, spam email/SMS hoặc gây lockout cho nạn nhân. Generic error cần phối hợp với kiểm soát lạm dụng:
+Attackers can exploit login/reset endpoints to probe accounts, spam email/SMS, or lock out victims. Generic errors must work alongside abuse controls:
 
-- Rate limit theo nhiều chiều: account reference, source IP/network, device/session, tenant và recipient.
-- Với principal không tồn tại, dùng keyed pseudonymous identifier để áp dụng quota mà không lưu raw input quá mức.
-- Gộp hoặc trì hoãn notification thất bại theo policy; không gửi một email cho mỗi password guess.
-- Không khóa tài khoản vĩnh viễn chỉ dựa trên request không xác thực; attacker có thể khóa hộ nạn nhân.
-- Dùng progressive delay/risk-based step-up có giới hạn và không tạo timing oracle rõ ràng.
-- CAPTCHA/bot challenge là lớp bổ sung, không thay thế rate limit và password defense.
-- Có quota/circuit breaker cho email/SMS provider.
-- Giữ audit event ngay cả khi response public được gộp.
+- Rate limit across multiple dimensions: account reference, source IP/network, device/session, tenant, and recipient.
+- For non-existent principals, use keyed pseudonymous identifiers to enforce quotas without excessively storing raw input.
+- Aggregate or delay failure notifications per policy; do not send an email for every password guess.
+- Never permanently lock accounts based solely on unauthenticated requests; attackers can lock out victims on demand.
+- Use bounded progressive delays or risk-based step-up challenges without creating clear timing oracles.
+- CAPTCHAs/bot challenges are supplementary layers, not replacements for rate limits and password defenses.
+- Enforce quotas/circuit breakers for email/SMS providers.
+- Keep audit events even when public responses are normalized.
 
-### 14.1. Rate limit response
+### 14.1. Rate limit responses
 
-HTTP 429 có thể được trả khi client vượt giới hạn theo contract, kèm Retry-After nếu phù hợp. Đây là thông tin về trạng thái request/rate control, không nên kèm chi tiết như ngưỡng bí mật, tài khoản nào bị khóa hoặc risk score. Rate limit cần tránh cho phép attacker phân biệt account existence qua quota khác nhau quá rõ.
+HTTP 429 may be returned when a client exceeds limits per contract, optionally with `Retry-After`. This reflects request/rate-control status and should omit secret thresholds, account lock details, or risk scores. Rate limits should avoid letting attackers infer account existence through starkly different quotas.
 
 ### 14.2. Account lockout
 
-Lockout có thể bảo vệ password guessing nhưng cũng bị lạm dụng để từ chối dịch vụ cho người dùng. Cân nhắc progressive throttling, risk-based challenges, thông báo out-of-band và cơ chế mở khóa có xác thực. Public error trước khi xác thực không nên tiết lộ tài khoản đang locked.
+Lockouts protect against password guessing but can be abused to deny service to users. Consider progressive throttling, risk-based challenges, out-of-band alerts, and verified unlock mechanisms. Public pre-authentication errors should not reveal that an account is locked.
 
-## 15. Thiết kế kiến trúc error mapping
+## 15. Error-mapping architecture
 
-Một kiến trúc tốt tách exception nội bộ khỏi response serializer:
+A sound architecture decouples internal exceptions from response serializers:
 
 ~~~mermaid
 flowchart TD
@@ -438,36 +438,36 @@ flowchart TD
 
 ### 15.1. Error classifier
 
-Classifier ánh xạ exception/decision sang nhóm nội bộ ổn định. Không để mỗi controller tự viết message theo cảm tính. Một bảng mapping có thể gồm:
+The classifier maps exceptions/decisions to stable internal categories. Never let individual controllers write ad-hoc messages. A mapping table might include:
 
 | Internal category | Public category | Diagnostic |
 | --- | --- | --- |
 | Invalid credentials | AUTHENTICATION_FAILED | PASSWORD_MISMATCH |
 | Principal missing | AUTHENTICATION_FAILED | PRINCIPAL_NOT_FOUND |
-| Account restricted | AUTHENTICATION_FAILED hoặc ACCOUNT_ACTION_REQUIRED theo trạng thái xác thực | ACCOUNT_DISABLED |
+| Account restricted | AUTHENTICATION_FAILED or ACCOUNT_ACTION_REQUIRED depending on auth state | ACCOUNT_DISABLED |
 | Invalid/expired MFA | MFA_VERIFICATION_FAILED | MFA_CHALLENGE_INVALID |
 | Token invalid/revoked | SESSION_INVALID | TOKEN_REVOKED |
-| Policy denied | ACCESS_DENIED hoặc STEP_UP_REQUIRED | RISK_POLICY_DENY |
+| Policy denied | ACCESS_DENIED or STEP_UP_REQUIRED | RISK_POLICY_DENY |
 | Upstream unavailable | TEMPORARY_FAILURE | IDP_UNAVAILABLE |
 | Unexpected exception | INTERNAL_ERROR | EXCEPTION_FINGERPRINT |
 
-Public mapping phải dựa trên endpoint, authentication state và privacy policy. Không ánh xạ một cách máy móc mọi reason thành cùng message nếu người dùng đã xác thực và cần hành động khắc phục cụ thể.
+Public mapping must depend on the endpoint, authentication state, and privacy policy. Do not mechanically map every reason to the same message if the user is already authenticated and needs specific remediation steps.
 
 ### 15.2. Response contract
 
-Một API error contract có thể gồm:
+An API error contract may include:
 
-- HTTP status theo semantics.
-- Public code ổn định.
-- Message đã localization hoặc message key.
-- Correlation/reference ID opaque.
-- Optional retry guidance không tiết lộ policy nội bộ.
+- Semantically accurate HTTP status.
+- Stable public code.
+- Localized message or message key.
+- Opaque correlation/reference ID.
+- Optional retry guidance revealing no internal policy.
 
-Không trả internal reason, stack, raw exception, query, service hostname hoặc token. Client nên dựa vào public code để hiển thị UX, không parse message tự do.
+Never return internal reasons, stack traces, raw exceptions, queries, service hostnames, or tokens. Clients should drive UX off public codes rather than parsing free-form messages.
 
-## 16. Pseudocode: login response chống enumeration
+## 16. Pseudocode: enumeration-resistant login response
 
-Ví dụ khái niệm cho password login. Thư viện KDF, storage và rate limit cần được triển khai bằng thành phần đã được đánh giá:
+Conceptual example for password login. KDF libraries, storage, and rate limits must be implemented with vetted components:
 
 ~~~ts
 async function login(identifier, password, requestContext) {
@@ -479,7 +479,7 @@ async function login(identifier, password, requestContext) {
   const principal = await principalStore.findByNormalizedIdentifier(identifier);
   const verifier = principal?.passwordVerifier ?? configuredDummyVerifier();
 
-  // Dùng profile KDF tương đương cho principal có hoặc không có.
+  // Use an equivalent KDF profile whether or not the principal exists.
   const passwordMatches = await passwordVerifier.verify(password, verifier);
   const accountEligible = Boolean(
     principal &&
@@ -498,7 +498,7 @@ async function login(identifier, password, requestContext) {
     return publicError({
       status: 401,
       code: "AUTHENTICATION_FAILED",
-      message: "Không thể hoàn tất đăng nhập với thông tin đã cung cấp."
+      message: "Unable to complete sign-in with the provided information."
     });
   }
 
@@ -506,93 +506,93 @@ async function login(identifier, password, requestContext) {
 }
 ~~~
 
-Đây là pseudocode, không phải API production. Cần lưu ý:
+This is pseudocode, not a production API. Key considerations:
 
-- Rate limit/admission control phải bảo vệ trước chi phí KDF.
-- Dummy verifier cần có thuật toán/tham số tương đương profile hiện hành; migration nhiều thuật toán cần đánh giá timing riêng.
-- Không log identifier/password thô; keyedPseudonym cần khóa riêng được bảo vệ.
-- Internal audit phân biệt nguyên nhân trong hệ thống có quyền; public response giữ chung.
-- Account status/risk policy phải được kiểm tra lại trước khi tạo session.
-- Không tạo session nếu MFA/step-up còn chưa hoàn tất.
-- Không trả account state hoặc internal reason trong response.
+- Rate limiting/admission control must guard before KDF work.
+- The dummy verifier must match the active algorithm/parameters; multi-algorithm migrations require separate timing evaluation.
+- Never log raw identifiers/passwords; `keyedPseudonym` requires a protected secret key.
+- Internal audits distinguish causes inside authorized systems; public responses stay generic.
+- Account status/risk policies must be rechecked before creating a session.
+- Never create a session while MFA/step-up remains incomplete.
+- Never return account state or internal reasons in responses.
 
-## 17. Ví dụ tình huống: password reset và account enumeration
+## 17. Scenario: password reset and account enumeration
 
-Một dịch vụ có endpoint POST /password/forgot nhận email. Phiên bản đầu trả:
+A service exposes `POST /password/forgot` accepting an email. The initial version returns:
 
-- Email chưa tồn tại: 404 với body “User not found”.
-- Email tồn tại: 200 với body “Reset link sent”.
+- Unregistered email: 404 with body "User not found."
+- Existing email: 200 with body "Reset link sent."
 
-Attacker có thể gửi danh sách email và phân loại tài khoản theo status/body. Phiên bản an toàn hơn:
+Attackers can submit email lists and classify accounts by status/body. A safer version:
 
-1. Chuẩn hóa input và áp dụng rate limit theo source/recipient reference.
-2. Tạo operation reference opaque.
-3. Tra cứu principal trong backend.
-4. Nếu principal đủ điều kiện, tạo reset challenge có purpose, expiry và one-time consume rồi ghi outbox để gửi tới contact đã xác minh.
-5. Nếu principal không tồn tại, không tạo challenge nhưng vẫn trả cùng response public.
-6. Response cho cả hai trường hợp dùng cùng status, shape và message: “Nếu có tài khoản phù hợp, hướng dẫn sẽ được gửi tới kênh đã đăng ký.”
-7. Worker gửi thông báo bất đồng bộ; không chờ email provider chỉ ở nhánh principal tồn tại.
-8. Audit ghi kết quả nội bộ với access control và không lưu reset token plaintext trong log.
-9. Người dùng mở ứng dụng/trang chính thức và hoàn tất recovery; token cũ hoặc đã dùng bị từ chối với thông báo chung.
+1. Normalize input and enforce rate limits by source/recipient reference.
+2. Generate an opaque operation reference.
+3. Look up the principal on the backend.
+4. If the principal is eligible, create a reset challenge with purpose, expiry, and one-time consumption, then write to an outbox to deliver to the verified contact.
+5. If the principal does not exist, create no challenge yet return the exact same public response.
+6. Responses for both cases share the same status, shape, and message: "If a matching account exists, instructions will be sent to the registered channel."
+7. A worker sends notifications asynchronously; do not wait on the email provider only when a principal exists.
+8. Audit records the internal outcome under access control without storing plaintext reset tokens in logs.
+9. Users open the official app/site and complete recovery; stale or consumed tokens are rejected with a generic message.
 
-### Các điểm cần kiểm thử
+### Verification points
 
-- Response body/status/headers có nhất quán không?
-- Timing giữa email tồn tại và không tồn tại có chênh lệch đo được không?
-- Email/SMS có chỉ được gửi khi principal đủ điều kiện không?
-- Rate limit có ngăn spam mà không tạo account-existence oracle không?
-- Reset token có purpose binding, expiry và one-time consume không?
-- Log, trace và queue có chứa token/PII không cần thiết không?
+- Are response body, status, and headers consistent?
+- Is there a measurable timing gap between existing and non-existent emails?
+- Are emails/SMS messages dispatched only when the principal is eligible?
+- Do rate limits curb spam without creating an account-existence oracle?
+- Do reset tokens enforce purpose binding, expiry, and one-time consumption?
+- Are logs, traces, and queues free of unnecessary tokens and PII?
 
-## 18. Tiêu chí chấp nhận và kiểm thử
+## 18. Acceptance criteria and testing
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Login với email không tồn tại | Public response tương đương credential sai; internal reason được ghi riêng |
-| Login với password sai | Không tiết lộ email đúng hay sai |
-| Login với account locked/disabled | Không tiết lộ trạng thái trước khi xác minh; có recovery path an toàn |
-| Forgot password với email tồn tại/không tồn tại | Cùng public status, shape và message |
-| Registration với email đã dùng/chưa dùng | Không tạo account enumeration nếu policy yêu cầu giữ kín |
-| MFA code sai/hết hạn | Thông báo chung; không lộ factor inventory/challenge state |
-| Passkey assertion invalid | Không lộ credential ID hoặc số lượng authenticator |
-| SSO subject chưa liên kết | Không tiết lộ mapping/tenant state cho unauthenticated caller |
-| Refresh token revoked | Public session error chung; internal reason phân biệt |
-| API nhận input sai định dạng | 400 theo contract, không echo secret/PII |
-| Rate limit bị vượt | 429/Retry-After theo contract; không lộ ngưỡng/risk score nội bộ |
-| Identity provider timeout | Thông báo tạm thời; internal diagnostic ghi dependency failure |
-| Unexpected exception | Không có stack trace/hostname/query trong response |
-| Unknown account và wrong password | Timing distribution được kiểm tra; dummy KDF giảm khác biệt |
-| Password verifier dùng KDF legacy | Timing/migration được theo dõi, không tạo oracle dễ khai thác |
-| Reset email được gửi | Gửi bất đồng bộ sau khi challenge commit; không làm response tiết lộ principal |
-| Correlation ID do client tự gửi | Được validate hoặc thay bằng opaque server ID; không cấp quyền tra cứu |
-| Error response chứa input người dùng | Không echo; HTML được escape, tránh reflected XSS |
-| Authentication response được cache | Cache-Control no-store cho nội dung nhạy cảm |
-| Log/tracing nhận Authorization header | Redaction loại bỏ token/cookie/OTP/secret |
-| Support tra cứu correlation ID | Chỉ nhân viên có quyền xem diagnostic cần thiết; có audit access |
-| User đã xác thực đủ mức | Có thể nhận hướng dẫn cụ thể hơn theo policy mà không lộ dữ liệu cho session yếu |
-| Localization thay đổi | Không có ngôn ngữ nào tiết lộ nhiều trạng thái tài khoản hơn |
+| Login with non-existent email | Public response matches invalid credentials; internal reason logged separately |
+| Login with wrong password | Does not reveal whether email is valid |
+| Login with locked/disabled account | Status hidden before verification; safe recovery path available |
+| Forgot password for existing/non-existent email | Identical public status, shape, and message |
+| Registration with used/unused email | No account enumeration if policy requires hiding |
+| Invalid/expired MFA code | Generic message; no factor inventory or challenge state leaked |
+| Invalid passkey assertion | No credential IDs or authenticator counts exposed |
+| Unlinked SSO subject | Mapping/tenant state hidden from unauthenticated callers |
+| Revoked refresh token | Generic public session error; internal reason distinguished |
+| Malformed API input | 400 per contract without echoing secrets/PII |
+| Rate limit exceeded | 429/Retry-After per contract; internal thresholds/risk scores hidden |
+| Identity provider timeout | Temporary failure message; internal diagnostic records dependency failure |
+| Unexpected exception | No stack trace, hostname, or query in response |
+| Unknown account vs. wrong password | Timing distribution tested; dummy KDF minimizes gap |
+| Legacy KDF password verifier | Timing/migration monitored without easy oracle |
+| Reset email dispatched | Sent asynchronously after challenge commit; response does not reveal principal |
+| Client-supplied correlation ID | Validated or replaced with opaque server ID; grants no lookup access |
+| Error response with user input | No raw reflection; HTML escaped to prevent reflected XSS |
+| Cached authentication response | `Cache-Control: no-store` enforced for sensitive content |
+| Logs/tracing receive Authorization header | Redaction strips tokens/cookies/OTPs/secrets |
+| Support correlation ID lookup | Only authorized staff view needed diagnostics; access audited |
+| Sufficiently authenticated user | Can receive more specific policy-allowed guidance without leaking to weak sessions |
+| Localization switched | No language exposes more account state than others |
 
-### Chỉ số vận hành
+### Operational metrics
 
-Theo dõi số public error theo category, internal reason distribution, tỷ lệ login failure, reset request, rate limit, upstream failure, response latency p50/p95/p99, chênh lệch timing giữa các nhóm thử nghiệm, email/SMS delivery, secret redaction findings và support correlation lookup. Không đưa email, phone, token hoặc raw user ID vào metric label.
+Monitor public error counts by category, internal reason distributions, login failure rates, reset requests, rate limits, upstream failures, p50/p95/p99 response latencies, timing deltas across test groups, email/SMS delivery rates, secret redaction findings, and support correlation lookups. Never include emails, phone numbers, tokens, or raw user IDs in metric labels.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-check exercise
 
-Một hệ thống hỗ trợ password login, passkey, TOTP, SSO và password recovery. Đội bảo mật phát hiện endpoint forgot password trả 404 cho email chưa đăng ký và 200 cho email đã đăng ký. Login endpoint cũng trả “Mật khẩu sai” khi tài khoản tồn tại nhưng trả “Không tìm thấy người dùng” khi không tồn tại.
+A system supports password login, passkeys, TOTP, SSO, and password recovery. The security team discovers that the forgot-password endpoint returns 404 for unregistered emails and 200 for registered ones. The login endpoint also returns "Wrong password" when the account exists versus "User not found" when it does not.
 
-Hãy:
+Tasks:
 
-1. Liệt kê các tín hiệu có thể dùng để enumerate account ngoài message text.
-2. Thiết kế public response và internal reason code cho login, registration, reset, MFA và SSO.
-3. Chọn HTTP status phù hợp và giải thích vì sao không trả 200 cho mọi lỗi.
-4. Mô tả cách dùng dummy verifier và kiểm thử timing side-channel.
-5. Thiết kế outbox/asynchronous email delivery để response reset không phụ thuộc account existence.
-6. Xác định dữ liệu không được ghi vào log, trace, support ticket và error page.
-7. Thiết kế correlation ID để hỗ trợ điều tra mà không trở thành credential.
-8. Viết test case cho response parity, rate limit, localization, cache và secret redaction.
+1. List signals beyond message text that can be used to enumerate accounts.
+2. Design public responses and internal reason codes for login, registration, reset, MFA, and SSO.
+3. Choose appropriate HTTP statuses and explain why returning 200 for every error is wrong.
+4. Describe how to use a dummy verifier and test for timing side channels.
+5. Design outbox/asynchronous email delivery so reset responses do not depend on account existence.
+6. Identify data that must never enter logs, traces, support tickets, and error pages.
+7. Design a correlation ID that supports investigation without acting as a credential.
+8. Write test cases for response parity, rate limits, localization, caching, and secret redaction.
 
-**Gợi ý đánh giá:** lời giải tốt phải phân biệt public response với internal diagnostics, giữ nhất quán các trường hợp cần ẩn, cân bằng timing, dùng HTTP semantics, bảo vệ PII/secret và vẫn cung cấp hướng dẫn khắc phục hữu ích cho người dùng.
+**Grading hints:** A strong solution separates public responses from internal diagnostics, keeps hidden states consistent, balances timing, preserves HTTP semantics, protects PII/secrets, and still provides actionable recovery guidance to users.
 
 ---
 
-**Ghi nhớ:** generic error bảo vệ người dùng bằng cách chỉ tiết lộ thông tin cần thiết ở ranh giới công khai. Với login/recovery, đừng để message, status, response shape, timing hoặc side effect tiết lộ tài khoản và authenticator có tồn tại hay không. Giữ reason code chi tiết trong structured log có kiểm soát; không ghi password, OTP, token, cookie hoặc recovery secret. Dùng response contract nhất quán, HTTP semantics đúng, correlation ID opaque, rate limit và kiểm thử enumeration. Thông báo chung vẫn cần chỉ ra bước tiếp theo an toàn — quyền riêng tư không đồng nghĩa với việc bỏ mặc người dùng.
+**Key takeaway:** Generic errors protect users by exposing only necessary information at public boundaries. Across login and recovery, never let messages, statuses, response shapes, timings, or side effects disclose whether an account or authenticator exists. Keep detailed reason codes in controlled structured logs; never record passwords, OTPs, tokens, cookies, or recovery secrets. Use consistent response contracts, accurate HTTP semantics, opaque correlation IDs, rate limiting, and enumeration testing. Uniform messages still must point to safe next steps—privacy does not mean abandoning the user.

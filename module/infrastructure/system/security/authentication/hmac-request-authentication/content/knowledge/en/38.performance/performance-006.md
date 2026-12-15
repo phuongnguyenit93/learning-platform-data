@@ -1,61 +1,61 @@
-# Reuse Mac an toàn trong xác thực HTTP request bằng HMAC
+# Reusing `Mac` Safely in HTTP Request HMAC Authentication
 
-## 1. Bài toán: tối ưu HMAC mà không phá ranh giới bảo mật
+## 1. The Problem: Optimizing HMAC Without Breaking Security Boundaries
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một hệ thống nhận HTTP request được ký bằng HMAC và **shared secret**. Client và server phải dùng cùng một hợp đồng **canonical request**, thường bao gồm method, URI/query, những header được chọn và body hoặc body digest. Server xác minh MAC, timestamp/nonce chống replay, key ID và trạng thái key khi rotation, rồi mới xác lập danh tính client để phân quyền.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, a system receives HTTP requests signed using HMAC and a **shared secret**. Client and server must share the same **canonical request** contract, typically covering method, URI/query, selected headers, and body or body digest. The server verifies the MAC, anti-replay timestamp/nonce, key ID, and key state during rotation before establishing the client identity for authorization.
 
-Khi lưu lượng cao, nhóm phát triển thường hỏi: **Có nên tạo một `javax.crypto.Mac` mới cho từng request, hay tái sử dụng object để giảm allocation và chi phí khởi tạo?** Câu hỏi tưởng như thuần hiệu năng nhưng chạm trực tiếp tới bí mật HMAC: `Mac` là object **có trạng thái**, nắm giữ key đã khởi tạo và dữ liệu đang được `update`. Tái sử dụng sai có thể trộn dữ liệu hai request, dùng nhầm secret của client khác hoặc tiếp tục chấp nhận key đã bị thu hồi.
+Under high traffic, development teams often ask: **Should we create a new `javax.crypto.Mac` per request, or reuse objects to cut allocations and initialization cost?** What sounds purely like a performance question touches HMAC secrets directly: `Mac` is a **stateful object** holding an initialized key and bytes currently fed via `update`. Improper reuse can mix bytes from two requests, use the wrong client's secret, or keep accepting a revoked key.
 
-Bài thuộc chương **Performance**, chủ đề trực tiếp **Reuse Mac an toàn**. Người học sẽ:
+This lesson belongs to the **Performance** chapter, directly covering **Safe `Mac` Reuse**. Learners will:
 
-- Hiểu vòng đời `Mac.getInstance` → `init` → `update` → `doFinal`/`reset`.
-- Phân biệt **reuse trong phạm vi một request/owner** với chia sẻ `Mac` giữa những request đồng thời.
-- Đánh giá `ThreadLocal<Mac>`, object pool và `Mac.clone()` theo cả hiệu năng lẫn key lifecycle.
-- Viết Java verifier khởi tạo đúng key theo key ID, so MAC an toàn, không bỏ qua nonce/authorization.
-- Tổ chức benchmark và stress test để chứng minh tối ưu hóa thực sự có ích và không làm lẫn chữ ký.
+- Understand the `Mac.getInstance` → `init` → `update` → `doFinal`/`reset` lifecycle.
+- Distinguish **reuse within a single request/owner** from sharing a `Mac` across concurrent requests.
+- Evaluate `ThreadLocal<Mac>`, object pools, and `Mac.clone()` for both performance and key lifecycle.
+- Write a Java verifier that initializes the exact key per key ID, compares MACs safely, and never skips nonces or authorization.
+- Organize benchmarks and stress tests to prove optimizations genuinely help and never mix signatures.
 
-**Kết luận áp dụng trước:** trong đa số hệ thống HMAC request authentication, cách mặc định an toàn, rõ ràng nhất là **mỗi phép xác minh tạo một `Mac` riêng, `init` bằng key đã được registry chấp nhận, sử dụng rồi bỏ object**. Chỉ cân nhắc reuse phức tạp khi đo đạc xác nhận đây là điểm nghẽn đáng kể.
+**Default rule upfront:** in most HMAC request authentication systems, the safest, clearest default is to **create a dedicated `Mac` per verification, `init` it with the registry-approved key, use it, and discard the object**. Consider complex reuse only when measurements confirm this step is a significant bottleneck.
 
-## 2. `javax.crypto.Mac` là một state machine
+## 2. `javax.crypto.Mac` Is a State Machine
 
-API Java Cryptography Architecture (JCA/JCE) cung cấp `javax.crypto.Mac` để tạo Message Authentication Code như `HmacSHA256`. Một vòng đời thông dụng:
+The Java Cryptography Architecture (JCA/JCE) API provides `javax.crypto.Mac` to compute Message Authentication Codes such as `HmacSHA256`. A typical lifecycle:
 
 ```mermaid
 flowchart LR
     A["Mac.getInstance('HmacSHA256')"] --> B["init(SecretKey)"]
-    B --> C["update(bytes) nhiều lần"]
+    B --> C["update(bytes) multiple times"]
     C --> D["doFinal() -> tag"]
-    D --> E["Trạng thái sau init\ncùng key"]
+    D --> E["Post-init state\nsame key"]
     E --> C
-    E --> F["init(key khác)\ntrước khi đổi client/key"]
+    E --> F["init(other key)\nbefore switching client/key"]
     F --> C
 ```
 
-Các phương thức quan trọng:
+Key methods:
 
-| Thao tác | Tác dụng | Điều cần lưu ý |
+| Operation | Effect | Things to Watch Out For |
 | --- | --- | --- |
-| `Mac.getInstance("HmacSHA256")` | Lấy object từ crypto provider hỗ trợ thuật toán | Có chi phí tra provider/tạo instance; chưa chọn secret |
-| `mac.init(key)` | Khởi tạo lại bằng secret key | Phải thực hiện với **đúng key đang có hiệu lực** |
-| `mac.update(bytes)` | Bổ sung bytes vào phép MAC đang tính | Tích lũy trạng thái; hai request không được xen kẽ |
-| `mac.doFinal()` | Tính MAC từ bytes đã đưa vào | Sau khi hoàn thành, object được reset về trạng thái **sau lần init gần nhất**, còn key |
-| `mac.reset()` | Đưa phép tính về trạng thái sau lần init gần nhất | **Không xóa key** và không chọn key mới |
-| `mac.getMacLength()` | Độ dài output MAC theo implementation | Dùng cùng hợp đồng signature encoding/length |
-| `mac.clone()` | Sao chép object nếu provider hỗ trợ clone | Có thể ném `CloneNotSupportedException`; cần xem rủi ro sao chép trạng thái/key |
+| `Mac.getInstance("HmacSHA256")` | Obtains an object from a crypto provider supporting the algorithm | Incurs provider lookup/instantiation cost; no secret chosen yet |
+| `mac.init(key)` | Re-initializes with a secret key | Must be called with the **exact currently valid key** |
+| `mac.update(bytes)` | Feeds bytes into the ongoing MAC calculation | Accumulates state; two requests must never interleave |
+| `mac.doFinal()` | Computes the MAC over the supplied bytes | Afterward, the object resets to the state **right after the latest `init`**, still holding the key |
+| `mac.reset()` | Resets computation back to the state right after the latest `init` | **Does not clear the key** and does not pick a new key |
+| `mac.getMacLength()` | Output MAC length per implementation | Match the signature encoding/length contract |
+| `mac.clone()` | Copies the object if the provider supports cloning | May throw `CloneNotSupportedException`; evaluate state/key copying risk |
 
-**Hai sự thật dễ nhầm:**
+**Two easily misunderstood facts:**
 
-1. `doFinal()` hoặc `reset()` **không hủy bí mật**. Chúng cho phép dùng lại trạng thái đã khởi tạo với **cùng key**; object hoặc provider vẫn có thể giữ key material.
-2. `Mac` **không được API bảo đảm thread-safe**. Không được xem một instance mutable là shared service để các thread `update` và `doFinal` đồng thời.
+1. `doFinal()` or `reset()` **does not erase the secret**. They enable reusing the initialized state with the **same key**; the object or provider may still retain key material.
+2. `Mac` **is not guaranteed thread-safe by the API**. Never treat a mutable instance as a shared service for threads calling `update` and `doFinal` concurrently.
 
-Không có gì trong mô hình HMAC bắt buộc server phải giữ nguyên một object `Mac` xuyên các HTTP requests. Phép tính HMAC là thuật toán; `Mac` chỉ là một implementation có trạng thái của thuật toán đó.
+Nothing in the HMAC model forces the server to keep a single `Mac` object across HTTP requests. HMAC is an algorithm; `Mac` is simply one stateful implementation of that algorithm.
 
-## 3. Hệ quả khi dùng một `Mac` chung cho nhiều request
+## 3. Consequences of Sharing One `Mac` Across Requests
 
-Ví dụ phản diện: một Spring singleton có trường `Mac` mutable:
+Anti-pattern: a Spring singleton with a mutable `Mac` field:
 
 ```java
-// SAI: shared Mac là mutable state dùng đồng thời bởi nhiều request.
+// WRONG: shared Mac is mutable state used concurrently across requests.
 @Component
 final class UnsafeHmacService {
     private final Mac mac;
@@ -73,20 +73,20 @@ final class UnsafeHmacService {
 }
 ```
 
-Giả sử thread A cần xác minh request của `partner-a` dùng secret A, còn thread B cần xác minh request của `partner-b` dùng secret B. Trình tự có thể xen kẽ:
+Suppose thread A verifies a request from `partner-a` using secret A, while thread B verifies a request from `partner-b` using secret B. Execution can interleave:
 
 ```text
 Thread A: mac.init(keyA)
 Thread A: mac.update(firstHalfOfRequestA)
-Thread B: mac.init(keyB)               <-- thay trạng thái/key đang dùng
+Thread B: mac.init(keyB)               <-- overwrites active state/key
 Thread B: mac.update(requestB)
 Thread A: mac.update(secondHalfOfRequestA)
-Thread A: mac.doFinal()                <-- không còn là HMAC của request A
+Thread A: mac.doFinal()                <-- no longer the HMAC of request A
 ```
 
-Không được dựa vào một thứ tự thực thi tình cờ hay hy vọng provider tự bảo vệ instance. Kết quả có thể sai, ném exception hoặc phụ thuộc vào race condition. Ngay cả khi tất cả client dùng cùng một secret, các lần `update` vẫn có thể trộn dữ liệu.
+Never rely on incidental execution timing or hope the provider protects the instance itself. Output can be wrong, throw exceptions, or depend on race conditions. Even if all clients shared one secret, `update` calls would still interleave bytes.
 
-### 3.1. Có nên bọc `synchronized` quanh object?
+### 3.1. Should We Wrap the Object in `synchronized`?
 
 ```java
 synchronized (mac) {
@@ -96,13 +96,13 @@ synchronized (mac) {
 }
 ```
 
-Đoạn này có thể loại bỏ race **nếu mọi** đường truy cập vào cùng object đều tuân thủ cùng lock và key được chọn đúng. Nhưng nó **tuần tự hóa toàn bộ xác minh**, làm giảm concurrency, đưa nhiều client/key vào cùng một trạng thái nhạy cảm và dễ bị sửa sai khi code lớn lên. Nó không giải quyết vòng đời secret khi key rotation hoặc việc dùng key đã bị thu hồi do cache.
+This eliminates the race **only if every** code path touching that object acquires the same lock and selects the right key. However, it **serializes all verifications**, hurts concurrency, funnels multiple clients/keys through one sensitive state, and easily breaks as code evolves. It does not solve secret lifecycle during key rotation or stale cached keys after revocation.
 
-Do đó, `synchronized` không nên được coi là chiến lược tối ưu hiệu năng mặc định. Một `Mac` cục bộ cho mỗi lần tính thường đơn giản hơn và tránh tranh chấp khóa.
+Therefore, `synchronized` should not be used as a default performance optimization strategy. A local `Mac` per calculation is usually simpler and avoids lock contention.
 
-## 4. Cách mặc định an toàn: tạo `Mac` cục bộ cho từng phép tính
+## 4. Safe Default: Create a Local `Mac` per Calculation
 
-Một bộ tính HMAC tối giản:
+Minimal HMAC calculator:
 
 ```java
 import javax.crypto.Mac;
@@ -123,34 +123,34 @@ public final class HmacSha256 {
 }
 ```
 
-`secretCopy` trong ví dụ là secret lấy **sau khi** server xác định key hợp lệ qua registry; key ID từ request chỉ là input chưa đáng tin để lookup. API này không tự kiểm tra key revocation, timestamp, nonce hay quyền.
+`secretCopy` here is the secret retrieved **after** the server confirms a valid key via the registry; the request's key ID is only untrusted input for lookup. This API does not itself enforce key revocation, timestamps, nonces, or permissions.
 
-Để quản lý secret ở phạm vi code gọi:
+Managing the secret at the call site:
 
 ```java
 byte[] secretCopy = activeKey.materialCopy();
 try {
     byte[] expectedMac =
             HmacSha256.compute(secretCopy, canonicalBytes);
-    // So sánh expectedMac với MAC đã decode từ request.
+    // Compare expectedMac against the MAC decoded from the request.
 } finally {
     java.util.Arrays.fill(secretCopy, (byte) 0);
 }
 ```
 
-Trong đó `activeKey.materialCopy()` là API giả định của kho key phía server, trả bản sao byte array; không phải API của Spring. Xóa bản sao bằng `Arrays.fill` là một biện pháp giảm lưu dữ liệu nhạy cảm trong vùng nhớ do ứng dụng quản lý, **không bảo đảm** JVM/provider đã xóa mọi bản sao secret trong `SecretKeySpec` hoặc trạng thái `Mac`. Object `Mac` kết thúc vòng đời tự nhiên sau khi tính; đừng giữ trong trường của singleton.
+Here `activeKey.materialCopy()` is a hypothetical server-side key-store API returning a byte-array copy; it is not a Spring API. Zeroing the copy with `Arrays.fill` reduces how long sensitive data lingers in application-managed memory, though it **does not guarantee** the JVM/provider wiped every copy inside `SecretKeySpec` or `Mac` state. The `Mac` object naturally goes out of scope after computation; do not store it in a singleton field.
 
-### Vì sao cách này thường đủ nhanh?
+### Why Is This Usually Fast Enough?
 
-HMAC-SHA-256 trên canonical request nhỏ thường không phải nguồn latency lớn nhất. Với xác thực HTTP thực tế, chi phí tra secret, nonce store nguyên tử, parse/copy body, authorization, network I/O và gateway có thể đáng kể hơn. Cần **đo** thay vì giả định object allocation là bottleneck.
+HMAC-SHA-256 over a small canonical request is seldom the largest latency source. In real HTTP authentication, secret lookup, atomic nonce stores, body parsing/copying, authorization, network I/O, and gateways can dominate. **Measure** rather than assuming object allocation is the bottleneck.
 
-Chi phí `Mac.getInstance`/`init` thay đổi theo provider, JDK, CPU và cách quản lý key. Tránh tuyên bố “reuse chắc chắn nhanh hơn N lần” nếu chưa có benchmark và profiling trên môi trường tương đương production.
+`Mac.getInstance`/`init` cost varies by provider, JDK, CPU, and key management. Avoid claiming "reuse is N× faster" without benchmarks and profiling in a production-equivalent environment.
 
-## 5. Reuse an toàn trong **một** phép tính HMAC bằng `update`
+## 5. Safe Reuse Within **One** HMAC Calculation Using `update`
 
-Reuse hữu ích nhất là **dùng một instance cho nhiều phần bytes thuộc cùng một canonical request**, thay vì tạo MAC mới cho mỗi field. Điều này vẫn không chia sẻ state giữa các HTTP requests.
+The most useful reuse is **using a single instance across multiple byte segments of the same canonical request**, instead of creating a new MAC per field. This still shares zero state across HTTP requests.
 
-Giả sử hợp đồng ký ví dụ định nghĩa chính xác sáu dòng UTF-8, nối bằng LF, không có newline ở cuối:
+Suppose an example signing contract defines six exact UTF-8 lines joined by LF with no trailing newline:
 
 ```text
 UPPERCASE_METHOD
@@ -161,15 +161,15 @@ NONCE
 LOWERCASE_HEX_SHA256_OF_BODY_BYTES
 ```
 
-Các trường có nghĩa:
+Meaningful fields:
 
-- Method là cách biểu diễn uppercase theo contract.
-- `RAW_PATH_AND_QUERY` được lấy tại **trust boundary** đã thỏa thuận; không tự sắp xếp query hay decode/encode lại khi contract không cho phép.
-- Key ID, timestamp và nonce nằm **trong dữ liệu được ký**.
-- Body hash lấy từ **body bytes đã định nghĩa**, không phải object JSON đã serialize tùy ý.
-- Nếu có header nghiệp vụ quan trọng khác như `Content-Type` hoặc tenant routing, hợp đồng ký phải mở rộng có version để bảo vệ chúng.
+- Method is the uppercase representation per contract.
+- `RAW_PATH_AND_QUERY` is captured at the agreed **trust boundary**; do not sort queries or decode/re-encode if the contract forbids it.
+- Key ID, timestamp, and nonce are **inside the signed data**.
+- Body hash comes from the **contract-defined body bytes**, not an arbitrarily re-serialized JSON object.
+- If other business-critical headers like `Content-Type` or tenant routing exist, the signing contract must be versioned to cover them.
 
-Mẫu Java sau chia các dòng canonical thành nhiều lần `update` trên **cùng instance cục bộ**:
+The Java pattern below feeds canonical lines via multiple `update` calls on the **same local instance**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -220,7 +220,7 @@ public final class StreamingCanonicalHmac {
 
         for (int index = 0; index < fields.length; index++) {
             if (index != 0) {
-                mac.update((byte) '\n'); // LF, không thêm LF cuối
+                mac.update((byte) '\n'); // LF, no trailing LF
             }
             mac.update(fields[index].getBytes(StandardCharsets.UTF_8));
         }
@@ -229,13 +229,13 @@ public final class StreamingCanonicalHmac {
 }
 ```
 
-Đây là **hợp đồng minh họa**, không phải chuẩn HMAC phổ quát. Để tránh canonical ambiguity, parser phải validate field format, ký tự xuống dòng không được phép trong những trường này, percent-encoding, query parameters trùng và giới hạn kích thước. Nếu header được ký có nhiều giá trị, phải quy định canonicalization chính xác.
+This is an **illustrative contract**, not a universal HMAC standard. To prevent canonical ambiguity, the parser must validate field formats, forbid newlines inside these fields, and enforce percent-encoding, duplicate query parameter, and size rules. If signed headers may have multiple values, define exact canonicalization rules.
 
-Lợi ích chính của `update` là không phải ghép một chuỗi canonical dài rồi tạo thêm một mảng byte lớn. Tuy nhiên, trường hợp canonical chỉ vài dòng ngắn có thể không tạo khác biệt đáng kể. Đừng bỏ hash body hoặc thay nội dung được ký chỉ để tiết kiệm allocation.
+The main benefit of `update` is avoiding concatenating one long canonical string and allocating an extra large byte array. Still, when the canonical string is only a few short lines, the difference may be negligible. Never drop body hashing or alter signed content just to save allocations.
 
-## 6. Hash body theo luồng trước khi ký canonical request
+## 6. Streaming Body Hashing Before Signing the Canonical Request
 
-Khi hợp đồng dùng `SHA-256(rawBodyBytes)` thay vì đưa toàn body vào chuỗi HMAC, có thể hash body theo từng chunk để tiết kiệm bộ nhớ tại phần tính digest:
+When a contract uses `SHA-256(rawBodyBytes)` instead of embedding the full body in the HMAC input, the body can be hashed chunk by chunk to save memory during digesting:
 
 ```java
 import java.security.MessageDigest;
@@ -252,46 +252,46 @@ static byte[] sha256FromChunks(
 }
 ```
 
-Trong ứng dụng thật, dữ liệu thường đến từ Servlet `InputStream` hoặc WebFlux `Flux<DataBuffer>`, không phải `Iterable<byte[]>` như ví dụ. Hai việc cần phân biệt:
+In real applications, data usually comes from a Servlet `InputStream` or WebFlux `Flux<DataBuffer>`, not an `Iterable<byte[]>`. Two concerns must stay distinct:
 
-1. **Tính digest theo luồng:** cho phép xử lý một chuỗi chunk mà không phải ghép tất cả chunk thành một mảng lớn chỉ để hash.
-2. **Đưa body tới controller:** nếu filter đã tiêu thụ stream mà controller còn cần đọc body, phải thiết kế buffering/replay có giới hạn, hoặc hợp đồng streaming có cách chuyển nội dung tới handler an toàn.
+1. **Streaming digest calculation:** processes a sequence of chunks without merging all chunks into a giant array solely to hash.
+2. **Delivering the body to the controller:** if a filter consumes the stream and the controller still needs the body, you need bounded buffering/replay or a streaming contract that safely hands content to the handler.
 
-`ContentCachingRequestWrapper` trong Spring MVC không tự bảo đảm replay stream sau khi filter đã đọc hết body. Với WebFlux, `DataBuffer` có vòng đời release và backpressure; không `block()`/`subscribe()` tùy tiện để đọc body. Đừng dùng `DataBufferUtils.join` không giới hạn cho upload lớn.
+Spring MVC's `ContentCachingRequestWrapper` does not automatically guarantee replaying the stream once a filter drains the body. In WebFlux, `DataBuffer` has release lifecycles and backpressure; never call `block()`/`subscribe()` arbitrarily to read the body. Never use unbounded `DataBufferUtils.join` for large uploads.
 
-**Ranh giới performance/security:** chỉ hash đúng các bytes thực tế được hợp đồng bảo vệ. Proxy/gateway có thể rewrite path, headers, `Content-Encoding` hoặc chuyển HTTP/1.1 chunked sang HTTP/2 DATA frames; ký raw transfer framing không phải thiết kế bền vững qua các hop.
+**Performance/security boundary:** hash only the actual bytes protected by the contract. Proxies/gateways may rewrite paths, headers, `Content-Encoding`, or convert HTTP/1.1 chunked framing into HTTP/2 DATA frames; signing raw transport framing is not durable across hops.
 
-## 7. `doFinal`/`reset`: reuse có điều kiện nhưng vẫn giữ key
+## 7. `doFinal`/`reset`: Conditional Reuse Still Retains the Key
 
-Sau khi `mac.init(key)`, bạn có thể tính nhiều MAC **độc lập** trên cùng key trong một phạm vi single-thread/single-owner được kiểm soát:
+After `mac.init(key)`, you can compute multiple **independent** MACs under the same key within a controlled single-thread/single-owner scope:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(new SecretKeySpec(batchKey, "HmacSHA256"));
 
 byte[] tagFirst = mac.doFinal(firstMessage);
-// doFinal() đưa Mac về trạng thái sau init, còn batchKey.
+// doFinal() returns Mac to its post-init state, keeping batchKey.
 byte[] tagSecond = mac.doFinal(secondMessage);
 ```
 
-Hai `doFinal` tạo hai MAC riêng, không nối message nếu provider tuân thủ contract. Có thể dùng cách này cho **một batch cố định thuộc cùng miền tin cậy và cùng key version**, trong một thread, khi thời gian sống của batch được giới hạn rõ.
+Two `doFinal` calls compute two separate MACs without concatenating messages if the provider follows the contract. This works for a **fixed batch within the same trust domain and key version**, on one thread, with a clearly bounded batch lifetime.
 
-**Không áp dụng mẫu này vô điều kiện cho các HTTP request độc lập:**
+**Do not apply this pattern unconditionally across independent HTTP requests:**
 
-- Key có thể khác theo `keyId`, client hoặc tenant.
-- Key có thể bị revoke ngay trong khoảng thời gian batch đang chạy.
-- `Mac` giữ secret sau `doFinal`; `reset` không xóa secret.
-- Nếu exception xảy ra giữa các lần `update`, phải bảo đảm không đưa bytes cũ sang phép tính kế tiếp; `reset` chỉ khôi phục trạng thái đã init, không hủy secret.
-- Không chia sẻ object cho các thread ngay cả khi tất cả đang dùng cùng key.
+- Keys can differ by `keyId`, client, or tenant.
+- A key may be revoked mid-batch.
+- `Mac` retains the secret after `doFinal`; `reset` does not clear the secret.
+- If an exception occurs between `update` calls, ensure stale bytes do not bleed into the next calculation; `reset` only restores post-init state, never wiping the secret.
+- Never share the object across threads even if everyone uses the same key.
 
-Khi cần đổi key từ A sang B, **phải gọi `mac.init(keyB)` trước phép tính với B**; không dùng `reset()` với hy vọng nó chọn key mới.
+To switch from key A to key B, **call `mac.init(keyB)` before computing with B**; never call `reset()` hoping it picks a new key.
 
-## 8. `ThreadLocal<Mac>`: nhìn có vẻ nhanh nhưng nhiều bẫy
+## 8. `ThreadLocal<Mac>`: Looks Fast, Full of Traps
 
-Một ý tưởng tối ưu thường gặp:
+A common optimization idea:
 
 ```java
-// Không khuyến nghị đưa thẳng vào production.
+// Not recommended directly for production.
 static final ThreadLocal<Mac> MACS = ThreadLocal.withInitial(() -> {
     try {
         return Mac.getInstance("HmacSHA256");
@@ -301,61 +301,61 @@ static final ThreadLocal<Mac> MACS = ThreadLocal.withInitial(() -> {
 });
 ```
 
-Mỗi thread nhận một `Mac` riêng nên giảm nguy cơ hai thread trực tiếp sửa cùng object. Nhưng **thread-local không đồng nghĩa đúng key, đúng request hoặc an toàn về lifecycle**:
+Each thread gets its own `Mac`, reducing the risk of two threads mutating the same object directly. However, **thread-local does not mean right key, right request, or safe lifecycle**:
 
-| Rủi ro | Vì sao xuất hiện | Hệ quả |
+| Risk | Why It Happens | Consequence |
 | --- | --- | --- |
-| Bỏ quên `init` | Object từ request trước vẫn giữ key cũ | Dùng nhầm secret hoặc chữ ký sai |
-| Key rotation/revocation | Thread pool sống lâu hơn key version | Key cũ có thể bị giữ trong RAM; cache policy có thể lỗi |
-| Servlet thread pool | Một thread phục vụ nhiều client qua thời gian | Rủi ro cross-client state nếu re-init không chặt |
-| Reactive execution | Reactor có thể đổi thread/scheduler trong pipeline | `ThreadLocal` không theo subscription |
-| Java virtual threads | Mỗi virtual thread có local map riêng; số thread lớn | Có thể tăng overhead/khả năng giữ secret |
-| Redeploy/classloader lifecycle | Thread pool/ThreadLocal sống lâu | Nguy cơ retention, khó dọn toàn bộ instance |
-| Logging/debugging | Keyed state ẩn trong thread-local | Khó kiểm toán credential lifecycle |
+| Forgetting `init` | Object from prior request still holds old key | Wrong secret used or corrupted signature |
+| Key rotation/revocation | Thread pool outlives key version | Old key stays in RAM; cache policy can break |
+| Servlet thread pool | One thread serves many clients over time | Cross-client state risk without strict re-init |
+| Reactive execution | Reactor may switch threads/schedulers mid-pipeline | `ThreadLocal` does not follow the subscription |
+| Java virtual threads | Each virtual thread has its own map; huge thread counts | Can increase overhead and secret retention |
+| Redeploy/classloader lifecycle | Long-lived thread pools/`ThreadLocal` | Retention risk, hard to clean up all instances |
+| Logging/debugging | Keyed state hidden in thread-locals | Difficult to audit credential lifecycle |
 
-Nếu vẫn benchmark chiến lược per-thread vì yêu cầu đặc thù, tối thiểu phải:
+If you still benchmark a per-thread strategy for specialized needs, at minimum you must:
 
-1. Gọi `init(activeKey)` **cho mỗi phép xác minh**, không tin key từ lần trước.
-2. Dựng canonical bytes cho đúng request hiện tại; không để state update trước đó đi vào phép tính.
-3. Xác định cách xử lý exception, hủy cache khi đổi cấu hình/provider và khi thread kết thúc.
-4. Không giữ secret lâu quá policy; lưu ý `ThreadLocal.remove()` chỉ loại giá trị của **thread đang gọi**, không xóa đồng loạt giá trị trên mọi worker threads.
-5. Thực hiện concurrency/stress tests và key-rotation tests trên cùng execution model với production.
-6. Chỉ giữ chiến lược này nếu benchmark cho thấy cải thiện end-to-end đủ lớn so với chi phí bảo trì và rủi ro.
+1. Call `init(activeKey)` **for every verification**, never trusting the key from the previous call.
+2. Build canonical bytes for the exact current request; never let bytes from prior `update` calls enter the calculation.
+3. Define exception handling and cleanup on configuration/provider changes or thread shutdown.
+4. Never retain secrets past policy limits; note that `ThreadLocal.remove()` clears only the **calling thread's** value, not across all worker threads.
+5. Run concurrency/stress tests and key-rotation tests on the exact production execution model.
+6. Keep the strategy only if benchmarks prove an end-to-end gain substantial enough to justify maintenance cost and risk.
 
-**Điểm then chốt:** gọi `MACS.remove()` sau mỗi request giúp giảm lưu giữ key trên thread nhưng cũng làm mất phần lớn lợi ích reuse object; không thể vừa giữ keyed object vô hạn trong thread pool vừa tuyên bố đã xóa hoàn toàn key khỏi memory sau request.
+**Key takeaway:** calling `MACS.remove()` after each request curbs secret retention on the thread, yet eliminates most object-reuse gains; you cannot simultaneously hold keyed objects indefinitely in a thread pool and claim keys are wiped from memory after each request.
 
-Với Spring WebFlux, ưu tiên object `Mac` cục bộ bên trong phép tính theo subscription. Nếu phải tra secret hoặc claim nonce qua Redis, dùng client reactive/non-blocking; tạo Mac nhanh hay chậm không biện minh cho gọi `block()` trên event-loop.
+With Spring WebFlux, prefer a local `Mac` inside the per-subscription computation. If secrets or Redis nonces must be fetched, use reactive/non-blocking clients; fast or slow `Mac` creation never justifies calling `block()` on the event loop.
 
-## 9. Object pool và `Mac.clone()`: trường hợp chuyên biệt
+## 9. Object Pools and `Mac.clone()`: Specialized Cases
 
-### 9.1. Pool keyed Mac có thể làm lộ key cũ
+### 9.1. Pooling Keyed `Mac` Instances Can Expose Old Keys
 
-Một pool chứa các `Mac` đã init theo `keyId` hoặc `clientId` giảm số lần init nhưng tạo **credential cache trong heap**. Khi một key bị revoke, pool có thể vẫn giữ object có key cũ và một đường code sai có thể tiếp tục tính/kiểm chứng MAC với nó.
+A pool of `Mac` instances pre-initialized by `keyId` or `clientId` cuts `init` calls, yet creates an **in-heap credential cache**. Once a key is revoked, the pool may still hold objects initialized with the old key, and buggy code paths may keep computing/verifying MACs with them.
 
-Ngay cả với pool chỉ cache `Mac` chưa gắn key, sau mỗi `init` object vẫn giữ keyed state; `reset` không có chức năng “unkey”. Trả object về pool dùng chung dễ làm tăng rủi ro cross-client, trừ khi mọi lần checkout đều reinit và lifecycle được kiểm soát chặt chẽ.
+Even a pool holding unkeyed `Mac` objects retains keyed state after every `init`; `reset` has no "unkey" operation. Returning objects to a shared pool increases cross-client risk unless every checkout strictly re-initializes and enforces tight lifecycle controls.
 
-Nếu hệ thống có yêu cầu đặc biệt đòi pool, cần thiết kế ownership, exclusive checkout, bounded pool, invalidation theo key version, zero-retention policy, exception path, observability và concurrency tests. Đây là phức tạp đáng kể cho một tối ưu chưa chắc mang lại lợi ích.
+If specialized requirements demand pooling, design strict ownership, exclusive checkout, bounded pool size, per-key-version invalidation, zero-retention policies, exception paths, observability, and concurrency tests. That is substantial complexity for an optimization of uncertain value.
 
-### 9.2. `Mac.clone()` không phải giải pháp mặc định
+### 9.2. `Mac.clone()` Is Not a Default Solution
 
-Một số JCA provider cho phép clone `Mac`; provider khác có thể ném `CloneNotSupportedException`. Clone một object đã init có thể sao chép **keyed state**, vì vậy:
+Some JCA providers support cloning `Mac`; others throw `CloneNotSupportedException`. Cloning an initialized object copies **keyed state**, so:
 
-- Không coi `clone()` là API portable luôn được hỗ trợ.
-- Không clone object đang bị thread khác `update` hoặc đổi key.
-- Không dùng template Mac đã khởi tạo bằng key bị revoked chỉ vì clone nhanh.
-- Nếu provider hỗ trợ và đã benchmark, phải ghi rõ phiên bản/provider, cách invalidation, thời hạn key và phạm vi đồng bộ.
+- Do not treat `clone()` as a portable, universally supported API.
+- Do not clone an object while another thread calls `update` or changes its key.
+- Never use a template `Mac` initialized with a revoked key just because cloning is fast.
+- If supported by your provider and validated via benchmarks, document exact provider/version, invalidation, key expiry, and synchronization scope.
 
-Đối với ứng dụng đa tenant dùng key theo từng client, việc tạo `Mac` mới rồi `init` đúng key từ registry thường rõ ràng và ít nguy cơ hơn clone/pool.
+For multi-tenant applications with per-client keys, creating a fresh `Mac` and calling `init` with the exact registry key is usually clearer and far less risky than cloning or pooling.
 
-## 10. Key rotation đặt giới hạn cho mọi tối ưu reuse
+## 10. Key Rotation Bounds Every Reuse Optimization
 
-Một credential registry có thể chứa:
+A credential registry may contain:
 
 ```text
 partner-reporting:
   tenant: tenant-a
   keys:
-    reporting-v1: retiring (còn hiệu lực trong overlap, nếu policy cho phép)
+    reporting-v1: retiring (valid during overlap, if policy permits)
     reporting-v2: active
 
 partner-fulfillment:
@@ -364,28 +364,28 @@ partner-fulfillment:
     fulfillment-v1: active
 ```
 
-Khi client gửi `X-Key-Id: reporting-v2`, verifier không nên “thử mọi secret” trong pool. Luồng an toàn là:
+When a client sends `X-Key-Id: reporting-v2`, the verifier must not "try every secret" in a pool. The safe flow is:
 
-1. Parse và validate key ID với giới hạn chiều dài/ký tự.
-2. Tra registry đáng tin cậy để lấy **key version đang được phép dùng**, client/tenant mapping và chính sách.
-3. Dựng canonical request đúng contract từ method, URI/query, signed headers và body bytes/digest.
-4. Khởi tạo `Mac` với secret của **đúng version vừa tra**, tính expected MAC.
-5. Decode và so MAC an toàn; nếu đúng mới kiểm tra cửa sổ timestamp và claim nonce nguyên tử (hoặc thứ tự chính xác được contract/threat model quy định).
-6. Tạo principal đã xác thực và authorities từ policy server; phân quyền riêng theo endpoint và tenant.
+1. Parse and validate the key ID with length/character limits.
+2. Query a trusted registry for the **currently permitted key version**, client/tenant mapping, and policy.
+3. Build the canonical request per contract from method, URI/query, signed headers, and body bytes/digest.
+4. Initialize `Mac` with the secret of that **exact resolved version**, and compute the expected MAC.
+5. Decode and safely compare MACs; if valid, verify the timestamp window and atomically claim the nonce (or follow the exact order specified by contract/threat model).
+6. Build the authenticated principal and authorities from server policy; authorize separately per endpoint and tenant.
 
-Các quy tắc quan trọng:
+Essential rules:
 
-- Key ID được gửi trong request **chưa phải danh tính client**; không ghi `verifiedClientId` hay cấp quyền trước khi MAC hợp lệ.
-- Hai key trong overlap có thể ánh xạ cùng client nhưng key bị thu hồi phải **ngừng được chấp nhận** khi revocation policy có hiệu lực.
-- Object `Mac` đang giữ key cũ **không được bypass** kiểm tra trạng thái key ở registry.
-- Cache secret/policy (nếu có) phải có TTL/invalidation phù hợp, độc lập với chiến lược reuse `Mac`.
-- Thông điệp lỗi công khai nên không để lộ key có tồn tại; sai MAC/key không hợp lệ thường thành `401`.
+- The key ID sent in the request **is not the client's identity**; never set `verifiedClientId` or grant permissions before the MAC passes.
+- Two keys in overlap may map to the same client, yet a revoked key must **stop being accepted** once revocation policy takes effect.
+- A `Mac` instance holding an old key **must never bypass** registry key-state checks.
+- Secret/policy caches (if used) require appropriate TTL/invalidation independent of `Mac` reuse strategy.
+- Public error messages should not reveal whether a key exists; wrong MACs/invalid keys typically map to `401`.
 
-Đặc biệt, **đừng cache kết quả `Authentication` theo key ID mà bỏ qua HMAC trên request mới**. Mỗi HTTP request vẫn phải kiểm tra method, URI, body integrity, timestamp và nonce để không tạo lỗ hổng replay hoặc giả mạo.
+In particular, **never cache `Authentication` results by key ID and skip HMAC on subsequent requests**. Every HTTP request must verify method, URI, body integrity, timestamp, and nonce to prevent replay or forgery.
 
-## 11. So signature bằng bytes và giữ error semantics đúng
+## 11. Comparing Signatures by Bytes and Preserving Error Semantics
 
-Ví dụ verifier phần MAC dùng key version đã được chấp nhận:
+Example MAC verifier using an approved key version:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -424,45 +424,45 @@ public final class HmacSignatureVerifier {
 }
 ```
 
-Đoạn code minh họa **chỉ** phép so chữ ký. Caller phải xử lý `false` như lỗi xác thực, kiểm tra key status, timestamp/nonce, policy, giới hạn payload và quyền riêng biệt. `usableSecretCopy` phải là bản sao secret được giữ an toàn trong phạm vi caller; không đưa vào log. Nên validate null/độ dài input trước phép tính theo contract.
+This snippet demonstrates **only** signature comparison. The caller must treat `false` as an authentication failure and enforce key status, timestamp/nonce, policies, payload bounds, and authorization separately. `usableSecretCopy` must be a secret copy safely managed by the caller; never log it. Validate null/input lengths prior to computation per contract.
 
-Với HMAC-SHA-256 **đầy đủ**, output dài 32 byte; nếu hợp đồng ký quy định truncation, cần thiết kế độ dài và cách verify riêng, không chấp nhận độ dài tùy ý. Khi so MAC, dùng `MessageDigest.isEqual` trên byte arrays thay vì so chuỗi bằng `String.equals` hoặc tự lặp rồi dừng ngay khi thấy byte khác.
+With **full** HMAC-SHA-256, output is 32 bytes; if a signing contract mandates truncation, design the exact length and verification rules explicitly rather than accepting arbitrary lengths. When comparing MACs, use `MessageDigest.isEqual` on byte arrays instead of `String.equals` or a custom loop that exits on the first differing byte.
 
-| Tình huống | Kết quả thường dùng | Phải làm gì |
+| Scenario | Typical Result | Required Action |
 | --- | --- | --- |
-| MAC sai, signature không decode được, key không được phép dùng | `401 Unauthorized` | Không tạo authenticated principal, không vào controller |
-| Timestamp ngoài cửa sổ hoặc nonce đã dùng | `401` theo contract HMAC | Không cho replay, không bỏ kiểm tra để tăng throughput |
-| MAC đúng nhưng client thiếu `ORDER_CREATE` | `403 Forbidden` | Không thực hiện thao tác nghiệp vụ |
-| HMAC đúng nhưng truy cập tài nguyên tenant khác | `403` hoặc `404` theo policy | Không lộ dữ liệu chéo tenant |
-| Body lớn hơn giới hạn bảo vệ | `413 Content Too Large` hoặc lỗi giới hạn theo API | Không cache toàn bộ body vô hạn |
-| Key registry/nonce store không khả dụng | Lỗi server phù hợp, thường `503` | Fail closed, không giả làm MAC success |
+| Wrong MAC, undecodable signature, unusable key | `401 Unauthorized` | Do not create authenticated principal, do not enter controller |
+| Timestamp outside window or already-used nonce | `401` per HMAC contract | Reject replay; never skip checks for throughput |
+| Valid MAC but client lacks `ORDER_CREATE` | `403 Forbidden` | Do not execute business operation |
+| Valid HMAC accessing another tenant's resource | `403` or `404` per policy | Never leak cross-tenant data |
+| Body exceeds protective limit | `413 Content Too Large` or API limit error | Never buffer the entire body unboundedly |
+| Key registry/nonce store unavailable | Appropriate server error, typically `503` | Fail closed; never fake MAC success |
 
-Lỗi cấu hình crypto provider khác với “client ký sai”: không nên biến mọi exception của provider thành `BadCredentialsException` nếu điều đó che sự cố hạ tầng. Response không được tiết lộ shared secret hoặc expected MAC.
+Crypto provider configuration failures differ from "client signed incorrectly": do not convert every provider exception into `BadCredentialsException` if that hides infrastructure outages. Responses must never leak shared secrets or expected MACs.
 
-## 12. Spring MVC và WebFlux khác nhau ở chỗ nào?
+## 12. How Do Spring MVC and WebFlux Differ?
 
-| Khía cạnh | Spring MVC | Spring WebFlux |
+| Aspect | Spring MVC | Spring WebFlux |
 | --- | --- | --- |
-| Luồng xử lý | Servlet filter, thường một thread phục vụ request | Reactive publisher, có thể đổi thread/scheduler |
-| Điểm xác minh HMAC | `OncePerRequestFilter`, `AuthenticationManager`/`AuthenticationProvider` | `WebFilter`/`AuthenticationWebFilter`, `ReactiveAuthenticationManager` |
-| Dùng `Mac` an toàn | Tạo local cho mỗi phép xác minh | Tạo local trong operator/khối tính tương ứng |
-| Nguy cơ khi cache `Mac` | Servlet worker thread tái sử dụng cho nhiều client | `ThreadLocal` không gắn với subscription, event-loop dùng chung |
-| Đọc body | Servlet `InputStream`, cần wrapper replayable | `Flux<DataBuffer>`, quản lý release/backpressure/replay |
-| Tra key và nonce store | Blocking I/O cần timeout, pool phù hợp | Ưu tiên reactive/non-blocking I/O; không gọi `block()` trên event-loop |
-| Security context | `SecurityContextHolder` theo lifecycle Servlet | `ReactiveSecurityContextHolder` theo Reactor Context |
-| Test tích hợp | `MockMvc` với security filters thật | `WebTestClient` với reactive security chain |
+| Execution model | Servlet filter, typically one thread per request | Reactive publisher, may switch threads/schedulers |
+| HMAC verification hook | `OncePerRequestFilter`, `AuthenticationManager`/`AuthenticationProvider` | `WebFilter`/`AuthenticationWebFilter`, `ReactiveAuthenticationManager` |
+| Safe `Mac` usage | Create locally per verification | Create locally inside the corresponding operator/block |
+| Risk when caching `Mac` | Servlet worker threads are reused across clients | `ThreadLocal` is not tied to subscription; shared event loop |
+| Reading body | Servlet `InputStream`, needs replayable wrapper | `Flux<DataBuffer>`, manage release/backpressure/replay |
+| Key lookup and nonce store | Blocking I/O requires timeouts and proper pools | Prefer reactive/non-blocking I/O; never call `block()` on event loop |
+| Security context | `SecurityContextHolder` per Servlet lifecycle | `ReactiveSecurityContextHolder` per Reactor Context |
+| Integration testing | `MockMvc` with real security filters | `WebTestClient` with reactive security chain |
 
-Trong WebFlux, `Mac` là phép tính CPU cục bộ; nó không phải API reactive, và **không cần** tạo `Mono.fromCallable` chỉ để gọi một HMAC ngắn. Tuy nhiên, nếu cần hash một body rất lớn, CPU work hoặc thư viện crypto provider gây latency lớn, phải đo tác động lên event-loop và có chiến lược scheduling có kiểm soát. Đặc biệt, key lookup/nonce claim qua API blocking là vấn đề riêng cần giải quyết, không thể tối ưu bằng cách cache `Mac`.
+In WebFlux, `Mac` is a local CPU calculation; it is not a reactive API, and **you do not need** to wrap a short HMAC call in `Mono.fromCallable`. However, if hashing a very large body or using a slow crypto provider causes heavy CPU latency, measure event-loop impact and apply a controlled scheduling strategy. In particular, blocking key lookup/nonce claims are a separate problem to solve—never solvable by caching `Mac`.
 
-Đối với Spring MVC, việc dùng `ThreadLocal` của servlet worker vẫn đòi hỏi `init` lại theo đúng key mỗi request và chiến lược cleanup; giữ một `Mac` trong Spring singleton không trở nên thread-safe chỉ vì chạy qua một security filter.
+In Spring MVC, using a servlet-worker `ThreadLocal` still requires re-calling `init` with the right key per request and a cleanup strategy; storing a `Mac` in a Spring singleton does not become thread-safe merely by sitting behind a security filter.
 
-## 13. Benchmark reuse: phải đo đúng và không đoán
+## 13. Benchmarking Reuse: Measure Properly, Do Not Guess
 
-Trước khi đầu tư vào pool hoặc `ThreadLocal<Mac>`, lập một giả thuyết có thể đo:
+Before investing in pooling or `ThreadLocal<Mac>`, state a measurable hypothesis:
 
-> “Chi phí tạo và init `Mac` chiếm tỷ lệ đủ lớn trong p95/p99 HMAC verification latency dưới tải sản xuất; reuse đúng ngữ cảnh giúp cải thiện latency/CPU mà không tăng memory retention hoặc độ phức tạp.”
+> "`Mac` creation and `init` cost accounts for a substantial share of p95/p99 HMAC verification latency under production load; scoped reuse improves latency/CPU without increasing memory retention or complexity."
 
-### 13.1. Phân tách các phần latency
+### 13.1. Breaking Down Latency Components
 
 ```text
 HTTP request
@@ -477,25 +477,25 @@ HTTP request
   -> business handler
 ```
 
-Nếu key store qua network mất nhiều milliseconds mà HMAC chỉ dùng một phần rất nhỏ, tối ưu object `Mac` có thể không làm thay đổi đáng kể end-to-end latency. Phân tách metrics cho `crypto_compute`, `key_lookup`, `nonce_claim`, `body_hash` và tổng `authentication_latency`; không đưa key ID, secret hoặc nonce vào metric labels.
+If a network key store takes milliseconds while HMAC takes a tiny fraction, optimizing the `Mac` object may barely move end-to-end latency. Separate metrics for `crypto_compute`, `key_lookup`, `nonce_claim`, `body_hash`, and total `authentication_latency`; never put key ID, secret, or nonce into metric labels.
 
-### 13.2. Các phương án cần so sánh công bằng
+### 13.2. Approaches to Compare Fairly
 
-| Phương án | Cách thực hiện | Điều phải đo |
+| Approach | How It Works | What Must Be Measured |
 | --- | --- | --- |
-| **Baseline** | `Mac.getInstance` + `init` + `doFinal` cho từng request | Throughput, p50/p95/p99, allocation, GC |
-| Chia canonical bytes bằng `update` | Vẫn local Mac, giảm intermediate allocations | Allocation và CPU không làm sai contract |
-| Reuse theo batch owner | Cùng key, cùng thread, lifetime giới hạn | Có thực sự giúp workload hợp lệ này không? |
-| `ThreadLocal` có `init` mỗi attempt | Không chia sẻ Mac giữa threads nhưng giữ object/keyed state | Hiệu năng **và** retention/lifecycle |
-| Pool/clone chuyên biệt | Bounded, version-aware, có invalidation | Lợi ích so với chi phí/rủi ro |
+| **Baseline** | `Mac.getInstance` + `init` + `doFinal` per request | Throughput, p50/p95/p99, allocations, GC |
+| Split canonical bytes via `update` | Still local `Mac`, fewer intermediate allocations | Allocations and CPU without breaking contract |
+| Scoped batch-owner reuse | Same key, same thread, bounded lifetime | Does it genuinely help this valid workload? |
+| `ThreadLocal` with `init` per attempt | No cross-thread sharing, retains object/keyed state | Performance **and** retention/lifecycle |
+| Specialized pool/clone | Bounded, version-aware, invalidation support | Benefit vs cost/risk |
 
-Không nên thử phương án shared singleton không đồng bộ như một “candidate production”; nó là lỗi race ngay từ thiết kế.
+Never test an unsynchronized shared singleton as a "production candidate"; it is a race condition by design.
 
-### 13.3. Dùng JMH thay vì vòng lặp tự tính thời gian
+### 13.3. Use JMH Instead of Manual Timing Loops
 
-JIT compilation, warmup, dead-code elimination, provider initialization, allocation và GC có thể khiến benchmark naïve sai lệch. **JMH** là công cụ phù hợp để đánh giá microbenchmark Java. Cần có warmup, nhiều lần đo/fork, môi trường CPU/JDK/provider được ghi lại, dữ liệu cố định lẫn random hợp lý và cơ chế consume output để JVM không bỏ phép tính.
+JIT compilation, warmup, dead-code elimination, provider initialization, allocations, and GC distort naive benchmarks. **JMH** is the right tool for Java microbenchmarks. Include warmup, multiple iterations/forks, recorded CPU/JDK/provider specs, deterministic and suitably varied inputs, and output consumption so the JVM does not optimize away the work.
 
-Một phép thử JMH ở mức ý tưởng:
+Conceptual JMH test snippet:
 
 ```java
 @State(Scope.Thread)
@@ -514,15 +514,15 @@ public byte[] freshMac(HmacBenchmarkState state)
 }
 ```
 
-Đây là **đoạn minh họa JMH**, yêu cầu khai báo dependencies/imports JMH và benchmark runner trong một project riêng; không phải cấu hình production. JMH có thể xử lý return value để tránh loại bỏ toàn bộ computation, nhưng vẫn cần thiết kế benchmark phản ánh trường hợp sử dụng thực.
+This is a **JMH illustration** requiring JMH dependencies/imports and a benchmark runner in a separate project; it is not a production setup. JMH prevents return values from being eliminated, yet you still must design benchmarks reflecting actual usage.
 
-Benchmark micro chỉ giúp biết chi phí `Mac`; phải bổ sung **load test HTTP end-to-end** qua Spring Security, key registry, nonce store và gateway. So sánh cả memory retention sau key rotation và hành vi dưới concurrency thay vì chỉ nhìn ops/s.
+Microbenchmarks reveal only `Mac` cost; complement them with **end-to-end HTTP load tests** across Spring Security, the key registry, nonce store, and gateway. Compare memory retention after key rotation and behavior under concurrency rather than looking solely at ops/s.
 
-## 14. Test correctness trước khi chấp nhận tối ưu reuse
+## 14. Correctness Tests Before Accepting Any Reuse Optimization
 
-### 14.1. Test vector HMAC độc lập
+### 14.1. Independent HMAC Test Vectors
 
-Test MAC thuần có thể dùng test vector HMAC-SHA-256 đã biết để kiểm chứng implementation:
+Pure MAC checks can use known HMAC-SHA-256 test vectors to verify the implementation:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -547,11 +547,11 @@ void hmacSha256MatchesKnownVector() throws Exception {
 }
 ```
 
-Vector này kiểm tra phép HMAC-SHA-256 độc lập, **không** chứng minh canonical request HMAC của API đã đúng. Cần thêm vector riêng có method, raw URI/query, signed headers, body digest, timestamp/nonce và encoding theo contract.
+This vector tests the standalone HMAC-SHA-256 operation—it **does not** prove your API's canonical request HMAC is right. Add dedicated vectors covering method, raw URI/query, signed headers, body digest, timestamp/nonce, and contract encoding.
 
-### 14.2. Test đổi key giữa hai phép tính trên cùng thread
+### 14.2. Testing Key Switching Between Calculations on the Same Thread
 
-Nếu code có reuse object trong một phạm vi cho phép, test phải chứng minh không dùng lẫn key:
+If code reuses an object within an allowed scope, tests must prove keys never bleed across calls:
 
 ```java
 @Test
@@ -565,7 +565,7 @@ void reinitializeMacWhenKeyChanges() throws Exception {
     Mac reused = Mac.getInstance("HmacSHA256");
     reused.init(a);
     byte[] tagA = reused.doFinal(message);
-    reused.init(b); // Bắt buộc: reset() không chọn key B.
+    reused.init(b); // Required: reset() does not select key B.
     byte[] tagB = reused.doFinal(message);
 
     Mac fresh = Mac.getInstance("HmacSHA256");
@@ -577,82 +577,82 @@ void reinitializeMacWhenKeyChanges() throws Exception {
 }
 ```
 
-Các assertion dùng JUnit 5; cần static imports tương ứng. Test chỉ chứng minh `init` lại key mới cho phép tính tuần tự, không cho phép dùng `Mac` chung giữa threads.
+Assertions use JUnit 5 with corresponding static imports. This test proves only sequential computation after re-calling `init` with a new key—it does not permit sharing a `Mac` across threads.
 
-### 14.3. Test song song và vòng đời key
+### 14.3. Concurrency and Key-Lifecycle Tests
 
-| Test | Thiết kế | Điều cần khẳng định |
+| Test | Design | What Must Hold |
 | --- | --- | --- |
-| 100 request song song, nhiều client/key | Mỗi request có MAC và canonical bytes khác nhau | Kết quả chỉ khớp đúng key/request; không race |
-| Request A và B dùng cùng key | Chạy đồng thời nhưng riêng `Mac` | Kết quả bằng baseline deterministic |
-| Key A và B xen kẽ trên cùng worker | Dùng test concurrency/ThreadLocal nếu có | Không leak key A sang B |
-| Key rotation v1 → v2 | Hai key hợp lệ trong overlap | Cả hai đúng theo policy, cùng client/tenant mapping |
-| Key v1 bị revoke | Gửi request mới ký bằng v1 | `401` ngay khi policy revocation có hiệu lực |
-| Nonce bị dùng lại | Gửi hai request có cùng MAC/nonce | Request thứ hai bị chặn, không có side effect |
-| MAC đúng, thiếu quyền | Client chỉ có `ORDER_READ` gửi POST | `403`, không tạo dữ liệu |
-| Body bị sửa sau ký | Đổi một byte trong JSON | `401`, không gọi controller |
-| Proxy rewrite path/header | HTTP request qua gateway thật | Contract đúng hoặc reject an toàn |
-| Nonce store/key registry unavailable | Mô phỏng timeout/mất kết nối | Fail closed, lỗi server phù hợp |
+| 100 parallel requests, multiple clients/keys | Each request has distinct MAC and canonical bytes | Results match only their respective key/request; zero races |
+| Requests A and B sharing the same key | Concurrent execution with separate `Mac`s | Output matches deterministic baseline |
+| Keys A and B alternating on same worker | Concurrency/`ThreadLocal` test if used | Never leaks key A into B |
+| Key rotation v1 → v2 | Both keys valid during overlap | Both pass per policy with identical client/tenant mapping |
+| Key v1 revoked | Send new request signed with v1 | `401` promptly once revocation policy takes effect |
+| Reused nonce | Send two requests with the same MAC/nonce | Second request blocked, zero side effects |
+| Valid MAC, insufficient permission | Client holding only `ORDER_READ` sends POST | `403`, no data created |
+| Body modified after signing | Flip one byte in JSON | `401`, controller never called |
+| Proxy path/header rewrite | HTTP request through real gateway | Matches contract or safely rejects |
+| Nonce store/key registry unavailable | Simulate timeout/connection drop | Fail closed with appropriate server error |
 
-Với `MockMvc` hoặc `WebTestClient`, dùng verifier thật thay vì bypass bằng `@WithMockUser`. Kiểm tra status **và** side effect. Nếu custom filter đọc body để hash, controller phải nhận lại đúng bytes sau khi xác thực; việc giảm allocation không được tạo ra khác biệt giữa bytes được ký và bytes được xử lý.
+With `MockMvc` or `WebTestClient`, run the real verifier instead of bypassing with `@WithMockUser`. Assert both status codes **and** side effects. If a custom filter reads the body to hash, the controller must still receive the exact bytes afterward; cutting allocations must never create a mismatch between signed bytes and processed bytes.
 
-## 15. Những lỗi tối ưu hóa cần tránh
+## 15. Optimization Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao nguy hiểm | Phương án an toàn |
+| Anti-Pattern | Why It Is Dangerous | Safe Alternative |
 | --- | --- | --- |
-| `static final Mac` dùng cho mọi request | Shared mutable state không thread-safe | Per-request Mac |
-| `synchronized` toàn verifier và dùng chung Mac | Serialize mọi request, tăng contention | Per-request Mac; profile trước khi tối ưu |
-| `ThreadLocal` không `init` mỗi lần | Giữ key cũ hoặc trạng thái cũ | Re-init đúng key; ưu tiên bỏ cache |
-| Pool `Mac` đã init cho key cũ | Retain secret và có nguy cơ sau revocation | Giới hạn lifetime; ưu tiên local Mac |
-| Cho rằng `reset()` xóa secret | `reset` vẫn giữ keyed state | Không giữ object lâu; quản lý key riêng |
-| Clone template Mac đã init | Copy key và state, phụ thuộc provider | Chỉ dùng nếu hỗ trợ/benchmark và lifecycle chặt |
-| Cắt bớt bytes canonical để nhanh hơn | Làm yếu integrity contract | Giữ method, URI, signed headers và body digest đúng thiết kế |
-| Bỏ timestamp/nonce do tốn Redis I/O | Mở đường replay | Nonce store atomic, tối ưu hạ tầng đúng cách |
-| Cache `Authentication` theo key ID | Bypass HMAC trên request mới | Mỗi request phải xác minh signature/freshness |
-| So signature bằng `String.equals` | Có thể có timing side-channel | Decode strict; `MessageDigest.isEqual` |
-| Log secret hoặc expected MAC để benchmark | Lộ credentials | Metrics latency/allocations, dữ liệu test giả |
-| Tối ưu crypto trong khi I/O mới là bottleneck | Ít cải thiện tổng latency | Profile end-to-end trước |
+| `static final Mac` shared by all requests | Unsynchronized mutable state | Per-request `Mac` |
+| `synchronized` around whole verifier with shared `Mac` | Serializes all requests, adds contention | Per-request `Mac`; profile before optimizing |
+| `ThreadLocal` without calling `init` every time | Retains old key or stale state | Re-init with right key; prefer no caching |
+| Pooling `Mac` already initialized for old keys | Retains secrets and risks post-revocation use | Bound lifetime; prefer local `Mac` |
+| Assuming `reset()` wipes the secret | `reset` preserves keyed state | Do not retain objects long-term; manage keys separately |
+| Cloning a pre-initialized template `Mac` | Copies key and state, provider-dependent | Use only if supported/benchmarked with strict lifecycle |
+| Trimming canonical bytes for speed | Weakens integrity contract | Keep method, URI, signed headers, and body digest per design |
+| Dropping timestamp/nonce to save Redis I/O | Opens replay attacks | Atomic nonce store, tune infrastructure properly |
+| Caching `Authentication` by key ID | Bypasses HMAC on new requests | Every request must verify signature/freshness |
+| Comparing signatures with `String.equals` | Possible timing side-channel | Strict decode; `MessageDigest.isEqual` |
+| Logging secrets or expected MACs while benchmarking | Leaks credentials | Latency/allocation metrics, dummy test data |
+| Optimizing crypto when I/O is the bottleneck | Negligible end-to-end improvement | Profile end-to-end first |
 
-## 16. Bài thực hành
+## 16. Practice Lab
 
-Giả sử một hệ thống có:
+Suppose a system has:
 
-- `GET /integrations/orders/{id}` cần authority `ORDER_READ`.
-- `POST /integrations/orders` cần `ORDER_CREATE`.
-- `partner-reporting` (tenant A) có hai key đang overlap khi rotation nhưng chỉ có `ORDER_READ`.
-- `partner-fulfillment` (tenant B) có `ORDER_READ` và `ORDER_CREATE`.
+- `GET /integrations/orders/{id}` requiring authority `ORDER_READ`.
+- `POST /integrations/orders` requiring `ORDER_CREATE`.
+- `partner-reporting` (tenant A) has two overlapping keys during rotation, with only `ORDER_READ`.
+- `partner-fulfillment` (tenant B) has `ORDER_READ` and `ORDER_CREATE`.
 
-Thực hành theo trình tự:
+Practice step by step:
 
-1. Viết canonical request contract đầy đủ gồm method, URI/query, signed headers, timestamp, nonce và body digest. Tạo test vectors để client/server cùng kiểm chứng.
-2. Triển khai verifier **baseline** với `Mac.getInstance("HmacSHA256")`, `init` đúng secret và `doFinal` cho từng request; dùng `MessageDigest.isEqual` khi so MAC.
-3. Dùng `Mac.update` để hash các phần canonical liên tiếp mà không ghép tất cả thành chuỗi lớn; so outputs với baseline và test vectors.
-4. Viết test song song trên hai key, test key rotation/revocation, timestamp/nonce replay và 401/403 trước khi benchmark.
-5. Đo với JMH độ trễ riêng của `getInstance`/`init` và tính MAC, sau đó đo HTTP end-to-end qua Spring MVC hoặc WebFlux.
-6. So sánh kết quả baseline với phương án reuse trong batch có phạm vi và key ổn định. Chỉ nghiên cứu `ThreadLocal`/pool nếu số liệu cho thấy lợi ích đủ lớn và có phương án dọn secret/invalidating key.
-7. Kiểm tra gateway có rewrite path/header hay transform body làm sai canonical request không; không thay contract bảo mật chỉ để làm benchmark đẹp.
-8. Ghi lại quyết định kỹ thuật: throughput, p95/p99, CPU, GC, memory retention, độ phức tạp, ảnh hưởng tới key rotation và rollback plan.
+1. Define a full canonical request contract covering method, URI/query, signed headers, timestamp, nonce, and body digest. Create test vectors for client and server verification.
+2. Implement a **baseline** verifier using `Mac.getInstance("HmacSHA256")`, `init` with the right secret, and `doFinal` per request; use `MessageDigest.isEqual` to compare MACs.
+3. Use `Mac.update` to hash canonical segments sequentially without building one giant string; compare outputs against the baseline and test vectors.
+4. Write concurrency tests across two keys, key rotation/revocation tests, timestamp/nonce replay tests, and 401/403 tests before benchmarking.
+5. Measure isolated `getInstance`/`init` and MAC latency with JMH, then measure end-to-end HTTP via Spring MVC or WebFlux.
+6. Compare the baseline against scoped batch reuse for stable keys. Explore `ThreadLocal`/pooling only if measurements show clear gains and you have secret-cleanup/key-invalidation plans.
+7. Verify whether the gateway rewrites paths/headers or transforms bodies in ways that break the canonical request; never weaken the security contract just for nicer benchmarks.
+8. Document the engineering decision: throughput, p95/p99, CPU, GC, memory retention, complexity, key-rotation impact, and rollback plan.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao không thể dùng chung một `Mac` giữa các thread?** Vì instance có trạng thái `init/update/doFinal` và API không bảo đảm thread-safe; hai request có thể xen kẽ key lẫn bytes.
+**1. Why can't one `Mac` instance be shared across threads?** Because the instance holds `init/update/doFinal` state and the API is not thread-safe; two requests can interleave keys and bytes.
 
-**2. `doFinal()` xong thì secret bị xóa khỏi object chưa?** Chưa. Object trở về trạng thái đã init với cùng key, và `reset()` cũng không chọn key mới hoặc bảo đảm xóa key material.
+**2. Once `doFinal()` finishes, is the secret erased from the object?** No. The object returns to its post-init state with the same key, and `reset()` neither picks a new key nor guarantees clearing key material.
 
-**3. Khi key rotation từ v1 sang v2, gọi `reset()` có đủ không?** Không. Phải tra key version còn hiệu lực và `init` bằng đúng key mới; trạng thái key/revocation cần được kiểm tra theo policy.
+**3. When rotating keys from v1 to v2, is calling `reset()` enough?** No. Look up the active key version and call `init` with the exact new key; key state/revocation must be checked per policy.
 
-**4. `ThreadLocal<Mac>` có tự bảo đảm an toàn không?** Không. Nó tách object giữa threads nhưng vẫn có rủi ro giữ key cũ, retention, thiếu `init` và không phù hợp nếu giả định reactive subscription gắn một thread.
+**4. Is `ThreadLocal<Mac>` automatically safe?** No. It separates objects across threads yet still carries risks of retaining old keys, memory retention, missing `init`, and breaks whenever reactive subscriptions hop threads.
 
-**5. Nếu HMAC computation chỉ chiếm một phần rất nhỏ của latency, có nên tạo pool Mac?** Thường không. Tối ưu các phần chiếm thời gian thực theo profiling; pool thêm rủi ro và complexity.
+**5. If HMAC computation is only a tiny slice of latency, should you build a `Mac` pool?** Usually no. Optimize whatever actually consumes time per profiling; pooling adds risk and complexity.
 
-**6. Có thể bỏ digest body hoặc nonce để tăng tốc không?** Không. Điều đó thay hợp đồng bảo vệ và có thể làm mất tính toàn vẹn hoặc replay protection; tối ưu không được giảm mức an toàn đã yêu cầu.
+**6. Can you drop the body digest or nonce to speed things up?** No. That alters the protection contract and breaks integrity or replay protection; optimizations must never weaken required security.
 
-**7. HMAC đúng có chắc được phép tạo đơn hàng không?** Không. Xác thực chỉ tạo danh tính đáng tin; phân quyền theo authority và tenant vẫn phải quyết định riêng, có thể trả `403`.
+**7. Does a valid HMAC guarantee permission to create orders?** No. Authentication only establishes a trusted identity; authorization by authority and tenant still decides independently and may return `403`.
 
-**8. Tại sao phải test qua gateway?** Vì proxy có thể rewrite URI, query, header hoặc body. Một `Mac` chạy nhanh và tạo bytes đúng trong unit test vẫn không chứng minh hai phía ký cùng canonical request ở đường triển khai thật.
+**8. Why must you test through the gateway?** Because proxies can rewrite URIs, queries, headers, or bodies. A fast `Mac` producing exact bytes in unit tests does not prove both sides sign the same canonical request on the real deployment path.
 
-## 17. Ghi nhớ
+## 17. Key Takeaway
 
-**Reuse `Mac` an toàn trước hết là quản lý state và key đúng.** `javax.crypto.Mac` có trạng thái, không được coi là thread-safe, và `doFinal`/`reset` không xóa secret. Dùng một `Mac` cục bộ cho mỗi lần xác minh là lựa chọn mặc định dễ kiểm toán; `update` nhiều phần của cùng canonical request giúp tránh intermediate buffers mà không mở rộng lifetime của key. Reuse giữa nhiều message chỉ nên diễn ra khi có single owner, cùng key được phép dùng và vòng đời giới hạn.
+**Safe `Mac` reuse starts with managing state and keys properly.** `javax.crypto.Mac` is stateful, must not be treated as thread-safe, and `doFinal`/`reset` do not wipe secrets. Creating a local `Mac` per verification is the auditable default; calling `update` across parts of the same canonical request avoids intermediate buffers without extending key lifetime. Reuse across multiple messages should occur only with a single owner, an active permitted key, and a strictly bounded lifetime.
 
-Mọi tối ưu hóa HMAC phải được chứng minh bằng **correctness tests, concurrency tests, key-rotation/revocation tests và benchmark end-to-end**. Dù crypto nhanh hơn, server vẫn phải kiểm tra đủ canonical method/URI/signed headers/body, timestamp/nonce, key status, authorization và trust boundary qua proxy/gateway. Không chấp nhận hiệu năng cao hơn bằng cách cho request sai MAC hoặc replay lọt qua bảo mật.
+Every HMAC optimization must be backed by **correctness tests, concurrency tests, key-rotation/revocation tests, and end-to-end benchmarks**. Even when crypto runs faster, the server must still enforce canonical method/URI/signed headers/body, timestamp/nonce, key state, authorization, and proxy/gateway trust boundaries. Never accept higher throughput at the cost of letting bad MACs or replays slip past security.

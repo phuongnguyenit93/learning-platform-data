@@ -1,105 +1,105 @@
-# Tạo, tìm kiếm, cập nhật và vô hiệu hóa người dùng
+# Creating, Searching, Updating, and Disabling Users
 
-Quản lý người dùng trong Keycloak là quản lý một phần vòng đời danh tính: tiếp nhận tài khoản, tìm đúng chủ thể, thay đổi dữ liệu và ngừng khả năng sử dụng khi cần. Các thao tác tưởng như đơn giản có thể ảnh hưởng đăng nhập, khôi phục tài khoản, đồng bộ nguồn bên ngoài và quyền truy cập những ứng dụng đang giữ token.
+Managing users in Keycloak means managing part of the identity lifecycle: onboarding accounts, locating the right principal, modifying data, and suspending usability when needed. Operations that seem straightforward can affect login, account recovery, external source synchronization, and the access rights of applications currently holding tokens.
 
-Bài học trình bày quy trình qua Admin Console và hình thức tương ứng của Admin REST API. Nội dung áp dụng cho mọi ứng dụng sử dụng Keycloak, không phụ thuộc ngôn ngữ hay framework.
+This lesson walks through the workflow using the Admin Console and the corresponding form of the Admin REST API. The content applies to any application using Keycloak, regardless of language or framework.
 
-## 1. Xác định realm và nguồn dữ liệu trước tiên
+## 1. Identify the Realm and Data Source First
 
-Người dùng được quản lý trong ngữ cảnh realm. Trước khi thao tác, cần xác định:
+Users are managed within a realm context. Before taking action, determine:
 
-- Realm nào chứa tài khoản?
-- Tài khoản được lưu cục bộ hay liên kết với nguồn như LDAP?
-- Ai có quyền tạo, xem, sửa hoặc vô hiệu hóa tài khoản đó?
-- Thuộc tính nào do Keycloak quản lý, thuộc tính nào do nguồn khác quyết định?
-- Khi ngừng tài khoản, những ứng dụng và phiên nào cần bị ảnh hưởng?
+- Which realm contains the account?
+- Is the account stored locally or linked to a source such as LDAP?
+- Who has permission to create, view, edit, or disable that account?
+- Which attributes are managed by Keycloak, and which are determined by another source?
+- When suspending the account, which applications and sessions need to be affected?
 
-Ví dụ của bài dùng realm `workforce-lab` và một tài khoản giả:
+The examples in this lesson use the `workforce-lab` realm and a synthetic account:
 
 ```text
 Username: learner01
-Tên: Minh
-Họ: Nguyen
+First name: Minh
+Last name: Nguyen
 Email: learner01@lab-mail.example
-Mục đích: người dùng thử nghiệm của bài lab
+Purpose: lab test user
 ```
 
-Thay email bằng một hộp thư lab thực sự kiểm soát nếu sẽ gửi thư. Không dùng mật khẩu hoặc dữ liệu cá nhân thật để kiểm tra thao tác hàng loạt.
+Replace the email with an actually controlled lab mailbox if you will send emails. Do not use real passwords or real personal data to test bulk operations.
 
-## 2. Phân biệt các định danh của người dùng
+## 2. Distinguish User Identifiers
 
-| Giá trị | Vai trò | Điều không nên giả định |
+| Value | Role | What Not to Assume |
 | --- | --- | --- |
-| User ID trong Admin API | Xác định đối tượng để quản trị | Không tự phân tích cấu trúc hoặc coi nó luôn là UUID |
-| Username | Định danh đăng nhập theo chính sách realm | Không coi là bất biến trong mọi cấu hình |
-| Email | Liên lạc, đăng nhập hoặc khôi phục theo cấu hình | Không mặc định duy nhất hoặc đã xác minh |
-| Tên hiển thị | Giúp con người nhận diện tài khoản | Không dùng như khóa tra cứu đáng tin cậy duy nhất |
-| `(iss, sub)` trong token | Định danh chủ thể theo issuer và hợp đồng token | Không tự thay bằng email hoặc username |
+| User ID in Admin API | Identifies the object for administration | Do not parse its structure or assume it is always a UUID |
+| Username | Login identifier per realm policy | Do not treat it as immutable across all configurations |
+| Email | Contact, login, or recovery per configuration | Do not assume it is unique or verified by default |
+| Display name | Helps humans recognize the account | Do not use it as the sole reliable lookup key |
+| `(iss, sub)` in token | Subject identifier per issuer and token contract | Do not substitute email or username on your own |
 
-Đối tượng quản trị và chủ thể trong token có quan hệ theo cấu hình Keycloak, nhưng hệ thống tích hợp không nên mặc định mọi giá trị có thể thay thế cho nhau. Một số cơ chế ánh xạ có thể làm cách biểu diễn chủ thể khác với ID mà công cụ quản trị đang dùng.
+The administrative object and the subject in a token are related according to Keycloak configuration, but integrating systems should not assume every value is interchangeable. Some mapping mechanisms can cause the subject representation to differ from the ID used by administrative tools.
 
-Sau khi tìm được đúng tài khoản, giữ User ID để gọi các thao tác tiếp theo. Không liên tục tìm bằng một email có thể thay đổi rồi cập nhật kết quả đầu tiên.
+Once you locate the right account, retain the User ID for subsequent operations. Do not repeatedly search by a mutable email address and update the first result.
 
-Nếu xóa user rồi tạo lại cùng username, đó có thể là một đối tượng danh tính mới. Ứng dụng không nên tự kế thừa mọi dữ liệu và quyền cũ chỉ vì tên đăng nhập giống nhau.
+If you delete a user and recreate one with the same username, that can be a new identity object. Applications should not automatically inherit all old data and permissions simply because the login name is the same.
 
-## 3. Quyền quản trị phải phù hợp với thao tác
+## 3. Administrative Permissions Must Match the Operation
 
-Quyền xem danh sách, tìm kiếm và sửa user không nhất thiết giống nhau. Những role quản trị như `query-users`, `view-users` hoặc `manage-users` có phạm vi và quan hệ cần được kiểm tra theo phiên bản và mô hình quản trị đang dùng.
+Permissions to list, search, and modify users are not necessarily identical. Administrative roles such as `query-users`, `view-users`, or `manage-users` have scopes and relationships that must be verified against the version and administrative model in use.
 
-Không cấp toàn quyền quản trị realm hoặc nền tảng chỉ để một công cụ có thể tìm một tài khoản. Ngược lại, không suy rằng một role có tên liên quan người dùng chỉ cho phép thay đúng một trường dữ liệu.
+Do not grant full realm or platform administrative privileges just so a tool can look up an account. Conversely, do not assume a role with a user-related name only permits changing a single field.
 
-Với công cụ tự động:
+For automated tools:
 
-- Dùng danh tính riêng cho tác vụ.
-- Cấp quyền trong realm đích theo nhu cầu.
-- Bảo vệ credential và token quản trị.
-- Có khả năng truy vết công cụ nào thực hiện thay đổi.
+- Use a dedicated identity for the task.
+- Grant permissions in the target realm according to need.
+- Protect administrative credentials and tokens.
+- Maintain traceability of which tool performed the change.
 
-Danh sách trả về có thể chịu giới hạn quyền. Không thấy user trong kết quả chưa đủ để kết luận tài khoản không tồn tại.
+Returned lists may be constrained by permissions. Not seeing a user in the results is not enough to conclude the account does not exist.
 
-## 4. Tạo người dùng qua Admin Console
+## 4. Creating Users via the Admin Console
 
-### 4.1. Các bước cơ bản
+### 4.1. Basic Steps
 
-1. Đăng nhập Admin Console bằng tài khoản được cấp quyền.
-2. Chọn realm `workforce-lab`.
-3. Mở chức năng quản lý người dùng.
-4. Chọn tạo user.
-5. Nhập username và những thuộc tính bắt buộc của user profile.
-6. Đặt trạng thái bật hoặc tắt theo giai đoạn tiếp nhận tài khoản.
-7. Lưu rồi mở lại chi tiết user để xác nhận.
+1. Sign in to the Admin Console with an authorized account.
+2. Select the `workforce-lab` realm.
+3. Open the Users management section.
+4. Choose to create a user.
+5. Enter the username and required user profile attributes.
+6. Set the enabled or disabled state according to the account onboarding stage.
+7. Save, then reopen the user details to confirm.
 
-Không tạo người dùng ứng dụng trong `master` chỉ vì giao diện đang mở ở realm đó. Kiểm tra bộ chọn realm trước khi lưu.
+Do not create application users in `master` simply because the UI happens to be open on that realm. Check the realm selector before saving.
 
-### 4.2. Đang bật không đồng nghĩa đã sẵn sàng đăng nhập
+### 4.2. Being Enabled Does Not Mean Ready to Log In
 
-Một user có `enabled = true` vẫn có thể chưa đăng nhập được vì:
+A user with `enabled = true` may still be unable to log in because:
 
-- Chưa có credential phù hợp.
-- Có required action cần hoàn thành.
-- Dữ liệu hồ sơ bắt buộc còn thiếu.
-- Chính sách đăng nhập hoặc nguồn danh tính không cho phép.
-- Bị cơ chế bảo vệ tạm thời chặn sau các lần thử sai.
+- There is no suitable credential yet.
+- There is a required action to complete.
+- Required profile data is still missing.
+- Login policies or the identity source do not allow it.
+- The user is blocked by temporary brute-force protection after failed attempts.
 
-Sau khi tạo, chọn cách thiết lập credential: đặt mật khẩu tạm, gửi hành động để người dùng thiết lập hoặc dùng nguồn xác thực liên kết theo quy trình của tổ chức.
+After creation, choose how to set up credentials: set a temporary password, send an action for the user to configure their own, or use a linked authentication source according to your organization's workflow.
 
-Không đánh dấu email đã xác minh chỉ để làm cho tài khoản có vẻ hoàn tất. Trạng thái đó cần có bằng chứng hoặc nguồn tin cậy tương ứng.
+Do not mark an email as verified just to make an account look complete. That status requires corresponding evidence or a trusted source.
 
-### 4.3. Thêm role và group theo nhiệm vụ riêng
+### 4.3. Adding Roles and Groups as a Separate Step
 
-Tạo user không mặc nhiên có nghĩa cấp quyền nghiệp vụ. Nếu quy trình có group hoặc role, thực hiện bằng một bước rõ ràng và kiểm tra quyền được kế thừa.
+Creating a user does not inherently grant business permissions. If the workflow includes groups or roles, perform that as an explicit step and verify the inherited permissions.
 
-Không gán role quản trị để giải quyết lỗi đăng nhập thông thường. Một tài khoản có credential chưa đúng sẽ không được sửa đúng nguyên nhân bằng cách cấp thêm đặc quyền.
+Do not assign administrative roles to solve a normal login error. An account with an invalid credential will not have its root cause fixed by granting extra privileges.
 
-## 5. Tạo người dùng qua Admin REST API
+## 5. Creating Users via the Admin REST API
 
-Đường dẫn quản trị có dạng:
+The administrative endpoint path has the form:
 
 ```text
 POST /admin/realms/{realm}/users
 ```
 
-Một request minh họa:
+An illustrative request:
 
 ```http
 POST /admin/realms/workforce-lab/users HTTP/1.1
@@ -117,40 +117,40 @@ Content-Type: application/json
 }
 ```
 
-Đây là hình thức giao tiếp để đọc hiểu, không chứa credential có thể dùng thật. Những trường bắt buộc phụ thuộc chính sách user profile và realm.
+This is a communication format for reading and understanding, and does not contain usable real credentials. Required fields depend on the user profile and realm policies.
 
-Khi tạo thành công, API thường trả `201 Created` cùng header `Location` chứa địa chỉ đối tượng mới. Công cụ nên thu nhận và giữ User ID từ phản hồi hợp lệ thay vì ngay lập tức tìm mơ hồ bằng tên hiển thị.
+Upon successful creation, the API typically returns `201 Created` along with a `Location` header containing the address of the new object. Tools should extract and retain the User ID from the valid response rather than immediately performing an ambiguous lookup by display name.
 
-### 5.1. Xử lý xung đột
+### 5.1. Handling Conflicts
 
-Nếu username hoặc một thuộc tính có ràng buộc duy nhất bị trùng, yêu cầu có thể bị từ chối. Không coi mọi lỗi xung đột là bằng chứng rằng tài khoản hiện có thuộc về đúng người đang tiếp nhận.
+If the username or an attribute with a uniqueness constraint collides, the request may be rejected. Do not treat every conflict error as proof that the existing account belongs to the person currently being onboarded.
 
-Cách xử lý hợp lý:
+A sound handling approach:
 
-1. Đọc mã HTTP và thông báo lỗi được phép xử lý.
-2. Tra cứu đúng phạm vi bằng các định danh đã biết.
-3. Đối chiếu nguồn tiếp nhận và chính sách của tổ chức.
-4. Chỉ cập nhật khi đã xác nhận đúng chủ thể.
+1. Read the HTTP status code and actionable error message.
+2. Look up within the proper scope using known identifiers.
+3. Cross-check against the onboarding source and organizational policy.
+4. Update only after confirming the exact principal.
 
-Không dùng quy tắc “tạo lỗi thì cập nhật tài khoản đầu tiên có cùng email”. Email trùng hoặc dữ liệu nguồn không chính xác có thể làm thao tác tác động sang người khác.
+Do not use a rule like "if creation fails, update the first account with the same email." Duplicate emails or inaccurate source data can cause an operation to affect the wrong person.
 
-### 5.2. Credential không phải một trường hồ sơ thông thường
+### 5.2. Credentials Are Not Ordinary Profile Fields
 
-Đặt lại mật khẩu và gửi hành động tài khoản có các thao tác quản trị riêng được hỗ trợ. Không thiết kế mã tích hợp lấy password ra như một trường dữ liệu của user.
+Resetting passwords and sending account actions have dedicated supported administrative operations. Do not design integration code to read passwords out as a user data field.
 
-Nếu cần đặt một mật khẩu tạm bằng API, bảo vệ request và log như đang xử lý secret. Với quy trình phù hợp, có thể để người dùng tự thiết lập qua hành động có thời hạn, khi SMTP và các kiểm soát liên quan đã được chuẩn bị.
+If you need to set a temporary password via API, protect the request and logs as you would when handling secrets. With an appropriate workflow, you can let the user set their own via a time-limited action once SMTP and related controls are prepared.
 
-## 6. Tìm kiếm đúng đối tượng
+## 6. Searching for the Right Target
 
-### 6.1. Tìm trong Admin Console
+### 6.1. Searching in the Admin Console
 
-Chọn realm rồi tìm theo username, email hoặc điều kiện mà giao diện hỗ trợ. Mở chi tiết và đối chiếu thêm thông tin trước khi thay đổi.
+Select the realm, then search by username, email, or conditions supported by the UI. Open the details and cross-check additional information before making changes.
 
-Tên hiển thị hoặc email gần giống nhau không đủ cho thao tác nhạy cảm. Đặc biệt, cần cẩn thận với ký tự nhìn giống nhau, khoảng trắng hoặc dữ liệu được đồng bộ từ nhiều nguồn.
+Similar display names or emails are not enough for sensitive operations. In particular, be careful with lookalike characters, whitespace, or data synchronized from multiple sources.
 
-### 6.2. Tìm theo username bằng API
+### 6.2. Searching by Username via API
 
-Ví dụ:
+Example:
 
 ```http
 GET /admin/realms/workforce-lab/users?username=learner01&exact=true&first=0&max=20 HTTP/1.1
@@ -158,11 +158,11 @@ Host: identity.example.com
 Authorization: Bearer <admin-access-token>
 ```
 
-Tham số phải được URL encode đúng. `exact=true` giúp yêu cầu đối sánh chính xác theo khả năng endpoint, nhưng vẫn cần hiểu quy tắc chuẩn hóa hoặc đối sánh của nguồn dữ liệu đang dùng.
+Parameters must be properly URL-encoded. `exact=true` requests exact matching according to the endpoint's capabilities, though you still need to understand the normalization or matching rules of the data source in use.
 
-Một kết quả tìm kiếm thường là một danh sách, không phải một đối tượng duy nhất. Công cụ phải kiểm tra số lượng và danh tính kết quả thay vì lấy phần tử đầu tiên theo thói quen.
+A search result is typically a list, not a single object. Tools must check the count and identity of the results rather than habitually taking the first element.
 
-Nếu đã biết User ID, đọc trực tiếp:
+If the User ID is already known, read it directly:
 
 ```http
 GET /admin/realms/workforce-lab/users/<user-id> HTTP/1.1
@@ -170,43 +170,43 @@ Host: identity.example.com
 Authorization: Bearer <admin-access-token>
 ```
 
-User ID cần được xử lý như một định danh opaque và được đưa vào đường dẫn bằng cách encode phù hợp.
+The User ID should be treated as an opaque identifier and placed into the path using appropriate encoding.
 
-### 6.3. Phân trang và sự thay đổi dữ liệu
+### 6.3. Pagination and Data Mutation
 
-Khi duyệt nhiều tài khoản, dùng các tham số phân trang theo endpoint được hỗ trợ, chẳng hạn `first` và `max`. Không mặc định một lần gọi trả toàn bộ người dùng.
+When iterating over many accounts, use pagination parameters supported by the endpoint, such as `first` and `max`. Do not assume a single call returns all users.
 
-Danh sách có thể thay đổi trong khi đang phân trang. Một tiến trình quản trị hàng loạt nên:
+The list can change while paginating. A bulk administrative job should:
 
-- Đối soát theo User ID.
-- Có cách tránh xử lý trùng.
-- Nhận biết dữ liệu đã thay đổi hoặc tài khoản không còn tồn tại.
-- Không coi các trang đọc ở nhiều thời điểm là một snapshot bất biến nếu endpoint không cung cấp bảo đảm đó.
+- Reconcile by User ID.
+- Include safeguards against duplicate processing.
+- Detect when data has changed or an account no longer exists.
+- Avoid treating pages read at different points in time as an immutable snapshot unless the endpoint guarantees it.
 
-Tìm kiếm trong nguồn liên kết cũng có thể có đặc điểm khác tài khoản cục bộ. Giới hạn quyền hoặc khả năng tìm kiếm của provider phải được đưa vào chẩn đoán.
+Searching in federated sources may also behave differently from local accounts. Permission limits or search capabilities of the provider must be factored into diagnostics.
 
-## 7. Cập nhật dữ liệu người dùng
+## 7. Updating User Data
 
-### 7.1. Cập nhật qua giao diện
+### 7.1. Updating via the UI
 
-1. Chọn đúng realm và user.
-2. Đối chiếu User ID hoặc các dấu hiệu định danh đã được quy trình chấp nhận.
-3. Xem nguồn quản lý của thuộc tính cần sửa.
-4. Thay đúng những trường thuộc phạm vi công việc.
-5. Lưu và đọc lại chi tiết.
-6. Kiểm tra hành vi liên quan nếu thay đổi tác động đăng nhập hoặc khôi phục.
+1. Select the right realm and user.
+2. Verify the User ID or identifying markers accepted by the procedure.
+3. Check the authoritative source of the attribute to be edited.
+4. Change only the fields within the scope of the task.
+5. Save and read back the details.
+6. Test related behavior if the change impacts login or recovery.
 
-Ví dụ, đổi họ tên có thể chủ yếu ảnh hưởng hiển thị. Đổi email có thể tác động đăng nhập, xác minh hoặc gửi hành động. Đổi username có thể ảnh hưởng các hệ thống đang phụ thuộc nó.
+For example, changing first or last name may mainly affect display. Changing email can affect login, verification, or sending actions. Changing username can affect systems that depend on it.
 
-### 7.2. Cập nhật qua API
+### 7.2. Updating via the API
 
-Endpoint đối tượng có dạng:
+The object endpoint has the form:
 
 ```text
 PUT /admin/realms/{realm}/users/{user-id}
 ```
 
-Một phần biểu diễn cập nhật có thể gồm:
+A partial update representation might include:
 
 ```json
 {
@@ -215,71 +215,71 @@ Một phần biểu diễn cập nhật có thể gồm:
 }
 ```
 
-Cần dùng API theo hợp đồng của phiên bản đang triển khai. Không tự coi `PUT` là một JSON Patch tùy ý hoặc giả định mọi trường vắng mặt đều được xử lý giống nhau trong mọi loại dữ liệu.
+Use the API according to the contract of the deployed version. Do not assume `PUT` acts as an arbitrary JSON Patch or that every omitted field is handled identically across all data types.
 
-Đối với automation:
+For automation:
 
-- Đọc trạng thái hiện tại cần thiết trước khi thay đổi.
-- Chỉ đưa các trường được phép sửa vào logic cập nhật.
-- Giữ các dữ liệu liên quan theo quy tắc của API và user profile.
-- Đọc lại sau khi cập nhật.
-- Kiểm tra và xử lý thay đổi đồng thời theo khả năng của hệ thống.
+- Read the necessary current state before making changes.
+- Include only editable fields allowed in the update logic.
+- Preserve related data according to the rules of the API and user profile.
+- Read back after updating.
+- Check for and handle concurrent modifications according to the system's capabilities.
 
-Không lấy một bản user representation đã cũ, sửa một trường rồi gửi lại toàn bộ để ghi đè mà không xem có dữ liệu nào khác vừa thay đổi.
+Do not take a stale user representation, modify one field, and send the entire object back to overwrite without checking whether other data has recently changed.
 
-### 7.3. Thuộc tính tùy chỉnh phải đi cùng user profile
+### 7.3. Custom Attributes Must Align with the User Profile
 
-Nếu cần thêm mã nhân viên hoặc thuộc tính tổ chức, xác định trước schema, kiểu dữ liệu, kiểm tra hợp lệ và ai được sửa.
+If you need to add an employee ID or organizational attribute, define the schema, data type, validation, and who is allowed to edit it beforehand.
 
-Tùy cấu hình, một thuộc tính không được quản lý hoặc không được khai báo có thể không được chấp nhận hoặc không xuất hiện như người học mong muốn. Không thêm dữ liệu vào `attributes` rồi mặc định giao diện, token và nguồn liên kết sẽ tự sử dụng đúng.
+Depending on configuration, an unmanaged or undeclared attribute may be rejected or fail to appear as expected. Do not add data to `attributes` and assume the UI, tokens, and federated sources will automatically use it properly.
 
-Đưa thuộc tính vào token cần mapper và phạm vi phát hành phù hợp. Dữ liệu có trong hồ sơ không đồng nghĩa mọi client phải nhận dữ liệu đó.
+Exposing an attribute in a token requires an appropriate mapper and issuance scope. Data existing in a profile does not mean every client should receive that data.
 
-## 8. Khi người dùng đến từ LDAP hoặc nguồn liên kết
+## 8. When Users Come from LDAP or Federated Sources
 
-Tài khoản liên kết có thể có trường chỉ đọc hoặc có dữ liệu được đồng bộ theo một chiều nhất định. Việc sửa trong Admin Console có thể bị từ chối, được chuyển tới nguồn ngoài hoặc bị lần đồng bộ sau thay thế, tùy provider và cấu hình.
+Federated accounts may have read-only fields or data synchronized in a specific direction. Editing in the Admin Console may be rejected, propagated to the external source, or overwritten by the next sync, depending on the provider and configuration.
 
-Trước khi sửa:
+Before editing:
 
 ```text
-Thuộc tính này do nguồn nào quyết định?
-Keycloak có được phép ghi ngược không?
-Nếu sửa cục bộ, lần đồng bộ sau sẽ làm gì?
-Trạng thái enabled ở Keycloak và trạng thái nguồn ngoài liên hệ thế nào?
+Which source is authoritative for this attribute?
+Is Keycloak allowed to write back?
+If edited locally, what will the next sync do?
+How do the enabled state in Keycloak and the external source state relate?
 ```
 
-Không dùng thao tác thủ công lặp lại để chống lại một nguồn đồng bộ đang được thiết kế làm nguồn chuẩn. Cần sửa dữ liệu hoặc chính sách ở đúng nơi sở hữu nó.
+Do not use repeated manual edits to fight a sync source designed to be the source of truth. Fix data or policies at the authoritative source.
 
-Tương tự, ngừng một tài khoản doanh nghiệp có thể cần tác động cả Keycloak và nguồn danh tính bên ngoài. Thực hiện theo quy trình được tổ chức lựa chọn và kiểm tra các đường đăng nhập liên quan.
+Similarly, suspending an enterprise account may require acting on both Keycloak and the external identity source. Follow the procedure chosen by the organization and verify the related login paths.
 
-## 9. Vô hiệu hóa khác với xóa và khóa tạm
+## 9. Disabling Differs from Deleting and Temporary Lockout
 
-| Trạng thái hoặc thao tác | Ý nghĩa | Điều cần lưu ý |
+| State or Operation | Meaning | Things to Keep in Mind |
 | --- | --- | --- |
-| `enabled = false` | User bị vô hiệu hóa theo trạng thái tài khoản | Đối tượng và dữ liệu vẫn còn để quản trị |
-| Khóa tạm do bảo vệ brute force | Chính sách ngăn tiếp tục thử trong điều kiện cụ thể | Không đồng nghĩa đã đổi trường enabled |
-| Required action | Cần hoàn tất bước như đổi mật khẩu | Không nhất thiết là tài khoản bị vô hiệu hóa |
-| Xóa user | Loại bỏ đối tượng theo thao tác xóa | Có thể ảnh hưởng liên kết dữ liệu và khó phục hồi |
-| Kết thúc phiên | Hủy trạng thái phiên theo phạm vi hỗ trợ | Không tự thay thế trạng thái enabled hoặc mọi kiểm tra token ở API |
+| `enabled = false` | User is disabled by account status | Object and data remain for administration |
+| Temporary lock by brute-force protection | Policy prevents further attempts under specific conditions | Does not mean the enabled field changed |
+| Required action | Must complete a step such as changing password | Does not necessarily mean the account is disabled |
+| Delete user | Removes the object via deletion operation | Can affect data references and is hard to recover |
+| End session | Terminates session state within supported scope | Does not automatically replace enabled status or all API token checks |
 
-Khi một user không đăng nhập được, hãy xác định trạng thái thật trước khi sửa. Bật lại `enabled` không nhất thiết giải quyết khóa tạm hoặc required action, và có thể làm ngược ý định ngừng tài khoản.
+When a user cannot log in, identify the true state before making changes. Re-enabling `enabled` does not necessarily resolve a temporary lockout or required action, and may reverse an intended account suspension.
 
-## 10. Quy trình vô hiệu hóa người dùng
+## 10. Workflow for Disabling Users
 
-### 10.1. Qua Admin Console
+### 10.1. Via the Admin Console
 
-1. Xác định đúng realm, user và lý do ngừng tài khoản.
-2. Tắt trạng thái enabled của user.
-3. Lưu và đọc lại để xác nhận.
-4. Xử lý các phiên đang tồn tại theo yêu cầu thu hồi truy cập.
-5. Kiểm tra các đường truy cập quan trọng.
-6. Ghi nhận tác vụ và thời điểm theo quy trình vận hành.
+1. Identify the right realm, user, and reason for suspending the account.
+2. Turn off the user's enabled status.
+3. Save and read back to confirm.
+4. Handle existing sessions according to access revocation requirements.
+5. Verify critical access paths.
+6. Record the task and timestamp per operational procedures.
 
-Thực hành bằng user lab, giữ nguyên các tài khoản đang phục vụ khả năng quản trị và phục hồi môi trường.
+Practice using lab users, leaving accounts that support environment administration and recovery intact.
 
-### 10.2. Qua Admin REST API
+### 10.2. Via the Admin REST API
 
-Hình thức cập nhật trạng thái thường dùng:
+Common status update format:
 
 ```http
 PUT /admin/realms/workforce-lab/users/<user-id> HTTP/1.1
@@ -292,9 +292,9 @@ Content-Type: application/json
 }
 ```
 
-Sau đó đọc lại chính User ID và xác nhận `enabled` là `false`. Đồng thời xử lý các kiểm tra hồ sơ hoặc provider theo phản hồi thực tế của phiên bản đang dùng.
+Then read back the same User ID and confirm `enabled` is `false`. Also handle profile or provider checks according to the actual behavior of the version in use.
 
-Nếu quy trình cần kết thúc các phiên của user, Keycloak có thao tác quản trị dạng:
+If the procedure requires ending the user's sessions, Keycloak provides an administrative operation of the form:
 
 ```http
 POST /admin/realms/workforce-lab/users/<user-id>/logout HTTP/1.1
@@ -302,99 +302,99 @@ Host: identity.example.com
 Authorization: Bearer <admin-access-token>
 ```
 
-Tác động đến ứng dụng phụ thuộc các phiên liên quan và cơ chế logout đã được cấu hình. Cần kiểm tra cả client có backchannel logout, phiên ứng dụng riêng và những loại phiên hoặc token offline nếu có trong kiến trúc.
+The impact on applications depends on the associated sessions and configured logout mechanisms. Check clients with backchannel logout, application-specific sessions, and any offline sessions or tokens if present in the architecture.
 
-### 10.3. Vô hiệu hóa không bảo đảm API dừng ngay mọi token cũ
+### 10.3. Disabling Does Not Guarantee APIs Immediately Reject Old Tokens
 
-Một API xác minh JWT cục bộ có thể vẫn chấp nhận access token còn hiệu lực nếu nó chưa có cách nhận hoặc truy vấn trạng thái ngừng tài khoản.
+An API performing local JWT verification may continue accepting a valid access token if it has no mechanism to receive or query account suspension status.
 
 ```mermaid
 flowchart TB
-    Disable[Vô hiệu hóa user trong Keycloak]
-    NewLogin[Đăng nhập hoặc lấy token theo các kiểm tra trạng thái của Keycloak]
-    Existing[Access token đã cấp]
-    LocalAPI[API xác minh JWT cục bộ]
-    Policy[Thời hạn và cơ chế thu hồi mà API thực thi]
+    Disable[Disable user in Keycloak]
+    NewLogin[Login or token issuance per Keycloak status checks]
+    Existing[Already-issued access token]
+    LocalAPI[API performing local JWT verification]
+    Policy[Lifetime and revocation mechanism enforced by the API]
     Disable --> NewLogin
     Existing --> LocalAPI
     Policy --> LocalAPI
 ```
 
-Vì vậy, một yêu cầu như “chặn toàn bộ truy cập trong hai phút” cần thiết kế cụ thể: thời hạn token, cách kiểm tra trạng thái, cache introspection nếu sử dụng và chính sách tại tài nguyên. Không chỉ dựa vào một ô trạng thái trong giao diện.
+Therefore, a requirement like "block all access within two minutes" needs explicit design: token lifetimes, status check mechanisms, introspection caching if used, and policies at the resource level. Do not rely solely on a status toggle in the UI.
 
-Refresh, introspection và các luồng khác cũng cần được kiểm chứng với cấu hình thực tế. Đừng suy rằng tất cả đường đi có cùng thời điểm quan sát thay đổi.
+Refresh, introspection, and other flows must also be verified against the actual configuration. Do not assume all paths observe the change at the same time.
 
-## 11. Bật lại tài khoản cần xem xét điều kiện
+## 11. Re-enabling an Account Requires Checking Conditions
 
-Có thể bật lại user bằng quy trình được cho phép, nhưng cần biết lý do bị vô hiệu hóa trước đó. Một tài khoản ngừng do nghỉ việc khác với một user lab được tắt để thử nghiệm.
+A user can be re-enabled through an authorized procedure, but you must know why they were previously disabled. An account suspended due to offboarding differs from a lab user turned off for testing.
 
-Khi khôi phục quyền sử dụng:
+When restoring usability:
 
-- Kiểm tra chủ sở hữu và căn cứ kích hoạt lại.
-- Xem credential có cần thay hoặc thu hồi không.
-- Kiểm tra group, role và quyền gián tiếp còn phù hợp không.
-- Đồng bộ trạng thái nguồn liên kết nếu có.
-- Thử một lần đăng nhập mới và xác nhận đúng phạm vi truy cập.
+- Verify the owner and justification for reactivation.
+- Check whether credentials need to be rotated or revoked.
+- Verify whether groups, roles, and indirect permissions are still appropriate.
+- Synchronize external federated source status if applicable.
+- Test a fresh login and confirm the exact access scope.
 
-Bật lại `enabled` không có nghĩa khôi phục nguyên trạng mọi phiên cũ, và cũng không bảo đảm quyền được giữ lại từ trước vẫn còn phù hợp với nhiệm vụ hiện tại.
+Re-enabling `enabled` does not restore all old sessions as they were, nor does it guarantee previously held permissions remain appropriate for current duties.
 
-## 12. Xử lý lỗi và thao tác lặp lại
+## 12. Handling Errors and Retries
 
-| Tình huống | Hướng xử lý |
+| Situation | Resolution |
 | --- | --- |
-| `401` từ Admin API | Kiểm tra credential hoặc token quản trị và hiệu lực của nó |
-| `403` | Kiểm tra phạm vi quyền, realm và giới hạn quản trị |
-| Không tìm thấy user | Kiểm tra realm, ID, quyền nhìn thấy và thay đổi đồng thời |
-| Xung đột khi tạo hoặc sửa | Đối chiếu định danh và ràng buộc dữ liệu; không tự chuyển sang user khác |
-| Thuộc tính bị từ chối | Xem user profile, validation và nguồn quản lý |
-| Timeout khi tạo user | Kiểm tra kết quả thực tế trước khi tạo lại để tránh trùng |
-| Cập nhật xong dữ liệu quay về giá trị cũ | Kiểm tra đồng bộ nguồn ngoài hoặc tác vụ khác ghi đè |
+| `401` from Admin API | Check administrative credential or token and its validity |
+| `403` | Check permission scope, realm, and administrative boundaries |
+| User not found | Check realm, ID, visibility permissions, and concurrent changes |
+| Conflict during create or update | Cross-check identifiers and data constraints; do not switch to another user |
+| Attribute rejected | Check user profile, validation, and authoritative source |
+| Timeout during user creation | Check actual outcome before recreating to avoid duplicates |
+| Data reverts to old value after update | Check external source sync or another overwriting job |
 
-Một timeout không chứng minh server chưa thực hiện thao tác. Automation cần đối soát theo định danh nguồn và User ID trước khi retry.
+A timeout does not prove the server failed to execute the operation. Automation should reconcile against the source identifier and User ID before retrying.
 
-Đối với tác vụ nhiều user, có báo cáo từng đối tượng đã thành công, thất bại hoặc cần đối chiếu. Không đánh dấu cả đợt thành công chỉ vì request cuối cùng không lỗi.
+For multi-user jobs, report per-object success, failure, or reconciliation needed. Do not mark an entire batch successful simply because the last request did not error.
 
-## 13. Nhật ký và bảo vệ dữ liệu cá nhân
+## 13. Logging and Protecting Personal Data
 
-Admin events và hệ thống quan sát có thể hỗ trợ xác định ai tạo, sửa hoặc ngừng một tài khoản. Cần cấu hình việc ghi nhận phù hợp; không giả định mọi sự kiện đã tự được lưu với thời hạn mong muốn.
+Admin events and observability systems can help identify who created, edited, or suspended an account. Configure event recording appropriately; do not assume all events are automatically stored for the desired retention period.
 
-Thông tin hữu ích gồm:
+Useful information includes:
 
 ```text
-Chủ thể hoặc công cụ thực hiện
-Realm và User ID đích
-Loại thao tác
-Thời điểm
-Kết quả và mã truy vết
-Lý do nghiệp vụ nếu hệ thống quản trị cần
+Acting principal or tool
+Target realm and User ID
+Operation type
+Timestamp
+Outcome and correlation/trace ID
+Business reason if required by governance
 ```
 
-Không ghi password, token quản trị, cookie hoặc toàn bộ dữ liệu hồ sơ một cách không cần thiết. Nếu lưu chi tiết representation để điều tra, phải xét quyền truy cập, thời hạn lưu và dữ liệu cá nhân nằm trong đó.
+Do not log passwords, admin tokens, cookies, or full profile data unnecessarily. If storing detailed representations for investigation, evaluate access permissions, retention periods, and the personal data contained within.
 
-Các báo cáo xuất danh sách user cũng là dữ liệu cần bảo vệ. Quyền đọc nhiều tài khoản có thể nhạy cảm ngay cả khi không cho phép sửa.
+Reports exporting user lists are also data that must be protected. Permission to read many accounts can be sensitive even when modification is not allowed.
 
-## 14. Bài thực hành và tiêu chí hoàn thành
+## 14. Lab Exercise and Completion Criteria
 
-Trên realm lab:
+On the lab realm:
 
-1. Tạo `learner01` và ghi nhận User ID.
-2. Đọc lại user bằng ID và bằng tìm kiếm chính xác.
-3. Cập nhật tên hiển thị theo trường được phép.
-4. Đọc lại để xác nhận đúng user, các dữ liệu liên quan không bị thay ngoài ý định.
-5. Hoàn tất thiết lập credential và thử một lần đăng nhập.
-6. Vô hiệu hóa user rồi xác nhận trạng thái.
-7. Kiểm tra lần đăng nhập mới, refresh và API theo kiến trúc đang có.
-8. Xử lý phiên nếu mục tiêu thu hồi yêu cầu.
-9. Bật lại chỉ khi đó là bước đã định của lab, rồi kiểm tra quyền hiện tại.
+1. Create `learner01` and record the User ID.
+2. Read the user back by ID and by exact search.
+3. Update the display name within allowed fields.
+4. Read back to confirm the right user was updated and related data was not unintentionally altered.
+5. Complete credential setup and test a login.
+6. Disable the user and verify the status.
+7. Test a new login, refresh, and API call per the existing architecture.
+8. Handle sessions if the revocation goal requires it.
+9. Re-enable only if that is a planned lab step, then verify current permissions.
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Evidence of Completion |
 | --- | --- |
-| Tạo | Có User ID và dữ liệu đúng trong realm lab |
-| Tìm kiếm | Đối chiếu đúng đối tượng, xử lý kết quả danh sách |
-| Cập nhật | Đọc lại đúng thay đổi và không nhầm chủ thể |
-| Credential | User hoàn tất được luồng xác thực theo kế hoạch |
-| Vô hiệu hóa | Trạng thái được lưu và hành vi mới bị giới hạn đúng chính sách |
-| Phiên và token | Hiểu đường nào ngừng ngay, đường nào theo thời hạn hoặc cơ chế thu hồi |
-| Truy vết | Có thông tin thao tác cần thiết mà không làm lộ secret |
+| Creation | Valid User ID and accurate data in the lab realm |
+| Search | Matched the right target and handled list results |
+| Update | Read back exact changes without mixing up principals |
+| Credential | User completed the planned authentication flow |
+| Disabling | Status persisted and new behavior restricted per policy |
+| Sessions and tokens | Understood which paths stop immediately and which follow lifetimes or revocation mechanisms |
+| Traceability | Captured necessary operational information without exposing secrets |
 
-Quản lý user hiệu quả bắt đầu từ việc tìm đúng người trong đúng realm và đúng nguồn dữ liệu. Khi tạo, cập nhật và vô hiệu hóa được thực hiện như những bước có thể đối soát, vòng đời danh tính sẽ gắn với hành vi truy cập thực tế của các ứng dụng thay vì chỉ phản ánh trạng thái của một bản ghi quản trị.
+Effective user management begins with finding the right person in the right realm and right data source. When creation, updates, and disabling are executed as reconcilable steps, the identity lifecycle aligns with real application access behavior rather than merely reflecting the state of an administrative record.

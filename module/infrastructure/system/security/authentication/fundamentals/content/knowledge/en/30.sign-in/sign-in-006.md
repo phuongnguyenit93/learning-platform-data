@@ -1,91 +1,91 @@
-# Login notification — Thông báo đăng nhập an toàn và hữu ích
+# Login notification — Safe and useful sign-in alerts
 
-Một người dùng đang làm việc thì nhận được thông báo: tài khoản của họ vừa đăng nhập từ một thiết bị mới. Nếu đó là chính họ, thông báo giúp họ nhận biết một phiên mới đã được tạo. Nếu họ không thực hiện đăng nhập, thông báo có thể là tín hiệu sớm về việc mật khẩu, passkey, token hoặc thiết bị đã bị chiếm. Tuy nhiên, một thông báo sai thời điểm, chứa quá nhiều dữ liệu hoặc dẫn tới một trang giả mạo có thể tạo thêm rủi ro. Vì vậy, thông báo đăng nhập phải được thiết kế như một phần của hệ thống bảo mật tài khoản: sự kiện cần chính xác, nội dung cần an toàn, kênh gửi cần đáng tin và hành động phản ứng cần được bảo vệ.
+A user is working when they receive a notification: their account was just signed into from a new device. If it was them, the alert confirms a new session was created. If they did not initiate the login, the notification can serve as an early warning that a password, passkey, token, or device has been compromised. However, a mistimed alert, one leaking too much data, or one linking to a spoofed page can introduce new risks. Therefore, login notifications must be designed as part of account security: events must be accurate, content must be safe, delivery channels must be trustworthy, and response actions must be protected.
 
-**Login notification (thông báo đăng nhập)** là thông báo gửi tới chủ tài khoản hoặc nhóm vận hành khi có một sự kiện đăng nhập đáng quan tâm, chẳng hạn đăng nhập thành công từ thiết bị mới, thay đổi ngữ cảnh bất thường, đăng nhập thất bại theo ngưỡng hoặc thay đổi trạng thái xác thực. Thông báo giúp người dùng nhận biết và phản ứng với hoạt động tài khoản; nó không phải yếu tố xác thực, không chứng minh người nhận là người đã đăng nhập và không tự quyết định quyền truy cập.
+A **login notification** is an alert sent to an account owner or operations team when a noteworthy sign-in event occurs, such as a successful login from a new device, an anomalous context shift, threshold-breaching failed logins, or authentication state changes. Notifications help users recognize and respond to account activity; they are not authentication factors, do not prove the recipient is the person who logged in, and do not govern access permissions.
 
-Bài học thuộc chương **Đăng nhập** của học phần **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Nội dung kết nối thông báo đăng nhập với credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Người học sẽ biết mô hình hóa ranh giới tin cậy, phòng chống giả mạo thông báo, replay và lạm dụng notification; đồng thời thiết kế cách cảnh báo và phản ứng phù hợp với rủi ro.
+This lesson belongs to the **Sign-in** chapter of **SECURITY_AUTHENTICATION_FUNDAMENTALS**. It connects login notifications to credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners will learn how to model trust boundaries, defend against spoofed notifications, replay, and notification abuse, while designing risk-appropriate alerting and response workflows.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích mục đích của login notification và phân biệt nó với OTP, MFA challenge, login confirmation và audit log.
-- Xác định sự kiện nào nên tạo thông báo: đăng nhập mới, đăng nhập rủi ro, đăng nhập thất bại theo ngưỡng, thay đổi credential hoặc thu hồi phiên.
-- Thiết kế event schema có định danh, thời gian, trạng thái, phương thức xác thực và ngữ cảnh tối thiểu.
-- Chọn kênh gửi phù hợp như in-app inbox, email, push hoặc SMS theo mức độ nhạy cảm và độ tin cậy.
-- Viết nội dung thông báo hữu ích nhưng không làm lộ mật khẩu, OTP, token, session ID hoặc dữ liệu vị trí quá chi tiết.
-- Phòng chống phishing, spoofing, notification fatigue, SMS bombing và lạm dụng chức năng “không phải tôi”.
-- Thiết kế đường phản ứng an toàn để người dùng xem phiên, thu hồi truy cập, đổi credential hoặc khôi phục tài khoản.
-- Xử lý giao nhận bất đồng bộ, retry, deduplication, idempotency, rate limit và lỗi nhà cung cấp.
-- Bảo vệ quyền riêng tư, khả năng tiếp cận, ngôn ngữ và tùy chọn thông báo.
-- Viết tiêu chí kiểm thử cho event giả, event trùng, thông báo trễ, kênh bị chiếm và phản ứng sau account takeover.
+- Explain the purpose of login notifications and distinguish them from OTPs, MFA challenges, login confirmations, and audit logs.
+- Identify which events should trigger notifications: new logins, risky logins, threshold failed logins, credential changes, or session revocations.
+- Design an event schema with identifiers, timestamps, status, authentication methods, and minimal context.
+- Select appropriate delivery channels such as in-app inbox, email, push, or SMS based on sensitivity and reliability.
+- Draft notification content that is useful without exposing passwords, OTPs, tokens, session IDs, or overly granular location data.
+- Prevent phishing, spoofing, notification fatigue, SMS bombing, and abuse of “not me” actions.
+- Design safe response paths allowing users to view sessions, revoke access, rotate credentials, or recover accounts.
+- Handle asynchronous delivery, retries, deduplication, idempotency, rate limits, and provider failures.
+- Protect privacy, accessibility, localization, and notification preferences.
+- Write acceptance criteria for forged events, duplicate events, delayed notifications, compromised channels, and post-takeover responses.
 
-## 2. Login notification giải quyết vấn đề gì?
+## 2. What problem do login notifications solve?
 
-Sau khi người dùng đăng nhập, họ thường không biết phiên mới được tạo ở đâu, bằng phương thức nào hoặc có phải chính họ vừa thực hiện hay không. Một thông báo kịp thời giúp:
+After a login occurs, users normally have no visibility into where a new session was created, by which method, or whether they actually initiated it. Timely notifications help:
 
-- **Nhận biết hoạt động:** người dùng biết tài khoản vừa được truy cập hoặc có thay đổi xác thực.
-- **Phát hiện sớm:** người dùng nhận ra lần đăng nhập lạ trước khi attacker tiếp tục thao tác.
-- **Hỗ trợ phản ứng:** thông báo đưa người dùng tới trang quản lý phiên, bảo mật tài khoản hoặc quy trình hỗ trợ chính thức.
-- **Tăng khả năng kiểm toán:** sự kiện có thể được liên kết với audit record và incident investigation.
-- **Tạo minh bạch:** người dùng hiểu tài khoản đang có phiên hoặc credential nào hoạt động.
+- **Activity awareness:** users know their account was just accessed or had authentication changes.
+- **Early detection:** users spot unfamiliar logins before attackers proceed further.
+- **Response enablement:** notifications direct users to session management, account security, or official support workflows.
+- **Auditability:** events can be correlated with audit records and incident investigations.
+- **Transparency:** users understand which sessions or credentials are currently active on their account.
 
-Thông báo chỉ có giá trị khi hệ thống tạo nó từ sự kiện đáng tin cậy và người dùng có thể nhận biết thông báo thật. Nếu notification service tự suy ra đăng nhập từ một request chưa được xác minh, hoặc email chứa liên kết giả, lớp cảnh báo có thể trở thành một con đường tấn công mới.
+Notifications have value only when generated from trustworthy events and when users can distinguish genuine alerts. If the notification service infers logins from unverified requests, or if emails carry unsafe links, the alerting layer can become a new attack vector.
 
-### 2.1. Thông báo không phải xác thực
+### 2.1. Notifications are not authentication
 
-Một email nói “Bạn vừa đăng nhập” không chứng minh người nhận đã đăng nhập; email có thể được chuyển tiếp, gửi nhầm hoặc bị chiếm. Việc bấm “Đó là tôi” trong email cũng không nên được xem là bằng chứng đủ để xác nhận danh tính hoặc bỏ qua MFA.
+An email stating “You just signed in” does not prove the recipient signed in; emails can be forwarded, misaddressed, or compromised. Clicking “That was me” in an email must likewise never serve as sufficient proof of identity or bypass MFA.
 
-Login notification là kênh thông tin một chiều hoặc tương tác có kiểm soát. Việc xác thực vẫn dựa trên password, passkey, MFA, certificate, token hoặc phương thức được thiết kế. Quyền truy cập vẫn do authorization policy quyết định.
+Login notifications are informational channels or controlled interactive entry points. Authentication still relies on passwords, passkeys, MFA, certificates, tokens, or designated methods. Access remains governed by authorization policy.
 
-### 2.2. Phân biệt các loại thông điệp
+### 2.2. Distinguishing message types
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 | --- | --- | --- |
-| Login notification | Báo một sự kiện đăng nhập đã xảy ra | “Tài khoản vừa đăng nhập trên trình duyệt mới” |
-| MFA challenge | Yêu cầu người dùng cung cấp bằng chứng để hoàn tất xác thực | Prompt passkey, security key hoặc OTP |
-| Login approval | Yêu cầu phê duyệt một lần đăng nhập đang chờ | “Bạn có đang cố đăng nhập không?” |
-| Security alert | Báo sự kiện bảo mật hoặc thay đổi credential | “Phương thức khôi phục vừa được thay đổi” |
-| Audit log | Ghi nhận sự kiện cho quản trị/điều tra | Event ID, actor, timestamp, policy decision |
-| Marketing notification | Thông tin sản phẩm hoặc quảng bá | Không được trộn với cảnh báo bảo mật thiết yếu |
+| Login notification | Reports a login event that occurred | “Your account was signed into on a new browser” |
+| MFA challenge | Prompts the user to provide proof to complete authentication | Passkey, security key, or OTP prompt |
+| Login approval | Requests approval for a pending sign-in | “Are you trying to sign in?” |
+| Security alert | Reports security events or credential changes | “Recovery method was recently changed” |
+| Audit log | Records events for administration/investigation | Event ID, actor, timestamp, policy decision |
+| Marketing notification | Product news or promotions | Must never mix with essential security alerts |
 
-Không biến thông báo sau đăng nhập thành một approval challenge ngầm. Nếu hệ thống yêu cầu phê duyệt trước khi cấp phiên, đó là một luồng xác thực riêng, có transaction binding, timeout, chống replay và xử lý từ chối rõ ràng.
+Never turn a post-login notification into an implicit approval challenge. If the system requires approval prior to issuing a session, that is a separate authentication flow with transaction binding, timeouts, replay protection, and explicit denial handling.
 
-## 3. Những sự kiện nào nên gửi thông báo?
+## 3. Which events should trigger notifications?
 
-Không phải mọi request tới trang đăng nhập đều cần một email. Hệ thống cần phân biệt attempt, authentication success, session creation và thay đổi bảo mật.
+Not every request to the login page warrants an email. Distinguish attempts, authentication success, session creation, and security changes.
 
-| Sự kiện | Thời điểm tạo | Thông báo thường phù hợp |
+| Event | Trigger timing | Typically appropriate notification |
 | --- | --- | --- |
-| Đăng nhập thành công trên thiết bị mới | Sau khi authentication thành công và phiên được tạo | Có, thường ưu tiên |
-| Đăng nhập thành công từ ngữ cảnh rủi ro cao | Sau quyết định cho phép/step-up và tạo phiên | Có, theo policy |
-| Đăng nhập thành công thông thường | Theo tùy chọn và rủi ro; có thể gộp hoặc chỉ hiển thị in-app | Tùy sản phẩm |
-| Nhiều lần đăng nhập thất bại | Khi vượt ngưỡng hoặc có mẫu đáng ngờ | Có thể gửi cảnh báo có giới hạn |
-| Tài khoản bị khóa do đăng nhập thất bại | Sau khi trạng thái khóa được commit | Có |
-| MFA/passkey mới được thêm hoặc xóa | Sau khi thay đổi credential được xác nhận | Có, ưu tiên cao |
-| Mật khẩu hoặc recovery method được đổi | Sau khi thay đổi hoàn tất | Có, ưu tiên cao |
-| Phiên/thiết bị bị thu hồi | Sau khi server ghi nhận revoke | Có thể gửi xác nhận |
-| Refresh token reuse hoặc dấu hiệu session hijacking | Khi hệ thống xác định sự kiện theo policy | Cảnh báo và kích hoạt incident response |
-| Yêu cầu đăng nhập bị từ chối | Khi có giá trị cảnh báo và không tạo notification flood | Có thể gửi theo ngưỡng |
+| Successful login on a new device | After authentication succeeds and session is created | Yes, usually high priority |
+| Successful login from high-risk context | After allow/step-up decision and session creation | Yes, per policy |
+| Routine successful login | Based on preferences and risk; can batch or show in-app only | Product-dependent |
+| Repeated failed logins | When threshold exceeded or suspicious pattern detected | Can send rate-limited alert |
+| Account locked due to failed logins | After lock state is committed | Yes |
+| MFA/passkey added or removed | After credential change is confirmed | Yes, high priority |
+| Password or recovery method changed | After change completes | Yes, high priority |
+| Session/device revoked | After server records revocation | Can send confirmation |
+| Refresh token reuse or session hijacking signal | When policy confirms the event | Alert and trigger incident response |
+| Denied login request | When alerting adds value without flooding | Can send by threshold |
 
-### 3.1. Chỉ báo thành công sau khi thành công thực sự
+### 3.1. Report success only after true completion
 
-Sự kiện “login succeeded” chỉ nên được phát sau khi các bước bắt buộc đã hoàn tất: credential được xác minh, policy cho phép, session/token được tạo và trạng thái được ghi nhận nhất quán. Không gửi thông báo thành công chỉ vì người dùng đã nhập đúng mật khẩu nếu MFA còn chưa hoàn tất hoặc policy vẫn đang hold.
+A “login succeeded” event should emit only after mandatory steps finish: credentials verified, policy allows, session/token created, and state persisted consistently. Do not send a success alert merely because a user entered the right password while MFA is pending or policy holds the request.
 
-Nếu hệ thống dùng bước phê duyệt trước khi cấp phiên, hãy gửi thông báo dạng “Có yêu cầu đăng nhập đang chờ” chứ không ghi “Đăng nhập thành công”. Trạng thái phải phản ánh chính xác điều đã xảy ra.
+If the system uses an approval step prior to session issuance, send an alert phrased “A sign-in request is pending” rather than “Login succeeded”. Status must accurately reflect what happened.
 
-### 3.2. Phân biệt login attempt và login success
+### 3.2. Distinguish login attempts from login successes
 
-Một attacker có thể thử hàng nghìn mật khẩu sai. Nếu gửi email cho từng attempt, hệ thống có thể bị dùng để spam hoặc làm người dùng bỏ qua cảnh báo thật. Nên nhóm theo account, nguồn, cửa sổ thời gian và mức rủi ro; vẫn ghi audit event đầy đủ để điều tra.
+Attackers can try thousands of wrong passwords. Emailing on every attempt lets attackers spam users or desensitize them to real alerts. Aggregate by account, source, time window, and risk level; continue writing complete audit events for investigation.
 
-Không gửi thông báo chứa thông tin giúp attacker xác định tài khoản có tồn tại, chẳng hạn phản hồi khác nhau cho email đã đăng ký và email chưa đăng ký trong luồng công khai. Cần cân bằng thông báo hữu ích với chống account enumeration.
+Do not send notifications disclosing whether an account exists, such as differing behavior for registered vs. unregistered emails in public flows. Balance useful alerts with anti-account-enumeration.
 
-## 4. Mô hình sự kiện đăng nhập
+## 4. Login event model
 
-Thông báo nên được tạo từ một event có cấu trúc, phát hành bởi authentication/session service đáng tin cậy. Notification service không nên tự suy ra trạng thái xác thực từ dữ liệu trình duyệt hoặc log không xác minh.
+Notifications should originate from structured events emitted by trusted authentication/session services. The notification service must not infer authentication status from browser data or unverified logs.
 
-Một event khái niệm:
+Conceptual event:
 
 ~~~json
 {
@@ -107,29 +107,29 @@ Một event khái niệm:
 }
 ~~~
 
-Đây là schema minh họa. Không đưa raw access token, refresh token, OTP, password, cookie, private key hoặc session ID có thể sử dụng trực tiếp vào event. session_ref nên là reference nội bộ không có quyền bearer và chỉ dùng để tra cứu trong hệ thống có kiểm soát.
+This is an illustrative schema. Never include raw access tokens, refresh tokens, OTPs, passwords, cookies, private keys, or directly usable session IDs in events. `session_ref` should be an internal non-bearer reference usable only for lookups in controlled systems.
 
-### 4.1. Trường dữ liệu nên có
+### 4.1. Recommended fields
 
-- **Event ID:** định danh duy nhất để deduplicate và truy vết.
-- **Event type:** login success, login failure threshold, credential changed, session revoked...
-- **Occurred at:** thời điểm sự kiện thực sự xảy ra, chuẩn UTC.
-- **Principal reference:** tài khoản nội bộ đã được xác định; không lấy user ID do client tự khai.
-- **Session reference:** tham chiếu phiên nếu sự kiện tạo hoặc thay đổi phiên.
-- **Authentication context:** phương thức đã dùng, mức bảo đảm/độ mới theo policy.
-- **Device/network context:** mô tả khái quát, chỉ gồm dữ liệu cần thiết.
-- **Risk decision:** risk band hoặc reason code phù hợp; tránh gửi score nội bộ chi tiết cho người dùng.
-- **Policy/version:** giúp điều tra vì sao sự kiện được thông báo.
+- **Event ID:** unique identifier for deduplication and tracing.
+- **Event type:** login success, login failure threshold, credential changed, session revoked, etc.
+- **Occurred at:** timestamp when the event actually occurred, in UTC.
+- **Principal reference:** resolved internal account; never take client-asserted user IDs.
+- **Session reference:** session handle if the event creates or modifies a session.
+- **Authentication context:** methods used, assurance/freshness level per policy.
+- **Device/network context:** coarse description containing only necessary details.
+- **Risk decision:** risk band or reason code; avoid sending granular internal scores to users.
+- **Policy/version:** aids investigating why an event triggered an alert.
 
-### 4.2. Nguồn sự kiện phải đáng tin
+### 4.2. Event sources must be trusted
 
-Notification service chỉ nhận event từ producer được xác thực bằng service identity, message broker ACL, mTLS hoặc cơ chế ký/xác minh phù hợp. Event phải gắn với transaction/session đã commit. Nếu dùng webhook từ bên ngoài, cần xác minh chữ ký, timestamp, event ID, audience và chống replay.
+The notification service should accept events only from producers authenticated via service identity, message broker ACLs, mTLS, or appropriate signing/verification. Events must correspond to committed transactions/sessions. For external webhooks, verify signatures, timestamps, event IDs, audience, and replay protection.
 
-Không tin một request frontend như POST /notify-login có body “user vừa đăng nhập” rồi gửi email. Client không có thẩm quyền tự tuyên bố authentication success.
+Never trust a frontend request like `POST /notify-login` claiming “user just signed in” to trigger emails. Clients lack authority to declare authentication success.
 
-## 5. Kiến trúc phát thông báo
+## 5. Notification delivery architecture
 
-Một kiến trúc điển hình tách authentication khỏi delivery:
+A typical architecture decouples authentication from delivery:
 
 ~~~mermaid
 flowchart LR
@@ -153,219 +153,219 @@ flowchart LR
 
 ### 5.1. Transactional outbox
 
-Nếu authentication service commit session thành công nhưng gửi event thất bại, người dùng có thể không nhận được cảnh báo. Ngược lại, nếu gửi notification trước khi transaction tạo session commit, người dùng có thể nhận thông báo thành công dù login đã rollback.
+If the authentication service commits a session successfully but fails to emit an event, the user misses the alert. Conversely, if a notification sends before the session-creation transaction commits, the user receives a success alert even if the login rolled back.
 
-Transactional outbox giảm sự không nhất quán:
+A transactional outbox minimizes inconsistency:
 
-1. Trong cùng transaction database, tạo session và ghi một outbox event LOGIN_SUCCEEDED.
-2. Sau commit, worker đọc outbox và publish event.
-3. Notification service xử lý event, kiểm tra policy và tạo delivery job.
-4. Worker gửi qua provider; lưu trạng thái queued/sent/delivered/failed nếu provider hỗ trợ.
-5. Retry lỗi tạm thời theo backoff; dùng event ID và idempotency key để tránh gửi trùng ngoài ý muốn.
+1. In the same database transaction, create the session and write a `LOGIN_SUCCEEDED` outbox event.
+2. After commit, a worker reads the outbox and publishes the event.
+3. The notification service evaluates policy and creates delivery jobs.
+4. Workers dispatch via providers and store status (`queued`/`sent`/`delivered`/`failed`) if supported.
+5. Retry transient errors with backoff; use event IDs and idempotency keys to avoid unintended duplicates.
 
-Outbox không bảo đảm email/push được giao tới thiết bị; nó giúp event không bị mất giữa commit nghiệp vụ và publish. Delivery status cũng cần phân biệt “provider accepted” với “người dùng đã đọc”.
+Outbox does not guarantee email/push delivery to the device; it prevents losing events between business commit and publish. Delivery status must also distinguish “provider accepted” from “user read”.
 
 ### 5.2. Asynchronous delivery
 
-Không nên chờ email/SMS provider trả lời trong đường xử lý login nếu việc đó không cần thiết. Notification delivery thường chạy bất đồng bộ để tránh làm chậm authentication và giảm phụ thuộc vào nhà cung cấp. Nếu provider lỗi, login vẫn theo quyết định authentication; hệ thống ghi nhận lỗi và retry theo policy.
+Do not block the login path waiting on email/SMS providers unnecessarily. Notification delivery typically runs asynchronously to avoid slowing down authentication and reduce provider coupling. If a provider fails, login still follows the authentication decision; the system logs the error and retries per policy.
 
-Với thông báo bắt buộc trước khi cấp phiên (login approval), đó là một authentication workflow khác: request phải ở trạng thái pending, có challenge/transaction ID, timeout và quy tắc deny/approve rõ. Không dùng delivery email thông thường làm bước phê duyệt mặc định.
+For mandatory pre-session approvals (login approval), that is a separate authentication workflow: the request stays pending with a challenge/transaction ID, timeout, and explicit deny/approve rules. Do not use ordinary delivery emails as default approval steps.
 
-## 6. Chọn kênh gửi và quản lý contact
+## 6. Choosing channels and managing contacts
 
-| Kênh | Ưu điểm | Rủi ro/giới hạn | Cách dùng |
+| Channel | Advantages | Risks/limitations | Usage |
 | --- | --- | --- | --- |
-| In-app security inbox | Gắn với tài khoản đang đăng nhập; có thể hiển thị lịch sử | Attacker đang chiếm phiên cũng có thể đọc; không hữu ích nếu người dùng không mở app | Lịch sử và chi tiết sự kiện trong phiên đã xác thực |
-| Email | Phổ biến, có thể gửi khi người dùng offline | Email có thể bị chiếm, spoofing, forwarding và phishing | Cảnh báo ngoài băng; nội dung tối thiểu, link an toàn |
-| Push notification | Nhanh, thuận tiện trên thiết bị | Lock screen có thể lộ thông tin; push provider/device token có vòng đời riêng | Cảnh báo ngắn; mở app chính thức để xem chi tiết |
-| SMS | Có thể tới điện thoại không cần app | SIM swap, SS7/interception, số đổi chủ, SMS bombing | Kênh dự phòng theo policy, không coi là kênh mạnh mặc định |
-| Voice call | Có thể hỗ trợ một số nhóm người dùng | Caller ID spoofing, voicemail, chi phí và khả năng bị làm phiền | Chỉ dùng khi có lý do/accessibility và kiểm soát phù hợp |
+| In-app security inbox | Tied to the signed-in account; can show full history | Attackers hijacking a session can also read it; unhelpful if user doesn't open app | History and event details inside authenticated sessions |
+| Email | Ubiquitous, reaches users offline | Email compromise, spoofing, forwarding, and phishing | Out-of-band alerts; minimal content, safe links |
+| Push notification | Fast, convenient on devices | Lock screens can leak info; device tokens have separate lifecycles | Short alerts; open official app for details |
+| SMS | Reaches phones without an app | SIM swap, SS7/interception, recycled numbers, SMS bombing | Policy-governed fallback, not default strong channel |
+| Voice call | Accessible for certain user groups | Caller ID spoofing, voicemail, cost, and nuisance potential | Use only with clear rationale/accessibility and controls |
 
-### 6.1. Chỉ gửi tới contact đã xác minh
+### 6.1. Send only to verified contacts
 
-Thông báo bảo mật cần gửi tới địa chỉ/kênh đã được xác minh và có liên hệ với tài khoản trước sự kiện. Nếu người dùng vừa đổi email recovery, không nên lập tức coi địa chỉ mới là kênh đáng tin duy nhất để báo việc thay đổi. Có thể gửi cảnh báo tới kênh cũ trong khoảng thời gian phù hợp, theo policy và quyền riêng tư.
+Security notifications must go to addresses/channels verified and associated with the account prior to the event. If a user just changed their recovery email, do not immediately treat the new address as the sole trusted channel to report the change. Notify the old channel during an appropriate window per policy and privacy rules.
 
-Khi contact bị bounce, số điện thoại đổi chủ hoặc push token hết hiệu lực, hệ thống cần cập nhật trạng thái contact. Không suy ra rằng người dùng đã nhận được thông báo chỉ vì provider trả accepted.
+When contacts bounce, phone numbers change owners, or push tokens expire, update contact status. Never assume a user received an alert solely because the provider returned accepted.
 
-### 6.2. Phân biệt thông báo bảo mật thiết yếu và tùy chọn
+### 6.2. Essential security alerts vs. optional notifications
 
-Người dùng có thể tùy chỉnh một số thông báo thường lệ, nhưng không nên có tùy chọn tắt mọi cảnh báo quan trọng như thay đổi mật khẩu, thêm/xóa passkey, thay đổi recovery method hoặc sự kiện compromise đã xác nhận nếu chính sách yêu cầu gửi. Cần phân loại notification:
+Users can customize routine alerts, yet they should not be able to disable critical alerts such as password changes, passkey additions/removals, recovery method changes, or confirmed compromises when policy requires delivery. Categorize notifications:
 
-- **Security-critical:** thay đổi credential, revoke, recovery, sự cố xác nhận.
-- **Risk alert:** đăng nhập mới/bất thường, nhiều lần thất bại theo ngưỡng.
-- **Informational:** phiên thông thường, thiết bị mới đã được xác nhận.
-- **Marketing/product:** thông tin sản phẩm, không trộn với security channel.
+- **Security-critical:** credential changes, revocations, recovery, confirmed incidents.
+- **Risk alert:** new/anomalous logins, threshold-breaching failures.
+- **Informational:** routine sessions, already-confirmed new devices.
+- **Marketing/product:** product news, never mixed into security channels.
 
-Tùy chọn người dùng phải được áp dụng theo loại thông báo và yêu cầu pháp lý, không được làm mất audit event.
+User preferences must respect notification categories and legal requirements, and must never suppress audit events.
 
-## 7. Nội dung thông báo an toàn
+## 7. Safe notification content
 
-Thông báo cần trả lời những câu hỏi cơ bản:
+Notifications should answer basic questions:
 
-- Điều gì đã xảy ra?
-- Xảy ra khi nào?
-- Tài khoản hoặc phiên nào liên quan?
-- Thiết bị/kênh nào đã được quan sát ở mức đủ hữu ích?
-- Người dùng nên làm gì nếu không nhận ra sự kiện?
+- What happened?
+- When did it happen?
+- Which account or session is involved?
+- Which device/channel was observed at a useful granularity?
+- What should the user do if they do not recognize the event?
 
-Ví dụ nội dung:
+Example content:
 
 ~~~text
-Chủ đề: Có đăng nhập mới vào tài khoản của bạn
+Subject: New sign-in to your account
 
-Tài khoản của bạn vừa đăng nhập thành công.
-Thời gian: 22:00, 22/11/2026 (UTC+7)
-Thiết bị: Chrome trên Windows
-Khu vực mạng ước lượng: Việt Nam
-Phương thức: Passkey
+Your account was just signed into successfully.
+Time: 22:00, Nov 22, 2026 (UTC+7)
+Device: Chrome on Windows
+Estimated network region: Vietnam
+Method: Passkey
 
-Nếu bạn thực hiện đăng nhập này, không cần làm gì thêm.
-Nếu bạn không nhận ra hoạt động trên, hãy mở ứng dụng chính thức,
-xem các phiên đang hoạt động và thu hồi phiên lạ. Nếu nghi ngờ
-credential bị lộ, hãy làm theo hướng dẫn bảo vệ tài khoản.
+If this was you, no further action is needed.
+If you do not recognize this activity, open the official app,
+review your active sessions, and revoke unfamiliar sessions. If you suspect
+credential exposure, follow the account protection guide.
 
-Chúng tôi không bao giờ yêu cầu bạn gửi mật khẩu, OTP hoặc recovery code
-qua email, SMS hay điện thoại.
+We will never ask you to send passwords, OTPs, or recovery codes
+via email, SMS, or phone.
 ~~~
 
-Đây là ví dụ minh họa. Múi giờ cần được trình bày rõ; vị trí mạng chỉ nên ghi ở độ chính xác phù hợp với nguồn. Nếu IP geolocation chỉ cho biết quốc gia, không hiển thị thành phố hoặc tọa độ chính xác giả tạo.
+This is an illustrative example. Timezones must be stated clearly; network location should reflect source accuracy. If IP geolocation provides only a country, never fabricate a city or precise coordinates.
 
-### 7.1. Không đưa bí mật vào thông báo
+### 7.1. Never include secrets in notifications
 
-Không bao giờ đưa các dữ liệu sau vào email, SMS, push hoặc notification title/body:
+Never place the following into email, SMS, push, or notification titles/bodies:
 
-- Mật khẩu hiện tại/mới, OTP, recovery code hoặc câu trả lời bảo mật.
-- Access token, refresh token, authorization code, cookie hoặc session ID có thể sử dụng.
-- Private key, secret, seed hoặc QR enrollment secret.
-- Toàn bộ số định danh, dữ liệu tài chính hoặc hồ sơ nhạy cảm nếu không cần.
-- Tọa độ GPS chính xác hoặc lịch sử vị trí dài hạn.
+- Current/new passwords, OTPs, recovery codes, or security answers.
+- Access tokens, refresh tokens, authorization codes, cookies, or usable session IDs.
+- Private keys, secrets, seeds, or QR enrollment secrets.
+- Full ID numbers, financial data, or unnecessary sensitive records.
+- Exact GPS coordinates or long-term location history.
 
-Có thể dùng device label đã được giảm định danh và khu vực ước lượng. Với push trên lock screen, chỉ nên hiển thị nội dung ngắn như “Có hoạt động bảo mật mới; mở ứng dụng để xem”, vì người khác có thể nhìn thấy màn hình khóa.
+Use minimized device labels and approximate regions. For lock-screen push notifications, display only brief text such as “New security activity; open the app to view”, since others may see the lock screen.
 
-### 7.2. Nội dung không được tạo cảm giác khẩn cấp giả
+### 7.2. Avoid false urgency
 
-Tránh câu chữ như “Tài khoản sẽ bị xóa trong 5 phút, bấm ngay” hoặc đe dọa người dùng phải cung cấp OTP để giữ tài khoản. Cảnh báo nên rõ, bình tĩnh và hướng người dùng tới ứng dụng/trang chính thức. Không dùng nút hoặc liên kết gây áp lực, rút gọn URL hoặc domain không minh bạch.
+Avoid wording like “Account will be deleted in 5 minutes, click now” or threatening users into providing OTPs to keep their account. Alerts should be clear, calm, and direct users to the official app/site. Avoid high-pressure buttons/links, URL shorteners, or opaque domains.
 
-## 8. Chống phishing và giả mạo thông báo
+## 8. Preventing phishing and notification spoofing
 
-Login notification có thể bị attacker bắt chước để dụ người dùng nhập password, OTP hoặc recovery code. Một thông báo thật cũng có thể trở thành công cụ phishing nếu chứa liên kết không an toàn.
+Attackers can mimic login notifications to trick users into entering passwords, OTPs, or recovery codes. Even genuine alerts can facilitate phishing if they embed unsafe links.
 
-### Nguyên tắc thiết kế
+### Design principles
 
-- Dùng tên miền gửi và sender identity nhất quán; cấu hình SPF, DKIM và DMARC cho email theo hạ tầng thực tế.
-- Không yêu cầu người dùng trả lời email/SMS bằng password, OTP hoặc recovery code.
-- Hạn chế liên kết trong thông báo; hướng người dùng tự mở ứng dụng hoặc gõ domain chính thức.
-- Nếu có link, chỉ dùng HTTPS trên domain chính thức, URL ngắn gọn, không redirect mở và không có tham số nhạy cảm.
-- Không dùng link tracking bên thứ ba có thể làm lộ token/session hoặc dữ liệu cá nhân.
-- Không đính kèm file thực thi hoặc yêu cầu cài ứng dụng để “bảo vệ tài khoản”.
-- Duy trì trang hướng dẫn chính thức về cách nhận biết thông báo thật.
-- Cảnh báo trong app nên dùng session đã xác thực và hiển thị nguồn sự kiện.
+- Use consistent sender domains and identities; configure SPF, DKIM, and DMARC for email per infrastructure.
+- Never ask users to reply to emails/SMS with passwords, OTPs, or recovery codes.
+- Minimize links inside alerts; instruct users to open the app or type the official domain directly.
+- If links are included, use HTTPS on official domains only, clean URLs, no open redirects, and no sensitive parameters.
+- Avoid third-party link tracking that can expose tokens/sessions or personal data.
+- Never attach executables or ask users to install apps to “protect their account”.
+- Maintain an official guide on recognizing genuine notifications.
+- In-app alerts should use authenticated sessions and display event sources.
 
-SPF/DKIM/DMARC giúp kiểm soát một số dạng giả mạo email domain nhưng không bảo đảm người dùng luôn nhận diện đúng email thật. Tài khoản email bị chiếm hoặc domain lookalike vẫn có thể được dùng trong phishing. Cần kết hợp nội dung an toàn và thói quen người dùng.
+SPF/DKIM/DMARC mitigate some domain spoofing, yet do not guarantee users always spot legitimate emails. Compromised mailboxes or lookalike domains can still enable phishing. Combine safe content with user awareness.
 
-### 8.1. Không dùng link đăng nhập một chạm thiếu ràng buộc
+### 8.1. Avoid unbound one-tap login links
 
-Không đưa một URL có bearer token vào email rồi cho phép người mở link đăng nhập hoặc thu hồi toàn bộ phiên ngay lập tức. Email có thể được chuyển tiếp, scan bởi security gateway hoặc mở trên thiết bị khác. Nếu cần action link, token phải có mục đích hẹp, thời hạn ngắn, một lần, gắn đúng transaction và vẫn yêu cầu xác thực phù hợp trước hành động nhạy cảm.
+Never place a URL containing a bearer token in an email that immediately logs in or revokes all sessions upon opening. Emails can be forwarded, scanned by security gateways, or opened on other devices. If action links are needed, tokens must be narrow-scoped, short-lived, single-use, bound to the exact transaction, and still require appropriate authentication before sensitive actions.
 
-### 8.2. “Không phải tôi” phải dẫn tới luồng đáng tin
+### 8.2. “Not me” must lead to a trusted workflow
 
-Nút “Không phải tôi” nên đưa người dùng tới ứng dụng chính thức hoặc một luồng incident response được thiết kế riêng. Không nên thực hiện reset password, disable MFA hoặc xóa mọi phiên chỉ vì bất kỳ ai mở được link trong email. Với thao tác ảnh hưởng tài khoản, yêu cầu xác thực lại bằng credential tin cậy hoặc recovery có bảo đảm tương xứng.
+A “Not me” button should direct users to the official app or a dedicated incident response workflow. Never reset passwords, disable MFA, or wipe all sessions merely because someone opened a link in an email. For account-impacting operations, require re-authentication with trusted credentials or suitably assured recovery.
 
-## 9. Notification fatigue và lạm dụng
+## 9. Notification fatigue and abuse
 
-Nếu hệ thống gửi thông báo cho mọi lần nhập sai mật khẩu hoặc mọi request, attacker có thể dùng chức năng đó để spam, quấy rối hoặc làm người dùng bỏ qua cảnh báo quan trọng.
+If the system notifies on every mistyped password or request, attackers can exploit it for spam, harassment, or alert desensitization.
 
-### Các kiểu lạm dụng
+### Abuse patterns
 
-- **Notification flooding:** tạo nhiều login failure để gửi hàng trăm email/push.
-- **SMS bombing:** lặp yêu cầu OTP hoặc cảnh báo SMS làm tăng chi phí và gây phiền.
-- **Alert fatigue:** gửi quá nhiều cảnh báo ít giá trị khiến người dùng không chú ý sự cố thật.
-- **Targeted harassment:** cố tình tạo đăng nhập/khôi phục liên tục để làm phiền một người.
-- **Enumeration:** quan sát sự khác nhau của notification hoặc thời gian gửi để suy ra tài khoản có tồn tại.
-- **Channel exhaustion:** làm đầy inbox, quota provider hoặc hàng đợi delivery.
-- **Fake approval fatigue:** liên tục gửi login approval prompt để người dùng vô tình chấp thuận.
+- **Notification flooding:** triggering many login failures to generate hundreds of emails/pushes.
+- **SMS bombing:** repeating OTP or SMS alert requests to drive up cost and annoyance.
+- **Alert fatigue:** sending too many low-value alerts so users ignore real incidents.
+- **Targeted harassment:** continuously triggering login/recovery requests to harass a person.
+- **Enumeration:** observing notification differences or send timing to infer account existence.
+- **Channel exhaustion:** filling inboxes, provider quotas, or delivery queues.
+- **Fake approval fatigue:** repeatedly sending login approval prompts hoping the user accidentally approves.
 
-### 9.1. Rate limit và aggregation
+### 9.1. Rate limiting and aggregation
 
-- Gộp các lần thất bại tương tự trong một cửa sổ thời gian.
-- Giới hạn tần suất theo account, contact, device, IP/ASN và loại event.
-- Áp dụng cooldown cho notification ít nghiêm trọng; không trì hoãn cảnh báo compromise đã xác nhận ngoài SLA.
-- Deduplicate theo event/incident và không gửi lại vô hạn khi provider lỗi.
-- Có quota và circuit breaker theo nhà cung cấp.
-- Giữ audit event riêng ngay cả khi notification bị gộp hoặc suppression.
-- Phát hiện push approval fatigue; không coi số lần bấm “approve” là bằng chứng hợp lệ nếu transaction không được ràng buộc.
+- Aggregate similar failures within a time window.
+- Limit frequency by account, contact, device, IP/ASN, and event type.
+- Apply cooldowns to lower-severity alerts; never delay confirmed compromise alerts beyond SLA.
+- Deduplicate by event/incident and avoid infinite retries on provider failures.
+- Enforce provider quotas and circuit breakers.
+- Keep separate audit events even when notifications are aggregated or suppressed.
+- Detect push approval fatigue; never treat “approve” taps as valid proof without transaction binding.
 
-### 9.2. Không để rate limit làm mất cảnh báo quan trọng
+### 9.2. Do not let rate limits drop critical alerts
 
-Rate limit cần phân biệt loại sự kiện. Một đợt password guessing có thể được gộp thành một cảnh báo tổng hợp; một sự kiện passkey mới được thêm hoặc refresh token reuse đã xác nhận cần được ưu tiên. Nếu channel bị flood, có thể chuyển sang in-app inbox hoặc kênh khác, nhưng phải bảo toàn khả năng người dùng nhận biết sự cố.
+Rate limits must distinguish event types. A password-guessing burst can collapse into one summary alert; a newly added passkey or confirmed refresh token reuse requires priority delivery. If one channel is flooded, route to the in-app inbox or another channel while preserving the user's ability to spot incidents.
 
-## 10. Xử lý khi người dùng không nhận ra đăng nhập
+## 10. Handling unrecognized sign-ins
 
-Thông báo có ích khi nó đưa tới hành động an toàn, theo thứ tự phù hợp:
+Notifications are useful when they guide safe, properly ordered actions:
 
-1. Người dùng mở ứng dụng hoặc website chính thức từ bookmark/app đã cài, không dựa vào URL lạ trong thông báo.
-2. Xem chi tiết sự kiện và danh sách session/device đang hoạt động.
-3. Nếu phiên lạ còn active, thu hồi phiên đó; nếu có dấu hiệu compromise rộng, thu hồi tất cả phiên theo lựa chọn/policy.
-4. Đổi password nếu password có thể bị lộ; không chỉ đổi mật khẩu nếu attacker đã có passkey/token khác.
-5. Kiểm tra và thu hồi passkey, security key, certificate, API key hoặc recovery method lạ.
-6. Thu hồi refresh token/token family và xử lý access token đã cấp theo cơ chế revoke/TTL.
-7. Kiểm tra thay đổi tài khoản, email/phone recovery, MFA, thiết bị tin cậy và hoạt động nghiệp vụ gần đây.
-8. Liên hệ hỗ trợ qua kênh chính thức nếu mất quyền kiểm soát hoặc không thể hoàn tất recovery.
+1. User opens the official app or website from a bookmark/installed app rather than an unfamiliar URL in the alert.
+2. Reviews event details and active sessions/devices.
+3. If the unfamiliar session is active, revokes it; if broader compromise is indicated, revokes all sessions per choice/policy.
+4. Changes password if password exposure is possible; do not stop at password change if attackers hold other passkeys/tokens.
+5. Inspects and revokes unfamiliar passkeys, security keys, certificates, API keys, or recovery methods.
+6. Revokes refresh tokens/token families and handles issued access tokens per revocation/TTL mechanisms.
+7. Reviews account changes, recovery emails/phones, MFA, trusted devices, and recent business activity.
+8. Contacts support via official channels if control is lost or recovery cannot complete.
 
-### 10.1. Không chỉ đổi mật khẩu
+### 10.1. Do not rely solely on changing passwords
 
-Nếu attacker đã thêm passkey hoặc lấy refresh token, đổi password có thể không kết thúc quyền truy cập. Quy trình response phải xem xét mọi authenticator, session, token và recovery channel liên quan. Tài khoản có thể cần tạm dừng thao tác nhạy cảm trong khi điều tra.
+If an attacker added a passkey or stole a refresh token, changing the password may not terminate access. Response workflows must examine every associated authenticator, session, token, and recovery channel. Sensitive actions may need temporary pauses during investigation.
 
-### 10.2. Không xác thực bằng chính kênh có thể đã bị chiếm
+### 10.2. Do not authenticate with the potentially compromised channel
 
-Nếu thông báo được gửi tới email đang bị nghi compromise, không dùng chính email đó làm bằng chứng duy nhất để reset password hoặc xác nhận “không phải tôi”. Cần phương thức độc lập đã đăng ký, passkey/security key còn tin cậy hoặc recovery flow có proofing phù hợp.
+If the alert went to an email suspected of compromise, never use that same email as the sole proof to reset passwords or confirm “not me”. Require an independent registered method, trusted passkey/security key, or appropriately proofed recovery flow.
 
-## 11. Liên kết với session, token và authentication context
+## 11. Linking with sessions, tokens, and authentication context
 
-Login notification cần liên kết được với session event nhưng không tiết lộ credential.
+Login notifications must correlate with session events without exposing credentials.
 
-### Session
+### Sessions
 
-- Thông báo nên phản ánh session đã được tạo hoặc trạng thái đã commit.
-- Device label và thời điểm có thể giúp người dùng nhận ra phiên.
-- Session reference trong event phải là ID nội bộ không thể dùng để truy cập.
-- Hành động revoke cần thực hiện tại server, có authorization và audit.
-- Nếu session đã hết hạn hoặc bị revoke trước khi người dùng bấm xem, giao diện phải hiển thị trạng thái hiện tại.
+- Alerts should reflect created sessions or committed states.
+- Device labels and timestamps help users recognize sessions.
+- Session references inside events must be internal IDs unusable for access.
+- Revocation actions must execute server-side with authorization and auditing.
+- If a session expired or was revoked before the user opens the view, the UI must show current state.
 
-### Access token và refresh token
+### Access tokens and refresh tokens
 
-- Không đưa token vào notification hoặc link.
-- Refresh token reuse có thể là tín hiệu compromise cần alert và revoke token family theo policy.
-- Access token JWT tự xác minh có thể còn hiệu lực đến exp nếu API không kiểm tra revoke state; thông báo không thay thế cơ chế thu hồi.
-- Với sender-constrained token (DPoP/mTLS), vẫn cần bảo vệ khóa và xác minh proof/certificate.
+- Never put tokens into notifications or links.
+- Refresh token reuse can signal compromise requiring alerts and token-family revocation per policy.
+- Self-verifying JWT access tokens may remain valid until `exp` if APIs do not check revocation state; notifications do not replace revocation mechanisms.
+- For sender-constrained tokens (DPoP/mTLS), keys must still be protected and proof/certificates verified.
 
 ### Authentication context
 
-Thông báo có thể tóm tắt phương thức như “Passkey” hoặc “Password + MFA” nếu dữ liệu xác thực đáng tin cậy. Không tự suy ra mức AAL/ACR từ địa chỉ IP hoặc thiết bị quen thuộc. Nếu có risk signal, hiển thị ở mức khái quát và tránh tiết lộ toàn bộ logic phát hiện cho attacker.
+Alerts can summarize methods such as “Passkey” or “Password + MFA” when authentication data is trustworthy. Never infer AAL/ACR levels from IP addresses or familiar devices. If risk signals exist, display them broadly without exposing full detection logic to attackers.
 
-## 12. Quyền riêng tư và khả năng tiếp cận
+## 12. Privacy and accessibility
 
-Thông báo đăng nhập có thể để lộ thói quen, thiết bị, vị trí hoặc hoạt động tài khoản cho người đang xem email, lock screen hoặc thiết bị dùng chung. Cần áp dụng data minimization:
+Login notifications can reveal habits, devices, locations, or account activity to anyone viewing an email, lock screen, or shared device. Apply data minimization:
 
-- Chỉ hiển thị dữ liệu cần để người dùng nhận biết sự kiện.
-- Ưu tiên quốc gia/khu vực ước lượng thay cho địa chỉ IP đầy đủ hoặc GPS.
-- Dùng device label khái quát; tránh hiển thị serial number hoặc định danh thiết bị nhạy cảm.
-- Không đưa dữ liệu y tế, tài chính hoặc nội dung nghiệp vụ vào push lock screen.
-- Giới hạn retention của notification history và delivery metadata.
-- Phân quyền truy cập in-app security inbox và audit việc xem/xuất dữ liệu.
-- Tách thông báo bảo mật khỏi marketing và không dùng event bảo mật cho quảng cáo.
+- Display only the data needed for users to recognize the event.
+- Prefer country/approximate region over full IP addresses or GPS.
+- Use coarse device labels; avoid serial numbers or sensitive device identifiers.
+- Never put medical, financial, or business content onto push lock screens.
+- Limit retention of notification history and delivery metadata.
+- Control access to the in-app security inbox and audit views/exports.
+- Separate security alerts from marketing and never use security events for advertising.
 
-### Accessibility và localization
+### Accessibility and localization
 
-- Nội dung ngắn, rõ, không chỉ dựa vào màu sắc hoặc biểu tượng.
-- Hỗ trợ screen reader, text scaling và ngôn ngữ phù hợp.
-- Hiển thị thời gian kèm múi giờ hoặc cho phép đổi sang múi giờ địa phương.
-- Có phương thức thay thế nếu người dùng không nhận push/SMS.
-- Không dùng câu chữ đổ lỗi hoặc gây hoảng sợ khi hệ thống chưa xác nhận compromise.
+- Keep text brief, clear, and not solely dependent on color or icons.
+- Support screen readers, text scaling, and appropriate languages.
+- Display timestamps with timezones or allow local timezone conversion.
+- Provide alternative channels if users cannot receive push/SMS.
+- Avoid blaming or panic-inducing phrasing before compromise is confirmed.
 
-## 13. Vòng đời notification và trạng thái delivery
+## 13. Notification lifecycle and delivery states
 
-Một event có thể đi qua các trạng thái:
+An event can pass through these states:
 
 ~~~text
 CREATED -> POLICY_EVALUATED -> QUEUED -> SENT -> PROVIDER_ACCEPTED
@@ -375,33 +375,33 @@ CREATED -> POLICY_EVALUATED -> QUEUED -> SENT -> PROVIDER_ACCEPTED
 PROVIDER_ACCEPTED != DELIVERED != READ != ACKNOWLEDGED
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- **CREATED:** authentication service phát event hợp lệ.
-- **POLICY_EVALUATED:** xác định có gửi, gửi kênh nào, có gộp hay trì hoãn không.
-- **QUEUED:** delivery job được tạo.
-- **SENT:** worker đã gửi request tới provider.
-- **PROVIDER_ACCEPTED:** provider chấp nhận request; chưa chắc thiết bị nhận.
-- **DELIVERED:** provider báo đã giao nếu kênh hỗ trợ receipt.
-- **READ:** có tín hiệu người dùng mở/xem, không phải bằng chứng họ hiểu nội dung.
-- **ACKNOWLEDGED:** người dùng thực hiện hành động xác nhận qua luồng đã xác thực.
-- **FAILED_RETRYABLE/PERMANENT:** lỗi tạm thời hoặc lỗi không thể tự khắc phục.
+- **CREATED:** authentication service emitted a valid event.
+- **POLICY_EVALUATED:** determined whether to send, which channels, and whether to aggregate or delay.
+- **QUEUED:** delivery job created.
+- **SENT:** worker sent the request to the provider.
+- **PROVIDER_ACCEPTED:** provider accepted the request; device receipt is not yet guaranteed.
+- **DELIVERED:** provider reported delivery if the channel supports receipts.
+- **READ:** signal indicating user opened/viewed, not proof of comprehension.
+- **ACKNOWLEDGED:** user took confirmation action through an authenticated flow.
+- **FAILED_RETRYABLE/PERMANENT:** transient or unrecoverable error.
 
-Không nên dùng trạng thái READ làm bằng chứng rằng người dùng đã xác nhận đăng nhập. Việc bấm nút trong email/push cần transaction riêng và xác minh đúng người/thiết bị.
+Never use `READ` state as proof that the user confirmed the login. Button clicks in emails/pushes require separate transactions and proper user/device verification.
 
-### Retry và idempotency
+### Retries and idempotency
 
-- Event ID duy nhất cho một sự kiện nghiệp vụ.
-- Notification job có idempotency key theo event, recipient, channel và template/version.
-- Retry lỗi tạm thời với exponential backoff và jitter.
-- Không retry lỗi permanent như contact invalid hoặc provider từ chối vĩnh viễn.
-- Giới hạn số lần thử và có dead-letter queue để điều tra.
-- Provider callback phải xác minh chữ ký và chống replay.
-- Khi người dùng thay đổi contact, không gửi lại event cũ sang địa chỉ mới nếu điều đó làm lộ dữ liệu.
+- Unique Event ID per business event.
+- Notification jobs carry an idempotency key per event, recipient, channel, and template/version.
+- Retry transient failures with exponential backoff and jitter.
+- Never retry permanent failures such as invalid contact or permanent provider rejection.
+- Cap retries and route failures to a dead-letter queue for investigation.
+- Provider callbacks must verify signatures and prevent replay.
+- When users change contacts, never resend old events to the new address if doing so leaks data.
 
-## 14. Pseudocode: phát thông báo sau khi tạo phiên
+## 14. Pseudocode: emitting notifications after session creation
 
-Ví dụ khái niệm dùng transactional outbox và notification policy:
+Conceptual example using transactional outbox and notification policy:
 
 ~~~ts
 async function completeLogin(transaction, verifiedPrincipal) {
@@ -453,83 +453,83 @@ async function processLoginNotification(event) {
 }
 ~~~
 
-Đây là pseudocode, không phải API thư viện. Trong triển khai thực tế:
+This is pseudocode, not a library API. In actual implementations:
 
-- Chỉ tạo LOGIN_SUCCEEDED sau khi transaction session commit.
-- Producer/event channel phải được xác thực; không nhận event success do browser tự khai.
-- safeReference không phải session cookie hoặc bearer token.
-- buildMinimalSecurityMessage phải loại bỏ secret, PII không cần thiết và dữ liệu vị trí quá chi tiết.
-- enqueueIdempotently cần bảo đảm retry không tạo notification trùng ngoài ý muốn.
-- Nếu notification service lỗi, không tự thay đổi quyết định authentication đã commit; ghi lỗi và xử lý theo SLA.
+- Create `LOGIN_SUCCEEDED` only after the session transaction commits.
+- Producer/event channels must be authenticated; never accept client-asserted success events from the browser.
+- `safeReference` is not a session cookie or bearer token.
+- `buildMinimalSecurityMessage` must strip secrets, unnecessary PII, and overly precise location data.
+- `enqueueIdempotently` must ensure retries do not create unintended duplicate alerts.
+- If the notification service fails, never retroactively alter the committed authentication decision; log errors and handle per SLA.
 
-## 15. Tình huống thực tế: người dùng nhận cảnh báo đăng nhập lạ
+## 15. Real-world scenario: user receives unfamiliar sign-in alert
 
-Một người dùng có tài khoản lưu dữ liệu cá nhân. Họ đăng nhập bằng passkey trên laptop quen thuộc. Một giờ sau, họ nhận email báo có đăng nhập thành công từ một thiết bị Android mới. Người dùng không nhận ra thiết bị đó.
+A user has an account storing personal data. They sign in with a passkey on their familiar laptop. An hour later, they receive an email reporting a successful sign-in from a new Android device. The user does not recognize that device.
 
-### Luồng phản ứng
+### Response flow
 
-1. Người dùng tự mở ứng dụng chính thức từ bookmark hoặc app đã cài.
-2. In-app security inbox hiển thị sự kiện với thời gian, thiết bị khái quát, khu vực mạng ước lượng và phương thức xác thực.
-3. Người dùng mở danh sách phiên; backend kiểm tra trạng thái hiện tại và cho phép revoke phiên lạ.
-4. Nếu phiên lạ dùng password/MFA hoặc token bị nghi lộ, hệ thống yêu cầu xác thực lại bằng passkey còn tin cậy.
-5. Người dùng kiểm tra passkey, MFA, recovery email/phone và các thay đổi gần đây.
-6. Nếu có dấu hiệu compromise, revoke refresh token family và các session liên quan; xử lý access token theo cơ chế revoke/TTL.
-7. Hệ thống ghi incident/audit event, gửi xác nhận qua kênh đã xác minh và cung cấp recovery nếu người dùng mất quyền kiểm soát.
+1. User directly opens the official app from a bookmark or installed app.
+2. The in-app security inbox displays the event with timestamp, coarse device info, approximate network region, and authentication method.
+3. User opens the active sessions list; backend checks current state and allows revoking the unfamiliar session.
+4. If the unfamiliar session used password/MFA or tokens suspected of exposure, the system prompts re-authentication via the trusted passkey.
+5. User reviews passkeys, MFA, recovery emails/phones, and recent changes.
+6. On signs of compromise, revoke the refresh token family and related sessions; handle access tokens per revocation/TTL policy.
+7. System logs incident/audit events, sends confirmation via verified channels, and provides recovery if control was lost.
 
-### Những điều hệ thống không nên làm
+### What the system must not do
 
-- Không yêu cầu người dùng reply email bằng OTP.
-- Không gửi link rút gọn yêu cầu nhập lại password ngay lập tức.
-- Không tự động disable mọi credential chỉ vì một IP ở quốc gia mới.
-- Không cho phép link “không phải tôi” thu hồi tài khoản chỉ dựa vào việc mở email.
-- Không tuyên bố mọi phiên đã bị thu hồi nếu JWT/API chưa có cơ chế kiểm tra trạng thái.
+- Never ask the user to reply to the email with an OTP.
+- Never send a shortened link asking for immediate password entry.
+- Never automatically disable all credentials solely because of an IP in a new country.
+- Never allow a “not me” link to lock or revoke an account solely by opening an email.
+- Never claim all sessions are revoked if JWT/APIs lack status verification.
 
-## 16. Tiêu chí chấp nhận và kiểm thử
+## 16. Acceptance and testing criteria
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Login thành công và session commit | Tạo event success đúng một lần theo event ID |
-| Password đúng nhưng MFA chưa hoàn tất | Không gửi thông báo “đăng nhập thành công” |
-| Login thất bại lặp lại | Gộp/giới hạn notification theo policy; audit event vẫn được giữ |
-| Event do frontend tự gửi | Notification service từ chối vì producer không tin cậy |
-| Event bị phát lại | Deduplication/idempotency ngăn gửi lặp không cần thiết |
-| Event tới trước khi session commit | Không gửi success; outbox chỉ publish sau commit |
-| Email provider lỗi tạm thời | Retry có backoff; không làm login thất bại |
-| Contact chưa xác minh hoặc đã bị thu hồi | Không gửi dữ liệu bảo mật tới contact đó |
-| Push trên lock screen | Không hiển thị token, OTP, session ID hoặc dữ liệu nhạy cảm |
-| Email giả yêu cầu cung cấp OTP | Nội dung sản phẩm không tạo yêu cầu đó; hướng dẫn người dùng chỉ dùng app chính thức |
-| Link notification trỏ domain ngoài | Bị loại bỏ hoặc từ chối; không open redirect |
-| Người dùng bấm “không phải tôi” từ email | Đưa tới luồng chính thức và yêu cầu xác minh phù hợp trước thao tác nhạy cảm |
-| Attacker kích hoạt notification flood | Rate limit/aggregation/cooldown; cảnh báo compromise quan trọng vẫn được ưu tiên |
-| Refresh token reuse đã xác nhận | Kích hoạt incident policy, revoke token family/session và thông báo theo kênh tin cậy |
-| Người dùng đổi email recovery | Cảnh báo tới kênh cũ đã xác minh theo policy; không tin địa chỉ mới ngay lập tức |
-| Provider callback giả mạo | Chữ ký/audience/timestamp/event ID không hợp lệ thì từ chối |
-| Provider accepted nhưng thiết bị offline | Không báo “người dùng đã đọc”; trạng thái delivery phản ánh đúng |
-| Người dùng tắt thông báo thường lệ | Vẫn giữ audit; security-critical notification tuân theo policy thiết yếu |
-| Người dùng đổi múi giờ | Thời điểm event vẫn chuẩn UTC và hiển thị đúng múi giờ đã chọn |
-| Một session đã revoke trước khi mở notification | Giao diện hiển thị trạng thái revoked hiện tại, không báo phiên còn active |
+| Login succeeds and session commits | Emits exactly one success event per event ID |
+| Password correct but MFA incomplete | Does not send “login succeeded” notification |
+| Repeated failed logins | Aggregated/rate-limited per policy; audit events preserved |
+| Frontend-submitted event | Notification service rejects untrusted producer |
+| Replayed event | Deduplication/idempotency prevents unintended duplicate alerts |
+| Event arrives before session commit | Does not send success; outbox publishes only after commit |
+| Temporary email provider failure | Retries with backoff; does not fail the login |
+| Unverified or revoked contact | Does not send security data to that contact |
+| Lock-screen push | Displays no tokens, OTPs, session IDs, or sensitive data |
+| Spoofed email requesting OTP | Product never generates such requests; guides users to official app only |
+| Notification link pointing externally | Stripped or rejected; no open redirect |
+| User clicks “not me” from email | Directs to official flow requiring proper verification before sensitive actions |
+| Attacker triggers notification flood | Rate limiting/aggregation/cooldown; critical compromise alerts remain prioritized |
+| Confirmed refresh token reuse | Triggers incident policy, revokes token family/sessions, alerts trusted channels |
+| User changes recovery email | Alerts old verified channel per policy; does not immediately trust new address |
+| Forged provider callback | Invalid signature/audience/timestamp/event ID rejected |
+| Provider accepted while device offline | Does not claim “user read”; delivery state reflects reality |
+| User disables routine alerts | Audits remain intact; security-critical alerts follow essential policy |
+| User changes timezone | Event timestamp remains UTC and renders in chosen timezone |
+| Session revoked before opening alert | UI displays current revoked status, not active |
 
-### Chỉ số vận hành
+### Operational metrics
 
-Theo dõi tỷ lệ event được publish, delivery success/failure theo channel, độ trễ từ login commit tới provider acceptance, duplicate rate, notification flood, tỷ lệ người dùng nhận diện hoạt động lạ, tỷ lệ false alert, thời gian từ cảnh báo tới revoke và số event bị loại do producer không tin cậy. Không dùng open/read rate làm bằng chứng duy nhất về hiệu quả bảo mật.
+Monitor event publish rates, delivery success/failure per channel, latency from login commit to provider acceptance, duplicate rates, notification floods, user recognition rates for unfamiliar activity, false alert rates, time from alert to revocation, and events dropped due to untrusted producers. Never rely solely on open/read rates as proof of security effectiveness.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-check exercise
 
-Một dịch vụ quản lý tài khoản có web app, mobile app và API. Người dùng đăng nhập bằng password + MFA hoặc passkey. Họ có thể xem danh sách phiên, thêm/xóa passkey và thay đổi email khôi phục. Nhóm sản phẩm muốn gửi email/push khi có đăng nhập mới.
+An account management service has a web app, mobile app, and API. Users sign in with password + MFA or passkeys. They can view active sessions, add/remove passkeys, and change recovery emails. The product team wants to send emails/pushes on new sign-ins.
 
-Hãy:
+Tasks:
 
-1. Xác định các event cần thông báo và thời điểm phát event chính xác.
-2. Thiết kế event schema tối thiểu để tạo notification mà không chứa token/session secret.
-3. Chọn kênh cho login mới, credential change, login failure burst và confirmed compromise.
-4. Viết nội dung email/push hữu ích nhưng không tiết lộ dữ liệu nhạy cảm hoặc tạo phishing affordance.
-5. Thiết kế “không phải tôi” sao cho người nhận không thể thu hồi tài khoản chỉ bằng cách mở một link trong email.
-6. Mô tả cách xử lý notification flooding, provider outage, duplicate event và contact bị đổi.
-7. Giải thích cách thông báo liên kết với session/token revoke và vì sao thông báo không tự chứng minh người dùng đã đọc.
-8. Viết test case cho event giả, callback giả, login chưa hoàn tất MFA và refresh token reuse.
+1. Identify events needing notification and the exact moment to emit them.
+2. Design a minimal event schema for generating notifications without token/session secrets.
+3. Choose channels for new logins, credential changes, failure bursts, and confirmed compromises.
+4. Write useful email/push content without leaking sensitive data or creating phishing affordances.
+5. Design “not me” so a recipient cannot revoke an account merely by opening an email link.
+6. Describe handling notification flooding, provider outages, duplicate events, and changed contacts.
+7. Explain how notifications link to session/token revocation and why delivery does not prove the user read it.
+8. Write test cases for forged events, forged callbacks, incomplete MFA logins, and refresh token reuse.
 
-**Gợi ý đánh giá:** lời giải tốt phải phát event sau commit, xác thực producer, dùng outbox/idempotency, chọn contact đã xác minh, redact secret, chống phishing và cung cấp phản ứng server-side. Cần phân biệt notification delivery với authentication/approval và không khẳng định phiên đã bị thu hồi nếu API vẫn chấp nhận token cũ.
+**Evaluation guide:** strong solutions emit events post-commit, authenticate producers, use outbox/idempotency, target verified contacts, redact secrets, prevent phishing, and provide server-side responses. Distinguish notification delivery from authentication/approval, and never claim sessions are revoked if APIs still accept old tokens.
 
 ---
 
-**Ghi nhớ:** login notification giúp chủ tài khoản nhận biết hoạt động và phản ứng sớm, nhưng nó không phải yếu tố xác thực. Hãy tạo thông báo từ **sự kiện đăng nhập đã xác minh và commit**, gửi qua kênh đã xác minh, chỉ tiết lộ dữ liệu tối thiểu, chống giả mạo/flooding và hướng người dùng tới luồng bảo mật chính thức. Khi người dùng không nhận ra đăng nhập, xử lý ở server bằng kiểm tra phiên, thu hồi token/credential liên quan và recovery có bảo đảm; không dựa vào một cú bấm trong email để xác nhận danh tính.
+**Key takeaway:** login notifications help account owners recognize activity and respond early, yet they are not authentication factors. Generate alerts from **verified and committed login events**, deliver via verified channels, expose minimal data, defend against spoofing/flooding, and direct users to official security workflows. When users do not recognize a login, act server-side by inspecting sessions, revoking related tokens/credentials, and enforcing assured recovery; never rely on a single email click to prove identity.

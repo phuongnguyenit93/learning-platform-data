@@ -1,105 +1,105 @@
-# Least privilege — Đặc tả nguyên tắc đặc quyền tối thiểu
+# Least privilege — Specifying the principle of least privilege
 
-## 1. Đặc quyền tối thiểu cần trở thành yêu cầu cụ thể
+## 1. Least privilege must become concrete requirements
 
-**Least privilege**, hay nguyên tắc đặc quyền tối thiểu, yêu cầu mỗi chủ thể chỉ có những quyền cần thiết để hoàn thành nhiệm vụ được giao, trên đúng tài nguyên, trong đúng điều kiện và khoảng thời gian cần thiết. Chủ thể có thể là người dùng, quản trị viên, dịch vụ, tác vụ nền hoặc hệ thống triển khai.
+**Least privilege** requires each subject to hold only the permissions necessary to accomplish their assigned duty, on the right resources, under the right conditions, and for the required duration. The subject may be a user, administrator, service, background task, or deployment system.
 
-Trong chương **Yêu cầu authorization**, mục tiêu không dừng ở lời khuyên “hãy cấp ít quyền”. Người đặc tả phải chỉ ra hành động nào được phép, dữ liệu nào được tiếp cận, ai có quyền cấp và thu hồi, khi nào quyền hết hiệu lực, cùng bằng chứng để kiểm tra các giới hạn đó.
+In the **Authorization requirements** chapter, the goal does not stop at advice to “grant minimal permissions.” The specifier must identify which actions are permitted, which data may be accessed, who has authority to grant and revoke, when permissions expire, and evidence to verify those limits.
 
-Ví dụ, một nhân viên cần sửa hồ sơ chi phí do mình tạo khi hồ sơ còn ở trạng thái nháp. Cấp quyền `expense:update` trên mọi hồ sơ của doanh nghiệp rộng hơn nhu cầu. Yêu cầu phù hợp phải giới hạn cả chủ sở hữu, tenant, trạng thái và những trường được sửa.
+For example, an employee needs to edit expense records they created while the record is still in draft state. Granting `expense:update` across all company records is broader than needed. An appropriate requirement must restrict owner, tenant, state, and editable fields.
 
-Một đặc tả có thể kiểm chứng:
+A verifiable specification:
 
-> **LP-EXP-01:** Người dùng đang hoạt động chỉ được sửa các trường nội dung cho phép của hồ sơ chi phí thuộc tenant mà mình là thành viên, do chính mình tạo và đang ở trạng thái `DRAFT`. Yêu cầu thay đổi `tenant_id`, `owner_id`, trạng thái duyệt hoặc kết quả phê duyệt phải bị từ chối trên mọi API ghi hồ sơ.
+> **LP-EXP-01:** Active users may only edit permitted content fields of expense records belonging to a tenant in which they are a member, created by themselves, and currently in `DRAFT` status. Requests to modify `tenant_id`, `owner_id`, approval status, or approval outcome must be rejected across all record-writing APIs.
 
-Quyền tối thiểu là mức đủ để thực hiện công việc hợp lệ. Nếu cắt quyền đến mức người dùng phải chia sẻ tài khoản, tải dữ liệu ra ngoài hoặc nhờ quản trị viên thao tác thay thường xuyên, thiết kế cần được xem lại cùng quy trình nghiệp vụ.
+Least privilege means enough to do legitimate work. If permissions are cut so tightly that users must share accounts, export data externally, or routinely ask admins to operate on their behalf, the design should be reviewed alongside the business workflow.
 
-## 2. Phân biệt các nguyên tắc liên quan
+## 2. Distinguishing related principles
 
-| Nguyên tắc | Câu hỏi chính | Quan hệ với least privilege |
+| Principle | Key question | Relationship to least privilege |
 |---|---|---|
-| Xác thực | Chủ thể đang thực hiện là ai? | Danh tính đã được kiểm tra vẫn cần xét quyền trên từng hành động |
-| Mặc định từ chối | Nếu không có quy tắc cấp phù hợp thì làm gì? | Ngăn việc tính năng hoặc tài nguyên mới tự được mở quyền |
-| Đặc quyền tối thiểu | Có thể thu hẹp quyền nào mà vẫn đáp ứng nhiệm vụ? | Giới hạn hành động, tài nguyên, dữ liệu, điều kiện và thời hạn |
-| Phân tách nhiệm vụ | Những trách nhiệm nào không được cùng một người thực hiện? | Bổ sung ràng buộc, chẳng hạn người tạo không duyệt hồ sơ của mình |
-| Kiểm tra quyền đầy đủ | Mọi đường tiếp cận tài nguyên có được kiểm tra không? | Giữ giới hạn quyền có hiệu lực trên API, tác vụ nền và tải tệp |
-| Phòng vệ nhiều lớp | Nếu một lớp bị vượt qua thì còn giới hạn nào? | Quyền hẹp của dịch vụ, cơ sở dữ liệu và hạ tầng hạn chế phạm vi ảnh hưởng |
+| Authentication | Who is the acting subject? | Verified identity still requires evaluating permissions per action |
+| Deny by default | What happens if no matching grant rule exists? | Prevents new features or resources from opening automatically |
+| Least privilege | Which permissions can be narrowed while still fulfilling the duty? | Bounds actions, resources, data, conditions, and duration |
+| Separation of duties | Which responsibilities must not be held by the same person? | Adds constraints, e.g., creators cannot approve their own records |
+| Complete mediation | Are all resource access paths checked? | Keeps permission limits effective across APIs, background tasks, and file downloads |
+| Defense in depth | If one layer is bypassed, what limits remain? | Narrow service, database, and infrastructure permissions limit blast radius |
 
-Ẩn nút trên giao diện giúp trải nghiệm rõ ràng nhưng không thực thi phân quyền. Người gọi vẫn có thể gửi request trực tiếp. Cũng không thể dùng việc đã đăng nhập, biết mã tài nguyên hoặc có một vai trò tên “manager” làm bằng chứng đủ cho mọi hành động.
+Hiding buttons in the UI clarifies UX but does not enforce authorization. Callers can still send requests directly. Also, being logged in, knowing a resource ID, or holding a role named “manager” is not sufficient evidence for every action.
 
-## 3. Phạm vi của một quyền cần được phân tích
+## 3. Dimensions of a permission to analyze
 
-Một quyền có thể được mô tả bằng bộ thành phần:
+A permission can be described by this set of components:
 
 ```text
-Quyền = chủ thể + hành động + tài nguyên/phạm vi + điều kiện + thời hạn
-        + các nghĩa vụ phải thực thi khi cho phép
+Permission = subject + action + resource/scope + conditions + duration
+             + obligations to enforce when allowed
 ```
 
-| Thành phần | Câu hỏi đặc tả | Ví dụ |
+| Component | Specification question | Example |
 |---|---|---|
-| Chủ thể | Người, dịch vụ hay tác vụ nào được phép? | Thành viên đang hoạt động của tenant A |
-| Hành động | Đọc, tạo, sửa, duyệt, xuất hay cấp quyền? | `expense:approve`, tách khỏi `expense:read` |
-| Tài nguyên | Một đối tượng, dự án hay toàn tenant? | Hồ sơ thuộc dự án được phân công |
-| Dữ liệu | Bản ghi và trường nào được thấy hoặc sửa? | Đọc số tiền nhưng che thông tin ngân hàng |
-| Điều kiện | Quan hệ, trạng thái, mức rủi ro nào phải đúng? | Không phải người tạo; hồ sơ đang chờ duyệt |
-| Thời gian | Quyền có hiệu lực đến khi nào? | Quyền hỗ trợ có hạn 30 phút |
-| Môi trường | Development, staging hay production? | Tài khoản triển khai staging không chạm production |
-| Quyền cấp tiếp | Chủ thể có được tạo hoặc trao quyền cho người khác không? | Quản trị viên chỉ cấp các vai trò tenant đã cho phép |
-| Nghĩa vụ | Sau quyết định cho phép còn phải làm gì? | Che trường dữ liệu và ghi sự kiện phê duyệt |
+| Subject | Which user, service, or task is permitted? | Active member of tenant A |
+| Action | Read, create, edit, approve, export, or grant? | `expense:approve`, distinct from `expense:read` |
+| Resource | Single object, project, or entire tenant? | Records belonging to an assigned project |
+| Data | Which rows and fields can be seen or edited? | Read amount while masking bank account details |
+| Conditions | Which relationships, state, and risk level must hold? | Not the creator; record pending approval |
+| Duration | Until when is the permission valid? | Support permission limited to 30 minutes |
+| Environment | Development, staging, or production? | Staging deployment account cannot touch production |
+| Delegation | May the subject create or pass permissions to others? | Admin may only grant approved tenant roles |
+| Obligations | What else must happen after an allow decision? | Mask data fields and log approval event |
 
-Chỉ giảm số lượng vai trò chưa chắc giảm quyền. Một vai trò duy nhất có wildcard trên mọi tài nguyên có thể rộng hơn nhiều vai trò nhỏ có phạm vi rõ ràng. Số lượng dòng trong bảng quyền không phải thước đo độc lập cho least privilege.
+Merely reducing the number of roles does not necessarily reduce privilege. A single role with wildcards across all resources can be broader than many small, well-scoped roles. Row count in a permissions table is not an independent metric for least privilege.
 
-### Xét quyền thực tế, không chỉ quyền trực tiếp
+### Evaluate effective permissions, not just direct grants
 
-Quyền thực tế có thể đến từ vai trò trực tiếp, nhóm lồng nhau, quan hệ sở hữu, ACL của đối tượng, quyền chia sẻ, token ủy quyền, liên kết tải tệp hoặc một dịch vụ thao tác thay người dùng. Cần kiểm kê các đường này khi đánh giá một chủ thể.
+Effective permissions can come from direct roles, nested groups, ownership relationships, object ACLs, share permissions, delegation tokens, file download links, or a service acting on a user's behalf. Inventory all these paths when evaluating a subject.
 
-Một người không có quyền xuất dữ liệu trên giao diện vẫn có thể tải toàn bộ dữ liệu nếu được dùng một khóa API rộng hoặc gọi tác vụ báo cáo không kiểm tra phạm vi. Đặc tả phải bao phủ đường tiếp cận gián tiếp đó.
+Someone lacking export permission in the UI could still download all data if given a broad API key or allowed to call an unscoped reporting task. Specifications must cover those indirect paths.
 
-## 4. Từ mô hình đe dọa đến mục tiêu kiểm soát
+## 4. From threat model to control objectives
 
-Ví dụ xuyên suốt là hệ thống quản lý hồ sơ chi phí cho nhiều doanh nghiệp. Mỗi tenant có nhân viên, người duyệt và người quản trị; hệ thống có worker xuất báo cáo và nhân viên hỗ trợ vận hành.
+The running example is a multi-company expense record management system. Each tenant has employees, approvers, and admins; the system has report export workers and operations support staff.
 
-| Mã rủi ro | Tình huống đe dọa | Hướng yêu cầu đặc quyền tối thiểu |
+| Risk ID | Threat scenario | Least-privilege requirement direction |
 |---|---|---|
-| R-01 | Người dùng đổi ID để đọc hoặc sửa hồ sơ của người khác | Kiểm tra quyền trên đối tượng và tenant cho từng thao tác |
-| R-02 | Tài khoản bị chiếm có quyền đọc hoặc xuất toàn doanh nghiệp | Thu hẹp phạm vi đọc, xuất và trường dữ liệu theo nhiệm vụ |
-| R-03 | Người tạo tự duyệt hồ sơ bằng một vai trò khác | Ràng buộc nghiệp vụ thắng việc cộng thêm vai trò |
-| R-04 | Worker có khóa quản trị nên có thể sửa dữ liệu ngoài nhiệm vụ | Danh tính dịch vụ riêng, quyền hẹp và ủy quyền có phạm vi |
-| R-05 | Người chuyển bộ phận vẫn giữ quyền cũ | Cấp quyền có chủ sở hữu, rà soát và thu hồi theo sự kiện |
-| R-06 | Quản trị viên tenant cấp cho mình quyền quản trị nền tảng | Giới hạn quyền cấp tiếp và phân biệt các phạm vi quản trị |
-| R-07 | Cache hoặc token giữ quyền cũ sau khi thu hồi | Cam kết thời gian hội tụ trên mọi điểm thực thi |
-| R-08 | Tác vụ nền hoặc tệp xuất tiếp tục lộ dữ liệu sau khi quyền mất | Kiểm tra khi thực thi và khi tải kết quả |
-| R-09 | Lỗi dịch vụ chính sách dẫn tới cho phép mặc định | Quy định hành vi lỗi và điều kiện sử dụng dữ liệu cache |
-| R-10 | Khôi phục bản sao lưu làm quyền đã thu hồi hoạt động lại | Đối soát trạng thái quyền trước khi mở dịch vụ |
+| R-01 | User swaps IDs to read or edit someone else's record | Per-object and per-tenant checks on every operation |
+| R-02 | Compromised account holds company-wide read or export permissions | Narrow read, export, and field scope to actual duty |
+| R-03 | Creator self-approves a record using another role | Business constraints override additive role grants |
+| R-04 | Worker holds an admin key allowing out-of-duty data edits | Dedicated service identity, narrow permissions, and scoped delegation |
+| R-05 | User transferring departments retains old permissions | Assigned permission ownership, reviews, and event-driven revocation |
+| R-06 | Tenant admin grants themselves platform admin permissions | Restrict re-delegation and separate administrative scopes |
+| R-07 | Caches or tokens retain old permissions after revocation | Commit to convergence time across all enforcement points |
+| R-08 | Background tasks or export files continue exposing data after permissions are lost | Check at execution time and when downloading results |
+| R-09 | Policy service failure results in default allow | Specify error behavior and conditions for using cached data |
+| R-10 | Backup restoration reactivates revoked permissions | Reconcile permission state before opening service |
 
-Mỗi yêu cầu nên có mã, rủi ro nguồn, chủ sở hữu nghiệp vụ, nơi thực thi và tiêu chí nghiệm thu. Ngưỡng thời gian hoặc hạn mức phải có lý do lựa chọn; không dùng một bộ số cho mọi hệ thống mà không đánh giá.
+Each requirement should have an ID, source risk, business owner, enforcement points, and acceptance criteria. Time thresholds or limits must have rationale; do not apply one set of numbers across every system without evaluation.
 
-## 5. Xây dựng ma trận quyền từ nhiệm vụ
+## 5. Building a permission matrix from duties
 
-### 5.1. Bắt đầu bằng hành động nghiệp vụ
+### 5.1. Start with business actions
 
-Tách các hành động có hệ quả khác nhau: đọc hồ sơ, đọc dữ liệu nhạy cảm, sửa nháp, gửi duyệt, phê duyệt, xuất báo cáo và quản lý quyền. Không gộp tất cả thành `manage_expense` nếu không có cách mô tả khác biệt cần bảo vệ.
+Separate actions with different consequences: reading records, reading sensitive data, editing drafts, submitting for approval, approving, exporting reports, and managing permissions. Do not lump everything into `manage_expense` if protective distinctions need to be expressed.
 
-Ma trận dưới đây là chính sách minh họa. Các điều kiện trong ô là một phần bắt buộc của quyền, không phải ghi chú tùy chọn.
+The matrix below is an illustrative policy. Conditions in cells are mandatory parts of permissions, not optional notes.
 
-| Chủ thể hoặc vai trò | Đọc hồ sơ | Sửa và gửi duyệt | Phê duyệt | Xuất dữ liệu | Quản lý quyền |
+| Subject or role | Read records | Edit and submit | Approve | Export data | Manage permissions |
 |---|---|---|---|---|---|
-| Nhân viên | Hồ sơ của mình trong tenant đang tham gia | Sửa nháp của mình; gửi khi đạt điều kiện | Không | Không có quyền xuất hàng loạt | Không |
-| Người duyệt | Hồ sơ thuộc phạm vi được phân công, với trường dữ liệu cho phép | Không sửa nội dung thay người tạo | Hồ sơ được phân công, không do mình tạo, trong hạn mức và đúng trạng thái | Không tự có quyền xuất | Không |
-| Quản trị viên tenant | Không tự có quyền đọc mọi nội dung nghiệp vụ | Không | Không tự có quyền duyệt | Không tự có quyền xuất | Cấp hoặc thu hồi vai trò được ủy quyền trong tenant |
-| Worker báo cáo | Dữ liệu phù hợp với tác vụ xuất được cấp phép | Không | Không | Tạo kết quả theo phạm vi hợp lệ của tác vụ | Không |
-| Hỗ trợ vận hành | Metadata và dữ liệu đã che trong phạm vi hỗ trợ được cấp | Không | Không | Không | Không |
+| Employee | Own records within active tenant | Edit own drafts; submit when eligible | No | No bulk export permission | No |
+| Approver | Records within assigned scope, with permitted fields | Does not edit content for creator | Assigned records, not self-created, within limit and right state | No automatic export permission | No |
+| Tenant admin | No automatic right to read all business content | No | No automatic approval right | No automatic export right | Grant or revoke delegated roles within tenant |
+| Report worker | Data matching an authorized export task | No | No | Generate results within valid task scope | No |
+| Operations support | Metadata and masked data within granted support scope | No | No | No | No |
 
-Một người có thể mang nhiều vai trò, nhưng vai trò quản trị cấu hình không tự tạo quyền nghiệp vụ. Nếu doanh nghiệp muốn quản trị viên cũng xem hồ sơ, phải cấp một quyền đọc có phạm vi và lý do riêng.
+One person may hold multiple roles, yet configuration admin roles do not automatically create business permissions. If business needs require an admin to also view records, grant a separate scoped read permission with its own rationale.
 
-### 5.2. Ràng buộc không bị vượt qua bằng cộng vai trò
+### 5.2. Constraints are not bypassed by adding roles
 
-Giả sử một người vừa là nhân viên vừa là người duyệt. Họ có thể gửi hồ sơ của mình và duyệt hồ sơ được phân công của người khác. Điều đó không cho phép tự duyệt.
+Suppose someone is both an employee and an approver. They can submit their own records and approve assigned records of others. That does not permit self-approval.
 
-> **LP-SOD-01:** Mọi đường phê duyệt hồ sơ phải từ chối khi chủ thể phê duyệt là người tạo hồ sơ, kể cả chủ thể có đồng thời vai trò nhân viên, người duyệt hoặc quản trị viên tenant. Luồng phê duyệt thông thường không có tham số cho phép bỏ qua ràng buộc này.
+> **LP-SOD-01:** Every record-approval path must reject when the approving subject is the record's creator, even if the subject simultaneously holds employee, approver, and tenant admin roles. Normal approval flows have no parameter allowing this constraint to be bypassed.
 
-Trong hồ sơ mẫu, quyết định quyền được tính bằng cách kiểm tra các điều kiện bắt buộc trước, sau đó tìm quyền cấp phù hợp. Không có quyền phù hợp thì từ chối. Đây là ngữ nghĩa được sản phẩm lựa chọn; các hệ thống chính sách khác có thể có quy tắc kết hợp khác và phải được ghi rõ.
+In the sample profile, permission decisions evaluate mandatory conditions first, then look for a matching grant. No matching grant means deny. This is the product's chosen semantics; other policy systems may have different combination rules that must be stated explicitly.
 
 ```text
 decide(subject, action, resource, context):
@@ -110,284 +110,284 @@ decide(subject, action, resource, context):
     return permit together with mandatory field filters and audit obligations
 ```
 
-Thành phần thực thi phải làm được các nghĩa vụ đi kèm quyết định. Nếu không thể che trường nhạy cảm theo yêu cầu, không được bỏ qua nghĩa vụ rồi trả toàn bộ dữ liệu.
+The enforcement component must perform accompanying obligations. If it cannot mask sensitive fields as required, it must not ignore the obligation and return all data.
 
-### 5.3. Chọn mô hình phù hợp
+### 5.3. Choosing appropriate models
 
-RBAC phù hợp để nhóm quyền theo vai trò nghiệp vụ. ABAC có thể xét tenant, trạng thái hồ sơ, mức phân loại hoặc điều kiện thời gian. Mô hình quan hệ có thể diễn tả sở hữu, thành viên dự án và phân công duyệt.
+RBAC suits grouping permissions by business roles. ABAC can evaluate tenant, record state, classification level, or time conditions. Relationship models can express ownership, project membership, and approval assignments.
 
-Một sản phẩm có thể kết hợp các cách trên: vai trò cho biết người dùng có khả năng duyệt, quan hệ cho biết được duyệt hồ sơ nào, thuộc tính cho biết hồ sơ có đúng trạng thái và hạn mức không. Không cần tạo một vai trò mới cho từng tổ hợp người dùng, hồ sơ và trạng thái.
+A product can combine these approaches: roles indicate capability to approve, relationships indicate whose records can be approved, attributes check state and limits. There is no need to create a new role for every combination of user, record, and state.
 
-## 6. Cấu trúc một yêu cầu có thể kiểm chứng
+## 6. Structure of a verifiable requirement
 
-Một câu “chỉ người có quyền mới được đọc” chưa chỉ rõ quyền đó là gì. Cần nêu hành động, tài nguyên, điều kiện, thời điểm kiểm tra và phản ứng khi từ chối.
+Saying “only authorized users may read” fails to specify what that permission is. State the action, resource, conditions, check timing, and denial behavior.
 
-| Mã | Yêu cầu mẫu | Nơi thực thi và cách nghiệm thu |
+| ID | Sample requirement | Enforcement points and acceptance approach |
 |---|---|---|
-| LP-OBJ-01 | API đọc hồ sơ phải kiểm tra tenant và phạm vi đối tượng của người gọi trên server | Đổi ID sang hồ sơ người khác hoặc tenant khác không trả nội dung |
-| LP-FIELD-01 | Quyền sửa nháp chỉ cho phép tập trường nội dung đã định nghĩa; các trường bảo vệ không được ghi qua payload | Thử gửi `owner_id`, `tenant_id`, `approved_by` và trạng thái duyệt |
-| LP-EXP-02 | Quyền đọc không tự bao gồm quyền xuất hàng loạt; xuất cần hành động cấp riêng và phạm vi dữ liệu riêng | Người chỉ có quyền đọc không gọi được API tạo báo cáo |
-| LP-GRANT-01 | Người quản trị chỉ được cấp các vai trò trong danh mục được ủy quyền, cho đúng tenant và đối tượng hợp lệ | Không thể cấp vai trò nền tảng hoặc quyền cấp tiếp ngoài phạm vi |
-| LP-REV-01 | Sau khi thu hồi commit tại T0, các yêu cầu mới bắt đầu tại hoặc sau T0 cộng 60 giây phải bị từ chối tại mọi điểm thực thi thuộc phạm vi | Đo qua các vùng, API và cache có quyền cũ |
-| LP-FAIL-01 | Thiếu dữ liệu bắt buộc hoặc không xác định được quyền thì không thực hiện thao tác được bảo vệ | Giả lập lỗi kho quyền, thuộc tính thiếu và timeout |
+| LP-OBJ-01 | Record read API must check caller's tenant and object scope on the server | Swapping ID to another user's or another tenant's record returns no content |
+| LP-FIELD-01 | Draft edit permission allows only defined content fields; protected fields cannot be written via payload | Try submitting `owner_id`, `tenant_id`, `approved_by`, and approval status |
+| LP-EXP-02 | Read permission does not imply bulk export permission; export requires a dedicated action grant and separate data scope | Users with only read permission cannot call the report generation API |
+| LP-GRANT-01 | Admins may only grant roles from the delegated catalog, for the right tenant and valid targets | Cannot grant platform roles or out-of-scope delegation rights |
+| LP-REV-01 | After revocation commits at T0, new requests starting at or after T0 + 60 seconds must be rejected at all in-scope enforcement points | Measure across regions, APIs, and caches holding old permissions |
+| LP-FAIL-01 | Missing mandatory data or inability to determine permission must not execute the protected operation | Simulate permission store failure, missing attributes, and timeouts |
 
-Giới hạn 60 giây là quyết định minh họa, không phải ngưỡng chung cho mọi hệ thống. Phải tính cả độ trễ đồng bộ, cache, token và đường gọi dịch vụ. Chỉ đặt TTL cho một cache chưa chứng minh toàn bộ hệ thống đạt hợp đồng.
+The 60-second limit is an illustrative decision, not a universal threshold. Account for synchronization latency, caches, tokens, and service call paths. Setting a TTL on a single cache does not prove the entire system meets the contract.
 
-## 7. Thực thi trên API, dữ liệu và tác vụ nền
+## 7. Enforcing across APIs, data, and background tasks
 
-### 7.1. Kiểm tra tại nơi kiểm soát tài nguyên
+### 7.1. Checking where resources are controlled
 
-Gateway có thể chặn một số hành động thô, nhưng dịch vụ giữ dữ liệu thường có đủ ngữ cảnh để kiểm tra đối tượng, quan hệ và trạng thái. Kiểm tra tại giao diện hoặc gateway không thay thế kiểm tra đó.
+A gateway can block coarse actions, while the service holding the data usually has full context to check objects, relationships, and state. UI or gateway checks do not replace those checks.
 
 ```mermaid
 flowchart LR
-    U[Người dùng hoặc dịch vụ] --> A[API nhận yêu cầu]
-    A --> C[Lấy danh tính và ngữ cảnh tin cậy]
-    C --> P[Đánh giá quyền và ràng buộc]
-    P -->|Từ chối hoặc không xác định| D[Không đọc hoặc ghi dữ liệu được bảo vệ]
-    P -->|Cho phép kèm nghĩa vụ| E[Thực thi phạm vi và bộ lọc]
-    E --> R[Kho dữ liệu hoặc tác vụ]
-    E --> L[Ghi sự kiện cần thiết]
+    U[User or service] --> A[Request-receiving API]
+    A --> C[Obtain trusted identity and context]
+    C --> P[Evaluate permissions and constraints]
+    P -->|Deny or indeterminate| D[Do not read or write protected data]
+    P -->|Allow with obligations| E[Enforce scope and filters]
+    E --> R[Data store or task]
+    E --> L[Log required events]
 ```
 
-`tenant_id`, `user_id`, role và cờ quản trị do client gửi không tự là dữ liệu tin cậy. Tenant yêu cầu cần được kiểm tra với membership và tài nguyên thật. Nếu lấy owner hoặc trạng thái từ cơ sở dữ liệu, phải dùng dữ liệu có thẩm quyền chứ không tin bản sao trong request.
+Client-sent `tenant_id`, `user_id`, roles, and admin flags are not automatically trusted data. Requested tenants must be verified against actual membership and resources. When obtaining owner or state from the database, use authoritative data rather than trusting copies in the request.
 
-### 7.2. Danh sách, tìm kiếm và trường dữ liệu
+### 7.2. Lists, search, and data fields
 
-Quyền trên đối tượng cũng phải áp dụng cho danh sách, tìm kiếm, thống kê, autocomplete và nội dung xuất. Không lấy mọi bản ghi rồi chỉ ẩn vài dòng trên giao diện.
+Object permissions must also apply to lists, searches, statistics, autocomplete, and export content. Never fetch all records and merely hide a few lines in the UI.
 
-Yêu cầu truy vấn cần giới hạn dữ liệu theo phạm vi được phép trước khi trả về và tính các kết quả liên quan. Tổng số bản ghi, facet tìm kiếm hoặc thông báo lỗi cũng có thể làm lộ sự tồn tại của dữ liệu ngoài phạm vi. Phải định nghĩa thông tin nào được phép tiết lộ.
+Query requirements must restrict data to the permitted scope before returning results and computing related outputs. Record totals, search facets, or error messages can also expose the existence of out-of-scope data. Define which information is permitted to be disclosed.
 
-Đối với ghi dữ liệu, việc đã có quyền sửa đối tượng không có nghĩa được sửa mọi trường. Cần danh sách trường đầu vào cho phép và kiểm tra chuyển trạng thái riêng. Đối với đọc, cần xác định trường trả về, mức che dữ liệu và điều kiện có thể xem đầy đủ.
+For writes, object edit permission does not mean editing every field. Require an allowed input field list and dedicated state-transition checks. For reads, define returned fields, masking levels, and conditions for full viewing.
 
-### 7.3. Thao tác hàng loạt
+### 7.3. Bulk operations
 
-Một endpoint nhận nhiều ID phải kiểm tra mọi đối tượng. Trong ví dụ, API duyệt hàng loạt dùng ngữ nghĩa tất cả hoặc không có gì: nếu bất kỳ hồ sơ nào không đủ quyền hoặc không đủ điều kiện, toàn bộ lệnh không được ghi thay đổi.
+An endpoint receiving multiple IDs must check every object. In the example, the bulk approval API uses all-or-nothing semantics: if any record lacks permission or eligibility, the entire command must record no changes.
 
-Kiểm tra và cập nhật phải giữ được tính nhất quán khi trạng thái thay đổi đồng thời. Không kiểm tra quyền của ID đầu tiên rồi áp dụng cho cả danh sách. Nếu sản phẩm chọn kết quả từng phần, hợp đồng API phải nêu rõ từng kết quả và không tiết lộ chi tiết của đối tượng người gọi không được biết.
+Checks and updates must maintain consistency under concurrent state changes. Never check permissions on only the first ID and apply them to the whole list. If a product chooses partial results, the API contract must specify per-item outcomes and reveal no details about objects the caller is not permitted to know.
 
-### 7.4. Tác vụ nền và xuất báo cáo
+### 7.4. Background tasks and report exports
 
-Quyền được kiểm tra lúc tạo tác vụ chưa đủ nếu worker chạy sau đó nhiều phút. Cần kiểm tra lại khi thực thi, giới hạn dữ liệu của tác vụ và kiểm tra quyền hiện tại khi người dùng tải kết quả.
+Permissions checked at task creation are insufficient if the worker runs many minutes later. Re-check at execution time, restrict task data, and check current permissions when the user downloads results.
 
-Trong hồ sơ mẫu, phạm vi tác vụ là giao của phạm vi đã yêu cầu hợp lệ lúc tạo và phạm vi hiện còn được phép khi chạy. Người dùng được cấp thêm quyền sau đó không làm một tác vụ cũ tự mở rộng sang dữ liệu mới. Nếu quyền bị thu hồi thì tác vụ không được tiếp tục đọc hoặc xuất theo quyền đã mất.
+In the sample profile, task scope is the intersection of the valid scope requested at creation and the scope currently still permitted at runtime. A user granted additional permissions afterward does not cause an old task to expand automatically to new data. If permissions are revoked, the task must not continue reading or exporting using lost permissions.
 
-Tệp kết quả phải nằm trong kho riêng tư. Endpoint tải cần kiểm tra tenant, chủ thể, quyền hiện tại và trạng thái tác vụ. Nếu dùng liên kết tải dạng bearer, thời hạn và cơ chế thu hồi của liên kết phải phù hợp với hợp đồng thu hồi; không để một URL sống nhiều giờ vượt qua giới hạn 60 giây đã cam kết cho dữ liệu đó.
+Output files must live in private storage. The download endpoint must verify tenant, subject, current permissions, and task state. If bearer download links are used, link expiration and revocation must align with the revocation contract; do not let a multi-hour link bypass a 60-second limit committed for that data.
 
-Việc thu hồi không thể lấy lại dữ liệu người dùng đã tải hợp lệ trước đó. Phạm vi cam kết cần phân biệt yêu cầu mới, công việc đang chạy và dữ liệu đã được chuyển ra khỏi hệ thống.
+Revocation cannot retrieve data a user already validly downloaded earlier. Commitment scope must distinguish new requests, running jobs, and data already transferred out of the system.
 
-## 8. Danh tính dịch vụ và quyền ủy nhiệm
+## 8. Service identities and delegated permissions
 
-### 8.1. Mỗi workload có phạm vi riêng
+### 8.1. Each workload has its own scope
 
-Worker xuất báo cáo cần đọc dữ liệu trong phạm vi tác vụ và ghi tệp kết quả; nó không cần phê duyệt hồ sơ, cấp vai trò hoặc quản lý cấu hình danh tính. Dịch vụ gửi thông báo không cần quyền đọc toàn bộ cơ sở dữ liệu nghiệp vụ.
+A report export worker needs to read data within task scope and write output files; it does not need to approve records, grant roles, or manage identity configurations. A notification service does not need permission to read the entire business database.
 
-> **LP-SVC-01:** Mỗi workload production phải có danh tính và tập quyền được quản lý riêng theo nhiệm vụ. Credential của worker báo cáo không được gọi API duyệt, API cấp quyền hoặc đọc kho secret không liên quan. Quyền đọc dữ liệu nghiệp vụ phải chịu giới hạn tenant và phạm vi tác vụ.
+> **LP-SVC-01:** Every production workload must have its own identity and permission set managed strictly by duty. Report worker credentials must not be able to call approval APIs, grant APIs, or read unrelated secret stores. Business data read permissions must be subject to tenant and task-scope limits.
 
-Việc có một danh tính riêng giúp quy trách nhiệm, nhưng chưa đủ nếu mọi danh tính đều nhận cùng quyền rộng. Cần kiểm tra quyền thực tế, bao gồm quyền tới cơ sở dữ liệu, kho tệp, hàng đợi và hệ thống quản lý bí mật.
+Having a separate identity aids accountability, yet is insufficient if every identity receives the same broad permissions. Verify actual permissions, including access to databases, file stores, queues, and secret managers.
 
-### 8.2. Tránh dịch vụ có quyền rộng làm thay thao tác trái phép
+### 8.2. Preventing over-privileged services from performing unauthorized acts on behalf of others
 
-Một dịch vụ có thể có quyền kỹ thuật đọc nhiều tenant để phục vụ nhiều yêu cầu. Nếu nó thực hiện bất kỳ `resource_id` nào người gọi gửi mà không xét quyền của người khởi tạo, kẻ tấn công có thể mượn quyền dịch vụ để vượt kiểm soát. Đây là dạng nhầm lẫn trách nhiệm thường gọi là confused deputy.
+A service may have technical permissions to read across many tenants to serve requests. If it processes any `resource_id` sent by a caller without checking the initiator's permissions, an attacker can borrow the service's permissions to bypass controls. This confusion of authority is commonly called a confused deputy.
 
-Đối với thao tác thay người dùng, đặc tả cần ràng buộc cả danh tính workload lẫn phạm vi ủy quyền của người khởi tạo. Quyền của dịch vụ và người dùng không được cộng lại thành một tập quyền rộng hơn.
+For on-behalf-of-user operations, specifications must constrain both workload identity and initiator delegation scope. Service permissions and user permissions must not add together into a broader set.
 
 ```text
-Cho phép tác vụ thay người dùng khi:
-  workload được phép thực hiện loại tác vụ
-  AND bằng chứng ủy quyền hợp lệ cho đúng workload và mục đích
-  AND người khởi tạo còn quyền trên tài nguyên trong phạm vi tác vụ
-  AND các ràng buộc nghiệp vụ và thời hạn vẫn đúng
+Permit on-behalf-of task when:
+  workload is permitted to perform the task type
+  AND valid delegation evidence exists for the exact workload and purpose
+  AND initiator still holds permission on the resource within task scope
+  AND business constraints and expiration remain valid
 ```
 
-Ngữ cảnh ủy quyền cần có nguồn tin cậy, gắn với đối tượng nhận, mục đích, phạm vi và thời hạn. Không tin một header `X-User-Id` từ Internet hoặc một trường `is_admin` trong message. Nếu hệ thống có tác vụ độc lập với người dùng, phải khai báo đó là một quyền dịch vụ riêng có chủ sở hữu và mục đích, thay vì giả làm một người có quyền cao.
+Delegation context requires a trusted source bound to recipient, purpose, scope, and expiration. Never trust an `X-User-Id` header from the Internet or an `is_admin` field in a message. If the system has user-independent tasks, declare them as distinct service permissions with owners and purposes rather than impersonating a high-privilege user.
 
-## 9. Quyền quản trị, cấp tiếp và truy cập tạm thời
+## 9. Administrative permissions, re-delegation, and temporary access
 
-### 9.1. Có quyền sử dụng không đồng nghĩa có quyền cấp
+### 9.1. Holding a permission to use does not imply authority to grant
 
-Người có quyền đọc báo cáo không mặc nhiên được trao quyền đọc đó cho người khác. Ngược lại, người quản lý vai trò có thể được phép cấp một số vai trò mà bản thân không dùng cho công việc nghiệp vụ. Quyền cấp phải có hợp đồng riêng.
+Someone permitted to read reports is not automatically allowed to grant that read permission to others. Conversely, a role manager may be allowed to grant certain roles they do not themselves use for business duties. Grant authority requires its own contract.
 
-> **LP-DELEGATE-01:** API cấp quyền phải kiểm tra người cấp, đối tượng nhận, tenant, danh mục vai trò được phép cấp, phạm vi tối đa và hạn sử dụng. API không được cho phép người quản trị tenant tạo quyền nền tảng, thay chính sách giới hạn quyền của chính mình hoặc cấp tiếp quyền vượt phạm vi được ủy quyền.
+> **LP-DELEGATE-01:** Permission-granting APIs must verify grantor, recipient, tenant, grantable role catalog, maximum scope, and expiration. The API must not allow tenant admins to create platform permissions, alter policies constraining their own permissions, or re-delegate beyond authorized scope.
 
-Đặc tả cũng cần bảo vệ các đường gián tiếp: sửa group, chỉnh policy, tạo API key, cấu hình tài khoản dịch vụ hoặc đổi chủ sở hữu tài nguyên. Một người bị cấm cấp role nhưng được sửa trực tiếp bảng membership vẫn có thể đạt cùng kết quả.
+Specifications must also protect indirect paths: editing groups, modifying policies, creating API keys, configuring service accounts, or changing resource owners. Someone forbidden from granting roles directly who can still edit the membership table can achieve the same result.
 
-### 9.2. Cấp quyền khi cần và hết hạn tự động
+### 9.2. Just-in-time access and automatic expiration
 
-Với thao tác quản trị hiếm gặp, có thể dùng quyền nâng cao theo yêu cầu, thường gọi là just-in-time access. Hồ sơ mẫu lựa chọn:
+For rare administrative operations, on-demand elevated permissions—often called just-in-time access—can be used. Sample profile choices:
 
-| Điều kiện | Quyết định minh họa |
+| Condition | Illustrative decision |
 |---|---|
-| Phạm vi | Một tenant, một nhóm tài nguyên hoặc một tác vụ đã mô tả |
-| Thời hạn | Tối đa 30 phút, tính bằng thời gian server |
-| Bằng chứng | Xác thực lại phù hợp, lý do và mã yêu cầu công việc |
-| Phê duyệt | Người có thẩm quyền khác người yêu cầu khi chính sách yêu cầu hai người |
-| Kết thúc | Hết hạn hoặc bị thu hồi thì quyền không còn dùng được, dù tab trình duyệt vẫn mở |
-| Kiểm toán | Ghi yêu cầu, phê duyệt, sử dụng và kết thúc quyền |
+| Scope | One tenant, one resource group, or one described task |
+| Duration | Maximum 30 minutes, measured by server time |
+| Evidence | Appropriate re-authentication, justification, and work ticket ID |
+| Approval | An authorized person different from requester when policy requires two-person control |
+| Termination | On expiration or revocation, permission becomes unusable even if browser tab remains open |
+| Auditing | Log request, approval, usage, and termination |
 
-Ba mươi phút là giá trị minh họa cần được chọn theo nhiệm vụ. Không nên cấp quyền toàn production trong nhiều ngày chỉ vì công việc thực tế kéo dài vài phút.
+Thirty minutes is an illustrative value to choose per task. Do not grant full production permissions for days just because actual work takes a few minutes.
 
-Hạn sử dụng phải được kiểm tra tại điểm ra quyết định. Một tác vụ dọn dữ liệu chạy mỗi đêm không đủ để cưỡng chế thời hạn 30 phút nếu mọi API vẫn chấp nhận bản ghi quyền đã quá hạn.
+Expiration must be checked at the decision point. A nightly cleanup job is insufficient to enforce a 30-minute limit if every API still accepts expired permission records.
 
-### 9.3. Quyền khẩn cấp và ngoại lệ
+### 9.3. Emergency access and exceptions
 
-Truy cập khẩn cấp cần được thiết kế trước: ai được dùng, có những quyền gì, thời hạn, cách cảnh báo và cách rà soát. Trong ví dụ, quyền khẩn cấp có hạn tối đa 15 phút, cảnh báo mỗi lần kích hoạt và được rà soát trong 24 giờ. Đây là lựa chọn sản phẩm, không phải ngưỡng áp dụng cho mọi tổ chức.
+Emergency access must be designed upfront: who may use it, which permissions it carries, duration, alerting, and review process. In the example, emergency permissions have a 15-minute max duration, alert on every activation, and are reviewed within 24 hours. This is a product choice, not a threshold for every organization.
 
-Ngoại lệ phải có chủ sở hữu, lý do, tài nguyên, hành động, rủi ro chấp nhận, biện pháp bù, người phê duyệt và ngày hết hạn. Không dùng một cờ `super_admin=true` vô thời hạn để xử lý mọi ngoại lệ. Một đường khẩn cấp về vận hành cũng không tự bỏ ràng buộc nghiệp vụ như cấm tự duyệt hồ sơ trong luồng thông thường.
+Exceptions must have an owner, reason, resource, action, accepted risk, compensating controls, approver, and expiration date. Never use a permanent `super_admin=true` flag to handle all exceptions. An operational emergency path also does not automatically bypass business constraints like forbidding self-approval in normal flows.
 
-## 10. Vòng đời quyền và thu hồi trong hệ thống phân tán
+## 10. Permission lifecycle and revocation in distributed systems
 
-### 10.1. Cấp, thay đổi và rà soát
+### 10.1. Granting, modifying, and reviewing
 
-Quyền cần có nguồn cấp và chủ sở hữu nghiệp vụ. Các sự kiện như chuyển nhóm, đổi nhiệm vụ, kết thúc dự án, nghỉ việc hoặc đình chỉ phải dẫn tới đánh giá lại quyền tương ứng.
+Permissions need provisioning sources and business owners. Events like team transfers, duty changes, project completion, offboarding, or suspension must trigger re-evaluation of corresponding permissions.
 
-Không chỉ thêm quyền mới khi người dùng chuyển vị trí. Phải xác định quyền nào của vị trí cũ cần kết thúc. Quyền không sử dụng có thể là tín hiệu cần rà soát, nhưng không tự chứng minh quyền đó không cần thiết; một số tác vụ hợp lệ có tần suất thấp.
+Do not merely add new permissions when a user changes roles. Identify which permissions from the old role must end. Unused permissions can signal a review need, though they do not automatically prove a permission is unnecessary; some valid tasks are infrequent.
 
-Hồ sơ quản lý có thể yêu cầu rà soát quyền nhạy cảm mỗi 90 ngày và kết thúc mọi cấp quyền có hạn khi tới thời điểm hết hiệu lực. Mỗi lần rà soát cần có quyết định của chủ sở hữu, bằng chứng và xử lý các mục không còn lý do nghiệp vụ.
+Governance profiles may require reviewing sensitive permissions every 90 days and terminating all time-bound grants at expiration. Each review requires an owner decision, evidence, and remediation of items lacking business justification.
 
-### 10.2. Cache, token và thời gian hội tụ
+### 10.2. Caches, tokens, and convergence time
 
-Một token có role cũ hoặc cache quyết định chưa hết hạn có thể giữ quyền sau khi bản ghi quyền đã bị thu hồi. Hệ thống phải chọn cơ chế phù hợp: đọc trạng thái hiện tại, so phiên bản quyền, vô hiệu hóa cache hoặc dùng bằng chứng có thời gian sống đủ ngắn cùng kiểm soát bổ sung.
+Tokens holding old roles or unexpired decision caches can retain permissions after the permission record was revoked. The system must select an appropriate mechanism: reading current state, comparing permission versions, invalidating caches, or using sufficiently short-lived credentials paired with extra controls.
 
-Khóa cache cần bao phủ các yếu tố ảnh hưởng tới quyết định như chủ thể, tenant, hành động, phạm vi tài nguyên và phiên bản chính sách hoặc quyền. Nếu quyết định phụ thuộc trạng thái hồ sơ, dữ liệu đó cũng phải được xử lý đúng; không dùng lại một kết quả cho phép sau khi hồ sơ đổi trạng thái.
+Cache keys must cover factors affecting decisions such as subject, tenant, action, resource scope, and policy or permission version. If decisions depend on record state, handle that data properly; never reuse an allow decision after the record changes state.
 
-Không chỉ cache kết quả cho phép: cache từ chối cũng có thể làm chậm quyền mới và ảnh hưởng nghiệp vụ. Cần mô tả cả hai, với yêu cầu an toàn và trải nghiệm tương ứng.
+Do not cache only allow results: caching denials can also delay new permissions and impact business operations. Describe both with corresponding safety and usability requirements.
 
-> **LP-CACHE-01:** Các cache hoặc token chứa quyền không được làm vượt thời gian thu hồi của LP-REV-01. Thiếu khả năng xác nhận trạng thái trong điều kiện đã quy định phải dẫn tới từ chối hoặc yêu cầu thử lại, không kéo dài vô hạn một quyền cũ.
+> **LP-CACHE-01:** Caches or tokens carrying permissions must not cause revocation times to exceed LP-REV-01. Inability to confirm state under specified conditions must lead to denial or retry request, never extending old permissions indefinitely.
 
-### 10.3. Quyền thay đổi giữa lúc kiểm tra và lúc ghi
+### 10.3. Permissions changing between check and write
 
-Một thao tác có thể qua kiểm tra khi người dùng còn quyền nhưng ghi dữ liệu sau khi vai trò hoặc trạng thái hồ sơ đã đổi. Cần nêu rõ ngữ nghĩa cho thao tác đang chạy, không chỉ yêu cầu mới.
+An operation can pass checks while the user still has permission yet write data after roles or record state changed. Clarify semantics for in-flight operations, not just new requests.
 
-Trong hồ sơ mẫu, duyệt hồ sơ và cấp quyền là thao tác nhạy cảm. Việc kiểm tra trạng thái, điều kiện nghiệp vụ và phiên bản quyền phải nhất quán với lần ghi. Cách thực hiện có thể là giao dịch với bản ghi kiểm soát cùng nguồn dữ liệu hoặc cơ chế phối hợp tương đương có điểm quyết định rõ ràng.
+In the sample profile, approving records and granting permissions are sensitive operations. Checking state, business conditions, and permission version must be consistent with the write. Implementation can use transactions with control records in the same data source or an equivalent coordination mechanism with a clear decision point.
 
-Chỉ gọi một API kiểm tra quyền rồi gọi một API cập nhật độc lập không tự tạo tính nguyên tử. Kiến trúc phân tán phải giải thích cách phát hiện thay đổi chen ngang hoặc phạm vi bảo đảm có thể đạt. Không hứa “thu hồi có hiệu lực tức thời với mọi thao tác đang chạy” nếu không có cơ chế tương ứng.
+Merely calling a permission-check API followed by an independent update API does not create atomicity. Distributed architectures must explain how intervening changes are detected or what guarantee bounds are achievable. Never promise “revocation takes immediate effect for all in-flight operations” without a matching mechanism.
 
-### 10.4. Phục hồi dữ liệu
+### 10.4. Data restoration
 
-Khôi phục bản sao cũ có thể làm role đã bị thu hồi hoặc tài khoản đã đình chỉ hoạt động trở lại. Quy trình phục hồi phải đối soát lịch sử thu hồi, trạng thái tài khoản và phiên bản chính sách trước khi mở truy cập. Các quyền tạm thời không được bắt đầu lại thời hạn chỉ vì dữ liệu được phục hồi.
+Restoring old backups can reactivate revoked roles or suspended accounts. Restoration procedures must reconcile revocation history, account status, and policy version before opening access. Temporary permissions must not restart their clocks just because data was restored.
 
-## 11. Least privilege ở cơ sở dữ liệu và hạ tầng
+## 11. Least privilege in databases and infrastructure
 
-Quyền trong ứng dụng và quyền của workload cần bổ sung cho nhau. Một API kiểm tra rất chặt vẫn có phạm vi ảnh hưởng lớn nếu tiến trình bị chiếm có quyền quản trị toàn bộ cơ sở dữ liệu và đọc mọi secret.
+Application permissions and workload permissions must complement each other. Even a strict API check leaves a large blast radius if a compromised process has admin rights over the whole database and can read all secrets.
 
-| Thành phần | Yêu cầu thu hẹp minh họa |
+| Component | Illustrative narrowing requirement |
 |---|---|
-| Kết nối cơ sở dữ liệu của ứng dụng | Chỉ có thao tác cần thiết trên schema, bảng hoặc view cần dùng; không mặc định là chủ sở hữu hoặc quản trị cơ sở dữ liệu |
-| Tác vụ migration | Danh tính riêng, dùng trong cửa sổ triển khai, không để ứng dụng chạy thường xuyên với quyền thay schema |
-| Kho tệp | Giới hạn bucket hoặc vùng lưu theo nhiệm vụ, không cho ghi/xóa mọi dữ liệu vì chỉ cần tạo báo cáo |
-| Hệ thống quản lý secret | Chỉ đọc đúng secret của workload và môi trường; không cho phép liệt kê và đọc toàn bộ kho |
-| Pipeline triển khai | Tách môi trường và giới hạn quyền tạo hoặc thay danh tính dịch vụ |
-| Tiến trình và container | Quyền hệ điều hành, mount, khả năng mạng và đặc quyền phù hợp với công việc |
+| Application database connection | Only necessary operations on needed schemas, tables, or views; never default to database owner or admin |
+| Migration jobs | Separate identity used in deployment windows; do not run the regular application with schema-altering privileges |
+| File storage | Restrict buckets or prefixes by duty; do not grant read/write/delete on all data merely to generate reports |
+| Secret management system | Read only secrets for that exact workload and environment; disallow listing and reading the entire store |
+| Deployment pipeline | Separate environments and restrict authority to create or alter service identities |
+| Processes and containers | OS permissions, mounts, network capabilities, and privileges tailored to the job |
 
-Tách tenant trong mã ứng dụng không tự thay thế các lớp bảo vệ dữ liệu có sẵn ở hạ tầng. Nếu dùng kiểm soát theo hàng hoặc theo schema, cần kiểm tra vai trò thực thi có thể bỏ qua lớp đó hay không và cách truyền ngữ cảnh tenant đáng tin cậy.
+Tenant isolation in application code does not replace infrastructure data protection layers. When using row-level or schema-level controls, check whether the executing role can bypass them and how trusted tenant context is passed.
 
-Hạn chế quyền hạ tầng không làm mất yêu cầu phân quyền nghiệp vụ. Một dịch vụ có thể được phép đọc bảng nhưng từng request vẫn phải bị giới hạn theo người dùng và tài nguyên.
+Restricting infrastructure permissions does not eliminate business authorization requirements. A service may be permitted to read a table while every request must still be restricted per user and resource.
 
-## 12. Logging và chỉ số để chứng minh quyền được kiểm soát
+## 12. Logging and metrics to prove permissions are controlled
 
-### 12.1. Ghi sự kiện có ích, không sao chép dữ liệu nhạy cảm
+### 12.1. Log useful events without copying sensitive data
 
-Sự kiện quyết định và thay đổi quyền nên có mã tương quan, chủ thể, tenant, hành động, mã tài nguyên theo chính sách dữ liệu, kết quả, lý do đã phân loại, phiên bản chính sách và nguồn quyền liên quan. Không ghi token, secret hoặc toàn bộ nội dung hồ sơ chỉ để chứng minh đã kiểm tra quyền.
+Decision and permission-change events should include correlation ID, subject, tenant, action, resource ID per data policy, outcome, categorized reason, policy version, and relevant permission sources. Do not log tokens, secrets, or entire record contents merely to prove permissions were checked.
 
-Các thao tác cấp quyền, nâng quyền tạm thời và phê duyệt nhạy cảm cần có dấu vết bền vững gắn với kết quả thực tế. Có thể ghi sự kiện cùng giao dịch hoặc dùng cơ chế tương đương có khả năng khôi phục. Nếu yêu cầu kiểm toán bắt buộc chưa được đáp ứng, hệ thống không được âm thầm thực hiện thao tác rồi bỏ qua dấu vết.
+Granting permissions, temporary elevation, and sensitive approvals need durable trails tied to actual outcomes. Events can be written in the same transaction or via an equivalent recoverable mechanism. If mandatory audit requirements are not met, the system must not silently execute the action and drop the trail.
 
-Lỗi từ chối công khai cần theo chính sách tiết lộ tài nguyên. Ví dụ có thể dùng cùng kiểu phản hồi cho tài nguyên không tồn tại và tài nguyên người gọi không được biết, trong khi nhật ký nội bộ phân biệt để điều tra. Không để thông báo lỗi tiết lộ tên tenant hoặc chủ sở hữu của hồ sơ trái phép.
+Public denial errors must follow resource disclosure policy. For instance, use the same response style for nonexistent resources and resources the caller may not know about, while internal logs distinguish them for investigation. Never let error messages disclose tenant names or owners of unauthorized records.
 
-### 12.2. Chỉ số cần gắn với một hợp đồng
+### 12.2. Metrics must tie to a contract
 
-| Chỉ số hoặc mục tiêu mẫu | Cách hiểu và đo |
+| Sample metric or target | Interpretation and measurement |
 |---|---|
-| 100% API được bảo vệ có khai báo hành động và điểm thực thi | Đối chiếu danh mục endpoint, tác vụ, đường tải và kiểm thử; một annotation không tự chứng minh thực thi đúng |
-| Không có quyền wildcard production ngoài ngoại lệ còn hạn được phê duyệt | Kiểm kê quyền thực tế, kể cả nhóm lồng, danh tính dịch vụ và quyền cấp tiếp |
-| 100% quyền tạm thời có thời điểm hết hạn được cưỡng chế | Kiểm thử yêu cầu tại và sau thời điểm hết hạn trên mọi vùng |
-| Thu hồi trong tối đa 60 giây theo LP-REV-01 | Đo từ commit đến việc từ chối yêu cầu mới tại từng điểm thực thi |
-| 100% quyền nhạy cảm đến hạn được rà soát theo chu kỳ đã chọn | Kiểm tra bằng chứng quyết định và hành động xử lý, không chỉ email nhắc lịch |
+| 100% of protected APIs have declared actions and enforcement points | Reconcile endpoint, task, download path catalogs and tests; an annotation alone does not prove proper enforcement |
+| Zero production wildcard permissions outside valid approved exceptions | Inventory effective permissions, including nested groups, service identities, and re-delegation |
+| 100% of temporary permissions have enforced expiration times | Test requests at and after expiration across all regions |
+| Revocation within at most 60 seconds per LP-REV-01 | Measure from commit to rejection of new requests at each enforcement point |
+| 100% of due sensitive permissions reviewed per chosen cycle | Verify decision evidence and remediation actions, not just reminder emails |
 
-Các tỷ lệ cần có mẫu số rõ ràng. Báo cáo “100% kiểm tra quyền” không có danh mục đầy đủ sẽ bỏ sót API cũ, job nền hoặc URL tải trực tiếp.
+Percentages require clear denominators. A report claiming “100% permission coverage” without a complete catalog will miss legacy APIs, background jobs, or direct download URLs.
 
-## 13. Ma trận truy vết và tiêu chí nghiệm thu
+## 13. Traceability matrix and acceptance criteria
 
-| Rủi ro | Yêu cầu hoặc nhóm kiểm soát | Điểm thực thi | Bằng chứng nghiệm thu |
+| Risk | Requirements or control group | Enforcement point | Acceptance evidence |
 |---|---|---|---|
-| R-01: vượt phạm vi đối tượng | LP-EXP-01, LP-OBJ-01, LP-FIELD-01 | API và truy vấn dữ liệu | Thay chủ thể, ID, tenant và trường ghi vẫn không vượt quyền |
-| R-02: đọc hoặc xuất quá rộng | LP-EXP-02 và phạm vi trường dữ liệu | API đọc, tìm kiếm và báo cáo | Quyền đọc không tạo được job xuất; kết quả chỉ có hàng và trường được phép |
-| R-03: tự duyệt | LP-SOD-01 | Dịch vụ duyệt và mọi đường gọi | Người có nhiều vai trò vẫn không duyệt hồ sơ của mình |
-| R-04: mượn quyền dịch vụ | LP-SVC-01 và ràng buộc ủy quyền | Worker, API nội bộ và kho dữ liệu | Workload không gọi được chức năng khác; message giả chủ thể bị từ chối |
-| R-05: quyền tồn dư | Vòng đời, thời hạn và rà soát | Kho quyền và quy trình nhân sự/dự án | Chuyển nhiệm vụ hoặc hết hạn dẫn tới kết thúc quyền tương ứng |
-| R-06: tự nâng quyền | LP-GRANT-01, LP-DELEGATE-01 | API vai trò, group và chính sách | Quản trị viên tenant không cấp được quyền nền tảng hoặc tự mở phạm vi cấp |
-| R-07: quyền cũ trong cache | LP-REV-01, LP-CACHE-01 | Mọi verifier và cache | Đo thu hồi khi cache và token vẫn chứa quyền cũ |
-| R-08: tác vụ và tệp tồn dư | Kiểm tra lúc chạy và tải kết quả | Hàng đợi, worker và endpoint tải | Thu hồi sau khi xếp hàng hoặc tạo tệp vẫn chặn truy cập mới theo hợp đồng |
-| R-09: cho phép khi lỗi | LP-FAIL-01 | Dịch vụ chính sách và nơi thực thi | Timeout, thuộc tính thiếu và nghĩa vụ không thực hiện được không mở quyền |
-| R-10: quyền sống lại khi phục hồi | Đối soát trạng thái thu hồi | Quy trình khôi phục | Quyền cũ không hoạt động sau phục hồi bản sao trước thời điểm thu hồi |
+| R-01: out-of-scope object access | LP-EXP-01, LP-OBJ-01, LP-FIELD-01 | APIs and data queries | Swapping subject, ID, tenant, and write fields still cannot bypass permissions |
+| R-02: overly broad reads or exports | LP-EXP-02 and field scope | Read, search, and report APIs | Read permission cannot create export jobs; results contain only permitted rows and fields |
+| R-03: self-approval | LP-SOD-01 | Approval service and all call paths | Multi-role users still cannot approve own records |
+| R-04: confused deputy / service permission abuse | LP-SVC-01 and delegation constraints | Workers, internal APIs, and data stores | Workloads cannot call other functions; messages spoofing subjects are rejected |
+| R-05: lingering permissions | Lifecycle, expiration, and reviews | Permission store and HR/project workflows | Role transfer or expiration leads to ending corresponding permissions |
+| R-06: privilege self-escalation | LP-GRANT-01, LP-DELEGATE-01 | Role, group, and policy APIs | Tenant admins cannot grant platform permissions or widen their own grant scope |
+| R-07: stale cached permissions | LP-REV-01, LP-CACHE-01 | All verifiers and caches | Measure revocation while caches and tokens still hold old permissions |
+| R-08: lingering tasks and files | Execution-time and download-time checks | Queues, workers, and download endpoints | Revocation after queuing or file generation still blocks new access per contract |
+| R-09: allow on error | LP-FAIL-01 | Policy service and enforcement points | Timeouts, missing attributes, and failed obligations never open permissions |
+| R-10: permissions resurrecting on restore | Revocation state reconciliation | Restoration workflow | Old permissions do not work after restoring backups prior to revocation |
 
-### Kịch bản kiểm thử hành vi
+### Behavioral test scenarios
 
 ```gherkin
-Scenario: Chỉ sửa nháp của chính mình
-  Given người dùng A và B là thành viên cùng tenant
-  And mỗi người có một hồ sơ DRAFT
-  When A sửa nội dung được phép trên hồ sơ của B
-  Then yêu cầu bị từ chối
-  And dữ liệu hồ sơ của B không thay đổi
+Scenario: Edit only own draft
+  Given users A and B are members of the same tenant
+  And each has a DRAFT record
+  When A edits permitted content on B's record
+  Then the request is denied
+  And B's record data remains unchanged
 
-Scenario: Không đổi chủ sở hữu qua payload
-  Given A có quyền sửa hồ sơ nháp của mình
-  When A gửi payload có owner_id của B hoặc tenant_id khác
-  Then các thay đổi trường bảo vệ bị từ chối
-  And quyền sở hữu và tenant hiện tại không thay đổi
+Scenario: Cannot change owner via payload
+  Given A has permission to edit their own draft record
+  When A sends a payload containing B's owner_id or another tenant_id
+  Then protected field changes are rejected
+  And current ownership and tenant remain unchanged
 
-Scenario: Cộng vai trò không cho phép tự duyệt
-  Given A vừa là người tạo vừa có vai trò người duyệt
-  And hồ sơ của A đang chờ duyệt
-  When A yêu cầu phê duyệt hồ sơ đó
-  Then yêu cầu bị từ chối do ràng buộc tự duyệt
+Scenario: Adding roles does not allow self-approval
+  Given A is both the creator and holds the approver role
+  And A's record is pending approval
+  When A requests to approve that record
+  Then the request is denied due to the self-approval constraint
 
-Scenario: Quyền của worker không vượt phạm vi tác vụ
-  Given worker nhận tác vụ chỉ xuất hồ sơ được phép của tenant A
-  When tác vụ đề nghị đọc dữ liệu tenant B hoặc gọi API cấp vai trò
-  Then thao tác ngoài phạm vi bị từ chối
-  And không có dữ liệu tenant B trong tệp kết quả
+Scenario: Worker permissions do not exceed task scope
+  Given a worker receives a task only to export permitted records of tenant A
+  When the task attempts to read tenant B data or call role-grant APIs
+  Then out-of-scope operations are rejected
+  And no tenant B data appears in the output file
 
-Scenario: Thu hồi có hiệu lực khi còn cache
-  Given quyền đang được cache tại mọi vùng
-  When thu hồi quyền commit tại T0
-  Then yêu cầu mới bắt đầu tại hoặc sau T0 cộng 60 giây bị từ chối
-  And token chứa role cũ không làm quyết định trở thành cho phép
+Scenario: Revocation takes effect despite caches
+  Given permissions are cached across all regions
+  When permission revocation commits at T0
+  Then new requests starting at or after T0 + 60 seconds are denied
+  And tokens containing the old role do not turn decisions into allow
 
-Scenario: Quyền tạm thời hết hạn dù phiên còn mở
-  Given một quyền quản trị có expires_at là E
-  When người dùng gửi thao tác cần quyền đó tại thời điểm E
-  Then thao tác bị từ chối
-  And không cần chờ người dùng đóng tab hoặc tác vụ dọn dữ liệu
+Scenario: Temporary permission expires even if session stays open
+  Given an administrative permission has expires_at equal to E
+  When the user submits an operation requiring that permission at time E
+  Then the operation is denied
+  And without waiting for the user to close tabs or cleanup jobs to run
 
-Scenario: Thu hồi sau khi tạo báo cáo
-  Given một tệp báo cáo riêng tư đã được tạo hợp lệ
-  When quyền tải của người dùng bị thu hồi và đã qua giới hạn hội tụ
-  Then yêu cầu tải mới bị từ chối
-  And việc biết mã tệp không cho phép truy cập trực tiếp
+Scenario: Revocation after report generation
+  Given a private report file was validly generated
+  When the user's download permission is revoked and the convergence window passes
+  Then new download requests are denied
+  And knowing the file ID does not allow direct access
 ```
 
-Ma trận kiểm thử cần có ca được phép để chứng minh nghiệp vụ vẫn hoạt động, cùng ca bị từ chối để chứng minh giới hạn. Cần thay từng chiều chủ thể, tenant, tài nguyên, trạng thái, trường dữ liệu và thời gian. Đặc biệt kiểm tra sự kiện đồng thời, API ít dùng, thao tác hàng loạt và phiên bản policy mới chưa có quy tắc tương ứng.
+Test matrices need allowed cases to prove business functions still work, plus denied cases to prove boundaries. Vary each dimension: subject, tenant, resource, state, data field, and time. Especially test concurrent events, rarely used APIs, bulk operations, and new policy versions lacking matching rules.
 
-## 14. Những lỗi đặc tả thường gặp
+## 14. Common specification mistakes
 
-| Cách viết hoặc quyết định | Vấn đề | Cách làm rõ |
+| Phrasing or decision | Problem | How to clarify |
 |---|---|---|
-| “Chỉ admin được làm” | Không rõ admin nào, tenant nào và hành động nào | Định nghĩa quyền cụ thể cùng phạm vi và điều kiện |
-| “Ai có quyền đọc thì được xuất” | Xuất hàng loạt có quy mô và rủi ro khác đọc từng hồ sơ | Tách hành động xuất và phạm vi dữ liệu |
-| “Có role là đủ” | Bỏ qua sở hữu, trạng thái và phân tách nhiệm vụ | Kết hợp vai trò với quan hệ và ràng buộc nghiệp vụ |
-| “Dùng một service account chung cho tiện” | Khó thu hẹp quyền, thu hồi và quy trách nhiệm | Tách danh tính theo workload và nhiệm vụ |
-| “Đã kiểm tra ở màn hình” | Client có thể gọi API trực tiếp | Thực thi tại server và nơi giữ tài nguyên |
-| “Xóa role là quyền mất ngay” | Cache, token và công việc nền có thể giữ quyền cũ | Định nghĩa thời gian hội tụ và kiểm tra mọi đường truy cập |
-| “Đặt ngày hết hạn trong bảng là đủ” | API có thể không kiểm tra thời gian đó | Cưỡng chế thời hạn tại điểm quyết định |
-| “Người có quyền gì được cấp quyền đó” | Quyền sử dụng và quyền cấp tiếp có mục đích khác nhau | Có danh mục và phạm vi cấp tiếp riêng |
-| “Khi policy lỗi thì tạm cho phép” | Sự cố phụ thuộc trở thành đường vượt quyền | Quy định từ chối hoặc thử lại theo điều kiện được phê duyệt |
+| “Only admin can do it” | Unclear which admin, which tenant, and which actions | Define specific permissions along with scope and conditions |
+| “Anyone with read permission can export” | Bulk export differs in scale and risk from reading individual records | Separate export action and data scope |
+| “Having the role is enough” | Ignores ownership, state, and separation of duties | Combine roles with relationships and business constraints |
+| “Use one shared service account for convenience” | Hard to narrow, revoke, and assign accountability | Separate identities by workload and duty |
+| “Already checked on screen” | Clients can call APIs directly | Enforce on server and where resources live |
+| “Deleting the role removes permission immediately” | Caches, tokens, and background jobs may retain old permissions | Define convergence time and check all access paths |
+| “Putting an expiration date in a table is enough” | APIs might not check that timestamp | Enforce expiration at decision points |
+| “Holders of a permission can grant it” | Using and re-delegating permissions serve different purposes | Maintain separate grantable catalogs and scopes |
+| “Temporarily allow when policy fails” | Dependency outage becomes an authorization bypass | Specify deny or retry under approved conditions |
 
-## 15. Đầu ra cần có trước khi triển khai
+## 15. Outputs needed before implementation
 
-Một đặc tả least privilege hoàn chỉnh cần có danh mục chủ thể, hành động và tài nguyên; ma trận quyền kèm điều kiện; các ràng buộc không được vượt qua; cùng vòng đời cấp, thay, hết hạn và thu hồi quyền. Các đường gián tiếp qua dịch vụ, tác vụ nền, tệp xuất và hạ tầng cũng phải có phạm vi rõ ràng.
+A complete least-privilege specification must provide catalogs of subjects, actions, and resources; a permission matrix with conditions; non-bypassable constraints; and the lifecycle for granting, changing, expiring, and revoking permissions. Indirect paths via services, background tasks, exports, and infrastructure must also have clear scopes.
 
-Nhóm phát triển cần biết điểm nào thực thi mỗi giới hạn và cách xử lý khi không đủ dữ liệu ra quyết định. Nhóm kiểm thử cần có ma trận ca cho phép, ca từ chối và phép đo thu hồi. Nhóm vận hành cần kiểm kê quyền thực tế, kiểm soát ngoại lệ và phục hồi hệ thống mà không làm quyền cũ hoạt động lại.
+Developers need to know where each limit is enforced and how to handle insufficient decision data. Testers need matrices of allow cases, deny cases, and revocation measurements. Operations need to inventory effective permissions, control exceptions, and restore systems without reactivating old permissions.
 
-Kết quả mong muốn là mỗi quyền đều trả lời được: cấp cho ai, để làm việc gì, trên phần dữ liệu nào, trong bao lâu, ai chịu trách nhiệm và bằng chứng nào chứng minh quyền không vượt phạm vi đó.
+The desired result is that every permission answers: who gets it, to do what, on which slice of data, for how long, who is accountable, and what evidence proves the permission stays within those bounds.

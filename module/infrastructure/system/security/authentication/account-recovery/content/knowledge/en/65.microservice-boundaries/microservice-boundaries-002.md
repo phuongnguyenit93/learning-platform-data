@@ -1,55 +1,55 @@
 # Factor service responsibility
 
-## 1. Factor service nằm ở đâu trong quy trình recovery?
+## 1. Where does the factor service sit in the recovery process?
 
-Khi người dùng mất điện thoại chứa MFA, passkey hoặc thiết bị xác thực cuối cùng, hệ thống cần quyết định có cho phép khôi phục hay không, rồi thực hiện thay đổi đúng yếu tố xác thực. Hai việc đó liên quan nhưng không có cùng trách nhiệm.
+When a user loses a phone containing MFA, a passkey, or their last authentication device, the system must decide whether to permit recovery and then execute the change on the right authentication factor. Those two tasks are related, but they do not share the same responsibility.
 
-**Factor service** là thành phần có thẩm quyền quản lý các yếu tố xác thực mà kiến trúc giao cho nó: dữ liệu đăng ký, trạng thái, ràng buộc với chủ thể, xác minh bằng yếu tố và các chuyển trạng thái bảo mật trong vòng đời.
+The **Factor service** is the component with authority over the authentication factors assigned to it by the architecture: enrollment data, lifecycle state, binding to a subject, factor-based verification, and security state transitions across the lifecycle.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, factor service bảo đảm một thay đổi đã được cho phép chỉ tác động tới đúng factor, đúng tài khoản, đúng phạm vi và đúng phiên bản. Nó không tự kết luận người liên hệ hỗ trợ là chủ tài khoản chỉ vì yêu cầu có câu “xin gỡ MFA”.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, the factor service ensures that an authorized change affects only the right factor, the right account, the right scope, and the right version. It does not conclude that someone contacting support is the account owner simply because the request says "please remove MFA."
 
-Tùy kiến trúc, password có thể thuộc credential service riêng, còn factor service quản lý MFA và passkey. Bài học sử dụng cách phân chia đó để minh họa; điều quan trọng là mỗi loại dữ liệu có một chủ thể ghi chính thức, không phải mọi sản phẩm phải có cùng tên microservice.
+Depending on the architecture, passwords may belong to a separate credential service, while the factor service manages MFA and passkeys. This lesson uses that split for illustration; what matters is that each type of data has a single authoritative writer, not that every product uses the same microservice names.
 
-Tách trách nhiệm không nhất thiết đòi hỏi triển khai nhiều tiến trình. Trong một monolith có module rõ ràng, các ranh giới sở hữu và bất biến tương tự vẫn cần được giữ.
+Separating responsibilities does not necessarily require deploying multiple processes. Inside a well-modularized monolith, the same ownership boundaries and invariants must still be preserved.
 
-## 2. Những gì factor service sở hữu
+## 2. What the factor service owns
 
-Các trách nhiệm cốt lõi có thể gồm:
+Core responsibilities may include:
 
-| Trách nhiệm | Nội dung |
+| Responsibility | Details |
 |---|---|
-| Registry factor | Biết factor nào gắn với chủ thể và phạm vi xác thực nào |
-| Vòng đời | Tạo đăng ký chờ, xác minh, kích hoạt, đình chỉ hoặc thu hồi theo hợp đồng |
-| Xác minh sử dụng factor | Kiểm tra bằng chứng mật mã hoặc mã hợp lệ cho mục đích được giao |
-| Thực thi thay thế | Thay factor cũ bằng factor mới theo quyền recovery hợp lệ |
-| Kiểm soát đồng thời | Ngăn request cũ, request trùng hoặc hai lần thay thế xung đột |
-| Bảo vệ vật liệu xác thực | Lưu hoặc tham chiếu bí mật, khóa và metadata theo loại factor |
-| Audit và sự kiện | Ghi sự thật về đăng ký, thu hồi và thay đổi đã hoàn tất |
+| Factor registry | Knows which factors are bound to which subject and authentication scope |
+| Lifecycle | Creates pending enrollments, verifies, activates, suspends, or revokes per contract |
+| Factor usage verification | Checks cryptographic proofs or valid codes for the assigned purpose |
+| Replacement execution | Replaces an old factor with a new one under valid recovery authorization |
+| Concurrency control | Prevents stale requests, duplicate requests, or conflicting replacements |
+| Protection of authentication material | Stores or references secrets, keys, and metadata according to factor type |
+| Audit and events | Records facts about enrollments, revocations, and completed changes |
 
-Factor service cần phân biệt **quyền thực hiện thay đổi** với **bằng chứng rằng factor mới hoạt động**. Một người tấn công hoàn toàn có thể tạo một passkey hợp lệ trên thiết bị của họ. Việc hoàn thành ceremony đăng ký passkey mới không tự chứng minh họ được quyền thay passkey của nạn nhân.
+The factor service must distinguish **authorization to make a change** from **proof that the new factor works**. An attacker can easily create a valid passkey on their own device. Completing a new passkey registration ceremony does not prove they are authorized to replace the victim's passkey.
 
-Tương tự, một quyết định recovery hợp lệ không tự bảo đảm factor mới đã được đăng ký đúng. Hệ thống vẫn phải hoàn thành các bước kiểm tra phương thức mới trước khi kích hoạt.
+Similarly, a valid recovery decision does not automatically guarantee the new factor has been properly enrolled. The system must still complete verification checks on the new method before activation.
 
-## 3. Những gì không nên tự quyết định
+## 3. What it should not decide on its own
 
-Một cách phân chia trách nhiệm minh họa:
+An illustrative division of responsibilities:
 
-| Thành phần | Có thẩm quyền chính với | Không tự suy diễn |
+| Component | Primary authority over | Should not infer on its own |
 |---|---|---|
-| Recovery orchestration | Case, tiến trình và phối hợp các bước | Không ghi trực tiếp bí mật hoặc trạng thái factor |
-| Identity proofing hoặc risk service | Kết quả xác minh, tín hiệu và đánh giá theo phạm vi | Không tự kích hoạt factor |
-| Approval hoặc authorization domain | Quyết định và quyền thay đổi có phạm vi | Không coi mọi trạng thái đã duyệt là mọi thay đổi đều được phép |
-| Factor service | Factor và việc thực thi thay đổi thuộc miền của nó | Không tự xác minh danh tính bằng câu chuyện hỗ trợ |
-| Session service | Phiên, refresh token và cơ chế thu hồi tương ứng | Không suy ra mọi yêu cầu factor đều cần đăng xuất toàn tài khoản |
-| Notification service | Giao thông báo theo tuyến được phép | Không dùng kết quả gửi email làm quyết định recovery |
+| Recovery orchestration | Case, progress, and step coordination | Must not directly write secrets or factor state |
+| Identity proofing or risk service | Scoped verification results, signals, and assessments | Must not activate a factor on its own |
+| Approval or authorization domain | Scoped change decisions and permissions | Must not treat every approved status as allowing every change |
+| Factor service | Factors and executing changes within its domain | Must not verify identity from a support story |
+| Session service | Sessions, refresh tokens, and corresponding revocation mechanisms | Must not infer every factor request requires logging out the whole account |
+| Notification service | Delivering notifications over permitted routes | Must not use email delivery status as a recovery decision |
 
-Factor service không nên quản lý toàn bộ ticket hỗ trợ, đọc mọi giấy tờ, chọn người phê duyệt hoặc thay chính sách tenant. Nó có thể cần tham chiếu tới quyết định và policy để kiểm tra quyền thực thi, nhưng không cần sao chép toàn bộ hồ sơ nhạy cảm.
+The factor service should not manage entire support tickets, inspect every identity document, select approvers, or alter tenant policies. It may need references to decisions and policies to verify execution authority, without copying entire sensitive profiles.
 
-Ngược lại, không được hiểu rằng “dịch vụ khác đã duyệt” thì factor service bỏ mọi kiểm tra. Điểm thực thi vẫn phải kiểm tra quyền gọi, mục đích, scope, hiệu lực, trạng thái thu hồi và các điều kiện cục bộ bắt buộc.
+Conversely, "another service already approved it" must never mean the factor service drops all checks. The enforcement point must still validate caller authorization, purpose, scope, validity, revocation state, and mandatory local preconditions.
 
-## 4. Ràng buộc factor với chủ thể và phạm vi
+## 4. Binding factors to subject and scope
 
-Một factor không chỉ có mã định danh và loại. Nó cần gắn với miền danh tính cụ thể:
+A factor has more than an identifier and a type. It must be bound to a specific identity domain:
 
 ```text
 factor_reference
@@ -63,17 +63,17 @@ created_at / activated_at / revoked_at
 method_specific_metadata
 ```
 
-`identity_scope_reference` có thể biểu diễn tài khoản cục bộ của tenant hoặc principal toàn cục, tùy sản phẩm. Không lấy tenant đang chọn trên giao diện làm bằng chứng factor thuộc tenant đó.
+`identity_scope_reference` may represent a tenant-local account or a global principal, depending on the product. Do not take the tenant selected in the UI as proof that a factor belongs to that tenant.
 
-Ví dụ: một principal dùng passkey chung để vào nhiều tổ chức. Quản trị viên tổ chức A có quyền phục hồi membership của A không mặc nhiên có quyền thay passkey toàn cục đó. Factor service phải thực thi đúng scope của factor và quyền thay đổi.
+For example, a principal uses a shared passkey to access multiple organizations. An administrator of organization A having permission to recover A's membership does not implicitly hold permission to replace that global passkey. The factor service must enforce the exact scope of the factor and change permission.
 
-Mã factor nên ổn định trong vòng đời của bản đăng ký. Khi thay thế, thường cần một bản đăng ký mới với định danh riêng, thay vì ghi đè bí mật trong factor cũ rồi làm mất lịch sử. Dữ liệu cũ được giữ hoặc hủy theo chính sách tương ứng, nhưng không bị trình bày như vẫn là cùng một phiên bản không đổi.
+A factor ID should remain stable across an enrollment's lifecycle. During replacement, a new enrollment with its own identifier is typically needed rather than overwriting the secret inside the old factor and erasing history. Old data is retained or destroyed per policy, rather than presented as if it were still the same unchanged version.
 
-Trong dữ liệu nhiều tenant, truy vấn, liên kết và cache đều cần giữ phạm vi. Một `factorId` tồn tại trong hệ thống không tự chứng minh người gọi được phép tác động tới nó.
+In multi-tenant data, queries, joins, and caches must all preserve scope. A `factorId` existing in the system does not prove the caller is allowed to act on it.
 
-## 5. Vòng đời: đăng ký chờ khác factor đang hoạt động
+## 5. Lifecycle: pending enrollment vs. active factor
 
-Một mô hình đơn giản có thể là:
+A simplified model might look like:
 
 ```text
 PENDING_ENROLLMENT
@@ -85,42 +85,42 @@ VERIFIED_PENDING_ACTIVATION
       ACTIVE ------> REVOKED
         |
         v
-     SUSPENDED
+      SUSPENDED
 ```
 
-Các trạng thái chỉ minh họa. Mỗi chuyển trạng thái cần hợp đồng rõ ràng, đặc biệt việc phục hồi từ `SUSPENDED` có thể cần điều kiện khác với tạo mới.
+These states are illustrative. Every state transition requires a clear contract; in particular, restoring from `SUSPENDED` may require different conditions than creating a new enrollment.
 
-Một candidate đã hoàn tất kiểm tra đăng ký có thể vẫn chưa được dùng đăng nhập vì quyền thay thế chưa được thực thi. Không để một secret vừa tạo trong luồng recovery trở thành factor hoạt động chỉ vì người dùng đã quét QR hoặc gửi một mã đúng.
+A candidate that has passed enrollment checks may still not be usable for sign-in because the replacement permission has not yet been executed. Never let a secret generated in a recovery flow become an active factor merely because the user scanned a QR code or submitted a valid code.
 
-Factor bị thu hồi không tự được kích hoạt lại khi người dùng mở một trang cũ, retry request hoặc khi một sự kiện chậm tới. Muốn đăng ký lại phải dùng quy trình hợp lệ với trạng thái mới.
+A revoked factor must not reactivate automatically when a user opens an old page, retries a request, or receives a delayed event. Re-enrolling requires going through a valid workflow with a new state.
 
-Nếu sản phẩm yêu cầu luôn có ít nhất một phương thức xác thực mạnh sau thay đổi, invariant đó phải được kiểm tra tại miền thực thi phù hợp. Không thu hồi phương thức cuối trước rồi hy vọng bước kích hoạt phương thức mới chắc chắn thành công.
+If the product requires maintaining at least one strong authentication method after a change, that invariant must be checked at the appropriate enforcement domain. Do not revoke the last method first and hope the step to activate the new method will succeed.
 
-## 6. Dữ liệu theo loại factor
+## 6. Factor-type-specific data
 
-### TOTP và mã dự phòng
+### TOTP and backup codes
 
-Đối với TOTP, dịch vụ có thể cần sử dụng shared secret để xác minh. Secret cần được mã hóa hoặc bảo vệ qua cơ chế quản lý khóa thích hợp; không ghi vào audit, sự kiện công khai hoặc log request.
+For TOTP, the service may need a shared secret for verification. The secret must be encrypted or protected via an appropriate key management mechanism; never write it to audits, public events, or request logs.
 
-Mã dự phòng dùng một lần cần giá trị kiểm chứng và trạng thái tiêu thụ theo thiết kế. Nếu chỉ cần kiểm tra mã người dùng đưa lại, tránh lưu bản rõ có thể đọc lại không cần thiết. Dùng một mã thành công phải được ghi nhất quán để hai request đồng thời không cùng dùng được nó.
+Single-use backup codes need verifiable values and consumption state as designed. If only verifying codes presented by the user is required, avoid storing unnecessarily readable plaintext. Successfully using a code must be recorded consistently so two concurrent requests cannot both consume it.
 
-Cửa sổ thời gian, hạn mức thử và cơ chế chống replay cần thuộc hợp đồng của verifier. Không để mỗi service gọi tự chọn một cửa sổ rộng khác nhau.
+Time windows, attempt limits, and replay protection must belong to the verifier's contract. Do not let each calling service choose a different wide window.
 
-### Passkey hoặc public-key authenticator
+### Passkeys or public-key authenticators
 
-Factor service thường quản lý public key cùng credential identifier và metadata cần để kiểm tra ceremony. Private key thuộc authenticator theo mô hình phương thức, không phải dữ liệu backend cần yêu cầu người dùng gửi để recovery.
+The factor service typically manages the public key alongside the credential identifier and metadata required to verify ceremonies. The private key belongs to the authenticator per the method model, not data the backend asks the user to submit for recovery.
 
-Các kiểm tra như challenge, ngữ cảnh relying party, origin và yêu cầu xác minh người dùng phải được thực hiện theo hợp đồng giao thức và chính sách sản phẩm. Không chỉ lưu một public key do client đưa rồi xem đó là đăng ký hợp lệ.
+Checks such as challenge, relying party context, origin, and user verification requirements must follow the protocol contract and product policy. Do not simply store a client-provided public key and treat it as a valid enrollment.
 
-Metadata như bộ đếm hoặc trạng thái đồng bộ cần được diễn giải theo loại authenticator và giao thức. Không áp một giả định cứng rằng mọi bộ đếm không tăng đều chắc chắn là tấn công, cũng không bỏ qua toàn bộ tín hiệu bất thường.
+Metadata such as counters or sync state must be interpreted according to authenticator type and protocol. Do not apply a rigid assumption that every non-incrementing counter is definitely an attack, nor ignore all anomalous signals.
 
-### Thiết bị hoặc yếu tố do bên ngoài quản lý
+### Externally managed devices or factors
 
-Nếu factor thực chất do một IdP hoặc dịch vụ khác làm chủ, cần phân biệt registry liên kết với quyền sửa yếu tố gốc. Factor service của ứng dụng không được giả vờ đã gỡ MFA tại IdP chỉ vì nó xóa một dòng liên kết cục bộ.
+If a factor is actually owned by an external IdP or another service, distinguish the binding registry from permission to modify the underlying factor. An application's factor service must not pretend to have removed MFA at the IdP just because it deleted a local link row.
 
-## 7. Hợp đồng thay factor trong recovery
+## 7. Factor replacement contract in recovery
 
-Một command thay thế cần đủ cụ thể để ngăn mở rộng quyền:
+A replacement command must be specific enough to prevent privilege escalation:
 
 ```json
 {
@@ -137,68 +137,68 @@ Một command thay thế cần đủ cụ thể để ngăn mở rộng quyền:
 }
 ```
 
-Các tham chiếu không phải bằng chứng tự thân. Workload gọi phải được xác thực và được phép gửi loại command đó; quyền thực thi cần được kiểm chứng qua cơ chế được kiến trúc quy định.
+References are not self-proving evidence. The calling workload must be authenticated and authorized to send this command type; execution permission must be verified via the mechanism specified by the architecture.
 
-Những điều kiện tại điểm thực thi thường gồm:
+Preconditions at the enforcement point typically include:
 
-1. Permit đúng audience, action, subject và identity scope.
-2. Permit còn hiệu lực, chưa thu hồi, chưa tiêu thụ hoặc đã gắn với chính lần retry này.
-3. Quyết định gắn với đúng nội dung được phép, không chỉ một cờ `approved=true`.
-4. Factor cũ thuộc chủ thể và đang ở trạng thái được phép thay.
-5. Candidate mới thuộc đúng phiên đăng ký và đã hoàn tất kiểm tra cần thiết.
-6. Các phiên bản trạng thái liên quan vẫn khớp với điều kiện cấp quyền.
-7. Loại factor mới và cách chuyển đổi được policy cho phép.
-8. Không có request khác đã thực hiện thay đổi xung đột trước đó.
+1. The permit matches the audience, action, subject, and identity scope.
+2. The permit is valid, unrevoked, unconsumed, or already bound to this exact retry.
+3. The decision binds to the exact permitted content, not merely an `approved=true` flag.
+4. The old factor belongs to the subject and is in a replaceable state.
+5. The new candidate belongs to the right enrollment session and has passed required checks.
+6. Related state versions still match the authorization preconditions.
+7. The new factor type and transition are permitted by policy.
+8. No other request has already executed a conflicting change.
 
-Command đề nghị thay một factor không tự cho phép xóa mọi factor, đổi email và reset mật khẩu. Một service tài khoản hỗ trợ chung không nên có endpoint “bỏ mọi xác thực” để các hệ thống khác gọi tùy ý.
+A command proposing to replace one factor does not grant permission to delete all factors, change email, and reset the password. A shared account support service should not expose a "remove all authentication" endpoint that other systems can invoke arbitrarily.
 
-## 8. Tính nguyên tử thuộc ranh giới nào?
+## 8. Which boundary owns atomicity?
 
-Đây là điểm dễ sai trong kiến trúc microservice: kiểm tra một grant ở service A rồi cập nhật factor ở service B không tự trở thành một giao dịch nguyên tử.
+This is a frequent mistake in microservice architectures: checking a grant in service A and then updating a factor in service B does not automatically form an atomic transaction.
 
-Nếu A trả “còn hiệu lực”, sau đó permit bị hủy trước khi B thực thi, một phép kiểm tra từ xa thông thường có thể để lại khoảng đua. Ngược lại, A đánh dấu đã dùng rồi B lỗi có thể để workflow chưa thay factor nhưng quyền không còn dùng được theo cách đơn giản.
+If A returns "valid," and the permit is then canceled before B executes, a conventional remote check can leave a race window. Conversely, A marking it used before B fails can leave the workflow with the factor unreplaced while the authorization is no longer usable in a straightforward way.
 
-Một phương án là đặt bản ghi quyền thực thi cuối cùng trong miền giao dịch của factor service. Quyết định được chuyển qua hợp đồng có thẩm quyền để tạo một execution permit có phạm vi; factor service quản lý trạng thái sử dụng permit đó cùng thay đổi factor.
+One approach is placing the final execution authorization record inside the factor service's transaction domain. The decision is conveyed through an authoritative contract to create a scoped execution permit; the factor service manages the consumption state of that permit alongside the factor change.
 
-Trong phương án này:
+In this approach:
 
-- Tiêu thụ permit, thu hồi factor cũ, kích hoạt candidate và ghi audit hoặc outbox có thể nằm trong cùng giao dịch cục bộ.
-- Yêu cầu hủy permit cũng phải được thực thi tại cùng nguồn trạng thái đó.
-- Recovery orchestration không được tuyên bố permit đã bị hủy có hiệu lực chỉ vì đã đưa lệnh hủy vào hàng đợi.
-- Nếu permit đã được tiêu thụ trước lệnh hủy, hệ thống ghi nhận kết quả thực tế và chuyển sang quy trình xử lý tiếp theo, không viết lại lịch sử.
+- Consuming the permit, revoking the old factor, activating the candidate, and writing audit or outbox records can all sit in the same local transaction.
+- Permit cancellation requests must also be enforced at that same source of state.
+- Recovery orchestration must not declare a permit effectively canceled simply because it enqueued a cancel command.
+- If the permit was already consumed before the cancel command, the system records the actual outcome and transitions to subsequent handling rather than rewriting history.
 
-Phương án khác có thể dùng cơ chế cấp quyền và reservation có điểm tuần tự hóa rõ ràng. Cần xác định chủ thể nào sở hữu quyết định cuối và trạng thái nào được coi là cam kết thực thi. Không để hai service cùng là nguồn chính thức cho một cờ `consumed` nhưng cập nhật không nhất quán.
+Another approach uses an authorization and reservation mechanism with a clear serialization point. It must be clear which party owns the final decision and which state constitutes execution commitment. Do not let two services both act as the source of truth for a `consumed` flag while updating inconsistently.
 
-Một token có chữ ký cũng không tự bảo đảm thu hồi tức thời hoặc dùng một lần. Cần trạng thái hoặc cơ chế thực thi tương ứng; chữ ký chỉ giải quyết một phần về nguồn và tính toàn vẹn của quyền.
+A signed token also does not automatically guarantee instant revocation or single-use enforcement. Corresponding state or enforcement mechanisms are required; signatures only address part of authority origin and integrity.
 
-## 9. Giao dịch thay thế và phiên bản bảo mật
+## 9. Replacement transaction and security versions
 
-Trong một phương án có permit cục bộ, luồng giao dịch có thể là:
+In an approach with a local permit, the transaction flow may be:
 
 ```text
 BEGIN
-  Kiểm tra hoặc khóa execution permit và aggregate xác thực.
-  Đối chiếu scope, trạng thái, thời hạn và expected version.
-  Kiểm tra candidate cùng factor cũ.
-  Đánh dấu permit đã tiêu thụ bởi operation hiện tại.
-  Chuyển factor cũ sang REVOKED.
-  Chuyển candidate sang ACTIVE.
-  Tăng phiên bản trạng thái xác thực theo hợp đồng.
-  Ghi kết quả operation, audit và outbox.
+  Check or lock the execution permit and authentication aggregate.
+  Verify scope, state, expiration, and expected version.
+  Verify the candidate alongside the old factor.
+  Mark the permit as consumed by the current operation.
+  Transition the old factor to REVOKED.
+  Transition the candidate to ACTIVE.
+  Advance the authentication state version per contract.
+  Record operation result, audit, and outbox.
 COMMIT
 ```
 
-Nếu một bước bắt buộc thất bại, rollback phần ghi cục bộ. Không để candidate hoạt động mà permit vẫn dùng lại được, hoặc factor cũ bị thu hồi nhưng kết quả được báo là chưa có thay đổi nào.
+If any mandatory step fails, roll back local writes. Never leave the candidate active while the permit remains reusable, or leave the old factor revoked while reporting that no change occurred.
 
-Khóa có thể nằm ở aggregate tài khoản hoặc dùng optimistic concurrency tùy mô hình. Điều kiện quan trọng là hai lần thay factor dựa trên cùng một phiên bản cũ không cùng thắng nếu chúng xung đột.
+Locking can sit at the account aggregate or use optimistic concurrency depending on the model. The essential condition is that two factor replacements based on the same stale version cannot both win if they conflict.
 
-Phiên bản ở mức factor giúp bảo vệ bản đăng ký đó. Phiên bản xác thực ở mức chủ thể có thể cần để phát hiện thay đổi tập factor hoặc điều kiện bảo mật tổng thể. Hai phiên bản phục vụ mục đích khác nhau; phải chọn đúng phiên bản cho từng invariant.
+Factor-level versions protect that specific enrollment. Subject-level authentication versions may be needed to detect changes to the factor set or overall security conditions. The two versions serve different purposes; the right version must be chosen for each invariant.
 
-Không giữ transaction trong khi gửi email hoặc chờ dịch vụ phiên trả lời. Các tác động ngoài giao dịch cần cơ chế phối hợp và trạng thái kết quả rõ ràng.
+Do not hold a transaction open while sending emails or waiting for the session service to respond. External effects need explicit coordination mechanisms and clear result states.
 
-## 10. Minh họa chuyển trạng thái bằng Java
+## 10. Illustrating state transitions in Java
 
-Ví dụ sau chỉ dựng trạng thái thay thế cho hai bản đăng ký. Nó giả định lớp ngoài đã kiểm chứng quyền thực thi và chính sách. Nó không tự tiêu thụ permit, lưu dữ liệu hoặc bảo đảm đồng thời.
+The example below only constructs the replacement state for two enrollments. It assumes the outer layer has already verified execution permissions and policy. It does not itself consume permits, persist data, or guarantee concurrency safety.
 
 ```java
 import java.util.Objects;
@@ -265,35 +265,35 @@ public final class FactorReplacementTransition {
 }
 ```
 
-`identityScopeRef` là tham chiếu chuẩn do backend phân giải, không phải chuỗi tenant client tự khai. Một record được tạo thành công cũng chưa chứng minh metadata đến từ nguồn đáng tin; tầng đọc và phân quyền phải bảo đảm điều đó.
+`identityScopeRef` is a canonical reference resolved by the backend, not a client-asserted tenant string. A successfully instantiated record does not prove the metadata came from a trusted source; the read and authorization layers must ensure that.
 
-Ví dụ cho phép hai loại khác nhau về mặt chuyển trạng thái, nhưng việc được đổi từ TOTP sang passkey hay ngược lại vẫn do quyền thực thi và policy quyết định. Không lấy việc hàm trả kết quả làm bằng chứng rằng mọi chuyển loại đều được phép.
+The example allows two different kinds in the state transition, but whether switching from TOTP to passkey or vice versa is permitted remains governed by execution authorization and policy. Do not take the function returning a result as proof that every kind transition is allowed.
 
-Kết quả phải được lưu cùng điều kiện version và các thay đổi bắt buộc trong transaction phù hợp. Kiểm tra version trong bộ nhớ rồi ghi không có điều kiện sẽ không ngăn một request khác thay dữ liệu giữa hai bước.
+The result must be persisted alongside version preconditions and required changes within an appropriate transaction. Checking versions in memory and then writing unconditionally will not prevent another request from modifying data between the two steps.
 
-## 11. Idempotency và kết quả không xác định
+## 11. Idempotency and indeterminate outcomes
 
-Mạng có thể timeout sau khi factor service đã commit. Recovery orchestration cần phân biệt “không nhận được phản hồi” với “không có thay đổi”.
+The network may time out after the factor service has already committed. Recovery orchestration must distinguish "no response received" from "no change occurred."
 
-Một operation reference ổn định và bản ghi kết quả tại factor service giúp xử lý:
+A stable operation reference and persisted result record at the factor service help handle:
 
-| Tình huống | Kết quả mong muốn |
+| Scenario | Desired outcome |
 |---|---|
-| Cùng operation, cùng payload và scope | Trả kết quả đã ghi nhận, không thay lần nữa |
-| Cùng operation nhưng khác candidate hoặc subject | Báo xung đột, không diễn giải thành thao tác mới |
-| Permit đã dùng bởi operation khác | Không thực thi tiếp |
-| Timeout chưa biết kết quả | Tra cứu hoặc retry cùng operation theo hợp đồng |
-| Request mới dựa trên version cũ | Phát hiện xung đột, không ghi đè trạng thái mới |
+| Same operation, same payload and scope | Return the recorded result, do not replace again |
+| Same operation but different candidate or subject | Report conflict, do not interpret as a new operation |
+| Permit already consumed by another operation | Do not execute further |
+| Timeout with unknown outcome | Query or retry the same operation per contract |
+| New request based on stale version | Detect conflict, do not overwrite newer state |
 
-Khóa idempotency phải có namespace và phạm vi quyền phù hợp. Một mã do người gọi chọn không được dùng để đọc kết quả của tenant hoặc chủ thể khác.
+Idempotency keys must have appropriate namespaces and permission scoping. A caller-chosen key must not be usable to read results belonging to another tenant or subject.
 
-Không bù trừ lỗi bằng cách tự kích hoạt lại factor cũ. Factor đó có thể đã bị mất, bị lộ hoặc bị thu hồi vì rủi ro. Nếu đã thay thành công nhưng bước sau lỗi, cần tiếp tục workflow hoặc dùng quy trình bảo mật mới, không giả vờ mọi thứ có thể đảo ngược an toàn bằng một lệnh update.
+Do not compensate for failures by reactivating the old factor. That factor may have been lost, compromised, or revoked due to risk. If replacement succeeded but a later step failed, advance the workflow or initiate a new security process rather than pretending everything can be safely undone with an update command.
 
-## 12. Phối hợp với session service
+## 12. Coordinating with the session service
 
-Thay factor và thu hồi phiên không luôn nằm trong cùng cơ sở dữ liệu. Factor service cần phát sự kiện có ý nghĩa chính xác, còn session domain thực thi hành động thuộc quyền của nó.
+Factor replacement and session revocation do not always reside in the same database. The factor service must emit events with exact semantics, while the session domain enforces actions within its authority.
 
-Một sự kiện có thể mang:
+An event may carry:
 
 ```json
 {
@@ -309,60 +309,60 @@ Một sự kiện có thể mang:
 }
 ```
 
-Không đưa shared secret, private key, token hoặc recovery code vào sự kiện này. Việc có sự kiện thay factor không có nghĩa mọi phiên liên quan đã được thu hồi.
+Do not include shared secrets, private keys, tokens, or recovery codes in this event. Having a factor-replaced event does not mean all related sessions have already been revoked.
 
-Nếu chính sách yêu cầu vô hiệu hóa phiên ngay khi thay đổi, cần một cổng thực thi đủ mạnh: ví dụ các nơi kiểm tra phiên phải đối chiếu mốc bảo mật có thẩm quyền theo thiết kế. Chỉ phát sự kiện bất đồng bộ rồi tuyên bố mọi access token cũ đã vô hiệu tức thì là một bảo đảm không có cơ sở.
+If policy requires invalidating sessions immediately upon change, a sufficiently strong enforcement gate is needed: for example, session verification points must check the authoritative security marker as designed. Merely publishing an asynchronous event and claiming all old access tokens are instantaneously invalidated is an unfounded guarantee.
 
-Có thể cần trạng thái như `FACTOR_CHANGE_COMMITTED`, `SESSION_ACTION_PENDING` và `RECOVERY_COMPLETED`. Chỉ báo hoàn tất toàn bộ khi các điều kiện bắt buộc của workflow đã đạt, không chỉ khi factor service trả thành công.
+States such as `FACTOR_CHANGE_COMMITTED`, `SESSION_ACTION_PENDING`, and `RECOVERY_COMPLETED` may be needed. Report overall completion only when mandatory workflow conditions have been met, not merely when the factor service returns success.
 
-Phạm vi thu hồi cũng phải đúng. Thay factor cục bộ của tenant không tự cho phép đăng xuất toàn bộ principal ở các tổ chức khác; ngược lại, thay yếu tố toàn cục có thể đòi hỏi hành động rộng hơn theo chính sách nền tảng.
+Revocation scope must also be accurate. Replacing a tenant-local factor does not automatically justify logging the principal out of all other organizations; conversely, replacing a global factor may require broader action under platform policy.
 
-## 13. Phối hợp, sự kiện và ranh giới dữ liệu
+## 13. Coordination, events, and data boundaries
 
-Một luồng khái quát với quyền thực thi cục bộ:
+A generalized flow with local execution authorization:
 
 ```mermaid
 sequenceDiagram
     participant R as Recovery orchestration
-    participant A as Miền quyết định có thẩm quyền
+    participant A as Authoritative decision domain
     participant F as Factor service
     participant S as Session service
     participant N as Notification service
-    R->>A: Đề nghị quyết định theo case và bằng chứng
-    A-->>R: Quyết định có phạm vi và phiên bản
-    R->>F: Đăng ký quyền thực thi qua hợp đồng được phép
-    F-->>R: Execution permit và trạng thái
-    R->>F: Thực thi thay thế với candidate đã xác minh
-    F->>F: Tiêu thụ permit, thay factor, ghi audit và outbox
-    F-->>R: Kết quả operation đã commit
-    F-->>S: Sự kiện thay factor có scope
-    S-->>R: Kết quả hành động phiên theo hợp đồng
-    R-->>N: Thông báo kết quả phù hợp
+    R->>A: Request decision by case and evidence
+    A-->>R: Scoped and versioned decision
+    R->>F: Register execution authority via permitted contract
+    F-->>R: Execution permit and status
+    R->>F: Execute replacement with verified candidate
+    F->>F: Consume permit, replace factor, write audit and outbox
+    F-->>R: Committed operation result
+    F-->>S: Scoped factor-replaced event
+    S-->>R: Session action result per contract
+    R-->>N: Notify appropriate outcome
 ```
 
-Sơ đồ mô tả trách nhiệm, không khẳng định mỗi mũi tên có một transaction chung. Việc đăng ký permit phải kiểm tra quyết định có thẩm quyền và các điều kiện hiện hành; không chỉ tin một command nói rằng case đã được duyệt.
+The diagram illustrates responsibilities, not an assertion that each arrow shares a single transaction. Registering a permit must verify the authoritative decision and current preconditions; do not simply trust a command claiming the case was approved.
 
-Outbox giúp sự kiện không bị mất giữa commit và gửi. Consumer vẫn cần chống trùng và xử lý thứ tự theo version. Một sự kiện `ACTIVE` cũ không được làm factor đã `REVOKED` sống lại trong read model.
+An outbox prevents events from being lost between commit and publish. Consumers still need deduplication and version-based ordering. A stale `ACTIVE` event must not resurrect a factor that is already `REVOKED` in a read model.
 
-Các dịch vụ khác có thể giữ projection để hiển thị số factor hoặc trạng thái recovery. Projection không được trở thành nguồn mới cho phép ghi trực tiếp trạng thái hoặc bỏ qua kiểm tra ở factor service.
+Other services may maintain projections to display factor counts or recovery status. Projections must not become a new source allowing direct state writes or bypassing checks in the factor service.
 
-## 14. Bảo vệ API và vật liệu xác thực
+## 14. Protecting APIs and authentication material
 
-API nội bộ vẫn cần xác thực workload và phân quyền theo action, subject, tenant hoặc identity scope. Kết nối được mã hóa chỉ chứng minh một phần về kênh và bên gọi; nó không tự cho mọi service quyền thay mọi factor.
+Internal APIs still require workload authentication and authorization by action, subject, tenant, or identity scope. An encrypted connection only proves part of the channel and caller identity; it does not grant every service permission to replace every factor.
 
-Các endpoint quản trị cần tách khỏi endpoint xác minh thông thường. Service gửi thông báo không cần quyền đọc shared secret; service thống kê không cần quyền kích hoạt factor; nhân viên hỗ trợ không cần xem QR chứa secret để xử lý case.
+Administrative endpoints must be separated from regular verification endpoints. A notification service does not need permission to read shared secrets; an analytics service does not need permission to activate factors; support staff do not need to view QR codes containing secrets to handle a case.
 
-Những dữ liệu cần được bảo vệ gồm bí mật TOTP, vật liệu khóa, token đăng ký, challenge và metadata có thể tiết lộ thiết bị. Mỗi loại có cơ chế lưu, thời hạn và quyền đọc riêng. Public key không phải private secret, nhưng metadata đi kèm vẫn có thể là dữ liệu cần giới hạn.
+Data requiring protection includes TOTP secrets, key material, registration tokens, challenges, and metadata that could reveal device details. Each type has its own storage mechanism, retention window, and read permissions. Public keys are not private secrets, yet accompanying metadata may still require restricted access.
 
-Đường xác minh cần giới hạn thử và chống lạm dụng theo nhiều chiều thích hợp. Không để một workload nội bộ có quyền gọi verifier trở thành công cụ đoán mã không giới hạn.
+Verification paths need attempt limits and multi-dimensional abuse protection. Do not allow an internal workload with verifier access to become an unlimited code-guessing oracle.
 
-Backup hoặc restore dữ liệu factor cần giữ trạng thái thu hồi và phiên bản bảo mật. Một snapshot cũ không được tự làm factor đã thay thế hoặc mã dự phòng đã dùng trở nên hợp lệ trở lại.
+Backups or restores of factor data must preserve revocation state and security versions. An old snapshot must not automatically make replaced factors or consumed backup codes valid again.
 
-## 15. Audit, lỗi và quan sát hệ thống
+## 15. Audits, errors, and observability
 
-Factor service nên ghi sự thật thuộc miền của nó: candidate đã được xác minh, factor đã kích hoạt, permit đã tiêu thụ, factor bị thu hồi hoặc operation bị chặn vì version không khớp.
+The factor service should record facts within its domain: candidate verified, factor activated, permit consumed, factor revoked, or operation blocked due to version mismatch.
 
-Một audit record có thể giữ:
+An audit record may hold:
 
 ```text
 operation_reference / execution_permit_reference
@@ -375,34 +375,34 @@ action / outcome / controlled_reason_code
 occurred_at
 ```
 
-Không ghi mã OTP người dùng đưa, secret, token đăng ký hoặc nội dung có thể tái tạo quyền. Thông tin chi tiết về số factor và loại factor cũng không nên trả cho người chưa có quyền biết tài khoản tồn tại.
+Do not log user-submitted OTP codes, secrets, registration tokens, or content that can reconstruct authorization. Details about factor counts and types should also not be returned to callers not authorized to know the account exists.
 
-Lỗi cần giữ đúng bản chất: candidate chưa xác minh, quyền hết hạn, version xung đột, workload không có quyền hoặc hạ tầng không sẵn sàng. Không gán mọi lỗi thành “người dùng thất bại xác minh danh tính”.
+Errors must preserve their true nature: unverified candidate, expired authorization, version conflict, unauthorized workload, or unavailable infrastructure. Do not label every failure as "user failed identity verification."
 
-Các chỉ số như số operation lặp, permit bị dùng khác scope, độ trễ hành động phiên và sự kiện outbox tồn đọng giúp phát hiện lỗi phối hợp. Khi không đọc được trạng thái quyền có thẩm quyền, không dùng một cờ cache cũ để cho phép thay factor.
+Metrics such as duplicate operations, permits used outside scope, session action lag, and outbox backlog help detect coordination failures. When authoritative authorization state cannot be read, do not fall back to a stale cached flag to allow factor replacement.
 
-## 16. Tình huống xuyên suốt và những sai lầm cần tránh
+## 16. End-to-end scenario and pitfalls to avoid
 
-Minh mất điện thoại chứa TOTP. Recovery domain hoàn thành đánh giá và phê duyệt thay yếu tố trong đúng tài khoản. Minh đăng ký một passkey candidate qua ceremony hợp lệ; policy cho phép tuyến chuyển đổi này.
+Minh loses his phone containing TOTP. The recovery domain completes evaluation and approves factor replacement on the right account. Minh registers a candidate passkey through a valid ceremony; policy permits this transition path.
 
-1. Miền quyết định xác lập hành động, chủ thể, scope và các điều kiện thực thi.
-2. Factor service nhận quyền thực thi qua hợp đồng được xác thực, không đọc một cờ do giao diện tự gửi.
-3. Candidate được kiểm tra riêng và chỉ ở trạng thái chờ kích hoạt, chưa dùng để đăng nhập.
-4. Trong giao dịch cục bộ, factor service đối chiếu version, tiêu thụ permit, thu hồi TOTP cũ, kích hoạt passkey và ghi kết quả operation cùng outbox.
-5. Phản hồi bị timeout. Recovery orchestration retry cùng operation và nhận lại kết quả, không tạo thêm passkey hay tiêu thụ quyền khác.
-6. Session service áp dụng hành động phiên theo chính sách; workflow không tuyên bố mọi phiên đã bị thu hồi khi chưa có bảo đảm tương ứng.
-7. Thông báo kết quả dùng dữ liệu tối thiểu, không mang secret TOTP hoặc vật liệu passkey.
+1. The decision domain establishes the action, subject, scope, and execution preconditions.
+2. The factor service receives execution authorization through an authenticated contract, rather than reading a UI-submitted flag.
+3. The candidate is verified separately and stays in pending activation, not yet usable for sign-in.
+4. Inside a local transaction, the factor service checks versions, consumes the permit, revokes the old TOTP, activates the passkey, and records the operation result and outbox event.
+5. The response times out. Recovery orchestration retries the same operation and receives the stored result without creating another passkey or consuming another authorization.
+6. The session service applies session actions per policy; the workflow does not declare all sessions revoked before corresponding guarantees exist.
+7. Result notifications use minimal data without carrying TOTP secrets or passkey material.
 
-Những sai lầm thường làm ranh giới bị phá vỡ:
+Mistakes that commonly break boundaries:
 
-- Recovery service ghi trực tiếp bảng factor hoặc sửa shared secret.
-- Factor service tự duyệt case chỉ vì bằng chứng dạng văn bản nghe thuyết phục.
-- Candidate mới được coi là bằng chứng quyền với tài khoản cũ.
-- Command có thể đổi subject, scope hoặc candidate sau khi đã được duyệt.
-- Remote check rồi update được mô tả sai thành dùng một lần nguyên tử.
-- Retry tạo thao tác mới thay vì trả kết quả operation đã commit.
-- Sự kiện thay factor bị coi là xác nhận mọi phiên đã thu hồi.
-- Bù trừ bằng cách tự kích hoạt lại factor cũ có thể đã bị lộ.
-- Service nội bộ được trao quyền thay factor toàn nền tảng không giới hạn.
+- The recovery service directly writes to factor tables or modifies shared secrets.
+- The factor service approves a case on its own because text-based evidence sounds convincing.
+- A new candidate is treated as proof of authority over the old account.
+- A command can alter the subject, scope, or candidate after approval.
+- Remote check-then-update is misrepresented as an atomic single-use operation.
+- Retries create new operations instead of returning the committed operation result.
+- A factor-replaced event is treated as confirmation that all sessions have been revoked.
+- Compensating by automatically reactivating an old factor that may be compromised.
+- Internal services granted unrestricted platform-wide factor replacement privileges.
 
-Factor service làm tốt trách nhiệm khi nó là nguồn chính thức cho trạng thái yếu tố xác thực và thực thi chặt chẽ quyền thay đổi thuộc phạm vi của mình. Recovery quyết định tiến trình, các miền chuyên trách cung cấp căn cứ và quyền, còn factor service giữ các bất biến cục bộ cùng kết quả thực thi có thể truy vết. Ranh giới rõ giúp khôi phục tài khoản mà không biến một thao tác hỗ trợ thành quyền sửa mọi phương thức đăng nhập.
+The factor service fulfills its responsibility when it acts as the authoritative source for authentication factor state and strictly enforces change permissions within its scope. Recovery drives progress, specialized domains supply evidence and authorization, and the factor service preserves local invariants along with traceable execution outcomes. Clear boundaries enable account recovery without turning a support operation into unrestricted power to alter every sign-in method.

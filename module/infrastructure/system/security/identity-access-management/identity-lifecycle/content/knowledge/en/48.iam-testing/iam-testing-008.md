@@ -1,23 +1,23 @@
-# Test authorization policy trong vòng đời danh tính IAM
+# Testing Authorization Policy in IAM Identity Lifecycle
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Authorization policy** là tập quy tắc quyết định một chủ thể đã được nhận diện có thể thực hiện **hành động nào trên tài nguyên nào, trong ngữ cảnh nào**. Authentication (AuthN) xác minh danh tính; authorization (AuthZ) áp dụng quyền. Người dùng đăng nhập SSO thành công vẫn phải bị từ chối khi gọi API nằm ngoài entitlement đã được duyệt.
+An **authorization policy** is the set of rules deciding **which actions an identified subject may perform on which resources, under what context**. Authentication (AuthN) verifies identity; authorization (AuthZ) enforces permissions. A user who logs in successfully via SSO must still be denied when calling APIs outside approved entitlements.
 
-Trong chương **IAM testing** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, kiểm thử authorization phải theo sát vòng đời **Joiner–Mover–Leaver (JML)**. Joiner nhận quyền tối thiểu theo vai trò; Mover bổ sung quyền mới và thu hồi quyền cũ; Leaver mất quyền truy cập khi không còn quan hệ hợp lệ. Việc cập nhật qua HRIS, IAM, IdP, SCIM và ứng dụng có thể bị trễ hoặc lỗi một phần. Do đó, kiểm thử cần quan sát **quyết định policy** và **quyền có hiệu lực tại điểm thực thi**.
+Within the **IAM testing** chapter of module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, authorization testing must closely track the **Joiner–Mover–Leaver (JML)** lifecycle. Joiners receive least-privilege permissions per role; Movers gain new permissions and lose old ones; Leavers lose access once no valid relationship remains. Updates across HRIS, IAM, IdP, SCIM, and applications may experience delays or partial failures. Therefore, testing must observe both **policy decisions** and **effective permissions at enforcement points**.
 
-Mục tiêu kiểm thử bao gồm:
+Testing objectives include:
 
-1. Chủ thể, hành động, tài nguyên và ngữ cảnh được đánh giá theo đúng phiên bản chính sách.
-2. Những quyền được phê duyệt được cho phép; những quyền không được phê duyệt bị từ chối.
-3. RBAC, ABAC, quyền trực tiếp, quyền kế thừa, ngoại lệ và Separation of Duties (SoD) được xử lý nhất quán.
-4. Thay đổi trạng thái JML được phản ánh tại mọi ứng dụng trong SLA.
-5. Không còn quyền truy cập tồn dư từ nhóm lồng nhau, phiên cũ, token cũ hoặc ACL nằm ngoài IdP.
-6. Mỗi quyết định có bằng chứng kiểm toán đủ để giải thích, đối soát và khắc phục sai lệch.
+1. Subjects, actions, resources, and contexts are evaluated under the right policy version.
+2. Approved permissions are allowed; unapproved permissions are denied.
+3. RBAC, ABAC, direct grants, inherited permissions, exceptions, and Separation of Duties (SoD) are handled consistently.
+4. JML state changes are reflected across all applications within SLA.
+5. No residual access remains from nested groups, old sessions, stale tokens, or ACLs outside the IdP.
+6. Every decision carries sufficient audit evidence to explain, reconcile, and remediate discrepancies.
 
-## 2. Mô hình quyết định quyền: subject, action, resource, context
+## 2. Permission Decision Model: Subject, Action, Resource, Context
 
-Một yêu cầu kiểm tra quyền có thể mô tả bằng bốn thành phần:
+An authorization check request can be described using four components:
 
 ~~~json
 {
@@ -42,43 +42,43 @@ Một yêu cầu kiểm tra quyền có thể mô tả bằng bốn thành phầ
 }
 ~~~
 
-Đây là dữ liệu minh họa, không phải schema cố định. Một hệ thống dùng **RBAC** thường ánh xạ `roles` sang tập hành động được phép. Hệ thống **ABAC** còn so sánh thuộc tính chủ thể, tài nguyên và ngữ cảnh, chẳng hạn chỉ cho người thuộc vùng VN đọc dữ liệu khách hàng VN. Cả hai có thể kết hợp.
+This is illustrative data, not a fixed schema. An **RBAC** system typically maps `roles` to permitted action sets. An **ABAC** system also compares subject, resource, and context attributes—such as allowing only VN-region staff to read VN customer data. Both can be combined.
 
-**Policy Decision Point (PDP)** đưa ra quyết định (ALLOW/DENY hoặc kết quả đặc thù); **Policy Enforcement Point (PEP)** thực sự chặn hoặc cho phép request; **Policy Information Point (PIP)** cung cấp thuộc tính cần thiết. Khi dùng bộ nhớ đệm, thời điểm PDP quyết định và thời điểm PEP áp dụng có thể khác nhau.
+The **Policy Decision Point (PDP)** produces a decision (ALLOW/DENY or specialized results); the **Policy Enforcement Point (PEP)** actually blocks or permits the request; the **Policy Information Point (PIP)** supplies required attributes. When caching is used, when the PDP decides and when the PEP enforces may diverge.
 
 ~~~mermaid
 flowchart LR
-    U[Client đã xác thực] --> E[PEP: API Gateway / Service]
-    E --> D[PDP: Evaluate policy]
+    U[Authenticated Client] --> E[PEP: API Gateway / Service]
+    E --> D[PDP: Evaluate Policy]
     I[PIP: HRIS / IdP / Attributes] --> D
-    P[Policy & approved exceptions] --> D
+    P[Policy & Approved Exceptions] --> D
     D -->|ALLOW| E
     D -->|DENY| E
     E --> R[Protected Resource]
-    E --> L[Audit decision + enforcement]
+    E --> L[Audit Decision + Enforcement]
 ~~~
 
-Kiểm thử phải kiểm tra **hai lớp riêng**: PDP trả đúng kết quả mong đợi và PEP thực thi đúng kết quả đó. PDP trả DENY nhưng API vẫn trả dữ liệu là lỗi nghiêm trọng, dù log IAM có vẻ đúng.
+Tests must verify **two distinct layers**: the PDP returns the expected decision and the PEP enforces that decision properly. A PDP returning DENY while the API still returns data is a critical failure, even if IAM logs appear correct.
 
-## 3. Xây dựng policy oracle độc lập
+## 3. Building an Independent Policy Oracle
 
-**Test oracle** là cách tính kết quả kỳ vọng mà không chỉ sao chép kết quả từ chính hệ thống cần kiểm thử. Trước tiên lấy baseline policy đã được phê duyệt: roles, permissions, điều kiện ABAC, thứ tự ưu tiên deny/allow, ngoại lệ, thời điểm hiệu lực và cách giải quyết xung đột.
+A **test oracle** computes expected outcomes independently without merely copying outputs from the system under test. First obtain the approved policy baseline: roles, permissions, ABAC conditions, deny/allow precedence, exceptions, effective dates, and conflict resolution rules.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
-| Điều kiện | Kỳ vọng |
+| Condition | Expected |
 |---|---|
-| Nhân viên Sales VN đọc CRM vùng VN | ALLOW |
-| Nhân viên Sales VN đọc CRM vùng khác | DENY |
-| Sales xuất toàn bộ dữ liệu khách hàng | DENY |
-| Finance đọc báo cáo thuộc nhiệm vụ được duyệt | ALLOW |
-| Chủ thể có `employmentStatus=TERMINATED` | DENY với truy cập tương tác |
-| Role quản trị chưa được phê duyệt | DENY quyền quản trị |
-| Thuộc tính phân quyền bắt buộc bị thiếu | DENY theo chính sách fail-closed |
-| Ngoại lệ có phê duyệt và còn hạn | ALLOW trong phạm vi ngoại lệ |
-| Ngoại lệ hết hạn | DENY phần quyền chỉ được cấp nhờ ngoại lệ |
+| Active VN Sales employee reads VN CRM | ALLOW |
+| VN Sales employee reads other region's CRM | DENY |
+| Sales exports full customer dataset | DENY |
+| Finance reads reports within approved duties | ALLOW |
+| Subject has `employmentStatus=TERMINATED` | DENY for interactive access |
+| Unapproved administrative role | DENY administrative permissions |
+| Mandatory authorization attribute missing | DENY per fail-closed policy |
+| Approved, unexpired exception | ALLOW within exception scope |
+| Expired exception | DENY permissions granted solely via exception |
 
-Mô hình oracle đơn giản:
+Simple oracle model:
 
 ~~~text
 expected(subject, action, resource, context):
@@ -91,145 +91,145 @@ expected(subject, action, resource, context):
     return DENY
 ~~~
 
-Thứ tự trên là **ví dụ chính sách deny-overrides**, không phải quy chuẩn cho mọi policy engine. Nếu sản phẩm dùng quy tắc kết hợp khác, oracle phải phản ánh cấu hình đã duyệt. Cần phân biệt **không có quyền** với **lỗi tra cứu thuộc tính**: hệ thống thường phải từ chối an toàn khi thiếu dữ liệu phân quyền trọng yếu, đồng thời ghi nhận sự cố thay vì im lặng cho phép.
+The ordering above is a **deny-overrides policy example**, not a universal specification for every policy engine. If a product uses another combining algorithm, the oracle must reflect the approved configuration. Distinguish **lacking permission** from **attribute lookup error**: systems generally must fail closed when critical authorization data is missing, logging an incident rather than silently permitting access.
 
-## 4. Thiết kế dữ liệu thử và ma trận truy cập
+## 4. Designing Test Data and Access Matrices
 
-Tạo các danh tính thử: Joiner chưa có hiệu lực, nhân viên active, người đổi phòng ban, người bị đình chỉ, Leaver, người có quyền đặc biệt, nhà thầu sắp hết hạn và service principal. Tạo tài nguyên có chủ sở hữu, vùng dữ liệu và mức độ nhạy cảm khác nhau. Các tài nguyên phải có dữ liệu thử để xác minh API không trả thông tin trái phép.
+Create synthetic identities: pre-effective Joiner, active employee, transferring employee, suspended user, Leaver, user with special privileges, expiring contractor, and service principal. Create resources with varying owners, data regions, and sensitivity levels. Resources must contain dummy data to verify APIs do not leak unauthorized information.
 
-| Chủ thể | Hành động | Tài nguyên | Kết quả kỳ vọng |
+| Subject | Action | Resource | Expected Outcome |
 |---|---|---|---|
-| Sales VN active | `customer.read` | Customer VN | ALLOW |
-| Sales VN active | `customer.read` | Customer SG | DENY |
-| Sales VN active | `customer.export.all` | CRM | DENY |
-| Finance active | `report.read` | Finance report đúng phạm vi | ALLOW |
-| Finance active | `iam.role.admin` | IAM role | DENY |
-| Sales chưa đến ngày bắt đầu | `customer.read` | Customer VN | DENY |
-| Leaver | `customer.read` | Customer VN | DENY |
-| Service principal chỉ đọc báo cáo | `report.delete` | Finance report | DENY |
+| Active VN Sales | `customer.read` | VN Customer | ALLOW |
+| Active VN Sales | `customer.read` | SG Customer | DENY |
+| Active VN Sales | `customer.export.all` | CRM | DENY |
+| Active Finance | `report.read` | Scoped Finance report | ALLOW |
+| Active Finance | `iam.role.admin` | IAM role | DENY |
+| Sales before start date | `customer.read` | VN Customer | DENY |
+| Leaver | `customer.read` | VN Customer | DENY |
+| Report-read-only service principal | `report.delete` | Finance report | DENY |
 
-Để tránh chỉ kiểm thử “happy path”, mỗi ca ALLOW nên có ca đối ứng DENY. Với ứng dụng đa tenant, phải thử cùng ID tài nguyên thuộc tenant khác để phát hiện **Broken Object Level Authorization (BOLA)**. Với API có trường nhạy cảm, kiểm tra **quyền trên thuộc tính/field** và hành động ghi, không chỉ kiểm HTTP GET.
+To avoid testing only the "happy path," pair every ALLOW case with a corresponding DENY case. For multi-tenant apps, test identical resource IDs belonging to another tenant to uncover **Broken Object Level Authorization (BOLA)**. For APIs with sensitive fields, check **field/attribute-level permissions** and write operations, not just HTTP GET.
 
-## 5. Kiểm thử RBAC: role, inheritance và quyền trực tiếp
+## 5. Testing RBAC: Roles, Inheritance, and Direct Grants
 
-RBAC có thể cấp quyền qua role trực tiếp, group mapping, role kế thừa hoặc nhóm lồng nhau. Kiểm thử:
+RBAC may assign permissions via direct roles, group mappings, inherited roles, or nested groups. Verify:
 
-- Role được phê duyệt có đúng tập quyền và không vô tình chứa quyền quản trị.
-- Người dùng có nhiều role nhận hợp quyền theo thuật toán policy thực tế.
-- Group lồng nhau hoặc role kế thừa không tạo quyền vượt phạm vi.
-- Thu hồi role trực tiếp không đủ nếu quyền còn tồn tại qua group khác.
-- Cập nhật mapping tại IdP/SCIM thực sự thay đổi quyền tại ứng dụng.
-- Quyền được gán trực tiếp trong ứng dụng được phát hiện và quản lý như một nguồn entitlement riêng.
+- Approved roles hold exact permission sets without inadvertently containing admin privileges.
+- Multi-role users receive the union of permissions per actual policy algorithms.
+- Nested groups or inherited roles do not yield out-of-scope permissions.
+- Revoking a direct role is insufficient if permissions persist through another group.
+- Mapping updates in IdP/SCIM actually alter permissions inside the application.
+- Direct in-app permissions are discovered and managed as a distinct entitlement source.
 
-Ví dụ user `test-person-720` bị gỡ khỏi `sales-admin` tại IdP nhưng còn quyền `crm.export.all` qua một role local. Test kiểm membership IdP có thể PASS, trong khi test API export phải FAIL và phát hiện quyền tồn dư.
+For example, user `test-person-720` is removed from `sales-admin` at the IdP yet retains `crm.export.all` via a local role. A test checking only IdP membership might PASS, whereas an export API test must FAIL and catch the residual access.
 
-Nên đối chiếu **effective grants** với **approved grants**:
+Reconcile **effective grants** against **approved grants**:
 
 ~~~text
 actual = resolveDirectAndInheritedGrants(subject, applications)
 expected = approvedPermissions(subject, policyVersion, effectiveTime)
 unexpected = actual - expected
 missing = expected - actual
-PASS khi unexpected = {} và missing = {}
+PASS when unexpected = {} and missing = {}
 ~~~
 
-Tập `actual` phải bao gồm cả quyền đặc thù ứng dụng và đường cấp quyền gián tiếp, không chỉ danh sách group tại IdP.
+The `actual` set must incorporate application-specific permissions and indirect grant paths, not merely IdP group lists.
 
-## 6. Kiểm thử ABAC: thuộc tính, ranh giới dữ liệu và thời gian
+## 6. Testing ABAC: Attributes, Data Boundaries, and Time
 
-ABAC sử dụng thuộc tính của subject, resource, action và environment. Với mỗi thuộc tính có ảnh hưởng quyết định, tạo lớp tương đương và giá trị biên:
+ABAC evaluates subject, resource, action, and environment attributes. For every decision-driving attribute, construct equivalence classes and boundary values:
 
-| Thuộc tính | Ca đúng | Ca âm tính/biên |
+| Attribute | Positive Case | Negative / Boundary Case |
 |---|---|---|
-| `region` | Subject và resource đều VN | Khác vùng, null, chuỗi không hợp lệ |
-| `department` | Bộ phận phù hợp quyền | Bộ phận cũ, sai mã |
-| `contractEndAt` | Trước hạn | Đúng tại hạn và sau hạn |
-| `classification` | Đúng mức truy cập | Tài nguyên nhạy cảm hơn mức cho phép |
-| `deviceTrusted` | Thiết bị đủ điều kiện | False, thiếu hoặc giá trị chưa xác minh |
-| `projectId` | Cùng dự án đã duyệt | Tài nguyên thuộc dự án khác |
+| `region` | Subject and resource both VN | Different region, null, invalid string |
+| `department` | Department matching permission | Old department, wrong code |
+| `contractEndAt` | Before deadline | At deadline and past deadline |
+| `classification` | Matching access level | Resource more sensitive than allowed |
+| `deviceTrusted` | Eligible device | False, missing, or unverified value |
+| `projectId` | Same approved project | Resource belonging to another project |
 
-Kiểm tra múi giờ, so sánh đúng tại `effectiveAt`, và các thay đổi sát thời điểm policy refresh. Nếu ABAC phụ thuộc token claim, session đã cấp trước Mover có thể chứa `region=VN` dù HRIS đã chuyển sang vùng khác. Test cần xác minh PEP không chấp nhận quyền cũ quá SLA được định nghĩa.
+Test time zones, exact comparisons at `effectiveAt`, and changes near policy refresh boundaries. If ABAC relies on token claims, a session issued prior to Mover may still hold `region=VN` even after HRIS transferred the user elsewhere. Tests must verify the PEP stops honoring stale privileges past the defined SLA.
 
-**Không tin thuộc tính do client tự gửi** nếu server không xác thực được. Ví dụ request body chứa `department=FINANCE` không được phép tự nâng quyền. Test thay đổi claim/header không đáng tin cậy và kiểm tra quyết định vẫn dựa trên nguồn thuộc tính đã được xác minh.
+**Never trust client-submitted attributes** unless verified by the server. For instance, a request body specifying `department=FINANCE` must never self-elevate privileges. Test tampering with untrusted claims/headers and verify decisions still rely on verified attribute sources.
 
-## 7. Kiểm thử Separation of Duties và đặc quyền tạm thời
+## 7. Testing Separation of Duties and Temporary Privileges
 
-**Separation of Duties (SoD)** ngăn một chủ thể sở hữu hoặc sử dụng các quyền xung đột, ví dụ đồng thời tạo và phê duyệt cùng khoản thanh toán khi chính sách cấm. Kiểm thử ở hai cấp:
+**Separation of Duties (SoD)** prevents a subject from holding or exercising conflicting permissions, such as both creating and approving the same payment when policy forbids it. Test at two levels:
 
-1. **Static SoD:** khi gán role, IAM phát hiện xung đột và từ chối hoặc yêu cầu phê duyệt ngoại lệ.
-2. **Dynamic SoD:** khi thực hiện giao dịch, PEP kiểm tra điều kiện như người tạo không được là người duyệt cùng giao dịch, kể cả khi cả hai vai trò được cấp hợp lệ.
+1. **Static SoD:** when assigning roles, IAM detects the conflict and rejects or requires an exception approval.
+2. **Dynamic SoD:** when executing a transaction, the PEP enforces conditions such as preventing the creator from approving the same transaction, even if both roles are validly held.
 
-Một ngoại lệ tạm thời phải có actor phê duyệt, lý do, phạm vi, thời hạn và dấu vết; test cần chứng minh ngoại lệ chỉ có hiệu lực trong phạm vi và hết hạn đúng lúc. Với quyền quản trị đặc biệt (privileged access), kiểm tra quyền thực tế ở console/API sau khi phê duyệt, sau khi hết hạn và khi chủ thể đổi vai trò.
+A temporary exception requires an approver, justification, scope, expiration, and audit trail; tests must prove the exception applies strictly within scope and expires on time. For privileged access, test real permissions in the console/API after approval, after expiry, and when the subject changes roles.
 
-## 8. JML: các thay đổi quyền và thứ tự sự kiện
+## 8. JML: Permission Transitions and Event Ordering
 
 ### Joiner
 
-Người mới có thể được tạo account trước ngày hiệu lực nhưng chưa có quyền sử dụng. Sau khi xác minh và phê duyệt, cấp tập quyền tối thiểu theo role và thuộc tính. Test phải kiểm quyền đủ dùng và quyền ngoài phạm vi bị từ chối.
+New hires may have accounts created before their start date without operational permissions. After verification and approval, grant least-privilege entitlements by role and attributes. Tests must verify both sufficient access and denial of out-of-scope actions.
 
 ### Mover
 
-Người dùng chuyển Sales sang Finance: kỳ vọng quyền Finance được thêm, quyền Sales không còn hợp lệ bị gỡ. Kiểm tra quyền trực tiếp, nested groups, ABAC cache, token chứa claim cũ và khả năng truy cập API trong giai đoạn chuyển tiếp. Nếu có khoảng thời gian cần giữ quyền cũ, chỉ cho phép khi policy/ngoại lệ nêu rõ.
+User transfers from Sales to Finance: expect Finance permissions added and invalid Sales permissions removed. Check direct grants, nested groups, ABAC caches, tokens holding stale claims, and API access during transition windows. If a grace period is needed to retain old permissions, allow it only when explicitly specified by policy/exception.
 
 ### Leaver
 
-Khi Leaver có hiệu lực, chặn quyền tương tác và xử lý quyền ứng dụng, phiên và credentials trong SLA. Không chỉ dựa vào `active=false` tại SCIM; dùng session/token trước thời điểm Leaver thử truy cập tài nguyên thật.
+Once Leaver takes effect, block interactive access and handle app permissions, sessions, and credentials within SLA. Do not rely solely on SCIM `active=false`; use pre-Leaver sessions/tokens to attempt reading real resources.
 
-### Sự kiện trùng hoặc ngoài thứ tự
+### Duplicate or Out-of-Order Events
 
 ~~~text
 v10 JOINER: SALES
 v11 MOVER: FINANCE
 v12 LEAVER: TERMINATED
 
-Thứ tự nhận: v10, v12, v11
-Kỳ vọng cuối: TERMINATED; event v11 đến muộn không cấp lại FINANCE.
+Arrival order: v10, v12, v11
+Final expectation: TERMINATED; late event v11 must not re-grant FINANCE.
 ~~~
 
-Hệ thống cần cơ chế version hoặc đối chiếu nguồn tin cậy trước khi phục hồi quyền. Test replay cùng sự kiện không được tạo grant trùng hoặc thêm quyền ngoài ý muốn.
+The system needs versioning or authoritative source verification before restoring permissions. Replaying the same event must never generate duplicate grants or unintended permissions.
 
-## 9. Kiểm thử policy ở IdP, SSO, SCIM và ứng dụng
+## 9. Testing Policy Across IdP, SSO, SCIM, and Applications
 
-IdP/Directory thường cung cấp group, role và thuộc tính; SCIM đồng bộ chúng sang ứng dụng; SSO truyền identity/claim trong phiên. PEP tại ứng dụng có thể dùng claim token hoặc truy vấn quyền thời gian thực.
+IdP/Directory typically provides groups, roles, and attributes; SCIM synchronizes them to applications; SSO carries identity/claims in sessions. Application PEPs may inspect token claims or query permissions in real time.
 
-Các kiểm tra cần thực hiện:
+Required checks:
 
-1. **Policy engine:** PDP trả đúng quyết định cho request được xây dựng từ dữ liệu chính sách.
-2. **IdP mapping:** group, role, claims và các thuộc tính quan trọng khớp source of truth.
-3. **SCIM provisioning:** cập nhật nhóm/thu hồi quyền được ứng dụng nhận và readback chính xác.
-4. **Token/session:** claim cũ không dẫn tới quyền quá hạn; timeout, refresh và revoke được xử lý theo thiết kế.
-5. **API enforcement:** request ALLOW thực sự thành công, request DENY không trả dữ liệu và không thay đổi tài nguyên.
-6. **Local grants:** tài khoản có role cục bộ không tạo đường vòng ngoài policy trung tâm.
-7. **Failure behavior:** khi policy engine hoặc PIP lỗi, ứng dụng xử lý theo chế độ đã duyệt và không vô tình fail-open đối với tài nguyên nhạy cảm.
+1. **Policy engine:** PDP returns accurate decisions for requests built from policy data.
+2. **IdP mapping:** groups, roles, claims, and key attributes match the source of truth.
+3. **SCIM provisioning:** group updates/permission revocations are received and read back accurately by applications.
+4. **Tokens/sessions:** stale claims do not grant expired permissions; timeouts, refreshes, and revocations follow design.
+5. **API enforcement:** ALLOW requests genuinely succeed; DENY requests return no data and mutate no resources.
+6. **Local grants:** accounts holding local roles do not create bypasses around central policy.
+7. **Failure behavior:** when the policy engine or PIP fails, the application follows its approved failure mode and never accidentally fails open for sensitive resources.
 
-Với API trả `401 Unauthorized` khi chưa xác thực hoặc `403 Forbidden` khi thiếu quyền, cần phân biệt lớp gây lỗi. Test không nên chỉ kiểm mã HTTP: phải xác minh dữ liệu nhạy cảm không bị lộ và thao tác ghi không có side effect.
+For APIs returning `401 Unauthorized` when unauthenticated or `403 Forbidden` when lacking permission, distinguish the failing layer. Tests should not assert HTTP codes alone: verify sensitive data is unexposed and write operations produce no side effects.
 
-## 10. Ma trận testcase authorization
+## 10. Authorization Test Case Matrix
 
-| ID | Tình huống | Kỳ vọng | Ưu tiên |
+| ID | Scenario | Expected | Priority |
 |---|---|---|---|
-| Z01 | Role hợp lệ truy cập tài nguyên đúng phạm vi | ALLOW | Cao |
-| Z02 | Role thiếu quyền gọi thao tác nhạy cảm | DENY | Rất cao |
-| Z03 | Thay đổi resource ID sang tenant khác | DENY, không lộ dữ liệu | Rất cao |
-| Z04 | Nhóm lồng nhau cấp quyền ngoài dự kiến | Phát hiện entitlement thừa | Rất cao |
-| Z05 | Claim/attribute bị thiếu hoặc sai kiểu | Quyết định an toàn theo policy | Cao |
-| Z06 | ABAC chuyển vùng | Không còn truy cập vùng cũ sau SLA | Rất cao |
-| Z07 | Joiner chưa hiệu lực | Không cấp quyền truy cập | Rất cao |
-| Z08 | Mover đổi role | Thêm quyền mới, thu hồi quyền cũ | Rất cao |
-| Z09 | Leaver với phiên/token cũ | Không còn truy cập ngoài deadline | Rất cao |
-| Z10 | SoD tĩnh hoặc động bị vi phạm | DENY hoặc ngoại lệ có duyệt | Rất cao |
-| Z11 | Ngoại lệ đặc quyền hết hạn | DENY ngoài thời gian cho phép | Rất cao |
-| Z12 | SCIM cập nhật thất bại một đích | Partial failure, alert, reconciliation | Cao |
-| Z13 | Event cũ đến sau Leaver | Không kích hoạt lại grant | Rất cao |
-| Z14 | Quyền local còn sau gỡ IdP group | Phát hiện quyền tồn dư ở API | Rất cao |
-| Z15 | PIP/PDP không sẵn sàng | Xử lý theo policy lỗi, không bypass | Rất cao |
-| Z16 | Service principal gọi API vượt scope | DENY | Cao |
+| Z01 | Valid role accesses in-scope resource | ALLOW | High |
+| Z02 | Insufficient role calls sensitive action | DENY | Very High |
+| Z03 | Change resource ID to another tenant | DENY, no data leaked | Very High |
+| Z04 | Nested group grants unexpected permissions | Excess entitlement detected | Very High |
+| Z05 | Claim/attribute missing or wrong type | Safe decision per policy | High |
+| Z06 | ABAC region change | No access to old region past SLA | Very High |
+| Z07 | Pre-effective Joiner | No access granted | Very High |
+| Z08 | Mover role change | New permissions added, old revoked | Very High |
+| Z09 | Leaver with stale session/token | No access beyond deadline | Very High |
+| Z10 | Static or dynamic SoD violated | DENY or approved exception | Very High |
+| Z11 | Privileged exception expired | DENY outside permitted window | Very High |
+| Z12 | SCIM update fails on one target | Partial failure, alert, reconciliation | High |
+| Z13 | Stale event arrives after Leaver | Grants not reactivated | Very High |
+| Z14 | Local grant persists post-IdP group removal | Residual access detected at API | Very High |
+| Z15 | PIP/PDP unavailable | Handled per failure policy, no bypass | Very High |
+| Z16 | Service principal calls out-of-scope API | DENY | High |
 
-Ngoài quyết định ALLOW/DENY, test cần xác nhận đúng phiên bản chính sách, đúng tài nguyên, thời điểm, kết quả truy cập và audit correlation ID.
+Beyond ALLOW/DENY decisions, tests must verify accurate policy versions, resources, timestamps, access outcomes, and audit correlation IDs.
 
-## 11. Tự động hóa kiểm thử end-to-end
+## 11. End-to-End Test Automation
 
-Mã giả Python minh họa kiểm thử policy và enforcement. Các client, `eventually` và policy là abstraction của test harness, không phải API chuẩn:
+Python pseudocode illustrating policy and enforcement testing. Clients, `eventually`, and `policy` are test harness abstractions, not standard APIs:
 
 ~~~python
 def test_authorization_after_mover(hris, iam, crm, finance, policy):
@@ -260,32 +260,32 @@ def test_authorization_after_mover(hris, iam, crm, finance, policy):
     assert iam.identity_count(person_id) == 1
 ~~~
 
-Để kiểm tra quyền tồn dư do session, test cần giữ một token/phiên đã phát trước Mover rồi gọi lại chính API bị cấm. Với resource ID, nên thử cả ID hợp lệ được phép và ID thuộc người khác/tenant khác. Không dùng mock policy để thay thế kiểm thử PEP thực tế.
+To test session-induced residual access, retain a token/session issued before Mover and re-invoke the prohibited API. For resource IDs, test both authorized IDs and IDs owned by other users/tenants. Never substitute a policy mock for real PEP testing.
 
-## 12. Audit, reconciliation và điều kiện hoàn thành
+## 12. Auditing, Reconciliation, and Completion Criteria
 
-Mỗi kết quả kiểm thử authorization phải truy vết được:
+Every authorization test result must trace:
 
-- **Intent:** chính sách, role/attribute, ngoại lệ, phê duyệt và sự kiện JML.
-- **Decision:** PDP đã quyết định thế nào và vì sao, phiên bản policy và điều kiện liên quan.
-- **Execution:** IdP/SCIM update, API enforcement, kết quả thực thi và lỗi đồng bộ.
-- **Observation:** quyền có hiệu lực, thử truy cập ALLOW/DENY, thời điểm hội tụ và mức độ lệch SLA.
-- **Remediation:** finding về quyền tồn dư, người phụ trách, hành động sửa và kết quả readback.
+- **Intent:** policy, roles/attributes, exceptions, approvals, and JML events.
+- **Decision:** how and why the PDP decided, policy version, and relevant conditions.
+- **Execution:** IdP/SCIM updates, API enforcement, execution outcomes, and sync errors.
+- **Observation:** effective permissions, ALLOW/DENY access checks, convergence times, and SLA variance.
+- **Remediation:** residual access findings, owners, corrective actions, and readback outcomes.
 
-Không ghi nguyên văn access token, mật khẩu, private key hoặc thông tin cá nhân không cần thiết vào log. Với lỗi authorization, thông báo API nên tránh tiết lộ sự tồn tại của tài nguyên không được phép, tùy thiết kế bảo mật.
+Never log plaintext access tokens, passwords, private keys, or unnecessary personal data. On authorization errors, API messages should avoid leaking the existence of unauthorized resources, depending on security design.
 
-Bộ kiểm thử đạt khi các quyết định và enforcement cùng phản ánh policy, có cả ca dương/âm, kiểm soát được JML trong SLA, phát hiện quyền thừa từ các hệ thống đích và có chứng cứ audit. Không coi một bản ghi group trong IAM là bằng chứng đủ cho việc quyền tại ứng dụng đã bị thu hồi.
+A test suite passes when decisions and enforcement both reflect policy, positive and negative cases exist, JML transitions stay within SLA, excess grants in target systems are caught, and audit evidence is complete. Never treat an IAM group record alone as sufficient proof that application permissions have been revoked.
 
-## 13. Bài thực hành
+## 13. Hands-on Exercise
 
-Giả lập nhân viên `test-person-720` thuộc Sales VN có quyền đọc CRM VN; sau đó chuyển Finance và nghỉ việc. Hệ thống gồm HRIS, IdP, CRM hỗ trợ SCIM và ứng dụng Finance.
+Simulate employee `test-person-720` in Sales VN holding VN CRM read permissions; later transferring to Finance and offboarding. The system consists of an HRIS, IdP, SCIM-enabled CRM, and Finance application.
 
-1. Viết policy matrix cho `customer.read`, `customer.export.all`, `finance.report.read` và `finance.payment.approve`.
-2. Tạo testcase RBAC/ABAC với tài nguyên cùng vùng, khác vùng, thuộc tenant khác, attribute thiếu và role không được duyệt.
-3. Kiểm thử Joiner chưa có hiệu lực, rồi Joiner active; ghi kết quả ALLOW/DENY.
-4. Gửi sự kiện Mover, đo thời điểm quyền Finance được cấp và CRM bị thu hồi.
-5. Giữ một quyền CRM trực tiếp và một session cũ để chứng minh reconciliation và API test phát hiện quyền tồn dư.
-6. Gửi Leaver và sau đó replay Mover cũ; xác minh quyền Finance không được khôi phục.
-7. Xuất bảng `caseId, subject, action, resource, context, policyVersion, expected, actual, observedAt, evidence, outcome`.
+1. Write a policy matrix for `customer.read`, `customer.export.all`, `finance.report.read`, and `finance.payment.approve`.
+2. Create RBAC/ABAC test cases covering same-region, cross-region, cross-tenant resources, missing attributes, and unapproved roles.
+3. Test pre-effective Joiner, then active Joiner; record ALLOW/DENY results.
+4. Dispatch a Mover event, measuring when Finance permissions arrive and CRM permissions are revoked.
+5. Keep a direct CRM grant and an old session to prove reconciliation and API tests uncover residual access.
+6. Dispatch Leaver and then replay an old Mover; verify Finance permissions are not restored.
+7. Export a table with `caseId, subject, action, resource, context, policyVersion, expected, actual, observedAt, evidence, outcome`.
 
-Mỗi sai lệch phải gắn với tầng nguồn dữ liệu, policy decision, provisioning hay enforcement để xử lý đúng nguyên nhân. Giá trị của **test authorization policy** nằm ở khả năng chứng minh **đúng người được phép đúng hành động trên đúng tài nguyên, trong đúng điều kiện và đúng giai đoạn vòng đời**, đồng thời ngăn quyền truy cập tồn dư.
+Tie every discrepancy to data source, policy decision, provisioning, or enforcement to fix root causes. The value of **authorization policy testing** lies in proving **the right person is permitted the right action on the right resource under the right conditions at the right lifecycle stage**, while preventing residual access.

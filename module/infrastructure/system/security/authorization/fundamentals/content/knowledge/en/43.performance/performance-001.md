@@ -1,22 +1,22 @@
-# PDP latency: đo lường và tối ưu độ trễ quyết định phân quyền
+# PDP latency: measuring and optimizing authorization decision latency
 
-Trong ứng dụng nhiều tenant, một yêu cầu `GET /tenants/A/documents/doc-21` có thể cần kiểm tra vai trò, membership, owner, trạng thái tài liệu, chính sách ABAC và cả quyền cấp theo đối tượng. Nếu mỗi quyết định phải gọi dịch vụ policy ở xa, đọc nhiều nguồn dữ liệu rồi đánh giá một tập quy tắc lớn, độ trễ có thể trở thành phần đáng kể của thời gian phản hồi. Nhưng **bỏ bước phân quyền để nhanh hơn không phải là tối ưu hiệu năng**: đó là tạo lỗ hổng truy cập.
+In a multi-tenant application, a `GET /tenants/A/documents/doc-21` request may need to check roles, membership, owner, document status, ABAC policies, and object-level permissions. If every decision has to call a remote policy service, read multiple data sources, and evaluate a large rule set, latency can become a significant portion of the response time. However, **skipping the authorization step to go faster is not performance optimization**: it is creating an access vulnerability.
 
-**PDP latency** là thời gian để **Policy Decision Point (PDP)** trả quyết định phân quyền từ đầu vào và dữ liệu chính sách cần thiết. Khi tối ưu, cần xét cả thời gian **Policy Enforcement Point (PEP)** chuẩn bị đầu vào, lấy thuộc tính qua **Policy Information Point (PIP)**, gọi PDP, cưỡng chế kết quả và truy cập tài nguyên. Những phần này thường nằm trên đường xử lý quan trọng của API.
+**PDP latency** is the time taken for a **Policy Decision Point (PDP)** to return an authorization decision from the required inputs and policy data. When optimizing, it is also necessary to consider the time for the **Policy Enforcement Point (PEP)** to prepare inputs, fetch attributes via the **Policy Information Point (PIP)**, call the PDP, enforce the result, and access the resource. These parts typically sit on the critical path of the API.
 
-Bài thuộc chương **Performance** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Các ví dụ kết hợp mô hình **subject–action–resource–context**, RBAC/ABAC, phân quyền theo đối tượng và tenant, thực thi ở server, chính sách, kiểm toán và kiểm thử an toàn khi tối ưu hiệu năng.
+This lesson belongs to the **Performance** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. The examples combine the **subject–action–resource–context** model, RBAC/ABAC, object-level and tenant authorization, server-side enforcement, policies, auditing, and security testing during performance optimization.
 
-## 1. PDP, PEP, PIP: đo độ trễ của thành phần nào?
+## 1. PDP, PEP, PIP: which component's latency should be measured?
 
-Ba thành phần có trách nhiệm khác nhau:
+The three components have different responsibilities:
 
-| Thành phần | Trách nhiệm | Ví dụ thời gian cần đo |
+| Component | Responsibility | Example of time to measure |
 |---|---|---|
-| **PEP** (Policy Enforcement Point) | Nhận request, lấy danh tính đã xác thực, gọi policy, chặn ALLOW/DENY và thực thi hành động | Từ lúc bắt đầu kiểm tra quyền đến lúc hoàn tất quyết định |
-| **PDP** (Policy Decision Point) | Đánh giá chính sách để xác định ALLOW hoặc DENY | Từ lúc PDP nhận input đủ dữ liệu tới lúc trả effect |
-| **PIP** (Policy Information Point) | Cung cấp thuộc tính cần cho rule: membership, ACL, owner, tenant, context | Độ trễ từng lần lấy membership/resource/nhóm |
+| **PEP** (Policy Enforcement Point) | Receives the request, obtains the verified identity, calls the policy, blocks ALLOW/DENY, and executes the action | From the start of the permission check until the decision is completed |
+| **PDP** (Policy Decision Point) | Evaluates the policy to determine ALLOW or DENY | From when the PDP receives complete input data until it returns the effect |
+| **PIP** (Policy Information Point) | Provides attributes needed for rules: membership, ACL, owner, tenant, context | Latency of each membership/resource/group fetch |
 
-Có thể triển khai PDP **nhúng trong process** (thư viện/engine cùng service) hoặc **qua RPC/HTTP** tới một dịch vụ riêng. Với PDP từ xa, thời gian client thấy không chỉ là thời gian CPU đánh giá policy mà còn gồm network, connection pool, serialization, xếp hàng và có thể truy vấn thuộc tính ở xa.
+The PDP can be deployed **in-process** (a library/engine within the same service) or **via RPC/HTTP** to a separate service. With a remote PDP, the time seen by the client is not just the CPU time to evaluate the policy, but also includes network, connection pool, serialization, queueing, and possibly remote attribute queries.
 
 ~~~mermaid
 sequenceDiagram
@@ -28,118 +28,118 @@ sequenceDiagram
 
     U->>E: GET document
     E->>E: Authentication + parse action
-    E->>M: Lấy membership/attributes đã xác minh
+    E->>M: Fetch verified membership/attributes
     M-->>E: Subject & tenant context
-    E->>R: Resolve metadata tài nguyên theo tenant
+    E->>R: Resolve resource metadata by tenant
     R-->>E: Owner, status, version
     E->>P: Evaluate subject/action/resource/context
-    P-->>E: ALLOW hoặc DENY + policyVersion
-    alt DENY hoặc evaluation error
-        E-->>U: Chặn truy cập
+    P-->>E: ALLOW or DENY + policyVersion
+    alt DENY or evaluation error
+        E-->>U: Block access
     else ALLOW
-        E->>R: Query có tenant/permission scope
-        R-->>E: Dữ liệu được phép
+        E->>R: Query with tenant/permission scope
+        R-->>E: Permitted data
         E-->>U: Response
     end
 ~~~
 
-Trong hệ thống khác, PDP có thể gọi PIP trực tiếp hoặc policy được thực thi ngay trong SQL. **Hãy vẽ luồng thực tế trước khi đo**, tránh gắn nhãn “PDP latency” cho tổng thời gian database và network khi không hiểu các span.
+In other systems, the PDP may call the PIP directly, or the policy may be enforced right inside SQL. **Draw the actual flow before measuring**, avoiding labeling the combined database and network time as "PDP latency" without understanding the spans.
 
-### Hai khái niệm dễ nhầm
+### Two easily confused concepts
 
-- **Policy evaluation latency:** thời gian thực hiện rule trên tập input đã chuẩn bị, ví dụ `eval(input, policy)`.
-- **Authorization decision latency:** thời gian PEP phải chờ để có kết quả, có thể bao gồm lấy thuộc tính, kết nối, thực thi policy và retry có kiểm soát.
+- **Policy evaluation latency:** the time to execute rules on a prepared input set, e.g., `eval(input, policy)`.
+- **Authorization decision latency:** the time the PEP must wait to obtain a result, which may include fetching attributes, connecting, executing policy, and controlled retries.
 
-Báo cáo nên ghi rõ metric đo loại nào. Một PDP có thời gian evaluate rất thấp vẫn có thể khiến API chậm nếu PIP phải truy vấn N lần hoặc RPC xếp hàng dài.
+Reports should clearly state which metric is being measured. A PDP with very low evaluation time can still make an API slow if the PIP has to query N times or RPCs queue up for a long time.
 
-## 2. Phân rã latency trên critical path
+## 2. Decomposing latency on the critical path
 
-Gọi:
+Let:
 
-- `T_authn`: xác thực/giải mã ngữ cảnh danh tính.
-- `T_attributes`: tra membership, ACL, owner, tenant, resource state.
-- `T_transport`: serialization, queue và network của các lời gọi policy.
-- `T_policy`: đánh giá policy khi input đã sẵn sàng.
-- `T_enforce`: xử lý quyết định, dựng query có scope.
-- `T_data`: truy cập dữ liệu nghiệp vụ sau khi được phép.
+- `T_authn`: authenticating/decoding the identity context.
+- `T_attributes`: looking up membership, ACL, owner, tenant, and resource state.
+- `T_transport`: serialization, queue, and network of policy calls.
+- `T_policy`: evaluating the policy once input is ready.
+- `T_enforce`: handling the decision and building scoped queries.
+- `T_data`: accessing business data after being permitted.
 
-Với một luồng **tuần tự đơn giản**:
+For a **simple sequential** flow:
 
 ~~~text
 T_request ≈ T_authn + T_attributes + T_transport
           + T_policy + T_enforce + T_data + T_other
 ~~~
 
-Công thức này là mô hình khái niệm, không phải phép cộng đúng cho mọi hệ thống: một số thao tác chạy song song, một PIP có thể nằm trong PDP, và việc đo chồng span có thể đếm trùng. Thời gian quan trọng là **critical path thực đo từ request**, không phải tổng tùy ý các số trên dashboard.
+This formula is a conceptual model, not an exact sum for every system: some operations run in parallel, a PIP may sit inside the PDP, and overlapping span measurements can double-count. The important time is the **actual measured critical path from the request**, not an arbitrary sum of numbers on a dashboard.
 
-Ví dụ ngân sách độ trễ **minh họa**, không phải chuẩn ngành:
+An **illustrative** latency budget example, not an industry standard:
 
-| Phần | Ngân sách giả định cho một lần request |
+| Part | Hypothetical budget for a single request |
 |---|---:|
-| Authentication và định tuyến | 8 ms |
-| PIP/thuộc tính để quyết định | 20 ms |
-| RPC tới PDP và serialization | 12 ms |
+| Authentication and routing | 8 ms |
+| PIP/attributes for decision | 20 ms |
+| RPC to PDP and serialization | 12 ms |
 | Policy evaluation | 5 ms |
-| Cưỡng chế và query dữ liệu | 65 ms |
-| Phần còn lại/buffer | 40 ms |
-| **Tổng mục tiêu của ví dụ** | **150 ms** |
+| Enforcement and data query | 65 ms |
+| Remainder/buffer | 40 ms |
+| **Example total target** | **150 ms** |
 
-Con số không nên được sao chép thành SLO thực tế. Hãy chọn ngân sách dựa trên yêu cầu của sản phẩm, khả năng hạ tầng và dữ liệu đo. Đặc biệt, **p95/p99 của từng thành phần không thể cộng lại rồi tuyên bố đó là p95/p99 của tổng request**; percentile phải được tính từ dữ liệu end-to-end tương ứng.
+These numbers should not be copied as a real-world SLO. Choose a budget based on product requirements, infrastructure capabilities, and measured data. In particular, **component p95/p99 values cannot be added together and claimed as the total request p95/p99**; percentiles must be computed from the corresponding end-to-end data.
 
-### Những câu hỏi khi thấy request chậm
+### Questions to ask when requests are slow
 
-1. Chậm khi cache miss hay cả cache hit?
-2. PDP ở xa chậm vì network/queue hay chính quá trình evaluate?
-3. PIP bị N+1 trên từng tài nguyên, group hoặc thuộc tính không?
-4. Quyết định có cùng `action`, `resource.type`, `policyVersion` không?
-5. Mất thời gian ở cold start/compilation hoặc reload bundle?
-6. Một request tải hàng trăm object rồi kiểm tra quyền tuần tự?
-7. Hệ thống đang retry quá nhiều và nhân thêm độ trễ trong lúc dịch vụ policy lỗi?
-8. Có sự thay đổi tỷ lệ ALLOW/DENY làm phân bố đường xử lý khác trước không?
+1. Is it slow on cache misses or also on cache hits?
+2. Is the remote PDP slow because of network/queue or the evaluation process itself?
+3. Does the PIP suffer from N+1 queries per resource, group, or attribute?
+4. Do decisions share the same `action`, `resource.type`, and `policyVersion`?
+5. Is time lost during cold start/compilation or bundle reload?
+6. Does a single request load hundreds of objects and check permissions sequentially?
+7. Is the system retrying too much and amplifying latency while the policy service is failing?
+8. Has a shift in the ALLOW/DENY ratio changed the execution path distribution compared to before?
 
-## 3. Vì sao p50 không đủ: p95, p99, throughput và tail latency
+## 3. Why p50 is not enough: p95, p99, throughput, and tail latency
 
-**p50** là mức trung vị: khoảng một nửa phép đo không vượt giá trị đó. **p95** và **p99** mô tả các mức cao của phân bố; p99 thường nhạy với queue, GC pause, network spike, connection reuse hoặc một nhánh truy cập dữ liệu bất thường. Chúng không thể thay thế dữ liệu thô về timeout và số request.
+**p50** is the median: about half of the measurements do not exceed that value. **p95** and **p99** describe the upper levels of the distribution; p99 is often sensitive to queues, GC pauses, network spikes, connection reuse, or an unusual data access branch. They cannot replace raw data on timeouts and request counts.
 
-| Metric | Trả lời câu hỏi |
+| Metric | Question answered |
 |---|---|
-| `p50` | Trải nghiệm điển hình ra sao? |
-| `p95`, `p99` | Phần đuôi của phân bố có chậm nghiêm trọng không? |
-| `request_rate` | PDP nhận bao nhiêu lần evaluation mỗi giây? |
-| `in_flight`, queue depth | Có nghẽn do concurrency hoặc pool quá nhỏ không? |
-| `timeout_rate` | Bao nhiêu yêu cầu không nhận được quyết định đúng hạn? |
-| `evaluation_error_rate` | Bao nhiêu request không thể đánh giá chính sách? |
-| `cache_hit_ratio` | Có giảm số lần đánh giá không, và trên phạm vi nào? |
-| `decision_distribution` | Tỷ lệ ALLOW, DENY và ERROR có thay đổi bất thường không? |
+| `p50` | What is the typical experience? |
+| `p95`, `p99` | Is the tail of the distribution severely slow? |
+| `request_rate` | How many evaluations per second does the PDP receive? |
+| `in_flight`, queue depth | Is there contention due to concurrency or an undersized pool? |
+| `timeout_rate` | How many requests fail to receive a decision on time? |
+| `evaluation_error_rate` | How many requests cannot evaluate the policy? |
+| `cache_hit_ratio` | Does it reduce evaluation counts, and within what scope? |
+| `decision_distribution` | Is the ratio of ALLOW, DENY, and ERROR changing abnormally? |
 
-Một biểu đồ p50 đẹp nhưng p99 tăng mạnh có thể khiến tác vụ quan trọng thường xuyên timeout, nhất là khi một request cần **nhiều** lần authorization. Ngược lại, tối ưu p99 bằng cách bỏ kiểm tra ACL là đánh đổi không thể chấp nhận.
+A chart with a good p50 but a spiking p99 can cause critical tasks to time out frequently, especially when a single request needs **multiple** authorization checks. Conversely, optimizing p99 by skipping ACL checks is an unacceptable trade-off.
 
-**SLO phải nói rõ phạm vi:** ví dụ “99% lượt đánh giá PDP trong luồng đọc tài liệu thông thường hoàn thành trong ngưỡng nội bộ đã chọn, ở tải thiết kế, khi dependencies khỏe mạnh”, đi kèm SLO cho **decision availability** và end-to-end request. Ngưỡng, tải, thời gian quan sát và cách tính lỗi phải được công bố; ví dụ này không áp đặt một ngưỡng cố định.
+**SLOs must state their scope clearly:** for example, "99% of PDP evaluations in normal document-read flows complete within the chosen internal threshold, at design load, when dependencies are healthy," accompanied by SLOs for **decision availability** and end-to-end requests. Thresholds, load, observation windows, and error accounting must be published; this example does not impose a fixed threshold.
 
-## 4. Nguồn gây chậm PDP phổ biến
+## 4. Common sources of slow PDP performance
 
-| Nguyên nhân | Dấu hiệu | Cách cải thiện và điều kiện an toàn |
+| Cause | Symptom | Improvement and safety condition |
 |---|---|---|
-| **PIP N+1** | Mỗi object hoặc group tạo một DB/RPC call | Batch lookup, query có scope và index; vẫn kiểm tra mọi object được trả |
-| **Remote PDP nhiều hop** | Evaluate CPU nhanh, client wait lâu | Kết nối tái sử dụng, bố trí mạng hợp lý, cân nhắc PDP in-process |
-| **Cold start / compile policy** | Spike sau rollout/restart | Precompile/load bundle trước nhận traffic, warm-up có kiểm soát |
-| **Rule phức tạp hoặc duyệt tập dữ liệu lớn** | CPU/eval time tăng theo số quan hệ | Tiền xử lý dữ liệu, index, policy simplification, partial evaluation khi phù hợp |
-| **Thuộc tính dư thừa hoặc payload lớn** | Serialization và parse chiếm nhiều thời gian | Input schema tối thiểu; tránh gửi cả document/token sang PDP |
-| **Query membership/ACL thiếu index** | DB wait tăng khi dữ liệu lớn | Index theo tenant/subject/resource; query plan và load test |
-| **Connection pool cạn** | Queue và p99 cao khi concurrency tăng | Pool/bulkhead, capacity planning và backpressure |
-| **Retry trên timeout** | Traffic PDP tăng trong khi đã lỗi | Deadline chung, retry budget rất nhỏ và idempotent khi hợp lệ |
-| **Cache sai hoặc stale** | Hit cao nhưng quyết định sai | Thiết kế lại cache theo đầy đủ scope và revision; ưu tiên an toàn |
-| **Log đồng bộ quá nặng** | Decision nhanh nhưng latency PEP cao | Log cấu trúc bất đồng bộ có kiểm soát, bảo đảm audit bắt buộc |
-| **Rule gọi nhiều external functions** | Độ trễ không ổn định | Giảm external dependency, cung cấp PIP snapshot phù hợp |
+| **PIP N+1** | Each object or group triggers a DB/RPC call | Batch lookups, scoped and indexed queries; still check every returned object |
+| **Remote PDP multiple hops** | Fast CPU evaluation, long client wait | Connection reuse, sensible network topology, consider in-process PDP |
+| **Cold start / policy compile** | Spikes after rollout/restart | Precompile/load bundles before serving traffic, controlled warm-up |
+| **Complex rules or scanning large datasets** | CPU/eval time grows with relationship count | Preprocess data, index, policy simplification, partial evaluation when appropriate |
+| **Redundant attributes or large payloads** | Serialization and parsing take excessive time | Minimal input schema; avoid sending entire documents/tokens to the PDP |
+| **Unindexed membership/ACL queries** | DB wait grows as data grows | Index by tenant/subject/resource; query plans and load tests |
+| **Exhausted connection pool** | High queue and p99 under rising concurrency | Pool/bulkhead, capacity planning, and backpressure |
+| **Retries on timeout** | PDP traffic rises while already failing | Shared deadline, very small retry budget, and idempotent where valid |
+| **Wrong or stale cache** | High hit rate but wrong decisions | Redesign cache with full scope and revisions; prioritize safety |
+| **Heavy synchronous logging** | Fast decision but high PEP latency | Controlled asynchronous structured logging, preserving mandatory audit |
+| **Rules calling external functions** | Unstable latency | Reduce external dependencies, provide appropriate PIP snapshots |
 
-Không có một kỹ thuật đúng cho mọi workload. Nếu đo thấy phần lớn thời gian ở PIP, tối ưu CPU của policy engine có thể hầu như không thay đổi độ trễ API.
+No single technique fits every workload. If measurements show most of the time is spent in the PIP, optimizing the policy engine's CPU may barely change API latency.
 
-## 5. N+1 authorization: lỗi hiệu năng điển hình khi đọc danh sách
+## 5. N+1 authorization: the classic performance bug when reading lists
 
-Giả sử endpoint danh sách trả 100 tài liệu, và code gọi PDP tuần tự một lần cho mỗi bản ghi:
+Suppose a list endpoint returns 100 documents, and the code calls the PDP sequentially once per record:
 
 ~~~typescript
-// Kém hiệu quả: 1 lần lookup list + N lần remote PDP.
+// Inefficient: 1 list lookup + N remote PDP calls.
 const documents = await repo.listByTenant(tenantId);
 
 const visible = [];
@@ -155,17 +155,17 @@ for (const doc of documents) {
 return visible;
 ~~~
 
-Vấn đề không chỉ ở độ trễ. Nếu `listByTenant` đã trả 100 tài liệu mà chưa có authorization, thông tin ngoài quyền có thể đi vào memory, cache, log hoặc pagination. Ngoài ra, phân trang trước rồi lọc sau làm page rỗng hoặc thiếu dữ liệu; count có thể lộ tổng số bản ghi trong tenant.
+The issue is not just latency. If `listByTenant` already returned 100 documents without authorization, unauthorized information may enter memory, caches, logs, or pagination. Furthermore, paginating first and filtering afterward produces empty or incomplete pages; counts can leak the total number of records in the tenant.
 
-### Cách tiếp cận tốt hơn
+### Better approaches
 
-- **Query pushdown:** đưa điều kiện tenant, membership, owner/ACL/ABAC có thể biểu diễn thành predicate vào truy vấn.
-- **Batch authorization:** khi policy không thể chuyển xuống SQL, đánh giá tập resource theo batch có giới hạn, nhưng chỉ làm như vậy khi engine hỗ trợ semantics tương đương và không đưa dữ liệu không được phép ra ngoài.
-- **Precompute relation/index:** với membership hay group hierarchy có cấu trúc, chuẩn hóa/đánh chỉ mục mối quan hệ đáng tin thay vì dựng lại cho từng object.
-- **Policy-aware pagination:** lọc theo quyền **trước** phân trang và count; nếu không thể, thiết kế thuật toán phân trang an toàn thay vì giả số lượng.
-- **Đo cả số lần PDP gọi:** `authorization_evaluations_per_request` giúp phát hiện N+1 dù latency mỗi call nhỏ.
+- **Query pushdown:** push expressible tenant, membership, owner/ACL/ABAC conditions as predicates into the query.
+- **Batch authorization:** when policy cannot be pushed down to SQL, evaluate a bounded batch of resources, but only do so when the engine supports equivalent semantics and does not expose unauthorized data.
+- **Precompute relations/indexes:** for structured memberships or group hierarchies, normalize/index trusted relationships instead of rebuilding them per object.
+- **Policy-aware pagination:** filter by permissions **before** pagination and counting; if impossible, design a safe pagination algorithm instead of faking counts.
+- **Measure PDP call count too:** `authorization_evaluations_per_request` helps detect N+1 even if each call's latency is small.
 
-Một SQL minh họa cho chính sách **read**: thành viên active tenant được đọc tài liệu do mình sở hữu, tài liệu tenant-visible, hoặc admin trong cùng tenant có quyền đọc.
+An illustrative SQL query for a **read** policy: active tenant members can read documents they own, tenant-visible documents, or admins within the same tenant have read permission.
 
 ~~~sql
 SELECT d.id, d.title, d.version
@@ -185,61 +185,61 @@ ORDER BY d.id
 LIMIT $3;
 ~~~
 
-**Đây là một policy ví dụ, không phải phép dịch tự động cho mọi RBAC/ABAC.** Nếu còn ACL theo nhóm, classification hay policy đặc biệt, query phải biểu diễn đúng các điều kiện đó. Test phải chứng minh SQL và quyết định PDP nhất quán, bao gồm các ca ngoài tenant, tài liệu private và user bị thu hồi membership.
+**This is an example policy, not an automatic translation for all RBAC/ABAC.** If there are also group ACLs, classifications, or special policies, the query must accurately express those conditions. Tests must prove SQL and PDP decisions are consistent, including out-of-tenant cases, private documents, and users with revoked memberships.
 
-Đối với search/export/batch, không thể áp dụng “nâng performance” bằng cách bỏ kiểm tra từng resource mà không có ràng buộc tương đương ở tầng truy vấn hoặc policy.
+For search/export/batch, you cannot apply a "performance boost" by skipping per-resource checks without equivalent enforcement at the query or policy layer.
 
-## 6. Local PDP và remote PDP: đánh đổi thực tế
+## 6. Local PDP vs. remote PDP: practical trade-offs
 
-| Tiêu chí | PDP trong process / sidecar | PDP tập trung từ xa |
+| Criterion | In-process / sidecar PDP | Centralized remote PDP |
 |---|---|---|
-| **Độ trễ đường đi** | Thường tránh một số network hop | Có chi phí network/RPC/queue |
-| **Quản lý phiên bản** | Cần đồng bộ policy bundle trên nhiều instance | Dễ quản lý tập trung hơn nhưng vẫn có rollout/version |
-| **Dữ liệu động** | Cần cơ chế PIP/revision đáng tin | Có thể tích hợp PIP tập trung, vẫn có chi phí truy vấn |
-| **Cô lập lỗi** | PDP lỗi có thể ảnh hưởng process hoặc node | Lỗi dịch vụ policy có thể ảnh hưởng nhiều caller |
-| **Scale** | Tăng theo số service replicas | Scale PDP độc lập, cần capacity planning |
-| **Bảo mật** | Phải bảo vệ quyền sửa bundle/engine trong service | Phải bảo vệ network, mTLS, audience, authz cho evaluate API |
-| **Observability** | Cần chuẩn hóa trace/metrics trên các instance | Dễ đo service chung nhưng phải nối span với PEP |
+| **Path latency** | Usually avoids some network hops | Incurs network/RPC/queue overhead |
+| **Version management** | Needs policy bundle sync across many instances | Easier to manage centrally, though rollout/versioning still applies |
+| **Dynamic data** | Needs reliable PIP/revision mechanisms | Can integrate centralized PIP, still has query costs |
+| **Fault isolation** | PDP error may affect the process or node | Policy service outage can affect many callers |
+| **Scaling** | Scales with service replicas | Scales PDP independently, requires capacity planning |
+| **Security** | Must protect permissions to modify bundle/engine in service | Must protect network, mTLS, audience, authz for evaluate API |
+| **Observability** | Requires standardized traces/metrics across instances | Easier to measure shared service, but must link spans with PEP |
 
-Không thể kết luận luôn dùng local hoặc remote. Nếu policy dùng dữ liệu membership cập nhật liên tục, một local evaluator nhanh nhưng dùng snapshot cũ có thể sai; nếu remote PDP có mọi thuộc tính đáng tin và được tối ưu tốt, nó có thể đáp ứng mục tiêu. Lựa chọn nên dựa trên **độ trễ end-to-end, tính nhất quán quyền, chi phí vận hành và khả năng chịu lỗi**.
+You cannot conclude that local or remote should always be used. If a policy uses continuously updated membership data, a fast local evaluator using a stale snapshot can be wrong; if a remote PDP has all trusted attributes and is well optimized, it can meet targets. The choice should be based on **end-to-end latency, permission consistency, operational cost, and fault tolerance**.
 
-**Policy bundle version không đồng nghĩa permission-data version.** Đổi role của user có thể làm quyết định thay đổi dù Rego/Cedar/source policy không hề được deploy mới. Đừng coi việc cache bundle trong process là đủ để bảo đảm dữ liệu authorization hiện hành.
+**Policy bundle version is not synonymous with permission-data version.** Changing a user's role can change the decision even though Rego/Cedar/policy source has not been redeployed. Do not treat caching the bundle in-process as sufficient to guarantee up-to-date authorization data.
 
-## 7. Giảm chi phí PIP mà không đánh mất tính đúng của quyết định
+## 7. Reducing PIP cost without losing decision correctness
 
-Một yêu cầu authorization lý tưởng mang **ít thuộc tính nhất nhưng đủ để quyết định chính xác**. Thuộc tính nên đến từ nguồn có thẩm quyền phía server.
+An ideal authorization request carries **the fewest attributes needed yet enough to decide accurately**. Attributes should come from authoritative server-side sources.
 
-| Thuộc tính | Nguồn ví dụ | Lưu ý về hiệu năng và an toàn |
+| Attribute | Example source | Performance and safety notes |
 |---|---|---|
-| `subject.id` | Token/session đã xác thực | Không tin `userId` do client khai |
-| `membership.status/role` | Bảng membership | Query/index theo tenant + subject, xét revoke |
-| `resource.tenantId/ownerId` | Repository | Tra cứu có tenant scope, không lấy từ body |
-| `resource.status/version` | Bản ghi hiện hành | Hỗ trợ TOCTOU và cache invalidation |
-| `groups/ACL` | Quan hệ group/sharing | Batch lookup theo phạm vi có thể truy cập |
-| `policyVersion` | PDP/bundle có kiểm soát | Ghi version thực tế được dùng |
-| `stepUp/context` | Server-side assurance state | Không dùng lâu dài giá trị đã hết hiệu lực |
+| `subject.id` | Verified token/session | Do not trust client-asserted `userId` |
+| `membership.status/role` | Membership table | Query/index by tenant + subject, check revocation |
+| `resource.tenantId/ownerId` | Repository | Tenant-scoped lookup, do not take from body |
+| `resource.status/version` | Current record | Supports TOCTOU protection and cache invalidation |
+| `groups/ACL` | Group/sharing relations | Batch lookup within accessible scope |
+| `policyVersion` | Controlled PDP/bundle | Record the actual version used |
+| `stepUp/context` | Server-side assurance state | Do not reuse expired values long-term |
 
-Một số cách tối ưu hợp lý:
+Reasonable optimization practices:
 
-1. Chỉ tra cứu các thuộc tính rule của **action hiện tại** thực sự cần.
-2. Khi cần nhiều membership/group, dùng truy vấn batch thay vì một request cho từng quan hệ.
-3. Tránh truy vấn toàn bộ sơ đồ tổ chức nếu chỉ cần membership của tenant đích.
-4. Sử dụng index có tenant prefix theo truy vấn phổ biến; đánh giá query plan khi tải tăng.
-5. Với dữ liệu không thay đổi trong một request, tránh fetch lặp lại, nhưng không kéo dài một snapshot trái chính sách qua nhiều request.
-6. Khi PIP bất khả dụng, trả **evaluation error** và chặn thao tác; không thay bằng thuộc tính do client gửi hoặc ALLOW cache không đáng tin.
+1. Only look up attributes that the rules for the **current action** actually need.
+2. When multiple memberships/groups are needed, use batch queries instead of one request per relation.
+3. Avoid querying the entire org chart if only the target tenant's membership is needed.
+4. Use indexes with a tenant prefix matching common queries; evaluate query plans as load grows.
+5. For data that does not change within a single request, avoid repeated fetches, but do not extend a policy-violating snapshot across multiple requests.
+6. When the PIP is unavailable, return an **evaluation error** and block the operation; do not substitute client-sent attributes or untrusted ALLOW caches.
 
-**Không đánh đổi bằng cách bỏ kiểm tra tenant:** một query membership theo `user_id` nhưng không có `tenant_id` có thể lấy nhầm role ở tenant khác, vừa sai bảo mật vừa khiến profiling đánh lừa vì query “nhanh”.
+**Do not trade off by dropping tenant checks:** a membership query by `user_id` without `tenant_id` can pick up a role from another tenant—both a security bug and misleading in profiling because the query looks "fast".
 
-## 8. Caching quyết định: giảm latency nhưng phải giữ ranh giới quyền
+## 8. Decision caching: reducing latency while preserving permission boundaries
 
-Cache có thể giảm số lần đánh giá PDP nhưng cũng có thể kéo dài một quyền **đã bị thu hồi**. Cần phân biệt:
+Caching can reduce the number of PDP evaluations, but it can also prolong a **revoked** permission. Distinguish between:
 
-- **Policy bundle cache:** giữ mã/chính sách đã được xác minh và có version.
-- **PIP data cache:** giữ membership/ACL/owner với chiến lược revision/invalidation rõ.
-- **Decision cache:** giữ `ALLOW` hoặc `DENY` cho input tương ứng.
-- **Resource/result cache:** giữ dữ liệu nghiệp vụ được trả về; có rủi ro leak dù decision đúng.
+- **Policy bundle cache:** holds verified, versioned policy code/rules.
+- **PIP data cache:** holds membership/ACL/owner with a clear revision/invalidation strategy.
+- **Decision cache:** holds `ALLOW` or `DENY` for the corresponding input.
+- **Resource/result cache:** holds returned business data; carries leak risk even if the decision is right.
 
-### Những chiều phải xem xét khi đặt decision cache key
+### Dimensions to consider when designing a decision cache key
 
 ~~~text
 Cache key concept:
@@ -252,65 +252,65 @@ Cache key concept:
   + security-relevant context
 ~~~
 
-Không nên nối chuỗi thô dễ va chạm; dùng mã hóa canonical. Không ghi raw access token, cookie hoặc secret vào key hoặc log. Các trường như client IP, thời gian, device assurance và policy conditions chỉ nên đưa vào key khi hệ thống có semantics và tính nhất quán tương ứng; nếu quá biến động thì **không cache decision** là lựa chọn tốt hơn.
+Avoid raw string concatenation prone to collisions; use canonical encoding. Do not include raw access tokens, cookies, or secrets in keys or logs. Fields such as client IP, time, device assurance, and policy conditions should only be included in the key when the system has matching semantics and consistency; if they are too volatile, **not caching the decision** is the better option.
 
-Rủi ro ví dụ:
+Example risk:
 
 ~~~text
-T0: Bình được cấp quyền đọc doc-21.
-T1: PDP trả ALLOW; service cache trong 10 phút.
-T2: Admin thu hồi quyền của Bình.
-T3: Bình yêu cầu lại doc-21.
-T4: Nếu cache ALLOW cũ được tin vô điều kiện, dữ liệu bị lộ.
+T0: Binh is granted read access to doc-21.
+T1: PDP returns ALLOW; service caches for 10 minutes.
+T2: Admin revokes Binh's permission.
+T3: Binh requests doc-21 again.
+T4: If the stale ALLOW cache is trusted unconditionally, data is exposed.
 ~~~
 
-TTL 10 phút là giả định minh họa; **TTL ngắn hơn chỉ thu nhỏ cửa sổ stale**, không tạo bảo đảm revoke ngay. Với hệ thống đòi hỏi thu hồi quyền tức thì, PEP phải kiểm tra revision/nguồn sự thật hiện hành hoặc chọn không cache ALLOW cho action đó.
+A 10-minute TTL is an illustrative assumption; **a shorter TTL only shrinks the stale window**, it does not provide immediate revocation guarantees. For systems requiring immediate permission revocation, the PEP must check the current revision/source of truth or choose not to cache ALLOW for that action.
 
-**Negative caching (DENY/403/404)** cũng cần scope: một `DENY` của user A không được áp cho user B; một 404 trước khi được cấp quyền không được chặn người vừa có quyền. Đừng cho cache hit bỏ qua xác thực hoặc ownership/tenant guard.
+**Negative caching (DENY/403/404)** also needs scoping: a `DENY` for user A must not apply to user B; a 404 before permission was granted must not block someone newly granted access. Never let a cache hit bypass authentication or ownership/tenant guards.
 
-### Khi nào không nên cache?
+### When should you not cache?
 
-- Quyết định cho action high-risk: cấp admin, chuyển quyền owner, xóa tenant, phê duyệt tài chính.
-- Policy phụ thuộc điều kiện thay đổi nhanh hoặc cần bảo đảm thời điểm thực thi.
-- Không có cơ chế invalidation/revision đáng tin cho membership và resource.
-- Không thể biểu diễn đầy đủ subject/action/resource/context trong key mà không lộ dữ liệu nhạy cảm.
-- Cache chung của CDN/proxy không có cơ chế cô lập người dùng và tenant phù hợp.
+- Decisions for high-risk actions: granting admin, transferring ownership, deleting a tenant, financial approvals.
+- Policies depending on rapidly changing conditions or requiring execution-time guarantees.
+- No reliable invalidation/revision mechanism exists for memberships and resources.
+- Subject/action/resource/context cannot be fully represented in the key without exposing sensitive data.
+- Shared CDN/proxy caches without proper user and tenant isolation mechanisms.
 
-**Tỷ lệ cache hit không phải metric bảo mật.** Chỉ tối ưu hit ratio khi đã chứng minh mọi hit vẫn tương ứng với quyết định hợp lệ trong ngữ cảnh hiện tại.
+**Cache hit ratio is not a security metric.** Optimize hit ratio only after proving every hit still corresponds to a valid decision in the current context.
 
-## 9. Deadline, timeout và fail closed
+## 9. Deadlines, timeouts, and fail closed
 
-Một request không được chờ PDP vô hạn. Nhưng timeout cũng không được chuyển thành ALLOW để “tránh làm người dùng khó chịu”.
+A request must not wait on the PDP indefinitely. Yet a timeout must also never be turned into ALLOW to "avoid annoying the user."
 
-Ví dụ cách diễn giải trạng thái:
+Example status interpretation:
 
-| Kết quả PDP | Ý nghĩa | Xử lý PEP |
+| PDP Result | Meaning | PEP Handling |
 |---|---|---|
-| `ALLOW` | Policy đã xác nhận có quyền cho input/version cụ thể | Tiếp tục với guard tại repository |
-| `DENY` | Policy xác nhận không cấp quyền | Chặn: 403 hoặc 404 theo hợp đồng |
-| **Timeout / unavailable / malformed response** | Chưa có quyết định đáng tin | **Fail closed**, trả lỗi dịch vụ phù hợp; ghi evaluation error |
-| Input thiếu thuộc tính bắt buộc | Không đủ cơ sở ra quyết định | Không ALLOW; deny hoặc evaluation error theo hợp đồng policy |
-| Mất authentication | Không có principal hợp lệ | 401 theo hợp đồng authn, không giả là DENY policy |
+| `ALLOW` | Policy confirmed permission for the specific input/version | Proceed with repository guards |
+| `DENY` | Policy confirmed permission is not granted | Block: 403 or 404 per API contract |
+| **Timeout / unavailable / malformed response** | No trustworthy decision available | **Fail closed**, return appropriate service error; record evaluation error |
+| Input missing required attributes | Insufficient basis to decide | Do not ALLOW; deny or evaluation error per policy contract |
+| Missing authentication | No valid principal | 401 per authn contract, do not pretend it is a policy DENY |
 
-Một hệ thống có thể chọn 503 cho PDP unavailable, nhưng cần phân biệt lỗi hạ tầng với DENY do policy trong audit/telemetry; không giả vờ mọi lỗi PDP là “người dùng không có quyền”.
+A system may choose 503 for PDP unavailable, but must distinguish infrastructure errors from policy DENYs in audit/telemetry; do not pretend every PDP failure means "the user lacks permission."
 
-### Deadline chung thay vì retry không giới hạn
+### Shared deadline instead of unbounded retries
 
-Giả sử PEP dành một budget nhất định cho authorization. Nếu RPC tới PDP đã dùng gần hết budget, retry toàn bộ chuỗi PIP và PDP có thể khiến response chậm hơn, tăng tải khi hệ thống vốn đang lỗi và tạo **retry storm**.
+Suppose the PEP allocates a certain budget for authorization. If an RPC to the PDP has already consumed most of the budget, retrying the entire PIP and PDP chain can make the response slower, increase load while the system is already failing, and cause a **retry storm**.
 
-Ưu tiên:
+Prefer:
 
-1. Truyền deadline còn lại qua các lời gọi PIP/PDP.
-2. Đặt timeout cho network, connection acquire và tổng operation.
-3. Retry chỉ khi có cơ sở an toàn, trong một retry budget nhỏ, có backoff/jitter phù hợp.
-4. Dùng connection pooling, bulkhead và backpressure để tránh dồn hàng đợi vô hạn.
-5. Nếu hết hạn hoặc lỗi không thể đánh giá an toàn, **không thực thi business action**.
-6. Đo riêng timeout, cancellation, dependency error và DENY.
+1. Propagate the remaining deadline across PIP/PDP calls.
+2. Set timeouts for network, connection acquire, and the overall operation.
+3. Retry only when safely justified, within a small retry budget, with appropriate backoff/jitter.
+4. Use connection pooling, bulkheads, and backpressure to prevent unbounded queueing.
+5. If expired or an error prevents safe evaluation, **do not execute the business action**.
+6. Measure timeouts, cancellations, dependency errors, and DENYs separately.
 
-**Mã giả TypeScript minh họa** cho một PEP gọi remote PDP. Các interface và error class do ứng dụng cung cấp; đây không phải chương trình production hoàn chỉnh:
+**Illustrative TypeScript pseudocode** for a PEP calling a remote PDP. Interfaces and error classes are provided by the application; this is not a complete production program:
 
 ~~~typescript
-type Principal = { userId: string }; // Từ authentication đáng tin
+type Principal = { userId: string }; // From trusted authentication
 type Resource = {
   id: string;
   tenantId: string;
@@ -358,9 +358,9 @@ async function updateDocumentWithAuthorization(
   );
   if (!document) throw new ResourceNotVisibleError();
 
-  // Ví dụ runtime có AbortSignal.timeout; hệ thống thực
-  // phải tính deadline chung, không reset budget cho từng bước.
-  const signal = AbortSignal.timeout(40); // 40 ms chỉ để minh họa
+  // Example runtime has AbortSignal.timeout; real systems
+  // must compute a shared deadline, not reset the budget per step.
+  const signal = AbortSignal.timeout(40); // 40 ms for illustration only
   const started = performance.now();
   let decision: Decision;
 
@@ -382,8 +382,8 @@ async function updateDocumentWithAuthorization(
     deps.metrics.observeEvaluationFailure(
       performance.now() - started
     );
-    // Timeout/network/PDP lỗi không phải DENY vì policy.
-    // Không tiếp tục UPDATE hoặc dùng ALLOW cũ.
+    // Timeout/network/PDP error is not a policy DENY.
+    // Do not proceed with UPDATE or use a stale ALLOW.
     throw new AuthorizationUnavailableError();
   }
 
@@ -391,8 +391,8 @@ async function updateDocumentWithAuthorization(
     throw new ResourceNotVisibleError();
   }
 
-  // UPDATE này vẫn phải kiểm tra tenant, actor, role,
-  // owner, status và expectedVersion ở database.
+  // This UPDATE must still check tenant, actor, role,
+  // owner, status, and expectedVersion in the database.
   const updated = await deps.repo.updateOwnedDraftIfAuthorized({
     tenantId: requestedTenantId,
     documentId,
@@ -406,23 +406,23 @@ async function updateDocumentWithAuthorization(
 }
 ~~~
 
-**Những giới hạn cần lưu ý:** `AbortSignal.timeout` cần runtime hỗ trợ, và việc một signal bị hủy **không bảo đảm mọi client/transport đã dừng**; adapter phải truyền signal vào RPC và xử lý kết quả đến muộn an toàn. Mã chưa minh họa toàn bộ validate input, transaction, tracing hoặc cancellation phía caller. Trong production, dùng **deadline end-to-end còn lại**, không đơn giản cấp mới 40 ms sau các bước PIP đã tiêu thời gian.
+**Limitations to note:** `AbortSignal.timeout` requires runtime support, and an aborted signal **does not guarantee every client/transport has stopped**; adapters must pass the signal into RPCs and handle late-arriving results safely. The code does not yet illustrate full input validation, transactions, tracing, or caller-side cancellation. In production, use the **remaining end-to-end deadline**, rather than simply granting a fresh 40 ms after PIP steps have already spent time.
 
-Nếu có cache quyết định, PEP vẫn phải áp dụng toàn bộ quy tắc key, revision, invalidation và ràng buộc update. Cache không được biến thành đường bypass của policy trong nhánh timeout.
+If a decision cache exists, the PEP must still apply all key, revision, invalidation, and update constraint rules. Caches must never become a policy bypass path on the timeout branch.
 
-## 10. Dữ liệu thay đổi khi đang đánh giá: TOCTOU cũng là vấn đề latency
+## 10. Data changing during evaluation: TOCTOU is also a latency issue
 
-Một cách tối ưu sai là giảm số lần kiểm tra bằng cách đọc metadata một lần, rồi cho phép thao tác lâu sau đó mà không xác minh điều kiện hiện hành.
+A flawed optimization reduces checks by reading metadata once and then allowing an operation long afterward without verifying current conditions.
 
 ~~~text
-T0: An là owner doc-21, membership active.
-T1: PEP gọi PDP → ALLOW.
-T2: Một admin chuyển owner doc-21 sang Bình.
-T3: An UPDATE doc-21 với WHERE id = ...
-T4: Hệ thống cho phép cập nhật dù quyền đã thay đổi.
+T0: An is the owner of doc-21, active membership.
+T1: PEP calls PDP -> ALLOW.
+T2: An admin transfers ownership of doc-21 to Binh.
+T3: An UPDATEs doc-21 with WHERE id = ...
+T4: The system allows the update even though permissions changed.
 ~~~
 
-Dù thời gian PDP chỉ vài mili giây, một thay đổi đồng thời vẫn có thể xảy ra. Với mutation, cần ràng buộc lại các điều kiện bảo vệ ở **lệnh ghi hoặc transaction phù hợp**:
+Even if PDP time is only a few milliseconds, concurrent changes can still happen. For mutations, re-bind the guard conditions in the **write statement or appropriate transaction**:
 
 ~~~sql
 UPDATE documents AS d
@@ -442,13 +442,13 @@ WHERE d.id = $2
 RETURNING d.id, d.version;
 ~~~
 
-Chính sách ví dụ: editor/admin chỉ được sửa draft do mình sở hữu trong tenant. Đây là query mẫu, không phải biểu thức tương đương với mọi policy RBAC/ABAC. Khi có ACL hoặc quyền cấp đối tượng khác, điều kiện DB phải nhất quán với policy; kiểm thử integration để không xuất hiện **policy drift**.
+Example policy: editors/admins may only edit drafts they own within the tenant. This is a sample query, not an equivalent expression for every RBAC/ABAC policy. When ACLs or other object-level permissions exist, DB conditions must remain consistent with the policy; integration test to prevent **policy drift**.
 
-**Không tối ưu bằng cách bỏ WHERE tenant/owner/status/version hoặc bỏ kiểm tra affected rows**. Một UPDATE nhanh nhưng vượt quyền là thất bại bảo mật.
+**Never optimize by dropping WHERE tenant/owner/status/version or skipping affected-row checks.** A fast UPDATE that exceeds authorization is a security failure.
 
-## 11. Instrumentation: thấy được PDP chậm ở bước nào
+## 11. Instrumentation: seeing where the PDP is slow
 
-Các span telemetry có thể tổ chức:
+Telemetry spans can be structured as:
 
 ~~~text
 HTTP PATCH /documents/{id}
@@ -463,17 +463,17 @@ HTTP PATCH /documents/{id}
   └─ audit.write
 ~~~
 
-Nhãn/attribute nên dùng các giá trị có **cardinality thấp** và không chứa PII:
+Labels/attributes should use **low-cardinality** values and contain no PII:
 
-| Telemetry | Nên lưu | Tránh |
+| Telemetry | Should store | Avoid |
 |---|---|---|
-| Histogram decision latency | action family, resource type, PDP mode, outcome | `userId`, `resourceId`, raw `tenantId` làm label |
-| Counter evaluation error | failure class, service, PDP version cohort | Token, raw exception chứa payload |
-| Cache hit/miss | cache kind, action family, result | Cache key nguyên văn có ID/token |
-| Trace | correlation ID, span latency, policy version khi phù hợp | Toàn bộ input authorization có bí mật |
-| Audit event được phân quyền | subject/action/resource/tenant tham chiếu tối thiểu, decisionId, policyVersion | Raw cookie, OTP, JWT, nội dung tài liệu |
+| Decision latency histogram | action family, resource type, PDP mode, outcome | `userId`, `resourceId`, raw `tenantId` as labels |
+| Evaluation error counter | failure class, service, PDP version cohort | Tokens, raw exceptions containing payloads |
+| Cache hit/miss | cache kind, action family, result | Verbatim cache keys containing IDs/tokens |
+| Trace | correlation ID, span latency, policy version when appropriate | Entire authorization input containing secrets |
+| Authorized audit event | minimal subject/action/resource/tenant refs, decisionId, policyVersion | Raw cookies, OTPs, JWTs, document contents |
 
-Ví dụ log có cấu trúc từ một lượt đánh giá:
+Example structured log from an evaluation:
 
 ~~~json
 {
@@ -492,140 +492,140 @@ Ví dụ log có cấu trúc từ một lượt đánh giá:
 }
 ~~~
 
-Đây là dữ liệu minh họa; `durationMs` không nhất thiết bằng tổng các span con khi có song song hoặc chồng lấn. Với timeout, dùng event hoặc trường `result=evaluation_error` và `failureClass=deadline_exceeded`, **không ghi `effect=DENY` giả** nếu PDP chưa trả quyết định. Nếu `effect=ALLOW` thì cũng chưa thể khẳng định business mutation đã commit: cần sự kiện outcome riêng.
+This is illustrative data; `durationMs` does not necessarily equal the sum of child spans when there is parallelism or overlap. On timeout, use an event or fields `result=evaluation_error` and `failureClass=deadline_exceeded`; **do not log a fake `effect=DENY`** if the PDP has not returned a decision. Even if `effect=ALLOW`, that does not confirm the business mutation committed: a separate outcome event is needed.
 
-**Sampling:** không bỏ qua toàn bộ trace chậm vì sampling mặc định quá thấp; có thể dùng tail sampling hoặc metric histogram để không đánh mất phân bố độ trễ. Nhưng audit bắt buộc của thay đổi quyền nhạy cảm không được giảm độ tin cậy chỉ để cải thiện latency; dùng outbox/queue và chiến lược lưu phù hợp yêu cầu.
+**Sampling:** do not drop all slow traces due to an overly low default sampling rate; use tail sampling or metric histograms to avoid losing the latency distribution. However, mandatory auditing of sensitive permission changes must not sacrifice reliability just to improve latency; use an outbox/queue and persistence strategy suited to requirements.
 
-## 12. Tối ưu policy evaluation mà không làm sai semantics
+## 12. Optimizing policy evaluation without breaking semantics
 
-Các kỹ thuật khả thi tùy engine:
+Feasible techniques depending on the engine:
 
-- **Giảm nhánh rule không cần thiết:** phân loại theo action/resource type thay vì đánh giá tất cả rule trên mọi request.
-- **Index các quan hệ:** nhóm/ACL/resource ancestry được truy vấn theo key có tenant scope.
-- **Chuẩn hóa input:** tránh gửi cấu trúc lớn không cần thiết, validate schema trước khi đánh giá.
-- **Precompile hoặc compile cache:** nạp/kiểm tra policy bundle một lần khi triển khai, thay vì parse mỗi request.
-- **Partial evaluation hoặc policy specialization:** nếu engine hỗ trợ, tiền tính phần policy độc lập với dữ liệu runtime. Phải giữ semantics tương đương và xử lý policy version.
-- **Batch membership/ACL lookup:** gom request khi thực sự có nhiều resource cùng context đáng tin.
-- **Giảm network hop:** cùng vùng triển khai, connection reuse, cân nhắc local PDP nếu phù hợp.
+- **Reduce unnecessary rule branches:** dispatch by action/resource type instead of evaluating every rule on every request.
+- **Index relationships:** query groups/ACLs/resource ancestry using tenant-scoped keys.
+- **Normalize input:** avoid sending large unnecessary structures, validate schema before evaluation.
+- **Precompile or compile cache:** load/verify policy bundles once at deployment, rather than parsing on every request.
+- **Partial evaluation or policy specialization:** if the engine supports it, precompute policy parts independent of runtime data. Must preserve equivalent semantics and handle policy versions.
+- **Batch membership/ACL lookups:** group requests when there are genuinely multiple resources under the same trusted context.
+- **Reduce network hops:** co-locate deployments, reuse connections, consider a local PDP if appropriate.
 
-Mỗi thay đổi tối ưu phải đi kèm **regression tests của quyết định ALLOW/DENY**, đặc biệt khi policy có điều kiện DENY ưu tiên, quyền owner, group, tenant, thời gian và dữ liệu thiếu. Những phép biến đổi “đơn giản hóa rule” phải được chứng minh không làm mở quyền.
+Every optimization change must be accompanied by **ALLOW/DENY decision regression tests**, especially when policies have priority DENY conditions, owner permissions, groups, tenants, time constraints, and missing data. "Rule simplification" transformations must be proven not to widen permissions.
 
-Một câu hỏi quan trọng: nếu policy mới nhanh hơn vì **bỏ qua một số thuộc tính ABAC**, đó là tối ưu hay bug? Đó là bug trừ khi có quyết định thay đổi quyền đã được review và test.
+An important question: if a new policy is faster because it **skips some ABAC attributes**, is that an optimization or a bug? It is a bug unless there was a reviewed and tested decision to change permissions.
 
-## 13. Kiểm thử tải PDP: đo performance và security cùng lúc
+## 13. Load testing the PDP: measuring performance and security together
 
-Đo PDP bằng input luôn ALLOW của một user giả không đủ. Tải thực tế có nhiều loại request và cả DENY, có distribution không đồng đều theo tenant, action, resource và kích thước quan hệ ACL.
+Measuring a PDP with always-ALLOW inputs from one dummy user is insufficient. Real-world load has many request types including DENYs, and uneven distributions across tenants, actions, resources, and ACL relationship sizes.
 
-Một kế hoạch benchmark thực tế:
+A realistic benchmark plan:
 
-1. Xác định workload đại diện: đọc object, sửa object, list/search, admin action, background job.
-2. Tạo fixture có ít nhất **hai tenant**, user cùng role khác owner, user bị khóa, object shared/private, group/ACL phức tạp.
-3. Phân biệt **warm cache / cold cache** và policy bundle trước/sau reload.
-4. Chạy ở mức tải tăng dần; đo p50/p95/p99 và timeout/error, không chỉ throughput trung bình.
-5. Gắn tracing để tách PIP, network/queue, evaluation, repository và audit.
-6. Đo **số lần authorization trên mỗi request**; phát hiện N+1 trên list hoặc batch.
-7. Simulate một dependency chậm/lỗi để kiểm chứng deadline, backpressure và fail closed.
-8. Đổi role, owner, tenant scope, ACL khi tải đang chạy để thử invalidation và tính nhất quán.
-9. So sánh bản tối ưu với baseline trên **cùng dữ liệu và điều kiện tải**.
-10. Chỉ coi cải thiện là thành công khi tỷ lệ lỗi và quyết định quyền vẫn đúng.
+1. Define a representative workload: read object, update object, list/search, admin actions, background jobs.
+2. Create fixtures with at least **two tenants**, users with the same role but different owners, suspended users, shared/private objects, and complex groups/ACLs.
+3. Distinguish **warm cache / cold cache** and policy bundles before/after reload.
+4. Run at increasing load levels; measure p50/p95/p99 and timeouts/errors, not just average throughput.
+5. Add tracing to separate PIP, network/queue, evaluation, repository, and audit.
+6. Measure **authorizations per request**; detect N+1 on lists or batches.
+7. Simulate a slow/failing dependency to verify deadlines, backpressure, and fail closed behavior.
+8. Mutate roles, owners, tenant scope, and ACLs while load is running to test invalidation and consistency.
+9. Compare the optimized version against baseline on the **same data and load conditions**.
+10. Count an improvement as successful only when error rates and permission decisions remain accurate.
 
-### Ma trận benchmark và an toàn
+### Benchmark and safety matrix
 
-| Tình huống | Điều cần đo | Bảo đảm an toàn không được vi phạm |
+| Scenario | What to measure | Safety guarantee not to violate |
 |---|---|---|
-| 1 user, 1 object, ALLOW | Baseline latency | Chỉ đúng actor/action/resource/tenant |
-| User hợp lệ nhưng sai owner | DENY latency | Không trả body, không update |
-| Admin tenant A truy cập object tenant B | DENY latency | Không vượt tenant dù policy CPU nhanh |
-| User bị suspended | Latency của deny | Không dùng role ALLOW cũ |
-| List/search 100 object với ACL khác nhau | Số lần PIP/PDP gọi, p99 của request | Kết quả, count và pagination đúng scope |
-| Policy bundle reload | Cold-start spike | Không dùng policy chưa validate |
-| PDP remote timeout | Error/timeout rate | Không fallback ALLOW |
-| PIP membership timeout | Error/queue latency | Không lấy role từ body/client |
-| Revocation trong lúc cache warm | Hit ratio và response latency | Quyền bị thu hồi không được dùng ngoài hợp đồng |
-| Owner chuyển giữa evaluate và UPDATE | Thời gian/lock contention | UPDATE có điều kiện quyền đúng |
-| Concurrency cao | Queue depth, p99, saturation | Không bỏ PEP khi tải lớn |
-| Retry burst trong sự cố | Traffic amplification | Có budget và backpressure |
-| Tài liệu có ACL/group lớn | PIP query time, CPU | Không áp dụng nhầm quyền nhóm/tenant |
-| Hai policy version đang rollout | Latency theo version | Decision gắn version thật; không drift |
-| Async worker thay quyền qua queue | Queue age và authorization time | Có quyền hợp lệ tại thời điểm theo chính sách |
+| 1 user, 1 object, ALLOW | Baseline latency | Only exact actor/action/resource/tenant |
+| Valid user but wrong owner | DENY latency | No body returned, no update |
+| Tenant A admin accesses tenant B object | DENY latency | No cross-tenant access even if policy CPU is fast |
+| Suspended user | Deny latency | No stale ALLOW role used |
+| List/search 100 objects with mixed ACLs | Number of PIP/PDP calls, request p99 | Results, count, and pagination properly scoped |
+| Policy bundle reload | Cold-start spike | No unvalidated policy used |
+| Remote PDP timeout | Error/timeout rate | No fallback to ALLOW |
+| Membership PIP timeout | Error/queue latency | No taking role from body/client |
+| Revocation while cache is warm | Hit ratio and response latency | Revoked permission not used beyond contract |
+| Owner changes between evaluate and UPDATE | Time/lock contention | UPDATE has proper permission conditions |
+| High concurrency | Queue depth, p99, saturation | Do not bypass PEP under heavy load |
+| Retry burst during incident | Traffic amplification | Enforced budget and backpressure |
+| Document with large ACL/groups | PIP query time, CPU | No misapplied group/tenant permissions |
+| Two policy versions rolling out | Latency by version | Decisions bound to real version; no drift |
+| Async worker changing permissions via queue | Queue age and authorization time | Valid permission at policy-defined time |
 
-### Kết quả benchmark phải có gì?
+### What must benchmark results contain?
 
-Một báo cáo hữu ích tối thiểu gồm:
+A useful report minimally includes:
 
-- Mô hình PDP (local/remote), số instance, cấu hình pool, số tenant và dữ liệu ACL test.
-- Phiên bản policy, thời gian chạy, tải/concurrency và tỷ lệ action/ALLOW/DENY.
-- p50/p95/p99 end-to-end và authorization decision latency, timeout/evaluation error rate.
-- Số lần PIP/PDP gọi trên request, cache hit/miss, cold/warm, queue depth.
-- Những thay đổi đã thực hiện, rủi ro consistency và kết quả security regression.
-- Giới hạn phép đo: môi trường staging khác production, dataset nhỏ hơn thực tế, chưa mô phỏng mạng lỗi hoặc rollout.
+- PDP model (local/remote), instance count, pool configuration, tenant count, and test ACL data.
+- Policy version, run duration, load/concurrency, and action/ALLOW/DENY ratios.
+- End-to-end and authorization decision p50/p95/p99 latency, timeout/evaluation error rates.
+- PIP/PDP calls per request, cache hit/miss, cold/warm, queue depth.
+- Changes made, consistency risks, and security regression results.
+- Measurement limitations: staging differs from production, smaller dataset than real-world, network faults or rollouts not yet simulated.
 
-**Không so sánh hai phiên bản chỉ qua p99 nếu khối lượng request hoặc cache warm-up khác nhau.** Chọn điều kiện benchmark có thể tái lập và công bố độ bất định.
+**Do not compare two versions solely by p99 if request volumes or cache warm-ups differ.** Choose reproducible benchmark conditions and state uncertainties.
 
-## 14. Bảng quyết định: ưu tiên tối ưu ở đâu?
+## 14. Decision table: where to prioritize optimization?
 
-| Nếu đo được... | Thử giải pháp... | Bắt buộc kiểm tra lại... |
+| If you measure... | Try solution... | Must re-verify... |
 |---|---|---|
-| `pdp.evaluate` CPU cao | Simplify/compile/index policy | Kết quả ALLOW/DENY tương đương |
-| `pip.lookup` chiếm phần lớn | Batch, index, giảm truy vấn | Thuộc tính chính xác theo tenant, revoke |
-| RPC/queue cao | Local PDP, connection reuse, pool | Policy version, workload identity, error handling |
-| N+1 trên list | Query pushdown hoặc batch authorization | Filter trước pagination/count/export |
-| Lỗi spike sau rollout | Preload/warm policy bundle, canary | Chỉ kích hoạt bundle đã kiểm chứng |
-| Cache miss nhiều | Cache policy/attribute có revision hoặc decision hợp lệ | Key đủ scope, invalidation, không stale ALLOW |
-| Timeout tăng khi PDP lỗi | Deadline, bulkhead, backpressure | Fail closed, không retry storm |
-| DB update nhanh nhưng sai object | **Sửa authorization trước**, không coi là tối ưu | WHERE tenant/owner/version, no side effect |
-| Log/audit đồng bộ gây chậm | Outbox/buffer bền vững nếu phù hợp | Không mất audit bắt buộc, không báo success giả |
+| High `pdp.evaluate` CPU | Simplify/compile/index policies | Equivalent ALLOW/DENY results |
+| `pip.lookup` dominates | Batch, index, reduce queries | Attributes accurate per tenant, revocation |
+| High RPC/queue | Local PDP, connection reuse, pooling | Policy version, workload identity, error handling |
+| N+1 on lists | Query pushdown or batch authorization | Filter before pagination/count/export |
+| Error spike after rollout | Preload/warm policy bundle, canary | Only activate verified bundles |
+| Many cache misses | Cache policy/attributes with revision or valid decisions | Full-scope key, invalidation, no stale ALLOW |
+| Timeouts rise when PDP fails | Deadlines, bulkheads, backpressure | Fail closed, no retry storm |
+| Fast DB update on wrong object | **Fix authorization first**, do not treat as optimization | WHERE tenant/owner/version, no side effects |
+| Synchronous log/audit causes slowdown | Durable outbox/buffer if appropriate | No lost mandatory audits, no false success |
 
-Ưu tiên tối ưu có căn cứ từ trace và benchmark; **đừng đổi kiến trúc trước khi biết bottleneck**. Một số giải pháp giảm latency có thể làm tăng độ phức tạp bảo mật, vì vậy cần đánh giá đồng thời lợi ích hiệu năng và khả năng chứng minh tính đúng.
+Prioritize optimizations grounded in traces and benchmarks; **do not change architecture before knowing the bottleneck**. Some latency-reducing solutions can increase security complexity, so evaluate performance gains alongside provable correctness.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả |
+| Mistake | Consequence |
 |---|---|
-| Chỉ nhìn thời gian `eval()` mà bỏ network/PIP | Không giải thích được latency PEP thật |
-| Chỉ đo p50 hoặc average | Che p99/timeout và saturation |
-| Cộng p99 của nhiều span như số end-to-end chính xác | Sai diễn giải percentile |
-| Bỏ object-level check vì gateway đã xác thực token | BOLA/IDOR, vượt tenant |
-| Cache ALLOW chỉ theo role hoặc userId | Áp nhầm action, resource hoặc tenant |
-| Dùng policyVersion để thay membership/ACL revision | Không chặn quyền đã thu hồi |
-| Retry PDP không giới hạn khi timeout | Retry storm, tăng p99 và lỗi dây chuyền |
-| Timeout/PDP unavailable → ALLOW | Fail open thành lỗ hổng truy cập |
-| Biến evaluation error thành DENY audit không phân biệt | Sai nguyên nhân điều tra/đo lỗi |
-| Dùng userId/resourceId làm metric label | Cardinality lớn, lộ dữ liệu nhạy cảm |
-| Tải hết object rồi lọc ở API | N+1, pagination sai và nguy cơ lộ dữ liệu |
-| Batch optimization cho phép partial object ngoài scope | Rò dữ liệu dù throughput tăng |
-| Cắt bớt audit bắt buộc để giảm latency mà không có thay thế bền vững | Mất bằng chứng thay đổi quyền |
-| Bỏ điều kiện owner/tenant ở UPDATE sau ALLOW | Race/TOCTOU tạo update vượt quyền |
-| Test performance mà không kiểm thử DENY/cross-tenant | Thấy “nhanh” nhưng sai phân quyền |
+| Looking only at `eval()` time while ignoring network/PIP | Fails to explain real PEP latency |
+| Measuring only p50 or average | Hides p99/timeouts and saturation |
+| Summing p99 of multiple spans as exact end-to-end number | Misinterprets percentiles |
+| Skipping object-level checks because gateway verified token | BOLA/IDOR, cross-tenant bypass |
+| Caching ALLOW solely by role or userId | Misapplied across action, resource, or tenant |
+| Using policyVersion instead of membership/ACL revision | Fails to block revoked permissions |
+| Unbounded PDP retries on timeout | Retry storm, higher p99, cascading failures |
+| Timeout/PDP unavailable -> ALLOW | Fails open into an access vulnerability |
+| Turning evaluation errors into indistinguishable audit DENYs | Misleading incident investigation/error metrics |
+| Using userId/resourceId as metric labels | High cardinality, sensitive data leak |
+| Loading all objects then filtering in API | N+1, broken pagination, data exposure risk |
+| Batch optimization allowing out-of-scope partial objects | Data leak despite higher throughput |
+| Cutting mandatory audits to reduce latency without durable replacement | Loss of evidence for permission changes |
+| Dropping owner/tenant conditions in UPDATE after ALLOW | Race/TOCTOU creates unauthorized updates |
+| Testing performance without testing DENY/cross-tenant | Looks "fast" while authorization is broken |
 
-## 16. Checklist triển khai và vận hành
+## 16. Implementation and operations checklist
 
-- [ ] Xác định rõ latency của **policy evaluation**, **authorization decision** và request end-to-end.
-- [ ] Trace các bước authn, PIP, PDP queue/network/eval, PEP/repository và audit.
-- [ ] Theo dõi p50, p95, p99, timeout, evaluation error, saturation và calls/request.
-- [ ] Đặt SLO/budget theo workload và tải có căn cứ, không lấy con số ví dụ làm chuẩn.
-- [ ] Bảo đảm input PDP từ principal, tenant, resource, role và context đã xác minh.
-- [ ] Loại N+1 và query thừa; list/search/count/export được lọc theo quyền trước khi trả.
-- [ ] Đánh giá local vs remote PDP dựa trên latency, data freshness, rollout và failure domain.
-- [ ] Cache có đầy đủ action/resource/tenant/context/revision; không dùng TTL như bảo đảm revoke tức thời.
-- [ ] Timeout và dependency error đều **fail closed**, có deadline, backpressure và audit đúng loại lỗi.
-- [ ] Mutation còn guard tenant/owner/status/version tại database chống TOCTOU.
-- [ ] Khi tối ưu policy, chạy regression cho ALLOW/DENY, RBAC/ABAC, owner và tenant.
-- [ ] Benchmark warm/cold, concurrency, outage, revocation và mixed policy versions.
-- [ ] Metric không chứa token/PII hoặc ID có cardinality lớn; audit nhạy cảm vẫn đáng tin.
-- [ ] Chỉ công nhận tối ưu khi hiệu năng cải thiện **và bảo đảm authorization không suy giảm**.
+- [ ] Clearly define **policy evaluation**, **authorization decision**, and end-to-end request latencies.
+- [ ] Trace authn, PIP, PDP queue/network/eval, PEP/repository, and audit steps.
+- [ ] Track p50, p95, p99, timeouts, evaluation errors, saturation, and calls/request.
+- [ ] Set SLOs/budgets grounded in workload and load, without treating example numbers as standards.
+- [ ] Ensure PDP inputs come from verified principal, tenant, resource, role, and context.
+- [ ] Eliminate N+1 and redundant queries; list/search/count/export filter by permissions before returning.
+- [ ] Evaluate local vs. remote PDP based on latency, data freshness, rollout, and failure domain.
+- [ ] Caches include full action/resource/tenant/context/revision; never use TTL as an instant revocation guarantee.
+- [ ] Timeouts and dependency errors **fail closed**, with deadlines, backpressure, and accurate error auditing.
+- [ ] Mutations keep database tenant/owner/status/version guards against TOCTOU.
+- [ ] When optimizing policies, run regressions for ALLOW/DENY, RBAC/ABAC, owner, and tenant.
+- [ ] Benchmark warm/cold, concurrency, outages, revocation, and mixed policy versions.
+- [ ] Metrics contain no tokens/PII or high-cardinality IDs; sensitive audits remain reliable.
+- [ ] Recognize an optimization only when performance improves **and authorization guarantees do not degrade**.
 
-### Tự kiểm tra
+### Self-check
 
-1. Policy evaluation latency khác authorization decision latency thế nào khi PDP là dịch vụ từ xa?
-2. Vì sao một p50 thấp không chứng minh endpoint có trải nghiệm ổn định khi request phải kiểm tra nhiều đối tượng?
-3. Vì sao không được cộng p99 của PIP, PDP và DB rồi kết luận đó là p99 request?
-4. Một endpoint list có 100 đối tượng nhưng gọi PDP 100 lần tuần tự. Những cách tối ưu nào vừa an toàn vừa tránh N+1?
-5. Cache `ALLOW` theo `userId + role` thiếu những chiều nào của quyết định phân quyền?
-6. Khi admin thu hồi membership nhưng policy bundle không thay đổi, vì sao `policyVersion` chưa đủ cho cache invalidation?
-7. PDP timeout nên được ghi là `DENY` do policy hay `evaluation_error`? PEP có được tiếp tục UPDATE không?
-8. Vì sao local PDP có thể nhanh hơn nhưng chưa chắc an toàn hơn remote PDP nếu thuộc tính quyền bị stale?
-9. Khi chuyển owner tài liệu giữa lúc PDP đánh giá và lúc SQL UPDATE, cần điều kiện nào để bảo vệ quyền?
-10. Làm thế nào thiết kế benchmark để chứng minh bản tối ưu nhanh hơn mà vẫn chặn BOLA, ABAC bypass và truy cập chéo tenant?
+1. How does policy evaluation latency differ from authorization decision latency when the PDP is a remote service?
+2. Why does a low p50 fail to prove an endpoint has a stable experience when requests must check multiple objects?
+3. Why cannot you sum the p99 of PIP, PDP, and DB and conclude that is the request p99?
+4. A list endpoint has 100 objects and calls the PDP 100 times sequentially. What optimizations are both safe and avoid N+1?
+5. Which authorization decision dimensions are missing from an `ALLOW` cache keyed by `userId + role`?
+6. When an admin revokes membership without changing the policy bundle, why is `policyVersion` insufficient for cache invalidation?
+7. Should a PDP timeout be logged as a policy `DENY` or an `evaluation_error`? May the PEP proceed with the UPDATE?
+8. Why can a local PDP be faster yet not necessarily safer than a remote PDP if permission attributes are stale?
+9. When document ownership changes between PDP evaluation and SQL UPDATE, what conditions are needed to protect permissions?
+10. How do you design a benchmark to prove an optimized build is faster while still blocking BOLA, ABAC bypasses, and cross-tenant access?
 
-**Ghi nhớ:** Tối ưu **PDP latency** là giảm chi phí ra quyết định **mà không thay đổi tập hành động được phép**. Hãy đo đúng critical path, quan sát tail latency, tìm PIP/N+1/network/queue thực sự gây chậm, dùng cache và batching có ranh giới, giới hạn deadline và **fail closed**, rồi kiểm chứng bằng cả bài test hiệu năng lẫn kiểm thử phân quyền cấp đối tượng và tenant.
+**Remember:** Optimizing **PDP latency** means reducing decision-making cost **without changing the set of permitted actions**. Measure the real critical path, watch tail latency, locate the PIP/N+1/network/queue causes actually slowing things down, use bounded caching and batching, enforce deadlines and **fail closed**, and verify with both performance tests and object- and tenant-level authorization tests.

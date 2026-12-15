@@ -1,117 +1,117 @@
-# Tokenize dữ liệu – Giảm quyền truy cập trực tiếp vào thông tin nhạy cảm
+# Data Tokenization – Reducing Direct Access to Sensitive Information
 
-**Tokenize dữ liệu (data tokenization)** là kỹ thuật thay một giá trị dữ liệu nhạy cảm bằng **mã đại diện (token)** để những hệ thống không cần xem giá trị gốc vẫn có thể tham chiếu, lưu chuyển hoặc xử lý một phần nghiệp vụ. Thay vì phát tán số điện thoại, email, mã định danh hay thông tin thanh toán tới mọi service, hệ thống có thể giữ giá trị gốc trong một **vùng bảo vệ** và đưa các token đã được kiểm soát đến những nơi chỉ cần biết đối tượng tham chiếu.
+**Data tokenization** is the technique of replacing a sensitive data value with a **representative code (token)** so systems that do not need to view the original value can still reference, route, or process portions of a workflow. Instead of spreading phone numbers, emails, national IDs, or payment details across every service, a system can keep original values inside a **protected zone** and pass controlled tokens to components that only need an object reference.
 
-Ví dụ, một nền tảng giao hàng có nhiều thành phần: đơn hàng, điều phối, kho hàng, thông báo, chăm sóc khách hàng và thống kê. Phần lớn các service chỉ cần biết **đơn nào liên quan đến người nhận nào**, không cần lưu số điện thoại đầy đủ. Một service chuyên trách quản lý kênh liên lạc có thể giữ số gốc và trả token cho các service còn lại. Khi thực sự cần gửi thông báo, hệ thống có quyền sẽ gọi một thao tác được ủy quyền, thay vì phân phối số điện thoại cho mọi consumer.
+For example, a delivery platform has many components: orders, dispatch, warehousing, notifications, customer support, and statistics. Most services only need to know **which order belongs to which recipient**, without storing full phone numbers. A dedicated service managing contact channels can store the original number and return tokens to the remaining services. When sending a notification is genuinely needed, an authorized system invokes an approved operation rather than distributing phone numbers to every consumer.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, tokenization là một biện pháp của **minimization truy cập**: sau khi kiểm kê và phân loại dữ liệu, xác định mục đích, phạm vi chia sẻ và mức cần thiết, ta giảm số người/service có thể đọc trực tiếp thông tin nhạy cảm. Nó phải đi cùng **masking, giới hạn thu thập, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử** trong toàn bộ vòng đời.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, tokenization is an **access minimization** measure: after inventorying and classifying data and defining purposes, sharing scope, and necessity, we reduce how many people and services can read sensitive information directly. It must work alongside **masking, collection limits, retention, deletion, and protecting logs, copies, and test data** throughout the entire lifecycle.
 
-> **Điểm cốt lõi:** token không có giá trị thần kỳ. Nó chỉ làm giảm rủi ro khi thiết kế cấp phát, phạm vi, lưu trữ và đặc biệt là **quyền giải token (detokenization)** thật sự thu hẹp khả năng truy cập giá trị gốc.
+> **Core point:** A token holds no magic power. It only reduces risk when issuance, scoping, storage, and especially **detokenization permissions** genuinely narrow access to original values.
 
-## 1. Tokenize dữ liệu giải quyết vấn đề nào?
+## 1. What Problem Does Data Tokenization Solve?
 
-Giả sử một trường contactPhone được sao chép từ customer-service sang delivery-service, notification-service, analytics-service, queue, cache và log. Mỗi lần sao chép làm tăng số điểm cần phân quyền, bảo vệ bí mật, kiểm soát nhân sự và xóa dữ liệu khi hết mục đích.
+Suppose `contactPhone` is copied from `customer-service` to `delivery-service`, `notification-service`, `analytics-service`, queues, caches, and logs. Every copy increases the number of places requiring authorization, secret protection, personnel controls, and deletion once purpose ends.
 
-**Tokenization** có thể đổi mô hình này: giá trị đầy đủ được quản lý tại một hệ thống chuyên trách; các service khác xử lý token hoặc sử dụng API tác vụ để hoàn thành nghiệp vụ.
+**Tokenization** changes that pattern: full values are governed in a dedicated system; other services process tokens or invoke task-specific APIs to complete workflows.
 
-| Trước tokenization | Sau tokenization được thiết kế đúng |
+| Before tokenization | After properly designed tokenization |
 | --- | --- |
-| Nhiều database đều có email/phone đầy đủ | Giá trị gốc tập trung trong phạm vi lưu được kiểm soát; nơi khác giữ token nếu cần. |
-| Event truyền toàn bộ thông tin liên hệ | Event chủ yếu truyền reference hoặc token có phạm vi rõ. |
-| Nhân viên hỗ trợ xem trực tiếp mọi số điện thoại | Giao diện hiển thị masked value; chỉ vai trò có mục đích hợp lệ mới xem đầy đủ. |
-| Analytics join trên email thật | Có thể dùng token theo phạm vi cho phép, hoặc dùng dữ liệu tổng hợp ít chi tiết hơn. |
-| Job gửi tin nhận cả số điện thoại và template | Service chuyên trách thực hiện gửi theo token, hạn chế tiết lộ số gốc. |
-| Mỗi bản sao phải giữ và xóa nhiều thuộc tính nhạy cảm | Ít bản sao dữ liệu gốc hơn; vẫn cần quản trị token, mapping và các bản sao còn tồn tại. |
+| Multiple databases store full emails/phones | Original values stay centralized in controlled storage; others hold tokens if needed. |
+| Events carry full contact details | Events primarily carry references or clearly scoped tokens. |
+| Support staff directly view all phone numbers | UI renders masked values; only roles with valid purpose view full values. |
+| Analytics joins on real emails | Can use scope-permitted tokens, or less detailed aggregated data. |
+| Messaging job receives both phone number and template | Dedicated service sends by token, limiting exposure of raw numbers. |
+| Every copy must store and delete many sensitive attributes | Fewer copies of raw data; tokens, mappings, and remaining copies still require governance. |
 
-**Mục đích ưu tiên là giảm quyền truy cập**, không phải tăng số hệ thống có thể ghép nối danh tính qua một mã chung. Nếu tạo một token cố định dùng khắp doanh nghiệp, nhiều service có thể cùng theo dõi một người dù không nhìn thấy số điện thoại.
+**The primary goal is reducing access**, not multiplying how many systems can join identities via a universal code. Creating one static token used enterprise-wide allows multiple services to track a person even without seeing their phone number.
 
-## 2. Tokenization khác hashing, masking và encryption
+## 2. Tokenization vs. Hashing, Masking, and Encryption
 
-Thuật ngữ token dễ bị dùng lẫn với nhiều cơ chế khác. Đặc biệt, “token” ở đây là **mã đại diện dữ liệu**, không phải token từ vựng của mô hình ngôn ngữ hoặc access token dùng để xác thực API.
+The term "token" is easily confused with other mechanisms. Specifically, "token" here means a **data surrogate**, not a language-model lexical token or an API authentication access token.
 
-| Kỹ thuật | Bản chất | Khả năng lấy lại dữ liệu gốc | Rủi ro/giới hạn |
+| Technique | Nature | Recoverability of original data | Risks/limitations |
 | --- | --- | --- | --- |
-| **Data tokenization** | Thay giá trị bằng token có mapping hoặc cơ chế giải được kiểm soát | Có thể, tùy kiến trúc; một số thiết kế không hỗ trợ hoàn nguyên | Token có thể cho phép liên kết hoặc bị giải bởi dịch vụ quá quyền. |
-| **Masking** | Che một phần giá trị khi hiển thị hoặc tạo bản dùng hạn chế | Bản gốc vẫn có thể tồn tại ở nơi khác | Masking UI không loại dữ liệu gốc khỏi API, DB hoặc log. |
-| **Redaction** | Loại/bôi bỏ phần nội dung khỏi bản dẫn xuất | Không thể lấy lại từ bản đã xử lý đúng nếu không có nguồn khác | PDF, ảnh, OCR và metadata có thể còn lớp nội dung chưa loại. |
-| **Encryption** | Biến đổi dữ liệu bằng thuật toán mật mã và khóa | Giải mã được khi có khóa hợp lệ | Không tự thu hẹp ai có quyền giải mã; cần quản lý khóa và quyền. |
-| **Hashing** | Tạo giá trị băm từ dữ liệu | Về nguyên tắc không giải ngược trực tiếp, nhưng có thể dò đoán | Email/phone ít entropy có thể bị đoán bằng dictionary/brute force; hash cố định cho phép liên kết. |
-| **Pseudonymization** | Thay hoặc tách định danh trực tiếp để khó gắn với người khi không có thông tin phụ | Có thể liên kết lại qua thông tin bổ sung | Không mặc nhiên là anonymization; cần bảo vệ bảng ánh xạ và khóa. |
-| **Anonymization** | Xử lý để không còn khả năng xác định cá nhân theo tiêu chí áp dụng | Không còn khả năng tái nhận diện ở mức cần thiết | Không thể tự tuyên bố chỉ vì đã tạo token, mask hoặc hash. |
+| **Data tokenization** | Replaces value with token backed by controlled mapping or transform | Possible depending on architecture; some designs do not support reversal | Tokens can allow linking or be resolved by over-privileged services. |
+| **Masking** | Hides part of a value on display or restricted copy | Original may still exist elsewhere | UI masking does not remove raw data from APIs, DBs, or logs. |
+| **Redaction** | Removes/blacks out content from derived copies | Unrecoverable from properly redacted copy without another source | PDFs, images, OCR, and metadata may retain unremoved layers. |
+| **Encryption** | Transforms data with cryptographic algorithms and keys | Decryptable with valid key | Does not automatically restrict who has decryption rights; requires key and access governance. |
+| **Hashing** | Generates a digest from data | In principle irreversible directly, yet guessable | Low-entropy emails/phones can be dictionary/brute-force guessed; static hashes enable linking. |
+| **Pseudonymization** | Replaces or separates direct identifiers so linkage requires extra info | Re-linkable via additional information | Not automatically anonymization; mapping tables and keys must be protected. |
+| **Anonymization** | Processes so individuals are no longer identifiable under applicable criteria | No longer re-identifiable within required thresholds | Cannot be self-declared solely from tokenizing, masking, or hashing. |
 
-**Tokenization thường là một hình thức bút danh hóa**, tùy thiết kế và ngữ cảnh. Ngay cả khi token trông như chuỗi ngẫu nhiên, token có thể liên kết nhiều giao dịch của cùng một cá nhân, hoặc có thể được giải về dữ liệu gốc. Vì vậy nó thường vẫn cần được phân loại và quản trị theo chính sách bảo vệ dữ liệu.
+**Tokenization is often a form of pseudonymization**, depending on design and context. Even if a token looks like a random string, it can link multiple transactions of the same individual or be resolved back to original data. Therefore it typically still requires classification and governance under data protection policies.
 
-### Trường hợp không nên tạo token
+### When Not to Create Tokens
 
-Nếu service chỉ cần **số đơn hàng đã xử lý theo tháng**, tạo token cho từng email để service đó tiếp tục theo dõi khách hàng là dư thừa. Dùng aggregation và loại bỏ dữ liệu cá nhân khỏi luồng mới là cách tối thiểu hóa tốt hơn. Nếu không cần tra cứu lại giá trị gốc hoặc không cần liên kết bản ghi, nên xem xét **không giữ định danh ở consumer** thay vì token hóa mọi thứ.
+If a service only needs **monthly processed order counts**, tokenizing every email so that service can continue tracking customers is excessive. Using aggregation and stripping personal data from the flow is better minimization. When looking up original values or linking records is unnecessary, consider **dropping identifiers at the consumer** instead of tokenizing everything.
 
-## 3. Thành phần của hệ thống tokenization
+## 3. Components of a Tokenization System
 
-Một thiết kế thông dụng gồm:
+A common design comprises:
 
-| Thành phần | Trách nhiệm | Điều cần bảo vệ |
+| Component | Responsibility | What must be protected |
 | --- | --- | --- |
-| **Sensitive data source** | Cung cấp giá trị đã được phép thu thập/xử lý | Xác thực nguồn, mục đích và độ cần thiết trước khi nhận. |
-| **Tokenizer / token service** | Cấp token trong namespace và phạm vi được duyệt | Input validation, authorization, chống lạm dụng tạo token. |
-| **Token vault** | Lưu mapping token ↔ dữ liệu gốc (trong kiến trúc vault-based) | Quyền hẹp, mã hóa, key management, audit, backup và xóa. |
-| **Token registry / metadata** | Lưu scope, owner, purpose, expiry, version, trạng thái | Không phát tán danh mục có thể liên kết người dùng. |
-| **Detokenization gateway** | Kiểm tra ai có thể nhận giá trị gốc | Actor, action, purpose, recipient, field, môi trường và giới hạn kết quả. |
-| **Consumer** | Xử lý token cho chức năng đã được phép | Không tự yêu cầu toàn văn khi nhiệm vụ chỉ cần reference. |
-| **Policy decision point** | Đưa ra quyết định có cấp/giải/chia sẻ token không | Policy version, nguồn nhãn có thẩm quyền và thông tin ngữ cảnh. |
-| **Audit/monitoring** | Ghi hành động, tỷ lệ lỗi, bất thường và vòng đời | Log metadata tối thiểu; không lưu input hoặc output nhạy cảm. |
+| **Sensitive data source** | Supplies values permitted for collection/processing | Verify source, purpose, and necessity before accepting. |
+| **Tokenizer / token service** | Issues tokens within approved namespaces and scopes | Input validation, authorization, anti-abuse on token creation. |
+| **Token vault** | Stores token ↔ original data mappings (in vault-based architectures) | Narrow access, encryption, key management, auditing, backups, deletion. |
+| **Token registry / metadata** | Stores scope, owner, purpose, expiry, version, status | Avoid exposing registries capable of linking users. |
+| **Detokenization gateway** | Verifies who may receive original values | Actor, action, purpose, recipient, field, environment, result limits. |
+| **Consumer** | Processes tokens for authorized functions | Never request plaintext when tasks only need references. |
+| **Policy decision point** | Decides whether to issue/resolve/share tokens | Policy version, authoritative label sources, and context. |
+| **Audit/monitoring** | Records actions, error rates, anomalies, lifecycle | Minimal metadata logs; never store sensitive inputs or outputs. |
 
-Không phải mọi kiến trúc đều có token vault rõ ràng. Một số thiết kế **vaultless** sử dụng phép biến đổi mật mã có khóa; chúng có đặc tính vận hành và bề mặt rủi ro riêng. Không được mặc định mọi cơ chế được tiếp thị là tokenization đều có cùng mức chống liên kết hoặc cùng quyền truy xuất.
+Not every architecture has an explicit token vault. Some **vaultless** designs use keyed cryptographic transformations; they carry distinct operational characteristics and risk surfaces. Never assume every mechanism marketed as tokenization offers the same anti-linkability or retrieval controls.
 
-## 4. Luồng tokenization theo hướng giảm truy cập
+## 4. Access-Minimizing Tokenization Flow
 
 ~~~mermaid
 flowchart TD
-    A["Kênh thu thập đã được phép"] --> B["API kiểm tra necessity, mục đích và quyền"]
-    B --> C["Token service trong vùng bảo vệ"]
-    C --> V["Vault lưu dữ liệu gốc + mapping, mã hóa và giới hạn quyền"]
-    C --> T["Trả token + metadata phạm vi"]
-    T --> O["Order service chỉ lưu token"]
-    T --> Q["Event/queue DTO tối thiểu"]
-    Q --> D["Delivery service dùng token"]
-    Q --> N["Notification service dùng token"]
-    D --> G["Gateway thực hiện thao tác được ủy quyền"]
+    A["Authorized collection channel"] --> B["API verifies necessity, purpose, and permissions"]
+    B --> C["Token service in protected zone"]
+    C --> V["Vault stores raw data + mapping, encrypted and access-restricted"]
+    C --> T["Returns token + scope metadata"]
+    T --> O["Order service stores token only"]
+    T --> Q["Minimal event/queue DTO"]
+    Q --> D["Delivery service uses token"]
+    Q --> N["Notification service uses token"]
+    D --> G["Gateway performs authorized action"]
     N --> G
-    G --> P{"Actor + purpose + action + scope hợp lệ?"}
-    P -->|Không| X["Từ chối, audit tối thiểu"]
-    P -->|Có| V
-    V --> Z["Trả giá trị tối thiểu hoặc thực thi tác vụ tại vùng tin cậy"]
-    Z --> L["Audit không chứa dữ liệu gốc"]
-    V --> R["Retention, thu hồi và xóa mapping có kiểm chứng"]
+    G --> P{"Valid actor + purpose + action + scope?"}
+    P -->|No| X["Deny, minimal audit"]
+    P -->|Yes| V
+    V --> Z["Return minimal value or execute task inside trusted zone"]
+    Z --> L["Audit without raw data"]
+    V --> R["Verified retention, revocation, and mapping deletion"]
 ~~~
 
-**Thực hiện thay cho tiết lộ** thường là lựa chọn tốt hơn detokenize cho mọi consumer. Ví dụ notification-service gửi lệnh “gửi thông báo theo contactToken” tới gateway; gateway có thể chuyển tiếp đến kênh gửi hợp lệ mà không trả số điện thoại đầy đủ cho notification-service.
+**Acting instead of disclosing** is usually preferable to detokenizing for every consumer. For instance, `notification-service` sends a command "send notification via `contactToken`" to the gateway; the gateway forwards to a valid delivery channel without ever returning the full phone number to `notification-service`.
 
-Nếu một service cần detokenize, cần chứng minh **vì sao nó phải đọc giá trị gốc** và giới hạn thời gian, phạm vi trả về, người nhận, quyền kiểm tra và khả năng lưu bản sao mới.
+If a service must detokenize, it must prove **why it must read the original value** and bound duration, returned scope, recipient, inspection permissions, and ability to store new copies.
 
-## 5. Các kiểu token: random, deterministic và scoped
+## 5. Token Types: Random, Deterministic, and Scoped
 
-Không nên chọn cách sinh token chỉ dựa trên việc muốn chuỗi ngắn hoặc dễ nhớ.
+Do not choose token generation purely for short or memorable strings.
 
-| Kiểu | Tính chất | Trường hợp cần cân nhắc |
+| Type | Property | Considerations |
 | --- | --- | --- |
-| **Random opaque token** | Mã khó đoán, không tự mang dữ liệu gốc | Khi cần reference ổn định trong phạm vi giới hạn. |
-| **Deterministic token** | Cùng đầu vào và cùng tham số/phạm vi tạo cùng token | Có thể hỗ trợ join/dedup, nhưng tăng khả năng liên kết. |
-| **Scoped token** | Token phụ thuộc tenant, consumer, purpose hoặc domain | Giảm khả năng các hệ thống nối dữ liệu ngoài mục đích. |
-| **Rotatable token** | Có thể phát lại mã đại diện mới và quản trị mapping cũ | Khi cần giảm tác động rò rỉ hoặc thay đổi phạm vi. |
-| **Time-bound token** | Chỉ được dùng trong thời gian hoặc nghiệp vụ cụ thể | Cho những giao dịch ngắn hoặc quyền truy xuất có hạn. |
-| **Format-constrained token** | Có cấu trúc phù hợp với hệ thống cũ | Cần đánh giá không gian mã, khả năng đoán/đụng và giả định định dạng. |
+| **Random opaque token** | Unpredictable code carrying no raw data itself | When stable references are needed within a bounded scope. |
+| **Deterministic token** | Same input and parameters/scope yield same token | Supports joins/dedup, yet increases linkability. |
+| **Scoped token** | Token depends on tenant, consumer, purpose, or domain | Reduces ability for systems to join data beyond purpose. |
+| **Rotatable token** | Can issue new surrogates and govern old mappings | When mitigating leaks or changing scope. |
+| **Time-bound token** | Valid only during a specific window or workflow | For short transactions or limited retrieval rights. |
+| **Format-constrained token** | Formatted to fit legacy systems | Must evaluate code space, guessability/collisions, and format assumptions. |
 
-### Random token
+### Random Tokens
 
-Một token có thể được cấp bằng bộ sinh số ngẫu nhiên mật mã với đủ entropy, kiểm tra tính duy nhất và lưu mapping trong vault. **Không tạo token nhạy cảm bằng số tăng dần, timestamp đơn thuần hoặc chuỗi dễ dự đoán.** Random token giúp tránh suy đoán giá trị gốc từ hình thức nhưng không tự giải quyết mọi nguy cơ liên kết hoặc lạm dụng API.
+Tokens can be generated via cryptographic random generators with sufficient entropy, uniqueness checks, and vault-stored mappings. **Never generate sensitive tokens from sequential integers, raw timestamps, or predictable strings.** Random tokens prevent guessing raw values from syntax, yet do not automatically eliminate all linking or API abuse risks.
 
-### Deterministic token
+### Deterministic Tokens
 
-Nếu dùng cùng token cho một email trên nhiều hệ thống, đối tác có thể nhận ra các bản ghi thuộc cùng một chủ thể mà không biết email. Điều này có thể cần cho một mục đích join được duyệt, nhưng tạo **linkability** và khả năng theo dõi. Nên giới hạn phạm vi hoặc dùng token riêng theo domain/purpose.
+Using the same token for an email across multiple systems lets partners spot records belonging to the same subject without knowing the email. This may be needed for an approved join purpose, yet introduces **linkability** and tracking capability. Bound scopes or use distinct tokens per domain/purpose.
 
-### Token có phạm vi
+### Scoped Tokens
 
-Ví dụ cùng contact point gốc có thể mang:
+For instance, the same underlying contact point can map to:
 
 ~~~text
 support-service:      tok_support_opaque_A
@@ -119,75 +119,75 @@ delivery-service:     tok_delivery_opaque_B
 external-processor:   tok_partner_opaque_C
 ~~~
 
-Các giá trị mang tính minh họa. Trong thiết kế thật, không dựa vào tiền tố chuỗi để xác định quyền: **scope và quyền phải được kiểm tra từ metadata/phía server đáng tin cậy**, không chỉ từ token do client truyền. Mapping xuyên scope, nếu có, phải được kiểm soát và có bằng chứng nghiệp vụ.
+Values are illustrative. In real designs, never rely on string prefixes to enforce permissions: **scope and permissions must be verified from trusted server-side metadata**, not merely from client-passed tokens. Cross-scope mapping, if any, must be controlled and backed by business justification.
 
-## 6. Quyết định những trường nào đáng token hóa
+## 6. Deciding Which Fields Warrant Tokenization
 
-Tokenization cũng là một hoạt động xử lý dữ liệu. Trước khi triển khai cần xác định:
+Tokenization is itself a data processing activity. Before adopting it, establish:
 
-1. Dữ liệu gốc có thực sự cần được thu thập hay có thể **bỏ hoàn toàn**?
-2. Consumer chỉ cần **reference, trạng thái hoặc phép kiểm tra** hay thực sự cần giá trị đầy đủ?
-3. Có cần cùng token giữa nhiều giao dịch hay nên phát token khác theo từng phạm vi?
-4. Dữ liệu thuộc category nào và sensitivity bao nhiêu theo chính sách?
-5. Ai được token hóa, tra cứu, detokenize, đổi và thu hồi?
-6. Các service có thể hoàn thành tác vụ qua API chuyên trách mà không cần nhận plaintext không?
-7. Token và mapping sẽ được giữ trong bao lâu, theo retention trigger nào?
-8. Khi người dùng sửa/xóa thông tin hoặc purpose kết thúc, các token cũ có còn được dùng không?
+1. Does the original data truly need to be collected, or can it be **dropped altogether**?
+2. Does the consumer only need a **reference, status, or check**, or genuinely the full value?
+3. Is the same token needed across multiple transactions, or should tokens vary by scope?
+4. Which category and sensitivity does the data hold per policy?
+5. Who may tokenize, look up, detokenize, rotate, and revoke?
+6. Can services finish tasks via dedicated APIs without ever receiving plaintext?
+7. How long will tokens and mappings be retained, and under which retention triggers?
+8. When users modify/delete info or purpose ends, may old tokens still be used?
 
-| Dữ liệu hoặc nhu cầu | Giải pháp thường cần cân nhắc | Điều cần tránh |
+| Data or need | Solution to consider | What to avoid |
 | --- | --- | --- |
-| Service chỉ cần biết đơn thuộc cùng người nhận | Scoped contact token hoặc opaque reference | Copy email/phone vào mọi bảng. |
-| Gửi thông báo giao hàng | API gửi theo token từ service có quyền | Trả số điện thoại cho mọi worker thông báo. |
-| Tính số đơn theo ngày | Aggregation không chứa định danh | Tạo token ổn định cho mỗi người chỉ để đếm. |
-| Hiển thị kênh liên hệ cho nhân viên | Masked view và quyền reveal riêng nếu thật sự cần | Frontend nhận plaintext rồi dùng CSS che lại. |
-| Dữ liệu thẻ/thanh toán | Cơ chế token của nhà cung cấp phù hợp và phạm vi được duyệt | Tự tạo chuỗi token rồi giả định đáp ứng tiêu chuẩn thanh toán. |
-| Token truy cập API bị lộ trong log | Loại bí mật khỏi log và xử lý sự cố | “Tokenize” một access token lộ mà không xử lý bí mật gốc. |
+| Service only needs to know orders share a recipient | Scoped contact token or opaque reference | Copying email/phone into every table. |
+| Sending delivery notifications | Token-based send API on authorized service | Returning phone numbers to every notification worker. |
+| Counting daily orders | Identifier-free aggregation | Issuing stable per-person tokens just to count. |
+| Displaying contact channel to staff | Masked view and separate reveal rights if truly needed | Frontend receiving plaintext and hiding via CSS. |
+| Card/payment data | Appropriate provider tokenization and approved scope | Inventing custom token strings and assuming payment compliance. |
+| API access token leaked in logs | Scrub secrets from logs and run incident response | "Tokenizing" a leaked access token without handling the underlying secret. |
 
-Nếu liên quan hệ thống thanh toán, cần đánh giá yêu cầu của nhà cung cấp và các chuẩn/quy định hiện hành với chuyên gia tương ứng. Không tuyên bố một triển khai tokenization tùy ý làm hệ thống tự đạt chứng nhận tuân thủ.
+For payment systems, evaluate provider requirements and applicable standards/regulations with appropriate specialists. Never claim an arbitrary tokenization setup automatically confers compliance certification.
 
-## 7. Detokenization: ranh giới quyền quan trọng nhất
+## 7. Detokenization: The Most Critical Permission Boundary
 
-**Detokenization** là thao tác trả hoặc sử dụng lại giá trị gốc từ token. Đây thường là điểm rủi ro cao nhất: nếu ai cũng gọi được API giải token, tokenization gần như chỉ là một lớp tra cứu gián tiếp, không giảm thực chất khả năng tiếp xúc dữ liệu.
+**Detokenization** is the operation of returning or reusing the original value from a token. This is typically the highest-risk point: if anyone can invoke the detokenization API, tokenization becomes merely an indirect lookup layer without meaningfully shrinking data exposure.
 
-Một quyết định detokenize cần xét đủ các điều kiện:
+A detokenization decision must evaluate all conditions:
 
-| Điều kiện | Ví dụ câu hỏi |
+| Condition | Example questions |
 | --- | --- |
-| **Identity** | Ai hoặc service nào thực hiện yêu cầu, đã được xác thực chưa? |
-| **Authorization** | Principal này có quyền đọc trường gốc hay chỉ có quyền dùng token? |
-| **Purpose** | Tác vụ hiện tại là gửi thông báo, hỗ trợ được giao hay mục đích khác? |
-| **Resource ownership** | Token có thuộc khách hàng/đơn/ticket trong phạm vi actor được xử lý? |
-| **Recipient** | Kết quả sẽ gửi cho service/người/đối tác nào? |
-| **Field scope** | Có cần toàn bộ dữ liệu hay chỉ phần đã mask/trạng thái? |
-| **Token scope** | Token có đúng tenant, domain, môi trường và mục đích cấp? |
-| **Lifetime/status** | Token còn hiệu lực, có bị thu hồi hoặc đến hạn xóa không? |
-| **Request context** | Có bất thường, bị giới hạn tần suất hoặc cần phê duyệt bổ sung không? |
-| **Policy version** | Chính sách hiện hành cho phép hành động này không? |
+| **Identity** | Which user or service is requesting; is it authenticated? |
+| **Authorization** | Does this principal hold rights to read the original field or only to use the token? |
+| **Purpose** | Is the current task sending a notification, handling an assigned support case, or something else? |
+| **Resource ownership** | Does the token belong to a customer/order/ticket within the actor's allowed scope? |
+| **Recipient** | Which service/person/partner will receive the output? |
+| **Field scope** | Is the full value needed, or only a masked/status portion? |
+| **Token scope** | Does the token match the tenant, domain, environment, and issued purpose? |
+| **Lifetime/status** | Is the token still active, or revoked/expired for deletion? |
+| **Request context** | Is it anomalous, rate-limited, or requiring extra approval? |
+| **Policy version** | Does the current policy permit this action? |
 
-### Phân tách quyền thao tác
+### Separating Operation Privileges
 
-Không nên cấp một quyền TOKEN_ALL để mọi service có thể tạo token, liệt kê mapping, giải token, export hàng loạt và xóa tùy ý.
+Do not grant one `TOKEN_ALL` privilege allowing every service to create tokens, list mappings, detokenize, bulk export, and delete arbitrarily.
 
-| Quyền minh họa | Tác vụ được phép | Giới hạn |
+| Illustrative privilege | Permitted task | Bounds |
 | --- | --- | --- |
-| TOKEN_CREATE | Tạo token từ dữ liệu hợp lệ cho purpose xác định | Chỉ với loại dữ liệu và nguồn được duyệt. |
-| TOKEN_RESOLVE_MASKED | Nhận giá trị đã che hoặc metadata trạng thái | Không được suy ra toàn bộ plaintext qua nhiều yêu cầu. |
-| TOKEN_USE_FOR_ACTION | Yêu cầu gateway thực hiện tác vụ trên dữ liệu gốc | Không trả plaintext cho consumer. |
-| TOKEN_DETOKENIZE | Xem giá trị gốc trong phạm vi đã được duyệt | Quyền đặc biệt, audit, purpose, giới hạn kết quả. |
-| TOKEN_REVOKE | Thu hồi liên kết hoặc quyền dùng token | Không tự xóa nhầm hồ sơ đang có nghĩa vụ giữ. |
-| TOKEN_ADMIN | Quản trị chính sách và mapping | Tách nhiệm vụ, giám sát quyền đặc quyền. |
+| `TOKEN_CREATE` | Create token from valid data for defined purpose | Approved data types and sources only. |
+| `TOKEN_RESOLVE_MASKED` | Receive masked value or status metadata | Must not infer full plaintext across multiple calls. |
+| `TOKEN_USE_FOR_ACTION` | Instruct gateway to act on original data | Never returns plaintext to consumer. |
+| `TOKEN_DETOKENIZE` | View original value within approved scope | Privileged right, audited, purpose- and result-bounded. |
+| `TOKEN_REVOKE` | Revoke links or token usage rights | Must not mistakenly delete records under retention obligations. |
+| `TOKEN_ADMIN` | Administer policies and mappings | Separation of duties, privileged monitoring. |
 
-Người có quyền xem một mã token trong log **không được mặc nhiên có quyền lấy giá trị gốc**. Tương tự, một service được phép gửi tin nhắn có thể chỉ cần thực hiện thao tác gửi, không cần nhận số điện thoại.
+Someone authorized to view a token code in logs **must not automatically have permission to retrieve the original value**. Likewise, a service permitted to send messages may only need to trigger the send action without receiving the phone number.
 
-## 8. Thiết kế API tokenization không làm lộ dữ liệu gốc
+## 8. Designing Tokenization APIs Without Exposing Raw Data
 
-Một API minh họa có thể chia thành ba loại endpoint hoặc hành động:
+An illustrative API can split into three endpoint or action types:
 
-1. **Create token:** thực hiện trong phạm vi nội bộ được ủy quyền, sau khi kiểm tra dữ liệu gốc đã được phép nhận.
-2. **Use token:** thực hiện nghiệp vụ bằng reference, không trả plaintext nếu không cần.
-3. **Detokenize:** hành động đặc quyền, kiểm tra thêm quyền/ngữ cảnh và log an toàn.
+1. **Create token:** executed inside an authorized internal boundary after verifying the raw data is permitted.
+2. **Use token:** executes business operations by reference, returning no plaintext when unneeded.
+3. **Detokenize:** privileged action with extra permission/context checks and safe logging.
 
-### Ví dụ cấp token
+### Example Token Issuance
 
 ~~~json
 {
@@ -199,9 +199,9 @@ Một API minh họa có thể chia thành ba loại endpoint hoặc hành độ
 }
 ~~~
 
-Khi có nguồn gốc trong SoR, tốt hơn nên chuyển **sourceRecordRef đã kiểm tra quyền** tới service có thẩm quyền thay vì gửi lại số điện thoại qua request. Nếu cần nhận plaintext lần đầu, endpoint thu thập phải riêng biệt và kiểm soát hạn chế, không lưu giá trị thô vào access log.
+When an original exists in the SoR, it is better to pass an **authorization-checked `sourceRecordRef`** to the authorized service rather than re-sending the phone number in the request. If plaintext must be accepted initially, the collection endpoint must be separate, tightly controlled, and keep raw values out of access logs.
 
-### Ví dụ response chỉ có token
+### Example Token-Only Response
 
 ~~~json
 {
@@ -215,7 +215,7 @@ Khi có nguồn gốc trong SoR, tốt hơn nên chuyển **sourceRecordRef đã
 }
 ~~~
 
-### Ví dụ API tác vụ không trả số gốc
+### Example Task API Returning No Raw Number
 
 ~~~json
 {
@@ -227,43 +227,43 @@ Khi có nguồn gốc trong SoR, tốt hơn nên chuyển **sourceRecordRef đã
 }
 ~~~
 
-**Các trường purposeRef hay scopeRef do client gửi chỉ là dữ kiện yêu cầu**, không phải bằng chứng cho phép. Server phải đối chiếu với principal, đơn hàng, kênh liên lạc, policy và nguồn dữ liệu có thẩm quyền. Cần giới hạn template, recipient và nội dung thông báo để không biến API “send by token” thành công cụ spam hoặc lộ thông tin.
+**Client-supplied `purposeRef` or `scopeRef` fields are merely request inputs**, not proof of authorization. The server must validate against principal, order, contact channel, policy, and authoritative data sources. Bound templates, recipients, and notification content so a "send by token" API cannot become a spam or info-leak vector.
 
-## 9. Token vault và kiểm soát dữ liệu gốc
+## 9. Token Vault and Source Data Controls
 
-Nếu dùng vault-based tokenization, vault là nơi tập trung rủi ro và phải được quản trị tương ứng.
+When using vault-based tokenization, the vault concentrates risk and must be governed commensurately.
 
-### Yêu cầu thiết kế
+### Design Requirements
 
-- **Phân vùng:** theo tenant, môi trường và phạm vi nghiệp vụ; tránh dùng chung mapping không cần.
-- **Phân quyền:** chỉ một số service hoặc luồng được quyền ghi giá trị gốc/đọc mapping; người vận hành không mặc định đọc plaintext.
-- **Mã hóa:** bảo vệ dữ liệu khi lưu/truyền; quản lý và xoay khóa theo quy trình phù hợp.
-- **Không ghi bí mật ra log:** request body, lỗi, exception, tracing và audit không chứa dữ liệu gốc.
-- **Rate limiting và detection:** phát hiện lượng detokenize bất thường hoặc liệt kê token.
-- **High availability và sự cố:** thiết kế vận hành để không mở rộng quyền trong chế độ degraded.
-- **Backup/restore:** backup vault chứa giá trị nhạy cảm, cần quyền/retention và đối soát sau restore.
-- **Data lineage:** biết mapping phục vụ dữ liệu nguồn nào và consumer nào đang giữ token.
-- **Retention/deletion:** khi mục đích hoặc nghĩa vụ kết thúc, mapping và bản sao được xử lý có kiểm chứng.
+- **Partitioning:** by tenant, environment, and business scope; avoid unnecessary shared mappings.
+- **Authorization:** only specific services or flows may write raw values or read mappings; operators do not read plaintext by default.
+- **Encryption:** protect data at rest and in transit; manage and rotate keys per proper procedures.
+- **Never log secrets:** request bodies, errors, exceptions, traces, and audits must exclude original data.
+- **Rate limiting and detection:** detect abnormal detokenize volumes or token enumeration.
+- **High availability and incidents:** design operations never to widen permissions in degraded mode.
+- **Backup/restore:** vault backups hold sensitive values and need permissions, retention, and post-restore reconciliation.
+- **Data lineage:** know which source data a mapping serves and which consumers hold tokens.
+- **Retention/deletion:** when purpose or obligations end, mappings and copies are dispositioned verifiably.
 
-**Vault tập trung không có nghĩa an toàn mặc định.** Nó giảm số điểm giữ plaintext, nhưng có thể trở thành mục tiêu hấp dẫn. Sự cố token service có thể ảnh hưởng nhiều nghiệp vụ; cần phân đoạn, rào chắn quyền, phát hiện truy cập bất thường và kế hoạch khôi phục.
+**A centralized vault does not automatically mean safe by default.** It reduces the number of plaintext-holding spots, yet becomes an attractive target. A token service incident can impact many workflows; segment access, enforce permission guardrails, detect anomalies, and prepare recovery plans.
 
-## 10. Vaultless, định dạng và rủi ro tạo token đoán được
+## 10. Vaultless Designs, Formats, and Predictable Token Risks
 
-Một số hệ thống dùng phép biến đổi có khóa để tạo token mà không giữ bảng mapping theo từng giá trị. Lựa chọn này có thể phù hợp trong các kiến trúc nhất định nhưng cần đánh giá mật mã và quyền sử dụng khóa chuyên biệt.
+Some systems use keyed transformations to generate tokens without storing per-value mapping tables. This option can fit certain architectures, yet requires specialized cryptographic and key-usage assessment.
 
-### Những điều cần phân biệt
+### Key Distinctions
 
-1. **Không có vault không đồng nghĩa không còn bí mật:** khóa, cấu hình hoặc service giải token vẫn là tài sản nhạy cảm.
-2. **Format-preserving transformation** có thể tạo đầu ra cùng hình thức với số gốc, nhưng không mặc nhiên an toàn trước đoán, liên kết hoặc lặp lại.
-3. **Đầu vào entropy thấp** như số điện thoại, mã bưu chính hoặc ngày sinh không nên chỉ hash trực tiếp rồi gọi là token an toàn.
-4. **Mã token ngắn dễ dò** có thể bị liệt kê nếu API lookup thiếu authorization và rate limit.
-5. **Kết quả deterministic** có thể cho phép so sánh bản ghi giữa các hệ thống, kể cả khi không giải được giá trị gốc.
+1. **No vault does not mean no secrets:** keys, configurations, or detokenization services remain sensitive assets.
+2. **Format-preserving transformations** can produce outputs resembling raw numbers, yet are not inherently safe against guessing, linking, or replay.
+3. **Low-entropy inputs** such as phone numbers, postal codes, or birth dates should not simply be hashed directly and called secure tokens.
+4. **Short guessable tokens** can be enumerated if lookup APIs lack authorization and rate limits.
+5. **Deterministic outputs** enable cross-system record matching even when the raw value cannot be reversed.
 
-Không tự phát minh thuật toán mật mã cho tokenization. Nếu dùng cơ chế mật mã, cần thiết kế và thư viện đã được đánh giá, quản lý khóa đúng, threat model và kiểm thử phù hợp. Những giá trị dễ đoán, đặc biệt khi kết hợp với API phản hồi khác nhau cho token hợp lệ/không hợp lệ, có thể làm lộ thông tin qua đường suy đoán.
+Never invent custom cryptographic algorithms for tokenization. When using cryptographic mechanisms, rely on reviewed designs and libraries, proper key management, threat modeling, and adequate testing. Predictable values—especially paired with APIs returning distinct responses for valid vs. invalid tokens—leak information via guessing.
 
-## 11. Metadata và policy cho token có phạm vi
+## 11. Metadata and Policies for Scoped Tokens
 
-Một hệ thống tokenization cần lưu metadata đủ dùng để áp dụng chính sách mà không sao chép giá trị gốc sang catalog khác. Ví dụ YAML dưới đây là **cấu trúc minh họa**, không phải cấu hình dùng trực tiếp cho sản phẩm.
+A tokenization system needs sufficient metadata to enforce policies without copying raw values into other catalogs. The YAML below is an **illustrative structure**, not direct product configuration.
 
 ~~~yaml
 dataTokenizationPolicy:
@@ -327,9 +327,9 @@ dataTokenizationPolicy:
     - data_retention_changed
 ~~~
 
-Các reference chỉ có ý nghĩa khi có registry, quyết định và enforcement thực sự. Ví dụ revokeOnSourceDeletion là yêu cầu chính sách, **không tự chứng minh các token và bản sao đã bị vô hiệu hóa hoặc xóa**. Với một số hồ sơ có nghĩa vụ lưu giữ, hành động phù hợp có thể là hạn chế quyền và xử lý có phạm vi thay vì xóa ngay mọi mapping.
+References only have meaning when backed by real registries, decisions, and enforcement. For example, `revokeOnSourceDeletion` is a policy requirement; it **does not prove tokens and copies were disabled or deleted**. For records with retention obligations, appropriate action may be restricting access and processing scope rather than immediately deleting every mapping.
 
-### Metadata catalog cho một token
+### Catalog Metadata for a Token
 
 ~~~yaml
 tokenAsset:
@@ -350,11 +350,11 @@ tokenAsset:
   lastReviewedAt: "2026-11-30T09:05:00Z"
 ~~~
 
-TokenRef, sourceAssetRef và tenantRef đều có thể giúp liên kết hồ sơ nên không mặc nhiên là PUBLIC. Catalog cần có quyền xem metadata riêng và không lưu giá trị contact thực.
+`tokenRef`, `sourceAssetRef`, and `tenantRef` can all aid record linking and are not automatically PUBLIC. Catalogs need separate metadata read permissions and must never store real contact values.
 
-## 12. Ví dụ pseudocode cấp token và sử dụng an toàn
+## 12. Pseudocode Example: Safe Token Issuance and Usage
 
-Mã giả sau nhấn mạnh kiểm tra thẩm quyền và tránh trả dữ liệu gốc. Nó không thay thế triển khai thật về xác thực, mã hóa, giao dịch, chống replay hay xử lý lỗi.
+The pseudocode below emphasizes authority checks and avoiding raw data returns. It does not replace real implementations of authentication, encryption, transactions, replay protection, or error handling.
 
 ~~~text
 function issueContactToken(actor, contactPointRef, consumerRef, purposeRef):
@@ -403,47 +403,47 @@ function sendNoticeUsingToken(actorService, tokenRef, orderRef, templateRef):
     return { status: "ACCEPTED" }
 ~~~
 
-Trong thực tế, không nhất thiết lưu nhiều bản encryptedValue cho cùng contact point: vault có thể giữ **một bản gốc được kiểm soát** và nhiều mapping/token theo scope. Thiết kế cụ thể phụ thuộc availability, tính nhất quán, yêu cầu xóa và khả năng xác thực giữa các service.
+In practice, it is unnecessary to store multiple `encryptedValue` copies for the same contact point: the vault can keep **one controlled original** and multiple scoped mappings/tokens. Specific designs depend on availability, consistency, deletion requirements, and inter-service authentication.
 
-Với tình huống giao hàng, việc có orderRef không chứng minh actor có quyền liên hệ người nhận. Phải kiểm tra trạng thái đơn, phạm vi nhiệm vụ, giới hạn tần suất và template phù hợp. Token không được dùng làm cơ chế **xác thực thay thế** cho kiểm tra quyền nghiệp vụ.
+In delivery scenarios, possessing `orderRef` does not prove an actor may contact the recipient. Check order state, task scope, frequency limits, and appropriate templates. Tokens must never serve as **substitute authentication** bypassing business authorization checks.
 
-## 13. Rủi ro linkability và khả năng tái nhận diện
+## 13. Linkability and Re-Identification Risks
 
-Token hóa có thể giảm truy cập trực tiếp giá trị gốc nhưng vẫn cho phép nhận ra các hoạt động thuộc cùng một chủ thể.
+Tokenization reduces direct access to raw values yet can still allow recognizing activities belonging to the same subject.
 
-### Các tình huống dễ liên kết
+### Easily Linkable Scenarios
 
-| Thiết kế | Rủi ro | Cách giảm |
+| Design | Risk | Mitigation |
 | --- | --- | --- |
-| Một token dùng trong tất cả service | Ghép hành vi mua sắm, hỗ trợ, giao hàng và quảng cáo | Token theo purpose/consumer hoặc không gửi định danh nếu không cần. |
-| Token deterministic từ email/phone | So sánh token giữa nhiều bản ghi | Giới hạn scope và đánh giá nhu cầu join. |
-| Token xuất hiện cùng mã đơn và timestamp | Khả năng liên kết với dữ liệu ngoài hệ thống | Giảm metadata, phân quyền log, hạn chế export. |
-| API trả khác nhau khi token tồn tại | Enumeration và membership inference | Kiểm tra quyền trước, phản hồi phù hợp và giới hạn lạm dụng. |
-| Analytics giữ mapping từ nhiều nguồn | Có thể tái tạo profile cá nhân | Hạn chế purpose, tránh mapping toàn cục và dùng aggregation. |
-| Log chứa token cùng địa chỉ IP và userId | Truy vết cá nhân dù không có plaintext | Giữ log tối thiểu, hạn chế quyền, retention. |
+| One token across all services | Links shopping, support, delivery, and ad behavior | Per-purpose/consumer tokens or omit identifiers when unneeded. |
+| Deterministic token from email/phone | Cross-record token comparison | Bound scopes and evaluate join necessity. |
+| Token paired with order ID and timestamp | Linkability with external data | Reduce metadata, restrict log access, limit exports. |
+| API responds differently when token exists | Enumeration and membership inference | Check permissions first, normalize responses, rate-limit abuse. |
+| Analytics keeps cross-source mappings | Can reconstruct personal profiles | Limit purpose, avoid global mappings, use aggregation. |
+| Logs hold tokens with IP addresses and userIds | Individual tracking even without plaintext | Minimize logs, restrict permissions, enforce retention. |
 
-**Token vẫn có thể là dữ liệu liên quan tới cá nhân**, đặc biệt khi một bên có khả năng dùng mapping, kết hợp nguồn hoặc theo dõi chuỗi sự kiện. Vì vậy không nên mặc định hạ nhãn từ CONFIDENTIAL xuống PUBLIC khi thay email bằng token.
+**Tokens can still constitute personal-related data**, particularly when a party can access mappings, combine sources, or track event sequences. Never automatically downgrade labels from CONFIDENTIAL to PUBLIC solely by replacing emails with tokens.
 
-### Token không tự là “anonymous ID”
+### Tokens Are Not Automatically "Anonymous IDs"
 
-Ví dụ một tập dữ liệu chỉ còn token khách hàng, danh sách địa điểm giao hàng và thời gian mua hàng. Dù đã bỏ tên/email, chuỗi sự kiện vẫn có thể nhận diện hoặc suy ra hoạt động cá nhân qua kết hợp nguồn. Cần đánh giá **bản dẫn xuất và người nhận cụ thể** trước khi nói dữ liệu đã được ẩn danh.
+Suppose a dataset retains only customer tokens, delivery locations, and purchase timestamps. Even without names/emails, event sequences can identify or infer personal activity when combined with external sources. Evaluate the **specific derived dataset and recipient** before calling data anonymized.
 
-## 14. Token trong API, message queue, cache và log
+## 14. Tokens in APIs, Message Queues, Caches, and Logs
 
-Một lợi ích lớn của tokenization là giảm plaintext trong hệ thống phân tán, nhưng chính token cũng có vòng đời và rủi ro.
+A major benefit of tokenization is reducing plaintext across distributed systems, yet tokens themselves have lifecycles and risks.
 
-| Vị trí | Thiết kế phù hợp | Điều cần cảnh giác |
+| Location | Appropriate design | What to watch out for |
 | --- | --- | --- |
-| **API response** | Chỉ trả token hoặc masked value theo quyền | Frontend vẫn nhận toàn plaintext trong trường ẩn rồi mới che. |
-| **Event/queue** | Token theo scope và thông tin nghiệp vụ tối thiểu | Consumer mới dùng token sai mục đích hoặc DLQ giữ mã quá hạn. |
-| **Cache** | Cache reference/metadata khi cần, có TTL và invalidation | Cache plaintext sau detokenize không được bảo vệ hoặc không xóa. |
-| **Search index** | Không index giá trị gốc nếu chỉ cần reference | Snippet, OCR output, bộ lọc tìm kiếm vẫn chứa dữ liệu nhạy cảm. |
-| **Analytics** | Aggregate trước khi chia sẻ; token cho join chỉ khi có căn cứ | Token cố định tạo tracking vượt mục đích. |
-| **Access/debug log** | Ghi action, outcome, policyRef, tokenRef đã cân nhắc | Log token như mật khẩu; lộ token kèm API không kiểm tra quyền. |
-| **CSV/PDF export** | Token theo phạm vi export hoặc bản đã bỏ định danh khi phù hợp | Token toàn cục làm file dễ kết hợp với nguồn khác. |
-| **External partner** | Token có scope riêng, hợp đồng xử lý và expiry | Đối tác giải token ngoài mục đích hoặc giữ lâu hơn. |
+| **API responses** | Return only tokens or masked values per permissions | Frontend still receives full plaintext in hidden fields and masks visually. |
+| **Events/queues** | Scoped tokens and minimal business info | New consumers misuse tokens or DLQs hold expired codes. |
+| **Caches** | Cache references/metadata when needed with TTL and invalidation | Post-detokenize plaintext cached unprotected or unpurged. |
+| **Search indexes** | Do not index raw values when references suffice | Snippets, OCR outputs, search filters still carry sensitive data. |
+| **Analytics** | Aggregate before sharing; tokens for joins only when justified | Static tokens enable out-of-purpose tracking. |
+| **Access/debug logs** | Log actions, outcomes, `policyRef`, and carefully assessed `tokenRef` | Logging tokens like passwords; leaking tokens alongside unchecked APIs. |
+| **CSV/PDF exports** | Export-scoped tokens or de-identified copies where appropriate | Global tokens let files join easily with outside sources. |
+| **External partners** | Partner-scoped tokens, processing contracts, expirations | Partners detokenize out of purpose or retain past expiry. |
 
-### Ví dụ audit tối thiểu
+### Minimal Audit Example
 
 ~~~json
 {
@@ -458,127 +458,127 @@ Một lợi ích lớn của tokenization là giảm plaintext trong hệ thốn
 }
 ~~~
 
-Không ghi plaintext, key, mã OTP hoặc secret. Nếu token bản thân có quyền sử dụng rộng hoặc có thể được đem đi replay, **ngay cả tokenRef cũng cần được hạn chế hoặc thay bằng tham chiếu kiểm toán an toàn hơn**. Audit phải có retention và quyền riêng, không mặc định công khai.
+Never log plaintext, keys, OTPs, or secrets. If a token itself grants broad usage rights or can be replayed, **even `tokenRef` must be restricted or replaced with a safer audit reference**. Audits require separate retention and permissions, never public by default.
 
-## 15. Token lifecycle: phát hành, sử dụng, thu hồi và xóa
+## 15. Token Lifecycle: Issuance, Usage, Revocation, and Deletion
 
-Tokenization chỉ bền vững nếu quản trị được cả token lẫn mapping.
+Tokenization is sustainable only when both tokens and mappings are governed.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> ACTIVE: Purpose và scope được duyệt
-    REQUESTED --> REJECTED: Không đủ quyền / không cần
-    ACTIVE --> ROTATING: Đổi mã theo chính sách
-    ROTATING --> ACTIVE: Mã mới được cấp và consumer đồng bộ
-    ACTIVE --> REVOKED: Thu hồi quyền sử dụng
-    ACTIVE --> EXPIRED: Hết thời hạn được phép
-    REVOKED --> DISPOSITION_REVIEW: Đánh giá mapping và bản sao
-    EXPIRED --> DISPOSITION_REVIEW: Đánh giá mapping và bản sao
-    DISPOSITION_REVIEW --> RETAINED_UNDER_HOLD: Hold/nghĩa vụ hợp lệ
-    RETAINED_UNDER_HOLD --> DISPOSITION_REVIEW: Dỡ hold / review
-    DISPOSITION_REVIEW --> DISPOSED: Xử lý các đích và xác minh
+    REQUESTED --> ACTIVE: Purpose and scope approved
+    REQUESTED --> REJECTED: Insufficient rights / unneeded
+    ACTIVE --> ROTATING: Rotate code per policy
+    ROTATING --> ACTIVE: New code issued and consumers synced
+    ACTIVE --> REVOKED: Usage rights revoked
+    ACTIVE --> EXPIRED: Permitted duration elapsed
+    REVOKED --> DISPOSITION_REVIEW: Assess mapping and copies
+    EXPIRED --> DISPOSITION_REVIEW: Assess mapping and copies
+    DISPOSITION_REVIEW --> RETAINED_UNDER_HOLD: Valid hold/obligation
+    RETAINED_UNDER_HOLD --> DISPOSITION_REVIEW: Lift hold / review
+    DISPOSITION_REVIEW --> DISPOSED: Disposition targets and verify
     REJECTED --> [*]
     DISPOSED --> [*]
 ~~~
 
-### Thu hồi token khác xóa giá trị gốc
+### Token Revocation Differs from Deleting Original Values
 
-- **Revocation:** ngăn token tiếp tục được chấp nhận hoặc giải trong một phạm vi.
-- **Detokenization disabled:** chặn trả giá trị gốc, nhưng mapping có thể vẫn tồn tại vì nghĩa vụ/vòng đời.
-- **Mapping deletion:** loại liên kết token ↔ giá trị gốc trong vault theo chính sách.
-- **Source deletion:** xóa hoặc xử lý bản gốc ở SoR và các bản sao phù hợp.
-- **Copy cleanup:** xử lý token/giá trị gốc đã xuất sang cache, event, index, file, đối tác hoặc backup.
+- **Revocation:** Prevents a token from continuing to be accepted or resolved within a scope.
+- **Detokenization disabled:** Blocks returning original values while mappings may persist for obligations/lifecycle.
+- **Mapping deletion:** Removes the token ↔ original value link in the vault per policy.
+- **Source deletion:** Deletes or dispositions originals in the SoR and relevant copies.
+- **Copy cleanup:** Handles tokens/originals exported to caches, events, indexes, files, partners, or backups.
 
-Xóa mapping có thể khiến token không thể giải qua vault nhưng **không tự xóa mọi bản ghi, log hoặc dữ liệu đã detokenize trước đó**. Ngược lại, xóa token ở consumer mà giữ nguyên plaintext nhiều nơi cũng không phải giảm truy cập hiệu quả.
+Deleting mappings stops vault resolution yet **does not delete every record, log, or previously detokenized data**. Conversely, deleting tokens at consumers while leaving plaintext in many places fails to minimize access effectively.
 
-### Rotation và idempotency
+### Rotation and Idempotency
 
-Khi cần đổi token, có thể tồn tại giai đoạn token cũ và token mới cùng hoạt động. Phải định nghĩa thời gian chuyển tiếp, khả năng mapping từ token cũ, quyền của consumer, chống replay và trạng thái sau khi revoke. Với API phát hành token, retry không nên tự tạo số lượng bản sao không kiểm soát; có thể dùng idempotency có giới hạn theo tác vụ và scope.
+When rotating tokens, an overlap period may exist where old and new tokens both operate. Define transition windows, backward mapping rules, consumer permissions, replay prevention, and post-revocation state. For issuance APIs, retries must not spawn uncontrolled duplicate copies; use task- and scope-bounded idempotency.
 
-## 16. Retention và xóa theo mục đích, không theo hình thức token
+## 16. Retention and Deletion by Purpose, Not Token Appearance
 
-Một token có thể trông vô nghĩa nhưng vẫn phục vụ kết nối tới dữ liệu cá nhân. Việc giữ token và mapping cần xác định:
+A token may look meaningless yet still link to personal data. Retention of tokens and mappings must establish:
 
-1. **Nguồn có thẩm quyền và chủ sở hữu:** contact record nào, ai quản lý?
-2. **Mục đích xử lý:** token phục vụ giao hàng, hỗ trợ, thanh toán hay thống kê?
-3. **Điều kiện còn cần:** đơn đang mở, ticket đã đóng, quan hệ kết thúc hay token hết hạn?
-4. **Retention policy và trigger:** thời hạn theo loại hồ sơ và nghĩa vụ, không suy từ sensitivity.
-5. **Hold hợp lệ:** có phạm vi nào cần giữ mapping hoặc bằng chứng không?
-6. **Các đích:** token tại consumer, mapping trong vault, plaintext đã detokenize, index, log, backup và nhà cung cấp.
-7. **Hành động xử lý:** revoke, chặn quyền, xóa mapping, giảm metadata hoặc xóa bản sao theo chính sách.
-8. **Bằng chứng:** trạng thái từng đích, tác vụ thất bại, ngoại lệ và quyết định được duyệt.
+1. **Authoritative source and owner:** Which contact record, and who manages it?
+2. **Processing purpose:** Does the token serve delivery, support, payments, or statistics?
+3. **Ongoing need:** Is the order open, ticket closed, relationship ended, or token expired?
+4. **Retention policy and triggers:** Duration per record class and obligations, never inferred from sensitivity.
+5. **Valid holds:** Must any mapping or evidence remain retained?
+6. **Destinations:** Consumer tokens, vault mappings, detokenized plaintext, indexes, logs, backups, and vendors.
+7. **Disposition actions:** Revoke, block permissions, delete mappings, minimize metadata, or delete copies per policy.
+8. **Evidence:** Per-destination status, failed tasks, exceptions, and approved decisions.
 
-Ví dụ khi khách hàng thay số điện thoại, hệ thống phải đánh giá token cũ có còn được dùng cho đơn đang giao không. Không nên tự gửi thông báo đến số cũ vì consumer cache token cũ hoặc vì một job retry được chạy lại. Cũng không nên xóa dữ liệu lịch sử cần thiết mà không xét nghĩa vụ/hồ sơ liên quan.
+For example, when a customer changes phone numbers, evaluate whether old tokens remain valid for in-flight orders. Never notify the old number because a consumer cached an old token or a retry job re-ran. Nor delete needed historical records without checking related obligations/cases.
 
-### Backup và khôi phục mapping
+### Backup and Mapping Recovery
 
-Backup của token vault có thể chứa cả dữ liệu gốc, mapping và lịch sử. Khi restore snapshot cũ:
+Token vault backups may hold raw data, mappings, and history. When restoring old snapshots:
 
-- Không tự kích hoạt lại token đã REVOKED/EXPIRED.
-- Đối chiếu quyết định xóa/sửa/thu hồi sau thời điểm snapshot.
-- Giữ quyền, phân vùng tenant và nhãn bảo vệ phù hợp với dữ liệu khôi phục.
-- Ghi lại ngoại lệ nếu backup không hỗ trợ xóa từng mapping ngay.
-- Bảo đảm chỉ service được phép mới gọi detokenization trong quá trình khôi phục.
+- Never automatically re-activate `REVOKED`/`EXPIRED` tokens.
+- Reconcile deletion/update/revocation decisions occurring after the snapshot timestamp.
+- Preserve permissions, tenant partitions, and protection labels matching restored data.
+- Document exceptions if backups do not support immediate per-mapping deletion.
+- Ensure only authorized services invoke detokenization during recovery.
 
-Không tuyên bố token và mapping đã biến mất khỏi mọi backup nếu chưa có bằng chứng hoặc chính sách vòng đời snapshot tương ứng.
+Never claim tokens and mappings vanished from all backups without evidence or matching snapshot lifecycle policies.
 
-## 17. Những trường hợp tokenization không đủ
+## 17. Cases Where Tokenization Is Insufficient
 
-| Tình huống | Vì sao chưa đủ | Kiểm soát bổ sung |
+| Scenario | Why it is insufficient | Additional controls |
 | --- | --- | --- |
-| Token được mọi service giải được | Không còn ranh giới thu hẹp truy cập | Policy gateway, phân quyền theo mục đích/field, hạn chế reveal. |
-| Consumer nhận token rồi lập tức detokenize và lưu plaintext | Bản sao nhạy cảm vẫn xuất hiện | Ưu tiên API tác vụ, cấm lưu plaintext không cần, kiểm tra log/cache. |
-| Một token ổn định dùng đa mục đích | Dễ liên kết dữ liệu giữa dịch vụ | Scoped token, purpose-specific reference, aggregation. |
-| Token có cấu trúc đoán được | Bị liệt kê hoặc lạm dụng lookup | Entropy đủ, không suy ra số gốc, auth/rate limit. |
-| Vault không có chính sách xóa | Định danh gốc còn được giữ không rõ thời hạn | Retention theo nguồn/mục đích, cleanup và audit. |
-| Access token xác thực bị lộ | Data tokenization không xử lý giá trị bí mật đã lộ | Ngăn log, đánh giá thu hồi/đổi khóa hoặc token xác thực. |
-| Dữ liệu thanh toán chịu yêu cầu đặc biệt | Không phải mọi giải pháp tokenization đều đáp ứng yêu cầu | Kiến trúc/phạm vi được kiểm định theo yêu cầu áp dụng. |
-| Dữ liệu tokenized trong phân tích vẫn có hồ sơ chi tiết | Có thể tái nhận diện từ chuỗi hành vi | Giảm chiều dữ liệu, tổng hợp, đánh giá nguy cơ liên kết. |
+| Every service can detokenize | No remaining boundary narrowing access | Policy gateway, purpose/field authorization, restrict reveals. |
+| Consumer receives token, immediately detokenizes, and saves plaintext | Sensitive copies still proliferate | Prefer action APIs, ban unneeded plaintext storage, check logs/caches. |
+| One static token used across purposes | Easy cross-service data linking | Scoped tokens, purpose-specific references, aggregation. |
+| Token has predictable structure | Vulnerable to enumeration or lookup abuse | Sufficient entropy, non-derivable from raw, auth/rate limits. |
+| Vault lacks deletion policy | Original identifiers kept indefinitely | Source/purpose-based retention, cleanup, auditing. |
+| Authentication access token leaked | Data tokenization does not handle leaked auth secrets | Prevent logging, evaluate revoking/rotating keys or auth tokens. |
+| Payment data subject to special requirements | Not every tokenization setup meets those requirements | Architecture/scope certified per applicable standards. |
+| Tokenized analytics data retains detailed profiles | Re-identifiable from behavioral sequences | Reduce dimensionality, aggregate, assess linkability risk. |
 
-**Phân lớp kiểm soát:** giảm dữ liệu thu thập → phân loại và xác định purpose → token hóa khi cần tham chiếu → bảo vệ vault và detokenization → giới hạn API/event/analytics → retention/xóa toàn vòng đời. Không nên dùng tokenization làm lý do bỏ bất kỳ lớp nào trước hoặc sau nó.
+**Layered controls:** reduce collection → classify and define purpose → tokenize when references are needed → protect vault and detokenization → constrain APIs/events/analytics → govern full-lifecycle retention/deletion. Never use tokenization as an excuse to skip any preceding or succeeding layer.
 
-## 18. Kiểm thử tokenization và khả năng giảm truy cập thực tế
+## 18. Testing Tokenization and Real Access Reduction
 
-Một hệ thống chỉ đáng tin khi thử cả đường đúng, đường lỗi và hành vi giữa các service.
+A system is trustworthy only when tested across happy paths, error paths, and cross-service behavior.
 
-| Ca kiểm tra | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| **Consumer không có quyền detokenize** | Không nhận plaintext, không có đường bypass qua log/index/cache. |
-| **Service có quyền gửi thông báo** | Gửi qua gateway mà không cần trả số điện thoại đầy đủ. |
-| **Cross-tenant token** | Không thể resolve token của tenant khác dù biết chuỗi token. |
-| **Cross-purpose token** | Token DELIVERY_CONTACT không tự dùng cho MARKETING. |
-| **Token lạ hoặc đã revoke** | Từ chối hoặc xử lý phù hợp, không tiết lộ mapping qua thông báo lỗi. |
-| **Token được thử đoán/duyệt hàng loạt** | Rate limit, cảnh báo hành vi bất thường và không lộ membership. |
-| **Retry tạo token** | Không sinh mapping thừa ngoài chính sách idempotency. |
-| **Rotation trong khi có queue cũ** | Consumer xử lý đúng trạng thái và không hồi sinh token đã revoke. |
-| **Frontend masked view** | Trình duyệt không nhận plaintext qua field ẩn hoặc SDK. |
-| **Log/tracing lúc lỗi vault** | Không ghi contact value, khóa hoặc request/response thô. |
-| **Export dữ liệu đã tokenized** | Không tạo token toàn cục ngoài purpose, có quyền và retention riêng. |
-| **Source contact thay đổi** | Token/consumer được cập nhật hoặc vô hiệu hóa theo quy tắc, tránh gửi nhầm. |
-| **Request xóa hợp lệ** | Xử lý SoR, mapping, token và bản sao theo policy; trạng thái ngoại lệ rõ. |
-| **Restore backup vault** | Không kích hoạt lại token/metadata đã bị thu hồi hợp lệ. |
-| **Test environment** | Dùng dữ liệu giả và mapping giả; không copy vault production không có ngoại lệ. |
-| **Unknown label/policy version** | Không tự cho quyền detokenize hoặc coi token PUBLIC. |
-| **Model/analyzer sử dụng token** | Chỉ nhận trường cần cho tác vụ, không lấy mapping gốc ngoài scope. |
+| **Consumer lacking detokenize rights** | Receives no plaintext; no bypass via logs/indexes/caches. |
+| **Service authorized to send notices** | Sends through gateway without receiving full phone numbers. |
+| **Cross-tenant token** | Cannot resolve another tenant's token even when knowing the string. |
+| **Cross-purpose token** | `DELIVERY_CONTACT` token cannot be reused for `MARKETING`. |
+| **Unknown or revoked token** | Denied or handled cleanly without leaking mappings in error messages. |
+| **Token guessing / bulk enumeration** | Rate-limited, anomaly alerted, no membership leakage. |
+| **Retry token creation** | Creates no redundant mappings beyond idempotency policy. |
+| **Rotation with queued messages** | Consumers handle states properly without resurrecting revoked tokens. |
+| **Frontend masked view** | Browsers receive no plaintext via hidden fields or SDKs. |
+| **Logs/tracing on vault errors** | Never record contact values, keys, or raw requests/responses. |
+| **Exporting tokenized data** | No out-of-purpose global tokens; separate permissions and retention. |
+| **Source contact changes** | Tokens/consumers updated or invalidated per rules, avoiding misdirected notices. |
+| **Valid deletion request** | SoR, mappings, tokens, and copies processed per policy; clear exception states. |
+| **Restore vault backup** | Does not re-enable legitimately revoked tokens/metadata. |
+| **Test environment** | Uses synthetic data and fake mappings; no production vault copies without exceptions. |
+| **Unknown label/policy version** | Never auto-grants detokenization or treats tokens as PUBLIC. |
+| **Models/analyzers using tokens** | Receive only task-needed fields; no out-of-scope raw mapping lookups. |
 
-### Metrics có ích
+### Useful Metrics
 
-- Số service **có quyền đọc plaintext** trước và sau triển khai.
-- Tỷ lệ nghiệp vụ hoàn thành **không cần trả dữ liệu gốc ra consumer**.
-- Số lần detokenize theo purpose, principal, field và kết quả, không log plaintext.
-- Số token/mapping không có owner, purpose hoặc retention hợp lệ.
-- Số lần từ chối cross-tenant, cross-scope, unknown token và hành vi enumeration.
-- Số bản sao plaintext còn tồn tại trong event, cache, log, analytics hoặc export.
-- Tỷ lệ token đã revoke nhưng còn được consumer chấp nhận hoặc có thể resolve.
-- Thời gian khắc phục và đối soát mapping/bản sao khi có yêu cầu xử lý hợp lệ.
-- Tỷ lệ restore test phát hiện token cũ không được kích hoạt lại.
+- Number of services **authorized to read plaintext** before vs. after implementation.
+- Percentage of workflows completed **without returning raw data to consumers**.
+- Detokenization counts by purpose, principal, field, and outcome without logging plaintext.
+- Count of tokens/mappings missing valid owners, purposes, or retention.
+- Counts of denied cross-tenant, cross-scope, unknown token, and enumeration attempts.
+- Count of plaintext copies remaining in events, caches, logs, analytics, or exports.
+- Rate of revoked tokens still accepted by consumers or resolvable.
+- Remediation and reconciliation time for mappings/copies upon valid requests.
+- Rate of restore tests confirming revoked tokens do not reactivate.
 
-**Không lấy tổng số token đã sinh làm thước đo thành công.** Một hệ thống tạo nhiều token nhưng vẫn nhân bản plaintext ở mọi service có thể còn rủi ro tương đương hoặc lớn hơn ban đầu.
+**Do not measure success by total tokens generated.** A system generating many tokens while still replicating plaintext across every service may carry equal or greater risk than before.
 
-## 19. Bài tập tình huống: giảm quyền xem số điện thoại người nhận
+## 19. Scenario Exercise: Reducing Recipient Phone Number Visibility
 
-Một nền tảng thương mại điện tử có luồng:
+An e-commerce platform has the following flow:
 
 ~~~text
 customer-service:
@@ -597,78 +597,78 @@ analytics-service:
   orderId, customerId, phone, deliveryStatus
 
 shared-logs:
-  request/response của nhiều service, một số có phone
+  requests/responses across services, some containing phone
 
 backup-and-test:
-  snapshot production và bản copy phục vụ test
+  production snapshots and test copies
 ~~~
 
-Nhóm bảo mật muốn **giảm số service có thể đọc phone đầy đủ**, đồng thời vẫn cho phép liên hệ người nhận theo mục đích giao hàng. Nhóm phân tích chỉ cần thống kê tỷ lệ giao hàng thành công theo khu vực. Một thành viên đề xuất dùng **cùng token cố định cho email và phone trên mọi service** và cho phép bất cứ service nào gọi API giải token vì “đã không thấy số thật trong database”.
+Security wants to **reduce the number of services able to read full phone numbers**, while still enabling contacting recipients for delivery. Analytics only needs successful delivery rate statistics by region. One team member proposes using **the same static token for email and phone across every service** and letting any service call the detokenization API because "the real numbers are no longer visible in databases."
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập sơ đồ **data map trước/sau** tokenization và nhận diện nơi thực sự cần giá trị phone.
-2. Xác định cách cấp **scope/purpose** cho token và những service nên **dùng tác vụ thay vì detokenize**.
-3. Chỉ ra nguy cơ khi dùng một token toàn cục và khi API detokenize mở cho mọi service.
-4. Thiết kế policy cho quyền tạo, dùng, reveal, revoke và xóa token.
-5. Đưa ra hợp đồng API/metadata tối thiểu và cách ghi log an toàn.
-6. Xử lý khi khách đổi số, đơn hoàn tất, token bị lộ hoặc khôi phục backup cũ.
-7. Chọn test và metric chứng minh lượng plaintext thực tế đã giảm.
+1. Map the **before/after data map** of tokenization and identify where `phone` is genuinely required.
+2. Define how to issue **scope/purpose** for tokens and which services should **use actions instead of detokenizing**.
+3. Identify risks of using one global token and opening the detokenization API to every service.
+4. Design policies for creating, using, revealing, revoking, and deleting tokens.
+5. Propose minimal API/metadata contracts and safe logging practices.
+6. Handle customer phone changes, order completion, token leaks, and restoring old backups.
+7. Select tests and metrics proving actual plaintext exposure decreased.
 
-### Hướng giải tham khảo
+### Reference Solution Guidance
 
-**Câu 1 – Data map.** Giữ phone trong nguồn contact có thẩm quyền và các nơi thực sự cần theo nghiệp vụ. Order-service có thể lưu contactPointRef; notification-service nhận lệnh gửi theo token; analytics-service dùng trạng thái giao và khu vực đã giảm chi tiết, không cần phone hoặc token ổn định của người dùng.
+**Task 1 – Data map.** Keep `phone` in the authoritative contact source and places truly required by business workflows. `order-service` can store `contactPointRef`; `notification-service` invokes send commands by token; `analytics-service` uses delivery status and coarsened regions, needing neither `phone` nor stable user tokens.
 
-**Câu 2 – Scope.** Cấp token theo tenant, purpose và consumer. Token phục vụ giao hàng không mặc nhiên dùng để quảng cáo. Với người giao hàng, cân nhắc API liên lạc trung gian nếu hệ thống hỗ trợ; chỉ reveal số khi có căn cứ nghiệp vụ và policy được duyệt.
+**Task 2 – Scope.** Issue tokens scoped by tenant, purpose, and consumer. Delivery tokens must not automatically work for advertising. For couriers, consider an intermediary contact API if supported; reveal numbers only with approved business basis and policy.
 
-**Câu 3 – Rủi ro.** Token toàn cục giúp ghép hồ sơ giữa giao hàng, hỗ trợ và phân tích; API detokenize mở rộng làm tokenization không còn giảm truy cập. Số người/service có quyền đọc gốc phải được thu hẹp và giám sát.
+**Task 3 – Risks.** A global token lets parties join profiles across delivery, support, and analytics; an open detokenization API nullifies access reduction. The set of people/services authorized to read originals must be narrowed and monitored.
 
-**Câu 4 – Quyền.** Tách CREATE, USE_FOR_ACTION, RESOLVE_MASKED, DETOKENIZE và REVOKE. Kiểm tra actor, order ownership, purpose, thời hạn, tenant và recipient; log quyết định mà không ghi plaintext. Token bị đoán hoặc gửi từ tenant khác không được trở thành bằng chứng quyền.
+**Task 4 – Permissions.** Separate `CREATE`, `USE_FOR_ACTION`, `RESOLVE_MASKED`, `DETOKENIZE`, and `REVOKE`. Verify actor, order ownership, purpose, duration, tenant, and recipient; log decisions without plaintext. Guessed or cross-tenant tokens must never serve as proof of authority.
 
-**Câu 5 – API.** Truyền tokenRef và orderRef thay vì phone; gateway xử lý nhiệm vụ trong vùng bảo vệ. Metadata ghi policyRef, category, scope và expiry nhưng không đưa contact thật vào event/trace. Nếu hệ thống cần hiển thị, ưu tiên masked value và chỉ reveal có kiểm soát.
+**Task 5 – API.** Pass `tokenRef` and `orderRef` instead of `phone`; the gateway executes the task inside the protected boundary. Metadata records `policyRef`, category, scope, and expiry without placing real contacts into events/traces. When display is needed, prefer masked values with controlled reveals only.
 
-**Câu 6 – Vòng đời.** Khi phone thay đổi, vô hiệu hóa hoặc cập nhật mapping phù hợp cho các luồng còn hiệu lực; khi mục đích kết thúc thì revoke và áp dụng retention/hold/xóa theo chính sách. Khi lộ token, đánh giá khả năng lạm dụng, phạm vi, hoạt động detokenize, rotation/revocation. Khi restore, không làm token cũ hoạt động trở lại ngoài phép.
+**Task 6 – Lifecycle.** When `phone` changes, invalidate or update mappings cleanly for active flows; when purpose ends, revoke and apply retention/hold/deletion per policy. On token leaks, assess misuse potential, scope, detokenize activity, and rotation/revocation. On restore, prevent old tokens from reactivating out of scope.
 
-**Câu 7 – Kiểm chứng.** Đo số service lưu phone plaintext, số lần detokenize, khả năng hoàn thành gửi tin chỉ qua token, kiểm thử cross-tenant/cross-purpose, hành vi lỗi, retry, log không chứa giá trị, cache/index/export và backup/test. Nếu analytics còn nhận phone thì mục tiêu minimization chưa đạt.
+**Task 7 – Verification.** Measure services storing plaintext `phone`, detokenize counts, ability to send messages via tokens alone, cross-tenant/cross-purpose tests, failure behavior, retries, value-free logs, caches/indexes/exports, and backups/tests. If analytics still receives `phone`, the minimization goal has not been met.
 
-## 20. Các sai lầm phổ biến
+## 20. Common Mistakes
 
-| Sai lầm | Vì sao không đúng | Cách khắc phục |
+| Mistake | Why it is wrong | Remediation |
 | --- | --- | --- |
-| Token hóa nghĩa là dữ liệu ẩn danh | Có mapping hoặc khả năng liên kết hoạt động | Tiếp tục phân loại và quản trị theo nội dung/ngữ cảnh. |
-| Cùng token khắp doanh nghiệp để join cho tiện | Tạo khả năng theo dõi chéo mục đích | Token theo phạm vi hoặc bỏ định danh khi không cần. |
-| Token trong mọi API nên an toàn | Detokenization quá rộng vẫn lộ plaintext | API tác vụ, quyền theo purpose/field và audit. |
-| Sinh token bằng số tăng dần | Có thể bị suy đoán hoặc enumeration | Random token khó đoán, kiểm tra quyền và rate limit. |
-| Hash email trực tiếp chính là token an toàn | Email dễ bị dò, hash cố định cho phép liên kết | Chọn cơ chế phù hợp với threat model, tránh hash thô. |
-| Masking frontend là không có plaintext | JavaScript có thể đã nhận giá trị gốc | Không trả plaintext nếu không cần; mask từ nguồn có quyền. |
-| Service có token tức là được đọc dữ liệu | Reference không thay authorization | Kiểm tra actor, resource, purpose, scope và trạng thái. |
-| Thu hồi token tức xóa sạch dữ liệu | SoR, bản giải token cũ, log và backup có thể còn | Data map, retention, xử lý từng đích và đối soát. |
-| Vault tập trung chắc chắn an toàn | Vault là mục tiêu rủi ro tập trung | Phân vùng, encryption, quyền hẹp, giám sát, backup. |
-| Dữ liệu test không cần nhãn | Bản copy production vẫn có dữ liệu nhạy cảm | Ưu tiên dữ liệu giả, không tự hạ phân loại. |
-| Tokenization thay thế minimization thu thập | Dữ liệu thừa vẫn đã được lấy và giữ trong vault | Kiểm tra necessity trước khi tạo token. |
-| Dùng token có thể lưu vô hạn | Token vẫn có thể liên quan dữ liệu cá nhân | Retention theo purpose, record class và nghĩa vụ. |
-| API sai version thì bỏ nhãn | Có thể vô tình mở rộng quyền detokenize | Unknown label/policy phải có fallback an toàn. |
-| Không log plaintext nên không cần bảo vệ token log | Token có thể truy ra dữ liệu hoặc liên kết cá nhân | Kiểm soát quyền, hạn lưu, nội dung audit tối thiểu. |
+| Tokenized means anonymous data | Mappings or activity linkability remain | Continue classifying and governing by content/context. |
+| Same token enterprise-wide for easy joins | Enables cross-purpose tracking | Scoped tokens or drop identifiers when unneeded. |
+| Tokens in every API make it safe | Broad detokenization still leaks plaintext | Action APIs, purpose/field authorization, auditing. |
+| Generating sequential tokens | Predictable or enumerable | Unpredictable random tokens, authz checks, rate limits. |
+| Hashing emails directly makes safe tokens | Emails are guessable; static hashes link | Choose threat-model-appropriate mechanisms; avoid raw hashes. |
+| Frontend masking means no plaintext | JavaScript may still receive raw values | Omit plaintext when unneeded; mask at trusted source. |
+| Holding a token grants data read rights | References do not replace authorization | Verify actor, resource, purpose, scope, and state. |
+| Revoking token deletes all data | SoR, old detokenized copies, logs, backups remain | Data maps, retention, per-target disposition, reconciliation. |
+| Centralized vault is inherently safe | Vault becomes a concentrated risk target | Partitioning, encryption, tight permissions, monitoring, backups. |
+| Test data needs no labels | Production copies still carry sensitive data | Prefer synthetic data; never auto-downgrade classification. |
+| Tokenization replaces collection minimization | Excess data was still collected and vaulted | Verify necessity prior to issuing tokens. |
+| Tokens can be kept forever | Tokens can still relate to individuals | Retention by purpose, record class, and obligations. |
+| Missing API version drops labels | Can accidentally widen detokenize access | Unknown labels/policies require safe fallbacks. |
+| No plaintext logged means token logs need no protection | Tokens can trace back to data or link people | Restrict access, retention, and keep audit content minimal. |
 
-## 21. Checklist tự đánh giá
+## 21. Self-Assessment Checklist
 
-- Tôi phân biệt được **data tokenization**, token xác thực API và tokenization trong NLP?
-- Trước khi token hóa, đã xét **không thu, giảm trường, dùng tham chiếu hoặc aggregate**?
-- Tôi biết hệ thống nào thật sự cần **giá trị gốc** và hệ thống nào chỉ cần token?
-- Có ranh giới rõ giữa **vault, token service, consumer và detokenization gateway**?
-- Token có scope theo **tenant, purpose, consumer hoặc giao dịch** phù hợp?
-- Có đánh giá rủi ro **linkability, membership inference và enumeration**?
-- Token có entropy đủ hoặc cơ chế mật mã được đánh giá, không dùng chuỗi dễ đoán?
-- API detokenize có xác thực và **kiểm tra quyền từng resource/field/purpose/recipient**, không tin tokenRef như giấy phép?
-- Có ưu tiên **USE_FOR_ACTION** thay vì trả plaintext cho consumer?
-- Có phân tách quyền tạo, sử dụng, reveal, revoke và quản trị mapping?
-- Có bảo vệ vault về **mã hóa, quản lý khóa, audit, rate limit, backup và restore**?
-- Event, log, cache, index, export và third-party có **giảm plaintext thực**?
-- Token và mapping có **owner, purpose, policy version, retention và điều kiện hết hiệu lực**?
-- Khi đổi/xóa dữ liệu nguồn, có xử lý token, bản đã detokenize, cache, backup và đối tác?
-- Khi khôi phục backup, có ngăn token đã revoke hoặc mapping không còn hợp lệ hoạt động trở lại?
-- Môi trường kiểm thử có dùng **synthetic token và dữ liệu giả** khi phù hợp?
-- Có test **cross-tenant, cross-purpose, unknown token, token rotation, replay và permission bypass**?
-- Metric đo **số service được đọc plaintext và số bản sao nhạy cảm** thay vì chỉ đếm token?
+- Can I distinguish **data tokenization**, API auth tokens, and NLP tokenization?
+- Before tokenizing, have I considered **not collecting, reducing fields, using references, or aggregating**?
+- Do I know which systems truly need **raw values** vs. only tokens?
+- Is there a clear boundary between **vault, token service, consumers, and detokenization gateway**?
+- Are tokens scoped appropriately by **tenant, purpose, consumer, or transaction**?
+- Have **linkability, membership inference, and enumeration** risks been assessed?
+- Do tokens have sufficient entropy or reviewed cryptography, avoiding predictable strings?
+- Does the detokenization API authenticate and **authorize per resource/field/purpose/recipient** rather than trusting `tokenRef` as a ticket?
+- Is **`USE_FOR_ACTION`** preferred over returning plaintext to consumers?
+- Are privileges separated across creation, usage, reveal, revocation, and mapping administration?
+- Is the vault protected for **encryption, key management, audits, rate limits, backups, and restores**?
+- Do events, logs, caches, indexes, exports, and third parties achieve **real plaintext reduction**?
+- Do tokens and mappings have **owners, purposes, policy versions, retention, and expiration conditions**?
+- When source data changes/deletes, are tokens, detokenized copies, caches, backups, and partners handled?
+- When restoring backups, are revoked tokens or invalid mappings prevented from reactivating?
+- Do test environments use **synthetic tokens and fake data** when appropriate?
+- Are there tests for **cross-tenant, cross-purpose, unknown tokens, token rotation, replay, and permission bypass**?
+- Do metrics measure **services reading plaintext and sensitive copies** rather than merely counting tokens?
 
-**Kết quả học tập mong đợi:** người học có thể thiết kế tokenization như một biện pháp **tối thiểu hóa quyền truy cập**, xác định trường nào nên token hóa và trường nào nên loại bỏ, chọn token có phạm vi và threat model phù hợp, giới hạn detokenization theo quyền và mục đích, bảo vệ vault, API, log và hệ thống phân tán, đồng thời quản trị phiên bản, retention, thu hồi, xóa và các bản sao trong suốt vòng đời dữ liệu.
+**Expected learning outcome:** Learners can design tokenization as an **access minimization** measure, determine which fields should be tokenized vs. dropped, select scopes and mechanisms suited to the threat model, restrict detokenization by permission and purpose, protect vaults, APIs, logs, and distributed systems, and govern versioning, retention, revocation, deletion, and copies throughout the data lifecycle.

@@ -1,60 +1,60 @@
-# Sensitive transaction: Phân quyền cho giao dịch nhạy cảm
+# Sensitive transaction: Authorization for Sensitive Transactions
 
-## 1. Giao dịch nhạy cảm là gì?
+## 1. What is a sensitive transaction?
 
-Một giao dịch nhạy cảm là thao tác có thể gây hậu quả lớn hoặc khó đảo ngược đối với tiền, dữ liệu, quyền truy cập hay hoạt động của tổ chức. Ví dụ: chuyển tiền, hoàn tiền, thay đổi tài khoản nhận tiền, xuất dữ liệu khách hàng, xóa hồ sơ quan trọng, cấp quyền quản trị, thay đổi cấu hình bảo mật hoặc phê duyệt một yêu cầu có giá trị cao.
+A sensitive transaction is an operation that can have major or hard-to-reverse consequences for an organization's money, data, access permissions, or operations. Examples include transferring funds, issuing refunds, changing payout accounts, exporting customer data, deleting critical records, granting administrative privileges, modifying security configurations, or approving a high-value request.
 
-Các thao tác này cần được bảo vệ bằng chính sách phân quyền rõ ràng ở phía server. Một người dùng đăng nhập hợp lệ chưa chắc được thực hiện mọi thao tác; người có quyền tạo giao dịch cũng chưa chắc được tự phê duyệt giao dịch đó. Hệ thống cần xem xét **chủ thể, hành động, tài nguyên và ngữ cảnh**, đồng thời kiểm soát toàn bộ vòng đời từ lúc tạo yêu cầu đến lúc thực thi.
+These operations must be protected by explicit server-side authorization policies. A validly authenticated user is not automatically permitted to perform every operation; a user authorized to create a transaction is not necessarily permitted to self-approve it. The system must evaluate the **subject, action, resource, and context**, while controlling the entire lifecycle from request creation to execution.
 
-Trong phạm vi module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, bài học kết nối các mô hình RBAC, ABAC, quyền cấp đối tượng và tenant với những biện pháp thực thi, quản lý chính sách, kiểm toán và kiểm thử. Sau bài này, người học có thể:
+Within the scope of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, this lesson connects RBAC, ABAC, object-level permissions, and tenant-level permissions with enforcement, policy management, auditing, and testing. After this lesson, learners can:
 
-- Phân loại thao tác nhạy cảm và xác định chính sách cho từng hành động.
-- Phân biệt xác thực, xác thực tăng cường (step-up authentication), phê duyệt nghiệp vụ và quyết định cấp quyền.
-- Thiết kế quy tắc theo vai trò, thuộc tính, quyền sở hữu, tenant, hạn mức và ngữ cảnh rủi ro.
-- Ràng buộc sự chấp thuận vào đúng nội dung giao dịch, ngăn sửa dữ liệu sau phê duyệt và chống phát lại.
-- Thực thi kiểm tra quyền ở server tại thời điểm phù hợp, ghi nhận dấu vết kiểm toán và kiểm thử các đường vượt quyền.
+- Classify sensitive operations and define policies for each action.
+- Distinguish between authentication, step-up authentication, business approval, and authorization decisions.
+- Design rules based on roles, attributes, ownership, tenant, limits, and risk context.
+- Bind approval to the exact transaction content, prevent post-approval data tampering, and defend against replay.
+- Enforce server-side permission checks at the appropriate time, record audit trails, and test privilege bypass paths.
 
-## 2. Xác thực, cấp quyền và phê duyệt là ba quyết định khác nhau
+## 2. Authentication, authorization, and approval are three distinct decisions
 
-Các cơ chế bảo vệ thường được gọi chung là “xác nhận giao dịch”, nhưng chúng trả lời những câu hỏi khác nhau:
+Protection mechanisms are often collectively referred to as "transaction confirmation," yet they answer different questions:
 
-| Cơ chế | Câu hỏi cần trả lời | Ví dụ |
+| Mechanism | Question to answer | Example |
 | --- | --- | --- |
-| Xác thực (authentication) | Người đang dùng phiên này là ai? | Đăng nhập bằng mật khẩu và passkey |
-| Xác thực tăng cường (step-up) | Chủ thể có chứng minh lại quyền kiểm soát tài khoản với mức tin cậy cao hơn không? | Yêu cầu WebAuthn hoặc MFA trước khi đổi người thụ hưởng |
-| Phân quyền (authorization) | Chủ thể này có được thực hiện hành động này trên tài nguyên này trong ngữ cảnh hiện tại không? | Nhân viên thanh toán được tạo lệnh trong hạn mức được giao |
-| Phê duyệt nghiệp vụ (approval) | Giao dịch đã có đủ sự chấp thuận theo quy trình chưa? | Người kiểm soát độc lập phê duyệt lệnh thanh toán do người khác tạo |
-| Kiểm soát thực thi (execution control) | Yêu cầu có còn hợp lệ, chưa bị dùng, chưa hết hạn và chưa thay đổi không? | Chỉ thực thi đúng phiên bản giao dịch đã được duyệt |
+| Authentication | Who is using this session? | Signing in with a password and passkey |
+| Step-up authentication | Has the subject re-proven account control at a higher assurance level? | Requiring WebAuthn or MFA before changing a beneficiary |
+| Authorization | Is this subject allowed to perform this action on this resource in the current context? | A payment clerk is allowed to create an order within an assigned limit |
+| Business approval | Has the transaction obtained sufficient approvals according to workflow rules? | An independent controller approves a payment order created by someone else |
+| Execution control | Is the request still valid, unused, unexpired, and unchanged? | Executing only the exact version of the transaction that was approved |
 
-Đăng nhập thành công hoặc hoàn tất MFA **không tự cấp quyền** chuyển tiền, xuất dữ liệu hay thay đổi quyền quản trị. Tương tự, việc một quản lý bấm nút “Approve” không đủ nếu quản lý không có quyền phê duyệt loại giao dịch đó, thuộc tenant đó hoặc trong hạn mức đó. Server phải kiểm tra các điều kiện tương ứng.
+Successfully signing in or completing MFA **does not automatically grant permission** to transfer funds, export data, or modify administrative privileges. Likewise, a manager clicking "Approve" is insufficient if that manager lacks authority to approve that transaction type, within that tenant, or within that limit. The server must verify each corresponding condition.
 
-## 3. Phân loại hành động và xác định mức kiểm soát
+## 3. Classifying actions and determining control levels
 
-Không phải mọi thao tác đều cần quy trình phê duyệt nhiều người. Trước tiên, xác định hậu quả có thể xảy ra nếu thao tác bị lạm dụng, thực hiện nhầm hoặc bị chiếm quyền. Có thể đánh giá theo các chiều:
+Not every operation requires a multi-person approval workflow. First, identify the potential consequences if an operation is abused, performed by mistake, or hijacked. Evaluation can follow these dimensions:
 
-- **Tác động:** giá trị tiền, số lượng bản ghi, mức độ nhạy cảm của dữ liệu, quyền mà thao tác cấp ra.
-- **Khả năng đảo ngược:** có thể hoàn tác tự động, cần bên thứ ba xử lý hay gần như không thể khôi phục.
-- **Phạm vi:** một tài nguyên, nhiều người dùng, toàn tenant hay toàn hệ thống.
-- **Ngữ cảnh:** thiết bị và phiên có đáng tin cậy không, có dấu hiệu bất thường không, giao dịch có vượt hạn mức hay diễn ra ngoài quy trình không.
-- **Yêu cầu nghiệp vụ/pháp lý:** quy tắc phân tách nhiệm vụ, số cấp phê duyệt, lưu trữ và kiểm toán.
+- **Impact:** monetary value, record count, data sensitivity, and the privileges granted by the operation.
+- **Reversibility:** whether it can be undone automatically, requires third-party intervention, or is nearly impossible to recover.
+- **Scope:** a single resource, multiple users, an entire tenant, or the whole system.
+- **Context:** whether the device and session are trusted, whether anomalies are present, and whether the transaction exceeds limits or occurs outside normal workflows.
+- **Business/regulatory requirements:** separation of duties rules, number of approval tiers, retention, and auditing.
 
-Ví dụ ma trận khởi đầu:
+Example starter matrix:
 
-| Hành động | Mức kiểm soát gợi ý | Điều kiện cần xem xét |
+| Action | Suggested control level | Conditions to consider |
 | --- | --- | --- |
-| Xem số dư hoặc hồ sơ thông thường | Quyền đọc theo role/tenant | Tài khoản và membership còn hiệu lực |
-| Tạo bản nháp chuyển tiền | Quyền tạo lệnh | Tài khoản nguồn thuộc phạm vi, hạn mức tạo lệnh |
-| Gửi lệnh chuyển tiền | Kiểm tra quyền và có thể step-up | Hạn mức, người nhận, phiên, trạng thái lệnh |
-| Phê duyệt chuyển tiền giá trị cao | Phê duyệt độc lập và kiểm tra quyền approver | Không tự phê duyệt, đủ số người và đúng hạn mức |
-| Đổi người thụ hưởng | Step-up và/hoặc thời gian chờ | Xác minh người dùng, phát hiện thay đổi bất thường |
-| Xuất hàng loạt dữ liệu nhạy cảm | Quyền đặc biệt, có thể cần phê duyệt | Phạm vi dữ liệu, mục đích, tenant, nhật ký |
-| Cấp quyền quản trị hoặc tắt MFA | Quy trình đặc quyền, phê duyệt bổ sung | Phân tách nhiệm vụ, thời hạn và kiểm toán |
+| View balances or standard records | Read permission by role/tenant | Active account and membership |
+| Create a transfer draft | Order creation permission | Source account within scope, creation limit |
+| Submit a transfer order | Permission check and possible step-up | Limits, recipient, session, order state |
+| Approve a high-value transfer | Independent approval and approver permission check | No self-approval, sufficient approvers, and within limit |
+| Change beneficiary | Step-up and/or waiting period | User verification, anomaly detection |
+| Bulk export sensitive data | Special permission, possibly requiring approval | Data scope, purpose, tenant, logging |
+| Grant admin privileges or disable MFA | Privileged workflow, additional approval | Separation of duties, time bounds, and auditing |
 
-Ma trận chỉ là điểm bắt đầu. Chính sách thực tế phải được chủ sở hữu nghiệp vụ và bảo mật xác nhận, nêu rõ ngưỡng, ngoại lệ và người chịu trách nhiệm. Tránh dùng một cờ chung như `is_admin` hoặc `is_sensitive` làm quyết định duy nhất cho mọi loại hành động.
+This matrix is only a starting point. Actual policies must be confirmed by business and security owners, specifying thresholds, exceptions, and accountable parties. Avoid using a single generic flag such as `is_admin` or `is_sensitive` as the sole decision factor for all action types.
 
-## 4. Mô hình quyết định quyền: chủ thể – hành động – tài nguyên – ngữ cảnh
+## 4. Permission decision model: subject – action – resource – context
 
-Với một lệnh thanh toán, quyết định có thể mô tả như sau:
+For a payment order, the decision can be modeled as follows:
 
 ```text
 authorize(subject, action, resource, context)
@@ -73,9 +73,9 @@ context:
   approval_state, policy_version, transaction_version
 ```
 
-RBAC xác định vai trò nào được phép tạo, gửi hoặc duyệt giao dịch. ABAC bổ sung điều kiện như hạn mức theo cá nhân, trạng thái nhân sự, giờ làm việc, loại tiền tệ, quốc gia hoặc mức độ rủi ro. ACL/quan hệ tài nguyên xác định người dùng có quyền trên tài khoản nguồn hoặc hồ sơ cụ thể hay không. Tenant giới hạn toàn bộ quyết định vào tổ chức mà người dùng đang hoạt động.
+RBAC determines which roles are allowed to create, submit, or approve transactions. ABAC adds conditions such as individual limits, employment status, business hours, currency, country, or risk level. ACL/resource relationships determine whether a user has access to a specific source account or record. Tenant boundaries confine the entire decision to the organization in which the user is operating.
 
-Ví dụ chính sách đọc được:
+Example readable policy:
 
 ```text
 canSubmitPayment(user, payment, context) =
@@ -90,7 +90,7 @@ canSubmitPayment(user, payment, context) =
     AND context.session_assurance >= requiredAssurance(payment)
 ```
 
-Điều kiện phê duyệt phải được đánh giá riêng:
+Approval conditions must be evaluated separately:
 
 ```text
 canApprovePayment(approver, payment, context) =
@@ -103,47 +103,47 @@ canApprovePayment(approver, payment, context) =
     AND approvalPolicySatisfiedBy(approver, payment, context)
 ```
 
-Hai biểu thức trên chỉ minh họa cấu trúc. Trong hệ thống thật, cần xác định rõ đơn vị tiền, làm tròn, hạn mức theo ngày, loại tài khoản, quy tắc deny, nhóm phê duyệt và cách xử lý khi thuộc tính không có hoặc không cập nhật được. Mặc định từ chối khi không đủ dữ kiện đáng tin cậy để ra quyết định.
+These two expressions only illustrate structure. In a real system, you must clearly define currency units, rounding, daily limits, account types, deny rules, approval groups, and how missing or stale attributes are handled. Default to deny when there are insufficient reliable facts to make a decision.
 
-## 5. Hạn mức và phê duyệt nhiều cấp
+## 5. Limits and multi-tier approvals
 
-Hạn mức cần gắn với hành động và phạm vi cụ thể. Ví dụ, một nhân viên có thể được tạo lệnh đến 100 triệu đồng, quản lý được duyệt đến 500 triệu đồng và giao dịch lớn hơn cần hai người phê duyệt độc lập. Những con số này là ví dụ minh họa, không phải ngưỡng chung cho mọi tổ chức.
+Limits must be tied to specific actions and scopes. For example, an employee might be allowed to create orders up to 100 million VND, a manager might be allowed to approve up to 500 million VND, and larger transactions might require two independent approvers. These figures are illustrative examples, not universal thresholds for all organizations.
 
-| Loại hạn mức | Cách áp dụng |
+| Limit type | How it is applied |
 | --- | --- |
-| Hạn mức tạo lệnh | Giới hạn số tiền hoặc số lượng bản ghi người tạo được gửi |
-| Hạn mức phê duyệt | Giới hạn giá trị mà một approver có thể chấp thuận |
-| Hạn mức tích lũy | Tổng giá trị theo ngày, tuần hoặc kỳ kế toán |
-| Hạn mức theo tài nguyên | Giới hạn trên một tài khoản nguồn, dự án hoặc tenant |
-| Hạn mức theo rủi ro | Hạ ngưỡng hoặc yêu cầu thêm phê duyệt khi có tín hiệu rủi ro |
+| Creation limit | Caps the monetary amount or record count a creator may submit |
+| Approval limit | Caps the value a single approver may authorize |
+| Cumulative limit | Total value per day, week, or accounting period |
+| Resource-based limit | Limit on a specific source account, project, or tenant |
+| Risk-based limit | Lowers thresholds or requires additional approvals when risk signals are present |
 
-Với mô hình **maker-checker** (người lập – người kiểm tra), người tạo giao dịch không được tự phê duyệt giao dịch của mình. Với **four-eyes principle**, cần ít nhất hai người khác nhau thực hiện các vai trò theo quy định. Một giao dịch có thể yêu cầu nhiều cấp: quản lý bộ phận, kiểm soát tài chính và người có thẩm quyền cuối cùng.
+In the **maker-checker** model, the transaction creator must not self-approve their own transaction. Under the **four-eyes principle**, at least two different individuals must perform the designated roles. A transaction may require multiple tiers: department manager, financial controller, and final authorizing authority.
 
-Khi xác định “hai người khác nhau”, hãy dùng định danh chủ thể ổn định do server xác minh. Không chỉ so sánh hai phiên, hai thiết bị hoặc hai email hiển thị. Nếu cùng một tài khoản có nhiều role, tài khoản đó vẫn là một chủ thể. Nếu nghiệp vụ yêu cầu tách biệt cả nhóm lợi ích hoặc đơn vị, policy phải kiểm tra các quan hệ này.
+When verifying "two different individuals," use stable subject identifiers verified by the server. Do not rely merely on comparing two sessions, two devices, or two display emails. If one account holds multiple roles, that account is still a single subject. If business rules also require separation across interest groups or organizational units, the policy must check those relationships.
 
-Quy tắc phê duyệt cần định nghĩa:
+Approval rules must define:
 
-- Số người tối thiểu và nhóm/role được phép duyệt.
-- Có cho phép một người giữ nhiều cấp hay không.
-- Cách xử lý khi người duyệt bị vô hiệu hóa hoặc thay đổi vai trò giữa quy trình.
-- Thời hạn phê duyệt và điều kiện giao dịch hết hiệu lực.
-- Khi sửa số tiền, người nhận, tài khoản nguồn hoặc trường trọng yếu, các phê duyệt trước đó có bị vô hiệu hay không.
+- Minimum number of approvers and permitted groups/roles.
+- Whether one person is allowed to hold multiple approval tiers.
+- How to handle an approver being disabled or having their role changed mid-workflow.
+- Approval expiration window and transaction expiry conditions.
+- Whether modifying the amount, recipient, source account, or critical fields invalidates prior approvals.
 
-Mặc định, mọi thay đổi trọng yếu phải tạo phiên bản giao dịch mới và làm mất hiệu lực các phê duyệt gắn với phiên bản cũ.
+By default, any material change must create a new transaction version and invalidate approvals tied to the previous version.
 
-## 6. Ràng buộc sự chấp thuận vào đúng nội dung giao dịch
+## 6. Binding approval to the exact transaction content
 
-Một lỗi nghiêm trọng xảy ra khi người dùng phê duyệt một nội dung, nhưng server lại thực thi nội dung khác. Ví dụ: màn hình xác nhận hiển thị chuyển 5 triệu đồng cho người nhận A; sau khi xác nhận, một request khác thay số tiền thành 500 triệu hoặc đổi người nhận thành B. Nếu approval chỉ gắn với `payment_id`, hệ thống có thể dùng sự chấp thuận cũ cho nội dung đã bị thay đổi.
+A critical vulnerability occurs when a user approves one set of details, yet the server executes another. For example, the confirmation screen displays a transfer of 5 million VND to recipient A; after confirmation, another request changes the amount to 500 million or switches the recipient to B. If the approval is bound only to `payment_id`, the system may apply the prior approval to the altered content.
 
-Sự chấp thuận phải gắn với **phiên bản và các trường trọng yếu** của giao dịch. Tối thiểu có thể bao gồm:
+Approval must bind to the **version and critical fields** of the transaction. At minimum, this can include:
 
-- ID giao dịch và tenant.
-- Tài khoản nguồn, người thụ hưởng hoặc đích nhận.
-- Số tiền, đơn vị tiền và phí nếu phí ảnh hưởng quyết định.
-- Loại hành động, loại tài nguyên và các điều kiện thực thi quan trọng.
-- Phiên bản giao dịch, thời điểm tạo, thời hạn và nonce/challenge dùng một lần.
+- Transaction ID and tenant.
+- Source account, beneficiary, or destination.
+- Amount, currency, and fees if fees affect the decision.
+- Action type, resource type, and critical execution conditions.
+- Transaction version, creation timestamp, expiration time, and single-use nonce/challenge.
 
-Một cách biểu diễn là tạo bản dữ liệu giao dịch đã chuẩn hóa (canonical representation), sau đó tính digest trên dữ liệu đó:
+One way to represent this is to produce a canonical representation of the transaction data and then compute a digest over it:
 
 ```text
 transaction_digest = HASH(
@@ -161,70 +161,70 @@ transaction_digest = HASH(
 )
 ```
 
-`amount_minor_units` là số nguyên theo đơn vị nhỏ nhất của tiền tệ (ví dụ đồng hoặc xu), tránh sai số số thực. `canonical_encode` phải có quy tắc cố định về thứ tự trường, encoding, giá trị null và biểu diễn số. Không tự ghép chuỗi tùy tiện để băm.
+`amount_minor_units` is an integer in the currency's smallest unit (for example, dong or cents), avoiding floating-point precision errors. `canonical_encode` must have fixed rules for field ordering, encoding, null values, and numeric representation. Do not concatenate strings ad hoc before hashing.
 
-Server lưu digest và phiên bản cùng bản ghi phê duyệt. Khi thực thi, server dựng lại digest từ bản giao dịch hiện tại và so sánh. Nếu bất kỳ trường trọng yếu nào thay đổi, digest không còn khớp và giao dịch phải quay lại quy trình phê duyệt. Nếu dùng chữ ký số hoặc xác nhận WebAuthn gắn với challenge, challenge cũng phải ràng buộc digest, thời hạn và nonce; không dùng một chữ ký chung để xác nhận nhiều nội dung không liên quan.
+The server stores the digest and version alongside the approval record. At execution time, the server recomputes the digest from the current transaction record and compares them. If any critical field has changed, the digest no longer matches and the transaction must return to the approval workflow. If using digital signatures or WebAuthn confirmation bound to a challenge, the challenge must also bind the digest, expiration, and nonce; never reuse a single generic signature to confirm unrelated payloads.
 
-**Không tin dữ liệu hiển thị do client gửi ngược lên.** Server phải lấy bản giao dịch có thẩm quyền, tự tính digest và quyết định các trường cần hiển thị/xác nhận. Một nút “Tôi đồng ý” hoặc một boolean `confirmed=true` từ browser không chứng minh người dùng đã duyệt đúng số tiền và người nhận.
+**Do not trust display data sent back by the client.** The server must fetch the authoritative transaction record, compute the digest itself, and determine which fields must be displayed/confirmed. An "I agree" button or a `confirmed=true` boolean from the browser does not prove the user approved the exact amount and recipient.
 
-## 7. Step-up authentication và xác nhận giao dịch
+## 7. Step-up authentication and transaction confirmation
 
-Step-up yêu cầu người dùng chứng minh lại quyền kiểm soát tài khoản bằng một yếu tố hoặc phương thức có mức bảo đảm phù hợp hơn với rủi ro. Ví dụ: yêu cầu passkey/WebAuthn trước khi thay đổi tài khoản nhận tiền hoặc trước giao dịch vượt ngưỡng.
+Step-up authentication requires the user to re-prove control over their account using a factor or method with an assurance level suited to the risk. For example, requiring a passkey/WebAuthn before changing a payout account or executing a transaction above a threshold.
 
-Chính sách step-up nên xác định:
+A step-up policy should specify:
 
-1. Hành động nào kích hoạt yêu cầu xác thực tăng cường.
-2. Mức bảo đảm cần đạt và phương thức được chấp nhận.
-3. Thời hạn của kết quả step-up, phạm vi hành động và điều kiện sử dụng lại.
-4. Những thay đổi nào làm kết quả xác thực cũ không còn phù hợp.
-5. Cách xử lý khi nhà cung cấp xác thực hoặc thiết bị không khả dụng.
+1. Which actions trigger the step-up authentication requirement.
+2. The required assurance level and accepted authentication methods.
+3. The lifetime of the step-up result, action scope, and reuse conditions.
+4. Which changes invalidate a prior authentication result.
+5. How to handle cases where the authentication provider or device is unavailable.
 
-Một phiên vừa hoàn tất step-up không nên được xem là đã được phép thực hiện mọi thao tác nhạy cảm. Ví dụ, step-up cho thao tác đổi email không nhất thiết đủ cho thao tác chuyển tiền giá trị cao. Bằng chứng step-up cần gắn với chủ thể, phiên, thời điểm, mức bảo đảm và phạm vi hành động theo policy.
+A session that has just completed step-up should not be treated as authorized to perform every sensitive operation. For example, step-up for changing an email address is not necessarily sufficient for a high-value fund transfer. Step-up evidence must bind to the subject, session, timestamp, assurance level, and action scope as defined by policy.
 
-Đối với giao dịch có rủi ro cao, nên hiển thị rõ nội dung sẽ được thực hiện và yêu cầu người dùng xác nhận. Khi khả thi, dùng cơ chế xác nhận ràng buộc giao dịch (transaction confirmation) để bằng chứng xác thực gắn với digest của nội dung. Đây là lớp bảo vệ chống thay đổi nội dung; nó vẫn không thay thế quyết định authorization hoặc phê duyệt nghiệp vụ.
+For high-risk transactions, clearly display the exact content to be executed and require user confirmation. Whenever feasible, use transaction confirmation mechanisms so that authentication evidence binds to the content digest. This serves as a content-tampering defense; it still does not replace authorization decisions or business approvals.
 
-## 8. Luồng xử lý an toàn tại server
+## 8. Secure server-side processing flow
 
 ```mermaid
 flowchart TD
-    A[Người dùng tạo yêu cầu] --> B[Server xác thực và xác định tenant]
-    B --> C[Kiểm tra quyền tạo/gửi và hạn mức]
-    C --> D{Có cần step-up?}
-    D -- Có --> E[Thực hiện xác thực tăng cường]
-    E --> F[Kiểm tra lại bằng chứng và phạm vi]
-    D -- Không --> G[Lưu phiên bản giao dịch]
+    A[User creates request] --> B[Server authenticates and identifies tenant]
+    B --> C[Check create/submit permission and limits]
+    C --> D{Step-up required?}
+    D -- Yes --> E[Perform step-up authentication]
+    E --> F[Verify evidence and scope again]
+    D -- No --> G[Save transaction version]
     F --> G
-    G --> H{Có cần phê duyệt?}
-    H -- Có --> I[Chờ approver đủ quyền]
-    I --> J[Kiểm tra độc lập và gắn approval với digest]
-    J --> K{Đủ điều kiện?}
-    K -- Không --> L[Từ chối hoặc chờ bổ sung]
-    K -- Có --> M[Kiểm tra quyền và trạng thái tại lúc commit]
-    H -- Không --> M
-    M --> N{Digest, hạn mức, trạng thái còn hợp lệ?}
-    N -- Không --> O[Hủy hoặc yêu cầu xác nhận lại]
-    N -- Có --> P[Thực thi nguyên tử và ghi audit]
+    G --> H{Approval required?}
+    H -- Yes --> I[Wait for authorized approver]
+    I --> J[Verify independence and bind approval to digest]
+    J --> K{Conditions met?}
+    K -- No --> L[Reject or await additional approvals]
+    K -- Yes --> M[Re-check permissions and state at commit time]
+    H -- No --> M
+    M --> N{Digest, limits, state still valid?}
+    N -- No --> O[Cancel or require re-confirmation]
+    N -- Yes --> P[Execute atomically and write audit log]
 ```
 
-Một luồng triển khai có thể chia thành các bước sau:
+An implementation flow can be divided into the following steps:
 
-**Bước 1 – Xác định chủ thể và tenant.** Server lấy danh tính từ phiên hoặc token đã xác minh. Tenant đang hoạt động phải được đối chiếu với membership hiện hành và tài nguyên; không tin `user_id`, `role` hoặc `tenant_id` do client tự khai báo.
+**Step 1 – Identify subject and tenant.** The server extracts identity from a verified session or token. The active tenant must be matched against current membership and the target resource; do not trust client-asserted `user_id`, `role`, or `tenant_id`.
 
-**Bước 2 – Kiểm tra quyền tạo và gửi.** PEP ở endpoint gọi PDP hoặc policy nội bộ để kiểm tra hành động cụ thể trên tài nguyên. Áp dụng hạn mức, trạng thái tài khoản, quyền truy cập tài khoản nguồn và điều kiện ngữ cảnh.
+**Step 2 – Check creation and submission permissions.** The PEP at the endpoint calls the PDP or internal policy engine to evaluate the specific action on the resource. Enforce limits, account status, source account access, and contextual conditions.
 
-**Bước 3 – Tạo bản giao dịch có phiên bản.** Server chuẩn hóa và lưu các trường trọng yếu. Mỗi lần sửa nội dung quan trọng tăng `transaction_version`; không cho client sửa trực tiếp trạng thái đã phê duyệt.
+**Step 3 – Create a versioned transaction record.** The server normalizes and persists critical fields. Every material edit increments `transaction_version`; never allow the client to directly modify an approved status.
 
-**Bước 4 – Xác thực tăng cường nếu cần.** Server tạo challenge ngẫu nhiên, có thời hạn và ràng buộc với chủ thể cùng nội dung giao dịch. Server xác minh kết quả từ nhà cung cấp xác thực, đánh dấu challenge đã dùng và lưu bằng chứng cần thiết.
+**Step 4 – Perform step-up authentication if required.** The server generates a random, time-bounded challenge bound to the subject and transaction content. The server verifies the result from the authentication provider, marks the challenge as used, and stores the necessary evidence.
 
-**Bước 5 – Thu thập phê duyệt.** Mỗi approver được xác thực và được kiểm tra quyền riêng. Hệ thống xác minh phân tách nhiệm vụ, hạn mức, số lượng người duyệt và digest/phiên bản mà họ đã chấp thuận.
+**Step 5 – Collect approvals.** Each approver is independently authenticated and authorized. The system verifies separation of duties, limits, required approver count, and the digest/version they approved.
 
-**Bước 6 – Kiểm tra lại trước thực thi.** Trong cùng ranh giới giao dịch dữ liệu phù hợp, server kiểm tra trạng thái, phiên bản, digest, quyền hiện hành, hạn mức tích lũy, thời hạn và số phê duyệt. Nếu policy hoặc membership thay đổi, quyết định cũ có thể không còn hiệu lực.
+**Step 6 – Re-verify before execution.** Within an appropriate data transaction boundary, the server checks state, version, digest, current permissions, cumulative limits, expiration, and approval count. If policy or membership changed, prior decisions may no longer be valid.
 
-**Bước 7 – Thực thi và ghi nhận.** Chuyển trạng thái và tạo lệnh thực thi theo cơ chế nhất quán, dùng idempotency key để chống xử lý trùng. Ghi audit event với correlation ID và kết quả. Nếu gọi hệ thống bên ngoài, cần mô hình outbox/retry và trạng thái rõ ràng để không gửi lặp giao dịch.
+**Step 7 – Execute and record.** Transition state and create the execution command consistently, using an idempotency key to prevent duplicate processing. Record an audit event with a correlation ID and outcome. When calling external systems, use an outbox/retry pattern and explicit states so transactions are not dispatched twice.
 
-## 9. Máy trạng thái và tính toàn vẹn quy trình
+## 9. State machine and workflow integrity
 
-Không nên cho client tự chọn trạng thái giao dịch. Server kiểm soát các chuyển trạng thái hợp lệ:
+The client must not be allowed to choose the transaction state directly. The server controls valid state transitions:
 
 ```text
 DRAFT
@@ -234,39 +234,39 @@ DRAFT
   -> EXECUTING
   -> EXECUTED
 
-Các nhánh có thể có:
+Possible branches:
 PENDING_* -> REJECTED
 PENDING_* -> CANCELLED
 PENDING_* -> EXPIRED
-APPROVED  -> PENDING_APPROVAL   (nếu nội dung trọng yếu thay đổi)
-EXECUTING -> FAILED / UNKNOWN   (khi kết quả hệ thống ngoài chưa rõ)
+APPROVED  -> PENDING_APPROVAL   (if material content changes)
+EXECUTING -> FAILED / UNKNOWN   (when external system outcome is unclear)
 ```
 
-Đây là máy trạng thái minh họa. Có thể bỏ qua bước không cần thiết theo policy, nhưng mỗi chuyển trạng thái phải có điều kiện, chủ thể thực hiện và dấu vết. Không cho phép chuyển thẳng từ `DRAFT` sang `EXECUTED` bằng cách sửa field trong request.
+This is an illustrative state machine. Unnecessary steps may be skipped according to policy, but every state transition must have conditions, an acting subject, and an audit trail. Never allow jumping directly from `DRAFT` to `EXECUTED` by tampering with a field in the request.
 
-| Trạng thái | Điều kiện chuyển tiếp tiêu biểu |
+| State | Typical transition conditions |
 | --- | --- |
-| `DRAFT` | Người tạo có quyền; dữ liệu hợp lệ |
-| `PENDING_STEP_UP` | Giao dịch cần mức xác thực cao hơn |
-| `PENDING_APPROVAL` | Bản giao dịch đã khóa phiên bản cần duyệt |
-| `APPROVED` | Đủ approver hợp lệ, không vi phạm phân tách nhiệm vụ |
-| `EXECUTING` | Quyền, hạn mức, digest, expiry và trạng thái đã được kiểm tra lại |
-| `EXECUTED` | Có xác nhận thực thi từ hệ thống có thẩm quyền |
-| `REJECTED/CANCELLED/EXPIRED` | Đóng quy trình; không tái sử dụng approval/challenge cũ |
+| `DRAFT` | Creator has permission; data is valid |
+| `PENDING_STEP_UP` | Transaction requires higher authentication assurance |
+| `PENDING_APPROVAL` | Transaction version is locked for review |
+| `APPROVED` | Sufficient valid approvers, no separation-of-duties violation |
+| `EXECUTING` | Permissions, limits, digest, expiry, and state re-verified |
+| `EXECUTED` | Execution confirmation received from authoritative system |
+| `REJECTED/CANCELLED/EXPIRED` | Workflow closed; old approvals/challenges cannot be reused |
 
-Khi có cập nhật đồng thời, dùng optimistic locking hoặc khóa phù hợp để chỉ một yêu cầu hợp lệ chuyển trạng thái. Ví dụ, hai approver cùng gửi quyết định cuối hoặc hai request execute cùng lúc không được tạo hai lần chuyển tiền. Kiểm tra `version` trong câu lệnh cập nhật và xác nhận số bản ghi bị tác động như mong đợi.
+Under concurrent updates, use optimistic locking or appropriate locks so only one valid request transitions the state. For example, two approvers submitting the final decision simultaneously or two concurrent execute requests must never trigger two fund transfers. Check `version` in the update statement and verify the expected affected row count.
 
-## 10. Chống phát lại, xử lý trùng và lỗi giữa chừng
+## 10. Anti-replay, duplicate handling, and mid-flight failures
 
-Giao dịch nhạy cảm thường đi qua mạng, hàng đợi và dịch vụ bên ngoài. Request có thể bị gửi lại do timeout, người dùng bấm hai lần hoặc worker retry. Cần phân biệt **gửi lại cùng yêu cầu** với **tạo một giao dịch mới**.
+Sensitive transactions typically traverse networks, queues, and external services. Requests may be resent due to timeouts, double clicks, or worker retries. You must distinguish **resending the same request** from **creating a new transaction**.
 
-- Dùng idempotency key duy nhất cho một ý định thực thi; lưu key cùng chủ thể, tenant, action và kết quả. Một key được tái sử dụng với payload khác phải bị từ chối.
-- Challenge step-up và nonce phê duyệt phải có thời hạn, dùng một lần và được đánh dấu đã tiêu thụ theo thao tác nguyên tử.
-- Không coi việc client không nhận được response là bằng chứng giao dịch thất bại. Nếu trạng thái hệ thống ngoài chưa rõ, truy vấn trạng thái hoặc đối soát trước khi retry.
-- Dùng transactional outbox hoặc cơ chế tương đương để gắn thay đổi trạng thái nội bộ với việc phát sự kiện; consumer phải idempotent.
-- Không cho phép tái sử dụng approval đã thuộc một giao dịch khác, tenant khác hoặc phiên bản khác.
+- Use a unique idempotency key per execution intent; store the key alongside subject, tenant, action, and outcome. Reusing a key with a different payload must be rejected.
+- Step-up challenges and approval nonces must have expirations, be single-use, and be marked consumed atomically.
+- Do not treat a client failing to receive a response as proof that the transaction failed. If the external system state is unknown, query its status or reconcile before retrying.
+- Use a transactional outbox or equivalent mechanism to couple internal state changes with event emission; consumers must be idempotent.
+- Never allow reusing an approval belonging to another transaction, another tenant, or another version.
 
-Ví dụ hợp đồng API:
+Example API contract:
 
 ```http
 POST /payments/{paymentId}/execute
@@ -280,77 +280,77 @@ Content-Type: application/json
 }
 ```
 
-Server phải tự tải giao dịch và approval, tính lại digest, kiểm tra quyền và trạng thái. `expectedVersion` giúp phát hiện cập nhật cạnh tranh; `approvalDigest` chỉ là tham chiếu để tìm bằng chứng server đã lưu, không phải giá trị do client gửi mà server mặc nhiên tin tưởng. Không đưa bí mật, OTP hay token step-up vào URL hoặc log.
+The server must load the transaction and approvals itself, recompute the digest, and verify permissions and state. `expectedVersion` detects concurrent modifications; `approvalDigest` serves only as a reference to look up server-stored evidence, not a client-supplied value trusted at face value. Never place secrets, OTPs, or step-up tokens in URLs or logs.
 
-## 11. Kiểm tra quyền tại thời điểm thực thi và lỗi TOCTOU
+## 11. Execution-time permission checks and TOCTOU bugs
 
-TOCTOU (time-of-check to time-of-use) xuất hiện khi điều kiện được kiểm tra ở một thời điểm nhưng tài nguyên được sử dụng sau đó, lúc trạng thái đã đổi. Ví dụ: approver có quyền lúc 10:00, bị loại khỏi nhóm lúc 10:02, nhưng giao dịch được thực thi lúc 10:05 dựa trên approval cũ.
+TOCTOU (time-of-check to time-of-use) occurs when a condition is checked at one time but the resource is used later after state has changed. For example, an approver had permission at 10:00, was removed from the group at 10:02, yet the transaction executes at 10:05 based on the old approval.
 
-Để giảm rủi ro:
+To reduce this risk:
 
-- Xác định rõ policy nào cần đánh giá lại tại lúc `submit`, `approve` và `execute`.
-- Kiểm tra membership, role, ACL, trạng thái tài khoản, hạn mức và tenant theo yêu cầu nhất quán tại thời điểm commit.
-- Gắn phê duyệt với phiên bản và digest; thay đổi nội dung trọng yếu làm vô hiệu phê duyệt cũ.
-- Dùng transaction/optimistic locking để kiểm tra và chuyển trạng thái không bị một request cạnh tranh chen vào.
-- Với quyết định phụ thuộc dịch vụ ngoài, lưu policy version, thời điểm, nguồn dữ kiện và quy tắc hiệu lực; xác định cách xử lý khi dữ kiện đã cũ.
+- Explicitly define which policies must be re-evaluated at `submit`, `approve`, and `execute`.
+- Check membership, roles, ACLs, account status, limits, and tenant according to consistency requirements at commit time.
+- Bind approvals to version and digest; material content changes invalidate prior approvals.
+- Use transactions/optimistic locking so checks and state transitions cannot be interleaved by a competing request.
+- For decisions depending on external services, store policy version, timestamp, fact source, and validity rules; define how stale facts are handled.
 
-Không phải mọi policy đều cần gọi lại mọi dịch vụ trong cùng một transaction cơ sở dữ liệu. Hãy xác định nguồn dữ kiện có thẩm quyền, mức độ nhất quán cần thiết và khoảng trễ chấp nhận được. Với giao dịch có hậu quả lớn, khi không thể xác minh điều kiện bắt buộc, dừng thực thi và chuyển sang trạng thái cần xử lý thay vì tự nới quyền.
+Not every policy requires calling every external service inside the same database transaction. Identify the authoritative fact source, required consistency level, and acceptable staleness window. For high-impact transactions, when a mandatory condition cannot be verified, halt execution and move to a state requiring resolution rather than relaxing permissions.
 
-## 12. Audit, thông báo và quyền đặc biệt
+## 12. Auditing, notifications, and privileged access
 
-Nhật ký kiểm toán cần trả lời được ai đã làm gì, trên tài nguyên nào, khi nào, trong tenant nào, theo policy nào và kết quả ra sao. Một audit event hữu ích thường chứa:
+Audit logs must answer who did what, on which resource, when, in which tenant, under which policy, and with what outcome. A useful audit event typically includes:
 
-- `event_id`, `correlation_id`, timestamp và loại sự kiện.
-- Subject ID, vai trò/nhóm liên quan tại thời điểm quyết định và tenant ID.
-- Action, resource ID, transaction version và digest đã được phê duyệt.
-- Quyết định allow/deny, lý do theo mã policy, policy version và nguồn dữ kiện cần thiết.
-- Step-up/approval reference, approver ID, trạng thái trước/sau và idempotency key đã được che hoặc băm phù hợp.
-- Kết quả thực thi, mã phản hồi từ hệ thống ngoài và thông tin đối soát.
+- `event_id`, `correlation_id`, timestamp, and event type.
+- Subject ID, relevant roles/groups at decision time, and tenant ID.
+- Action, resource ID, transaction version, and approved digest.
+- Allow/deny decision, reason by policy code, policy version, and necessary fact sources.
+- Step-up/approval reference, approver ID, before/after states, and appropriately masked or hashed idempotency key.
+- Execution outcome, external system response code, and reconciliation details.
 
-Không ghi mật khẩu, OTP, access token, secret, dữ liệu thẻ đầy đủ hoặc toàn bộ nội dung nhạy cảm vào log. Giới hạn quyền đọc audit, bảo vệ tính toàn vẹn, đặt thời hạn lưu trữ theo chính sách và giám sát việc sửa/xóa log. Nhật ký ứng dụng hỗ trợ điều tra nhưng không thay thế kiểm soát giao dịch.
+Never log passwords, OTPs, access tokens, secrets, full card data, or full sensitive payloads. Restrict audit read permissions, protect integrity, set retention policies, and monitor log modification/deletion. Application logs aid investigation but do not replace transaction controls.
 
-Thông báo cho người tạo và approver nên nêu trạng thái, thời hạn và các trường cần xác nhận. Nội dung thông báo không được trở thành kênh tiết lộ dữ liệu vượt quyền; liên kết trong email hoặc notification vẫn phải yêu cầu đăng nhập và kiểm tra quyền khi mở.
+Notifications to creators and approvers should state the status, deadline, and fields needing confirmation. Notification content must not become a channel for unauthorized data disclosure; links in emails or notifications must still require authentication and permission checks when opened.
 
-Với **break-glass** (truy cập khẩn cấp), chỉ cấp quyền trong phạm vi và thời gian giới hạn, yêu cầu lý do, ghi audit riêng, cảnh báo người chịu trách nhiệm và rà soát sau sự kiện. Không biến tài khoản khẩn cấp thành role thường trực hoặc cơ chế bỏ qua toàn bộ policy. Nếu cần quyền vượt quy trình thông thường, hãy xác định trước các hành động được phép, cách thu hồi và người kiểm tra độc lập.
+For **break-glass** (emergency access), grant privileges only within a bounded scope and duration, require a justification, write dedicated audit logs, alert accountable owners, and conduct post-incident review. Never turn emergency accounts into permanent roles or mechanisms to bypass all policies. When overrides outside normal workflows are needed, predefine permitted actions, revocation procedures, and independent reviewers.
 
-## 13. Các lỗi thiết kế phổ biến
+## 13. Common design pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Remediation |
 | --- | --- | --- |
-| Chỉ kiểm tra đã đăng nhập | Người dùng hợp lệ gọi hành động vượt quyền | Authorization theo subject/action/resource/context tại server |
-| MFA thành công được xem là quyền giao dịch | Kẻ có tài khoản vẫn vượt hạn mức hoặc tenant | Tách step-up khỏi policy cấp quyền |
-| Chỉ kiểm tra quyền khi tạo bản nháp | Quyền bị thu hồi trước khi thực thi nhưng lệnh vẫn chạy | Kiểm tra lại ở các mốc nhạy cảm, nhất là commit |
-| Approval chỉ gắn với ID giao dịch | Nội dung có thể bị đổi sau khi duyệt | Gắn approval với digest và version của trường trọng yếu |
-| Người tạo tự phê duyệt | Một người kiểm soát toàn quy trình | Maker-checker và kiểm tra subject ID ổn định |
-| Tin `role`, `limit`, `tenant_id` từ client | Người dùng tự nâng quyền hoặc hạn mức | Lấy thuộc tính từ nguồn server có thẩm quyền |
-| Không chống replay/double submit | Giao dịch bị thực thi nhiều lần | Idempotency, nonce một lần và cập nhật trạng thái nguyên tử |
-| Approver bị thu hồi quyền nhưng approval vẫn dùng được | Quyết định dựa trên quyền đã hết hiệu lực | Định nghĩa rõ hiệu lực approval và kiểm tra lại theo policy |
-| Log chứa OTP/token hoặc dữ liệu đầy đủ | Log trở thành nguồn rò rỉ | Redact, tối thiểu hóa và phân quyền audit |
-| Fail open khi PDP lỗi | Giao dịch được thực hiện khi không thể xác minh quyền | Fail closed với điều kiện bắt buộc; trạng thái lỗi rõ ràng |
+| Checking only whether the user is logged in | Valid users invoke unauthorized actions | Server-side authorization by subject/action/resource/context |
+| Treating MFA success as transaction permission | Account holders bypass limits or tenant boundaries | Separate step-up from authorization policies |
+| Checking permissions only at draft creation | Revoked permissions still allow execution | Re-check at sensitive milestones, especially commit |
+| Binding approval only to transaction ID | Content can be altered after approval | Bind approval to digest and version of critical fields |
+| Allowing creators to self-approve | One person controls the entire workflow | Maker-checker and stable subject ID checks |
+| Trusting `role`, `limit`, `tenant_id` from client | Users escalate privileges or limits | Retrieve attributes from authoritative server sources |
+| Lacking replay/double-submit protection | Transaction executes multiple times | Idempotency, single-use nonces, and atomic state updates |
+| Validating approvals after approver loses access | Decisions rely on expired authority | Define approval validity clearly and re-check per policy |
+| Logging OTPs/tokens or full payloads | Logs become a leakage vector | Redact, minimize, and restrict audit access |
+| Failing open when PDP errors | Transactions proceed without verified permissions | Fail closed on mandatory conditions; explicit error states |
 
-## 14. Kiểm thử phân quyền giao dịch nhạy cảm
+## 14. Testing sensitive transaction authorization
 
-Kiểm thử cần bao gồm cả quyết định quyền, quy trình phê duyệt và tính toàn vẹn dữ liệu. Tạo fixture với hai tenant, người lập lệnh, approver cùng tenant, approver tenant khác, người dùng có hạn mức thấp, người dùng bị thu hồi membership và một giao dịch đã có approval.
+Testing must cover permission decisions, approval workflows, and data integrity. Create fixtures with two tenants, a maker, a same-tenant approver, a cross-tenant approver, a low-limit user, a user with revoked membership, and a transaction that already has an approval.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người chưa xác thực gửi lệnh | Bị từ chối; không tạo hoặc thực thi giao dịch |
-| Người dùng có role đọc nhưng không có `payment.submit` | Không thể gửi lệnh |
-| Người tạo tự gọi endpoint approve | Bị từ chối theo maker-checker |
-| Approver thuộc tenant khác | Không thể duyệt giao dịch |
-| Số tiền vượt hạn mức của người tạo hoặc approver | Bị từ chối hoặc chuyển cấp theo policy |
-| MFA thành công nhưng người dùng không có quyền action | Vẫn bị từ chối |
-| Sửa số tiền/người nhận sau khi duyệt | Digest/version không khớp; phải duyệt lại |
-| Dùng challenge hoặc approval đã hết hạn/đã tiêu thụ | Bị từ chối |
-| Gửi đồng thời hai request execute | Chỉ một lần thực thi có hiệu lực |
-| Tái sử dụng idempotency key với payload khác | Bị từ chối và ghi nhận bất thường |
-| Thu hồi role hoặc membership trước commit | Giao dịch không được thực thi nếu policy yêu cầu quyền hiện hành |
-| PDP hoặc nguồn membership bắt buộc bị lỗi | Không thực thi khi chưa xác minh được quyền |
-| Client sửa `status=APPROVED` hoặc `EXECUTED` | Server bỏ qua/từ chối thay đổi trái phép |
-| Hệ thống ngoài timeout sau khi nhận lệnh | Đối soát trạng thái; retry không tạo giao dịch thứ hai |
-| Tài khoản break-glass được dùng | Có giới hạn, audit, cảnh báo và bước rà soát sau đó |
+| Unauthenticated user submits order | Denied; no transaction created or executed |
+| User with read role lacks `payment.submit` | Cannot submit order |
+| Creator calls approve endpoint for own order | Denied by maker-checker |
+| Cross-tenant approver | Cannot approve transaction |
+| Amount exceeds creator or approver limit | Denied or escalated per policy |
+| MFA succeeds but user lacks action permission | Still denied |
+| Amount/recipient modified after approval | Digest/version mismatch; re-approval required |
+| Reusing expired or consumed challenge/approval | Denied |
+| Two concurrent execute requests sent | Only one execution takes effect |
+| Reusing idempotency key with different payload | Denied and anomaly logged |
+| Role or membership revoked before commit | Transaction not executed if policy requires current authority |
+| Mandatory PDP or membership source fails | Not executed while permissions cannot be verified |
+| Client sets `status=APPROVED` or `EXECUTED` | Server ignores/rejects unauthorized change |
+| External system times out after receiving order | Reconcile status; retry does not create a second transaction |
+| Break-glass account used | Bounded, audited, alerted, and followed by review |
 
-Một số bất biến có thể dùng trong kiểm thử tự động:
+Some invariants useful for automated testing:
 
 ```text
 assert execute(payment) implies authorize(actor, "payment.execute", payment) == ALLOW
@@ -361,30 +361,30 @@ assert count_successful_executions(idempotency_key) <= 1
 assert approver_id != creator_id when maker_checker_is_required
 ```
 
-Ngoài unit test cho policy, cần integration test gọi API bằng nhiều chủ thể và tenant; thử sửa payload, replay request, gửi đồng thời, thu hồi quyền giữa các bước và mô phỏng timeout. Kiểm tra audit event để bảo đảm các quyết định từ chối, phê duyệt và thực thi đều truy vết được mà không lộ bí mật.
+Beyond unit tests for policies, write integration tests calling APIs with multiple subjects and tenants; test payload tampering, request replay, concurrency, mid-flow permission revocation, and simulated timeouts. Inspect audit events to ensure deny, approve, and execute decisions are traceable without leaking secrets.
 
-## 15. Bài tập thực hành và checklist triển khai
+## 15. Practice exercise and implementation checklist
 
-**Bài tập:** Thiết kế API phê duyệt chuyển tiền cho tenant `Acme` với ba vai trò `PAYMENT_MAKER`, `PAYMENT_APPROVER` và `PAYMENT_EXECUTOR`. Người tạo được lập lệnh đến hạn mức cấu hình; giao dịch vượt hạn mức phê duyệt của một người cần hai approver khác nhau. Bản giao dịch gồm tài khoản nguồn, người nhận, số tiền, tiền tệ và phiên bản.
+**Exercise:** Design a transfer approval API for tenant `Acme` with three roles: `PAYMENT_MAKER`, `PAYMENT_APPROVER`, and `PAYMENT_EXECUTOR`. Makers can create orders up to a configured limit; transactions exceeding a single approver's limit require two distinct approvers. Transaction records include source account, recipient, amount, currency, and version.
 
-Hãy triển khai hoặc mô tả:
+Implement or describe:
 
-1. Policy cho `create`, `submit`, `approve`, `reject`, `cancel` và `execute` theo chủ thể, hành động, tài nguyên và ngữ cảnh.
-2. Quy tắc step-up cho giao dịch có rủi ro cao; giải thích vì sao MFA không thay thế authorization.
-3. Digest được tính từ dữ liệu giao dịch chuẩn hóa và được lưu cùng từng approval.
-4. Máy trạng thái có kiểm soát phiên bản, hết hạn và thu hồi phê duyệt khi sửa trường trọng yếu.
-5. Idempotency cho endpoint execute và cách đối soát khi hệ thống thanh toán ngoài timeout.
-6. Bộ kiểm thử gồm khác tenant, tự phê duyệt, vượt hạn mức, sửa payload sau duyệt, replay và thu hồi quyền trước commit.
+1. Policies for `create`, `submit`, `approve`, `reject`, `cancel`, and `execute` by subject, action, resource, and context.
+2. Step-up rules for high-risk transactions; explain why MFA does not replace authorization.
+3. Digest computed from canonical transaction data and stored alongside each approval.
+4. State machine with version control, expiration, and approval invalidation when critical fields change.
+5. Idempotency for the execute endpoint and reconciliation handling when the external payment system times out.
+6. Test suite covering cross-tenant access, self-approval, over-limit orders, post-approval payload tampering, replay, and pre-commit permission revocation.
 
-Trước khi triển khai thật, xác nhận các câu hỏi sau:
+Before production deployment, confirm the following questions:
 
-- Hành động nào được xếp loại nhạy cảm và ai sở hữu policy đó?
-- Ai được tạo, gửi, duyệt, hủy và thực thi; có tách biệt nhiệm vụ không?
-- Hạn mức được tính theo người, tài khoản, tenant và kỳ thời gian nào?
-- Bằng chứng step-up và approval được ràng buộc vào chủ thể, phiên bản và nội dung nào?
-- Những điều kiện quyền nào được kiểm tra lại ngay trước commit?
-- Thay đổi dữ liệu hoặc policy làm approval cũ hết hiệu lực trong trường hợp nào?
-- Cơ chế chống replay, xử lý đồng thời và retry có bảo đảm một lần thực thi hiệu lực không?
-- Audit có đủ thông tin điều tra và được bảo vệ khỏi truy cập/sửa đổi trái phép không?
+- Which actions are classified as sensitive, and who owns those policies?
+- Who may create, submit, approve, cancel, and execute; is separation of duties enforced?
+- How are limits calculated per person, account, tenant, and time period?
+- How are step-up evidence and approvals bound to subject, version, and content?
+- Which permission conditions are re-checked immediately before commit?
+- Under what conditions do data or policy changes invalidate prior approvals?
+- Do anti-replay, concurrency, and retry mechanisms guarantee at-most-once effective execution?
+- Does the audit trail contain sufficient investigative detail and protection against unauthorized access or tampering?
 
-**Ghi nhớ:** Giao dịch nhạy cảm cần một chuỗi quyết định có thể kiểm chứng: chủ thể được xác thực, hành động được cấp quyền theo tài nguyên và ngữ cảnh, sự chấp thuận gắn với đúng phiên bản nội dung, quy trình phê duyệt đáp ứng chính sách, và server xác minh lại trước khi thực thi. Step-up, approval, authorization, idempotency và audit bổ trợ cho nhau để bảo vệ toàn bộ vòng đời giao dịch.
+**Key takeaway:** Sensitive transactions require a verifiable chain of decisions: the subject is authenticated, the action is authorized for the resource and context, approval is bound to the exact content version, the approval workflow satisfies policy, and the server re-verifies before execution. Step-up, approval, authorization, idempotency, and auditing complement one another to protect the entire transaction lifecycle.

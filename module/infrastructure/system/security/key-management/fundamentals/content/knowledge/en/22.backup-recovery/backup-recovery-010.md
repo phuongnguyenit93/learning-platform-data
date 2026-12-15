@@ -1,93 +1,93 @@
-# Quorum cho key recovery: Khôi phục khóa với kiểm soát M-of-N
+# Quorum for Key Recovery: Recovering Keys Under M-of-N Controls
 
-Một doanh nghiệp dùng **KMS/HSM** để bảo vệ KEK gốc, khóa ký của hệ thống thanh toán và dữ liệu mã hóa nhiều năm. Khi trung tâm dữ liệu chính gặp sự cố, đội vận hành cần khôi phục khả năng truy cập. Nếu chỉ một quản trị viên có thể lấy backup key và restore toàn bộ khóa, một tài khoản bị chiếm có thể trở thành điểm phá vỡ toàn bộ hệ thống. Nếu yêu cầu cả mười người cùng có mặt, việc khôi phục lại có thể bất khả thi khi có người nghỉ phép, mất liên lạc hoặc gặp thảm họa.
+An enterprise uses **KMS/HSM** to protect root KEKs, payment system signing keys, and multi-year encrypted data. When the primary data center goes down, operations must restore access. If a single administrator can grab backup keys and restore everything, one compromised account breaks the entire system. If all ten people must appear simultaneously, recovery may become impossible when someone is on leave, unreachable, or affected by disaster.
 
-**Quorum cho key recovery** giải quyết bài toán này bằng cách yêu cầu một **ngưỡng M trong tổng số N người hoặc phần bí mật độc lập** cùng tham gia theo một quy trình được kiểm soát. Ví dụ, cấu hình **3-of-5** cho phép khôi phục khi có ít nhất ba custodian hợp lệ trong năm người được chỉ định. Một người đơn lẻ không đủ quyền thực hiện recovery; tổ chức vẫn có khả năng phục hồi khi một hoặc hai custodian không sẵn sàng.
+**Quorum for key recovery** solves this by requiring a **threshold M out of N independent people or secret shares** to participate under a controlled workflow. For example, a **3-of-5** setup allows recovery with any three valid custodians among five designated individuals. No single person holds sufficient authority to recover; the organization retains recoverability even when one or two custodians are unavailable.
 
-Tuy nhiên, cụm từ **M-of-N** có thể mô tả những cơ chế rất khác nhau: **quorum phê duyệt**, **split knowledge**, **Shamir Secret Sharing**, **HSM M-of-N authentication** hoặc **threshold cryptography**. Chúng không thể thay thế lẫn nhau. Cần xác định rõ quorum đang kiểm soát **ai được phép ra lệnh**, **ai nắm share**, hay **phép toán mật mã được phân tán thế nào**.
+However, the phrase **M-of-N** can describe very different mechanisms: **approval quorums**, **split knowledge**, **Shamir Secret Sharing**, **HSM M-of-N authentication**, or **threshold cryptography**. They are not interchangeable. Specify explicitly whether quorum governs **who authorizes**, **who holds shares**, or **how cryptographic operations are distributed**.
 
-Trong mô-đun **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài này kết nối vòng đời khóa từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy với **backup/restore, KMS/HSM, envelope encryption, key hierarchy, kiểm soát truy cập, separation of duties và audit**. Mục tiêu là thiết kế một quy trình có thể **khôi phục được, chống lạm dụng và kiểm chứng được**, không biến backup thành một bản sao bí mật có quyền truy cập quá rộng.
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this lesson links the key lifecycle (generation, provisioning, storage, usage, rotation, revocation, destruction) with **backup/restore, KMS/HSM, envelope encryption, key hierarchies, access control, separation of duties, and auditing**. The goal is designing workflows that are **recoverable, abuse-resistant, and verifiable**, avoiding backups that turn into broadly accessible secret copies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **quorum M-of-N** và phân biệt quorum approval, split knowledge, Shamir Secret Sharing và threshold cryptography.
-2. Phân biệt **key backup, key recovery, data recovery, key escrow, restore và disaster recovery**.
-3. Chọn ngưỡng M/N theo cân bằng giữa **khả dụng, chống thông đồng, nguy cơ mất share và mức độ ảnh hưởng của khóa**.
-4. Thiết kế vai trò **key owner, recovery custodian, security officer, HSM operator, approver và auditor** với separation of duties.
-5. Hiểu cách một **HSM/KMS** triển khai quorum hoặc backup/restore, và vì sao hành vi phụ thuộc sản phẩm/provider.
-6. Bảo vệ share bằng **custody độc lập, xác thực mạnh, mã hóa khi lưu/truyền, kiểm kê, rotation và thu hồi**.
-7. Thiết kế **recovery ceremony** có xác minh mục đích, người tham gia, key identity/version, approvals, dual control và audit evidence.
-8. Phân biệt khôi phục **KEK/DEK, private signing key, HMAC secret và CA root key**, tránh khôi phục nhầm material hoặc mở rộng blast radius.
-9. Lập kế hoạch **backup dependency, recovery testing, RTO/RPO, quorum availability, incident response và post-recovery validation**.
-10. Đọc ví dụ **Java 17** mô phỏng quorum authorization và hiểu vì sao code đếm approval không phải triển khai Shamir hay HSM threshold.
+1. Explain **M-of-N quorum** and distinguish approval quorums, split knowledge, Shamir Secret Sharing, and threshold cryptography.
+2. Distinguish **key backup, key recovery, data recovery, key escrow, restore, and disaster recovery**.
+3. Choose M/N thresholds balancing **availability, collusion resistance, share-loss risk, and key impact**.
+4. Design roles—**key owner, recovery custodian, security officer, HSM operator, approver, and auditor**—with separation of duties.
+5. Understand how an **HSM/KMS** implements quorum or backup/restore, and why behavior varies across products/providers.
+6. Protect shares via **independent custody, strong auth, encryption at rest/in transit, inventory, rotation, and revocation**.
+7. Design **recovery ceremonies** verifying purpose, participants, key identity/version, approvals, dual control, and audit evidence.
+8. Distinguish recovery for **KEKs/DEKs, private signing keys, HMAC secrets, and CA root keys**, avoiding restoring wrong material or widening blast radius.
+9. Plan **backup dependencies, recovery testing, RTO/RPO, quorum availability, incident response, and post-recovery validation**.
+10. Read a **Java 17** example simulating quorum authorization and understand why counting approvals is not an implementation of Shamir or HSM thresholds.
 
-## 2. Vì sao key recovery cần quorum?
+## 2. Why Does Key Recovery Need Quorum?
 
-### 2.1. Một khóa có thể là điểm phụ thuộc của rất nhiều dữ liệu
+### 2.1. One Key Can Anchor Vast Amounts of Data
 
-Trong envelope encryption:
+In envelope encryption:
 
 ~~~text
 Customer records
       |
-      | Encrypt bằng DEK
+      | Encrypt with DEK
       v
 Content ciphertext + nonce + tag
       |
-      | DEK được Wrap bằng KEK
+      | DEK Wrapped with KEK
       v
 Encrypted DEK (EDK)
       |
-      | KEK được quản lý trong KMS/HSM
+      | KEK managed inside KMS/HSM
       v
 Key hierarchy / recovery material
 ~~~
 
-Nếu **KEK bị mất hoàn toàn** và không có đường phục hồi hợp lệ, EDK có thể không mở được; khi đó ciphertext vẫn còn nhưng dữ liệu không thể khôi phục bằng hệ thống bình thường. Nếu **backup/recovery root key bị lộ**, attacker có thể có khả năng khôi phục hoặc mở nhiều khóa phụ thuộc.
+If the **KEK is totally lost** without a valid recovery path, EDKs cannot be unwrapped; ciphertext survives yet data becomes unrecoverable through normal systems. If **backup/recovery root keys leak**, attackers gain power to recover or unlock numerous dependent keys.
 
-Quorum bảo vệ một thao tác rất nhạy cảm: **đưa quyền recovery trở lại trạng thái có thể sử dụng**. Nhưng nó không thay thế backup đầy đủ, metadata, thuật toán, KMS/HSM, ciphertext và quyền truy cập dữ liệu.
+Quorum protects a highly sensitive step: **returning recovery authority to an operational state**. Yet it does not replace complete backups, metadata, algorithms, KMS/HSM, ciphertext, or data access rights.
 
-### 2.2. Hai mục tiêu xung đột
+### 2.2. Conflicting Objectives
 
-| Mục tiêu | Câu hỏi thiết kế |
+| Objective | Design Question |
 |---|---|
-| **Security** | Bao nhiêu người thông đồng mới đủ khôi phục? Một custodian bị chiếm có thể làm gì? |
-| **Availability** | Nếu một hoặc hai người không có mặt, tổ chức có khôi phục đúng hạn không? |
-| **Integrity** | Làm sao chắc đúng key, đúng version, đúng backup và không bị thay thế? |
-| **Confidentiality** | Có ai nhìn thấy raw key trong lúc tạo share, phục hồi hoặc import không? |
-| **Accountability** | Ai đề xuất, ai duyệt, ai thực hiện, ai xác minh kết quả? |
-| **Recoverability** | Đã thực sự thử restore trong môi trường DR và đo RTO/RPO chưa? |
+| **Security** | How many colluders does recovery take? What can one compromised custodian do? |
+| **Availability** | If one or two people are absent, can the organization still recover on time? |
+| **Integrity** | How do we ensure exact keys, versions, and backups without substitution? |
+| **Confidentiality** | Does anyone view raw keys during share generation, recovery, or import? |
+| **Accountability** | Who proposed, who approved, who executed, who verified outcomes? |
+| **Recoverability** | Have we actually tested restoration in DR and measured RTO/RPO? |
 
-**Quorum quá thấp** làm tăng nguy cơ thông đồng hoặc chiếm đủ số share. **Quorum quá cao** làm tăng nguy cơ không thể phục hồi khi có nhân sự nghỉ việc, mất thiết bị hoặc thảm họa. M/N phải dựa trên threat model, phân tán địa lý/tổ chức và mức độ criticality của khóa.
+**Quorum set too low** raises collusion or share-theft risk. **Quorum set too high** raises failure risk when staff leave, lose devices, or disasters strike. M/N must reflect threat models, geographic/organizational dispersion, and key criticality.
 
-### 2.3. Một tình huống 3-of-5
+### 2.3. A 3-of-5 Scenario
 
-Giả sử năm custodian được chỉ định:
+Suppose five custodians are designated:
 
-| Custodian | Vai trò | Miền lưu giữ độc lập |
+| Custodian | Role | Independent Custody Domain |
 |---|---|---|
-| A | Security custodian | Site Bắc |
-| B | Platform custodian | Site Trung |
-| C | Key management custodian | Site Nam |
-| D | Risk/continuity custodian | Kho offline độc lập |
-| E | HSM operations custodian | Site DR |
+| A | Security custodian | North Site |
+| B | Platform custodian | Central Site |
+| C | Key management custodian | South Site |
+| D | Risk/continuity custodian | Independent Offline Vault |
+| E | HSM operations custodian | DR Site |
 
-Với ngưỡng **M=3, N=5**:
+With threshold **M=3, N=5**:
 
-- A+B+C có thể đạt quorum nếu cả ba xác thực và đáp ứng policy.
-- A+B chưa đủ; không được “mượn” approval của một người vắng mặt.
-- Ba approvals từ cùng một tài khoản hoặc cùng một share index không được tính thành ba người độc lập.
-- Ba người cùng một site có thể tạo rủi ro **common-mode failure**; số lượng người không thay thế tính độc lập của nơi lưu giữ.
+- A+B+C meets quorum if all three authenticate and satisfy policy.
+- A+B falls short; never "borrow" an absent person's approval.
+- Three approvals from one account or one share index never count as three independent people.
+- Three people at one site introduce **common-mode failure**; headcount never replaces custody location independence.
 
-Ví dụ này là mô hình tổ chức. Thực tế, một HSM có thể yêu cầu **M token/card/share cụ thể**, còn một workflow KMS có thể yêu cầu **M approvals độc lập**. Cần đọc semantics của provider thay vì suy ra từ nhãn “3-of-5”.
+This is an organizational model. In reality, HSMs may demand **M physical tokens/cards/shares**, whereas KMS workflows require **M independent approvals**. Read exact provider semantics instead of assuming from the label "3-of-5".
 
-## 3. Phân biệt năm cơ chế thường bị gọi chung là quorum
+## 3. Distinguishing Five Mechanisms Commonly Called Quorum
 
-### 3.1. Quorum approval: N người phê duyệt một hành động
+### 3.1. Approval Quorum: N People Approving an Action
 
-Một hệ thống workflow có thể yêu cầu **ít nhất M approvers khác nhau** đồng ý trước khi một operator được thực hiện recovery. Ví dụ:
+A workflow system can require **at least M distinct approvers** to consent before an operator executes recovery:
 
 ~~~text
 Recovery request
@@ -98,303 +98,303 @@ Recovery request
     -> Audit outcome
 ~~~
 
-Ở đây, quorum kiểm soát **quyền thực hiện hành động**. Các approvers không nhất thiết nắm một phần key material. Nếu một service account vẫn có thể gọi API restore trực tiếp mà không qua workflow, quorum approval ở tầng giao diện có thể bị bypass.
+Here, quorum gates **authority to execute actions**. Approvers do not necessarily hold pieces of key material. If a service account can invoke restore APIs directly bypassing workflow, UI-level approval quorums are bypassed.
 
-### 3.2. Split knowledge / dual control
+### 3.2. Split Knowledge / Dual Control
 
-**Split knowledge** chia thông tin bí mật thành các phần mà một cá nhân không biết toàn bộ bí mật. **Dual control** yêu cầu ít nhất hai người cùng kiểm soát hoặc thực hiện một thao tác nhạy cảm.
+**Split knowledge** breaks secrets into parts so no individual knows the entire secret. **Dual control** requires at least two people jointly controlling or executing sensitive actions.
 
-Ví dụ, hai custodians cùng tham gia nhập các phần activation secret của một HSM. Từng người chỉ biết phần của mình. Cơ chế cụ thể có thể là:
+For instance, two custodians enter halves of an HSM activation secret. Each knows only their own portion. Concrete mechanisms include:
 
-- Mỗi người giữ một phần **PIN/activation secret** độc lập.
-- HSM yêu cầu hai người xác thực trước khi cho phép thao tác.
-- Một quy trình vận hành yêu cầu hai người cùng hiện diện và kiểm tra màn hình/biên bản.
+- Each holding an independent **PIN/activation secret** segment.
+- HSM requiring two operators to authenticate prior to operations.
+- Operational procedures mandating two-person presence checking screens/records.
 
-**Dual control không mặc nhiên là M-of-N secret sharing**. Một hệ thống hai người cùng bấm approve có thể vẫn chỉ là workflow approval; một hệ thống split secret có thể yêu cầu kết hợp material. Cần xác định chính xác điều gì được chia.
+**Dual control is not automatically M-of-N secret sharing.** Two people clicking approve may still be pure workflow approval; split secrets may combine material. Identify precisely what is divided.
 
-### 3.3. Shamir Secret Sharing: Chia một secret thành N shares, cần M shares
+### 3.3. Shamir Secret Sharing: Splitting a Secret into N Shares, Requiring M Shares
 
-**Shamir Secret Sharing (SSS)** là một cơ chế mật mã threshold. Một secret được biểu diễn trong một trường hữu hạn và tạo thành các share sao cho:
+**Shamir Secret Sharing (SSS)** is a cryptographic threshold scheme. A secret is encoded over a finite field into shares such that:
 
-- Có ít nhất **M shares hợp lệ, khác nhau** thì có thể khôi phục secret.
-- Có ít hơn **M shares** thì không thu được thông tin về secret trong mô hình lý tưởng của scheme.
-- Có thể tạo **N shares** từ một secret với threshold M, trong điều kiện triển khai đúng.
+- At least **M distinct valid shares** reconstruct the secret.
+- Fewer than **M shares** leak zero information about the secret in the scheme's ideal model.
+- **N shares** can be generated from one secret at threshold M under proper implementation.
 
-Ví dụ **3-of-5**: tạo năm shares từ một recovery secret; bất kỳ ba shares hợp lệ có thể tái tạo secret, còn một hoặc hai shares không đủ.
+Example **3-of-5**: generate five shares from a recovery secret; any three valid shares reconstruct it, while one or two fail.
 
-Với trường hữu hạn thích hợp, ý tưởng toán học là đa thức:
+Over an appropriate finite field, the mathematical idea uses a polynomial:
 
 \[
 f(x)=s+a_1x+a_2x^2+\cdots+a_{M-1}x^{M-1}
 \]
 
-Trong đó **s** là secret, các hệ số ngẫu nhiên được chọn trong trường hữu hạn, và share thứ i chứa một điểm **(x_i, f(x_i))**. M điểm khác nhau cho phép nội suy để lấy lại **f(0)=s**. Ít hơn M điểm không xác định duy nhất đa thức bậc M-1.
+Where **s** is the secret, random coefficients come from the finite field, and share i carries a point **(x_i, f(x_i))**. M distinct points permit interpolation to recover **f(0)=s**. Fewer than M points leave the degree-(M-1) polynomial underdetermined.
 
-**Không tự viết thuật toán Shamir bằng code ứng dụng để backup production keys.** Cần thư viện/thiết bị đã được đánh giá, encoding chính xác, entropy, integrity, share authentication, versioning và quy trình ceremony. Bài học này tập trung vào policy và vận hành; ví dụ Java sau chỉ mô phỏng **quorum approval**, không chứa implementation SSS.
+**Never implement custom Shamir algorithms in app code to back up production keys.** Use vetted libraries/hardware, accurate encoding, entropy, integrity, share authentication, versioning, and ceremony workflows. This lesson covers policy and operations; the Java example below models **approval quorum**, containing no SSS implementation.
 
-### 3.4. HSM M-of-N authentication / quorum control
+### 3.4. HSM M-of-N Authentication / Quorum Controls
 
-Một số HSM có cơ chế quản trị yêu cầu một số lượng **security officer tokens, smart cards, activation cards hoặc credentials** cùng tham gia trước khi thực hiện một số hành động. Có thể có:
+Some HSMs enforce administrative authentication requiring multiple **security officer tokens, smart cards, activation cards, or credentials** before certain actions. Features may include:
 
-- Quorum cho **activate/deactivate security domain**.
-- Quorum cho **backup/restore** hoặc thay đổi cấu hình nhạy cảm.
-- **M-of-N operator authentication** cho thao tác quản trị.
-- Backup key/secret được bảo vệ bằng cơ chế HSM-specific.
+- Quorum to **activate/deactivate security domains**.
+- Quorum for **backup/restore** or sensitive config edits.
+- **M-of-N operator authentication** for admin actions.
+- Backup keys/secrets protected via HSM-specific mechanisms.
 
-Đây là **hành vi phụ thuộc sản phẩm, firmware, partition/domain và cấu hình**. Không được giả định mọi HSM đều dùng Shamir, mọi quorum đều áp dụng cho từng crypto operation hoặc raw private key luôn được chia thành shares.
+This behavior **depends on product, firmware, partition/domain, and config**. Never assume all HSMs use Shamir, apply quorum to every crypto operation, or split raw private keys into shares.
 
-### 3.5. Threshold cryptography: Phép toán được phân tán
+### 3.5. Threshold Cryptography: Distributed Computation
 
-Trong **threshold signature** hoặc threshold decryption, nhiều participants cùng tạo kết quả mật mã theo giao thức mà private key có thể **không bao giờ được tái tạo hoàn chỉnh tại một máy**.
+In **threshold signatures** or threshold decryption, participants collaborate via protocol to compute cryptographic outputs so the private key may **never be reconstructed intact on any single machine**.
 
-Điều này khác với Shamir recovery:
+This differs from Shamir recovery:
 
-| Cơ chế | Mục tiêu | Secret có được tái tạo tại một điểm không? |
+| Mechanism | Objective | Is Secret Reconstructed in One Place? |
 |---|---|---|
-| **Quorum approval** | N người phê duyệt hành động | Không liên quan trực tiếp tới key bytes |
-| **Shamir Secret Sharing** | Chia và phục hồi một secret | Thường có thể tái tạo secret trong recovery boundary |
-| **HSM M-of-N authentication** | Kiểm soát quyền quản trị/activation | Tùy HSM; key có thể luôn nằm trong thiết bị |
-| **Threshold signing/decryption** | Phân tán chính phép toán mật mã | Có thể không bao giờ tái tạo full private key |
+| **Approval quorum** | N people approve an action | Does not touch raw key bytes directly |
+| **Shamir Secret Sharing** | Split and recover a secret | Usually reconstructs secret inside recovery boundary |
+| **HSM M-of-N authentication** | Control admin/activation rights | HSM-dependent; keys may stay inside hardware |
+| **Threshold signing/decryption** | Distribute the cryptographic math itself | May never reconstruct full private key |
 
-Không gọi một workflow “3 approvers” là **threshold signature**. Threshold cryptography có protocol, key generation/resharing, share verification, network assumptions và threat model riêng.
+Never call a "3 approvers" workflow a **threshold signature**. Threshold cryptography carries dedicated protocols, key generation/resharing, share verification, network assumptions, and threat models.
 
-## 4. Key backup, key recovery và data recovery
+## 4. Key Backup, Key Recovery, and Data Recovery
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Key backup** | Tạo bản backup được bảo vệ của key material hoặc key object theo provider | HSM backup blob được wrap bằng backup key |
-| **Key recovery** | Khôi phục khả năng dùng key sau mất/hỏng/DR | Restore HSM object hoặc reconstruct recovery secret |
-| **Data backup** | Lưu ciphertext và metadata cần thiết để phục hồi dữ liệu | Snapshot DB chứa ciphertext, EDK, nonce, AAD schema |
-| **Data recovery** | Khôi phục dữ liệu và quyền đọc hợp lệ | Restore DB + KMS/HSM keys + IAM/policy |
-| **Key escrow** | Bên được chỉ định giữ khả năng khôi phục key theo điều kiện | Escrow key theo policy và dual control |
-| **Disaster recovery (DR)** | Khôi phục dịch vụ trong một sự cố lớn | Region DR, HSM backup, restore runbook, RTO/RPO |
+| **Key backup** | Protected copy of key material or key objects per provider | HSM backup blob wrapped under backup key |
+| **Key recovery** | Restoring key usability post-loss/failure/DR | Restoring HSM objects or reconstructing recovery secrets |
+| **Data backup** | Storing ciphertext and metadata needed to restore data | DB snapshot holding ciphertext, EDKs, nonces, AAD schemas |
+| **Data recovery** | Restoring data and legitimate read access | Restoring DB + KMS/HSM keys + IAM/policies |
+| **Key escrow** | Designated party holds conditional key recovery capability | Key escrow per policy and dual control |
+| **Disaster recovery (DR)** | Restoring full service during major incidents | Region DR, HSM backups, restore runbooks, RTO/RPO |
 
-**Backup thành công không chứng minh recovery thành công.** Một file backup có thể bị hỏng, không tương thích firmware, thiếu wrapping key, thiếu share, sai version hoặc không có quyền restore.
+**Backup success does not prove recovery success.** Backup files can be corrupted, firmware-incompatible, missing wrapping keys, missing shares, wrong versions, or lacking restore rights.
 
-### 4.1. Data recovery cần nhiều hơn key
+### 4.1. Data Recovery Requires More Than Keys
 
-Để phục hồi một bản ghi envelope, có thể cần:
+Recovering an envelope record may require:
 
-1. Ciphertext và authentication tag.
-2. Nonce/IV và thuật toán đúng.
-3. AAD/encryption context đúng phiên bản.
-4. Encrypted DEK (EDK) hoặc provider ciphertext blob.
-5. KEK/key version và quyền Unwrap.
-6. Key registry/metadata, tenant/resource mapping.
-7. Application schema/format version và authorization.
+1. Ciphertext and authentication tag.
+2. Nonce/IV and exact algorithm.
+3. Exact version of AAD/encryption context.
+4. Encrypted DEK (EDK) or provider ciphertext blob.
+5. KEK/key version and Unwrap rights.
+6. Key registry/metadata, tenant/resource mappings.
+7. Application schema/format version and authorization.
 
-Nếu chỉ backup **KEK** mà mất ciphertext, dữ liệu không phục hồi được. Nếu chỉ backup **ciphertext** mà mất KEK/EDK dependencies, dữ liệu cũng có thể không mở được.
+Backing up only the **KEK** while losing ciphertext cannot restore data. Backing up only **ciphertext** while losing KEK/EDK dependencies leaves data unopenable.
 
-### 4.2. Không backup một key bằng chính nó
+### 4.2. Never Back Up a Key Using Itself
 
-Backup key cần có **key hierarchy độc lập**. Không thể chỉ nói “mã hóa backup của KEK bằng chính KEK đó” rồi cho rằng đã có đường phục hồi nếu KEK mất. Cần một **backup wrapping key/recovery root** được bảo vệ độc lập, với quorum và quy trình recovery riêng.
+Backup keys require an **independent key hierarchy**. You cannot say "encrypt KEK backup under that same KEK" and claim recoverability if the KEK is lost. Use an independently protected **backup wrapping key/recovery root** with dedicated quorum and recovery procedures.
 
 ~~~text
 Production KEK
-    -> Wrap DEKs
-    -> EDKs trong data store
+    -> Wraps DEKs
+    -> EDKs in data store
 
 Recovery root / backup wrapping key
-    -> Bảo vệ backup material hoặc HSM backup blob
-    -> Có custody, quorum, offline protection riêng
+    -> Protects backup material or HSM backup blobs
+    -> Dedicated custody, quorum, offline protection
 
 Recovery of recovery root
-    -> Phải có trust boundary cao hơn/độc lập
-    -> Không tạo vòng phụ thuộc không thể phá
+    -> Higher/independent trust boundary
+    -> Avoids unbreakable circular dependencies
 ~~~
 
-**Recovery hierarchy phải được vẽ và kiểm tra dependency**, nếu không có thể rơi vào vòng tròn: cần key A để mở backup B, nhưng cần backup B để khôi phục key A.
+**Draw and check the recovery hierarchy for dependencies**, avoiding circular traps: needing key A to open backup B while needing backup B to recover key A.
 
-## 5. Thiết kế ngưỡng M-of-N
+## 5. Designing M-of-N Thresholds
 
-### 5.1. Ba câu hỏi chọn threshold
+### 5.1. Three Questions for Picking Thresholds
 
-1. **Bao nhiêu shares/custodians bị mất mà tổ chức vẫn cần phục hồi được?**
-2. **Bao nhiêu shares/custodians bị compromise mà tổ chức vẫn muốn secret chưa thể bị tái tạo?**
-3. **Có bao nhiêu miền độc lập thật sự?** Người, thiết bị, địa điểm, tổ chức, identity provider và kênh liên lạc.
+1. **How many shares/custodians can be lost while still recovering?**
+2. **How many shares/custodians can be compromised without enabling secret reconstruction?**
+3. **How many truly independent domains exist?** People, hardware, sites, organizations, identity providers, and communication channels.
 
-Ví dụ 3-of-5:
+Example 3-of-5:
 
-- Có thể chịu **hai shares không sẵn sàng** và vẫn còn ba shares để recovery.
-- Theo tính chất threshold lý tưởng, **hai shares bị lộ vẫn chưa đủ** tái tạo secret.
-- Nhưng nếu ba shares bị thông đồng/lộ, ngưỡng đã bị đạt.
-- Nếu ba shares bị mất cùng lúc, recovery không còn khả thi bằng bộ shares đó.
+- Tolerates **two unavailable shares** and still recovers with three.
+- Under ideal threshold properties, **two exposed shares cannot** reconstruct the secret.
+- Yet three colluding/exposed shares reach the threshold.
+- Losing three shares simultaneously makes that share set unrecoverable.
 
-### 5.2. M/N không tự quyết định độ an toàn
+### 5.2. M/N Alone Does Not Guarantee Security
 
-Một cấu hình 3-of-5 có thể yếu nếu:
+A 3-of-5 setup can be weak if:
 
-- Ba shares nằm trong cùng một phòng hoặc cùng một password manager.
-- Một admin có quyền lấy cả ba.
-- Cả năm custodians dùng chung IdP/thiết bị bị compromise.
-- Shares được gửi qua cùng một email hoặc ticket.
-- Recovery workflow cho phép một người sửa danh sách custodian và tự approve.
+- Three shares sit in the same room or same password manager.
+- One admin can fetch all three.
+- All five custodians share one compromised IdP/device fleet.
+- Shares traveled through the same email or ticket thread.
+- Recovery workflows allow one person to edit custodian rosters and self-approve.
 
-Một cấu hình 2-of-3 phân tán độc lập, có xác thực mạnh, dual control và audit đôi khi có posture tốt hơn một cấu hình 4-of-7 chỉ tồn tại trên giấy.
+An independently distributed 2-of-3 setup with strong auth, dual control, and auditing often outperforms a paper-only 4-of-7 setup.
 
-### 5.3. Availability model (giả định độc lập)
+### 5.3. Availability Model (Assuming Independence)
 
-Nếu mỗi custodian có xác suất sẵn sàng **p**, và các sự kiện availability độc lập, xác suất có ít nhất M trong N người sẵn sàng là:
+If each custodian has independent availability probability **p**, the probability at least M of N are available is:
 
 \[
 P(\text{quorum})=\sum_{k=M}^{N}\binom{N}{k}p^k(1-p)^{N-k}
 \]
 
-Ví dụ với **3-of-5** và mỗi người sẵn sàng 90%, xác suất có quorum theo giả định độc lập là khoảng **99,14%**. Nhưng đây chỉ là mô hình đơn giản; mất điện một site, outage IdP hoặc sự kiện địa chính trị có thể làm nhiều custodian cùng mất khả năng tham gia. **Common-mode failures** làm giả định độc lập sai.
+For **3-of-5** at 90% availability each, quorum probability under independence is roughly **99.14%**. However, this is a simplified model; site power outages, IdP outages, or geopolitical events can disable multiple custodians at once. **Common-mode failures** break independence assumptions.
 
-### 5.4. Ma trận trade-off
+### 5.4. Trade-Off Matrix
 
-| Threshold | Điểm mạnh | Rủi ro |
+| Threshold | Strengths | Risks |
 |---|---|---|
-| **1-of-N** | Khôi phục dễ, availability cao | Một người bị chiếm đủ quyền |
-| **2-of-3** | Có dual control cơ bản, chịu một người vắng | Hai người thông đồng/compromise đủ đạt ngưỡng |
-| **3-of-5** | Cân bằng cho nhiều hệ thống nhạy cảm | Phải vận hành năm custodians và quản lý share |
-| **4-of-5** | Cần nhiều người hơn để đạt quorum | Chỉ chịu một người mất/vắng |
-| **5-of-5** | Tất cả phải tham gia | Dễ bị khóa recovery khi một người mất tích, nghỉ việc hoặc thiết bị hỏng |
+| **1-of-N** | Easy recovery, high availability | Compromising one person yields full authority |
+| **2-of-3** | Basic dual control, tolerates one absence | Two colluding/compromised people reach threshold |
+| **3-of-5** | Balanced for many sensitive systems | Must operate five custodians and manage shares |
+| **4-of-5** | Requires more participants for quorum | Tolerates only one lost/absent member |
+| **5-of-5** | Unanimous participation required | Easily locked out if one person vanishes, leaves, or loses hardware |
 
-Không có ngưỡng chuẩn áp cho mọi key. **Root CA recovery**, **tenant KEK**, **database DEK** và **test environment key** có impact khác nhau; quorum và custody phải theo classification.
+No single threshold fits every key. **Root CA recovery**, **tenant KEKs**, **database DEKs**, and **test keys** carry different impacts; match quorum and custody to classification.
 
-## 6. Custodian, role và separation of duties
+## 6. Custodians, Roles, and Separation of Duties
 
-### 6.1. Các vai trò cần phân biệt
+### 6.1. Roles to Separate
 
-| Vai trò | Trách nhiệm | Quyền không mặc định có |
+| Role | Responsibility | Not Granted by Default |
 |---|---|---|
-| **Key owner** | Chịu trách nhiệm business purpose, retention, risk và recovery requirement | Tự giữ đủ recovery shares |
-| **Recovery custodian** | Giữ một share/token được giao, bảo đảm custody và tham gia ceremony | Tự khôi phục key hoặc phê duyệt mọi hành động |
-| **Recovery coordinator** | Mở incident/ticket, kiểm tra điều kiện, điều phối người tham gia | Nhìn raw key/share của người khác |
-| **Security officer** | Xác minh threat model, approvals, policy và containment | Tự sửa audit hoặc tự đạt quorum |
-| **HSM/KMS operator** | Thực hiện restore/activate/import theo procedure | Đơn phương lấy recovery material |
-| **Backup custodian** | Quản lý media/backup blob và chain of custody | Có cả wrapping key và quyền restore |
-| **Independent auditor** | Xem evidence, đối soát participants và kết quả | Tự thao tác trên production key |
-| **Business approver** | Xác nhận nhu cầu khôi phục dịch vụ/dữ liệu | Thay đổi technical trust policy |
+| **Key owner** | Accountable for business purpose, retention, risk, and recovery needs | Holding sufficient recovery shares alone |
+| **Recovery custodian** | Holds an assigned share/token, ensures custody, joins ceremonies | Unilaterally recovering keys or approving all actions |
+| **Recovery coordinator** | Opens incidents/tickets, checks preconditions, coordinates participants | Viewing other people's raw keys/shares |
+| **Security officer** | Verifies threat models, approvals, policies, and containment | Editing audits or meeting quorum alone |
+| **HSM/KMS operator** | Executes restore/activate/import per procedures | Unilaterally retrieving recovery material |
+| **Backup custodian** | Manages media/backup blobs and chain of custody | Holding both wrapping keys and restore authority |
+| **Independent auditor** | Reviews evidence, reconciles participants and outcomes | Directly operating on production keys |
+| **Business approver** | Confirms service/data recovery need | Altering technical trust policies |
 
-Một người có thể giữ nhiều vai trò ở hệ thống nhỏ, nhưng phải đánh giá **xung đột quyền**. Đối với khóa có blast radius lớn, tách **đề xuất, phê duyệt, thực hiện và kiểm chứng**.
+In smaller systems one person may wear multiple hats, provided **privilege conflicts** are evaluated. For wide-blast-radius keys, separate **proposing, approving, executing, and verifying**.
 
-### 6.2. Một custodian không nên kiểm soát toàn bộ đường recovery
+### 6.2. No Custodian Should Control the Whole Recovery Path
 
-Ví dụ phân tách:
+Example separation:
 
 ~~~text
-Custodian A: giữ share 1 (offline sealed envelope)
-Custodian B: giữ share 2 (HSM security token)
-Custodian C: giữ share 3 (secure vault ở site khác)
-Custodian D: giữ share 4 (recovery token riêng)
-Custodian E: giữ share 5 (DR location)
+Custodian A: holds share 1 (offline sealed envelope)
+Custodian B: holds share 2 (HSM security token)
+Custodian C: holds share 3 (secure vault at alternate site)
+Custodian D: holds share 4 (separate recovery token)
+Custodian E: holds share 5 (DR location)
 
 Recovery coordinator:
-    có thể mở request và xem status
-    không thể tự đọc/reconstruct shares
+    can open requests and view statuses
+    cannot read/reconstruct shares alone
 
 HSM operator:
-    có thể chạy restore command
-    không thể tự đạt quorum hoặc lấy share của custodian
+    can execute restore commands
+    cannot meet quorum or pull custodian shares alone
 
 Auditor:
-    quan sát ceremony và đối chiếu evidence
-    không tham gia vào key material
+    observes ceremony and reconciles evidence
+    never touches key material
 ~~~
 
-Sơ đồ chỉ là ví dụ. **Một share nằm trong vault nhưng một admin có quyền mở vault, reset MFA và tải file** có thể không độc lập như thiết kế. Cần đánh giá **effective control**, không chỉ đếm số tên người.
+Illustrative only. **A share inside a vault where one admin can open the vault, reset MFA, and download files** lacks genuine independence. Evaluate **effective control**, rather than counting names.
 
-### 6.3. Tính độc lập cần có chiều sâu
+### 6.3. Depth of Independence
 
-Quorum nên phân tán trên nhiều trục:
+Quorum should span multiple axes:
 
-- **Human:** custodians khác nhau, không dùng chung danh tính hoặc delegated account.
-- **Organizational:** tránh toàn bộ share thuộc một quản lý hoặc một nhóm có thể bị ép buộc đồng thời.
-- **Physical:** tách site, vault, thiết bị và backup media.
-- **Logical:** tách IdP, admin domain, MFA factor, role và approval workflow khi hợp lý.
-- **Temporal:** không cho một người thu thập các shares lần lượt qua một quy trình không có giám sát.
-- **Operational:** không cho cùng một pipeline/automation có quyền truy cập tất cả share stores.
+- **Human:** distinct custodians sharing no identities or delegated accounts.
+- **Organizational:** avoid placing all shares under one manager or coercible group.
+- **Physical:** separate sites, vaults, hardware, and backup media.
+- **Logical:** separate IdPs, admin domains, MFA factors, roles, and approval workflows where sensible.
+- **Temporal:** prevent one person from collecting shares sequentially without oversight.
+- **Operational:** prevent one CI/CD pipeline or automation from reading all share stores.
 
-**Độc lập tuyệt đối rất khó**; ví dụ nhiều hệ thống có cùng cloud identity provider hoặc cùng mạng quản trị. Hãy ghi rõ dependency chung và kiểm thử tình huống mất chính dependency đó.
+**Absolute independence is hard**; e.g., many systems share a cloud IdP or management network. Explicitly document shared dependencies and test scenarios where those shared dependencies fail.
 
-## 7. Quản lý shares và recovery material
+## 7. Managing Shares and Recovery Material
 
-### 7.1. Một share là một tài sản nhạy cảm
+### 7.1. A Share Is a Sensitive Asset
 
-Mỗi share cần được quản lý như một **secret có vòng đời**:
+Manage each share as a **secret with a lifecycle**:
 
-| Thuộc tính | Cần ghi nhận |
+| Attribute | Record |
 |---|---|
-| **Share set ID** | Bộ shares thuộc cùng một lần tạo/recovery secret |
-| **Share index** | Định danh duy nhất trong bộ, tránh trùng/lặp |
-| **Threshold/total** | M và N theo policy được phê duyệt |
-| **Target key identity** | Key ID/version, purpose và HSM/KMS domain |
-| **Algorithm/format** | Scheme/version, encoding, parameters theo implementation |
-| **Custodian identity** | Ai chịu trách nhiệm giữ share |
-| **Creation/rotation time** | Khi tạo, thay set hoặc đổi custodian |
-| **Integrity/authenticity** | Cách xác minh share không bị thay thế/sửa |
-| **Storage/custody location** | Vault/device/site và access controls |
+| **Share set ID** | Set belonging to one generation/recovery secret |
+| **Share index** | Unique index within set, avoiding duplicates |
+| **Threshold/total** | M and N per approved policy |
+| **Target key identity** | Key ID/version, purpose, and HSM/KMS domain |
+| **Algorithm/format** | Scheme/version, encoding, implementation parameters |
+| **Custodian identity** | Who is accountable for holding the share |
+| **Creation/rotation time** | When created, rotated, or reassigned |
+| **Integrity/authenticity** | How tampering/substitution is detected |
+| **Storage/custody location** | Vault/device/site and access controls |
 | **Status** | Active, sealed, transferred, revoked, destroyed, suspected exposed |
 
-Không đưa **share bytes, PIN, activation secret hoặc recovery password** vào key inventory/log thông thường. Inventory lưu metadata và custody evidence; share material nằm trong storage được phê duyệt.
+Never put **share bytes, PINs, activation secrets, or recovery passwords** into routine key inventories/logs. Inventories hold metadata and custody evidence; share material lives inside approved storage.
 
-### 7.2. Bảo vệ share khi lưu
+### 7.2. Protecting Shares at Rest
 
-- **Mã hóa at rest** bằng cơ chế phù hợp, key bảo vệ độc lập với share set đang được backup.
-- Dùng **tamper-evident packaging/seals** cho media vật lý nếu quy trình yêu cầu.
-- Cất ở **vault hoặc thiết bị riêng**, có access log và người quản lý.
-- Tách share với **share set metadata, recovery procedure và target system details** khi cần giảm khả năng attacker ghép đủ thông tin.
-- Kiểm kê định kỳ, xác minh **custodian vẫn còn đủ điều kiện** và media chưa bị thay.
-- Không chụp ảnh/scan hoặc đưa vào email/chat/ticket để “dự phòng”.
-- Có quy trình **transfer custody** khi nhân sự nghỉ việc, chuyển vai trò hoặc thiết bị bị mất.
+- **Encrypt at rest** using appropriate mechanisms, with protection keys independent of the share set being backed up.
+- Use **tamper-evident packaging/seals** for physical media if workflows require.
+- Store inside **dedicated vaults or hardware** with access logs and custodians.
+- Separate shares from **share set metadata, recovery instructions, and target system details** to impede attackers piecing everything together.
+- Inventory periodically, confirming **custodians remain eligible** and media is intact.
+- Never photograph/scan or drop into email/chat/tickets as a "backup".
+- Maintain **custody transfer** procedures when staff leave, change roles, or lose devices.
 
-### 7.3. Bảo vệ share khi truyền và sử dụng
+### 7.3. Protecting Shares in Transit and Use
 
-Nếu share được chuyển tới recovery boundary:
+When shares move into a recovery boundary:
 
-- Dùng **kênh xác thực và mã hóa**, endpoint đã được xác minh.
-- Tránh tạo file tạm không kiểm soát, clipboard, shell history, debug dump và crash dump.
-- Kiểm tra **share set ID, index, threshold, keyRef/version và integrity** trước khi kết hợp.
-- Chỉ đưa share vào **approved HSM/recovery tool**; ưu tiên scheme cho phép reconstruction trong HSM hoặc secure boundary.
-- Hạn chế thời gian share/secret tồn tại trong memory và xóa bản tạm theo khả năng của nền tảng.
-- Audit **ai tham gia, hành động nào, thời điểm và kết quả**, không audit nội dung bí mật.
+- Use **authenticated, encrypted channels** and verified endpoints.
+- Avoid uncontrolled temp files, clipboards, shell history, debug dumps, and crash dumps.
+- Verify **share set ID, index, threshold, keyRef/version, and integrity** prior to combining.
+- Feed shares strictly into **approved HSM/recovery tools**; prefer schemes reconstructing inside HSMs or secure boundaries.
+- Minimize share/secret memory residency and zeroize buffers per platform capabilities.
+- Audit **participants, actions, timestamps, and outcomes**, never secret contents.
 
-### 7.4. Share rotation và custodian replacement
+### 7.4. Share Rotation and Custodian Replacement
 
-Khi một custodian rời tổ chức:
+When a custodian departs:
 
-1. Xác minh share của người đó đang ở đâu, trạng thái seal/device và có dấu hiệu exposure không.
-2. **Không chỉ sửa tên custodian trong inventory** rồi tiếp tục coi share cũ đã an toàn.
-3. Theo implementation, có thể tạo lại **share set mới** từ secret/key hoặc dùng protocol **resharing** được hỗ trợ.
-4. Thu hồi credential/token/vault access cũ; thu hồi hoặc tiêu hủy share cũ theo quy trình.
-5. Kiểm thử threshold recovery bằng bộ shares mới; đối soát key identity/version.
-6. Cập nhật custody record, approvals và audit.
+1. Verify where their share resides, seal/device state, and any exposure indicators.
+2. **Never merely overwrite the custodian name in inventory** and pretend the old share stays safe.
+3. Per implementation, regenerate a **fresh share set** from the secret/key or run supported **resharing** protocols.
+4. Revoke old credentials/tokens/vault access; revoke or destroy old shares per procedure.
+5. Test threshold recovery with the new share set; reconcile key identity/version.
+6. Update custody records, approvals, and audits.
 
-**Thay một share không nhất thiết giống thay một custodian**. Với Shamir thông thường, đổi bộ custodians có thể yêu cầu **re-sharing/re-generation**; với threshold cryptography, resharing là một protocol riêng và phải tương thích implementation.
+**Replacing a share differs from replacing a custodian.** Under standard Shamir, changing custodians may require **re-sharing/re-generation**; under threshold cryptography, resharing is a dedicated protocol requiring implementation support.
 
-### 7.5. Share bị mất, nghi lộ hoặc hỏng
+### 7.5. Lost, Suspected Exposed, or Corrupted Shares
 
-| Sự kiện | Hành động |
+| Event | Action |
 |---|---|
-| **Một share mất** nhưng còn ít nhất M shares an toàn | Đánh giá exposure, tạo share set/custody mới, loại bỏ bộ cũ theo policy |
-| **Share nghi bị lộ** nhưng chưa đủ threshold | Không tự coi secret đã an toàn tuyệt đối; điều tra, rotate/reshare sớm theo risk |
-| **M shares có thể đã bị lộ** | Xem secret/key compromise; cô lập và thay material, đánh giá dữ liệu phụ thuộc |
-| **Share hỏng/không đọc được** | Dùng share dự phòng hợp lệ nếu policy có; không tự giảm threshold |
-| **Share set metadata mất** | Dùng backup inventory/ceremony records đáng tin; không đoán index/version |
-| **Custodian không còn liên lạc** | Kích hoạt succession/continuity policy; không giả danh hoặc bypass quorum |
+| **One share lost** with at least M safe shares left | Assess exposure, generate new share set/custody, retire old set per policy |
+| **Share suspected exposed** below threshold | Do not assume total safety; investigate, rotate/reshare promptly per risk |
+| **M shares potentially exposed** | Treat secret/key as compromised; isolate, replace material, assess dependent data |
+| **Share corrupted/unreadable** | Use valid spare share if policy provides; never lower threshold arbitrarily |
+| **Share set metadata lost** | Use trusted backup inventories/ceremony records; never guess index/version |
+| **Custodian unreachable** | Trigger succession/continuity policy; never impersonate or bypass quorum |
 
-**Không hạ M chỉ vì thiếu người** trong lúc sự cố. Thay đổi threshold là một security policy change cần approval riêng, impact assessment và có thể phải tạo lại share set.
+**Never lower M during an incident due to missing staff.** Threshold reductions are security policy changes needing separate approval, impact analysis, and potentially regenerating the share set.
 
-## 8. Recovery ceremony: Quy trình khôi phục có kiểm soát
+## 8. Recovery Ceremony: Controlled Restoration Workflow
 
-### 8.1. Trước ceremony: Xác minh yêu cầu
+### 8.1. Pre-Ceremony: Verify Request
 
-Recovery coordinator mở request với:
+The recovery coordinator opens a request specifying:
 
-- **Incident/change ticket** và lý do: DR, HSM failure, key migration, lost material hoặc test định kỳ.
+- **Incident/change ticket** and rationale: DR, HSM failure, key migration, lost material, or scheduled test.
 - **Target key identity:** key ID/version, purpose, algorithm, provider/partition, tenant/environment.
-- **Recovery scope:** restore key object, reconstruct backup wrapping key, restore CA signing domain hay mở data archive.
-- **Business owner/impact:** dịch vụ nào phụ thuộc, RTO/RPO, dữ liệu có legal hold không.
-- **Expected M/N:** ngưỡng và danh sách custodian được phê duyệt.
-- **Approved environment:** HSM/DR site, firmware/provider compatibility và secure workstation.
-- **Recovery authority:** ai approve, ai operate, ai witness/audit.
+- **Recovery scope:** restore key object, reconstruct backup wrapping key, restore CA signing domain, or open data archives.
+- **Business owner/impact:** dependent services, RTO/RPO, any legal holds.
+- **Expected M/N:** threshold and approved custodian roster.
+- **Approved environment:** HSM/DR site, firmware/provider compatibility, secure workstation.
+- **Recovery authority:** approvers, operators, witnesses/auditors.
 
-Không cho phép request chung chung như **“khôi phục tất cả key production”** mà không có scope và key inventory.
+Reject generic requests like **"recover all production keys"** lacking scope and key inventories.
 
-### 8.2. Trong ceremony
+### 8.2. During Ceremony
 
 ~~~mermaid
 sequenceDiagram
@@ -404,195 +404,195 @@ sequenceDiagram
     participant C as Custodian C
     participant OP as HSM/KMS Operator
     participant AU as Independent Auditor
-    CO->>AU: Mở ceremony, incident ID, target keyRef
-    CO->>A: Xác thực identity + custody share
-    CO->>B: Xác thực identity + custody share
-    CO->>C: Xác thực identity + custody share
-    A-->>OP: Approve/submit share 1 qua secure interface
-    B-->>OP: Approve/submit share 2 qua secure interface
-    C-->>OP: Approve/submit share 3 qua secure interface
+    CO->>AU: Open ceremony, incident ID, target keyRef
+    CO->>A: Verify identity + custody share
+    CO->>B: Verify identity + custody share
+    CO->>C: Verify identity + custody share
+    A-->>OP: Approve/submit share 1 via secure interface
+    B-->>OP: Approve/submit share 2 via secure interface
+    C-->>OP: Approve/submit share 3 via secure interface
     OP->>OP: Verify M-of-N, share set, target, policy
-    OP->>OP: Restore/reconstruct trong approved boundary
-    OP-->>CO: Kết quả, key identity/version, status
-    AU->>AU: Đối soát approvals, audit và evidence
+    OP->>OP: Restore/reconstruct inside approved boundary
+    OP-->>CO: Outcome, key identity/version, status
+    AU->>AU: Reconcile approvals, audit, and evidence
 ~~~
 
-Các bước kiểm soát:
+Control steps:
 
-1. **Hai người xác minh target key** từ ticket/inventory và provider console độc lập.
-2. **Xác thực từng custodian** bằng identity riêng, MFA/hardware token và custody check.
-3. Xác minh **share set/version/index**; từ chối share trùng, share sai bộ hoặc share đã revoked.
-4. Đạt threshold M theo **policy hiện hành**, không chấp nhận approval từ người không thuộc danh sách.
-5. Thực hiện restore/reconstruct bằng **tool/provider được phê duyệt**, trong secure boundary.
-6. Kiểm tra key attributes: **key ID/version, algorithm, usage, exportability, state, policy và owner**.
-7. Chỉ mở quyền cần thiết, ưu tiên **temporary grant** và time-bound recovery role.
-8. Ghi audit outcome và cleanup material tạm theo khả năng.
+1. **Two people verify target key** independently via ticket/inventory and provider console.
+2. **Authenticate each custodian** with individual identity, MFA/hardware token, and custody check.
+3. Verify **share set/version/index**; reject duplicates, wrong sets, or revoked shares.
+4. Reach threshold M under **current effective policy**, rejecting off-roster approvals.
+5. Execute restore/reconstruction using **approved tools/providers** inside secure boundaries.
+6. Verify key attributes: **key ID/version, algorithm, usage, exportability, state, policy, owner**.
+7. Grant only required rights, preferring **temporary grants** and time-bound recovery roles.
+8. Audit outcomes and clean up temporary material per capabilities.
 
-### 8.3. Sau ceremony: Xác minh key và dữ liệu
+### 8.3. Post-Ceremony: Verify Keys and Data
 
-Không kết thúc chỉ vì lệnh restore trả success. Cần:
+Do not stop merely because restore commands return success. Verify:
 
-- So **key fingerprint/identifier hoặc provider object identity** với backup/manifest được phê duyệt, nếu scheme hỗ trợ kiểm tra.
-- Kiểm tra **algorithm, key usage, policy, exportability, state và tenant scope**.
-- Dùng **test vector/synthetic ciphertext** đã chuẩn bị để xác nhận Encrypt/Decrypt hoặc Sign/Verify đúng purpose.
-- Khôi phục một mẫu **wrapped DEK + ciphertext + AAD** để kiểm tra end-to-end data recovery.
-- Kiểm tra **KMS/HSM audit, IAM grants, key versions và replication**.
-- Gỡ temporary permissions, đóng session, thu hồi activation credentials theo policy.
-- Niêm phong lại share/media, xác nhận custody và lập post-ceremony report.
+- Compare **key fingerprint/identifier or provider object identity** with approved backups/manifests if supported.
+- Inspect **algorithm, key usage, policy, exportability, state, and tenant scope**.
+- Run prepared **test vectors/synthetic ciphertext** to confirm Encrypt/Decrypt or Sign/Verify match purpose.
+- Recover a sample **wrapped DEK + ciphertext + AAD** to verify end-to-end data recovery.
+- Inspect **KMS/HSM audits, IAM grants, key versions, and replication**.
+- Remove temporary permissions, close sessions, revoke activation credentials per policy.
+- Reseal shares/media, verify custody, and produce post-ceremony reports.
 
-**Không Sign một tài liệu production hoặc Decrypt dữ liệu khách hàng thật chỉ để chứng minh HSM đã khôi phục** nếu có test material tương đương. Recovery validation phải có scope và dữ liệu được phê duyệt.
+**Never Sign production documents or Decrypt real customer data solely to prove HSM recovery** when equivalent test materials exist. Recovery validation must stay inside approved data and scope.
 
-### 8.4. Nếu ceremony thất bại
+### 8.4. If the Ceremony Fails
 
-Nếu không đủ M custodian, share không khớp hoặc HSM từ chối:
+If fewer than M custodians appear, shares mismatch, or the HSM rejects:
 
-1. Dừng quy trình; **không hạ threshold** hoặc dùng share của người khác.
-2. Giữ evidence và audit, không để lộ share material.
-3. Phân loại lỗi: identity, custody, share set/version, device/firmware, HSM partition, policy, backup corruption hoặc dependency.
-4. Mở incident/continuity path đúng thẩm quyền.
-5. Dùng alternate recovery site hoặc share dự phòng **chỉ khi đã được policy phê duyệt và kiểm tra integrity**.
-6. Ghi rõ RTO bị ảnh hưởng và quyết định risk acceptance/escalation.
+1. Halt workflow; **never lower threshold** or substitute another person's share.
+2. Preserve evidence and audits without leaking share material.
+3. Classify failure: identity, custody, share set/version, device/firmware, HSM partition, policy, backup corruption, or dependency.
+4. Follow authorized incident/continuity escalation.
+5. Use alternate recovery sites or spare shares **only when pre-approved by policy and integrity-verified**.
+6. Record RTO impact and risk acceptance/escalation decisions.
 
-## 9. KMS/HSM: Quorum và backup/restore phụ thuộc provider
+## 9. KMS/HSM: Provider-Dependent Quorum and Backup/Restore
 
-### 9.1. Không phải mọi KMS đều cho khách hàng export key
+### 9.1. Not Every KMS Allows Customer Key Export
 
-| Kiểu dịch vụ | Cách recovery có thể hoạt động | Điều phải xác minh |
+| Service Type | How Recovery Might Work | What Must Be Verified |
 |---|---|---|
-| **Provider-managed KMS key** | Provider chịu trách nhiệm durability/replication; customer có thể không export key material | Service recovery SLA, region/account controls, deletion behavior, key access policy |
-| **Customer-managed HSM key** | Backup/restore key object qua HSM-native backup hoặc secure replication | Backup format, M-of-N controls, firmware/partition compatibility |
-| **BYOK/imported key** | Customer bảo vệ source material và quy trình import/backup | Import wrapping key, exportability, key origin, backup lifecycle |
-| **On-prem HSM cluster** | Replicate/restore secure objects giữa partitions/devices | Quorum cards, security domain, backup key, quorum policy |
-| **Software keystore** | Backup encrypted keystore và secret/password bảo vệ | Password custody, file integrity, access logs, copies in CI/DR |
+| **Provider-managed KMS key** | Provider handles durability/replication; customer may lack export | Service recovery SLA, region/account controls, deletion behavior, key access policies |
+| **Customer-managed HSM key** | Back up/restore key objects via HSM-native backups or secure replication | Backup format, M-of-N controls, firmware/partition compatibility |
+| **BYOK/imported key** | Customer protects origin material and import/backup workflows | Import wrapping key, exportability, key origin, backup lifecycle |
+| **On-prem HSM cluster** | Replicate/restore secure objects across partitions/devices | Quorum cards, security domain, backup key, quorum policy |
+| **Software keystore** | Back up encrypted keystores and protection secrets/passwords | Password custody, file integrity, access logs, copies in CI/DR |
 
-**Một KMS có automatic durability không nhất thiết hỗ trợ Shamir shares do customer quản lý.** Một HSM có M-of-N security officer cards không nhất thiết cho phép customer tự split raw private key. Cần phân biệt **provider service availability**, **key material backup**, **key object restore** và **customer approval quorum**.
+**A KMS with automatic durability does not necessarily support customer-managed Shamir shares.** An HSM with M-of-N security officer cards does not necessarily let customers manually split raw private keys. Distinguish **provider service availability**, **key material backup**, **key object restore**, and **customer approval quorum**.
 
-### 9.2. Các lớp quorum có thể cùng tồn tại
+### 9.2. Multiple Quorum Layers May Coexist
 
-Một recovery flow có thể có nhiều lớp:
+A recovery flow may layer:
 
-1. **Business approval quorum:** M người duyệt nhu cầu recovery.
-2. **HSM security officer quorum:** M token/operator credentials kích hoạt domain/backup restore.
-3. **Cryptographic recovery shares:** M shares tái tạo recovery wrapping secret.
-4. **IAM approval:** quyền tạm thời để operator gọi API restore.
+1. **Business approval quorum:** M people approving recovery need.
+2. **HSM security officer quorum:** M tokens/operator credentials activating domain/backup restoration.
+3. **Cryptographic recovery shares:** M shares reconstructing recovery wrapping secrets.
+4. **IAM approvals:** temporary rights for operators to invoke restore APIs.
 
-Không được cộng gộp thành **“đã đủ 3-of-5”** nếu ba điều kiện khác nhau. Cần ghi riêng mỗi ngưỡng, người tham gia và evidence.
+Never conflate these into **"3-of-5 met"** when three distinct gates exist. Document each threshold, participant list, and evidence separately.
 
-### 9.3. Restore backup blob không phải reconstruct key
+### 9.3. Restoring a Backup Blob Is Not Reconstructing a Key
 
-Một HSM backup blob có thể được **mã hóa bằng backup wrapping key và gắn với security domain**. Restore có thể yêu cầu:
+An HSM backup blob may be **encrypted under a backup wrapping key and bound to a security domain**. Restoration may require:
 
-- HSM tương thích và đã được initialize đúng.
-- Backup wrapping key/secret và quorum authorization.
-- Cùng hoặc tương thích firmware, partition, security domain.
-- Quyền restore và kiểm tra integrity.
+- Compatible, properly initialized HSM.
+- Backup wrapping key/secret and quorum authorization.
+- Identical or compatible firmware, partition, security domain.
+- Restore permissions and integrity checks.
 
-Trong mô hình này, **raw key có thể không rời HSM**. Quorum mở quyền restore, còn thiết bị thực hiện import/restore object. Đừng mô tả mọi HSM backup như việc thu thập M mảnh private key rồi ghép trong laptop.
+In this model, **raw keys may never leave the HSM**. Quorum unlocks restoration while hardware handles object import/restore. Do not portray every HSM backup as collecting M private-key pieces and gluing them together on a laptop.
 
-### 9.4. Provider questions trước khi thiết kế
+### 9.4. Provider Questions Prior to Design
 
-- Quorum áp dụng cho **backup, restore, key generation, activation, policy change hay key use**?
-- M/N do customer cấu hình hay provider cố định?
-- Custodian có phải **security officer** hay có thể là workload principal?
-- Shares/tokens được tạo và phân phối bằng quy trình nào? Có integrity/versioning không?
-- Backup có thể restore sang **region/site/HSM khác** không?
-- Key ID/material version sau restore có giữ nguyên không?
-- Provider hỗ trợ **non-exportable restore** và audit evidence gì?
-- Nếu một custodian mất token/share, có succession/resharing procedure nào?
-- Disable/destroy key có ảnh hưởng backup/replica như thế nào?
-- Provider có giới hạn số lần thử, lockout, recovery window hoặc dual-control semantics không?
+- Does quorum govern **backup, restore, key generation, activation, policy edits, or key usage**?
+- Is M/N customer-configurable or provider-fixed?
+- Must custodians be **security officers** or can workload principals act?
+- How are shares/tokens generated and distributed? Do integrity/versioning exist?
+- Can backups restore across **regions/sites/HSMs**?
+- Do key IDs/material versions stay identical post-restore?
+- Does the provider support **non-exportable restore** and what audit evidence exists?
+- If a custodian loses a token/share, what succession/resharing exists?
+- How do disabling/destroying keys affect backups/replicas?
+- Does the provider enforce attempt limits, lockouts, recovery windows, or dual-control semantics?
 
-## 10. Quorum cho từng loại khóa
+## 10. Quorum by Key Type
 
-### 10.1. Root KEK / recovery wrapping key
+### 10.1. Root KEK / Recovery Wrapping Key
 
-Đây thường là tài sản có blast radius cao. Quorum có thể bảo vệ **recovery root** hoặc quyền restore HSM backup. Cần:
+Typically high blast radius. Quorum may protect **recovery roots** or HSM backup restore rights. Require:
 
-- Custody offline hoặc HSM-native backup.
-- Phân tán địa lý/tổ chức và dual control.
-- Recovery root không nằm cùng storage/identity domain với ciphertext/backup được bảo vệ.
-- Test restore từ DR site và xác minh đúng key fingerprint/object.
-- Quy trình rotation/resharing khi custodian rời tổ chức.
+- Offline custody or HSM-native backups.
+- Geographic/organizational dispersion and dual control.
+- Recovery roots kept outside the storage/identity domains of the ciphertext/backups they protect.
+- DR restore testing verifying exact key fingerprints/objects.
+- Rotation/resharing workflows when custodians leave.
 
 ### 10.2. Tenant KEK
 
-Nếu mỗi tenant có KEK riêng, recovery nên giới hạn **đúng tenant, đúng key version**. Không dùng một quorum có quyền tự động mở mọi tenant nếu business requirement không cần. Tách:
+If each tenant owns a KEK, scope recovery strictly to **exact tenant and exact key version**. Never give one quorum blanket ability to unlock all tenants unless business mandates it. Separate:
 
-- Quyền **restore KEK object**.
-- Quyền **Unwrap EDK** cho application.
-- Quyền **đọc plaintext record** của user/service.
+- Authority to **restore KEK objects**.
+- Authority to **Unwrap EDKs** for applications.
+- Authority to **read plaintext records** per user/service.
 
-Một custodian được phép tham gia khôi phục KEK không mặc nhiên có quyền xem dữ liệu tenant.
+A custodian helping recover a KEK does not automatically gain tenant data read permissions.
 
 ### 10.3. DEK
 
-Trong envelope encryption, DEK thường được tạo theo object/record/batch và được Wrap bởi KEK. Recovery thường **khôi phục KEK hoặc KMS/HSM access** để mở EDK, không nhất thiết backup từng plaintext DEK riêng lẻ.
+In envelope encryption, DEKs typically generate per object/record/batch and wrap under KEKs. Recovery normally **restores KEK or KMS/HSM access** to unwrap EDKs rather than backing up individual plaintext DEKs.
 
-Nếu DEK cần escrow/backup riêng, phải xem xét blast radius, number of wrapped copies và khả năng re-encrypt. Không đưa hàng loạt plaintext DEKs vào một archive chỉ để đơn giản hóa recovery.
+If DEKs require separate escrow/backup, weigh blast radius, wrapped copy counts, and re-encryptability. Never dump batches of plaintext DEKs into an archive just to simplify recovery.
 
-### 10.4. Private signing key
+### 10.4. Private Signing Key
 
-Recovery private signing key có thể giúp duy trì signing service, nhưng **cũng khôi phục khả năng tạo chữ ký mới dưới identity cũ**. Do đó:
+Recovering a private signing key restores signing availability yet **also restores power to mint new signatures under the old identity**. Thus:
 
-- Quorum restore phải có **business approval và key-purpose restriction**.
-- Kiểm tra key/certificate còn đáng tin, chưa compromised/revoked.
-- Nếu key bị compromise, thường cần **keypair/certificate mới**, không restore lại material bị lộ để tiếp tục Sign.
-- Public key/certificate chain và timestamp evidence có thể được backup riêng cho historical Verify; không cần private key chỉ để Verify.
+- Quorum restores need **business approval and key-purpose restrictions**.
+- Confirm keys/certificates remain trusted and uncompromised/unrevoked.
+- If compromised, usually require **new key pairs/certificates** rather than restoring exposed material to keep signing.
+- Public keys/certificate chains and timestamps can back up separately for historical Verify; private keys are unnecessary solely for Verify.
 
-### 10.5. CA root/intermediate key
+### 10.5. CA Root/Intermediate Key
 
-CA private key có thể cấp chứng thư và/hoặc ký CRL theo profile. Recovery phải có **PKI governance, ceremony và HSM quorum** nghiêm ngặt:
+CA private keys issue certificates and/or sign CRLs per profile. Recovery demands strict **PKI governance, ceremonies, and HSM quorum**:
 
-- Kiểm tra CA identity, policy, serial database, audit và issuance state.
-- Không cho một người tự restore rồi phát hành certificate.
-- Kiểm soát key usage **keyCertSign/cRLSign** và CA constraints.
-- Test chain, CRL/OCSP signer và disaster recovery theo CA policy.
-- Nếu CA key đã compromise, **không restore để tiếp tục dùng**; cần distrust/rollover hierarchy.
+- Check CA identity, policy, serial databases, audits, and issuance states.
+- Never let one person unilaterally restore and issue certificates.
+- Constrain **keyCertSign/cRLSign** usage and CA constraints.
+- Test chains, CRL/OCSP signers, and DR per CA policy.
+- If CA keys are compromised, **never restore for continued use**; distrust/roll over the hierarchy.
 
-### 10.6. HMAC/shared secret
+### 10.6. HMAC/Shared Secret
 
-HMAC secret thường được chia sẻ giữa nhiều bên. Recovery có thể làm tăng số bên biết secret, kéo theo nguy cơ impersonation. Cân nhắc:
+HMAC secrets are typically shared across parties. Recovery widens who knows the secret, increasing impersonation risk. Consider:
 
-- Tạo secret mới và phối hợp phân phối tới partners.
-- Giới hạn secret theo partner/protocol/tenant.
-- Quorum phê duyệt export/restore, không gửi raw secret qua kênh chung.
-- Anti-replay, grace period, key ID/version và revoke secret cũ.
+- Generating fresh secrets and coordinating partner distribution.
+- Scoping secrets per partner/protocol/tenant.
+- Requiring quorum for exports/restores; never send raw secrets over shared channels.
+- Anti-replay, grace windows, key IDs/versions, and revoking old secrets.
 
-## 11. Quorum không tự chữa được key compromise
+## 11. Quorum Alone Cannot Fix Key Compromise
 
-Một backup/secret share có thể giúp khôi phục khả năng vận hành, nhưng nếu material đã bị lộ:
+Backups/secret shares restore availability, yet once material has leaked:
 
-- **Khôi phục lại cùng key bytes** không loại bỏ bản sao attacker đang giữ.
-- **Reconstruct secret từ M shares** không tự chứng minh secret chưa bị sao chép trước đó.
-- **HSM non-exportable** không ngăn attacker dùng quyền Sign/Decrypt nếu principal bị compromise.
-- **Quorum approval** có thể bị bypass nếu một admin có direct API access ngoài workflow.
+- **Restoring identical key bytes** does not eliminate copies attackers hold.
+- **Reconstructing secrets from M shares** does not prove nobody copied the secret earlier.
+- **Non-exportable HSMs** cannot block Sign/Decrypt abuse if calling principals are compromised.
+- **Approval quorums** can be bypassed if an admin holds direct out-of-band API access.
 
-Phải phân biệt:
+Distinguish:
 
-| Sự cố | Hướng phản ứng |
+| Incident | Response Direction |
 |---|---|
-| **Mất HSM/thiết bị**, key chưa compromise | Restore theo quorum, xác minh key identity và integrity |
-| **Mất một share**, còn đủ shares an toàn | Khôi phục/reshare theo policy, điều tra custody |
-| **Nghi share lộ**, chưa đạt threshold | Cô lập, điều tra, tạo share set mới/rotate secret theo risk |
-| **Đủ M shares bị lộ** | Xem recovery secret/key có thể compromise; thay material và đánh giá dữ liệu |
-| **Private key đã bị export/copy** | Không restore để tiếp tục tin; rotate keypair/certificate hoặc data keys |
-| **Chỉ operator credential bị chiếm** | Revoke identity/sessions/grants, audit operations và đánh giá key use |
+| **HSM/hardware loss**, uncompromised keys | Quorum restore, verify key identity and integrity |
+| **One share lost**, sufficient safe shares remain | Recover/reshare per policy, investigate custody |
+| **Share suspected exposed**, below threshold | Isolate, investigate, rotate share set/secret promptly per risk |
+| **M shares exposed** | Treat recovery secret/key as compromised; replace material and assess data |
+| **Private key exported/copied** | Never restore to continue trusting; rotate key pairs/certs or data keys |
+| **Only operator credential compromised** | Revoke identities/sessions/grants, audit operations, assess key usage |
 
-**Recovery và incident response có thể cần chạy song song**: một luồng giữ khả năng khôi phục dịch vụ, luồng khác xác định có cần thay key material hay không. Không vì DR khẩn cấp mà bỏ qua quyết định trust.
+**Recovery and incident response often run in parallel**: one track preserves service recoverability while the other decides whether key material must be replaced. Never skip trust decisions due to DR urgency.
 
-## 12. Java 17: Mô phỏng quorum approval 3-of-5
+## 12. Java 17: Simulating a 3-of-5 Quorum Approval Gate
 
-Ví dụ sau mô phỏng **quorum authorization** trước khi operator được phép chạy một recovery action. Nó kiểm tra:
+This example simulates **quorum authorization** before allowing an operator to run a recovery action. It verifies:
 
-- Có incident/request hợp lệ và target key đúng scope.
-- Có ít nhất **M custodians khác nhau** trong N custodian được phép.
-- Mỗi approval gắn đúng **keyRef và action**.
-- Custodian còn active, có role **RECOVERY_CUSTODIAN**, xác thực và MFA thành công.
-- Approval còn hạn, đã đồng ý rõ ràng và thuộc đúng request.
-- **Separation of duties:** requester/operator không tự tính vào quorum.
-- Nếu policy yêu cầu, các custodian phải đến từ **domain/site độc lập**.
+- Valid incident/request and scoped target key.
+- At least **M distinct custodians** among N authorized custodians.
+- Each approval binds exact **keyRef and action**.
+- Custodians remain active, hold role **RECOVERY_CUSTODIAN**, authenticated and MFA-verified.
+- Approvals are unexpired, explicitly consented, and tied to the exact request.
+- **Separation of duties:** requesters/operators never count toward quorum.
+- When policy mandates, custodians reside in **independent domains/sites**.
 
-**Đây không phải Shamir Secret Sharing, không chứa key bytes, không ghép share và không gọi KMS/HSM.** Các cờ authenticated/MFA/incidentValidated trong demo chỉ là dữ liệu giả lập. Production cần approval có chữ ký/identity đáng tin, workflow chống sửa, provider enforcement và audit bền vững.
+**This is not Shamir Secret Sharing, holds no key bytes, combines no shares, and calls no KMS/HSM.** `authenticated`/`MFA`/`incidentValidated` flags are mocked booleans. Production needs cryptographically verified approvals/identities, tamper-resistant workflows, provider enforcement, and durable auditing.
 
 ~~~java
 import java.time.Instant;
@@ -854,14 +854,14 @@ public final class QuorumApprovalDemo {
 }
 ~~~
 
-Lưu thành **QuorumApprovalDemo.java** và chạy với **JDK 17+**:
+Save as **QuorumApprovalDemo.java** and run with **JDK 17+**:
 
 ~~~bash
 javac QuorumApprovalDemo.java
 java QuorumApprovalDemo
 ~~~
 
-Kết quả logic dự kiến:
+Expected logical output:
 
 ~~~text
 Two approvals: false / 2 / QUORUM_NOT_REACHED
@@ -873,109 +873,109 @@ Requester attempts to approve: false / 0 / SEPARATION_OF_DUTIES_VIOLATION
 Four approvals: true / 4 / QUORUM_APPROVED
 ~~~
 
-### 12.1. Điều gì được kiểm tra?
+### 12.1. What Is Verified?
 
-| Điều kiện | Lý do |
+| Check | Rationale |
 |---|---|
-| 3 distinct custodians | Không đếm một người nhiều lần |
-| Mỗi custodian active và đúng role | Không nhận approval từ người đã offboard |
-| MFA và authenticated identity | Giảm nguy cơ giả mạo approval |
-| KeyRef/action match | Không dùng approvals của key này cho key khác |
-| Expiry | Không tái sử dụng approval cũ |
-| Domain diversity | Tránh tất cả approvers cùng một failure domain |
-| Requester/operator tách biệt | Separation of duties |
-| Incident/scope approved | Không phục hồi key không có mục đích rõ |
+| 3 distinct custodians | Prevents counting one person multiple times |
+| Each custodian active with right role | Rejects approvals from offboarded staff |
+| MFA and authenticated identity | Mitigates forged approvals |
+| KeyRef/action match | Prevents reusing approvals for another key |
+| Expiry | Blocks replaying stale approvals |
+| Domain diversity | Avoids all approvers sharing one failure domain |
+| Requester/operator separated | Separation of duties |
+| Incident/scope approved | Blocks key recovery lacking clear purpose |
 
-### 12.2. Giới hạn của demo
+### 12.2. Demo Limitations
 
-1. **Không có chữ ký số cho approval**: production phải xác minh approval từ IdP/workflow đáng tin, chống sửa/replay.
-2. **Không có Shamir shares**: code chỉ đếm approvals, không tạo/ghép bí mật.
-3. **Không có KMS/HSM**: không thực hiện restore hay reconstruct key.
-4. **MFA là boolean giả lập**: không thay authenticator/hardware-backed identity.
-5. **Domain là chuỗi cấu hình**: production phải xác minh independence thực tế, không nhận domain từ người gửi.
-6. **Không có audit persistence**: production ghi event bất biến và correlation ID.
-7. **Không có distributed locking/transaction**: concurrent approvals cần workflow state machine và chống double execution.
-8. **Không có policy versioning**: production cần ghi policy revision/effective time, không cho downgrade.
-9. **Không có emergency succession**: quy trình custodian mất tích/offboard cần được thiết kế riêng.
-10. **Không kiểm tra share integrity**: nếu dùng SSS/HSM tokens, phải xác minh share set/index/authenticity theo implementation.
+1. **No digital signatures on approvals**: production must verify approvals via trusted IdPs/workflows resisting tampering/replay.
+2. **No Shamir shares**: code merely counts approvals without splitting/combining secrets.
+3. **No KMS/HSM**: executes no real key restoration or reconstruction.
+4. **MFA is a mocked boolean**: never substitutes for authenticators/hardware-backed identities.
+5. **Domains are config strings**: production must validate genuine independence rather than trusting caller inputs.
+6. **No audit persistence**: production writes immutable events with correlation IDs.
+7. **No distributed locking/transactions**: concurrent approvals need workflow state machines preventing double execution.
+8. **No policy versioning**: production logs policy revisions/effective timestamps and blocks downgrades.
+9. **No emergency succession**: lost/offboarded custodian workflows require dedicated designs.
+10. **No share integrity checks**: when using SSS/HSM tokens, verify share sets/indices/authenticity per implementation.
 
-**Điểm học được:** Quorum approval chỉ chứng minh đủ người hợp lệ đồng ý cho **một recovery action cụ thể**. Nó không chứng minh secret được chia bằng Shamir, key đã được phục hồi đúng hoặc dữ liệu đã khôi phục thành công.
+**Key lesson:** Approval quorum proves only that enough valid people consented to **a specific recovery action**. It does not prove secrets were split with Shamir, keys restored accurately, or data recovered successfully.
 
-## 13. Threat model: Quorum có thể thất bại như thế nào?
+## 13. Threat Model: How Can Quorum Fail?
 
-### 13.1. Threats với confidentiality
+### 13.1. Threats to Confidentiality
 
-| Nguy cơ | Tác động | Kiểm soát |
+| Risk | Impact | Controls |
 |---|---|---|
-| **M custodians thông đồng** | Đạt threshold và khôi phục secret ngoài mục đích | Custodian independence, audit, alert, time-bound recovery |
-| **Một admin kiểm soát nhiều share stores** | Quorum danh nghĩa nhưng thực tế một người đủ quyền | Effective-control review, tách IAM/vault/site |
-| **Share bị copy từ clipboard/log/crash dump** | Secret material xuất hiện ngoài custody | Secure interface, dump controls, no raw secret logging |
-| **Backup wrapping key và shares cùng bị lấy** | Attacker có thể mở backup material | Independent hierarchy, offline custody, quorum khác |
-| **Recovery workstation bị compromise** | Share/secret có thể bị lấy trong ceremony | Dedicated hardened host, attestation, isolation, rebuild |
-| **Share gửi qua email/chat/ticket** | Nhiều bản sao khó thu hồi | Prohibit plaintext transfer, approved channel |
-| **Custodian bị phishing/coercion** | Approval/share bị sử dụng trái phép | Hardware MFA, verification callback, two-person witness |
-| **Fake recovery request** | Custodian bị lừa tham gia recovery ngoài mục tiêu | Incident ticket validation, out-of-band approval |
-| **Share set substitution** | Shares của key/version khác bị trộn | Set ID, target keyRef, integrity/version checks |
-| **Replay approval cũ** | Lặp lại recovery không được phép | Request nonce, expiry, one-time approval, signed audit |
+| **M custodians collude** | Reaches threshold and reconstructs secret out of scope | Custodian independence, auditing, alerts, time-bound recovery |
+| **One admin controls multiple share stores** | Nominal quorum yet one person holds effective control | Effective-control reviews, separate IAM/vaults/sites |
+| **Shares copied via clipboard/logs/crash dumps** | Secret material escapes custody | Secure interfaces, dump controls, zero raw secret logging |
+| **Backup wrapping key and shares stolen together** | Attackers unlock backup material | Independent hierarchy, offline custody, distinct quorum |
+| **Recovery workstation compromised** | Shares/secrets stolen mid-ceremony | Dedicated hardened hosts, attestation, isolation, rebuild |
+| **Shares sent via email/chat/tickets** | Unrevocable duplicate copies | Prohibit plaintext transfers, approved channels |
+| **Custodians phished/coerced** | Unauthorized approvals/shares used | Hardware MFA, verification callbacks, two-person witnesses |
+| **Fake recovery request** | Custodians tricked into out-of-scope recovery | Ticket validation, out-of-band approval |
+| **Share set substitution** | Shares from another key/version mixed | Set IDs, target keyRef, integrity/version checks |
+| **Replay old approvals** | Unauthorized repeated recovery | Request nonces, expiry, one-time approvals, signed audits |
 
-### 13.2. Threats với availability
+### 13.2. Threats to Availability
 
-| Nguy cơ | Tác động | Kiểm soát |
+| Risk | Impact | Controls |
 |---|---|---|
-| **M shares bị mất/hỏng** | Không đạt threshold, key không thể phục hồi | Redundant custody, inventory, tested spare/resharing |
-| **N-M+1 custodians không sẵn sàng** | Số người còn lại dưới M | Succession plan, geographic distribution, on-call roster |
-| **Một site outage làm mất nhiều shares** | Common-mode failure | Phân tán địa lý và dependency |
-| **HSM firmware không tương thích backup** | Restore thất bại | Compatibility matrix, vendor-supported upgrade path |
-| **Recovery root mất cùng production site** | Không mở được backup ở DR | Independent root custody và DR location |
-| **Quorum quá cao** | Không kịp RTO | Availability modeling và ceremony drills |
-| **Threshold bị hạ sai lúc sự cố** | Security suy yếu để đổi availability | Separate policy change approval; không bypass |
-| **Custodian offboarding không chuyển giao** | Mất share hoặc mất quyền tham gia | Succession/custody transfer trước ngày rời |
+| **M shares lost/corrupted** | Below threshold, key unrecoverable | Redundant custody, inventories, tested spares/resharing |
+| **N-M+1 custodians unavailable** | Fewer than M remain | Succession plans, geographic dispersion, on-call rosters |
+| **One site outage wipes multiple shares** | Common-mode failure | Geographic and dependency dispersion |
+| **HSM firmware incompatible with backup** | Restore fails | Compatibility matrices, vendor-supported upgrade paths |
+| **Recovery root lost with production site** | Unable to open backups in DR | Independent root custody and DR sites |
+| **Quorum set too high** | Misses RTO | Availability modeling and ceremony drills |
+| **Threshold lowered ad-hoc during incident** | Trades away security for availability | Separate policy change approvals; zero bypasses |
+| **Custodian offboarding without handover** | Lost shares or lost participation | Succession/custody transfers prior to departure |
 
-### 13.3. Threats với integrity và accountability
+### 13.3. Threats to Integrity and Accountability
 
-- **Wrong key restored:** backup của key test được import thành key production hoặc ngược lại.
-- **Old backup rollback:** restore một phiên bản policy/key cũ có quyền rộng hơn.
-- **Share index collision:** cùng một index bị tính hai lần hoặc shares từ bộ khác bị ghép.
-- **Policy downgrade:** threshold M bị hạ hoặc danh sách custodian bị sửa ngay trong recovery.
-- **Unapproved key export:** recovery biến thành export raw key không nằm trong scope.
-- **Audit deletion:** operator vừa thực hiện restore vừa có quyền xóa evidence.
-- **Concurrent ceremony:** hai workflow cùng restore hoặc rotate key, dẫn tới trạng thái không nhất quán.
+- **Wrong key restored:** test key backup imported as production or vice versa.
+- **Old backup rollback:** restoring an older policy/key version with broader privileges.
+- **Share index collision:** identical index counted twice or shares mixed across sets.
+- **Policy downgrade:** lowering M or editing custodian lists mid-recovery.
+- **Unapproved key export:** recovery turned into out-of-scope raw key export.
+- **Audit deletion:** operator executing restore also able to delete evidence.
+- **Concurrent ceremonies:** two workflows restoring or rotating keys simultaneously into inconsistent states.
 
-Kiểm soát:
+Controls:
 
-1. **Immutable key identity/version** và backup manifest có integrity/authenticity.
-2. **Policy revision** được phê duyệt và không thể bị request tự thay đổi.
-3. Kiểm tra **share set ID/index/threshold** trước khi combine.
-4. Tách **recovery authorization** khỏi **export permission**.
-5. Ghi audit ra hệ thống độc lập hoặc tamper-evident store.
-6. Dùng **one-time ceremony ID, locking và idempotency** để chống replay/concurrency.
-7. Xác minh **key fingerprint/provider object metadata** sau restore.
+1. **Immutable key identities/versions** and integrity/authenticity-checked backup manifests.
+2. **Approved policy revisions** immune to mutation by requests.
+3. Verify **share set ID/index/threshold** before combining.
+4. Separate **recovery authorization** from **export permissions**.
+5. Ship audits to independent systems or tamper-evident stores.
+6. Use **one-time ceremony IDs, locking, and idempotency** to block replay/concurrency.
+7. Verify **key fingerprints/provider object metadata** post-restore.
 
-### 13.4. Insider collusion và common-mode failure
+### 13.4. Insider Collusion and Common-Mode Failure
 
-Một sơ đồ 3-of-5 có thể bị phá nếu:
+A 3-of-5 scheme collapses if:
 
 ~~~text
-Custodian A, B, C đều thuộc cùng một nhóm admin
-Tất cả shares ở cùng một vault
-Một global administrator có thể reset identity/MFA của cả ba
-Một pipeline CI đọc được mọi share file
+Custodians A, B, C belong to the same admin group
+All shares reside in the same vault
+One global administrator can reset identity/MFA for all three
+One CI pipeline can read every share file
 
-=> N=5 trên giấy, nhưng failure domain thực tế có thể chỉ là 1.
+=> N=5 on paper, yet the effective failure domain may be just 1.
 ~~~
 
-Review quorum phải trả lời: **ai có thể thực sự lấy được share, reset quyền của custodian, thay đổi policy, hoặc can thiệp thiết bị**? Phân tán số người nhưng giữ chung root admin credential không tạo independence thật.
+Quorum reviews must answer: **who can actually extract shares, reset custodian access, edit policies, or tamper with hardware**? Multiplying headcount while sharing root admin credentials gives zero true independence.
 
-## 14. Disaster recovery: Kết nối quorum với RTO/RPO
+## 14. Disaster Recovery: Connecting Quorum to RTO/RPO
 
-### 14.1. Recovery objective
+### 14.1. Recovery Objectives
 
-- **RTO (Recovery Time Objective):** thời gian tối đa mục tiêu để khôi phục dịch vụ.
-- **RPO (Recovery Point Objective):** mức dữ liệu/thời điểm có thể chấp nhận mất khi phục hồi.
+- **RTO (Recovery Time Objective):** maximum target duration to restore service.
+- **RPO (Recovery Point Objective):** acceptable data/point-in-time loss upon recovery.
 
-Quorum có thể là một phần lớn của RTO: phải tìm đủ custodians, xác thực, mở vault, restore HSM và verify key. Nếu yêu cầu dịch vụ trở lại trong 30 phút nhưng custodian cần bay tới site khác trong 6 giờ, thiết kế không đáp ứng RTO.
+Quorum can dominate RTO: paging enough custodians, authenticating, unlocking vaults, restoring HSMs, and verifying keys. If services must return in 30 minutes yet custodians need a 6-hour flight to another site, the design misses RTO.
 
-### 14.2. Ước lượng recovery time
+### 14.2. Estimating Recovery Time
 
 ~~~text
 T_recovery =
@@ -989,9 +989,9 @@ T_recovery =
   + T_service_reconnect
 ~~~
 
-Các bước có thể chạy song song, nhưng phải xác định **critical path**. Đừng chỉ đo thời gian lệnh HSM restore; thời gian tìm đủ người và khôi phục trust/IAM cũng thuộc RTO.
+Steps may overlap, yet identify the **critical path**. Never measure solely HSM restore commands; finding people and restoring trust/IAM count toward RTO.
 
-### 14.3. Dependency graph của một recovery
+### 14.3. Dependency Graph of a Recovery
 
 ~~~mermaid
 flowchart TD
@@ -1008,460 +1008,460 @@ flowchart TD
     L["Trusted identity + resource authorization"] --> J
 ~~~
 
-Nếu một dependency thiếu, **key restore có thể thành công nhưng data recovery vẫn thất bại**. Ví dụ key object đã được restore nhưng database backup thiếu EDK hoặc AAD schema.
+Missing one dependency means **key restore can succeed while data recovery still fails**—e.g., key objects restore yet database backups lack EDKs or AAD schemas.
 
-### 14.4. Recovery runbook theo giai đoạn
+### 14.4. Phased Recovery Runbook
 
-**Trước sự cố**
+**Pre-Incident**
 
-- Xác định critical keys, key owners, purpose, version và dependency graph.
-- Định nghĩa M/N cho từng loại recovery, không áp một quorum chung cho mọi key.
-- Tạo backup theo provider-supported mechanism và bảo vệ backup wrapping key độc lập.
-- Phân phối shares/tokens tới custodians; kiểm tra custody và succession.
-- Xác định DR sites, HSM compatibility, RTO/RPO, identity dependencies.
-- Diễn tập ceremony và end-to-end data restore với dữ liệu synthetic.
+- Identify critical keys, owners, purposes, versions, and dependency graphs.
+- Define M/N per recovery type rather than applying one generic quorum across all keys.
+- Build backups using provider-supported mechanisms and protect backup wrapping keys independently.
+- Distribute shares/tokens to custodians; verify custody and succession.
+- Define DR sites, HSM compatibility, RTO/RPO, and identity dependencies.
+- Rehearse ceremonies and end-to-end data restores with synthetic data.
 
-**Trong sự cố**
+**During Incident**
 
-- Xác minh incident, scope, target keyRef/version và mức độ compromise.
-- Cô lập production/backup credentials bị ảnh hưởng.
-- Gọi đúng custodians và đạt quorum theo policy đang có hiệu lực.
-- Restore đúng backup object trong HSM/secure environment.
-- Verify key identity, usage, exportability, policy và state.
-- Restore data/EDK/AAD/schema; test Decrypt/Verify bằng quyền đúng.
-- Mở temporary grants và khôi phục service theo từng bước.
+- Verify incident, scope, target keyRef/version, and compromise extent.
+- Isolate affected production/backup credentials.
+- Engage exact custodians and meet quorum under active policy.
+- Restore exact backup objects inside HSM/secure environments.
+- Verify key identity, usage, exportability, policies, and states.
+- Restore data/EDKs/AAD/schemas; test Decrypt/Verify under proper permissions.
+- Issue temporary grants and restore services incrementally.
 
-**Sau sự cố**
+**Post-Incident**
 
-- Thu hồi temporary permissions, close sessions và niêm phong lại shares.
-- Kiểm tra audit, backup copies, old shares và key material exposure.
-- Nếu có dấu hiệu compromise, rotate/replace key và re-encrypt/re-sign theo risk.
-- Đối soát RTO/RPO, dữ liệu thiếu, dependency chưa khôi phục.
-- Tạo post-incident report và action items cho quorum/custody.
+- Revoke temporary permissions, close sessions, reseal shares.
+- Inspect audits, backup copies, old shares, and key material exposure.
+- If compromise indicators exist, rotate/replace keys and re-encrypt/re-sign per risk.
+- Reconcile RTO/RPO, missing data, and unrestored dependencies.
+- Produce post-incident reports and quorum/custody action items.
 
-### 14.5. Recovery và key rotation sau khôi phục
+### 14.5. Post-Recovery Key Rotation
 
-Sau DR, không mặc định restored key tiếp tục là **active write key**. Cần quyết định:
+Post-DR, never assume restored keys stay **active write keys**. Decide:
 
-- Giữ restored version để **historical decrypt/verify** hay active cho new use?
-- Có bằng chứng backup/DR environment đã bị attacker truy cập không?
-- Có cần **rotate recovery root, backup wrapping key hoặc share set** sau ceremony?
-- Có key material nào đã được import vào boundary kém tin cậy hơn?
-- Có phải cập nhật KMS aliases, IAM policies, key registry và consumer caches?
+- Retain restored versions for **historical decrypt/verify** or activate for new writes?
+- Any evidence attackers accessed backup/DR environments?
+- Should **recovery roots, backup wrapping keys, or share sets** rotate post-ceremony?
+- Was any key material imported into lower-trust boundaries?
+- Must KMS aliases, IAM policies, key registries, and consumer caches update?
 
-Nếu key bị lộ trong sự cố, **restore nguyên material cũ để tiếp tục dùng** có thể tái tạo compromise. Recovery success và security recovery là hai quyết định khác nhau.
+If keys leaked during the incident, **restoring original material to keep using it** perpetuates compromise. Recovery success and security recovery are distinct decisions.
 
-## 15. Kiểm thử quorum và recovery
+## 15. Testing Quorum and Recovery
 
-### 15.1. Quorum authorization tests
+### 15.1. Quorum Authorization Tests
 
-| Test case | Kỳ vọng | Điều cần chứng minh |
+| Test Case | Expected | What to Prove |
 |---|---|---|
-| M-1 custodians hợp lệ | **DENY** | Không đạt threshold |
-| M custodians độc lập hợp lệ | **ALLOW** | Đạt quorum |
-| Một custodian gửi approval hai lần | **DENY/không tăng count** | Unique identity |
-| Approver không thuộc roster | **DENY** | Custodian authorization |
-| Custodian đã offboard | **DENY** | Lifecycle identity |
-| MFA thất bại | **DENY** | Authentication strength |
-| Approval hết hạn | **DENY** | Freshness |
-| Approval cho key A dùng để restore key B | **DENY** | Scope binding |
-| Approval cho RESTORE dùng cho EXPORT | **DENY** | Action binding |
-| Requester cũng là custodian approver | **DENY nếu SoD yêu cầu** | Separation of duties |
-| Operator tự approve request mình thực hiện | **DENY nếu SoD yêu cầu** | Independent approval |
-| M approvals cùng một domain | **DENY nếu policy yêu cầu diversity** | Failure-domain independence |
-| Policy revision cũ | **DENY** | Anti-rollback |
-| Approval replay ở ceremony khác | **DENY** | One-time request binding |
+| M-1 valid custodians | **DENY** | Threshold unmet |
+| M independent valid custodians | **ALLOW** | Quorum satisfied |
+| One custodian submits two approvals | **DENY/no count inflation** | Unique identity |
+| Off-roster approver | **DENY** | Custodian authorization |
+| Offboarded custodian | **DENY** | Identity lifecycle |
+| MFA fails | **DENY** | Authentication strength |
+| Expired approval | **DENY** | Freshness |
+| Approval for key A used to restore key B | **DENY** | Scope binding |
+| Approval for RESTORE used for EXPORT | **DENY** | Action binding |
+| Requester also acts as custodian approver | **DENY if SoD requires** | Separation of duties |
+| Operator self-approves own execution | **DENY if SoD requires** | Independent approval |
+| M approvals from one domain | **DENY if policy requires diversity** | Failure-domain independence |
+| Stale policy revision | **DENY** | Anti-rollback |
+| Approval replayed in another ceremony | **DENY** | One-time request binding |
 
-### 15.2. Shamir/secret-share tests
+### 15.2. Shamir/Secret-Share Tests
 
-Nếu dùng SSS, cần test bằng implementation đã được đánh giá:
+When using SSS, test using vetted implementations:
 
-- **M-1 shares** không khôi phục được secret.
-- **M shares** từ đúng share set khôi phục đúng secret.
-- M shares có **duplicate index** phải bị từ chối.
-- Trộn shares từ **share set/version khác** phải thất bại.
-- Share bị sửa/hỏng được phát hiện bằng integrity/authentication mechanism phù hợp.
-- Shares không bị lộ qua logs, crash dumps, telemetry hoặc temporary files.
-- Re-sharing/rotation tạo bộ mới và bộ cũ bị retire/zeroize theo procedure.
-- Khôi phục ở DR boundary tạo cùng key identity/fingerprint khi semantics yêu cầu.
+- **M-1 shares** fail to reconstruct secrets.
+- **M shares** from the exact share set reconstruct the exact secret.
+- M shares containing **duplicate indices** are rejected.
+- Mixing shares from **different share sets/versions** fails.
+- Tampered/corrupted shares are caught by appropriate integrity/authentication controls.
+- Shares never leak via logs, crash dumps, telemetry, or temp files.
+- Re-sharing/rotation produces a fresh set while retiring/zeroizing old sets per procedure.
+- Recovery in the DR boundary produces identical key identities/fingerprints where semantics require.
 
-**Không test bằng cách cố lấy đủ shares của production key trong một máy developer**. Dùng test secret và environment đã được phê duyệt.
+**Never test by collecting enough shares of production keys on a developer laptop.** Use test secrets and approved environments.
 
-### 15.3. HSM/KMS restore tests
+### 15.3. HSM/KMS Restore Tests
 
-- Backup blob được restore lên thiết bị/partition tương thích.
-- HSM yêu cầu đúng **M-of-N tokens/security officers** cho thao tác được chỉ định.
-- Restore sai domain/backup key bị từ chối.
-- Key usage/algorithm/exportability sau restore khớp manifest.
-- KMS IAM/key policy vẫn enforce đúng principal và operation.
-- Restore không vô tình chuyển key từ disabled/retired sang active new-use.
-- Audit log có request ID, operator, custodian, keyRef/version và outcome.
-- KMS region outage được xử lý theo DR plan mà không hardcode secret.
+- Backup blobs restore onto compatible hardware/partitions.
+- HSMs demand exact **M-of-N tokens/security officers** for designated actions.
+- Restoring into wrong domains/backup keys is denied.
+- Key usage/algorithm/exportability post-restore match manifests.
+- KMS IAM/key policies enforce exact principals and operations.
+- Restoration does not silently flip keys from disabled/retired to active new-use.
+- Audit logs record request ID, operator, custodian, keyRef/version, and outcome.
+- KMS region outages follow DR plans without hardcoded secrets.
 
-### 15.4. End-to-end data recovery tests
+### 15.4. End-to-End Data Recovery Tests
 
-Một test DR có ý nghĩa phải:
+A meaningful DR test must:
 
-1. Restore **ciphertext backup** và metadata.
-2. Đạt quorum khôi phục đúng KEK/backup root.
-3. Restore/resolve EDK và wrapping context.
-4. Decrypt synthetic record với **nonce, AAD, algorithm và key version** đúng.
-5. Verify integrity; dữ liệu sai hoặc tenant sai bị từ chối.
-6. Xác nhận application authorization và audit.
-7. Đo **RTO/RPO thực tế**.
-8. Thu hồi temporary grants và đóng ceremony.
+1. Restore **ciphertext backups** and metadata.
+2. Meet quorum to recover exact KEKs/backup roots.
+3. Restore/resolve EDKs and wrapping contexts.
+4. Decrypt synthetic records with exact **nonces, AAD, algorithms, and key versions**.
+5. Verify integrity; mismatched data or wrong tenants are rejected.
+6. Confirm application authorization and auditing.
+7. Measure **actual RTO/RPO**.
+8. Revoke temporary grants and close ceremonies.
 
-**HSM restore thành công chưa chứng minh database restore thành công**; ngược lại database restore thành công chưa chứng minh key hierarchy có thể phục hồi.
+**HSM restore success does not prove database restore success**; conversely, database restore success does not prove key hierarchies recover.
 
-## 16. Case study: Khôi phục KEK production sau khi HSM chính bị hỏng
+## 16. Case Study: Recovering Production KEKs After Primary HSM Failure
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một nền tảng thanh toán có:
+A payments platform runs:
 
 ~~~text
 Production:
-  HSM cluster A ở site chính
-  Tenant KEK v7 bảo vệ EDK của invoice DEKs
-  Database chứa ciphertext, EDK, nonce, AAD schema
+  HSM cluster A at primary site
+  Tenant KEK v7 protecting EDKs of invoice DEKs
+  Database storing ciphertext, EDKs, nonces, AAD schemas
 
 Recovery:
   HSM backup blob B-2026-11
-  Backup wrapping key trong custody độc lập
-  5 recovery custodians, threshold 3-of-5
-  HSM DR cluster B ở site khác
+  Backup wrapping key under independent custody
+  5 recovery custodians, 3-of-5 threshold
+  HSM DR cluster B at alternate site
 
 Services:
   Billing Reader, Billing Writer, Migration Worker
 ~~~
 
-HSM cluster A gặp lỗi phần cứng và không thể phục hồi tại chỗ. Không có dấu hiệu key material bị compromise; sự cố được phân loại là **availability failure**.
+HSM cluster A suffers hardware failure and cannot be repaired onsite. No compromise indicators appear; classified as an **availability failure**.
 
-### 16.2. Thiết kế sai cần tránh
+### 16.2. Flawed Design to Avoid
 
 ~~~text
-Operator tải backup blob và recovery secret về laptop.
-Operator dùng tài khoản admin chung để restore.
-Key được import vào software keystore tạm.
-Billing Reader được cấp quyền Decrypt mọi tenant.
-Không có audit/custodian attendance.
+Operator downloads backup blob and recovery secret onto a laptop.
+Operator uses a shared admin account to restore.
+Key imports into a temporary software keystore.
+Billing Reader receives Decrypt permissions across all tenants.
+Zero auditing or custodian participation.
 ~~~
 
-Thiết kế này phá custody, tạo raw-key exposure, bỏ quorum và mở quyền dữ liệu quá rộng.
+This breaks custody, exposes raw keys, skips quorum, and over-privileges data access.
 
-### 16.3. Quy trình 3-of-5
+### 16.3. 3-of-5 Workflow
 
-**Bước 1 — Declare recovery.** Incident commander xác nhận HSM outage, target **KEK-v7**, backup ID, purpose, RTO và scope tenant.
+**Step 1 — Declare recovery.** Incident commander confirms HSM outage, target **KEK-v7**, backup ID, purpose, RTO, and tenant scope.
 
-**Bước 2 — Verify backup.** Backup custodian và auditor xác minh manifest, backup timestamp, integrity và tương thích DR HSM. Không tải material ra ngoài approved boundary.
+**Step 2 — Verify backup.** Backup custodian and auditor inspect manifest, timestamp, integrity, and DR HSM compatibility. No material leaves approved boundaries.
 
-**Bước 3 — Call custodians.** Liên hệ A–E bằng kênh xác thực độc lập; xác minh identity/MFA và share set version. Nếu chỉ A+B có mặt, **chưa đủ quorum**.
+**Step 3 — Call custodians.** Reach A–E over authenticated out-of-band channels; verify identities/MFA and share set versions. If only A+B appear, **quorum is unmet**.
 
-**Bước 4 — Conduct ceremony.** A+B+C tham gia. HSM/operator xác minh M-of-N, security domain, action RESTORE_HSM_BACKUP và target keyRef.
+**Step 4 — Conduct ceremony.** A+B+C join. HSM/operator verifies M-of-N, security domain, action RESTORE_HSM_BACKUP, and target keyRef.
 
-**Bước 5 — Restore inside HSM.** Backup object được restore vào DR HSM theo provider-supported flow. Key material không xuất raw ra laptop.
+**Step 5 — Restore inside HSM.** Backup objects restore into DR HSM via provider-supported workflows. Key material never exports raw onto laptops.
 
-**Bước 6 — Validate.** Kiểm tra key object identity, algorithm, usage, non-exportability, state và key policy. Dùng synthetic EDK/ciphertext đã chuẩn bị để thử Unwrap/Decrypt.
+**Step 6 — Validate.** Verify key object identity, algorithm, usage, non-exportability, state, and key policies. Run synthetic EDKs/ciphertext to test Unwrap/Decrypt.
 
-**Bước 7 — Restore service.** Cập nhật KMS/HSM endpoint và IAM grants theo tenant/reader scope; mở traffic dần và theo dõi lỗi.
+**Step 7 — Restore service.** Update KMS/HSM endpoints and IAM grants scoped to tenants/readers; ramp traffic gradually and monitor errors.
 
-**Bước 8 — Close ceremony.** Thu hồi temporary roles, xác nhận shares được niêm phong, audit đầy đủ và đo RTO.
+**Step 8 — Close ceremony.** Revoke temporary roles, confirm shares resealed, complete audits, and measure RTO.
 
-### 16.4. Kết quả và câu hỏi hậu kiểm
+### 16.4. Outcomes and Post-Incident Questions
 
-- **Data recovery** thành công vì ciphertext, EDK, AAD và KEK version cùng được phục hồi.
-- Không cần thay DEK nếu material không compromise và key identity/backup integrity đúng.
-- Không tự động chuyển KEK-v7 thành new-write key nếu incident policy yêu cầu kiểm tra trước.
-- Custodians A/B/C không có quyền đọc invoice plaintext; Billing Reader vẫn phải qua application authorization.
-- Nếu DR HSM dùng provider object ID mới, registry cần mapping **old keyRef → restored object** có audit và validation.
+- **Data recovery** succeeds because ciphertext, EDKs, AAD, and KEK versions recovered together.
+- No DEK replacement needed when material was uncompromised and key identity/backup integrity held.
+- Do not automatically mark KEK-v7 as new-write key if incident policy mandates pre-checks.
+- Custodians A/B/C hold no permission to read invoice plaintext; Billing Reader still goes through application authorization.
+- If the DR HSM assigns new provider object IDs, registries must map **old keyRef → restored object** with auditing and validation.
 
-Sau sự cố, cần hỏi: vì sao HSM chính hỏng, backup gần nhất đến đâu, DR có đủ capacity, custodian có đạt quorum trong RTO, firmware có tương thích, temporary grants đã gỡ và recovery root có cần rotation/resharing không?
+Post-incident, ask: why did the primary HSM fail, how recent were backups, did DR hold sufficient capacity, did custodians meet quorum within RTO, was firmware compatible, were temporary grants cleared, and do recovery roots need rotation/resharing?
 
-## 17. Incident response: Khi quorum hoặc recovery material bị compromise
+## 17. Incident Response: When Quorum or Recovery Material Is Compromised
 
-### 17.1. Một share bị nghi lộ
+### 17.1. One Share Suspected Exposed
 
-1. Xác định share set ID, custodian, index, nơi lưu và thời gian nghi lộ.
-2. Kiểm tra attacker có thể lấy thêm shares qua shared admin/IdP/site không.
-3. Nếu còn dưới threshold, vẫn **cô lập và đánh giá**; không coi việc chưa đủ M là không có rủi ro.
-4. Kích hoạt **reshare/recovery secret rotation** theo scheme và provider.
-5. Thu hồi share cũ, token, vault access và approval credentials.
-6. Kiểm tra audit xem có ceremony/recovery bất thường.
+1. Identify share set ID, custodian, index, storage location, and suspected exposure window.
+2. Check whether attackers could grab more shares via shared admins/IdPs/sites.
+3. Even below threshold, **isolate and assess**; never treat <M as risk-free.
+4. Trigger **resharing/recovery secret rotation** per scheme and provider.
+5. Revoke old shares, tokens, vault access, and approval credentials.
+6. Audit for anomalous ceremonies/recoveries.
 
-### 17.2. Đủ M shares hoặc recovery secret đã bị lộ
+### 17.2. M Shares or Recovery Secret Exposed
 
-1. Coi recovery secret/key có khả năng **compromised**.
-2. Cô lập backup/recovery endpoint, revoke access và sessions.
-3. Xác định những key objects/data keys có thể khôi phục hoặc mở.
-4. Tạo recovery root/share set mới và bảo vệ bằng quorum độc lập.
-5. Rotate/replace các keys bị ảnh hưởng; rewrap/re-encrypt dữ liệu theo risk.
-6. Kiểm tra bản backup cũ, EDK, logs, exports và offline copies.
-7. Không tiếp tục dùng lại raw key material chỉ vì restore được.
+1. Treat recovery secrets/keys as potentially **compromised**.
+2. Isolate backup/recovery endpoints; revoke access and sessions.
+3. Identify all key objects/data keys recoverable or openable.
+4. Create new recovery roots/share sets protected under independent quorums.
+5. Rotate/replace affected keys; rewrap/re-encrypt data per risk.
+6. Inspect old backups, EDKs, logs, exports, and offline copies.
+7. Never keep reusing old raw key material merely because it restores cleanly.
 
-### 17.3. Custodian thông đồng hoặc giả mạo approval
+### 17.3. Custodian Collusion or Forged Approvals
 
-- Suspend quyền custodian liên quan, giữ nguyên evidence.
-- Kiểm tra **approval signatures, MFA events, request IDs, policy revision, source device và physical access logs**.
-- Thu hồi các temporary grants và session đã phát.
-- Đánh giá có đủ M shares/approvals thực tế hay chỉ workflow bị bypass.
-- Xem xét thay threshold/roster qua change control độc lập.
-- Tăng giám sát các recovery requests và key use sau thời điểm nghi vấn.
+- Suspend implicated custodian rights while preserving evidence.
+- Inspect **approval signatures, MFA events, request IDs, policy revisions, source devices, and physical access logs**.
+- Revoke issued temporary grants and sessions.
+- Assess whether M genuine shares/approvals leaked or workflows were bypassed.
+- Revise thresholds/rosters via independent change control.
+- Heighten monitoring on recovery requests and key use post-suspicion.
 
-### 17.4. Không đủ quorum trong DR
+### 17.4. Insufficient Quorum During DR
 
-Không tự hạ M hoặc lấy share của một người đang vắng mặt. Có thể:
+Never arbitrarily lower M or grab an absent colleague's share. Options:
 
-- Kích hoạt **alternate custodians/succession** đã được chỉ định từ trước.
-- Dùng backup site/quorum path khác đã được kiểm thử.
-- Thực hiện business continuity với **degraded mode** không cần key bị khóa, nếu threat model cho phép.
-- Escalate tới governance/incident commander để quyết định risk acceptance có kiểm soát.
+- Engage pre-designated **alternate custodians/succession**.
+- Use other tested backup sites/quorum paths.
+- Run business continuity in **degraded mode** without locked keys if threat models allow.
+- Escalate to governance/incident commander for controlled risk acceptance decisions.
 
-Nếu không còn recovery path hợp lệ, cần ghi rõ **không thể phục hồi key**; không tạo một đường bypass bí mật rồi gọi đó là DR.
+If no valid recovery path remains, explicitly report **keys unrecoverable**; never carve secret bypasses and label them DR.
 
-## 18. Governance, audit và kiểm kê recovery
+## 18. Governance, Auditing, and Recovery Inventories
 
-### 18.1. Những gì phải audit
+### 18.1. What Must Be Audited
 
-| Sự kiện | Metadata nên ghi | Không ghi |
+| Event | Metadata to Log | Never Log |
 |---|---|---|
-| **Create/rotate share set** | Set ID/version, M/N, target keyRef, algorithm/provider, approver | Share bytes, secret coefficients |
-| **Assign/transfer custodian** | Custodian ID, role, custody location, actor, time, approval | PIN/activation secret |
-| **Open recovery request** | Incident ID, reason, target keyRef, scope, RTO, requester | Raw key hoặc plaintext data |
-| **Approval** | Approver identity, MFA result, action, policy revision, expiry, request ID | OTP, recovery token secret |
-| **Quorum reached/not reached** | Valid count, M/N, domain diversity, rejection reason | Nội dung share |
-| **HSM/KMS restore** | Provider request ID, device/partition, key object ID/version, outcome | Exported private key |
+| **Create/rotate share set** | Set ID/version, M/N, target keyRef, algorithm/provider, approvers | Share bytes, secret coefficients |
+| **Assign/transfer custodian** | Custodian ID, role, custody location, actor, timestamp, approval | PINs/activation secrets |
+| **Open recovery request** | Incident ID, rationale, target keyRef, scope, RTO, requester | Raw keys or plaintext data |
+| **Approval** | Approver identity, MFA outcome, action, policy revision, expiry, request ID | OTPs, recovery secret tokens |
+| **Quorum reached/not reached** | Valid count, M/N, domain diversity, rejection reason | Share contents |
+| **HSM/KMS restore** | Provider request ID, device/partition, key object ID/version, outcome | Exported private keys |
 | **Key validation** | Fingerprint/identifier, algorithm, usage, state, exportability | Key material |
-| **Temporary grant** | Principal, actions, scope, effective time, expiry, revocation | Access token |
-| **Recovery test** | Test dataset ID, result, RTO/RPO, errors | Production plaintext |
-| **Destroy/retire share** | Set ID, custody evidence, approvals, destruction confirmation | Share content |
-
-Audit cần **integrity, access control, retention và time synchronization**. Recovery coordinator/operator không nên có quyền sửa hoặc xóa evidence của chính ceremony họ thực hiện.
-
-### 18.2. Metric để phát hiện recovery drift
-
-- Số key critical **không có backup hoặc recovery owner**.
-- Số share set thiếu custodian, thiếu location hoặc có **custodian đã offboard**.
-- Tỷ lệ **recovery drill thành công** và RTO/RPO thực tế.
-- Số request **không đạt quorum**, thời gian chờ custodian.
-- Số lần dùng **break-glass/alternate custodian**.
-- Số share/custody records có version không khớp keyRef hoặc backup manifest.
-- Số recovery approvals **hết hạn, replay, duplicate hoặc sai action scope**.
-- Số backup blobs không restore được do firmware/provider incompatibility.
-- Số key objects restored nhưng **IAM/usage/exportability** lệch baseline.
-- Số recovery roots dùng chung failure domain với production backups.
-- Số key dependencies chưa được xác minh trong DR.
-- Số temporary grants còn tồn tại sau ceremony.
-
-**Không có recovery request trong năm không chứng minh quy trình sẵn sàng**. Có thể đơn giản là chưa từng thử. Cần drill định kỳ và kiểm thử thay đổi sau khi đổi custodian, HSM firmware, provider, identity platform hoặc key hierarchy.
-
-### 18.3. Change control cho threshold và roster
+| **Temporary grant** | Principal, actions, scope, effective time, expiry, revocation | Access tokens |
+| **Recovery test** | Test dataset ID, outcome, RTO/RPO, errors | Production plaintext |
+| **Destroy/retire share** | Set ID, custody evidence, approvals, destruction confirmation | Share contents |
+
+Auditing requires **integrity, access control, retention, and time synchronization**. Recovery coordinators/operators should not hold permissions to edit or delete evidence of their own ceremonies.
+
+### 18.2. Metrics to Detect Recovery Drift
+
+- Count of critical keys **lacking backups or recovery owners**.
+- Count of share sets missing custodians, locations, or holding **offboarded custodians**.
+- Rate of **successful recovery drills** and actual RTO/RPO.
+- Count of requests **missing quorum**, custodian wait times.
+- Frequency of **break-glass/alternate custodian** usage.
+- Count of share/custody records mismatched against keyRefs or backup manifests.
+- Count of recovery approvals **expired, replayed, duplicated, or wrong action scope**.
+- Count of backup blobs failing restoration due to firmware/provider incompatibility.
+- Count of restored key objects whose **IAM/usage/exportability** drifted from baseline.
+- Count of recovery roots sharing failure domains with production backups.
+- Count of unverified key dependencies in DR.
+- Count of lingering temporary grants post-ceremony.
+
+**Zero recovery requests in a year does not prove readiness.** You may simply have never tested it. Run periodic drills and retest whenever custodians, HSM firmware, providers, identity platforms, or key hierarchies change.
+
+### 18.3. Change Control for Thresholds and Rosters
 
-Thay đổi **M, N, custodian roster, custody location, recovery algorithm hoặc provider** là thay đổi security-sensitive:
+Changing **M, N, custodian rosters, custody locations, recovery algorithms, or providers** is security-sensitive:
 
-1. Ghi rõ lý do và threat model.
-2. Phân tích ảnh hưởng security/availability và các failure domains.
-3. Xác định có cần **reshare/re-generation** hay không theo scheme.
-4. Phê duyệt bởi người độc lập với người triển khai.
-5. Thực hiện ceremony với set mới, verify recovery bằng test secret.
-6. Thu hồi/tiêu hủy shares cũ theo quy trình và lưu audit.
-7. Cập nhật inventory/runbook/DR contacts.
+1. Document rationale and threat model.
+2. Analyze security/availability impacts and failure domains.
+3. Determine whether **resharing/re-generation** is required per scheme.
+4. Obtain approval independent of implementers.
+5. Run ceremonies with the new set, verifying recovery on test secrets.
+6. Revoke/destroy old shares per workflow and record audits.
+7. Update inventories/runbooks/DR contacts.
 
-**Không thay threshold bằng một chỉnh sửa config đơn lẻ** nếu recovery secret/share set được tạo theo threshold cũ. Đặc biệt, giảm M có thể đòi hỏi một **share set mới** chứ không chỉ thay con số trong policy.
+**Never alter thresholds via a simple config edit** when recovery secrets/share sets were created under an older threshold. Specifically, lowering M may demand a **brand-new share set** rather than merely changing a policy number.
 
-### 18.4. Integrity của Shamir shares
+### 18.4. Integrity of Shamir Shares
 
-Shamir Secret Sharing bảo vệ tính bí mật theo threshold, nhưng **bản thân tính chất secret sharing không tự xác thực mọi share**. Một share bị thay hoặc nhập sai có thể khiến quá trình khôi phục thất bại hoặc cho kết quả sai.
+Shamir Secret Sharing protects confidentiality up to thresholds, yet **secret sharing math alone does not authenticate every share**. Altered or mistyped shares can make recovery fail or reconstruct garbage.
 
-Các scheme/implementation có thể dùng **authenticated storage, MAC/signature cho từng share, verifiable secret sharing (VSS), commitments hoặc provider-specific integrity controls**. Lựa chọn phải phù hợp threat model và tránh làm lộ secret qua cách xác minh.
+Schemes/implementations may employ **authenticated storage, per-share MACs/signatures, verifiable secret sharing (VSS), commitments, or provider-specific integrity controls**. Choices must fit threat models without leaking secrets during verification.
 
-Kiểm tra:
+Verify:
 
-- Share có đúng **set ID, version, index, threshold, target key identity**?
-- Share integrity/authenticity được xác minh trước khi combine?
-- Có phát hiện duplicate index và share set mix-up?
-- Có thể xác minh reconstructed key bằng **known fingerprint/public key/test vector** mà không log raw material?
-- Nếu một share sai, quy trình có fail closed và giữ custody evidence?
+- Does the share carry matching **set ID, version, index, threshold, target key identity**?
+- Is share integrity/authenticity checked prior to combining?
+- Are duplicate indices and mixed share sets caught?
+- Can reconstructed keys be verified against **known fingerprints/public keys/test vectors** without logging raw material?
+- On bad shares, does the workflow fail closed and preserve custody evidence?
 
-Không dùng một **checksum không xác thực** làm bằng chứng chống attacker có thể sửa cả share lẫn checksum. Integrity metadata cần được bảo vệ bằng trust boundary độc lập.
+Never rely on **unauthenticated checksums** against attackers capable of altering both shares and checksums. Protect integrity metadata inside an independent trust boundary.
 
-## 19. Checklist triển khai quorum cho key recovery
+## 19. Quorum Implementation Checklist for Key Recovery
 
-1. **Scope:** Đã xác định key family, purpose, key ID/version, provider, tenant và dữ liệu phụ thuộc?
-2. **Recovery goal:** Cần restore key object, reconstruct secret, recover data hay restore toàn dịch vụ?
-3. **Mechanism:** Đã phân biệt approval quorum, split knowledge, Shamir SSS, HSM M-of-N và threshold cryptography?
-4. **Provider semantics:** Đã xác minh M/N áp dụng cho hành động nào và HSM/KMS thực thi ra sao?
-5. **Threshold:** M/N được chọn từ threat model, availability và khả năng thông đồng/mất share?
-6. **Independence:** Custodians có tách biệt về human, organization, site, identity, device và admin domains?
-7. **Roles:** Key owner, custodian, coordinator, operator, security officer và auditor có nhiệm vụ/quyền rõ?
-8. **SoD:** Requester/operator không thể tự đạt quorum hoặc tự duyệt hành động mình thực hiện?
-9. **Custody:** Mỗi share/token có người giữ, location, status, version và transfer procedure?
-10. **Share confidentiality:** Shares không nằm trong email, chat, ticket, source control, CI log hoặc shared drive?
-11. **Share integrity:** Có kiểm tra set ID, index, version, target key và authenticity/integrity?
-12. **Storage:** Shares/backup blobs được bảo vệ at rest và có access logs?
-13. **Transport:** Recovery material chỉ đi qua approved secure channel và boundary?
-14. **Recovery root:** Backup wrapping key/recovery root độc lập với material nó bảo vệ?
-15. **No circular dependency:** Có thể khôi phục recovery root mà không cần chính root đó?
-16. **Key hierarchy:** Có sơ đồ dependency từ data ciphertext/EDK tới DEK/KEK/backup root?
-17. **Data metadata:** Ciphertext, nonce, tag, AAD, algorithm và key version được backup đầy đủ?
-18. **Key purpose:** Restored key có đúng purpose, usage, algorithm và tenant scope?
-19. **Exportability:** Restore không vô tình làm key non-exportable trở thành exportable?
-20. **Policy:** IAM/grants và HSM attributes sau restore khớp baseline được duyệt?
-21. **RTO/RPO:** Thời gian liên hệ đủ M custodians, ceremony, HSM restore và data recovery đã được đo?
-22. **Succession:** Custodian nghỉ việc/mất thiết bị có transfer/alternate process?
-23. **Lost share:** Có quy trình xử lý mất/hỏng/nghi lộ mà không tự hạ threshold?
-24. **Resharing:** Thay custodian/threshold có procedure tạo share set mới và retire set cũ?
-25. **Ceremony:** Có incident/ticket, target keyRef, participants, dual control, witnesses và checklist?
-26. **One-time approval:** Approvals gắn request ID/action/keyRef, có expiry và chống replay?
-27. **Secure execution:** Reconstruction/restore diễn ra trong HSM hoặc approved boundary, không trên laptop tùy tiện?
-28. **Validation:** Có verify key identity/fingerprint, algorithm, state, usage và synthetic data?
-29. **End-to-end restore:** Đã thử khôi phục ciphertext + EDK + AAD + schema, không chỉ HSM object?
-30. **DR site:** HSM/provider/firmware/partition và trust dependencies tương thích?
-31. **Temporary access:** Grants/session chỉ tồn tại trong recovery window và được thu hồi sau đó?
-32. **Audit:** Có immutable/tamper-evident evidence cho request, approvals, restore, test và cleanup?
-33. **Incident response:** Có quy trình riêng khi share lộ, đủ M shares bị lộ hoặc operator bị compromise?
-34. **Compromise distinction:** Không restore lại raw key đã bị lộ để tiếp tục tin cậy?
-35. **Backup copies:** Đã rà primary, archive, replicas, offline media và escrow trước khi destroy?
-36. **Threshold change:** Có approval độc lập và re-generation/resharing khi cần?
-37. **Drill:** Recovery được diễn tập định kỳ và sau mọi thay đổi quan trọng?
-38. **Metrics:** Theo dõi quorum availability, failed drills, stale custody, temporary grants và RTO/RPO?
-39. **Audit privacy:** Logs không ghi share bytes, raw key, PIN, OTP hoặc plaintext?
-40. **Final acceptance:** Có bằng chứng vừa khôi phục đúng key/data vừa từ chối request không đủ quorum hoặc sai scope?
+1. **Scope:** defined key family, purpose, key ID/version, provider, tenant, and dependent data?
+2. **Recovery goal:** restoring key objects, reconstructing secrets, recovering data, or restoring full services?
+3. **Mechanism:** distinguished approval quorum, split knowledge, Shamir SSS, HSM M-of-N, and threshold cryptography?
+4. **Provider semantics:** verified which actions M/N governs and how HSM/KMS enforces it?
+5. **Threshold:** M/N derived from threat models, availability, and collusion/share-loss risks?
+6. **Independence:** custodians separated across people, orgs, sites, identities, devices, and admin domains?
+7. **Roles:** key owners, custodians, coordinators, operators, security officers, and auditors clearly bounded?
+8. **SoD:** requesters/operators blocked from self-meeting quorum or self-approving actions?
+9. **Custody:** every share/token tracks holder, location, status, version, and transfer workflows?
+10. **Share confidentiality:** shares absent from emails, chats, tickets, source control, CI logs, or shared drives?
+11. **Share integrity:** set ID, index, version, target key, and authenticity/integrity checked?
+12. **Storage:** shares/backup blobs protected at rest with access logs?
+13. **Transport:** recovery material traverses only approved secure channels and boundaries?
+14. **Recovery root:** backup wrapping keys/recovery roots independent of material they protect?
+15. **No circular dependencies:** recovery roots recoverable without needing themselves?
+16. **Key hierarchy:** dependency diagram spans ciphertext/EDKs to DEKs/KEKs/backup roots?
+17. **Data metadata:** ciphertext, nonces, tags, AAD, algorithms, and key versions fully backed up?
+18. **Key purpose:** restored keys retain exact purposes, usages, algorithms, and tenant scopes?
+19. **Exportability:** restore never silently flips non-exportable keys to exportable?
+20. **Policies:** post-restore IAM/grants and HSM attributes match approved baselines?
+21. **RTO/RPO:** timed contacting M custodians, ceremonies, HSM restores, and data recovery?
+22. **Succession:** transfer/alternate procedures for departing custodians/lost hardware?
+23. **Lost shares:** procedures handle lost/corrupted/suspected-exposed shares without lowering thresholds?
+24. **Resharing:** custodian/threshold edits create fresh share sets and retire old sets?
+25. **Ceremony:** incident/ticket, target keyRef, participants, dual control, witnesses, and checklists enforced?
+26. **One-time approvals:** approvals bind request ID/action/keyRef with expiry and replay defenses?
+27. **Secure execution:** reconstruction/restoration occurs inside HSMs or approved boundaries, never arbitrary laptops?
+28. **Validation:** verified key identities/fingerprints, algorithms, states, usages, and synthetic data?
+29. **End-to-end restore:** tested restoring ciphertext + EDKs + AAD + schemas, not merely HSM objects?
+30. **DR sites:** HSMs/providers/firmware/partitions and trust dependencies compatible?
+31. **Temporary access:** grants/sessions limited to recovery windows and revoked afterward?
+32. **Auditing:** immutable/tamper-evident evidence for requests, approvals, restores, tests, and cleanup?
+33. **Incident response:** dedicated workflows for leaked shares, M-share exposure, or compromised operators?
+34. **Compromise distinction:** never restore exposed raw keys back into trusted service?
+35. **Backup copies:** scanned primary, archives, replicas, offline media, and escrow before destruction?
+36. **Threshold changes:** independent approvals and re-generation/resharing applied as needed?
+37. **Drills:** recovery rehearsed periodically and after significant changes?
+38. **Metrics:** tracking quorum availability, failed drills, stale custody, lingering grants, and RTO/RPO?
+39. **Audit privacy:** logs exclude share bytes, raw keys, PINs, OTPs, or plaintext?
+40. **Final acceptance:** evidence proves both valid key/data restoration and rejection of sub-quorum/out-of-scope requests?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Quorum 3-of-5 nghĩa là gì?
+**Q1.** What does a 3-of-5 quorum mean?
 
-**Trả lời:** Cần ít nhất ba thành phần hợp lệ, khác nhau trong tổng số năm được chỉ định, theo đúng cơ chế và policy. Hai người không đủ; không được đếm một người nhiều lần.
+**Answer:** At least three valid, distinct components out of five designated members must participate per mechanism and policy. Two is insufficient; one person cannot count multiple times.
 
-**Câu 2.** Quorum approval có đồng nghĩa Shamir Secret Sharing không?
+**Q2.** Is an approval quorum the same as Shamir Secret Sharing?
 
-**Trả lời:** **Không.** Approval quorum là nhiều người phê duyệt hành động; Shamir chia secret thành shares để khôi phục secret theo threshold.
+**Answer:** **No.** Approval quorum has multiple people consent to an action; Shamir splits secrets into shares for threshold secret reconstruction.
 
-**Câu 3.** Split knowledge khác dual control thế nào?
+**Q3.** How does split knowledge differ from dual control?
 
-**Trả lời:** Split knowledge phân chia thông tin bí mật để một người không biết toàn bộ; dual control yêu cầu nhiều người cùng kiểm soát/thực hiện hành động. Một hệ thống có thể dùng cả hai nhưng chúng không đồng nghĩa.
+**Answer:** Split knowledge partitions secret info so one person never knows the whole; dual control requires multiple people jointly controlling/executing actions. Systems can combine both, yet they are not synonymous.
 
-**Câu 4.** Trong Shamir 3-of-5, hai shares có đủ khôi phục secret không?
+**Q4.** In Shamir 3-of-5, are two shares enough to recover the secret?
 
-**Trả lời:** **Không**, theo scheme lý tưởng và implementation đúng, cần ít nhất ba shares khác nhau.
+**Answer:** **No**, under ideal schemes and proper implementations, at least three distinct shares are required.
 
-**Câu 5.** Ba shares bị compromise trong scheme 3-of-5 có ý nghĩa gì?
+**Q5.** What does compromising three shares in a 3-of-5 scheme mean?
 
-**Trả lời:** Threshold đã đạt; secret có thể được khôi phục. Cần xem recovery secret/key là compromised và xử lý thay material, không chỉ thay tên custodian.
+**Answer:** Threshold is reached; the secret can be reconstructed. Treat recovery secrets/keys as compromised and replace material rather than merely renaming custodians.
 
-**Câu 6.** M-of-N có thể chịu đồng thời bao nhiêu shares mất và bao nhiêu shares lộ?
+**Q6.** How many lost shares and exposed shares can M-of-N tolerate simultaneously?
 
-**Trả lời:** Không có một con số kết hợp chung. Mất shares ảnh hưởng availability; lộ shares ảnh hưởng confidentiality. Phải đánh giá số shares còn hợp lệ, số shares attacker có thể thu thập và failure domains.
+**Answer:** No single combined formula covers everything. Lost shares impact availability; exposed shares impact confidentiality. Evaluate remaining valid shares, shares attackers can gather, and failure domains.
 
-**Câu 7.** Một HSM ghi “3-of-5” có chắc đang dùng Shamir không?
+**Q7.** If an HSM spec says "3-of-5", does it definitely use Shamir?
 
-**Trả lời:** **Không.** Nó có thể là security officer token authentication hoặc cơ chế provider-specific. Cần đọc tài liệu/semantics của HSM.
+**Answer:** **No.** It may use security officer token authentication or vendor-specific mechanisms. Read the HSM's docs/semantics.
 
-**Câu 8.** Threshold signature có phải ghép ba private-key shares thành private key đầy đủ rồi ký không?
+**Q8.** Do threshold signatures reconstruct three private-key shares into a full private key before signing?
 
-**Trả lời:** **Không nhất thiết;** mục tiêu của nhiều threshold-signature schemes là phân tán phép toán và không tái tạo full private key tại một điểm.
+**Answer:** **Not necessarily;** many threshold-signature schemes distribute math without ever assembling the complete private key in one place.
 
-**Câu 9.** Backup key thành công có chứng minh data recovery thành công không?
+**Q9.** Does successful key backup prove data recovery succeeds?
 
-**Trả lời:** **Không.** Cần ciphertext, EDK, nonce, AAD, schema, key material, policy và quyền truy cập phù hợp; phải thử restore end-to-end.
+**Answer:** **No.** Ciphertext, EDKs, nonces, AAD, schemas, key material, policies, and proper permissions are all required; test end-to-end restoration.
 
-**Câu 10.** Có nên mã hóa backup KEK bằng chính KEK đó rồi coi như có recovery?
+**Q10.** Should a KEK backup be encrypted with that KEK itself and treated as recoverable?
 
-**Trả lời:** **Không.** Nếu KEK mất thì backup cũng không mở được. Cần backup wrapping/recovery root độc lập và kiểm tra dependency graph.
+**Answer:** **No.** If the KEK is lost, backups cannot open either. Use independent backup wrapping/recovery roots and inspect dependency graphs.
 
-**Câu 11.** Một custodian có share nhưng không có role Recovery Custodian còn được tính vào quorum không?
+**Q11.** Can a custodian holding a share without the Recovery Custodian role count toward quorum?
 
-**Trả lời:** **Không theo policy yêu cầu role đó.** Phải xác thực identity, status, custody và authorization.
+**Answer:** **No under policies requiring that role.** Verify identity, status, custody, and authorization.
 
-**Câu 12.** Nếu requester đồng thời là một trong M approvers, có vấn đề gì?
+**Q12.** If the requester is also one of M approvers, what is wrong?
 
-**Trả lời:** Có thể vi phạm **separation of duties**. Với recovery nhạy cảm, requester/operator cần tách khỏi approvers theo policy.
+**Answer:** May violate **separation of duties**. For sensitive recoveries, requesters/operators must stay distinct from approvers per policy.
 
-**Câu 13.** Vì sao phải gắn approval với keyRef và action?
+**Q13.** Why bind approvals to keyRef and action?
 
-**Trả lời:** Để approval restore key A không thể bị replay cho key B hoặc đổi thành export/destroy action.
+**Answer:** So approvals to restore key A cannot be replayed against key B or escalated into export/destroy actions.
 
-**Câu 14.** Có thể giảm threshold từ 3 xuống 2 khi một custodian đi nghỉ không?
+**Q14.** Can threshold drop from 3 to 2 when one custodian goes on vacation?
 
-**Trả lời:** **Không tự ý.** Đây là thay đổi security policy, có thể yêu cầu tạo lại share set và phê duyệt độc lập.
+**Answer:** **Never arbitrarily.** That is a security policy change potentially requiring regenerating the share set and independent approvals.
 
-**Câu 15.** Nếu một custodian nghỉ việc, chỉ đổi tên trong inventory là đủ?
+**Q15.** If a custodian resigns, is editing their name in inventory enough?
 
-**Trả lời:** **Không.** Cần thu hồi identity/vault access, đánh giá share cũ, resharing/re-generation nếu cần và kiểm thử bộ shares mới.
+**Answer:** **No.** Revoke identity/vault access, assess old shares, reshare/regenerate if needed, and test the new share set.
 
-**Câu 16.** HSM backup blob có nhất thiết chứa raw private key để operator đọc không?
+**Q16.** Do HSM backup blobs always expose raw private keys for operators to read?
 
-**Trả lời:** **Không.** Provider có thể dùng backup format được bảo vệ, restore bên trong HSM và giữ material non-exportable.
+**Answer:** **No.** Providers can use protected backup formats restoring inside HSMs while keeping material non-exportable.
 
-**Câu 17.** Non-exportable key có nghĩa không thể bị lạm dụng?
+**Q17.** Does a non-exportable key mean it cannot be abused?
 
-**Trả lời:** **Không.** Principal có quyền Sign/Decrypt có thể dùng key như oracle dù không export được raw bytes.
+**Answer:** **No.** Principals holding Sign/Decrypt permissions can abuse keys as an oracle without exporting raw bytes.
 
-**Câu 18.** Một quorum approval ở giao diện có đủ nếu operator vẫn gọi API restore trực tiếp được không?
+**Q18.** Is a UI approval quorum sufficient if operators can still invoke restore APIs directly?
 
-**Trả lời:** **Không.** Quorum phải được enforce ở control plane/provider hoặc qua identity/permissions khiến direct API bypass không thể xảy ra.
+**Answer:** **No.** Quorum must enforce at control-plane/provider layers or via identities/permissions blocking direct API bypasses.
 
-**Câu 19.** Ba shares cùng nằm trong một vault do một admin kiểm soát có thật sự độc lập không?
+**Q19.** Are three shares sitting inside one vault controlled by one admin truly independent?
 
-**Trả lời:** **Không.** Effective control và common-mode failure quan trọng hơn số người hoặc số phong bì trên giấy.
+**Answer:** **No.** Effective control and common-mode failure matter more than paper headcount or envelope count.
 
-**Câu 20.** Shamir Secret Sharing tự xác thực share có bị thay không?
+**Q20.** Does Shamir Secret Sharing automatically authenticate whether shares were tampered with?
 
-**Trả lời:** **Không tự động.** Cần integrity/authenticity controls, share set/index validation hoặc cơ chế verifiable sharing phù hợp.
+**Answer:** **Not automatically.** Require integrity/authenticity controls, share set/index checks, or appropriate verifiable sharing schemes.
 
-**Câu 21.** Khi một share bị mất nhưng còn đủ M shares an toàn, có cần làm gì?
+**Q21.** When one share is lost while M safe shares remain, must anything be done?
 
-**Trả lời:** Có. Điều tra custody/exposure, loại bỏ hoặc reshare bộ cũ theo policy, thu hồi access và cập nhật inventory.
+**Answer:** Yes. Investigate custody/exposure, retire or reshare the old set per policy, revoke access, and update inventories.
 
-**Câu 22.** Khi M shares đã bị lộ, có thể chỉ tạo thêm một share mới không?
+**Q22.** Once M shares are exposed, can you simply mint one extra share?
 
-**Trả lời:** **Không đủ.** Secret cũ đã có thể bị tái tạo; cần thay/re-generate recovery secret hoặc key material liên quan và đánh giá dữ liệu phụ thuộc.
+**Answer:** **Insufficient.** The old secret could already be reconstructed; rotate/regenerate recovery secrets or related key material and assess dependent data.
 
-**Câu 23.** Khôi phục signing private key đã bị compromise có giải quyết sự cố không?
+**Q23.** Does recovering a compromised private signing key resolve the incident?
 
-**Trả lời:** **Không.** Restore cùng raw material giữ nguyên compromise. Cần keypair/certificate mới, revoke trust cũ và xử lý chữ ký/artifact bị ảnh hưởng.
+**Answer:** **No.** Restoring identical raw material leaves compromise intact. Issue fresh key pairs/certs, revoke old trust, and handle affected signatures/artifacts.
 
-**Câu 24.** Quorum recovery cho KEK có cho custodian quyền xem plaintext tenant data không?
+**Q24.** Does quorum recovery of a KEK grant custodians rights to view tenant plaintext?
 
-**Trả lời:** **Không mặc nhiên.** Quyền restore key, quyền Unwrap và quyền đọc record là các lớp riêng.
+**Answer:** **Not automatically.** Key restore rights, Unwrap rights, and record read rights are distinct layers.
 
-**Câu 25.** RTO có bao gồm thời gian tìm đủ custodian không?
+**Q25.** Does RTO include finding enough custodians?
 
-**Trả lời:** **Có.** Thời gian liên hệ, xác thực, ceremony, restore, verify và reconnect service đều ảnh hưởng RTO.
+**Answer:** **Yes.** Contacting, authenticating, ceremonies, restoring, verifying, and reconnecting services all contribute to RTO.
 
-**Câu 26.** Nếu HSM restore trả success, có thể đóng DR incident ngay không?
+**Q26.** Once HSM restore returns success, can the DR incident close immediately?
 
-**Trả lời:** **Chưa.** Phải xác minh đúng key identity/attributes, restore sample data, IAM, audit, RTO/RPO và cleanup.
+**Answer:** **Not yet.** Verify key identities/attributes, restore sample data, IAM, audits, RTO/RPO, and cleanup.
 
-**Câu 27.** Có nên dùng production plaintext để thử recovery?
+**Q27.** Should production plaintext be used to test recovery?
 
-**Trả lời:** Không nếu có test vector/synthetic data đủ đại diện. Recovery validation phải theo scope và dữ liệu được phê duyệt.
+**Answer:** Avoid whenever representative test vectors/synthetic data exist. Recovery validation must obey approved scope and data rules.
 
-**Câu 28.** Backup wrapping key và backup blob cùng bị lấy có thể tạo rủi ro gì?
+**Q28.** What risk arises if both backup wrapping key and backup blob are stolen together?
 
-**Trả lời:** Attacker có thể mở backup material tùy scheme; cần custody/quorum và failure domain độc lập.
+**Answer:** Attackers can unwrap backup material depending on scheme; require independent custody/quorum and failure domains.
 
-**Câu 29.** Vì sao phải phân biệt key recovery với incident response?
+**Q29.** Why separate key recovery from incident response?
 
-**Trả lời:** Recovery khôi phục khả năng dùng key; incident response quyết định key/material còn đáng tin không. Khôi phục cùng key đã lộ có thể phục hồi availability nhưng không khôi phục security.
+**Answer:** Recovery restores key usability; incident response decides whether keys/material remain trustworthy. Restoring exposed keys restores availability without restoring security.
 
-**Câu 30.** Khi nào có thể destroy old share set?
+**Q30.** When can old share sets be destroyed?
 
-**Trả lời:** Sau khi bộ mới được tạo/kiểm thử, custody và recovery path mới được xác nhận, old access bị thu hồi, dependencies/backup được rà soát và có approval/audit.
+**Answer:** After new sets are generated/tested, custody and new recovery paths verified, old access revoked, dependencies/backups reviewed, and approvals/audits completed.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Quorum cho key recovery** là một cơ chế kiểm soát việc khôi phục khóa nhạy cảm bằng cách yêu cầu đủ số người hoặc thành phần độc lập. M-of-N giúp cân bằng **khả năng phục hồi** với **nguy cơ một người đơn lẻ hoặc một nhóm nhỏ chiếm quyền**, nhưng con số threshold không tự bảo đảm security nếu custody, identity, provider policy và audit yếu.
+**Quorum for key recovery** controls sensitive key restoration by demanding sufficient independent people or components. M-of-N balances **recoverability** against **single-person or small-group takeover risks**, yet threshold numbers alone cannot secure weak custody, identity, provider policies, or auditing.
 
-Các nguyên tắc phải giữ:
+Core principles to uphold:
 
-- **Nói rõ loại quorum:** approval, split knowledge, Shamir shares, HSM M-of-N và threshold cryptography có semantics khác nhau.
-- **Chọn M/N theo threat model:** tính cả shares mất/lộ, custodian availability, site/IdP common-mode và thời gian RTO.
-- **Custody độc lập:** mỗi share/token có owner, location, integrity, lifecycle và succession; không để một admin kiểm soát tất cả.
-- **Recovery ceremony có kiểm soát:** đúng incident, keyRef/version, action, M approvals, separation of duties, secure HSM boundary và audit.
-- **Backup hierarchy không vòng tròn:** recovery root phải được bảo vệ độc lập với key/backup mà nó mở.
-- **Verify end-to-end:** khôi phục đúng key attributes, EDK/ciphertext/AAD, IAM và dữ liệu; backup success không bằng data recovery success.
-- **Tách recovery khỏi trust decision:** key đã compromise không trở nên an toàn chỉ vì quorum khôi phục được nó.
-- **Diễn tập và kiểm kê:** test RTO/RPO, alternate custodians, DR site, share rotation, backup restore và failure scenarios.
+- **Name the quorum type:** approval, split knowledge, Shamir shares, HSM M-of-N, and threshold cryptography carry distinct semantics.
+- **Size M/N to the threat model:** weigh lost/exposed shares, custodian availability, site/IdP common-mode failures, and RTO.
+- **Independent custody:** every share/token tracks owner, location, integrity, lifecycle, and succession; never let one admin control all.
+- **Controlled recovery ceremonies:** exact incidents, keyRefs/versions, actions, M approvals, separation of duties, secure HSM boundaries, and auditing.
+- **Acyclic backup hierarchies:** recovery roots protected independently of keys/backups they unlock.
+- **Verify end-to-end:** restore exact key attributes, EDKs/ciphertext/AAD, IAM, and data; backup success does not equal data recovery success.
+- **Separate recovery from trust decisions:** compromised keys never turn safe merely because quorum can restore them.
+- **Rehearse and inventory:** test RTO/RPO, alternate custodians, DR sites, share rotations, backup restores, and failure modes.
 
-**Điểm cốt lõi:** Quorum chỉ có giá trị khi **đủ người đúng thẩm quyền, đúng shares, đúng key/version, đúng hành động và đúng boundary** cùng tham gia. Kết hợp **M-of-N, custody độc lập, HSM/KMS enforcement, separation of duties, recovery drills và audit** giúp tổ chức phục hồi khóa mà không biến chính con đường phục hồi thành điểm yếu lớn nhất.
+**Bottom line:** Quorum is valuable only when **sufficient authorized people, exact shares, exact keys/versions, exact actions, and exact boundaries** align. Combining **M-of-N, independent custody, HSM/KMS enforcement, separation of duties, recovery drills, and auditing** lets organizations recover keys without turning the recovery path into their weakest link.

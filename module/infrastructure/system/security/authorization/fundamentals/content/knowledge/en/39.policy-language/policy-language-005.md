@@ -1,45 +1,45 @@
-# Action matcher trong policy language
+# Action Matchers in Policy Languages
 
-Trong hệ thống phân quyền, một request luôn gắn với hành động mà chủ thể muốn thực hiện: xem tài liệu, sửa đơn hàng, duyệt hóa đơn, xuất dữ liệu hoặc xóa người dùng. **Action matcher** là biểu thức hoặc hàm trong *policy language* dùng để quyết định **hành động được yêu cầu có khớp với hành động mà một policy đề cập hay không**.
+In an authorization system, a request is always tied to the action a subject wants to perform: viewing a document, updating an order, approving an invoice, exporting data, or deleting a user. An **action matcher** is an expression or function in a *policy language* used to determine **whether the requested action matches the action referenced by a policy**.
 
-Ví dụ, policy quy định vai trò `editor` được thực hiện `document:update` trên tài liệu thuộc tenant mà họ là thành viên. Request gọi API chỉnh sửa tài liệu sẽ có action `document:update`. Action matcher trả về `true` cho cặp này; tuy vậy, hệ thống **chỉ được cho phép** khi các điều kiện khác cũng đạt: người gọi đã xác thực, có vai trò `editor` hiệu lực trong tenant, tài liệu thuộc tenant đó, và điều kiện ngữ cảnh không chặn thao tác.
+For example, a policy specifies that the `editor` role may perform `document:update` on documents belonging to tenants where they are a member. A request calling the document edit API carries the `document:update` action. The action matcher returns `true` for this pair; however, the system **may only allow the request** when other conditions are also met: the caller is authenticated, holds an active `editor` role in the tenant, the document belongs to that tenant, and contextual conditions do not block the operation.
 
-Bài học thuộc nhóm **Policy language** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Mục tiêu là nắm cách viết, kiểm tra và vận hành điều kiện khớp hành động trong quyết định phân quyền theo **chủ thể – hành động – tài nguyên – ngữ cảnh**, kết hợp RBAC, ABAC, quyền cấp đối tượng và ranh giới tenant. Xác thực trả lời *ai đang gọi*; action matcher chỉ giải quyết một phần của câu hỏi *người đó có được làm việc này trên tài nguyên này hay không*.
+This lesson belongs to the **Policy language** group of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. The goal is to understand how to write, test, and operate action-matching conditions within **subject – action – resource – context** authorization decisions, combining RBAC, ABAC, object-level permissions, and tenant boundaries. Authentication answers *who is calling*; the action matcher addresses only part of the question *is that person allowed to do this on this resource?*
 
-## 1. Action matcher nằm ở đâu trong quyết định phân quyền?
+## 1. Where Does the Action Matcher Sit in an Authorization Decision?
 
-Có thể mô hình hóa yêu cầu cấp quyền bằng bộ bốn:
+An authorization request can be modeled as a four-tuple:
 
 ~~~text
 Request = (subject, action, resource, context)
 
-subject  = user-42, đã xác thực
+subject  = user-42, authenticated
 action   = document:update
 resource = document-81, tenant-a
-context  = tenant-a, thời điểm hiện tại, trạng thái tài liệu
+context  = tenant-a, current time, document state
 ~~~
 
-Một policy thường có thông tin chủ thể hoặc vai trò, mẫu tài nguyên, mẫu hành động, hiệu lực allow/deny và điều kiện bổ sung:
+A policy typically includes subject or role information, resource pattern, action pattern, allow/deny effect, and additional conditions:
 
 ~~~text
 Policy = (role, resourcePattern, actionPattern, tenantScope,
           conditions, effect)
 ~~~
 
-Action matcher xét riêng thành phần action:
+The action matcher examines the action component in isolation:
 
 ~~~text
 actionMatch(request.action, policy.actionPattern) -> boolean
 ~~~
 
-Nếu policy dùng phép khớp chính xác:
+If the policy uses exact matching:
 
 ~~~text
 actionMatch("document:update", "document:update") = true
 actionMatch("document:delete", "document:update") = false
 ~~~
 
-Giá trị `true` chỉ có nghĩa **policy này áp dụng cho hành động đó**, chưa cho phép request. Một cách diễn đạt đầy đủ hơn:
+A `true` value means only that **this policy applies to that action**, not that the request is allowed. A fuller expression:
 
 ~~~text
 policyMatches(request, policy) =
@@ -52,46 +52,46 @@ policyMatches(request, policy) =
 decision = combineEffects(allMatchingPolicies)
 ~~~
 
-Việc kết hợp hiệu lực (`combineEffects`) phụ thuộc vào thiết kế: *deny overrides*, *allow overrides*, *first applicable* hoặc cơ chế khác. Ví dụ bài học chọn **default deny và explicit deny thắng allow** khi có nhiều policy khớp. Quy tắc kết hợp này phải được định nghĩa rõ ràng; không được tự suy ra từ riêng action matcher.
+Combining effects (`combineEffects`) depends on design: *deny overrides*, *allow overrides*, *first applicable*, or another mechanism. This lesson's examples choose **default deny and explicit deny beats allow** when multiple policies match. This combining rule must be explicitly defined; it must never be inferred from the action matcher alone.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP / RPC / job / event"] --> B["Server suy ra action chuẩn"]
-    B --> C["Principal và membership<br/>đã được xác minh"]
-    C --> D["Nạp resource và context<br/>theo tenant"]
-    D --> E["Duyệt các policy liên quan"]
-    E --> F{"Action matcher<br/>khớp policy?"}
-    F -->|Không| G["Bỏ qua policy này"]
-    F -->|Có| H{"Subject, resource,<br/>tenant, ABAC khớp?"}
-    H -->|Không| G
-    H -->|Có| I["Ghi nhận hiệu lực<br/>allow hoặc deny"]
-    I --> J["Kết hợp hiệu lực các policy"]
+    A["HTTP / RPC / job / event"] --> B["Server derives canonical action"]
+    B --> C["Verified principal and<br/>membership"]
+    C --> D["Load tenant-scoped resource<br/>and context"]
+    D --> E["Iterate relevant policies"]
+    E --> F{"Action matcher<br/>matches policy?"}
+    F -->|No| G["Skip this policy"]
+    F -->|Yes| H{"Subject, resource,<br/>tenant, ABAC match?"}
+    H -->|No| G
+    H -->|Yes| I["Record allow or deny<br/>effect"]
+    I --> J["Combine policy effects"]
     G --> J
-    J --> K["Allow hoặc Deny<br/>mặc định Deny"]
+    J --> K["Allow or Deny<br/>default Deny"]
 ~~~
 
-## 2. Đặt tên action để tránh nhập nhằng
+## 2. Naming Actions to Avoid Ambiguity
 
-Tên action nên thể hiện **ý định nghiệp vụ** và **loại tài nguyên**, thay vì dựa hoàn toàn vào tên endpoint hay HTTP method. Một quy ước dễ kiểm soát là:
+Action names should express **business intent** and **resource type**, rather than relying entirely on endpoint paths or HTTP methods. A controllable convention is:
 
 ~~~text
 <resource-type>:<operation>
 ~~~
 
-Ví dụ:
+Examples:
 
-| Action chuẩn | Ý nghĩa | Điểm cần phân biệt |
+| Canonical Action | Meaning | Distinction to Maintain |
 | --- | --- | --- |
-| `document:read` | Đọc nội dung một tài liệu | Không bao gồm quyền cập nhật |
-| `document:list` | Liệt kê tài liệu trong phạm vi được phép | Cần lọc bản ghi theo tenant/quyền |
-| `document:create` | Tạo tài liệu | Không đồng nghĩa được tạo cho tenant bất kỳ |
-| `document:update` | Chỉnh sửa nội dung | Không mặc nhiên gồm `document:publish` |
-| `document:publish` | Phát hành tài liệu | Có thể cần vai trò và điều kiện nghiệp vụ riêng |
-| `document:delete` | Xóa tài liệu | Thường nhạy cảm hơn quyền sửa |
-| `report:export` | Tạo bản xuất dữ liệu | Cần chính sách riêng dù người dùng có thể đọc báo cáo |
-| `membership:assign-role` | Gán vai trò cho thành viên | Không tự động có từ vai trò `editor` |
+| `document:read` | Read a document's contents | Does not include update permission |
+| `document:list` | List documents within permitted scope | Must filter records by tenant/permissions |
+| `document:create` | Create a document | Does not imply creating in any arbitrary tenant |
+| `document:update` | Edit contents | Does not implicitly include `document:publish` |
+| `document:publish` | Publish a document | May require separate role and business conditions |
+| `document:delete` | Delete a document | Usually more sensitive than edit permission |
+| `report:export` | Generate a data export | Needs its own policy even if user can read reports |
+| `membership:assign-role` | Assign a role to a member | Not automatically granted by the `editor` role |
 
-Cùng một HTTP method có thể tương ứng những action khác nhau:
+The same HTTP method can correspond to different actions:
 
 ~~~http
 GET    /tenants/t1/documents/d7             -> document:read
@@ -101,32 +101,32 @@ POST   /tenants/t1/reports/r2/exports       -> report:export
 POST   /tenants/t1/members/u8/roles         -> membership:assign-role
 ~~~
 
-Ví dụ, cả thao tác tạo tài liệu và duyệt phát hành đều có thể dùng `POST`, nhưng không nên cùng mang action `create`. Nếu dùng `POST` ⇒ `create` một cách máy móc, người có quyền tạo nội dung có thể được cấp nhầm quyền phát hành. Ngược lại, không phải mọi `GET` đều có cùng độ nhạy cảm; đọc metadata, xem dữ liệu bí mật và tải tệp đầy đủ có thể cần các quyền khác nhau.
+For example, both creating a document and approving publication may use `POST`, but they must not share the `create` action. Mechanically mapping `POST` ⇒ `create` can accidentally grant publishing rights to users who only have content-creation rights. Conversely, not all `GET` calls have the same sensitivity; reading metadata, viewing confidential data, and downloading full files may require distinct permissions.
 
-**Nguồn action phải do backend xác định.** Client được gửi dữ liệu nghiệp vụ và chọn endpoint, nhưng không được gửi header như `X-Action: document:read` để yêu cầu backend tự xem thao tác nguy hiểm là thao tác đọc. Với job nền, message queue, GraphQL mutation hay RPC, action cũng phải được ánh xạ từ handler/operation đáng tin cậy.
+**The action source must be determined by the backend.** Clients supply business payloads and choose endpoints, but must never send headers like `X-Action: document:read` to make the backend treat a dangerous operation as a read. For background jobs, message queues, GraphQL mutations, or RPCs, actions must likewise be mapped from trusted handlers/operations.
 
-## 3. Các chiến lược action matcher phổ biến
+## 3. Common Action Matcher Strategies
 
-| Kiểu khớp | Ví dụ policy | Request tương ứng | Ưu điểm và rủi ro |
+| Match Type | Policy Example | Matching Request | Pros and Risks |
 | --- | --- | --- | --- |
-| **Chính xác** | `document:read` | Chỉ `document:read` | Dễ review và an toàn mặc định |
-| **Tập liệt kê** | `{document:read, document:list}` | Một trong hai action | Rõ phạm vi, phù hợp RBAC |
-| **Nhóm action đặt tên** | `group:document-editor` | Những action đã định nghĩa trong nhóm | Tái sử dụng tốt; cần kiểm soát cập nhật nhóm |
-| **Wildcard có giới hạn** | `document:*` | Các action trong domain document | Ngắn gọn nhưng có thể tự mở quyền khi thêm action mới |
-| **Biểu thức/regex** | `^document:(read|list)$` | Action khớp mẫu regex | Linh hoạt, nhưng dễ quá rộng hoặc sai khi escape/anchor |
+| **Exact** | `document:read` | Only `document:read` | Easy to review and safe by default |
+| **Enumerated set** | `{document:read, document:list}` | Either action | Clear scope, fits RBAC well |
+| **Named action group** | `group:document-editor` | Actions defined in the group | Good reuse; group updates must be controlled |
+| **Bounded wildcard** | `document:*` | Actions in the document domain | Concise, but can auto-open permissions when new actions are added |
+| **Expression/regex** | `^document:(read|list)$` | Actions matching regex pattern | Flexible, but easy to over-broaden or break with escaping/anchors |
 
-### 3.1. So khớp chính xác
+### 3.1. Exact Matching
 
 ~~~text
 actionMatch(request.action, policy.action) =
     request.action == policy.action
 ~~~
 
-Đây là lựa chọn nên ưu tiên nếu mỗi policy có thể liệt kê action rõ ràng. Nếu dùng chuỗi, cần quy ước canonical cố định và kiểm tra action thuộc danh mục được backend hỗ trợ. Ví dụ `document:Read`, `DOCUMENT:read`, `document:read ` là các chuỗi khác `document:read` theo phép so sánh chính xác; không được âm thầm sửa những giá trị bất thường thành quyền hợp lệ.
+This is the preferred choice when each policy can explicitly list its actions. When using strings, enforce a fixed canonical convention and verify that the action belongs to the backend-supported catalog. For instance, `document:Read`, `DOCUMENT:read`, and `document:read ` are different strings from `document:read` under exact comparison; never silently normalize malformed values into valid permissions.
 
-### 3.2. Tập action và nhóm action
+### 3.2. Action Sets and Action Groups
 
-Có thể khai báo nhóm:
+Groups can be declared as:
 
 ~~~yaml
 actionGroups:
@@ -140,9 +140,9 @@ actionGroups:
     - "document:update"
 ~~~
 
-`document:publish` và `document:delete` không nằm trong nhóm editor. Muốn thêm quyền mới phải cập nhật định nghĩa nhóm có review, thay vì để pattern rộng tự khớp mọi hành động tương lai. **Nhóm action không phải role**: role gắn với chủ thể, còn nhóm action mô tả nhiều hành động mà policy có thể nhắc đến.
+`document:publish` and `document:delete` are excluded from the editor group. Adding a new permission requires a reviewed update to the group definition rather than letting a broad pattern automatically match future actions. **An action group is not a role**: roles bind to subjects, whereas action groups describe sets of actions referenced by policies.
 
-Một ví dụ TypeScript có thể kiểm tra độc lập:
+An independently testable TypeScript example:
 
 ~~~ts
 const ACTIONS = [
@@ -173,20 +173,20 @@ const actionGroups: ReadonlyMap<string, readonly Action[]> = new Map([
 ]);
 
 /**
- * requestAction lấy từ server handler, policyAction lấy từ
- * policy store do người có quyền quản trị kiểm soát.
+ * requestAction comes from the server handler; policyAction comes from
+ * a policy store governed by authorized administrators.
  */
 function actionMatcher(
   requestAction: string,
   policyAction: string
 ): boolean {
-  // Fail closed nếu action chưa được hệ thống định nghĩa.
+  // Fail closed if the action is undefined in the system.
   if (!knownActions.has(requestAction)) return false;
 
-  // Quy tắc chính xác.
+  // Exact rule.
   if (policyAction === requestAction) return true;
 
-  // Hoặc khớp một nhóm tường minh; không diễn giải regex tùy ý.
+  // Or match an explicit group; never interpret arbitrary regexes.
   const members = actionGroups.get(policyAction);
   return members?.includes(requestAction as Action) ?? false;
 }
@@ -194,56 +194,56 @@ function actionMatcher(
 actionMatcher("document:update", "group:document-editor");  // true
 actionMatcher("document:publish", "group:document-editor"); // false
 actionMatcher("report:export", "group:document-editor");    // false
-actionMatcher("document:read", "document:read");             // true
+actionMatcher("document:read", "document:read");            // true
 actionMatcher("document:delete", "document:update");        // false
 ~~~
 
-Đoạn code minh họa thành phần **matcher**, không phải middleware phân quyền đầy đủ. Danh mục action và nhóm action phải nằm trong cấu hình/code được kiểm soát; nếu nhận policy từ nơi lưu trữ động, cần thẩm định policy khi lưu và kiểm tra thay đổi theo quy trình quản lý quyền.
+The snippet illustrates only the **matcher** component, not a full authorization middleware. The action catalog and action groups must reside in controlled config/code; if policies come from dynamic storage, validate them upon saving and review changes under a permission management process.
 
-### 3.3. Wildcard và regex
+### 3.3. Wildcards and Regexes
 
-Một DSL có thể hỗ trợ `document:*` hoặc biểu thức chính quy. Đây là lựa chọn có khả năng biểu đạt cao nhưng cần thiết kế hạn chế:
+A DSL may support `document:*` or regular expressions. This offers high expressiveness but requires constrained design:
 
-- **Chỉ cho phép wildcard ở phía policy**, không để request tùy ý chọn mẫu hành động rộng như `*` nhằm khớp một policy hẹp.
-- Xác định rõ `document:*` chỉ bao trùm action thuộc nhóm `document` đã đăng ký. Không dùng `startsWith("document")` vì dễ khớp nhầm `documentAdmin:grant`.
-- Khi thêm `document:delete-forever`, rà soát mọi grant dùng `document:*` vì quyền có thể được mở rộng ngoài ý định ban đầu.
-- Nếu cho phép regex, quy định rõ cú pháp, anchor toàn chuỗi và giới hạn độ phức tạp; đầu vào user không được trở thành regex hoặc policy thực thi động. Pattern như `read|list` có thể khớp một chuỗi dài hơn nếu engine tìm substring, trong khi `^(read|list)$` ràng buộc toàn chuỗi.
-- Không dùng `eval` hoặc biên dịch biểu thức từ payload client để quyết định quyền.
+- **Allow wildcards only on the policy side**—never let a request specify a broad action pattern like `*` to match a narrow policy.
+- Specify clearly that `document:*` covers only registered actions in the `document` namespace. Never use `startsWith("document")`, which could mistakenly match `documentAdmin:grant`.
+- When adding `document:delete-forever`, review all grants using `document:*` because permissions may expand unintentionally.
+- If regexes are allowed, specify exact syntax, anchor the full string, and bound complexity; user inputs must never become regexes or dynamically executed policies. A pattern like `read|list` can match longer strings if the engine searches substrings, whereas `^(read|list)$` constrains the entire string.
+- Never use `eval` or compile expressions from client payloads to make permission decisions.
 
-Trong đa số API doanh nghiệp, phép khớp chính xác và nhóm action liệt kê rõ thường dễ audit hơn wildcard hoặc regex.
+In most enterprise APIs, exact matching and explicitly enumerated action groups are far easier to audit than wildcards or regexes.
 
-## 4. Ví dụ policy: matcher chỉ là một điều kiện
+## 4. Policy Example: The Matcher Is Only One Condition
 
-Giả sử ứng dụng quản lý tài liệu có ba role theo từng tenant:
+Suppose a document management app has three per-tenant roles:
 
-- `viewer` được xem và liệt kê tài liệu.
-- `editor` được xem, tạo, sửa tài liệu; không có quyền xuất báo cáo, xóa hoặc phát hành mặc định.
-- `publisher` được phát hành tài liệu nếu thỏa điều kiện quy trình.
+- `viewer` can view and list documents.
+- `editor` can view, create, and update documents; does not have export, delete, or publish rights by default.
+- `publisher` can publish documents if workflow conditions hold.
 
-Bảng policy minh họa:
+Illustrative policy table:
 
-| Tenant | Role | Resource | Action rule | Condition | Effect |
+| Tenant | Role | Resource | Action Rule | Condition | Effect |
 | --- | --- | --- | --- | --- | --- |
-| `tenant-a` | `viewer` | `document` | `group:document-viewer` | Thuộc tenant | allow |
-| `tenant-a` | `editor` | `document` | `group:document-editor` | Thuộc tenant | allow |
-| `tenant-a` | `editor` | `document` | `document:update` | Tài liệu bị khóa (`locked`) | deny |
-| `tenant-a` | `publisher` | `document` | `document:publish` | Bản thảo đã được duyệt | allow |
-| `tenant-a` | `analyst` | `report` | `report:export` | Tài khoản đã hoàn thành yêu cầu bổ sung | allow |
+| `tenant-a` | `viewer` | `document` | `group:document-viewer` | Belongs to tenant | allow |
+| `tenant-a` | `editor` | `document` | `group:document-editor` | Belongs to tenant | allow |
+| `tenant-a` | `editor` | `document` | `document:update` | Document is `locked` | deny |
+| `tenant-a` | `publisher` | `document` | `document:publish` | Draft has been approved | allow |
+| `tenant-a` | `analyst` | `report` | `report:export` | Account completed additional requirements | allow |
 
-Hãy xét `user-42` có role `editor` **trong tenant-a**, muốn cập nhật `doc-7` của tenant-a:
+Consider `user-42` holding the `editor` role **in tenant-a**, wanting to update `doc-7` of tenant-a:
 
-1. Backend xác thực phiên/token, lấy principal `user-42`.
-2. Backend tải membership hiện hành của `user-42` tại `tenant-a`, xác nhận role `editor` vẫn hiệu lực.
-3. Backend lấy `doc-7` bằng truy vấn có điều kiện tenant. Resource này phải thật sự thuộc `tenant-a`.
-4. Handler xác định request action `document:update`.
-5. Action matcher thấy `document:update` nằm trong `group:document-editor`, nên grant của `editor` có thể áp dụng.
-6. Nếu `doc-7` bị khóa, policy `deny` cụ thể cũng khớp. Theo chiến lược **deny overrides**, kết quả cuối là **Deny**. Nếu không bị khóa và các điều kiện khác đạt, kết quả là **Allow**.
+1. The backend authenticates the session/token and obtains principal `user-42`.
+2. The backend loads the current membership of `user-42` in `tenant-a`, confirming the `editor` role is still active.
+3. The backend loads `doc-7` via a tenant-scoped query. The resource must truly belong to `tenant-a`.
+4. The handler determines the request action `document:update`.
+5. The action matcher finds `document:update` in `group:document-editor`, so the `editor` grant is applicable.
+6. If `doc-7` is locked, the specific `deny` policy also matches. Under **deny overrides**, the final result is **Deny**. If unlocked and all other conditions pass, the result is **Allow**.
 
-Với cùng token/membership nhưng tài liệu nằm trong `tenant-b`, request phải bị từ chối, dù action matcher vẫn có thể trả `true`. Tương tự, nếu `user-42` gọi `document:publish` thì policy editor không khớp action này; hệ thống không được suy quyền phát hành từ quyền cập nhật.
+With the same token/membership but a document in `tenant-b`, the request must be denied even though the action matcher still returns `true`. Similarly, if `user-42` calls `document:publish`, the editor policy does not match that action; the system must not infer publish rights from update rights.
 
-### Minh họa hàm đánh giá policy
+### Illustrating the Policy Evaluation Function
 
-Giả mã sau tập trung vào mối quan hệ giữa matcher và quyết định cuối. Các đối tượng `principal`, `membership`, `resource` phải được nạp hoặc xác minh **ở server**. Điều kiện `rule.condition` biểu thị logic được định nghĩa từ policy đáng tin, không phải JavaScript do người gọi API gửi lên.
+The following pseudocode focuses on the relationship between the matcher and the final decision. `principal`, `membership`, and `resource` objects must be loaded or verified **on the server**. `rule.condition` represents logic defined by trusted policies, never JavaScript sent by an API caller.
 
 ~~~ts
 type Effect = "allow" | "deny";
@@ -262,7 +262,7 @@ type Context = {
     ownerId: string;
     state: "draft" | "approved" | "locked";
   };
-  action: string; // Do handler server ánh xạ
+  action: string; // Mapped by server handler
 };
 
 type Rule = {
@@ -275,7 +275,7 @@ type Rule = {
 };
 
 function authorize(context: Context, policies: readonly Rule[]): boolean {
-  // Membership và resource phải cùng tenant được yêu cầu.
+  // Membership and resource must share the requested tenant.
   if (!context.membership.active) return false;
   if (context.membership.tenantId !== context.requestedTenantId) {
     return false;
@@ -292,22 +292,22 @@ function authorize(context: Context, policies: readonly Rule[]): boolean {
     rule.condition(context)
   );
 
-  // Explicit deny thắng các allow khớp; không có allow => deny.
+  // Explicit deny beats matching allows; no allow => deny.
   if (applicable.some((rule) => rule.effect === "deny")) return false;
   return applicable.some((rule) => rule.effect === "allow");
 }
 ~~~
 
-Cách triển khai thực tế có thể dùng policy engine thay vì tự viết hàm. Điểm không thay đổi là thứ tự tin cậy và đầy đủ điều kiện: **danh tính được xác minh → action chuẩn từ server → kiểm tra subject/tenant/resource/context → kết hợp hiệu lực policy**.
+Real implementations may use a policy engine rather than hand-writing this function. What never changes is the trust chain and completeness of conditions: **verified identity → canonical action from server → subject/tenant/resource/context checks → combining policy effects**.
 
-Hàm trên cố ý đơn giản: không mô tả tra cứu membership, transaction của thao tác ghi, cache/revocation hay phân quyền theo hàng dữ liệu. Các thành phần này phải được xử lý trong kiến trúc thực tế.
+The function above is intentionally simplified: it omits membership lookup, write-operation transactions, caching/revocation, and row-level authorization. Those components must be handled in real architecture.
 
-## 5. Action matcher trong cú pháp policy language
+## 5. Action Matchers in Policy Language Syntax
 
-Các hệ thống dùng tên khác nhau cho cùng một khái niệm: *matcher expression*, *action condition*, *operation matching*, *permission evaluation*. Một DSL minh họa có thể trông như sau:
+Different systems use different names for the same concept: *matcher expression*, *action condition*, *operation matching*, or *permission evaluation*. An illustrative DSL might look like:
 
 ~~~text
-# Pseudocode; không phải cú pháp bắt buộc của một engine cụ thể
+# Pseudocode; not mandatory syntax for a specific engine
 allow if
     authenticated(request.subject)
     and active_member(request.subject, request.tenant)
@@ -318,87 +318,87 @@ allow if
     and conditions_match(request, policy)
 ~~~
 
-Trong một engine kiểu Casbin, biểu thức matcher thường được ký hiệu `r.act == p.act` cho khớp chính xác: `r` là request và `p` là hàng policy. Nếu cần nhóm action, một hàm nhóm hoặc matcher tùy biến có thể thay phép so sánh chính xác; phải cấu hình semantics của hàm đó rõ ràng và kiểm thử các trường hợp phủ định. Cú pháp cụ thể của từng policy engine, cách gom nhóm và thứ tự đánh giá policy có thể khác nhau.
+In a Casbin-style engine, the matcher expression is often written `r.act == p.act` for exact match: `r` is the request and `p` is a policy row. If action grouping is needed, a group helper or custom matcher can replace exact equality; the helper's semantics must be configured explicitly and tested for negative cases. Specific syntax, grouping mechanisms, and policy evaluation order vary across policy engines.
 
-Các lỗi logic hay gặp khi viết expression:
+Common logic bugs when writing expressions:
 
-| Biểu thức hoặc cách làm | Vấn đề | Cách điều chỉnh |
+| Expression or Practice | Issue | Fix |
 | --- | --- | --- |
-| `actionMatch(act, pattern)` rồi trả Allow ngay | Bỏ qua subject, object, tenant, context | Chỉ dùng matcher như một điều kiện trong policy tổng |
-| `req.action == "read" || "list"` trong ngôn ngữ có truthiness | Nhánh `"list"` có thể luôn truthy | Viết so sánh đầy đủ hoặc phép `in` theo cú pháp engine |
-| `role == "admin" || action == "read"` đặt sai dấu ngoặc | Action read có thể bỏ qua role/tenant | Đặt ranh giới tenant/resource ngoài mọi nhánh cấp quyền |
-| `startsWith(act, "read")` | Khớp cả `readSecrets` | Dùng enum action chuẩn và so khớp chính xác |
-| `regexMatch(act, policyPattern)` với pattern không giới hạn | Grant rộng, regex lỗi hoặc tốn tài nguyên | Hạn chế pattern, anchor, validate policy, ưu tiên nhóm liệt kê |
-| `not actionMatch(act, "delete")` làm điều kiện allow | Mọi action mới (kể cả nhạy cảm) được cấp | Dùng allowlist tường minh và default deny |
+| `actionMatch(act, pattern)` returning Allow immediately | Skips subject, object, tenant, context | Use matcher strictly as one condition inside the full policy |
+| `req.action == "read" \|\| "list"` in languages with truthiness | `"list"` branch may always be truthy | Write full comparisons or `in` operator per engine syntax |
+| `role == "admin" \|\| action == "read"` with misplaced parentheses | Read action may bypass role/tenant | Keep tenant/resource boundaries outside all grant branches |
+| `startsWith(act, "read")` | Also matches `readSecrets` | Use canonical action enums and exact matching |
+| `regexMatch(act, policyPattern)` with unbounded pattern | Overbroad grant, broken regex, or high resource cost | Restrict patterns, anchor, validate policies, prefer enumerated groups |
+| `not actionMatch(act, "delete")` as allow condition | Every new action (even sensitive ones) is granted | Use explicit allowlists and default deny |
 
-Cần chú ý cú pháp phủ định. Ví dụ policy `allow if action != "document:delete"` tự động cho phép `document:publish`, `document:assign-owner` và mọi action mới nếu các điều kiện khác đúng. Đây là lỗi phổ biến khi dùng chính sách theo kiểu “cho mọi thứ trừ…” trong một hệ thống liên tục bổ sung nghiệp vụ.
+Watch out for negation syntax. For instance, `allow if action != "document:delete"` automatically permits `document:publish`, `document:assign-owner`, and any new action whenever other conditions hold. This is a common pitfall when writing "allow everything except..." policies in systems where new business operations are continuously added.
 
-## 6. Kết hợp RBAC, ABAC và quyền cấp đối tượng
+## 6. Combining RBAC, ABAC, and Object-Level Permissions
 
-Action matcher không thay thế những mô hình phân quyền này; nó cung cấp điều kiện chung cho chúng:
+An action matcher does not replace these authorization models; it provides a shared condition for them:
 
-**RBAC:** Policy ánh xạ role vào tập action. Chẳng hạn `editor` khớp `document:update`, còn `viewer` chỉ khớp `document:read` và `document:list`. Role phải lấy từ membership tin cậy, có tenant scope, thay vì header client hoặc claim chưa được xác minh.
+**RBAC:** Policies map roles to action sets. For instance, `editor` matches `document:update`, while `viewer` matches only `document:read` and `document:list`. Roles must come from trusted, tenant-scoped memberships rather than client headers or unverified claims.
 
-**ABAC:** Action matcher có thể khớp `document:publish`, nhưng điều kiện ABAC chặn nếu tài liệu chưa được duyệt, người phát hành chưa đáp ứng yêu cầu phân tách trách nhiệm, hoặc thao tác xảy ra ngoài giai đoạn cho phép.
+**ABAC:** The action matcher may match `document:publish`, yet ABAC conditions block the request if the document is unapproved, the publisher fails separation-of-duties requirements, or the operation occurs outside the permitted window.
 
-**Quyền cấp đối tượng:** Hai tài liệu cùng loại có thể có quyền khác nhau. `document:update` có thể hợp lệ với `doc-7` do người dùng sở hữu, nhưng không hợp lệ với `doc-8` đang thuộc nhóm khác hoặc đã khóa. Chỉ so khớp action không xét quan hệ chủ thể với object.
+**Object-level permissions:** Two documents of the same type can have different permissions. `document:update` may be valid for `doc-7` owned by the user, yet invalid for `doc-8` belonging to another group or currently locked. Matching the action alone ignores the subject's relationship to the object.
 
-**Multi-tenant:** `tenant-a` và `tenant-b` có thể cùng định nghĩa nhóm `document-editor`. Chủ thể có role editor trong tenant A không được chỉnh sửa tài liệu tenant B. Phải kiểm tra membership theo tenant **và** ràng buộc tenant trên tài nguyên tại tầng truy vấn/ghi dữ liệu, không chỉ trong chuỗi action.
+**Multi-tenant:** `tenant-a` and `tenant-b` can both define a `document-editor` group. A subject with the editor role in tenant A must not edit tenant B's documents. Check tenant membership **and** enforce tenant constraints on the resource at the data query/write layer, not merely in the action string.
 
-**Quy tắc an toàn:** `allow = actionMatched && subjectAuthorized && resourceAuthorized && tenantAuthorized && contextAllowed` (và không có policy deny thắng theo thuật toán kết hợp được chọn).
+**Safety rule:** `allow = actionMatched && subjectAuthorized && resourceAuthorized && tenantAuthorized && contextAllowed` (with no winning deny policy under the chosen combining algorithm).
 
-## 7. Chính sách ở server và vòng đời thay đổi quyền
+## 7. Server-Side Policy and the Permission Change Lifecycle
 
-Để matcher hoạt động nhất quán, nên quản lý cùng lúc **registry action**, **định nghĩa nhóm**, **policy** và **handler**:
+For consistent matcher behavior, manage **the action registry**, **group definitions**, **policies**, and **handlers** together:
 
-1. **Khai báo registry hành động chuẩn** tại một nguồn được quản lý phiên bản. Mọi handler cần biết action tương ứng; action không được khai báo phải bị từ chối.
-2. **Ánh xạ action từ nghiệp vụ của handler**, không tin field `action` hoặc `role` do client tự khai để cấp quyền. Nếu một endpoint có nhiều nhánh thao tác, kiểm tra action cho từng nhánh thực hiện.
-3. **Tạo nhóm action tường minh**, yêu cầu review khi thêm/xóa hành động, đặc biệt với các nhóm cấp quyền rộng. Không tự động cho phép action vừa thêm vào chỉ vì chúng có cùng prefix.
-4. **Lưu và kiểm tra policy qua quy trình quản trị**: validate cú pháp và action tham chiếu tồn tại, kiểm tra phạm vi tenant, effect và thứ tự ưu tiên. Chỉ người được ủy quyền mới sửa policy.
-5. **Đánh giá ở server tại điểm thực thi**, kể cả API, queue consumer, scheduled job, export và truy cập gián tiếp. Ẩn nút trên UI chỉ hỗ trợ trải nghiệm, không tạo ranh giới bảo mật.
-6. **Xử lý độ mới và cache**: thay đổi policy, role, membership, hoặc group action có thể làm cache quyết định cũ không còn đúng. Dùng TTL, version hoặc invalidation phù hợp; thao tác nhạy cảm có thể cần kiểm tra quyền mới nhất.
-7. **Audit quyết định** với principal ID, tenant, action chuẩn, resource ID/type, policy/version, allow/deny, reason code và correlation ID. Không đưa credential nhạy cảm vào log.
+1. **Declare a canonical action registry** in a version-controlled source. Every handler must know its corresponding action; undeclared actions must be rejected.
+2. **Derive the action from handler business logic**; never trust client-supplied `action` or `role` fields for authorization. If an endpoint branches across multiple operations, check the action for the specific branch executed.
+3. **Create explicit action groups** requiring review when adding or removing actions, especially for broad grants. Never automatically permit newly added actions simply because they share a prefix.
+4. **Store and validate policies via governance:** validate syntax and that referenced actions exist, check tenant scope, effect, and precedence. Only authorized principals may edit policies.
+5. **Evaluate on the server at enforcement points**, including APIs, queue consumers, scheduled jobs, exports, and indirect access paths. Hiding UI buttons improves UX only and creates no security boundary.
+6. **Handle freshness and caching:** changes to policies, roles, memberships, or action groups can invalidate cached decisions. Use appropriate TTLs, versions, or invalidation; sensitive operations may require checking the latest permissions.
+7. **Audit decisions** with principal ID, tenant, canonical action, resource ID/type, policy/version, allow/deny, reason code, and correlation ID. Never put sensitive credentials in logs.
 
-Với thao tác ghi, còn cần tránh khoảng thời gian giữa lúc kiểm quyền và lúc cập nhật dữ liệu gây lệch điều kiện (TOCTOU). Ví dụ tài liệu được chuyển sang `locked` ngay sau khi kiểm tra. Hãy đưa điều kiện trạng thái và tenant vào câu lệnh cập nhật có tính nguyên tử, hoặc dùng transaction/locking phù hợp.
+For writes, also guard against condition drift between permission check and data update (TOCTOU)—for example, when a document transitions to `locked` right after the check. Include state and tenant conditions in an atomic update statement, or use appropriate transactions/locking.
 
-Khi kiểm toán, cần giải thích “policy nào khớp action và điều kiện nào làm kết quả Deny/Allow”, không chỉ ghi “access denied”. Tránh tiết lộ cấu trúc nội bộ hoặc sự tồn tại tài nguyên thuộc tenant khác qua response.
+When auditing, explain "which policy matched the action and which condition caused Deny/Allow," rather than merely logging "access denied." Avoid leaking internal structures or the existence of cross-tenant resources in responses.
 
-## 8. Kiểm thử action matcher và quyết định cuối
+## 8. Testing Action Matchers and Final Decisions
 
-Các test hàm matcher nên bao phủ các cặp action/pattern sau:
+Matcher unit tests should cover these action/pattern pairs:
 
-| Requested action | Policy action rule | Matcher | Lý do |
+| Requested Action | Policy Action Rule | Matcher | Reason |
 | --- | --- | --- | --- |
-| `document:read` | `document:read` | true | Khớp chính xác |
-| `document:update` | `document:read` | false | Đọc không bao gồm sửa |
-| `document:update` | `group:document-editor` | true | Action được liệt kê trong nhóm |
-| `document:publish` | `group:document-editor` | false | Publish không có trong nhóm |
-| `document:delete` | `group:document-editor` | false | Delete không có trong nhóm |
-| `report:export` | `group:document-editor` | false | Khác loại tài nguyên/action |
-| `document:read ` | `document:read` | false | Chuỗi không canonical |
-| `document:archive` | `group:document-editor` | false | Action chưa đăng ký; fail closed |
-| `document:read` | `group:unknown` | false | Nhóm không tồn tại |
+| `document:read` | `document:read` | true | Exact match |
+| `document:update` | `document:read` | false | Read does not imply update |
+| `document:update` | `group:document-editor` | true | Action is listed in the group |
+| `document:publish` | `group:document-editor` | false | Publish is not in the group |
+| `document:delete` | `group:document-editor` | false | Delete is not in the group |
+| `report:export` | `group:document-editor` | false | Different resource/action type |
+| `document:read ` | `document:read` | false | Non-canonical string |
+| `document:archive` | `group:document-editor` | false | Unregistered action; fail closed |
+| `document:read` | `group:unknown` | false | Group does not exist |
 
-Các test tích hợp phải bổ sung ngữ cảnh để chứng minh **matcher đúng vẫn chưa đủ**:
+Integration tests must add context to prove that **a right matcher alone is not enough**:
 
-| Tình huống | Kết quả cuối |
+| Scenario | Final Result |
 | --- | --- |
-| Editor tenant A sửa tài liệu tenant A chưa khóa | Allow nếu tất cả điều kiện khác đạt |
-| Editor tenant A sửa tài liệu tenant B | Deny (cross-tenant) |
-| Editor tenant A sửa tài liệu tenant A đang khóa | Deny theo explicit deny |
-| Viewer tenant A gửi `PATCH`, tự khai `X-Action: document:read` | Deny; backend dùng action `document:update` |
-| Editor gọi endpoint publish nhưng policy chỉ cho update | Deny |
-| Member bị thu hồi role editor nhưng token còn hạn | Deny theo nguồn role/membership hiện hành và chính sách thu hồi |
-| Không có policy nào khớp | Deny mặc định |
-| Một allow và một deny cùng khớp | Deny theo thuật toán deny-overrides đã chọn |
-| Action mới được thêm vào registry mà chưa cấp policy | Deny |
-| Cache policy stale khi vừa sửa quyền | Quyết định phù hợp cơ chế invalidation/TTL được công bố; kiểm tra giới hạn rủi ro |
+| Tenant A editor updates unlocked tenant A document | Allow if all other conditions pass |
+| Tenant A editor updates tenant B document | Deny (cross-tenant) |
+| Tenant A editor updates locked tenant A document | Deny per explicit deny |
+| Tenant A viewer sends `PATCH` with self-claimed `X-Action: document:read` | Deny; backend uses `document:update` |
+| Editor calls publish endpoint when policy grants only update | Deny |
+| Member has editor role revoked while token is still valid | Deny per current role/membership source and revocation policy |
+| No policy matches | Default deny |
+| Both an allow and a deny match | Deny per chosen deny-overrides algorithm |
+| New action added to registry without a granted policy | Deny |
+| Policy cache is stale right after permission change | Decision aligns with published invalidation/TTL mechanism; verify risk bounds |
 
-Cũng cần kiểm tra các lỗi do chính matcher gây ra: chuỗi khác chữ hoa/chữ thường, ký tự trắng, tên action quá dài, ký tự lạ, wildcard sai cú pháp, regex không hợp lệ, policy chứa action chưa đăng ký, policy của tenant khác và sự kiện thay đổi action group. Các bài test này nên áp dụng cho cả các phiên bản schema/policy engine được hỗ trợ.
+Also test errors originating from the matcher itself: casing differences, whitespace, overly long action names, unusual characters, malformed wildcards, invalid regexes, policies referencing unregistered actions, cross-tenant policies, and action group change events. Run these tests across all supported schema/policy engine versions.
 
-## 9. Bài tập thực hành
+## 9. Hands-on Exercise
 
-Hệ thống có action:
+A system defines these actions:
 
 ~~~text
 invoice:read
@@ -407,31 +407,31 @@ invoice:approve
 invoice:refund
 ~~~
 
-Quy định: role `accountant` trong `tenant-x` được `invoice:read` và `invoice:update`; role `approver` được `invoice:approve` nếu hóa đơn ở trạng thái `pending`. Không ai được `invoice:refund` nếu không có policy riêng. Một người có thể mang nhiều role và chỉ trong tenant mà membership còn hiệu lực.
+Rules: the `accountant` role in `tenant-x` gets `invoice:read` and `invoice:update`; the `approver` role gets `invoice:approve` if the invoice is in `pending` state. No one gets `invoice:refund` without a dedicated policy. A person can hold multiple roles, strictly within tenants where membership is active.
 
-**Bài 1:** Viết nhóm `group:invoice-accountant` bằng cách liệt kê action. Có nên dùng `invoice:*` không?
+**Task 1:** Write `group:invoice-accountant` by enumerating actions. Should `invoice:*` be used?
 
-**Bài 2:** Người dùng có role accountant gọi `POST /tenants/tenant-x/invoices/i9/approve` và gửi body `{"action":"invoice:update"}`. Backend phải dùng action nào, và quyết định quyền là gì nếu người dùng không có role approver?
+**Task 2:** A user with the accountant role calls `POST /tenants/tenant-x/invoices/i9/approve` and sends body `{"action":"invoice:update"}`. Which action must the backend use, and what is the authorization decision if the user lacks the approver role?
 
-**Bài 3:** Người dùng có role approver trong tenant X gọi approve trên hóa đơn `i9` của tenant Y, với `status = pending`. Action matcher trả `true` nhưng quyết định cuối là gì?
+**Task 3:** A user with the approver role in tenant X calls approve on invoice `i9` of tenant Y, with `status = pending`. The action matcher returns `true`, so what is the final decision?
 
-**Bài 4:** Một policy `allow action != "invoice:refund"` được dùng để bảo vệ invoice. Nêu một cách lạm quyền có thể xảy ra và thay bằng điều kiện an toàn hơn.
+**Task 4:** A policy `allow action != "invoice:refund"` is used to protect invoices. State one possible abuse vector and replace it with a safer condition.
 
-### Đáp án tham khảo
+### Reference Solutions
 
-1. Nhóm accountant gồm đúng `invoice:read` và `invoice:update`. Không dùng wildcard `invoice:*` vì sẽ bao gồm approve/refund và có thể tự động bao gồm các action nhạy cảm được tạo sau này.
-2. Backend suy action từ handler là `invoice:approve`, bỏ qua body `action` để xác định quyền; nếu không có role approver hoặc policy cho approve, trả **Deny**.
-3. **Deny** vì membership của tenant X không cấp quyền với resource tenant Y. Action match chỉ kiểm tra tên hành động.
-4. Điều kiện phủ định cho phép mọi action ngoài refund, bao gồm cả approve hay một action mới chưa được xem xét. Thay bằng allowlist action cụ thể cho từng role và default deny, kết hợp kiểm tra resource, tenant và ABAC.
+1. The accountant group contains exactly `invoice:read` and `invoice:update`. Do not use the `invoice:*` wildcard because it would include approve/refund and could automatically pull in sensitive actions created later.
+2. The backend derives `invoice:approve` from the handler, ignoring the `action` body field for authorization; without the approver role or an approve policy, it returns **Deny**.
+3. **Deny** because membership in tenant X does not grant access to tenant Y's resources. Action matching checks only the action name.
+4. The negation condition permits every action other than refund, including approve or any unreviewed new action. Replace it with an explicit action allowlist per role and default deny, combined with resource, tenant, and ABAC checks.
 
-## 10. Checklist khi review action matcher
+## 10. Checklist When Reviewing Action Matchers
 
-- Hành động của request có được suy ra từ **operation thực sự trên server** và nằm trong registry canonical?
-- Matcher phân biệt rõ hành động nhạy cảm như `read`, `update`, `approve`, `publish`, `export`, `delete`?
-- Nhóm action/wildcard có phạm vi xác định và không tự cho phép quyền mới ngoài ý định?
-- Kết quả matcher chỉ là một điều kiện, được kết hợp với subject, tài nguyên, quyền đối tượng, tenant và ngữ cảnh?
-- Hiệu lực allow/deny, quy tắc ưu tiên và **default deny** đã được định nghĩa và kiểm thử?
-- Khi sửa policy hoặc membership, cache/phiên bản quyền và log kiểm toán có phản ánh thay đổi?
-- Các request tương đương qua REST, GraphQL, queue, batch/export đều đi qua kiểm quyền tại server?
+- Is the request's action derived from the **actual server operation** and listed in the canonical registry?
+- Does the matcher clearly distinguish sensitive actions like `read`, `update`, `approve`, `publish`, `export`, and `delete`?
+- Are action groups/wildcards tightly scoped without automatically permitting unintended new actions?
+- Is the matcher result only one condition combined with subject, resource, object-level permissions, tenant, and context?
+- Are allow/deny effects, precedence rules, and **default deny** defined and tested?
+- When editing policies or memberships, do caches/permission versions and audit logs reflect the changes?
+- Do equivalent requests via REST, GraphQL, queues, and batch/export jobs all pass through server-side authorization?
 
-**Điểm cần ghi nhớ:** Action matcher trả lời “hành động này có khớp điều khoản action trong policy không?”. Quyết định cấp quyền phải trả lời tiếp “chủ thể này được thực hiện hành động ấy trên **đúng tài nguyên**, trong **đúng tenant** và **đúng ngữ cảnh hiện tại** hay không?”. Chỉ khi toàn bộ chính sách hợp lệ và kết hợp hiệu lực cho phép, hệ thống mới được thực thi hành động.
+**Key takeaway:** An action matcher answers "does this action match the action clause in the policy?". An authorization decision must further answer "is this subject allowed to perform that action on the **right resource**, in the **right tenant**, and under the **current context**?". Only when the entire policy is valid and the combined effect permits may the system execute the action.

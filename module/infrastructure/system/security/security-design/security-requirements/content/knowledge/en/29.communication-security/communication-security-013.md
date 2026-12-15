@@ -1,222 +1,222 @@
-# Third-party integration security — Yêu cầu bảo mật khi tích hợp bên thứ ba
+# Third-party integration security — Security requirements for third-party integrations
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Một tích hợp bên thứ ba mở thêm đường đi cho dữ liệu, quyền truy cập và quyết định nghiệp vụ. Ứng dụng có thể gửi thông tin khách hàng tới dịch vụ chăm sóc khách hàng, gọi nhà cung cấp thanh toán, nhận webhook hoặc cho một đối tác đọc dữ liệu qua API. Mỗi đường đi tạo ra một quan hệ tin cậy cần được giới hạn và kiểm chứng.
+A third-party integration opens new paths for data, access privileges, and business decisions. An application may send customer data to a support service, call a payment provider, receive webhooks, or let a partner read data via APIs. Each path establishes a trust relationship that must be bounded and verified.
 
-Trong chương **Communication security**, bài học này tập trung vào cách biến mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu bảo mật cụ thể cho các đường tích hợp. Kết quả cần có là đặc tả mà nhóm kiến trúc, phát triển, kiểm thử và vận hành có thể cùng sử dụng: ai được giao tiếp, được gửi dữ liệu gì, được phép thực hiện hành động nào, kiểm tra bằng cách nào và xử lý ra sao khi niềm tin không còn hợp lệ.
+In the **Communication security** chapter, this lesson focuses on turning information security objectives and threat models into concrete security requirements for integration paths. The needed output is a specification that architecture, engineering, QA, and operations teams can all share: who may communicate, what data may be sent, which actions are allowed, how compliance is tested, and how the system responds when trust no longer holds.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định tài sản, hướng giao tiếp và ranh giới tin cậy của một tích hợp.
-- Viết yêu cầu về xác thực, phân quyền, bảo vệ dữ liệu, logging và phục hồi.
-- Liên kết mỗi yêu cầu với rủi ro, thành phần thực thi và tiêu chí kiểm thử.
-- Xác định bằng chứng cần thu thập trước khi đưa tích hợp vào vận hành và khi thay đổi nhà cung cấp.
+- Identify assets, communication directions, and trust boundaries of an integration.
+- Write requirements for authentication, authorization, data protection, logging, and recovery.
+- Link each requirement to risks, enforcement components, and testing criteria.
+- Define evidence needed before promoting an integration to operations and when changing providers.
 
-Các con số trong ví dụ là **giả định của một hệ thống minh họa**, cần điều chỉnh theo mức độ rủi ro, hợp đồng và hành vi thực tế của nhà cung cấp. Chúng không phải ngưỡng bắt buộc cho mọi hệ thống.
+Numbers in examples are **assumptions of an illustrative system**, requiring adjustment to real risk levels, contracts, and provider behavior. They are not mandatory thresholds for every system.
 
-## 2. Nhìn tích hợp như một chuỗi quyết định tin cậy
+## 2. Viewing integrations as a chain of trust decisions
 
-### 2.1. Phân biệt các hướng giao tiếp
+### 2.1. Distinguishing communication directions
 
-| Hướng tích hợp | Ví dụ | Câu hỏi bảo mật chính |
-| --- | --- | --- |
-| Hệ thống gọi ra ngoài | Backend gọi API thanh toán | Đang kết nối đúng nhà cung cấp chưa? Có gửi vượt dữ liệu hoặc quyền cần thiết không? |
-| Bên ngoài gọi vào | Nhà cung cấp gửi webhook | Ai tạo thông điệp? Thông điệp có bị sửa, phát lại hoặc xử lý lặp không? |
-| Đối tác sử dụng API của hệ thống | Đơn vị vận chuyển lấy danh sách đơn | Đối tác được đọc đối tượng nào và cho tenant nào? |
-| Người dùng ủy quyền qua nhà cung cấp | Liên kết tài khoản dịch vụ bên ngoài | Quyền cấp có đúng mục đích, thời hạn và người sở hữu tài khoản không? |
-| Thư viện hoặc SDK trong tiến trình | SDK gửi telemetry | Mã đó có thể truy cập dữ liệu, secret và mạng nào trong ứng dụng? |
+| Integration direction | Example | Primary security questions |
+|---|---|---|
+| System calls outbound | Backend calls payment API | Is it connecting to the right provider? Is it sending excess data or privileges? |
+| External system calls inbound | Provider sends webhook | Who created the message? Was it tampered with, replayed, or processed twice? |
+| Partner consumes system API | Shipping carrier fetches order list | Which objects and which tenants may the partner read? |
+| User delegates via provider | Linking an external service account | Are granted permissions scoped to the right purpose, duration, and account owner? |
+| In-process library or SDK | SDK emits telemetry | Which app data, secrets, and networks can that code reach? |
 
-Một API key hợp lệ chỉ chứng minh bên gọi có credential tương ứng. Nó không tự chứng minh rằng bên gọi được sửa một đơn hàng cụ thể. TLS bảo vệ kết nối, nhưng một phản hồi đi qua TLS vẫn có thể chứa dữ liệu sai, trường thừa hoặc giá trị gây nguy hiểm khi ứng dụng sử dụng.
+A valid API key proves only that the caller holds that credential. It does not prove the caller is allowed to modify a specific order. TLS protects the connection, yet a response arriving over TLS can still carry bad data, excess fields, or dangerous values when used by the application.
 
-SDK chạy trong tiến trình còn có thể dùng quyền của chính ứng dụng. Vì vậy, yêu cầu giao tiếp an toàn cần đi cùng việc đánh giá dependency, giới hạn dữ liệu và kiểm soát egress; không thể chỉ kiểm tra URL của nhà cung cấp.
+An in-process SDK can also exercise the application's own privileges. Safe-communication requirements must therefore pair with dependency review, data minimization, and egress control; checking only the provider's URL is insufficient.
 
-### 2.2. Ví dụ xuyên suốt: tích hợp thanh toán
+### 2.2. Running example: payment integration
 
-Giả sử nền tảng bán hàng gọi nhà cung cấp PayPartner để tạo phiên thanh toán. PayPartner gửi webhook khi thanh toán thành công. Hệ thống lưu trạng thái đơn hàng và có thể gửi một số thông tin sang dịch vụ chăm sóc khách hàng.
+Suppose a commerce platform calls provider PayPartner to create a payment session. PayPartner sends a webhook when payment succeeds. The system persists order status and may send selected details to a customer-support service.
 
-Các tài sản quan trọng gồm:
+Critical assets include:
 
-- Credential tạo thanh toán và hoàn tiền.
-- Mã đơn hàng, số tiền, loại tiền, tenant và trạng thái thanh toán.
-- Dữ liệu khách hàng được chia sẻ.
-- Khả năng xác định một thông báo là hợp lệ và xử lý mỗi tác động nghiệp vụ đúng số lần cho phép.
-- Nhật ký đủ để điều tra mà không làm lộ secret hoặc dữ liệu cá nhân.
+- Credentials for payment creation and refunds.
+- Order IDs, amounts, currencies, tenants, and payment status.
+- Shared customer data.
+- Ability to verify message validity and process each business effect only the permitted number of times.
+- Logs sufficient for investigation without exposing secrets or personal data.
 
-Ranh giới tin cậy nằm giữa người dùng và backend, backend và PayPartner, PayPartner và điểm nhận webhook, điểm nhận và hàng đợi nội bộ, cũng như giữa các tenant.
+Trust boundaries lie between users and backend, backend and PayPartner, PayPartner and webhook ingress, ingress and internal queues, as well as across tenants.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> A["Backend và kiểm tra quyền"]
+    U["User"] --> A["Backend and authorization checks"]
     A --> C["Integration adapter"]
-    C --> E["Kiểm soát kết nối ra ngoài"]
+    C --> E["Outbound connection controls"]
     E --> P["PayPartner"]
-    P --> W["Webhook ingress: xác minh và kiểm tra schema"]
-    W --> I["Inbox bền vững và chống trùng"]
-    I --> B["Worker nghiệp vụ"]
-    B --> D["CSDL đơn hàng"]
+    P --> W["Webhook ingress: verification and schema checks"]
+    W --> I["Durable inbox and deduplication"]
+    I --> B["Business worker"]
+    B --> D["Orders DB"]
     C --> S["Secret manager"]
-    W --> L["Audit log đã lọc dữ liệu"]
+    W --> L["Sanitized audit logs"]
     B --> L
 ```
 
-Sơ đồ thể hiện nơi đặt biện pháp kiểm soát. Mỗi mũi tên vẫn cần được mô tả bằng danh tính, giao thức, dữ liệu, quyền hạn và hành vi khi lỗi.
+The diagram shows where controls sit. Every arrow still needs specifications for identity, protocol, data, permissions, and failure behavior.
 
-### 2.3. Từ đe dọa đến yêu cầu
+### 2.3. From threats to requirements
 
-| Đe dọa | Tác động | Yêu cầu cần hình thành |
-| --- | --- | --- |
-| Kẻ tấn công giả webhook “đã thanh toán” | Giao hàng khi chưa thu tiền | Xác thực thông điệp, kiểm tra liên kết giao dịch và chỉ chuyển trạng thái hợp lệ |
-| Credential bị lấy từ log | Đọc dữ liệu hoặc gọi nghiệp vụ trái phép | Không ghi secret, giới hạn scope, xoay vòng và thu hồi có kiểm chứng |
-| Một tenant dùng mã giao dịch của tenant khác | Rò rỉ hoặc sửa dữ liệu chéo tenant | Ánh xạ chủ thể và đối tượng từ dữ liệu tin cậy phía máy chủ |
-| Cùng sự kiện được gửi nhiều lần | Hoàn tiền hoặc giao hàng lặp | Khử trùng sự kiện và bảo đảm tác động nghiệp vụ có tính idempotent |
-| Nhà cung cấp trả URL do đối tượng khác kiểm soát | SSRF, truy cập tài nguyên nội bộ | Ràng buộc đích kết nối và kiểm tra từng kết nối thực tế |
-| Nhà cung cấp ngừng đáp ứng | Cạn tài nguyên và lan truyền lỗi | Timeout, giới hạn đồng thời, retry có ngân sách và đối soát |
-| Tài khoản nhà cung cấp bị chiếm quyền | Nhận dữ liệu sai dù chữ ký hợp lệ | Kiểm tra bất biến nghiệp vụ, giới hạn thiệt hại và có khả năng ngắt tích hợp |
+| Threat | Impact | Requirement to form |
+|---|---|---|
+| Attacker forges "paid" webhook | Fulfilling orders without payment | Authenticate message, verify transaction linkage, allow only valid state transitions |
+| Credentials extracted from logs | Unauthorized reads or business calls | Never log secrets; bound scope; verifiable rotation and revocation |
+| One tenant uses another tenant's transaction ID | Cross-tenant data exposure or mutation | Map principals and objects from trusted server-side data |
+| Same event delivered multiple times | Duplicate refunds or fulfillments | Event deduplication and idempotent business effects |
+| Provider returns a URL controlled by another party | SSRF, internal resource access | Bind target destinations and check every actual connection |
+| Provider stops responding | Resource exhaustion and cascading failures | Timeouts, concurrency caps, budgeted retries, and reconciliation |
+| Provider account compromised | Bad data accepted despite valid signatures | Business invariant checks, blast-radius limits, and kill-switch capability |
 
-Điểm cuối đặc biệt quan trọng: xác thực thành công không có nghĩa mọi nội dung được xác thực đều an toàn hoặc đúng về nghiệp vụ.
+The final row is especially important: successful authentication does not mean all authenticated content is safe or business-valid.
 
-## 3. Cấu trúc của một yêu cầu có thể kiểm chứng
+## 3. Structure of a verifiable requirement
 
-Câu “tích hợp phải an toàn” không cho biết phải triển khai hay kiểm thử gì. Một yêu cầu tốt nên nêu:
+Saying "the integration must be secure" tells nobody what to build or test. A good requirement should state:
 
-1. **ID và rủi ro:** yêu cầu xử lý mối đe dọa nào.
-2. **Chủ thể, đối tượng và điều kiện:** ai thực hiện, với dữ liệu nào, ở đường giao tiếp nào.
-3. **Hành vi bắt buộc:** điều phải làm và trường hợp phải từ chối.
-4. **Giới hạn đo được:** thời gian, kích thước, quyền hoặc số lần xử lý.
-5. **Điểm thực thi:** adapter, gateway, worker, CSDL hay cấu hình nhà cung cấp.
-6. **Tiêu chí chấp nhận và bằng chứng:** kịch bản kiểm thử, cấu hình, log hoặc kết quả diễn tập.
-7. **Chủ sở hữu:** nhóm chịu trách nhiệm thực thi, phê duyệt thay đổi và xử lý sự cố.
+1. **ID and risk:** which threat the requirement addresses.
+2. **Principal, object, and conditions:** who acts, on which data, over which communication path.
+3. **Mandatory behavior:** what must be done and what must be rejected.
+4. **Measurable bounds:** time, size, permissions, or processing counts.
+5. **Enforcement point:** adapter, gateway, worker, DB, or provider configuration.
+6. **Acceptance criteria and evidence:** test scenarios, configs, logs, or drill results.
+7. **Owner:** team responsible for implementation, change approval, and incident handling.
 
-Ví dụ:
+Example:
 
-> **TP-WH-01:** Với mọi webhook thay đổi trạng thái thanh toán, ingress phải xác minh chữ ký theo hợp đồng PayPartner trên đúng chuỗi byte được quy định, trước khi ghi nhận sự kiện để xử lý nghiệp vụ. Thông điệp thiếu chữ ký, sai chữ ký hoặc dùng khóa không được chấp nhận phải bị từ chối và không tạo thay đổi trạng thái đơn hàng.
+> **TP-WH-01:** For every payment-status-changing webhook, ingress must verify the signature under the PayPartner contract over the exact specified byte sequence before recording the event for business processing. Messages missing signatures, failing signatures, or using unaccepted keys must be rejected and produce no order state changes.
 
-Tiêu chí chấp nhận bao gồm sửa một byte của body, thay timestamp đã ký, thiếu header bắt buộc và dùng khóa đã thu hồi. Với từng trường hợp, cần kiểm tra cả phản hồi ở ingress lẫn việc không phát sinh tác động nghiệp vụ. Chỉ thấy HTTP 4xx chưa chứng minh rằng worker phía sau không xử lý dữ liệu.
+Acceptance criteria include altering one body byte, changing a signed timestamp, omitting a required header, and using a revoked key. For each case, inspect both the ingress response and the absence of business side effects. Seeing HTTP 4xx alone does not prove downstream workers did not process the data.
 
-Một trường hợp khác:
+Another example:
 
-> **TP-AUTHZ-01:** Credential dành cho tạo phiên thanh toán chỉ được cấp các quyền cần cho chức năng đó. Backend không được dùng credential có quyền hoàn tiền cho đường tạo phiên. Bằng chứng gồm cấu hình quyền tại nhà cung cấp và phép thử gọi nghiệp vụ ngoài phạm vi bằng credential đó.
+> **TP-AUTHZ-01:** Credentials used for payment-session creation must hold only permissions needed for that function. The backend must not use refund-capable credentials on the session-creation path. Evidence includes provider-side permission configs and test calls attempting out-of-scope operations using that credential.
 
-Nếu nhà cung cấp không hỗ trợ tách quyền, cần ghi rõ hạn chế, đánh giá rủi ro còn lại và xác định biện pháp thay thế. Không ghi “đã áp dụng least privilege” khi chưa có cơ chế thực thi tương ứng.
+If the provider does not support fine-grained permission splitting, document the limitation, assess residual risk, and identify compensating controls. Never mark "least privilege applied" when no enforcement mechanism exists.
 
-## 4. Đặc tả yêu cầu theo từng lớp
+## 4. Specifying requirements layer by layer
 
-### 4.1. Đích giao tiếp và bảo vệ đường truyền
+### 4.1. Communication targets and transport protection
 
-Đối với tích hợp server-to-server của ví dụ, đặc tả cần yêu cầu:
+For the example's server-to-server integration, specifications must require:
 
-- Dùng HTTPS với chính sách TLS được tổ chức phê duyệt; xác minh chuỗi chứng thư và hostname bằng cơ chế của nền tảng.
-- Không có cờ bỏ qua xác minh chứng thư trong cấu hình triển khai. Kết nối có chứng thư không hợp lệ phải thất bại.
-- Mỗi tích hợp có danh sách đích được cấu hình và kiểm soát thay đổi: scheme, hostname, cổng, và khi cần, đường dẫn hoặc nhóm API.
-- Không tự động chuyển credential hoặc header nhạy cảm tới đích redirect mới. Chỉ chấp nhận redirect khi có nhu cầu được đặc tả và đích mới được kiểm tra đầy đủ.
-- URL do người dùng, webhook hoặc phản hồi đối tác cung cấp không được mặc nhiên dùng làm đích kết nối.
-- Với chức năng bắt buộc tải tài nguyên từ URL, phải kiểm soát địa chỉ mạng thực tế được kết nối, bao gồm IPv4, IPv6 và các lần redirect; ngăn truy cập tài nguyên nội bộ, loopback, link-local hoặc dịch vụ metadata ngoài phạm vi cho phép.
-- Kiểm soát egress tại lớp mạng hoặc proxy hỗ trợ ràng buộc đích, để việc kiểm tra ở ứng dụng không trở thành lớp bảo vệ duy nhất.
+- Use HTTPS under organization-approved TLS policy; verify certificate chains and hostnames via platform mechanisms.
+- No certificate-verification bypass flags in deployment configs. Connections with invalid certificates must fail.
+- Each integration maintains a configured, change-controlled target list: scheme, hostname, port, and where needed, path or API group.
+- Never forward credentials or sensitive headers automatically to new redirect targets. Permit redirects only when explicitly specified and new targets pass full validation.
+- URLs from users, webhooks, or partner responses must never be dialed directly by default.
+- For features forced to fetch URLs, control real resolved network addresses across IPv4, IPv6, and redirects; block internal resources, loopback, link-local, or metadata services outside allowed scope.
+- Enforce egress at the network layer or target-enforcing proxy so application checks are not the sole line of defense.
 
-Kiểm tra chuỗi URL trước khi phân giải DNS là chưa đủ để ngăn việc đích thực tế thay đổi. Thiết kế cần tránh khoảng trống giữa kiểm tra địa chỉ và mở kết nối, đồng thời xét hành vi DNS, proxy và redirect của HTTP client.
+Checking URL strings prior to DNS resolution does not stop real destinations from changing. Designs must eliminate gaps between address validation and socket open while accounting for HTTP client DNS, proxy, and redirect behavior.
 
-Tiêu chí kiểm thử nên bao gồm hostname không được phép, chứng thư sai hostname, chứng thư hết hạn, redirect sang đích khác và các biến thể địa chỉ nội bộ. Phép thử phải chạy qua đúng HTTP client và cấu hình egress dùng khi triển khai.
+Test criteria should include disallowed hostnames, mismatched-hostname certificates, expired certificates, redirects to other targets, and internal address variants. Tests must execute through the real HTTP client and egress config used in deployment.
 
-### 4.2. Danh tính, credential và quyền hạn
+### 4.2. Identities, credentials, and permissions
 
-Chọn cơ chế theo khả năng của đối tác và mô hình tin cậy:
+Select mechanisms matching partner capabilities and trust models:
 
-| Cơ chế | Điều cần đặc tả | Điều không tự giải quyết |
-| --- | --- | --- |
-| API key | Phạm vi, lưu trữ, truyền tải, xoay vòng và thu hồi | Quyền trên từng đối tượng hoặc chống phát lại một thao tác nghiệp vụ |
-| OAuth 2.0 access token | Luồng cấp quyền phù hợp, scope, thời hạn và cách resource server xác minh token | Sự đúng đắn của dữ liệu và quyền nghiệp vụ ngoài scope được định nghĩa |
-| mTLS | Danh tính gắn với chứng thư, trust store, thay khóa và thu hồi | Quyền thao tác trên từng tenant hay đối tượng |
-| Chữ ký thông điệp | Thuật toán, khóa, dữ liệu được ký, timestamp và xử lý phát lại | Tính bí mật của nội dung hoặc việc bên ký đã bị xâm nhập |
+| Mechanism | What to specify | What it does NOT solve automatically |
+|---|---|---|
+| API key | Scope, storage, transport, rotation, and revocation | Per-object permissions or anti-replay for a business operation |
+| OAuth 2.0 access token | Appropriate grant flow, scopes, lifetimes, and how resource servers verify tokens | Data correctness or business rights beyond defined scopes |
+| mTLS | Certificate-bound identity, trust stores, key replacement, and revocation | Action permissions per tenant or object |
+| Message signatures | Algorithms, keys, signed scope, timestamps, and replay handling | Content confidentiality or compromised signers |
 
-Trong ví dụ thanh toán:
+In the payment example:
 
-- Secret được lưu trong secret manager và chỉ cấp cho workload cần dùng; không đưa vào mã nguồn, frontend, image build hoặc log.
-- Tách credential theo môi trường và chức năng khi nhà cung cấp hỗ trợ. Credential kiểm thử không được truy cập dữ liệu thật.
-- Không đặt secret trong query string vì URL có thể được ghi tại nhiều lớp trung gian.
-- Quyền đọc secret của workload phải được kiểm tra độc lập với quyền gọi API của credential.
-- Có quy trình xoay vòng chủ động và thu hồi khẩn cấp; kiểm thử cả khóa mới hoạt động lẫn khóa cũ bị từ chối sau thời điểm kết thúc chuyển đổi.
-- Không cho phép lỗi tải hoặc xác minh credential chuyển hệ thống sang chế độ bỏ qua xác thực.
+- Secrets reside in a secret manager granted only to needed workloads; never embed in source code, frontends, build images, or logs.
+- Separate credentials by environment and function where supported by the provider. Test credentials must never access live data.
+- Never put secrets in query strings since URLs are logged across many intermediaries.
+- Workload secret-read permissions must be checked independently of the credential's API permissions.
+- Maintain proactive rotation and emergency revocation workflows; test both that new keys work and old keys fail past cutover.
+- Never let credential loading or verification failures switch the system into an auth-bypass mode.
 
-Nếu resource server nhận JWT access token, đặc tả cần nêu thuật toán được chấp nhận, nguồn khóa đáng tin cậy, issuer, audience, thời hạn và scope. Nếu dùng opaque token, cần quy định cơ chế xác minh hoặc introspection phù hợp. Không mặc định mọi access token đều là JWT, và không dùng thao tác “decode payload” thay cho xác minh.
+If a resource server accepts JWT access tokens, specify accepted algorithms, trusted key sources, issuer, audience, expiration, and scopes. For opaque tokens, define verification or introspection mechanisms. Never assume all access tokens are JWTs, and never substitute "decode payload" for verification.
 
-Với luồng người dùng liên kết tài khoản, yêu cầu cần thêm việc ràng buộc phiên ủy quyền với người dùng khởi tạo, kiểm tra callback, phòng chống tráo tài khoản và xử lý hủy quyền. Tham số do trình duyệt gửi lên không được tự quyết định tenant hoặc tài khoản nội bộ sẽ nhận liên kết.
+For user account-linking flows, requirements must add binding the authorization session to the initiating user, callback validation, account-swap prevention, and revocation handling. Browser-supplied parameters must never dictate which internal tenant or account receives the link.
 
-### 4.3. Phân quyền và ràng buộc nghiệp vụ
+### 4.3. Authorization and business constraints
 
-Yêu cầu phân quyền phải tồn tại ở từng thao tác, dù API đã đi qua gateway hoặc webhook đã có chữ ký hợp lệ.
+Authorization requirements must exist per operation, even when APIs sit behind gateways or webhooks carry valid signatures.
 
-Đối với sự kiện “thanh toán thành công”, backend phải kiểm tra:
+For a "payment succeeded" event, the backend must verify:
 
-- Mã giao dịch bên ngoài đã được ánh xạ với một yêu cầu thanh toán do hệ thống tạo.
-- Merchant hoặc tài khoản nhà cung cấp tương ứng với cấu hình tích hợp đang dùng.
-- Đơn hàng thuộc tenant được suy ra từ ánh xạ phía máy chủ.
-- Số tiền, loại tiền và các thuộc tính quyết định nghiệp vụ khớp với dữ liệu đã lưu.
-- Loại sự kiện và chuyển trạng thái nằm trong tập được phép.
-- Sự kiện đến trễ hoặc sai thứ tự không làm trạng thái lùi về bước không hợp lệ.
+- The external transaction ID maps to a payment request created by the system.
+- The merchant or provider account matches the active integration configuration.
+- The order belongs to the tenant derived from server-side mapping.
+- Amount, currency, and business-deciding attributes match stored records.
+- Event type and state transition lie within the permitted set.
+- Late or out-of-order events never regress state to an invalid step.
 
-Không sử dụng trực tiếp `tenantId`, `role` hoặc quyền trong payload để thiết lập ngữ cảnh nội bộ. Các trường đó chỉ có thể được sử dụng sau khi đối chiếu với nguồn tin cậy và hợp đồng tích hợp.
+Never use `tenantId`, `role`, or permissions from a payload directly to establish internal context. Such fields may be used only after reconciliation against trusted sources and integration contracts.
 
-Ví dụ, webhook có chữ ký hợp lệ nhưng số tiền khác đơn hàng phải đi vào luồng ngoại lệ để đối soát, không được tự sửa số tiền đơn hàng nhằm làm cho dữ liệu khớp. Trạng thái “đã thanh toán” trên trang redirect của trình duyệt cũng không đủ làm bằng chứng thanh toán.
+For example, a validly signed webhook whose amount differs from the order must enter an exception workflow for reconciliation rather than silently altering the order amount to match. A "paid" status on a browser redirect page likewise never suffices as proof of payment.
 
-### 4.4. Hợp đồng dữ liệu và giảm thiểu chia sẻ
+### 4.4. Data contracts and sharing minimization
 
-Mỗi tích hợp cần có hợp đồng dữ liệu mô tả tối thiểu:
+Every integration needs a data contract documenting at least:
 
-| Nội dung | Ví dụ đặc tả |
-| --- | --- |
-| Mục đích | Tạo phiên thanh toán và nhận kết quả |
-| Trường được gửi | Mã tham chiếu, số tiền, loại tiền; chỉ thêm trường khách hàng nếu nghiệp vụ cần |
-| Phân loại | Trường công khai, nội bộ, dữ liệu cá nhân, secret |
-| Trường cấm gửi | Mật khẩu, access token nội bộ, dữ liệu ngoài phạm vi giao dịch |
-| Lưu trữ | Nơi lưu, bên có quyền truy cập, thời hạn và cách xác minh xóa |
-| Chuyển tiếp | Nhà cung cấp phụ nào được tiếp nhận dữ liệu và theo điều kiện nào |
-| Phiên bản | Schema, thay đổi tương thích và thời hạn chuyển đổi |
-| Khi chấm dứt | Thu hồi truy cập, xử lý dữ liệu còn lưu và bằng chứng hoàn tất |
+| Item | Example specification |
+|---|---|
+| Purpose | Create payment sessions and receive outcomes |
+| Sent fields | Reference ID, amount, currency; include customer fields only if business-required |
+| Classification | Public, internal, personal data, secret |
+| Prohibited fields | Passwords, internal access tokens, out-of-scope transaction data |
+| Storage | Where stored, who may access, retention, and deletion verification |
+| Onward sharing | Which subprocessors may receive data and under what conditions |
+| Versioning | Schemas, compatible changes, and migration windows |
+| Termination | Revoking access, disposing retained data, and completion evidence |
 
-Đầu vào từ đối tác phải được kiểm tra kiểu, độ dài, kích thước, tập giá trị và cấu trúc theo schema. Chính sách trường lạ cần rõ: bỏ qua an toàn với trường không ảnh hưởng nghiệp vụ, hoặc từ chối khi schema yêu cầu chặt chẽ. Tránh tự động gán toàn bộ payload vào đối tượng miền có trường quyền hạn hoặc trạng thái nhạy cảm.
+Partner inputs must be validated for type, length, size, value set, and schema structure. Unknown-field policy must be clear: safely ignore fields not affecting business logic, or reject when strict schemas apply. Avoid mass-binding full payloads directly into domain objects carrying privilege or sensitive-state fields.
 
-Bảo vệ đường truyền phải đi cùng giới hạn nơi lưu dữ liệu sau khi nhận: CSDL, hàng đợi, dead-letter queue, công cụ tracing, backup và hệ thống hỗ trợ khách hàng. Nếu body webhook cần được lưu để điều tra, phải xác định quyền đọc, mã hóa khi lưu, thời hạn và cách xóa.
+In-transit protection must pair with limits on post-receipt data storage: databases, queues, dead-letter queues, tracing tools, backups, and customer-support systems. If webhook bodies must be saved for investigation, specify read access, encryption at rest, retention, and deletion.
 
-Cam kết của nhà cung cấp về lưu trữ hoặc xóa dữ liệu cần bằng chứng phù hợp và chủ sở hữu đánh giá. Một unit test của adapter không chứng minh nhà cung cấp đã xóa dữ liệu trong hệ thống của họ.
+Provider commitments on storage or deletion need appropriate evidence and review owners. An adapter unit test does not prove a provider deleted data inside their own systems.
 
-## 5. Webhook: xác thực thông điệp và kiểm soát tác động
+## 5. Webhooks: message authentication and effect control
 
-### 5.1. Đặc tả xác minh trước khi viết code
+### 5.1. Specify verification before writing code
 
-Không thể dùng chung một công thức ký cho mọi nhà cung cấp. Hợp đồng cần xác định chính xác:
+One signing formula never fits all providers. Contracts must pin down:
 
-- Thuật toán, định dạng chữ ký và cách chọn khóa.
-- Phần thông điệp được ký: raw body, timestamp, request target hoặc các trường khác.
-- Quy tắc ghép dữ liệu, encoding và canonicalization nếu có.
-- Những trường cần được bảo vệ toàn vẹn, đặc biệt mã sự kiện, tenant hoặc merchant, số tiền và thời gian.
-- Cách kiểm tra độ mới của thông điệp và xử lý retry.
-- Cách thay khóa, giới hạn thời gian chấp nhận đồng thời và thu hồi khi lộ khóa.
+- Algorithm, signature format, and key selection.
+- Signed message scope: raw body, timestamp, request target, or other fields.
+- Concatenation rules, encoding, and canonicalization if any.
+- Fields requiring integrity protection—especially event ID, tenant/merchant, amount, and timestamps.
+- How message freshness is checked and retries handled.
+- Key rotation, dual-acceptance windows, and revocation on key exposure.
 
-Nếu hợp đồng ký trên raw body, ingress phải giữ được đúng các byte đó. Parse JSON rồi serialize lại có thể làm đổi khoảng trắng, thứ tự trường hoặc cách biểu diễn ký tự, khiến kết quả xác minh sai. Middleware giải nén hoặc biến đổi body cũng phải được xét trong hợp đồng.
+If the contract signs raw body bytes, ingress must preserve those exact bytes. Parsing JSON and re-serializing can change whitespace, field order, or character escaping, breaking verification. Middleware that decompresses or transforms bodies must also be accounted for in the contract.
 
-Với HMAC, dùng thư viện mật mã đáng tin cậy và phép so sánh constant-time phù hợp. Secret ký webhook phải được quản lý độc lập theo phạm vi cần thiết. IP allowlist có thể bổ sung nếu phù hợp, nhưng không thay thế chữ ký thông điệp.
+For HMAC, use reputable cryptographic libraries and proper constant-time comparison. Webhook signing secrets must be scoped and managed independently. IP allowlists may supplement when appropriate, yet never replace message signatures.
 
-### 5.2. Phát lại và gửi trùng là hai vấn đề liên quan
+### 5.2. Replay and duplicate deliveries are related problems
 
-**Phát lại** là gửi lại thông điệp đã thu được nhằm tạo tác động trái phép. **Gửi trùng** cũng xuất hiện trong vận hành bình thường khi nhà cung cấp không nhận được phản hồi hoặc tự retry.
+**Replay** is re-sending captured messages to cause unauthorized effects. **Duplicate delivery** also happens in normal operations when providers miss responses or retry.
 
-Vì vậy, cần kết hợp:
+Therefore, combine:
 
-1. Xác minh nguồn và tính toàn vẹn.
-2. Kiểm tra độ mới theo thông tin thời gian đã được ký, nếu giao thức hỗ trợ.
-3. Khử trùng bằng mã sự kiện ổn định, có ràng buộc với nguồn và tài khoản tích hợp.
-4. Bảo đảm xử lý nghiệp vụ an toàn khi chạy lại sau lỗi.
+1. Origin and integrity verification.
+2. Freshness checks using signed timing data, if supported by the protocol.
+3. Deduplication using stable event IDs bound to origin and integration account.
+4. Safe idempotent business handling when re-running after errors.
 
-Ví dụ, một hợp đồng có thể cho phép sai lệch thời gian tối đa 5 phút nếu nhà cung cấp tạo timestamp và chữ ký mới cho mỗi lần gửi. Nếu nhà cung cấp giữ nguyên timestamp cho các lần retry kéo dài nhiều giờ, ngưỡng 5 phút sẽ loại cả thông báo hợp lệ. Phải làm rõ hành vi đó trước khi chốt yêu cầu; không tự bỏ kiểm tra độ mới khi thấy retry thất bại.
+For example, a contract may allow up to 5 minutes of clock skew if the provider mints a fresh timestamp and signature per send. If the provider keeps the original timestamp across retries spanning hours, a 5-minute threshold drops valid notifications. Clarify that behavior before locking requirements; never strip freshness checks simply upon seeing failed retries.
 
-Thời hạn lưu dấu khử trùng phải bao phủ cửa sổ gửi lại đã thỏa thuận và khoảng phục hồi cần thiết. Với thao tác nhạy cảm, dấu vết nghiệp vụ như “giao dịch này đã hoàn tiền” có thể cần tồn tại lâu hơn bản ghi chống trùng sự kiện.
+Deduplication retention must cover the agreed retry window plus needed recovery margins. For sensitive operations, business markers such as "this transaction was already refunded" may need to outlive event-dedup records.
 
-Khóa khử trùng của ví dụ là `(provider, integrationAccountId, eventId)`. Tài khoản tích hợp phải được xác định từ cấu hình và cơ chế xác thực đáng tin cậy, không chỉ dựa vào một trường tùy ý trong body.
+The example's deduplication key is `(provider, integrationAccountId, eventId)`. The integration account must come from trusted configuration and authentication rather than solely from an arbitrary body field.
 
-### 5.3. Luồng tiếp nhận bền vững
+### 5.3. Durable intake flow
 
-Mã giả sau minh họa trách nhiệm; chi tiết giao thức ký phải lấy từ hợp đồng tích hợp đã được xác minh:
+The pseudocode below illustrates responsibilities; exact signing protocol details must come from the verified integration contract:
 
 ```text
 receiveWebhook(request):
@@ -234,10 +234,10 @@ receiveWebhook(request):
 
     transaction:
         insertInboxIfAbsent(key, event, processingState = RECEIVED)
-        # Unique constraint ngăn hai request đồng thời tạo hai bản ghi.
+        # Unique constraint stops two concurrent requests from inserting twice.
 
     return providerCompatibleAcknowledgement()
-    # Chỉ xác nhận thành công sau khi inbox đã commit bền vững.
+    # Acknowledge success only after the inbox commits durably.
 
 processInboxRecord(record):
     transaction:
@@ -251,135 +251,134 @@ processInboxRecord(record):
         appendOutboxIfExternalSideEffectNeeded(record)
 ```
 
-Không đánh dấu sự kiện “đã xử lý” trước khi thay đổi nghiệp vụ được lưu thành công. Nếu worker chết giữa chừng, bản ghi đã nhận cần được thử lại theo trạng thái bền vững.
+Never mark an event "processed" before business changes persist successfully. If a worker dies mid-flight, received records must retry based on durable state.
 
-Nếu tác động là lời gọi ra ngoài, một transaction CSDL không thể tự làm lời gọi HTTP và cập nhật nội bộ trở thành một thao tác nguyên tử. Có thể dùng outbox, idempotency key phía dịch vụ nhận và đối soát. Không hứa “exactly once” chỉ vì đã có unique constraint ở inbox.
+When the effect is an outbound call, a database transaction cannot automatically make an HTTP call and local updates atomic. Use outboxes, target-side idempotency keys, and reconciliation. Never promise "exactly once" solely because the inbox has a unique constraint.
 
-Với request trùng đã được lưu bền vững, ingress có thể trả acknowledgement phù hợp mà không tạo thêm tác động. Nếu chưa lưu được vào inbox, phản hồi phải tuân theo hợp đồng để nhà cung cấp retry; không trả thành công rồi âm thầm mất sự kiện.
+For duplicates already persisted durably, ingress may return an appropriate acknowledgement without creating further effects. If inbox persistence failed, responses must follow contract so the provider retries; never return success and silently drop events.
 
-## 6. Khả năng chịu lỗi, logging và ứng phó
+## 6. Fault tolerance, logging, and response
 
-### 6.1. Giới hạn lỗi và đối soát
+### 6.1. Fault limits and reconciliation
 
-Yêu cầu phục hồi phải phân biệt lỗi giao tiếp với kết quả nghiệp vụ chưa biết.
+Recovery requirements must distinguish communication errors from unknown business outcomes.
 
-Ví dụ, timeout khi tạo thanh toán không chứng minh nhà cung cấp chưa tạo giao dịch. Retry với một idempotency key mới có thể tạo lần thanh toán thứ hai. Yêu cầu phù hợp là duy trì một khóa ổn định cho cùng thao tác logic trong phạm vi hợp đồng của nhà cung cấp, lưu ánh xạ nội bộ và truy vấn hoặc đối soát khi kết quả chưa rõ.
+For instance, a timeout while creating a payment does not prove the provider did not create the transaction. Retrying with a new idempotency key could create a second payment. Proper requirements maintain one stable key for the same logical operation within the provider's contract, store internal mappings, and query or reconcile when outcomes are unclear.
 
-Các giới hạn minh họa:
+Illustrative limits:
 
-| Thành phần | Yêu cầu ví dụ | Bằng chứng |
-| --- | --- | --- |
-| Lời gọi tạo phiên | Deadline tổng 5 giây, gồm kết nối và đọc phản hồi | Mô phỏng kết nối chậm, phản hồi chậm và đo thời gian kết thúc |
-| Retry tự động | Tối đa 2 lần thử lại khi loại lỗi và tính idempotent cho phép; dùng backoff và jitter trong ngân sách thời gian | Kiểm tra số lần gọi, khóa idempotency và tổng thời gian |
-| Tiếp nhận webhook | Body tối đa 256 KiB, không cấp phát bộ nhớ vô hạn trước xác minh | Thử body vượt giới hạn và đo tài nguyên |
-| Xử lý bất đồng bộ | Giới hạn đồng thời và hàng đợi theo sức chứa đã phê duyệt | Thử tải lớn, kiểm tra backpressure và không mất sự kiện đã xác nhận |
-| Kết quả chưa rõ | Không chuyển đơn sang “đã thanh toán”; đưa vào trạng thái chờ đối soát | Mô phỏng timeout sau khi nhà cung cấp đã nhận yêu cầu |
+| Component | Example requirement | Evidence |
+|---|---|---|
+| Session-creation call | 5s total deadline covering connect and response read | Simulate slow connect/read and measure termination time |
+| Automatic retries | Max 2 retries when error type and idempotency permit; backoff and jitter inside time budget | Verify call counts, idempotency keys, and total time |
+| Webhook intake | Max 256 KiB body; zero unbounded memory allocation before verification | Send oversized bodies and measure resources |
+| Async processing | Concurrency and queue caps per approved capacity | High-load tests verifying backpressure and zero loss of ACKed events |
+| Unknown outcome | Do not mark order "paid"; transition to pending-reconciliation state | Simulate timeout after provider already accepted request |
 
-Khi đã hết ngân sách retry, không retry vô hạn. Cần có trạng thái quan sát được, đường xử lý ngoại lệ và cách đối soát với dữ liệu nhà cung cấp.
+Once retry budgets expire, stop retrying infinitely. Provide observable state, exception-handling paths, and reconciliation against provider data.
 
-Nếu dùng circuit breaker, phải xác định điều kiện mở, thử lại và đóng; đồng thời bảo đảm việc chặn tạo giao dịch mới không làm mất khả năng đối soát giao dịch cũ. Rate limit webhook cần tránh để nguồn gửi giả mạo làm cạn toàn bộ khả năng tiếp nhận thông báo hợp lệ. Tách hạn mức và chính sách admission theo kiến trúc cụ thể.
+If using circuit breakers, define open, half-open, and close conditions while ensuring blocking new transactions never prevents reconciling old ones. Webhook rate limiting must prevent forged traffic from exhausting intake capacity for legitimate notifications. Separate quotas and admission policies per architecture.
 
-### 6.2. Nhật ký và cảnh báo
+### 6.2. Logs and alerts
 
-Mỗi loại sự kiện quan trọng cần có schema log được phê duyệt. Ví dụ:
+Each critical event type needs an approved log schema. Example:
 
-- Tên tích hợp, môi trường, loại thao tác và mã tương quan nội bộ.
-- Kết quả xác thực, kiểm tra quyền, kiểm tra schema và xử lý nghiệp vụ.
-- Mã sự kiện hoặc tham chiếu được kiểm soát phù hợp với phân loại dữ liệu.
-- Mã lỗi đã chuẩn hóa, số lần thử và độ trễ.
-- Thay đổi cấu hình đích, quyền, credential hoặc trạng thái bật/tắt tích hợp.
+- Integration name, environment, operation type, and internal correlation ID.
+- Authentication, authorization, schema-check, and business-handling outcomes.
+- Event ID or reference controlled per data classification.
+- Normalized error codes, attempt counts, and latency.
+- Changes to target configs, permissions, credentials, or integration enable/disable state.
 
-Không ghi access token, API key, chữ ký dùng để xác thực hoặc nguyên payload chứa dữ liệu nhạy cảm. Quy tắc lọc phải áp dụng cả log lỗi của HTTP client, gateway, APM và tracing. Dữ liệu từ đối tác đưa vào log cần được xử lý để không phá cấu trúc log hoặc tạo log injection.
+Never log access tokens, API keys, authentication signatures, or raw payloads containing sensitive data. Filtering rules must apply equally across HTTP client error logs, gateways, APMs, and tracing. Partner-supplied fields logged for diagnostics must be sanitized to avoid breaking log structure or enabling log injection.
 
-Ví dụ yêu cầu đo được:
+Example measurable requirement:
 
-> **TP-OBS-01:** Nếu tỷ lệ webhook sai chữ ký vượt ngưỡng đã phê duyệt trong cửa sổ quan sát, hệ thống phải gửi cảnh báo tới kênh vận hành được chỉ định trong thời hạn quy định. Cảnh báo chỉ chứa metadata đã lọc và đủ mã tương quan để điều tra.
+> **TP-OBS-01:** If the invalid-signature webhook rate exceeds the approved threshold within the observation window, the system must emit an alert to the designated operations channel within the specified deadline. Alerts contain only sanitized metadata and sufficient correlation IDs to investigate.
 
-Ngưỡng, cửa sổ và thời hạn phải được điền bằng giá trị cụ thể trong đặc tả của dự án. Bài kiểm thử phải tạo đủ tín hiệu để xác nhận cảnh báo thực sự đến nơi nhận, thay vì chỉ kiểm tra có một dòng log.
+Thresholds, windows, and deadlines must be populated with concrete values in project specifications. Tests must generate sufficient signal to confirm alerts actually reach recipients rather than merely checking for one log line.
 
-### 6.3. Ngắt tích hợp và phục hồi an toàn
+### 6.3. Disabling integrations and safe recovery
 
-Khi nghi ngờ nhà cung cấp hoặc credential bị xâm nhập, cần có khả năng:
+When suspecting provider or credential compromise, the system must be able to:
 
-1. Dừng các thao tác mới hoặc phạm vi bị ảnh hưởng theo quyền của người vận hành.
-2. Thu hồi credential ở phía nhà cung cấp và cập nhật bí mật nội bộ.
-3. Chặn tác động nghiệp vụ từ nguồn bị nghi ngờ theo chính sách ứng phó; dữ liệu cần giữ để điều tra phải được cách ly và kiểm soát truy cập.
-4. Khoanh vùng khoảng thời gian, tài khoản, tenant và giao dịch bị ảnh hưởng.
-5. Đối soát trạng thái trước khi bật lại.
-6. Chạy lại bản ghi hợp lệ theo cơ chế idempotent và audit đầy đủ.
+1. Halt new operations or affected scopes under operator authorization.
+2. Revoke credentials at the provider and update internal secrets.
+3. Block business effects from the suspected source per response policy; data retained for investigation must be quarantined and access-controlled.
+4. Scope affected timeframes, accounts, tenants, and transactions.
+5. Reconcile state prior to re-enabling.
+6. Replay valid records idempotently with full auditing.
 
-Một nút tắt trong UI không đủ nếu worker vẫn dùng credential cũ hoặc hàng đợi tiếp tục tạo tác động. Yêu cầu phải nói rõ nơi thực thi, quyền kích hoạt và thời gian có hiệu lực.
+A UI disable toggle is insufficient if workers still use old credentials or queues keep creating effects. Requirements must specify enforcement points, activation rights, and effective propagation times.
 
-Ví dụ, mục tiêu thu hồi khẩn cấp trong 15 phút phải được chứng minh bằng diễn tập từ lúc có quyết định đến lúc credential cũ không còn thực hiện được thao tác. Nếu nhà cung cấp chỉ hỗ trợ thời gian thu hồi dài hơn, cần ghi nhận giới hạn và biện pháp giảm thiểu thực tế.
+For instance, a 15-minute emergency revocation target must be demonstrated via drills measuring from decision time until old credentials can no longer execute operations. If the provider supports only longer revocation windows, document the limitation and practical mitigations.
 
-## 7. Ma trận truy vết yêu cầu — rủi ro — kiểm thử
+## 7. Requirement – risk – test traceability matrix
 
-Một tập yêu cầu ban đầu cho ví dụ có thể được biểu diễn như sau. Trong đặc tả triển khai, mỗi dòng cần bổ sung chủ sở hữu và bằng chứng được lưu ở đâu.
+An initial requirement set for the example can be expressed as follows. In implementation specifications, each row must add an owner and where evidence is stored.
 
-| ID | Yêu cầu chính | Rủi ro được xử lý | Điểm thực thi | Tiêu chí kiểm chứng tiêu biểu |
-| --- | --- | --- | --- | --- |
-| TP-NET-01 | Chỉ kết nối đích được phê duyệt qua TLS có xác minh | Giả đích, nghe lén, SSRF | Adapter và egress | Đích lạ, chứng thư sai và redirect trái phép đều bị chặn |
-| TP-ID-01 | Credential tách phạm vi và được quản lý tập trung | Lộ secret, quyền quá rộng | Secret manager và cấu hình đối tác | Đường không có quyền không đọc được secret; lời gọi ngoài scope thất bại |
-| TP-WH-01 | Xác minh chữ ký trước nhận xử lý | Webhook giả hoặc bị sửa | Webhook ingress | Sửa body hoặc trường đã ký không tạo bản ghi xử lý |
-| TP-WH-02 | Kiểm tra độ mới theo hợp đồng | Phát lại thông điệp cũ | Webhook ingress | Thông điệp ngoài cửa sổ bị xử lý đúng chính sách; retry hợp lệ vẫn hoạt động |
-| TP-IDEM-01 | Chống trùng và xử lý nghiệp vụ idempotent | Tác động lặp khi retry hoặc crash | Inbox, worker và CSDL | Hai request đồng thời và lần chạy lại sau crash chỉ tạo tác động được phép |
-| TP-AUTHZ-02 | Kiểm tra tenant, giao dịch, số tiền và trạng thái | Tráo đối tượng, sửa nghiệp vụ | Domain service | Webhook hợp lệ về chữ ký nhưng sai liên kết không cập nhật đơn |
-| TP-DATA-01 | Chỉ gửi và lưu trường được phê duyệt | Chia sẻ quá mức, tồn lưu dữ liệu | Adapter và nơi lưu | Kiểm tra request thực tế, log, queue và cấu hình thời hạn lưu |
-| TP-RES-01 | Timeout, retry có giới hạn và đối soát | Lan truyền lỗi, giao dịch không rõ kết quả | Adapter và reconciliation worker | Timeout sau chấp nhận được phục hồi mà không tạo giao dịch lặp |
-| TP-OBS-01 | Log được lọc và cảnh báo có người nhận | Không phát hiện tấn công, lộ dữ liệu trong log | Observability pipeline | Cảnh báo đến nơi; quét dữ liệu kiểm thử không thấy secret |
-| TP-IR-01 | Thu hồi và ngắt tích hợp có diễn tập | Tiếp tục bị khai thác sau phát hiện | Control plane và đối tác | Credential cũ thất bại trong thời hạn mục tiêu; khôi phục có đối soát |
+| ID | Core requirement | Addressed risk | Enforcement point | Representative verification criteria |
+|---|---|---|---|---|
+| TP-NET-01 | Connect only to approved targets over verified TLS | Target spoofing, eavesdropping, SSRF | Adapter and egress | Unknown targets, bad certs, and unauthorized redirects all blocked |
+| TP-ID-01 | Scoped, centrally managed credentials | Secret exposure, overly broad privileges | Secret manager and partner config | Unauthorized paths cannot read secrets; out-of-scope calls fail |
+| TP-WH-01 | Verify signatures before admitting for processing | Forged or tampered webhooks | Webhook ingress | Altering body or signed fields creates zero processing records |
+| TP-WH-02 | Verify freshness per contract | Replay of stale messages | Webhook ingress | Out-of-window messages follow policy; valid retries still succeed |
+| TP-IDEM-01 | Deduplication and idempotent business handling | Duplicate effects on retries or crashes | Inbox, worker, and DB | Concurrent requests and post-crash reruns create only permitted effects |
+| TP-AUTHZ-02 | Verify tenant, transaction, amount, and state | Object swapping, business tampering | Domain service | Validly signed webhook with mismatched linkage never updates order |
+| TP-DATA-01 | Send and store only approved fields | Over-sharing, excess data retention | Adapter and storage | Inspect actual requests, logs, queues, and retention configs |
+| TP-RES-01 | Timeouts, bounded retries, and reconciliation | Cascading errors, unknown transaction outcomes | Adapter and reconciliation worker | Post-acceptance timeout recovers without creating duplicate transactions |
+| TP-OBS-01 | Filtered logs and addressed alerts | Missed attacks, secret leaks in logs | Observability pipeline | Alerts arrive; scanning test records reveals zero secrets |
+| TP-IR-01 | Drilled revocation and integration kill switch | Continued exploitation after detection | Control plane and partner | Old credentials fail within target deadline; recovery reconciles state |
 
-Ma trận giúp phát hiện yêu cầu chưa có nơi thực thi, nơi thực thi chưa có bằng chứng hoặc rủi ro chưa được xử lý. Việc đánh dấu “có middleware bảo mật” không thay thế các phép kiểm chứng này.
+Traceability matrices expose requirements lacking enforcement points, enforcement points lacking evidence, or unaddressed risks. Checking "has security middleware" never substitutes for these verifications.
 
-## 8. Đưa yêu cầu vào vòng đời phát triển
+## 8. Embedding requirements into the development lifecycle
 
-### 8.1. Trước khi tích hợp
+### 8.1. Before integrating
 
-Lập hồ sơ nhà cung cấp theo mức độ quan trọng: dữ liệu tiếp nhận, quyền được cấp, cơ chế xác thực, phụ thuộc vận hành, khả năng xuất/xóa dữ liệu và khả năng thay thế. Bằng chứng cần tương ứng với từng tuyên bố; báo cáo đánh giá độc lập không thay thế kiểm thử API hoặc xem xét hợp đồng dữ liệu của chính tích hợp.
+Profile the provider by criticality: ingested data, granted permissions, authentication mechanisms, operational dependencies, data export/deletion capabilities, and replaceability. Evidence must match each claim; independent audit reports do not replace testing APIs or reviewing the integration's own data contract.
 
-Từ mô hình đe dọa, chọn yêu cầu bắt buộc và rủi ro còn lại. Nếu một yêu cầu chưa đáp ứng, ghi rõ phạm vi ngoại lệ, người chấp nhận rủi ro, thời hạn và điều kiện xem xét lại.
+From the threat model, select mandatory requirements and residual risks. If a requirement cannot yet be met, record exception scope, risk acceptor, expiration, and review conditions.
 
-### 8.2. Khi thiết kế và phát triển
+### 8.2. During design and development
 
-Gắn ID yêu cầu với thành phần kiến trúc và hạng mục triển khai. Chốt hợp đồng chữ ký, schema, retry và idempotency trước khi xây dựng worker.
+Map requirement IDs to architectural components and work items. Lock down signing contracts, schemas, retries, and idempotency before building workers.
 
-Phân biệt ba loại bằng chứng:
+Distinguish three kinds of evidence:
 
-- **Tự động:** kiểm thử phân quyền, webhook sửa nội dung, xử lý lặp và không lộ secret.
-- **Cấu hình hoặc tích hợp thực tế:** scope tại nhà cung cấp, chứng thư, egress và quy trình thu hồi.
-- **Vận hành hoặc hợp đồng:** thời gian thông báo sự cố, lưu trữ, xóa dữ liệu và diễn tập phục hồi.
+- **Automated:** tests for authorization, tampered webhooks, deduplication, and zero secret leaks.
+- **Configuration or live integration:** provider-side scopes, certificates, egress, and revocation procedures.
+- **Operational or contractual:** incident notification SLAs, retention, data deletion, and recovery drills.
 
-Mock hữu ích cho lỗi và nhánh xử lý, nhưng không chứng minh sandbox hoặc production của nhà cung cấp thực hiện đúng giả định. Cần kiểm chứng hành vi quan trọng ở môi trường phù hợp với dữ liệu thử nghiệm được cho phép.
+Mocks help test faults and error branches, yet do not prove the provider's sandbox or production matches assumptions. Verify critical behavior in appropriate environments with authorized test data.
 
-### 8.3. Trước phát hành và khi có thay đổi
+### 8.3. Before release and upon changes
 
-Bộ bằng chứng phát hành nên cho thấy yêu cầu nào đã đạt, phép thử nào đã chạy, cấu hình nào đang áp dụng và ai sở hữu rủi ro còn lại.
+Release evidence packages should show which requirements passed, which tests ran, which configurations are active, and who owns residual risks.
 
-Đánh giá lại khi đổi endpoint, phiên bản API, thuật toán ký, scope, SDK, nơi lưu dữ liệu, nhà cung cấp phụ hoặc hành vi retry. Một thay đổi có vẻ nhỏ như middleware parse body cũng có thể làm hỏng xác minh chữ ký.
+Re-evaluate when changing endpoints, API versions, signing algorithms, scopes, SDKs, data stores, subprocessors, or retry behaviors. Even a seemingly minor change like body-parsing middleware can break signature verification.
 
-Khi ngừng tích hợp, phải thu hồi credential và quyền truy cập, dừng job hoặc subscription liên quan, xử lý dữ liệu tồn lưu theo thỏa thuận và xác nhận không còn lời gọi ngoài ý muốn. Giữ bằng chứng audit cần thiết theo chính sách đã phê duyệt.
+When decommissioning an integration, revoke credentials and access, stop related jobs or subscriptions, dispose of retained data per agreement, and confirm zero unintended outbound calls remain. Retain required audit evidence under approved policy.
 
-## 9. Bài tập áp dụng
+## 9. Practice exercise
 
-Giả sử hệ thống sẽ bổ sung dịch vụ gửi thông báo bên ngoài. Backend gửi địa chỉ nhận và nội dung; nhà cung cấp gửi webhook về trạng thái giao nhận.
+Suppose a system adds an external notification-delivery service. The backend sends recipient addresses and content; the provider sends delivery-status webhooks.
 
-Hãy tạo một đặc tả ngắn gồm:
+Create a brief specification containing:
 
-1. Sơ đồ luồng dữ liệu với ít nhất ba ranh giới tin cậy và danh sách trường được chia sẻ.
-2. Năm đe dọa, bao gồm webhook giả, lộ credential, gửi trùng, truy cập chéo tenant và gián đoạn nhà cung cấp.
-3. Tám yêu cầu có ID, điều kiện thực thi và tiêu chí chấp nhận đo được.
-4. Ma trận truy vết tới thành phần kiến trúc và bằng chứng.
-5. Kịch bản thu hồi credential, đối soát kết quả chưa rõ và ngừng sử dụng dịch vụ.
+1. A data-flow diagram with at least three trust boundaries and a list of shared fields.
+2. Five threats covering forged webhooks, credential exposure, duplicates, cross-tenant access, and provider outages.
+3. Eight requirements with IDs, enforcement conditions, and measurable acceptance criteria.
+4. A traceability matrix to architectural components and evidence.
+5. Scenarios for credential revocation, reconciling unknown outcomes, and decommissioning the service.
 
-Dùng các tình huống sau để tự kiểm tra đặc tả:
+Use these situations to self-check your specification:
 
-- Chữ ký đúng nhưng event thuộc tài khoản tích hợp khác.
-- Hai webhook giống nhau đến đồng thời.
-- Worker dừng sau khi lưu thay đổi nghiệp vụ nhưng trước khi xác nhận hoàn tất xử lý.
-- Nhà cung cấp trả timeout dù đã chấp nhận gửi thông báo.
-- HTTP client vô tình ghi toàn bộ request khi gặp lỗi.
-- URL trong phản hồi trỏ tới địa chỉ nội bộ.
-- Khóa cũ vẫn hoạt động sau thời điểm kết thúc xoay vòng.
+- Valid signature yet event belongs to another integration account.
+- Two identical webhooks arrive concurrently.
+- Worker stops after persisting business changes yet before marking processing complete.
+- Provider times out even though it accepted the notification send.
+- HTTP client accidentally logs the entire request on error.
+- A URL inside a response points to an internal address.
+- Old key still works past the rotation cutoff time.
 
-Đặc tả đạt mục tiêu khi mỗi tình huống đều dẫn tới hành vi rõ ràng, có nơi thực thi, có người chịu trách nhiệm và có bằng chứng kiểm chứng. Đây là cơ sở để tiếp tục xây dựng kiểm thử, đánh giá kiến trúc và quản lý rủi ro trong suốt vòng đời tích hợp.
-
+The specification achieves its goal when every situation maps to clear behavior, an enforcement site, an accountable owner, and verifiable evidence. That establishes the foundation for building tests, architecture reviews, and risk management across the entire integration lifecycle.

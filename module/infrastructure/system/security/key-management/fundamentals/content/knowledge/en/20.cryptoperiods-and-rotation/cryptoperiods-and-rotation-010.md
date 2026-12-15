@@ -1,111 +1,111 @@
-# Re-encryption — Mã hóa lại dữ liệu khi xoay vòng khóa
+# Re-encryption — Re-Encrypting Data During Key Rotation
 
-> **Chương:** Cryptoperiod và rotation  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Cryptoperiods and rotation  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understanding the cryptographic key lifecycle from generation, distribution, storage, usage, and rotation to revocation and destruction; connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key protection systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Định nghĩa **re-encryption** và phân biệt với **key rotation**, **re-wrapping**, **key re-encryption API của KMS**, thay alias, thay metadata và xóa khóa.
-2. Giải thích vì sao cần mã hóa lại khi **DEK lộ, cryptoperiod hết hạn, thuật toán/mode không còn phù hợp, data scope thay đổi** hoặc có yêu cầu chính sách.
-3. Mô tả các phiên bản của ciphertext trong lúc chuyển đổi: **old DEK + old ciphertext** sang **new DEK + new ciphertext + new nonce/tag + envelope**.
-4. Phân tích những rủi ro khi **đọc/ghi đồng thời**, bao gồm lost update, stale writers, key alias chuyển đích, retry, crash và rollback.
-5. Thiết kế **state machine** cho re-encryption với bước chuẩn bị, kiểm kê, di trú, đối soát, chuyển tiếp, giữ khóa cũ để đọc, rồi hủy khi hết phụ thuộc.
-6. Xây dựng schema versioned envelope, **CAS/optimistic locking**, idempotent migration jobs và recovery checkpoint.
-7. Vận dụng **AES-GCM với nonce uniqueness, authentication tag và AAD** khi mã hóa lại, kể cả chuyển object/tenant/version.
-8. Hiểu vai trò của **KMS/HSM**, KEK/DEK, plaintext exposure, IAM và audit trong công việc re-encrypt.
-9. Lập kế hoạch **backup/DR, retention, multi-region, multi-tenant**, và đánh giá dữ liệu đã từng bị attacker sao chép.
-10. Đọc ví dụ Java 17/SQL minh họa, lập checklist/negative tests và trả lời các tình huống thực tế.
+1. Define **re-encryption** and distinguish it from **key rotation**, **re-wrapping**, **KMS key re-encryption APIs**, changing aliases, updating metadata, and deleting keys.
+2. Explain why re-encryption is needed when a **DEK leaks, a cryptoperiod expires, an algorithm/mode becomes obsolete, data scope changes**, or policy requires it.
+3. Describe ciphertext versions during transition: from **old DEK + old ciphertext** to **new DEK + new ciphertext + new nonce/tag + envelope**.
+4. Analyze risks during **concurrent reads and writes**, including lost updates, stale writers, moving key aliases, retries, crashes, and rollbacks.
+5. Design a **state machine** for re-encryption covering preparation, inventory, migration, reconciliation, cutover, retaining old keys for reads, and destroying them once dependencies close.
+6. Design versioned envelope schemas, **CAS/optimistic locking**, idempotent migration jobs, and recovery checkpoints.
+7. Apply **AES-GCM with nonce uniqueness, authentication tags, and AAD** during re-encryption, including across object/tenant/version transitions.
+8. Understand the role of **KMS/HSM**, KEK/DEK, plaintext exposure, IAM, and auditing in re-encryption workflows.
+9. Plan **backup/DR, retention, multi-region, multi-tenant**, and evaluate data previously copied by attackers.
+10. Read illustrative Java 17/SQL examples, compile checklists/negative tests, and answer real-world scenarios.
 
-## 2. Re-encryption là gì?
+## 2. What Is Re-encryption?
 
-**Re-encryption** là quá trình tạo **bản mã mới cho dữ liệu** bằng cách giải mã một ciphertext hiện hữu trong môi trường được phép, sau đó **mã hóa lại dữ liệu** theo **khóa, thuật toán, tham số hoặc profile mới** đã được phê duyệt.
+**Re-encryption** is the process of creating **new ciphertext for data** by decrypting an existing ciphertext inside an authorized environment and then **encrypting the data again** under a newly approved **key, algorithm, parameter set, or cryptographic profile**.
 
-Trong bối cảnh quản lý khóa, trường hợp điển hình là:
+In key management, the typical case is:
 
 ```text
-Trạng thái trước:
-    Data plaintext P
+Before state:
+    Plaintext data P
       -> AES-GCM Encrypt(DEK-v1, nonce-v1, AAD-v1)
       -> ciphertext-v1, tag-v1
 
-Di trú:
+Migration:
     AEAD Decrypt(DEK-v1, nonce-v1, AAD-v1, CT-v1)
-      -> plaintext P (chỉ tồn tại trong môi trường tin cậy)
+      -> plaintext P (exists only inside trusted runtime)
     AEAD Encrypt(DEK-v2, nonce-v2, AAD-v2, P)
       -> ciphertext-v2, tag-v2
 
-Trạng thái sau:
-    Data record tham chiếu DEK-v2 và giữ CT-v2 + nonce-v2/tag-v2
+After state:
+    Data record references DEK-v2 and holds CT-v2 + nonce-v2/tag-v2
 ```
 
-Đây là thao tác liên quan trực tiếp tới **dữ liệu nghiệp vụ**. Nó khác thao tác chỉ thay lớp bọc khóa bằng KEK.
+This operation directly touches **business data**. It differs from operations that only change the KEK wrapping layer around a key.
 
-### 2.1. Sơ đồ trước và sau
+### 2.1. Before and After Diagram
 
 ```mermaid
 flowchart LR
-    subgraph OLD["Trước migration"]
+    subgraph OLD["Before migration"]
       K1["DEK v1"] --> C1["AES-GCM ciphertext v1"]
       W1["Wrapped DEK v1"] --> K1
     end
-    C1 --> V["Verify tag + Decrypt trong trusted runtime"]
-    V --> P["Plaintext tồn tại ngắn hạn"]
-    P --> E["Encrypt với DEK v2 + nonce mới"]
-    subgraph NEW["Sau migration"]
+    C1 --> V["Verify tag + Decrypt in trusted runtime"]
+    V --> P["Short-lived plaintext"]
+    P --> E["Encrypt with DEK v2 + fresh nonce"]
+    subgraph NEW["After migration"]
       E --> C2["AES-GCM ciphertext v2"]
       K2["DEK v2"] --> E
       K2 --> W2["Wrapped DEK v2"]
     end
 ```
 
-Một migration an toàn phải bảo đảm **không xuất plaintext P** ra log, queue hoặc file tạm trái policy, và **không để data ciphertext mới đi cùng wrong wrapped DEK/key reference**.
+A safe migration must ensure **plaintext P never leaks** into logs, queues, or unauthorized temporary files, and **new data ciphertext is never paired with the wrong wrapped DEK or key reference**.
 
-### 2.2. Re-encryption không nhất thiết chỉ thay key
+### 2.2. Re-encryption Does Not Always Mean Changing Only the Key
 
-Có các trường hợp:
+Common cases include:
 
-- Thay **DEK** nhưng giữ AES-GCM profile.
-- Thay mode/algorithm từ một profile cũ sang **AEAD được phê duyệt**.
-- Thay data format/AAD schema trong một migration có bảo toàn chính xác semantics.
-- Thay cryptographic boundary, chẳng hạn chuyển encryption từ ứng dụng cũ sang một service được quản lý tốt hơn.
-- Chuyển owner/tenant/scope cần khóa mới và cập nhật đúng quyền.
-- Chuyển từ encryption scheme thiếu authentication sang authenticated encryption với quy trình xác minh và giảm rủi ro.
+- Replacing the **DEK** while keeping the AES-GCM profile.
+- Migrating mode/algorithm from a legacy profile to an **approved AEAD** cipher.
+- Changing data format or AAD schemas during a semantics-preserving migration.
+- Changing cryptographic boundaries, such as moving encryption from a legacy app to a better-managed service.
+- Transferring owner/tenant/scope requiring a new key and updated authorization.
+- Migrating away from an unauthenticated encryption scheme to authenticated encryption with risk-mitigating verification procedures.
 
-**Không được gọi mọi metadata rewrite là re-encryption**. Nếu data ciphertext giữ nguyên và chỉ wrapped key thay đổi, đó thường là **rewrap**, không phải re-encrypt.
+**Never label every metadata rewrite as re-encryption.** If data ciphertext stays intact and only the wrapped key changes, that is typically **rewrap**, not re-encrypt.
 
-## 3. Phân biệt rotate, rewrap, re-encrypt và rekey
+## 3. Distinguishing Rotate, Rewrap, Re-encrypt, and Rekey
 
-Bốn thuật ngữ thường bị trộn:
+Four terms are frequently conflated:
 
-| Hoạt động | DEK có đổi không? | Data ciphertext đổi không? | Wrapped DEK / key reference đổi không? |
+| Activity | Does DEK change? | Does data ciphertext change? | Does wrapped DEK / key reference change? |
 | --- | --- | --- | --- |
-| **Chọn KEK mới cho new writes** | DEK mới của object mới | Chỉ object mới | New objects được wrap dưới KEK mới |
-| **Rotate KEK** | Không nhất thiết | Không nhất thiết | Có thể cần rewrap EDK cũ |
-| **Rewrap DEK** | **Không** | **Không** | **Có** — chuyển sang lớp bọc mới |
-| **Re-encrypt bằng DEK mới** | **Có** | **Có** | **Có** nếu dùng envelope encryption |
-| **Thay data algorithm/mode** | Thường cần key/profile mới theo policy | **Có** | Metadata/EDK có thể đổi |
-| **Đổi alias KMS** | Không tự động | Không tự động | Có thể chỉ thay pointer cho future use |
-| **Revoke KMS grant** | Không | Không | Không trực tiếp |
-| **Disable/destroy key** | Không tự sinh khóa mới | Không | Có thể khiến dữ liệu không giải mã được |
-| **Cryptographic erasure** | Mục tiêu loại khả năng khôi phục key | Ciphertext có thể còn | Đòi đối soát mọi key copies/wrappers |
+| **Choose new KEK for new writes** | New DEK for new objects | Only new objects | New objects wrap under new KEK |
+| **Rotate KEK** | Not necessarily | Not necessarily | Old EDKs may need rewrapping |
+| **Rewrap DEK** | **No** | **No** | **Yes** — moves to new wrapping layer |
+| **Re-encrypt with new DEK** | **Yes** | **Yes** | **Yes** if using envelope encryption |
+| **Change data algorithm/mode** | Usually needs new key/profile per policy | **Yes** | Metadata/EDK may change |
+| **Switch KMS alias** | Not automatically | Not automatically | May merely repoint future usage |
+| **Revoke KMS grant** | No | No | Not directly |
+| **Disable/destroy key** | Generates no new keys | No | May render data undecryptable |
+| **Cryptographic erasure** | Aims to eliminate key recoverability | Ciphertext may remain | Requires checking all key copies/wrappers |
 
-### 3.1. KEK và DEK nằm ở hai cấp
+### 3.1. KEK and DEK Operate at Two Layers
 
-- **Data Encryption Key (DEK):** khóa trực tiếp bảo vệ dữ liệu.
-- **Key Encryption Key (KEK):** khóa bọc DEK, thường được KMS/HSM quản lý.
-- **Encrypted Data Key (EDK):** wrapped DEK có thể lưu bên cạnh data ciphertext.
+- **Data Encryption Key (DEK):** directly protects application data.
+- **Key Encryption Key (KEK):** wraps the DEK, usually managed inside KMS/HSM.
+- **Encrypted Data Key (EDK):** the wrapped DEK often stored alongside data ciphertext.
 
-Ví dụ một file đã được mã hóa dưới `DEK-X`, và `DEK-X` được bọc dưới `KEK-A`. Rewrap `DEK-X` từ `KEK-A` sang `KEK-B` **không thay ciphertext của file**.
+For instance, a file is encrypted with `DEK-X`, and `DEK-X` is wrapped under `KEK-A`. Rewrapping `DEK-X` from `KEK-A` to `KEK-B` **does not alter the file's ciphertext**.
 
-Ngược lại, sinh `DEK-Y` rồi dùng nó mã hóa lại file **thay data ciphertext**, và nếu dùng envelope encryption, `DEK-Y` cần được wrap dưới KEK phù hợp.
+Conversely, generating `DEK-Y` and re-encrypting the file **replaces the data ciphertext**, and under envelope encryption, `DEK-Y` must be wrapped under the appropriate KEK.
 
-### 3.2. KMS `ReEncrypt` không nhất thiết là data re-encryption
+### 3.2. KMS `ReEncrypt` Is Not Necessarily Data Re-encryption
 
-Một số KMS cung cấp API tên **ReEncrypt/Rewrap**. Tùy provider, API đó có thể nhận **ciphertext của data key** rồi chuyển từ KEK nguồn sang KEK đích mà **không trả plaintext DEK cho app**.
+Some KMS offerings provide an API called **ReEncrypt/Rewrap**. Depending on the provider, that API takes the **ciphertext of a data key** and converts it from a source KEK to a destination KEK **without returning the plaintext DEK to the app**.
 
-Không suy ra từ tên API rằng **toàn bộ object ciphertext nhiều GB đã được giải mã và mã hóa lại bằng DEK mới**. Phải đọc contract provider và phân biệt:
+Never assume from the API name that **multi-gigabyte object ciphertexts were decrypted and re-encrypted under a new DEK**. Read the provider contract and distinguish:
 
 ```text
 KMS ReEncrypt(wrapped DEK under KEK-A -> KEK-B)
@@ -113,86 +113,86 @@ KMS ReEncrypt(wrapped DEK under KEK-A -> KEK-B)
 Application/Data Re-encrypt(ciphertext under DEK-X -> DEK-Y)
 ```
 
-### 3.3. Rekey là từ có thể mơ hồ
+### 3.3. "Rekey" Is Ambiguous
 
-Trong tài liệu và sản phẩm, `rekey` đôi khi có nghĩa thay master KEK, đôi khi thay session key hoặc data DEK, đôi khi là tạo một version key material mới. Khi viết runbook, luôn ghi **đối tượng chính xác**: `rotate KEK`, `rewrap EDK`, `replace DEK and re-encrypt data`, hay `rotate TLS traffic keys`.
+In documentation and products, `rekey` sometimes means changing a master KEK, sometimes replacing session keys or data DEKs, and sometimes generating a new key material version. In runbooks, always specify the **exact object**: `rotate KEK`, `rewrap EDK`, `replace DEK and re-encrypt data`, or `rotate TLS traffic keys`.
 
-## 4. Cryptoperiod và lý do re-encryption
+## 4. Cryptoperiods and Triggers for Re-encryption
 
-**Cryptoperiod** là khoảng thời gian việc sử dụng khóa được cho phép theo policy và mục đích nhất định. Không có một **số ngày chung** cho mọi khóa và mọi workloads.
+A **cryptoperiod** is the period during which key usage is permitted under policy for defined purposes. There is no single **universal day count** across all keys and workloads.
 
-Cần phân biệt:
+Distinguish:
 
-- **Origination usage period:** thời gian khóa được phép dùng để tạo ciphertext/chữ ký/MAC mới theo purpose.
-- **Recipient/historical usage:** thời gian cần dùng khóa để decrypt/verify dữ liệu lịch sử theo policy.
-- **Retention:** thời gian tổ chức cần giữ dữ liệu, backup hoặc bằng chứng.
-- **Destruction eligibility:** thời điểm có thể hủy key khi không còn dependency và được phê duyệt.
+- **Originator-usage period:** time during which a key may create new ciphertexts/signatures/MACs per its purpose.
+- **Recipient/historical usage:** time during which the key is needed to decrypt/verify historical data per policy.
+- **Retention:** how long the organization must retain data, backups, or evidence.
+- **Destruction eligibility:** when a key may be destroyed once dependencies close and approvals pass.
 
-### 4.1. Các trigger quan trọng
+### 4.1. Key Triggers
 
-| Tác nhân kích hoạt | Tại sao cần re-encrypt? | Mức ưu tiên gợi ý |
+| Trigger | Why re-encrypt? | Suggested priority |
 | --- | --- | --- |
-| **DEK plaintext có thể đã lộ** | Attacker có thể decrypt ciphertext cũ/còn dùng DEK đó | Điều tra khẩn cấp, đánh giá thay DEK và migrate |
-| **AES-GCM nonce reuse dưới cùng DEK** | Mất giả định bảo mật confidentiality/integrity | Dừng new use, thay DEK và đánh giá impact |
-| **Key vượt cryptoperiod/usage limit** | New-use policy không còn hợp lệ | Chuyển writes sang key mới; migrate historical data nếu policy yêu cầu |
-| **Thuật toán/mode deprecated** | Profile hiện tại không đạt security requirements | Chọn thuật toán/format mới và migrate |
-| **Data classification tăng** | Key scope/assurance không còn đủ | Re-encrypt theo boundary mới |
-| **Thay tenant/key owner** | Cần cách ly/chuyển quyền dữ liệu | Đánh giá re-encrypt và authorization/retention |
-| **Thay HSM/KMS/domain** | Key material/trust boundary đổi | Có thể chỉ rewrap, hoặc cần re-encrypt theo threat model |
-| **Key material bị mất** | Không decrypt được ciphertext cũ | Không thể re-encrypt nếu không có authorized recovery |
-| **Khách hàng revoke BYOK/CMEK** | Nghĩa vụ quyền/trust thay đổi | Không tự bypass; xử lý theo hợp đồng/policy |
-| **Thay đổi format/AAD scheme** | Metadata/protocol mới | Migration có xác minh integrity và semantics |
-| **Giảm phạm vi lộ khi một DEK quá rộng** | Shared DEK bảo vệ quá nhiều objects | Phân chia thành DEKs mới theo data scope |
+| **Plaintext DEK may be exposed** | Attackers can decrypt old/current ciphertexts using that DEK | Emergency investigation; assess DEK replacement and migration |
+| **AES-GCM nonce reuse under same DEK** | Confidentiality/integrity guarantees broken | Stop new usage, replace DEK, assess impact |
+| **Key exceeds cryptoperiod/usage limit** | New-use policy no longer valid | Cut over writes to new key; migrate historical data if policy requires |
+| **Algorithm/mode deprecated** | Current profile fails security standards | Select new algorithm/format and migrate |
+| **Data classification elevated** | Key scope/assurance insufficient | Re-encrypt within new boundary |
+| **Tenant/key owner transfer** | Data isolation or custody transfer needed | Evaluate re-encryption alongside authz/retention |
+| **HSM/KMS/domain migration** | Material or trust boundary changes | Rewrap may suffice, or re-encrypt per threat model |
+| **Key material lost** | Old ciphertexts undecryptable | Cannot re-encrypt without authorized recovery |
+| **Customer revokes BYOK/CMEK** | Trust/rights obligations change | Never bypass; follow contract/policy |
+| **Format/AAD scheme changes** | Updated metadata/protocol | Migrate with integrity and semantic checks |
+| **Shared DEK scope too broad** | One DEK protects too many objects | Split into narrower-scoped DEKs |
 
-### 4.2. Cryptoperiod hết không luôn đồng nghĩa phải re-encrypt ngay mọi dữ liệu
+### 4.2. Cryptoperiod Expiration Does Not Always Require Immediate Full Re-encryption
 
-Một key có thể hết **thời hạn dùng để encrypt mới**, nhưng dữ liệu lịch sử vẫn phải được decrypt trong thời gian retention. Tùy policy và risk assessment, hệ thống có thể:
+A key may pass its **new-encryption expiration** while historical data still requires decryption throughout retention. Based on policy and risk, the system can:
 
-1. **Dừng dùng old key cho new encryption**.
-2. Giữ old key cho **decrypt-only** đến hết dependency.
-3. Re-encrypt old data dần hoặc theo deadline.
-4. Hủy old key sau đối soát và approval.
+1. **Stop using the old key for new encryption.**
+2. Keep the old key **decrypt-only** until dependencies finish.
+3. Re-encrypt old data gradually or before a deadline.
+4. Destroy the old key after reconciliation and approvals.
 
-Không nên hủy old DEK/KEK ngay khi alias chuyển sang key mới nếu backup hoặc old ciphertext vẫn cần nó.
+Never destroy an old DEK/KEK immediately upon switching an alias if backups or older ciphertexts still depend on it.
 
-### 4.3. Lộ key không được chữa bằng “rewrap”
+### 4.3. Key Exposure Is Not Cured by "Rewrap"
 
-Nếu attacker đã có **plaintext DEK-v1**, rewrap cùng DEK dưới KEK mới **không ngăn attacker decrypt ciphertext mã hóa bằng DEK-v1** mà họ có. Cần xem xét **DEK-v2 mới** và mã hóa lại dữ liệu còn trong tầm kiểm soát, đồng thời đánh giá disclosure lịch sử.
+If an attacker already obtained **plaintext DEK-v1**, rewrapping that same DEK under a new KEK **does not stop the attacker from decrypting v1-encrypted ciphertexts** they hold. Evaluate generating a **new DEK-v2**, re-encrypting data still under control, and assessing historical disclosure.
 
-Re-encryption **không khiến những bản plaintext/ciphertext cũ attacker đã sao chép tự biến mất**.
+Re-encryption **does not erase old plaintexts or ciphertexts already copied by an attacker**.
 
-## 5. Threat model cho dự án re-encryption
+## 5. Threat Model for a Re-encryption Project
 
-Một dự án re-encrypt là một thao tác **nhạy cảm cao** vì nó có thể làm xuất hiện plaintext trong quá trình xử lý, mở rộng quyền đọc cả key cũ/key mới, và chạm vào hàng triệu data objects.
+Re-encryption projects are **high-sensitivity** operations because plaintext may materialize in processing memory, read permissions may temporarily span both old and new keys, and millions of data objects are touched.
 
-### 5.1. Những đối thủ và failure modes
+### 5.1. Adversaries and Failure Modes
 
-- **Database/object-store reader:** có ciphertext, wrapped DEK và metadata, nhưng không có quyền KMS tương ứng.
-- **DB admin/writer:** có thể sửa/xóa/replay rows hoặc làm metadata lệch khi migration.
-- **Compromised migration worker:** có thể đọc plaintext hoặc unwrap nhiều DEKs hơn application thông thường.
-- **KMS credential compromise:** attacker có `Decrypt/Unwrap` trên key cũ hoặc có quyền tạo keys mới.
-- **Insider/key custodian misuse:** key lifecycle/policy bị thay trái thẩm quyền.
-- **Network/queue operator:** thấy event payloads hoặc lỗi logging chứa raw DEK.
-- **Concurrency race:** migration ghi đè bản dữ liệu vừa được user cập nhật.
-- **DR rollback:** snapshot metadata cũ tái xuất sau đã rotate.
-- **Format downgrade:** app nhận legacy ciphertext không xác thực để “cứu” dữ liệu.
-- **Data integrity attack:** blob cũ có AEAD tag hợp lệ được replay.
+- **Database/object-store reader:** holds ciphertexts, wrapped DEKs, and metadata without matching KMS access.
+- **DB admin/writer:** can alter/delete/replay rows or desynchronize metadata during migration.
+- **Compromised migration worker:** can inspect plaintext or unwrap far more DEKs than normal app instances.
+- **KMS credential compromise:** attacker gains `Decrypt/Unwrap` on old keys or privileges to mint new keys.
+- **Insider/key custodian misuse:** unauthorized modifications to key lifecycle or policy.
+- **Network/queue operator:** observes event payloads or error logs leaking raw DEKs.
+- **Concurrency race:** migration overwrites records just updated by a user.
+- **DR rollback:** old metadata snapshots reappear after rotation.
+- **Format downgrade:** app accepts unauthenticated legacy ciphertext to "rescue" data.
+- **Data integrity attack:** old valid AEAD blobs get replayed.
 
-### 5.2. Bảo mật trong thời gian chuyển đổi có thể yếu hơn trạng thái bình thường
+### 5.2. Security Posture During Transition Can Be Weaker Than Steady State
 
-Một worker có thể cần đồng thời:
+A migration worker may simultaneously need:
 
-- Quyền decrypt bằng **old key**.
-- Quyền encrypt/wrap bằng **new key**.
-- Quyền đọc toàn bộ encrypted objects trong scope.
-- Quyền cập nhật ciphertext, EDK và metadata.
-- Quyền ghi audit/progress/checkpoint.
+- Decrypt access to the **old key**.
+- Encrypt/wrap access to the **new key**.
+- Read access across all encrypted objects in scope.
+- Write access to update ciphertexts, EDKs, and metadata.
+- Write access for audit/progress/checkpoints.
 
-Đây là **tập quyền mạnh**, dễ trở thành điểm tập trung rủi ro. Hãy giới hạn theo tenant/batch/purpose, time-bound credentials, approvals, workload isolation, rate limits, strong audit và break-glass policies.
+This is a **powerful privilege bundle** and an attractive target. Constrain it by tenant, batch, and purpose; use time-bound credentials, approvals, workload isolation, rate limits, strong auditing, and break-glass policies.
 
-### 5.3. Đừng cho migration service tùy ý giải mã mọi tenant
+### 5.3. Never Let a Migration Service Decrypt Arbitrary Tenants
 
-Một flag `--migrate-all` với service role có quyền KMS `Decrypt` toàn công ty có blast radius lớn. Tốt hơn dùng các jobs scoped theo:
+A `--migrate-all` flag running under a service role with company-wide KMS `Decrypt` creates a massive blast radius. Scope jobs strictly by:
 
 ```text
 tenant
@@ -205,42 +205,42 @@ approved schedule/window
 checkpoint/progress
 ```
 
-**Không tin bất kỳ `sourceKeyRef`/`targetKeyRef` trong DB row do attacker có thể sửa** nếu chưa đối chiếu trusted registry và IAM policy.
+**Never trust `sourceKeyRef` or `targetKeyRef` values inside a mutable DB row** without validating against a trusted registry and IAM policy.
 
-## 6. Kết quả thành công là gì?
+## 6. What Defines a Successful Outcome?
 
-Một dự án re-encryption thành công không chỉ có số “100% rows updated”. Cần đạt:
+A successful re-encryption project is more than reporting "100% rows updated." It requires:
 
-1. **Data correctness:** plaintext sau migration giống dữ liệu nghiệp vụ được phép trước migration, trừ khi có transformation dữ liệu được chỉ định.
-2. **Cryptographic correctness:** new ciphertext được tạo bằng approved AEAD, new DEK/material, nonce unique, AAD và tag đúng.
-3. **Authorization:** chỉ các jobs/users được phép mới decrypt/migrate; readers không bypass quyền tenant/object.
-4. **Version consistency:** mỗi ciphertext đi cùng correct key ID/version, nonce/tag, algorithm/format/AAD schema và wrapped DEK.
-5. **Concurrency safety:** migration không làm mất các updates đồng thời và không resurrect old versions trái policy.
-6. **Recoverability:** có kế hoạch rollback/retry, backups/old-key availability và diễn tập restore.
-7. **Key retirement readiness:** old key không còn dùng encrypt mới; những dependencies còn lại được kiểm kê.
-8. **Observability:** metrics, audit, exceptions, retry counts và bằng chứng owner sign-off đầy đủ.
-9. **Data minimization:** không tạo plaintext copies không cần thiết trong database/log/file tạm.
-10. **Incident containment:** nếu trigger là compromise, phải đánh giá lịch sử/phạm vi lộ và không kết luận chỉ từ migration completion.
+1. **Data correctness:** post-migration plaintext matches authorized pre-migration business data unless an explicit transformation was specified.
+2. **Cryptographic correctness:** new ciphertexts are produced with approved AEAD, fresh DEKs/material, unique nonces, and valid AAD/tags.
+3. **Authorization:** only authorized jobs/principals decrypt/migrate; readers cannot bypass tenant/object permissions.
+4. **Version consistency:** each ciphertext travels with the matching key ID/version, nonce/tag, algorithm/format/AAD schema, and wrapped DEK.
+5. **Concurrency safety:** migration never loses concurrent updates or resurrects older revisions illegally.
+6. **Recoverability:** rollback/retry plans, backup/old-key availability, and tested restores exist.
+7. **Key retirement readiness:** old keys no longer perform new encrypts; remaining dependencies are inventoried.
+8. **Observability:** metrics, audits, exceptions, retry counts, and owner sign-off evidence are complete.
+9. **Data minimization:** no redundant plaintext copies exist in databases, logs, or temporary files.
+10. **Incident containment:** if triggered by compromise, historical exposure/scope is evaluated rather than declaring safety from completion counts alone.
 
-### 6.1. Coverage phải có mẫu số độc lập
+### 6.1. Coverage Needs an Independent Denominator
 
-Báo cáo:
+Reporting:
 
 ```text
 migratedRows / rowsCurrentlyVisibleInCurrentTable = 100%
 ```
 
-có thể **bỏ sót** archived objects, backups, replicas, old schema, search indexes, orphan blobs, data xuất ra ngoài hệ thống hoặc ciphertext không được index.
+can **miss** archived objects, backups, replicas, older schemas, search indexes, orphan blobs, exported data, or unindexed ciphertexts.
 
-Cần một **inventory theo data assets và key dependencies** từ các nguồn được tin cậy, nêu rõ coverage boundaries và exceptions chưa giải quyết.
+Build an **inventory across data assets and key dependencies** from trustworthy sources, explicitly documenting coverage boundaries and unresolved exceptions.
 
-### 6.2. Đích phải mô tả được và kiểm thử được
+### 6.2. Targets Must Be Specifiable and Testable
 
-Ví dụ:
+Example:
 
 ```text
 Target:
-- New invoice payloads: AES-256-GCM với DEK per object.
+- New invoice payloads: AES-256-GCM with per-object DEK.
 - New DEKs: generated via approved KMS/CSPRNG.
 - New DEKs wrapped under tenant-approved KEK v2.
 - New envelope version: 2, with trusted AAD binding.
@@ -249,84 +249,84 @@ Target:
 - Archives/DR: tested restore for v1 and v2 until retention expiry.
 ```
 
-Không đủ để ghi “làm tất cả AES-256” mà không nêu **key scope, nonce, AAD, permission, rotation và dữ liệu lịch sử**.
+Writing "upgrade everything to AES-256" is insufficient without specifying **key scope, nonces, AAD, permissions, rotation, and historical data**.
 
-## 7. Quy trình tổng thể: từ inventory đến retirement
+## 7. End-to-End Flow: From Inventory to Retirement
 
 ```mermaid
 flowchart TD
-    A["Trigger: cryptoperiod, compromise hoặc algorithm migration"] --> B["Tạo plan + key/data inventory"]
+    A["Trigger: cryptoperiod, compromise or algorithm migration"] --> B["Create plan + key/data inventory"]
     B --> C["Risk review, owner approval, new key/profile"]
-    C --> D["Canary và restore/negative tests"]
-    D --> E["Cutover new writes sang approved key"]
-    E --> F["Migrate historical ciphertext theo batch"]
+    C --> D["Canary and restore/negative tests"]
+    D --> E["Cutover new writes to approved key"]
+    E --> F["Migrate historical ciphertext in batches"]
     F --> G["CAS commit + verify readback"]
-    G --> H{"Coverage và exceptions đạt tiêu chí?"}
-    H -->|"Chưa"| F
-    H -->|"Đạt"| I["Reconcile replicas, archives, backups và data dependencies"]
-    I --> J["Giữ old keys decrypt-only theo retention"]
-    J --> K["Retire/destroy khi đủ điều kiện, có approval"]
+    G --> H{"Coverage and exceptions meet criteria?"}
+    H -->|"Not yet"| F
+    H -->|"Met"| I["Reconcile replicas, archives, backups and data dependencies"]
+    I --> J["Keep old keys decrypt-only per retention"]
+    J --> K["Retire/destroy when eligible with approval"]
 ```
 
-### 7.1. Giai đoạn 0 — phê duyệt kế hoạch
+### 7.1. Phase 0 — Plan Approval
 
-Tài liệu kế hoạch phải ghi:
+The plan document must capture:
 
-- Owner và người phê duyệt.
+- Owner and approver.
 - Reason/trigger, key risk, cryptoperiod deadline.
-- Source/target key resources và algorithms.
-- Data assets/tenants/retention.
-- Rights và lifetime của migration worker.
-- Failure, retry, stop-the-world và incident decisions.
-- Cutover semantics, change windows, canary và checkpoints.
-- SLO/throughput/KMS quota/DB load budget.
-- Các bộ phận cần phối hợp: app, DB, KMS/HSM, SOC, data owner, compliance.
+- Source/target key resources and algorithms.
+- Data assets, tenants, and retention rules.
+- Privileges and lifetime of migration workers.
+- Failure, retry, stop-the-world, and incident thresholds.
+- Cutover semantics, change windows, canaries, and checkpoints.
+- SLO, throughput, KMS quota, and DB load budgets.
+- Coordinating teams: app, DB, KMS/HSM, SOC, data owners, compliance.
 
-### 7.2. Giai đoạn 1 — tạo và xác thực key đích
+### 7.2. Phase 1 — Create and Validate the Target Key
 
-- Sinh DEK/KEK theo policy/entropy.
-- Kiểm tra key usage, key strength, algorithm profile.
-- Xác minh key material version/reference và key custody.
-- Tạo IAM grants **tối thiểu** cho writers/migrators/readers.
-- Kiểm tra permissions for historical decrypt vs new encrypt.
-- Diễn tập encrypted envelope round-trip với synthetic data.
-- Chặn log plaintext DEK/KMS response.
-- Định nghĩa key rotation/backup/DR ở target ngay từ đầu.
+- Generate DEK/KEK per policy/entropy rules.
+- Verify key usage, strength, and algorithm profile.
+- Confirm key material version/reference and key custody.
+- Provision **least-privilege IAM grants** for writers/migrators/readers.
+- Verify permissions separating historical decrypt from new encrypt.
+- Exercise encrypted envelope round-trips using synthetic data.
+- Block logging of plaintext DEKs and KMS responses.
+- Define target rotation, backup, and DR plans upfront.
 
-### 7.3. Giai đoạn 2 — cutover luồng ghi mới
+### 7.3. Phase 2 — Cut Over New Writes
 
-Khi target key/profile đã sẵn sàng:
+Once the target key/profile is ready:
 
-- Chuyển **new writes** sang target key theo cutover policy.
-- Lưu correct key ref/version cho từng ciphertext.
-- Ngăn stale writers tiếp tục dùng key cũ trái policy.
-- Đảm bảo nonce allocation không reuse trên target.
-- Đo alert/error rate/latency.
-- Giữ khả năng đọc old ciphertext trong thời gian migration.
+- Switch **new writes** to the target key per cutover policy.
+- Persist exact key ref/version alongside every ciphertext.
+- Block stale writers from continuing to use the old key improperly.
+- Guarantee non-reused nonce allocation on the target key.
+- Monitor alerts, error rates, and latency.
+- Keep older ciphertexts readable during migration.
 
-### 7.4. Giai đoạn 3 — migrate dữ liệu lịch sử
+### 7.4. Phase 3 — Migrate Historical Data
 
-- Lấy một **immutable source snapshot/row revision**.
-- Authorize source key và target key theo trusted plan.
-- Decrypt + verify old ciphertext; **fail closed** khi tag sai.
-- Encrypt plaintext bằng new DEK/nonce/profile.
-- Ghi new ciphertext+wrapped DEK+metadata trong **một logical transaction/version**.
-- Dùng CAS để không overwrite concurrent writes.
-- Audit progress, retry idempotently và phân loại errors.
-- Không xóa old ciphertext/key khi chưa xác minh/đủ điều kiện.
+- Read an **immutable source snapshot/row revision**.
+- Authorize source and target keys against the trusted plan.
+- Decrypt + verify the old ciphertext; **fail closed** on invalid tags.
+- Encrypt plaintext using the new DEK/nonce/profile.
+- Persist new ciphertext + wrapped DEK + metadata in **one logical transaction/version**.
+- Use CAS so concurrent writes are never overwritten.
+- Audit progress, retry idempotently, and classify errors.
+- Do not delete old ciphertexts/keys until verified and eligible.
 
-### 7.5. Giai đoạn 4 — đối soát và kết thúc
+### 7.5. Phase 4 — Reconcile and Close
 
-- Kiểm tra coverage + unknown dependencies + exceptions.
-- Test read/restore qua nhiều versions.
-- Reconcile backups, archives, replicas, WAL và CDC.
-- Phê duyệt giảm quyền migrator và đóng temporary access.
-- Giữ old keys decrypt-only nếu còn dependency.
-- Hủy old keys khi retention/legal hold/custody/DR đều đạt yêu cầu.
+- Review coverage, unknown dependencies, and exceptions.
+- Test reads and restores across multiple versions.
+- Reconcile backups, archives, replicas, WALs, and CDC streams.
+- Revoke temporary migrator access and excess privileges.
+- Keep old keys decrypt-only while dependencies persist.
+- Destroy old keys once retention, legal holds, custody, and DR checks clear.
 
-## 8. Migration state machine và status
+## 8. Migration State Machine and Statuses
 
-Một state machine rõ ràng giúp migration dài ngày có thể resume, audit và ngăn những thao tác phá hủy quá sớm.
+An explicit state machine enables long-running migrations to resume, audit progress, and block premature destructive actions.
 
 ```mermaid
 stateDiagram-v2
@@ -346,56 +346,56 @@ stateDiagram-v2
     COMPLETE --> [*]
 ```
 
-### 8.1. Không dùng một flag `rotated=true` cho mọi trạng thái
+### 8.1. Never Overload a Single `rotated=true` Flag
 
-Một flag đơn có thể bị hiểu là:
+A single boolean might be misread as:
 
-- New writes đã dùng key mới.
-- KEK alias đổi.
-- Tất cả DEKs đã được rewrap.
-- Mọi ciphertext đã re-encrypt.
-- All backups đã migrate.
-- Old key đủ điều kiện destroy.
+- New writes use the new key.
+- KEK alias moved.
+- All DEKs were rewrapped.
+- All ciphertexts were re-encrypted.
+- All backups migrated.
+- Old key is safe to destroy.
 
-Đây là **sáu kết luận khác nhau**. Hãy ghi rõ migration phase, đối tượng được migrate, source/target, coverage và evidence.
+Those are **six distinct facts**. Record migration phase, migrated scope, source/target, coverage, and evidence explicitly.
 
-### 8.2. Trạng thái cấp object
+### 8.2. Per-Object States
 
-| Object state | Ý nghĩa | Reader/writer behavior |
+| Object state | Meaning | Reader/writer behavior |
 | --- | --- | --- |
-| `SOURCE` | Ciphertext/key cũ | Reader dùng historical key nếu còn được phép |
-| `CLAIMED` | Worker đã nhận xử lý, có lease/fencing | Concurrent writes phải có CAS |
-| `PREPARED` | Target envelope được tạo nhưng chưa publish | Không để reader thấy partial data |
-| `MIGRATED` | New envelope đã commit | Reader chọn đúng target key |
-| `VERIFIED` | Readback/test integrity đạt | Có thể đánh dấu completed trong scope |
-| `RETRYABLE_ERROR` | KMS/DB transient failure | Retry với backoff và idempotency |
-| `QUARANTINED` | Corruption/policy mismatch/unknown key | Stop và điều tra, không fallback |
-| `EXEMPTED` | Có ngoại lệ được duyệt, còn dependency | Không bị tính nhầm là migration hoàn tất |
+| `SOURCE` | Old ciphertext/key | Reader uses historical key if still permitted |
+| `CLAIMED` | Worker leased item with lease/fencing | Concurrent writes require CAS |
+| `PREPARED` | Target envelope built but unpublished | Readers must never observe partial data |
+| `MIGRATED` | New envelope committed | Readers select target key |
+| `VERIFIED` | Readback/integrity check passed | Eligible to mark complete within scope |
+| `RETRYABLE_ERROR` | Transient KMS/DB failure | Retry with backoff and idempotency |
+| `QUARANTINED` | Corruption/policy mismatch/unknown key | Halt and investigate; never fall back |
+| `EXEMPTED` | Approved exception; dependency persists | Must not count as fully migrated |
 
-Không nhất thiết phải lưu tất cả status trong cùng row; một immutable migration journal/checkpoint có thể phù hợp hơn. Quan trọng là **không đưa partial target envelope thành active record**.
+You do not have to store every status in the main row; an immutable migration journal/checkpoint table may fit better. What matters is **never promoting a partial target envelope to active status**.
 
-## 9. Ba chiến lược migration phổ biến
+## 9. Three Common Migration Strategies
 
-### 9.1. Offline / maintenance window
+### 9.1. Offline / Maintenance Window
 
-- Ngừng writers.
-- Chụp snapshot/backup nhất quán và xác minh key availability.
-- Migrate toàn bộ dữ liệu.
-- Verify, cutover, mở writers.
-- Giữ old key theo policy/backup dependencies.
+- Halt writers.
+- Take a consistent snapshot/backup and verify key availability.
+- Migrate the entire dataset.
+- Verify, cut over, and resume writers.
+- Retain the old key per policy/backup dependencies.
 
-**Ưu điểm:** đơn giản hóa race, dễ kiểm soát consistency. **Nhược điểm:** downtime, khó dùng cho dữ liệu lớn hoặc SLA 24/7.
+**Pros:** eliminates write races and simplifies consistency. **Cons:** requires downtime; hard for huge datasets or 24/7 SLAs.
 
-### 9.2. Online migration với dual-read, single-write
+### 9.2. Online Migration with Dual-Read, Single-Write
 
-Một chiến lược thường dễ kiểm soát:
+A manageable online pattern:
 
-- **New writes:** chỉ tạo ciphertext target format/key.
-- **Reads:** hiểu cả old và new formats theo allowlist.
-- **Background migrator:** chuyển old objects sang target.
-- **Updates:** luôn tạo ciphertext target, không viết lại old format.
-- **Old key:** decrypt-only cho dữ liệu lịch sử.
-- **Retirement:** sau khi hết dependencies.
+- **New writes:** produce only the target ciphertext format/key.
+- **Reads:** accept both old and new formats per allowlist.
+- **Background migrator:** converts old objects to target.
+- **Updates:** always emit target ciphertext, never rewriting old formats.
+- **Old key:** decrypt-only for historical data.
+- **Retirement:** occurs after dependencies close.
 
 ```mermaid
 flowchart LR
@@ -411,39 +411,39 @@ flowchart LR
     E --> S
 ```
 
-**Không cần dual-write hai ciphertext** nếu một target-format write và old-format read đã đáp ứng yêu cầu; dual-write làm tăng complexity và nguy cơ lệch nội dung.
+**Dual-writing two ciphertexts is unnecessary** when single target writes plus dual reads meet requirements; dual-writing adds complexity and divergence risk.
 
-### 9.3. Read repair / lazy re-encryption
+### 9.3. Read Repair / Lazy Re-encryption
 
-Khi reader mở một old ciphertext, app có thể quyết định **re-encrypt ngay hoặc enqueue migration job**.
+When a reader opens an old ciphertext, the app can **re-encrypt immediately or enqueue a migration job**.
 
-Lợi ích: di trú dữ liệu thường xuyên truy cập sớm, giảm backfill dồn. Rủi ro:
+Benefits: migrates hot data early and reduces backfill spikes. Risks:
 
-- Độ trễ read tăng.
-- Reader cần quyền write/migrate hoặc phải đẩy job sang worker có quyền.
-- Hai readers có thể cùng migrate.
-- User update có thể xảy ra giữa read và re-encrypt.
-- Cold objects không bao giờ được truy cập nên **không tự đạt 100% coverage**.
-- Không nên dùng key/new ciphertext nếu auth không đạt.
+- Increases read latency.
+- Readers either need write/migrate privileges or must enqueue to a privileged worker.
+- Two concurrent readers may attempt migration together.
+- A user update can occur between read and re-encrypt.
+- Cold objects remain untouched and **never reach 100% coverage automatically**.
+- Unauthenticated reads must never touch keys or produce new ciphertexts.
 
-**Đường read repair vẫn cần CAS/version check và idempotency.**
+**Read repair still requires CAS/version checks and idempotency.**
 
-### 9.4. Chọn chiến lược dựa trên dữ liệu
+### 9.4. Choosing a Strategy Based on Data Characteristics
 
-| Tiêu chí | Offline | Online background | Read repair |
+| Criterion | Offline | Online background | Read repair |
 | --- | --- | --- | --- |
-| Downtime | Có thể cần | Thường giảm | Không nhất thiết |
-| Race với writes | Thấp hơn khi freeze | Phải giải quyết | Phải giải quyết |
-| Dữ liệu rất lớn | Có thể kéo dài | Batching phù hợp | Phụ thuộc access patterns |
-| SLO đọc | Ít ảnh hưởng trong cửa sổ bảo trì | Tùy resource contention | Có thể tăng latency |
-| Đảm bảo migrate dữ liệu lạnh | Có | Có nếu inventory đầy đủ | **Không** nếu chỉ dựa read |
-| Complexity | Thấp hơn | Trung bình/cao | Trung bình/cao |
-| KMS load control | Qua maintenance plan | Qua rate limit/batch | Gắn trực tiếp vào traffic |
-| Rollback/DR | Snapshot + switch | Versioned formats + checkpoints | Checkpoint và mixed versions |
+| Downtime | Potentially required | Usually minimized | Not required |
+| Write races | Lower when frozen | Must be handled | Must be handled |
+| Very large datasets | Window may grow long | Fits batching well | Depends on access patterns |
+| Read SLO | Unaffected during maintenance | Depends on contention | Can raise latency |
+| Guarantees cold data migration | Yes | Yes with complete inventory | **No** if relying on reads alone |
+| Complexity | Lower | Medium/high | Medium/high |
+| KMS load control | Via maintenance schedule | Via rate limits/batches | Coupled directly to read traffic |
+| Rollback/DR | Snapshot + switch | Versioned formats + checkpoints | Checkpoints and mixed versions |
 
-## 10. Đọc/ghi đồng thời: lost update và stale migration
+## 10. Concurrent Reads and Writes: Lost Updates and Stale Migrations
 
-### 10.1. Tình huống lost update
+### 10.1. Lost Update Scenario
 
 ```mermaid
 sequenceDiagram
@@ -457,14 +457,14 @@ sequenceDiagram
     DB-->>U: Commit revision=8
     M->>M: Re-encrypt stale revision=7
     M->>DB: Blind UPDATE ciphertext v2
-    Note over M,DB: Nếu không CAS, ghi đè dữ liệu mới revision=8
+    Note over M,DB: Without CAS, newer revision=8 data is overwritten
 ```
 
-Worker không được chỉ dựa vào việc đã đọc row để chắc rằng row chưa thay.
+A worker must never assume a row remained unchanged simply because it read that row earlier.
 
-### 10.2. Compare-and-swap
+### 10.2. Compare-and-Swap
 
-Một cách tiếp cận là dùng `record_revision`:
+One approach uses `record_revision`:
 
 ```text
 read row at revision R
@@ -476,110 +476,109 @@ else:
     discard staged result and reload current row
 ```
 
-Điều kiện CAS phải tính đến **tenant/object identity** và những fields quan trọng như existing envelope/key version theo thiết kế. Không được chuyển data ciphertext của một row sang row khác khi có migration key mismatch.
+The CAS predicate must verify **tenant/object identity** and critical fields such as the expected existing envelope/key version. Never transplant ciphertext from one row onto another upon a key mismatch.
 
-### 10.3. CAS thất bại không phải lý do reuse nonce
+### 10.3. CAS Failure Is Never a Reason to Reuse a Nonce
 
-Nếu migration đã thực hiện AES-GCM Encrypt với `DEK-new + nonce=N` nhưng CAS không commit, **cặp key+nonce đã được sử dụng cho một invocation mã hóa**. Không trả `N` vào pool để dùng lại cho một plaintext/AAD khác.
+If migration encrypted with `DEK-new + nonce=N` and the CAS commit fails, **that key+nonce pair was already spent on one cryptographic invocation**. Never return `N` to a pool to encrypt different plaintext or AAD.
 
-Tạo target encryption khác cần **nonce mới** dưới cùng DEK, hoặc **DEK mới**, đúng mode/key scope và usage policy.
+Building another candidate encryption requires a **fresh nonce** under that DEK, or a **new DEK**, matching the cipher mode, scope, and usage policy.
 
-### 10.4. Stale writers khi cutover
+### 10.4. Stale Writers at Cutover
 
-Một writer đã cache DEK-v1 có thể tiếp tục encrypt mới sau khi alias đổi sang v2. Nếu policy đòi **strict cutoff**, cần:
+A writer caching DEK-v1 can continue emitting v1 ciphertexts after an alias switches to v2. If policy enforces a **strict cutoff**, apply:
 
-- Authoritative new-write admission gate.
-- Key version pinning và per-operation policy checks.
+- Authoritative new-write admission gates.
+- Key version pinning and per-operation policy checks.
 - Cache invalidation/expiry.
-- Fencing stale workers hoặc dùng key operations được KMS/HSM kiểm soát.
-- Theo dõi late writes, retry và rollbacks.
-- Không chỉ đặt `alias=current -> v2` rồi tuyên bố v1 hết được dùng.
+- Stale worker fencing or KMS/HSM-enforced key constraints.
+- Monitoring for late writes, retries, and rollbacks.
+- Never merely set `alias=current -> v2` and declare v1 unused.
 
-### 10.5. Migration và business revision khác nhau
+### 10.5. Migration Revisions Differ from Business Revisions
 
-Một **encryption revision** chỉ mô tả phiên bản envelope; một **business revision** mô tả nội dung nghiệp vụ. Có thể tách:
+An **encryption revision** versions the envelope; a **business revision** versions domain content. You can separate them:
 
 ```text
-businessRevision=20   # nội dung hóa đơn
-encryptionRevision=5  # lớp bảo vệ hiện tại
+businessRevision=20   # invoice contents
+encryptionRevision=5  # current protection layer
 ```
 
-Nhưng phải bảo đảm migration không overwrite khi businessRevision thay. Nếu chỉ CAS encryptionRevision mà application cập nhật business fields không đụng revision đó, có thể vẫn xảy ra lost update. Chọn một invariant **bao trùm mọi thay đổi có ảnh hưởng tới plaintext** hoặc thiết kế CAS hai revisions phù hợp.
+However, migration must never overwrite updates when `businessRevision` advances. If CAS checks only `encryptionRevision` while business edits mutate payload fields without incrementing it, lost updates still occur. Pick an invariant **covering every plaintext-affecting change** or include both revisions in CAS.
 
-## 11. AES-GCM khi re-encrypt: new key, nonce, AAD và tag
+## 11. AES-GCM During Re-encryption: New Key, Nonce, AAD, and Tag
 
-### 11.1. Luồng decrypt-then-encrypt
+### 11.1. Decrypt-Then-Encrypt Flow
 
-Quy tắc:
+Rules:
 
-1. Load source envelope và kiểm tra format/key reference theo policy.
-2. Load đúng **historical DEK** hoặc unwrap old wrapped DEK.
-3. Dùng đúng **old nonce, old AAD và authentication tag** để decrypt.
-4. Chỉ công bố plaintext **sau khi authentication thành công**.
-5. Lấy/generate **new DEK** theo approved cryptoperiod/scope.
-6. Cấp **new nonce/IV** hợp lệ theo target AEAD/key-use policy.
-7. Tạo **new AAD** từ trusted data/identity/format.
-8. Encrypt và tạo new ciphertext/tag.
-9. Ghi **new key ID/EDK + nonce/tag + AAD schema + format** cùng transaction/version.
+1. Load the source envelope and validate format/key reference against policy.
+2. Load the right **historical DEK** or unwrap the old wrapped DEK.
+3. Decrypt using the exact **old nonce, old AAD, and authentication tag**.
+4. Release plaintext **only after authentication passes**.
+5. Obtain/generate the **new DEK** within approved cryptoperiod/scope.
+6. Allocate a valid **new nonce/IV** per target AEAD/key-use policy.
+7. Build **new AAD** from trusted metadata, identity, and format version.
+8. Encrypt and generate the new ciphertext/tag.
+9. Persist **new key ID/EDK + nonce/tag + AAD schema + format** within one transaction/version.
 
-### 11.2. Old tag sai phải dừng
+### 11.2. Invalid Old Tags Must Halt Processing
 
-Nếu old ciphertext thuộc AES-GCM và tag không hợp lệ, có thể là:
+If an AES-GCM source tag fails, the cause may be:
 
-- Dữ liệu bị sửa/hỏng.
-- Wrong old DEK/KEK key version.
-- Wrong old AAD/object ID.
-- Wrong nonce/tag/serialization.
-- Một lỗi migration/backup trước đây.
+- Corrupted or tampered data.
+- Wrong old DEK/KEK version.
+- Wrong old AAD or object ID.
+- Wrong nonce, tag, or serialization.
+- A prior migration or backup bug.
 
-**Không bỏ qua tag** để chuyển dữ liệu sang key mới. Không có plaintext đáng tin để re-encrypt nếu source authentication không thành công. Hãy quarantine object, điều tra và dùng recovery path được phê duyệt nếu có.
+**Never ignore tag failures** to push records onto the new key. Without successful source authentication, you have no trustworthy plaintext to re-encrypt. Quarantine the object, investigate, and use approved recovery paths if available.
 
-### 11.3. Nonce reuse vẫn là vấn đề dù đang migration
+### 11.3. Nonce Reuse Remains Dangerous During Migration
 
-- Re-encrypt dữ liệu bằng **DEK mới độc lập** có nonce domain mới.
-- Nếu nhiều objects dùng **cùng DEK mới**, cần unique nonce cho mọi encryption invocation dưới DEK đó.
-- Nếu dùng DEK per object **một lần**, nonce allocation đơn giản hơn, nhưng vẫn phải đúng profile.
-- Retry một encryption dưới cùng DEK với **nonce cũ** cho input/AAD khác là nguy hiểm.
-- Migration workers song song và multi-region phải chia sẻ/partition đúng nonce domain nếu key shared.
+- Re-encrypting with an **independent new DEK** starts a fresh nonce domain.
+- If multiple objects share a **single new DEK**, every encryption under that DEK requires a unique nonce.
+- **One-time per-object DEKs** simplify nonce allocation, though profile rules still apply.
+- Retrying encryption under the same DEK with an **old nonce** for different inputs/AAD is hazardous.
+- Parallel workers and multiple regions must coordinate/partition nonce domains whenever sharing a key.
 
-### 11.4. AAD mới có thể làm ciphertext cũ không decrypt được nếu dùng sai
+### 11.4. New AAD Can Break Decryption of Old Ciphertexts If Applied Blindly
 
-Ví dụ data AAD v1:
+Suppose v1 data AAD is:
 
 ```text
 AAD-v1 = canonical(tenant, documentId)
 ```
 
-Target AAD v2:
+Target v2 AAD is:
 
 ```text
 AAD-v2 = canonical(tenant, documentId, businessRevision, formatVersion)
 ```
 
-Khi giải mã source, phải dùng **AAD-v1**. Khi mã hóa target, dùng **AAD-v2** được xác định từ trusted data và version được công bố. Không tự dùng AAD-v2 để mở source v1; không sửa header AAD schema trong DB mà bỏ qua re-encrypt.
+When decrypting source data, pass **AAD-v1**. When encrypting target data, build **AAD-v2** from trusted data and declared versions. Never try opening v1 ciphertexts with AAD-v2, and never overwrite the AAD schema header in the DB while skipping re-encryption.
 
-### 11.5. AEAD không tự ngăn rollback
+### 11.5. AEAD Does Not Prevent Rollback
 
-Nếu attacker khôi phục cả old ciphertext+nonce+tag+metadata, một old envelope từng hợp lệ có thể vẫn decrypt. Re-encryption thành công không cung cấp anti-rollback nếu nguồn dữ liệu cho phép attacker ghi lại **valid old version**.
+If an attacker restores an entire old ciphertext+nonce+tag+metadata tuple, a previously valid old envelope still decrypts. Successful re-encryption does not prevent rollback if storage lets attackers restore **valid prior versions**.
 
-Nếu nghiệp vụ yêu cầu freshness, dùng **monotonic revision/trusted state**, append-only logs hoặc cơ chế integrity có nguồn tin cậy ngoài phạm vi attacker. Một `updatedAt` do attacker sửa được cũng có thể rollback cùng blob.
+When freshness matters, use **monotonic revisions/trusted state**, append-only logs, or integrity controls outside attacker write reach. A mutable `updatedAt` timestamp can also be rolled back alongside the blob.
 
-### 11.6. Dữ liệu nhạy cảm trong memory
+### 11.6. Sensitive Data in Memory
 
-Trong migration, plaintext đi qua:
+During migration, plaintext passes through:
 
 - Key unwrap path.
 - AEAD decrypt buffer.
-- Transform code nếu có.
+- Transform code (if any).
 - AEAD encrypt buffer.
-- Error-handling/logging path nếu bị cấu hình sai.
+- Misconfigured error-handling or logging paths.
 
-Cần giới hạn thời gian và nơi plaintext tồn tại, không copy sang `String` không cần thiết, không tạo plaintext staging tables, không log KMS response, không dùng general-purpose queue mang raw key/payload. Xóa buffer best-effort khi có thể, nhưng **JVM/provider có thể tạo bản sao không zeroize tuyệt đối được**.
+Minimize lifetime and footprint of plaintext in memory, avoid unnecessary `String` copies, avoid plaintext staging tables, never log KMS responses, and never send raw keys/payloads over general queues. Best-effort clear buffers afterward, recognizing **JVM/provider copies cannot be guaranteed strictly zeroized**.
 
+## 12. Versioned Encrypted Record Model
 
-## 12. Mô hình encrypted record có phiên bản
-
-Một record nên chứa đủ metadata để giải mã độc lập với alias động hoặc trạng thái hiện tại của migration:
+A record should retain enough metadata to decrypt independently of mutable aliases or migration state:
 
 ```json
 {
@@ -599,23 +598,23 @@ Một record nên chứa đủ metadata để giải mã độc lập với alia
 }
 ```
 
-Đây là **schema minh họa**, không phải API thật của KMS. Các `<base64-...>` là placeholders. Không bao giờ đưa plaintext DEK vào cùng bản ghi.
+This is an **illustrative schema**, not a specific KMS API contract. `<base64-...>` values are placeholders. Never store plaintext DEKs inside the record.
 
-### 12.1. Những version không được trộn
+### 12.1. Versions That Must Stay Separate
 
-| Version | Ý nghĩa | Có tự thay đổi khi re-encrypt? |
+| Version | Meaning | Changes automatically on re-encrypt? |
 | --- | --- | --- |
-| **Business revision** | Phiên bản nội dung nghiệp vụ | Thường **không**, nếu chỉ thay encryption |
-| **Encryption revision** | Phiên bản envelope/protection tại storage | **Có** |
-| **Crypto format version** | Schema, encoding, algorithm/AAD profile | Có nếu chuyển profile |
-| **Actual DEK material identity** | Khóa trực tiếp mã hóa data | **Có** khi rotate DEK |
-| **KEK material identity/version** | Key bọc DEK | Có thể có theo policy/provider |
-| **KMS alias** | Tên trỏ tới key hiện hành | Không được dùng làm historical identity duy nhất |
-| **Migration plan revision** | Phiên bản approved migration configuration | Theo change management |
+| **Business revision** | Domain payload version | Usually **no**, when only crypto changes |
+| **Encryption revision** | Stored envelope/protection version | **Yes** |
+| **Crypto format version** | Schema, encoding, algorithm/AAD profile | Yes if switching profiles |
+| **Actual DEK material identity** | Key encrypting data directly | **Yes** when rotating DEK |
+| **KEK material identity/version** | Key wrapping the DEK | Potentially per policy/provider |
+| **KMS alias** | Pointer to current active key | Never rely on it as sole historical identity |
+| **Migration plan revision** | Approved migration configuration version | Per change management |
 
-### 12.2. Wrapped DEK có thể ở cùng ciphertext
+### 12.2. Storing the Wrapped DEK Alongside Ciphertext
 
-Trong envelope encryption, storage có thể giữ:
+In envelope encryption, storage commonly co-locates:
 
 ```text
 data ciphertext
@@ -626,29 +625,29 @@ algorithm / AAD schema / format
 object/tenant identity
 ```
 
-Điều đó phù hợp nếu **KEK được bảo vệ trong KMS/HSM** và chỉ authorized services có quyền unwrap. Nhưng nếu lưu **plaintext DEK** cạnh ciphertext, DB dump có thể đủ để giải mã dữ liệu.
+This is sound provided the **KEK stays protected in KMS/HSM** and only authorized services may unwrap it. Placing a **plaintext DEK** next to ciphertext lets any DB dump decrypt the data.
 
-### 12.3. Đừng tin key reference trong DB để quyết định quyền
+### 12.3. Never Trust a DB Row's Key Reference for Authorization
 
-Khi migration worker đọc một `wrappingKekRef`, nó phải kiểm tra với trusted key registry/owner policy và scope của plan. Không cho row hoặc client input quyết định worker được gọi KMS Decrypt bằng bất kỳ key nào.
+When a worker reads `wrappingKekRef`, validate it against a trusted key registry/owner policy and the active plan scope. Never let a row or client input cause a worker to invoke KMS Decrypt against arbitrary keys.
 
-### 12.4. Header phải được validate trước decrypt
+### 12.4. Validate Headers Prior to Decryption
 
-Các trường quan trọng:
+Key checks:
 
-- Tenant/object ID phải khớp authenticated source.
-- Crypto format và algorithm nằm trong allowlist.
-- Key reference nằm trong source key set được phê duyệt.
-- Nonce/tag/wrapped key có kích thước hợp lý.
-- AAD schema đúng nguồn được tin cậy.
-- Business/encryption revisions hợp lệ.
-- Migration plan target khớp owner/environment/region.
+- Tenant/object ID matches authenticated context.
+- Crypto format and algorithm belong to the allowlist.
+- Key reference sits inside approved source keys.
+- Nonce/tag/wrapped key sizes are valid.
+- AAD schema matches trusted sources.
+- Business and encryption revisions are valid.
+- Target migration plan matches owner/environment/region.
 
-**Không tự fallback** qua AES-ECB, CBC không xác thực hoặc keys khác cho đến khi “mở được plaintext”.
+**Never fall back automatically** to AES-ECB, unauthenticated CBC, or arbitrary keys "just to recover plaintext."
 
-## 13. PostgreSQL: schema giữ nguyên ciphertext và metadata khi migrate
+## 13. PostgreSQL: Schema Preserving Ciphertext and Metadata Integrity During Migration
 
-Một schema khái niệm cho dữ liệu được mã hóa:
+Conceptual schema for encrypted records:
 
 ```sql
 CREATE TABLE encrypted_invoice (
@@ -675,11 +674,11 @@ CREATE TABLE encrypted_invoice (
 );
 ```
 
-Đây là PostgreSQL minh họa với AES-GCM tag 128 bit được nối trong `ciphertext_and_tag`. **Constraints không chứng minh nonce uniqueness, key entropy, AEAD tag validity hoặc IAM authorization**.
+This illustrates PostgreSQL with a 128-bit AES-GCM tag appended to `ciphertext_and_tag`. **Constraints do not prove nonce uniqueness, key entropy, AEAD tag validity, or IAM authorization.**
 
-### 13.1. Atomic compare-and-swap
+### 13.1. Atomic Compare-and-Swap
 
-Giả sử worker đã đọc và xác minh record:
+Suppose a worker read and verified:
 
 ```text
 tenantId = T
@@ -690,10 +689,10 @@ cryptoFormat = 1
 wrappingKekRef = KEK-v1
 ```
 
-Sau khi tạo target envelope, worker thực hiện:
+After generating the target envelope, the worker executes:
 
 ```sql
--- Các :parameters là binding của SQL client, không chạy trực tiếp trong psql.
+-- :parameters are SQL client bindings, not runnable directly in psql.
 UPDATE encrypted_invoice
 SET crypto_format = 2,
     data_algorithm = 'AES-256-GCM',
@@ -713,16 +712,16 @@ WHERE tenant_id = :tenant_id
 RETURNING business_revision, encryption_revision;
 ```
 
-**Kết quả 0 rows** nghĩa là row không còn khớp expected state hoặc không tồn tại. Worker phải **đọc lại** và phân loại: already migrated, concurrent business update, deleted, owner/policy change hoặc conflict khác. Không overwrite mù quáng.
+**Returning 0 rows** means the row changed state or disappeared. The worker must **re-read** and classify: already migrated, concurrent business edit, deleted, ownership/policy change, or other conflict. Never overwrite blindly.
 
-### 13.2. Không giữ transaction mở xuyên KMS call
+### 13.2. Never Hold Transactions Open Across KMS Calls
 
-Một anti-pattern:
+Anti-pattern:
 
 ```text
 BEGIN
-SELECT ... FOR UPDATE (giữ row lock)
-KMS Decrypt / network retries (có thể lâu)
+SELECT ... FOR UPDATE (holds row lock)
+KMS Decrypt / network retries (potentially slow)
 AES Decrypt
 KMS GenerateDataKey
 AES Encrypt
@@ -730,25 +729,25 @@ UPDATE ...
 COMMIT
 ```
 
-Cách này giữ DB locks trong lúc thực hiện remote crypto, gây contention và deadlocks/thrashing dưới tải lớn.
+This holds DB locks across remote cryptographic calls, causing contention and deadlocks/thrashing under load.
 
-Hướng thường phù hợp hơn:
+Prefer:
 
 ```text
 READ row snapshot + revision
 VALIDATE & AUTHORIZE
-DECRYPT/ENCRYPT ngoài DB transaction ngắn
+DECRYPT/ENCRYPT outside short DB transaction
 BEGIN
-  CAS UPDATE với expected revisions
+  CAS UPDATE with expected revisions
 COMMIT
 on conflict: discard staged result and reload
 ```
 
-Rủi ro race được xử lý bởi **CAS/published revision**. Nếu cần một cơ chế isolation khác, phải phân tích cụ thể transaction semantics, data consistency và KMS latency.
+Race conditions are handled by **CAS and published revisions**. If another isolation level is needed, analyze transaction semantics, consistency, and KMS latency together.
 
-### 13.3. Bất biến quan trọng
+### 13.3. Critical Invariant
 
-Nếu update thành công, các trường:
+When an update succeeds, these fields:
 
 ```text
 target nonce
@@ -759,9 +758,9 @@ target format + AAD schema
 encryption revision
 ```
 
-phải cùng thuộc **một lần tạo target envelope**. Không chia cập nhật `wrapped_dek` và `ciphertext_and_tag` thành hai commit có thể bị reader nhìn thấy xen kẽ.
+must all belong to **one target envelope creation**. Never split `wrapped_dek` and `ciphertext_and_tag` updates across two separate commits observable independently by readers.
 
-### 13.4. Lưu tiến độ migration riêng
+### 13.4. Store Migration Progress Separately
 
 ```sql
 CREATE TABLE encryption_migration_task (
@@ -786,46 +785,46 @@ CREATE TABLE encryption_migration_task (
 );
 ```
 
-Job state phục vụ orchestration/audit, **không thay tính nguyên tử của encrypted invoice row**. Nếu task được đánh dấu completed nhưng encrypted row chưa commit, đây là một bug cần reconciliation.
+Task state tracks orchestration/auditing and **does not replace atomicity on the encrypted invoice row**. If a task reads `COMPLETED` while the encrypted row never committed, reconciliation must catch that bug.
 
-### 13.5. Claim work không được đồng nghĩa độc quyền tuyệt đối
+### 13.5. Claiming Work Does Not Mean Absolute Exclusivity
 
-Có thể dùng queue/leases/`FOR UPDATE SKIP LOCKED` trong một transaction ngắn để nhận jobs, nhưng worker cũ có thể vẫn chạy sau lease expiry. **CAS lúc publish vẫn là lớp cuối bảo vệ**; nếu cần strict ownership, bổ sung fencing token monotonic và xác minh ở nơi lưu kết quả.
+Queues, leases, or `FOR UPDATE SKIP LOCKED` in short transactions work well for claiming tasks, yet a stalled worker may wake up past lease expiry. **CAS at publish time remains the final safeguard**; add monotonic fencing tokens validated at storage if strict ownership is needed.
 
-### 13.6. Chunked/large-object migration
+### 13.6. Chunked/Large-Object Migration
 
-Với file lớn ở object store, không thể đặt toàn bộ thao tác trong một DB transaction. Một phương án:
+For huge files in object storage, everything cannot fit inside one DB transaction. Pattern:
 
-1. Đọc **immutable old object version**.
-2. Stream verified decrypt theo protocol thích hợp.
-3. Encrypt new object vào **temporary version không public**.
-4. Verify object integrity/manifest.
-5. Atomically đổi **active pointer/manifest** bằng CAS.
-6. Chỉ cleanup staging/old object sau khi đủ retention/rollback conditions.
+1. Read an **immutable old object version**.
+2. Stream verified decryption under a suitable protocol.
+3. Encrypt the new object into an **unpublished temporary version**.
+4. Verify object integrity and manifest.
+5. Atomically swap the **active pointer/manifest** via CAS.
+6. Clean up staging/old objects only once retention and rollback conditions allow.
 
-Không phát plaintext chunk chưa được xác thực tới consumer. Nếu sử dụng **per-chunk AEAD**, phải có authenticated chunk ordering/sequence/nonce scheme để chống reordering, truncation và mix-up.
+Never emit unauthenticated plaintext chunks to consumers. If using **per-chunk AEAD**, authenticate chunk ordering, sequence numbers, and nonces to prevent reordering, truncation, and mix-ups.
 
-## 14. Java 17: ví dụ re-encrypt một object AES-256-GCM
+## 14. Java 17: Example Re-encrypting an AES-256-GCM Object
 
-Ví dụ dưới đây mô tả **re-encryption từ format v1 sang v2 bằng DEK mới per object**. Giao diện KMS và repository là các **interfaces trừu tượng** cần triển khai theo provider/database và policy thực.
+The sample below depicts **re-encryption from format v1 to v2 with a fresh per-object DEK**. KMS and repository interfaces are **abstract contracts** to be backed by real providers, databases, and policies.
 
-Không có một lớp Java duy nhất nào tự đảm bảo KMS IAM, tenant authorization, crypto key generation, DB atomicity và anti-rollback. Code minh họa **đường đi dữ liệu và nơi đặt kiểm soát**.
+No single Java class enforces KMS IAM, tenant authorization, key generation entropy, DB atomicity, and anti-rollback on its own. This illustrates **data flow and control placement**.
 
-### 14.1. Data contracts và interfaces
+### 14.1. Data Contracts and Interfaces
 
 ```java
 import java.util.UUID;
 
 public interface MigrationKms {
-    // Mở DEK cũ bằng đúng KEK/context; caller phải đã được authorize.
+    // Open the old DEK with the right KEK/context; caller must already be authorized.
     byte[] unwrapOldDek(
         String authorizedKekRef,
         byte[] wrappedDek,
         String tenantId,
         UUID objectId) throws Exception;
 
-    // Tạo DEK mới từ CSPRNG/KMS; kết quả có plaintext + EDK.
-    // Reference là stable approved KEK identity, không chỉ alias động.
+    // Generate a new DEK via CSPRNG/KMS; returns plaintext + EDK.
+    // Reference is a stable approved KEK identity, not just a dynamic alias.
     DataKey generateNewDek(
         String authorizedKekRef,
         String tenantId,
@@ -840,8 +839,8 @@ public interface MigrationKms {
 public interface MigrationRepository {
     StoredEnvelope load(String tenantId, UUID objectId) throws Exception;
 
-    // Atomic compare-and-swap của TOÀN BỘ envelope.
-    // Trả true khi commit target version thành công.
+    // Atomic compare-and-swap of the ENTIRE envelope.
+    // Returns true when committing target version succeeds.
     boolean replaceIfUnchanged(
         StoredEnvelope source,
         StoredEnvelope target) throws Exception;
@@ -861,19 +860,19 @@ public interface MigrationRepository {
 }
 
 public interface MigrationAuthorization {
-    // Ngầm định operator/workload identity đã được xác thực.
+    // Assumes operator/workload identity is already authenticated.
     void requireMigrate(String tenantId, UUID objectId, String planId);
 
-    // Xác minh KEK hiện hành đúng tenant/plan/source policy.
+    // Verify existing KEK matches tenant/plan/source policy.
     void requireApprovedSourceKey(
         String tenantId, String planId, String kekRef);
 
-    // Lấy target KEK từ trusted plan, không từ row/client.
+    // Resolve target KEK from trusted plan, not row/client.
     String approvedTargetKek(String tenantId, String planId);
 }
 ```
 
-### 14.2. Service re-encrypt
+### 14.2. Re-encryption Service
 
 ```java
 import java.nio.ByteBuffer;
@@ -910,7 +909,7 @@ public final class ObjectReEncryptionService {
         this.auth = Objects.requireNonNull(auth);
     }
 
-    // Gọi với tenantId được lấy từ identity đã xác thực / job policy.
+    // Invoke with tenantId sourced from authenticated identity / job policy.
     public boolean migrate(
             String tenantId, UUID objectId, String planId)
             throws Exception {
@@ -927,7 +926,7 @@ public final class ObjectReEncryptionService {
             throw new GeneralSecurityException("Object missing");
         }
 
-        // Idempotency: bản mới đã hoàn tất không cần encrypt lại.
+        // Idempotency: target format already completed needs no re-encryption.
         if (old.cryptoFormat() == 2 && AAD_V2.equals(old.aadSchema())) {
             return true;
         }
@@ -950,7 +949,7 @@ public final class ObjectReEncryptionService {
         auth.requireApprovedSourceKey(
             tenantId, planId, old.wrappingKekRef());
 
-        // Target key ref lấy từ approved plan.
+        // Target key ref sourced from approved plan.
         String targetKekRef = auth.approvedTargetKek(
             tenantId, planId);
 
@@ -966,7 +965,7 @@ public final class ObjectReEncryptionService {
                     "Source DEK is not 256-bit AES");
             }
 
-            // Mở ciphertext cũ và BẮT BUỘC verify tag.
+            // Open old ciphertext and MUST verify tag.
             Cipher decrypt = Cipher.getInstance("AES/GCM/NoPadding");
             decrypt.init(
                 Cipher.DECRYPT_MODE,
@@ -989,7 +988,7 @@ public final class ObjectReEncryptionService {
                     "Invalid target DEK/KEK binding");
             }
 
-            // Một new DEK independent per object, một encryption.
+            // One independent new DEK per object, one encryption.
             byte[] newNonce = new byte[NONCE_BYTES];
             RNG.nextBytes(newNonce);
 
@@ -1017,8 +1016,8 @@ public final class ObjectReEncryptionService {
                     generated.canonicalKekRef(),
                     AAD_V2);
 
-            // Không giữ DB locks trong lúc gọi KMS/crypto.
-            // CAS phải so business+encryption revision và old state.
+            // Never hold DB locks while invoking KMS/crypto.
+            // CAS must compare business+encryption revisions and old state.
             return repo.replaceIfUnchanged(old, target);
 
         } finally {
@@ -1038,7 +1037,7 @@ public final class ObjectReEncryptionService {
             int format, String tenantId, UUID id, long businessRev) {
         byte[] tenant = tenantId.getBytes(StandardCharsets.UTF_8);
 
-        // Canonical byte encoding, có version + length prefix.
+        // Canonical byte encoding with version + length prefix.
         ByteBuffer buffer = ByteBuffer.allocate(
             4 + 4 + tenant.length + 16 + 8);
         buffer.putInt(format);
@@ -1052,254 +1051,254 @@ public final class ObjectReEncryptionService {
 }
 ```
 
-### 14.3. Điều ví dụ thể hiện đúng
+### 14.3. What the Example Demonstrates Properly
 
-- **Source và target là hai envelopes khác nhau**, có old/new AAD format.
-- **Decrypt old** xảy ra trước, xác minh AEAD tag ở `doFinal`.
-- **DEK mới** được sinh từ KMS adapter, không reuse plaintext old DEK.
-- Wrapped DEK và canonical target KEK reference đi cùng target ciphertext.
-- **New nonce** được cấp dưới new DEK per object; không tùy tiện reuse cặp key+IV.
-- **Business revision giữ nguyên** vì bài toán chỉ đổi lớp bảo vệ.
-- **Encryption revision tăng** và repo phải CAS để tránh ghi đè business edits.
-- Không log DEK, plaintext hoặc KMS response.
-- Buffers được xóa best-effort trong `finally`.
-- Nếu CAS fail, target envelope không được publish và migration có thể load lại.
+- **Source and target are distinct envelopes** with old/new AAD formats.
+- **Old decryption** happens first, verifying the AEAD tag inside `doFinal`.
+- **A new DEK** comes from the KMS adapter rather than reusing old plaintext DEKs.
+- Wrapped DEK and canonical target KEK reference travel atomically with target ciphertext.
+- **A fresh nonce** is generated under the new per-object DEK without reusing key+IV pairs.
+- **Business revision stays intact** because only the protection layer changes.
+- **Encryption revision increments** and repo requires CAS to prevent overwriting concurrent business edits.
+- No DEKs, plaintext, or KMS responses are logged.
+- Buffers are best-effort cleared inside `finally`.
+- If CAS fails, target envelopes remain unpublished and migration reloads state.
 
-### 14.4. Giới hạn và các điều chưa được triển khai
+### 14.4. Limitations and Unimplemented Parts
 
-Đây là **ví dụ học tập**, không phải library production:
+This is a **learning sample**, not a production library:
 
-1. `MigrationKms`, `MigrationRepository`, `MigrationAuthorization` là interfaces, không có IAM/DB/KMS implementation.
-2. `record` chứa `byte[]` mutable; cần defensive copy/ownership và tránh dữ liệu thay sau validation.
-3. `DataKey` trong KMS abstraction phải thực sự tạo **DEK ngẫu nhiên độc lập**; code không chứng minh contract của provider.
-4. KMS adapter phải verify canonical source/target key material identity và wrapping context; ciphertext key ref trong DB **không đủ** làm authorization.
-5. `migrate` trả `true` khi thấy format 2, nhưng **chưa xác nhận target key/provenance/plan semantics**. Production cần kiểm tra target key/plan compliance và independent verification.
-6. Không có max object/EDK size limits, stream/chunk protocol, backpressure hay memory budget.
-7. Không có policy kiểm soát cryptoperiod, quotas, KMS outages, retry/throttle hoặc audit.
-8. Không có backup/DR, anti-rollback, checkpoint/lease/fencing, quarantine workflow.
-9. `Arrays.fill` không xóa mọi bản sao key/plaintext trong JVM/provider/caches/dumps; chỉ best-effort với mảng caller sở hữu.
-10. `repo.replaceIfUnchanged` phải là **atomic CAS** bao phủ cả business revisions và encryption metadata; method stub chưa chứng minh điều này.
-11. Không có chứng minh security về nonce generator nếu new DEKs bị reuse do KMS bug/DRBG state; platform/provider cần đảm bảo entropy/independence.
-12. Read path cần cho phép historical v1 và target v2 theo policy trong migration, không được suy ra trực tiếp từ bài code này.
+1. `MigrationKms`, `MigrationRepository`, and `MigrationAuthorization` are interfaces lacking real IAM/DB/KMS implementations.
+2. `StoredEnvelope` contains mutable `byte[]` arrays; production needs defensive copies and protection against post-validation mutation.
+3. `DataKey` in the KMS abstraction must genuinely supply **independent random DEKs**; code does not enforce provider contracts.
+4. KMS adapters must check canonical source/target key material identities and wrapping contexts; DB key refs alone **never constitute authorization**.
+5. `migrate` returns `true` upon seeing format 2 without **verifying target key provenance or plan semantics**. Production must assert target key/plan compliance and independent verification.
+6. No max object/EDK size limits, streaming/chunking protocol, backpressure, or memory budgets.
+7. No cryptoperiod checks, quotas, KMS outage handling, retry/throttling, or auditing.
+8. No backup/DR, anti-rollback, checkpoints/leases/fencing, or quarantine workflow.
+9. `Arrays.fill` does not clear every key/plaintext copy in JVM/provider caches or dumps; it is best-effort only on caller-owned arrays.
+10. `repo.replaceIfUnchanged` must implement **atomic CAS** spanning business revisions and encryption metadata; an interface signature does not enforce this.
+11. No security proof of nonce uniqueness if KMS/DRBG bugs ever reuse new DEKs; platform/provider must ensure entropy and independence.
+12. Read paths must handle historical v1 and target v2 per migration policy, which cannot be inferred from this class alone.
 
-### 14.5. Vì sao không dùng `Cipher` chung giữa worker threads?
+### 14.5. Why Never Share `Cipher` Instances Across Worker Threads?
 
-`Cipher` là đối tượng có state theo invocation. Nếu nhiều workers cùng `init`, `updateAAD` và `doFinal` trên **một instance mutable**, trạng thái có thể xen kẽ dẫn tới sai encryption/decryption. Mỗi thao tác nên dùng **instance riêng**, đúng key/nonce/AAD.
+`Cipher` holds mutable per-invocation state. If multiple workers concurrently call `init`, `updateAAD`, and `doFinal` on **one shared mutable instance**, state interleaves and breaks encryption/decryption. Use a **dedicated instance per operation** initialized with exact key/nonce/AAD.
 
-**Chia sẻ key material theo policy khác với chia sẻ state của crypto operation.**
+**Sharing key material under policy differs from sharing mutable cryptographic operation state.**
 
-### 14.6. Không giải quyết re-encryption bằng đổi keyRef trong DB
+### 14.6. Never Solve Re-encryption by Updating `keyRef` in the DB
 
 ```sql
--- SAI nếu ciphertext cũ còn được mã hóa bằng old DEK:
+-- WRONG if old ciphertext is still encrypted under old DEK:
 UPDATE encrypted_invoice
 SET wrapping_kek_ref = 'new-kek'
 WHERE wrapping_kek_ref = 'old-kek';
 ```
 
-Điều này chỉ **ghi sai metadata**, không tạo target ciphertext, không sinh DEK mới và không rewrap EDK. Có thể làm dữ liệu **không thể giải mã**.
+This only **corrupts metadata**, creates no target ciphertext, generates no new DEK, and performs no EDK rewrap. Data can become **undecryptable**.
 
-## 15. Kiểm tra tính đúng đắn mà không giữ plaintext lâu
+## 15. Verifying Correctness Without Retaining Plaintext Long
 
-### 15.1. Verify encryption round-trip
+### 15.1. Verify Encryption Round-Trip
 
-Trong môi trường được phép, sau khi tạo target ciphertext có thể:
+Inside an authorized runtime, right after producing the target ciphertext you can:
 
-1. Decrypt target bằng new DEK và đúng target AAD/nonce.
-2. So sánh bytes với plaintext source **trong memory**.
-3. Nếu đúng, publish qua CAS/atomic pointer.
-4. Zeroize best-effort buffers và xóa temporary plaintext/copies theo policy.
-5. Ghi event kết quả **không chứa raw data/key**.
+1. Decrypt target using the new DEK and target AAD/nonce.
+2. Compare bytes against source plaintext **in memory**.
+3. If identical, publish via CAS/atomic pointer.
+4. Best-effort zeroize buffers and clear temporary plaintext/copies per policy.
+5. Emit outcome events **containing zero raw data or keys**.
 
-Trong production code, test này cần cân đối performance/memory; có thể áp dụng mức xác minh phù hợp với integrity assurances và business risk. **AEAD tag verification và storage consistency là bắt buộc**, không vì tối ưu mà bỏ qua.
+In production, balance this verification against CPU/memory overhead appropriate for integrity assurance and business risk. **AEAD tag verification and storage consistency are mandatory** and must never be skipped for speed.
 
-### 15.2. Hash plaintext không phải bằng chứng bảo mật tuyệt đối
+### 15.2. Plaintext Hashes Are Not Absolute Security Proof
 
-Một digest thường như SHA-256 có thể giúp **phát hiện biến đổi ngẫu nhiên** khi so data bytes nếu digest được bảo vệ và tính trong trusted runtime. Nhưng:
+A plain digest like SHA-256 can help **detect accidental corruption** during byte comparisons if computed and protected inside a trusted runtime. However:
 
-- Digest của plaintext có thể lộ pattern/khả năng dò từ điển nếu plaintext entropy thấp.
-- Nếu attacker có thể sửa cả digest và ciphertext, một unkeyed hash trong cùng DB **không tạo authentication độc lập**.
-- Hash không chứng minh key provenance/authorization.
-- Không cần lưu digest plaintext lâu dài trong DB chỉ để “có checkpoint” nếu rủi ro dữ liệu tăng.
+- Plaintext digests can leak patterns or allow dictionary guessing when plaintext entropy is low.
+- If an attacker can overwrite both digest and ciphertext, an unkeyed hash in the same DB **offers zero independent authentication**.
+- Hashes prove neither key provenance nor authorization.
+- Avoid persisting plaintext digests long-term in the DB just as "checkpoints" if doing so raises exposure risk.
 
-Nếu cần chứng minh integrity độc lập, xem xét **MAC/signature/append-only audit** theo threat model và key purpose riêng.
+If independent integrity proof is needed, consider **MACs, digital signatures, or append-only audits** using separate keys/purposes per the threat model.
 
-### 15.3. Không so ciphertext cũ và mới
+### 15.3. Never Compare Old and New Ciphertexts
 
-Đối với AEAD, encryption với key/nonce khác thường cho ciphertext khác, ngay cả khi plaintext giống nhau. `oldCiphertext != newCiphertext` **không chứng minh** migration đúng; `oldCiphertext == newCiphertext` lại là tín hiệu cần điều tra nếu kỳ vọng new independent DEK/nonce.
+Under AEAD, different keys/nonces normally yield different ciphertexts even for identical plaintexts. `oldCiphertext != newCiphertext` **does not prove** migration worked; conversely, `oldCiphertext == newCiphertext` is an alarm demanding investigation when an independent DEK/nonce was expected.
 
-### 15.4. Có thể xác minh bằng decrypt từ storage sau commit
+### 15.4. Post-Commit Storage Readback Verification
 
-Nếu cần kiểm tra disk/serialization/EDK correctness, hệ thống có thể đọc lại new envelope từ storage, unwrap đúng DEK và xác minh AEAD. Điều này giúp phát hiện lỗi commit/framing, nhưng cần:
+To verify disk framing, serialization, and EDK correctness, read back the committed envelope from storage, unwrap its DEK, and verify the AEAD tag. This catches commit/framing bugs, provided you control:
 
-- Giới hạn KMS calls/latency.
-- Read authorization và environment đúng.
-- Không log plaintext.
-- Phân biệt data corrupted và provider key unavailable.
-- Không làm mất object vì tự xóa source key quá sớm.
+- KMS call budgets and latency.
+- Proper read authorization and environment boundaries.
+- Zero plaintext logging.
+- Distinguishing corrupted data from temporary provider key unavailability.
+- Never losing objects by deleting source keys prematurely.
 
-## 16. Khả năng phục hồi và idempotency
+## 16. Resilience and Idempotency
 
-### 16.1. Hai loại retry
+### 16.1. Two Types of Retries
 
-**Storage retry:** target ciphertext đã tạo, chỉ retry publish/commit theo idempotency key và revision đúng.
+**Storage retry:** target ciphertext is built; retry only publishing/committing with idempotency keys and expected revisions.
 
-**Crypto retry:** cần decrypt/encrypt lại vì job thất bại. Nếu vẫn dùng cùng DEK phải cấp nonce hợp lệ mới; với **DEK mới per attempt**, mỗi lần cần key material độc lập và wrapped DEK mới theo policy.
+**Crypto retry:** failed before commit and must decrypt/encrypt again. If reusing the same DEK, generate a fresh valid nonce; with a **fresh DEK per attempt**, each retry uses independent key material and a newly wrapped DEK per policy.
 
-Không đồng nhất một HTTP request idempotency token với AES-GCM nonce. Token giúp tránh tạo trùng transaction; nonce phục vụ cryptographic uniqueness.
+Never conflate an HTTP idempotency token with an AES-GCM nonce. Idempotency tokens deduplicate workflows; nonces guarantee cryptographic uniqueness.
 
-### 16.2. KMS succeeded, DB failed
+### 16.2. KMS Succeeded, DB Failed
 
-Giả sử KMS `GenerateDataKey` thành công nhưng DB commit thất bại:
+Suppose KMS `GenerateDataKey` succeeded, then DB commit failed:
 
-- Plaintext DEK có thể đã dùng mã hóa target ciphertext trong RAM.
-- Wrapped DEK đã được tạo nhưng chưa commit.
-- Retry cần xác định **đã có target envelope được publish chưa**.
-- Không bao giờ thay riêng wrapped DEK trong record đã lưu.
-- Không log KMS response để debug.
-- Có thể bỏ target envelope chưa publish và làm lại bằng DEK/nonce mới; đó là **cryptographic invocation mới**.
+- Plaintext DEK encrypted target ciphertext in RAM.
+- Wrapped DEK was minted but remains uncommitted.
+- Retries must check whether a **target envelope was already published**.
+- Never swap only the wrapped DEK inside an existing persisted record.
+- Never log the KMS response for debugging.
+- Discard the unpublished target envelope and restart with a fresh DEK/nonce—treating it as a **fresh cryptographic invocation**.
 
-### 16.3. Batch job restart
+### 16.3. Batch Job Restarts
 
-Mỗi task nên có identity:
+Every task needs a composite identity:
 
 ```text
 (planId, tenantId, objectId, sourceBusinessRevision, sourceEncryptionRevision)
 ```
 
-Khi restart:
+On restart:
 
-1. Đọc status và **current actual row**.
-2. Kiểm tra source/target key policy vẫn hợp lệ.
-3. Nếu already migrated đúng target plan, ghi nhận completed theo evidence.
-4. Nếu nguồn đã thay do update, re-evaluate current row.
-5. Nếu retryable KMS/DB error, backoff và giữ attempt budget.
-6. Nếu integrity/key provenance mismatch, chuyển **quarantine**, không retry vô hạn.
-7. Không tự bỏ qua những objects bị orphan hoặc exceptions.
+1. Check task status and the **actual current DB row**.
+2. Re-verify source/target key policy still allows work.
+3. If already migrated under the target plan, mark completed based on evidence.
+4. If the row changed from concurrent writes, re-evaluate current state.
+5. On retryable KMS/DB errors, apply backoff within an attempt budget.
+6. On integrity or key provenance mismatches, transition to **quarantine** rather than retrying forever.
+7. Never silently ignore orphaned objects or exceptions.
 
-### 16.4. Checkpoint phải chịu được crash
+### 16.4. Crash-Safe Checkpoints
 
-Checkpoint chỉ nên chuyển `COMPLETED` khi target row đã được publish/verified theo contract. Nếu checkpoint commit trước data update rồi worker crash, hệ thống có thể **báo đã migrate trong khi data vẫn dùng old key**.
+A checkpoint should only become `COMPLETED` after target data is published and verified per contract. Updating checkpoints before committing data means a crash leaves the system **reporting migrated while data still relies on the old key**.
 
-Dùng transaction/outbox/reconciliation workflow để giữ tính nhất quán giữa task journal và active envelope state. Không giả định một distributed transaction trên KMS, DB và object store tự xảy ra.
+Use transactions, outbox patterns, or reconciliation workflows to keep task journals synchronized with active envelopes. Never assume an implicit distributed transaction spanning KMS, DB, and object storage.
 
-### 16.5. Không đếm conflict là failure cryptographic
+### 16.5. Never Count CAS Conflicts as Cryptographic Failures
 
-Một CAS conflict có thể là **expected contention** khi ứng dụng cập nhật dữ liệu. Không coi mọi conflict là corruption hoặc alert khẩn cấp; cần theo dõi tỷ lệ và loop retry an toàn. Nhưng nếu conflict lặp vô hạn, phải có stop/owner triage để tránh migration starvation.
+CAS conflicts represent **expected concurrency contention** from application writes. Do not classify them as corruption or fire critical pages; track conflict rates and retry cleanly. However, repeated starvation conflicts require owner triage and bounds.
 
-## 17. KMS/HSM và quyền trong quá trình mã hóa lại
+## 17. KMS/HSM and Permissions During Re-encryption
 
-### 17.1. Key operations
+### 17.1. Key Operations
 
-Một migration có thể dùng:
+A migration may involve:
 
-| Operation | Purpose | Quyền cần xem xét |
+| Operation | Purpose | Permissions to review |
 | --- | --- | --- |
-| `Decrypt/Unwrap old DEK` | Phục hồi plaintext key cũ | Historical source key grants |
-| `GenerateDataKey` | Sinh DEK mới | Target KEK/approved source RNG |
-| `Wrap new DEK` | Bảo vệ target DEK | Target KEK `Wrap/Encrypt` |
-| `ReEncrypt wrapped DEK` | Chỉ đổi lớp bọc khóa nếu dùng provider API | **Không đồng nghĩa** data re-encryption |
-| `Encrypt/Decrypt data` | AEAD data operations trong application hoặc HSM | Key usage, nonce/AAD, session semantics |
-| `Update key policy` | Điều chỉnh rights/cryptoperiod | Key custodian approval và audit |
-| `Disable/destroy old key` | Retirement cuối vòng đời | Dependency/retention gate |
+| `Decrypt/Unwrap old DEK` | Recover old plaintext DEK | Historical source key grants |
+| `GenerateDataKey` | Mint fresh DEK | Target KEK / approved RNG |
+| `Wrap new DEK` | Protect target DEK | Target KEK `Wrap/Encrypt` |
+| `ReEncrypt wrapped DEK` | Swap wrapping layer only via provider API | **Not equivalent** to data re-encryption |
+| `Encrypt/Decrypt data` | AEAD data operations in app or HSM | Key usage, nonce/AAD, session rules |
+| `Update key policy` | Adjust permissions/cryptoperiods | Key custodian approval and audit |
+| `Disable/destroy old key` | End-of-lifecycle retirement | Dependency and retention gates |
 
-### 17.2. Đường đi plaintext DEK quan trọng
+### 17.2. Where Plaintext DEKs Flow Matters
 
-Một KEK **non-exportable trong HSM** không có nghĩa data migration không giữ DEK plaintext trong app. API `GenerateDataKey` có thể trả plaintext DEK và EDK cho caller. Kiến trúc cần xác nhận **key material nào rời HSM/KMS, tồn tại trong process nào và trong bao lâu**.
+A **non-exportable KEK inside an HSM** does not guarantee plaintext DEKs never enter application RAM during migration. `GenerateDataKey` APIs often return plaintext DEKs alongside EDKs. Verify **which key material exits KMS/HSM, into which process, and for how long**.
 
-### 17.3. Giới hạn quyền migrator
+### 17.3. Constraining Migrator Privileges
 
-Nên giới hạn:
+Restrict:
 
-- Source KEK identities và **Decrypt-only**.
-- Target KEK identities và **Wrap/GenerateDataKey**.
-- Tenant/data assets cho phép.
-- Object/range/batch cho migration plan.
-- Thời hạn credentials và concurrency/quotas.
-- Logs không raw keys/plaintext.
-- KMS network path và role boundary.
-- Kết thúc migration phải **thu hồi quyền tạm thời**.
+- Source KEK identities to **Decrypt-only**.
+- Target KEK identities to **Wrap/GenerateDataKey**.
+- Explicit allowed tenants and data assets.
+- Object ranges/batches belonging to the migration plan.
+- Credential lifetimes, concurrency, and quotas.
+- Logs excluding raw keys and plaintext.
+- KMS network paths and role boundaries.
+- **Revoke temporary privileges** upon completion.
 
-Không cấp vĩnh viễn **full KMS administration** cho một batch worker chỉ để re-encrypt.
+Never leave permanent **full KMS administration** attached to a batch worker just to run re-encryption.
 
-### 17.4. KMS quotas và outage
+### 17.4. KMS Quotas and Outages
 
-Migration có thể tạo lượng lớn KMS requests:
+Large migrations produce heavy KMS call volume:
 
-- Throttle theo provider quotas.
-- Batch sizing/backoff có jitter.
-- Không retry vô hạn hoặc nhân đôi request khi timeout.
-- Bounded queues, cancellation và circuit breaker.
-- Phân loại permission denial, key disabled, wrong context, transient outage.
-- Có DR được thiết kế/kiểm thử.
-- **Không fallback sang KEK hardcoded hoặc key yếu** nếu KMS offline.
+- Throttle within provider quotas.
+- Size batches and use backoff with jitter.
+- Never retry indefinitely or amplify calls on timeout.
+- Apply bounded queues, cancellation, and circuit breakers.
+- Classify permission denials, disabled keys, wrong contexts, and transient outages distinctly.
+- Keep tested DR plans ready.
+- **Never fall back to hardcoded KEKs or weak keys** if KMS goes offline.
 
-### 17.5. HSM session và key handles
+### 17.5. HSM Sessions and Key Handles
 
-Nếu dùng PKCS#11/HSM:
+When using PKCS#11/HSMs:
 
-- Tuân provider session/thread safety.
-- Không chia sẻ mutable session operation state trái contract.
-- Pool sessions và giới hạn in-flight operations.
-- Phân biệt key handle vs raw key bytes.
-- Không export old private key/KEK chỉ vì migration code cần truy cập.
-- Theo dõi key resource version và audit provenance.
+- Obey provider session and thread-safety guarantees.
+- Never share mutable session operation states illegally.
+- Pool sessions and cap in-flight operations.
+- Separate key handles from raw key bytes.
+- Never export old private keys/KEKs merely for migration convenience.
+- Track key resource versions and audit provenance.
 
-## 18. Multi-tenant và thay đổi data scope
+## 18. Multi-Tenancy and Scope Transfers
 
-### 18.1. Re-encrypt theo tenant
+### 18.1. Per-Tenant Re-encryption
 
-Một SaaS có thể dùng **per-tenant KEK + per-object DEK**. Khi chỉ tenant A cần rotate:
+A SaaS may combine **per-tenant KEKs + per-object DEKs**. When rotating only tenant A:
 
-- Chọn A từ authenticated trusted registry.
-- Xác định mọi objects/backups/archives thuộc A.
-- Scope KMS grants của worker theo A.
-- Không nhầm `tenantId` do một row bị sửa thành quyền truy cập.
-- Read/update chỉ các objects A với đúng CAS.
-- Không chuyển AAD tenant A sang tenant B một cách mù quáng.
-- Kiểm tra coverage của A độc lập với platform totals.
+- Resolve A from an authenticated trusted registry.
+- Identify every object, backup, and archive belonging to A.
+- Scope worker KMS grants solely to A.
+- Never let a tampered `tenantId` DB column grant access elsewhere.
+- Read/update only A's objects with strict CAS.
+- Never blindly mix tenant A's AAD with tenant B.
+- Verify tenant A's coverage independently of global platform counts.
 
-### 18.2. Chuyển quyền sở hữu từ tenant A sang B
+### 18.2. Ownership Transfer from Tenant A to Tenant B
 
-Một object chuyển owner có thể cần re-encrypt để tách key scope. Nhưng phải giải quyết **business semantics**:
+Transferring ownership may justify re-encryption to isolate key scope, alongside resolving **business semantics**:
 
-- Ai có quyền đọc object trong thời gian chuyển?
-- Old copies/backups vẫn thuộc quyền ai?
-- Có cần duy trì legal hold/retention?
-- Data AAD chứa tenant/owner nào trước và sau?
-- KMS key/KEK của B có cho phép import/decrypt?
-- Access logs/authorization history có được giữ?
-- Tenant A đã từng có plaintext; re-encrypt không làm A quên dữ liệu đã biết.
+- Who may read the object mid-transfer?
+- Who retains rights to older copies and backups?
+- Must legal holds or retention rules persist?
+- Which tenant/owner does data AAD encode before vs. after?
+- Do B's KMS keys/KEKs allow import or decryption?
+- Are access logs and authorization history preserved?
+- Tenant A previously saw plaintext; re-encryption cannot erase A's prior knowledge.
 
-Đừng chỉ đổi `tenant_id=B` trong DB mà giữ old ciphertext/AAD/DEK và tuyên bố đã chuyển quyền an toàn.
+Never merely mutate `tenant_id=B` in the DB while keeping the old ciphertext, AAD, and DEK and claim safe transfer.
 
-### 18.3. BYOK/CMEK và external key
+### 18.3. BYOK/CMEK and External Keys
 
-Nếu khách hàng kiểm soát KEK:
+When customers control KEKs:
 
-- Không tự override một key đã bị customer revoke.
-- Quy trình migration cần thỏa **hợp đồng, owner approval và shared responsibility**.
-- Nếu key đã bị disable khiến không thể unwrap, có thể **không có cách re-encrypt** nếu thiếu authorized recovery.
-- Key migration tới provider khác cần kiểm tra import/export restrictions.
-- Customer notification và availability commitments có thể bắt buộc.
+- Never unilaterally override a customer-revoked key.
+- Align migration steps with **contracts, owner approvals, and shared responsibility**.
+- If a disabled customer key blocks unwrap, re-encryption may be **impossible** without authorized recovery.
+- Cross-provider key migration must verify import/export rules.
+- Customer notifications and availability SLAs may apply.
 
-### 18.4. Multi-region
+### 18.4. Multi-Region
 
-Nếu region A và B cùng có encrypted data:
+When regions A and B store encrypted data:
 
-- Alias giống nhau không bảo đảm cùng key material.
-- Re-encrypt tại region A không tự chuyển key ở region B.
-- AAD/object identity cần nhất quán qua replicas.
-- Migration traffic có thể gây KMS quota/latency khác nhau.
-- Active-active writes cần CAS hoặc nguồn consistency đáng tin.
-- DR restore phải hiểu **mixed ciphertext versions**.
-- Không destroy old KEK/DEK khi backup/region khác vẫn dùng.
+- Identical aliases do not guarantee identical key material.
+- Re-encrypting in region A does not rotate keys in region B.
+- AAD and object identity must stay consistent across replicas.
+- Migration traffic impacts regional KMS quotas and latencies differently.
+- Active-active writes require CAS or trusted consistency mechanisms.
+- DR restores must support **mixed ciphertext versions**.
+- Never destroy an old KEK/DEK while another region or backup depends on it.
 
-## 19. Backups, snapshots, WAL, CDC và DR
+## 19. Backups, Snapshots, WALs, CDC, and DR
 
-### 19.1. Re-encrypt active rows không xóa ciphertext cũ khỏi backups
+### 19.1. Re-encrypting Active Rows Does Not Remove Old Ciphertexts from Backups
 
-Khi production row đã dùng DEK-v2, bản backup trước migration có thể vẫn có:
+Even once production rows run on DEK-v2, pre-migration backups still hold:
 
 ```text
 ciphertext-v1
@@ -1308,45 +1307,45 @@ wrapped DEK-v1
 old key references / AAD format
 ```
 
-Nếu hủy old key sớm, backup **không thể giải mã** khi restore, trừ khi đã có một migration/recovery strategy được kiểm thử.
+Destroying the old key prematurely leaves backups **undecryptable** upon restore unless a tested migration/recovery strategy handles them.
 
-### 19.2. Hai câu hỏi DR khác nhau
+### 19.2. Two Distinct DR Questions
 
-1. **Có khôi phục được dữ liệu lịch sử không?** Cần old ciphertext, metadata, key versions, KMS permissions và đúng AAD/algorithm.
-2. **Có tiếp tục mã hóa mới an toàn sau restore không?** Cần key/nonce generation state, active key policy/identity và tránh rollback counters/caches.
+1. **Can we recover historical data?** Requires old ciphertexts, metadata, key versions, KMS permissions, and exact AAD/algorithms.
+2. **Can we safely continue new encryptions after restore?** Requires proper key/nonce generation states, active key policy/identity, and avoiding counter/cache rollbacks.
 
-Không coi restore thành công của DB snapshot là chứng minh đầy đủ cả hai.
+A passing DB snapshot restore alone does not prove both.
 
-### 19.3. Các bản sao dễ bị bỏ sót
+### 19.3. Copies Frequently Forgotten
 
-- Database snapshots và retained backups.
-- Write-ahead logs/redo logs.
-- Change Data Capture stream.
-- Read replicas và cache.
-- Object versions, archive cold storage và CDN.
-- ETL export, search index và analytics lake.
-- QA/test dataset sao chép từ production.
-- Service logs, debugging artifacts, core/heap dumps.
-- Offline archives và partner data transfers.
+- Database snapshots and retained backups.
+- Write-ahead logs / redo logs.
+- Change Data Capture (CDC) streams.
+- Read replicas and caches.
+- Object versions, cold archives, and CDNs.
+- ETL exports, search indexes, and analytics lakes.
+- QA/test datasets cloned from production.
+- Service logs, diagnostic artifacts, and core/heap dumps.
+- Offline archives and partner transfers.
 
-Nếu chỉ re-encrypt một cột trong database, không thể tự kết luận **mọi bản sao của plaintext/ciphertext** đều đã chuyển.
+Re-encrypting one DB column does not mean **every copy of plaintext or ciphertext** migrated.
 
-### 19.4. Chiến lược cho backups
+### 19.4. Backup Strategies
 
-Tùy retention, risk và khả năng hệ thống:
+Depending on retention, risk, and platform capabilities:
 
-- **Giữ old key decrypt-only** cho đến khi backup cũ hết hạn theo policy.
-- Re-encrypt backup content hoặc backup envelopes theo workflow có kiểm chứng.
-- Tạo snapshot mới và cho bản cũ expire theo retention.
-- Duy trì recovery key material trong KMS/HSM theo approved DR procedure.
-- Chặn restore dữ liệu lịch sử vào môi trường thiếu đúng IAM/KEK.
-- Kiểm tra legal hold và forensic preservation trước deletion.
+- Keep **old keys decrypt-only** until older backups expire under policy.
+- Re-encrypt backup payloads or backup envelopes via verified workflows.
+- Take fresh snapshots and let older snapshots age out per retention.
+- Maintain recovery key material in KMS/HSM per approved DR procedures.
+- Block restoring historical data into environments lacking proper IAM/KEKs.
+- Check legal holds and forensic preservation prior to deletion.
 
-Không xóa backup để che key dependency hoặc bỏ qua nghĩa vụ lưu trữ.
+Never delete backups merely to hide key dependencies or sidestep retention rules.
 
-### 19.5. Key destruction cần dependency graph
+### 19.5. Key Destruction Requires a Dependency Graph
 
-Một key inventory nên nối:
+Key inventory should link:
 
 ```text
 DEK / KEK resource + material version
@@ -1356,24 +1355,24 @@ DEK / KEK resource + material version
   -> tenant / data owner / retention / legal hold
 ```
 
-Đếm `0 active rows` trong DB chính **không đủ** để kết luận old key có thể destroy.
+Observing `0 active rows` in the primary DB is **insufficient** to approve destroying the old key.
 
-### 19.6. Restore từ snapshot tiền migration
+### 19.6. Restoring from a Pre-Migration Snapshot
 
-Nếu khôi phục một snapshot chứa only v1 data:
+When restoring a snapshot holding only v1 data:
 
-- Đảm bảo old DEK/KEK còn khả dụng theo retention.
-- Application read path hỗ trợ v1 một cách **được phép và có kiểm soát**.
-- Không phục hồi một worker v1 cũ rồi cho phép **encrypt-new** bằng retired key.
-- Reconcile lại migration checkpoints với actual restored data.
-- Tách v1 historical decrypt khỏi v2 new writes.
-- Có owner/audit sign-off trước khi mở dịch vụ.
+- Confirm old DEKs/KEKs stay available per retention.
+- Application read paths must still permit v1 **under authorization and control**.
+- Never spin up an old v1 worker allowing **new encrypts** under a retired key.
+- Reconcile migration checkpoints against restored data state.
+- Separate v1 historical decryption from v2 new writes.
+- Obtain owner/audit sign-off before reopening service traffic.
 
-## 20. Multi-version read và compatibility strategy
+## 20. Multi-Version Read and Compatibility Strategy
 
-### 20.1. Reader không nên chỉ dựa vào “system active version”
+### 20.1. Readers Should Not Rely Solely on "System Active Version"
 
-Khi mixed data còn tồn tại, reader phải dựa vào **authenticated validated envelope metadata** của object, rồi chọn đúng historical key/profile theo policy.
+While mixed versions coexist, readers must inspect **authenticated validated envelope metadata** on each object and choose the exact historical key/profile allowed by policy.
 
 ```mermaid
 flowchart TD
@@ -1387,67 +1386,67 @@ flowchart TD
     G --> H["Return plaintext if authorized and tag valid"]
 ```
 
-Không làm:
+Do not write:
 
 ```java
-// SAI: mọi ciphertext dùng alias 'current' mặc dù lịch sử có v1/v2.
+// WRONG: resolves alias 'current' for every ciphertext despite mixed v1/v2 history.
 String kekRef = kms.resolveAlias("current");
 ```
 
-### 20.2. Version parser chỉ hỗ trợ approved legacy
+### 20.2. Version Parsers Accept Approved Legacy Formats Only
 
-Hỗ trợ old format **không đồng nghĩa chấp nhận mọi thuật toán cũ mãi mãi**. Cần:
+Supporting legacy formats **does not mean accepting weak ciphers forever**:
 
-- Allowlist cụ thể những legacy formats cần đọc.
-- Scope/retention và telemetry xem version nào còn dùng.
-- Không fallback từ AES-GCM sang AES-ECB/CBC không xác thực.
-- Không nhận unknown algorithm/key reference do attacker thêm.
-- Có kế hoạch tắt legacy parser sau khi hết dependencies.
-- Nếu old format không có authentication, thiết kế recovery với controls bổ sung và risk approval, không tự coi plaintext giải mã được là đáng tin.
+- Maintain an explicit allowlist of required legacy formats.
+- Track telemetry and retention boundaries per active format.
+- Never fall back from AES-GCM to unauthenticated AES-ECB/CBC.
+- Reject unknown algorithms or attacker-injected key references.
+- Schedule parser retirement once dependencies close.
+- For unauthenticated legacy formats, design recovery with extra compensating controls and risk sign-off rather than trusting decrypted plaintext unconditionally.
 
-### 20.3. Read repair phải tách quyền
+### 20.3. Separate Privileges in Read Repair
 
-Một read API có thể **enqueue migration** khi thấy old data, nhưng không nhất thiết nên có KMS `GenerateDataKey` và DB write rights ngay trong read service. Có thể để migration worker độc lập xử lý, với audit và scoped role, giảm quyền của read path.
+A read API may **enqueue migration work** upon encountering old objects without holding KMS `GenerateDataKey` or direct DB overwrite permissions itself. Delegate execution to an isolated worker with its own audited, scoped role to preserve least privilege on the read path.
 
-### 20.4. Xóa legacy code quá sớm có thể phá restore
+### 20.4. Deleting Legacy Decoders Too Early Breaks Restores
 
-Ngay cả khi active DB 100% v2, backup v1 vẫn còn. Nếu một deployment loại bỏ decoder v1 hoàn toàn, đội DR có thể không đọc được dữ liệu lịch sử dù old key còn trong KMS.
+Even when active DBs hit 100% v2, v1 backups persist. Stripping the v1 decoder completely can leave DR teams unable to read archived backups even if the old key remains intact in KMS.
 
-Tùy chính sách, có thể duy trì **recovery-only decoder/service được cô lập** thay vì để legacy decrypt trong luồng production thông thường.
+Depending on policy, isolate a **recovery-only decoder/service** rather than keeping legacy decryption exposed on everyday production endpoints.
 
-## 21. Re-encryption của file lớn và streaming
+## 21. Large-File and Streaming Re-encryption
 
-Một object lớn không nên nhất thiết được đọc toàn bộ vào RAM. Nhưng AEAD streaming đòi thiết kế cẩn thận.
+Huge objects should not always be buffered entirely in RAM, yet AEAD streaming requires careful design.
 
-### 21.1. Nguy cơ plaintext chưa xác thực
+### 21.1. Risk of Unauthenticated Plaintext
 
-Với một số streaming decrypt APIs, các chunk plaintext có thể được trả **trước khi authentication tag của toàn thông điệp được xác minh**.
+Some streaming decrypt APIs yield plaintext chunks **before the final full-message authentication tag is verified**.
 
-Không được:
+Never:
 
-- Cho người dùng nhận các chunk chưa verified.
-- Chuyển chúng sang irreversible downstream side effects.
-- Ghi ra một public object làm dữ liệu chính thức.
-- Dùng chúng để ra quyết định nghiệp vụ trước khi tag cuối được kiểm tra.
+- Deliver unverified chunks to end users.
+- Trigger irreversible downstream side effects from them.
+- Publish them as official objects.
+- Base business decisions on chunks before the trailing tag validates.
 
-Có thể buffer vào **trusted temporary storage** có kiểm soát hoặc dùng authenticated chunking protocol được đánh giá. Sau tag verification mới publish.
+Buffer inside controlled **trusted temporary storage** or use an audited authenticated-chunking scheme, publishing only after tag verification succeeds.
 
-### 21.2. Per-chunk AEAD
+### 21.2. Per-Chunk AEAD
 
-Nếu dùng mỗi chunk một AEAD invocation:
+When encrypting each chunk individually under AEAD:
 
-- Nonce phải unique theo actual DEK.
-- Sequence/order phải được authenticated.
-- Object ID và chunk index/total length cần được bind đúng.
-- Phải chống truncation, duplication, reordering và cross-object mix-up.
-- Nếu chunk layout thay, có thể cần new key/nonce schedule và manifest version.
-- Retry chunk encryption không được reuse key+nonce với payload khác.
+- Nonces must stay unique per actual DEK.
+- Chunk sequence/ordering must be authenticated.
+- Bind object ID, chunk index, and total length properly.
+- Defend against truncation, duplication, reordering, and cross-object splicing.
+- Changing chunk layouts may require a new key/nonce schedule and manifest version.
+- Retrying a chunk encryption must never reuse a key+nonce for different data.
 
-**Không chỉ lặp `Cipher.doFinal` với cùng GCM nonce cho tất cả chunks.**
+**Never simply loop `Cipher.doFinal` with the same GCM nonce across chunks.**
 
-### 21.3. Object version và atomic publication
+### 21.3. Object Versioning and Atomic Publication
 
-Ví dụ:
+Example:
 
 ```text
 source: s3://bucket/invoice/123?versionId=old
@@ -1455,40 +1454,40 @@ staging target: s3://bucket/migration/plan-4/123?versionId=new
 manifest:
   businessRevision=17
   encryptionRevision=2
-  ciphertextHash/size (integrity metadata theo policy)
+  ciphertextHash/size (integrity metadata per policy)
   wrappedDEK + keyRef + AAD schema
 active pointer CAS: oldVersion -> newVersion
 ```
 
-Tên đường dẫn có tính minh họa, không phải chỉ dẫn tạo bucket cụ thể. **Manifest và object mới phải được xác thực/đối soát** trước khi publish; staging/old object cleanup theo retention và fail-safe.
+Path names are illustrative rather than literal bucket mandates. **Verify and reconcile both manifest and new object** prior to publication; govern staging and old-version cleanup safely per retention.
 
-### 21.4. Cost/throughput
+### 21.4. Cost/Throughput
 
-Re-encrypt file lớn có thể cần:
+Re-encrypting large files typically incurs:
 
-- Double read + write IO.
+- Double read + write I/O.
 - KMS Decrypt/GenerateDataKey calls.
-- CPU/GPU/crypto acceleration theo môi trường.
-- Network bandwidth giữa regions.
-- Temporary storage đủ dung lượng.
-- Scheduling tránh ảnh hưởng production SLO.
-- Checkpointing/idempotency và rate limiting.
+- CPU or hardware crypto capacity.
+- Cross-region network bandwidth.
+- Sufficient staging capacity.
+- Scheduling to protect production SLOs.
+- Checkpointing, idempotency, and rate limiting.
 
-Không giảm chi phí bằng **bỏ tag verification hoặc hardcode key**, vì đó phá yêu cầu bảo mật cốt lõi.
+Never cut costs by **skipping tag checks or hardcoding keys**, as doing so breaks foundational security guarantees.
 
-## 22. Hiệu năng, batching và kế hoạch capacity
+## 22. Performance, Batching, and Capacity Planning
 
-### 22.1. Ước lượng throughput
+### 22.1. Throughput Estimation
 
-Một mô hình đơn giản:
+A simple estimate:
 
 \[
 T_{\mathrm{migration}}
 \approx
-\frac{\text{Tổng byte cần xử lý}}{\text{Throughput hiệu dụng}}
+\frac{\text{Total bytes to process}}{\text{Effective throughput}}
 \]
 
-Nhưng throughput hiệu dụng bị giới hạn bởi nhiều thành phần:
+However, effective throughput is constrained by multiple bottlenecks:
 
 ```text
 KMS unwrap/generate rate
@@ -1501,60 +1500,60 @@ audit/log pipeline capacity
 production traffic and SLO budget
 ```
 
-Đừng ước lượng từ tốc độ AES trên CPU rồi bỏ qua KMS/API quotas và data storage.
+Never extrapolate solely from raw AES CPU throughput while ignoring KMS quotas and storage limits.
 
-### 22.2. Batch size
+### 22.2. Batch Size
 
-Batch quá lớn:
+Oversized batches:
 
-- Tăng thời gian sống của plaintext/key trong memory.
-- Có nhiều locks/temporary objects.
-- Khó retry một phần và khoanh vùng sự cố.
-- Tăng risk khi một worker compromise.
-- Có thể flood KMS/DB và gây incident.
+- Prolong plaintext and key residency in memory.
+- Hold more locks and staging artifacts.
+- Complicate partial retries and fault isolation.
+- Enlarge blast radius if one worker compromises.
+- Risk overwhelming KMS/DB and causing outages.
 
-Batch quá nhỏ:
+Undersized batches:
 
-- Tăng overhead orchestration.
-- Tăng latency/chi phí per object.
-- Tạo nhiều retry/checkpoints.
-- Làm tiến độ quá chậm.
+- Inflate orchestration overhead.
+- Raise per-object latency and cost.
+- Generate excessive checkpoint/retry chatter.
+- Slow completion timelines excessively.
 
-Chọn batch theo **data classification, KMS limits, SLO, load tests và blast radius**, không một con số cố định cho mọi hệ thống.
+Tune batch size based on **data classification, KMS limits, SLOs, load tests, and blast radius**, rather than a single fixed number.
 
-### 22.3. Concurrency và fairness
+### 22.3. Concurrency and Fairness
 
-Có thể cần per-tenant quotas:
+Consider per-tenant caps:
 
-- Số migration workers tối đa.
-- KMS `Decrypt`/`GenerateDataKey` rate.
-- DB transactions/sec.
-- Object store throughput.
-- Thời gian chạy trong maintenance windows.
-- Ưu tiên dữ liệu rủi ro cao hơn, không bỏ quên cold data.
-- Backpressure khi production latency vượt ngưỡng.
+- Max concurrent workers.
+- KMS `Decrypt`/`GenerateDataKey` rates.
+- DB transactions per second.
+- Object store bandwidth.
+- Maintenance window schedules.
+- Prioritizing high-risk assets while not starving cold datasets.
+- Backpressure throttling when production latency exceeds budgets.
 
-Nếu một tenant làm quá tải KMS dùng chung, các tenants khác có thể không đọc được dữ liệu. Resource isolation/fairness là phần của kế hoạch.
+If one tenant saturates shared KMS quotas, sibling tenants can face read outages. Resource isolation and fairness belong in the design.
 
 ### 22.4. Canaries
 
-Trước khi chạy hàng triệu objects, migration một **tập đại diện**:
+Before launching across millions of objects, run migration on a **representative sample**:
 
-- Nhiều object sizes.
-- Nhiều key versions và AAD formats.
-- Data có Unicode/binary/empty payload.
-- Nhiều tenants/regions.
-- Concurrent writes/reads.
-- Object dưới backup/legal hold.
-- KMS failure/key disabled.
-- Unknown/orphan key reference.
-- Tampered ciphertext, bad tag.
+- Diverse object sizes.
+- Multiple key versions and AAD formats.
+- Unicode, binary, and empty payloads.
+- Multiple tenants and regions.
+- Concurrent reads and writes.
+- Objects under backups or legal holds.
+- KMS failures and disabled-key paths.
+- Unknown/orphan key references.
+- Tampered ciphertexts and bad tags.
 
-Chỉ mở rộng khi có evidence bảo mật, tính đúng đắn, latency và restore đáp ứng điều kiện.
+Proceed only once evidence proves security, correctness, latency, and restore behavior meet requirements.
 
-### 22.5. Cách tính completion
+### 22.5. Calculating Completion
 
-Các chỉ số nên tách:
+Track distinct counters:
 
 ```text
 planned_objects
@@ -1570,31 +1569,30 @@ legacy_key_use_after_cutover
 backup_restore_tests_passed
 ```
 
-Một con số `migrated_objects / eligible_objects` nên có **mẫu số giải thích rõ**, không che missing inventory/exceptions.
+Any `migrated_objects / eligible_objects` metric requires a **transparent denominator**, never hiding missing inventories or exceptions.
 
+## 23. Auditing, Key Inventories, and Completion Evidence
 
-## 23. Audit, key inventory và bằng chứng kết thúc migration
+### 23.1. Key Inventories Must Track Actual Dependencies
 
-### 23.1. Key inventory phải theo dõi dependency thực
+A minimal key registry tracks:
 
-Một key registry tối thiểu cần mô tả:
-
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
 | `keyRef` / provider key ID | `billing-kek-v1` | Canonical key reference |
-| `keyKind` | DEK/KEK | Không trộn data key với wrapping key |
-| `keyMaterialVersion` | `v1`/provider-defined | Phân biệt actual material |
+| `keyKind` | DEK/KEK | Separates data keys from wrapping keys |
+| `keyMaterialVersion` | `v1`/provider-defined | Identifies exact material |
 | `purpose` | Encrypt, Decrypt, Wrap | Key usage allowlist |
-| `ownerTeamId` | Billing Platform | Chịu trách nhiệm nghiệp vụ |
-| `custodianTeamId` | Key Platform | Vận hành KMS/HSM |
-| `cryptoperiod` | Policy-defined | Mốc new-use và historical-use |
-| `keyState` | Encrypt-new, Decrypt-only, Disabled | Enforce theo operation |
-| `dependentDataAssets` | Invoice table, archive | Cần kiểm kê |
-| `dependentBackups` | Retention backup set | Không hủy quá sớm |
-| `migrationPlanId` | `rotation-2026-04` | Truy vết thay đổi |
-| `lastReviewAt` | Tùy policy | Review quyền/trạng thái |
+| `ownerTeamId` | Billing Platform | Business accountability |
+| `custodianTeamId` | Key Platform | KMS/HSM operations |
+| `cryptoperiod` | Policy-defined | New-use and historical-use windows |
+| `keyState` | Encrypt-new, Decrypt-only, Disabled | Operation enforcement |
+| `dependentDataAssets` | Invoice table, archive | Required inventory |
+| `dependentBackups` | Retention backup set | Prevents premature deletion |
+| `migrationPlanId` | `rotation-2026-04` | Change traceability |
+| `lastReviewAt` | Per policy | Periodic entitlement/state review |
 
-### 23.2. Migration audit event
+### 23.2. Migration Audit Event
 
 ```json
 {
@@ -1616,25 +1614,25 @@ Một key registry tối thiểu cần mô tả:
 }
 ```
 
-Đây là ví dụ metadata, không phải schema tiêu chuẩn. **Không ghi raw DEK/KEK, KMS plaintext response, plaintext object hoặc toàn bộ ciphertext** vào audit log.
+This is illustrative metadata, not a universal standard. **Never log raw DEKs/KEKs, KMS plaintext responses, plaintext records, or full ciphertexts** into audit logs.
 
-### 23.3. Những metrics đáng theo dõi
+### 23.3. Essential Metrics
 
-- Số objects **đã xác minh** và số còn thuộc old key.
-- Số object bị **quarantine** vì tag/format/key mismatch.
-- CAS conflict/retry rate.
-- KMS Throttle/AccessDenied/KeyDisabled/ContextMismatch.
-- New writes dùng old key sau cutover.
-- Latency và DB/object store throughput.
-- KMS grants thay đổi ngoài approved plan.
-- Dữ liệu chưa có owner/key reference hoặc không nằm trong inventory.
-- Backups/DR restore test coverage.
-- Số old key references trong active/cold storage.
-- Migration worker plaintext memory/trace hygiene findings.
+- Count of **verified objects** vs. objects still under old keys.
+- Count of **quarantined objects** due to tag/format/key mismatches.
+- CAS conflict and retry rates.
+- KMS `Throttle`, `AccessDenied`, `KeyDisabled`, and `ContextMismatch` errors.
+- New writes using old keys past cutover.
+- Latency and DB/object-store throughput.
+- KMS grant changes outside the approved plan.
+- Assets lacking owners, key references, or inventory records.
+- Backup and DR restore test coverage.
+- Residual old-key references across active and cold tiers.
+- Findings from migration worker plaintext memory/trace hygiene reviews.
 
-### 23.4. Progress dashboard không được làm lộ dữ liệu
+### 23.4. Dashboards Must Not Leak Sensitive Data
 
-Một dashboard có thể lưu canonical key references, tenant IDs theo data policy, event counts và error codes. Không cần hiển thị:
+Dashboards may show canonical key references, policy-allowed tenant IDs, event counts, and error codes. Never display:
 
 ```text
 raw DEK
@@ -1647,132 +1645,132 @@ password/pepper
 HSM PIN
 ```
 
-### 23.5. Đối soát theo nhiều nguồn
+### 23.5. Reconciling Across Multiple Sources
 
-Một hệ thống có thể đánh dấu:
+A system audit might report:
 
 ```text
 SQL active rows: 100% target
-Object store historical versions: chưa kiểm kê
-Backups: vẫn giữ 2 năm v1
-CDC: một downstream consumer vẫn lưu v1
-KMS: v1 có Decrypt calls bất thường
+Object store historical versions: uninventoried
+Backups: still retaining 2 years of v1
+CDC: one downstream consumer retains v1
+KMS: v1 showing unexpected Decrypt calls
 ```
 
-Vậy **overall retirement chưa hoàn tất**, dù online DB report 100%. Phải trình bày rõ **cái gì đã migrate, cái gì đang retention và cái gì chưa biết**.
+Here **overall retirement is incomplete**, even though the live SQL DB reads 100%. Report clearly **what migrated, what remains under retention, and what is unknown**.
 
-## 24. Rollback plan: không đồng nghĩa phục hồi key cũ cho ghi mới
+## 24. Rollback Plans Do Not Mean Restoring Old Keys for New Writes
 
-### 24.1. Rollback code và rollback ciphertext là hai việc khác
+### 24.1. Code Rollback vs. Ciphertext Rollback
 
-Một deployment có thể quay về application version trước, nhưng:
+Deployments can revert application binaries, yet:
 
-- Dữ liệu v2 đã được commit.
-- Old application có thể không hiểu `cryptoFormat=2`.
-- Key v1 đã chuyển decrypt-only.
-- Target key v2 có thể có policy không thể đảo.
-- Backup/counter state có thể không đồng bộ.
-- Một phần users đã cập nhật data trong khi migration.
+- v2 data has already committed.
+- Older app binaries may not parse `cryptoFormat=2`.
+- Key v1 may already be decrypt-only.
+- Target key v2 policies may prohibit reversal.
+- Backups and counters may have diverged.
+- Users updated business data during migration.
 
-Không thể mặc định **rollback binary => database, keys và cipher state quay về trước migration**.
+You cannot assume **rolling back a binary automatically restores pre-migration DB, key, and cipher states**.
 
-### 24.2. Chiến lược forward fix
+### 24.2. Forward-Fix Strategy
 
-Với online migration, nhiều khi **sửa tiếp về phía trước** an toàn hơn rollback ciphertext:
+In online migrations, **fixing forward** is often safer than rolling back ciphertexts:
 
-- Pause migration và ngăn corrupt outputs mới.
-- Giữ readers hỗ trợ formats đã được xác minh.
-- Sửa worker code/plan, deploy canary.
-- Resume từ actual object state/known checkpoint.
-- Tách quarantine cho objects có lỗi không tự khôi phục.
-- Không bật old writes trừ khi được phê duyệt và không vi phạm policy.
+- Pause migration and halt corrupted writes.
+- Keep readers compatible with already-validated formats.
+- Patch worker code/plan and deploy a canary.
+- Resume from actual object state and known checkpoints.
+- Quarantine unrecoverable objects for triage.
+- Do not re-enable old writes unless explicitly approved and compliant with policy.
 
-### 24.3. Khi phải rollback business state
+### 24.3. When Business State Must Roll Back
 
-Nếu release migration có bug nghiêm trọng, cần một plan tường minh:
+If a migration release introduces serious data bugs, execute an explicit plan:
 
-1. Xác định data revisions/objects bị ảnh hưởng.
-2. Quyết định có thể phục hồi từ old immutable versions không.
-3. Kiểm tra những business writes phát sinh sau migration.
-4. Tạo new approved envelope/version nếu cần, **không chỉ copy old row đè new**.
-5. Giữ key references đúng cho dữ liệu được restore.
-6. Ghi audit/incident evidence.
-7. Có approval của data owner/security.
+1. Scope affected object revisions.
+2. Determine recoverability from immutable older versions.
+3. Account for business writes occurring after migration.
+4. Generate new approved envelopes/versions if restoring content—**never blindly copy old rows over newer ones**.
+5. Keep accurate key references on restored records.
+6. Record audit/incident evidence.
+7. Secure data-owner and security approvals.
 
-Không replay old ciphertext hợp lệ rồi coi đó là “rollback an toàn” nếu nó làm mất dữ liệu nghiệp vụ mới.
+Never replay an old valid ciphertext as a "safe rollback" if doing so erases newer business updates.
 
-### 24.4. Emergency stop
+### 24.4. Emergency Stop
 
-Một migration cần **stop switch**:
+Every migration needs a **kill switch**:
 
-- Ngừng nhận jobs mới.
-- Hủy/thoát các jobs chưa publish.
-- Để jobs đã commit được ghi nhận chính xác.
-- Không xóa temp objects khi chưa biết trạng thái publication.
-- Tiếp tục readers theo approved mixed-version policy.
-- Giảm/revoke temporary KMS grants nếu nghi compromise.
-- Không tự hủy old/new keys để “dừng migration”.
+- Stop dispatching new tasks.
+- Abort/drain unpublished tasks.
+- Preserve tracking for tasks already committed.
+- Hold off deleting staging artifacts while publication status is uncertain.
+- Keep readers running under the mixed-version policy.
+- Narrow or revoke temporary KMS grants if compromise is suspected.
+- Never destroy old or new keys to "halt a migration."
 
-## 25. Incident response liên quan re-encryption
+## 25. Incident Response Around Re-encryption
 
-### 25.1. Tình huống DEK-v1 bị lộ
+### 25.1. Compromised DEK-v1 Scenario
 
-Nếu có evidence DEK-v1 plaintext đã lộ:
+If evidence shows plaintext DEK-v1 leaked:
 
-- **Contain:** ngừng new encryption bằng DEK-v1, giới hạn quyền truy cập liên quan.
-- **Scope:** xác định mọi data ciphertext, object versions, backups và recipients từng dùng DEK-v1.
-- **Assess:** attacker có được ciphertext? Có khả năng exfiltration không? Key có nhiều copies?
-- **Remediate:** sinh DEK mới và đánh giá re-encryption theo phạm vi rủi ro.
-- **Protect:** không để migration service tiếp tục log raw DEK.
-- **Validate:** readback/restore, key versioning, IAM.
-- **Report:** owner, SOC và các notification obligations theo policy/hợp đồng/pháp luật.
+- **Contain:** halt new encryption with DEK-v1 and restrict related access.
+- **Scope:** list every ciphertext, object version, backup, and recipient tied to DEK-v1.
+- **Assess:** did attackers access ciphertexts, was exfiltration likely, how many key copies existed?
+- **Remediate:** mint fresh DEKs and re-encrypt based on risk exposure.
+- **Protect:** verify migration workers do not continue logging raw DEKs.
+- **Validate:** test readbacks, restores, key versioning, and IAM.
+- **Report:** notify owners, SOC, and meet regulatory/contractual reporting duties.
 
-**Không tuyên bố dữ liệu attacker đã lấy trước đó trở lại bí mật** khi new ciphertext được tạo.
+**Never claim data previously stolen by an attacker becomes secret again** once new ciphertext is written.
 
-### 25.2. Tình huống KEK-v1 bị lộ
+### 25.2. Compromised KEK-v1 Scenario
 
-Một KEK bị lộ có thể cho phép attacker unwrap **nhiều DEKs** từ EDKs đã bị sao chép. Cần xem:
+A leaked KEK lets attackers unwrap **numerous DEKs** from copied EDKs. Assess:
 
-- Key hierarchy và EDK dependencies.
-- Lịch sử KMS Decrypt/Unwrap, grant policies và DB access.
-- Những DEKs đã từng được phục hồi.
-- Có cần **chỉ rewrap KEK** hay phải **thay DEK và re-encrypt data** theo mức độ compromise.
-- Bản sao EDK/ciphertext ở backups/archives.
+- Key hierarchy and EDK dependencies.
+- KMS Decrypt/Unwrap audit history, grant policies, and DB access.
+- Which DEKs could have been recovered.
+- Whether **KEK rewrap suffices** or **DEK replacement + data re-encryption** is required given compromise depth.
+- Copied EDKs/ciphertexts across backups and archives.
 
-Nếu attacker đã biết plaintext DEK, chỉ rewrap **không đủ**.
+If attackers could have recovered plaintext DEKs, rewrapping alone **is insufficient**.
 
-### 25.3. Tag fail trong migration
+### 25.3. Tag Failure During Migration
 
-Nếu source AEAD tag không đúng:
+When a source AEAD tag fails:
 
-- **Quarantine object**, không tự chọn key khác bừa.
-- Giữ evidence và correlation ID.
-- Xác định wrong key/nonce/AAD hay corruption/tampering.
-- Đối chiếu backup/immutable object versions nếu được phép.
-- Không trả plaintext chưa authenticated.
-- Không ghi một target ciphertext “đã migrate” từ dữ liệu không đáng tin.
+- **Quarantine the object** instead of guessing other keys.
+- Preserve evidence and correlation IDs.
+- Determine whether the cause is wrong key/nonce/AAD or corruption/tampering.
+- Cross-check backups or immutable older object versions where permitted.
+- Never return unauthenticated plaintext.
+- Never emit a "migrated" target ciphertext built from untrusted data.
 
-### 25.4. New ciphertext bị ghi sai metadata
+### 25.4. New Ciphertext Written with Wrong Metadata
 
-Nếu `ciphertext-v2` đi cùng `wrappedDEK-v1`:
+If `ciphertext-v2` gets committed alongside `wrappedDEK-v1`:
 
-- Dừng publish các objects bị ảnh hưởng.
-- Xác định phạm vi của migration version/worker.
-- Dùng source immutable versions/target staging nếu có để khôi phục theo policy.
-- Sửa atomic commit/CAS và readback.
-- Thử DR và reconciliation trước resume.
-- Không tự đổi `keyRef` cho có vẻ khớp nếu key material không đúng.
+- Halt publication of affected objects.
+- Scope the buggy migration version/worker batch.
+- Recover from immutable source versions or target staging if valid under policy.
+- Fix atomic commit/CAS and readback validation.
+- Exercise DR and reconciliation before resuming.
+- Never tweak `keyRef` artificially to make mismatched key material look valid.
 
-### 25.5. Sơ đồ sự cố
+### 25.5. Incident Response Flow
 
 ```mermaid
 flowchart TD
-    A["Phát hiện compromise/corruption/migration error"] --> B["Pause affected jobs + preserve evidence"]
+    A["Detect compromise / corruption / migration error"] --> B["Pause affected jobs + preserve evidence"]
     B --> C["Scope: DEK/KEK, objects, tenants, backups"]
-    C --> D{"Key material có thể đã lộ?"}
-    D -->|"DEK lộ"| E["Generate new DEK + risk-based re-encrypt"]
-    D -->|"Chỉ KEK risk"| F["Review EDKs, unwrap history, possible rewrap/re-encrypt"]
-    D -->|"Chưa rõ"| G["Investigate KMS/DB/app logs và access paths"]
+    C --> D{"Could key material be exposed?"}
+    D -->|"DEK exposed"| E["Generate new DEK + risk-based re-encrypt"]
+    D -->|"KEK risk only"| F["Review EDKs, unwrap history, possible rewrap/re-encrypt"]
+    D -->|"Unclear"| G["Investigate KMS/DB/app logs and access paths"]
     E --> H["Atomic migration + verify data"]
     F --> H
     G --> H
@@ -1780,44 +1778,44 @@ flowchart TD
     I --> J["Owner/SOC sign-off + notifications if required"]
 ```
 
-### 25.6. Điều không nên làm khi incident
+### 25.6. What Never to Do During an Incident
 
-- Không dùng DEK hardcoded “cứu dữ liệu”.
-- Không bypass AEAD tag hay AAD để chuyển hết batch.
-- Không hủy key vội khi backup/legal hold chưa được xử lý.
-- Không tạo plaintext staging table để “dễ debug”.
-- Không bỏ qua tenant/object authorization của worker.
-- Không ghi `migration_completed=true` cho những objects chưa xác minh.
-- Không tự ép provider xuất private key/KEK trái policy.
+- Never hardcode a DEK to "rescue data."
+- Never bypass AEAD tags or AAD just to finish a batch.
+- Never destroy keys hastily before addressing backups and legal holds.
+- Never build plaintext staging tables to "make debugging easier."
+- Never waive tenant/object authorization for workers.
+- Never mark `migration_completed=true` on unverified objects.
+- Never force providers to export private keys/KEKs against policy.
 
-## 26. Case study: re-encrypt 10 triệu hóa đơn đang phục vụ production
+## 26. Case Study: Re-encrypting 10 Million Live Production Invoices
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Một SaaS lưu hóa đơn cho nhiều tenant, có các thành phần:
+A multi-tenant SaaS invoicing platform comprises:
 
-- **InvoiceAPI:** tạo/cập nhật hóa đơn.
-- **InvoiceReader:** đọc theo quyền tenant/object.
-- **PostgreSQL:** lưu encrypted records và business revisions.
-- **KMS:** quản lý KEK và cấp data keys.
-- **ObjectArchive:** lưu lịch sử/backup theo retention.
-- **MigrationWorkers:** batch jobs có KMS grants giới hạn.
-- **SOC/KeyPlatform:** giám sát IAM, rotation và key inventory.
+- **InvoiceAPI:** creates/updates invoices.
+- **InvoiceReader:** enforces tenant/object read permissions.
+- **PostgreSQL:** persists encrypted rows and business revisions.
+- **KMS:** manages KEKs and mints data keys.
+- **ObjectArchive:** holds retention history and backups.
+- **MigrationWorkers:** batch jobs with scoped KMS grants.
+- **SOC/KeyPlatform:** monitors IAM, rotation, and key inventories.
 
-Phiên bản cũ dùng **một DEK chung quá rộng** cho nhiều hóa đơn. Sau security review, tổ chức quyết định dùng **DEK per invoice** và AES-256-GCM v2 với AAD ràng buộc tenant, invoice ID và businessRevision.
+Older versions shared **one overly broad DEK** across many invoices. After a security review, the team mandates **per-invoice DEKs** and AES-256-GCM v2 binding AAD to tenant, invoice ID, and `businessRevision`.
 
-### 26.2. Mục tiêu
+### 26.2. Objectives
 
-- New writes ngay sau cutover dùng target format/key scope.
-- Existing 10 triệu objects được re-encrypt dần.
-- Không có lost updates khi users tiếp tục sửa hóa đơn.
-- Không xuất raw DEK/plaintext vào DB/logs.
-- Mixed old/new read hoạt động trong transition.
-- Mỗi object có new wrapped DEK phù hợp KEK/tenant policy.
-- Old keys được giữ decrypt-only theo backup retention.
-- Completion có bằng chứng độc lập, không chỉ đếm active rows.
+- New writes post-cutover immediately follow the target format and key scope.
+- Existing 10 million records re-encrypt gradually.
+- Zero lost updates while customers edit invoices concurrently.
+- Zero raw DEKs or plaintext in DBs or logs.
+- Mixed old/new reads continue seamlessly through transition.
+- Each object gets a fresh wrapped DEK adhering to tenant/KEK policy.
+- Old keys stay decrypt-only for backup retention.
+- Completion reports use independent evidence rather than row counts alone.
 
-### 26.3. Phương án
+### 26.3. Design
 
 ```mermaid
 flowchart TD
@@ -1836,327 +1834,327 @@ flowchart TD
     CAS --> DB
 ```
 
-### 26.4. Tình huống race phát hiện khi canary
+### 26.4. Race Condition Caught in Canary
 
-Worker đọc hóa đơn ở revision 14. User thay địa chỉ thanh toán, cập nhật revision 15 và mã hóa bằng target v2. Worker không có CAS và ghi đè một ciphertext v2 mới từ **plaintext revision 14**.
+A worker read an invoice at revision 14. A user updated billing details to revision 15 encrypted under v2. Lacking CAS, the worker overwrote the row with a new v2 ciphertext built from **revision 14 plaintext**.
 
-Kết quả: về mặt mật mã tag vẫn hợp lệ, nhưng **dữ liệu nghiệp vụ đã bị rollback**.
+Outcome: the cryptographic tag checked out valid, yet **business data silently rolled back**.
 
-Khắc phục:
+Fix:
 
-- Worker lưu `expectedBusinessRevision=14` và `expectedEncryptionRevision`.
-- Atomic SQL update chỉ thành công nếu cả hai revisions chưa thay.
-- Khi conflict, bỏ target envelope vừa tạo và đọc lại state.
-- Không dùng lại nonce đã dùng cho encryption invocation khác.
-- Reader/write path luôn cập nhật business revision đúng contract.
+- Workers capture `expectedBusinessRevision=14` and `expectedEncryptionRevision`.
+- Atomic SQL updates require both revisions to match.
+- On conflict, discard the staged envelope and reload fresh state.
+- Never reuse any nonce spent on a discarded invocation.
+- Readers/writers consistently advance business revisions per contract.
 
-### 26.5. Tình huống sai key reference
+### 26.5. Mismatched Key Reference Incident
 
-Một bản target ciphertext được mã hóa bằng new DEK, nhưng code chỉ cập nhật `ciphertext_and_tag`, không cập nhật `wrapped_dek`.
+One build encrypted target ciphertext with a new DEK while updating only `ciphertext_and_tag`, omitting `wrapped_dek`.
 
-Reader có ciphertext v2 và EDK v1, không thể decrypt. Đây là **schema/transaction consistency bug**, không phải bằng chứng AES-GCM yếu.
+Readers fetched v2 ciphertext alongside v1 EDK and failed decryption. That was a **schema/transaction consistency bug**, not an AES-GCM flaw.
 
-Khắc phục: toàn bộ envelope được cập nhật **cùng transaction**, readback kiểm tra unwrap v2 và GCM tag; tests tạo crash trước/sau commit.
+Fix: update all envelope fields in **one transaction**, run readback unwrap/tag verification, and add crash tests around pre- and post-commit boundaries.
 
-### 26.6. KMS bị throttle
+### 26.6. KMS Throttling
 
-Ban đầu 100 workers đồng thời `UnwrapOld + GenerateDataKey`, gây quota errors và tăng latency read.
+Initially, 100 workers fired `UnwrapOld + GenerateDataKey` concurrently, hitting quota errors and elevating read latency.
 
-Team:
+The team:
 
-1. Thiết lập bounded work queue.
-2. Dùng per-tenant concurrency quotas.
-3. Retry với backoff/jitter, giới hạn attempts.
-4. Không export KEK ra application để “giảm KMS latency”.
-5. Chuyển dữ liệu rủi ro cao lên trước.
-6. Theo dõi production read SLO và auto-pause migration khi cần.
+1. Introduced a bounded work queue.
+2. Enforced per-tenant concurrency limits.
+3. Added retries with exponential backoff/jitter and max attempts.
+4. Refused to export KEKs to the app "to save KMS latency."
+5. Prioritized higher-risk data first.
+6. Monitored production read SLOs with auto-pause guardrails.
 
-### 26.7. Vấn đề backup/DR
+### 26.7. Backup/DR Catch
 
-Sau 100% active rows v2, nhóm định hủy KEK-v1. Nhưng một snapshot tháng trước và dữ liệu trong ObjectArchive vẫn giữ EDK v1.
+Even at 100% v2 in active DB rows, the team prepared to delete KEK-v1 until noticing last month's snapshot and ObjectArchive records still carried v1 EDKs.
 
-Quyết định:
+Decision:
 
-- Giữ old keys ở trạng thái **historical decrypt-only** theo policy.
-- Giảm Grants cho new writes.
-- Diễn tập restore snapshot v1/v2 vào môi trường cô lập.
-- Đối soát archive data và retention expiry.
-- Chỉ xin approval hủy khi mọi dependencies được xử lý.
+- Keep old keys in **historical decrypt-only** state under policy.
+- Revoke new-write grants.
+- Rehearse restoring v1 and v2 snapshots in an isolated staging environment.
+- Reconcile archives and retention expirations.
+- Seek deletion approval only after every dependency resolves.
 
-### 26.8. Hậu kiểm và kết quả mong muốn
+### 26.8. Post-Implementation Verification and Expected State
 
-- Mọi new encrypted objects tuân target policy.
-- Không có stale writers hoặc alias/key-version confusion.
-- Các active objects được verify với AEAD/readback.
-- Retry/CAS conflicts không gây lost updates.
-- No plaintext key/data leaks trong migration logs.
-- Old keys vẫn phục vụ historical decrypt theo retention.
-- Key inventory và audit phản ánh coverage, exceptions và owners.
-- Sự cố key exposure quá khứ được đánh giá độc lập, không suy diễn “re-encrypt xong là chưa từng lộ”.
+- All new encrypted objects conform to target policy.
+- Zero stale writers or alias/key-version confusion.
+- Active objects verified via AEAD/readback checks.
+- Retries and CAS conflicts introduce zero lost updates.
+- Zero plaintext key/data leaks in migration logs.
+- Old keys continue serving historical decrypts per retention.
+- Inventories and audits document coverage, exceptions, and owners.
+- Prior key exposure risks are assessed independently rather than assuming "re-encryption erased historical exposure."
 
-## 27. Những anti-pattern cần tránh
+## 27. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Giải pháp |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đổi `kekRef` và gọi là re-encrypt | Ciphertext không đổi, có thể không decrypt được | Thực hiện đúng DEK/data re-encrypt |
-| Dùng KMS `ReEncrypt` để kết luận data mới đã dùng DEK mới | Nhầm rewrap với data migration | Kiểm tra API contract |
-| Mã hóa lại dưới **cùng DEK+nonce** cho input khác | Nguy cơ AES-GCM compromise | DEK/nonce mới theo profile |
-| Ignore source AEAD tag | Di trú dữ liệu bị sửa/không đáng tin | Verify trước khi encrypt |
-| Đặt old plaintext vào staging SQL | DB dump/log có plaintext | Trusted temporary memory/controlled staging |
-| Ghi raw DEK vào log | Key compromise | No secret logging/redaction |
-| Dùng alias `current` làm historical key ID | Sai key sau rotation | Canonical key/material version |
-| Thay ciphertext và EDK ở hai transactions | Envelope bị lệch | Atomic versioned commit |
-| Không CAS khi online migration | Lost updates | Compare business+encryption revisions |
-| Retry vô hạn khi wrong key/tag | Che corruption hoặc tạo DoS | Quarantine + triage |
-| Dùng stale cached key sau strict cutoff | New use trái cryptoperiod | Admission/fencing/cache invalidation |
-| Destroy old key khi active DB 100% | Backup/archives mất khả năng restore | Dependency/retention gate |
-| Chỉ test encrypt/decrypt synthetic payload 1 byte | Bỏ sót encoding/chunk/large data | Representative canary/negative tests |
-| New AAD parser được dùng để decrypt old data | Tag fail | Versioned AAD handling |
-| DB-only inventory | Bỏ sót archive/CDC/backup | Multi-source reconciliation |
-| Re-encrypt cả tenant bằng một admin key | Blast radius lớn | Per-tenant/per-object scopes |
-| Dùng keys yếu để tránh KMS throttle | Mất bảo mật | Backoff, capacity, fail closed |
-| Kết luận re-encrypt xóa dữ liệu attacker đã lấy | Sai security claim | Incident scope & notifications |
-| Thay tenant ID nhưng giữ old key/AAD | Cross-tenant confusion | Trusted owner-transfer protocol |
-| Rollback application mà rollback luôn counter/key state | Nonce reuse/key confusion | Versioned compatibility/forward fix |
-| Bỏ audit do migration quá nhiều events | Thiếu evidence | Aggregation theo policy + immutable traces |
-| Không test restored old format | DR không đọc được backup | Recovery-only decoder/read path |
-| Purge old data trước verification | Mất khả năng phục hồi | Verify+retention+owner approval |
-| Đánh dấu task completed trước DB commit | False completion | Atomic/reconciled checkpoint |
-| KMS grants migration không thu hồi | Quyền nhạy cảm tồn dư | Time-bound IAM và post-migration review |
+| Updating `kekRef` alone and calling it re-encryption | Ciphertext unchanged; may break decryption | Execute proper DEK/data re-encryption |
+| Treating KMS `ReEncrypt` as proving data uses a new DEK | Confuses rewrap with data migration | Inspect provider API contract |
+| Re-encrypting under **same DEK+nonce** with new input | Risks breaking AES-GCM security | Fresh DEK/nonce per profile |
+| Ignoring source AEAD tags | Migrates corrupted or forged data | Verify tag prior to encrypting target |
+| Writing old plaintext to SQL staging tables | DB dumps/logs leak plaintext | Use trusted RAM or controlled staging |
+| Logging raw DEKs | Key compromise | Secret-safe logging and redaction |
+| Using alias `current` as historical key ID | Breaks key lookup post-rotation | Store canonical key/material version |
+| Updating ciphertext and EDK in separate transactions | Desynchronized envelope | Atomic versioned commit |
+| Migrating online without CAS | Lost updates | Check both business and encryption revisions |
+| Retrying infinitely on wrong key/tag | Masks corruption or triggers DoS | Quarantine + triage |
+| Letting stale cached keys write past strict cutoff | New data violates cryptoperiod | Admission/fencing/cache invalidation |
+| Destroying old key at 100% active DB migration | Backups/archives become unrecoverable | Dependency/retention gate |
+| Testing only 1-byte synthetic payloads | Misses encoding, chunking, and large-file bugs | Representative canary and negative tests |
+| Decrypting old data using new AAD parser | Tag fails | Versioned AAD handling |
+| DB-only inventory | Misses archives, CDC, and backups | Multi-source reconciliation |
+| Re-encrypting entire tenant fleet under one admin key | Huge blast radius | Per-tenant/per-object scoping |
+| Weakening keys to evade KMS throttling | Security collapse | Backoff, capacity planning, fail closed |
+| Claiming re-encryption deletes attacker-stolen data | False security claim | Scope incident exposure and notify |
+| Mutating tenant ID while keeping old key/AAD | Cross-tenant confusion | Trusted ownership-transfer protocol |
+| Rolling back app binary alongside key/counter state | Nonce reuse and key confusion | Versioned compatibility and forward-fix |
+| Skipping audits due to high event volume | Zero evidence | Policy-driven aggregation + immutable traces |
+| Never testing restores of older formats | DR fails on backups | Maintain isolated recovery decoders/paths |
+| Purging old data prior to verification | Unrecoverable loss | Verify + retention + owner sign-off |
+| Marking task done before DB commit | False completion | Atomic/reconciled checkpoints |
+| Leaving migration KMS grants active indefinitely | Lingering broad privileges | Time-bound IAM and post-migration revocation |
 
-## 28. Checklist triển khai re-encryption
+## 28. Re-encryption Implementation Checklist
 
-| Hạng mục | Câu hỏi | Bằng chứng cần có |
+| Item | Question | Evidence needed |
 | --- | --- | --- |
-| **Trigger** | Vì sao cần re-encrypt? | Threat model, cryptoperiod/key incident |
-| **Owner approval** | Ai chịu trách nhiệm dữ liệu/khóa? | Change/exception approval |
-| **DEK vs KEK** | Cần rewrap hay thay DEK? | Key hierarchy analysis |
-| **Algorithm/profile** | Target AEAD được duyệt? | Crypto profile + provider test |
-| **Key generation** | New DEKs từ CSPRNG/KMS? | Assured generation/permissions |
-| **Key scope** | Per-object/tenant/batch? | Blast-radius decision |
-| **Source validity** | Old cipher/nonce/AAD/tag đúng? | Validated parser |
-| **Target nonce** | Không reuse dưới actual new DEK? | Key/nonce policy |
+| **Trigger** | Why is re-encryption needed? | Threat model, cryptoperiod, or key incident |
+| **Owner approval** | Who owns the data and keys? | Change/exception approval |
+| **DEK vs KEK** | Is rewrap sufficient or must DEK change? | Key hierarchy analysis |
+| **Algorithm/profile** | Is the target AEAD profile approved? | Crypto profile and provider test |
+| **Key generation** | Are new DEKs from CSPRNG/KMS? | Assured generation and permissions |
+| **Key scope** | Per-object, per-tenant, or per-batch? | Blast-radius justification |
+| **Source validity** | Are old cipher/nonce/AAD/tags valid? | Validated parser |
+| **Target nonce** | Zero reuse under actual new DEKs? | Key/nonce allocation policy |
 | **AAD/version** | Canonical trusted context? | Versioned AAD schema |
-| **Key identity** | Lưu canonical material/version? | Key registry mapping |
-| **Data inventory** | Rows, object versions, archives, CDC? | Coverage reconciliation |
-| **New-write cutoff** | Có stale writers? | Admission/fencing tests |
-| **Read compatibility** | Old/new formats đọc được? | Dual-read tests |
-| **Transaction** | Envelope commit atomic? | SQL CAS/object pointer |
-| **Business revision** | Không lost update? | Concurrency tests |
-| **Idempotency** | Crash/retry không tạo corruption? | Task/runbook tests |
-| **Worker privileges** | IAM scoped và time-bound? | Grants review |
-| **KMS/HSM** | Quotas, sessions, audit, failure handling? | Load/fault tests |
-| **Secret hygiene** | Không raw DEK/plaintext trong logs? | Log/trace review |
-| **Resource budget** | Không phá production SLO? | Canary/capacity evidence |
-| **Backup/DR** | Restore old/new data? | Verified restore |
-| **Key retirement** | Dependencies/legal hold đã hết? | Inventory + sign-off |
-| **Incident handling** | DEK/KEK exposure được đánh giá? | SOC evidence |
-| **Monitoring** | Quarantine/conflicts/late writes theo dõi? | Metrics/dashboards |
-| **Completion** | Có verified coverage và exceptions? | Independent data scan |
+| **Key identity** | Canonical material/version stored? | Key registry mapping |
+| **Data inventory** | Rows, object versions, archives, CDC covered? | Coverage reconciliation |
+| **New-write cutoff** | Are stale writers blocked? | Admission/fencing tests |
+| **Read compatibility** | Can old/new formats both be read? | Dual-read tests |
+| **Transaction** | Are envelope commits atomic? | SQL CAS / object pointer checks |
+| **Business revision** | Protected against lost updates? | Concurrency tests |
+| **Idempotency** | Crash/retry safe from corruption? | Task/runbook tests |
+| **Worker privileges** | Scoped and time-bound IAM? | Grants review |
+| **KMS/HSM** | Quotas, sessions, audits, failure handling set? | Load/fault tests |
+| **Secret hygiene** | Zero raw DEKs/plaintext in logs? | Log/trace review |
+| **Resource budget** | Production SLOs protected? | Canary/capacity evidence |
+| **Backup/DR** | Can old and new data restore? | Verified restore tests |
+| **Key retirement** | Dependencies and legal holds cleared? | Inventory + sign-off |
+| **Incident handling** | Past DEK/KEK exposure assessed? | SOC evidence |
+| **Monitoring** | Quarantines, conflicts, late writes tracked? | Metrics/dashboards |
+| **Completion** | Coverage and exceptions verified? | Independent data scan |
 
-## 29. Negative tests và fault injection
+## 29. Negative Tests and Fault Injection
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| Source bad tag | Đổi byte source ciphertext/tag | Quarantine, không publish target |
-| Wrong old DEK | Source EDK mở sai key | Fail closed |
-| Wrong old AAD | Đổi tenant/object/revision | AEAD fail |
-| Target wrong AAD | New encryption với metadata sai | Readback fail, không publish |
-| Target wrong EDK | Ciphertext v2 + wrapped DEK khác | Không được commit hoặc verify fail |
-| Nonce reuse | Dùng một DEK/nonce hai lần | Detect/prevent theo policy |
-| Concurrent business write | User update giữa worker read/CAS | CAS fail, không lost update |
-| Concurrent rewrap | Worker khác thay envelope | Không overwrite, re-evaluate |
-| Worker crash pre-publish | Target envelope trong RAM | Active source còn nguyên |
-| Worker crash post-commit | Task journal chưa update | Reconcile và idempotent resume |
-| KMS GenerateDataKey succeeded, DB failed | Key mới chưa có row | Không log raw key, retry an toàn |
-| KMS unavailable | Outage/throttle | Backoff/pause/fail closed |
-| IAM denied | Worker ngoài scope | Deny, alert/audit |
-| Key disabled | Old key không unwrap được | Incident/DR path, không fallback |
-| Unknown algorithm | Metadata đòi ECB/legacy không duyệt | Reject |
-| KeyRef substitution | DB ref bị đổi sang tenant khác | Trusted policy từ chối |
-| Stale writer | Cached key v1 encrypt sau cutoff | Strict admission/fencing chặn |
-| Backup restore | Snapshot còn v1 | Restore được theo retention |
-| DR key mismatch | Alias giống nhưng material khác | Detect; không dùng nhầm |
-| Active-active conflict | Hai regions cùng update object | Revision conflict, no overwrite |
-| AAD format switch | v1/v2 encoding khác | Decoder đúng version |
-| Retry request duplicate | Queue gửi job hai lần | At most one active published version |
-| Data too large | File lớn hơn memory cap | Stream/chunk protocol an toàn |
-| Large EDK | Blob malformed/oversized | Resource limit/reject |
-| Logging errors | Enable debug/KMS error | Không raw keys/plaintext |
-| Completion false positive | Task says done, row still v1 | Reconciliation phát hiện |
-| Old key destruction | Backups còn dependency | Retirement gate từ chối |
-| Rollback old object | AEAD-valid v1 replay | Freshness policy phát hiện nếu yêu cầu |
-| Mixed-version reader | v1/v2 objects cùng tồn tại | Đọc đúng algorithm/key/AAD |
-| Cryptoperiod limit | Key old hết new-use period | No new encrypt; historical decrypt theo policy |
+| Source bad tag | Flip bit in source ciphertext/tag | Quarantine; never publish target |
+| Wrong old DEK | Open source EDK with wrong key | Fail closed |
+| Wrong old AAD | Mutate tenant/object/revision | AEAD failure |
+| Target wrong AAD | Encrypt target with wrong metadata | Readback fails; never publish |
+| Target wrong EDK | v2 ciphertext paired with mismatched wrapped DEK | Refuses commit or verification fails |
+| Nonce reuse | Attempt reusing same DEK/nonce pair | Detected/blocked per policy |
+| Concurrent business write | User edits between worker read and CAS | CAS fails; zero lost updates |
+| Concurrent rewrap | Another worker alters envelope first | No overwrite; reloads state |
+| Worker crash pre-publish | Target envelope only in RAM | Active source untouched |
+| Worker crash post-commit | Task journal not yet updated | Reconciles and resumes idempotently |
+| KMS GenerateDataKey passes, DB fails | New key unattached to row | Zero raw key logged; retries cleanly |
+| KMS unavailable | Outage or throttling | Backoff/pause/fail closed |
+| IAM denied | Worker reaches outside scope | Denied, alerted, audited |
+| Key disabled | Old key refuses unwrap | Incident/DR path; zero fallback |
+| Unknown algorithm | Metadata asks for ECB or legacy mode | Rejected |
+| KeyRef substitution | DB ref altered to another tenant | Trusted policy rejects |
+| Stale writer | Cached v1 key encrypts past cutoff | Strict admission/fencing blocks |
+| Backup restore | Snapshot still holds v1 | Restores per retention |
+| DR key mismatch | Identical alias points to different material | Detected; never misapplied |
+| Active-active conflict | Two regions update same object | Revision conflict; no silent overwrite |
+| AAD format switch | v1 vs. v2 encoding differs | Decoder parses matching version |
+| Duplicate retry request | Queue delivers job twice | At most one active published version |
+| Oversized data | File exceeds RAM cap | Safe streaming/chunking protocol |
+| Oversized EDK | Malformed/bloated blob | Resource limit rejects |
+| Logging errors | Debug mode during KMS errors | Zero raw keys or plaintext logged |
+| Completion false positive | Task says done while row stays v1 | Reconciliation catches discrepancy |
+| Old key destruction | Backups still depend on it | Retirement gate denies |
+| Rollback old object | AEAD-valid v1 replay | Freshness policy flags if configured |
+| Mixed-version reader | v1 and v2 objects coexist | Reads each via matching algorithm/key/AAD |
+| Cryptoperiod limit | Old key past new-use window | Blocks new encrypt; allows historical decrypt per policy |
 
-### 29.1. Happy path không đủ
+### 29.1. Happy Path Is Not Enough
 
-Test giải mã rồi mã hóa lại một dòng có thể thành công, nhưng không chứng minh:
+Testing a single row decrypt-and-re-encrypt proves little; it never confirms:
 
-- Không có lost updates.
-- KMS permissions theo tenant/purpose đúng.
-- New DEK thực sự khác/độc lập theo key generation contract.
-- Nonce uniqueness qua retries/regions.
-- Backups vẫn restore được.
-- App rollback không phá compatibility.
-- Plaintext không bị log/cache.
-- Completion report không bỏ sót cold assets.
+- Zero lost updates.
+- Proper tenant/purpose KMS permissions.
+- Genuinely independent new DEKs per generation contract.
+- Nonce uniqueness across retries and regions.
+- Backup restorability.
+- App rollback compatibility.
+- Absence of plaintext in logs or caches.
+- Inclusion of cold assets in completion metrics.
 
-### 29.2. Không dùng production secrets để thử lỗi
+### 29.2. Never Inject Faults Using Production Secrets
 
-Dùng test keys và synthetic payloads trong môi trường cô lập. Không tạo nonce reuse trên production DEK để xem “có lộ thông tin không”, vì chính bài test có thể tạo sự cố bảo mật.
+Use test keys and synthetic payloads inside isolated test environments. Never induce nonce reuse on a production DEK "just to check for leakage," as the test itself causes a security incident.
 
-## 30. Bài tập tự kiểm tra
+## 30. Self-Check Exercises
 
-**Câu 1.** Re-encryption khác rewrap DEK ở điểm nào?
+**Question 1.** How does re-encryption differ from rewrapping a DEK?
 
-**Gợi ý:** Re-encryption tạo data ciphertext mới, thường với DEK mới; rewrap giữ DEK/ciphertext và thay wrapping layer.
+**Hint:** Re-encryption generates fresh data ciphertext, usually with a new DEK; rewrapping preserves the DEK and data ciphertext while swapping the wrapping layer.
 
-**Câu 2.** KMS API tên `ReEncrypt` có chắc đã tạo data ciphertext bằng DEK mới không?
+**Question 2.** Does a KMS API named `ReEncrypt` guarantee data ciphertext was rebuilt under a new DEK?
 
-**Gợi ý:** Không, có thể chỉ rewrap encrypted key blob; kiểm tra provider contract.
+**Hint:** No; it may only rewrap encrypted key blobs. Inspect the provider contract.
 
-**Câu 3.** Cryptoperiod encrypt-new kết thúc có bắt buộc hủy key ngay không?
+**Question 3.** Does ending the new-encrypt cryptoperiod force immediate key destruction?
 
-**Gợi ý:** Không. Dữ liệu lịch sử/backups còn cần decrypt theo retention.
+**Hint:** No. Historical data and backups still require decryption throughout retention.
 
-**Câu 4.** Nếu raw DEK đã lộ, đổi KEK rồi rewrap DEK có chữa được không?
+**Question 4.** If a raw DEK leaked, does rotating the KEK and rewrapping the DEK fix it?
 
-**Gợi ý:** Không. Attacker vẫn biết DEK cũ; đánh giá DEK mới, re-encrypt và historical exposure.
+**Hint:** No. Attackers still hold the old DEK; evaluate minting a new DEK, re-encrypting, and scoping historical exposure.
 
-**Câu 5.** Khi AES-GCM source tag sai, worker có nên bỏ tag rồi encrypt lại không?
+**Question 5.** When an AES-GCM source tag fails, should workers ignore the tag and re-encrypt anyway?
 
-**Gợi ý:** Không. Fail closed/quarantine và điều tra wrong key/AAD/corruption.
+**Hint:** No. Fail closed, quarantine, and investigate wrong keys, AAD mismatches, or corruption.
 
-**Câu 6.** Source AAD-v1 và target AAD-v2 có thể khác nhau không?
+**Question 6.** Can source AAD-v1 and target AAD-v2 differ?
 
-**Gợi ý:** Có, nhưng decrypt source phải dùng v1, encrypt target phải dùng v2 đúng trusted metadata.
+**Hint:** Yes, provided source decryption uses v1 and target encryption builds v2 from trusted metadata.
 
-**Câu 7.** Vì sao new ciphertext phải lưu cùng wrapped DEK, nonce/tag và key ref?
+**Question 7.** Why must new ciphertext persist alongside wrapped DEK, nonce/tag, and key reference?
 
-**Gợi ý:** Nếu envelope lệch, có thể không decrypt/verify được; cần atomic update.
+**Hint:** A desynchronized envelope breaks decryption/verification; atomic updates are mandatory.
 
-**Câu 8.** User update row sau khi migration worker đọc nhưng trước khi commit. Ngăn lost update thế nào?
+**Question 8.** A user updates a row after a worker reads it but before commit. How are lost updates prevented?
 
-**Gợi ý:** CAS với expected business/encryption revisions, conflict thì reload.
+**Hint:** Compare-and-swap checking expected business and encryption revisions, reloading on conflict.
 
-**Câu 9.** CAS fail sau khi worker đã dùng DEK+nonce để encrypt. Có thể tái dùng nonce đó cho input khác không?
+**Question 9.** CAS fails after a worker already encrypted with DEK+nonce. Can that nonce be reused for another input?
 
-**Gợi ý:** Không; invocation đã diễn ra, nên dùng nonce/DEK mới theo policy.
+**Hint:** No; an invocation occurred, so allocate a new nonce/DEK per policy.
 
-**Câu 10.** Đổi alias `current` sang v2 có đảm bảo mọi writers đã ngừng v1 không?
+**Question 10.** Does switching alias `current` to v2 guarantee all writers stopped using v1?
 
-**Gợi ý:** Không. Cached key/stale workers cần admission/fencing/cache controls.
+**Hint:** No. Cached keys and stale workers require admission gates, fencing, and cache controls.
 
-**Câu 11.** Read repair có tự migrate 100% dữ liệu lạnh không?
+**Question 11.** Does read repair automatically migrate 100% of cold data?
 
-**Gợi ý:** Không, những objects không được đọc sẽ vẫn cũ nếu không có backfill khác.
+**Hint:** No; unread objects stay in old formats without background backfills.
 
-**Câu 12.** Tại sao không giữ DB row lock khi gọi KMS kéo dài?
+**Question 12.** Why avoid holding DB row locks during slow KMS calls?
 
-**Gợi ý:** Gây contention, lock wait và ảnh hưởng production; dùng CAS sau crypto.
+**Hint:** It drives lock contention and hurts production availability; perform crypto outside and commit via CAS.
 
-**Câu 13.** Business revision nên thay khi chỉ re-encrypt một invoice có plaintext không đổi không?
+**Question 13.** Should business revision change when re-encrypting an invoice whose plaintext did not change?
 
-**Gợi ý:** Thường không, nhưng encryption revision nên tăng và invariant concurrency phải bao phủ mọi business changes.
+**Hint:** Usually no, though encryption revision increments and concurrency checks must cover any business changes.
 
-**Câu 14.** Vì sao một `migrated=true` không đủ bằng chứng kết thúc dự án?
+**Question 14.** Why is `migrated=true` insufficient proof of project completion?
 
-**Gợi ý:** Không cho biết backup/archives, verification, key versions và exceptions.
+**Hint:** It omits backups/archives, verification outcomes, key versions, and exceptions.
 
-**Câu 15.** DEK per object có tự bảo đảm nonce uniqueness nếu object được mã hóa nhiều chunks không?
+**Question 15.** Does per-object DEK guarantee nonce uniqueness if objects encrypt across multiple chunks?
 
-**Gợi ý:** Không; nhiều invocations dưới cùng DEK vẫn cần chunk nonce strategy.
+**Hint:** No; multiple encryptions under one DEK still require a per-chunk nonce strategy.
 
-**Câu 16.** Một DB snapshot v1 có thể decrypt sau khi production 100% v2 không?
+**Question 16.** Can a v1 DB snapshot decrypt once production is 100% on v2?
 
-**Gợi ý:** Chỉ nếu old key/format/metadata và quyền historical decrypt còn được bảo toàn.
+**Hint:** Only if old keys, formats, metadata, and historical decrypt rights remain intact.
 
-**Câu 17.** Nếu customer BYOK disable KEK cũ, có thể tự dùng quyền admin khác để bypass không?
+**Question 17.** If a BYOK customer disables an old KEK, may admins bypass it with another privilege?
 
-**Gợi ý:** Không; cần tuân contract/policy và authorized recovery nếu có.
+**Hint:** No; abide by contracts, policy, and authorized recovery processes if any.
 
-**Câu 18.** Vì sao KMS `GenerateDataKey` không đồng nghĩa plaintext DEK chưa rời KMS?
+**Question 18.** Why doesn't KMS `GenerateDataKey` guarantee plaintext DEKs never left KMS?
 
-**Gợi ý:** Một số APIs trả plaintext DEK cho application cùng EDK.
+**Hint:** Many APIs return both the plaintext DEK and the EDK to the caller.
 
-**Câu 19.** Re-encrypt có tự xóa old plaintext data mà attacker đã lấy không?
+**Question 19.** Does re-encryption automatically delete plaintext copies an attacker already stole?
 
-**Gợi ý:** Không. Cần incident assessment và data exposure response độc lập.
+**Hint:** No. Independent incident assessment and exposure response are needed.
 
-**Câu 20.** Có thể đánh dấu complete khi active DB 100% v2 nhưng archive chưa được kiểm kê không?
+**Question 20.** Can you mark retirement complete when the active DB is 100% v2 while archives remain uninventoried?
 
-**Gợi ý:** Không thể khẳng định retirement complete; báo coverage boundary/unknown dependencies.
+**Hint:** No; document coverage boundaries and unknown dependencies explicitly.
 
-**Câu 21.** Tại sao một plain SHA-256 checksum trong cùng DB không chứng minh integrity chống malicious writer?
+**Question 21.** Why doesn't a plain SHA-256 checksum inside the same DB prove integrity against malicious writers?
 
-**Gợi ý:** Writer có thể thay cả ciphertext/checksum; dùng authenticated crypto/trusted evidence.
+**Hint:** Writers could alter both ciphertext and checksum; rely on authenticated crypto and trusted evidence.
 
-**Câu 22.** Có nên đưa raw DEK vào `String` và log để so trước/sau migration không?
+**Question 22.** Should raw DEKs be converted to `String` and logged to compare pre- vs. post-migration keys?
 
-**Gợi ý:** Không. Tránh key exposure; dùng secure testing/evidence metadata.
+**Hint:** No. Prevent key exposure; rely on secure testing and metadata evidence.
 
-**Câu 23.** Một migration job chạy thành công nhưng DB commit timeout. Cần làm gì?
+**Question 23.** A migration job finishes crypto work, then DB commit times out. What should happen?
 
-**Gợi ý:** Kiểm tra actual row/idempotency/revision, không assume fail hoặc reuse nonce bừa.
+**Hint:** Inspect actual row state, idempotency, and revisions rather than blindly assuming failure or reusing nonces.
 
-**Câu 24.** Khi có strict cutoff sau rotation, vì sao cached DEK-v1 là vấn đề?
+**Question 24.** Under strict post-rotation cutoffs, why are cached DEK-v1 instances dangerous?
 
-**Gợi ý:** App có thể encrypt local dù KMS grant/alias đã thay.
+**Hint:** Apps can encrypt locally even after KMS grants or aliases changed.
 
-**Câu 25.** Khi re-encrypt file lớn, có thể publish chunks plaintext trước khi AEAD tag cuối verified không?
+**Question 25.** When re-encrypting large files, can plaintext chunks be published before verifying the final AEAD tag?
 
-**Gợi ý:** Không; dùng trusted staging hoặc authenticated chunking scheme.
+**Hint:** No; use trusted staging or an authenticated chunking protocol.
 
-**Câu 26.** Old format chỉ có AES-CBC không MAC. Có thể tuyên bố dữ liệu hoàn toàn xác thực sau decrypt không?
+**Question 26.** A legacy format uses unauthenticated AES-CBC. Can decrypted plaintext be treated as fully authenticated?
 
-**Gợi ý:** Không. Cần risk review/controls để xử lý unauthenticated legacy data.
+**Hint:** No. Apply risk reviews and compensating controls when handling unauthenticated legacy data.
 
-**Câu 27.** New DEK được wrap dưới KEK-v2, có thể hủy KEK-v1 ngay không?
+**Question 27.** Once new DEKs wrap under KEK-v2, can KEK-v1 be destroyed immediately?
 
-**Gợi ý:** Chưa chắc; historical ciphertext/backups/EDKs có thể còn phụ thuộc.
+**Hint:** Not necessarily; historical ciphertexts, backups, and EDKs may still depend on it.
 
-**Câu 28.** Rewrap EDK server-side có lợi gì so với unwrap rồi wrap trong application?
+**Question 28.** What advantage does server-side EDK rewrap have over application-level unwrap-then-wrap?
 
-**Gợi ý:** Có thể tránh đưa plaintext DEK ra migration worker, nếu provider hỗ trợ.
+**Hint:** It can keep plaintext DEKs out of migration worker memory where supported by the provider.
 
-**Câu 29.** Một task được đánh dấu completed trước khi commit row, hệ thống có lỗi gì?
+**Question 29.** A task marks completed prior to committing the row. What bug occurred?
 
-**Gợi ý:** False completion; cần transaction/checkpoint reconciliation.
+**Hint:** False completion; transaction/checkpoint reconciliation is broken.
 
-**Câu 30.** Các bằng chứng tối thiểu trước khi retired old DEK/KEK?
+**Question 30.** What minimum evidence is required before retiring old DEKs/KEKs?
 
-**Gợi ý:** Key/data inventory đầy đủ, new-write cutoff, verified active migration, backup/DR/archives, retention/legal hold, owner approval và audit.
+**Hint:** Complete key/data inventory, new-write cutoff, verified active migration, backup/DR/archive reconciliation, retention/legal hold clearance, owner approval, and audit logs.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-1. **Re-encryption là tạo data ciphertext mới**, thường dưới **DEK mới**, không phải chỉ thay alias hoặc rewrap.
-2. **KEK rotation, DEK rewrap và DEK/data re-encryption là các thao tác khác nhau**, với tác động bảo mật và dữ liệu khác nhau.
-3. **Cryptoperiod cho new use khác thời gian cần historical decrypt.** Không hủy old key khi backup/retention còn phụ thuộc.
-4. **Source ciphertext phải được xác minh**: old key đúng, old nonce/AAD/tag hợp lệ trước khi tạo target ciphertext.
-5. **Target encryption cần key/nonce/AAD/format/key reference đúng**, đặc biệt nonce unique theo target DEK và authenticated metadata.
-6. **Online migration phải chống lost updates** bằng object/business revisions, atomic envelope và CAS; retry phải an toàn.
-7. **KMS/HSM quản lý key custody, không thay application authorization**. Migration worker phải có quyền tối thiểu, audit và giới hạn exposure.
-8. **Backup/DR và old formats cần được tính từ đầu**, không chỉ sau khi active DB đạt 100% target.
-9. **Re-encryption không xóa dữ liệu attacker đã lấy** và không tự chống replay/rollback một old ciphertext có tag hợp lệ.
-10. **Completion cần evidence:** verified data, key inventory, exceptions, restore tests, no stale writers, owner sign-off và retirement gate.
+1. **Re-encryption creates new data ciphertext**, typically under a **new DEK**, rather than merely swapping aliases or rewrapping.
+2. **KEK rotation, DEK rewrap, and DEK/data re-encryption are distinct actions** with different security and data implications.
+3. **New-use cryptoperiods differ from historical-decrypt timelines.** Never destroy old keys while backups or retention still rely on them.
+4. **Source ciphertexts must authenticate first:** exact old key, valid old nonce/AAD/tag before producing target ciphertext.
+5. **Target encryption requires exact key/nonce/AAD/format/key references**, especially unique nonces per target DEK and authenticated metadata.
+6. **Online migrations must defeat lost updates** using object/business revisions, atomic envelopes, and CAS alongside safe retries.
+7. **KMS/HSMs enforce custody, not application authorization.** Keep migration workers least-privileged, audited, and tightly bounded.
+8. **Backups, DR, and legacy formats belong in upfront design**, never as an afterthought at 100% live DB migration.
+9. **Re-encryption does not claw back attacker-stolen data** and does not inherently stop valid-tag replay or rollback.
+10. **Completion requires evidence:** verified data, key inventories, documented exceptions, restore drills, zero stale writers, owner sign-off, and retirement gates.
 
-### Tài liệu tham khảo và hướng đọc thêm
+### References and Further Reading
 
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** cryptoperiod, key states, compromise, rotation, key backup và destruction.
-- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** governance, key owner/custodian, procedures và trách nhiệm.
-- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** CKMS, key hierarchy, lifecycle và security boundaries.
-- **NIST SP 800-133 — Recommendation for Cryptographic Key Generation:** entropy và key generation.
-- **NIST SP 800-38D — Galois/Counter Mode (GCM):** IV/nonce, authentication tag, usage limits và key lifetime considerations.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** cryptoperiods, key states, compromise, rotation, key backups, and destruction.
+- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** governance, key owners/custodians, procedures, and responsibilities.
+- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** CKMS, key hierarchies, lifecycles, and security boundaries.
+- **NIST SP 800-133 — Recommendation for Cryptographic Key Generation:** entropy and key generation.
+- **NIST SP 800-38D — Galois/Counter Mode (GCM):** IV/nonces, authentication tags, usage limits, and key lifetime considerations.
 - **FIPS 197 — Advanced Encryption Standard (AES):** AES-128/192/256.
-- **NIST SP 800-90A/90B:** DRBG và entropy sources.
-- **RFC 5116 — An Interface and Algorithms for Authenticated Encryption:** AEAD interface và nonce requirements.
-- **RFC 3394 / RFC 5649 — AES Key Wrap / Key Wrap with Padding:** key wrapping khác data encryption.
-- **RFC 5869 — HKDF:** key derivation và domain separation theo context khi phù hợp.
-- **OWASP Key Management Cheat Sheet:** key generation, storage, rotation, revocation, recovery và destruction.
-- **OWASP Cryptographic Storage Cheat Sheet:** DEK/KEK, authenticated encryption và bảo vệ dữ liệu at rest.
+- **NIST SP 800-90A/90B:** DRBGs and entropy sources.
+- **RFC 5116 — An Interface and Algorithms for Authenticated Encryption:** AEAD interfaces and nonce constraints.
+- **RFC 3394 / RFC 5649 — AES Key Wrap / Key Wrap with Padding:** key wrapping versus data encryption.
+- **RFC 5869 — HKDF:** key derivation and context-based domain separation where appropriate.
+- **OWASP Key Management Cheat Sheet:** key generation, storage, rotation, revocation, recovery, and destruction.
+- **OWASP Cryptographic Storage Cheat Sheet:** DEK/KEK, authenticated encryption, and protecting data at rest.
 - **Java Platform SE JCA/JCE Documentation:** `Cipher`, `GCMParameterSpec`, `SecretKeySpec`, `SecureRandom`.
-- **PostgreSQL transaction/isolation/locking documentation:** basis cho CAS, optimistic concurrency và migration journals.
-- **Tài liệu KMS/HSM và DB/object storage provider thực tế:** key material version, ReEncrypt/Rewrap semantics, IAM grants, backup/DR, alias và quotas.
+- **PostgreSQL transaction/isolation/locking documentation:** foundations for CAS, optimistic concurrency, and migration journals.
+- **Production KMS/HSM and DB/object storage provider docs:** key material versions, ReEncrypt/Rewrap semantics, IAM grants, backup/DR, aliases, and quotas.
 
-**Lưu ý:** Các ví dụ Java, SQL, sơ đồ, key IDs, timestamps và quy trình trong bài có mục đích học tập; chúng **không phải thư viện hay playbook production đã được thẩm định**. Triển khai thực tế cần xác minh theo cryptographic policy, data classification, provider API, threat model, availability/retention và nghĩa vụ pháp lý. Đây là nội dung STEP 4; QA chuyên môn và kiểm thử tích hợp thuộc giai đoạn tiếp theo.
+**Note:** All Java/SQL snippets, diagrams, key IDs, timestamps, and workflows in this lesson are educational; they are **not vetted production libraries or playbooks**. Production adoption must align with cryptographic policies, data classification, provider APIs, threat models, availability/retention targets, and legal obligations. This is STEP 4 content; domain QA and integration testing occur in the following phase.

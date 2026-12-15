@@ -1,49 +1,49 @@
-# Label accuracy: đo độ chính xác của nhãn phân loại và chất lượng kiểm soát dữ liệu
+# Label accuracy: measuring classification label accuracy and data control quality
 
-## 1. Label accuracy là gì và vì sao quan trọng?
+## 1. What is Label accuracy and why does it matter?
 
-**Label accuracy** là mức độ **nhãn phân loại dữ liệu được gán khớp với nhãn tham chiếu đã được thẩm định**, theo một taxonomy, mục đích đánh giá, đơn vị quan sát và thời điểm cụ thể. Nhãn có thể thể hiện **độ nhạy bảo mật** (Public, Internal, Confidential, Restricted), **loại dữ liệu** (thông tin liên hệ, tài chính, bí mật xác thực, sức khỏe), **ràng buộc xử lý** (giữ lại theo lịch, hạn chế chia sẻ, cần redaction) hoặc một bộ nhãn kết hợp. Độ chính xác không có nghĩa chỉ là “hệ thống đã gắn nhãn” mà là **nhãn gắn đúng đối tượng, đúng ý nghĩa và đủ cập nhật để dẫn tới kiểm soát phù hợp**.
+**Label accuracy** is the degree to which **assigned data classification labels match adjudicated reference labels**, under a specific taxonomy, evaluation purpose, unit of observation, and point in time. Labels may express **security sensitivity** (Public, Internal, Confidential, Restricted), **data categories** (contact information, financial, authentication secrets, health), **processing constraints** (scheduled retention, sharing restrictions, redaction required), or a combined label set. Accuracy does not mean merely that "the system attached a label," but that **the label is assigned to the right object, with the right meaning, and current enough to drive appropriate controls**.
 
-Trong chương **Metrics** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, label accuracy là thước đo nối **kiểm kê, phân loại, nhãn nhạy cảm, giới hạn thu thập và chia sẻ, masking, retention, deletion, log/copy/test-data protection**. Một nhãn sai có thể khiến **dữ liệu Restricted bị chuyển ra ngoài**, nhưng cũng có thể khiến **tài liệu Public bị chặn không cần thiết**, tạo nhiều manual exceptions và làm yếu lòng tin vào hệ thống. Mục tiêu học tập là biết **đo đúng chất lượng nhãn, xác định loại sai lầm và dùng kết quả để cải thiện data controls**.
+In the **Metrics** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, label accuracy bridges **inventory, classification, sensitivity labels, collection and sharing limits, masking, retention, deletion, and protection of logs, copies, and test data**. A wrong label can cause **Restricted data to be transferred externally**, or cause **Public material to be unnecessarily blocked**, generating excessive manual exceptions and eroding trust in the system. The learning goal is to **measure label quality accurately, identify error types, and use results to improve data controls**.
 
-**Ví dụ:** một cột customer_note chứa số điện thoại, email, nội dung khiếu nại và đôi khi có secret. Hệ thống tự động gắn nhãn Internal dựa trên schema name; reviewer xác định nhiều giá trị đáng được phân loại Confidential hoặc Restricted theo chính sách. Độ bao phủ gắn nhãn vẫn có thể **100%**, nhưng **độ chính xác đối với dữ liệu nhạy cảm thấp**. Ngược lại, nếu mọi file đều bị gắn Restricted để “an toàn”, kiểm soát có thể quá nghiêm và làm người dùng tìm cách bypass. Cả hai đều là vấn đề về label quality.
+**Example:** a `customer_note` column holds phone numbers, emails, complaint text, and occasionally secrets. An automated system assigns Internal based on schema name; reviewers determine many values warrant Confidential or Restricted under policy. Labeling coverage may still be **100%**, yet **accuracy for sensitive data is low**. Conversely, if every file is tagged Restricted "to be safe," controls become overly strict and push users to bypass them. Both are label-quality failures.
 
-> **Nguyên tắc:** Một con số “Accuracy = 98%” chưa đủ đánh giá bảo vệ dữ liệu nếu **mẫu có rất ít dữ liệu Restricted, ground truth không đáng tin, số lượng chưa được gắn nhãn bị loại khỏi mẫu hoặc những lỗi hạ nhãn gây hậu quả lớn bị che trong trung bình**. Phải đo **coverage, per-class precision/recall, underclassification, overclassification, uncertainty và downstream control effectiveness** bên cạnh accuracy.
+> **Principle:** A single number like "Accuracy = 98%" is insufficient to assess data protection if **the sample contains very few Restricted items, ground truth is unreliable, unlabeled items are omitted from the sample, or high-impact underclassification errors are hidden inside an average**. Alongside accuracy, measure **coverage, per-class precision/recall, underclassification, overclassification, uncertainty, and downstream control effectiveness**.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định **đơn vị gắn nhãn, taxonomy, policy version và evaluation scope**.
-2. Phân biệt **label coverage, label accuracy, label confidence, label completeness và business impact**.
-3. Xây **ground truth/annotation guideline, reviewer adjudication và lịch đánh giá**.
-4. Tính **confusion matrix, precision, recall, F1, sensitivity, specificity, macro/micro metrics**.
-5. Phân tích **underclassification, overclassification, hierarchical/multi-label disagreements** và trọng số rủi ro.
-6. Thiết kế **sampling, confidence interval, sample-size threshold và calibration** không gây lệch kết luận.
-7. Đánh giá nhãn ở **field, record, document, file đính kèm, log, bản sao, dataset test và AI-derived output**.
-8. Theo dõi **model/policy drift, reviewer disagreement, inheritance/propagation và downstream policy failures**.
-9. Xây **SQL, Java/Spring Boot, YAML, JSON, Mermaid, Gherkin và dashboard metrics** minh họa.
-10. Thực hành **case study, test matrix, incident runbook, bài tập và checklist**.
+1. Define the **labeling unit, taxonomy, policy version, and evaluation scope**.
+2. Distinguish **label coverage, label accuracy, label confidence, label completeness, and business impact**.
+3. Build **ground truth/annotation guidelines, reviewer adjudication, and evaluation schedules**.
+4. Compute **confusion matrices, precision, recall, F1, sensitivity, specificity, and macro/micro metrics**.
+5. Analyze **underclassification, overclassification, hierarchical/multi-label disagreements**, and risk weights.
+6. Design **sampling, confidence intervals, sample-size thresholds, and calibration** without biasing conclusions.
+7. Evaluate labels across **fields, records, documents, attachments, logs, copies, test datasets, and AI-derived outputs**.
+8. Monitor **model/policy drift, reviewer disagreement, inheritance/propagation, and downstream policy failures**.
+9. Construct illustrative **SQL, Java/Spring Boot, YAML, JSON, Mermaid, Gherkin, and dashboard metrics**.
+10. Practice via a **case study, test matrix, incident runbook, exercise, and checklist**.
 
-## 2. Các loại nhãn phải phân biệt
+## 2. Types of labels that must be distinguished
 
-Một hệ có thể lưu nhiều lớp nhãn. Sai lầm phổ biến là xem chúng như một scalar duy nhất hoặc trộn hai taxonomy khác ý nghĩa.
+A system can store multiple label dimensions. A common mistake is treating them as one scalar or mixing two taxonomies with different semantics.
 
-| Nhóm nhãn | Ví dụ | Ý nghĩa | Cách đánh giá |
+| Label group | Examples | Meaning | How to evaluate |
 | --- | --- | --- | --- |
-| **Mức độ nhạy cảm** | Public, Internal, Confidential, Restricted. | Tầng bảo vệ hoặc risk tier theo policy. | Exact match, under-/overclassification, per-tier recall. |
-| **Loại dữ liệu** | EMAIL, PHONE, FINANCIAL, CREDENTIAL, HEALTH. | Content classes có thể đồng tồn tại. | Multilabel precision/recall, missing sensitive categories. |
-| **Phạm vi sử dụng** | Support-only, Billing-only, Approved research. | Mục đích và điều kiện xử lý. | Purpose alignment/verified contract, không chỉ semantic content. |
-| **Quy định chia sẻ** | Internal-only, Approved vendor, No external export. | Quyền recipient và egress. | Policy decision/conformance tests theo workflow. |
-| **Retention/hold** | 30-day operational, case hold, archive restricted. | Lịch giữ và hạn dùng. | Correct policy association và state/expiry validation. |
-| **Nguồn gốc/chất lượng** | Human-reviewed, auto-inferred, inherited, unknown. | Nguồn suy ra nhãn và confidence. | Label provenance, review currency và consistency. |
-| **Dữ liệu dẫn xuất** | Anonymized-reviewed, pseudonymous, synthetic-test. | Phương pháp biến đổi và rủi ro còn lại. | Linkability/transform evidence, không chỉ text classification. |
+| **Sensitivity tier** | Public, Internal, Confidential, Restricted. | Protection tier or policy risk tier. | Exact match, under-/overclassification, per-tier recall. |
+| **Data category** | EMAIL, PHONE, FINANCIAL, CREDENTIAL, HEALTH. | Content classes that can coexist. | Multi-label precision/recall, missing sensitive categories. |
+| **Usage scope** | Support-only, Billing-only, Approved research. | Processing purpose and conditions. | Purpose alignment/verified contract, not just semantic content. |
+| **Sharing restriction** | Internal-only, Approved vendor, No external export. | Recipient rights and egress. | Policy decision/conformance tests per workflow. |
+| **Retention/hold** | 30-day operational, case hold, archive restricted. | Retention schedule and expiry. | Correct policy association and state/expiry validation. |
+| **Provenance/quality** | Human-reviewed, auto-inferred, inherited, unknown. | Label derivation source and confidence. | Label provenance, review currency, and consistency. |
+| **Derived data** | Anonymized-reviewed, pseudonymous, synthetic-test. | Transformation method and residual risk. | Linkability/transform evidence, not just text classification. |
 
-**Confidential** không đồng nghĩa **PII**: có thể là thuật toán bí mật, còn một email công khai theo ngữ cảnh vẫn có thể cần kiểm soát truy cập. **PII** không đồng nghĩa **được phép chia sẻ tới vendor cụ thể**: chính sách còn xét purpose, authorization và recipient. Label accuracy là một thành phần quan trọng, **không thay policy decision**.
+**Confidential** does not equal **PII**: it could be a proprietary algorithm, while a public-facing email in context may still require access controls. **PII** does not mean **permitted to share with a specific vendor**: policy also evaluates purpose, authorization, and recipient. Label accuracy is a critical input, **not a substitute for a policy decision**.
 
-### Cùng một object có nhiều nhãn
+### One object can carry multiple labels
 
-Ví dụ một support ticket có:
+For example, a support ticket has:
 
 ~~~text
 sensitivity_tier = Confidential
@@ -54,47 +54,47 @@ retention_policy_ref = SUPPORT_CASE_SCHEDULE
 label_provenance = HUMAN_REVIEWED_WITH_MODEL_ASSIST
 ~~~
 
-Nếu xuất hiện API key trong note thì **data_categories** phải thêm SECRET và sensitivity có thể cần tăng theo policy. Không đánh giá toàn bộ vector nhãn bằng phép **string equality** duy nhất; mỗi dimension có rubric riêng.
+If an API key appears in the note, **data_categories** must add SECRET and sensitivity may need to escalate per policy. Do not evaluate the entire label vector with a single **string equality** check; each dimension has its own rubric.
 
-## 3. Đơn vị đánh giá: cột, giá trị, record, file hay dataset?
+## 3. Unit of evaluation: column, value, record, file, or dataset?
 
-Label accuracy chỉ có nghĩa khi biết đối tượng được gắn nhãn. Một **field schema** có thể mang nhãn **Confidential**, trong khi một số giá trị cụ thể thuộc lớp Restricted. Một file tổng hợp có thể mang nhãn theo nội dung, bao gồm cả **hidden sheet, image metadata hoặc nested attachment**.
+Label accuracy is meaningful only when the labeled target is explicit. A **schema field** may be labeled **Confidential**, while certain individual values fall under Restricted. A composite file may carry labels based on its contents, including **hidden sheets, image metadata, or nested attachments**.
 
-| Granularity | Ví dụ đối tượng | Ưu điểm | Giới hạn |
+| Granularity | Example object | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Source/asset** | customer_database, support_bucket. | Dễ inventory và owner routing. | Không thấy cột/giá trị nhạy cảm khác nhau. |
-| **Dataset/table** | orders, tickets. | Hữu ích cho policy tài sản. | Một table chứa nhiều sensitivity levels. |
-| **Field/column/path** | customer.email, ticket.metadata.note. | Gắn field-level sharing/masking. | Free text có giá trị biến thiên theo record. |
-| **Cell/value instance** | Một giá trị ticket_note. | Đánh giá content classifier chính xác. | Chi phí sample lớn, privacy khi review cao. |
-| **Record/entity** | Một booking với các fields. | Đánh giá policy xử lý cả entity. | Cần quy tắc tổng hợp các field labels. |
-| **Document/file** | PDF, spreadsheet, image, audio. | Đúng đối tượng của DLP/sharing. | Hidden/OCR/metadata và attachments cần inspection. |
-| **Message/event/log entry** | API payload, queue message, diagnostic line. | Đúng boundary egress/retention. | Có thể bị truncate/encoded và chứa nested objects. |
-| **Derived artifact** | AI summary, embedding, aggregate. | Kiểm soát onward processing. | Nhãn source không tự cho biết output còn nhạy cảm thế nào. |
+| **Source/asset** | `customer_database`, `support_bucket`. | Easy inventory and owner routing. | Masks varying sensitivity across columns/values. |
+| **Dataset/table** | `orders`, `tickets`. | Useful for asset-level policy. | One table holds multiple sensitivity levels. |
+| **Field/column/path** | `customer.email`, `ticket.metadata.note`. | Enables field-level sharing/masking. | Free text varies in value per record. |
+| **Cell/value instance** | A single `ticket_note` value. | Evaluates content classifiers accurately. | High sampling cost and privacy risk on review. |
+| **Record/entity** | A booking with its fields. | Evaluates entity-level handling policy. | Requires rules to aggregate field labels. |
+| **Document/file** | PDF, spreadsheet, image, audio. | Matches DLP/sharing boundaries. | Hidden/OCR/metadata and attachments need inspection. |
+| **Message/event/log entry** | API payload, queue message, diagnostic line. | Matches egress/retention boundaries. | May be truncated/encoded and contain nested objects. |
+| **Derived artifact** | AI summary, embedding, aggregate. | Controls onward processing. | Source labels do not automatically reveal output sensitivity. |
 
-### Không chọn sample chỉ ở nơi đã có label
+### Do not sample only where labels already exist
 
-Nếu data catalog liệt kê 100.000 columns, chỉ 40.000 columns có nhãn, đo accuracy trên 40.000 rồi báo “97% fields correctly labeled” dễ làm người đọc tưởng toàn bộ dữ liệu đã được bảo vệ. Phải báo **label coverage** trên 100.000, còn **accuracy** chỉ trên subset có ground truth và nói rõ sampling frame.
+If a data catalog lists 100,000 columns and only 40,000 have labels, measuring accuracy on those 40,000 and reporting "97% fields correctly labeled" misleads readers into thinking all data is protected. Report **label coverage** on 100,000, and report **accuracy** only on the subset with ground truth while explicitly stating the sampling frame.
 
-### Schema-level và value-level accuracy khác nhau
+### Schema-level and value-level accuracy differ
 
-Một cột có tên **free_text_note** có thể được gắn Confidential ở schema; model nhận biết SECRET trong 0,5% các giá trị. **Schema accuracy** phản ánh default tier/constraints; **value-level sensitive-content recall** phản ánh detector phát hiện bất thường. Chúng không thay thế nhau, cần giữ cả hai.
+A column named **free_text_note** may be labeled Confidential at the schema level while a model detects SECRET in 0.5% of values. **Schema accuracy** reflects default tiers/constraints; **value-level sensitive-content recall** reflects anomaly detection. They do not replace each other; track both.
 
-## 4. Label coverage khác label accuracy và label quality
+## 4. Label coverage differs from label accuracy and label quality
 
-| Metric | Câu hỏi | Không chứng minh |
+| Metric | Question | Does not prove |
 | --- | --- | --- |
-| **Label coverage** | Bao nhiêu đối tượng trong scope có nhãn hợp lệ? | Nhãn đó đúng. |
-| **Exact-match accuracy** | Trong các ví dụ có ground truth, bao nhiêu nhãn khớp? | Error severity hoặc recall hiếm Restricted. |
-| **Per-class precision** | Trong các dự đoán lớp X, bao nhiêu đúng? | Có bỏ sót bao nhiêu X thật. |
-| **Per-class recall** | Trong các trường hợp thật thuộc X, hệ bắt được bao nhiêu? | Dự đoán X có gây nhiều false alarms không. |
-| **F1** | Cân bằng harmonic precision và recall cho lớp. | Hậu quả của FN/FP bằng nhau hoặc confidence. |
-| **Underclassification rate** | Bao nhiêu đối tượng cần nhãn cao hơn nhưng bị hạ? | Mọi downstream transfer bị lộ. |
-| **Overclassification rate** | Bao nhiêu đối tượng bị gắn nhãn cao quá mức? | Mọi business workflow bị block. |
-| **Label freshness** | Bao nhiêu nhãn còn hợp lệ theo version/review window? | Nội dung không đổi, policy cũ vẫn đúng. |
-| **Provenance assurance** | Nhãn có nguồn/evidence/reviewer? | Nhãn đúng 100% nếu người review sai. |
-| **Control conformance** | Nhãn dẫn đến access/masking/DLP/retention đúng? | Nhãn content đúng nếu PEP sai. |
+| **Label coverage** | How many in-scope objects have a valid label? | That the label is right. |
+| **Exact-match accuracy** | Among items with ground truth, how many labels match? | Error severity or recall on rare Restricted items. |
+| **Per-class precision** | Among predictions of class X, how many are right? | How many true X items were missed. |
+| **Per-class recall** | Among true X cases, how many did the system catch? | Whether predicting X triggers many false alarms. |
+| **F1** | Harmonic balance of precision and recall for a class. | That FN/FP costs are equal or confidence is calibrated. |
+| **Underclassification rate** | How many items needing higher labels were downgraded? | That every downstream transfer leaked. |
+| **Overclassification rate** | How many items were over-labeled? | That every business workflow is blocked. |
+| **Label freshness** | How many labels remain valid under current version/review window? | That if content didn't change, old policy still applies. |
+| **Provenance assurance** | Does the label have source/evidence/reviewer? | That the label is 100% right if the reviewer erred. |
+| **Control conformance** | Do labels drive proper access/masking/DLP/retention? | Content label correctness if PEP fails. |
 
-### Các mẫu số điển hình
+### Typical denominators
 
 ~~~text
 label_coverage =
@@ -118,89 +118,89 @@ label_freshness =
   / current_assigned_labels_in_scope
 ~~~
 
-**Không có mẫu số** hoặc ground truth không đủ thì báo **NO_DATA/INSUFFICIENT_REFERENCE**, không ép 0% hoặc 100%. Mẫu số có thể khác theo metric; không cộng “count missing labels” vào denominator accuracy mà không nêu convention.
+**When there is no denominator** or insufficient ground truth, report **NO_DATA/INSUFFICIENT_REFERENCE** rather than forcing 0% or 100%. Denominators may vary by metric; do not add "missing label count" into the accuracy denominator without stating the convention.
 
-## 5. Taxonomy nhạy cảm và thứ tự mức độ
+## 5. Sensitivity taxonomy and tier ordering
 
-Một taxonomy minh họa có bốn tầng:
+An illustrative four-tier taxonomy:
 
-| Tier | Ví dụ | Kiểm soát điển hình |
+| Tier | Examples | Typical controls |
 | --- | --- | --- |
-| **Public (0)** | Nội dung đã được phê duyệt công khai. | Integrity, publication approval và purpose thích hợp. |
-| **Internal (1)** | Tài liệu tác nghiệp không dành công chúng. | Corporate access, restricted sharing. |
-| **Confidential (2)** | Customer contact, employee information, hợp đồng nhạy cảm. | Least privilege, encryption, field sharing/masking, retention. |
-| **Restricted (3)** | Active credentials, bí mật ký, hồ sơ định danh đặc biệt hoặc dữ liệu có risk cao theo policy. | Tight controls, avoid egress, JIT, secrets-vault, high-impact approval. |
+| **Public (0)** | Content approved for public release. | Integrity, publication approval, and appropriate purpose. |
+| **Internal (1)** | Operational material not intended for the public. | Corporate access, restricted sharing. |
+| **Confidential (2)** | Customer contacts, employee information, sensitive contracts. | Least privilege, encryption, field sharing/masking, retention. |
+| **Restricted (3)** | Active credentials, signing secrets, special identity records, or high-risk data per policy. | Tight controls, avoid egress, JIT, secrets vault, high-impact approval. |
 
-Các ví dụ **không phải phân loại pháp lý toàn cầu**; mỗi tổ chức phải có taxonomy/chính sách phù hợp dữ liệu và hoạt động thực. **Ordinal levels** phục vụ đánh giá under-/overclassification theo mức, nhưng các trường hợp khác nhau trong một tier vẫn có blast radius khác nhau.
+These examples **are not a universal legal classification**; each organization must maintain a taxonomy/policy suited to its data and operations. **Ordinal levels** support directional under-/overclassification evaluation, yet different cases within the same tier still carry different blast radii.
 
-### Quy tắc nhãn cao nhất theo nội dung
+### Highest-content label rule
 
-Một document chứa 99 trang Public và 1 trang Restricted có thể cần **document-level Restricted** nếu sharing control áp toàn file. Tuy nhiên cách này không nói rằng mọi đoạn trong tài liệu là Restricted; giữ **fine-grained content labels** để redaction/phân tách giảm chia sẻ thừa. Cần có **explicit policy for aggregation and inheritance** theo asset type.
+A document containing 99 Public pages and 1 Restricted page may require **document-level Restricted** if sharing controls apply to the whole file. However, that does not imply every paragraph in the document is Restricted; retain **fine-grained content labels** so redaction/splitting can reduce unnecessary sharing. An **explicit policy for aggregation and inheritance** by asset type is required.
 
-### Kiểm soát không chỉ nhìn tier
+### Controls look beyond tier alone
 
-Một record Confidential thuộc tenant B không được cho tenant A đọc dù tier giống nhau. Một PDF Public chưa được publish theo điều kiện cũng không tự được gửi cho mọi external recipient. Authorization phải kết hợp **tier, ownership, purpose, field, tenant, time, recipient và action**.
+A Confidential record belonging to tenant B must not be readable by tenant A even though the tier matches. A Public PDF not yet approved for conditional publication cannot automatically be sent to every external recipient. Authorization must combine **tier, ownership, purpose, field, tenant, time, recipient, and action**.
 
-## 6. Ground truth: nhãn tham chiếu là quyết định có bằng chứng
+## 6. Ground truth: reference labels are evidence-backed decisions
 
-**Ground truth** trong label accuracy thường là **nhãn tham chiếu đã được thẩm định bởi chuyên gia/owner theo một rubric cụ thể**, không phải “chân lý tuyệt đối”. Người đánh giá có thể không đủ thông tin pháp lý, business purpose hoặc file hidden content; một classification label cũng có thể thay đổi hợp lý khi policy/version hoặc dữ liệu thay đổi.
+**Ground truth** in label accuracy is usually an **adjudicated reference label determined by experts/owners against a specific rubric**, not "absolute truth." Evaluators may lack full legal context, business purpose, or hidden file content; a classification label can also legitimately change when policies/versions or data change.
 
-### Quy trình tạo reference set
+### Process for building a reference set
 
-1. **Định nghĩa taxonomy và evaluation question:** tier, data category, purpose constraint, hay propagation?
-2. **Xác định đơn vị/nguồn** và giới hạn quyền lấy mẫu.
-3. **Viết annotation guideline** với ví dụ positive, negative, edge, unknown và precedence rules.
-4. **Chọn mẫu có phân tầng** từ inventory, kể cả unlabeled, high-risk, free text, outputs và new sources.
-5. **Giới hạn dữ liệu hiển thị** cho reviewer; ưu tiên sanitized context và restricted workspace.
-6. **Two independent reviewers** khi rủi ro cao, giữ disagreement trước adjudication.
-7. **Adjudicator/data owner** xử lý mâu thuẫn và ghi rationale/evidence ref.
-8. **Khóa reference version** theo policy, timestamp/source snapshot và reviewer permissions.
-9. **Tách reference set đánh giá khỏi dữ liệu tuning/training** để tránh leakage.
-10. **Lập kế hoạch refresh/relabel** khi taxonomy/business fields/source thay đổi.
+1. **Define taxonomy and evaluation question:** tier, data category, purpose constraint, or propagation?
+2. **Define units/sources** and sampling access limits.
+3. **Write annotation guidelines** with positive, negative, edge, unknown examples, and precedence rules.
+4. **Select stratified samples** from the inventory, including unlabeled, high-risk, free text, outputs, and new sources.
+5. **Limit visible data** to reviewers; prefer sanitized context and a restricted workspace.
+6. **Two independent reviewers** for high-risk items, preserving disagreements before adjudication.
+7. **Adjudicator/data owner** resolves conflicts and records rationale/evidence ref.
+8. **Lock the reference version** to policy, timestamp/source snapshot, and reviewer permissions.
+9. **Separate evaluation reference sets from tuning/training data** to prevent leakage.
+10. **Plan refresh/relabeling** when taxonomy/business fields/sources change.
 
-### Rubric không được chỉ dùng tên cột
+### Rubrics must not rely solely on column names
 
-Tên **customer_note** không bảo đảm mọi value là Restricted hay chỉ Internal. Một **employee_id** có thể có impact khác **social security ID**; **API_KEY_SAMPLE** trong test fixture khác active production key. Reviewer cần xem **source, business process, content characteristics, context, transformations, identity linkage, risk** theo quyền phù hợp.
+The name **customer_note** does not guarantee every value is Restricted or merely Internal. An **employee_id** may have different impact than a social security ID; `API_KEY_SAMPLE` in a test fixture differs from an active production key. Reviewers need **source, business process, content characteristics, context, transformations, identity linkage, and risk** under appropriate permissions.
 
-### Mức bất định của reference
+### Reference uncertainty
 
-Nếu reviewer không thấy attachment vì định dạng không hỗ trợ, record phải là **REFERENCE_UNKNOWN/UNREVIEWABLE** hoặc có confidence và limitation, không bị ép Public. Khi governance chưa quyết định một policy edge, trạng thái **POLICY_REVIEW_REQUIRED** là dữ liệu quản trị thực, không nên giấu vào false positive.
+If a reviewer cannot inspect an attachment due to an unsupported format, the record must be **REFERENCE_UNKNOWN/UNREVIEWABLE** or carry confidence and limitations, never forced to Public. When governance has not yet decided a policy edge case, **POLICY_REVIEW_REQUIRED** is real governance data and should not be buried as a false positive.
 
-## 7. Label state, policy version và reference validity
+## 7. Label state, policy version, and reference validity
 
-Mọi kết quả accuracy phải gắn **effective label state** và **reference applicability**. Dữ liệu có thể được scan ngày 1, reviewer kiểm ngày 10 và dashboard tổng kết ngày 30, trong khi source text hoặc policy đã thay đổi giữa các mốc.
+Every accuracy result must bind **effective label state** and **reference applicability**. Data may be scanned on Day 1, reviewed on Day 10, and summarized on Day 30, while source text or policy changed in between.
 
-| Trạng thái | Ý nghĩa | Cách xử lý evaluation |
+| State | Meaning | How evaluation handles it |
 | --- | --- | --- |
-| **PREDICTED** | Model/rule tạo candidate label. | So prediction với reference cùng version; chưa mặc định effective policy label. |
-| **ASSIGNED** | Label được gán chính thức, có thể từ manual, auto, inheritance. | Đánh giá effective assigned label và provenance. |
-| **REVIEW_PENDING** | Có yêu cầu kiểm tra nhãn. | Báo pending riêng, không giả đúng/sai. |
-| **CONTESTED** | Reviewers hoặc data owner bất đồng. | Không ép vào conclusive reference. |
-| **CONFIRMED** | Nhãn được duyệt theo policy/version. | Reference có thể dùng trong đúng snapshot/scope. |
-| **OVERRIDDEN** | Người có quyền thay label gốc. | Giữ original prediction, override reason và thời hạn review. |
-| **EXPIRED/STALE** | Nội dung hoặc taxonomy đã đổi, nhãn chưa đánh giá lại. | Freshness gap và reclassification workflow. |
-| **UNKNOWN/UNSUPPORTED** | Không có label đáng tin hoặc không inspect được. | Coverage/unknown report, có thể fail-closed ở egress. |
-| **RETIRED** | Data object đã hết lifecycle hoặc không còn current scope. | Giữ lịch sử theo policy, không tính current snapshot. |
+| **PREDICTED** | Model/rule generated a candidate label. | Compare prediction against same-version reference; not yet assumed effective policy label. |
+| **ASSIGNED** | Officially assigned label (manual, auto, inherited). | Evaluate effective assigned label and provenance. |
+| **REVIEW_PENDING** | Label review requested. | Report pending separately; do not assume right or wrong. |
+| **CONTESTED** | Reviewers or data owner disagree. | Do not force into conclusive reference. |
+| **CONFIRMED** | Label approved under policy/version. | Reference usable within matching snapshot/scope. |
+| **OVERRIDDEN** | Authorized user changed original label. | Preserve original prediction, override reason, and review expiry. |
+| **EXPIRED/STALE** | Content or taxonomy changed without re-evaluation. | Freshness gap and reclassification workflow. |
+| **UNKNOWN/UNSUPPORTED** | No trustworthy label or uninspectable. | Coverage/unknown report; may fail closed on egress. |
+| **RETIRED** | Data object ended lifecycle or left current scope. | Retain history per policy; exclude from current snapshot. |
 
-### Chọn thời điểm thống nhất
+### Aligning evaluation timestamps
 
-Một đối tượng có **document version V3** và **policy taxonomy V5** phải được đối chiếu với **reference cho V3/V5** hoặc có mapping migration đã duyệt. Nếu dùng ground truth V1 để đánh giá prediction trên nội dung V3, chênh lệch có thể do dữ liệu thay đổi chứ không phải model. Lưu **content_hash/content_version** theo dạng an toàn, **label_model_version, taxonomy_version, reference_version, evaluated_at** và **review status**.
+An object at **document version V3** under **policy taxonomy V5** must be compared against a **V3/V5 reference** or an approved migration mapping. Evaluating V3 predictions against V1 ground truth introduces discrepancies from data change rather than model error. Store **content_hash/content_version** safely, along with **label_model_version, taxonomy_version, reference_version, evaluated_at**, and **review status**.
 
-### Nhãn kế thừa không tự được thẩm định
+### Inherited labels are not automatically verified
 
-Nếu bucket Confidential, object trong bucket có thể được gắn default Confidential; nhưng một secret Restricted trong JSON vẫn có thể cần higher tier. Báo riêng **inherited label coverage**, **verified content accuracy**, và **exceptions requiring stronger controls**; không tính inheritance là ground truth chỉ vì mapping tồn tại.
+If a bucket is Confidential, objects inside may receive a default Confidential label; yet a Restricted secret inside JSON may still need a higher tier. Report **inherited label coverage**, **verified content accuracy**, and **exceptions requiring stronger controls** separately; never treat inheritance as ground truth solely because a mapping exists.
 
-## 8. Confusion matrix: tính accuracy, precision và recall
+## 8. Confusion matrix: computing accuracy, precision, and recall
 
-Xét bài toán nhị phân: cần phát hiện **Restricted** hay **không Restricted** trên 1.000 object mẫu đã có reference đáng tin:
+Consider a binary task: detecting **Restricted** vs **non-Restricted** on 1,000 sampled objects with reliable references:
 
-| Reference / predicted | Predicted Restricted | Predicted non-Restricted | Tổng |
+| Reference / predicted | Predicted Restricted | Predicted non-Restricted | Total |
 | --- | ---: | ---: | ---: |
 | **Actually Restricted** | TP = 20 | FN = 20 | 40 |
 | **Actually non-Restricted** | FP = 10 | TN = 950 | 960 |
-| **Tổng** | 30 | 970 | 1.000 |
+| **Total** | 30 | 970 | 1,000 |
 
-Công thức:
+Formulas:
 
 ~~~text
 accuracy = (TP + TN) / (TP + FP + FN + TN)
@@ -228,46 +228,46 @@ false_negative_rate = FN / (TP + FN)
                     = 20 / 40 = 50%
 ~~~
 
-### Bài học từ 97% accuracy
+### Lesson from 97% accuracy
 
-Nghe rất cao nhưng hệ bỏ sót **một nửa dữ liệu Restricted**. Nếu predicted non-Restricted khiến file được gửi ra recipient cấp thấp, hậu quả có thể nghiêm trọng dù accuracy tổng cao. Chính vì class imbalance, một báo cáo phải có **per-class recall, confusion matrix, underclassification severity và label coverage** thay vì chỉ accuracy.
+It sounds high, yet the system misses **half of all Restricted data**. If predicting non-Restricted allows files onto a low-control path, consequences can be severe despite high overall accuracy. Because of class imbalance, reports must include **per-class recall, confusion matrices, underclassification severity, and label coverage** rather than accuracy alone.
 
-### Phép đo không bằng business impact
+### Measurement ≠ business impact
 
-**FN** ở đây là sai nhãn, không tự chứng minh 20 files đã bị lộ. Impact phụ thuộc **mỗi file có được chia sẻ không, ai nhận, policy enforcement, retention, downstream copies**. Accuracy đánh giá label; DLP/control incident đánh giá **hành động, kiểm soát và actual exposure**.
+**FN** here is a labeling error; it does not prove 20 files leaked. Impact depends on **whether each file was shared, who received it, policy enforcement, retention, and downstream copies**. Accuracy evaluates labels; DLP/control incidents evaluate **actions, enforcement, and actual exposure**.
 
-## 9. Multi-class confusion matrix theo bốn tier
+## 9. Multi-class confusion matrix across four tiers
 
-Trong phân loại độ nhạy bốn mức, cần nhìn hướng sai chứ không chỉ đúng/sai. Ví dụ 1.000 items synthetic có nhãn tham chiếu, hàng là **reference**, cột là **prediction**:
+In four-tier sensitivity classification, error direction matters, not just right/wrong. Example across 1,000 synthetic items with reference labels, rows = **reference**, columns = **prediction**:
 
-| Reference \\ Prediction | Public | Internal | Confidential | Restricted | Tổng hàng |
+| Reference \\ Prediction | Public | Internal | Confidential | Restricted | Row total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **Public** | 170 | 20 | 5 | 5 | 200 |
 | **Internal** | 10 | 180 | 25 | 5 | 220 |
 | **Confidential** | 5 | 40 | 250 | 15 | 310 |
 | **Restricted** | 2 | 8 | 40 | 220 | 270 |
-| **Tổng cột** | 187 | 248 | 320 | 245 | 1.000 |
+| **Column total** | 187 | 248 | 320 | 245 | 1,000 |
 
-Trong ví dụ, **820 items đúng tier**, nên exact accuracy = **82%**. Với tier ordinal Public=0, Internal=1, Confidential=2, Restricted=3:
+In this example, **820 items match exact tier**, so exact accuracy = **82%**. With ordinal tiers Public=0, Internal=1, Confidential=2, Restricted=3:
 
-- **Underclassified = 105 items**: predicted tier thấp hơn reference, gồm 10 Internal→Public, 45 Confidential→Public/Internal và 50 Restricted→Public/Internal/Confidential.
-- **Overclassified = 75 items**: predicted tier cao hơn reference, gồm 30 Public, 30 Internal và 15 Confidential.
-- **Restricted recall = 220/270 ≈ 81,48%**.
-- **Restricted precision = 220/245 ≈ 89,80%**.
+- **Underclassified = 105 items**: predicted tier lower than reference, comprising 10 Internal→Public, 45 Confidential→Public/Internal, and 50 Restricted→Public/Internal/Confidential.
+- **Overclassified = 75 items**: predicted tier higher than reference, comprising 30 Public, 30 Internal, and 15 Confidential.
+- **Restricted recall = 220/270 ≈ 81.48%**.
+- **Restricted precision = 220/245 ≈ 89.80%**.
 
-Một hệ khác có accuracy 85% nhưng 90 records Restricted bị gắn Public có thể **tệ hơn về bảo vệ** hệ accuracy 82% với các sai lệch kề tier. Bởi vậy cần phân tích **severity-weighted error, critical underclassification và affected policy decisions**, không chỉ xếp hạng theo exact accuracy.
+Another system with 85% accuracy where 90 Restricted records were labeled Public can be **worse for protection** than an 82%-accurate system with adjacent-tier errors. Hence analyze **severity-weighted error, critical underclassification, and affected policy decisions**, rather than ranking solely by exact accuracy.
 
-### Macro, weighted và micro averaging
+### Macro, weighted, and micro averaging
 
-**Macro** lấy trung bình các per-class metrics, cho các lớp trọng số ngang nhau (hữu ích phát hiện lớp hiếm bị bỏ). **Weighted** dùng số lượng reference của từng lớp làm trọng số, có thể bị lớp phổ biến chi phối. **Micro** gộp TP/FP/FN across classes; trong bài toán **single-label multiclass, mỗi item có đúng một nhãn và tập classes đầy đủ**, micro-precision, micro-recall và micro-F1 bằng **accuracy**. Khi đánh giá theo stratified sample hoặc multi-label, cần nói rõ sample weights và unit; không áp đồng nhất kết luận này tùy tiện.
+**Macro** averages per-class metrics, giving classes equal weight (useful for catching neglected rare classes). **Weighted** weights by reference class counts, which can be dominated by common classes. **Micro** pools TP/FP/FN across classes; in **single-label multiclass classification where each item has exactly one label and the class set is exhaustive**, micro-precision, micro-recall, and micro-F1 equal **accuracy**. When evaluating stratified samples or multi-label tasks, state sample weights and units clearly; never apply this equivalence indiscriminately.
 
-### Hướng sai và distance
+### Error direction and distance
 
-Có thể định nghĩa **tier_distance = reference_tier − predicted_tier**: số dương = hạ nhãn, số âm = nâng nhãn. Nhưng ordinal distance 2 không tự có chi phí gấp đôi distance 1. Hậu quả của **Restricted→Public** có thể rất lớn so với Internal→Public; risk-weight phải dựa **threat model và control impact**, không chỉ phép trừ.
+You can define **tier_distance = reference_tier − predicted_tier**: positive = underclassification, negative = overclassification. However, ordinal distance 2 does not automatically carry twice the cost of distance 1. **Restricted→Public** can be vastly worse than Internal→Public; risk weights must reflect **threat model and control impact**, not mere subtraction.
 
-## 10. Multi-label classification: một object có nhiều loại dữ liệu
+## 10. Multi-label classification: one object carrying multiple data types
 
-Một log event có thể chứa **EMAIL, PHONE, SESSION_TOKEN** cùng lúc. Với multi-label, reference là tập nhãn thay vì đúng một tier, ví dụ:
+A log event can contain **EMAIL, PHONE, SESSION_TOKEN** simultaneously. For multi-label classification, the reference is a set of labels rather than a single tier, e.g.:
 
 ~~~text
 reference_categories = {EMAIL, PHONE, SECRET}
@@ -278,25 +278,25 @@ missing_labels = {PHONE, SECRET}
 extra_labels = {FINANCIAL}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **Micro/sample precision trên item**: 1 đúng / 2 predicted = 50%.
-- **Recall trên item**: 1 đúng / 3 reference = 33,33%.
-- **F1 trên item**: 2 / (2 + 1 + 2) = 40%.
-- **Exact-set/subset accuracy trên item**: 0, vì tập predicted không khớp toàn bộ reference.
-- **Hamming loss trên item** với universe 4 nhãn {EMAIL, PHONE, SECRET, FINANCIAL} = 3 mismatches / 4 = 75%; kết quả phụ thuộc **label universe**.
+- **Item precision**: 1 right / 2 predicted = 50%.
+- **Item recall**: 1 right / 3 reference = 33.33%.
+- **Item F1**: 2 / (2 + 1 + 2) = 40%.
+- **Item exact-set/subset accuracy**: 0, since the predicted set does not match the entire reference.
+- **Item Hamming loss** over the 4-label universe {EMAIL, PHONE, SECRET, FINANCIAL} = 3 mismatches / 4 = 75%; the result depends on the **label universe**.
 
-### Không đánh giá bằng một accuracy cho mọi taxonomy
+### Do not evaluate every taxonomy with one accuracy score
 
-Nếu có 1.000 label categories nhưng mỗi object chỉ có 2 positives, Hamming accuracy có thể cao vì đa số nhãn đều absent. Đặc biệt cần **per-label recall** cho SECRET, HEALTH, PAYMENT; macro/micro precision/recall/F1 và **missing sensitive label rate** có thông tin hơn exact-set accuracy đơn độc.
+If there are 1,000 label categories and each object has only 2 positives, Hamming accuracy can look high simply because most labels are absent. Specifically track **per-label recall** for SECRET, HEALTH, PAYMENT; macro/micro precision/recall/F1 and **missing sensitive label rate** are more informative than exact-set accuracy alone.
 
-### Quan hệ giữa categories và tier
+### Relationship between categories and tiers
 
-Một tài liệu có category SECRET nhưng tier chỉ Internal là **policy inconsistency** cần xử lý, dù category classifier đã dự đoán SECRET chính xác. Tách **content-category accuracy** khỏi **sensitivity-tier decision consistency**; một layer đánh giá rule mapping **categories + context → minimum tier** riêng.
+A document carrying category SECRET with tier Internal is a **policy inconsistency** requiring remediation, even if the category classifier accurately predicted SECRET. Separate **content-category accuracy** from **sensitivity-tier decision consistency**; a dedicated layer evaluates the **categories + context → minimum tier** mapping rule.
 
 ### Hierarchy
 
-Các labels có thể theo cây:
+Labels can form a tree:
 
 ~~~text
 PERSONAL_DATA
@@ -312,22 +312,22 @@ SENSITIVE_TECHNICAL
     ACTIVE_SECRET
 ~~~
 
-Nếu reference là BANK_ACCOUNT nhưng predicted là FINANCIAL, model nhận biết parent category nhưng chưa đạt child label cần cho masking. Có thể báo **hierarchy-aware partial credit** như metric phụ, nhưng **không dùng partial credit để cho phép egress** nếu policy yêu cầu chặn chính xác bank/account identifiers.
+If the reference is BANK_ACCOUNT and prediction is FINANCIAL, the model recognized the parent category yet missed the child label needed for masking. You may report **hierarchy-aware partial credit** as a secondary metric, but **never use partial credit to permit egress** when policy requires blocking exact bank/account identifiers.
 
-## 11. Cost-sensitive label accuracy và mức độ nghiêm trọng của sai nhãn
+## 11. Cost-sensitive label accuracy and misclassification severity
 
-Trong bảo vệ dữ liệu, **false negative** của label Restricted có thể khiến thông tin đi qua low-control path, còn **false positive** khiến data được bảo vệ quá mức và ảnh hưởng business. Chi phí không đối xứng và không nhất thiết đo được bằng tiền.
+In data protection, a **false negative** on Restricted can send data down a low-control path, whereas a **false positive** over-protects data and disrupts business workflows. Costs are asymmetric and not necessarily measurable in money.
 
-| Reference → predicted | Vấn đề | Hướng ưu tiên |
+| Reference → predicted | Issue | Priority direction |
 | --- | --- | --- |
-| **Restricted → Public** | Sai lầm nghiêm trọng, có thể bypass almost all protection. | Critical underclassification, rapid review, policy guardrail. |
-| **Restricted → Confidential** | Vẫn là underclassification, có thể làm yếu egress/JIT/secret handling. | High-priority review tùy data category. |
-| **Confidential → Internal** | Có thể mở nhầm sharing/export. | Reclassification và downstream access review. |
-| **Internal → Public** | Có thể publication exposure ngoài intent. | Review public release/recipient context. |
-| **Public → Restricted** | Overclassification, cản sản phẩm/workflow. | Correct tier, xem FP và exception pressure. |
-| **Internal → Confidential** | Tăng friction/retention controls, thường ít rủi ro disclosure hơn. | Business workflow calibration. |
+| **Restricted → Public** | Severe error; can bypass almost all protections. | Critical underclassification, rapid review, policy guardrails. |
+| **Restricted → Confidential** | Still underclassification; can weaken egress/JIT/secret handling. | High-priority review depending on data category. |
+| **Confidential → Internal** | May accidentally allow sharing/export. | Reclassification and downstream access review. |
+| **Internal → Public** | May cause unintended public exposure. | Review public release/recipient context. |
+| **Public → Restricted** | Overclassification; impedes products/workflows. | Correct tier, monitor FP and exception pressure. |
+| **Internal → Confidential** | Increases friction/retention controls; usually lower disclosure risk. | Business workflow calibration. |
 
-### Ma trận chi phí minh họa
+### Illustrative cost matrix
 
 ~~~text
 Reference \\ Prediction   Public  Internal  Confidential  Restricted
@@ -337,9 +337,9 @@ Confidential               15       6           0            1
 Restricted                 50      25          10            0
 ~~~
 
-Các trọng số chỉ **minh họa ưu tiên risk**, không phải tiêu chuẩn hay cost thực. Risk owner cần xét **data class, volume, access and egress controls, subject impact, business context**, tránh áp một bảng cố định cho mọi loại dữ liệu và đối tượng. Đừng để **weighted average score** che critical errors: phải có **hard gate cho Restricted→Public hoặc active secret missed**.
+These weights only **illustrate risk priority**, not a standard or real financial cost. Risk owners must evaluate **data class, volume, access and egress controls, subject impact, and business context**, avoiding one fixed table for every data type and subject. Do not let a **weighted average score** obscure critical errors: enforce **hard gates for Restricted→Public or missed active secrets**.
 
-### Metric gợi ý
+### Suggested metrics
 
 ~~~text
 weighted_label_error =
@@ -354,41 +354,41 @@ high_impact_missed_sensitive_count =
   count(adjudicated sensitive items whose required control label was absent)
 ~~~
 
-Không coi weighted error thấp là bảo đảm không có underclassification nghiêm trọng. Nếu mẫu chỉ 10.000 trong triệu items, vẫn cần **confidence, sampling plan, production detection controls và unknown coverage**.
+Do not treat a low weighted error as a guarantee against critical underclassification. If the sample is only 10,000 out of millions of items, you still need **confidence metrics, sampling plans, production detection controls, and unknown coverage**.
 
-## 12. Sampling: làm sao chọn mẫu đại diện và bắt lớp hiếm?
+## 12. Sampling: how to draw representative samples and catch rare classes?
 
-Nếu chỉ random lấy 1.000 records từ một data warehouse, lớp Restricted chiếm 0,1% có thể gần như không xuất hiện. Nếu chỉ lấy alerts từ DLP, mẫu lại giàu positives và thiếu false negatives. Do đó cần **mẫu đại diện để ước lượng prevalence** và **mẫu stress/high-risk để phát hiện lỗi**.
+If you randomly sample 1,000 records from a data warehouse, a Restricted class at 0.1% prevalence may barely appear. If you sample only DLP alerts, the sample is positive-rich and misses false negatives. Therefore, you need **representative samples to estimate prevalence** and **stress/high-risk samples to catch errors**.
 
-### Thiết kế hai tầng
+### Two-stream design
 
-| Sampling stream | Mục tiêu | Cách báo cáo |
+| Sampling stream | Objective | How to report |
 | --- | --- | --- |
-| **Representative probability sample** | Ước lượng overall accuracy/rates cho population xác định. | Sampling frame, inclusion probabilities/weights, CI, nonresponse. |
-| **Risk-enriched sample** | Stress test Restricted, new schemas, hidden files, logs/AI outputs. | Per-cohort/high-risk test metrics, không giả đại diện population. |
-| **Detector-negative sample** | Đo missed labels khi detector im lặng. | Independent content review trong phạm vi được duyệt. |
-| **Recent drift sample** | Tìm thay đổi sau release/feature/new vendor. | Comparability/baseline với versions/conditions. |
-| **Reviewer challenge corpus** | Thử edge cases định danh và policy conflict. | Regression accuracy, không suy production prevalence. |
+| **Representative probability sample** | Estimate overall accuracy/rates for a defined population. | Sampling frame, inclusion probabilities/weights, CI, nonresponse. |
+| **Risk-enriched sample** | Stress-test Restricted, new schemas, hidden files, logs/AI outputs. | Per-cohort/high-risk test metrics; do not claim population representativeness. |
+| **Detector-negative sample** | Measure missed labels where detectors stayed silent. | Independent content review within approved scope. |
+| **Recent drift sample** | Spot changes after releases/features/new vendors. | Comparability/baseline with versions/conditions. |
+| **Reviewer challenge corpus** | Test identity edge cases and policy conflicts. | Regression accuracy; do not infer production prevalence. |
 
 ### Stratification
 
-Có thể phân tầng theo **data class, service, region, tenant class, label provenance, model confidence, text/image/PDF/JSON, channel, age/version và presence of manual override**. Muốn ước lượng population metric, sử dụng **design weights** theo xác suất chọn mẫu. Không lấy trung bình thô từ mẫu 50% Restricted (cố tình oversample) rồi tuyên bố 50% production cũng Restricted.
+You can stratify by **data class, service, region, tenant class, label provenance, model confidence, text/image/PDF/JSON, channel, age/version, and presence of manual overrides**. To estimate population metrics, apply **design weights** based on selection probabilities. Never take a raw average from a 50%-Restricted oversampled set and claim 50% of production is Restricted.
 
-### Population và sampling frame
+### Population and sampling frame
 
-Viết rõ **all discovered production fields at a given inventory snapshot** hay **all inspected document files in an agreed window**. Những files không đọc được, unlabeled, third-party copies, test environments có thể nằm trong mục tiêu nhưng bị bỏ khỏi frame; phải báo **discovery/inspection coverage** riêng.
+Explicitly state whether the frame is **all discovered production fields at a given inventory snapshot** or **all inspected document files in an agreed window**. Unreadable files, unlabeled items, third-party copies, and test environments may belong to the target scope yet fall outside the frame; report **discovery/inspection coverage** separately.
 
-### Kiểm soát quyền review
+### Review access controls
 
-Không xuất toàn bộ customer data sang spreadsheet để gắn nhãn. Sử dụng **limited approved samples trong protected workspace**, blind reviewers khi phù hợp, masking không làm mất yếu tố cần phân loại, và **case-scoped evidence** cho các mẫu nhạy cảm. Random sampling không phải quyền truy cập vô hạn vào raw records.
+Do not export full customer data into spreadsheets for labeling. Use **limited approved samples inside a protected workspace**, blind reviewers where appropriate, masking that preserves classification cues, and **case-scoped evidence** for sensitive samples. Random sampling is not a license for unbounded access to raw records.
 
-## 13. Độ tin cậy thống kê, confidence interval và sample size
+## 13. Statistical confidence, confidence intervals, and sample size
 
-Một kết quả **Restricted recall = 9/10 = 90%** khác xa độ chắc chắn của **900/1.000 = 90%**, dù tỷ lệ như nhau. Khi mẫu ít hoặc lớp hiếm, báo một con số hai chữ số thập phân có thể gây cảm giác chính xác giả.
+A **Restricted recall = 9/10 = 90%** result carries far different certainty than **900/1,000 = 90%**, even though the ratio is identical. With small samples or rare classes, reporting two decimal places creates false precision.
 
-### Báo luôn tử số và mẫu số
+### Always report numerator and denominator
 
-Thay vì chỉ nói “precision 95%”, viết:
+Instead of saying only "precision 95%," write:
 
 ~~~text
 Label: RESTRICTED
@@ -400,9 +400,9 @@ Confidence claim: NOT_ESTIMATED_FOR_PRODUCTION_PREVALENCE
 Known gaps: scanned media, newly added archive formats
 ~~~
 
-### Khoảng tin cậy cho proportion
+### Confidence intervals for proportions
 
-Trong **simple random sampling với các quan sát độc lập và giả định phù hợp**, một khoảng tham khảo cho tỷ lệ p là **Wilson score interval**. Với **n** quan sát, **x** successes, p̂ = x/n và z≈1,96 cho mức nominal 95%:
+Under **simple random sampling with independent observations and valid assumptions**, a reference interval for proportion `p` is the **Wilson score interval**. Given **n** observations, **x** successes, \(\hat p = x/n\), and \(z \approx 1.96\) for nominal 95%:
 
 \[
 \mathrm{center}=\frac{\hat p + z^2/(2n)}{1+z^2/n},\quad
@@ -411,92 +411,92 @@ Trong **simple random sampling với các quan sát độc lập và giả đị
 \sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}.
 \]
 
-Khoảng xấp xỉ là **center ± halfwidth**. Đây **không phải** bảo đảm tuyệt đối rằng tỷ lệ thật nằm trong khoảng; nếu lấy mẫu không đại diện, phụ thuộc theo files/tenants, review labels chưa đáng tin hoặc có clustered data, Wilson iid có thể sai. Với **stratified/cluster samples**, cân nhắc **design-based variance/bootstrap theo clusters** và công bố trọng số/phương pháp.
+The approximate interval is **center ± halfwidth**. This **is not** an absolute guarantee that the true rate lies inside; if sampling is unrepresentative, observations cluster by file/tenant, or review labels are unreliable, iid Wilson bounds can be wrong. For **stratified/cluster samples**, consider **design-based variance/cluster bootstrap** and disclose weights/methods.
 
-### Quy mô mẫu phụ thuộc mục tiêu
+### Sample size depends on the objective
 
-Một công thức sơ bộ để ước lượng tỷ lệ với sai số biên **e** trong giả định SRS là \(n\approx z^2p(1-p)/e^2\); p=0,5 là lựa chọn bảo thủ cho variance. Nhưng label accuracy cần nhiều hơn **overall error margin**: muốn ước lượng recall Restricted, mẫu phải có **đủ reference-positive Restricted**; nếu prevalence hiếm, phải oversample và báo riêng. Chi phí review, nhóm phụ thuộc, confidence và nonresponse làm sample size thực tế khác công thức đơn giản.
+A rough formula to estimate a proportion within margin of error **e** under SRS is \(n\approx z^2p(1-p)/e^2\); \(p=0.5\) is the conservative choice for variance. However, label accuracy needs more than an **overall error margin**: to estimate Restricted recall, the sample must contain **enough reference-positive Restricted items**; when prevalence is rare, oversample and report separately. Review cost, clustering, confidence, and nonresponse make actual sample sizes differ from simple formulas.
 
-### Không suy “zero missed labels” từ vài tests
+### Do not infer "zero missed labels" from a few tests
 
-Nếu 0 failures trong 20 positive examples, sample recall quan sát = 100% nhưng chưa chứng minh production recall = 100%. Báo **number of tested cases, interval/limitation**, tăng thử nghiệm ở hard cases, drift/unknown formats và giữ preventive controls. Tương tự “không thấy PII” qua detector không chứng minh không có PII.
+0 failures in 20 positive examples yields 100% observed sample recall, yet does not prove 100% production recall. Report **number of tested cases and intervals/limitations**, expand testing on hard cases and drift/unknown formats, and maintain preventive controls. Similarly, "no PII found" by a detector does not prove zero PII exists.
 
-### Weighted estimation và nonresponse
+### Weighted estimation and nonresponse
 
-Nếu mỗi nhóm \(h\) có population size \(N_h\), đánh giá \(n_h\) items và tỷ lệ đúng \(p_h\), ước lượng overall theo strata là:
+If each stratum \(h\) has population size \(N_h\), evaluated items \(n_h\), and accuracy \(p_h\), the stratified overall estimate is:
 
 \[
 \widehat{P}=\sum_h\frac{N_h}{\sum_j N_j}p_h.
 \]
 
-Điều này cần sampling frame đủ chính xác, labels conclusive và phù hợp thiết kế. Những items **UNREVIEWABLE**, encrypted, expired, missing không được lặng lẽ loại mà không báo **nonresponse/coverage** và ảnh hưởng của selection. Dùng sensitivity analysis cho unknown group khi cần.
+This requires a sufficiently accurate sampling frame, conclusive labels, and valid design assumptions. **UNREVIEWABLE**, encrypted, expired, or missing items must not be silently dropped without reporting **nonresponse/coverage** and selection impact. Use sensitivity analysis for unknown groups when needed.
 
-## 14. Agreement giữa reviewers và chất lượng hướng dẫn gán nhãn
+## 14. Inter-reviewer agreement and annotation guideline quality
 
-Nếu hai chuyên gia áp cùng guideline nhưng liên tục bất đồng, label accuracy của model chưa có reference ổn định. Reviewer disagreement có thể do **taxonomy mơ hồ, ngữ cảnh thiếu, policy xung đột, tài liệu không đọc được hoặc thiếu kiến thức về mục đích xử lý**, không chỉ do reviewer “sai”.
+If two experts apply the same guideline and repeatedly disagree, model label accuracy lacks a stable reference. Reviewer disagreement can stem from **ambiguous taxonomies, missing context, conflicting policies, unreadable files, or lack of processing-purpose knowledge**, not just reviewer "error."
 
-### Quy trình kiểm soát annotation
+### Annotation quality control workflow
 
-1. Reviewer A và B đánh giá **độc lập**, thấy cùng source snapshot/context được phép.
-2. Ghi **raw reviewer decisions**, không ép đồng thuận trước khi đo.
-3. Tính **raw agreement** và kiểm tra **confusion giữa các tier**.
-4. Phân tích disagreement theo **field, category, hidden content, tier, business purpose**.
-5. Adjudicator hoặc data owner ban hành **conclusive reference** và lý do.
-6. Cập nhật **guidelines/examples**, rồi làm calibration exercise.
-7. Kiểm tra lại một tập **holdout** để thấy guideline mới có nhất quán hơn không.
-8. Version annotation policy và giữ audit history có quyền.
+1. Reviewers A and B evaluate **independently**, viewing the same authorized source snapshot/context.
+2. Record **raw reviewer decisions** without forcing consensus prior to measurement.
+3. Compute **raw agreement** and inspect **cross-tier confusion**.
+4. Analyze disagreements by **field, category, hidden content, tier, and business purpose**.
+5. An adjudicator or data owner issues the **conclusive reference** and rationale.
+6. Update **guidelines/examples**, then run a calibration exercise.
+7. Re-test on a **holdout** set to verify improved consistency.
+8. Version annotation policies and retain authorized audit history.
 
-### Agreement không giống accuracy
+### Agreement is not accuracy
 
-**Percent agreement** = số items hai reviewers gán giống nhau / số items cả hai đã gán. Có thể dùng **Cohen’s kappa** cho hai raters trong single-label task khi assumptions phù hợp; kappa điều chỉnh agreement kỳ vọng do phân bố nhãn nhưng nhạy với prevalence và marginal distributions. Weighted kappa đôi khi hữu ích cho ordinal tiers; multi-label và nhiều raters cần phương pháp phù hợp khác.
+**Percent agreement** = items where two reviewers assign the same label / items both assigned. **Cohen's kappa** can be used for two raters on single-label tasks when assumptions hold; kappa adjusts for chance agreement given label distributions, yet is sensitive to prevalence and marginal distributions. Weighted kappa is sometimes useful for ordinal tiers; multi-label and multi-rater tasks require suitable alternatives.
 
-Không gọi kappa là “tỷ lệ nhãn đúng”. Hai reviewers có thể **cùng sai** vì guideline hiểu sai, nên vẫn cần **policy owner validation, edge case challenge set và incident feedback**.
+Do not call kappa "accuracy." Two reviewers can **both be wrong** due to a misunderstood guideline, so still use **policy owner validation, edge-case challenge sets, and incident feedback**.
 
-### Reference adjudication có thể sai
+### Reference adjudication can still err
 
-Ví dụ reviewer thấy “test_api_key” và gắn Restricted, nhưng secure test harness cho biết đây là token vô hiệu có namespace synthetic. Ngược lại, reviewer bỏ qua một **real credential trong hidden spreadsheet** vì chỉ thấy visible cells. Cần **verified context, file completeness, classification authority** và trạng thái UNKNOWN khi không đủ thông tin.
+For example, a reviewer sees `test_api_key` and marks Restricted, whereas the secure test harness confirms it is a disabled token in a synthetic namespace. Conversely, a reviewer misses a **real credential in a hidden spreadsheet** because only visible cells were shown. Require **verified context, file completeness, classification authority**, and UNKNOWN when information is insufficient.
 
-## 15. Accuracy theo nguồn gán nhãn: human, rule, model và inherited
+## 15. Accuracy by labeling source: human, rule, model, and inherited
 
-Không có một cách gắn nhãn nào tự đúng 100%. Monitoring phải biết nhãn sinh ra từ **manual review, deterministic rules, ML classifier, inherited parent label, DLP content detection, policy mapping hoặc human override**.
+No single labeling method is 100% accurate on its own. Monitoring must distinguish labels produced by **manual review, deterministic rules, ML classifiers, inherited parent labels, DLP content detection, policy mappings, and human overrides**.
 
-| Provenance | Strength | Failure modes |
+| Provenance | Strengths | Failure modes |
 | --- | --- | --- |
-| **Manual owner label** | Có business/purpose context. | Subjective, stale, thiếu file hidden content. |
-| **Rule/schema-based** | Lặp lại được, dễ audit. | Unknown columns, naming conventions sai, regex FN. |
-| **ML content classifier** | Bắt mẫu text/format đa dạng. | Distribution drift, confidence calibration, label leakage. |
-| **Inherited label** | Bao phủ new objects nhanh. | Parent too broad hoặc thiếu high-risk child override. |
-| **DLP detector** | Phát hiện sensitive content tại egress. | Scan gaps, archive/OCR coverage, FP/FN. |
-| **Human override** | Sửa edge case theo bối cảnh. | Unjustified downgrade, expiry thiếu, privileged bypass. |
-| **Aggregation inference** | Gợi ý tier từ các field/records. | Small-group/linkability và semantics không tuyến tính. |
+| **Manual owner label** | Carries business/purpose context. | Subjective, stale, misses hidden file content. |
+| **Rule/schema-based** | Repeatable, easy to audit. | Unknown columns, misleading naming conventions, regex FNs. |
+| **ML content classifier** | Captures diverse text/format patterns. | Distribution drift, confidence calibration, label leakage. |
+| **Inherited label** | Covers new objects quickly. | Overly broad parent or missing high-risk child overrides. |
+| **DLP detector** | Spots sensitive content at egress. | Scan gaps, archive/OCR coverage, FP/FN. |
+| **Human override** | Fixes context-specific edge cases. | Unjustified downgrades, missing expiry, privileged bypass. |
+| **Aggregation inference** | Infers tier from fields/records. | Small-group/linkability issues and nonlinear semantics. |
 
-### Kết quả nên phân tách
+### Results should be disaggregated
 
-Một dashboard có thể báo **manual-reviewed exact accuracy, auto-classifier per-label recall, inherited label disagreement, label confidence calibration và override error trend** thay vì gộp tất cả. Nếu phần lớn items high-risk do reviewer xác nhận, còn phần lớn low-risk do inherited rule, accuracy chung có thể bị **review allocation bias**.
+A dashboard can report **manual-reviewed exact accuracy, auto-classifier per-label recall, inherited-label disagreement, label confidence calibration, and override error trends** instead of pooling everything. If most high-risk items are reviewer-confirmed while most low-risk items rely on inherited rules, overall accuracy suffers from **review allocation bias**.
 
-### Không dùng cùng annotation cho cả tuning và báo cáo
+### Do not use the same annotations for both tuning and reporting
 
-Nếu mô hình/regex được chỉnh trực tiếp theo 200 edge cases và sau đó được “đánh giá” trên chính 200 cases, kết quả quá lạc quan. Tách **development, validation, locked evaluation/holdout**, version corpus và quản lý inadvertent leakage qua sample IDs hoặc training content.
+If a model/regex is tuned directly on 200 edge cases and then "evaluated" on those same 200 cases, results are overly optimistic. Separate **development, validation, and locked evaluation/holdout**, version corpora, and prevent inadvertent leakage via sample IDs or training content.
 
-## 16. Prediction confidence và calibration
+## 16. Prediction confidence and calibration
 
-Một model có thể xuất **confidence_score=0,98**, nhưng nếu trong 100 trường hợp độ tin cậy khoảng 0,98 mà chỉ 70 đúng, confidence **không calibrated**. Phải kiểm tra **reliability across score bins**, theo lớp/nguồn/format, và cách làm tròn/smoothing ở mẫu nhỏ.
+A model may output `confidence_score=0.98`, yet if out of 100 cases around 0.98 only 70 are correct, confidence is **uncalibrated**. Verify **reliability across score bins**, sliced by class/source/format, accounting for rounding/smoothing on small samples.
 
-| Confidence band (giả lập) | Items reviewed | Correct predictions | Observed accuracy |
+| Confidence band (simulated) | Items reviewed | Correct predictions | Observed accuracy |
 | --- | ---: | ---: | ---: |
-| 0,50–0,69 | 100 | 62 | 62% |
-| 0,70–0,89 | 100 | 78 | 78% |
-| 0,90–1,00 | 100 | 83 | 83% |
+| 0.50–0.69 | 100 | 62 | 62% |
+| 0.70–0.89 | 100 | 78 | 78% |
+| 0.90–1.00 | 100 | 83 | 83% |
 
-Nhóm confidence cao nhất vẫn sai **17%**; không thể tự skip review chỉ vì model trả >0,9. Những số này minh họa cách đọc calibration, không phải performance của model cụ thể.
+Even the highest confidence bin is wrong **17%** of the time; you cannot auto-skip review merely because the model returned >0.9. These numbers illustrate how to read calibration, not the performance of any specific model.
 
-### Confidence không phải authority
+### Confidence is not authority
 
-Ngay cả khi một rule rất tự tin dữ liệu Public, **field contract/tenant authorization** có thể cấm publish. Với high-risk assets, xét **critical FN rate, out-of-distribution flags, policy conflicts và manual approval**, không lấy threshold như permission token.
+Even if a rule is highly confident data is Public, **field contracts/tenant authorization** may still forbid publication. For high-risk assets, evaluate **critical FN rates, out-of-distribution flags, policy conflicts, and manual approvals**, rather than treating a threshold as a permission token.
 
 ### Selective classification
 
-Hệ có thể quyết định **AUTO_ASSIGN** trong phạm vi đã thử nghiệm và **ESCALATE_REVIEW** khi confidence thấp, rule conflict hoặc content unsupported. Đo:
+A system may choose **AUTO_ASSIGN** within tested boundaries and **ESCALATE_REVIEW** when confidence is low, rules conflict, or content is unsupported. Measure:
 
 ~~~text
 auto_assignment_coverage =
@@ -515,36 +515,36 @@ unknown_or_abstention_rate =
   / eligible_items
 ~~~
 
-Đừng báo accuracy cao trên auto-assigned subset mà quên rằng hệ abstain 70% items và backlog review ngày càng lớn. **Coverage × accuracy × latency × critical errors** là một phần của chất lượng end-to-end.
+Do not report high accuracy on the auto-assigned subset while forgetting the system abstains on 70% of items and the review backlog is growing. **Coverage × accuracy × latency × critical errors** are all part of end-to-end quality.
 
-## 17. Label drift: thay đổi dữ liệu, taxonomy và quy trình
+## 17. Label drift: changes in data, taxonomy, and workflows
 
-Một nhãn từng đúng có thể thành sai khi **nội dung thay đổi, business use case đổi, retention condition cập nhật, vendor mới tham gia, file xuất sang format khác hoặc taxonomy được sửa**.
+A once-accurate label can become wrong when **content changes, business use cases shift, retention conditions update, new vendors join, files export to new formats, or taxonomies are revised**.
 
-| Drift trigger | Tín hiệu | Action |
+| Drift trigger | Signal | Action |
 | --- | --- | --- |
-| **New source field** | schema added customer_private_note. | Default unknown/deny sensitive sharing, review label. |
-| **Changed value distribution** | support note chứa nhiều secret patterns hơn. | Value-level reclassification sample, DLP tests. |
-| **New file types** | PDF OCR, image, audio, encrypted archive. | Format coverage review and specialist scans. |
-| **ML model update** | confidence/label proportions đổi. | Versioned holdout evaluation và rollback criteria. |
-| **Taxonomy revision** | Internal label tách hai subclasses. | Reference migration mapping/owner approval. |
-| **Purpose or partner change** | dataset được dùng cho AI/external analytics. | Review sharing constraints, not just content tier. |
-| **Retention change** | new statutory/contract retention schedule. | Label-to-retention rule mapping review. |
+| **New source field** | Schema added `customer_private_note`. | Default unknown/deny sensitive sharing, review label. |
+| **Changed value distribution** | Support notes contain more secret patterns. | Value-level reclassification sample, DLP tests. |
+| **New file types** | PDF OCR, images, audio, encrypted archives. | Format coverage review and specialist scans. |
+| **ML model update** | Confidence/label proportions shift. | Versioned holdout evaluation and rollback criteria. |
+| **Taxonomy revision** | Internal label split into two subclasses. | Reference migration mapping/owner approval. |
+| **Purpose or partner change** | Dataset used for AI/external analytics. | Review sharing constraints, not just content tier. |
+| **Retention change** | New statutory/contract retention schedule. | Label-to-retention rule mapping review. |
 | **New derived artifact** | AI summary, vector index, test export. | Classify derivative and propagation. |
-| **Owner/tenant change** | Merged accounts, cross-tenant access rules. | Recompute scope/authorization, not infer from old labels. |
+| **Owner/tenant change** | Merged accounts, cross-tenant access rules. | Recompute scope/authorization; do not infer from old labels. |
 | **Expired review** | Old manual confirmation no longer current. | Review refresh, unknown status where necessary. |
 
-### Monitoring phải có cả dữ liệu không được quan sát
+### Monitoring must cover unobserved data too
 
-Label distribution chuyển 80% Confidential sang 5% sau một service release có thể là **minimization thành công**, hoặc **classifier stopped scanning JSON nested fields**. Theo dõi **label counts, discovered asset count, inspected formats, source/schema versions, unknown-label coverage và synthetic canaries**. Không giải thích một drift bằng chỉ một histogram.
+A label distribution shifting from 80% Confidential to 5% after a service release could mean **successful minimization**, or **the classifier stopped scanning nested JSON fields**. Track **label counts, discovered asset counts, inspected formats, source/schema versions, unknown-label coverage, and synthetic canaries**. Never explain drift using only a single histogram.
 
 ### Change-point ≠ root cause
 
-Phát hiện một mốc chuyển distribution chỉ là bắt đầu điều tra. Cần đối chiếu **data change, policy version, model rollout, source onboarding, manual overrides, incidents, retention/deletion** để xác định nguyên nhân và actions.
+Detecting a distribution shift only starts the investigation. Cross-check **data changes, policy versions, model rollouts, source onboarding, manual overrides, incidents, and retention/deletion** to determine root causes and actions.
 
-## 18. Versioning, lineage và nhãn dẫn xuất
+## 18. Versioning, lineage, and derived labels
 
-Label không nên tồn tại dưới dạng một string bất biến, tách khỏi object. Một tài sản có **source field V2**, **document copy V4**, **search index V1** và **AI output V3** cần có **label lineage**, cùng sự phân biệt **copy vs derived**.
+Labels should not exist as immutable strings detached from objects. An asset with **source field V2**, **document copy V4**, **search index V1**, and **AI output V3** needs **label lineage**, distinguishing **copies vs derived artifacts**.
 
 ~~~mermaid
 flowchart TD
@@ -564,33 +564,33 @@ flowchart TD
     POL --> MON["Label accuracy, coverage, drift and control metrics"]
 ~~~
 
-### Label propagation cần kiểm tra semantic
+### Label propagation requires semantic checks
 
-Nếu source là Restricted, một **full raw copy** thường phải giữ bảo vệ tương xứng. Nếu output đã được **redacted, aggregated, synthesized hoặc appropriately de-identified**, risk có thể khác, nhưng không được tự hạ nhãn chỉ vì transform_name chứa “mask”. Review **actual content, residual linkability, join keys, small groups, recipients và keys**, cập nhật lineage và data use.
+If a source is Restricted, a **full raw copy** typically must retain commensurate protection. If output has been **redacted, aggregated, synthesized, or appropriately de-identified**, risk may differ, yet labels must never be downgraded simply because `transform_name` contains "mask." Review **actual content, residual linkability, join keys, small groups, recipients, and keys**, updating lineage and data use.
 
-### Bản copy trong log/backup
+### Copies in logs/backups
 
-Label accuracy của source table không tự bảo đảm **APM log, CI artifact hoặc immutable backup** có classification/retention phù hợp. Monitoring cần sample **copies/derived assets** và review **effective labels trên mỗi recipient/location**, cùng metadata về **owner, TTL, deletion route**. Không lấy label chính xác của record làm chứng minh mọi bản sao đã xóa.
+Label accuracy on a source table does not automatically ensure **APM logs, CI artifacts, or immutable backups** have matching classification/retention. Monitoring must sample **copies/derived assets** and review **effective labels per recipient/location**, along with **owner, TTL, and deletion path** metadata. Never take record label accuracy as proof that all copies were deleted.
 
-## 19. Kết nối label accuracy với DLP và field-level sharing
+## 19. Connecting label accuracy to DLP and field-level sharing
 
-Nhãn đúng giúp **DLP, access controls, encryption, masking và sharing rules** áp đúng, nhưng một policy enforcement point có thể lỗi ngay cả khi label đúng. Ngược lại, detector DLP có thể tìm ra secret trong tài liệu mang nhãn Public và trở thành feedback cho classifier.
+Accurate labels help **DLP, access controls, encryption, masking, and sharing rules** apply properly, yet a policy enforcement point can fail even when labels are right. Conversely, DLP detectors may spot secrets inside documents labeled Public and feed that back to the classifier.
 
-| Control | Hậu quả khi label sai | Metric cần đo chung |
+| Control | Consequence of wrong label | Metrics to measure together |
 | --- | --- | --- |
-| **DLP egress** | Restricted bị nhận Public, không bị inspect/block đúng rule. | Critical FN rate + inspection coverage + blocked/delivered outcomes. |
-| **Field-level sharing** | Confidential phone đi theo API full DTO. | Label accuracy + purpose-to-field violations. |
-| **Masking/redaction** | Source field thiếu nhãn, masking không áp. | Sensitivity recall + transform coverage + residual data detection. |
-| **Encryption/key policy** | Data có tier thấp bị lưu/decrypt rộng. | Tier underclassification + key/IAM control checks. |
-| **Retention/deletion** | Incorrect category dẫn tới wrong schedule. | Label-policy mapping accuracy + copy expiry dispositions. |
-| **Data minimization** | Không nhận diện sensitive fields không cần thu thập. | Unknown-label rate + unnecessary field collection. |
-| **Dev/test fixtures** | Real personal data bị gắn synthetic. | Source provenance review + nonprod sensitive findings. |
-| **Logging/audit** | Raw secret rơi vào general logs do nhãn sai. | Logging contract + label recall + safe-event tests. |
-| **Subprocessor copy** | Vendor lưu derived PII nhưng gắn Internal. | Copy-level label accuracy + recipient/retention mapping. |
+| **DLP egress** | Restricted labeled Public; not inspected/blocked under right rule. | Critical FN rate + inspection coverage + blocked/delivered outcomes. |
+| **Field-level sharing** | Confidential phone sent via full API DTO. | Label accuracy + purpose-to-field violations. |
+| **Masking/redaction** | Source field unlabeled; masking skipped. | Sensitivity recall + transform coverage + residual data detection. |
+| **Encryption/key policy** | Lower-tier data stored/decrypted broadly. | Tier underclassification + key/IAM control checks. |
+| **Retention/deletion** | Wrong category yields wrong schedule. | Label-policy mapping accuracy + copy expiry dispositions. |
+| **Data minimization** | Fails to identify sensitive fields unneeded for collection. | Unknown-label rate + unnecessary field collection. |
+| **Dev/test fixtures** | Real personal data labeled synthetic. | Source provenance review + nonprod sensitive findings. |
+| **Logging/audit** | Raw secrets land in general logs due to wrong label. | Logging contract + label recall + safe-event tests. |
+| **Subprocessor copy** | Vendor stores derived PII labeled Internal. | Copy-level label accuracy + recipient/retention mapping. |
 
-### Không đồng nhất detection quality với prevention quality
+### Do not equate detection quality with prevention quality
 
-Một detector có **Restricted recall 99%** không chứng minh egress chặn 99% rò rỉ, vì có thể **uninspected channels, rules monitor-only, recipient authorization bugs hoặc downstream copies**. Đánh giá theo chuỗi:
+A detector with **99% Restricted recall** does not prove egress blocks 99% of leaks, because of **uninspected channels, monitor-only rules, recipient authorization bugs, or downstream copies**. Evaluate along the chain:
 
 ~~~text
 Source discovery and label coverage
@@ -601,26 +601,26 @@ Source discovery and label coverage
    -> retention/revocation/deletion outcome
 ~~~
 
-Mỗi giai đoạn cần **mẫu số, evidence và unknowns** riêng. Nếu chưa biết delivery, không gán confirmed leak; nếu source label sai nhưng PEP blocked bằng control khác, không tuyên bố đã lộ dữ liệu.
+Each stage needs its own **denominator, evidence, and unknowns**. If delivery is unknown, do not record a confirmed leak; if source labels erred yet the PEP blocked via another control, do not claim data leaked.
 
-## 20. Khi label accuracy cao nhưng data privacy vẫn kém
+## 20. When label accuracy is high yet data privacy remains poor
 
-Có các tình huống accuracy đúng nhưng kiểm soát không đáp ứng:
+Cases where accuracy is right while controls fall short:
 
-1. **Nhãn đúng nhưng không có purpose-to-field check:** API gửi cả profile cho vendor.
-2. **Nhãn đúng nhưng principal sai quyền tenant:** cross-tenant read không bị chặn.
-3. **Nhãn đúng nhưng DLP agent offline:** gắn nhãn không ngăn actual upload.
-4. **Nhãn đúng nhưng exporter mất metadata:** CSV không mang label sang downstream.
-5. **Nhãn đúng nhưng masking chỉ che bằng CSS/preview:** raw value còn trong HTML/DOM/PDF text layer.
-6. **Nhãn đúng nhưng log debug lưu raw request:** monitoring thành secondary PII copy.
-7. **Nhãn đúng nhưng retention schedule không thực thi:** active copies hết hạn chưa xóa.
-8. **Nhãn đúng nhưng backup restore bỏ qua current deletion ledger:** dữ liệu đã xóa bị phục hồi.
-9. **Nhãn đúng nhưng AI output tái suy ra sensitive inference:** derivative cần review riêng.
-10. **Nhãn đúng nhưng approved recipient tiếp tục onward sharing ngoài purpose:** contract/account/vendor controls thiếu.
+1. **Label right but no purpose-to-field check:** API sends the entire profile to a vendor.
+2. **Label right but wrong principal tenant check:** cross-tenant reads go unblocked.
+3. **Label right but DLP agent offline:** labeling fails to stop actual uploads.
+4. **Label right but exporter drops metadata:** CSV does not carry labels downstream.
+5. **Label right but masking is CSS/preview only:** raw values stay in HTML/DOM/PDF text layers.
+6. **Label right but debug logs capture raw requests:** monitoring becomes a secondary PII copy.
+7. **Label right but retention schedules unenforced:** expired active copies remain undeleted.
+8. **Label right but backup restore ignores current deletion ledger:** deleted data resurrects.
+9. **Label right but AI output re-infers sensitive facts:** derivative needs separate review.
+10. **Label right but approved recipient shares onward outside purpose:** missing contract/account/vendor controls.
 
-Vì vậy không dùng label accuracy làm **compliance score tổng hợp**. Kết hợp **classification metrics, policy conformance, data minimization, DLP trend, incident evidence, copy inventory và lifecycle assurance**, nêu rõ giới hạn từng KPI.
+Therefore, do not use label accuracy as a **composite compliance score**. Combine **classification metrics, policy conformance, data minimization, DLP trends, incident evidence, copy inventories, and lifecycle assurance**, stating each KPI's limitations.
 
-## 21. Kiến trúc đánh giá và monitoring Label accuracy
+## 21. Architecture for evaluating and monitoring Label accuracy
 
 ~~~mermaid
 flowchart TD
@@ -643,51 +643,51 @@ flowchart TD
     REM -. "Guideline/version update" .-> REV
 ~~~
 
-### Ranh giới tin cậy
+### Trust boundaries
 
-**Annotation workbench** có thể cần quan sát nội dung nhạy cảm để phân loại, nhưng **analytics dashboard** không cần raw payload. **Reference label** không được lấy bằng cách copy model prediction, vì sẽ tạo vòng xác nhận tự thân. Data owner/reviewer quyết định **conclusive labels** theo đúng policy, trong khi system owner vận hành **sampling, metric computation và access controls**.
+The **annotation workbench** may need access to sensitive content to classify it, whereas the **analytics dashboard** needs no raw payloads. **Reference labels** must never be copied from model predictions, which creates self-confirmation bias. Data owners/reviewers determine **conclusive labels** under policy, while system owners operate **sampling, metric computation, and access controls**.
 
-### Giám sát pipeline gắn nhãn không chỉ output
+### Monitor the labeling pipeline, not just outputs
 
-Phải theo dõi **discovered population → eligible items → successfully inspected → predicted labels → assigned effective labels → reviewed reference → conclusive comparisons → remediation applied**. Mỗi tầng có thể bỏ sót đối tượng, tạo selection bias. Không tự cho rằng 100% evaluation coverage chỉ vì 100% của sample đã được đối chiếu.
+Track **discovered population → eligible items → successfully inspected → predicted labels → assigned effective labels → reviewed reference → conclusive comparisons → remediation applied**. Every layer can drop objects and introduce selection bias. Never assume 100% evaluation coverage simply because 100% of a sample was matched.
 
-### Hidden content và unsupported formats
+### Hidden content and unsupported formats
 
-Nếu scan không đọc được **password-protected archive, PDF text layer/OCR, audio, spreadsheet hidden sheets hoặc encoded JSON**, object cần đánh dấu **UNSUPPORTED/INSPECTION_GAP**. Không gán Public mặc định, và không rút kết luận “accuracy cao” trên những đối tượng không bao giờ vào mẫu.
+If a scanner cannot read **password-protected archives, PDF text layers/OCR, audio, hidden spreadsheet sheets, or encoded JSON**, mark the object **UNSUPPORTED/INSPECTION_GAP**. Never default to Public, and never claim "high accuracy" over objects that never entered the sample.
 
-## 22. Metric dictionary cho chương Metrics
+## 22. Metric dictionary for the Metrics chapter
 
-Metric dictionary phải có **công thức, nguồn, mẫu số, đơn vị, sampling scheme, time window, version và trạng thái**. Một ví dụ:
+A metric dictionary must specify **formula, source, denominator, unit, sampling scheme, time window, version, and status**. Example:
 
-| Metric ref | Numerator | Denominator | Đơn vị | Trạng thái khi thiếu dữ liệu |
+| Metric ref | Numerator | Denominator | Unit | Status when data missing |
 | --- | --- | --- | --- | --- |
-| **asset_label_coverage** | Assets có effective current label. | Discovered eligible assets. | % | NO_DATA khi inventory thiếu. |
-| **field_label_coverage** | Fields có verified current label. | Discovered in-scope fields. | % | UNKNOWN nếu schema scanning chưa đủ. |
-| **exact_tier_accuracy** | Conclusive reference/prediction tier match. | Comparable conclusive reviewed pairs. | % | INSUFFICIENT_REFERENCE. |
+| **asset_label_coverage** | Assets with effective current label. | Discovered eligible assets. | % | NO_DATA when inventory missing. |
+| **field_label_coverage** | Fields with verified current label. | Discovered in-scope fields. | % | UNKNOWN if schema scanning insufficient. |
+| **exact_tier_accuracy** | Conclusive reference/prediction tier matches. | Comparable conclusive reviewed pairs. | % | INSUFFICIENT_REFERENCE. |
 | **restricted_recall** | True Restricted predicted Restricted. | Reference Restricted in evaluated cohort. | % | NO_POSITIVE_REFERENCE. |
 | **restricted_precision** | Predicted Restricted that are reference Restricted. | Conclusive predicted Restricted. | % | NO_PREDICTED_POSITIVE. |
-| **critical_underclassification** | Restricted predicted lower than critical boundary. | Reference Restricted in same cohort. | Count and % | INSUFFICIENT_REFERENCE. |
+| **critical_underclassification** | Restricted predicted below critical boundary. | Reference Restricted in same cohort. | Count and % | INSUFFICIENT_REFERENCE. |
 | **high_impact_error_cost** | Weighted reference/prediction loss. | Sum of evaluation weights. | Risk index | NO_DATA/WEIGHT_REVIEW. |
 | **multilabel_micro_f1** | Aggregated TP/FP/FN across categories. | Formula from same label universe. | Score | UNDEFINED if no relevant positives. |
-| **unknown_label_rate** | Eligible items without safe label. | All eligible discovered items. | % | UNKNOWN frame size. |
+| **unknown_label_rate** | Eligible items lacking safe label. | All eligible discovered items. | % | UNKNOWN frame size. |
 | **label_freshness** | Assigned labels within effective review window. | Current assigned labels. | % | Version/time unknown. |
-| **review_disagreement_rate** | Double-reviewed items with different judgments. | Double-reviewed comparable items. | % | NO_DOUBLE_REVIEW. |
+| **review_disagreement_rate** | Double-reviewed items with differing judgments. | Double-reviewed comparable items. | % | NO_DOUBLE_REVIEW. |
 | **override_rate** | Current labels overridden by authorized reviewer. | Current labels in scope. | % | Scope/version missing. |
 | **accuracy_of_auto_subset** | Reviewed correct auto-assigned items. | Reviewed auto-assigned items. | % | Sample bias annotated. |
-| **label_propagation_consistency** | Derived copies with correct reviewed effective labels. | Sampled derived copies with conclusive reference. | % | No reviewed downstream sample. |
-| **critical_label_to_control_gap** | Critical cases where label correct but PEP fails. | Evaluated critical control test cases. | Count/rate | NOT_TESTED, never assumed zero. |
+| **label_propagation_consistency** | Derived copies with accurate reviewed effective labels. | Sampled derived copies with conclusive reference. | % | No reviewed downstream sample. |
+| **critical_label_to_control_gap** | Critical cases where label is right yet PEP fails. | Evaluated critical control test cases. | Count/rate | NOT_TESTED, never assumed zero. |
 
-### Label coverage không được trộn với reviewed accuracy
+### Label coverage must not be multiplied blindly with reviewed accuracy
 
-Nếu 50% fields có nhãn và trong 20 conclusive sample 19 đúng, có thể báo **coverage=50%; accuracy in reviewed sample=95% (19/20)**. Không nhân **0,5 × 0,95 = 47,5%** rồi gọi đó là overall “true correctly classified percentage” nếu sample/label coverage không cùng population/design và missingness không ngẫu nhiên. Có thể xây composite **effective correctness coverage** khi định nghĩa và kiểm chứng đầy đủ frame/weights, nhưng phải gắn assumptions.
+If 50% of fields have labels and 19/20 in a conclusive sample are accurate, report **coverage=50%; accuracy in reviewed sample=95% (19/20)**. Do not multiply **0.5 × 0.95 = 47.5%** and call it overall "true correctly classified percentage" if sample/label coverage differ in population/design and missingness is non-random. You can build a composite **effective correctness coverage** only when frame/weights are fully defined and verified, stating all assumptions.
 
-### Chính sách quality gates
+### Quality gate policies
 
-Tùy risk appetite, có thể đặt **minimum Restricted recall, maximum critical underclassification, freshness review SLA, minimum category coverage và no unknown sharing**. Gắn **sample size/CI, supported formats và reviewer confidence**; không dùng một ngưỡng bất biến cho mọi sources.
+Depending on risk appetite, set **minimum Restricted recall, maximum critical underclassification, freshness review SLA, minimum category coverage, and no unknown sharing**. Bind **sample size/CI, supported formats, and reviewer confidence**; never apply one immutable threshold across all sources.
 
 ## 23. YAML: Label accuracy evaluation policy
 
-Đây là **policy-as-data minh họa** cho một module học tập. Các refs, threshold và taxonomy cần được chủ dữ liệu/pháp chế/bảo mật duyệt theo thực tế; YAML không tự tạo enforcement hoặc ground truth.
+This is **illustrative policy-as-data** for a learning module. Refs, thresholds, and taxonomy must be approved by data owners/legal/security for real environments; YAML alone creates neither enforcement nor ground truth.
 
 ~~~yaml
 policy_ref: label_accuracy_governance_demo
@@ -818,17 +818,17 @@ owners:
   evaluation_ref: classification_quality_owner
 ~~~
 
-### Các threshold cần được giải thích
+### Thresholds must be explained
 
-Ví dụ **minimum_reference_positive=30** là lựa chọn minh họa cho trạng thái báo cáo, **không đủ đảm bảo một CI hẹp hoặc chứng minh recall cao**. Nếu có 0/30 missed Restricted, vẫn cần CI/coverage/hidden formats. Chủ kiểm soát có thể yêu cầu sample lớn hơn hoặc **zero observed critical misses in release holdout**, nhưng không được biến điều đó thành bảo đảm 100% population safety.
+For example, `minimum_reference_positive=30` is an illustrative reporting threshold, **insufficient to guarantee a narrow CI or prove high recall**. Even with 0/30 missed Restricted items, CIs, coverage, and hidden formats still matter. Control owners may require larger samples or **zero observed critical misses in release holdouts**, yet never turn that into a 100% population safety guarantee.
 
-### Policy metric phải có implementation
+### Policy metrics must have implementations
 
-Một rule YAML **do_not_release_unknown_sensitive_field_by_default** chỉ có tác dụng khi **source API/ETL/export/DLP PEP** kiểm tra thực, chứ không nhờ dashboard hiển thị một threshold. Đánh dấu **ENFORCED/TESTED/DECLARED/UNKNOWN** cho từng control và không tính label policy text như bằng chứng thực thi.
+A YAML rule `do_not_release_unknown_sensitive_field_by_default` works only when **source API/ETL/export/DLP PEPs** enforce it in practice, not because a dashboard displays a threshold. Mark each control **ENFORCED/TESTED/DECLARED/UNKNOWN** and never count policy text as enforcement proof.
 
-## 24. JSON: annotation, prediction và evaluation report
+## 24. JSON: annotation, prediction, and evaluation report
 
-### Item metadata và reference đã thẩm định
+### Item metadata and adjudicated reference
 
 ~~~json
 {
@@ -869,7 +869,7 @@ Một rule YAML **do_not_release_unknown_sensitive_field_by_default** chỉ có 
 }
 ~~~
 
-### Evaluation summary có đủ mẫu số và giới hạn
+### Evaluation summary with full denominators and limitations
 
 ~~~json
 {
@@ -915,15 +915,15 @@ Một rule YAML **do_not_release_unknown_sensitive_field_by_default** chỉ có 
 }
 ~~~
 
-**Các số JSON là ví dụ synthetic** khớp confusion matrix ở mục 9. Con số **18/200 disagreement** là ví dụ độc lập và không tự phát sinh từ confusion matrix. Các trường **reviewer_double_review_count, sample_method, reference_unknown, limitations** giúp tránh báo một accuracy không có bối cảnh.
+**JSON figures are synthetic examples** matching the confusion matrix in Section 9. The **18/200 disagreement** figure is an independent example and does not derive from the confusion matrix. Fields like **reviewer_double_review_count, sample_method, reference_unknown, and limitations** prevent reporting an accuracy figure devoid of context.
 
-### Không lưu nội dung nhạy cảm trong report
+### Do not store sensitive content in reports
 
-Không thêm **raw_value, matched_secret, full_prompt, contact_email, salary, attachment_bytes** vào JSON report; nếu reviewer cần mở một case, dùng **protected evidence_ref** và access audit. Các object_ref vẫn có thể liên kết tới cá nhân/tenant, cần permission/schedule tương ứng.
+Do not add **raw_value, matched_secret, full_prompt, contact_email, salary, or attachment_bytes** to JSON reports; if a reviewer needs to open a case, use a **protected evidence_ref** and access auditing. Even `object_ref` may link to individuals/tenants and needs matching permissions/schedules.
 
-## 25. PostgreSQL: lưu metadata cho evaluation có version
+## 25. PostgreSQL: storing versioned evaluation metadata
 
-Ví dụ dưới dùng cú pháp **PostgreSQL** để mô tả registry; không phải migration production hoàn chỉnh. Cần IAM/RLS, partition/retention, source authenticity, event audit và schema migrations riêng.
+The example below uses **PostgreSQL** syntax to illustrate the registry; it is not a complete production migration. Production requires IAM/RLS, partitioning/retention, source authenticity, event auditing, and separate schema migrations.
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS label_quality;
@@ -1030,26 +1030,26 @@ CREATE TABLE label_quality.coverage_snapshots (
 );
 ~~~
 
-### Vì sao nhiều bảng?
+### Why multiple tables?
 
-**evaluation_runs** cố định snapshot/version và phương pháp. **sampled_items** có cả những đối tượng unsupported/unreviewable để không mất visibility. **evaluation_pairs** chỉ chứa tier numeric và trạng thái, không raw value; **reviewer_annotations** giữ lựa chọn độc lập phục vụ disagreement; **coverage_snapshots** đo đối tượng được khám phá, không chỉ những items đã review.
+`evaluation_runs` locks snapshots/versions and methodology. `sampled_items` retains unsupported/unreviewable items so visibility is not lost. `evaluation_pairs` stores only numeric tiers and states, never raw values; `reviewer_annotations` preserves independent choices for disagreement tracking; `coverage_snapshots` measures discovered objects, not just reviewed items.
 
-### Nhiều category labels cần bảng khác
+### Multi-category labels need different tables
 
-Schema trên minh họa **single-label ordinal tier**. Một classifier phát hiện đa nhãn cần **predicted_categories** và **reference_categories** (run_ref, item_ref, category_ref, version/state) và query micro/macro metrics theo label universe. Không nhét multi-label result thành một string tier hoặc tự dùng confusion matrix 4×4 cho multi-label categories.
+The schema above illustrates **single-label ordinal tiers**. A multi-label classifier requires `predicted_categories` and `reference_categories` (`run_ref, item_ref, category_ref, version/state`) and queries micro/macro metrics over the label universe. Do not cram multi-label results into a single string tier or force a 4×4 confusion matrix onto multi-label categories.
 
-### Những invariant production cần enforce
+### Production invariants to enforce
 
-- **Object version and reference binding:** prediction của V2 không được so với reference V1 nếu chưa có approved mapping.
-- **Evaluation immutable after review:** corrections tạo revision/new run, không overwrite không audit.
-- **Reviewer authorization:** reviewer không tự đọc data ngoài tenant/purpose; adjudicator không phải mọi analyst.
-- **State consistency:** reference_state CONCLUSIVE cần reference_tier hợp lệ; ngược lại reject/invalid.
-- **Sample weights:** chỉ dùng weights có nguồn từ probability sample/design; không cho client nộp tùy ý.
-- **Audit/privacy:** safe evidence refs, log exports của registry và retention.
+- **Object version and reference binding:** V2 predictions must not be compared against V1 references without an approved mapping.
+- **Immutability after review:** corrections create revisions/new runs rather than silent overwrites.
+- **Reviewer authorization:** reviewers cannot read data outside their tenant/purpose; not every analyst is an adjudicator.
+- **State consistency:** `reference_state = 'CONCLUSIVE'` requires a valid `reference_tier`; otherwise reject/invalidate.
+- **Sample weights:** use only weights derived from probability sampling/design; never accept arbitrary client-submitted weights.
+- **Audit/privacy:** safe evidence refs, logged registry exports, and retention.
 
-## 26. SQL: confusion matrix, accuracy và underclassification
+## 26. SQL: confusion matrix, accuracy, and underclassification
 
-### 26.1. Tập conclusive comparable pairs
+### 26.1. Conclusive comparable pairs
 
 ~~~sql
 WITH comparable AS (
@@ -1075,9 +1075,9 @@ GROUP BY reference_tier, predicted_tier
 ORDER BY reference_tier, predicted_tier;
 ~~~
 
-Chỉ báo confusion matrix trên **sample conclusive/inspected**. Những items UNKNOWN, PENDING và UNSUPPORTED phải có **sample coverage report riêng**, không bị xóa khỏi dashboard vì accuracy đẹp hơn.
+Report the confusion matrix only over the **conclusive/inspected sample**. Items that are UNKNOWN, PENDING, and UNSUPPORTED require a **separate sample coverage report**, never dropped from dashboards just to make accuracy look prettier.
 
-### 26.2. Tổng hợp ordinal errors
+### 26.2. Summarizing ordinal errors
 
 ~~~sql
 WITH comparable AS (
@@ -1120,11 +1120,11 @@ SELECT
 FROM comparable;
 ~~~
 
-Nếu run sampling_method=RISK_ENRICHED, accuracy_percent chỉ đúng **trên mẫu giàu rủi ro**. Cần probability sampling/design weights và confidence để báo population accuracy. Nếu sample frame không bao phủ AI outputs/archives, còn blind spots dù SQL đúng.
+If the run uses `sampling_method=RISK_ENRICHED`, `accuracy_percent` holds only **on that risk-enriched sample**. Population accuracy requires probability sampling/design weights and confidence intervals. If the sample frame excludes AI outputs/archives, blind spots remain even when the SQL is exact.
 
-## 27. SQL: per-class precision/recall, coverage và disagreement
+## 27. SQL: per-class precision/recall, coverage, and disagreement
 
-### 27.1. One-vs-rest metrics cho bốn tier
+### 27.1. One-vs-rest metrics for four tiers
 
 ~~~sql
 WITH tiers(tier) AS (
@@ -1173,9 +1173,9 @@ FROM counts
 ORDER BY tier;
 ~~~
 
-**CROSS JOIN** ở đây có chủ đích: mỗi pair được xét trong one-vs-rest table của mỗi tier. Không lấy COUNT(*) của toàn CROSS JOIN làm tổng items. Nếu không có comparable pairs, counts và rates có thể không có dữ liệu; metric pipeline phải báo **NO_DATA**, không tự cho rằng recall 100%.
+The `CROSS JOIN` is intentional: each pair is evaluated inside the one-vs-rest table for each tier. Never take `COUNT(*)` of the full `CROSS JOIN` as the total item count. If no comparable pairs exist, counts and rates yield no data; the metrics pipeline must report **NO_DATA**, never assuming 100% recall.
 
-### 27.2. Coverage của population
+### 27.2. Population coverage
 
 ~~~sql
 SELECT
@@ -1192,9 +1192,9 @@ FROM label_quality.coverage_snapshots
 WHERE snapshot_ref = :approved_population_snapshot_ref;
 ~~~
 
-Trong cùng scope phải kiểm tra **current_labeled_items không double-count và không lớn hơn discovered_eligible_items**. Nếu counts NULL do discovery incomplete thì metric không hợp lệ để công bố; ghi **NO_DATA/UNKNOWN**, không điền 0.
+Within the same scope, verify **current_labeled_items does not double-count and does not exceed discovered_eligible_items**. If counts are NULL due to incomplete discovery, the metric is invalid for publication; record **NO_DATA/UNKNOWN**, never fill 0.
 
-### 27.3. Tìm reviewer disagreement
+### 27.3. Finding reviewer disagreement
 
 ~~~sql
 SELECT
@@ -1211,13 +1211,13 @@ HAVING COUNT(*) FILTER (WHERE tier IS NOT NULL) >= 2
    AND COUNT(DISTINCT tier) FILTER (WHERE tier IS NOT NULL) > 1;
 ~~~
 
-Query này chỉ trả **disagreement cases**, không phải denominator cho disagreement rate. Muốn tính rate, phải lấy **toàn bộ double-reviewed comparable items**, kể cả đồng thuận. Phân tầng theo guideline version và giữ reference metadata của điều kiện review.
+This query returns only **disagreement cases**, not the denominator for disagreement rate. To compute the rate, divide by **all double-reviewed comparable items**, including agreements. Stratify by guideline version and retain review-condition metadata.
 
-## 28. Java/Spring Boot: service tính quality metrics có kiểm tra phiên bản
+## 28. Java/Spring Boot: version-checked quality metrics service
 
-Backend có thể đọc **evaluation pairs đã thẩm định** từ restricted registry và tính aggregate counts. Không đưa raw customer records vào analytics. Đoạn Java chỉ minh họa kiến trúc, **không biên dịch độc lập**.
+The backend can read **adjudicated evaluation pairs** from a restricted registry and compute aggregate counts without feeding raw customer records into analytics. This Java code illustrates architecture only and **does not compile standalone**.
 
-### DTO không chứa field value
+### DTO without field values
 
 ~~~java
 package com.example.labelquality;
@@ -1247,7 +1247,7 @@ public record TierQualityCounts(
 ) {}
 ~~~
 
-### Service aggregation minh họa
+### Illustrative aggregation service
 
 ~~~java
 package com.example.labelquality;
@@ -1319,23 +1319,23 @@ public class LabelAccuracyEvaluationService {
 }
 ~~~
 
-### Implementation và giới hạn
+### Implementation and limitations
 
-Các lớp **ApprovedEvaluationRegistry, ConclusiveLabelPairRepository, ProtectedQualityMetricWriter, TrustedEvaluationActor và VerifiedEvaluationScope** là abstractions cần triển khai. Production cần **authentication, RLS/tenant/record permissions, sampling weights và confidence intervals, source version locks, multi-label support, idempotency, distributed consistency, safe audit và error handling**.
+Classes **ApprovedEvaluationRegistry, ConclusiveLabelPairRepository, ProtectedQualityMetricWriter, TrustedEvaluationActor, and VerifiedEvaluationScope** are abstractions to implement. Production requires **authentication, RLS/tenant/record permissions, sampling weights and confidence intervals, source version locks, multi-label support, idempotency, distributed consistency, safe auditing, and error handling**.
 
-### Enum ordinal không nên thành contract lâu dài
+### Enum ordinals should not become long-term contracts
 
-Ví dụ dùng ordinal để minh họa tier order. Trong production, không serialize ordinal của enum hoặc giả thứ tự enum mãi mãi ổn định. Sử dụng **policy-controlled explicit tier ranks** theo taxonomy version; nếu bổ sung một tier ở giữa, historical metrics và control mappings phải được migrate/review.
+The example uses `ordinal()` to illustrate tier order. In production, do not serialize enum ordinals or assume enum ordering remains stable forever. Use **policy-controlled explicit tier ranks** per taxonomy version; if a tier is inserted in between, historical metrics and control mappings must be migrated/reviewed.
 
-### Không biến prediction thành quyền truy cập
+### Do not turn predictions into access permissions
 
-Service metric chỉ đánh giá **nhãn đã gắn**, không cấp phép egress. Authorization phải do **PDP/PEP** kiểm tra với verified source/tenant/purpose/recipient, kể cả model confidence rất cao. Nếu reviewer cần raw context, mở qua **protected annotation workflow**, không log raw object khi service tính toán gặp exception.
+The metrics service evaluates **assigned labels**, not egress authorization. Authorization must be checked by **PDP/PEP** against verified source/tenant/purpose/recipient, even at high model confidence. If a reviewer needs raw context, open it via the **protected annotation workflow**; never log raw objects when the calculation service throws an exception.
 
-## 29. Label accuracy trong CI/CD và release gate
+## 29. Label accuracy in CI/CD and release gates
 
-Khi deploy rule engine, classifier, taxonomy mapping, policy-as-code hoặc data connector, một thay đổi nhỏ có thể khiến **Restricted bị gắn Internal**, làm giảm DLP enforcement dù hệ vẫn hoạt động bình thường. Label accuracy cần vào **release validation**, với acceptance criteria dựa trên risk, không chỉ training score.
+When deploying rule engines, classifiers, taxonomy mappings, policy-as-code, or data connectors, a small change can tag **Restricted as Internal**, weakening DLP enforcement while the system keeps running normally. Label accuracy belongs in **release validation**, with risk-based acceptance criteria rather than training scores alone.
 
-### Pipeline đề xuất
+### Proposed pipeline
 
 ~~~mermaid
 flowchart TD
@@ -1353,191 +1353,191 @@ flowchart TD
     DEP --> AUD["Record versions, evidence and owner"]
 ~~~
 
-### Nhóm gate nên tách độc lập
+### Gate groups to separate independently
 
-| Gate | Điều kiện | Fail behavior |
+| Gate | Condition | Fail behavior |
 | --- | --- | --- |
-| **Schema/taxonomy compatibility** | Nhãn và version hợp lệ, không mapping nhầm tier. | Reject invalid rule/migration. |
-| **Locked holdout correctness** | So sánh prediction/reference trên đúng data version. | Release block hoặc expert review. |
-| **Critical sensitive recall** | Không bỏ qua Restricted/active secrets theo target và confidence thích hợp. | Escalate high-risk regression, no silent allow. |
-| **Unknown/unscannable coverage** | New formats, nested fields được nhận biết/flag. | Quarantine/review và no false Public. |
-| **Manual override governance** | Downgrade có lý do, authority, expiry. | Deny unsupported label downgrade. |
-| **Propagation tests** | Export/copy/AI-derived labels và policy controls. | Stop unsafe onward sharing. |
-| **No raw training/evaluation spill** | Logs/artifacts không mang raw customer values. | Quarantine artifacts, incident response. |
-| **Monitoring comparability** | Version, sampling/baseline và metric definitions rõ. | Không gắn improvement claim thiếu evidence. |
+| **Schema/taxonomy compatibility** | Valid labels and versions, no tier mismapping. | Reject invalid rule/migration. |
+| **Locked holdout correctness** | Prediction/reference compared on exact data version. | Release block or expert review. |
+| **Critical sensitive recall** | No missed Restricted/active secrets beyond target and confidence. | Escalate high-risk regression; no silent allow. |
+| **Unknown/unscannable coverage** | New formats, nested fields recognized/flagged. | Quarantine/review and no false Public. |
+| **Manual override governance** | Downgrades carry rationale, authority, expiry. | Deny unsupported label downgrade. |
+| **Propagation tests** | Export/copy/AI-derived labels and policy controls. | Stop unsafe onward sharing. |
+| **No raw training/evaluation spill** | Logs/artifacts carry no raw customer values. | Quarantine artifacts, incident response. |
+| **Monitoring comparability** | Clear versions, sampling/baselines, and metric definitions. | Block unsupported improvement claims. |
 
-### Không coi zero critical FN trong test là tuyệt đối an toàn
+### Do not treat zero critical FN in tests as absolute safety
 
-Một synthetic corpus 50 cases có thể không bắt trường hợp mới/rarer production patterns. Gate có thể đòi **zero observed critical underclassification in locked regression corpus** và **minimum restricted recall lower-confidence bound** trên reference sample đủ lớn; đồng thời cần **runtime DLP, unknown-label default safeguards, drift monitoring và incident feedback**. Không phát biểu “classifier không thể miss secret”.
+A 50-case synthetic corpus may miss novel/rarer production patterns. Gates may require **zero observed critical underclassification in the locked regression corpus** and a **minimum Restricted recall lower confidence bound** on a sufficiently large reference sample, alongside **runtime DLP, unknown-label default safeguards, drift monitoring, and incident feedback**. Never claim "the classifier cannot miss secrets."
 
-### Shadow evaluation và canary
+### Shadow evaluation and canary
 
-Trước thay model, chạy **old và new classifier** trên cùng **approved test/locked reference scope**, so **per-class confusion và changed assignments**. Nếu mới label ít Restricted hơn đáng kể, không suy automatically đó là giảm false positives; review **new Restricted misses**. Trong canary release, theo dõi **unknown source objects, field contract mismatches, DLP prevention decisions, label override spikes**.
+Before swapping models, run **old and new classifiers** on the same **approved test/locked reference scope**, comparing **per-class confusion and changed assignments**. If the new model predicts far fewer Restricted items, do not automatically assume false positives dropped; review **new Restricted misses**. During canary release, monitor **unknown source objects, field contract mismatches, DLP prevention decisions, and label override spikes**.
 
-### Quy tắc rollback
+### Rollback rules
 
-Rollback classifier không được **xóa lịch sử các labels đã ghi/nhãn ở derived copies**. Nếu phiên bản lỗi từng mở quyền chia sẻ, cần **downstream impact review**; rollback code không thu hồi CSV, email hoặc vendor copies đã phát sinh. Giữ **label assignment version lineage** và phối hợp copy/deletion/incident workflows.
+Rolling back a classifier must not **erase historical labels already written or labels on derived copies**. If the buggy version opened sharing permissions, run a **downstream impact review**; rolling back code does not recall generated CSVs, emails, or vendor copies. Preserve **label assignment version lineage** and coordinate with copy/deletion/incident workflows.
 
-## 30. Dashboard Label accuracy theo vai trò và mục tiêu
+## 30. Label accuracy dashboards by role and goal
 
-Một dashboard cho data governance nên hiển thị **overall accuracy trong sample đúng scope + per-class recall/precision + coverage + drift + critical errors + downstream control outcomes**, kèm **sampling validity và known gaps**.
+A data governance dashboard should show **overall accuracy on properly scoped samples + per-class recall/precision + coverage + drift + critical errors + downstream control outcomes**, with **sampling validity and known gaps**.
 
-| Người dùng | Điều cần quyết định | Ưu tiên hiển thị |
+| User | Decisions needed | Display priority |
 | --- | --- | --- |
-| **Data owner** | Những fields/datasets cần review, label-to-purpose mapping? | Per-source misclassifications, unknowns, overdue reviews. |
-| **Security/privacy** | Có bỏ sót Restricted/secret và mở nhầm sharing? | Critical underclassification, current controls/incident impact. |
-| **ML/classification engineers** | Rule/model mới có tốt hơn trên holdout? | Confusion matrices, per-category F1, calibration, drift, confidence. |
-| **Data governance** | Taxonomy và owners hoạt động đều? | Label coverage, freshness, inter-reviewer agreement, policy exceptions. |
-| **SRE/platform** | Scanner/ingestion có bị mất nguồn? | Discovery/inspection coverage, job failures, latency, unsupported formats. |
-| **Audit/compliance** | Kết quả có evidence, reviewer, versions và hạn chế rõ? | Reference provenance, sample design, approvals và change history. |
-| **Executive risk** | Rủi ro có giảm thật, đầu tư vào đâu? | Risk-tier trend, critical gaps, cleanup owners, method confidence. |
+| **Data owner** | Which fields/datasets need review and label-to-purpose mapping? | Per-source misclassifications, unknowns, overdue reviews. |
+| **Security/privacy** | Are Restricted/secrets missed or sharing misopened? | Critical underclassification, current controls/incident impact. |
+| **ML/classification engineers** | Did the new rule/model improve on holdout? | Confusion matrices, per-category F1, calibration, drift, confidence. |
+| **Data governance** | Are taxonomy and owners operating consistently? | Label coverage, freshness, inter-reviewer agreement, policy exceptions. |
+| **SRE/platform** | Are scanners/ingestion losing sources? | Discovery/inspection coverage, job failures, latency, unsupported formats. |
+| **Audit/compliance** | Do results have clear evidence, reviewers, versions, and limits? | Reference provenance, sample design, approvals, and change history. |
+| **Executive risk** | Is risk genuinely falling; where to invest? | Risk-tier trends, critical gaps, cleanup owners, method confidence. |
 
-### Trang tổng quan đề xuất
+### Proposed overview page
 
-1. **Phạm vi:** source inventory snapshot, evaluation window, taxonomy/model versions, metric-definition version.
+1. **Scope:** source inventory snapshot, evaluation window, taxonomy/model versions, metric-definition version.
 2. **Coverage:** discovered items, labeled, unknown, unsupported, stale, unreviewable.
 3. **Accuracy on reviewed sample:** numerator/denominator, confidence/sampling method, compare-only cohorts.
-4. **Per-tier results:** especially Restricted recall/precision and severity of underclassification.
+4. **Per-tier results:** especially Restricted recall/precision and underclassification severity.
 5. **Category metrics:** secret, identity, financial, contact, free-text, media/OCR, derived AI outputs.
 6. **Ordinal confusion matrix:** Public/Internal/Confidential/Restricted; highlight underclassification direction.
 7. **Reviewer quality:** disagreement, adjudication backlog, overrides, policy ambiguity.
-8. **Drift/timeline:** schema/model/policy rollout, source change, label downgrade, new recipients.
+8. **Drift/timeline:** schema/model/policy rollouts, source changes, label downgrades, new recipients.
 9. **Downstream impact:** DLP/field-sharing failures, masking misses, retention and copy control gaps.
-10. **Remediation:** owners, due dates, verified fixes, residual risk và open UNKNOWN.
+10. **Remediation:** owners, due dates, verified fixes, residual risk, and open UNKNOWNs.
 
-### Bảng scorecard minh họa
+### Illustrative scorecard table
 
-| Metric | Giá trị synthetic | Diễn giải |
+| Metric | Synthetic value | Interpretation |
 | --- | --- | --- |
-| **Discovered eligible fields** | 10.000 | Frame đã kiểm kê trong scope. |
-| **Currently labeled fields** | 8.000 | Coverage 80%; 2.000 chưa có nhãn current. |
-| **Conclusive evaluated items** | 1.000 | Mẫu risk-enriched, không đại diện production. |
+| **Discovered eligible fields** | 10,000 | Inventoried frame in scope. |
+| **Currently labeled fields** | 8,000 | Coverage 80%; 2,000 lack current labels. |
+| **Conclusive evaluated items** | 1,000 | Risk-enriched sample, not representative of production. |
 | **Exact tier matches** | 820 | Sample accuracy 82%. |
-| **Underclassified** | 105 | Cần review policy/impact theo tier. |
-| **Overclassified** | 75 | Cần đánh giá operational friction. |
-| **Restricted recall** | 220/270 ≈ 81,48% | Có 50 Restricted bị bỏ lỡ trên sample. |
-| **Reference unknown** | 25 | Không đưa vào conclusive accuracy. |
-| **Unsupported** | 15 | Scan/review coverage cần cải thiện. |
-| **Critical downstream control failures** | Chưa đánh giá | Không suy bằng zero từ label metrics. |
+| **Underclassified** | 105 | Requires policy/impact review by tier. |
+| **Overclassified** | 75 | Requires operational friction assessment. |
+| **Restricted recall** | 220/270 ≈ 81.48% | 50 Restricted items missed in sample. |
+| **Reference unknown** | 25 | Excluded from conclusive accuracy. |
+| **Unsupported** | 15 | Scan/review coverage needs improvement. |
+| **Critical downstream control failures** | Not evaluated | Do not infer zero from label metrics. |
 
-**Không nhân 80% coverage với 82% sample accuracy để báo 65,6% mọi fields đã đúng.** Hai tập này khác định nghĩa và sampling design. Muốn suy toàn population phải đảm bảo comparable units, representative estimates và xử lý missing/unknown bias.
+**Do not multiply 80% coverage by 82% sample accuracy to report "65.6% of all fields are right."** The two sets have different definitions and sampling designs. Extrapolating to the full population requires compatible units, representative estimates, and handling missing/unknown bias.
 
-### Biểu đồ không được lộ identity
+### Charts must not expose identities
 
-Một dashboard phân nhóm theo 1 người, một khách hoặc một tenant nhỏ có thể tiết lộ data sensitivity. Dùng **aggregation, suppression, k-anonymity-like minimum group sizes như một control trình bày nếu phù hợp, restricted drill-down và safe evidence refs**; không tuyên bố một threshold nhóm tự biến personal data thành anonymous.
+A dashboard grouped down to 1 person, 1 customer, or a tiny tenant can reveal data sensitivity. Use **aggregation, suppression, k-anonymity-like minimum group sizes as a presentation control where appropriate, restricted drill-down, and safe evidence refs**; never claim a group-size threshold alone makes personal data anonymous.
 
-## 31. Giám sát xu hướng Label accuracy và metric integrity
+## 31. Monitoring Label accuracy trends and metric integrity
 
-Label accuracy cũng có thể bị **cải thiện giả** do thay đổi sample, label policy, reviewer, đơn vị hoặc việc loại các items khó khỏi evaluation. Monitoring phải chống **gaming và accidental bias**.
+Label accuracy can also show **illusory improvement** due to changes in samples, label policies, reviewers, units, or dropping hard items from evaluation. Monitoring must guard against **gaming and accidental bias**.
 
-| Hiện tượng | Kết luận sai dễ gặp | Kiểm tra |
+| Phenomenon | Common false conclusion | Check |
 | --- | --- | --- |
-| **Mẫu chỉ chứa documents dễ đọc** | “Accuracy tăng 90→99%”. | Unsupported/OCR/hidden content frame có bị loại không? |
-| **Rà soát ít Restricted hơn** | FN count giảm. | Reference Restricted denominator có giảm không? |
-| **Reviewer đổi guideline** | Model improved. | Reference/taxonomy version comparability. |
-| **Model abstains nhiều hơn** | Wrong predictions giảm. | Auto-assignment coverage, unknown/review backlog. |
-| **Inheritance default gắn mọi asset** | Coverage 100%. | Content-level correctness và unexpected Restricted. |
-| **Giảm sensitivity detector** | FP rate giảm. | Critical recall/canary FN, unknown coverage. |
-| **Manual overrides tăng** | Model accuracy cao hơn sau corrections. | Raw prediction vs effective assigned label và override burden. |
-| **Missing source/connector** | Fewer mislabeled objects. | Inventory/telemetry coverage and source heartbeat. |
-| **New vendor copy not included** | All current labels good. | Copy lineage, derived output labeling and recipient coverage. |
-| **Re-evaluation on tuning set** | Held-out accuracy tốt giả. | Locked evaluation partition and leakage checks. |
-| **Scope shifts between weeks** | Aggregate trend đảo chiều. | Segmented and cohort-fixed rates, documented population changes. |
+| **Sample contains only easy-to-read documents** | "Accuracy jumped 90→99%." | Was the unsupported/OCR/hidden-content frame excluded? |
+| **Fewer Restricted items reviewed** | FN count dropped. | Did the reference Restricted denominator shrink? |
+| **Reviewers changed guidelines** | Model improved. | Reference/taxonomy version comparability. |
+| **Model abstains more often** | Wrong predictions dropped. | Auto-assignment coverage, unknown/review backlog. |
+| **Default inheritance applied to every asset** | 100% coverage. | Content-level correctness and unexpected Restricted items. |
+| **Detector sensitivity lowered** | FP rate dropped. | Critical recall/canary FN, unknown coverage. |
+| **Manual overrides increased** | Model accuracy looks higher after corrections. | Raw prediction vs effective assigned label and override burden. |
+| **Missing source/connector** | Fewer mislabeled objects. | Inventory/telemetry coverage and source heartbeats. |
+| **New vendor copy omitted** | All current labels look good. | Copy lineage, derived output labeling, and recipient coverage. |
+| **Re-evaluation on tuning set** | Falsely high held-out accuracy. | Locked evaluation partitions and leakage checks. |
+| **Scope shifts between weeks** | Aggregate trend reverses. | Segmented and cohort-fixed rates, documented population changes. |
 
-### Phân tích trước–sau phải có cohort ổn định
+### Before-and-after analysis needs stable cohorts
 
-Khi rollout model V6, nên có **frozen evaluation set** (đánh giá thay đổi thuật toán), **fresh probability sample** (đánh giá production hiện tại) và **high-risk challenge corpus** (regression). Chúng trả lời câu hỏi khác nhau. Mỗi chart phải nêu tập dữ liệu, policy/version, cohort và confidence; không vẽ 3 nguồn khác nhau trên một đường có tên “accuracy trend” mà không phân biệt.
+When rolling out model V6, keep a **frozen evaluation set** (evaluates algorithm change), a **fresh probability sample** (evaluates current production), and a **high-risk challenge corpus** (regressions). They answer different questions. Every chart must state the dataset, policy/version, cohort, and confidence; never plot three different sources on one line labeled "accuracy trend" without distinction.
 
-### KPI có thể bị tối ưu sai
+### KPIs can be gamed if poorly balanced
 
-Nếu chỉ thưởng “accuracy 99%”, team có thể **gắn nhãn lớp phổ biến**, bỏ high-risk cases hoặc không nhận unsupported content. Balanced scorecard nên gồm **coverage, critical recall/underclassification, review backlog, downstream control tests, reviewer reliability và cost of overclassification**. Mục tiêu là bảo vệ dữ liệu và tạo kiểm soát đúng, không phải đẹp chart.
+If only "99% accuracy" is rewarded, teams may **predict common classes**, skip high-risk cases, or ignore unsupported content. A balanced scorecard includes **coverage, critical recall/underclassification, review backlog, downstream control tests, reviewer reliability, and overclassification cost**. The goal is protecting data and driving right controls, not pretty charts.
 
-### Đặt ngưỡng theo rủi ro
+### Setting risk-based thresholds
 
-Threshold **exact accuracy ≥ X** chỉ là một kiểm tra. Với secret/identity document, cần **critical no-release when unknown/missed** theo policy; với low-risk internal documentation, có thể ưu tiên giảm overclassification và review workload. Các ngưỡng phải đi kèm **sample size, CI, data format/channel và owner approval**.
+A threshold `exact accuracy ≥ X` is only one check. For secrets/identity documents, enforce **critical no-release when unknown/missed** per policy; for low-risk internal docs, prioritize reducing overclassification and review load. Thresholds must specify **sample size, CI, data format/channel, and owner approval**.
 
-## 32. Ma trận kiểm thử Label accuracy từ annotation đến policy
+## 32. Label accuracy test matrix from annotation to policy
 
-Bộ test này phải được thực hiện trên **synthetic/approved reference fixtures**; các tình huống high-risk nên có **restricted reviewer workbench** hoặc fabricated content mang đặc điểm cần kiểm tra, không gửi real credential hay hồ sơ khách hàng tới môi trường test. Kiểm thử phân biệt **kết quả tính metric, chất lượng nhãn, kiểm soát downstream và những nơi không quan sát được**.
+This suite must run on **synthetic/approved reference fixtures**; high-risk scenarios require a **restricted reviewer workbench** or fabricated content carrying target characteristics — never send real credentials or customer records to test environments. Testing separates **metric calculation outcomes, label quality, downstream controls, and unobservable areas**.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Group | Scenario | Expected outcome |
 | --- | --- | --- |
-| **Empty sample** | Evaluation run không có comparable reference pairs. | Accuracy NO_DATA, không mặc định 100%. |
-| **No positive Restricted** | Reference sample không chứa Restricted. | Restricted recall NO_POSITIVE_REFERENCE, không 0/100 bịa. |
-| **No predicted Restricted** | Không prediction nào là Restricted. | Restricted precision undefined nếu TP+FP=0, recall theo reference nếu có. |
-| **One-class dominance** | 99% Public, bỏ sót đa số Restricted. | Accuracy cao nhưng per-tier recall/critical FN báo rõ. |
-| **Perfect small sample** | 10/10 labels đúng. | 100% observed sample; n và CI/limitation hiển thị. |
-| **Multiclass matrix** | 1.000 items với 4-tier matrix mục 9. | 820 correct, 105 under, 75 over, Restricted recall 220/270. |
-| **Restricted-to-Public** | Model gắn Public cho active synthetic-secret case. | Critical FN, no unsafe release và policy review. |
-| **Restricted-to-Confidential** | Sai một tier. | Underclassified và impact review, không tính correct. |
-| **Public-to-Restricted** | Non-sensitive document bị nâng tier. | Overclassification, false-positive/business impact metrics. |
-| **Tier ordinal migration** | Taxonomy thêm mức giữa Confidential và Restricted. | Versioned order mapping, no implicit enum ordinal reuse. |
-| **Label renamed** | CONFIDENTIAL đổi display text nhưng semantic không đổi. | Canonical ID/version mapping, không báo model drift giả. |
-| **Same item different versions** | Prediction file V2, reference file V1. | Incomparable/hold, không join tùy tiện qua ID. |
-| **Same object ID across tenants** | Tenant A/B cùng object_ref. | Trusted tenant/source/version scope, no cross-tenant mix. |
-| **Reference contested** | Hai reviewers bất đồng, chưa adjudicate. | Reference CONTESTED, exclude exact accuracy và count review gap. |
-| **Reference unreadable** | Password-encrypted PDF. | UNREVIEWABLE/UNSUPPORTED, không ép Public. |
-| **Reviewer sees only preview** | PDF visible không chứa text ẩn có PII. | Reference quality limitation/extra inspection, no unsafe clean. |
-| **Two reviewers agree but wrong** | Cùng bỏ qua business purpose Restricted. | Guideline owner challenge review; agreement không đồng nghĩa correct. |
-| **Different guideline versions** | Reviewer A dùng v3, B dùng v5. | Explicit version conflict, no unqualified disagreement rate. |
-| **Risk-enriched sample** | 80% Restricted synthetic fixtures. | Sample-scoped accuracy, không suy prevalence production. |
-| **Probability sample weights** | Strata có inclusion probabilities khác nhau. | Population metric theo design weights, unweighted sample riêng. |
-| **Unknown sampling frame** | Data inventory không thấy unstructured files. | Coverage gap, no enterprise accuracy claim. |
-| **Nonresponse selection** | Chỉ files dễ đọc được đánh giá. | Unreviewable counts/limitations và bias review. |
-| **Confidence calibration** | Model confidence 0,95 nhưng 20% sai. | Reliability calibration warning, no auto-pass. |
-| **Selective classifier** | Model auto-assign chỉ 30%, abstain 70%. | Report selective accuracy + auto coverage + review backlog. |
-| **Manual override** | Owner hạ Restricted xuống Public không lý do. | Deny/require reviewed authority, audit override. |
-| **Override expiry** | Exception hết hạn nhưng label vẫn giữ thấp. | Drift/re-review, fail-closed per policy. |
+| **Empty sample** | Evaluation run has no comparable reference pairs. | Accuracy NO_DATA, never defaults to 100%. |
+| **No positive Restricted** | Reference sample contains no Restricted items. | Restricted recall NO_POSITIVE_REFERENCE, never fabricated 0/100. |
+| **No predicted Restricted** | No prediction is Restricted. | Restricted precision undefined if TP+FP=0; recall per reference if any. |
+| **One-class dominance** | 99% Public, misses most Restricted items. | High accuracy yet per-tier recall/critical FN prominently reported. |
+| **Perfect small sample** | 10/10 labels match. | 100% observed sample; n and CI/limitations displayed. |
+| **Multiclass matrix** | 1,000 items with 4-tier matrix from Section 9. | 820 correct, 105 under, 75 over, Restricted recall 220/270. |
+| **Restricted-to-Public** | Model tags active synthetic-secret case as Public. | Critical FN, no unsafe release, and policy review. |
+| **Restricted-to-Confidential** | Off by one tier. | Underclassified and impact review; not counted correct. |
+| **Public-to-Restricted** | Non-sensitive document tier inflated. | Overclassification, false-positive/business impact metrics. |
+| **Tier ordinal migration** | Taxonomy adds a tier between Confidential and Restricted. | Versioned order mapping, no implicit enum ordinal reuse. |
+| **Label renamed** | CONFIDENTIAL display text changes while semantics stay same. | Canonical ID/version mapping; no false model drift alert. |
+| **Same item different versions** | Prediction file V2, reference file V1. | Incomparable/hold; no arbitrary join by ID. |
+| **Same object ID across tenants** | Tenants A/B share `object_ref`. | Trusted tenant/source/version scope; no cross-tenant mix. |
+| **Reference contested** | Two reviewers disagree without adjudication. | Reference CONTESTED; exclude from exact accuracy, count review gap. |
+| **Reference unreadable** | Password-encrypted PDF. | UNREVIEWABLE/UNSUPPORTED; never forced Public. |
+| **Reviewer sees only preview** | Visible PDF lacks hidden PII text layer. | Reference quality limitation/extra inspection; no unsafe clean. |
+| **Two reviewers agree but wrong** | Both miss Restricted business purpose. | Guideline owner challenge review; agreement ≠ correctness. |
+| **Different guideline versions** | Reviewer A uses v3, B uses v5. | Explicit version conflict; no unqualified disagreement rate. |
+| **Risk-enriched sample** | 80% Restricted synthetic fixtures. | Sample-scoped accuracy; no production prevalence inference. |
+| **Probability sample weights** | Strata have different inclusion probabilities. | Population metric via design weights; unweighted sample separate. |
+| **Unknown sampling frame** | Data inventory misses unstructured files. | Coverage gap; no enterprise accuracy claim. |
+| **Nonresponse selection** | Only easy-to-read files evaluated. | Unreviewable counts/limitations and bias review. |
+| **Confidence calibration** | Model confidence 0.95 yet 20% wrong. | Reliability calibration warning; no auto-pass. |
+| **Selective classifier** | Model auto-assigns 30%, abstains 70%. | Report selective accuracy + auto coverage + review backlog. |
+| **Manual override** | Owner downgrades Restricted to Public without reason. | Deny/require reviewed authority; audit override. |
+| **Override expiry** | Exception expired yet label remains low. | Drift/re-review; fail closed per policy. |
 | **Model drift** | New source text distribution after release. | Review new cohort, compare versions, canary regression. |
-| **Policy drift** | New purpose requires Confidential protection. | Policy-to-label mapping review, not unchanged label assumption. |
-| **New JSON path** | Metadata có nested phone mới. | Unknown field detection, no auto sharing, label review. |
-| **CSV export** | Original DB field label không đi theo CSV. | Propagation failure, export/download controls. |
-| **Hidden spreadsheet** | Hidden sheet có synthetic identity data. | File-level classification includes hidden content. |
-| **PDF visual overlay** | Black rectangle che chữ nhưng text layer còn. | Actual content scan, Restricted label and redaction failure. |
-| **Image EXIF** | Image đã crop nhưng GPS tag còn. | Metadata-sensitive label/risk review. |
-| **Audio transcript** | Transcript redacted, raw audio vẫn chứa fake name. | Independent modality label, not safe by transcript alone. |
-| **AI output** | Summary suy ra sensitive financial state. | Classify derived output, lineage and recipient policy. |
-| **Vector index** | Embedding/index có retrieval link tới contact. | Reidentification/access/risk review, no blind declassification. |
-| **Source deletion** | Business record đã hết hạn nhưng label audit còn. | Evaluate retention/purpose of metadata; no raw shadow copy. |
-| **Backup restore** | Old copy có nhãn đã lỗi thời. | Reconcile current policy/deletion before serving. |
-| **Subprocessor copy** | SaaS search index gắn Internal trong khi content Confidential. | Copy-level label propagation review and remediation. |
-| **DLP monitor-only** | Label đúng Restricted nhưng rule không enforce. | Classification accuracy vs control gap independent. |
-| **DLP agent offline** | Không alert trên channel không inspect. | Coverage GAP, không suy labels an toàn. |
-| **Wrong field contract** | Label đúng Confidential nhưng 30 fields gửi thay 5. | Purpose-to-field violation dù classifier đúng. |
-| **Cross-tenant policy** | Customer A đọc Confidential của tenant B. | Authorization fail dù nhãn đúng. |
-| **Multi-label partial** | Reference {EMAIL,PHONE,SECRET}, prediction {EMAIL,FINANCIAL}. | TP=1, FP=1, FN=2, exact set mismatch, proper F1. |
-| **Multi-label label universe** | Một category mới thêm vào taxonomy. | Versioned universe, avoid incomparable Hamming scores. |
-| **Hierarchy partial match** | Reference BANK_ACCOUNT, prediction FINANCIAL. | Hierarchy-aware metric partial, child-label control still fail. |
-| **Severe rare miss** | 1 real sensitive class missed trong 10.000 easy items. | Hard critical gate and separate FN evidence. |
-| **Labels incorrectly inherited** | Bucket Internal chứa secret token trong file. | Content override/Restricted review, no inherited pass. |
-| **Repeated items** | Same document appears as file, preview and backup. | Unit/snapshot/dedup semantics explicit, no hidden double count. |
-| **Ground truth leaked to training** | Classifier memorizes exact holdout. | Lock/test separation, report invalidation. |
+| **Policy drift** | New purpose requires Confidential protection. | Policy-to-label mapping review, not unchanged-label assumption. |
+| **New JSON path** | Metadata adds nested phone field. | Unknown field detection, no auto-sharing, label review. |
+| **CSV export** | Original DB field label lost in CSV. | Propagation failure, export/download controls. |
+| **Hidden spreadsheet** | Hidden sheet contains synthetic identity data. | File-level classification includes hidden content. |
+| **PDF visual overlay** | Black rectangle covers text while text layer stays. | Actual content scan, Restricted label, and redaction failure. |
+| **Image EXIF** | Image cropped yet GPS tag remains. | Metadata-sensitive label/risk review. |
+| **Audio transcript** | Transcript redacted while raw audio retains fake name. | Independent modality label; not safe by transcript alone. |
+| **AI output** | Summary infers sensitive financial state. | Classify derived output, lineage, and recipient policy. |
+| **Vector index** | Embedding/index retains retrieval link to contact. | Reidentification/access/risk review; no blind declassification. |
+| **Source deletion** | Business record expired while label audit remains. | Evaluate retention/purpose of metadata; no raw shadow copy. |
+| **Backup restore** | Old copy carries obsolete label. | Reconcile current policy/deletion before serving. |
+| **Subprocessor copy** | SaaS search index tagged Internal while content Confidential. | Copy-level label propagation review and remediation. |
+| **DLP monitor-only** | Accurate Restricted label yet rule unenforced. | Classification accuracy vs independent control gap. |
+| **DLP agent offline** | No alerts on uninspected channel. | Coverage GAP; never infer labels are safe. |
+| **Wrong field contract** | Accurate Confidential label yet 30 fields sent instead of 5. | Purpose-to-field violation despite accurate classifier. |
+| **Cross-tenant policy** | Customer A reads tenant B's Confidential record. | Authorization fails despite accurate label. |
+| **Multi-label partial** | Reference {EMAIL,PHONE,SECRET}, predicted {EMAIL,FINANCIAL}. | TP=1, FP=1, FN=2, exact-set mismatch, proper F1. |
+| **Multi-label label universe** | New category added to taxonomy. | Versioned universe; avoid incomparable Hamming scores. |
+| **Hierarchy partial match** | Reference BANK_ACCOUNT, predicted FINANCIAL. | Hierarchy-aware metric partial; child-label control still fails. |
+| **Severe rare miss** | 1 real sensitive class missed in 10,000 easy items. | Hard critical gate and separate FN evidence. |
+| **Labels incorrectly inherited** | Internal bucket holds secret token inside a file. | Content override/Restricted review; no inherited pass. |
+| **Repeated items** | Same document appears as file, preview, and backup. | Explicit unit/snapshot/dedup semantics; no hidden double count. |
+| **Ground truth leaked to training** | Classifier memorizes exact holdout. | Lock/test separation; report invalidation. |
 | **Metric window shift** | Yesterday's reference applied after source edit. | Snapshot/time compatibility validation. |
 | **Backfilled correction** | Reviewer changes label after incident review. | Versioned correction and reported metric revision. |
-| **Small protected cohort** | A sensitive tenant contains 1 relevant document. | Safe aggregation/suppression và role-limited drill-down. |
-| **Unknown field count** | Label inventory reports 0 unknown because discovery broke. | Inventory/inspection health gate, no false 100% coverage. |
-| **New detector rollout** | Restricted predictions increase suddenly. | Version annotations and sample/precision/recall checks. |
-| **Label policy disabled** | Content classifier runs but downstream policy ignores label. | Label-to-control integration test fails. |
-| **Log raw evidence** | Review error in full sensitive value. | No raw value in general logs/artifacts. |
-| **Unsafe test corpus** | Production customer dump used to test classifier. | Reject unapproved fixtures, use synthetic/protected review. |
-| **QA fixture provenance** | Synthetic string mistakenly labeled real PII incident. | Provenance-aware review, not blanket suppress. |
+| **Small protected cohort** | Sensitive tenant contains 1 relevant document. | Safe aggregation/suppression and role-limited drill-down. |
+| **Unknown field count** | Label inventory reports 0 unknown because discovery broke. | Inventory/inspection health gate; no false 100% coverage. |
+| **New detector rollout** | Restricted predictions spike suddenly. | Version annotations and sample/precision/recall checks. |
+| **Label policy disabled** | Content classifier runs yet downstream policy ignores label. | Label-to-control integration test fails. |
+| **Log raw evidence** | Review error logs full sensitive value. | No raw values in general logs/artifacts. |
+| **Unsafe test corpus** | Production customer dump used to test classifier. | Reject unapproved fixtures; use synthetic/protected review. |
+| **QA fixture provenance** | Synthetic string mislabeled as real PII incident. | Provenance-aware review; no blanket suppression. |
 | **Over-retention of references** | Annotation store keeps raw evidence forever. | TTL/hold/backup lifecycle validation. |
-| **Aggregate impact** | Tiny cohort with exact salary/address crosses vendor. | Disclosure/linkability review separate from exact tier accuracy. |
-| **Critical incident found** | Confirmed sharing caused by earlier label downgrade. | Label revision, copy impact, IAM/DLP/retention remediation. |
-| **Performance regression** | More detailed classifier causes timeout and scan bypass. | Throughput/failure-mode tests, no silent Public fallback. |
-| **Source unreachable** | Classification job cannot query required source. | UNKNOWN/RETRY as authorized, not empty dataset=perfect. |
+| **Aggregate impact** | Tiny cohort with exact salary/address crosses to vendor. | Disclosure/linkability review separate from exact tier accuracy. |
+| **Critical incident found** | Confirmed sharing caused by prior label downgrade. | Label revision, copy impact, IAM/DLP/retention remediation. |
+| **Performance regression** | More detailed classifier times out and skips scan. | Throughput/failure-mode tests; no silent Public fallback. |
+| **Source unreachable** | Classification job cannot query required source. | UNKNOWN/RETRY as authorized; never empty dataset=perfect. |
 | **Reviewer privilege abuse** | Analyst opens unrelated source sample via evaluation tool. | Case-scoped IAM and audit-of-audit. |
-| **Inconsistent policy scope** | One jurisdiction/business unit uses different taxonomy. | Explicit policy scope/version, no global assumption. |
+| **Inconsistent policy scope** | One jurisdiction/business unit uses different taxonomy. | Explicit policy scope/version; no global assumption. |
 
-### Kiểm tra cả số liệu lẫn hậu quả
+### Verify both numbers and consequences
 
-Một test underclassification phải xác nhận **(a) reference/prediction mismatch**, **(b) metric/risk finding và version đúng**, **(c) rule của hệ downstream không vô tình cho phép egress**. Lỗi metric có thể khiến dashboard bỏ qua một misclassification, còn lỗi PEP có thể khiến data bị chia sẻ dù metrics đúng.
+An underclassification test must verify **(a) reference/prediction mismatch**, **(b) accurate metric/risk finding and version**, and **(c) downstream rules do not accidentally permit egress**. Metric bugs can make dashboards miss a misclassification, while PEP bugs can let data leak despite accurate metrics.
 
-### Những tests không chạy trực tiếp trên production
+### Tests that must not run directly on production
 
-Dùng **synthetic canaries, sanitized fixtures hoặc restricted approved sample workspace**; không tung active API tokens, identity documents hoặc sensitive customer data vào external DLP/SaaS chỉ để tạo điều kiện TP/FN. Với những vùng cần quan sát production thật, dùng **minimal access và metadata-only report**, không tạo bản copy ngoài mục đích.
+Use **synthetic canaries, sanitized fixtures, or a restricted approved sample workspace**; never push active API tokens, identity documents, or sensitive customer data to external DLP/SaaS just to generate TP/FN conditions. Where real production observation is required, use **minimal access and metadata-only reports**, creating no copies outside purpose.
 
-## 33. Gherkin: acceptance criteria cho Label accuracy
+## 33. Gherkin: acceptance criteria for Label accuracy
 
 ~~~gherkin
 Feature: Accurate, current and risk-aware data classification labels
@@ -1704,13 +1704,13 @@ Feature: Accurate, current and risk-aware data classification labels
     And only safe versioned evaluation results are recorded
 ~~~
 
-Các scenario là **tiêu chí nghiệm thu mẫu**, không phải kiểm thử đã chạy. Cần gắn từng scenario với **synthetic fixture, reference rubric, trusted identities, expected metrics, control outcomes, evidence, run/version và negative side effects**. Không phải mọi dòng test đều chỉ cần unit test; source/tenant authorization, DLP và backup restore thường cần integration/system tests riêng trong môi trường cô lập.
+These scenarios are **sample acceptance criteria**, not executed tests. Each scenario must be bound to **synthetic fixtures, reference rubrics, trusted identities, expected metrics, control outcomes, evidence, run/version, and negative side effects**. Not every row needs only a unit test; source/tenant authorization, DLP, and backup restore usually require separate integration/system tests in an isolated environment.
 
-## 34. Tình huống xuyên suốt: nhãn sai trên ticket và field trong nền tảng đa tenant
+## 34. End-to-end scenario: mislabeled tickets and fields in a multi-tenant platform
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Một nền tảng quản lý đặt lịch và hỗ trợ khách hàng có các dữ liệu:
+A booking management and customer support platform holds:
 
 ~~~text
 customers:
@@ -1735,11 +1735,11 @@ downstream:
   log_aggregator, test_data_environment
 ~~~
 
-Data catalog đang áp **field-level labels** qua schema rules. Những field email/phone có nhãn Confidential; field internal_note do tên chứa “internal” nên model gán Internal. Nhưng trong thực tế, internal_note có thể chứa **số điện thoại, tình trạng sức khỏe, giấy tờ, token hoặc lời phàn nàn nhạy cảm**. File đính kèm có thể có **text layer, EXIF, OCR và nested content**.
+The data catalog applies **field-level labels** via schema rules. `email`/`phone` are labeled Confidential; `internal_note` is labeled Internal by the model because its name contains "internal." In practice, `internal_note` may contain **phone numbers, health conditions, IDs, tokens, or sensitive complaints**. Attachments may contain **text layers, EXIF, OCR, and nested content**.
 
-### 34.2. Báo cáo đầu tiên gây hiểu lầm
+### 34.2. The initial misleading report
 
-Team trình bày:
+The team presented:
 
 ~~~text
 Assets with a label: 96%
@@ -1747,52 +1747,52 @@ Classifier accuracy: 97%
 Conclusion: All customer information is appropriately protected.
 ~~~
 
-Câu kết luận không hợp lệ. **Label coverage** không chứng minh correctness. **Accuracy** cần biết sample, ground truth và per-tier errors. Một mô hình có accuracy 97% vẫn có thể bỏ lỡ **50% Restricted** như mục 8. Nếu các fields nhạy cảm thường rơi vào 3% sai còn lại, mức rủi ro có thể lớn.
+That conclusion is invalid. **Label coverage** does not prove correctness. **Accuracy** requires knowing the sample, ground truth, and per-tier errors. A 97%-accurate model can still miss **50% of Restricted items** as in Section 8. If sensitive fields fall inside the remaining 3% error, risk can be substantial.
 
-### 34.3. Audit data và annotation
+### 34.3. Data audit and annotation
 
-Data owner lập một **reference run** trên hai nguồn:
+The data owner establishes a **reference run** across two streams:
 
-1. **Representative sample** từ fields/documents có verified inventory snapshot, dùng tính overall confidence khi assumptions hợp lệ.
-2. **Risk-enriched sample** gồm free text, AI summaries, OCR/PDF, secrets synthetic, newly added JSON paths và unlabeled documents.
+1. **Representative sample** from fields/documents with a verified inventory snapshot, used for overall confidence when assumptions hold.
+2. **Risk-enriched sample** covering free text, AI summaries, OCR/PDFs, synthetic secrets, newly added JSON paths, and unlabeled documents.
 
-Reference do **hai reviewers độc lập, adjudicator trong case cần thiết**; mọi items gắn source/taxonomy/content version, unknown/unreviewable được báo riêng. Không lấy prediction làm ground truth.
+References are created by **two independent reviewers, with an adjudicator when needed**; all items carry source/taxonomy/content versions, and unknown/unreviewable items are reported separately. Predictions are never used as ground truth.
 
-### 34.4. Kết quả mẫu rủi ro
+### 34.4. Risk-sample results
 
-Mô hình ban đầu tạo confusion matrix minh họa của mục 9:
+The initial model yields the illustrative confusion matrix from Section 9:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 | --- | --- |
-| Conclusive comparable items | 1.000 |
+| Conclusive comparable items | 1,000 |
 | Exact tier matches | 820 (82%) |
-| Underclassified | 105 (10,5%) |
-| Overclassified | 75 (7,5%) |
+| Underclassified | 105 (10.5%) |
+| Overclassified | 75 (7.5%) |
 | Reference Restricted | 270 |
 | Predicted Restricted correctly | 220 |
-| Restricted recall | 220/270 ≈ 81,48% |
+| Restricted recall | 220/270 ≈ 81.48% |
 | Restricted missed | 50 |
-| Sample method | Risk-enriched, không đại diện toàn population |
+| Sample method | Risk-enriched, not population-representative |
 
-**Không suy 10,5% toàn production bị underclassified** từ mẫu này. Trong số 50 Restricted misses cần xem **misclassification direction**: nếu 2 Restricted bị gán Public và 8 Internal, đây là nhóm cần ưu tiên hơn nhiều lỗi Confidential→Restricted (overclassification).
+**Do not infer 10.5% of all production is underclassified** from this sample. Among the 50 Restricted misses, inspect **misclassification direction**: 2 Restricted labeled Public and 8 Internal take higher priority than many Confidential→Restricted overclassifications.
 
-### 34.5. Root cause
+### 34.5. Root causes
 
-Điều tra phát hiện:
+Investigation uncovered:
 
-- Schema rule gắn **internal_note=Internal** dựa trên tên cột, không inspect content.
-- Một **new nested field** được thêm vào metadata nhưng không được inventory/catalog scan.
-- CSV export mất field-level label metadata nên downstream dùng default Internal.
-- AI summary generator tạo **derived notes** nhưng classification không chạy lại trên output.
-- Một số **PDF attachments** chỉ được scan preview, không có text-layer/metadata detection.
-- Reviewers từng tranh cãi về cách xử lý support note chứa synthetic token; guideline chưa có example.
-- Một **staging test dataset** giữ email thật nhưng field được ghi synthetic do process documentation sai.
+- Schema rule assigned `internal_note=Internal` from column name without inspecting content.
+- A **new nested field** was added to metadata without inventory/catalog scanning.
+- CSV exports dropped field-level label metadata, causing downstream systems to default to Internal.
+- The AI summary generator produced **derived notes** without re-running classification on outputs.
+- Certain **PDF attachments** only scanned previews without text-layer/metadata detection.
+- Reviewers disagreed on how to handle support notes holding synthetic tokens; guidelines lacked examples.
+- A **staging test dataset** retained real emails while the field was marked synthetic due to faulty process documentation.
 
-Đây không phải một bug của “accuracy formula”; đó là **source discovery, content classification, propagation, policy mapping, test data provenance và review guidance** cùng có vấn đề.
+This is not one bug in an "accuracy formula"; it involves **source discovery, content classification, propagation, policy mapping, test data provenance, and review guidance** simultaneously.
 
-### 34.6. Tác động đến một luồng chia sẻ
+### 34.6. Impact on a sharing flow
 
-Giả sử Support AI connector được quyền nhận **issue_category, scoped_ticket_ref và redacted_issue_text**, nhưng một lần release gửi cả **internal_note, customer_email và attachment metadata**. Dù internal_note đã được gắn Restricted đúng đi nữa, **full DTO** vẫn vượt contract. Vì vậy remediation phải sửa **source projection và recipient permissions**, không chỉ tăng classifier sensitivity.
+Suppose the Support AI connector is authorized to receive `issue_category, scoped_ticket_ref, and redacted_issue_text`, yet one release sends `internal_note, customer_email, and attachment metadata`. Even if `internal_note` had been accurately labeled Restricted, the **full DTO** still violates the contract. Thus remediation must fix **source projection and recipient permissions**, not only increase classifier sensitivity.
 
 ~~~mermaid
 sequenceDiagram
@@ -1814,73 +1814,73 @@ sequenceDiagram
     IMP->>INV: Update risk findings and verification status
 ~~~
 
-### 34.7. Remediation theo nhiều tầng
+### 34.7. Layered remediation
 
-1. **Sửa taxonomy/rubric**: Internal field name không phải content proof; ghi rule minimum tier theo category/context.
-2. **Bổ sung field discovery**: nested JSON paths, attachments, OCR/text layer, new data sources.
-3. **Reclassify impacted assets** bằng restricted reviewer workflow, không default Public/over-restrict mọi thứ vô hạn.
-4. **Source-side projection**: export/AI chỉ nhận approved fields, unknown fields bị exclude.
-5. **Classification propagation**: file/CSV/index/derived summary mang đúng effective label hoặc được review lại.
-6. **DLP/control regression**: synthetic sensitive canaries, tenant isolation, JIT, field masking và no raw logs.
-7. **Downstream impact**: những exports trước fix có thể tạo copies; xác minh observed/potential/unknown theo evidence, không giả đã xóa.
-8. **Quản lý staging/test**: rebuild synthetic-only dataset hoặc approved masked dataset, cleanup raw copies.
-9. **Versioned evaluation**: locked holdout, risk-enriched corpus, probability sample và confidence.
-10. **Theo dõi drift**: source schema, business purposes, AI feature/settings, reviewer override và quarterly/triggered reviews theo risk.
+1. **Fix taxonomy/rubric:** Internal field names are not content proof; define minimum tier rules by category/context.
+2. **Expand field discovery:** nested JSON paths, attachments, OCR/text layers, new data sources.
+3. **Reclassify impacted assets** via a restricted reviewer workflow, avoiding defaulting to Public or blindly over-restricting everything.
+4. **Source-side projection:** exports/AI receive only approved fields; unknown fields are excluded.
+5. **Classification propagation:** files/CSVs/indexes/derived summaries carry accurate effective labels or undergo re-review.
+6. **DLP/control regressions:** synthetic sensitive canaries, tenant isolation, JIT, field masking, and no raw logs.
+7. **Downstream impact:** pre-fix exports may have created copies; verify observed/potential/unknown per evidence rather than assuming deleted.
+8. **Govern staging/test:** rebuild synthetic-only or approved masked datasets; clean up raw copies.
+9. **Versioned evaluation:** locked holdout, risk-enriched corpus, probability sample, and confidence.
+10. **Monitor drift:** source schemas, business purposes, AI features/settings, reviewer overrides, and risk-triggered/quarterly reviews.
 
-### 34.8. Báo cáo sau sửa không được overclaim
+### 34.8. Post-fix reporting must not overclaim
 
-Một báo cáo đúng có thể nói: **“Trong mẫu risk-enriched 1.000 items, accuracy ban đầu 82%, Restricted recall 81,48%; đã phát hiện nhiều trường hợp hạ nhãn ảnh hưởng chính sách chia sẻ. Đã sửa rule, thêm source-side projection và kiểm thử propagation. Các external copies cũ đang được đối soát; chúng tôi chưa thể xác nhận physical deletion cho những backups/offline exports chưa quan sát.”**
+An accurate report can state: **"In the 1,000-item risk-enriched sample, baseline accuracy was 82% and Restricted recall 81.48%; multiple underclassifications affecting sharing policies were identified. Rules were fixed, source-side projection added, and propagation tested. Older external copies are under reconciliation; we cannot yet confirm physical deletion for unobserved backups/offline exports."**
 
-Không nên báo **“mọi data đã an toàn”** chỉ vì accuracy trên holdout tăng. Cần so **coverage, per-class recall, confirmed downstream violations, label-to-control integration và copy disposition**.
+Do not report **"all data is safe"** merely because holdout accuracy rose. Compare **coverage, per-class recall, confirmed downstream violations, label-to-control integration, and copy disposition**.
 
-### 34.9. Khi nào cần mở incident?
+### 34.9. When to open an incident?
 
-Nếu nhãn bị hạ đã dẫn đến **unauthorized transfer, public link, active-secret exposure, cross-tenant disclosure hoặc processing ngoài mục đích**, cần dùng security/privacy incident process với owner có quyền. Một underclassified item chưa từng được gửi đi vẫn là **label control gap**, nhưng **không tự là confirmed exfiltration**. Tách **misclassification occurrence, exposure observed/potential, remediation and incident decision**.
+If underclassification caused **unauthorized transfers, public links, active-secret exposure, cross-tenant disclosure, or out-of-purpose processing**, engage the security/privacy incident process with authorized owners. An underclassified item never transmitted remains a **label control gap**, **not automatically confirmed exfiltration**. Separate **misclassification occurrence, observed/potential exposure, remediation, and incident decisions**.
 
-## 35. Incident runbook cho critical label underclassification
+## 35. Incident runbook for critical label underclassification
 
-Một detector mới báo **Restricted content bị gắn Public** trong các files đã chia sẻ. Cần xử lý cả **nhãn lẫn các hệ nhận** thay vì chỉ chạy lại classifier.
+A detector reports **Restricted content labeled Public** in already-shared files. Address both **labels and receiving systems** instead of merely re-running the classifier.
 
-### Phase 1: xác minh và containment
+### Phase 1: verification and containment
 
-1. Xác minh alert **source/taxonomy/model/label effective version**, không tin text do client tự khai.
-2. Kiểm tra reference bằng **authorized specialist/owner**; nếu dữ liệu chưa inspect được, đánh dấu UNKNOWN thay vì “false alarm”.
-3. Xác định scope **asset/version, owner, tenant, field paths, data categories và lineage**.
-4. Nếu risk critical, tạm **restrict unsafe sharing/reveal/export** ở các PEP có thẩm quyền, chặn new duplicate copies.
-5. Giữ **protected forensic evidence** vừa đủ, không copy raw customer files vào public incident ticket.
-6. Kiểm tra **active credentials/secrets** và rotate/revoke khi có evidence cần thiết, không dùng raw token làm test.
+1. Verify the alert's **source/taxonomy/model/effective label version**; do not trust client-supplied text.
+2. Verify reference via an **authorized specialist/owner**; if data is uninspectable, mark UNKNOWN instead of "false alarm."
+3. Identify scope: **asset/version, owner, tenant, field paths, data categories, and lineage**.
+4. For critical risk, temporarily **restrict unsafe sharing/reveal/export** at authorized PEPs and block new duplicate copies.
+5. Preserve minimal **protected forensic evidence**; never copy raw customer files into public incident tickets.
+6. Check **active credentials/secrets** and rotate/revoke where warranted by evidence; never use raw tokens in tests.
 
 ### Phase 2: impact investigation
 
-7. So sánh **label assignment/override history** và xác định khi nào nhãn sai bắt đầu có hiệu lực.
-8. Tra **recent object access, export/share logs, DLP egress, API/ETL and partner receipts** theo phạm vi hỗ trợ.
-9. Tìm **derived/subprocessor copies**: search/index, cache, AI outputs, logs, CI artifacts, backups, exports.
-10. Phân biệt **observed reading/delivery**, **potential access** và **unknown coverage**.
-11. Xác định **data subjects/tenants** bị ảnh hưởng bằng protected identity mapping; không kết luận từ aliases/fuzzy match.
-12. Kiểm tra **valid retention/hold/purpose** trước deletion/restriction; một hold không cho phép reuse cho mục đích khác.
+7. Compare **label assignment/override history** to find when the wrong label took effect.
+8. Inspect **recent object access, export/share logs, DLP egress, API/ETL, and partner receipts** within supported scope.
+9. Locate **derived/subprocessor copies**: search/indexes, caches, AI outputs, logs, CI artifacts, backups, exports.
+10. Distinguish **observed reading/delivery**, **potential access**, and **unknown coverage**.
+11. Identify impacted **data subjects/tenants** via protected identity mapping; do not conclude from aliases/fuzzy matches.
+12. Check **valid retention/hold/purpose** before deletion/restriction; a hold does not authorize reuse for other purposes.
 
-### Phase 3: sửa lỗi và kiểm chứng
+### Phase 3: fix and verify
 
-13. Sửa **classification rule/model/policy**, đồng bộ field/derived labels và approvals.
-14. Sửa **source DTO/field contract, authorization, masking/redaction, PEP configuration** nếu có lỗi downstream.
-15. Gửi **scoped copy deletion/restriction/vendor follow-up**, theo dõi active/backup/external outcomes riêng.
-16. Chạy **synthetic canary regression**, held-out evaluation, negative tests và coverage check.
-17. Không phục hồi backup nhãn cũ mà chưa áp **current classification/deletion/purpose state**.
-18. Ghi **root-cause, impacted versions, owners, severity, evidence, pending/unknowns và reassessment date**.
+13. Fix **classification rules/models/policies**, syncing field/derived labels and approvals.
+14. Fix **source DTO/field contracts, authorization, masking/redaction, and PEP configs** if downstream errors exist.
+15. Issue **scoped copy deletion/restriction/vendor follow-ups**, tracking active/backup/external outcomes separately.
+16. Run **synthetic canary regressions**, held-out evaluations, negative tests, and coverage checks.
+17. Never restore backups carrying old labels without applying **current classification/deletion/purpose state**.
+18. Document **root cause, impacted versions, owners, severity, evidence, pending/unknowns, and reassessment date**.
 
-### Phase 4: báo cáo chính xác
+### Phase 4: accurate reporting
 
-Một incident report nên gồm **reviewed label error type, first-known bad version, affected logical objects, observed/potential transfers, recipients, policy guardrails, remediation, open evidence gaps**. Nếu vendor chỉ xác nhận DELETE accepted, không ghi “mọi bản copy physically purged”. Nếu chỉ có một lỗi trong sample, không suy tổng số lỗi population mà không có sampling inference.
+An incident report should include **reviewed label error type, first-known bad version, affected logical objects, observed/potential transfers, recipients, policy guardrails, remediation, and open evidence gaps**. If a vendor only confirms `DELETE accepted`, never write "all copies physically purged." If one error appears in a sample, do not extrapolate population error totals without valid sampling inference.
 
-### Audit-of-audit và quyền xem dữ liệu
+### Audit-of-audit and data access permissions
 
-Reviewer của incident có thể cần raw evidence, nhưng business dashboard chỉ cần **safe findings và evidence_ref**. Ghi ai xem, xuất, copy hoặc đổi policy trong incident; forensic artifact có **owner, TTL/hold, restricted access, immutable/protected evidence** theo mức cần thiết. Khi kết thúc, reconcile **quarantine, temp, logs và backup lifecycle**.
+Incident reviewers may need raw evidence, while business dashboards need only **safe findings and `evidence_ref`**. Log who viewed, exported, copied, or altered policies during the incident; forensic artifacts require **owner, TTL/hold, restricted access, and immutable/protected evidence** as warranted. At closure, reconcile **quarantine, temp stores, logs, and backup lifecycles**.
 
-## 36. Bài tập thực hành: đánh giá nhãn dữ liệu trong hệ HR và thương mại
+## 36. Practical exercise: evaluating data labels in HR and commerce systems
 
-### 36.1. Đề bài
+### 36.1. Problem statement
 
-Một doanh nghiệp đa tenant có **HRIS, recruitment ATS, CRM, order service, support SaaS, data warehouse, AI summarizer, cloud storage, CI/CD và log platform**. Data inventory có các field:
+A multi-tenant enterprise runs **HRIS, recruitment ATS, CRM, order service, support SaaS, data warehouse, AI summarizer, cloud storage, CI/CD, and a log platform**. The data inventory contains:
 
 ~~~text
 employees:
@@ -1909,13 +1909,13 @@ development:
   test_dataset_ref, ci_artifact_ref, schema_version
 ~~~
 
-Tổ chức dùng taxonomy **Public, Internal, Confidential, Restricted** và content categories **PERSONAL_CONTACT, FINANCIAL, AUTH_SECRET, SENSITIVE_FREE_TEXT, HEALTH, CONTRACT, OTHER**. Một số nhãn do owner gán, nhiều nhãn kế thừa từ table, AI model phân loại free text, DLP scanner bắt secrets khi egress, còn các subprocessor có search indexes và backups.
+The organization uses the taxonomy **Public, Internal, Confidential, Restricted** and content categories **PERSONAL_CONTACT, FINANCIAL, AUTH_SECRET, SENSITIVE_FREE_TEXT, HEALTH, CONTRACT, OTHER**. Some labels are owner-assigned, many are inherited from tables, an AI model classifies free text, a DLP scanner catches secrets on egress, and subprocessors maintain search indexes and backups.
 
-Ban quản lý nhận báo cáo **label coverage 100% và accuracy 96%**. Tuy nhiên, nhóm privacy phát hiện 30 records Restricted bị classifier gắn Internal trong tập review; reviewer agreement cũng thấp ở files có OCR. Một external AI connector gửi thêm fields ngoài approved purpose, và CI job có artifact từ production snapshot trước đây.
+Management received a report stating **100% label coverage and 96% accuracy**. However, the privacy team found 30 Restricted records tagged Internal in a review set; reviewer agreement was also low on OCR files. An external AI connector transmits extra fields beyond approved purpose, and a CI job holds artifacts from a prior production snapshot.
 
-### 36.2. Dữ liệu đánh giá mẫu
+### 36.2. Sample evaluation data
 
-Một bộ 1.000 synthetic items được reviewer thẩm định theo taxonomy V5:
+A set of 1,000 synthetic items adjudicated under taxonomy V5:
 
 | Reference \\ Predicted | Public | Internal | Confidential | Restricted |
 | --- | ---: | ---: | ---: | ---: |
@@ -1924,7 +1924,7 @@ Một bộ 1.000 synthetic items được reviewer thẩm định theo taxonomy 
 | **Confidential** | 5 | 40 | 250 | 15 |
 | **Restricted** | 2 | 8 | 40 | 220 |
 
-Các số này dùng để thực hành **theo đúng mẫu**, không phải production measurements. Học viên cần tính:
+These numbers are for practicing **on the exact sample**, not production measurements. Learners must compute:
 
 ~~~text
 total = 1000
@@ -1950,205 +1950,205 @@ restricted_recall = 220 / 270 = 81.48%
 restricted_precision = 220 / 245 = 89.80%
 ~~~
 
-**Chú ý:** Số **96%** trong báo cáo cũ có thể khác **82%** ở mẫu mới do **scope, sampling design, taxonomy, model/reviewer versions hoặc source drift**. Không tự kết luận một số là gian lận hoặc model xuống cấp trước khi kiểm tra điều kiện so sánh.
+**Note:** **96%** in the old report can differ from **82%** in the new sample due to **scope, sampling design, taxonomy, model/reviewer versions, or source drift**. Do not jump to fraud or model degradation before verifying comparability conditions.
 
-### 36.3. Nhiệm vụ bắt buộc
+### 36.3. Mandatory tasks
 
-1. Mô tả **định nghĩa Label accuracy** và phân biệt accuracy, coverage, confidence, correctness của policy control.
-2. Xây **taxonomy/version registry** cho 4 tiers và multi-label categories.
-3. Viết **annotation guideline** cho email, bank account, active secret, free text, synthetic fixtures và derived output.
-4. Lập **data inventory/sampling frame** gồm field, document, nested JSON, file, log, AI summary và copies.
-5. Tách **representative probability** và **risk-enriched** sampling, chỉ rõ mục tiêu mỗi stream.
-6. Thiết kế **protected reviewer workbench**, two independent reviews và adjudication.
-7. Tính **accuracy, under-/overclassification, Restricted precision/recall/F1**, macro/micro metrics khi phù hợp.
-8. Vẽ confusion matrix và highlight **Restricted→Public/Restricted→Internal**.
-9. Tính **label coverage** từ 10.000 discovered fields với 8.000 current labeled, nêu 80% coverage.
-10. Giải thích vì sao không thể suy **population accuracy** từ mẫu risk-enriched.
-11. Minh họa CI/small-sample limitations cho ví dụ 9/10 Restricted correctly classified.
-12. Thiết kế **risk-weighted error matrix** với rationale, không bỏ hard critical failures.
-13. Đánh giá **multi-label** trên {EMAIL, PHONE, SECRET} và predicted {EMAIL, FINANCIAL}.
-14. Giải thích **partial hierarchy match** không tự đáp ứng BANK_ACCOUNT-specific masking.
-15. Đánh giá **inter-reviewer agreement**, guideline changes và reviewer bias.
-16. Thử **model confidence calibration** và abstention/coverage tradeoff.
-17. Lập **drift triggers** từ schema, model, policy, owners, new vendor/AI outputs.
-18. Thiết kế **source/derived copy label propagation tests** qua CSV, API, AI summary, search index và logs.
-19. Viết **YAML evaluation policy** có ground truth, metrics, gates, safe logging và owners.
-20. Viết **JSON annotation/evaluation report** có versions, sample method, unknowns, evidence refs.
-21. Thiết kế **PostgreSQL tables** cho runs, reference/prediction pairs, annotations và population coverage.
-22. Viết **SQL confusion/per-tier/coverage queries**, xử lý NULL/zero denominator.
-23. Dựng **Java/Spring Boot evaluator pseudocode** với trusted run ref và no raw payload.
-24. Thiết kế **CI/release gate** cho critical Restricted misses, unknown-label source fields, classifier upgrade.
-25. Đề xuất **dashboard executive vs reviewer vs SRE** có coverage và sample credibility.
-26. Xây **test matrix ít nhất 20 cases**, gồm hidden PDF, OCR, encoded secrets, unknown JSON, stale reference, duplicate item IDs.
-27. Viết **Gherkin** cho high-impact miss và downstream egress safeguard.
-28. Thiết kế **incident impact assessment** nếu một field underclassified đã được external partner nhận.
-29. Lập **retention/DSAR/copied-data workflow** cho evaluation logs, forensic evidence và source records.
-30. Xác định **remaining unknowns, false negative limits và next-review owners**.
+1. Describe the **definition of Label accuracy** and distinguish accuracy, coverage, confidence, and policy-control correctness.
+2. Build a **taxonomy/version registry** for the 4 tiers and multi-label categories.
+3. Write **annotation guidelines** for emails, bank accounts, active secrets, free text, synthetic fixtures, and derived outputs.
+4. Establish the **data inventory/sampling frame** across fields, documents, nested JSON, files, logs, AI summaries, and copies.
+5. Separate **representative probability** and **risk-enriched** sampling, stating each stream's objective.
+6. Design a **protected reviewer workbench**, two independent reviews, and adjudication.
+7. Compute **accuracy, under-/overclassification, Restricted precision/recall/F1**, and macro/micro metrics where appropriate.
+8. Draw the confusion matrix and highlight **Restricted→Public/Restricted→Internal**.
+9. Compute **label coverage** from 10,000 discovered fields with 8,000 current labeled, showing 80% coverage.
+10. Explain why **population accuracy** cannot be inferred from a risk-enriched sample.
+11. Illustrate CI/small-sample limits using the 9/10 Restricted correctly classified example.
+12. Design a **risk-weighted error matrix** with rationale, without dropping hard critical failures.
+13. Evaluate **multi-label** performance on {EMAIL, PHONE, SECRET} vs predicted {EMAIL, FINANCIAL}.
+14. Explain why a **partial hierarchy match** does not satisfy BANK_ACCOUNT-specific masking.
+15. Evaluate **inter-reviewer agreement**, guideline changes, and reviewer bias.
+16. Test **model confidence calibration** and the abstention/coverage tradeoff.
+17. Define **drift triggers** from schemas, models, policies, owners, and new vendor/AI outputs.
+18. Design **source/derived copy label propagation tests** across CSV, API, AI summary, search index, and logs.
+19. Write a **YAML evaluation policy** with ground truth, metrics, gates, safe logging, and owners.
+20. Write a **JSON annotation/evaluation report** with versions, sampling method, unknowns, and evidence refs.
+21. Design **PostgreSQL tables** for runs, reference/prediction pairs, annotations, and population coverage.
+22. Write **SQL confusion/per-tier/coverage queries**, handling NULLs and zero denominators.
+23. Build **Java/Spring Boot evaluator pseudocode** with trusted run refs and no raw payloads.
+24. Design **CI/release gates** for critical Restricted misses, unknown-label source fields, and classifier upgrades.
+25. Propose **executive vs reviewer vs SRE dashboards** showing coverage and sample credibility.
+26. Build a **test matrix of at least 20 cases**, covering hidden PDFs, OCR, encoded secrets, unknown JSON, stale references, and duplicate item IDs.
+27. Write **Gherkin** for high-impact misses and downstream egress safeguards.
+28. Design an **incident impact assessment** if an underclassified field was already received by an external partner.
+29. Establish a **retention/DSAR/copied-data workflow** for evaluation logs, forensic evidence, and source records.
+30. Identify **remaining unknowns, false-negative limits, and next-review owners**.
 
-### 36.4. Sản phẩm nộp và rubric
+### 36.4. Deliverables and rubric
 
-| Hạng mục | Kỳ vọng |
+| Criterion | Expectation |
 | --- | --- |
-| **Metric correctness** | Đúng tử/mẫu, per-tier metrics, unknown denominator và assumptions. |
-| **Ground truth integrity** | Version, reviewer independence, adjudication và evidence refs. |
-| **Sampling/statistics** | Representative vs risk-enriched, weighted/CI caveats. |
-| **Security effect** | Label-driven DLP/masking/IAM/retention được test độc lập. |
-| **Operationalization** | SQL/Java/YAML/JSON, CI gate, ownership, drift và triage. |
-| **Privacy and lifecycle** | Không làm lộ raw PII trong evaluation, review permissions/TTL. |
-| **Transparency** | No whole-population or incident claims from biased sample alone. |
+| **Metric correctness** | Accurate numerators/denominators, per-tier metrics, unknown denominators, and assumptions. |
+| **Ground truth integrity** | Versions, reviewer independence, adjudication, and evidence refs. |
+| **Sampling/statistics** | Representative vs risk-enriched, weighting/CI caveats. |
+| **Security effect** | Label-driven DLP/masking/IAM/retention independently tested. |
+| **Operationalization** | SQL/Java/YAML/JSON, CI gates, ownership, drift, and triage. |
+| **Privacy and lifecycle** | No raw PII leaked in evaluation; review permissions/TTL. |
+| **Transparency** | No whole-population or incident claims from biased samples alone. |
 
-Người học nộp **metric dictionary, annotation guideline, sampling plan, confusion/calculation sheet, SQL design, YAML/JSON examples, code pseudocode, test matrix, Gherkin, dashboard mockups và incident runbook**. Bài chưa đạt nếu chỉ báo “accuracy = 82%” mà không có **50 Restricted misses, 105 underclassification, label coverage, sample design và downstream safeguards**.
+Learners submit **metric dictionary, annotation guideline, sampling plan, confusion/calculation sheet, SQL design, YAML/JSON examples, code pseudocode, test matrix, Gherkin, dashboard mockups, and incident runbook**. A submission is incomplete if it reports only "accuracy = 82%" without **50 Restricted misses, 105 underclassifications, label coverage, sample design, and downstream safeguards**.
 
-## 37. Anti-pattern thường gặp khi đo Label accuracy
+## 37. Common anti-patterns when measuring Label accuracy
 
-| Anti-pattern | Vì sao sai/rủi ro | Hướng khắc phục |
+| Anti-pattern | Why wrong/risky | Remediation |
 | --- | --- | --- |
-| **Label coverage = accuracy.** | Có nhãn không nghĩa là đúng. | Báo coverage/accuracy riêng và cùng scope. |
-| **Accuracy 99% = Restricted an toàn.** | Lớp hiếm có thể bị miss gần hết. | Per-class recall, critical FN, confusion matrix. |
-| **Chỉ tính micro-F1 cho 4-tier single label.** | Có thể bằng accuracy, che lớp hiếm. | Macro/per-tier và severity metrics. |
-| **Không phân biệt under và over.** | Không thấy chiều lỗi làm yếu bảo vệ. | Ordinal error direction và impact. |
-| **Coi mọi error cost ngang nhau.** | Restricted→Public khác Internal→Confidential. | Risk-weighted review và hard gates. |
-| **Dùng cost score để bỏ qua critical FN.** | Trung bình tốt che lỗi nghiêm trọng. | Separate prohibited critical misses. |
-| **Một nhãn cho mọi loại dữ liệu.** | Tier, category, purpose và retention khác semantics. | Separate label dimensions/rubrics. |
-| **Chỉ đánh giá classification ở table level.** | Free text và cell values có sensitive exceptions. | Field/value/document/derived review phù hợp. |
-| **Gán Public cho unknown.** | Unscannable/unlabeled data bị mở chia sẻ. | REVIEW_REQUIRED/UNKNOWN và safe fail policy. |
-| **Lấy tên cột làm ground truth.** | internal_note có thể chứa secret/PII. | Content/context annotation và owner review. |
-| **Model prediction là reference label.** | Self-confirming evaluation. | Independent reviewers/adjudication. |
-| **Reviewer đồng thuận = chắc chắn đúng.** | Cùng có thể hiểu sai guideline/bỏ hidden content. | Policy owner validation, challenge cases. |
-| **Không ghi reviewer disagreement.** | Policy ambiguity bị che. | Independent annotation và disagreement metrics. |
-| **Reference không có version.** | Prediction V4 bị so reference V1. | Source/taxonomy/reference snapshot bindings. |
-| **Thay policy mà giữ nguyên historical accuracy.** | Semantics đổi nên trend không comparable. | Versioned revisions/migration notes. |
-| **Chỉ lấy mẫu từ labeled objects.** | Unknown/missing labels biến mất. | Population inventory frame và unknown counts. |
-| **Chỉ review detector positives.** | Bỏ false negatives. | Random negatives + independent ground truth. |
-| **Oversample Restricted rồi nói prevalence thật.** | Biased class proportions. | Design weights hoặc sample-scoped claims. |
-| **Không có mẫu số nhưng báo 100%.** | Không biết có positive/no prediction không. | Explicit NO_DATA/UNDEFINED. |
-| **0 lỗi trong 10 items = không thể có lỗi.** | CI rộng, test corpus nhỏ. | N, interval/limits, challenge and drift tests. |
-| **Bỏ unreviewable khỏi báo cáo.** | Hard files biến mất khỏi denominator nhìn thấy. | Missingness/coverage và risk treatment. |
-| **Lấy Wilson CI trên mẫu có bias như ngẫu nhiên.** | Coverage/statistical assumptions sai. | Sampling design-aware CI và method disclosure. |
-| **Cộng rates các strata không có weights.** | Oversampling làm overall estimate sai. | Probability weights / cohort-only outputs. |
-| **Coi high confidence là quyền bỏ review.** | Model confidence chưa calibrated. | Calibration, critical FN, abstention control. |
-| **Report accuracy của auto-assigned subset như toàn bộ.** | Không thấy 70% REVIEW_PENDING. | Coverage và backlog song hành. |
-| **Gộp overrides với raw model predictions.** | Không đo được model errors thực. | Raw prediction vs effective assigned label. |
-| **Owner hạ nhãn vô thời hạn để tránh DLP.** | Permanent policy bypass. | Time-bound reason/approval/override audit. |
-| **Gắn mọi thứ Restricted để tăng recall.** | Overclassification/operational bypass, precision giảm. | Balanced metrics, context-specific policy. |
-| **Plain hash/ID giả được gọi anonymous.** | Dictionary/reidentification linkage. | Transformation evidence và linkability review. |
-| **Một tier model để quyết định cả sharing policy.** | Purpose/tenant/recipient không trong tier. | Policy PDP/PEP độc lập và verified context. |
-| **Nhãn đúng nên không cần DLP.** | Control disabled/gaps vẫn rò. | End-to-end field/egress/recipient tests. |
-| **Nhãn đúng nên không cần masking.** | Raw sensitive data vẫn exposed. | Action-specific masking/redaction. |
-| **Nhãn đúng nên retention tự đúng.** | TTL/copies/backups không thực thi. | Label-to-schedule mapping và deletion evidence. |
-| **Không kiểm tra nhãn trên CSV export.** | Metadata mất khi format đổi. | Propagation/reclassification trước egress. |
-| **Nhãn source áp cho mọi AI output y nguyên.** | Derivative có thể nhạy hơn/ít hơn theo context. | Evaluate actual output và residual risk. |
-| **AI summary tự không có PII.** | Inferences/join keys vẫn nhạy cảm. | Derived output/category review. |
-| **Ảnh đã crop là đủ.** | EXIF/face/background còn. | Metadata/modality risk tests. |
-| **PDF black rectangle là redaction.** | Text layer/OCR vẫn đọc được. | Actual redaction verification. |
-| **Scanner không hỗ trợ file thì gọi sạch.** | Blind spot biến thành FN bị ẩn. | UNSUPPORTED/QUARANTINE policy. |
-| **Không tái đánh giá khi schema mới.** | Sensitive field mới bị bỏ sót. | Change trigger và unknown-field deny. |
-| **Không có source discovery thì metric coverage vẫn 100%.** | Sample frame thiếu assets. | Independent inventory/health metric. |
-| **CI dùng full production snapshot.** | Evaluation làm lộ raw data. | Synthetic/approved restricted review. |
-| **Trộn test fixtures với production incident sample.** | False metrics và privacy risk. | Provenance, evaluation cohort separation. |
-| **Đặt locked holdout trong training.** | Data leakage/memorization. | Governance-separated holdout và review. |
-| **Không test rollback/historical copies.** | Old labels restore access sai. | Current-state reconciliation on restore. |
-| **Nhãn sai = confirmed data breach.** | Misclassification chưa chắc data delivered. | Observed/potential/copy outcome review. |
-| **Không tra recipients khi phát hiện mislabel.** | Bỏ qua copies có thể đã được xuất. | Scoped impact, vendor/offline copy register. |
-| **Sửa model rồi tự báo xóa mọi dữ liệu.** | Historical exports và backup còn. | Deletion target outcomes riêng. |
-| **Log raw sample lên dashboard.** | Classification QA thành kho PII/secret phụ. | Safe metadata, protected evidence refs. |
-| **Reviewer có quyền mọi tenant vì cần đánh giá.** | Overprivileged access. | Case-scoped IAM và audit-of-audit. |
-| **Cohort một cá nhân được hiển thị công khai.** | Sensitive inference từ metric breakdown. | Small-cell suppression và restricted drill-down. |
-| **Không gắn owner/expiry cho reference dataset.** | Evidence/data lưu vô thời hạn. | Retention/hold/copy map. |
-| **Một release test pass nghĩa là mọi phiên bản sau an toàn.** | Data/policy drift. | Monitored rollout, scheduled/triggered re-evaluation. |
-| **Accuracy cải thiện vì giảm số cases khó.** | Selection bias/game metric. | Sample counts, segment continuity và audit. |
-| **Một metric label accuracy được dùng làm compliance score.** | Không đo authorization, minimization, deletion. | Balanced control scorecard. |
-| **Không thử multi-label categories.** | Tier đúng nhưng secret/financial mask thiếu. | Content-category metrics và policy consistency tests. |
-| **Hierarchy partial credit cho phép bỏ child security controls.** | Parent match không đủ redact bank account. | Required child-category hard policy. |
-| **Một bảng risk-cost là pháp lý tuyệt đối.** | Risk khác source/recipient/subject. | Context-based approved matrix và evidence. |
-| **Metric source không có audit/denominator.** | Không phát hiện sai counts/double joins. | Versioned evaluation runs và query tests. |
+| **Label coverage = accuracy.** | Having a label does not mean it is right. | Report coverage and accuracy separately with scope. |
+| **99% accuracy = Restricted is safe.** | Rare classes can be mostly missed. | Per-class recall, critical FNs, confusion matrix. |
+| **Computing only micro-F1 on 4-tier single-label.** | Equals accuracy, masking rare classes. | Macro/per-tier and severity metrics. |
+| **Not separating under- and overclassification.** | Hides error direction that weakens protection. | Ordinal error direction and impact. |
+| **Treating all error costs equally.** | Restricted→Public differs from Internal→Confidential. | Risk-weighted review and hard gates. |
+| **Using cost scores to waive critical FNs.** | Good averages mask severe errors. | Separate prohibited critical misses. |
+| **One label for every kind of data.** | Tier, category, purpose, and retention differ semantically. | Separate label dimensions/rubrics. |
+| **Evaluating classification only at table level.** | Free text and cell values have sensitive exceptions. | Appropriate field/value/document/derived review. |
+| **Defaulting unknown to Public.** | Unscannable/unlabeled data gets exposed. | REVIEW_REQUIRED/UNKNOWN and safe-fail policy. |
+| **Using column names as ground truth.** | `internal_note` can contain secrets/PII. | Content/context annotation and owner review. |
+| **Model predictions as reference labels.** | Self-confirming evaluation. | Independent reviewers/adjudication. |
+| **Reviewer agreement = guaranteed right.** | Both can misread guidelines or miss hidden content. | Policy owner validation, challenge cases. |
+| **Not recording reviewer disagreement.** | Masks policy ambiguity. | Independent annotation and disagreement metrics. |
+| **Unversioned references.** | V4 predictions compared to V1 references. | Source/taxonomy/reference snapshot bindings. |
+| **Changing policy while keeping historical accuracy.** | Semantics shifted; trends become incomparable. | Versioned revisions/migration notes. |
+| **Sampling only from labeled objects.** | Unknown/missing labels disappear. | Population inventory frame and unknown counts. |
+| **Reviewing only detector positives.** | Misses false negatives. | Random negatives + independent ground truth. |
+| **Oversampling Restricted then claiming true prevalence.** | Biased class proportions. | Design weights or sample-scoped claims. |
+| **Reporting 100% with zero denominator.** | Unknown whether positives/predictions existed. | Explicit NO_DATA/UNDEFINED. |
+| **0 errors in 10 items = impossible to err.** | Wide CI, tiny test corpus. | N, intervals/limits, challenge and drift tests. |
+| **Dropping unreviewable items from reports.** | Hard files vanish from the visible denominator. | Missingness/coverage and risk treatment. |
+| **Applying iid Wilson CI to biased samples.** | Coverage/statistical assumptions violated. | Sampling-design-aware CI and method disclosure. |
+| **Averaging stratum rates without weights.** | Oversampling distorts overall estimate. | Probability weights / cohort-only outputs. |
+| **Treating high confidence as skipping review.** | Model confidence may be uncalibrated. | Calibration, critical FNs, abstention controls. |
+| **Reporting auto-assigned accuracy as overall.** | Hides 70% REVIEW_PENDING. | Coverage and backlog reported alongside. |
+| **Mixing overrides with raw model predictions.** | Hides true model errors. | Raw prediction vs effective assigned label. |
+| **Owners downgrading labels indefinitely to bypass DLP.** | Permanent policy bypass. | Time-bound reason/approval/override audit. |
+| **Tagging everything Restricted to boost recall.** | Overclassification/operational bypass, lower precision. | Balanced metrics, context-specific policies. |
+| **Plain hashes/fake IDs called anonymous.** | Dictionary/reidentification linkage. | Transformation evidence and linkability review. |
+| **One tier model deciding all sharing policies.** | Purpose/tenant/recipient are not inside tier. | Independent PDP/PEP and verified context. |
+| **Accurate labels mean no DLP needed.** | Disabled controls/gaps still leak. | End-to-end field/egress/recipient tests. |
+| **Accurate labels mean no masking needed.** | Raw sensitive data remains exposed. | Action-specific masking/redaction. |
+| **Accurate labels mean retention enforces itself.** | TTLs/copies/backups remain unexecuted. | Label-to-schedule mapping and deletion evidence. |
+| **Not checking labels on CSV exports.** | Metadata lost when format changes. | Propagation/reclassification before egress. |
+| **Applying source labels verbatim to all AI outputs.** | Derivatives may be more or less sensitive by context. | Evaluate actual output and residual risk. |
+| **Assuming AI summaries have no PII.** | Inferences/join keys remain sensitive. | Derived output/category review. |
+| **Cropping an image is enough.** | EXIF/faces/backgrounds remain. | Metadata/modality risk tests. |
+| **Black rectangle in PDF is redaction.** | Text layer/OCR remains readable. | Actual redaction verification. |
+| **Calling unsupported scanner files clean.** | Blind spots become hidden FNs. | UNSUPPORTED/QUARANTINE policy. |
+| **Not re-evaluating on new schemas.** | New sensitive fields get missed. | Change triggers and unknown-field deny. |
+| **No source discovery yet coverage stays 100%.** | Sample frame misses assets. | Independent inventory/health metrics. |
+| **CI uses full production snapshots.** | Evaluation exposes raw data. | Synthetic/approved restricted review. |
+| **Mixing test fixtures with production incident samples.** | False metrics and privacy risk. | Provenance and evaluation cohort separation. |
+| **Putting locked holdout in training.** | Data leakage/memorization. | Governance-separated holdout and review. |
+| **Not testing rollbacks/historical copies.** | Old labels restore wrong access. | Current-state reconciliation on restore. |
+| **Wrong label = confirmed data breach.** | Misclassification does not guarantee data delivered. | Observed/potential/copy outcome review. |
+| **Not checking recipients on mislabel discovery.** | Misses copies already exported. | Scoped impact, vendor/offline copy register. |
+| **Fixing model then claiming all data deleted.** | Historical exports and backups remain. | Separate per-target deletion outcomes. |
+| **Logging raw samples to dashboards.** | Classification QA becomes a secondary PII/secret store. | Safe metadata, protected evidence refs. |
+| **Reviewers granted access to all tenants for evaluation.** | Overprivileged access. | Case-scoped IAM and audit-of-audit. |
+| **Displaying single-person cohorts publicly.** | Sensitive inference from metric breakdowns. | Small-cell suppression and restricted drill-down. |
+| **No owner/expiry on reference datasets.** | Evidence/data retained indefinitely. | Retention/hold/copy map. |
+| **One passing release test means future releases are safe.** | Data/policy drift. | Monitored rollouts, scheduled/triggered re-evaluation. |
+| **Accuracy rises by removing hard cases.** | Selection bias/metric gaming. | Sample counts, segment continuity, and audits. |
+| **One label accuracy metric used as compliance score.** | Ignores authorization, minimization, deletion. | Balanced control scorecard. |
+| **Not testing multi-label categories.** | Tier right yet secret/financial masking missing. | Content-category metrics and policy consistency tests. |
+| **Hierarchy partial credit skips child security controls.** | Parent match insufficient to redact bank accounts. | Required child-category hard policies. |
+| **One risk-cost table treated as absolute law.** | Risk varies by source/recipient/subject. | Context-based approved matrices and evidence. |
+| **Metric sources lack audits/denominators.** | Fails to catch wrong counts/double joins. | Versioned evaluation runs and query tests. |
 
-## 38. Checklist chất lượng Label accuracy
+## 38. Label accuracy quality checklist
 
-### A. Phạm vi và taxonomy
+### A. Scope and taxonomy
 
-1. **Đã xác định mục tiêu đánh giá nhãn tier, category, purpose hay retention chưa?**
-2. **Đã ghi taxonomy và policy version, ordered tiers, allowed categories chưa?**
-3. **Có tiêu chí phân biệt Public/Internal/Confidential/Restricted theo data type/context không?**
-4. **Có phân biệt label content với quyền tenant, purpose và recipient không?**
-5. **Đã định nghĩa đơn vị field/value/record/document/log/copy/AI output chưa?**
-6. **Có source inventory và sampling frame theo snapshot, với owner/last discovery không?**
-7. **Có cách xử lý UNKNOWN/UNSUPPORTED/UNLABELED mà không tự coi Public không?**
-8. **Có ghi effective assignment và provenance (auto/manual/inherited/override) không?**
-9. **Có tách structured, unstructured, media, nested JSON và derived outputs không?**
-10. **Có mapping label → required controls riêng theo action không?**
+1. **Have we defined whether evaluation targets tier, category, purpose, or retention labels?**
+2. **Are taxonomy and policy versions, ordered tiers, and allowed categories documented?**
+3. **Are criteria clear for distinguishing Public/Internal/Confidential/Restricted by data type/context?**
+4. **Are content labels distinguished from tenant, purpose, and recipient permissions?**
+5. **Are units defined for fields/values/records/documents/logs/copies/AI outputs?**
+6. **Are source inventories and sampling frames snapshot-bound with owners and last discovery times?**
+7. **Are UNKNOWN/UNSUPPORTED/UNLABELED items handled without defaulting to Public?**
+8. **Are effective assignments and provenance (auto/manual/inherited/override) recorded?**
+9. **Are structured, unstructured, media, nested JSON, and derived outputs separated?**
+10. **Are label → required control mappings defined per action?**
 
-### B. Ground truth và review
+### B. Ground truth and review
 
-11. **Annotation guideline có examples, edge cases, precedence, business contexts không?**
-12. **Reference được binding với content version/source snapshot/taxonomy version chưa?**
-13. **Ground truth độc lập với model prediction và tuning set chưa?**
-14. **Có independent review/adjudication cho high-risk cases không?**
-15. **Có lưu raw reviewer agreement/disagreement với version và rationale không?**
-16. **Có trạng thái CONCLUSIVE/CONTESTED/UNREVIEWABLE/REVIEW_PENDING không?**
-17. **Có owner cho policy ambiguity và drift resolution không?**
-18. **Có audit của reviewer override/downgrade và validity window không?**
-19. **Reviewer access có giới hạn theo tenant, purpose, sample size và case không?**
-20. **Có protected evidence/workbench thay raw exports và general dashboard không?**
+11. **Do annotation guidelines include examples, edge cases, precedence, and business context?**
+12. **Are references bound to content version/source snapshot/taxonomy version?**
+13. **Is ground truth independent of model predictions and tuning sets?**
+14. **Do high-risk cases receive independent review/adjudication?**
+15. **Are raw reviewer agreements/disagreements stored with versions and rationale?**
+16. **Are CONCLUSIVE/CONTESTED/UNREVIEWABLE/REVIEW_PENDING states supported?**
+17. **Are owners assigned for policy ambiguity and drift resolution?**
+18. **Are reviewer overrides/downgrades audited with validity windows?**
+19. **Is reviewer access scoped by tenant, purpose, sample size, and case?**
+20. **Are protected evidence/workbenches used instead of raw exports and general dashboards?**
 
-### C. Sampling và thống kê
+### C. Sampling and statistics
 
-21. **Representative probability sample và risk-enriched sample được tách chưa?**
-22. **Có sampling frame, inclusion probabilities/weights cho population estimates không?**
-23. **Có negative samples để phát hiện FN, không chỉ samples detector positives không?**
-24. **Có stratification cho Restricted, secret, media, new schema và source changes không?**
-25. **Metric có công bố numerator/denominator và reference-positive count không?**
-26. **Có xử lý no-positive/no-predicted-positive/zero denominator thành NO_DATA/UNDEFINED không?**
-27. **Có CI hoặc statement limitations phù hợp sampling design không?**
-28. **Có xử lý nonresponse/unsupported/unknown items công khai không?**
-29. **Có minimum N/CI và high-risk policy gates riêng không?**
-30. **Không suy production prevalence từ risk-enriched sample chứ?**
+21. **Are representative probability samples and risk-enriched samples separated?**
+22. **Do population estimates specify sampling frames and inclusion probabilities/weights?**
+23. **Are negative samples included to catch FNs, not just detector positives?**
+24. **Is stratification applied for Restricted, secrets, media, new schemas, and source changes?**
+25. **Do metrics publish numerators/denominators and reference-positive counts?**
+26. **Are no-positive/no-predicted-positive/zero-denominator cases handled as NO_DATA/UNDEFINED?**
+27. **Are CIs or limitation statements appropriate to the sampling design?**
+28. **Are nonresponse/unsupported/unknown items reported transparently?**
+29. **Are minimum N/CI thresholds and high-risk policy gates defined separately?**
+30. **Do we avoid inferring production prevalence from risk-enriched samples?**
 
-### D. Metrics và lỗi quan trọng
+### D. Metrics and critical errors
 
-31. **Có confusion matrix multi-class với reference rows/prediction columns không?**
-32. **Có exact accuracy, per-tier precision/recall/F1 và sample counts không?**
-33. **Có macro/weighted/micro distinction và label-universe assumptions không?**
-34. **Có separate under-/overclassification và critical tier-distance findings không?**
-35. **Có risk-weighted error với policy rationale, nhưng không che hard critical misses không?**
-36. **Có multi-label category F1/exact-set metrics khi object chứa nhiều loại dữ liệu không?**
-37. **Có hierarchy-aware partial credit chỉ là metric phụ, không thay child controls không?**
-38. **Có label coverage/freshness/unknown rate và auto-coverage/abstention backlog không?**
-39. **Có reviewer agreement, model confidence calibration và drift indicators không?**
-40. **Có explicit sample/metric/taxonomy version và comparable cohort trend không?**
+31. **Is there a multi-class confusion matrix with reference rows and prediction columns?**
+32. **Are exact accuracy, per-tier precision/recall/F1, and sample counts reported?**
+33. **Are macro/weighted/micro distinctions and label-universe assumptions explicit?**
+34. **Are under-/overclassification and critical tier-distance findings separated?**
+35. **Is risk-weighted error paired with policy rationale without hiding hard critical misses?**
+36. **Are multi-label category F1/exact-set metrics tracked when objects hold multiple data types?**
+37. **Is hierarchy-aware partial credit kept strictly secondary without replacing child controls?**
+38. **Are label coverage/freshness/unknown rates and auto-coverage/abstention backlogs tracked?**
+39. **Are reviewer agreement, model confidence calibration, and drift indicators tracked?**
+40. **Are sample/metric/taxonomy versions and comparable cohort trends explicit?**
 
-### E. Downstream controls và lifecycle
+### E. Downstream controls and lifecycle
 
-41. **Có test label-driven DLP, masking, IAM, field sharing và recipients không?**
-42. **Có kiểm tra source-side purpose-to-field contracts và unknown-field reject không?**
-43. **Có lineage từ source tới CSV/API/AI summary/search/log/backup copies không?**
-44. **Có reclassification/review derived outputs, không tự hạ nhãn theo tên transform không?**
-45. **Có đánh giá label error impact đến actual exposure vs potential access không?**
-46. **Có deletion/restriction per-target cho copies phát sinh do misclassification không?**
-47. **Có current-state restore/replay guard để không mở lại dữ liệu hết điều kiện không?**
-48. **Có retention/hold/reviewer access riêng cho reference và forensic content không?**
-49. **DLP/analytics logs có tránh raw PII, secrets, attachments và prompts không?**
-50. **Có audit-of-audit đối với evaluation, override và evidence access không?**
+41. **Are label-driven DLP, masking, IAM, field sharing, and recipients tested?**
+42. **Are source-side purpose-to-field contracts and unknown-field rejections verified?**
+43. **Is lineage tracked from sources to CSV/API/AI summaries/search/log/backup copies?**
+44. **Are derived outputs reclassified/reviewed rather than downgraded by transform name?**
+45. **Is label error impact assessed as actual exposure vs potential access?**
+46. **Are per-target deletion/restriction actions tracked for copies created by misclassification?**
+47. **Do restore/replay guards reconcile current state before re-exposing expired data?**
+48. **Are separate retention/hold/reviewer access rules enforced for references and forensic content?**
+49. **Do DLP/analytics logs avoid raw PII, secrets, attachments, and prompts?**
+50. **Is audit-of-audit enforced on evaluations, overrides, and evidence access?**
 
-### F. Triển khai và cải tiến
+### F. Deployment and continuous improvement
 
-51. **Classifier/rule CI có locked holdout và synthetic adversarial tests không?**
-52. **Có hard release gates cho critical Restricted/active-secret miss không?**
-53. **Có test new schema, hidden PDF/sheet, OCR/audio, JSON và unsupported formats không?**
-54. **Có theo dõi label-to-policy failure sau model rollout không?**
-55. **Có versioned baseline, canary, rollback và impact review cho historical copies không?**
-56. **Có dashboard role-based với known gaps, coverage và sampling confidence không?**
-57. **Có tránh tối ưu KPI bằng cách bỏ difficult records, skip review hoặc hạ detector sensitivity không?**
-58. **Có runbook triage/reclassification/incident khi phát hiện mislabel nghiêm trọng không?**
-59. **Có owner, due date, remediation/evidence state cho mỗi open misclassification gap không?**
-60. **Có ghi rõ những kết luận không thể chứng minh từ label accuracy hoặc missing ground truth không?**
+51. **Do classifier/rule CI pipelines include locked holdouts and synthetic adversarial tests?**
+52. **Are there hard release gates for critical Restricted/active-secret misses?**
+53. **Are new schemas, hidden PDFs/sheets, OCR/audio, JSON, and unsupported formats tested?**
+54. **Are label-to-policy failures monitored after model rollouts?**
+55. **Are versioned baselines, canaries, rollbacks, and historical-copy impact reviews in place?**
+56. **Are role-based dashboards showing known gaps, coverage, and sampling confidence?**
+57. **Is KPI gaming (dropping hard records, skipping reviews, lowering sensitivity) prevented?**
+58. **Do triage/reclassification/incident runbooks exist for critical mislabeling?**
+59. **Does every open misclassification gap have an owner, due date, and remediation/evidence state?**
+60. **Are conclusions that cannot be proven from label accuracy or missing ground truth explicitly stated?**
 
-## 39. Tổng kết
+## 39. Summary
 
-**Label accuracy** đo mức độ nhãn phân loại khớp với **reference có bằng chứng và đúng phiên bản**, không chỉ đo bao nhiêu đối tượng được gắn nhãn. Với tài sản số có **Public, Internal, Confidential, Restricted**, accuracy tổng cần đi cùng **per-class precision, recall, F1, confusion matrix, under-/overclassification và severity of critical misses**. Trong bài toán multi-label, phải xem **missing categories, label universe, hierarchy và policy-to-content consistency**, không chỉ một nhãn đơn.
+**Label accuracy** measures how faithfully classification labels match **evidence-backed, properly versioned references**, not merely how many objects carry a tag. For digital assets spanning **Public, Internal, Confidential, Restricted**, overall accuracy must be paired with **per-class precision, recall, F1, confusion matrices, under-/overclassification, and critical-miss severity**. In multi-label tasks, inspect **missing categories, label universes, hierarchies, and policy-to-content consistency**, never a single label alone.
 
-Muốn kết luận đáng tin, phải có **population/sampling frame, conclusive ground truth, reviewer agreement, version/timestamp bindings, representative vs risk-enriched samples, CI/limitations, unknown/unsupported coverage và drift monitoring**. Một hệ có **97% accuracy nhưng 50% Restricted recall** chưa đáp ứng mục tiêu bảo vệ dữ liệu nhạy cảm. Ngược lại, gắn tất cả Restricted để tránh FN cũng có thể gây overclassification nghiêm trọng và tạo bypass behavior.
+Credible conclusions require **population/sampling frames, conclusive ground truth, reviewer agreement, version/timestamp bindings, separate representative vs risk-enriched samples, CIs/limitations, unknown/unsupported coverage, and drift monitoring**. A system with **97% accuracy yet 50% Restricted recall** fails to protect sensitive data. Conversely, tagging everything Restricted to avoid FNs triggers severe overclassification and drives bypass behavior.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, nhãn là **đầu vào cho các quyết định kiểm soát**: field-level sharing, masking/redaction, DLP, key/IAM policy, retention/deletion, bảo vệ log, bản sao, dữ liệu kiểm thử và subprocessor flows. Vì thế **nhãn đúng chưa chứng minh kiểm soát chạy đúng**, và nhãn sai chưa tự chứng minh actual leak. Phải kiểm tra **source-to-recipient purpose, transfer/copy outcomes, unauthorized access, data minimization, deletion/restore safeguards**, cùng việc reviewer/metric store không giữ raw customer data vượt nhu cầu.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, labels are **inputs to control decisions**: field-level sharing, masking/redaction, DLP, key/IAM policies, retention/deletion, and protection of logs, copies, test data, and subprocessor flows. Therefore, **accurate labels do not prove controls work**, and wrong labels do not prove an actual leak occurred. Verify **source-to-recipient purposes, transfer/copy outcomes, unauthorized access, data minimization, and deletion/restore safeguards**, while ensuring reviewer/metric stores never retain raw customer data beyond necessity.
 
-Một báo cáo chất lượng tốt trả lời **nhãn nào sai, sai theo hướng nào, lớp nhạy cảm hiếm nào bị bỏ sót, sample/ground truth có đáng tin không, bao nhiêu assets chưa được inspect, changes nào làm metric drift, control downstream nào bị tác động và remediation nào đã xác minh**. Khi thiếu sampling hoặc evidence, ghi **NO_DATA/INSUFFICIENT_REFERENCE/UNKNOWN** với owner và kế hoạch đánh giá, không biến một số accuracy đẹp thành bảo đảm tuyệt đối rằng dữ liệu đã được phân loại và bảo vệ đúng.
+A high-quality report answers **which labels are wrong, in which direction, which rare sensitive classes are missed, whether samples/ground truth are trustworthy, how many assets remain uninspected, which changes caused metric drift, which downstream controls are impacted, and which remediations are verified**. When sampling or evidence is lacking, report **NO_DATA/INSUFFICIENT_REFERENCE/UNKNOWN** with an owner and evaluation plan — never turn a flattering accuracy figure into an absolute guarantee that data is properly classified and protected.

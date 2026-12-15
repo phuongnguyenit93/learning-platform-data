@@ -1,100 +1,100 @@
 # Business necessity
 
-## 1. Business necessity là gì?
+## 1. What is business necessity?
 
-**Business necessity (tính cần thiết cho mục đích kinh doanh/nghiệp vụ)** là việc chứng minh một hoạt động xử lý dữ liệu cụ thể thực sự cần để đạt **mục đích đã xác định, hợp lệ và có thể giải thích được**, ở mức chi tiết, quy mô, phạm vi người nhận và thời gian phù hợp. Trong quản trị dữ liệu, câu hỏi quan trọng không phải chỉ là “dữ liệu này có ích không?” mà là **“không xử lý dữ liệu này theo cách đang đề xuất thì mục tiêu nghiệp vụ có thực sự không thể đạt được, hoặc có phương án ít xâm lấn hơn đáp ứng yêu cầu tương đương không?”**.
+**Business necessity** is proving that a specific data processing activity is genuinely required to achieve an **identified, legitimate, and explainable purpose** at an appropriate level of granularity, scale, recipient scope, and duration. In data governance, the key question is not merely "is this data useful?" but rather **"without processing this data in the proposed way, would the business objective genuinely be unachievable, or is there a less intrusive alternative that meets the equivalent requirement?"**
 
-Đây là bài **“Business necessity”** thuộc chương **Mục đích xử lý** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng tới thiết kế chính sách phân loại và tối thiểu hóa dữ liệu: từ kiểm kê, nhãn nhạy cảm, mục đích sử dụng và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời. Business necessity cung cấp **lý do có thể kiểm chứng** để quyết định dữ liệu nào được thu thập, sử dụng, chia sẻ và giữ lại.
+This is the **"Business necessity"** lesson in the **Processing Purposes** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing data classification and minimization policies: from inventorying, sensitivity labels, usage purposes, and sharing scope to masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle. Business necessity provides **verifiable justification** to decide which data is collected, used, shared, and retained.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **mục tiêu kinh doanh**, **mục đích xử lý**, **sự cần thiết**, **sự thuận tiện** và **căn cứ/điều kiện được phép xử lý**.
-2. Sử dụng một quy trình đánh giá có bằng chứng để quyết định một trường dữ liệu hoặc luồng xử lý có thật sự cần thiết.
-3. Liên hệ quyết định “cần hay không” với **phân loại rủi ro**, tối thiểu hóa, phân quyền, chia sẻ và quản lý retention.
-4. Thiết kế metadata và kiểm soát kỹ thuật thể hiện **purpose binding**: mỗi hoạt động chỉ dùng đúng dữ liệu cần cho mục đích được duyệt.
-5. Nhận diện trường hợp không thể dùng lý do “phục vụ kinh doanh” để mở rộng thu thập hoặc sử dụng dữ liệu tùy ý.
-6. Rà soát, đo lường và ngừng một hoạt động xử lý khi mục đích đã kết thúc hoặc có phương án ít dữ liệu hơn.
+1. Distinguish **business objective**, **processing purpose**, **necessity**, **convenience**, and **valid processing basis/conditions**.
+2. Use an evidence-based assessment workflow to decide whether a data field or processing flow is genuinely necessary.
+3. Connect "necessary or not" decisions to **risk classification**, minimization, authorization, sharing, and retention management.
+4. Design metadata and technical controls embodying **purpose binding**: each activity uses only the data needed for the approved purpose.
+5. Identify cases where "for business purposes" cannot be used to expand collection or data usage arbitrarily.
+6. Review, measure, and terminate a processing activity once the purpose has ended or when a lower-data alternative exists.
 
-## 2. Phân biệt mục tiêu, mục đích và tính cần thiết
+## 2. Distinguishing objective, purpose, and necessity
 
-Một hệ thống bán hàng có thể có mục tiêu “tăng tỷ lệ giao hàng thành công”. Đó là **mục tiêu kinh doanh**. Mục đích xử lý cụ thể có thể là “sử dụng số điện thoại người nhận để liên lạc khi giao đơn được phân công”. Khi đã xác định mục đích, nhóm mới có thể xem **có cần số điện thoại đầy đủ không, ai cần xem, ở thời điểm nào và phải giữ tới bao giờ**.
+An e-commerce system may have the objective "increase delivery success rate." That is a **business objective**. A specific processing purpose may be "use the recipient's phone number to make contact when delivering an assigned order." Once the purpose is defined, the team can assess **whether the full phone number is needed, who needs to view it, at what time, and until when it must be kept**.
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Mục tiêu kinh doanh** | Tổ chức muốn đạt kết quả nào? | Giảm tỷ lệ đơn giao thất bại |
-| **Mục đích xử lý** | Dữ liệu được xử lý để thực hiện hoạt động cụ thể nào? | Cho phép người giao hàng liên hệ người nhận của đơn đang được giao |
-| **Business necessity** | Những dữ liệu và thao tác nào cần cho mục đích đó? Có cách ít dữ liệu hơn không? | Chỉ số điện thoại của đơn được phân công, trong giai đoạn giao hàng |
-| **Sự thuận tiện (convenience)** | Có giúp thao tác nhanh hơn nhưng không thật sự cần? | Xuất toàn bộ lịch sử số điện thoại cho mọi nhân viên để “tra cứu dễ” |
-| **Căn cứ hoặc điều kiện xử lý** | Hoạt động có được phép theo chính sách, thỏa thuận và pháp luật áp dụng không? | Căn cứ phù hợp và các điều kiện cụ thể được bộ phận có thẩm quyền xác nhận |
-| **Biện pháp bảo vệ** | Nếu được phép xử lý, làm cách nào để giảm rủi ro? | Quyền theo vai trò, giới hạn bản ghi, che thông tin, logging tối thiểu |
+| **Business objective** | What outcome does the organization want to achieve? | Reduce failed delivery rate |
+| **Processing purpose** | What specific activity is data processed to perform? | Allow the delivery courier to contact the recipient of an active order |
+| **Business necessity** | Which data and operations are needed for that purpose? Is there a lower-data way? | Only the phone number for the assigned order, during the delivery phase |
+| **Convenience** | Does it make tasks faster without being genuinely necessary? | Exporting full phone number history to all staff for "easy lookup" |
+| **Processing basis or condition** | Is the activity permitted under applicable policies, agreements, and laws? | Appropriate basis and specific conditions confirmed by authorized parties |
+| **Safeguards** | If processing is permitted, how is risk reduced? | Role-based access, record limits, masking, minimal logging |
 
-**Business necessity không tự động là căn cứ pháp lý.** Việc một hoạt động có lợi cho doanh nghiệp, hoặc thậm chí cần cho một chức năng, **không tự nó cho phép** thu thập hay chia sẻ dữ liệu cá nhân. Tùy bối cảnh và khu vực pháp lý, phải đánh giá căn cứ xử lý, nghĩa vụ thông báo, quyền của chủ thể dữ liệu, hạn chế mục đích và các điều kiện liên quan. Tính cần thiết còn phải được đánh giá **theo từng căn cứ xử lý cụ thể** nếu quy định áp dụng có yêu cầu.
+**Business necessity is not automatically a legal basis.** The fact that an activity benefits the business—or is even needed for a feature—**does not by itself permit** collecting or sharing personal data. Depending on context and jurisdiction, you must assess processing bases, notice obligations, data subject rights, purpose limitations, and related conditions. Necessity must also be evaluated **relative to each specific processing basis** if required by applicable rules.
 
-Tương tự, **người dùng đồng ý** với một hoạt động không có nghĩa mọi trường dữ liệu được thu đều cần thiết hoặc mọi mục đích khác đều phù hợp. Cần xét tính hợp lệ của sự đồng ý, phạm vi của nó và nguyên tắc hạn chế dữ liệu theo chính sách và quy định áp dụng.
+Likewise, **user consent** to an activity does not mean every collected field is necessary or every other purpose is appropriate. You must evaluate consent validity, its scope, and data minimization principles under applicable policies and regulations.
 
-### 2.1. Những lý do chưa đủ để chứng minh sự cần thiết
+### 2.1. Reasons insufficient to prove necessity
 
-- “Dữ liệu này **có thể hữu ích** khi phát triển sản phẩm sau này”.
-- “Đối thủ cũng thu thập trường đó”.
-- “Công cụ analytics mặc định gửi mọi thuộc tính”.
-- “Có dữ liệu đầy đủ sẽ dễ debug hơn”.
-- “Đã mã hóa nên có thể giữ vô thời hạn”.
-- “Nhóm khác từng xin dữ liệu, cứ giữ phòng khi họ cần lại”.
-- “Tốn thời gian sửa hệ thống cũ để bỏ trường”.
+- "This data **might be useful** for future product development."
+- "Competitors also collect that field."
+- "The analytics tool sends all attributes by default."
+- "Having full data makes debugging easier."
+- "It is encrypted, so we can keep it indefinitely."
+- "Another team asked for it once, so keep it in case they need it again."
+- "Updating the legacy system to drop the field takes too much time."
 
-Những lý do trên có thể là đầu mối để xem xét chi phí hoặc khả năng thực hiện, nhưng **không thay thế được việc mô tả mục đích cụ thể và đánh giá phương án ít xâm lấn hơn**. Đối với một số nhiệm vụ kỹ thuật, phương án thực tế cần cân bằng tính sẵn sàng, an toàn và kiểm toán; quyết định phải được giải trình bằng bằng chứng, không áp dụng khẩu hiệu “càng ít dữ liệu càng tốt” một cách máy móc.
+Those reasons may be prompts to review cost or feasibility, but they **do not replace stating a specific purpose and assessing less intrusive alternatives**. For certain technical tasks, practical solutions must balance availability, security, and auditability; decisions must be justified with evidence rather than applying "less data is always better" mechanically.
 
-## 3. Kiểm tra business necessity bằng bảy câu hỏi
+## 3. Testing business necessity with seven questions
 
-Một đánh giá có thể thực hiện theo tuần tự:
+An assessment can proceed sequentially:
 
-| Bước | Câu hỏi trọng tâm | Bằng chứng hoặc đầu ra |
+| Step | Core question | Evidence or output |
 | --- | --- | --- |
-| **1. Mục đích rõ ràng** | Mục đích cụ thể, hợp lệ và gắn với hoạt động nào? | Mô tả purpose, quy trình nghiệp vụ, chủ sở hữu |
-| **2. Kết quả cần đạt** | Hệ thống cần quyết định, tính toán hoặc hành động gì? | Điều kiện chấp nhận, đầu ra chức năng, chỉ số nghiệp vụ |
-| **3. Quan hệ nhân quả** | Dữ liệu đang xin có giúp trực tiếp hoàn thành đầu ra không? | Ánh xạ trường → chức năng/điều kiện |
-| **4. Phương án ít dữ liệu hơn** | Có thể không thu, suy ra, giảm độ chính xác, tổng hợp hoặc xử lý tại nguồn không? | Phân tích phương án và tác động tới chức năng |
-| **5. Phạm vi tối thiểu** | Cần trường nào, bao nhiêu bản ghi, bao nhiêu bên nhận, trong bao lâu? | Field scope, record scope, role scope, retention |
-| **6. Điều kiện và rủi ro** | Có căn cứ xử lý, phê duyệt, nghĩa vụ bảo vệ và rủi ro đáng kể nào? | Nhãn phân loại, security/privacy review, quyết định/ngoại lệ |
-| **7. Xác minh và rà soát** | Có thể kiểm thử rằng hệ thống chỉ xử lý đúng phạm vi đã duyệt không? | Test, audit evidence, owner, review trigger |
+| **1. Clear purpose** | Which specific, legitimate purpose and activity is it tied to? | Purpose description, business process, owner |
+| **2. Desired outcome** | What must the system decide, compute, or do? | Acceptance criteria, functional outputs, business metrics |
+| **3. Causal link** | Does the requested data directly enable completing the output? | Field → feature/condition mapping |
+| **4. Lower-data alternative** | Can it be omitted, derived, reduced in precision, aggregated, or processed at source? | Alternative analysis and functional impact |
+| **5. Minimum scope** | Which fields, how many records, how many recipients, for how long? | Field scope, record scope, role scope, retention |
+| **6. Conditions and risks** | What processing bases, approvals, protection duties, and significant risks exist? | Classification label, security/privacy review, decision/exceptions |
+| **7. Verification and review** | Can we test that the system processes only within the approved scope? | Tests, audit evidence, owner, review triggers |
 
-Nếu câu trả lời ở bước 1 quá chung như “cải thiện trải nghiệm người dùng”, chưa thể dùng nó làm lý do cho mọi hoạt động profiling, ghi log hoặc chia sẻ cho đối tác. Hãy tách mục đích thành hoạt động đo được, ví dụ: **đưa ra thời gian giao hàng dự kiến từ trạng thái vận chuyển đang hoạt động**.
+If the answer at step 1 is as vague as "improve user experience," it cannot justify all profiling, logging, or partner sharing. Break the purpose into a measurable activity, such as: **providing an estimated delivery window from active shipping status**.
 
-### 3.1. Mô hình quyết định
+### 3.1. Decision model
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất xử lý dữ liệu] --> B{Mục đích đủ cụ thể và được xem xét?}
-    B -->|Chưa| C[Làm rõ mục đích và người chịu trách nhiệm]
-    B -->|Có| D{Dữ liệu có liên hệ trực tiếp với đầu ra cần đạt?}
-    D -->|Không| E[Không thu hoặc loại khỏi luồng]
-    D -->|Có| F{Có cách ít dữ liệu hơn đáp ứng yêu cầu?}
-    F -->|Có| G[Chọn hoặc thử nghiệm phương án ít dữ liệu hơn]
-    F -->|Chưa rõ| H[Thử nghiệm phương án và thu thập bằng chứng]
-    F -->|Không| I[Giới hạn trường, bản ghi, người nhận, thời gian]
-    G --> J[Kiểm tra điều kiện xử lý và rủi ro]
+    A[Data processing proposal] --> B{Purpose sufficiently specific and reviewed?}
+    B -->|No| C[Clarify purpose and accountable owner]
+    B -->|Yes| D{Data directly linked to desired output?}
+    D -->|No| E[Do not collect or drop from flow]
+    D -->|Yes| F{Lower-data option meets requirement?}
+    F -->|Yes| G[Select or test lower-data option]
+    F -->|Unclear| H[Pilot option and gather evidence]
+    F -->|No| I[Limit fields, records, recipients, duration]
+    G --> J[Verify processing conditions and risks]
     H --> J
     I --> J
-    J --> K{Đáp ứng yêu cầu và có thẩm quyền phê duyệt?}
-    K -->|Không| L[Điều chỉnh, từ chối hoặc chuyển phê duyệt]
-    K -->|Có| M[Thực thi, kiểm chứng và rà soát]
+    J --> K{Meets requirements and authorized approval?}
+    K -->|No| L[Adjust, reject, or escalate for approval]
+    K -->|Yes| M[Enforce, verify, and review]
 ~~~
 
-Sơ đồ là khung đánh giá nội bộ. Khi cần thẩm định theo một quy định pháp lý cụ thể, tổ chức phải thực hiện đúng bài kiểm tra và nghĩa vụ riêng của quy định đó.
+This diagram is an internal assessment framework. When formal evaluation under a specific legal regulation is needed, the organization must carry out the specific tests and obligations of that regulation.
 
-## 4. Một nhu cầu nghiệp vụ có thể có nhiều phương án dữ liệu
+## 4. One business need may have multiple data options
 
-Giả sử sản phẩm cần **đếm đơn giao thành công theo tỉnh và theo tháng**. Có ít nhất ba cách thực hiện:
+Suppose the product needs to **count successful deliveries by province and by month**. There are at least three ways to implement this:
 
-| Phương án | Dữ liệu xử lý tại điểm nhận | Nhận xét |
+| Option | Data processed at receiving point | Notes |
 | --- | --- | --- |
-| **A. Export toàn bộ đơn** | Họ tên, số điện thoại, địa chỉ, mã khách hàng, thời gian, trạng thái, số tiền | Nhiều dữ liệu cá nhân không cần cho kết quả thống kê |
-| **B. Export bản ghi đã lọc** | Tỉnh, tháng, trạng thái của từng đơn | Ít trường hơn nhưng vẫn là dữ liệu ở mức bản ghi; có thể suy luận khi kết hợp |
-| **C. Tổng hợp tại nguồn** | Tỉnh, tháng, số đơn thành công | Thường phù hợp hơn nếu người nhận chỉ cần bảng tổng hợp; phải xem xét nhóm quá nhỏ |
+| **A. Export full orders** | Full name, phone number, address, customer ID, timestamps, status, amount | Extensive personal data unnecessary for statistical output |
+| **B. Export filtered records** | Province, month, status of each order | Fewer fields, yet still record-level data; linkable when combined |
+| **C. Aggregate at source** | Province, month, successful order count | Usually more appropriate if recipients only need summary tables; watch very small groups |
 
-Nếu phương án C đáp ứng chức năng và các ràng buộc hợp lý, khó giải thích việc bắt công cụ báo cáo nhận toàn bộ danh tính khách hàng chỉ vì “dễ viết truy vấn”. Ngược lại, nếu một quy trình điều tra khiếu nại hợp lệ cần kiểm tra **một đơn cụ thể**, kết quả tổng hợp không đủ; có thể cấp quyền truy cập có điều kiện vào **đúng đơn và đúng trường cần kiểm tra**.
+If option C satisfies the function and reasonable constraints, it is hard to justify forcing the reporting tool to ingest full customer identities merely because "the query is easier to write." Conversely, if a valid complaint investigation workflow needs to inspect **one specific order**, aggregated numbers are insufficient; conditional access can be granted to **that exact order and the exact fields needed for inspection**.
 
-Ví dụ SQL minh họa với hệ quản trị hỗ trợ DATE_TRUNC:
+Illustrative SQL example for databases supporting `DATE_TRUNC`:
 
 ~~~sql
 SELECT
@@ -108,112 +108,112 @@ WHERE status = 'DELIVERED'
 GROUP BY DATE_TRUNC('month', delivered_at), destination_province;
 ~~~
 
-Một truy vấn tổng hợp **không tự động bảo đảm ẩn danh**. Cần đánh giá khả năng suy ra cá nhân từ nhóm nhỏ, bộ lọc quá chi tiết hoặc kết hợp với các báo cáo khác. Quy tắc hạn chế nhóm nhỏ, kiểm soát số lần truy vấn và quyền xuất dữ liệu có thể cần thiết tùy ngữ cảnh.
+An aggregated query **does not automatically guarantee anonymity**. Evaluate the risk of inferring individuals from small groups, overly granular filters, or combinations with other reports. Small-group suppression rules, query-rate limits, and export controls may be necessary depending on context.
 
-## 5. Áp dụng necessity theo năm chiều tối thiểu hóa
+## 5. Applying necessity across five minimization dimensions
 
-Tính cần thiết không chỉ nằm ở quyết định có thu **một cột** hay không. Mỗi hoạt động xử lý cần xem ít nhất năm chiều:
+Necessity is not solely about deciding whether to collect **a single column**. Each processing activity must examine at least five dimensions:
 
-| Chiều | Ví dụ câu hỏi necessity | Cách giới hạn |
+| Dimension | Example necessity question | How to limit |
 | --- | --- | --- |
-| **Thuộc tính/độ chi tiết** | Có cần ngày sinh chính xác, hay chỉ cần kết quả xác minh đủ tuổi? | Chỉ trả kết quả kiểm tra, giảm độ chính xác, loại trường thừa |
-| **Phạm vi bản ghi** | Có cần đơn của mọi khách hàng hay chỉ đơn được phân công? | Lọc theo người dùng/tenant/đơn/khung thời gian |
-| **Thao tác xử lý** | Có cần sửa, tải xuống, sao chép hay chỉ đọc? | Quyền riêng cho read, update, export; chặn bulk export nếu không cần |
-| **Người và bên nhận** | Dịch vụ nào cần giá trị gốc, dịch vụ nào chỉ cần kết quả tổng hợp? | Tách DTO, quyền theo vai trò, mục đích, hợp đồng và phê duyệt |
-| **Thời gian tồn tại** | Cần giữ bao lâu cho chức năng, khiếu nại, kiểm toán hoặc nghĩa vụ khác? | TTL, retention schedule, xóa/khử nhận dạng khi không còn cơ sở giữ |
+| **Attributes / granularity** | Is exact date of birth needed, or only an age-threshold verification result? | Return only check outcome, reduce precision, drop surplus fields |
+| **Record scope** | Are orders of all customers needed, or only assigned orders? | Filter by user/tenant/order/time window |
+| **Processing operations** | Is editing, downloading, copying needed, or read-only? | Separate rights for read, update, export; block bulk export if unneeded |
+| **Actors and recipients** | Which services need raw values, and which need only aggregated outputs? | Separate DTOs, role/purpose permissions, contracts, and approvals |
+| **Lifespan** | How long must data be kept for function, disputes, audit, or other obligations? | TTL, retention schedules, delete/de-identify when basis expires |
 
-Ví dụ, một ứng dụng xác minh độ tuổi có thể nhận ngày sinh để kiểm tra ban đầu trong một quy trình được phép, nhưng các dịch vụ tiếp theo chỉ cần nhận **đã đạt điều kiện tuổi**. Giữ ngày sinh thật trong log chẩn đoán hoặc dashboard của toàn bộ nhân viên thường cần lời giải thích riêng, chứ không được kế thừa mục đích của bước xác minh đầu tiên.
+For example, an age-verification app may receive a date of birth for initial verification in an authorized workflow, while downstream services need only receive **age requirement met**. Keeping the real date of birth in diagnostic logs or company-wide dashboards requires separate justification rather than inheriting the first verification step's purpose.
 
-## 6. Business necessity gắn với phân loại dữ liệu
+## 6. Business necessity tied to data classification
 
-**Phân loại (classification)** trả lời mức tác động nếu dữ liệu bị tiết lộ, sửa, mất hoặc sử dụng sai. **Necessity** giúp quyết định dữ liệu đó có nên hiện diện và được xử lý tại một điểm hay không. Cần kết hợp cả hai vì một trường dữ liệu có thể vừa thật sự cần cho chức năng, vừa có mức nhạy cảm cao.
+**Classification** answers how high the impact would be if data is disclosed, altered, lost, or misused. **Necessity** helps decide whether that data should even be present and processed at a given point. Both must be combined because a field can simultaneously be genuinely required for a feature and carry high sensitivity.
 
-| Dữ liệu | Nhu cầu nghiệp vụ | Quyết định tham khảo |
+| Data | Business need | Reference decision |
 | --- | --- | --- |
-| **Địa chỉ giao hàng** | Hoàn thành đơn và xử lý giao nhận | Có thể cần ở hệ thống giao hàng trong thời gian xác định; giới hạn ai xem |
-| **Địa chỉ giao hàng** | Thống kê số đơn theo vùng | Chỉ cần địa bàn đã tổng hợp hoặc kết quả đếm, không cần địa chỉ đầy đủ tại BI |
-| **Token API đang hoạt động** | Xác thực với nhà cung cấp | Cần tại thành phần được quản lý secret; không cần trong log/test/report |
-| **Số điện thoại người nhận** | Gọi khi giao hàng thất bại | Có thể cần theo đơn được phân công; hạn chế hiển thị cho vai trò khác |
-| **Thông tin thanh toán chi tiết** | Tính doanh thu theo tháng | Thường không cần chuyển nguyên dữ liệu thanh toán vào báo cáo tổng hợp |
-| **Vị trí chính xác liên tục** | Đề xuất chi nhánh gần nhất một lần | Cần xem có thể tính tại thời điểm yêu cầu và không lưu lịch sử hay không |
+| **Shipping address** | Order fulfillment and delivery handling | May be needed in delivery system for defined timeframe; restrict who views |
+| **Shipping address** | Regional order counts | Only aggregated area or counts needed; no full address in BI |
+| **Active API token** | Authenticate with provider | Needed in secret-managed component; never in logs/tests/reports |
+| **Recipient phone number** | Call on failed delivery | May be needed per assigned order; restrict visibility for other roles |
+| **Detailed payment info** | Calculate monthly revenue | Typically no need to pass raw payment data into summary reports |
+| **Continuous exact location** | Recommend nearest branch once | Check if computed at request time without storing history |
 
-Nhãn dữ liệu **không hạ xuống** chỉ vì đã mã hóa, đặt trong mạng nội bộ hoặc chỉ có một bản ghi. Ngược lại, kết quả đã biến đổi có thể có nhãn riêng sau khi đánh giá rủi ro tái nhận dạng, quy mô, nội dung và khả năng ghép nối.
+A data label is **not downgraded** simply because it is encrypted, inside an internal network, or comprises a single record. Conversely, transformed outputs may receive their own label after assessing re-identification risk, volume, content, and joinability.
 
-**Nguyên tắc thứ tự:** nếu không cần dữ liệu, ưu tiên **không thu/không chuyển/không lưu**. Nếu thật sự cần, áp dụng phân loại và kiểm soát tương ứng. Masking, mã hóa và phân quyền làm giảm rủi ro nhưng không phải lý do để giữ dữ liệu thừa.
+**Ordering principle:** if data is unneeded, prioritize **not collecting / not transferring / not storing**. If genuinely needed, apply corresponding classification and controls. Masking, encryption, and access controls reduce risk, not justify retaining surplus data.
 
-## 7. Xuyên suốt vòng đời: không chỉ kiểm tra lúc thu thập
+## 7. Across the lifecycle: check beyond collection time
 
-Một mục đích xử lý có thể thay đổi theo thời gian. Hệ thống phải kiểm tra necessity ở cả nơi dữ liệu phát sinh, nơi nó được sao chép và nơi nó kết thúc vòng đời.
+A processing purpose can evolve over time. Systems must verify necessity where data originates, where it is copied, and where its lifecycle ends.
 
-| Giai đoạn | Ví dụ kiểm tra necessity | Biện pháp |
+| Stage | Example necessity check | Measure |
 | --- | --- | --- |
-| **Thiết kế biểu mẫu** | Trường nào thật sự cần cho chức năng hiện tại? | Bỏ trường không có lý do, chọn độ chính xác tối thiểu |
-| **API và tích hợp** | Consumer cần nhận những trường và bản ghi nào? | Request/response projection, record scope, quyền theo mục đích |
-| **Xử lý nghiệp vụ** | Chương trình cần bản gốc hay chỉ một kết quả suy ra? | Tính toán tại nguồn, trả boolean/trạng thái/tổng hợp |
-| **Analytics** | Phân tích cần định danh cá nhân hay tổng số theo nhóm? | Tổng hợp, phân tách kho ánh xạ, kiểm soát export |
-| **Log và giám sát** | Vận hành cần thông tin gì để điều tra lỗi? | Sự kiện và mã lỗi thay cho payload, tuyệt đối tránh secret |
-| **Cache/queue/file tạm** | Bản sao cần tồn tại hết vòng xử lý không? | Payload tối thiểu, TTL, dọn khi lỗi hoặc timeout |
-| **Backup/khôi phục** | Bản sao nào cần cho mục tiêu phục hồi được duyệt? | Số bản vừa đủ, quyền khôi phục, vòng đời backup |
-| **Staging/test** | Kiểm thử có cần dữ liệu production thật không? | Synthetic data, credential riêng, ngoại lệ có kiểm soát |
-| **Chia sẻ bên thứ ba** | Bên nhận cần giá trị gì, trong bao lâu, có được tái sử dụng không? | Phạm vi field/record, mục đích, điều kiện giữ và xóa |
-| **Kết thúc mục đích** | Còn nghĩa vụ giữ hoặc mục đích hợp lệ khác không? | Ngừng xử lý không còn được phép, xóa/khử nhận dạng theo chính sách |
+| **Form design** | Which fields are genuinely needed for the current feature? | Drop unjustified fields, choose minimum precision |
+| **APIs and integrations** | Which fields and records do consumers need to receive? | Request/response projections, record scopes, purpose-based rights |
+| **Business processing** | Does the program need raw values or only a derived result? | Compute at source, return boolean/status/aggregate |
+| **Analytics** | Does analysis need individual identifiers or group totals? | Aggregate, isolate mapping stores, control exports |
+| **Logs and monitoring** | What info does ops need to investigate errors? | Events and error codes instead of payloads; strictly avoid secrets |
+| **Caches / queues / temp files** | Must copies persist beyond the processing cycle? | Minimal payloads, TTLs, cleanup on failure or timeout |
+| **Backups / recovery** | Which copies are needed for approved recovery targets? | Just enough copies, restore permissions, backup lifecycle |
+| **Staging / test** | Does testing genuinely require real production data? | Synthetic data, separate credentials, controlled exceptions |
+| **Third-party sharing** | What values does the recipient need, for how long, and may they reuse? | Field/record scope, purpose, retention and deletion terms |
+| **Purpose completion** | Do retention obligations or other valid purposes remain? | Stop unpermitted processing, delete/de-identify per policy |
 
-### 7.1. Ví dụ: log phục vụ điều tra lỗi
+### 7.1. Example: logs for error investigation
 
-Một yêu cầu hỗ trợ vận hành hợp lý là biết **lệnh giao hàng bị từ chối vì đâu**. Nhưng không nhất thiết phải ghi nguyên request chứa tên, số điện thoại, địa chỉ và credential:
+A legitimate operational support need is knowing **why a delivery command was rejected**. Yet it is unnecessary to log the raw request containing name, phone number, address, and credentials:
 
 ~~~text
-# Thiết kế không phù hợp: chứa dữ liệu không cần thiết
+# Unsuitable design: contains unnecessary data
 ERROR delivery.failed payload={name: ..., phone: ..., address: ..., token: ...}
 
-# Thiết kế giảm dữ liệu
+# Data-reduced design
 ERROR delivery.failed request_id=evt-62c9
       order_ref=ORD-1024 error_code=DELIVERY_PROVIDER_TIMEOUT
       retryable=true
 ~~~
 
-Mã đơn cũng có thể liên kết với cá nhân trong hệ thống, nên vẫn cần phân quyền truy cập log và retention phù hợp. Việc **ẩn giá trị trong giao diện xem log** chưa loại dữ liệu gốc khỏi lưu trữ; cách chắc chắn hơn là không ghi payload hoặc secret tại nguồn. Nếu phát hiện credential có hiệu lực trong log, phải xử lý như vấn đề bảo mật thực tế, gồm đánh giá phạm vi lộ và thu hồi/đổi credential khi cần.
+Order IDs can still link to individuals inside the system, so log access controls and appropriate retention are still required. **Hiding values in the log viewer UI** does not remove raw data from storage; the safer method is not logging payloads or secrets at the source. If live credentials appear in logs, treat it as an actual security incident, including assessing exposure scope and revoking/rotating credentials as needed.
 
-### 7.2. Ví dụ: bản sao và backup
+### 7.2. Example: copies and backups
 
-Lý do “cần khôi phục sau sự cố” có thể giải thích việc tồn tại backup theo chính sách, nhưng **không mặc nhiên giải thích mọi bản snapshot vô hạn**. Cần tài liệu xác định mục tiêu phục hồi, khoảng giữ, quyền truy cập, vùng lưu và quy trình hết hạn. Với backup bất biến không hỗ trợ xóa chọn lọc ngay, tổ chức cần quy trình kiểm soát tồn tại tới hết hạn và ngăn khôi phục làm sống lại dữ liệu đã xóa khỏi hệ thống chính.
+"Needing incident recovery" justifies maintaining backups per policy, yet **does not automatically justify unlimited snapshots**. Documentation must specify recovery objectives, retention windows, access rights, storage regions, and expiration processes. For immutable backups lacking immediate selective deletion, organizations need controls spanning until expiration and preventing restores from resurrecting deleted data from primary systems.
 
-### 7.3. Ví dụ: dữ liệu kiểm thử
+### 7.3. Example: test data
 
-Để kiểm thử tính đúng của luồng đặt hàng, nhóm có thể tạo **đơn giả lập** với địa chỉ và số điện thoại không thuộc người thật. Nhu cầu tái hiện lỗi không tự động hợp thức hóa việc copy toàn bộ production vào staging. Nếu trường hợp đặc biệt thật sự không thể tái tạo bằng dữ liệu tổng hợp giả, cần đánh giá và phê duyệt ngoại lệ riêng, giới hạn trường/số dòng, biện pháp khử nhận dạng và lịch dọn bản sao.
+To test order flow correctness, teams can generate **synthetic orders** with fake addresses and phone numbers belonging to no real person. Reproducing a bug does not automatically legitimize copying all of production into staging. If an extraordinary case truly cannot be reproduced synthetically, evaluate and approve a specific exception limiting fields/rows, de-identification measures, and a copy cleanup schedule.
 
-## 8. Hồ sơ quyết định necessity: ghi sao để kiểm chứng được?
+## 8. Necessity decision records: how to document verifiably?
 
-Không cần một tài liệu dài cho mọi phép đọc thông thường; có thể quản lý các quyết định ở mức **purpose/processing activity**, rồi liên kết tới dữ liệu và luồng. Với xử lý nhạy cảm, thay đổi mục đích hoặc chia sẻ mới, cần mức giải trình sâu hơn.
+You do not need a lengthy document for every routine read; decisions can be managed at the **purpose/processing activity** level and linked to data and flows. Sensitive processing, purpose changes, or new sharing warrant deeper justification.
 
-### 8.1. Trường metadata cần có
+### 8.1. Essential metadata fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **purpose_id và mô tả cụ thể** | Xác định hoạt động và đầu ra dự định |
-| **business_owner/data_owner** | Ai chịu trách nhiệm, ai có thẩm quyền phê duyệt |
-| **processing_operation** | Thu thập, đọc, biến đổi, chia sẻ, xuất, lưu giữ hay xóa |
-| **data_asset và field_scope** | Tài sản/trường được phép xử lý |
-| **record_scope** | Đối tượng, tenant, thời gian và điều kiện lọc |
-| **recipients** | Ai có quyền nhận và vì mục đích nào |
-| **necessity_reason** | Vì sao từng trường hoặc thao tác cần cho đầu ra |
-| **alternatives_considered** | Phương án bỏ trường, rút gọn, tổng hợp, tính tại nguồn và lý do chọn |
-| **classification và control_refs** | Nhãn và kiểm soát tương ứng |
-| **authority_review_ref** | Quyết định/phê duyệt/căn cứ áp dụng do người có thẩm quyền xác nhận |
-| **retention_rule và deletion_trigger** | Giữ tới khi nào và khi nào chấm dứt xử lý |
-| **verification và review_trigger** | Bằng chứng, người xác minh và sự kiện rà soát lại |
+| **purpose_id and specific description** | Identifies the activity and intended output |
+| **business_owner / data_owner** | Who is accountable, who holds approval authority |
+| **processing_operation** | Collect, read, transform, share, export, retain, or delete |
+| **data_asset and field_scope** | Assets/fields permitted for processing |
+| **record_scope** | Subjects, tenants, timeframes, and filter conditions |
+| **recipients** | Who is authorized to receive and for what purpose |
+| **necessity_reason** | Why each field or operation is needed for the output |
+| **alternatives_considered** | Field removal, truncation, aggregation, source computation, and selection rationale |
+| **classification and control_refs** | Labels and corresponding controls |
+| **authority_review_ref** | Decisions/approvals/applicable bases confirmed by authorized roles |
+| **retention_rule and deletion_trigger** | Until when retained and when processing ceases |
+| **verification and review_trigger** | Evidence, verifier, and re-evaluation events |
 
-Không ghi dữ liệu nhạy cảm dạng thô vào hồ sơ necessity. Catalog nên giữ **metadata và tham chiếu** tới hệ thống chứng cứ có kiểm soát.
+Do not put raw sensitive data into necessity records. Catalogs should keep **metadata and references** to controlled evidence systems.
 
-### 8.2. YAML ví dụ cho một mục đích xử lý
+### 8.2. Example YAML for a processing purpose
 
 ~~~yaml
 purpose_id: delivery.contact_recipient
-purpose_name: "Liên hệ người nhận để hoàn thành đơn giao"
+purpose_name: "Contact recipient to complete assigned delivery"
 business_owner: order-operations
 data_steward: order-domain-steward
 status: approved_for_defined_scope
-expected_outcome: "Người giao được liên hệ người nhận của đơn được phân công"
+expected_outcome: "Courier can contact recipient of the assigned order"
 processing_operations:
   - read
   - transmit_to_approved_delivery_partner
@@ -227,12 +227,12 @@ data_assets:
       - delivery_address
     record_scope: assigned_active_shipments_only
 necessity_reason: >
-  Người giao cần xác định nơi nhận và phương thức liên lạc phù hợp
-  trong giai đoạn thực hiện đơn được phân công.
+  Courier needs to identify drop-off location and suitable contact method
+  while fulfilling an assigned order.
 alternatives_considered:
-  - "Không chuyển lịch sử các đơn đã kết thúc"
-  - "Không chuyển thông tin thanh toán và lịch sử mua hàng"
-  - "Ưu tiên phương thức liên hệ trung gian nếu đáp ứng chức năng"
+  - "Do not transfer history of completed orders"
+  - "Do not transfer payment info or purchase history"
+  - "Prefer intermediary contact channels if functionally sufficient"
 recipients:
   - name: approved-delivery-partner
     purpose: fulfill_delivery
@@ -256,13 +256,13 @@ verification:
     - bulk_export_request
 ~~~
 
-Đây là **mẫu minh họa**, không phải schema chung hoặc bằng chứng rằng một hoạt động cụ thể đã được cho phép theo luật. Các mã tham chiếu phải dẫn tới quyết định thật và cấu hình được kiểm chứng khi triển khai.
+This is an **illustrative template**, not a universal schema or proof that a concrete activity is legally authorized. References must resolve to real decisions and verified deployment configurations.
 
-## 9. Biến purpose thành kiểm soát ở API và pipeline
+## 9. Turning purpose into API and pipeline controls
 
-Chính sách “chỉ sử dụng đúng mục đích” sẽ yếu nếu việc thực thi chỉ dựa trên một chuỗi do client tự gửi như purpose=delivery. Server phải **xác thực người gọi, xác minh quyền gắn với mục đích được phê duyệt, giới hạn bản ghi/trường và kiểm tra mọi đường xuất**.
+A "use only for approved purposes" policy is weak if enforcement relies on a client-supplied string like `purpose=delivery`. The server must **authenticate the caller, verify permissions tied to an approved purpose, limit records/fields, and check every egress path**.
 
-### 9.1. Ví dụ pseudocode kiểm tra theo mục đích
+### 9.1. Example purpose-check pseudocode
 
 ~~~python
 def authorize_delivery_read(user, shipment, approved_context):
@@ -278,7 +278,7 @@ def get_delivery_view(user, shipment, approved_context):
     if not authorize_delivery_read(user, shipment, approved_context):
         raise PermissionError("Access denied")
 
-    # Chỉ trả các trường cần để hoàn thành đơn đang xử lý.
+    # Return only fields needed to fulfill the active order.
     return {
         "order_id": shipment.order_id,
         "recipient_name": shipment.recipient_name,
@@ -287,127 +287,127 @@ def get_delivery_view(user, shipment, approved_context):
     }
 ~~~
 
-Đoạn mã minh họa logic nghiệp vụ, chưa đủ để triển khai production: hệ thống thật cần xác minh phân công từ nguồn đáng tin, kiểm soát multi-tenant, tránh lỗi kiểm tra quyền, bảo vệ đường quản trị/batch và áp dụng cấu hình audit phù hợp. Với trường hợp chỉ cần kết quả trạng thái, API khác nên trả DTO nhỏ hơn.
+This snippet illustrates business logic and is insufficient for production as-is: real systems must verify assignments from trusted sources, enforce multi-tenancy, prevent authorization bugs, protect admin/batch paths, and configure appropriate auditing. Where only status is needed, a separate API should return a smaller DTO.
 
-### 9.2. Các điểm kiểm soát kỹ thuật
+### 9.2. Technical control points
 
-- **Thu thập:** schema validation và quy tắc từ chối trường thừa nếu chúng không thuộc hợp đồng nghiệp vụ.
-- **Truy vấn:** lọc theo tenant, vai trò, đối tượng và thời gian; không để tham số tự do vượt scope.
-- **Response:** dựng DTO/field projection phía server, tránh trả nguyên database entity.
-- **Batch và event:** payload tối thiểu cho consumer; giới hạn bản ghi, retention hàng đợi và dead-letter queue.
-- **Export:** quyền riêng, mục đích được duyệt, giới hạn số dòng và giám sát khi xuất dữ liệu nhạy cảm.
-- **Log/tracing:** chỉ sự kiện/định danh cần điều tra; ngăn secret và payload nhạy cảm.
-- **Retention:** lịch riêng cho nguồn, bản sao, cache, log, analytics, test và backup.
-- **Thay đổi mục đích:** phát hiện bằng change review hoặc policy check khi thêm field, endpoint, bên nhận hay báo cáo.
+- **Collection:** schema validation and rules rejecting extra fields outside the business contract.
+- **Queries:** filter by tenant, role, target object, and timeframe; prevent free-form parameters from escaping scope.
+- **Responses:** build server-side DTOs/field projections; avoid returning raw database entities.
+- **Batches and events:** minimal payloads for consumers; limit records, queue retention, and dead-letter queues.
+- **Exports:** separate permissions, approved purpose, row limits, and monitoring for sensitive exports.
+- **Logs / tracing:** only events/identifiers needed for investigation; block secrets and sensitive payloads.
+- **Retention:** distinct schedules for sources, copies, caches, logs, analytics, tests, and backups.
+- **Purpose changes:** detect via change reviews or policy checks when adding fields, endpoints, recipients, or reports.
 
-Các kiểm soát khác như encryption, masking và phân tách kho ánh xạ vẫn cần thiết với dữ liệu được phép giữ; chúng bổ sung cho bằng chứng necessity chứ không thay thế nó.
+Other controls like encryption, masking, and separating mapping stores remain necessary for data permitted to be kept; they complement necessity evidence rather than replacing it.
 
-## 10. Rà soát purpose mới hoặc thay đổi purpose
+## 10. Reviewing new purposes or purpose changes
 
-Giả sử ban đầu số điện thoại người nhận được dùng để **liên hệ giao hàng**. Sáu tháng sau, nhóm marketing muốn dùng số điện thoại đó để gửi quảng cáo. Đây là **mục đích khác**. Việc số điện thoại đã có sẵn không chứng minh hoạt động marketing cần hoặc được phép sử dụng số đó.
+Suppose recipient phone numbers were initially used to **contact for delivery**. Six months later, marketing wants to use those phone numbers to send promotions. This is a **different purpose**. Availability of the phone numbers does not prove marketing needs or is permitted to use them.
 
-Quy trình rà soát nên đi theo các câu hỏi:
+Review should follow these questions:
 
-1. **Mục đích cũ và mới có khác nhau?** Ghi riêng mục đích và kết quả mong muốn.
-2. **Phạm vi dữ liệu có thay đổi?** Trường, khối lượng, thời hạn và người nhận có mở rộng không?
-3. **Có phương án ít xâm lấn?** Ví dụ phân tích xu hướng theo nhóm thay cho sử dụng thông tin liên hệ cá nhân.
-4. **Điều kiện xử lý có đáp ứng?** Bộ phận có thẩm quyền đánh giá căn cứ, thông báo, lựa chọn của cá nhân và điều kiện khác theo quy định áp dụng.
-5. **Rủi ro thay đổi ra sao?** Xem khả năng suy luận hành vi, phân loại dữ liệu, bảo vệ kỹ thuật và rủi ro khi gửi tới công cụ bên ngoài.
-6. **Ai phê duyệt và hệ thống kiểm soát thế nào?** Lưu quyết định, cập nhật access policy, data map, retention và kiểm thử.
+1. **Do old and new purposes differ?** Document each purpose and intended outcome separately.
+2. **Does data scope change?** Do fields, volume, retention, or recipients expand?
+3. **Is there a less intrusive option?** E.g., group trend analysis instead of individual contact details.
+4. **Are processing conditions met?** Authorized teams evaluate bases, notices, individual choices, and other conditions under applicable rules.
+5. **How does risk change?** Assess behavioral inference, classification, technical safeguards, and risks when sending to external tools.
+6. **Who approves and how do systems enforce?** Record decisions, update access policies, data maps, retention, and tests.
 
-Không có lý do để suy luận rằng “mục đích mới tương tự mục đích cũ” là đủ hợp lệ. **Tính tương thích của mục đích** và điều kiện xử lý phải được đánh giá theo chính sách, thỏa thuận và khung pháp lý thực tế; các hệ thống không nên tự cho phép mục đích mới chỉ dựa trên sự giống nhau của tên trường.
+There is no valid basis to assume "the new purpose looks similar to the old purpose" suffices. **Purpose compatibility** and processing conditions must be judged against actual policies, agreements, and legal frameworks; systems must never auto-approve new purposes merely because column names match.
 
-## 11. Vai trò và trách nhiệm ra quyết định
+## 11. Decision roles and responsibilities
 
-| Vai trò | Phần việc trong đánh giá necessity |
+| Role | Share of work in necessity assessment |
 | --- | --- |
-| **Business owner/Product owner** | Mô tả chức năng, kết quả cần đạt và tác động nếu không xử lý dữ liệu |
-| **Data owner** | Chịu trách nhiệm về mục đích và phạm vi sử dụng trong quyền hạn được giao; phê duyệt hoặc chuyển phê duyệt phù hợp |
-| **Data steward** | Duy trì hồ sơ mục đích, ánh xạ trường và luồng, điều phối đánh giá dữ liệu thừa và rà soát |
-| **Security/Privacy/Legal** | Đánh giá rủi ro và nghĩa vụ áp dụng; hướng dẫn biện pháp, căn cứ, giới hạn hoặc ngoại lệ theo chuyên môn |
-| **Engineering/Data team** | Đề xuất phương án kỹ thuật ít dữ liệu, thực thi quyền/DTO/TTL/xóa và cung cấp bằng chứng kiểm thử |
-| **Data consumer/đối tác** | Chứng minh nhu cầu nhận dữ liệu, tuân thủ phạm vi đã phê duyệt và quy tắc chia sẻ tiếp |
+| **Business owner / Product owner** | Describe features, desired outcomes, and impact if data is not processed |
+| **Data owner** | Accountable for purpose and usage scope within delegated authority; approve or escalate appropriately |
+| **Data steward** | Maintain purpose records, field/flow mappings, coordinate surplus-data reviews and audits |
+| **Security / Privacy / Legal** | Assess risks and applicable obligations; guide measures, bases, limits, or exceptions per expertise |
+| **Engineering / Data team** | Propose low-data technical options, enforce permissions/DTOs/TTLs/deletion, and provide test evidence |
+| **Data consumer / partner** | Demonstrate data need, adhere to approved scope, and obey onward-sharing rules |
 
-Trong mô hình nhỏ, một người có thể đảm nhiệm nhiều vai trò; tuy nhiên cần phân biệt **người đề xuất, người phê duyệt và người thực thi**, nhất là khi xử lý nhạy cảm hoặc thay đổi mục đích lớn.
+In small setups, one person may wear multiple hats; still, **proposer, approver, and implementer** must be distinguished, especially for sensitive processing or major purpose shifts.
 
-### 11.1. Điều kiện chấp nhận quyết định
+### 11.1. Criteria for accepting a decision
 
-Một yêu cầu business necessity chỉ nên được đóng khi:
+A business necessity request should be closed only when:
 
-- Có **mục đích và đầu ra cụ thể** kèm chủ sở hữu rõ ràng.
-- Có **ánh xạ mỗi trường và thao tác** với nhu cầu nghiệp vụ.
-- Đã xem xét và ghi nhận **phương án ít dữ liệu hơn**.
-- Đã xác định **phạm vi người nhận/bản ghi/thời gian**, nhãn dữ liệu và kiểm soát.
-- Các **điều kiện xử lý và phê duyệt** thuộc thẩm quyền đã được xác minh.
-- Có **bằng chứng thực thi**, hạn rà soát và các sự kiện cần đánh giá lại.
+- A **specific purpose and output** exist with a clear owner.
+- **Every field and operation** maps to a business need.
+- **Lower-data alternatives** have been examined and documented.
+- **Recipient/record/time scopes**, data labels, and controls are defined.
+- **Processing conditions and approvals** from authorized parties are verified.
+- **Enforcement evidence**, review deadlines, and re-evaluation triggers exist.
 
-Nếu bằng chứng còn thiếu, có thể ghi trạng thái “chờ làm rõ/chờ phê duyệt” và **không tự suy diễn rằng việc xử lý đã được cho phép**.
+If evidence is missing, mark "pending clarification / pending approval" and **do not infer that processing is permitted**.
 
-## 12. Cách đo hiệu quả của business necessity
+## 12. Measuring business necessity effectiveness
 
-Một biểu mẫu được điền đủ ô chưa chứng minh dữ liệu đã được tối thiểu hóa. Nên quan sát các chỉ số và kiểm thử thực tế:
+A filled-out form does not prove data has been minimized. Observe metrics and practical tests:
 
-| Chỉ số | Cách theo dõi | Giới hạn khi diễn giải |
+| Metric | How to track | Limitation when interpreting |
 | --- | --- | --- |
-| **Tỷ lệ trường có purpose mapping** | Số trường có mục đích và owner hợp lệ / tổng trường trong phạm vi | Cần kiểm tra mục đích có cụ thể và đúng thực tế |
-| **Trường không sử dụng** | Trường đang thu hoặc lưu nhưng không có consumer được xác nhận | Ít truy cập chưa chắc nghĩa là không còn nghĩa vụ giữ |
-| **Số trường nhạy cảm trên API/BI** | So schema trước và sau thay đổi | Cần xem bối cảnh, không chỉ đếm cột |
-| **Số bản sao không còn mục đích** | Bản sao thiếu người nhận, lý do hoặc retention | Phải xác minh trước khi xóa dữ liệu phục vụ phục hồi bắt buộc |
-| **Tỷ lệ luồng có retention được thực thi** | Luồng có lịch và bằng chứng TTL/xóa / tổng luồng cần quản lý | Tên chính sách không chứng minh đã áp dụng |
-| **Số mục đích thay đổi chưa rà soát** | Đếm đề xuất thêm trường, đối tác, use case chưa có quyết định | Cần ưu tiên theo tác động và mức nhạy cảm |
-| **Kết quả kiểm thử purpose/field scope** | Test API từ chối sai quyền, không trả trường ngoài hợp đồng | Cần kiểm tra cả đường batch, export và quyền quản trị |
+| **% of fields with purpose mapping** | Fields with valid purpose & owner / total in-scope fields | Must verify purposes are specific and realistic |
+| **Unused fields** | Fields collected/stored lacking confirmed consumers | Low query frequency does not prove no retention duty exists |
+| **Sensitive fields in APIs/BI** | Compare schemas before and after changes | Requires context, not just column counts |
+| **Purposeless copies** | Copies missing recipient, rationale, or retention | Must verify before deleting required recovery data |
+| **% of flows with enforced retention** | Flows with schedules and TTL/deletion evidence / total managed flows | Policy name alone does not prove enforcement |
+| **Unreviewed purpose changes** | Count proposals adding fields, partners, or use cases without decision | Prioritize by impact and sensitivity |
+| **Purpose/field scope test results** | API tests rejecting wrong rights, omitting out-of-contract fields | Must also test batch, export, and admin paths |
 
-Ví dụ, việc giảm số trường gửi sang BI từ 20 xuống 5 **không tự động giảm 75% rủi ro**. Mức giảm phụ thuộc dữ liệu còn lại, quyền, khối lượng, khả năng tái nhận dạng và các điểm sao chép. Chỉ số có ý nghĩa nhất khi gắn với bằng chứng rằng **đầu ra nghiệp vụ vẫn đạt** và dữ liệu thừa đã thực sự được loại khỏi các điểm xử lý.
+For instance, cutting fields sent to BI from 20 to 5 **does not automatically reduce risk by 75%**. Risk reduction depends on remaining fields, permissions, volume, re-identification potential, and copy locations. The most meaningful indicator pairs with evidence that **business outcomes still succeed** while surplus data is genuinely removed from processing points.
 
-## 13. Các tình huống dễ đánh giá sai
+## 13. Commonly misjudged scenarios
 
-| Cách lập luận sai | Vì sao chưa đủ | Hướng đánh giá đúng |
+| Flawed argument | Why insufficient | Proper assessment direction |
 | --- | --- | --- |
-| “Dùng cho kinh doanh nên được thu” | Mục tiêu quá rộng và chưa nêu nhu cầu theo từng trường | Tách mục đích cụ thể, đánh giá phương án ít dữ liệu |
-| “Người dùng đã đồng ý nên thu bao nhiêu cũng được” | Đồng ý không xóa bỏ các giới hạn khác; phạm vi đồng ý có thể hẹp | Kiểm tra điều kiện xử lý và tối thiểu hóa độc lập |
-| “Cần debug nên log toàn bộ request” | Debug thường có thể dùng sự kiện, request ID, mã lỗi | Thiết kế log tối thiểu, không ghi token hoặc dữ liệu nhạy cảm thô |
-| “Đã mã hóa nên cứ giữ bản sao” | Mã hóa không tạo ra nhu cầu sử dụng hay thời hạn giữ | Cần purpose, owner, retention riêng cho từng bản |
-| “Dữ liệu đã có sẵn thì dùng tiếp” | Mục đích mới có thể ngoài phạm vi đã duyệt | Rà soát mục đích, điều kiện và quyền trước khi tái sử dụng |
-| “Băm email là đã ẩn danh” | Giá trị băm có thể đoán/đối chiếu và liên kết | Kiểm tra tái nhận dạng, xử lý dữ liệu dẫn xuất phù hợp |
-| “Chỉ cần đếm số bản ghi nên BI cần bảng gốc” | Thống kê có thể thực hiện tại nguồn | Tổng hợp trước khi chia sẻ, xét nhóm nhỏ |
-| “Hết chiến dịch là xóa ngay tất cả” | Có thể có nghĩa vụ giữ hồ sơ hoặc yêu cầu giải quyết tranh chấp | Xác định lịch và ngoại lệ đã duyệt, dừng xử lý không còn căn cứ |
-| “Staging phải có toàn bộ production để test” | Phần lớn chức năng có thể dùng dữ liệu giả và test case biên | Synthetic data; ngoại lệ riêng có thời hạn và bảo vệ |
+| "Used for business, so collect it" | Goal is overbroad and fails to state per-field need | Separate concrete purposes, evaluate lower-data options |
+| "User consented, so collect anything" | Consent does not erase other boundaries; consent scope may be narrow | Check processing conditions and minimization independently |
+| "Need to debug, so log full requests" | Debugging can usually use events, request IDs, error codes | Design minimal logs; omit tokens or raw sensitive data |
+| "Encrypted, so keep copies" | Encryption creates neither usage need nor retention period | Require separate purpose, owner, and retention per copy |
+| "Data already exists, so reuse it" | New purpose may exceed approved scope | Review purpose, conditions, and permissions before reuse |
+| "Hashing email makes it anonymous" | Hashes can be guessed/matched and linked | Assess re-identification; handle derived data appropriately |
+| "Just counting records, so BI needs raw table" | Counting can happen at source | Aggregate before sharing; evaluate small groups |
+| "Campaign ended, delete everything immediately" | Record-keeping obligations or dispute needs may exist | Define approved schedules and exceptions; stop unpermitted processing |
+| "Staging needs all of production to test" | Most features work with fake data and edge test cases | Synthetic data; time-bound, protected exceptions |
 
-## 14. Bài tập tình huống: chứng minh business necessity
+## 14. Case study: demonstrating business necessity
 
-**Bối cảnh:** Một ứng dụng bán hàng sắp bổ sung màn hình “Hiệu suất giao nhận”. Nhóm phân tích đề xuất đồng bộ mỗi đêm toàn bộ bảng đơn hàng sang dịch vụ BI bên thứ ba. Bảng gồm mã đơn, họ tên và số điện thoại người nhận, địa chỉ đầy đủ, giá trị đơn, phương thức thanh toán, thời gian đặt, thời gian giao và trạng thái. Dashboard dự kiến hiển thị **số đơn giao thành công, thời gian giao trung bình và tỷ lệ hoàn hàng theo tỉnh/tháng**. Nhóm kỹ thuật muốn giữ bản copy trong BI vô thời hạn để tránh xử lý lại, đồng thời sao chép vào staging để kiểm thử.
+**Context:** An e-commerce app is adding a "Delivery Performance" screen. Analytics proposes syncing the entire orders table nightly to a third-party BI service. The table has order ID, recipient full name and phone number, full address, order value, payment method, order timestamp, delivery timestamp, and status. The dashboard will show **successful delivery count, average delivery time, and return rate by province/month**. Engineering wants to keep the BI copy indefinitely to avoid recomputing, and also copy it to staging for testing.
 
-Hãy trả lời:
+Answer the following:
 
-1. Viết lại mục đích xử lý thành một câu cụ thể và xác định các đầu ra cần thiết.
-2. Phân loại trường nào có thể **không cần chuyển** vào BI, trường nào có thể thay bằng dữ liệu dẫn xuất.
-3. Đề xuất một phương án ít dữ liệu hơn, mô tả quyền và thời gian lưu phù hợp.
-4. Liệt kê các câu hỏi còn thiếu trước khi xác nhận việc chia sẻ cho nhà cung cấp BI.
-5. Nêu cách kiểm chứng dashboard vẫn đáp ứng chức năng và dữ liệu nhạy cảm không xuất hiện tại BI, staging hay log.
+1. Rewrite the processing purpose as one specific sentence and define required outputs.
+2. Classify which fields can be **omitted** from BI and which can be replaced by derived data.
+3. Propose a lower-data architecture, specifying permissions and suitable retention.
+4. List open questions needed before confirming sharing with the BI provider.
+5. State how to verify the dashboard still meets functional requirements while sensitive data stays absent from BI, staging, and logs.
 
-### 14.1. Đáp án định hướng
+### 14.1. Reference solution guide
 
-**Mục đích cụ thể:** “Tạo báo cáo hằng tháng theo tỉnh về số đơn hoàn tất, tỷ lệ hoàn và thời gian giao trung bình để theo dõi hiệu quả vận hành giao nhận”. Mục đích này không yêu cầu người xem báo cáo phải biết ai là người nhận từng đơn.
+**Specific purpose:** "Generate monthly provincial reports on completed orders, return rates, and average delivery durations to monitor delivery operational efficiency." This purpose does not require report viewers to know who received each order.
 
-**Trường có thể loại:** họ tên, số điện thoại, địa chỉ đầy đủ, thông tin thanh toán không cần cho kết quả tổng hợp theo mô tả. Mã đơn và giá trị đơn cũng không cần chuyển nếu không phục vụ chỉ số. Tại nguồn có thể dùng tỉnh, thời gian đặt/giao, trạng thái và phép tính cần thiết rồi **chỉ chuyển kết quả tổng hợp**.
+**Fields that can be omitted:** full name, phone number, full address, and payment info are unneeded for the described aggregated output. Order ID and order value can also be omitted if not serving those metrics. At the source, use province, order/delivery timestamps, status, and required calculations, then **transfer only aggregated results**.
 
-**Phương án ít dữ liệu:** tính số liệu theo tỉnh/tháng tại nguồn hoặc trong tầng xử lý có kiểm soát; công cụ BI nhận những cột như tháng, tỉnh, số đơn hoàn tất, số đơn hoàn/tổng số đơn phù hợp và tổng thời gian giao hoặc thời gian trung bình. Đánh giá giới hạn nhóm nhỏ và các khả năng suy luận. Đặt role cho người xem dashboard, quyền export và retention theo thời gian cần phân tích thực tế, không mặc định giữ vô hạn.
+**Lower-data option:** compute metrics by province/month at the source or in a controlled processing tier; BI receives columns like month, province, completed order count, returned/total order counts as appropriate, and total or average delivery duration. Evaluate small-group thresholds and inference risks. Configure dashboard viewer roles, export limits, and retention aligned with actual analytical needs rather than defaulting to infinite retention.
 
-**Câu hỏi về bên nhận:** dịch vụ BI đặt dữ liệu ở đâu, được nhận những trường nào, có lưu cache/extract/log không, ai được quyền truy cập, có chia sẻ tiếp không, khi kết thúc hợp tác xóa theo cơ chế nào, và điều kiện xử lý/chia sẻ có được phê duyệt chưa.
+**Recipient questions:** where does the BI service store data, which fields does it receive, does it keep caches/extracts/logs, who has access, is onward sharing allowed, what deletion mechanism runs when cooperation ends, and are processing/sharing conditions approved?
 
-**Kiểm chứng:** đối chiếu schema/contract pipeline và dữ liệu đầu ra mẫu đã xử lý an toàn; test dashboard tính đúng chỉ số; xem quyền BI; xác minh staging dùng synthetic data, log không ghi payload nhạy cảm; kiểm tra lịch dọn dẹp các bản sao, xuất file và cơ chế xóa.
+**Verification:** check pipeline schemas/contracts and sanitized sample outputs; test dashboard metric accuracy; review BI permissions; verify staging uses synthetic data and logs omit sensitive payloads; check cleanup schedules for copies, exports, and deletion mechanisms.
 
-### 14.2. Checklist trước khi phê duyệt một mục đích xử lý
+### 14.2. Pre-approval checklist for a processing purpose
 
-- [ ] Mục đích được viết **cụ thể**, có đầu ra kiểm chứng và người chịu trách nhiệm.
-- [ ] Đã ánh xạ mỗi trường, bản ghi, thao tác với nhu cầu nghiệp vụ.
-- [ ] Đã xem xét cách **không thu**, giảm độ chi tiết, tổng hợp hoặc tính tại nguồn.
-- [ ] Có quyết định về **nhãn phân loại, phạm vi quyền và bên nhận**.
-- [ ] Đã xác minh điều kiện/căn cứ xử lý và phê duyệt theo chính sách, nghĩa vụ áp dụng.
-- [ ] Có quy tắc chia sẻ tiếp và giới hạn export phù hợp với bên nhận.
-- [ ] Có retention cho dữ liệu gốc, dữ liệu dẫn xuất, cache, log, backup và môi trường test liên quan.
-- [ ] Có trigger dừng sử dụng, xóa/khử nhận dạng khi hết mục đích và nghĩa vụ lưu giữ.
-- [ ] Đã kiểm tra dữ liệu không cần thiết không đi vào API, BI, log, test và file export.
-- [ ] Có bằng chứng, người phê duyệt, ngày xác minh và sự kiện kích hoạt đánh giá lại.
+- [ ] Purpose is written **specifically**, with verifiable outputs and an accountable owner.
+- [ ] Every field, record, and operation is mapped to a business need.
+- [ ] Ways to **avoid collecting**, reduce precision, aggregate, or compute at source were evaluated.
+- [ ] Decisions exist on **classification labels, permission scopes, and recipients**.
+- [ ] Processing conditions/bases and approvals under policy and obligations are verified.
+- [ ] Onward-sharing rules and export limits suit the recipient.
+- [ ] Retention covers raw data, derived data, caches, logs, backups, and related test environments.
+- [ ] Triggers exist to halt use and delete/de-identify when purpose and retention obligations expire.
+- [ ] Unnecessary data is verified absent from APIs, BI, logs, tests, and export files.
+- [ ] Evidence, approver, verification date, and re-evaluation trigger events exist.
 
-**Ghi nhớ:** business necessity là **bài kiểm tra có bằng chứng** nối mục đích nghiệp vụ với phạm vi xử lý thực tế. Tổ chức cần giải thích vì sao phải dùng từng nhóm dữ liệu, vì sao những phương án ít xâm lấn hơn chưa đủ, ai được nhận và giữ tới khi nào. Kết quả chỉ có giá trị khi được chuyển thành giới hạn thu thập, phân quyền, masking, retention, xóa và kiểm soát các bản sao trong toàn bộ vòng đời.
+**Takeaway:** business necessity is an **evidence-based test** linking business purpose to actual processing scope. Organizations must explain why each data category is required, why less intrusive alternatives do not suffice, who receives it, and until when it is kept. Results carry value only when translated into collection limits, authorization, masking, retention, deletion, and copy controls across the entire lifecycle.

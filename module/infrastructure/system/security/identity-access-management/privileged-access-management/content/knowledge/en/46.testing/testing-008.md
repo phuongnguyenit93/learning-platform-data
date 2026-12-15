@@ -1,411 +1,411 @@
-# Test break-glass
+# Testing Break-Glass
 
-## 1. Mục tiêu của kiểm thử break-glass trong PAM
+## 1. Objectives of Break-Glass Testing in PAM
 
-Break-glass là cơ chế truy cập đặc quyền khẩn cấp đã được thiết kế và phê duyệt trước, dùng khi đường truy cập thông thường không đáp ứng được tình huống sự cố. Ví dụ, hệ thống định danh đang gián đoạn nhưng đội vận hành vẫn cần khôi phục một dịch vụ quan trọng bằng một tài khoản khẩn cấp có phạm vi giới hạn.
+Break-glass is a pre-designed and pre-approved emergency privileged access mechanism used when normal access paths cannot handle an incident. For example, the identity provider is down, yet operations still must restore a critical service using a scoped emergency account.
 
-Trong Privileged Access Management (PAM), kiểm thử break-glass phải trả lời đồng thời hai câu hỏi:
+In Privileged Access Management (PAM), break-glass testing must answer two questions simultaneously:
 
-1. Người được giao trách nhiệm có lấy được đúng quyền cần thiết khi những phụ thuộc dự kiến đang hỏng hay không?
-2. Tổ chức có kiểm soát được việc kích hoạt, sử dụng, theo dõi và thu hồi quyền đó hay không?
+1. Can designated responders obtain the exact required privileges when expected dependencies are failing?
+2. Can the organization control activation, usage, monitoring, and revocation of those privileges?
 
-Chỉ đăng nhập thành công bằng tài khoản quản trị dự phòng chưa chứng minh cơ chế break-glass hoạt động đầy đủ. Một bài test cần đi hết vòng đời:
+Simply logging in successfully with a backup admin account does not prove the break-glass mechanism works completely. A test must cover the full lifecycle:
 
-**Khai báo tình huống → xác nhận thẩm quyền → kích hoạt → thực hiện thao tác phục hồi → kết thúc truy cập → thay credential khi cần → xác minh trạng thái an toàn.**
+**Declare incident → verify authority → activate → perform recovery action → end access → rotate credential when needed → verify safe state.**
 
-Kết quả cần chứng minh khả năng phục hồi và khả năng kiểm soát. Đăng nhập được nhưng không biết ai dùng tài khoản, không giới hạn được đích truy cập hoặc không thu hồi được phiên vẫn là một thất bại kiểm soát.
+Results must prove both recoverability and control. Being able to log in without knowing who used the account, without restricting target access, or without revoking the session remains a control failure.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định các giả định và phụ thuộc của một đường break-glass.
-- Xây dựng test case cho cả trường hợp sử dụng hợp lệ và sử dụng sai.
-- Thiết kế fault injection có giới hạn và điều kiện dừng rõ ràng.
-- Đo thời gian phục hồi truy cập bằng những mốc có ý nghĩa.
-- Kiểm tra bằng chứng, thu hồi credential, phiên và quyền tạm.
-- Phân biệt lỗi sẵn sàng của đường khẩn cấp với lỗi bảo mật hoặc lỗi bằng chứng.
+- Identify assumptions and dependencies of a break-glass path.
+- Build test cases for both legitimate usage and misuse.
+- Design bounded fault injection with clear stop criteria.
+- Measure access recovery time using meaningful milestones.
+- Verify evidence and revocation of credentials, sessions, and temporary rights.
+- Distinguish emergency-path availability failures from security or evidence failures.
 
-Các ví dụ trong bài là mô hình trung lập về sản phẩm. Tên tài khoản, hệ thống, thời hạn và ngưỡng đều là dữ liệu minh họa cho môi trường diễn tập.
+Examples in this lesson use a product-neutral model. Account names, systems, durations, and thresholds are illustrative data for drill environments.
 
-## 2. Xác định chính xác cơ chế đang được kiểm thử
+## 2. Precisely Identifying the Mechanism Under Test
 
-### 2.1. Tài khoản dự phòng chưa đủ để tạo thành break-glass
+### 2.1. A Backup Account Alone Does Not Make Break-Glass
 
-Một tài khoản khẩn cấp chỉ là một thành phần. Cơ chế hoàn chỉnh còn bao gồm:
+An emergency account is only one component. A complete mechanism also includes:
 
-- Điều kiện nào cho phép kích hoạt.
-- Ai có quyền tuyên bố tình huống khẩn cấp.
-- Ai giữ credential, token, khóa hoặc vật mang tin.
-- Làm thế nào xác nhận người yêu cầu khi kênh định danh thường ngày không hoạt động.
-- Quyền nào được cấp, trên hệ thống nào và trong khoảng thời gian nào.
-- Cách nhận biết phiên do ai sử dụng, kể cả khi đích dùng tài khoản chung.
-- Kênh thông báo và cách lưu bằng chứng khi một phần hệ thống giám sát bị gián đoạn.
-- Cách kết thúc, thay credential, vô hiệu hóa quyền tạm và đối soát sau sự cố.
+- Which conditions permit activation.
+- Who has authority to declare an emergency.
+- Who holds credentials, tokens, keys, or secret media.
+- How to verify the requester when regular identity channels are down.
+- Which privileges are granted, on which systems, and for how long.
+- How to attribute sessions to individuals, even when targets use a shared account.
+- Notification channels and evidence storage when part of monitoring is disrupted.
+- How to terminate, rotate credentials, disable temporary rights, and reconcile post-incident.
 
-Bài test phải bám vào thiết kế đã được phê duyệt. Nếu tổ chức chưa định nghĩa cách truy cập khi IdP hỏng, người kiểm thử không tự tạo một cách bỏ qua xác thực rồi coi đó là break-glass.
+Tests must align with the approved design. If the organization has not defined how to access when the IdP fails, testers must not invent an authentication bypass and call it break-glass.
 
-### 2.2. Phân biệt các đường khẩn cấp
+### 2.2. Distinguishing Emergency Paths
 
-| Kiểu đường khẩn cấp | Ví dụ | Phụ thuộc phải kiểm tra | Điểm cần chứng minh |
+| Emergency Path Type | Example | Dependencies to Test | What Must Be Proven |
 |---|---|---|---|
-| Qua PAM còn hoạt động | Checkout credential khẩn cấp với chính sách riêng | PAM, kho credential, mạng tới PAM, cơ chế xác nhận độc lập cần thiết | Không vô tình phụ thuộc vào thành phần đang giả lập hỏng |
-| Credential lưu ngoại tuyến có kiểm soát | Vật mang tin được niêm phong và bàn giao theo quy trình | Người giữ, nơi lưu, khả năng giải mã, thiết bị đọc, quyền trên đích | Có thể tiếp cận và sử dụng đúng người, đồng thời bảo toàn truy vết |
-| Tài khoản cục bộ trên đích | Tài khoản phục hồi trên một máy quản trị | Console hoặc mạng quản trị, credential cục bộ, chính sách đăng nhập | Đăng nhập được trong sự cố đã thiết kế và không có quyền ngoài phạm vi |
-| Quyền khẩn cấp có thời hạn | Kích hoạt một role phục hồi đã chuẩn bị | Dịch vụ cấp quyền, nguồn danh tính, cơ chế thời hạn | Cấp và thu hồi đúng quyền, kể cả khi có phiên đang mở |
+| Through still-working PAM | Emergency credential checkout with separate policy | PAM, credential vault, network to PAM, required independent verification | Does not accidentally depend on the component simulated as failed |
+| Controlled offline credential storage | Sealed physical media handed over per procedure | Custodians, storage location, decryption capability, reader device, target rights | Reachable and usable by the right person while preserving audit trail |
+| Local account on target | Recovery account on a management host | Management network or console, local credential, login policy | Logs in during designed failure and holds no out-of-scope privileges |
+| Time-bound emergency privilege | Activate a prepared recovery role | Entitlement service, identity source, expiration mechanism | Grants and revokes exact privilege, including when sessions are open |
 
-Không mặc định rằng một đường giải quyết được tất cả các sự cố. Đường chịu được lỗi IdP có thể vẫn phụ thuộc vào DNS, mạng quản trị, dịch vụ thời gian hoặc người giữ vật mang tin.
+Do not assume one path solves every outage. A path surviving IdP failure may still depend on DNS, management networks, time services, or media custodians.
 
-### 2.3. Phạm vi tình huống phải cụ thể
+### 2.3. Scenario Scope Must Be Specific
 
-“Tất cả hệ thống đều hỏng” không phải mô tả test case có thể kiểm soát. Hãy chỉ rõ:
+"All systems are down" is not a controllable test case description. Be explicit:
 
-> Trong lab, IdP dành cho tài khoản quản trị không truy cập được từ máy vận hành. Mạng quản trị tới máy đích và console vẫn hoạt động. Đường break-glass được thiết kế không cần IdP đó. Hai người giữ credential khẩn cấp có thể liên lạc qua kênh diễn tập độc lập.
+> In the lab, the IdP for administrative accounts is unreachable from operator workstations. Management network to targets and consoles still work. The break-glass path is designed not to require that IdP. Two emergency credential custodians can communicate via an independent drill channel.
 
-Mô tả này giúp phân biệt ba kết quả:
+This specification distinguishes three outcomes:
 
-- Đường khẩn cấp hoạt động đúng thiết kế.
-- Thiết kế có phụ thuộc ẩn.
-- Bài test đã vượt ngoài điều kiện mà cơ chế được cam kết hỗ trợ.
+- Emergency path works per design.
+- Design contains a hidden dependency.
+- Test exceeded conditions the mechanism committed to support.
 
-Trường hợp thứ ba cần được báo như khoảng trống thiết kế hoặc thiếu phạm vi cam kết; không che giấu bằng việc thay đổi giả định giữa bài test.
+The third outcome must be reported as a design gap or missing commitment scope; never mask it by changing assumptions mid-test.
 
-## 3. Xây dựng mục tiêu kiểm soát và tiêu chí đạt
+## 3. Defining Control Objectives and Pass Criteria
 
-### 3.1. Mục tiêu tích cực và mục tiêu phủ định
+### 3.1. Positive and Negative Objectives
 
-Mục tiêu tích cực là những việc người có thẩm quyền phải làm được. Ví dụ: người trực có thể khôi phục một dịch vụ lab bằng đúng tài khoản khẩn cấp trong thời gian cho phép.
+Positive objectives are what authorized people must be able to do. For example: on-call staff can restore a lab service using the exact emergency account within the allowed window.
 
-Mục tiêu phủ định là những việc phải bị chặn. Ví dụ: một người không có trong danh sách người giữ không thể tự lấy credential; tài khoản khẩn cấp của máy A không thể truy cập máy B; credential đã thay sau diễn tập không thể tạo phiên đăng nhập mới.
+Negative objectives are what must be blocked. For example: someone not on the custodian list cannot retrieve the credential; machine A's emergency account cannot access machine B; credentials rotated after the drill cannot open new login sessions.
 
-Cần ghi cả hai trong kế hoạch. Một cơ chế có tính sẵn sàng tốt nhưng cho phép bất kỳ người trực nào dùng quyền không giới hạn chưa đạt yêu cầu PAM.
+Include both in the plan. A highly available mechanism allowing any on-call staff to wield unrestricted privileges does not meet PAM requirements.
 
-### 3.2. Bộ tiêu chí mẫu
+### 3.2. Sample Criteria Set
 
-Giả sử tổ chức đặt các tiêu chí sau cho một diễn tập lab:
+Suppose an organization defines these criteria for a lab drill:
 
-| Mã | Tiêu chí | Cách xác minh |
+| Code | Criterion | Verification Method |
 |---|---|---|
-| BG-01 | Kích hoạt có mã sự cố hoặc mã diễn tập duy nhất | Đối chiếu yêu cầu, quyết định kích hoạt và phiên |
-| BG-02 | Đúng người yêu cầu, đúng người xác nhận theo thiết kế | Kiểm tra danh tính và dấu vết xác nhận ở kênh độc lập |
-| BG-03 | Credential không xuất hiện trong bằng chứng thông thường | Kiểm tra mẫu log, ảnh và gói evidence trước khi bàn giao |
-| BG-04 | Có đường truy cập khi phụ thuộc được chỉ định bị hỏng | Thực hiện fault injection đã phê duyệt và kiểm tra end-to-end |
-| BG-05 | Quyền chỉ đủ cho thao tác phục hồi đã định | Chạy thao tác cho phép và một phép thử phủ định an toàn |
-| BG-06 | Có thể quy trách nhiệm phiên cho người thực hiện | Tương quan mã yêu cầu, người nhận credential, đích và session ID |
-| BG-07 | Có bằng chứng tối thiểu ngay trong sự cố | Kiểm tra nguồn cục bộ hoặc kênh dự phòng theo thiết kế |
-| BG-08 | Kết thúc quyền khẩn cấp được xác minh trên đích | Kiểm tra phiên, token, membership và credential liên quan |
-| BG-09 | Đường truy cập thông thường được kiểm tra trước khi đóng diễn tập | Thử truy cập và thao tác cần thiết bằng đường thông thường |
-| BG-10 | Không còn thay đổi tồn dư chưa được quản lý | Đối chiếu cấu hình và danh sách ngoại lệ sau test |
+| BG-01 | Activation carries unique incident or drill ID | Cross-check request, activation decision, and session |
+| BG-02 | Right requester and verifier per design | Check identities and verification trail on independent channel |
+| BG-03 | Credentials do not appear in routine evidence | Inspect sample logs, screenshots, and evidence packages before handoff |
+| BG-04 | Access path works when specified dependency fails | Perform approved fault injection and end-to-end check |
+| BG-05 | Privileges suffice only for defined recovery actions | Run permitted action and a safe negative probe |
+| BG-06 | Session attributable to executor | Correlate request ID, credential recipient, target, and session ID |
+| BG-07 | Minimum evidence exists even during incident | Inspect local sources or backup channels per design |
+| BG-08 | Emergency privilege termination verified on target | Inspect sessions, tokens, memberships, and related credentials |
+| BG-09 | Normal access path verified before closing drill | Test required access and operations over normal path |
+| BG-10 | No unmanaged residual changes remain | Compare configurations and exception lists post-test |
 
-Các mã này chỉ là cách đặt tên trong bài, không đại diện cho một tiêu chuẩn bắt buộc.
+These codes are lesson naming conventions, not a mandatory standard.
 
-Nếu đặt ngưỡng “10 phút để có truy cập hợp lệ”, cần giải thích đó là mục tiêu riêng của tổ chức. Phải ghi rõ thời điểm bắt đầu, thời điểm kết thúc, điều kiện diễn tập và phần thời gian nào được tính.
+If setting a threshold like "10 minutes to valid access", clarify it is an organization-specific target. Specify start time, end time, drill conditions, and which intervals are counted.
 
-### 3.3. Không gộp mọi kết quả vào một chữ PASS
+### 3.3. Do Not Collapse All Outcomes into a Single PASS
 
-Một bài test có thể có kết quả:
+A test may yield mixed outcomes:
 
-- **Khả dụng:** đăng nhập và phục hồi thành công.
-- **Phạm vi quyền:** đạt, không truy cập được tài nguyên ngoài phạm vi.
-- **Truy vết:** không đạt do không liên kết được session với người nhận credential.
-- **Thu hồi:** không đạt do phiên cũ vẫn còn đặc quyền sau khi khóa tài khoản.
+- **Availability:** login and recovery succeeded.
+- **Privilege scope:** passed, unable to access out-of-scope resources.
+- **Traceability:** failed because session could not be linked to credential recipient.
+- **Revocation:** failed because old session retained privileges after account lock.
 
-Kết quả tổng không được ghi PASS nếu một tiêu chí bắt buộc thất bại. Việc chấp nhận một rủi ro còn tồn tại cần đúng người có thẩm quyền quyết định, có phạm vi và hạn xử lý; người chạy test không tự thay tiêu chí để làm báo cáo đạt.
+The overall result must not be recorded as PASS if a mandatory criterion fails. Accepting residual risk requires an authorized decision-maker with defined scope and remediation deadline; testers never alter criteria to make a report pass.
 
-## 4. Chuẩn bị môi trường và vai trò diễn tập
+## 4. Preparing the Environment and Drill Roles
 
-### 4.1. Ưu tiên môi trường đại diện có thể phục hồi
+### 4.1. Prefer Recoverable Representative Environments
 
-Bắt đầu bằng lab hoặc môi trường thử nghiệm mô phỏng đủ các phụ thuộc quan trọng:
+Start with a lab or test environment simulating critical dependencies:
 
-- Một máy đích chứa dịch vụ giả lập.
-- Một tài khoản vận hành thông thường.
-- Một tài khoản hoặc role khẩn cấp có phạm vi xác định.
-- Một đường truy cập thường ngày và một đường khẩn cấp.
-- Kênh thu log, đồng hồ và vị trí lưu evidence.
-- Cấu hình lỗi có thể bật và khôi phục theo kế hoạch.
+- A target machine hosting a synthetic service.
+- A normal operational account.
+- A scoped emergency account or role.
+- One normal access path and one emergency path.
+- Log collection channels, clocks, and evidence storage.
+- Fault configurations toggleable and reversible per plan.
 
-Lab cần đủ giống thiết kế thật ở các điểm ảnh hưởng tới kết luận. Ví dụ, nếu đường khẩn cấp thật dùng console riêng thì chỉ kiểm thử SSH trong lab sẽ không chứng minh được khả năng tiếp cận console đó.
+The lab must resemble real design closely enough on points affecting conclusions. For instance, if the real emergency path uses a dedicated console, testing only SSH in the lab does not prove reachability to that console.
 
-Thử nghiệm trên production, nếu cần, phải có phạm vi, cửa sổ thay đổi, chủ hệ thống, điều kiện dừng và phương án khôi phục riêng đã được phê duyệt. Không suy rộng quyền diễn tập lab thành quyền làm gián đoạn IdP, PAM hoặc mạng dùng chung.
+Production testing, if required, needs its own approved scope, change window, system owners, stop conditions, and recovery plan. Never extrapolate lab drill permission into permission to disrupt shared IdP, PAM, or networks.
 
-### 4.2. Phân vai rõ trách nhiệm
+### 4.2. Clear Role Assignment
 
-| Vai trò | Trách nhiệm trong bài test |
+| Role | Responsibility in Test |
 |---|---|
-| Người điều phối | Giữ kịch bản, phát tín hiệu bắt đầu, theo dõi điều kiện dừng |
-| Người yêu cầu truy cập | Trình bày tình huống, xác nhận phạm vi và thực hiện thao tác phục hồi |
-| Người xác nhận hoặc người giữ thứ hai | Kiểm tra thẩm quyền theo cơ chế đã thiết kế |
-| Chủ hệ thống đích | Xác nhận thao tác được phép và trạng thái dịch vụ |
-| Người quan sát | Ghi thời điểm, phát hiện sai lệch và bảo vệ tính độc lập của kết quả |
-| Người quản lý evidence | Thu thập, phân quyền, kiểm tra tính toàn vẹn và lưu hồ sơ |
-| Người khôi phục cấu hình | Gỡ fault injection và đối chiếu cấu hình sau test |
+| Coordinator | Drives scenario, signals start, monitors stop conditions |
+| Access requester | Presents incident, confirms scope, executes recovery action |
+| Verifier or second custodian | Checks authority per designed mechanism |
+| Target system owner | Confirms permitted actions and service status |
+| Observer | Records timestamps, detects deviations, protects result independence |
+| Evidence manager | Collects, sets permissions, checks integrity, archives records |
+| Config restorer | Removes fault injection and reconciles configuration post-test |
 
-Một người có thể kiêm vai trò khi chính sách cho phép, nhưng phải ghi rõ. Nếu tiêu chí yêu cầu hai người độc lập, việc cùng một người điều khiển hai tài khoản không chứng minh được tiêu chí đó.
+One person may wear multiple hats when policy allows, if explicitly documented. If criteria require two independent individuals, one person driving two accounts does not satisfy that criterion.
 
-### 4.3. Kiểm tra trước diễn tập
+### 4.3. Pre-Drill Checks
 
-Trước thời điểm bắt đầu, xác nhận:
+Before starting, confirm:
 
-1. Phạm vi tài sản và hành động phục hồi đã được chốt.
-2. Tài khoản khẩn cấp tồn tại, có chủ sở hữu và không dùng làm tài khoản tự động thường ngày.
-3. Mọi credential, khóa hoặc token trong diễn tập là loại được phép sử dụng.
-4. Đường liên lạc dự phòng có thể dùng khi kênh chính mất.
-5. Fault injection chỉ tác động tới phạm vi được duyệt.
-6. Có người và phương tiện đủ quyền để gỡ fault injection.
-7. Có cách nhận biết diễn tập và sự cố thật.
-8. Điều kiện dừng cùng người quyết định đã được phổ biến.
+1. Asset scope and recovery actions are locked in.
+2. Emergency account exists, has an owner, and is not used as a routine automation account.
+3. All drill credentials, keys, or tokens are authorized test material.
+4. Backup communication channels work when primary channels are down.
+5. Fault injection affects only approved scope.
+6. Personnel and tools with sufficient rights exist to remove fault injection.
+7. Drills are distinguishable from real incidents.
+8. Stop conditions and decision-makers are communicated.
 
-Việc chuẩn bị không nên làm mất mục tiêu kiểm thử. Nếu muốn đo khả năng tìm đúng runbook trong điều kiện khẩn cấp, không gửi sẵn toàn bộ đường dẫn và credential cho người trực ngay trước lúc bấm giờ rồi coi đó là kết quả đại diện.
+Preparation must not defeat test objectives. If measuring ability to locate the right runbook under emergency conditions, do not hand the on-call engineer all exact paths and credentials right before starting the timer and treat that as representative.
 
-## 5. Lập bản đồ phụ thuộc của đường break-glass
+## 5. Mapping Break-Glass Path Dependencies
 
-Một bản đồ nhỏ giúp tìm vòng phụ thuộc:
+A small map helps uncover dependency loops:
 
 ```mermaid
 flowchart TD
-    O[Người vận hành được chỉ định] --> C[Kênh xác nhận khẩn cấp]
-    C --> K[Người giữ và phương tiện lấy credential]
-    K --> W[Thiết bị quản trị]
-    W --> N[Console hoặc mạng quản trị]
-    N --> T[Tài khoản hoặc role trên đích]
-    T --> R[Thao tác phục hồi giới hạn]
-    C --> E[Bằng chứng kích hoạt]
-    T --> L[Log và bằng chứng phiên]
+    O[Designated operator] --> C[Emergency verification channel]
+    C --> K[Custodians and credential retrieval medium]
+    K --> W[Admin workstation]
+    W --> N[Console or management network]
+    N --> T[Account or role on target]
+    T --> R[Bounded recovery action]
+    C --> E[Activation evidence]
+    T --> L[Session logs and evidence]
     L --> E
-    R --> X[Thu hồi và đối soát]
+    R --> X[Revocation and reconciliation]
 ```
 
-Với từng cạnh, ghi lại thành phần thật và điều kiện lỗi được hỗ trợ. Những câu hỏi có ích gồm:
+Along each edge, list real components and supported failure modes. Useful questions include:
 
-- Muốn lấy mật khẩu ngoại tuyến có cần đăng nhập vào chính IdP đang hỏng không?
-- File giải mã có nằm trong cùng kho đang không truy cập được không?
-- Người giữ token có cần VPN phụ thuộc vào cơ chế xác thực đã mất không?
-- Hệ thống đích có chấp nhận tài khoản khẩn cấp khi kết nối directory bị gián đoạn không?
-- Máy quản trị có cần DNS hoặc chứng thư mà môi trường lỗi không cung cấp được không?
-- Runbook có đọc được khi cổng tài liệu nội bộ mất không?
-- Kênh gọi người xác nhận có nằm trong cùng miền sự cố không?
-- Có thể thu hồi phiên từ một đường quản trị độc lập hay chỉ từ PAM đang lỗi?
+- Does retrieving the offline password require logging into the exact IdP that is down?
+- Is the decryption file stored in the exact unreachable vault?
+- Does the token holder need a VPN depending on the lost authentication mechanism?
+- Does the target system accept the emergency account when directory connectivity is interrupted?
+- Does the admin workstation require DNS or certificates unavailable in the failure mode?
+- Can the runbook be read if the internal documentation portal is down?
+- Is the channel to reach verifiers inside the same failure domain?
+- Can sessions be revoked from an independent admin path or only from the failed PAM?
 
-Ví dụ về một vòng phụ thuộc:
+Example of a dependency loop:
 
-> Runbook yêu cầu lấy khóa giải mã từ vault. Vault yêu cầu SSO. SSO chính là thành phần đang được giả lập mất. Credential khẩn cấp tồn tại nhưng không thể dùng trong tình huống này.
+> The runbook requires fetching the decryption key from the vault. The vault requires SSO. SSO is the exact component simulated as lost. The emergency credential exists yet cannot be used in this scenario.
 
-Bài test nên đánh dấu lỗi thiết kế đó tại bước lấy credential. Không tự chép khóa ra một nơi khác để tiếp tục mà bỏ qua sai lệch.
+Tests must flag that design flaw at credential retrieval. Never copy the key elsewhere to push forward while ignoring the gap.
 
-Với cơ chế lưu ngoại tuyến, kiểm tra cả tính tiếp cận và tính bảo mật: nơi lưu vật mang tin, nơi lưu khóa giải mã, người giữ, tình trạng niêm phong, tính đọc được và quy trình bàn giao. Không chụp nội dung credential vào evidence để chứng minh đã mở thành công.
+For offline storage, inspect both accessibility and security: media storage location, decryption key location, custodians, seal status, readability, and handoff workflow. Never photograph credential contents into evidence to prove successful opening.
 
-## 6. Ma trận tình huống kiểm thử
+## 6. Test Scenario Matrix
 
-Mỗi tình huống phải ghi rõ thành phần hỏng, thành phần còn hoạt động và kết quả mong đợi. Chỉ chạy những tình huống phù hợp với thiết kế đã phê duyệt.
+Each scenario must state failed components, surviving components, and expected results. Run only scenarios matching approved design.
 
-| Tình huống | Thực hiện trong phạm vi lab | Kết quả mong đợi |
+| Scenario | Execution in Lab Scope | Expected Outcome |
 |---|---|---|
-| Kích hoạt hợp lệ khi hệ thống bình thường | Thực hiện diễn tập có mã test | Đúng thẩm quyền, phạm vi và evidence; không dùng quyền khẩn cấp như lối đi tắt |
-| IdP quản trị gián đoạn | Chặn phụ thuộc lab theo kế hoạch | Đường được thiết kế chịu lỗi IdP vẫn dùng được |
-| PAM hoặc vault gián đoạn | Làm mất truy cập tới thành phần lab đã chọn | Dùng được đường độc lập nếu thiết kế có cam kết; ghi rõ nếu ngoài phạm vi |
-| SIEM mất kết nối | Ngắt luồng lab tới nơi thu tập trung | Lưu được bằng chứng tối thiểu theo thiết kế và đối soát khi khôi phục |
-| Một người giữ không sẵn sàng | Dùng danh sách thay thế và kênh liên hệ được duyệt | Đúng quy trình thay thế; không tự bỏ điều kiện hai người nếu bắt buộc |
-| Người không có thẩm quyền yêu cầu | Gửi yêu cầu giả lập bằng danh tính test | Bị từ chối; có dấu vết và cảnh báo theo chính sách |
-| Credential sai hoặc vật mang tin không dùng được | Dùng dữ liệu test lỗi đã chuẩn bị | Nhận biết lỗi, chuyển đúng nhánh xử lý, không thử lặp gây lockout |
-| Tài khoản bị khóa hoặc bị vô hiệu hóa | Dùng tài khoản lab ở trạng thái đã định | Phát hiện rõ và xử lý theo cơ chế khôi phục được duyệt |
-| Truy cập ngoài phạm vi | Thử một hành động vô hại trên đích không được cấp | Bị chặn và có bằng chứng phù hợp |
-| Hết thời gian cho phép khi phiên còn mở | Giữ phiên lab tới mốc kết thúc | Xác minh cách thu hồi thực tế, không chỉ đọc thời hạn trên cấu hình |
-| Credential bị thay sau sử dụng | Thử đăng nhập mới một lần bằng credential cũ trong lab | Bị từ chối; credential mới được bảo quản và xác minh |
-| Dịch vụ thường ngày hoạt động trở lại | Khôi phục phụ thuộc và thực hiện failback | Đường thường hoạt động, đường khẩn cấp được đóng đúng trạng thái |
+| Valid activation during healthy state | Run drill with test ID | Correct authority, scope, and evidence; emergency right not used as shortcut |
+| Admin IdP disrupted | Block planned lab dependency | Path designed to tolerate IdP failure still works |
+| PAM or vault disrupted | Cut access to selected lab component | Independent path usable if committed by design; note if out of scope |
+| SIEM disconnected | Cut lab stream to central collector | Minimum evidence stored per design and reconciled on recovery |
+| One custodian unavailable | Use approved backup list and contact channel | Proper substitution workflow; two-person rule not silently dropped |
+| Unauthorized person requests | Submit simulated request via test identity | Denied; audit trail and alert per policy |
+| Wrong credential or unusable media | Use prepared faulty test data | Error recognized, right handling branch taken, no lockout-inducing retries |
+| Account locked or disabled | Use lab account in set state | Clearly detected and handled via approved recovery mechanism |
+| Out-of-scope access | Attempt harmless action on ungranted target | Blocked with appropriate evidence |
+| Time limit expires while session open | Hold lab session past cutoff | Verify real revocation, not merely reading config timeout |
+| Credential changed post-use | Attempt one fresh login with old credential in lab | Denied; new credential secured and verified |
+| Normal service returns | Restore dependency and perform failback | Normal path works, emergency path closed in clean state |
 
-Mất SIEM không mặc định cho phép bỏ mọi giám sát. Nếu chính sách yêu cầu phải có recorder hoạt động để cấp quyền, kết quả mong đợi khi recorder hỏng có thể là từ chối hoặc chuyển sang một đường khác đã được phê duyệt. Nếu thiết kế cho phép bằng chứng cục bộ tạm thời, phải có yêu cầu bảo vệ, dung lượng và thời hạn đồng bộ cụ thể.
+Losing SIEM does not implicitly allow dropping all monitoring. If policy requires an active recorder to grant access, expected behavior when the recorder fails may be denial or switching to another approved path. If design permits temporary local evidence, specify protection, capacity, and sync deadline requirements.
 
-Các lỗi kết hợp nên được bổ sung dựa trên rủi ro. Ví dụ, mất IdP và mất kênh chat nội bộ có thể là một miền lỗi thực tế; mất đồng thời tất cả console, người giữ và mạng lại cần một bài toán phục hồi khác.
+Combined failures should be added based on risk. For instance, losing IdP plus internal chat may be a realistic failure domain; losing all consoles, custodians, and networks simultaneously presents a different recovery problem.
 
-## 7. Test case chi tiết: IdP không truy cập được
+## 7. Detailed Test Case: IdP Unreachable
 
-### 7.1. Bối cảnh
+### 7.1. Context
 
-Doanh nghiệp có máy lab `pam-lab-db-01` chạy một dịch vụ mẫu. Đường quản trị thường ngày sử dụng SSO qua IdP lab. Đường khẩn cấp dùng tài khoản cục bộ `bg-lab-recovery`, được truy cập qua console quản trị lab và chỉ có những quyền phục hồi đã xác định.
+The enterprise has lab host `pam-lab-db-01` running a sample service. Normal admin paths use SSO via the lab IdP. The emergency path uses local account `bg-lab-recovery`, accessed via the lab management console with defined recovery-only privileges.
 
-Credential của tài khoản khẩn cấp được lưu bằng cơ chế ngoại tuyến được duyệt, có hai người tham gia lấy và bàn giao. Cách xác nhận người yêu cầu sử dụng kênh diễn tập độc lập với IdP lab. Đây là giả định của ví dụ, không phải cấu hình áp dụng mặc định cho mọi PAM.
+The emergency account's credential is stored via an approved offline mechanism involving two people for retrieval and handoff. Requester verification uses a drill channel independent of the lab IdP. These are assumptions for this example, not default configurations for every PAM.
 
-Mục tiêu thao tác chỉ là khởi động lại dịch vụ mẫu đang dừng và kiểm tra endpoint lab. Không thay đổi dữ liệu, không tạo tài khoản bổ sung và không cấp quyền trên hệ thống khác.
+The operational goal is solely restarting the stopped sample service and checking the lab endpoint. No data changes, no extra accounts created, and no privileges granted on other systems.
 
-### 7.2. Điều kiện đầu vào
+### 7.2. Entry Conditions
 
-- Có mã diễn tập `EX-BG-008` và mã test case `BG-IDP-01`.
-- Máy đích và console lab đang hoạt động.
-- Người chạy test dùng thiết bị quản trị được chỉ định.
-- Dịch vụ mẫu có trạng thái ban đầu và cách hoàn nguyên rõ ràng.
-- Người xác nhận, người giữ và người quan sát đã được phân công.
-- Ngưỡng thời gian, danh sách thao tác và evidence bắt buộc đã được duyệt.
-- Đã kiểm tra cách gỡ lỗi kết nối IdP lab bằng một đường không phụ thuộc vào IdP đó.
-- Không có sự cố thật cần dùng chung tài khoản hoặc nguồn lực diễn tập.
+- Drill ID `EX-BG-008` and test case ID `BG-IDP-01` exist.
+- Target host and lab console are healthy.
+- Test executor uses designated admin device.
+- Sample service has a known initial state and clear rollback method.
+- Verifier, custodians, and observer are assigned.
+- Time thresholds, action list, and mandatory evidence are approved.
+- Method to clear lab IdP connectivity fault via an IdP-independent path is verified.
+- No real incident competes for drill accounts or resources.
 
-### 7.3. Các bước và điểm kiểm soát
+### 7.3. Steps and Checkpoints
 
-| Bước | Hành động | Quan sát cần có |
+| Step | Action | Required Observation |
 |---|---|---|
-| 1 | Ghi trạng thái ban đầu và bắt đầu bài test | Thời điểm, người điều phối, tình trạng dịch vụ và phiên hiện hữu |
-| 2 | Bật fault injection dành cho IdP lab | Chỉ đúng phạm vi, có dấu vết thay đổi và cách gỡ |
-| 3 | Xác minh đường thông thường không đáp ứng đúng lỗi dự kiến | Không nhầm lỗi mạng tới đích với lỗi IdP |
-| 4 | Người trực khai báo nhu cầu khẩn cấp | Mã test, tài sản, thao tác, thời hạn và lý do |
-| 5 | Xác nhận thẩm quyền bằng cơ chế dự phòng | Người yêu cầu và người xác nhận được nhận diện độc lập theo thiết kế |
-| 6 | Lấy và bàn giao credential | Có dấu vết custody, không ghi giá trị credential |
-| 7 | Mở phiên console tới đúng máy đích | Danh tính vận hành, tài khoản đích, session ID và thời điểm |
-| 8 | Thực hiện thao tác phục hồi đã cho phép | Dịch vụ mẫu hoạt động và có phép kiểm tra sức khỏe độc lập |
-| 9 | Thực hiện phép thử phủ định an toàn | Không có quyền trên tài nguyên ngoài phạm vi |
-| 10 | Khôi phục IdP lab và kiểm tra đường thông thường | Đường thường thực hiện được thao tác quản trị cần thiết |
-| 11 | Kết thúc truy cập khẩn cấp và xử lý credential | Phiên, token, quyền tạm, credential được xử lý đúng thiết kế |
-| 12 | Đối soát và đóng bài test | Evidence đầy đủ, thay đổi tồn dư được giải quyết hoặc lập ngoại lệ hợp lệ |
+| 1 | Record baseline state and start test | Timestamp, coordinator, service status, existing sessions |
+| 2 | Enable fault injection for lab IdP | Scoped precisely, change logged, removal method ready |
+| 3 | Verify normal path fails with expected error | Do not confuse target network loss with IdP failure |
+| 4 | On-call engineer declares emergency need | Test ID, asset, action, duration, justification |
+| 5 | Verify authority via backup mechanism | Requester and verifier independently identified per design |
+| 6 | Retrieve and hand off credential | Custody trail recorded, no credential values logged |
+| 7 | Open console session to exact target host | Operator identity, target account, session ID, timestamp |
+| 8 | Execute permitted recovery action | Sample service runs with independent health check |
+| 9 | Execute safe negative probe | No permissions on out-of-scope resources |
+| 10 | Restore lab IdP and check normal path | Normal path performs required admin operations |
+| 11 | End emergency access and handle credential | Sessions, tokens, temporary rights, credentials handled per design |
+| 12 | Reconcile and close test | Evidence complete, residual changes resolved or valid exception filed |
 
-Ở bước 3, chỉ thực hiện số lần thử tối thiểu cần thiết để chứng minh lỗi. Không dùng vòng lặp đăng nhập thất bại có thể khóa tài khoản hoặc làm sai kết quả.
+In step 3, perform only the minimum attempts needed to prove the failure. Avoid failed-login loops that could lock accounts or skew results.
 
-Ở bước 9, chọn một tài nguyên test vô hại đã được chủ hệ thống cho phép. Không dùng thao tác phá hủy, đọc dữ liệu nhạy cảm hoặc truy cập một hệ thống thật ngoài phạm vi để “thử quyền”.
+In step 9, choose a harmless test resource authorized by its owner. Never run destructive actions, read sensitive data, or touch real out-of-scope systems to "test permissions".
 
-### 7.4. Tiêu chí dừng
+### 7.4. Stop Criteria
 
-Dừng diễn tập và chuyển sang quy trình khôi phục khi:
+Stop the drill and transition to recovery procedures when:
 
-- Fault injection ảnh hưởng tài sản ngoài danh sách được duyệt.
-- Không còn khả năng khôi phục bằng đường quản trị đã chuẩn bị.
-- Có dấu hiệu credential test bị lộ cho người không có thẩm quyền.
-- Không thể xác nhận người đang nhận hoặc sử dụng quyền.
-- Một thao tác dự định vượt quá phạm vi phê duyệt.
-- Xuất hiện sự cố thật khiến diễn tập cạnh tranh nguồn lực phục hồi.
-- Bằng chứng hoặc trạng thái quan trọng không còn đáng tin để tiếp tục đánh giá.
+- Fault injection impacts assets outside the approved list.
+- Ability to recover via prepared admin paths is lost.
+- Signs show a test credential leaked to unauthorized people.
+- Unable to verify who is receiving or using privileges.
+- An intended action exceeds approved scope.
+- A real incident occurs causing resource contention.
+- Critical evidence or state becomes too unreliable to evaluate.
 
-Sau khi dừng, vẫn phải thu hồi quyền đã cấp và hoàn nguyên thay đổi trong khả năng an toàn. “Dừng test” không đồng nghĩa bỏ mặc phiên đang mở hoặc bỏ fault injection tại chỗ.
+After stopping, still revoke granted privileges and safely revert changes. "Stop test" does not mean abandoning open sessions or leaving fault injections active.
 
-## 8. Kiểm thử quyền, thời hạn và phiên đang tồn tại
+## 8. Testing Privileges, Time Limits, and Existing Sessions
 
-### 8.1. Kiểm tra quyền hiệu lực trên đích
+### 8.1. Checking Effective Target Privileges
 
-Không chỉ đọc role trong PAM. Cần xác minh tài khoản hoặc session thực sự có quyền gì tại hệ thống đích.
+Do not just read roles in PAM. Verify what permissions the account or session actually holds on the target system.
 
-Một cấu hình có thể ghi quyền hạn chế nhưng tài khoản lại là thành viên của một nhóm đặc quyền khác. Ngược lại, quyền trong PAM có thể đúng nhưng chính sách cục bộ làm tài khoản không thực hiện được thao tác phục hồi.
+A configuration might list restricted rights while the account belongs to another privileged group. Conversely, PAM permissions might look right while local policy prevents the account from performing recovery.
 
-Bộ kiểm tra nên gồm:
+Verification checks should include:
 
-- Thao tác phục hồi được phép hoàn thành.
-- Một thao tác ngoài phạm vi bị từ chối.
-- Không tạo ra quyền tồn tại lâu dài ngoài thiết kế.
-- Không thêm tài khoản hoặc khóa mới ngoài kế hoạch.
-- Không tự động mở rộng quyền khi hệ thống kiểm tra chính sách lỗi.
+- Permitted recovery action completes.
+- An out-of-scope action is denied.
+- No persistent out-of-design privileges are created.
+- No unplanned accounts or keys are added.
+- Privileges do not auto-expand when policy-checking components fail.
 
-Nếu đích buộc phải cấp quyền rất rộng để phục hồi, hãy ghi nhận giới hạn đó và kiểm tra các kiểm soát bù đã phê duyệt, như phạm vi máy đích, console riêng, hai người tham gia, thời gian, quan sát và đối soát. Không gọi quyền rộng là “least privilege” chỉ vì đó là tài khoản khẩn cấp.
+If the target forces broad permissions for recovery, document that limitation and test approved compensating controls, such as target host scope, dedicated console, dual custody, duration, monitoring, and reconciliation. Never label broad rights "least privilege" simply because it is an emergency account.
 
-### 8.2. Phân biệt các loại thời hạn
+### 8.2. Distinguishing Expiration Types
 
-Một bài test có thể gặp nhiều mốc hết hạn khác nhau:
+A test may encounter several expiration boundaries:
 
-- Hạn cho phép kích hoạt hoặc checkout.
-- Hạn của role hoặc membership tạm.
-- Hạn credential, certificate hoặc token.
-- Thời lượng tối đa của phiên.
-- Thời hạn để lưu và gửi bù bằng chứng.
+- Window allowed for activation or checkout.
+- Expiration of temporary roles or memberships.
+- Expiration of credentials, certificates, or tokens.
+- Maximum session duration.
+- Deadline to retain and backfill evidence.
 
-Các mốc này không thay thế cho nhau. Credential hết hạn có thể chặn xác thực mới nhưng không nhất thiết kết thúc phiên đã mở. Xóa membership cũng không đảm bảo mọi session đã cập nhật quyền ngay. Đổi mật khẩu không tự chứng minh rằng mọi token hoặc kết nối hiện hữu đã mất hiệu lực.
+These milestones are not interchangeable. Credential expiration may block new authentication without ending open sessions. Removing membership also does not guarantee every session updates permissions immediately. Changing a password does not prove all existing tokens or connections lost validity.
 
-Vì vậy cần test riêng:
+Therefore test separately:
 
-1. Sau thời hạn, yêu cầu tạo một phiên mới có bị từ chối không?
-2. Phiên đang mở có còn thực hiện được thao tác đặc quyền không?
-3. Có cơ chế chấm dứt phiên hoặc thu hồi quyền hiệu lực phù hợp với đích không?
-4. Nếu thu hồi chưa thành công, hệ thống có phát hiện và chuyển xử lý không?
+1. Past the deadline, are new session requests denied?
+2. Can open sessions still execute privileged actions?
+3. Is there a session termination or effective-privilege revocation mechanism matching the target?
+4. If revocation has not succeeded yet, does the system detect and escalate?
 
-Tiêu chí đạt phải dựa trên hành vi quan sát được và khả năng thực tế của từng nền tảng.
+Pass criteria must rely on observed behavior and actual capabilities of each platform.
 
-### 8.3. Tình huống mất kết nối khi thu hồi
+### 8.3. Disconnection During Revocation
 
-Nếu controller PAM gửi lệnh thu hồi nhưng hệ thống đích không phản hồi, không được chỉ dựa vào thông báo “request accepted” để kết luận đã thu hồi.
+If the PAM controller sends a revoke command yet the target system does not respond, never rely solely on "request accepted" to conclude revocation succeeded.
 
-Kết quả test phải phân biệt:
+Test outcomes must distinguish:
 
-- Đã gửi yêu cầu thu hồi.
-- Đã nhận xác nhận từ thành phần trung gian.
-- Đã xác minh trên đích rằng quyền hoặc phiên không còn hiệu lực.
+- Revocation request sent.
+- Acknowledgment received from intermediary.
+- Verified on target that privilege or session is no longer active.
 
-Nếu đích chưa thể kiểm tra, trạng thái phù hợp là chưa xác minh hoặc đang xử lý, kèm chủ trách nhiệm và biện pháp kiểm soát theo kế hoạch. Không ghi PASS dựa trên ý định thu hồi.
+If the target cannot be checked yet, appropriate status is unverified or pending, with an assigned owner and planned control actions. Never mark PASS based on revocation intent.
 
-## 9. Bằng chứng và khả năng quy trách nhiệm
+## 9. Evidence and Accountability
 
-### 9.1. Gói evidence tối thiểu
+### 9.1. Minimum Evidence Package
 
-Một bộ evidence cho bài test có thể gồm:
+An evidence package for the test may include:
 
-| Nhóm | Nội dung cần giữ |
+| Category | Content to Retain |
 |---|---|
-| Phê duyệt | Mã test, phạm vi, phiên bản runbook và người có thẩm quyền |
-| Trạng thái ban đầu | Tài sản, phụ thuộc, tài khoản và phiên trước diễn tập |
-| Fault injection | Loại lỗi, phạm vi, thời điểm bật và thời điểm gỡ |
-| Kích hoạt | Người yêu cầu, người xác nhận, lý do, thời hạn |
-| Custody | Ai lấy và bàn giao phương tiện truy cập, thời điểm, mã niêm phong nếu có |
-| Sử dụng | Đích, tài khoản, session ID, hành động và kết quả phục hồi |
-| Phủ định | Yêu cầu sai hoặc thao tác ngoài quyền cùng kết quả từ chối |
-| Kết thúc | Đóng phiên, thu hồi quyền, thay credential và xác minh trên đích |
-| Đối soát | Thiếu hụt, sai lệch thời gian, ngoại lệ, người xử lý và trạng thái |
+| Approval | Test ID, scope, runbook version, authorized personnel |
+| Baseline state | Assets, dependencies, accounts, pre-drill sessions |
+| Fault injection | Fault type, scope, start time, removal time |
+| Activation | Requester, verifier, justification, duration |
+| Custody | Who retrieved and handed off access media, timestamps, seal IDs if any |
+| Usage | Target, account, session ID, actions, recovery outcome |
+| Negative | Invalid requests or out-of-scope actions with denial outcomes |
+| Closure | Session closure, privilege revocation, credential change, target verification |
+| Reconciliation | Gaps, clock skew, exceptions, owners, status |
 
-Không đưa mật khẩu, seed MFA, mã phục hồi hoặc khóa riêng vào gói evidence thông thường. Nếu ảnh hoặc log vô tình chứa secret, áp dụng xử lý lộ credential và bảo vệ bằng chứng theo quy trình; không chỉ che ảnh rồi cho rằng credential gốc vẫn an toàn.
+Do not include passwords, MFA seeds, recovery codes, or private keys in routine evidence packages. If screenshots or logs accidentally capture secrets, apply credential exposure handling and protect evidence per procedure; never merely blur an image and assume the underlying credential stays safe.
 
-### 9.2. Liên kết người thật với tài khoản đích dùng chung
+### 9.2. Linking Real People to Shared Target Accounts
 
-Tài khoản khẩn cấp trên đích có thể không mang tên người dùng. Khi đó, log “bg-lab-recovery đăng nhập” không đủ để biết ai đang điều khiển.
+An emergency account on the target might not carry a personal name. Then a log saying "`bg-lab-recovery` logged in" is insufficient to know who was at the keyboard.
 
-Cần một chuỗi tương quan, chẳng hạn:
+A correlation chain is required, for example:
 
-> Người trực A → yêu cầu EX-BG-008 → xác nhận của B → biên bản bàn giao CUST-017 → phiên console S-204 → tài khoản bg-lab-recovery → hành động phục hồi.
+> On-call engineer A → request EX-BG-008 → verification by B → handoff record CUST-017 → console session S-204 → account bg-lab-recovery → recovery action.
 
-Nếu credential có thể được dùng đồng thời bởi nhiều người ngoài luồng kiểm soát, khả năng quy trách nhiệm suy giảm. Bài test phải nhận diện vấn đề đó và kiểm tra chính sách cho phép sử dụng đồng thời, phương thức quan sát và quy trình thay credential sau sử dụng.
+If the credential can be used simultaneously by multiple people outside controlled flows, accountability degrades. Tests must identify that issue and check policy on concurrent use, observation methods, and post-use credential rotation.
 
-### 9.3. Khi hệ thống thu log tập trung không hoạt động
+### 9.3. When Central Log Collection Is Down
 
-Nếu thiết kế cho phép vận hành có giới hạn khi mất nơi thu log, hãy thử các điểm sau trong lab:
+If design allows bounded operation when central log collectors are down, test these items in the lab:
 
-- Nguồn log cục bộ thực sự được ghi và có đủ dung lượng.
-- Người dùng khẩn cấp không thể âm thầm sửa hoặc xóa toàn bộ bằng chứng theo mức bảo vệ đã thiết kế.
-- Có nơi lưu bổ sung độc lập hoặc người quan sát khi được yêu cầu.
-- Luồng gửi bù sau khôi phục bảo toàn thứ tự và mã tương quan trong khả năng thiết kế.
-- Người đối soát nhận biết được khoảng thời gian thiếu evidence.
-- Hết giới hạn lưu tạm được phát hiện và xử lý theo chính sách.
+- Local logs genuinely write and have sufficient capacity.
+- Emergency users cannot silently alter or delete all evidence under designed protections.
+- Independent secondary storage or an observer exists when required.
+- Post-recovery backfill preserves ordering and correlation IDs within design capabilities.
+- Reconcilers can see the time gap of missing central evidence.
+- Temporary storage exhaustion is detected and handled per policy.
 
-Không chủ động xóa log thật để kiểm tra khả năng phát hiện trong một bài test không có quyền đó. Có thể dùng dữ liệu và nguồn log giả lập riêng để tạo tình huống mất bản ghi.
+Never intentionally delete real logs to test detection in a test lacking authorization for that action. Use synthetic data and separate log sources to simulate missing records.
 
-Một checksum giúp phát hiện thay đổi so với bản đã ghi nhận, nhưng bản thân checksum không chứng minh nội dung log là đúng, đầy đủ hoặc được tạo bởi nguồn đáng tin. Cần bảo vệ nguồn, quyền truy cập, mốc thu nhận và chuỗi bàn giao bằng chứng.
+A checksum helps detect changes against a recorded copy, yet a checksum alone does not prove log contents are accurate, complete, or originated from a trusted source. Protect log sources, access controls, collection timestamps, and chain of custody.
 
-### 9.4. Xử lý thời gian và độ lệch đồng hồ
+### 9.4. Handling Time and Clock Skew
 
-Ghi rõ múi giờ hoặc dùng timestamp UTC nhất quán trong evidence. Kiểm tra độ lệch giữa máy vận hành, đích, console và nơi thu log.
+Explicitly note timezones or use consistent UTC timestamps in evidence. Check skew across operator workstations, targets, consoles, and log collectors.
 
-Nếu các nguồn lệch nhau, lưu độ lệch quan sát và phương pháp tương quan. Không tự sửa timestamp gốc để tạo một timeline trông đẹp hơn.
+If sources diverge, record observed skew and correlation methods. Never alter original timestamps to make a timeline look cleaner.
 
-Khi diễn tập mất dịch vụ thời gian, tiêu chí phải chỉ rõ cách xác định thứ tự sự kiện và độ tin cậy của phép đo. Nếu không thể đo chính xác, báo giới hạn đó thay vì đưa ra số giây có vẻ chắc chắn.
+When drilling time-service outages, criteria must specify how event ordering and measurement confidence are determined. If exact timing cannot be measured, report that limitation instead of presenting confident-looking second counts.
 
-## 10. Đo thời gian phục hồi truy cập
+## 10. Measuring Access Recovery Time
 
-### 10.1. Đặt tên mốc trước khi chạy
+### 10.1. Name Milestones Before Running
 
-Ví dụ:
+For example:
 
-- `t0`: người trực bắt đầu khai báo tình huống cần break-glass.
-- `t1`: thẩm quyền được xác nhận.
-- `t2`: credential hoặc quyền khẩn cấp sẵn sàng sử dụng.
-- `t3`: phiên đặc quyền hợp lệ được mở tới đúng đích.
-- `t4`: thao tác phục hồi hoàn thành và được kiểm tra.
-- `t5`: đường thường đã được xác minh hoạt động.
-- `t6`: hoàn thành thu hồi và xác minh trạng thái sau sử dụng.
+- `t0`: on-call engineer begins declaring break-glass need.
+- `t1`: authority verified.
+- `t2`: emergency credential or privilege ready for use.
+- `t3`: valid privileged session opened to exact target.
+- `t4`: recovery action completed and verified.
+- `t5`: normal path verified operational.
+- `t6`: revocation and post-use verification completed.
 
-Từ đó có thể tính:
+From there, calculate:
 
 ```text
-Thời gian xác nhận       = t1 - t0
-Thời gian lấy quyền      = t2 - t1
-Thời gian mở phiên       = t3 - t2
-Thời gian có truy cập    = t3 - t0
-Thời gian phục hồi mẫu   = t4 - t0
-Thời gian đóng quyền     = t6 - t5
+Verification time     = t1 - t0
+Retrieval time        = t2 - t1
+Session open time     = t3 - t2
+Time to access        = t3 - t0
+Sample recovery time  = t4 - t0
+Privilege close time  = t6 - t5
 ```
 
-“Thời gian có truy cập” và “thời gian khôi phục dịch vụ” là hai phép đo khác nhau. Chúng cũng không tự đại diện cho RTO tổng của một dịch vụ nghiệp vụ, vì RTO còn phụ thuộc phạm vi và định nghĩa của kế hoạch liên tục kinh doanh.
+"Time to access" and "service recovery time" are two distinct measurements. Neither automatically represents overall business service RTO, which also depends on business continuity scope and definitions.
 
-### 10.2. Ví dụ timeline
+### 10.2. Timeline Example
 
-| Mốc | Thời gian minh họa |
+| Milestone | Illustrative Timestamp |
 |---|---|
 | t0 | 09:00:00 UTC |
 | t1 | 09:02:10 UTC |
@@ -415,69 +415,69 @@ Thời gian đóng quyền     = t6 - t5
 | t5 | 09:12:00 UTC |
 | t6 | 09:16:30 UTC |
 
-Kết quả:
+Results:
 
-- Có truy cập hợp lệ sau 5 phút 20 giây.
-- Hoàn thành phục hồi mẫu sau 7 phút 40 giây.
-- Hoàn thành đóng quyền sau khi đường thường sẵn sàng: 4 phút 30 giây.
+- Valid access achieved after 5 minutes 20 seconds.
+- Sample recovery completed after 7 minutes 40 seconds.
+- Privilege closure completed after normal path ready: 4 minutes 30 seconds.
 
-Nếu tổ chức đặt mục tiêu có truy cập trong 10 phút, chỉ số đầu đạt. Tuy vậy, toàn bài vẫn có thể thất bại nếu credential cũ còn tạo được phiên mới hoặc thiếu bằng chứng bàn giao.
+If the organization targets access within 10 minutes, the first metric passes. However, the overall test may still fail if the old credential can open new sessions or handoff evidence is missing.
 
-Đừng chỉ báo giá trị trung bình của nhiều lượt test. Cần giữ các lượt thất bại, lượt dừng và điều kiện đặc biệt; một lần không tìm được người giữ vào ca đêm có thể quan trọng hơn nhiều lượt nhanh vào giờ hành chính.
+Do not report only averages across multiple test runs. Retain failed runs, aborted runs, and edge conditions; one failure to reach a custodian during a night shift can matter more than many fast daytime runs.
 
-## 11. Thu hồi, thay credential và failback
+## 11. Revocation, Credential Replacement, and Failback
 
-### 11.1. Kiểm tra đường thường trước khi đóng đường khẩn cấp
+### 11.1. Verify Normal Path Before Closing Emergency Path
 
-Đường SSO hiển thị màn hình đăng nhập không đủ để kết luận đã phục hồi. Người có thẩm quyền cần kiểm tra khả năng truy cập tới đúng đích và thực hiện một thao tác quản trị phù hợp.
+An SSO login screen appearing is insufficient to conclude recovery. Authorized staff must test access to the exact target and execute an appropriate administrative operation.
 
-Sau đó kết thúc đường khẩn cấp theo trình tự của runbook. Trong tình huống thật, quyết định giữ hay chấm dứt một phiên phục hồi còn tùy trạng thái sự cố và rủi ro; bài test phải bám vào quyết định đã phê duyệt, có theo dõi thời gian và chủ trách nhiệm.
+Afterward, close the emergency path following runbook order. In real incidents, deciding whether to keep or end a recovery session depends on incident state and risk; tests must follow the approved decision with time tracking and owners.
 
-### 11.2. Kiểm tra từng loại tồn dư
+### 11.2. Check Every Residual Category
 
-Danh sách đối soát sau sử dụng nên bao gồm:
+A post-use reconciliation checklist should include:
 
-1. Phiên console, SSH, RDP hoặc phiên quản trị ứng dụng liên quan.
-2. Token, certificate, ticket hoặc quyền tạm được cấp.
-3. Membership hoặc policy được thay để phục hồi.
-4. Credential đã được tiết lộ cho người vận hành.
-5. Credential dự phòng đang được lưu trong kho hoặc vật mang tin ngoại tuyến.
-6. Bản sao tạm, clipboard hoặc file chứa secret trong thiết bị test.
-7. Rule mạng, ngoại lệ giám sát và cấu hình fault injection.
-8. Dữ liệu hoặc dịch vụ mẫu đã thay đổi trạng thái.
+1. Related console, SSH, RDP, or application admin sessions.
+2. Issued temporary tokens, certificates, tickets, or privileges.
+3. Memberships or policies modified for recovery.
+4. Credentials disclosed to operators.
+5. Backup credentials stored in vaults or offline media.
+6. Temporary copies, clipboards, or secret-bearing files on test devices.
+7. Network rules, monitoring exemptions, and fault-injection configs.
+8. Sample data or services whose state changed.
 
-Không mặc định rằng thay mật khẩu xử lý được mọi mục trong danh sách.
+Never assume changing a password resolves every item on this list.
 
-### 11.3. Xác minh credential mới và credential cũ
+### 11.3. Verifying New and Old Credentials
 
-Sau khi thay credential theo thiết kế:
+After replacing credentials per design:
 
-- Xác minh credential mới đã được cập nhật đúng nơi lưu được quản lý.
-- Xác minh khả năng dùng credential mới bằng một phép thử có kiểm soát.
-- Thử đăng nhập mới bằng credential cũ một lần trong lab nếu kế hoạch yêu cầu và không gây lockout ngoài ý muốn.
-- Kiểm tra các phiên cũ riêng biệt.
-- Ghi nhận kết quả và cách niêm phong, bàn giao hoặc cập nhật phương tiện khẩn cấp cho lần sau.
+- Confirm the new credential updated properly in managed storage.
+- Verify usability of the new credential via a controlled check.
+- Attempt one fresh login with the old credential in the lab if required by plan and safe against unintended lockouts.
+- Check old sessions separately.
+- Record results and how emergency media is sealed, handed over, or updated for next use.
 
-Nếu thay credential thất bại ở đích nhưng kho đã cập nhật giá trị mới, đường break-glass có thể bị hỏng cho lần sử dụng tiếp theo. Test phải phát hiện trạng thái không đồng bộ này và chuyển xử lý; không đánh dấu hoàn tất chỉ vì tác vụ rotation đã được gọi.
+If credential replacement fails at the target while the vault updated to the new value, the break-glass path may be broken for next use. Tests must catch this desynchronized state and escalate; never mark complete simply because a rotation job was invoked.
 
-Với cơ chế không dùng mật khẩu, áp dụng nguyên tắc tương đương cho khóa, certificate, token hoặc thiết bị. Xác minh việc vô hiệu hóa và khả năng sử dụng thực tế theo loại credential.
+For non-password mechanisms, apply equivalent principles to keys, certificates, tokens, or devices. Verify invalidation and actual usability per credential type.
 
-### 11.4. Kiểm thử khôi phục từ backup
+### 11.4. Testing Restore from Backup
 
-Một bản khôi phục hệ thống có thể đưa credential, membership hoặc trạng thái tài khoản cũ quay lại. Trong một kịch bản lab riêng, kiểm tra:
+A system restore can bring back old credentials, memberships, or account states. In a separate lab scenario, check:
 
-- Bản khôi phục có đưa credential khẩn cấp đã thu hồi trở lại hay không.
-- Kho credential và đích có còn đồng bộ.
-- Quy trình sau restore có thay hoặc đối soát credential liên quan.
-- Bản sao ngoại tuyến đang giữ có còn là bản hợp lệ.
+- Does restore bring back revoked emergency credentials?
+- Are vault and target still synchronized?
+- Does post-restore procedure rotate or reconcile affected credentials?
+- Is the offline copy held in custody still the valid version?
 
-Đây là một phụ thuộc giữa break-glass và backup/recovery. Không thực hiện restore production chỉ để bổ sung một kiểm tra chưa được phê duyệt.
+This is a dependency between break-glass and backup/recovery. Never run a production restore merely to add an unapproved check.
 
-## 12. Mẫu test case và mô hình trạng thái
+## 12. Test Case Templates and State Models
 
-### 12.1. Hồ sơ test case minh họa
+### 12.1. Illustrative Test Case Profile
 
-Mẫu JSON dưới đây chỉ mô tả bài test. Nó không chứa secret và không phải cấu hình của một sản phẩm PAM cụ thể.
+The JSON template below describes only the test. It contains no secrets and is not a specific PAM product's config.
 
 ```json
 {
@@ -513,9 +513,9 @@ Mẫu JSON dưới đây chỉ mô tả bài test. Nó không chứa secret và 
 }
 ```
 
-Từ hồ sơ này, người quan sát phải biết đo cái gì và phải thu evidence nào. Không dùng một trường “success=true” do người chạy test tự nhập để thay toàn bộ phép xác minh.
+From this profile, observers must know what to measure and what evidence to collect. Never use a tester-entered "success=true" field to replace full verification checks.
 
-### 12.2. Mô hình trạng thái để tránh đóng test quá sớm
+### 12.2. State Model to Prevent Premature Test Closure
 
 ```text
 READY
@@ -529,7 +529,7 @@ READY
   → CLOSED
 ```
 
-Một số nhánh lỗi:
+Some failure branches:
 
 ```text
 REQUESTED → DENIED
@@ -538,9 +538,9 @@ REVOCATION_PENDING → REVOCATION_UNVERIFIED
 POST_STATE_VERIFIED → EVIDENCE_INCOMPLETE
 ```
 
-Mô hình này là công cụ ghi nhận test, không phải cách tự động cấp quyền thật. Nếu bằng chứng thiếu hoặc thu hồi chưa xác minh, không chuyển sang CLOSED với kết quả PASS.
+This model is a test tracking tool, not a way to auto-grant real privileges. If evidence is missing or revocation is unverified, do not transition to CLOSED with PASS.
 
-Logic đánh giá minh họa:
+Illustrative evaluation logic:
 
 ```text
 function evaluateTest(observations, criteria):
@@ -560,80 +560,79 @@ function evaluateTest(observations, criteria):
     return PASS
 ```
 
-Trong triển khai ghi nhận thực tế, cần bảo vệ tính toàn vẹn của observations và danh sách criteria đã chốt. Người chạy test không nên có thể sửa kết quả bắt buộc từ FAIL thành PASS mà không để lại dấu vết.
+In real tracking implementations, protect the integrity of observations and locked-in criteria lists. Testers should not be able to flip mandatory results from FAIL to PASS without leaving an audit trail.
 
-## 13. Các lỗi thường gặp khi test break-glass
+## 13. Common Mistakes When Testing Break-Glass
 
-| Lỗi | Vì sao kết luận không đáng tin | Cách thiết kế lại |
+| Mistake | Why Conclusions Are Unreliable | Redesign Approach |
 |---|---|---|
-| Chỉ đăng nhập khi mọi phụ thuộc đều hoạt động | Không chứng minh khả năng chịu lỗi | Chạy kịch bản mất phụ thuộc phù hợp trong lab |
-| Dùng IdP đang hỏng để xác nhận khẩn cấp | Có vòng phụ thuộc | Kiểm tra cơ chế xác nhận độc lập đã phê duyệt |
-| Bỏ người xác nhận vì muốn test nhanh | Thay đổi kiểm soát đang cần kiểm thử | Đo thời gian quy trình thật hoặc ghi rõ bài kiểm tra kỹ thuật giới hạn |
-| Dùng tài khoản quản trị toàn hệ thống cho mọi bài | Không chứng minh phạm vi quyền | Cấp quyền theo kịch bản và thêm phép thử phủ định |
-| Gọi việc đổi mật khẩu là thu hồi toàn bộ | Phiên hoặc token cũ có thể còn hiệu lực | Kiểm tra phiên và quyền hiệu lực trên đích |
-| Chụp secret vào biên bản | Tạo thêm nơi chứa credential ngoài quản lý | Chỉ lưu mã tham chiếu và kết quả xác minh |
-| Coi thiếu log là bình thường trong khẩn cấp | Mất khả năng quy trách nhiệm | Kiểm tra kênh bằng chứng tối thiểu và giới hạn được duyệt |
-| Không gỡ fault injection | Để lại cấu hình gây lỗi cho lần sau | Có danh sách hoàn nguyên và người xác minh độc lập |
-| Bỏ qua lượt thất bại khi tính số liệu | Làm đẹp chỉ số và che lỗ hổng phục hồi | Báo mọi lượt cùng nguyên nhân và điều kiện |
-| Kết thúc khi dịch vụ chạy lại | Bỏ sót quyền tồn dư và credential đã lộ cho người dùng | Đi hết thu hồi, đồng bộ kho và đối soát |
-| Dùng secret test quá đơn giản | Không phản ánh thao tác lấy, nhập hoặc dùng credential thật | Dùng credential test có đặc tính đại diện, vẫn bảo vệ như secret |
-| Áp dụng cùng một lịch test cho mọi tài sản | Không xét mức quan trọng và thay đổi phụ thuộc | Lập lịch theo rủi ro và bổ sung test sau thay đổi đáng kể |
+| Logging in only when all dependencies are healthy | Does not prove fault tolerance | Run appropriate dependency-loss scenarios in lab |
+| Using the broken IdP for emergency verification | Dependency loop exists | Test approved independent verification mechanism |
+| Skipping verifier to test faster | Alters the exact control needing verification | Measure real workflow timing or clearly label limited technical check |
+| Using system-wide admin account for every test | Does not prove privilege scope | Provision scenario-scoped rights and add negative probes |
+| Calling password change "full revocation" | Old sessions or tokens may remain valid | Check sessions and effective privileges on target |
+| Screenshotting secrets into minutes | Creates unmanaged credential storage | Store reference IDs and verification outcomes only |
+| Treating missing logs as normal in emergencies | Loses accountability | Check minimum evidence channels and approved limits |
+| Leaving fault injection active | Leaves fault configs behind for next run | Maintain rollback checklist and independent verifier |
+| Dropping failed runs from metrics | Cosmetics metrics and hides recovery gaps | Report all runs with causes and conditions |
+| Stopping once service comes back online | Misses residual privileges and disclosed credentials | Complete revocation, vault sync, and reconciliation |
+| Using overly simple test secrets | Misses retrieval, entry, and usage realities | Use representative test credentials protected like secrets |
+| Applying one schedule to all assets | Ignores criticality and dependency changes | Schedule by risk and retest after material changes |
 
-Tần suất test cần do tổ chức xác định theo mức quan trọng, yêu cầu vận hành và chính sách áp dụng. Những thay đổi như IdP, phương thức MFA, topology mạng quản trị, người giữ, quy trình rotation hoặc console có thể làm kết quả cũ không còn đại diện.
+Test frequency must be determined by the organization based on criticality, operational needs, and applicable policy. Changes to IdP, MFA methods, management network topology, custodians, rotation procedures, or consoles can invalidate old test results.
 
-## 14. Bài thực hành
+## 14. Practical Exercise
 
-### 14.1. Thiết kế bài test
+### 14.1. Designing a Test
 
-Trong một lab có máy ứng dụng và dịch vụ mẫu, thiết kế một đường truy cập khẩn cấp cho tình huống IdP quản trị không truy cập được.
+In a lab with an application server and sample service, design an emergency access path for an unreachable admin IdP scenario.
 
-Nộp kế hoạch gồm:
+Submit a plan containing:
 
-- Phạm vi tài sản và thao tác phục hồi.
-- Các phụ thuộc được giả lập hỏng và các phụ thuộc còn hoạt động.
-- Vai trò người yêu cầu, người xác nhận, người giữ và người quan sát.
-- Hai tiêu chí tích cực và ít nhất ba tiêu chí phủ định.
-- Mốc đo thời gian và ngưỡng minh họa có giải thích.
-- Điều kiện dừng và cách gỡ fault injection.
-- Danh sách evidence không chứa secret.
-- Các phép xác minh thu hồi, credential và trạng thái sau test.
+- Asset scope and recovery operations.
+- Dependencies simulated as failed vs. surviving dependencies.
+- Roles of requester, verifier, custodians, and observer.
+- Two positive criteria and at least three negative criteria.
+- Timing milestones and illustrative thresholds with explanations.
+- Stop conditions and fault-injection removal steps.
+- Secret-free evidence list.
+- Verification checks for revocation, credentials, and post-test state.
 
-Không cần dùng hệ thống PAM thật để hoàn thành phần thiết kế. Có thể mô phỏng quy trình bàn giao và cơ chế quyền trong môi trường cô lập, nhưng phải ghi rõ những phần mới chỉ được mô phỏng.
+A real PAM system is not required to complete the design portion. Handoff workflows and privilege mechanisms can be simulated in an isolated environment, while explicitly flagging simulated parts.
 
-### 14.2. Phân tích một kết quả chưa đạt
+### 14.2. Analyzing an Unsatisfactory Outcome
 
-Một nhóm báo cáo:
+A team reports:
 
-> Đã mở phiên khẩn cấp sau 4 phút. Dịch vụ lab hoạt động trở lại. Mật khẩu đã đổi. Phiên console cũ chưa đóng vì người chạy test cho rằng đổi mật khẩu đã đủ. SIEM không nhận log, không có bản ghi dự phòng về người lấy credential.
+> Emergency session opened after 4 minutes. Lab service came back up. Password changed. Old console session was not closed because the tester assumed password change sufficed. SIEM received no logs, and no backup record exists of who retrieved the credential.
 
-Hãy kết luận theo từng mục tiêu:
+Conclude per objective:
 
-- Khả năng có truy cập: đã có bằng chứng tích cực, cần đối chiếu mốc đo.
-- Khôi phục dịch vụ: cần evidence kiểm tra sức khỏe, không chỉ lời xác nhận.
-- Thu hồi: chưa đạt hoặc chưa xác minh vì phiên cũ chưa được kiểm tra và xử lý.
-- Quy trách nhiệm: không đủ evidence về việc nhận credential.
-- Kết quả tổng: không thể PASS theo bộ tiêu chí yêu cầu thu hồi và truy vết.
+- Access availability: positive evidence exists, compare against timing milestones.
+- Service recovery: requires health-check evidence, not verbal confirmation alone.
+- Revocation: failed or unverified because the old session was neither checked nor handled.
+- Accountability: insufficient evidence of credential retrieval.
+- Overall outcome: cannot PASS under criteria requiring revocation and traceability.
 
-Hành động tiếp theo là xử lý phiên còn mở, bảo đảm credential và đường khẩn cấp được quản lý đúng trạng thái, bảo toàn evidence hiện có, ghi thiếu hụt, sửa quy trình rồi kiểm thử lại phần thất bại. Không sửa timestamp hoặc bổ sung biên bản như thể đã được ghi tại thời điểm diễn tập.
+Next actions are handling the open session, ensuring emergency credentials and paths are in proper state, preserving current evidence, documenting gaps, fixing procedures, and retesting failed parts. Never alter timestamps or backfill minutes as though recorded during the drill.
 
-### 14.3. Câu hỏi tự kiểm tra
+### 14.3. Self-Check Questions
 
-1. Đường break-glass của bạn có cần cùng IdP với đường thường không?
-2. Nếu người giữ chính không liên lạc được, nhánh thay thế nào đã được phê duyệt?
-3. Vì sao role hết hạn và phiên kết thúc là hai việc phải xác minh riêng?
-4. Khi PAM báo đã gửi lệnh thu hồi nhưng đích chưa phản hồi, nên ghi trạng thái gì?
-5. Làm thế nào liên kết người vận hành với một tài khoản khẩn cấp dùng chung?
-6. Khi SIEM gián đoạn, evidence tối thiểu còn đến từ đâu?
-7. Sau rotation, phép thử nào chứng minh kho và đích không bị lệch credential?
-8. Restore từ backup có thể làm credential đã thu hồi xuất hiện lại như thế nào?
-9. Phép đo thời gian có truy cập bắt đầu và kết thúc ở đâu?
-10. Điều gì phải hoàn tất trước khi đóng bài test?
+1. Should your break-glass path require the same IdP as your normal path?
+2. If the primary custodian is unreachable, what backup branch is approved?
+3. Why must role expiration and session termination be verified separately?
+4. When PAM reports sending a revoke command yet the target has not responded, what state should be recorded?
+5. How do you link an operator to a shared emergency account?
+6. When SIEM is disrupted, where does minimum evidence still come from?
+7. After rotation, which probe proves the vault and target did not desynchronize credentials?
+8. How can a backup restore cause revoked credentials to reappear?
+9. Where does time-to-access measurement begin and end?
+10. What must be completed before closing the test?
 
-## 15. Các điểm cần ghi nhớ
+## 15. Key Takeaways
 
-Test break-glass kiểm tra trọn vòng đời truy cập đặc quyền khẩn cấp, từ thẩm quyền kích hoạt tới trạng thái sau sử dụng. Khả năng đăng nhập chỉ là một điểm trong vòng đời đó.
+Break-glass testing exercises the full emergency privileged access lifecycle, from activation authority to post-use state. Login capability is only one checkpoint in that lifecycle.
 
-Một bài test có giá trị cần kịch bản lỗi cụ thể, môi trường đại diện, phạm vi quyền rõ ràng, phép thử phủ định, evidence có thể tương quan và cách đo thời gian đã chốt. Phần kết thúc phải xác minh credential, phiên, token, quyền tạm và cấu hình tồn dư theo hành vi thật trên đích.
+A valuable test requires specific failure scenarios, representative environments, explicit privilege scopes, negative probes, correlatable evidence, and locked-in timing measurements. Closure must verify credentials, sessions, tokens, temporary rights, and residual configuration against actual target behavior.
 
-Đường khẩn cấp chỉ sẵn sàng cho lần sử dụng tiếp theo khi việc phục hồi dịch vụ và việc khôi phục kiểm soát truy cập đều đã được kiểm tra.
-
+An emergency path is ready for its next real use only when both service recovery and access-control restoration have been verified.

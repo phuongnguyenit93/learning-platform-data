@@ -1,133 +1,133 @@
-# Phân biệt authentication thành công với authorization được phép
+# Distinguishing Successful Authentication from Permitted Authorization
 
-Một người dùng đăng nhập thành công vào hệ thống quản lý đơn hàng. Người đó gọi `GET /orders/42`, gửi kèm một access token hợp lệ, nhưng API vẫn trả về `403 Forbidden`. Đây **không nhất thiết là lỗi đăng nhập**: hệ thống đã nhận diện được chủ thể đang gọi, song chủ thể ấy không được phép đọc đơn hàng số 42.
+A user successfully logs into an order management system. They call `GET /orders/42`, sending a valid access token, yet the API returns `403 Forbidden`. This is **not necessarily a login error**: the system recognized who is calling, yet that subject is not permitted to read order 42.
 
-Bài học thuộc chương **Authentication** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`. Trong bảo mật token, OAuth 2.0 và OpenID Connect (OIDC), việc tách bạch **xác thực danh tính** (*authentication*) và **kiểm tra quyền truy cập** (*authorization*) là nền tảng để thiết kế đúng trust model, kiểm tra claims, scope, audience, vòng đời token và phòng chống việc dùng token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Authentication** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. In token security, OAuth 2.0, and OpenID Connect (OIDC), separating **identity verification** (*authentication*) from **access permission checks** (*authorization*) is foundational to designing proper trust models, validating claims, scopes, audiences, token lifecycles, and preventing stolen or replayed token abuse.
 
-## 1. Hai câu hỏi bảo mật khác nhau
+## 1. Two Distinct Security Questions
 
-**Authentication — xác thực:** *Ai đang thực hiện yêu cầu và bằng chứng nào khiến hệ thống tin vào nhận định đó?*
+**Authentication:** *Who is making the request, and what evidence makes the system trust that determination?*
 
-**Authorization — phân quyền/cho phép:** *Chủ thể đã được xác định có được thực hiện hành động này trên tài nguyên cụ thể, trong ngữ cảnh hiện tại hay không?*
+**Authorization:** *Is the identified subject permitted to perform this action on this specific resource in the current context?*
 
-| Khía cạnh | Authentication | Authorization |
+| Aspect | Authentication | Authorization |
 |---|---|---|
-| Mục tiêu | Xác định danh tính hoặc chủ thể gọi và độ tin cậy của bằng chứng. | Đưa ra quyết định cho phép/từ chối hành động trên tài nguyên. |
-| Dữ liệu đầu vào thường gặp | Mật khẩu, passkey, MFA, phiên đăng nhập, chứng chỉ máy khách, token hợp lệ. | Subject, role, scope, chính sách, chủ sở hữu tài nguyên, tenant, trạng thái dữ liệu, ngữ cảnh. |
-| Kết quả | Xác thực thành công/thất bại; xác lập một principal. | `permit` hoặc `deny` đối với **một yêu cầu cụ thể**. |
-| Ví dụ | Xác minh access token do issuer đáng tin cậy cấp và còn hiệu lực. | Yêu cầu có scope `orders.read` và chỉ đọc đơn hàng mà chủ thể được phép truy cập. |
-| Được thực hiện ở đâu? | Identity Provider, client xác minh ID token, API xác minh access token hoặc session. | API, service nghiệp vụ, policy engine, cơ chế kiểm soát truy cập tài nguyên. |
+| Goal | Determine identity or calling principal and trustworthiness of evidence. | Decide permit/deny for an action on a resource. |
+| Typical input data | Passwords, passkeys, MFA, login sessions, client certificates, valid tokens. | Subject, roles, scopes, policies, resource owner, tenant, data state, context. |
+| Outcome | Authentication succeeded/failed; establishes a principal. | `permit` or `deny` for **a specific request**. |
+| Example | Verifying an unexpired access token issued by a trusted issuer. | Requiring scope `orders.read` and allowing reading only orders the principal may access. |
+| Where enforced? | Identity Provider, client validating ID token, API validating access token or session. | API, business service, policy engine, resource access control mechanisms. |
 
-Một người có thể **được xác thực nhưng không được phân quyền**. Ngược lại, quyết định authorization có thể dành cho một danh tính máy hoặc một principal dịch vụ mà không cần bước đăng nhập tương tác của con người.
+Someone can be **authenticated yet unauthorized**. Conversely, an authorization decision can apply to a machine identity or service principal without any interactive human login step.
 
-Điểm mấu chốt: kết quả authentication cho biết **có thể gắn một danh tính/principal đáng tin cậy với yêu cầu**; nó **không phải** giấy phép truy cập mọi endpoint và mọi bản ghi.
+Key point: an authentication result tells you **a trusted identity/principal can be attached to the request**; it is **not** a pass to access every endpoint and every record.
 
-## 2. Tình huống xuyên suốt: đăng nhập được, xem đơn hàng chưa chắc được
+## 2. Running Scenario: Logged In Does Not Mean Permitted to View an Order
 
-Giả sử dịch vụ có hai người dùng:
+Suppose a service has two users:
 
-- **An**, định danh `user-an`, sở hữu đơn hàng `ORD-101`.
-- **Bình**, định danh `user-binh`, sở hữu đơn hàng `ORD-202`.
+- **An**, identifier `user-an`, owns order `ORD-101`.
+- **Binh**, identifier `user-binh`, owns order `ORD-202`.
 
-An đã đăng nhập bằng passkey, được cấp access token có audience `orders-api` và scope `orders.read`. Các quyết định có thể xảy ra:
+An logged in with a passkey and received an access token with audience `orders-api` and scope `orders.read`. Possible outcomes:
 
-| Yêu cầu của An | Authentication tại API | Authorization | Kết quả dự kiến |
+| An's request | Authentication at API | Authorization | Expected outcome |
 |---|---|---|---|
-| Đọc `ORD-101` | Token hợp lệ, principal là `user-an`. | Có `orders.read`; đơn hàng thuộc An. | Cho phép, ví dụ HTTP `200`. |
-| Đọc `ORD-202` | Vẫn là token hợp lệ của `user-an`. | Có `orders.read` nhưng đơn hàng thuộc Bình. | Từ chối, thường HTTP `403` hoặc `404` theo chính sách tránh lộ dữ liệu. |
-| Xóa `ORD-101` | Token hợp lệ. | Thiếu scope/quyền xóa, hoặc chính sách không cho xóa. | Từ chối, thường HTTP `403`. |
-| Đọc `ORD-101` bằng token hết hạn | Không xác thực được bearer token. | Chưa đi đến quyết định quyền nghiệp vụ. | Thường HTTP `401`. |
-| Gửi ID token thay access token | Không phải access token API chấp nhận. | Không được xem như có quyền gọi API. | Thường HTTP `401`. |
+| Read `ORD-101` | Valid token, principal is `user-an`. | Has `orders.read`; order belongs to An. | Allowed, e.g., HTTP `200`. |
+| Read `ORD-202` | Still a valid token for `user-an`. | Has `orders.read` yet order belongs to Binh. | Denied, typically HTTP `403` or `404` per data-hiding policy. |
+| Delete `ORD-101` | Valid token. | Lacks delete scope/permission, or policy forbids deletion. | Denied, typically HTTP `403`. |
+| Read `ORD-101` with expired token | Cannot authenticate bearer token. | Does not reach business authorization decision. | Typically HTTP `401`. |
+| Send ID token instead of access token | Not an access token accepted by the API. | Not treated as API call permission. | Typically HTTP `401`. |
 
-**Một lần đăng nhập thành công không quyết định tất cả các hàng trên.** Quyền có thể khác theo hành động, bản ghi, tenant, thời điểm hoặc trạng thái tài khoản.
+**A single successful login does not decide all the rows above.** Permissions can vary by action, record, tenant, timestamp, or account status.
 
-## 3. Ba tầng thường bị trộn lẫn trong OAuth 2.0/OIDC
+## 3. Three Layers Often Conflated in OAuth 2.0/OIDC
 
-Trong hệ thống hiện đại, chữ “xác thực thành công” có thể chỉ những thời điểm khác nhau:
+In modern systems, "authentication succeeded" can refer to different moments:
 
-1. **Người dùng được xác thực tại OpenID Provider (OP)/Identity Provider (IdP).** OP kiểm tra bằng chứng như passkey, mật khẩu kèm MFA hoặc phiên còn hiệu lực và xác lập danh tính người dùng. OIDC bổ sung một lớp xác thực danh tính trên OAuth 2.0.
-2. **Client xác minh kết quả xác thực OIDC.** Client nhận và kiểm tra **ID token**, chẳng hạn chữ ký, `iss`, `aud` chứa client ID, `exp`, `iat` và `nonce` nếu có yêu cầu sử dụng. Client có thể tạo phiên ứng dụng cho người dùng.
-3. **Resource Server (API) xác thực access token của yêu cầu.** API kiểm tra token đúng nguồn, đúng audience, đúng loại, còn hiệu lực và có thể xác định principal liên quan. Sau đó API **mới đánh giá quyền** đối với endpoint và tài nguyên.
+1. **The user is authenticated at the OpenID Provider (OP)/Identity Provider (IdP).** The OP checks evidence such as a passkey, password with MFA, or active session and establishes user identity. OIDC adds an identity-authentication layer atop OAuth 2.0.
+2. **The client verifies the OIDC authentication result.** The client receives and validates the **ID token**, checking signature, `iss`, `aud` containing client ID, `exp`, `iat`, and `nonce` if required. The client can create an application session for the user.
+3. **The Resource Server (API) authenticates the request's access token.** The API verifies the token's trusted origin, audience, type, validity window, and resolves the associated principal. Only then does the API **evaluate permissions** for the endpoint and resource.
 
-Ba bước có thể diễn ra ở thời điểm khác nhau. Người dùng đăng nhập lúc 09:00 không có nghĩa token được gửi lúc 10:00 vẫn còn hạn, và cũng không có nghĩa quyền của họ lúc 10:00 vẫn như lúc 09:00.
+These three steps can occur at different times. A user logging in at 09:00 does not mean a token sent at 10:00 is still unexpired, nor that their permissions at 10:00 match those at 09:00.
 
-### Phân biệt ba loại token thường gặp
+### Distinguishing three common token types
 
-| Token | Mục đích | Ai nhận? | Có tự chứng minh quyền gọi API không? |
+| Token | Purpose | Who receives it? | Does it by itself prove API call permission? |
 |---|---|---|---|
-| **ID token** (OIDC) | Thông báo kết quả xác thực người dùng cho client. | Client/relying party có `client_id` phù hợp. | **Không.** Không dùng ID token như bearer access token cho API. |
-| **Access token** (OAuth 2.0) | Cho phép client truy cập resource server trong phạm vi được cấp. | API/resource server là audience phù hợp. | **Chưa đủ để cho phép mọi hành động.** API còn xét scope và quyền trên tài nguyên. |
-| **Refresh token** (OAuth 2.0) | Xin access token mới từ authorization server theo chính sách. | Authorization server/token endpoint. | **Không.** Không gửi refresh token đến API tài nguyên. |
+| **ID token** (OIDC) | Communicates user authentication result to the client. | Client/relying party with matching `client_id`. | **No.** Never use ID tokens as bearer access tokens for APIs. |
+| **Access token** (OAuth 2.0) | Allows client to access resource server within granted scope. | API/resource server matching audience. | **Not enough to permit all actions.** API also evaluates scope and resource permissions. |
+| **Refresh token** (OAuth 2.0) | Obtains new access tokens from authorization server per policy. | Authorization server/token endpoint. | **No.** Never send refresh tokens to resource APIs. |
 
-**JWT hay opaque** là cách biểu diễn token, không phải định nghĩa của authentication/authorization. Access token có thể là JWT đã ký hoặc chuỗi opaque phải được kiểm tra qua introspection. Token hợp lệ cần được xác minh từ nguồn tin cậy; việc giải mã payload JWT không tương đương việc xác minh token.
+**JWT vs. opaque** is a token representation, not a definition of authentication/authorization. Access tokens can be signed JWTs or opaque strings checked via introspection. Valid tokens must be verified from a trusted source; decoding a JWT payload is not equivalent to verifying a token.
 
-## 4. Luồng xử lý: từ đăng nhập đến quyết định quyền
+## 4. Processing Flow: From Login to Authorization Decision
 
-Ví dụ OIDC Authorization Code với PKCE cho ứng dụng gọi API đơn hàng:
+Example OIDC Authorization Code with PKCE for an app calling an orders API:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as Client
     participant OP as Authorization Server / OP
     participant API as Orders API
-    participant DB as Dữ liệu / chính sách
-    U->>C: Chọn đăng nhập
+    participant DB as Data / policy
+    U->>C: Choose to log in
     C->>OP: Authorization request (openid, orders.read, PKCE)
-    OP->>U: Xác thực người dùng
-    U-->>OP: Xác thực thành công
+    OP->>U: Authenticate user
+    U-->>OP: Authentication succeeded
     OP-->>C: Authorization code
-    C->>OP: Đổi code + code_verifier
-    OP-->>C: ID token + access token (+ refresh token nếu cấp)
-    C->>C: Xác minh ID token và tạo phiên
+    C->>OP: Exchange code + code_verifier
+    OP-->>C: ID token + access token (+ refresh token if issued)
+    C->>C: Validate ID token and create session
     C->>API: GET /orders/ORD-202 + bearer access token
-    API->>API: Kiểm tra token, issuer, audience, hạn dùng
-    API->>API: Đã xác thực principal user-an
-    API->>API: Kiểm tra scope orders.read
-    API->>DB: Kiểm tra ORD-202 có thuộc phạm vi user-an không
-    DB-->>API: Không được truy cập
-    API-->>C: 403 Forbidden (hoặc 404 theo chính sách)
+    API->>API: Validate token, issuer, audience, expiration
+    API->>API: Authenticated principal user-an
+    API->>API: Check scope orders.read
+    API->>DB: Check whether ORD-202 is within user-an's scope
+    DB-->>API: Access denied
+    API-->>C: 403 Forbidden (or 404 per policy)
 ```
 
-Luồng trên cho thấy **OP đã xác thực người dùng thành công**, client tạo phiên thành công, resource server chấp nhận access token thành công, **nhưng yêu cầu cụ thể vẫn bị từ chối**. Mỗi bên giữ trách nhiệm riêng.
+This flow shows that **the OP authenticated the user successfully**, the client created a session successfully, and the resource server accepted the access token successfully, **yet the specific request was still denied**. Each party retains distinct responsibilities.
 
-Trong OAuth 2.0 thuần túy, việc cấp access token không tự động có nghĩa “người dùng vừa đăng nhập” theo ngữ nghĩa OIDC. Ví dụ `client_credentials` dùng để xác thực/ủy quyền một **client dịch vụ**; `sub`, nếu có, không nhất thiết đại diện cho một người dùng. Với bearer token, API kiểm tra bằng chứng sở hữu token và tính hợp lệ của token; nó không được suy diễn rằng mọi yêu cầu đều chứng minh lại hành động đăng nhập trực tiếp của người dùng.
+In pure OAuth 2.0, issuing an access token does not automatically mean "a user just logged in" in the OIDC sense. For example, `client_credentials` authenticates/authorizes a **service client**; `sub`, if present, does not necessarily represent a human user. With bearer tokens, the API verifies token possession proof and token validity; it must never infer that every request re-proves an interactive user login action.
 
-## 5. API cần kiểm tra những gì trước khi phân quyền?
+## 5. What Must an API Verify Before Authorizing?
 
-Đối với access token kiểu JWT, resource server thường xử lý theo chuỗi quyết định sau:
+For JWT access tokens, a resource server typically follows this decision chain:
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đến API] --> B{Có bằng chứng xác thực hợp lệ?}
-    B -- Không --> X[401 Unauthorized]
-    B -- Có --> C{Issuer, chữ ký/trạng thái, loại token, exp, aud đúng?}
-    C -- Không --> X
-    C -- Có --> D[Thiết lập principal đã xác thực]
-    D --> E{Scope/role/policy cho phép thao tác?}
-    E -- Không --> Y[403 Forbidden]
-    E -- Có --> F{Được truy cập bản ghi và tenant này?}
-    F -- Không --> Y
-    F -- Có --> G[Thực hiện hành động]
+    A[Request arrives at API] --> B{Valid authentication credentials present?}
+    B -- No --> X[401 Unauthorized]
+    B -- Yes --> C{Issuer, signature/status, token type, exp, aud valid?}
+    C -- No --> X
+    C -- Yes --> D[Establish authenticated principal]
+    D --> E{Scope/role/policy permits operation?}
+    E -- No --> Y[403 Forbidden]
+    E -- Yes --> F{Permitted to access this record and tenant?}
+    F -- No --> Y
+    F -- Yes --> G[Execute action]
 ```
 
-Đây là cách khái quát luồng xử lý, không bắt buộc mọi framework hiện thực đúng từng nút hay trả cùng một mã cho mọi nhánh. Việc che giấu sự tồn tại của tài nguyên bằng `404` là một lựa chọn chính sách có thể phù hợp.
+This outlines the general processing flow; frameworks need not implement every node identically or return identical codes for every branch. Hiding a resource's existence with `404` is a policy option that can be appropriate.
 
-### Các claims và điều kiện có vai trò khác nhau
+### Claims and conditions serve different roles
 
-| Thông tin | Dùng để làm gì? | Không nên suy diễn gì? |
+| Information | What is it used for? | What should not be inferred? |
 |---|---|---|
-| `iss` | Kiểm tra token do issuer mà API chủ động tin cậy phát hành. | Một URL issuer bất kỳ trong token không tự trở thành đáng tin. |
-| Chữ ký JWT / `active` qua introspection | Kiểm chứng nguồn và trạng thái token bằng cơ chế thích hợp. | Token được xác minh là được phép làm mọi việc. |
-| `aud` | Xác định token được cấp cho API/resource server này. | Token dành cho API A cũng được API B chấp nhận. |
-| `exp`, `nbf` | Xác định thời gian token có hiệu lực. | Hợp lệ về thời gian đồng nghĩa người dùng còn quyền nghiệp vụ. |
-| `sub` | Nhận diện chủ thể theo ngữ nghĩa issuer/token profile. | `sub` luôn là người dùng, hoặc luôn là chủ sở hữu bản ghi. |
-| `scope` / `scp` | Thể hiện phạm vi đã được cấp theo profile của AS. | Có `orders.read` là đọc được mọi đơn hàng. |
-| `roles`, `groups`, `authorities` | Có thể hỗ trợ áp dụng RBAC nếu hệ thống đã thống nhất quy tắc và nguồn tin. | Mọi role đều chuẩn hóa hoặc phải được tin mà không có mapping. |
-| `tenant_id` nếu có | Tham gia xác định phạm vi tenant theo mô hình triển khai. | Một claim tenant bất kỳ đủ để truy cập dữ liệu tenant khác. |
+| `iss` | Verify token was issued by an issuer the API explicitly trusts. | An arbitrary issuer URL inside a token does not become trustworthy on its own. |
+| JWT signature / `active` via introspection | Verify token origin and status using the appropriate mechanism. | A verified token is allowed to do everything. |
+| `aud` | Confirm token was issued for this API/resource server. | A token intended for API A is also accepted by API B. |
+| `exp`, `nbf` | Determine token validity timeframe. | Temporal validity means the user still holds business permissions. |
+| `sub` | Identify subject per issuer/token profile semantics. | `sub` is always a human user, or always the record owner. |
+| `scope` / `scp` | Express granted scope per AS profile. | Having `orders.read` permits reading all orders. |
+| `roles`, `groups`, `authorities` | Can support RBAC if the system agreed on rules and trusted sources. | Every role is standardized or trustworthy without mapping. |
+| `tenant_id` if present | Participates in scoping tenant per deployment model. | Any arbitrary tenant claim grants access to another tenant's data. |
 
-Ví dụ JWT access token minh họa:
+Illustrative JWT access token example:
 
 ```json
 {
@@ -141,23 +141,23 @@ Ví dụ JWT access token minh họa:
 }
 ```
 
-`iat` và `exp` trong ví dụ cách nhau 900 giây, tương ứng 15 phút. Claim `tenant_id` chỉ là quy ước giả định của hệ thống; **OIDC/OAuth 2.0 không mặc định chuẩn hóa tên claim tenant này**. API phải biết issuer và token profile nào được phép cung cấp claim đó, và kiểm tra quyền truy cập dữ liệu theo chính sách riêng.
+`iat` and `exp` in the example are 900 seconds apart, or 15 minutes. The `tenant_id` claim is merely a hypothetical system convention; **OIDC/OAuth 2.0 does not standardize this tenant claim name by default**. The API must know which issuer and token profile may provide that claim, and enforce data access permissions under its own policy.
 
-Thứ tự quan trọng là **xác minh nguồn và tính hợp lệ của token trước khi tin claims**, rồi dùng claims như dữ liệu đầu vào cho chính sách phân quyền.
+The critical order is **verify token source and validity before trusting claims**, then feed claims as input into authorization policies.
 
-## 6. 401 Unauthorized và 403 Forbidden khác nhau thế nào?
+## 6. How Do `401 Unauthorized` and `403 Forbidden` Differ?
 
-Trong HTTP, tên `401 Unauthorized` dễ gây nhầm lẫn: nó thường biểu thị **thiếu hoặc không chấp nhận được thông tin xác thực**. `403 Forbidden` thường biểu thị **server hiểu yêu cầu nhưng từ chối cho phép**.
+In HTTP, the name `401 Unauthorized` is easily misunderstood: it normally indicates **missing or unacceptable authentication credentials**. `403 Forbidden` normally indicates **the server understood the request yet refuses to authorize it**.
 
-| Tình huống | Mã thường dùng | Vì sao? |
+| Scenario | Typically used code | Why? |
 |---|---|---|
-| Không có bearer token ở endpoint bắt buộc xác thực. | `401` | Chưa có thông tin xác thực hợp lệ. |
-| Access token hết hạn, chữ ký sai, sai audience, sai loại hoặc issuer không được tin. | `401` | API không thể chấp nhận token cho yêu cầu. |
-| Token hợp lệ, thiếu scope `orders.write`. | `403` | Principal được xác thực nhưng thiếu quyền cho hành động. |
-| Token hợp lệ, có scope đọc nhưng bản ghi thuộc người khác. | `403` hoặc `404` | Chính sách ở cấp tài nguyên từ chối; `404` có thể dùng để tránh tiết lộ sự tồn tại của bản ghi. |
-| Principal là service account hợp lệ nhưng chỉ được phép truy cập tenant khác. | `403` hoặc `404` | Danh tính máy được chấp nhận, quyền trên tài nguyên không đủ. |
+| No bearer token on an endpoint requiring auth. | `401` | Lacks valid authentication credentials. |
+| Expired access token, bad signature, wrong audience, wrong type, or untrusted issuer. | `401` | API cannot accept the token for the request. |
+| Valid token, missing `orders.write` scope. | `403` | Principal is authenticated yet lacks permission for the action. |
+| Valid token with read scope, yet record belongs to someone else. | `403` or `404` | Resource-level policy denies; `404` may be used to avoid revealing record existence. |
+| Principal is a valid service account permitted only on another tenant. | `403` or `404` | Machine identity accepted; insufficient permission on the resource. |
 
-Với OAuth 2.0 Bearer Token (RFC 6750), API thường dùng `WWW-Authenticate: Bearer` để thông báo về thiếu/không hợp lệ của token. Với token hợp lệ nhưng scope không đủ, lỗi `insufficient_scope` đi cùng HTTP `403` theo RFC 6750. Ví dụ minh họa:
+With OAuth 2.0 Bearer Tokens (RFC 6750), APIs commonly use `WWW-Authenticate: Bearer` to signal missing/invalid tokens. For valid tokens with insufficient scope, the `insufficient_scope` error pairs with HTTP `403` per RFC 6750. Illustrative examples:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -169,33 +169,33 @@ HTTP/1.1 403 Forbidden
 WWW-Authenticate: Bearer realm="orders-api", error="insufficient_scope", scope="orders.write"
 ```
 
-Đừng trả về chi tiết nhạy cảm như cấu trúc phân quyền nội bộ, khóa xác minh, toàn bộ claims hoặc chính token trong lỗi/log. Mã phản hồi phải phản ánh nguyên nhân phù hợp để client biết khi nào cần xác thực lại, khi nào cần xin cấp quyền bổ sung và khi nào chỉ nên dừng thao tác.
+Do not return sensitive details such as internal authorization structures, verification keys, full claims, or the token itself in errors/logs. Response codes should reflect the true cause so clients know when to re-authenticate, when to request additional permissions, and when to stop retrying.
 
-## 7. Authorization còn phụ thuộc vào hành động và đối tượng
+## 7. Authorization Also Depends on Action and Object
 
-Tại endpoint đọc đơn hàng, quyền thường có nhiều lớp:
+At an order-reading endpoint, permissions typically have multiple layers:
 
-1. **Quyền ở API:** access token có audience `orders-api` hay không.
-2. **Quyền thao tác:** có `orders.read`, role phù hợp hoặc permission tương ứng hay không.
-3. **Quyền trên đối tượng:** đơn hàng này có thuộc chủ thể, nhóm, dự án hoặc tenant mà chủ thể được phép truy cập hay không.
-4. **Quy tắc ngữ cảnh:** bản ghi có bị khóa, yêu cầu có cần xác thực mạnh hơn, có giới hạn thời gian/thiết bị hay chính sách tuân thủ nào không.
+1. **API-level permission:** does the access token have audience `orders-api`?
+2. **Operation-level permission:** does it have `orders.read`, a matching role, or corresponding permission?
+3. **Object-level permission:** does this order belong to the subject, group, project, or tenant the subject may access?
+4. **Contextual rules:** is the record locked, does the request require stronger auth, or are there time/device/compliance policies?
 
-Các cách mô hình hóa authorization thông dụng:
+Common authorization modeling approaches:
 
-| Mô hình | Ví dụ | Điểm cần lưu ý |
+| Model | Example | Points to note |
 |---|---|---|
-| **RBAC** (Role-Based Access Control) | `ROLE_SUPPORT` được xem trạng thái đơn hàng. | Role có thể chỉ cho phép một loại tác vụ; không mặc định xem dữ liệu mọi khách hàng. |
-| **Scope/permission** | `orders.read`, `orders.write`. | Scope biểu thị quyền đã cấp ở mức coarse-grained, thường không đại diện toàn bộ quyền trên từng bản ghi. |
-| **ABAC** (Attribute-Based Access Control) | Cho phép nếu `order.ownerId == principal.sub` và trạng thái đơn cho phép. | Thuộc tính phải lấy từ nguồn đáng tin; kết quả phụ thuộc ngữ cảnh. |
-| **ReBAC** (Relationship-Based Access Control) | Người quản lý được đọc đơn hàng của nhóm mình quản lý. | Quan hệ cần tra cứu/cập nhật, không thể suy hết từ một token tĩnh. |
+| **RBAC** (Role-Based Access Control) | `ROLE_SUPPORT` may view order status. | Roles may permit only certain tasks; does not default to viewing all customer data. |
+| **Scope/permission** | `orders.read`, `orders.write`. | Scopes express coarse-grained granted permissions, usually not representing full per-record permissions. |
+| **ABAC** (Attribute-Based Access Control) | Allow if `order.ownerId == principal.sub` and order state permits. | Attributes must come from trusted sources; outcome depends on context. |
+| **ReBAC** (Relationship-Based Access Control) | Managers may read orders of the team they manage. | Relationships require lookup/updates and cannot be inferred fully from a static token. |
 
-Trong hệ thống đa tenant, đặc biệt nguy hiểm nếu API chỉ kiểm tra `orders.read` rồi truy vấn `findById(orderId)` mà không ràng buộc tenant/principal. Một mẫu an toàn là truy vấn **trong phạm vi đã được kiểm tra** như `findByIdAndTenantIdAndOwnerId(...)` hoặc sử dụng một policy engine được kiểm chứng. Việc nhận ra principal ở bước authentication chỉ là đầu vào cho truy vấn có giới hạn.
+In multi-tenant systems, it is especially dangerous if an API checks only `orders.read` and then queries `findById(orderId)` without binding tenant/principal. A safe pattern is querying **within the verified scope**, such as `findByIdAndTenantIdAndOwnerId(...)`, or using a proven policy engine. Recognizing the principal at authentication is merely input for a constrained query.
 
-## 8. Ví dụ triển khai với Spring Security
+## 8. Implementation Example with Spring Security
 
-Spring Security phân biệt đối tượng **`Authentication`** trong `SecurityContext` (principal và authorities đã xác lập) với các quyết định **authorization** khi truy cập route/method. Với Spring Security OAuth2 Resource Server, access token JWT thường được kiểm tra bằng `JwtDecoder` được cấu hình từ issuer tin cậy; mapping scope sang authority thường có dạng `SCOPE_orders.read`. Tên authority này là **quy ước của Spring Security**, không phải tên claim bắt buộc của OAuth 2.0.
+Spring Security separates the **`Authentication`** object in `SecurityContext` (established principal and authorities) from **authorization** decisions when accessing routes/methods. With Spring Security OAuth2 Resource Server, JWT access tokens are typically validated by a `JwtDecoder` configured from a trusted issuer; mapping scopes to authorities usually takes the form `SCOPE_orders.read`. This authority naming is a **Spring Security convention**, not a mandatory OAuth 2.0 claim name.
 
-Ví dụ ngắn sau dùng `@EnableMethodSecurity` và minh họa hai lớp quyền. Giả định ứng dụng đã **cấu hình resource server để kiểm tra issuer, chữ ký, thời hạn và audience**; cấu hình mặc định không nên được mặc nhiên coi là đã kiểm tra mọi audience theo nhu cầu API.
+The brief example below uses `@EnableMethodSecurity` and illustrates two permission layers. It assumes the application has **configured the resource server to validate issuer, signature, expiration, and audience**; default settings must never be assumed to check every audience required by the API.
 
 ```java
 @RestController
@@ -217,7 +217,7 @@ public class OrderController {
 }
 ```
 
-Trong service/repository, kiểm tra phạm vi sở hữu phải dựa trên dữ liệu thật của hệ thống, ví dụ:
+In the service/repository, ownership scope checks must rely on real system data, for example:
 
 ```java
 public OrderView getOrderVisibleTo(UUID id, String subject) {
@@ -227,86 +227,86 @@ public OrderView getOrderVisibleTo(UUID id, String subject) {
 }
 ```
 
-Đây là **đoạn mã minh họa**, giả định đã có `OrderView`, repository, mapper, bảo vệ endpoint và cấu hình method security phù hợp. Nếu ứng dụng đa tenant, truy vấn phải ràng buộc tenant được phép, không chỉ owner subject. `sub` từ issuer khác nhau có thể trùng nhau; trong hệ thống đa issuer, danh tính nên được ràng buộc với `iss` hoặc ánh xạ sang định danh người dùng nội bộ ổn định.
+This is an **illustrative code snippet**, assuming `OrderView`, repository, mapper, endpoint protection, and method security configuration already exist. For multi-tenant apps, queries must bind the allowed tenant, not only owner subject. `sub` values from different issuers can collide; in multi-issuer systems, identities should be bound with `iss` or mapped to a stable internal user identifier.
 
-Ở ví dụ này:
+In this example:
 
-- Spring Security có thể xác thực bearer token và tạo `JwtAuthenticationToken` nếu token hợp lệ.
-- `@PreAuthorize` chặn yêu cầu thiếu quyền `orders.read` (**authorization mức thao tác**).
-- `findByIdAndOwnerSubject` chỉ truy xuất đơn hàng có chủ sở hữu phù hợp (**authorization mức dữ liệu**).
-- Có `JwtAuthenticationToken` **không** khiến `@PreAuthorize` hay kiểm tra bản ghi trở nên thừa.
+- Spring Security validates the bearer token and creates `JwtAuthenticationToken` if valid.
+- `@PreAuthorize` blocks requests lacking `orders.read` (**operation-level authorization**).
+- `findByIdAndOwnerSubject` retrieves only orders with a matching owner (**data-level authorization**).
+- Having a `JwtAuthenticationToken` **does not** make `@PreAuthorize` or record checks redundant.
 
-Không nên chỉ kiểm tra `authentication.isAuthenticated()` rồi cho phép mọi endpoint. Cờ đó chỉ phản ánh trạng thái xác thực của principal trong ngữ cảnh framework.
+Never merely check `authentication.isAuthenticated()` and allow every endpoint. That flag reflects only the principal's authentication status within the framework context.
 
-## 9. Quyền và trạng thái xác thực thay đổi theo thời gian
+## 9. Permissions and Authentication State Change Over Time
 
-Giả sử lúc 09:00 An đăng nhập, được cấp JWT access token sống 15 phút. Đến 09:05 quản trị viên thu hồi quyền đọc đơn hàng. Nếu API chỉ dựa vào scope **đã nhúng trong JWT** và không tra chính sách hiện hành, quyền cũ có thể vẫn được chấp nhận đến khi token hết hạn. Đây là bài toán **độ mới của authorization**, không phải chứng minh rằng authentication đã sai.
+Suppose An logs in at 09:00 and receives a 15-minute JWT access token. At 09:05 an administrator revokes her order-reading permission. If the API relies solely on scopes **embedded in the JWT** without consulting current policy, stale permissions may continue to be accepted until the token expires. This is an **authorization freshness** problem, not proof that authentication failed.
 
-Các chiến lược phổ biến, cần chọn theo yêu cầu của hệ thống:
+Common strategies, chosen per system requirements:
 
-- **Access token sống ngắn:** hạn chế thời gian claims/quyền cũ tiếp tục được chấp nhận; không tạo khả năng thu hồi ngay tức thì.
-- **Tra quyền nghiệp vụ hiện hành:** kiểm tra quyền sở hữu, trạng thái tài khoản, tenant hoặc chính sách bằng dữ liệu hiện tại tại thời điểm yêu cầu.
-- **Opaque token/introspection:** resource server kiểm tra `active` và metadata từ AS; mức độ cập nhật phụ thuộc cache, độ trễ và khả năng AS.
-- **Revocation/denylist/versioning:** có thể bổ sung lớp kiểm tra khi quyền phải bị thu hồi gấp; cần quy tắc đồng bộ và hiệu lực thực tế.
-- **Refresh token rotation và thu hồi:** giúp quản lý cấp access token mới và phát hiện tái sử dụng token làm mới; thu hồi refresh token **không mặc định** làm mọi access token JWT đã phát hành lập tức vô hiệu.
+- **Short-lived access tokens:** limits how long stale claims/permissions remain accepted; does not provide instant revocation.
+- **Query current business permissions:** verify ownership, account status, tenant, or policies against current data at request time.
+- **Opaque tokens/introspection:** resource server checks `active` and metadata from the AS; freshness depends on caching, latency, and AS capabilities.
+- **Revocation/denylist/versioning:** can add a check layer when permissions must be revoked urgently; requires synchronization rules and practical enforcement.
+- **Refresh token rotation and revocation:** governs issuing new access tokens and detects refresh token reuse; revoking a refresh token **does not by default** immediately invalidate already-issued JWT access tokens.
 
-Phiên đăng nhập của ứng dụng, ID token, access token và refresh token có thể có **vòng đời khác nhau**. Đăng xuất khỏi UI hoặc hết hạn ID token không tự động giải quyết toàn bộ quyền truy cập API đang tồn tại.
+Application login sessions, ID tokens, access tokens, and refresh tokens can have **different lifecycles**. Logging out of the UI or letting an ID token expire does not automatically terminate all existing API access privileges.
 
-## 10. Xác thực mạnh hơn có tạo quyền cao hơn không?
+## 10. Does Stronger Authentication Grant Higher Permissions?
 
-Không tự động. **MFA**, passkey hoặc xác thực lại gần đây cải thiện mức độ tin cậy vào lần authentication; chúng không mặc định nâng một user thường thành quản trị viên. Ngược lại, một hành động nhạy cảm có thể yêu cầu **cả hai** điều kiện:
+Not automatically. **MFA**, passkeys, or recent reauthentication improve confidence in the authentication event; they do not automatically promote a regular user to an administrator. Conversely, a sensitive action may require **both** conditions:
 
-- Chủ thể **được phép** thực hiện hành động, ví dụ có `payments.approve` với hạn mức đủ lớn.
-- Chủ thể vừa đạt mức **authentication assurance** phù hợp, chẳng hạn MFA gần đây hoặc bước *step-up authentication*.
+- The subject is **authorized** to perform the action, e.g., holds `payments.approve` with a sufficient limit.
+- The subject recently met the required **authentication assurance**, such as recent MFA or a *step-up authentication* step.
 
-Trong OIDC, các claims như `auth_time`, `amr` và `acr` có thể giúp client đánh giá thời điểm/phương thức/mức độ xác thực, **nếu** issuer cung cấp và hai bên thống nhất ngữ nghĩa. Không suy rằng `amr` hay `acr` luôn tồn tại, cũng không thay authorization bằng một claim xác thực mạnh. Với giao dịch rủi ro cao, có thể cần ràng buộc thao tác với dữ liệu giao dịch cụ thể theo chính sách riêng.
+In OIDC, claims such as `auth_time`, `amr`, and `acr` can help clients evaluate authentication timing/methods/assurance, **if** the issuer provides them and both sides agree on semantics. Do not assume `amr` or `acr` always exist, and never replace authorization with a strong-authentication claim. For high-risk transactions, binding operations to specific transaction details per dedicated policy may be needed.
 
-## 11. Rủi ro bảo mật khi đồng nhất xác thực và phân quyền
+## 11. Security Risks When Conflating Authentication and Authorization
 
-| Lỗi thiết kế | Hậu quả | Biện pháp phù hợp |
+| Design flaw | Consequence | Appropriate mitigation |
 |---|---|---|
-| **Broken Object Level Authorization (BOLA/IDOR):** chỉ kiểm tra người gọi đã đăng nhập. | Người dùng đổi ID trên URL để đọc/sửa tài nguyên của người khác. | Kiểm tra quyền trên từng bản ghi, lọc theo owner/tenant hoặc policy. |
-| **Chỉ tin JWT có chữ ký đúng:** không kiểm tra audience/loại token. | Token dành cho client hay API khác có thể bị dùng sai mục đích. | Xác thực `iss`, `aud`, loại token, hạn dùng, thuật toán theo profile. |
-| **Tin role/scope tùy ý trong token không xác minh:** đọc payload rồi quyết định quyền. | Token giả mạo có thể tự khai role quản trị. | Xác minh nguồn và tính toàn vẹn token trước khi đọc claims; ánh xạ quyền có kiểm soát. |
-| **Không tách tenant:** query theo ID toàn cục sau authentication. | Rò rỉ dữ liệu xuyên tenant. | Ràng buộc tenant vào chính sách và truy vấn thực tế. |
-| **Coi Bearer token là bằng chứng người dùng đang hiện diện:** token bị đánh cắp vẫn được sử dụng. | Phát lại yêu cầu dưới danh tính hợp lệ. | Bảo vệ token khi lưu/truyền; access token ngắn hạn, sender-constrained token như DPoP/mTLS khi phù hợp, giám sát bất thường. |
-| **MFA đồng nghĩa admin:** cấp quyền quản trị vì người dùng vừa xác thực mạnh. | Leo thang quyền không được cấp. | Tách điều kiện assurance và authorization thành hai phép kiểm tra. |
-| **Chỉ dựa vào scope cũ trong JWT:** bỏ qua thay đổi ACL tức thời. | Quyền đã thu hồi vẫn có thể được sử dụng. | Xét mức độ mới của quyền, truy vấn chính sách hiện hành hoặc cơ chế thu hồi thích hợp. |
+| **Broken Object Level Authorization (BOLA/IDOR):** checking only that the caller is logged in. | Users change IDs in URLs to read/modify others' resources. | Enforce per-record permissions, filtering by owner/tenant or policy. |
+| **Trusting any JWT with a valid signature:** skipping audience/token type checks. | Tokens meant for clients or other APIs get misused. | Validate `iss`, `aud`, token type, expiration, and algorithms per profile. |
+| **Trusting arbitrary roles/scopes from unverified tokens:** decoding payload to decide access. | Forged tokens can self-declare admin roles. | Verify token source and integrity before reading claims; map permissions in a controlled way. |
+| **Skipping tenant isolation:** querying by global ID after authentication. | Cross-tenant data leakage. | Bind tenant in policies and actual queries. |
+| **Treating Bearer tokens as proof the user is present:** stolen tokens still work. | Requests replayed under a legitimate identity. | Protect tokens in storage/transit; short-lived access tokens, sender-constrained tokens like DPoP/mTLS where suitable, anomaly monitoring. |
+| **Equating MFA with admin:** granting admin privileges because the user authenticated strongly. | Unintended privilege escalation. | Separate assurance conditions and authorization into two distinct checks. |
+| **Relying only on stale JWT scopes:** ignoring immediate ACL changes. | Revoked permissions remain usable. | Assess permission freshness needs, query current policies, or use suitable revocation mechanisms. |
 
-**Phòng chống replay:** Một access token dạng Bearer là credential; ai sở hữu token còn hiệu lực có thể trình token nếu hệ thống không có ràng buộc người gửi. Việc API xác thực token thành công trong trường hợp này **không bảo đảm** chính chủ đang thao tác. HTTPS, bảo vệ khỏi XSS/đọc token trong log, hạn sống, chống phát lại và giới hạn quyền đều cần được xem xét theo mô hình đe dọa.
+**Replay prevention:** A Bearer access token is a credential; anyone holding an unexpired token can present it if the system lacks sender binding. Successful API token validation in that case **does not guarantee** the legitimate owner is acting. HTTPS, defense against XSS/token logging, lifetimes, anti-replay, and scope minimization must all be weighed under the threat model.
 
-## 12. Bài tập tình huống
+## 12. Case-Study Exercises
 
-**Tình huống A — nhầm token:** Một mobile client nhận ID token sau OIDC login. Developer gửi ID token đến `orders-api`, thấy chữ ký vẫn xác minh được và cho truy cập. **Sai ở đâu?** ID token có audience là client, phục vụ xác nhận đăng nhập; API cần access token đúng issuer, audience và loại token, sau đó kiểm tra quyền.
+**Scenario A — Wrong token type:** A mobile client receives an ID token after OIDC login. The developer sends the ID token to `orders-api`, sees the signature verifies, and grants access. **Where is the bug?** The ID token has the client as its audience to attest login; the API requires an access token with the right issuer, audience, and token type, followed by authorization checks.
 
-**Tình huống B — scope hợp lệ, đối tượng sai:** `user-an` gửi access token còn hạn với `orders.read` để đọc `ORD-202` của `user-binh`. **Cần làm gì?** Xác thực có thể thành công; authorization phải từ chối do không sở hữu bản ghi và không có quan hệ/quyền ngoại lệ phù hợp.
+**Scenario B — Valid scope, wrong object:** `user-an` sends an unexpired access token with `orders.read` to read `user-binh`'s `ORD-202`. **What should happen?** Authentication may succeed; authorization must reject it due to lack of record ownership and no applicable exception relationship/permission.
 
-**Tình huống C — quyền đổi sau khi cấp token:** Tại 09:00 nhân viên có role duyệt hoàn tiền, lúc 09:01 role bị thu hồi, JWT còn hạn đến 09:15. **Rủi ro là gì?** Nếu API chỉ dựa vào role cũ trong token, chính sách thu hồi có thể chậm hiệu lực; cần chiến lược cập nhật quyền phù hợp mức rủi ro.
+**Scenario C — Permissions change after token issuance:** At 09:00 an employee holds a refund-approval role; at 09:01 the role is revoked, while the JWT expires at 09:15. **What is the risk?** If the API relies solely on stale roles inside the token, revocation policy takes effect late; choose a permission-freshness strategy matched to risk.
 
-**Tình huống D — service-to-service:** Dịch vụ `shipping-worker` lấy access token qua `client_credentials`, gọi `GET /orders/ORD-101`. **Đâu là danh tính?** Principal có thể là client dịch vụ, không phải người dùng An. API phải quyết định service account đó có quyền gọi endpoint và dữ liệu đơn hàng cụ thể hay không.
+**Scenario D — Service-to-service:** The `shipping-worker` service gets an access token via `client_credentials` and calls `GET /orders/ORD-101`. **Who is the identity?** The principal may be the service client, not user An. The API must decide whether that service account is permitted to call the endpoint and access that specific order data.
 
-**Tự kiểm tra:**
+**Self-Check:**
 
-1. Vì sao `isAuthenticated() == true` không đủ để trả về một đơn hàng bất kỳ?
-2. Nếu người dùng đăng nhập qua MFA nhưng không có quyền xóa đơn hàng, hệ thống phải cho phép hay từ chối?
-3. API nhận một ID token hợp lệ với audience là `orders-web`; tại sao API vẫn phải từ chối?
-4. Token hợp lệ nhưng không có `orders.write` nên trả `401` hay `403` theo thông lệ Bearer? Còn token hết hạn?
-5. Vì sao đổi quyền sau khi phát hành JWT có thể tạo ra khoảng thời gian cho phép quyền cũ?
+1. Why is `isAuthenticated() == true` insufficient to return any arbitrary order?
+2. If a user logs in with MFA yet lacks permission to delete an order, should the system allow or deny?
+3. An API receives a valid ID token whose audience is `orders-web`; why must the API still reject it?
+4. Should a valid token lacking `orders.write` return `401` or `403` per Bearer conventions? What about an expired token?
+5. Why can changing permissions after JWT issuance create a window where old permissions still work?
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Authentication:** xác lập principal có thể tin cậy, bằng chứng và ngữ cảnh của lần xác thực; trong OAuth/OIDC, việc đăng nhập ở OP và API xác minh access token là **hai bước khác nhau**.
-- **Authorization:** kiểm tra principal ấy có được thực hiện **hành động cụ thể trên tài nguyên cụ thể** theo chính sách hiện hành không.
-- **Đăng nhập thành công, ID token hợp lệ hoặc access token có chữ ký đúng không tự động cấp quyền API.** Resource server phải kiểm tra access token đúng loại/audience và thực thi chính sách quyền.
-- **Scope/role là một phần của authorization**, nhưng kiểm tra owner, tenant, quan hệ và trạng thái nghiệp vụ vẫn có thể cần thiết.
-- **401 thường là vấn đề xác thực; 403 thường là vấn đề quyền.** Trong trường hợp cần che giấu tài nguyên không được phép xem, API có thể chọn `404` theo chính sách.
-- **Authorization có yếu tố thời gian:** token cũ, quyền bị thu hồi, phiên còn sống và token bị phát lại là các điều kiện phải xử lý trong thiết kế vòng đời token.
+- **Authentication:** establishes a trustworthy principal, evidence, and authentication context; in OAuth/OIDC, logging in at the OP and an API validating an access token are **two separate steps**.
+- **Authorization:** checks whether that principal is permitted to perform **a specific action on a specific resource** under current policy.
+- **Successful login, a valid ID token, or a properly signed access token does not automatically grant API permissions.** Resource servers must validate access tokens of the right type/audience and enforce permission policies.
+- **Scope/role is part of authorization**, yet owner, tenant, relationship, and business-state checks may still be necessary.
+- **`401` typically indicates an authentication issue; `403` typically indicates a permission issue.** When hiding unauthorized resources, APIs may choose `404` per policy.
+- **Authorization has a temporal dimension:** stale tokens, revoked permissions, active sessions, and replayed tokens must all be addressed in token lifecycle design.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): các vai trò, access token và refresh token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): xác thực người dùng, ID token và claims xác thực.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): `invalid_token`, `insufficient_scope` và phản hồi HTTP.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): xác minh JWT access token, audience và phân biệt loại token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): vòng đời token, ràng buộc người gửi và phòng chống lạm dụng.
-- [Spring Security Reference — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html) và [OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): cơ chế phân quyền và xác minh access token trong ứng dụng Java.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, access tokens, and refresh tokens.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): user authentication, ID tokens, and authentication claims.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): `invalid_token`, `insufficient_scope`, and HTTP responses.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): validating JWT access tokens, audience, and distinguishing token types.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): token lifecycles, sender constraints, and abuse prevention.
+- [Spring Security Reference — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html) and [OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): authorization mechanisms and access token verification in Java applications.

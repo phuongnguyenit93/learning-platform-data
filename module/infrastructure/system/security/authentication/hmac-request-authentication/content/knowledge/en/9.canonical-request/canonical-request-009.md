@@ -1,44 +1,44 @@
-# Canonical format version trong xác thực HMAC HTTP request
+# Canonical Format Version in HMAC HTTP Request Authentication
 
-## 1. Vì sao canonical request cần có phiên bản?
+## 1. Why Does a Canonical Request Need a Version?
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server dùng một **shared secret** để xác thực HTTP request bằng HMAC. HMAC chỉ tính toán trên **mảng byte**. Vì vậy hai phía phải thống nhất cách chuyển request thành một mảng byte duy nhất, thường gọi là **canonical request**: chọn method, raw URI/query, các header đã ký và/hoặc hash của raw body; quy định thứ tự, encoding và dấu phân cách.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, client and server use a **shared secret** to authenticate HTTP requests with HMAC. HMAC computes only over **byte arrays**. Both parties must therefore agree on how to turn a request into a unique byte array, usually called the **canonical request**: choosing method, raw URI/query, signed headers, and/or raw body hash, plus ordering, encoding, and delimiters.
 
-**Canonical format version** là phiên bản của **quy tắc tạo những byte đó**. Khi yêu cầu phát triển, bạn có thể cần thêm một header vào chữ ký, ràng buộc request với audience, thay cách xử lý query, đổi body digest hoặc sửa biểu diễn ký tự. Nếu server âm thầm thay quy tắc mà client vẫn ký theo quy tắc cũ, HMAC sẽ không còn khớp; nếu server tùy tiện thử nhiều kiểu chuẩn hóa đến khi một kiểu khớp, giao thức trở nên nhập nhằng và khó kiểm soát bảo mật.
+A **canonical format version** is the version of the **rules that produce those bytes**. As requirements evolve, you may need to add a header to the signature, bind requests to an audience, change query handling, change the body digest, or adjust character representation. If the server silently changes rules while clients still sign under the old rules, HMAC breaks; if the server arbitrarily tries multiple normalizations until one matches, the protocol becomes ambiguous and hard to secure.
 
-Ví dụ:
+For example:
 
-- **CR-V1** ký method, raw request target, `Content-Type`, `keyId`, timestamp, nonce và SHA-256 của raw body.
-- **CR-V2** giữ nguyên các trường trên nhưng **bổ sung một audience cố định của dịch vụ** và header `Idempotency-Key` bắt buộc vào chuỗi ký. Nhờ vậy request được ràng buộc rõ hơn với đích sử dụng và ý định giao dịch.
-- Khi chuyển sang CR-V2, client và server phải cùng áp dụng quy tắc mới; `keyId`/metadata phía server quyết định phiên bản nào được phép xác minh.
+- **CR-V1** signs method, raw request target, `Content-Type`, `keyId`, timestamp, nonce, and SHA-256 of the raw body.
+- **CR-V2** retains those fields yet **adds a fixed service audience** and a mandatory `Idempotency-Key` header to the signed string. That binds requests more tightly to the intended destination and transaction intent.
+- When moving to CR-V2, both client and server must apply the new rules together; server-side `keyId`/metadata dictates which version is permitted for verification.
 
-> **Nguyên tắc:** Canonical format là một phần của **hợp đồng mật mã**, không phải một hàm tiện ích được phép đổi định dạng bất kỳ lúc nào. Phiên bản phải xác định chính xác dữ liệu được ký, được ràng buộc vào chữ ký và được kiểm soát ở phía server.
+> **Principle:** Canonical format is part of the **cryptographic contract**, not a utility helper whose output can be altered anytime. The version must define the exact signed data, be bound into the signature, and be enforced server-side.
 
-Sau bài học **“Canonical format version”** thuộc chương **“Canonical request”**, bạn cần có thể:
+After the **"Canonical format version"** lesson in the **"Canonical request"** chapter, you should be able to:
 
-1. Phân biệt *canonical format version*, *HMAC algorithm*, *key version* và *API version*.
-2. Định nghĩa một phiên bản canonical có thể kiểm thử bằng **byte-for-byte golden vector**.
-3. Xây dựng phiên bản mới khi thay đổi tập trường hoặc cách chuẩn hóa mà không tự tạo downgrade/fallback.
-4. Triển khai canonicalizer Java chọn phiên bản từ chính sách server, bảo vệ method/URI/header/body, timestamp/nonce.
-5. Kiểm thử qua proxy/API gateway, key rotation và kiểm tra riêng **authentication, replay protection, authorization**.
+1. Distinguish *canonical format version*, *HMAC algorithm*, *key version*, and *API version*.
+2. Define a canonical version testable with **byte-for-byte golden vectors**.
+3. Introduce a new version when changing signed fields or normalization without creating downgrade/fallback paths.
+4. Implement a Java canonicalizer selecting versions from server policy while protecting method/URI/headers/body, timestamp, and nonce.
+5. Test across proxies/API gateways, key rotation, and verify **authentication, replay protection, and authorization** separately.
 
-## 2. Bốn loại “version” thường bị nhầm lẫn
+## 2. Four Commonly Confused Types of "Version"
 
-| Loại phiên bản | Ví dụ | Trả lời câu hỏi nào? |
+| Version type | Examples | Question it answers |
 | --- | --- | --- |
-| **Canonical format version** | `cr-v1`, `cr-v2` | Những thành phần nào được ký, ghép ra sao, chuẩn hóa thành byte thế nào? |
-| **HMAC algorithm / algorithm version** | `HmacSHA256`, `HmacSHA512` | Hàm mật mã nào tính MAC và tag có kích thước bao nhiêu? |
-| **Key version** | `merchant-42:k2026a`, `merchant-42:k2026b` | Secret nào đang được dùng; key đang active, verify-only hay revoked? |
-| **API version** | `/v1/payments`, `/v2/payments` | Hành vi và schema nghiệp vụ của endpoint nào đang được gọi? |
+| **Canonical format version** | `cr-v1`, `cr-v2` | Which components are signed, how are they joined, and how are they serialized to bytes? |
+| **HMAC algorithm / algorithm version** | `HmacSHA256`, `HmacSHA512` | Which cryptographic function computes the MAC and what is the tag size? |
+| **Key version** | `merchant-42:k2026a`, `merchant-42:k2026b` | Which secret is used; is the key active, verify-only, or revoked? |
+| **API version** | `/v1/payments`, `/v2/payments` | Which endpoint business behavior and schema are invoked? |
 
-Chúng liên quan nhưng **không đồng nhất**:
+They are related yet **not identical**:
 
-- Xoay key từ `k2026a` sang `k2026b` có thể vẫn dùng **CR-V1** và HMAC-SHA256.
-- Chuyển từ **CR-V1 sang CR-V2** có thể giữ HMAC-SHA256 nhưng thay nội dung được ký; nên tạo key ID/version mới để chính sách dễ kiểm soát.
-- API đổi đường dẫn từ `/v1` sang `/v2` không có nghĩa canonical format phải đổi; nếu raw path đã nằm trong chữ ký, bản thân đường dẫn mới đã tạo MAC khác.
-- Đổi HMAC-SHA256 sang HMAC-SHA512 đòi hỏi cập nhật chính sách thuật toán và tag length; đôi khi cần phiên bản hợp đồng mới, nhưng không tự động đồng nghĩa với thay cách canonicalize.
+- Rotating a key from `k2026a` to `k2026b` can keep **CR-V1** and HMAC-SHA256 unchanged.
+- Migrating from **CR-V1 to CR-V2** can keep HMAC-SHA256 while changing the signed content; issue a new key ID/version so policies stay clear.
+- Moving an API path from `/v1` to `/v2` does not mean canonical format must change; if raw path is already signed, the new path itself yields a different MAC.
+- Switching HMAC-SHA256 to HMAC-SHA512 requires updating algorithm policy and tag length; sometimes a new contract version is warranted, though it does not automatically imply changing canonicalization rules.
 
-**Server nên lưu ánh xạ rõ ràng**:
+**The server should maintain an explicit mapping:**
 
 ```text
 keyId = "merchant-42:k2026b"
@@ -50,55 +50,55 @@ keyId = "merchant-42:k2026b"
   -> state            = ACTIVE
 ```
 
-`keyId` là dữ liệu do client gửi **để tra cứu**, chưa phải bằng chứng danh tính. Chỉ sau khi HMAC, timestamp và nonce đều hợp lệ, server mới tạo principal. Quyền thực hiện giao dịch hoặc truy cập merchant khác do **authorization** độc lập quyết định.
+`keyId` is client-sent data **for lookup**, not proof of identity. Only after HMAC, timestamp, and nonce all pass does the server establish a principal. Permissions to execute transactions or access other merchants are decided independently by **authorization**.
 
-## 3. Hợp đồng canonical không chỉ là tên phiên bản
+## 3. A Canonical Contract Is More Than a Version Name
 
-Gắn chuỗi `cr-v1` ở đầu mà không quy định chi tiết các byte bên dưới vẫn chưa đủ. Mỗi phiên bản cần có **đặc tả bất biến** cho các khía cạnh sau.
+Prepending `cr-v1` without specifying the underlying bytes is insufficient. Each version needs an **immutable specification** for these aspects:
 
-| Thành phần | Câu hỏi phải trả lời trong hợp đồng |
+| Component | Questions the contract must answer |
 | --- | --- |
-| Method | Lấy từ HTTP layer nào; có chấp nhận `post` hay chỉ `POST`; có phân biệt action thực tế được định tuyến không? |
-| Request target | Origin-form path + raw query? Thứ tự query và percent-encoding ra sao? Có chấp nhận duplicate query key, dấu `+`, `%2F`, path alias? |
-| Authority / audience | Có ký `Host`/`:authority` không, hay ràng buộc đích bằng audience cố định server-side? |
-| Signed headers | Những tên nào bắt buộc; có trim OWS không; header bị lặp/gộp xử lý thế nào; thứ tự header ra sao? |
-| Body digest | Hash **raw body bytes** hay một dạng canonical JSON; SHA-256 hay SHA-512; biểu diễn hash bằng hex hay Base64? |
-| Key và thuật toán | Key ID có nằm trong chữ ký không; HMAC algorithm nào được phép; chữ ký full tag hay truncated? |
-| Timestamp và nonce | Định dạng, đơn vị thời gian, độ dài/charset nonce, cách chống replay và TTL? |
-| Encoding canonical | UTF-8? Phân cách bằng `LF` hay `CRLF`? Có newline cuối không? Có space cuối dòng không? |
-| Signature encoding | Base64 chuẩn có padding, Base64URL hay hex; số byte tag; header nào chứa chữ ký? |
-| Version và domain | Version nằm ở đâu trong request, có nằm trong **dữ liệu ký** và có ánh xạ với key policy server không? |
-| Proxy/gateway | Xác minh trước hay sau rewrite/decode; có giữ được raw target và raw body không? |
+| Method | Which HTTP layer provides it; is `post` allowed or only `POST`; is it distinct from the routed effective action? |
+| Request target | Origin-form path + raw query? What about query ordering and percent-encoding? Are duplicate query keys, `+`, `%2F`, or path aliases permitted? |
+| Authority / audience | Is `Host`/`:authority` signed, or is destination bound by a server-fixed audience? |
+| Signed headers | Which names are required; is OWS trimmed; how are repeated/folded headers handled; what is the header order? |
+| Body digest | Hash **raw body bytes** or a canonical JSON form; SHA-256 or SHA-512; hex or Base64 digest representation? |
+| Key and algorithm | Is key ID signed; which HMAC algorithms are allowed; full tag or truncated? |
+| Timestamp and nonce | Format, time unit, nonce length/charset, replay check, and TTL? |
+| Canonical encoding | UTF-8? `LF` or `CRLF` separators? Trailing newline or none? Trailing spaces on lines? |
+| Signature encoding | Standard padded Base64, Base64URL, or hex; tag byte count; which header carries signature? |
+| Version and domain | Where does version sit in the request, is it in **signed data**, and does it map to server key policy? |
+| Proxy/gateway | Verify before or after rewrite/decoding; are raw target and raw body preserved? |
 
-Mỗi quyết định phải cụ thể đến mức **hai chương trình độc lập cùng tạo ra dãy byte giống nhau**. Những câu như “chuẩn hóa query hợp lý”, “xóa whitespace nếu cần” hay “dùng path bình thường” không đủ cho một giao thức ký.
+Every decision must be concrete enough that **two independent programs produce the exact same byte sequence**. Phrases like "normalize query reasonably," "strip whitespace as needed," or "use normal path" are inadequate for a signing protocol.
 
-### 3.1 Phiên bản như domain separation
+### 3.1 Version as Domain Separation
 
-Một tiền tố cố định trong canonical request giúp tách ngữ cảnh:
+A fixed prefix in the canonical request separates signing contexts:
 
 ```text
 HMAC-REQUEST/CR-V1
-...các dòng thuộc quy tắc CR-V1...
+...lines per CR-V1 rules...
 ```
 
-Khi đổi sang phiên bản mới:
+When moving to a new version:
 
 ```text
 HMAC-REQUEST/CR-V2
-...các dòng thuộc quy tắc CR-V2...
+...lines per CR-V2 rules...
 ```
 
-Tiền tố này là **một phần byte HMAC đầu vào**. Với cùng key, cùng request và cùng những trường còn lại, đổi tiền tố sẽ tạo MAC khác với xác suất rất cao. Ngoài tiền tố, phải có **chính sách server** quyết định key nào được verify theo phiên bản nào. Chỉ nhúng chuỗi version vào HMAC **không buộc một client sở hữu secret phải ngừng tự ký bằng phiên bản yếu** nếu server vẫn cho phép phiên bản đó.
+This prefix is **part of the HMAC input bytes**. With the same key, request, and remaining fields, changing the prefix produces a different MAC with overwhelming probability. Beyond the prefix, **server policy** must dictate which key may verify under which version. Merely embedding a version string in HMAC **does not force a client holding a secret to stop signing under a weaker version** if the server still permits that version.
 
-### 3.2 Không cần truyền một version header trong mọi thiết kế
+### 3.2 A Version Header Is Not Required in Every Design
 
-Server có thể suy ra canonical version hoàn toàn từ `keyId`, không cần header version. Bài này **cố ý dùng thêm header `X-HMAC-Canonical-Version`** để minh họa cách hai phía xác nhận hợp đồng. Khi có header, nó phải xuất hiện **đúng một lần**, khớp metadata server và nằm trong dữ liệu ký.
+A server can derive the canonical version entirely from `keyId`, needing no version header. This lesson **intentionally adds `X-HMAC-Canonical-Version`** to illustrate two-party contract confirmation. When present, it must appear **exactly once**, match server metadata, and sit inside the signed data.
 
-Không để client tự yêu cầu `cr-v1` nếu key đã bị cấu hình chỉ cho phép `cr-v2`. Header version chỉ là **giá trị được kiểm tra**, không phải nguồn quyền quyết định. Khi không cần header, vẫn có thể đưa version prefix cố định từ metadata vào canonical bytes.
+Never let a client request `cr-v1` if its key is configured exclusively for `cr-v2`. A version header is a **validated value**, not an authoritative policy source. Even without a header, a fixed version prefix from metadata can still be placed inside canonical bytes.
 
-## 4. Ví dụ cụ thể: hợp đồng CR-V1
+## 4. Concrete Example: Contract CR-V1
 
-Giả sử client đã được cấp secret cho `merchant-42:k2026a` và sử dụng **HMAC-SHA256**. Client gửi:
+Suppose a client holds the secret for `merchant-42:k2026a` and uses **HMAC-SHA256**. The client sends:
 
 ```http
 POST /v1/payments?ref=ab%2Fcd&tag=one&tag=two HTTP/1.1
@@ -108,24 +108,24 @@ X-HMAC-Key-Id: merchant-42:k2026a
 X-HMAC-Canonical-Version: cr-v1
 X-HMAC-Timestamp: 1795838400
 X-HMAC-Nonce: 4b55f5b2e2fd42fb9dca65b8e6c1d902
-X-HMAC-Signature: <base64-cua-32-byte-mac>
+X-HMAC-Signature: <base64-of-32-byte-mac>
 
 {"amountMinor":125000,"currency":"VND"}
 ```
 
-Đây là request minh họa; timestamp cần được tạo mới khi chạy thực tế, chữ ký placeholder không phải MAC hợp lệ.
+This is an illustrative request; timestamps must be freshly generated at runtime, and the placeholder signature is not a valid MAC.
 
-**Hợp đồng CR-V1** của ví dụ:
+This example's **CR-V1 contract**:
 
-- Algorithm: HMAC-SHA256, trả về **32 byte tag**, gửi Base64 chuẩn **có padding** (44 ký tự).
-- Chỉ chấp nhận method viết hoa theo HTTP request thực tế; raw request target ở dạng **origin-form** `/path?query`, giữ nguyên thứ tự query và percent-encoding tại nơi verify.
-- Header `Content-Type` bắt buộc, sau khi loại bỏ SP/HTAB ở hai đầu theo cùng quy tắc HTTP adapter, phải **chính xác** `application/json`. Mỗi signed header bắt buộc có **đúng một giá trị**; từ chối duplicate, comma-join và CR/LF.
-- `X-HMAC-Key-Id`, `X-HMAC-Canonical-Version`, `X-HMAC-Timestamp`, `X-HMAC-Nonce` phải được ký. Version chính xác `cr-v1`; timestamp là epoch **seconds** thập phân canonical; nonce là hex chữ thường của 16 byte ngẫu nhiên (32 ký tự).
-- Trong hợp đồng mẫu của endpoint thanh toán, **CR-V1 không chấp nhận header `Idempotency-Key`** vì chưa đưa nó vào chữ ký. Nếu endpoint cần xử lý idempotency ở V1, phải có một hợp đồng riêng bảo vệ trường này; không thêm âm thầm một header ảnh hưởng nghiệp vụ mà không được ký.
-- Body digest: **SHA-256 của raw body bytes**, biểu diễn thành **64 hex chữ thường**. Không parse rồi serialize JSON trước khi hash.
-- Canonical text mã hóa bằng **UTF-8**, nối dòng bằng **LF (0x0A)**, **không thêm LF ở cuối**. Không tự thêm space sau dấu hai chấm hoặc dòng trống.
+- Algorithm: HMAC-SHA256, returning a **32-byte tag**, sent as **standard padded Base64** (44 characters).
+- Accept only uppercase methods matching the real HTTP request; raw request-target in **origin-form** `/path?query`, preserving query order and percent-encoding at the verification point.
+- `Content-Type` is required; after stripping leading/trailing SP/HTAB per uniform HTTP adapter rules, it must be **exact** `application/json`. Every required signed header must have **exactly one value**; reject duplicates, comma-joining, and CR/LF.
+- `X-HMAC-Key-Id`, `X-HMAC-Canonical-Version`, `X-HMAC-Timestamp`, and `X-HMAC-Nonce` must be signed. Version is exact `cr-v1`; timestamp is canonical decimal epoch **seconds**; nonce is lowercase hex of 16 random bytes (32 chars).
+- In this payment endpoint's sample contract, **CR-V1 forbids the `Idempotency-Key` header** because it is not yet signed. If an endpoint needs idempotency in V1, define a dedicated contract protecting that field; never silently accept an unsigned business-affecting header.
+- Body digest: **SHA-256 of raw body bytes**, formatted as **64 lowercase hex chars**. Never parse and re-serialize JSON before hashing.
+- Canonical text is **UTF-8**, lines joined with **LF (0x0A)**, **no trailing LF**. Never insert spaces after colons or blank lines.
 
-Với request ví dụ, canonical có **10 dòng đúng thứ tự**:
+For the sample request, canonical text has **10 ordered lines**:
 
 ```text
 HMAC-REQUEST/CR-V1
@@ -140,7 +140,7 @@ x-hmac-nonce:4b55f5b2e2fd42fb9dca65b8e6c1d902
 body-sha256:<lowercase-hex-sha256-of-raw-body>
 ```
 
-Dòng cuối phải thay `<...>` bằng giá trị SHA-256 hex thực tế. `X-HMAC-Signature` không nằm trong canonical string của hợp đồng này vì nó là kết quả của phép tính:
+Replace `<...>` on the final line with the actual SHA-256 hex digest. `X-HMAC-Signature` is omitted from this contract's canonical string because it carries the computation's result:
 
 ```text
 bodyHash    = lowercase_hex(SHA256(rawBodyBytes))
@@ -149,31 +149,31 @@ expectedMac = HMAC_SHA256(secretBytes, UTF8(canonical))
 signature   = Base64_Standard_Padded(expectedMac)
 ```
 
-**Mẫu quan trọng:** nếu query `tag=one&tag=two` bị đảo thành `tag=two&tag=one`, canonical bytes đổi. Nếu `%2F` bị decode thành `/`, canonical bytes đổi. Nếu body JSON được viết lại với khoảng trắng khác, body digest đổi. Tất cả những thay đổi đó đều tác động đến HMAC dù chúng có vẻ tương đương với một số parser.
+**Key pattern:** if query `tag=one&tag=two` swaps to `tag=two&tag=one`, canonical bytes change. If `%2F` decodes to `/`, canonical bytes change. If the JSON body is rewritten with different whitespace, body digest changes. Every such mutation affects HMAC even if some parsers treat them as equivalent.
 
-### 4.1 Header/URI có vẻ “giống” nhưng byte khác
+### 4.1 Headers/URIs That Look "Similar" Yet Differ in Bytes
 
-| Dữ liệu CR-V1 được ký | Dữ liệu đã thay | Hậu quả |
+| Signed CR-V1 data | Altered data | Consequence |
 | --- | --- | --- |
-| `/v1/a/%2F` | `/v1/a//` | Raw target khác, HMAC khác. |
-| `?x=1&x=2` | `?x=2&x=1` | Thứ tự raw query khác, HMAC khác. |
-| `?name=a%20b` | `?name=a+b` | Trong một số ngữ cảnh decode cùng nghĩa, nhưng byte raw khác. |
-| JSON `{"a":1,"b":2}` | JSON `{"b":2,"a":1}` | Hash raw body khác. |
-| Timestamp `1795838400` | `1795838401` | Chuỗi ký khác; sửa timestamp không có secret sẽ fail. |
-| Version `cr-v1` | `cr-v2` | Prefix/header và chính sách khác; không thể dùng cùng signature. |
+| `/v1/a/%2F` | `/v1/a//` | Raw target differs, HMAC differs. |
+| `?x=1&x=2` | `?x=2&x=1` | Raw query order differs, HMAC differs. |
+| `?name=a%20b` | `?name=a+b` | Equivalent under some decoders, yet raw bytes differ. |
+| JSON `{"a":1,"b":2}` | JSON `{"b":2,"a":1}` | Raw body hash differs. |
+| Timestamp `1795838400` | `1795838401` | Signed string differs; altering timestamp without secret fails. |
+| Version `cr-v1` | `cr-v2` | Prefix/headers and policy differ; signatures cannot interchange. |
 
-HMAC bảo vệ **tính toàn vẹn của những trường đã ký**; client vẫn có thể tự ký request mới với secret của mình, nên server phải phân quyền đối với tài nguyên/tenant sau khi xác thực.
+HMAC protects the **integrity of signed fields**; clients can still sign new requests with their own secret, so the server must enforce authorization on resources/tenants post-authentication.
 
-## 5. Phiên bản CR-V2: thêm audience và idempotency key vào chữ ký
+## 5. Version CR-V2: Adding Audience and Idempotency Key to the Signature
 
-Giả sử API cần chống chuyển request hợp lệ sang dịch vụ khác có cấu hình dùng chung và muốn bảo vệ header `Idempotency-Key` khỏi bị thay đổi khi đi qua mạng. Ta ban hành **CR-V2**.
+Suppose the API needs to prevent valid requests from being replayed against another service sharing config and wants to protect `Idempotency-Key` in transit. We publish **CR-V2**.
 
-CR-V2 trong bài là **hợp đồng minh họa**; khác CR-V1 ở **hai trường mới được ký**, trong khi quy tắc ký các trường cũ vẫn giữ nguyên:
+CR-V2 in this lesson is an **illustrative contract**; it differs from CR-V1 by **two newly signed fields**, while keeping existing field rules identical:
 
-1. Thêm dòng `audience:payments-api/prod` sau raw target. Giá trị này lấy từ **metadata dịch vụ/key phía server**, client được cấp biết trước để ký. Nó không được lấy tùy tiện từ `X-Audience` công khai hoặc `Host` chưa chuẩn hóa.
-2. Yêu cầu header `Idempotency-Key` duy nhất, định dạng đã thống nhất, và thêm dòng `x-idempotency-key:<value>` trước body hash. Client không thể đổi idempotency key trong request đã ký mà không làm HMAC sai.
+1. Add `audience:payments-api/prod` after the raw target. This value comes from **server-side service/key metadata** provided to the client beforehand for signing. Never pull it arbitrarily from a public `X-Audience` or uncanonicalized `Host`.
+2. Require a single `Idempotency-Key` header in an agreed format, and add `x-idempotency-key:<value>` before the body hash. Clients cannot alter the idempotency key in a signed request without invalidating HMAC.
 
-Ví dụ client dùng một **key ID mới** `merchant-42:k2026b` ràng buộc CR-V2:
+Example where a client uses a **new key ID** `merchant-42:k2026b` bound to CR-V2:
 
 ```http
 POST /v1/payments?ref=ab%2Fcd&tag=one&tag=two HTTP/1.1
@@ -184,12 +184,12 @@ X-HMAC-Canonical-Version: cr-v2
 X-HMAC-Timestamp: 1795838400
 X-HMAC-Nonce: 4b55f5b2e2fd42fb9dca65b8e6c1d902
 Idempotency-Key: payment-intent-2026-42
-X-HMAC-Signature: <base64-cua-32-byte-mac>
+X-HMAC-Signature: <base64-of-32-byte-mac>
 
 {"amountMinor":125000,"currency":"VND"}
 ```
 
-Canonical CR-V2 có **12 dòng**, theo thứ tự:
+Canonical CR-V2 has **12 lines** in order:
 
 ```text
 HMAC-REQUEST/CR-V2
@@ -206,80 +206,80 @@ x-idempotency-key:payment-intent-2026-42
 body-sha256:<lowercase-hex-sha256-of-raw-body>
 ```
 
-Phiên bản CR-V2 **không tự cung cấp idempotency**. Việc đưa `Idempotency-Key` vào chữ ký chỉ bảo vệ tính toàn vẹn của header; server vẫn cần lưu trạng thái/kết quả nghiệp vụ để hai request mới có nonce khác nhau nhưng cùng intent không gây tạo thanh toán hai lần. Phải ràng buộc idempotency theo principal/operation/payload để không cho hai ý định khác nhau dùng cùng key gây nhầm kết quả.
+CR-V2 **does not implement idempotency on its own**. Signing `Idempotency-Key` only protects header integrity; the server must still persist business state/results so two fresh requests with different nonces yet identical intent do not create duplicate payments. Bind idempotency to principal, operation, and payload so two distinct intents reusing the same key never confuse results.
 
-### 5.1 Khi nào cần tạo CR-V3?
+### 5.1 When Should You Create CR-V3?
 
-Một số thay đổi cần **phiên bản mới** vì làm thay đổi byte ký hoặc ý nghĩa bảo mật:
+Changes that require a **new version** because they alter signed bytes or security semantics:
 
-- Chuyển từ raw query giữ nguyên thứ tự sang quy tắc sort/normalize query.
-- Thêm `Host`/`:authority`, audience hoặc header có ý nghĩa quyền vào danh sách ký.
-- Thay body digest SHA-256 thành SHA-512, hoặc chuyển từ raw JSON bytes sang canonical JSON scheme.
-- Đổi dấu phân cách `LF` thành `CRLF`, thay encoding, thêm newline cuối hoặc thay thứ tự dòng.
-- Đổi cách xử lý repeated headers/duplicate query keys hoặc cách chuẩn hóa percent-encoding.
+- Switching from order-preserving raw query to sorted/normalized query rules.
+- Adding `Host`/`:authority`, audience, or permission-significant headers to the signed list.
+- Changing body digest from SHA-256 to SHA-512, or from raw JSON bytes to a canonical JSON scheme.
+- Changing separator `LF` to `CRLF`, changing encoding, adding a trailing newline, or reordering lines.
+- Changing how repeated headers, duplicate query keys, or percent-encoding are normalized.
 
-Nếu sửa quy tắc dưới cùng tên `cr-v1`, những client đã phát hành có thể bị lỗi, còn log/test vector cùng tên lại có hai nghĩa khác nhau. Đừng thực hiện “thay đổi nhỏ có vẻ tương đương” dưới phiên bản cũ nếu nó đổi những byte client/server tính.
+Modifying rules under the existing `cr-v1` name breaks released clients and gives logs/test vectors under the same name two different meanings. Never make "seemingly equivalent minor tweaks" under an old version if they alter the bytes client or server compute.
 
-**Không phải thay đổi nào cũng cần CR-V3:** xoay secret sang key mới khi format không đổi, đổi server từ Java sang Go nhưng vẫn tạo byte giống hệt, hoặc tối ưu bộ hash mà không đổi đầu ra đều có thể giữ phiên bản hiện tại.
+**Not every change requires CR-V3:** rotating a secret to a new key while format stays identical, rewriting the server from Java to Go while producing identical bytes, or optimizing hashing without changing output can keep the current version.
 
-## 6. Quyết định phiên bản từ phía server để chống downgrade
+## 6. Enforcing Version Server-Side to Prevent Downgrades
 
-Một thiết kế yếu dễ mắc lỗi:
+A weak, bug-prone design:
 
 ```text
-Client gửi X-HMAC-Canonical-Version: cr-v1
-Server tự thử canonical V1, nếu không đúng lại thử V2
-Nếu vẫn sai thì bỏ các header “khó normalize” rồi thử lại
+Client sends X-HMAC-Canonical-Version: cr-v1
+Server tries canonical V1; if it fails, tries V2
+If still failing, drops "hard-to-normalize" headers and retries
 ```
 
-Cách làm này phá tính bất biến của hợp đồng và khiến verifier khó chứng minh rằng tất cả các trường nhạy cảm đã được bảo vệ. Đặc biệt, khi CR-V2 bổ sung audience/idempotency, một client còn giữ secret được phép ký theo CR-V1 **có thể tạo request không bảo vệ các trường mới** nếu server chấp nhận V1 tùy ý cho mọi key. Đây là vấn đề **downgrade qua policy cho phép bản cũ**, kể cả khi HMAC không bị phá về mặt mật mã.
+This breaks contract immutability and makes it hard to prove all sensitive fields are protected. Specifically, once CR-V2 adds audience and idempotency, a client still holding a secret allowed to sign CR-V1 **could craft requests lacking protection for the new fields** if the server accepted V1 arbitrarily for any key. That is a **downgrade via permissive old-version policy**, even when HMAC itself is cryptographically unbroken.
 
-Quy trình tốt:
+Sound flow:
 
 ```mermaid
 flowchart TD
-    A[Request đến gateway/backend] --> B[Validate header đơn nhất và giới hạn size]
-    B --> C[Đọc keyId + version được khai báo]
-    C --> D[Tra key metadata do server quản lý]
-    D --> E{Key active/verify-only cho đúng audience?}
-    E -- Không --> X[Từ chối]
-    E -- Có --> F{Version khai báo = version được phép cho key?}
-    F -- Không --> X
-    F -- Có --> G[Chọn đúng canonicalizer bất biến]
-    G --> H[Dựng canonical bytes từ raw request]
-    H --> I[Tính expected HMAC theo metadata key]
-    I --> J{Tag đúng format và khớp?}
-    J -- Không --> X
-    J -- Có --> K{Timestamp hợp lệ, nonce mới?}
-    K -- Không --> X
-    K -- Có --> L[Tạo principal đã xác thực]
-    L --> M[Authorization theo action/resource]
+    A[Request arrives at gateway/backend] --> B[Validate unique headers and size limits]
+    B --> C[Read declared keyId + version]
+    C --> D[Lookup server-managed key metadata]
+    D --> E{Key active/verify-only for right audience?}
+    E -- No --> X[Reject]
+    E -- Yes --> F{Declared version == allowed version for key?}
+    F -- No --> X
+    F -- Yes --> G[Select exact immutable canonicalizer]
+    G --> H[Build canonical bytes from raw request]
+    H --> I[Compute expected HMAC per key metadata]
+    I --> J{Tag format valid and matches?}
+    J -- No --> X
+    J -- Yes --> K{Timestamp valid, nonce fresh?}
+    K -- No --> X
+    K -- Yes --> L[Create authenticated principal]
+    L --> M[Authorization by action/resource]
 ```
 
-Trong thực tế có thể kiểm tra timestamp **sớm hơn** để từ chối request ngoài cửa sổ mà không tốn HMAC, miễn là không tin timestamp hay cấp quyền trước khi MAC xác thực. Nonce phải được ghi **nguyên tử sau khi chữ ký hợp lệ** và trước nghiệp vụ.
+In practice, timestamps may be checked **earlier** to reject out-of-window requests without spending HMAC CPU, provided timestamps are not trusted nor permissions granted before MAC verification. Nonces must be recorded **atomically after signature validation** and before business logic.
 
-Ví dụ một bảng policy:
+Example policy table:
 
 | Key ID | Algorithm | Canonical format | Status | Principal |
 | --- | --- | --- | --- | --- |
-| `merchant-42:k2026a` | HMAC-SHA256 | `cr-v1` | VERIFY_ONLY, có hạn chuyển đổi | `merchant-42` |
+| `merchant-42:k2026a` | HMAC-SHA256 | `cr-v1` | VERIFY_ONLY, with sunset deadline | `merchant-42` |
 | `merchant-42:k2026b` | HMAC-SHA256 | `cr-v2` | ACTIVE | `merchant-42` |
-| `merchant-99:k2026c` | HMAC-SHA512 | `cr-v2` nhưng có hợp đồng thuật toán/tag đã version rõ | `ACTIVE` | `merchant-99` |
+| `merchant-99:k2026c` | HMAC-SHA512 | `cr-v2` with explicitly versioned algorithm/tag contract | `ACTIVE` | `merchant-99` |
 
-**Lưu ý:** ví dụ code ở phần sau chỉ hỗ trợ **HMAC-SHA256** cho cả CR-V1/V2. Nếu một ứng dụng hỗ trợ HMAC-SHA512, thuật toán đó cần được định nghĩa và kiểm thử theo metadata tương ứng, cùng kích thước tag, và có thể yêu cầu một biến thể protocol riêng. Không tự thay dòng `HMAC-SHA256` bằng `HMAC-SHA512` mà giữ nguyên các giả định khác.
+**Note:** the code sample below supports only **HMAC-SHA256** for both CR-V1 and CR-V2. If an application supports HMAC-SHA512, that algorithm must be specified and tested per metadata and tag size, potentially requiring a distinct protocol variant. Never simply swap `HMAC-SHA256` for `HMAC-SHA512` while keeping all other assumptions fixed.
 
-### 6.1 Chính sách từ chối version cũ
+### 6.1 Policy for Retiring Old Versions
 
-- Trong migration có kiểm soát, một số **key ID cũ** được giữ khả năng verify CR-V1 đến mốc đã công bố.
-- Client đã nhận **key CR-V2** không được phép dùng nó để yêu cầu CR-V1.
-- Khi hết thời hạn, revoke key CR-V1; không fallback theo version do client chọn.
-- Key rotation, thu hồi secret và thu hồi **quyền nghiệp vụ** là những vòng đời khác nhau. Dù CR-V2/HMAC hợp lệ, client vẫn chỉ có quyền với tài nguyên đã được grant.
+- During controlled migration, specific **old key IDs** keep CR-V1 verification until a published cutoff date.
+- Clients issued a **CR-V2 key** are forbidden from using it to request CR-V1.
+- Once the deadline passes, revoke CR-V1 keys; never fall back based on client-selected version.
+- Key rotation, secret revocation, and **business permission revocation** are separate lifecycles. Even with valid CR-V2/HMAC, a client only holds permissions granted to its principal.
 
-## 7. Java 17+: canonicalizer theo version bất biến
+## 7. Java 17+: Immutable Versioned Canonicalizer
 
-Bộ tạo canonical dưới đây minh họa **CR-V1 và CR-V2**, dùng chung SHA-256 raw body digest, HMAC-SHA256 full tag và byte UTF-8/LF. Trong production, HTTP adapter phải giới hạn request size và cung cấp **raw request target/body**, kiểm tra các signed header xuất hiện chính xác một lần. `KeyPolicy` đến từ kho metadata phía server sau khi tra `keyId`.
+The canonicalizer below illustrates **CR-V1 and CR-V2**, sharing SHA-256 raw body digests, full-tag HMAC-SHA256, and UTF-8/LF bytes. In production, the HTTP adapter must enforce request size limits, supply **raw request target and body**, and verify signed headers appear exactly once. `KeyPolicy` comes from server-side metadata after looking up `keyId`.
 
-### 7.1 Model dữ liệu và canonical builder
+### 7.1 Data Model and Canonical Builder
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -301,13 +301,13 @@ record SignedInput(
         String canonicalVersion,
         String timestamp,
         String nonce,
-        String idempotencyKey, // bắt buộc ở CR-V2; cấm ở CR-V1 của ví dụ
+        String idempotencyKey, // required in CR-V2; forbidden in sample CR-V1
         byte[] rawBody) {}
 
 record KeyPolicy(
         String keyId,
-        String canonicalVersion, // "cr-v1" hoặc "cr-v2"
-        String algorithm,        // "HmacSHA256" trong ví dụ
+        String canonicalVersion, // "cr-v1" or "cr-v2"
+        String algorithm,        // "HmacSHA256" in example
         String audience,         // "payments-api/prod"
         SecretKey secret) {}
 
@@ -324,8 +324,8 @@ final class VersionedCanonicalRequest {
             throw new IllegalArgumentException("Key/version/algorithm mismatch");
         }
 
-        // Quy tắc mẫu: Content-Type đã được HTTP adapter trim OWS và
-        // duplicate signed headers đã được phát hiện trước bước này.
+        // Sample rules: Content-Type OWS already trimmed by HTTP adapter and
+        // duplicate signed headers already rejected prior to this step.
         if (!"application/json".equals(r.contentType())
                 || r.method() == null || !r.method().matches("[A-Z]+")
                 || r.rawTarget() == null || !r.rawTarget().startsWith("/")
@@ -355,7 +355,7 @@ final class VersionedCanonicalRequest {
             throw new IllegalArgumentException("Unsupported version");
         }
         if (v1 && r.idempotencyKey() != null) {
-            // Ví dụ chọn cấm unsigned idempotency header ở CR-V1.
+            // Example chooses to forbid unsigned idempotency header in CR-V1.
             throw new IllegalArgumentException("Unexpected idempotency header");
         }
         if (v2 && (r.idempotencyKey() == null
@@ -390,7 +390,7 @@ final class VersionedCanonicalRequest {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(key.secret());
-            return mac.doFinal(canonical); // 32 byte
+            return mac.doFinal(canonical); // 32 bytes
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("HMAC provider/key error", e);
         }
@@ -407,29 +407,29 @@ final class VersionedCanonicalRequest {
         }
         if (received.length != 32) return false;
         if (!Base64.getEncoder().encodeToString(received).equals(signature)) {
-            return false; // Base64 chuẩn có padding, một biểu diễn duy nhất
+            return false; // Standard padded Base64, unique representation
         }
         return MessageDigest.isEqual(expectedMac(key, canonical), received);
     }
 }
 ```
 
-**Giới hạn của đoạn code:**
+**Code limitations:**
 
-- `KeyPolicy` phải được lấy từ kho tin cậy: trạng thái active/verify-only, ngày hết hạn, audience và principal phải được kiểm tra **trước** khi dùng secret. Không khởi tạo `KeyPolicy` từ header do client tự cung cấp.
-- `SignedInput` giả định HTTP adapter đã kiểm tra **header bị nhân đôi**, raw URI/query và giới hạn body; nếu không, một số proxy/framework có thể parse khác nhau. CR-V1 của ví dụ **cấm** `Idempotency-Key` để tránh một header nghiệp vụ chưa được ký xuất hiện không được kiểm soát. Đây là quy tắc riêng của hợp đồng mẫu.
-- Dùng SHA-256(raw body bytes), không normalize JSON. Đừng đổi body encoding bằng serializer trước hash. Với request body lớn, đặt giới hạn streaming/buffering phù hợp và bảo đảm controller đọc lại được body.
-- `VersionedCanonicalRequest` chỉ xử lý **canonicalization và MAC**. Một bộ verifier hoàn chỉnh còn phải kiểm tra timestamp, nonce, trạng thái khóa, rate limiting, quyền và idempotency.
+- `KeyPolicy` must be loaded from a trusted store: active/verify-only status, expiration, audience, and principal must be checked **before** using the secret. Never build `KeyPolicy` from client headers.
+- `SignedInput` assumes the HTTP adapter already checked **duplicate headers**, raw URI/query, and body size limits; otherwise proxies/frameworks can parse differently. Sample CR-V1 **forbids** `Idempotency-Key` to prevent an unsigned business header from appearing unchecked. That is a rule specific to the sample contract.
+- Uses `SHA-256(raw body bytes)`, not normalized JSON. Never let a serializer alter body encoding prior to hashing. For large bodies, apply suitable streaming/buffering limits and ensure controllers can still read the body.
+- `VersionedCanonicalRequest` handles only **canonicalization and MAC**. A complete verifier must also enforce timestamps, nonces, key status, rate limiting, authorization, and idempotency.
 
-### 7.2 Luồng verifier thực tế
+### 7.2 Production Verifier Flow
 
 ```java
-// Pseudocode: các interface phụ thuộc HTTP framework và hạ tầng.
+// Pseudocode: interfaces depend on HTTP framework and infrastructure.
 RawHttpRequest raw = adapter.readAndValidateWithinLimits(http);
 String keyId = raw.singleHeader("X-HMAC-Key-Id");
 String declaredVersion = raw.singleHeader("X-HMAC-Canonical-Version");
 
-// Key metadata là nguồn quyết định algorithm/version được phép.
+// Key metadata is the authoritative source for allowed algorithm/version.
 VerificationKey key = keyStore.findVerificationKey(keyId, trustedNow);
 if (key == null || !key.canVerifyAt(trustedNow)
         || !key.canonicalVersion().equals(declaredVersion)) {
@@ -447,20 +447,20 @@ if (!VersionedCanonicalRequest.verifyFullBase64(
     return;
 }
 
-// Timestamp đã ký phải nằm trong cửa sổ với clock server đáng tin.
+// Signed timestamp must fall within trusted server-clock window.
 if (!timestampPolicy.accepts(input.timestamp(), trustedNow)) {
     rejectUnauthenticated();
     return;
 }
 
-// Nonce mới phải được ghi nguyên tử tại kho dùng chung.
-// Lỗi kho nonce => fail-closed, không đi tiếp nghiệp vụ.
+// Fresh nonce must be reserved atomically in shared store.
+// Nonce store failure => fail-closed, never proceed to business logic.
 if (!nonceStore.reserve(key.id(), input.nonce(), nonceTtlSeconds)) {
     rejectReplay();
     return;
 }
 
-// Authentication hoàn tất; quyền là bước riêng.
+// Authentication complete; authorization is a separate step.
 AuthenticatedPrincipal principal = identity.fromVerifiedKey(key);
 if (!authorization.canInvoke(principal, raw.action(), raw.resource())) {
     rejectForbidden();
@@ -469,145 +469,144 @@ if (!authorization.canInvoke(principal, raw.action(), raw.resource())) {
 executeWithIdempotency(principal, raw);
 ```
 
-`VerificationKey`, `RawHttpRequest`, `adapter` và các store/service trong pseudocode không phải API có sẵn của JDK. Trong sản phẩm thực tế cần phân biệt nonce đã dùng với lỗi kho nonce, xử lý exception bằng fail-closed và tạo principal **chỉ sau** khi tất cả điều kiện authentication đạt.
+`VerificationKey`, `RawHttpRequest`, `adapter`, and the stores/services in this pseudocode are not built-in JDK APIs. Real implementations must distinguish used nonces from store outages, handle exceptions fail-closed, and create the principal **only after** all authentication checks succeed.
 
-## 8. Migration giữa các canonical format version
+## 8. Migrating Between Canonical Format Versions
 
-### 8.1 Kịch bản chuyển CR-V1 sang CR-V2
+### 8.1 Migration Scenario: CR-V1 to CR-V2
 
-1. **Đóng băng CR-V1:** xác định text spec và bộ golden vector đang hoạt động; không sửa âm thầm cách tạo raw target, signed headers hay body hash của V1.
-2. **Đặc tả CR-V2:** chỉ ra từng dòng mới, vì sao cần audience/idempotency; công bố key version mới, compatibility contract và test vector chính xác.
-3. **Cấp key mới:** phát hành `merchant-42:k2026b` với secret ngẫu nhiên mạnh, metadata `cr-v2`, audience và quyền phù hợp. Giữ `k2026a` ở `cr-v1` tạm thời nếu cần migration.
-4. **Triển khai server trước:** cho phép đúng phiên bản theo **key ID**; kiểm tra cả hai đường qua gateway, header trùng, nonce và phân quyền; không thực hiện fallback.
-5. **Đổi client:** client sử dụng key V2, thêm `Idempotency-Key` đã ký và cố định audience, xử lý retry bằng nonce/timestamp mới nhưng **giữ cùng idempotency key cho cùng ý định nghiệp vụ**.
-6. **Theo dõi adoption:** tỷ lệ request V1/V2, lỗi signature, lỗi canonical mismatch, gateway rewriting và key usage; lưu metric không chứa secret.
-7. **Kết thúc chuyển tiếp:** revoke key V1, tắt khả năng verify V1 sau hạn đã định, bảo đảm mọi replica/gateway cập nhật policy.
+1. **Freeze CR-V1:** lock down the active text spec and golden vectors; never silently alter V1 raw target, signed headers, or body hash generation.
+2. **Specify CR-V2:** document each new line, why audience/idempotency are required, new key versions, compatibility contract, and exact test vectors.
+3. **Provision new keys:** issue `merchant-42:k2026b` with a strong random secret, `cr-v2` metadata, audience, and matching permissions. Keep `k2026a` on `cr-v1` temporarily if needed for migration.
+4. **Deploy server first:** enforce exact version per **key ID**; test both paths through the gateway, duplicate headers, nonces, and authorization; do not add fallbacks.
+5. **Cut over client:** client uses V2 key, includes signed `Idempotency-Key` and fixed audience, and handles retries with fresh nonce/timestamp while **keeping the same idempotency key for the same business intent**.
+6. **Monitor adoption:** track V1/V2 request ratios, signature errors, canonical mismatches, gateway rewrites, and key usage; record secret-free metrics.
+7. **Complete transition:** revoke V1 keys, disable V1 verification after the published cutoff, and ensure every replica/gateway receives the updated policy.
 
-Không có lý do bắt buộc thay HMAC-SHA256 nếu thay đổi chỉ nằm ở tập trường được ký. Nếu đồng thời đổi algorithm, hãy lập kế hoạch riêng cho tag length/encoding và test vector; tránh gom nhiều lỗi tương thích thành một “thử đủ kiểu cho chạy”.
+There is no requirement to change HMAC-SHA256 when only the signed field set changes. If changing the algorithm simultaneously, plan tag length/encoding and test vectors separately; avoid lumping multiple compatibility bugs into a "try everything until it works" workaround.
 
-### 8.2 Tình huống các service không nâng cấp đồng bộ
+### 8.2 When Services Do Not Upgrade Simultaneously
 
-Ví dụ gateway đã biết CR-V2 nhưng backend chưa có bản triển khai V2. Một request ký bằng CR-V2 có thể được gateway kiểm tra hợp lệ nhưng backend không hiểu `Idempotency-Key` hoặc audience. Có hai hướng triển khai:
+Suppose the gateway understands CR-V2 while the backend lacks V2 support. A CR-V2 request might verify at the gateway while the backend fails to recognize `Idempotency-Key` or audience. Two deployment options exist:
 
-- **Verify tại gateway:** gateway phải thực hiện đầy đủ timestamp/nonce theo hợp đồng, truyền principal và những context nội bộ cần thiết qua kênh tin cậy; backend kiểm tra authorization và idempotency. Không cho backend bị gọi trực tiếp từ Internet.
-- **Verify tại backend:** đợi backend hỗ trợ CR-V2 trước khi cấp key V2; gateway phải chuyển nguyên raw request/signed headers, không rewrite làm khác canonical bytes.
+- **Verify at the gateway:** gateway performs full timestamp/nonce enforcement per contract, passing principal and required internal context over a trusted channel; backend enforces authorization and idempotency. Block direct internet calls to the backend.
+- **Verify at the backend:** wait until the backend supports CR-V2 before issuing V2 keys; gateway must pass raw requests and signed headers verbatim without rewrites altering canonical bytes.
 
-Không để gateway xác minh CR-V2 nhưng backend tự xử lý một resource URI **khác** mà hai lớp hiểu không nhất quán. Nếu frontend/gateway rewrite path, phải bảo đảm cùng ý nghĩa resource được truyền và không có đường phân quyền theo path bị bypass.
+Never let the gateway verify CR-V2 while the backend executes a **different** resource URI due to mismatched interpretation. If frontends/gateways rewrite paths, ensure identical resource semantics carry through and no path-based authorization checks can be bypassed.
 
-## 9. Vấn đề proxy/gateway khi hai phiên bản cùng tồn tại
+## 9. Proxy/Gateway Issues While Two Versions Coexist
 
-Canonical version thay đổi **quy tắc**, không thể phục hồi byte gốc đã bị biến đổi bằng cách thử thêm một version khác.
+A canonical version changes **rules**; it cannot recover original bytes already mutated by trying a different version.
 
-| Hiện tượng | Nguy cơ | Cách kiểm soát |
+| Symptom | Risk | Control |
 | --- | --- | --- |
-| Proxy decode `%2F` hoặc normalize `//` | Raw path mà client ký khác path backend nhìn thấy; có thể gây route ambiguity. | Xác minh trước rewrite hoặc chuyển raw target gốc qua kênh tin cậy và kiểm tra route/resource nhất quán. |
-| Query chứa `x=1&x=2`, proxy đổi thứ tự | MAC mismatch nếu contract giữ raw query; query parser ở các lớp có thể hiểu khác nhau. | Test đúng raw `:path`/request-target; không parse rồi build lại. |
-| Gateway gộp duplicate signed headers | Bên ký và bên verify chọn giá trị khác nhau; có thể mở đường request smuggling/ambiguity. | Reject duplicate và header nhập nhằng tại trust boundary. |
-| CR-V2 thêm `Idempotency-Key` nhưng gateway tự tạo lại giá trị | MAC mismatch hoặc header idempotency không còn được bảo vệ. | Client gửi một giá trị duy nhất đã ký; gateway bảo toàn. |
-| Chuyển HTTP/2 sang HTTP/1.1 | `:authority`/`:path` và `Host` có thể được biểu diễn khác; đường dẫn có thể bị normalize. | Contract chỉ rõ trường ký và nơi lấy raw target/audience; test thực tế. |
-| Body gzip bị giải nén hoặc JSON parse/serialize | SHA-256(raw body) thay đổi; dù ý nghĩa JSON giống nhau, chữ ký không khớp. | Quy định ký byte trước/sau content transform và cố định điểm verify. |
-| Một replica còn CR-V1 policy cũ | Client nhận kết quả chập chờn, có thể chấp nhận version đã hết hạn. | Phân phối policy đồng nhất, đo lỗi theo node và thu hồi key cũ trên tất cả instance. |
-| Gateway chuyển `X-HMAC-Canonical-Version` thành giá trị khác | HMAC không khớp hoặc version header không phù hợp key metadata. | Header version phải được kiểm tra duy nhất và ký; không để proxy tự thay. |
+| Proxy decodes `%2F` or normalizes `//` | Raw path signed by client differs from path seen by backend; can cause route ambiguity. | Verify before rewrite or forward original raw target over trusted channel and align route/resource checks. |
+| Query contains `x=1&x=2`, proxy reorders | MAC mismatch when contract preserves raw query; query parsers across layers may disagree. | Test exact raw `:path`/request-target; never parse and rebuild. |
+| Gateway folds duplicate signed headers | Signer and verifier pick different values; risks request smuggling/ambiguity. | Reject duplicate and ambiguous headers at trust boundary. |
+| CR-V2 adds `Idempotency-Key` yet gateway regenerates value | MAC mismatch or idempotency header goes unprotected. | Client sends single signed value; gateway preserves it. |
+| HTTP/2 to HTTP/1.1 translation | `:authority`/`:path` and `Host` may serialize differently; paths may normalize. | Contract defines signed fields and where raw target/audience are read; test live stack. |
+| Gzip body decompressed or JSON parsed/serialized | `SHA-256(raw body)` changes; signature fails despite identical JSON meaning. | Specify signing before/after content transforms and fix the verification point. |
+| One replica still runs old CR-V1 policy | Client sees flapping results; expired version may still be accepted. | Roll out policies uniformly, monitor per-node errors, and revoke old keys across all instances. |
+| Gateway alters `X-HMAC-Canonical-Version` | HMAC fails or version header mismatches key metadata. | Version header must be singleton and signed; prevent proxies from mutating it. |
 
-Nếu backend dùng header nội bộ như `X-Verified-Client`, gateway phải **xóa header cùng tên do client gửi**, tự tạo context xác thực và bảo vệ đường kết nối, ví dụ bằng mTLS hoặc hệ thống identity nội bộ tin cậy. Không coi một header public không được xác thực là bằng chứng identity.
+If the backend relies on an internal header such as `X-Verified-Client`, the gateway must **strip any client-sent header of the same name**, generate the authenticated context itself, and secure the internal link—e.g., via mTLS or trusted internal identity assertions. Never treat an unauthenticated public header as identity proof.
 
-## 10. Replay, key rotation và authorization không thay đổi theo phép chọn version
+## 10. Replay, Key Rotation, and Authorization Are Independent of Version Choice
 
-Một canonical format mới có thể ký thêm trường quan trọng, nhưng **không thay thế** các kiểm soát khác.
+A new canonical format can sign additional critical fields, yet **does not replace** other controls.
 
-### 10.1 Timestamp + nonce vẫn là bắt buộc khi chống replay
+### 10.1 Timestamp + Nonce Remain Mandatory Against Replay
 
-Với CR-V1 hoặc CR-V2, client phải ký timestamp (epoch seconds) và nonce mới. Server kiểm tra cửa sổ thời gian, ví dụ ±300 giây, rồi reserve nonce bằng thao tác nguyên tử tại kho dùng chung:
+In either CR-V1 or CR-V2, clients must sign a timestamp (epoch seconds) and a fresh nonce. The server checks the time window (e.g., ±300 seconds), then reserves the nonce atomically in a shared store:
 
 ```redis
 SET hmac:nonce:merchant-42:k2026b:4b55f5b2e2fd42fb9dca65b8e6c1d902 1 NX EX 630
 ```
 
-`NX` bảo đảm chỉ request đầu được reserve nonce, `EX` đặt TTL cùng thao tác. Với cửa sổ đối xứng ±300 giây, khoảng timestamp có thể hợp lệ tính từ lần được chấp nhận sớm nhất đến hết hiệu lực dài tới 600 giây; TTL 630 giây là **ví dụ có dự phòng**, cần chỉnh theo clock skew/độ trễ và phạm vi node. Nonce store phải dùng chung giữa các replica/đường xác minh có cùng miền replay; lỗi kho nonce phải **fail-closed**.
+`NX` ensures only the first request reserves the nonce; `EX` sets TTL atomically. With a symmetric ±300-second window, the interval from earliest acceptance to expiration spans up to 600 seconds; a 630-second TTL is an **illustrative margin** tuned to clock skew, latency, and node scope. The nonce store must be shared across all replicas/verifiers in the same replay domain; store failures must **fail-closed**.
 
-Nếu cùng application được phép dùng **hai key song song trong rotation**, hãy đánh giá **phạm vi nonce store**. Với khóa nonce tách hoàn toàn theo key ID, một client giữ hai secret có thể ký cùng nội dung hai lần với hai key/nonce. Điều đó không phá HMAC; để bảo vệ tính không lặp của **nghiệp vụ**, vẫn cần idempotency key dùng chung theo principal và operation, không chỉ nonce cache theo key.
+If an application allows **two concurrent keys during rotation**, evaluate **nonce store scoping**. When nonces are strictly scoped per key ID, a client holding two active secrets can sign identical content twice using two keys/nonces. That does not break HMAC; to protect **business** non-duplication, you still need an idempotency key shared across principal and operation, not merely a per-key nonce cache.
 
-### 10.2 Authentication khác authorization
+### 10.2 Authentication Differs from Authorization
 
-CR-V2 có audience đã ký và header idempotency được bảo vệ, nhưng một request HMAC đúng từ `merchant-42` vẫn có thể nhắm `/v1/merchants/merchant-99/payments`. Phía server phải **xác thực** principal `merchant-42` rồi **phân quyền riêng**: principal có quyền trên merchant 99, operation tương ứng, hạn mức và trạng thái resource hay không. Không tự lấy tenant từ path/header làm principal.
+CR-V2 includes a signed audience and protected idempotency header, yet a valid HMAC request from `merchant-42` can still target `/v1/merchants/merchant-99/payments`. The server must **authenticate** principal `merchant-42` and then **authorize** separately: whether that principal has permissions on merchant 99, that operation, limits, and resource state. Never derive principal from a path or header tenant parameter.
 
-### 10.3 Rotation key và version format
+### 10.3 Key Rotation vs. Format Versioning
 
-- Khi **chỉ đổi secret**, có thể tạo key mới vẫn dùng CR-V2 và giữ nguyên thuật toán/tag.
-- Khi **đổi canonical format**, nên dùng key ID mới được ghim CR-V2 để kiểm soát từng client.
-- Khi **thu hồi key hoặc format cũ**, không cho request có timestamp “trước ngày thu hồi” phục hồi quyền verify của key đã revoke.
-- Quyền `payments:create` hoặc quyền truy cập tenant có thể bị thu hồi **độc lập** với thời hạn key và canonical version.
+- When **rotating only the secret**, you can issue a new key still pinned to CR-V2 with the same algorithm and tag rules.
+- When **changing canonical format**, issue a new key ID pinned to CR-V2 for per-client control.
+- When **revoking a key or old format**, never let a request with a "pre-revocation" timestamp restore verification rights for a revoked key.
+- Permissions like `payments:create` or tenant access can be revoked **independently** of key lifetime and canonical version.
 
-## 11. Ma trận kiểm thử canonical format version
+## 11. Canonical Format Version Test Matrix
 
-Một hệ thống cần **golden vector** cho mỗi version: raw method, raw request target, signed header (bao gồm thứ tự/chính sách normalize), raw body bytes, body digest, canonical text bytes, HMAC tag bytes và signature encoding. Test vector ở client/server phải có **kết quả byte cụ thể**. Không chỉ kiểm tra “client tự ký rồi tự verify thành công” vì hai phía có thể cùng triển khai sai so với hợp đồng.
+Every system needs **golden vectors** per version: raw method, raw request-target, signed headers (including ordering/normalization rules), raw body bytes, body digest, canonical text bytes, HMAC tag bytes, and signature encoding. Client and server tests must assert **exact byte outputs**. Never rely solely on "client signs and verifies with the same library" because both sides can share the same deviation from the contract.
 
-| Case | Tình huống | Kỳ vọng |
+| Case | Scenario | Expectation |
 | --- | --- | --- |
-| V01 | Key `k2026a` cho CR-V1, canonical 10 dòng đúng hợp đồng, MAC đúng. | Verify thành công tại lớp chữ ký khi policy vẫn cho phép key. |
-| V02 | Key `k2026b` cho CR-V2, canonical 12 dòng đúng và idempotency header hợp lệ. | Verify thành công tại lớp chữ ký khi key/audience hợp lệ. |
-| V03 | Đổi header `cr-v1` thành `cr-v2` nhưng giữ key/MAC cũ. | Từ chối vì version metadata không khớp và MAC sai. |
-| V04 | Key chỉ cho CR-V2 nhưng client ký CR-V1 với secret của chính mình. | Từ chối do policy; không fallback xuống V1. |
-| V05 | Thay version prefix nhưng giữ các dòng còn lại. | MAC khác; chữ ký cũ bị từ chối. |
-| V06 | CR-V2 thiếu `Idempotency-Key`. | Từ chối vì trường bắt buộc bị thiếu. |
-| V07 | CR-V2 thay `Idempotency-Key` sau khi ký. | MAC không khớp. |
-| V08 | CR-V1 nhận `Idempotency-Key` dù hợp đồng mẫu cấm. | Từ chối header không được ký/không được phép trong V1. |
-| V09 | CR-V2 đổi audience từ `payments-api/prod` sang đích khác. | Key policy/audience không khớp; không cho cross-service replay. |
-| V10 | Thay thứ tự query `tag=one&tag=two`. | MAC sai vì CR-V1/V2 giữ raw query. |
-| V11 | Đổi `%2F` thành `/`, hoặc `+` thành `%20`. | MAC sai nếu raw target thay đổi. |
-| V12 | JSON có cùng giá trị nhưng đổi whitespace/thứ tự key. | Body SHA-256 khác, MAC sai. |
-| V13 | Raw body UTF-8 có tiếng Việt và body rỗng. | Mọi ngôn ngữ tạo đúng digest và canonical UTF-8 theo version. |
-| V14 | Thêm LF cuối dòng hoặc đổi LF thành CRLF. | Byte canonical khác, MAC sai. |
-| V15 | Header `Content-Type` bị lặp hoặc gộp nhiều giá trị. | Từ chối trước canonicalization do ambiguity. |
-| V16 | Client tự chỉ định algorithm `HmacSHA1` cho key metadata HMAC-SHA256. | Không hạ cấp thuật toán. |
-| V17 | Key CR-V1 hết thời hạn chuyển đổi hoặc bị revoked. | Từ chối dù MAC trước đây từng hợp lệ. |
-| V18 | Cùng request timestamp trong cửa sổ nhưng nonce đã dùng. | Bị từ chối replay trước nghiệp vụ. |
-| V19 | Hai replica đồng thời nhận cùng nonce. | Chỉ tối đa một atomic reserve thành công. |
-| V20 | Clock verifier không đáng tin, hoặc nonce store mất kết nối. | Fail-closed; không cho chạy nghiệp vụ. |
-| V21 | HMAC/nonce đúng, principal không có quyền với tenant/resource. | Authentication pass, authorization từ chối. |
-| V22 | Hai request khác nonce nhưng cùng intent và `Idempotency-Key`. | Authorization có thể pass; idempotency ngăn side effect trùng. |
-| V23 | CR-V2 đi qua gateway rewrite URI/HTTP2 conversion. | Verifier nhận đúng raw target theo hợp đồng hoặc từ chối mismatch; không bypass quyền. |
-| V24 | Java/Go/Node/Python dựng cùng một CR-V2 vector. | Canonical byte, HMAC raw tag và Base64 phải khớp tuyệt đối. |
-| V25 | Cùng key được thử lần lượt V1/V2 khi MAC ban đầu sai. | Test bảo đảm **không có fallback**; chỉ đúng một version từ metadata. |
+| V01 | Key `k2026a` for CR-V1, valid 10-line canonical, valid MAC. | Signature layer verifies while policy still permits the key. |
+| V02 | Key `k2026b` for CR-V2, valid 12-line canonical and valid idempotency header. | Signature layer verifies when key/audience are valid. |
+| V03 | Change header `cr-v1` to `cr-v2` keeping old key/MAC. | Rejected due to version metadata mismatch and MAC failure. |
+| V04 | Key restricted to CR-V2 yet client signs CR-V1 with its own secret. | Rejected by policy; no fallback to V1. |
+| V05 | Alter version prefix while keeping remaining lines. | MAC differs; old signature rejected. |
+| V06 | CR-V2 missing `Idempotency-Key`. | Rejected due to missing required field. |
+| V07 | CR-V2 alters `Idempotency-Key` after signing. | MAC mismatch. |
+| V08 | CR-V1 receives `Idempotency-Key` though sample contract forbids it. | Rejected for unsigned/disallowed header in V1. |
+| V09 | CR-V2 changes audience from `payments-api/prod` to another target. | Key policy/audience mismatch; blocks cross-service replay. |
+| V10 | Reorder query `tag=one&tag=two`. | MAC fails because CR-V1/V2 preserve raw query. |
+| V11 | Change `%2F` to `/`, or `+` to `%20`. | MAC fails as raw target changes. |
+| V12 | JSON with identical values yet altered whitespace/key order. | Body SHA-256 differs, MAC fails. |
+| V13 | Raw UTF-8 body with Vietnamese text and empty body. | All languages produce exact matching digest and UTF-8 canonical per version. |
+| V14 | Append trailing LF or swap LF for CRLF. | Canonical bytes differ, MAC fails. |
+| V15 | Duplicate or comma-folded `Content-Type` header. | Rejected prior to canonicalization due to ambiguity. |
+| V16 | Client declares `HmacSHA1` for an HMAC-SHA256 key. | Never downgrade algorithm. |
+| V17 | CR-V1 key passes transition cutoff or is revoked. | Rejected even if MAC was previously valid. |
+| V18 | Request within timestamp window yet nonce already used. | Rejected as replay before business logic. |
+| V19 | Two replicas receive the same nonce concurrently. | At most one atomic reservation succeeds. |
+| V20 | Untrusted verifier clock or unreachable nonce store. | Fail-closed; never run business logic. |
+| V21 | Valid HMAC/nonce, principal lacks permission for tenant/resource. | Authentication passes, authorization denies. |
+| V22 | Two requests with distinct nonces yet identical intent and `Idempotency-Key`. | Authorization may pass; idempotency blocks duplicate side effects. |
+| V23 | CR-V2 traverses gateway URI rewrite / HTTP/2 translation. | Verifier receives exact contract raw target or rejects mismatch; no permission bypass. |
+| V24 | Java/Go/Node/Python construct the same CR-V2 vector. | Canonical bytes, raw HMAC tag, and Base64 match bit-for-bit. |
+| V25 | Same key probed sequentially against V1 then V2 after initial MAC failure. | Test verifies **no fallback**; strictly one version from metadata. |
 
-### Test từng byte trước khi kiểm tra chữ ký
+### Byte-by-Byte Debugging Before Checking the Signature
 
-Nếu một test thất bại, hãy xác định nguyên nhân theo thứ tự:
+When a test fails, isolate the cause in order:
 
-1. **Raw request:** cùng method, target, header (kể cả duplicate và cách trim), raw body bytes chưa?
-2. **Version/key policy:** key nào, CR-V1 hay CR-V2, audience và algorithm có đúng không?
-3. **Body digest:** SHA-256 trên byte nào, hex có đúng 64 ký tự chữ thường không?
-4. **Canonical text:** số dòng, thứ tự, encoding UTF-8, dấu LF, có newline cuối hay không?
-5. **MAC bytes:** tính HMAC bằng secret thử nghiệm, so với golden vector độc lập.
-6. **Signature transport:** full tag 32 byte hay không, Base64 chuẩn có padding đã đúng chưa?
-7. **Replay và quyền:** timestamp/nonce còn hợp lệ không, principal có permission trên resource không?
+1. **Raw request:** identical method, target, headers (including duplicates and trimming), and raw body bytes?
+2. **Version/key policy:** right key, CR-V1 vs. CR-V2, audience, and algorithm?
+3. **Body digest:** SHA-256 over which bytes, exact 64 lowercase hex characters?
+4. **Canonical text:** line count, ordering, UTF-8 encoding, LF separators, no trailing newline?
+5. **MAC bytes:** compute HMAC with test secret, compare against independent golden vector.
+6. **Signature transport:** full 32-byte tag, proper standard padded Base64?
+7. **Replay and permissions:** timestamp/nonce valid, principal authorized on resource?
 
-Không ghi **shared secret**, đầy đủ chữ ký, raw request chứa PII hoặc payload giao dịch vào log production. Có thể log request ID, key ID đã kiểm soát, canonical format version, chiều dài tag, loại lỗi và digest chẩn đoán phù hợp chính sách nội bộ; test vector dùng secret giả phải nằm trong môi trường thử nghiệm.
+Never log **shared secrets**, full signatures, raw requests containing PII, or transaction payloads into production logs. You may log request IDs, controlled key IDs, canonical format version, tag length, error categories, and policy-compliant diagnostic hashes; test vectors with dummy secrets belong in test environments.
 
-## 12. Bài tập tình huống: một “tối ưu” làm thay đổi giao thức
+## 12. Case Study: An "Optimization" That Altered the Protocol
 
-**Đề bài:** API đã triển khai CR-V1, ký raw target `/v1/payments?tag=b&tag=a`. Một kỹ sư tối ưu thư viện canonicalizer bằng cách **sắp xếp query alphabetically** và dùng chung cho cả V1 và V2. Đồng thời CR-V2 thêm `Idempotency-Key` nhưng backend vẫn chấp nhận yêu cầu `cr-v1` với mọi key để “không ảnh hưởng client cũ”. Đối tác báo MAC mismatch qua gateway; có lúc request tạo thanh toán lặp.
+**Scenario:** An API deployed CR-V1 signing raw target `/v1/payments?tag=b&tag=a`. An engineer optimizes the canonicalizer library by **alphabetically sorting queries** across both V1 and V2. Meanwhile CR-V2 adds `Idempotency-Key`, yet the backend still accepts `cr-v1` requests for all keys so as "not to break old clients." Partners report MAC mismatches behind the gateway, and some requests create duplicate payments.
 
-**Phân tích:**
+**Analysis:**
 
-1. **Sắp xếp query thay đổi byte ký của CR-V1.** Đây là thay đổi hợp đồng, không phải tối ưu vô hại. Phải giữ nguyên CR-V1 và nếu muốn canonical query sorting, định nghĩa một **CR-V3 riêng** với quy tắc percent-encoding, duplicate keys và golden vector đầy đủ.
-2. **Cho mọi key fallback về CR-V1 là downgrade policy.** Key CR-V2 phải bị ràng buộc CR-V2. Chỉ những key cũ được phép rõ ràng mới có thời gian verify V1 giới hạn.
-3. **CR-V2 ký Idempotency-Key chỉ bảo vệ header khỏi bị thay đổi**; server vẫn cần cơ chế idempotency theo principal/operation/payload để ngăn giao dịch lặp khi client retry ký request mới.
-4. **Gateway phải giữ raw target** hoặc verify trước rewrite. Nếu gateway sắp xếp query còn backend ký raw query, không thể chữa bằng thử nhiều version.
-5. HMAC và nonce hợp lệ vẫn cần **authorization** kiểm tra merchant/tenant, action và resource, vì bên có secret có thể tự ký request mới.
+1. **Sorting the query changed CR-V1 signing bytes.** That is a contract change, not a harmless optimization. Keep CR-V1 frozen and, if canonical query sorting is desired, define a **separate CR-V3** with full percent-encoding, duplicate-key, and golden-vector rules.
+2. **Allowing every key to fall back to CR-V1 is a downgrade policy.** CR-V2 keys must be pinned to CR-V2. Only explicitly grandfathered old keys get a bounded V1 verification window.
+3. **CR-V2 signing `Idempotency-Key` only protects the header from tampering**; the server still needs idempotency keyed by principal/operation/payload to block duplicate transactions when clients retry with freshly signed requests.
+4. **The gateway must preserve the raw target** or verify before rewriting. If the gateway sorts queries while the backend signs raw queries, probing multiple versions cannot fix it.
+5. Valid HMAC and nonces still require **authorization** checking merchant/tenant, action, and resource, because any party holding a secret can sign new requests.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khác nhau giữa canonical format version, key version và HMAC algorithm là gì?
-2. Vì sao chỉ thêm prefix `CR-V2` vào byte ký mà không áp dụng policy key/version ở server vẫn có thể tạo vấn đề downgrade?
-3. CR-V1 giữ raw query; sắp xếp query sau khi phát hành có nên coi là thay đổi tương thích không?
-4. Vì sao `X-HMAC-Canonical-Version` là header client khai nhưng không được tin để quyết định policy?
-5. Tại sao CR-V2 chọn `audience:payments-api/prod` từ metadata server thay vì `Host` tùy ý từ Internet?
-6. Khi client đổi thứ tự key JSON mà giữ nguyên nội dung nghiệp vụ, SHA-256(raw body) có đổi không?
-7. Trong key rotation, khi nào vẫn có thể dùng CR-V2 mà chỉ thay `keyId`/secret?
-8. Vì sao thêm idempotency key vào chữ ký chưa đủ để ngăn hai request mới tạo cùng giao dịch?
-9. Nếu gateway xác minh CR-V2, backend cần điều kiện gì để tin principal và vẫn phân quyền được?
-10. Một golden vector đầy đủ cần những byte/trường nào để xác nhận hai implementation Java và Go tương thích?
+1. What is the difference between canonical format version, key version, and HMAC algorithm?
+2. Why can adding a `CR-V2` prefix to signed bytes without server-side key/version policy still permit a downgrade?
+3. CR-V1 preserves raw queries; should adding query sorting post-release be considered a backward-compatible change?
+4. Why is `X-HMAC-Canonical-Version` a client-declared header that must not be trusted to choose policy?
+5. Why does CR-V2 take `audience:payments-api/prod` from server metadata rather than an arbitrary internet-supplied `Host`?
+6. When a client reorders JSON keys while preserving business data, does `SHA-256(raw body)` change?
+7. During key rotation, when can you keep CR-V2 and change only `keyId`/secret?
+8. Why is adding an idempotency key to the signature insufficient to stop two fresh requests from creating the same transaction?
+9. If the gateway verifies CR-V2, what conditions must the backend enforce to trust the principal and still authorize properly?
+10. Which bytes and fields must a complete golden vector contain to verify compatibility between Java and Go implementations?
 
-**Ghi nhớ:** **Canonical format version** mô tả một hợp đồng **byte-level bất biến** về cách ký method, URI, header và body. Ghi version vào canonical bytes, **ghim version theo key metadata phía server**, viết test vector độc lập và chuyển phiên bản có thời hạn rõ ràng. Hệ thống còn cần **timestamp/nonce chống replay, quản lý key rotation, kiểm thử proxy/gateway và authorization độc lập**; version chính xác là nền tảng để những kiểm soát đó cùng diễn giải một request theo một cách.
-
+**Takeaway:** A **canonical format version** defines an **immutable byte-level contract** for signing method, URI, headers, and body. Embed the version in canonical bytes, **pin the version to server-side key metadata**, maintain independent test vectors, and manage version transitions with firm cutoffs. The system still requires **timestamp/nonce replay defense, key rotation management, proxy/gateway testing, and independent authorization**; an exact version is the foundation enabling all those controls to interpret every request identically.

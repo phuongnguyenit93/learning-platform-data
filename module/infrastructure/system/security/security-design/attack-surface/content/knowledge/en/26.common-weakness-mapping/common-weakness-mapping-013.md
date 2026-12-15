@@ -1,89 +1,89 @@
 # Unrestricted file upload
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích unrestricted file upload và nhận diện các điều kiện khiến chức năng upload trở thành điểm vào nguy hiểm.
-- Xây dựng threat model cho upload qua API, browser, direct-to-object-storage và integration.
-- Thiết kế allowlist file type dựa trên business need, extension, MIME, magic bytes và parser phù hợp.
-- Kiểm soát filename, path, object key, archive entry và metadata do client cung cấp.
-- Giới hạn kích thước, số lượng, compression ratio, nesting depth và thời gian xử lý.
-- Dùng quarantine, malware scanning, content disarm and reconstruction (CDR) và parser isolation.
-- Bảo vệ tenant ownership, upload authorization, download authorization và signed URL.
-- Quản lý trạng thái upload/processing để tránh race condition và sử dụng file trước khi kiểm tra hoàn tất.
-- Bảo vệ cách lưu trữ, phục vụ và chia sẻ file khỏi public exposure, content sniffing và active content.
-- Kiểm thử, giám sát và ứng phó khi file độc hại hoặc không hợp lệ được đưa vào hệ thống.
+- Explain unrestricted file upload and identify conditions that turn upload features into dangerous entry points.
+- Build threat models for uploads via APIs, browsers, direct-to-object-storage, and integrations.
+- Design file-type allowlists based on business needs, extensions, MIME types, magic bytes, and appropriate parsers.
+- Control client-supplied filenames, paths, object keys, archive entries, and metadata.
+- Bound file sizes, counts, compression ratios, nesting depths, and processing duration.
+- Apply quarantine, malware scanning, content disarm and reconstruction (CDR), and parser isolation.
+- Protect tenant ownership, upload authorization, download authorization, and signed URLs.
+- Manage upload/processing states to prevent race conditions and file usage before checks complete.
+- Secure file storage, serving, and sharing against public exposure, content sniffing, and active content.
+- Test, monitor, and respond when malicious or invalid files enter the system.
 
-## 1. Unrestricted file upload là gì?
+## 1. What is unrestricted file upload?
 
-**Unrestricted file upload** là weakness xảy ra khi hệ thống cho phép người dùng hoặc hệ thống bên ngoài đưa file vào mà không kiểm soát đầy đủ loại nội dung, kích thước, cấu trúc, cách lưu trữ, quyền truy cập hoặc quy trình xử lý. File có thể là document, image, archive, media, spreadsheet, executable, source code hoặc định dạng riêng của ứng dụng.
+**Unrestricted file upload** is a weakness occurring when a system lets users or external systems upload files without adequately controlling content types, sizes, structures, storage methods, access rights, or processing workflows. Files may be documents, images, archives, media, spreadsheets, executables, source code, or application-specific formats.
 
-Upload thường là chức năng hợp lệ, nhưng file là dữ liệu phức tạp do nguồn bên ngoài kiểm soát. Một file có thể chứa cấu trúc bất thường, active content, macro, script, archive lồng nhau, metadata độc hại hoặc dữ liệu khiến parser tiêu thụ quá nhiều tài nguyên. Nếu file được lưu ở web root, phục vụ trực tiếp hoặc xử lý bằng service có quyền rộng, một lỗi upload có thể trở thành đường thực thi mã, path traversal, cross-tenant disclosure hoặc denial of service.
+Uploading is often a legitimate feature, yet files are complex external-controlled data. A file can contain malformed structures, active content, macros, scripts, nested archives, malicious metadata, or inputs causing parsers to consume excessive resources. If files are stored in a web root, served directly, or processed by overly privileged services, an upload flaw can become a path to code execution, path traversal, cross-tenant disclosure, or denial of service.
 
-Unrestricted file upload là một phần quan trọng của **common weakness mapping** vì nó kết hợp nhiều nhóm weakness: input validation, authorization, storage configuration, parser security, resource management và content delivery.
+Unrestricted file upload is an important topic in **common weakness mapping** because it combines multiple weakness groups: input validation, authorization, storage configuration, parser security, resource management, and content delivery.
 
-### 1.1. Upload không an toàn không chỉ là cho phép file executable
+### 1.1. Unsafe uploads go beyond allowing executables
 
-File ảnh, PDF, office document, archive hoặc SVG cũng có thể chứa cấu trúc phức tạp và active content. Một file có extension hợp lệ vẫn có thể bị parser xử lý theo cách không an toàn. Ngược lại, một file có MIME hợp lệ chưa chắc phù hợp với nghiệp vụ.
+Images, PDFs, office documents, archives, or SVGs can also contain complex structures and active content. A file with a valid extension can still be processed unsafely by a parser. Conversely, a valid MIME type does not guarantee business appropriateness.
 
-### 1.2. Phân biệt upload và file serving
+### 1.2. Distinguishing upload and file serving
 
-Upload kiểm soát dữ liệu đi vào. File serving kiểm soát ai có thể đọc, trình duyệt xử lý nội dung như thế nào và file được phân phối từ đâu. Một hệ thống có thể kiểm tra upload tốt nhưng vẫn lộ file do object storage public hoặc download endpoint thiếu authorization.
+Upload controls incoming data. File serving controls who can read it, how browsers interpret content, and where files are served from. A system may validate uploads well yet still expose files due to public object storage or download endpoints lacking authorization.
 
-### 1.3. Mục tiêu bảo vệ
+### 1.3. Protection goals
 
-- Chỉ nhận file cần thiết cho mục đích nghiệp vụ.
-- Không để file chưa kiểm tra được sử dụng hoặc phục vụ.
-- Giới hạn tài nguyên mà file có thể tiêu thụ.
-- Cô lập parser và converter.
-- Giữ tenant ownership và access policy.
-- Bảo vệ storage, metadata và temporary copy.
-- Có thể truy vết uploader, file hash, scan result và consumer.
-- Có quy trình quarantine, revoke, delete và incident response.
+- Accept only files required for business purposes.
+- Never allow unverified files to be used or served.
+- Limit resources a file can consume.
+- Isolate parsers and converters.
+- Preserve tenant ownership and access policies.
+- Protect storage, metadata, and temporary copies.
+- Trace uploaders, file hashes, scan results, and consumers.
+- Maintain quarantine, revocation, deletion, and incident response processes.
 
-## 2. Threat model cho file upload
+## 2. Threat model for file uploads
 
-Trước khi chọn control, cần hiểu ai có thể upload, file được xử lý ở đâu và tác động nào có thể xảy ra.
+Before picking controls, understand who can upload, where files are processed, and what impacts can occur.
 
-### 2.1. Actor và nguồn file
+### 2.1. Actors and file sources
 
-- Anonymous visitor hoặc user đã đăng nhập.
-- Tenant member, tenant operator hoặc administrator.
-- Partner, vendor hoặc external integration.
-- Service account, batch import và scheduled job.
-- Device, agent hoặc edge gateway.
-- Support operator hoặc workflow nội bộ.
+- Anonymous visitors or logged-in users.
+- Tenant members, tenant operators, or administrators.
+- Partners, vendors, or external integrations.
+- Service accounts, batch imports, and scheduled jobs.
+- Devices, agents, or edge gateways.
+- Support operators or internal workflows.
 
-Không coi file đến từ authenticated user là an toàn. Tài khoản hợp lệ có thể bị compromise hoặc user có thể upload file sai định dạng.
+Do not assume files from authenticated users are safe. Valid accounts can be compromised or users can upload malformed files.
 
-### 2.2. Tài sản và thành phần liên quan
+### 2.2. Related assets and components
 
-- Upload endpoint và API gateway.
-- Authentication/authorization service.
-- Temporary storage, object storage và filesystem.
-- Metadata database và file registry.
-- Malware scanner, CDR và parser.
-- Thumbnail, preview, OCR, indexing và transcoding worker.
-- Queue, event bus và job scheduler.
-- Download endpoint, CDN và public link.
-- Backup, cache, quarantine và archive.
+- Upload endpoints and API gateways.
+- Authentication/authorization services.
+- Temporary storage, object storage, and filesystems.
+- Metadata databases and file registries.
+- Malware scanners, CDR, and parsers.
+- Thumbnail, preview, OCR, indexing, and transcoding workers.
+- Queues, event buses, and job schedulers.
+- Download endpoints, CDNs, and public links.
+- Backups, caches, quarantine, and archives.
 
-### 2.3. Câu hỏi threat modeling
+### 2.3. Threat modeling questions
 
-- Ai được phép upload loại file nào và cho tenant/resource nào?
-- File được lưu ở đâu trước khi scan?
-- Có thể truy cập file trước khi scan hoàn tất không?
-- Extension, MIME và magic bytes được xác minh thế nào?
-- Parser chạy bằng identity và quyền gì?
-- File có thể tạo archive expansion hoặc parser exhaustion không?
-- Filename hoặc archive path có ảnh hưởng filesystem không?
-- File có được phục vụ inline trong browser không?
-- Download link có thể bị chia sẻ hoặc truy cập chéo tenant không?
-- Ai có thể đổi trạng thái file từ quarantine sang approved?
-- Khi scanner lỗi hoặc timeout, file có được cho phép sử dụng không?
+- Who is allowed to upload which file types for which tenant/resource?
+- Where are files stored prior to scanning?
+- Can files be accessed before scanning finishes?
+- How are extensions, MIME types, and magic bytes verified?
+- Under what identity and privileges do parsers run?
+- Can files trigger archive expansion or parser exhaustion?
+- Can filenames or archive paths impact the filesystem?
+- Are files served inline inside browsers?
+- Can download links be shared or accessed across tenants?
+- Who can change a file's state from quarantine to approved?
+- If the scanner errors or times out, is the file permitted for use?
 
-### 2.4. Attack surface theo lifecycle
+### 2.4. Attack surface across the lifecycle
 
 ~~~text
 Client / Partner
@@ -107,260 +107,260 @@ Approved object storage
 Authorized download / preview
 ~~~
 
-Mỗi bước cần có owner, identity, state transition, audit và failure behavior.
+Every step requires an owner, identity, state transitions, auditing, and failure behavior.
 
-## 3. Inventory upload surface
+## 3. Inventorying the upload surface
 
-Inventory phải bao phủ mọi đường file đi vào, không chỉ một trang upload trong browser.
+The inventory must cover every file ingress path, not only a browser upload form.
 
-### 3.1. Các loại ingress
+### 3.1. Ingress types
 
-- HTTP multipart upload.
-- API nhận raw binary hoặc base64 payload.
-- Direct upload vào object storage bằng signed URL.
-- Webhook hoặc partner file transfer.
-- SFTP/managed file transfer.
-- Shared folder, network share hoặc file watcher.
+- HTTP multipart uploads.
+- APIs accepting raw binary or Base64 payloads.
+- Direct-to-object-storage uploads via signed URLs.
+- Webhooks or partner file transfers.
+- SFTP/managed file transfers.
+- Shared folders, network shares, or file watchers.
 - Email attachment ingestion.
-- Batch/ETL import.
-- Admin console và support tool.
-- Device/agent upload và backup ingestion.
+- Batch/ETL imports.
+- Admin consoles and support tools.
+- Device/agent uploads and backup ingestion.
 
-### 3.2. Metadata cần ghi
+### 3.2. Metadata to record
 
-Với mỗi upload flow, ghi:
+For each upload flow, record:
 
-- Endpoint, protocol và owner.
-- Producer identity và authentication.
-- Tenant/resource scope và authorization.
-- File type được phép và mục đích.
-- Max file size, file count và quota.
-- Storage location, bucket/container và object key policy.
-- Quarantine và processing state.
-- Parser, scanner, CDR và worker identity.
-- Download/preview route và access policy.
-- Retention, deletion, backup và replication.
-- Logging, alert và incident owner.
+- Endpoint, protocol, and owner.
+- Producer identity and authentication.
+- Tenant/resource scope and authorization.
+- Permitted file types and business purpose.
+- Maximum file size, file count, and quotas.
+- Storage location, bucket/container, and object key policy.
+- Quarantine and processing states.
+- Parser, scanner, CDR, and worker identities.
+- Download/preview routes and access policies.
+- Retention, deletion, backups, and replication.
+- Logging, alerts, and incident owner.
 
 ### 3.3. Runtime discovery
 
-Đối chiếu source code với API gateway, object storage policy, presigned URL issuance, queue subscription, worker deployment và CDN. Một client có thể upload trực tiếp vào bucket mà không đi qua application server, nhưng vẫn là entry point cần kiểm soát.
+Cross-check source code against API gateways, object storage policies, presigned URL issuance, queue subscriptions, worker deployments, and CDNs. A client may upload directly to a bucket without passing through application servers, yet it remains an entry point requiring control.
 
-### 3.4. Owner và lifecycle
+### 3.4. Owners and lifecycle
 
-Mỗi upload flow cần owner. Khi chức năng ngừng sử dụng, revoke credential/signed URL, xóa route và subscription, xử lý file còn tồn tại và kiểm tra public access.
+Every upload flow needs an owner. When retiring a feature, revoke credentials/signed URLs, remove routes and subscriptions, handle remaining files, and audit public access.
 
-## 4. Allowlist file type theo nhu cầu nghiệp vụ
+## 4. File-type allowlisting by business need
 
-Allowlist là cách kiểm soát loại file có thể nhận. Không nên mặc định cho phép mọi định dạng chỉ vì storage có thể lưu được.
+Allowlisting controls which file types are accepted. Do not permit arbitrary formats simply because storage can hold them.
 
-### 4.1. Xác định loại file cần thiết
+### 4.1. Identify needed file types
 
-- Chỉ cho phép định dạng phục vụ use case.
-- Phân biệt upload ảnh, document, archive và media.
-- Loại bỏ executable, script hoặc định dạng không cần.
-- Xác định có cần macro, embedded object hoặc active content không.
-- Giới hạn biến thể và version được hỗ trợ.
-- Xác định file type có parser hoặc scanner phù hợp không.
+- Allow only formats serving the use case.
+- Distinguish image, document, archive, and media uploads.
+- Disallow executables, scripts, or unneeded formats.
+- Determine whether macros, embedded objects, or active content are required.
+- Limit supported variants and versions.
+- Verify whether suitable parsers or scanners exist for each type.
 
-### 4.2. Allowlist phải gắn với purpose
+### 4.2. Allowlists must tie to purpose
 
-Một endpoint nhận avatar có thể chỉ cần JPEG, PNG hoặc WebP. Một endpoint import có thể cần CSV nhưng không cần macro-enabled spreadsheet. Không dùng một allowlist rộng cho mọi upload feature.
+An avatar endpoint may need only JPEG, PNG, or WebP. An import endpoint may need CSV without macro-enabled spreadsheets. Never use one broad allowlist across all upload features.
 
-### 4.3. Không dựa vào extension đơn lẻ
+### 4.3. Do not rely on extensions alone
 
-Extension do client gửi và filename có thể bị thay đổi. Extension là tín hiệu hữu ích nhưng không chứng minh nội dung thật. Cần kết hợp MIME, magic bytes, parser validation và business policy.
+Client-submitted extensions and filenames can be spoofed. Extensions are useful hints, not proof of real content. Combine MIME types, magic bytes, parser validation, and business policies.
 
-### 4.4. Unknown type
+### 4.4. Unknown types
 
-Nếu file không được nhận diện hoặc parser không hỗ trợ, từ chối hoặc quarantine theo policy. Không tự động chuyển sang generic parser có quyền rộng.
+If a file is unrecognized or unsupported by parsers, reject or quarantine per policy. Never fall back automatically to a generic high-privilege parser.
 
-## 5. Kiểm tra extension, MIME và magic bytes
+## 5. Checking extensions, MIME types, and magic bytes
 
-Các tín hiệu file type có thể mâu thuẫn và cần được xử lý nhất quán.
+File-type signals can conflict and must be handled consistently.
 
-### 5.1. Extension
+### 5.1. Extensions
 
-Extension giúp UX và policy routing nhưng có thể bị giả mạo. Chuẩn hóa chữ hoa/thường, xử lý nhiều dấu chấm và từ chối extension ngoài allowlist. Không dùng extension làm quyết định duy nhất.
+Extensions help UX and policy routing but can be forged. Normalize casing, handle multiple dots, and reject extensions outside the allowlist. Never make extensions the sole decision factor.
 
-### 5.2. MIME/content type
+### 5.2. MIME/content types
 
-Content-Type trong request thường do client khai báo. Kiểm tra giá trị theo allowlist nhưng không coi đó là bằng chứng độc lập. Không để MIME tùy ý quyết định parser hoặc cách browser render.
+Request `Content-Type` headers are typically client-declared. Check against an allowlist without treating them as independent proof. Never let arbitrary MIME values dictate parser selection or browser rendering.
 
-### 5.3. Magic bytes và file signature
+### 5.3. Magic bytes and file signatures
 
-Nhận diện file dựa trên byte signature giúp phát hiện một số trường hợp extension/MIME không khớp. Tuy nhiên, magic bytes không chứng minh toàn bộ file hợp lệ hoặc an toàn; nhiều định dạng có cấu trúc phức tạp hoặc cho phép polyglot.
+Byte-signature detection catches some extension/MIME mismatches. However, magic bytes do not prove the entire file is valid or safe; many formats have complex structures or permit polyglots.
 
 ### 5.4. Parser validation
 
-Dùng parser phù hợp để xác minh cấu trúc và giới hạn. Parser cần được cập nhật, cô lập và chạy với resource limit. Không dùng parser tự viết hoặc parser không còn được hỗ trợ nếu có lựa chọn an toàn hơn.
+Use appropriate parsers to verify structure and bounds. Parsers must be kept updated, isolated, and run under resource limits. Avoid custom-written or unmaintained parsers when safer options exist.
 
-### 5.5. Mismatch policy
+### 5.5. Mismatch policies
 
-Nếu extension, MIME, signature và parser cho kết quả khác nhau, từ chối hoặc quarantine. Ghi lý do mismatch để điều tra, nhưng không log toàn bộ nội dung file.
+If extension, MIME, signature, and parser disagree, reject or quarantine the file. Log mismatch reasons for investigation without logging full file contents.
 
-## 6. Filename, object key và path safety
+## 6. Filename, object key, and path safety
 
-Filename là dữ liệu do client kiểm soát. Dùng trực tiếp filename có thể gây path traversal, overwrite hoặc lộ metadata.
+Filenames are client-controlled data. Using raw filenames directly can cause path traversal, overwrites, or metadata leaks.
 
-### 6.1. Server-generated identifier
+### 6.1. Server-generated identifiers
 
-Tạo file ID và storage key phía server. Giữ filename gốc như metadata đã được chuẩn hóa nếu nghiệp vụ cần hiển thị, nhưng không dùng nó làm path vật lý hoặc quyền truy cập.
+Generate file IDs and storage keys server-side. Keep sanitized original filenames purely as display metadata if business needs require, never as physical paths or access keys.
 
 ### 6.2. Canonicalization
 
-Chuẩn hóa Unicode, separator, control character, whitespace và ký tự đặc biệt theo policy. Xử lý path segment, dot segment và tên reserved của filesystem. Không decode cùng input nhiều lần.
+Normalize Unicode, separators, control characters, whitespace, and special characters per policy. Handle path segments, dot segments, and OS-reserved names. Never decode the same input multiple times.
 
 ### 6.3. Path containment
 
-Nếu phải dùng filesystem, resolve path cuối cùng và bảo đảm nằm trong thư mục gốc được phép. Kiểm tra symlink và race condition. Không nối path từ input rồi giả định nó luôn ở trong thư mục upload.
+If a filesystem must be used, resolve the final path and ensure it stays inside the allowed root directory. Check symlinks and race conditions. Never concatenate input paths assuming they stay inside the upload directory.
 
-### 6.4. Collision và overwrite
+### 6.4. Collisions and overwrites
 
-Dùng unique object key hoặc versioning. Không cho upload mới ghi đè file của user khác hoặc file đã được approved. Xử lý duplicate theo content hash và ownership policy.
+Use unique object keys or versioning. Prevent new uploads from overwriting other users' files or approved files. Handle duplicates per content hash and ownership policies.
 
-### 6.5. Download filename
+### 6.5. Download filenames
 
-Khi trả Content-Disposition, encode filename đúng chuẩn và tránh control character/header injection. Không phản chiếu raw filename vào header hoặc HTML.
+When returning `Content-Disposition`, encode filenames properly and reject control characters/header injection. Never reflect raw filenames into headers or HTML.
 
-## 7. Storage architecture và quarantine
+## 7. Storage architecture and quarantine
 
-File mới upload nên ở trạng thái chưa tin cậy cho tới khi hoàn tất các bước kiểm tra.
+Newly uploaded files should remain untrusted until all checks complete.
 
 ### 7.1. Quarantine storage
 
-Lưu file mới vào vùng private/quarantine tách biệt với file đã approved. Không cho public read hoặc consumer nghiệp vụ truy cập trực tiếp. Chỉ scanner/processor có quyền cần thiết được đọc.
+Store new files in a private/quarantine zone isolated from approved files. Deny public reads or direct business-consumer access. Grant read access strictly to scanners/processors needing it.
 
 ### 7.2. Approved storage
 
-Sau khi validation và scan đạt policy, chuyển file hoặc trạng thái sang vùng approved. Dùng object key mới hoặc storage policy riêng; không chỉ đổi tên file để thể hiện trạng thái.
+Once validation and scanning pass policy, promote the file or state to the approved zone. Use a new object key or dedicated storage policy rather than merely renaming files to denote state.
 
 ### 7.3. Access control
 
-Tách quyền upload, read, scan, promote, delete và administer. Worker scanner không cần quyền public publish. User chỉ đọc file có ownership hoặc sharing permission hợp lệ.
+Separate upload, read, scan, promote, delete, and administer privileges. Scanner workers do not need public-publish rights. Users read only files with valid ownership or sharing permissions.
 
-### 7.4. Encryption và key
+### 7.4. Encryption and keys
 
-Mã hóa file khi truyền và lưu theo classification. Tách key theo environment/tenant khi phù hợp. Hạn chế quyền decrypt và audit truy cập file nhạy cảm.
+Encrypt files in transit and at rest per classification. Separate keys by environment/tenant where appropriate. Restrict decryption rights and audit sensitive file access.
 
-### 7.5. Temporary copy
+### 7.5. Temporary copies
 
-Parser, thumbnailer và CDR có thể tạo bản sao. Inventory temporary directory, worker volume, cache, queue payload, backup và failed job. Đặt retention và cleanup có xác minh.
+Parsers, thumbnailers, and CDR tools can leave copies behind. Inventory temporary directories, worker volumes, caches, queue payloads, backups, and failed jobs. Enforce verified retention and cleanup.
 
-## 8. Giới hạn kích thước và resource exhaustion
+## 8. Size limits and resource exhaustion
 
-File nhỏ có thể mở rộng hoặc tiêu thụ nhiều tài nguyên khi xử lý.
+Small files can expand or consume heavy resources during processing.
 
 ### 8.1. Upload limits
 
-Đặt giới hạn:
+Enforce limits on:
 
-- Kích thước mỗi file.
-- Tổng dung lượng mỗi request/job.
-- Số file mỗi request.
-- Tổng quota theo user/tenant.
-- Tốc độ upload và số upload đồng thời.
-- Thời gian upload và idle timeout.
-- Số lần retry và thời gian giữ temporary data.
+- Per-file size.
+- Total size per request/job.
+- File count per request.
+- Total quota per user/tenant.
+- Upload rate and concurrent uploads.
+- Upload duration and idle timeouts.
+- Retry counts and temporary data retention.
 
 ### 8.2. Archive expansion
 
-Với ZIP, TAR hoặc định dạng nén khác, giới hạn tổng kích thước sau giải nén, số entry, compression ratio, nesting depth và thời gian xử lý. Không tin kích thước khai báo trong metadata archive.
+For ZIP, TAR, or other compressed formats, cap total decompressed size, entry count, compression ratio, nesting depth, and processing time. Never trust sizes declared in archive headers.
 
-### 8.3. Parser resource budget
+### 8.3. Parser resource budgets
 
-Giới hạn CPU, memory, file descriptor, process, recursion depth và wall-clock time. Worker cần timeout và cơ chế kill an toàn khi vượt budget.
+Cap CPU, memory, file descriptors, processes, recursion depth, and wall-clock time. Workers need timeouts and safe kill mechanisms when budgets are exceeded.
 
-### 8.4. Decompression bomb và nested archive
+### 8.4. Decompression bombs and nested archives
 
-Có thể có archive lồng nhau hoặc file chứa dữ liệu nén nhiều lớp. Quy định có cho phép nested archive không; nếu có, giới hạn depth và cumulative expanded size. Không để worker giải nén vô hạn.
+Files may contain nested archives or multi-layer compressed data. Define whether nested archives are allowed; if so, limit depth and cumulative expanded size. Never let workers decompress unboundedly.
 
 ### 8.5. Backpressure
 
-Giới hạn queue depth, concurrency và số job active. Khi scanner hoặc parser chậm, áp dụng backpressure hoặc tạm dừng upload thay vì để backlog làm cạn storage.
+Cap queue depth, concurrency, and active jobs. When scanners or parsers slow down, apply backpressure or pause uploads rather than letting backlogs exhaust storage.
 
-## 9. Active content, polyglot và nội dung hỗn hợp
+## 9. Active content, polyglots, and mixed content
 
-Một file có thể được diễn giải theo nhiều cách bởi browser hoặc parser.
+A file may be interpreted in multiple ways by browsers or parsers.
 
 ### 9.1. Active content
 
-HTML, SVG, XML, office document có macro, PDF có action hoặc định dạng media có script/metadata đặc biệt có thể thực thi hoặc kích hoạt hành vi trong consumer. Chỉ cho phép khi use case cần và có biện pháp phù hợp.
+HTML, SVG, XML, macro-enabled office documents, PDFs with actions, or media formats with special scripts/metadata can execute or trigger actions in consumers. Permit them only when required by the use case and paired with appropriate controls.
 
-### 9.2. Polyglot file
+### 9.2. Polyglot files
 
-Một file có thể thỏa một phần cấu trúc của nhiều định dạng. Magic bytes hoặc extension đơn lẻ có thể không đủ nhận diện. Dùng parser phù hợp, re-encode hoặc CDR khi cần, và phục vụ file từ origin tách biệt.
+One file can satisfy structural rules of multiple formats. Magic bytes or extensions alone may miss them. Use strict parsers, re-encoding, or CDR when needed, and serve files from isolated origins.
 
 ### 9.3. Browser rendering
 
-Không phục vụ HTML/SVG hoặc nội dung active từ cùng origin chứa session ứng dụng nếu không cần. Dùng Content-Disposition attachment, Content-Type chính xác, X-Content-Type-Options: nosniff và sandbox phù hợp.
+Never serve HTML/SVG or active content from the same origin holding application sessions unless required. Use `Content-Disposition: attachment`, accurate `Content-Type`, `X-Content-Type-Options: nosniff`, and appropriate sandboxing.
 
-### 9.4. Office macro và embedded object
+### 9.4. Office macros and embedded objects
 
-Nếu không cần macro, chặn định dạng macro-enabled hoặc loại bỏ macro bằng CDR. Kiểm tra embedded object, external link và active content theo policy.
+If macros are unneeded, block macro-enabled formats or strip macros via CDR. Inspect embedded objects, external links, and active content per policy.
 
 ### 9.5. Content transformation
 
-Re-encode ảnh/media sang định dạng an toàn khi phù hợp. Với document, CDR có thể tái tạo nội dung và loại bỏ active content. Transformation có thể làm mất tính năng hoặc metadata nên cần kiểm tra nghiệp vụ.
+Re-encode images/media into safe formats where appropriate. For documents, CDR can reconstruct contents and remove active elements. Transformations may strip features or metadata, so test against business needs.
 
-## 10. Malware scanning và content disarm and reconstruction
+## 10. Malware scanning and content disarm and reconstruction
 
-Scanning là một lớp trong quy trình xử lý file, không phải bằng chứng tuyệt đối rằng file vô hại.
+Scanning is one layer in file processing, not absolute proof a file is benign.
 
 ### 10.1. Malware scanning
 
-- Scan sau khi upload vào quarantine.
-- Dùng engine/signature được cập nhật.
-- Ghi scanner version, timestamp và result.
-- Xử lý timeout, error và unavailable rõ ràng.
-- Scan lại khi threat intelligence hoặc engine thay đổi theo policy.
-- Không cho consumer đọc file khi scan chưa hoàn tất.
+- Scan after uploading into quarantine.
+- Keep engines/signatures updated.
+- Record scanner version, timestamp, and outcome.
+- Handle timeouts, errors, and unavailability explicitly.
+- Re-scan when threat intelligence or engines update per policy.
+- Block consumer reads until scanning finishes.
 
 ### 10.2. CDR
 
-Content disarm and reconstruction có thể loại bỏ macro, script, embedded object hoặc active content và tạo file mới. Kiểm tra output bằng policy tương tự và giữ mapping từ source file tới reconstructed file.
+Content disarm and reconstruction removes macros, scripts, embedded objects, or active content and rebuilds clean files. Apply equivalent policy checks to outputs and preserve mappings from source files to reconstructed files.
 
-### 10.3. Không fail open
+### 10.3. Do not fail open
 
-Nếu scanner lỗi hoặc timeout, không tự động chuyển file sang approved. Đưa vào pending/quarantine, retry có giới hạn hoặc từ chối theo mức độ rủi ro.
+If the scanner errors or times out, never auto-promote files to approved. Hold in pending/quarantine, retry within bounds, or reject depending on risk level.
 
 ### 10.4. Scanner isolation
 
-Scanner và parser cũng là phần mềm xử lý input không tin cậy. Chạy trong môi trường cô lập, không có quyền truy cập dữ liệu hoặc network không cần thiết.
+Scanners and parsers also process untrusted input. Run them in isolated environments without unnecessary data or network access.
 
-### 10.5. Scan result binding
+### 10.5. Binding scan results
 
-Kết quả scan phải gắn với file hash/object version cụ thể. Nếu file bị thay sau scan, trạng thái approved cũ không được áp dụng cho nội dung mới.
+Scan outcomes must bind to specific file hashes/object versions. If a file is replaced post-scan, prior approved states must never apply to the new contents.
 
-## 11. Authentication, authorization và tenant ownership
+## 11. Authentication, authorization, and tenant ownership
 
-Upload và download đều cần kiểm tra quyền.
+Both uploads and downloads require permission checks.
 
 ### 11.1. Upload authorization
 
-Kiểm tra principal có quyền upload cho tenant, resource và loại file đó không. Không chỉ kiểm tra user đã đăng nhập. Giới hạn quota và purpose theo tenant.
+Verify the principal is permitted to upload for that tenant, resource, and file type. Do not merely check that a user is logged in. Enforce quotas and purposes per tenant.
 
 ### 11.2. Object ownership
 
-Gắn file với owner, tenant, parent resource và upload session phía server. Không tin owner ID hoặc tenant ID trong request body. Mỗi file cần được authorize độc lập khi đọc, sửa metadata, xóa hoặc chia sẻ.
+Bind files to owner, tenant, parent resource, and upload session server-side. Never trust owner IDs or tenant IDs in request bodies. Authorize every file independently on read, metadata edit, delete, or share.
 
 ### 11.3. Cross-tenant isolation
 
-Dùng storage key và policy có tenant scope. Kiểm tra nested object, preview, thumbnail, export và search index. Một file chính được bảo vệ nhưng thumbnail public vẫn có thể lộ dữ liệu.
+Use tenant-scoped storage keys and policies. Check nested objects, previews, thumbnails, exports, and search indexes. Protecting the original file while leaving thumbnails public still leaks data.
 
-### 11.4. Admin và support access
+### 11.4. Admin and support access
 
-Support operator cần scope, purpose, approval và audit khi xem hoặc export file. Không dùng quyền admin tổng quát cho mọi file trong hệ thống.
+Support operators need scoped access, purpose, approval, and auditing when viewing or exporting files. Never use broad system-wide admin privileges for routine file handling.
 
-### 11.5. Signed URL
+### 11.5. Signed URLs
 
-Signed URL nên có expiry ngắn, method cụ thể, object key cụ thể và điều kiện phù hợp. Không ghi URL chứa token vào log hoặc ticket. Khi cần revoke, xác định cách vô hiệu hóa credential/object version.
+Signed URLs should carry short expirations, specific methods, specific object keys, and appropriate conditions. Never log URLs containing tokens into logs or tickets. Define how credentials/object versions are invalidated when revocation is needed.
 
-## 12. Direct-to-object-storage và presigned upload
+## 12. Direct-to-object-storage and presigned uploads
 
-Direct upload giảm tải application server nhưng tạo thêm trust boundary.
+Direct uploads offload application servers while introducing additional trust boundaries.
 
-### 12.1. Luồng direct upload
+### 12.1. Direct upload flow
 
 ~~~text
 Client
@@ -381,27 +381,27 @@ Storage event / processing queue
 Validate + scan + promote
 ~~~
 
-### 12.2. Signed upload URL
+### 12.2. Signed upload URLs
 
-Giới hạn object key, method, content length, expiry và header cần thiết. Không cấp quyền ghi vào prefix rộng hoặc bucket public. URL chỉ nên được phát hành sau khi xác minh user và resource scope.
+Restrict object key, HTTP method, content length, expiration, and required headers. Never grant write access to broad prefixes or public buckets. Issue URLs only after verifying user and resource scope.
 
 ### 12.3. Upload completion
 
-Không tin client báo upload thành công là file hợp lệ. Backend cần kiểm tra object version, size, hash và trạng thái storage. Chỉ chuyển sang processing khi object đã hoàn tất và metadata được xác minh.
+Never trust a client claiming an upload succeeded as proof of a valid file. The backend must verify object version, size, hash, and storage state. Proceed to processing only after the object is complete and metadata verified.
 
 ### 12.4. Event authenticity
 
-Storage notification hoặc event broker cần xác thực nguồn, bucket, object key và version. Consumer không nên xử lý mọi event chỉ vì nó đến từ một queue nội bộ.
+Storage notifications or event brokers must verify source, bucket, object key, and version. Consumers should not process arbitrary events merely because they arrive from an internal queue.
 
 ### 12.5. CORS
 
-CORS chỉ kiểm soát browser access cross-origin, không phải authorization. Bucket/object policy vẫn phải giới hạn principal, method và object scope.
+CORS controls browser cross-origin access, not authorization. Bucket/object policies must still restrict principals, methods, and object scopes.
 
-## 13. State machine và race condition
+## 13. State machines and race conditions
 
-File cần có trạng thái rõ để không bị sử dụng trước khi kiểm tra.
+Files need explicit states so they cannot be used before verification completes.
 
-### 13.1. Trạng thái tham khảo
+### 13.1. Reference states
 
 ~~~text
 CREATED
@@ -429,248 +429,248 @@ APPROVED
 AVAILABLE
 ~~~
 
-Trạng thái cụ thể tùy ứng dụng. Điểm quan trọng là file chưa đạt policy không được coi là available.
+Exact states depend on the application. Crucially, files not passing policy must never become available.
 
-### 13.2. Atomic transition
+### 13.2. Atomic transitions
 
-Chuyển trạng thái cần được kiểm soát bằng version/compare-and-set hoặc transaction phù hợp. Không để client tự cập nhật trạng thái file thành approved.
+State transitions must use versioning/compare-and-set or appropriate transactions. Never let clients set file status to approved directly.
 
 ### 13.3. TOCTOU
 
-Nếu scanner kiểm tra object version A nhưng consumer tải object version B, trạng thái scan không còn đúng. Gắn scan result với hash/version và chỉ promote đúng nội dung đã scan.
+If a scanner inspects object version A while a consumer fetches object version B, the scan result no longer holds. Bind scan outcomes to hashes/versions and promote only the exact scanned content.
 
-### 13.4. Duplicate event và retry
+### 13.4. Duplicate events and retries
 
-Storage event có thể được gửi nhiều lần. Dùng event ID, object version và idempotency key. Không tạo nhiều bản approved hoặc chạy side effect trùng.
+Storage events may be delivered multiple times. Use event IDs, object versions, and idempotency keys. Prevent duplicate approved copies or repeated side effects.
 
-### 13.5. Delete và revoke
+### 13.5. Deletion and revocation
 
-Khi file bị reject, xóa hoặc quarantine, invalidation phải lan tới cache, thumbnail, CDN, search index và signed link theo policy.
+When a file is rejected, deleted, or quarantined, invalidation must propagate to caches, thumbnails, CDNs, search indexes, and signed links per policy.
 
-## 14. Parser và processing worker isolation
+## 14. Parser and processing worker isolation
 
-Parser, converter, OCR và thumbnailer xử lý nội dung do người ngoài kiểm soát.
+Parsers, converters, OCR engines, and thumbnailers process externally controlled content.
 
 ### 14.1. Least privilege
 
-Worker chỉ có quyền đọc file cụ thể, ghi output vào vùng riêng và cập nhật trạng thái job. Không cấp quyền đọc toàn bộ bucket, secret hoặc database quản trị.
+Workers need read rights only for the specific file, write rights to an isolated output area, and job status update rights. Never grant broad bucket read, secret access, or admin database permissions.
 
-### 14.2. Sandbox
+### 14.2. Sandboxing
 
-Dùng container/VM hoặc sandbox phù hợp, non-root, filesystem giới hạn, network egress hạn chế và resource budget. Tách parser untrusted khỏi service xử lý giao dịch hoặc identity control.
+Use appropriate containers/VMs or sandboxes, non-root users, restricted filesystems, limited network egress, and resource budgets. Isolate untrusted parsers from services handling transactions or identity controls.
 
 ### 14.3. Dependency maintenance
 
-Cập nhật parser, image library, office converter, archive tool và OCR engine. Theo dõi CVE, vendor advisory và EOL. SBOM giúp xác định worker image nào chứa component dễ tổn thương.
+Patch parsers, image libraries, office converters, archive tools, and OCR engines. Monitor CVEs, vendor advisories, and EOL dates. SBOMs help identify which worker images carry vulnerable components.
 
 ### 14.4. Output validation
 
-Output của parser hoặc converter cũng cần kiểm tra. Thumbnail, extracted text, preview HTML và converted document có thể chứa dữ liệu nhạy cảm hoặc active content.
+Outputs from parsers or converters also need checks. Thumbnails, extracted text, preview HTML, and converted documents may still hold sensitive data or active content.
 
 ### 14.5. No arbitrary execution
 
-Không thực thi script, macro, plugin hoặc command từ file upload. Nếu business workflow yêu cầu chạy code do user cung cấp, đó là một chức năng sandbox riêng với threat model và isolation mạnh hơn.
+Never execute scripts, macros, plugins, or commands from uploaded files. If a business workflow requires running user-supplied code, that is a separate sandboxed feature requiring stronger threat modeling and isolation.
 
-## 15. File serving, preview và download
+## 15. File serving, previews, and downloads
 
-Cách file được phân phối có thể tạo weakness ngay cả khi upload đã được kiểm tra.
+How files are delivered can create weaknesses even when uploads were thoroughly checked.
 
-### 15.1. Authorization tại download
+### 15.1. Download authorization
 
-Mỗi request cần kiểm tra quyền với file và parent resource hiện tại. Không dựa vào việc user từng được cấp link hoặc biết object key. Kiểm tra quyền khi phát signed URL và khi link được dùng theo kiến trúc.
+Every request must check current permissions against the file and parent resource. Never rely on a user having once received a link or knowing an object key. Verify permissions both when issuing signed URLs and when links are redeemed per architecture.
 
 ### 15.2. Content-Disposition
 
-Dùng attachment cho file không cần inline. Nếu cần preview, chuyển qua renderer cô lập hoặc origin riêng. Encode filename đúng chuẩn và không phản chiếu raw header.
+Use `attachment` for files that do not require inline rendering. When previewing is needed, route through an isolated renderer or separate origin. Encode filenames properly and avoid reflecting raw headers.
 
-### 15.3. Content-Type và nosniff
+### 15.3. Content-Type and nosniff
 
-Trả Content-Type chính xác theo nội dung đã xác minh. Dùng X-Content-Type-Options: nosniff để giảm MIME sniffing. Không phục vụ file không xác định bằng text/html.
+Return accurate `Content-Type` values matching verified content. Use `X-Content-Type-Options: nosniff` to curb MIME sniffing. Never serve unidentified files as `text/html`.
 
 ### 15.4. Separate origin
 
-Phục vụ user-generated content từ origin riêng không chia sẻ cookie/session của ứng dụng. Dùng CSP và sandbox phù hợp với preview. Không đặt upload directory trong web root có thể thực thi.
+Serve user-generated content from a separate origin that shares no application cookies/sessions. Apply appropriate CSP and sandboxing for previews. Never place upload directories inside executable web roots.
 
-### 15.5. CDN và cache
+### 15.5. CDNs and caching
 
-Đảm bảo cache key, authorization và invalidation tôn trọng tenant/file state. Không cache private file ở public cache. Khi file bị revoke hoặc xóa, purge CDN/cache theo policy.
+Ensure cache keys, authorization, and invalidation respect tenant/file states. Never cache private files in public caches. When a file is revoked or deleted, purge CDNs/caches per policy.
 
-## 16. Metadata, preview và derivative file
+## 16. Metadata, previews, and derivative files
 
-Một file gốc có thể tạo ra nhiều derivative mà mỗi bản sao đều cần bảo vệ.
+An original file can spawn multiple derivatives, each needing protection.
 
 ### 16.1. Metadata
 
-Metadata có thể chứa author, GPS, device identifier, internal path hoặc thông tin tổ chức. Loại bỏ metadata không cần trước khi chia sẻ công khai.
+Metadata can contain authors, GPS coordinates, device identifiers, internal paths, or organizational details. Strip unneeded metadata before public sharing.
 
-### 16.2. Thumbnail và preview
+### 16.2. Thumbnails and previews
 
-Thumbnail/preview cần có access policy giống file gốc. Không để URL thumbnail dễ đoán hoặc public nếu file gốc private.
+Thumbnails/previews must share the same access policy as the original file. Never make thumbnail URLs guessable or public when the original file is private.
 
-### 16.3. OCR và extracted text
+### 16.3. OCR and extracted text
 
-Extracted text có thể chứa PII, secret hoặc nội dung độc hại. Index/search pipeline cần tenant scope, retention và access control tương ứng.
+Extracted text can contain PII, secrets, or malicious content. Indexing/search pipelines require tenant scoping, retention, and matching access controls.
 
 ### 16.4. Derivative lineage
 
-Gắn file gốc, hash, processor version và derivative ID. Khi file gốc bị quarantine hoặc xóa, xác định và xử lý mọi derivative liên quan.
+Link original files, hashes, processor versions, and derivative IDs. When an original file is quarantined or deleted, identify and handle all related derivatives.
 
 ### 16.5. Retention
 
-Đặt retention cho original, preview, thumbnail, extracted text, temporary file và failed processing output. Không giữ derivative lâu hơn nhu cầu.
+Set retention across originals, previews, thumbnails, extracted text, temporary files, and failed processing outputs. Do not retain derivatives longer than needed.
 
-## 17. Logging, monitoring và audit
+## 17. Logging, monitoring, and auditing
 
-### 17.1. Sự kiện cần ghi
+### 17.1. Events to record
 
-- Uploader principal, tenant và resource.
-- Upload session ID và file ID.
-- Object key/version và content hash.
-- Declared type và detected type.
-- File size, record count và upload duration.
-- Validation, scanner và CDR version/result.
-- State transition và actor thực hiện.
-- Download, preview, export và signed URL issuance.
-- Quarantine, delete, restore và policy exception.
+- Uploader principal, tenant, and resource.
+- Upload session ID and file ID.
+- Object key/version and content hash.
+- Declared type and detected type.
+- File size, record count, and upload duration.
+- Validation, scanner, and CDR versions/results.
+- State transitions and acting actors.
+- Downloads, previews, exports, and signed URL issuance.
+- Quarantine, deletion, restoration, and policy exceptions.
 
-Không ghi raw file content, secret hoặc signed URL token vào log.
+Never log raw file contents, secrets, or signed URL tokens.
 
-### 17.2. Dấu hiệu cần cảnh báo
+### 17.2. Signals warranting alerts
 
-- Upload burst hoặc quota vượt ngưỡng.
-- Extension/MIME/magic mismatch tăng.
-- Parser crash, timeout hoặc memory spike.
-- Archive expansion bất thường.
-- Nhiều file bị reject từ một principal.
-- File được truy cập trước trạng thái approved.
-- Cross-tenant download hoặc object key probing.
-- Public ACL hoặc bucket policy thay đổi.
-- Signed URL được phát hành với expiry/scope bất thường.
-- File/derivative tồn tại sau khi đã delete hoặc revoke.
+- Upload bursts or quota breaches.
+- Spikes in extension/MIME/magic mismatches.
+- Parser crashes, timeouts, or memory spikes.
+- Abnormal archive expansion.
+- Repeated rejected files from a principal.
+- File access attempts prior to approved state.
+- Cross-tenant downloads or object-key probing.
+- Changes to public ACLs or bucket policies.
+- Signed URLs issued with abnormal expiration/scope.
+- Files/derivatives persisting after deletion or revocation.
 
 ### 17.3. Correlation
 
-Liên kết upload session, file hash, object version, scan job, parser job, download request và tenant. Điều này giúp xác định file nào đã được xử lý và ai đã truy cập.
+Link upload sessions, file hashes, object versions, scan jobs, parser jobs, download requests, and tenants. This clarifies which files were processed and who accessed them.
 
 ### 17.4. Audit integrity
 
-Tách quyền ghi audit khỏi quyền sửa/xóa. Giữ retention và timestamp nhất quán. Truy cập raw file hoặc export cũng cần audit.
+Separate audit-writing rights from edit/delete rights. Maintain consistent retention and timestamps. Raw file reads and exports also require auditing.
 
-## 18. Incident response cho file upload độc hại
+## 18. Incident response for malicious file uploads
 
-Khi phát hiện file độc hại, parser compromise hoặc public exposure, cần xác định toàn bộ bản sao và consumer.
+When malicious files, parser compromises, or public exposures are discovered, identify all copies and consumers.
 
-### 18.1. Khoanh vùng
+### 18.1. Scoping
 
-- File ID, hash, object version và uploader.
-- Tenant, parent resource và upload endpoint.
-- Scanner/parser version và trạng thái xử lý.
-- Worker, host, container và identity đã xử lý file.
-- File gốc, thumbnail, preview, extracted text và backup.
-- User, service hoặc partner đã tải file.
-- Dấu hiệu thực thi, parser crash hoặc outbound connection.
+- File IDs, hashes, object versions, and uploaders.
+- Tenants, parent resources, and upload endpoints.
+- Scanner/parser versions and processing states.
+- Workers, hosts, containers, and identities that processed the files.
+- Original files, thumbnails, previews, extracted text, and backups.
+- Users, services, or partners that downloaded the files.
+- Signs of execution, parser crashes, or outbound connections.
 
-### 18.2. Các bước ứng phó
+### 18.2. Response steps
 
-1. Đặt file và derivative vào quarantine hoặc revoke access.
-2. Dừng job/worker bị ảnh hưởng nếu có dấu hiệu compromise.
-3. Preserve logs, object version, hash và scanner evidence.
-4. Xác định ai đã upload, đọc, download hoặc xử lý file.
-5. Thu hồi signed URL, token và credential có thể bị lộ.
-6. Cô lập worker và kiểm tra network egress/process activity.
-7. Xóa hoặc giữ evidence theo incident/legal policy.
-8. Cập nhật parser/scanner và rebuild worker image nếu cần.
-9. Kiểm tra các file khác cùng uploader, hash, parser version hoặc campaign.
-10. Purge cache/CDN/index/derivative liên quan.
-11. Khôi phục service từ artifact và policy đã xác minh.
-12. Retest upload, processing và download flow.
+1. Quarantine files and derivatives or revoke access.
+2. Stop affected jobs/workers if compromise is indicated.
+3. Preserve logs, object versions, hashes, and scanner evidence.
+4. Determine who uploaded, read, downloaded, or processed the files.
+5. Revoke potentially exposed signed URLs, tokens, and credentials.
+6. Isolate workers and inspect network egress/process activity.
+7. Delete or retain evidence per incident/legal policy.
+8. Patch parsers/scanners and rebuild worker images if needed.
+9. Check other files sharing the same uploader, hash, parser version, or campaign.
+10. Purge related caches/CDNs/indexes/derivatives.
+11. Restore services from verified artifacts and policies.
+12. Re-test upload, processing, and download flows.
 
-### 18.3. Không chỉ xóa file gốc
+### 18.3. Do not delete only the original file
 
-File có thể đã được copy vào thumbnail, search index, backup, email hoặc downstream service. Cần lineage và inventory để xác định phạm vi thực tế.
+Files may have been copied into thumbnails, search indexes, backups, emails, or downstream services. Lineage and inventories are required to determine true scope.
 
-## 19. Kiểm thử unrestricted file upload có phạm vi
+## 19. Scoped testing for unrestricted file upload
 
-Kiểm thử cần xác định endpoint, user/tenant, file type, storage, parser, environment và giới hạn. Dùng file fixture an toàn, file mẫu giả và destination thử nghiệm; không upload malware thật hoặc gây parser exhaustion trên production.
+Testing must define endpoints, users/tenants, file types, storage, parsers, environments, and limits. Use safe fixture files and synthetic samples; never upload real malware or cause parser exhaustion on production.
 
-| Nhóm | Trường hợp cần xác minh | Kết quả mong đợi |
+| Group | Cases to verify | Expected outcome |
 |---|---|---|
-| Authentication | Upload không có identity hợp lệ | Bị từ chối |
-| Authorization | User upload vào tenant/resource khác | Bị từ chối |
-| Type | Extension không nằm allowlist | Bị từ chối |
-| MIME | Content-Type giả hoặc không khớp | Không được tin; reject/quarantine |
-| Signature | Magic bytes không khớp declared type | Reject/quarantine |
-| Parser | File cấu trúc sai | Parser lỗi an toàn, không lộ detail |
-| Filename | Filename chứa path/control character | Server key an toàn |
-| Collision | Upload trùng tên | Không overwrite file khác |
-| Size | File vượt limit | Bị chặn trước xử lý nặng |
-| Archive | Expanded size/depth/entry vượt limit | Worker dừng an toàn |
-| Active content | HTML/SVG/macro không được phép | Bị từ chối, strip hoặc CDR |
-| Polyglot | File có nhiều định dạng | Không dựa vào một signature |
-| Quarantine | File chưa scan được truy cập | Bị từ chối |
-| Scan failure | Scanner timeout/unavailable | Không fail open |
-| TOCTOU | Object thay sau khi scan | Scan state không áp dụng cho version mới |
-| Direct upload | Signed URL vượt scope/expiry | Storage từ chối |
-| Event | Duplicate storage event | Không lặp side effect |
-| Parser isolation | Worker thử truy cập secret/network ngoài scope | Bị chặn |
-| Download | User khác tenant tải file | Bị từ chối |
-| Serving | File active được preview | Origin/header/sandbox bảo vệ |
-| CDN | File bị revoke nhưng cache còn | Cache purge/invalidation |
-| Deletion | File bị xóa | Derivative và reference xử lý theo policy |
-| Audit | Upload/scan/download/delete | Actor, file ID và result được ghi |
+| Authentication | Upload without valid identity | Denied |
+| Authorization | User uploads into another tenant/resource | Denied |
+| Type | Extension outside allowlist | Denied |
+| MIME | Spoofed or mismatched Content-Type | Untrusted; rejected/quarantined |
+| Signature | Magic bytes mismatch declared type | Rejected/quarantined |
+| Parser | Malformed file structure | Parser fails safely without leaking details |
+| Filename | Filename with path/control characters | Safe server-generated key |
+| Collision | Uploading duplicate names | Does not overwrite other files |
+| Size | File exceeds limit | Blocked before heavy processing |
+| Archive | Expanded size/depth/entries exceed limits | Worker stops safely |
+| Active content | Disallowed HTML/SVG/macros | Rejected, stripped, or CDR-cleaned |
+| Polyglot | Multi-format file | Does not rely on a single signature |
+| Quarantine | Accessing unscanned file | Denied |
+| Scan failure | Scanner timeout/unavailable | Does not fail open |
+| TOCTOU | Object swapped post-scan | Prior scan state does not apply to new version |
+| Direct upload | Signed URL exceeds scope/expiration | Storage rejects |
+| Events | Duplicate storage events | No repeated side effects |
+| Parser isolation | Worker tries accessing out-of-scope secrets/network | Blocked |
+| Download | User from another tenant downloads file | Denied |
+| Serving | Active file previewed | Protected by origin/headers/sandbox |
+| CDN | File revoked yet cached | Cache purged/invalidated |
+| Deletion | File deleted | Derivatives and references handled per policy |
+| Auditing | Upload/scan/download/delete | Actor, file ID, and outcome recorded |
 
-### 19.1. Kiểm thử sau thay đổi
+### 19.1. Post-change testing
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- Thêm file type hoặc upload endpoint.
-- Thay storage bucket, filesystem hoặc signed URL.
-- Thay parser, scanner, CDR hoặc worker image.
-- Thay size, quota, archive limit hoặc timeout.
-- Thay authorization, tenant model hoặc sharing feature.
-- Thay download/preview/CDN configuration.
-- Thay lifecycle state, retry hoặc queue.
-- Thay retention, backup hoặc deletion policy.
-- Có CVE mới trong parser hoặc scanner.
-- Có incident hoặc phát hiện file bị public ngoài ý muốn.
+- Adding file types or upload endpoints.
+- Changing storage buckets, filesystems, or signed URLs.
+- Changing parsers, scanners, CDR, or worker images.
+- Adjusting size, quota, archive limits, or timeouts.
+- Changing authorization, tenant models, or sharing features.
+- Changing download/preview/CDN configurations.
+- Changing lifecycle states, retries, or queues.
+- Changing retention, backup, or deletion policies.
+- New CVEs affect parsers or scanners.
+- An incident occurs or unintended public file exposure is discovered.
 
-Mỗi finding cần gắn endpoint, file type, file hash, tenant, parser version, storage object, state, evidence và kết quả retest.
+Attach endpoint, file type, file hash, tenant, parser version, storage object, state, evidence, and retest results to every finding.
 
-## 20. Ví dụ: upload tài liệu cho tenant SaaS
+## 20. Example: document upload for a SaaS tenant
 
-Một nền tảng SaaS cho phép người dùng upload PDF và hình ảnh để đính kèm vào hồ sơ. File được lưu vào object storage, worker tạo preview và người dùng có quyền mới được tải xuống.
+A SaaS platform allows users to upload PDFs and images to attach to records. Files are stored in object storage, workers generate previews, and authorized users can download them.
 
-### 20.1. Thiết kế có rủi ro
+### 20.1. Risky design
 
-- Endpoint chỉ kiểm tra extension.
-- Filename client được dùng trực tiếp làm object key.
-- File được lưu vào bucket public.
-- Preview worker chạy với quyền đọc/ghi toàn bộ bucket.
-- File được preview ngay trước khi scan xong.
-- Tenant ID lấy từ request body.
-- Signed URL không có expiry ngắn.
-- Thumbnail không có authorization.
-- Scanner lỗi thì file tự động được đánh dấu approved.
+- Endpoint checks only file extensions.
+- Client filenames are used directly as object keys.
+- Files are saved into a public bucket.
+- Preview workers run with read/write access across the entire bucket.
+- Files can be previewed before scanning finishes.
+- Tenant ID is read from the request body.
+- Signed URLs lack short expirations.
+- Thumbnails lack authorization checks.
+- Scanner failures automatically mark files approved.
 
-Những vấn đề này có thể gây active content, overwrite, cross-tenant disclosure, parser compromise và public exposure.
+These issues can lead to active content execution, overwrites, cross-tenant disclosure, parser compromise, and public exposure.
 
-### 20.2. Thiết kế an toàn hơn
+### 20.2. Safer design
 
-1. Xác thực user và kiểm tra quyền upload trên hồ sơ thuộc tenant.
-2. Allowlist PDF và image format thực sự cần.
-3. Kiểm tra size, extension, MIME, signature và parser structure.
-4. Tạo file ID/object key phía server.
-5. Lưu vào private quarantine bucket.
-6. Gắn object version/hash với upload session.
-7. Chạy malware scan và CDR khi phù hợp; lỗi scanner giữ file ở pending/quarantine.
-8. Worker preview chạy non-root, sandbox, không có quyền bucket rộng và egress hạn chế.
-9. Chỉ promote đúng object version đã scan.
-10. Lưu file approved với tenant/resource metadata đáng tin.
-11. Download/preview kiểm tra authorization hiện tại và phát signed URL ngắn hạn.
-12. Thumbnail, extracted text và cache có policy tương đương file gốc.
-13. Audit upload, scan, promote, download và delete.
+1. Authenticate the user and verify upload rights on the tenant's record.
+2. Allowlist strictly needed PDF and image formats.
+3. Verify size, extension, MIME, signature, and parser structure.
+4. Generate file IDs/object keys server-side.
+5. Store files in a private quarantine bucket.
+6. Bind object version/hash to the upload session.
+7. Run malware scanning and CDR as appropriate; hold files in pending/quarantine on scanner errors.
+8. Run preview workers non-root, sandboxed, without broad bucket access, and with restricted egress.
+9. Promote only the exact scanned object version.
+10. Store approved files with trusted tenant/resource metadata.
+11. Check current authorization on download/preview and issue short-lived signed URLs.
+12. Apply equivalent policies to thumbnails, extracted text, and caches.
+13. Audit uploads, scans, promotions, downloads, and deletions.
 
-### 20.3. Luồng tham khảo
+### 20.3. Reference flow
 
 ~~~text
 Authenticated tenant user
@@ -697,72 +697,71 @@ Private approved storage
 Authorized preview / download
 ~~~
 
-### 20.4. Kiểm soát theo lớp
+### 20.4. Layered controls
 
-| Lớp | Kiểm soát |
+| Layer | Control |
 |---|---|
 | Identity | User/service authentication |
-| Authorization | Tenant, parent resource và action scope |
-| Ingress | Allowlist, size, quota và type verification |
-| Storage | Server key, private quarantine và encryption |
-| Processing | Scanner, CDR, sandbox và resource limits |
-| State | Object version, hash và atomic promotion |
-| Delivery | Authorization, short-lived URL và separate origin |
-| Operations | Audit, alert, retention và incident response |
+| Authorization | Tenant, parent resource, and action scope |
+| Ingress | Allowlists, size, quota, and type verification |
+| Storage | Server keys, private quarantine, and encryption |
+| Processing | Scanners, CDR, sandboxes, and resource limits |
+| State | Object version, hash, and atomic promotion |
+| Delivery | Authorization, short-lived URLs, and separate origins |
+| Operations | Auditing, alerts, retention, and incident response |
 
-## 21. Sai lầm thường gặp
+## 21. Common mistakes
 
-- **Chỉ kiểm tra extension:** file có thể giả extension hoặc chứa nội dung khác.
-- **Tin MIME do client gửi:** Content-Type không chứng minh file type.
-- **Tin magic bytes là đủ:** signature không chứng minh toàn bộ cấu trúc an toàn.
-- **Lưu file vào web root:** file có thể bị phục vụ hoặc thực thi ngoài dự kiến.
-- **Dùng filename làm path/object key:** tạo path traversal, collision hoặc overwrite.
-- **Scan sau khi file đã available:** consumer có thể đọc trước khi kiểm tra xong.
-- **Scanner lỗi thì cho phép:** tạo fail-open path.
-- **Không gắn scan result với hash/version:** file có thể bị thay sau khi scan.
-- **Không giới hạn decompressed size:** archive có thể làm cạn tài nguyên.
-- **Parser chạy với quyền rộng:** một lỗi parser có thể dẫn tới compromise lớn.
-- **Bucket public để tiện preview:** file private có thể bị truy cập trực tiếp.
-- **Signed URL quá dài hoặc quá rộng:** link bị lộ vẫn dùng được lâu.
-- **Bảo vệ file gốc nhưng quên derivative:** thumbnail/index vẫn có thể lộ.
-- **Tin CORS là access control:** object policy vẫn phải enforce.
-- **Xóa file gốc nhưng bỏ bản sao:** cache, backup và queue vẫn giữ dữ liệu.
-- **Không có state machine:** file chưa kiểm tra có thể bị dùng trước.
-- **Không kiểm tra tenant ở download:** biết object key có thể dẫn tới IDOR.
-- **Không theo dõi parser CVE:** worker vẫn dùng dependency dễ tổn thương.
+- **Checking only extensions:** files can spoof extensions or carry other contents.
+- **Trusting client-sent MIME types:** `Content-Type` does not prove file type.
+- **Relying on magic bytes alone:** signatures do not prove the entire structure is safe.
+- **Storing files in web roots:** files may be served or executed unexpectedly.
+- **Using filenames as paths/object keys:** enables path traversal, collisions, or overwrites.
+- **Scanning after files become available:** consumers can read before checks finish.
+- **Allowing files when scanners fail:** creates fail-open paths.
+- **Not binding scan results to hash/version:** files can be swapped after scanning.
+- **Not bounding decompressed size:** archives can exhaust resources.
+- **Running parsers with broad privileges:** one parser flaw can cause wide compromise.
+- **Using public buckets for preview convenience:** private files become directly accessible.
+- **Overly long or broad signed URLs:** leaked links remain usable too long.
+- **Protecting originals while neglecting derivatives:** thumbnails/indexes still leak data.
+- **Treating CORS as access control:** object policies must still enforce restrictions.
+- **Deleting originals while leaving copies:** caches, backups, and queues retain data.
+- **Lacking state machines:** unchecked files can be consumed prematurely.
+- **Omitting tenant checks on download:** knowing object keys leads to IDOR.
+- **Not tracking parser CVEs:** workers keep running vulnerable dependencies.
 
-## 22. Checklist rà soát Unrestricted file upload
+## 22. Unrestricted file upload review checklist
 
-- [ ] Tất cả upload ingress gồm API, browser, direct storage, partner, batch và admin được inventory.
-- [ ] Mỗi flow có owner, purpose, producer, tenant và consumer.
-- [ ] Chỉ cho phép file type cần thiết theo use case.
-- [ ] Extension, MIME, magic bytes và parser result được đối chiếu.
-- [ ] Unknown/mismatch type bị reject hoặc quarantine.
-- [ ] Filename được chuẩn hóa và storage key do server tạo.
-- [ ] Path containment, symlink và overwrite/collision được kiểm soát.
-- [ ] File size, count, quota, rate và timeout có giới hạn.
-- [ ] Archive có giới hạn expanded size, ratio, entry count và nesting depth.
-- [ ] File mới upload nằm trong private quarantine.
-- [ ] File chưa approved không thể preview, download hoặc xử lý nghiệp vụ.
-- [ ] Malware scan/CDR có version, result và fail-closed behavior.
-- [ ] Scan result gắn với object hash/version.
-- [ ] Parser/worker được cô lập, non-root và có resource/egress limit.
-- [ ] Worker identity chỉ có quyền với file/job cần thiết.
-- [ ] Upload authorization kiểm tra tenant và parent resource.
-- [ ] Download/preview kiểm tra quyền hiện tại.
-- [ ] Signed URL có scope và expiry phù hợp.
-- [ ] Bucket/object storage không public ngoài policy.
-- [ ] File active được phục vụ từ origin riêng hoặc attachment/sandbox phù hợp.
-- [ ] Content-Type và nosniff được cấu hình chính xác.
-- [ ] Thumbnail, preview, OCR, index và derivative có access/retention policy.
-- [ ] Cache/CDN được invalidated khi file revoke hoặc delete.
-- [ ] Temporary file, backup, queue và failed job có retention/cleanup.
-- [ ] Audit ghi uploader, file ID/hash, scan, state transition, download và delete.
-- [ ] Có alert cho parser failure, mismatch, upload spike và public ACL change.
-- [ ] Incident response có quarantine, revoke link, isolate worker và preserve evidence.
-- [ ] Kiểm thử được thực hiện trong phạm vi phê duyệt và sau thay đổi.
+- [ ] All upload ingresses including APIs, browsers, direct storage, partners, batches, and admins are inventoried.
+- [ ] Every flow has an owner, purpose, producer, tenant, and consumer.
+- [ ] Only file types required by the use case are permitted.
+- [ ] Extensions, MIME types, magic bytes, and parser outcomes are cross-checked.
+- [ ] Unknown/mismatched types are rejected or quarantined.
+- [ ] Filenames are normalized and storage keys are server-generated.
+- [ ] Path containment, symlinks, and overwrites/collisions are controlled.
+- [ ] File sizes, counts, quotas, rates, and timeouts are bounded.
+- [ ] Archives cap expanded size, ratio, entry counts, and nesting depth.
+- [ ] Newly uploaded files land in private quarantine.
+- [ ] Unapproved files cannot be previewed, downloaded, or processed by business flows.
+- [ ] Malware scanning/CDR records versions, results, and enforces fail-closed behavior.
+- [ ] Scan outcomes bind to object hashes/versions.
+- [ ] Parsers/workers are isolated, non-root, and resource/egress-limited.
+- [ ] Worker identities hold permissions strictly for needed files/jobs.
+- [ ] Upload authorization checks tenant and parent resource.
+- [ ] Download/preview checks current permissions.
+- [ ] Signed URLs have appropriate scope and expiration.
+- [ ] Buckets/object storage are not public outside policy.
+- [ ] Active files are served from separate origins or with proper attachments/sandboxing.
+- [ ] `Content-Type` and `nosniff` are configured accurately.
+- [ ] Thumbnails, previews, OCR, indexes, and derivatives enforce access/retention policies.
+- [ ] Caches/CDNs are invalidated when files are revoked or deleted.
+- [ ] Temporary files, backups, queues, and failed jobs have retention/cleanup.
+- [ ] Audits capture uploader, file ID/hash, scans, state transitions, downloads, and deletions.
+- [ ] Alerts trigger on parser failures, mismatches, upload spikes, and public ACL changes.
+- [ ] Incident response covers quarantining, revoking links, isolating workers, and preserving evidence.
+- [ ] Testing runs within approved scope and after changes.
 
-## Kết luận
+## Conclusion
 
-Unrestricted file upload là weakness ở giao điểm của input validation, storage, parser, identity, authorization và file delivery. Bảo vệ hiệu quả cần allowlist theo nghiệp vụ, xác minh nhiều tín hiệu file type, giới hạn resource, tạo storage key phía server và giữ file mới trong quarantine cho tới khi kiểm tra hoàn tất. Parser và scanner phải được cô lập, có quyền tối thiểu và fail closed; scan result cần gắn với đúng object version. Download, preview, thumbnail, CDN và backup đều phải giữ tenant scope, classification và retention. Khi state machine, audit, monitoring và incident response bao phủ toàn bộ lifecycle, tổ chức có thể giảm nguy cơ file upload trở thành đường thực thi mã, rò rỉ dữ liệu hoặc làm cạn tài nguyên.
-
+Unrestricted file upload is a weakness at the intersection of input validation, storage, parsers, identity, authorization, and file delivery. Effective protection requires business-driven allowlists, verifying multiple file-type signals, bounding resources, generating storage keys server-side, and holding new files in quarantine until checks complete. Parsers and scanners must be isolated, least-privileged, and fail-closed; scan results must bind to exact object versions. Downloads, previews, thumbnails, CDNs, and backups must all preserve tenant scope, classification, and retention. When state machines, auditing, monitoring, and incident response span the full lifecycle, organizations reduce the risk of file uploads becoming paths for code execution, data leaks, or resource exhaustion.

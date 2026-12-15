@@ -1,104 +1,104 @@
-# Method name allowlist — kiểm soát phương thức được gọi từ dữ liệu không tin cậy
+# Method name allowlist — controlling which methods are invoked from untrusted data
 
-> **Chương:** Code injection  
-> **Bài học:** Method name allowlist  
-> **Phạm vi:** Application Security — Injection Prevention
+> **Chapter:** Code injection  
+> **Lesson:** Method name allowlist  
+> **Scope:** Application Security — Injection Prevention
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **tên phương thức** có thể trở thành một dạng **dữ liệu điều khiển luồng thực thi**, không đơn thuần là một chuỗi.
-2. Nhận diện những điểm nguy hiểm khi ứng dụng dùng tên do client cung cấp để gọi `getattr`, `getMethod`, `send`, `public_send`, bracket property access hoặc reflection.
-3. Thiết kế **method name allowlist**: ánh xạ một **operation key** của nghiệp vụ sang handler được phê duyệt, không cho client tự chọn phương thức trong object bất kỳ.
-4. Kết hợp allowlist với **kiểm tra kiểu tham số**, **authorization theo từng thao tác và đối tượng**, hạn chế tác động phụ, timeout và kiểm toán.
-5. Viết ví dụ trong Python, JavaScript/TypeScript, Java và Ruby; phân biệt registry tĩnh với cách tự động liệt kê method.
-6. Kiểm thử việc từ chối method lạ, method nội bộ, method kế thừa, tên đặc biệt, tham số sai schema, thay đổi quyền và dữ liệu đã lưu.
-7. Hiểu giới hạn: allowlist method name là một phần của phòng chống code injection, nhưng không thay cho chính sách quyền, sandbox hoặc các biện pháp ở sink tiếp theo.
+1. Explain why a **method name** can become a form of **execution-flow-controlling data**, rather than simply a string.
+2. Identify danger points where applications use client-supplied names to call `getattr`, `getMethod`, `send`, `public_send`, bracket property access, or reflection.
+3. Design a **method name allowlist**: mapping a business **operation key** to an approved handler, never letting clients select arbitrary methods on an object.
+4. Combine allowlists with **parameter type checking**, **per-operation and per-object authorization**, side-effect containment, timeouts, and auditing.
+5. Write examples in Python, JavaScript/TypeScript, Java, and Ruby; distinguish static registries from automatic method enumeration.
+6. Test rejection of unknown methods, internal methods, inherited methods, special names, off-schema parameters, permission changes, and stored data.
+7. Understand limitations: method name allowlists are one part of code injection prevention, but do not replace authorization policies, sandboxes, or downstream sink controls.
 
-## 1. Tại sao tên method là một ranh giới bảo mật?
+## 1. Why is a method name a security boundary?
 
-Trong một hệ thống bình thường, **lập trình viên** quyết định phương thức nào được gọi:
+In a normal system, **the developer** decides which method is called:
 
 ```python
 service.get_report_summary(report_id)
 ```
 
-Nhưng nhiều API được thiết kế để "linh hoạt" bằng cách đọc một chuỗi từ JSON rồi dùng chuỗi đó làm tên method:
+Yet many APIs are designed to be "flexible" by reading a string from JSON and using that string as the method name:
 
 ```python
-# Không an toàn nếu client điều khiển method_name tùy ý.
+# Unsafe if the client controls method_name arbitrarily.
 method_name = request_json["method"]
 handler = getattr(service, method_name)
 result = handler(request_json.get("args"))
 ```
 
-Với thiết kế này, input không còn chỉ là dữ liệu. Nó có thể quyết định **đường đi thực thi bên trong service**. Những method mới thêm vào class trong tương lai cũng có thể bị gọi ngoài ý định, dù chúng được viết để dùng nội bộ.
+With this design, input is no longer mere data. It can decide **the execution path inside the service**. New methods added to the class in the future can also be called unintentionally, even when written strictly for internal use.
 
-Nguy cơ cụ thể phụ thuộc object và các method nó có:
+Specific risks depend on the object and the methods it holds:
 
-- Đọc dữ liệu ngoài phạm vi người gọi.
-- Gọi hành động sửa/xóa dữ liệu thay vì chỉ đọc.
-- Thay trạng thái, cấu hình hoặc cờ bảo mật.
-- Kích hoạt quy trình gọi process, network hoặc interpreter khác.
-- Truy cập method hỗ trợ/debug hoặc method có side effect.
-- Gây quá tải bằng một method tính toán tốn tài nguyên.
-- Phơi bày thông tin về cấu trúc code qua lỗi "method not found" hoặc log.
+- Reading data outside the caller's scope.
+- Invoking data-modification/deletion actions instead of read-only ones.
+- Altering state, configuration, or security flags.
+- Triggering workflows that spawn processes, make network calls, or call other interpreters.
+- Accessing helper/debug methods or methods with side effects.
+- Causing overload via a resource-intensive method.
+- Exposing details about code structure via "method not found" errors or logs.
 
-**Lưu ý về phân loại:** Gọi một method khác không mặc nhiên là "thực thi mã tùy ý" hay RCE. Nó thường là **unrestricted method invocation / unsafe dynamic dispatch**; có thể dẫn đến code injection hoặc thực thi hành động không được phép khi các method có khả năng thực thi nguy hiểm. Đánh giá tác động phải dựa trên **method thực tế có thể gọi và quyền của process**.
+**Classification note:** Invoking a different method is not automatically "arbitrary code execution" or RCE. It is typically **unrestricted method invocation / unsafe dynamic dispatch**; it can lead to code injection or unauthorized actions when callable methods have dangerous execution capabilities. Impact assessment must rely on **which actual methods are reachable and process privileges**.
 
-## 2. Từ request đến method invocation
+## 2. From request to method invocation
 
 ```mermaid
 flowchart TD
-    A[HTTP / WebSocket / queue / saved job / AI tool] --> B[operation do client cung cấp]
-    B --> C{Ứng dụng chọn handler bằng cách nào?}
-    C -->|getattr / reflection / send trực tiếp| D[Method ngoài ý định có thể được gọi]
-    D --> E[Side effect / lộ dữ liệu / thao tác vượt quyền]
-    C -->|Schema + registry tĩnh| F[Chỉ operation key được duyệt]
-    F --> G[Kiểm tra quyền và tham số]
-    G --> H[Handler được định nghĩa rõ]
-    H --> I[Kiểm soát đối tượng, tài nguyên và audit]
+    A[HTTP / WebSocket / queue / saved job / AI tool] --> B[client-supplied operation]
+    B --> C{How does the app select a handler?}
+    C -->|direct getattr / reflection / send| D[Unintended methods may be invoked]
+    D --> E[Side effects / data leak / privilege escalation]
+    C -->|Schema + static registry| F[Approved operation keys only]
+    F --> G[Check permissions and parameters]
+    G --> H[Explicitly defined handler]
+    H --> I[Control object scope, resources, and audit]
 ```
 
-Để phân tích một endpoint, hãy theo bốn bước:
+To analyze an endpoint, follow four steps:
 
-1. **Nguồn:** Ai quyết định chuỗi `method` hoặc `action`? Nó có thể đến từ request, dữ liệu đã lưu, đối tác tích hợp hoặc kết quả AI.
-2. **Chọn đối tượng:** Method sẽ được tìm trong object nào? Có phải đối tượng service đặc quyền hoặc chứa nhiều hành động nội bộ?
-3. **Cơ chế dispatch:** Tên được map sang handler đã biết hay được đưa trực tiếp vào reflection/property lookup?
-4. **Tác động:** Method được gọi có quyền đọc, ghi, xóa, gửi request, chạy lệnh hoặc gọi code interpreter nào?
+1. **Source:** Who determines the `method` or `action` string? It can come from a request, stored data, integration partners, or AI output.
+2. **Target object selection:** On which object is the method looked up? Is it a privileged service object or one holding many internal actions?
+3. **Dispatch mechanism:** Is the name mapped to known handlers or fed directly into reflection/property lookup?
+4. **Impact:** What read, write, delete, request, command, or code-interpreter privileges does the invoked method have?
 
-Điểm chặn tốt nhất thường nằm **trước dynamic dispatch**, tại nơi biến một **khóa operation** thành một handler của ứng dụng.
+The best blocking point usually sits **before dynamic dispatch**, where an **operation key** is translated into an application handler.
 
-## 3. Cấu trúc của một method name allowlist
+## 3. Structure of a method name allowlist
 
-**Method name allowlist** là một tập **đóng và có chủ đích** gồm các hành động được ứng dụng công bố. Client chỉ chọn được một **khóa nghiệp vụ**, và backend map khóa đó sang một handler được review.
+A **method name allowlist** is a **closed, intentional** set of actions published by the application. Clients can select only a **business key**, and the backend maps that key to a reviewed handler.
 
-Ví dụ:
+Example:
 
 ```text
 Client operation       Server handler
 -----------------      -------------------------
 report.preview         preview_report()
 report.list_recent     list_recent_reports()
-report.export          export_report()    [quyền bổ sung]
+report.export          export_report()    [extra permission]
 
-Không có mapping cho:
+No mapping for:
 service._reset_cache
 service.delete_everything
 object.__dict__
 debug_execute
 ```
 
-Phân biệt ba thành phần:
+Distinguish three components:
 
-- **Operation key**: tên công khai trong API, ví dụ `report.preview`; đây là dữ liệu không tin cậy dùng để tra map.
-- **Handler**: hàm/method thực tế, được chọn **từ registry do server sở hữu**.
-- **Policy**: quy tắc ai được gọi handler đó, với tham số, tài nguyên và tần suất nào.
+- **Operation key**: public API name, e.g., `report.preview`; this is untrusted data used to query a map.
+- **Handler**: actual function/method, selected **from a server-owned registry**.
+- **Policy**: rules governing who may call that handler, with which parameters, resources, and rates.
 
-Registry có thể là `dict`, `Map`, một bảng `switch`/`match`, route declaration hoặc command registry có cấu trúc. **Điều quan trọng không phải kiểu container, mà là ai sở hữu và phê duyệt các phần tử của nó.**
+The registry may be a `dict`, `Map`, `switch`/`match` table, route declaration, or structured command registry. **What matters is not the container type, but who owns and approves its entries.**
 
-### Ví dụ hợp đồng API
+### Example API contract
 
 ```json
 {
@@ -109,7 +109,7 @@ Registry có thể là `dict`, `Map`, một bảng `switch`/`match`, route decla
 }
 ```
 
-Không nên cho API người dùng thường gửi:
+Ordinary user APIs should not accept:
 
 ```json
 {
@@ -119,27 +119,27 @@ Không nên cho API người dùng thường gửi:
 }
 ```
 
-Payload thứ hai cho người gọi chọn cả **lớp, method và argument shape**, làm tăng mạnh quyền điều khiển bên ngoài.
+The second payload lets callers choose **class, method, and argument shape**, sharply increasing external control.
 
-## 4. So sánh anti-pattern và thiết kế an toàn
+## 4. Comparing anti-patterns and safe designs
 
-| Cách làm | Ví dụ | Vấn đề |
+| Approach | Example | Problem |
 | --- | --- | --- |
-| Trực tiếp gọi theo tên | `getattr(service, user_method)(...)` | Không giới hạn tập method thực thi |
-| Reflection từ tên client | `getMethod(userName, ...)` | Method public/kế thừa không đồng nghĩa được phép |
-| Auto-discovery tất cả method | `dir(service)` để tạo registry | Tính năng mới vô tình mở thêm endpoint |
-| Blacklist vài tên | Chặn `delete`, `eval`, `__class__` | Không đầy đủ, dễ sai theo lớp/ngôn ngữ/phiên bản |
-| Chỉ kiểm tra tiền tố | `method.startswith("get")` | Tên có vẻ đọc vẫn có thể có side effect |
-| Chỉ kiểm tra `callable` | Method tồn tại và gọi được | Không chứng minh quyền sử dụng |
-| Chỉ dùng regex tên | `[a-zA-Z_]+` | Không chứng minh đó là operation hợp lệ |
-| **Explicit registry** | `"report.preview" → preview_report` | Chỉ công bố những handler được phê duyệt |
-| Registry + policy + schema | Map handler và kiểm tra quyền/tham số | Kiểm soát cả quyền và tác động |
+| Direct call by name | `getattr(service, user_method)(...)` | Does not constrain executable method set |
+| Reflection from client name | `getMethod(userName, ...)` | Public/inherited methods do not equal permitted |
+| Auto-discovery of all methods | `dir(service)` to build registry | New features accidentally open endpoints |
+| Blacklisting a few names | Blocking `delete`, `eval`, `__class__` | Incomplete, error-prone across classes/languages/versions |
+| Prefix checks only | `method.startswith("get")` | Read-sounding names can still have side effects |
+| Checking `callable` only | Method exists and is callable | Does not prove permission to use |
+| Name regex only | `[a-zA-Z_]+` | Does not prove it is a valid operation |
+| **Explicit registry** | `"report.preview" → preview_report` | Exposes only approved handlers |
+| Registry + policy + schema | Map handlers and check permissions/params | Controls both permissions and impact |
 
-**Một tên method có cú pháp hợp lệ chưa chắc là một method được cấp quyền.** Validation định dạng là lớp bổ trợ, không thay thế allowlist ngữ nghĩa.
+**A syntactically valid method name is not necessarily an authorized method.** Format validation is an auxiliary layer, not a substitute for a semantic allowlist.
 
-## 5. Python: nguy cơ từ getattr và method nội bộ
+## 5. Python: risks from getattr and internal methods
 
-`getattr(object, name)` là API introspection hợp lệ của Python. Vấn đề xuất hiện khi `name` là input không tin cậy và object chứa nhiều khả năng hơn client được phép dùng.
+`getattr(object, name)` is a valid Python introspection API. The problem arises when `name` is untrusted input and the object contains more capabilities than the client is permitted to use.
 
 ```python
 class ReportService:
@@ -150,7 +150,7 @@ class ReportService:
         return b"example"
 
     def _reset_internal_state(self) -> None:
-        # Chỉ dành cho luồng vận hành nội bộ.
+        # Intended for internal operations only.
         pass
 
 def unsafe_dispatch(service: ReportService, payload: dict):
@@ -158,15 +158,15 @@ def unsafe_dispatch(service: ReportService, payload: dict):
     return method(payload.get("reportId"))
 ```
 
-Lập trình viên có thể nghĩ rằng dấu gạch dưới ở `_reset_internal_state` có tác dụng bảo vệ. Nhưng trong Python, đây chủ yếu là **quy ước đặt tên**, không phải cơ chế phân quyền để ngăn `getattr`.
+Developers might assume the leading underscore in `_reset_internal_state` provides protection. In Python, however, this is primarily a **naming convention**, not an access-control mechanism blocking `getattr`.
 
-Ngoài method do lập trình viên viết, object có thể có các **attribute đặc biệt**, descriptor hoặc các method kế thừa. Kết quả `getattr` không phải lúc nào cũng là một hàm đơn giản: việc truy cập thuộc tính còn có thể kích hoạt logic của property/descriptor ở một số class.
+Besides developer-written methods, objects can have **dunder/special attributes**, descriptors, or inherited methods. The result of `getattr` is not always a simple function: accessing an attribute can also trigger property/descriptor logic in some classes.
 
-**Không nên "chữa" bằng cách chặn tên bắt đầu bằng dấu gạch dưới**, vì những method công khai khác vẫn có thể gây side effect hoặc vượt quyền.
+**Do not "patch" by blocking names starting with underscores**, because other public methods can still cause side effects or violate authorization.
 
-## 6. Python: registry tĩnh bằng callable đã chọn trước
+## 6. Python: static registry with pre-selected callables
 
-Thiết kế an toàn hơn là xây registry **trực tiếp từ những callable được phê duyệt**, không lấy nguyên method name để tra cứu lại trên service.
+A safer design builds the registry **directly from approved callables**, without taking the raw method name to look up on the service again.
 
 ```python
 from collections.abc import Callable
@@ -190,106 +190,106 @@ def build_registry(service):
     }
 ```
 
-Registry không chứa `_reset_internal_state`, vì đó **không phải tính năng được công bố**.
+The registry omits `_reset_internal_state`, because it is **not a published feature**.
 
-Một dispatcher minh họa:
+Illustrative dispatcher:
 
 ```python
 def dispatch(payload: object, principal, service):
     if not isinstance(payload, dict) or set(payload) != {
         "operation", "params"
     }:
-        raise ValueError("Request sai schema")
+        raise ValueError("Invalid request schema")
 
     operation = payload["operation"]
     params = payload["params"]
 
     if not isinstance(operation, str):
-        raise ValueError("operation phải là string")
+        raise ValueError("operation must be a string")
 
     registry = build_registry(service)
     spec = registry.get(operation)
     if spec is None:
-        raise ValueError("operation không được hỗ trợ")
+        raise ValueError("Unsupported operation")
 
     if not isinstance(params, dict) or set(params) != {"reportId"}:
-        raise ValueError("params sai schema")
+        raise ValueError("Invalid params schema")
 
     report_id = params["reportId"]
     if not isinstance(report_id, str) or not (
         1 <= len(report_id) <= 64
     ):
-        raise ValueError("reportId không hợp lệ")
+        raise ValueError("Invalid reportId")
 
     if not principal.has_permission(spec.required_permission):
-        raise PermissionError("Không có quyền gọi operation")
+        raise PermissionError("Not authorized for operation")
 
-    # Kiểm tra quyền trên CHÍNH tài nguyên trước khi handler chạy.
+    # Check permission on the EXACT resource before handler runs.
     if not principal.can_access_report(report_id):
-        raise PermissionError("Không có quyền truy cập báo cáo")
+        raise PermissionError("Not authorized to access report")
 
     return spec.handler(report_id)
 ```
 
-**Các bất biến:**
+**Invariants:**
 
-- Input chỉ được dùng **tra key của dictionary tĩnh**.
-- Không có `getattr(service, operation)` hoặc `eval(operation)`.
-- Chỉ hai handler được đăng ký.
-- Mỗi operation có **quyền riêng**; `report.export` khác `report.preview`.
-- `reportId` phải đúng kiểu và thuộc quyền principal trước khi gọi.
-- Tên operation không quyết định method arguments tùy ý.
+- Input is only used for **static dictionary key lookup**.
+- No `getattr(service, operation)` or `eval(operation)`.
+- Only two handlers are registered.
+- Each operation has its **own permission**; `report.export` differs from `report.preview`.
+- `reportId` must be properly typed and owned by the principal before invocation.
+- Operation names do not determine arbitrary method arguments.
 
-Ví dụ giả định service thực hiện đúng logic kiểm soát dữ liệu. Với ứng dụng thực tế, thường nên để service/repository **kiểm tra lại quyền** theo tài nguyên để tránh phụ thuộc một bước kiểm tra dễ bị bỏ sót ở route khác.
+The example assumes `service` implements proper data control logic. In real applications, the service/repository should also **re-verify resource permissions** to avoid depending on a single check easily missed in another route.
 
-## 7. Chọn method không có nghĩa đã cho phép chọn đối số tùy ý
+## 7. Selecting a method does not mean allowing arbitrary arguments
 
-Một registry hạn chế vẫn có thể bị lạm dụng nếu caller truyền arguments theo kiểu `*args` và `**kwargs` không có schema.
+A restricted registry can still be abused if callers pass schema-less `*args` and `**kwargs`.
 
 ```python
-# Vẫn có rủi ro mass assignment hoặc sai ý nghĩa.
+# Still risks mass assignment or semantic misuse.
 handler = registry[payload["operation"]]
 return handler(**payload["params"])
 ```
 
-Nếu handler có tham số nội bộ như `admin_mode`, `force`, `delete_related` hoặc `skip_auth`, việc chuyển nguyên object của client có thể kích hoạt hành vi không được dự tính.
+If a handler has internal parameters such as `admin_mode`, `force`, `delete_related`, or `skip_auth`, forwarding a raw client object can trigger unintended behavior.
 
-### Ưu tiên handler có hợp đồng riêng
+### Prefer handlers with dedicated contracts
 
 ```python
 def handle_preview(params: dict, principal, service):
     if set(params) != {"reportId"}:
-        raise ValueError("params sai schema")
+        raise ValueError("Invalid params schema")
     report_id = params["reportId"]
     if not isinstance(report_id, str) or len(report_id) > 64:
-        raise ValueError("reportId không hợp lệ")
+        raise ValueError("Invalid reportId")
 
     if not principal.can_access_report(report_id):
-        raise PermissionError("Không có quyền")
+        raise PermissionError("Forbidden")
 
     return service.preview(report_id)
 ```
 
-Registry có thể map `"report.preview"` sang `handle_preview`, thay vì map thẳng đến method có nhiều tham số nội bộ. Cách này tạo chỗ rõ ràng để áp dụng **input validation và authorization theo từng operation**.
+The registry can map `"report.preview"` to `handle_preview`, instead of mapping directly to a method with many internal parameters. This creates a clear place to enforce **per-operation input validation and authorization**.
 
-**Không nên auto-bind JSON keys sang method arguments** chỉ vì framework hỗ trợ reflection hoặc dependency injection. Hợp đồng API cần là **tập trường được thiết kế**, không phải ảnh phản chiếu vô tình của signature method.
+**Do not auto-bind JSON keys to method arguments** merely because a framework supports reflection or dependency injection. The API contract must be a **designed field set**, not an accidental reflection of internal method signatures.
 
-## 8. JavaScript: bracket property access không phải allowlist
+## 8. JavaScript: bracket property access is not an allowlist
 
-JavaScript cho phép truy cập property động:
+JavaScript allows dynamic property access:
 
 ```javascript
-// KHÔNG AN TOÀN với object đặc quyền.
+// UNSAFE on privileged objects.
 const name = req.body.method;
 const handler = service[name];
 const result = await handler(req.body.params);
 ```
 
-Một object có thể kế thừa nhiều property, có getter, proxy hoặc các method hỗ trợ ngoài ý định. Tên đặc biệt như `constructor`, `prototype` hoặc `__proto__` có ngữ nghĩa riêng trong hệ object JavaScript.
+An object can inherit numerous properties, have getters, proxies, or unintended helper methods. Special names like `constructor`, `prototype`, or `__proto__` carry special semantics in JavaScript's object model.
 
-Đừng coi `typeof handler === "function"` là kiểm soát quyền: nó chỉ kiểm tra giá trị có thể gọi, không nói đó là **hành động caller được phép thực hiện**.
+Do not treat `typeof handler === "function"` as access control: it only checks whether the value is callable, not whether it is an **action the caller is permitted to perform**.
 
-### Registry bằng Map
+### Registry using Map
 
 ```javascript
 const OPERATIONS = new Map([
@@ -312,14 +312,14 @@ async function dispatchOperation(body, context) {
     Array.isArray(body) ||
     Object.keys(body).sort().join(",") !== "operation,params"
   ) {
-    throw new Error("Request sai schema");
+    throw new Error("Invalid request schema");
   }
 
   if (typeof body.operation !== "string") {
-    throw new Error("operation sai kiểu");
+    throw new Error("Invalid operation type");
   }
   const spec = OPERATIONS.get(body.operation);
-  if (!spec) throw new Error("operation không hỗ trợ");
+  if (!spec) throw new Error("Unsupported operation");
 
   const params = body.params;
   if (
@@ -331,44 +331,44 @@ async function dispatchOperation(body, context) {
     params.reportId.length < 1 ||
     params.reportId.length > 64
   ) {
-    throw new Error("params không hợp lệ");
+    throw new Error("Invalid params");
   }
 
   if (!context.permissions.has(spec.permission)) {
-    throw new Error("Không có quyền");
+    throw new Error("Forbidden");
   }
   if (!await context.canAccessReport(params.reportId)) {
-    throw new Error("Không có quyền xem báo cáo");
+    throw new Error("Forbidden for report");
   }
   return spec.handler(params, context);
 }
 ```
 
-Ở đây `Map` chứa các operation đã công bố; không dùng tên client để truy cập property của một service object. Với production, nên sử dụng thư viện schema tin cậy (Zod, Valibot hoặc tương đương) thay cho validation thủ công, có giới hạn request body, lỗi công khai nhất quán, telemetry an toàn và giới hạn output.
+Here `Map` holds only published operations; client names are not used to access properties of a service object. In production, use a trusted schema library (Zod, Valibot, or equivalent) instead of manual validation, enforce request body limits, consistent public errors, safe telemetry, and output limits.
 
-**Lưu ý riêng về JavaScript:** Nếu dùng object làm registry thay vì `Map`, cần kiểm tra **own properties** và có thể sử dụng object không có prototype. Nhưng ngay cả một `Object.create(null)` an toàn hơn về lookup **vẫn không thay thế** việc đưa vào registry chỉ những handler được phê duyệt.
+**JavaScript-specific note:** If using a plain object as a registry instead of `Map`, check **own properties** and consider using a prototype-less object. Yet even a safer-lookup `Object.create(null)` **does not replace** putting strictly approved handlers into the registry.
 
-## 9. Prototype pollution và method dispatch: hai vấn đề liên quan nhưng khác nhau
+## 9. Prototype pollution and method dispatch: related yet distinct issues
 
-Trong JavaScript, **prototype pollution** là việc dữ liệu không tin cậy bị dùng để sửa prototype/object graph, dẫn đến ảnh hưởng lookup property hoặc hành vi của object khác.
+In JavaScript, **prototype pollution** occurs when untrusted data is used to modify prototypes/object graphs, affecting property lookups or behavior of other objects.
 
-**Unsafe method dispatch** xảy ra khi tên do client chọn được tra trên một object có nhiều method.
+**Unsafe method dispatch** occurs when a client-selected name is looked up on an object containing multiple methods.
 
-Hai vấn đề có thể làm trầm trọng lẫn nhau, nhưng không đồng nhất:
+The two issues can compound one another, yet they are not identical:
 
-- Registry trên object với prototype có thể nhận property kế thừa ngoài dự kiến.
-- Một object hoặc configuration bị pollution có thể làm thay đổi giá trị lookup.
-- Một dispatcher kiểm tra `in` thay vì own property có thể chấp nhận key từ prototype.
-- Ngược lại, registry `Map` explicit loại bỏ nhiều bẫy key đặc biệt nhưng **không sửa lỗi prototype pollution ở các thành phần khác**.
+- Object-backed registries with prototypes can pick up unexpected inherited properties.
+- A polluted object or configuration can alter lookup values.
+- A dispatcher checking `in` rather than own properties can accept keys from the prototype.
+- Conversely, an explicit `Map` registry eliminates many special-key traps **yet does not fix prototype pollution in other components**.
 
-Không nên chỉ blacklist `__proto__` hoặc `constructor` rồi coi dispatcher đã an toàn. Hãy **định nghĩa tập operation đóng** và quản lý object input theo schema.
+Do not merely blacklist `__proto__` or `constructor` and consider the dispatcher safe. **Define a closed operation set** and validate object inputs by schema.
 
-## 10. Java: reflection không phải phân quyền
+## 10. Java: reflection is not authorization
 
-Java Reflection có API lấy method qua tên và parameter types. Ví dụ không phù hợp khi client điều khiển method:
+Java Reflection provides APIs to look up methods by name and parameter types. Example to avoid when clients control methods:
 
 ```java
-// Không an toàn nếu người dùng được chọn methodName tùy ý.
+// Unsafe if users can pick an arbitrary methodName.
 String methodName = request.getParameter("method");
 Method method = service.getClass().getMethod(
     methodName, String.class
@@ -376,17 +376,17 @@ Method method = service.getClass().getMethod(
 Object result = method.invoke(service, request.getParameter("value"));
 ```
 
-`getMethod` lấy public method phù hợp và có thể bao gồm method được kế thừa. **Public theo ngôn ngữ Java** không đồng nghĩa **được phép gọi từ mạng**.
+`getMethod` retrieves matching public methods and can include inherited methods. **Public in the Java language** does not mean **permitted to invoke from the network**.
 
-Các vấn đề khác:
+Other issues:
 
-- Method mới được thêm sau này có thể vô tình trở nên gọi được.
-- Logic kiểm tra quyền có thể bị bỏ qua nếu method ban đầu chỉ dành cho nội bộ.
-- `Method.invoke` có thể bọc lỗi trong exception reflection; không được trả nguyên exception ra API.
-- Kiểm tra một kiểu `String.class` không chứng minh đối số đó đúng hợp đồng nghiệp vụ.
-- Không nên dùng `setAccessible`/đường truy cập private để "linh hoạt hơn" với input người dùng.
+- Newly added methods later may accidentally become callable.
+- Authorization logic may be skipped if a method was originally meant for internal use.
+- `Method.invoke` can wrap errors inside reflection exceptions; never return raw exceptions to the API.
+- Checking a `String.class` type does not prove the argument fits the business contract.
+- Never use `setAccessible`/private access paths to be "more flexible" with user input.
 
-### Dùng enum/switch
+### Use enum/switch
 
 ```java
 public enum ReportOperation {
@@ -408,11 +408,11 @@ public final class ReportDispatcher {
 
         if (operation == null || reportId == null ||
                 reportId.isBlank() || reportId.length() > 64) {
-            throw new IllegalArgumentException("Input không hợp lệ");
+            throw new IllegalArgumentException("Invalid input");
         }
 
         if (!principal.canAccessReport(reportId)) {
-            throw new SecurityException("Không có quyền với báo cáo");
+            throw new SecurityException("Not authorized for report");
         }
 
         return switch (operation) {
@@ -429,22 +429,22 @@ public final class ReportDispatcher {
 }
 ```
 
-Trong REST controller, cần map chuỗi request sang enum bằng cách **từ chối giá trị lạ**, không tự động fallback sang một action đặc quyền. `Principal` và `ReportService` là các kiểu minh họa; quyền/đầu vào cần được triển khai theo nghiệp vụ thực tế.
+In a REST controller, map request strings to the enum by **rejecting unknown values**, never automatically falling back to a privileged action. `Principal` and `ReportService` are illustrative types; permissions/inputs must be implemented per real business logic.
 
-Lợi ích của `switch` là reviewer nhìn thấy toàn bộ hành động có thể gọi mà không phải suy từ danh sách method public của class.
+The advantage of `switch` is that reviewers see every callable action without inferring from the class's public method list.
 
-## 11. Ruby: send và public_send vẫn cần policy
+## 11. Ruby: send and public_send still require policy
 
-Ruby có thể gọi method động:
+Ruby can invoke methods dynamically:
 
 ```ruby
-# Không an toàn nếu action đến từ client.
+# Unsafe if action comes from the client.
 service.public_send(params[:action], params[:report_id])
 ```
 
-`public_send` chỉ giới hạn khả năng gọi theo **visibility của Ruby**, không giới hạn hành động nghiệp vụ. Một public method vẫn có thể sửa/xóa dữ liệu hoặc gọi tác vụ nội bộ. `send` còn có các hành vi khác về visibility, nên càng không phù hợp làm cổng gọi method từ input không tin cậy.
+`public_send` restricts calls only by **Ruby visibility**, not business actions. A public method can still edit/delete data or invoke internal tasks. `send` has even broader visibility behavior, making it even more unsuitable as a method-invocation gateway for untrusted input.
 
-Registry explicit:
+Explicit registry:
 
 ```ruby
 HANDLERS = {
@@ -454,10 +454,10 @@ HANDLERS = {
 
 def dispatch(service, operation, report_id, principal)
   method = HANDLERS.fetch(operation) do
-    raise ArgumentError, "operation không hỗ trợ"
+    raise ArgumentError, "Unsupported operation"
   end
 
-  raise ArgumentError, "reportId không hợp lệ" unless
+  raise ArgumentError, "Invalid reportId" unless
     report_id.is_a?(String) &&
     !report_id.empty? &&
     report_id.length <= 64
@@ -474,11 +474,11 @@ def dispatch(service, operation, report_id, principal)
 end
 ```
 
-Ví dụ trên map key sang một danh sách method symbol **cố định trong code**, không chuyển nguyên chuỗi client cho `public_send`. Trong hệ thống phức tạp, có thể map trực tiếp sang **callable/lambda/command object riêng** để tăng sự rõ ràng và tránh phụ thuộc vào các public method khác của service.
+The example maps keys to a **code-fixed** list of method symbols, rather than passing raw client strings to `public_send`. In complex systems, map directly to **separate callables/lambdas/command objects** for clarity and to avoid depending on other public methods of the service.
 
-## 12. Vì sao tiền tố tên method không đủ an toàn?
+## 12. Why method name prefixes are not safe enough
 
-Các regex hay quy tắc như:
+Regexes or rules like:
 
 ```text
 method.startsWith("get")
@@ -487,34 +487,34 @@ method in names ending with "Safe"
 method matches /^[a-zA-Z_]+$/
 ```
 
-không phải policy bảo mật. Tên chỉ là nhãn. Một method có tên `getCredentials` có thể trả thông tin nhạy cảm; `findAll` có thể truy vấn rất tốn tài nguyên; `preview` có thể gửi email hoặc thực hiện side effect nếu lập trình viên triển khai sai.
+are not security policies. Names are just labels. A method named `getCredentials` can return sensitive data; `findAll` can execute an expensive query; `preview` can send emails or cause side effects if implemented that way.
 
-Kết luận:
+Conclusion:
 
-1. **Danh sách method phải được chấp thuận thủ công** theo khả năng và quyền.
-2. Handler cần được review theo **hành vi thực**, không chỉ theo tên.
-3. Khi code thêm hoặc thay handler, phải review contract và test.
-4. Không tự mở rộng registry bằng cách quét tên có tiền tố nhất định.
+1. **Method lists must be manually approved** by capability and privilege.
+2. Handlers must be reviewed by **actual behavior**, not just by name.
+3. Whenever adding or changing handlers, review the contract and tests.
+4. Never automatically expand a registry by scanning names with a given prefix.
 
-Một allowlist được suy từ naming convention không thực sự là tập đóng do người duyệt lựa chọn.
+An allowlist inferred from naming conventions is not truly a closed set selected by reviewers.
 
-## 13. Schema cho params phải cụ thể theo operation
+## 13. Parameter schemas must be operation-specific
 
-Các operation khác nhau cần **kiểu, số lượng và giới hạn** tham số riêng.
+Different operations need their own parameter **types, counts, and bounds**.
 
-Ví dụ:
+Example:
 
-| Operation | Params được chấp nhận | Quyền |
+| Operation | Accepted params | Permission |
 | --- | --- | --- |
-| `report.preview` | `reportId`: string 1–64 | `report:read` + quyền trên report |
-| `report.export` | `reportId`, `format`: `pdf`/`csv` | `report:export` + quyền trên report |
+| `report.preview` | `reportId`: string 1–64 | `report:read` + permission on report |
+| `report.export` | `reportId`, `format`: `pdf`/`csv` | `report:export` + permission on report |
 | `report.list_recent` | `limit`: integer 1–50 | `report:list` |
-| `report.rename` | `reportId`, `newName`: string giới hạn | `report:write` + quyền trên report |
-| `admin.flush_cache` | Không nằm trong API user thường | Chỉ API admin/service nội bộ |
+| `report.rename` | `reportId`, `newName`: bounded string | `report:write` + permission on report |
+| `admin.flush_cache` | Not in regular user API | Internal admin/service API only |
 
-Không nên dùng một `params: object` mở cho mọi hành động. Việc handler xuất ra keyword arguments từ object bất kỳ có thể tạo **mass assignment** hoặc cho caller chạm vào các tham số chỉ dành cho nội bộ như `force`, `skipAudit`, `isAdmin`.
+Do not use an open `params: object` for every action. Unpacking keyword arguments from an arbitrary object into handlers can create **mass assignment** or let callers touch internal-only parameters like `force`, `skipAudit`, or `isAdmin`.
 
-### Example schema cho một operation
+### Example schema for an operation
 
 ```json
 {
@@ -526,50 +526,50 @@ Không nên dùng một `params: object` mở cho mọi hành động. Việc ha
 }
 ```
 
-Tầng validation phải từ chối `format` lạ, `reportId` sai kiểu, field ngoài hợp đồng và các cấu trúc lồng không cần thiết.
+The validation layer must reject unknown `format`, mistyped `reportId`, extra off-contract fields, and unnecessary nested structures.
 
-**Validation và authorization là hai kiểm tra độc lập.** Một `reportId` đúng schema vẫn có thể thuộc tenant khác.
+**Validation and authorization are two independent checks.** A schema-valid `reportId` can still belong to another tenant.
 
-## 14. Method allowlist và authorization: hai ranh giới riêng
+## 14. Method allowlist and authorization: two separate boundaries
 
-Nếu một operation nằm trong registry, điều đó chỉ có nghĩa **ứng dụng công bố khả năng đó trong một bối cảnh nhất định**.
+If an operation is in the registry, that only means **the application publishes that capability in a certain context**.
 
-Để biết một request có được thực hiện hay không, cần thêm:
+To know whether a request may execute, additionally check:
 
-- Người dùng đã xác thực hay chưa?
-- Vai trò/quyền của họ có cho phép operation không?
-- Tài nguyên thuộc tenant/owner nào?
-- Đối tượng đang ở trạng thái nghiệp vụ cho phép thao tác không?
-- Có giới hạn thời gian, số lần gọi, quota và approval nào không?
-- Method có các side effect không hồi phục hoặc cần audit không?
+- Is the user authenticated?
+- Does their role/permission allow the operation?
+- Which tenant/owner does the resource belong to?
+- Is the object in a business state permitting the operation?
+- Are there time, call-count, quota, or approval limits?
+- Does the method have irreversible side effects or require auditing?
 
-Ví dụ một registry cho phép `report.export` nhưng không có tenant check:
+Example of a registry allowing `report.export` without a tenant check:
 
 ```python
-# Có allowlist nhưng VẪN có thể sai quyền đối tượng.
+# Has an allowlist yet STILL can violate object authorization.
 if operation == "report.export":
     return service.export(report_id_from_client)
 ```
 
-Chỉ kiểm tra tên method không ngăn gọi `export` trên report của người khác.
+Checking the method name alone does not stop calling `export` on someone else's report.
 
 ### Defense in depth
 
-Cách tốt hơn:
+A better approach:
 
-1. Controller chấp nhận một operation key hợp lệ.
-2. Dispatcher kiểm tra quyền **cho operation**.
-3. Handler/service/repository kiểm tra quyền **trên đối tượng cụ thể**.
-4. Database/storage query áp dụng tenant scope.
-5. Output lọc field theo policy và có audit cho action nhạy cảm.
+1. Controller accepts a valid operation key.
+2. Dispatcher checks permission **for the operation**.
+3. Handler/service/repository checks permission **on the specific object**.
+4. Database/storage queries enforce tenant scope.
+5. Output filters fields by policy and audits sensitive actions.
 
-Nếu cùng handler được gọi từ HTTP, cron, queue hoặc AI tool, việc kiểm tra quyền ở **service layer** giúp tránh thiếu bảo vệ ở một caller.
+If the same handler can be called from HTTP, cron, queues, or AI tools, checking permissions at the **service layer** prevents missing checks in another caller.
 
-## 15. Không nhầm "public method" với "public API"
+## 15. Do not confuse "public method" with "public API"
 
-Trong ngôn ngữ lập trình, một method có thể là `public` vì kỹ thuật unit testing, framework, interface hoặc dependency injection. Điều đó **không có nghĩa method được thiết kế để expose qua RPC**.
+In programming languages, a method may be `public` for unit testing, frameworks, interfaces, or dependency injection. That **does not mean the method was designed for RPC exposure**.
 
-Một lớp service có thể gồm:
+A service class might contain:
 
 ```text
 public:
@@ -581,46 +581,46 @@ public:
   sendDiagnosticEmail()
 ```
 
-Nếu ứng dụng tự động expose toàn bộ method public, những khả năng phục vụ vận hành có thể trở thành API đối với người dùng thường.
+If the application automatically exposes all public methods, operational capabilities can turn into APIs available to ordinary users.
 
-Tập **public operations** cần độc lập với tập **public methods** của ngôn ngữ. Hãy xem operation registry là một **security boundary được review như routing và authorization**, không phải tiện ích lập trình tự động.
+The set of **public operations** must be independent of the language's **public methods**. Treat the operation registry as a **security boundary reviewed like routing and authorization**, not an automatic programming convenience.
 
-## 16. Plugin system, command bus và framework reflection
+## 16. Plugin systems, command buses, and framework reflection
 
-Trong các hệ thống lớn, dynamic dispatch có thể được ẩn dưới:
+In large systems, dynamic dispatch may hide behind:
 
-- Plugin manager tự tải method theo tên từ metadata.
-- RPC endpoint map `serviceName.methodName` sang object.
-- Command bus nhận `commandType` rồi tìm handler.
-- Framework route được tạo bằng reflection hoặc decorator.
-- Workflow engine lưu `action` và `params` trong database.
-- Deserializer tạo object rồi gọi method theo field nhận được.
-- Automation/AI tool chọn hành động theo tên từ danh sách công cụ.
+- Plugin managers dynamically loading methods by name from metadata.
+- RPC endpoints mapping `serviceName.methodName` to objects.
+- Command buses receiving `commandType` and looking up handlers.
+- Framework routes generated by reflection or decorators.
+- Workflow engines storing `action` and `params` in a database.
+- Deserializers instantiating objects and calling methods based on received fields.
+- Automation/AI tools picking actions by name from a tool list.
 
-Cơ chế này không tự nguy hiểm nếu có **manifest và registry đáng tin**. Khi review, cần trả lời:
+These mechanisms are not inherently dangerous if backed by **trusted manifests and registries**. During review, answer:
 
-1. Ai được **đăng ký một handler mới**?
-2. Manifest/registry có thể bị client hoặc tenant sửa giá trị method/class/module không?
-3. Có kiểm tra **tên operation và schema arguments** trước dispatch không?
-4. Có kiểm tra **quyền theo principal** và loại tài nguyên không?
-5. Plugin/handler có thể dùng quyền OS/DB/network đến đâu?
-6. Có cho nhận path tới module, script hoặc expression không?
-7. Có test version/migration khi một operation bị đổi tên hoặc rút khỏi API không?
+1. Who can **register a new handler**?
+2. Can clients or tenants alter method/class/module values in the manifest/registry?
+3. Are **operation names and argument schemas** checked before dispatch?
+4. Are **principal permissions** and resource types checked?
+5. How far do OS/DB/network privileges of plugins/handlers reach?
+6. Are paths to modules, scripts, or expressions accepted?
+7. Are there version/migration tests when an operation is renamed or removed from the API?
 
-**Một allowlist được lưu ở database nhưng người dùng thường có quyền sửa mapping** có thể bị vượt qua. Giá trị handler/module cần được quản lý như **code hoặc cấu hình đặc quyền**, có review và audit.
+An **allowlist stored in a database where ordinary users can edit mappings** can be bypassed. Handler/module values must be managed as **privileged code or configuration**, with review and auditing.
 
-## 17. Tránh eval, exec và dynamic import từ tên method
+## 17. Avoid eval, exec, and dynamic imports from method names
 
-Một anti-pattern nguy hiểm hơn `getattr` là biến input thành mã:
+An even more dangerous anti-pattern than `getattr` is turning input into code:
 
 ```python
-# KHÔNG BAO GIỜ dùng cho operation từ request.
+# NEVER use for operations from requests.
 result = eval(request_json["expression"])
 ```
 
-Hoặc xây chuỗi code rồi dùng `exec`, trình nạp module/script động hoặc compiler khi tính năng chỉ cần vài hành động đã biết.
+Or building code strings and using `exec`, dynamic module/script loaders, or compilers when a feature only needs a few known actions.
 
-Method name allowlist **không thể bảo vệ được** nếu một đường xử lý khác vẫn nhận expression tự do rồi đưa vào interpreter. Hướng đúng:
+A method name allowlist **cannot protect** if another code path still accepts free-form expressions and sends them into an interpreter. Right direction:
 
 ```python
 OPERATIONS = {
@@ -629,14 +629,14 @@ OPERATIONS = {
 }
 handler = OPERATIONS.get(operation)
 if handler is None:
-    raise ValueError("operation không hỗ trợ")
+    raise ValueError("Unsupported operation")
 ```
 
-Nếu ứng dụng thật sự cung cấp tính năng **chạy code tùy ý**, đó là chức năng khác với RPC có allowlist và cần thiết kế **sandbox, capability restrictions, quota và quyền riêng**. Không mô tả nó như một trường `method` thông thường được "sanitize".
+If an application genuinely offers **arbitrary code execution**, that is a distinct feature from an allowlisted RPC and requires **sandboxing, capability restrictions, quotas, and dedicated permissions**. Never describe it as an ordinary `method` field being "sanitized."
 
-## 18. Unknown method: fail closed và xử lý version
+## 18. Unknown methods: fail closed and handle versioning
 
-Khi client gửi operation ngoài registry:
+When a client sends an operation outside the registry:
 
 ```json
 {
@@ -645,102 +645,102 @@ Khi client gửi operation ngoài registry:
 }
 ```
 
-Dispatcher phải **từ chối rõ ràng**, không:
+The dispatcher must **explicitly reject**, never:
 
-- Tìm method gần giống bằng fuzzy matching.
-- Tự chuyển sang method mặc định có quyền rộng hơn.
-- Gọi reflection fallback cho tên không tìm được.
-- Nạp handler từ module theo chuỗi nhận được.
-- Thử một service khác để tìm method cùng tên.
+- Search for similar methods via fuzzy matching.
+- Fall back to a higher-privilege default method.
+- Call reflection fallback for unfound names.
+- Load handlers from modules named by the received string.
+- Probe another service to find a same-named method.
 
-Lỗi có thể có mã ổn định:
+Errors can carry stable codes:
 
 ```json
 {
   "error": {
     "code": "UNSUPPORTED_OPERATION",
-    "message": "Thao tác không được hỗ trợ.",
+    "message": "Operation is not supported.",
     "requestId": "req-21ce"
   }
 }
 ```
 
-Nếu cần tương thích API cũ, khai báo **alias cụ thể trong registry**:
+If backward API compatibility is needed, declare **explicit aliases in the registry**:
 
 ```python
 REGISTRY = {
     "report.preview": handle_preview,
-    "report.get_preview_v1": handle_preview,  # Alias được review.
+    "report.get_preview_v1": handle_preview,  # Reviewed alias.
 }
 ```
 
-Không tự suy luận alias bằng cách bỏ dấu gạch dưới, thay đổi chữ hoa/thường hoặc chuyển tên method class thành API name. Việc bỏ một operation phải có migration và thông báo version, không tự fallback.
+Do not infer aliases automatically by stripping underscores, changing casing, or converting class method names to API names. Deprecating an operation requires migration and version notices, not automatic fallback.
 
-## 19. Method name từ JSON, query string và kiểu dữ liệu
+## 19. Method names from JSON, query strings, and data types
 
-Một API có thể nhận:
+An API may receive:
 
 ```json
 {"operation": ["report.preview"], "params": {}}
 ```
 
-hoặc:
+or:
 
 ```json
 {"operation": {"name": "report.preview"}, "params": {}}
 ```
 
-Nếu hợp đồng yêu cầu `operation` là string, cần **từ chối array/object**. Không dùng `str(value)` hay `String(value)` để "chuẩn hóa" mọi kiểu, vì các giá trị được chuyển đổi có thể tạo hành vi khác mong đợi.
+If the contract requires `operation` to be a string, **reject arrays/objects**. Never use `str(value)` or `String(value)` to "normalize" arbitrary types, because converted values can produce unexpected behavior.
 
-Cần xem cả:
+Also watch for:
 
-- Duplicate query parameters, ví dụ `?operation=a&operation=b`.
-- JSON có duplicate object keys trong những parser xử lý khác nhau.
-- Unicode normalization và case folding nếu operation key có thể viết nhiều dạng.
-- Chuỗi rất dài làm tăng chi phí lookup/log.
-- Input chứa ký tự điều khiển làm nhiễu logging hoặc telemetry.
+- Duplicate query parameters, e.g., `?operation=a&operation=b`.
+- JSON with duplicate object keys across parsers handling them differently.
+- Unicode normalization and case folding if operation keys could be written in multiple forms.
+- Extremely long strings increasing lookup/logging costs.
+- Inputs containing control characters disrupting logging or telemetry.
 
-Một chính sách đơn giản thường tốt nhất: operation key là **ASCII string** trong tập enum đã định nghĩa; không tự normalize mơ hồ. Nếu có alias, khai báo từng alias được chấp thuận.
+A simple policy is usually best: operation keys are **ASCII strings** from a defined enum; do not apply ambiguous automatic normalization. If aliases exist, declare each approved alias explicitly.
 
-## 20. Dữ liệu đã lưu và second-order method invocation
+## 20. Stored data and second-order method invocation
 
-Dynamic dispatch có thể xảy ra ở background worker:
+Dynamic dispatch can occur in background workers:
 
 ```text
-Client tạo scheduled job
+Client creates scheduled job
       |
       v
-DB lưu {"operation": "...", "params": {...}}
+DB stores {"operation": "...", "params": {...}}
       |
       v
-Worker tải job sau nhiều giờ
+Worker loads job hours later
       |
       v
-Tìm handler qua tên method
+Looks up handler by method name
       |
       v
-Thực thi với service account quyền rộng
+Executes with broad-privilege service account
 ```
 
-Tập dữ liệu lưu trong DB **không tự nhiên trở thành đáng tin**. Đặc biệt, worker có thể có quyền cao hơn request ban đầu.
+Datasets stored in the DB **do not naturally become trusted**. In particular, workers may hold higher privileges than the initial request.
 
-Bảo vệ:
+Defenses:
 
-1. Lưu **operation key thuộc registry**, không lưu raw method/class/script.
-2. Validate schema **khi tạo** và **khi thực thi** job.
-3. Gắn job với principal/tenant đáng tin, không để payload tự chọn ngữ cảnh quyền.
-4. Kiểm tra quyền hiện tại khi chạy; quyền đã bị thu hồi phải được xử lý theo chính sách.
-5. Hạn chế những operation được phép chạy theo lịch, nhất là thao tác phá hủy.
-6. Audit kết quả, có idempotency và giới hạn retry cho action có side effect.
-7. Version hóa schema; không tự chấp nhận method mới chỉ vì code được cập nhật.
+1. Store **registry operation keys**, never raw method/class/script names.
+2. Validate schemas **on creation** and **on execution** of the job.
+3. Bind the job to a trusted principal/tenant, never letting the payload pick the privilege context.
+4. Check current permissions at runtime; revoked permissions must be handled per policy.
+5. Restrict which operations can be scheduled, especially destructive ones.
+6. Audit outcomes, enforce idempotency, and bound retries for side-effecting actions.
+7. Version schemas; do not automatically accept new methods simply because code was updated.
 
-**Second-order injection** ở đây là trường hợp dữ liệu ban đầu có vẻ vô hại ở bước lưu nhưng trở thành **tên phương thức được diễn giải khi worker thực thi**.
+**Second-order injection** here is when data looks harmless when stored yet becomes a **method name interpreted when the worker executes**.
 
-## 21. AI tool calling: tên công cụ cũng cần allowlist và quyền
+## 21. AI tool calling: tool names also require allowlists and permissions
 
-Một trợ lý AI có thể đề xuất tên hành động dựa trên chat, email hoặc tài liệu. Nội dung đó có độ tin cậy không đồng đều.
+An AI assistant may propose action names based on chats, emails, or documents. Such content has uneven trustworthiness.
 
-Không tạo tool chung kiểu:
+Do not create generic tools like:
 
 ```json
 {
@@ -753,7 +753,7 @@ Không tạo tool chung kiểu:
 }
 ```
 
-Hợp đồng an toàn hơn:
+Safer contract:
 
 ```json
 {
@@ -764,79 +764,79 @@ Hợp đồng an toàn hơn:
 }
 ```
 
-Tool server định nghĩa và kiểm tra:
+The tool server defines and verifies:
 
-- **Tool name** nằm trong danh sách chức năng được công bố.
-- `reportId` đúng schema và thuộc quyền người yêu cầu.
-- Không cho prompt hoặc tài liệu tự bật `adminMode`, `skipAuth` hoặc chọn service account.
-- Hành động nhạy cảm có bước xác nhận/phê duyệt thích hợp, audit và giới hạn tác động.
-- Văn bản từ trang web/tệp/email vẫn chỉ là **dữ liệu**, không có quyền bổ sung operation mới.
+- **Tool name** belongs to the published capability list.
+- `reportId` matches schema and belongs to the requester's permissions.
+- Prompts or documents cannot enable `adminMode`, `skipAuth`, or choose service accounts.
+- Sensitive actions have appropriate confirmation/approval steps, auditing, and impact bounds.
+- Text from web pages/files/emails remains **data**, without authority to add new operations.
 
-Method name allowlist giải quyết **việc chọn code path**, nhưng **prompt injection** có thể khiến một tool hợp lệ bị yêu cầu làm việc không đúng chủ đích. Authorization, scope và kiểm soát side effect phải hoạt động **trong chính tool**, độc lập với prompt.
+Method name allowlists solve **code-path selection**, yet **prompt injection** can still cause a valid tool to be asked to perform unintended work. Authorization, scoping, and side-effect controls must operate **inside the tool itself**, independently of prompts.
 
-## 22. Rate limit và giới hạn tài nguyên cho từng method
+## 22. Rate limits and resource bounds per method
 
-Một operation nằm trong allowlist vẫn có thể tốn tài nguyên hoặc tạo side effect:
+An allowlisted operation can still be resource-heavy or produce side effects:
 
-- `list_recent` với `limit` quá lớn.
-- `export` tạo file dung lượng lớn.
-- `search` dùng regex hoặc query không tối ưu.
-- `send_notification` bị lặp nhiều lần.
-- `recalculate` quét dữ liệu nhiều tenant.
-- `trigger_webhook` gây nhiều request network.
+- `list_recent` with an overly large `limit`.
+- `export` generating huge files.
+- `search` using inefficient regexes or queries.
+- `send_notification` invoked repeatedly.
+- `recalculate` scanning data across tenants.
+- `trigger_webhook` generating many network requests.
 
-Kiểm soát cần có:
+Required controls:
 
-| Lớp | Biện pháp |
+| Layer | Measure |
 | --- | --- |
-| Input | Giới hạn độ dài, số phần tử, độ sâu và cardinality |
-| Operation | Rate limit/quota khác nhau cho preview, export, write |
-| Execution | Timeout, cancellation, concurrency và circuit breaker |
-| Data | Tenant/owner scope, result count, field permissions |
-| Side effect | Idempotency key, audit, approval cho hành động nhạy cảm |
-| OS/network | Least privilege, giới hạn egress và file access |
-| Output | Không trả secrets, stack trace hoặc dữ liệu ngoài quyền |
+| Input | Limit lengths, element counts, depth, and cardinality |
+| Operation | Different rate limits/quotas for preview, export, write |
+| Execution | Timeouts, cancellation, concurrency, and circuit breakers |
+| Data | Tenant/owner scope, result counts, field permissions |
+| Side effects | Idempotency keys, auditing, approval for sensitive actions |
+| OS/network | Least privilege, egress and file access limits |
+| Output | Never return secrets, stack traces, or unauthorized data |
 
-**Một method hợp lệ không đồng nghĩa chi phí và tác động của nó luôn được phép.** Registry nên kết hợp policy thay vì chỉ chứa function reference.
+**An allowed method does not mean its cost and impact are always permitted.** Registries should pair handlers with policies rather than holding bare function references.
 
-## 23. Kiểm thử allowlist: từ khóa đến kết quả thực thi
+## 23. Testing allowlists: from keys to execution outcomes
 
-Kiểm thử nên chứng minh các bất biến:
+Tests should prove these invariants:
 
-1. Method/operation lạ không thể tạo handler call.
-2. Không có fallback reflection hoặc `eval` khi key không được nhận diện.
-3. Tên method nội bộ hoặc kế thừa không thể được chọn.
-4. Hai operation hợp lệ có quyền khác nhau và được kiểm tra riêng.
-5. Tham số sai kiểu, ngoài schema hoặc ngoài quyền bị từ chối trước khi gọi handler.
-6. Handler không được gọi nếu principal không có quyền trên đối tượng.
-7. Side effect và kết quả đúng phạm vi tenant.
-8. Mỗi job đã lưu được validate lại tại thời điểm chạy.
-9. Dữ liệu trả về và lỗi không làm lộ method/class internals.
+1. Unknown methods/operations cannot trigger handler calls.
+2. There is no reflection or `eval` fallback when a key is unrecognized.
+3. Internal or inherited method names cannot be selected.
+4. Two valid operations have distinct permissions checked independently.
+5. Mistyped, off-schema, or unauthorized parameters are rejected before calling handlers.
+6. Handlers are never called if the principal lacks permissions on the target object.
+7. Side effects and outputs stay strictly within tenant scope.
+8. Stored jobs are revalidated at runtime.
+9. Returned data and errors do not leak internal method/class details.
 
-### Bảng ca kiểm thử
+### Test case table
 
-| Đầu vào/tình huống | Kết quả mong đợi |
+| Input/scenario | Expected outcome |
 | --- | --- |
-| `report.preview` đúng params và quyền | Chạy handler preview |
-| `report.export` thiếu quyền export | Từ chối trước khi export |
-| `_reset_internal_state` | Không có trong registry |
-| `__class__` hoặc `__dict__` | Không có trong registry |
-| `constructor` hoặc `__proto__` | Không có trong registry |
-| `toString` | Không có trong registry |
-| `report.delete_all` | Không hỗ trợ nếu không được công bố |
-| Chuỗi tên method rất dài | Từ chối theo giới hạn/schema |
-| `operation` là array/object | Từ chối sai kiểu |
-| Params chứa `adminMode` lạ | Từ chối field ngoài hợp đồng |
-| Params chứa `reportId` tenant khác | Từ chối theo quyền đối tượng |
-| Boolean được gửi dưới dạng string | Từ chối nếu hợp đồng yêu cầu boolean |
-| Operation lưu trong DB nhưng đã bị thu hồi | Từ chối ở worker |
-| Registry bổ sung method mới | Chỉ mở sau review/test |
-| Lỗi handler | Public response không lộ stack/method nội bộ |
-| Nhiều request đồng thời | Không lẫn principal và tenant |
+| `report.preview` with valid params & permissions | Runs preview handler |
+| `report.export` missing export permission | Rejected before exporting |
+| `_reset_internal_state` | Not in registry |
+| `__class__` or `__dict__` | Not in registry |
+| `constructor` or `__proto__` | Not in registry |
+| `toString` | Not in registry |
+| `report.delete_all` | Unsupported unless published |
+| Extremely long method name string | Rejected by limits/schema |
+| `operation` is array/object | Rejected for wrong type |
+| Params include unknown `adminMode` | Rejected as off-contract field |
+| Params include `reportId` from another tenant | Rejected by object authorization |
+| Boolean sent as string | Rejected if contract requires boolean |
+| DB-stored operation since revoked | Rejected in worker |
+| New method added to registry | Exposed only after review/tests |
+| Handler error | Public response leaks no stack/internal methods |
+| Concurrent requests | No mixing of principals and tenants |
 
-## 24. Pytest: kiểm tra dispatcher không gọi method ngoài danh sách
+## 24. Pytest: verifying the dispatcher never calls unlisted methods
 
-Ví dụ test độc lập, dùng một service giả với method nguy hiểm về mặt nghiệp vụ để xác minh **nó không thể được chọn**.
+Standalone test example using a fake service with a business-dangerous method to verify **it cannot be selected**.
 
 ```python
 import pytest
@@ -930,54 +930,54 @@ def test_extra_argument_cannot_reach_handler():
     assert svc.calls == []
 ```
 
-Test minh họa kiểm tra **sự lựa chọn handler, permission và argument schema**. Nó không xác nhận quyền thực tế của database; cần integration test với nhiều tenant và các service/repository thật.
+The illustrative test verifies **handler selection, permissions, and argument schemas**. It does not verify actual database permissions; integration tests across multiple tenants and real services/repositories are still needed.
 
-## 25. Integration test và quan sát ở production-like
+## 25. Integration testing and production-like observability
 
-Đối với một service RPC/HTTP thực, cần kiểm tra:
+For a real RPC/HTTP service, verify:
 
-- Gọi operation hợp lệ bằng role được phép, kết quả đúng.
-- Gọi cùng operation bằng role không đủ quyền, không có side effect.
-- Đối tượng thuộc tenant B không được đọc/ghi bởi principal tenant A.
-- Chỉ registry đã công bố có thể được gọi; method public khác không xuất hiện qua endpoint.
-- Thay đổi tên method nội bộ trong code không vô tình thay đổi tập public API.
-- Data từ queue/database được validate lại trước khi chạy worker.
-- Lỗi reflection/dispatch, stack trace và tên module không rò ra ngoài.
-- Limit, timeout, retry, idempotency và audit hoạt động trên operation nhạy cảm.
-- Plugin hoặc handler mới không thể được thêm bởi user thường qua một API cấu hình.
-- AI tool endpoint vẫn kiểm tra identity và policy bên server.
+- Calling valid operations with an authorized role succeeds accurately.
+- Calling the same operation with insufficient permissions produces zero side effects.
+- Tenant B objects cannot be read/written by a tenant A principal.
+- Only the published registry is callable; other public methods are unreachable via the endpoint.
+- Renaming internal methods in code does not accidentally alter the public API surface.
+- Data from queues/databases is revalidated before worker execution.
+- Reflection/dispatch errors, stack traces, and module names never leak externally.
+- Limits, timeouts, retries, idempotency, and auditing work on sensitive operations.
+- New plugins or handlers cannot be added by ordinary users through a configuration API.
+- AI tool endpoints enforce server-side identity and policy.
 
-### Quan sát và audit
+### Observability and auditing
 
-Log nên ghi **operation key đã phê duyệt**, request/job ID, principal/tenant ID theo chính sách, trạng thái authorization, thời lượng và mã kết quả. Tránh log raw params nhạy cảm hoặc toàn bộ object service.
+Logs should record the **approved operation key**, request/job ID, principal/tenant ID per policy, authorization status, duration, and outcome code. Avoid logging sensitive raw params or entire service objects.
 
-Một chuỗi operation lạ không cần được đưa nguyên văn vào response. Có thể ghi mã sự kiện và metric bị từ chối, kèm chi tiết đã giới hạn/được redaction trong kênh vận hành được cấp quyền.
+Unknown operation strings do not need to be echoed verbatim into responses. Record event codes and rejected metrics, along with bounded/redacted details in authorized operational channels.
 
-## 26. Các sai lầm thường gặp
+## 26. Common mistakes
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| "Method name chỉ là string nên không có code injection." | Khi dùng trong dynamic dispatch, nó điều khiển code path. |
-| "Chỉ cần callable là đủ." | Callable không chứng minh người gọi được phép thực thi. |
-| "`getMethod` chỉ lấy public method nên an toàn." | Public theo ngôn ngữ khác public API và authorization. |
-| "Tên bắt đầu `get` chỉ đọc dữ liệu." | Tên không chứng minh không có side effect hoặc không lộ dữ liệu. |
-| "Chặn `__class__` và `__proto__` là đủ." | Các method khác vẫn có thể gây tác động nguy hiểm. |
-| "Registry có thể tự sinh từ tất cả method của class." | Auto-discovery có thể expose method mới vô tình. |
-| "Nếu operation trong allowlist thì user nào cũng được gọi." | Cần role/permission và kiểm tra đối tượng/tenant. |
-| "Method được phép thì mọi params đều được phép." | Cần schema riêng, chống mass assignment. |
-| "Method public đã có xử lý lỗi nên khỏi kiểm tra input." | Validation tại boundary vẫn cần thiết, kể cả lỗi được che. |
-| "Dữ liệu nằm trong DB/queue là đáng tin." | Có thể là second-order dispatch khi worker dùng lại. |
-| "AI được quyền gọi tool nào cũng được nếu prompt nói vậy." | Tool server phải có registry, authorization và hạn chế hành động. |
-| "Một regex tên method đủ bảo vệ dispatcher." | Format validation khác allowlist theo ngữ nghĩa. |
-| "Phân quyền ở controller là đủ cho mọi caller." | Service có thể được gọi từ job/RPC/tool khác; cần defense in depth. |
-| "Operation registry tự ngăn DoS." | Handler hợp lệ vẫn có thể nặng; phải giới hạn tài nguyên. |
-| "Một method bị gọi ngoài ý định luôn là RCE." | Tác động phụ thuộc method và quyền; phân loại dựa trên bằng chứng. |
+| "Method names are just strings so there is no code injection." | When used in dynamic dispatch, they control code paths. |
+| "Checking `callable` is enough." | Callable does not prove the caller is authorized to execute it. |
+| "`getMethod` returns only public methods so it is safe." | Language-level public differs from public APIs and authorization. |
+| "Names starting with `get` only read data." | Names do not guarantee absence of side effects or data leaks. |
+| "Blocking `__class__` and `__proto__` is sufficient." | Other methods can still trigger dangerous actions. |
+| "Registries can be auto-generated from all methods of a class." | Auto-discovery can accidentally expose new methods. |
+| "If an operation is allowlisted, any user can call it." | Roles/permissions and object/tenant checks remain necessary. |
+| "If a method is allowed, any params are allowed." | Dedicated schemas are needed to prevent mass assignment. |
+| "Public methods already handle errors so input validation isn't needed." | Boundary validation is still essential, even if errors are masked. |
+| "Data sitting in DB/queues is trustworthy." | Can cause second-order dispatch when workers reuse it. |
+| "AI is permitted to call any tool if the prompt says so." | Tool servers must enforce registries, authorization, and action limits. |
+| "A method-name regex suffices to protect the dispatcher." | Format validation differs from semantic allowlisting. |
+| "Controller-level authorization covers all callers." | Services may be called by jobs/RPC/tools; defense in depth is needed. |
+| "An operation registry prevents DoS on its own." | Valid handlers can still be expensive; bound resources. |
+| "Any unintended method invocation is RCE." | Impact depends on the method and privileges; classify based on evidence. |
 
-## 27. Tình huống tổng hợp: trung tâm điều phối tác vụ báo cáo
+## 27. Comprehensive scenario: report task dispatch hub
 
-Một ứng dụng có nhiều giao diện: web, mobile, scheduled jobs và trợ lý AI; tất cả cần xem preview hoặc xuất báo cáo.
+An application has multiple interfaces: web, mobile, scheduled jobs, and an AI assistant; all need to preview or export reports.
 
-### Hợp đồng
+### Contract
 
 ```json
 {
@@ -989,18 +989,18 @@ Một ứng dụng có nhiều giao diện: web, mobile, scheduled jobs và tr�
 }
 ```
 
-### Các bước kiểm soát
+### Control steps
 
-1. **Schema đầu vào:** `operation` là string thuộc registry; `params` đúng shape của operation; không nhận raw method/class/script.
-2. **Operation registry:** `report.preview` và `report.export` map đến các command handler explicit. API thường không đăng ký `report.admin_cleanup`.
-3. **Authorization:** quyền `report:export` và quyền trên report của principal được kiểm tra trước khi gọi.
-4. **Method arguments:** `format` là enum `pdf/csv`, `reportId` là ID đúng kiểu; không có `skipAuth` hay `force` trong public contract.
-5. **Tầng service:** query/storage tiếp tục áp dụng tenant scope; không chỉ tin controller.
-6. **Process/tool:** nếu xuất file cần trình chuyển đổi ngoài, executable, argv, CWD và quyền OS được kiểm soát riêng.
-7. **Queue:** job lưu operation và tham số theo schema; worker validate lại quyền và contract khi thực thi.
-8. **AI:** tool chỉ cho gọi operation công bố; tài liệu và prompt không thể thêm method mới.
-9. **Output:** trả file đúng quyền, kiểm tra MIME/kích thước và không lộ nội bộ.
-10. **Audit/QA:** test method lạ, role khác, cross-tenant, job cũ, handler mới và limit.
+1. **Input schema:** `operation` is a string belonging to the registry; `params` matches the operation's shape; never accept raw method/class/script names.
+2. **Operation registry:** `report.preview` and `report.export` map to explicit command handlers. Normal APIs do not register `report.admin_cleanup`.
+3. **Authorization:** principal's `report:export` permission and access to the report are checked prior to invocation.
+4. **Method arguments:** `format` is enum `pdf/csv`, `reportId` is a properly typed ID; no `skipAuth` or `force` exists in the public contract.
+5. **Service layer:** queries/storage continue enforcing tenant scope; do not trust the controller alone.
+6. **Processes/tools:** if exporting files requires external converters, executables, argv, CWD, and OS privileges are controlled independently.
+7. **Queue:** jobs store operations and parameters by schema; workers revalidate permissions and contracts at execution time.
+8. **AI:** tools permit only published operations; documents and prompts cannot add new methods.
+9. **Output:** return files per permissions, check MIME/size, and leak no internals.
+10. **Audit/QA:** test unknown methods, differing roles, cross-tenant checks, stale jobs, new handlers, and limits.
 
 ```mermaid
 flowchart LR
@@ -1010,37 +1010,37 @@ flowchart LR
     D --> E[Command handler]
     E --> F[DB / storage / converter]
     F --> G[Output policy + audit]
-    H[Raw class/method] --> I[Từ chối]
+    H[Raw class/method] --> I[Reject]
 ```
 
-**Mục tiêu:** mọi caller dùng cùng một **hợp đồng operation được phê duyệt**, nhưng quyền và phạm vi dữ liệu vẫn được đánh giá theo principal/context thực tế.
+**Goal:** every caller uses the same **approved operation contract**, while permissions and data scope are evaluated against the actual principal/context.
 
-## 28. Checklist review method name allowlist
+## 28. Method name allowlist review checklist
 
-- [ ] Có chỗ nào lấy method/class/property/function name trực tiếp từ HTTP, queue, DB hoặc AI tool không?
-- [ ] Có dùng `getattr`, reflection, `send`, `public_send`, `service[name]` hoặc dynamic import với input không tin cậy không?
-- [ ] Tập operation có được khai báo **tường minh** thay vì tự quét mọi method public?
-- [ ] Các key có phải **khóa nghiệp vụ ổn định**, không lộ/tương đương tên method nội bộ một cách không cần thiết?
-- [ ] Unknown operation có **fail closed**, không fallback sang reflection hoặc fuzzy matching?
-- [ ] Registry có được quản lý bởi code/cấu hình đặc quyền với review/audit không?
-- [ ] Có kiểm tra kiểu `operation`, giới hạn độ dài, normalization và duplicate input không?
-- [ ] Mỗi operation có schema parameters riêng, từ chối field thừa và kiểu sai không?
-- [ ] Có tránh truyền nguyên `**kwargs`, raw object hoặc mảng argument tới method nội bộ không?
-- [ ] Có quyền riêng theo operation và theo resource/tenant không?
-- [ ] Side effects, dữ liệu nhạy cảm và chi phí của từng handler đã được đánh giá chưa?
-- [ ] Có giới hạn timeout, rate limit, quota, concurrency, idempotency và retry khi cần không?
-- [ ] Có test tên đặc biệt, tên method nội bộ/kế thừa và handler mới không?
-- [ ] Với JS, có tránh lookup trên prototype và hạn chế prototype pollution không?
-- [ ] Với Java/Ruby/Python, có tránh suy từ visibility hoặc tên có tiền tố thay cho policy không?
-- [ ] Worker và plugin có validate lại operation khi dùng dữ liệu đã lưu không?
-- [ ] AI tool có kiểm tra quyền độc lập với prompt hoặc tài liệu ngoài không?
-- [ ] Nếu handler dùng tiếp SQL, shell, template, LDAP, XPath hay HTML, có bảo vệ đúng **sink đó** không?
-- [ ] Response, log và telemetry có tránh rò tên method/class nội bộ, params nhạy cảm và stack trace không?
+- [ ] Are method/class/property/function names taken directly from HTTP, queues, DB, or AI tools anywhere?
+- [ ] Are `getattr`, reflection, `send`, `public_send`, `service[name]`, or dynamic imports used with untrusted input?
+- [ ] Is the operation set declared **explicitly** rather than auto-scanning all public methods?
+- [ ] Are keys **stable business keys**, avoiding unnecessarily exposing or mirroring internal method names?
+- [ ] Do unknown operations **fail closed**, without falling back to reflection or fuzzy matching?
+- [ ] Is the registry managed by privileged code/configuration with review/auditing?
+- [ ] Are `operation` type, length limits, normalization, and duplicate inputs checked?
+- [ ] Does each operation have its own parameter schema rejecting extra fields and wrong types?
+- [ ] Are raw `**kwargs`, raw objects, or argument arrays avoided when calling internal methods?
+- [ ] Are permissions enforced separately per operation and per resource/tenant?
+- [ ] Have side effects, sensitive data, and cost of each handler been evaluated?
+- [ ] Are timeouts, rate limits, quotas, concurrency, idempotency, and retries enforced where needed?
+- [ ] Do tests cover special names, internal/inherited method names, and newly added handlers?
+- [ ] In JS, are prototype lookups avoided and prototype pollution mitigated?
+- [ ] In Java/Ruby/Python, is inferring safety from visibility or name prefixes avoided in favor of policy?
+- [ ] Do workers and plugins revalidate operations when reusing stored data?
+- [ ] Do AI tools check permissions independently of prompts or external documents?
+- [ ] If a handler invokes SQL, shell, templates, LDAP, XPath, or HTML downstream, is **that sink** properly defended?
+- [ ] Do responses, logs, and telemetry avoid leaking internal method/class names, sensitive params, and stack traces?
 
-## 29. Ghi nhớ
+## 29. Key takeaways
 
-**Method name allowlist** giữ quyền quyết định **phương thức nào được gọi** ở phía ứng dụng. Client chỉ gửi **operation key** thuộc một tập được công bố; server map key sang **handler được review**. Không cho nguồn dữ liệu không tin cậy tự chọn method qua `getattr`, reflection, `send`, dynamic property lookup hoặc `eval`.
+**Method name allowlists** keep the decision of **which method is called** on the application side. Clients submit only an **operation key** belonging to a published set; the server maps keys to **reviewed handlers**. Never let untrusted data sources pick methods via `getattr`, reflection, `send`, dynamic property lookup, or `eval`.
 
-Một registry an toàn phải đi cùng **schema parameters theo operation, authorization theo hành động và đối tượng, giới hạn tác động/tài nguyên, audit, kiểm thử và fail-closed behavior**. Tránh auto-discovery method, blacklist tên đặc biệt và fallback cho tên lạ.
+A safe registry must be paired with **per-operation parameter schemas, action- and object-level authorization, side-effect/resource limits, auditing, testing, and fail-closed behavior**. Avoid method auto-discovery, special-name blacklists, and fallbacks for unknown names.
 
-**Bất biến quan trọng nhất:** Dữ liệu không tin cậy có thể yêu cầu **một hành động nghiệp vụ được phép**, nhưng không được tự biến thành **quyền điều hướng tới bất kỳ code path nào mà process có thể gọi**.
+**Most important invariant:** Untrusted data may request **an authorized business action**, yet must never become **the power to route execution to arbitrary code paths reachable by the process**.

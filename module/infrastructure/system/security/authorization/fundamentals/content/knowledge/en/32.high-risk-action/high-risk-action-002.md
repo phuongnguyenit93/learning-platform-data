@@ -1,150 +1,150 @@
-# Step-up authorization: Tăng mức bảo đảm trước hành động rủi ro cao
+# Step-up authorization: Raising Assurance Before High-Risk Actions
 
-## 1. Vì sao cần step-up authorization?
+## 1. Why is step-up authorization needed?
 
-Một người dùng có thể được phép thực hiện một loại thao tác nhưng **chưa nên được thực thi ngay** trong mọi tình huống. Chẳng hạn, nhân viên tài chính được phân quyền sửa thông tin nhà cung cấp; tuy nhiên, khi thay đổi tài khoản ngân hàng nhận tiền, hệ thống cần kiểm tra bổ sung trước khi ghi thay đổi. Tương tự, quản trị viên có thể quản lý người dùng hằng ngày, nhưng hành động cấp quyền quản trị cao nhất hoặc tắt nhật ký kiểm toán cần mức bảo đảm cao hơn.
+A user may be permitted to perform a category of operations, yet **should not be allowed to execute immediately** in every situation. For instance, a finance staff member has permission to edit vendor details; however, when changing the payout bank account, the system needs additional verification before writing the change. Similarly, an administrator can manage users day-to-day, but granting highest-level admin privileges or disabling audit logs requires higher assurance.
 
-Trong chương **High-risk action** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, *step-up authorization* là cơ chế yêu cầu thêm một hoặc nhiều điều kiện trước khi cho phép hành động có rủi ro cao. Điều kiện có thể là xác thực lại bằng yếu tố mạnh hơn, xác nhận giao dịch cụ thể, phê duyệt của người có thẩm quyền khác, hoặc quyền nâng tạm thời được cấp theo chính sách.
+In the **High-risk action** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, *step-up authorization* is the mechanism that requires one or more additional conditions before allowing a high-risk action. Those conditions may include re-authenticating with a stronger factor, confirming a specific transaction, obtaining approval from another authorized party, or activating a policy-governed temporary elevation.
 
-Mục tiêu là ra quyết định theo đủ **chủ thể (subject), hành động (action), tài nguyên (resource), ngữ cảnh (context)**, kết hợp quyền vai trò (RBAC), thuộc tính (ABAC), quyền trên đối tượng và ranh giới tenant. Cả quyết định lẫn việc chặn thực thi phải nằm ở phía server.
+The goal is to make decisions based on the full **subject, action, resource, and context**, combining role-based access (RBAC), attributes (ABAC), object-level permissions, and tenant boundaries. Both the decision and the execution block must reside on the server.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **step-up authentication** và **step-up authorization**.
-2. Xác định hành động nào cần tăng mức bảo đảm, dựa trên rủi ro và chính sách.
-3. Thiết kế luồng yêu cầu, thử thách, xác nhận và thực thi gắn với **một hành động cụ thể**.
-4. Kết hợp MFA, xác thực lại, phê duyệt hai người và quyền tạm thời mà không tạo lối tắt phân quyền.
-5. Bảo vệ luồng trước replay, TOCTOU, IDOR/BOLA, lạm dụng phiên, thay đổi payload và truy cập chéo tenant.
-6. Ghi audit và xây dựng kiểm thử cả trường hợp được phép lẫn bị từ chối.
+1. Distinguish between **step-up authentication** and **step-up authorization**.
+2. Identify which actions require elevated assurance based on risk and policy.
+3. Design request, challenge, confirmation, and execution flows bound to **one specific action**.
+4. Combine MFA, re-authentication, dual approval, and temporary privileges without creating authorization shortcuts.
+5. Protect the flow against replay, TOCTOU, IDOR/BOLA, session abuse, payload tampering, and cross-tenant access.
+6. Record audit logs and build tests covering both permitted and denied cases.
 
-## 2. Phân biệt ba khái niệm dễ nhầm
+## 2. Distinguishing three easily confused concepts
 
-| Cơ chế | Câu hỏi cốt lõi | Ví dụ |
+| Mechanism | Core question | Example |
 | --- | --- | --- |
-| **Authentication** | Ai đang đăng nhập? | Kiểm tra phiên, access token hoặc phiên đăng nhập hợp lệ |
-| **Step-up authentication** | Danh tính được xác minh với mức bảo đảm đủ cao, đủ gần thời điểm thao tác chưa? | Yêu cầu passkey/WebAuthn trước khi đổi tài khoản ngân hàng |
-| **Authorization** | Chủ thể này có được làm hành động đó trên tài nguyên này trong ngữ cảnh hiện tại không? | Kiểm tra quyền sửa nhà cung cấp thuộc tenant và bộ phận của người dùng |
-| **Step-up authorization** | Đối với hành động đã qua kiểm tra quyền cơ bản, cần thêm bằng chứng/điều kiện nào để cho phép thực thi? | Đòi xác thực mạnh và phê duyệt độc lập cho thay đổi có giá trị cao |
+| **Authentication** | Who is signed in? | Verifying a valid session, access token, or login session |
+| **Step-up authentication** | Has identity been verified with high enough assurance and recently enough for the operation? | Requiring a passkey/WebAuthn before changing a bank account |
+| **Authorization** | Is this subject allowed to perform that action on this resource in the current context? | Checking permission to edit a vendor belonging to the user's tenant and department |
+| **Step-up authorization** | For an action that passed baseline permission checks, what additional evidence/conditions are required to permit execution? | Requiring strong authentication and independent approval for a high-value change |
 
-**Step-up authentication là một cách đáp ứng yêu cầu của step-up authorization, không thay thế quyết định phân quyền.** Người dùng nhập mã OTP thành công không tự động có quyền xóa dữ liệu của tenant khác. Người không có quyền nền tảng phải bị từ chối trước; không đưa họ qua MFA rồi cấp quyền vì MFA thành công.
+**Step-up authentication is one way to satisfy a step-up authorization requirement; it does not replace an authorization decision.** A user entering an OTP code successfully does not automatically gain permission to delete another tenant's data. Users lacking baseline permission must be denied first; never send them through MFA and then grant access simply because MFA succeeded.
 
-Step-up authorization cũng không nhất thiết là **tăng role vĩnh viễn**. Với nhiều thao tác, quyền hiện có vẫn giữ nguyên; server chỉ cho phép giao dịch sau khi điều kiện bổ sung được thỏa. Nếu hệ thống cấp quyền đặc quyền tạm thời (just-in-time elevation), cần coi quyền đó là một tài nguyên có phạm vi, thời hạn và kiểm toán riêng.
+Step-up authorization also does not necessarily mean **permanently upgrading a role**. For many operations, existing permissions remain unchanged; the server simply permits the transaction once the additional conditions are satisfied. If the system grants temporary elevated privileges (just-in-time elevation), that grant must be treated as a resource with its own scope, expiration, and auditing.
 
-### Ví dụ đối chiếu
+### Comparative examples
 
-- **Thông thường:** Alice có quyền xem cấu hình hệ thống của tenant A, nên được xem cấu hình mà không cần thao tác bổ sung.
-- **Nhạy cảm:** Alice có quyền đề xuất đổi khóa API sản xuất. Hệ thống yêu cầu passkey vừa xác minh và quyền thực thi thay đổi.
-- **Cực kỳ nhạy cảm:** Alice yêu cầu tắt một cơ chế bảo vệ. Chính sách yêu cầu xác thực mạnh, người phê duyệt độc lập và giới hạn thời gian thực thi.
-- **Không có quyền:** Bob thuộc tenant B tìm thấy ID tài nguyên tenant A. Bob bị từ chối ngay cả khi có thể hoàn thành mọi yếu tố xác thực của chính mình.
+- **Normal:** Alice has permission to view tenant A's system configuration, so she can view it without extra steps.
+- **Sensitive:** Alice has permission to propose rotating a production API key. The system requires a freshly verified passkey and change execution permission.
+- **Highly sensitive:** Alice requests disabling a security control. Policy requires strong authentication, an independent approver, and a bounded execution window.
+- **Unauthorized:** Bob from tenant B discovers a tenant A resource ID. Bob is denied even if he can complete all of his own authentication factors.
 
-## 3. Khi nào cần yêu cầu step-up?
+## 3. When should step-up be required?
 
-Nên phân loại dựa trên **tác động của hành động và ngữ cảnh thực tế** thay vì yêu cầu step-up trên mọi nút bấm:
+Categorization should be based on **the impact of the action and actual context** rather than requiring step-up on every button click:
 
-| Hành động | Rủi ro đặc trưng | Điều kiện step-up có thể áp dụng |
+| Action | Typical risk | Applicable step-up conditions |
 | --- | --- | --- |
-| Đổi mật khẩu, email đăng nhập, phương thức MFA | Chiếm tài khoản, khóa chủ tài khoản | Xác thực lại mạnh; thông báo thay đổi |
-| Tạo hoặc tiết lộ khóa API, token đặc quyền | Rò rỉ quyền truy cập có thể tái sử dụng | Xác thực lại, phạm vi khóa tối thiểu, audit |
-| Nâng role thành admin, sửa policy authorization | Leo thang đặc quyền | Xác thực mạnh, phê duyệt độc lập hoặc cơ chế JIT |
-| Export dữ liệu cá nhân hàng loạt | Thất thoát dữ liệu | Quyền export riêng, xác thực lại, giới hạn khối lượng |
-| Xóa dữ liệu sản xuất, tắt bảo vệ hoặc audit | Mất dữ liệu, phá khả năng điều tra | Xác thực mạnh, xác nhận nội dung, phê duyệt |
-| Đổi tài khoản nhận tiền, chuyển khoản lớn | Chuyển tiền sai người | Xác thực mạnh gắn với chi tiết giao dịch; có thể cần hai người phê duyệt |
-| Truy cập dữ liệu bí mật hoặc nhạy cảm | Lộ bí mật kinh doanh | Mức bảo đảm cao, mục đích hợp lệ, giới hạn phiên |
+| Change password, login email, MFA method | Account takeover, locking out account owner | Strong re-authentication; change notification |
+| Create or reveal API keys, privileged tokens | Leakage of reusable credentials | Re-authentication, minimal key scope, audit |
+| Elevate role to admin, modify authorization policy | Privilege escalation | Strong authentication, independent approval, or JIT mechanism |
+| Bulk export personal data | Data exfiltration | Dedicated export permission, re-authentication, volume limits |
+| Delete production data, disable protections or audit | Data loss, destroying investigative capability | Strong authentication, content confirmation, approval |
+| Change payout account, large transfer | Misdirected funds | Strong authentication bound to transaction details; possibly dual approval |
+| Access confidential or sensitive data | Exposure of trade secrets | High assurance, valid purpose, session limits |
 
-Các điều kiện trên là **ví dụ chính sách**, không phải mức bắt buộc áp dụng cho mọi tổ chức. Cần xây dựng threat model và quy tắc theo mức độ nhạy cảm, yêu cầu pháp lý, loại người dùng và khả năng bảo vệ của phương thức xác thực.
+The conditions above are **policy examples**, not mandatory baselines for every organization. You must build a threat model and rules tailored to sensitivity, regulatory requirements, user types, and the protective strength of your authentication methods.
 
-### Thuộc tính rủi ro theo ngữ cảnh
+### Contextual risk attributes
 
-Một policy có thể xem xét:
+A policy may evaluate:
 
-- **Subject:** role, nhóm, quyền trên đối tượng, tenant, mức bảo đảm danh tính hiện tại, trạng thái nhân viên.
-- **Action:** xem, sửa, xóa, xuất, chia sẻ, chuyển quyền, cấp đặc quyền.
-- **Resource:** đối tượng cụ thể, tenant sở hữu, mức phân loại dữ liệu, trạng thái, phiên bản, quy mô ảnh hưởng.
-- **Context:** số tiền, số bản ghi, thời điểm, độ mới của lần xác thực, loại thiết bị, tín hiệu bất thường, thay đổi người thụ hưởng, vùng mạng.
-- **Risk signals:** phiên đăng nhập mới, thay đổi bất thường, thiết bị chưa tin cậy, số lần thử liên tiếp; tín hiệu không chắc chắn phải được xử lý theo chính sách rõ ràng.
+- **Subject:** roles, groups, object permissions, tenant, current identity assurance level, employment status.
+- **Action:** view, edit, delete, export, share, transfer ownership, grant privilege.
+- **Resource:** specific object, owning tenant, data classification, state, version, blast radius.
+- **Context:** amount, record count, time, authentication recency, device type, anomaly signals, beneficiary change, network zone.
+- **Risk signals:** new login session, unusual change, untrusted device, consecutive attempts; uncertain signals must be handled according to explicit policy.
 
-IP address, device fingerprint và vị trí địa lý chỉ nên là **tín hiệu phụ**, vì có thể thay đổi hoặc bị giả mạo. Không dùng chúng làm bằng chứng duy nhất để bỏ qua bước xác thực mạnh.
+IP addresses, device fingerprints, and geolocation should only serve as **secondary signals**, since they can change or be spoofed. Never use them as sole evidence to bypass strong authentication.
 
-## 4. Mô hình quyết định theo chính sách
+## 4. Policy-based decision model
 
-Thay vì trả về mỗi giá trị Boolean, policy engine có thể trả về một quyết định kèm **nghĩa vụ thực thi (obligations)**:
+Instead of returning only a Boolean, a policy engine can return a decision accompanied by **obligations**:
 
-| Decision | Ý nghĩa | Xử lý của server |
+| Decision | Meaning | Server handling |
 | --- | --- | --- |
-| **DENY** | Chủ thể không đủ quyền nền tảng, vượt tenant/scope, hoặc bị policy cấm | Từ chối; không cấp challenge nhằm “mở khóa” quyền |
-| **ALLOW** | Đủ quyền và ngữ cảnh không đòi xác nhận bổ sung | Thực thi với kiểm tra dữ liệu và tính nhất quán thông thường |
-| **REQUIRE_STEP_UP** | Có quyền nền tảng nhưng cần bằng chứng xác thực bổ sung | Tạo challenge liên kết đúng hành động |
-| **REQUIRE_APPROVAL** | Có quyền khởi tạo nhưng cần người phê duyệt khác | Tạo yêu cầu chờ phê duyệt; kiểm tra quyền của người duyệt |
-| **REQUIRE_STEP_UP_AND_APPROVAL** | Cần cả xác thực mạnh và phê duyệt | Chỉ thực thi khi mọi điều kiện độc lập đều đạt |
+| **DENY** | Subject lacks baseline permission, crosses tenant/scope, or is forbidden by policy | Deny; do not issue a challenge to "unlock" permission |
+| **ALLOW** | Sufficient permissions and context requires no extra confirmation | Execute with normal data and consistency checks |
+| **REQUIRE_STEP_UP** | Has baseline permission but requires additional authentication evidence | Create a challenge bound to the exact action |
+| **REQUIRE_APPROVAL** | Permitted to initiate but requires another approver | Create a pending approval request; check approver's permissions |
+| **REQUIRE_STEP_UP_AND_APPROVAL** | Requires both strong authentication and approval | Execute only when all independent conditions are met |
 
-Đây là cách biểu diễn minh họa. Khi triển khai, nên chuẩn hóa mã trạng thái, lý do và nghĩa vụ, đồng thời xác định rõ chính sách nào có quyền đưa ra kết quả cuối cùng.
+This is an illustrative representation. In implementation, standardize status codes, reason codes, and obligations, and define clearly which policy holds final decision authority.
 
-**Nguyên tắc ưu tiên:** mọi điều kiện cấm bắt buộc (tenant khác, quyền nền tảng thiếu, tài nguyên bị khóa) phải dẫn tới **DENY**; bằng chứng xác thực hoặc sự đồng ý của người khác không được biến DENY thành ALLOW trái chính sách.
+**Precedence principle:** any mandatory prohibition (cross-tenant access, missing baseline permission, locked resource) must result in **DENY**; authentication evidence or another person's approval must never turn a DENY into an unlawful ALLOW.
 
-### Ví dụ chính sách cho thay đổi người thụ hưởng
+### Policy example for changing a beneficiary
 
-Giả sử Alice là Finance Editor của tenant T-A:
+Suppose Alice is a Finance Editor for tenant T-A:
 
-1. Nếu tài khoản nhà cung cấp không thuộc T-A → **DENY**.
-2. Nếu Alice không có quyền cập nhật đối tượng nhà cung cấp cụ thể → **DENY**.
-3. Nếu chỉ sửa nhãn nội bộ không nhạy cảm → có thể **ALLOW**.
-4. Nếu đổi số tài khoản nhận tiền → **REQUIRE_STEP_UP** với xác thực mạnh, vừa thực hiện.
-5. Nếu đồng thời thay đổi tài khoản nhận tiền của nhà cung cấp có giá trị giao dịch vượt ngưỡng nội bộ → **REQUIRE_STEP_UP_AND_APPROVAL**.
-6. Nếu Alice tự đóng vai người phê duyệt trong quy trình bắt buộc tách nhiệm vụ → **DENY** thao tác phê duyệt đó.
+1. If the vendor account does not belong to T-A → **DENY**.
+2. If Alice lacks permission to update that specific vendor object → **DENY**.
+3. If only editing a non-sensitive internal label → may **ALLOW**.
+4. If changing the payout bank account number → **REQUIRE_STEP_UP** with strong, fresh authentication.
+5. If simultaneously changing the payout account of a vendor whose transaction value exceeds an internal threshold → **REQUIRE_STEP_UP_AND_APPROVAL**.
+6. If Alice attempts to act as approver in a workflow requiring separation of duties → **DENY** that approval operation.
 
-Trong trường hợp có nhiều chính sách áp dụng, phải hợp nhất theo nguyên tắc không bỏ sót nghĩa vụ bắt buộc. Một policy nói ALLOW không được vô tình ghi đè nghĩa vụ step-up của policy nhạy cảm hơn.
+When multiple policies apply, merge them so no mandatory obligation is dropped. A policy returning ALLOW must not inadvertently override a step-up obligation from a more sensitive policy.
 
-## 5. Luồng xử lý từ yêu cầu tới thực thi
+## 5. Processing flow from request to execution
 
 ~~~mermaid
 flowchart TD
-    A[Nhận yêu cầu hành động rủi ro cao] --> B[Xác thực phiên và lấy principal đáng tin cậy]
-    B --> C[Tải resource theo tenant và kiểm tra quyền nền tảng]
-    C --> D{Kết quả policy?}
-    D -- DENY --> X[Từ chối và ghi audit]
-    D -- ALLOW --> I[Kiểm tra điều kiện tại thời điểm ghi]
-    D -- Cần step-up --> E[Tạo challenge gắn với giao dịch]
-    E --> F[Người dùng xác minh bằng phương thức được yêu cầu]
-    F --> G{Bằng chứng hợp lệ?}
-    G -- Không --> X
-    G -- Có --> H{Có cần phê duyệt độc lập?}
-    H -- Có --> P[Xác minh người phê duyệt và quyết định]
+    A[Receive high-risk action request] --> B[Authenticate session and obtain trusted principal]
+    B --> C[Load resource by tenant and check baseline permission]
+    C --> D{Policy outcome?}
+    D -- DENY --> X[Deny and write audit]
+    D -- ALLOW --> I[Check conditions at write time]
+    D -- Needs step-up --> E[Create challenge bound to transaction]
+    E --> F[User verifies with required method]
+    F --> G{Valid evidence?}
+    G -- No --> X
+    G -- Yes --> H{Independent approval required?}
+    H -- Yes --> P[Verify approver and decision]
     P --> I
-    H -- Không --> I
-    I --> J{Quyền, dữ liệu và nghĩa vụ còn hợp lệ?}
-    J -- Không --> X
-    J -- Có --> K[Tiêu thụ challenge một lần và thực thi atomically]
-    K --> L[Ghi audit và trả kết quả]
+    H -- No --> I
+    I --> J{Permissions, data, and obligations still valid?}
+    J -- No --> X
+    J -- Yes --> K[Consume challenge once and execute atomically]
+    K --> L[Write audit and return result]
 ~~~
 
-Đây là hai lần kiểm tra có mục đích khác nhau:
+These two checks serve distinct purposes:
 
-- **Khi nhận yêu cầu:** ngăn người thiếu quyền bắt đầu luồng và xác định cần bổ sung bằng chứng nào.
-- **Ngay trước lúc thực thi:** đảm bảo người dùng chưa bị thu hồi quyền, đối tượng chưa thay đổi, điều kiện rủi ro chưa tăng và challenge vẫn gắn đúng giao dịch.
+- **On receiving the request:** prevents unauthorized users from starting the flow and determines what additional evidence is required.
+- **Immediately before execution:** ensures the user's permissions have not been revoked, the object has not changed, risk conditions have not escalated, and the challenge remains bound to the exact transaction.
 
-Việc kiểm tra lần đầu không đủ vì giữa hai thời điểm có thể xảy ra **time-of-check to time-of-use (TOCTOU)**: quyền bị thu hồi, người nhận tiền bị đổi, tài nguyên chuyển trạng thái, hoặc policy được cập nhật.
+The initial check alone is insufficient because between the two moments **time-of-check to time-of-use (TOCTOU)** issues can arise: permissions revoked, recipient altered, resource transitioned to another state, or policy updated.
 
-## 6. Challenge phải ràng buộc với hành động cụ thể
+## 6. Challenges must bind to a specific action
 
-Một challenge tốt trả lời câu hỏi: **ai xác nhận điều gì, trên tài nguyên nào, vào lúc nào và để thực hiện chính xác thao tác nào?**
+A good challenge answers: **who is confirming what, on which resource, when, and to perform which exact operation?**
 
-Các dữ liệu nên lưu **ở server**:
+Data that should be stored **on the server**:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| challengeId ngẫu nhiên, khó đoán | Tham chiếu nội bộ cho lần xác minh |
-| actorId, tenantId, sessionId | Người yêu cầu và ngữ cảnh phiên đáng tin cậy |
-| action, resourceType, resourceId | Hành động và đối tượng được xác nhận |
-| resourceVersion | Phát hiện đối tượng bị sửa giữa lúc tạo challenge và thực thi |
-| transactionDigest | Dấu vân tay của nội dung giao dịch đã chuẩn hóa |
-| requiredAssurance | Phương thức hoặc mức bảo đảm được policy yêu cầu |
-| policyVersion / requirements | Chính sách và nghĩa vụ lúc tạo yêu cầu |
-| createdAt, expiresAt, status | Thời hạn và trạng thái Pending/Verified/Consumed/Expired |
-| approvalRequirement, approvalState | Quy tắc phê duyệt, người được phép phê duyệt nếu cần |
+| Unpredictable random challengeId | Internal reference for this verification attempt |
+| actorId, tenantId, sessionId | Requester and trusted session context |
+| action, resourceType, resourceId | Action and object being confirmed |
+| resourceVersion | Detects object modification between challenge creation and execution |
+| transactionDigest | Fingerprint of canonical transaction content |
+| requiredAssurance | Method or assurance level required by policy |
+| policyVersion / requirements | Policy and obligations at request creation time |
+| createdAt, expiresAt, status | Lifetime and Pending/Verified/Consumed/Expired state |
+| approvalRequirement, approvalState | Approval rules and eligible approvers if needed |
 
-**Transaction binding** đặc biệt quan trọng với hành động thay đổi đích nhận tiền hoặc chuyển quyền. Nếu người dùng xác nhận “đổi tài khoản sang A”, bằng chứng đó không thể được tái sử dụng để “đổi tài khoản sang B”.
+**Transaction binding** is especially critical for actions changing payout destinations or transferring privileges. If the user confirms "change account to A," that evidence must not be reusable to "change account to B."
 
-Một transactionDigest có thể được tính từ nội dung **chuẩn hóa ở server**, chẳng hạn:
+A transactionDigest can be computed from **server-canonicalized** content, for example:
 
 ~~~text
 tenantId = T-A
@@ -152,34 +152,34 @@ actorId = alice
 action = payee:change-bank-account
 resourceId = vendor-421
 resourceVersion = 8
-newBankAccount = tài khoản đích đã được chuẩn hóa
-newBankCode = mã ngân hàng đã được chuẩn hóa
+newBankAccount = normalized destination account
+newBankCode = normalized bank code
 ~~~
 
-Tạo digest bằng thuật toán băm mật mã phù hợp với dữ liệu được chuẩn hóa một cách xác định. Khi các trường có cấu trúc dễ đoán hoặc nhạy cảm, nên dùng HMAC với khóa phía server thay vì dùng hash thường làm định danh công khai. Không đưa số tài khoản, secret, OTP, access token hoặc nội dung nhạy cảm vào URL hay log.
+Generate the digest using an appropriate cryptographic hash over deterministically canonicalized data. When fields have predictable or sensitive structures, prefer HMAC with a server-side key rather than using a plain hash as a public identifier. Never place account numbers, secrets, OTPs, access tokens, or sensitive content in URLs or logs.
 
-Một challenge thông thường cần **TTL ngắn** (ví dụ năm phút theo chính sách), **chỉ dùng một lần**, gắn với chủ thể/phiên và một hành động đã được định danh. Thời hạn này chỉ là ví dụ cấu hình, không phải chuẩn bắt buộc cho mọi tình huống.
+A typical challenge needs a **short TTL** (e.g., five minutes per policy), **single-use semantics**, and binding to the subject/session and an identified action. This duration is only a configuration example, not a mandatory standard for every scenario.
 
-### Xác minh lại gần thời điểm thao tác
+### Re-verifying close to the operation time
 
-Kết quả xác minh phải được server hoặc hệ thống xác thực tin cậy chứng nhận, có thời điểm thực hiện, phương thức và thông tin đủ để kiểm tra việc liên kết với challenge. Không tin một cờ client gửi kiểu **mfaPassed: true**. Cũng không chỉ nhìn việc người dùng đăng nhập từ nhiều giờ trước rồi coi đó là step-up cho mọi thao tác về sau.
+Verification results must be attested by the server or a trusted authentication system, including timestamp, method, and sufficient metadata to check binding to the challenge. Never trust a client-sent flag like **mfaPassed: true**. Nor should you look at a login from hours earlier and treat it as step-up for every subsequent operation.
 
-Với rủi ro cao, nên ưu tiên phương thức chống phishing như WebAuthn/passkey với xác minh chủ thể; phương thức OTP có thể vẫn được dùng trong một số chính sách nhưng có hạn chế trước phishing và tấn công chuyển tiếp mã. Tùy loại hành động, xác thực mạnh có thể cần kết hợp xác nhận rõ **chi tiết giao dịch** cho người dùng.
+For high risk, prioritize phishing-resistant methods such as WebAuthn/passkeys with user verification; OTP methods may still be used under certain policies but have limitations against phishing and real-time relay attacks. Depending on the action, strong authentication may need to be paired with explicit confirmation of **transaction details** by the user.
 
-## 7. Thiết kế API step-up
+## 7. Designing step-up APIs
 
-Ví dụ API đổi tài khoản ngân hàng nhà cung cấp:
+Example API for changing a vendor's bank account:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| **POST /api/payees/:id/bank-account-change-requests** | Kiểm tra quyền nền tảng; tạo yêu cầu và challenge nếu cần |
-| **POST /api/step-up/challenges/:id/verify** | Chuyển dữ liệu xác minh cho dịch vụ đáng tin cậy kiểm tra và ghi trạng thái |
-| **POST /api/payee-change-requests/:id/approvals** | Người phê duyệt độc lập xác nhận hoặc từ chối giao dịch cụ thể |
-| **POST /api/payee-change-requests/:id/commit** | Kiểm tra lại quyền, trạng thái và bằng chứng; thực thi một lần |
+| **POST /api/payees/:id/bank-account-change-requests** | Check baseline permissions; create request and challenge if needed |
+| **POST /api/step-up/challenges/:id/verify** | Forward verification data to trusted service to check and record status |
+| **POST /api/payee-change-requests/:id/approvals** | Independent approver confirms or rejects the specific transaction |
+| **POST /api/payee-change-requests/:id/commit** | Re-check permissions, state, and evidence; execute once |
 
-Các endpoint trên chỉ là ví dụ cấu trúc API. Tất cả đều phải xác thực ở server, kiểm tra tenant và quyền trên **đúng request ID, payee ID hoặc challenge ID**. Client không được tự cung cấp actorId, tenantId, role hoặc loại phương thức xác minh mà server phải chấp nhận.
+These endpoints are only structural API examples. All must authenticate on the server and check tenant and permissions on the **exact request ID, payee ID, or challenge ID**. The client must never self-supply actorId, tenantId, role, or the verification method type the server must accept.
 
-### Mẫu xử lý TypeScript (minh họa)
+### TypeScript processing pattern (illustrative)
 
 ~~~typescript
 type Principal = {
@@ -203,8 +203,8 @@ type Decision =
       approvalRequired: boolean;
     };
 
-// request.authContext được tạo sau khi middleware xác thực
-// server-side, không được lấy principal trực tiếp từ request body.
+// request.authContext is created after server-side authentication
+// middleware; principal must not be taken directly from request body.
 async function initiateBankChange(
   principal: Principal,
   input: Command
@@ -228,8 +228,8 @@ async function initiateBankChange(
   }
 
   if (decision.kind === "ALLOW") {
-    // Chỉ dùng khi policy thực sự cho phép hành động này
-    // thực thi ngay; applyWithRecheck tự tái kiểm tra quyền.
+    // Only use when policy genuinely permits immediate execution;
+    // applyWithRecheck performs permission re-checks internally.
     return payeeService.applyWithRecheck(
       principal,
       payee,
@@ -258,8 +258,8 @@ async function commitBankChange(
   requestId: string,
   proofHandle: string
 ) {
-  // Bằng chứng được xác minh bởi dịch vụ step-up ở server.
-  // Phải gắn với requestId, phiên và nội dung giao dịch.
+  // Evidence is verified by the server-side step-up service.
+  // Must bind to requestId, session, and transaction content.
   const verifiedProof = await stepUpVerifier.verifyHandle({
     proofHandle,
     principal,
@@ -267,7 +267,7 @@ async function commitBankChange(
   });
   if (!verifiedProof) throw new Error("STEP_UP_REQUIRED");
 
-  // Helper này phải khóa và kiểm tra trạng thái trong transaction.
+  // This helper must lock and check state inside a transaction.
   return changeRequestRepo.consumeAndApplyAtomically(
     requestId,
     async (tx, changeRequest) => {
@@ -291,7 +291,7 @@ async function commitBankChange(
         principal
       );
 
-      // Đánh giá lại theo quyền và policy mới nhất.
+      // Re-evaluate against latest permissions and policy.
       await policy.assertCanCommitWithEvidence({
         subject: principal,
         resource: payee,
@@ -310,174 +310,174 @@ async function commitBankChange(
 }
 ~~~
 
-Trong đoạn mã, các hàm như **stepUpVerifier.verifyHandle**, **consumeAndApplyAtomically**, **assertIndependentApprovalIfRequired** và **policy.assertCanCommitWithEvidence** là giao diện khái niệm; phải triển khai đầy đủ trước khi dùng trong sản phẩm. Hệ thống thực tế cần kiểm tra proof chưa bị dùng cho giao dịch khác, yêu cầu xác thực đủ mạnh, chưa hết hạn, không bị thu hồi, và độ mới phù hợp với chính sách hiện hành.
+In this snippet, functions such as **stepUpVerifier.verifyHandle**, **consumeAndApplyAtomically**, **assertIndependentApprovalIfRequired**, and **policy.assertCanCommitWithEvidence** are conceptual interfaces; they must be fully implemented before production use. Real systems must verify that the proof has not been used for another transaction, meets the required authentication strength, is unexpired, is unrevoked, and satisfies recency under current policy.
 
-Một lần ghi phải **tiêu thụ challenge và thay đổi dữ liệu một cách nguyên tử**, có kiểm soát cạnh tranh. Nếu tác động tới hệ thống ngoài database (gửi tiền, gọi đối tác), cần dùng idempotency key và cách ghi sự kiện/outbox phù hợp để tránh thực thi hai lần khi retry; không thể dựa vào một database transaction đơn lẻ để hoàn tác một lệnh đã gửi ra ngoài.
+A single write must **atomically consume the challenge and mutate data**, with concurrency control. If effects extend outside the database (sending funds, calling partners), use an idempotency key and appropriate event/outbox patterns to avoid duplicate execution on retry; you cannot rely on a single database transaction to roll back an externally dispatched command.
 
-## 8. Step-up bằng xác thực, phê duyệt và quyền tạm thời
+## 8. Step-up via authentication, approval, and temporary elevation
 
-### 8.1. Xác thực bổ sung
+### 8.1. Additional authentication
 
-Khi một phiên có rủi ro hoặc xác thực ban đầu chưa đủ mới, chính sách yêu cầu người dùng xác thực lại bằng phương thức phù hợp. Bằng chứng từ authentication provider cần thể hiện **chủ thể**, **phương thức**, **thời điểm** và mối liên hệ với giao dịch nếu cần.
+When a session carries risk or initial authentication is not fresh enough, policy requires the user to re-authenticate using an appropriate method. Evidence from the authentication provider must show the **subject**, **method**, **timestamp**, and binding to the transaction if required.
 
-Ví dụ: chức năng xem báo cáo có thể được dùng sau khi đăng nhập bình thường; khi xuất dữ liệu hàng loạt, server yêu cầu xác thực mạnh gần thời điểm xuất và tiếp tục kiểm tra quyền export trên dataset.
+For example: viewing reports may be allowed after normal login; when bulk-exporting data, the server requires strong authentication close to export time and continues checking export permissions on the dataset.
 
-### 8.2. Phê duyệt độc lập (four-eyes / maker-checker)
+### 8.2. Independent approval (four-eyes / maker-checker)
 
-Đối với thao tác có tác động lớn, chính sách có thể yêu cầu:
+For high-impact operations, policy may require:
 
-1. Người **khởi tạo** có quyền đề xuất thay đổi.
-2. Người **phê duyệt** có quyền duyệt đúng loại tài nguyên, tenant và ngưỡng rủi ro.
-3. Hai vai trò phải độc lập theo policy; một người không được tự duyệt yêu cầu mình tạo nếu quy định tách nhiệm vụ.
-4. Phê duyệt phải gắn với nội dung, phiên bản và phạm vi giao dịch đã trình duyệt.
-5. Sau khi sửa nội dung giao dịch, phê duyệt cũ không còn hợp lệ; phải đánh giá và duyệt lại.
+1. An **initiator** with permission to propose the change.
+2. An **approver** with permission to approve the specific resource type, tenant, and risk tier.
+3. Both roles to be independent per policy; one person cannot self-approve their own request when separation of duties applies.
+4. Approval bound to the submitted transaction content, version, and scope.
+5. After editing transaction content, prior approvals become invalid; re-evaluation and re-approval are required.
 
-Phê duyệt không được coi là “chuyển quyền của người phê duyệt sang người đề xuất”. Khi thực thi, hệ thống vẫn kiểm tra quyền của người đề xuất và phạm vi dữ liệu như bình thường. Trường hợp người duyệt mất quyền trước lúc phê duyệt hoặc lúc thực thi cần xử lý theo chính sách hiện hành.
+Approval must not be treated as "transferring the approver's permissions to the initiator." At execution time, the system still checks the initiator's permissions and data scope as normal. Cases where the approver loses permissions before approval or before execution must be handled according to current policy.
 
-### 8.3. Quyền nâng tạm thời (Just-in-time elevation)
+### 8.3. Just-in-time elevation
 
-Một số môi trường cần cấp quyền trong thời gian ngắn để xử lý sự cố hoặc vận hành. Grant tạm thời nên có:
+Some environments require short-lived permissions to handle incidents or operations. Temporary grants should include:
 
-- Chủ thể cụ thể, tenant và tài nguyên/nhóm tài nguyên cụ thể.
-- Tập hành động tối thiểu, lý do nghiệp vụ, thời điểm bắt đầu/kết thúc.
-- Điều kiện step-up và/hoặc phê duyệt trước khi kích hoạt.
-- Tính năng thu hồi, hết hạn và ghi audit; không biến thành role vĩnh viễn.
+- Specific subject, tenant, and specific resource/resource group.
+- Minimal action set, business justification, and start/end timestamps.
+- Step-up and/or approval conditions before activation.
+- Revocation, expiration, and auditing capabilities; never convert into a permanent role.
 
-**Step-up không tự tạo ra quyền mới.** Nếu chính sách hỗ trợ JIT, việc tạo grant tạm thời phải là một quyết định có thẩm quyền độc lập. Bằng chứng MFA chỉ chứng minh danh tính tốt hơn, không đủ để tự cấp đặc quyền.
+**Step-up does not automatically create new permissions.** If policy supports JIT, creating a temporary grant must be an independent authoritative decision. MFA evidence only proves identity more strongly; it is insufficient to self-grant privileges.
 
-## 9. Những lỗi triển khai dễ dẫn đến bypass
+## 9. Implementation mistakes that lead to bypass
 
-| Lỗ hổng | Kịch bản bị lợi dụng | Cách phòng tránh |
+| Vulnerability | Exploit scenario | Prevention |
 | --- | --- | --- |
-| **MFA thành công = quyền hợp lệ** | Bob xác thực mạnh rồi sửa đối tượng tenant khác | Kiểm tra RBAC/ABAC, quyền đối tượng và tenant trước/sau step-up |
-| **Chỉ bảo vệ ở UI** | Ẩn nút nhưng API commit vẫn gọi trực tiếp | Enforcement ở server cho mọi endpoint và job |
-| **Challenge không gắn payload** | Xác nhận tài khoản A nhưng request cuối đổi sang B | Ràng buộc digest, resource version và action |
-| **Replay challenge** | Gửi cùng proof hai lần để thực thi lặp | Proof một lần, tiêu thụ atomically, idempotency |
-| **TOCTOU** | Quyền bị thu hồi sau lúc tạo challenge | Tái kiểm tra ngay trước khi ghi |
-| **Phê duyệt giả mạo** | Client gửi approved: true hoặc approverId | Lấy trạng thái phê duyệt từ kho tin cậy; kiểm tra người duyệt |
-| **Self-approval** | Một người vừa lập vừa duyệt giao dịch | Chính sách tách nhiệm vụ ở server |
-| **Bỏ qua challenge khi retry** | Job nền chạy lại với service account rộng | Duy trì đầy đủ ràng buộc quyền, giao dịch và nghĩa vụ |
-| **Session substitution** | Challenge của phiên A dùng trong phiên B | Gắn chủ thể/phiên/tenant; xác định rõ chính sách đổi phiên |
-| **IDOR/BOLA** | Thay challengeId hoặc requestId bằng của người khác | Kiểm tra ownership/ACL từng lần truy cập |
-| **Recovery yếu hơn chính sách** | Vượt qua passkey bằng email link dễ chiếm | Quy trình phục hồi có bảo đảm tương xứng và audit |
-| **Không giới hạn thử sai** | Đoán mã hoặc spam phê duyệt liên tiếp | Giới hạn thử, kiểm soát tốc độ, lockout phù hợp và giám sát |
+| **MFA success = valid permission** | Bob completes strong auth then edits another tenant's object | Check RBAC/ABAC, object permissions, and tenant before/after step-up |
+| **UI-only protection** | Button hidden but commit API can be called directly | Server-side enforcement for every endpoint and job |
+| **Challenge not bound to payload** | Confirms account A but final request switches to B | Bind digest, resource version, and action |
+| **Challenge replay** | Resends same proof twice for duplicate execution | Single-use proof, atomic consumption, idempotency |
+| **TOCTOU** | Permissions revoked after challenge creation | Re-check immediately before write |
+| **Forged approval** | Client sends approved: true or approverId | Read approval state from trusted store; verify approver |
+| **Self-approval** | One person both creates and approves transaction | Server-side separation-of-duties policy |
+| **Skipping challenge on retry** | Background job retries with broad service account | Preserve full permission, transaction, and obligation bindings |
+| **Session substitution** | Challenge from session A used in session B | Bind subject/session/tenant; define explicit session change policy |
+| **IDOR/BOLA** | Replaces challengeId or requestId with someone else's | Check ownership/ACL on every access |
+| **Recovery weaker than policy** | Bypasses passkey via easily hijacked email link | Recovery workflow with commensurate assurance and audit |
+| **No attempt limiting** | Guessing codes or spamming approvals | Attempt limits, rate controls, appropriate lockouts, and monitoring |
 
-Đặc biệt lưu ý: **reauthentication**, **consent** và **approval** là ba loại bằng chứng khác nhau. Việc người dùng nhập lại mật khẩu không chứng minh họ đã hiểu số tiền, người thụ hưởng hoặc chính sách. Phê duyệt từ người khác không khắc phục việc thiếu quyền nền tảng của người khởi tạo.
+Note especially: **reauthentication**, **consent**, and **approval** are three distinct types of evidence. Re-entering a password does not prove the user understood the amount, beneficiary, or policy. Approval from someone else does not fix the initiator's lack of baseline permission.
 
-### Chống thay đổi nội dung giữa hai bước
+### Preventing content alteration between steps
 
-Ví dụ:
+Example:
 
 ~~~text
-T1: Alice yêu cầu đổi tài khoản nhận tiền sang 123-456.
-T2: Server tạo challenge cho đúng tài khoản 123-456.
-T3: Alice hoàn thành xác minh.
-T4: Kẻ tấn công đổi request body sang 999-000 khi gọi commit.
-T5: Server so sánh payload đã lưu/digest và version tài nguyên.
-T6: Nội dung khác nhau -> từ chối và yêu cầu quy trình mới.
+T1: Alice requests changing payout account to 123-456.
+T2: Server creates challenge for exact account 123-456.
+T3: Alice completes verification.
+T4: Attacker modifies request body to 999-000 when calling commit.
+T5: Server compares stored payload/digest and resource version.
+T6: Content differs -> reject and require a new workflow.
 ~~~
 
-Ở API commit, tốt nhất chỉ nhận **requestId và bằng chứng xác minh**; dữ liệu nghiệp vụ đã được chuẩn hóa và lưu an toàn ở server khi tạo yêu cầu. Nếu cho phép client gửi lại payload, vẫn phải xác thực tuyệt đối rằng payload trùng với nội dung đã được xác nhận.
+On the commit API, it is best to accept only **requestId and verification evidence**; business data was already normalized and safely stored on the server when creating the request. If the client is allowed to resend the payload, you must strictly verify that the payload matches the confirmed content.
 
-## 10. Xử lý lỗi, trải nghiệm và vận hành
+## 10. Error handling, user experience, and operations
 
-Step-up cần dễ hiểu để người dùng biết họ đang xác nhận thao tác nào. Màn hình xác minh nên hiển thị nội dung có ý nghĩa: tên tài nguyên, loại thao tác, thay đổi quan trọng và hậu quả. Tránh hiển thị tất cả thông tin nhạy cảm cho người chưa qua kiểm tra quyền.
+Step-up must be clear so users know which operation they are confirming. The verification screen should display meaningful content: resource name, operation type, critical changes, and consequences. Avoid displaying full sensitive details to anyone who has not passed permission checks.
 
-Những tình huống cần có hợp đồng xử lý cụ thể:
+Situations requiring explicit handling contracts:
 
-| Trạng thái | Hành vi hợp lý |
+| State | Appropriate behavior |
 | --- | --- |
-| Chưa đăng nhập hoặc phiên hết hạn | Yêu cầu đăng nhập lại |
-| Không đủ quyền trên tài nguyên | Từ chối, không tạo challenge tăng quyền |
-| Có quyền nhưng thiếu step-up | Trả mã nghiệp vụ yêu cầu xác minh; hướng dẫn bước tiếp theo |
-| Challenge hết hạn/đã dùng | Từ chối; tạo yêu cầu mới sau khi kiểm tra quyền |
-| Giao dịch thay đổi sau khi xác minh | Hủy bằng chứng hiện tại, yêu cầu xem và xác nhận lại |
-| Thiếu phê duyệt | Giữ trạng thái chờ, không thực thi |
-| Phương thức xác minh không sẵn sàng | Từ chối thực thi hành động nhạy cảm hoặc dùng phương án dự phòng được phê duyệt |
-| Policy service không phản hồi | Fail closed; ghi lỗi và hỗ trợ thử lại có kiểm soát |
+| Not logged in or session expired | Require re-login |
+| Insufficient permission on resource | Deny, do not create an escalation challenge |
+| Permitted but missing step-up | Return business code requesting verification; guide next step |
+| Challenge expired/already used | Deny; create a new request after checking permissions |
+| Transaction altered after verification | Invalidate current evidence, require re-review and re-confirmation |
+| Missing approval | Keep pending state, do not execute |
+| Verification method unavailable | Refuse executing sensitive action or use an approved fallback |
+| Policy service unresponsive | Fail closed; log error and support controlled retry |
 
-Mã HTTP có thể là **401** cho yêu cầu xác thực, **403** khi không có quyền, **409** khi phiên bản tài nguyên xung đột. Một số hệ thống dùng mã ứng dụng riêng như **STEP_UP_REQUIRED** trong response của endpoint. Cần tài liệu hóa thống nhất để client không tự suy diễn rằng mã 200 từ endpoint verify là quyền thực thi mọi thao tác.
+HTTP status codes can be **401** for authentication required, **403** for unauthorized, **409** when resource versions conflict. Some systems return application-specific codes like **STEP_UP_REQUIRED** in the endpoint response. Document consistently so clients do not assume HTTP 200 from a verify endpoint grants permission for all operations.
 
-Không nên dùng thông báo lỗi tiết lộ report, đối tượng hoặc tenant không thuộc quyền người dùng. Khi cần, có thể trả 404 cho đối tượng không được phép nhận biết, trong khi audit phía server vẫn ghi lý do chính xác.
+Do not use error messages that disclose reports, objects, or tenants outside the user's permissions. When needed, return 404 for objects the user is not permitted to know exist, while server-side audit logs record the exact reason.
 
-### Audit và quan sát
+### Auditing and observability
 
-Đối với mỗi quyết định quan trọng, lưu các trường phù hợp:
+For each critical decision, record appropriate fields:
 
-- Actor ID, tenant ID, session/correlation ID; người duyệt nếu có.
-- Action, resource ID, requestId/challengeId, mã quyết định và lý do.
-- Nghĩa vụ step-up, phương thức/mức bảo đảm đã xác minh, thời điểm.
-- Thời gian tạo/hoàn thành/hết hạn, trạng thái phê duyệt, lần thử bị từ chối.
-- Phiên bản policy, phiên bản tài nguyên, kết quả commit và idempotency key.
+- Actor ID, tenant ID, session/correlation ID; approver if applicable.
+- Action, resource ID, requestId/challengeId, decision code, and reason.
+- Step-up obligations, verified method/assurance level, timestamp.
+- Creation/completion/expiration times, approval status, denied attempts.
+- Policy version, resource version, commit outcome, and idempotency key.
 
-Audit phải có kiểm soát truy cập và cơ chế chống sửa/xóa không phù hợp. Không ghi OTP, mật khẩu, private key, raw auth token hoặc số tài khoản đầy đủ. Có thể theo dõi tỉ lệ challenge thất bại, bị hủy, bị dùng lại, bị từ chối do quyền đổi, cũng như tần suất yêu cầu rủi ro cao bất thường.
+Audit logs must have access control and tamper/deletion protections. Never log OTPs, passwords, private keys, raw auth tokens, or full account numbers. Monitor rates of failed, cancelled, reused challenges, denials due to permission changes, and abnormal bursts of high-risk requests.
 
-## 11. Tình huống thực hành: sửa tài khoản nhà cung cấp
+## 11. Practice scenario: updating a vendor account
 
-Hệ thống nhiều tenant có những thành phần:
+A multi-tenant system has the following components:
 
-| Thành phần | Dữ liệu ban đầu |
+| Component | Initial data |
 | --- | --- |
-| Tenant T-A | Có nhà cung cấp V42, tài khoản nhận tiền ban đầu X |
-| Alice | Finance Editor của T-A, được sửa V42 nhưng không được tự phê duyệt |
-| Bob | Finance Approver của T-A, có quyền duyệt thay đổi của V42 |
-| Carol | Admin của T-B, không có quyền đối với T-A |
-| Policy | Đổi tài khoản nhận tiền cần passkey gần thời điểm thay đổi; nếu rủi ro cao phải có người khác phê duyệt |
+| Tenant T-A | Has vendor V42, initial payout account X |
+| Alice | Finance Editor of T-A, allowed to edit V42 but not self-approve |
+| Bob | Finance Approver of T-A, authorized to approve changes to V42 |
+| Carol | Admin of T-B, has no permissions in T-A |
+| Policy | Changing payout account requires a recent passkey; if high risk, another person must approve |
 
-Alice gửi yêu cầu đổi tài khoản của V42 từ X sang Y. Server kiểm tra tenant, quyền trên V42 và tạo request R100 với digest của chi tiết thay đổi; hệ thống hiển thị thông tin đủ để Alice nhận diện giao dịch và yêu cầu passkey. Sau khi Alice xác minh, Bob xem đúng yêu cầu R100 và duyệt. Server kiểm tra lại quyền, trạng thái V42 và nội dung đã phê duyệt trước khi cập nhật.
+Alice submits a request to change V42's account from X to Y. The server checks tenant and permissions on V42 and creates request R100 with a digest of the change details; the system displays enough information for Alice to identify the transaction and requires a passkey. After Alice verifies, Bob reviews exact request R100 and approves it. The server re-checks permissions, V42's state, and the approved content before updating.
 
-**Hãy xác định quyết định của server** trong những tình huống:
+**Determine the server's decision** in these scenarios:
 
-1. Alice hoàn thành passkey nhưng không có phê duyệt bắt buộc.
-2. Bob duyệt R100; Alice sau đó thay tài khoản Y thành Z mà vẫn dùng R100.
-3. Carol biết requestId R100 và gửi yêu cầu commit.
-4. Alice bị thu hồi quyền sửa V42 trong lúc Bob đang duyệt.
-5. Bob thử phê duyệt yêu cầu do chính Bob khởi tạo.
-6. Alice gửi cùng yêu cầu commit hai lần do mạng chập chờn.
-7. V42 được một quản trị viên khác chỉnh sửa sau khi tạo R100.
+1. Alice completes passkey verification but lacks the mandatory approval.
+2. Bob approves R100; Alice then changes account Y to Z while still using R100.
+3. Carol learns requestId R100 and sends a commit request.
+4. Alice has her edit permission on V42 revoked while Bob is approving.
+5. Bob tries to approve a request that Bob himself initiated.
+6. Alice sends the same commit request twice due to flaky networking.
+7. V42 is modified by another administrator after R100 was created.
 
-**Đáp án phân tích:**
+**Analysis answers:**
 
-1. **Chờ phê duyệt / không thực thi** vì chưa thỏa nghĩa vụ bắt buộc.
-2. **Từ chối** vì dữ liệu giao dịch không trùng nội dung đã xác minh và duyệt.
-3. **Từ chối** vì khác tenant/subject và thiếu quyền trên request, dù biết ID.
-4. **Từ chối commit** khi tái kiểm tra quyền hiện hành; phê duyệt không phục hồi quyền đã bị thu hồi.
-5. **Từ chối phê duyệt** nếu chính sách yêu cầu maker và checker độc lập.
-6. **Chỉ thực thi một lần**; lần lặp nhận trạng thái idempotent an toàn hoặc bị từ chối vì challenge đã tiêu thụ.
-7. **Phát hiện phiên bản tài nguyên khác**, đánh giá lại và yêu cầu quy trình mới nếu nội dung quan trọng đã thay đổi.
+1. **Await approval / do not execute** because the mandatory obligation is not yet satisfied.
+2. **Reject** because the transaction data does not match the verified and approved content.
+3. **Reject** due to different tenant/subject and lack of permissions on the request, despite knowing the ID.
+4. **Reject commit** upon re-checking current permissions; approval does not restore revoked permissions.
+5. **Reject approval** if policy requires independent maker and checker.
+6. **Execute only once**; the duplicate receives a safe idempotent response or is rejected because the challenge was consumed.
+7. **Detect resource version mismatch**, re-evaluate, and require a new workflow if critical content changed.
 
-### Ma trận kiểm thử cần có
+### Essential test matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 | --- | --- |
-| Người dùng không có quyền nền tảng gọi initiate | Deny, không cấp challenge |
-| Người dùng thuộc tenant khác gọi initiate/verify/approve/commit | Deny mọi điểm truy cập |
-| Người có quyền nhưng chưa step-up gọi commit | Không thực thi |
-| Proof sai phương thức, sai chủ thể, sai phiên hoặc quá hạn | Deny |
-| Proof hợp lệ nhưng áp dụng lên action/resource khác | Deny |
-| Payload hoặc resourceVersion thay đổi | Deny hoặc bắt đầu lại |
-| Bằng chứng và approval hợp lệ nhưng quyền mới bị thu hồi | Deny |
-| Người lập tự phê duyệt khi bị cấm | Deny |
-| Hai yêu cầu commit chạy đồng thời | Chỉ một thay đổi có hiệu lực |
-| Retry job hoặc gọi lại endpoint sau hoàn thành | Không thực thi trùng |
-| Policy service bị lỗi | Fail closed |
-| Hành động hợp lệ đủ quyền và nghĩa vụ | Thực thi đúng một lần, có audit |
+| User without baseline permission calls initiate | Deny, no challenge issued |
+| Cross-tenant user calls initiate/verify/approve/commit | Deny at every entry point |
+| Permitted user without step-up calls commit | Does not execute |
+| Proof has wrong method, subject, session, or is expired | Deny |
+| Valid proof applied to a different action/resource | Deny |
+| Payload or resourceVersion changed | Deny or restart |
+| Valid evidence and approval, but permission recently revoked | Deny |
+| Creator self-approves when prohibited | Deny |
+| Two commit requests run concurrently | Only one change takes effect |
+| Job retry or endpoint recall after completion | No duplicate execution |
+| Policy service fails | Fail closed |
+| Valid action with full permissions and obligations | Executes exactly once, audited |
 
-Các kiểm thử quan trọng phải chạy ở **API và tầng lưu trữ**; chỉ kiểm tra việc giao diện ẩn hoặc hiện nút xác minh không đủ chứng minh enforcement. Cần tạo dữ liệu thử có ít nhất hai tenant và nhiều phiên người dùng để bắt lỗi IDOR/BOLA và nhầm lẫn ngữ cảnh.
+Critical tests must run at the **API and storage layers**; merely testing whether the UI hides or shows a verification button does not prove enforcement. Build test data with at least two tenants and multiple user sessions to catch IDOR/BOLA and context confusion bugs.
 
-## 12. Checklist triển khai step-up authorization
+## 12. Step-up authorization implementation checklist
 
-- [ ] Phân loại hành động rủi ro theo tài nguyên và tác động thực tế.
-- [ ] Kiểm tra authentication, tenant, RBAC/ABAC và quyền theo đối tượng trước khi tạo challenge.
-- [ ] Chính sách phân biệt rõ ALLOW, DENY và các nghĩa vụ step-up/approval.
-- [ ] Chọn phương thức xác minh phù hợp với mức rủi ro; bằng chứng do server kiểm tra.
-- [ ] Gắn challenge với chủ thể, phiên, hành động, đối tượng, phiên bản và nội dung giao dịch.
-- [ ] Có hạn dùng, giới hạn thử và cơ chế tiêu thụ một lần; xử lý retry và cạnh tranh.
-- [ ] Mọi lần thực thi đều tái kiểm tra quyền và ngữ cảnh hiện hành trước thao tác.
-- [ ] Phê duyệt độc lập xác minh đúng người, đúng quyền và đúng phiên bản giao dịch.
-- [ ] Không cấp quyền vĩnh viễn chỉ vì hoàn thành MFA; JIT elevation có phạm vi và TTL riêng.
-- [ ] Frontend, API, background worker và dịch vụ nội bộ đều tôn trọng các nghĩa vụ chính sách.
-- [ ] Audit đủ để truy vết quyết định nhưng không ghi bí mật hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Kiểm thử truy cập chéo tenant, sửa payload, replay, concurrent requests, thu hồi quyền và lỗi hệ thống.
+- [ ] Classify risky actions by resource and actual impact.
+- [ ] Verify authentication, tenant, RBAC/ABAC, and object-level permissions before creating a challenge.
+- [ ] Policy clearly distinguishes ALLOW, DENY, and step-up/approval obligations.
+- [ ] Select verification methods matching risk level; evidence is verified server-side.
+- [ ] Bind challenges to subject, session, action, object, version, and transaction content.
+- [ ] Enforce expiration, attempt limits, and single-use consumption; handle retries and concurrency.
+- [ ] Every execution re-checks current permissions and context before mutating state.
+- [ ] Independent approval verifies the right person, right permissions, and right transaction version.
+- [ ] Never grant permanent permissions merely for completing MFA; JIT elevation has its own scope and TTL.
+- [ ] Frontend, API, background workers, and internal services all respect policy obligations.
+- [ ] Audit logs suffice to trace decisions without recording secrets or unnecessary sensitive data.
+- [ ] Test cross-tenant access, payload tampering, replay, concurrent requests, permission revocation, and system failures.
 
-**Ghi nhớ:** Step-up authorization chỉ có ý nghĩa khi **quyền nền tảng đã được xác định đúng**, điều kiện bổ sung **gắn với giao dịch cần bảo vệ**, và backend **kiểm tra lại rồi thực thi an toàn**. Xác thực mạnh, phê duyệt và quyền tạm thời có vai trò khác nhau; mỗi cơ chế phải được áp dụng theo chính sách cụ thể của hành động rủi ro cao.
+**Key takeaway:** Step-up authorization is only meaningful when **baseline permissions are properly established**, additional conditions **bind to the protected transaction**, and the backend **re-verifies and executes safely**. Strong authentication, approvals, and temporary privileges serve distinct roles; each mechanism must be applied according to the high-risk action's specific policy.

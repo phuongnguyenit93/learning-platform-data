@@ -1,373 +1,373 @@
-# Federation failure — Phân tích và xử lý lỗi liên kết danh tính
+# Federation failure — Analyzing and handling identity federation failures
 
-Đăng nhập liên kết (identity federation) cho phép một ứng dụng tin cậy kết quả xác thực do một nhà cung cấp danh tính (Identity Provider — IdP) phát hành. Ứng dụng (Relying Party — RP hoặc Service Provider — SP) không trực tiếp kiểm tra mật khẩu của người dùng tại IdP; nó kiểm tra thông điệp, token hoặc assertion được gửi qua một giao thức như OpenID Connect (OIDC) hay SAML.
+Federated login (identity federation) allows an application to trust authentication results issued by an Identity Provider (IdP). The application (Relying Party — RP, or Service Provider — SP) does not directly check the user's password at the IdP; it validates messages, tokens, or assertions sent via a protocol such as OpenID Connect (OIDC) or SAML.
 
-Khi federation gặp lỗi, người dùng có thể không đăng nhập được, bị chuyển về trang login liên tục, vào nhầm tài khoản, hoặc nghiêm trọng hơn là được cấp phiên dựa trên một assertion không đáng tin. Ví dụ, IdP vừa xoay khóa ký nhưng RP chưa cập nhật JWKS; OIDC callback nhận ID token có `aud` không phải client ID của ứng dụng; hoặc SAML assertion có `InResponseTo` không khớp request đăng nhập. Những lỗi này có thể trông giống nhau ở giao diện, nhưng nguyên nhân và mức độ an toàn khác nhau.
+When federation fails, users may be unable to sign in, enter infinite login redirect loops, land in the wrong account, or worse—receive a session based on an untrusted assertion. For example, the IdP recently rotated its signing key while the RP has not updated its JWKS; an OIDC callback receives an ID token whose `aud` is not the application's client ID; or a SAML assertion carries an `InResponseTo` that does not match any pending login request. These failures may look identical in the UI, yet their root causes and security implications differ dramatically.
 
-Trong module `SECURITY_AUTHENTICATION_FUNDAMENTALS`, bài này giúp người học phân tích federation failure qua ranh giới tin cậy, cấu hình giao thức, kiểm tra chữ ký và claim, thời gian, replay, ánh xạ danh tính, provisioning và tính sẵn sàng của IdP. Mục tiêu là xác định **bước nào thất bại, dữ liệu nào còn đáng tin, quyền nào cần bị chặn và cách phục hồi mà không hạ thấp điều kiện xác thực**.
+Within the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module, this lesson teaches learners to analyze federation failures across trust boundaries, protocol configurations, signature and claim validation, timestamps, replay, identity mapping, provisioning, and IdP availability. The objective is to identify **which step failed, which data remains trustworthy, which access must be blocked, and how to recover without lowering authentication checks**.
 
-## 1. Federation failure gồm những loại nào?
+## 1. What types of federation failures exist?
 
-Không phải mọi lỗi federation đều là lỗi xác thực. Một luồng có thể thất bại vì mạng, cấu hình, mật mã, chính sách danh tính hoặc provisioning. Cần phân loại trước khi xử lý.
+Not every federation error is an authentication error. A flow can fail due to networking, configuration, cryptography, identity policy, or provisioning. Classify before acting.
 
-| Nhóm lỗi | Biểu hiện | Ví dụ | Ý nghĩa bảo mật |
+| Error category | Symptoms | Examples | Security significance |
 | --- | --- | --- | --- |
-| **Availability / transport** | Không truy cập được IdP hoặc endpoint | DNS lỗi, timeout, TLS handshake thất bại | Không có bằng chứng mới; không được tự coi người dùng đã xác thực |
-| **Trust/configuration** | RP không tin issuer hoặc metadata | `issuer` sai, entity ID không khớp, redirect URI lệch | Có thể là cấu hình sai hoặc endpoint giả mạo; cần từ chối |
-| **Cryptographic validation** | Chữ ký hoặc certificate không hợp lệ | JWT ký bằng key không tin cậy, SAML signature sai | Thông điệp không được chứng minh là do issuer tin cậy phát hành |
-| **Protocol binding** | Response không thuộc giao dịch đang chờ | `state`, `nonce`, `InResponseTo` sai | Có nguy cơ login CSRF, replay hoặc response injection |
-| **Claims / conditions** | Token/assertion không dành cho RP hoặc đã hết hạn | `aud` sai, `NotOnOrAfter` qua hạn | Không được cấp phiên từ thông điệp đó |
-| **Identity mapping** | Xác thực thành công nhưng không tìm thấy hoặc ánh xạ sai account | Dùng email làm khóa, trùng email giữa hai issuer | Có nguy cơ account takeover hoặc truy cập nhầm dữ liệu |
-| **Provisioning / lifecycle** | Người dùng đã bị disable ở nguồn nhưng vẫn có account/quyền tại RP | SCIM deprovision trễ, JIT tạo lại account | Danh tính hoặc quyền cũ có thể tiếp tục tồn tại |
-| **Key / metadata lifecycle** | RP và IdP không đồng bộ khóa hoặc metadata | JWKS cache cũ, SAML signing certificate rollover | Lỗi hàng loạt hoặc nguy cơ tin khóa sai |
-| **Policy / assurance** | Phương thức hoặc mức xác thực không đáp ứng yêu cầu | `acr` không đạt, xác thực quá cũ | Không đủ điều kiện cho thao tác nhạy cảm |
+| **Availability / transport** | Cannot reach IdP or endpoint | DNS failure, timeout, TLS handshake failure | No fresh proof exists; never assume the user is authenticated |
+| **Trust/configuration** | RP does not trust issuer or metadata | Wrong `issuer`, mismatched entity ID, misaligned redirect URI | Could be misconfiguration or a spoofed endpoint; must reject |
+| **Cryptographic validation** | Invalid signature or certificate | JWT signed with untrusted key, invalid SAML signature | Message is not proven to originate from the trusted issuer |
+| **Protocol binding** | Response does not belong to a pending transaction | Invalid `state`, `nonce`, `InResponseTo` | Risk of login CSRF, replay, or response injection |
+| **Claims / conditions** | Token/assertion not meant for this RP or expired | Wrong `aud`, expired `NotOnOrAfter` | Must not issue a session from that message |
+| **Identity mapping** | Authentication succeeded, yet account missing or mis-mapped | Using email as key, email collision across two issuers | Risk of account takeover or accessing wrong data |
+| **Provisioning / lifecycle** | User disabled at source yet still holds RP account/permissions | Delayed SCIM deprovision, JIT recreates account | Stale identity or privileges may persist |
+| **Key / metadata lifecycle** | RP and IdP keys or metadata out of sync | Stale JWKS cache, SAML signing certificate rollover | Widespread outages or risk of trusting wrong keys |
+| **Policy / assurance** | Authentication method or level fails requirements | Insufficient `acr`, authentication too old | Insufficient assurance for sensitive operations |
 
-Phân biệt hai kết quả: **federation authentication failed** nghĩa là RP không có bằng chứng hợp lệ để xác thực chủ thể; **authentication succeeded but authorization/provisioning failed** nghĩa là danh tính đã được xác minh nhưng ứng dụng không thể hoặc không được phép tạo quyền sử dụng. Không nên gộp cả hai thành “sai mật khẩu” hoặc tự động tạo account mới để né lỗi.
+Distinguish two outcomes: **federation authentication failed** means the RP lacks valid proof to authenticate the principal; **authentication succeeded but authorization/provisioning failed** means identity was verified, yet the application cannot or may not grant access. Never collapse both into "invalid password" or auto-create accounts to bypass errors.
 
-## 2. Luồng tin cậy và điểm có thể thất bại
+## 2. Trust flow and failure points
 
-Một luồng OIDC Authorization Code khái quát:
+A high-level OIDC Authorization Code flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng / Browser
-    participant RP as Ứng dụng RP
+    participant U as User / Browser
+    participant RP as RP Application
     participant IdP as Identity Provider
-    U->>RP: Bắt đầu đăng nhập
-    RP->>RP: Tạo state, nonce, PKCE và lưu transaction
-    RP-->>U: Redirect tới authorization endpoint
-    U->>IdP: Xác thực tại IdP
-    IdP-->>U: Redirect callback với authorization code + state
+    U->>RP: Initiate login
+    RP->>RP: Create state, nonce, PKCE, and store transaction
+    RP-->>U: Redirect to authorization endpoint
+    U->>IdP: Authenticate at IdP
+    IdP-->>U: Redirect callback with authorization code + state
     U->>RP: Callback
-    RP->>RP: Kiểm tra state và transaction
-    RP->>IdP: Back-channel đổi code + PKCE verifier
+    RP->>RP: Verify state and transaction
+    RP->>IdP: Back-channel exchange code + PKCE verifier
     IdP-->>RP: ID token / token response
-    RP->>RP: Verify signature, iss, aud, nonce, time và policy
-    RP->>RP: Map (iss, sub) tới account nội bộ
-    RP-->>U: Tạo session mới nếu tất cả bước hợp lệ
+    RP->>RP: Verify signature, iss, aud, nonce, time, and policy
+    RP->>RP: Map (iss, sub) to internal account
+    RP-->>U: Create new session if all steps pass
 ```
 
-Các điểm tin cậy cần được cấu hình rõ:
+Trust points that must be explicitly configured:
 
-- **Issuer/IdP:** định danh ổn định của bên phát hành; RP phải biết trước issuer được phép.
-- **Discovery/metadata:** mô tả endpoint, JWKS hoặc certificate và capability của IdP; nguồn lấy metadata phải được xác thực.
-- **Client/RP registration:** client ID, redirect URI, entity ID, ACS URL và phương thức client authentication.
-- **Protocol transaction:** `state`, `nonce`, PKCE verifier hoặc SAML request ID phải gắn với request login do RP tạo.
-- **Signed response:** chữ ký phải được kiểm tra bằng khóa của issuer đúng, trên đúng đối tượng được ký.
-- **Claims/conditions:** subject, audience, recipient, destination, thời gian và mức xác thực phải đáp ứng policy.
-- **Identity mapping:** định danh từ issuer được ánh xạ tới account nội bộ theo quy tắc rõ ràng.
-- **Session/authorization:** chỉ tạo phiên sau khi xác thực và mapping thành công; quyền được kiểm tra riêng.
+- **Issuer/IdP:** stable identifier of the issuing party; the RP must know permitted issuers in advance.
+- **Discovery/metadata:** describes endpoints, JWKS or certificates, and IdP capabilities; metadata sources must be authenticated.
+- **Client/RP registration:** client ID, redirect URI, entity ID, ACS URL, and client authentication method.
+- **Protocol transaction:** `state`, `nonce`, PKCE verifier, or SAML request ID must bind to an RP-created login request.
+- **Signed response:** signature must be verified with the right issuer's key, over the exact signed object.
+- **Claims/conditions:** subject, audience, recipient, destination, timestamps, and assurance level must satisfy policy.
+- **Identity mapping:** issuer-scoped identifier mapped to an internal account under clear rules.
+- **Session/authorization:** create a session only after authentication and mapping succeed; check permissions separately.
 
-Nếu một bước thất bại, RP cần dừng tại ranh giới đó. Không nên “thử tiếp” bằng cách bỏ qua signature, `aud`, `state` hoặc kiểm tra issuer để làm cho đăng nhập chạy được.
+If any step fails, the RP must halt at that boundary. Never "keep trying" by skipping signature, `aud`, `state`, or issuer checks just to make login work.
 
-## 3. OIDC failure: kiểm tra theo từng lớp
+## 3. OIDC failures: layer-by-layer inspection
 
-### 3.1. Discovery và issuer mismatch
+### 3.1. Discovery and issuer mismatch
 
-OIDC Discovery cung cấp metadata như `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri` và các capability. RP cần cấu hình issuer dự kiến và xác minh metadata lấy được thực sự thuộc issuer đó.
+OIDC Discovery provides metadata such as `issuer`, `authorization_endpoint`, `token_endpoint`, `jwks_uri`, and capabilities. The RP must configure the expected issuer and verify that fetched metadata actually belongs to that issuer.
 
-Các lỗi thường gặp:
+Common errors:
 
-- Issuer trong metadata khác issuer đã cấu hình, kể cả khác dấu `/` cuối URL.
-- Ứng dụng dùng URL discovery từ input do người dùng hoặc tenant tự khai mà không có allowlist/trust onboarding.
-- `jwks_uri` hoặc token endpoint được thay đổi qua redirect không mong đợi.
-- Môi trường staging dùng issuer/client ID của production hoặc ngược lại.
-- Multi-tenant RP không ràng buộc transaction với issuer đã chọn, dẫn đến mix-up giữa các IdP.
+- Issuer in metadata differs from configured issuer, even by a trailing `/` in the URL.
+- Application uses a discovery URL from user or tenant-supplied input without allowlist/trust onboarding.
+- `jwks_uri` or token endpoint changes via an unexpected redirect.
+- Staging environment uses production's issuer/client ID or vice versa.
+- Multi-tenant RP fails to bind the transaction to the chosen issuer, leading to mix-up between IdPs.
 
-**Cách xử lý:** so sánh issuer chính xác theo OIDC, dùng issuer allowlist và metadata từ nguồn tin cậy; tách cấu hình theo môi trường/tenant; không lấy `iss` từ ID token làm căn cứ tự động tải một JWKS bất kỳ rồi tin token đó. Nếu dùng nhiều issuer, transaction login phải ghi rõ issuer dự kiến và chỉ chấp nhận response từ issuer đó.
+**Remediation:** perform exact issuer comparison per OIDC, enforce an issuer allowlist and metadata from trusted sources; isolate configs per environment/tenant; never take `iss` from an ID token to dynamically fetch an arbitrary JWKS and trust that token. When supporting multiple issuers, the login transaction must record the expected issuer and accept responses only from that issuer.
 
-### 3.2. Authorization code, redirect URI và PKCE
+### 3.2. Authorization code, redirect URI, and PKCE
 
-Authorization code là mã ngắn hạn dùng một lần để đổi token. Các lỗi hay gặp:
+An authorization code is a short-lived, single-use code exchanged for tokens. Common errors:
 
-| Lỗi | Nguyên nhân có thể | Kiểm tra |
+| Error | Possible cause | Check |
 | --- | --- | --- |
-| `invalid_grant` | Code hết hạn, đã dùng, redirect URI không khớp hoặc PKCE verifier sai | Transaction ID, thời điểm callback, redirect URI đã đăng ký, verifier tương ứng |
-| `invalid_client` | Client authentication sai hoặc client ID/secret không đúng môi trường | Client registration, secret/certificate version và token endpoint auth method |
-| `redirect_uri_mismatch` | URI callback khác URI đăng ký, scheme/host/path/port lệch | URI chính xác theo cấu hình IdP, proxy và app |
-| PKCE verification failed | RP mất verifier, dùng transaction khác hoặc encoding sai | Ràng buộc verifier với state/session transaction, method `S256` |
-| Callback state missing/invalid | Session cookie không được gửi, state hết hạn hoặc callback bị giả | Cookie scope/SameSite, transaction store, state một lần |
+| `invalid_grant` | Expired code, already used, mismatched redirect URI, or wrong PKCE verifier | Transaction ID, callback timestamp, registered redirect URI, matching verifier |
+| `invalid_client` | Wrong client authentication or wrong environment's client ID/secret | Client registration, secret/certificate version, and token endpoint auth method |
+| `redirect_uri_mismatch` | Callback URI differs from registered URI, scheme/host/path/port mismatch | Exact URI per IdP, proxy, and app config |
+| PKCE verification failed | RP lost verifier, used another transaction, or encoding mismatch | Bind verifier to state/session transaction, `S256` method |
+| Callback state missing/invalid | Session cookie not sent, expired state, or forged callback | Cookie scope/SameSite, transaction store, single-use state |
 
-Không nới redirect URI thành wildcard hoặc redirect mở để chữa lỗi mismatch. Redirect URI cần khớp chính xác với client registration. Nếu RP dùng reverse proxy, xác định external scheme/host/path từ cấu hình proxy đáng tin cậy, không dựa vào `Host` hoặc `X-Forwarded-*` do client tự gửi.
+Never relax redirect URIs to wildcards or open redirects to fix mismatch errors. The redirect URI must match client registration exactly. If the RP sits behind a reverse proxy, derive external scheme/host/path from trusted proxy configuration, never from client-supplied `Host` or `X-Forwarded-*` headers.
 
-PKCE bảo vệ authorization code khỏi bị sử dụng bởi bên không có verifier. Với public client, dùng Authorization Code Flow + PKCE theo profile hiện hành. `state` vẫn cần để ràng buộc callback với transaction và chống CSRF/login injection; PKCE không thay thế mọi kiểm tra state/issuer.
+PKCE protects the authorization code from being redeemed by a party lacking the verifier. For public clients, use Authorization Code Flow + PKCE per current profiles. `state` is still required to bind the callback to the transaction and prevent CSRF/login injection; PKCE does not replace `state`/issuer checks.
 
-### 3.3. ID token signature và JWKS rotation
+### 3.3. ID token signature and JWKS rotation
 
-RP phải xác minh chữ ký ID token bằng khóa được tin cậy của issuer. Các lỗi thường gặp:
+The RP must verify the ID token signature using trusted issuer keys. Common errors:
 
-- `kid` trong JWT không tồn tại trong JWKS cache.
-- IdP vừa thêm khóa mới nhưng RP chưa refresh JWKS.
-- RP vẫn cache khóa cũ sau khi issuer đã ngừng sử dụng hoặc thu hồi nó.
-- Thuật toán token không nằm trong allowlist hoặc RP chấp nhận thuật toán theo header do token tự chọn.
-- JWKS được tải qua endpoint không đúng issuer hoặc không xác minh TLS.
-- JWT có cấu trúc hợp lệ nhưng chữ ký sai, key type không khớp hoặc key bị dùng sai mục đích.
+- `kid` in JWT is missing from the JWKS cache.
+- IdP recently added a new key, yet the RP has not refreshed its JWKS.
+- RP still caches an old key after the issuer retired or revoked it.
+- Token algorithm is outside the allowlist or the RP blindly accepts whatever algorithm the token header declares.
+- JWKS was fetched from an endpoint not belonging to the issuer or without TLS verification.
+- JWT is structurally valid, yet signature fails, key type mismatches, or key is used for the wrong purpose.
 
-**Cách xử lý key rollover:** dùng JWKS endpoint gắn với issuer đã cấu hình; hỗ trợ refresh có giới hạn khi gặp `kid` chưa biết; cache có TTL và cơ chế cập nhật; chỉ chấp nhận thuật toán đã định trước; kiểm tra chữ ký trước khi tin bất kỳ claim nào. Không tải JWKS từ URL trong header `jku` hoặc `x5u` do token không tin cậy cung cấp trừ khi giao thức/profile và policy cho phép rất rõ. Không bỏ qua signature verification khi JWKS endpoint tạm thời lỗi.
+**Handling key rollover:** use the JWKS endpoint tied to the configured issuer; support rate-limited refreshes on unknown `kid`; maintain cache TTLs and update mechanisms; accept only pre-approved algorithms; verify signatures before trusting any claims. Never fetch JWKS from URLs in `jku` or `x5u` headers supplied by untrusted tokens unless explicitly permitted by protocol/profile and policy. Never bypass signature verification when the JWKS endpoint is temporarily down.
 
-Nếu JWKS endpoint không khả dụng, có thể tiếp tục xác minh bằng khóa đã cache **chỉ khi khóa đó vẫn nằm trong trust policy và token đáp ứng mọi điều kiện khác**. Không dùng khóa chưa biết hoặc tự động chấp nhận token không chữ ký để duy trì availability.
+If the JWKS endpoint is unavailable, you may continue verifying with cached keys **only if those keys remain within trust policy and the token satisfies all other checks**. Never use unknown keys or accept unsigned tokens just to preserve availability.
 
-### 3.4. Kiểm tra claim bắt buộc
+### 3.4. Mandatory claim checks
 
-Một ID token có chữ ký hợp lệ vẫn có thể không dành cho RP hiện tại.
+A validly signed ID token might still not be meant for the current RP.
 
-| Claim/điều kiện | Kiểm tra | Lỗi nếu bỏ qua |
+| Claim/condition | Check | Risk if skipped |
 | --- | --- | --- |
-| `iss` | Khớp chính xác issuer dự kiến | Token từ IdP khác bị chấp nhận |
-| `aud` | Chứa client ID của RP; kiểm tra quy tắc audience theo OIDC | Token cấp cho ứng dụng khác bị dùng lại |
-| `azp` | Kiểm tra authorized party khi có nhiều audience theo quy tắc OIDC | Nhầm client được ủy quyền |
-| `exp` | Chưa hết hạn | Token cũ được chấp nhận |
-| `iat` | Thời điểm phát hành hợp lý theo policy | Token phát hành quá xa hoặc bất thường |
-| `nbf` | Đã tới thời điểm được phép dùng nếu claim xuất hiện | Token được dùng trước thời điểm hiệu lực |
-| `nonce` | Khớp nonce của transaction đăng nhập, khi RP đã gửi nonce | ID token bị replay hoặc gắn với login request khác |
-| `sub` | Có mặt, ổn định trong issuer và được dùng đúng phạm vi | Ánh xạ nhầm danh tính |
-| `auth_time` | Kiểm tra khi yêu cầu xác thực mới/`max_age` | Chấp nhận phiên IdP quá cũ cho thao tác nhạy cảm |
-| `acr` / `amr` | Đánh giá theo assurance policy nếu yêu cầu | Chấp nhận phương thức yếu hơn chính sách |
+| `iss` | Exact match to expected issuer | Token from another IdP accepted |
+| `aud` | Contains RP client ID; enforce OIDC audience rules | Token issued for another app reused |
+| `azp` | Verify authorized party when multiple audiences exist per OIDC rules | Wrong authorized client |
+| `exp` | Not expired | Stale token accepted |
+| `iat` | Reasonable issuance time per policy | Token issued too far in the past or anomalous |
+| `nbf` | Not before valid time if claim is present | Token used prematurely |
+| `nonce` | Matches login transaction's nonce when RP sent one | ID token replayed or bound to another login request |
+| `sub` | Present, stable within issuer, used in proper scope | Mis-mapped identity |
+| `auth_time` | Checked when fresh authentication/`max_age` is required | Stale IdP session accepted for sensitive action |
+| `acr` / `amr` | Evaluated per assurance policy if required | Weaker method accepted against policy |
 
-Không phải mọi claim đều bắt buộc trong mọi profile; verifier cần tuân theo OIDC Core và các profile mà hệ thống triển khai. Không tự thêm hoặc bỏ điều kiện theo cảm tính. Clock skew chỉ nên là biên nhỏ, được cấu hình và giám sát; không tăng cửa sổ thời gian lớn để che lỗi đồng hồ.
+Not all claims are mandatory in every profile; the verifier must adhere to OIDC Core and the profiles deployed by the system. Do not arbitrarily add or drop checks by guesswork. Clock skew should be a small, configured, monitored margin; never expand time windows to minutes/hours to mask clock issues.
 
-### 3.5. Nonce, state và response replay
+### 3.5. Nonce, state, and response replay
 
-`state` và `nonce` có vai trò khác nhau. `state` ràng buộc callback với giao dịch do RP khởi tạo; `nonce` gắn ID token với authentication request. Cả hai cần giá trị khó đoán, thời hạn ngắn và quản lý phía server. Transaction phải được tiêu thụ một lần.
+`state` and `nonce` serve different purposes. `state` binds the callback to the RP-initiated transaction; `nonce` binds the ID token to the authentication request. Both require unpredictable values, short lifetimes, and server-side management. Transactions must be consumed once.
 
-Nếu callback bị gửi lại, state/transaction đã tiêu thụ phải bị từ chối. Không tái sử dụng transaction sau lỗi token exchange; người dùng cần bắt đầu flow mới. Nếu client retry do timeout, xử lý code đã tiêu thụ theo giao thức và tạo transaction mới thay vì hạ kiểm tra replay.
+If a callback is replayed, the already-consumed state/transaction must be rejected. Do not reuse a transaction after a token exchange error; the user must start a fresh flow. If a client retries due to timeout, handle the already-consumed code per protocol and start a new transaction rather than relaxing replay checks.
 
-## 4. SAML failure: response, assertion và trust
+## 4. SAML failures: response, assertion, and trust
 
-SAML 2.0 thường dùng XML message được ký, có thể có assertion encryption và các binding như HTTP-Redirect hoặc HTTP-POST. RP/SP cần kiểm tra signature, issuer, audience, recipient, destination, request correlation và conditions.
+SAML 2.0 commonly uses signed XML messages, optionally with assertion encryption, and bindings such as HTTP-Redirect or HTTP-POST. The RP/SP must verify signature, issuer, audience, recipient, destination, request correlation, and conditions.
 
-### 4.1. Các trường cần kiểm tra
+### 4.1. Fields to check
 
-| Thành phần | Ý nghĩa | Lỗi phổ biến |
+| Component | Meaning | Common failures |
 | --- | --- | --- |
-| `Issuer` | Entity ID của IdP phát hành response/assertion | Nhận assertion từ IdP khác |
-| `Destination` | Endpoint nhận response | Response gửi tới ACS khác hoặc endpoint không được cấu hình |
-| `Recipient` | Đích nhận subject confirmation | Không khớp ACS URL của SP |
-| `Audience` | RP/SP được phép nhận assertion | Assertion của SP khác bị chấp nhận |
-| `InResponseTo` | Request ID mà response trả lời | Response không thuộc login request đang chờ |
-| `NotBefore` | Thời điểm assertion bắt đầu có hiệu lực | Đồng hồ lệch hoặc token chưa có hiệu lực |
-| `NotOnOrAfter` | Thời điểm assertion hết hiệu lực (exclusive) | Assertion cũ bị chấp nhận hoặc cửa sổ quá rộng |
-| `ID` | Định danh message/assertion | Không lưu replay cache hoặc ID bị dùng lại |
-| `NameID` | Định danh subject theo format/qualifier | Dùng email mutable hoặc sai phạm vi issuer |
-| Signature reference | Đối tượng XML được chữ ký bảo vệ | Signature wrapping hoặc kiểm tra sai node đã ký |
+| `Issuer` | Entity ID of the IdP issuing the response/assertion | Accepting assertions from another IdP |
+| `Destination` | Endpoint receiving the response | Response sent to wrong ACS or unconfigured endpoint |
+| `Recipient` | Target recipient of subject confirmation | Does not match the SP's ACS URL |
+| `Audience` | RP/SP allowed to consume the assertion | Assertion meant for another SP accepted |
+| `InResponseTo` | Request ID to which the response replies | Response does not match a pending login request |
+| `NotBefore` | Start time of assertion validity | Clock skew or token not yet valid |
+| `NotOnOrAfter` | Expiration time of assertion (exclusive) | Stale assertion accepted or overly wide window |
+| `ID` | Message/assertion identifier | Missing replay cache or ID reused |
+| `NameID` | Subject identifier per format/qualifier | Using mutable email or wrong issuer scope |
+| Signature reference | XML element protected by the signature | Signature wrapping or checking wrong signed node |
 
-### 4.2. Signature validation và XML Signature Wrapping
+### 4.2. Signature validation and XML Signature Wrapping
 
-SAML dùng XML Signature; việc xác minh phức tạp hơn so sánh một chuỗi chữ ký. RP phải dùng thư viện SAML được duy trì, kiểm tra signature trên đúng Response hoặc Assertion theo profile, xác minh certificate/key của đúng IdP và bảo đảm node được ứng dụng sử dụng chính là node đã được ký.
+SAML uses XML Signature; verification is far more complex than comparing a signature string. The RP must use a maintained SAML library, validate signatures on the right Response or Assertion per profile, verify the exact IdP's certificate/key, and ensure the node consumed by the application is the exact signed node.
 
-Các lỗi nguy hiểm:
+Dangerous mistakes:
 
-- Chỉ kiểm tra có phần tử `Signature` mà không xác minh chữ ký.
-- Xác minh một Assertion nhưng sau đó đọc subject từ Assertion khác chưa được ký.
-- Parser cho phép cấu trúc XML mơ hồ, duplicate ID hoặc external entity.
-- Chấp nhận thuật toán chữ ký yếu hoặc certificate do response tự gửi mà không đối chiếu metadata/trust.
-- Không kiểm tra audience, recipient, destination và conditions sau khi signature hợp lệ.
+- Checking only for the presence of a `Signature` element without verifying it.
+- Verifying one Assertion while subsequently reading the subject from another unsigned Assertion.
+- Allowing ambiguous XML structures, duplicate IDs, or external entities in the parser.
+- Accepting weak signature algorithms or certificates embedded in the response without checking metadata/trust.
+- Skipping audience, recipient, destination, and conditions after signature verification passes.
 
-**XML Signature Wrapping (XSW)** lợi dụng khác biệt giữa node được xác minh và node mà ứng dụng dùng. Hãy dùng thư viện SAML có kiểm tra signature reference và cấu trúc chuẩn; tắt DTD/external entities, hạn chế XML entity expansion, reject duplicate IDs và chỉ sử dụng object mà thư viện xác minh đã trả về. Không tự parse XML bằng XPath tùy tiện rồi lấy `NameID` từ node đầu tiên.
+**XML Signature Wrapping (XSW)** exploits discrepancies between the verified node and the node the application consumes. Use a SAML library that checks signature references and canonical structures; disable DTDs/external entities, restrict XML entity expansion, reject duplicate IDs, and consume only objects returned by the verifying library. Never manually parse XML with arbitrary XPath and grab `NameID` from the first node.
 
-### 4.3. Request correlation và unsolicited response
+### 4.3. Request correlation and unsolicited responses
 
-Trong SP-initiated SSO, SP tạo AuthnRequest với ID và lưu transaction. Response cần có `InResponseTo` khớp request ID chưa được tiêu thụ. Điều này giúp ngăn response được phát lại hoặc gắn vào phiên đăng nhập khác.
+In SP-initiated SSO, the SP creates an `AuthnRequest` with an ID and saves the transaction. The response must carry an `InResponseTo` matching an unconsumed request ID. This prevents responses from being replayed or injected into another login session.
 
-IdP-initiated SSO có thể không có request ID tương ứng. Nếu hỗ trợ, cần policy riêng, kiểm tra chặt issuer, audience, recipient, destination, time conditions, replay ID và CSRF/login injection. Không bật unsolicited response chỉ để né lỗi `InResponseTo` ở một luồng vốn được thiết kế SP-initiated.
+IdP-initiated SSO may lack a matching request ID. If supported, it requires a dedicated policy, strict checks on issuer, audience, recipient, destination, time conditions, replay IDs, and CSRF/login injection defenses. Never turn on unsolicited responses just to bypass an `InResponseTo` error in a flow designed as SP-initiated.
 
-### 4.4. SAML metadata và certificate rollover
+### 4.4. SAML metadata and certificate rollover
 
-Metadata mô tả entity ID, SSO/SLO endpoint, binding và signing/encryption certificates. Khi IdP thay signing certificate, SP cần cập nhật metadata hoặc trust registry trước thời điểm chuyển đổi theo kế hoạch. Các lỗi thường gặp:
+Metadata describes entity IDs, SSO/SLO endpoints, bindings, and signing/encryption certificates. When an IdP rotates its signing certificate, the SP must update metadata or its trust registry ahead of the scheduled cutover. Common errors:
 
-- SP chỉ lưu certificate cũ, không chấp nhận certificate mới đã công bố.
-- SP tin mọi certificate được nhúng trong response thay vì trust metadata đã xác minh.
-- Metadata hết hạn hoặc không được refresh; endpoint thay đổi nhưng SP vẫn gọi endpoint cũ.
-- Đồng bộ metadata không nhất quán giữa các replica.
+- SP holds only the old certificate and rejects the newly published certificate.
+- SP trusts any certificate embedded in the response rather than verified trust metadata.
+- Metadata expires or fails to refresh; endpoints changed yet the SP still calls the old endpoint.
+- Inconsistent metadata synchronization across replicas.
 
-Xác minh nguồn metadata và chữ ký metadata theo trust policy khi có; dùng kênh quản lý tin cậy để phân phối trust anchor. Có thể hỗ trợ overlap certificate cũ/mới trong thời gian rollover có kế hoạch, nhưng phải giới hạn thời gian và gỡ certificate cũ sau cutover. Nếu private key IdP bị compromise, không giữ certificate cũ chỉ để tránh gián đoạn.
+Verify metadata sources and metadata signatures per trust policy where available; use trusted management channels to distribute trust anchors. Supporting overlap of old/new certificates during planned rollovers is fine, provided it is time-bounded and the old certificate is removed post-cutover. If the IdP's private key is compromised, never keep the old certificate merely to avoid disruption.
 
-## 5. Clock skew và thời hạn assertion/token
+## 5. Clock skew and assertion/token lifetimes
 
-OIDC và SAML đều dựa vào thời gian. Đồng hồ lệch có thể gây lỗi đăng nhập hàng loạt hoặc tạo cửa sổ chấp nhận thông điệp quá rộng.
+Both OIDC and SAML rely on time. Clock drift can trigger widespread login outages or create excessively wide acceptance windows.
 
-Các dấu hiệu:
+Symptoms:
 
-- Token/assertion bị từ chối vì `exp`, `nbf`, `NotBefore` hoặc `NotOnOrAfter`.
-- Chỉ một nhóm node lỗi trong khi node khác đăng nhập được.
-- Lỗi xuất hiện sau khi VM/container khởi động lại hoặc mất NTP.
-- Log của IdP và RP cho thời gian phát hành/nhận chênh lệch lớn.
+- Tokens/assertions rejected due to `exp`, `nbf`, `NotBefore`, or `NotOnOrAfter`.
+- Only a subset of nodes fail while others succeed.
+- Errors appear after a VM/container restart or NTP loss.
+- IdP and RP logs show large discrepancies between issuance and receipt times.
 
-Khắc phục:
+Fixes:
 
-1. Đồng bộ thời gian host/container bằng NTP hoặc dịch vụ thời gian được quản lý.
-2. Log thời gian UTC ở cả issuer và RP, ghi rõ clock source/offset nếu có.
-3. Dùng clock skew nhỏ theo profile và risk policy; không nới rộng nhiều phút/giờ để che vấn đề.
-4. Kiểm tra token/assertion đã hết hạn thực sự hay do node sai giờ.
-5. Không bỏ qua `exp`, `nbf`, `NotBefore` hoặc `NotOnOrAfter` để làm luồng đăng nhập thành công.
+1. Synchronize host/container clocks with NTP or a managed time service.
+2. Log UTC timestamps at both issuer and RP, noting clock source/offset if available.
+3. Keep clock skew margins small per profile and risk policy; do not widen them by minutes/hours to hide drift.
+4. Check whether the token/assertion genuinely expired or a node's clock is off.
+5. Never skip `exp`, `nbf`, `NotBefore`, or `NotOnOrAfter` just to force logins to pass.
 
-## 6. Identity mapping: xác thực đúng nhưng đăng nhập nhầm account
+## 6. Identity mapping: right authentication, wrong account
 
-Một lỗi federation nghiêm trọng xảy ra khi IdP xác thực người dùng đúng, nhưng RP liên kết assertion với account nội bộ sai. Đây là lỗi **identity mapping**, không phải lỗi chữ ký.
+A severe federation failure occurs when the IdP authenticates the user accurately, yet the RP binds the assertion to the wrong internal account. This is an **identity mapping** failure, not a signature failure.
 
-### OIDC: dùng `(iss, sub)`
+### OIDC: use `(iss, sub)`
 
-Định danh OIDC ổn định trong phạm vi issuer là cặp `(iss, sub)`. `sub` có thể pairwise và khác nhau giữa các client; cùng một email ở hai issuer không có nghĩa là cùng một người. Không dùng email làm khóa liên kết duy nhất.
+The stable issuer-scoped OIDC identifier is the `(iss, sub)` pair. `sub` can be pairwise and differ across clients; identical emails across two issuers do not mean the same person. Never use email as the sole linking key.
 
-Ví dụ:
+Example:
 
-| Issuer | Subject | Email | Cách hiểu |
+| Issuer | Subject | Email | Interpretation |
 | --- | --- | --- | --- |
-| `https://id.company-a.example` | `00u123` | `mai@example.com` | Chủ thể của IdP A |
-| `https://id.partner.example` | `u-778` | `mai@example.com` | Chủ thể khác ở IdP B cho dù email giống |
+| `https://id.company-a.example` | `00u123` | `mai@example.com` | Principal at IdP A |
+| `https://id.partner.example` | `u-778` | `mai@example.com` | Distinct principal at IdP B despite matching email |
 
-Nếu RP dùng email để tự động hợp nhất hai bản ghi, một thay đổi email hoặc tài khoản trùng có thể dẫn tới account takeover. Hãy lưu issuer và subject đã xác minh, cùng mapping nội bộ ổn định.
+If the RP uses email to auto-merge two records, an email change or colliding account can lead to account takeover. Store verified issuer and subject alongside a stable internal mapping.
 
-### SAML: entity ID và NameID
+### SAML: entity ID and NameID
 
-SAML subject thường được biểu diễn bằng `NameID` với Format, NameQualifier và SPNameQualifier tùy profile. Cần chọn định danh bền vững theo hợp đồng federation. Email-address NameID có thể thay đổi; không nên mặc định email là immutable ID. Mapping nên bao gồm IdP entity ID và giá trị subject trong phạm vi đã định nghĩa.
+A SAML subject is typically expressed via `NameID` with Format, `NameQualifier`, and `SPNameQualifier` per profile. Select a durable identifier under the federation contract. An `emailAddress` `NameID` can change; never assume email is an immutable ID. Mappings should incorporate the IdP entity ID and subject value within the defined scope.
 
-### Account linking phải có ý định rõ ràng
+### Account linking must express explicit intent
 
-Nếu người dùng muốn liên kết một IdP mới với account hiện có:
+If a user wants to link a new IdP to an existing account:
 
-1. Xác thực account hiện tại bằng phương thức đã tin cậy.
-2. Bắt đầu transaction linking mới, gắn với subject và session hiện tại.
-3. Xác minh callback từ issuer được yêu cầu, đúng `state`/`nonce` hoặc SAML correlation.
-4. Kiểm tra subject `(iss, sub)` hoặc SAML identifier chưa được liên kết với account khác.
-5. Ghi audit, thông báo và cho phép gỡ liên kết theo policy.
+1. Authenticate the existing account using a trusted method.
+2. Initiate a fresh linking transaction tied to the current subject and session.
+3. Verify the callback from the requested issuer, checking `state`/`nonce` or SAML correlation.
+4. Confirm the `(iss, sub)` or SAML identifier is not already linked to another account.
+5. Audit, notify, and permit unlinking per policy.
 
-Không tự liên kết chỉ vì email trùng, kể cả khi claim `email_verified=true`, trừ khi có một policy được đánh giá kỹ và có bằng chứng bổ sung đủ mạnh. Việc email được xác minh tại một IdP không chứng minh email đó là khóa bất biến hoặc người dùng sở hữu account nội bộ cùng địa chỉ.
+Never auto-link solely on matching email, even when `email_verified=true`, unless governed by a carefully evaluated policy with sufficiently strong corroborating proof. An email verified at one IdP does not prove that email is an immutable key or that the user owns an existing internal account with that address.
 
-## 7. Provisioning và deprovisioning không phải authentication
+## 7. Provisioning and deprovisioning are not authentication
 
-Federation authentication xác minh người dùng tại thời điểm đăng nhập. **Provisioning** tạo/cập nhật account và nhóm/quyền tại RP; **deprovisioning** vô hiệu hoặc xóa quyền khi người dùng rời tổ chức. SCIM thường được dùng để đồng bộ lifecycle, nhưng một sự kiện SCIM không thay thế việc xác minh token đăng nhập.
+Federated authentication verifies the user at login time. **Provisioning** creates/updates accounts and groups/permissions at the RP; **deprovisioning** disables or removes access when users leave the organization. SCIM is often used to synchronize lifecycles, yet a SCIM event does not replace verifying login tokens.
 
-Các lỗi phổ biến:
+Common mistakes:
 
-- Người dùng bị disable tại IdP nhưng RP vẫn giữ account active do deprovision event bị trễ.
-- JIT provisioning tự tạo account chỉ dựa trên claim chưa được kiểm tra đầy đủ.
-- Group/role claim cũ vẫn được cache trong session sau khi quyền tại IdP thay đổi.
-- Mapping group không rõ namespace dẫn đến người dùng được cấp role admin ngoài ý muốn.
-- Account đã xóa được tạo lại tự động bằng email cũ mà không qua quy trình phê duyệt.
+- User is disabled at the IdP, yet the RP keeps the account active due to delayed deprovisioning events.
+- JIT provisioning auto-creates accounts solely from insufficiently validated claims.
+- Stale group/role claims remain cached in sessions after permissions changed at the IdP.
+- Namespace-unaware group mappings unintentionally grant users admin roles.
+- Deleted accounts get auto-recreated using an old email without approval workflows.
 
-Kiểm soát:
+Controls:
 
-- Chỉ provisioning từ issuer/tenant đã được tin cậy và sau khi xác minh thông điệp.
-- Map group/role theo allowlist và namespace rõ ràng; không ánh xạ mọi group claim thành role nội bộ.
-- Có quy trình deprovisioning đáng tin cậy, retry, audit và giám sát event trễ.
-- Kiểm tra account state tại thời điểm tạo session và trước thao tác nhạy cảm.
-- Xác định cách thu hồi session/token khi account bị disable; deprovisioning không tự làm JWT đã phát hành hết hiệu lực nếu API không kiểm tra state.
+- Provision only from trusted issuers/tenants and after message verification.
+- Map groups/roles via allowlists and explicit namespaces; never map every group claim into internal roles.
+- Maintain reliable deprovisioning workflows, retries, audits, and late-event monitoring.
+- Check account state at session creation and before sensitive actions.
+- Define how sessions/tokens are revoked upon account disablement; deprovisioning does not automatically invalidate already-issued JWTs if APIs fail to check state.
 
-## 8. Assurance, MFA và step-up qua federation
+## 8. Assurance, MFA, and step-up across federation
 
-RP có thể yêu cầu IdP thực hiện xác thực mới hoặc mức assurance nhất định. Trong OIDC, `max_age`, `auth_time`, `acr` và `amr` có thể tham gia policy. Trong SAML, AuthnContext có thể mô tả context xác thực. RP cần hiểu ý nghĩa theo profile và hợp đồng với IdP.
+The RP may ask the IdP for fresh authentication or a specific assurance level. In OIDC, `max_age`, `auth_time`, `acr`, and `amr` can participate in policy. In SAML, `AuthnContext` can describe authentication context. The RP must understand semantics per profile and IdP contract.
 
-Những lỗi cần tránh:
+Mistakes to avoid:
 
-- Chỉ thấy ID token hợp lệ là cho rằng người dùng vừa nhập MFA.
-- Tin `amr` hoặc `acr` mà không có mapping policy rõ với IdP.
-- Không kiểm tra `auth_time` khi yêu cầu reauthentication gần đây.
-- Yêu cầu step-up nhưng IdP không hỗ trợ mức context đó, rồi RP âm thầm hạ yêu cầu.
-- Dùng claim assurance từ issuer khác mà không kiểm tra issuer và profile.
+- Assuming a valid ID token implies the user just entered MFA.
+- Trusting `amr` or `acr` without a clear mapping policy with the IdP.
+- Skipping `auth_time` checks when recent reauthentication is required.
+- Requesting step-up when the IdP does not support that context level, and having the RP silently downgrade the requirement.
+- Using assurance claims from another issuer without verifying issuer and profile.
 
-Nếu thao tác cần assurance cao, RP phải yêu cầu điều kiện phù hợp và từ chối nếu IdP không thể đáp ứng. Có thể cung cấp luồng xác thực nội bộ khác, nhưng không được giả vờ rằng federation yếu hơn đã đáp ứng yêu cầu mạnh.
+If an operation requires high assurance, the RP must demand matching conditions and reject if the IdP cannot meet them. Alternative internal authentication flows may be offered, yet weaker federation must never be treated as meeting strong requirements.
 
-## 9. Availability failure: IdP không khả dụng thì làm gì?
+## 9. Availability failures: what to do when the IdP is down?
 
-IdP timeout hoặc outage là lỗi availability, không phải lý do để bỏ kiểm tra xác thực. Chính sách nên phân biệt:
+An IdP timeout or outage is an availability failure, never a reason to drop authentication checks. Policies should distinguish:
 
-| Tình huống | Hành vi an toàn thường dùng |
+| Situation | Common safe behavior |
 | --- | --- |
-| Người dùng chưa có session, IdP không truy cập được | Không tạo phiên mới; hiển thị lỗi có thể thử lại |
-| Người dùng có session RP còn hiệu lực | Có thể tiếp tục session theo idle/absolute timeout và policy hiện tại |
-| JWKS endpoint tạm lỗi nhưng cache có key tin cậy | Có thể xác minh token bằng key đã cache còn trong trust policy và token còn hạn |
-| `kid` chưa biết, JWKS endpoint không truy cập được | Từ chối token đó; không dùng khóa không xác minh |
-| Introspection endpoint lỗi | Fail-closed cho thao tác nhạy cảm; policy degraded mode phải được định nghĩa trước |
-| SCIM/deprovisioning event trễ | Theo dõi queue và xử lý; giới hạn quyền/session theo chính sách, không giả định user vẫn hợp lệ vô hạn |
-| Logout endpoint của IdP lỗi | Kết thúc local RP session và ghi nhận global logout chưa hoàn tất nếu protocol yêu cầu phối hợp |
+| User has no session, IdP unreachable | Do not create a new session; display a retryable error |
+| User has a valid RP session | May continue session within current idle/absolute timeouts and policy |
+| JWKS endpoint temporarily fails, cached trusted key exists | May verify tokens with cached key while within trust policy and token is valid |
+| Unknown `kid`, JWKS endpoint unreachable | Reject that token; never use unverified keys |
+| Introspection endpoint fails | Fail closed for sensitive operations; pre-define degraded-mode policy |
+| SCIM/deprovisioning event delayed | Monitor queue and process; constrain permissions/sessions per policy rather than assuming indefinite validity |
+| IdP logout endpoint fails | End local RP session and record incomplete global logout if protocol requires coordination |
 
-Không nên lưu password người dùng để đăng nhập thay IdP khi IdP outage. Nếu có local break-glass account cho quản trị khẩn cấp, nó phải là một cơ chế riêng: ít tài khoản, credential riêng, bảo vệ mạnh, giám sát và audit, không tự động biến thành fallback cho mọi người dùng federation.
+Never store users' passwords to sign them in on the IdP's behalf during an outage. If local break-glass accounts exist for emergency administration, they must be a separate mechanism: very few accounts, dedicated credentials, strong protection, monitoring, and auditing—never an automatic fallback for general federated users.
 
-### Fail-open và fail-closed
+### Fail-open vs. fail-closed
 
-- **Fail-closed:** từ chối khi không xác minh được issuer, signature, audience, replay hoặc trạng thái cần thiết. Đây là lựa chọn phù hợp với quyết định xác thực nhạy cảm.
-- **Degraded operation có kiểm soát:** cho phép session RP đã được xác minh trước đó tiếp tục tới hạn policy, nhưng không tạo session mới nếu IdP không xác minh được.
-- **Fail-open tùy tiện:** chấp nhận response không ký, token hết hạn hoặc claim không kiểm tra để duy trì availability. Đây là lỗi thiết kế nguy hiểm.
+- **Fail-closed:** reject when issuer, signature, audience, replay, or required state cannot be verified. This is the right default for sensitive authentication decisions.
+- **Controlled degraded operation:** allow previously verified RP sessions to continue until policy expiry, while refusing to create new sessions if the IdP cannot be verified.
+- **Arbitrary fail-open:** accepting unsigned responses, expired tokens, or unchecked claims to keep availability up. This is a dangerous design flaw.
 
-## 10. Thông báo lỗi và logging an toàn
+## 10. Safe error messages and logging
 
-Người dùng không cần thấy chi tiết nội bộ như `kid`, certificate fingerprint, token claim hoặc cấu hình tenant. Nhưng đội vận hành cần log đủ để xác định điểm thất bại.
+Users do not need internal details like `kid`, certificate fingerprints, token claims, or tenant configurations. Operations teams, however, need sufficient logs to pinpoint where a flow broke.
 
-### Thông báo cho người dùng
+### Messages for users
 
-Thông báo nên rõ và không tiết lộ dữ liệu nhạy cảm:
+Messages should be clear without leaking sensitive data:
 
-- “Không thể hoàn tất đăng nhập qua nhà cung cấp danh tính. Vui lòng thử lại hoặc liên hệ bộ phận hỗ trợ.”
-- “Tài khoản đã được xác thực nhưng chưa được cấp quyền sử dụng ứng dụng. Vui lòng liên hệ quản trị viên tổ chức.”
-- “Phiên đăng nhập đã hết hạn. Hãy bắt đầu lại quy trình đăng nhập.”
+- "Unable to complete sign-in through your identity provider. Please try again or contact support."
+- "Your account was authenticated, but you have not been granted access to this application. Please contact your organization administrator."
+- "Your login session has expired. Please start the sign-in process again."
 
-Không hiển thị raw SAML response, JWT, exception stack, issuer secret, client secret hoặc nội dung claim đầy đủ trong browser.
+Never display raw SAML responses, JWTs, exception stacks, issuer secrets, client secrets, or full claim payloads in the browser.
 
-### Trường log nên có
+### Recommended log fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `correlation_id` / `transaction_id` | Nối các bước redirect, callback, token exchange và verifier |
-| `protocol` / `issuer_id` | Biết OIDC hay SAML và IdP cấu hình nào đang dùng |
-| `client_id` / `entity_id` | Xác định RP/SP registration |
-| `stage` | `callback`, `code_exchange`, `signature`, `claims`, `mapping`, `provisioning`... |
-| `failure_code` | Mã lỗi nội bộ đã chuẩn hóa |
-| `kid` hoặc certificate fingerprint | Hỗ trợ điều tra key rollover; không ghi private key |
-| `clock_offset` / timestamp | Phân tích lỗi thời gian |
-| `region` / `node` | Phát hiện cấu hình lệch giữa replica |
+| `correlation_id` / `transaction_id` | Links redirect, callback, token exchange, and verifier steps |
+| `protocol` / `issuer_id` | Identifies OIDC vs. SAML and which configured IdP is involved |
+| `client_id` / `entity_id` | Identifies RP/SP registration |
+| `stage` | `callback`, `code_exchange`, `signature`, `claims`, `mapping`, `provisioning`, etc. |
+| `failure_code` | Standardized internal error code |
+| `kid` or certificate fingerprint | Aids key rollover investigation; never log private keys |
+| `clock_offset` / timestamp | Analyzes timing discrepancies |
+| `region` / `node` | Detects config drift across replicas |
 | `decision` | `REJECTED`, `RETRYABLE`, `MAPPED`, `SESSION_CREATED` |
 
-Không log authorization code, access/refresh token, ID token nguyên vẹn, session cookie, client secret, private key hoặc raw assertion chứa PII. Nếu cần dấu vết, ghi identifier đã che/hash theo policy và giới hạn quyền truy cập log.
+Never log authorization codes, access/refresh tokens, full ID tokens, session cookies, client secrets, private keys, or raw assertions containing PII. If correlation traces are needed, record masked/hashed identifiers per policy and restrict log access.
 
-## 11. Quy trình troubleshooting theo thứ tự
+## 11. Ordered troubleshooting workflow
 
-Khi người dùng báo “SSO không đăng nhập được”, tránh thay đổi nhiều cấu hình cùng lúc. Dùng `correlation_id` để lần theo một giao dịch.
+When users report "SSO login isn't working," avoid changing multiple settings at once. Use `correlation_id` to trace a single transaction.
 
-1. **Xác định phạm vi:** một user, một tenant, một RP, một IdP, một region hay tất cả? Lỗi bắt đầu từ lúc nào và có thay đổi metadata/key/deployment gần đó không?
-2. **Kiểm tra transaction:** callback có đúng state/request ID, chưa hết hạn và chưa được dùng không? Có dấu hiệu browser cookie không được gửi vì SameSite/host scope không?
-3. **Kiểm tra transport:** DNS, TLS, hostname, proxy, redirect URI và endpoint IdP có truy cập được không?
-4. **Kiểm tra trust metadata:** issuer/entity ID, client ID, ACS/redirect URI, JWKS/certificate và metadata version có khớp cấu hình không?
-5. **Kiểm tra chữ ký:** đúng issuer key, `kid`, algorithm, signature reference và certificate validity không? Nếu lỗi sau key rollover, xác minh JWKS/metadata refresh.
-6. **Kiểm tra claim/conditions:** audience, recipient, destination, nonce, InResponseTo, expiry và assurance có đạt không?
-7. **Kiểm tra mapping:** subject đã được liên kết chưa? Có dùng email làm khóa không? Account có active và đúng tenant không?
-8. **Kiểm tra provisioning/authorization:** group mapping, SCIM state, role và policy có cho phép không?
-9. **Kiểm tra phân tán:** các node có cùng config, trust bundle, clock và cache version không?
-10. **Xác minh sau sửa:** chạy một transaction mới, kiểm tra session được tạo đúng subject, token/session cũ không được hồi sinh và audit không có dữ liệu bí mật.
+1. **Determine scope:** one user, one tenant, one RP, one IdP, one region, or everyone? When did errors begin, and were there recent metadata/key/deployment changes?
+2. **Inspect transaction:** did the callback carry a valid, unexpired, unused state/request ID? Are browser cookies missing due to `SameSite`/host scope?
+3. **Inspect transport:** are DNS, TLS, hostnames, proxies, redirect URIs, and IdP endpoints reachable?
+4. **Inspect trust metadata:** do issuer/entity ID, client ID, ACS/redirect URI, JWKS/certificates, and metadata versions match config?
+5. **Inspect signature:** right issuer key, `kid`, algorithm, signature reference, and certificate validity? If failing after a key rollover, verify JWKS/metadata refresh.
+6. **Inspect claims/conditions:** do audience, recipient, destination, nonce, `InResponseTo`, expiry, and assurance pass?
+7. **Inspect mapping:** is the subject already linked? Was email used as a key? Is the account active and in the right tenant?
+8. **Inspect provisioning/authorization:** do group mappings, SCIM state, roles, and policies allow access?
+9. **Inspect distributed state:** do all nodes share the same config, trust bundle, clock, and cache version?
+10. **Verify after fix:** run a fresh transaction, confirm the session is created for the exact subject, confirm old tokens/sessions were not resurrected, and verify logs hold no secrets.
 
-### Bảng triệu chứng → nguyên nhân có thể
+### Symptom → probable cause table
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common cause | First check |
 | --- | --- | --- |
-| Redirect login lặp vô hạn | Cookie callback không được gửi, state không lưu/không khớp, session store lỗi | Cookie host/SameSite/Secure, transaction store và callback URL |
-| OIDC `invalid_grant` | Code đã dùng/hết hạn, PKCE hoặc redirect URI sai | Code exchange correlation, verifier và exact redirect URI |
-| OIDC unknown `kid` | JWKS rollover/cache stale hoặc issuer sai | Issuer đã cấu hình, JWKS refresh, key set và cache TTL |
-| OIDC invalid audience | Client ID hoặc token được cấp cho RP khác | `aud`, `azp`, client registration/environment |
-| OIDC nonce mismatch | Callback/ID token thuộc transaction khác hoặc nonce bị mất | Transaction store, nonce binding và parallel tabs |
-| SAML `InResponseTo` mismatch | Response không thuộc AuthnRequest đang chờ, request ID mất hoặc unsolicited response | SP-initiated transaction store, request ID và IdP mode |
-| SAML signature invalid | Cert cũ/mới, sai trust metadata, XML signature handling | Metadata version, signing cert, signature reference |
-| SAML audience/recipient mismatch | IdP và SP cấu hình khác entity ID/ACS | SP entity ID, ACS URL và metadata |
-| Token/assertion not yet valid/expired | Clock skew hoặc transaction quá cũ | NTP/clock offset và claim timestamps |
-| Xác thực thành công nhưng account không tồn tại | JIT/provisioning hoặc identity mapping chưa thiết lập | `(iss, sub)`/NameID mapping và provisioning status |
-| Người dùng vào nhầm account | Mapping theo email hoặc issuer bị trộn | Stable subject mapping, issuer binding và account linking audit |
-| User bị disable vẫn đăng nhập | Deprovision trễ hoặc RP không kiểm tra account state | SCIM events, local account status, active sessions/tokens |
-| Chỉ một node lỗi | Config/clock/JWKS cache/trust store lệch | So sánh node, region, config version và cache |
+| Infinite login redirect loop | Callback cookie not sent, state lost/mismatched, broken session store | Cookie host/`SameSite`/`Secure`, transaction store, and callback URL |
+| OIDC `invalid_grant` | Code used/expired, wrong PKCE or redirect URI | Code exchange correlation, verifier, and exact redirect URI |
+| OIDC unknown `kid` | JWKS rollover/stale cache or wrong issuer | Configured issuer, JWKS refresh, key set, and cache TTL |
+| OIDC invalid audience | Wrong client ID or token issued for another RP | `aud`, `azp`, client registration/environment |
+| OIDC nonce mismatch | Callback/ID token from another transaction or lost nonce | Transaction store, nonce binding, and parallel tabs |
+| SAML `InResponseTo` mismatch | Response not matching pending `AuthnRequest`, lost request ID, or unsolicited response | SP-initiated transaction store, request ID, and IdP mode |
+| SAML invalid signature | Old/new cert mismatch, wrong trust metadata, XML signature handling | Metadata version, signing cert, signature reference |
+| SAML audience/recipient mismatch | IdP and SP configured with differing entity ID/ACS | SP entity ID, ACS URL, and metadata |
+| Token/assertion not yet valid/expired | Clock skew or stale transaction | NTP/clock offset and claim timestamps |
+| Auth succeeded but account missing | JIT/provisioning or identity mapping not configured | `(iss, sub)`/`NameID` mapping and provisioning status |
+| User lands in wrong account | Email-based mapping or mixed-up issuers | Stable subject mapping, issuer binding, and account linking audit |
+| Disabled user still logs in | Delayed deprovision or RP skips account state check | SCIM events, local account status, active sessions/tokens |
+| Only one node fails | Config/clock/JWKS cache/trust store drift | Compare nodes, regions, config versions, and caches |
 
-## 12. Pseudocode Java: xác minh OIDC trước khi tạo session
+## 12. Java pseudocode: verifying OIDC before creating a session
 
-Đoạn dưới minh họa trách nhiệm và thứ tự kiểm tra; không thay thế thư viện OIDC/JWT đã được duy trì.
+The snippet below illustrates responsibilities and check ordering; it does not replace a maintained OIDC/JWT library.
 
 ```java
 LoginResult completeFederatedLogin(Callback callback) {
-    // Transaction được tạo khi RP bắt đầu login, lưu server-side và dùng một lần.
+    // Transaction was created when RP initiated login, stored server-side, and single-use.
     LoginTransaction tx = transactions.consumeOnce(callback.state());
     if (tx == null || tx.isExpired(clock.instant())) return DENY;
 
-    // Issuer phải là issuer đã chọn khi bắt đầu transaction.
+    // Issuer must be the issuer chosen when the transaction began.
     TrustedProvider provider = providerRegistry.find(tx.expectedIssuer());
     if (provider == null) return DENY;
 
-    // Đổi code qua TLS đã xác minh; dùng exact redirect URI và PKCE verifier.
+    // Exchange code over verified TLS; use exact redirect URI and PKCE verifier.
     TokenResponse tokens = oidcClient.exchangeCode(
         provider,
         callback.code(),
@@ -386,7 +386,7 @@ LoginResult completeFederatedLogin(Callback callback) {
     );
     if (idToken == null) return DENY;
 
-    // Identity key trong issuer scope; không tự map chỉ bằng email.
+    // Identity key scoped to issuer; never auto-map solely by email.
     FederatedSubject key = new FederatedSubject(
         idToken.issuer(), idToken.subject()
     );
@@ -397,69 +397,69 @@ LoginResult completeFederatedLogin(Callback callback) {
         return STEP_UP_REQUIRED;
     }
 
-    // Tạo session mới sau khi signature, claims, mapping và policy đều đạt.
+    // Create a new session only after signature, claims, mapping, and policy pass.
     return sessions.createNew(account.id(), account.tenantId(), idToken.authContext());
 }
 ```
 
-Khi triển khai:
+Implementation notes:
 
-- `consumeOnce` cần xử lý transaction đồng thời và state replay.
-- OIDC verifier phải xác minh chữ ký, `iss`, `aud`, `azp` khi áp dụng, `exp`, `iat`, `nbf`, `nonce` và thuật toán theo profile.
-- Provider metadata/JWKS chỉ lấy từ issuer đã được onboard; xử lý `kid` rotation có giới hạn và không hạ kiểm tra chữ ký.
-- `FederatedSubject` phải lưu issuer + subject theo quy tắc mapping; email chỉ là thuộc tính hồ sơ.
-- Không log token response hoặc authorization code.
-- Authorization sau login vẫn phải kiểm tra role, tenant, resource và action.
+- `consumeOnce` must handle concurrent transactions and state replay.
+- The OIDC verifier must verify signature, `iss`, `aud`, `azp` when applicable, `exp`, `iat`, `nbf`, `nonce`, and algorithms per profile.
+- Fetch provider metadata/JWKS only from onboarded issuers; handle `kid` rotation with rate limits and never weaken signature checks.
+- `FederatedSubject` must store issuer + subject per mapping rules; email is only a profile attribute.
+- Never log token responses or authorization codes.
+- Post-login authorization must still check roles, tenants, resources, and actions.
 
-## 13. Ma trận kiểm thử federation failure
+## 13. Federation failure test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| OIDC issuer khác issuer trong transaction | Từ chối, không tạo session |
-| ID token signature sai hoặc `kid` không có trong trusted JWKS | Từ chối; refresh JWKS có giới hạn nếu phù hợp |
-| JWKS endpoint timeout nhưng có key tin cậy trong cache | Chỉ tiếp tục nếu key cache còn hợp lệ theo policy và token qua mọi kiểm tra |
-| OIDC `aud`/`azp` không đúng client | Từ chối |
-| OIDC nonce hoặc state bị thiếu/sai/đã dùng | Từ chối replay hoặc transaction không hợp lệ |
-| Authorization code đã được dùng hoặc PKCE verifier sai | Token exchange thất bại; không tạo phiên |
-| Redirect URI không khớp registration | Từ chối; không dùng wildcard để chữa |
-| SAML signature không hợp lệ | Từ chối |
-| SAML signature hợp lệ nhưng audience/recipient/destination sai | Từ chối |
-| SAML `InResponseTo` không khớp request đang chờ | Từ chối SP-initiated response |
-| SAML assertion ID đã được dùng | Từ chối replay |
-| XML có duplicate ID hoặc cấu trúc signature wrapping bất thường | Parser/verifier từ chối |
-| Assertion/token nằm ngoài time window | Từ chối; kiểm tra clock trước khi thay policy |
-| OIDC/SAML subject có email trùng account khác | Không tự liên kết; yêu cầu quy trình linking rõ |
-| Account bị disable nhưng IdP vẫn xác thực thành công | RP từ chối tạo session hoặc giới hạn theo policy |
-| SCIM deprovision event bị trễ | Cảnh báo/điều phối; không bỏ qua account state cho thao tác nhạy cảm |
-| IdP outage, người dùng chưa có RP session | Không tạo phiên mới từ dữ liệu không xác minh |
-| IdP outage, RP session hiện tại còn hợp lệ | Tiếp tục trong idle/absolute timeout theo policy |
-| Một node có JWKS/metadata/clock khác node khác | Phát hiện drift; không nới kiểm tra để che lỗi |
-| Token raw xuất hiện trong log | Redaction test phát hiện và chặn ghi credential |
+| OIDC issuer differs from transaction issuer | Reject, do not create session |
+| Invalid ID token signature or `kid` absent from trusted JWKS | Reject; rate-limited JWKS refresh if appropriate |
+| JWKS endpoint times out yet trusted cached key exists | Proceed only if cached key remains valid per policy and token passes all checks |
+| Wrong OIDC `aud`/`azp` for client | Reject |
+| Missing/wrong/reused OIDC nonce or state | Reject replay or invalid transaction |
+| Reused authorization code or wrong PKCE verifier | Token exchange fails; no session created |
+| Redirect URI mismatches registration | Reject; never fix with wildcards |
+| Invalid SAML signature | Reject |
+| Valid SAML signature yet wrong audience/recipient/destination | Reject |
+| SAML `InResponseTo` mismatches pending request | Reject SP-initiated response |
+| Reused SAML assertion ID | Reject replay |
+| XML with duplicate IDs or anomalous signature wrapping structure | Parser/verifier rejects |
+| Assertion/token outside time window | Reject; check clocks before changing policy |
+| OIDC/SAML subject shares email with another account | Do not auto-link; require explicit linking workflow |
+| Account disabled while IdP still authenticates | RP refuses session creation or restricts per policy |
+| Delayed SCIM deprovision event | Alert/reconcile; never skip account state on sensitive actions |
+| IdP outage, user has no RP session | Do not create new session from unverified data |
+| IdP outage, existing RP session still valid | Continue within idle/absolute timeouts per policy |
+| One node has differing JWKS/metadata/clock from peers | Detect drift; never relax checks to hide errors |
+| Raw token appears in logs | Redaction test catches and blocks credential logging |
 
-### Tình huống thực hành
+### Practice scenario
 
-Một ứng dụng đa tenant hỗ trợ hai IdP OIDC. Sau đợt xoay khóa ở IdP B, một số node báo `unknown kid`; đội vận hành tạm bỏ qua kiểm tra chữ ký để người dùng tiếp tục đăng nhập. Một người dùng khác có email giống người dùng ở IdP A và được ứng dụng tự động liên kết vào cùng account nội bộ. Sau đó người dùng bị disable ở IdP B nhưng vẫn truy cập được bằng session RP cũ.
+A multi-tenant application supports two OIDC IdPs. Following a key rotation at IdP B, several nodes report `unknown kid`; operators temporarily disable signature verification so users can keep signing in. Another user shares an email address with a user in IdP A and is auto-linked by the application into the same internal account. Later, that user is disabled in IdP B yet keeps accessing the system via an existing RP session.
 
-**Yêu cầu:** xác định các lỗi và đề xuất cách khắc phục theo mức độ ưu tiên.
+**Task:** identify the flaws and propose prioritized remediations.
 
-**Hướng giải:**
+**Solution guide:**
 
-1. Khôi phục bắt buộc xác minh chữ ký; không chấp nhận token có `kid` chưa được xác minh. Kiểm tra issuer B, JWKS endpoint, key rollover và cache drift giữa các node.
-2. Refresh JWKS từ endpoint gắn với issuer B đã được onboard, với retry/rate limit; chỉ chấp nhận key mới sau khi xác minh nguồn và thuật toán.
-3. Ràng buộc mỗi transaction với issuer đã chọn; kiểm tra `iss`, `aud`, `azp`, `nonce`, state, thời hạn và PKCE.
-4. Gỡ auto-link theo email; dùng `(iss, sub)` làm federated identity key và thực hiện account linking có xác thực lại, ý định rõ và audit.
-5. Xử lý deprovisioning: cập nhật account state, thu hồi session/refresh token theo policy và kiểm tra access token/session ở resource server.
-6. Đo độ trễ từ sự kiện disable/revoke đến khi mọi node từ chối; xử lý cache/session stale và kiểm thử logout.
-7. Thông báo các tài khoản bị ảnh hưởng, điều tra truy cập trong khoảng thời gian bỏ signature verification và xử lý như một sự cố bảo mật.
+1. Immediately restore mandatory signature verification; reject tokens with unverified `kid`. Inspect issuer B, its JWKS endpoint, key rollover, and cache drift across nodes.
+2. Refresh JWKS from the endpoint bound to onboarded issuer B with retry/rate limiting; accept new keys only after verifying source and algorithm.
+3. Bind each transaction to its selected issuer; verify `iss`, `aud`, `azp`, `nonce`, `state`, expiration, and PKCE.
+4. Remove email-based auto-linking; use `(iss, sub)` as the federated identity key and enforce account linking with reauthentication, explicit intent, and auditing.
+5. Fix deprovisioning: update account state, revoke sessions/refresh tokens per policy, and check access token/session state at resource servers.
+6. Measure propagation latency from disable/revoke events until all nodes reject; address stale caches/sessions and test logout.
+7. Notify affected accounts, investigate access during the window when signature verification was disabled, and treat it as a security incident.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. **Federation failure có luôn là lỗi mật khẩu không?** Không. Có thể là lỗi transport, issuer, chữ ký, claim, transaction, identity mapping, provisioning hoặc authorization.
-2. **Vì sao không được bỏ qua chữ ký khi JWKS endpoint lỗi?** Vì không còn bằng chứng tin cậy về issuer; cần dùng key cache đã tin cậy nếu policy cho phép hoặc từ chối, không chấp nhận token chưa xác minh.
-3. **`state`, PKCE và `nonce` có thay thế nhau không?** Không. Chúng ràng buộc các phần khác nhau của authorization transaction và ID token.
-4. **OIDC nên dùng thuộc tính nào để định danh federated subject?** Cặp `(iss, sub)` trong phạm vi issuer; email không phải khóa định danh bền vững.
-5. **SAML cần kiểm tra gì ngoài signature?** Issuer, audience, recipient, destination, `InResponseTo`, thời hạn, replay ID và đúng node XML được ký.
-6. **Nếu IdP xác thực thành công nhưng account RP đã disable thì sao?** RP không được tạo session hoặc cấp quyền trái policy; authentication và local account lifecycle là hai quyết định riêng.
-7. **IdP outage có cho phép tiếp tục session RP đang tồn tại không?** Có thể, nếu session RP còn hợp lệ theo idle/absolute timeout và policy; không được tạo session mới bằng cách bỏ xác minh federation.
+1. **Is a federation failure always a password error?** No. It can stem from transport, issuer, signature, claims, transaction, identity mapping, provisioning, or authorization.
+2. **Why must signatures never be skipped when the JWKS endpoint fails?** Because there is no longer trusted proof of the issuer; use trusted cached keys if policy permits or reject—never accept unverified tokens.
+3. **Do `state`, PKCE, and `nonce` replace one another?** No. They bind distinct parts of the authorization transaction and ID token.
+4. **Which attribute should OIDC use to identify a federated subject?** The `(iss, sub)` pair within the issuer's scope; email is not a durable identifier key.
+5. **What must SAML verify besides the signature?** Issuer, audience, recipient, destination, `InResponseTo`, validity window, replay ID, and the exact signed XML node.
+6. **What if the IdP authenticates successfully, yet the RP account is disabled?** The RP must not create a session or grant access against policy; authentication and local account lifecycle are separate decisions.
+7. **Does an IdP outage allow continuing an existing RP session?** Possibly, if the RP session remains valid under idle/absolute timeouts and policy; never create a new session by bypassing federation verification.
 
-**Ghi nhớ:** Xử lý federation failure phải xác định rõ **transport, trust, protocol transaction, chữ ký, claim, identity mapping, provisioning và authorization** đang hỏng ở đâu. Giữ nguyên các kiểm tra cốt lõi của issuer, audience, signature, replay và thời hạn; khắc phục metadata/key/clock/cache theo nguồn tin cậy; dùng `(iss, sub)` hoặc định danh SAML ổn định để map account; và chỉ tạo session sau khi mọi điều kiện xác thực cùng policy đạt. Availability không phải lý do để tin một assertion chưa được xác minh.
+**Takeaway:** Handling federation failures requires pinpointing where **transport, trust, protocol transaction, signature, claims, identity mapping, provisioning, or authorization** broke down. Preserve core checks for issuer, audience, signature, replay, and expiration; fix metadata/key/clock/cache issues from trusted sources; use `(iss, sub)` or stable SAML identifiers for account mapping; and create sessions only after all authentication checks and policies pass. Availability is never a reason to trust an unverified assertion.

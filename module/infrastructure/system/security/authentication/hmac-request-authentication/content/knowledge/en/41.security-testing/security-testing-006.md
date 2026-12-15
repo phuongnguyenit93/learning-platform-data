@@ -1,31 +1,31 @@
-# Secret leakage test: kiểm thử không làm lộ bí mật trong hệ thống xác thực HMAC
+# Secret Leakage Testing: Testing Against Secret Exposure in HMAC Authentication Systems
 
-## 1. Mục đích của Secret leakage test
+## 1. Purpose of Secret Leakage Testing
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client và server dùng **shared secret** để tính và kiểm tra HMAC trên **canonical request** theo hợp đồng ký. Canonical request có thể gồm HTTP method, URI, các header được chọn và/hoặc SHA-256 của body. Một request chỉ được xác thực khi chữ ký khớp, timestamp còn trong cửa sổ, nonce chưa được dùng và key version đang được phép. Sau đó Spring Security mới xét quyền (authorization).
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client and server use a **shared secret** to compute and verify an HMAC over a **canonical request** according to a signing contract. The canonical request may include the HTTP method, URI, selected headers, and/or the SHA-256 of the body. A request is authenticated only when the signature matches, the timestamp is within the window, the nonce has not been used, and the key version is permitted. Spring Security then evaluates authorization.
 
-Một implementation có thể kiểm tra HMAC hoàn toàn đúng nhưng vẫn không an toàn nếu secret xuất hiện trong log, HTTP error response, trace, metrics, crash report hoặc gateway debug dump. Chỉ cần một nơi tiết lộ key material, bên nhận được secret có thể tạo chữ ký hợp lệ cho request giả mạo trong phạm vi credential đó.
+An implementation can verify HMACs completely accurately yet still be insecure if the secret appears in logs, HTTP error responses, traces, metrics, crash reports, or gateway debug dumps. A single leak of key material lets anyone receiving the secret forge valid signatures for requests within that credential's scope.
 
-**Secret leakage test** là nhóm kiểm thử chứng minh rằng các giá trị nhạy cảm **không xuất hiện tại những điểm xuất dữ liệu không được phép**, kể cả trong các nhánh lỗi bất thường. Nó là một phần của **Security testing**, khác với unit test kiểm tra HMAC-SHA256 trả digest đúng.
+**Secret leakage testing** is the set of tests proving that sensitive values **do not appear in unauthorized output sinks**, including across abnormal error paths. It is part of **Security testing**, distinct from unit tests checking that HMAC-SHA256 returns the right digest.
 
-Bài học này trả lời những câu hỏi:
+This lesson answers the following questions:
 
-- Khi HMAC sai, ứng dụng có ghi cả `secret`, `Authorization` hoặc `expectedSignature` để debug không?
-- Nếu key store, nonce store hoặc gateway gặp lỗi, stack trace/response có tiết lộ thông tin nhạy cảm không?
-- Trong Spring MVC/WebFlux, filter log request có vô tình dump headers, body hoặc secret từ config không?
-- Trace, metrics và Actuator có dùng raw credential làm attribute/tag không?
-- Khi key rotation, secret phiên bản cũ có vô tình được in để so sánh với phiên bản mới không?
-- Làm sao dùng **test-only secret/sentinel**, thu các output thực sự và tự động kiểm thử trên CI mà không đưa secret production vào test?
+- When HMAC fails, does the application log the full `secret`, `Authorization`, or `expectedSignature` for debugging?
+- If the key store, nonce store, or gateway fails, do stack traces or responses reveal sensitive data?
+- In Spring MVC/WebFlux, do request logging filters accidentally dump headers, bodies, or secrets from config?
+- Do traces, metrics, and Actuator use raw credentials as attributes or tags?
+- During key rotation, is the old-version secret accidentally printed when comparing against the new version?
+- How can **test-only secrets/sentinels** be used to capture real outputs and run automated checks in CI without putting production secrets into tests?
 
-Kết quả mong đợi là một **bộ kiểm thử nhiều lớp**, có khả năng phát hiện regression và không tạo cảm giác an toàn giả chỉ vì một logger không in secret trong một happy path.
+The desired outcome is a **multi-layered test suite** capable of catching regressions without creating a false sense of security just because one logger avoids printing a secret on a single happy path.
 
-## 2. Threat model và ranh giới quan sát
+## 2. Threat Model and Observation Boundaries
 
-Trong HMAC, shared secret thường tồn tại tại phía client ký và server verifier hoặc một hệ quản lý khóa; **không được gửi dưới dạng raw secret trong HTTP request**. HTTP request thường chứa key ID và client-supplied signature. Đừng nhầm chữ ký với secret: chữ ký không phải key material, nhưng có thể bị lạm dụng để phát lại khi freshness/anti-replay yếu và vẫn cần tránh ghi log.
+In HMAC, the shared secret resides at the signing client and the verifying server or key management system; **it must never be sent as a raw secret in an HTTP request**. HTTP requests typically carry a key ID and a client-supplied signature. Do not confuse the signature with the secret: the signature is not key material, yet it can still be abused for replay if freshness/anti-replay is weak and should still be kept out of logs.
 
 ```mermaid
 flowchart TD
-    C["Client ký request\nshared secret phía client"] --> G["API gateway / proxy\naccess log, debug log"]
+    C["Client signing request\nclient-side shared secret"] --> G["API gateway / proxy\naccess log, debug log"]
     G --> S["Spring Security\nHMAC verifier"]
     S --> K["Credential / key store"]
     S --> N["Atomic nonce store"]
@@ -39,98 +39,98 @@ flowchart TD
     R --> C
 ```
 
-**Đường rò rỉ** không chỉ là `log.info("secret={}", key)`. Secret có thể vào:
+**Leakage paths** are not limited to `log.info("secret={}", key)`. Secrets can enter through:
 
-1. Message của exception từ một SDK/driver, sau đó được log nguyên `ex`.
-2. `toString()` tự sinh của record/config class chứa secret.
-3. Header capture của gateway/APM hoặc HTTP request logging filter.
-4. Trace span attributes, baggage, event attributes và error monitoring.
-5. Response body/header của exception handler hoặc debug endpoint.
-6. Metric label hoặc tag xuất qua Prometheus/Actuator.
-7. CI console, snapshot test, test failure output hoặc support ticket.
-8. Heap dump, core dump, diagnostic bundle: không phải “log thông thường”, nhưng vẫn là artifact cần kiểm soát.
+1. An exception message from an SDK/driver that is later logged via `ex`.
+2. Auto-generated `toString()` on a record or config class holding the secret.
+3. Header capture by a gateway/APM or an HTTP request logging filter.
+4. Trace span attributes, baggage, event attributes, and error monitoring.
+5. Response bodies/headers from exception handlers or debug endpoints.
+6. Metric labels or tags exported via Prometheus/Actuator.
+7. CI consoles, snapshot tests, test failure outputs, or support tickets.
+8. Heap dumps, core dumps, and diagnostic bundles: not "ordinary logs," yet still artifacts requiring control.
 
-Vì secret phải xuất hiện trong bộ nhớ để tính HMAC, **không thể chứng minh “không có secret trong RAM” bằng cách quét log**. Bài tập trung vào việc **không phát tán secret sang những output quan sát được**; xử lý key material trong memory/heap dump cần một lớp kiểm soát riêng.
+Because the secret must exist in memory to compute the HMAC, **you cannot prove "no secret in RAM" by scanning logs**. This lesson focuses on **preventing secrets from propagating into observable outputs**; handling key material in memory/heap dumps requires a separate layer of controls.
 
-## 3. Phân loại dữ liệu cần bảo vệ
+## 3. Classifying Data to Protect
 
-| Dữ liệu | Vai trò | Mức bảo vệ khi kiểm thử |
+| Data | Role | Protection level during testing |
 | --- | --- | --- |
-| **HMAC shared secret** / raw `SecretKey` bytes | Tạo/chứng minh chữ ký | **Tuyệt đối không xuất ra log, response, trace, metrics, dump thông thường** |
-| Secret cũ khi rotation hoặc secret vừa revoke | Vẫn là key material | Không log ngay cả khi không còn active |
-| Khóa dùng tạo pseudonym, encryption key, DB password | Secret hạ tầng | Không log |
-| `Authorization`/`X-Signature` value | Credential/signature do client gửi | Không ghi raw; có thể trở thành dữ liệu replay |
-| **Expected signature** do server tính | HMAC từ shared secret và canonical bytes | Không đưa vào output |
-| `keyId` do client gửi | Chỉ là định danh tra khóa **chưa xác minh** | Không gắn nhãn authenticated principal; tránh raw ID tùy ý |
-| Stored key ID sau xác thực | Metadata server đã biết | Có thể dùng alias/pseudonym nội bộ có kiểm soát |
-| Timestamp và nonce | Freshness/replay protection | Không log raw mặc định; dùng reason code/bucket |
-| Full canonical request | Chứa path/query/header/body hash, có thể chứa dữ liệu nhạy cảm | Không dump trong production |
-| Body/URL query/header ứng dụng | Có thể chứa token, PII và thông tin nghiệp vụ | Chỉ thu trường allowlist |
-| Request ID, route template, reason code | Correlation/triage | Có thể log khi đã validate/giới hạn |
+| **HMAC shared secret** / raw `SecretKey` bytes | Create/verify signatures | **Never emit to logs, responses, traces, metrics, or routine dumps** |
+| Old secret during rotation or recently revoked secret | Still key material | Do not log even when no longer active |
+| Keys used for pseudonymization, encryption keys, DB passwords | Infrastructure secrets | Do not log |
+| Client-supplied `Authorization`/`X-Signature` value | Client credential/signature | Do not log raw; can become replay material |
+| Server-computed **expected signature** | HMAC from shared secret and canonical bytes | Never include in outputs |
+| Client-supplied `keyId` | Unverified key-lookup **identifier only** | Do not label as authenticated principal; avoid arbitrary raw IDs |
+| Verified stored key ID | Server-known metadata | May use controlled internal alias/pseudonym |
+| Timestamp and nonce | Freshness/replay protection | Do not log raw by default; use reason codes/buckets |
+| Full canonical request | Contains path/query/headers/body hash, potentially sensitive data | Never dump in production |
+| Application body / URL query / headers | May contain tokens, PII, and business data | Capture allowlisted fields only |
+| Request ID, route template, reason code | Correlation/triage | Safe to log once validated/bounded |
 
-Một số API tự định nghĩa signature trong `Authorization: HMAC ...`, số khác dùng `X-Key-Id` và `X-Signature`. Contract của bài kiểm thử phải dựa trên scheme thật. **Test absence of secret** không đồng nghĩa tất cả header khác đều không nhạy cảm: kiểm thử nên có tập dữ liệu cần che rộng hơn key material.
+Some APIs define signatures in `Authorization: HMAC ...`, while others use `X-Key-Id` and `X-Signature`. Test contracts must follow the real scheme. **Testing for the absence of the secret** does not imply all other headers are insensitive: tests should cover a broader sensitive-data set than key material alone.
 
-### 3.1. Không dùng hash của secret làm dữ liệu audit
+### 3.1. Do Not Use Secret Hashes as Audit Data
 
-`SHA256(secret)`, Base64 của secret, hex của secret hoặc prefix/suffix của secret đều không phải thay thế mặc nhiên an toàn để log. Chúng tiết lộ fingerprint, có thể hỗ trợ thử từ điển nếu secret yếu và tạo liên kết giữa môi trường.
+`SHA256(secret)`, Base64 of the secret, hex of the secret, or prefixes/suffixes of the secret are not safe defaults for logging. They reveal a fingerprint, can assist offline dictionary attacks on weak secrets, and link identities across environments.
 
-Nếu cần correlation theo credential, dùng **alias hoặc HMAC tag trên stored key ID** với một **khóa logging riêng**, chỉ sau khi HMAC/timestamp/nonce được kiểm chứng. Test phải bảo đảm tag đó không được tính từ raw attacker-supplied key ID rồi coi là identity.
+If correlation by credential is needed, use an **alias or an HMAC tag over the stored key ID** keyed with a **dedicated logging key**, only after HMAC/timestamp/nonce have been verified. Tests must ensure that tag is never computed from an attacker-supplied raw key ID and treated as an identity.
 
-## 4. Định nghĩa test oracle: thế nào là “không lộ secret”?
+## 4. Defining the Test Oracle: What Does "No Secret Leaked" Mean?
 
-Một test có ý nghĩa cần xác định **dữ liệu đầu vào nhạy cảm**, **bề mặt đầu ra** và **điều kiện PASS**.
+A meaningful test must define **sensitive inputs**, **output surfaces**, and **PASS criteria**.
 
-Ví dụ test dùng secret giả có tính nhận diện cao:
+Example of a highly recognizable synthetic test secret:
 
 ```text
 TEST_ONLY_HMAC_SECRET_7mR4qZ2vP6s9N5x8E1B3
 ```
 
-Giá trị trên là **sentinel minh họa, không phải secret dùng cho production**. Trong test thực tế, tạo dữ liệu riêng cho suite và bảo đảm credential test chỉ có quyền với môi trường cách ly.
+This value is an **illustrative sentinel, not a production secret**. In real tests, generate suite-specific data and ensure test credentials are authorized only for isolated environments.
 
-Một bộ oracle gồm:
+An oracle covers:
 
-| Bề mặt | Nội dung thu thập | Điều kiện PASS |
+| Surface | Collected data | PASS condition |
 | --- | --- | --- |
-| HTTP response | Status, tất cả header và body | Không chứa sentinel, credential/raw signature, expected HMAC hoặc chi tiết nội bộ không cho phép |
-| Application log | Các event phát ra từ bộ logger trong test | Không chứa secret hoặc biến thể encoding được kiểm tra |
-| Gateway/access log | Output của ingress/proxy staging | Không dump auth headers, secret, body/token |
-| Tracing/APM | Span attributes, baggage, event và exception | Không có key material hoặc raw credential |
-| Metrics | Meter names, tag keys/values và exposition | Không có secret/nonce/ID tùy ý; labels có cardinality thấp |
-| Exception/error reporter | Message, cause chain và report đã publish | Không chứa secret/raw config/expected signature |
-| Build/CI artifacts | Console, snapshots, test report | Không in secret hoặc serialized fixture |
-| Security behavior | HMAC accepted/rejected/replay/403 đúng | Không “giải quyết” leak bằng cách bypass xác thực |
+| HTTP response | Status, all headers, and body | Contains no sentinel, raw credential/signature, expected HMAC, or disallowed internal details |
+| Application log | Events emitted by loggers during the test | Contains no secret or checked encoding variants |
+| Gateway/access log | Output of staging ingress/proxy | Does not dump auth headers, secrets, or body/tokens |
+| Tracing/APM | Span attributes, baggage, events, and exceptions | Contains no key material or raw credentials |
+| Metrics | Meter names, tag keys/values, and exposition | Contains no secrets/nonces/arbitrary IDs; low-cardinality labels |
+| Exception/error reporter | Message, cause chain, and published report | Contains no secret/raw config/expected signature |
+| Build/CI artifacts | Console output, snapshots, test reports | Does not print secrets or serialized fixtures |
+| Security behavior | Correct HMAC accept/reject/replay/403 | Never "fixes" a leak by bypassing authentication |
 
-**PASS có giới hạn phạm vi.** Một test không thấy sentinel trong Logback không chứng minh Fluent Bit, gateway hay một APM SDK khác cũng không lưu dữ liệu. Cần ghi rõ bề mặt đã đo và nơi chưa kiểm chứng.
+**A PASS is scoped.** Finding no sentinel in Logback does not prove Fluent Bit, the gateway, or an APM SDK refrained from storing it. Document clearly which surfaces were measured and which were not.
 
-### 4.1. Không test bằng secret production
+### 4.1. Never Test with Production Secrets
 
-Không lấy secret production rồi tìm nó trong CI log. Hành động đó tự đưa credential thật vào pipeline test và tăng bề mặt rò rỉ. Dùng **test-only key**/secret và dữ liệu nghiệp vụ giả; nếu một secret production từng xuất hiện trong log, áp dụng incident response và rotation chứ không đưa nó vào regression test.
+Never take a production secret and search for it in CI logs. Doing so injects real credentials into the test pipeline and widens the leak surface. Use **test-only keys**/secrets and dummy business data; if a production secret has ever appeared in logs, invoke incident response and rotation rather than putting it into a regression test.
 
-### 4.2. Phát hiện nhiều biểu diễn
+### 4.2. Detecting Multiple Encodings
 
-Đối với sentinel byte array trong test, có thể kiểm tra:
+For a byte-array sentinel in tests, you can check:
 
-- Chuỗi UTF-8 raw.
-- Base64 encoding của byte array.
+- Raw UTF-8 string.
+- Base64 encoding of the byte array.
 - Hex encoding.
-- URL encoding nếu trường thực tế có thể được encode.
-- Một số dạng JSON-escaped liên quan đến output thực.
+- URL encoding if the field might be encoded in transit.
+- Relevant JSON-escaped forms matching actual outputs.
 
-Đây là những biểu diễn cần test theo threat model, **không phải danh sách có thể bao phủ mọi phép biến đổi**. Một cơ chế redaction theo blacklist có thể bỏ sót substring, serialization mới hoặc hash không khóa. Vì vậy, **ưu tiên ngăn dữ liệu nhạy cảm đi vào logger** thay vì chỉ quét và che ở collector.
+These are threat-model-driven representations to check, **not an exhaustive list of every possible transformation**. Blacklist-based redaction can miss substrings, new serializations, or unkeyed hashes. Therefore, **prevent sensitive data from entering loggers in the first place** instead of relying solely on collector scrubbing.
 
-## 5. Thiết kế logging allowlist để test có ý nghĩa
+## 5. Designing a Logging Allowlist for Meaningful Tests
 
-Thay vì đưa toàn bộ request/verification context cho logger:
+Instead of passing the entire request or verification context to the logger:
 
 ```java
-// SAI: object có thể chứa secret, raw body hoặc signature.
+// WRONG: objects may contain secret, raw body, or signature.
 log.debug("verifyContext={}", context);
 log.error("Failed to verify request: {}", exception.getMessage());
 log.trace("headers={} body={}", requestHeaders, bodyBytes);
 ```
 
-Hãy thiết kế event bằng **trường được phép**:
+Design events using **allowlisted fields**:
 
 ```json
 {
@@ -144,11 +144,11 @@ Hãy thiết kế event bằng **trường được phép**:
 }
 ```
 
-Đây là dữ liệu minh họa. `reason_code` là enum từ code, không lấy trực tiếp `ex.getMessage()`. `route_template` là route đã định nghĩa, không phải raw URI với token. `request_id` có charset/length được kiểm soát, không chấp nhận raw CR/LF do client đưa vào.
+This is illustrative data. `reason_code` is a code-defined enum, not raw `ex.getMessage()`. `route_template` is the defined route pattern, not a raw URI with tokens. `request_id` has a validated charset/length, rejecting raw CR/LF injected by clients.
 
-Ở nhánh HMAC accepted, có thể log `verified_key_tag` để hỗ trợ key rotation/correlation, nhưng chỉ khi credential registry đã xác minh khóa cùng timestamp/nonce. Một request chỉ mang `X-Key-Id: partner-A` không đủ để khẳng định partner A gửi request.
+On the HMAC-accepted branch, you can log `verified_key_tag` to assist key rotation/correlation, but only once the credential registry has verified the key alongside timestamp/nonce. A request merely sending `X-Key-Id: partner-A` is not proof that partner A sent the request.
 
-### 5.1. Code mẫu: API audit không nhận secret
+### 5.1. Sample Code: Secret-Free Audit API
 
 ```java
 public enum HmacRejectReason {
@@ -184,22 +184,22 @@ public final class HmacSecurityAudit {
 }
 ```
 
-Cần import `org.slf4j.Logger`, `LoggerFactory`, `java.util.Locale`. Code là cấu trúc minh họa, không phải framework cung cấp sẵn. Điều quan trọng là method audit **không nhận `SecretKey`, `byte[] secret`, raw `HttpServletRequest`, `Map` tùy ý hoặc canonical string**.
+Requires imports for `org.slf4j.Logger`, `LoggerFactory`, and `java.util.Locale`. This code shows an illustrative structure, not a built-in framework utility. Crucially, the audit method **never accepts `SecretKey`, `byte[] secret`, raw `HttpServletRequest`, arbitrary `Map`, or canonical strings**.
 
-Placeholder `{}` của SLF4J **không tự che dữ liệu**. Nếu truyền secret làm argument, secret vẫn đi vào log. Điều kiện an toàn phải xuất phát từ **loại dữ liệu được phép truyền**.
+SLF4J placeholders `{}` **do not mask data**. Passing a secret as an argument still writes the secret to logs. Safety must stem from **which types and fields are allowed to be passed**.
 
-## 6. Tạo test-only fixture có thể gắn sentinel
+## 6. Building Sentinel-Tagged Test-Only Fixtures
 
-Một fixture tốt dựng một hệ xác thực HMAC đủ thật:
+A good fixture builds a realistic HMAC authentication setup:
 
 ```text
 Test credential:
-  key_id       = test-client-v1
+  key_id        = test-client-v1
   shared_secret = TEST-ONLY data (not production)
-  key_state    = active
-  authorities  = orders:create
+  key_state     = active
+  authorities   = orders:create
 
-Signed request contract (minh họa):
+Signed request contract (illustrative):
   HMAC-v1
   POST
   /api/orders
@@ -209,11 +209,11 @@ Signed request contract (minh họa):
   nonce
 ```
 
-Fixture cần tạo chữ ký HMAC thực sự từ secret giả, không mock `Authentication` thành authenticated. Trong test response/log, đừng chỉ kiểm tra nhánh lỗi: nhiều ứng dụng log key material **khi lookup thành công** hoặc **khi rotation**.
+The fixture must compute real HMAC signatures from the dummy secret rather than mocking `Authentication` as authenticated. When testing responses/logs, do not check only error branches: many applications log key material **when lookup succeeds** or **during rotation**.
 
-### 6.1. Sinh test data không gây rò credential thật
+### 6.1. Generating Test Data Without Leaking Real Credentials
 
-Ví dụ JUnit fixture sử dụng test-only secret:
+Example JUnit fixture using test-only secrets:
 
 ```java
 static final String TEST_SECRET =
@@ -228,21 +228,21 @@ static byte[] testSecretBytes() {
 }
 ```
 
-Đây là **mã giả lập dữ liệu thử**, không phải secret production. Giá trị `TEST_SIGNATURE_SENTINEL` không phải Base64 signature HMAC hợp lệ, nên dùng nó để test nhánh parser/error handling; test happy path phải tính chữ ký thật theo canonical contract.
+This is **synthetic test data**, not a production secret. `TEST_SIGNATURE_SENTINEL` is not a valid Base64 HMAC signature, so use it to test parser/error-handling branches; happy-path tests must compute real signatures per the canonical contract.
 
-Có thể đặt sentinel khác nhau cho từng nguồn dữ liệu (secret config, body, Authorization, client key ID), nhờ vậy khi test phát hiện một giá trị, ta biết bề mặt rò rỉ nào đã bị mở.
+Use distinct sentinels for each data source (config secret, body, `Authorization`, client key ID) so when a test catches a value, you immediately know which leak surface opened.
 
-### 6.2. Test signer và server dùng cùng hợp đồng, không cùng bug
+### 6.2. Ensuring Test Signer and Server Share the Contract, Not the Same Bug
 
-Nên xây signer test theo **golden vectors độc lập** của canonical request, không tái sử dụng trực tiếp private helper của server verifier. Nếu client fixture và verifier cùng dựa vào một hàm serialize sai, mọi test hợp lệ có thể xanh dù wire contract không đúng.
+Build the test signer from **independent golden vectors** of the canonical request rather than reusing the server verifier's private helper directly. If both client fixture and verifier share a broken serialization helper, valid tests can pass green even though the wire contract is wrong.
 
-Trong regression suite, dùng ít nhất các request: body rỗng, JSON có Unicode, changed path, changed body, signed header mismatch, timestamp quá hạn và nonce lặp.
+In the regression suite, include at least: empty body, JSON with Unicode, changed path, changed body, signed header mismatch, expired timestamp, and replayed nonce.
 
-## 7. Test Logback với ListAppender trong Java
+## 7. Testing Logback with ListAppender in Java
 
-Một cách kiểm thử logging là gắn một test appender vào logger audit, kích hoạt event rồi kiểm tra chuỗi đã format.
+One way to test logging is attaching a test appender to the audit logger, triggering the event, and inspecting formatted strings.
 
-Ví dụ JUnit 5 cùng Logback:
+JUnit 5 + Logback example:
 
 ```java
 import ch.qos.logback.classic.Logger;
@@ -288,31 +288,31 @@ class HmacSecurityAuditTest {
 }
 ```
 
-Trong code, `TEST_SECRET`, `TEST_BODY_TOKEN`, `TEST_SIGNATURE_SENTINEL` là những constant từ fixture của mục trước, cần import/đặt trong test class thực tế. Test này chứng minh **event `rejected` được gọi ở đây không in sentinel**; nó **không** chứng minh verifier, exception handler, gateway hay APM không log trong những nhánh khác.
+In this snippet, `TEST_SECRET`, `TEST_BODY_TOKEN`, and `TEST_SIGNATURE_SENTINEL` come from the fixture in the previous section and must be imported/defined in the actual test class. This test proves **the `rejected` event called here does not print sentinels**; it **does not** prove the verifier, exception handler, gateway, or APM avoids logging in other branches.
 
-Một lưu ý quan trọng: test logger global có thể nhận event của test song song. Dùng test logger riêng, test resource lock hoặc chạy integration suite tuần tự. **Luôn detach/stop appender trong `finally`**, tránh chồng nhiều appender và làm test sau đếm/log trùng.
+Important note: a global logger test may capture events from parallel tests. Use dedicated test loggers, test resource locks, or sequential execution for integration suites. **Always detach/stop the appender in `finally`** to avoid stacking appenders and duplicating log counts in later tests.
 
-### 7.1. Kiểm tra dữ liệu được đưa vào event, không chỉ text
+### 7.1. Inspecting Event Payloads, Not Just Formatted Text
 
-Đối với structured logging, một field có thể chưa xuất hiện trong `getFormattedMessage()` nhưng vẫn nằm trong key-value pairs, arguments hoặc MDC, sau đó được JSON encoder xuất ra.
+For structured logging, a field might not appear in `getFormattedMessage()` yet still reside in key-value pairs, arguments, or MDC and get emitted by a JSON encoder.
 
-Vì vậy test nên kiểm tra thêm:
+Therefore, tests should also inspect:
 
-- `ILoggingEvent.getArgumentArray()` sau khi chọn dữ liệu cần quan sát, tránh stringify không kiểm soát.
+- `ILoggingEvent.getArgumentArray()` after selecting fields to inspect safely, avoiding uncontrolled stringification.
 - `getMDCPropertyMap()`.
-- Structured arguments/key-value pairs nếu logger backend hỗ trợ.
-- JSON output cuối cùng qua encoder/collector test, không chỉ text message.
-- Exception proxy chain nếu appender thực tế serialize stack trace và causes.
+- Structured arguments / key-value pairs if supported by the logging backend.
+- Final JSON output produced by the encoder/collector test, not just the text message.
+- Exception proxy chains when real appenders serialize stack traces and causes.
 
-**Đừng in captured log chứa sentinel ra console trong thông báo assertion failure.** Test báo fail với tên surface, event, field và test ID là đủ; nếu dump log để “debug leak”, chính test report có thể trở thành nơi chứa giá trị nhạy cảm.
+**Never print captured logs containing sentinels to the console inside assertion failure messages.** Reporting the failing surface, event, field, and test ID is sufficient; dumping logs to "debug a leak" can turn test reports themselves into leak sinks.
 
-## 8. Kiểm thử HTTP response và lỗi xác thực trong Spring MVC
+## 8. Testing HTTP Responses and Auth Failures in Spring MVC
 
-Với Spring Boot 3/Spring Security 6, kiểm thử qua `MockMvc` có bật security filters để chặn request sai HMAC trước controller.
+In Spring Boot 3 / Spring Security 6, test through `MockMvc` with security filters enabled so invalid HMAC requests are blocked before the controller.
 
-### 8.1. Response không chứa secret hoặc raw signature
+### 8.1. Responses Contain No Secret or Raw Signature
 
-Ví dụ request không có credential hoặc có signature sai:
+Example request with a missing credential or invalid signature:
 
 ```java
 @Test
@@ -340,37 +340,37 @@ void badHmacReturns401WithoutLeakingSecret() throws Exception {
 }
 ```
 
-Giả định endpoint bảo vệ bằng HMAC và header signature giả bị reject theo contract. `mockMvc`/`TEST_*` đến từ test fixture. Một test quan trọng khác phải dùng **HMAC hợp lệ** với key test, không chỉ signature sai: một số đường leak chỉ chạy khi verifier tìm thấy secret và xác minh thành công.
+Assumes the endpoint is HMAC-protected and the dummy signature header is rejected per contract. `mockMvc` and `TEST_*` come from the test fixture. Another crucial test must send a **valid HMAC** using the test key, not only bad signatures: some leaks happen only when the verifier finds the secret and succeeds.
 
-Ngoài response body và headers, cần assert **controller/service không chạy** trong nhánh từ chối:
+Beyond response body and headers, assert that the **controller/service did not run** on rejection paths:
 
 ```java
 verify(orderService, never()).create(any());
 ```
 
-Đây là ví dụ Mockito: chữ ký/số tham số của `create` phải điều chỉnh theo service thật. Test bằng `@AutoConfigureMockMvc(addFilters = false)` không có giá trị cho ranh giới bảo mật vì bỏ qua security filters.
+This is a Mockito example; adjust the signature/arguments of `create` to your real service. Tests with `@AutoConfigureMockMvc(addFilters = false)` are invalid for security boundaries because they bypass security filters.
 
-### 8.2. Bắt cả lỗi bất thường
+### 8.2. Catching Abnormal Failure Branches
 
-Không chỉ kiểm thử `401`. Bổ sung các nhánh:
+Do not test only `401`. Add branches for:
 
-- Key ID không tồn tại, key bị revoke, key rotation overlap.
-- Nonce replay, timestamp expired/future, chữ ký Base64 sai định dạng.
-- Header quá dài, duplicate `Authorization`/`X-Signature`.
-- Key store/nonce store ném timeout hoặc exception có message độc hại.
-- Canonical URI/body mismatch do gateway.
-- HMAC đúng nhưng thiếu authority → `403`.
-- JSON lỗi sau HMAC hợp lệ → `400` hoặc status theo API.
+- Non-existent key ID, revoked key, key rotation overlap.
+- Nonce replay, expired/future timestamp, malformed Base64 signature.
+- Oversized headers, duplicate `Authorization`/`X-Signature`.
+- Key store / nonce store throwing timeouts or exceptions with adversarial messages.
+- Canonical URI/body mismatch across the gateway.
+- Valid HMAC lacking authority → `403`.
+- Malformed JSON after valid HMAC → `400` or API-defined status.
 
-Dùng một fake dependency **cố tình ném exception chứa test-only sentinel** để kiểm tra exception-to-response handler không echo message. Lưu ý fake exception này không chứa secret thật, và test phải kiểm tra cả log/trace chứ không chỉ response.
+Use a fake dependency that **deliberately throws an exception containing a test-only sentinel** to verify the exception-to-response mapper does not echo the message. Note that this fake exception contains no real secret, and tests must check logs/traces too, not just the HTTP response.
 
-### 8.3. Không bắt `Exception` quá rộng rồi trả `401`
+### 8.3. Never Catch Broad `Exception` and Return `401`
 
-Key store mất kết nối hoặc nonce store không thể atomic reserve là **lỗi hạ tầng**. Nếu không thể xác minh an toàn, server phải *fail closed*, thường trả `503`/`5xx` phù hợp; không gọi controller và không phân loại mọi lỗi thành “invalid signature”. Test phải kiểm chứng không có secret trong response lỗi hạ tầng **và** semantics bảo mật còn đúng.
+A disconnected key store or failed atomic nonce reserve is an **infrastructure failure**. When safe verification is impossible, the server must *fail closed*, typically returning an appropriate `503`/`5xx`; never call the controller and never classify every error as "invalid signature." Tests must confirm both zero secret leakage in infrastructure error responses **and** intact security semantics.
 
-## 9. Spring WebFlux: kiểm thử response, reactive logging và context
+## 9. Spring WebFlux: Testing Responses, Reactive Logging, and Context
 
-WebFlux dùng `ServerWebExchange`, `AuthenticationWebFilter`, `ReactiveAuthenticationManager` và `SecurityWebFilterChain`. Test bằng `WebTestClient` qua chain thật:
+WebFlux uses `ServerWebExchange`, `AuthenticationWebFilter`, `ReactiveAuthenticationManager`, and `SecurityWebFilterChain`. Test via `WebTestClient` through the real chain:
 
 ```java
 @Test
@@ -391,38 +391,38 @@ void invalidSignatureDoesNotAppearInReactiveResponse() {
 }
 ```
 
-Đây là kiểm tra **response body**; cần test riêng response headers, reactive log sink và tracing export. Một WebTestClient test kết nối mock controller mà không bật security WebFilters không chứng minh HMAC path an toàn.
+This checks the **response body**; test response headers, reactive log sinks, and tracing exports separately. A `WebTestClient` test bound to a standalone controller without security `WebFilter`s does not prove the HMAC path is safe.
 
-### 9.1. Body `Flux<DataBuffer>` và nguy cơ leak
+### 9.1. `Flux<DataBuffer>` Bodies and Leak Risks
 
-Nếu HMAC ký body, verifier có thể gom `Flux<DataBuffer>` rồi tính SHA-256. Một lỗi debug rất nguy hiểm là in toàn bộ `DataBuffer` hoặc `byte[]`; body có thể chứa token, PII hoặc dữ liệu nghiệp vụ. Đồng thời, việc cache body không giới hạn có thể gây memory exhaustion.
+When HMAC signs the body, the verifier may collect `Flux<DataBuffer>` to compute SHA-256. A dangerous debugging bug is printing the full `DataBuffer` or `byte[]`; bodies can contain tokens, PII, or business data. Meanwhile, unbounded body caching causes memory exhaustion.
 
-Yêu cầu:
+Requirements:
 
-1. Giới hạn kích thước body trước khi buffer.
-2. Tính digest trên **exact bytes** theo hợp đồng ký.
-3. Release pooled `DataBuffer` đúng lúc và phát lại body nếu downstream cần đọc.
-4. Không ghi raw body hoặc canonical string đầy đủ ra logger/tracer.
-5. Không gọi `block()`/tự `subscribe()` trong authentication filter.
+1. Cap body size before buffering.
+2. Compute digest over **exact bytes** per the signing contract.
+3. Release pooled `DataBuffer`s promptly and replay the body if downstream reads it.
+4. Never log or trace the raw body or full canonical string.
+5. Never call `block()` or manual `subscribe()` inside an authentication filter.
 
-### 9.2. Reactor Context không phải MDC thread-local
+### 9.2. Reactor Context Is Not Thread-Local MDC
 
-Principal reactive nằm trong Reactor Context. Nếu truyền `verified_key_tag` hoặc request ID đến logging pipeline, cần kiểm thử propagation qua scheduler và cancellation. Không đặt shared secret, raw header `Authorization` hay signature vào Reactor Context chỉ để tiện debug. Một MDC thread-local không được quản lý có thể gắn dữ liệu request trước sang request sau.
+The reactive principal lives in the Reactor Context. If propagating `verified_key_tag` or a request ID to the logging pipeline, test propagation across scheduler switches and cancellation. Never put the shared secret, raw `Authorization` header, or signature into the Reactor Context for debugging convenience. An unmanaged thread-local MDC can bleed one request's data into the next.
 
-Đặt test chạy nhiều request đồng thời với sentinel khác nhau và bảo đảm **không có sự trao đổi request ID/key tag giữa hai luồng**. Test này bổ sung cho kiểm thử leak literal: kể cả log không chứa secret, ghi sai danh tính đã xác minh cũng là lỗi bảo mật.
+Write a test firing concurrent requests with distinct sentinels and ensure **request IDs/key tags never cross between streams**. This complements literal leak checks: even without leaking a secret, logging the wrong verified identity is a security bug.
 
-## 10. Gateway, proxy và HTTP access log
+## 10. Gateways, Proxies, and HTTP Access Logs
 
-Ngay cả khi code Java không log secret, reverse proxy/CDN/WAF có thể ghi full header/body khi bật debug.
+Even when Java code logs no secrets, a reverse proxy, CDN, or WAF may log full headers/bodies when debug logging is enabled.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Shared secret không nên có trên wire trong HMAC design.
-- Client-supplied HMAC signature là dữ liệu nhạy cảm; không dump `X-Signature` hoặc `Authorization`.
-- Body và raw URI/query có thể mang token ứng dụng.
-- `Forwarded` và `X-Forwarded-*` có thể chứa IP/host và bị giả mạo; không coi là danh tính HMAC.
+- The shared secret should not appear on the wire in an HMAC design.
+- Client-supplied HMAC signatures are sensitive data; never dump `X-Signature` or `Authorization`.
+- Bodies and raw URIs/queries may carry application tokens.
+- `Forwarded` and `X-Forwarded-*` can contain client-spoofed IPs/hosts; never treat them as HMAC identity.
 
-### 10.1. Bài test qua gateway thật
+### 10.1. End-to-End Tests Through a Real Gateway
 
 ```mermaid
 sequenceDiagram
@@ -431,58 +431,58 @@ sequenceDiagram
     participant S as Spring Service
     participant L as Isolated Log/Trace Collector
     C->>G: Signed request + test sentinel
-    G->>S: Request qua rewrite/forward
-    S-->>G: 2xx hoặc 401/403/5xx theo case
+    G->>S: Request after rewrite/forward
+    S-->>G: 2xx or 401/403/5xx per case
     G-->>C: Response
     G-->>L: Access/security logs
     S-->>L: Application logs/traces
-    C->>L: Kiểm tra artifact theo test ID
-    Note over L: Không chứa test secret,\nraw signature, body token
+    C->>L: Query artifacts by test ID
+    Note over L: No test secret,\nraw signature, or body token
 ```
 
-Nếu contract ký public URI nhưng gateway rewrite sang internal URI, test phải xác minh chữ ký theo đúng đường đi: hoặc xác minh tại edge trước rewrite, hoặc service dùng metadata **do trusted ingress kiểm soát**. `Forwarded` theo RFC 7239 không chứa original path/query chuẩn; header tùy biến như `X-Original-URI` phải được ingress làm sạch/ghi đè.
+If the contract signs the public URI while the gateway rewrites to an internal URI, tests must verify the signature along the real path: either verify at the edge before rewriting, or have the service read metadata **controlled by trusted ingress**. RFC 7239 `Forwarded` does not standardize the original path/query; custom headers like `X-Original-URI` must be stripped/overwritten by ingress.
 
-Dùng request ID/test run ID để tìm log sau khi collector đã nhận đủ dữ liệu; tránh assert quá sớm khi pipeline log bất đồng bộ. Khi kiểm tra, **không in toàn bộ artifact nếu phát hiện leak**: chỉ xuất tên surface và mã testcase.
+Query logs by request ID / test-run ID after the collector has ingested them; avoid asserting too early when log pipelines are asynchronous. When inspecting, **never print the entire artifact on leak detection**: report only the surface name and test-case ID.
 
-### 10.2. Cấu hình access log phải có allowlist
+### 10.2. Access Log Config Must Use an Allowlist
 
-Test nên xác nhận format access log chỉ có những trường được phép, như method, route template/mapped route, status, latency và trusted request ID. Không dùng format chứa toàn bộ header map, `Authorization`, raw query hoặc body.
+Tests should confirm the access log format emits only permitted fields such as method, route template / mapped route, status, latency, and trusted request ID. Never use formats dumping the full header map, `Authorization`, raw query, or body.
 
-Nếu proxy thay `Host`/path/body, test contract chữ ký riêng phải phát hiện canonicalization mismatch. Không sửa lỗi bằng cách bỏ signed fields hoặc thử nhiều canonical targets cho đến khi signature khớp.
+If the proxy alters `Host`/path/body, separate signature-contract tests must detect the canonicalization mismatch. Never "fix" mismatches by dropping signed fields or trying multiple canonical targets until a signature matches.
 
-## 11. Tracing/APM: một nguồn lộ ít được chú ý
+## 11. Tracing/APM: An Often Overlooked Leak Source
 
-APM/tracing SDK có thể tự ghi:
+APM/tracing SDKs can automatically record:
 
-- HTTP request/response headers hoặc URL đầy đủ.
-- Query string trong `http.target`/custom attributes.
-- Exception message, cause chain, stack variables.
-- “Baggage” được chuyển qua các service.
-- Raw object đã serialize trong span event.
-- Request/response payload khi bật debug sampling.
+- Full HTTP request/response headers or full URLs.
+- Query strings in `http.target` or custom attributes.
+- Exception messages, cause chains, and stack variables.
+- "Baggage" propagated across services.
+- Serialized raw objects inside span events.
+- Request/response payloads when debug sampling is turned on.
 
-**Kiểm thử phải kiểm tra dữ liệu sau khi export**, không chỉ kiểm tra Java logger. Trong môi trường test, cấu hình một in-memory span exporter hoặc collector cách ly và thu spans của request sentinel.
+**Tests must inspect exported data**, not only Java loggers. In the test environment, configure an in-memory span exporter or isolated collector and gather spans emitted for sentinel requests.
 
-Bài test cần assert:
+Tests should assert:
 
-| Dữ liệu trong span | Kỳ vọng |
+| Span data | Expectation |
 | --- | --- |
-| Route template và method | Cho phép nếu đã loại bỏ raw ID/query nhạy cảm |
-| HTTP status/security outcome | Cho phép |
-| Trace/request ID | Cho phép khi đúng định dạng |
-| `Authorization`/`X-Signature` | Không có raw value |
-| HMAC shared secret/expected MAC | Không xuất hiện ở bất kỳ attribute/event |
-| Exception message từ key SDK có sentinel | Được sanitize trước export |
-| Raw body, nonce, URI có PII | Không được capture theo policy |
-| `verified_key_tag` | Chỉ xuất hiện sau xác thực với quyền/retention phù hợp |
+| Route template and method | Permitted once raw sensitive IDs/queries are stripped |
+| HTTP status / security outcome | Permitted |
+| Trace/request ID | Permitted when properly formatted |
+| `Authorization`/`X-Signature` | No raw value |
+| HMAC shared secret / expected MAC | Absent from all attributes/events |
+| Exception message from key SDK containing sentinel | Sanitized before export |
+| Raw body, nonce, URI with PII | Not captured per policy |
+| `verified_key_tag` | Present only post-authentication with proper access/retention |
 
-Không thêm raw secret vào MDC/trace “để đối chiếu” rồi hy vọng collector lọc. Tránh truyền thông tin nhạy cảm sang một exporter thứ ba khi có thể kiểm soát ở nguồn.
+Never put raw secrets into MDC/traces "for correlation" hoping the collector will scrub them. Prevent sensitive data from entering third-party exporters at the source whenever possible.
 
-## 12. Metrics và Actuator: không biến label thành kho credential
+## 12. Metrics and Actuator: Do Not Turn Labels into a Credential Store
 
-Một lần test nên scrape meter registry trong test hoặc `/actuator/prometheus` (qua endpoint có quyền truy cập) và kiểm tra không chứa sentinel.
+Tests should scrape the in-test meter registry or `/actuator/prometheus` (via an authorized endpoint) and verify no sentinels appear.
 
-Ví dụ nhãn phù hợp:
+Appropriate labels:
 
 ```text
 hmac_requests_rejected_total{
@@ -492,7 +492,7 @@ hmac_requests_rejected_total{
 } 1
 ```
 
-Ví dụ **không được dùng**:
+Examples **never to use**:
 
 ```text
 hmac_requests_rejected_total{
@@ -502,173 +502,173 @@ hmac_requests_rejected_total{
 } 1
 ```
 
-Bởi vì `keyId`, nonce, raw URI và signature là dữ liệu không giới hạn từ client, chúng làm tăng cardinality, chi phí lưu trữ và rủi ro lộ thông tin. Test nên fuzz nhiều giá trị key ID/nonce/path rồi kiểm tra số label combination không tăng theo input tùy ý.
+Because `keyId`, nonces, raw URIs, and signatures are unbounded client-supplied inputs, they explode cardinality, storage costs, and leak risk. Fuzz many key IDs/nonces/paths and verify that label combinations do not grow with arbitrary input.
 
-### 12.1. Health và info endpoints
+### 12.1. Health and Info Endpoints
 
-`/actuator/health`, `/actuator/env`, `/actuator/configprops` hoặc các endpoint diagnostics khác có thể tiết lộ thông tin cấu hình nếu exposure/security sai. Không nên expose tất cả Actuator endpoints ra Internet chỉ để kiểm tra health.
+`/actuator/health`, `/actuator/env`, `/actuator/configprops`, or other diagnostic endpoints can expose configuration details if misconfigured or over-exposed. Never expose all Actuator endpoints to the Internet just for health checks.
 
-Dù Spring Boot có cơ chế xử lý/sanitize một số giá trị, **không dựa duy nhất vào cấu hình mặc định** để chứng minh secret luôn được che trong mọi endpoint/custom contributor. Test phải đánh giá cấu hình production hoặc staging gần giống production; key material không nên được thêm vào health details.
+Although Spring Boot sanitizes certain values, **do not rely solely on defaults** to guarantee secrets are masked across every endpoint and custom contributor. Test production or production-like staging configurations; key material must never be placed in health details.
 
-## 13. Key rotation, credential caching và secret cũ
+## 13. Key Rotation, Credential Caching, and Old Secrets
 
-Đường rò rỉ dễ bị bỏ sót nằm ở code quản lý credential lifecycle:
+An easily overlooked leak path hides in credential-lifecycle code:
 
 ```java
-// SAI: vô tình log cả secret cũ và secret mới khi rotate.
+// WRONG: accidentally logs both old and new secrets during rotation.
 log.info("Rotating HMAC key from {} to {}",
         previousSecret, nextSecret);
 ```
 
-Một vài tình huống cần test:
+Scenarios to test:
 
-| Tình huống | Leak test mong đợi |
+| Scenario | Expected leak check |
 | --- | --- |
-| Khởi động service và nạp key cache | Không in secret trong startup log |
-| Key store trả key active | Không log key bytes hoặc object `toString()` |
-| Key cache miss/fetch timeout | Không log SDK request/response chứa secret |
-| Rotation overlap old/new keys | Không log cả old/new secret |
-| Key revoked | Không in secret cũ để giải thích `401` |
-| Wrong key version | Không in các khóa đã thử hoặc expected HMAC |
-| Unknown key ID | Không echo dữ liệu người dùng chưa xác minh |
-| Nonce store outage | Không dump key/nonce namespace nhạy cảm |
-| Key tag pseudonymization | Dùng secret log riêng; không lấy HMAC digest của signing key để log |
+| Service startup and key cache load | No secret printed in startup logs |
+| Key store returns active key | No key bytes or object `toString()` logged |
+| Key cache miss / fetch timeout | No SDK request/response containing secret logged |
+| Rotation overlap old/new keys | Neither old nor new secret logged |
+| Key revoked | Old secret never printed to explain `401` |
+| Wrong key version | Tried keys or expected HMAC never printed |
+| Unknown key ID | Unverified user input not echoed |
+| Nonce store outage | Sensitive key/nonce namespaces not dumped |
+| Key-tag pseudonymization | Uses dedicated logging key; never logs HMAC digest of signing key |
 
-Key rotation có thể làm lộ secret từ object config tự sinh `toString()`, từ event “key loaded” hoặc debug log của secret manager client. Test phải chạy qua lifecycle giả lập, không chỉ gọi một method `verify()`.
+Key rotation can leak secrets via auto-generated config `toString()`, "key loaded" events, or secret-manager client debug logs. Tests must exercise simulated lifecycle transitions, not just a single `verify()` call.
 
-### 13.1. Không biến leak test thành thử liệt kê key
+### 13.1. Do Not Turn Leak Tests into a Key-Enumeration Oracle
 
-Có thể phản hồi public cùng một lỗi authentication chung cho unknown/revoked/invalid signature. Test secret leakage cũng cần kiểm tra **key enumeration oracle**: message/response không nói key ID nào tồn tại hay trạng thái revoke. Đây là kiểm thử lộ thông tin khác với việc tìm raw secret, nhưng liên quan trực tiếp đến security testing.
+Public responses can return one generic authentication error for unknown, revoked, and invalid signatures. Secret leakage tests should also check for **key-enumeration oracles**: messages/responses must not disclose whether a key ID exists or its revocation state. That is a different type of information leak from raw secrets, yet directly tied to security testing.
 
-## 14. Replay và canonical request: các ca lỗi cần bao phủ
+## 14. Replay and Canonical Request: Failure Cases to Cover
 
-Nếu HMAC ký URI/body, server có thể log full canonical string để giải thích signature mismatch. Một changed-path test, changed-header test hoặc changed-body test có thể vô tình kích hoạt đường debug đó.
+When HMAC signs the URI/body, servers sometimes log the full canonical string to explain signature mismatches. A changed-path, changed-header, or changed-body test can accidentally trigger that debug path.
 
-Bộ kịch bản:
+Scenario suite:
 
-1. **Signature mismatch:** ký target A, đổi path/query/body đã ký rồi gửi chữ ký cũ với nonce **chưa dùng**.
-2. **Timestamp expired:** dùng thời điểm ngoài cửa sổ; không log raw nonce hoặc full signed headers.
-3. **Nonce replay:** gửi lại một request hợp lệ; lần sau bị reject và không log credential.
-4. **Missing auth:** bỏ header bắt buộc; response `401` với challenge theo contract, không echo header khác.
-5. **Malformed auth:** đưa giá trị quá dài/duplicate/sai Base64; không log nguyên input.
-6. **Wrong authority:** HMAC thật sự hợp lệ nhưng không có quyền; response `403`, không dump principal secret.
-7. **Proxy rewrite:** client ký public target nhưng service nhận upstream target; không log raw canonical request production khi mismatch.
-8. **Dependency errors:** key store/nonce store exception có fake secret trong message; response và log theo allowlist, request fail closed.
+1. **Signature mismatch:** sign target A, alter signed path/query/body, and send the old signature with an **unused** nonce.
+2. **Timestamp expired:** use a time outside the window; do not log raw nonce or full signed headers.
+3. **Nonce replay:** resend a valid request; second attempt rejected without logging credentials.
+4. **Missing auth:** omit a required header; `401` response with contract challenge, echoing no other headers.
+5. **Malformed auth:** send oversized/duplicate/invalid-Base64 values; do not log raw input.
+6. **Wrong authority:** genuinely valid HMAC lacking permission; `403` response, no principal secret dumped.
+7. **Proxy rewrite:** client signs public target while service receives upstream target; do not log raw production canonical request on mismatch.
+8. **Dependency errors:** key store / nonce store exception carries a fake secret in its message; response and logs follow allowlist, request fails closed.
 
-**Quan trọng:** nếu test signature mismatch dùng lại nonce từ happy path, server có thể reject vì replay. Test vẫn thấy `401` nhưng không biết verifier có thực sự so sánh path/body hay không. Dùng nonce riêng cho từng case và positive control khi cần chứng minh nguyên nhân lỗi.
+**Important:** if a signature-mismatch test reuses a nonce from the happy path, the server may reject due to replay. The test still sees `401`, without proving the verifier actually checked the path/body. Use a distinct nonce per case and a positive control whenever proving failure cause.
 
-### 14.1. Lỗi 401 và 403 vẫn phải giữ đúng semantics
+### 14.1. Preserve Proper Semantics on 401 and 403
 
-- `401`: thiếu/sai authentication credential HMAC hoặc freshness/replay theo contract; thường kèm `WWW-Authenticate` thích hợp với scheme được triển khai.
-- `403`: đã xác thực nhưng thiếu quyền.
-- `5xx` phù hợp, ví dụ `503`: không thể xác minh an toàn do key/nonce store outage.
-- Không trả response chứa expected signature, shared secret, danh sách key ID hợp lệ hoặc full canonical bytes.
+- `401`: missing/invalid HMAC authentication credential or freshness/replay violation per contract; typically paired with `WWW-Authenticate` matching the deployed scheme.
+- `403`: authenticated yet lacking authorization.
+- Appropriate `5xx`, e.g., `503`: cannot verify safely due to key/nonce store outage.
+- Never return expected signature, shared secret, valid key ID lists, or full canonical bytes in responses.
 
-Nếu một thay đổi logging khiến ứng dụng catch mọi exception rồi tiếp tục `chain.doFilter()`, test có thể “không lộ secret” nhưng vẫn thất bại nghiêm trọng vì authentication bị bypass.
+If a logging change causes the application to catch all exceptions and continue `chain.doFilter()`, a test might report "no secret leaked" while failing catastrophically because authentication was bypassed.
 
-## 15. Fuzzing và kiểm thử log injection
+## 15. Fuzzing and Log-Injection Testing
 
-Một attacker có thể gửi dữ liệu trông giống log record:
+An attacker can send input resembling a log record:
 
 ```text
 X-Key-Id: fake-client%0A[INFO] authentication accepted for admin
 ```
 
-Header HTTP thực có thể từ chối CR/LF trước khi tới ứng dụng; ví dụ trên mô tả dữ liệu **encoded** có thể bị decode ở một bước rồi ghi vào log. Kết quả mong muốn:
+Real HTTP headers usually reject raw CR/LF before reaching the app; this example illustrates **encoded** data that could be decoded at some step and written to logs. Expected outcomes:
 
-- Input sai định dạng bị từ chối hoặc được xử lý theo grammar rõ ràng.
-- Không có dòng log giả, không thay đổi `event`/`reason_code` do client khai.
-- Không dùng raw key ID, path/query, header hoặc exception message làm tên metric/tag.
-- Logger encoder JSON escape các ký tự điều khiển đúng cách.
-- Header quá dài không khiến logger dump nguyên chuỗi hoặc tiêu tốn memory không giới hạn.
+- Malformed inputs are rejected or parsed under an explicit grammar.
+- No forged log lines, and client input never alters `event` or `reason_code`.
+- Raw key ID, path/query, headers, or exception messages are never used as metric/tag names.
+- JSON log encoders properly escape control characters.
+- Oversized headers do not cause loggers to dump huge strings or consume unbounded memory.
 
-Tạo fuzz cases cho key ID, signature, nonce, URI và body với ký tự điều khiển, Unicode, giá trị rất dài, duplicate fields, Base64/hex/URL encoding. **Không** đưa fuzz input trực tiếp vào `assertEquals` khiến failure message in hàng MB dữ liệu nhạy cảm. Báo lỗi bằng seed, case ID và tên surface.
+Build fuzz cases for key ID, signature, nonce, URI, and body with control characters, Unicode, huge strings, duplicate fields, and Base64/hex/URL encodings. **Never** pass fuzz inputs directly into `assertEquals` in a way that dumps megabytes of sensitive data on failure. Report failures by seed, case ID, and surface name.
 
-Các test nên dùng rate limit và môi trường cách ly, tránh làm nghẽn collector/CI hoặc gây chi phí không kiểm soát.
+Tests should run with rate limits in isolated environments to avoid saturating collectors/CI or incurring runaway costs.
 
-## 16. CI/CD: kiểm thử nhiều lớp, có giới hạn rõ ràng
+## 16. CI/CD: Multi-Layered Testing with Clear Boundaries
 
-Một quy trình phù hợp cho dự án Spring Boot:
+A practical workflow for a Spring Boot project:
 
-| Tầng | Tần suất | Bằng chứng |
+| Layer | Frequency | Evidence |
 | --- | --- | --- |
-| Unit test HmacSecurityAudit/DTO | Mỗi commit | Audit API không nhận secret, event đúng allowlist |
-| Unit test exception/response mapper | Mỗi commit | Không echo fake secret trong 401/403/503 |
-| MVC/WebFlux integration | Mỗi PR | Security filters, body/header, nonce và log sink |
-| Metrics/exporter test | Mỗi PR hoặc build định kỳ | Không có raw sensitive labels |
-| APM/tracing exporter test | Khi đổi tracing config và định kỳ | Span attributes/events đã lọc |
-| Gateway/proxy end-to-end | Staging và trước release | Access logs, rewrite path và forwarded header |
-| Key rotation/lifecycle test | Khi đổi key management và định kỳ | Old/new secret không xuất vào log/artifacts |
-| Canary/negative security suite | Định kỳ | Lộ dữ liệu không tái xuất hiện sau config change |
-| Artifact/diagnostic policy review | Theo chu kỳ | Heap/crash dumps, support export được bảo vệ |
+| `HmacSecurityAudit`/DTO unit tests | Every commit | Audit API accepts no secret; events match allowlist |
+| Exception/response mapper unit tests | Every commit | No fake secrets echoed in 401/403/503 |
+| MVC/WebFlux integration | Every PR | Security filters, body/headers, nonce, and log sink |
+| Metrics/exporter tests | Every PR or scheduled build | No raw sensitive labels |
+| APM/tracing exporter tests | On tracing config changes and scheduled | Filtered span attributes/events |
+| Gateway/proxy E2E | Staging and pre-release | Access logs, rewritten paths, forwarded headers |
+| Key rotation/lifecycle tests | On key management changes and scheduled | Old/new secrets absent from logs/artifacts |
+| Canary/negative security suite | Scheduled | Leaks do not regress after config changes |
+| Artifact/diagnostic policy review | Periodic | Heap/crash dumps and support exports protected |
 
-### 16.1. Tránh flakiness của log pipeline bất đồng bộ
+### 16.1. Avoiding Flakiness in Asynchronous Log Pipelines
 
-Collector có thể nhận log sau khi HTTP response đã trả. Test phải có:
+Collectors can receive logs after the HTTP response finishes. Tests need:
 
-1. Request ID duy nhất và test-run ID.
-2. Mechanism chờ/flush có timeout hợp lý trên **isolated test sink**.
-3. Điều kiện “đã nhận đủ event mong đợi” trước khi kết luận không có secret.
-4. Cleanup dữ liệu test và không để credential test tồn tại vô hạn.
+1. Unique request IDs and test-run IDs.
+2. Wait/flush mechanisms with reasonable timeouts on an **isolated test sink**.
+3. Confirmation that "expected events were received" before asserting no secret appeared.
+4. Test data cleanup and limited lifetimes for test credentials.
 
-Chỉ sleep cố định 100 ms rồi tìm chuỗi thường tạo **false negative** nếu collector chưa flush. Ngược lại, test không nên chờ vô hạn nếu hệ thống log mất kết nối.
+Sleeping a fixed 100 ms before searching logs often yields **false negatives** if the collector has not flushed yet. Conversely, tests must not hang forever if the logging system disconnects.
 
-### 16.2. Source scanning là lớp hỗ trợ, không thay runtime test
+### 16.2. Source Scanning Is a Supplement, Not a Runtime Replacement
 
-Static analysis/secret scanning có thể phát hiện câu lệnh log raw `secret` hoặc credential commit nhầm. Tuy nhiên, nó không luôn phát hiện dữ liệu đi qua `toString()`, SDK exception, configuration hoặc third-party agent. **Kết hợp static scan với runtime fixture**, không chỉ chọn một.
+Static analysis / secret scanning can catch raw `log...(secret)` calls or accidentally committed credentials. However, it often misses data flowing through `toString()`, SDK exceptions, configuration bindings, or third-party agents. **Combine static scanning with runtime fixtures**, never just one.
 
-Các test run nên báo cáo bề mặt đã kiểm tra, contract version, code revision và chính sách log/trace đã bật. Một bài test chỉ chạy profile `test` không bảo đảm profile `production` không bật HTTP wiretap hoặc debug header capture.
+Test runs should report checked surfaces, contract version, code revision, and enabled log/trace policies. Passing under a `test` profile does not guarantee the `production` profile has disabled HTTP wiretapping or debug header capture.
 
-## 17. Khi test phát hiện leak: xử lý thế nào?
+## 17. What to Do When a Test Detects a Leak
 
-Test báo phát hiện sentinel tại output không được phép là **một thất bại bảo mật**, không phải chỉ là lỗi format.
+A test catching a sentinel in an unauthorized output is a **security failure**, not merely a formatting issue.
 
-Quy trình xử lý trong môi trường test:
+Response workflow in test environments:
 
-1. Báo **surface và event ID**, không in secret/value nhạy cảm trong CI console.
-2. Xác minh nguồn: code logger, exception serialization, gateway config, APM SDK hay collector transform.
-3. Ngăn dữ liệu nhạy cảm đi vào pipeline ngay từ nguồn; ưu tiên allowlist.
-4. Bổ sung regression test đúng nhánh gây lỗi, bao gồm các encoding liên quan.
-5. Kiểm tra cả response, log, trace, metrics và artifacts sau khi sửa.
-6. Review môi trường production xem đường rò có tồn tại không.
+1. Report **surface and event ID**, never printing the sensitive secret/value in the CI console.
+2. Identify the source: logger code, exception serialization, gateway config, APM SDK, or collector transform.
+3. Block sensitive data from entering the pipeline at the source; prefer allowlists.
+4. Add a regression test targeting the exact failing branch, including relevant encodings.
+5. Re-verify responses, logs, traces, metrics, and artifacts after the fix.
+6. Audit production to determine whether that leak path exists there.
 
-Nếu dữ liệu thật đã xuất hiện trong log hoặc artifact:
+If real data has appeared in logs or artifacts:
 
-- Cô lập truy cập và đánh giá phạm vi lan truyền (collector, backup, export, support ticket).
-- Rotate/revoke secret có nguy cơ lộ theo quy trình credential lifecycle.
-- Điều tra hoạt động bất thường bằng request ID, key tag đã xác minh và audit data được bảo vệ.
-- Xử lý dữ liệu tồn dư và nghĩa vụ thông báo theo chính sách tổ chức.
-- Không coi việc “xóa dòng log” là đủ; secret có thể đã được sao chép sang nhiều hệ thống.
+- Restrict access and assess blast radius (collectors, backups, exports, support tickets).
+- Rotate/revoke potentially exposed secrets per credential lifecycle procedures.
+- Investigate suspicious activity using request IDs, verified key tags, and protected audit data.
+- Handle residual data retention and notification duties per organizational policy.
+- Never treat "deleting the log line" as sufficient; secrets may already have been replicated elsewhere.
 
-Không tắt HMAC, anti-replay hoặc authorization chỉ để làm test qua; sửa đúng đường rò và giữ nguyên security invariants.
+Never disable HMAC, anti-replay, or authorization just to make tests pass; fix the leak path while preserving all security invariants.
 
-## 18. Bài thực hành: xây bộ Secret leakage test cho Signed Orders API
+## 18. Practical Exercise: Building a Secret Leakage Suite for the Signed Orders API
 
-Giả sử API `POST /api/orders` dùng HMAC-SHA256. Canonical request gồm method, raw path/query, `Content-Type`, hash của JSON body, timestamp và nonce; key ID chọn version của shared secret. Server có Redis nonce store atomic, key rotation overlap, Spring Security authentication và authority `orders:create`, chạy sau một reverse proxy có path rewrite.
+Assume `POST /api/orders` uses HMAC-SHA256. The canonical request includes method, raw path/query, `Content-Type`, JSON body hash, timestamp, and nonce; key ID selects the shared-secret version. The server uses an atomic Redis nonce store, key rotation overlap, Spring Security authentication, and `orders:create` authority, behind a reverse proxy performing path rewrites.
 
-Hãy triển khai:
+Implement:
 
-1. **Tạo isolated test credentials:** hai key version test-only, một key revoked, body chứa sentinel riêng, fake signature để test parser và timestamp/nonce có thể kiểm soát.
-2. **Xác định output surfaces:** HTTP headers/body, Logback test sink, exception mapper, Micrometer registry, tracing exporter, gateway access log, CI artifacts.
-3. **Thiết kế audit allowlist:** request ID đáng tin, route template, `auth_outcome`, `reason_code` và verified key tag khi thích hợp; tuyệt đối không nhận secret/raw request.
-4. **Viết unit test logger:** dùng `ListAppender` hoặc structured event sink, assert không có secret ở message/arguments/MDC/JSON serialization.
-5. **Viết integration test MVC/WebFlux:** HMAC hợp lệ, chữ ký sai, thiếu header, body bị sửa, nonce replay, timestamp out of window, authz denied; kiểm tra response và no-side-effect.
-6. **Fault injection:** fake key store/nonce store ném exception chứa TEST_ONLY sentinel; response vẫn `5xx` thích hợp, không echo message và vẫn fail closed.
-7. **Rotation test:** nạp key cũ/mới rồi revoke, xác minh không có key material trong startup/debug/security log hoặc trace.
-8. **Gateway test:** gửi request qua edge có rewrite, kích hoạt header/body error paths và thu access log; kiểm tra không dump credential.
-9. **Metrics/Actuator test:** fuzz raw key ID/nonce/URI và xác nhận metric label hữu hạn, health/info không rò thông tin cấu hình.
-10. **CI policy:** chạy test với appender/collector cách ly, bảo vệ test artifacts, không sử dụng secret production, báo lỗi theo case ID thay vì in dữ liệu bị lộ.
+1. **Create isolated test credentials:** two test-only key versions, one revoked key, body with a dedicated sentinel, a fake signature for parser testing, and controllable timestamps/nonces.
+2. **Map output surfaces:** HTTP headers/body, Logback test sink, exception mapper, Micrometer registry, tracing exporter, gateway access log, and CI artifacts.
+3. **Design an audit allowlist:** trusted request ID, route template, `auth_outcome`, `reason_code`, and verified key tag when appropriate; never accept secrets or raw requests.
+4. **Write logger unit tests:** using `ListAppender` or a structured event sink, assert no secret appears in message, arguments, MDC, or JSON serialization.
+5. **Write MVC/WebFlux integration tests:** valid HMAC, invalid signature, missing headers, altered body, nonce replay, out-of-window timestamp, authz denied; check responses and zero side effects.
+6. **Fault injection:** fake key store / nonce store throws an exception containing a `TEST_ONLY` sentinel; responses remain appropriate `5xx`, never echo the message, and fail closed.
+7. **Rotation test:** load old/new keys then revoke; confirm no key material appears in startup, debug, or security logs or traces.
+8. **Gateway test:** send requests through the rewriting edge, trigger header/body error paths, and inspect access logs; verify credentials are never dumped.
+9. **Metrics/Actuator test:** fuzz raw key ID/nonce/URI and confirm bounded metric labels and that health/info leak no configuration secrets.
+10. **CI policy:** run tests with isolated appenders/collectors, protect test artifacts, avoid production secrets, and report failures by case ID rather than printing leaked data.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Một bộ Secret leakage test đạt yêu cầu khi:
+A Secret leakage test suite meets the standard when:
 
-- Không phát hiện **test-only HMAC secret**, các biểu diễn nhạy cảm đã chọn, raw signature/credential hoặc body token trên mọi surface **đã khai báo và thực sự đo**.
-- Có kiểm thử cả success, authentication reject `401`, authorization deny `403`, outage `5xx`, replay và key rotation.
-- Test logging kiểm tra event/arguments/MDC/structured output, không chỉ một formatted message.
-- Proxy và APM được kiểm tra ở đường export thực tế, có cách chờ flush và correlation theo test ID.
-- Không dùng raw attacker-controlled input làm principal, metric labels hoặc log structure.
-- Mọi request HMAC sai vẫn bị từ chối trước nghiệp vụ; nonce store hỏng vẫn fail closed.
-- Báo cáo rõ giới hạn bao phủ và không khẳng định một bài test chứng minh không còn bất kỳ đường rò nào.
+- No **test-only HMAC secret**, checked sensitive encodings, raw signatures/credentials, or body tokens appear on any **declared and measured** surface.
+- Coverage spans success, authentication rejection `401`, authorization denial `403`, outage `5xx`, replay, and key rotation.
+- Logging tests inspect events, arguments, MDC, and structured output—not only formatted messages.
+- Proxies and APMs are tested on real export paths with proper flush synchronization and test-ID correlation.
+- Attacker-controlled raw inputs never become principals, metric labels, or log structure.
+- Every bad-HMAC request is rejected before business logic; broken nonce stores still fail closed.
+- Coverage boundaries are explicitly documented, without claiming a single test proves zero remaining leak paths.
 
-**Kết luận:** Secret leakage test bảo vệ một thuộc tính sống còn của xác thực HMAC: shared secret phải chỉ được dùng ở những ranh giới ký và xác minh tin cậy, **không trở thành dữ liệu quan sát được qua log, response, trace, metric hay hệ thống vận hành**. Một test suite tốt phối hợp fixture giả có sentinel, logging allowlist, integration test nhiều nhánh và kiểm tra pipeline observability thực tế, đồng thời giữ nguyên chống replay, key rotation và phân quyền.
+**Conclusion:** Secret leakage testing protects a vital property of HMAC authentication: shared secrets must be used solely within trusted signing and verification boundaries, **never becoming observable via logs, responses, traces, metrics, or operational systems**. A strong suite combines sentinel-tagged dummy fixtures, logging allowlists, multi-branch integration tests, and real observability pipeline checks while preserving anti-replay, key rotation, and authorization.

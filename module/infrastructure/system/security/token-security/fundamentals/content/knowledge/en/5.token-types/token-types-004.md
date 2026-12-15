@@ -1,14 +1,14 @@
-# Bearer token
+# Bearer tokens
 
-## 1. Bearer token là gì?
+## 1. What is a bearer token?
 
-Trong chương **Token types** của module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`, **bearer token** là một khái niệm quan trọng vì nó mô tả **cách bên cầm token được phép sử dụng token**, thay vì mô tả hình thức dữ liệu của token. Theo OAuth 2.0 Bearer Token Usage (RFC 6750), bên nào đang sở hữu một bearer token hợp lệ thì có thể trình token đó để truy cập tài nguyên được bảo vệ; bên nhận không bắt buộc bên gửi chứng minh thêm quyền sở hữu một khóa mật mã riêng gắn với token.
+In the **Token types** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module, **bearer token** is an important concept because it describes **how the holder of a token is permitted to use it**, rather than describing the token's data format. According to OAuth 2.0 Bearer Token Usage (RFC 6750), any party possessing a valid bearer token can present it to access protected resources; the recipient does not require the sender to additionally prove possession of a separate cryptographic key bound to the token.
 
-Nói ngắn gọn:
+In short:
 
-> **Bearer = ai cầm token thì có thể dùng token, trong giới hạn quyền và thời hạn mà resource server chấp nhận.**
+> **Bearer = whoever holds the token can use the token, within the permission and lifetime boundaries accepted by the resource server.**
 
-Giả sử dịch vụ `order-service` có access token chứa quyền `inventory.read` và được cấp cho `inventory-api`:
+Suppose `order-service` has an access token containing the `inventory.read` permission and issued for `inventory-api`:
 
 ~~~http
 GET /v1/inventory/sku-123 HTTP/1.1
@@ -16,51 +16,51 @@ Host: inventory.example.test
 Authorization: Bearer eyJhbGciOi...
 ~~~
 
-Nếu kẻ tấn công lấy được **toàn bộ token còn hiệu lực**, trong một hệ thống chỉ yêu cầu bearer token, kẻ đó có thể gửi lại cùng token từ một máy khác và được API đánh giá như người dùng/client hợp lệ — miễn là request thỏa điều kiện kiểm tra token, audience, scope và chính sách API. Đây là rủi ro **token theft** và **replay**.
+If an attacker obtains the **entire valid token**, in a system requiring only a bearer token, the attacker can resend the same token from another machine and be evaluated by the API as the legitimate user/client—provided the request satisfies token validation, audience, scope, and API policy checks. This is the risk of **token theft** and **replay**.
 
-Bearer token **không đồng nghĩa** với JWT; JWT **không mặc nhiên** là bearer token. Một access token có thể là JWT được ký hoặc chuỗi opaque, và cả hai đều có thể được sử dụng theo ngữ nghĩa bearer.
+Bearer token **does not equate** to JWT; a JWT is **not inherently** a bearer token. An access token can be a signed JWT or an opaque string, and both can be used with bearer semantics.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cách sử dụng bearer** với **định dạng JWT/opaque** và **mục đích access/ID/refresh token**.
-2. Gửi bearer access token đúng cách theo OAuth 2.0 và hiểu phản hồi lỗi từ resource server.
-3. Xác định chính xác API phải kiểm tra những gì trước khi chấp nhận token.
-4. Phân tích tại sao HTTPS, token sống ngắn, scope/audience hẹp và lưu trữ an toàn là bắt buộc.
-5. Biết khi nào cần nâng cấp lên **sender-constrained access token** như mTLS certificate-bound token hoặc DPoP.
+1. Distinguish **bearer usage** from **JWT/opaque format** and **access/ID/refresh token purpose**.
+2. Transmit bearer access tokens properly per OAuth 2.0 and understand error responses from a resource server.
+3. Identify precisely what an API must verify before accepting a token.
+4. Analyze why HTTPS, short-lived tokens, narrow scope/audience, and secure storage are mandatory.
+5. Know when to upgrade to **sender-constrained access tokens** such as mTLS certificate-bound tokens or DPoP.
 
-## 2. Đặt bearer token vào đúng các trục phân loại
+## 2. Placing bearer tokens on the right classification axes
 
-Các thuật ngữ token security thuộc những câu hỏi khác nhau:
+Token security terms belong to different questions:
 
-| Câu hỏi | Các loại thường gặp | Giải thích |
+| Question | Common types | Explanation |
 | --- | --- | --- |
-| **Token được dùng để làm gì?** | Access token, ID token, refresh token | Access token dùng để truy cập resource server; ID token OIDC nói về phiên xác thực của end-user cho client; refresh token dùng để xin token mới ở authorization server. |
-| **Token có dạng dữ liệu nào?** | JWT, opaque/reference token | JWT có cấu trúc claims; opaque không có hợp đồng để resource server tự phân tích. |
-| **Bên gửi chứng minh quyền dùng token bằng gì?** | Bearer, sender-constrained/proof-of-possession | Bearer dựa vào việc sở hữu chuỗi token; sender-constrained đòi hỏi thêm bằng chứng khóa/chứng chỉ tương ứng. |
-| **Token được xác minh ở đâu?** | Xác minh JWT cục bộ bằng JWKS; introspection tại AS | Cách resource server kiểm tra nguồn phát hành, trạng thái và điều kiện hiệu lực. |
+| **What is the token used for?** | Access token, ID token, refresh token | Access tokens access resource servers; OIDC ID tokens describe end-user authentication sessions for clients; refresh tokens request new tokens at the authorization server. |
+| **What data format does the token have?** | JWT, opaque/reference token | JWTs have a claims structure; opaque tokens have no contract for the resource server to parse on its own. |
+| **How does the sender prove usage rights?** | Bearer, sender-constrained/proof-of-possession | Bearer relies on possessing the token string; sender-constrained additionally requires proof of a matching key/certificate. |
+| **Where is the token verified?** | Local JWT verification via JWKS; introspection at the AS | How the resource server checks issuer, status, and validity conditions. |
 
-Hai cách kết hợp minh họa:
+Two illustrative combinations:
 
-- **Bearer JWT access token:** API dùng public key tin cậy để xác minh chữ ký JWT, rồi kiểm tra `iss`, `aud`, `exp`, `scope`. Sau đó token vẫn có tính chất bearer: ai lấy được chuỗi JWT đều có thể sử dụng tới khi bị từ chối.
-- **Bearer opaque access token:** API gọi introspection endpoint đã tin cậy để biết token còn `active` và được cấp quyền nào. Vì chuỗi token là bearer, ai lấy được chuỗi đó cũng có thể gửi cho API.
+- **Bearer JWT access token:** The API uses a trusted public key to verify the JWT signature, then checks `iss`, `aud`, `exp`, and `scope`. Even then, the token still has bearer properties: anyone obtaining the JWT string can use it until rejected.
+- **Bearer opaque access token:** The API calls a trusted introspection endpoint to learn whether the token is still `active` and what permissions it holds. Because the token string is a bearer credential, anyone obtaining that string can also send it to the API.
 
-**Không nên kết luận:** “JWT có chữ ký nên kẻ đánh cắp không dùng được”. Chữ ký chứng minh token không bị sửa sau khi issuer ký; chữ ký **không xác thực người đang cầm token**. Kẻ tấn công không cần sửa token: chỉ cần phát lại nguyên token là đủ.
+**Do not conclude:** "A JWT is signed, so a thief cannot use it." The signature proves the token was not altered after the issuer signed it; the signature **does not authenticate who is currently holding the token**. An attacker does not need to modify the token: replaying the exact token is enough.
 
-### 2.1. Bearer access token khác với refresh token và ID token
+### 2.1. Bearer access tokens differ from refresh tokens and ID tokens
 
-| Token | Bên nhận đúng | Vai trò | Sai lầm cần tránh |
+| Token | Intended recipient | Role | Mistake to avoid |
 | --- | --- | --- | --- |
-| **Bearer access token** | API/resource server là `aud` hợp lệ | Ủy quyền truy cập tài nguyên với scope/quyền giới hạn | Cho API chấp nhận access token dành cho API khác |
-| **ID token (OIDC)** | Client ứng dụng đăng nhập, thường có `aud` là client ID | Thông báo kết quả xác thực người dùng | Gửi ID token tới API như access token |
-| **Refresh token** | Token endpoint của authorization server | Xin access token mới theo grant/chính sách phù hợp | Đưa refresh token vào `Authorization: Bearer` khi gọi resource API |
+| **Bearer access token** | API/resource server matching `aud` | Authorizes resource access with limited scope/permissions | Letting an API accept an access token meant for another API |
+| **ID token (OIDC)** | Client application performing login, typically with `aud` set to client ID | Reports user authentication result | Sending an ID token to an API as an access token |
+| **Refresh token** | Authorization server's token endpoint | Requests a new access token per appropriate grant/policy | Putting a refresh token in `Authorization: Bearer` when calling a resource API |
 
-Refresh token cũng là credential nhạy cảm; một số triển khai có thể cấp refresh token theo cơ chế ràng buộc người gửi hoặc dạng bearer. Tuy nhiên, trong bài này, thuật ngữ **Bearer** khi gọi resource server chủ yếu chỉ **bearer access token** trong OAuth 2.0. `token_type: "Bearer"` trong phản hồi token endpoint cho client biết cách trình **access token** với API, không nói token đó là JWT hay opaque.
+Refresh tokens are also sensitive credentials; some implementations may issue refresh tokens using sender-constrained mechanisms or in bearer form. However, in this lesson, the term **Bearer** when calling a resource server primarily refers to **bearer access tokens** in OAuth 2.0. `token_type: "Bearer"` in a token endpoint response tells the client how to present the **access token** to an API; it does not say whether the token is JWT or opaque.
 
-## 3. Luồng bearer access token trong OAuth 2.0
+## 3. Bearer access token flow in OAuth 2.0
 
-Mô hình gồm **resource owner** (nếu có người dùng), **client**, **authorization server (AS)** và **resource server (RS)**. Client nhận access token từ AS qua một OAuth grant được hỗ trợ, rồi dùng token đó để gọi RS.
+The model involves a **resource owner** (if a user is present), **client**, **authorization server (AS)**, and **resource server (RS)**. The client receives an access token from the AS via a supported OAuth grant, then uses that token to call the RS.
 
 ~~~mermaid
 sequenceDiagram
@@ -68,24 +68,24 @@ sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant RS as Resource Server (inventory-api)
-    C->>AS: Xin access token qua OAuth flow phù hợp
-    AS->>AS: Xác thực/ủy quyền và quyết định scope, audience, TTL
+    C->>AS: Request access token via appropriate OAuth flow
+    AS->>AS: Authenticate/authorize and decide scope, audience, TTL
     AS-->>C: access_token, token_type=Bearer, expires_in
     C->>RS: Authorization: Bearer <access_token> (HTTPS)
-    RS->>RS: Xác minh issuer, chữ ký/introspection, aud, exp, scope
-    RS->>RS: Kiểm tra quyền trên tài nguyên/tenant cụ thể
-    alt Token hợp lệ và đủ quyền
-        RS-->>C: 200 OK và dữ liệu được phép
-    else Token không hợp lệ hoặc thiếu quyền
-        RS-->>C: 401 / 403 cùng WWW-Authenticate phù hợp
+    RS->>RS: Verify issuer, signature/introspection, aud, exp, scope
+    RS->>RS: Check permissions on specific resource/tenant
+    alt Token valid and sufficiently authorized
+        RS-->>C: 200 OK and permitted data
+    else Token invalid or lacking permissions
+        RS-->>C: 401 / 403 with appropriate WWW-Authenticate
     end
 ~~~
 
-Lưu ý rằng bearer token không nhất thiết có người dùng tương tác. Khi `order-service` được cấp token bằng `client_credentials`, token đại diện cho quyền của chính service/client. Khi Alice đăng nhập và đồng ý ủy quyền, token có thể biểu diễn quyền thay mặt Alice. **Ngữ nghĩa bearer vẫn giống nhau**: RS không biết người gửi hiện tại có thật là Alice hoặc `order-service` chỉ từ việc sở hữu chuỗi token.
+Note that bearer tokens do not necessarily involve an interactive user. When `order-service` is issued a token via `client_credentials`, the token represents the permissions of the service/client itself. When Alice signs in and consents to authorization, the token can represent permissions on behalf of Alice. **Bearer semantics remain the same**: the RS does not know whether the current sender is genuinely Alice or `order-service` purely from possession of the token string.
 
-### 3.1. Phản hồi token endpoint
+### 3.1. Token endpoint response
 
-Một phản hồi OAuth 2.0 minh họa:
+An illustrative OAuth 2.0 response:
 
 ~~~json
 {
@@ -96,15 +96,15 @@ Một phản hồi OAuth 2.0 minh họa:
 }
 ~~~
 
-Ở đây `expires_in: 300` biểu thị thời gian hiệu lực 300 giây kể từ lúc cấp token. Client cần tính thời điểm hết hạn với khoảng dự phòng để xin token mới trước khi gọi API; `expires_in` không cho phép bỏ qua `exp` hoặc trạng thái thu hồi ở phía RS. Access token có thể là opaque dù ví dụ dùng tiền tố thường gặp của JWT.
+Here `expires_in: 300` indicates a validity lifetime of 300 seconds from token issuance. The client needs to calculate expiration with a safety margin to request a new token before calling the API; `expires_in` does not override `exp` or revocation status on the RS side. An access token can be opaque even though the example uses a common JWT prefix.
 
-Không tự cho rằng token có mọi scope client đã yêu cầu: AS có thể cấp phạm vi hẹp hơn. Khi scope được trả về, client cần xử lý quyền thực sự được cấp; RS phải kiểm tra quyền theo token hoặc thông tin introspection, không dựa vào scope do client tự khai.
+Do not assume the token contains every scope the client requested: the AS may grant a narrower scope. When `scope` is returned, the client must handle the actually granted permissions; the RS must check permissions from the token or introspection metadata, not from scopes self-reported by the client.
 
-## 4. Ba cách truyền bearer token theo RFC 6750
+## 4. Three ways to transmit bearer tokens per RFC 6750
 
-RFC 6750 mô tả các cách sử dụng bearer access token trong HTTP. **Ưu tiên header `Authorization`**; những cách khác có điều kiện và rủi ro riêng.
+RFC 6750 describes ways to use bearer access tokens in HTTP. **Prefer the `Authorization` header**; the other methods carry specific conditions and risks.
 
-### 4.1. Cách khuyến nghị: HTTP Authorization header
+### 4.1. Recommended method: HTTP Authorization header
 
 ~~~http
 GET /v1/orders/123 HTTP/1.1
@@ -113,9 +113,9 @@ Authorization: Bearer <access_token>
 Accept: application/json
 ~~~
 
-Đây là cách phổ biến và được khuyến nghị cho ứng dụng web, mobile, backend hoặc gateway. Tên scheme là `Bearer` và theo HTTP không phân biệt hoa thường; để dễ đọc và tương thích, nên dùng chính xác `Authorization: Bearer ...`. Client cần bảo đảm API đích là endpoint chính xác và kết nối HTTPS đã được xác thực. Token không được đưa vào `Referer`, nội dung log, URL chia sẻ hay tham số theo dõi.
+This is the standard and recommended method for web, mobile, backend, or gateway applications. The scheme name is `Bearer`, which per HTTP is case-insensitive; for readability and compatibility, use `Authorization: Bearer ...` verbatim. The client must ensure the target API is the correct endpoint and the HTTPS connection is authenticated. Tokens must not be put into `Referer`, log contents, shared URLs, or tracking parameters.
 
-Ví dụ `curl` với biến môi trường/token được cấp động:
+`curl` example using an environment variable / dynamically issued token:
 
 ~~~bash
 curl --fail-with-body \
@@ -124,11 +124,11 @@ curl --fail-with-body \
   "https://api.example.test/v1/orders/123"
 ~~~
 
-`$ACCESS_TOKEN` là placeholder cho biến môi trường ở shell kiểu Unix; tránh đưa giá trị thật trực tiếp vào history hoặc log. Lệnh chỉ minh họa cách đặt header, không có nghĩa là một token mẫu có thể dùng thật.
+`$ACCESS_TOKEN` is a placeholder for a Unix-style shell environment variable; avoid putting real values directly into history or logs. The command only illustrates setting the header and does not imply a usable sample token.
 
-### 4.2. HTTP form-encoded body: chỉ trong điều kiện phù hợp
+### 4.2. HTTP form-encoded body: only under appropriate conditions
 
-RFC 6750 còn mô tả truyền token trong body của request với `Content-Type: application/x-www-form-urlencoded` và tham số `access_token`, nhưng chỉ áp dụng trong những điều kiện giới hạn: body phải là form-encoded, request phải có entity body, không dùng với phương thức mà việc có body không có ngữ nghĩa phù hợp như GET, và token không được lặp ở nơi khác trong cùng request.
+RFC 6750 also describes sending the token in a request body with `Content-Type: application/x-www-form-urlencoded` and the `access_token` parameter, but only under restricted conditions: the body must be form-encoded, the request must have an entity body, it must not be used with methods where a body lacks appropriate semantics like GET, and the token must not be repeated elsewhere in the same request.
 
 ~~~http
 POST /legacy-endpoint HTTP/1.1
@@ -138,41 +138,41 @@ Content-Type: application/x-www-form-urlencoded
 access_token=<url-encoded-token>&action=read
 ~~~
 
-Kỹ thuật này **không phải cách khuyến nghị** cho API hiện đại. Dù token tránh URL, token vẫn có thể lọt vào log body, tracing, lỗi hoặc hệ thống thu thập form; ngoài ra nhiều framework không nhận dạng token theo cách này nếu không cấu hình riêng. Chỉ dùng khi có lý do tương thích rõ ràng và đáp ứng đúng RFC.
+This technique is **not recommended** for modern APIs. Even though the token avoids the URL, it can still leak into body logs, tracing, errors, or form-collection systems; moreover, many frameworks do not recognize tokens this way without custom configuration. Use it only when there is an explicit compatibility reason and full RFC compliance.
 
-### 4.3. URI query parameter: nên tránh
+### 4.3. URI query parameter: avoid
 
 ~~~http
 GET /v1/orders/123?access_token=<token> HTTP/1.1
 Host: api.example.test
 ~~~
 
-RFC 6750 mô tả cách đặt `access_token` trong query nhưng **không khuyến nghị** vì URL thường bị lưu vào browser history, reverse-proxy logs, analytics, APM, cache và có thể bị gửi theo referrer trong những tình huống nhất định. Một URL đã chụp màn hình, chia sẻ hoặc xuất hiện trong log có thể trở thành nơi làm lộ bearer token.
+RFC 6750 describes placing `access_token` in the query string, but **discourages** it because URLs are routinely saved in browser history, reverse-proxy logs, analytics, APM, caches, and may be sent in the referrer under certain conditions. A screenshotted, shared, or logged URL can become a bearer token leak vector.
 
-Không triển khai kiểu `?token=...` hoặc `?access_token=...` cho API chỉ vì dễ thử trong trình duyệt. Nếu một hệ thống legacy buộc phải dùng, cần đánh giá nguy cơ, hạn chế thời hạn và phạm vi token, tắt thu thập URL nhạy cảm, nhưng ưu tiên sửa giao thức để dùng header.
+Do not implement `?token=...` or `?access_token=...` for APIs simply for ease of testing in a browser. If a legacy system forces its use, evaluate the risk, restrict token lifetime and scope, and disable sensitive URL capture, while prioritizing fixing the protocol to use headers.
 
-### 4.4. Không truyền một token ở nhiều vị trí
+### 4.4. Do not transmit a token in multiple locations
 
-Một request không nên đồng thời đặt cùng bearer token ở header, query và form body. Việc làm này tăng bề mặt rò rỉ và dễ khiến proxy, gateway và backend xác minh **hai giá trị khác nhau**. Client nên chọn đúng một cơ chế; phía RS/gateway cần xác định quy tắc từ chối request mơ hồ thay vì chọn token tùy tiện.
+A request must not simultaneously place the same bearer token in the header, query, and form body. Doing so increases the leakage surface and can cause proxies, gateways, and backends to verify **two different values**. Clients should pick exactly one mechanism; the RS/gateway must define rules to reject ambiguous requests rather than arbitrarily picking one token.
 
-## 5. Resource server phải xác minh điều gì?
+## 5. What must the resource server verify?
 
-Nhận header bearer **chưa đủ** để cho phép truy cập. Resource server cần quyết định **token có đáng tin và dành cho API này không**, sau đó mới phân quyền cho request.
+Receiving a bearer header is **not enough** to allow access. The resource server needs to decide **whether the token is trustworthy and meant for this API**, and only then authorize the request.
 
-| Kiểm tra | Câu hỏi API cần trả lời | Hậu quả khi bỏ qua |
+| Check | Question the API must answer | Consequence if skipped |
 | --- | --- | --- |
-| **Issuer / nguồn tin cậy** | AS nào được phép cấp token cho API này? | Chấp nhận token của hệ thống hoặc kẻ tấn công không được ủy quyền |
-| **Chữ ký hoặc introspection** | Token có thực sự do AS tin cậy cấp và còn `active` không? | Chấp nhận token giả, sửa đổi hoặc đã bị vô hiệu |
-| **Audience (`aud`)** | Token có được cấp cho API/resource này không? | Token dành cho API A bị dùng tại API B |
-| **Thời gian (`exp`, `nbf`, …)** | Token đã hết hạn hoặc chưa có hiệu lực chưa? | Dùng lại token cũ hoặc token chưa tới thời điểm có hiệu lực |
-| **Đúng mục đích** | Đây có phải access token chứ không phải ID/refresh token hay client assertion? | Token confusion, kiểm tra sai mục đích |
-| **Scope/permission** | Endpoint yêu cầu `orders.read` hay `orders.write`; token có quyền đó không? | Vượt quá phạm vi quyền được cấp |
-| **Quy tắc tài nguyên** | Principal có quyền với đơn hàng 123 và tenant này không? | Truy cập bản ghi của người khác hoặc tenant khác |
-| **Ràng buộc người gửi (nếu có)** | Token có yêu cầu DPoP/mTLS và bằng chứng gửi hợp lệ không? | Token lẽ ra bị ràng buộc bị xử lý nhầm thành bearer |
+| **Issuer / trust anchor** | Which AS is permitted to issue tokens for this API? | Accepting tokens from an unauthorized system or attacker |
+| **Signature or introspection** | Was the token genuinely issued by the trusted AS and is it still `active`? | Accepting forged, tampered, or invalidated tokens |
+| **Audience (`aud`)** | Was the token issued for this API/resource? | A token meant for API A gets used at API B |
+| **Timestamps (`exp`, `nbf`, …)** | Has the token expired or is it not yet valid? | Reusing stale tokens or premature tokens |
+| **Right purpose** | Is this an access token rather than an ID/refresh token or client assertion? | Token confusion, wrong-purpose validation |
+| **Scope/permission** | Does the endpoint require `orders.read` or `orders.write`; does the token have that permission? | Exceeding granted permission boundaries |
+| **Resource rules** | Does the principal have rights to order 123 and this tenant? | Accessing another user's or another tenant's records |
+| **Sender binding (if any)** | Does the token require DPoP/mTLS and is the sender proof valid? | A token meant to be bound gets mistakenly treated as bearer |
 
-### 5.1. Với bearer JWT access token
+### 5.1. For bearer JWT access tokens
 
-JWT có thể chứa claims như:
+A JWT may contain claims such as:
 
 ~~~json
 {
@@ -186,18 +186,18 @@ JWT có thể chứa claims như:
 }
 ~~~
 
-Đây chỉ là **payload minh họa**, không phải JWT đã ký. RS phải:
+This is only an **illustrative payload**, not a signed JWT. The RS must:
 
-1. Tin một issuer xác định qua cấu hình hoặc danh sách issuer được cho phép; truy xuất JWKS đúng issuer đó bằng TLS và cơ chế metadata được kiểm chứng nếu cần.
-2. Xác minh chữ ký bằng thuật toán được cấu hình cho phép. `kid` chỉ chọn khóa trong tập khóa đã tin; không tải URL `jku`/`x5u` tùy ý từ token hay cho phép `alg=none`.
-3. Kiểm tra `iss`, `aud`, `exp`, `nbf` và các yêu cầu token profile thích hợp (ví dụ access token JWT theo RFC 9068). Không lấy `scope` trước khi token được xác minh rồi dùng nó để quyết định cấp quyền.
-4. Kiểm tra quyền trên endpoint và tài nguyên. Scope `orders.read` vẫn không bảo đảm người dùng có quyền đọc **mọi** đơn hàng.
+1. Trust a specific issuer via configuration or an allowlist of issuers; retrieve the JWKS for that exact issuer over TLS and verified metadata mechanisms if needed.
+2. Verify the signature using configured allowed algorithms. `kid` only selects a key within the trusted key set; never load arbitrary `jku`/`x5u` URLs from a token or allow `alg=none`.
+3. Validate `iss`, `aud`, `exp`, `nbf`, and appropriate token profile requirements (e.g., JWT access tokens per RFC 9068). Do not extract `scope` before the token is verified and use it to make authorization decisions.
+4. Check permissions at the endpoint and resource level. The `orders.read` scope still does not guarantee the user can read **every** order.
 
-**Hạn chế của xác minh JWT cục bộ:** Nếu token bị đánh cắp nhưng chữ ký, audience và thời hạn vẫn đúng, RS không phát hiện được người cầm token là kẻ trộm. Nếu chưa có cơ chế trạng thái bổ sung, token bị thu hồi trước hạn có thể vẫn được chấp nhận tới `exp`.
+**Limitation of local JWT verification:** If a token is stolen while its signature, audience, and lifetime remain valid, the RS cannot detect that the holder is a thief. Without an additional state mechanism, a prematurely revoked token may still be accepted until `exp`.
 
-### 5.2. Với bearer opaque access token
+### 5.2. For bearer opaque access tokens
 
-Opaque token là chuỗi mà RS không có hợp đồng tự giải nghĩa. RS gọi **introspection endpoint của AS đã được tin cậy** (RFC 7662), xác thực chính RS với AS theo phương thức cho phép và nhận về trạng thái:
+An opaque token is a string for which the RS has no contract to interpret on its own. The RS calls the **trusted AS introspection endpoint** (RFC 7662), authenticates itself as an RS to the AS via an allowed method, and receives status metadata:
 
 ~~~json
 {
@@ -210,39 +210,39 @@ Opaque token là chuỗi mà RS không có hợp đồng tự giải nghĩa. RS 
 }
 ~~~
 
-`active` là trường quan trọng của introspection; các trường còn lại có thể có hoặc không tùy AS và hợp đồng tích hợp. `active: true` **không tự động chứng minh** rằng token dành cho mọi API. Nếu response không có audience, cần một hợp đồng AS/RS bảo đảm token được introspect đúng ngữ cảnh tài nguyên và không thể dùng sai API.
+`active` is the crucial introspection field; remaining fields may or may not be present depending on the AS and integration contract. `active: true` **does not automatically prove** the token is intended for every API. If the response lacks an audience, an AS/RS contract is required ensuring the token is introspected within the proper resource context and cannot be misused across APIs.
 
-API phải từ chối khi `active: false`, token sai audience, thiếu scope hoặc không được AS công nhận cho API. Nếu introspection endpoint timeout hay lỗi, **không tự mặc định token hợp lệ**. Cache response giúp giảm độ trễ nhưng tạo cửa sổ chấp nhận token đã bị thu hồi; TTL cache phải bị giới hạn bởi `exp` và yêu cầu thu hồi của ứng dụng.
+The API must reject when `active: false`, the token has the wrong audience, lacks scope, or is not recognized by the AS for that API. If the introspection endpoint times out or errors, **do not default to treating the token as valid**. Caching responses reduces latency but creates a window during which revoked tokens are accepted; cache TTL must be bounded by `exp` and the application's revocation requirements.
 
-### 5.3. Vì sao chữ ký JWT không biến bearer thành proof-of-possession?
+### 5.3. Why doesn't a JWT signature turn bearer into proof-of-possession?
 
-Chữ ký JWT trả lời **“issuer có ký nội dung token không?”**. Proof-of-possession trả lời **“bên gửi request có sở hữu khóa riêng đã ràng buộc với token không?”**. Đây là hai phép kiểm tra khác nhau.
+A JWT signature answers **"did the issuer sign the token contents?"** Proof-of-possession answers **"does the request sender hold the private key bound to the token?"** These are two different checks.
 
 ~~~mermaid
 flowchart LR
-    T["Access token bị đánh cắp"] --> B["Bearer API"]
-    B --> V["JWT hợp lệ / opaque active"]
-    V --> OK["Có thể truy cập trong phạm vi token"]
+    T["Stolen access token"] --> B["Bearer API"]
+    B --> V["Valid JWT / active opaque"]
+    V --> OK["Can access within token scope"]
     T --> P["Sender-constrained API"]
-    P --> PROOF{"Có bằng chứng khóa/chứng chỉ hợp lệ?"}
-    PROOF -->|"Không"| DENY["Từ chối request"]
-    PROOF -->|"Có"| CHECK["Tiếp tục xác minh token và quyền"]
+    P --> PROOF{"Valid key/certificate proof present?"}
+    PROOF -->|"No"| DENY["Reject request"]
+    PROOF -->|"Yes"| CHECK["Proceed with token and permission checks"]
 ~~~
 
-Một bearer token có thể là JWT bất đối xứng ký rất mạnh và vẫn bị phát lại nguyên văn nếu bị lộ. Điều đó giải thích vì sao bảo vệ token khi truyền, khi lưu và trong log là phần thiết yếu của token security.
+A bearer token can be a strongly signed asymmetric JWT and still be replayed verbatim if leaked. That explains why protecting tokens in transit, in storage, and in logs is essential to token security.
 
-## 6. HTTP 401, 403 và WWW-Authenticate: cách API báo lỗi bearer
+## 6. HTTP 401, 403, and WWW-Authenticate: how APIs report bearer errors
 
-OAuth 2.0 Bearer Token Usage chuẩn hóa cách resource server trả về lỗi xác thực/ủy quyền bằng header `WWW-Authenticate`. Đây là phần quan trọng để client biết cần xin token mới hay cần quyền khác.
+OAuth 2.0 Bearer Token Usage standardizes how resource servers return authentication/authorization errors via the `WWW-Authenticate` header. This is important so clients know whether to request a new token or different permissions.
 
-| Tình huống | HTTP thường gặp | Giá trị liên quan | Client nên xử lý |
+| Scenario | Common HTTP status | Related values | How the client should handle |
 | --- | --- | --- | --- |
-| Chưa gửi access token đến API yêu cầu xác thực | `401 Unauthorized` | `WWW-Authenticate: Bearer realm="orders"` | Thực hiện OAuth flow phù hợp để có token |
-| Token hết hạn, không hợp lệ hoặc bị thu hồi | `401 Unauthorized` | `error="invalid_token"` | Xin access token hợp lệ; tránh thử lại vô hạn với cùng token |
-| Token hợp lệ nhưng thiếu `orders.write` | `403 Forbidden` | `error="insufficient_scope"` và có thể kèm `scope="orders.write"` | Không tự động leo thang quyền; cần xin scope/ủy quyền phù hợp |
-| Request mang token không đúng cú pháp hoặc có nhiều cách truyền token | `400 Bad Request` thường gặp | `error="invalid_request"` | Sửa request/header theo giao thức |
+| No access token sent to an auth-required API | `401 Unauthorized` | `WWW-Authenticate: Bearer realm="orders"` | Perform appropriate OAuth flow to obtain a token |
+| Token expired, invalid, or revoked | `401 Unauthorized` | `error="invalid_token"` | Request a valid access token; avoid infinitely retrying the same token |
+| Token valid but missing `orders.write` | `403 Forbidden` | `error="insufficient_scope"` and optionally `scope="orders.write"` | Do not automatically escalate privileges; must request proper scope/authorization |
+| Request carries malformed token or multiple token locations | `400 Bad Request` common | `error="invalid_request"` | Fix request/headers per protocol |
 
-Ví dụ token hết hạn:
+Example expired token response:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -250,7 +250,7 @@ WWW-Authenticate: Bearer realm="orders", error="invalid_token"
 Cache-Control: no-store
 ~~~
 
-Ví dụ token đúng nhưng thiếu quyền ghi:
+Example valid token missing write permission:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -258,81 +258,81 @@ WWW-Authenticate: Bearer realm="orders", error="insufficient_scope", scope="orde
 Cache-Control: no-store
 ~~~
 
-Header trên giúp client phân biệt **authentication** (token không được chấp nhận) và **authorization** (token được chấp nhận nhưng không có quyền). Đừng trả toàn bộ token hay chi tiết hạ tầng nội bộ trong `error_description`; thông tin trả về nên đủ để client xử lý mà không tiết lộ dữ liệu bảo mật.
+These headers help clients distinguish **authentication** (token not accepted) from **authorization** (token accepted but lacks permission). Do not return the full token or internal infrastructure details in `error_description`; returned info should be just enough for the client to handle without exposing security data.
 
-Không phải mọi lỗi đều nên biến thành `401`. Nếu introspection endpoint của AS bị timeout, hệ thống có thể trả lỗi vận hành như `503 Service Unavailable` tùy thiết kế để tránh client nhầm token đã bị revoke. Tuy nhiên, trong thời gian không xác minh được, resource server phải **không cho phép truy cập**.
+Not every error should become a `401`. If the AS introspection endpoint times out, the system may return an operational error such as `503 Service Unavailable` depending on design so the client does not mistake it for a revoked token. However, while verification cannot complete, the resource server must **deny access**.
 
-### 6.1. Client có được tự động thử lại không?
+### 6.1. May the client retry automatically?
 
-Với `invalid_token` do hết hạn, client hợp lệ có thể xin access token mới rồi **thử lại có giới hạn**, đặc biệt với request idempotent. Với lệnh ghi dữ liệu, phải cẩn thận retry tránh thực hiện hai lần nếu request trước đã được xử lý; dùng idempotency key/chính sách retry khi cần. Với `insufficient_scope`, lặp lại cùng token chỉ gây lỗi 403; cần thay đổi quyền được cấp hoặc thông báo không đủ quyền.
+For `invalid_token` due to expiration, a legitimate client may obtain a new access token and perform a **bounded retry**, especially for idempotent requests. For data-mutating commands, be careful with retries to avoid executing twice if the prior request was already processed; use idempotency keys / retry policies when needed. For `insufficient_scope`, repeating with the same token only produces 403 errors; granted permissions must change or an insufficient-permissions message must be shown.
 
-## 7. Nguy cơ bearer token bị đánh cắp và phát lại
+## 7. Risks of bearer token theft and replay
 
-Điểm yếu cốt lõi của bearer token không nằm ở thuật toán chữ ký mà ở **việc sao chép token**. Nếu token bị lộ ra ngoài ranh giới tin cậy và vẫn hợp lệ, kẻ tấn công có thể phát lại request có header `Authorization`.
+The core weakness of bearer tokens lies not in the signing algorithm, but in **token copying**. If a token leaks outside the trust boundary while still valid, an attacker can replay a request containing the `Authorization` header.
 
-### 7.1. Kịch bản tấn công thực tế
+### 7.1. Real-world attack scenario
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant U as Client hợp lệ
-    participant L as Log / Browser / Proxy bị lộ
-    participant A as Kẻ tấn công
+    participant U as Legitimate client
+    participant L as Exposed Log / Browser / Proxy
+    participant A as Attacker
     participant API as Resource server
     U->>API: Authorization: Bearer token-123
-    U-->>L: Vô tình ghi lại token-123
-    A->>L: Đọc hoặc đánh cắp token-123
+    U-->>L: Accidentally logs token-123
+    A->>L: Reads or steals token-123
     A->>API: Authorization: Bearer token-123
-    API->>API: Token vẫn hợp lệ, aud/scope đúng
-    API-->>A: Trả dữ liệu nếu chỉ xác thực bearer
+    API->>API: Token still valid, aud/scope match
+    API-->>A: Returns data if only bearer auth is used
 ~~~
 
-Những nguồn rò rỉ thường gặp:
+Common leak sources:
 
-- **URL và query string:** access token xuất hiện trong browser history, log reverse proxy, APM hoặc link được chia sẻ.
-- **Log và tracing:** ghi nguyên `Authorization`, HTTP request/response, crash dump hoặc lỗi có chứa token.
-- **JavaScript/browser:** lỗ hổng XSS và dependency độc hại có thể đọc token ở nơi JavaScript có quyền truy cập.
-- **Ứng dụng di động và desktop:** lưu token trong file không bảo vệ, debug log hoặc đồng bộ/backup ngoài ý muốn.
-- **Hệ thống backend:** secret/token bị đưa vào container image, environment dump, CI logs, queue messages, bộ nhớ đệm dùng chung hoặc hệ thống observability.
-- **Chuyển tiếp token sai nơi:** HTTP client tự động đính kèm token vào request sang host không đáng tin, hoặc chuyển tiếp token qua proxy/redirect không kiểm soát.
+- **URLs and query strings:** access tokens appearing in browser history, reverse proxy logs, APM, or shared links.
+- **Logs and tracing:** logging raw `Authorization`, HTTP requests/responses, crash dumps, or errors containing tokens.
+- **JavaScript/browser:** XSS vulnerabilities and malicious dependencies can read tokens wherever JavaScript has access.
+- **Mobile and desktop apps:** storing tokens in unprotected files, debug logs, or unintended sync/backups.
+- **Backend systems:** secrets/tokens placed into container images, environment dumps, CI logs, queue messages, shared caches, or observability systems.
+- **Forwarding tokens to the wrong place:** HTTP clients automatically attaching tokens to requests toward untrusted hosts, or forwarding tokens across uncontrolled proxies/redirects.
 
-Bearer token bị lộ có thể gây **replay** từ mạng khác, thiết bị khác hoặc phiên khác. Hạn chế số lần gọi API hay kiểm tra địa chỉ IP đôi khi giúp phát hiện bất thường, nhưng **IP binding đơn giản không phải bảo vệ mật mã đáng tin**, vì NAT, proxy và di chuyển mạng có thể làm thay đổi IP hợp lệ.
+An exposed bearer token can be **replayed** from another network, another device, or another session. Rate limiting API calls or checking IP addresses can sometimes help detect anomalies, but **simple IP binding is not reliable cryptographic protection**, because NAT, proxies, and network roaming can legitimately change IPs.
 
-### 7.2. HTTPS bảo vệ được gì và không bảo vệ được gì?
+### 7.2. What does HTTPS protect and what does it not protect?
 
-HTTPS/TLS với xác thực server đúng bảo vệ tính bí mật và toàn vẹn của bearer token **trong quá trình truyền giữa hai đầu TLS**. TLS không cứu được token đã bị lộ trong browser, mã nguồn, log hoặc một tiến trình bị chiếm quyền.
+HTTPS/TLS with proper server authentication protects the confidentiality and integrity of bearer tokens **in transit between the two TLS endpoints**. TLS cannot save a token already exposed in a browser, source code, logs, or a compromised process.
 
-Một request có thể đi qua:
+A request may traverse:
 
 ~~~text
-Client --HTTPS--> CDN/Gateway --mTLS hoặc HTTPS--> API
+Client --HTTPS--> CDN/Gateway --mTLS or HTTPS--> API
                       |
                  Access logs / tracing
 ~~~
 
-Nếu TLS kết thúc ở gateway, token trở thành dữ liệu mà gateway có thể thấy. Cần bảo vệ log, bộ nhớ, quyền truy cập của gateway và kết nối tới backend. Khi backend tin header danh tính do gateway đính kèm, phải chặn client bên ngoài tự giả mạo những header này và bảo vệ kết nối gateway–backend.
+If TLS terminates at the gateway, the token becomes data visible to the gateway. Logs, memory, gateway access rights, and backend connections must all be protected. When the backend trusts identity headers attached by the gateway, external clients must be blocked from spoofing those headers and the gateway–backend connection must be secured.
 
-### 7.3. Biện pháp giảm thiểu theo lớp
+### 7.3. Layered mitigation measures
 
-| Lớp | Biện pháp | Mục tiêu |
+| Layer | Measure | Goal |
 | --- | --- | --- |
-| **Kênh truyền** | HTTPS bắt buộc; xác thực chứng chỉ; mTLS nội bộ khi phù hợp | Ngăn đánh cắp token trên đường truyền |
-| **Lưu trữ** | Tránh localStorage nếu mô hình đe dọa có XSS; cân nhắc backend-for-frontend (BFF) hoặc token trong bộ nhớ, bảo vệ cookie/session phù hợp | Thu hẹp khả năng script và bên thứ ba đọc token |
-| **Giảm giá trị token** | Access token sống ngắn, audience/scope/tenant hẹp | Giảm thời gian và phạm vi lạm dụng sau khi lộ |
-| **Logging** | Mask `Authorization`, query/body nhạy cảm, headers và exception; kiểm tra APM | Tránh tạo bản sao token trong hệ thống giám sát |
-| **Thu hồi** | Revocation, introspection, denylist khi cần; cache TTL ngắn | Chặn token bị đánh cắp khi còn thời hạn |
-| **Phát hiện** | Theo dõi access bất thường, token issuance, spike 401/403, credential compromise | Phát hiện và ứng phó sớm |
-| **Ràng buộc người gửi** | DPoP hoặc mTLS certificate-bound access token | Khi token bị sao chép, kẻ tấn công còn cần khóa riêng tương ứng |
+| **Transport** | Mandatory HTTPS; certificate validation; internal mTLS where appropriate | Prevent token theft in transit |
+| **Storage** | Avoid `localStorage` if threat model includes XSS; consider backend-for-frontend (BFF) or in-memory tokens, secure cookies/sessions appropriately | Narrow ability of scripts and third parties to read tokens |
+| **Reduce token value** | Short-lived access tokens, narrow audience/scope/tenant | Reduce abuse window and blast radius after exposure |
+| **Logging** | Mask `Authorization`, sensitive queries/bodies, headers, and exceptions; audit APM | Avoid creating token copies in monitoring systems |
+| **Revocation** | Revocation, introspection, denylist as needed; short cache TTL | Block stolen tokens before expiration |
+| **Detection** | Monitor anomalous access, token issuance, 401/403 spikes, credential compromise | Detect and respond early |
+| **Sender binding** | DPoP or mTLS certificate-bound access tokens | Even if the token is copied, the attacker still needs the corresponding private key |
 
-Đối với browser: chuyển bearer token sang cookie `HttpOnly` có thể giảm khả năng JavaScript đọc token, **nhưng cookie tự động gửi có nguy cơ CSRF** và cần cấu hình `Secure`, `SameSite`, kiểm tra Origin/CSRF token theo kiến trúc. Cookie chứa session ID cũng là một dạng credential bearer nếu chỉ cần cầm giá trị đó là dùng được. Vì vậy không có nơi lưu nào thay thế việc kiểm soát XSS, CSRF và ranh giới tin cậy.
+For browsers: moving a bearer token into an `HttpOnly` cookie reduces JavaScript's ability to read the token, **but automatically sent cookies introduce CSRF risk** and require `Secure`, `SameSite`, and Origin/CSRF token checks depending on architecture. A cookie holding a session ID is also a form of bearer credential if possessing that value alone suffices to use it. Thus no storage location replaces XSS, CSRF, and trust boundary controls.
 
-## 8. Sender-constrained access token: bước tiến khi bearer chưa đủ
+## 8. Sender-constrained access tokens: the step forward when bearer is not enough
 
-**Sender-constrained token** yêu cầu client chứng minh quyền kiểm soát một khóa/chứng chỉ đã gắn với token. Lúc này chỉ biết **chuỗi access token** không đủ để dùng. Hai cơ chế tiêu biểu:
+**Sender-constrained tokens** require the client to prove control over a key/certificate attached to the token. At that point, knowing the **access token string alone** is insufficient to use it. Two representative mechanisms:
 
-### 8.1. Mutual TLS certificate-bound access token (RFC 8705)
+### 8.1. Mutual TLS certificate-bound access tokens (RFC 8705)
 
-Client có chứng chỉ TLS và private key. Authorization server có thể cấp access token kèm ràng buộc với fingerprint của chứng chỉ, ví dụ claim `cnf` trong JWT:
+The client has a TLS certificate and private key. The authorization server can issue an access token bound to the certificate's fingerprint, such as the `cnf` claim in a JWT:
 
 ~~~json
 {
@@ -344,13 +344,13 @@ Client có chứng chỉ TLS và private key. Authorization server có thể c�
 }
 ~~~
 
-Resource server phải kiểm tra token như bình thường **và** xác minh chứng chỉ mà client đã trình trong phiên mTLS khớp thumbprint trong token. Nếu gateway thực hiện mTLS termination, cần một cách truyền chứng chỉ/danh tính đã xác thực tới RS an toàn, chống giả mạo và đúng thiết kế.
+The resource server must validate the token as usual **and** verify that the certificate presented by the client during the mTLS session matches the thumbprint in the token. If a gateway performs mTLS termination, a secure, tamper-resistant, properly designed way to forward the authenticated certificate/identity to the RS is required.
 
-Điểm cần phân biệt: Một access token có thể vẫn được mang trong header `Authorization: Bearer ...` nhưng đồng thời có **ràng buộc chứng chỉ** ở tầng xác minh. Khi đó token không còn có tính chất bearer thuần túy ở nơi RS thực thi đầy đủ ràng buộc này. Nếu RS bỏ qua `cnf` thì cơ chế bảo vệ bị vô hiệu.
+Distinction to note: An access token may still be carried in the `Authorization: Bearer ...` header while simultaneously having a **certificate binding** at the verification layer. In that case, the token no longer exhibits pure bearer semantics wherever the RS fully enforces this binding. If the RS ignores `cnf`, the protection is neutralized.
 
 ### 8.2. Demonstrating Proof of Possession (DPoP, RFC 9449)
 
-DPoP cho phép client gửi một proof JWT được ký bằng private key, ràng buộc proof với request. Một request mẫu:
+DPoP lets the client send a proof JWT signed with a private key, binding the proof to the request. A sample request:
 
 ~~~http
 GET /v1/payments HTTP/1.1
@@ -359,24 +359,24 @@ Authorization: DPoP <access_token>
 DPoP: <signed-DPoP-proof-JWT>
 ~~~
 
-Resource server kiểm tra access token, public key được ràng buộc với token (thường `cnf.jkt`), chữ ký proof, HTTP method `htm`, URI `htu`, dấu thời gian `iat`, định danh proof `jti`, hash access token `ath` và nonce nếu được yêu cầu. Cơ chế kiểm tra replay và giới hạn thời gian phải được thực thi, chứ không chỉ xem proof có chữ ký hợp lệ.
+The resource server verifies the access token, the public key bound to the token (typically `cnf.jkt`), the proof signature, HTTP method `htm`, URI `htu`, timestamp `iat`, proof identifier `jti`, access token hash `ath`, and nonce if required. Replay checks and time limits must be enforced, rather than merely checking if the proof has a valid signature.
 
-DPoP khác với chỉ thêm header `DPoP` vào request bearer. Khi token được cấp theo DPoP và được sử dụng theo RFC 9449, authorization scheme là `DPoP`; AS và resource server đều phải hỗ trợ cơ chế này. Một hệ thống chỉ chấp nhận `Bearer` nhưng bỏ qua proof không đạt mục tiêu ràng buộc.
+DPoP differs from merely adding a `DPoP` header to a bearer request. When a token is issued for DPoP and used per RFC 9449, the authorization scheme is `DPoP`; both the AS and resource server must support this mechanism. A system that only accepts `Bearer` while ignoring proofs fails to achieve sender binding.
 
-| Thuộc tính | Bearer thông thường | mTLS certificate-bound | DPoP |
+| Property | Standard Bearer | mTLS certificate-bound | DPoP |
 | --- | --- | --- | --- |
-| Chỉ có chuỗi token là đủ gọi API? | Có, nếu token hợp lệ và đủ quyền | Không, còn cần private key/chứng chỉ đúng | Không, còn cần private key để ký proof hợp lệ |
-| Chứng minh người gửi tại đâu? | Không có bằng chứng khóa riêng | Tại TLS và kiểm tra fingerprint | Tại proof JWT ràng buộc mỗi request |
-| Hỗ trợ với JWT/opaque? | Cả hai theo thiết kế | Cả hai nếu AS/RS hỗ trợ binding | Cả hai nếu AS/RS hỗ trợ binding |
-| Yêu cầu triển khai | Token validation và authorization | PKI/mTLS, kiểm tra `cnf` | Quản lý khóa client, proof, thời gian và replay |
+| Is the token string alone enough to call the API? | Yes, if token is valid and authorized | No, also requires the matching private key/certificate | No, also requires the private key to sign a valid proof |
+| Where is the sender proved? | No private key proof | At TLS and fingerprint verification | At the proof JWT bound to each request |
+| Supported for JWT/opaque? | Both by design | Both if AS/RS support binding | Both if AS/RS support binding |
+| Implementation requirements | Token validation and authorization | PKI/mTLS, `cnf` checking | Client key management, proof, timing, and replay checks |
 
-**Giới hạn:** Proof-of-possession không giải quyết mọi trường hợp. Nếu kẻ tấn công chiếm cả access token **và private key**, hoặc chiếm tiến trình có thể yêu cầu ký proof, họ vẫn có thể lạm dụng. DPoP/mTLS giúp chống một số kịch bản token bị sao chép, nhưng không thay thế phòng vệ đầu cuối.
+**Limitation:** Proof-of-possession does not solve every case. If an attacker compromises both the access token **and the private key**, or compromises a process able to request proof signatures, they can still abuse it. DPoP/mTLS helps defend against certain copied-token scenarios, but does not replace end-to-end defense.
 
-## 9. Triển khai bearer token với Java và Spring Security
+## 9. Implementing bearer tokens with Java and Spring Security
 
-### 9.1. Resource server: chỉ chấp nhận token đúng issuer, audience và scope
+### 9.1. Resource server: accept only tokens with right issuer, audience, and scope
 
-Ví dụ trong Spring Boot/Spring Security 6.x khi API sử dụng JWT access token:
+Example in Spring Boot/Spring Security 6.x when an API uses JWT access tokens:
 
 ~~~yaml
 spring:
@@ -387,9 +387,9 @@ spring:
           issuer-uri: https://auth.example.test
 ~~~
 
-`issuer-uri` biểu thị issuer tin cậy. Framework có thể khám phá metadata/JWKS và kiểm tra issuer cùng các điều kiện thời gian chuẩn khi cấu hình phù hợp. **Vẫn phải kiểm tra audience cho API**; chỉ xác minh chữ ký và issuer không có nghĩa là token dành cho ứng dụng hiện tại.
+`issuer-uri` denotes the trusted issuer. The framework can discover metadata/JWKS and validate issuer and standard timing conditions when configured properly. **You must still validate audience for the API**; merely verifying signature and issuer does not mean the token is intended for the current application.
 
-Ví dụ Java ràng buộc audience `orders-api` và kiểm tra scope ở endpoint:
+Java example binding audience `orders-api` and checking scope on endpoints:
 
 ~~~java
 @Configuration
@@ -410,7 +410,7 @@ class ApiSecurityConfig {
             }
             return OAuth2TokenValidatorResult.failure(
                     new OAuth2Error("invalid_token",
-                            "Access token sai audience", null));
+                            "Access token has wrong audience", null));
         };
         decoder.setJwtValidator(
                 new DelegatingOAuth2TokenValidator<>(standard, audience));
@@ -432,9 +432,9 @@ class ApiSecurityConfig {
 }
 ~~~
 
-Đoạn code minh họa trong lớp cấu hình; cần import Spring Security tương ứng và kiểm tra API theo phiên bản đang sử dụng. Để phù hợp profile JWT access token của AS, cần thêm validation loại token (`typ`/`token_use`) nếu framework/AS không tự bảo đảm; kiểm soát thuật toán được phép theo hợp đồng với issuer. Thực tế cần thêm phân quyền trên **đơn hàng cụ thể** trong service/domain layer, không chỉ so scope `orders.read`.
+This snippet illustrates configuration in a security class; add the corresponding Spring Security imports and verify APIs for your version. To match the AS's JWT access token profile, add token type validation (`typ`/`token_use`) if the framework/AS does not guarantee it automatically; restrict allowed algorithms per the issuer contract. In production, add authorization on **specific orders** in the service/domain layer, not just checking the `orders.read` scope.
 
-Với opaque access token, có thể cấu hình Spring Security dùng introspection:
+For opaque access tokens, Spring Security can be configured to use introspection:
 
 ~~~yaml
 spring:
@@ -447,11 +447,11 @@ spring:
           client-secret: ENV_OR_SECRET_MANAGER_VALUE
 ~~~
 
-Giá trị `ENV_OR_SECRET_MANAGER_VALUE` là placeholder, không phải secret thật. Hãy lấy credential từ secret manager hoặc biến môi trường an toàn. Cấu hình introspection endpoint phải nằm trong trust configuration của API; sau khi introspect vẫn cần kiểm tra audience/resource binding và quyền theo profile của AS. Ví dụ trên là cấu hình nền tảng, **không phải** trọn bộ policy production.
+`ENV_OR_SECRET_MANAGER_VALUE` is a placeholder, not a real secret. Retrieve credentials from a secret manager or secure environment variable. The introspection endpoint configuration must be part of the API's trust configuration; after introspection, still validate audience/resource binding and permissions per the AS profile. The example above is foundational configuration, **not** a complete production policy.
 
-### 9.2. Client Java: gửi token đúng endpoint, đúng header
+### 9.2. Java client: send tokens to the right endpoint with the right header
 
-Khi một service đã nhận được access token hợp lệ từ OAuth client manager hoặc AS, việc gọi API bằng Spring `RestClient` có thể như sau:
+Once a service has obtained a valid access token from an OAuth client manager or AS, calling an API using Spring `RestClient` can look like:
 
 ~~~java
 String accessToken = authorizedClient.getAccessToken().getTokenValue();
@@ -463,121 +463,121 @@ OrderView order = restClient.get()
         .body(OrderView.class);
 ~~~
 
-`authorizedClient` ở đây là OAuth2 authorized client đã được cấp token cho resource `orders-api`; code chỉ minh họa phần gửi request. Ứng dụng cần kiểm soát host/URI đích, thời hạn token, scope đã cấp và lỗi 401/403. Không tái sử dụng token một cách mù quáng khi gọi domain khác hoặc sau redirect.
+`authorizedClient` here is an OAuth2 authorized client already granted a token for the `orders-api` resource; the code only illustrates sending the request. The application needs to control target host/URI, token expiration, granted scopes, and 401/403 errors. Never blindly reuse a token when calling another domain or following redirects.
 
-**Lưu ý về error handling:** Đừng log giá trị `accessToken` nếu request thất bại. Chỉ ghi thông tin an toàn như endpoint, mã trạng thái, correlation ID và loại lỗi; hạn chế ghi nguyên request header/response của OAuth token endpoint.
+**Error handling note:** Do not log the `accessToken` value if the request fails. Only log safe metadata such as endpoint, status code, correlation ID, and error type; avoid logging raw request headers or OAuth token endpoint responses.
 
-## 10. Vòng đời bearer access token và thu hồi
+## 10. Bearer access token lifecycle and revocation
 
-Token có thể đi qua các bước:
+A token may go through these steps:
 
 ~~~mermaid
 flowchart TD
-    A["AS phát hành bearer access token"] --> B["Client bảo vệ/lưu token"]
-    B --> C["Client trình token cho RS qua HTTPS"]
-    C --> D{"RS xác minh và phân quyền"}
-    D -->|"Hợp lệ, đủ quyền"| E["Cho truy cập"]
-    D -->|"Sai/thiếu quyền"| F["401/403 hoặc lỗi vận hành"]
-    E --> G{"Hết hạn hoặc bị thu hồi?"}
-    G -->|"Chưa"| C
-    G -->|"Rồi"| H["Xin access token mới qua OAuth flow hợp lệ"]
+    A["AS issues bearer access token"] --> B["Client protects/stores token"]
+    B --> C["Client presents token to RS over HTTPS"]
+    C --> D{"RS verifies and authorizes"}
+    D -->|"Valid, authorized"| E["Grant access"]
+    D -->|"Invalid/unauthorized"| F["401/403 or operational error"]
+    E --> G{"Expired or revoked?"}
+    G -->|"No"| C
+    G -->|"Yes"| H["Request new access token via valid OAuth flow"]
     H --> A
 ~~~
 
-| Giai đoạn | Kiểm soát chính | Ví dụ sự cố |
+| Stage | Primary controls | Incident example |
 | --- | --- | --- |
-| **Phát hành** | AS xác thực/ủy quyền client, giới hạn scope/audience, TTL | Cấp token quyền admin cho client chỉ cần đọc |
-| **Truyền** | TLS, đúng host và header, không ghi log | Bearer token lọt vào URL query |
-| **Lưu trữ** | Tránh lộ qua script, log, backup, chia sẻ cache | Đưa token vào localStorage trên trang có XSS |
-| **Xác minh** | JWT signature/JWKS hoặc introspection, issuer, aud, exp, scope | Nhận token của API khác |
-| **Gia hạn** | Client xin access token mới khi hết hạn | Retry vô hạn gây quá tải token endpoint |
-| **Thu hồi** | AS/RS hỗ trợ revocation, introspection hoặc denylist theo thiết kế | JWT cũ vẫn hợp lệ tới `exp` |
-| **Hủy bỏ** | Xóa bản sao token/credential khi hoàn tất hoặc khi có sự cố | Token còn trong log dù ứng dụng đã logout |
+| **Issuance** | AS authenticates/authorizes client, restricts scope/audience, TTL | Issuing an admin-scoped token to a read-only client |
+| **Transmission** | TLS, right host and header, no logging | Bearer token leaking into URL query |
+| **Storage** | Avoid exposure via scripts, logs, backups, shared caches | Putting tokens in `localStorage` on a page with XSS |
+| **Verification** | JWT signature/JWKS or introspection, issuer, aud, exp, scope | Accepting a token meant for another API |
+| **Renewal** | Client requests new access token upon expiration | Infinite retries overloading the token endpoint |
+| **Revocation** | AS/RS supports revocation, introspection, or denylist by design | Old JWT remains valid until `exp` |
+| **Disposal** | Delete copies of tokens/credentials upon completion or incident | Token remaining in logs even after app logout |
 
-Bearer access token sống ngắn giúp giảm **thời gian khai thác** khi bị lộ, nhưng không thay thế thu hồi token. Với JWT được xác minh cục bộ, RS có thể không biết token đã bị revoke trừ khi có denylist, introspection hoặc cơ chế khác. Với opaque token, AS có thể trả `active: false`, nhưng nếu RS cache `active: true` quá lâu thì token đã revoke vẫn được chấp nhận trong thời gian cache.
+Short-lived bearer access tokens reduce the **exploitation window** if exposed, but do not replace token revocation. With locally verified JWTs, the RS may not know a token was revoked unless a denylist, introspection, or other mechanism exists. With opaque tokens, the AS can return `active: false`, though if the RS caches `active: true` for too long, revoked tokens remain accepted during the cache window.
 
-**Đăng xuất không tự xóa token khỏi mọi nơi.** Nếu client xóa token khỏi bộ nhớ nhưng kẻ tấn công đã sao chép trước đó, token có thể còn dùng được. Quy trình logout và incident response phải xét đến session, refresh token, access token đã phát hành và cache trạng thái tại RS.
+**Logging out does not automatically erase tokens everywhere.** If the client deletes tokens from memory while an attacker copied them earlier, the token may still be usable. Logout and incident response processes must account for sessions, refresh tokens, already-issued access tokens, and RS status caches.
 
-### 10.1. TTL ngắn có tác dụng đến đâu?
+### 10.1. How much does a short TTL help?
 
-Giả sử một bearer access token có TTL 5 phút. Kẻ tấn công lấy được token sau khi phát hành 2 phút, thì về mặt thời hạn lý thuyết họ còn khoảng 3 phút để lạm dụng — trừ khi token bị vô hiệu sớm hoặc có kiểm soát khác. Nếu TTL là 24 giờ thì cửa sổ rủi ro lớn hơn nhiều.
+Suppose a bearer access token has a 5-minute TTL. If an attacker steals the token 2 minutes after issuance, theoretically they have about 3 minutes left to abuse it—unless it is invalidated early or blocked by other controls. With a 24-hour TTL, the risk window is much larger.
 
-Không có một TTL duy nhất đúng cho mọi hệ thống. Lựa chọn phụ thuộc độ nhạy thao tác, khả năng cấp token mới, độ trễ AS, yêu cầu offline và nhu cầu thu hồi. Quan trọng là **giới hạn token theo thời gian, audience và scope đồng thời**, thay vì chỉ tối ưu một yếu tố.
+There is no single TTL right for every system. The choice depends on operation sensitivity, token re-issuance capability, AS latency, offline requirements, and revocation needs. What matters is **constraining tokens simultaneously by lifetime, audience, and scope**, rather than optimizing just one factor.
 
-## 11. Ba tình huống quyết định thiết kế
+## 11. Three design-deciding scenarios
 
-### Tình huống A: JWT access token bị copy từ log
+### Scenario A: JWT access token copied from logs
 
-Một API nhận JWT có chữ ký hợp lệ, `aud = orders-api`, `scope = orders.read`, còn 10 phút hiệu lực. Kẻ tấn công chép token từ log gateway và gọi lại API.
+An API receives a JWT with a valid signature, `aud = orders-api`, `scope = orders.read`, with 10 minutes remaining. An attacker copies the token from gateway logs and replays the API call.
 
-**Kết quả nếu API chỉ dùng bearer:** Token có thể được chấp nhận vì API kiểm tra chuỗi token hợp lệ chứ không xác thực máy cầm token. Chữ ký JWT không phát hiện việc token bị copy.
+**Outcome if the API only uses bearer:** The token can be accepted because the API checks that the token string is valid rather than authenticating the machine holding it. The JWT signature does not detect that the token was copied.
 
-**Biện pháp:** Mask `Authorization` trong log, giảm TTL, hạn chế scope/audience, áp dụng quyền trên đơn hàng, theo dõi truy cập lạ; cân nhắc sender-constrained token khi rủi ro cao.
+**Mitigations:** Mask `Authorization` in logs, shorten TTL, restrict scope/audience, enforce order-level permissions, monitor unusual access; consider sender-constrained tokens when risk is high.
 
-### Tình huống B: Access token của payments-api được gửi đến orders-api
+### Scenario B: Access token of `payments-api` sent to `orders-api`
 
-Client có token được cấp đúng từ AS chung, chữ ký chuẩn, nhưng `aud = payments-api`. Client gửi token đó khi gọi `orders-api`.
+The client holds a valid token issued by the shared AS with a valid signature, but `aud = payments-api`. The client sends that token when calling `orders-api`.
 
-**Kết quả đúng:** `orders-api` từ chối vì audience không khớp, kể cả token còn hiệu lực và scope có tên trùng. Nếu API chỉ kiểm tra chữ ký/issuer, hệ thống mắc lỗi *cross-resource token confusion*.
+**Correct outcome:** `orders-api` rejects it due to audience mismatch, even though the token is unexpired and has an identically named scope. If the API only verifies signature/issuer, the system suffers from *cross-resource token confusion*.
 
-**Biện pháp:** Mỗi RS kiểm tra đúng audience/resource và loại token, giới hạn đường truyền token giữa các dịch vụ; cần delegation/token exchange rõ ràng khi một service gọi thay mặt service khác.
+**Mitigations:** Each RS validates exact audience/resource and token type, restricts token forwarding across services; use explicit delegation/token exchange when one service calls on behalf of another.
 
-### Tình huống C: Opaque token đã revoke nhưng introspection bị cache
+### Scenario C: Revoked opaque token with cached introspection
 
-AS đã đánh dấu token `active = false`. Resource server vẫn giữ phản hồi introspection `active = true` từ trước trong cache 60 giây.
+The AS has marked the token `active = false`. The resource server still holds an earlier `active = true` introspection response in a 60-second cache.
 
-**Kết quả:** Trong cửa sổ cache, resource server có thể tiếp tục cho phép token nếu không có cơ chế invalidation. Opaque token không bảo đảm thu hồi tức thời chỉ nhờ định dạng.
+**Outcome:** Within the cache window, the resource server may continue allowing the token if no invalidation mechanism exists. Opaque tokens do not guarantee immediate revocation purely due to their format.
 
-**Biện pháp:** Xác định SLA thu hồi, TTL cache ngắn phù hợp, giới hạn TTL không vượt thời hạn token, cân nhắc không cache với tài nguyên có rủi ro cao.
+**Mitigations:** Define a revocation SLA, set an appropriately short cache TTL, cap TTL so it never exceeds token expiration, and consider skipping caching for high-risk resources.
 
-## 12. Checklist khi xây dựng API dùng bearer token
+## 12. Checklist when building APIs using bearer tokens
 
-1. **Đúng loại token:** API chỉ nhận access token được cấp đúng mục đích, không nhận ID token, refresh token hoặc assertion.
-2. **Đúng nguồn tin cậy:** issuer, metadata/JWKS hoặc introspection endpoint được cấu hình và kiểm chứng; không tin URL/khóa do token tự khai.
-3. **Đúng tài nguyên:** kiểm tra `aud`/resource binding, `exp`, `nbf` và policy thời gian; không nhận token dành cho API khác.
-4. **Đúng quyền:** kiểm tra scope/role rồi kiểm tra quyền nghiệp vụ đến từng tài nguyên, tenant và hành động.
-5. **Đúng cách truyền:** dùng `Authorization: Bearer ...` qua HTTPS; tránh query token, log token và truyền token qua redirect/host lạ.
-6. **Đúng nơi lưu:** bảo vệ token trong browser/backend/mobile, kiểm soát XSS/CSRF khi liên quan, không đưa vào source code hoặc artifact.
-7. **Đúng vòng đời:** TTL phù hợp, cơ chế xin token mới, revocation/introspection/cache, cách xử lý khi mất kết nối AS.
-8. **Đúng cách báo lỗi:** trả 401/403 và `WWW-Authenticate` phù hợp; không tiết lộ token trong lỗi.
-9. **Đúng mức bảo vệ:** với API rủi ro cao, đánh giá mTLS certificate-bound token hoặc DPoP và bảo đảm RS **thực sự** xác minh proof.
+1. **Right token type:** API accepts only purpose-built access tokens, rejecting ID tokens, refresh tokens, or assertions.
+2. **Right trust sources:** issuer, metadata/JWKS, or introspection endpoints are configured and verified; never trust self-reported URLs/keys in tokens.
+3. **Right resource:** verify `aud`/resource binding, `exp`, `nbf`, and timing policies; reject tokens intended for other APIs.
+4. **Right permissions:** verify scopes/roles, then check business permissions down to each resource, tenant, and action.
+5. **Right transmission:** use `Authorization: Bearer ...` over HTTPS; avoid query tokens, logged tokens, and sending tokens across redirects/unfamiliar hosts.
+6. **Right storage:** protect tokens in browsers/backends/mobile, control XSS/CSRF where relevant, and keep them out of source code or build artifacts.
+7. **Right lifecycle:** appropriate TTL, token renewal mechanism, revocation/introspection/caching, and handling when AS connectivity is lost.
+8. **Right error reporting:** return 401/403 and appropriate `WWW-Authenticate`; do not leak tokens in errors.
+9. **Right protection level:** for high-risk APIs, evaluate mTLS certificate-bound tokens or DPoP and ensure the RS **actually** verifies the proof.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**1. Một JWT access token có chữ ký RS256 hợp lệ có còn là bearer token không?**
+**1. Is a JWT access token with a valid RS256 signature still a bearer token?**
 
-Có, nếu bên nhận chỉ yêu cầu sở hữu token mà không xác minh một proof từ người gửi. RS256 chỉ chứng minh chữ ký issuer.
+Yes, if the recipient only requires possession of the token without verifying a proof from the sender. RS256 only proves the issuer's signature.
 
-**2. “Bearer token” có nghĩa là token phải ở dạng JWT và payload đọc được không?**
+**2. Does "bearer token" mean the token must be in JWT format with a readable payload?**
 
-Không. Bearer nói về ngữ nghĩa sử dụng; JWT hay opaque nói về định dạng.
+No. Bearer describes usage semantics; JWT or opaque describes format.
 
-**3. Có thể gửi ID token OIDC trong `Authorization: Bearer ...` để gọi orders-api không?**
+**3. Can an OIDC ID token be sent in `Authorization: Bearer ...` to call `orders-api`?**
 
-Không nên và API phải từ chối nếu token không phải access token dành cho `orders-api`. Cú pháp header đúng không biến ID token thành access token.
+It should not be, and the API must reject it if the token is not an access token meant for `orders-api`. Valid header syntax does not turn an ID token into an access token.
 
-**4. API trả `403 insufficient_scope` thì client nên gửi lại cùng token nhiều lần không?**
+**4. If an API returns `403 insufficient_scope`, should the client resend the same token multiple times?**
 
-Không. Cần scope/ủy quyền hợp lệ mới hoặc thay đổi yêu cầu theo quyền hiện có.
+No. New valid scope/authorization is needed, or the request must be adjusted to fit existing permissions.
 
-**5. Nếu bật HTTPS nhưng token bị ghi vào access log, HTTPS có ngăn việc phát lại không?**
+**5. If HTTPS is enabled but a token is written to access logs, does HTTPS prevent replay?**
 
-Không. HTTPS bảo vệ đường truyền, còn log bị lộ cho phép kẻ tấn công sao chép bearer token.
+No. HTTPS protects the wire, while exposed logs allow an attacker to copy the bearer token.
 
-**6. DPoP proof chỉ cần đúng chữ ký là đủ chưa?**
+**6. Is a valid signature alone sufficient for a DPoP proof?**
 
-Chưa. RS phải kiểm tra binding với access token, HTTP method/URI, thời gian, hash token, nonce khi áp dụng và chính sách chống replay.
+Not yet. The RS must verify binding to the access token, HTTP method/URI, timing, token hash, nonce when applicable, and anti-replay policy.
 
-## Tài liệu chuẩn tham khảo
+## Standard references
 
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): định nghĩa bearer, cách truyền token, header `WWW-Authenticate` và rủi ro bảo mật.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): vai trò client/AS/RS, token endpoint và `token_type`.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): cấu trúc claims của JWT.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra opaque token và trạng thái `active`.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): cơ chế thu hồi tại authorization server.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): tránh nhầm mục đích token, thuật toán và nguồn khóa không đáng tin.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token, issuer, audience và xác minh token.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): chứng chỉ ràng buộc với access token.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): bảo vệ chống token theft/replay bằng proof ký theo request.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): defines bearer, token transmission methods, `WWW-Authenticate` header, and security risks.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client/AS/RS roles, token endpoint, and `token_type`.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): JWT claims structure.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque tokens and `active` status.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation mechanisms at the authorization server.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): avoiding token purpose confusion, algorithm issues, and untrusted key sources.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile, issuer, audience, and token validation.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): binding certificates to access tokens.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): defending against token theft/replay using per-request signed proofs.
 
-**Điểm cần nhớ:** Bearer token là cơ chế cho phép **bên đang sở hữu chuỗi token** dùng quyền mà token đại diện. JWT, opaque, access token, refresh token và ID token thuộc các trục phân loại khác; không nên trộn lẫn. Bảo vệ bearer access token đòi hỏi xác minh đúng issuer, audience, thời hạn, scope và quyền nghiệp vụ, đồng thời giữ kín token trong truyền tải/lưu trữ, kiểm soát thu hồi và cân nhắc sender-constrained token khi cần chống phát lại.
+**Key takeaway:** A bearer token is a mechanism allowing **whichever party possesses the token string** to exercise the permissions it represents. JWT, opaque, access token, refresh token, and ID token belong to different classification axes and should not be conflated. Protecting bearer access tokens requires verifying the right issuer, audience, lifetime, scope, and business permissions, while keeping tokens confidential in transit/storage, controlling revocation, and considering sender-constrained tokens when replay protection is required.

@@ -1,157 +1,157 @@
-# Compliance obligation: Xác định và chứng minh việc đáp ứng nghĩa vụ tuân thủ
+# Compliance obligation: Identifying and proving fulfillment of compliance obligations
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **compliance obligation** và phân biệt yêu cầu có tính bắt buộc với tiêu chuẩn, hướng dẫn, cam kết hợp đồng, quy tắc nội bộ và mục tiêu security assurance.
-2. Xác định điều kiện áp dụng của một nghĩa vụ theo **chủ thể, hoạt động, tài sản/dữ liệu, địa điểm, thời gian, vai trò và nguồn quy định**.
-3. Xây dựng **obligation register** có mã định danh, nguồn, phiên bản, owner, deadline, tiêu chí thực hiện, controls, bằng chứng và cơ chế theo dõi thay đổi.
-4. Chuyển nghĩa vụ được diễn giải thành các **yêu cầu có thể kiểm chứng**, liên kết tới rủi ro, security controls và phép thử phù hợp.
-5. Đánh giá bằng chứng về **tính thích hợp, đầy đủ, cập nhật, nguồn gốc và độ tin cậy**, phân biệt trạng thái tuân thủ với tình trạng chưa đủ thông tin.
-6. Quản lý khoảng trống, nghĩa vụ chồng lấn, ngoại lệ, sự cố, third-party dependencies và việc thay đổi phạm vi hoạt động.
-7. Xây dựng chương trình **continuous compliance assurance** có kiểm tra định kỳ, monitoring, findings, hành động khắc phục và tái xác minh.
+1. Explain **compliance obligation** and distinguish mandatory requirements from standards, guidelines, contractual commitments, internal rules, and security assurance objectives.
+2. Determine the applicability conditions of an obligation by **subject, activity, asset/data, location, time, role, and source of regulation**.
+3. Build an **obligation register** with identifiers, source, version, owner, deadline, performance criteria, controls, evidence, and a change-tracking mechanism.
+4. Translate interpreted obligations into **verifiable requirements**, linked to risks, security controls, and appropriate tests.
+5. Evaluate evidence for **relevance, sufficiency, recency, provenance, and reliability**, distinguishing compliance status from insufficient information.
+6. Manage gaps, overlapping obligations, exceptions, incidents, third-party dependencies, and changes in operational scope.
+7. Build a **continuous compliance assurance** program with periodic checks, monitoring, findings, remediation actions, and re-verification.
 
-> **Phạm vi của bài:** Đây là nội dung đào tạo về quy trình và kỹ thuật security assurance. Các ví dụ về thời hạn và yêu cầu đều là **giả định minh họa** nếu không nêu rõ nguồn; không phải kết luận về luật cụ thể tại một quốc gia. Nghĩa vụ pháp lý thực tế cần được đội pháp chế/compliance có thẩm quyền xác định và kiểm tra theo phiên bản có hiệu lực.
+> **Lesson scope:** This is training content on security assurance processes and techniques. All examples of deadlines and requirements are **illustrative assumptions** unless a source is explicitly stated; they are not legal conclusions about the specific law of any country. Actual legal obligations must be identified and verified by qualified legal/compliance teams according to the effective version.
 
-## 1. Compliance obligation là gì?
+## 1. What is a compliance obligation?
 
-**Compliance obligation** là một yêu cầu hoặc cam kết mà tổ chức phải thực hiện, hoặc đã chính thức chọn thực hiện, xuất phát từ một nguồn xác định. Nguồn có thể là **pháp luật, quy định, giấy phép, hợp đồng, chuẩn mực được chấp nhận, chính sách được phê duyệt hoặc cam kết với các bên liên quan**.
+A **compliance obligation** is a requirement or commitment that an organization must fulfill, or has formally chosen to fulfill, originating from an identifiable source. The source may be **laws, regulations, licenses, contracts, accepted standards, approved policies, or commitments to stakeholders**.
 
-Điểm quan trọng là một nghĩa vụ có thể phát sinh theo nhiều cơ chế khác nhau:
+The key point is that an obligation can arise through different mechanisms:
 
-- **Bắt buộc từ bên ngoài:** ví dụ một yêu cầu pháp lý hoặc điều kiện giấy phép áp dụng cho pháp nhân và hoạt động cụ thể.
-- **Ràng buộc qua hợp đồng:** ví dụ một thỏa thuận xử lý dữ liệu, thỏa thuận cung cấp dịch vụ hoặc cam kết báo cáo sự cố.
-- **Cam kết tự nguyện nhưng được phê duyệt:** ví dụ tổ chức chọn áp dụng một baseline, bộ chính sách hoặc chương trình chứng nhận.
-- **Nghĩa vụ nội bộ:** ví dụ policy yêu cầu kiểm tra quyền định kỳ hoặc xác nhận khôi phục backup theo tần suất đã được phê duyệt.
+- **Externally mandated:** for example, a legal requirement or licensing condition applicable to a specific legal entity and activity.
+- **Contractually bound:** for example, a data processing agreement, service delivery agreement, or incident reporting commitment.
+- **Voluntary yet approved commitments:** for example, an organization choosing to adopt a baseline, policy suite, or certification program.
+- **Internal obligations:** for example, a policy requiring periodic access reviews or backup restore verification at an approved frequency.
 
-Không phải mọi khuyến nghị thực hành tốt đều là một nghĩa vụ pháp lý. **Compliance obligation phải luôn gắn với nguồn, điều kiện áp dụng và vai trò chịu trách nhiệm**. Một danh sách checkbox tổng quát không thể thay thế việc xác định nguồn ràng buộc.
+Not every best-practice recommendation is a legal obligation. **A compliance obligation must always be tied to a source, applicability conditions, and an accountable role.** A generic checklist cannot replace identifying the binding source.
 
-### 1.1. Các khái niệm cần phân biệt
+### 1.1. Concepts to distinguish
 
-| Khái niệm | Câu hỏi chính | Ví dụ minh họa |
+| Concept | Core Question | Illustrative Example |
 |---|---|---|
-| **Compliance obligation** | Tổ chức được yêu cầu hoặc cam kết phải làm gì? | Theo hợp đồng, dữ liệu khách hàng phải bị xóa theo quy trình đã thỏa thuận khi chấm dứt dịch vụ. |
-| **Applicability** | Nghĩa vụ có áp dụng cho ai, dữ liệu nào, khi nào và ở đâu? | Chỉ áp dụng cho dịch vụ xử lý hồ sơ của khách hàng thuộc hợp đồng A. |
-| **Compliance requirement** | Điều kiện cụ thể nào phải được thực hiện để đáp ứng nghĩa vụ? | Có quy trình nhận yêu cầu, kiểm tra trạng thái backup, ghi xác nhận xử lý. |
-| **Security control** | Cơ chế/phương pháp giảm rủi ro và thực hiện yêu cầu? | Retention policy, IAM, logging, workflow phê duyệt, deletion job. |
-| **Audit criterion** | Dựa trên thước đo nào để đánh giá mức đáp ứng? | Yêu cầu loại dữ liệu, thời hạn, vai trò duyệt và bằng chứng có hiệu lực theo nguồn đã chọn. |
-| **Evidence** | Dữ liệu nào cho thấy control đã thực thi đúng? | Policy version, deletion log, test result, approval, audit trail. |
-| **Compliance status** | Nghĩa vụ trong phạm vi đánh giá đang ở trạng thái nào? | Conform, nonconform, inconclusive, not applicable. |
-| **Residual risk** | Còn nguy cơ nào sau controls và quyết định quản trị? | Một nhà cung cấp phụ trợ chưa thể chứng minh quy trình xóa trong backup. |
+| **Compliance obligation** | What is the organization required or committed to do? | By contract, customer data must be deleted according to the agreed procedure upon service termination. |
+| **Applicability** | To whom, which data, when, and where does the obligation apply? | Applies only to the records processing service for customers under Contract A. |
+| **Compliance requirement** | What specific conditions must be performed to meet the obligation? | Have a workflow to receive requests, check backup status, and record processing confirmation. |
+| **Security control** | What mechanism/method reduces risk and fulfills the requirement? | Retention policy, IAM, logging, approval workflow, deletion job. |
+| **Audit criterion** | Based on what yardstick is the level of fulfillment evaluated? | Required data types, deadlines, approving roles, and valid evidence per the selected source. |
+| **Evidence** | What data shows that the control executed properly? | Policy version, deletion log, test result, approval, audit trail. |
+| **Compliance status** | What is the state of the obligation within the assessment scope? | Conform, nonconform, inconclusive, not applicable. |
+| **Residual risk** | What hazards remain after controls and governance decisions? | A sub-vendor cannot yet prove its deletion process within backups. |
 
-Một control có thể đáp ứng nhiều nghĩa vụ. Ngược lại, một nghĩa vụ có thể cần **nhiều controls, nhiều hệ thống và nhiều loại bằng chứng**.
+One control can satisfy multiple obligations. Conversely, one obligation may require **multiple controls, multiple systems, and multiple types of evidence**.
 
-### 1.2. Compliance assurance không đồng nghĩa “có giấy chứng nhận”
+### 1.2. Compliance assurance does not mean "having a certificate"
 
-Chứng nhận hoặc báo cáo đánh giá độc lập hữu ích nhưng có **phạm vi, thời kỳ, đối tượng và tiêu chí** cụ thể. Không thể suy luận rằng tất cả luật áp dụng, mọi sản phẩm, mọi luồng dữ liệu và mọi thời điểm đều đã được kiểm chứng chỉ vì tổ chức có một chứng nhận hoặc một báo cáo audit.
+Certifications or independent assessment reports are useful, but they have a specific **scope, period, target, and criteria**. One cannot infer that all applicable laws, every product, every data flow, and every point in time have been verified merely because the organization holds a certificate or an audit report.
 
-Trong mô-đun **SECURITY_SECURITY_ASSURANCE**, compliance assurance đặt câu hỏi cụ thể hơn:
+In the **SECURITY_SECURITY_ASSURANCE** module, compliance assurance asks more specific questions:
 
-> Nghĩa vụ nào thực sự áp dụng, tại sao áp dụng, control nào đáp ứng, bằng chứng nào chứng minh và còn khoảng trống nào phải khắc phục?
+> Which obligations actually apply, why do they apply, which controls fulfill them, what evidence proves it, and what gaps remain to be remediated?
 
-Câu trả lời cần kết nối từ **risk assessment → obligations → requirements → controls → tests → audit → remediation → revalidation**.
+The answer needs to connect **risk assessment → obligations → requirements → controls → tests → audit → remediation → revalidation**.
 
-## 2. Các nguồn nghĩa vụ và cách xác định thẩm quyền
+## 2. Sources of obligations and how to determine authority
 
-### 2.1. Phân loại nguồn
+### 2.1. Source classification
 
-| Nguồn | Tình huống điển hình | Điểm cần xác minh |
+| Source | Typical Scenario | Points to Verify |
 |---|---|---|
-| **Luật/quy định** | Yêu cầu bảo vệ dữ liệu hoặc lưu hồ sơ theo lĩnh vực. | Pháp nhân, ngành, khu vực pháp lý, hoạt động, ngày hiệu lực, văn bản sửa đổi. |
-| **Giấy phép/điều kiện hoạt động** | Điều kiện an toàn hoặc báo cáo để duy trì quyền cung cấp dịch vụ. | Cơ quan ban hành, phạm vi giấy phép, đối tượng chịu điều kiện. |
-| **Hợp đồng/DPA/SLA** | Bảo vệ dữ liệu, thời hạn thông báo, hỗ trợ audit, xóa dữ liệu và khôi phục dịch vụ. | Các bên, sản phẩm, điều khoản, phụ lục, kỳ hiệu lực và ngoại lệ. |
-| **Tiêu chuẩn/chứng nhận tự chọn** | ISO/IEC 27001 hoặc một baseline được tổ chức áp dụng. | Phiên bản, scope, mục tiêu, yêu cầu nào được đưa vào cam kết. |
-| **Chương trình khách hàng/đối tác** | Bộ yêu cầu kỹ thuật hoặc bảo mật khi tham gia chuỗi cung ứng. | Cam kết nào thực sự ràng buộc, cách đối chiếu và bằng chứng được chấp nhận. |
-| **Policy nội bộ** | MFA, data classification, access review, backup, logging, encryption. | Owner, văn bản đã phê duyệt, bản hiệu lực và điều kiện ngoại lệ. |
-| **Risk-treatment decision** | Control bổ sung được phê duyệt để giảm một rủi ro ưu tiên. | Ai quyết định, asset/risk liên quan và điều kiện nghiệm thu. |
-| **Cam kết công bố/thoả thuận với bên liên quan** | Tuyên bố về xử lý dữ liệu hoặc mức bảo vệ dịch vụ. | Nội dung công bố, tính ràng buộc thực tế và người có quyền diễn giải. |
+| **Laws/regulations** | Data protection or sector-specific recordkeeping requirements. | Legal entity, sector, jurisdiction, activity, effective date, amendments. |
+| **Licenses/operating conditions** | Security or reporting conditions to maintain the right to provide services. | Issuing authority, license scope, subject bound by conditions. |
+| **Contracts/DPA/SLA** | Data protection, notification timelines, audit support, data deletion, and service recovery. | Parties, products, clauses, addenda, effective period, and exceptions. |
+| **Voluntary standards/certifications** | ISO/IEC 27001 or a baseline adopted by the organization. | Version, scope, objectives, which requirements are incorporated into commitments. |
+| **Customer/partner programs** | Technical or security requirement sets when participating in a supply chain. | Which commitments are actually binding, how they are mapped, and accepted evidence. |
+| **Internal policies** | MFA, data classification, access review, backup, logging, encryption. | Owner, approved document, effective version, and exception conditions. |
+| **Risk-treatment decisions** | Additional controls approved to reduce a priority risk. | Decision maker, related assets/risks, and acceptance criteria. |
+| **Public commitments/stakeholder agreements** | Statements regarding data handling or service protection levels. | Published content, actual binding nature, and authorized interpreter. |
 
-**ISO/IEC 27001** là một ví dụ của tiêu chuẩn quản lý, không phải một “luật chung” mặc định áp dụng cho tất cả doanh nghiệp. **SOC 2** là cơ chế báo cáo assurance theo phạm vi tiêu chí và kỳ đánh giá, không phải một quy định pháp luật áp đặt cho mọi tổ chức. Cần phân loại đúng nguồn để tránh biến tài liệu tham chiếu thành nghĩa vụ không có căn cứ.
+**ISO/IEC 27001** is an example of a management standard, not a "general law" applying by default to all enterprises. **SOC 2** is an assurance reporting mechanism scoped to specific criteria and an assessment period, not a legal regulation imposed on every organization. Sources must be classified accurately to avoid turning reference documents into unfounded obligations.
 
-### 2.2. Hệ phân cấp và xung đột nghĩa vụ
+### 2.2. Hierarchy and conflicting obligations
 
-Giả sử một policy nội bộ yêu cầu giữ một loại log 90 ngày, hợp đồng quy định giữ 180 ngày, còn một nghĩa vụ khác yêu cầu xóa dữ liệu cá nhân khi kết thúc mục đích, trừ trường hợp được giữ hợp lệ.
+Suppose an internal policy requires retaining a log type for 90 days, a contract mandates retaining it for 180 days, and another obligation requires deleting personal data once the purpose ends, unless legitimately retained.
 
-Không nên tự chọn **con số dài nhất hoặc ngắn nhất** mà chưa xác định:
+Do not arbitrarily pick **the longest or shortest number** without determining:
 
-1. Hai yêu cầu có đang áp dụng cho **cùng một tập dữ liệu** không?
-2. Loại dữ liệu nào chứa thông tin cá nhân hoặc thông tin đặc biệt nhạy cảm?
-3. Văn bản nào ràng buộc pháp nhân, hoạt động và dịch vụ?
-4. Có điều kiện lưu giữ ngoại lệ, yêu cầu bảo toàn chứng cứ hoặc nghĩa vụ không được tiết lộ không?
-5. Cơ chế xóa/ẩn danh, khóa retention và bản sao backup ảnh hưởng thế nào?
-6. Ai có thẩm quyền diễn giải và quyết định khi các nguồn có vẻ mâu thuẫn?
+1. Do the two requirements apply to **the same dataset**?
+2. Which data types contain personal data or particularly sensitive information?
+3. Which instruments bind the legal entity, activity, and service?
+4. Are there retention exceptions, evidence preservation requirements, or non-disclosure obligations?
+5. How do deletion/anonymization mechanisms, retention locks, and backup copies affect this?
+6. Who has the authority to interpret and decide when sources appear to conflict?
 
-**Không để kỹ sư hoặc auditor tự giải quyết một xung đột pháp lý bằng phép suy luận kỹ thuật đơn thuần.** Đội legal/compliance xác định nghĩa vụ áp dụng; security/platform/data owner chuyển nghĩa vụ đã thống nhất thành controls có thể vận hành và kiểm chứng.
+**Do not let engineers or auditors resolve a legal conflict through pure technical reasoning alone.** The legal/compliance team determines the applicable obligation; security/platform/data owners translate the agreed obligations into operational and verifiable controls.
 
-### 2.3. Phân biệt nguồn gốc và mức độ ràng buộc
+### 2.3. Distinguishing origin and degree of binding force
 
-Một tiêu chí nên lưu hai thông tin riêng:
+A criterion should store two separate pieces of information:
 
-- **Source type / authority:** luật, hợp đồng, cam kết tự chọn, policy nội bộ.
-- **Applicability rationale:** vì sao nó áp dụng với pháp nhân/dịch vụ/dữ liệu và kỳ đang xét.
+- **Source type / authority:** law, contract, voluntary commitment, internal policy.
+- **Applicability rationale:** why it applies to the legal entity/service/data and period under review.
 
-Không suy luận “một tiêu chuẩn rất phổ biến” đồng nghĩa “bắt buộc đối với chúng ta”. Ngược lại, một yêu cầu chỉ xuất hiện trong phụ lục hợp đồng với một khách hàng vẫn có thể ràng buộc nghiêm ngặt với dịch vụ cụ thể.
+Do not infer that "a very popular standard" equals "mandatory for us." Conversely, a requirement appearing only in a contractual addendum with one customer may still be strictly binding for that specific service.
 
-## 3. Applicability assessment: nghĩa vụ có thực sự áp dụng không?
+## 3. Applicability assessment: does the obligation actually apply?
 
-Đánh giá **applicability** phải đi trước việc viết test hoặc kết luận vi phạm. Với nghĩa vụ bên ngoài, một sai lầm về phạm vi có thể gây hai hậu quả: bỏ sót nghĩa vụ đang áp dụng, hoặc áp một yêu cầu không liên quan rồi tạo finding sai.
+Evaluating **applicability** must precede writing tests or concluding violations. For external obligations, a scoping mistake can cause two consequences: missing an applicable obligation, or applying an irrelevant requirement and generating a false finding.
 
-### 3.1. Sáu chiều áp dụng
+### 3.1. Six dimensions of applicability
 
-| Chiều | Câu hỏi cần trả lời |
+| Dimension | Questions to Answer |
 |---|---|
-| **Legal entity / role** | Pháp nhân nào và dưới vai trò nào? Ví dụ đơn vị quyết định mục đích xử lý, đơn vị xử lý thay, bên cung cấp dịch vụ hay nhà thầu phụ? |
-| **Jurisdiction / geography** | Hoạt động, dữ liệu, người dùng, trụ sở hoặc nơi xử lý có yếu tố khu vực nào làm phát sinh nghĩa vụ? |
-| **Activity / business process** | Dịch vụ nào đang thu thập, lưu, truyền, xử lý, chia sẻ, xóa dữ liệu hoặc vận hành hạ tầng? |
-| **Data / asset class** | Thông tin cá nhân, giao dịch, bí mật, log, dữ liệu tài chính, khóa, artifact phần mềm hay tài sản khác? |
-| **Time / lifecycle** | Ngày hiệu lực, kỳ đánh giá, khi ký hợp đồng, khi phát hiện sự cố, khi nhận yêu cầu hay khi kết thúc hợp đồng? |
-| **Conditions / exemptions** | Ngưỡng, loại trừ, đặc thù xử lý, vai trò nhà thầu phụ hoặc điều kiện kích hoạt nào đã được xác định? |
+| **Legal entity / role** | Which legal entity and in what role? For example, entity determining processing purposes, entity processing on behalf of another, service provider, or subcontractor? |
+| **Jurisdiction / geography** | Do operations, data, users, headquarters, or processing locations have regional factors that trigger an obligation? |
+| **Activity / business process** | Which services are collecting, storing, transmitting, processing, sharing, deleting data, or operating infrastructure? |
+| **Data / asset class** | Personal data, transactions, secrets, logs, financial data, keys, software artifacts, or other assets? |
+| **Time / lifecycle** | Effective date, assessment period, contract signing, incident discovery, request receipt, or contract termination? |
+| **Conditions / exemptions** | What thresholds, exclusions, processing specifics, subcontractor roles, or trigger conditions have been defined? |
 
-**Ví dụ:** tổ chức vận hành một ứng dụng ở nhiều quốc gia, dùng cloud region A để xử lý dữ liệu của khách hàng thuộc hợp đồng B. Không thể quyết định quy định áp dụng chỉ từ **vị trí máy chủ**. Phải xem pháp nhân, khách hàng, hoạt động xử lý, vai trò các bên, điều khoản và những điều kiện xác định trong nguồn luật/hợp đồng.
+**Example:** an organization operates an application across multiple countries, using cloud region A to process data of customers under Contract B. One cannot determine the applicable regulation solely from **server location**. One must examine the legal entity, customer, processing activity, roles of the parties, clauses, and conditions specified in the legal/contractual source.
 
-### 3.2. Ma trận applicability
+### 3.2. Applicability matrix
 
-| Obligation ID | Đối tượng đánh giá | Điều kiện áp dụng | Kết luận minh họa | Evidence |
+| Obligation ID | Target Under Review | Applicability Conditions | Illustrative Conclusion | Evidence |
 |---|---|---|---|---|
-| OBL-CON-001 | Dịch vụ Order API cho khách hàng X | Phụ lục bảo vệ dữ liệu của hợp đồng X có hiệu lực. | Applicable cho dữ liệu trong hợp đồng X. | Contract version, asset/data-flow map. |
-| OBL-POL-002 | Human admin trong production | Có quyền đặc quyền tương tác theo policy IAM. | Applicable với account thuộc IAM inventory. | Policy, effective-access report. |
-| OBL-REG-003 | Một nghiệp vụ chịu quản lý chuyên ngành | Có thỏa các điều kiện từ văn bản áp dụng và vai trò đã được xác định? | Pending legal review. | Applicability memo, legal signoff cần bổ sung. |
-| OBL-STD-004 | Phạm vi ISMS được chứng nhận | Có nằm trong SoA và scope của hệ thống quản lý đã chọn? | Applicable theo scope ISMS được duyệt. | Scope statement, SoA, control mapping. |
+| OBL-CON-001 | Order API service for Customer X | Data protection addendum of Contract X is in effect. | Applicable to data under Contract X. | Contract version, asset/data-flow map. |
+| OBL-POL-002 | Human admins in production | Holds interactive privileged access per IAM policy. | Applicable to accounts in IAM inventory. | Policy, effective-access report. |
+| OBL-REG-003 | A sector-regulated business operation | Satisfies conditions from the applicable instrument and identified roles? | Pending legal review. | Applicability memo, legal signoff needed. |
+| OBL-STD-004 | Certified ISMS scope | Included in the SoA and scope of the chosen management system? | Applicable per approved ISMS scope. | Scope statement, SoA, control mapping. |
 
-Các ID và điều kiện là minh họa. Trạng thái **pending legal review** không được tự biến thành Not applicable hoặc Compliant. Khi không rõ căn cứ, ghi **uncertainty, owner và ngày cần quyết định**.
+IDs and conditions are illustrative. A **pending legal review** status must not be arbitrarily turned into Not applicable or Compliant. When the basis is unclear, record **uncertainty, owner, and decision due date**.
 
-### 3.3. Quy tắc đánh giá trạng thái áp dụng
+### 3.3. Rules for evaluating applicability status
 
-- **Applicable:** có căn cứ đủ rõ rằng nghĩa vụ áp dụng cho population và thời gian cụ thể.
-- **Not applicable:** có bằng chứng và thẩm quyền xác nhận điều kiện áp dụng không thỏa.
-- **Conditional:** phụ thuộc một trigger chưa xảy ra hoặc một ngưỡng được xác định.
-- **Under review / unknown:** chưa đủ thông tin hoặc còn tranh luận về diễn giải.
+- **Applicable:** sufficiently clear basis that the obligation applies to the specific population and timeframe.
+- **Not applicable:** evidence and authorized confirmation that applicability conditions are not met.
+- **Conditional:** depends on a trigger that has not yet occurred or a defined threshold.
+- **Under review / unknown:** insufficient information or ongoing disagreement on interpretation.
 
-Không nên mặc định **Not applicable** chỉ vì sản phẩm chưa có log hoặc không có người biết nghĩa vụ đó. Đây có thể là **evidence gap hoặc governance gap**.
+Do not default to **Not applicable** simply because a product lacks logs or nobody knows about the obligation. That may be an **evidence gap or governance gap**.
 
-## 4. Obligation register: sổ đăng ký nghĩa vụ
+## 4. Obligation register
 
-Một **obligation register** là nguồn quản trị có kiểm soát, cho biết tổ chức phải làm gì, vì sao, ai chịu trách nhiệm và chứng minh bằng cách nào.
+An **obligation register** is a controlled governance source indicating what the organization must do, why, who is accountable, and how it is proven.
 
-### 4.1. Các trường nên có
+### 4.1. Recommended fields
 
-| Nhóm | Trường quan trọng | Mục đích |
+| Group | Key Fields | Purpose |
 |---|---|---|
-| **Định danh** | Obligation ID, title, category, status. | Truy vết qua hệ thống và kỳ đánh giá. |
-| **Nguồn** | Source type, document/reference, clause, version, publisher, hiệu lực. | Không mất căn cứ hoặc áp sai bản. |
-| **Applicability** | Legal entity, business process, role, data class, location, population, điều kiện. | Xác định rõ ai/cái gì phải đáp ứng. |
-| **Diễn giải** | Legal/compliance interpretation, giả định, quyết định, ngày review. | Tránh kỹ thuật tự đặt thêm nghĩa vụ. |
-| **Requirement** | Hành động, trạng thái hoặc kết quả phải đạt; deadline/trigger. | Làm cho nghĩa vụ đo được. |
-| **Mapping** | Risk ID, control IDs, asset IDs, owner, evidence IDs. | Traceability và phân định trách nhiệm. |
-| **Assessment** | Test procedure, kỳ, sampling, acceptance, verdict, evidence quality. | Đánh giá có thể tái hiện. |
-| **Lifecycle** | Change trigger, next review, exceptions, findings, approval, retest. | Duy trì assurance liên tục. |
+| **Identification** | Obligation ID, title, category, status. | Traceability across systems and assessment periods. |
+| **Source** | Source type, document/reference, clause, version, publisher, effective period. | Avoid losing provenance or applying the wrong version. |
+| **Applicability** | Legal entity, business process, role, data class, location, population, conditions. | Clearly define who/what must comply. |
+| **Interpretation** | Legal/compliance interpretation, assumptions, decisions, review date. | Prevent engineering from inventing extra obligations. |
+| **Requirement** | Required action, state, or outcome; deadline/trigger. | Make the obligation measurable. |
+| **Mapping** | Risk ID, control IDs, asset IDs, owner, evidence IDs. | Traceability and accountability assignment. |
+| **Assessment** | Test procedure, period, sampling, acceptance, verdict, evidence quality. | Reproducible evaluation. |
+| **Lifecycle** | Change trigger, next review, exceptions, findings, approval, retest. | Maintain continuous assurance. |
 
-### 4.2. Mẫu YAML minh họa
+### 4.2. Illustrative YAML template
 
 ~~~yaml
 obligation_id: OBL-CON-001
-title: "Xử lý yêu cầu xóa dữ liệu theo phụ lục hợp đồng"
+title: "Process data deletion requests per contract addendum"
 source:
   type: contract
   reference: "DPA-CUSTOMER-X"
@@ -191,98 +191,98 @@ lifecycle:
   current_verdict: not-assessed
 ~~~
 
-Đây là **schema học tập**, không phải nội dung một điều khoản hợp đồng có thật. Những trường như **within-contractual-deadline** và **retention-approved-by-legal** phải được thay bằng điều kiện đã được thẩm quyền xác nhận trước khi dùng để kiểm toán.
+This is an **educational schema**, not the content of a real contractual clause. Fields such as **within-contractual-deadline** and **retention-approved-by-legal** must be replaced with conditions confirmed by authorized personnel before use in audits.
 
-### 4.3. Nguyên tắc quản lý phiên bản
+### 4.3. Version management principles
 
-- Không sửa nội dung nghĩa vụ cũ một cách âm thầm khi hợp đồng/quy định được cập nhật.
-- Giữ lịch sử các bản source, interpretation, hiệu lực, owner và scope.
-- Test result tham chiếu **obligation version và criterion version** đã dùng.
-- Khi thay deadline, role hoặc phạm vi dữ liệu, ghi impact assessment.
-- Có người phê duyệt cập nhật và ngày áp dụng; tránh retroactively đánh giá sai kỳ quá khứ.
-- Không tự đóng finding từ bản cũ chỉ vì nghĩa vụ mới có tiêu chí nhẹ hơn.
+- Do not silently modify old obligation content when a contract/regulation is updated.
+- Retain history of source versions, interpretations, effective dates, owners, and scopes.
+- Test results must reference the **obligation version and criterion version** used.
+- When changing deadlines, roles, or data scope, record an impact assessment.
+- Have an approver for updates and an effective date; avoid retroactively misjudging past periods.
+- Do not automatically close findings from an old version merely because a new obligation has lighter criteria.
 
-## 5. Chuyển một nghĩa vụ thành yêu cầu có thể kiểm chứng
+## 5. Translating an obligation into verifiable requirements
 
-Một nghĩa vụ trong văn bản có thể rất dài hoặc chỉ nêu nguyên tắc; control kỹ thuật cần chia thành những phần **nguyên tử có thể kiểm tra**.
+An obligation in a document can be very long or state only high-level principles; technical controls need it broken down into **testable atomic parts**.
 
-### 5.1. Chuỗi từ nguồn đến kết luận
+### 5.1. Chain from source to conclusion
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn nghĩa vụ có hiệu lực"] --> B["Applicability + legal/compliance interpretation"]
-    B --> C["Yêu cầu nguyên tử + deadline / trigger"]
+    A["Effective obligation source"] --> B["Applicability + legal/compliance interpretation"]
+    B --> C["Atomic requirement + deadline / trigger"]
     C --> D["Control objective + risk"]
-    D --> E["Controls và owner"]
+    D --> E["Controls and owner"]
     E --> F["Test / audit criterion"]
     F --> G["Evidence + data quality"]
     G --> H{"Conformance?"}
-    H -->|Đạt| I["Record assurance + monitor"]
-    H -->|Không đạt| J["Finding + remediation / escalation"]
-    H -->|Thiếu chứng cứ| K["Evidence gap + re-assessment"]
+    H -->|Pass| I["Record assurance + monitor"]
+    H -->|Fail| J["Finding + remediation / escalation"]
+    H -->|Insufficient evidence| K["Evidence gap + re-assessment"]
     J --> F
     K --> F
 ~~~
 
-Mỗi bước có một mục đích khác nhau:
+Each step serves a distinct purpose:
 
-1. **Nguồn:** nội dung ràng buộc và điều kiện áp dụng.
-2. **Diễn giải:** chủ thể, dữ liệu, vai trò, phạm vi, thời gian và ngoại lệ.
-3. **Yêu cầu nguyên tử:** một hành động hoặc kết quả có thể quan sát.
-4. **Control:** biện pháp giúp đáp ứng yêu cầu.
-5. **Test:** cách xác minh theo tiêu chí đã được phê duyệt.
-6. **Evidence:** dữ liệu thực tế, giới hạn và độ tin cậy.
-7. **Decision:** kết luận, finding, chấp nhận rủi ro nếu thích hợp hoặc escalation.
+1. **Source:** binding content and applicability conditions.
+2. **Interpretation:** subject, data, role, scope, timeframe, and exceptions.
+3. **Atomic requirement:** an observable action or state.
+4. **Control:** measure helping fulfill the requirement.
+5. **Test:** verification method according to approved criteria.
+6. **Evidence:** actual data, limitations, and reliability.
+7. **Decision:** conclusion, finding, risk acceptance if appropriate, or escalation.
 
-### 5.2. Ví dụ phân rã nghĩa vụ xóa dữ liệu theo hợp đồng
+### 5.2. Example of decomposing a contractual data deletion obligation
 
-Giả sử một **điều khoản hợp đồng giả định** yêu cầu bên xử lý xử lý yêu cầu xóa dữ liệu khách hàng theo deadline đã được thống nhất, ngoại trừ các trường hợp được phép giữ hợp lệ.
+Suppose a **hypothetical contract clause** requires the processor to handle customer data deletion requests within an agreed deadline, except where legitimate retention is permitted.
 
-| Requirement ID | Yêu cầu nguyên tử | Control | Bằng chứng |
+| Requirement ID | Atomic Requirement | Control | Evidence |
 |---|---|---|---|
-| REQ-DEL-01 | Yêu cầu được tiếp nhận, xác thực quyền và ghi thời điểm trigger. | Ticket/workflow có kiểm tra danh tính và authorization. | Request ledger, audit của phê duyệt. |
-| REQ-DEL-02 | Xác định mọi hệ thống và bản sao chứa dữ liệu thuộc phạm vi. | Data inventory và data lineage. | Data map, asset inventory, vendor/subprocessor register. |
-| REQ-DEL-03 | Thực hiện xóa/ẩn danh theo quyết định đã được phép. | Deletion jobs, privacy workflow, phân quyền. | Job execution, per-system deletion record. |
-| REQ-DEL-04 | Quản lý các bản backup theo chính sách retention đã được xác nhận. | Backup retention controls và quy trình restore-safe deletion. | Backup policy, restore behavior test, legal decision. |
-| REQ-DEL-05 | Xử lý nghĩa vụ với subprocessors. | Contract obligations, vendor workflow. | Subprocessor requests, confirmations. |
-| REQ-DEL-06 | Gửi kết quả và đóng yêu cầu trong thời hạn hợp lệ. | SLA workflow và escalation. | Case timeline, notification record. |
+| REQ-DEL-01 | Request is received, authority is verified, and trigger timestamp is recorded. | Ticket/workflow with identity verification and authorization check. | Request ledger, approval audit. |
+| REQ-DEL-02 | Identify all systems and copies containing in-scope data. | Data inventory and data lineage. | Data map, asset inventory, vendor/subprocessor register. |
+| REQ-DEL-03 | Execute deletion/anonymization per authorized decision. | Deletion jobs, privacy workflow, access control. | Job execution, per-system deletion record. |
+| REQ-DEL-04 | Manage backups per confirmed retention policy. | Backup retention controls and restore-safe deletion procedure. | Backup policy, restore behavior test, legal decision. |
+| REQ-DEL-05 | Handle obligations with subprocessors. | Contract obligations, vendor workflow. | Subprocessor requests, confirmations. |
+| REQ-DEL-06 | Send outcome and close request within valid timeframe. | SLA workflow and escalation. | Case timeline, notification record. |
 
-Nếu chỉ có deletion job thành công ở database chính, không thể tuyên bố **toàn bộ yêu cầu xóa đã đạt** khi vẫn chưa đánh giá object storage, replica, backup, log hoặc các bên xử lý khác.
+If a deletion job succeeds only in the primary database, one cannot declare **the entire deletion requirement met** without assessing object storage, replicas, backups, logs, or other processors.
 
-### 5.3. Ví dụ nghĩa vụ thông báo sự cố
+### 5.3. Example of an incident notification obligation
 
-Một nghĩa vụ hợp đồng có thể quy định phải thông báo cho đối tác khi một loại sự cố **đáp ứng điều kiện kích hoạt**. Cần tách:
+A contractual obligation may require notifying a partner when a type of incident **meets trigger conditions**. One must separate:
 
-- Khi nào một sự kiện trở thành sự cố trong phạm vi hợp đồng?
-- Ai xác định mốc bắt đầu tính thời hạn: lúc phát hiện, xác nhận hay nhận thông tin từ vendor?
-- Những thành phần dữ liệu/pháp nhân nào thuộc phạm vi thông báo?
-- Ai được phép duyệt nội dung, gửi qua kênh nào và lưu bằng chứng đã gửi?
-- Nếu chưa xác minh hết tác động, có cần cập nhật bổ sung theo quy trình đã thống nhất không?
-- Điều kiện nào kích hoạt escalation, hold và điều phối pháp lý?
+- When does an event become an incident within contract scope?
+- Who determines when the clock starts: at discovery, confirmation, or receiving information from a vendor?
+- Which data components/legal entities fall within notification scope?
+- Who is authorized to approve content, send via which channel, and store proof of delivery?
+- If the impact is not yet fully verified, are supplemental updates required per agreed procedure?
+- What conditions trigger escalation, legal hold, and legal coordination?
 
-**Không tự gán một thời hạn pháp lý chung** khi văn bản nguồn hoặc jurisdiction chưa được xác định. Mốc 24 giờ hay 72 giờ xuất hiện trong ví dụ vận hành chỉ là một giá trị giả định trừ khi có nguồn có hiệu lực và đã được thẩm quyền xác minh.
+**Do not assign a generic legal deadline** when the source document or jurisdiction has not been determined. Milestones like 24 hours or 72 hours appearing in operational examples are merely hypothetical values unless backed by an effective source verified by authorized personnel.
 
-## 6. RACI: ai chịu trách nhiệm về compliance obligation?
+## 6. RACI: who is accountable for a compliance obligation?
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibility |
 |---|---|
-| **Legal / regulatory affairs** | Xác định nghĩa vụ pháp lý, diễn giải nguồn áp dụng, cập nhật văn bản và xử lý mâu thuẫn. |
-| **Compliance / GRC** | Quản lý register, lịch đánh giá, mapping, theo dõi trạng thái và reporting. |
-| **Business owner** | Xác định hoạt động, mức tác động, mục tiêu và quyết định ưu tiên nguồn lực. |
-| **Data protection / privacy role** | Quản lý dữ liệu cá nhân, yêu cầu chủ thể, retention, sharing và các đánh giá riêng tư nếu áp dụng. |
-| **Security architecture / engineering** | Thiết kế controls bảo vệ, threat model và các yêu cầu kỹ thuật có thể test. |
-| **Platform/application owner** | Triển khai, vận hành, giám sát và sửa lỗi controls trên hệ thống thực. |
-| **Third-party/vendor management** | Quản lý yêu cầu đối với nhà cung cấp và subprocessors, điều khoản và bằng chứng. |
-| **Incident response / SOC** | Phát hiện tình huống kích hoạt, preserve evidence, điều phối và thông báo theo runbook. |
-| **Internal audit / independent reviewer** | Đánh giá bằng chứng khách quan, kiểm tra criteria, báo findings và giới hạn assurance. |
-| **Risk owner / management** | Chấp thuận biện pháp xử lý rủi ro trong quyền hạn và tài trợ khắc phục; không tự miễn trừ nghĩa vụ pháp luật. |
+| **Legal / regulatory affairs** | Identify legal obligations, interpret applicable sources, update texts, and resolve conflicts. |
+| **Compliance / GRC** | Manage register, assessment schedule, mapping, status tracking, and reporting. |
+| **Business owner** | Define activities, impact levels, objectives, and resource prioritization decisions. |
+| **Data protection / privacy role** | Manage personal data, data subject requests, retention, sharing, and privacy assessments if applicable. |
+| **Security architecture / engineering** | Design protective controls, threat models, and testable technical requirements. |
+| **Platform/application owner** | Implement, operate, monitor, and remediate controls on live systems. |
+| **Third-party/vendor management** | Manage requirements for vendors and subprocessors, clauses, and evidence. |
+| **Incident response / SOC** | Detect trigger situations, preserve evidence, coordinate, and notify per runbook. |
+| **Internal audit / independent reviewer** | Evaluate evidence objectively, check criteria, report findings, and state assurance limitations. |
+| **Risk owner / management** | Approve risk treatment measures within authority and fund remediation; cannot unilaterally waive legal obligations. |
 
-Cần phân biệt **accountability của nghĩa vụ** với **ownership của control**. Một data owner có thể chịu trách nhiệm đáp ứng điều khoản với khách hàng dù các bước thực hiện thuộc platform, privacy operations và nhà cung cấp phụ trợ.
+One must distinguish **obligation accountability** from **control ownership**. A data owner may be accountable for fulfilling a customer clause even though execution steps span platform, privacy operations, and sub-vendors.
 
-### 6.1. Mô hình phân công theo một nghĩa vụ
+### 6.1. Assignment model for a single obligation
 
 ~~~text
-OBL-CON-001  Hợp đồng yêu cầu xử lý deletion request
+OBL-CON-001  Contract requires processing deletion request
 ACCOUNTABLE  Data Governance Owner
 INTERPRETS   Legal + Privacy
 IMPLEMENTS   Platform + Application + Vendor Management
@@ -293,61 +293,61 @@ RECORDS      Request ledger + jobs + vendor confirmations
 ESCALATES    Deadline, failed job, scope gap, legal conflict
 ~~~
 
-Đây là cách mô tả phân vai; thẩm quyền thực tế cần phù hợp cấu trúc doanh nghiệp và quy định. Người vận hành không nên có quyền **tự bỏ điều kiện hợp đồng** chỉ để làm dashboard hoàn thành.
+This is an illustrative role breakdown; actual authority must match enterprise structure and regulations. Operators must not have the power to **unilaterally drop contractual conditions** just to make a dashboard show completion.
 
-## 7. Chứng minh compliance: design, implementation và operation
+## 7. Proving compliance: design, implementation, and operation
 
-Chỉ đọc một chính sách không đủ để kết luận nghĩa vụ đã được đáp ứng. Phải phân biệt ba cấp kiểm chứng.
+Merely reading a policy is insufficient to conclude an obligation is met. Three levels of verification must be distinguished.
 
-| Cấp | Câu hỏi | Bằng chứng |
+| Level | Question | Evidence |
 |---|---|---|
-| **Design effectiveness** | Quy trình và controls có được thiết kế để đáp ứng điều kiện nghĩa vụ? | Policy, workflow, architecture, RACI, risk assessment, legal interpretation. |
-| **Implementation** | Controls thực sự tồn tại và áp dụng vào đúng population? | IAM/config exports, deployed resources, automation, data map, ticket workflow. |
-| **Operating effectiveness** | Controls có hoạt động đúng trong kỳ, dưới điều kiện thực tế? | Execution logs, event history, approvals, negative tests, case timeline, incident records, retest. |
+| **Design effectiveness** | Are processes and controls designed to satisfy the obligation's conditions? | Policy, workflow, architecture, RACI, risk assessment, legal interpretation. |
+| **Implementation** | Do controls actually exist and apply to the right population? | IAM/config exports, deployed resources, automation, data map, ticket workflow. |
+| **Operating effectiveness** | Did controls operate properly during the period under real conditions? | Execution logs, event history, approvals, negative tests, case timeline, incident records, retest. |
 
-Ví dụ một chính sách quy định “mọi tài khoản đặc quyền được review mỗi quý” mới chứng minh **ý định thiết kế**. Để kiểm chứng vận hành, cần population tài khoản trong kỳ, lịch review, evidence owner đã review, trường hợp ngoại lệ và xử lý findings. Một ảnh chụp quyền cuối quý chưa chứng minh mọi thay đổi trong kỳ được kiểm soát.
+For example, a policy stating "all privileged accounts are reviewed quarterly" only proves **design intent**. To verify operation, one needs the account population during the period, review schedule, evidence the owner performed the review, exceptions, and handling of findings. An end-of-quarter permission snapshot does not prove every change during the period was controlled.
 
 ### 7.1. Examine, interview, test
 
-- **Examine:** kiểm tra văn bản, contracts, policies, architecture, inventory, audit events, approvals và evidence trail.
-- **Interview:** hỏi owner, operator, legal/compliance và vendor để hiểu quy trình, thay đổi, hành vi thực tế; lời nói không thay thế bằng chứng kỹ thuật.
-- **Test:** kiểm tra hành vi với dữ liệu, tài khoản hoặc môi trường được phép; xác minh deny, retention, alert, SLA workflow hoặc khả năng restore.
+- **Examine:** inspect documents, contracts, policies, architecture, inventory, audit events, approvals, and evidence trails.
+- **Interview:** question owners, operators, legal/compliance, and vendors to understand processes, changes, and actual behavior; verbal statements do not replace technical evidence.
+- **Test:** test behavior with authorized data, accounts, or environments; verify deny paths, retention, alerts, SLA workflows, or restore capability.
 
-Cần tổ hợp phương pháp theo **rủi ro và điều kiện của nghĩa vụ**. Những phép thử có thể ảnh hưởng dữ liệu production phải được ủy quyền, có kế hoạch an toàn, cleanup và ghi log.
+Methods must be combined based on **the risk and conditions of the obligation**. Tests that could affect production data must be authorized, have a safety plan, cleanup, and logging.
 
-### 7.2. Điều gì khiến evidence đáng tin?
+### 7.2. What makes evidence trustworthy?
 
-| Thuộc tính | Câu hỏi kiểm chứng | Lỗi thường gặp |
+| Attribute | Verification Question | Common Error |
 |---|---|---|
-| **Relevance** | Evidence chứng minh điều kiện nào của nghĩa vụ? | Có penetration test nhưng nghĩa vụ là xóa dữ liệu đúng hạn. |
-| **Scope** | Đúng pháp nhân, dịch vụ, account, tenant, region và loại dữ liệu? | Chỉ chứng minh một SaaS trong khi dữ liệu còn ở hệ thống nội bộ. |
-| **Recency** | Evidence thuộc kỳ và phiên bản control/source đang đánh giá? | Báo cáo cũ trước khi hệ thống đổi nhà cung cấp. |
-| **Completeness** | Population, sự kiện, số record và hệ thống có được bao phủ? | API export bỏ trang, cloud audit thiếu region. |
-| **Reliability/provenance** | Biết nguồn, cách xuất, ai xử lý và có khả năng đối chiếu? | CSV sửa tay không link tới raw event. |
-| **Independence** | Có nguồn hoặc reviewer độc lập hỗ trợ claim? | Chỉ lời tự khẳng định của control owner. |
-| **Reproducibility** | Reviewer khác có thể thực hiện lại kiểm tra trong điều kiện tương đương? | Screenshot không có timestamp, query, policy version. |
+| **Relevance** | Which condition of the obligation does the evidence prove? | Having a penetration test when the obligation is timely data deletion. |
+| **Scope** | Correct legal entity, service, account, tenant, region, and data type? | Proving only one SaaS while data also resides in internal systems. |
+| **Recency** | Does evidence belong to the period and control/source version being assessed? | Old report from before the system changed providers. |
+| **Completeness** | Are populations, events, record counts, and systems covered? | API export missing pagination, cloud audit missing a region. |
+| **Reliability/provenance** | Are source, export method, processor, and reconciliation capability known? | Manually edited CSV with no link to raw events. |
+| **Independence** | Does an independent source or reviewer support the claim? | Only self-assertion from the control owner. |
+| **Reproducibility** | Can another reviewer repeat the check under equivalent conditions? | Screenshot without timestamp, query, or policy version. |
 
-Dữ liệu thiếu không chứng minh có vi phạm, nhưng **cũng không chứng minh đạt**. Cần có trạng thái riêng **inconclusive / insufficient evidence** và finding về chất lượng telemetry/recordkeeping nếu cần.
+Missing data does not prove a violation, but **it also does not prove compliance**. A distinct status **inconclusive / insufficient evidence** is needed, along with a finding on telemetry/recordkeeping quality if necessary.
 
-## 8. Obligation → control → test → evidence: ma trận truy vết
+## 8. Obligation → control → test → evidence: traceability matrix
 
-### 8.1. Ví dụ cross-domain
+### 8.1. Cross-domain example
 
-| Obligation/requirement giả định | Control tại hệ thống | Test/criterion | Evidence | Điểm mù cần nêu |
+| Hypothetical Obligation/Requirement | System Control | Test/Criterion | Evidence | Blind Spots to Note |
 |---|---|---|---|---|
-| **OBL-ACC:** tài khoản admin phải được phê duyệt và xác thực theo policy. | IAM, MFA, PAM, access review. | Kiểm tra effective access, approval trước quyền, negative authentication test. | IAM audit, IdP policy, approvals, test log. | Human/admin vs service identity, break-glass và group nesting. |
-| **OBL-DATA:** dữ liệu nhóm X chỉ lưu trong phạm vi được phê duyệt. | Data classification, region policy, egress control. | Đối chiếu data flow với storage/processing inventory và vendor paths. | Config, inventory, DLP/egress, vendor attestations. | Serverless/cache/backup/subprocessors khó nhìn thấy. |
-| **OBL-RET:** dữ liệu nhóm X tuân thủ retention/deletion rule đã phê duyệt. | Lifecycle policy, deletion workflow. | Test hết hạn, deletion case và restore/backup implications. | Job logs, object versions, case records. | Snapshot, immutable archives và legal hold. |
-| **OBL-IR:** sự cố thuộc phạm vi được báo theo kênh/thời hạn thỏa thuận. | IR playbook, case workflow, contact/escalation. | Diễn tập điều kiện kích hoạt, timestamp và bằng chứng gửi/nhận. | Incident ledger, notification record, approval. | Trigger ambiguity, giờ ngoài hành chính, vendor delay. |
-| **OBL-DR:** chức năng Critical đạt RTO/RPO theo cam kết. | Backup, replication, DR site, failover. | Recovery exercise và đối chiếu recovery point. | Backup/restore logs, transactions, timeline. | Site khác nhưng IAM/KMS chung, dữ liệu không nhất quán. |
-| **OBL-TPR:** nhà cung cấp xử lý dữ liệu theo thỏa thuận. | Contract, least privilege, subprocessor review. | Scope assessment, token access denial, change notification review. | DPA, risk register, access test, assurance reports. | Controls nội bộ vendor không thể quan sát trực tiếp. |
-| **OBL-LOG:** hoạt động nhạy cảm có audit trail. | Logging pipeline, retention, tamper alerts. | Source coverage, event generation, health/ingest test. | Raw events, ingestion metrics, rule test results. | Mất log, clock skew, source ngoài inventory. |
+| **OBL-ACC:** admin accounts must be approved and authenticated per policy. | IAM, MFA, PAM, access review. | Check effective access, pre-grant approval, negative authentication test. | IAM audit, IdP policy, approvals, test log. | Human/admin vs. service identity, break-glass, and group nesting. |
+| **OBL-DATA:** group X data stored only within approved scope. | Data classification, region policy, egress control. | Reconcile data flow against storage/processing inventory and vendor paths. | Config, inventory, DLP/egress, vendor attestations. | Hard-to-see serverless/cache/backup/subprocessors. |
+| **OBL-RET:** group X data complies with approved retention/deletion rules. | Lifecycle policy, deletion workflow. | Test expiration, deletion case, and restore/backup implications. | Job logs, object versions, case records. | Snapshots, immutable archives, and legal hold. |
+| **OBL-IR:** in-scope incidents reported per agreed channel/deadline. | IR playbook, case workflow, contact/escalation. | Exercise trigger conditions, timestamps, and send/receive proof. | Incident ledger, notification record, approval. | Trigger ambiguity, off-hours, vendor delay. |
+| **OBL-DR:** Critical functions meet committed RTO/RPO. | Backup, replication, DR site, failover. | Recovery exercise and recovery point verification. | Backup/restore logs, transactions, timeline. | Different site sharing IAM/KMS, inconsistent data. |
+| **OBL-TPR:** vendors process data per agreement. | Contract, least privilege, subprocessor review. | Scope assessment, token access denial, change notification review. | DPA, risk register, access test, assurance reports. | Vendor internal controls not directly observable. |
+| **OBL-LOG:** sensitive activities have an audit trail. | Logging pipeline, retention, tamper alerts. | Source coverage, event generation, health/ingest test. | Raw events, ingestion metrics, rule test results. | Log loss, clock skew, uninventoried sources. |
 
-**Không suy ngược một control có hiệu lực thành tuân thủ mọi nghĩa vụ liên quan**. Ví dụ MFA bảo vệ đăng nhập nhưng không tự giải quyết retention, thông báo sự cố hoặc giới hạn mục đích xử lý dữ liệu.
+**Do not backward-infer from one effective control to compliance with all related obligations.** For example, MFA protects login but does not automatically resolve retention, incident notification, or data processing purpose limitations.
 
-### 8.2. Mô tả audit criterion cụ thể
+### 8.2. Specifying a concrete audit criterion
 
-Ví dụ giả định đối với một policy nội bộ đã được phê duyệt:
+Hypothetical example for an approved internal policy:
 
 ~~~text
 CRITERION_ID: CMP-ACCESS-001
@@ -377,78 +377,78 @@ EVIDENCE:
   test IDs, exceptions, reviewer decision
 ~~~
 
-**Không áp một yêu cầu MFA của human accounts cho mọi service account** nếu source policy không quy định như vậy. Service identities cần criteria về token, certificate, workload identity hoặc secret lifecycle theo nghĩa vụ thực tế.
+**Do not apply a human account MFA requirement to all service accounts** if the source policy does not stipulate it. Service identities require criteria for tokens, certificates, workload identities, or secret lifecycle per actual obligations.
 
-## 9. Một nghĩa vụ có thể có nhiều trigger và thời hạn
+## 9. An obligation can have multiple triggers and deadlines
 
-Nhiều nghĩa vụ không chỉ yêu cầu trạng thái "bật/tắt" mà kích hoạt bởi một sự kiện:
+Many obligations do not merely require an "on/off" state but are triggered by an event:
 
-- Khách hàng gửi yêu cầu truy cập hoặc xóa thông tin.
-- Phát hiện/đánh giá một sự cố bảo mật đạt điều kiện thông báo.
-- Nhà cung cấp thêm subprocessor hoặc chuyển nơi xử lý dữ liệu.
-- Nhân sự nghỉ việc hoặc đổi vai trò cần thu hồi quyền.
-- Hợp đồng hết hạn; phải export và xóa dữ liệu.
-- Phiên bản chính sách thay đổi, đòi cập nhật baseline.
-- Kỳ kiểm tra/quản trị có hạn, ví dụ access review định kỳ.
+- A customer submits an information access or deletion request.
+- A security incident is detected/assessed as meeting notification conditions.
+- A vendor adds a subprocessor or changes data processing locations.
+- Personnel leave or change roles requiring access revocation.
+- A contract expires; data must be exported and deleted.
+- A policy version changes, requiring a baseline update.
+- A governance/review cycle is due, e.g., periodic access review.
 
-### 9.1. Đo đúng thời gian
+### 9.1. Measuring time accurately
 
-Với nghĩa vụ có deadline, cần xác định:
+For obligations with deadlines, one must define:
 
-| Mốc | Ví dụ | Ý nghĩa |
+| Milestone | Example | Meaning |
 |---|---|---|
-| **triggered_at** | Lúc yêu cầu hợp lệ được tiếp nhận hoặc incident đạt điều kiện kích hoạt. | Mốc gốc theo định nghĩa của nghĩa vụ. |
-| **qualified_at** | Lúc xác minh phạm vi, danh tính hoặc điều kiện áp dụng. | Có thể khác triggered_at; không tự thay mốc nếu nguồn không cho phép. |
-| **assigned_at** | Workflow giao cho owner. | Giúp đánh giá vận hành, không nhất thiết là mốc deadline. |
-| **completed_at** | Control đã thực hiện đủ yêu cầu. | Cần xác định "đủ" là xong job, xác minh hay đã thông báo. |
-| **verified_at** | Reviewer xác minh kết quả. | Hỗ trợ assurance và audit trail. |
-| **notified_at** | Thời gian gửi thông tin hoặc xác nhận nhận. | Phải phân biệt send/receive nếu nguồn yêu cầu. |
+| **triggered_at** | Time a valid request is received or an incident meets trigger conditions. | Baseline timestamp per obligation definition. |
+| **qualified_at** | Time scope, identity, or applicability conditions are verified. | May differ from triggered_at; do not shift baseline unless permitted by source. |
+| **assigned_at** | Workflow assigns to owner. | Helps evaluate operations, not necessarily the deadline start. |
+| **completed_at** | Control has completed required actions. | Must define whether "complete" means job finished, verified, or notified. |
+| **verified_at** | Reviewer verifies the outcome. | Supports assurance and audit trail. |
+| **notified_at** | Time information or receipt confirmation is sent. | Must distinguish send/receive if required by source. |
 
-Giả sử **hợp đồng minh họa** quy định xử lý một loại yêu cầu trong tối đa **10 ngày lịch** kể từ triggered_at. Một case bắt đầu ngày 01/11 và hoàn tất ngày 12/11, nếu không có điều kiện tạm dừng/gia hạn hợp lệ thì **không đạt** tiêu chí này. Đây **không** phải thời hạn của một luật cụ thể. Khi đo ngày/giờ, phải làm rõ timezone, ngày nghỉ, điểm bắt đầu, cách tính deadline và ngoại lệ theo nguồn.
+Suppose an **illustrative contract** stipulates processing a type of request within at most **10 calendar days** from `triggered_at`. A case starting on Nov 1 and completing on Nov 12, without a valid pause/extension condition, **fails** this criterion. This is **not** the deadline of any specific law. When measuring dates/times, clarify timezone, holidays, starting point, deadline calculation method, and source exceptions.
 
-### 9.2. Chặn sai lệch mốc thời gian
+### 9.2. Preventing timestamp distortion
 
-Không đổi triggered_at thành assigned_at chỉ để cải thiện compliance KPI. Một ticket tạo muộn có thể che sự kiện thực đã xảy ra trước đó. Nên giữ raw event timestamp, ingestion timestamp, workflow timestamp, timezone, đồng bộ đồng hồ và mọi thao tác chỉnh sửa.
+Do not replace `triggered_at` with `assigned_at` merely to improve compliance KPIs. A late-created ticket can mask an actual event that occurred earlier. Retain raw event timestamps, ingestion timestamps, workflow timestamps, timezones, clock sync, and all edit operations.
 
-## 10. Conflict management: retention, privacy và preservation
+## 10. Conflict management: retention, privacy, and preservation
 
-### 10.1. Một tình huống khó
+### 10.1. A difficult scenario
 
-Một hệ thống chứa nhật ký truy cập có PII. Có ba mục tiêu:
+A system holds access logs containing PII. There are three goals:
 
-- Chỉ giữ dữ liệu trong thời gian và mục đích được phép.
-- Bảo toàn chứng cứ khi có nghi vấn sự cố và yêu cầu hợp lệ.
-- Đáp ứng yêu cầu cung cấp/xóa dữ liệu theo phạm vi áp dụng.
+- Retain data only for permitted durations and purposes.
+- Preserve evidence when there is a suspected incident and valid requests.
+- Fulfill data provision/deletion requests within applicable scope.
 
-**Không thể áp dụng máy móc "xóa tất cả ngay" hoặc "giữ tất cả vô thời hạn".**
+**One cannot mechanically apply "delete everything immediately" or "keep everything indefinitely."**
 
-Quy trình xử lý:
+Handling process:
 
-1. Phân loại dữ liệu và mục đích; xác định thực thể và nghĩa vụ liên quan.
-2. Nhờ legal/privacy xác nhận trường hợp cần giữ, giới hạn, cách phân vùng và điều kiện release.
-3. Thiết kế controls thực thi: retention tags, legal hold, quyền truy cập, immutable storage khi phù hợp.
-4. Giữ audit ai đặt/gỡ hold, lý do, thời gian và đối tượng.
-5. Test dữ liệu hết hạn được xử lý đúng khi không có hold; dữ liệu có hold được bảo vệ; khi hold kết thúc, quy trình tiếp tục theo nghĩa vụ hiện hành.
-6. Ghi lại phần dữ liệu không thể xử lý tức thời do công nghệ/backup và phương án được phê duyệt.
+1. Classify data and purposes; identify related entities and obligations.
+2. Have legal/privacy confirm retention cases, limits, partitioning, and release conditions.
+3. Design enforcing controls: retention tags, legal hold, access permissions, immutable storage where appropriate.
+4. Maintain an audit trail of who placed/lifted holds, reasons, times, and targets.
+5. Test that expired data is processed properly without a hold; held data is protected; when a hold ends, processing resumes per current obligations.
+6. Document data that cannot be processed immediately due to technology/backups and the approved plan.
 
-### 10.2. Backup và dữ liệu dẫn xuất
+### 10.2. Backups and derived data
 
-Một data deletion workflow phải xét không chỉ bảng production mà còn:
+A data deletion workflow must consider not only production tables but also:
 
-- Object storage, cache và search index.
-- Replica, snapshots và backup archives.
-- Log, trace và analytics datasets có chứa trường dữ liệu liên quan.
-- Dữ liệu trên hệ thống vendor/subprocessor.
-- ETL/export ở các môi trường tạm và test.
-- Dữ liệu đã được tổng hợp/ẩn danh và có còn định danh được chủ thể hay không theo cách đánh giá áp dụng.
+- Object storage, caches, and search indexes.
+- Replicas, snapshots, and backup archives.
+- Logs, traces, and analytics datasets containing relevant data fields.
+- Data on vendor/subprocessor systems.
+- ETL/exports in temporary and test environments.
+- Aggregated/anonymized data and whether subjects remain identifiable under the applicable assessment method.
 
-Một yêu cầu hợp đồng có thể cho phép cách xử lý khác giữa bản vận hành và backup không trực tiếp truy cập được; **không tự suy luận điều đó luôn hợp lệ**. Cần diễn giải theo nguồn, thiết kế thực thi và kiểm tra quy trình khôi phục để tránh vô tình đưa dữ liệu đã xóa trở lại.
+A contractual requirement may permit different handling between operational copies and non-directly-accessible backups; **do not assume this is always valid**. Interpret per source, design execution, and test restore procedures to avoid accidentally reintroducing deleted data.
 
 ## 11. Continuous compliance assurance
 
-Compliance không nên chỉ là việc chuẩn bị tài liệu trước đợt audit. Hệ thống, dữ liệu, quyền và quy định liên tục thay đổi, vì vậy phải giám sát **điều kiện tuân thủ và chất lượng bằng chứng**.
+Compliance should not merely be preparing documents before an audit. Systems, data, permissions, and regulations change continuously, so **compliance conditions and evidence quality** must be monitored.
 
-### 11.1. Kiến trúc vận hành
+### 11.1. Operational architecture
 
 ~~~mermaid
 flowchart LR
@@ -465,65 +465,65 @@ flowchart LR
     CHANGE --> REG
 ~~~
 
-**Chú ý:** tự động hóa có thể đánh giá một số criteria định lượng, nhưng không tự thay legal interpretation, risk owner decision hoặc audit độc lập khi cần. Chương trình phải thể hiện rõ phần **machine-assessable**, phần **human review** và phần **unknown**.
+**Note:** automation can evaluate certain quantitative criteria, but cannot replace legal interpretation, risk owner decisions, or independent audit when needed. The program must clearly delineate what is **machine-assessable**, what requires **human review**, and what is **unknown**.
 
-### 11.2. Khi nào trigger tái đánh giá?
+### 11.2. When to trigger reassessment?
 
-- Có văn bản hoặc hợp đồng mới/sửa đổi có hiệu lực hoặc thời gian chuyển tiếp.
-- Dịch vụ mở thị trường mới, thay pháp nhân hoặc vai trò xử lý dữ liệu.
-- Thêm data category, tính năng AI, vendor/subprocessor hoặc cloud region.
-- IAM, encryption, logging, retention, DR hoặc security architecture thay đổi.
-- Có incident, finding hoặc yêu cầu từ khách hàng/cơ quan có thẩm quyền.
-- Kỳ review/chứng nhận đến hạn hoặc chứng cứ đã hết phù hợp.
-- Control bị tắt, không còn telemetry, job lỗi hoặc kết quả kiểm thử regression fail.
-- Hợp đồng chấm dứt hoặc dữ liệu chuyển sang đơn vị vận hành khác.
+- A new or amended law/contract takes effect or enters a transition period.
+- Service enters a new market, changes legal entity, or changes data processing role.
+- Addition of data categories, AI features, vendors/subprocessors, or cloud regions.
+- Changes to IAM, encryption, logging, retention, DR, or security architecture.
+- An incident, finding, or request from a customer/competent authority occurs.
+- Review/certification period is due or evidence is no longer suitable.
+- Control is disabled, telemetry stops, jobs fail, or regression tests fail.
+- Contract terminates or data transfers to another operating unit.
 
-Mỗi trigger phải có **intake record, owner, impact assessment và quyết định cập nhật register/control/test**.
+Each trigger must have an **intake record, owner, impact assessment, and decision to update the register/control/test**.
 
-### 11.3. Những kiểm tra tự động có giá trị
+### 11.3. Valuable automated checks
 
-| Nhóm | Kiểm tra ví dụ | Tín hiệu khi không đạt |
+| Group | Example Check | Signal When Failing |
 |---|---|---|
-| **IAM** | Effective privileged identities so với access policy. | Quyền tăng trái approval, MFA policy không khớp, tài khoản hết hạn chưa revoke. |
-| **Data location** | Resource region, processing destinations so với inventory đã phê duyệt. | Dữ liệu mới ở region ngoài phạm vi hoặc luồng dữ liệu không khai báo. |
-| **Logging** | Các nguồn bắt buộc có heartbeat, ingest và audit configuration. | Nguồn mất, pipeline trễ, rule không chạy. |
-| **Retention** | Lifecycle policy, job execution, exception/hold, backlog. | Job xóa fail, dữ liệu quá hạn chưa được xử lý. |
-| **Vulnerability management** | Findings thuộc scope, deadline, exceptions và retest. | Quá hạn khắc phục hoặc exception hết hiệu lực. |
-| **Third-party** | Vendor review status, subprocessor changes, token scopes. | Evidence hết hạn, tăng quyền hoặc vendor đổi phạm vi. |
-| **Incident workflow** | Notification events với deadline và decision log. | Điều kiện đã kích hoạt nhưng case chưa được xử lý/escalate. |
-| **DR/BC** | Backup restore tests, recovery exercise và mức đạt RTO/RPO. | Restore không thực hiện được hoặc achieved objectives vượt ngưỡng. |
+| **IAM** | Effective privileged identities vs. access policy. | Permissions elevated without approval, MFA policy mismatch, expired accounts unrevoked. |
+| **Data location** | Resource regions, processing destinations vs. approved inventory. | New data in out-of-scope region or undeclared data flow. |
+| **Logging** | Required sources have heartbeat, ingest, and audit configuration. | Missing source, pipeline lag, rule not executing. |
+| **Retention** | Lifecycle policy, job execution, exceptions/holds, backlog. | Deletion job failed, overdue data unprocessed. |
+| **Vulnerability management** | In-scope findings, deadlines, exceptions, and retests. | Overdue remediation or expired exception. |
+| **Third-party** | Vendor review status, subprocessor changes, token scopes. | Expired evidence, scope creep, or vendor scope change. |
+| **Incident workflow** | Notification events with deadlines and decision logs. | Trigger met but case unhandled/unescalated. |
+| **DR/BC** | Backup restore tests, recovery exercises, and RTO/RPO attainment. | Restore unexecutable or achieved objectives exceed thresholds. |
 
-Một rule phát hiện sai cấu hình chỉ hỗ trợ claim ở **phạm vi rule và nguồn đã quan sát**. Cần theo dõi completeness của inventory, nguồn, parser và trạng thái công cụ; nếu không, kết quả “0 violations” có thể che **0 visibility**.
+A misconfiguration detection rule only supports claims within **the observed rule and source scope**. One must monitor completeness of inventory, sources, parsers, and tool health; otherwise "0 violations" may hide **0 visibility**.
 
-## 12. Mô hình đánh giá và reporting
+## 12. Assessment model and reporting
 
-### 12.1. Trạng thái theo từng nghĩa vụ
+### 12.1. Status per obligation
 
-| Trạng thái | Ý nghĩa | Yêu cầu xử lý |
+| Status | Meaning | Required Handling |
 |---|---|---|
-| **Conform / compliant within scope** | Có evidence thích hợp, đủ và cho thấy điều kiện đã đáp ứng trong phạm vi/kỳ đánh giá. | Ghi phiên bản, nguồn, owner, review date và limitations. |
-| **Nonconform / noncompliant** | Có bằng chứng đáng tin về việc không đáp ứng nghĩa vụ áp dụng. | Finding, phân loại tác động, escalation, remediation và retest. |
-| **Inconclusive / insufficient evidence** | Thiếu nguồn, phạm vi, dữ liệu, quyền hoặc cơ sở diễn giải để kết luận. | Giải quyết evidence/applicability gap; không tính là conform. |
-| **Not applicable** | Nguồn và điều kiện chứng minh nghĩa vụ không áp dụng. | Ghi rationale, review/approval và trigger thay đổi. |
-| **Not assessed** | Áp dụng nhưng chưa thực hiện đánh giá cần thiết. | Lập kế hoạch đánh giá và ghi rủi ro chưa được kiểm chứng. |
-| **Approved exception / accepted residual risk** | Có quyết định quản trị về rủi ro hoặc xử lý ngoại lệ trong phạm vi được phép. | Ghi owner, expiry, compensating controls và thẩm quyền; **không biến thành compliant** khi nghĩa vụ vẫn chưa đáp ứng. |
+| **Conform / compliant within scope** | Relevant, sufficient evidence shows conditions met within scope/period. | Record version, source, owner, review date, and limitations. |
+| **Nonconform / noncompliant** | Reliable evidence of failure to meet an applicable obligation. | Finding, impact classification, escalation, remediation, and retest. |
+| **Inconclusive / insufficient evidence** | Missing source, scope, data, access, or interpretive basis to conclude. | Resolve evidence/applicability gap; do not count as conform. |
+| **Not applicable** | Source and conditions prove the obligation does not apply. | Record rationale, review/approval, and change triggers. |
+| **Not assessed** | Applicable, but required assessment has not yet been performed. | Plan assessment and record unverified risk. |
+| **Approved exception / accepted residual risk** | Governance decision regarding risk or exception within permitted bounds. | Record owner, expiry, compensating controls, and authority; **do not convert to compliant** while obligation remains unmet. |
 
-Đặc biệt, **một tổ chức không thể tự miễn tuân thủ một yêu cầu pháp lý chỉ bằng việc ký giấy chấp nhận rủi ro**. Khi phát hiện có khả năng vi phạm pháp luật, cần chuyển cho legal/compliance xử lý nghĩa vụ cụ thể, không dùng cơ chế exception kỹ thuật như cách xóa trách nhiệm.
+In particular, **an organization cannot exempt itself from compliance with a legal requirement merely by signing a risk acceptance form**. When a potential legal violation is discovered, refer it to legal/compliance to handle the specific obligation rather than using a technical exception mechanism as a liability eraser.
 
 ### 12.2. Compliance risk vs. security risk
 
-Một control có thể tuân thủ văn bản nhưng vẫn chưa bảo vệ đủ trước mối đe dọa mới. Ngược lại, một hệ thống có biện pháp kỹ thuật tốt vẫn có thể vi phạm nghĩa vụ về thông báo, mục đích sử dụng dữ liệu hoặc hồ sơ.
+A control may comply with text yet still inadequately protect against new threats. Conversely, a system with strong technical measures may still violate obligations regarding notification, data usage purpose, or recordkeeping.
 
-Do đó nên báo cáo riêng:
+Therefore, report separately:
 
-- **Compliance finding:** điều kiện của nghĩa vụ áp dụng không được đáp ứng.
-- **Security risk finding:** kỹ thuật hoặc quy trình còn có khả năng gây thiệt hại, dù không có tiêu chí compliance cụ thể.
-- **Evidence gap:** chưa đủ thông tin để đánh giá.
-- **Control improvement:** cơ hội tăng hiệu lực hoặc giảm rủi ro, không mặc nhiên là vi phạm.
+- **Compliance finding:** conditions of an applicable obligation are not met.
+- **Security risk finding:** technical or procedural capability still poses potential harm, even without a specific compliance criterion.
+- **Evidence gap:** insufficient information to evaluate.
+- **Control improvement:** opportunity to increase effectiveness or reduce risk, not automatically a violation.
 
-Không dùng “đạt compliance” làm bằng chứng tổng quát rằng hệ thống không còn lỗ hổng bảo mật.
+Do not use "compliance met" as blanket proof that a system has no remaining security vulnerabilities.
 
-### 12.3. Mẫu finding
+### 12.3. Finding template
 
 ~~~yaml
 finding_id: CMP-2026-008
@@ -534,18 +534,18 @@ scope: "customer-X-data / order-platform"
 assessment_period: "2026-11"
 status: nonconform
 condition:
-  description: "Một deletion request hợp lệ chưa hoàn thành đúng yêu cầu đã phê duyệt"
+  description: "A valid deletion request did not complete per approved requirements"
   observed_in: ["request-ledger", "deletion-job-audit"]
 evidence:
   - "EV-REQ-102"
   - "EV-JOB-044"
 impact:
-  assessment: "Rủi ro lưu dữ liệu vượt thời hạn hợp đồng"
+  assessment: "Risk of retaining data past contractual deadline"
 root_cause:
   status: investigating
 owner: "data-platform"
 remediation:
-  action: "Sửa workflow retry/escalation và đánh giá dữ liệu tồn đọng"
+  action: "Fix retry/escalation workflow and evaluate backlogged data"
   deadline: "2026-12-15"
 retest:
   required: true
@@ -554,26 +554,26 @@ legal_review:
   required: true
 ~~~
 
-Đây là dữ liệu giả lập. Một finding tốt tách **condition đã quan sát** khỏi **root cause chưa xác minh** và **tác động có thể xảy ra**. Không kết luận một vi phạm pháp lý đã được cơ quan có thẩm quyền xác nhận nếu hiện mới là đánh giá nội bộ hoặc nghi vấn.
+This is simulated data. A good finding separates **observed condition** from **unverified root cause** and **potential impact**. Do not conclude a legal violation confirmed by a competent authority when it is currently an internal assessment or suspicion.
 
-## 13. Bài thực hành xuyên suốt: dịch vụ SaaS xử lý hồ sơ khách hàng
+## 13. End-to-end exercise: SaaS service processing customer records
 
-### 13.1. Bối cảnh
+### 13.1. Context
 
-Một doanh nghiệp vận hành **Customer Portal**, lưu hồ sơ khách hàng trên database production, backup và object storage, dùng SaaS gửi email thông báo cùng một cloud provider. Hợp đồng giả định với khách hàng X quy định:
+An enterprise operates **Customer Portal**, storing customer records in a production database, backups, and object storage, using an email notification SaaS alongside a cloud provider. A hypothetical contract with Customer X stipulates:
 
-- Dữ liệu chỉ được sử dụng trong các mục đích đã thống nhất.
-- Yêu cầu xóa hợp lệ phải được xử lý và phản hồi theo deadline hợp đồng.
-- Khi phát hiện loại sự cố được định nghĩa trong hợp đồng, phải phối hợp đánh giá và thông báo bằng kênh đã thỏa thuận.
-- Có trách nhiệm kiểm soát bên xử lý phụ trợ và lưu bằng chứng cần thiết về việc thực hiện.
+- Data may only be used for agreed purposes.
+- Valid deletion requests must be processed and responded to within the contractual deadline.
+- Upon detecting an incident type defined in the contract, coordinate assessment and notify via the agreed channel.
+- Responsibility to oversee subprocessors and retain necessary execution evidence.
 
-Những điều khoản này **giả định cho bài học**, không viện dẫn luật cụ thể. Tổ chức còn có policy nội bộ về privileged access, encryption, log và DR.
+These clauses are **hypothetical for this lesson**, invoking no specific law. The organization also has internal policies on privileged access, encryption, logging, and DR.
 
-### 13.2. Data flow và phạm vi
+### 13.2. Data flow and scope
 
 ~~~mermaid
 flowchart LR
-    CLIENT["Khách hàng X"] --> WEB["Customer Portal"]
+    CLIENT["Customer X"] --> WEB["Customer Portal"]
     WEB --> API["Customer API"]
     API --> DB["Production DB"]
     API --> OBJ["Object storage"]
@@ -586,80 +586,80 @@ flowchart LR
     AUD --> OBJ
 ~~~
 
-Các mũi tên đại diện luồng chức năng hoặc phụ thuộc. Phải kiểm tra có dữ liệu định danh nào gửi sang SaaS, subprocessors xử lý gì, region/retention của các bản sao và ai có quyền truy cập.
+Arrows represent functional flows or dependencies. One must check what identifying data is sent to the SaaS, what subprocessors process, regions/retention of copies, and who has access.
 
-### 13.3. Register sơ bộ
+### 13.3. Preliminary register
 
-| ID | Nghĩa vụ | Trigger/scope | Owner | Tiêu chí kiểm chứng |
+| ID | Obligation | Trigger/Scope | Owner | Verification Criteria |
 |---|---|---|---|---|
-| **OBL-X-01** | Dùng dữ liệu đúng mục đích đã thỏa thuận. | Mọi luồng xuất dữ liệu liên quan khách hàng X. | Data governance + application. | Đối chiếu data flow, schema allowlist, test dữ liệu không được phép không ra ngoài. |
-| **OBL-X-02** | Xử lý deletion request hợp lệ. | Yêu cầu hợp lệ của khách hàng X, deadline theo hợp đồng. | Privacy operations. | Request timeline + per-system deletion + vendor handling có evidence. |
-| **OBL-X-03** | Xử lý và thông báo sự cố thuộc điều kiện hợp đồng. | Khi có incident trigger thỏa điều khoản. | Incident commander + legal. | Decision log, timeline, kênh và nội dung thông báo. |
-| **OBL-X-04** | Giám sát subprocessors theo cam kết. | Vendor SaaS và các bên xử lý phụ trợ. | Vendor management. | Danh sách, hợp đồng, notice và review khi thay đổi. |
-| **OBL-POL-05** | Bảo vệ quyền đặc quyền. | Human admin và service identities trong scope policy. | IAM team. | Effective access, MFA/credential policy, approvals và tests. |
-| **OBL-POL-06** | Có khả năng phục hồi dịch vụ. | Customer Portal Critical theo BIA. | Platform/DR owner. | Restore exercise, recovery point, RTO/RPO theo policy. |
+| **OBL-X-01** | Use data only for agreed purposes. | All outbound data flows involving Customer X. | Data governance + application. | Reconcile data flow, schema allowlist, test that unauthorized data does not leave. |
+| **OBL-X-02** | Process valid deletion requests. | Valid request from Customer X, contractual deadline. | Privacy operations. | Request timeline + per-system deletion + vendor handling with evidence. |
+| **OBL-X-03** | Handle and notify incidents meeting contract conditions. | When incident trigger satisfies clause. | Incident commander + legal. | Decision log, timeline, notification channel, and content. |
+| **OBL-X-04** | Oversee subprocessors per commitment. | SaaS vendor and sub-processors. | Vendor management. | List, contracts, notices, and review upon change. |
+| **OBL-POL-05** | Protect privileged access. | Human admins and service identities in policy scope. | IAM team. | Effective access, MFA/credential policy, approvals, and tests. |
+| **OBL-POL-06** | Maintain service recoverability. | Critical Customer Portal per BIA. | Platform/DR owner. | Restore exercise, recovery point, RTO/RPO per policy. |
 
-Bài toán không chỉ hỏi “hợp đồng có yêu cầu không”, mà còn “ai kiểm tra đường dữ liệu và bằng chứng kiểm toán nằm đâu”.
+The problem asks not only "does the contract require it," but also "who checks the data paths and where is the audit evidence."
 
-### 13.4. Scenario A — Yêu cầu xóa dữ liệu
+### 13.4. Scenario A — Data deletion request
 
-Yêu cầu được tạo ở case REQ-501 vào thời điểm đã xác minh. Workflow xóa dữ liệu khỏi DB, nhưng object storage chưa chạy xong, một backup vẫn giữ dữ liệu theo chính sách và SaaS chưa gửi xác nhận.
+A request is created in case REQ-501 at a verified timestamp. The workflow deletes data from the DB, but object storage has not finished running, a backup still retains data per policy, and the SaaS has not sent confirmation.
 
-Đánh giá:
+Assessment:
 
-1. **Applicability:** REQ-501 có hợp lệ và thuộc hợp đồng/loại dữ liệu nào?
-2. **Scope:** hồ sơ, object, bản sao, vendor nào thực sự thuộc yêu cầu?
-3. **Conditions:** hợp đồng và nghĩa vụ áp dụng nói gì về backup, trường hợp giữ dữ liệu và deadline?
-4. **Evidence:** nhận yêu cầu, kiểm tra danh tính, ticket, kết quả per-system, vendor confirmation.
-5. **Verdict:** nếu thiếu dữ liệu và chưa xác định xử lý backup được phép hay không, có thể là **inconclusive/partial**; không kết luận toàn bộ đã đạt chỉ vì DB job trả success.
-6. **Remediation:** sửa object storage workflow, làm rõ retention với legal và vendor, đặt monitoring quá hạn, test end-to-end.
+1. **Applicability:** Is REQ-501 valid, and which contract/data class does it belong to?
+2. **Scope:** Which records, objects, copies, and vendors actually belong to the request?
+3. **Conditions:** What do the contract and applicable obligations say about backups, retention exceptions, and deadlines?
+4. **Evidence:** Request receipt, identity verification, ticket, per-system results, vendor confirmation.
+5. **Verdict:** If data is missing and whether backup handling is permitted is undetermined, it may be **inconclusive/partial**; do not conclude overall compliance simply because the DB job returned success.
+6. **Remediation:** Fix the object storage workflow, clarify retention with legal and vendor, set overdue monitoring, run end-to-end test.
 
-**Đối với bài kiểm tra đã có điều kiện rõ**, nếu case hợp lệ đã quá hạn mà các bước bắt buộc vẫn chưa hoàn tất, kết luận **nonconform** theo tiêu chí tương ứng.
+**For tests with clear criteria**, if a valid case is overdue while required steps remain incomplete, conclude **nonconform** under the corresponding criterion.
 
-### 13.5. Scenario B — Sự cố bên thứ ba
+### 13.5. Scenario B — Third-party incident
 
-SaaS gửi thông báo về nghi vấn truy cập trái phép liên quan một subprocessor. Tổ chức phải xác định dữ liệu khách hàng X có bị ảnh hưởng và có trigger thông báo theo hợp đồng hay không.
+The SaaS sends a notice of suspected unauthorized access involving a subprocessor. The organization must determine whether Customer X data is affected and whether contractual notification is triggered.
 
-Các bước cần thiết:
+Required steps:
 
-- Xác minh nguồn thông báo, thời điểm nhận, kênh liên lạc và incident ID.
-- Xác định data categories, tenant, subprocessor, access window và phạm vi mà vendor đã xác minh.
-- Đối chiếu điều kiện kích hoạt, thời hạn và bên nhận thông báo theo nguồn hiện hành.
-- Phối hợp IR/legal/privacy, bảo toàn logs, revoke token hoặc giới hạn data flow khi cần.
-- Ghi decision log, giả thuyết chưa xác minh, internal approvals và mọi thông báo/cập nhật.
-- Theo dõi corrective action của vendor và test lại access controls hoặc data minimization.
+- Verify notification source, time received, communication channel, and incident ID.
+- Identify data categories, tenant, subprocessor, access window, and scope verified by the vendor.
+- Reconcile trigger conditions, deadlines, and notification recipients per active sources.
+- Coordinate IR/legal/privacy, preserve logs, revoke tokens, or restrict data flows as needed.
+- Record decision log, unverified hypotheses, internal approvals, and all notices/updates.
+- Track vendor corrective actions and re-test access controls or data minimization.
 
-Không kết luận “không phải sự cố của mình” chỉ vì nguồn sự kiện nằm ở nhà cung cấp. Ngược lại, không tự tuyên bố nghĩa vụ thông báo đã kích hoạt khi điều kiện pháp lý/hợp đồng chưa được xác định.
+Do not conclude "not our incident" simply because the event originated at a vendor. Conversely, do not prematurely declare a notification obligation triggered when legal/contractual conditions have not been determined.
 
-### 13.6. Test plan cho bài thực hành
+### 13.6. Test plan for the exercise
 
-| Test ID | Mục tiêu | Cách thực hiện có kiểm soát | Pass criteria | Evidence |
+| Test ID | Objective | Controlled Execution | Pass Criteria | Evidence |
 |---|---|---|---|---|
-| T01 | Kiểm tra data minimization | Phát event giả với trường không được phép gửi sang SaaS. | Schema ngoài allowlist bị loại, không có PII ngoài scope. | Input/output đã làm sạch, schema version, test log. |
-| T02 | Kiểm tra quyền truy cập | Dùng test identity gọi API dữ liệu khách hàng ngoài scope. | API deny, IAM scopes đúng policy. | HTTP result, effective-access snapshot, audit. |
-| T03 | Kiểm tra deletion workflow | Tạo một hồ sơ giả có bản sao ở DB/object/vendor test. | Các bước xử lý trong scope hoàn tất; giữ dữ liệu có ngoại lệ được ghi đúng. | Case ledger, deletion jobs, vendor response. |
-| T04 | Kiểm tra trigger và thời hạn | Tabletop sự cố SaaS với timestamps giả định. | Runbook quyết định đúng theo điều kiện đã phê duyệt; escalation có owner. | Exercise transcript, decision log, reviewer. |
-| T05 | Kiểm tra third-party | Đối chiếu subprocessor list với hợp đồng và data map. | Những bên trong scope được nhận diện; thiếu sót có finding. | Vendor register, contract review, source links. |
-| T06 | Kiểm tra telemetry | Ngắt nguồn synthetic trong sandbox hoặc dùng health-canary. | Có finding/alert về mất telemetry, không lặng lẽ coi là không có event. | Health metrics, alert timeline, test result. |
-| T07 | Kiểm tra retest | Cố ý tạo workflow failure trong lab, sau đó sửa. | Finding closed chỉ khi actual đạt expected theo version mới. | Before/after tests, ticket, approval. |
+| T01 | Test data minimization | Emit synthetic event with disallowed fields toward SaaS. | Non-allowlisted schema stripped, no out-of-scope PII. | Sanitized input/output, schema version, test log. |
+| T02 | Test access permissions | Use test identity to call out-of-scope customer data API. | API denies, IAM scopes match policy. | HTTP result, effective-access snapshot, audit. |
+| T03 | Test deletion workflow | Create synthetic record with copies in test DB/object/vendor. | In-scope processing steps complete; exception retention logged properly. | Case ledger, deletion jobs, vendor response. |
+| T04 | Test trigger and deadline | SaaS incident tabletop with hypothetical timestamps. | Runbook decides accurately per approved conditions; escalation has owner. | Exercise transcript, decision log, reviewer. |
+| T05 | Test third-party | Reconcile subprocessor list with contract and data map. | In-scope parties identified; discrepancies have findings. | Vendor register, contract review, source links. |
+| T06 | Test telemetry | Cut synthetic source in sandbox or use health-canary. | Finding/alert raised on telemetry loss, not silently treated as no events. | Health metrics, alert timeline, test result. |
+| T07 | Test retest | Intentionally cause workflow failure in lab, then fix. | Finding closed only when actual matches expected under new version. | Before/after tests, ticket, approval. |
 
-Không dùng dữ liệu khách hàng thật, secrets thực hoặc phá hệ thống production để tạo test nếu có thể đạt mục tiêu bằng sandbox và synthetic evidence được ủy quyền.
+Do not use real customer data, real secrets, or break production systems to create tests if goals can be achieved via sandbox and authorized synthetic evidence.
 
-### 13.7. Assurance conclusion mẫu
+### 13.7. Sample assurance conclusion
 
-> **OBL-X-01:** trong phạm vi data-flow và test fixtures đã kiểm tra, event proxy chỉ gửi các trường allowlist; kết quả T01 PASS. Chưa đánh giá dữ liệu của feature mới đang thử nghiệm, vì vậy claim không áp dụng cho feature này.
+> **OBL-X-01:** within the tested data-flow scope and test fixtures, the event proxy sends only allowlisted fields; T01 result PASS. Data from the new experimental feature has not been assessed, so the claim does not apply to this feature.
 >
-> **OBL-X-02:** T03 phát hiện một object test chưa được xử lý, FAIL theo criterion đã định. Cần khắc phục workflow, đánh giá ảnh hưởng tới dữ liệu thật và chạy lại test.
+> **OBL-X-02:** T03 detected an unprocessed test object, FAIL per defined criterion. Workflow remediation, impact assessment on real data, and re-testing are required.
 >
-> **OBL-X-03:** tabletop đã xác minh quy trình liên lạc, nhưng chưa có sự cố thật đại diện để kiểm tra operating effectiveness đầy đủ; kết quả không được trình bày như bằng chứng mọi thông báo luôn đúng hạn.
+> **OBL-X-03:** tabletop verified communication procedures, but no representative real incident has occurred to fully test operating effectiveness; results must not be presented as proof that all notifications are always on time.
 >
-> **OBL-X-04:** danh mục subprocessors chưa có đủ evidence cập nhật; đánh giá INCONCLUSIVE và có owner xử lý.
+> **OBL-X-04:** subprocessor list lacks sufficient up-to-date evidence; rated INCONCLUSIVE with an assigned owner.
 
-Điểm cốt lõi là **kết luận phải có phạm vi**, thừa nhận phần chưa kiểm chứng và không chuyển nghĩa vụ chưa đạt thành “đạt có điều kiện” chỉ để cải thiện báo cáo.
+The core point is that **conclusions must be scoped**, acknowledge unverified portions, and avoid turning unmet obligations into "conditionally met" just to improve reporting.
 
-## 14. Lưu bằng chứng và kiểm soát nguồn gốc
+## 14. Evidence retention and provenance control
 
-### 14.1. Evidence package mẫu
+### 14.1. Sample evidence package
 
 ~~~text
 assurance/compliance/customer-portal/
@@ -692,149 +692,149 @@ assurance/compliance/customer-portal/
     impact-and-review-decisions.md
 ~~~
 
-Đây là bố cục minh họa. Hồ sơ thật có thể nằm trong GRC, ticketing, SIEM, kho dữ liệu hoặc hệ thống quản lý tài liệu với quyền truy cập được kiểm soát; **không cần sao chép mọi dữ liệu nhạy cảm ra thư mục chung**.
+This is an illustrative layout. Real records may reside in GRC, ticketing, SIEM, data warehouses, or document management systems with controlled access; **there is no need to copy all sensitive data to a shared folder**.
 
-### 14.2. Những yêu cầu đối với mỗi evidence record
+### 14.2. Requirements for each evidence record
 
-- ID, obligation ID, criterion ID, test ID và assessment run.
-- Nguồn, ngày lấy, phạm vi, phiên bản source/contract/control.
-- Ai thu hoặc cung cấp, cách xuất, dữ liệu gốc và biến đổi.
-- Asset, account, tenant, environment và time range.
-- Expected vs actual, error và hạn chế của phương pháp.
-- Quyền truy cập, độ nhạy, retention và integrity/hash nếu cần.
-- Reviewer, ngày đánh giá, verdict và link finding/retest.
+- ID, obligation ID, criterion ID, test ID, and assessment run.
+- Source, collection date, scope, and source/contract/control version.
+- Who collected or provided it, export method, raw data, and transformations.
+- Asset, account, tenant, environment, and time range.
+- Expected vs. actual, errors, and methodological limitations.
+- Access permissions, sensitivity, retention, and integrity/hash if needed.
+- Reviewer, review date, verdict, and finding/retest links.
 
-Một screenshot dashboard **không có nguồn, mốc thời gian và rule/criterion version** thường chưa đủ cho một kết luận compliance quan trọng.
+A dashboard screenshot **without source, timestamp, and rule/criterion version** is usually insufficient for a material compliance conclusion.
 
-### 14.3. Bảo vệ và retention của bằng chứng
+### 14.3. Evidence protection and retention
 
-Bằng chứng có thể chứa bản hợp đồng, tài liệu kiểm toán độc lập, cấu hình IAM, log truy cập, dữ liệu cá nhân hoặc thông tin sự cố. Cần:
+Evidence may include contracts, independent audit documents, IAM configurations, access logs, personal data, or incident details. Requirements:
 
-- Giới hạn quyền theo vai trò; tách người thu, người review và người quản trị retention khi phù hợp.
-- Mã hóa dữ liệu lưu và đường truyền; audit mọi truy cập/export quan trọng.
-- Bảo toàn raw/provenance; redaction trên bản báo cáo hoặc bản làm việc.
-- Retention theo nguồn nghĩa vụ có hiệu lực và privacy/data minimization.
-- Kiểm tra restore, khả năng truy xuất và hash khi chuyển giao nếu cần.
-- Có quy trình legal hold và release được phê duyệt; không tự giữ vô hạn hoặc xóa trước hạn.
+- Role-based access restriction; segregate collector, reviewer, and retention administrator where appropriate.
+- Encrypt data at rest and in transit; audit all significant accesses/exports.
+- Preserve raw/provenance data; apply redaction on reports or working copies.
+- Retain per effective obligation sources and privacy/data minimization rules.
+- Test restore, retrievability, and hashes upon handover if needed.
+- Have approved legal hold and release procedures; do not retain indefinitely or delete prematurely.
 
-## 15. Quản lý thay đổi nghĩa vụ và ảnh hưởng đến hệ thống
+## 15. Managing obligation changes and system impact
 
 ### 15.1. Regulatory/contract change intake
 
-Khi nhận tin về một thay đổi nghĩa vụ, không nên chỉ gửi email “có luật mới” cho kỹ thuật. Cần một workflow:
+When receiving news of an obligation change, do not merely email "new law" to engineering. A workflow is needed:
 
-1. Ghi source, phiên bản, ngày công bố/hiệu lực và phạm vi khả dĩ.
-2. Xác minh tính chính thức và phân công legal/compliance diễn giải.
-3. Xác định legal entities, sản phẩm, business processes, data flows và vendors bị ảnh hưởng.
-4. Đối chiếu obligation register hiện hành để thấy requirement thêm/sửa/bỏ.
-5. Ước lượng gaps, rủi ro, deadline triển khai và thứ tự ưu tiên.
-6. Giao control owner viết kế hoạch thay đổi, test và evidence.
-7. Cập nhật policies, architecture, workflows, contracts nếu được phê duyệt.
-8. Đánh giá lại controls và lưu verdict; thông báo các bên liên quan.
-9. Đưa trigger mới vào chương trình monitoring, onboarding và renewal.
+1. Record source, version, publication/effective date, and potential scope.
+2. Verify authenticity and assign legal/compliance interpretation.
+3. Identify affected legal entities, products, business processes, data flows, and vendors.
+4. Reconcile against the current obligation register to identify added/modified/removed requirements.
+5. Estimate gaps, risks, implementation deadlines, and priorities.
+6. Assign control owners to draft change plans, tests, and evidence.
+7. Update policies, architecture, workflows, and contracts if approved.
+8. Re-assess controls and record verdicts; notify stakeholders.
+9. Incorporate new triggers into monitoring, onboarding, and renewal programs.
 
-### 15.2. Không sửa tiêu chí sau khi thấy kết quả fail
+### 15.2. Do not modify criteria after seeing a fail result
 
-Nếu criterion cũ yêu cầu một control trong kỳ đã qua, việc sửa chính sách về sau **không làm lịch sử vận hành đổi lại**. Giữ nguyên đánh giá theo phiên bản và ngày hiệu lực cũ; áp dụng quy tắc mới cho kỳ tương ứng và ghi rationale.
+If an old criterion required a control during a past period, updating the policy later **does not retroactively alter operational history**. Preserve the assessment under the old version and effective date; apply the new rule to the corresponding period and record the rationale.
 
-Tương tự, nếu có ngoại lệ hợp lệ về mặt **policy nội bộ**, phải đánh giá ngoại lệ theo chính policy có hiệu lực. Nếu đó là yêu cầu pháp lý bắt buộc, risk owner **không thể** đơn phương bãi bỏ bằng giấy chấp nhận rủi ro.
+Similarly, if there is a valid exception under **internal policy**, evaluate the exception against the effective policy itself. If it is a mandatory legal requirement, a risk owner **cannot** unilaterally waive it with a risk acceptance form.
 
-## 16. KPI và báo cáo cho chương trình compliance assurance
+## 16. KPIs and reporting for a compliance assurance program
 
-| KPI | Cách tính/diễn giải | Giới hạn |
+| KPI | Calculation/Interpretation | Limitation |
 |---|---|---|
-| **Obligation inventory coverage** | Nghĩa vụ trong scope đã có source, applicability, owner / tổng nghĩa vụ đã nhận diện. | Có thể bỏ sót nguồn chưa được phát hiện; cần monitoring nguồn bên ngoài. |
-| **Applicability review freshness** | Tỷ lệ nghĩa vụ có quyết định applicability còn phù hợp sau thay đổi phạm vi. | Review mới nhưng sai diễn giải vẫn có rủi ro. |
-| **Control mapping coverage** | Nghĩa vụ áp dụng có đủ controls/owners và criteria / tổng nghĩa vụ áp dụng. | Mapping trên giấy chưa chứng minh hoạt động. |
-| **Evidence sufficiency rate** | Phép đánh giá có evidence thích hợp/đủ / tổng phép đánh giá hợp lệ. | Cần tiêu chuẩn chất lượng và reviewer độc lập. |
-| **Assessment execution rate** | Phép đánh giá đến hạn đã thực hiện / tổng phép đánh giá đến hạn. | Not assessed không tính Pass. |
-| **Nonconformity age** | Số ngày finding còn mở, phân nhóm severity và hạn. | Số finding ít không chứng minh ít rủi ro nếu test kém. |
-| **Retest closure rate** | Finding đã xác minh khắc phục đạt / finding đã báo xong remediation. | Đóng ticket không đủ nếu chưa retest. |
-| **Exception/waiver expiry** | Số ngoại lệ quá hạn hoặc không còn điều kiện hợp lệ. | Legal obligations không được waived bằng cơ chế nội bộ. |
-| **Trigger response timeliness** | Thời gian từ event kích hoạt đến quyết định/thực hiện theo nghĩa vụ. | Phải dùng đúng mốc trigger và deadline của nguồn. |
-| **Unresolved legal/evidence gaps** | Số applicability issues hoặc evidence gaps còn mở, theo mức ảnh hưởng. | Không được gộp Inconclusive thành Compliant. |
+| **Obligation inventory coverage** | In-scope obligations with source, applicability, owner / total identified obligations. | May miss undiscovered sources; requires external source monitoring. |
+| **Applicability review freshness** | Share of obligations with valid applicability decisions after scope changes. | Recent review with wrong interpretation still carries risk. |
+| **Control mapping coverage** | Applicable obligations with sufficient controls/owners and criteria / total applicable obligations. | Mapping on paper does not prove operation. |
+| **Evidence sufficiency rate** | Assessments with relevant/sufficient evidence / total valid assessments. | Requires quality standards and independent reviewers. |
+| **Assessment execution rate** | Due assessments executed / total due assessments. | Not assessed does not count as Pass. |
+| **Nonconformity age** | Days findings remain open, grouped by severity and due date. | Low finding counts do not prove low risk if testing is weak. |
+| **Retest closure rate** | Findings verified remediated / findings reported remediation complete. | Closing a ticket is insufficient without retesting. |
+| **Exception/waiver expiry** | Number of expired or no-longer-valid exceptions. | Legal obligations cannot be waived via internal mechanisms. |
+| **Trigger response timeliness** | Time from trigger event to decision/execution per obligation. | Must use exact trigger milestone and source deadline. |
+| **Unresolved legal/evidence gaps** | Number of open applicability issues or evidence gaps, by impact tier. | Inconclusive must not be merged into Compliant. |
 
-Không đặt mục tiêu “100% xanh” bằng cách ẩn các điều kiện chưa kiểm chứng. KPI tốt giúp ưu tiên remediation, phát hiện nơi thiếu evidence và ngăn lặp lại vấn đề.
+Do not target "100% green" by hiding unverified conditions. Good KPIs help prioritize remediation, uncover missing evidence, and prevent recurring issues.
 
-## 17. Sai lầm phổ biến
+## 17. Common pitfalls
 
-1. **“Mọi chuẩn bảo mật đều là luật.”** Tiêu chuẩn, luật, hợp đồng và policy có nguồn ràng buộc khác nhau.
-2. **“Tổ chức có chứng nhận nên tuân thủ mọi nghĩa vụ.”** Chứng nhận có scope, kỳ và giới hạn riêng.
-3. **“Có controls mạnh đồng nghĩa tuân thủ.”** Có thể vẫn thiếu nghĩa vụ về mục đích dùng dữ liệu, thông báo hoặc tài liệu hóa.
-4. **“Đã ký hợp đồng với vendor thì hết trách nhiệm.”** Tổ chức vẫn phải quản lý nghĩa vụ trong quan hệ của mình và phân định vai trò.
-5. **“Policy tồn tại nên operating effectiveness đã đạt.”** Cần evidence trong kỳ, test và log thực.
-6. **“Không có log vi phạm nghĩa là compliant.”** Có thể thiếu telemetry, population hoặc parser lỗi.
-7. **“Bất kỳ dữ liệu nào cũng giữ càng lâu càng tốt để audit.”** Retention phải theo mục đích/nghĩa vụ áp dụng và bảo vệ dữ liệu.
-8. **“Chỉ cần xóa khỏi DB chính.”** Backup, object, cache, analytics, vendor và data lineage cần xem xét theo source.
-9. **“Có ticket phê duyệt nghĩa là ngoại lệ hợp pháp.”** Phải xét quyền phê duyệt và nguồn nghĩa vụ; không thể tự miễn luật.
-10. **“Compliance score giảm khi ghi nhận finding nên hạn chế báo.”** Che finding làm mất giá trị assurance và tạo rủi ro lặp.
-11. **“Một ảnh dashboard chứng minh cả năm.”** Phải kiểm tra tính liên tục, thay đổi và phạm vi trong kỳ.
-12. **“Đã pass ở một môi trường thì pass mọi tenant.”** Account, region, data class, vendor và policy có thể khác.
-13. **“Ghi deadline sau khi team nhận ticket.”** Phải dùng mốc trigger theo nghĩa vụ, không chọn mốc có lợi.
-14. **“Chỉnh policy để xóa lịch sử không tuân thủ.”** Giữ lịch sử source, effective date và verdict theo từng kỳ.
+1. **"Every security standard is a law."** Standards, laws, contracts, and policies have different binding sources.
+2. **"Having a certification means complying with all obligations."** Certifications have specific scopes, periods, and limitations.
+3. **"Strong controls mean compliance."** Obligations on data use purpose, notification, or documentation may still be missed.
+4. **"Signing a vendor contract ends responsibility."** Organizations must still manage obligations within their relationship and delineate roles.
+5. **"Policy exists so operating effectiveness is met."** Period evidence, tests, and real logs are required.
+6. **"No violation logs means compliant."** Telemetry, population, or parser coverage may be missing.
+7. **"Keep all data as long as possible for audits."** Retention must align with applicable purposes/obligations and data protection.
+8. **"Deleting from the main DB is enough."** Backups, objects, caches, analytics, vendors, and data lineage must be examined per source.
+9. **"An approval ticket means a legal exception."** Approval authority and obligation source must be checked; laws cannot be self-waived.
+10. **"Compliance scores drop when logging findings, so limit reporting."** Hiding findings destroys assurance value and creates repeat risk.
+11. **"One dashboard screenshot proves the whole year."** Continuity, changes, and coverage within the period must be checked.
+12. **"Passing in one environment passes all tenants."** Accounts, regions, data classes, vendors, and policies may differ.
+13. **"Start the deadline after the team receives the ticket."** Must use the trigger milestone defined by the obligation, not a favorable milestone.
+14. **"Edit policy to erase non-compliant history."** Preserve source history, effective dates, and verdicts per period.
 
-## 18. Bài tập ứng dụng
+## 18. Applied exercise
 
-Một tổ chức cung cấp SaaS quản lý hợp đồng có bốn môi trường production, hai cloud regions và một vendor xử lý email. Customer Y yêu cầu xử lý yêu cầu xóa dữ liệu và thông báo sự cố theo thỏa thuận. Policy nội bộ đòi privileged access được xét duyệt và backup phục hồi được.
+A SaaS contract-management provider has four production environments, two cloud regions, and an email-processing vendor. Customer Y requires handling data deletion requests and incident notifications per agreement. Internal policy requires privileged access approval and recoverable backups.
 
-Trong một đợt audit phát hiện:
+During an audit, the following are found:
 
-- Contract owner chưa lưu phiên bản phụ lục mới nhất, chưa xác minh trigger của nghĩa vụ thông báo.
-- 20 yêu cầu xóa đã được xử lý ở DB nhưng 3 yêu cầu vẫn còn file đính kèm trong object storage.
-- IAM report chỉ lấy region A; chưa có inventory effective access ở region B.
-- Nhóm platform nói “backup chạy thành công” nhưng chưa restore thử.
-- Vendor email có báo cáo kiểm toán độc lập, nhưng scope báo cáo không bao phủ feature mới đang sử dụng.
+- The contract owner has not saved the latest addendum version and has not verified the trigger for the notification obligation.
+- 20 deletion requests were processed in the DB, but 3 requests still have attachments in object storage.
+- The IAM report only covers region A; there is no effective access inventory in region B.
+- The platform team says "backups ran successfully" but has not performed a restore test.
+- The email vendor has an independent audit report, but the report scope does not cover the new feature in use.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định nghĩa vụ nào là hợp đồng, policy nội bộ, yêu cầu chưa rõ applicability và controls tương ứng.
-2. Viết 5 bản ghi obligation register có source/version, scope, owner, requirement, trigger và test.
-3. Phân loại từng kết quả **nonconform, inconclusive hoặc not assessed** dựa trên evidence hiện có, tránh tuyên bố quá mức.
-4. Chỉ ra vì sao một API report chỉ gồm region A không chứng minh IAM ở cả hai region đạt.
-5. Thiết kế test deletion end-to-end với một bộ dữ liệu giả, gồm DB, object, backup và vendor.
-6. Đề xuất thủ tục rà soát scope của báo cáo kiểm toán vendor và xử lý feature mới ngoài phạm vi.
-7. Tạo finding cho các file chưa xóa, nêu condition, evidence, owner, deadline, retest và phần pháp lý cần review.
-8. Thiết kế dashboard với ít nhất 4 KPI nhưng không gộp **inconclusive** thành compliant.
+1. Identify which obligations are contractual, internal policy, unclear applicability, and the corresponding controls.
+2. Write 5 obligation register entries with source/version, scope, owner, requirement, trigger, and test.
+3. Classify each outcome as **nonconform, inconclusive, or not assessed** based on available evidence, avoiding overstatement.
+4. Explain why an API report covering only region A does not prove IAM compliance across both regions.
+5. Design an end-to-end deletion test with a synthetic dataset covering DB, object storage, backups, and vendor.
+6. Propose a procedure for reviewing vendor audit report scope and handling the out-of-scope new feature.
+7. Create a finding for the undeleted files, stating condition, evidence, owner, deadline, retest, and legal review items.
+8. Design a dashboard with at least 4 KPIs without merging **inconclusive** into compliant.
 
-**Gợi ý:** Ba file đính kèm còn tồn tại có thể chứng minh một control không hoàn thành **nếu** yêu cầu xóa áp dụng và điều kiện thực thi đã rõ. Nghĩa vụ thông báo chưa có phiên bản/trigger rõ nên cần legal/contract review; không tự kết luận đạt hoặc không áp dụng. Backup success không thay thế restore test.
+**Hint:** The 3 remaining attachments can prove a control failed **if** the deletion requirement applies and execution conditions are clear. The notification obligation lacks a clear version/trigger, requiring legal/contract review; do not automatically conclude compliant or not applicable. Backup success does not replace a restore test.
 
-## 19. Checklist triển khai Compliance obligation
+## 19. Compliance obligation implementation checklist
 
-- [ ] Có danh mục nguồn nghĩa vụ gồm luật/quy định, hợp đồng, policy và cam kết đã chọn.
-- [ ] Mỗi nghĩa vụ có mã, nguồn, điều khoản, version, ngày hiệu lực và thẩm quyền diễn giải.
-- [ ] Có applicability assessment theo pháp nhân, role, jurisdiction, sản phẩm, dữ liệu và thời gian.
-- [ ] Những điều kiện chưa rõ được đánh dấu unknown/pending và có người xử lý.
-- [ ] Có obligation register được version và quản lý quyền cập nhật.
-- [ ] Nghĩa vụ quan trọng được phân rã thành requirements có owner, trigger và deadline.
-- [ ] Requirements gắn với risk/control IDs, assets, data flows và third parties.
-- [ ] Criteria và decision rules được thống nhất trước khi thu thập evidence.
-- [ ] Có kiểm tra design, implementation và operating effectiveness theo mức rủi ro.
-- [ ] Evidence ghi scope, kỳ, nguồn, timestamp, version, phương pháp thu và giới hạn.
-- [ ] Đã đánh giá completeness của inventory, logs, APIs và vendor evidence.
-- [ ] Có phương pháp examine, interview và test; hoạt động test an toàn, có thẩm quyền.
-- [ ] Có quy trình xử lý conflict về retention, deletion, legal hold và incident notification.
-- [ ] Third-party/subprocessor obligations được mapping và giám sát.
-- [ ] Có continuous monitoring cho data flows, IAM, logging, retention và incident workflows.
-- [ ] Kết quả conform, nonconform, inconclusive, not applicable và not assessed được phân biệt.
-- [ ] Exceptions có nguồn thẩm quyền, phạm vi và hạn; không dùng chấp nhận rủi ro để miễn nghĩa vụ pháp lý.
-- [ ] Findings có condition, evidence, cause nếu biết, risk, owner, plan và retest.
-- [ ] Quy trình cập nhật nguồn luật/hợp đồng/policy có trigger, impact assessment và phê duyệt.
-- [ ] Báo cáo cho quản lý có uncertainty, limitations, evidence gaps và residual risk.
-- [ ] Thường xuyên diễn tập nghĩa vụ có trigger như xóa dữ liệu, sự cố và offboarding.
+- [ ] Maintain a catalog of obligation sources including laws/regulations, contracts, policies, and selected commitments.
+- [ ] Each obligation has an ID, source, clause, version, effective date, and interpretation authority.
+- [ ] Perform applicability assessment by legal entity, role, jurisdiction, product, data, and time.
+- [ ] Unclear conditions are marked unknown/pending with an assigned owner.
+- [ ] Obligation register is versioned with controlled update permissions.
+- [ ] Key obligations are decomposed into requirements with owner, trigger, and deadline.
+- [ ] Requirements are linked to risk/control IDs, assets, data flows, and third parties.
+- [ ] Criteria and decision rules are agreed upon prior to collecting evidence.
+- [ ] Design, implementation, and operating effectiveness are tested based on risk level.
+- [ ] Evidence records scope, period, source, timestamp, version, collection method, and limitations.
+- [ ] Completeness of inventories, logs, APIs, and vendor evidence has been evaluated.
+- [ ] Methods combine examine, interview, and test; testing activities are safe and authorized.
+- [ ] Processes exist to resolve conflicts across retention, deletion, legal hold, and incident notification.
+- [ ] Third-party/subprocessor obligations are mapped and monitored.
+- [ ] Continuous monitoring covers data flows, IAM, logging, retention, and incident workflows.
+- [ ] Outcomes conform, nonconform, inconclusive, not applicable, and not assessed are clearly distinguished.
+- [ ] Exceptions have authorized approval, scope, and expiry; risk acceptance is not used to waive legal obligations.
+- [ ] Findings include condition, evidence, known cause, risk, owner, plan, and retest.
+- [ ] Change processes for laws/contracts/policies include triggers, impact assessment, and approval.
+- [ ] Management reports include uncertainty, limitations, evidence gaps, and residual risk.
+- [ ] Triggered obligations such as data deletion, incidents, and offboarding are regularly drilled.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-assessment questions
 
-1. Vì sao một tiêu chuẩn hoặc hướng dẫn thực hành tốt không mặc nhiên là nghĩa vụ pháp lý?
-2. Khi nào một điều khoản chỉ áp dụng cho một khách hàng vẫn cần có control riêng?
-3. Tại sao phải xác định pháp nhân, vai trò xử lý dữ liệu và điều kiện trigger trước khi chọn kỹ thuật kiểm tra?
-4. Một bộ log có hash đúng nhưng thiếu một cloud region có thể chứng minh tuân thủ trong toàn bộ production không?
-5. Vì sao việc tồn tại policy khác với việc control đã triển khai và vận hành hiệu lực?
-6. Khi legal hold và yêu cầu xóa dữ liệu có vẻ xung đột, kỹ thuật và pháp chế nên phối hợp ra sao?
-7. Một giấy chấp nhận rủi ro của quản lý có thể tự làm mất hiệu lực nghĩa vụ pháp luật không?
-8. Một vendor có chứng nhận có đủ chứng minh phần tích hợp của khách hàng đã bảo vệ đúng data scopes không?
-9. Tại sao kỳ audit phải lưu phiên bản nghĩa vụ đã có hiệu lực ở thời điểm được đánh giá?
-10. Nếu một ticket xử lý yêu cầu bị tạo muộn, cần dùng timestamp nào để kiểm tra deadline?
-11. Hãy viết một obligation register entry về incident notification hoặc retention, kèm applicability, source, owner, requirements, tests và evidence.
-12. Thiết kế một vòng monitoring và retest giúp phát hiện khi control tiếp tục không đáp ứng sau một lần sửa.
+1. Why is a standard or best-practice guideline not automatically a legal obligation?
+2. When does a clause applicable to only a single customer still require dedicated controls?
+3. Why must legal entity, data processing role, and trigger conditions be determined before selecting testing techniques?
+4. Can a log set with valid hashes that is missing one cloud region prove compliance across all of production?
+5. Why does policy existence differ from a control being implemented and operating effectively?
+6. When a legal hold and a data deletion request appear to conflict, how should engineering and legal coordinate?
+7. Can a management risk acceptance document unilaterally invalidate a legal obligation?
+8. Is a vendor holding a certification sufficient to prove customer-side integrations protect the right data scopes?
+9. Why must an audit period preserve the obligation version that was effective at the assessed time?
+10. If a request-handling ticket is created late, which timestamp must be used to verify the deadline?
+11. Write an obligation register entry for incident notification or retention, including applicability, source, owner, requirements, tests, and evidence.
+12. Design a monitoring and retest loop that detects when a control continues to fail after a fix.
 
-**Điểm cốt lõi:** **Compliance obligation chỉ có thể được đánh giá đúng khi biết yêu cầu nào áp dụng, cho ai, khi nào và vì sao.** Security assurance chuyển các nghĩa vụ ấy thành controls và tiêu chí có thể kiểm chứng, giữ bằng chứng đủ tin cậy, báo minh bạch những phần chưa đạt hoặc chưa biết, rồi khắc phục và tái đánh giá liên tục. **Một trạng thái “compliant” không có scope, phiên bản nguồn và evidence kiểm chứng không phải là bảo đảm đáng tin cậy.**
+**Key takeaway:** **A compliance obligation can only be assessed accurately when knowing which requirement applies, to whom, when, and why.** Security assurance translates those obligations into verifiable controls and criteria, preserves sufficiently reliable evidence, transparently reports what is unmet or unknown, and continuously remediates and reassesses. **A "compliant" status without scope, source version, and verifiable evidence is not trustworthy assurance.**

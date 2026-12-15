@@ -1,19 +1,19 @@
-# Constant time comparison — So sánh hạn chế rò rỉ qua thời gian
+# Constant time comparison — Limiting timing leakage in comparisons
 
-Khi kiểm tra recovery token, máy chủ thường cần so sánh một giá trị tính từ secret người dùng gửi với dữ liệu xác minh đã lưu. Nếu phép so sánh dừng ngay tại byte khác đầu tiên, lượng công việc có thể phụ thuộc vào phần dữ liệu đã khớp.
+When validating a recovery token, the server typically needs to compare a value derived from the user-submitted secret against stored verification data. If the comparison stops immediately at the first differing byte, the amount of work performed can depend on how much of the data matched.
 
-Một người gửi nhiều request có thể tìm cách khai thác khác biệt thời gian ấy để suy đoán thông tin về bí mật. Nhiễu mạng làm việc quan sát khó hơn, nhưng không phải một bảo đảm rằng khác biệt có thể khai thác đã biến mất.
+A sender making many requests may try to exploit such timing differences to infer information about the secret. Network jitter makes observation harder, yet it is not a guarantee that exploitable differences disappear.
 
-**Constant time comparison** hướng tới việc không để thời gian của phép so sánh tiết lộ nội dung bí mật hoặc vị trí khác nhau, trong những giả định về đầu vào và môi trường đã xác định. Trong account recovery, đây là một lớp bảo vệ cho bước xác minh secret; nó phải đi cùng token đủ mạnh, hạn dùng, dùng một lần, đúng ngữ cảnh và chống lạm dụng.
+**Constant time comparison** aims to prevent comparison execution time from revealing secret contents or mismatch positions, under defined assumptions about inputs and the environment. In account recovery, this is one defense layer for the secret-verification step; it must accompany sufficiently strong tokens, expiration, single-use enforcement, proper context, and anti-abuse controls.
 
-Các ví dụ dưới đây là minh họa thiết kế. Chúng không khẳng định toàn bộ request có thời gian cố định, và không phải một triển khai recovery hoàn chỉnh.
+The examples below are design illustrations. They do not claim the entire request runs in fixed time, nor are they a complete recovery implementation.
 
-## 1. Rò rỉ xuất hiện ở phép so sánh như thế nào?
+## 1. How does leakage occur in a comparison?
 
-Xét một cách so sánh byte đơn giản:
+Consider a naive byte comparison:
 
 ```java
-// Ví dụ không dùng để so sánh dữ liệu xác minh bí mật.
+// Example not to use for comparing secret verification data.
 static boolean earlyExitEquals(byte[] expected, byte[] supplied) {
     if (expected.length != supplied.length) {
         return false;
@@ -29,58 +29,58 @@ static boolean earlyExitEquals(byte[] expected, byte[] supplied) {
 }
 ```
 
-Với hai mảng cùng độ dài:
+For two arrays of equal length:
 
-| Trường hợp | Công việc ở vòng lặp |
+| Case | Loop work |
 | --- | --- |
-| Khác ngay byte đầu | Kiểm tra một vị trí rồi thoát |
-| Khác ở giữa | Kiểm tra đến vị trí giữa rồi thoát |
-| Khác ở byte cuối | Đi gần hết hoặc hết mảng |
-| Trùng hoàn toàn | Đi hết mảng |
+| Differs at the first byte | Checks one position and exits |
+| Differs in the middle | Checks up to the middle position and exits |
+| Differs at the last byte | Traverses nearly the whole or entire array |
+| Exact match | Traverses the entire array |
 
-Nếu sự khác biệt này còn hiện diện sau biên dịch và đủ rõ trong môi trường quan sát, nó có thể làm lộ thông tin về mức độ khớp.
+If this difference remains present after compilation and is clear enough in the observation environment, it can leak information about the degree of match.
 
-Một lần đo lâu hơn chưa chứng minh có thêm byte đúng. Nhưng một thiết kế bảo mật không nên dựa vào giả định người ngoài chỉ đo được một lần.
+A single slower measurement does not prove more bytes matched. Yet a security design must not rely on the assumption that outsiders can only measure once.
 
-### Kết quả cần công khai và thông tin không nên công khai
+### Outcomes that must be public vs. information that must stay hidden
 
-Máy chủ cuối cùng phải quyết định chấp nhận hay từ chối một bằng chứng. Hai kết quả ấy có thể dẫn tới hành vi khác nhau.
+The server must ultimately decide whether to accept or reject a proof. Those two outcomes may lead to different behaviors.
 
-Điều cần tránh ở bước so sánh là công khai thêm những thông tin như “đúng ba byte đầu”, “gần đúng” hoặc “khác tại vị trí cuối”. Token là bằng chứng khớp chính xác, không có mức điểm gần đúng để client tận dụng.
+What must be avoided at the comparison step is leaking extra details such as "first three bytes correct", "close match", or "differs at the last position". A token is an exact-match proof, with no partial credit for clients to exploit.
 
-## 2. “Constant time” không có nghĩa mọi lần đều cùng số nano giây
+## 2. "Constant time" does not mean every call takes the exact same nanoseconds
 
-Một hàm có thể xử lý toàn bộ N byte, thay vì dừng theo vị trí khác nhau. Lượng công việc có thể phụ thuộc N nếu N là độ dài công khai được xác định bởi định dạng.
+A function can process all N bytes rather than stopping at the position of difference. Work may still scale with N when N is a public length defined by the format.
 
-Với tag 32 byte cố định, mục tiêu là việc so sánh không phụ thuộc nội dung của 32 byte ấy. Điều này khác với lời hứa rằng hai lần gọi luôn hoàn tất sau cùng một số chu kỳ hoặc cùng thời gian thực.
+For a fixed 32-byte tag, the goal is that comparison does not depend on the contents of those 32 bytes. That differs from a promise that two calls always complete in the exact same cycle count or wall-clock duration.
 
-Các yếu tố như lịch CPU, JIT, bộ nhớ đệm, garbage collection và tải máy vẫn có thể gây biến động.
+Factors such as CPU scheduling, JIT compilation, CPU caches, garbage collection, and machine load can still cause variance.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Độ phức tạp O(N) | Chi phí tăng theo kích thước đầu vào |
-| Không thoát theo byte khác đầu tiên | Loại bỏ một nguồn khác biệt phụ thuộc nội dung |
-| Primitive có đặc tính timing được tài liệu mô tả | Có cơ sở để chọn và dùng đúng hàm so sánh |
-| Endpoint giảm rò rỉ thời gian | Xem cả tra cứu, tính toán, nhánh lỗi và phản hồi |
-| Mỗi request cùng thời gian thực tuyệt đối | Không phải bảo đảm mặc nhiên từ primitive so sánh |
+| O(N) complexity | Cost scales with input size |
+| No early return on first mismatching byte | Eliminates one source of content-dependent variation |
+| Primitive with documented timing properties | Provides a sound basis for choosing and using the comparison function |
+| Endpoint reducing timing leakage | Considers lookup, computation, error branches, and responses together |
+| Every request taking identical wall-clock time | Not an automatic guarantee from the comparison primitive alone |
 
-Một vòng lặp có đúng N lượt chưa tự chứng minh cả chương trình chống mọi kênh phụ. Cần phân biệt đặc tính của một thao tác với đặc tính của toàn hệ thống.
+A loop with exactly N iterations does not by itself prove an entire program resists all side channels. The properties of a single operation must be distinguished from the properties of the whole system.
 
-## 3. Chọn đúng dữ liệu để so sánh
+## 3. Selecting the right data to compare
 
-Trong một mô hình recovery token opaque, client có thể nhận:
+In an opaque recovery token model, the client may receive:
 
 ```text
 selector.secret
 ```
 
-Ở đây:
+Here:
 
-- `selector` phục vụ định vị bản ghi theo thiết kế; nó không được coi là bí mật đủ để cấp quyền.
-- `secret` là phần bí mật cần chứng minh sở hữu.
-- Bản ghi trên server chứa dữ liệu xác minh và các ràng buộc của quyền recovery.
+- `selector` locates the record by design; it is not treated as a secret sufficient to grant access.
+- `secret` is the secret portion proving possession.
+- The server record holds verification data and recovery privilege constraints.
 
-Một thiết kế minh họa có thể dùng secret ngẫu nhiên 32 byte và một HMAC verifier 32 byte. Định dạng và kích thước này là lựa chọn của ví dụ, không phải yêu cầu bắt buộc cho mọi phương thức recovery.
+An illustrative design might use a 32-byte random secret and a 32-byte HMAC verifier. This format and size are example choices, not mandatory requirements for every recovery method.
 
 ```text
 storedVerifier =
@@ -93,26 +93,26 @@ secretMatches =
     safeCompare(storedVerifier, candidateVerifier)
 ```
 
-`trustedContext` có thể gồm phiên bản định dạng, tenant, hồ sơ, token record reference và purpose. Giá trị ràng buộc phải được xác định từ ngữ cảnh có thẩm quyền, không do body request tùy ý thay thế.
+`trustedContext` may include format version, tenant, profile, token record reference, and purpose. Bound values must be determined from authoritative context, never arbitrarily overridden by the request body.
 
-Việc mã hóa message phải không nhập nhằng: dùng một định dạng có cấu trúc hoặc cách phân định độ dài được xác định. Ghép trực tiếp nhiều chuỗi bằng phép nối có thể tạo ra các tổ hợp trường mang cùng biểu diễn.
+Message encoding must be unambiguous: use a structured format or explicit length framing. Directly joining multiple strings via concatenation can allow distinct field combinations to produce the same representation.
 
-### Vì sao ưu tiên so sánh byte cố định?
+### Why prefer fixed-length byte comparison?
 
-- Tránh phụ thuộc vào biểu diễn hex hoặc Base64 ở bước so sánh dữ liệu xác minh.
-- Có kích thước rõ ràng cho primitive.
-- Dễ tách lỗi parse khỏi kết quả khớp secret.
-- Không cần so sánh chuỗi secret thô với dữ liệu lưu trong kho.
+- Avoids depending on hex or Base64 representations during verification comparison.
+- Gives the primitive a well-defined size.
+- Cleanly separates parsing errors from secret-matching results.
+- Avoids comparing raw secret strings against stored repository data.
 
-HMAC là một lựa chọn lưu verifier trong ví dụ. Nó không phải điều kiện bắt buộc để mọi phép so sánh byte có thể được thực hiện an toàn.
+HMAC is one option for storing verifiers in the example. It is not a prerequisite for every byte comparison to be performed safely.
 
-## 4. Dùng hàm có hợp đồng phù hợp trong Java
+## 4. Using a function with an appropriate contract in Java
 
-Trong Java, `MessageDigest.isEqual(byte[], byte[])` là API dành cho so sánh digest. Tài liệu Java SE 25 ghi chú rằng khi mảng thứ hai không null và không rỗng, thời gian tính toán phụ thuộc độ dài mảng thứ nhất, không phụ thuộc nội dung hai mảng; các trường hợp null hoặc rỗng có ngoại lệ riêng. Vì vậy, ví dụ này dùng hai mảng không rỗng cùng độ dài đã xác định. [Java SE 25, MessageDigest.isEqual](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html#isEqual(byte%5B%5D,byte%5B%5D))
+In Java, `MessageDigest.isEqual(byte[], byte[])` is the dedicated API for comparing digests. Java SE 25 documentation notes that when the second array is non-null and non-empty, computation time depends on the length of the first array rather than the contents of the two arrays; null or empty cases have specific exceptions. Accordingly, this example uses two non-empty arrays of a defined equal length. [Java SE 25, MessageDigest.isEqual](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/MessageDigest.html#isEqual(byte%5B%5D,byte%5B%5D))
 
-Đây là tham chiếu API cho ví dụ, không khẳng định dự án đang chạy Java 25. Khi triển khai, cần đối chiếu runtime thực tế với tài liệu và đặc tính tương ứng.
+This is an API reference for the example, not an assertion that the project runs Java 25. When implementing, cross-check the actual runtime against its corresponding documentation and properties.
 
-Một thành phần chỉ thực hiện phần HMAC và so sánh:
+A component implementing only the HMAC and comparison step:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -161,125 +161,125 @@ public final class RecoveryVerifier {
 }
 ```
 
-`Mac` cung cấp thao tác MAC, bao gồm cách khởi tạo với khóa và tính kết quả bằng `doFinal`; `HmacSHA256` là một tên thuật toán được tài liệu Java mô tả. [Java SE 25, Mac](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Mac.html)
+`Mac` provides MAC operations, including initializing with a key and computing the output via `doFinal`; `HmacSHA256` is an algorithm name documented by Java. [Java SE 25, Mac](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Mac.html)
 
-Các giới hạn của ví dụ cần được hiểu rõ:
+The example's limitations must be clearly understood:
 
-1. Message đã được parse, kiểm tra định dạng và mã hóa theo hợp đồng trước khi gọi.
-2. Giới hạn 2048 byte chỉ là ngân sách minh họa cho message có cấu trúc; endpoint còn cần giới hạn kích thước request trước khi cấp phát và giải mã.
-3. Khóa được lấy từ cơ chế quản lý khóa, không hardcode trong source.
-4. Verifier phải được lưu và đọc nguyên byte theo định dạng đã chọn.
-5. Ví dụ tạo đối tượng `Mac` cục bộ; không giả định có thể dùng chung một đối tượng có trạng thái giữa các request đồng thời.
-6. Kết quả `true` chỉ nói dữ liệu xác minh khớp; nó chưa cho phép thay đổi tài khoản.
+1. The message has already been parsed, format-checked, and encoded per contract before calling.
+2. The 2048-byte limit is only an illustrative budget for structured messages; the endpoint still needs request size limits before allocation and decoding.
+3. The key comes from key management infrastructure, not hardcoded in source.
+4. The verifier must be stored and read as raw bytes in the chosen format.
+5. The example instantiates `Mac` locally; do not assume a stateful instance can be shared across concurrent requests.
+6. Returning `true` only indicates verification data matched; it does not yet authorize modifying the account.
 
-Nếu khóa hoặc verifier trong kho không hợp lệ, đó là vấn đề khả năng xác minh hoặc dữ liệu hệ thống. Tầng API cần xử lý an toàn; không được đổi exception thành `true`, và không nên quy mọi lỗi ấy thành người dùng nhập sai secret.
+If the key or stored verifier is invalid, that is a verification availability or system data issue. The API layer must handle it safely; never turn exceptions into `true`, and do not attribute all such errors to the user entering the wrong secret.
 
-## 5. Kiểm tra độ dài có làm mất ý nghĩa constant time không?
+## 5. Does length checking defeat constant time?
 
-Độ dài công khai của định dạng có thể được kiểm tra trước. Ví dụ, endpoint đã quy định secret sau giải mã là 32 byte thì chuỗi chỉ giải mã được 5 byte là đầu vào không đúng hợp đồng.
+Public format lengths can be validated up front. For example, if the endpoint specifies a decoded secret is 32 bytes, a string decoding to only 5 bytes violates the contract.
 
-Việc từ chối một đầu vào quá lớn hoặc sai cấu trúc không tự làm lộ byte nào của verifier bí mật. Nó bảo vệ tài nguyên và làm rõ miền đầu vào mà hàm xác minh chấp nhận.
+Rejecting an oversized or malformed input does not by itself leak bytes of the secret verifier. It protects resources and clarifies the input domain accepted by the verification function.
 
-Tuy nhiên, nếu độ dài của chính bí mật cần được che giấu mà chương trình trả sớm theo độ dài ấy, cần một thiết kế khác. Không được dùng một khẩu hiệu “kiểm tra length luôn an toàn” cho mọi giao thức.
+However, if the length of the secret itself needs to remain hidden and the program returns early based on that length, a different design is needed. Do not apply a slogan like "length checks are always safe" across every protocol.
 
-Trong ví dụ:
+In the example:
 
-| Dữ liệu | Cách xử lý |
+| Data | Handling |
 | --- | --- |
-| Request vượt giới hạn công khai | Chặn trước khi thực hiện công việc tốn tài nguyên |
-| Secret sai encoding | Từ chối theo hợp đồng parse |
-| Secret đúng định dạng nhưng sai nội dung | Tạo candidate verifier rồi so sánh bằng primitive phù hợp |
-| Verifier trong kho không đúng 32 byte | Xử lý lỗi dữ liệu có kiểm soát; không cắt hoặc đệm để tiếp tục |
-| Tag có độ dài khác do cấu hình hoặc provider bất thường | Không cấp quyền; xử lý lỗi kỹ thuật |
+| Request exceeds public limit | Block before performing resource-intensive work |
+| Secret has invalid encoding | Reject under parsing contract |
+| Secret is well-formed but wrong content | Compute candidate verifier and compare with an appropriate primitive |
+| Stored verifier is not 32 bytes | Handle data error in a controlled way; do not truncate or pad to proceed |
+| Tag has a different length due to config or anomalous provider | Deny authorization; handle technical error |
 
-### Không sửa token để làm phép so sánh “dễ hơn”
+### Do not alter tokens to make comparison "easier"
 
-Không cắt bớt secret, tự thêm byte, so sánh một tiền tố hoặc tự đổi chữ hoa thành chữ thường khi định dạng không cho phép.
+Do not truncate secrets, append padding bytes, compare a prefix, or change letter casing when the format forbids it.
 
-Với Base64url hoặc mã người dùng nhập, quy tắc biểu diễn và chuẩn hóa phải được xác định ngay từ đầu. Các thành phần phát hành, phân phối và xác minh phải dùng cùng hợp đồng.
+For Base64url or user-entered codes, representation and normalization rules must be specified from the outset. Issuance, delivery, and verification components must use the same contract.
 
-Một primitive tốt vẫn có thể được dùng sai nếu chỉ nhận 8 byte đầu của verifier 32 byte rồi coi đó là kiểm tra đầy đủ.
+Even a good primitive is misused if only the first 8 bytes of a 32-byte verifier are checked and treated as full verification.
 
-## 6. Những cách thay thế dễ tạo cảm giác an toàn giả
+## 6. Alternatives that easily create a false sense of security
 
-### 6.1. Dùng equals thông thường
+### 6.1. Using ordinary equals
 
 ```java
 boolean ok = expectedText.equals(submittedText);
 ```
 
-Không nên dựa vào `String.equals`, `Arrays.equals` hoặc một toán tử so sánh thông thường như một bảo đảm timing cho dữ liệu xác minh bí mật. Hành vi tối ưu hóa cụ thể có thể thay đổi theo runtime và không thay thế hợp đồng bảo mật cần có.
+Do not rely on `String.equals`, `Arrays.equals`, or an ordinary equality operator as a timing guarantee for secret verification data. Specific optimization behavior can vary by runtime and does not substitute for the required security contract.
 
-Một phép so sánh tiện dụng trả về đúng boolean chưa đủ để trở thành primitive phù hợp cho mục tiêu này.
+A convenient comparison returning the right boolean is not enough to qualify as an appropriate primitive for this purpose.
 
-### 6.2. Tự viết một vòng lặp XOR rồi tuyên bố đã chứng minh
+### 6.2. Writing a custom XOR loop and claiming it is proven
 
-Một cách thường gặp là duyệt toàn bộ mảng và OR các kết quả XOR. Ý tưởng giúp hiểu vì sao không dừng theo byte khác đầu tiên.
+A common pattern loops through the entire array and ORs XOR results together. The idea helps illustrate why not to exit on the first differing byte.
 
-Nhưng mã nguồn không có nhánh thoát sớm vẫn chưa chứng minh mọi thuộc tính của mã máy sau JIT, cách truy cập bộ nhớ hoặc toàn bộ đường xử lý. Thực thi mật mã trên runtime được quản lý cần dựa vào thành phần phù hợp và những giả định môi trường được xác định.
+However, source code without early return does not prove every property of JIT-compiled machine code, memory access patterns, or the entire processing path. Cryptographic execution on a managed runtime must rely on appropriate components and clearly defined environmental assumptions.
 
-Vì vậy, ví dụ Java sử dụng API có tài liệu mô tả thay vì cung cấp một primitive tự chế.
+Accordingly, the Java example uses a documented API rather than supplying a homegrown primitive.
 
-### 6.3. Đổi sang so sánh chuỗi hash
+### 6.3. Switching to comparing hash strings
 
-Hash secret rồi chuyển digest thành chuỗi hex không làm phép `equals` của chuỗi có bảo đảm mới.
+Hashing the secret and converting the digest to a hex string does not give string `equals` new guarantees.
 
-Băm cũng không sửa được các vấn đề khác: mã ngắn vẫn có không gian đoán nhỏ; token sinh yếu vẫn có thể đoán; verifier bị lộ vẫn cần được đánh giá theo cơ chế lưu trữ thực tế.
+Hashing also does not fix other issues: short codes still have a small guessing space; weakly generated tokens remain predictable; exposed verifiers still must be evaluated under actual storage mechanisms.
 
-Nếu dùng digest hoặc MAC, hãy giữ dữ liệu nhị phân có độ dài xác định cho bước so sánh.
+When using digests or MACs, keep fixed-length binary data for the comparison step.
 
-### 6.4. Thêm sleep hoặc random delay
+### 6.4. Adding sleep or random delays
 
-Chèn một khoảng chờ có thể thay đổi tín hiệu quan sát, nhưng không loại bỏ nguyên nhân phụ thuộc nội dung. Thêm cùng một độ trễ cho mọi request vẫn giữ phần chênh lệch cũ.
+Inserting a wait interval can alter observed signals, yet it does not eliminate the content-dependent root cause. Adding the same delay to every request still preserves the original difference.
 
-Độ trễ ngẫu nhiên cũng không phải chứng minh chống phân tích thống kê, đồng thời có thể tăng chi phí tài nguyên và làm người dùng thật bị ảnh hưởng.
+Random delays are also no proof against statistical analysis, while increasing resource costs and degrading experience for legitimate users.
 
-Không dùng sleep thay cho sửa primitive, giảm khác biệt trong luồng xử lý và chống lạm dụng.
+Do not use sleep in place of fixing the primitive, reducing differences in the processing flow, and enforcing anti-abuse controls.
 
-## 7. Constant time comparison chỉ là một đoạn trong endpoint
+## 7. Constant time comparison is only one segment of the endpoint
 
-Một request recovery thường đi qua:
+A recovery request typically flows through:
 
 ```text
-Giới hạn request
-    -> parse và kiểm tra định dạng
-    -> tra cứu bản ghi
-    -> lấy phiên bản khóa
-    -> tính candidate verifier
-    -> so sánh verifier
-    -> kiểm tra quyền và trạng thái hiện tại
-    -> thực hiện thay đổi có bảo đảm nhất quán
-    -> tạo phản hồi
+Request rate limiting
+    -> parsing and format validation
+    -> record lookup
+    -> key version retrieval
+    -> candidate verifier computation
+    -> verifier comparison
+    -> authorization and current-state checks
+    -> consistent state mutation
+    -> response generation
 ```
 
-Ngay cả khi bước so sánh phù hợp, các bước khác có thể gây khác biệt lớn.
+Even when the comparison step is sound, other steps can create large differences.
 
-| Nguồn khác biệt | Ví dụ |
+| Source of difference | Example |
 | --- | --- |
-| Tra cứu dữ liệu | Không có selector thì trả ngay; có selector thì thực hiện thêm nhiều công việc |
-| Cache | Một nhánh hit cache, nhánh kia truy cập kho từ xa |
-| Phiên bản khóa | Chỉ bản ghi tồn tại mới gọi một dịch vụ khóa chậm |
-| Trạng thái | Lỗi expired và lỗi secret sai đi qua các đường rất khác nhau |
-| Công việc phụ | Chỉ một nhánh ghi log đồng bộ hoặc gửi thông báo |
-| Phản hồi | Status, redirect, cookie hoặc kích thước body khác nhau |
+| Data lookup | Missing selector returns immediately; existing selector triggers much more work |
+| Caching | One branch hits cache, another hits remote storage |
+| Key version | Only existing records call a slow key service |
+| State | Expired errors and wrong-secret errors take very different code paths |
+| Side work | Only one branch logs synchronously or sends notifications |
+| Response | Status code, redirect, cookie, or body size differs |
 
-OWASP lưu ý thông báo chung vẫn có thể đi kèm khác biệt thời gian từ logic xử lý, chẳng hạn trả sớm khi không có tài khoản. Vì vậy cần xem cả luồng xác minh và phản hồi, không chỉ câu chữ lỗi. [OWASP Authentication Cheat Sheet, Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
+OWASP notes that generic messages can still be accompanied by timing differences from processing logic, such as returning early when an account does not exist. Therefore, inspect the entire verification and response flow, not merely error wording. [OWASP Authentication Cheat Sheet, Authentication and Error Messages](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#authentication-and-error-messages)
 
-Không cần làm cho luồng thành công và mọi loại request rác thực hiện tất cả công việc giống hệt nhau. Cần xác định những bí mật nào không được suy ra và những nhóm phản hồi nào cần tránh tạo khác biệt hữu ích.
+It is unnecessary to make successful flows and every kind of junk request execute identical work. Identify which secrets must not be inferred and which response classes must avoid creating useful distinctions.
 
-### Lookup theo selector thay vì nhờ cơ sở dữ liệu so secret
+### Lookup by selector instead of letting the database compare secrets
 
-Trong mô hình `selector.secret`, ứng dụng có thể đọc bản ghi bằng selector rồi tự xác minh phần secret.
+In the `selector.secret` model, the application can fetch the record by selector and verify the secret portion itself.
 
-Không nên giả định một câu SQL dùng `WHERE verifier = :candidate` sẽ cung cấp đặc tính so sánh bí mật mong muốn. Cách tra cứu chỉ mục và so sánh của kho dữ liệu không tự có cùng hợp đồng với primitive mật mã được chọn.
+Do not assume a SQL query using `WHERE verifier = :candidate` provides the desired secret-comparison properties. Index lookups and datastore comparisons do not inherently carry the same contract as the chosen cryptographic primitive.
 
-Selector cũng có thể để lộ sự tồn tại của một yêu cầu recovery nếu thiết kế phản hồi sai. “Dùng để định vị” không có nghĩa được tự do công khai mọi thông tin liên quan.
+A selector can also reveal whether a recovery request exists if responses are poorly designed. "Used for lookup" does not mean freely exposing all associated metadata.
 
-## 8. Đường xử lý khi không tìm thấy bản ghi
+## 8. Handling path when no record is found
 
-Một lựa chọn giảm khác biệt ở một số kiến trúc là dùng dữ liệu dummy có cùng hình dạng cho bước tính toán khi selector không tồn tại.
+One option for reducing differences in some architectures is using dummy data of the same shape for the computation step when a selector does not exist.
 
-Mô hình logic minh họa:
+Illustrative logic model:
 
 ```text
 record = lookupBySelector(selector)
@@ -309,93 +309,93 @@ if not secretMatches:
 continueWithCurrentStateAndPolicyChecks(record)
 ```
 
-Điều quan trọng là **kết quả dummy không bao giờ được cấp quyền**, kể cả trong trường hợp phép so sánh tình cờ trả `true`.
+Crucially, **a dummy outcome must never grant privileges**, even in the event the comparison happens to return `true`.
 
-Đây là một kỹ thuật thiết kế cần đánh giá trong bối cảnh cụ thể, không phải bằng chứng toàn endpoint đã có thời gian giống nhau. Tra cứu, chọn khóa và cache vẫn có thể khác.
+This is a design technique to evaluate in a specific context, not proof that the entire endpoint runs in uniform time. Lookups, key selection, and caching can still differ.
 
-Không cho client tùy chọn key ID khiến máy chủ thử không giới hạn mọi khóa. Không tạo một đường dummy tốn tài nguyên không giới hạn để phục vụ request rác.
+Do not let clients supply arbitrary key IDs causing the server to try unlimited keys. Do not build an unboundedly expensive dummy path to serve junk requests.
 
-Nếu phụ thuộc không sẵn sàng, cần giữ ý nghĩa “chưa xác minh được” và không cấp quyền; không dùng dữ liệu dummy để giả vờ rằng hệ thống đã kiểm tra trạng thái có thẩm quyền.
+If a dependency is unavailable, maintain the semantics of "unverified" and deny access; do not use dummy data to pretend the system checked authoritative state.
 
-## 9. Phối hợp với hạn dùng, dùng một lần và kiểm soát phạm vi
+## 9. Coordinating with expiration, single-use, and scope control
 
-Một comparator trả `true` chỉ là một điều kiện:
+A comparator returning `true` is only one condition:
 
 ```text
-Có thể thực hiện hành động =
-    bằng chứng secret khớp
-    và đúng tenant, tài khoản, hồ sơ, purpose
-    và binding cần thiết hợp lệ
-    và token chưa hết hạn
-    và token chưa bị dùng hoặc thu hồi
-    và các bằng chứng recovery khác đáp ứng policy
+Action may proceed =
+    secret proof matches
+    and matching tenant, account, profile, purpose
+    and required bindings are valid
+    and token is unexpired
+    and token is unused and unrevoked
+    and other recovery proofs satisfy policy
 ```
 
-Các điều kiện có thể cần thứ tự xử lý riêng tùy kiến trúc và mục tiêu giảm rò rỉ. Không phải mọi phép kiểm tra đều có thể hoặc cần được biến thành cùng một comparator.
+Conditions may require specific evaluation ordering depending on architecture and leakage-reduction goals. Not every check can or should be turned into the same comparator.
 
-OWASP khuyến nghị token đặt lại mật khẩu được tạo an toàn, đủ khó đoán, lưu an toàn, dùng một lần và có hạn dùng phù hợp; chức năng yêu cầu recovery cũng cần phản hồi nhất quán và chống yêu cầu tự động quá mức. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends password reset tokens be securely generated, sufficiently unpredictable, stored securely, single-use, and appropriately time-limited; recovery request features also need consistent responses and protection against excessive automated requests. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Nếu token hợp lệ nhưng hai request hoàn tất đồng thời, comparator không ngăn cả hai nhận cùng kết quả `true`. Cơ chế tiêu thụ quyền phải được gắn với thay đổi nghiệp vụ bằng transaction hoặc cơ chế nhất quán tương đương.
+If a valid token receives two concurrent completion requests, the comparator does not stop both from getting `true`. Grant consumption must be tied to the business mutation via a transaction or equivalent consistency mechanism.
 
-Tương tự, token đặt lại mật khẩu không tự có quyền gỡ MFA hoặc đăng ký passkey mới. So sánh được thực hiện an toàn không mở rộng purpose.
+Similarly, a password reset token does not automatically carry permission to remove MFA or register a new passkey. Performing comparison safely does not expand `purpose`.
 
-### Áp dụng đúng cho các loại bằng chứng khác
+### Applying properly to other proof types
 
-- Với mật khẩu, dùng hàm verify của cơ chế lưu mật khẩu phù hợp; không thay bằng một hash nhanh chỉ để tiện có mảng 32 byte.
-- Với OTP hoặc recovery code ngắn, độ mạnh và giới hạn thử vẫn là vấn đề riêng.
-- Với chữ ký, JWT hoặc assertion của passkey, dùng thành phần xác minh giao thức phù hợp; so sánh byte đơn thuần không thay việc kiểm chữ ký và các ràng buộc cần thiết.
-- Với token hoặc grant đã hết hiệu lực, khớp verifier không làm quyền sống lại.
+- For passwords, use the verify function of the appropriate password-storage mechanism; do not swap in a fast hash just to obtain a convenient 32-byte array.
+- For OTPs or short recovery codes, strength and attempt limits remain separate concerns.
+- For signatures, JWTs, or passkey assertions, use the proper protocol verification component; plain byte comparison does not replace verifying signatures and required constraints.
+- For expired or invalidated tokens or grants, a matching verifier never revives the privilege.
 
-## 10. Đánh giá timing cần mô hình quan sát rõ ràng
+## 10. Timing evaluation requires an explicit observation model
 
-Khi triển khai một hệ thống thật, câu hỏi đánh giá không phải chỉ là “hai request có cùng thời gian không”, mà là:
+When deploying a real system, the evaluation question is not merely "do two requests take the same time", but:
 
-- Người quan sát biết và điều khiển những đầu vào nào?
-- Họ đo từ xa, từ cùng mạng hay từ môi trường gần tiến trình?
-- Họ có thể lấy bao nhiêu mẫu trước khi bị giới hạn?
-- Khác biệt đang phụ thuộc nội dung secret, độ dài công khai hay trạng thái nghiệp vụ?
-- Các đường lỗi và phụ thuộc có tạo ra tín hiệu mạnh hơn comparator không?
+- Which inputs does the observer know and control?
+- Are they measuring remotely, on the same network, or near the process?
+- How many samples can they collect before being rate-limited?
+- Does the difference depend on secret contents, public length, or business state?
+- Do error paths and dependencies create a stronger signal than the comparator?
 
-Một phép đo thủ công bằng `System.nanoTime()` trong một vòng lặp nhỏ không đủ để chứng minh an toàn. JIT warm-up, tối ưu loại bỏ công việc, cách sử dụng kết quả và tải máy đều có thể làm số đo sai lệch.
+Manual measurement with `System.nanoTime()` in a tight loop is insufficient to prove security. JIT warm-up, dead-code elimination optimizations, how results are consumed, and machine load can all skew measurements.
 
-Ngay cả đánh giá có kiểm soát cũng cần tách hai mục tiêu:
+Even controlled evaluation must separate two goals:
 
-| Mục tiêu | Điều có thể kết luận |
+| Goal | What can be concluded |
 | --- | --- |
-| Đánh giá primitive trên runtime đã chọn | Có hay chưa thấy khác biệt theo các lớp đầu vào được xem xét |
-| Đánh giá endpoint trong môi trường triển khai | Có hay chưa thấy tín hiệu từ toàn bộ đường request trong điều kiện đó |
+| Evaluating the primitive on the chosen runtime | Whether a difference was observed across the examined input classes |
+| Evaluating the endpoint in the deployment environment | Whether a signal emerged across the full request path under those conditions |
 
-“Chưa phát hiện khác biệt” có phạm vi hẹp hơn “đã chứng minh không tồn tại mọi timing side channel”. Không tạo một ngưỡng nano giây phổ quát rồi dùng nó cho mọi máy và mạng.
+"No difference detected" is narrower in scope than "proven free of all timing side channels". Do not invent a universal nanosecond threshold and apply it to every machine and network.
 
-Nội dung này mô tả cách lập luận khi triển khai; ví dụ trong bài không kèm số đo hay tuyên bố kết quả thử nghiệm.
+This material describes how to reason during implementation; examples in this article include no benchmark numbers or test-result claims.
 
-## 11. Ví dụ tổng hợp cho endpoint recovery
+## 11. End-to-end example for a recovery endpoint
 
-Giả sử một endpoint nhận selector và secret. Một người gửi bốn loại request:
+Suppose an endpoint accepts a selector and a secret. Someone sends four types of requests:
 
-| Request | Trạng thái xử lý mong muốn |
+| Request | Desired processing state |
 | --- | --- |
-| Secret sai nhưng đúng định dạng | Không cấp quyền; bước so sánh không dừng theo vị trí byte sai |
-| Selector không tồn tại | Không cấp quyền; tránh một khác biệt xử lý dễ dùng để dò thông tin theo thiết kế |
-| Secret đúng nhưng token bị thu hồi | Không thực hiện hành động |
-| Secret đúng và mọi điều kiện hiện tại đều hợp lệ | Thực hiện đúng hành động trong phạm vi được cấp và tiêu thụ quyền nhất quán |
+| Wrong secret with valid format | Grant no access; comparison step does not exit on the mismatching byte position |
+| Non-existent selector | Grant no access; avoid a processing difference easily used to probe information per design |
+| Correct secret but revoked token | Take no action |
+| Correct secret and all current conditions valid | Execute only the scoped action and consume the grant consistently |
 
-Với request có secret sai, server không trả “sai ký tự thứ 12” hoặc một phần token mong đợi. Với request đúng, server vẫn kiểm purpose, hồ sơ và trạng thái hiện tại trước khi commit.
+For a request with the wrong secret, the server does not return "wrong character 12" or part of the expected token. For a valid request, the server still checks purpose, profile, and current state before committing.
 
-Nếu lỗi lấy khóa xuất hiện, request không được cấp quyền. Hệ thống ghi lý do vận hành an toàn để xử lý, nhưng không ghi key, token, candidate verifier hoặc giá trị verifier trong kho vào log debug.
+If a key-retrieval error occurs, the request is denied. The system logs a safe operational reason for remediation, never writing keys, tokens, candidate verifiers, or stored verifier values to debug logs.
 
-Những tham chiếu như request reference hoặc token record reference giúp điều tra khi có căn cứ ánh xạ. Chúng không được trở thành secret thay thế hay quyền đọc hồ sơ.
+References such as a request reference or token record reference aid investigation when an authorized mapping exists. They must never become substitute secrets or profile-read privileges.
 
-## 12. Những nguyên tắc cần giữ
+## 12. Principles to uphold
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 | --- | --- |
-| “Đã dùng HMAC nên so sánh bằng equals được” | Tính MAC và so sánh MAC là hai bước cần thiết kế đúng |
-| “Không return trong loop là chắc chắn constant time” | Mã nguồn chưa đủ chứng minh hành vi trên mọi runtime |
-| “isEqual làm cả API có thời gian cố định” | Đặc tính của comparator không bao phủ tra cứu và nghiệp vụ |
-| “Đầu vào nào cũng phải xử lý lâu như nhau” | Giới hạn công khai và chống lạm dụng vẫn cần được thực thi |
-| “Token khớp là recovery thành công” | Còn hạn dùng, trạng thái, scope, bằng chứng và commit |
-| “Sleep ngẫu nhiên giải quyết timing” | Nhiễu không thay thế loại bỏ nguyên nhân rò rỉ |
-| “Không đo thấy khác biệt là không có rủi ro” | Kết luận phụ thuộc mô hình quan sát và phạm vi đánh giá |
+| "Since we use HMAC, comparing with equals is fine" | Computing a MAC and comparing a MAC are two steps that both need proper design |
+| "No return inside the loop guarantees constant time" | Source code alone does not prove behavior across every runtime |
+| "isEqual makes the whole API constant time" | Comparator properties do not cover lookups and business logic |
+| "Every input must take equally long to process" | Public bounds and anti-abuse controls still must be enforced |
+| "Token match means recovery succeeds" | Expiration, state, scope, proofs, and commit still apply |
+| "Random sleep solves timing" | Noise does not replace removing the root cause of leakage |
+| "Measuring no difference means zero risk" | Conclusions depend on the observation model and evaluation scope |
 
-Một bước so sánh phù hợp giúp tránh tiết lộ nội dung bí mật qua cách tìm byte khác nhau. Để bảo vệ luồng khôi phục tài khoản, cần đặt bước ấy trong một thiết kế có định dạng rõ, dữ liệu xác minh được bảo vệ, đường lỗi được kiểm soát và quyền recovery được cưỡng chế đúng tại thời điểm thực hiện.
+An appropriate comparison step helps avoid revealing secret contents by probing differing byte positions. To protect an account recovery flow, place that step inside a design with clear formatting, protected verification data, controlled error paths, and recovery privileges enforced accurately at execution time.

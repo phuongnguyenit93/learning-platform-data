@@ -1,87 +1,87 @@
-# Báo cáo monitoring trong IAM: đo vòng đời danh tính, quyền hiệu lực và rủi ro tồn dư
+# Monitoring Reporting in IAM: Measuring Identity Lifecycle, Effective Permissions, and Residual Risk
 
-**Báo cáo monitoring (monitoring reporting)** trong Identity and Access Management (IAM) là quá trình **tổng hợp các tín hiệu về danh tính, xác thực, cấp quyền, sử dụng quyền và thu hồi quyền** thành bằng chứng có thể giải thích, so sánh, theo dõi và dẫn tới hành động. Mục tiêu không chỉ là xuất biểu đồ số tài khoản hay số lần đăng nhập, mà là trả lời: **“Ai đang có quyền gì, tại sao, quyền đó có còn hợp lệ theo vòng đời, và hệ thống đích thực sự thực thi quyết định nào?”**
+**Monitoring reporting** in Identity and Access Management (IAM) is the process of **synthesizing signals across identities, authentication, provisioning, permission usage, and revocation** into evidence that can be explained, compared, tracked, and acted upon. The goal is not merely outputting charts of account or login counts, but answering: **"Who holds what permissions, why, whether those permissions remain valid under the lifecycle, and which decisions target systems actually enforce?"**
 
-Bài **“Báo cáo monitoring”** thuộc chương **Identity monitoring**, trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. Phạm vi module gồm quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh danh tính, tạo account và cấp quyền, đến rà soát và thu hồi khi vai trò thay đổi; liên kết **HRIS, IGA, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, token, kiểm toán** và việc giảm **quyền truy cập tồn dư**. Do đó, báo cáo phải nối được **sự kiện nghiệp vụ → yêu cầu thay đổi → thực thi → trạng thái thực tế → bằng chứng kiểm chứng**.
+This lesson, **"Monitoring Reporting,"** belongs to the **Identity monitoring** chapter within module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**. The module spans **Joiner–Mover–Leaver (JML)** identity lifecycle management—from identity proofing, account creation, and permission provisioning through review and revocation upon role changes—linking **HRIS, IGA, IdP, SSO, SCIM, RBAC/ABAC, service accounts, tokens, auditing**, and **residual access reduction**. Consequently, reports must trace **business event → change request → execution → actual target state → verification evidence**.
 
-**Tình huống mở đầu:** HRIS ghi nhận 100 Leaver trong tuần. IGA báo 100 quy trình offboarding hoàn tất. Nhưng 8 tài khoản SaaS chưa có target readback, 2 access tokens cũ vẫn được một API chấp nhận và 3 service credentials do nhân viên cũ quản lý chưa chuyển owner. Một dashboard chỉ hiển thị **“100% Leaver completed”** là sai nếu định nghĩa “completed” là **không còn quyền hiệu lực trên các target bắt buộc**. Báo cáo tốt phải hiển thị đồng thời **workflow completion**, **verified revocation coverage**, **unverified exposure**, **residual ALLOW** và **người chịu trách nhiệm khắc phục**.
+**Opening scenario:** HRIS records 100 Leavers this week. IGA reports 100 offboarding workflows completed. Yet 8 SaaS accounts lack target readback, 2 old access tokens are still accepted by an API, and 3 service credentials managed by departed staff lack owner transfers. A dashboard showing **"100% Leaver completed"** is wrong if "completed" means **no effective permissions remain on mandatory targets**. Proper reporting must show **workflow completion**, **verified revocation coverage**, **unverified exposure**, **residual ALLOW**, and **remediation owners** side by side.
 
-## 1. Báo cáo monitoring là gì và khác những hoạt động lân cận ra sao?
+## 1. What Is Monitoring Reporting and How Does It Differ from Neighboring Activities?
 
-| Hoạt động | Câu hỏi chính | Đầu ra |
-| --- | --- | --- |
-| **Monitoring** | Hệ thống IAM đang hoạt động/thay đổi thế nào? | Sự kiện, số đo, tình trạng liên tục. |
-| **Alerting** | Có điều kiện vượt ngưỡng hoặc vi phạm cần can thiệp ngay không? | Cảnh báo/incident có owner. |
-| **Dashboard** | Những xu hướng và tình trạng cần xem nhanh là gì? | Biểu đồ, bảng, bộ lọc, drill-down. |
-| **Monitoring report** | Trong kỳ đo, rủi ro, SLA, hiệu quả kiểm soát và việc cần làm là gì? | Báo cáo có định nghĩa chỉ số, nguồn, bằng chứng và quyết định. |
-| **Audit evidence** | Có bằng chứng tin cậy cho một hành động hoặc kiểm soát cụ thể không? | Event, approval, trạng thái đích, kết quả PEP/probe. |
-| **Access review/certification** | Quyền được cấp còn cần thiết và đã được owner xác nhận không? | Quyết định KEEP/REVOKE/EXCEPTION và kết quả thực thi. |
-| **Incident response** | Rủi ro đã được kiềm chế và xử lý chưa? | Timeline, containment, remediation và verification. |
+| Activity | Core Question | Output |
+|---|---|---|
+| **Monitoring** | How are IAM systems operating/changing? | Continuous events, metrics, states. |
+| **Alerting** | Is there a threshold breach or violation needing immediate action? | Alerts/incidents with owners. |
+| **Dashboard** | What trends and statuses need quick visibility? | Charts, tables, filters, drill-downs. |
+| **Monitoring report** | Over the measurement period, what are risks, SLAs, control effectiveness, and required actions? | Report with metric definitions, sources, evidence, and decisions. |
+| **Audit evidence** | Is there credible proof for a specific action or control? | Events, approvals, target states, PEP/probe results. |
+| **Access review/certification** | Are granted rights still needed and confirmed by owners? | KEEP/REVOKE/EXCEPTION decisions and execution outcomes. |
+| **Incident response** | Has the risk been contained and resolved? | Timeline, containment, remediation, and verification. |
 
-**Một chỉ số trong báo cáo không phải bằng chứng độc lập** nếu mẫu số sai, nguồn log thiếu hoặc diễn giải sai trạng thái. Báo cáo nên cho phép đi từ **số tổng hợp** tới **nhóm dữ liệu, phép tính, evidence references và thời điểm quan sát**, nhưng vẫn tuân thủ quyền riêng tư.
+**A metric in a report is not standalone evidence** if the denominator is flawed, log sources are missing, or states are misinterpreted. Reports should let authorized readers drill down from **aggregates** to **cohorts, calculations, evidence references, and observation timestamps**, while honoring privacy.
 
-### Ba lớp thông tin phải tách biệt
+### Three Information Layers That Must Stay Separate
 
-1. **Desired state:** HRIS/IGA và chủ sở hữu nghiệp vụ yêu cầu tài khoản/quyền nên có trạng thái nào.
-2. **Applied/configured state:** IdP, directory, SCIM, SaaS, API gateway hoặc DB ghi nhận đã tạo, sửa, disable hay xóa grant.
-3. **Effective access:** Resource Server/Policy Enforcement Point (PEP) thực tế **ALLOW/DENY** đối với hành động/tài nguyên đã xác định.
+1. **Desired state:** what HRIS/IGA and business owners specify accounts/permissions should be.
+2. **Applied/configured state:** what IdP, directory, SCIM, SaaS, API gateway, or DB record as created, edited, disabled, or deleted.
+3. **Effective access:** what the Resource Server/Policy Enforcement Point (PEP) actually returns (**ALLOW/DENY**) for defined actions/resources.
 
-**Applied không tự động bằng effective.** SCIM trả 204, IdP xóa group hoặc OAuth AS revoke refresh token không đủ chứng minh access token, local ACL, SaaS PAT hoặc DB session cũ đã mất hiệu lực.
+**Applied does not automatically equal effective.** SCIM returning 204, IdP removing a group, or OAuth AS revoking a refresh token does not prove old access tokens, local ACLs, SaaS PATs, or DB sessions lost effect.
 
-## 2. Báo cáo phục vụ ai và họ cần quyết định gì?
+## 2. Who Do Reports Serve and What Decisions Must They Support?
 
-| Nhóm người đọc | Câu hỏi và quyết định | Nhịp xem phù hợp |
-| --- | --- | --- |
-| **IAM Operations** | Connector nào lỗi, provisioning nào trễ, deprovision nào còn pending? | Gần thời gian thực; hàng ngày. |
-| **SOC/Incident Response** | Có Leaver còn truy cập, bất thường privilege escalation, token misuse? | Alert tức thời và báo cáo sự cố. |
-| **Application/Data Owner** | Ai còn quyền nhạy cảm trên app/dataset, ai phải review? | Theo risk; tuần/tháng/chiến dịch. |
-| **HR/People Operations** | JML events đã khớp danh tính/tài khoản được quản trị chưa? | Hàng ngày, theo đợt onboarding/offboarding. |
-| **Compliance/Auditor** | Chính sách, approval, SoD và bằng chứng thu hồi có đầy đủ không? | Theo kỳ kiểm toán; cần snapshot tái lập. |
-| **CISO/Risk Committee** | Xu hướng residual access, privileged exposure, control coverage, ngoại lệ quá hạn? | Tháng/quý; ưu tiên rủi ro. |
-| **Engineering/SRE** | IdP, SCIM, token service, PDP/PEP hoạt động và đáp ứng SLO không? | Liên tục, theo incident/change. |
-| **Owner service accounts** | Workload nào orphaned, secret sắp hết hạn, JIT grants còn tồn dư? | Theo risk và vòng đời ứng dụng. |
+| Audience | Questions and Decisions | Suitable Cadence |
+|---|---|---|
+| **IAM Operations** | Which connectors fail, which provisioning lags, which deprovisions remain pending? | Near-real-time; daily. |
+| **SOC/Incident Response** | Are Leavers still accessing, any anomalous privilege escalations, token misuse? | Real-time alerts and incident reports. |
+| **Application/Data Owners** | Who holds sensitive rights on apps/datasets, who must review? | Risk-based; weekly/monthly/campaigns. |
+| **HR/People Operations** | Do JML events match managed identities/accounts? | Daily, per onboarding/offboarding waves. |
+| **Compliance/Auditors** | Are policies, approvals, SoD, and revocation proofs complete? | Audit periods; requires reproducible snapshots. |
+| **CISO/Risk Committee** | Trends in residual access, privileged exposure, control coverage, overdue exceptions? | Monthly/quarterly; risk-prioritized. |
+| **Engineering/SRE** | Are IdP, SCIM, token service, PDP/PEP healthy and meeting SLOs? | Continuous, per incident/change. |
+| **Service Account Owners** | Which workloads are orphaned, secrets expiring, JIT grants lingering? | Risk-based and application lifecycle. |
 
-Không gửi mọi thông tin chi tiết về danh tính hoặc xác thực cho mọi vai trò. **Executive view** nên có xu hướng, mức rủi ro, coverage và action owners; **analyst/auditor view** có bằng chứng theo quyền truy cập được phân cấp.
+Never send granular identity or authentication details to every role. **Executive views** show trends, risk levels, coverage, and action owners; **analyst/auditor views** provide scoped drill-down evidence per access controls.
 
-## 3. Câu hỏi nghiệp vụ phải định nghĩa trước khi chọn KPI
+## 3. Define Business Questions Before Selecting KPIs
 
-Một báo cáo có ích bắt đầu từ **quyết định** cần hỗ trợ:
+A useful report begins with the **decisions** it supports:
 
-- **Joiner:** người đủ điều kiện đã được kích hoạt đúng ngày, đúng quyền, không bị cấp sớm hay thiếu quyền thiết yếu?
-- **Mover:** quyền cũ có bị gỡ và quyền mới có đúng phê duyệt, không tạo chồng lấn SoD?
-- **Leaver:** tất cả target bắt buộc đã chặn quyền trong SLA, hay vẫn có tài khoản/tokens/sessions tồn dư?
-- **Authorization:** các action nhạy cảm có đi qua RBAC/ABAC/SoD/PEP; có ALLOW ngoài entitlement không?
-- **Authentication:** IdP/SSO/MFA có hoạt động; có rủi ro user bị khóa, MFA fatigue hoặc token misuse?
-- **Access review:** chủ sở hữu đã xác nhận quyền; quyết định REVOKE có được thực thi và kiểm chứng không?
-- **Non-human identity:** service principal/batch/CI-CD có owner, scope, credential expiry và môi trường tin cậy phù hợp?
-- **Reliability:** có target thiếu log, connector retry quá lâu, event đến trễ hay identity mapping chưa xác minh?
-- **Audit/privacy:** có thể tái lập bằng chứng mà không đưa credential, dữ liệu cá nhân nhạy cảm vào báo cáo không?
+- **Joiner:** were eligible hires activated on the right date with the right permissions, neither provisioned early nor missing essentials?
+- **Mover:** were old permissions stripped and new ones properly approved without SoD overlap?
+- **Leaver:** did all mandatory targets block access within SLA, or do residual accounts/tokens/sessions persist?
+- **Authorization:** do sensitive actions pass through RBAC/ABAC/SoD/PEPs; are there ALLOWs outside entitlements?
+- **Authentication:** are IdP/SSO/MFA working; are users getting locked out, fatigued, or suffering token misuse?
+- **Access review:** did owners certify rights; were REVOKE decisions executed and verified?
+- **Non-human identities:** do service principals/batches/CI-CD have owners, scopes, credential expiries, and trusted runtimes?
+- **Reliability:** are targets missing logs, connectors retrying too long, events delayed, or identity mappings unverified?
+- **Audit/privacy:** can evidence be reproduced without exposing credentials or sensitive personal data in reports?
 
-### Từ câu hỏi tới chỉ số
+### From Question to Metric
 
 ~~~text
-Câu hỏi:
-  Sau Leaver, còn quyền truy cập dữ liệu khách hàng không?
+Question:
+  Post-Leaver, does access to customer data still remain?
 
-Phạm vi:
-  Tất cả HRIS Leavers effective trong tuần.
-  Tất cả target/app/resource path bắt buộc theo access inventory.
+Scope:
+  All HRIS Leavers effective during the week.
+  All mandatory targets/apps/resource paths per access inventory.
 
-Đơn vị:
+Unit:
   (subject lifecycle epoch, target, entitlement, protected access path).
 
-Bằng chứng:
+Evidence:
   Leaver effectiveAt + IdP/SCIM applied state
   + target readback + API/PEP DENY + no forbidden side effects.
 
-Báo cáo:
+Report:
   verified in SLA, verified late, still ALLOW,
-  pending, unverified, approved exception; owner và deadline.
+  pending, unverified, approved exception; owner and deadline.
 ~~~
 
-**Không bắt đầu bằng biểu đồ “login failures theo ngày” rồi đoán biểu đồ đó đại diện mức an toàn của offboarding.** Login failure hữu ích nhưng không trả lời câu hỏi **user Leaver còn được API chấp nhận token hay không**.
+**Never start with a chart of "daily login failures" and guess it represents offboarding safety.** Login failures are useful yet cannot answer **whether a Leaver's token is still accepted by an API**.
 
-## 4. Chuỗi hệ thống cần được quan sát trong IAM lifecycle
+## 4. Chain of Systems to Observe in the IAM Lifecycle
 
 ~~~mermaid
 flowchart LR
@@ -105,34 +105,34 @@ flowchart LR
     REPORT --> ACTION["Owners / remediation / audit"]
 ~~~
 
-### Vai trò của mỗi nguồn
+### Role of Each Source
 
-| Nguồn | Dữ liệu cung cấp | Điều không chứng minh được một mình |
-| --- | --- | --- |
-| **HRIS** | Joiner/Mover/Leaver effectiveAt, employment/contract status. | Target account đã tạo/thu hồi quyền. |
-| **IGA** | Access request, approval, entitlement delta, review, desired state. | Target đã thực sự áp quyền. |
-| **IdP/SSO** | Authentication, MFA, account/group, sessions, risk. | Tất cả SaaS local accounts/API sessions hết hiệu lực. |
-| **OAuth AS** | Token issuance, refresh, grant revoke, client identity. | Mọi JWT đã phát bị RS từ chối tức thời. |
-| **SCIM connector** | Provision/revoke request, ACK, retry, target account ref. | API đích không còn nhận token hoặc local PAT. |
-| **Target SaaS/DB** | Account status, direct roles/ACL, keys, grant readback. | Mọi endpoint/worker đã enforce DENY. |
-| **API/PDP/PEP** | AUTHZ_ALLOW/DENY, policy version, action/resource, session context. | Business transaction đã commit nếu chỉ có ALLOW. |
-| **Business ledger/audit** | Transaction commit, export file, payment approval effects. | Toàn bộ hành vi không được log ở hệ khác. |
-| **Service/CI/CD/PAM** | Workload trust, privileged activation, credential/key lifecycle. | Owner nhân sự còn active hoặc không có đường privilege khác. |
+| Source | Data Provided | What It Cannot Prove Alone |
+|---|---|---|
+| **HRIS** | Joiner/Mover/Leaver effectiveAt, employment/contract status. | Target accounts were created/revoked. |
+| **IGA** | Access requests, approvals, entitlement deltas, reviews, desired state. | Target actually applied permissions. |
+| **IdP/SSO** | Auth, MFA, accounts/groups, sessions, risk. | All local SaaS accounts/API sessions ended. |
+| **OAuth AS** | Token issuance, refreshes, grant revocations, client identities. | All issued JWTs are immediately rejected by RS. |
+| **SCIM connector** | Provision/revoke requests, ACKs, retries, target account refs. | Target API no longer accepts tokens or local PATs. |
+| **Target SaaS/DB** | Account status, direct roles/ACLs, keys, grant readbacks. | All endpoints/workers enforce DENY. |
+| **API/PDP/PEP** | AUTHZ_ALLOW/DENY, policy versions, actions/resources, session context. | Business transaction committed from ALLOW alone. |
+| **Business ledger/audit** | Transaction commits, file exports, payment approval effects. | Unlogged behavior on other systems. |
+| **Service/CI/CD/PAM** | Workload trusts, privileged activations, credential/key lifecycles. | Human owner remains active or no alternate privilege paths exist. |
 
-**Không có telemetry hoặc không có target inventory là một trạng thái cần báo cáo**, không được tự coi missing = no risk.
+**Missing telemetry or missing target inventory is a reportable state**, never silently treated as "no risk."
 
-## 5. Thiết kế dữ liệu: event, snapshot và evidence là ba lớp khác nhau
+## 5. Data Design: Events, Snapshots, and Evidence Are Three Distinct Layers
 
-Một nền tảng reporting hiệu quả thường cần:
+An effective reporting platform generally needs:
 
-1. **Event stream:** ghi nhận những gì đã xảy ra với eventId, provenance, occurredAt, observedAt, phiên bản schema.
-2. **State snapshots:** giá trị desired/current của subject/grant/account/policy tại thời điểm chụp; cần watermark và version.
-3. **Verification evidence:** target readback, API negative probe, positive control, no-side-effect proof, verifiedAt.
-4. **Reference catalog:** danh sách nguồn/target bắt buộc, policy, owner, data classification, risk tier và SLA.
-5. **Historical/temporal identity mapping:** link subject HRIS/IdP/SCIM/app theo khoảng hiệu lực.
-6. **Reporting facts/dimensions:** dữ liệu đã chuẩn hóa phục vụ cohort, KPI và truy vết nguồn.
+1. **Event stream:** records what happened with eventId, provenance, occurredAt, observedAt, schema version.
+2. **State snapshots:** desired/current values of subjects/grants/accounts/policies at capture time; needs watermarks and versions.
+3. **Verification evidence:** target readbacks, API negative probes, positive controls, no-side-effect proofs, verifiedAt.
+4. **Reference catalog:** mandatory sources/targets, policies, owners, data classifications, risk tiers, SLAs.
+5. **Historical/temporal identity mappings:** links HRIS/IdP/SCIM/app subjects across validity intervals.
+6. **Reporting facts/dimensions:** normalized data for cohorts, KPIs, and source traceability.
 
-### Phân biệt các trạng thái
+### Distinguishing States
 
 ~~~mermaid
 flowchart TD
@@ -149,11 +149,11 @@ flowchart TD
     D --> J
 ~~~
 
-**Không áp dụng sơ đồ trạng thái một cách máy móc cho mọi provider:** có target chỉ hỗ trợ một phần readback/probe. Báo cáo phải khai báo **capability/coverage limitations** rõ ràng; không đổi tên UNVERIFIED thành SUCCESS để đạt KPI.
+**Do not force this state diagram mechanically onto every provider:** some targets support only partial readback/probing. Reports must explicitly declare **capability/coverage limitations**; never rename UNVERIFIED to SUCCESS to hit KPIs.
 
-## 6. Data contract của event dùng cho báo cáo
+## 6. Event Data Contract for Reporting
 
-Mẫu event có thể gồm:
+Sample event structure:
 
 ~~~json
 {
@@ -190,36 +190,36 @@ Mẫu event có thể gồm:
 }
 ~~~
 
-**Đây là schema minh họa, không phải chuẩn OpenTelemetry/SCIM/SIEM chung.** Khi triển khai cần chính thức hóa mỗi enum, mandatory field, producer authority, timestamp precision, retention và backward compatibility.
+**This is an illustrative schema, not a general OpenTelemetry/SCIM/SIEM standard.** Implementation requires formalizing enums, mandatory fields, producer authorities, timestamp precision, retention, and backward compatibility.
 
-### Những fields không được gộp
+### Field Pairs That Must Not Be Merged
 
-| Cặp trường | Lý do phải tách |
-| --- | --- |
-| **actor / affectedSubject** | Connector là người thực thi, nhân viên là chủ thể được thay đổi quyền. |
-| **requester / beneficiary / approver** | Access request có thể do người A xin cho người B, người C duyệt. |
-| **operationId / attemptId** | Một revoke logic có thể retry nhiều lần. |
-| **occurredAt / observedAt** | Ingestion delay không thay thời điểm sự kiện. |
-| **effectiveAt / appliedAt / verifiedAt** | SLA bắt đầu theo quyền cần hiệu lực, kết thúc khi có proof tại target. |
-| **policyDecision / businessCommit** | API ALLOW không tự xác nhận payment/export đã commit. |
-| **subjectId / email** | Email thay đổi, có alias hoặc tái sử dụng; stable ID có authority. |
-| **target config / PEP outcome** | Role gỡ khỏi group không đồng nghĩa token cũ đã bị chặn. |
+| Field Pair | Why They Must Stay Separate |
+|---|---|
+| **actor / affectedSubject** | The connector executes; the employee is whose rights change. |
+| **requester / beneficiary / approver** | User A may request for User B, approved by User C. |
+| **operationId / attemptId** | One logical revocation may retry multiple times. |
+| **occurredAt / observedAt** | Ingestion delay does not change when the event happened. |
+| **effectiveAt / appliedAt / verifiedAt** | SLA starts when change takes effect, ends upon target proof. |
+| **policyDecision / businessCommit** | API ALLOW does not confirm payment/export committed. |
+| **subjectId / email** | Emails change, alias, or recycle; stable IDs hold authority. |
+| **target config / PEP outcome** | Removing a role from a group does not prove old tokens are blocked. |
 
-## 7. Định danh và scope: không join dữ liệu bằng email hoặc IP
+## 7. Identifiers and Scope: Never Join Data by Email or IP
 
-Identity mapping là nền tảng của báo cáo monitoring đáng tin. Một employee có thể có nhiều IdP identities, SaaS accounts, workload ownership và aliases. Một account legacy có thể không liên kết được với HRIS, khi đó phải **UNVERIFIED_MAPPING**.
+Identity mapping underpins reliable monitoring reports. An employee can hold multiple IdP identities, SaaS accounts, workload ownerships, and aliases. A legacy account may fail to link to HRIS—if so, mark **`UNVERIFIED_MAPPING`**.
 
-| Hệ thống | Khóa/namespace nên dùng | Kiểm chứng |
-| --- | --- | --- |
+| System | Keys/Namespaces to Use | Verification |
+|---|---|---|
 | **HRIS** | HR authority + immutable person/workforce ID + employment epoch. | HR event revision/effectiveAt. |
-| **OIDC/IdP** | Issuer + subject ID + tenant/sector context theo contract. | IdP mapping và provenance; có thể có pairwise sub. |
-| **SAML** | IdP entity + NameID format + SP mapping; ưu tiên identifier bền vững. | Không dùng transient NameID như ID bất biến. |
-| **SCIM SaaS** | Target system + tenant + SCIM id; externalId với provenance khi có. | SCIM provisioning link được xác minh. |
-| **Legacy app** | App namespace + local account ID + valid interval. | Manual/connector verified mapping. |
-| **Service principal** | Trust domain + immutable workload/client principal ID. | Owner, app/team và role bindings riêng. |
-| **Device** | Device authority + verified immutable device ref. | MDM/EDR/trust evidence; device không phải người. |
+| **OIDC/IdP** | Issuer + subject ID + tenant/sector context per contract. | Provenance-verified IdP mapping; watch for pairwise subs. |
+| **SAML** | IdP entity + NameID format + SP mapping; prefer persistent identifiers. | Never use transient NameIDs as immutable IDs. |
+| **SCIM SaaS** | Target system + tenant + SCIM id; externalId with provenance if any. | Verified SCIM provisioning link. |
+| **Legacy app** | App namespace + local account ID + valid interval. | Manual/connector-verified mapping. |
+| **Service principal** | Trust domain + immutable workload/client principal ID. | Separate owner, app/team, and role bindings. |
+| **Device** | Device authority + verified immutable device ref. | MDM/EDR/trust evidence; a device is not a person. |
 
-### Tương quan theo thời gian
+### Temporal Correlation
 
 ~~~text
 identityLink:
@@ -235,89 +235,89 @@ identityLink:
   mappingEvidenceRef: link-991
 ~~~
 
-Đây chỉ là dữ liệu mô phỏng. **Không dùng mapping hiện tại để tự gắn log lịch sử cho một nhân viên được tuyển lại có cùng email.** Khi tính cohort JML, cần phân biệt **person identity**, một giai đoạn employment và **account epoch**; tất cả phải được ánh xạ theo authority và thời điểm.
+Simulated data only. **Never use current mappings to auto-attach historical logs to a rehired employee sharing the same email.** When building JML cohorts, separate **person identity**, employment periods, and **account epochs**, all mapped by authority and timestamp.
 
 
-## 8. Thời gian: kỳ báo cáo, event time, watermark và snapshot
+## 8. Time: Reporting Periods, Event Time, Watermarks, and Snapshots
 
-Báo cáo hằng ngày/tuần/tháng phải mô tả chính xác **kỳ đo, timezone, thời điểm chốt dữ liệu (as-of), cách xử lý late events và policy version**.
+Daily/weekly/monthly reports must explicitly state **measurement period, timezone, data cutoff (as-of), late-event handling, and policy version**.
 
-| Thời điểm | Ý nghĩa | Dùng để làm gì |
-| --- | --- | --- |
-| **effectiveAt** | Mốc chính sách/HRIS yêu cầu quyền bắt đầu hoặc kết thúc hiệu lực. | Tính SLA JML và quyền tồn dư. |
-| **occurredAt** | Producer báo sự kiện xảy ra. | Dựng timeline sự kiện, có clock uncertainty. |
-| **observedAt/ingestedAt** | Collector nhận sự kiện. | Tính ingestion delay và phát hiện event đến trễ. |
-| **appliedAt** | Thay đổi đã được áp ở source/target theo semantics. | Đo connector provisioning, khác PEP verification. |
-| **verifiedAt** | Target/PEP đã có bằng chứng thực thi đúng yêu cầu. | Tính verified revoke latency. |
-| **reportPeriodStart/End** | Cửa sổ chọn cohort hoặc events. | Giữ nhất quán mẫu số. |
-| **dataAsOf** | Thời điểm snapshot dữ liệu mới nhất đã dùng. | Giải thích báo cáo tạm thời/chốt. |
-| **generatedAt** | Thời điểm chạy job tổng hợp. | Audit sản xuất báo cáo, không thay as-of. |
+| Timestamp | Meaning | Purpose |
+|---|---|---|
+| **effectiveAt** | HRIS/policy timestamp when access must begin or end. | Compute JML SLAs and residual access. |
+| **occurredAt** | When producer reports event happened. | Build event timelines, noting clock uncertainty. |
+| **observedAt/ingestedAt** | When collector received the event. | Measure ingestion lag and catch late arrivals. |
+| **appliedAt** | Change applied at source/target per semantics. | Measure connector provisioning, distinct from PEP verification. |
+| **verifiedAt** | Target/PEP produced proof of compliant enforcement. | Compute verified revocation latency. |
+| **reportPeriodStart/End** | Window selecting cohorts or events. | Keep denominators consistent. |
+| **dataAsOf** | Latest data snapshot included. | Explain provisional vs finalized reports. |
+| **generatedAt** | When aggregation job ran. | Report generation audit; never substitutes for as-of. |
 
-### Kỳ báo cáo không đồng nghĩa thời điểm hoàn tất
+### Reporting Period Differs from Completion Time
 
-Giả sử Leaver có effectiveAt vào **23:59 cuối tháng**, còn target được verify DENY lúc **00:05 đầu tháng kế tiếp**. Báo cáo theo **Leaver effectiveAt cohort** phải giữ subject đó trong mẫu số tháng trước và cập nhật kết quả **verified late/within SLA** theo policy. Không chuyển subject sang tháng sau chỉ vì verifiedAt nằm ở tháng sau.
+Suppose a Leaver has `effectiveAt` at **23:59 on month-end**, and target DENY verifies at **00:05 the next month**. Reports grouped by **Leaver effectiveAt cohort** must keep that subject in the prior month's denominator and update the outcome as **verified late/within SLA** per policy. Never shift the subject to next month merely because `verifiedAt` landed next month.
 
-### Timezone và dữ liệu đến muộn
+### Timezones and Late Data
 
-- Lưu timestamps theo UTC/offset rõ và hiển thị timezone theo nhu cầu người đọc; công bố timezone của báo cáo.
-- Dùng half-open interval: **start <= effectiveAt < end** để không đếm trùng biên kỳ.
-- Dữ liệu đến trễ có thể cần **provisional report** và **finalized snapshot** sau watermark/cutoff công bố.
-- Báo cáo đã phát hành cần có **reportVersion**, snapshot hash/reference và correction/appendix thay vì âm thầm thay số lịch sử.
-- Khi đồng hồ producer lệch hoặc độ phân giải kém, nêu **clock uncertainty**; không báo SLA chính xác tới millisecond một cách giả tạo.
-- Rehire hoặc một subject có hai employment epochs trong cùng kỳ cần dùng khóa cohort đúng.
+- Store timestamps in UTC/explicit offsets and render per reader timezone; disclose report timezone.
+- Use half-open intervals: **`start <= effectiveAt < end`** to prevent double counting period boundaries.
+- Late data may require **provisional reports** and **finalized snapshots** past a published watermark/cutoff.
+- Published reports need a **reportVersion**, snapshot hash/reference, and corrections/appendices rather than silently mutating historical numbers.
+- When producer clocks skew or lack granularity, disclose **clock uncertainty**; never publish fake millisecond SLA precision.
+- Rehires or subjects with two employment epochs in one period require accurate cohort keys.
 
-## 9. Danh mục báo cáo monitoring theo trường hợp sử dụng
+## 9. Catalog of Monitoring Reports by Use Case
 
-| Report | Câu hỏi chính | Đơn vị và bằng chứng quan trọng |
-| --- | --- | --- |
-| **Identity inventory** | Có bao nhiêu human/non-human identities, trạng thái/owner ra sao? | Principal/account IDs, owner, mapping, last reviewed. |
-| **Joiner activation** | Người mới được cấp đúng quyền, đúng thời điểm không? | Joiner epoch × required target, effectiveAt và verified ALLOW. |
-| **Mover entitlement delta** | Quyền cũ đã gỡ, quyền mới đúng approval chưa? | Subject × target × entitlement, SoD và PEP checks. |
-| **Leaver deprovision** | Còn account/token/PAT hiệu lực sau offboarding? | Leaver cohort × required access paths, verified DENY. |
-| **Access request/approval** | Quyền được cấp đúng thẩm quyền và đúng scope? | RequestItem, decision, role snapshot, target readback. |
-| **Access review** | Quyền được xác nhận lại/thu hồi theo review? | ReviewItem, reviewer/decision và execution evidence. |
-| **Privileged access/JIT** | Privileged grants có TTL, SoD, session audit và revoke? | Activation × target, approval và target DENY sau expiry. |
-| **Authentication/SSO/MFA** | Lỗi đăng nhập, MFA fatigue, step-up, risky sessions? | Authentication events, IdP health, reason codes. |
-| **Token/session lifecycle** | Token cũ còn dùng được sau revoke/Leaver? | AS grant/token refs + RS decision. |
-| **Service/workload identities** | Account phi con người có owner, scope và credential hợp lệ? | Workload principal × target grant/trust. |
-| **Connector/SCIM health** | Request/ACK/readback/verification có trễ và lỗi? | Logical operation, attempt, target state. |
-| **RBAC/ABAC drift/SoD** | Role/attribute/tenant mismatch hoặc xung đột nhiệm vụ? | Policy evaluation, effective rights, transaction history. |
-| **Coverage/data quality** | Target nào không có telemetry/probe hoặc mapping đáng tin? | Approved target catalog × observed coverage. |
-| **Residual access/incidents** | Những đường đã bị yêu cầu thu hồi nhưng còn ALLOW? | Actual PEP outcomes, no-side-effect/commit evidence. |
+| Report | Primary Question | Unit and Key Evidence |
+|---|---|---|
+| **Identity inventory** | How many human/non-human identities, statuses, owners? | Principal/account IDs, owner, mapping, last reviewed. |
+| **Joiner activation** | Were hires granted right permissions at the right time? | Joiner epoch × required targets, effectiveAt, verified ALLOW. |
+| **Mover entitlement delta** | Old rights removed, new rights properly approved? | Subject × target × entitlement, SoD, PEP checks. |
+| **Leaver deprovision** | Do active accounts/tokens/PATs remain post-offboarding? | Leaver cohort × required access paths, verified DENY. |
+| **Access request/approval** | Were rights granted with proper authority and scope? | RequestItem, decision, role snapshot, target readback. |
+| **Access review** | Were rights re-certified/revoked per review? | ReviewItem, reviewer/decision, execution evidence. |
+| **Privileged access/JIT** | Do privileged grants enforce TTL, SoD, session audit, revoke? | Activation × target, approval, target DENY post-expiry. |
+| **Authentication/SSO/MFA** | Login errors, MFA fatigue, step-up, risky sessions? | Auth events, IdP health, reason codes. |
+| **Token/session lifecycle** | Do old tokens still work after revoke/Leaver? | AS grant/token refs + RS decisions. |
+| **Service/workload identities** | Do non-human accounts have valid owners, scopes, credentials? | Workload principal × target grants/trusts. |
+| **Connector/SCIM health** | Are requests/ACKs/readbacks/verifications lagging or failing? | Logical operations, attempts, target states. |
+| **RBAC/ABAC drift/SoD** | Role/attribute/tenant mismatches or duty conflicts? | Policy evaluation, effective rights, transaction history. |
+| **Coverage/data quality** | Which targets lack telemetry/probes or reliable mappings? | Approved target catalog × observed coverage. |
+| **Residual access/incidents** | Which paths marked for revocation still ALLOW? | Actual PEP outcomes, no-side-effect/commit evidence. |
 
-Không phải báo cáo nào cũng có chu kỳ giống nhau. **Residual ALLOW critical** phải đi qua alert và incident ngay, không chỉ chờ tổng hợp báo cáo cuối tuần.
+Reports do not share the same cadence. **Critical residual ALLOW** must trigger alerts and incidents immediately rather than waiting for weekly reports.
 
-## 10. Báo cáo Joiner: đúng người, đúng ngày, đúng quyền
+## 10. Joiner Reporting: Right Person, Right Day, Right Permissions
 
-Một báo cáo Joiner tốt không chỉ tính số account được tạo; cần xem **activation readiness** và mức độ cấp quyền theo baseline phê duyệt.
+Good Joiner reporting counts more than created accounts; it measures **activation readiness** and alignment with approved baseline privileges.
 
-### Cohort và các trạng thái
+### Cohort and States
 
-**Cohort:** những Joiner có HRIS employment effectiveAt thuộc kỳ đo, được nối bằng stable subject/employment epoch. **Required targets:** từ chính sách onboarding/role/location/contract, không lấy số tài khoản đã tạo làm mẫu số.
+**Cohort:** Joiners whose HRIS employment `effectiveAt` falls in the period, keyed by stable subject/employment epoch. **Required targets:** derived from onboarding/role/location/contract policies, never using created accounts as the denominator.
 
-| Trường hợp | Báo cáo cần thể hiện |
-| --- | --- |
-| Account tạo trước start date để chuẩn bị thiết bị. | PRE_PROVISIONED, không tự coi early provisioning là vi phạm. |
-| User được phép truy cập dữ liệu nhạy cảm trước effectiveAt trái policy. | EARLY_ACCESS violation candidate. |
-| Joiner ACTIVE, 7/8 target có quyền cần thiết. | PARTIAL_PROVISIONING; target thứ 8 có owner/remediation. |
-| SCIM trả 201 nhưng app login chưa hoạt động. | APPLIED_UNVERIFIED; không gọi READY nếu policy cần positive test. |
-| User được cấp group admin ngoài approved baseline. | EXCESS_ENTITLEMENT finding, kể cả mọi target khác đã sẵn sàng. |
-| Chưa xác minh danh tính/enrollment cần thiết. | IDENTITY_PROOFING/ENROLLMENT_GAP, không báo pass vì account tồn tại. |
+| Case | What the Report Must Show |
+|---|---|
+| Account created pre-start date for device prep. | `PRE_PROVISIONED`; never treat early provisioning alone as a violation. |
+| User allowed sensitive data access pre-effectiveAt against policy. | `EARLY_ACCESS` violation candidate. |
+| Joiner ACTIVE, 7/8 targets have needed permissions. | `PARTIAL_PROVISIONING`; 8th target has owner/remediation. |
+| SCIM returns 201 yet app login fails. | `APPLIED_UNVERIFIED`; do not mark READY if policy requires positive test. |
+| User granted admin group outside approved baseline. | `EXCESS_ENTITLEMENT` finding, even if all other targets are ready. |
+| Lacks required identity proofing/enrollment. | `IDENTITY_PROOFING/ENROLLMENT_GAP`; never report pass just because account exists. |
 
-### Các KPI gợi ý
+### Suggested KPIs
 
-- **On-time activation rate:** Joiners có mọi quyền thiết yếu hoạt động theo deadline, không vượt quyền, trên số Joiners có yêu cầu đầy đủ.
-- **Missing entitlement instances:** số subject–target–entitlement thiếu so với desired state.
-- **Early-access violations:** privileged access được PEP ALLOW trước effectiveAt trái policy.
-- **Excess grants:** quyền hiệu lực ngoài baseline/approved exceptions.
-- **Time to readiness:** từ thời điểm có đủ eligibility/approval đến verified readiness; định nghĩa clock start tách khỏi thời điểm HRIS tạo bản ghi.
-- **Joiner verification coverage:** số required paths đã kiểm được/ tổng required paths.
+- **On-time activation rate:** Joiners with all essential rights working by deadline and no excess rights ÷ Joiners with complete requirements.
+- **Missing entitlement instances:** count of subject–target–entitlements missing vs desired state.
+- **Early-access violations:** privileged accesses PEP ALLOWed before effectiveAt violating policy.
+- **Excess grants:** effective rights outside baselines/approved exceptions.
+- **Time to readiness:** from complete eligibility/approval to verified readiness; define clock start separately from when HRIS created the record.
+- **Joiner verification coverage:** verified required paths ÷ total required paths.
 
-**Không tối ưu chỉ cho nhanh cấp quyền:** một onboarding “đúng hạn” nhưng vô tình cấp admin toàn tenant là thất bại bảo mật.
+**Do not optimize solely for provisioning speed:** an "on-time" onboarding that accidentally grants tenant-wide admin is a security failure.
 
-## 11. Báo cáo Mover: đối chiếu delta và quyền chồng lấn
+## 11. Mover Reporting: Reconciling Deltas and Overlapping Rights
 
-Một Mover có ít nhất ba nhóm entitlement: **toRevoke, toKeep và toGrant**. Báo cáo phải đối soát **đúng phần delta**, tránh coi thay role thành công khi old grants vẫn tồn tại.
+A Mover involves at least three entitlement groups: **toRevoke, toKeep, and toGrant**. Reports must reconcile **exact deltas**, avoiding marking role changes successful while old grants linger.
 
 ~~~mermaid
 flowchart LR
@@ -332,50 +332,50 @@ flowchart LR
     S --> R["Mover report: verified / partial / residual"]
 ~~~
 
-### Ví dụ Mover từ Sales sang Finance
+### Example: Mover from Sales to Finance
 
-| Entitlement | Trước Mover | Desired sau Mover | Phép kiểm |
-| --- | --- | --- | --- |
-| sales.crm.customer.write | ALLOW | REVOKE | API CRM DENY, kiểm old PAT/local role. |
-| sales.analytics.read | ALLOW | KEEP nếu owner xác nhận | Vẫn ALLOW trong phạm vi được duyệt. |
-| finance.invoice.read | DENY | GRANT | Finance API ALLOW đúng tenant. |
-| finance.payment.approve | DENY | PENDING_APPROVAL | Không tự ALLOW chỉ vì role Finance. |
-| cloud.iam.admin | DENY | DENY | Kiểm không có privilege path bất thường. |
+| Entitlement | Pre-Mover | Desired Post-Mover | Check |
+|---|---|---|---|
+| `sales.crm.customer.write` | ALLOW | REVOKE | CRM API DENY; check old PATs/local roles. |
+| `sales.analytics.read` | ALLOW | KEEP if owner confirms | Still ALLOW within approved scope. |
+| `finance.invoice.read` | DENY | GRANT | Finance API ALLOW for right tenant. |
+| `finance.payment.approve` | DENY | PENDING_APPROVAL | Do not auto-ALLOW just for holding Finance role. |
+| `cloud.iam.admin` | DENY | DENY | Verify no abnormal privilege paths exist. |
 
-### Nhìn SoD đúng
+### Viewing SoD Properly
 
-Một người chuyển từ **Payment Creator** sang **Payment Approver** có thể giữ JWT chứa role cũ cho tới expiry nếu RS không kiểm current state. Nếu quyền Approver mới được kích hoạt trong khi Creator cũ vẫn ALLOW, báo cáo phải hiển thị **SoD overlap exposure**. Ngay cả khi role cũ đã gỡ, **transaction-level SoD** vẫn cấm user duyệt payment từng tự tạo.
+Someone moving from **Payment Creator** to **Payment Approver** may keep a JWT carrying the old role until expiry if RS ignores current state. If the new Approver role activates while Creator remains ALLOW, reports must show **SoD overlap exposure**. Even after the old role is removed, **transaction-level SoD** still bars users from approving payments they originally created.
 
-### KPI gợi ý
+### Suggested KPIs
 
-- **Mover verified revoke rate** trên các old entitlement paths bắt buộc.
-- **Unauthorized overlap duration** của cặp role/action xung đột theo effective access.
-- **Wrong grants/failed scope reduction**, kèm approval snapshot.
-- **Target convergence latency** từ policy effectiveAt tới actual PEP state.
-- **Token/session residual access count**: old role action vẫn ALLOW sau revoke.
-- **Unverified mapping/coverage** cho app legacy, không xóa khỏi mẫu số.
+- **Mover verified revoke rate** across mandatory old-entitlement paths.
+- **Unauthorized overlap duration** of conflicting role/action pairs in effective access.
+- **Wrong grants/failed scope reduction**, paired with approval snapshots.
+- **Target convergence latency** from policy effectiveAt to actual PEP state.
+- **Token/session residual access count**: old role actions still ALLOWed post-revoke.
+- **Unverified mapping/coverage** for legacy apps, never dropped from denominators.
 
-**Một event “ROLE_CHANGED” không đủ làm mẫu số chuẩn** nếu nhiều quyền/target cần đổi và một người có nhiều employment/access epochs.
+One `ROLE_CHANGED` event does not make an accurate denominator if multiple permissions/targets must change or one person holds multiple employment/access epochs.
 
-## 12. Báo cáo Leaver: tiêu chí đóng là verified deprovision
+## 12. Leaver Reporting: Closure Criterion Is Verified Deprovisioning
 
-Leaver thường là báo cáo rủi ro quan trọng nhất. Cần phân biệt **disable account**, **revoke entitlement**, **terminate/restrict token/session** và **evidence của quyền hiệu lực**.
+Leaver is usually the highest-risk report. Distinguish **account disablement**, **entitlement revocation**, **token/session termination/restriction**, and **effective access evidence**.
 
-### Mẫu trạng thái báo cáo theo từng đường truy cập
+### Per-Access-Path Report Statuses
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
-| --- | --- | --- |
-| **NOT_STARTED** | Chưa gửi revoke hoặc chưa đến effectiveAt. | Theo deadline/owner. |
-| **REQUESTED** | Đã gửi yêu cầu/connector queued. | Theo dõi retries/backlog. |
-| **APPLIED** | IdP/SCIM/target nhận thay đổi. | Chưa được báo VERIFIED. |
-| **READBACK_CONFIRMED** | Config/grant không còn theo target state. | Cần xác minh token/session/PEP behavior theo capability. |
-| **VERIFIED_DENY** | Access path bị thu hồi đã bị PEP từ chối đúng policy, có positive control/no forbidden side effects. | Đếm pass cho path tương ứng. |
-| **RESIDUAL_ALLOW** | PEP vẫn cho thực hiện action cũ. | Containment, incident/remediation, SLA risk. |
-| **UNVERIFIED** | Không có telemetry/negative proof, target outage hoặc mapping chưa tin cậy. | Đếm coverage gap, không tính success. |
-| **EXCEPTION_APPROVED** | Có ngoại lệ được owner/risk approve với scope và expiry. | Báo tách riêng, không hòa vào verified deny. |
-| **FAILED** | Connector/target báo lỗi có ý nghĩa. | Escalation và retry theo runbook. |
+| Status | Meaning | Handling |
+|---|---|---|
+| **NOT_STARTED** | Revoke not yet sent or effectiveAt not reached. | Track deadline/owner. |
+| **REQUESTED** | Request dispatched/connector queued. | Track retries/backlog. |
+| **APPLIED** | IdP/SCIM/target accepted change. | Must not report VERIFIED yet. |
+| **READBACK_CONFIRMED** | Config/grant absent per target state. | Verify token/session/PEP behavior per capabilities. |
+| **VERIFIED_DENY** | Revoked access path denied by PEP per policy, with positive control/no forbidden side effects. | Count as pass for that path. |
+| **RESIDUAL_ALLOW** | PEP still executes old action. | Containment, incident/remediation, SLA risk. |
+| **UNVERIFIED** | Missing telemetry/negative proof, target outage, or untrusted mapping. | Count as coverage gap, not success. |
+| **EXCEPTION_APPROVED** | Owner/risk-approved exception with scope and expiry. | Report separately; never blend into verified deny. |
+| **FAILED** | Connector/target returned substantive error. | Escalate and retry per runbook. |
 
-### Ví dụ tách workflow với security outcomes
+### Separating Workflow Completion from Security Outcomes
 
 ~~~text
 Leavers effective this week                    : 100
@@ -390,184 +390,184 @@ Required-path verification coverage           : 405/420
 Overall "all required paths verified"         : NOT MET
 ~~~
 
-**Đây là số liệu giả định để minh họa, không phải số đo hệ thống thật.** Nếu hệ thống chỉ đếm **405 paths verified** nhưng báo “100% Leavers safe”, đó là kết luận vượt quá bằng chứng.
+**Hypothetical figures illustrating the gap, not real enterprise metrics.** Counting **405 verified paths** and claiming "100% Leavers safe" goes beyond what the evidence supports.
 
-### Leaver có thể liên quan nhiều credential
+### Leavers Can Involve Many Credentials
 
-- IdP/SSO sessions và app-local sessions.
-- OAuth access tokens đã phát, refresh grants; JWT có thể còn exp.
-- SaaS PAT/API keys không quản lý chung với OAuth.
-- VPN, PAM activations, DB roles/session, cloud federation.
-- Direct ACL và group-based roles bên ứng dụng.
-- Quyền đọc vault, sửa CI/CD/repository cho service credentials.
-- Workload chính đang hoạt động hợp lệ nhưng **nhân viên owner** cần bị gỡ quyền và bàn giao.
+- IdP/SSO sessions and app-local sessions.
+- Issued OAuth access tokens, refresh grants; JWTs still holding `exp`.
+- SaaS PATs/API keys managed outside OAuth infrastructure.
+- VPN, PAM activations, DB roles/sessions, cloud federation.
+- Application-side direct ACLs and group-based roles.
+- Rights to read vaults or edit CI/CD/repos holding service credentials.
+- Workloads still running validly where the **human owner** needs permissions removed and handed over.
 
-**Không xóa một workload còn được phê duyệt chỉ vì owner nhân sự nghỉ**, nhưng phải ghi rõ owner mới, quyền cá nhân cũ và nhu cầu rotate credentials.
+**Never delete an approved workload solely because its human owner left**, yet record new owners, removed personal access, and credential rotation needs.
 
-## 13. Báo cáo về quyền truy cập tồn dư: residual access
+## 13. Residual Access Reporting
 
-**Residual access** là quyền hiệu lực còn tồn tại sau khi một chính sách/event yêu cầu quyền đó không còn, thường do **JWT/session còn hạn, local ACL, cache, connector lag, app-specific PAT, trust stale, mis-provisioning** hoặc đường thực thi không gọi PEP.
+**Residual access** is effective permission persisting after a policy/event required it to end, typically caused by **unexpired JWTs/sessions, local ACLs, caches, connector lag, app-specific PATs, stale trusts, mis-provisioning**, or execution paths bypassing PEPs.
 
-### Nguồn tín hiệu cần liên kết
+### Signals to Correlate
 
-1. **Effective event** từ HRIS/IGA hoặc expiry policy.
-2. **Desired revoked permission set** theo subject/target/action/resource.
-3. **Connector/IdP/SCIM events** cùng operationId/correlationId.
-4. **Target readback** vai trò/credential/account status.
-5. **Token issuance/introspection/session events** khi có và được phép.
-6. **API/PEP decision** đúng subject, action, tenant và thời điểm.
-7. **Business commit outcome** để biết có xảy ra side effect.
-8. **Exception/incident state** và owner đúng.
+1. **Effective event** from HRIS/IGA or expiry policy.
+2. **Desired revoked permission set** by subject/target/action/resource.
+3. **Connector/IdP/SCIM events** sharing operationId/correlationId.
+4. **Target readback** of roles/credentials/account status.
+5. **Token issuance/introspection/session events** where available and permitted.
+6. **API/PEP decisions** matching subject, action, tenant, and timestamp.
+7. **Business commit outcomes** revealing whether side effects occurred.
+8. **Exception/incident state** and exact owner.
 
-### Phân biệt phát hiện và kết luận
+### Distinguishing Observations from Conclusions
 
-| Phát hiện | Đủ căn cứ để nói gì? |
-| --- | --- |
-| Leaver còn AUTH_SUCCESS ở IdP. | Có khả năng identity/session policy lệch; cần xác minh subject/authority. |
-| API có AUTHZ_DENY sau Leaver. | Đường request đã bị chặn; không phải access thành công. |
-| API có AUTHZ_ALLOW sau effectiveAt. | Một path được cho phép theo log; kiểm provenance, business effects, exception và scope. |
-| API HTTP 503 khi test. | Không xác minh được authorization; không tính VERIFIED_DENY. |
-| SCIM 204 và local PAT vẫn export được. | Quyền tồn dư thực tế trên đường local PAT. |
-| Không có log API cả tuần. | Chưa biết API có hành vi hay không, không có nghĩa không còn quyền. |
+| Observation | What Can Be Substantiated? |
+|---|---|
+| Leaver gets `AUTH_SUCCESS` at IdP. | Potential identity/session policy drift; verify subject/authority. |
+| API logs `AUTHZ_DENY` post-Leaver. | Request path was blocked; not successful access. |
+| API logs `AUTHZ_ALLOW` post-effectiveAt. | One path permitted per logs; check provenance, business effects, exceptions, scope. |
+| API HTTP 503 during test. | Authorization unverifiable; do not count as `VERIFIED_DENY`. |
+| SCIM 204 yet local PAT still exports. | Actual residual access via local PAT path. |
+| Zero API logs all week. | Unknown whether API saw traffic; does not mean access is gone. |
 
-### Ưu tiên theo rủi ro
+### Prioritize by Risk
 
-Một token read-only cho tài nguyên công khai và một privileged account cross-tenant có quyền xóa dữ liệu không nên được cộng bằng cùng một **“1 residual credential”** trong bảng tổng hợp duy nhất. Nên hiển thị **risk tier, data sensitivity, blast radius, exploitability, duration và owner**, đồng thời giữ count thô để kiểm toán.
+A read-only token on public resources and a cross-tenant privileged account able to delete data should not simply sum as **"1 residual credential"** in a single summary table. Display **risk tier, data sensitivity, blast radius, exploitability, duration, and owner**, while keeping raw counts for audit.
 
-## 14. Access request, RBAC/ABAC, SoD và access-review reporting
+## 14. Access Request, RBAC/ABAC, SoD, and Access-Review Reporting
 
-### Approval-to-effective-right reconciliation
+### Approval-to-Effective-Right Reconciliation
 
-Các thực thể khác nhau cần được báo cáo rõ:
+Separate entities clearly in reports:
 
-| Đối tượng | Trường cần lưu | Ý nghĩa |
-| --- | --- | --- |
-| **Access request** | requestId, requester, beneficiary, resource, requested scope. | Nhu cầu ban đầu. |
-| **Approval** | approver identity, decision, policyVersion, timestamp. | Quyết định có thẩm quyền. |
-| **Approved entitlement snapshot** | roles/actions/tenant, TTL, conditions, version. | Quyền được phép cấp. |
-| **Provisioning operation** | operationId, target, status, attempt. | Bước thực thi, có thể retry. |
-| **Actual target state** | role membership/direct ACL/current configuration. | Grant đang tồn tại. |
-| **Effective authorization** | verified actor/action/resource/context và ALLOW/DENY. | Quyền có được thực thi ở PEP. |
-| **Access review item** | reviewer, KEEP/REVOKE/EXCEPTION, dueAt. | Quyền còn hợp lệ không. |
-| **Review remediation evidence** | appliedAt, target readback, verifiedAt. | Quyết định REVOKE đã tác động chưa. |
+| Object | Fields to Store | Meaning |
+|---|---|---|
+| **Access request** | requestId, requester, beneficiary, resource, requested scope. | Initial demand. |
+| **Approval** | approver identity, decision, policyVersion, timestamp. | Authoritative decision. |
+| **Approved entitlement snapshot** | roles/actions/tenant, TTL, conditions, version. | Permitted grants. |
+| **Provisioning operation** | operationId, target, status, attempt. | Execution step, may retry. |
+| **Actual target state** | role membership/direct ACL/current config. | Existing grant. |
+| **Effective authorization** | verified actor/action/resource/context and ALLOW/DENY. | Rights enforced at PEP. |
+| **Access review item** | reviewer, KEEP/REVOKE/EXCEPTION, dueAt. | Whether rights remain valid. |
+| **Review remediation evidence** | appliedAt, target readback, verifiedAt. | Whether REVOKE decisions took effect. |
 
-### Các báo cáo cần hỗ trợ
+### Reports to Support
 
-- **Self-approval violations:** requester/beneficiary/approver trùng stable subject khi SoD cấm.
-- **Unapproved privileged grants:** có role/quyền tại target nhưng không có approved snapshot tương ứng.
-- **Review decisions pending execution:** reviewer chọn REVOKE nhưng connector/PEP chưa DENY.
-- **Review coverage & aging:** những items đến hạn/chậm hạn, reviewer delegation và exceptions còn hiệu lực.
-- **RBAC role drift:** role cấu hình khác danh mục/phê duyệt.
-- **ABAC policy gaps:** PEP không kiểm tenant/resource classification, subject lifecycle hoặc dynamic conditions theo policy.
-- **Transaction-level SoD:** nhân viên có role mới nhưng vẫn là người tạo payment lịch sử, không được tự duyệt.
+- **Self-approval violations:** requester/beneficiary/approver share stable subjects where SoD forbids.
+- **Unapproved privileged grants:** target holds roles/rights lacking matching approved snapshots.
+- **Review decisions pending execution:** reviewer selected REVOKE yet connector/PEP has not DENIED.
+- **Review coverage & aging:** due/overdue items, reviewer delegations, active exceptions.
+- **RBAC role drift:** role definitions differing from catalog/approvals.
+- **ABAC policy gaps:** PEPs failing to enforce tenant/resource classification, subject lifecycle, or dynamic policy conditions.
+- **Transaction-level SoD:** employee holds new role yet created historical payments and cannot self-approve them.
 
-**Quyền đã được reviewer KEEP không tự hợp thức hóa mọi grant phát sinh ngoài approval**, nhất là role admin hoặc quyền trên tenant khác. Đồng thời, một review item REVOKE chưa thực thi cần báo **PENDING_REMEDIATION**, không hòa vào “campaign completed”.
+**A reviewer marking KEEP does not legitimize out-of-band grants**, especially admin roles or cross-tenant rights. Likewise, unexecuted REVOKE review items must report **`PENDING_REMEDIATION`**, not blend into "campaign completed."
 
 
-## 15. Báo cáo privileged access, PAM/JIT và vi phạm SoD
+## 15. Privileged Access, PAM/JIT, and SoD Violation Reporting
 
-Quyền privileged có thể được **kích hoạt ngắn hạn**, nhưng nguồn quyền trực tiếp và session còn sống có thể tồn tại ngoài thời gian yêu cầu. Báo cáo phải dùng **effective privilege**, không chỉ số ticket JIT được phê duyệt.
+Privileged permissions may be **short-lived activations**, yet direct grants and live sessions can outlast requested windows. Reports must measure **effective privilege**, not merely approved JIT ticket counts.
 
-| Nhóm đo | Dữ liệu | Cảnh báo |
-| --- | --- | --- |
-| **Standing admin grants** | Principal × target × admin action/grant không có expiry ngắn hạn. | Quyền tồn tại lâu, không owner hoặc không approved. |
-| **JIT activation** | Request, approver, scope, start/end, reason, session. | Activation ngoài change window hoặc tự phê duyệt. |
-| **JIT expiry enforcement** | Target grant readback và API/role-assumption DENY sau expiry. | Expired in PAM but still ALLOW at target. |
-| **Break-glass usage** | Emergency identity, approver/incident, action, reason, post-use review. | Dùng không incident hoặc không có hậu kiểm. |
-| **Sensitive credential use** | Secret/key access, token issuance, role assume. | Human owner Leaver vẫn có thể đọc service keys. |
-| **SoD** | Creator/Approver, grantor/reviewer, policy editor/auditor. | Một effective controller kiểm soát cả hai nhánh. |
-| **Session recording coverage** | Các privileged sessions được yêu cầu có protected audit. | Đường direct API/SSH bypass recording. |
+| Measurement Group | Data | Alerts |
+|---|---|---|
+| **Standing admin grants** | Principal × target × admin actions/grants without short expiry. | Long-lived, ownerless, or unapproved privileges. |
+| **JIT activations** | Request, approver, scope, start/end, reason, sessions. | Activations outside change windows or self-approved. |
+| **JIT expiry enforcement** | Target grant readback and API/role-assumption DENY post-expiry. | Expired in PAM yet still ALLOW at target. |
+| **Break-glass usage** | Emergency identity, approver/incident, actions, reason, post-use review. | Used without incident or lacking post-review. |
+| **Sensitive credential use** | Secret/key accesses, token issuances, role assumptions. | Leaver human owners still able to read service keys. |
+| **SoD** | Creator/Approver, grantor/reviewer, policy editor/auditor. | One effective controller controls both sides. |
+| **Session recording coverage** | Required privileged sessions having protected audits. | Direct API/SSH paths bypassing recording. |
 
-### Số giờ đặc quyền (privilege-hours)
+### Privilege-Hours
 
-Một metric hữu ích khi có thời gian hiệu lực đáng tin:
+A useful metric when backed by reliable validity intervals:
 
 \[
 \text{PrivilegeHours} =
 \sum_i \text{durationHours}(\text{effective grant interval}_i)
 \]
 
-Cách đếm phải xác định **overlap**: cùng một principal có hai grants cho cùng action không nhất thiết nên tính gấp đôi thời gian **effective capability**, nhưng cả hai grants vẫn cần báo riêng vì là **hai đường cấp quyền**. Không sử dụng số giờ được **request** thay số giờ quyền thực tế **ALLOW**.
+Counting must handle **overlaps**: one principal holding two overlapping grants for the same action should not necessarily double-count **effective capability** hours, though both grants must report separately as **two permission paths**. Never use **requested** hours in place of actual **ALLOW** hours.
 
-### SoD ở mức quyền kiểm soát
+### Control-Level SoD
 
-Hai service accounts khác tên vẫn có thể do cùng một admin hoặc pipeline operator điều khiển. Báo cáo SoD cần nhìn **trust/assumeRole graph, người sửa workflow, người đọc secret** và approval authority, không chỉ so usernames. Khi phát hiện nguy cơ, cần owner review có bằng chứng, không tự khẳng định gian lận.
+Two differently named service accounts may be controlled by the same admin or pipeline operator. SoD reporting must trace **trust/assumeRole graphs, workflow editors, secret readers**, and approval authorities—not usernames alone. When risk appears, require evidenced owner reviews rather than assuming fraud automatically.
 
-## 16. Báo cáo IdP, SSO, MFA và risk-based access
+## 16. IdP, SSO, MFA, and Risk-Based Access Reporting
 
-Nhóm báo cáo xác thực giúp đánh giá **khả dụng, rủi ro và khả năng phục hồi**, nhưng không được đồng nhất đăng nhập thành công với quyền API.
+Authentication reports evaluate **availability, risk, and resilience**, yet must never equate login success with API permissions.
 
-### Các bảng đo có ích
+### Useful Measurement Tables
 
-| Metric | Diễn giải đúng | Điểm dễ đo sai |
-| --- | --- | --- |
-| **Authentication success/failure** | Số authentication attempts theo principal/client, reason code. | Một người có nhiều retries; số failures cao có thể do cấu hình. |
-| **MFA enrollment coverage** | Tỷ lệ identities thuộc scope có authenticator đạt policy. | Enrollment không chứng minh factor đã được dùng trong action critical. |
-| **Phishing-resistant usage** | Tỷ lệ yêu cầu risk tier cao dùng assurance hợp lệ. | amr=mfa không đủ chứng minh phishing resistance. |
-| **Step-up required/completed** | Số challenge phát hành, verified completion, fail/cancel/timeout. | Completion không tự là business authorization ALLOW. |
-| **Suspicious sign-in** | Risk engine detections có provenance/time/false-positive review. | IP/địa lý/NAT không đủ kết luận compromise. |
-| **SSO login failures by app** | Phân biệt IdP, SP, SAML/OIDC configuration drift. | Không gộp 401 API/403 authz thành IdP auth failure. |
-| **Factor recovery/changes** | Thay MFA, password reset, admin recovery, trusted approval. | Recovery có thể là đường bypass assurance. |
-| **Session age and revocation** | Session creation/termination, policy current state, active sessions. | Logout IdP không tự giết SP session/JWT đã phát. |
+| Metric | Proper Interpretation | Common Measurement Traps |
+|---|---|---|
+| **Authentication success/failure** | Auth attempts by principal/client, reason codes. | One user retrying repeatedly; high failures may be misconfiguration. |
+| **MFA enrollment coverage** | Share of in-scope identities with policy-compliant authenticators. | Enrollment does not prove the factor was used on critical actions. |
+| **Phishing-resistant usage** | Share of high-risk requests using compliant assurance. | `amr=mfa` alone does not prove phishing resistance. |
+| **Step-up required/completed** | Challenges issued, verified completions, fails/cancels/timeouts. | Completion does not equal business authorization ALLOW. |
+| **Suspicious sign-ins** | Risk-engine detections with provenance/timestamps/FP reviews. | IP/geo/NAT alone cannot prove compromise. |
+| **SSO login failures by app** | Separate IdP, SP, and SAML/OIDC config drift. | Never merge API 401/authz 403 into IdP auth failures. |
+| **Factor recovery/changes** | MFA changes, password resets, admin recoveries, trusted approvals. | Recovery can serve as an assurance bypass vector. |
+| **Session age and revocation** | Session creation/termination, current policy state, active sessions. | IdP logout does not kill SP sessions/issued JWTs. |
 
-### MFA và step-up trong báo cáo
+### MFA and Step-Up in Reports
 
-Một user có thể đã MFA lúc 08:00 nhưng phải reauthenticate bằng WebAuthn lúc 16:00 để duyệt payment. Cần xem **verified authentication time, required assurance, policy version và final PEP decision**, không lấy access token issuedAt hoặc refresh time làm bằng chứng xác thực mới.
+A user may complete MFA at 08:00 yet require WebAuthn reauthentication at 16:00 to approve a payment. Check **verified authentication time, required assurance, policy version, and final PEP decision**, rather than treating access token `issuedAt` or refresh times as fresh authentication proofs.
 
-Nếu hệ thống thiếu metric về **false-step-up** hoặc **factor recovery friction**, tổ chức có thể tăng challenge mà không tăng bảo mật. Báo cáo cần phân biệt **phishing attempts thật, user cancel, IdP outage, expired challenge, helpdesk recovery**.
+Without metrics tracking **false step-ups** or **factor recovery friction**, organizations risk piling on prompts without raising security. Reports should separate **real phishing attempts, user cancellations, IdP outages, expired challenges, and helpdesk recoveries**.
 
-## 17. Báo cáo OAuth access token, refresh token và phiên
+## 17. OAuth Access Token, Refresh Token, and Session Reporting
 
-Trong hệ thống dùng OAuth/OIDC, các thực thể **IdP session, RP session, authorization grant, refresh token và access token** có vòng đời khác nhau. Theo dõi chúng như một mục duy nhất “session revoked” thường gây báo cáo sai.
+In OAuth/OIDC systems, **IdP sessions, RP sessions, authorization grants, refresh tokens, and access tokens** follow distinct lifecycles. Tracking them under one label "session revoked" generates misleading reports.
 
-### Bộ tín hiệu token
+### Token Signal Set
 
-- **AS token issuance**: issuer, client, protected subjectRef, audience, scopes, expiry, grantRef, tokenRef nếu có.
-- **Refresh grant changes**: issued/rotated/revoked/reuse detected và owner/client context.
+- **AS token issuance**: issuer, client, protected subjectRef, audience, scopes, expiry, grantRef, tokenRef if any.
+- **Refresh grant changes**: issued/rotated/revoked/reuse detected and owner/client context.
 - **API JWT validation**: signature/issuer/audience/token type/exp/nbf outcomes, key/JWKS drift.
-- **Opaque token introspection**: active/inactive outcomes, cache/availability và fail-safe.
-- **Resource authorization**: action, tenant/resource, PEP ALLOW/DENY, current entitlement/policy.
-- **Revocation events**: effectiveAt/appliedAt, RS deny evidence, token cache stale, leftover sessions.
-- **App-local API keys/PATs**: inventory/revoke riêng nếu nằm ngoài OAuth infrastructure.
+- **Opaque token introspection**: active/inactive outcomes, cache/availability, and fail-safe behavior.
+- **Resource authorization**: action, tenant/resource, PEP ALLOW/DENY, current entitlements/policies.
+- **Revocation events**: effectiveAt/appliedAt, RS deny evidence, stale token caches, leftover sessions.
+- **App-local API keys/PATs**: inventoried/revoked separately if outside OAuth infrastructure.
 
-### Tách token lỗi với quyền lỗi
+### Separating Token Errors from Permission Errors
 
-| API event | Loại kết quả | Gợi ý báo cáo |
-| --- | --- | --- |
-| JWT expired/invalid audience. | Authentication/token validation reject. | Lỗi client token flow, token misuse hoặc config. |
-| Valid token, insufficient scope. | Authorization DENY. | Scope/grant mismatch theo approved access. |
-| Valid token, cross-tenant object. | Resource authorization DENY. | PEP đang chặn; điều tra intent theo context. |
-| Valid old token, user Leaver, API vẫn ALLOW. | Residual effective access. | Critical review, containment và evidence. |
-| Refresh token revoked nhưng JWT cũ ALLOW. | New issuance blocked, old access remains. | Tách hai bước; đo revocation latency. |
-| API 503 khi probe old token. | Target unavailable/unknown. | UNVERIFIED, không coi là DENY. |
+| API Event | Outcome Type | Reporting Guidance |
+|---|---|---|
+| Expired JWT/invalid audience. | Authentication/token validation reject. | Client token flow error, token misuse, or config bug. |
+| Valid token, insufficient scope. | Authorization DENY. | Scope/grant mismatch against approved access. |
+| Valid token, cross-tenant object. | Resource authorization DENY. | PEP blocking properly; investigate intent by context. |
+| Valid old token, Leaver user, API still ALLOWs. | Residual effective access. | Critical review, containment, and evidence. |
+| Refresh token revoked yet old JWT ALLOWs. | New issuance blocked, old access remains. | Track two stages; measure revocation latency. |
+| API 503 during old-token probe. | Target unavailable/unknown. | UNVERIFIED, never count as DENY. |
 
-**Không ghi raw access/refresh tokens để ghép log**. Dùng protected token references/correlation theo issuer contract và access control, hoặc điều tra bằng controlled test tokens khi có thẩm quyền.
+**Never log raw access/refresh tokens to join logs.** Use protected token references/correlation per issuer contracts and access controls, or test with controlled test tokens where authorized.
 
-## 18. Báo cáo service accounts và non-human identities
+## 18. Service Account and Non-Human Identity Reporting
 
-Báo cáo IAM cần bao phủ cả **service principals, CI/CD identities, Kubernetes ServiceAccounts, batch accounts, máy và API clients**. “Không có người dùng tương tác” không đồng nghĩa rủi ro thấp.
+IAM reports must cover **service principals, CI/CD identities, Kubernetes ServiceAccounts, batch accounts, machines, and API clients**. "Non-interactive" does not mean low risk.
 
-| Chỉ số | Đơn vị | Cần kiểm |
-| --- | --- | --- |
-| **Owner coverage** | Workload principals có business/technical owner còn active. | Owner nhân sự Leaver, chuyển đội; ownerRef cần cập nhật. |
-| **Approved need/expiry** | Service identity có purpose, asset owner, review/expiry. | Orphan principal không có application hoặc target. |
-| **Broad grants** | IAM roles/API scopes/DB privileges vượt nhiệm vụ. | Effective permission, inheritance/assumeRole và wildcard. |
-| **Cross-environment trust** | Dev/staging principal có thể assume prod. | Issuer/subject/branch/namespace trust policy. |
-| **Credential posture** | Secret/key/cert age, expiry, rotation và old-key validity. | Rotate mới không revoke token/key cũ tức thời. |
-| **Token issuance anomalies** | App-only token ngoài lịch/run, audience/scope lạ. | Job schedule không phải time-bound entitlement. |
-| **Decommission verification** | Trust, grants, sessions, PATs và PEP DENY. | Xóa CronJob/VM không tự revoke OAuth client/DB login. |
-| **CI/CD control graph** | Ai sửa pipeline/repo/approval và có thể đọc secrets. | Một người điều khiển nhiều service accounts gây SoD conflict. |
-| **Batch reliability** | Expected runs, actual runs, retries, duplicate/timeout. | Missed run có thể bỏ sót nghiệp vụ dù quyền vẫn đứng. |
+| Metric | Unit | What to Check |
+|---|---|---|
+| **Owner coverage** | Workload principals with active business/technical owners. | Departed/transferred human owners; `ownerRef` needs updates. |
+| **Approved need/expiry** | Service identities with purpose, asset owner, review/expiry. | Orphan principals lacking applications or targets. |
+| **Broad grants** | IAM roles/API scopes/DB privileges exceeding duties. | Effective permissions, inheritance/assumeRole, wildcards. |
+| **Cross-environment trust** | Dev/staging principals able to assume prod. | Issuer/subject/branch/namespace trust policies. |
+| **Credential posture** | Secret/key/cert age, expiry, rotation, old-key validity. | Rotations not revoking old tokens/keys immediately. |
+| **Token issuance anomalies** | Off-schedule/off-run app-only tokens, odd audiences/scopes. | Job schedules are not time-bound entitlements. |
+| **Decommission verification** | Trusts, grants, sessions, PATs, and PEP DENY. | Deleting a CronJob/VM does not revoke OAuth clients/DB logins. |
+| **CI/CD control graph** | Who edits pipelines/repos/approvals and reads secrets. | One person controlling multiple service accounts creates SoD conflicts. |
+| **Batch reliability** | Expected runs, actual runs, retries, duplicates/timeouts. | Missed runs break business workflows even while permissions stay valid. |
 
-### Human owner Leaver khác workload Leaver
+### Human Owner Leaver Differs from Workload Leaver
 
-Nếu nhân viên sở hữu job nghỉ việc, **không tự xóa batch account đang phục vụ công việc hợp lệ**. Phải chuyển ownership, gỡ quyền repo/vault/CI/CD của người cũ, đánh giá secret rotation và xác minh service vẫn hoạt động đúng scope. Báo cáo cần **hai chiều:** human access revoked và workload continuity maintained.
+When a job's owning employee leaves, **never auto-delete batch accounts serving valid work**. Transfer ownership, strip the former employee's repo/vault/CI/CD access, evaluate secret rotation, and confirm the service still runs properly in scope. Reports must track **both dimensions**: human access revoked and workload continuity maintained.
 
-## 19. Báo cáo SCIM, provisioning connectors và reconciliation
+## 19. SCIM, Provisioning Connectors, and Reconciliation Reporting
 
-Một connector có thể **ACK** thao tác thành công nhưng target không thay đổi hoặc role/token khác vẫn còn. Cần tách độ tin cậy vận hành với quyền thực tế.
+A connector may **ACK** success while the target fails to update or other roles/tokens linger. Separate operational reliability from effective permissions.
 
-### Funnel theo logical operation
+### Logical Operation Funnel
 
 ~~~mermaid
 flowchart LR
@@ -582,79 +582,79 @@ flowchart LR
     V --> F
 ~~~
 
-| Metric | Định nghĩa | Cảnh báo |
-| --- | --- | --- |
-| **Queue lag** | Thời gian chờ từ eligible operation đến lần dispatch đầu. | Không tính pending approvals là connector lag. |
-| **Attempt rate** | Số attempts cho một logical operation. | Retry count không được xem thành nhiều revoke requests. |
-| **HTTP 429/5xx by target** | Rate limiting/network/provider errors. | Không auto-classify 404/409 cho mọi provider; xem semantics. |
-| **Dead-letter count/age** | Operations bị kẹt không xử lý tự động. | DLQ không được mất operation/subject correlation. |
-| **ACK rate** | Connector nhận phản hồi thành công theo contract. | Không phải target readback hoặc verified rate. |
-| **Readback rate** | Target state đúng desired snapshot. | Có thể chưa chặn JWT/SP sessions. |
-| **Verified enforcement rate** | Required access paths đã qua probe phù hợp. | Phụ thuộc coverage và target health. |
-| **Provisioning drift** | Actual roles khác desired/approved. | Manual out-of-band grants cần investigation. |
-| **Late event/replay** | Lifecycle revision cũ bị bỏ qua hoặc bị apply sai. | Regrant sau Leaver là sự cố. |
+| Metric | Definition | Alert |
+|---|---|---|
+| **Queue lag** | Wait time from eligible operation to first dispatch. | Do not count pending approvals as connector lag. |
+| **Attempt rate** | Attempts per logical operation. | Retry counts must not count as multiple revoke requests. |
+| **HTTP 429/5xx by target** | Rate limits/network/provider errors. | Never auto-classify 404/409 identically across providers; check semantics. |
+| **Dead-letter count/age** | Operations stuck without automated handling. | DLQs must preserve operation/subject correlation. |
+| **ACK rate** | Connector received success response per contract. | Neither target readback nor verified rate. |
+| **Readback rate** | Target state matches desired snapshot. | May still fail to block JWT/SP sessions. |
+| **Verified enforcement rate** | Required access paths passed appropriate probes. | Depends on coverage and target health. |
+| **Provisioning drift** | Actual roles differ from desired/approved. | Manual out-of-band grants require investigation. |
+| **Late event/replay** | Stale lifecycle revisions skipped or misapplied. | Regrants after Leaver are incidents. |
 
-**Không suy “connector response 200/204 = toàn bộ tài khoản đã an toàn”**. Khi target hỗ trợ SCIM nhưng không hỗ trợ API effective-access probe, phải ghi **coverage limitation** và áp control bù trừ được owner chấp nhận.
+**Never equate "connector response 200/204 = entire account is safe."** When a target supports SCIM yet lacks effective-access probing APIs, record the **coverage limitation** and apply owner-accepted compensating controls.
 
-## 20. Chất lượng dữ liệu, tính toàn vẹn và độ bao phủ
+## 20. Data Quality, Integrity, and Coverage
 
-Một KPI có thể bị lệch nghiêm trọng bởi **thiếu logs, mapping sai, clock drift, schema mismatch hoặc dữ liệu đến trễ**. Bản thân những hạn chế đó phải thành báo cáo riêng.
+A KPI can be severely skewed by **missing logs, bad mappings, clock drift, schema mismatches, or delayed data**. Those limitations themselves must become dedicated reports.
 
-### Các lớp chất lượng
+### Quality Dimensions
 
-1. **Completeness:** nguồn và required target nào gửi dữ liệu đầy đủ? Có missing intervals?
-2. **Validity:** eventType, schemaVersion, status, reference keys đúng contract?
-3. **Uniqueness:** eventId trùng do duplicate delivery hay hai business attempts thật?
-4. **Consistency:** HRIS trạng thái Leaver nhưng IdP ACTIVE, ERP still ALLOW?
-5. **Freshness:** dataAsOf, lag và TTL của risk/entitlement caches?
-6. **Provenance:** logs có trusted producer, cryptographic transport và traceability?
-7. **Temporal correctness:** time-valid subject mappings, lifecycle revision và clock quality?
-8. **Coverage:** các required targets/PEP/resource paths có probe hay telemetry thật?
-9. **Privacy/security:** credentials không lọt vào raw logs, query exports/dashboards?
-10. **Reproducibility:** cùng snapshot/policy/calculation version tái tạo đúng số không?
+1. **Completeness:** which sources and required targets report full data? Are there missing intervals?
+2. **Validity:** do eventType, schemaVersion, status, and reference keys match contracts?
+3. **Uniqueness:** are matching eventIds duplicate deliveries or real distinct business attempts?
+4. **Consistency:** HRIS says Leaver yet IdP is ACTIVE and ERP still ALLOWs?
+5. **Freshness:** `dataAsOf`, lag, and TTLs of risk/entitlement caches?
+6. **Provenance:** do logs have trusted producers, cryptographic transport, and traceability?
+7. **Temporal correctness:** time-valid subject mappings, lifecycle revisions, clock quality?
+8. **Coverage:** do required targets/PEPs/resource paths have real probes or telemetry?
+9. **Privacy/security:** are raw credentials kept out of raw logs, query exports, and dashboards?
+10. **Reproducibility:** do identical snapshots/policies/calculation versions yield identical numbers?
 
-### Báo cáo không được biến UNKNOWN thành PASS
+### Reports Must Never Turn UNKNOWN into PASS
 
-| Thiếu hụt | Cách ghi đúng |
-| --- | --- |
-| Target SaaS không có API audit. | TELEMETRY_UNAVAILABLE, risk owner và compensating control. |
-| Identity mapping chỉ dựa vào email. | UNVERIFIED_MAPPING; không tự gán hành vi cho nhân viên. |
-| Probe trả 503. | UNVERIFIED_OUTAGE, không tính policy DENY. |
-| Connector mất events trong 2 giờ. | INGESTION_GAP, affected window và completeness reduction. |
-| Source time lệch nhiều phút. | CLOCK_UNCERTAIN; SLA cần xét khoảng sai số. |
-| Event cũ đến sau báo cáo phát hành. | Late correction/version, không sửa âm thầm. |
-| Không xác định được owner của service principal. | OWNER_UNKNOWN và remediation. |
-| API chỉ log authorization ALLOW, không business commit. | ACTION_ALLOWED, business outcome UNKNOWN. |
+| Deficiency | Proper Recording |
+|---|---|
+| Target SaaS lacks audit API. | `TELEMETRY_UNAVAILABLE`, risk owner, compensating control. |
+| Identity mapping relies on email alone. | `UNVERIFIED_MAPPING`; never attribute actions automatically to staff. |
+| Probe returns 503. | `UNVERIFIED_OUTAGE`, do not count as policy DENY. |
+| Connector drops events for 2 hours. | `INGESTION_GAP`, affected window and reduced completeness. |
+| Source clock skewed by minutes. | `CLOCK_UNCERTAIN`; SLAs must account for error margins. |
+| Late event arrives after report release. | Late correction/version, never silent edits. |
+| Unable to determine service principal owner. | `OWNER_UNKNOWN` and remediation. |
+| API logs only authorization ALLOW, no business commit. | `ACTION_ALLOWED`, business outcome `UNKNOWN`. |
 
-### Sampled traces khác audit events
+### Sampled Traces Differ from Audit Events
 
-Distributed traces có thể bị sample để giảm chi phí. Không lấy **sampled spans** làm mẫu số kiểm toán cấp/thu hồi quyền nếu action critical phải được ghi đầy đủ. Monitoring cần phân biệt **sampling ratio, dropped event counters, audit delivery guarantees và các target không phát log**.
+Distributed traces are often sampled to save costs. Never use **sampled spans** as the audit denominator for permission grants/revocations where critical actions must be logged completely. Monitoring must distinguish **sampling ratios, dropped event counters, audit delivery guarantees, and unlogged targets**.
 
 
-## 21. Từ điển KPI: tên, đơn vị, mẫu số, thời gian và trách nhiệm
+## 21. KPI Dictionary: Name, Unit, Denominator, Time, and Accountability
 
-Mỗi metric nên có **data contract**. Các thuật ngữ như “Leaver completion”, “MFA compliant” hoặc “revoke success” dễ được hiểu khác nhau giữa HR, IAM, SOC và kiểm toán.
+Each metric requires a **data contract**. Terms like "Leaver completion," "MFA compliant," or "revoke success" are easily interpreted differently across HR, IAM, SOC, and Audit.
 
-| Metric | Đơn vị/đối tượng | Mẫu số đúng | Điều kiện đạt | Owner điển hình |
-| --- | --- | --- | --- | --- |
-| **Joiner readiness** | Joiner employment epoch | Cohort Joiners cần provisioning | All mandatory entitlements verified by deadline, no excess access. | IAM Ops/HR. |
-| **Mover revoke coverage** | Old-right access path | Tất cả paths bắt buộc phải revoke từ approved delta. | Verified DENY tại target. | IGA/App owner. |
-| **Leaver verified coverage** | Required access path | Tất cả Leaver paths bắt buộc trong inventory. | Verified DENY hoặc được phân loại riêng theo ngoại lệ policy. | IAM/Security. |
-| **Leaver all-target completion** | Leaver epoch | Cohort Leavers effective trong kỳ. | Tất cả required paths verified, không còn residual. | IAM Ops. |
-| **Revocation on-time rate** | Required revoked path/Leaver epoch, định nghĩa rõ | Những đường có SLA deadline đã đến hạn trong cohort. | verifiedAt <= deadline, mọi điều kiện chứng cứ đạt. | IAM/SRE. |
-| **Residual ALLOW rate** | Access path hoặc actual action | Scope đã bị revoke theo policy. | Có ALLOW sau effectiveAt ngoài approved exception. | SOC/App owner. |
-| **Access review closure** | Review item | Review items đến hạn. | Decision recorded và execution evidence nếu REVOKE. | Access Governance. |
-| **Privileged exception expiry** | Time-bound exception | Exceptions đang/đã đến hạn. | Được revoke/verified đúng thời gian. | PAM/Security. |
-| **MFA compliance** | In-scope human identity | Accounts bắt buộc có MFA theo policy. | Enrolled and validated policy-required authenticator; tách usage. | IdP team. |
-| **Service owner coverage** | Non-human identity | In-scope workload identities, gồm dormant. | Verified owner còn active và chịu trách nhiệm. | Platform/IAM. |
-| **Target reporting coverage** | Required target/path | Catalog nguồn/target bắt buộc, không chỉ observed logs. | Telemetry + verification capability đủ theo policy. | IAM/SRE. |
-| **Data freshness** | Producer/time window | Tất cả sources trong scope. | observedAt/dataAsOf trong SLO, không thiếu data window. | Data Platform. |
-| **SoD conflict count** | Conflict instance | Scope of effective roles/transactions được đánh giá. | Unresolved conflicts, có severity/owner. | Control owner. |
-| **Token grant hygiene** | OAuth app/client/subject grants | In-scope approved grants. | Đúng audience/scopes/expiry; stale grants được xử lý. | AS/Client owner. |
+| Metric | Unit/Object | Proper Denominator | Pass Criteria | Typical Owner |
+|---|---|---|---|---|
+| **Joiner readiness** | Joiner employment epoch | Cohort of Joiners needing provisioning | All mandatory entitlements verified by deadline, zero excess access. | IAM Ops/HR. |
+| **Mover revoke coverage** | Old-right access path | All paths required revoked per approved delta. | Verified DENY at target. | IGA/App owner. |
+| **Leaver verified coverage** | Required access path | All mandatory Leaver paths in inventory. | Verified DENY or separately classified policy exception. | IAM/Security. |
+| **Leaver all-target completion** | Leaver epoch | Cohort of effective Leavers in period. | All required paths verified, zero residual access. | IAM Ops. |
+| **Revocation on-time rate** | Required revoked path/Leaver epoch, clearly defined | Paths with SLA deadlines falling due in cohort. | `verifiedAt <= deadline`, all evidence criteria met. | IAM/SRE. |
+| **Residual ALLOW rate** | Access path or actual action | Scope required revoked per policy. | Any ALLOW post-effectiveAt outside approved exceptions. | SOC/App owner. |
+| **Access review closure** | Review item | Review items due. | Decision recorded plus execution evidence for REVOKE. | Access Governance. |
+| **Privileged exception expiry** | Time-bound exception | Active/due exceptions. | Revoked/verified on time. | PAM/Security. |
+| **MFA compliance** | In-scope human identity | Accounts mandated MFA by policy. | Enrolled and validated policy-required authenticator; track usage separately. | IdP team. |
+| **Service owner coverage** | Non-human identity | In-scope workload identities, including dormant. | Verified active accountable owner. | Platform/IAM. |
+| **Target reporting coverage** | Required target/path | Mandatory source/target catalog, not observed logs alone. | Telemetry + verification capability meet policy. | IAM/SRE. |
+| **Data freshness** | Producer/time window | All in-scope sources. | `observedAt/dataAsOf` within SLO, zero missing data windows. | Data Platform. |
+| **SoD conflict count** | Conflict instance | Evaluated scope of effective roles/transactions. | Unresolved conflicts, with severity/owner. | Control owner. |
+| **Token grant hygiene** | OAuth app/client/subject grants | In-scope approved grants. | Proper audience/scopes/expiry; stale grants cleaned up. | AS/Client owner. |
 
-**Báo cáo phải ghi chính xác unit**: “96% target paths verified” khác hoàn toàn “96% nhân viên Leaver đã an toàn”. Một Leaver có 20 targets chưa verify không nên biến mất trong một tỷ lệ bình quân theo người nếu metric đang đo paths.
+**Reports must state exact units**: "96% target paths verified" differs completely from "96% of Leaver employees are safe." A single Leaver with 20 unverified targets must not vanish inside a per-person average if the metric measures paths.
 
-### Metadata bắt buộc cho mỗi KPI
+### Mandatory Metadata for Every KPI
 
 ~~~yaml
 metricDefinition:
@@ -672,16 +672,16 @@ metricDefinition:
   asOfField: dataAsOf
   requiredEvidence: [target-healthy, effective-policy-deny, no-forbidden-side-effect]
   ownerRef: iam-operations
-  description: "Tỷ lệ các access paths phải thu hồi đã có bằng chứng DENY hợp lệ"
+  description: "Share of required-to-revoke access paths with valid DENY evidence"
 ~~~
 
-Đây là **mô tả dữ liệu minh họa**, không phải cú pháp report engine cụ thể. Không chấp nhận một metric chỉ có tên, giá trị và màu đèn mà **không có định nghĩa mẫu số và evidence**.
+This is an **illustrative data specification**, not syntax of a specific reporting engine. Never accept a metric showing only a name, value, and stoplight color **without denominator and evidence definitions**.
 
-## 22. Công thức monitoring: coverage, latency, backlog, error budget
+## 22. Monitoring Formulas: Coverage, Latency, Backlog, Error Budget
 
-### 22.1. Coverage theo đường truy cập
+### 22.1. Coverage by Access Path
 
-Cho \(T\) là **tập required access paths** thuộc scope, \(V\) là tập paths đã có **verified deny evidence** hợp lệ ở mốc báo cáo:
+Let \(T\) be the **set of required access paths** in scope, and \(V\) be the set of paths with valid **verified deny evidence** at reporting time:
 
 \[
 \operatorname{Coverage}_{\mathrm{verified}} =
@@ -691,11 +691,11 @@ Cho \(T\) là **tập required access paths** thuộc scope, \(V\) là tập pat
 \end{cases}
 \]
 
-**Không mặc định mẫu số 0 tạo ra 100%.** Trạng thái cần là N/A hoặc NO_APPLICABLE_TARGETS có nguồn kiểm chứng inventory; nếu thiếu inventory thì UNKNOWN, không phải 0.
+**Never let a zero denominator output 100%.** Output N/A or `NO_APPLICABLE_TARGETS` backed by inventory verification; if inventory is missing, report UNKNOWN, not 0.
 
-### 22.2. On-time revocation
+### 22.2. On-Time Revocation
 
-Với các required paths đã đến hạn và có deadline áp dụng:
+For required paths that are due and have applicable deadlines:
 
 \[
 \operatorname{OnTimeRate} =
@@ -703,9 +703,9 @@ Với các required paths đã đến hạn và có deadline áp dụng:
 {|T_{\text{due}}|}\times 100\%
 \]
 
-Tách trạng thái **verified late**, **still ALLOW**, **unverified**, **failed**, **approved exception**. Nếu policy định nghĩa SLA theo **toàn Leaver**, phải lấy thời điểm **target bắt buộc cuối cùng** được verify cho Leaver đó.
+Separate **verified late**, **still ALLOW**, **unverified**, **failed**, and **approved exception**. If policy sets SLAs **per whole Leaver**, take the timestamp when that Leaver's **final mandatory target** is verified.
 
-### 22.3. Revocation latency
+### 22.3. Revocation Latency
 
 \[
 L_p = \operatorname{verifiedAt}_p - \operatorname{effectiveAt}_p
@@ -717,40 +717,40 @@ L_{\mathrm{workflow}} =
 -\operatorname{effectiveAt}_{\mathrm{workflow}}
 \]
 
-Chỉ tính workflow latency **hoàn tất** khi **mọi path cần thiết có verifiedAt hợp lệ**, theo đúng effectiveAt. Nếu có path missing, giữ **INCOMPLETE/UNVERIFIED** và không đưa workflow đó vào histogram “successful completions” mà không nêu rõ selection bias.
+Compute **completed** workflow latency only when **every required path has a valid `verifiedAt`** tied to the right `effectiveAt`. If any path is missing, retain `INCOMPLETE/UNVERIFIED` and never include that workflow in a "successful completions" histogram without disclosing selection bias.
 
-### 22.4. Connector backlog và age
+### 22.4. Connector Backlog and Age
 
 ~~~text
 PendingOperations(t) =
-  logical operations chưa đạt terminal state theo policy tại thời điểm t
+  logical operations not yet at policy terminal state at time t
 
 OldestPendingAge(t) =
-  t - min(eligibleAt của pending operations)
+  t - min(eligibleAt of pending operations)
 
 RetryAmplification =
   total delivery attempts / distinct logical operations in scope
 ~~~
 
-Không tính một operation retry ba lần là ba access requests. Giữ **operationId** qua attempts; nếu không có idempotency/provenance, metrics có thể bị thổi phồng.
+Never count one operation retried three times as three access requests. Preserve `operationId` across attempts; lacking idempotency/provenance inflates metrics.
 
-### 22.5. SLA và error budget
+### 22.5. SLAs and Error Budgets
 
-Nếu policy xác định ví dụ **99,5% required Leaver paths cần verified DENY trong 15 phút**, hãy đo với cohort/target risk tier rõ. Đây là **giả định minh họa**, không phải tiêu chuẩn bắt buộc. Số paths cho phép trễ trong kỳ theo SLO phải được mô tả theo quy tắc làm tròn và sample sizes; một path admin critical có thể là **zero-tolerance** dù overall rate vẫn vượt ngưỡng.
+If policy specifies e.g. **99.5% of required Leaver paths must reach verified DENY within 15 minutes**, measure against explicit cohorts/target risk tiers. This is an **illustrative assumption**, not a mandatory standard. Late-path allowances under an SLO must specify rounding rules and sample sizes; a single critical admin path may carry **zero-tolerance** even if overall rates exceed target.
 
-### 22.6. Những trường hợp không nên cộng gộp
+### 22.6. Things That Must Not Be Combined
 
-- **Authentication failures** và **authorization denials** là hai loại.
-- **User count** và **account count** khác nhau; một user có nhiều accounts.
-- **Operations** và **attempts** khác nhau.
-- **Access review decisions** và **actual entitlement revocations** khác nhau.
-- **Role assignments** và **effective capabilities** khác nhau.
-- **Raw access events** và **committed business actions** khác nhau.
-- **System healthy** và **security verified** không đồng nghĩa nhau.
+- **Authentication failures** and **authorization denials** are two distinct categories.
+- **User counts** and **account counts** differ; one user holds multiple accounts.
+- **Operations** and **attempts** differ.
+- **Access review decisions** and **actual entitlement revocations** differ.
+- **Role assignments** and **effective capabilities** differ.
+- **Raw access events** and **committed business actions** differ.
+- **System healthy** and **security verified** are not synonymous.
 
-## 23. SQL minh họa: mô hình dữ liệu đầu vào cho báo cáo
+## 23. Illustrative SQL: Reporting Input Data Model
 
-Các truy vấn sau dùng **cú pháp gần PostgreSQL** trên bảng logic đã được chuẩn hóa, không phải DDL hoặc bảng có thật của nhà cung cấp. Trước khi dùng cần có **data contracts**, bảo vệ PII, schema version, trusted identity mappings và correct target inventory.
+The following queries use **PostgreSQL-like syntax** over normalized logical tables, not vendor DDL or live tables. Production requires **data contracts**, PII protection, schema versions, trusted identity mappings, and accurate target inventories.
 
 ~~~sql
 -- Cohort business events:
@@ -777,19 +777,19 @@ Các truy vấn sau dùng **cú pháp gần PostgreSQL** trên bảng logic đã
 -- never join by mutable email or IP.
 ~~~
 
-### Nguyên tắc bảo vệ query
+### Query Guardrails
 
-- Scope theo **authority, tenant, subject/epoch, target và time interval**.
-- Dùng **required_revoke_path** từ catalog/phê duyệt làm mẫu số, không dựa số target có log.
-- Deduplicate **delivery duplicates** bằng eventId/source/version, nhưng giữ các attempts nghiệp vụ thật.
-- Đừng lấy event **CONNECTOR_ACK** làm verified evidence.
-- Dùng half-open intervals và công bố UTC/cutoff.
-- Kiểm **clock skew, event revisions, late arrivals** trước khi dựng SLA.
-- Không xuất raw token, session cookie, credential hoặc full personal payload.
+- Scope by **authority, tenant, subject/epoch, target, and time interval**.
+- Use **`required_revoke_path`** from approved catalogs as denominator, not targets that happen to emit logs.
+- Deduplicate **delivery duplicates** via eventId/source/version while preserving distinct real business attempts.
+- Never treat **`CONNECTOR_ACK`** events as verified evidence.
+- Use half-open intervals and declare UTC/cutoffs.
+- Check **clock skew, event revisions, late arrivals** before computing SLAs.
+- Never output raw tokens, session cookies, credentials, or full personal payloads.
 
-## 24. SQL: tỷ lệ verified revoke và phân loại các đường chưa hoàn tất
+## 24. SQL: Verified Revocation Rate and Classifying Unfinished Paths
 
-Truy vấn minh họa cách **không tự biến thiếu evidence thành PASS**. Nếu cần báo cáo reproducible, query phải chạy trên **snapshot nhất quán đã chốt** thay vì dữ liệu streaming đang biến đổi không có as-of.
+Illustrative query demonstrating how **missing evidence is never converted to PASS**. For reproducible reports, queries must run against **locked consistent snapshots** rather than mutating streams lacking an as-of cutoff.
 
 ~~~sql
 WITH cohort AS (
@@ -836,20 +836,20 @@ SELECT
 FROM population;
 ~~~
 
-### Giới hạn phải xử lý trước production
+### Limitations to Address Before Production
 
-- **MAX(verified_at)** là cách lấy lần quan sát cuối trong ví dụ; có thể che đường truy cập được **regrant sau khi từng DENY**. Production cần kiểm **state as-of, event revision, sustained DENY** và không có reactivation trái phép.
-- Query chưa hiển thị **RESIDUAL_ALLOW, approved exceptions và SLA breach categories**; phải bổ sung bằng các nguồn event/cases phù hợp.
-- Nếu một path có nhiều RS nodes hoặc routes, **path_id phải bao phủ đúng toàn bộ policy-required endpoints** hoặc có child coverage records; một probe không tự phủ mọi node.
-- Nếu verification evidence được ghi từ nguồn không tin cậy hoặc dùng token hết hạn không thể kiểm sớm, cần đánh dấu proof invalid.
-- **deadline_at** phải được sinh từ policy/risk/target, không tự cộng một TTL cố định cho mọi case.
-- Khi count = 0, phép chia trả **NULL**, phải hiển thị N/A kèm catalog scope thay vì tự cho 100%.
-- SQL ví dụ không tự giải quyết **rehire, subject identity ambiguity, clock drift hoặc late ingestion**; đó là trách nhiệm pipeline.
+- **`MAX(verified_at)`** selects the latest observation in this example; it can mask a path **regranted after an earlier DENY**. Production must inspect **as-of state, event revisions, sustained DENY**, and absence of unauthorized reactivations.
+- The query omits **`RESIDUAL_ALLOW`, approved exceptions, and SLA breach categories**; join appropriate event/case sources.
+- If a path spans multiple RS nodes or routes, **`path_id` must cover all policy-required endpoints** or child coverage records; one probe does not automatically cover every node.
+- If verification evidence came from an untrusted source or tested an already-expired token where early revocation was needed, mark proof invalid.
+- **`deadline_at`** must derive from policy/risk/target rather than adding a fixed TTL to every case.
+- When count = 0, division yields **NULL**, which must render as N/A with catalog scope rather than defaulting to 100%.
+- Example SQL does not solve **rehires, subject identity ambiguity, clock drift, or late ingestion**; those belong to the pipeline.
 
 
-## 25. SQL: phát hiện API ALLOW sau Leaver hoặc Mover
+## 25. SQL: Detecting API ALLOW After Leaver or Mover
 
-Khi cần tìm **quyền tồn dư sau Leaver**, không join chỉ theo email hoặc subject không scoped. Giả định bảng đã map **authority + tenant + stable subject ID** đáng tin theo thời gian và các events có provenance xác minh.
+When searching for **post-Leaver residual access**, never join solely by email or unscoped subjects. Assume tables map reliable **authority + tenant + stable subject ID** over time and events carry verified provenance.
 
 ~~~sql
 WITH leaver AS (
@@ -884,23 +884,23 @@ JOIN authorization_event a
 WHERE a.decision = 'ALLOW';
 ~~~
 
-### Cần kiểm gì sau truy vấn?
+### Post-Query Checks Needed
 
-1. **Temporal subject/account mapping:** user có thể rehire sau Leaver; log API phải được map tới đúng **employment/account epoch**. Query đơn giản chưa thực hiện điều đó.
-2. **Target/action scope:** một ngoại lệ đã duyệt hoặc legal retention có thể ảnh hưởng kết luận; phải xét policy.
-3. **Trust và event source:** API log “ALLOW” có thể do client gửi giả nếu ingestion không kiểm provenance.
-4. **Authorization vs commit:** một ALLOW không tự chứng minh transaction/export thực sự hoàn tất; join downstream business events khi cần.
-5. **Coverage:** nếu app không gửi log, số hàng = 0 không đồng nghĩa không có truy cập.
-6. **Clock drift:** khi event time không đủ tin cậy cần đối chiếu sequence/trace và uncertainty, không dựa một so sánh timestamp tuyệt đối.
-7. **Dữ liệu nhạy cảm:** event subjectRef, IP, resourceRef có thể là personal data; chỉ xuất đúng phạm vi người xem.
+1. **Temporal subject/account mapping:** users may rehire after Leaver; API logs must bind to the exact **employment/account epoch**. This simple query omits that logic.
+2. **Target/action scope:** approved exceptions or legal retention can alter conclusions; check policy.
+3. **Trust and event sources:** "ALLOW" API logs can be spoofed by clients if ingestion skips provenance checks.
+4. **Authorization vs commit:** an ALLOW does not prove transactions/exports completed; join downstream business events where needed.
+5. **Coverage:** if an app emits no logs, 0 rows does not mean zero access.
+6. **Clock drift:** when event times are unreliable, inspect sequences/traces and uncertainty rather than relying on absolute timestamp comparisons.
+7. **Sensitive data:** `subjectRef`, IPs, and `resourceRef` can be personal data; restrict output to authorized viewers.
 
-### Mover cần query theo permission delta
+### Mover Queries Must Inspect Permission Deltas
 
-Đối với Mover, không flag mọi ALLOW sau effectiveAt là sai: **toKeep** và **toGrant** được phép. Cần join với **approved revoked-entitlements set** và **resource-level permission mapping**, tránh hiểu nhầm một role name bằng một API action duy nhất.
+For Movers, do not flag every post-effectiveAt ALLOW as wrong: **toKeep** and **toGrant** are permitted. Join against **approved revoked-entitlement sets** and **resource-level permission mappings**, avoiding treating one role name as a single API action.
 
-## 26. SQL: báo cáo access review REVOKE còn pending
+## 26. SQL: Reporting Pending Access-Review REVOKEs
 
-Giả định các bảng đã chuẩn hóa:
+Assume normalized tables:
 
 ~~~sql
 -- access_review_item(
@@ -913,7 +913,7 @@ Giả định các bảng đã chuẩn hóa:
 -- verification_evidence (... path_id, status, verified_at, ...)
 ~~~
 
-Ví dụ truy vấn phục vụ **review remediation backlog**:
+Example query for **review remediation backlog**:
 
 ~~~sql
 WITH verified AS (
@@ -945,11 +945,11 @@ LEFT JOIN verified v
 WHERE i.decision = 'REVOKE';
 ~~~
 
-**Quan trọng:** “VERIFIED_AT_LEAST_ONCE” chưa phải trạng thái cuối nếu có **regrant/rollback** hoặc nhiều endpoints cần coverage. Production report phải kiểm **latest authoritative state as-of**, effective rights theo từng target, exception và các item thiếu reviewer/approval. Dùng CURRENT_TIMESTAMP khiến query thay đổi theo lúc chạy; báo cáo reproducible cần **đóng băng asOf** và lưu execution metadata.
+**Important:** `VERIFIED_AT_LEAST_ONCE` is not a final state if **regrants/rollbacks** happen or multiple endpoints need coverage. Production reports must verify **latest authoritative state as-of**, effective rights per target, exceptions, and items lacking reviewers/approvals. Using `CURRENT_TIMESTAMP` varies with runtime; reproducible reports require **freezing `asOf`** and storing execution metadata.
 
-## 27. Java pseudocode: mô hình tính toán báo cáo theo snapshot
+## 27. Java Pseudocode: Snapshot-Based Report Calculation Model
 
-Một reporting job không nên tính tỷ lệ bằng cách chỉ đọc số request success từ connector. Thiết kế tối thiểu cần **cohort, required paths từ approved inventory, evidence đã xác minh và as-of cutoff**.
+Reporting jobs must not calculate rates solely by reading connector success counts. Minimal designs require **cohorts, required paths from approved inventory, verified evidence, and an as-of cutoff**.
 
 ~~~java
 import java.time.Instant;
@@ -1049,21 +1049,21 @@ final class RevocationReportService {
 }
 ~~~
 
-### Giới hạn quan trọng của ví dụ Java
+### Important Limitations of This Java Example
 
-- Đây là **pseudocode kiến trúc**, vì groupByPath và các repository adapters chưa được triển khai; không phải ví dụ có thể chạy nguyên trạng.
-- **anyMatch** chỉ chứng minh một lúc từng DENY, không ngăn **regrant sau đó**. Production cần tính latest as-of và **sustained effective state**, replay/revision và tất cả required nodes/actions.
-- **ApprovedInventory** phải có source/policy snapshots đáng tin, xử lý **subject epochs** và target catalog đầy đủ, không chỉ đọc “targets có log”.
-- Nếu evidence từ API bị 503 hoặc token quá hạn khi cần chứng minh revoke sớm, repo phải **loại khỏi VERIFIED_DENY** theo evidence contract.
-- Không tính một person có nhiều target thành một “Leaver completed” trước khi kiểm all-target closure.
-- DataAsOf phải đi kèm **snapshot/reference versions, ingestion watermark** và tính reproducible.
-- Không log toàn bộ raw evidence hoặc subject profile khi xuất metrics.
+- This is **architectural pseudocode**, as `groupByPath` and repository adapters are omitted; it cannot be compiled/run as-is.
+- **`anyMatch`** only proves one point-in-time DENY and does not prevent **subsequent regrants**. Production must compute latest as-of and **sustained effective state**, replays/revisions, and all required nodes/actions.
+- **`ApprovedInventory`** needs reliable source/policy snapshots, handling **subject epochs** and complete target catalogs rather than reading "targets with logs."
+- If API evidence came from a 503 or an expired token when early revocation proof was required, repositories must **exclude it from `VERIFIED_DENY`** per evidence contracts.
+- Never collapse one person with multiple targets into "Leaver completed" before checking all-target closure.
+- `DataAsOf` must accompany **snapshot/reference versions, ingestion watermarks**, and reproducibility metadata.
+- Never log full raw evidence or subject profiles when exporting metrics.
 
-### Vì sao tính hai metric khác nhau?
+### Why Compute Two Separate Metrics?
 
-**Verified paths** đo evidence coverage; **on-time verified paths** đo performance so với deadline. Một path verified sau SLA **nên được tính là covered nhưng vẫn là late**. Điều đó giúp tránh xóa một sự cố SLA chỉ vì cuối cùng đã remediated.
+**Verified paths** measures evidence coverage; **on-time verified paths** measures SLA performance. A path verified past SLA **should count as covered yet still late**. That avoids erasing an SLA breach just because remediation eventually succeeded.
 
-## 28. YAML: hợp đồng một báo cáo monitoring có thể tái lập
+## 28. YAML: Contract for a Reproducible Monitoring Report
 
 ~~~yaml
 report:
@@ -1115,35 +1115,35 @@ report:
     requiredTargetCatalogVersion: "target-catalog-v10"
 ~~~
 
-Đây là **hợp đồng báo cáo minh họa**, không phải schema của một nền tảng cụ thể. Nếu kỳ chốt chưa đủ dữ liệu (watermark chưa đạt), cần hiển thị **PROVISIONAL**, công bố thay đổi khi phát hành bản FINAL và lưu **audit trail revision**.
+This is an **illustrative report contract**, not a specific platform schema. If the cutoff period lacks complete data (watermark unreached), mark **`PROVISIONAL`**, publish deltas when releasing `FINAL`, and preserve **revision audit trails**.
 
 
-## 29. Mẫu báo cáo tuần: Identity Lifecycle Monitoring
+## 29. Sample Weekly Report: Identity Lifecycle Monitoring
 
-**Khung báo cáo minh họa — dữ liệu giả định, không phải dữ liệu doanh nghiệp.**
+**Illustrative report framework — hypothetical data, not real enterprise data.**
 
-**Tên báo cáo:** Identity Lifecycle Monitoring — Tuần 16–22/11/2026.  
-**Kỳ đo:** [2026-11-16 00:00, 2026-11-23 00:00), Asia/Ho_Chi_Minh.  
+**Report title:** Identity Lifecycle Monitoring — Week of 16–22/11/2026.  
+**Measurement period:** `[2026-11-16 00:00, 2026-11-23 00:00)`, Asia/Ho_Chi_Minh.  
 **As-of:** 2026-11-23 04:00, Asia/Ho_Chi_Minh.  
-**Trạng thái:** PROVISIONAL (một target SaaS còn thiếu data feed).  
-**Đơn vị quản trị:** IAM Operations; Security Assurance; application owners.
+**Status:** PROVISIONAL (one target SaaS app still missing data feed).  
+**Governing units:** IAM Operations; Security Assurance; application owners.
 
-### A. Executive snapshot
+### A. Executive Snapshot
 
-| Chỉ số | Kết quả giả định | Diễn giải |
-| --- | ---: | --- |
-| Joiner employment epochs | 60 | 58 READY, 2 PARTIAL; không suy sẵn 58 đã không có excess grants. |
-| Mover employment events | 35 | 32 VERIFIED, 3 còn target/SoD review. |
-| Leaver employment epochs | 100 | 100 workflow records completed ở IGA; chưa đủ chứng cứ toàn scope. |
-| Leaver required access paths | 420 | Mẫu số từ approved target inventory. |
-| Verified DENY paths | 405 | 398 đúng SLA, 7 trễ SLA. |
-| Residual ALLOW paths | 2 | Đã phát hiện API/credential tiếp tục cho truy cập; cần incident. |
-| Unverified/missing-proof paths | 13 | Thiếu readback/probe, outage hoặc mapping chưa đủ. |
-| Non-human identities | 450 | 12 không có verified active owner. |
-| Privileged/JIT activations | 86 | 2 activations có expiry/readback gap. |
-| Monitoring coverage gaps | 3 sources | Kết quả cần xác minh impact, không tự coi safe. |
+| Metric | Hypothetical Result | Interpretation |
+|---|---:|---|
+| Joiner employment epochs | 60 | 58 READY, 2 PARTIAL; do not assume the 58 lack excess grants. |
+| Mover employment events | 35 | 32 VERIFIED, 3 pending target/SoD review. |
+| Leaver employment epochs | 100 | 100 workflow records completed in IGA; insufficient evidence for full scope. |
+| Leaver required access paths | 420 | Denominator from approved target inventory. |
+| Verified DENY paths | 405 | 398 within SLA, 7 past SLA. |
+| Residual ALLOW paths | 2 | API/credentials detected still allowing access; incident needed. |
+| Unverified/missing-proof paths | 13 | Missing readback/probes, outages, or incomplete mappings. |
+| Non-human identities | 450 | 12 lack verified active owners. |
+| Privileged/JIT activations | 86 | 2 activations have expiry/readback gaps. |
+| Monitoring coverage gaps | 3 sources | Impact must be verified; never assume safe. |
 
-### B. Calculated metrics
+### B. Calculated Metrics
 
 ~~~text
 Required access paths                          420
@@ -1160,97 +1160,97 @@ Unverified path fraction          =  13 / 420 =  3.10%
 Verified but late                 =   7 / 420 =  1.67%
 ~~~
 
-Các tỷ lệ làm tròn độc lập; không cộng các phần trăm để suy chính xác 100% nếu có sai số làm tròn. **Đây là dữ liệu minh họa** và 420 là tổng số **path** chứ không phải 420 người. Không đủ dữ kiện để nói **bao nhiêu trong 100 Leavers đã hoàn tất tất cả paths**, vì phân phối 15 paths chưa verified/residual theo từng người chưa được cung cấp.
+Percentages are rounded independently; do not sum percentages expecting an exact 100% if rounding error exists. **These are illustrative data**, and 420 is total **paths** rather than 420 people. Data is insufficient to state **how many of the 100 Leavers completed all paths**, because how the 15 unverified/residual paths distribute across individuals is not given.
 
-### C. Open risks và quyết định cần chủ sở hữu
+### C. Open Risks and Owner Decisions Needed
 
-| Finding | Severity giả định | Bằng chứng/giới hạn | Owner | Hành động |
-| --- | --- | --- | --- | --- |
-| R-101 | CRITICAL | Finance API vẫn ALLOW action sau Leaver effectiveAt. | Finance API owner + SOC. | Contain credential/grant; verify DENY tại required routes. |
-| R-102 | HIGH | Legacy SaaS PAT còn hoạt động sau disable user. | SaaS owner/IAM. | Revoke PAT, kiểm local ACL và export logs. |
-| R-103 | HIGH | 8 required paths thiếu target readback. | SCIM/Target ops. | Fix connector/provider visibility; quản lý như UNVERIFIED. |
-| R-104 | MEDIUM | 5 paths probe lỗi do target unavailable. | SRE/Application owner. | Positive control rồi chạy lại negative probe. |
-| R-105 | HIGH | 12 service principals thiếu owner còn hiệu lực. | Platform/Asset owner. | Ownership attestation, kiểm trust/grants, hạn chế orphan risk. |
-| R-106 | HIGH | 2 JIT roles chưa có evidence hết hiệu lực ở target. | PAM/Cloud owner. | Readback/deny probes, đánh giá privileged exposure. |
+| Finding | Hypothetical Severity | Evidence/Limitation | Owner | Action |
+|---|---|---|---|---|
+| R-101 | CRITICAL | Finance API still ALLOWs actions post-Leaver effectiveAt. | Finance API owner + SOC. | Contain credentials/grants; verify DENY across required routes. |
+| R-102 | HIGH | Legacy SaaS PAT remains active after user disabled. | SaaS owner/IAM. | Revoke PAT, inspect local ACLs and export logs. |
+| R-103 | HIGH | 8 required paths lack target readback. | SCIM/Target ops. | Fix connector/provider visibility; manage as UNVERIFIED. |
+| R-104 | MEDIUM | 5 path probes failed due to target unavailable. | SRE/Application owner. | Positive control then rerun negative probes. |
+| R-105 | HIGH | 12 service principals lack active owners. | Platform/Asset owner. | Ownership attestation, check trusts/grants, limit orphan risk. |
+| R-106 | HIGH | 2 JIT roles lack target expiry evidence. | PAM/Cloud owner. | Readback/deny probes, assess privileged exposure. |
 
-### D. Tình trạng dữ liệu
+### D. Data Status
 
-- **One SaaS audit feed chưa đồng bộ:** báo cáo PROVISIONAL; không báo “0 incidents” cho target này.
-- **Policy/catalog versions** được lưu trong report metadata để tái lập.
-- **Kỳ chốt** dự kiến sau late-event watermark nếu policy cho phép; critical residual ALLOW phải xử lý ngay, không chờ FINAL.
-- **Exception register** được tách riêng, có scope/owner/expiry và risk acceptance; không làm giả tỷ lệ verified deny.
+- **One SaaS audit feed not yet synced:** report is PROVISIONAL; do not report "0 incidents" for this target.
+- **Policy/catalog versions** stored in report metadata for reproducibility.
+- **Finalization** scheduled after late-event watermark if policy allows; critical residual ALLOW must be handled immediately without waiting for FINAL.
+- **Exception register** tracked separately with scope/owner/expiry and risk acceptance; never inflates verified deny rates.
 
-### E. Sign-off
+### E. Sign-Off
 
-**Report owner** xác nhận phạm vi và phép tính. **Security/Risk owner** duyệt các mức ưu tiên. **Target owners** nhận remediation và deadline. **Auditor** có thể mở protected evidence theo RBAC; sign-off không đồng nghĩa mọi findings đã được đóng.
+**Report owner** confirms scope and calculations. **Security/Risk owner** approves priorities. **Target owners** receive remediations and deadlines. **Auditors** can open protected evidence per RBAC; sign-off does not mean all findings are closed.
 
-**Lưu ý triển khai:** Mẫu trên được trình bày bằng Markdown tiêu chuẩn để phù hợp nhiều hệ thống hiển thị. Tất cả thông số chỉ mang tính minh họa và không mô tả dữ liệu doanh nghiệp thật.
+**Implementation note:** The template above uses standard Markdown to fit diverse rendering tools. All figures are purely illustrative and do not depict real enterprise data.
 
-## 30. Dashboard và cách dẫn từ tổng quan đến bằng chứng
+## 30. Dashboards and Tracing from Overview to Evidence
 
-Một dashboard giỏi **không chỉ tô màu xanh/đỏ**. Người xem cần biết đang đo gì và mức tin cậy ra sao.
+A strong dashboard **does more than color boxes green/red**. Readers need to know what is being measured and with what confidence.
 
-### Trang executive
+### Executive Page
 
-- Tình trạng JML theo tháng và risk tier, trend so với kỳ trước.
-- Leaver verified coverage và on-time rate, **đơn vị rõ path vs person**.
-- Những residual ALLOW/critical exceptions còn mở.
-- Coverage gaps/UNVERIFIED với severity, target owner.
-- Privileged/grants posture và service identity owner coverage.
+- Monthly JML status by risk tier, trends vs prior periods.
+- Leaver verified coverage and on-time rates, **clear units: path vs person**.
+- Open residual ALLOWs and critical exceptions.
+- Coverage gaps/UNVERIFIED with severity and target owners.
+- Privileged/grants posture and service identity owner coverage.
 
-### Trang vận hành IAM
+### IAM Operations Page
 
-- Queue backlog theo logical operation, số attempts, retry reason, DLQ age.
-- SCIM target health: request ACK, readback, verification; phân biệt trạng thái.
-- Processing duration percentiles theo app/risk tier, late events, propagation lag.
-- Failure drill-down theo correlationId, event revision, target account, connector code.
-- Target inventory và data freshness checks.
+- Queue backlog by logical operation, attempts, retry reasons, DLQ age.
+- SCIM target health: request ACK, readback, verification; distinct statuses.
+- Processing duration percentiles by app/risk tier, late events, propagation lag.
+- Failure drill-down by correlationId, event revision, target account, connector code.
+- Target inventory and data freshness checks.
 
-### Trang security/SOC
+### Security/SOC Page
 
-- Residual ALLOW sau effectiveAt, token/session anomalies, privileged out-of-band grants.
-- Unusual role escalation, SoD candidates có verified actor/resource history.
-- Risk-based access challenge vs final API outcomes.
-- Evidence timeline và current containment status.
+- Residual ALLOW post-effectiveAt, token/session anomalies, privileged out-of-band grants.
+- Unusual role escalations, SoD candidates with verified actor/resource history.
+- Risk-based access challenges vs final API outcomes.
+- Evidence timelines and current containment status.
 
-### Trang application owner/auditor
+### Application Owner / Auditor Page
 
-- Current effective permissions so với approved snapshots.
-- Access review campaign decisions, revoke backlog, policy exceptions.
-- Protected drill-down: event IDs, approval refs, target readback, PEP probe.
-- ReportVersion/dataAsOf/source snapshots và cách tái lập số.
+- Current effective permissions vs approved snapshots.
+- Access review campaign decisions, revoke backlogs, policy exceptions.
+- Protected drill-downs: event IDs, approval refs, target readbacks, PEP probes.
+- ReportVersion/dataAsOf/source snapshots and how to reproduce figures.
 
-### Quy tắc hiển thị
+### Display Rules
 
-1. **Tên metric và đơn vị** luôn nhìn thấy (subjects, access paths, operations, events).
-2. **As-of, timezone, policy version, source coverage** được hiển thị.
-3. Trạng thái **UNKNOWN/UNVERIFIED** khác **FAILED** và khác **VERIFIED_DENY**.
-4. Có lựa chọn lọc theo **tenant, risk tier, target, lifecycle stage, severity, environment** trong quyền được phép.
-5. Cùng một chart không trộn không có lý do **subject counts** và **token issuance counts**.
-6. Tỷ lệ tốt không che **1 critical unverified target**.
-7. Các số thay đổi do correction/late event cần có **revision/variance explanation**.
-8. Không phơi bày email đầy đủ, access tokens hay hồ sơ HR nhạy cảm cho viewers không có thẩm quyền.
+1. **Metric names and units** always visible (subjects, access paths, operations, events).
+2. **As-of, timezone, policy version, and source coverage** displayed.
+3. **`UNKNOWN/UNVERIFIED`** rendered distinctly from **`FAILED`** and **`VERIFIED_DENY`**.
+4. Filtering available by **tenant, risk tier, target, lifecycle stage, severity, environment** within authorized permissions.
+5. Never mix **subject counts** and **token issuance counts** arbitrarily on one chart.
+6. Good percentages must never hide **1 critical unverified target**.
+7. Numbers changing from corrections/late events require **revision/variance explanations**.
+8. Never expose full emails, access tokens, or sensitive HR dossiers to unauthorized viewers.
 
-## 31. Khi nào cần alert ngay, khi nào đủ đưa vào báo cáo kỳ?
+## 31. When to Alert Immediately vs When Periodic Reporting Suffices
 
-Monitoring report hữu ích cho xu hướng và governance, nhưng các tình huống có tác động nghiêm trọng đòi **phát hiện/ứng cứu không đợi tới lịch báo cáo**.
+Monitoring reports serve trends and governance, yet high-impact situations demand **detection/response without waiting for scheduled reports**.
 
-| Tình huống | Cách xử lý |
-| --- | --- |
-| **Leaver API còn ALLOW privileged action** | Immediate security alert/incident, contain và verify. |
-| **Staging workload assume production admin ngoài policy** | Alert ngay, revoke trust/credentials theo incident response. |
-| **SaaS SCIM 429 nhiều lần, deadline gần tới** | Operational alert và remediation trước SLA. |
-| **Service principal không có owner trong 30 ngày** | Governance backlog/escalation theo risk; không nhất thiết incident tức thời nếu không có abuse. |
-| **MFA completion rate giảm dần tuần qua tuần** | Trend analysis và review UX/IdP provider. |
-| **Access review sắp đến hạn** | Scheduled reminders/escalation theo owner, có deadline. |
-| **Report ingestion gap của app critical** | Telemetry health alert, tách khỏi “không có sự cố”. |
-| **JIT admin grant còn ALLOW sau TTL** | Security alert/containment theo risk; không chờ báo cáo tháng. |
+| Scenario | Handling |
+|---|---|
+| **Leaver API still ALLOWs privileged action** | Immediate security alert/incident; contain and verify. |
+| **Staging workload assumes production admin out of policy** | Alert immediately; revoke trusts/credentials per incident response. |
+| **SaaS SCIM 429s spiking near deadline** | Operational alert and remediation prior to SLA breach. |
+| **Service principal ownerless for 30 days** | Governance backlog/risk escalation; not necessarily immediate incident absent abuse. |
+| **MFA completion rate trending down week over week** | Trend analysis and UX/IdP provider review. |
+| **Access reviews approaching deadline** | Scheduled owner reminders/escalations with deadlines. |
+| **Critical app report ingestion gap** | Telemetry health alert, separate from "no incidents." |
+| **JIT admin grant still ALLOWs post-TTL** | Risk-based security alert/containment; never wait for monthly reports. |
 
-### Kết hợp ngưỡng và mục đích
+### Combining Thresholds and Purpose
 
-Đừng đặt severity chỉ theo **số lượng**. Một privileged cross-tenant grant tồn dư có thể nghiêm trọng hơn 50 lần login failure do ứng dụng bị cấu hình sai. Risk prioritization nên kết hợp **asset sensitivity, privilege, actor context, actual ALLOW, exploitability, duration và coverage**.
+Never set severity solely by **volume**. One residual cross-tenant privileged grant can be worse than 50 login failures from a misconfigured app. Risk prioritization combines **asset sensitivity, privilege, actor context, actual ALLOW, exploitability, duration, and coverage**.
 
-### Incident handoff tối thiểu
+### Minimal Incident Handoff
 
 ~~~yaml
 findingRef: residual-access-20261123-011
@@ -1271,61 +1271,61 @@ status: CONTAINMENT_IN_PROGRESS
 rawCredentialIncluded: false
 ~~~
 
-Đây là schema mô phỏng. Một alert phải có **evidence references và owner**, không gửi thông tin bí mật vào chat/webhook không được bảo vệ.
+Simulated schema. Alerts require **evidence references and owners**; never send secrets over unprotected chats/webhooks.
 
-## 32. Risk prioritization và exception reporting
+## 32. Risk Prioritization and Exception Reporting
 
-Một báo cáo có thể cần xếp hạng findings để tập trung remediation. Không nên lấy một score tùy ý làm bằng chứng security guarantee.
+Reports may rank findings to focus remediation. Never treat an arbitrary score as a security guarantee.
 
-### Thuộc tính để đánh giá rủi ro
+### Attributes for Risk Evaluation
 
-- **Privilege:** read-only tổng hợp, PII export, tenant admin, cloud IAM admin, token signing keys.
-- **Resource sensitivity:** production/customer data, payment, HR records, secrets.
-- **Actual outcome:** configured role tồn tại hay PEP đã ALLOW giao dịch sau effectiveAt?
-- **Exposure duration:** từ mốc policy tới containment/verified DENY có tin cậy.
-- **Blast radius:** một tenant, tất cả tenants, một region hay toàn tổ chức.
+- **Privilege:** aggregate read-only, PII export, tenant admin, cloud IAM admin, token signing keys.
+- **Resource sensitivity:** production/customer data, payments, HR records, secrets.
+- **Actual outcome:** did a configured role merely sit there, or did PEP ALLOW transactions post-effectiveAt?
+- **Exposure duration:** from policy cutoff to reliable containment/verified DENY.
+- **Blast radius:** one tenant, all tenants, one region, or entire organization.
 - **Compensating controls:** network isolation, approvals, step-up, transaction SoD, short-lived tokens.
-- **Exploitability:** credential lộ, publicly reachable endpoint, attacker control indicators.
-- **Uncertainty:** target có logging/verification không, identity mapping có đáng tin không?
-- **Owner/expiry:** finding và exception có responsible owner/deadline không?
+- **Exploitability:** leaked credentials, publicly reachable endpoints, attacker indicators.
+- **Uncertainty:** does the target lack logging/verification, or is identity mapping shaky?
+- **Owner/expiry:** do findings and exceptions have accountable owners/deadlines?
 
-### Exception phải là một trạng thái độc lập
+### Exceptions Must Be an Independent State
 
-Nếu risk owner chấp nhận **temporary access exception** cho migration, báo cáo cần nêu **reason, approver, exact principal/action/resource, effective interval, TTL, monitoring và exit plan**. Không chuyển exception sang VERIFIED_DENY, vì quyền được phép **tiếp tục ALLOW có chủ đích**; phải đo số exceptions đang active/quá hạn và xem xét theo governance.
+If a risk owner accepts a **temporary access exception** for a migration, reports must list **reason, approver, exact principal/action/resource, effective interval, TTL, monitoring, and exit plan**. Never convert exceptions into `VERIFIED_DENY`, because access is **intentionally permitted to continue ALLOW**; measure active/overdue exceptions and govern them.
 
-**Không chấp nhận exception “để trống vô hạn”** hoặc do chính principal hưởng quyền tự duyệt khi policy cần độc lập. Hard regulatory/SoD prohibitions có thể không được phép override bằng exception.
+**Never allow "open-ended/infinite" exceptions** or self-approvals by the benefiting principal where policy requires independence. Hard regulatory/SoD prohibitions may disallow exception overrides altogether.
 
-## 33. Privacy, security và retention của báo cáo IAM
+## 33. Privacy, Security, and Retention of IAM Reports
 
-Báo cáo IAM có thể liên kết **tài khoản nhân sự, login history, device metadata, vị trí tương đối, quyền nhạy cảm, API behavior, incidents**. Đây là dữ liệu có độ nhạy cao; cần phân quyền và giới hạn mục đích.
+IAM reports can link **employee accounts, login history, device metadata, relative locations, sensitive permissions, API behaviors, and incidents**. This is high-sensitivity data requiring access controls and purpose limits.
 
-| Kiểm soát | Giải pháp |
-| --- | --- |
-| **Purpose limitation** | Thu thập đủ cho JML/operation/security/audit đã được phê duyệt. |
-| **Data minimization** | Dùng protected subject refs và aggregated metrics thay raw HR profile. |
-| **Credential hygiene** | Không log/xuất raw access/refresh tokens, passwords, OTP, MFA seeds, private keys, API keys. |
-| **Role-/attribute-based viewing** | Executive summary khác SOC detail, audit evidence khác helpdesk view. |
-| **Tenant isolation** | Báo cáo/query/export không cho reviewer tenant A xem tenant B nếu không có quyền. |
-| **Export protection** | Encrypted storage/transit, controlled download, watermark/classification khi cần. |
-| **Retention** | Retention phù hợp policy/luật, legal hold có thẩm quyền, xóa đúng hạn. |
-| **Tamper resistance** | Protected append-only/audit trail, separated admins/SoD cho report generation và evidence deletion. |
-| **Reproducibility** | Snapshot refs, calculation version, report revision và signed/attested release khi risk yêu cầu. |
-| **Access auditing** | Ai đã xem, lọc hoặc xuất báo cáo nhạy cảm và khi nào? |
-| **Pseudonymization** | Keyed HMAC/managed identity refs khi hợp lý, bảo vệ mapping keys. |
-| **Secure distribution** | Không đính kèm toàn bộ danh sách privileged identities lên mailing list rộng. |
+| Control | Solution |
+|---|---|
+| **Purpose limitation** | Collect strictly for approved JML/operations/security/audit goals. |
+| **Data minimization** | Use protected subject refs and aggregated metrics instead of raw HR profiles. |
+| **Credential hygiene** | Never log/export raw access/refresh tokens, passwords, OTPs, MFA seeds, private keys, or API keys. |
+| **Role-/attribute-based viewing** | Executive summaries differ from SOC details; audit evidence differs from helpdesk views. |
+| **Tenant isolation** | Reports/queries/exports prevent Tenant A reviewers from viewing Tenant B without authorization. |
+| **Export protection** | Encrypted storage/transit, controlled downloads, watermarks/classifications as needed. |
+| **Retention** | Retention aligned with policy/law, authorized legal holds, timely deletion. |
+| **Tamper resistance** | Protected append-only/audit trails, separated admins/SoD between report generation and evidence deletion. |
+| **Reproducibility** | Snapshot refs, calculation versions, report revisions, signed/attested releases where risk warrants. |
+| **Access auditing** | Who viewed, filtered, or exported sensitive reports and when? |
+| **Pseudonymization** | Keyed HMAC/managed identity refs when reasonable, protecting mapping keys. |
+| **Secure distribution** | Never attach full lists of privileged identities to broad mailing lists. |
 
-### Pseudonymized không có nghĩa anonymous
+### Pseudonymized Does Not Mean Anonymous
 
-Nếu subjectRef hoặc HMAC ID có thể nối lại với người, dữ liệu vẫn có thể là **personal data**. Không dùng hash thường của email có entropy thấp rồi khẳng định đã ẩn danh. Kiểm soát mapping keys, access logs, retention và legal basis theo chính sách áp dụng.
+If a `subjectRef` or HMAC ID can link back to a person, the data may still constitute **personal data**. Never run plain hashes on low-entropy emails and claim anonymization. Govern mapping keys, access logs, retention, and legal bases per applicable policy.
 
-### Tách quyền tạo báo cáo và sửa evidence
+### Separate Report Generation from Evidence Modification
 
-Một production admin không nên có quyền **xóa dấu vết privileged actions của chính mình** mà không bị phát hiện. Báo cáo cần được dựng từ nguồn có provenance, audit integrity và approval/sign-off controls phù hợp.
+A production admin should not be able to **delete traces of their own privileged actions** undetected. Reports must build from provenance-verified sources with audit integrity and proper sign-off controls.
 
 
-## 34. Reliability của reporting pipeline và giám sát chính hệ thống monitoring
+## 34. Reliability of Reporting Pipelines and Monitoring the Monitoring System
 
-Một vấn đề căn bản: **nếu hệ thống giám sát không hoạt động, báo cáo an toàn vẫn có thể trông rất đẹp** vì không nhận được bất kỳ sự kiện xấu nào. Cần monitoring cho chính data pipeline, từ producer tới report publishing.
+A fundamental problem: **if the monitoring system breaks, security reports can look deceptively green** because zero bad events arrive. Monitor the data pipeline itself, from producers through report publishing.
 
 ~~~mermaid
 flowchart TD
@@ -1345,67 +1345,67 @@ flowchart TD
     H --> I["Alert on blind spots"]
 ~~~
 
-### Các lỗi vận hành phải phát hiện
+### Operational Failures to Detect
 
-| Lỗi | Ảnh hưởng báo cáo | Kiểm soát |
-| --- | --- | --- |
-| **Collector down** | Missing events có thể bị hiểu là zero abuse. | Producer heartbeat, ingestion gap, dead-letter/replay. |
-| **At-least-once duplicate delivery** | Count tăng sai. | EventId/source dedup, giữ business attempts riêng. |
-| **Late events** | Kết luận báo cáo FINAL trước khi đủ evidence. | Watermark, provisional/final revisions. |
-| **Out-of-order JML events** | Mover cũ tới sau Leaver, tạo nhầm state. | Lifecycle revision/current-state checks. |
-| **Identity link stale** | Gán hành động của người A cho người B. | Temporal mapping/owner verification. |
-| **Schema field renamed** | Không đọc được status hoặc đổi nghĩa. | Contract tests/schema versioning. |
-| **Clock skew** | Sai causal ordering và SLA latency. | Clock health, uncertainty, event sequence. |
-| **RS node thiếu logging** | Một route bypass PEP bị bỏ sót. | Required path coverage và canary probes. |
-| **Reporter service permissions quá rộng** | Báo cáo có thể đọc/ghi dữ liệu ngoài scope. | Read-only least privilege, independent audit. |
-| **Metric definition drift** | Cùng “verified” nhưng cách tính đổi giữa kỳ. | Versioned metric dictionary và change review. |
-| **Report job timeout sau publish** | Publish trùng hoặc nửa dữ liệu. | Atomic artifact release, idempotent runRef và revision. |
+| Failure | Report Impact | Control |
+|---|---|---|
+| **Collector down** | Missing events mistaken for zero abuse. | Producer heartbeats, ingestion gaps, dead-letter/replays. |
+| **At-least-once duplicate delivery** | Inflated counts. | EventId/source dedup, keeping distinct business attempts. |
+| **Late events** | Reports finalized before complete evidence arrives. | Watermarks, provisional/final revisions. |
+| **Out-of-order JML events** | Old Mover arrives after Leaver, creating wrong state. | Lifecycle revision/current-state checks. |
+| **Stale identity links** | Person A's actions blamed on Person B. | Temporal mappings/owner verification. |
+| **Schema field renamed** | Status unreadable or semantics shifted. | Contract tests/schema versioning. |
+| **Clock skew** | Broken causal order and SLA latencies. | Clock health, uncertainty, event sequences. |
+| **RS node missing logs** | Route bypassing PEP goes unseen. | Required path coverage and canary probes. |
+| **Over-privileged reporter service** | Reports can read/write out-of-scope data. | Read-only least privilege, independent audit. |
+| **Metric definition drift** | Same "verified" name changes formula across periods. | Versioned metric dictionary and change reviews. |
+| **Report job times out post-publish** | Duplicate or half-published artifacts. | Atomic artifact release, idempotent runRefs, revisions. |
 
-### Khi không có khả năng xác minh
+### When Verification Is Unavailable
 
-Không tuyên bố dashboard “hệ thống khỏe” nếu **nguồn required đã im lặng**. Trạng thái đúng là **DEGRADED_MONITORING/UNKNOWN**, kèm phạm vi bị ảnh hưởng, estimated gap, owner và mitigation. Với action critical, IAM policy/PEP vẫn phải thực thi, không được tự fail-open vì monitoring bất ổn.
+Never declare dashboards "healthy" while **required sources are silent**. Report status accurately as **`DEGRADED_MONITORING/UNKNOWN`**, disclosing affected scope, estimated gaps, owners, and mitigations. For critical actions, IAM policies/PEPs must continue enforcing rather than failing open because monitoring is unstable.
 
-## 35. Case study: Leaver hoàn tất trên IGA nhưng Finance API còn ALLOW
+## 35. Case Study: Leaver Completed in IGA Yet Finance API Still ALLOWs
 
-### Bối cảnh
+### Context
 
-**An** rời công ty lúc 17:00. HRIS, IdP, IGA, SCIM và Finance API đều có integration. Nhóm vận hành xuất báo cáo Leaver vào 18:00 và chỉ nhìn **100% connectors ACK**.
+**An** leaves the company at 17:00. HRIS, IdP, IGA, SCIM, and Finance API are all integrated. Ops generates the Leaver report at 18:00 and checks only **100% connectors ACK**.
 
-### Dòng thời gian
+### Timeline
 
-| Giờ | Event/bằng chứng | Diễn giải đúng |
-| --- | --- | --- |
-| 17:00 | HR_LEAVER_EFFECTIVE. | Mốc quyền cần thu hồi. |
-| 17:01 | IGA_REVOKE_REQUESTED. | Workflow bắt đầu. |
-| 17:02 | IDP_ACCOUNT_DISABLED. | Có thể ngăn sign-in/issuance mới, chưa chứng minh JWT cũ. |
-| 17:03 | SCIM_USER_DISABLED, status 204. | Connector ACK; target đã xử lý theo contract. |
-| 17:04 | ERP_ACCOUNT_READBACK inactive. | Configuration phù hợp; local PAT phải kiểm riêng. |
-| 17:05 | OAuth refresh grant revoked. | Chặn refresh tiếp nếu flow theo AS contract. |
-| 17:06 | Finance API AUTHZ_ALLOW bằng token cũ cho reports.export. | **Residual access**; cần containment, kiểm business export effect. |
-| 17:09 | API PEP current-state policy cập nhật. | Cơ chế chặn sớm bắt đầu áp. |
-| 17:10 | Safe negative probe ở Finance API trả policy DENY. | Evidence cho path đã test, nếu positive control/API healthy. |
-| 17:14 | SaaS PAT local vẫn ALLOW reports.download. | Path khác chưa được chặn. |
-| 17:17 | PAT revoked; SaaS negative probe DENY. | Đóng path local theo evidence. |
-| 17:18 | Required paths readback/probe đạt, dữ liệu đủ. | Có thể xem VERIFIED nếu inventory đầy đủ. |
+| Time | Event/Evidence | Proper Interpretation |
+|---|---|---|
+| 17:00 | `HR_LEAVER_EFFECTIVE`. | Cutoff when rights must end. |
+| 17:01 | `IGA_REVOKE_REQUESTED`. | Workflow starts. |
+| 17:02 | `IDP_ACCOUNT_DISABLED`. | Blocks new sign-ins/issuances; does not prove old JWTs. |
+| 17:03 | `SCIM_USER_DISABLED`, status 204. | Connector ACK; target processed per contract. |
+| 17:04 | `ERP_ACCOUNT_READBACK` inactive. | Config updated; local PATs need separate check. |
+| 17:05 | OAuth refresh grant revoked. | Blocks further refreshes per AS contract. |
+| 17:06 | Finance API `AUTHZ_ALLOW` via old token for `reports.export`. | **Residual access**; contain and check export side effects. |
+| 17:09 | API PEP current-state policy updated. | Early-blocking mechanism takes effect. |
+| 17:10 | Safe negative probe at Finance API returns policy DENY. | Evidence for tested path, assuming positive control/API healthy. |
+| 17:14 | Local SaaS PAT still ALLOWs `reports.download`. | Alternate unblocked path. |
+| 17:17 | PAT revoked; SaaS negative probe DENYs. | Closes local path per evidence. |
+| 17:18 | Required paths readback/probed cleanly, data complete. | Can mark VERIFIED if inventory is complete. |
 
-### Báo cáo phải chỉ ra điều gì?
+### What Must the Report Highlight?
 
-1. Workflow **ACK complete** vào 17:03 **không phải** verified deprovision time.
-2. Finance API còn ALLOW trong **ít nhất một khoảng sau effectiveAt**, và API event 17:06 cần kiểm có xuất file/side effect không.
-3. SaaS PAT là nguồn quyền khác, không tự bị revoke bởi OAuth hoặc IdP logout.
-4. Deadline SLA phải tính theo policy của target/risk; nếu policy giả định là **10 phút từ 17:00**, path SaaS verified 17:17 là **late**, dù sau đó an toàn.
-5. Nếu report period kết thúc lúc 17:15, cần hiển thị **PARTIAL tại as-of** và cập nhật revision khi có evidence 17:17.
-6. Nếu log API 17:06 đến collector lúc 18:20, bản báo cáo 18:00 cần **data freshness warning**, không dùng số 0 để kết luận không residual.
+1. Workflow **ACK complete** at 17:03 is **not** verified deprovision time.
+2. Finance API stayed ALLOW for **at least an interval post-effectiveAt**, and the 17:06 API event requires checking whether file exports/side effects occurred.
+3. SaaS PATs are a separate permission source, unrevoked by OAuth or IdP logout.
+4. SLA deadlines follow target/risk policy; under a hypothetical **10-minute SLA from 17:00**, the SaaS path verified at 17:17 is **late**, even though eventually safe.
+5. If the reporting period closed at 17:15, display **PARTIAL at as-of** and release a revision once 17:17 evidence arrives.
+6. If the 17:06 API log reached the collector at 18:20, the 18:00 report needs a **data freshness warning**, never using 0 to declare zero residual access.
 
-### Root-cause và follow-up
+### Root Cause and Follow-Up
 
-Bảng root cause có thể phân loại: **JWT stale**, **missing PEP current-state**, **local PAT outside provisioning**, **insufficient inventory**, **monitoring latency**. Mỗi finding có owner khác nhau: AS team, Finance API team, SaaS owner và Data Platform. Báo cáo phải liên kết remediation, không chỉ lặp lại biểu đồ.
+Classify root causes: **stale JWT**, **missing PEP current-state**, **local PAT outside provisioning**, **insufficient inventory**, **monitoring latency**. Each finding carries a distinct owner: AS team, Finance API team, SaaS owner, and Data Platform. Reports must drive remediation rather than repeating charts.
 
-## 36. Case study: Mover và xung đột SoD bị che bởi số liệu cấp quyền
+## 36. Case Study: Mover and SoD Conflict Masked by Provisioning Metrics
 
-### Bối cảnh
+### Context
 
-Nhân viên **Mai** chuyển từ Sales Operations sang Finance Payment Approver. Dashboard ban đầu đo **“new role provisioned in 2 minutes”** và xếp PASS. Tuy nhiên role cũ Creator vẫn cho phép qua local ACL/JWT trước khi thu hồi.
+Employee **Mai** transfers from Sales Operations to Finance Payment Approver. Initial dashboards measure **"new role provisioned in 2 minutes"** and mark PASS. However, the old Creator role remains permitted via local ACL/JWT before revocation finishes.
 
 ### Timeline
 
@@ -1419,142 +1419,142 @@ Nhân viên **Mai** chuyển từ Sales Operations sang Finance Payment Approver
 09:06  Safe negative probe confirms Creator DENY.
 09:07  User completes WebAuthn step-up for Approver.
 09:08  User attempts to approve payment created by same subject.
-09:08  Transaction-level SoD correctly DENY.
+09:08  Transaction-level SoD correctly DENYs.
 ~~~
 
-### Báo cáo phải có ba hàng kết quả
+### Report Must Show Three Result Rows
 
-| Control | Quan sát | Status |
-| --- | --- | --- |
-| **New Approver provisioning** | Granted và tested theo approved scope. | VERIFIED_GRANTED nếu đúng quyền/target. |
-| **Old Creator revocation** | ALLOW sau 09:00 tới khi PEP được sửa. | VERIFIED_LATE và có residual interval. |
-| **Transaction SoD** | Self-approval bị backend chặn dù user đã step-up. | PASS cho test được kiểm. |
+| Control | Observation | Status |
+|---|---|---|
+| **New Approver provisioning** | Granted and tested within approved scope. | `VERIFIED_GRANTED` if exact rights/targets match. |
+| **Old Creator revocation** | ALLOW after 09:00 until PEP was updated. | `VERIFIED_LATE` with residual interval. |
+| **Transaction SoD** | Self-approval blocked by backend despite user step-up. | PASS for tested check. |
 
-**Không gom ba hàng này thành một chỉ số “Mover SUCCESS” thiếu giải thích.** Nếu policy cấm overlap dù chỉ vài phút, phát hiện lúc 09:04 vẫn là finding. Cần phân biệt **role-based SoD** và **transaction history**, vì việc đổi role không xóa dấu vết createdBy của payment cũ.
+**Never collapse these three rows into one unexplained "Mover SUCCESS" metric.** If policy prohibits even minutes of overlap, the 09:04 observation remains a finding. Separate **role-based SoD** from **transaction history**, because changing roles does not erase the `createdBy` history of past payments.
 
-## 37. Case study: batch/service account mất owner và secret tồn dư
+## 37. Case Study: Batch/Service Account Loses Owner with Residual Secrets
 
-### Bối cảnh
+### Context
 
-Một batch job tạo báo cáo doanh thu theo ngày, dùng **Kubernetes ServiceAccount** ở runtime và **OAuth client credentials** để gọi Finance API. Nhân viên owner nghỉ việc, hệ thống xóa account cá nhân nhưng không kiểm registry workload.
+A daily revenue-reporting batch job uses a **Kubernetes ServiceAccount** at runtime and **OAuth client credentials** to call the Finance API. The owning employee resigns; the system deletes their personal account without checking the workload registry.
 
-### Dữ liệu báo cáo ban đầu
+### Initial Report Data
 
-| Chỉ dấu | Quan sát | Rủi ro |
-| --- | --- | --- |
-| Human owner Leaver. | HRIS subject đã INACTIVE. | Ai chịu trách nhiệm job, secret và incident? |
-| Workload vẫn chạy 02:00. | Job có business purpose còn hợp lệ. | Không nên tự xóa job nếu chưa được business owner duyệt. |
-| Client credential chưa rotate. | Owner cũ từng có quyền đọc vault. | Có thể tồn dư credential bị sao chép, cần risk assessment. |
-| Trust issuer/subject rộng. | Staging có thể assume role production. | Cross-environment privilege path. |
-| Finance API grants. | finance.reports.read và finance.admin tồn tại. | Admin scope thừa so với job. |
-| Output bucket. | Báo cáo có thể download ngoài nhóm cho phép. | Dữ liệu read-only ở nguồn vẫn có thể bị lộ ở đích. |
-| Token issuance. | Token được xin ngoài lịch chạy thường lệ. | Cần điều tra caller/runner và provenance. |
+| Indicator | Observation | Risk |
+|---|---|---|
+| Human owner Leaver. | HRIS subject INACTIVE. | Who owns the job, secrets, and incidents? |
+| Workload still runs at 02:00. | Job retains valid business purpose. | Must not auto-delete job without business-owner approval. |
+| Client credential unrotated. | Former owner had vault read access. | Copied credentials may exist; risk assessment needed. |
+| Broad issuer/subject trust. | Staging can assume production roles. | Cross-environment privilege path. |
+| Finance API grants. | `finance.reports.read` and `finance.admin` exist. | Admin scope exceeds job needs. |
+| Output bucket. | Reports downloadable outside allowed group. | Read-only source data can still leak at destination. |
+| Token issuance. | Tokens requested off regular schedule. | Investigate caller/runner and provenance. |
 
-### Báo cáo hành động đề xuất
+### Recommended Report Actions
 
-1. **Chuyển owner** tới team còn trách nhiệm; verify contact và on-call.
-2. **Thu hồi quyền human owner cũ** tại repo, vault, CI/CD và cloud management.
-3. **Giảm scope** của service principal xuống đúng app action/tenant/prefix; review role inheritance.
-4. **Kiểm trust** theo issuer, namespace, ServiceAccount, repository, branch và environment.
-5. **Đánh giá rotate credentials** và vô hiệu old-key trust nếu cần; kiểm tokens đã phát.
-6. **Kiểm dữ liệu đầu ra**: ACL/encryption/retention phù hợp classification.
-7. **Đo effective access** bằng positive/negative probes: reports.read hợp lệ ALLOW, admin/cross-tenant DENY.
-8. **Theo dõi expected runs, duplicate/retry và access outside schedule**.
-9. Cập nhật inventory/review deadline/owner và evidence references.
-10. Chỉ decommission job khi business purpose kết thúc; lúc đó revoke toàn bộ runtime/target grants/trust/PAT và verify DENY.
+1. **Transfer owner** to an accountable team; verify contacts and on-call.
+2. **Revoke former human owner's rights** in repos, vaults, CI/CD, and cloud management.
+3. **Narrow service principal scope** to exact app actions/tenants/prefixes; review role inheritance.
+4. **Tighten trust** by issuer, namespace, ServiceAccount, repository, branch, and environment.
+5. **Evaluate rotating credentials** and invalidating old-key trust; inspect issued tokens.
+6. **Check output data controls**: ACLs/encryption/retention aligned with classification.
+7. **Verify effective access** via positive/negative probes: valid `reports.read` ALLOWs, admin/cross-tenant DENYs.
+8. **Monitor expected runs, duplicates/retries, and off-schedule access**.
+9. Update inventory/review deadlines/owners and evidence references.
+10. Decommission the job only when business purpose ends; then revoke all runtime/target grants/trusts/PATs and verify DENY.
 
-### Bài học
+### Lesson
 
-**Human Leaver và workload Leaver là hai lifecycle events khác nhau.** Một báo cáo chỉ đếm human accounts sẽ bỏ sót service trust và owner transitions, trong khi một automation xóa service account ngay có thể gây gián đoạn nghiệp vụ hợp lệ.
+**Human Leaver and workload Leaver are two distinct lifecycle events.** Reports counting only human accounts miss service trusts and owner transitions, while automation immediately deleting service accounts disrupts legitimate business operations.
 
 
-## 38. Ma trận kiểm thử báo cáo monitoring trong IAM
+## 38. IAM Monitoring Reporting Test Matrix
 
-Bộ test nên có **synthetic HRIS/IGA/IdP/SCIM/API events, giả lập target responses, policy snapshots và test oracle độc lập**. Không chạm tài khoản/credential thật để sinh số liệu hay thử truy cập trái phép.
+Test suites should use **synthetic HRIS/IGA/IdP/SCIM/API events, simulated target responses, policy snapshots, and an independent test oracle**. Never touch real accounts/credentials to generate metrics or test unauthorized access.
 
-| ID | Trường hợp | Kết quả báo cáo kỳ vọng |
-| --- | --- | --- |
-| IM01 | Có 10 Joiners đúng effectiveAt, 9 đủ mandatory targets, 1 thiếu. | Readiness 9/10; 1 PARTIAL, đúng đơn vị. |
-| IM02 | Joiner pre-provision trước start date theo policy. | Không gắn nhãn violation chỉ vì account tồn tại sớm. |
-| IM03 | Joiner dùng app dữ liệu nhạy cảm trước effectiveAt trái policy. | EARLY_ACCESS finding. |
-| IM04 | Joiner được cấp thêm global admin không có approval. | Excess grant finding dù onboarding đầy đủ. |
-| IM05 | Một person có 3 target accounts. | Đếm identity, account và required paths khác nhau. |
-| IM06 | Hai users có cùng email qua hai thời kỳ. | Không gộp, dùng stable IDs và epoch. |
-| IM07 | OIDC pairwise subject khác giữa clients. | Chỉ link nếu IdP/IGA mapping verified. |
-| IM08 | SCIM target ID 17 ở tenant A và tenant B. | Không cross-tenant join. |
-| IM09 | HRIS event Mover đổi role với 2 quyền revoke, 1 KEEP, 1 grant. | Báo cáo đúng delta, không gắn KEEP thành stale. |
-| IM10 | Mover old role đã gỡ group nhưng API cũ còn ALLOW. | Residual old-right, chưa verified revoke. |
-| IM11 | Mover mới nhận Approver trong khi Creator còn effective. | SoD overlap finding. |
-| IM12 | Sau Mover, user tự duyệt payment từng tạo. | SoD transaction-level finding, không chỉ role check. |
-| IM13 | Mover có quyền mới approved nhưng target chưa provision. | PENDING_GRANT, không báo đầy đủ. |
-| IM14 | HRIS Leaver 100/100 workflow IGA completed, 1 RS còn ALLOW. | Không báo all-target Leaver VERIFIED. |
-| IM15 | SCIM PATCH 204 nhưng target role còn. | ACK_ONLY/TARGET_DRIFT, không VERIFIED. |
-| IM16 | Target role đã gỡ, token cũ vẫn ALLOW. | RESIDUAL_ALLOW theo PEP. |
-| IM17 | Refresh grant revoked, JWT cũ còn hạn vẫn ALLOW. | Token lifecycle gap, tách new issuance khỏi old access. |
-| IM18 | SaaS PAT còn hoạt động sau IdP disable. | Residual app-local credential finding. |
-| IM19 | API 503 khi negative probe. | UNVERIFIED_OUTAGE, không tính DENY. |
-| IM20 | HTTP 403 nhưng async export worker tạo file. | FAIL no-side-effect; không VERIFIED. |
-| IM21 | Token expired tự nhiên khi policy yêu cầu early revoke proof. | Không coi expired-token-only result là proof revoke sớm. |
-| IM22 | Một required target chưa có telemetry. | Missing coverage vẫn trong mẫu số. |
-| IM23 | Required target inventory chỉ gồm các app có log. | Data contract/test FAIL vì mẫu số thiếu. |
-| IM24 | Một Leaver có 20 required paths, 19 verified, 1 missing. | Person all-target completion = false. |
-| IM25 | 405/420 paths verified, 2 residual và 13 unverified. | Coverage 96,43%, báo riêng residual/unverified. |
-| IM26 | Mẫu số 0 vì không có required events hợp lệ. | Hiển thị N/A, không tự 100%. |
-| IM27 | Cohort start inclusive, end exclusive. | Event đúng boundary chỉ thuộc một kỳ. |
-| IM28 | Leaver effective cuối tháng, verified đầu tháng sau. | Thuộc cohort tháng trước; closure cập nhật khi as-of đủ. |
-| IM29 | Connector log được ingest 30 phút sau occurredAt. | SLA dùng effective/verified times, ingestion lag riêng. |
-| IM30 | Producer clock lệch 5 phút. | CLOCK_UNCERTAIN, không báo millisecond SLA giả chính xác. |
-| IM31 | Mover revision 41 đến sau Leaver revision 42. | Stale event không regrant và báo đúng causal order. |
-| IM32 | Duplicate delivery cùng eventId. | Không tăng business event count hai lần. |
-| IM33 | Một revoke operation retry ba lần. | Một logical operation, 3 attempts, đúng error categories. |
-| IM34 | Một connector timeout nhưng target đã apply. | Reconciliation xác nhận state, không chỉ FAILED từ timeout. |
-| IM35 | Phát hiện 1 target đã VERIFIED rồi được regrant sau đó. | Latest as-of không báo VERIFIED nếu now ALLOW trái policy. |
-| IM36 | Proof API DENY chỉ tại một node, node thứ hai stale. | Chưa coi toàn RS cluster covered. |
-| IM37 | Token từ staging gọi production API. | Ghi cross-env violation/reject theo policy, không gộp tenant. |
-| IM38 | User có APP_ROLE read, cố export PII. | Phân biệt authentication success với authz DENY; report data risk. |
-| IM39 | Review campaign 100 items, 90 decisions nhưng 10 REVOKE chưa apply. | Decision coverage khác remediation closure. |
-| IM40 | Requester tự approve admin khi policy cấm. | SoD finding với stable principal identity. |
-| IM41 | Reviewer chọn KEEP cho quyền không có approved business need. | Cảnh báo review/approval policy gap; không tự hợp thức hóa. |
-| IM42 | JIT role expired trong PAM nhưng cloud role còn ALLOW. | Privileged residual access. |
-| IM43 | Privileged role có 2 grants chồng nhau 1 giờ. | Privilege-hours theo effective capability không tự nhân đôi. |
-| IM44 | User được phê duyệt exception đúng scope và còn TTL. | Báo riêng EXCEPTION_APPROVED, không tính VERIFIED_DENY. |
-| IM45 | Exception đã hết hạn nhưng tiếp tục suppress alert. | EXPIRED_EXCEPTION finding. |
-| IM46 | MFA enrolled nhưng privileged login dùng factor yếu hơn policy. | Không tính assurance usage compliant. |
-| IM47 | Access token issuedAt mới nhưng auth_time cũ. | Không báo user vừa step-up. |
-| IM48 | Risk-based step-up completed nhưng API DENY SoD. | Báo proof success và final authz DENY riêng. |
-| IM49 | Đăng nhập IdP thất bại vì outage. | Không mặc định credential compromise; phân loại lỗi. |
-| IM50 | Một service principal không có owner còn active. | OWNER_UNKNOWN; tính trong non-human inventory. |
-| IM51 | Owner nhân viên Leaver, job vẫn còn approved purpose. | Chuyển ownership, không tự decommission job. |
-| IM52 | Batch job đã xóa, OAuth client grant vẫn active. | Decommission residual finding. |
-| IM53 | Client secret rotated nhưng key cũ vẫn dùng được. | Credential rotation incomplete. |
-| IM54 | Service token issuance ngoài approved schedule. | Anomaly candidate, điều tra runner/issuer, không kết luận attacker ngay. |
-| IM55 | CI/CD dev principal assume production admin. | Privileged trust path risk. |
-| IM56 | Service có app-only token nhưng báo event như user owner. | Identity attribution FAIL, tách technical actor/owner. |
-| IM57 | Missing required source heartbeat 3 giờ. | Report DEGRADED/UNKNOWN, không coi zero incidents. |
-| IM58 | Audit traces bị sampling loại nhưng security event vẫn có. | Dùng audit events làm evidence, công bố trace limitation. |
-| IM59 | API PEP log ALLOW nhưng DB transaction rollback. | Không ghi business action thành công. |
-| IM60 | Report generator chạy lại cùng as-of/snapshot. | Reproducible metrics và idempotent release. |
-| IM61 | Metric definition thay giữa hai kỳ. | Version/change log, không biểu diễn trend thiếu chú thích. |
-| IM62 | Report preliminary có late event đến sau watermark. | New revision/correction audit, không sửa số âm thầm. |
-| IM63 | Auditor chỉ có quyền tenant VN xem export tenant SG. | Tenant isolation DENY. |
-| IM64 | Report raw storage chứa access token dù dashboard redacted. | Security/privacy FAIL và xử lý credential exposure. |
-| IM65 | Một report chỉ có màu xanh nhưng 1 critical target UNVERIFIED. | Hiển thị critical gap rõ, không gộp thành overall PASS. |
-| IM66 | Dashboard chart tính subject/target mix trong một tỷ lệ. | Metric definition unit mismatch FAIL. |
-| IM67 | Negative probe trả DENY do API down, positive control cũng fail. | Probe UNVERIFIED, không chấp nhận proof. |
-| IM68 | Secret owner Leaver vẫn có quyền đọc vault nhưng service chạy hợp lệ. | Human rights revoked riêng, workload continuity report. |
-| IM69 | SoD policy editor có quyền xóa audit logs về chính mình. | Governance/tamper-resistance finding. |
-| IM70 | Incident đã đóng nhưng một required path còn ALLOW. | Không VERIFIED deprovision; reopen/escalate. |
+| ID | Case | Expected Report Outcome |
+|---|---|---|
+| IM01 | 10 Joiners reach effectiveAt; 9 complete mandatory targets, 1 missing. | Readiness 9/10; 1 PARTIAL, exact unit. |
+| IM02 | Joiner pre-provisioned before start date per policy. | Not flagged as violation merely for existing early. |
+| IM03 | Joiner accesses sensitive app data before effectiveAt against policy. | `EARLY_ACCESS` finding. |
+| IM04 | Joiner granted extra unapproved global admin. | Excess grant finding even if onboarding is complete. |
+| IM05 | One person holds 3 target accounts. | Count identities, accounts, and required paths separately. |
+| IM06 | Two users share the same email across two eras. | Never merge; use stable IDs and epochs. |
+| IM07 | OIDC pairwise subjects differ across clients. | Link only when IdP/IGA mapping is verified. |
+| IM08 | SCIM target ID 17 in Tenant A and Tenant B. | No cross-tenant joins. |
+| IM09 | HRIS Mover changes roles: 2 revoke, 1 KEEP, 1 grant. | Report exact delta; never flag KEEP as stale. |
+| IM10 | Mover old group removed yet old API still ALLOWs. | Residual old-right, not verified revoked. |
+| IM11 | Mover gets new Approver while Creator stays effective. | SoD overlap finding. |
+| IM12 | Post-Mover, user self-approves a payment they created. | Transaction-level SoD finding, not just role checks. |
+| IM13 | Mover approved new rights yet target unprovisioned. | `PENDING_GRANT`, not reported complete. |
+| IM14 | HRIS Leaver 100/100 IGA workflows completed, 1 RS still ALLOWs. | Do not report all-target Leaver VERIFIED. |
+| IM15 | SCIM PATCH 204 yet target role remains. | `ACK_ONLY/TARGET_DRIFT`, not VERIFIED. |
+| IM16 | Target role removed yet old token still ALLOWs. | `RESIDUAL_ALLOW` per PEP. |
+| IM17 | Refresh grant revoked yet unexpired JWT still ALLOWs. | Token lifecycle gap; separate new issuance from old access. |
+| IM18 | SaaS PAT still active after IdP disable. | Residual app-local credential finding. |
+| IM19 | API 503 on negative probe. | `UNVERIFIED_OUTAGE`, never count as DENY. |
+| IM20 | HTTP 403 yet async export worker generated file. | FAIL no-side-effect; not VERIFIED. |
+| IM21 | Token expired naturally when policy required early revoke proof. | Never accept expired-token-only outcomes as early revoke proof. |
+| IM22 | One required target lacks telemetry. | Missing coverage remains in denominator. |
+| IM23 | Required target inventory includes only apps emitting logs. | Data contract/test FAILS for incomplete denominator. |
+| IM24 | One Leaver has 20 required paths: 19 verified, 1 missing. | Person all-target completion = false. |
+| IM25 | 405/420 paths verified, 2 residual, 13 unverified. | Coverage 96.43%; residual/unverified reported separately. |
+| IM26 | Denominator 0 because no valid required events. | Display N/A, never default to 100%. |
+| IM27 | Cohort start inclusive, end exclusive. | Boundary event belongs to exactly one period. |
+| IM28 | Leaver effective month-end, verified next month. | Stays in prior month's cohort; closure updates at sufficient as-of. |
+| IM29 | Connector log ingested 30 minutes after occurredAt. | SLAs use effective/verified times; ingestion lag tracked separately. |
+| IM30 | Producer clock skewed 5 minutes. | `CLOCK_UNCERTAIN`; never publish fake millisecond SLAs. |
+| IM31 | Mover revision 41 arrives after Leaver revision 42. | Stale event does not regrant and preserves causal order. |
+| IM32 | Duplicate delivery with same eventId. | Does not double-count business events. |
+| IM33 | One revoke operation retried thrice. | One logical operation, 3 attempts, accurate error categories. |
+| IM34 | Connector timed out yet target applied change. | Reconciliation confirms state rather than reporting FAILED from timeout alone. |
+| IM35 | One target verified once, then regranted later. | Latest as-of does not report VERIFIED if now ALLOWing against policy. |
+| IM36 | API DENY proved on one node while second node is stale. | Do not mark entire RS cluster covered. |
+| IM37 | Staging token calls production API. | Record cross-env violation/reject per policy; never merge tenants. |
+| IM38 | User holds `APP_ROLE` read, attempts PII export. | Separate authn success from authz DENY; report data risk. |
+| IM39 | Review campaign 100 items, 90 decisions, 10 REVOKE unapplied. | Decision coverage separated from remediation closure. |
+| IM40 | Requester self-approves admin violating policy. | SoD finding using stable principal identity. |
+| IM41 | Reviewer selects KEEP for permission lacking approved business need. | Alert review/approval policy gap; never auto-legitimize. |
+| IM42 | JIT role expired in PAM yet cloud role still ALLOWs. | Privileged residual access. |
+| IM43 | Privileged role has 2 overlapping grants for 1 hour. | Effective-capability privilege-hours do not double-count. |
+| IM44 | User holds properly scoped, unexpired approved exception. | Report separately as `EXCEPTION_APPROVED`, not `VERIFIED_DENY`. |
+| IM45 | Expired exception continues suppressing alerts. | `EXPIRED_EXCEPTION` finding. |
+| IM46 | MFA enrolled yet privileged login used weaker factor than policy. | Do not count as assurance-usage compliant. |
+| IM47 | Fresh access token `issuedAt` yet stale `auth_time`. | Do not report user just stepped up. |
+| IM48 | Risk-based step-up succeeded yet API DENYs on SoD. | Report proof success and final authz DENY separately. |
+| IM49 | IdP login failed due to outage. | Do not default to credential compromise; classify outage. |
+| IM50 | Active service principal lacks owner. | `OWNER_UNKNOWN`; track in non-human inventory. |
+| IM51 | Human owner Leaver while job retains approved purpose. | Transfer ownership; do not auto-decommission job. |
+| IM52 | Batch job deleted yet OAuth client grant stays active. | Decommission residual finding. |
+| IM53 | Client secret rotated yet old key still works. | Incomplete credential rotation. |
+| IM54 | Service token issued off approved schedule. | Anomaly candidate; inspect runner/issuer rather than assuming attacker immediately. |
+| IM55 | CI/CD dev principal assumes production admin. | Privileged trust path risk. |
+| IM56 | Service holds app-only token yet reports events as owning user. | Identity attribution FAILS; separate technical actor/owner. |
+| IM57 | Missing required source heartbeat for 3 hours. | Report `DEGRADED/UNKNOWN`, never assume zero incidents. |
+| IM58 | Sampling dropped audit traces while security events survived. | Use audit events for evidence; disclose trace limits. |
+| IM59 | API PEP logged ALLOW yet DB transaction rolled back. | Do not record successful business action. |
+| IM60 | Report generator re-runs on identical as-of/snapshot. | Reproducible metrics and idempotent release. |
+| IM61 | Metric definition changed between periods. | Version/changelog; never plot unannotated trends. |
+| IM62 | Preliminary report impacted by late event post-watermark. | New revision/correction audit; never edit quietly. |
+| IM63 | Auditor scoped to Tenant VN tries exporting Tenant SG. | Tenant isolation DENY. |
+| IM64 | Raw report storage holds access token despite redacted dashboard. | Security/privacy FAIL and credential exposure handling. |
+| IM65 | Report shows all-green while 1 critical target is UNVERIFIED. | Surface critical gap clearly; never collapse into overall PASS. |
+| IM66 | Dashboard chart mixes subjects/targets in one ratio. | Metric unit mismatch FAIL. |
+| IM67 | Negative probe gets DENY due to API down; positive control also fails. | Probe UNVERIFIED; reject proof. |
+| IM68 | Secret owner Leaver keeps vault read rights while service runs fine. | Human rights revoked separately, workload continuity reported. |
+| IM69 | SoD policy editor can delete own audit logs. | Governance/tamper-resistance finding. |
+| IM70 | Incident closed while one required path still ALLOWs. | Not VERIFIED deprovision; reopen/escalate. |
 
-### Test oracle phải xuất phát từ nguồn nào?
+### Where Must the Test Oracle Come From?
 
-- **HRIS lifecycle truth**: identity, employment epoch, effectiveAt.
-- **Approved IAM policy**: required entitlements, role delta, SoD rules, exceptions.
-- **Required target inventory**: những systems/access paths cần kiểm, kể cả nơi không có log.
-- **Synthetic PEP/transaction outcomes**: ALLOW/DENY, no-side-effect/commit evidence có provenance.
-- **Test specification**: định nghĩa “verified”, sample boundary và report as-of độc lập khỏi implementation.
-- **Data quality expectations**: nếu source gap, report status không được giả SAFE.
+- **HRIS lifecycle truth**: identities, employment epochs, effectiveAt.
+- **Approved IAM policy**: required entitlements, role deltas, SoD rules, exceptions.
+- **Required target inventory**: systems/access paths to inspect, even those without logs.
+- **Synthetic PEP/transaction outcomes**: ALLOW/DENY, provenance-backed no-side-effect/commit evidence.
+- **Test specification**: definitions of "verified," sample boundaries, and report as-of independent of implementation.
+- **Data quality expectations**: source gaps prevent reports from faking SAFE status.
 
-### Kiểm thử sản phẩm reporting từ đầu đến cuối
+### End-to-End Testing of Reporting Products
 
 ~~~mermaid
 flowchart LR
@@ -1566,221 +1566,215 @@ flowchart LR
     SEC --> OUT["Verify report revision + evidence links"]
 ~~~
 
-Một regression suite đúng phải thử **cả positive và negative controls**, chứ không chỉ kiểm báo cáo CSV có số dòng và KPI nhìn hợp lý.
+A proper regression suite tests **both positive and negative controls**, rather than merely checking that CSV reports have rows and plausible-looking KPIs.
 
 
-## 39. Những sai lầm phổ biến khi xây dựng báo cáo monitoring
+## 39. Common Pitfalls When Building Monitoring Reports
 
-| Sai lầm | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Báo “Leaver done” từ số ticket completed. | Tài khoản/token/PAT vẫn ALLOW nhưng dashboard xanh. | Tách workflow completion, target readback, verified PEP DENY. |
-| Chỉ đếm IdP users, bỏ SaaS/local/DB. | Leaver hoặc service account còn quyền ngoài IdP. | Inventory đầy đủ human/non-human + required paths. |
-| Lấy số target có log làm mẫu số. | Target im lặng biến mất khỏi tỷ lệ coverage. | Approved required-target catalog. |
-| Xem SCIM HTTP 204 là thu hồi thành công. | Local grants và JWT/session cũ vẫn dùng. | Target readback + actual effective-access probe. |
-| Gộp AUTHN_FAILURE với AUTHZ_DENY. | Không biết lỗi login hay vi phạm quyền. | Event taxonomy/reason codes rõ. |
-| Đếm cùng một operation retry nhiều lần. | Thổi phồng provisioning/revoke volume. | Logical operationId và attemptId tách biệt. |
-| Dùng email làm join key. | Rehire/alias thay đổi, gắn nhầm người. | Authority + immutable subject + temporal mapping. |
-| Dùng IP/địa lý kết luận access gian lận. | VPN/NAT/roaming tạo false positives. | Trusted multi-signal và review. |
-| Sắp timeline theo ingestion timestamp. | Queue delay đảo thứ tự sự kiện. | effectiveAt/occurredAt/observedAt và causation/revision. |
-| Không công bố dataAsOf/timezone. | Không tái lập metric và sai biên SLA. | Versioned report snapshot. |
-| Chỉ có “success count”, không có UNKNOWN. | Bỏ sót target outage/thiếu bằng chứng. | Nhiều trạng thái, UNVERIFIED riêng. |
-| Tính verified latency trên connector ACK. | Báo SLA ngắn giả tạo. | effectiveAt → PEP verifiedAt. |
-| Chỉ lấy AVG latency của workflows hoàn tất. | Che những luồng chưa bao giờ hoàn tất. | Báo completion distribution, backlog age và censored cases. |
-| Coi API 503 là authorization DENY. | Outage bị hiểu là đã chặn. | Positive control + policy reason proof. |
-| Coi JWT expired là chứng cứ revoke sớm. | Không biết token cũ còn ALLOW trước exp. | Controlled valid-token/PEP checks theo capability. |
-| Coi API AUTHZ_ALLOW là business commit. | Báo chuyển tiền/export dù transaction rollback. | Join transaction ledger và side-effect events. |
-| Gộp service principal owner với actor. | Sai attribution/SoD và incident response. | Technical actor, initiating human, owner tách. |
-| Xóa job của nhân viên Leaver dù workload còn hợp lệ. | Gây gián đoạn kinh doanh. | Transfer owner và revoke human controls. |
-| Đếm role assignments như effective capabilities. | Role inheritance/assumeRole/direct ACL bị bỏ sót. | Effective permission reconciliation. |
-| Tổng hợp cross-tenant không bảo vệ. | Lộ danh tính/quyền của khách hàng khác. | RBAC/ABAC và tenant-isolated query/export. |
-| Mọi KPI đều xanh khi SIEM mất dữ liệu. | False security assurance. | Pipeline-health/report completeness indicators. |
-| Metrics label chứa subjectId từng người. | Cardinality và privacy rủi ro cao. | Aggregate labels, protected references trong audit store. |
-| Log raw tokens/credentials để join. | SIEM trở thành kho credential replay. | Protected tokenRef/correlation, redaction từ producer. |
-| Sửa báo cáo đã phát không để revision. | Auditor không tái lập được số. | Immutable/revisioned artifacts và correction log. |
-| Không có owner/deadline cho finding. | Báo cáo chỉ mô tả, không dẫn tới remediation. | Action register, escalation, SLA và verification closure. |
-| Cho reviewer tự duyệt grant của mình khi SoD cấm. | Mất độc lập chứng nhận quyền. | Review actor/beneficiary/approver và effective controller. |
-| Chỉ đo số người đăng ký MFA. | Không biết action critical có assurance đúng không. | Auth_time/ACR/AMR và PEP final decisions. |
-| Mặc định tất cả service accounts không đăng nhập đều low risk. | API tokens/admin roles phi con người tồn dư. | Workload grants, trust, credential/owner reporting. |
-| Dùng một risk score để che severity critical. | Một global admin residual bị hòa vào hàng trăm low risk. | Risk-tiered metrics, hard threshold và riêng critical findings. |
-| Báo campaign review completed khi REVOKE còn pending. | Quyền được xác nhận “thu hồi” nhưng target vẫn ALLOW. | Decision-vs-execution closure tách rời. |
-| Không đưa policy/version vào report. | Không biết metric thay đổi do nguồn hay cách tính. | Dictionary, source snapshots và provenance. |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Reporting "Leaver done" from completed tickets. | Accounts/tokens/PATs still ALLOW while dashboards stay green. | Separate workflow completion, target readback, verified PEP DENY. |
+| Counting IdP users only, skipping SaaS/local/DB. | Leavers or service accounts retain off-IdP rights. | Full human/non-human + required path inventory. |
+| Using targets with logs as denominator. | Silent targets vanish from coverage rates. | Approved required-target catalog. |
+| Treating SCIM HTTP 204 as successful revocation. | Local grants and old JWTs/sessions stay usable. | Target readback + actual effective-access probes. |
+| Merging `AUTHN_FAILURE` with `AUTHZ_DENY`. | Cannot distinguish login errors from permission blocks. | Clear event taxonomy/reason codes. |
+| Counting retried operations multiple times. | Inflates provisioning/revocation volumes. | Separate logical `operationId` and `attemptId`. |
+| Using email as join key. | Rehires/aliases shift and misattribute people. | Authority + immutable subject + temporal mapping. |
+| Using IP/geo to declare fraudulent access. | VPNs/NAT/roaming trigger false positives. | Trusted multi-signal and review. |
+| Ordering timelines by ingestion timestamp. | Queue lag scrambles event order. | `effectiveAt`/`occurredAt`/`observedAt` and causation/revisions. |
+| Omitting `dataAsOf`/timezone. | Metrics irreproducible and SLA boundaries wrong. | Versioned report snapshots. |
+| Having "success count" only, no UNKNOWN. | Hides target outages/missing evidence. | Multiple statuses, dedicated UNVERIFIED. |
+| Measuring verified latency on connector ACK. | Artificially short SLAs. | `effectiveAt` → PEP `verifiedAt`. |
+| Averaging latency only over completed workflows. | Hides flows that never finish. | Report completion distributions, backlog age, censored cases. |
+| Treating API 503 as authorization DENY. | Outages miscounted as blocked. | Positive controls + policy reason proofs. |
+| Treating expired JWT as early revocation proof. | Unknown whether old token ALLOWed before `exp`. | Controlled valid-token/PEP checks per capability. |
+| Treating API `AUTHZ_ALLOW` as business commit. | Reports money moved/exported despite transaction rollback. | Join transaction ledgers and side-effect events. |
+| Merging service principal owner with actor. | Wrong attribution/SoD and incident response. | Separate technical actor, initiating human, owner. |
+| Deleting Leaver's jobs despite valid workloads. | Business disruptions. | Transfer owners and revoke human controls. |
+| Counting role assignments as effective capabilities. | Role inheritance/assumeRole/direct ACLs missed. | Effective permission reconciliation. |
+| Unprotected cross-tenant aggregations. | Exposes other customers' identities/permissions. | RBAC/ABAC and tenant-isolated queries/exports. |
+| Every KPI green when SIEM drops data. | False security assurance. | Pipeline-health/report completeness indicators. |
+| Metric labels holding individual `subjectId`. | High cardinality and privacy risks. | Aggregate labels, protected references in audit store. |
+| Logging raw tokens/credentials to join. | SIEM turns into a credential replay store. | Protected `tokenRef`/correlation, redaction at producer. |
+| Editing published reports without revisions. | Auditors cannot reproduce figures. | Immutable/revisioned artifacts and correction logs. |
+| Findings lacking owners/deadlines. | Reports merely describe without driving remediation. | Action registers, escalations, SLAs, verification closures. |
 
-### Cách kiểm một KPI trước khi đưa vào báo cáo lãnh đạo
+### How to Vet a KPI Before Presenting to Leadership
 
-Hãy thử trả lời đủ các câu hỏi: **Đơn vị là gì? Ai thuộc mẫu số? Có target không gửi log không? Số dựa trên event hay state? Thời điểm as-of? Có exception? Có thể drill-down evidence? Số thay đổi sau late event thế nào? Ai chịu trách nhiệm?** Nếu một câu trả lời trọng yếu không rõ, hiển thị giới hạn tin cậy thay vì báo một tỷ lệ “chính xác”.
+Check every question: **What is the unit? Who is in the denominator? Are any targets unlogged? Are numbers event-based or state-based? As-of time? Exceptions? Can evidence be drilled down? How do late events change numbers? Who is accountable?** If any core answer is unclear, show confidence limits instead of claiming an "exact" rate.
 
-## 40. Checklist triển khai báo cáo monitoring IAM
+## 40. IAM Monitoring Reporting Implementation Checklist
 
-1. **Mục tiêu kinh doanh:** nêu rõ decision/action mà từng report hỗ trợ.
-2. **Owner và audience:** IAM Ops, Security, App/Data Owner, HR, Auditor có nhu cầu và quyền truy cập riêng.
-3. **Scope human + non-human:** workforce, contractors, service accounts, devices/trust theo policy.
+1. **Business objective:** clearly state the decision/action each report supports.
+2. **Owners and audiences:** IAM Ops, Security, App/Data Owners, HR, Auditors have distinct needs and access scopes.
+3. **Human + non-human scope:** workforce, contractors, service accounts, devices/trusts per policy.
 4. **Source inventory:** HRIS, IGA, IdP, SSO, OAuth, SCIM, SaaS, DB, API/PEP, PAM, CI/CD.
-5. **Required target catalog:** bao gồm target thiếu log/probe, owner và risk tier.
-6. **Stable identity mapping:** authority + subject/tenant/employment epoch, không join bằng email/IP.
-7. **Time-valid mappings:** handling rehire, alias, account rename và target reuse.
-8. **Event taxonomy:** REQUESTED/APPLIED/READBACK/VERIFIED/RESIDUAL/UNKNOWN tách rõ.
-9. **Schema version:** eventId, eventSource, principal, action/resource, policyVersion và status theo contract.
-10. **Business correlation:** lifecycleEventId, operationId, attemptId và causationId đủ để nối retries.
-11. **Time semantics:** effectiveAt, occurredAt, observedAt, appliedAt, verifiedAt rõ.
-12. **As-of/cutoff:** reportPeriod, timezone, late data handling và provisional/final revisions.
-13. **Metric definitions:** tử số, mẫu số, đơn vị, exclusions, exceptions, calculation version.
-14. **No silent unknowns:** thiếu bằng chứng/coverage phải thành UNVERIFIED.
-15. **Joiner coverage:** pre-start access, required entitlements, excess privileges và verified readiness.
-16. **Mover coverage:** revoke/keep/grant delta, old token/session, SoD overlaps và new access.
-17. **Leaver coverage:** IdP, SCIM, local apps, OAuth/PAT, privileged grants và PEP DENY.
-18. **Authentication/SSO:** login success/fail, MFA strength, token/audience, session state và provider health.
-19. **Risk-based access:** step-up outcomes vs final authorization, trusted risk signals và hard-deny.
-20. **RBAC/ABAC:** current policy, resource/tenant, direct ACL, role inheritance và deny reasons.
-21. **Access review:** campaign decisions, owners, overdue review, REVOKE execution và verified closure.
-22. **Privileged access:** PAM/JIT TTL, approval/SoD, effective role expiration và breaks-glass usage.
-23. **Service identity:** owner, workload trust, client grants, key rotation, abnormal issuance, decommission.
-24. **Connector observability:** attempts, 429/5xx, DLQ, readback, lag và target behavior.
-25. **API/PEP checks:** token validity, object-level authorization, no unauthorized side effects.
-26. **Residual access metrics:** actual ALLOW after effectiveAt, reason/target/action/owner.
-27. **Target verification:** positive control + valid negative probe, healthy target, policy reason.
-28. **Risk-tiered SLA:** deadline theo business/risk, không một con số giả cho mọi app.
-29. **Incident integration:** critical findings có containment, owner, action deadline và closure evidence.
+5. **Required target catalog:** includes targets lacking logs/probes, owners, and risk tiers.
+6. **Stable identity mapping:** authority + subject/tenant/employment epoch, never join by email/IP.
+7. **Time-valid mappings:** handle rehires, aliases, account renames, and target reuse.
+8. **Event taxonomy:** REQUESTED/APPLIED/READBACK/VERIFIED/RESIDUAL/UNKNOWN separated.
+9. **Schema versioning:** eventId, eventSource, principal, action/resource, policyVersion, status per contract.
+10. **Business correlation:** lifecycleEventId, operationId, attemptId, causationId sufficient to join retries.
+11. **Time semantics:** `effectiveAt`, `occurredAt`, `observedAt`, `appliedAt`, `verifiedAt` clear.
+12. **As-of/cutoffs:** reportPeriod, timezone, late-data handling, provisional/final revisions.
+13. **Metric definitions:** numerators, denominators, units, exclusions, exceptions, calculation versions.
+14. **No silent unknowns:** missing evidence/coverage becomes UNVERIFIED.
+15. **Joiner coverage:** pre-start access, required entitlements, excess privileges, verified readiness.
+16. **Mover coverage:** revoke/keep/grant deltas, old tokens/sessions, SoD overlaps, new access.
+17. **Leaver coverage:** IdP, SCIM, local apps, OAuth/PATs, privileged grants, PEP DENY.
+18. **Authentication/SSO:** login success/fail, MFA strength, tokens/audiences, session states, provider health.
+19. **Risk-based access:** step-up outcomes vs final authorization, trusted risk signals, hard-denies.
+20. **RBAC/ABAC:** current policies, resources/tenants, direct ACLs, role inheritance, deny reasons.
+21. **Access reviews:** campaign decisions, owners, overdue reviews, REVOKE execution, verified closures.
+22. **Privileged access:** PAM/JIT TTLs, approvals/SoD, effective role expirations, break-glass usage.
+23. **Service identities:** owners, workload trusts, client grants, key rotations, abnormal issuances, decommissioning.
+24. **Connector observability:** attempts, 429/5xx, DLQs, readbacks, lag, target behaviors.
+25. **API/PEP checks:** token validity, object-level authorization, zero unauthorized side effects.
+26. **Residual access metrics:** actual ALLOWs post-effectiveAt, reason/target/action/owner.
+27. **Target verification:** positive controls + valid negative probes, healthy targets, policy reasons.
+28. **Risk-tiered SLAs:** business/risk-based deadlines, no fake universal number for all apps.
+29. **Incident integration:** critical findings carry containment, owners, action deadlines, closure evidence.
 30. **Data quality:** completeness, uniqueness, late events, clock drift, mapping confidence, freshness.
-31. **Pipeline resilience:** collector health, audit delivery, buffered retries, incident khi monitoring blind.
-32. **Reproducibility:** source snapshot, policy/catalog versions, metric code version, report revision.
+31. **Pipeline resilience:** collector health, audit delivery, buffered retries, incidents on blind monitoring.
+32. **Reproducibility:** source snapshots, policy/catalog versions, metric code versions, report revisions.
 33. **Privacy:** personal data minimization, protected refs, tenant boundaries, credential redaction.
-34. **Security:** controlled export, encryption, audit readers, SoD report producers/evidence admins.
-35. **Audience-tailored dashboard:** executive trends khác analyst protected details.
-36. **Unknown/no-data rendering:** phân biệt N/A, zero, missing và UNVERIFIED.
-37. **Regression testing:** synthetic events, independent oracle, positive/negative and boundary tests.
-38. **Performance:** query cost/size, indexing, cardinality và timely report generation.
-39. **Governance:** phê duyệt report definition, exception expiry, owner attestation và audit sign-off.
-40. **Action register:** mỗi finding có severity, target, owner, remediation, verified status.
-41. **Success criteria:** chứng minh cả legitimate ALLOW và unauthorized DENY tại required systems.
-42. **STEP 4 scope:** sau khi viết Knowledge, Content QA chuyên môn là vòng riêng; không coi file WRITTEN là đã kiểm định thực tế.
+34. **Security:** controlled exports, encryption, reader audits, SoD between report producers and evidence admins.
+35. **Audience-tailored dashboards:** executive trends separate from analyst protected details.
+36. **Unknown/no-data rendering:** distinguish N/A, zero, missing, and UNVERIFIED.
+37. **Regression testing:** synthetic events, independent oracles, positive/negative and boundary tests.
+38. **Performance:** query cost/size, indexing, cardinality, timely report generation.
+39. **Governance:** approved report definitions, exception expiries, owner attestations, audit sign-offs.
+40. **Action registers:** every finding carries severity, target, owner, remediation, verified status.
+41. **Success criteria:** prove both legitimate ALLOWs and unauthorized DENYs at required systems.
+42. **STEP 4 scope:** after writing Knowledge, specialized Content QA is a separate phase; do not treat WRITTEN files as production-validated.
 
-### Điều kiện nghiệm thu tối thiểu
+### Minimum Acceptance Criteria
 
-- Mỗi KPI có **source, scope, numerator, denominator, time window và version**.
-- Leaver/Mover report **không nhầm SCIM ACK/IdP disable với PEP DENY**.
-- Có **required target inventory** để phát hiện missing coverage.
-- Có **temporal stable identity mapping**, không false join.
-- Có **unknown/exception/outage states** và action owners.
-- Report replay cùng as-of/snapshots cho kết quả có thể giải thích, audit bảo vệ dữ liệu.
-- Có test xác nhận **đúng quyền được ALLOW** và **quyền bị thu hồi bị DENY** theo policy.
+- Every KPI specifies **source, scope, numerator, denominator, time window, and version**.
+- Leaver/Mover reports **never confuse SCIM ACK/IdP disable with PEP DENY**.
+- Maintain a **required target inventory** to catch missing coverage.
+- Enforce **temporal stable identity mappings**, avoiding false joins.
+- Include **unknown/exception/outage states** and action owners.
+- Report replays on identical as-of/snapshots produce explainable results with privacy-protected audits.
+- Tests confirm **legitimate rights are ALLOWed** and **revoked rights are DENYed** per policy.
 
 
-## 41. Câu hỏi tự kiểm tra có đáp án
+## 41. Self-Check Questions with Answers
 
-**Câu 1.** Báo cáo monitoring IAM khác dashboard vận hành thuần túy ở đâu?
+**Question 1.** How do IAM monitoring reports differ from pure operational dashboards?
 
-**Trả lời:** Báo cáo cần liên kết **quyết định nghiệp vụ, định nghĩa chỉ số, phạm vi và evidence**, không chỉ hiển thị đồ thị. Dashboard có thể là giao diện của báo cáo nhưng không thay report metadata và auditability.
+**Answer:** Reports connect **business decisions, metric definitions, scopes, and evidence**, rather than merely plotting charts. Dashboards can present reports yet never replace report metadata and auditability.
 
-**Câu 2.** Vì sao không thể kết luận “Leaver an toàn 100%” khi 100/100 workflow IGA completed?
+**Question 2.** Why can we not conclude "Leaver 100% safe" when 100/100 IGA workflows are completed?
 
-**Trả lời:** Workflow completed có thể chỉ là connector/IdP state. Token, local PAT, direct ACL hoặc API/PEP vẫn có thể ALLOW. Cần kiểm tất cả **required paths** bằng target readback và **effective-access DENY** theo policy.
+**Answer:** Completed workflows may reflect connector/IdP states only. Tokens, local PATs, direct ACLs, or APIs/PEPs can still ALLOW. Inspect all **required paths** with target readback and **effective-access DENY** per policy.
 
-**Câu 3.** Mẫu số đúng để đo Leaver verification coverage là gì?
+**Question 3.** What is the right denominator to measure Leaver verification coverage?
 
-**Trả lời:** **Tổng required access paths** thuộc approved cohort/target catalog (hoặc tổng Leaver epochs nếu metric định nghĩa theo người và yêu cầu all paths). Không lấy số target có log làm mẫu số.
+**Answer:** **Total required access paths** in the approved cohort/target catalog (or total Leaver epochs if defined per person requiring all paths). Never use targets with logs as the denominator.
 
-**Câu 4.** Khi không có required paths trong cohort, verified coverage bằng bao nhiêu?
+**Question 4.** When there are zero required paths in a cohort, what is verified coverage?
 
-**Trả lời:** **N/A hoặc không áp dụng** nếu catalog khẳng định không có path; không tự báo 100%. Nếu catalog/inventory thiếu, trạng thái cần là UNKNOWN.
+**Answer:** **N/A or not applicable** if the catalog confirms zero paths; never auto-report 100%. If the catalog/inventory is missing, status must be UNKNOWN.
 
-**Câu 5.** 405/420 required paths đã verified DENY. Có thể nói bao nhiêu trong 100 Leavers đã an toàn hoàn toàn?
+**Question 5.** 405/420 required paths reached verified DENY. Can we tell how many of the 100 Leavers are fully safe?
 
-**Trả lời:** **Chưa thể suy ra** nếu không biết 15 paths chưa verified/residual thuộc Leaver nào và còn những paths bắt buộc nào. Coverage theo path ≠ all-target completion theo person.
+**Answer:** **Not yet** without knowing which Leavers own the 15 unverified/residual paths and which mandatory paths remain. Path-level coverage ≠ person-level all-target completion.
 
-**Câu 6.** Tại sao effectiveAt và verifiedAt phải tách biệt?
+**Question 6.** Why must `effectiveAt` and `verifiedAt` stay separate?
 
-**Trả lời:** effectiveAt là lúc chính sách yêu cầu ngừng quyền, verifiedAt là lúc có bằng chứng PEP thực sự từ chối. Hiệu **verifiedAt − effectiveAt** cho biết độ trễ thu hồi với điều kiện evidence hợp lệ.
+**Answer:** `effectiveAt` is when policy mandates rights stop, whereas `verifiedAt` is when PEP actually proved denial. The difference **`verifiedAt − effectiveAt`** measures revocation latency given valid evidence.
 
-**Câu 7.** SCIM trả HTTP 204 và target readback cho thấy role đã gỡ. Có cần kiểm API không?
+**Question 7.** SCIM returns HTTP 204 and target readback shows the role gone. Do APIs still need checking?
 
-**Trả lời:** Có khi policy yêu cầu effective-access proof, vì JWT, app-local session/PAT, cache hoặc đường API khác có thể vẫn ALLOW.
+**Answer:** Yes when policy requires effective-access proof, because JWTs, app-local sessions/PATs, caches, or alternate API routes can still ALLOW.
 
-**Câu 8.** API trả 503 trong negative probe, báo cáo nên ghi gì?
+**Question 8.** An API returns 503 during a negative probe; what should the report record?
 
-**Trả lời:** **UNVERIFIED_OUTAGE**, không tính policy DENY. Cần positive control chứng minh target hoạt động và probe phù hợp để verify.
+**Answer:** **`UNVERIFIED_OUTAGE`**, never policy DENY. Require positive controls proving the target is healthy and valid probes to verify.
 
-**Câu 9.** Vì sao không nên dùng email làm khóa join duy nhất cho HRIS, IdP và SaaS?
+**Question 9.** Why avoid using email as the sole join key across HRIS, IdP, and SaaS?
 
-**Trả lời:** Email có thể đổi/tái sử dụng, có alias và không phân biệt tenant. Dùng **stable authority-scoped ID**, verified target mappings và valid-time intervals, đặc biệt với rehire.
+**Answer:** Emails change/recycle, alias, and lack tenant scope. Use **stable authority-scoped IDs**, verified target mappings, and valid-time intervals—especially for rehires.
 
-**Câu 10.** Một Mover giữ quyền old Creator qua token cũ, role new Approver đã cấp. Báo cáo cần gì?
+**Question 10.** A Mover retains the old Creator role via an old token while the new Approver role is granted. What must the report show?
 
-**Trả lời:** Báo **SoD overlap/residual old-right**, token/session state, old action PEP DENY verification và new approved grant. Không gọi Mover completed chỉ vì role mới provisioned.
+**Answer:** Report **SoD overlap/residual old-right**, token/session state, old-action PEP DENY verification, and new approved grants. Never declare Mover complete merely because the new role provisioned.
 
-**Câu 11.** Vì sao reviewer chọn REVOKE không đồng nghĩa quyền đã được gỡ?
+**Question 11.** Why does a reviewer choosing REVOKE not equate to the permission being gone?
 
-**Trả lời:** Review decision mới là desired governance state; cần connector execution, target readback và effective PEP result. Báo PENDING_REMEDIATION cho item chưa verified.
+**Answer:** Review decisions are only desired governance state; connector execution, target readback, and effective PEP results are needed. Report `PENDING_REMEDIATION` for unverified items.
 
-**Câu 12.** User có 3 account khác nhau. Báo cáo tổng số identities bằng tổng số accounts được không?
+**Question 12.** A user holds 3 different accounts. Can reports set total identities equal to total accounts?
 
-**Trả lời:** Không. Person/workload principal, target account và effective access paths là các đơn vị khác nhau; phải nêu metric unit, tránh double counting.
+**Answer:** No. Person/workload principals, target accounts, and effective access paths are different units; state metric units clearly to avoid double counting.
 
-**Câu 13.** Làm sao phát hiện service account orphaned?
+**Question 13.** How do we detect orphaned service accounts?
 
-**Trả lời:** So inventory of non-human identities/grants với **approved business purpose, active owner, application/job, trust, review/expiry và telemetry**. Không có usage logs không đủ kết luận không dùng.
+**Answer:** Compare non-human identity/grant inventories against **approved business purposes, active owners, applications/jobs, trusts, reviews/expiries, and telemetry**. Absent usage logs alone do not prove non-use.
 
-**Câu 14.** Owner batch account là nhân viên Leaver. Có nên tự xóa job không?
+**Question 14.** A batch account's owner is a Leaver employee. Should the job be automatically deleted?
 
-**Trả lời:** Không khi job còn nhiệm vụ hợp lệ. Cần **transfer owner**, revoke human access, kiểm vault/CI-CD/credential rotation và giữ service continuity. Workload decommission là quy trình riêng khi business purpose kết thúc.
+**Answer:** Not while the job serves a valid purpose. **Transfer ownership**, revoke human access, check vaults/CI-CD/credential rotation, and preserve service continuity. Workload decommissioning is a separate workflow when business purpose ends.
 
-**Câu 15.** Vì sao một application chỉ ghi AUTHZ_ALLOW không chứng minh payment đã commit?
+**Question 15.** Why does an app logging only `AUTHZ_ALLOW` fail to prove a payment committed?
 
-**Trả lời:** Authorization quyết định cho phép, transaction có thể timeout hoặc rollback. Cần join business ledger/commit event nếu báo cáo cần kết luận actual effect.
+**Answer:** Authorization decides permission; transactions can still time out or roll back. Join business ledger/commit events when reports must establish actual effects.
 
-**Câu 16.** Báo cáo nên xử lý event đến muộn như thế nào?
+**Question 16.** How should reports handle late-arriving events?
 
-**Trả lời:** Dùng occurredAt/effectiveAt đúng semantics, lưu observedAt/ingestion lag, công bố watermark/dataAsOf, phát **report revision/correction** nếu late events làm thay đổi số; không sửa bản đã ký âm thầm.
+**Answer:** Use `occurredAt`/`effectiveAt` accurately, preserve `observedAt`/ingestion lag, declare watermarks/`dataAsOf`, and issue **versioned report revisions/corrections** if late events alter figures rather than mutating signed reports silently.
 
-**Câu 17.** Tại sao P95 revocation latency của nhóm đã verified có thể gây hiểu nhầm?
+**Question 17.** Why can P95 revocation latency of the verified subset be misleading?
 
-**Trả lời:** Các trường hợp chưa bao giờ verified có thể bị loại khỏi mẫu, dẫn tới **selection bias**. Cần báo riêng pending/unverified/overdue count và age, không chỉ thống kê completed.
+**Answer:** Cases that never verified get dropped from the sample, causing **selection bias**. Report pending/unverified/overdue counts and ages alongside completion stats.
 
-**Câu 18.** Một JIT role hết hạn ở PAM UI nhưng target còn chấp nhận assumeRole. Báo cáo nào phát hiện?
+**Question 18.** A JIT role expired in the PAM UI yet the target still accepts `assumeRole`. Which report catches this?
 
-**Trả lời:** **Privileged access/JIT expiry enforcement report**, nối activation expiry, target role readback và negative probe tại target/PEP.
+**Answer:** **Privileged access/JIT expiry enforcement report**, joining activation expiry, target role readback, and negative probes at the target/PEP.
 
-**Câu 19.** Tại sao risk score thấp không làm một quyền global admin tồn dư trở nên vô hại?
+**Question 19.** Why does a low risk score not render a residual global-admin right harmless?
 
-**Trả lời:** Mức độ nhạy cảm và blast radius phải xem độc lập với số lượng và risk score. Một admin grant cross-tenant có thể là finding critical dù các metric tổng khác tốt.
+**Answer:** Sensitivity and blast radius must be assessed independently of volume and risk scores. One cross-tenant admin grant can be critical even when aggregate metrics look healthy.
 
-**Câu 20.** Một user đã đăng ký MFA nhưng không dùng phương thức đủ mạnh cho payment approval. Báo cáo compliance nên tính thế nào?
+**Question 20.** A user enrolled MFA yet used a weaker factor than policy mandates for payment approval. How should compliance reports count this?
 
-**Trả lời:** Tách **enrollment coverage** khỏi **actual assurance at action**; cần auth_time, factor/ACR contract đáng tin và quyết định PEP cuối.
+**Answer:** Separate **enrollment coverage** from **actual assurance at action**; require `auth_time`, trusted factor/ACR contracts, and final PEP decisions.
 
-**Câu 21.** Vì sao không nên log raw access token để dễ tương quan?
+**Question 21.** Why avoid logging raw access tokens to simplify correlation?
 
-**Trả lời:** Raw bearer token là credential có thể bị replay. Dùng protected token references/correlation, secret redaction và RBAC; lưu issuer/client/audience/time metadata cần thiết.
+**Answer:** Raw bearer tokens are replayable credentials. Use protected token references/correlation, secret redaction, and RBAC; store needed issuer/client/audience/timestamp metadata.
 
-**Câu 22.** Nếu report job chạy lại với cùng source snapshot và calculation version, kết quả cần ra sao?
+**Question 22.** If a reporting job re-runs with the same source snapshot and calculation version, what should result?
 
-**Trả lời:** **Reproducible/idempotent** theo data contract, trừ khi có correction đã version hóa. Cần lưu reportVersion, sourceSnapshotRef, policy/catalog versions và asOf.
+**Answer:** **Reproducible/idempotent** outputs per data contracts, absent versioned corrections. Store `reportVersion`, `sourceSnapshotRef`, policy/catalog versions, and `asOf`.
 
-**Câu 23.** “No alerts this week” có chứng minh zero incidents không?
+**Question 23.** Does "No alerts this week" prove zero incidents?
 
-**Trả lời:** Không khi hệ thống giám sát có thể **mất log, sampling, blind spots hoặc detection gaps**. Cần data quality/coverage monitoring riêng, không suy không thấy = không có.
+**Answer:** Not when monitoring can suffer **log loss, sampling, blind spots, or detection gaps**. Maintain separate data-quality/coverage monitoring rather than equating unseen with non-existent.
 
-**Câu 24.** Mục tiêu cuối của báo cáo monitoring IAM là gì?
+**Question 24.** What is the ultimate objective of IAM monitoring reporting?
 
-**Trả lời:** Biến dữ liệu danh tính và quyền thành **quyết định có trách nhiệm**: các quyền hợp lệ được hỗ trợ, các quyền hết hiệu lực bị chặn đúng SLA, những nơi không chắc chắn được hiển thị, và mọi vấn đề có **owner, hành động, bằng chứng xác minh**.
+**Answer:** Turning identity and permission data into **accountable decisions**: valid access stays supported, expired access gets blocked within SLA, uncertainties remain visible, and every issue has an **owner, action, and verification proof**.
 
-## 42. Tham khảo nền tảng và các điểm cần đối chiếu khi triển khai
+## 42. Foundational References and Implementation Cross-Checks
 
-| Chủ đề | Tài liệu/hệ sinh thái liên quan | Điều cần kiểm tại hệ thống thật |
-| --- | --- | --- |
-| **IAM/account management controls** | NIST SP 800-53 nhóm Access Control, Audit and Accountability và các control áp dụng. | Owner, approvals, recertification, audit evidence và exceptions. |
-| **Security log management** | NIST SP 800-92; OWASP Logging Cheat Sheet. | Logging schema, completeness, redaction, integrity, incident use. |
-| **Identity authentication assurance** | NIST SP 800-63 series. | IdP/MFA/step-up, session age, account recovery và risk. |
-| **ABAC** | NIST SP 800-162 và policy engine specs. | Subject/resource/context attributes và PEP/PDP decisions. |
-| **SCIM** | RFC 7643 và RFC 7644. | User/group provisioning, target account mapping, PATCH/bulk/readback. |
-| **OAuth tokens** | RFC 6749/6750, token revocation RFC 7009, introspection RFC 7662 và các cập nhật áp dụng. | Access/refresh token lifecycle, issuer/audience, RS enforcement. |
-| **OIDC/SSO** | OpenID Connect Core, SAML 2.0 profile khi dùng federation. | Session, subject, authentication/authorization separation. |
-| **Distributed event correlation** | W3C Trace Context, OpenTelemetry. | trace/operation correlation, sampling, async retries, privacy. |
-| **Incident and audit process** | Quy trình SOC/IGA/HRIS nội bộ và policies của từng ứng dụng. | EffectiveAt/verifiedAt, severity, target owners, risk acceptance. |
-| **Metrics and SLO** | SRE/error budget/reporting practices của tổ chức. | SLO, time windows, censored cases, target availability, dataAsOf. |
-| **Data privacy and retention** | Quy định pháp luật và chính sách dữ liệu áp dụng cho doanh nghiệp. | Lawful purpose, field access, data classification, retention, exports. |
+| Topic | Related Standards/Ecosystem | What to Verify on Live Systems |
+|---|---|---|
+| **IAM/account management controls** | NIST SP 800-53 Access Control, Audit and Accountability families, and applicable controls. | Owners, approvals, recertification, audit evidence, and exceptions. |
+| **Security log management** | NIST SP 800-92; OWASP Logging Cheat Sheet. | Logging schemas, completeness, redaction, integrity, incident use. |
+| **Identity authentication assurance** | NIST SP 800-63 series. | IdP/MFA/step-up, session age, account recovery, and risk. |
+| **ABAC** | NIST SP 800-162 and policy engine specs. | Subject/resource/context attributes and PEP/PDP decisions. |
+| **SCIM** | RFC 7643 and RFC 7644. | User/group provisioning, target account mappings, PATCH/bulk/readback. |
+| **OAuth tokens** | RFC 6749/6750, token revocation RFC 7009, introspection RFC 7662, and applicable updates. | Access/refresh token lifecycles, issuer/audience, RS enforcement. |
+| **OIDC/SSO** | OpenID Connect Core, SAML 2.0 profiles when using federation. | Sessions, subjects, authentication/authorization separation. |
+| **Distributed event correlation** | W3C Trace Context, OpenTelemetry. | Trace/operation correlation, sampling, async retries, privacy. |
+| **Incident and audit processes** | Internal SOC/IGA/HRIS procedures and per-app policies. | EffectiveAt/verifiedAt, severity, target owners, risk acceptance. |
+| **Metrics and SLOs** | Organizational SRE/error-budget/reporting practices. | SLOs, time windows, censored cases, target availability, `dataAsOf`. |
+| **Data privacy and retention** | Applicable laws and enterprise data policies. | Lawful purpose, field access, data classification, retention, exports. |
 
-**Tài liệu nguồn không thay thế kiểm chứng platform:** Mỗi IdP, SaaS, SCIM connector, IAM/PAM vendor và API có semantics riêng. Khi triển khai phải đối chiếu **phần nào có readback, phần nào hỗ trợ effective-access probing, timestamp nào đáng tin, chính sách thu hồi trong bao lâu và bộ quyền nào là bắt buộc**. Không giả định mọi tiêu chuẩn hoặc vendor có cùng một trạng thái “revoked” tức thời.
+**Source documents do not replace platform verification:** Every IdP, SaaS app, SCIM connector, IAM/PAM vendor, and API has unique semantics. During implementation, verify **what supports readback, what supports effective-access probing, which timestamps are trustworthy, revocation propagation times, and which permission sets are mandatory**. Never assume all standards or vendors share an identical instantaneous "revoked" state.
 
 ---
 
-**Ghi nhớ:** **Báo cáo monitoring IAM tốt không đo thành công bằng số lệnh cấp/thu hồi đã gửi, mà đo bằng trạng thái danh tính và quyền hiệu lực được chứng minh theo chính sách.** Với **Joiner–Mover–Leaver**, hãy nối **HRIS → IGA/approval → IdP/SSO/OAuth → SCIM/target account → RBAC/ABAC/PEP → audit/evidence**; giữ rõ **subject authority, target, entitlement, cohort, effectiveAt, appliedAt, verifiedAt, dataAsOf và mẫu số**. Phân biệt **ACK, readback, VERIFIED DENY, RESIDUAL ALLOW và UNVERIFIED**, báo riêng tài khoản phi con người, SoD, token/session và các gaps giám sát. Một báo cáo có giá trị khi giúp **người có quyền hợp lệ tiếp tục làm việc, quyền tồn dư được phát hiện và chặn, ngoại lệ được quản trị, dữ liệu thiếu không bị giấu và mỗi finding có owner cùng bằng chứng khắc phục**.
+**Takeaway:** **Strong IAM monitoring reporting does not measure success by how many grant/revoke commands were sent, but by proving identity states and effective permissions match policy.** Across **Joiner–Mover–Leaver**, connect **HRIS → IGA/approvals → IdP/SSO/OAuth → SCIM/target accounts → RBAC/ABAC/PEP → audit/evidence**; keep **subject authority, target, entitlement, cohort, effectiveAt, appliedAt, verifiedAt, dataAsOf, and denominators** crystal clear. Separate **ACK, readback, VERIFIED DENY, RESIDUAL ALLOW, and UNVERIFIED**, report non-human accounts, SoD, tokens/sessions, and monitoring gaps explicitly. A report proves its worth when **valid users keep working, residual rights get spotted and blocked, exceptions stay governed, missing data is never hidden, and every finding carries an owner and remediation proof**.

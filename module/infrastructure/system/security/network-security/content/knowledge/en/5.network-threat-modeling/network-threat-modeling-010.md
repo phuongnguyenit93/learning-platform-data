@@ -1,309 +1,309 @@
-# Elevation of privilege qua network
+# Elevation of Privilege over the Network
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** Threat modeling mạng  
-> **Trọng tâm:** Mô hình hóa các con đường mà một tác nhân có quyền thấp có thể đạt quyền cao hơn thông qua các kết nối mạng, dịch vụ, danh tính và chính sách tin cậy.
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** Network Threat Modeling  
+> **Focus:** Modeling paths through which a low-privilege actor can gain higher privileges across network connections, services, identities, and trust policies.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **Elevation of Privilege (EoP)** trong mô hình STRIDE và phân biệt với việc chỉ truy cập được một địa chỉ, di chuyển ngang hoặc đánh cắp dữ liệu.
-2. Xác định tài sản, tác nhân, quyền ban đầu, quyền mục tiêu, điểm vào, luồng dữ liệu và **ranh giới tin cậy** trong kiến trúc mạng.
-3. Mô tả các kịch bản EoP liên quan VPN, firewall/segmentation, API nội bộ, service-to-service, DNS/Wi-Fi và cloud/Kubernetes.
-4. Xây dựng threat statement, biểu diễn đường tấn công, đánh giá rủi ro và lựa chọn kiểm soát nhiều lớp.
-5. Thiết kế kiểm tra phủ định về phân quyền, giám sát IDS/IPS và xử lý bằng chứng để xác nhận EoP đã được ngăn chặn.
+1. Explain **Elevation of Privilege (EoP)** in the STRIDE model and distinguish it from mere address reachability, lateral movement, or data theft.
+2. Identify assets, actors, initial privileges, target privileges, entry points, data flows, and **trust boundaries** in network architectures.
+3. Describe EoP scenarios involving VPNs, firewalls/segmentation, internal APIs, service-to-service calls, DNS/Wi-Fi, and cloud/Kubernetes.
+4. Construct threat statements, represent attack paths, assess risks, and choose layered controls.
+5. Design negative authorization tests, IDS/IPS monitoring, and evidence checks to confirm EoP is prevented.
 
-## 1. Elevation of privilege qua network là gì?
+## 1. What Is Elevation of Privilege over the Network?
 
-**Elevation of privilege (leo thang đặc quyền)** xảy ra khi một tác nhân đang có mức quyền nhất định có thể thực hiện hành động hoặc sử dụng năng lực mà chính sách chỉ cấp cho một mức quyền cao hơn. Trong mạng, điều này thường xuất hiện khi quyền truy cập qua một kênh mạng bị nhầm với quyền thực hiện thao tác trên hệ thống bên kia.
+**Elevation of privilege** occurs when an actor holding a certain privilege level can perform an action or exercise a capability that policy restricts to a higher privilege level. In networks, this commonly appears when access over a network channel is mistaken for authority to execute operations on the receiving system.
 
-Ví dụ: Nhân viên có tài khoản `viewer` được phép truy cập mạng qua VPN để đọc báo cáo. Nếu chỉ vì lưu lượng đến từ VPN, API quản trị cho người đó sửa vai trò của người dùng khác, thì ranh giới phân quyền đã bị vượt qua. **Quyền vào mạng** bị sử dụng như **bằng chứng có quyền quản trị**.
+Example: an employee with a `viewer` account is permitted VPN access to read reports. If, solely because traffic originates from the VPN, an admin API allows that employee to edit other users' roles, an authorization boundary has been bypassed. **Network entry** was treated as **proof of administrative privilege**.
 
-EoP có thể vượt qua nhiều loại ranh giới:
+EoP can cross multiple types of boundaries:
 
-- **Ranh giới mạng:** Internet → DMZ → mạng nội bộ → mạng quản trị; VLAN nhân viên → VLAN máy chủ.
-- **Ranh giới danh tính:** người dùng thường → admin; workload A → danh tính của workload B; service account ít quyền → tài khoản có quyền quản lý cloud.
-- **Ranh giới ứng dụng:** endpoint đọc dữ liệu → endpoint thay đổi cấu hình, vai trò, bí mật hoặc quyền.
-- **Ranh giới control plane:** luồng dữ liệu ứng dụng → API điều khiển Kubernetes, hypervisor, firewall, cloud IAM hoặc quản trị DNS.
+- **Network boundaries:** Internet → DMZ → internal network → management network; employee VLAN → server VLAN.
+- **Identity boundaries:** standard user → admin; workload A → identity of workload B; low-privilege service account → cloud-admin account.
+- **Application boundaries:** read-only endpoints → endpoints modifying configs, roles, secrets, or permissions.
+- **Control-plane boundaries:** application data flows → APIs controlling Kubernetes, hypervisors, firewalls, cloud IAM, or DNS administration.
 
-**Kết nối tới được một IP/cổng không tự tạo ra EoP.** Để kết luận có EoP, cần chứng minh thêm một **quyết định cấp quyền sai** hoặc một khả năng dùng đặc quyền ngoài phạm vi cho phép. Thiết kế mạng tốt giảm cơ hội tiếp cận; xác thực và phân quyền đúng tại dịch vụ quyết định tác nhân có được phép thực hiện hành động hay không.
+**Being able to connect to an IP/port does not create EoP on its own.** To conclude EoP exists, you must also demonstrate a **flawed authorization decision** or ability to exercise privileges outside granted scope. Good network design narrows reachability; proper authentication and authorization at the service decide whether an actor is permitted to perform an action.
 
-### Phân biệt các hiện tượng thường bị đánh đồng
+### Distinguishing Often-Conflated Phenomena
 
-| Hiện tượng | Ý nghĩa | Có chắc là EoP? |
+| Phenomenon | Meaning | Necessarily EoP? |
 |---|---|---|
-| **Network reachability** | Gửi được gói tin đến IP/cổng đích | **Không**; mới chứng minh có đường mạng |
-| **Lateral movement** | Tác nhân di chuyển từ máy/dịch vụ này sang máy/dịch vụ khác | **Không nhất thiết**; có thể vẫn dùng cùng mức quyền |
-| **Privilege escalation** | Tác nhân đạt khả năng mà chính sách dành cho quyền cao hơn | **Có**; đây là kết quả cần chứng minh |
-| **Authentication bypass** | Dịch vụ chấp nhận yêu cầu không có danh tính hợp lệ | **Có thể** dẫn đến EoP nếu mở được thao tác đặc quyền |
-| **Authorization bypass** | Danh tính hợp lệ nhưng được phép làm điều nằm ngoài quyền | **Thường là nguồn EoP** khi hành động thuộc mức quyền cao hơn |
-| **Information disclosure** | Đọc được dữ liệu không được cấp quyền | Là lỗ hổng kiểm soát truy cập; **không luôn** đồng nghĩa chiếm quyền quản trị |
-| **Remote code execution (RCE)** | Có thể chạy mã trên thành phần từ xa | Mức đặc quyền phụ thuộc tiến trình bị chiếm và những danh tính có thể dùng tiếp |
+| **Network reachability** | Can send packets to destination IP/port | **No**; proves only a network path exists |
+| **Lateral movement** | Actor moves from one host/service to another | **Not necessarily**; may still operate at the same privilege level |
+| **Privilege escalation** | Actor gains capability reserved by policy for higher privilege | **Yes**; this is the outcome to demonstrate |
+| **Authentication bypass** | Service accepts requests lacking valid identity | **Can** lead to EoP if it unlocks privileged operations |
+| **Authorization bypass** | Valid identity permitted to do things outside its scope | **Common source of EoP** when the action requires higher privilege |
+| **Information disclosure** | Reads unauthorized data | An access-control flaw; **not always** equivalent to gaining admin control |
+| **Remote code execution (RCE)** | Can run code on a remote component | Privilege gained depends on compromised process and accessible identities |
 
-Trong **STRIDE**, chữ **E** cuối cùng là *Elevation of Privilege*. Các nhóm STRIDE khác có thể tham gia cùng đường tấn công: Spoofing (giả mạo danh tính), Tampering (thay đổi dữ liệu), Repudiation (phủ nhận hành động), Information Disclosure (rò rỉ thông tin), Denial of Service (từ chối dịch vụ). Một đường tấn công có thể vượt qua nhiều nhóm; cần ghi rõ **điều kiện nào thực sự làm tăng quyền**.
+In **STRIDE**, the final **E** stands for *Elevation of Privilege*. Other STRIDE categories can participate in the same attack path: Spoofing, Tampering, Repudiation, Information Disclosure, Denial of Service. A path may cross several categories; state clearly **which condition actually elevates privileges**.
 
-## 2. Cách nhìn một đường leo thang quyền qua mạng
+## 2. How to View a Network-Based Privilege Escalation Path
 
-Một kịch bản EoP rõ ràng phải trả lời được sáu câu hỏi:
+A clear EoP scenario answers six questions:
 
-1. **Ai bắt đầu?** Người dùng thông thường, thiết bị Wi-Fi khách, tài khoản VPN, ứng dụng public hay workload ít quyền?
-2. **Quyền gốc là gì?** Chỉ đọc báo cáo, gọi API công khai, kết nối trong subnet, dùng service account giới hạn?
-3. **Tài sản có quyền cao hơn là gì?** Admin API, dịch vụ cấp token, kho bí mật, IAM, control plane, máy quản trị, database có thao tác ghi?
-4. **Đường đi nào tồn tại?** DNS → endpoint → VPN/firewall → API gateway → backend → dịch vụ quản trị?
-5. **Kiểm soát nào đã sai hoặc thiếu?** Để mạng nguồn quyết định quyền, không kiểm tra role ở backend, tin header nội bộ, dùng token chung quá rộng, service account quá quyền?
-6. **Kết quả tăng quyền có thể quan sát là gì?** Thay đổi vai trò thành công, cấp token quyền cao, sửa chính sách firewall, tạo tài khoản quản trị hay truy vấn tài nguyên đặc quyền bằng danh tính thấp?
+1. **Who starts?** Standard user, guest Wi-Fi device, VPN account, public app, or low-privilege workload?
+2. **What is the baseline privilege?** Read-only reports, calling public APIs, subnet connectivity, limited service account?
+3. **What is the higher-privilege asset?** Admin API, token-minting service, secrets store, IAM, control plane, admin host, writable database?
+4. **What path exists?** DNS → endpoint → VPN/firewall → API gateway → backend → management service?
+5. **Which control failed or is missing?** Letting source network determine privilege, missing backend role checks, trusting internal headers, overly broad shared tokens, over-privileged service accounts?
+6. **What is the observable escalated outcome?** Successful role change, high-privilege token issuance, firewall policy edit, admin account creation, or querying privileged resources under a low-privilege identity?
 
-Một biểu diễn đường tấn công đơn giản:
+A simple attack-path representation:
 
 ```mermaid
 flowchart LR
-    A["Tác nhân quyền thấp"] --> B["Đường mạng / VPN / API"]
-    B --> C{"Ranh giới tin cậy"}
-    C --> D["Dịch vụ đích"]
-    D --> E{"Xác thực và kiểm tra quyền theo thao tác"}
-    E -- "Đủ quyền" --> F["Thực hiện hành động hợp lệ"]
-    E -- "Không đủ quyền" --> G["Từ chối và ghi audit"]
-    C -. "Giả định sai: từ mạng này = admin" .-> H["Bỏ qua kiểm tra quyền"]
-    H --> I["Hành động đặc quyền trái phép (EoP)"]
+    A["Low-privilege actor"] --> B["Network path / VPN / API"]
+    B --> C{"Trust boundary"}
+    C --> D["Target service"]
+    D --> E{"Authn and per-action permission check"}
+    E -- "Sufficient privilege" --> F["Execute legitimate action"]
+    E -- "Insufficient privilege" --> G["Deny and write audit"]
+    C -. "Flawed assumption: from this net = admin" .-> H["Skip permission check"]
+    H --> I["Unauthorized privileged action (EoP)"]
 ```
 
-Đường nét đứt thể hiện **giả định tin cậy nguy hiểm**. Đây là một sơ đồ phân tích, không phải khẳng định mọi hệ thống đều có lỗ hổng đó.
+The dashed line illustrates a **dangerous trust assumption**. This is an analytical diagram, not a claim that every system has that flaw.
 
-## 3. Mô hình hệ thống mẫu và trust boundary
+## 3. Sample System Model and Trust Boundaries
 
-Xét một nền tảng báo cáo doanh nghiệp có người dùng thường, quản trị viên, VPN, API gateway, backend, hệ thống quản trị và dịch vụ đám mây.
+Consider an enterprise reporting platform with regular users, admins, VPN, API gateway, backend, management system, and cloud services.
 
 ```mermaid
 flowchart TB
-    subgraph Z0["Vùng 0 — Internet / Wi-Fi / thiết bị bên ngoài"]
-        Guest["Người dùng / thiết bị bên ngoài"]
+    subgraph Z0["Zone 0 — Internet / Wi-Fi / external devices"]
+        Guest["External users / devices"]
     end
-    subgraph Z1["Vùng 1 — Điểm vào được quản lý"]
+    subgraph Z1["Zone 1 — Managed entry points"]
         VPN["VPN / Identity-aware access"]
         GW["API gateway + TLS"]
     end
-    subgraph Z2["Vùng 2 — Dịch vụ ứng dụng"]
+    subgraph Z2["Zone 2 — Application services"]
         API["Reporting API"]
-        DB[("Cơ sở dữ liệu báo cáo")]
-        Worker["Workload xử lý nền"]
+        DB[("Reporting database")]
+        Worker["Background worker workload"]
     end
-    subgraph Z3["Vùng 3 — Quản trị / control plane"]
+    subgraph Z3["Zone 3 — Management / control plane"]
         Admin["Admin API"]
         IAM["IAM / secrets / cloud control plane"]
     end
-    Guest -->|"Tài khoản + xác thực VPN"| VPN
-    Guest -->|"HTTPS + token người dùng"| GW
-    GW -->|"Danh tính + context"| API
-    API -->|"Quyền đọc/ghi theo nghiệp vụ"| DB
-    API -->|"Yêu cầu dịch vụ được kiểm soát"| Worker
-    VPN -->|"Đường quản trị có giới hạn"| Admin
+    Guest -->|"Account + VPN auth"| VPN
+    Guest -->|"HTTPS + user token"| GW
+    GW -->|"Identity + context"| API
+    API -->|"Business read/write permissions"| DB
+    API -->|"Controlled service requests"| Worker
+    VPN -->|"Restricted management path"| Admin
     Worker -->|"Workload identity"| IAM
-    Admin -->|"Danh tính admin + kiểm tra quyền"| IAM
+    Admin -->|"Admin identity + permission check"| IAM
 ```
 
-**Các ranh giới cần đánh dấu trên sơ đồ:**
+**Boundaries to mark on the diagram:**
 
-- **Z0 → Z1:** thiết bị có được vào mạng hay gọi API không; danh tính người dùng và tư thế thiết bị được xác minh thế nào?
-- **Z1 → Z2:** gateway truyền thông tin danh tính cho backend ra sao? Backend tự kiểm tra chữ ký, audience, scope, role và tài nguyên không?
-- **Z2 → Z3:** workload nghiệp vụ có thể gọi quản trị không? Ai được quyền nhận token control plane? Có tách vai trò hay dùng chung service account?
-- **Giữa các thành phần Z2:** có ranh giới riêng cho service-to-service, mTLS, token, quyền database và mạng east-west hay không?
+- **Z0 → Z1:** is the device allowed onto the network or to call APIs; how are user identity and device posture verified?
+- **Z1 → Z2:** how does the gateway pass identity context to the backend? Does the backend verify signatures, audience, scope, role, and resource itself?
+- **Z2 → Z3:** can business workloads call management? Who is authorized to obtain control-plane tokens? Are roles separated or is a shared service account used?
+- **Among Z2 components:** are there separate boundaries for service-to-service calls, mTLS, tokens, database permissions, and east–west networking?
 
-**Đừng lấy subnet làm danh tính.** Địa chỉ IP nội bộ, vị trí trong VPN hoặc một kết nối mTLS chứng minh điều gì đó về nguồn kết nối, nhưng không tự chứng minh người dùng đứng sau được phép sửa quyền. Mỗi thao tác nhạy cảm cần kiểm tra **principal + action + resource + context** theo chính sách áp dụng.
+**Do not use a subnet as an identity.** Internal IPs, VPN presence, or an mTLS connection prove something about the connecting source, yet do not prove the end user behind it is allowed to alter permissions. Every sensitive operation must check **principal + action + resource + context** against applicable policy.
 
-### Bảng tài sản và quyền mục tiêu
+### Assets and Target Privileges Table
 
-| Tài sản | Đối tượng hợp lệ | Hành động đặc quyền | Ranh giới thực thi |
+| Asset | Legitimate actor | Privileged action | Enforcement boundary |
 |---|---|---|---|
-| Reporting API | Nhân viên có vai trò phù hợp | Đọc/sửa báo cáo được phân quyền | Ủy quyền ở API và phạm vi đối tượng dữ liệu |
-| Admin API | Quản trị viên đã xác thực | Cấp vai trò, khóa tài khoản, đổi cấu hình | Identity-aware access, role/permission check tại Admin API |
-| Database | Backend có danh tính dịch vụ | Cập nhật bảng quản trị/đọc dữ liệu nhạy cảm | Quyền kết nối, tài khoản DB, quyền theo bảng/tác vụ |
-| Cloud IAM | Định danh workload được cấp quyền | Tạo khóa, đổi role, chỉnh policy | Workload identity, IAM policy và audit |
-| DNS/VPN/firewall control plane | Đội quản trị có thẩm quyền | Đổi route, rule, DNS record, profile VPN | API quản trị, MFA, phân quyền và phê duyệt thay đổi |
+| Reporting API | Employees with matching role | Read/edit authorized reports | API authorization and data-object scoping |
+| Admin API | Authenticated administrators | Assign roles, lock accounts, change config | Identity-aware access, role/permission checks at Admin API |
+| Database | Backend with service identity | Update admin tables / read sensitive data | Connection rights, DB accounts, table/operation permissions |
+| Cloud IAM | Authorized workload identity | Create keys, change roles, edit policies | Workload identity, IAM policies, and auditing |
+| DNS/VPN/firewall control plane | Authorized operations team | Change routes, rules, DNS records, VPN profiles | Management APIs, MFA, authorization, and change approvals |
 
-## 4. Những kịch bản EoP điển hình
+## 4. Typical EoP Scenarios
 
-Các kịch bản dưới đây dùng để **xác định điều kiện phòng vệ cần có**, không giả định hệ thống nào cũng mắc lỗi. Ở mỗi kịch bản, điểm mấu chốt là **đường mạng + lỗ hổng xác thực/phân quyền/ủy quyền** có tạo ra khả năng đặc quyền vượt quyền ban đầu hay không.
+These scenarios help **specify required defensive conditions** without assuming any system is flawed. In each scenario, the crux is whether **a network path + flawed authn/authz/delegation** creates privileges exceeding initial authority.
 
-### 4.1 Tin cậy quá mức vào người dùng VPN
+### 4.1 Over-Trusting VPN Users
 
-**Bối cảnh:** Một user thuộc nhóm `viewer` có quyền VPN và quyền đọc báo cáo. Admin API được bảo vệ bằng ACL chỉ cho phép nguồn đến từ dải VPN, nhưng ứng dụng lại **không kiểm tra quyền quản trị** với từng thao tác.
+**Context:** A user in the `viewer` group has VPN access and report-reading permissions. The Admin API is protected by an ACL allowing only VPN range sources, yet the application **omits per-operation admin permission checks**.
 
-**Đường rủi ro:** Tài khoản VPN thông thường → được phép đến Admin API → thao tác thay đổi role được backend chấp nhận.
+**Risk path:** Standard VPN account → permitted to reach Admin API → role-modifying call accepted by backend.
 
-**Điểm EoP:** Người dùng có vai trò `viewer` sửa được quyền của người khác. Mở cổng qua VPN **chưa phải** EoP; việc thao tác quản trị được chấp nhận mới là EoP.
+**EoP point:** A `viewer` user edits others' permissions. Allowing port access over VPN is **not yet** EoP; accepting the admin operation is EoP.
 
-**Phòng vệ:** Tách policy mạng và policy phân quyền. Bảo vệ Admin API bằng xác thực mạnh, role/permission check mỗi yêu cầu và từng đối tượng; áp dụng deny-by-default và ghi audit những thay đổi đặc quyền.
+**Defenses:** decouple network policy from authorization policy. Protect Admin APIs with strong authentication, per-request and per-object role/permission checks; enforce deny-by-default and audit privileged changes.
 
-### 4.2 Confused deputy giữa các microservice
+### 4.2 Confused Deputy Between Microservices
 
-**Bối cảnh:** API gateway xác thực người dùng. Service A nhận yêu cầu của người dùng `viewer`, rồi gọi Service B bằng một **service token có quyền quản trị rộng**. Service B chỉ kiểm tra token của A mà không xét quyền của người dùng gốc hoặc ngữ cảnh nghiệp vụ.
+**Context:** The API gateway authenticates users. Service A receives a request from a `viewer` user, then calls Service B using an **over-broad admin service token**. Service B checks only Service A's token without considering the original user's permissions or business context.
 
-**Đường rủi ro:** User quyền thấp → Service A (được phép gọi) → Service B tin quyền của A → hành động dành cho admin.
+**Risk path:** Low-privilege user → Service A (permitted to call) → Service B trusts A's authority → admin-only action executes.
 
-**Điểm EoP:** Hệ thống sử dụng quyền của Service A để thực hiện một hành động mà người dùng không được phép yêu cầu (*confused deputy*). mTLS giữa A và B có thể xác thực được hai service nhưng **không thay thế kiểm tra authorization theo mục đích gọi**.
+**EoP point:** The system exercises Service A's privilege to perform an action the user was unauthorized to request (*confused deputy*). mTLS between A and B authenticates the two services, yet **does not replace intent-aligned authorization**.
 
-**Phòng vệ:** Phân tách rõ danh tính service và quyền người dùng; truyền/trao đổi token có audience và scope hẹp; kiểm tra authorization tại Service B, không tin tùy ý header do client tự đặt; phân quyền theo thao tác và resource.
+**Defenses:** clearly separate service identity from user permissions; issue/exchange narrow-audience, narrow-scope tokens; enforce authorization inside Service B, never trusting arbitrary client headers; authorize per operation and resource.
 
-### 4.3 Dịch vụ public làm cầu nối đến endpoint nội bộ
+### 4.3 Public Service Acting as Bridge to Internal Endpoints
 
-**Bối cảnh:** Một API công khai có chức năng nhận URL từ người dùng để lấy tài nguyên. Khi thiếu kiểm soát địa chỉ đích, chức năng đó có thể bị lợi dụng để làm dịch vụ public gửi yêu cầu đến endpoint quản trị hoặc tài nguyên nội bộ mà client ngoài Internet không thể trực tiếp chạm tới.
+**Context:** A public API accepts a user-supplied URL to fetch resources. Lacking destination controls, this feature can be abused to make the public service send requests to admin endpoints or internal resources unreachable directly from the Internet.
 
-**Khái niệm liên quan:** **Server-side request forgery (SSRF)** có thể tạo đường truy cập trái dự kiến. **SSRF không tự động là EoP**; phải xác định request có mang danh tính mạnh hơn, endpoint nội bộ có thiếu kiểm soát, hoặc thông tin truy cập đặc quyền có thể bị lộ/được sử dụng tiếp hay không.
+**Related concept:** **Server-side request forgery (SSRF)** can create unintended access paths. **SSRF is not automatically EoP**; you must determine whether the request carries stronger identity, whether internal endpoints lack controls, or whether privileged credentials can be exposed or reused.
 
-**Điểm EoP:** Nếu dịch vụ public dùng quyền riêng của nó để thực hiện hành động admin thay cho user quyền thấp, ranh giới quyền đã bị vượt qua.
+**EoP point:** If the public service uses its own privilege to execute admin actions on behalf of a low-privilege user, a privilege boundary has been crossed.
 
-**Phòng vệ:** Hạn chế outbound theo allowlist, chặn đích nội bộ/metadata không cần thiết, kiểm tra redirect và DNS resolution nhất quán, dùng workload identity ít quyền, kiểm tra danh tính/nghiệp vụ ngay tại endpoint đích. Trong cloud, kiểm soát truy cập metadata và scope của identity đi kèm là hai lớp riêng.
+**Defenses:** restrict outbound destinations via allowlists, block unnecessary internal/metadata targets, enforce consistent redirect and DNS checks, use least-privilege workload identities, and check identity/business rules at target endpoints. In cloud environments, metadata access controls and attached identity scopes are two separate layers.
 
-### 4.4 Quyền service account quá rộng trong cloud hoặc Kubernetes
+### 4.4 Over-Broad Service Account Privileges in Cloud or Kubernetes
 
-**Bối cảnh:** Một workload chỉ có nhiệm vụ ghi log nhưng gắn service account có quyền sửa secret, RBAC hoặc các tài nguyên quản trị khác. Workload có thể truy cập API của control plane.
+**Context:** A workload tasked solely with shipping logs runs with a service account allowed to edit secrets, RBAC, or other management resources, and can reach the control-plane API.
 
-**Đường rủi ro:** Workload quyền nghiệp vụ thấp bị điều khiển hoặc lạm dụng → sử dụng danh tính workload → gọi API control plane → thay đổi tài nguyên vượt nhu cầu.
+**Risk path:** Low-business-privilege workload compromised or abused → uses workload identity → calls control-plane API → modifies resources beyond need.
 
-**Điểm EoP:** Quyền của workload lớn hơn quyền nghiệp vụ và ranh giới dự kiến; tác nhân có thể thực hiện thao tác control plane qua danh tính đó. **NetworkPolicy** giảm khả năng đi tới API nhưng không thay thế **RBAC/IAM** khi một đường hợp lệ vẫn tồn tại.
+**EoP point:** Workload privileges exceed business duties and intended boundaries; an actor can execute control-plane actions via that identity. **NetworkPolicy** narrows reachability to the API yet does not replace **RBAC/IAM** when a valid path remains.
 
-**Phòng vệ:** Service account riêng cho từng workload, RBAC/IAM theo least privilege, không gắn token không cần thiết, hạn chế egress, khóa đường quản trị và audit sự kiện cấp quyền. Phân biệt quyền trong Kubernetes với quyền trong cloud provider: hai hệ có policy khác nhau.
+**Defenses:** dedicated service accounts per workload, least-privilege RBAC/IAM, avoid mounting unnecessary tokens, restrict egress, lock down management paths, and audit grant events. Distinguish Kubernetes permissions from cloud-provider permissions: they use distinct policy systems.
 
-### 4.5 Wi-Fi, DNS hoặc đường kết nối bị thao túng
+### 4.5 Manipulated Wi-Fi, DNS, or Connectivity Paths
 
-**Bối cảnh:** Thiết bị kết nối Wi-Fi không tin cậy hoặc nhận resolver/router bất thường. Kẻ tấn công có thể tìm cách đổi hướng một workflow quản trị hoặc khiến thiết bị kết nối endpoint không mong đợi.
+**Context:** A device joins untrusted Wi-Fi or receives anomalous resolvers/routes. An attacker may try steering an admin workflow or making the device connect to an unexpected endpoint.
 
-**Điểm cần phân biệt:** Giả mạo DNS hay thao túng route thuộc nhóm **Spoofing/Tampering**. Chúng chỉ trở thành một phần của chuỗi EoP nếu về sau có bước đánh cắp/đánh tráo danh tính, bỏ qua xác minh TLS hoặc thực thi thao tác vượt quyền. TLS với xác minh hostname và chứng chỉ đúng giúp chặn nhiều dạng chuyển hướng đơn giản.
+**Distinction:** DNS spoofing or route manipulation belongs to **Spoofing/Tampering**. They form part of an EoP chain only if followed by identity theft/swapping, skipped TLS verification, or executing unauthorized actions. TLS with proper hostname and certificate verification blocks many simple redirection vectors.
 
-**Phòng vệ:** Tách Wi-Fi khách/nhân viên/quản trị, bảo vệ DHCP/DNS, dùng VPN hoặc kết nối xác thực khi phù hợp, xác minh TLS, MFA và quản lý thiết bị. DNSSEC/DoH/DoT giúp giải quyết những tính chất cụ thể của DNS, **không tự kiểm tra quyền quản trị của API**.
+**Defenses:** separate guest/employee/admin Wi-Fi, protect DHCP/DNS, use VPN or authenticated links where appropriate, enforce TLS checks, MFA, and device management. DNSSEC/DoH/DoT solve specific DNS properties; **they do not enforce API admin authorization**.
 
-### 4.6 Lỗi tin cậy proxy, header và danh tính kết nối
+### 4.6 Proxy, Header, and Connection-Identity Trust Flaws
 
-**Bối cảnh:** Backend tin header kiểu `X-User-Role` hoặc `X-Forwarded-For` như một bằng chứng có quyền cao hơn, trong khi có đường mạng cho client gọi backend trực tiếp hoặc proxy không chuẩn hóa header đầu vào.
+**Context:** A backend trusts headers like `X-User-Role` or `X-Forwarded-For` as proof of higher privilege while clients can reach the backend directly or proxies fail to sanitize incoming headers.
 
-**Điểm EoP:** Một giá trị điều khiển bởi client được backend chấp nhận như quyền admin. Các header chuyển tiếp chỉ có ý nghĩa trong **mô hình tin cậy proxy được cấu hình chính xác**; tên header không phải bằng chứng mật mã.
+**EoP point:** A client-controlled value is accepted by the backend as admin authority. Forwarded headers carry meaning only within a **properly configured proxy trust model**; header names are not cryptographic proof.
 
-**Phòng vệ:** Chỉ nhận metadata danh tính từ gateway đã xác thực và tin cậy, chặn đường bypass, loại bỏ/ghi đè header do client tự gửi, xác minh token ở điểm thực thi và kiểm tra quyền ở backend.
+**Defenses:** accept identity metadata only from authenticated, trusted gateways, block bypass routes, strip/overwrite client-sent headers, verify tokens at enforcement points, and enforce authorization in the backend.
 
-## 5. Từ sơ đồ mạng đến threat statement
+## 5. From Network Diagrams to Threat Statements
 
-Một **threat statement** hữu ích ghi đủ: *tác nhân*, *điểm vào*, *ranh giới*, *giả định bị phá vỡ*, *hành động đặc quyền*, *tác động* và *bằng chứng kiểm chứng*. Tránh viết chung chung “hacker lấy admin qua mạng” vì không chỉ ra kiểm soát nào cần sửa.
+A useful **threat statement** captures *actor*, *entry point*, *boundary*, *broken assumption*, *privileged action*, *impact*, and *verification evidence*. Avoid vague statements like "hacker gets admin over network," which fail to identify what control needs fixing.
 
-Cấu trúc gợi ý:
+Suggested structure:
 
-> **Nếu** [tác nhân có quyền ban đầu] có thể [đi qua một luồng mạng hợp lệ hoặc ngoài dự kiến] đến [dịch vụ/tài sản], **và** [kiểm tra danh tính/quyền thất bại], **thì** tác nhân có thể [hành động đặc quyền cụ thể], gây [tác động]; **phát hiện bằng** [log/sự kiện] và **ngăn bằng** [chính sách/kiểm soát].
+> **If** [actor with initial privileges] can [traverse a valid or unintended network flow] to [service/asset], **and** [identity/permission checks fail], **then** the actor can [specific privileged action], causing [impact]; **detected by** [logs/events] and **prevented by** [policy/control].
 
-### Bảng phân tích kịch bản
+### Scenario Analysis Table
 
-| Mã | Quyền ban đầu / điểm vào | Ranh giới & điểm yếu giả định | Hành động ngoài quyền | Phòng vệ cần kiểm chứng |
+| ID | Initial privilege / entry point | Boundary & assumed weakness | Unauthorized action | Defenses to verify |
 |---|---|---|---|---|
-| `EOP-01` | User `viewer` có VPN | VPN → Admin API; ACL mạng thay cho RBAC | Cấp vai trò admin | Mọi thay đổi role đều yêu cầu quyền admin trong ứng dụng |
-| `EOP-02` | User ít quyền gọi Reporting API | Gateway → Service A → B; service token quá rộng | Sửa policy của B | B kiểm tra chủ thể/ủy quyền nghiệp vụ và scope của lời gọi |
-| `EOP-03` | Client Internet dùng endpoint lấy URL | Public service → vùng nội bộ; egress không giới hạn | Điều khiển tính năng quản trị bằng danh tính service | Chặn destination không được phép, least privilege, kiểm tra quyền tại đích |
-| `EOP-04` | Workload xử lý log | Pod/workload → control plane; service account quá quyền | Sửa secret/IAM policy | RBAC/IAM tối thiểu, egress policy và audit |
-| `EOP-05` | User qua Wi-Fi không tin cậy | DNS/route → workflow admin; nhận sai danh tính đích | Dùng phiên quản trị trái phép | TLS validation, MFA, phân đoạn, session binding phù hợp |
-| `EOP-06` | Client chạm trực tiếp backend | Proxy → backend; backend tin header role | Thực hiện lệnh quản trị | Chặn bypass proxy và authorization độc lập tại backend |
+| `EOP-01` | `viewer` user with VPN | VPN → Admin API; network ACL used instead of RBAC | Grant admin role | All role changes require admin permission inside app |
+| `EOP-02` | Low-privilege user calls Reporting API | Gateway → Service A → B; service token too broad | Modify B's policies | B validates original principal/business authz and call scope |
+| `EOP-03` | Internet client uses URL-fetch endpoint | Public service → internal zone; unrestricted egress | Drive admin feature via service identity | Block unapproved targets, least privilege, authz at target |
+| `EOP-04` | Log-processing workload | Pod/workload → control plane; over-privileged service account | Modify secrets/IAM policies | Least-privilege RBAC/IAM, egress policy, audit |
+| `EOP-05` | User on untrusted Wi-Fi | DNS/route → admin workflow; accepts wrong target identity | Abuse admin session | TLS validation, MFA, segmentation, appropriate session binding |
+| `EOP-06` | Client reaches backend directly | Proxy → backend; backend trusts role header | Execute admin commands | Block proxy bypass and enforce independent backend authz |
 
-Mỗi hàng cần có **đường đi khả thi** và **lỗi cụ thể**. Nếu chỉ có giả thuyết “port mở”, hãy xếp vào *exposure cần kiểm tra* thay vì đánh dấu ngay là EoP.
+Every row requires a **feasible path** and a **concrete flaw**. If only an "open port" hypothesis exists, classify it as *exposure to verify* rather than immediately labeling it EoP.
 
-## 6. Quy trình thực hiện threat modeling cho EoP
+## 6. EoP Threat Modeling Workflow
 
-### Bước 1 — Xác định phạm vi và giả định
+### Step 1 — Define Scope and Assumptions
 
-Ghi rõ sản phẩm/môi trường, endpoint, luồng quản trị, danh tính người dùng và workload, mạng nguồn (LAN, Wi-Fi, VPN, Internet, cloud) cùng thứ gì nằm ngoài phạm vi. Phân biệt **đường dùng hợp lệ**, ví dụ admin vào management API bằng VPN, và **đường không mong muốn**, ví dụ user `viewer` trực tiếp gọi cùng API.
+Record the product/environment, endpoints, admin flows, user and workload identities, source networks (LAN, Wi-Fi, VPN, Internet, cloud), and out-of-scope items. Separate **legitimate paths** (e.g., admin reaching management API via VPN) from **unwanted paths** (e.g., `viewer` user calling the same API directly).
 
-### Bước 2 — Kiểm kê tài sản và thao tác đặc quyền
+### Step 2 — Inventory Privileged Assets and Operations
 
-Liệt kê API cấp quyền, IAM, secret manager, Kubernetes control plane, hệ thống cập nhật DNS, thiết bị firewall, VPN, database và các hành động thay đổi cấu hình. Với mỗi hành động, xác định principal được phép và **điểm thực thi policy**. Một dịch vụ có thể có API đọc công khai và API ghi cực kỳ nhạy cảm; không nên gộp thành một nhãn “được vào server”.
+List permission-granting APIs, IAM, secret managers, Kubernetes control planes, DNS updaters, firewalls, VPNs, databases, and config-changing actions. For each action, specify authorized principals and **policy enforcement points**. One service may expose public read APIs alongside ultra-sensitive write APIs; never collapse them into a single "has server access" label.
 
-### Bước 3 — Vẽ Data Flow Diagram (DFD) và trust boundary
+### Step 3 — Draw Data Flow Diagrams (DFD) and Trust Boundaries
 
-Ghi các luồng **nguồn → đích**, giao thức, danh tính được gửi, ai kiểm tra token/chứng chỉ, route/firewall, nơi chuyển từ user token sang service token. Đánh dấu nơi dữ liệu không tin cậy đi vào vùng quyền cao. Không bỏ qua lưu lượng **east-west** giữa microservice và các luồng quản trị trong VPC/VNet.
+Record **source → destination** flows, protocols, transmitted identities, who validates tokens/certificates, routes/firewalls, and where user tokens swap to service tokens. Mark where untrusted data enters high-privilege zones. Never omit **east–west** microservice traffic and management flows inside VPCs/VNets.
 
-### Bước 4 — Liệt kê kịch bản theo quyền ban đầu
+### Step 4 — Enumerate Scenarios by Baseline Privilege
 
-Đối với mỗi tác nhân có quyền thấp, hỏi:
+For each low-privilege actor, ask:
 
-- Có thể tiếp cận **giao diện/quyền** nào qua VPN, Wi-Fi, API gateway hoặc một workload trung gian?
-- Dịch vụ đích có suy luận đặc quyền dựa vào subnet, header, mTLS service identity hoặc token rộng không?
-- Một service có làm việc thay cho người dùng nhưng không xét quyền của người dùng gốc không?
-- Một tài khoản workload bị sử dụng ngoài mục đích có thể làm gì trong mạng và control plane?
-- Khi DNS/route/proxy bị thao túng, xác thực dịch vụ và phiên có tiếp tục được thực thi không?
+- Which **interfaces/permissions** are reachable via VPN, Wi-Fi, API gateway, or intermediary workloads?
+- Does the target service infer privilege from subnets, headers, mTLS service identity, or broad tokens?
+- Does a service act on a user's behalf without checking the original user's permissions?
+- What can an abused workload account do across the network and control plane?
+- If DNS/routes/proxies are manipulated, do service and session authentication still hold?
 
-### Bước 5 — Đánh giá khả năng xảy ra và mức tác động
+### Step 5 — Assess Likelihood and Impact
 
-Có thể dùng thang định tính **1–5** cho *khả năng* và *tác động* rồi tính *điểm ưu tiên = khả năng × tác động*. Đây là **quy ước minh họa**, không phải thang điểm thay thế CVSS hay chính sách rủi ro tổ chức.
+You can use a qualitative **1–5** scale for *likelihood* and *impact* and compute *priority = likelihood × impact*. This is an **illustrative convention**, not a replacement for CVSS or corporate risk policy.
 
-| Kịch bản mẫu | Khả năng (1–5) | Tác động (1–5) | Điểm minh họa | Lý do |
+| Sample scenario | Likelihood (1–5) | Impact (1–5) | Illustrative score | Rationale |
 |---|---:|---:|---:|---|
-| Viewer qua VPN sửa role vì thiếu RBAC | 4 | 5 | **20** | Nhiều người có VPN; quyền sửa role có tác động lớn |
-| Workload log có cloud IAM rất rộng | 3 | 5 | **15** | Phụ thuộc việc workload bị lạm dụng; phạm vi quyền cao |
-| Client kết nối tới cổng admin nhưng bị cả RBAC và MFA chặn | 2 | 2 | **4** | Có exposure, nhưng điều kiện EoP chưa thỏa |
+| Viewer over VPN edits roles due to missing RBAC | 4 | 5 | **20** | Many users have VPN; role modification has major impact |
+| Logging workload holds very broad cloud IAM | 3 | 5 | **15** | Depends on workload abuse; broad privilege scope |
+| Client reaches admin port yet blocked by both RBAC and MFA | 2 | 2 | **4** | Exposure exists, yet EoP preconditions unmet |
 
-Điểm phải được giải thích theo thực tế: **ai có quyền ban đầu**, có cần nhiều điều kiện cùng lúc không, kiểm soát bù trừ hoạt động ra sao, và quyền mục tiêu có thể gây ảnh hưởng tới tài sản nào. Không cộng điểm máy móc khi bằng chứng chưa đủ.
+Explain scores factually: **who holds initial privilege**, whether multiple conditions must align, how compensating controls perform, and which assets target privileges affect. Never assign scores mechanically without adequate evidence.
 
-### Bước 6 — Chốt kiểm soát, người phụ trách và tiêu chí xác nhận
+### Step 6 — Lock Down Controls, Owners, and Acceptance Criteria
 
-Với mỗi rủi ro, ghi **biện pháp ngăn chặn**, **giám sát**, **kiểm thử phủ định**, người sở hữu và trạng thái. Lặp lại threat model khi thêm endpoint, đổi mạng VPN, mở route giữa subnet, đổi RBAC/IAM, thêm service account, cấu hình DNS/DoH hoặc đổi kiến trúc proxy.
+For each risk, record **preventive controls**, **monitoring**, **negative tests**, owner, and status. Re-run the threat model when adding endpoints, altering VPN networks, opening inter-subnet routes, changing RBAC/IAM, adding service accounts, editing DNS/DoH, or changing proxy architecture.
 
-## 7. Thiết kế phòng vệ nhiều lớp
+## 7. Designing Defense in Depth
 
-### 7.1 Identity, authentication và authorization
+### 7.1 Identity, Authentication, and Authorization
 
-**Authentication** trả lời “ai đang gọi?”. **Authorization** trả lời “ai được phép làm hành động gì trên đối tượng nào?”. EoP thường nằm ở quyết định thứ hai.
+**Authentication** answers "who is calling?" **Authorization** answers "who may perform which action on which object?" EoP typically lives in the second decision.
 
-- Kiểm tra quyền **phía server** cho từng thao tác và tài nguyên, kể cả khi gateway hoặc UI đã kiểm tra.
-- Áp dụng **deny by default**, quyền tối thiểu, phân quyền theo đối tượng (object-level authorization) và kiểm tra vai trò/thuộc tính khi thực hiện thao tác.
-- Xác thực token đúng chữ ký, issuer, audience, thời hạn, scope; tránh nhầm token dành cho dịch vụ A thành quyền của dịch vụ B.
-- Phân biệt **service identity** với quyền của **end user**; khi ủy quyền qua nhiều service, bảo toàn ngữ cảnh một cách có kiểm soát.
-- MFA hoặc xác thực mạnh cho tác vụ quản trị; bảo vệ phiên và token quản trị theo chính sách.
-- Không dùng địa chỉ IP, VPN membership, DNS hostname hoặc một header tùy ý làm **bằng chứng duy nhất** về quyền.
+- Enforce **server-side** permission checks per operation and resource, even when gateways or UIs already checked.
+- Apply **deny by default**, least privilege, object-level authorization, and role/attribute verification at execution time.
+- Validate token signature, issuer, audience, expiry, and scope; prevent tokens meant for Service A from authorizing Service B.
+- Separate **service identity** from **end-user permissions**; when delegating across services, preserve context safely.
+- Require MFA or strong authentication for admin tasks; protect admin sessions and tokens per policy.
+- Never use IP addresses, VPN membership, DNS hostnames, or arbitrary headers as **sole proof** of privilege.
 
-### 7.2 Segmentation, firewall, VPN và zero trust
+### 7.2 Segmentation, Firewalls, VPNs, and Zero Trust
 
-- Thiết kế vùng người dùng, DMZ, ứng dụng, dữ liệu và quản trị; kiểm soát route/ACL giữa vùng theo những luồng thực sự cần.
-- Tách quyền kết nối **management plane** khỏi mạng người dùng và workload phổ thông; hạn chế các đường admin trực tiếp.
-- Áp dụng nguyên tắc **least privilege** cho quy tắc firewall và egress; giám sát thay đổi cấu hình.
-- Coi VPN là một cơ chế tạo kênh kết nối, **không phải vai trò admin**. Kiểm tra danh tính, quyền và ngữ cảnh ở mỗi dịch vụ nhạy cảm.
-- Với Kubernetes, sử dụng NetworkPolicy khi hạ tầng mạng hỗ trợ thực thi, kết hợp RBAC và chính sách workload; NetworkPolicy không gán hoặc tước IAM permission.
-- Với cloud, security group/NACL, private endpoint, workload identity và IAM policy giải quyết những lớp khác nhau; cần thiết kế phối hợp.
+- Design user, DMZ, application, data, and management zones; restrict inter-zone routes/ACLs to genuinely required flows.
+- Isolate **management plane** connectivity from general user and workload networks; restrict direct admin paths.
+- Apply **least privilege** to firewall and egress rules; monitor configuration changes.
+- Treat VPN as a tunnel-establishment mechanism, **not an admin role**. Verify identity, privilege, and context at every sensitive service.
+- In Kubernetes, pair NetworkPolicy (where enforced by the network plugin) with RBAC and workload policies; NetworkPolicy neither grants nor revokes IAM permissions.
+- In cloud environments, security groups/NACLs, private endpoints, workload identities, and IAM policies address distinct layers and must be designed together.
 
-**Ví dụ bảng quyết định chính sách** (mang tính kiến trúc, không phải cú pháp cấu hình firewall):
+**Example policy decision table** (architectural, not specific firewall syntax):
 
-| Nguồn | Đích | Quyền đường mạng | Quyền thao tác |
+| Source | Destination | Network path rule | Operation permission |
 |---|---|---|---|
-| `viewer` qua VPN | Reporting API | Cho phép HTTPS | Chỉ đọc báo cáo được cấp quyền |
-| `viewer` qua VPN | Admin API | Có thể từ chối ngay tại mạng | Nếu có đường tới, server vẫn phải trả `403` với thao tác admin |
-| Admin đã xác thực mạnh | Admin API | Chỉ từ kênh quản trị được duyệt | Cho thao tác tương ứng role, ghi audit |
-| Workload báo cáo | Cloud IAM | Chỉ endpoint cần thiết | Không được tạo role, khóa hoặc policy ngoài nhiệm vụ |
-| Wi-Fi khách | Mạng quản trị | Mặc định từ chối | Không có quyền quản trị |
+| `viewer` via VPN | Reporting API | Allow HTTPS | Read only authorized reports |
+| `viewer` via VPN | Admin API | Deny at network if possible | If reachable, server must still return `403` for admin actions |
+| Strongly authenticated admin | Admin API | Only from approved admin channel | Permit role-aligned actions, log audit |
+| Reporting workload | Cloud IAM | Only needed endpoints | Cannot create roles, keys, or out-of-scope policies |
+| Guest Wi-Fi | Management network | Default deny | No management privileges |
 
-### 7.3 Phòng vệ DNS, mạng không dây và trust của kết nối
+### 7.3 DNS, Wireless, and Connection Trust Defenses
 
-DNS có thể đổi nơi client cố gắng kết nối nhưng không tạo quyền admin. Để chuỗi DNS/route manipulation không dẫn tới EoP: xác minh tên và chứng chỉ TLS, chặn bỏ qua xác thực, tách mạng Wi-Fi khách, bảo vệ resolver và tránh lộ endpoint quản trị. mTLS giúp định danh service **khi triển khai đúng**, nhưng phải đi kèm kiểm tra quyền ở ứng dụng.
+DNS can alter where a client attempts to connect without granting admin rights. To stop DNS/route manipulation from fueling EoP: enforce TLS name and certificate checks, block validation bypasses, isolate guest Wi-Fi, protect resolvers, and avoid exposing admin endpoints. mTLS identifies services **when properly deployed**, yet still requires app-layer authorization.
 
-### 7.4 Giảm tác động khi một thành phần bị chiếm
+### 7.4 Blast-Radius Reduction When a Component Is Compromised
 
-Giả sử một microservice bị điều khiển: nó nên chỉ có token, role, route và secret đủ phục vụ nhiệm vụ. Giới hạn token theo audience/scope, thời gian sống và context; tách account quản trị, tránh dùng chung credential giữa workload. Khi có bằng chứng token bị lộ, phải có khả năng thu hồi/đổi khóa và truy vết quyền đã được sử dụng.
+Assume a microservice is compromised: it should hold only the tokens, roles, routes, and secrets required for its job. Scope tokens by audience/scope, short lifetime, and context; separate admin accounts and avoid sharing credentials across workloads. Upon evidence of token exposure, be able to revoke/rotate keys and audit exercised privileges.
 
-## 8. Phát hiện EoP trong log và lưu lượng
+## 8. Detecting EoP in Logs and Traffic
 
-EoP diễn ra ở giao điểm giữa mạng và phân quyền: chỉ có NetFlow thường **không đủ** chứng minh một hành động vượt quyền. Cần đối chiếu:
+EoP happens at the intersection of networking and authorization: NetFlow alone is usually **insufficient** to prove an unauthorized privileged action. Correlate:
 
-| Tín hiệu | Nguồn quan sát | Cần liên hệ với |
+| Signal | Observation source | Correlate with |
 |---|---|---|
-| User thông thường truy cập endpoint quản trị | API gateway, WAF, firewall, VPN | Danh tính user, role, endpoint, phản hồi `401/403/2xx` |
-| Tăng thay đổi role, token, IAM policy | Audit log ứng dụng, IdP, cloud control plane | Ai khởi tạo, quyền trước/sau, yêu cầu thay đổi được phê duyệt |
-| Kết nối east-west khác thường đến management plane | Flow log, firewall, IDS/IPS | Danh tính workload, route vừa thay, workload deployment |
-| Backend nhận header danh tính từ nguồn không được tin cậy | Reverse proxy, API server, ingress log | Cấu hình proxy, trust boundary, token validation |
-| DNS trỏ endpoint quản trị sang đích khác | DNS resolver/zone audit | Thay đổi hợp lệ, TLS validation và thay đổi luồng admin |
-| Workload ít quyền gọi API có quyền cao | Service mesh, trace, app audit, cloud IAM log | Service identity, audience/scope token, resource bị tác động |
+| Regular user hits admin endpoint | API gateway, WAF, firewall, VPN | User identity, role, endpoint, `401/403/2xx` status |
+| Spike in role, token, or IAM policy edits | App audit logs, IdP, cloud control plane | Initiator, before/after privileges, approved change request |
+| Unusual east–west traffic to management plane | Flow logs, firewalls, IDS/IPS | Workload identity, recent route edits, workload deployments |
+| Backend receives identity header from untrusted source | Reverse proxy, API server, ingress logs | Proxy config, trust boundary, token validation |
+| DNS points admin endpoint to unusual target | DNS resolver/zone audits | Valid changes, TLS validation, admin flow anomalies |
+| Low-privilege workload calls high-privilege API | Service mesh, traces, app audits, cloud IAM logs | Service identity, token audience/scope, impacted resource |
 
-**Những điều quan trọng cần ghi trong audit:** thời điểm; chủ thể và danh tính workload; action và resource; decision `ALLOW/DENY`; lý do chính sách; nguồn kết nối; request/correlation ID; kết quả thay đổi trạng thái. Không ghi thô password, access token hoặc secret vào log.
+**Key audit fields:** timestamp; actor and workload identity; action and resource; `ALLOW/DENY` decision; policy reason; connection source; request/correlation ID; state-change outcome. Never log raw passwords, access tokens, or secrets.
 
-IDS/IPS có thể cảnh báo luồng bất thường, nhưng nhiều trường hợp EoP dùng **HTTPS hợp lệ và tài khoản thật**, nên khả năng phát hiện phụ thuộc audit ứng dụng và IAM. Kết quả `200` cũng chưa tự chứng minh có EoP: có thể là thao tác đọc được phép. Phải xác nhận **hành động ngoài quyền đã thực sự thành công**.
+IDS/IPS can alert on unusual flows, yet many EoP cases use **valid HTTPS and real accounts**, making detection reliant on app and IAM audits. A `200` status also does not prove EoP by itself: it could be an authorized read. Confirm that **an unauthorized action actually succeeded**.
 
-## 9. Kiểm thử phòng vệ có kiểm soát
+## 9. Controlled Defense Testing
 
-Kiểm thử trong môi trường được cho phép, bằng danh tính thử nghiệm và dữ liệu không nhạy cảm. Mục tiêu là **xác minh bất biến bảo mật**, không tìm cách chiếm hệ thống đang vận hành.
+Test in authorized environments using test identities and non-sensitive data. The goal is **verifying security invariants**, not compromising live production systems.
 
-### Bất biến 1 — User quyền thấp không đổi được role
+### Invariant 1 — Low-Privilege User Cannot Change Roles
 
 ```gherkin
 Feature: Admin role assignment is restricted
@@ -316,9 +316,9 @@ Feature: Admin role assignment is restricted
     And the authorization denial is recorded in audit logs
 ```
 
-Chú ý: `401 Unauthorized` thường biểu thị thiếu hoặc không hợp lệ về xác thực; `403 Forbidden` thường biểu thị đã xác định danh tính nhưng không có quyền tương ứng. Một số hệ thống có thể cố ý che giấu tài nguyên bằng `404`; **kiểm tra trạng thái và audit thực tế quan trọng hơn số mã đơn lẻ**.
+Note: `401 Unauthorized` typically indicates missing or invalid authentication; `403 Forbidden` typically indicates authenticated identity lacking required permission. Some systems intentionally hide resources with `404`; **verifying actual state and audit logs matters more than a single status code**.
 
-### Bất biến 2 — Chặn sử dụng service token sai ngữ cảnh
+### Invariant 2 — Prevent Out-of-Context Service Token Reuse
 
 ```gherkin
 Scenario: A workload token cannot authorize unrelated admin actions
@@ -329,55 +329,55 @@ Scenario: A workload token cannot authorize unrelated admin actions
   And no administrator state is changed
 ```
 
-### Bất biến 3 — Kiểm soát đường mạng và quyền độc lập
+### Invariant 3 — Independent Network Path and Permission Controls
 
-| Trường hợp thử | Kỳ vọng ở tầng mạng | Kỳ vọng ở tầng ứng dụng |
+| Test case | Network-layer expectation | Application-layer expectation |
 |---|---|---|
-| Wi-Fi khách → Admin API | Chặn theo segmentation | Vẫn yêu cầu authn/authz nếu có đường ngoài dự kiến |
-| Viewer qua VPN → endpoint đọc | Cho đường HTTPS cần thiết | Chỉ trả tài nguyên được cấp |
-| Viewer qua VPN → thao tác admin | Hạn chế đường khi có thể | Từ chối thao tác, không thay trạng thái |
-| Workload báo cáo → cloud control plane | Egress hạn chế theo nhu cầu | IAM không cấp quyền quản trị |
-| Admin hợp lệ → Admin API | Chỉ đi bằng kênh quản trị được duyệt | Role đúng, hành động được log đầy đủ |
+| Guest Wi-Fi → Admin API | Blocked by segmentation | Still requires authn/authz if unexpected path exists |
+| Viewer via VPN → read endpoint | Permitted required HTTPS path | Returns only granted resources |
+| Viewer via VPN → admin action | Restricted path where possible | Rejects operation; no state change |
+| Reporting workload → cloud control plane | Egress limited to need | IAM grants no admin rights |
+| Valid admin → Admin API | Allowed only over approved admin channel | Valid role; action fully audited |
 
-Đối với các bài kiểm tra thất bại, phân biệt: **bị firewall chặn**, **không xác thực được**, **thiếu quyền**, **resource không tồn tại**, hoặc **ứng dụng lỗi**. Đây là các nguyên nhân có ý nghĩa và cách xử lý khác nhau.
+For failing tests, distinguish: **blocked by firewall**, **unauthenticated**, **unauthorized**, **resource missing**, or **application error**. These carry distinct meanings and remediations.
 
-## 10. Bài tập threat modeling có lời giải
+## 10. Worked Threat Modeling Exercise
 
-**Bối cảnh giả lập:** Doanh nghiệp có hai VLAN: nhân viên và quản trị. VPN cho nhân viên truy cập reporting app. Dịch vụ reporting gọi service lưu cấu hình bằng token dịch vụ có quyền sửa toàn bộ cấu hình. Service lưu cấu hình nhận mọi request từ reporting và chỉ kiểm tra token dịch vụ. Hệ thống có log VPN và firewall, nhưng chưa có audit theo user ở service lưu cấu hình.
+**Simulated context:** An enterprise has two VLANs: employee and management. VPN lets employees access a reporting app. The reporting service calls a configuration storage service using a service token empowered to modify all configurations. The config storage service accepts any request from reporting and checks only the service token. The system logs VPN and firewall traffic, yet lacks per-user auditing on the config storage service.
 
-**Yêu cầu phân tích:**
+**Analysis tasks:**
 
-1. Nêu ít nhất hai trust boundary và principal đi qua từng boundary.
-2. Hành động nào tạo EoP, và bước nào mới chỉ là network reachability?
-3. Đề xuất biện pháp ngăn chặn tại mạng, ứng dụng/danh tính và giám sát.
-4. Đưa ra hai kiểm tra phủ định để xác minh thiết kế mới.
+1. Name at least two trust boundaries and the principals crossing each.
+2. Which action creates EoP, and which step is merely network reachability?
+3. Propose mitigations at network, application/identity, and monitoring layers.
+4. Provide two negative tests to verify the new design.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**Ranh giới:** VPN/client → reporting API (từ user token sang dịch vụ); reporting API → configuration service (từ danh tính user/role sang service token); configuration service → tài nguyên cấu hình quản trị. Đặt cổng VLAN đúng là một lớp nhưng không đủ mô tả các boundary danh tính.
+**Boundaries:** VPN/client → reporting API (user token entering service); reporting API → configuration service (user identity/role transitioning to service token); configuration service → administrative config assets. Proper VLAN segmentation is one layer, yet insufficient to capture identity boundaries.
 
-**Điểm EoP:** Nhân viên quyền đọc yêu cầu reporting thực hiện thao tác làm configuration service thay đổi policy/config vốn dành cho admin. Có route từ reporting tới configuration service hoặc có token dịch vụ **chưa đủ để kết luận**; cần chứng minh service chấp nhận thao tác admin trái quyền người dùng.
+**EoP point:** A read-only employee asks reporting to perform an action that causes the configuration service to alter admin-only policies/configs. Having a route from reporting to the config service or holding a service token is **not enough to conclude EoP**; you must show the service executes admin edits outside the user's privilege.
 
-**Ngăn chặn:**
-- Mạng: chỉ cho phép luồng reporting ↔ configuration service cần thiết, hạn chế mạng quản trị và egress.
-- Danh tính: token dịch vụ với scope tối thiểu; configuration service xác minh quyền theo thao tác, giữ ngữ cảnh người dùng trong cơ chế ủy quyền an toàn; tách API đọc và API quản trị theo policy.
-- Giám sát: audit user, service identity, operation, resource, policy decision, correlation ID; cảnh báo thay đổi cấu hình ngoài quy trình.
+**Mitigations:**
+- Network: permit only necessary reporting ↔ configuration service flows; restrict management network and egress.
+- Identity: least-privilege service tokens; configuration service enforces per-operation permissions, safely propagating user context where delegation is designed; separate read APIs from admin APIs by policy.
+- Monitoring: audit user, service identity, operation, resource, policy decision, and correlation ID; alert on out-of-process config edits.
 
-**Kiểm tra phủ định:** (1) User `viewer` không thể đổi cấu hình dù VPN và kết nối backend bình thường; hệ thống trả từ chối và không thay dữ liệu. (2) Token reporting bị dùng cho thao tác IAM/config quản trị ngoài scope bị từ chối và được ghi log, kể cả khi có đường mạng.
+**Negative tests:** (1) A `viewer` user cannot modify config even with normal VPN and backend connectivity; system denies and leaves data intact. (2) Reporting token used for out-of-scope IAM/config admin calls is denied and logged even when a network path exists.
 
-## 11. Câu hỏi ôn tập
+## 11. Review Questions
 
-1. Vì sao việc mở được kết nối TCP tới Admin API chưa chứng minh có EoP?
-2. Một user `viewer` đăng nhập VPN thành công có nên tự được quyền thay firewall rule không? Điểm kiểm tra cần đặt ở đâu?
-3. Sự khác nhau giữa xác thực mTLS danh tính service và ủy quyền tác vụ theo người dùng là gì?
-4. Khi một workload có token cloud IAM quá rộng, NetworkPolicy có đủ ngăn lạm dụng quyền không? Vì sao?
-5. DNS spoofing tự nó có phải EoP không? Bước bổ sung nào mới làm thành chuỗi EoP?
-6. Nguồn log nào giúp phân biệt một kết nối lạ với thao tác cấp quyền trái phép đã thành công?
+1. Why does opening a TCP connection to an Admin API not prove EoP?
+2. Should a `viewer` user who succeeds at VPN login automatically gain firewall rule editing rights? Where must checks be placed?
+3. What is the difference between mTLS service-identity authentication and per-user operation authorization?
+4. When a workload holds an overly broad cloud IAM token, is NetworkPolicy enough to stop privilege abuse? Why or why not?
+5. Is DNS spoofing EoP by itself? What additional steps create an EoP chain?
+6. Which log sources distinguish an unfamiliar connection from a successful unauthorized privilege grant?
 
-**Định hướng trả lời:** Tất cả xoay quanh ba câu hỏi **ai đang gọi**, **được phép làm gì** và **kiểm soát nào thật sự ra quyết định**. Network reachability là điều kiện cho nhiều đường tấn công, nhưng EoP chỉ được xác nhận khi quyền được mở rộng ngoài chính sách.
+**Answer direction:** Everything centers on three questions: **who is calling**, **what are they allowed to do**, and **which control actually makes the decision**. Network reachability enables many attack paths, yet EoP is confirmed only when privileges expand beyond policy.
 
-## Tóm tắt
+## Summary
 
-Trong threat modeling mạng, **Elevation of Privilege** là sự vượt qua ranh giới **đặc quyền**, thường thông qua một luồng mạng, dịch vụ trung gian hoặc danh tính máy. Firewall, segmentation, VPN, DNS protection, TLS và IDS/IPS tạo ra các lớp bảo vệ quan trọng; song chúng phải kết hợp với **authentication, authorization, IAM/RBAC theo nguyên tắc least privilege và audit** ngay tại điểm thực thi hành động. Hãy mô tả rõ quyền ban đầu, quyền mục tiêu, đường đi, sai sót chính sách, tác động và kiểm tra xác nhận để threat model trở thành kế hoạch phòng vệ có thể thực thi.
+In network threat modeling, **Elevation of Privilege** is crossing a **privilege boundary**, often through a network flow, intermediary service, or machine identity. Firewalls, segmentation, VPNs, DNS protection, TLS, and IDS/IPS create vital defensive layers; however, they must pair with **authentication, authorization, least-privilege IAM/RBAC, and auditing** right at the point of execution. Explicitly document baseline privilege, target privilege, path, policy flaw, impact, and verification checks so your threat model becomes an actionable defense plan.
 
-**Tài liệu học sâu:** STRIDE threat modeling; NIST SP 800-207 (*Zero Trust Architecture*); OWASP *Authorization Cheat Sheet*, *API Security Top 10*; MITRE ATT&CK (tactic *Privilege Escalation* và *Lateral Movement*). Các tài liệu này bổ trợ cách phân loại, thiết kế policy và lựa chọn kiểm soát theo môi trường cụ thể.
+**Further reading:** STRIDE threat modeling; NIST SP 800-207 (*Zero Trust Architecture*); OWASP *Authorization Cheat Sheet*, *API Security Top 10*; MITRE ATT&CK (*Privilege Escalation* and *Lateral Movement* tactics). These references complement categorizing, policy design, and environment-specific control selection.

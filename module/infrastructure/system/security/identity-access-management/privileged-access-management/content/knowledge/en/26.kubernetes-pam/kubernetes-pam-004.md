@@ -1,140 +1,140 @@
 # Service account token
 
-## 1. Service account token là gì?
+## 1. What is a service account token?
 
-Service account token là credential để một bên nhận xác thực chủ thể dưới danh tính Kubernetes ServiceAccount. Workload dùng token để gọi Kubernetes API hoặc một dịch vụ khác được cấu hình tin cậy token đó.
+A service account token is a credential enabling a receiver to authenticate a subject under a Kubernetes ServiceAccount identity. Workloads use tokens to call the Kubernetes API or another service configured to trust those tokens.
 
-ServiceAccount là đối tượng danh tính; token là một bằng chứng để sử dụng danh tính. Hai khái niệm không đồng nhất. Một ServiceAccount có thể được nhiều Pod sử dụng và có nhiều token với vòng đời hoặc audience khác nhau.
+A ServiceAccount is an identity object; a token is a piece of proof to use that identity. The two concepts are not identical. One ServiceAccount can be used by multiple Pods and have multiple tokens with different lifecycles or audiences.
 
-Token được dùng như bearer credential: bên có bản sao token hợp lệ có thể trình nó để xác thực. Vì vậy, không đưa token vào log, ticket, repository hoặc công cụ giải mã trực tuyến. Tài liệu Kubernetes mô tả username dạng system:serviceaccount:<namespace>:<name>. [Kubernetes: Authenticating](https://kubernetes.io/docs/reference/access-authn-authz/authentication/).
+Tokens are used as bearer credentials: any party holding a valid copy of the token can present it to authenticate. Therefore, do not put tokens into logs, tickets, repositories, or online decoding tools. Kubernetes documentation describes the username format `system:serviceaccount:<namespace>:<name>`. [Kubernetes: Authenticating](https://kubernetes.io/docs/reference/access-authn-authz/authentication/).
 
-Trong PAM, cần quản lý token theo năng lực mà danh tính có thể thực hiện. Token của một workload chỉ đọc cấu hình khác đáng kể với token của controller quản lý tài nguyên toàn cluster. Cùng một cơ chế token nhưng phạm vi tác động có thể rất khác.
+In PAM, tokens must be managed according to the capabilities the identity can perform. The token of a workload that only reads configuration differs significantly from the token of a controller managing resources cluster-wide. Same token mechanism, yet very different blast radius.
 
-Mục tiêu của bài là thiết kế danh tính workload tối thiểu, cấp token đúng mục đích, xử lý rotation và thu hồi, đồng thời tạo bằng chứng không làm lộ credential.
+This lesson aims to design minimal workload identities, issue purpose-specific tokens, handle rotation and revocation, and produce evidence without leaking credentials.
 
-## 2. Phân biệt danh tính, token và quyền
+## 2. Distinguishing identity, token, and permissions
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| ServiceAccount | Workload đang dùng danh tính nào? | orders-config-reader trong namespace pam-lab |
-| Token | Bằng chứng xác thực được cấp theo cơ chế nào? | Token được chiếu vào Pod qua projected volume |
-| Audience | Token được tạo để bên nhận nào chấp nhận? | Kubernetes API hoặc dịch vụ Reports |
-| Role và binding | Danh tính được làm gì tại Kubernetes API? | Đọc một ConfigMap đã chỉ định |
-| Chính sách của bên nhận ngoài cluster | Token sau xác thực được ánh xạ thành quyền nào? | Chỉ gửi báo cáo cho ứng dụng Orders |
-| Pod và danh tính triển khai | Ai điều khiển mã có thể sử dụng token? | Pipeline phát hành hoặc người được sửa workload |
-| Credential nhận tiếp | Token có thể đổi lấy credential khác không? | Credential truy cập một dịch vụ bên ngoài |
+| ServiceAccount | Which identity is the workload using? | orders-config-reader in namespace pam-lab |
+| Token | By which mechanism is authentication proof issued? | Token projected into Pod via projected volume |
+| Audience | Which receiver is the token created for? | Kubernetes API or Reports service |
+| Role and binding | What is the identity allowed to do at the Kubernetes API? | Read one specified ConfigMap |
+| External receiver policy | What permissions does the authenticated token map to? | Submit reports only for the Orders app |
+| Pod and deployment identity | Who controls code that can use the token? | Release pipeline or someone allowed to edit workloads |
+| Downstream credentials | Can the token be exchanged for another credential? | Credential accessing an external service |
 
-Token xác thực được không có nghĩa mọi hành động đều được phép. Ngược lại, token có thời hạn ngắn không có nghĩa permission của danh tính đã hẹp.
+An authenticatable token does not mean every action is allowed. Conversely, a short-lived token does not mean the identity's permissions are narrow.
 
-Một mô hình phân tích hữu ích:
+A useful analysis model:
 
 ~~~text
-Ai điều khiển workload?
-    -> Workload dùng ServiceAccount nào?
-    -> Token được cấp cho audience nào?
-    -> Bên nhận xác minh ra sao?
-    -> Danh tính được ánh xạ thành quyền nào?
-    -> Có thể tạo quyền hoặc credential tồn tại tiếp không?
+Who controls the workload?
+    -> Which ServiceAccount does the workload use?
+    -> For which audience is the token issued?
+    -> How does the receiver verify it?
+    -> Which permissions does the identity map to?
+    -> Can it create persisting permissions or credentials?
 ~~~
 
-ServiceAccount cũng không phải tài khoản Linux bên trong container. Thay UID của tiến trình không tự thay đổi ServiceAccount. Image pull credential là một loại thông tin truy cập khác; không coi mọi Secret liên quan đến Pod đều là service account token.
+A ServiceAccount is also not a Linux account inside the container. Changing the process UID does not automatically change the ServiceAccount. Image pull credentials are a different kind of access information; do not treat every Pod-related Secret as a service account token.
 
-## 3. Token ngắn hạn và token lưu trong Secret
+## 3. Short-lived tokens vs. Secret-stored tokens
 
-Kubernetes hỗ trợ TokenRequest và projected service account token để cung cấp credential có thời hạn. Cơ chế token Secret dài hạn vẫn có thể hiện diện ở hệ thống cũ hoặc cấu hình được tạo thủ công. Không suy ra loại token chỉ từ việc workload đang chạy trong Kubernetes. [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Kubernetes supports TokenRequest and projected service account tokens to provide time-bound credentials. Long-lived Secret token mechanisms may still exist in legacy systems or manually created configurations. Do not infer token type merely from a workload running in Kubernetes. [Kubernetes: Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Trong thiết kế PAM, hãy kiểm kê theo vòng đời thực tế:
+In PAM design, inventory by actual lifecycle:
 
-| Câu hỏi | Token được cấp có thời hạn | Credential tĩnh dài hạn |
+| Question | Time-bound issued token | Long-lived static credential |
 |---|---|---|
-| Kết thúc theo thời gian? | Cần kiểm tra thời hạn thực tế được cấp | Có thể không có thời hạn phù hợp |
-| Ai làm mới? | Kubelet, client hoặc hệ thống cấp phát theo cơ chế đã chọn | Cần quy trình rotation riêng |
-| Có gắn với đối tượng cụ thể? | Tùy yêu cầu cấp và loại token | Không được mặc định gắn với Pod |
-| Lộ token xử lý thế nào? | Chặn sử dụng và cấp mới, xử lý đối tượng ràng buộc nếu có | Thu hồi credential và đối soát nơi sao chép |
-| Có thể dùng ngoài nơi cấp? | Có thể, nếu token còn hợp lệ và tới được bên nhận | Có thể, với cùng điều kiện truy cập |
+| Expires over time? | Must check actual granted lifetime | May lack an appropriate expiration |
+| Who refreshes? | Kubelet, client, or issuing system per chosen mechanism | Needs a separate rotation workflow |
+| Bound to a specific object? | Depends on issuance request and token type | Not bound to a Pod by default |
+| How is leakage handled? | Block usage and reissue, handle bound objects if any | Revoke credential and reconcile copies |
+| Usable outside issuance location? | Possible, if still valid and reaching the receiver | Possible, under the same access conditions |
 
-Bảng là khung đánh giá. Phải xác minh cấu hình thực tế thay vì gắn nhãn “ngắn hạn” theo cảm tính.
+This table is an evaluation framework. Verify actual configuration instead of labeling something "short-lived" by intuition.
 
-Một token được cấp qua TokenRequest không nhất thiết là token gắn với Pod. Khi dùng quy trình cấp ngoài luồng projected volume, cần biết yêu cầu có ràng buộc đối tượng nào, audience và thời hạn thực tế là gì.
+A token issued via TokenRequest is not necessarily a Pod-bound token. When using issuance workflows outside projected volumes, know which object bindings, audiences, and actual lifetimes the request specifies.
 
-Không chuyển một token ngắn hạn thành bí mật dài hạn trong thực hành bằng cách liên tục sao chép nó sang Secret, file build hoặc máy cá nhân mà bỏ qua quản lý nguồn cấp.
+Do not turn a short-lived token into a long-lived secret in practice by repeatedly copying it into Secrets, build files, or personal machines while bypassing source management.
 
-## 4. Vòng đời projected token
+## 4. Projected token lifecycle
 
-Trong cơ chế projected token, kubelet lấy token cho Pod và làm mới file khi cần; ứng dụng phải nạp lại token sau rotation. Tắt tự động mount ở ServiceAccount hoặc Pod bằng automountServiceAccountToken; nếu cả hai cùng chỉ định, cấu hình Pod được ưu tiên. [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+In the projected token mechanism, kubelet obtains a token for the Pod and refreshes the file as needed; the application must reload the token after rotation. Disable automatic mounting on the ServiceAccount or Pod with `automountServiceAccountToken`; if both specify it, the Pod setting takes precedence. [Kubernetes: Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Từ cơ chế này, thiết kế ứng dụng cần giải quyết hai việc độc lập:
+From this mechanism, application design must solve two independent things:
 
-1. Credential mới xuất hiện tại đường dẫn được quản lý.
-2. Client thực sự đọc và dùng credential mới.
+1. The new credential appears at the managed path.
+2. The client actually reads and uses the new credential.
 
-Nếu ứng dụng chỉ đọc file lúc khởi động rồi giữ chuỗi token mãi trong bộ nhớ, việc file được cập nhật chưa chứng minh các yêu cầu tiếp theo đã dùng token mới.
+If the application only reads the file at startup and keeps the token string in memory forever, the file being updated does not prove subsequent requests use the new token.
 
-### Chuỗi vận hành minh họa
+### Illustrative operational sequence
 
 ~~~mermaid
 sequenceDiagram
-    participant P as Pod và ứng dụng
+    participant P as Pod and application
     participant K as Kubelet
     participant A as Kubernetes API
-    participant D as Dịch vụ nhận token
+    participant D as Token-receiving service
 
-    K->>A: Yêu cầu token cho Pod và audience
-    A-->>K: Token cùng thời hạn
-    K-->>P: Cập nhật file projected token
-    P->>D: Gọi dịch vụ bằng token hiện tại
-    D-->>P: Kết quả sau xác thực và phân quyền
-    K->>A: Yêu cầu token thay thế khi cần
-    A-->>K: Token mới
-    K-->>P: Cập nhật file
-    P->>P: Nạp lại credential theo cơ chế client
+    K->>A: Request token for Pod and audience
+    A-->>K: Token with lifetime
+    K-->>P: Update projected token file
+    P->>D: Call service with current token
+    D-->>P: Result after authentication and authorization
+    K->>A: Request replacement token when needed
+    A-->>K: New token
+    K-->>P: Update file
+    P->>P: Reload credential per client mechanism
 ~~~
 
-Sơ đồ mô tả luồng bình thường, không phải bảo đảm mọi lần làm mới đều thành công. Cần có quan sát lỗi và hành vi đã xác định khi control plane hoặc nguồn cấp không sẵn sàng.
+The diagram depicts the normal flow, not a guarantee that every refresh succeeds. Failure observability and defined behavior are needed when the control plane or issuer is unavailable.
 
-### Không coi rotation là thu hồi token cũ tức thì
+### Do not treat rotation as instant revocation of old tokens
 
-Ứng dụng chuyển sang token mới không tự chứng minh mọi bản sao token cũ đã mất hiệu lực. Cần xét thời hạn cũ, ràng buộc đối tượng và cách bên nhận xác minh.
+An application switching to a new token does not automatically prove every copy of the old token lost validity. Check old lifetimes, object bindings, and how the receiver verifies tokens.
 
-Đây là lý do phải kiểm thử cả khả năng tiếp tục vận hành và giới hạn thời gian sử dụng bản sao cũ.
+This is why you must test both operational continuity and time limits on using old copies.
 
-## 5. Audience: đúng token cho đúng bên nhận
+## 5. Audience: the right token for the right receiver
 
-Audience xác định bên nhận dự kiến. Token dành cho một dịch vụ nội bộ không nên được chấp nhận tại một dịch vụ khác chỉ vì cùng nguồn phát hành.
+Audience identifies the intended receiver. A token intended for one internal service should not be accepted at another service merely because they share the same issuer.
 
-Trong thiết kế minh họa:
+In an illustrative design:
 
 ~~~text
 Token A:
-    issuer = cluster được tin cậy
+    issuer = trusted cluster
     subject = ServiceAccount Orders
     audience = Reports
 
 Token B:
-    issuer = cluster được tin cậy
+    issuer = trusted cluster
     subject = ServiceAccount Orders
     audience = Kubernetes API
 ~~~
 
-Hai token có cùng danh tính chủ thể nhưng mục đích sử dụng khác nhau.
+Both tokens have the same subject identity, yet different intended purposes.
 
-Bên Reports cần kiểm tra token dành cho Reports, rồi áp dụng quyền nghiệp vụ riêng. Kubernetes RBAC không tự trở thành chính sách phân quyền cho Reports.
+The Reports side must check that the token is intended for Reports, then apply its own business permissions. Kubernetes RBAC does not automatically become Reports' authorization policy.
 
-Audience không phải biện pháp mã hóa. Token vẫn phải được bảo vệ khi lưu, truyền và xử lý. Không dùng việc đặt một audience “khó đoán” thay cho kiểm tra quyền.
+Audience is not an encryption measure. Tokens must still be protected in storage, transit, and processing. Do not use setting a "hard-to-guess" audience as a substitute for permission checks.
 
-### Issuer, subject và scope phải được xét cùng nhau
+### Issuer, subject, and scope must be evaluated together
 
-Chỉ kiểm tra tên ServiceAccount là chưa đủ nếu nhiều cluster hoặc nhiều namespace có thể dùng cùng tên. Bên nhận phải có cấu hình tin cậy đúng nguồn và ánh xạ chủ thể đúng phạm vi.
+Checking only the ServiceAccount name is insufficient if multiple clusters or namespaces can use the same name. Receivers must be configured to trust the right source and map subjects to the right scope.
 
-Ví dụ, orders-reporter tại namespace thử nghiệm không nên tự nhận quyền ghi báo cáo production chỉ vì trùng tên với một danh tính khác.
+For example, `orders-reporter` in a test namespace should not automatically receive permission to write production reports just by sharing a name with another identity.
 
-Đây là yêu cầu thiết kế phân quyền của bên nhận, không phải một thuộc tính tự phát sinh khi token được ký hợp lệ.
+This is a receiver authorization design requirement, not an automatic property of a validly signed token.
 
-## 6. Tắt automount khi workload không cần token
+## 6. Disabling automount when a workload needs no token
 
-Không phải ứng dụng nào cũng cần gọi Kubernetes API hoặc dùng ServiceAccount token cho dịch vụ khác.
+Not every application needs to call the Kubernetes API or use a ServiceAccount token for another service.
 
-Một ServiceAccount minh họa:
+An illustrative ServiceAccount:
 
 ~~~yaml
 apiVersion: v1
@@ -145,7 +145,7 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Trong Pod hoặc Pod template của workload, cần thể hiện rõ ý định:
+In the Pod or workload's Pod template, express intent explicitly:
 
 ~~~yaml
 spec:
@@ -153,25 +153,25 @@ spec:
   automountServiceAccountToken: false
 ~~~
 
-Đoạn Pod spec chỉ là phần trích; khi dùng Deployment, nó thuộc Pod template tương ứng.
+The Pod spec snippet is only an excerpt; when using a Deployment, it belongs in the corresponding Pod template.
 
-Tắt automount giảm việc phát credential không cần thiết. Nó không chứng minh container hoàn toàn không có token hoặc không gọi được API bằng credential khác.
+Disabling automount reduces unnecessary credential delivery. It does not prove the container has no tokens at all or cannot call the API with another credential.
 
-Cần kiểm tra thêm:
+Check additionally:
 
-- Có projected token được khai báo thủ công không?
-- Có Secret hoặc file khác chứa credential không?
-- Có injector hoặc cơ chế nền tảng thêm credential không?
-- Người sửa workload có thể bật lại mount không?
-- Có đường liên kết danh tính workload tới dịch vụ bên ngoài không?
+- Are projected tokens manually declared?
+- Are there Secrets or other files containing credentials?
+- Does an injector or platform mechanism add credentials?
+- Can someone editing the workload re-enable mounting?
+- Is there a workload identity link to an external service?
 
-Thay một mẫu manifest cũng chưa chứng minh mọi Pod đang chạy đã thay đổi. Kế hoạch triển khai cần xác nhận cấu hình thực tế của workload và các Pod liên quan.
+Changing a manifest template also does not prove every running Pod has changed. Deployment plans need to confirm the actual configuration of workloads and related Pods.
 
-## 7. Ví dụ cấp quyền tối thiểu tại Kubernetes API
+## 7. Example of least privilege at the Kubernetes API
 
-Giả sử Orders cần đọc duy nhất ConfigMap orders-runtime-settings trong namespace pam-lab.
+Suppose Orders only needs to read a single ConfigMap `orders-runtime-settings` in namespace `pam-lab`.
 
-Các manifest sau là ví dụ cho môi trường thử nghiệm đã có namespace này:
+The following manifests are examples for a test environment where this namespace already exists:
 
 ~~~yaml
 apiVersion: v1
@@ -207,25 +207,25 @@ roleRef:
   name: orders-config-reader
 ~~~
 
-Role này mô tả một phép cấp hẹp. Nó không tạo quy tắc từ chối để phủ định các role khác: Kubernetes RBAC cộng gộp các phép cho phép. [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+This Role describes a narrow grant. It does not create deny rules to negate other roles: Kubernetes RBAC is additive. [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Workload cần Kubernetes API có thể được cấu hình cho phép mount token phù hợp ở Pod, với client sử dụng đúng credential và xác minh TLS của API server. Không bật automount cho mọi workload chỉ để phục vụ một workload cần API.
+A workload needing the Kubernetes API can be configured to allow mounting the appropriate token on the Pod, with the client using the right credential and verifying API server TLS. Do not enable automount for every workload just to serve one workload needing the API.
 
-### Những gì ví dụ chưa chứng minh
+### What the example has not proven
 
-- ServiceAccount không có binding khác cấp quyền rộng hơn.
-- Một nhóm của ServiceAccount không được cấp thêm quyền.
-- Người sửa workload không đổi sang ServiceAccount mạnh hơn.
-- Token không bị lộ qua công cụ debug hoặc log.
-- Một bên nhận ngoài cluster không ánh xạ danh tính thành quyền khác.
+- The ServiceAccount has no other bindings granting broader permissions.
+- A group of the ServiceAccount is not granted extra permissions.
+- Anyone editing the workload cannot switch to a stronger ServiceAccount.
+- The token is not leaked through debug tools or logs.
+- A receiver outside the cluster does not map the identity to other permissions.
 
-Cần đối soát các điểm này trước khi kết luận quyền hiệu lực chỉ còn đúng một thao tác.
+Reconcile these points before concluding effective permissions are strictly one operation.
 
-Quyền đọc một ConfigMap cũng phải được xem theo nội dung cấu hình. Không đặt secret vào ConfigMap rồi coi quyền này ít rủi ro chỉ vì tài nguyên không mang loại Secret.
+Permission to read a ConfigMap must also be examined by configuration contents. Do not put secrets into a ConfigMap and then treat this permission as low-risk merely because the resource is not of kind Secret.
 
-## 8. Ví dụ projected token cho một dịch vụ riêng
+## 8. Example projected token for a dedicated service
 
-Giả sử một reporter chỉ gửi báo cáo đến Reports. Workload không cần dùng Kubernetes API. Ta dùng ServiceAccount khác với reader ở phần trước.
+Suppose a reporter only submits reports to Reports. The workload does not need to use the Kubernetes API. We use a different ServiceAccount from the reader in the previous section.
 
 ~~~yaml
 apiVersion: v1
@@ -263,52 +263,52 @@ spec:
               expirationSeconds: 600
 ~~~
 
-Image và địa chỉ dịch vụ là giá trị minh họa; phải thay bằng artifact và cấu hình đã được duyệt. Biến REPORTS_TOKEN_FILE là giao ước của ứng dụng ví dụ, không phải biến môi trường Kubernetes tự hiểu.
+The image and service address are illustrative values; replace them with approved and verified artifacts and configurations. The variable `REPORTS_TOKEN_FILE` is a convention of the example application, not an environment variable natively understood by Kubernetes.
 
-Projected token hỗ trợ audience, đường dẫn và thời hạn yêu cầu; thời hạn tối thiểu của trường này là 600 giây. Mount projected volume bằng subPath không nhận cập nhật từ nguồn volume. [Kubernetes: Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/).
+Projected tokens support audience, path, and requested expiration; the minimum expiration for this field is 600 seconds. Mounting a projected volume using subPath does not receive updates from the volume source. [Kubernetes: Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/).
 
-Trong mẫu, ứng dụng đọc token từ file thay vì đặt giá trị token vào biến môi trường. Chỉ container cần token mới được mount volume đó.
+In the template, the application reads the token from a file rather than placing the token value in an environment variable. Only the container needing the token mounts that volume.
 
-Mẫu này chưa tạo Reports, TLS, chính sách tin cậy hay quyền gửi báo cáo. Bên nhận phải được cấu hình riêng. Audience trong token cũng không tự bảo đảm quyền gọi Kubernetes API.
+This template does not yet create Reports, TLS, trust policies, or report-submission permissions. Receivers must be configured separately. The audience inside a token also does not ensure permission to call the Kubernetes API.
 
-Mount read-only ngăn sửa file qua mount theo quyền đó; nó không ngăn tiến trình đọc rồi sao chép token. Vì vậy, vẫn phải đánh giá người điều khiển mã và quyền debug workload.
+A read-only mount prevents modifying the file through that mount permission; it does not prevent a process from reading and copying the token. Therefore, you must still evaluate who controls code and workload debug permissions.
 
-## 9. Bên nhận xác minh token như thế nào?
+## 9. How does a receiver verify a token?
 
-### 9.1. Giải mã không phải xác minh
+### 9.1. Decoding is not verifying
 
-Đọc payload của một JWT chỉ cho biết nội dung được trình bày. Nó không chứng minh chữ ký, nguồn phát hành, thời hạn hay quyền của chủ thể.
+Reading a JWT payload only reveals the presented claims. It does not prove signature, issuer, expiration, or subject permissions.
 
-Một bên nhận cần dùng thư viện và cấu hình xác minh phù hợp. Không tự viết bộ xác minh bằng cách tách chuỗi rồi tin các trường bên trong.
+A receiver must use an appropriate verification library and configuration. Do not write a custom verifier by splitting strings and trusting the fields inside.
 
-Trong thiết kế Reports, những quyết định cần được thể hiện rõ là:
+In the Reports design, decisions that must be made explicit are:
 
-- Nguồn phát hành nào được tin cậy.
-- Khóa và thuật toán nào được chấp nhận.
-- Audience nào đại diện cho Reports.
-- Danh tính nào được gửi loại báo cáo nào.
-- Thời gian và trạng thái nào làm yêu cầu không còn hợp lệ.
-- Lỗi nguồn xác minh được xử lý ra sao.
+- Which issuer is trusted.
+- Which keys and algorithms are accepted.
+- Which audience represents Reports.
+- Which identities may submit which report types.
+- Which times and states make a request invalid.
+- How verification-source errors are handled.
 
-Những giá trị này phải đến từ cấu hình tin cậy, không lấy từ token chưa xác minh rồi tự chọn một nguồn tùy ý để tin.
+These values must come from trusted configuration, not from an unverified token to arbitrarily pick a source to trust.
 
-### 9.2. Xác minh ngoại tuyến và trạng thái đối tượng
+### 9.2. Offline verification and object state
 
-Bên nhận có thể xác minh JWT bằng khóa công khai. Tuy nhiên, kiểm tra ngoại tuyến không tự biết đối tượng mà token ràng buộc còn tồn tại hay không. Khi cần bảo đảm các ràng buộc vẫn hợp lệ theo control plane, tài liệu Kubernetes hướng dẫn dùng TokenReview. [Kubernetes: Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
+A receiver can verify JWTs using public keys. However, offline verification does not automatically know whether the object to which the token is bound still exists. When needing to ensure bindings remain valid per the control plane, Kubernetes documentation directs using TokenReview. [Kubernetes: Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
 
-Từ đó, thiết kế cần chọn rõ mức bảo đảm:
+Accordingly, the design must explicitly choose an assurance level:
 
-| Phương án | Đánh đổi cần quản lý |
+| Option | Trade-off to manage |
 |---|---|
-| Xác minh ngoại tuyến | Ít phụ thuộc control plane khi xử lý yêu cầu, nhưng không tự có trạng thái ràng buộc hiện tại |
-| TokenReview | Có đường kiểm tra qua API, cần quản lý danh tính gọi, độ sẵn sàng và cache |
-| Kết hợp | Cần định nghĩa điều kiện dùng từng đường và không âm thầm giảm mức bảo đảm khi lỗi |
+| Offline verification | Less control-plane dependency when handling requests, but lacks current bound-object state |
+| TokenReview | Provides an API verification path, requiring management of caller identity, availability, and caching |
+| Combined | Must define conditions for each path and not silently downgrade assurance on error |
 
-Không tự chuyển từ TokenReview lỗi sang “chỉ kiểm tra chữ ký rồi cho phép” nếu điều đó vượt chính sách của dịch vụ.
+Do not automatically fall back from a failed TokenReview to "check signature only and allow" if that violates the service's policy.
 
-### 9.3. TokenReview phải kiểm tra audience và kết quả
+### 9.3. TokenReview must verify audience and result
 
-Ví dụ cấu trúc yêu cầu, không phải file để lưu token thật:
+Example request structure, not a file for storing real tokens:
 
 ~~~yaml
 apiVersion: authentication.k8s.io/v1
@@ -316,160 +316,160 @@ kind: TokenReview
 spec:
   audiences:
     - https://reports.example.internal
-  token: "<token chỉ truyền qua đường xử lý bí mật>"
+  token: "<token passed only through secret-handling path>"
 ~~~
 
-Client đặt audience cần xác nhận có audience tương thích trong kết quả và kiểm tra trạng thái xác thực. Nếu bỏ audience khỏi yêu cầu, API dùng audience mặc định của Kubernetes API server, không mặc nhiên là Reports. [Kubernetes: TokenReview API](https://kubernetes.io/docs/reference/kubernetes-api/definitions/token-review-v1-authentication/).
+A client setting audiences must confirm a compatible audience in the result and check authentication status. If audience is omitted from the request, the API uses the Kubernetes API server's default audience, not Reports by default. [Kubernetes: TokenReview API](https://kubernetes.io/docs/reference/kubernetes-api/definitions/token-review-v1-authentication/).
 
-Danh tính dùng để gọi TokenReview là danh tính riêng của bên kiểm tra. Không cần cấp quyền kiểm tra token rộng cho mọi ứng dụng chỉ vì chúng trình token.
+The identity used to call TokenReview is the verifier's own identity. Do not grant broad token-checking permissions to every application merely because they present tokens.
 
-Một luồng khái niệm cho Reports:
+A conceptual flow for Reports:
 
 ~~~text
-nhan_bao_cao(request):
-    token = lay_bearer_credential_khong_ghi_log(request)
-    ket_qua = kiem_tra_token_voi_nguon_tin_cay(
+receive_report(request):
+    token = extract_bearer_credential_without_logging(request)
+    result = verify_token_with_trusted_source(
         token,
-        audience_cua_reports
+        reports_audience
     )
 
-    neu khong the xac minh:
-        xu_ly_theo_chinh_sach_loi_da_dinh
-        khong coi la da xac thuc
+    if cannot_verify:
+        handle_per_defined_error_policy
+        do_not_treat_as_authenticated
 
-    neu khong xac thuc hoac audience khong phu hop:
-        tu choi
+    if not authenticated or audience_mismatch:
+        reject
 
-    principal = lay_danh_tinh_da_xac_minh(ket_qua)
-    neu principal khong duoc gui loai bao cao nay:
-        tu choi
+    principal = get_verified_identity(result)
+    if principal not allowed to submit this report type:
+        reject
 
-    kiem_tra_noi_dung_va_pham_vi_bao_cao()
-    ghi_su_kien_khong_chua_token()
-    thuc_hien_nghiep_vu()
+    validate_report_content_and_scope()
+    log_event_without_token()
+    execute_business_logic()
 ~~~
 
-Giả mã tách xác thực khỏi quyền nghiệp vụ. Nó chưa phải một triển khai hoàn chỉnh về TLS, cache, giới hạn kích thước, retry hay xử lý lỗi.
+The pseudocode separates authentication from business permissions. It is not yet a complete implementation covering TLS, caching, size limits, retries, or error handling.
 
-## 10. Những quyền có thể tạo đường tiếp cận token
+## 10. Permissions that can create token-access paths
 
-Không chỉ người có quyền đọc Secret mới đáng chú ý. Cần xét ai có thể điều khiển workload và quá trình cấp credential.
+Not only those with Read Secret permissions deserve attention. Examine who can control workloads and credential issuance processes.
 
-Kubernetes chỉ ra quyền tạo workload có thể mở đường sử dụng ServiceAccount trong namespace; quyền create trên serviceaccounts/token cho phép yêu cầu token cho ServiceAccount hiện có. Các khả năng này phải được kiểm soát cùng RBAC và admission phù hợp. [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Kubernetes points out that Pod-creation permissions can open paths to using ServiceAccounts in the namespace; `create` on `serviceaccounts/token` permits requesting tokens for existing ServiceAccounts. These capabilities must be controlled together with appropriate RBAC and admission. [Kubernetes: RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Từ đó, một bản phân tích PAM nên xem:
+Thus, a PAM analysis should examine:
 
-| Năng lực | Câu hỏi thiết kế |
+| Capability | Design question |
 |---|---|
-| Sửa mã hoặc image | Người sửa có làm workload gửi token ra ngoài được không? |
-| Chọn serviceAccountName | Có thể dùng một ServiceAccount mạnh ngoài nhu cầu không? |
-| Tạo yêu cầu token | Được yêu cầu cho danh tính nào và audience nào? |
-| Debug hoặc thực thi trong container | Ai có thể đọc file và bộ nhớ của ứng dụng? |
-| Sửa RBAC | Ai có thể mở rộng quyền của danh tính đang chạy? |
-| Sửa chính sách bên nhận | Ai có thể ánh xạ token ít quyền thành quyền nghiệp vụ mạnh? |
-| Sửa cấu hình log | Có thể khiến token hoặc header bị ghi ra ngoài không? |
-| Quản trị node hoặc runtime | Có đường tiếp cận credential của workload không? |
+| Edit code or image | Can the editor make the workload exfiltrate the token? |
+| Select serviceAccountName | Can a stronger ServiceAccount be used beyond need? |
+| Create token requests | For which identities and audiences can tokens be requested? |
+| Debug or execute in container | Who can read application files and memory? |
+| Edit RBAC | Who can expand permissions of the running identity? |
+| Edit receiver policy | Who can map a low-privilege token to strong business permissions? |
+| Edit log configuration | Could it cause tokens or headers to be written out? |
+| Administer node or runtime | Is there a path to reach workload credentials? |
 
-Đây là các câu hỏi để đánh giá tổ hợp quyền; không khẳng định mọi principal có một thao tác bất kỳ đều thực hiện được toàn bộ chuỗi.
+These are questions to evaluate permission combinations; not a claim that any principal with a single arbitrary operation can execute the entire chain.
 
-### ServiceAccount mạnh cần một ranh giới sử dụng thực tế
+### Strong ServiceAccounts need a real usage boundary
 
-Nếu một ServiceAccount có đặc quyền cao, không nên cho mọi người tạo workload trong cùng phạm vi tùy ý chọn nó.
+If a ServiceAccount holds high privileges, do not let anyone creating workloads in the same scope freely select it.
 
-Ranh giới có thể cần kết hợp:
+The boundary may require combining:
 
-- Phân tách namespace theo mức tin cậy.
-- Admission kiểm soát danh tính được dùng.
-- Kiểm soát nguồn image và thay đổi Pod template.
-- Quản lý quyền debug.
-- Phê duyệt tác vụ và nguồn triển khai.
-- Giám sát các thay đổi danh tính runtime.
+- Namespace separation by trust level.
+- Admission controlling permitted identities.
+- Controlling image sources and Pod template changes.
+- Managing debug permissions.
+- Task and deployment-source approvals.
+- Monitoring runtime identity changes.
 
-Cấu hình ServiceAccount hẹp nhưng quy trình triển khai cho phép đổi sang danh tính mạnh hơn thì cam kết least privilege chưa được giữ.
+A narrow ServiceAccount configuration while the deployment workflow permits switching to a stronger identity fails to preserve the least-privilege commitment.
 
-## 11. Thu hồi: bốn vấn đề khác nhau
+## 11. Revocation: four distinct problems
 
-Khi token bị lộ hoặc workload không còn được tin cậy, cần tách bốn việc:
+When a token is leaked or a workload is no longer trusted, separate four tasks:
 
-1. Chặn principal thực hiện hành động nhạy cảm.
-2. Làm credential đã lộ không còn được bên nhận chấp nhận.
-3. Ngăn nguồn bị ảnh hưởng nhận credential mới.
-4. Xử lý thay đổi hoặc credential khác đã tạo trong thời gian bị ảnh hưởng.
+1. Block the principal from performing sensitive actions.
+2. Make the leaked credential no longer accepted by receivers.
+3. Prevent the affected source from obtaining new credentials.
+4. Handle changes or other credentials created during the affected window.
 
-Một hành động đơn lẻ thường không giải quyết tất cả.
+A single action rarely resolves all four.
 
-### 11.1. Đổi RBAC là đổi quyền, không tự là hủy token
+### 11.1. Changing RBAC is changing permissions, not automatically canceling tokens
 
-Nếu gỡ một RoleBinding, cần kiểm tra permission tương ứng đã mất tại Kubernetes API. Token vẫn có thể xác thực danh tính, và bên nhận ngoài Kubernetes có thể dùng chính sách khác.
+If a RoleBinding is removed, verify the corresponding permissions are lost at the Kubernetes API. The token may still authenticate the identity, and receivers outside Kubernetes may use different policies.
 
-Vì vậy, không báo “token đã bị thu hồi” chỉ vì một thao tác quản trị bị từ chối sau khi sửa RBAC.
+Therefore, do not report "the token has been revoked" just because an administrative operation was denied after an RBAC edit.
 
-Cũng cần đối soát những phép cấp khác cho cùng danh tính. Với cơ chế cộng gộp quyền, gỡ một binding không nhất thiết loại bỏ quyền được cấp qua binding khác.
+Also reconcile other grants for the same identity. Under an additive permission model, removing one binding does not necessarily remove permissions granted via another binding.
 
-### 11.2. Token ràng buộc đối tượng
+### 11.2. Object-bound tokens
 
-Token gắn với Pod có quan hệ vòng đời với đối tượng và UID được ràng buộc. API server kiểm tra các ràng buộc này; việc xóa đối tượng không nên được mô tả là thu hồi tức thì tại mọi bên nhận. Kiểm tra JWT ngoại tuyến vẫn có giới hạn đã nêu. [Kubernetes: Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
+Tokens bound to a Pod have a lifecycle relationship with the bound object and UID. The API server checks these bindings; deleting the object should not be described as instant revocation at every receiver. Offline JWT verification still carries the limits noted earlier. [Kubernetes: Managing Service Accounts](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
 
-Kế hoạch xử lý cần ghi nhận thời điểm yêu cầu xóa, trạng thái đối tượng và quan sát xác thực tại đích. Không thay bằng một kết luận chung “xóa Pod là mọi nơi dừng ngay”.
+Remediation plans must record deletion request timestamps, object state, and observed authentication at targets. Do not substitute a blanket claim like "deleting the Pod stops everything everywhere immediately."
 
-Nếu controller tạo Pod thay thế, phải bảo đảm nguồn tạo mới đã được xử lý. Nếu không, một nguồn mã còn bị kiểm soát có thể tiếp tục chạy trong Pod mới và nhận credential mới.
+If a controller creates replacement Pods, ensure the source of new creation has been handled. Otherwise, a still-compromised code source can keep running in the new Pod and receive new credentials.
 
-### 11.3. Credential tĩnh và các bản sao
+### 11.3. Static credentials and copies
 
-Với token lưu trong Secret, phải xác định đúng credential và cơ chế kiểm tra của bên nhận trước khi chọn biện pháp thu hồi.
+For tokens stored in Secrets, identify the exact credential and the receiver's checking mechanism before choosing a revocation measure.
 
-Không coi xóa một file sao chép trên máy cá nhân là thu hồi credential gốc. Cũng không xóa hàng loạt ServiceAccount hoặc Secret mà chưa đánh giá phụ thuộc của workload.
+Do not treat deleting a copied file on a personal machine as revoking the source credential. Nor delete ServiceAccounts or Secrets wholesale without assessing workload dependencies.
 
-Nếu token được đưa vào repository hoặc artifact, xử lý nơi phát tán là một phần công việc; phải đồng thời xử lý hiệu lực credential.
+If a token entered a repository or artifact, handling distribution locations is part of the work; credential validity must be addressed simultaneously.
 
-### 11.4. Credential được cấp tiếp
+### 11.4. Downstream issued credentials
 
-Một service account token có thể được đưa tới broker hoặc dịch vụ để nhận credential khác. Khi đó có hai vòng đời:
+A service account token can be presented to a broker or service to obtain another credential. Two lifecycles then exist:
 
 ~~~text
-Token Kubernetes
-    -> Xác minh tại broker
-    -> Credential của hệ thống đích
-    -> Phiên hoặc tác vụ tại hệ thống đích
+Kubernetes token
+    -> Verified at broker
+    -> Target system credential
+    -> Session or task in target system
 ~~~
 
-Làm token nguồn mất hiệu lực không tự chứng minh credential hoặc phiên tại hệ thống đích đã hết hiệu lực. Phải đối soát cơ chế cấp mới, credential đã cấp và quyền tồn dư.
+Invalidating the source token does not prove credentials or sessions in the target system have expired. Reconcile renewal mechanisms, issued credentials, and residual permissions.
 
-## 12. Rotation và khả năng tiếp tục hoạt động
+## 12. Rotation and operational continuity
 
-Rotation phải vừa hạn chế sử dụng credential cũ, vừa bảo đảm workload hợp lệ dùng được credential mới.
+Rotation must both limit use of old credentials and ensure legitimate workloads can use new credentials.
 
-Một kế hoạch kiểm chứng nên có:
+A verification plan should cover:
 
-- Client đang đọc đúng đường dẫn projected volume.
-- Client có cơ chế nạp lại credential đã được hiểu và kiểm thử.
-- Không sao chép token sang đường dẫn cố định rồi bỏ qua cập nhật.
-- Lỗi xác thực được phân biệt với lỗi mạng và lỗi quyền.
-- Retry có giới hạn, không tạo vòng lặp lỗi liên tục.
-- Không ghi token để debug khi rotation thất bại.
-- Bên nhận xử lý khóa tin cậy và thay đổi cấu hình theo thiết kế.
+- The client reads the correct projected volume path.
+- The client has a credential-reload mechanism that is understood and tested.
+- Tokens are not copied to a fixed path while ignoring updates.
+- Authentication errors are distinguished from network errors and permission errors.
+- Retries are bounded, avoiding continuous error loops.
+- Tokens are not logged for debugging when rotation fails.
+- Receivers handle trust keys and configuration changes as designed.
 
-### Kịch bản minh họa
+### Illustrative scenario
 
-Reporter chạy ổn định ngay sau khi khởi động nhưng ngừng gửi sau một thời gian. Pod không khởi động lại, file token đã được cập nhật.
+Reporter runs stably right after startup, yet stops submitting after a while. The Pod did not restart, and the token file was updated.
 
-Có thể ứng dụng đang giữ credential cũ trong bộ nhớ. Cũng có thể lỗi nằm ở nguồn cấp, thời gian hệ thống, audience hoặc chính sách bên nhận.
+The application might be holding the old credential in memory. Or the error might lie in the issuer, system clock, audience, or receiver policy.
 
-Cần dùng bằng chứng để phân biệt, chẳng hạn:
+Use evidence to distinguish, such as:
 
-- Thời điểm file được cập nhật mà không đọc ra giá trị token.
-- Kết quả nạp lại credential của client.
-- Mã nguyên nhân được bên nhận trả về an toàn.
-- Sự kiện cấp token và trạng thái workload.
-- Thời gian của hai hệ thống.
+- File update timestamps without reading out the token value.
+- Client credential-reload results.
+- Reason codes safely returned by the receiver.
+- Token issuance events and workload status.
+- Clock alignment between both systems.
 
-Không sửa bằng cách tạo một token không hết hạn rồi đưa vào biến môi trường chỉ để lỗi tạm biến mất.
+Do not fix it by creating a non-expiring token and putting it into an environment variable just to make the error temporarily vanish.
 
-## 13. Kiểm thử quyền và kiểm thử token
+## 13. Testing permissions and testing tokens
 
-### 13.1. Kiểm tra authorization không cần in token
+### 13.1. Checking authorization without printing tokens
 
-Trong cluster thử nghiệm được phép, người có quyền impersonation có thể kiểm tra:
+In an authorized test cluster, someone with impersonation permission can check:
 
 ~~~shell
 kubectl --context pam-lab -n pam-lab auth can-i get configmaps/orders-runtime-settings --as=system:serviceaccount:pam-lab:orders-config-reader
@@ -477,58 +477,58 @@ kubectl --context pam-lab -n pam-lab auth can-i get configmaps/orders-runtime-se
 kubectl --context pam-lab -n pam-lab auth can-i get secrets --as=system:serviceaccount:pam-lab:orders-config-reader
 ~~~
 
-Dùng --as yêu cầu quyền impersonation phù hợp. Lệnh auth can-i kiểm tra authorization, không chứng minh một token cụ thể còn hợp lệ. [Kubernetes: kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+Using `--as` requires appropriate impersonation permission. `auth can-i` tests authorization; it does not prove a specific token remains valid. [Kubernetes: kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Hai câu hỏi kiểm thử khác nhau:
+Two distinct test questions:
 
-- Danh tính này có được thực hiện hành động không?
-- Credential đang xét có được xác thực đúng với audience và trạng thái yêu cầu không?
+- Is this identity allowed to perform the action?
+- Is the credential under test properly authenticated with the required audience and state?
 
-Không dùng câu trả lời cho câu thứ nhất thay thế hoàn toàn câu thứ hai.
+Do not use the answer to the first question as a full replacement for the second.
 
-Nếu có quyền cấp theo nhóm, cần bảo đảm cách kiểm thử thể hiện đúng ngữ cảnh danh tính. Một kết quả dưới ngữ cảnh khác không phải bằng chứng đầy đủ cho workload thực tế.
+If permissions are granted via groups, ensure tests represent the accurate identity context. A result under a different context is not sufficient evidence for the real workload.
 
-### 13.2. Ma trận kiểm thử cho reader và reporter
+### 13.2. Verification matrix for reader and reporter
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Reader đọc đúng ConfigMap | Được phép khi credential hợp lệ |
-| Reader đọc ConfigMap khác | Bị từ chối nếu không có nguồn cấp bổ sung |
-| Reader đọc Secret | Bị từ chối theo thiết kế |
-| Reader sửa RBAC | Bị từ chối |
-| Reporter gửi báo cáo đúng phạm vi | Được phép sau xác thực và phân quyền nghiệp vụ |
-| Token sai audience tại Reports | Bị từ chối |
-| Token từ issuer ngoài tập tin cậy | Bị từ chối |
-| Token hết thời hạn | Bị từ chối theo cơ chế xác minh |
-| JWT bị thay nội dung | Bị từ chối |
-| Rotation xảy ra khi ứng dụng chạy | Yêu cầu mới dùng credential mới mà không lộ token |
-| Automount tắt với workload không cần credential | Không có mount tự động ngoài ý định |
-| Pod bị thay trong kế hoạch thu hồi | Không có nguồn không tin cậy tiếp tục nhận quyền ngoài kế hoạch |
-| Gỡ quyền Kubernetes | Thao tác bị gỡ không còn được phép; không nhầm với hủy xác thực |
-| Bên nhận xác minh ngoại tuyến | Giới hạn phát hiện thu hồi được đo và ghi nhận |
-| Credential đã đổi qua broker | Vòng đời đích được đối soát riêng |
+| Reader reads the right ConfigMap | Allowed when credential is valid |
+| Reader reads another ConfigMap | Denied if no supplementary grant source exists |
+| Reader reads Secret | Denied per design |
+| Reader edits RBAC | Denied |
+| Reporter submits report within scope | Allowed after authentication and business authorization |
+| Token with wrong audience at Reports | Denied |
+| Token from issuer outside trust set | Denied |
+| Expired token | Denied per verification mechanism |
+| Tampered JWT payload | Denied |
+| Rotation occurs while application runs | New requests use new credential without leaking tokens |
+| Automount disabled for workload needing no credential | No unintended automatic mount |
+| Pod replaced during revocation plan | No untrusted source continues receiving unintended privileges |
+| Kubernetes permissions removed | Removed operation no longer allowed; not confused with auth revocation |
+| Receiver verifies offline | Revocation detection delay measured and recorded |
+| Credential exchanged via broker | Target lifecycle reconciled separately |
 
-Một timeout hoặc lỗi kết nối không phải bằng chứng quyền đã bị chặn. Cần quan sát phản hồi xác thực, authorization và trạng thái dịch vụ theo ngữ cảnh.
+A timeout or connection error is not proof that permissions were blocked. Observe authentication, authorization, and service status responses in context.
 
-## 14. Audit và bằng chứng không chứa token
+## 14. Auditing and evidence without containing tokens
 
-Kubernetes audit có các mức thu thập khác nhau; mức Metadata không ghi body request hoặc response. Cần chọn mức phù hợp cho các API xử lý token, thay vì bật ghi body diện rộng. [Kubernetes: Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+Kubernetes auditing has different collection levels; the Metadata level does not record request or response bodies. Choose an appropriate level for token-handling APIs rather than enabling body logging broadly. [Kubernetes: Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-Lý do thiết kế: yêu cầu TokenReview có token đầu vào và phản hồi cấp token có thể chứa credential. Bằng chứng không được biến thành một nơi phát tán bí mật.
+Design rationale: TokenReview requests carry an input token and token-issuance responses can carry credentials. Evidence must not become a secret-distribution channel.
 
-### Chuỗi bằng chứng mong muốn
+### Desired evidence chain
 
 ~~~text
-Chủ sở hữu workload
-  -> Revision triển khai đã duyệt
-  -> Pod và ServiceAccount thực tế
-  -> Cấu hình token và nguồn cấp
-  -> Bên nhận, audience và quyết định quyền
-  -> Kết quả sử dụng
-  -> Rotation, thu hồi và đối soát
+Workload owner
+  -> Approved deployment revision
+  -> Actual Pod and ServiceAccount
+  -> Token configuration and issuance source
+  -> Receiver, audience, and permission decision
+  -> Usage outcome
+  -> Rotation, revocation, and reconciliation
 ~~~
 
-Một mẫu hồ sơ vận hành minh họa:
+An illustrative operational record template:
 
 ~~~yaml
 workload_identity_record:
@@ -552,13 +552,13 @@ workload_identity_record:
   receiver:
     trust_policy_reference: REPORTS-TRUST-EX-014
     authorization_policy_reference: REPORTS-AUTHZ-EX-014
-    bound_state_validation: "<cơ chế thực tế được chọn>"
-    cache_policy_reference: "<chính sách cache nếu có>"
+    bound_state_validation: "<actual chosen mechanism>"
+    cache_policy_reference: "<cache policy if any>"
 
   lifecycle:
-    issuance_control_reference: "<điểm kiểm soát cấp token>"
+    issuance_control_reference: "<token issuance control point>"
     revocation_plan_reference: REVOKE-EX-014
-    downstream_credentials: "<danh mục hoặc none>"
+    downstream_credentials: "<list or none>"
 
   evidence:
     deployment_reference: DEPLOY-EX-014
@@ -566,152 +566,152 @@ workload_identity_record:
     raw_token_storage: forbidden
 ~~~
 
-Đây là hồ sơ quản trị, không phải tài nguyên Kubernetes. Nó phải phản ánh cấu hình và kiểm chứng thực tế.
+This is a governance record, not a Kubernetes resource. It must reflect actual configuration and verification.
 
-Các thông tin hữu ích để đối soát có thể là cluster, namespace, ServiceAccount, Pod UID, revision workload, thời điểm, thao tác và mã kết quả. Chỉ sử dụng những định danh đã xác minh và thực sự có trong nguồn audit của môi trường.
+Useful reconciliation details can include cluster, namespace, ServiceAccount, Pod UID, workload revision, timestamp, operation, and result code. Use only verified identifiers that actually exist in the environment's audit sources.
 
-Nếu nhiều Pod dùng chung ServiceAccount, chỉ thấy username chưa đủ để xác định chắc một Pod hoặc người phát hành cụ thể. Cần thêm bằng chứng liên kết, và ghi rõ khi dữ liệu không đủ.
+If multiple Pods share a ServiceAccount, seeing only the username is insufficient to pinpoint a specific Pod or issuer. Additional linking evidence is needed, and explicitly note when data is insufficient.
 
-## 15. Tình huống thực tế: reporter làm lộ credential qua log
+## 15. Real-world scenario: reporter leaks credential through logs
 
-### Bối cảnh
+### Context
 
-Reporter của Orders gửi yêu cầu tới Reports. Khi gặp lỗi, một chế độ debug ghi toàn bộ header ra log. Đội phát hiện có bearer credential trong đầu ra.
+Orders' reporter sends requests to Reports. Upon error, a debug mode prints all headers to logs. The team discovers a bearer credential in the output.
 
-Một phản ứng chưa đủ là tắt debug rồi kết luận đã xử lý. Credential có thể đã được thu thập, sao chép hoặc sử dụng trong khoảng trước đó.
+An insufficient reaction is disabling debug and concluding the matter resolved. The credential may already have been collected, copied, or used during the preceding window.
 
-### Phân tích phạm vi
+### Scope analysis
 
-Đội cần xác định:
+The team must determine:
 
-1. Pod, ServiceAccount và revision mã nào ghi token.
-2. Những audience và bên nhận nào liên quan.
-3. Ai hoặc hệ thống nào đọc được log.
-4. Token còn hiệu lực theo cơ chế nào.
-5. Có nguồn tạo token mới hoặc tạo Pod mới không tin cậy không.
-6. Reports có cấp credential hay phiên khác sau xác thực không.
-7. Có thao tác ngoài nhu cầu báo cáo trong thời gian bị ảnh hưởng không.
+1. Which Pod, ServiceAccount, and code revision logged the token.
+2. Which audiences and receivers are involved.
+3. Who or which systems can read the logs.
+4. Through which mechanisms the token remains valid.
+5. Whether any untrusted source can mint new tokens or create new Pods.
+6. Whether Reports issued another credential or session after authentication.
+7. Whether any operations outside reporting needs occurred during the affected period.
 
-### Phương án xử lý minh họa
+### Illustrative handling plan
 
-Đội ngăn phiên bản lỗi tiếp tục phát tán credential và bảo vệ nguồn log. Họ xử lý quyền tại Reports, nguồn cấp credential và đối tượng ràng buộc theo kế hoạch đã đánh giá.
+The team stops the faulty version from continuing to emit credentials and protects log sources. They handle permissions at Reports, credential issuance sources, and bound objects according to an evaluated plan.
 
-Nếu dùng broker, đội kiểm tra cả credential đích đã cấp. Họ thay mã debug, xác nhận không còn in header nhạy cảm và thử lại rotation.
+If a broker is used, the team also checks issued target credentials. They fix the debug code, confirm sensitive headers are no longer printed, and re-test rotation.
 
-Việc xóa log chứa credential phải tuân thủ quy trình bảo toàn bằng chứng và xử lý dữ liệu của tổ chức. Không tự xóa mọi bằng chứng để làm sự cố trông như đã kết thúc.
+Deleting logs containing credentials must follow the organization's evidence-preservation and data-handling procedures. Do not delete all evidence simply to make the incident look closed.
 
-### Điều kiện đóng sự cố
+### Incident closure conditions
 
-- Nguồn mã không tin cậy không tiếp tục nhận hoặc phát tán credential.
-- Credential bị ảnh hưởng được xử lý theo cơ chế của từng bên nhận.
-- Không còn quyền hoặc phiên tồn dư ngoài kế hoạch.
-- Tác động dữ liệu được điều tra theo bằng chứng có sẵn.
-- Phiên bản sửa vẫn gửi báo cáo hợp lệ và dùng được token mới sau rotation.
-- Hồ sơ nêu rõ phạm vi đã kiểm chứng và phần chưa thể kết luận.
+- No untrusted code source continues receiving or emitting credentials.
+- Affected credentials are handled according to each receiver's mechanisms.
+- No unplanned residual permissions or sessions remain.
+- Data impact is investigated based on available evidence.
+- The fixed version still submits valid reports and uses new tokens after rotation.
+- The record explicitly states the verified scope and what cannot be concluded.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-### Dùng một ServiceAccount quản trị cho mọi workload
+### Using one administrative ServiceAccount for all workloads
 
-Khó giới hạn tác động và khó thu hồi riêng một ứng dụng. Cần danh tính theo ranh giới trách nhiệm phù hợp.
+Hard to limit blast radius and hard to revoke a single application independently. Identities must match appropriate accountability boundaries.
 
-### Coi token ở trong Pod là không thể dùng ở nơi khác
+### Treating a token inside a Pod as unusable elsewhere
 
-Bearer credential bị sao chép phải được xem như một credential đã lộ, với điều kiện hiệu lực và khả năng tiếp cận bên nhận thực tế.
+A copied bearer credential must be treated as a leaked credential, subject to its validity and actual receiver reachability.
 
-### Đặt giá trị token vào image hoặc manifest
+### Putting token values into images or manifests
 
-Như vậy credential có thể đi theo artifact, lịch sử thay đổi và hệ thống triển khai. Hãy thiết kế cấp phát ở runtime.
+Credentials then travel with artifacts, change history, and deployment systems. Design runtime issuance instead.
 
-### Chỉ kiểm tra chữ ký
+### Checking only the signature
 
-Bên nhận còn cần audience, nguồn tin cậy, vòng đời và quyền nghiệp vụ phù hợp mục đích.
+Receivers also need audience, trust source, lifecycle, and business permissions aligned with purpose.
 
-### Gắn TTL ngắn rồi bỏ qua quyền mạnh
+### Setting a short TTL and ignoring strong permissions
 
-Trong thời gian ngắn vẫn có thể tạo thay đổi lớn hoặc credential khác nếu danh tính được phép.
+Within a short window, major changes or other credentials can still be created if the identity permits them.
 
-### Chỉ tắt automount trong ServiceAccount
+### Disabling automount only on the ServiceAccount
 
-Cần đọc cấu hình Pod thực tế, các mount bổ sung và quyền của người được sửa workload.
+Inspect actual Pod configurations, extra mounts, and permissions of those allowed to edit workloads.
 
-### Tin rotation của kubelet thay cho hành vi client
+### Trusting kubelet rotation instead of client behavior
 
-Ứng dụng phải dùng được file mới, không chỉ tiếp tục giữ bản cũ trong bộ nhớ.
+The application must use the new file, not keep holding the old version in memory.
 
-### Gỡ RoleBinding rồi báo đã hủy token toàn hệ thống
+### Removing a RoleBinding and reporting system-wide token cancellation
 
-Quyền Kubernetes, xác thực token và quyền tại bên nhận khác là các đối tượng cần xử lý riêng.
+Kubernetes permissions, token authentication, and permissions at other receivers are separate targets requiring separate handling.
 
-### Sao chép token ra log để phân tích lỗi
+### Copying tokens into logs for error analysis
 
-Có thể thu thập mã lỗi, thời điểm và định danh phù hợp mà không đưa credential nguyên vẹn vào hệ thống quan sát.
+Error codes, timestamps, and appropriate identifiers can be collected without placing intact credentials into observability systems.
 
-### Dùng token workload làm tài khoản cho con người
+### Using workload tokens as human accounts
 
-Điều đó làm yếu quy trách nhiệm và vòng đời nhân sự. Người quản trị cần danh tính cá nhân cùng cơ chế đặc quyền phù hợp.
+This weakens accountability and personnel lifecycle management. Administrators need individual identities with appropriate privileged mechanisms.
 
-## 17. Bài thực hành
+## 17. Practice lab
 
-Thiết kế hai workload trong namespace thử nghiệm pam-lab:
+Design two workloads in the `pam-lab` test namespace:
 
-- Reader chỉ đọc ConfigMap orders-runtime-settings.
-- Reporter chỉ gửi báo cáo tới một dịch vụ thử nghiệm, không cần Kubernetes API.
+- Reader only reads the `orders-runtime-settings` ConfigMap.
+- Reporter only submits reports to a test service, needing no Kubernetes API access.
 
-Yêu cầu:
+Requirements:
 
-1. Mỗi workload có ServiceAccount riêng và chủ sở hữu.
-2. Không dùng cluster-admin để thay cho quyền tác vụ.
-3. Token chỉ được mount khi cần và chỉ vào container cần dùng.
-4. Reporter có audience được bên nhận xác minh.
-5. Client dùng được token sau rotation.
-6. Có kế hoạch xử lý khi token bị ghi ra log.
-7. Có bằng chứng quyền và vòng đời mà không lưu token thật.
+1. Each workload has its own ServiceAccount and owner.
+2. Do not use cluster-admin instead of task permissions.
+3. Tokens are mounted only when needed and only into the container needing them.
+4. Reporter has an audience verified by the receiver.
+5. The client uses tokens after rotation.
+6. A plan exists for handling tokens written to logs.
+7. Permission and lifecycle evidence exists without storing real tokens.
 
-Sản phẩm cần tạo:
+Deliverables to produce:
 
-- Manifest ServiceAccount, RBAC và phần Pod spec liên quan.
-- Bản mô tả ai được chọn ServiceAccount hoặc sửa mã workload.
-- Chính sách tin cậy và phân quyền của Reports.
-- Ma trận kiểm thử ca thành công, từ chối và sau thu hồi.
-- Kết quả thử rotation không chứa credential.
-- Sơ đồ credential đích nếu có broker.
-- Hồ sơ sự cố giả định và điều kiện kết thúc.
+- ServiceAccount, RBAC, and relevant Pod spec manifests.
+- A description of who can select the ServiceAccount or edit workload code.
+- Reports' trust and authorization policies.
+- A test matrix for allow, deny, and post-revocation cases.
+- Credential-free rotation test results.
+- Downstream credential diagram if a broker exists.
+- Hypothetical incident record and closure conditions.
 
-Không cần in hoặc đưa token vào báo cáo học tập. Các thao tác thay workload, xóa đối tượng hoặc đổi quyền chỉ thực hiện trong môi trường và phạm vi đã được phép.
+Do not print or place tokens into learning reports. Operations modifying workloads, deleting objects, or changing permissions are performed only in authorized environments and scopes.
 
-Phương án đạt phải chứng minh được tác vụ hợp lệ vẫn hoạt động, phạm vi ngoài nhu cầu bị giới hạn và kết luận thu hồi phù hợp từng bên nhận.
+A passing solution proves legitimate tasks continue working, out-of-scope access is restricted, and revocation conclusions match each receiver.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Vì sao token ngắn hạn vẫn thuộc phạm vi PAM?**
+**Why do short-lived tokens still fall within PAM scope?**
 
-Vì tác động phụ thuộc cả permission của danh tính, khả năng sử dụng credential và những thay đổi có thể tạo trong thời gian còn hiệu lực.
+Because impact depends on the identity's permissions, credential usability, and changes that can be created while still valid.
 
-**Một ServiceAccount hẹp có đủ nếu người dùng được đổi workload sang danh tính mạnh hơn không?**
+**Is a narrow ServiceAccount sufficient if users can switch the workload to a stronger identity?**
 
-Chưa đủ. Quyền lựa chọn danh tính runtime cũng là một phần đường đặc quyền.
+Not sufficient. Permission to choose runtime identities is also part of the privilege path.
 
-**Vì sao Reports cần chính sách riêng dù token đã được Kubernetes xác minh?**
+**Why does Reports need its own policy even when Kubernetes verifies the token?**
 
-Xác thực danh tính chưa trả lời danh tính đó được gửi loại báo cáo nào và vào phạm vi nghiệp vụ nào.
+Identity authentication does not answer which report types and business scope that identity is allowed to submit.
 
-**Tại sao cần kiểm thử rotation bằng ứng dụng thật?**
+**Why test rotation with a real application?**
 
-Để xác nhận client nạp và sử dụng credential mới theo thiết kế, thay vì chỉ quan sát file đã thay đổi.
+To confirm the client loads and uses the new credential as designed, rather than merely observing the file changed.
 
-**Một lần auth can-i trả về yes chứng minh điều gì?**
+**What does an `auth can-i` returning `yes` prove?**
 
-Nó hỗ trợ đánh giá authorization trong ngữ cảnh được dùng. Nó không tự chứng minh token cụ thể, audience hoặc ràng buộc đối tượng đang hợp lệ.
+It supports evaluating authorization in the tested context. It does not by itself prove a specific token, audience, or object binding is valid.
 
-**Thu hồi token nguồn có đủ nếu đã đổi sang credential khác không?**
+**Is revoking the source token enough if it was exchanged for another credential?**
 
-Không. Cần đối soát credential và phiên đích cùng đường cấp mới.
+No. Target credentials, sessions, and re-issuance paths must be reconciled.
 
-**Lỗi kết nối sau thu hồi có chứng minh đã chặn truy cập không?**
+**Does a connection error after revocation prove access was blocked?**
 
-Không. Cần dữ liệu cho thấy cơ chế xác thực hoặc phân quyền thực sự từ chối theo thiết kế.
+No. Data showing the authentication or authorization mechanism actually denies per design is required.
 
-**Bằng chứng nào phù hợp hơn việc lưu token thật?**
+**What evidence is better than storing real tokens?**
 
-Các định danh đã xác minh, revision triển khai, cấu hình quyền, thời điểm và kết quả kiểm tra được liên kết đủ để đối soát.
+Verified identities, deployment revisions, permission configurations, timestamps, and check results sufficiently linked for reconciliation.

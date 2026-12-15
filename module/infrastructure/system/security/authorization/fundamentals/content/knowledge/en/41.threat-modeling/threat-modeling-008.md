@@ -1,39 +1,39 @@
-# Confused deputy: khi dịch vụ bị lợi dụng quyền để hành động thay người gọi
+# Confused Deputy: When a Service's Privileges Are Abused on Behalf of a Caller
 
-## 1. Confused deputy là gì?
+## 1. What is a confused deputy?
 
-**Confused deputy** là tình huống một thành phần có **quyền hạn riêng** (*deputy*, bên thực hiện thay) bị một bên có ít quyền hơn thuyết phục thực hiện hành động bằng quyền hạn của deputy, dù bên yêu cầu **không được phép** thực hiện hành động đó. Deputy có thể là API, microservice, background worker, bộ xuất báo cáo, dịch vụ lưu trữ, hoặc ứng dụng tích hợp bên thứ ba.
+A **confused deputy** occurs when a component holding **its own privileges** (*the deputy*, acting on someone's behalf) is persuaded by a less-privileged party to perform an action using the deputy's authority, even though the requesting party **is not authorized** to perform that action. The deputy can be an API, microservice, background worker, report exporter, storage service, or third-party integration.
 
-Ví dụ, hệ thống SaaS dùng chung `report-service` cho nhiều tenant:
+For example, a SaaS platform shares a `report-service` across multiple tenants:
 
-1. User `user-A` chỉ có quyền xem dữ liệu trong `tenant-A`.
-2. `report-service` chạy bằng service account có quyền kỹ thuật đọc dữ liệu của **nhiều tenant** để tạo báo cáo theo yêu cầu hợp lệ.
-3. User gửi `POST /exports` với `tenantId=tenant-B` và `reportId=report-B-17`.
-4. Nếu service chỉ kiểm tra user đã đăng nhập, rồi dùng credential mạnh của mình để xuất dữ liệu `tenant-B`, user đã **mượn quyền của service** vượt khỏi quyền thực tế của user.
+1. User `user-A` is only permitted to view data in `tenant-A`.
+2. `report-service` runs with a service account possessing technical permissions to read data across **multiple tenants** to fulfill valid requests.
+3. The user sends `POST /exports` with `tenantId=tenant-B` and `reportId=report-B-17`.
+4. If the service checks only that the user is signed in and then uses its powerful credential to export `tenant-B` data, the user has **borrowed the service's privileges** beyond the user's actual rights.
 
-Lỗi cốt lõi nằm ở **việc không gắn hành động của deputy với thẩm quyền của người yêu cầu trên tài nguyên cụ thể**. Service có khả năng kỹ thuật đọc nhiều tenant không đồng nghĩa mỗi caller được phép yêu cầu service đọc mọi tenant.
+The core flaw is **failing to bind the deputy's action to the requester's authority on that specific resource**. A service's technical capability to read multiple tenants does not mean every caller may instruct the service to read any tenant.
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, đây là bài toán phân quyền theo **subject – action – resource – context** và đặc biệt quan trọng tại **trust boundary**. RBAC, ABAC, kiểm tra quyền cấp đối tượng, ranh giới tenant và enforcement phía server đều có thể bị vô hiệu nếu deputy dùng quyền riêng mà bỏ qua quyền của caller.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this is an authorization problem across **subject – action – resource – context**, and is especially critical at **trust boundaries**. RBAC, ABAC, object-level checks, tenant boundaries, and server-side enforcement can all be defeated if a deputy exercises its own privileges while ignoring caller permissions.
 
-### Phân biệt với lỗi đăng nhập thông thường
+### Distinguishing from ordinary authentication failures
 
-Người dùng trong ví dụ **có thể đăng nhập hoàn toàn hợp lệ**. Token có chữ ký đúng và session còn hạn chỉ xác nhận danh tính; chúng chưa chứng minh user được xuất báo cáo của tenant B. Đôi khi chính deputy cũng được xác thực hợp lệ khi kết nối đến cơ sở dữ liệu. Tất cả credential đều hợp lệ mà kết quả vẫn là truy cập trái quyền.
+The user in the example **may be completely and validly authenticated**. A properly signed token and unexpired session prove identity only; they do not prove the user may export tenant B reports. Sometimes the deputy itself also authenticates validly to the database. Every credential is valid, yet the outcome is unauthorized access.
 
-## 2. Các vai trò và quyền phải được phân biệt
+## 2. Roles and permissions that must be distinguished
 
-| Thành phần | Vai trò | Quyền cần kiểm tra |
+| Component | Role | Permissions to verify |
 |---|---|---|
-| **Requester / caller** | User hoặc service đưa ra yêu cầu | Caller được yêu cầu **action** đó trên **resource** đó, trong tenant/context đó không? |
-| **Deputy** | Service/worker thực thi hành động | Deputy có danh tính workload và quyền kỹ thuật cần thiết, nhưng có được phép dùng quyền đó **cho yêu cầu này** không? |
-| **Resource owner / authority** | Bên quản lý dữ liệu và chính sách | Chính sách, ACL, owner, tenant và tình trạng dữ liệu có cho phép yêu cầu không? |
-| **Policy Enforcement Point (PEP)** | Nơi chặn thao tác | Có thực thi `DENY`/`ERROR` trước khi truy xuất/xuất/chỉnh sửa dữ liệu không? |
-| **Policy Decision Point (PDP)** | Nơi đánh giá chính sách | Quyết định có xét đúng subject, action, resource, context và phạm vi ủy quyền không? |
+| **Requester / caller** | User or service submitting the request | Is the caller allowed to request that **action** on that **resource**, in that tenant/context? |
+| **Deputy** | Service/worker executing the action | Does the deputy have workload identity and needed technical rights, and is it allowed to use them **for this request**? |
+| **Resource owner / authority** | Party governing data and policy | Do policy, ACLs, owner, tenant, and resource state permit the request? |
+| **Policy Enforcement Point (PEP)** | Where operations are blocked | Does it enforce `DENY`/`ERROR` before reading/exporting/mutating data? |
+| **Policy Decision Point (PDP)** | Where policies are evaluated | Does the decision consider exact subject, action, resource, context, and delegation scope? |
 
-Khi có **delegation / acting on behalf of**, cần phân biệt **actor** (thành phần trực tiếp thực hiện) và **subject đại diện** (người hoặc workload mà actor đang thay mặt). Ví dụ: actor `export-worker` đang xử lý công việc của requester `user-A`. Audit cần biết **cả hai**, thay vì chỉ thấy `export-worker` đã đọc dữ liệu.
+When **delegation / acting on behalf of** occurs, distinguish the **actor** (the component directly executing) from the **represented subject** (the person or workload on whose behalf the actor acts). For instance, actor `export-worker` is processing a job for requester `user-A`. Audit trails need **both**, rather than logging only that `export-worker` read data.
 
-**Nguyên tắc bảo vệ:** quyền hiệu dụng của một yêu cầu được ủy quyền phải nằm trong **giao phần những gì caller được phép yêu cầu và những gì deputy được phép thực thi**; có thể còn bị giới hạn thêm bởi capability/ủy quyền được cấp, trạng thái tài nguyên, tenant và chính sách hiện hành. Quyền kỹ thuật rộng của deputy không được tự động “truyền ngược” thành quyền của caller.
+**Protective principle:** the effective privileges of a delegated request must lie within the **intersection of what the caller is permitted to request and what the deputy is permitted to execute**; they may be further constrained by granted capabilities/delegations, resource state, tenant, and current policy. Broad technical rights of a deputy must never flow backward to expand the caller's permissions.
 
-Viết ở mức khái niệm:
+Conceptually:
 
 ```text
 MayExecute(request) =
@@ -45,86 +45,86 @@ MayExecute(request) =
     AND current_resource_and_tenant_constraints_hold
 ```
 
-Đây là **một invariant thiết kế**, không phải công thức cố định cho mọi mô hình token. Nếu action được service thực hiện theo thẩm quyền riêng, không thay mặt user, hãy mô hình hóa đó là **service-initiated operation** riêng với chính sách rõ ràng; đừng gán nhãn “thay mặt user” để bỏ qua bước xét quyền.
+This is a **design invariant**, not a rigid formula for every token model. If an action is performed by a service on its own authority rather than on a user's behalf, model it as a separate **service-initiated operation** with explicit policy; never label it "on behalf of user" to skip permission evaluation.
 
-## 3. Threat modeling theo ranh giới tin cậy
+## 3. Threat modeling along trust boundaries
 
-Sơ đồ sau mô tả con đường dễ xảy ra confused deputy trong quy trình xuất báo cáo:
+The diagram below illustrates common confused-deputy paths in a report-export workflow:
 
 ```mermaid
 flowchart LR
-    U[User tenant A] -->|POST export, reportId của tenant B| API[Export API]
-    API -->|Job chứa tenant/reportId| Q[(Queue)]
-    Q --> W[Export worker có service identity]
-    W -->|Service credential có quyền đọc nhiều tenant| DB[(Multi-tenant database)]
-    DB -->|Dữ liệu tenant B| W
+    U[Tenant A user] -->|POST export, tenant B reportId| API[Export API]
+    API -->|Job containing tenant/reportId| Q[(Queue)]
+    Q --> W[Export worker with service identity]
+    W -->|Service credential able to read multiple tenants| DB[(Multi-tenant database)]
+    DB -->|Tenant B data| W
     W --> O[(Object storage)]
     O -->|Link / file| U
-    API -.-> P[PEP/PDP: kiểm tra quyền caller]
-    W -.-> PW[PEP tại worker: kiểm tra job và quyền hiện hành]
+    API -.-> P[PEP/PDP: check caller permissions]
+    W -.-> PW[Worker PEP: check job and current permissions]
 ```
 
-Những ranh giới cần đánh dấu trong **data flow diagram (DFD)**:
+Boundaries to mark in a **data flow diagram (DFD)**:
 
-- **Client → API:** resource ID, tenant ID, action và các trường trong body là đầu vào có thể bị sửa. Principal chỉ được tạo từ authentication đáng tin cậy.
-- **API → queue:** việc API có quyền ghi queue không biến toàn bộ nội dung job thành quyền của người dùng; cần lưu nguồn gốc, chủ thể yêu cầu, phạm vi và trạng thái phê duyệt.
-- **Queue → worker:** producer có thể lỗi hoặc bị xâm nhập, event có thể bị replay, quyền user có thể đổi trong lúc job chờ. Worker phải có ranh giới xác minh của riêng mình.
-- **Worker → DB/object storage:** service identity được phép thao tác về mặt hạ tầng nhưng phải giới hạn theo tenant, resource và hành động của job đã được cấp quyền.
-- **Storage → người tải:** URL và quyền tải file là một lần truy cập khác; không vì worker đã tạo file mà mọi người cầm URL đều được tải vô hạn.
+- **Client → API:** resource ID, tenant ID, action, and body fields are tamperable inputs. Principals must be built solely from trusted authentication.
+- **API → queue:** the API's permission to enqueue does not turn arbitrary job payload contents into user rights; store provenance, requester, scope, and approval state.
+- **Queue → worker:** producers may be buggy or compromised, events can be replayed, and user permissions can change while jobs wait. Workers need their own verification boundary.
+- **Worker → DB/object storage:** service identities may hold infrastructure access, yet must be constrained to the tenant, resource, and action of the authorized job.
+- **Storage → downloader:** download URLs and file rights represent another access boundary; a worker creating a file does not make anyone holding the URL permanently authorized to download it.
 
-**Câu hỏi threat modeling:** nếu caller thay tất cả trường họ kiểm soát, deputy có còn thể thực hiện hành động vượt quyền không? Nếu một worker hoặc API đang có credential mạnh bị khai thác, quyền đó có bị dùng để truy cập các tenant hoặc hành động không liên quan không?
+**Threat modeling question:** if the caller alters every field they control, can the deputy still execute an unauthorized action? If a worker or API holding a powerful credential is abused, can that privilege reach unrelated tenants or actions?
 
-## 4. Những biến thể confused deputy dễ gặp
+## 4. Common confused deputy variants
 
-| Kịch bản | Quyền của deputy bị lợi dụng | Sai sót | Kiểm soát quan trọng |
+| Scenario | Abused deputy privilege | Defect | Critical control |
 |---|---|---|---|
-| Export đa tenant | Worker đọc nhiều schema/tenant | Tin `tenantId` trong payload hoặc job | Authorize caller theo tenant, kiểm tra lại tại worker, predicate tenant lúc đọc. |
-| API gọi service khác | Service A dùng token/credential gọi B | B chỉ tin caller nội bộ và bỏ quyền người yêu cầu | Kiểm tra audience, scope và delegation; PEP ở B. |
-| Tạo signed download URL | Storage signer có quyền cấp URL cho nhiều object | User được ký URL cho object của người khác | Authorize object trước khi ký, ràng buộc key, thời hạn và phạm vi. |
-| Bot quản trị | Automation có quyền sửa role/ACL | User thường yêu cầu bot cấp quyền admin | Authorize action quản trị theo requester, approval và tách nhiệm vụ. |
-| Webhook/integration | Connector có credential của tổ chức | Client chọn tùy ý tổ chức hoặc tài nguyên đích | Bind connection với owner/tenant và scope, xác minh quyền gọi. |
-| Remote URL fetcher | Service truy cập được mạng nội bộ/metadata | Caller khiến service tải URL không được phép (liên quan SSRF) | Hạn chế destination, chống redirect sang mạng nội bộ, network egress policy. |
-| Đường dẫn file | Service có quyền đọc filesystem | Caller đặt path của file nằm ngoài vùng được cấp | Dùng ID/allowlist và path canonicalization đúng; tránh quyền đọc tùy ý. |
-| Audit/search backend | Service query dữ liệu log nhiều tenant | User chọn bộ lọc tenant khác rồi nhận dữ liệu | Enforce phạm vi tenant ở server khi tìm kiếm và xuất log. |
+| Multi-tenant export | Worker reads multiple schemas/tenants | Trusting `tenantId` in payload or job | Authorize caller by tenant, recheck in worker, tenant predicate on read. |
+| API calling another service | Service A calls B with token/credential | B trusts internal caller and ignores requester rights | Check audience, scope, and delegation; PEP at B. |
+| Creating signed download URLs | Storage signer can sign URLs across many objects | User gets URL signed for another's object | Authorize object before signing; bind key, expiry, and scope. |
+| Admin bot | Automation can edit roles/ACLs | Regular user asks bot to grant admin role | Authorize admin action by requester, approval, and SoD. |
+| Webhook/integration | Connector holds org credentials | Client picks arbitrary target org or resource | Bind connection to owner/tenant and scope; verify call permission. |
+| Remote URL fetcher | Service can reach internal network/metadata | Caller makes service fetch disallowed URLs (related to SSRF) | Restrict destinations, block internal redirects, network egress policy. |
+| File paths | Service has filesystem read access | Caller passes path outside allowed directory | Use IDs/allowlists and proper path canonicalization; avoid arbitrary reads. |
+| Audit/search backend | Service queries logs across tenants | User picks another tenant filter and gets data | Enforce server-side tenant scope during log search and export. |
 
-Các lỗi BOLA/IDOR và confused deputy **có thể chồng lấp**: sửa `objectId` của người khác là đầu vào dẫn tới BOLA; khi worker có quyền rộng thay user đọc object đó, chính worker trở thành deputy bị lợi dụng. Với **SSRF**, dạng confused deputy xuất hiện nếu dịch vụ dùng quyền truy cập mạng cao hơn caller để gửi request tới đích mà caller không được phép tiếp cận. Tuy nhiên, không phải mọi BOLA hay SSRF đều có đủ cấu trúc của confused deputy.
+BOLA/IDOR and confused deputy **can overlap**: changing someone else's `objectId` is the input causing BOLA; when a broadly privileged worker reads that object on the user's behalf, that worker acts as the abused deputy. For **SSRF**, the confused-deputy pattern appears when a service uses higher network reachability than the caller to hit destinations the caller cannot reach. However, not every BOLA or SSRF shares the exact structure of a confused deputy.
 
-## 5. Nguyên nhân gốc: nhầm quyền kỹ thuật với quyền được ủy thác
+## 5. Root cause: confusing technical privileges with delegated authority
 
-### 5.1. Kiểm tra vai trò của service thay vì quyền của requester
+### 5.1. Checking the service's role instead of the requester's permissions
 
-Ví dụ logic nguy hiểm:
+Dangerous pattern:
 
 ```ts
-// PSEUDOCODE KHÔNG AN TOÀN: chỉ kiểm tra danh tính của deputy.
+// UNSAFE PSEUDOCODE: checks only deputy identity.
 async function exportReport(request: Request) {
   assertAuthenticated(request.user);
   const reportId = request.body.reportId;
   const tenantId = request.body.tenantId;
 
-  // Credential của exportService có quyền đọc mọi tenant.
+  // exportService's credential can read every tenant.
   const rows = await exportService.readAllRows(tenantId, reportId);
   return exportService.createDownload(rows);
 }
 ```
 
-**Vấn đề:** `assertAuthenticated` chỉ chứng minh một người dùng đã đăng nhập. Không có phép kiểm tra `report:export` trên báo cáo đích, owner/ACL hoặc tenant. Một user thường có thể điều khiển `tenantId` để biến credential của service thành kênh đọc dữ liệu. Đặt thêm kiểm tra `request.user.role === "viewer"` cũng chưa đủ nếu role là của tenant A còn resource nằm ở B.
+**The flaw:** `assertAuthenticated` proves only that a user signed in. There is no check for `report:export` on the target report, owner/ACL, or tenant. A regular user can manipulate `tenantId` to turn the service credential into a data-exfiltration channel. Even adding `request.user.role === "viewer"` is insufficient if the role belongs to tenant A while the resource lives in B.
 
-### 5.2. Chấp nhận header hoặc token của caller làm thẩm quyền cho deputy
+### 5.2. Accepting caller headers or tokens as deputy authority
 
-Header `X-Acting-User: admin`, trường `on_behalf_of`, `tenantId` trong job hoặc access token dành cho API A không tự trở thành bằng chứng ủy quyền tại API B. Hệ thống phải xác thực danh tính của **caller lẫn deputy**, nguồn phát hành và audience token, giới hạn delegation, thời hạn, scope, action và resource.
+Headers like `X-Acting-User: admin`, `on_behalf_of` fields, `tenantId` inside a job, or an access token issued for API A do not automatically constitute authority at API B. The system must verify the identities of **both caller and deputy**, token issuer and audience, delegation bounds, expiration, scope, action, and resource.
 
-### 5.3. Không tái kiểm tra quyền khi hoạt động bất đồng bộ
+### 5.3. Failing to recheck permissions during async operations
 
-User được phép tại lúc tạo job, nhưng role hoặc quyền chia sẻ có thể bị thu hồi trước khi job chạy. Nếu worker coi `authorized=true` trong message là phán quyết vĩnh viễn, nó có thể đọc dữ liệu sau khi quyền đã hết hiệu lực. Cần có **chính sách thời điểm ủy quyền** rõ ràng: xác nhận khi tạo, khi chạy, khi tạo file và khi tải (tùy rủi ro và mục đích). Với dữ liệu nhạy cảm, thường cần đánh giá lại quyền ở worker và/hoặc áp dụng ràng buộc nhất quán tại tầng dữ liệu.
+A user may be authorized at job creation time, yet lose roles or sharing rights before the job runs. If the worker treats `authorized=true` in a message as permanent truth, it can read data after privileges expired. Establish an explicit **authorization timing policy**: verify at creation, at execution, at file generation, and at download (per risk and intent). For sensitive data, worker-side re-evaluation and/or consistent data-layer constraints are usually necessary.
 
-### 5.4. Dùng quyền rộng và dữ liệu rộng sau khi đã kiểm tra một yêu cầu hẹp
+### 5.4. Using broad privileges and datasets after a narrow check
 
-API có thể kiểm tra `canRead(report-17)` đúng, nhưng worker chạy `SELECT * FROM reports WHERE tenant_id = ?` và xuất **toàn bộ** báo cáo của tenant. Kiểm tra trước đó không bao phủ tập dữ liệu thực sự được truy xuất. Deputy cần ràng buộc **đúng action, đối tượng và phạm vi** trên cả bước thực thi.
+The API might properly check `canRead(report-17)`, yet the worker executes `SELECT * FROM reports WHERE tenant_id = ?` and exports **all** reports in the tenant. The prior check did not cover the dataset actually retrieved. The deputy must bind **exact action, object, and scope** through execution.
 
-## 6. Thiết kế luồng an toàn cho API, queue và worker
+## 6. Designing secure flows across API, queue, and worker
 
-Một thiết kế có thể dùng **job ID do server cấp**, một bản ghi job bền vững và outbox để gửi message. User chỉ có thể yêu cầu export theo quyền hiện hành; worker chỉ nhận `jobId`, tự đọc bản ghi job và xác minh lại toàn bộ điều kiện trước khi truy xuất dữ liệu.
+A sound design can use a **server-issued job ID**, a durable job record, and an outbox to emit messages. Users can request exports only per current permissions; the worker receives only `jobId`, loads the authoritative job record, and re-verifies all conditions before reading data.
 
 ```mermaid
 sequenceDiagram
@@ -138,40 +138,40 @@ sequenceDiagram
 
     U->>A: POST export(reportId)
     A->>P: canExport(user, reportId, tenant, context)?
-    P-->>A: ALLOW hoặc DENY/ERROR
-    A->>D: Nếu ALLOW, tạo job ràng buộc user/tenant/reportId
-    D-->>Q: Publish jobId qua outbox
+    P-->>A: ALLOW or DENY/ERROR
+    A->>D: If ALLOW, create job bound to user/tenant/reportId
+    D-->>Q: Publish jobId via outbox
     Q->>W: jobId
-    W->>D: Đọc job và metadata resource đáng tin
-    W->>P: Re-evaluate requester + scope của worker
-    P-->>W: ALLOW hoặc DENY/ERROR
-    W->>D: Export có predicate tenant/resource/quyền
-    W->>S: Lưu file private theo job scope
-    U->>A: Yêu cầu tải job/file
-    A->>P: Check quyền download hiện hành
-    P-->>A: Quyết định
-    A-->>U: File hoặc URL ngắn hạn theo phạm vi
+    W->>D: Read job and authoritative resource metadata
+    W->>P: Re-evaluate requester + worker scope
+    P-->>W: ALLOW or DENY/ERROR
+    W->>D: Export with tenant/resource/permission predicates
+    W->>S: Save private file under job scope
+    U->>A: Request job/file download
+    A->>P: Check current download permission
+    P-->>A: Decision
+    A-->>U: File or short-lived scoped URL
 ```
 
-Trình tự này đòi hỏi worker **không lấy tenant, user hoặc report trực tiếp từ payload không tin cậy** để xác định quyền. Nó lấy bản ghi job do server tạo, kiểm tra tính toàn vẹn, trạng thái và quyền hiện hành. Nếu mô hình nghiệp vụ cho phép chạy job dựa trên quyền đã được cấp tại thời điểm tạo, cần một **capability có phạm vi, thời hạn và cơ chế thu hồi rõ ràng**; không chỉ để trường `approved=true` dễ giả mạo trong queue.
+This sequence mandates that the worker **never extracts tenant, user, or report directly from untrusted payloads** to determine rights. It reads the server-created job record and verifies integrity, state, and current permissions. If the business model allows executing jobs under permissions valid **at job creation time**, use a **scoped, time-bounded, revocable capability** issued by an authorization service and tamper-protected—never an easily forged `approved=true` flag in the queue.
 
-### Các ràng buộc cần có
+### Required constraints
 
-1. **Requester identity:** lấy subject ID và tenant membership từ authentication/authorization đáng tin cậy. Nếu API hỗ trợ acting-on-behalf-of, lưu cả requester và actor được ủy quyền.
-2. **Action:** ràng buộc đúng `report:export`; không suy ra quyền `report:delete`, `user:admin` hoặc quyền trên mọi báo cáo.
-3. **Resource:** ràng buộc đúng report ID và tập dữ liệu export; không dùng wildcard ngoài phạm vi đã được phê duyệt.
-4. **Context:** lưu những dữ kiện cần thiết như tenant đã xác minh, policy version, mục đích, thời hạn job, mức MFA; đọc lại điều kiện có thể thay đổi nếu policy yêu cầu.
-5. **Workload authority:** service account chỉ được thực hiện các thao tác kỹ thuật cần thiết; tách quyền truy cập DB, queue, object storage và signing.
-6. **Enforcement:** PEP ở API, worker và đường download; DB/repository có predicate bảo vệ lúc dùng dữ liệu để xử lý TOCTOU.
+1. **Requester identity:** derive subject ID and tenant membership from trusted authentication/authorization. If supporting acting-on-behalf-of, store both requester and delegated actor.
+2. **Action:** bind specifically to `report:export`; never infer `report:delete`, `user:admin`, or rights across all reports.
+3. **Resource:** bind strictly to the specific report ID and export dataset; avoid wildcards beyond approved scope.
+4. **Context:** preserve required facts such as verified tenant, policy version, purpose, job expiration, and MFA level; re-read mutable conditions if policy requires.
+5. **Workload authority:** service accounts receive only required technical actions; separate permissions across DB, queue, object storage, and signing.
+6. **Enforcement:** PEPs at API, worker, and download path; DB/repositories apply data-use predicates to mitigate TOCTOU.
 
-## 7. Ví dụ TypeScript: kiểm tra quyền ở cả API và worker
+## 7. TypeScript example: checking permissions in both API and worker
 
-Ví dụ dưới đây giả định quy tắc nghiệp vụ: user có quyền `report:export` trong tenant của mình, báo cáo ở trạng thái `READY`, và người yêu cầu **phải còn quyền khi worker xử lý**. Đây là mã kiến trúc minh họa, các adapter cần được triển khai với transaction, tính nhất quán và validation phù hợp.
+The example below assumes the business rule: users hold `report:export` in their tenant, the report is `READY`, and the requester **must still hold permission when the worker executes**. This is illustrative architecture code; adapters must implement transactions, consistency, and validation properly.
 
 ```ts
 type Principal = {
   userId: string;
-  activeTenantId: string; // từ server, đã xác minh membership
+  activeTenantId: string; // server-derived, membership-verified
 };
 
 type Report = {
@@ -194,7 +194,7 @@ async function createExportJob(
   principal: Principal,
   requestedReportId: string
 ) {
-  // report ID là input client, resource metadata lấy từ nguồn đáng tin.
+  // reportId is client input; resource metadata comes from trusted store.
   const report: Report | null =
     await reportRepository.readAuthzSnapshot(requestedReportId);
   if (!report) throw new NotFoundError();
@@ -210,7 +210,7 @@ async function createExportJob(
   if (report.tenantId !== principal.activeTenantId ||
       report.status !== "READY") throw new ForbiddenError();
 
-  // Job + outbox được ghi trong cùng transaction.
+  // Job + outbox written inside the same transaction.
   return jobStore.transaction(async tx => {
     const job = await tx.createJob({
       requesterUserId: principal.userId,
@@ -225,10 +225,10 @@ async function createExportJob(
 }
 
 async function runExportJob(jobIdFromQueue: string) {
-  // Identity của worker do hạ tầng xác thực; không đọc từ queue payload.
+  // Worker identity authenticated by infrastructure; never read from queue payload.
   const worker = await workloadIdentity.requireTrustedWorker();
   const job: ExportJob | null = await jobStore.claimPending(jobIdFromQueue);
-  if (!job) return; // không chạy job lạ, trùng hoặc đã xử lý
+  if (!job) return; // skip unknown, duplicate, or already processed jobs
 
   try {
     const requester = await identityService.loadCurrentEntitlements({
@@ -246,7 +246,7 @@ async function runExportJob(jobIdFromQueue: string) {
       entitlements: requester
     });
 
-    // Cả quyền caller và quyền workload phải đúng trong tenant/resource này.
+    // Both caller rights and workload rights must hold for this tenant/resource.
     const workerAllowed = await workloadPolicy.canExecute({
       workloadId: worker.id,
       action: "report:export",
@@ -257,7 +257,7 @@ async function runExportJob(jobIdFromQueue: string) {
         report.tenantId !== job.authorizedTenantId ||
         report.status !== "READY") throw new ForbiddenError();
 
-    // Repository bảo vệ đối tượng và phiên bản quyền tại lúc đọc.
+    // Repository guards object and permission version at read time.
     const rows = await reportRepository.exportAuthorizedRows({
       reportId: job.reportId,
       tenantId: job.authorizedTenantId,
@@ -273,17 +273,17 @@ async function runExportJob(jobIdFromQueue: string) {
 }
 ```
 
-Đây **không phải code chạy độc lập**: `jobStore`, `identityService`, `policyEngine`, `workloadPolicy`, repository và storage đều là adapter. Trong production cần kiểm tra schema job, expiry, trạng thái, retry/idempotency, giới hạn kích thước, phân quyền đối với thao tác `claimPending`, và xử lý lỗi phù hợp. `claimPending` phải bảo đảm một job không bị xử lý song song ngoài ý muốn; `markRejectedAndAudit` không nên ghi secret hoặc nội dung dữ liệu export.
+This is **not standalone runnable code**: `jobStore`, `identityService`, `policyEngine`, `workloadPolicy`, repository, and storage are adapters. Production systems must validate job schemas, expiry, state, retries/idempotency, size limits, authorization on `claimPending`, and proper error handling. `claimPending` must prevent unintended parallel execution; `markRejectedAndAudit` must never log secrets or exported data contents.
 
-**Điểm bảo mật:** `exportAuthorizedRows` phải thực sự enforce tenant, resource và những điều kiện quyền còn liên quan. Chỉ truyền `requesterUserId`/`checkedAuthzVersion` vào tên hàm mà backend không dùng chúng để ràng buộc truy vấn là **chưa đủ**. Nếu quyền phụ thuộc owner, ACL, role hoặc trạng thái trong DB, phải có query predicate, transaction hoặc một cơ chế nhất quán phù hợp. File lưu ra phải private, chỉ người được phép mới tải được sau một lần kiểm tra quyền riêng.
+**Security point:** `exportAuthorizedRows` must genuinely enforce tenant, resource, and remaining permission predicates. Simply accepting `requesterUserId`/`checkedAuthzVersion` parameters without using them to constrain the backend query is **insufficient**. If permissions depend on owner, ACLs, roles, or DB state, apply query predicates, transactions, or suitable consistency checks. Output files must remain private and downloadable only after a separate authorization check.
 
-Đối với các luồng được phép giữ hiệu lực của quyền **tại thời điểm tạo job**, thay kiểm tra lại requester bằng một **ủy quyền giới hạn có hiệu lực rõ ràng** (capability) do authorization service phát, bảo vệ chống sửa, giới hạn `aud`, `action`, `resource`, `tenant`, `exp` và khả năng thu hồi. Đó là một lựa chọn thiết kế có chủ đích; nó **khác** với việc tin một boolean `authorized` trong job payload.
+For flows allowed to preserve permission validity **as of job creation time**, replace requester re-checking with a **strictly scoped, explicitly valid delegation** (capability) issued by an authorization service, tamper-protected, bounded by `aud`, `action`, `resource`, `tenant`, `exp`, and revocable. That is an intentional design choice—and fundamentally **different** from trusting an unverified `authorized` boolean inside a job payload.
 
-## 8. Token audience, scope và delegated capability
+## 8. Token audience, scope, and delegated capabilities
 
-Một nguyên nhân phổ biến của confused deputy trong hệ thống OAuth/JWT là token được phát hành cho API A nhưng API B lại chấp nhận vì chỉ kiểm tra chữ ký hoặc issuer. **Audience (`aud`)** xác định resource server được phép nhận token; **scope** xác định phạm vi hành động theo hợp đồng token; **tenant và quyền đối tượng** vẫn cần đánh giá riêng.
+A frequent cause of confused deputy in OAuth/JWT systems is a token minted for API A being accepted by API B because B checks only the signature or issuer. **Audience (`aud`)** identifies which resource server may accept the token; **scope** defines the action boundary per token contract; **tenant and object permissions** still require separate evaluation.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -295,9 +295,9 @@ Ví dụ:
 }
 ```
 
-Nếu `billing-api` chấp nhận token này để thực thi `invoice:approve`, nó đã nhầm bên nhận và phạm vi. Với mô hình **token exchange/on-behalf-of**, service A có thể xin token mới dành cho service B trong giới hạn được authorization server cho phép. Service B vẫn cần xác minh issuer, audience, loại token, scope và quyền dựa trên resource/context, thay vì hiểu rằng “service A được xác thực” là đủ để thay mặt user làm mọi việc.
+If `billing-api` accepts this token to execute `invoice:approve`, it has confused the intended recipient and scope. Under **token exchange / on-behalf-of**, service A requests a fresh token scoped for service B within authorization-server limits. Service B must still verify issuer, audience, token type, scope, and resource/context permissions, rather than assuming "service A is authenticated" authorizes arbitrary user actions.
 
-Một capability dành cho worker, nếu kiến trúc dùng loại này, có thể mang các ràng buộc sau (minh họa, không phải định dạng JWT tiêu chuẩn bắt buộc):
+A worker capability, if used by the architecture, could carry these constraints (illustrative only, not a mandatory standard JWT format):
 
 ```json
 {
@@ -314,65 +314,65 @@ Một capability dành cho worker, nếu kiến trúc dùng loại này, có th�
 }
 ```
 
-Capability có tác dụng bảo mật **chỉ khi** worker xác minh nguồn cấp, chữ ký/MAC hoặc cơ chế lưu trữ tin cậy, audience, hết hạn, phạm vi resource, trạng thái thu hồi và ràng buộc với job; đồng thời hạn chế replay bằng ID/nonce hoặc trạng thái sử dụng khi cần. Không bao giờ cho client tự cấp hoặc chỉnh sửa capability. Cũng cần tránh tạo một token nhiều audience và scope quá rộng chỉ để giảm số lần xin token.
+A capability provides security **only when** the worker verifies issuer, signature/MAC or trusted backing store, audience, expiration, resource scope, revocation status, and job binding, while preventing replay via ID/nonce or single-use state when needed. Never allow clients to mint or modify capabilities. Also avoid issuing mega-tokens with broad audiences and scopes merely to save token requests.
 
-### Các câu hỏi quyết định mô hình delegation
+### Questions to decide the delegation model
 
-- **Ai được đại diện?** User thật, service account hay một actor được ủy quyền cho user khác?
-- **Deputy được làm gì?** `report:export` một report, hay mọi hành động trên mọi resource?
-- **Lúc nào quyền hết hiệu lực?** Expiry, thu hồi role, user rời tenant, job hoàn tất hay phiên đăng nhập bị hủy?
-- **Deputy chứng minh được phạm vi?** Service nhận token đúng audience hoặc tra cứu job/capability từ nguồn tin cậy không?
-- **Ai chịu trách nhiệm khi thất bại?** PEP ở API, worker, downstream service và nơi tải file đều phải chặn theo phạm vi mình quản lý.
+- **Who is represented?** Real user, service account, or an actor delegated on another user's behalf?
+- **What may the deputy do?** `report:export` one report, or any action on any resource?
+- **When does authority expire?** Expiry, role revocation, user leaving tenant, job completion, or session termination?
+- **Can the deputy prove scope?** Does the service receive an audience-bound token or fetch jobs/capabilities from a trusted store?
+- **Who blocks on failure?** PEPs at the API, worker, downstream API, and download endpoint must all block within their respective boundaries.
 
-## 9. Defense in depth: chặn deputy bị lợi dụng ở nhiều lớp
+## 9. Defense in depth: blocking deputy abuse across layers
 
-| Lớp | Biện pháp | Rủi ro còn lại nếu chỉ dùng lớp này |
+| Layer | Control | Residual risk if used alone |
 |---|---|---|
-| **API authorization** | Kiểm tra caller, action, report ID, owner/ACL, tenant/context trước khi tạo job. | Role/ACL có thể đổi sau khi job được tạo. |
-| **Job/capability binding** | Job ID server cấp; nội dung lưu bền vững, actor, action, tenant, resource, expiry, chính sách retry. | Worker có thể bỏ qua kiểm tra lúc thực thi. |
-| **Worker authorization** | Xác thực worker; đánh giá lại requester/delegation theo yêu cầu; fail closed khi lỗi PDP. | DB query vẫn có thể lấy dữ liệu quá phạm vi. |
-| **Database enforcement** | Predicate theo tenant, resource, owner/ACL, authz version hoặc row-level security đáng tin. | Dữ liệu xuất ra storage có thể bị chia sẻ sai. |
-| **Storage/download** | Bucket private, key theo job, quyền download riêng và URL ngắn hạn. | Credential ký URL quá rộng hoặc URL bị rò rỉ vẫn có rủi ro. |
-| **Audit/monitoring** | Liên kết actor, requester, resource, decision, policy version, job ID và kết quả. | Audit không thể thay thế việc ngăn truy cập tại PEP. |
+| **API authorization** | Check caller, action, report ID, owner/ACL, tenant/context before creating job. | Roles/ACLs may change after job creation. |
+| **Job/capability binding** | Server-issued job ID; durable record with actor, action, tenant, resource, expiry, retry policy. | Worker might skip checks at execution time. |
+| **Worker authorization** | Authenticate worker; re-evaluate requester/delegation as required; fail closed on PDP errors. | DB queries might still fetch out-of-scope data. |
+| **Database enforcement** | Predicates on tenant, resource, owner/ACL, authz version, or trusted row-level security. | Output files placed in storage could be mis-shared. |
+| **Storage/download** | Private buckets, per-job keys, separate download authz, short-lived URLs. | Overly broad signing credentials or leaked URLs remain risky. |
+| **Audit/monitoring** | Correlate actor, requester, resource, decision, policy version, job ID, and outcome. | Auditing cannot replace blocking access at PEPs. |
 
-Với **RBAC**, vai trò của caller phải áp dụng đúng tenant; vai trò “admin” của worker là quyền hạ tầng, không phải vai trò của user. Với **ABAC**, các điều kiện như MFA, trạng thái employment, trạng thái resource hay vị trí có thể đổi; cần xác định độ mới dữ liệu. Với **object-level authorization**, report ID và owner/ACL phải đến từ nguồn trusted. Với **tenant isolation**, mọi lớp thực thi và kho dữ liệu cần dùng tenant đã xác minh.
+With **RBAC**, caller roles apply strictly within the right tenant; a worker's "admin" role is an infrastructure privilege, not a user role. With **ABAC**, conditions like MFA, employment status, resource state, or location can change; specify data freshness bounds. With **object-level authorization**, report IDs and owner/ACLs must come from trusted sources. With **tenant isolation**, every execution layer and data store must use the verified tenant.
 
-### Fail closed nhưng vẫn phân biệt lỗi
+### Fail closed while distinguishing error types
 
-Nếu PDP, entitlement resolver hoặc job store không sẵn sàng, deputy không được coi lỗi đó là sự cho phép. Hãy chặn thao tác và ghi `ERROR`/`INDETERMINATE` phù hợp. `DENY` khi user thật sự thiếu quyền khác với `ERROR` do không xác minh được quyền, nên cần mã lỗi và metric riêng để điều tra outage mà không suy đoán người dùng đang tấn công.
+If the PDP, entitlement resolver, or job store is unavailable, the deputy must never treat that error as permission. Block the operation and log `ERROR`/`INDETERMINATE` accordingly. A `DENY` due to genuinely missing user permissions differs from an `ERROR` due to inability to verify permissions, so emit distinct error codes and metrics to investigate outages without falsely flagging users as attackers.
 
-## 10. Kiểm thử threat model và các trường hợp tấn công
+## 10. Testing the threat model and attack scenarios
 
-Một kiểm thử hiệu quả phải kiểm tra **quyết định** và **tác động thực tế**. Việc API trả `403` không đủ nếu worker đã xuất CSV trước đó, hoặc URL tải cũ vẫn truy cập được dữ liệu của tenant khác.
+Effective tests verify both **decisions** and **actual outcomes**. An API returning `403` is insufficient if a worker still generated the CSV beforehand, or an old download URL still accesses another tenant's data.
 
-| Kịch bản | Kết quả phải xác minh |
-|---|---|
-| User A đúng quyền xuất report của tenant A | Tạo job hợp lệ, worker chỉ đọc report/tập dữ liệu đã cấp; download được kiểm soát. |
-| User A đổi `reportId` sang report của user khác cùng tenant | Nếu policy không cho phép, API/worker chặn và không phát file. |
-| User A đổi `tenantId` thành tenant B | Server không tin tenant do client đưa, không trả dữ liệu của B. |
-| User A có role ở tenant A nhưng không ở B | Role không bị áp dụng xuyên tenant, kể cả worker dùng service account mạnh. |
-| User được phép lúc tạo job nhưng bị thu hồi role trước lúc chạy | Worker áp dụng chính sách thu hồi đã định: kiểm tra lại hoặc kiểm chứng capability vẫn hợp lệ. |
-| Worker nhận message `jobId` không tồn tại hoặc job bị sửa | Không thực thi; có audit/metric phù hợp. |
-| Message cũ bị replay sau khi job hoàn tất | Không chạy lại hoặc tạo bản export trái phạm vi; xử lý idempotency. |
-| Dịch vụ A chuyển token có `aud=A` sang dịch vụ B | B từ chối token sai audience, không cấp quyền theo danh tính service A đơn thuần. |
-| Caller tự đặt `on_behalf_of=admin` hoặc `X-User-Id` | Server không nhận giá trị chưa được xác thực làm principal/ủy quyền. |
-| Worker dùng query `WHERE id=?` bỏ tenant/owner | Negative integration test phát hiện dữ liệu quá phạm vi, bắt buộc sửa predicate. |
-| API chỉ cho phép export một report nhưng worker xuất cả tenant | Kiểm thử nội dung file, số bản ghi, ID/tenant của từng hàng; phát hiện mở rộng phạm vi. |
-| PDP timeout hoặc thiếu metadata resource | Không xuất dữ liệu; lỗi được log theo `ERROR`, không bị chuyển thành `ALLOW`. |
-| User B lấy URL export của user A | Download bị chặn theo quyền hoặc capability chỉ dành cho đúng người/phạm vi và còn hạn. |
-| Client yêu cầu service fetch URL trỏ vào mạng nội bộ | Destination policy và egress control chặn đích không được phép; test cả redirect/DNS theo mô hình. |
+| Scenario | Outcome to verify |
+| --- | --- |
+| Authorized user A exports tenant A report | Valid job created, worker reads only granted report/dataset; download controlled. |
+| User A changes `reportId` to another user's report in same tenant | If disallowed by policy, API/worker block and produce no file. |
+| User A changes `tenantId` to tenant B | Server ignores client-sent tenant and returns zero B data. |
+| User A holds role in tenant A but not in B | Role is not applied cross-tenant, even via a broadly privileged worker. |
+| User permitted at job creation has role revoked before execution | Worker applies defined revocation policy: rechecks or verifies capability validity. |
+| Worker receives non-existent `jobId` or tampered job | Does not execute; emits appropriate audit/metrics. |
+| Old message replayed after job completion | Does not re-run or produce out-of-scope export; honors idempotency. |
+| Service A forwards `aud=A` token to service B | B rejects wrong-audience token rather than authorizing by service A identity alone. |
+| Caller sends `on_behalf_of=admin` or `X-User-Id` | Server rejects unauthenticated values as principal/delegation claims. |
+| Worker runs `WHERE id=?` omitting tenant/owner | Negative integration test catches out-of-scope data, enforcing predicate fix. |
+| API permits exporting one report yet worker exports whole tenant | Inspect file contents, row counts, and each row's ID/tenant; catches scope expansion. |
+| PDP timeout or missing resource metadata | Exports nothing; logs `ERROR` rather than converting to `ALLOW`. |
+| User B obtains user A's export URL | Download blocked by permission or recipient/scope/expiry-bound capability. |
+| Client asks service to fetch internal network URL | Destination policy and egress controls block disallowed targets; test redirects/DNS per model. |
 
-Trong kiểm thử **BOLA/IDOR**, dùng hai tài khoản cùng tenant nhưng quyền object khác nhau, rồi dùng thêm tenant khác để kiểm tra cô lập; thử cả đường detail, search, export và download. Với **BFLA**, gọi trực tiếp endpoint tạo job quản trị hoặc phân quyền dù UI không hiển thị. Với **TOCTOU**, cố ý đổi owner/ACL/tenant hoặc role giữa tạo job, worker chạy và tải file để kiểm tra điểm hiệu lực thu hồi quyền.
+For **BOLA/IDOR** testing, use two accounts in the same tenant with differing object permissions, plus another tenant to test isolation; exercise detail, search, export, and download paths. For **BFLA**, call admin or permission-granting job endpoints directly even when hidden in the UI. For **TOCTOU**, deliberately alter owner/ACL/tenant or roles between job creation, worker execution, and file download to verify when revocation takes effect.
 
-### Unit test policy và integration test cần đi cùng nhau
+### Policy unit tests and integration tests belong together
 
-**Unit test** kiểm tra công thức `canExport(requester, action, resource, context)` trả `DENY` đúng khi tenant lệch, quyền thiếu hoặc report bị khóa. **Integration test** phải chứng minh API **gọi PEP**, worker **không bỏ qua policy**, repository **không truy vấn quá phạm vi**, storage **không tạo URL truy cập trái quyền**. Một PDP đúng không giúp hệ thống an toàn nếu deputy không dùng kết quả của nó.
+**Unit tests** verify `canExport(requester, action, resource, context)` returns `DENY` on tenant mismatch, missing permissions, or locked reports. **Integration tests** prove the API **calls the PEP**, the worker **does not bypass policy**, the repository **does not over-query**, and storage **does not mint unauthorized URLs**. A correct PDP cannot protect the system if the deputy ignores its results.
 
-## 11. Audit: ai yêu cầu, ai thực hiện và ai nhận dữ liệu?
+## 11. Auditing: who requested, who executed, and who received data?
 
-Để điều tra confused deputy, log chỉ ghi `service=export-worker` là thiếu ngữ cảnh. Nên ghi **requester**, **actor/deputy**, **action**, **resource**, **tenant**, **policy version**, quyết định ở mỗi PEP, thời điểm, `job_id`/`request_id`/`trace_id` và trạng thái cuối cùng.
+To investigate confused-deputy incidents, logs recording only `service=export-worker` lack critical context. Log **requester**, **actor/deputy**, **action**, **resource**, **tenant**, **policy version**, decisions at each PEP, timestamp, `job_id`/`request_id`/`trace_id`, and final status.
 
-Ví dụ một audit event khi worker từ chối yêu cầu đã bị thu hồi quyền:
+Example audit event when a worker rejects a request whose permissions were revoked:
 
 ```json
 {
@@ -392,13 +392,13 @@ Ví dụ một audit event khi worker từ chối yêu cầu đã bị thu hồi
 }
 ```
 
-Không ghi JWT, API key, refresh token, toàn bộ message hay nội dung báo cáo trong audit log. Nếu user truy cập qua ủy quyền hợp lệ, nên ghi cả danh tính actor và subject được đại diện, cùng định danh/phiên bản ủy quyền khi cần. Cũng cần kiểm toán hành động **tạo capability**, **ký URL**, **đổi quyền role/ACL**, và **tải file** để xác định dữ liệu đã thực sự được đưa ra ngoài hay chưa.
+Never log JWTs, API keys, refresh tokens, full queue messages, or report contents in audit logs. When users act via valid delegation, record both actor and represented subject, plus delegation ID/version where relevant. Also audit **capability issuance**, **URL signing**, **role/ACL changes**, and **file downloads** to determine whether data actually left the system.
 
-Phát hiện các dấu hiệu đáng điều tra như một user yêu cầu nhiều report của tenant khác, một deputy có lượng export vượt mức bình thường, nhiều lần `INVALID_AUDIENCE`, nhiều job bị chặn sau thu hồi hoặc sự chênh lệch giữa số job được phê duyệt và số file được tạo. Những dấu hiệu này chỉ là tín hiệu; phải đối chiếu access log, decision log và business audit log trước khi kết luận sự cố.
+Monitor suspicious patterns such as one user requesting many reports from other tenants, a deputy producing unusually high export volumes, repeated `INVALID_AUDIENCE` errors, surges in post-revocation job blocks, or mismatches between approved jobs and generated files. These are signals; correlate access logs, decision logs, and business audits before declaring an incident.
 
-## 12. Bài thực hành: service account đủ quyền có làm cho yêu cầu hợp lệ?
+## 12. Practice exercise: does a privileged service account make a request valid?
 
-Hệ thống bán hàng có `invoice-worker` chạy với service account có quyền kỹ thuật `invoice:approve` trên tất cả tenant. User `user-7` là `accountant` ở `tenant-A`, **không** có quyền duyệt hóa đơn, nhưng API cho phép tạo message:
+A sales system has `invoice-worker` running with a service account holding technical permission `invoice:approve` across all tenants. User `user-7` is an `accountant` in `tenant-A` with **no** invoice-approval permission, yet the API allows enqueueing:
 
 ```json
 {
@@ -409,21 +409,21 @@ Hệ thống bán hàng có `invoice-worker` chạy với service account có qu
 }
 ```
 
-Worker đọc message, xác thực được service account của chính mình rồi cập nhật invoice sang `APPROVED`.
+The worker reads the message, authenticates its own service account, and updates the invoice to `APPROVED`.
 
-**Câu hỏi:** đây có phải confused deputy không? Những ranh giới nào đã thiếu kiểm soát? Cần bổ sung những kiểm thử nào?
+**Questions:** is this a confused deputy? Which boundaries lacked controls? What tests should be added?
 
-**Gợi ý lời giải:** Đây là **confused deputy**: user không có quyền `invoice:approve`, nhưng worker dùng credential mạnh để duyệt hóa đơn thay user. Client còn kiểm soát `tenantId` và `onBehalfOf` nên có nguy cơ giả danh và truy cập chéo tenant. Cần kiểm tra quyền user ở API trên invoice thực và tenant đã xác minh; lưu job server-side ràng buộc requester/action/resource; worker xác thực nguồn message, kiểm tra delegation và quyền requester hiện hành theo hợp đồng; cập nhật DB với điều kiện tenant/invoice/status và transaction phù hợp; audit cả requester, deputy, policy và kết quả. Kiểm thử user thiếu quyền ở tenant A, đổi tenant B, tự nhận admin, replay message, quyền bị thu hồi và lỗi PDP; phải xác nhận **invoice không đổi trạng thái** trong mọi ca bị từ chối.
+**Suggested solution:** Yes, this is a **confused deputy**: the user lacks `invoice:approve`, yet the worker exercises its strong credentials to approve the invoice on the user's behalf. The client also controls `tenantId` and `onBehalfOf`, introducing spoofing and cross-tenant risks. Controls needed: check user permissions at the API against the authoritative invoice and verified tenant; persist a server-side job bound to requester/action/resource; worker verifies message provenance, delegation, and current requester permissions per contract; update DB using tenant/invoice/status predicates and proper transactions; audit requester, deputy, policy, and outcome. Test with an unprivileged user in tenant A, switching to tenant B, claiming admin, replaying messages, revoking permissions, and simulating PDP errors; confirm the **invoice status never changes** in any denied case.
 
-## 13. Checklist phòng tránh confused deputy
+## 13. Confused deputy prevention checklist
 
-1. **Vẽ đường ủy quyền:** nhận diện requester, deputy, owner/resource, actor và mọi trust boundary từ client tới kho dữ liệu.
-2. **Tách quyền:** credential của deputy chỉ phục vụ thao tác kỹ thuật; quyền requester được kiểm tra theo subject, action, resource, tenant/context.
-3. **Chống giả mạo:** không tin `userId`, role, tenant, `onBehalfOf` hoặc flag `approved` từ client/queue; dùng identity và dữ liệu được xác minh.
-4. **Ràng buộc delegation:** token/capability đúng issuer/audience, scope, resource, tenant, thời hạn, người yêu cầu và cơ chế thu hồi; service-to-service có identity riêng.
-5. **Có PEP ở mọi đường thực thi:** API, worker, downstream API, repository, search/export và download; mọi lỗi policy quan trọng phải fail closed.
-6. **Giảm quyền và blast radius:** workload identity tối thiểu, giới hạn network/DB/storage, không dùng một service credential toàn quyền khi có thể chia phạm vi.
-7. **Bảo đảm tính nhất quán:** quy định thời điểm quyền có hiệu lực, reauthorization khi cần, xử lý TOCTOU và cache stale; kiểm tra phạm vi dữ liệu xuất ra.
-8. **Đối chiếu bằng chứng:** audit requester + deputy + resource + policy version, cảnh báo bất thường, thử BOLA/BFLA, token replay, thu hồi quyền và job bất đồng bộ.
+1. **Map delegation paths:** identify requester, deputy, owner/resource, actor, and all trust boundaries from client to data stores.
+2. **Separate privileges:** deputy credentials serve technical operations only; requester rights are evaluated per subject, action, resource, and tenant/context.
+3. **Prevent spoofing:** never trust `userId`, roles, tenants, `onBehalfOf`, or `approved` flags from clients/queues; use verified identities and facts.
+4. **Bind delegation:** tokens/capabilities match issuer/audience, scope, resource, tenant, expiration, requester, and revocation mechanisms; service-to-service calls carry distinct workload identities.
+5. **Enforce PEP on every execution path:** APIs, workers, downstream APIs, repositories, search/export, and downloads; critical policy errors must fail closed.
+6. **Minimize privileges and blast radius:** least-privilege workload identities, restricted network/DB/storage access, avoid single all-powerful service credentials where scoping is possible.
+7. **Ensure consistency:** define permission effective times, re-authorize when required, handle TOCTOU and stale caches, and verify exported data scope.
+8. **Reconcile evidence:** audit requester + deputy + resource + policy version, alert on anomalies, test BOLA/BFLA, token replay, permission revocation, and async jobs.
 
-**Confused deputy** cho thấy một dịch vụ được xác thực và có quyền kỹ thuật mạnh vẫn có thể trở thành đường vượt quyền nếu nó quên kiểm tra **người yêu cầu đang được phép làm gì**. Mỗi lần thực hiện thay người gọi phải gắn với một ủy quyền có phạm vi rõ, xác minh qua trust boundary và thực thi ở phía server đến tận thao tác trên dữ liệu.
+**Confused deputy** shows that an authenticated service with strong technical privileges can still become an escalation vector if it forgets to check **what the requester is authorized to do**. Every action performed on a caller's behalf must bind to an explicitly scoped delegation, verified across trust boundaries, and enforced server-side all the way to data operations.

@@ -1,66 +1,66 @@
-# Pseudonymous identifier — Định danh giả trong IAM
+# Pseudonymous Identifiers — Pseudonyms in IAM
 
-## 1. Nhận biết cùng một chủ thể mà không phát hành danh tính trực tiếp
+## 1. Recognizing the Same Subject Without Releasing Direct Identity
 
-**Pseudonymous identifier** là một mã dùng để tham chiếu tới chủ thể thay cho những thông tin nhận diện trực tiếp như email, số điện thoại hoặc mã nhân viên có ý nghĩa bên ngoài hệ thống. Mã này cho phép một ứng dụng nhận biết các lần tương tác thuộc cùng tài khoản trong một phạm vi đã xác định mà không nhất thiết biết danh tính ngoài đời của người đó.
+A **pseudonymous identifier** is a code used to reference a subject instead of directly identifying attributes such as email, phone number, or an employee ID meaningful outside the system. This code lets an application recognize interactions belonging to the same account within a defined scope without necessarily knowing the person's real-world identity.
 
-Ví dụ, một nền tảng học tập có thể nhận chủ thể `learner-pseudo-82` thay vì địa chỉ email công ty. Ứng dụng dùng mã đó để gắn tiến độ học và kết quả với tài khoản cục bộ. Nhà cung cấp danh tính vẫn có thể biết tài khoản nguồn tương ứng, nhưng nền tảng học tập không cần nhận mọi thông tin trong hồ sơ nhân sự.
+For example, a learning platform may receive the subject `learner-pseudo-82` instead of a corporate email address. The application uses that code to attach learning progress and results to a local account. The identity provider can still know the corresponding source account, while the learning platform does not need to receive everything in the HR profile.
 
-Các mã trong bài chỉ là nhãn minh họa dễ đọc, không thể hiện độ dài hoặc chất lượng ngẫu nhiên cần có khi triển khai thực tế.
+Codes in this lesson are readable illustrative labels; they do not reflect the length or randomness quality required in production implementations.
 
-Một định danh giả tốt có thể giúp giảm thông tin được chia sẻ và giảm khả năng nối hoạt động giữa các hệ thống. Hiệu quả phụ thuộc vào cách cấp mã, phạm vi ổn định, quyền truy cập mapping và các thuộc tính khác được phát hành cùng mã đó.
+A good pseudonymous identifier reduces shared information and cross-system activity correlation. Effectiveness depends on how the code is issued, stability scope, mapping access permissions, and other attributes released alongside that code.
 
-## 2. Định danh giả không đồng nghĩa với ẩn danh hoặc quyền truy cập
+## 2. Pseudonymous Identifiers Do Not Equal Anonymity or Access Rights
 
-### 2.1. Phân biệt các khái niệm
+### 2.1. Distinguishing the Concepts
 
-| Khái niệm | Ví dụ | Điều cần hiểu |
+| Concept | Example | Key Point |
 |---|---|---|
-| Định danh trực tiếp | Email công việc hoặc số định danh cá nhân | Có thể nhận diện hoặc liên hệ với người đó từ chính giá trị |
-| Định danh nội bộ | `user-1042` trong một directory | Có thể không đọc ra tên nhưng vẫn liên kết với hồ sơ nội bộ |
-| Định danh giả | Một mã được cấp để tham chiếu chủ thể trong phạm vi cụ thể | Có thể vẫn được ánh xạ hoặc liên kết với một người |
-| Dữ liệu ẩn danh | Dữ liệu không còn cho phép nhận diện cá nhân trong bối cảnh được đánh giá | Không đạt được chỉ bằng việc đổi tên hoặc thay email bằng mã |
-| Bí mật xác thực | Mật khẩu, khóa riêng hoặc bearer token hợp lệ | Dùng để chứng minh hoặc thực thi quyền theo cơ chế xác thực |
+| Direct identifier | Work email or national ID number | Can identify or contact the person from the value itself |
+| Internal identifier | `user-1042` in a directory | May not read as a name yet still links directly to internal profile |
+| Pseudonymous identifier | Code issued to reference a subject within a specific scope | Can still be mapped or linked back to a person |
+| Anonymous data | Data no longer permitting individual identification in the evaluated context | Not achieved merely by renaming or replacing email with a code |
+| Authentication secret | Password, private key, or valid bearer token | Used to prove or exercise authority per authentication mechanism |
 
-Một UUID ngẫu nhiên có thể được dùng làm định danh giả, nhưng việc chọn UUID không tự tạo ra khả năng ẩn danh. Nếu cùng mã xuất hiện trong mọi hệ thống, các bên có thể dùng nó để nối hoạt động. Nếu ai cũng truy vấn được bảng mã–email, lợi ích che danh tính trực tiếp cũng giảm mạnh.
+A random UUID can serve as a pseudonymous identifier, yet choosing a UUID does not automatically create anonymity. If the same code appears in every system, parties can use it to join activities. If anyone can query the code-to-email table, the benefit of hiding direct identity drops sharply.
 
-### 2.2. Biết mã không phải là chứng minh sở hữu tài khoản
+### 2.2. Knowing a Code Is Not Proof of Account Ownership
 
-Pseudonymous identifier là tham chiếu, không phải credential. Người gọi biết `learner-pseudo-82` không tự có quyền đọc tiến độ học của tài khoản đó. API vẫn phải xác thực người gọi và kiểm tra quyền với đúng đối tượng, tenant cùng hành động.
+A pseudonymous identifier is a reference, not a credential. A caller knowing `learner-pseudo-82` does not automatically have permission to read that account's learning progress. APIs must still authenticate the caller and check permissions for the exact object, tenant, and action.
 
-Một đường dẫn khó đoán không thay thế kiểm soát truy cập. Ngay cả mã được sinh ngẫu nhiên cũng có thể xuất hiện trong lịch sử trình duyệt, log hoặc liên kết được chia sẻ. Thiết kế phải tiếp tục an toàn khi mã đối tượng không còn bí mật.
+An unpredictable path does not replace access control. Even randomly generated codes can appear in browser history, logs, or shared links. Designs must remain secure when the object code is no longer secret.
 
-## 3. Chọn phạm vi ổn định của định danh
+## 3. Choosing the Identifier's Stability Scope
 
-### 3.1. Một mã toàn cục và nhiều mã theo phạm vi
+### 3.1. One Global Code vs. Multiple Scoped Codes
 
-Giả sử một người sử dụng ba ứng dụng: cổng học tập, hệ thống hỗ trợ và ứng dụng phúc lợi. Hai cách phát hành có thể khác nhau như sau:
+Suppose a user accesses three applications: a learning portal, a support system, and a benefits application. Two issuance approaches differ as follows:
 
-| Bên nhận | Một mã dùng chung | Mã tách theo phạm vi bên nhận |
+| Recipient | One Shared Code | Codes Separated by Recipient Scope |
 |---|---|---|
-| Cổng học tập | `subject-global-27` | `learning-subject-82` |
-| Hệ thống hỗ trợ | `subject-global-27` | `support-subject-46` |
-| Ứng dụng phúc lợi | `subject-global-27` | `benefits-subject-91` |
+| Learning portal | `subject-global-27` | `learning-subject-82` |
+| Support system | `subject-global-27` | `support-subject-46` |
+| Benefits app | `subject-global-27` | `benefits-subject-91` |
 
-Mã dùng chung giúp liên kết tài khoản thuận tiện nhưng cũng tạo khóa nối hoạt động trực tiếp giữa ba ứng dụng. Các mã theo phạm vi hạn chế cách nối bằng chính định danh đó. Từng ứng dụng vẫn có thể nhận biết người dùng quay lại trong phạm vi của mình.
+A shared code simplifies linking accounts, yet creates a direct join key across all three applications. Scoped codes limit joining via the identifier itself. Each application can still recognize returning users within its own scope.
 
-Việc tách phạm vi phải phục vụ một mục đích rõ ràng. Một nhóm ứng dụng có thể có nhu cầu chia sẻ danh tính để vận hành một chức năng thống nhất. Khi đó cần xác định nhóm nào được liên kết, ai cho phép và những bên nào nằm ngoài phạm vi. Không mở rộng một nhóm liên kết chỉ vì mọi ứng dụng cùng dùng một IdP.
+Separating scopes must serve a clear purpose. A group of applications may genuinely need to share an identity to run a unified feature. In that case, define which group links, who authorizes it, and which parties stay outside scope. Do not widen a linking group merely because applications share one IdP.
 
-### 3.2. Ổn định theo tài khoản hay theo phiên?
+### 3.2. Stable per Account or per Session?
 
-Một ứng dụng giữ lịch sử học cần nhận biết cùng tài khoản qua nhiều lần đăng nhập. Nếu đổi định danh ở mỗi phiên mà không có cơ chế liên kết phù hợp, ứng dụng có thể tạo tài khoản mới, mất lịch sử hoặc gán sai dữ liệu.
+An application retaining learning history needs to recognize the same account across multiple logins. Changing identifiers on every session without proper linking can cause the app to create new accounts, lose history, or misassign data.
 
-Ngược lại, một giao dịch chỉ cần kiểm tra một điều kiện một lần có thể không cần định danh ổn định dài hạn. Cần phân biệt định danh của tài khoản, mã phiên, correlation ID và mã giao dịch. Không dùng một mã lâu dài ở mọi nơi chỉ vì nó tiện cho việc tra cứu.
+Conversely, a transaction that only checks a one-time condition may not need a long-term stable identifier. Distinguish account identifiers, session IDs, correlation IDs, and transaction IDs. Do not use one long-lived code everywhere just because it makes lookups convenient.
 
-Phạm vi ổn định nên được ghi vào contract: mã duy nhất trong issuer nào, tenant nào, ứng dụng hoặc nhóm bên nhận nào, có tồn tại qua đổi email hay không và điều gì xảy ra khi tài khoản bị xóa. Những điều này là một phần của thiết kế dữ liệu, không chỉ là lựa chọn định dạng chuỗi.
+Stability scope should be written into the contract: within which issuer the code is unique, which tenant, which application or recipient group, whether it persists across email changes, and what happens when the account is deleted. These are part of data design, not merely string formatting choices.
 
-## 4. Pairwise subject identifier trong OIDC
+## 4. Pairwise Subject Identifiers in OIDC
 
-### 4.1. `sub` cần được hiểu trong phạm vi issuer
+### 4.1. `sub` Must Be Interpreted Within Issuer Scope
 
-Trong OIDC, `sub` là định danh chủ thể do OpenID Provider phát hành cho client. Ứng dụng cần xử lý định danh này trong namespace của issuer đã được xác minh. Hai issuer khác nhau có thể phát hành cùng chuỗi `sub` mà không nói về cùng người.
+In OIDC, `sub` is the subject identifier issued by an OpenID Provider to a client. Applications must handle this identifier within the namespace of a verified issuer. Two different issuers can emit the same `sub` string without referring to the same person.
 
-Một mô hình liên kết tài khoản cục bộ có thể lưu:
+A local account linking model might store:
 
 ```json
 {
@@ -70,41 +70,41 @@ Một mô hình liên kết tài khoản cục bộ có thể lưu:
 }
 ```
 
-Đây chỉ là dữ liệu liên kết minh họa, không phải một token hoàn chỉnh. Việc có hai chuỗi `issuer` và `subject` do client gửi lên không đủ để tin cậy. Chúng phải được rút ra từ kết quả xác thực đã được kiểm tra đúng protocol, bao gồm các điều kiện như issuer, audience, tính toàn vẹn và thời hạn tương ứng.
+This is illustrative linking data, not a complete token. Having `issuer` and `subject` strings submitted by a client is insufficient for trust. They must be extracted from an authentication result validated properly per protocol, including conditions such as issuer, audience, integrity, and expiration.
 
-Không dùng email làm phương án tự động thay thế khi `sub` thay đổi. Email có thể đổi, được cấp lại hoặc tồn tại ở nhiều nhà cung cấp. Việc nối hai tài khoản cần quy trình liên kết và bằng chứng phù hợp, tránh biến một thay đổi định danh thành chiếm tài khoản.
+Do not use email as an automatic fallback when `sub` changes. Emails can change, be reassigned, or exist at multiple providers. Connecting two accounts requires a linking workflow and appropriate evidence, avoiding turning an identifier change into account takeover.
 
-### 4.2. Pairwise theo Sector Identifier
+### 4.2. Pairwise by Sector Identifier
 
-OIDC phân biệt kiểu subject `public` và `pairwise`. Với pairwise, việc tính `sub` gắn với **Sector Identifier**. Vì vậy, không nên mặc định mỗi `client_id` luôn có một giá trị `sub` khác nhau: nhiều client cùng sector có thể nhận cùng giá trị cho một chủ thể.
+OIDC distinguishes `public` and `pairwise` subject types. With pairwise, computing `sub` is bound to a **Sector Identifier**. Therefore, do not assume each `client_id` always gets a distinct `sub` value: multiple clients sharing a sector can receive the same value for a subject.
 
-Sector là khái niệm của cấu hình OIDC, không nên tự đồng nhất với tenant, hostname API hoặc môi trường triển khai. Nếu dùng một scheme phân vùng riêng ngoài OIDC, cần định nghĩa rõ scheme đó thay vì gọi mọi phạm vi tùy ý là OIDC sector.
+Sector is an OIDC configuration concept, not to be equated with tenant, API hostname, or deployment environment. If using a custom partitioning scheme outside OIDC, define that scheme explicitly rather than calling arbitrary scopes an OIDC sector.
 
-OpenID Connect Core mô tả các yêu cầu đối với thuật toán pairwise và cách xác định sector, bao gồm việc sử dụng `sector_identifier_uri` trong những cấu hình tương ứng. Khi cấu hình pairwise thực tế, cần làm theo cơ chế của provider và đặc tả, không chỉ nối thêm `client_id` vào một giá trị rồi coi đã tương thích. [OpenID Connect Core 1.0 — Pairwise Identifier Algorithm](https://openid.net/specs/openid-connect-core-1_0.html#PairwiseAlg).
+OpenID Connect Core describes requirements for pairwise algorithms and determining sectors, including using `sector_identifier_uri` in corresponding configurations. In real pairwise setup, follow the provider's and specification's mechanisms rather than merely concatenating `client_id` onto a value and treating it as compliant. [OpenID Connect Core 1.0 — Pairwise Identifier Algorithm](https://openid.net/specs/openid-connect-core-1_0.html#PairwiseAlg).
 
-## 5. Hai hướng tạo định danh giả thường gặp
+## 5. Two Common Approaches to Creating Pseudonymous Identifiers
 
-### 5.1. Sinh mã ngẫu nhiên và lưu mapping
+### 5.1. Generating Random Codes and Storing Mappings
 
-Hệ thống có thể sinh một mã từ nguồn ngẫu nhiên phù hợp cho bảo mật và lưu mapping giữa tài khoản nội bộ, phạm vi và mã đã cấp. Khi cùng tài khoản quay lại trong cùng phạm vi, hệ thống trả mã đã lưu thay vì sinh mã mới.
+The system can generate a code from a cryptographically suitable random source and store a mapping between internal account, scope, and issued code. When the same account returns within the same scope, the system returns the stored code instead of generating a new one.
 
 ```text
-Tài khoản nội bộ + phạm vi đã xác định
-    → tìm mapping hiện hành
-    → đã có: dùng lại mã
-    → chưa có: sinh mã, lưu mapping với ràng buộc duy nhất
-    → phát hành mã cho đúng bên nhận
+Internal account + defined scope
+    → look up existing mapping
+    → exists: reuse code
+    → missing: generate code, store mapping with uniqueness constraint
+    → issue code to right recipient
 ```
 
-Cần xử lý đồng thời để hai request đầu tiên không tạo ra hai mapping khác nhau cho cùng tài khoản và phạm vi. Kho lưu cần ràng buộc duy nhất theo contract và cơ chế tạo hoặc đọc lại mapping an toàn khi có cạnh tranh.
+Concurrency must be handled so two initial requests do not create two different mappings for the same account and scope. Storage needs uniqueness constraints per contract and safe create-or-read handling under contention.
 
-Mã phải đủ khó đoán, đủ không gian để kiểm soát rủi ro va chạm và không mang thông tin cá nhân trong cấu trúc. Ràng buộc duy nhất ở kho lưu cùng xử lý va chạm vẫn cần thiết; không nên dựa hoàn toàn vào giả định rằng va chạm chắc chắn không bao giờ xảy ra.
+Codes must be sufficiently unpredictable, have a large enough space to control collision risk, and carry no personal data in their structure. Uniqueness constraints at storage plus collision handling remain necessary; do not rely solely on assuming collisions can never happen.
 
-Ưu điểm của cách này là có thể quản lý mapping độc lập với việc đổi thuộc tính hồ sơ. Đổi email không nhất thiết đổi mã. Đổi lại, mapping trở thành dữ liệu quan trọng cần bảo vệ, sao lưu và khôi phục đúng; mất mapping có thể làm người dùng không còn liên kết được với tài khoản ứng dụng cũ.
+The advantage of this approach is managing mappings independently of profile attribute changes. Changing email does not necessarily change the code. In return, the mapping becomes critical data needing protection, backup, and accurate restore; losing mappings can disconnect users from their old application accounts.
 
-### 5.2. Dẫn xuất có khóa theo phạm vi
+### 5.2. Scoped Keyed Derivation
 
-Một hướng khác là dẫn xuất bằng cơ chế có khóa, chẳng hạn HMAC trên đầu vào gồm định danh nội bộ ổn định và phạm vi. Mô hình khái niệm có thể như sau:
+Another approach is keyed derivation, such as HMAC over inputs including a stable internal identifier and scope. A conceptual model might look like:
 
 ```text
 context = EncodeFields(
@@ -118,105 +118,105 @@ context = EncodeFields(
 pseudonym = Base64Url(HMAC-SHA-256(K_version, context))
 ```
 
-Đây là mã giả để giải thích thành phần của thiết kế, không phải hướng dẫn tự triển khai thay một cơ chế OIDC đã có. `EncodeFields` cần có định dạng rõ ràng, không nhập nhằng giữa các trường; nối chuỗi tùy ý có thể làm hai bộ giá trị khác nhau tạo cùng đầu vào. Các phạm vi trong ví dụ phải do thành phần có thẩm quyền xác định, không để bên gọi tùy ý chọn tenant hoặc phạm vi của bên khác.
+This is pseudocode explaining design components, not instructions to roll a custom replacement for an existing OIDC mechanism. `EncodeFields` needs an unambiguous format separating fields cleanly; naive string concatenation can let two distinct tuples produce identical inputs. Scopes in this example must be determined by an authoritative component, never allowing callers to arbitrarily choose another party's tenant or scope.
 
-Khóa `K_version` phải được quản lý như bí mật. Không đặt khóa trong mã nguồn, cấu hình public hoặc log. Khóa dùng cho mục đích này cần được phân tách phù hợp với các mục đích khác; gắn một nhãn mục đích vào đầu vào không thay thế việc quản lý khóa.
+Key `K_version` must be managed as a secret. Never place keys in source code, public config, or logs. Keys used for this purpose need proper separation from other purposes; tagging an input with a purpose label does not replace key management.
 
-HMAC mang tính xác định: cùng khóa và cùng đầu vào tạo cùng kết quả. Do đó, dùng cùng phạm vi cho mọi bên nhận vẫn tạo định danh có thể nối hoạt động. Nếu khóa bị lộ hoặc có một API tùy ý cho phép tra cứu giả danh của bất kỳ người nào, khả năng bảo vệ trước việc đối chiếu cũng suy giảm.
+HMAC is deterministic: the same key and input yield the same output. Thus, using the same scope across all recipients still creates linkable identifiers. If the key leaks or an arbitrary API lets callers look up any person's pseudonym, protection against matching degrades as well.
 
-### 5.3. Vì sao hash email đơn thuần chưa đủ?
+### 5.3. Why Plain Email Hashing Is Insufficient
 
-Một thiết kế như `SHA-256(email)` có hai vấn đề rõ ràng. Thứ nhất, email thường có thể đoán hoặc lấy từ danh sách khác rồi hash để so khớp. Thứ hai, cùng email tạo cùng kết quả ở mọi nơi dùng cùng cách tính, nên có thể nối dữ liệu giữa các ứng dụng.
+A design like `SHA-256(email)` has two obvious flaws. First, emails are often guessable or obtainable from other lists and then hashed to match. Second, the same email yields the same result everywhere using the same calculation, allowing data joining across applications.
 
-Thêm một salt công khai có thể thay đổi điều kiện tính toán nhưng không tự ngăn người có salt thử các email ứng viên. Cần phân biệt salt với khóa bí mật và đánh giá đúng khả năng đối chiếu. Đổi email còn làm kết quả đổi, có thể gây đứt liên kết tài khoản nếu hash đó được dùng làm khóa lâu dài.
+Adding a public salt alters computation conditions yet does not stop someone holding the salt from testing candidate emails. Distinguish salts from secret keys and accurately assess matching feasibility. Changing email also changes the output, which can sever account linkage if that hash serves as a long-term key.
 
-Không nên tự sáng tác thuật toán mật mã hoặc dùng một chuỗi bí mật gắn vào hash như một thay thế tùy ý cho cơ chế đã được phân tích. Với hệ thống thực tế, ưu tiên khả năng sẵn có của nền tảng và thư viện chuẩn, cùng đánh giá phạm vi, vòng đời khóa và mapping.
+Do not invent custom cryptographic schemes or prepend a secret string to a hash as an ad-hoc replacement for analyzed mechanisms. For real systems, prefer built-in platform capabilities and standard libraries alongside evaluations of scope, key lifecycle, and mappings.
 
-## 6. Bảo vệ mapping và giới hạn khả năng nối danh tính
+## 6. Protecting Mappings and Limiting Linkability
 
-### 6.1. Mapping là dữ liệu có giá trị nhận diện
+### 6.1. Mappings Are Identifying Data
 
-Giả sử một dịch vụ giữ bảng sau:
+Suppose a service keeps the following table:
 
-| Phạm vi | Mã giả phát hành | Tài khoản nguồn |
+| Scope | Issued Pseudonym | Source Account |
 |---|---|---|
 | learning | `learning-subject-82` | `internal-account-27` |
 | support | `support-subject-46` | `internal-account-27` |
 | benefits | `benefits-subject-91` | `internal-account-27` |
 
-Bên có quyền đọc đầy đủ bảng này có thể nối cả ba mã về cùng tài khoản. Vì vậy, bảng mapping không phải dữ liệu phụ được phép xuất tự do. Cần giới hạn thao tác đọc, tra cứu ngược, export và sử dụng trong hỗ trợ kỹ thuật.
+Any party authorized to read this full table can tie all three codes to the same account. Therefore, mapping tables are not secondary data free for unrestricted export. Restrict reads, reverse lookups, exports, and technical support usage.
 
-Có thể tách dữ liệu phục vụ nghiệp vụ của từng ứng dụng khỏi thông tin ánh xạ tập trung. Việc ứng dụng đọc mã của chính nó không kéo theo quyền tra cứu mã tại mọi ứng dụng khác. Các thao tác hỗ trợ cần xác định lại chủ thể nên có mục đích, quyền và dấu vết kiểm toán phù hợp.
+Application business data can be separated from centralized mapping info. An application reading its own code does not imply permission to look up codes across all other applications. Support tasks needing to re-identify subjects require appropriate purpose, authorization, and audit trails.
 
-Trong kiến trúc federation có proxy, không nên giả định IdP nguồn luôn nhìn thấy toàn bộ bên nhận cuối. Cần xác định thành phần nào phát mã theo từng chặng và thành phần nào giữ khả năng nối các mã. Ranh giới riêng tư phụ thuộc cả kiến trúc ánh xạ, không chỉ định dạng `sub` cuối cùng.
+In federated architectures with proxies, do not assume the origin IdP always sees every final recipient. Identify which components issue codes per hop and which retain the ability to link codes. Privacy boundaries depend on the entire mapping architecture, not just the final `sub` format.
 
-### 6.2. Định danh tách riêng nhưng thuộc tính vẫn có thể nối lại
+### 6.2. Separate Identifiers Yet Attributes Can Still Link
 
-Hai ứng dụng nhận mã khác nhau nhưng cùng email, số điện thoại và ngày sinh vẫn có thể đối chiếu người dùng. Việc phát pairwise identifier trong trường hợp đó chỉ hạn chế một đường nối, không loại bỏ mọi đường nối.
+Two applications receiving different codes yet the same email, phone number, and date of birth can still match the user. Issuing pairwise identifiers in that case limits only one join path, not all join paths.
 
-NIST SP 800-63C-4 lưu ý rằng các thuộc tính nhận diện đi kèm có thể cho phép các relying party đối chiếu chủ thể dù chúng nhận pairwise pseudonymous identifier khác nhau. Bởi vậy, định danh giả cần đi cùng việc giảm thuộc tính không cần thiết và kiểm soát cách sử dụng dữ liệu. [NIST SP 800-63C-4 — Pairwise Pseudonymous Identifiers](https://pages.nist.gov/800-63-4/sp800-63c.html#pairwise-pseudonymous-identifiers-ppi).
+NIST SP 800-63C-4 notes that accompanying identifying attributes can allow relying parties to correlate subjects even when they receive distinct pairwise pseudonymous identifiers. Accordingly, pseudonyms must accompany removing unnecessary attributes and controlling data usage. [NIST SP 800-63C-4 — Pairwise Pseudonymous Identifiers](https://pages.nist.gov/800-63-4/sp800-63c.html#pairwise-pseudonymous-identifiers-ppi).
 
-Địa chỉ IP, thời điểm giao dịch, mẫu hành vi và dữ liệu do người dùng tự nhập cũng có thể tạo liên kết ngoài identifier. Không nên đưa ra bảo đảm “không thể theo dõi” chỉ vì hai chuỗi mã khác nhau.
+IP addresses, transaction timestamps, behavioral patterns, and user-entered data can also create links outside identifiers. Do not promise "impossible to track" solely because two code strings differ.
 
-## 7. Quản lý vòng đời mà không làm sai liên kết tài khoản
+## 7. Managing Lifecycle Without Breaking Account Linking
 
-### 7.1. Không cấp lại mã cho người khác
+### 7.1. Never Reissue Codes to Another Person
 
-Khi một nhân viên nghỉ việc, mã của tài khoản đó không nên được chuyển cho người mới chỉ vì email công ty hoặc vị trí công việc được tái sử dụng. Nếu ứng dụng giữ lịch sử và quyền theo mã cũ, cấp lại mã có thể làm người mới nhận dữ liệu hoặc quyền của người trước.
+When an employee leaves, their account's code must not be transferred to a newcomer just because the corporate email or job role is reused. If applications tie history and permissions to the old code, reissuing it can give the newcomer the predecessor's data or permissions.
 
-Hệ thống cần xác định định danh nguồn ổn định của chính tài khoản và quy tắc đối với tài khoản tạo lại. Một hồ sơ mới có cùng tên hoặc địa chỉ liên hệ không tự đồng nghĩa với cùng chủ thể cũ. Việc khôi phục hoặc nối lại lịch sử phải có quyết định rõ ràng.
+Systems must define the account's own stable source identifier and rules for recreated accounts. A new profile with the same name or contact address does not automatically mean the same former subject. Restoring or reattaching history requires an explicit decision.
 
-### 7.2. Rotation khóa và thay đổi phạm vi
+### 7.2. Key Rotation and Scope Changes
 
-Với định danh dẫn xuất, thay khóa hoặc thay đầu vào phạm vi có thể làm mã phát hành đổi. Với mapping lưu trữ, thay cấu hình sector hoặc di chuyển issuer cũng có thể yêu cầu một kế hoạch liên kết mới ở bên nhận.
+With derived identifiers, changing keys or scope inputs can alter issued codes. With stored mappings, changing sector configuration or migrating issuers may also require a re-linking plan at recipients.
 
-Trước khi thay đổi, cần kiểm kê ứng dụng đang dùng mã làm khóa, phiên hoặc token còn tồn tại, dữ liệu lịch sử và các quy trình khôi phục. Nếu cần chuyển đổi, phải bảo vệ mapping chuyển tiếp và giới hạn thời gian cũng như chủ thể được dùng nó. Một bảng nối cũ–mới có thể phục hồi khả năng liên kết mà thay đổi mã đang muốn hạn chế.
+Before changing, inventory applications using the code as a key, live sessions or tokens, historical data, and recovery workflows. If migration is needed, protect transition mappings and bound their duration and authorized subjects. An old-to-new bridge table can restore linkability that code changes aimed to restrict.
 
-Rotation không nên được thực hiện bằng cách để người dùng đăng nhập rồi tự tạo tài khoản mới mỗi lần mã đổi. Cũng không nên tự gộp bằng email để che lỗi chuyển đổi. Cần một cơ chế chuyển tài khoản được xác thực và có thể kiểm tra kết quả.
+Rotation must not be handled by letting users sign in and automatically create fresh accounts every time codes change. Nor should merges happen silently by email to paper over migration errors. Use an authenticated account transition mechanism with verifiable outcomes.
 
-### 7.3. Xóa, lưu giữ và khôi phục
+### 7.3. Deletion, Retention, and Restoration
 
-Mapping, log và dữ liệu nghiệp vụ có thể có mục đích cùng vòng đời khác nhau. Cần xác định khi nào còn cần liên kết, khi nào ngừng phát hành mã và cách xử lý các bản sao ở cache, export hoặc backup.
+Mappings, logs, and business data can have distinct purposes and lifecycles. Define when links remain needed, when code issuance stops, and how copies in caches, exports, or backups are handled.
 
-Xóa một mapping không tự làm mọi dữ liệu ở ứng dụng trở thành ẩn danh. Bên nhận có thể đã lưu email, dữ liệu hồ sơ hoặc liên kết khác. Ngược lại, xóa mapping thiếu kế hoạch có thể khiến chủ tài khoản hợp lệ không truy cập được lịch sử của mình hoặc làm công việc điều tra không thể hoàn tất.
+Deleting a mapping does not automatically render all application data anonymous. Recipients may have stored emails, profile fields, or other links. Conversely, unplanned mapping deletion can lock legitimate account owners out of their history or prevent investigations from completing.
 
-Quy trình khôi phục backup phải giữ đúng namespace và liên kết hiện hành. Không được vô tình khôi phục mapping lỗi thời rồi phát cùng một mã cho hai tài khoản khác nhau. Với phương án dẫn xuất, việc sao lưu và khôi phục vật liệu khóa cần theo cơ chế quản lý khóa của hệ thống, không tạo bản sao bí mật tùy tiện để thuận tiện vận hành.
+Backup restoration procedures must preserve current namespaces and links. Never accidentally restore stale mappings and issue the same code to two different accounts. With derived schemes, backing up and restoring key material must follow system key management, avoiding ad-hoc secret copies for operational convenience.
 
-## 8. Tình huống thiết kế một dịch vụ học tập liên kết SSO
+## 8. Design Scenario for an SSO-Linked Learning Service
 
-Giả sử doanh nghiệp dùng một IdP cho cổng học tập và ứng dụng phúc lợi. Cổng học tập cần lưu kết quả lâu dài, còn hai ứng dụng không có nhu cầu nối hành vi của người dùng với nhau.
+Suppose an enterprise uses one IdP for a learning portal and a benefits application. The learning portal needs to store long-term progress, while the two applications have no need to join user behavior together.
 
-Một thiết kế có thể thực hiện theo trình tự:
+A design could proceed in this sequence:
 
-1. Xác định nguồn định danh tài khoản ổn định tại IdP và ranh giới tenant.
-2. Cấu hình phạm vi phát hành mã cho cổng học tập khác phạm vi ứng dụng phúc lợi theo cơ chế được provider hỗ trợ.
-3. Cổng học tập liên kết tài khoản cục bộ bằng issuer và subject đã được xác minh, thay vì dùng email làm khóa duy nhất.
-4. Chỉ phát hành thêm tên hiển thị hoặc thuộc tính thực sự cần cho chức năng của cổng.
-5. Giữ mapping liên kết ở nơi có quyền truy cập phù hợp và không xuất mã của ứng dụng khác cho cổng học tập.
-6. Xác định trước quy trình đổi email, nghỉ việc, quay lại làm việc và thay cấu hình IdP.
+1. Identify the stable account identifier source at the IdP and tenant boundaries.
+2. Configure code issuance scope for the learning portal distinct from the benefits app using provider-supported mechanisms.
+3. Have the learning portal link local accounts using verified issuer and subject instead of using email as sole key.
+4. Release only display name or attributes genuinely needed for the portal's features.
+5. Keep linking mappings in appropriately authorized storage and do not expose other applications' codes to the learning portal.
+6. Pre-define workflows for email changes, offboarding, rehires, and IdP configuration changes.
 
-Kết quả mong muốn là người dùng vẫn thấy đúng lịch sử khi quay lại, trong khi ứng dụng học tập không nhận định danh toàn cục và hồ sơ không cần thiết. Người vận hành vẫn có thể điều tra theo quy trình được cho phép, nhưng không làm mọi nhân viên hỗ trợ có khả năng nối toàn bộ hoạt động giữa hai ứng dụng.
+The desired outcome is that users still see accurate history when returning, while the learning app receives no global identifier or unneeded profiles. Operators can still investigate via authorized workflows without giving every support staffer the ability to correlate all activity between both applications.
 
-Một lỗi cần tránh là cấu hình pairwise rồi vẫn phát email, mã nhân viên và toàn bộ nhóm cho cả hai ứng dụng. Những thuộc tính đó có thể tái tạo khóa liên kết chung, làm giảm lợi ích của việc tách identifier.
+A mistake to avoid is configuring pairwise identifiers while still releasing email, employee ID, and all groups to both applications. Those attributes recreate a shared join key, reducing the benefit of separating identifiers.
 
-## 9. Tự kiểm tra cách hiểu
+## 9. Self-Check
 
-**Thay email bằng UUID có biến mọi dữ liệu thành ẩn danh không?**
+**Does replacing email with a UUID turn all data anonymous?**
 
-Không. UUID vẫn có thể liên kết với hồ sơ, mapping hoặc hành vi. Cần đánh giá cả phạm vi sử dụng và dữ liệu bổ trợ.
+No. A UUID can still link to profiles, mappings, or behavior. Evaluate both usage scope and auxiliary data.
 
-**Hai client OIDC có luôn nhận `sub` khác nhau khi dùng pairwise không?**
+**Do two OIDC clients always receive different `sub` values when using pairwise?**
 
-Không nên mặc định như vậy. Cần xét Sector Identifier và cấu hình thực tế của provider; nhiều client trong cùng sector có thể nhận cùng giá trị.
+Do not assume so. Check Sector Identifier and actual provider configuration; multiple clients in the same sector can receive the same value.
 
-**Có thể dùng định danh giả khó đoán để bỏ kiểm tra quyền trên API không?**
+**Can unpredictable pseudonymous identifiers replace API permission checks?**
 
-Không. Identifier chỉ tham chiếu chủ thể hoặc đối tượng. Xác thực và kiểm tra quyền vẫn phải thực hiện khi truy cập tài nguyên.
+No. Identifiers only reference subjects or objects. Authentication and permission checks must still run when accessing resources.
 
-**Vì sao không nên dẫn xuất mã lâu dài trực tiếp từ email?**
+**Why shouldn't long-lived codes be derived directly from email?**
 
-Email có thể đoán, thay đổi hoặc được cấp lại. Hash không có khóa còn có thể bị đối chiếu với danh sách ứng viên và tạo cùng giá trị giữa các hệ thống.
+Emails can be guessed, changed, or reassigned. Unkeyed hashes can also be matched against candidate lists and produce identical values across systems.
 
-**Thiết kế cần bảo đảm điều gì ngoài việc sinh ra một chuỗi khó đọc?**
+**What must a design ensure besides generating an opaque-looking string?**
 
-Mã phải có phạm vi và vòng đời rõ ràng, giữ đúng liên kết tài khoản, tránh cấp lại sai chủ thể, đồng thời bảo vệ mapping và các thuộc tính đi kèm. Khi đó, pseudonymous identifier hỗ trợ giảm chia sẻ danh tính mà vẫn duy trì xác thực, phân quyền và kiểm toán có căn cứ.
+Codes must have clear scope and lifecycle, preserve accurate account links, avoid reassignment to wrong subjects, and protect mappings plus accompanying attributes. Then pseudonymous identifiers help reduce identity sharing while maintaining grounded authentication, authorization, and auditing.

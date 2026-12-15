@@ -1,68 +1,68 @@
-# Organization identity: mô hình danh tính tổ chức trong IAM
+# Organization Identity: Modeling Organizational Identities in IAM
 
-## 1. Organization identity là gì?
+## 1. What Is Organization Identity?
 
-Trong **Identity and Access Management (IAM)**, *organization identity* là bản ghi định danh một tổ chức hoặc một đơn vị tổ chức có ý nghĩa nghiệp vụ đối với việc xác thực, cấp quyền, quản trị và kiểm toán. Chủ thể được mô tả có thể là công ty, cơ quan, nhà cung cấp, khách hàng doanh nghiệp, đối tác, công ty con hoặc đơn vị nội bộ. Cách hệ thống chọn ranh giới của một “organization” tùy thuộc yêu cầu nghiệp vụ và mô hình ủy quyền của ứng dụng.
+In **Identity and Access Management (IAM)**, *organization identity* is an identity record representing an organization or organizational unit with business significance for authentication, authorization, governance, and auditing. The represented entity may be a company, government agency, vendor, enterprise customer, partner, subsidiary, or internal business unit. How a system defines the boundaries of an "organization" depends on business requirements and the application's authorization model.
 
-Ví dụ, một nền tảng SaaS bán dịch vụ cho doanh nghiệp cần biết:
+For example, a B2B SaaS platform needs to know:
 
-- Công ty **Acme Ltd.** là khách hàng nào, mang mã tổ chức ổn định nào và được phép dùng sản phẩm gì?
-- Những người dùng nào thuộc Acme, ai được Acme bổ nhiệm làm quản trị viên và quyền của họ có giới hạn trong Acme hay không?
-- Acme dùng Identity Provider (IdP) nào để đăng nhập SSO, có cho phép đồng bộ tài khoản qua SCIM không?
-- Khi một nhân viên chuyển công ty hoặc hợp đồng với Acme chấm dứt, làm sao xóa chính xác những quyền gắn với quan hệ đó?
+- Which customer is **Acme Ltd.**, what stable organization identifier does it have, and which products is it permitted to use?
+- Which users belong to Acme, who has Acme appointed as administrators, and are their permissions scoped strictly within Acme?
+- Which Identity Provider (IdP) does Acme use for SSO sign-in, and is account synchronization via SCIM enabled?
+- When an employee changes companies or the contract with Acme ends, how do we accurately remove only the permissions tied to that relationship?
 
-Organization identity giải quyết phần **“tổ chức nào”** trong các quyết định truy cập, bên cạnh **“người/máy nào”**, **“muốn làm gì”** và **“trên tài nguyên nào”**. Đây là thành phần quan trọng của mô hình vòng đời danh tính `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`, đặc biệt khi kết hợp Joiner–Mover–Leaver, IdP, SSO, SCIM, RBAC/ABAC, quản lý tài khoản dịch vụ và kiểm toán quyền tồn dư.
+Organization identity answers the **"which organization"** dimension of access decisions, alongside **"which person/machine,"** **"wants to do what,"** and **"on which resource."** It is a key component of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE` identity lifecycle model, especially when integrating Joiner–Mover–Leaver, IdP, SSO, SCIM, RBAC/ABAC, service account governance, and residual access auditing.
 
-> **Lưu ý thuật ngữ:** “Organization identity” là một khái niệm mô hình hóa; không có một cấu trúc dữ liệu toàn ngành buộc mọi sản phẩm IAM phải dùng. Một số sản phẩm gọi đối tượng tương ứng là *organization*, *company*, *enterprise*, *customer account*, *directory*, *realm* hoặc *tenant*. Cần đọc đúng ngữ nghĩa của từng sản phẩm, tránh coi các tên gọi là tương đương tuyệt đối.
+> **Terminology note:** "Organization identity" is a modeling concept; there is no single industry-wide data structure that every IAM product must use. Some products call the corresponding object *organization*, *company*, *enterprise*, *customer account*, *directory*, *realm*, or *tenant*. Read each product's exact semantics rather than treating these names as absolute equivalents.
 
-## 2. Phân biệt organization, person, account, tenant và domain
+## 2. Distinguishing Organization, Person, Account, Tenant, and Domain
 
-| Khái niệm | Đại diện cho | Ví dụ | Lỗi thiết kế thường gặp |
+| Concept | Represents | Example | Common Design Mistake |
 |---|---|---|---|
-| **Organization identity** | Tổ chức/đơn vị có quan hệ nghiệp vụ và trách nhiệm quản trị | `org_7A31`: Acme Ltd. | Dùng tên hoặc domain làm khóa định danh duy nhất |
-| **Person identity** | Một con người có thể tham gia nhiều tổ chức | `person_28F`: Nguyễn An | Coi mỗi tài khoản ở từng tổ chức là một người hoàn toàn khác |
-| **Membership / affiliation** | Quan hệ của một người hoặc máy với một tổ chức, có trạng thái và phạm vi | An là nhân viên Acme; An tư vấn cho Beta | Gán quyền trực tiếp vào người mà bỏ qua tổ chức đang đại diện |
-| **Account** | Tài khoản đăng nhập hay tài khoản kỹ thuật trong một hệ thống | `an@acme.example` tại IdP | Giả định một identity chỉ có một account |
-| **Tenant** | Ranh giới logic của dữ liệu, cấu hình, vận hành hoặc chính sách trong dịch vụ | Không gian SaaS dành cho Acme | Giả định mỗi pháp nhân phải có chính xác một tenant |
-| **Domain** | Tên miền DNS/email hoặc thuộc tính được kiểm chứng | `acme.example` | Tin rằng sở hữu một domain đồng nghĩa với tư cách pháp nhân hay quyền truy cập |
-| **Role / entitlement** | Vai trò hoặc quyền cụ thể đã được cấp | `ORG_ADMIN`, `invoice.read` | Cấp vai trò toàn nền tảng dù yêu cầu chỉ trong một tổ chức |
+| **Organization identity** | Organization/unit with business relationship and governance responsibility | `org_7A31`: Acme Ltd. | Using display name or domain as the sole unique key |
+| **Person identity** | An individual who may participate in multiple organizations | `person_28F`: Nguyen An | Treating each account in different orgs as a completely separate person |
+| **Membership / affiliation** | Relationship of a person or machine to an organization, with status and scope | An is an Acme employee; An consults for Beta | Assigning permissions directly to the person while ignoring which org they represent |
+| **Account** | Login or technical account within a system | `an@acme.example` in the IdP | Assuming one identity has only one account |
+| **Tenant** | Logical boundary for data, configuration, operations, or policy in a service | SaaS workspace dedicated to Acme | Assuming every legal entity must have exactly one tenant |
+| **Domain** | DNS/email domain or verified attribute | `acme.example` | Believing ownership of a domain equals legal entity status or access rights |
+| **Role / entitlement** | Assigned role or specific permission | `ORG_ADMIN`, `invoice.read` | Granting platform-wide roles when access is needed in only one org |
 
-Những quan hệ trên không nhất thiết là 1–1:
+These relationships are not necessarily 1-to-1:
 
-- Một **organization** có thể có nhiều người dùng, hệ thống và tài khoản dịch vụ.
-- Một **person** có thể thuộc nhiều organization, giữ vai trò khác nhau ở mỗi nơi.
-- Một **organization** có thể dùng nhiều IdP hoặc nhiều tenant; một tenant cũng có thể phục vụ nhiều đơn vị trực thuộc, tùy thiết kế.
-- Nhiều organization có thể chia sẻ domain, và một organization có thể dùng nhiều domain.
-- Một **legal entity** (pháp nhân) có thể chứa nhiều phòng ban; không phải phòng ban nào cũng cần một organization identity độc lập.
+- One **organization** may have many users, systems, and service accounts.
+- One **person** may belong to multiple organizations, holding different roles in each.
+- One **organization** may use multiple IdPs or multiple tenants; conversely, one tenant may serve multiple subsidiaries depending on design.
+- Multiple organizations may share a domain, and one organization may use multiple domains.
+- One **legal entity** may contain many departments; not every department requires an independent organization identity.
 
-Do đó, định danh tổ chức không được suy ra đơn thuần từ `email.endsWith("@acme.example")`, tên hiển thị hay nhóm tài khoản. Các thuộc tính đó có thể là **tín hiệu** để kiểm tra hoặc định tuyến, nhưng quyết định quyền cần dựa trên quan hệ được quản lý bởi nguồn tin cậy và chính sách rõ ràng.
+Accordingly, organization identification must not be inferred solely from `email.endsWith("@acme.example")`, display names, or account groups. Such attributes can serve as **signals** for verification or routing, but access decisions must rely on relationships governed by authoritative sources and explicit policies.
 
-## 3. Khi nào nên mô hình hóa organization identity?
+## 3. When Should Organization Identity Be Modeled?
 
-Một ứng dụng có thể chỉ cần người dùng và vai trò khi phục vụ một nhóm nội bộ nhỏ. Organization identity trở nên cần thiết khi quyền truy cập phụ thuộc vào tổ chức mà chủ thể đang thay mặt:
+An application serving a small internal team may only need users and roles. Organization identity becomes necessary when access depends on which organization a subject is acting on behalf of:
 
-1. **B2B SaaS đa khách hàng:** mỗi doanh nghiệp có người dùng, quản trị viên, dữ liệu, gói dịch vụ và chính sách SSO riêng.
-2. **IAM của tập đoàn:** nhiều công ty con hoặc đơn vị kinh doanh có nguồn HR, chính sách phê duyệt và yêu cầu tuân thủ khác nhau.
-3. **Hệ sinh thái nhà thầu/đối tác:** nhân viên của bên thứ ba truy cập tài nguyên của tổ chức chủ quản theo hợp đồng và người bảo trợ.
-4. **Nền tảng cộng tác liên tổ chức:** một người dùng đồng thời tham gia nhiều workspace, dự án hoặc tổ chức khác nhau.
-5. **Tài khoản máy và tích hợp doanh nghiệp:** ứng dụng, bot hoặc connector thuộc một tổ chức/chủ sở hữu và cần được thu hồi khi mối quan hệ kết thúc.
+1. **Multi-tenant B2B SaaS:** each enterprise customer has its own users, admins, data, subscription tiers, and SSO policies.
+2. **Enterprise conglomerate IAM:** multiple subsidiaries or business units have distinct HR sources, approval chains, and compliance requirements.
+3. **Contractor/partner ecosystems:** third-party staff access host organization resources governed by contracts and sponsors.
+4. **Cross-organization collaboration platforms:** one user simultaneously participates in multiple workspaces, projects, or organizations.
+5. **Machine accounts and enterprise integrations:** apps, bots, or connectors belong to an organization/owner and must be revoked when the relationship ends.
 
-Không nên tạo một organization identity riêng cho mọi nhóm RBAC, tên dự án hoặc tag tùy ý. Chỉ tạo ranh giới tổ chức khi có ý nghĩa ổn định về **quản trị thành viên, quyền sở hữu tài nguyên, chính sách, vòng đời hoặc kiểm toán**. Dự án ngắn hạn thường phù hợp với cấu trúc `project` hoặc `group` dưới một organization hơn.
+Do not create a separate organization identity for every RBAC group, project name, or arbitrary tag. Establish an organization boundary only when it carries stable significance for **membership governance, resource ownership, policies, lifecycle, or auditing**. Short-lived projects typically fit better under a `project` or `group` structure within an organization.
 
-## 4. Mô hình dữ liệu đề xuất
+## 4. Recommended Data Model
 
-Thiết kế thực tế thường tách **Organization**, **Subject**, **Membership**, **Account**, **Resource** và **RoleBinding** thay vì nhét mọi thứ vào một đối tượng user. Mỗi đối tượng có vòng đời riêng.
+Practical designs typically separate **Organization**, **Subject**, **Membership**, **Account**, **Resource**, and **RoleBinding** rather than stuffing everything into a single user object. Each entity has its own lifecycle.
 
 ```mermaid
 erDiagram
-    ORGANIZATION ||--o{ MEMBERSHIP : "co thanh vien"
-    SUBJECT ||--o{ MEMBERSHIP : "tham gia"
-    SUBJECT ||--o{ ACCOUNT : "su dung"
-    ORGANIZATION ||--o{ RESOURCE : "so huu"
-    ORGANIZATION ||--o{ ROLE_BINDING : "phạm vi"
-    MEMBERSHIP ||--o{ ROLE_BINDING : "duoc gan"
-    ACCOUNT }o--|| IDP_CONNECTION : "dang nhap qua"
-    ORGANIZATION ||--o{ IDP_CONNECTION : "cau hinh"
+    ORGANIZATION ||--o{ MEMBERSHIP : "has members"
+    SUBJECT ||--o{ MEMBERSHIP : "participates in"
+    SUBJECT ||--o{ ACCOUNT : "uses"
+    ORGANIZATION ||--o{ RESOURCE : "owns"
+    ORGANIZATION ||--o{ ROLE_BINDING : "scopes"
+    MEMBERSHIP ||--o{ ROLE_BINDING : "assigned"
+    ACCOUNT }o--|| IDP_CONNECTION : "signs in via"
+    ORGANIZATION ||--o{ IDP_CONNECTION : "configures"
     ORGANIZATION {
         string org_id PK
         string display_name
@@ -107,28 +107,28 @@ erDiagram
     }
 ```
 
-Sơ đồ là **một lựa chọn thiết kế minh họa**, không phải schema SCIM hay schema IAM bắt buộc. Đặc biệt, quan hệ `ACCOUNT → IDP_CONNECTION` không phải lúc nào cũng có: tài khoản local không có IdP, một chủ thể có thể dùng nhiều cơ chế đăng nhập và liên kết thực tế cần định danh của nhà cung cấp. Hệ thống phức tạp có thể thêm `organization_hierarchy`, `tenant`, `contract`, `credential`, `approval`, `policy` hoặc bảng quyền cấp trực tiếp.
+This diagram is **one illustrative design choice**, not a mandatory SCIM or IAM schema. Specifically, the `ACCOUNT → IDP_CONNECTION` link is not always present: local accounts have no IdP, a subject may use multiple login methods, and real linkages require provider-specific identifiers. Complex systems may add `organization_hierarchy`, `tenant`, `contract`, `credential`, `approval`, `policy`, or direct permission grant tables.
 
-### 4.1. Những trường quan trọng của organization
+### 4.1. Key Organization Fields
 
-| Trường gợi ý | Ý nghĩa | Nguyên tắc quản lý |
+| Suggested Field | Meaning | Governance Principle |
 |---|---|---|
-| `orgId` | ID bất biến dùng cho liên kết và kiểm toán | Không tái sử dụng ID sau giải thể hoặc đóng tài khoản |
-| `displayName` | Tên tổ chức hiển thị | Có thể đổi; không dùng làm khóa cấp quyền |
-| `organizationType` | Ví dụ `CUSTOMER`, `PARTNER`, `INTERNAL_UNIT` | Phải có định nghĩa nghiệp vụ rõ ràng |
-| `status` | `PENDING`, `ACTIVE`, `SUSPENDED`, `OFFBOARDING`, `CLOSED` | Trạng thái phải ảnh hưởng đến quyền hiệu lực theo chính sách |
-| `parentOrgId` | Tổ chức cha nếu có cấu trúc phân cấp | Không tự động thừa kế mọi quyền từ cha sang con |
-| `owner / sponsor` | Bên chịu trách nhiệm quan hệ và vòng đời | Xác minh quyền của người/chủ thể thực hiện thay đổi |
-| `sourceSystem / sourceRef` | Nguồn có thẩm quyền và mã đối soát | Phân biệt mã nội bộ với mã từ ERP/CRM/HRIS |
-| `verifiedDomains` | Danh sách domain đã chứng minh quyền kiểm soát | Quản lý ngày xác minh và kiểm tra lại khi cần |
-| `lifecycleDates` | Ngày bắt đầu, hết hợp đồng, đóng quan hệ | Không mặc định vô thời hạn cho đối tác/nhà thầu |
-| `policyVersion` | Phiên bản chính sách áp dụng | Hỗ trợ truy vết và đối soát sự thay đổi quyền |
+| `orgId` | Immutable ID used for linking and auditing | Never reuse IDs after dissolution or account closure |
+| `displayName` | Organization display name | Mutable; never use as an authorization key |
+| `organizationType` | e.g., `CUSTOMER`, `PARTNER`, `INTERNAL_UNIT` | Must have clear business definitions |
+| `status` | `PENDING`, `ACTIVE`, `SUSPENDED`, `OFFBOARDING`, `CLOSED` | Status must affect effective permissions per policy |
+| `parentOrgId` | Parent organization if hierarchical | Do not automatically inherit all rights from parent to child |
+| `owner / sponsor` | Party accountable for relationship and lifecycle | Verify authority of subjects making changes |
+| `sourceSystem / sourceRef` | Authoritative source and reconciliation ID | Distinguish internal IDs from ERP/CRM/HRIS IDs |
+| `verifiedDomains` | List of domains with proven control | Track verification dates and re-verify when needed |
+| `lifecycleDates` | Start date, contract expiry, relationship close date | Never default to indefinite for partners/contractors |
+| `policyVersion` | Applicable policy version | Supports traceability and reconciling permission changes |
 
-Chỉ lưu dữ liệu pháp lý, thuế, đăng ký kinh doanh hoặc thông tin liên hệ nhạy cảm nếu thật sự cần; giới hạn người đọc, mục đích sử dụng và thời gian lưu giữ.
+Store legal, tax, business registration, or sensitive contact data only when genuinely necessary; restrict readers, usage purposes, and retention durations.
 
-### 4.2. Tách thành viên khỏi người dùng
+### 4.2. Separating Membership from the User
 
-Ví dụ một người tham gia hai tổ chức:
+Example of one person participating in two organizations:
 
 ```json
 {
@@ -153,25 +153,25 @@ Ví dụ một người tham gia hai tổ chức:
 }
 ```
 
-Đây là JSON minh họa mô hình nghiệp vụ, **không phải payload chuẩn SCIM**. Khi hợp đồng Beta hết hạn, IAM thu hồi `mem_002` và những quyền/credential gắn với quan hệ đó, trong khi `mem_001` có thể tiếp tục hoạt động. Gắn tất cả quyền vào `subjectId` mà không lưu `membershipId` sẽ khó phân biệt quyền nào thuộc tổ chức nào.
+This JSON illustrates the business model, **not a standard SCIM payload**. When the Beta contract expires, IAM revokes `mem_002` along with credentials/permissions tied to that relationship, while `mem_001` can remain active. Attaching all permissions directly to `subjectId` without `membershipId` makes it hard to tell which rights belong to which organization.
 
-### 4.3. Định danh bền vững và liên kết bên ngoài
+### 4.3. Persistent Identifiers and External Links
 
-Tổ chức nội bộ nên có `orgId` ổn định; mã ngoài được lưu theo cặp **namespace + external ID**. Ví dụ: `(CRM, 7931)` và `(ERP, 7931)` chưa chắc là cùng tổ chức. Một tổ chức đổi tên, đổi domain hoặc đổi hệ thống CRM vẫn giữ `orgId` nội bộ, còn các ánh xạ nguồn được cập nhật và kiểm toán.
+Internal organizations should have a stable `orgId`; external IDs should be stored as **namespace + external ID** pairs. For example, `(CRM, 7931)` and `(ERP, 7931)` are not necessarily the same organization. An organization that changes its name, domain, or CRM system keeps its internal `orgId` while source mappings are updated and audited.
 
-IdP và ứng dụng đích cũng có ID riêng. Với OpenID Connect, một danh tính người dùng thường được xác định trong ngữ cảnh nhà phát hành bằng cặp `iss` + `sub`; không nên dựa vào email làm định danh liên kết chắc chắn. Với SAML, định danh subject cần được xử lý theo hợp đồng và định dạng của đối tác. Khi dùng chung một IdP cho nhiều tổ chức, vẫn phải xác định **membership và phạm vi tổ chức** riêng.
+IdPs and target apps also maintain their own IDs. In OpenID Connect, a user identity is typically identified within an issuer's context by the `(iss, sub)` pair; never rely on email as a guaranteed linking identifier. In SAML, subject identifiers must follow federation agreements and formats. Even when multiple organizations share one IdP, **memberships and organization scopes** must still be resolved separately.
 
-## 5. Tổ chức, tenant và ranh giới dữ liệu
+## 5. Organization, Tenant, and Data Boundaries
 
-**Tenant** là ranh giới cô lập trong hệ thống phần mềm, còn **organization** là thực thể nghiệp vụ có danh tính và quan hệ. Hai khái niệm thường cùng xuất hiện nhưng không đồng nhất:
+A **tenant** is an isolation boundary within a software system, whereas an **organization** is a business entity with an identity and relationships. The two often appear together but are not identical:
 
-- **Một organization → một tenant:** mô hình đơn giản cho SaaS B2B, mỗi khách hàng có không gian dữ liệu riêng.
-- **Một organization → nhiều tenant:** khách hàng có tenant kiểm thử/sản xuất hoặc tách khu vực pháp lý.
-- **Nhiều organization → một tenant:** tập đoàn có các công ty con trong cùng môi trường nhưng cần phân cấp chính sách và quyền sở hữu.
+- **One organization → one tenant:** straightforward model for B2B SaaS where each customer gets a dedicated data space.
+- **One organization → multiple tenants:** a customer maintains separate test/production tenants or legal region isolation.
+- **Multiple organizations → one tenant:** a corporate group has subsidiaries in one shared environment requiring policy and ownership scoping.
 
-Quyết định tách tenant phải dựa trên yêu cầu bảo mật, lưu trú dữ liệu, vận hành và hợp đồng. Dù dùng mô hình nào, `orgId` trong quyền truy cập phải được ràng buộc với tài nguyên và **được xác minh phía máy chủ**.
+Tenant separation decisions must reflect security, data residency, operational, and contractual requirements. Regardless of model, `orgId` in access rights must bind to resources and be **verified server-side**.
 
-### Ví dụ kiểm tra truy cập có phạm vi tổ chức
+### Example Organization-Scoped Access Check
 
 ```text
 function canReadInvoice(actor, activeMembership, invoice):
@@ -188,61 +188,61 @@ function canReadInvoice(actor, activeMembership, invoice):
     return evaluateOtherPolicies(actor, invoice)
 ```
 
-Đây là giả mã để minh họa **kiểm tra theo membership và quyền sở hữu tài nguyên**, không phải mã triển khai hoàn chỉnh. Các hệ thống thực tế phải kiểm tra phiên/token, chính sách ABAC, trạng thái tenant, quyền sở hữu đã xác minh, truy cập chéo tổ chức được cấp rõ ràng và các giới hạn khác.
+This pseudocode illustrates **checking membership and resource ownership**, not complete production code. Real systems must validate sessions/tokens, ABAC policies, tenant state, verified ownership, explicitly granted cross-org access, and other constraints.
 
-**Không tin giá trị `orgId` từ request** như bằng chứng người dùng có quyền trong tổ chức đó. `GET /orgs/{orgId}/invoices/{id}` chỉ nêu ngữ cảnh mà client yêu cầu; backend phải đối chiếu actor với membership, quyền cụ thể và `ownerOrgId` của hóa đơn. Nếu bỏ qua một trong các kiểm tra, có thể xảy ra lỗi truy cập ngang tenant (*cross-tenant access* hoặc dạng IDOR/BOLA).
+**Never trust an `orgId` value from a request** as proof the user has rights in that organization. `GET /orgs/{orgId}/invoices/{id}` only expresses the context the client is asking for; the backend must verify the actor against membership, specific permissions, and the invoice's `ownerOrgId`. Skipping any of these checks risks *cross-tenant access* vulnerabilities (such as IDOR/BOLA).
 
-## 6. Quyền quản trị tổ chức và mô hình ủy quyền
+## 6. Organization Administrative Rights and Delegation Model
 
-Tổ chức có thể tự quản lý thành viên, nhưng cần phân biệt **quản trị nền tảng**, **quản trị tổ chức** và **thành viên thông thường**.
+Organizations may self-manage members, but **platform administration**, **organization administration**, and **regular membership** must be separated.
 
-| Vai trò | Phạm vi thông thường | Ví dụ quyền |
+| Role | Typical Scope | Example Permissions |
 |---|---|---|
-| **Platform administrator** | Nền tảng theo chính sách vận hành | Quản lý tenant, cấu hình cấp nền tảng, hỗ trợ kỹ thuật có kiểm soát |
-| **Organization owner** | Một tổ chức xác định | Quản lý cấu hình tổ chức, phê duyệt quản trị viên, điều phối chuyển quyền sở hữu |
-| **Organization administrator** | Một tổ chức xác định | Quản lý thành viên, nhóm, gói SSO/SCIM trong phạm vi được giao |
-| **Member / project role** | Một tổ chức hoặc một dự án | Xem/sửa tài nguyên theo role và thuộc tính |
-| **External auditor** | Phạm vi kiểm toán được cấp | Đọc báo cáo, không tự nâng quyền hoặc thay đổi thành viên |
+| **Platform administrator** | Platform-wide per operations policy | Manage tenants, platform configuration, controlled technical support |
+| **Organization owner** | A specific organization | Manage org settings, approve admins, coordinate ownership transfer |
+| **Organization administrator** | A specific organization | Manage members, groups, SSO/SCIM plans within assigned scope |
+| **Member / project role** | An organization or project | View/edit resources per role and attributes |
+| **External auditor** | Granted audit scope | Read reports; cannot escalate own privileges or alter members |
 
-Ví dụ một *role binding* cần có ít nhất `subject/membership`, `role`, `scopeOrgId`, nguồn cấp và thời hạn nếu có. Cùng một người có thể là `ORG_ADMIN` ở Acme nhưng chỉ là `REPORT_VIEWER` ở Beta. Phần mềm không được hiểu `ORG_ADMIN` là quyền quản trị toàn bộ tenant khác hoặc toàn nền tảng.
+For instance, a *role binding* needs at least `subject/membership`, `role`, `scopeOrgId`, issuance source, and expiration if applicable. The same person may be `ORG_ADMIN` at Acme while only `REPORT_VIEWER` at Beta. Software must never interpret `ORG_ADMIN` as authority over other tenants or the entire platform.
 
-Việc bổ nhiệm hoặc thu hồi quản trị viên tổ chức nên có **kiểm tra thẩm quyền**, ghi nhật ký, và với quyền nhạy cảm có phê duyệt hoặc xác thực tăng cường. Khi quản trị viên cuối cùng rời tổ chức, cần quy trình khôi phục có xác minh để tránh tổ chức bị khóa quản trị hoặc bị chiếm quyền bởi người không đủ thẩm quyền.
+Appointing or revoking organization admins should enforce **authority checks**, logging, and, for sensitive privileges, approval or step-up authentication. When the last admin leaves an organization, a verified recovery workflow is needed to avoid administrative lockout or unauthorized takeover.
 
-## 7. Organization identity trong IdP, SSO và SCIM
+## 7. Organization Identity in IdP, SSO, and SCIM
 
-### 7.1. Thiết lập quan hệ tin cậy với IdP
+### 7.1. Establishing Trust Relationships with an IdP
 
-Một khách hàng doanh nghiệp có thể dùng IdP riêng để nhân viên đăng nhập vào SaaS bằng SAML hoặc OIDC. Để gắn lần đăng nhập với đúng organization, hệ thống cần:
+An enterprise customer may use its own IdP for employees to sign in to a SaaS app via SAML or OIDC. To tie logins to the right organization, the system must:
 
-1. Định danh và xác minh tổ chức chịu trách nhiệm cấu hình liên kết.
-2. Thiết lập cấu hình kết nối với issuer/metadata, certificate hoặc khóa phù hợp, endpoint và chính sách xác thực.
-3. Xác định phương pháp chọn kết nối lúc đăng nhập (org slug, cấu hình tenant, domain discovery có kiểm tra, hoặc lựa chọn tổ chức).
-4. Liên kết subject từ IdP với tài khoản/person theo quy tắc đáng tin cậy và kiểm soát chống liên kết nhầm.
-5. Kiểm tra membership, trạng thái organization, quyền hiện hành và điều kiện truy cập trước khi cấp phiên ứng dụng.
+1. Identify and verify the organization authorized to configure the connection.
+2. Configure the connection with issuer/metadata, appropriate certificates or keys, endpoints, and authentication policies.
+3. Define how the connection is selected at sign-in (org slug, tenant config, verified domain discovery, or organization picker).
+4. Link the IdP subject to the account/person using reliable rules and safeguards against mis-linking.
+5. Verify membership, organization status, current permissions, and access conditions before issuing an application session.
 
-**SSO xác thực người dùng qua quan hệ liên kết**; nó không tự xác nhận người dùng vẫn được tổ chức cho phép truy cập mọi tài nguyên. Cơ chế cấp quyền, rà soát nhóm, ngừng thành viên và thu hồi phiên vẫn phải tồn tại.
+**SSO authenticates users across a trust relationship**; it does not automatically confirm the user is still permitted to access every resource in the organization. Authorization, group reviews, membership termination, and session revocation must still operate.
 
-Ví dụ, `an@acme.example` đăng nhập thành công qua IdP của Acme, nhưng membership ở Acme đã hết hạn. Ứng dụng phải từ chối truy cập vào tài nguyên Acme hoặc yêu cầu quy trình khôi phục hợp lệ; không cấp quyền chỉ vì IdP gửi assertion/token hợp lệ.
+For example, `an@acme.example` signs in successfully through Acme's IdP, yet their Acme membership has expired. The application must deny access to Acme resources or require valid restoration; never grant access merely because the IdP sent a valid assertion/token.
 
-### 7.2. SCIM quản lý tài khoản và nhóm
+### 7.2. SCIM for Account and Group Management
 
-SCIM (System for Cross-domain Identity Management) thường cung cấp tài nguyên **User** và **Group** để đồng bộ danh tính, trạng thái và nhóm giữa hệ thống nguồn và ứng dụng đích. Việc một SaaS có đối tượng `Organization` trong dữ liệu nội bộ **không có nghĩa SCIM chuẩn mặc định sẽ tạo hay xóa organization đó**.
+SCIM (System for Cross-domain Identity Management) typically exposes **User** and **Group** resources to synchronize identities, statuses, and groups between a source system and target applications. Having an internal `Organization` object in SaaS **does not mean standard SCIM will create or delete that organization by default**.
 
-Trong triển khai B2B, SaaS có thể ánh xạ **một kết nối SCIM đã được cấp quyền** tới `orgId` tương ứng. Khi nhận thao tác tạo, cập nhật hoặc vô hiệu hóa User/Group, dịch vụ áp dụng thay đổi trong đúng phạm vi tổ chức mà kết nối này được phép quản lý. Cần xử lý thận trọng khi cùng một người xuất hiện trong nhiều organization để tránh xóa nhầm danh tính hoặc quyền của tổ chức khác.
+In B2B setups, SaaS can map **an authorized SCIM connection** to its corresponding `orgId`. Upon receiving User/Group create, update, or disable calls, the service applies changes strictly within the organization scope that connection is authorized to manage. Handle users appearing in multiple organizations carefully to avoid accidentally deleting identities or rights belonging to another organization.
 
-Những điểm cần bảo vệ:
+Key protections:
 
-- Token của kết nối provisioning có phạm vi tổ chức, quyền tối thiểu, cơ chế xoay vòng và thu hồi.
-- Ánh xạ `externalId` được lưu theo namespace của kết nối, không coi nó duy nhất trên toàn nền tảng.
-- Hỗ trợ đồng bộ trạng thái khóa/mở và nhóm theo khả năng thực tế của nhà cung cấp.
-- Thay đổi nhóm hoặc `active=false` phải được **đối soát với quyền hiệu lực** trên ứng dụng đích.
-- Ghi lại lỗi đồng bộ, sự kiện lặp, dữ liệu mâu thuẫn và thời gian chưa xử lý.
+- Provisioning connection tokens must be org-scoped, least-privilege, rotatable, and revocable.
+- `externalId` mappings must be scoped per connection namespace rather than assumed globally unique across the platform.
+- Support lock/unlock and group sync aligned with actual provider capabilities.
+- Group changes or `active=false` must be **reconciled against effective permissions** on the target application.
+- Log sync errors, duplicate events, conflicting data, and unresolved backlogs.
 
-## 8. RBAC, ABAC và quan hệ tổ chức
+## 8. RBAC, ABAC, and Organizational Relationships
 
-Với **RBAC**, mỗi membership được gán vai trò trong phạm vi một tổ chức hoặc tài nguyên. Với **ABAC**, chính sách có thể dùng `subject.orgId`, loại hợp đồng, trạng thái thành viên, chủ sở hữu tài nguyên, độ nhạy dữ liệu và ngữ cảnh truy cập.
+With **RBAC**, each membership is assigned roles scoped to an organization or resource. With **ABAC**, policies can evaluate `subject.orgId`, contract type, membership status, resource owner, data classification, and access context.
 
-Ví dụ điều kiện quản lý dữ liệu đối tác:
+Example condition for managing partner documents:
 
 ```text
 ALLOW actor TO read partnerDocument
@@ -253,114 +253,114 @@ IF actor.membership.status == ACTIVE
    AND actor.session.meetsRequiredAssurance == true
 ```
 
-Quy tắc này chỉ minh họa; **một tổ chức có chung domain hoặc là công ty mẹ** không đương nhiên được đọc tài liệu của tất cả tổ chức con. Nếu doanh nghiệp cần truy cập chéo tổ chức, nên mô hình hóa **quan hệ ủy quyền rõ ràng**, giới hạn tài nguyên và thời hạn, có người chấp thuận và nhật ký kiểm toán.
+This rule is illustrative only; **sharing a domain or being a parent company** does not automatically grant read access to all child organizations' documents. If cross-organization access is required, model an **explicit delegation relationship** with bounded resources, duration, approver, and audit logs.
 
-### Chính sách thừa kế trong phân cấp tổ chức
+### Inheritance Policies in Organizational Hierarchies
 
 ```mermaid
 flowchart TD
     H[Global Holding] --> A[Acme Manufacturing]
     H --> B[Acme Logistics]
-    A --> X[Dự án Alpha]
-    A --> Y[Dự án Beta]
+    A --> X[Project Alpha]
+    A --> Y[Project Beta]
 ```
 
-Sơ đồ thể hiện phân cấp nghiệp vụ, **không ngầm biểu thị thừa kế quyền**. Nếu nhóm quản trị tập đoàn cần xem báo cáo ở các công ty con, quyền đó phải được mô tả bằng chính sách được kiểm soát; nếu dữ liệu bị hạn chế theo pháp nhân, quốc gia hoặc hợp đồng, một vai trò cấp cha chưa chắc được cấp quyền.
+This diagram shows business hierarchy, **not implicit permission inheritance**. If headquarters governance needs to view subsidiary reports, that access must be expressed via controlled policies; if data is restricted by legal entity, country, or contract, a parent-level role might not be authorized.
 
-## 9. Vòng đời organization identity và Joiner–Mover–Leaver
+## 9. Organization Identity Lifecycle and Joiner–Mover–Leaver
 
-Vòng đời **tổ chức** và vòng đời **thành viên** liên quan nhưng cần quản lý riêng. Một tổ chức có thể hoạt động nhiều năm, trong khi từng nhân viên/nhà thầu liên tục gia nhập, chuyển vai trò và rời đi.
+The **organization** lifecycle and **member** lifecycle are related but must be managed separately. An organization may operate for years while individual employees and contractors continuously join, change roles, and leave.
 
-### 9.1. Vòng đời tổ chức tham khảo
+### 9.1. Reference Organization Lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: Đăng ký / tạo quan hệ
-    Pending --> Active: Xác minh và phê duyệt
-    Active --> Active: Đổi tên / domain / cấu hình / hợp đồng
-    Active --> Suspended: Tạm dừng do chính sách
-    Suspended --> Active: Khôi phục đã xác minh
-    Active --> Offboarding: Kết thúc quan hệ
-    Suspended --> Offboarding: Kết thúc quan hệ
-    Offboarding --> Closed: Thu hồi, bàn giao và đối soát
+    [*] --> Pending: Register / create relationship
+    Pending --> Active: Verify and approve
+    Active --> Active: Rename / domain / config / contract change
+    Active --> Suspended: Policy-driven suspension
+    Suspended --> Active: Verified restoration
+    Active --> Offboarding: Terminate relationship
+    Suspended --> Offboarding: Terminate relationship
+    Offboarding --> Closed: Revoke, hand over, and reconcile
     Closed --> [*]
 ```
 
-Tên trạng thái và điều kiện chuyển trạng thái là gợi ý để thiết kế. `Suspended` có thể cần chặn truy cập mà vẫn giữ dữ liệu chờ xử lý; `Closed` phải tuân thủ chính sách lưu trữ và không tự động xóa mọi bằng chứng kiểm toán.
+State names and transitions are design suggestions. `Suspended` may need to block access while preserving data pending resolution; `Closed` must comply with retention policies without automatically purging all audit evidence.
 
-### 9.2. Joiner: thêm thành viên vào tổ chức
+### 9.2. Joiner: Adding a Member to an Organization
 
-1. Xác minh nguồn có thẩm quyền: HRIS của tổ chức, bộ phận quản lý hợp đồng hoặc quản trị viên tổ chức đủ quyền.
-2. Xác định hoặc liên kết person/subject hiện có; tránh tạo bản ghi trùng do thay đổi email.
-3. Tạo membership theo `orgId`, loại quan hệ, ngày bắt đầu/kết thúc, chủ bảo trợ nếu có.
-4. Xác định quyền nền bằng RBAC/ABAC, kiểm tra xung đột phân tách nhiệm vụ (SoD) và yêu cầu phê duyệt.
-5. Cấp tài khoản/quyền tại IdP, ứng dụng, nhóm SCIM hoặc connector thích hợp; kích hoạt đúng thời điểm.
-6. Kiểm tra truy cập thực tế theo tổ chức và lưu bằng chứng đối soát.
+1. Verify the authoritative source: the organization's HRIS, contract management team, or an authorized org admin.
+2. Locate or link an existing person/subject; avoid creating duplicate records due to email changes.
+3. Create the membership with `orgId`, relationship type, start/end dates, and sponsor if applicable.
+4. Determine baseline permissions via RBAC/ABAC, check Separation of Duties (SoD) conflicts, and require approvals.
+5. Provision accounts/rights in the IdP, applications, SCIM groups, or connectors; activate at the effective time.
+6. Verify actual organization-scoped access and record reconciliation evidence.
 
-Với B2B SaaS, nhân viên Acme gia nhập có thể cần **membership Acme** và quyền trong SaaS, nhưng không cần tạo một person hoàn toàn mới nếu họ đã có identity toàn cục hợp lệ. Việc liên kết identity phải có kiểm tra chống chiếm quyền tài khoản.
+In B2B SaaS, a newly hired Acme employee may need an **Acme membership** and SaaS permissions without creating an entirely new person record if they already have a valid global identity. Identity linking must include checks against account takeover.
 
-### 9.3. Mover: thay đổi vai trò hoặc tổ chức
+### 9.3. Mover: Changing Roles or Organizations
 
-**Mover trong cùng organization:** người dùng từ `REPORT_VIEWER` lên `BILLING_EDITOR`. IAM tính lại quyền hiện hành, thu hồi quyền cũ không còn cần, kiểm tra SoD, cấp quyền mới sau phê duyệt và đối soát.
+**Mover within the same organization:** a user moves from `REPORT_VIEWER` to `BILLING_EDITOR`. IAM recomputes effective permissions, revokes unneeded old rights, checks SoD, grants new approved rights, and reconciles.
 
-**Mover giữa các organization:** người dùng từ Acme sang Beta. Nếu đây là hai pháp nhân hoặc hai khách hàng độc lập, hệ thống cần xác định membership cũ kết thúc và membership mới bắt đầu theo đúng thời điểm; không mặc định chuyển toàn bộ vai trò, dữ liệu hay các ngoại lệ cũ. Có thể vẫn giữ person identity, nhưng quyền phải được tính **theo từng quan hệ tổ chức**.
+**Mover across organizations:** a user moves from Acme to Beta. If these are two independent legal entities or customers, the system must end the old membership and start the new one at their respective effective times; never blindly carry over old roles, data, or exceptions. The person identity may remain, while permissions are computed **per organizational relationship**.
 
-**Tái cơ cấu/sáp nhập:** hai organization hợp nhất hoặc tách thành nhiều đơn vị. Không nên đơn thuần đổi `orgId` trên hàng triệu bản ghi hay ghép tenant khi chưa xác định chủ sở hữu dữ liệu, phân vùng bảo mật, quyền thừa kế, hợp đồng và yêu cầu kiểm toán. Cần kế hoạch ánh xạ ID cũ–mới, chuyển tài nguyên theo chính sách và kiểm chứng quyền tồn dư.
+**Restructuring/mergers:** two organizations merge or split into multiple units. Do not simply rewrite `orgId` across millions of records or merge tenants without settling data ownership, security boundaries, inherited permissions, contracts, and audit needs. Execute an old-to-new ID mapping plan, migrate resources per policy, and verify residual access.
 
-### 9.4. Leaver: rời một tổ chức
+### 9.4. Leaver: Leaving an Organization
 
-Khi thành viên rời Acme, IAM phải xử lý **quyền phát sinh từ membership Acme**:
+When a member leaves Acme, IAM must handle **permissions stemming from the Acme membership**:
 
-- Khóa hoặc kết thúc membership trong Acme theo thời điểm hiệu lực.
-- Thu hồi role binding, nhóm, quyền trực tiếp và phiên ứng dụng liên quan tới Acme.
-- Thu hồi thông tin xác thực riêng hoặc token có phạm vi Acme; kiểm tra truy cập local, API và tài khoản đặc quyền.
-- Bàn giao tài nguyên, quyền quản trị và quyền sở hữu của người rời đi cho chủ thể được chỉ định.
-- Đối soát hệ thống đích và xử lý lỗi provisioning chưa hoàn tất.
+- Lock or terminate the Acme membership at the effective timestamp.
+- Revoke role bindings, groups, direct grants, and application sessions associated with Acme.
+- Revoke dedicated credentials or Acme-scoped tokens; check local access, API access, and privileged accounts.
+- Hand over resources, admin rights, and ownership from the departing user to a designated successor.
+- Reconcile target systems and remediate incomplete deprovisioning failures.
 
-Nếu người đó đồng thời thuộc Beta, **không được vô hiệu hóa toàn cục** làm mất quyền Beta chỉ vì họ rời Acme, trừ khi chính sách hoặc sự kiện nguồn thực sự yêu cầu kết thúc person/account toàn cục. Ngược lại, nếu người đó rời hoàn toàn khỏi tổ chức và không còn quan hệ hợp lệ nào, IAM có thể phải vô hiệu hóa tài khoản trung tâm cùng các phiên/token và kênh truy cập còn tồn tại.
+If that person also belongs to Beta, **never perform a global disable** that breaks Beta access just because they left Acme, unless policy or the source event genuinely terminates the global person/account. Conversely, if they leave the entire organization with no valid relationships remaining, IAM may need to disable the central account alongside any remaining sessions, tokens, and access channels.
 
-### 9.5. Leaver ở cấp tổ chức: offboarding đối tác/khách hàng
+### 9.5. Organization-Level Leaver: Offboarding a Partner or Customer
 
-Khi doanh nghiệp ngừng hợp tác với một organization, cần kiểm kê **tất cả thành viên, tài khoản, dữ liệu, kết nối SSO/SCIM, API key, bot, service account, tích hợp và quyền chia sẻ** thuộc phạm vi của tổ chức đó. Quy trình có thể gồm khóa đăng nhập, dừng provisioning, thu hồi credential, bàn giao hoặc xuất dữ liệu theo hợp đồng, xử lý dữ liệu lưu giữ, kết thúc các kết nối tin cậy và đối soát quyền trên hệ thống đích.
+When discontinuing cooperation with an organization, inventory **all members, accounts, data, SSO/SCIM connections, API keys, bots, service accounts, integrations, and shared permissions** within that organization's scope. Offboarding may include locking logins, halting provisioning, revoking credentials, transferring or exporting data per contract, enforcing retention, terminating trust connections, and reconciling permissions across target systems.
 
-Không nên xóa organization quá sớm khiến mất bằng chứng về quyền sở hữu hoặc truy cập trong quá khứ. Chính sách phải phân biệt **khóa truy cập**, **kết thúc quan hệ**, **lưu trữ hồ sơ** và **xóa dữ liệu đúng thời hạn**.
+Avoid deleting the organization too early and losing historical ownership or access evidence. Policies must distinguish **blocking access**, **terminating relationships**, **archiving records**, and **deleting data on schedule**.
 
-## 10. Danh tính phi con người thuộc tổ chức
+## 10. Organization-Owned Non-Human Identities
 
-Organization identity cũng là ngữ cảnh quản trị cho **service account**, bot, tích hợp API, workload identity, máy chủ hoặc agent tự động. Danh tính loại này nên có:
+Organization identity also governs **service accounts**, bots, API integrations, workload identities, hosts, and automated agents. These identities should track:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `ownerOrgId` | Tổ chức chịu trách nhiệm ứng dụng hoặc workload |
-| `responsibleTeam` / `sponsor` | Đội hoặc người có quyền xét duyệt và bàn giao |
-| `purpose` | Mục đích kỹ thuật và tài nguyên được truy cập |
-| `credentialType` | Ví dụ workload federation, chứng chỉ, token, bí mật ứng dụng |
-| `entitlements` | Quyền thực tế, tách rõ môi trường và phạm vi tổ chức |
-| `expiration/reviewDate` | Ngày cần thu hồi, gia hạn hoặc rà soát |
-| `lastUsedAt` | Tín hiệu phát hiện danh tính không còn hoạt động |
+| `ownerOrgId` | Organization accountable for the application or workload |
+| `responsibleTeam` / `sponsor` | Team or person authorized for approvals and handover |
+| `purpose` | Technical purpose and accessed resources |
+| `credentialType` | e.g., workload federation, certificate, token, application secret |
+| `entitlements` | Actual rights, clearly separating environments and org scope |
+| `expiration/reviewDate` | Date for revocation, renewal, or review |
+| `lastUsedAt` | Signal for detecting inactive identities |
 
-Ví dụ một connector đồng bộ hóa hóa đơn của Acme dùng service identity `svc_acme_invoice_sync`. Khi quản trị viên phụ trách nghỉ việc, không nhất thiết xóa ngay connector. Cần chuyển chủ sở hữu có thẩm quyền, rà soát quyền và **luân chuyển bí mật đã có thể bị biết**, sau đó tiếp tục hoặc chấm dứt dịch vụ theo nhu cầu. Khi Acme bị offboard hoàn toàn, tất cả token và quyền của connector trong phạm vi Acme phải được thu hồi.
+For example, an Acme invoice sync connector uses service identity `svc_acme_invoice_sync`. When the managing admin leaves, do not necessarily delete the connector immediately. Transfer ownership to an authorized custodian, review rights, **rotate secrets that might have been known**, and continue or retire the service as needed. When Acme is completely offboarded, all tokens and rights of the connector within Acme's scope must be revoked.
 
-Với kiến trúc hỗ trợ **workload identity federation** hoặc credential ngắn hạn, có thể giảm phụ thuộc vào khóa tĩnh. Tuy nhiên, điều đó không thay thế việc quản lý chủ sở hữu tổ chức, quan hệ tin cậy và thu hồi quyền của workload.
+Architectures supporting **workload identity federation** or short-lived credentials reduce static key reliance. Still, this does not replace managing organizational ownership, trust relationships, and workload permission revocation.
 
-## 11. Xác minh tổ chức và bảo vệ quan hệ tin cậy
+## 11. Verifying Organizations and Protecting Trust Relationships
 
-Tạo một organization record bằng API chưa đồng nghĩa tổ chức đó được **xác minh**. Mức xác minh phụ thuộc mục đích: có thể là xác minh quyền quản lý một tenant, quyền sở hữu domain, hợp đồng đã ký hoặc tư cách pháp lý. Cần phân biệt:
+Creating an organization record via API does not mean the organization is **verified**. Verification rigor depends on purpose: verifying tenant management rights, domain ownership, signed contracts, or legal status. Distinguish:
 
-- **Domain verification:** chứng minh bên đăng ký đang kiểm soát DNS/domain theo cơ chế xác minh; không tự chứng minh tư cách đại diện pháp lý cho mọi hành động.
-- **Business/contract verification:** xác minh tổ chức, đại diện, người bảo trợ và quyền ký kết theo quy trình nghiệp vụ phù hợp.
-- **IdP federation trust:** xác minh cấu hình liên kết, issuer, khóa/chứng chỉ, người quản trị kết nối và phạm vi tổ chức được phép cấp phát người dùng.
-- **Membership approval:** xác minh một cá nhân hoặc workload thực sự được tổ chức cho phép tham gia; điều này độc lập với việc biết email cùng domain.
+- **Domain verification:** proves the registrant controls DNS/domain per verification protocol; does not automatically prove legal representation for all actions.
+- **Business/contract verification:** verifies the organization, representative, sponsor, and signing authority through proper business workflows.
+- **IdP federation trust:** verifies connection configuration, issuer, keys/certificates, connection admins, and the org scope allowed to provision users.
+- **Membership approval:** verifies an individual or workload is genuinely permitted to join the organization; independent of merely having an email on the domain.
 
-Một số tấn công phổ biến là **chiếm domain/tenant**, **đăng ký nhầm domain dùng chung**, **liên kết tài khoản theo email chưa xác minh**, **thay đổi cấu hình IdP trái phép** và **cấp vai trò tổ chức qua dữ liệu do client tự khai**. Các thao tác nhạy cảm như thay IdP, bổ nhiệm owner, xác minh domain hoặc bật provisioning nên yêu cầu chủ thể có thẩm quyền, xác thực phù hợp, ghi nhật ký và kiểm tra lại khi có sự kiện rủi ro.
+Common attacks include **domain/tenant hijacking**, **improperly claiming shared public domains**, **linking accounts via unverified emails**, **unauthorized IdP config changes**, and **assigning org roles from client-supplied claims**. Sensitive operations like changing the IdP, appointing owners, verifying domains, or enabling provisioning should require authorized actors, strong authentication, logging, and risk-triggered re-verification.
 
-Ngoài ra, tổ chức có thể đổi tên, bị mua lại hoặc ngừng sở hữu domain. Do đó, trạng thái `verifiedDomains` phải có vòng đời và quy trình rà soát; không được dùng một lần xác minh cũ như bằng chứng bất biến mãi mãi.
+Furthermore, organizations can rename, get acquired, or lose domain ownership. Thus `verifiedDomains` requires a lifecycle and review process; never treat one past verification as permanent immutable proof.
 
-## 12. Đối soát, kiểm toán và phát hiện quyền tồn dư
+## 12. Reconciliation, Auditing, and Detecting Residual Access
 
-Đối với organization identity, câu hỏi kiểm toán không chỉ là “ai đang có quyền?” mà là **“ai được tổ chức nào cấp quyền, trong phạm vi nào, dựa trên nguồn nào và quyền đó còn hợp lệ không?”**.
+For organization identities, audit questions go beyond "who has access?" to **"who was granted what rights by which organization, in what scope, from which source, and is that access still valid?"**
 
-Một bản ghi audit hữu ích khi thay đổi membership hoặc role binding cần ghi:
+A useful audit record when changing memberships or role bindings logs:
 
 ```json
 {
@@ -379,72 +379,72 @@ Một bản ghi audit hữu ích khi thay đổi membership hoặc role binding 
 }
 ```
 
-Đây là ví dụ dữ liệu kiểm toán ứng dụng, không phải định dạng chuẩn của giao thức SCIM. Không đưa bí mật, access token hay thông tin cá nhân không cần thiết vào log; áp dụng quyền đọc, thời gian lưu giữ và bảo vệ tính toàn vẹn của bằng chứng.
+This illustrates application audit data, not a standard SCIM payload. Exclude secrets, access tokens, and unnecessary personal data from logs; enforce read access controls, retention periods, and evidence integrity protections.
 
-Các hoạt động kiểm soát nên bao gồm:
+Control activities should include:
 
-1. **Reconciliation:** so sánh organization/membership/role binding được phép với tài khoản và quyền thực có tại từng ứng dụng. Tìm tài khoản mồ côi và quyền còn sót sau Mover/Leaver.
-2. **Access review:** để chủ quyền hoặc quản trị viên đủ thẩm quyền rà soát thành viên, người dùng ngoài tổ chức, quyền quản trị, quyền xuyên tenant và quyền trực tiếp.
-3. **Recertification:** xác nhận định kỳ các quyền nhạy cảm, tài khoản đối tác và service identity; ghi rõ quyết định duy trì/thu hồi, người quyết định, thời điểm.
-4. **Event monitoring:** theo dõi đổi owner, thêm domain, thay IdP, bật SCIM, tạo API key, truy cập khác thường và thất bại thu hồi quyền.
-5. **Exception handling:** các hệ thống thiếu connector hoặc thu hồi thất bại phải có ticket, người xử lý, hạn khắc phục và bằng chứng đóng lỗi.
+1. **Reconciliation:** compare authorized organizations/memberships/role bindings with actual accounts and permissions in each app. Identify orphan accounts and leftover rights after Mover/Leaver.
+2. **Access review:** have authorized owners or admins review members, external users, admin roles, cross-tenant rights, and direct grants.
+3. **Recertification:** periodically recertify sensitive rights, partner accounts, and service identities; record keep/revoke decisions, deciders, and timestamps.
+4. **Event monitoring:** track owner changes, domain additions, IdP changes, SCIM enablement, API key creation, anomalous access, and revocation failures.
+5. **Exception handling:** systems lacking connectors or experiencing revocation failures must generate tickets with an owner, SLA, and closure evidence.
 
-### Chỉ số vận hành đề xuất
+### Suggested Operational Metrics
 
-| Chỉ số | Định nghĩa thực tế | Tác dụng |
+| Metric | Practical Definition | Purpose |
 |---|---|---|
-| Số membership hết hạn còn active | Quan hệ quá `validUntil` nhưng hệ thống vẫn cho phép truy cập | Phát hiện rủi ro nhà thầu/đối tác còn quyền |
-| Thời gian thu hồi quyền theo organization | Từ thời điểm kết thúc quan hệ đến khi xác nhận thu hồi tại hệ thống đích | Đo độ trễ và SLA thu hồi |
-| Số role binding thiếu owner/phê duyệt | Quyền được cấp nhưng không truy vết được nguồn hợp lệ | Cảnh báo quyền ngoài quy trình |
-| Số service identity không có chủ sở hữu | Bot/key/connector không còn nhóm quản trị chịu trách nhiệm | Ưu tiên rà soát và chuyển chủ |
-| Số truy cập xuyên tenant bị chặn | Quyết định từ chối khi actor yêu cầu tài nguyên không thuộc phạm vi | Phát hiện sai cấu hình, lỗi ứng dụng hoặc thăm dò |
-| Số sai lệch sau provisioning | Quyền dự kiến khác quyền thực tế tại ứng dụng đích | Đánh giá chất lượng connector và đối soát |
+| Active expired memberships | Relationships past `validUntil` still permitting access | Detects lingering contractor/partner rights |
+| Organization-scoped revocation time | From relationship termination until revocation confirmed at target systems | Measures latency and revocation SLA |
+| Role bindings lacking owner/approval | Granted permissions untraceable to a valid source | Flags out-of-process grants |
+| Unowned service identities | Bots/keys/connectors lacking an accountable admin team | Prioritizes review and ownership transfer |
+| Blocked cross-tenant accesses | Denials when an actor requests an out-of-scope resource | Detects misconfigs, app bugs, or probing |
+| Post-provisioning drift count | Expected rights differing from actual rights at target apps | Evaluates connector and reconciliation quality |
 
-Số lượng truy cập bị chặn tự nó không chứng minh có tấn công; cần xem ngữ cảnh, xu hướng và nguồn phát sinh trước khi kết luận.
+Blocked access counts alone do not prove an attack; evaluate context, trends, and sources before drawing conclusions.
 
-## 13. Tình huống thực tế: một người, hai tổ chức
+## 13. Practical Scenario: One Person, Two Organizations
 
-Giả sử **An** là nhân viên công ty **Acme** và làm nhà tư vấn có thời hạn cho **Beta** trên cùng một nền tảng B2B:
+Suppose **An** is an employee at **Acme** and a fixed-term consultant for **Beta** on the same B2B platform:
 
-| Thời điểm | Sự kiện | Trạng thái mong muốn |
+| Time | Event | Desired State |
 |---|---|---|
-| T1 | Acme mời An gia nhập | `person_28F` có membership Acme, quyền `REPORT_VIEWER` trong `org_acme` |
-| T2 | Beta phê duyệt hợp đồng tư vấn | Tạo membership Beta riêng, quyền `PROJECT_CONTRIBUTOR` chỉ trong `org_beta` |
-| T3 | An đăng nhập SSO qua Acme | Ứng dụng xác thực An và kiểm tra membership trước khi cho xem tài nguyên Acme hoặc Beta |
-| T4 | Hợp đồng tư vấn Beta kết thúc | Thu hồi membership, nhóm, token và role binding Beta; membership Acme vẫn hợp lệ |
-| T5 | An rời Acme | Thu hồi các quyền còn lại của Acme, vô hiệu hóa các tài khoản/phiên liên quan; đối soát xem còn quan hệ hợp lệ nào khác không |
+| T1 | Acme invites An to join | `person_28F` has Acme membership, `REPORT_VIEWER` role in `org_acme` |
+| T2 | Beta approves consulting contract | Separate Beta membership created, `PROJECT_CONTRIBUTOR` role strictly in `org_beta` |
+| T3 | An signs in via Acme SSO | App authenticates An and checks membership before showing Acme or Beta resources |
+| T4 | Beta consulting contract ends | Beta membership, groups, tokens, and role bindings revoked; Acme membership remains valid |
+| T5 | An leaves Acme | Remaining Acme rights revoked, related accounts/sessions disabled; check if any other valid relationships remain |
 
-Một thiết kế sai có thể đặt `person_28F.role = "ADMIN"` ở cấp toàn hệ thống hoặc vô hiệu hóa toàn bộ person ngay tại T4. Thiết kế đúng ràng buộc role theo `(subject, membership, org, resource)` và hiểu rõ sự khác nhau giữa **kết thúc quan hệ với một tổ chức** và **kết thúc danh tính trên toàn nền tảng**.
+A flawed design might set `person_28F.role = "ADMIN"` platform-wide or disable the entire person at T4. A sound design binds roles to `(subject, membership, org, resource)` and distinguishes **ending a relationship with one organization** from **terminating an identity across the entire platform**.
 
-Trong ví dụ T3, nếu truy cập Beta được phép thông qua danh tính đăng nhập Acme thì phải có **quy tắc liên kết tài khoản và tin cậy rõ ràng**; không tự coi việc đăng nhập Acme là bằng chứng Beta đã cấp quyền.
+In T3, if Beta access is permitted via an Acme login identity, **explicit account-linking and trust rules** must exist; never treat signing into Acme as proof that Beta granted access.
 
-## 14. Các trường hợp biên cần thiết kế trước
+## 14. Edge Cases to Design For in Advance
 
-| Tình huống | Nguy cơ | Cách giải quyết |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Đổi tên pháp nhân hoặc thương hiệu | Mất liên kết khi khóa theo tên | Giữ `orgId`, cập nhật thuộc tính và lịch sử tên |
-| Đổi domain hoặc IdP | Người cũ không đăng nhập được; người khác bị liên kết nhầm | Xác minh thay đổi, migrate liên kết danh tính có kiểm soát, rà soát trust |
-| Nhiều công ty con một tenant | Quyền từ công ty A lộ dữ liệu công ty B | Role binding theo `orgId`/resource, không thừa kế tùy tiện |
-| Một người đồng thời ở hai tổ chức | Thu hồi nhầm toàn cục khi rời một tổ chức | Membership có ID và lifecycle độc lập |
-| Nhà thầu hết hạn nhưng người bảo trợ đã nghỉ | Quyền tồn dư vì không có người theo dõi | Chủ sở hữu dự phòng, mốc hết hạn và thông báo/thu hồi tự động |
-| Sáp nhập hoặc chia tách tổ chức | Dữ liệu và quyền bị chuyển ồ ạt, sai phạm vi | Ánh xạ identity/tài nguyên, duyệt chính sách, đối soát sau migration |
-| Quản trị viên cuối cùng nghỉ việc | Không còn người hợp lệ quản trị tenant | Quy trình kế nhiệm/khôi phục có xác minh mạnh |
-| SCIM bị ngắt hoặc token hết hạn | Quyền cũ không được thu hồi | Phát hiện lỗi, retry, ticket, đối soát hệ thống đích |
-| Xóa organization khi còn dữ liệu cần lưu | Mất bằng chứng kiểm toán hoặc vi phạm nghĩa vụ lưu giữ | Khóa truy cập trước, lưu dữ liệu theo chính sách rồi mới xóa khi hợp lệ |
-| Bot do nhân viên rời đi tạo | Credential tiếp tục tồn tại không chủ | Chuyển owner, luân chuyển credential, thu hồi nếu hết nhu cầu |
+| Legal or brand rename | Broken links when keyed by name | Keep immutable `orgId`; update attributes and name history |
+| Domain or IdP change | Existing users locked out; others mis-linked | Verify change, migrate identity links cleanly, review trust |
+| Multiple subsidiaries in one tenant | Company A's permissions expose Company B's data | Bind roles by `orgId`/resource; no arbitrary inheritance |
+| One person in two orgs simultaneously | Accidental global revocation when leaving one org | Separate membership IDs and independent lifecycles |
+| Contractor expires after sponsor left | Residual access with no one monitoring | Backup owners, expiry dates, and automated alerts/revocation |
+| Org merger or split | Data and rights moved wholesale out of scope | Map identities/resources, approve policies, reconcile post-migration |
+| Last admin departs | No valid admin remains to manage tenant | Strong, verified succession/recovery workflow |
+| SCIM disconnects or token expires | Old rights fail to revoke | Error detection, retries, ticketing, target-system reconciliation |
+| Deleting org while data must be retained | Loss of audit evidence or retention violations | Lock access first, retain data per policy, delete only when eligible |
+| Bot created by a departing employee | Unowned credentials persist | Transfer owner, rotate credentials, revoke if unneeded |
 
-## 15. Checklist cho người thiết kế IAM
+## 15. Checklist for IAM Designers
 
-Khi bổ sung organization identity vào hệ thống, hãy tự kiểm tra:
+When adding organization identity to a system, verify:
 
-1. **Ngữ nghĩa:** “organization” đại diện cho pháp nhân, đơn vị nội bộ, khách hàng hay không gian quản trị? Ranh giới này có được mô tả nhất quán không?
-2. **Định danh:** Có `orgId` bất biến, nguồn có thẩm quyền và ánh xạ ID bên ngoài không? Đổi tên/email/domain có làm đổi ID không?
-3. **Quan hệ:** Có mô hình membership nhiều–nhiều, ngày hiệu lực, trạng thái và người bảo trợ không? Một person có thể thuộc nhiều organization an toàn không?
-4. **Quyền:** Role và entitlement có được gắn với organization/resource cụ thể không? Có chính sách cho truy cập xuyên tenant và phân cấp tổ chức không?
-5. **Liên kết:** Cấu hình IdP/SSO/SCIM được ràng buộc với đúng organization chưa? Đổi issuer, domain và administrator có kiểm soát không?
-6. **Vòng đời:** Joiner cấp đúng quyền, Mover bỏ quyền cũ, Leaver thu hồi theo quan hệ; tổ chức bị đóng có xử lý toàn bộ account, nhóm, bot, token và dữ liệu không?
-7. **Kiểm toán:** Có thể chứng minh quyền được cấp bởi ai, trên cơ sở nào, trong tổ chức nào và đã thực sự bị thu hồi ở hệ thống đích chưa?
+1. **Semantics:** Does "organization" represent a legal entity, internal unit, customer, or governance space? Is the boundary defined consistently?
+2. **Identifiers:** Are there immutable `orgId`s, authoritative sources, and external ID mappings? Do name/email/domain changes alter IDs?
+3. **Relationships:** Is there a many-to-many membership model with effective dates, status, and sponsors? Can one person safely belong to multiple organizations?
+4. **Permissions:** Are roles and entitlements scoped to specific organizations/resources? Are cross-tenant and hierarchy policies explicit?
+5. **Integrations:** Are IdP/SSO/SCIM configs bound to the right organizations? Are issuer, domain, and admin changes controlled?
+6. **Lifecycle:** Does Joiner grant exact rights, Mover drop old rights, and Leaver revoke by relationship? Does org closure handle all accounts, groups, bots, tokens, and data?
+7. **Auditing:** Can you prove who granted permissions, on what basis, in which organization, and that they were genuinely revoked at target systems?
 
-### Ghi nhớ
+### Key Takeaway
 
-**Organization identity xác định tổ chức và ngữ cảnh quản trị của một quyền truy cập; membership xác định chủ thể có quan hệ gì với tổ chức đó.** Tách riêng person, account, membership, organization, tenant và role binding giúp mô hình IAM xử lý đúng người dùng đa tổ chức, SSO/SCIM, RBAC/ABAC và danh tính phi con người. Trong Joiner–Mover–Leaver, thay đổi quan hệ với một tổ chức phải dẫn đến thay đổi quyền đúng phạm vi, có bằng chứng đối soát, để hạn chế quyền truy cập tồn dư mà không làm gián đoạn những quan hệ hợp lệ khác.
+**Organization identity defines the organizational and governance context of an access right; membership defines the subject's relationship to that organization.** Separating person, account, membership, organization, tenant, and role bindings enables the IAM model to handle multi-organization users, SSO/SCIM, RBAC/ABAC, and non-human identities accurately. In Joiner–Mover–Leaver, changes to an organizational relationship must trigger appropriately scoped permission changes with reconciliation evidence, curbing residual access without disrupting other valid relationships.

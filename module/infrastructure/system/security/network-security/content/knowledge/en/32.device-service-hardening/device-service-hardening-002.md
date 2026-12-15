@@ -1,265 +1,265 @@
-# Tắt dịch vụ và port không cần thiết
+# Disabling Unnecessary Services and Ports
 
-## 1. Vì sao tắt dịch vụ và cổng dư thừa là một biện pháp hardening quan trọng?
+## 1. Why Is Disabling Redundant Services and Ports an Important Hardening Measure?
 
-Một máy chủ, router, switch, firewall, thiết bị Wi-Fi, VPN gateway hay workload trên cloud có thể chạy nhiều dịch vụ ngoài nhiệm vụ chính. Mỗi dịch vụ có khả năng nhận kết nối từ mạng tạo thêm một điểm có thể bị dò quét, khai thác lỗ hổng, dùng mật khẩu yếu hoặc lạm dụng cấu hình. **Giảm số dịch vụ và cổng truy cập không cần thiết** giúp thu hẹp *attack surface* (bề mặt tấn công), đơn giản hóa chính sách firewall và làm cho hoạt động giám sát bất thường rõ ràng hơn.
+A server, router, switch, firewall, Wi-Fi appliance, VPN gateway, or cloud workload may run many services beyond its primary mission. Every service capable of accepting network connections creates another point that can be scanned, exploited via vulnerabilities, targeted with weak passwords, or abused through misconfigurations. **Reducing unnecessary services and accessible ports** narrows the *attack surface*, simplifies firewall policies, and makes anomaly monitoring clearer.
 
-Ví dụ, một máy chủ ứng dụng chỉ cung cấp HTTPS trên TCP/443 có thể vẫn chạy Telnet (23), FTP (21), dịch vụ chia sẻ tệp SMB (445), web quản trị mặc định trên 8080 hoặc tác nhân thử nghiệm trên 9090. Nếu những dịch vụ này không phục vụ chức năng đã được phê duyệt, việc để chúng hoạt động tạo rủi ro không tương xứng với giá trị.
+For example, an application server providing only HTTPS on TCP/443 might still be running Telnet (23), FTP (21), SMB file sharing (445), a default web admin interface on 8080, or a test agent on 9090. If these services do not serve an approved function, leaving them active introduces risk disproportionate to their value.
 
-Tuy nhiên, **không phải mọi cổng đang mở đều không cần thiết**, và cũng không được tắt hàng loạt chỉ vì cổng không quen thuộc. DNS, DHCP, NTP, VPN, SSH, SNMP, BGP, RADIUS, dịch vụ xác thực, giám sát hoặc sao lưu có thể là thành phần bắt buộc tùy vai trò thiết bị. Hardening phải dựa trên mục đích kinh doanh, bản đồ phụ thuộc, điểm quản trị và khả năng khôi phục.
+However, **not every open port is unnecessary**, and services must not be disabled wholesale just because a port is unfamiliar. DNS, DHCP, NTP, VPN, SSH, SNMP, BGP, RADIUS, authentication services, monitoring, or backups may be mandatory components depending on device role. Hardening must be grounded in business purpose, dependency mapping, management points, and recoverability.
 
-Trong module **SECURITY_NETWORK_SECURITY**, chủ đề này liên kết trực tiếp với phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, mạng không dây và cloud: thiết bị chỉ cung cấp các dịch vụ đúng vai trò; các lớp mạng chỉ cho phép những luồng cần thiết; hệ thống giám sát nhận biết khi bề mặt tấn công thay đổi.
+Within the **SECURITY_NETWORK_SECURITY** module, this topic connects directly to network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, wireless networks, and cloud: devices expose only role-appropriate services; network layers permit only necessary flows; monitoring systems detect when the attack surface changes.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt dịch vụ đang chạy, socket lắng nghe, cổng được cho phép qua firewall và cổng nhìn thấy từ một vị trí mạng.
-- Lập danh mục dịch vụ, xác định bên sử dụng, phụ thuộc và mức độ cần thiết trước khi thay đổi.
-- Tắt dịch vụ dư thừa hoặc hạn chế phạm vi tiếp cận dịch vụ cần thiết trên Linux, Windows, thiết bị mạng và môi trường cloud.
-- Kiểm tra cả TCP, UDP, IPv4, IPv6, các interface, các vùng mạng và cơ chế tự khởi động lại.
-- Thực hiện thay đổi có lưu cấu hình, giám sát, kế hoạch rollback và bằng chứng xác minh.
+- Distinguish between running services, listening sockets, firewall-permitted ports, and ports visible from a specific network vantage point.
+- Inventory services and determine consumers, dependencies, and necessity before making changes.
+- Disable redundant services or restrict reachability of necessary services on Linux, Windows, network devices, and cloud environments.
+- Check TCP, UDP, IPv4, IPv6, interfaces, network zones, and auto-restart mechanisms.
+- Execute changes with configuration backups, monitoring, rollback plans, and verification evidence.
 
-## 2. Phân biệt service, port và quyền truy cập qua mạng
+## 2. Distinguishing Services, Ports, and Network Access Permissions
 
-**Dịch vụ (service)** là chương trình hoặc tính năng cung cấp một chức năng: web server, DNS resolver, SSH daemon, API quản trị, VPN server. **Port TCP/UDP** là số hiệu đầu cuối vận chuyển trong một giao thức; một port có thể được nhiều ứng dụng sử dụng ở các IP, giao thức hoặc thời điểm khác nhau. Trong bài này, “port” nghĩa là **cổng logic lớp vận chuyển**, không phải cổng vật lý Ethernet trên switch.
+A **service** is a program or feature providing a function: web server, DNS resolver, SSH daemon, management API, VPN server. A **TCP/UDP port** is a transport-layer endpoint number within a protocol; a single port can be used by different applications across different IPs, protocols, or times. In this lesson, “port” means a **logical transport-layer port**, not a physical Ethernet port on a switch.
 
-Một dịch vụ có thể chạy nhưng không mở cổng mạng (chỉ dùng IPC/socket Unix); có thể lắng nghe trên \`127.0.0.1\` nhưng không trên địa chỉ LAN; hoặc có cổng đang lắng nghe nhưng bị firewall chặn từ một vùng mạng. Một cổng bị firewall “đóng” đối với người dùng Internet chưa chắc đã đóng đối với VLAN quản trị hoặc một workload cùng subnet.
+A service may run without opening a network port (using only IPC/Unix sockets); it may listen on `127.0.0.1` but not on the LAN address; or a port may be listening yet blocked by a firewall from a given network zone. A port that is “closed” by a firewall to Internet users is not necessarily closed to the management VLAN or a workload on the same subnet.
 
-| Trạng thái | Ý nghĩa | Điều cần kiểm chứng |
+| State | Meaning | What Must Be Verified |
 |---|---|---|
-| Service đã cài đặt | Gói/tính năng có trên hệ thống | Có đang chạy, tự khởi động hay có thể được kích hoạt khi có yêu cầu không? |
-| Service đang chạy | Tiến trình/tính năng hoạt động | Có bind TCP/UDP, Unix socket hoặc mở kết nối outbound không? |
-| TCP **LISTEN** | Một tiến trình chờ kết nối tại địa chỉ và port | Bind vào loopback, IP riêng, mọi interface hay IPv6? |
-| UDP socket bind | Có ứng dụng nhận datagram trên địa chỉ/port | UDP không có trạng thái LISTEN giống TCP; phải quan sát ứng dụng và luồng thực tế |
-| Firewall **allow** | Một quy tắc có thể cho phép lưu lượng khớp điều kiện | Còn quy tắc khác, thứ tự xử lý, deny, NAT, zone hoặc ACL không? |
-| Cổng **open** trong kết quả quét | Có phản hồi phù hợp từ vị trí máy quét tại thời điểm quét | Có phải dịch vụ mong đợi và có quyền truy cập đúng đối tượng không? |
-| Cổng **filtered / open\|filtered** | Bị lọc hoặc không thể kết luận rõ từ phản hồi | Không đồng nghĩa dịch vụ đã dừng; UDP thường khó kết luận hơn TCP |
-| Không thấy cổng từ Internet | Internet không tiếp cận được trong phép kiểm tra | Cần kiểm tra riêng east-west, VPN, mạng quản trị, IPv6 và đường cloud |
+| Service installed | Package/feature exists on the system | Is it running, auto-starting, or triggerable on demand? |
+| Service running | Process/feature is active | Does it bind TCP/UDP, a Unix socket, or open outbound connections? |
+| TCP **LISTEN** | A process awaits connections at an address and port | Bound to loopback, private IP, all interfaces, or IPv6? |
+| UDP socket bind | An application receives datagrams on an address/port | UDP has no LISTEN state like TCP; inspect applications and actual flows |
+| Firewall **allow** | A rule may permit traffic matching conditions | Are there other rules, rule ordering, denies, NAT, zones, or ACLs? |
+| Port **open** in scan results | Expected response received from scanner location at scan time | Is it the expected service and accessible only to authorized subjects? |
+| Port **filtered / open\|filtered** | Filtered or inconclusive from responses | Does not mean the service is stopped; UDP is harder to conclude than TCP |
+| Port unseen from Internet | Internet cannot reach it during the test | Separately verify east-west, VPN, management network, IPv6, and cloud paths |
 
-### Ba câu hỏi phải trả lời riêng
+### Three Questions to Answer Separately
 
-1. **Dịch vụ có cần tồn tại không?** Nếu không, ưu tiên dừng, tắt khởi động hoặc gỡ tính năng theo quy trình.
-2. **Nếu cần, nó có cần được truy cập qua mạng không?** Nếu không, cấu hình chỉ lắng nghe trên loopback hoặc Unix socket.
-3. **Nếu cần truy cập mạng, ai được phép kết nối?** Hạn chế theo nguồn, zone, identity, thiết bị, giao thức, cổng và thời gian phù hợp.
+1. **Does the service need to exist?** If not, prioritize stopping, disabling startup, or uninstalling the feature per process.
+2. **If needed, does it need network accessibility?** If not, configure it to listen only on loopback or a Unix socket.
+3. **If network access is required, who is permitted to connect?** Restrict by source, zone, identity, device, protocol, port, and time as appropriate.
 
-Một chính sách firewall chặn inbound chỉ giảm khả năng tiếp cận; **không loại bỏ** mã dễ bị khai thác, tác vụ nền, lỗi cấu hình hoặc nguy cơ khi attacker đã ở bên trong. Ngược lại, dừng dịch vụ mà không sửa một allow rule quá rộng có thể khiến cổng mở lại khi service được cài lại hoặc khởi chạy từ một cơ chế khác.
+An inbound-blocking firewall policy only reduces reachability; it **does not eliminate** exploitable code, background tasks, misconfigurations, or risks once an attacker is inside. Conversely, stopping a service without tightening an overly broad allow rule can leave the port exposed again if the service is reinstalled or launched by another mechanism.
 
-## 3. Xác định cổng và dịch vụ nào thực sự cần
+## 3. Determining Which Ports and Services Are Truly Needed
 
-Thay vì dùng danh sách cổng “xấu” áp dụng cho mọi hệ thống, hãy xây dựng **baseline theo vai trò**.
+Rather than applying a static “bad ports” list across every system, build a **role-based baseline**.
 
-| Loại tài sản | Dịch vụ có thể cần | Dịch vụ cần xem xét loại bỏ/hạn chế nếu không có chức năng tương ứng |
+| Asset Type | Potentially Needed Services | Services to Consider Removing / Restricting If Function Is Unused |
 |---|---|---|
-| Reverse proxy / web frontend | TCP/443 từ client; TCP/80 chỉ khi phục vụ redirect hoặc HTTP cần thiết; kênh health check nội bộ | Telnet, FTP, SSH mở toàn Internet, dashboard debug/public, database port |
-| Máy chủ ứng dụng | Kết nối inbound từ proxy đến port ứng dụng; kết nối outbound đúng backend | RDP/SMB/debug console mở cho mọi subnet; agent thử nghiệm |
-| Database | Port DB từ application tier/replica/backup được phê duyệt | Port DB từ Internet hoặc VLAN người dùng; web admin mặc định |
-| DNS resolver nội bộ | TCP/UDP 53 từ client được phép và upstream cần thiết | Recursive DNS cho Internet công cộng nếu không được thiết kế phục vụ public |
-| VPN gateway | Giao thức/cổng VPN theo sản phẩm, luồng xác thực và quản trị được bảo vệ | Telnet/HTTP quản trị, dịch vụ thử nghiệm, SSH quản trị từ mạng ngoài không giới hạn |
-| Router/switch/firewall | Routing protocol, NTP, AAA, SSH/HTTPS quản trị hoặc SNMPv3 theo thiết kế | Telnet, HTTP không mã hóa, SNMPv1/v2c khi không cần, FTP/TFTP server trái nhu cầu |
-| Máy người dùng | Client outbound; một số agent quản trị theo chính sách | RDP/SMB server hoặc dịch vụ chia sẻ không cần; cơ chế phát hiện tự động trong vùng không tin cậy |
-| Workload/container | Port ứng dụng đã định nghĩa; health/metrics chỉ trong vùng giám sát | Runtime API, Docker daemon API, debug/profiler, metrics hoặc kubelet endpoint công khai |
+| Reverse proxy / web frontend | TCP/443 from clients; TCP/80 only for redirects or required HTTP; internal health checks | Telnet, FTP, SSH open to the entire Internet, debug/public dashboards, database ports |
+| Application server | Inbound connections from proxy to app port; outbound connections to approved backends | RDP/SMB/debug consoles open to all subnets; test agents |
+| Database | DB port from approved application tier/replicas/backups | DB port from Internet or user VLANs; default web admin |
+| Internal DNS resolver | TCP/UDP 53 from permitted clients and required upstreams | Recursive DNS for the public Internet if not designed for public service |
+| VPN gateway | Product VPN protocols/ports, authentication flows, and protected management | Telnet/HTTP admin, test services, unrestricted external management SSH |
+| Router/switch/firewall | Routing protocols, NTP, AAA, SSH/HTTPS management or SNMPv3 by design | Telnet, unencrypted HTTP, SNMPv1/v2c when unneeded, unauthorized FTP/TFTP servers |
+| User workstation | Outbound clients; selected management agents per policy | Unneeded RDP/SMB servers or sharing services; auto-discovery in untrusted zones |
+| Workload/container | Defined application ports; health/metrics only in monitoring zone | Runtime API, Docker daemon API, debug/profiler, public metrics or kubelet endpoints |
 
-Bảng trên là ví dụ; cổng cụ thể và phụ thuộc thực tế thay đổi theo sản phẩm, kiến trúc và chính sách. **Không tắt TCP/53 chỉ vì DNS thường dùng UDP**: DNS có thể cần TCP cho phản hồi lớn, zone transfer được phân quyền và các cơ chế giao thức. Tương tự, NTP/123, DHCP/67–68, Kerberos/88, LDAP/636, BGP/179 hoặc các cổng VPN có thể rất quan trọng ở thiết bị phù hợp.
+The table above is illustrative; exact ports and actual dependencies vary by product, architecture, and policy. **Do not disable TCP/53 simply because DNS usually uses UDP**: DNS may need TCP for large responses, authorized zone transfers, and protocol mechanisms. Likewise, NTP/123, DHCP/67–68, Kerberos/88, LDAP/636, BGP/179, or VPN ports may be vital on the right devices.
 
-### Bảng quyết định cho từng dịch vụ
+### Per-Service Decision Table
 
-Với mỗi service/socket, ghi tối thiểu:
+For each service/socket, document at minimum:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to Answer |
 |---|---|
-| Host, vai trò, môi trường | Máy nào, dev/staging/prod, chủ sở hữu là ai? |
-| Tên service và tiến trình | Gói/tính năng nào tạo ra socket? |
-| Protocol, local address, local port | TCP hay UDP, IPv4/IPv6, loopback hay mọi interface? |
-| Client/nguồn hợp lệ | Ai gọi tới, từ subnet/VPN/jump host/cloud workload nào? |
-| Phụ thuộc và đầu ra | Service gọi ra ngoài tới đâu, ứng dụng khác có đang dùng nó không? |
-| Mức độ cần thiết | Bắt buộc, cần nhưng có thể thu hẹp, hay không dùng? |
-| Cơ chế khởi chạy | systemd, socket activation, Windows Service, scheduled task, container, orchestrator? |
-| Phương án thay đổi | Stop/disable/uninstall, đổi bind address, hoặc thu hẹp firewall/ACL? |
-| Kiểm chứng/rollback | Phép thử nào chứng minh dịch vụ chính vẫn hoạt động và cách khôi phục? |
-| Owner và thay đổi được phê duyệt | Ai quyết định và giám sát sau triển khai? |
+| Host, role, environment | Which machine, dev/staging/prod, and who owns it? |
+| Service and process name | Which package/feature creates the socket? |
+| Protocol, local address, local port | TCP or UDP, IPv4/IPv6, loopback or all interfaces? |
+| Valid clients/sources | Who calls it, from which subnet/VPN/jump host/cloud workload? |
+| Dependencies and egress | Where does the service connect outbound, and do other apps depend on it? |
+| Necessity level | Mandatory, needed but narrowable, or unused? |
+| Launch mechanism | systemd, socket activation, Windows Service, scheduled task, container, orchestrator? |
+| Change option | Stop/disable/uninstall, change bind address, or narrow firewall/ACL? |
+| Verification/rollback | Which test proves primary services still work, and how to restore? |
+| Owner and approved change | Who decides and monitors post-deployment? |
 
-Không thể kết luận “không dùng” chỉ vì không thấy kết nối trong vài phút. Dịch vụ có thể chỉ được gọi khi sao lưu, rollover chứng chỉ, failover, khởi động lại, DR drill, lịch hàng tháng hoặc sự cố khẩn cấp.
+Do not conclude “unused” simply because no connections appear over a few minutes. A service may only be called during backups, certificate rollovers, failovers, reboots, DR drills, monthly schedules, or emergencies.
 
-## 4. Khảo sát bề mặt tấn công trước khi tắt
+## 4. Surveying the Attack Surface Before Disabling
 
-### 4.1. Khảo sát trên Linux
+### 4.1. Surveying on Linux
 
-Các lệnh sau mang tính **quan sát**, dùng trên máy có quyền quản trị hợp lệ:
+The following commands are **observational**, used on hosts with legitimate administrative access:
 
 ~~~bash
-# TCP listening và UDP sockets; tùy hệ thống cần sudo để xem process/PID.
+# TCP listening and UDP sockets; sudo may be needed depending on system to view process/PID.
 sudo ss -lntup
 
-# Liệt kê unit đang chạy và các socket systemd có thể kích hoạt service.
+# List running units and systemd sockets that can activate services.
 systemctl list-units --type=service --state=running
 systemctl list-sockets --all
 
-# Kiểm tra một service cụ thể trước khi thay đổi.
+# Inspect a specific service before making changes.
 systemctl status avahi-daemon.service
 systemctl is-enabled avahi-daemon.service
 systemctl cat avahi-daemon.service
 
-# Cấu hình firewall đang hiệu lực (phụ thuộc hệ điều hành/công cụ).
+# Effective firewall configuration (depends on OS/tool).
 sudo nft list ruleset
 ~~~
 
-Giải thích \`ss\`:
+Interpreting `ss`:
 
-- \`0.0.0.0:PORT\` thường có nghĩa là lắng nghe trên mọi IPv4 local address; \`[::]:PORT\` có thể bao phủ IPv6 và trên một số cấu hình cũng liên quan IPv4. **Phải xác minh riêng từng họ địa chỉ**.
-- \`127.0.0.1:PORT\` hoặc \`[::1]:PORT\` chỉ lắng nghe trên loopback tương ứng; vẫn cần xem có proxy hoặc tunnel nào đưa dịch vụ ra mạng khác không.
-- Một socket \`udp\` không hiện \`LISTEN\` như TCP; dùng \`ss -lnup\` kết hợp log/flow thay vì kết luận UDP không hoạt động.
-- Dùng \`systemctl list-sockets\` để nhận biết **socket activation**: service có thể chưa chạy nhưng được kích hoạt khi có kết nối.
-- Một container hoặc pod có thể tạo socket riêng trong namespace mạng; khảo sát trên host chưa chắc phản ánh toàn bộ workload.
+- `0.0.0.0:PORT` generally means listening on all local IPv4 addresses; `[::]:PORT` may cover IPv6 and in some configurations also relate to IPv4. **Verify each address family separately**.
+- `127.0.0.1:PORT` or `[::1]:PORT` listens only on the respective loopback; still check whether any proxy or tunnel exposes the service to another network.
+- A `udp` socket does not show `LISTEN` like TCP; use `ss -lnup` combined with logs/flows rather than concluding UDP is inactive.
+- Use `systemctl list-sockets` to identify **socket activation**: a service may not be running yet but activates upon connection.
+- A container or pod may create its own sockets inside a network namespace; inspecting the host alone may not reflect all workloads.
 
-Có thể kiểm tra thêm cấu hình \`systemd\`, \`cron\`, \`inetd/xinetd\`, process supervisor hoặc runtime container nếu dịch vụ được chạy lại tự động.
+You can also inspect `systemd`, `cron`, `inetd/xinetd`, process supervisors, or container runtimes if a service restarts automatically.
 
-### 4.2. Khảo sát trên Windows
+### 4.2. Surveying on Windows
 
-Dùng PowerShell có quyền phù hợp:
+Use PowerShell with appropriate privileges:
 
 ~~~powershell
-# Các TCP listening endpoint và tiến trình sở hữu.
+# TCP listening endpoints and owning processes.
 Get-NetTCPConnection -State Listen |
   Sort-Object LocalAddress, LocalPort |
   Select-Object LocalAddress, LocalPort, OwningProcess
 
-# UDP endpoints không có trạng thái Listen theo TCP.
+# UDP endpoints have no TCP Listen state.
 Get-NetUDPEndpoint |
   Sort-Object LocalAddress, LocalPort |
   Select-Object LocalAddress, LocalPort, OwningProcess
 
-# Phân giải PID đã được xác minh thành tên tiến trình.
+# Resolve a verified PID to a process name.
 Get-Process -Id 1234
 
-# Kiểm tra trạng thái và kiểu khởi động một service.
+# Check status and startup type of a service.
 Get-Service -Name RemoteRegistry
 
-# Xem firewall rule đang có hiệu lực.
+# View effective firewall rules.
 Get-NetFirewallRule -PolicyStore ActiveStore |
   Where-Object Enabled -eq 'True' |
   Select-Object DisplayName, Direction, Action, Profile
 ~~~
 
-Danh sách từ \`Get-NetFirewallRule\` **chưa cho biết mọi port và source IP**: cần tra thêm \`Get-NetFirewallPortFilter\`, \`Get-NetFirewallAddressFilter\`, profile và rule nguồn GPO/MDM. \`Get-Process\` cho PID nhưng không tự kết luận service nào có vai trò hợp lệ; có thể đối chiếu \`Win32_Service\`, service executable path và owner.
+Output from `Get-NetFirewallRule` **does not show every port and source IP**: also inspect `Get-NetFirewallPortFilter`, `Get-NetFirewallAddressFilter`, profiles, and GPO/MDM rule sources. `Get-Process` gives a PID but does not determine whether a service has a valid role; cross-check `Win32_Service`, service executable path, and owner.
 
-**Windows có nhiều dịch vụ sử dụng RPC hoặc cổng động**. Không chặn cổng cao một cách máy móc khi chưa xác định ứng dụng hoặc cơ chế truy cập, vì có thể làm gián đoạn AD, quản trị, sao lưu và ứng dụng doanh nghiệp.
+**Windows relies on RPC and dynamic ports for many services**. Do not mechanically block high ports without identifying the application or access mechanism, as this can break AD, management, backups, and enterprise applications.
 
-### 4.3. Kiểm tra từ đúng vị trí trong mạng
+### 4.3. Checking from the Right Network Vantage Points
 
-Trên máy kiểm thử được cấp phép, dùng phép quét có phạm vi hẹp để xác nhận kết quả từ vị trí người dùng, VLAN quản trị và subnet không được phép. Ví dụ dùng địa chỉ dành cho tài liệu:
+From an authorized test machine, run a narrowly scoped scan to verify results from user locations, management VLANs, and unauthorized subnets. Example using documentation-reserved addresses:
 
 ~~~bash
-# Chỉ thực hiện đối với host và phạm vi được cho phép.
+# Perform only against authorized hosts and scope.
 nmap -sT -sV -p 21,22,23,53,80,443,445,3389,5985,5986 192.0.2.20
 
-# Với UDP, phản hồi bị thiếu có thể cho kết quả open|filtered.
+# For UDP, missing responses may yield open|filtered.
 nmap -sU -p 53,123,161 192.0.2.20
 ~~~
 
-Kết quả quét phụ thuộc vào vị trí máy quét, ACL/NAT, firewall state, kỹ thuật phát hiện service và thời điểm. Khi cần xác minh việc tắt cổng, nên đối chiếu **ảnh chụp trước và sau** từ cùng vantage point, đồng thời đọc socket trên chính host. Không coi \`filtered\` là tương đương \`closed\`.
+Scan results depend on scanner location, ACLs/NAT, firewall state, service detection techniques, and timing. To verify port closure, compare **before-and-after snapshots** from the same vantage point while also inspecting sockets on the host itself. Do not treat `filtered` as equivalent to `closed`.
 
-### 4.4. Thiết bị mạng, Wi-Fi và cloud
+### 4.4. Network Devices, Wi-Fi, and Cloud
 
-- **Router/switch/firewall:** kiểm kê dịch vụ quản trị, đường truy cập vào *management plane*, ACL áp dụng trên interface quản trị, local user/AAA, SNMP, NETCONF/RESTCONF, HTTP/HTTPS, SSH/Telnet. Kiểm tra giao thức định tuyến và kiểm soát lưu lượng *control plane* riêng với dịch vụ ứng dụng.
-- **Wi-Fi/AP/controller:** xác định controller/API quản trị, captive portal, discovery service, SSH, web admin, quản trị từ wireless client hoặc guest VLAN; xác minh tính năng vẫn cần cho provision/roaming.
-- **Cloud:** kiểm tra listener trong VM/container, host firewall, security group/NSG, subnet ACL/NACL, private endpoint, ingress/load balancer, cấu hình public IP và API quản trị. Mỗi lớp trả lời một câu hỏi khác nhau.
-- **Kubernetes:** \`containerPort\` là metadata của container, **không** tự mở cổng hay là firewall rule; cần xem process bind, Service, Ingress/Gateway, NetworkPolicy, node port, hostNetwork và quyền của API server. NetworkPolicy chỉ thực thi nếu CNI hỗ trợ.
-- **Thiết bị chuyên dụng/IoT:** có thể không cung cấp khả năng dừng daemon tùy ý; ưu tiên cập nhật firmware, tắt tính năng trong giao diện quản trị được hỗ trợ và cách ly bằng firewall/ACL.
+- **Routers/switches/firewalls:** inventory management services, paths into the *management plane*, ACLs applied to management interfaces, local users/AAA, SNMP, NETCONF/RESTCONF, HTTP/HTTPS, SSH/Telnet. Inspect routing protocols and *control plane* traffic protection separately from application services.
+- **Wi-Fi/APs/controllers:** identify controller/management APIs, captive portals, discovery services, SSH, web admin, and management reachability from wireless clients or guest VLANs; verify features still needed for provisioning/roaming.
+- **Cloud:** inspect listeners inside VMs/containers, host firewalls, security groups/NSGs, subnet ACLs/NACLs, private endpoints, ingress/load balancers, public IP configs, and management APIs. Each layer answers a different question.
+- **Kubernetes:** `containerPort` is container metadata and **does not** open ports or act as a firewall rule; check process binds, Services, Ingress/Gateways, NetworkPolicies, NodePorts, hostNetwork, and API server permissions. NetworkPolicies are enforced only if supported by the CNI.
+- **Appliances/IoT:** may not support stopping individual daemons arbitrarily; prioritize firmware updates, disabling features in supported management interfaces, and isolating via firewalls/ACLs.
 
-## 5. Thứ tự ưu tiên khi loại bỏ bề mặt tấn công
+## 5. Priority Order for Removing Attack Surface
 
-Một trình tự thường hợp lý:
+A generally sound sequence:
 
-1. **Loại bỏ tính năng không cần:** gỡ role/gói/plugin hoặc vô hiệu hóa daemon sau khi được chủ hệ thống phê duyệt; đây là bước giảm rủi ro căn bản nhất.
-2. **Chặn cơ chế tự hồi sinh:** tắt auto-start/service, socket activation, scheduled task, container restart/deployment template hoặc cấu hình quản lý tập trung, nếu chúng thuộc phạm vi dịch vụ muốn bỏ.
-3. **Thu hẹp điểm lắng nghe:** với chức năng chỉ phục vụ nội bộ host, bind vào loopback hoặc Unix socket; với dịch vụ quản trị, bind vào interface/VLAN quản trị khi nền tảng hỗ trợ.
-4. **Hạn chế khả năng tiếp cận:** áp dụng firewall/ACL, security group, segmentation, VPN, jump host và xác thực mạnh theo danh sách nguồn/đích được phép.
-5. **Giữ kiểm chứng và phát hiện sai lệch:** ghi baseline; cảnh báo khi port mới xuất hiện, rule mở rộng hoặc service khởi động trở lại.
+1. **Remove unneeded features:** uninstall roles/packages/plugins or disable daemons after system owner approval; this is the most fundamental risk reduction step.
+2. **Prevent auto-respawn mechanisms:** disable auto-start/services, socket activation, scheduled tasks, container restart/deployment templates, or central configuration management if they manage the service being removed.
+3. **Narrow listening endpoints:** for host-internal functions, bind to loopback or Unix sockets; for management services, bind to the management interface/VLAN where the platform supports it.
+4. **Restrict reachability:** apply firewalls/ACLs, security groups, segmentation, VPNs, jump hosts, and strong authentication based on allowed source/destination lists.
+5. **Maintain verification and drift detection:** record the baseline; alert when new ports appear, rules widen, or services restart.
 
-**Không dùng firewall như biện pháp thay thế duy nhất** nếu daemon thực sự không cần. Nhưng cũng không được gỡ một dịch vụ vẫn phục vụ chức năng thiết yếu chỉ để “giảm số cổng”; trong trường hợp đó hãy giới hạn đường truy cập.
+**Do not use a firewall as the sole substitute** if a daemon is genuinely unnecessary. Equally, never remove a service still supporting an essential function just to “lower port counts”; in that case, restrict its access paths.
 
-### Ví dụ lựa chọn biện pháp theo tình huống
+### Situational Remediation Examples
 
-| Phát hiện | Biện pháp ưu tiên | Chứng cứ xác nhận |
+| Finding | Priority Action | Verification Evidence |
 |---|---|---|
-| Telnet server không được sử dụng | Disable/uninstall Telnet server; dùng SSH có xác thực phù hợp nếu cần quản trị | Không còn listener TCP/23; từ các vùng mạng không kết nối được; SSH quản trị còn hoạt động |
-| HTTP admin của switch trong LAN | Vô hiệu HTTP không mã hóa khi có HTTPS/SSH thay thế; chỉ cho phép quản trị qua management zone | TCP/80 không còn mở; truy cập HTTPS/SSH từ nguồn cho phép thành công |
-| DB port mở tới VLAN người dùng | Giới hạn firewall/security group tới application tier; nếu DB vẫn cần thì **không tắt daemon** | Kết nối ứng dụng còn tốt; nguồn không được phép bị từ chối |
-| Metrics/debug port lắng nghe trên mọi interface | Đổi bind sang loopback/monitoring interface, hoặc đưa sau authenticated proxy và ACL | Collector vẫn lấy metrics; mạng người dùng không truy cập trực tiếp |
-| mDNS/SSDP/UPnP không dùng trên server | Tắt daemon/tính năng discovery được xác nhận dư thừa | Không còn listener/broadcast liên quan; ứng dụng chính không bị ảnh hưởng |
-| RDP trên máy quản trị | Giữ nếu phục vụ vận hành nhưng giới hạn qua bastion/VPN và chính sách tài khoản | Bastion truy cập được; VLAN thông thường không thể kết nối |
+| Unused Telnet server | Disable/uninstall Telnet server; use SSH with proper auth if admin is needed | No TCP/23 listener; unreachable from network zones; SSH admin still works |
+| Switch HTTP admin on LAN | Disable unencrypted HTTP when HTTPS/SSH alternatives exist; allow admin only from management zone | TCP/80 closed; HTTPS/SSH access succeeds from permitted sources |
+| DB port open to user VLAN | Restrict firewall/security group to application tier; if DB is needed, **do not stop daemon** | App connections succeed; unauthorized sources denied |
+| Metrics/debug port listening on all interfaces | Rebind to loopback/monitoring interface, or place behind authenticated proxy and ACL | Collector still scrapes metrics; user networks have no direct access |
+| Unused mDNS/SSDP/UPnP on servers | Disable confirmed redundant discovery daemon/feature | No related listeners/broadcasts; primary apps unaffected |
+| RDP on management jump host | Keep if needed for operations, but restrict via bastion/VPN and account policies | Bastion connects; regular user VLANs cannot connect |
 
-## 6. Ví dụ hardening Linux có kiểm soát
+## 6. Controlled Linux Hardening Example
 
-Giả sử một VM Linux chạy API nội bộ và trước đó vô tình cài dịch vụ quảng bá mDNS. Đội vận hành xác minh dịch vụ \`avahi-daemon\` không phục vụ discovery hay quy trình cấu hình trong môi trường này.
+Suppose a Linux VM runs an internal API and previously had an mDNS broadcast service installed by mistake. Operations confirms that `avahi-daemon` serves no discovery or configuration workflow in this environment.
 
-### Bước A — Ghi trạng thái trước thay đổi
+### Step A — Record Pre-Change State
 
 ~~~bash
-# Ghi lại kết quả vào hồ sơ thay đổi/kho chứng cứ theo quy định nội bộ.
+# Record outputs into the change record/evidence repository per internal policy.
 systemctl status avahi-daemon.service
 systemctl is-enabled avahi-daemon.service
 systemctl list-sockets --all
 sudo ss -lntup
 ~~~
 
-Xác định socket nào liên quan: \`avahi-daemon\` thường gắn với multicast DNS UDP/5353. Nhưng nếu UDP/5353 đang do ứng dụng khác sử dụng thì phải điều tra trước; **không suy luận từ số port sang tên service**.
+Identify associated sockets: `avahi-daemon` typically binds to multicast DNS UDP/5353. However, if UDP/5353 is used by another application, investigate first; **do not infer service names solely from port numbers**.
 
-### Bước B — Tắt dịch vụ sau khi được phê duyệt
+### Step B — Disable the Service After Approval
 
 ~~~bash
-# Ví dụ có điều kiện: chỉ làm khi avahi-daemon đã được xác nhận không cần.
+# Conditional example: perform only when avahi-daemon is confirmed unnecessary.
 sudo systemctl disable --now avahi-daemon.service
 
-# Nếu một socket unit liên quan có thể tự kích hoạt lại dịch vụ,
-# xem tên unit và trạng thái thực tế trước khi quyết định disable socket.
+# If a related socket unit could re-activate the service,
+# inspect the unit name and actual status before deciding to disable the socket.
 systemctl list-sockets --all
 ~~~
 
-\`disable --now\` dừng service hiện tại và bỏ liên kết tự khởi động của unit; **không phải bảo đảm vĩnh viễn** mọi cơ chế activation đều bị chặn. Nếu dịch vụ do một socket unit, dependency, tác vụ quản lý cấu hình hoặc orchestrator khởi chạy, cần xử lý đúng cơ chế đó. \`mask\` mạnh hơn \`disable\` nhưng có thể phá phụ thuộc; không dùng mặc định khi chưa đánh giá.
+`disable --now` stops the current service and removes its auto-start unit links; it is **not a permanent guarantee** that every activation mechanism is blocked. If the service is triggered by a socket unit, dependency, configuration management task, or orchestrator, address that mechanism directly. `mask` is stronger than `disable` but can break dependencies; do not use it by default without impact assessment.
 
-### Bước C — Kiểm tra và rollback nếu phát hiện phụ thuộc
+### Step C — Verify and Rollback If Dependencies Surface
 
 ~~~bash
 systemctl is-active avahi-daemon.service
 systemctl is-enabled avahi-daemon.service
 sudo ss -lnup
 
-# Chỉ rollback khi theo kế hoạch đã lưu: khôi phục service.
+# Rollback only per saved plan: restore the service.
 sudo systemctl enable --now avahi-daemon.service
 ~~~
 
-Dòng rollback là **mẫu phương án**, không chạy cùng lần với bước tắt trong một kịch bản thực tế. Nếu trước thay đổi unit vốn ở trạng thái \`disabled\`, rollback phải khôi phục **đúng trạng thái gốc**, không tự ý bật auto-start. Nếu hệ thống không sử dụng systemd hoặc tên unit khác, áp dụng cơ chế tương ứng.
+The rollback line is a **plan template**, not to be run together with the disable step in a real script. If the unit was originally `disabled` before the change, rollback must restore the **exact original state**, without arbitrarily enabling auto-start. If the system does not use systemd or uses a different unit name, apply the corresponding mechanism.
 
-### Tại sao không đơn giản chặn UDP/5353 trên firewall?
+### Why Not Simply Block UDP/5353 on the Firewall?
 
-Nếu dịch vụ không cần, dừng daemon loại bỏ một phần mã nhận và xử lý lưu lượng. Firewall vẫn hữu ích để giới hạn multicast giữa các phân đoạn, nhưng một chặn trên một interface không chắc đã ngăn listener được truy cập từ loopback, interface khác hoặc cấu hình container đặc biệt.
+If the service is unneeded, stopping the daemon removes code that receives and parses traffic. A firewall remains useful for limiting multicast across segments, but blocking on one interface does not guarantee a listener cannot be reached via loopback, another interface, or special container configurations.
 
-## 7. Ví dụ Windows: vô hiệu hóa service không cần và kiểm tra firewall
+## 7. Windows Example: Disabling an Unneeded Service and Inspecting Firewall Rules
 
-Giả sử chính sách máy chủ không cho phép sử dụng **Remote Registry** và chủ hệ thống xác nhận không có công cụ quản trị/backup nào phụ thuộc. Đây là ví dụ về hardening service, **không mặc định đồng nhất Remote Registry với một cổng TCP cố định** vì truy cập có thể liên quan cơ chế RPC/SMB.
+Suppose server policy prohibits **Remote Registry** and the system owner confirms no management or backup tool depends on it. This is a service hardening example; **do not automatically equate Remote Registry with a single fixed TCP port** since access may involve RPC/SMB mechanisms.
 
 ~~~powershell
-# Kiểm tra service, ghi lại trạng thái trước thay đổi.
+# Inspect the service and record pre-change state.
 Get-Service -Name RemoteRegistry |
   Select-Object Name, Status, StartType
 
-# Sau khi đánh giá phụ thuộc và phê duyệt:
+# After dependency assessment and approval:
 Stop-Service -Name RemoteRegistry
 Set-Service -Name RemoteRegistry -StartupType Disabled
 
-# Xác minh trạng thái cuối.
+# Verify final state.
 Get-Service -Name RemoteRegistry |
   Select-Object Name, Status, StartType
 ~~~
 
-Nếu dịch vụ không chạy, \`Stop-Service\` có thể không cần thiết. Nếu bị phụ thuộc bởi quy trình hợp lệ, phải hủy hoặc sửa kế hoạch. Khi rollback, khôi phục **kiểu khởi động ban đầu** (Automatic/Manual/Disabled) và chỉ khởi động lại nếu trước đó đang chạy.
+If the service is not running, `Stop-Service` may be unnecessary. If a legitimate workflow depends on it, cancel or revise the plan. During rollback, restore the **original startup type** (Automatic/Manual/Disabled) and restart it only if it was running previously.
 
-Đối với dịch vụ vẫn cần, chẳng hạn WinRM/RDP trên jump host, nên xem **các firewall rule đang cho phép**. Trên Windows, nhiều rule cùng áp dụng và Group Policy có thể ghi đè cấu hình local. Tạo thêm một rule Allow có \`RemoteAddress\` hạn chế **không bảo đảm** các rule Allow rộng khác đã hết hiệu lực; phải rà toàn bộ tập quy tắc, profile và chính sách quản lý tập trung.
+For services still needed, such as WinRM/RDP on a jump host, inspect **allowing firewall rules**. On Windows, multiple rules apply concurrently and Group Policy can override local settings. Adding a single Allow rule with a restricted `RemoteAddress` **does not guarantee** other broad Allow rules are negated; review the entire rule set, profiles, and centrally managed policies.
 
-Ví dụ lệnh khảo sát rule:
+Example rule inspection commands:
 
 ~~~powershell
-# Cần kiểm tra tiếp port/address filter và chính sách có hiệu lực.
+# Further inspect port/address filters and effective policy.
 Get-NetFirewallRule -PolicyStore ActiveStore |
   Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' } |
   Select-Object DisplayName, Action, Profile
@@ -271,171 +271,171 @@ Get-NetFirewallRule -DisplayGroup "Windows Remote Management" |
   Get-NetFirewallAddressFilter
 ~~~
 
-Tên \`DisplayGroup\` phụ thuộc bản Windows và ngôn ngữ hệ thống. Nếu các lệnh không trả về rule, hãy tìm theo tên/id cụ thể trong cấu hình đang dùng; không suy đoán đã an toàn.
+The `DisplayGroup` name depends on the Windows edition and system language. If the commands return no rules, search by specific name/ID in the active configuration; never assume it is already secure.
 
-## 8. Hardening management plane trên thiết bị mạng
+## 8. Hardening the Management Plane on Network Devices
 
-Các dịch vụ quản trị có quyền thay đổi cấu hình nên được xem xét trước những dịch vụ thông thường. Cùng một router/switch có thể vừa cần giao thức định tuyến và giám sát, vừa có web UI hoặc Telnet cũ mà không ai dùng.
+Administrative services capable of modifying configurations should be reviewed ahead of standard services. The same router or switch may need routing protocols and monitoring while also running legacy web UIs or Telnet that nobody uses.
 
-| Dịch vụ/tính năng | Quyết định nếu không cần | Nếu vẫn cần |
+| Service/Feature | Decision If Unused | If Still Needed |
 |---|---|---|
-| **Telnet / HTTP quản trị** | Vô hiệu hóa nếu có đường thay thế đã kiểm thử | Ưu tiên SSH và HTTPS với phiên bản giao thức, thuật toán, chứng chỉ và xác thực an toàn |
-| **SNMP v1/v2c** | Tắt khi không dùng | Ưu tiên SNMPv3 với xác thực và bảo vệ riêng tư, giới hạn manager IP/VRF và quyền |
-| **TFTP / FTP server** | Tắt nếu không thuộc quy trình backup/config hiện hành | Dùng cơ chế truyền bảo vệ phù hợp, hạn chế nguồn, quyền và thời gian |
-| **Discovery (LLDP, CDP, mDNS, UPnP...)** | Giảm hoặc tắt theo thiết kế từng interface/zone | Giới hạn vào liên kết tin cậy; LLDP/CDP có thể cần cho vận hành và thoại IP |
-| **API/NETCONF/RESTCONF/SSH** | Tắt giao thức quản trị không dùng | Bật AAA, RBAC, MFA nơi hỗ trợ, management ACL, audit log |
-| **Routing protocols** | Tắt trên interface không tham gia | Giới hạn peer, xác thực khi giao thức hỗ trợ, chính sách route và control-plane protection |
-| **DNS/DHCP/NTP/RADIUS/TACACS+** | Chỉ tắt vai trò server/client không cần | Giữ luồng cần thiết, kiểm soát server tin cậy và dự phòng phù hợp |
+| **Telnet / HTTP admin** | Disable when a tested alternative exists | Prefer SSH and HTTPS with secure protocol versions, ciphers, certificates, and authentication |
+| **SNMP v1/v2c** | Disable when unused | Prefer SNMPv3 with authentication and privacy, restrict manager IP/VRF and permissions |
+| **TFTP / FTP server** | Disable if outside current backup/config workflows | Use suitably protected transfer mechanisms, restrict source, permissions, and time window |
+| **Discovery (LLDP, CDP, mDNS, UPnP...)** | Reduce or disable per interface/zone design | Restrict to trusted links; LLDP/CDP may be needed for operations and IP telephony |
+| **API/NETCONF/RESTCONF/SSH** | Disable unused management protocols | Enable AAA, RBAC, MFA where supported, management ACLs, audit logs |
+| **Routing protocols** | Disable on non-participating interfaces | Restrict peers, authenticate where supported, apply route policies and control-plane protection |
+| **DNS/DHCP/NTP/RADIUS/TACACS+** | Disable only unneeded server/client roles | Preserve necessary flows, enforce trusted servers and proper redundancy |
 
-Một số giao thức như OSPF không hoạt động như TCP/UDP “port mở” thông thường; ví dụ OSPF dùng IP protocol number 89. Do đó, hardening không thể chỉ quét TCP/UDP mà cần **kiểm kê tính năng, interface và giao thức điều khiển**.
+Some protocols like OSPF do not operate like typical TCP/UDP “open ports”; for instance, OSPF uses IP protocol number 89. Therefore, hardening cannot rely solely on TCP/UDP port scans and must **inventory features, interfaces, and control protocols**.
 
-Khi tắt web quản trị hoặc thay đổi ACL management plane, phải có **đường truy cập quản trị thay thế** (console/OOB hoặc phiên SSH đã kiểm tra) trước khi áp dụng. Cấu hình lưu, commit/rollback và thứ tự câu lệnh tùy hãng; không sao chép lệnh của thiết bị này sang thiết bị khác. Với thiết bị HA, cần xét sự đồng bộ cấu hình, failover và mặt phẳng dự phòng trước khi triển khai.
+Before disabling web admin or changing management-plane ACLs, ensure an **alternative management path** (console/OOB or a tested SSH session) is ready. Saving configurations, commit/rollback, and command syntax vary by vendor; never copy commands blindly from one device to another. For HA devices, account for config sync, failover, and standby planes prior to deployment.
 
-### Ví dụ thiết kế luồng quản trị
+### Example Management Flow Design
 
 ~~~mermaid
 flowchart LR
-    U["Máy người dùng"] -->|"TCP/443 ứng dụng"| W["Web / API"]
-    J["Jump host trong management VLAN"] -->|"SSH/HTTPS quản trị"| N["Router / Switch / Firewall"]
-    S["Hệ thống giám sát"] -->|"SNMPv3 theo chính sách"| N
-    U -.->|"Không được phép: Telnet, SSH quản trị"| N
-    G["Internet"] -.->|"Không được phép: web admin"| N
+    U["User workstation"] -->|"TCP/443 application"| W["Web / API"]
+    J["Jump host in management VLAN"] -->|"SSH/HTTPS admin"| N["Router / Switch / Firewall"]
+    S["Monitoring system"] -->|"SNMPv3 per policy"| N
+    U -.->|"Not permitted: Telnet, admin SSH"| N
+    G["Internet"] -.->|"Not permitted: web admin"| N
 ~~~
 
-Sơ đồ diễn tả **chính sách dự kiến**, không phải kết quả kiểm tra thực tế. Phải xác nhận enforcement tại firewall/ACL, interface quản trị và các đường khác như IPv6, VPN và cloud peering.
+This diagram illustrates the **intended policy**, not actual test results. Enforcement must be verified at firewalls/ACLs, management interfaces, and alternative paths like IPv6, VPNs, and cloud peering.
 
-## 9. Firewall, phân đoạn và chính sách cloud: chỉ cho phép kết nối cần thiết
+## 9. Firewalls, Segmentation, and Cloud Policies: Permitting Only Necessary Connections
 
-Sau khi quyết định service nào được phép hoạt động, biến kết quả thành một **ma trận luồng**, ví dụ:
+Once you decide which services may run, translate the decisions into a **flow matrix**, for example:
 
-| Nguồn | Đích | Protocol/port | Mục đích | Quyết định |
+| Source | Destination | Protocol/Port | Purpose | Decision |
 |---|---|---|---|---|
-| Internet | Reverse proxy | TCP/443 | Truy cập ứng dụng | Allow theo thiết kế |
-| Internet | Web/app server: TCP/22 | TCP/22 | Quản trị trực tiếp | Deny |
-| Jump host | Linux app server | TCP/22 | Quản trị đã xác thực | Allow giới hạn nguồn |
+| Internet | Reverse proxy | TCP/443 | Application access | Allow per design |
+| Internet | Web/app server: TCP/22 | TCP/22 | Direct management | Deny |
+| Jump host | Linux app server | TCP/22 | Authenticated management | Allow source-restricted |
 | Reverse proxy | Application tier | TCP/8443 | Backend HTTPS | Allow |
-| Application tier | Database tier | TCP/5432 | PostgreSQL | Allow từ nguồn ứng dụng |
-| User VLAN | Database tier | TCP/5432 | Truy cập DB trực tiếp | Deny |
-| Monitoring subnet | Metrics endpoint | TCP/9090 | Thu thập metrics | Allow nếu thực sự cần |
-| User VLAN/Internet | Metrics endpoint | TCP/9090 | Không có nhu cầu | Deny |
+| Application tier | Database tier | TCP/5432 | PostgreSQL | Allow from app sources |
+| User VLAN | Database tier | TCP/5432 | Direct DB access | Deny |
+| Monitoring subnet | Metrics endpoint | TCP/9090 | Metrics scraping | Allow if genuinely needed |
+| User VLAN/Internet | Metrics endpoint | TCP/9090 | No valid need | Deny |
 
-Ma trận cần bao quát cả **inbound** và **outbound**, kết nối giữa các subnet và luồng quản trị. Khi dùng stateful firewall, phản hồi của kết nối đã cho phép thường được xử lý theo trạng thái; không nên mở rộng cổng ephemeral inbound theo một dải lớn chỉ vì ứng dụng client dùng ephemeral source port. Với giao thức hoặc thiết bị không stateful, phải mô tả chiều trả lời đúng theo giao thức và ACL thực tế.
+The matrix must cover both **inbound** and **outbound** flows, inter-subnet connections, and management traffic. With stateful firewalls, replies to permitted connections are normally handled by state tracking; do not open wide inbound ephemeral port ranges just because clients use ephemeral source ports. For stateless protocols or devices, specify return paths accurately according to the protocol and actual ACLs.
 
-### Các điểm dễ nhầm trong môi trường cloud/container
+### Common Pitfalls in Cloud/Container Environments
 
-- **Security group/NSG**: quy tắc có thể gắn vào NIC, VM hoặc workload; phải kiểm tra tính kế thừa và rule ưu tiên. Một rule Allow giới hạn không bảo đảm an toàn khi vẫn còn rule mở rộng ở nơi khác.
-- **Load balancer / reverse proxy**: port backend có thể không public nhưng vẫn truy cập được từ nguồn không mong đợi trong VPC/VNet; cần kiểm tra cả backend.
-- **Kubernetes Service/Ingress**: việc xóa \`containerPort\` khỏi manifest không dừng process listening. Việc xóa Ingress có thể chặn truy cập bên ngoài nhưng vẫn còn Service/NodePort hoặc hostNetwork; phải xác minh toàn tuyến.
-- **Serverless/managed services**: không phải mọi listener có thể tắt trong hệ điều hành; dùng control plane, network policy, private connectivity và IAM đúng sản phẩm.
-- **IPv6**: có thể có đường tới đích qua IPv6 dù chính sách IPv4 đã khóa. Cần kiểm tra listener/rule/route cho cả hai.
+- **Security groups/NSGs**: rules may attach to NICs, VMs, or workloads; verify inheritance and rule precedence. A narrow Allow rule does not secure access if a broader Allow rule exists elsewhere.
+- **Load balancers / reverse proxies**: backend ports may not be public yet remain reachable from unexpected sources within the VPC/VNet; inspect backends as well.
+- **Kubernetes Services/Ingress**: removing `containerPort` from a manifest does not stop the listening process. Deleting an Ingress may block external access while a Service/NodePort or hostNetwork remains exposed; verify the entire path.
+- **Serverless/managed services**: not every listener can be disabled at the OS level; use the control plane, network policies, private connectivity, and product-specific IAM.
+- **IPv6**: destination reachability may exist over IPv6 even when IPv4 policies are locked down. Inspect listeners, rules, and routes for both families.
 
-## 10. Quy trình thay đổi an toàn: khảo sát → phê duyệt → tắt → xác minh
+## 10. Safe Change Process: Survey → Approve → Disable → Verify
 
 ~~~mermaid
 flowchart TD
-    A["Inventory socket, service, rule và luồng đang dùng"] --> B["Xác định vai trò, owner, phụ thuộc và baseline"]
-    B --> C{"Service còn cần thiết?"}
-    C -->|"Không"| D["Lập phương án stop/disable/uninstall và kiểm soát tự khởi chạy"]
-    C -->|"Có"| E{"Có cần truy cập từ mạng không?"}
-    E -->|"Không"| F["Bind loopback/local socket"]
-    E -->|"Có"| G["Giới hạn nguồn, zone, identity và protocol"]
-    D --> H["Đánh giá tác động, backup cấu hình, kế hoạch rollback"]
+    A["Inventory sockets, services, rules, and active flows"] --> B["Identify role, owner, dependencies, and baseline"]
+    B --> C{"Service still needed?"}
+    C -->|"No"| D["Plan stop/disable/uninstall and control auto-start"]
+    C -->|"Yes"| E{"Needs network access?"}
+    E -->|"No"| F["Bind to loopback/local socket"]
+    E -->|"Yes"| G["Restrict source, zone, identity, and protocol"]
+    D --> H["Assess impact, backup config, prepare rollback"]
     F --> H
     G --> H
-    H --> I["Thay đổi trong phạm vi được phê duyệt"]
-    I --> J["Kiểm tra chức năng + listener + đường truy cập từ nhiều vùng"]
-    J --> K{"Đạt tiêu chí thành công?"}
-    K -->|"Không"| L["Rollback theo trạng thái gốc; điều tra ảnh hưởng"]
-    K -->|"Có"| M["Ghi baseline mới, quan sát và cảnh báo drift"]
+    H --> I["Apply change within approved scope"]
+    I --> J["Test functionality + listeners + access from multiple zones"]
+    J --> K{"Meets success criteria?"}
+    K -->|"No"| L["Rollback to original state; investigate impact"]
+    K -->|"Yes"| M["Record new baseline, monitor, and alert on drift"]
 ~~~
 
-**Bước 1 — Kiểm kê.** Thu danh sách service, listener IPv4/IPv6, TCP/UDP, port mapping container, rule firewall, thiết bị mạng và luồng ứng dụng trong khoảng thời gian đại diện. Ghi owner và môi trường.
+**Step 1 — Inventory.** Collect lists of services, IPv4/IPv6 listeners, TCP/UDP sockets, container port mappings, firewall rules, network devices, and application flows over a representative timeframe. Record owners and environments.
 
-**Bước 2 — Tìm phụ thuộc.** Hỏi chủ hệ thống, xem change history, flow logs, dependency map, kịch bản DR/backup, job định kỳ và các tài sản có chức năng dự phòng. Đặc biệt cẩn thận với DNS, DHCP, VPN, NTP, PKI, AD, cluster heartbeat, orchestration và các kênh giám sát.
+**Step 2 — Discover dependencies.** Consult system owners, review change history, flow logs, dependency maps, DR/backup scripts, scheduled jobs, and standby assets. Be especially careful with DNS, DHCP, VPN, NTP, PKI, AD, cluster heartbeats, orchestration, and monitoring channels.
 
-**Bước 3 — Lựa chọn mục tiêu.** Với dịch vụ thừa, đề xuất stop/disable/uninstall. Với dịch vụ cần nhưng lộ quá rộng, đề xuất ràng buộc địa chỉ bind, firewall/ACL, VLAN quản trị, IAM, TLS và xác thực phù hợp.
+**Step 3 — Select targets.** For redundant services, propose stop/disable/uninstall. For needed services that are overly exposed, propose bind-address constraints, firewalls/ACLs, management VLANs, IAM, TLS, and appropriate authentication.
 
-**Bước 4 — Chuẩn bị rollback.** Lưu cấu hình trước thay đổi, cách truy cập console/OOB, giá trị \`StartType\` hoặc \`is-enabled\` gốc, rule/ACL gốc, port mapping, lệnh phục hồi phù hợp hệ thống và tiêu chí kích hoạt rollback.
+**Step 4 — Prepare rollback.** Save pre-change configurations, console/OOB access details, original `StartType` or `is-enabled` states, original rules/ACLs, port mappings, system-specific restore commands, and rollback triggers.
 
-**Bước 5 — Triển khai có phạm vi.** Thử trên staging hoặc một node canary trước khi áp dụng diện rộng. Với cụm HA, kiểm tra hệ thống dự phòng và failover; với thiết bị định tuyến, tránh tự cắt phiên quản trị.
+**Step 5 — Deploy with controlled scope.** Test on staging or a canary node before broad rollout. For HA clusters, verify standby systems and failover; for routing devices, avoid cutting off your own management session.
 
-**Bước 6 — Kiểm chứng nhiều chiều.** Kiểm tra service có dừng/đổi bind thật không, cổng có còn truy cập từ vùng không được phép không, dịch vụ chính còn đạt health check, auth, backup, giám sát và đường quản trị hợp lệ không.
+**Step 6 — Verify across dimensions.** Check that the service actually stopped or rebound, ports are unreachable from unauthorized zones, and core services still pass health checks, authentication, backups, monitoring, and legitimate management paths.
 
-**Bước 7 — Theo dõi sau thay đổi.** Quan sát log từ chối, lỗi ứng dụng, dependency, độ trễ, cảnh báo availability và tái xuất hiện listener. Tự động so sánh với baseline và mở change ticket khi cần điều chỉnh.
+**Step 7 — Post-change monitoring.** Watch deny logs, application errors, dependencies, latency, availability alerts, and listener reappearance. Automatically compare against the baseline and open change tickets if adjustments are needed.
 
-### Tiêu chí đạt và điều kiện rollback (ví dụ)
+### Pass Criteria and Rollback Conditions (Example)
 
-| Điều kiện | Đạt khi | Hành động nếu không đạt |
+| Condition | Pass When | Action If Failed |
 |---|---|---|
-| Dịch vụ thừa | Không chạy và không tự khởi động sau reboot/rolling restart | Kiểm tra socket activation, supervisor, policy automation; sửa theo change |
-| Port không cần | Không còn listener, hoặc không còn đường tới từ vùng không được phép theo mục tiêu | Kiểm tra bind, IPv6, firewall, proxy/NAT, container mapping |
-| Dịch vụ chính | API/DNS/VPN/routing/ứng dụng hoạt động đúng với phép thử đã định nghĩa | Rollback theo trạng thái đã lưu, điều tra phụ thuộc |
-| Quản trị hợp lệ | Jump host/OOB, SSH/HTTPS, AAA và audit còn hoạt động | Dùng kênh OOB/console và rollback trước khi mất quyền điều khiển |
-| Giám sát | Collector nhận dữ liệu, logs vẫn được gửi, dashboard không có lỗi mới | Kiểm tra luồng monitoring và điều chỉnh rule đúng phạm vi |
+| Redundant service | Not running and does not auto-start after reboot/rolling restart | Check socket activation, supervisor, policy automation; fix via change |
+| Unneeded port | No listener remains, or unreachable from unauthorized zones per target | Check bind address, IPv6, firewall, proxy/NAT, container mappings |
+| Primary service | API/DNS/VPN/routing/application passes defined functional tests | Rollback to saved state, investigate dependencies |
+| Legitimate management | Jump host/OOB, SSH/HTTPS, AAA, and audit remain operational | Use OOB/console channel and rollback before losing control |
+| Monitoring | Collectors receive data, logs still arrive, dashboards show no new errors | Check monitoring flows and adjust rules with proper scope |
 
-## 11. Tình huống điển hình và cách ra quyết định
+## 11. Typical Scenarios and Decision-Making
 
-### Tình huống A — Telnet mở trên thiết bị mạng
+### Scenario A — Telnet Open on a Network Device
 
-Phép kiểm tra từ VLAN người dùng phát hiện TCP/23 của switch. Chủ hệ thống xác nhận chỉ dùng SSH qua VLAN quản trị.
+A scan from the user VLAN detects TCP/23 on a switch. The system owner confirms only SSH over the management VLAN is used.
 
-- **Kết luận:** Telnet server là tính năng dư thừa; mở từ user VLAN càng tăng rủi ro.
-- **Xử lý:** xác nhận SSH/OOB đang hoạt động, xuất/backup cấu hình, tắt Telnet theo tài liệu thiết bị, áp ACL quản trị phù hợp, kiểm tra từ VLAN người dùng và management VLAN.
-- **Chú ý:** không cắt đồng thời các đường quản trị trước khi xác minh truy cập thay thế.
+- **Conclusion:** Telnet server is a redundant feature; exposure from the user VLAN increases risk.
+- **Action:** confirm SSH/OOB works, export/backup config, disable Telnet per device documentation, apply appropriate management ACLs, and test from both the user VLAN and management VLAN.
+- **Caution:** never cut off management paths simultaneously before verifying alternative access.
 
-### Tình huống B — Database mở ở mọi interface
+### Scenario B — Database Listening on All Interfaces
 
-PostgreSQL lắng nghe trên \`0.0.0.0:5432\` và security group cho phép truy cập từ toàn bộ VPC. Ứng dụng chỉ cần kết nối từ hai server trong application tier.
+PostgreSQL listens on `0.0.0.0:5432` and the security group allows access from the entire VPC. The application only needs connections from two servers in the application tier.
 
-- **Kết luận:** Database **vẫn cần**, nhưng phạm vi tiếp cận rộng hơn mức cho phép.
-- **Xử lý:** đánh giá HA/replication, backup, monitoring, DBA access; thu hẹp bind nếu phù hợp kiến trúc, firewall/security group và kiểm soát xác thực đến đúng nguồn.
-- **Xác minh:** kết nối của hai server hợp lệ, replication/backup tiếp tục; các nguồn khác bị từ chối.
+- **Conclusion:** The database **is still needed**, but its reachability scope exceeds what is permitted.
+- **Action:** assess HA/replication, backups, monitoring, and DBA access; narrow the bind address if architecture permits, tighten firewall/security group rules, and enforce authentication to exact sources.
+- **Verification:** connections from the two valid servers and replication/backups continue; all other sources are denied.
 
-### Tình huống C — Dịch vụ tự mở lại sau reboot
+### Scenario C — Service Reopens After Reboot
 
-Đội vận hành dừng một service debug trên Linux, kiểm tra port đã đóng. Sau reboot, service lại chạy và mở TCP/8080.
+Operations stops a debug service on Linux and confirms the port is closed. After a reboot, the service runs again and opens TCP/8080.
 
-- **Nguyên nhân có thể:** unit còn \`enabled\`, socket activation, container restart policy, config management hoặc deployment template khôi phục trạng thái.
-- **Xử lý:** kiểm tra cơ chế khởi chạy thực tế, sửa nguồn cấu hình hợp lệ và xác minh bằng restart/redeploy trong điều kiện kiểm soát.
-- **Bài học:** đóng port tạm thời chưa đồng nghĩa hardening bền vững.
+- **Possible causes:** unit still `enabled`, socket activation, container restart policy, config management, or deployment template restoring state.
+- **Action:** inspect the actual launch mechanism, fix the authoritative configuration source, and verify via a controlled restart/redeploy.
+- **Lesson:** temporarily closing a port does not equal durable hardening.
 
-### Tình huống D — Chặn SMB làm hỏng hệ thống quản trị
+### Scenario D — Blocking SMB Breaks Administrative Workflows
 
-Một quy tắc blanket deny TCP/445 được triển khai trên tất cả server. GPO, quản trị tệp, backup hoặc tác vụ nội bộ bị ảnh hưởng.
+A blanket deny TCP/445 rule is deployed across all servers. GPOs, file administration, backups, or internal tasks break.
 
-- **Nguyên nhân:** suy diễn “SMB nguy hiểm” thành “SMB không bao giờ cần”.
-- **Xử lý:** rollback theo thay đổi đã lưu; xác định nguồn/đích cần SMB, chỉ cho phép cặp hợp lệ và ghi ngoại lệ có owner.
-- **Bài học:** mục tiêu là **least functionality và least access**, không phải số cổng càng thấp càng tốt bằng mọi giá.
+- **Cause:** conflating “SMB is risky” with “SMB is never needed”.
+- **Action:** rollback per saved change; identify sources/destinations requiring SMB, allow only valid pairs, and record owner-backed exceptions.
+- **Lesson:** the goal is **least functionality and least access**, not minimizing port numbers at any cost.
 
-### Tình huống E — Metrics endpoint trên cloud
+### Scenario E — Metrics Endpoint on Cloud
 
-Một ứng dụng xuất Prometheus metrics qua TCP/9090. Endpoint bị public thông qua quy tắc load balancer, dù chỉ monitoring subnet cần.
+An application exports Prometheus metrics on TCP/9090. The endpoint becomes public via a load balancer rule, even though only the monitoring subnet needs it.
 
-- **Kết luận:** chức năng metrics hữu ích; việc public endpoint là sai phạm vi.
-- **Xử lý:** giới hạn listener/ingress tới monitoring network hoặc đặt sau proxy có xác thực; rà Service/Ingress/NodePort hoặc security group liên quan.
-- **Xác minh:** collector hợp lệ vẫn scrape được, Internet/VLAN người dùng không truy cập được.
+- **Conclusion:** metrics functionality is useful; making the endpoint public is a scoping error.
+- **Action:** restrict listener/ingress to the monitoring network or place behind an authenticated proxy; review related Services/Ingress/NodePorts or security groups.
+- **Verification:** authorized collectors still scrape successfully; Internet and user VLANs cannot reach it.
 
-### Tình huống F — Thiết bị Wi-Fi công bố trang quản trị
+### Scenario F — Wi-Fi Device Exposes Admin Page
 
-Access point cho phép web admin từ cùng SSID khách. Cổng HTTP/HTTPS mở dù cấu hình chỉ yêu cầu quản trị qua controller.
+An access point allows web admin from the same guest SSID. HTTP/HTTPS ports remain open even though policy mandates controller-only management.
 
-- **Xử lý:** xác minh quy trình provision và failover, tắt giao diện local không cần hoặc hạn chế đến management VLAN, kiểm tra cô lập guest, logging và firmware.
-- **Giới hạn:** một số sản phẩm yêu cầu dịch vụ cục bộ cho khôi phục; cần duy trì đường cứu hộ theo tài liệu thiết bị.
+- **Action:** verify provisioning and failover workflows, disable unnecessary local interfaces or restrict to the management VLAN, and check guest isolation, logging, and firmware.
+- **Constraint:** some products require local services for recovery; maintain rescue paths according to device documentation.
 
-## 12. Giám sát phát hiện dịch vụ hoặc cổng xuất hiện trở lại
+## 12. Monitoring to Detect Reappearing Services or Ports
 
-Hardening chỉ có giá trị lâu dài khi phát hiện **configuration drift** và quá trình triển khai vô tình mở rộng bề mặt tấn công.
+Hardening has lasting value only when **configuration drift** and deployments that inadvertently widen the attack surface are detected.
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-- Listener mới trên \`0.0.0.0\` hoặc \`[::]\`, đặc biệt ở cổng quản trị hoặc debug.
-- Service bị chuyển từ \`disabled\` sang \`enabled\`; role/package không được phê duyệt được cài mới.
-- Firewall/security group có rule Allow mới từ \`0.0.0.0/0\` hoặc \`::/0\`, trừ trường hợp thực sự được thiết kế public.
-- Container mới publish host port hoặc Ingress/NodePort mới xuất hiện.
-- IP/port được phép qua phân đoạn thay đổi so với baseline; đường quản trị bỏ qua jump host.
-- Một daemon đã tắt xuất hiện trở lại sau reboot, patch, cấu hình tự động hoặc redeploy.
+- New listeners on `0.0.0.0` or `[::]`, especially on management or debug ports.
+- Services switched from `disabled` to `enabled`; newly installed unapproved roles/packages.
+- Firewalls/security groups gaining new Allow rules from `0.0.0.0/0` or `::/0`, unless explicitly designed to be public.
+- New containers publishing host ports or new Ingress/NodePort entries appearing.
+- IPs/ports allowed across segments drifting from baseline; management paths bypassing jump hosts.
+- Disabled daemons reappearing after reboots, patches, automated config runs, or redeploys.
 
-Một cách tổ chức dữ liệu để so sánh là lưu tập hợp chuẩn hóa:
+One way to structure comparison data is to store a normalized tuple:
 
 ~~~text
 (asset_id, network_namespace, ip_family, protocol,
@@ -443,53 +443,53 @@ Một cách tổ chức dữ liệu để so sánh là lưu tập hợp chuẩn 
  approved_clients, configuration_owner)
 ~~~
 
-Chạy so sánh theo lịch hoặc khi có thay đổi lớn; mỗi khác biệt được gắn với change ticket, owner và phân loại: **được phê duyệt**, **cần xác minh** hoặc **không phù hợp baseline**. Không tự động dừng mọi listener mới nếu chưa loại trừ trường hợp khẩn cấp hoặc dịch vụ thiết yếu; ưu tiên cảnh báo và luồng phê duyệt.
+Run comparisons on a schedule or after major changes; link each difference to a change ticket, owner, and classification: **approved**, **needs verification**, or **out of baseline**. Do not automatically terminate every new listener before ruling out emergencies or essential services; prioritize alerts and approval workflows.
 
-### Liên kết giám sát và phòng vệ nhiều lớp
+### Linking Monitoring and Defense in Depth
 
-- **Firewall/IDS/IPS:** phát hiện kết nối tới cổng bị cấm, bất thường east-west, nỗ lực khai thác dịch vụ quản trị cũ.
-- **DNS và xác thực:** xác định tên/thiết bị mới, đăng nhập quản trị bất thường, thay đổi dịch vụ ngoài cửa sổ bảo trì.
-- **Cấu hình mạng:** phát hiện thay đổi ACL, VPN policy, NAT, port forwarding, public endpoint và control-plane access.
-- **CMDB/IaC/config management:** duy trì nguồn sự thật về cổng nào được phép tồn tại và lý do tồn tại.
+- **Firewalls/IDS/IPS:** detect connections to prohibited ports, east-west anomalies, and attempts to exploit legacy management services.
+- **DNS and authentication:** identify new names/devices, anomalous admin logins, and service changes outside maintenance windows.
+- **Network configuration:** detect changes to ACLs, VPN policies, NAT, port forwarding, public endpoints, and control-plane access.
+- **CMDB/IaC/config management:** maintain the source of truth on which ports are permitted to exist and why.
 
-## 13. Những sai lầm phổ biến
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | How to Fix |
 |---|---|---|
-| Chặn port bằng firewall rồi coi service đã bị loại bỏ | Daemon vẫn tồn tại và có thể được truy cập từ đường khác hoặc mở lại | Dừng/tắt/gỡ nếu thật sự không cần, sau đó xác minh firewall và listener |
-| Chỉ quét từ Internet | Bỏ sót VPN, VLAN người dùng, east-west, IPv6 và cloud peering | Kiểm tra từ nhiều vùng có mục đích rõ ràng |
-| Không kiểm tra UDP | DNS, NTP, SNMP, discovery và nhiều protocol dùng UDP | Thu socket/flow và thử nghiệm giao thức phù hợp |
-| Xóa mọi cổng không biết tên | Làm hỏng AD, DNS, cluster, backup, giám sát | Xác định owner và phụ thuộc trước khi thay đổi |
-| Tin rằng \`disable\` bảo đảm service không chạy lại | Socket activation, container restart, automation có thể kích hoạt lại | Kiểm tra các cơ chế activation, reboot/redeploy và baseline |
-| Thêm rule Allow giới hạn nhưng giữ rule Allow rộng | Quyền truy cập rộng có thể vẫn còn | Rà tất cả rule áp dụng và kiểm chứng từ vùng bị cấm |
-| Quên IPv6 hoặc \`0.0.0.0\` | Listener trên các interface khác vẫn lộ | Kiểm tra IPv4, IPv6, loopback, interface và namespace |
-| Tắt SSH/HTTPS quản trị trước khi có OOB | Có thể mất quyền điều khiển thiết bị từ xa | Kiểm thử kênh thay thế và có rollback/commit-confirm phù hợp |
-| Không kiểm tra sau reboot/deploy | Hardening bị cấu hình cũ ghi đè | Giám sát drift và kiểm tra sau các sự kiện thay đổi |
-| Kết luận \`filtered\` là \`closed\` | Nhầm trạng thái mạng với trạng thái dịch vụ | Đối chiếu listener nội bộ, firewall và kiểm tra từ đúng vị trí |
+| Blocking a port via firewall and assuming the service is gone | The daemon still exists and may be reached via another path or reopened | Stop/disable/uninstall if truly unneeded, then verify both firewall and listeners |
+| Scanning only from the Internet | Misses VPNs, user VLANs, east-west traffic, IPv6, and cloud peering | Test intentionally from multiple zones |
+| Ignoring UDP | DNS, NTP, SNMP, discovery, and many protocols use UDP | Collect sockets/flows and run protocol-appropriate checks |
+| Removing every unrecognized port | Breaks AD, DNS, clusters, backups, monitoring | Identify owners and dependencies before changing |
+| Assuming `disable` guarantees a service stays off | Socket activation, container restarts, or automation may re-enable it | Inspect activation mechanisms, test reboot/redeploy, and check baseline |
+| Adding a narrow Allow rule while keeping a broad Allow rule | Broad access permissions may still remain active | Audit all applicable rules and verify from prohibited zones |
+| Forgetting IPv6 or `0.0.0.0` | Listeners on other interfaces remain exposed | Check IPv4, IPv6, loopback, interfaces, and namespaces |
+| Disabling SSH/HTTPS admin without OOB | Risks losing remote control of the device | Test alternative channels and use proper rollback/commit-confirm |
+| Skipping checks after reboot/deploy | Hardening gets overwritten by stale configurations | Monitor drift and verify after change events |
+| Treating `filtered` as `closed` | Confuses network filtering state with service state | Cross-check local listeners, firewalls, and test from proper vantage points |
 
-## 14. Checklist thao tác và câu hỏi luyện tập
+## 14. Operational Checklist and Practice Questions
 
 ### Checklist
 
-- [ ] Xác định rõ vai trò thiết bị và owner của dịch vụ trước khi can thiệp.
-- [ ] Có inventory của TCP/UDP, IPv4/IPv6, bind address, process và service/socket activation.
-- [ ] Có baseline traffic, change ticket, phụ thuộc của ứng dụng và lịch vận hành quan trọng.
-- [ ] Tách dịch vụ **không cần** khỏi dịch vụ **cần nhưng lộ quá rộng**.
-- [ ] Đã chọn stop/disable/uninstall hoặc thu hẹp bind/ACL/firewall đúng mục đích.
-- [ ] Đã kiểm tra kênh quản trị thay thế và lưu trạng thái/cấu hình phục hồi.
-- [ ] Đã thử chức năng ứng dụng, xác thực, DNS/VPN, monitoring, backup và failover có liên quan.
-- [ ] Đã xác minh từ host và từ các vùng mạng được phép/không được phép, bao gồm IPv6.
-- [ ] Đã xác minh tính bền vững qua restart/redeploy nếu thuộc kế hoạch.
-- [ ] Đã cập nhật baseline và cơ chế cảnh báo khi port/service thay đổi.
+- [ ] Identified device role and service owner before intervening.
+- [ ] Inventoried TCP/UDP, IPv4/IPv6, bind addresses, processes, and service/socket activation.
+- [ ] Documented traffic baseline, change ticket, application dependencies, and critical operating schedules.
+- [ ] Separated **unnecessary** services from services that are **needed but overly exposed**.
+- [ ] Selected stop/disable/uninstall or narrowed binds/ACLs/firewalls appropriately.
+- [ ] Verified alternative management channels and saved restoration state/configurations.
+- [ ] Tested application functionality, authentication, DNS/VPN, monitoring, backups, and relevant failovers.
+- [ ] Verified from the host and from permitted/prohibited network zones, including IPv6.
+- [ ] Verified persistence across restarts/redeploys if within plan scope.
+- [ ] Updated baseline and alerting mechanisms for port/service changes.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Điểm khác nhau giữa \`ss\` hiển thị \`0.0.0.0:8080\`, firewall chặn 8080 từ Internet và việc tắt hẳn service 8080 là gì?
-2. Vì sao phép quét thấy TCP/445 \`filtered\` chưa đủ chứng minh đã tắt SMB server?
-3. Một database cần TCP/5432 từ đúng hai application server. Bạn sẽ tắt dịch vụ hay giới hạn quyền truy cập, và chứng minh kết quả như thế nào?
-4. Vì sao phải kiểm tra systemd socket activation, container restart policy và IaC sau khi đã dừng daemon?
-5. Khi hardening switch/router, những điểm khác nhau giữa management plane và control plane cần được chú ý?
-6. Việc chỉ xóa \`containerPort\` khỏi Kubernetes manifest có bảo đảm cổng không mở nữa không? Vì sao?
-7. Hãy lập ma trận luồng tối thiểu cho web frontend, application tier, database và jump host; mô tả hai phép thử chặn và hai phép thử cho phép.
+1. What is the difference between `ss` showing `0.0.0.0:8080`, a firewall blocking 8080 from the Internet, and completely disabling service 8080?
+2. Why is a scan showing TCP/445 as `filtered` insufficient proof that the SMB server has been disabled?
+3. A database requires TCP/5432 from exactly two application servers. Would you disable the service or restrict access, and how would you prove the outcome?
+4. Why must you check systemd socket activation, container restart policies, and IaC after stopping a daemon?
+5. When hardening switches/routers, what distinctions between the management plane and control plane require attention?
+6. Does merely deleting `containerPort` from a Kubernetes manifest guarantee the port is no longer open? Why or why not?
+7. Build a minimal flow matrix for a web frontend, application tier, database, and jump host; describe two block tests and two allow tests.
 
-**Điểm cần nhớ:** “Tắt dịch vụ và port không cần thiết” là một bài toán **xác định chức năng cần thiết và giới hạn truy cập theo vai trò**. Một kết quả hardening đạt yêu cầu khi dịch vụ dư thừa không còn vận hành, dịch vụ cần thiết chỉ lộ cho đúng đối tượng, hành vi hệ thống vẫn đáp ứng yêu cầu vận hành và các kiểm chứng có thể lặp lại.
+**Key takeaway:** “Disabling unnecessary services and ports” is an exercise in **identifying required functions and restricting access by role**. Acceptable hardening is achieved when redundant services no longer run, required services are exposed only to authorized parties, operational system behavior remains intact, and verifications are repeatable.

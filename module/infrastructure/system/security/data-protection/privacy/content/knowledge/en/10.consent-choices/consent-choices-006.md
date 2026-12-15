@@ -1,272 +1,272 @@
-# Rút lại đồng ý
+# Withdrawing Consent
 
-## 1. Vì sao khả năng rút lại đồng ý là một phần cốt lõi của quyền riêng tư?
+## 1. Why Is the Ability to Withdraw Consent a Core Part of Privacy?
 
-Khi một người cho phép tổ chức xử lý dữ liệu cá nhân cho một mục đích, sự đồng ý không nên biến thành một quyết định không thể thay đổi. **Rút lại đồng ý (withdrawal of consent)** là việc cá nhân chấm dứt sự cho phép đã đưa ra đối với hoạt động xử lý dựa trên đồng ý, trong phạm vi pháp luật áp dụng. Một hệ thống tôn trọng quyền riêng tư phải cho phép thực hiện quyết định này bằng thao tác dễ hiểu và khiến quyết định **có hiệu lực trong luồng xử lý thực tế**, không chỉ trên giao diện.
+When an individual permits an organization to process personal data for a purpose, that consent should not become an irreversible decision. **Withdrawal of consent** is an individual terminating the permission previously granted for a consent-based processing activity, within the scope of applicable law. A privacy-respecting system must allow exercising this decision through an understandable action and make the decision **take effect in actual processing flows**, not merely in the user interface.
 
-Ví dụ, người học bật tùy chọn nhận bản tin khóa học. Sau đó người học tắt tùy chọn. Nếu giao diện hiển thị đã tắt nhưng dịch vụ gửi thư, hàng đợi email hoặc SDK phân tích vẫn tiếp tục xử lý cho mục đích đã rút, quyền lựa chọn chưa được thực thi đầy đủ.
+For example, a learner enables the option to receive course newsletters. Later, the learner turns the option off. If the UI shows disabled yet the mail-sending service, email queue, or analytics SDK continues processing for the withdrawn purpose, the choice right has not been fully enforced.
 
-Trong chương **Đồng ý và lựa chọn** của học phần **SECURITY_DATA_PROTECTION_PRIVACY**, bài **Rút lại đồng ý** liên kết trực tiếp với vòng đời dữ liệu: **xác định mục đích, giảm thu thập, thông báo minh bạch, Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu, quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư**.
+In the **Consent and Choices** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, the **Withdrawing Consent** lesson links directly to the data lifecycle: **purpose specification, collection minimization, transparent notice, Privacy by Design, managing sharing, retention, data deletion, data subject rights, and privacy impact assessments**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích ý nghĩa pháp lý và phạm vi hiệu lực của rút lại đồng ý.
-2. Phân biệt **rút đồng ý** với **phản đối xử lý, từ chối tiếp thị, thay đổi tùy chọn, thu hồi quyền thiết bị và yêu cầu xóa**.
-3. Thiết kế cơ chế rút đồng ý **dễ tìm, dễ thao tác, không gây áp lực và không buộc cá nhân vượt rào cản bất hợp lý**.
-4. Xây dựng mô hình trạng thái, bản ghi chứng minh lựa chọn và cơ chế chặn xử lý trong backend.
-5. Lan truyền quyết định rút đồng ý tới các hệ thống nội bộ, hàng đợi, SDK, processor và bên nhận liên quan.
-6. Xử lý trường hợp offline, nhiều thiết bị, phiên đăng nhập khác nhau, lỗi đồng bộ và tác vụ đang chạy.
-7. Xác định việc gì phải dừng, dữ liệu nào có thể cần xóa/hạn chế và dữ liệu nào còn căn cứ lưu giữ riêng.
-8. Lập checklist, kịch bản kiểm thử và sàng lọc nhu cầu PIA/DPIA cho luồng xử lý dựa trên sự đồng ý.
+1. Explain the legal meaning and effective scope of consent withdrawal.
+2. Distinguish **consent withdrawal** from **objection to processing, opting out of marketing, changing preferences, revoking device permissions, and deletion requests**.
+3. Design a withdrawal mechanism that is **easy to find, easy to operate, non-pressuring, and free of unreasonable hurdles**.
+4. Build a state model, choice-proof records, and backend processing-blocking controls.
+5. Propagate withdrawal decisions to internal systems, queues, SDKs, processors, and relevant recipients.
+6. Handle offline scenarios, multiple devices, different login sessions, sync failures, and in-flight jobs.
+7. Determine what must stop, which data may require deletion/restriction, and which data retains a separate retention basis.
+8. Create checklists, test scenarios, and PIA/DPIA screening criteria for consent-based processing flows.
 
-> **Lưu ý pháp lý:** Các nguyên tắc của GDPR, như Điều 7(3), được dùng làm ví dụ rõ ràng. Pháp luật Việt Nam và những khuôn khổ khác có quy định riêng về sự đồng ý, rút lại, thông báo, chứng minh và trách nhiệm. Không được đồng nhất máy móc cơ sở pháp lý, thời hạn hoặc ngoại lệ giữa các quốc gia. Tài liệu hướng dẫn tư duy và thiết kế; quyết định áp dụng thực tế cần dựa vào luật đang có hiệu lực và từng hoạt động.
+> **Legal Note:** GDPR principles, such as Article 7(3), are used as clear examples. Vietnamese law and other frameworks have distinct rules on consent, withdrawal, notice, demonstrability, and accountability. Legal bases, timelines, or exceptions must not be equated mechanically across countries. This document guides reasoning and design; practical deployment decisions must rely on currently effective laws and each specific activity.
 
-## 2. Rút lại đồng ý là gì và áp dụng khi nào?
+## 2. What Is Consent Withdrawal and When Does It Apply?
 
-Một người có thể cho phép xử lý dữ liệu cá nhân cho một hoặc nhiều mục đích cụ thể. Nếu hoạt động **thực sự dựa trên đồng ý như cơ sở hoặc điều kiện xử lý**, người đó cần có cách rút lại sự đồng ý ấy theo yêu cầu pháp luật áp dụng.
+An individual may permit personal data processing for one or more specific purposes. If an activity **genuinely relies on consent as its processing basis or condition**, the individual needs a way to withdraw that consent in accordance with applicable law.
 
-**Ví dụ:** Một nền tảng học hỏi riêng:
+**Example:** A learning platform asks separately:
 
-- Cho phép gửi email về ưu đãi khóa học.
-- Cho phép sử dụng lịch sử đã hoàn thành để cá nhân hóa gợi ý tùy chọn.
-- Cho phép một số công cụ đo lường hoặc lưu trữ/truy cập thông tin trên thiết bị khi có yêu cầu đồng ý theo luật áp dụng.
+- Permission to send emails about course promotions.
+- Permission to use completion history to personalize optional recommendations.
+- Permission for certain measurement tools or storing/accessing device information when consent is required under applicable law.
 
-Người học có thể rút một sự đồng ý nhưng giữ sự đồng ý khác. Khi rút quyền nhận email ưu đãi, nền tảng không nên mặc nhiên xóa tài khoản hoặc chặn truy cập bài học nếu hai hoạt động không phụ thuộc hợp lệ vào nhau.
+A learner may withdraw one consent while keeping another. When withdrawing permission for promotional emails, the platform should not automatically delete the account or block lesson access if the two activities do not validly depend on one another.
 
-### 2.1. Phạm vi là theo mục đích, không chỉ theo công ty
+### 2.1. Scope Is by Purpose, Not Just by Company
 
-Một tổ chức có thể xử lý email đồng thời để **đăng nhập**, **gửi thông báo học vụ** và **tiếp thị**. Nếu chỉ mục đích tiếp thị dựa trên đồng ý và người học rút đồng ý tiếp thị, hoạt động tiếp thị liên quan phải được dừng trong phạm vi tương ứng. Những hoạt động khác có thể tiếp tục **nếu có căn cứ hợp lệ riêng và không dùng dữ liệu trái mục đích**.
+An organization may process an email address simultaneously for **login**, **academic notifications**, and **marketing**. If only the marketing purpose relies on consent and the learner withdraws marketing consent, related marketing activities must stop within the corresponding scope. Other activities may continue **if they have a separate valid basis and do not use data beyond their purpose**.
 
-Do đó hệ thống cần biết **đồng ý đối với mục đích nào, loại dữ liệu nào, bên nhận nào, phiên bản thông báo nào và trạng thái hiện tại ra sao**.
+Therefore, the system must know **consent for which purpose, which data categories, which recipients, which notice version, and what the current state is**.
 
-### 2.2. Không biến một quyền thành cớ gây bất lợi không cần thiết
+### 2.2. Do Not Turn a Right into an Excuse for Unnecessary Disadvantage
 
-Nếu một tính năng hoàn toàn tùy chọn yêu cầu đồng ý, tổ chức không nên áp đặt hậu quả bất hợp lý khi người dùng rút đồng ý, như khóa toàn bộ tài khoản chỉ vì họ không muốn nhận quảng cáo.
+If a purely optional feature requires consent, the organization should not impose unreasonable consequences when users withdraw consent, such as locking the entire account merely because they do not want ads.
 
-Mặt khác, nếu một chức năng **thực sự không thể hoạt động** nếu thiếu việc xử lý nhất định, việc rút đồng ý có thể làm tính năng đó không còn khả dụng. Cần giải thích đúng tác động chức năng và kiểm tra tính hợp lệ của việc chọn đồng ý làm căn cứ ngay từ đầu, không dùng lời đe dọa để ép người dùng tiếp tục đồng ý.
+On the other hand, if a feature **genuinely cannot operate** without certain processing, withdrawing consent may render that feature unavailable. Clearly explain the functional impact and check the validity of choosing consent as the basis from the outset, without using threats to pressure users into keeping consent enabled.
 
-## 3. Các nguyên tắc tiêu biểu theo GDPR Điều 7(3)
+## 3. Representative Principles Under GDPR Article 7(3)
 
-Theo **GDPR Điều 7(3)**:
+Under **GDPR Article 7(3)**:
 
-1. Chủ thể dữ liệu có quyền **rút lại đồng ý bất kỳ lúc nào**.
-2. Việc rút lại **không ảnh hưởng đến tính hợp pháp của xử lý dựa trên đồng ý trước thời điểm rút**.
-3. Trước khi đồng ý, cá nhân phải được thông tin về quyền rút lại.
-4. Việc rút lại phải **dễ dàng như việc đưa ra đồng ý**.
+1. The data subject has the right to **withdraw consent at any time**.
+2. Withdrawal **does not affect the lawfulness of processing based on consent before its withdrawal**.
+3. Prior to giving consent, the individual must be informed of the right to withdraw.
+4. Withdrawing consent must be **as easy as giving it**.
 
-Bốn yếu tố này tạo ra yêu cầu vừa mang tính **pháp lý**, vừa mang tính **thiết kế sản phẩm và hệ thống**.
+These four elements create requirements that are simultaneously **legal** and **product-and-system-design** oriented.
 
-### 3.1. “Bất kỳ lúc nào” và tác động vận hành
+### 3.1. "At Any Time" and Operational Impact
 
-Người dùng không nên bị buộc đợi hết chu kỳ hợp đồng, kỳ học hoặc thời gian quảng cáo để thay đổi quyết định nếu hoạt động thực sự dựa trên đồng ý có thể rút theo luật.
+Users should not be forced to wait until the end of a contract cycle, school term, or ad campaign to change their mind if the activity truly relies on consent withdrawable by law.
 
-Tuy nhiên, **khả năng tiếp nhận yêu cầu ngay** và **thời điểm mọi hệ thống hạ nguồn hoàn thành thao tác** là hai vấn đề vận hành cần được thiết kế. Việc xử lý phải ngừng theo nghĩa vụ áp dụng, và hệ thống cần có cơ chế kiểm soát độ trễ, hàng đợi, lỗi kỹ thuật. Không nên tự tuyên bố một thời hạn chung giống nhau cho mọi khuôn khổ pháp lý.
+However, **the ability to receive the request immediately** and **when every downstream system completes the operation** are two operational problems that must be designed. Processing must stop per applicable obligations, and systems need controls for latency, queues, and technical errors. Never declare a single identical deadline across every legal framework.
 
-### 3.2. Không có hiệu lực hồi tố đối với xử lý đã hợp pháp
+### 3.2. No Retroactive Effect on Already-Lawful Processing
 
-Giả sử người học đã đồng ý nhận bản tin và nhận hai email trước khi rút. Việc rút đồng ý hôm nay **không tự biến** hai email đã gửi hợp lệ trước đó thành hành vi trái luật.
+Suppose a learner consented to newsletters and received two emails before withdrawing. Today's withdrawal **does not automatically turn** those two previously validly sent emails into unlawful acts.
 
-Nhưng điều này cũng **không có nghĩa** tổ chức được tiếp tục gửi các email marketing mới hoặc tiếp tục dùng dữ liệu cho mục đích dựa trên sự đồng ý đã bị rút. Cần phân biệt:
+Yet this also **does not mean** the organization may continue sending new marketing emails or keep using data for the purpose based on the withdrawn consent. Distinguish:
 
-- **Xử lý trước khi rút:** đánh giá dựa trên căn cứ và điều kiện tại thời điểm đó.
-- **Xử lý tiếp theo sau khi rút:** hoạt động chỉ dựa trên đồng ý đã rút không còn căn cứ đó.
-- **Dữ liệu đã phát sinh:** việc xóa, hạn chế hoặc lưu giữ tiếp phải được đánh giá theo mục đích và nghĩa vụ riêng.
+- **Pre-withdrawal processing:** evaluated based on the basis and conditions at that time.
+- **Post-withdrawal processing:** activities relying solely on withdrawn consent lose that basis.
+- **Generated data:** deletion, restriction, or continued retention must be assessed under separate purposes and obligations.
 
-### 3.3. “Dễ rút như dễ đồng ý” là tiêu chí trải nghiệm có thể kiểm tra
+### 3.3. "As Easy to Withdraw as to Give" Is a Testable UX Criterion
 
-Nếu một lần nhấn nút trên website đã đủ để đồng ý, nhưng người dùng phải gọi điện, gửi thư giấy hoặc liên hệ nhiều bộ phận để rút, cách thiết kế đó có dấu hiệu không phù hợp với nguyên tắc tương xứng về sự dễ dàng.
+If one button click on a website suffices to consent, yet users must phone support, mail paper letters, or contact multiple departments to withdraw, that design shows signs of incompatibility with the ease-proportionality principle.
 
-Không nhất thiết mọi hành trình phải có **đúng số lượng nhấp chuột** giống nhau về mặt hình thức; điều cần đánh giá là **rào cản thực tế**: thời gian, công sức, cách xác thực, khả năng tìm thấy và việc bị trì hoãn hay gây áp lực. Khi người dùng đồng ý không cần đăng nhập, một quy trình rút bắt buộc tạo tài khoản mới là dấu hiệu cần xem lại.
+Not every journey must have the **exact same formal click count**; what must be evaluated are **practical barriers**: time, effort, verification method, discoverability, and whether delay or pressure occurs. When users consented without logging in, a withdrawal flow forcing creation of a new account is a signal needing review.
 
-## 4. Rút đồng ý khác những quyền và thao tác nào?
+## 4. How Does Withdrawal Differ from Other Rights and Actions?
 
-| Khái niệm | Ý nghĩa chính | Hệ quả điển hình | Lưu ý |
+| Concept | Core Meaning | Typical Consequence | Note |
 | --- | --- | --- | --- |
-| **Rút đồng ý** | Chấm dứt sự cho phép đối với xử lý dựa trên đồng ý | Dừng xử lý tương lai cho mục đích liên quan, xét dữ liệu đã lưu | Không tự động làm hoạt động trước đó thành trái luật |
-| **Phản đối xử lý** | Thực hiện quyền phản đối đối với những cơ sở/hoạt động luật định | Có thể yêu cầu dừng xử lý theo điều kiện tương ứng | Không đồng nhất với việc rút đồng ý |
-| **Từ chối tiếp thị trực tiếp** | Yêu cầu không xử lý dữ liệu cho mục đích tiếp thị trực tiếp | Dừng xử lý cho mục đích đó theo quy định áp dụng | Dưới GDPR, Điều 21 có quy tắc riêng về phản đối tiếp thị trực tiếp |
-| **Yêu cầu xóa** | Yêu cầu xóa dữ liệu cá nhân trong điều kiện luật định | Xóa hoặc xử lý ngoại lệ hợp lệ | Không phải tất cả dữ liệu đều phải xóa ngay trong mọi trường hợp |
-| **Thu hồi quyền thiết bị** | Tắt quyền ứng dụng truy cập vị trí/camera/microphone | Hệ điều hành ngăn một số truy cập tiếp theo | Không đồng nghĩa nhà cung cấp đã nhận yêu cầu rút đồng ý cho mọi mục đích |
-| **Hủy đăng ký nhận tin** | Dừng một kênh hoặc mục đích gửi thông tin | Không tiếp tục gửi bản tin liên quan | Cần xác định là rút đồng ý, phản đối tiếp thị hay cấu hình lựa chọn |
-| **Ngừng sử dụng dịch vụ** | Chấm dứt một quan hệ hoặc chức năng | Có thể phát sinh quy trình đóng tài khoản | Không tự động có nghĩa mọi sự đồng ý đã được rút trên tất cả dịch vụ |
-| **Chỉnh sửa tùy chọn** | Thay đổi một cấu hình riêng tư | Có thể thu hẹp hoặc mở rộng xử lý | Cấu hình phải phản ánh lựa chọn thật, không chỉ thay giao diện |
+| **Consent withdrawal** | Terminates permission for consent-based processing | Stops future processing for related purpose; reviews stored data | Does not automatically render prior activity unlawful |
+| **Objection to processing** | Exercises right to object for statutorily eligible bases/activities | May require stopping processing under corresponding conditions | Not identical to withdrawing consent |
+| **Opting out of direct marketing** | Requests not to process data for direct marketing purposes | Stops processing for that purpose under applicable rules | Under GDPR, Article 21 has specific rules on objecting to direct marketing |
+| **Deletion request** | Requests erasing personal data under statutory conditions | Deletes or applies valid exceptions | Not all data must be deleted immediately in every case |
+| **Revoking device permissions** | Disables app access to location/camera/microphone | OS prevents certain subsequent accesses | Does not mean the vendor received a consent withdrawal for all purposes |
+| **Unsubscribing from communications** | Stops a communication channel or purpose | Stops sending related newsletters | Must classify as withdrawal, marketing objection, or preference setting |
+| **Stopping service use** | Terminates a relationship or feature | May trigger account-closure workflows | Does not automatically mean all consents were withdrawn across all services |
+| **Editing preferences** | Changes a privacy configuration | May narrow or broaden processing | Configurations must reflect real choices, not merely UI changes |
 
-### 4.1. Đặc biệt lưu ý tiếp thị trực tiếp
+### 4.1. Special Note on Direct Marketing
 
-Dưới **GDPR Điều 21(2)–(3)**, khi cá nhân phản đối xử lý dữ liệu cho mục đích tiếp thị trực tiếp, dữ liệu không còn được xử lý cho mục đích đó. Quyền phản đối tiếp thị trực tiếp có cấu trúc pháp lý riêng, không chỉ tồn tại khi hoạt động dựa trên sự đồng ý.
+Under **GDPR Article 21(2)–(3)**, when an individual objects to processing for direct marketing purposes, personal data shall no longer be processed for such purposes. The right to object to direct marketing has its own legal structure, existing not only when activities rely on consent.
 
-Trong thiết kế sản phẩm, nút “Ngừng nhận quảng cáo” cần thực thi đúng yêu cầu người dùng và luật áp dụng, thay vì tranh luận nội bộ rằng “người dùng đã dùng nhầm loại quyền”.
+In product design, a "Stop receiving ads" button must fulfill the user's request and applicable law accurately, rather than debating internally that "the user invoked the wrong right type."
 
-### 4.2. Rút đồng ý không tự động xóa tài khoản
+### 4.2. Withdrawal Does Not Automatically Delete the Account
 
-Một người có thể không còn muốn sử dụng cookies phân tích hoặc cá nhân hóa nhưng vẫn muốn học khóa đã mua. Cần **tách mục đích và phân vùng dữ liệu** để dừng một hoạt động mà không làm gián đoạn các hoạt động độc lập còn căn cứ hợp lệ.
+Someone may no longer wish to use analytics cookies or personalization yet still want to study purchased courses. **Separate purposes and partition data** so one activity stops without disrupting independent activities that retain a valid basis.
 
-### 4.3. Xóa dữ liệu là một đánh giá tiếp theo
+### 4.3. Data Deletion Is a Subsequent Assessment
 
-Dưới GDPR, rút đồng ý có thể liên quan đến quyền xóa theo Điều 17(1)(b) **khi không có cơ sở pháp lý khác cho việc xử lý**. Tuy nhiên còn các điều kiện và ngoại lệ khác theo Điều 17. Không được suy luận “rút đồng ý bằng xóa mọi thứ tức thì”, cũng không được giữ dữ liệu vô hạn chỉ vì dữ liệu từng được thu hợp lệ.
+Under GDPR, consent withdrawal may connect to the right to erasure under Article 17(1)(b) **when there is no other legal ground for the processing**. However, further conditions and exceptions exist under Article 17. Never deduce "withdrawal equals deleting everything instantly," nor keep data indefinitely merely because it was once validly collected.
 
-## 5. Điều kiện tiên quyết: sự đồng ý ban đầu phải được quản trị đúng
+## 5. Prerequisite: Initial Consent Must Be Governed Properly
 
-Không thể thiết kế cơ chế rút tốt nếu tổ chức không biết người dùng đã đồng ý với **điều gì**.
+A good withdrawal mechanism cannot be designed if the organization does not know **what** the user consented to.
 
-Một bản ghi đồng ý nên cho phép trả lời:
+A consent record should enable answering:
 
-- **Ai** đã đưa ra lựa chọn, hoặc ai có thẩm quyền thay mặt trong trường hợp phù hợp?
-- **Mục đích** nào được cho phép?
-- **Loại dữ liệu** và hoạt động nào nằm trong phạm vi?
-- **Bên nhận hoặc nhóm bên nhận** nào liên quan?
-- **Nội dung/thông báo và phiên bản** nào đã hiển thị?
-- **Thời điểm, kênh, cách tương tác** nào thể hiện lựa chọn?
-- Sự đồng ý có **tự nguyện, cụ thể, được thông tin, rõ ràng** và đáp ứng điều kiện của luật áp dụng không?
-- Người dùng đã được biết **cách rút lại** chưa?
+- **Who** made the choice, or who held representative authority where appropriate?
+- **Which purpose** was permitted?
+- **Which data categories** and operations fall within scope?
+- **Which recipients or recipient categories** are involved?
+- **Which notice/content and version** were displayed?
+- **Which timestamp, channel, and interaction** expressed the choice?
+- Was the consent **freely given, specific, informed, unambiguous**, and compliant with applicable law?
+- Was the user informed **how to withdraw**?
 
-Nếu chỉ lưu một cờ chung là “đã đồng ý” cho tất cả mục đích, việc rút riêng marketing, phân tích và cá nhân hóa sẽ rất khó thực hiện.
+If only one shared "consented" flag is saved for all purposes, withdrawing marketing, analytics, and personalization independently becomes very hard.
 
-### 5.1. Không xem im lặng là chấp thuận mới
+### 5.1. Never Treat Silence as New Approval
 
-Việc không rút đồng ý, không phản hồi email hoặc đóng hộp thoại chưa tự chứng minh rằng cá nhân đã cho phép một **mục đích mới**. Đặc biệt, thay đổi chính sách, thêm bên nhận hoặc chuyển dữ liệu sang dịch vụ AI không mặc nhiên nằm trong phạm vi đồng ý cũ.
+Not withdrawing consent, ignoring emails, or closing a dialog does not prove the individual approved a **new purpose**. In particular, policy edits, added recipients, or transferring data to AI services do not implicitly fall inside old consent scope.
 
-### 5.2. Không gắn đồng ý tùy chọn với chức năng không liên quan
+### 5.2. Never Tie Optional Consent to Unrelated Functions
 
-Một hộp thoại “đồng ý để tiếp tục học” bao gồm cả phân tích quảng cáo có thể đặt ra vấn đề về tính tự nguyện và tính cụ thể. Khi xây hệ thống, cần phân chia mục đích và căn cứ đúng, cho phép người dùng lựa chọn hợp lý thay vì dùng việc rút đồng ý làm công cụ ép buộc.
+A dialog reading "agree to continue studying" that includes ad analytics can raise voluntariness and specificity concerns. When building systems, split purposes and bases properly, giving users reasonable choices instead of turning withdrawal into a coercive tool.
 
-## 6. Thiết kế trải nghiệm rút lại đồng ý
+## 6. Designing the Consent Withdrawal Experience
 
-Một giao diện tốt giúp người dùng **tìm thấy, hiểu và hoàn thành** việc rút đồng ý mà không cần hiểu cấu trúc dữ liệu bên trong hệ thống.
+A good interface helps users **find, understand, and complete** consent withdrawal without needing to grasp internal system schemas.
 
-### 6.1. Vị trí thao tác dễ tìm
+### 6.1. Easy-to-Find Action Placement
 
-Tùy ngữ cảnh, có thể đặt tại:
+Depending on context, place controls in:
 
-- **Cài đặt quyền riêng tư** trong tài khoản.
-- **Trung tâm lựa chọn cookie/tracking** dễ mở lại từ website.
-- **Liên kết hủy đăng ký** trong email tiếp thị.
-- **Màn hình quyền riêng tư** của ứng dụng di động.
-- **Kênh hỗ trợ** phù hợp khi cá nhân không thể dùng giao diện tự phục vụ.
+- **Privacy Settings** inside the account.
+- A **cookie/tracking preference center** easily reopened from the website.
+- **Unsubscribe links** inside marketing emails.
+- The **privacy screen** of mobile apps.
+- Appropriate **support channels** when individuals cannot use self-service UI.
 
-Không nên đặt nút đồng ý ở giao diện đầu tiên dễ thấy nhưng giấu việc rút sâu trong nhiều màn hình hoặc yêu cầu thao tác ngoại tuyến không cần thiết.
+Do not place the agree button prominently on the first screen while burying withdrawal deep inside nested menus or requiring unnecessary offline actions.
 
-### 6.2. Ngôn ngữ dễ hiểu, không gây áp lực
+### 6.2. Clear, Non-Pressuring Language
 
-**Nên:** “Tắt email giới thiệu khóa học. Bạn vẫn nhận các thông báo cần thiết liên quan đến tài khoản và khóa học theo căn cứ áp dụng.”
+**Do:** "Turn off course promotion emails. You will still receive necessary notifications regarding your account and courses under applicable bases."
 
-**Không nên:** “Bạn có chắc muốn bỏ lỡ mọi cơ hội quý giá? Nếu tiếp tục, chúng tôi không chịu trách nhiệm khi bạn mất ưu đãi; hãy gọi trung tâm chăm sóc để hoàn tất.”
+**Don't:** "Are you sure you want to miss every valuable opportunity? If you continue, we are not responsible for missed offers; please call our care center to complete."
 
-Hệ thống có thể giải thích tác động thực tế của việc tắt tính năng, nhưng không nên dùng thông điệp gây sợ hãi, nút được tô nổi để ép đồng ý lại hoặc vòng lặp xác nhận không cần thiết.
+The system may explain real functional effects of turning off a feature, yet must avoid fear-inducing messages, highlighted buttons pressuring re-consent, or needless confirmation loops.
 
-### 6.3. Xác nhận kết quả đúng thực tế
+### 6.3. Confirm Outcomes Accurately
 
-Sau khi người dùng rút, giao diện cần phản ánh điều hệ thống thực sự đã tiếp nhận:
+After withdrawal, the UI must reflect what the system actually accepted:
 
-- “Đã lưu lựa chọn tắt bản tin” khi nguồn trạng thái chính đã cập nhật thành công.
-- “Không thể cập nhật do lỗi kết nối; hãy thử lại” khi hệ thống chưa ghi nhận và không thể bảo đảm thực thi.
-- Với trường hợp phải đồng bộ hạ nguồn, có thể diễn giải trạng thái thực thi theo quy trình và nghĩa vụ áp dụng, nhưng **không nên báo hoàn tất toàn bộ** nếu các luồng quan trọng vẫn tiếp tục xử lý.
+- "Newsletter opt-out preference saved" once the authoritative state source updates successfully.
+- "Unable to update due to connection error; please try again" when the system failed to record and cannot guarantee enforcement.
+- Where downstream sync is required, execution status may be explained per workflows and applicable obligations, yet **never report full completion** if major flows continue processing.
 
-### 6.4. Tránh dark patterns
+### 6.4. Avoiding Dark Patterns
 
-Các dấu hiệu rủi ro gồm:
+Risk indicators include:
 
-- Nút “Đồng ý” màu nổi, nút “Rút” khó nhìn hoặc phải tìm trong nhiều lớp.
-- Mặc định tự bật lại tùy chọn sau một bản cập nhật ứng dụng.
-- Bắt người dùng giải thích lý do rút như điều kiện bắt buộc khi không cần.
-- Liên tục hỏi lại với mục đích gây mệt mỏi.
-- Buộc tạo tài khoản mới dù trước đây đồng ý khi không đăng nhập.
-- Gộp nhiều mục đích vào một công tắc khiến không thể rút riêng.
-- Sau khi tắt, vẫn tự động bật SDK theo dõi ở phiên tiếp theo.
+- Brightly styled "Agree" button alongside hard-to-spot or deeply buried "Withdraw" controls.
+- Defaulting options back on after an app update.
+- Forcing users to explain why they are withdrawing as a mandatory condition when unneeded.
+- Repeated nagging prompts designed to cause fatigue.
+- Forcing new account creation despite prior consent having been given without logging in.
+- Bundling multiple purposes into one toggle so partial withdrawal is impossible.
+- Automatically re-enabling tracking SDKs in the next session after turning them off.
 
-Các cách làm trên có thể làm suy yếu tính tự nguyện của lựa chọn và hiệu lực thực tế của quyền rút lại.
+These practices can erode choice voluntariness and the practical effectiveness of withdrawal rights.
 
-## 7. Phân tách sự đồng ý theo mục đích và kênh
+## 7. Separating Consent by Purpose and Channel
 
-Một mô hình dữ liệu đơn giản có thể chứa các mục đích độc lập:
+A simple data model may contain independent purposes:
 
-| Mục đích | Hoạt động được kiểm soát | Trạng thái rút cần ảnh hưởng |
+| Purpose | Controlled Activity | What Withdrawal State Must Affect |
 | --- | --- | --- |
-| Bản tin quảng cáo | Email giới thiệu khóa học và khuyến mại | Danh sách gửi, hàng đợi, ESP/CRM và hệ thống phân khúc |
-| Cá nhân hóa tùy chọn | Dùng lịch sử học để đề xuất nội dung cá nhân | Pipeline tính đặc trưng, mô hình gợi ý và bộ nhớ đệm |
-| Phân tích tùy chọn | SDK/event phục vụ đo hành vi ngoài phần bắt buộc | Thu sự kiện, hàng đợi, analytics và bên xử lý |
-| Cookie/thiết bị tùy chọn | Đọc/ghi thông tin trên thiết bị theo điều kiện luật định | Tag manager, script, cookie, SDK và xử lý hạ nguồn |
-| Chia sẻ cho đối tác tùy chọn | Truyền thông tin tới một đối tác/mục đích cụ thể | API, export, danh sách đồng bộ và nhà cung cấp |
-| Nghiên cứu dựa trên đồng ý | Sử dụng tập dữ liệu cho mục đích nghiên cứu được mô tả | Công việc thu mới, truy cập tiếp, các bên nhận liên quan |
+| Promotional newsletters | Course introduction and promo emails | Mailing lists, queues, ESP/CRM, and segmentation systems |
+| Optional personalization | Using study history for personal content suggestions | Feature pipelines, recommendation models, and caches |
+| Optional analytics | SDK/events measuring behavior beyond required core | Event collection, queues, analytics, and processors |
+| Optional cookies/device storage | Reading/writing device info under statutory conditions | Tag managers, scripts, cookies, SDKs, and downstream processing |
+| Optional partner sharing | Transmitting info to a specific partner/purpose | APIs, exports, sync lists, and vendors |
+| Consent-based research | Using datasets for described research goals | New collection jobs, further access, relevant recipients |
 
-**Không đặt mặc định:** “rút đồng ý phân tích = xóa mọi bản ghi bảo mật”. Dữ liệu an toàn thông tin có thể được xử lý theo căn cứ riêng, nhưng phải có mục đích, phạm vi và giới hạn rõ ràng.
+**Do not default to:** "withdrawing analytics consent = delete all security logs." Information security data may be processed on a separate basis, yet must have clear purpose, scope, and limits.
 
-### 7.1. Nhiều thiết bị, một mục đích
+### 7.1. Multiple Devices, One Purpose
 
-Nếu người học tắt cá nhân hóa trên điện thoại rồi đăng nhập máy tính, trạng thái xử lý theo tài khoản phải thống nhất khi các thiết bị cùng liên quan tới sự đồng ý đó. Nếu có quyền chọn theo **thiết bị hoặc trình duyệt** và không thể nhận dạng người dùng, cần giải thích rõ phạm vi lựa chọn, cách khôi phục và mức liên kết định danh phù hợp.
+If a learner disables personalization on mobile and then logs in on desktop, account-level processing states must stay consistent when devices share that consent. If choice rights apply per **device or browser** and users cannot be identified, clearly explain choice scope, recovery behavior, and appropriate identifier linkage levels.
 
-### 7.2. Đồng ý theo một nhóm bên nhận
+### 7.2. Consent for a Group of Recipients
 
-Nếu thông báo ban đầu giới hạn việc chia sẻ tới một dịch vụ hoặc nhóm dịch vụ được xác định, cơ chế rút cần bảo đảm luồng đã cho phép bị dừng tương ứng. Không nên dùng sự đồng ý cho một bên nhận để tự động chuyển dữ liệu sang bên khác có mục đích riêng.
+If the initial notice limited sharing to a specific service or defined group of services, withdrawal mechanisms must ensure permitted flows stop accordingly. Do not use consent for one recipient to automatically forward data to another party with independent purposes.
 
-## 8. Mô hình trạng thái của sự đồng ý và rút lại
+## 8. State Model for Consent and Withdrawal
 
-Một hệ thống chỉ có cờ đúng/sai đôi khi không đủ để điều khiển luồng: nó phải phân biệt **chưa có lựa chọn, đã cho phép, đã rút, đang áp dụng quyết định và kết quả đồng bộ**.
+A system with only a true/false flag sometimes cannot govern flows properly: it must distinguish **no choice yet, permitted, withdrawn, applying decision, and sync status**.
 
-### 8.1. Trạng thái minh họa
+### 8.1. Illustrative States
 
-| Trạng thái | Ý nghĩa | Hành vi hệ thống |
+| State | Meaning | System Behavior |
 | --- | --- | --- |
-| NOT_SET | Chưa có bằng chứng lựa chọn cho mục đích cần đồng ý | Không khởi chạy xử lý chỉ dựa trên đồng ý |
-| GRANTED | Có sự đồng ý hợp lệ, còn hiệu lực cho mục đích và phiên bản thích hợp | Chỉ cho phép đúng hoạt động, dữ liệu và bên nhận đã được xác định |
-| WITHDRAWN | Cá nhân đã rút sự đồng ý | Chặn xử lý mới phụ thuộc căn cứ đã rút |
-| EXPIRED hoặc INVALID | Đồng ý hết hiệu lực/không phù hợp trong bối cảnh cụ thể | Không dựa vào trạng thái cũ để tiếp tục xử lý |
-| PROPAGATION_PENDING | Quyết định đã ghi ở nguồn nhưng một số đích đang xử lý cập nhật | Áp dụng kiểm soát chặn ở nơi quyết định có thẩm quyền; theo dõi hạ nguồn |
-| PROPAGATION_FAILED | Không áp dụng được ở một đích | Cảnh báo, thử lại, ngăn xử lý sai và mở sự cố nếu cần |
+| NOT_SET | No choice evidence yet for consent-requiring purpose | Do not launch processing relying solely on consent |
+| GRANTED | Valid, active consent exists for appropriate purpose and version | Allow only defined operations, data, and recipients |
+| WITHDRAWN | Individual withdrew consent | Block new processing dependent on withdrawn basis |
+| EXPIRED or INVALID | Consent expired or invalid in specific context | Do not rely on old state to continue processing |
+| PROPAGATION_PENDING | Decision recorded at source while some targets process updates | Enforce blocking at authoritative decision points; monitor downstream |
+| PROPAGATION_FAILED | Failed to apply at a target | Alert, retry, prevent improper processing, and open incidents if needed |
 
-Đây là mô hình quản trị, không phải danh sách trạng thái bắt buộc theo luật. **WITHDRAWN** là quyết định của cá nhân; tình trạng đồng bộ kỹ thuật nên được lưu như một **chiều trạng thái riêng** để tránh nhầm rằng chưa rút chỉ vì một đối tác chưa xác nhận.
+This is a governance model, not a legally mandated state list. **WITHDRAWN** is the individual's decision; technical sync status should be stored as a **separate state dimension** to avoid mistakenly treating consent as unwithdrawn merely because one partner has not acknowledged yet.
 
-### 8.2. Sơ đồ chuyển trạng thái
+### 8.2. State Transition Diagram
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NotSet
-    NotSet --> Granted: Đồng ý hợp lệ
-    Granted --> Withdrawn: Người dùng rút đồng ý
-    Granted --> Expired: Hết điều kiện hiệu lực
-    Expired --> Granted: Lựa chọn mới hợp lệ
-    Withdrawn --> Granted: Đồng ý mới hợp lệ và riêng biệt
-    Granted --> Granted: Cập nhật bằng chứng trong cùng phạm vi phù hợp
+    NotSet --> Granted: Valid consent
+    Granted --> Withdrawn: User withdraws consent
+    Granted --> Expired: Validity conditions expire
+    Expired --> Granted: New valid choice
+    Withdrawn --> Granted: New valid, separate consent
+    Granted --> Granted: Evidence update within same appropriate scope
 ~~~
 
-Cần tránh chuyển **Withdrawn → Granted** chỉ vì refresh trang, đổi thiết bị, nâng cấp SDK hoặc cấu hình mặc định. Một quyết định cho phép mới phải đáp ứng điều kiện hợp lệ và có bằng chứng riêng.
+Prevent **Withdrawn → Granted** transitions caused merely by page refreshes, device switches, SDK upgrades, or default configs. A new permission decision must satisfy validity conditions and carry separate evidence.
 
-### 8.3. Rút là quyết định có thời điểm và phiên bản
+### 8.3. Withdrawal Is a Timestamped, Versioned Decision
 
-Cùng một tài khoản có thể có nhiều sự kiện thay đổi lựa chọn. Để xử lý đồng bộ, hệ thống nên có **phiên bản tăng dần hoặc cơ chế sắp thứ tự tin cậy**, thay vì ghi đè dựa duy nhất vào thời gian do trình duyệt cung cấp.
+One account may accumulate multiple choice-change events. For reliable sync, systems should use **monotonically increasing versions or trusted ordering**, rather than overwriting based solely on browser-supplied timestamps.
 
-Ví dụ:
+Example:
 
 ~~~text
-Phiên bản 41: GRANTED mục đích marketing
-Phiên bản 42: WITHDRAWN mục đích marketing
-Phiên bản 43: GRANTED mục đích marketing sau lựa chọn mới hợp lệ
+Version 41: GRANTED marketing purpose
+Version 42: WITHDRAWN marketing purpose
+Version 43: GRANTED marketing purpose after new valid choice
 ~~~
 
-Sự kiện cũ phiên bản 41 đến muộn **không được phép ghi đè** quyết định rút ở phiên bản 42. Nếu phiên bản 43 thật sự hợp lệ, hệ thống có thể áp dụng lại xử lý trong **phạm vi và thời điểm** tương ứng, nhưng không hồi tố rằng khoảng giữa 42 và 43 đã được phép.
+An old version-41 event arriving late **must never overwrite** the version-42 withdrawal. If version 43 is genuinely valid, the system may re-apply processing within the corresponding **scope and timeframe**, without retroactively claiming the interval between 42 and 43 was permitted.
 
-## 9. Thiết kế bản ghi chứng minh sự đồng ý và việc rút
+## 9. Designing Records Proving Consent and Withdrawal
 
-Dưới GDPR Điều 7(1), khi xử lý dựa trên đồng ý, controller phải có khả năng chứng minh chủ thể đã đồng ý. Để thực hiện quyền rút lại và giải trình, hệ thống cũng cần ghi nhận sự kiện thay đổi trạng thái một cách phù hợp, **không tạo kho dữ liệu cá nhân quá mức**.
+Under GDPR Article 7(1), when processing relies on consent, the controller must be able to demonstrate the subject consented. To fulfill withdrawal rights and accountability, systems must also log state-change events appropriately **without building an excessive personal data store**.
 
-### 9.1. Các trường nên cân nhắc
+### 9.1. Fields to Consider
 
-| Trường | Mục đích | Lưu ý tối thiểu hóa |
+| Field | Purpose | Minimization Note |
 | --- | --- | --- |
-| Subject reference | Liên kết lựa chọn với cá nhân hoặc định danh phù hợp | Không dùng định danh rộng hơn cần |
-| Purpose ID | Xác định mục đích | Danh mục mục đích có phiên bản |
-| Choice state | GRANTED/WITHDRAWN hoặc trạng thái tương ứng | Không gộp nhiều mục đích không liên quan |
-| Effective time | Thời điểm quyết định được ghi nhận hợp lệ | Phân biệt thời điểm tiếp nhận và đồng bộ hạ nguồn |
-| Notice/policy version | Biết nội dung nào đã cung cấp | Tham chiếu phiên bản, tránh sao chép toàn bộ nội dung vào mỗi record |
-| Source/channel | Web, app, email link, hỗ trợ | Chỉ giữ metadata cần cho giải trình |
-| Evidence of action | Bằng chứng thao tác và phạm vi | Tránh ghi toàn bộ IP, user agent hoặc dữ liệu thừa nếu không cần |
-| Monotonic version | Chống ghi đè bởi sự kiện cũ | Sắp thứ tự theo nguồn tin cậy |
-| Propagation state | Các nơi đã nhận quyết định | Không dùng trạng thái đồng bộ để phủ nhận quyền rút |
-| Retention policy | Thời hạn/tiêu chí lưu chứng cứ | Lịch lưu riêng, xét nghĩa vụ và quyền |
+| Subject reference | Links choice to right person or suitable ID | Use no broader identifier than needed |
+| Purpose ID | Identifies the purpose | Versioned purpose catalog |
+| Choice state | GRANTED/WITHDRAWN or equivalent state | Never bundle unrelated purposes |
+| Effective time | When decision was validly recorded | Distinguish intake time vs. downstream sync |
+| Notice/policy version | Knows what content was provided | Reference version; avoid copying full text into every record |
+| Source/channel | Web, app, email link, support per valid flow | Keep only metadata needed for accountability |
+| Evidence of action | Proof of action and scope | Avoid logging full IP, user agent, or surplus data when unneeded |
+| Monotonic version | Prevents stale events overwriting | Order via trusted source |
+| Propagation state | Targets that received decision | Never use sync status to deny withdrawal right |
+| Retention policy | Proof retention duration/criteria | Separate retention schedule considering obligations and rights |
 
-### 9.2. Mẫu JSON minh họa
+### 9.2. Illustrative JSON Sample
 
 ~~~json
 {
@@ -284,19 +284,19 @@ Dưới GDPR Điều 7(1), khi xử lý dựa trên đồng ý, controller phả
 }
 ~~~
 
-Tên, mốc thời gian và mã trong ví dụ là giả lập. Bản ghi này **không tự động chứng minh** email provider đã dừng: phải có cơ chế xác nhận hoặc kiểm soát gửi phù hợp ở hạ nguồn.
+Names, timestamps, and IDs in the example are mock values. This record **does not automatically prove** the email provider stopped: confirmation mechanisms or appropriate downstream send controls are required.
 
-### 9.3. Không xóa bằng chứng đến mức không thể ngăn tiếp tục gửi
+### 9.3. Do Not Erase Evidence to the Point of Failing to Prevent Re-Sending
 
-Nếu người dùng hủy bản tin và tổ chức xóa hoàn toàn mọi dấu vết lựa chọn, danh sách tiếp thị nhập lại từ một nguồn cũ có thể vô tình khiến họ nhận email lần nữa. Có thể cần giữ **một chỉ dấu hạn chế, danh sách chặn hoặc bản ghi trạng thái** trên cơ sở và trong thời hạn phù hợp, nhằm tôn trọng quyết định rút/phản đối và chứng minh tuân thủ.
+If a user unsubscribes from newsletters and the organization wipes all choice traces completely, re-importing a marketing list from an older source might accidentally send them emails again. Retaining **a minimal restriction marker, suppression list, or state record** on an appropriate basis and duration may be necessary to respect withdrawal/objection decisions and prove compliance.
 
-Đây không phải lý do để giữ lại toàn bộ hồ sơ marketing: cần **chỉ giữ thông tin tối thiểu**, hạn chế mục đích và truy cập, có lịch lưu giữ hợp lý.
+This is no excuse to keep entire marketing profiles: keep **strictly minimal information**, restrict purpose and access, and enforce reasonable retention schedules.
 
-## 10. Kiểm soát tại thời điểm xử lý: không chỉ lưu một checkbox
+## 10. Enforcing at Processing Time: Beyond Saving a Checkbox
 
-Rủi ro phổ biến là backend có cờ WITHDRAWN nhưng những hệ thống đang xử lý không kiểm tra nó. Cơ chế đúng cần nối quyền lựa chọn với **điểm quyết định được phép xử lý dữ liệu**.
+A common risk is having a `WITHDRAWN` flag in the backend while processing systems fail to check it. Proper mechanisms connect choice rights to **data processing authorization checkpoints**.
 
-### 10.1. Cổng kiểm tra theo mục đích
+### 10.1. Purpose-Based Gate
 
 ~~~text
 function mayProcess(subject, purpose, operation):
@@ -310,42 +310,42 @@ function mayProcess(subject, purpose, operation):
     return ALLOW
 ~~~
 
-Đây là pseudocode tư duy; một hệ thống thực tế phải tính đến phạm vi đồng ý, phiên bản thông báo, loại dữ liệu, bên nhận, căn cứ và điều kiện khác theo luật. **Không nên dùng một cờ toàn cục** để suy ra mọi hoạt động được phép.
+This is conceptual pseudocode; production systems must account for consent scope, notice version, data categories, recipients, legal basis, and other statutory conditions. **Never use a global flag** to deduce all activities are permitted.
 
-### 10.2. Kiểm tra ở các thời điểm quan trọng
+### 10.2. Check at Critical Points
 
-- Trước khi **thu sự kiện** mới cho mục đích dựa trên đồng ý.
-- Trước khi **gửi** dữ liệu tới SDK, API hoặc bên thứ ba.
-- Trước khi **tạo phân khúc**, huấn luyện/đánh giá mô hình hay chạy tác vụ phân tích trong phạm vi liên quan.
-- Trước khi **gửi email hoặc thông báo tiếp thị**.
-- Trước khi **sử dụng lại dữ liệu đã lưu** cho mục đích đã rút.
-- Trong những tác vụ chạy lâu, cần có điểm kiểm tra lại để không tiếp tục xử lý theo trạng thái cũ.
+- Before **collecting new events** for consent-based purposes.
+- Before **sending** data to SDKs, APIs, or third parties.
+- Before **building segments**, training/evaluating models, or running analytics tasks in the relevant scope.
+- Before **sending marketing emails or notifications**.
+- Before **reusing stored data** for a withdrawn purpose.
+- Inside long-running jobs, include re-check points so execution does not continue under stale state.
 
-Cơ chế kiểm tra không được biến thành một nguồn thu thập dữ liệu mới vượt mức cần thiết. Ví dụ, không cần gửi toàn bộ hồ sơ người dùng tới consent service khi chỉ cần subject reference và purpose ID được bảo vệ.
+The check mechanism itself must not turn into excessive new data collection. For instance, do not send a full user profile to the consent service when only a protected subject reference and purpose ID are required.
 
-## 11. Luồng rút đồng ý từ giao diện đến các hệ thống
+## 11. Withdrawal Flow from UI to Systems
 
 ~~~mermaid
 flowchart TD
-    A[Người học chọn Rút đồng ý] --> B[Ứng dụng gửi yêu cầu có xác thực phù hợp]
-    B --> C[Consent service xác thực phạm vi và ghi phiên bản mới]
-    C --> D[Chặn xử lý mới tại điểm quyết định]
-    C --> E[Phát sự kiện thay đổi lựa chọn]
-    E --> F[SDK và analytics pipeline]
+    A[Learner selects Withdraw consent] --> B[App sends appropriately authenticated request]
+    B --> C[Consent service validates scope and writes new version]
+    C --> D[Block new processing at decision point]
+    C --> E[Emit choice-changed event]
+    E --> F[SDKs and analytics pipeline]
     E --> G[Email/CRM provider]
     E --> H[Recommendation jobs]
-    F --> I[Xác nhận áp dụng hoặc báo lỗi]
+    F --> I[Confirm enforcement or report error]
     G --> I
     H --> I
-    I --> J[Giám sát đồng bộ và xử lý dữ liệu liên quan]
-    J --> K[Đối chiếu lưu giữ, xóa và quyền theo luật]
+    I --> J[Monitor sync and handle related data]
+    J --> K[Reconcile retention, deletion, and statutory rights]
 ~~~
 
-Điểm quan trọng: **nguồn trạng thái có thẩm quyền** cần được cập nhật và luồng xử lý mới được chặn phù hợp, thay vì đợi mọi bên nhận hồi đáp rồi mới coi quyết định của người dùng được tiếp nhận.
+Key point: **the authoritative state source** must update and new flows must be blocked appropriately, rather than waiting for every recipient to reply before considering the user's decision received.
 
-### 11.1. Lan truyền theo sự kiện
+### 11.1. Event-Driven Propagation
 
-Một sự kiện kỹ thuật có thể gồm subject reference, purpose, trạng thái mới, phiên bản tăng dần và thời điểm. Tránh đưa email, thông tin sức khỏe, lịch sử truy cập hoặc payload marketing vào sự kiện điều phối khi không cần.
+A technical event can include subject reference, purpose, new state, increasing version, and timestamp. Avoid placing emails, health info, access histories, or marketing payloads inside coordination events when unnecessary.
 
 ~~~json
 {
@@ -357,545 +357,545 @@ Một sự kiện kỹ thuật có thể gồm subject reference, purpose, trạ
 }
 ~~~
 
-Sự kiện phải có cơ chế xác thực nguồn, kiểm soát quyền nhận, chống gửi lặp gây lỗi, và hạn chế các trường người dùng không cần. Không cho mọi hệ thống toàn quyền sử dụng dữ liệu từ luồng thay đổi lựa chọn.
+Events need source authentication, consumer authorization controls, safeguards against error-inducing duplicate delivery, and minimization of unnecessary user fields. Never grant every system blanket permission to exploit data from the choice-change stream.
 
-### 11.2. Chặn dữ liệu trước khi đồng bộ xong
+### 11.2. Block Data Before Sync Completes
 
-Nếu mất kết nối với email provider, hệ thống nên **ngăn tạo lịch gửi tiếp theo hoặc loại người dùng đã rút khỏi tập gửi tại điểm có thể kiểm soát**, ghi cảnh báo và thử lại đồng bộ. Việc ghi trạng thái “PENDING” không được dùng để tiếp tục hoạt động trái lựa chọn tại nơi tổ chức vẫn kiểm soát.
+If connectivity to an email provider fails, the system should **prevent scheduling further sends or exclude withdrawn users from send sets wherever controllable**, alert, and retry synchronization. A "PENDING" status must never serve as an excuse to continue processing contrary to the user's choice where the organization still retains control.
 
-## 12. Độ tin cậy của hệ thống đồng bộ rút đồng ý
+## 12. Reliability of Consent Withdrawal Synchronization Systems
 
-Một hệ thống phân tán phải đối mặt với **độ trễ, sự kiện trùng, lỗi mạng, job đã lên lịch, trạng thái cache và cập nhật sai thứ tự**.
+A distributed system faces **latency, duplicate events, network failures, scheduled jobs, cached states, and out-of-order updates**.
 
-### 12.1. Những tình huống bắt buộc kiểm thử
+### 12.1. Mandatory Test Scenarios
 
-| Tình huống | Rủi ro | Biện pháp thiết kế |
+| Scenario | Risk | Design Safeguard |
 | --- | --- | --- |
-| Người dùng rút ngay trước khi chiến dịch gửi | Email vẫn được gửi từ danh sách đã chốt | Kiểm tra danh sách chặn/trạng thái trước khi gửi, cơ chế hủy lệnh trong khả năng |
-| Một worker xử lý sự kiện GRANTED cũ sau WITHDRAWN | Bật lại quyền xử lý | Version tăng dần và kiểm tra thứ tự |
-| Đồng bộ tới nhà cung cấp bị lỗi | Nhà cung cấp tiếp tục xử lý | Retry có giám sát, escalation, cơ chế ngăn ở nguồn |
-| Một sự kiện WITHDRAWN bị gửi trùng | Thao tác phụ gây lỗi hoặc bản ghi nhân đôi | Idempotency, thiết kế thao tác rút nhiều lần vẫn an toàn |
-| Ứng dụng offline lúc rút | Backend chưa nhận quyết định | Hiển thị trạng thái chính xác; dừng thu cục bộ khi có thể, gửi yêu cầu an toàn khi kết nối lại |
-| Cache consent còn GRANTED | Xử lý dựa trên quyết định cũ | Invalidation/version, TTL thích hợp và kiểm tra nguồn ở thao tác rủi ro |
-| Một job chạy dài sau khi rút | Tiếp tục xử lý ở pipeline | Chốt trạng thái tại bước xử lý hoặc điểm kiểm tra định kỳ |
-| Nhiều thiết bị sửa lựa chọn | Xung đột trạng thái | Nguồn thẩm quyền và thứ tự quyết định có thể giải trình |
-| User ID được hợp nhất hoặc đổi | Quyết định không theo được danh tính | Mapping an toàn, kiểm thử di trú định danh |
-| Nhà cung cấp thay API | Đồng bộ im lặng thất bại | Contract tests, cảnh báo và kiểm tra xác nhận |
+| User withdraws right before campaign send | Email still goes out from locked list | Check suppression list/state prior to send; cancellation mechanisms where feasible |
+| Worker processes stale GRANTED event after WITHDRAWN | Re-enables processing permission | Monotonic versions and sequence checks |
+| Sync to vendor fails | Vendor keeps processing | Monitored retries, escalation, block at source |
+| Duplicate WITHDRAWN event delivered | Side effects error out or duplicate records appear | Idempotency; design repeated withdrawals to remain safe |
+| App offline during withdrawal | Backend lacks decision | Display accurate status; stop local collection where possible; safely send when reconnected |
+| Consent cache still holds GRANTED | Processing relies on stale decision | Invalidation/versioning, suitable TTLs, and source checks for risky operations |
+| Long-running job active after withdrawal | Continues processing in pipeline | Pin/re-check state at processing steps or periodic checkpoints |
+| Multiple devices edit choices | State conflicts | Authoritative source and accountable decision ordering |
+| User IDs merged or changed | Decisions fail to follow identity | Safe mapping and identity-migration testing |
+| Vendor changes API | Sync silently fails | Contract tests, alerts, and confirmation checks |
 
-### 12.2. Thời điểm đã gửi và chưa gửi
+### 12.2. Sent vs. Unsent Timing
 
-Nếu một email tiếp thị đã được phát đi trước thời điểm rút và hoạt động trước đó hợp lệ, không thể thu hồi vật lý email khỏi mọi hộp thư. Nhưng **danh sách gửi tiếp theo, automation và trigger dựa trên đồng ý** phải được cập nhật theo nghĩa vụ áp dụng.
+If a marketing email was dispatched before withdrawal and prior processing was lawful, the email cannot be physically recalled from inboxes. However, **subsequent mailing lists, automations, and consent-based triggers** must be updated per applicable obligations.
 
-Đối với một tác vụ phân tích đang xử lý, cần có quy trình xác định **phần xử lý đã diễn ra, phần còn lại, trạng thái dữ liệu được giữ và liệu có thể/nghĩa vụ dừng hoặc xóa các dữ liệu trung gian**.
+For an analytics task in progress, establish a workflow identifying **what processing already occurred, what remains, retained data states, and whether intermediate data can/must be stopped or deleted**.
 
-### 12.3. Thiết kế ưu tiên quyết định rút
+### 12.3. Design Favoring Withdrawal Decisions
 
-Khi thông tin bị mâu thuẫn giữa hệ thống, không nên mặc định “nếu không truy vấn được trạng thái thì vẫn được tiếp tục xử lý dựa trên đồng ý”. Cần có chính sách **fail-closed hoặc tạm dừng** ở những hoạt động chỉ hợp lệ khi có đồng ý, đồng thời bảo đảm các hoạt động an toàn/hợp đồng có căn cứ khác không bị chặn thiếu cân nhắc.
+When information conflicts across systems, never default to "if state cannot be queried, continue consent-based processing." Enforce a **fail-closed or pause** policy for activities valid only with consent, while ensuring security/contractual activities backed by other bases are not recklessly blocked.
 
-## 13. Rút đồng ý đối với cookie, SDK và công nghệ theo dõi
+## 13. Withdrawing Consent for Cookies, SDKs, and Tracking Technologies
 
-Trong các môi trường web/mobile, sự đồng ý có thể liên quan đến việc lưu hoặc truy cập thông tin trên thiết bị và xử lý dữ liệu cá nhân liên quan. Các yêu cầu pháp lý cụ thể có thể đến từ **quy định bảo vệ dữ liệu, quy định riêng về cookie/thiết bị hoặc các luật khác**, tùy quốc gia và loại công nghệ.
+In web/mobile environments, consent may involve storing or accessing information on devices and processing related personal data. Specific legal rules may stem from **data protection laws, dedicated cookie/device rules, or other statutes**, depending on country and technology.
 
-### 13.1. Rút đồng ý phải ảnh hưởng tới mã chạy thật
+### 13.1. Withdrawal Must Affect Live Code
 
-Khi người dùng tắt một loại tracking tùy chọn:
+When a user disables an optional tracking category:
 
-1. Cập nhật trạng thái có thẩm quyền.
-2. Không kích hoạt script, pixel, SDK hoặc tag tương ứng trong phiên mới nếu điều kiện xử lý không còn.
-3. Dừng thu thập/sự kiện mới trong phiên đang hoạt động nếu có thể và theo nghĩa vụ.
-4. Xử lý hàng đợi chưa gửi và dữ liệu cục bộ không còn cần theo điều kiện áp dụng.
-5. Điều phối dừng xử lý tại nhà cung cấp/bên nhận khi liên quan.
-6. Xem cookie/định danh và dữ liệu đã lưu cần xử lý thế nào theo quy định cụ thể.
-7. Kiểm thử các luồng direct-to-vendor từ trình duyệt, không chỉ luồng backend.
+1. Update authoritative state.
+2. Do not activate corresponding scripts, pixels, SDKs, or tags in new sessions if processing conditions no longer hold.
+3. Stop new collection/events in the active session where feasible and required by obligations.
+4. Handle unsent queues and local data no longer needed under applicable conditions.
+5. Coordinate stopping processing at vendors/recipients where relevant.
+6. Review how existing cookies/identifiers and stored data must be handled under specific rules.
+7. Test direct-to-vendor browser flows, not only backend flows.
 
-### 13.2. Xóa cookie không phải toàn bộ việc rút đồng ý
+### 13.2. Deleting Cookies Is Not Full Consent Withdrawal
 
-Xóa cookie trên thiết bị có thể hỗ trợ dừng một số cơ chế liên kết, nhưng không bảo đảm dữ liệu trước đó đã được xóa tại backend hoặc bên thứ ba. Ngược lại, người dùng rút đồng ý trong tài khoản nhưng script analytics vẫn hoạt động có thể khiến sự lựa chọn không được thực thi.
+Clearing cookies on a device can help stop some linking mechanisms, yet does not ensure prior data was erased on backends or third parties. Conversely, a user withdrawing consent in their account while analytics scripts keep running leaves the choice unenforced.
 
-Cần kiểm soát **thu thập tương lai**, **lưu/truy cập thiết bị**, **xử lý backend** và **vòng đời dữ liệu đã hình thành**.
+Control **future collection**, **device storage/access**, **backend processing**, and **lifecycle of previously formed data**.
 
-### 13.3. Người dùng không đăng nhập
+### 13.3. Unauthenticated Users
 
-Một người truy cập website có thể đồng ý cookie khi không có tài khoản. Cơ chế rút phải khả dụng trong bối cảnh đó. Không nên buộc cung cấp email hoặc tạo tài khoản chỉ để rút lựa chọn từng được cho trong phiên trình duyệt. Tùy mô hình, có thể lưu trạng thái lựa chọn phù hợp trên thiết bị và quản trị những giới hạn khi người dùng xóa dữ liệu trình duyệt, đổi thiết bị hoặc dùng chế độ riêng tư.
+A website visitor may consent to cookies without having an account. Withdrawal must be available in that context. Never force providing an email or creating an account merely to withdraw a choice given during a browser session. Depending on architecture, appropriate choice state can be persisted on-device while transparently managing limitations if users clear browser data, switch devices, or use private browsing.
 
-## 14. Rút đồng ý nhận bản tin, quảng cáo và phân khúc khách hàng
+## 14. Withdrawing Consent for Newsletters, Ads, and Customer Segmentation
 
-Marketing thường có nhiều điểm xử lý: biểu mẫu đăng ký, CRM, email service provider (ESP), hệ thống segment, hàng đợi chiến dịch, bộ lập lịch, dashboard phân tích và đối tác quảng cáo.
+Marketing typically spans multiple touchpoints: signup forms, CRMs, email service providers (ESPs), segmentation tools, campaign queues, schedulers, analytics dashboards, and ad partners.
 
-### 14.1. Chuỗi xử lý minh họa
+### 14.1. Illustrative Processing Chain
 
 ~~~mermaid
 flowchart LR
-    U[Người học] --> C[Consent ledger]
+    U[Learner] --> C[Consent ledger]
     C --> CRM[(CRM)]
-    CRM --> SEG[Phân khúc chiến dịch]
-    SEG --> Q[Hàng đợi gửi]
+    CRM --> SEG[Campaign segmentation]
+    SEG --> Q[Send queue]
     Q --> ESP[Email provider]
-    C -.->|WITHDRAWN| STOP[Danh sách chặn/gate trước gửi]
+    C -.->|WITHDRAWN| STOP[Suppression list / pre-send gate]
     STOP --> Q
     STOP --> ESP
 ~~~
 
-Mục tiêu không chỉ xóa email khỏi một bảng CRM, mà phải ngăn **các bản sao danh sách cũ** hoặc tự động hóa tiếp tục gửi.
+The goal is not merely deleting an email from one CRM table, but preventing **stale list copies** or automations from continuing to send.
 
-### 14.2. Những kiểm tra quan trọng
+### 14.2. Key Verifications
 
-- Link hủy đăng ký hoạt động và không đòi hỏi thông tin thừa.
-- Quyết định áp dụng đúng kênh và mục đích mà người dùng đã chọn.
-- Nguồn CRM và hệ thống gửi thư không tự nhập lại người đã rút.
-- Một job đã lập lịch kiểm tra trạng thái mới trước khi gửi trong khả năng thiết kế.
-- Danh sách chặn tối thiểu được bảo vệ, không tái sử dụng cho quảng cáo.
-- Không biến việc rút một kênh thành hủy toàn bộ giao dịch hoặc thông báo học vụ cần thiết.
-- Có quy trình xử lý khi ESP lỗi hoặc gửi tiếp ngoài lựa chọn.
+- Unsubscribe links work and do not demand superfluous info.
+- Decisions apply to the exact channel and purpose chosen by the user.
+- CRM sources and mailers do not re-import withdrawn individuals automatically.
+- Scheduled jobs check current state prior to sending within design feasibility.
+- Minimal suppression lists are protected and never repurposed for advertising.
+- Withdrawing one channel never cancels transactions or essential academic notifications.
+- Incident workflows exist if an ESP fails or sends out of choice scope.
 
-Nhắc lại: quyền phản đối tiếp thị trực tiếp có thể có căn cứ riêng, đặc biệt theo GDPR Điều 21. Không nên thiết kế ngăn người dùng từ chối chỉ vì một số chiến dịch dựa vào căn cứ khác với đồng ý.
+Remember: the right to object to direct marketing may have its own legal basis, notably under GDPR Article 21. Do not design barriers preventing users from opting out merely because certain campaigns rely on a basis other than consent.
 
-## 15. Cá nhân hóa và dữ liệu suy luận sau khi rút
+## 15. Personalization and Inferred Data After Withdrawal
 
-Một người học bật gợi ý cá nhân hóa dựa trên lịch sử hoàn thành khóa học. Sau vài tháng, họ rút đồng ý với mục đích cá nhân hóa.
+A learner enables personalized recommendations based on course completion history. Months later, they withdraw consent for personalization.
 
-Hệ thống cần phân biệt:
+Systems must separate:
 
-- **Tiến độ học cốt lõi** để tiếp tục khóa học, nếu có căn cứ hợp lệ riêng.
-- **Đặc trưng, hồ sơ sở thích và điểm số dự đoán** được tạo riêng cho mục đích cá nhân hóa dựa trên đồng ý.
-- **Log vận hành, dữ liệu bảo mật** có mục đích khác.
-- **Dữ liệu đầu ra và bản sao** tại công cụ gợi ý hoặc bên thứ ba.
+- **Core learning progress** to continue the course, if a separate valid basis exists.
+- **Features, interest profiles, and prediction scores** generated specifically for consent-based personalization.
+- **Operational logs and security data** serving distinct purposes.
+- **Output data and copies** at recommendation engines or third parties.
 
-### 15.1. Những hành động cần xem xét
+### 15.1. Actions to Consider
 
-1. Dừng thu dữ liệu hành vi mới cho mục đích cá nhân hóa đã rút.
-2. Ngừng cập nhật hoặc khai thác hồ sơ dựa trên đồng ý đã rút.
-3. Ngăn hệ thống hiển thị gợi ý được tạo bởi hoạt động không còn căn cứ tương ứng.
-4. Đánh giá xóa/hạn chế các đặc trưng, hồ sơ suy luận và dữ liệu trung gian trong phạm vi luật áp dụng.
-5. Không xóa tùy tiện tiến độ học khi cần để thực hiện dịch vụ theo căn cứ riêng.
-6. Xác định và thông báo chính xác kết quả thực hiện quyền nếu người học yêu cầu.
+1. Stop collecting new behavioral data for the withdrawn personalization purpose.
+2. Stop updating or querying profiles grounded in withdrawn consent.
+3. Prevent displaying recommendations generated by activities lacking a valid basis.
+4. Assess deleting/restricting inferred features, profiles, and intermediate data under applicable law.
+5. Never arbitrarily delete learning progress needed to deliver the service on a separate basis.
+6. Accurately determine and communicate rights fulfillment results if requested by the learner.
 
-**Sai lầm:** chỉ ẩn phần “Bài học gợi ý” trên giao diện trong khi backend tiếp tục chạy profiling để có thể bật lại dễ dàng.
+**Mistake:** merely hiding the "Recommended Lessons" panel in the UI while the backend continues profiling so it can be flipped back on easily.
 
-### 15.2. Khả năng liên kết vẫn là rủi ro
+### 15.2. Linkability Remains a Risk
 
-Ngay cả khi đã bỏ email khỏi hồ sơ gợi ý, mã tài khoản, chuỗi hành vi hoặc đặc trưng suy luận có thể vẫn liên kết với người học. Việc rút đồng ý cần xét **các kho liên quan và mục đích tiếp tục sử dụng**, không chỉ tên bảng dữ liệu.
+Even after stripping emails from recommendation profiles, account IDs, behavioral sequences, or inferred features may remain linkable to the learner. Withdrawal must examine **related stores and ongoing usage purposes**, not just database table names.
 
-## 16. Sự đồng ý và hệ thống AI
+## 16. Consent and AI Systems
 
-Nếu dữ liệu cá nhân được xử lý cho một hoạt động AI **dựa trên đồng ý**, việc rút có thể ảnh hưởng tới thu thập, tiền xử lý, huấn luyện tiếp, truy vấn, cá nhân hóa hoặc sử dụng đầu ra. Nhưng tác động kỹ thuật và pháp lý khác nhau tùy giai đoạn.
+If personal data is processed for an AI activity **relying on consent**, withdrawal can affect collection, preprocessing, further training, querying, personalization, or output usage. Yet technical and legal impacts differ across stages.
 
-### 16.1. Phân biệt các giai đoạn
+### 16.1. Distinguishing Stages
 
-| Giai đoạn | Câu hỏi khi rút đồng ý |
+| Stage | Question Upon Withdrawal |
 | --- | --- |
-| Thu dữ liệu đầu vào | Có dừng thu và truyền dữ liệu mới cho mục đích đó không? |
-| Lưu tập dữ liệu huấn luyện | Bản ghi liên quan có còn cơ sở/điều kiện lưu giữ không? |
-| Tiền xử lý và embedding | Dữ liệu trung gian có liên kết cá nhân, có cần xóa/hạn chế không? |
-| Huấn luyện tiếp | Có ngăn đưa dữ liệu người đã rút vào những lượt xử lý mới không? |
-| Mô hình đã huấn luyện | Mô hình còn chứa dữ liệu cá nhân hoặc cho phép truy xuất thông tin không? |
-| Suy luận/cá nhân hóa | Có dừng sử dụng đặc trưng và đầu ra liên quan cho mục đích đã rút không? |
-| Nhà cung cấp AI | Hợp đồng có quy định sử dụng lại, lưu log, xóa và hỗ trợ quyền không? |
+| Input data collection | Does collecting and forwarding new data for that purpose stop? |
+| Training dataset storage | Do relevant records still have a retention basis/condition? |
+| Preprocessing and embeddings | Is intermediate data linkable to individuals, needing deletion/restriction? |
+| Continued training | Are withdrawn users' records excluded from new training runs? |
+| Trained model | Does the model retain personal data or allow extracting personal info? |
+| Inference / personalization | Does using related features and outputs stop for the withdrawn purpose? |
+| AI vendors | Do contracts govern reuse, log retention, deletion, and rights support? |
 
-### 16.2. Không hứa vượt quá khả năng kỹ thuật
+### 16.2. Do Not Promise Beyond Technical Capability
 
-Việc rút đồng ý **không tự làm biến mất mọi ảnh hưởng thống kê** của dữ liệu từng được sử dụng hợp pháp trước đó. Nhưng cũng không được dùng khó khăn kỹ thuật làm lý do để tiếp tục các hoạt động không còn căn cứ. Cần đánh giá:
+Withdrawing consent **does not automatically erase every statistical effect** of data previously used lawfully. Yet technical difficulty must never excuse continuing activities that lack a valid basis. Evaluate:
 
-- Dữ liệu và đầu ra có còn là dữ liệu cá nhân không?
-- Hoạt động nào thuộc xử lý tương lai và phải dừng?
-- Có nghĩa vụ xóa hoặc phương án hỗ trợ quyền nào?
-- Khả năng loại bản ghi khỏi dữ liệu huấn luyện hoặc áp dụng kỹ thuật phù hợp ra sao?
-- Mô hình, embedding, cache, log hoặc phiên bản lưu có tạo rủi ro tái tạo thông tin cá nhân không?
-- Bằng chứng nào chứng minh đã thực hiện biện pháp có thể và cần thiết?
+- Do the data and outputs remain personal data?
+- Which operations constitute future processing that must stop?
+- What deletion obligations or rights-support options exist?
+- How feasible is removing records from training data or applying appropriate techniques?
+- Do models, embeddings, caches, logs, or saved checkpoints risk reconstructing personal information?
+- What evidence proves feasible and necessary measures were executed?
 
-**Privacy by Design** đòi hỏi nghĩ đến việc rút đồng ý từ trước khi huấn luyện, thay vì đợi người dùng rút rồi mới phát hiện không có khả năng truy xuất nguồn dữ liệu hoặc điều phối nhà cung cấp.
+**Privacy by Design** requires considering consent withdrawal prior to training, rather than waiting until withdrawal to discover no data-lineage tracking or vendor coordination exists.
 
-## 17. Dữ liệu nhạy cảm, đồng ý rõ ràng và người dễ bị tổn thương
+## 17. Sensitive Data, Explicit Consent, and Vulnerable Individuals
 
-### 17.1. Dữ liệu nhạy cảm có thể có điều kiện riêng
+### 17.1. Sensitive Data May Carry Separate Conditions
 
-Dưới GDPR, một số loại dữ liệu thuộc nhóm **special categories** tại Điều 9, với các điều kiện xử lý bổ sung. **Sự đồng ý rõ ràng (explicit consent)** là một trong các điều kiện có thể được xem xét tại Điều 9(2)(a), nhưng không tự động là điều kiện thích hợp trong mọi hoàn cảnh và có các ngoại lệ/quy định riêng.
+Under GDPR, certain data categories fall under **special categories** in Article 9, carrying supplementary processing conditions. **Explicit consent** is one possible condition under Article 9(2)(a), yet is not automatically suitable in every circumstance and carries specific exceptions/rules.
 
-Nếu một hoạt động xử lý dữ liệu sức khỏe thực sự dựa trên explicit consent, khi người học rút lại, tổ chức cần đánh giá việc dừng xử lý tương lai tương ứng và dữ liệu đã có. Không nên mặc định toàn bộ xử lý dữ liệu sức khỏe luôn phải dựa trên đồng ý, hoặc luôn được phép tiếp tục chỉ vì mục đích “chăm sóc” nghe có lợi.
+If health data processing genuinely relies on explicit consent, upon withdrawal the organization must evaluate stopping corresponding future processing and handling existing data. Never assume all health data processing must always rely on consent, or may always continue merely because a "care" goal sounds beneficial.
 
-### 17.2. Trẻ em và người đại diện
+### 17.2. Children and Representatives
 
-Với trẻ em hoặc người có người đại diện hợp lệ, điều kiện về ai có thể đưa ra hoặc rút sự đồng ý phụ thuộc luật, tuổi, loại dịch vụ và quan hệ đại diện. Cần thiết kế:
+For children or individuals with authorized representatives, who may give or withdraw consent depends on law, age, service type, and representation relationship. Design:
 
-- Cơ chế xác minh **đủ để bảo vệ quyền** nhưng không yêu cầu quá nhiều dữ liệu cá nhân.
-- Cách chuyển hoặc xác nhận thẩm quyền khi tuổi/trạng thái đại diện thay đổi.
-- Tránh gửi dữ liệu riêng tư của trẻ cho người không có thẩm quyền.
-- Bảo đảm rút lựa chọn không gây bất lợi không cần thiết đối với quyền tiếp cận dịch vụ học cốt lõi.
-- Xác định rõ kênh hỗ trợ khi người dùng không thể tự thao tác.
+- Verification mechanisms **sufficient to protect rights** without demanding excessive personal data.
+- Ways to transition or re-verify authority when age or representation status changes.
+- Safeguards against sending children's private data to unauthorized people.
+- Assurance that withdrawing a choice causes no unnecessary detriment to core learning access.
+- Clear support channels when users cannot self-serve.
 
-### 17.3. Tính tự nguyện trong quan hệ bất cân xứng
+### 17.3. Voluntariness in Asymmetric Relationships
 
-Trong bối cảnh trường học, việc làm hoặc dịch vụ mà người dùng khó từ chối, cần xem liệu sự đồng ý có thật sự tự nguyện theo pháp luật áp dụng. Một nút “rút” không sửa được vấn đề **căn cứ đồng ý ban đầu không phù hợp**. Trường hợp đó có thể cần rà soát lại toàn bộ hoạt động xử lý, thay vì chỉ cải tiến giao diện.
+In schools, employment, or services hard for users to refuse, check whether consent is truly freely given under applicable law. A "withdraw" button cannot fix an **inappropriate initial consent basis**. Such cases may require reviewing the entire processing activity rather than just tweaking the UI.
 
-## 18. Rút đồng ý, lưu giữ và yêu cầu xóa dữ liệu
+## 18. Withdrawal, Retention, and Data Deletion Requests
 
-Đây là ba câu hỏi độc lập nhưng liên quan:
+These are three independent yet connected questions:
 
-1. **Được tiếp tục xử lý không?** Hoạt động nào chỉ dựa trên đồng ý đã rút phải dừng theo nghĩa vụ?
-2. **Dữ liệu đã thu còn cần không?** Có căn cứ lưu giữ hợp lệ khác, nghĩa vụ pháp lý hoặc ngoại lệ được áp dụng không?
-3. **Dữ liệu tồn tại ở đâu?** Kho chính, cache, hàng đợi, log, backup, warehouse, CRM, processor, subprocessor hoặc bản xuất?
+1. **May processing continue?** Which activities relying solely on withdrawn consent must stop per obligations?
+2. **Is collected data still needed?** Is there another valid retention basis, legal obligation, or applicable exception?
+3. **Where does the data live?** Primary stores, caches, queues, logs, backups, warehouses, CRMs, processors, subprocessors, or exports?
 
-### 18.1. Ma trận quyết định minh họa
+### 18.1. Illustrative Decision Matrix
 
-| Dữ liệu/hoạt động | Sau khi rút đồng ý marketing | Hướng xử lý |
+| Data / Activity | After Marketing Consent Withdrawal | Handling Direction |
 | --- | --- | --- |
-| Chiến dịch email quảng cáo mới | Không tiếp tục dựa trên đồng ý đã rút | Chặn tại CRM, scheduler và ESP |
-| Email trong tài khoản người học | Có thể còn căn cứ phục vụ tài khoản | Không xóa chỉ vì rút marketing |
-| Danh sách phân khúc marketing theo cá nhân | Không còn mục đích đã rút | Xét xóa/hạn chế theo luật và nhu cầu còn hợp lệ |
-| Bản ghi chứng minh đã rút | Có thể cần giữ tối thiểu để giải trình và tránh tái gửi | Giới hạn nội dung, mục đích, quyền và thời hạn |
-| Hóa đơn/giao dịch có nghĩa vụ lưu | Có thể có căn cứ lưu giữ riêng | Không dùng lại để tiếp thị trái lựa chọn |
-| Bản sao ở nhà cung cấp email | Cần cập nhật trạng thái và xem vòng đời dữ liệu | Thực hiện theo hợp đồng và luật áp dụng |
-| Backup và log | Có điều kiện, giới hạn công nghệ và ngoại lệ | Lịch lưu, kiểm soát truy cập, chống tái phục hồi trạng thái cũ |
+| New promo email campaigns | Cannot continue based on withdrawn consent | Block at CRM, scheduler, and ESP |
+| Email in learner account | May retain basis serving account | Do not erase merely due to marketing withdrawal |
+| Individual marketing segments | Withdrawn purpose no longer exists | Assess deletion/restriction under law and remaining valid needs |
+| Withdrawal proof records | Minimal retention may be needed for accountability and suppression | Limit content, purpose, access, and retention |
+| Invoices/transactions under retention duty | May have separate retention basis | Never repurpose for out-of-choice marketing |
+| Copies at email provider | Update state and review data lifecycle | Execute per contract and applicable law |
+| Backups and logs | Subject to technical limits, conditions, and exceptions | Retention schedules, access control, prevent restoring old states |
 
-Không tự động coi việc rút đồng ý là **xóa mọi bản ghi giao dịch**, cũng không tự động coi sự tồn tại của một nghĩa vụ lưu giữ là lý do được tiếp tục tiếp thị.
+Never automatically equate consent withdrawal with **erasing all transaction records**, nor automatically use a retention obligation as an excuse to continue marketing.
 
-### 18.2. Xóa dữ liệu trước hay dừng xử lý trước?
+### 18.2. Delete Data First or Stop Processing First?
 
-Với mục đích chỉ dựa trên đồng ý đã rút, ưu tiên **ngăn xử lý mới không còn căn cứ**, sau đó xử lý dữ liệu đã thu theo quyền, nghĩa vụ và kiến trúc. Nếu phải xem xét ngoại lệ hoặc kỹ thuật xóa, sự chậm trễ trong việc xóa không nên làm hệ thống tiếp tục chạy tác vụ không được phép.
+For purposes relying solely on withdrawn consent, prioritize **blocking new processing lacking a basis**, then handle collected data according to rights, obligations, and architecture. When evaluating exceptions or deletion mechanics, deletion latency must never let systems keep executing unauthorized tasks.
 
-### 18.3. Dữ liệu trong backup và khôi phục
+### 18.3. Data in Backups and Restores
 
-Hệ thống có thể không hỗ trợ xóa ngay từng bản ghi khỏi mọi backup bất biến. Khi đó cần làm rõ yêu cầu pháp lý, lịch hết hạn, quyền truy cập, quy trình khôi phục và cơ chế **áp lại trạng thái rút hiện hành sau restore**.
+Systems may not support immediate per-record erasure from immutable backups. Clarify legal requirements, expiration schedules, access permissions, restore procedures, and mechanisms to **re-apply current withdrawal states post-restore**.
 
-Một lỗi thường gặp: phục hồi CRM từ bản sao cũ làm cờ marketing trở lại GRANTED. Consent ledger và suppression state cần được thiết kế để sự cố khôi phục không “hồi sinh” sự đồng ý đã rút.
+Common bug: restoring a CRM from an older snapshot flips marketing flags back to `GRANTED`. Consent ledgers and suppression states must ensure incident recovery never "resurrects" withdrawn consent.
 
-## 19. Bên xử lý dữ liệu và bên nhận có trách nhiệm gì?
+## 19. What Responsibilities Do Processors and Recipients Hold?
 
-Một nền tảng học có thể là controller của dữ liệu người học và sử dụng processor cho email, analytics hoặc lưu trữ. Việc phân loại phải dựa trên **hoạt động và quyền quyết định mục đích thực tế**; một bên nhận có thể là controller độc lập cho mục đích riêng.
+A learning platform may act as controller of learner data and engage processors for email, analytics, or hosting. Classification must rest on **actual activities and decision-making authority over purposes**; a recipient may be an independent controller for its own purposes.
 
-### 19.1. Quan hệ controller–processor
+### 19.1. Controller–Processor Relationships
 
-Trong mô hình điển hình, controller xác định mục đích/căn cứ, thiết kế cơ chế quyền và chỉ dẫn; processor phải xử lý theo phạm vi được giao, hỗ trợ các nghĩa vụ liên quan và tuân thủ ràng buộc thích hợp. DPA nên cụ thể hóa:
+In a typical model, the controller defines purposes/bases, designs rights mechanisms, and issues instructions; the processor processes strictly within instructed scope, supports related obligations, and complies with appropriate bindings. A DPA should specify:
 
-- Mục đích, dữ liệu, nhóm chủ thể và giới hạn xử lý.
-- Cách tiếp nhận **sự kiện rút đồng ý** hoặc yêu cầu dừng.
-- Hệ thống nào cần dừng thu, gửi, đồng bộ hoặc sử dụng dữ liệu.
-- Thời hạn và cách xác nhận đồng bộ phù hợp nghĩa vụ.
-- Cơ chế xử lý subprocessor, lỗi và sự cố.
-- Việc trả/xóa dữ liệu, ngoại lệ lưu giữ và bằng chứng hoàn tất.
-- Thay đổi tính năng hoặc mục đích cần đánh giá lại.
+- Purposes, data, subject groups, and processing boundaries.
+- How **consent withdrawal events** or stop requests are received.
+- Which systems must stop collecting, sending, syncing, or using data.
+- Timelines and confirmation methods aligned with obligations.
+- Mechanisms for handling subprocessors, errors, and incidents.
+- Data return/deletion, retention exceptions, and completion evidence.
+- Feature or purpose changes requiring re-evaluation.
 
-### 19.2. Bên nhận độc lập
+### 19.2. Independent Recipients
 
-Nếu một đối tác quyết định mục đích xử lý riêng, cần xem trách nhiệm và căn cứ của họ cùng cơ chế chia sẻ. Không thể giả định tất cả các bên nhận chỉ là processor và một lệnh cập nhật cờ nội bộ sẽ tự động thực hiện mọi quyền tại đối tác.
+If a partner determines independent processing purposes, review their responsibilities, bases, and sharing mechanisms. Never assume every recipient is merely a processor and that toggling an internal flag automatically fulfills every right at the partner.
 
-### 19.3. Không để nhà cung cấp thay đổi mục đích im lặng
+### 19.3. Never Let Vendors Silently Change Purposes
 
-Một nhà cung cấp analytics hoặc AI có thể đề xuất dùng dữ liệu để “cải thiện dịch vụ chung”. Cần đánh giá đây có phải **mục đích riêng**, vai trò của bên nhận và căn cứ/điều kiện xử lý. Rút đồng ý với mục đích ban đầu không được bỏ qua vì một nhà cung cấp đã sao chép dữ liệu sang pipeline khác.
+An analytics or AI vendor may propose using data to "improve general services." Assess whether this is an **independent purpose**, the recipient's role, and processing bases/conditions. Withdrawing consent for the initial purpose must never be bypassed simply because a vendor copied data into another pipeline.
 
-## 20. Xử lý trường hợp người dùng không đăng nhập, offline và nhiều thiết bị
+## 20. Handling Unauthenticated Users, Offline Modes, and Multiple Devices
 
-### 20.1. Không đăng nhập
+### 20.1. Unauthenticated Users
 
-Với một trang web dùng cookie tùy chọn, người dùng có thể đã lựa chọn mà không có tài khoản. Cơ chế rút cần khả dụng tương ứng; không tự động yêu cầu email, số điện thoại hoặc tạo tài khoản để truy cập trung tâm lựa chọn.
+For a website using optional cookies, users may have made choices without an account. Withdrawal must remain accessible accordingly; never automatically demand emails, phone numbers, or account creation just to reach the preference center.
 
-Khi người dùng xóa cookie hoặc chuyển trình duyệt, hệ thống có thể không thể liên kết các quyết định trên thiết bị khác. Thiết kế cần **giải thích đúng phạm vi**, tránh khẳng định “đã tắt ở mọi nơi” khi không có cách liên kết.
+When users clear cookies or switch browsers, the system may be unable to link decisions across devices. Design must **explain scope accurately**, avoiding claiming "turned off everywhere" when no linkage exists.
 
-### 20.2. Ứng dụng offline
+### 20.2. Offline Apps
 
-Giả sử người học tắt analytics trong lúc không có mạng:
+Suppose a learner disables analytics while offline:
 
-- Ứng dụng có thể **dừng thu local** ngay cho mục đích liên quan.
-- Yêu cầu cập nhật trạng thái backend được xếp hàng an toàn nếu cần.
-- Giao diện phải phân biệt “đã áp dụng trên thiết bị” và “đang đồng bộ” khi thực tế khác nhau.
-- Khi kết nối lại, sự kiện rút phải được gửi theo thứ tự tin cậy.
-- Dữ liệu analytics còn trong queue phải được đánh giá xử lý; không tự động gửi toàn bộ rồi mới rút.
-- Nếu thao tác thất bại, cần có thông báo và cơ chế khắc phục.
+- The app can **stop local collection** immediately for the relevant purpose.
+- Backend state update requests queue safely if needed.
+- UI must distinguish "applied on device" from "syncing" when reality differs.
+- Upon reconnecting, withdrawal events must send in reliable order.
+- Queued analytics events must be evaluated for handling; never dump the whole queue first and apply withdrawal afterward.
+- If the operation fails, provide clear notifications and recovery paths.
 
-### 20.3. Nhiều thiết bị
+### 20.3. Multiple Devices
 
-Một tài khoản có thể hoạt động trên điện thoại, máy tính và TV. Cần phân biệt trạng thái **theo tài khoản**, **theo trình duyệt/thiết bị** và **theo mục đích**, bảo đảm lựa chọn không bị thiết bị cũ ghi đè.
+One account may be active on mobile, desktop, and TV. Separate states **by account**, **by browser/device**, and **by purpose**, ensuring choices are not overwritten by stale devices.
 
-**Ví dụ:** Thiết bị A rút marketing (phiên bản 12); thiết bị B đang offline có cache GRANTED phiên bản 11. Khi B online, nó không được mặc định gửi lại trạng thái GRANTED chỉ vì cache cũ. Cần đồng bộ với nguồn chính và chỉ tạo GRANTED mới nếu có hành động cho phép hợp lệ.
+**Example:** Device A withdraws marketing (version 12); offline Device B caches `GRANTED` version 11. Once B comes online, it must never re-submit `GRANTED` merely from its old cache. Sync with the authoritative source and emit a new `GRANTED` only upon a fresh valid opt-in action.
 
-## 21. Bảo vệ quyền riêng tư trong quá trình xác minh người rút
+## 21. Protecting Privacy While Verifying the Withdrawer
 
-Một tổ chức phải tránh để người khác trái phép thay đổi lựa chọn hoặc xem dữ liệu của một cá nhân. Tuy nhiên, bảo mật không nên bị dùng làm lý do đòi hỏi thông tin thừa.
+Organizations must prevent unauthorized parties from altering choices or viewing another person's data. Yet security should not serve as an excuse to demand excessive personal info.
 
-Ví dụ:
+Examples:
 
-- Người đang đăng nhập có thể thay đổi lựa chọn ngay trong phiên đã xác thực phù hợp.
-- Link hủy đăng ký trong email có thể dùng token giới hạn mục đích và thời hạn hợp lý, thay vì yêu cầu nhập mật khẩu tài khoản khi không cần.
-- Người gửi yêu cầu qua hỗ trợ có thể cần xác minh ở mức tương xứng trước khi thay đổi thông tin nhạy cảm.
-- Người giám hộ/đại diện hợp lệ cần có quy trình thẩm quyền phù hợp, tránh tiết lộ thông tin của trẻ.
+- Logged-in users can change choices directly within an appropriately authenticated session.
+- Email unsubscribe links can use purpose- and time-bounded tokens instead of requiring account password entry needlessly.
+- Support-assisted requests may require proportionate verification before modifying sensitive details.
+- Authorized guardians/representatives need proper authority workflows avoiding exposing children's info.
 
-**Không gửi token xác thực, nội dung lựa chọn nhạy cảm hoặc toàn bộ hồ sơ người dùng vào log, URL công khai, analytics hoặc thư hỗ trợ** nếu không cần. Bảo vệ được quyết định rút đồng ý cũng là một mục tiêu an toàn thông tin.
+**Never leak auth tokens, sensitive choice details, or full user profiles into logs, public URLs, analytics, or support emails** when unneeded. Protecting withdrawal decisions is itself an information security goal.
 
-## 22. Giám sát, kiểm thử và chứng minh quyền rút có hiệu lực
+## 22. Monitoring, Testing, and Proving Withdrawal Effectiveness
 
-Một nút bấm chỉ là điểm bắt đầu. Cần kiểm thử **người dùng → consent ledger → cổng xử lý → hệ thống hạ nguồn → bản sao và lưu giữ**.
+A button click is only the starting point. Test **user → consent ledger → processing gates → downstream systems → copies and retention**.
 
-### 22.1. Bộ kiểm thử chức năng tối thiểu
+### 22.1. Minimum Functional Test Suite
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Người dùng chưa từng đồng ý | Không chạy xử lý chỉ hợp lệ khi có đồng ý |
-| Người dùng đồng ý cho marketing | Chỉ bật xử lý marketing đã được mô tả và được phép |
-| Người dùng rút marketing | Chặn gửi marketing mới, không chặn đăng nhập không liên quan |
-| Người dùng rút analytics nhưng giữ marketing | Dừng analytics theo phạm vi, giữ marketing nếu còn hợp lệ |
-| Một request WITHDRAWN được gửi lặp | Trạng thái vẫn WITHDRAWN, không tạo lỗi hoặc đảo ngược |
-| Sự kiện GRANTED cũ đến sau WITHDRAWN | Không bật lại quyền xử lý |
-| Nhà cung cấp email lỗi đồng bộ | Giám sát lỗi, chặn ở nơi kiểm soát được và xử lý tiếp |
-| Rút trên thiết bị A, mở thiết bị B | Trạng thái phù hợp nguồn có thẩm quyền |
-| Rút khi offline | Dừng thu local phù hợp, đồng bộ và thông báo trạng thái chính xác |
-| Khôi phục backup cũ | Không làm trạng thái rút trở lại GRANTED |
-| Người dùng cho phép lại bằng thao tác mới hợp lệ | Chỉ bật trong phạm vi đồng ý mới, có chứng cứ mới |
-| SDK nâng cấp phiên bản | Không tự bật lại auto tracking đã rút |
-| Đóng tài khoản | Xét đồng thời quyền, hoạt động khác, lưu giữ và bản sao |
+| User never consented | Processing valid only with consent does not run |
+| User consents to marketing | Only described and permitted marketing processing enables |
+| User withdraws marketing | Blocks new marketing sends; does not block unrelated login |
+| User withdraws analytics, keeps marketing | Stops analytics within scope; keeps marketing if still valid |
+| Repeated WITHDRAWN request sent | State stays WITHDRAWN; no errors or reversal |
+| Old GRANTED arrives after WITHDRAWN | Does not re-enable processing permission |
+| Email provider sync fails | Logs error, blocks where controllable, and follows up |
+| Withdraw on device A, open device B | State aligns with authoritative source |
+| Withdraw while offline | Stops local collection appropriately, syncs, reports accurate state |
+| Restore old backup | Never reverts withdrawn state back to GRANTED |
+| User re-consents via valid new action | Enables only within new consent scope with new evidence |
+| SDK version upgrade | Never auto-enables previously withdrawn auto-tracking |
+| Account closure | Jointly evaluates rights, other activities, retention, and copies |
 
-### 22.2. Chỉ số vận hành nên theo dõi
+### 22.2. Operational Metrics to Monitor
 
-- Tỷ lệ yêu cầu rút được tiếp nhận thành công.
-- Tỷ lệ đồng bộ tới các hệ thống đúng phạm vi.
-- Số yêu cầu còn pending và thời gian tồn đọng theo mức nghĩa vụ/rủi ro.
-- Số sự kiện hoặc email phát sinh **sau khi trạng thái có thẩm quyền là WITHDRAWN** cần điều tra.
-- Số sự kiện sai thứ tự, retry trùng hoặc trạng thái cache cũ.
-- Số nhà cung cấp không trả xác nhận đồng bộ.
-- Tỷ lệ kiểm thử rút đồng ý thành công trên mobile, web, offline và trình duyệt không đăng nhập.
-- Trạng thái xử lý dữ liệu đã thu và các yêu cầu xóa liên quan.
+- Rate of withdrawal requests successfully received.
+- Sync completion rate across scoped systems.
+- Count of pending requests and backlog age relative to obligation/risk tiers.
+- Count of events or emails generated **after authoritative state became WITHDRAWN** needing investigation.
+- Count of out-of-order events, duplicate retries, or stale cache hits.
+- Count of providers failing to return sync acknowledgments.
+- Pass rate of withdrawal tests across mobile, web, offline, and logged-out browsers.
+- Processing status of previously collected data and related deletion requests.
 
-Các metric giám sát **không nên tạo thêm hồ sơ chi tiết theo cá nhân**. Có thể đo số lỗi tổng hợp và chỉ dùng case ID có kiểm soát để điều tra cần thiết.
+Monitoring metrics **must not build granular per-individual profiles**. Measure aggregate failure counts and use controlled case IDs strictly for needed investigations.
 
-### 22.3. Bằng chứng kiểm toán
+### 22.3. Audit Evidence
 
-- Phiên bản thông báo và mô tả cách rút.
-- Mô hình mục đích và dữ liệu liên quan.
-- Consent ledger có lịch sử quyết định ở mức tối thiểu.
-- Sơ đồ điểm kiểm tra xử lý và bên nhận.
-- Kết quả kiểm thử API, SDK, hàng đợi, nhà cung cấp.
-- Quy trình giám sát lỗi, escalation và khắc phục.
-- Hồ sơ xóa/hạn chế dữ liệu hoặc ngoại lệ lưu giữ.
-- Quyết định PIA/DPIA và lần đánh giá lại khi thay đổi.
+- Notice versions and withdrawal descriptions.
+- Purpose and related-data models.
+- Consent ledger with minimal decision history.
+- Map of processing checkpoints and recipients.
+- Test results for APIs, SDKs, queues, and vendors.
+- Error-monitoring, escalation, and remediation procedures.
+- Data deletion/restriction records or retention exceptions.
+- PIA/DPIA decisions and re-assessments upon changes.
 
-## 23. Tình huống xuyên suốt: nền tảng học với marketing, analytics và gợi ý
+## 23. End-to-End Scenario: Learning Platform with Marketing, Analytics, and Recommendations
 
-### 23.1. Bối cảnh giả định
+### 23.1. Hypothetical Context
 
-Nền tảng **Học Mở** có ba mục đích xử lý tùy chọn:
+Platform **Hoc Mo** has three optional processing purposes:
 
-1. **MKT:** gửi bản tin giới thiệu khóa học.
-2. **ANA:** sử dụng SDK phân tích hành vi học khi cần sự đồng ý theo luật áp dụng.
-3. **REC:** gợi ý nội dung cá nhân hóa dựa trên lịch sử học, trong ví dụ giả định là hoạt động dựa trên đồng ý.
+1. **MKT:** sending course promotional newsletters.
+2. **ANA:** using a learning-behavior analytics SDK when consent is required under applicable law.
+3. **REC:** personalized content recommendations based on study history, hypothetically relying on consent in this example.
 
-Học Mở dùng email service provider, một SDK analytics gửi từ trình duyệt và một hệ thống recommendation nội bộ. Người học **Lan** đã đồng ý cả ba mục đích, sau đó muốn giữ bản tin nhưng rút đồng ý analytics và gợi ý.
+Hoc Mo uses an email service provider, a browser-based analytics SDK, and an internal recommendation engine. Learner **Lan** consented to all three purposes, then wants to keep newsletters while withdrawing consent for analytics and recommendations.
 
-### 23.2. Kết quả đúng theo mục đích
+### 23.2. Accurate Purpose-by-Purpose Outcomes
 
-| Hoạt động | Trước rút | Sau khi rút ANA và REC | Ghi chú |
+| Activity | Before Withdrawal | After Withdrawing ANA & REC | Notes |
 | --- | --- | --- | --- |
-| Gửi bản tin MKT | Có thể xử lý khi hợp lệ | Vẫn có thể tiếp tục theo lựa chọn/căn cứ MKT | Không mặc định rút hết |
-| Analytics SDK tùy chọn | Thu sự kiện được cho phép | Dừng thu/truyền các sự kiện thuộc ANA | Kiểm tra SDK thực tế |
-| Hàng đợi analytics offline | Có sự kiện chờ gửi | Xem và xử lý theo trạng thái rút/nghĩa vụ | Không tự gửi tất cả khi kết nối lại |
-| Gợi ý cá nhân hóa REC | Tính đặc trưng và đề xuất | Dừng xử lý dựa trên REC đã rút | Xét hồ sơ suy luận đã tạo |
-| Lưu tiến độ để tiếp tục khóa | Hoạt động cốt lõi theo căn cứ riêng trong ví dụ | Có thể tiếp tục nếu căn cứ độc lập hợp lệ | Không lợi dụng dữ liệu để chạy REC |
-| Log bảo mật | Ghi sự kiện cần cho an toàn theo căn cứ riêng | Không bị xóa chỉ vì rút ANA/REC | Giới hạn quyền và lưu giữ |
-| Nhà cung cấp email | Có danh sách MKT | Không cần dừng MKT trong tình huống này | Phân biệt mục đích |
-| Consent ledger | GRANTED cho cả ba | GRANTED MKT, WITHDRAWN ANA và REC | Ghi quyết định theo phiên bản |
+| Send MKT newsletter | Processable when valid | May continue under MKT choice/basis | Do not withdraw everything by default |
+| Optional analytics SDK | Collects permitted events | Stops collecting/sending ANA events | Inspect live SDK traffic |
+| Offline analytics queue | Holds queued events | Evaluate and handle per withdrawal/obligations | Do not blindly flush all upon reconnect |
+| Personalized recs REC | Computes features and suggestions | Stops processing based on withdrawn REC | Review already-built inference profiles |
+| Save progress to continue course | Core activity under separate basis in example | May continue if independent basis valid | Do not exploit data to run REC |
+| Security logs | Records security-needed events on separate basis | Not deleted merely due to ANA/REC withdrawal | Limit access and retention |
+| Email provider | Holds MKT list | No need to stop MKT in this scenario | Distinguish purposes |
+| Consent ledger | GRANTED for all three | GRANTED MKT; WITHDRAWN ANA & REC | Log versioned decisions |
 
-### 23.3. Sơ đồ kiểm soát
+### 23.3. Control Diagram
 
 ~~~mermaid
 flowchart TD
-    A[Lan mở cài đặt quyền riêng tư] --> B[Giữ MKT, rút ANA và REC]
-    B --> C[Consent service ghi quyết định/phiên bản]
-    C --> D[SDK analytics tắt thu và gửi cho ANA]
-    C --> E[Recommendation jobs chặn hoạt động REC]
-    C --> F[Hệ thống bản tin vẫn theo điều kiện MKT]
-    D --> G[Đối chiếu dữ liệu cũ, queue và nhà cung cấp]
+    A[Lan opens privacy settings] --> B[Keeps MKT, withdraws ANA and REC]
+    B --> C[Consent service records decision/version]
+    C --> D[Analytics SDK disables collection and sending for ANA]
+    C --> E[Recommendation jobs block REC operations]
+    C --> F[Newsletter system still follows MKT conditions]
+    D --> G[Reconcile old data, queues, and vendors]
     E --> G
-    G --> H[Kiểm tra quyền xóa/hạn chế và retention phù hợp]
+    G --> H[Check deletion/restriction rights and proper retention]
 ~~~
 
-### 23.4. Sự cố phát sinh
+### 23.4. Incident Arising
 
-Học Mở cập nhật SDK. SDK mới mặc định gửi lại một số sự kiện khi người học chuyển trang, mặc dù trạng thái ANA là WITHDRAWN. Đây là **lỗi thực thi lựa chọn**, không phải bằng chứng người học đã đồng ý lại.
+Hoc Mo upgrades its SDK. The new SDK defaults to emitting certain page-transition events even though ANA is `WITHDRAWN`. That is a **choice-enforcement failure**, not proof the learner re-consented.
 
-Nhóm vận hành cần xác định sự kiện gì đã gửi, tới đâu, trong khoảng nào, dữ liệu của ai, hậu quả và nghĩa vụ xử lý sự cố/thông báo. Đồng thời khắc phục SDK, kiểm thử, cập nhật cấu hình và xem vòng đời dữ liệu đã tới nhà cung cấp.
+Operations must determine which events were sent, where, over what timeframe, whose data, impacts, and incident/notification obligations—while patching the SDK, testing, updating config, and managing data lifecycle at the vendor.
 
-### 23.5. Tiêu chí hoàn thành
+### 23.5. Completion Criteria
 
-- Lan có thể rút riêng ANA/REC, không phải khóa tài khoản.
-- Các điểm thu/xử lý tương ứng dừng theo quyết định.
-- Hàng đợi và trạng thái nhiều thiết bị không tự ghi đè.
-- Các bên nhận liên quan được điều phối phù hợp.
-- Dữ liệu cũ được đánh giá theo quyền, mục đích và nghĩa vụ; không hứa xóa tuyệt đối thiếu căn cứ.
-- Có bằng chứng kiểm thử và khả năng truy vết sai lệch.
+- Lan can withdraw ANA/REC independently without locking her account.
+- Corresponding collection/processing checkpoints stop per the decision.
+- Queues and multi-device states never overwrite silently.
+- Relevant recipients coordinate appropriately.
+- Legacy data is evaluated under rights, purposes, and obligations; no unfounded absolute-erasure promises.
+- Test evidence and discrepancy traceability exist.
 
-## 24. Tình huống cookie khi không đăng nhập
+## 24. Unauthenticated Cookie Scenario
 
-Một người dùng lần đầu mở website và chọn cho phép công cụ phân tích tùy chọn trong banner. Sau đó họ muốn rút đồng ý.
+A first-time visitor opens a website and enables optional analytics tools in the banner. Later they want to withdraw consent.
 
-**Thiết kế tốt:** Một liên kết “Cài đặt quyền riêng tư” dễ tìm cho phép họ tắt mục đích analytics, ghi lựa chọn tại phạm vi có thẩm quyền và ngừng kích hoạt script phù hợp. Không yêu cầu đăng ký tài khoản mới. Nếu cookie/thiết bị đang mang định danh, hệ thống xử lý theo quy định và cơ chế kỹ thuật liên quan.
+**Good design:** An easy-to-find "Privacy Settings" link lets them disable the analytics purpose, saves the choice within authoritative scope, and stops activating matching scripts. No account signup required. If existing cookies/devices hold identifiers, the system handles them under relevant rules and technical controls.
 
-**Thiết kế có vấn đề:** Nút đồng ý lớn xuất hiện ngay, còn muốn rút phải gửi email hỗ trợ, xác minh danh tính bằng giấy tờ, chờ nhiều bước trong khi tracker vẫn tiếp tục gửi sự kiện.
+**Problematic design:** A huge agree button appears immediately, while withdrawing requires emailing support, verifying identity with ID papers, and waiting multiple steps while trackers keep sending events.
 
-**Tình huống đặc biệt:** Nếu người dùng đổi thiết bị hoặc xóa dữ liệu trình duyệt, website có thể không nhận ra lựa chọn cũ. Cần thiết kế hành vi mặc định phù hợp điều kiện pháp lý và thông báo đúng phạm vi quản lý; **không thể tự cho rằng thiết bị mới đồng nghĩa đồng ý mới**.
+**Special scenario:** If the user switches devices or clears browser data, the website may not recognize the prior choice. Design defaults to fit legal conditions and accurately state management scope; **never assume a new device means new consent**.
 
-## 25. Khi nào nên đánh giá tác động quyền riêng tư?
+## 25. When Should a Privacy Impact Assessment Be Conducted?
 
-**Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** theo chế độ áp dụng nên được sàng lọc khi cơ chế đồng ý/rút liên quan đến hoạt động rủi ro cao hoặc có khả năng ảnh hưởng lớn tới cá nhân.
+A **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** under applicable regimes should be screened whenever consent/withdrawal mechanisms involve high-risk activities or potential major impacts on individuals.
 
-Một số dấu hiệu:
+Indicators include:
 
-- Theo dõi hành vi chi tiết, lâu dài hoặc trên nhiều thiết bị.
-- Phân tích dữ liệu sức khỏe, sinh trắc hoặc thông tin nhạy cảm dựa trên đồng ý.
-- Cá nhân hóa/phân loại làm ảnh hưởng đáng kể tới người học.
-- Dùng dữ liệu để huấn luyện mô hình AI có khả năng liên kết cá nhân.
-- Chia sẻ tới nhiều processor, subprocessor hoặc bên độc lập ở các quốc gia khác.
-- Quy trình rút khó hoàn thành do phụ thuộc hàng loạt hệ thống cũ.
-- Người dùng là trẻ em hoặc nhóm dễ bị tổn thương.
-- Sự đồng ý không thực sự tự nguyện vì quan hệ bất cân xứng.
-- Cơ chế rút không thể lan tới các bản sao hoặc SDK client.
+- Granular, long-term, or cross-device behavioral tracking.
+- Analyzing health, biometric, or sensitive info based on consent.
+- Personalization/classification significantly affecting learners.
+- Using data to train AI models linkable to individuals.
+- Sharing across multiple processors, subprocessors, or independent parties in other countries.
+- Withdrawal flows hard to complete due to legacy system dependencies.
+- Users are children or vulnerable groups.
+- Consent not genuinely voluntary due to asymmetric relationships.
+- Withdrawal mechanisms unable to reach copies or client SDKs.
 
-### 25.1. Mẫu bảng rủi ro
+### 25.1. Sample Risk Table
 
-| Tình huống | Nguy cơ đối với cá nhân | Kiểm soát |
+| Situation | Risk to Individuals | Control |
 | --- | --- | --- |
-| Nút rút ẩn sâu, nhiều bước | Cá nhân không thực thi được lựa chọn | Giao diện dễ tìm, kiểm thử usability |
-| Backend ghi WITHDRAWN nhưng SDK tiếp tục thu | Theo dõi ngoài lựa chọn đã rút | Chặn ở nguồn, test SDK, giám sát sự kiện |
-| Nhà cung cấp không nhận thông tin rút | Tiếp tục marketing/phân tích | DPA, API đồng bộ, retry, xác nhận và escalation |
-| Cờ cũ khôi phục từ backup | Tái kích hoạt xử lý không được phép | Consent ledger có thẩm quyền, version và phục hồi an toàn |
-| Dữ liệu nhạy cảm dùng để huấn luyện AI | Khó kiểm soát dữ liệu đầu ra, suy luận cá nhân | Đánh giá mục đích, kiểm soát dataset, ngừng xử lý tương lai và hỗ trợ quyền |
-| Rút đồng ý làm mất truy cập dịch vụ cốt lõi | Tạo áp lực buộc tiếp tục đồng ý | Tách mục đích và căn cứ thực sự |
-| Giữ quá nhiều chứng cứ consent | Tạo kho lịch sử hành vi không cần | Tối thiểu hóa bản ghi, quyền và retention |
-| Bản sao trong log, queue, warehouse còn dữ liệu | Tiếp tục sử dụng ngoài mục đích, khó thực hiện quyền | Lập bản đồ luồng, kiểm soát downstream và lịch xóa |
+| Withdrawal button buried across steps | Individuals cannot exercise choice | Easy-to-find UI, usability testing |
+| Backend logs WITHDRAWN yet SDK keeps collecting | Tracking outside withdrawn choice | Block at source, test SDKs, monitor events |
+| Vendor misses withdrawal notice | Continued marketing/analytics | DPA, sync APIs, retries, ACKs, escalation |
+| Old flags restored from backup | Re-activates unpermitted processing | Authoritative consent ledger, versions, safe restore |
+| Sensitive data used for AI training | Hard to control outputs, personal inference | Purpose review, dataset controls, stop future processing, support rights |
+| Withdrawal loses core service access | Coerces continued consent | Separate purposes and true bases |
+| Retaining excessive consent proof | Creates needless behavioral history store | Minimize records, access rights, retention |
+| Copies in logs, queues, warehouses persist | Out-of-purpose reuse, hard to fulfill rights | Map flows, downstream controls, deletion schedules |
 
-Đánh giá tốt cần ghi **mục đích, đối tượng, dữ liệu, bên nhận, khả năng rút thực tế, rủi ro còn lại, biện pháp và người phê duyệt**. Không được chỉ đánh dấu “có nút từ chối” rồi bỏ qua kết quả trong hệ thống.
+A sound assessment documents **purpose, subjects, data, recipients, practical withdrawability, residual risks, safeguards, and approvers**. Never simply check "has refuse button" and ignore actual system behavior.
 
-## 26. Checklist thiết kế và phát hành
+## 26. Design and Release Checklist
 
-### A. Pháp lý và mục đích
+### A. Legal and Purpose
 
-- [ ] Đã xác định hoạt động nào thực sự **dựa trên đồng ý**.
-- [ ] Đã mô tả mục đích và phân biệt với căn cứ xử lý khác.
-- [ ] Đã xác định điều kiện bổ sung với dữ liệu đặc biệt/nhạy cảm và trẻ em nếu có.
-- [ ] Nội dung thông báo nói rõ quyền rút và cách thực hiện trước khi cá nhân đồng ý.
-- [ ] Phạm vi của mỗi lựa chọn rõ ràng theo mục đích, loại dữ liệu và bên nhận.
-- [ ] Việc rút không bị dùng làm lý do gây bất lợi thiếu căn cứ.
-- [ ] Có quy trình phân biệt rút đồng ý, phản đối tiếp thị và xóa dữ liệu.
+- [ ] Identified which activities truly **rely on consent**.
+- [ ] Described purposes and distinguished them from other processing bases.
+- [ ] Identified extra conditions for special/sensitive data and children if present.
+- [ ] Notices clearly state the right to withdraw and how to exercise it before consenting.
+- [ ] Scope of each choice is clear by purpose, data categories, and recipients.
+- [ ] Withdrawal is not used as grounds for unjustified detriment.
+- [ ] Workflows distinguish consent withdrawal, marketing objection, and data deletion.
 
-### B. Giao diện và trải nghiệm
+### B. UI and Experience
 
-- [ ] Người dùng tìm thấy nơi rút dễ như nơi đồng ý về mặt rào cản thực tế.
-- [ ] Không buộc gọi điện/gửi giấy tờ/tạo tài khoản nếu không cần.
-- [ ] Không dùng ngôn ngữ gây áp lực hoặc xác nhận lặp vô lý.
-- [ ] Có thể rút riêng từng mục đích khi phù hợp.
-- [ ] Giao diện hiển thị trạng thái thực tế, không báo thành công giả.
-- [ ] Có hỗ trợ khi không đăng nhập hoặc khi thiết bị offline theo phạm vi phù hợp.
-- [ ] Có kịch bản kiểm thử khả năng tiếp cận và nhóm người dùng khác nhau.
+- [ ] Users find where to withdraw as easily as where to consent in terms of practical hurdles.
+- [ ] No forced calls, paper letters, or account creation when unneeded.
+- [ ] No pressuring language or unreasonable repetitive confirmations.
+- [ ] Individual purposes can be withdrawn separately where appropriate.
+- [ ] UI shows actual state without fake success messages.
+- [ ] Support exists for unauthenticated or offline states within appropriate scope.
+- [ ] Accessibility and diverse-user test scenarios exist.
 
-### C. Hệ thống và bên nhận
+### C. Systems and Recipients
 
-- [ ] Có nguồn trạng thái consent có thẩm quyền và lịch sử phiên bản phù hợp.
-- [ ] Điểm thu, gửi, tạo phân khúc, profiling và job nền kiểm tra trạng thái.
-- [ ] Sự kiện rút không bị ghi đè bởi cache hoặc sự kiện GRANTED cũ.
-- [ ] Hàng đợi, retry, offline và nhiều thiết bị được xử lý đúng.
-- [ ] SDK client, tag manager và luồng direct-to-vendor được kiểm thử.
-- [ ] Processor, subprocessor và bên nhận liên quan có cơ chế phối hợp.
-- [ ] Có giám sát lỗi đồng bộ và kế hoạch xử lý/escalation.
-- [ ] Backup restore không làm sống lại đồng ý đã rút.
+- [ ] Authoritative consent state source and proper version history exist.
+- [ ] Collection, sending, segmentation, profiling, and background jobs check state.
+- [ ] Withdrawal events are never overwritten by caches or old GRANTED events.
+- [ ] Queues, retries, offline modes, and multi-device flows handle properly.
+- [ ] Client SDKs, tag managers, and direct-to-vendor flows are tested.
+- [ ] Processors, subprocessors, and relevant recipients have coordination mechanisms.
+- [ ] Sync-error monitoring and remediation/escalation plans exist.
+- [ ] Backup restores never resurrect withdrawn consent.
 
-### D. Vòng đời và giải trình
+### D. Lifecycle and Accountability
 
-- [ ] Có bản đồ dữ liệu đã thu và tập dữ liệu trung gian.
-- [ ] Đã xác định xử lý nào phải ngừng và dữ liệu nào cần xóa/hạn chế theo luật.
-- [ ] Có chính sách riêng cho suppression record/chứng cứ thay đổi lựa chọn.
-- [ ] Dữ liệu trong log, queue, analytics, AI, bản xuất và nhà cung cấp được xem xét.
-- [ ] Có thể thực hiện và phản hồi các quyền theo phạm vi và thời hạn áp dụng.
-- [ ] Có kết quả kiểm thử và chứng cứ về trạng thái hạ nguồn.
-- [ ] Đã sàng lọc PIA/DPIA và ghi nhận rủi ro còn lại.
-- [ ] Đã có owner, quy trình hậu kiểm và sự kiện đánh giá lại khi thay đổi mục đích/SDK/bên nhận.
+- [ ] Map exists for collected data and intermediate datasets.
+- [ ] Determined which processing must stop and which data needs deletion/restriction under law.
+- [ ] Separate policy exists for suppression records / choice-change evidence.
+- [ ] Data in logs, queues, analytics, AI, exports, and vendors reviewed.
+- [ ] Rights requests can be executed and answered within applicable scope and deadlines.
+- [ ] Test results and downstream state evidence exist.
+- [ ] PIA/DPIA screened and residual risks documented.
+- [ ] Assigned owners, post-release audits, and re-assessment triggers upon purpose/SDK/recipient changes.
 
-## 27. Các hiểu lầm thường gặp
+## 27. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Đã đồng ý một lần là đồng ý mãi.” | Với hoạt động dựa trên đồng ý, quyền rút lại cần được thực thi theo luật áp dụng. |
-| “Rút đồng ý khiến mọi xử lý trước đó thành trái luật.” | GDPR Điều 7(3) nêu rút không ảnh hưởng tính hợp pháp của xử lý trước khi rút. |
-| “Rút đồng ý đồng nghĩa xóa mọi dữ liệu ngay.” | Cần đánh giá riêng quyền xóa, căn cứ khác và ngoại lệ lưu giữ. |
-| “Người dùng tắt nút là backend tự hiểu.” | Cần chặn luồng thực, đồng bộ tới queue, SDK và bên nhận. |
-| “Để rút, ai cũng phải gọi điện xác minh.” | Mức xác minh phải phù hợp; không tạo rào cản vô lý. |
-| “Rút marketing thì phải khóa tài khoản.” | Mục đích độc lập phải được tách nếu hoạt động cốt lõi có căn cứ khác. |
-| “Chỉ cần xóa cookie là đã xử lý quyền rút.” | Backend và bên nhận vẫn có thể giữ/xử lý dữ liệu. |
-| “Không còn đồng ý thì chỉ cần đổi căn cứ sang lợi ích hợp pháp.” | Không thể tự ý chuyển căn cứ chỉ để né quyết định rút; phải đánh giá tính hợp pháp, minh bạch và điều kiện thực tế. |
-| “Chờ nhà cung cấp xác nhận rồi mới ghi nhận việc rút.” | Quyết định phải được tiếp nhận đúng tại nguồn, chặn xử lý trong phạm vi kiểm soát và điều phối hạ nguồn. |
-| “Không đăng nhập thì không thể rút đồng ý.” | Phải thiết kế cơ chế phù hợp cho phạm vi lựa chọn, ví dụ trung tâm cài đặt trên trình duyệt. |
-| “Dữ liệu đã ở tập AI nên không cần xem xét rút.” | Cần đánh giá giai đoạn xử lý, dữ liệu còn liên kết cá nhân, quyền và khả năng kiểm soát. |
-| “Giữ toàn bộ lịch sử consent vô thời hạn để chứng minh.” | Bằng chứng cũng là dữ liệu cần mục đích, giới hạn và lưu giữ hợp lý. |
-| “Khôi phục dữ liệu backup không ảnh hưởng consent.” | Backup cũ có thể làm sống lại lựa chọn GRANTED và tác vụ sai mục đích. |
-| “Có DPA với nhà cung cấp là đủ.” | Phải kiểm tra API, trạng thái đồng bộ, khả năng thực thi và bằng chứng. |
+| "Once consented, consented forever." | For consent-based activities, withdrawal rights must be enforced under applicable law. |
+| "Withdrawing makes all prior processing unlawful." | GDPR Article 7(3) states withdrawal does not affect lawfulness of pre-withdrawal processing. |
+| "Withdrawing means deleting all data immediately." | Separately assess erasure rights, other bases, and retention exceptions. |
+| "User toggled off so backend knows." | Must block real flows and sync to queues, SDKs, and recipients. |
+| "Everyone must call support to verify withdrawal." | Verification must be proportionate; avoid unreasonable barriers. |
+| "Withdrawing marketing locks the account." | Independent purposes must separate if core activities have another basis. |
+| "Clearing cookies fulfills withdrawal." | Backends and recipients may still hold/process data. |
+| "No consent left, so switch basis to legitimate interests." | Cannot arbitrarily swap bases just to evade withdrawal; assess lawfulness, transparency, and real conditions. |
+| "Wait for vendor confirmation before recording withdrawal." | Decisions must be received cleanly at source, blocked within controllable scope, and coordinated downstream. |
+| "Logged-out users cannot withdraw consent." | Design mechanisms fitting the choice scope, e.g., browser preference centers. |
+| "Data is already in AI datasets so withdrawal is irrelevant." | Assess processing stage, personal linkability, rights, and control options. |
+| "Keep full consent history forever as proof." | Proof itself is data needing purpose, limits, and reasonable retention. |
+| "Restoring backups does not affect consent." | Old backups can revive GRANTED choices and out-of-purpose tasks. |
+| "Having a vendor DPA suffices." | Must test APIs, sync state, enforcement capability, and proof. |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**Câu 1.** Người học đã đồng ý nhận email quảng cáo. Sau ba tháng, họ rút đồng ý. Hai email đã được gửi hợp lệ trước đó có tự trở thành trái luật không?
+**Q1.** A learner consented to promo emails. Three months later, they withdraw. Do two emails validly sent earlier automatically become unlawful?
 
-**Gợi ý:** Không. Theo GDPR Điều 7(3), việc rút không ảnh hưởng tính hợp pháp của xử lý đã diễn ra dựa trên đồng ý trước thời điểm rút. Nhưng các email marketing mới cần ngừng nếu không còn căn cứ tương ứng.
+**Hint:** No. Under GDPR Article 7(3), withdrawal does not affect the lawfulness of consent-based processing prior to withdrawal. Yet new marketing emails must stop unless another matching basis applies.
 
-**Câu 2.** Người học rút đồng ý analytics, nhưng vẫn muốn lưu tiến độ bài. Có cần xóa tài khoản không?
+**Q2.** A learner withdraws analytics consent yet still wants lesson progress saved. Must the account be deleted?
 
-**Gợi ý:** Không mặc định. Phải phân biệt mục đích analytics và lưu tiến độ, kiểm tra căn cứ của từng hoạt động và thực thi rút chỉ trong phạm vi liên quan.
+**Hint:** Not by default. Distinguish analytics and progress-saving purposes, check each activity's basis, and enforce withdrawal strictly within relevant scope.
 
-**Câu 3.** Một website cho đồng ý bằng một cú nhấp nhưng muốn rút phải gọi hotline, gửi giấy tờ và chờ nhiều bước. Vấn đề là gì?
+**Q3.** A website lets users agree in one click, yet withdrawing requires calling a hotline, sending documents, and multiple steps. What is wrong?
 
-**Gợi ý:** Có dấu hiệu tạo rào cản không phù hợp với nguyên tắc rút dễ như đồng ý; xác minh phải tương xứng, không dùng làm cách cản trở quyền.
+**Hint:** Signals barriers incompatible with withdrawing as easily as giving consent; verification must be proportionate, never an obstruction to rights.
 
-**Câu 4.** Cờ marketing trong CRM là WITHDRAWN nhưng email provider vẫn gửi từ chiến dịch đã xếp hàng. Kết quả đã đạt chưa?
+**Q4.** CRM marketing flag is WITHDRAWN, yet the email provider still sends from queued campaigns. Is the outcome achieved?
 
-**Gợi ý:** Chưa. Cần quản lý job/hàng đợi, chặn gửi trong khả năng, đồng bộ ESP, giám sát lỗi và xử lý các sự kiện gửi ngoài lựa chọn.
+**Hint:** No. Manage jobs/queues, block sends where controllable, sync ESPs, monitor errors, and handle out-of-choice sends.
 
-**Câu 5.** Người dùng xóa cookie của website. Điều đó có chứng minh nhà cung cấp analytics đã xóa toàn bộ dữ liệu cá nhân trước đây không?
+**Q5.** A user clears website cookies. Does that prove the analytics vendor deleted all prior personal data?
 
-**Gợi ý:** Không. Phải xét riêng dữ liệu backend, bên nhận, lưu giữ và quyền tương ứng.
+**Hint:** No. Separately examine backend data, recipients, retention, and corresponding rights.
 
-**Câu 6.** Một hệ thống dùng dữ liệu sức khỏe dựa trên explicit consent. Khi cá nhân rút, chỉ cần cập nhật UI và vẫn tiếp tục profiling có được không?
+**Q6.** A system uses health data under explicit consent. Upon withdrawal, can it merely update the UI and keep profiling?
 
-**Gợi ý:** Không. Phải đánh giá dừng xử lý dựa trên sự đồng ý đã rút, điều kiện dữ liệu đặc biệt và dữ liệu/đầu ra đã tồn tại.
+**Hint:** No. Assess stopping processing based on withdrawn consent, special data conditions, and existing data/outputs.
 
-**Câu 7.** Một worker đến muộn với sự kiện GRANTED phiên bản 8, trong khi WITHDRAWN phiên bản 9 đã ghi vào ledger. Trạng thái nào được ưu tiên?
+**Q7.** A worker arrives late with GRANTED version 8 while WITHDRAWN version 9 is already in the ledger. Which state wins?
 
-**Gợi ý:** Sự kiện cũ không được ghi đè quyết định mới; dùng nguồn trạng thái có thẩm quyền và version/order.
+**Hint:** Old events must never overwrite newer decisions; rely on authoritative state sources and versions/ordering.
 
-**Câu 8.** Vì sao có thể cần giữ một chỉ dấu tối thiểu rằng người học không muốn nhận quảng cáo?
+**Q8.** Why might keeping a minimal signal that a learner does not want ads be necessary?
 
-**Gợi ý:** Để tránh gửi lại khi dữ liệu marketing cũ được nhập lại và để giải trình; nhưng chỉ dấu phải giới hạn mục đích, dữ liệu, quyền và thời hạn phù hợp.
+**Hint:** To avoid re-sending when old marketing lists are re-imported and for accountability; yet the signal must limit purpose, data, permissions, and appropriate retention.
 
-**Câu 9.** Một người rút đồng ý khi offline. Ứng dụng vẫn gửi hàng đợi analytics khi online trở lại rồi mới cập nhật lựa chọn. Cần kiểm tra điều gì?
+**Q9.** Someone withdraws while offline. The app still flushes its analytics queue upon reconnecting before updating the choice. What must be checked?
 
-**Gợi ý:** Dừng thu local ngay khi phù hợp, xử lý hàng đợi theo quyết định mới và đồng bộ theo thứ tự tin cậy; không gửi dữ liệu ngoài phạm vi rồi mới chặn.
+**Hint:** Stop local collection immediately where appropriate, handle queued items under the new decision, and sync in reliable order; never transmit out-of-scope data before blocking.
 
-**Câu 10.** Tại sao không thể tự động đổi căn cứ sang “lợi ích hợp pháp” ngay sau khi người dùng rút đồng ý?
+**Q10.** Why cannot you automatically switch the basis to "legitimate interests" right after a user withdraws consent?
 
-**Gợi ý:** Không được đổi căn cứ như mẹo né quyền rút. Cần đánh giá căn cứ thực sự phù hợp với hoạt động, minh bạch, quyền và các điều kiện của luật áp dụng; không phải mục đích nào cũng có căn cứ thay thế.
+**Hint:** Cannot swap bases as a trick to evade withdrawal rights. Must evaluate a genuinely appropriate basis for the activity, transparency, rights, and conditions under applicable law; not every purpose has an alternative basis.
 
-## 29. Bài tập tình huống tổng hợp
+## 29. Comprehensive Case Study Exercise
 
-**Đề bài:** Nền tảng **EduCloud** có học viên dùng web và mobile. Khi đăng ký, người học được chọn riêng:
+**Prompt:** Platform **EduCloud** serves learners on web and mobile. At signup, learners choose separately:
 
-- Nhận email ưu đãi khóa học.
-- Cho phép SDK phân tích hoạt động học.
-- Cho phép cá nhân hóa bài học từ lịch sử tiến độ.
+- Receive course promo emails.
+- Allow learning-activity analytics SDK.
+- Allow lesson personalization from progress history.
 
-EduCloud sử dụng CRM, email provider, mobile analytics SDK, data warehouse, công cụ gợi ý AI và kho backup. Sau một thời gian, học viên M rút đồng ý cả ba mục đích qua mobile khi mất mạng. Hai giờ sau, app có mạng trở lại. Trong khoảng này, hệ thống đã lên lịch chiến dịch email và data warehouse có một job tính đặc trưng để đưa vào mô hình gợi ý.
+EduCloud uses a CRM, email provider, mobile analytics SDK, data warehouse, AI recommendation engine, and backup store. Later, learner M withdraws consent for all three purposes via mobile while offline. Two hours later, the app regains connectivity. Meanwhile, the system scheduled an email campaign and the data warehouse has a feature-engineering job feeding the recommendation model.
 
-Hãy xây dựng phương án gồm:
+Build a plan covering:
 
-1. **Phân loại mục đích:** xác định hoạt động nào dựa trên đồng ý; tách hoạt động học cốt lõi có căn cứ khác nếu có.
-2. **UX:** thiết kế thông báo cho M lúc offline và khi backend nhận quyết định, tránh thông báo thành công vượt thực tế.
-3. **Trạng thái:** vẽ ledger theo mục đích, version, timestamp và nguồn lựa chọn.
-4. **Thu thập:** quyết định SDK mobile có thể dừng gì ngay khi người dùng rút trong lúc offline.
-5. **Đồng bộ:** thiết kế hàng đợi rút đồng ý theo thứ tự, chống sự kiện cũ ghi đè và retry idempotent.
-6. **Email:** xác định cách loại M khỏi chiến dịch đã lên lịch và xử lý khi email provider không phản hồi.
-7. **Analytics:** kiểm tra event đang chờ gửi, sự kiện đã thu, kho warehouse và lịch lưu giữ.
-8. **AI:** xác định dữ liệu huấn luyện/đặc trưng và thao tác tương lai phải dừng; xét nghĩa vụ với dữ liệu đã xử lý.
-9. **Bên nhận:** xem DPA, subprocessor, thời hạn đồng bộ và khả năng chứng minh thực thi.
-10. **Quyền và xóa:** xác định dữ liệu nào cần xóa/hạn chế, dữ liệu nào còn căn cứ hợp lệ và cách phản hồi M.
-11. **Kiểm thử:** lập tối thiểu sáu case gồm offline, thiết bị thứ hai, sự kiện cũ, backup restore, SDK upgrade và job đang chạy.
-12. **PIA/DPIA:** nêu rủi ro đối với M, biện pháp giảm, rủi ro còn lại và người phê duyệt.
+1. **Purpose classification:** identify which activities rely on consent; separate core learning activities having other bases if any.
+2. **UX:** design messages for M while offline and once backend receives the decision, avoiding false success claims.
+3. **State:** sketch the ledger by purpose, version, timestamp, and choice source.
+4. **Collection:** decide what the mobile SDK can stop immediately when M withdraws offline.
+5. **Sync:** design ordered withdrawal queues preventing old events from overwriting and ensuring idempotent retries.
+6. **Email:** specify how to exclude M from the scheduled campaign and handle unresponsiveness from the email provider.
+7. **Analytics:** inspect queued outbound events, collected events, warehouse storage, and retention schedules.
+8. **AI:** determine training/feature data and future operations that must stop; assess obligations on already-processed data.
+9. **Recipients:** check DPAs, subprocessors, sync timelines, and enforcement demonstrability.
+10. **Rights and deletion:** specify which data needs deletion/restriction, which retains a valid basis, and how to reply to M.
+11. **Testing:** create at least six cases covering offline, second device, stale events, backup restore, SDK upgrade, and running jobs.
+12. **PIA/DPIA:** list risks to M, mitigations, residual risks, and approvers.
 
-**Tiêu chí đạt:** Phương án chứng minh được M có thể rút **từng mục đích rõ ràng**, trạng thái rút không bị mất vì offline hoặc xung đột, việc thu/điều phối xử lý không tiếp tục ngoài căn cứ, dữ liệu đã có được đánh giá riêng và quá trình có bằng chứng kiểm chứng. Tránh nhầm “rút đồng ý” với “xóa toàn bộ tài khoản” hoặc “đổi căn cứ để tiếp tục xử lý”.
+**Passing criteria:** The plan demonstrates M can withdraw **each purpose clearly**, withdrawal states survive offline gaps or conflicts, out-of-basis collection/orchestration stops, existing data is assessed separately, and the process carries verifiable proof. Avoid confusing "consent withdrawal" with "delete whole account" or "switch bases to keep processing."
 
-## 30. Ghi nhớ
+## 30. Remember
 
-**Rút lại đồng ý là một quyết định của chủ thể dữ liệu có tác động thực sự đến hoạt động xử lý dựa trên đồng ý.** Dưới GDPR, cá nhân có quyền rút bất kỳ lúc nào; rút không làm mất tính hợp pháp của xử lý trước đó, và việc rút phải dễ như việc đưa ra đồng ý.
+**Consent withdrawal is a data subject decision with real impact on consent-based processing.** Under GDPR, individuals have the right to withdraw at any time; withdrawal does not affect the lawfulness of prior processing, and withdrawing must be as easy as giving consent.
 
-Để quyền này hoạt động, hệ thống cần **mục đích được tách rõ, giao diện dễ dùng, nguồn trạng thái có thẩm quyền, cơ chế chặn tại điểm xử lý, đồng bộ tới SDK/processor/bên nhận, xử lý hàng đợi và xung đột, kiểm soát dữ liệu đã lưu cùng bằng chứng giải trình**. Rút đồng ý không tự động có nghĩa xóa mọi dữ liệu hay dừng mọi hoạt động có căn cứ độc lập; nhưng cũng không thể chỉ tắt một nút trên màn hình rồi tiếp tục thu, chia sẻ hoặc phân tích trái với quyết định đã rút.
+For this right to work, systems need **clearly separated purposes, easy-to-use UIs, authoritative state sources, processing-point gates, sync to SDKs/processors/recipients, queue and conflict handling, controls over stored data, and accountability evidence**. Withdrawal does not automatically erase all data or halt unrelated activities having independent bases; yet neither can it merely toggle a UI button while collection, sharing, or analytics continue contrary to the withdrawn decision.

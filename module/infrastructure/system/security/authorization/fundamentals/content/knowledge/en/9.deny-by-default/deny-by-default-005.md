@@ -1,63 +1,63 @@
-# Deny khi thiếu attribute — Từ chối khi thiếu thuộc tính cần thiết để phân quyền
+# Deny When Attributes Are Missing — Denying Access When Required Authorization Attributes Are Absent
 
-Trong chương **Deny by default** của học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, một yêu cầu chỉ được thực thi khi hệ thống có **đủ căn cứ đáng tin để xác nhận quyền truy cập**. Điều này đặc biệt quan trọng với **attribute** (thuộc tính): khi chính sách cần role, tenant, trạng thái tài khoản, quan hệ sở hữu, phân loại tài nguyên hoặc điều kiện ngữ cảnh mà thông tin đó **không có**, hệ thống không được tự suy diễn một giá trị thuận lợi để cho phép.
+In the **Deny by default** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, a request is executed only when the system has **sufficient trusted basis to confirm access rights**. This is especially critical for **attributes**: when a policy requires role, tenant, account status, ownership, resource classification, or context conditions and that information is **missing**, the system must not infer a favorable value to allow access.
 
-Nguyên tắc trọng tâm: **không có bằng chứng thỏa điều kiện cấp quyền thì không cấp quyền**. Trong triển khai, phản hồi của PDP có thể là `Deny` hoặc `Indeterminate` tùy nguyên nhân và mô hình chính sách; **PEP tại server không được biến kết quả không chắc chắn thành `Permit`**.
+Core principle: **without proof satisfying the grant conditions, do not grant permission**. In implementation, the PDP response may be `Deny` or `Indeterminate` depending on the cause and policy model; **the server-side PEP must never turn an uncertain result into `Permit`**.
 
-## 1. Attribute nào tham gia quyết định phân quyền?
+## 1. Which attributes participate in an authorization decision?
 
-Một quyết định phân quyền thường phụ thuộc bộ bốn **subject – action – resource – context**:
+An authorization decision typically depends on the four-part tuple **subject – action – resource – context**:
 
-| Nhóm thuộc tính | Ví dụ | Vì sao có thể bắt buộc |
+| Attribute group | Examples | Why it may be mandatory |
 | --- | --- | --- |
-| **Subject / principal** | `principal.id`, `accountStatus`, `role`, `tenantMembership`, `clearance` | Xác định đúng chủ thể, trạng thái và các quyền được gán |
-| **Action** | `document:read`, `document:share`, `invoice:approve` | Đánh giá đúng thao tác; quyền đọc không mặc nhiên cho quyền sửa |
-| **Resource** | `document.id`, `tenantId`, `ownerId`, `classification`, `state` | Kiểm tra đối tượng và ranh giới bảo mật thật |
-| **Context** | Thời gian server, MFA, phương thức xác thực, trạng thái phiên, ủy quyền thay mặt | Xác minh điều kiện bổ sung tại thời điểm thực thi |
-| **Policy** | Version, scope, luật kết hợp, điều kiện ngoại lệ | Xác định thuộc tính nào thực sự cần để ra quyết định |
+| **Subject / principal** | `principal.id`, `accountStatus`, `role`, `tenantMembership`, `clearance` | Identify the exact subject, status, and assigned permissions |
+| **Action** | `document:read`, `document:share`, `invoice:approve` | Evaluate the exact operation; read permission does not imply edit permission |
+| **Resource** | `document.id`, `tenantId`, `ownerId`, `classification`, `state` | Verify the target object and real security boundaries |
+| **Context** | Server time, MFA, authentication method, session state, delegation | Verify supplemental conditions at execution time |
+| **Policy** | Version, scope, combining rules, exception conditions | Determine which attributes are actually required to reach a decision |
 
-Ví dụ chính sách `document:read`:
+Example `document:read` policy:
 
 ```text
-Permit khi:
+Permit when:
   subject.accountStatus == "active"
-  AND subject có membership còn hiệu lực tại resource.tenantId
-  AND subject có quyền document:read cho resource này
+  AND subject has active membership in resource.tenantId
+  AND subject has document:read permission for this resource
   AND resource.state == "active"
-  AND resource.classification thuộc {"internal", "restricted"}
-  AND (resource.classification == "internal" OR MFA còn hiệu lực)
-Ngược lại: không Permit
+  AND resource.classification in {"internal", "restricted"}
+  AND (resource.classification == "internal" OR MFA is still valid)
+Otherwise: no Permit
 ```
 
-Nếu `resource.tenantId` không được tải thành công, server không thể biết có đang vượt tenant không. Nếu `subject.membership` bị thiếu, không có căn cứ để kết luận người dùng thuộc tenant. Nếu `classification` không có, server không thể giả định tài liệu là `internal` để bỏ qua MFA.
+If `resource.tenantId` fails to load, the server cannot know whether a tenant boundary is being crossed. If `subject.membership` is missing, there is no basis to conclude the user belongs to the tenant. If `classification` is absent, the server cannot assume the document is `internal` to skip MFA.
 
-**Lưu ý quan trọng:** Chỉ các thuộc tính **liên quan đến nhánh chính sách áp dụng** mới phải có mặt. Nếu policy cho đọc một tài liệu `internal` mà không cần MFA, việc thiếu thông tin MFA không tự động buộc từ chối *chỉ vì trường đó trống*. Nhưng để biết tài liệu `internal`, thuộc tính `classification` phải được xác minh hợp lệ trước. Không được coi việc thiếu một trường quan trọng là dấu hiệu trường hợp ít hạn chế hơn.
+**Important note:** Only attributes **relevant to the applicable policy branch** must be present. If a policy allows reading an `internal` document without MFA, missing MFA info does not automatically force a denial *solely because that field is empty*. However, to know the document is `internal`, `classification` must be validly verified first. Never treat the absence of a critical field as a sign of a less restrictive case.
 
-## 2. “Thiếu attribute” không giống “attribute có giá trị phủ định”
+## 2. "Missing attribute" is not the same as "attribute with a negative value"
 
-Khi xử lý dữ liệu, cần phân biệt các trạng thái:
+When processing data, distinguish these states:
 
-| Trạng thái | Ví dụ | Cách diễn giải |
+| State | Examples | How to interpret |
 | --- | --- | --- |
-| **Có giá trị hợp lệ, đáp ứng điều kiện** | `isActive: true`, `role: "editor"` | Có thể tiếp tục đánh giá các điều kiện khác |
-| **Có giá trị hợp lệ nhưng không đáp ứng** | `isActive: false`, `role: "viewer"` | **Deny** nếu điều kiện bắt buộc không thỏa |
-| **Thiếu** | `role` không tồn tại, `ownerId: undefined` | Không suy ra role/owner; đánh giá không đầy đủ |
-| **Null** | `classification: null` | Có thể là “chưa được xác định”; không coi là `internal` |
-| **Sai kiểu/giá trị không hợp lệ** | `approvalLimit: "unlimited"`, `mfaAt: NaN` | Không dùng giá trị để cấp quyền; ghi nhận lỗi dữ liệu |
-| **Không tải được từ nguồn** | PIP/DB lỗi hoặc timeout | Không đồng nghĩa “không có quyền”; nhưng **không cấp quyền** khi chưa xác minh được |
-| **Cũ hoặc chưa rõ hiệu lực** | Role đã thu hồi nhưng token/cache còn bản cũ | Không coi là chứng cứ đủ mới cho hành động nhạy cảm |
+| **Valid value, satisfies condition** | `isActive: true`, `role: "editor"` | May continue evaluating other conditions |
+| **Valid value, does not satisfy** | `isActive: false`, `role: "viewer"` | **Deny** if the mandatory condition fails |
+| **Missing** | `role` absent, `ownerId: undefined` | Do not infer role/owner; evaluation incomplete |
+| **Null** | `classification: null` | May mean "not yet classified"; do not treat as `internal` |
+| **Wrong type/invalid value** | `approvalLimit: "unlimited"`, `mfaAt: NaN` | Do not use value to grant permission; log data error |
+| **Failed to load from source** | PIP/DB error or timeout | Not equivalent to "has no permission"; but **grant no permission** when unverified |
+| **Stale or uncertain validity** | Role revoked but token/cache holds old copy | Do not treat as fresh enough proof for sensitive actions |
 
-Đặc biệt, `false`, `0` và một mảng rỗng **có thể là giá trị hợp lệ** tùy schema. Ví dụ `isOwner: false` nghĩa là biết chắc user không phải owner; `approvalLimitMinor: 0` là hạn mức bằng 0, không phải trường bị thiếu; danh sách quyền rỗng có thể biểu thị “không được cấp quyền nào” nếu đó là snapshot **đầy đủ, đã xác minh**.
+In particular, `false`, `0`, and an empty array **can be valid values** depending on the schema. For instance, `isOwner: false` means it is known for certain the user is not the owner; `approvalLimitMinor: 0` is a zero limit, not a missing field; an empty permission list can denote "no permissions granted" if it is a **complete, verified** snapshot.
 
-Không được dùng kiểm tra truthy/falsy thay cho kiểm tra kiểu và tình trạng dữ liệu:
+Do not use truthy/falsy checks in place of type and state checks:
 
 ```ts
-// SAI: gom cả 0, false, "", null, undefined vào một nhánh.
+// WRONG: lumps 0, false, "", null, undefined into one branch.
 if (!attributes.approvalLimitMinor) {
-  // không phân biệt 0 hợp lệ với giá trị thiếu
+  // fails to distinguish valid 0 from a missing value
 }
 
-// SAI: thiếu classification lại rơi vào nhánh public.
+// WRONG: missing classification falls into the public/non-restricted branch.
 if (document.classification === "restricted") {
   requireFreshMfa();
 } else {
@@ -65,9 +65,9 @@ if (document.classification === "restricted") {
 }
 ```
 
-Ở ví dụ thứ hai, `classification === undefined` không phải `restricted` và bị xử lý như nội dung không nhạy cảm — một lỗi **fail-open**.
+In the second example, `classification === undefined` is not `restricted` and gets handled as non-sensitive content — a **fail-open** bug.
 
-Thay vào đó, cần **xác minh thuộc tính bắt buộc trước**, sau đó mới áp dụng điều kiện nghiệp vụ:
+Instead, **verify required attributes first**, then apply business conditions:
 
 ```ts
 if (document.classification !== "internal" &&
@@ -76,130 +76,130 @@ if (document.classification !== "internal" &&
 }
 
 if (document.classification === "restricted") {
-  // Chỉ đi tiếp khi thông tin MFA đáng tin và còn hiệu lực.
+  // Proceed only when MFA info is trusted and still valid.
 }
 ```
 
-## 3. Default deny, explicit deny, NotApplicable và Indeterminate
+## 3. Default deny, explicit deny, NotApplicable, and Indeterminate
 
-Các cơ chế đánh giá chính sách có thể phân biệt nhiều kết quả, thay vì chỉ boolean:
+Policy evaluation mechanisms can distinguish multiple outcomes instead of a single boolean:
 
-| Kết quả của PDP | Ý nghĩa chung | PEP phải xử lý thế nào theo nguyên tắc an toàn |
+| PDP result | General meaning | How PEP must handle per safe principles |
 | --- | --- | --- |
-| **Permit** | Có bằng chứng đủ để chính sách cho phép | Thực thi nếu mọi nghĩa vụ/điều kiện bắt buộc khác đều đáp ứng |
-| **Deny** | Chính sách từ chối rõ ràng | Không thực hiện hành động |
-| **NotApplicable** | Không có policy/rule áp dụng theo cách engine xác định | Không xem đó là cho phép; xử lý bằng luật kết hợp và mặc định từ chối |
-| **Indeterminate** | Không đánh giá chắc chắn vì thiếu dữ liệu, lỗi hàm, lỗi nguồn... | Không thực thi; có thể báo lỗi phụ thuộc hạ tầng hoặc trả từ chối theo chiến lược API |
+| **Permit** | Sufficient evidence for policy to allow | Execute if all other mandatory obligations/conditions are met |
+| **Deny** | Policy explicitly denies | Do not perform the action |
+| **NotApplicable** | No policy/rule applies as defined by the engine | Do not treat as allowance; handle via combining rules and default deny |
+| **Indeterminate** | Cannot evaluate conclusively due to missing data, function error, source error, etc. | Do not execute; return dependency failure or deny per API strategy |
 
-**Deny by default** là quy tắc ở ranh giới thực thi: **chỉ thực hiện khi có `Permit` hợp lệ**. Nó khác với **explicit deny** (một rule chủ động từ chối). Thiếu attribute bắt buộc có thể dẫn tới `Indeterminate` chứ không nhất thiết một rule `Deny`, nhưng kết quả cuối tại PEP vẫn là **không được thực thi**.
+**Deny by default** is a rule at the enforcement boundary: **execute only with a valid `Permit`**. It differs from **explicit deny** (a rule actively denying). Missing a required attribute may yield `Indeterminate` rather than a `Deny` rule, yet the final outcome at the PEP remains **not executed**.
 
-Trong mô hình chính sách kiểu XACML, một số `AttributeDesignator` có thể khai báo `MustBePresent`; khi attribute bắt buộc vắng mặt, kết quả đánh giá có thể là `Indeterminate` tùy cấu trúc policy và hàm được dùng. Nếu thuộc tính không bắt buộc, việc nhận một tập giá trị rỗng vẫn phải được xử lý theo ngữ nghĩa **của rule**, không được mặc định biến thành một điều kiện true.
+In XACML-style policy models, an `AttributeDesignator` may declare `MustBePresent`; when a required attribute is absent, the evaluation outcome can be `Indeterminate` depending on policy structure and functions used. If an attribute is not required, receiving an empty bag must still follow **the rule's semantics**, never defaulting to a true condition.
 
-Tương tự, trong engine biểu thức hoặc ngôn ngữ policy khác, trường vắng mặt có thể trả undefined, false, lỗi đánh giá hoặc không áp dụng rule. Vì vậy, hãy **định nghĩa kỳ vọng fail-closed ở API/PEP** và **kiểm thử hành vi thực tế** của engine đã chọn thay vì dựa vào suy đoán.
+Similarly, in expression engines or other policy languages, an absent field might return undefined, false, an evaluation error, or make the rule non-applicable. Therefore, **define fail-closed expectations at the API/PEP** and **test the actual behavior** of your chosen engine rather than guessing.
 
-### Một ngoại lệ an toàn có điều kiện
+### A conditional safe exception
 
-Không phải “thiếu bất kỳ thuộc tính nào” đều bắt buộc cho quyết định `Deny`. Ví dụ một tài nguyên đã được **xác minh chắc chắn là public**, và policy cho phép `anonymous:read` độc lập với membership, thì thiếu membership là hợp lý cho nhánh public. Tuy nhiên cần:
+Not "missing any attribute" forces a `Deny` decision. For example, a resource **verified beyond doubt to be public**, where a policy allows `anonymous:read` independently of membership, makes missing membership reasonable for the public branch. However, you must:
 
-1. Xác minh tài nguyên thật sự public bằng nguồn đáng tin.
-2. Xác minh action được phép là `read` chứ không phải `edit` hoặc `share`.
-3. Bảo đảm luật kết hợp không bỏ qua explicit deny hoặc điều kiện bắt buộc toàn cục.
-4. Không sử dụng sự thiếu `classification` để **suy đoán** tài nguyên public.
+1. Verify the resource is genuinely public from a trusted source.
+2. Verify the allowed action is `read`, not `edit` or `share`.
+3. Ensure combining rules do not skip explicit denies or global mandatory conditions.
+4. Never use missing `classification` to **guess** that a resource is public.
 
-Đây là việc **thiết kế rõ một nhánh cấp quyền độc lập**, không phải “nới mặc định để hệ thống hoạt động”.
+This is **explicitly designing an independent grant branch**, not "loosening defaults to keep the system running".
 
-## 4. Vì sao attribute bị thiếu hoặc không đáng tin?
+## 4. Why are attributes missing or untrusted?
 
-| Nguyên nhân | Ví dụ | Rủi ro nếu tự động cho phép |
+| Cause | Example | Risk if automatically allowed |
 | --- | --- | --- |
-| Claim không được phát hành | Access token không chứa `groups` hoặc `tenantId` | Suy nhầm user có membership mặc định |
-| Đồng bộ danh tính chưa xong | IdP trả nhóm cũ; bảng role chưa cập nhật | Dùng quyền cũ hoặc sai phạm vi |
-| Truy vấn PIP/DB lỗi | Không tải được ACL, owner, phân loại | Lấy đường xử lý dễ dãi để tránh lỗi |
-| Dữ liệu quan hệ không nhất quán | Tài liệu có `folderId` nhưng thư mục cha bị xóa | Bỏ kiểm tra quyền kế thừa hoặc tenant |
-| Tenant được chọn từ client | Client gửi `tenantId` không khớp tài nguyên | Vượt ranh giới tenant |
-| Giá trị không được validate | `role: "super_admin"` đến từ payload | Leo thang quyền dọc hoặc mass assignment |
-| Cache decision/attribute lỗi thời | Owner hoặc role đổi nhưng cache chưa invalidated | Còn dùng `Permit` sau thu hồi |
-| Không có tín hiệu xác thực tăng cường | `mfaVerifiedAtMs` vắng mặt | Bỏ qua điều kiện step-up |
+| Claim not issued | Access token omits `groups` or `tenantId` | Falsely assuming the user has default membership |
+| Identity sync incomplete | IdP returns old groups; role table not updated yet | Using stale permissions or wrong scope |
+| PIP/DB query error | Cannot load ACL, owner, classification | Taking a permissive path to avoid errors |
+| Inconsistent relational data | Document has `folderId` whose parent folder was deleted | Skipping inherited permissions or tenant check |
+| Client-selected tenant | Client sends `tenantId` not matching resource | Crossing tenant boundaries |
+| Unvalidated value | `role: "super_admin"` arrives in payload | Vertical privilege escalation or mass assignment |
+| Stale decision/attribute cache | Owner or role changed before cache invalidation | Continuing to use `Permit` after revocation |
+| Missing step-up signal | `mfaVerifiedAtMs` absent | Bypassing step-up condition |
 
-**Nguồn gốc dữ liệu quan trọng không kém sự hiện diện của dữ liệu.** `role: "tenant_admin"` do client tự gửi **không** trở thành thuộc tính đáng tin chỉ vì trường không rỗng. Server cần xác thực principal, ánh xạ danh tính từ token/phiên đã kiểm tra, rồi lấy membership/role/ACL từ nguồn có thẩm quyền.
+**Data provenance is as important as data presence.** A client-sent `role: "tenant_admin"` **does not** become a trusted attribute simply because the field is non-empty. The server must authenticate the principal, map identity from a verified token/session, and fetch membership/role/ACL from authoritative sources.
 
-Không tin token chỉ vì “JWT có ba phần”: phải kiểm tra chữ ký, issuer, audience, thời hạn, loại token và các ràng buộc của cơ chế xác thực đang dùng. Một claim role hợp lệ đối với ứng dụng A không tự cấp quyền ở API B.
+Do not trust a token simply because "the JWT has three parts": verify signature, issuer, audience, expiration, token type, and constraints of the active authentication scheme. A valid role claim for application A does not grant permission in API B.
 
-## 5. Quy tắc xử lý tại PEP, PDP, PIP và PAP
+## 5. Handling rules across PEP, PDP, PIP, and PAP
 
 ```mermaid
 flowchart TD
-    A[API nhận yêu cầu] --> B[PEP xác thực chủ thể]
-    B -->|Không có danh tính hợp lệ| U[401: không thực thi]
-    B --> C[PIP lấy attribute từ nguồn tin cậy]
-    C --> D{Thuộc tính bắt buộc đủ và hợp lệ?}
-    D -->|Thiếu / sai kiểu / timeout| E[Indeterminate hoặc Deny]
-    D -->|Đầy đủ| F[PDP áp dụng policy]
-    F -->|Permit| G[PEP thực thi khi mọi điều kiện hợp lệ]
-    F -->|Deny / NotApplicable / Indeterminate| H[PEP không thực thi]
+    A[API receives request] --> B[PEP authenticates subject]
+    B -->|No valid identity| U[401: do not execute]
+    B --> C[PIP fetches attributes from trusted sources]
+    C --> D{Required attributes sufficient and valid?}
+    D -->|Missing / wrong type / timeout| E[Indeterminate or Deny]
+    D -->|Complete| F[PDP applies policy]
+    F -->|Permit| G[PEP executes when all conditions are valid]
+    F -->|Deny / NotApplicable / Indeterminate| H[PEP does not execute]
     E --> H
-    G --> I[Audit sự kiện]
+    G --> I[Audit event]
     H --> I
 ```
 
-- **PEP (Policy Enforcement Point):** Enforce ở server, chỉ cho thực hiện hành động khi nhận `Permit` phù hợp. UI có thể ẩn nút nhưng không thể thay thế PEP.
-- **PDP (Policy Decision Point):** Đánh giá đủ chủ thể, hành động, tài nguyên, ngữ cảnh và rule đang có hiệu lực; thể hiện rõ trường hợp không thể xác định.
-- **PIP (Policy Information Point):** Lấy/chuẩn hóa attribute tin cậy. Cần phân biệt `not found`, dữ liệu sai và timeout thay vì giả định cùng giá trị.
-- **PAP (Policy Administration Point):** Quản lý policy, danh sách attribute bắt buộc, nguồn dữ liệu, phiên bản thay đổi và kiểm thử chính sách.
+- **PEP (Policy Enforcement Point):** Enforces on the server, executing the action only upon receiving a valid `Permit`. The UI may hide buttons, but cannot replace the PEP.
+- **PDP (Policy Decision Point):** Evaluates subject, action, resource, context, and active rules; explicitly surfaces indeterminate cases.
+- **PIP (Policy Information Point):** Retrieves/normalizes trusted attributes. Must distinguish `not found`, malformed data, and timeouts rather than assuming default values.
+- **PAP (Policy Administration Point):** Manages policies, required attribute lists, data sources, version changes, and policy testing.
 
-Quan trọng là **kiểm tra cả phía nhận và phía thực thi**: PIP có thể báo không tải được owner; PDP không được suy owner mặc định; PEP không được biến lỗi PDP thành cho phép chỉ để giữ API có phản hồi.
+It is crucial to **validate on both the receiving and enforcement sides**: the PIP might report failure to load the owner; the PDP must not infer a default owner; the PEP must not convert a PDP error into allowance just to keep the API responding.
 
-## 6. Thiết kế attribute contract và quy tắc validation
+## 6. Designing attribute contracts and validation rules
 
-Một ứng dụng nên định nghĩa rõ **attribute contract** (hợp đồng thuộc tính) theo action:
+An application should explicitly define an **attribute contract** per action:
 
-| Action | Attribute bắt buộc trong ví dụ | Hành vi khi thiếu |
+| Action | Required attributes in example | Behavior when missing |
 | --- | --- | --- |
-| `document:read` | Actor ID, tenant membership, `document.tenantId`, `state`, `classification` | Không Permit |
-| `document:update` | Như đọc, cộng role/ACL có quyền update và version đối tượng | Không Permit; kiểm tra nhất quán lúc ghi |
-| `document:share` | Quyền cấp share, recipient hợp lệ, mức grant yêu cầu, tenant, phân loại | Không Permit; không tạo ACL |
-| `invoice:approve` | Role approver, tenant, trạng thái invoice, hạn mức và người tạo | Không Permit; không phê duyệt |
-| `policy:edit` | Quyền quản trị policy, scope, xác thực tăng cường và phê duyệt nếu cần | Không Permit; không cập nhật policy |
+| `document:read` | Actor ID, tenant membership, `document.tenantId`, `state`, `classification` | No Permit |
+| `document:update` | Same as read, plus role/ACL with update permission and object version | No Permit; verify consistency at write time |
+| `document:share` | Share grant permission, valid recipient, requested grant level, tenant, classification | No Permit; create no ACL |
+| `invoice:approve` | Approver role, tenant, invoice status, limit, and creator | No Permit; do not approve |
+| `policy:edit` | Policy admin permission, scope, step-up auth, and approval if required | No Permit; do not update policy |
 
-**Phân biệt ba trường hợp khi lấy attribute:**
+**Distinguish three cases when fetching attributes:**
 
-1. **Missing (không có):** nguồn có thẩm quyền xác nhận chưa có dữ liệu hoặc field vắng mặt.
-2. **Invalid (không hợp lệ):** sai kiểu, sai enum, sai miền giá trị hoặc thiếu chữ ký/ngữ nghĩa cần thiết.
-3. **Unavailable (không truy xuất được):** lỗi dịch vụ, timeout, nguồn dữ liệu không tin cậy hoặc không chứng minh được độ tươi.
+1. **Missing:** an authoritative source confirms there is no data or the field is absent.
+2. **Invalid:** wrong type, invalid enum, out-of-range value, or missing required signature/semantics.
+3. **Unavailable:** service error, timeout, untrusted data source, or freshness cannot be proved.
 
-Trong cả ba trường hợp, **không được cấp quyền khi field đó bắt buộc**. Nhưng kết quả kỹ thuật và xử lý vận hành có thể khác: `Missing` có thể phản ánh membership chưa được cấp, `Invalid` có thể phản ánh dữ liệu hỏng hoặc can thiệp, `Unavailable` là sự cố hạ tầng cần điều tra.
+In all three cases, **no permission may be granted when the field is mandatory**. However, technical outcomes and operational handling may differ: `Missing` may reflect an ungranted membership, `Invalid` may indicate corrupted data or tampering, and `Unavailable` is an infrastructure incident requiring investigation.
 
-### Không dùng default value tạo quyền
+### Do not use default values to synthesize permissions
 
 ```ts
-// SAI: thiếu ownerId thì gán mặc định thành principal hiện tại.
+// WRONG: missing ownerId defaults to the current principal.
 const ownerId = document.ownerId ?? principal.id;
 
-// SAI: coi tenant thiếu là tenant đang chọn ở client.
+// WRONG: treat missing tenant as the tenant selected on the client.
 const tenantId = document.tenantId ?? request.body.tenantId;
 
-// SAI: thiếu classification mặc định coi là internal.
+// WRONG: missing classification defaults to internal.
 const classification = document.classification ?? "internal";
 
-// SAI: policy lỗi thì cho phép để không gián đoạn dịch vụ.
+// WRONG: policy error allows access to avoid service disruption.
 const allow = await evaluatePolicy().catch(() => true);
 ```
 
-Thay thế bằng kiểm tra kiểu, enum, nguồn và trạng thái hiệu lực. Các giá trị mặc định chỉ có thể sử dụng nếu **được policy quy định rõ ràng, đáng tin và không làm nới quyền**; chẳng hạn mặc định `deny` khi membership không tồn tại.
+Replace these with checks for type, enum, source, and validity state. Default values may only be used if **explicitly specified by policy, trustworthy, and non-permissive**, such as defaulting to `deny` when membership does not exist.
 
-## 7. Ví dụ TypeScript: từ chối khi thiếu field quan trọng
+## 7. TypeScript example: denying when critical fields are missing
 
-Giả sử API `GET /documents/:documentId` sử dụng chính sách minh họa:
+Suppose API `GET /documents/:documentId` uses an illustrative policy:
 
-- Actor phải đã xác thực, tài khoản `active` và có membership tại **tenant thật của tài liệu**.
-- Tài liệu phải `active`; chỉ role `reader`, `editor`, `tenant_admin` tại tenant đó được đọc tài liệu `internal`.
-- Tài liệu `restricted` yêu cầu thêm role `editor` hoặc `tenant_admin` **và** bằng chứng MFA đã xác minh trong 5 phút. Việc owner được hưởng quyền gì là lựa chọn policy riêng, không được tự suy.
-- Nếu một thuộc tính **có liên quan đến nhánh quyết định** bị thiếu, sai loại hoặc không tải được, PDP trả `Indeterminate`; nếu có đủ dữ liệu nhưng không đáp ứng policy, trả `Deny`.
-- PEP chỉ cho thực hiện khi kết quả là `Permit`.
+- Actor must be authenticated, have an `active` account, and hold membership in **the document's real tenant**.
+- The document must be `active`; only roles `reader`, `editor`, `tenant_admin` in that tenant may read `internal` documents.
+- `restricted` documents additionally require role `editor` or `tenant_admin` **and** proof of MFA verified within 5 minutes. What privileges an owner enjoys is a separate policy choice and must not be inferred.
+- If an attribute **relevant to the decision branch** is missing, mistyped, or failed to load, the PDP returns `Indeterminate`; if data is complete yet does not meet policy, it returns `Deny`.
+- The PEP executes only when the result is `Permit`.
 
-Ví dụ này không giả định mọi ứng dụng có role như nhau; quy định MFA 5 phút là **giá trị để minh họa**, không phải chuẩn bắt buộc.
+This example does not assume every application shares the same roles; the 5-minute MFA requirement is an **illustrative value**, not a mandatory standard.
 
-### Mô hình attribute có trạng thái
+### Stateful attribute model
 
 ```ts
 type Fact<T> =
@@ -220,7 +220,7 @@ type TrustedFacts = {
   documentTenantId: Fact<string>;
   documentState: Fact<"active" | "archived">;
   classification: Fact<Classification>;
-  mfaVerifiedAtMs: Fact<number>; // từ dịch vụ xác thực đáng tin
+  mfaVerifiedAtMs: Fact<number>; // from trusted authentication service
 };
 
 type Decision =
@@ -235,7 +235,7 @@ function isOk<T>(fact: Fact<T>): fact is { kind: "ok"; value: T } {
 const MAX_MFA_AGE_MS = 5 * 60 * 1000;
 
 function evaluateDocumentRead(f: TrustedFacts, nowMs: number): Decision {
-  // Những trường nền tảng luôn cần thiết.
+  // Baseline fields always required.
   if (
     !isOk(f.actorId) ||
     !isOk(f.actorActive) ||
@@ -252,7 +252,7 @@ function evaluateDocumentRead(f: TrustedFacts, nowMs: number): Decision {
     };
   }
 
-  // Các field kind=ok phải đã được parse/validate từ dữ liệu runtime.
+  // Fields with kind=ok must have already been parsed/validated from runtime data.
   if (
     !f.actorActive.value ||
     !f.membershipActive.value ||
@@ -263,11 +263,11 @@ function evaluateDocumentRead(f: TrustedFacts, nowMs: number): Decision {
   }
 
   if (f.classification.value === "internal") {
-    // Chưa cần MFA vì nhánh chính sách internal không phụ thuộc MFA.
+    // MFA not needed yet because the internal policy branch does not depend on MFA.
     return { effect: "Permit", reason: "POLICY_SATISFIED" };
   }
 
-  // Nhánh restricted có điều kiện bổ sung.
+  // Restricted branch has additional conditions.
   if (
     f.membershipRole.value !== "editor" &&
     f.membershipRole.value !== "tenant_admin"
@@ -294,17 +294,17 @@ function evaluateDocumentRead(f: TrustedFacts, nowMs: number): Decision {
 }
 ```
 
-**Điểm cần nhận thấy:** Code kiểm tra `kind === "ok"` thay vì truthy, nên `actorActive: {kind: "ok", value: false}` là **dữ liệu hợp lệ nhưng khiến `Deny`**, không bị nhầm với attribute thiếu. Khi tài liệu là `internal`, chính sách không yêu cầu MFA; với `restricted`, MFA là điều kiện bắt buộc và thiếu sẽ không thể `Permit`.
+**Point to notice:** The code checks `kind === "ok"` instead of truthiness, so `actorActive: {kind: "ok", value: false}` is **valid data causing `Deny`**, not confused with a missing attribute. When the document is `internal`, policy does not require MFA; for `restricted`, MFA is mandatory and its absence cannot yield `Permit`.
 
-Ví dụ cố ý **tách bước thu thập và xác minh attribute** khỏi hàm policy. Trước khi tạo `{kind: "ok", value: ...}`, hệ thống phải kiểm tra runtime type, enum, độ tươi, nguồn phát hành và quan hệ thực tế. Không cho client tự tạo `TrustedFacts` hoặc tự gắn `kind: "ok"`.
+The example intentionally **separates attribute collection and validation** from the policy function. Before constructing `{kind: "ok", value: ...}`, the system must verify runtime type, enum, freshness, issuer, and real relationships. Never let the client construct `TrustedFacts` or attach `kind: "ok"`.
 
-### Chuyển dữ liệu từ nguồn sang Fact an toàn
+### Converting raw source data into Facts safely
 
 ```ts
 function requiredBoolean(raw: unknown): Fact<boolean> {
   if (raw === undefined || raw === null) return { kind: "missing" };
   if (typeof raw !== "boolean") return { kind: "invalid" };
-  return { kind: "ok", value: raw }; // false vẫn là dữ liệu hợp lệ
+  return { kind: "ok", value: raw }; // false is still valid data
 }
 
 function requiredRole(raw: unknown): Fact<Role> {
@@ -328,16 +328,16 @@ function requiredTimestampMs(raw: unknown): Fact<number> {
   if (typeof raw !== "number" || !Number.isFinite(raw)) {
     return { kind: "invalid" };
   }
-  return { kind: "ok", value: raw }; // cần thêm kiểm tra hiệu lực tại PDP
+  return { kind: "ok", value: raw }; // still needs validity check at PDP
 }
 ```
 
-Với các trường `classification`, `documentState` và `membershipTenantId` cũng phải có parser tương ứng; `kind: "unavailable"` được tạo khi PIP/DB không thể cung cấp dữ liệu hợp lệ. Một bản ghi membership **đầy đủ và được xác nhận không tồn tại** có thể được biểu diễn bằng một kết quả nghiệp vụ `Deny`, còn sự cố kết nối không được biến thành “member mặc định”.
+`classification`, `documentState`, and `membershipTenantId` must also have corresponding parsers; `kind: "unavailable"` is produced when the PIP/DB cannot supply valid data. A **complete membership record confirmed not to exist** can be represented by a business `Deny`, whereas connection failures must not be turned into a "default member".
 
-### Áp dụng quyết định tại PEP phía server
+### Applying the decision at the server-side PEP
 
 ```ts
-// Giả mã tích hợp; các hàm phía dưới do ứng dụng triển khai.
+// Integration pseudocode; helper functions below are implemented by the application.
 const principal = await authenticateRequest(request);
 if (!principal) {
   return reply.status(401).send({ error: "UNAUTHENTICATED" });
@@ -352,7 +352,7 @@ const decision = evaluateDocumentRead(facts, Date.now());
 await auditAuthorizationDecision(principal.id, decision.effect, decision.reason);
 
 if (decision.effect !== "Permit") {
-  // Giữ lý do chi tiết trong audit; phản hồi công khai không lộ ACL/tenant.
+  // Keep detailed reason in audit; public response discloses no ACL/tenant.
   return reply.status(
     decision.effect === "Indeterminate" ? 503 : 403
   ).send({ error: "ACCESS_NOT_GRANTED" });
@@ -361,125 +361,125 @@ if (decision.effect !== "Permit") {
 return serveDocumentAfterAuthorization(request.params.documentId);
 ```
 
-Các hàm `authenticateRequest`, `loadAndValidateTrustedFacts`, `auditAuthorizationDecision` và `serveDocumentAfterAuthorization` là điểm tích hợp **minh họa**, không phải code chạy độc lập. Khi xử lý `404`/`403`, cần chiến lược nhất quán để không lộ tài nguyên hoặc tenant khác; `503` có thể phù hợp với lỗi phụ thuộc hạ tầng, nhưng không bắt buộc mọi `Indeterminate` đều trả HTTP `503`.
+`authenticateRequest`, `loadAndValidateTrustedFacts`, `auditAuthorizationDecision`, and `serveDocumentAfterAuthorization` are **illustrative integration points**, not standalone runnable code. When returning `404`/`403`, adopt a consistent strategy so other resources or tenants are not leaked; `503` may suit infrastructure dependency failures, though not every `Indeterminate` is required to return HTTP `503`.
 
-**Lưu ý về tính nhất quán:** Nếu tài nguyên, membership hoặc chính sách có thể đổi sau khi load facts và trước lúc truy xuất/thay đổi tài nguyên, cần thiết kế guard, version hoặc transaction phù hợp. Với các action ghi như `invoice:approve`, `share:create`, `role:grant`, không được chỉ tin `Permit` từ một snapshot có thể lỗi thời.
+**Consistency note:** If the resource, membership, or policy can change after loading facts and before retrieving/modifying the resource, design appropriate guards, versioning, or transactions. For write actions such as `invoice:approve`, `share:create`, `role:grant`, do not rely solely on a `Permit` from a potentially stale snapshot.
 
-## 8. Thiếu attribute trong RBAC, ABAC, quyền cấp đối tượng và multi-tenant
+## 8. Missing attributes in RBAC, ABAC, object-level permissions, and multi-tenancy
 
-### RBAC: role không có không đồng nghĩa role mặc định
+### RBAC: absence of a role does not imply a default role
 
-User đã đăng nhập nhưng không có assignment `editor` tại tenant cần truy cập thì không được sửa tài liệu. Nếu role không xuất hiện vì truy vấn membership lỗi, phải xử lý đó là **thiếu căn cứ** chứ không cấp `editor` để “duy trì hoạt động”.
+A logged-in user without an `editor` assignment in the target tenant may not edit documents. If the role is missing because the membership query failed, treat it as **missing basis**, not by granting `editor` to "keep things running".
 
-Trong một hệ thống có role mặc định `viewer`, việc áp dụng role mặc định cũng phải được policy và workflow quản lý membership **quy định rõ**. Không dùng một phép coalesce tùy tiện biến role thiếu thành `viewer` nếu role đó mở truy cập dữ liệu không công khai.
+In a system that has a default `viewer` role, applying that default role must also be **explicitly specified** by policy and membership management workflows. Never use an arbitrary coalesce turning a missing role into `viewer` if that role unlocks non-public data.
 
-### ABAC: thiếu thuộc tính có thể đổi nhánh policy
+### ABAC: missing attributes can affect policy branches
 
-Ví dụ yêu cầu đọc tài liệu `restricted` phụ thuộc `clearance >= requiredClearance`. Nếu `requiredClearance` thiếu, không được mặc định mức thấp nhất; nếu `subject.clearance` thiếu, không được gán mức cao nhất. Nếu một thuộc tính bổ sung không liên quan đến nhánh `internal` đã được xác minh, policy có thể không cần đến nó.
+Suppose reading a `restricted` document depends on `clearance >= requiredClearance`. If `requiredClearance` is missing, do not default to the lowest level; if `subject.clearance` is missing, do not assign the highest level. If a supplemental attribute is irrelevant to a verified `internal` branch, the policy may not need it.
 
-### Quyền theo đối tượng: owner/ACL cần nguồn đáng tin
+### Object-level permissions: owner/ACL require trusted sources
 
-Đừng dùng `resource.ownerId ?? principal.id` khi thiếu owner, vì sẽ biến **mọi tài liệu thiếu owner** thành tài liệu mà người gọi “sở hữu”. Nếu `ownerId` hoặc ACL bị hỏng, không có căn cứ cho nhánh owner/ACL; những nhánh độc lập khác chỉ được cho phép nếu policy chứng minh đầy đủ điều kiện và không bỏ qua deny bắt buộc.
+Do not use `resource.ownerId ?? principal.id` when owner is missing, as that turns **every ownerless document** into one the caller "owns". If `ownerId` or the ACL is corrupted, there is no basis for the owner/ACL branch; independent branches may permit access only if policy proves all conditions and bypasses no mandatory deny.
 
-### Multi-tenant: tenantId là điều kiện nền tảng
+### Multi-tenant: tenantId is a foundational condition
 
-Đối với tài nguyên riêng tư của SaaS, việc thiếu `resource.tenantId` thường khiến không thể xác minh ranh giới tenant. Không dùng `request.tenantId` hoặc “tenant đang active trong UI” như bằng chứng sở hữu; server phải lấy tenant **thực sự** của tài nguyên và so với membership/quan hệ hợp lệ.
+For private SaaS resources, missing `resource.tenantId` usually prevents verifying tenant boundaries. Do not use `request.tenantId` or "active tenant in the UI" as proof of ownership; the server must retrieve the resource's **actual** tenant and compare it against valid memberships/relationships.
 
-Một tài khoản có role `tenant_admin` ở tenant A không được dùng quyền đó khi `resource.tenantId` thiếu hoặc nằm ở tenant B. Với chia sẻ xuyên tenant được sản phẩm cho phép, phải có policy chia sẻ rõ ràng — không coi việc thiếu tenant là cơ hội rẽ vào luồng chia sẻ mặc định.
+An account with `tenant_admin` in tenant A may not exercise that privilege when `resource.tenantId` is missing or in tenant B. For product-supported cross-tenant sharing, an explicit sharing policy is required — never treat a missing tenant as an opportunity to fall into a default sharing flow.
 
-## 9. Lỗi hệ thống, cache và khả năng phục hồi
+## 9. System failures, caching, and resilience
 
-**Fail closed** không có nghĩa “mọi lỗi phải trả 403”; nó nghĩa là **không thực thi hành động được bảo vệ khi không chứng minh được `Permit`**.
+**Fail closed** does not mean "every error must return 403"; it means **do not execute the protected action when `Permit` cannot be proven**.
 
-| Tình huống | Không được làm | Giải pháp an toàn |
+| Scenario | Do not do this | Safe solution |
 | --- | --- | --- |
-| PIP timeout khi tải ACL | Cho phép vì user đã đăng nhập | Retry có giới hạn nếu phù hợp; đánh giá lại hoặc từ chối/trả lỗi |
-| Chính sách bị lỗi/`Indeterminate` | Đổi thành `Permit` | Không cấp quyền; ghi nhận sự cố |
-| DB thiếu classification | Mặc định `internal` hoặc `public` | Không Permit khi phân loại là điều kiện bắt buộc |
-| Cache có `Permit` cũ sau khi thu hồi role | Dùng như dự phòng khi nguồn chính lỗi | Revalidate version/TTL; nếu không xác minh được thì không cấp quyền |
-| Đồng bộ nhóm chưa đủ | Mặc định user nằm trong group có quyền | Chỉ dùng dữ liệu nhóm đủ mới, tin cậy theo chính sách |
-| Tài nguyên con mất quan hệ cha | Bỏ kiểm tra tenant/ACL cha | Coi quan hệ không xác định là điều kiện không thỏa/không thể đánh giá |
-| Rule `Deny` bị lỗi đọc thuộc tính | Dùng một rule `Allow` khác để bỏ qua | Định nghĩa rõ combining algorithm và xử lý `Indeterminate` an toàn |
+| PIP timeout when loading ACL | Allow because user is logged in | Bounded retry if appropriate; re-evaluate or deny/return error |
+| Policy error/`Indeterminate` | Convert to `Permit` | Grant no permission; log incident |
+| DB missing classification | Default to `internal` or `public` | No Permit when classification is mandatory |
+| Cache has stale `Permit` after role revocation | Use as fallback when primary source fails | Revalidate version/TTL; if unverifiable, grant no permission |
+| Group sync incomplete | Assume user belongs to authorized group | Use only sufficiently fresh, trusted group data per policy |
+| Child resource lost parent link | Skip parent tenant/ACL check | Treat indeterminate relationship as unmet/unevaluable condition |
+| `Deny` rule fails reading attribute | Use another `Allow` rule to bypass | Define combining algorithm clearly and handle `Indeterminate` safely |
 
-**Decision cache** và **attribute cache** phải có chính sách TTL, invalidation và độ tươi phù hợp. Khi thuộc tính bắt buộc không tải được, cache chỉ được dùng nếu **có thể chứng minh bản ghi còn hợp lệ theo cùng principal, action, resource, context và policy**, không phải vì cache đã từng trả `Permit`. Đối với thu hồi quyền yêu cầu hiệu lực tức thời, có thể phải bỏ cache hoặc xác nhận lại qua nguồn nhất quán.
+**Decision caches** and **attribute caches** must have appropriate TTL, invalidation, and freshness policies. When a required attribute fails to load, cache may be used only if **the entry can be proved still valid for the exact principal, action, resource, context, and policy**, not merely because the cache once returned `Permit`. For revocations requiring immediate effect, bypassing the cache or re-confirming with a consistent source may be necessary.
 
-## 10. Kiểm toán và quan sát tình trạng thiếu attribute
+## 10. Auditing and observing missing attributes
 
-Các trường hợp thiếu dữ liệu có thể là lỗi tích hợp, dữ liệu không nhất quán hoặc dấu hiệu tấn công. Vì vậy, PEP/PDP nên ghi lại thông tin đủ để phân tích:
+Missing-data occurrences can indicate integration bugs, inconsistent data, or attack attempts. Therefore, the PEP/PDP should log enough details for analysis:
 
-- `subjectId`, `action`, `resourceId`, `tenantId` (khi có thể ghi an toàn), phiên bản policy.
-- Kết quả `Deny`/`Indeterminate`, mã lý do nội bộ, nhóm attribute thiếu (không nhất thiết là giá trị nhạy cảm).
-- Nguồn PIP/DB, trạng thái timeout, version hoặc dấu thời gian truy vấn khi liên quan.
-- Việc dùng decision cache/attribute cache và tình trạng revalidation.
-- Sự kiện cố tình gửi `isAdmin`, `role`, `tenantId` giả trong payload và tần suất bất thường nếu quy trình phát hiện hỗ trợ.
+- `subjectId`, `action`, `resourceId`, `tenantId` (when safely loggable), policy version.
+- `Deny`/`Indeterminate` result, internal reason code, missing attribute group (not necessarily sensitive values).
+- PIP/DB source, timeout status, version or query timestamp when relevant.
+- Usage of decision cache/attribute cache and revalidation status.
+- Events attempting to inject fake `isAdmin`, `role`, `tenantId` in payloads and abnormal frequencies if detection workflows support it.
 
-Không ghi nguyên access token, secret, toàn bộ dữ liệu cá nhân hoặc tài liệu vào audit. Không trả cho client danh sách ACL, thông tin thành viên tenant hay lý do đủ chi tiết để dò tài nguyên ngoài phạm vi.
+Never log raw access tokens, secrets, full personal data, or document content in audits. Never return ACL lists, tenant membership details, or reasons detailed enough to enumerate out-of-scope resources to the client.
 
-Một vài metric hữu ích: tỷ lệ `missing_required_attribute` theo action/PIP, số lần `invalid_attribute`, `PIP_timeout`, `policy_indeterminate`, tỷ lệ fail-closed và thời gian khôi phục dịch vụ. Cần giám sát riêng những thay đổi sau deploy policy hoặc migration schema vì chúng có thể khiến một thuộc tính mới thành bắt buộc nhưng hệ thống cũ chưa cấp.
+Useful metrics include: `missing_required_attribute` rate per action/PIP, count of `invalid_attribute`, `PIP_timeout`, `policy_indeterminate`, fail-closed rate, and service recovery time. Monitor changes specifically after policy deployments or schema migrations, as they can make a new attribute mandatory before legacy systems supply it.
 
-## 11. Ma trận kiểm thử deny khi thiếu attribute
+## 11. Test matrix for deny when attributes are missing
 
-Không chỉ kiểm thử nhánh `Permit` với dữ liệu đầy đủ. Hãy chủ động xóa, làm sai, làm lỗi thời từng thuộc tính và kiểm tra rằng quyền không mở rộng:
+Do not test only the `Permit` branch with complete data. Actively remove, corrupt, and age out each attribute and verify permissions do not expand:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| User chưa xác thực | Trả `401` hoặc tương đương; không tạo `Permit` |
-| User đã xác thực, role `reader` tại tenant tài liệu, tài liệu `internal` hợp lệ | `Permit` theo chính sách ví dụ |
-| `actorActive = false` | `Deny`; phân biệt với attribute thiếu |
-| `actorActive = undefined` hoặc `null` | Không Permit; dữ liệu bắt buộc thiếu |
-| `document.tenantId` bị xóa | Không Permit; không thay bằng tenant từ request |
-| Membership ở tenant A, tài liệu thuộc tenant B | `Deny`, không truy cập chéo tenant |
-| Role không được tải do PIP timeout | Không Permit; `Indeterminate` hoặc lỗi an toàn |
-| Role là chuỗi lạ `"super_reader"` | Không Permit; không mặc định quy về admin |
-| `classification` bị thiếu hoặc `null` | Không Permit; không coi là `internal` |
-| Tài liệu `restricted`, role phù hợp nhưng thiếu MFA | Không Permit |
-| Tài liệu `internal`, mọi điều kiện khác đủ, thiếu MFA | Có thể `Permit` vì nhánh này không yêu cầu MFA |
-| MFA timestamp sai kiểu, `NaN`, ở tương lai hoặc quá hạn | Không Permit cho `restricted` |
-| `approvalLimitMinor = 0` trong policy phê duyệt | Giữ giá trị `0` hợp lệ; các khoản dương không vượt qua kiểm tra hạn mức |
-| `isOwner = false` có nguồn đáng tin | Không coi là thiếu; nhánh owner không thỏa |
-| `ownerId` thiếu và code dùng `ownerId ?? subject.id` | Test phát hiện lỗi, không cho user trở thành owner mặc định |
-| Missing field trong policy mới sau deploy | Các instance không tự Permit; có cảnh báo tích hợp/schema |
-| `Permit` cache được làm nóng rồi ACL/role bị thu hồi | Không dùng quyết định cũ vượt giới hạn thu hồi đã cam kết |
-| Gửi trực tiếp API bằng payload `isAdmin=true` | Không biến dữ liệu client thành attribute đáng tin |
-| PIP thất bại đồng thời có route API khác phục vụ cùng resource | Mọi điểm thực thi đều tuân thủ chính sách an toàn tương đương |
+| Unauthenticated user | Return `401` or equivalent; produce no `Permit` |
+| Authenticated user, `reader` role in document's tenant, valid `internal` document | `Permit` per example policy |
+| `actorActive = false` | `Deny`; distinguish from missing attribute |
+| `actorActive = undefined` or `null` | No Permit; mandatory data missing |
+| `document.tenantId` deleted | No Permit; not replaced by tenant from request |
+| Membership in tenant A, document belongs to tenant B | `Deny`, no cross-tenant access |
+| Role fails to load due to PIP timeout | No Permit; `Indeterminate` or safe error |
+| Role is unknown string `"super_reader"` | No Permit; does not default to admin |
+| `classification` missing or `null` | No Permit; not treated as `internal` |
+| `restricted` document, matching role, missing MFA | No Permit |
+| `internal` document, all other conditions met, missing MFA | May `Permit` since this branch does not require MFA |
+| MFA timestamp wrong type, `NaN`, in future, or expired | No Permit for `restricted` |
+| `approvalLimitMinor = 0` in approval policy | Preserve valid `0` value; positive amounts do not pass limit check |
+| `isOwner = false` from trusted source | Not treated as missing; owner branch not satisfied |
+| `ownerId` missing and code uses `ownerId ?? subject.id` | Test catches bug, prevents user from becoming default owner |
+| Missing field in new policy after deploy | Instances do not auto-Permit; integration/schema alert triggered |
+| `Permit` cache warmed up then ACL/role revoked | Stale decision not used beyond committed revocation limit |
+| Direct API call with payload `isAdmin=true` | Client data not turned into trusted attribute |
+| PIP failure while another API route serves the same resource | All enforcement points adhere to equivalent safety policy |
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-**Câu 1.** Khi thiếu `document.classification`, một developer gán mặc định `"internal"` để user không bị lỗi đọc. Có an toàn không?
+**Q1.** When `document.classification` is missing, a developer defaults it to `"internal"` so users don't get read errors. Is this safe?
 
-**Trả lời:** Không, nếu phân loại quyết định yêu cầu bảo vệ. Việc thiếu nhãn không phải bằng chứng tài liệu ít nhạy cảm; cần xác minh lại hoặc không cấp quyền.
+**Answer:** No, if classification determines protection requirements. Absence of a label is not proof the document is less sensitive; re-verify or grant no permission.
 
-**Câu 2.** API dựa vào `if (!approvalLimitMinor)` để báo thiếu hạn mức. Khi giá trị là `0`, kết luận đó có chính xác không?
+**Q2.** An API relies on `if (!approvalLimitMinor)` to report a missing limit. When the value is `0`, is that conclusion accurate?
 
-**Trả lời:** Không. `0` là giá trị số hợp lệ. Cần kiểm tra `undefined`/`null`, kiểu `number` và giới hạn nghiệp vụ một cách riêng biệt.
+**Answer:** No. `0` is a valid numeric value. Check `undefined`/`null`, `number` type, and business limits separately.
 
-**Câu 3.** PDP trả `Indeterminate` vì không tải được ACL. Có nhất thiết phải trả HTTP `403` không?
+**Q3.** The PDP returns `Indeterminate` because the ACL failed to load. Must it return HTTP `403`?
 
-**Trả lời:** Không nhất thiết. Có thể trả lỗi an toàn như `503` tùy API và tình huống. Điều bắt buộc là **không thực thi hành động** như khi có `Permit`.
+**Answer:** Not necessarily. A safe error like `503` may be returned depending on the API and situation. What is mandatory is **not executing the action** as if a `Permit` existed.
 
-**Câu 4.** Tài liệu được xác minh chắc chắn `internal`, actor đủ role/membership, nhưng attribute MFA thiếu. Có bắt buộc từ chối theo mọi chính sách không?
+**Q4.** A document is verified for certain to be `internal`, the actor has sufficient role/membership, yet the MFA attribute is missing. Must all policies deny?
 
-**Trả lời:** Không. Nếu nhánh `internal` không cần MFA và mọi điều kiện bắt buộc khác đều đáp ứng, policy có thể `Permit`. Ngược lại, nếu phân loại cũng thiếu, không thể dùng nhánh đó.
+**Answer:** No. If the `internal` branch does not require MFA and all other mandatory conditions are satisfied, the policy may `Permit`. Conversely, if classification is also missing, that branch cannot be used.
 
-**Câu 5.** Khi resource thuộc tenant B nhưng client chọn tenant A, hệ thống nên tin giá trị nào?
+**Q5.** When the resource belongs to tenant B but the client selects tenant A, which value should the system trust?
 
-**Trả lời:** Thuộc tính tenant của **tài nguyên thật do server tải từ nguồn có thẩm quyền**, và phải so với membership/quyền của actor. Giá trị client chỉ là input yêu cầu, không phải bằng chứng phân quyền.
+**Answer:** The tenant attribute of the **real resource loaded by the server from an authoritative source**, compared against the actor's membership/permissions. Client values are only request inputs, not authorization evidence.
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- [ ] Có mô tả attribute **bắt buộc theo từng action/nhánh policy** và nguồn cấp đáng tin?
-- [ ] Có phân biệt `missing`, `invalid`, `unavailable` và giá trị hợp lệ `false`/`0`?
-- [ ] Có validate kiểu, enum, phạm vi tenant, độ tươi và quan hệ của dữ liệu trước khi đưa vào PDP?
-- [ ] Có đảm bảo chỉ `Permit` hợp lệ mới khiến PEP thực thi?
-- [ ] Có tránh dùng `??` hoặc default value để tự gán role, owner, tenant, classification thuận lợi?
-- [ ] Có fail-closed khi PIP timeout, policy lỗi, cache cũ hoặc thiếu field bắt buộc?
-- [ ] Có chính sách riêng cho public resource và các ngoại lệ đã xác minh, thay vì suy public từ thiếu metadata?
-- [ ] Có audit/metric đủ để phát hiện tích hợp thiếu attribute sau migration/deploy?
-- [ ] Có kiểm thử negative test: thiếu/null/sai kiểu/thay tenant/role/ACL/MFA?
-- [ ] Có bảo đảm cùng policy tại mọi API, service, background job và điểm thực thi khác?
+- [ ] Are **required attributes per action/policy branch** and their trusted sources documented?
+- [ ] Are `missing`, `invalid`, `unavailable`, and valid `false`/`0` values distinguished?
+- [ ] Are type, enum, tenant scope, freshness, and data relationships validated before passing into the PDP?
+- [ ] Is it guaranteed that only a valid `Permit` causes the PEP to execute?
+- [ ] Are `??` or default values avoided for assigning favorable roles, owners, tenants, or classifications?
+- [ ] Does the system fail closed on PIP timeouts, policy errors, stale caches, or missing mandatory fields?
+- [ ] Are separate policies defined for public resources and verified exceptions rather than inferring public from missing metadata?
+- [ ] Are audits/metrics sufficient to detect missing-attribute integration issues after migrations/deployments?
+- [ ] Are negative tests covered for missing/null/mistyped attributes and swapped tenant/role/ACL/MFA?
+- [ ] Is the same policy guaranteed across all APIs, services, background jobs, and other enforcement points?
 
-## 13. Kết luận
+## 13. Conclusion
 
-**Deny khi thiếu attribute** không phải quy tắc “cứ thiếu một trường bất kỳ là luôn trả 403”, mà là yêu cầu **không cấp quyền nếu thiếu hoặc không xác minh được thuộc tính thiết yếu cho quyết định đang áp dụng**. Giá trị `false` và `0` có thể hợp lệ; lỗi tải dữ liệu phải được phân biệt với dữ liệu thật sự không tồn tại; và `Indeterminate` không được vô tình trở thành `Permit`.
+**Deny when attributes are missing** is not a rule saying "always return 403 whenever any field is missing", but rather the requirement **not to grant access if an essential attribute for the applicable decision is missing or cannot be verified**. Valid `false` and `0` values can be legitimate; data-loading errors must be distinguished from data genuinely not existing; and `Indeterminate` must never accidentally become `Permit`.
 
-Trong hệ thống phân quyền an toàn, hãy xác thực principal, thu thập thuộc tính từ nguồn server đáng tin, kiểm tra action và resource thật, ràng buộc đúng tenant, áp dụng policy với điều kiện bắt buộc rõ ràng, thực thi tại PEP và audit các trường hợp thiếu dữ liệu. Làm đúng những bước này giúp tránh fail-open, leo thang đặc quyền, BOLA/IDOR và truy cập chéo tenant ngay cả khi một phụ thuộc dữ liệu hoặc dịch vụ phân quyền gặp sự cố.
+In a secure authorization system, authenticate the principal, collect attributes from trusted server sources, verify the real action and resource, bind to the exact tenant, apply policies with explicit mandatory conditions, enforce at the PEP, and audit missing-data cases. Doing these steps right prevents fail-open bugs, privilege escalation, BOLA/IDOR, and cross-tenant access even when a data dependency or authorization service fails.

@@ -1,33 +1,33 @@
-# Trade-off giữa replay protection và phân tán
+# Trade-offs Between Replay Protection and Distribution
 
-Một hệ thống xác thực chạy trên một máy có thể chống phát lại (*replay*) bằng một cấu trúc dữ liệu đơn giản: khi nhận một proof có `jti=J1`, kiểm xem J1 đã được thấy chưa; nếu chưa thì đánh dấu «đã thấy», sau đó xử lý request. Nhưng khi API được mở rộng thành 30 pod ở hai vùng địa lý, hai bản sao của cùng proof có thể tới **hai máy khác nhau cùng một thời điểm**. Mỗi máy đều chưa thấy J1 trong bộ nhớ cục bộ và đều cho phép request.
+An authentication system running on a single machine can prevent *replay* with a simple data structure: upon receiving a proof with `jti=J1`, check whether `J1` has already been seen; if not, mark it "seen" and process the request. However, when the API scales out to 30 pods across two geographic regions, two copies of the same proof can reach **two different machines at the exact same moment**. Neither machine has seen `J1` in its local memory, and both allow the request.
 
-Vấn đề không phải **chữ ký của token sai**. Chữ ký có thể hoàn toàn hợp lệ. Vấn đề là hệ thống cần ra một quyết định **«giá trị này đã được dùng chưa?»** theo cách đủ nhất quán giữa các máy, trong khi phải đáp ứng độ trễ, tính sẵn sàng và sự cố mạng.
+The issue is not that **the token's signature is invalid**. The signature can be completely valid. The problem is that the system must make a **"has this value already been used?"** decision consistently enough across machines while meeting latency, availability, and network-fault requirements.
 
-**Replay protection trong hệ thống phân tán** vì thế là một bài toán thiết kế giao thức **và** điều phối trạng thái: bảo đảm tính duy nhất, cửa sổ thời gian, ràng buộc request, tính nhất quán, độ bền, khả năng chịu tải và cơ chế fail-closed. Đổi lấy khả năng chống phát lại mạnh hơn, hệ thống thường phải trả thêm **network round trip, shared storage, coordination, tài nguyên và chi phí vận hành**.
+**Replay protection in distributed systems** is therefore both a protocol-design **and** state-coordination problem: guaranteeing uniqueness, time windows, request binding, consistency, durability, load tolerance, and fail-closed behavior. In exchange for stronger anti-replay guarantees, a system usually pays in **network round trips, shared storage, coordination, resources, and operational overhead**.
 
-Bài thuộc chương **Replay protection** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Module này tập trung vào mô hình tin cậy và vòng đời token, phân biệt JWT/opaque token, access token/refresh token trong OAuth 2.0/OIDC; đồng thời làm rõ phát hành, xác minh claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Replay protection** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The module focuses on trust models and token lifecycles, distinguishing JWT/opaque tokens and access/refresh tokens in OAuth 2.0/OIDC, while clarifying issuance, claims/scope/audience verification, storage, revocation, and preventing token theft or replay.
 
-> **Nguyên tắc điều hướng:** replay protection phải có **định nghĩa «điều gì chỉ được dùng một lần»**, **phạm vi mà điều kiện đó phải đúng** và **thời gian cần nhớ**. Nếu chưa xác định ba yếu tố này, chọn Redis, Kafka hay SQL trước chỉ tạo một kho trạng thái có vẻ an toàn mà chưa chắc chống được tấn công.
+> **Guiding principle:** replay protection requires **a definition of "what may only be used once,"** **the scope over which that rule must hold,** and **how long it must be remembered**. Without defining these three factors first, picking Redis, Kafka, or SQL upfront merely creates a state store that looks secure without necessarily stopping attacks.
 
-## 1. Replay là gì và tại sao «phân tán» làm nó khó hơn?
+## 1. What Is Replay and Why Does "Distribution" Make It Harder?
 
-### 1.1. Replay không đồng nghĩa mọi lần dùng lại access token đều sai
+### 1.1. Replay Does Not Mean Every Reuse of an Access Token Is Wrong
 
-Replay attack là việc bên không được phép **trình lại một credential hoặc thông điệp bảo mật đã tồn tại** để thử đạt quyền, tái diễn giao dịch hoặc vượt một quy tắc sử dụng một lần. Tuy nhiên:
+A replay attack occurs when an unauthorized party **re-presents an existing credential or security message** to gain access, re-trigger a transaction, or bypass a single-use rule. However:
 
-- **Bearer access token** thường được client hợp pháp dùng **nhiều lần** đến khi hết hạn/revoke. Cùng token xuất hiện trong hai yêu cầu GET không tự chứng minh tấn công.
-- **DPoP proof JWT** được tạo **cho từng HTTP request**; phát lại nguyên proof cùng `jti` trong cửa sổ chấp nhận là điều RS phải phát hiện và xử lý theo RFC 9449.
-- **Refresh token rotation** làm token cũ bị tiêu thụ khi phát token kế nhiệm; trình lại token cũ là tín hiệu reuse cần AS xử lý.
-- **Authorization code** là credential ngắn hạn chỉ được đổi token một lần.
-- **One-time link/token** như reset-password phải được tiêu thụ nguyên tử.
-- **Payment/command** cần idempotency riêng: client retry hợp lệ không được tạo hai giao dịch.
+- **Bearer access tokens** are normally used **multiple times** by legitimate clients until expiration/revocation. The same token appearing in two GET requests does not by itself prove an attack.
+- **DPoP proof JWTs** are created **per HTTP request**; replaying the exact proof with the same `jti` within the acceptance window is something the RS must detect and handle per RFC 9449.
+- **Refresh token rotation** consumes the old token upon issuing a successor; re-presenting the old token is a reuse signal the AS must handle.
+- **Authorization codes** are short-lived credentials exchanged for tokens only once.
+- **One-time links/tokens** such as password-reset tokens must be consumed atomically.
+- **Payments/commands** require separate idempotency: legitimate client retries must not create two transactions.
 
-**Không biến JWT access token `jti` thành khóa «one-time» toàn hệ thống** nếu access token được thiết kế tái sử dụng. Quy tắc đó sẽ làm request hợp pháp thứ hai bị từ chối.
+**Never turn a JWT access token `jti` into a system-wide "one-time" key** if the access token is designed to be reused. That rule will cause the second legitimate request to be rejected.
 
-### 1.2. Khi chỉ có một instance
+### 1.2. With Only One Instance
 
-Một verifier có thể dùng bộ nhớ trong process:
+A verifier can use in-process memory:
 
 ```text
 Request proof (sender K, jti J1)
@@ -35,14 +35,14 @@ Request proof (sender K, jti J1)
        v
   Local used-set
        |
-       +-- absent -> insert J1 -> xử lý
+       +-- absent -> insert J1 -> process
        |
        +-- present -> reject replay
 ```
 
-Đây chỉ là giải pháp **một process, một đời sống process**. Nếu restart hoặc load-balancer chuyển request sang node khác, trạng thái local biến mất hoặc không đồng bộ. Hơn nữa, nếu thao tác «check rồi insert» là hai bước không nguyên tử, **hai threads ngay trên cùng một node** cũng có thể cùng pass.
+This solution spans only **one process and one process lifetime**. If the process restarts or a load balancer routes the request to another node, local state disappears or falls out of sync. Furthermore, if "check then insert" consists of two non-atomic steps, **two threads even on the same node** can both pass.
 
-### 1.3. Khi có nhiều pod, nhiều vùng
+### 1.3. With Multiple Pods and Multiple Regions
 
 ```mermaid
 sequenceDiagram
@@ -50,150 +50,150 @@ sequenceDiagram
     participant LB as Load Balancer
     participant A as RS Pod A
     participant B as RS Pod B
-    participant LA as Cache cục bộ A
-    participant LB2 as Cache cục bộ B
+    participant LA as Local Cache A
+    participant LB2 as Local Cache B
 
-    X->>LB: Proof P1, jti=J1 (bản 1)
-    X->>LB: Proof P1, jti=J1 (bản 2)
-    par Yêu cầu tới Pod A
-        LB->>A: Bản 1
-        A->>LA: J1 đã dùng?
-        LA-->>A: Chưa
-        A->>LA: Lưu J1
-    and Yêu cầu tới Pod B
-        LB->>B: Bản 2
-        B->>LB2: J1 đã dùng?
-        LB2-->>B: Chưa
-        B->>LB2: Lưu J1
+    X->>LB: Proof P1, jti=J1 (copy 1)
+    X->>LB: Proof P1, jti=J1 (copy 2)
+    par Request to Pod A
+        LB->>A: Copy 1
+        A->>LA: J1 already used?
+        LA-->>A: Not yet
+        A->>LA: Store J1
+    and Request to Pod B
+        LB->>B: Copy 2
+        B->>LB2: J1 already used?
+        LB2-->>B: Not yet
+        B->>LB2: Store J1
     end
-    Note over A,B: Cả hai có thể xử lý cùng proof — lỗi chống replay
+    Note over A,B: Both can process the same proof — anti-replay failure
 ```
 
-Vấn đề cần giải không phải «mỗi máy có cache chưa?» mà là **liệu hai request cạnh tranh cùng định danh có thể cùng đi qua điểm quyết định trong hệ thống hay không**.
+The question to solve is not "does every machine have a cache?" but **whether two competing requests sharing the same identifier can both pass through the system's decision point**.
 
-### 1.4. Hai lớp tính duy nhất
+### 1.4. Two+ Layers of Uniqueness
 
-Một yêu cầu chống replay thường có **hai hoặc nhiều lớp**:
+An anti-replay requirement often spans **two or more layers**:
 
-| Lớp | Đối tượng cần duy nhất | Ví dụ | Nơi thường thực thi |
+| Layer | Object that must be unique | Example | Typically enforced at |
 | --- | --- | --- | --- |
-| **Protocol proof uniqueness** | DPoP proof `jti` trong replay window | Cùng proof JWT không được xử lý hai lần | RS/AS và replay store |
-| **One-time credential consumption** | Authorization code, refresh token đã rotate | Code K không cấp hai token; R1 không tạo hai successors | AS transactional state |
-| **Business operation uniqueness** | Payment command theo request key/intent | Không tạo hai payment cho một ý định thanh toán | Business DB/ledger |
-| **Event processing uniqueness** | Event ID hoặc command ID | Một webhook không kích hoạt hai lần side effect | Consumer inbox/dedup store |
-| **Session revocation monotonicity** | Session ID sau logout | Phiên revoked không hồi sinh ở node khác | Shared session store/version |
+| **Protocol proof uniqueness** | DPoP proof `jti` within replay window | Same proof JWT cannot be processed twice | RS/AS and replay store |
+| **One-time credential consumption** | Authorization code, rotated refresh token | Code K cannot issue two tokens; R1 cannot create two successors | AS transactional state |
+| **Business operation uniqueness** | Payment command per request key/intent | Do not create two payments for one payment intent | Business DB/ledger |
+| **Event processing uniqueness** | Event ID or command ID | A webhook does not trigger side effects twice | Consumer inbox/dedup store |
+| **Session revocation monotonicity** | Session ID after logout | A revoked session cannot resurrect on another node | Shared session store/version |
 
-**Chỉ có replay cache tại gateway** không tự bảo đảm business command được thực thi một lần. **Chỉ có unique constraint trong payment DB** không thay kiểm DPoP signature, nonce, audience và sender binding.
+**Having only a replay cache at the gateway** does not automatically guarantee that a business command executes once. **Having only a unique constraint in the payment DB** does not replace checking the DPoP signature, nonce, audience, and sender binding.
 
-## 2. Mô hình tin cậy và các loại token liên quan
+## 2. Trust Model and Involved Token Types
 
-Trong OAuth 2.0/OIDC, bên cấp và bên kiểm token có các trách nhiệm khác nhau:
+In OAuth 2.0/OIDC, issuers and verifiers hold distinct responsibilities:
 
-| Thành phần | Trách nhiệm bảo mật chính | Trạng thái chống replay có thể giữ |
+| Component | Primary security responsibility | Anti-replay state it may hold |
 | --- | --- | --- |
-| **Authorization Server (AS)** | Phát token/grant, client authentication, code exchange, refresh rotation, revoke | Authorization codes đã dùng, refresh family, DPoP proof `jti` ở token endpoint |
-| **OpenID Provider (OP)** | Authentication, OIDC ID token và session | Nonce/authorization transaction theo profile, logout event state |
-| **OAuth client / RP / BFF** | Giữ credential, bảo vệ callback, PKCE/state/nonce, không dùng lại token cũ | Authorization transaction, refresh single-flight, login/session state |
-| **Resource Server (RS)** | Verify token đúng issuer/audience/type/expiry/scope và quyền resource | DPoP `jti` replay store, revocation state/caches, business idempotency |
-| **Gateway / service mesh** | TLS/mTLS termination, auth propagation qua trusted boundary | Admission/replay store nếu gateway là verifier chính thức |
-| **Database/event system** | Bảo đảm atomic state change và durability | Unique IDs, transactional inbox/outbox, token family state |
+| **Authorization Server (AS)** | Issue tokens/grants, client authentication, code exchange, refresh rotation, revocation | Used authorization codes, refresh families, DPoP proof `jti` at token endpoint |
+| **OpenID Provider (OP)** | Authentication, OIDC ID tokens, and sessions | Nonce/authorization transactions per profile, logout event state |
+| **OAuth client / RP / BFF** | Hold credentials, protect callbacks, PKCE/state/nonce, avoid reusing old tokens | Authorization transactions, single-flight refresh, login/session state |
+| **Resource Server (RS)** | Verify issuer/audience/type/expiry/scope and resource permissions | DPoP `jti` replay store, revocation state/caches, business idempotency |
+| **Gateway / service mesh** | TLS/mTLS termination, auth propagation across trusted boundaries | Admission/replay store if gateway is the official verifier |
+| **Database/event system** | Ensure atomic state transitions and durability | Unique IDs, transactional inbox/outbox, token family state |
 
-### 2.1. JWT vs opaque trong bối cảnh phân tán
+### 2.1. JWT vs. Opaque in a Distributed Context
 
-**JWT access token** có thể được RS kiểm signature và claims **offline**. Ưu điểm là không cần round trip hỏi AS cho mỗi request, nhưng:
+A **JWT access token** lets the RS verify its signature and claims **offline**. The benefit is avoiding a round trip to the AS on every request, but:
 
-- JWT **không chứa trạng thái «đã từng trình ở RS nào»** trừ khi verifier có state ngoài token.
-- JWT đã phát không tự thay `exp` hoặc chuyển `active=false` khi bị revoke.
-- Các RS ở nhiều vùng cần phân phối denylist/epoch hoặc làm online check nếu business đòi near-real-time revocation.
+- A JWT **contains no state saying "which RS has already seen it"** unless the verifier maintains external state.
+- An issued JWT does not update its own `exp` or flip to `active=false` when revoked.
+- Multi-region RS instances must distribute denylists/epochs or perform online checks if the business demands near-real-time revocation.
 
-**Opaque access token** cần một nguồn tin cậy như **RFC 7662 introspection** để lấy trạng thái/metadata. Ưu điểm là AS có thể kiểm soát revoke/active state tập trung, nhưng:
+An **opaque access token** requires a trusted authority such as **RFC 7662 introspection** to retrieve status/metadata. The benefit is centralized control over revocation/active state at the AS, but:
 
-- Introspection tăng network latency và dependency.
-- Cache `active=true` giảm tải nhưng có cửa sổ **stale sau revocation**.
-- Một opaque bearer token **vẫn có thể bị attacker dùng lại** nếu còn active và không sender-constrained.
+- Introspection adds network latency and dependency.
+- Caching `active=true` reduces load but creates a **staleness window after revocation**.
+- An opaque bearer token **can still be reused by an attacker** while active if not sender-constrained.
 
-**Thay JWT bằng opaque không tự sửa replay**; thay opaque bằng JWT cũng không tự giải quyết consistency vì token đã phát có thể trở thành state stale ở RS.
+**Replacing JWT with opaque does not automatically fix replay**; replacing opaque with JWT does not automatically solve consistency either, because issued tokens can represent stale state at the RS.
 
-### 2.2. Scope, audience và sender binding làm giảm blast radius, không thay uniqueness
+### 2.2. Scope, Audience, and Sender Binding Shrink the Blast Radius Without Replacing Uniqueness
 
 ```text
-JWT/opaque access token đã được xác minh
-    AND issuer đúng?
-    AND audience đúng RS?
-    AND token type/profile đúng?
-    AND exp/nbf/lifetime đúng?
-    AND scope đúng operation?
-    AND sender proof/cert đúng nếu token bound?
-    AND subject/tenant/owner có quyền resource?
-    AND proof one-time/replay window check thành công nếu cần?
-    AND business operation uniqueness bảo đảm nếu có side effect?
+Verified JWT/opaque access token
+    AND correct issuer?
+    AND correct RS audience?
+    AND correct token type/profile?
+    AND valid exp/nbf/lifetime?
+    AND valid scope for operation?
+    AND valid sender proof/cert if token-bound?
+    AND subject/tenant/owner has resource permission?
+    AND proof one-time/replay-window check succeeds if required?
+    AND business operation uniqueness guaranteed if side effects exist?
 ```
 
-**`aud` giới hạn nơi token được chấp nhận**, `scope` giới hạn kiểu quyền, `exp` giảm thời gian tấn công, còn DPoP/mTLS giảm khả năng sử dụng token chỉ bị copy dưới dạng chuỗi. Nhưng **không claim nào làm một transaction DB hay DPoP proof tự «chỉ một lần» trên nhiều pod**.
+**`aud` restricts where a token is accepted**, `scope` limits permission types, `exp` bounds the attack window, and DPoP/mTLS reduce the usefulness of a raw copied token string. However, **none of those claims automatically make a DB transaction or DPoP proof "once-only" across pods**.
 
-### 2.3. Tách ba «jti» khác nhau
+### 2.3. Separating Three Different `jti`s
 
-| Định danh | Nó định danh gì? | Nên được đánh dấu one-time? |
+| Identifier | What does it identify? | Should it be marked one-time? |
 | --- | --- | --- |
-| JWT **access token** `jti` | Token đã được AS phát | **Không** nếu token được dùng nhiều request; dùng cho audit/denylist |
-| **DPoP proof** `jti` | Một proof JWT theo request | **Có** trong phạm vi/cửa sổ replay của verifier |
-| **Logout Token** `jti` | Một security event từ OP | Dùng **deduplication/idempotency** khi nhận lại event |
+| JWT **access token** `jti` | Token issued by the AS | **No** if the token serves multiple requests; use for audit/denylist |
+| **DPoP proof** `jti` | A per-request proof JWT | **Yes** within the verifier's replay scope/window |
+| **Logout Token** `jti` | A security event from the OP | Use **deduplication/idempotency** when re-receiving the event |
 
-Lẫn ba thứ này là anti-pattern. Một cache `seenJti` chung cho mọi JWT có thể vừa tạo false-positive khiến access token dùng lần hai bị từ chối, vừa tạo false-negative nếu JTI trùng giữa hai không gian định danh.
+Mixing these three is an anti-pattern. One shared `seenJti` cache for all JWTs can produce both false positives (rejecting the second use of an access token) and false negatives (if a `jti` collides between namespaces).
 
-## 3. Các chiều đánh đổi cần đo thay vì chỉ nói «nhanh hay an toàn»
+## 3. Trade-Off Dimensions to Measure Rather Than Saying "Fast or Secure"
 
-Một cơ chế replay protection phân tán thường phải đáp ứng đồng thời những mục tiêu:
+A distributed replay-protection mechanism typically must satisfy several goals simultaneously:
 
-| Mục tiêu | Cần bảo đảm | Đổi lấy |
+| Goal | What must be guaranteed | Traded against |
 | --- | --- | --- |
-| **Safety** | Không có hai request với cùng one-time proof/credential cùng được chấp thuận | Atomic coordination, consistency |
-| **Availability** | Request hợp pháp vẫn được xử lý khi node/store lỗi | Redundancy, degraded-mode policy, chi phí |
-| **Latency** | Kiểm replay nằm trong API deadline | Locality, caching, index và network hop |
-| **Revocation freshness** | Credential revoked bị chặn trong SLA | Online check/invalidation, giảm cache TTL |
-| **Scalability** | Xử lý nhiều token/proof IDs mà không hết RAM/IOPS | Sharding/partitioning, quota, TTL |
-| **Correctness under retry** | Client hợp pháp retry không bị tính hai side effects | Idempotency, transaction state machine |
-| **Durability** | Node restart/failover không làm quên proof còn trong window | Persistent/replicated state |
-| **Privacy/operations** | Không rò token, giảm correlation và log nhạy cảm | Keyed fingerprints, retention, RBAC |
+| **Safety** | Two requests with the same one-time proof/credential cannot both be approved | Atomic coordination, consistency |
+| **Availability** | Legitimate requests still succeed when a node/store fails | Redundancy, degraded-mode policy, cost |
+| **Latency** | Replay check fits within the API deadline | Locality, caching, indexes, network hops |
+| **Revocation freshness** | Revoked credentials are blocked within SLA | Online checks/invalidation, shorter cache TTL |
+| **Scalability** | Handle many token/proof IDs without exhausting RAM/IOPS | Sharding/partitioning, quotas, TTL |
+| **Correctness under retry** | Legitimate client retries do not incur duplicate side effects | Idempotency, transactional state machines |
+| **Durability** | Node restarts/failovers do not forget in-window proofs | Persistent/replicated state |
+| **Privacy/operations** | No token leaks, minimized correlation and sensitive logs | Keyed fingerprints, retention, RBAC |
 
-### 3.1. Safety vs availability khi mạng bị phân vùng
+### 3.1. Safety vs. Availability During a Network Partition
 
-Giả sử hai vùng A và B mất liên lạc:
+Suppose two regions A and B lose connectivity with each other:
 
 ```text
 Region A                        Region B
   RS-A                             RS-B
   Store-A   <--- PARTITION --->    Store-B
 
-Cùng proof P1 tới A và B.
+Same proof P1 arrives at A and B.
 ```
 
-Nếu cả hai vùng **tự quyết** «chưa thấy P1» rồi cùng chấp thuận, safety bị phá. Nếu policy yêu cầu **toàn hệ thống chỉ một request được xử lý**, cần một nguồn quyết định có consistency đủ mạnh hoặc không cho vùng không có khả năng phối hợp tự chấp thuận.
+If both regions **independently decide** "haven't seen P1" and both approve, safety is violated. If policy requires **only one request across the entire system to be processed**, you need a strongly consistent decision source or you must prevent partitioned regions from approving independently.
 
-Đây là một ứng dụng thực tế của đánh đổi consistency/availability **khi xảy ra network partition**:
+This is a practical manifestation of the consistency/availability trade-off **during a network partition**:
 
-- **Ưu tiên consistency/safety:** vùng không thể lấy quyết định atomic từ authority sẽ **từ chối hoặc trả lỗi dependency**.
-- **Ưu tiên availability:** vùng có thể tạm chấp thuận từ local state nhưng **có rủi ro trùng**; không phù hợp nếu yêu cầu bảo mật là one-time nghiêm ngặt.
+- **Prioritize consistency/safety:** a region unable to obtain an atomic decision from the authority will **reject or return a dependency error**.
+- **Prioritize availability:** a region may tentatively approve from local state but **risks duplicates**; unsuitable when strict one-time security is required.
 
-**Không được diễn giải CAP đơn giản thành «cứ có Redis là CP»**. Kết quả phụ thuộc topology, chế độ replication, quorum, failover, semantics lệnh và điều kiện lỗi. Một hệ thống vẫn có thể dùng cache local tăng tốc **các yêu cầu không cần bảo đảm one-time**, nhưng không được quảng cáo đó là globally replay-safe.
+**Do not oversimplify CAP into "using Redis means CP."** Actual behavior depends on topology, replication mode, quorum, failover, command semantics, and failure conditions. A system can still use local caches to accelerate **requests that do not require one-time guarantees**, but must not advertise that as globally replay-safe.
 
-### 3.2. Latency vs consistency
+### 3.2. Latency vs. Consistency
 
-Một kiểm tra replay bằng local memory rất nhanh nhưng không nhìn thấy state ở node khác. Một kiểm tra qua DB leader/consensus hoặc transactional unique index tốn thêm round trip/IO, đổi lại có **linearization point** mà hai yêu cầu cạnh tranh không thể cùng vượt.
+A local in-memory replay check is very fast but blind to state on other nodes. A check via a DB leader/consensus store or transactional unique index costs extra round trips/IO, in exchange for a **linearization point** that two competing requests cannot both cross.
 
-### 3.3. Clock freshness vs memory
+### 3.3. Clock Freshness vs. Memory
 
-Chấp nhận proof quá cũ quá lâu làm tăng replay window; **giảm** cửa sổ chấp nhận giúp giảm dung lượng phải nhớ `jti`. Nhưng cửa sổ quá nhỏ có thể làm request hợp pháp từ thiết bị lệch đồng hồ bị từ chối. Cần hiệu chỉnh đồng hồ, đo network delay và tránh cho attacker điều khiển `iat`/`nonce` theo cách nới thời gian bất hạn.
+Accepting proofs that are too old expands the replay window; **shrinking** the acceptance window reduces how long `jti`s must be stored. However, an overly tight window can reject legitimate requests from clock-skewed devices. Synchronize clocks, measure network delays, and prevent attackers from manipulating `iat`/nonces to stretch validity indefinitely.
 
-### 3.4. Security vs user experience khi legitimate retry
+### 3.4. Security vs. User Experience on Legitimate Retries
 
-Một client gửi proof P1, verifier đã reserve `jti` nhưng request trả `503` vì DB nghiệp vụ bị lỗi. Retry với **cùng P1** phải bị coi là proof replay; client nên tạo **P2 mới**. Tuy nhiên cả P1 và P2 có thể mang **cùng payment intent và idempotency key** để server không double charge.
+A client sends proof P1; the verifier reserves `jti`, but the request returns `503` because the business DB failed. Retrying with **the exact same P1** must be treated as proof replay; the client should mint **a new P2**. Yet both P1 and P2 can carry **the same payment intent and idempotency key** so the server does not double-charge.
 
-Vì thế, một retry an toàn cần **proof mới ở tầng bảo mật** nhưng **business identity cũ ở tầng idempotency**.
+Thus, a safe retry needs **a fresh proof at the security layer** but **the old business identity at the idempotency layer**.
 
-## 4. Định nghĩa replay key: sai key thì shared database vẫn không an toàn
+## 4. Defining the Replay Key: With the Wrong Key, Even a Shared Database Is Unsafe
 
-Một ví dụ key logic cho **DPoP proof**:
+An illustrative logical key for a **DPoP proof**:
 
 ```text
 ReplayKey = HMAC(
@@ -207,42 +207,42 @@ ReplayKey = HMAC(
 )
 ```
 
-**Đây là model triển khai minh họa**, không phải chuỗi key có format bắt buộc của RFC 9449. Điểm quan trọng là key phải phân biệt ngữ cảnh đủ để ngăn nhầm giữa client/sender/issuer/trust domains, **đồng thời tất cả verifier nơi cùng proof có thể xuất hiện phải dùng cùng namespace để deduplicate**.
+**This is an illustrative implementation model**, not a key string format mandated by RFC 9449. The key point is that it must distinguish enough context to prevent collisions across clients/senders/issuers/trust domains, **while ensuring every verifier where the same proof could arrive shares the same deduplication namespace**.
 
-### 4.1. Chọn phạm vi dedup
+### 4.1. Choosing the Deduplication Scope
 
-Nếu cùng proof có thể tới **Pod A và Pod B** của một RS, cả hai phải dùng **cùng replay namespace và state nhất quán**. Nếu hai API resources độc lập dùng route/proof scope khác, cần đánh giá có cần replay store chung hay không, dựa trên `htu`/`htm` và API gateway verifier thực tế.
+If the same proof can arrive at **Pod A and Pod B** of an RS, both must share **the same replay namespace and consistent state**. If two independent API resources have different route/proof scopes, evaluate whether they need a shared replay store based on `htu`/`htm` and the actual API gateway verifier.
 
-### 4.2. Đừng làm key quá rộng
+### 4.2. Do Not Make the Key Too Broad
 
 ```text
 key = jti
 ```
 
-có thể gây va chạm không cần thiết giữa issuer/sender độc lập và khiến attacker tạo false positive từ `jti` biết trước của người khác. DPoP `jti` được client tạo duy nhất theo yêu cầu protocol, nhưng **uniqueness scope cần xác định rõ**; không dùng global namespace không có policy và quota cho mọi user/tenant.
+can cause unnecessary collisions across independent issuers/senders and let an attacker trigger false positives using someone else's predictable `jti`. DPoP `jti`s are generated uniquely by clients per the protocol, yet **uniqueness scope must be explicitly defined**; avoid an un-policed global namespace without quotas across all users/tenants.
 
-### 4.3. Đừng làm key quá hẹp
+### 4.3. Do Not Make the Key Too Narrow
 
 ```text
 key = (podId, jkt, jti)
 ```
 
-khiến cùng proof tới hai pod được xem là hai key khác nhau và cùng pass. Tương tự, nếu key chứa **request ID mới do gateway cấp cho từng lần chuyển tiếp**, attacker gửi lại proof sẽ nhận một key khác và vượt dedup.
+makes the same proof arriving at two pods produce two different keys and both pass. Likewise, if the key includes **a fresh request ID generated by the gateway on each hop**, an attacker replaying the proof receives a new key and bypasses deduplication.
 
-### 4.4. Bảo vệ cache key
+### 4.4. Protecting the Cache Key
 
-Replay entry chỉ cần lưu keyed fingerprint, thời gian nhận và TTL. Không cần lưu raw access token, DPoP proof JWT, refresh token hoặc user PII vào key/log. Nếu dùng HMAC:
+A replay entry only needs a keyed fingerprint, arrival time, and TTL. There is no need to store raw access tokens, DPoP proof JWTs, refresh tokens, or user PII in keys/logs. When using HMAC:
 
-- Secret key được giữ ở nơi quản trị khóa tin cậy; rotate có kế hoạch cho cửa sổ replay.
-- Dùng encoding không mơ hồ (length-prefix/canonical serialization), không nối plain strings rồi gây collision cấu trúc.
-- Không đưa key/fingerprint ra public response.
-- Retention và audit tuân thủ chính sách dữ liệu.
+- Keep the secret key in trusted key management; plan rotation around the replay window.
+- Use unambiguous encoding (length-prefixed/canonical serialization) rather than concatenating plain strings and risking structural collisions.
+- Never return keys/fingerprints in public responses.
+- Align retention and auditing with data policies.
 
-**Hash token trần không thay thế bảo vệ credential** trong mọi môi trường; với token entropy yếu hoặc log công khai, fingerprint có thể trở thành correlation oracle.
+**Plain token hashing does not replace credential protection** everywhere; for low-entropy tokens or public logs, fingerprints can become correlation oracles.
 
-## 5. Atomicity: «check rồi ghi» phải là một quyết định duy nhất
+## 5. Atomicity: "Check Then Write" Must Be a Single Decision
 
-Đây là race condition tối thiểu:
+Here is the minimal race condition:
 
 ```text
 Pod A                         Pod B
@@ -252,42 +252,42 @@ insert(J1)                    insert(J1)
 process request               process request
 ```
 
-**Hai lần đọc và ghi riêng rẽ không bảo đảm one-time**, kể cả khi tất cả pods dùng một Redis/DB chung.
+**Separate reads and writes do not guarantee one-time semantics**, even when all pods share a single Redis or DB.
 
-### 5.1. Điểm tuyến tính hóa (*linearization point*)
+### 5.1. Linearization Point
 
-Hệ thống cần một thao tác mà, đối với cùng replay key K, **chỉ một request có thể thắng**:
+The system needs an operation where, for the same replay key `K`, **only one request can win**:
 
 ```text
 Result = ReserveOnce(K, expiry)
 
-FIRST_USE     -> quyền tiến sang bước xác minh/xử lý tiếp
-DUPLICATE     -> từ chối proof/credential bị dùng lại
-UNAVAILABLE   -> chưa xác minh uniqueness, quyết định fail-closed
+FIRST_USE     -> permitted to proceed to next verification/processing step
+DUPLICATE     -> reject reused proof/credential
+UNAVAILABLE   -> uniqueness unverified, decide fail-closed
 ```
 
-Ví dụ primitive:
+Primitive examples:
 
-- Redis `SET key value NX PX <ttl-ms>` **trên một primary có semantics atomic**.
-- SQL `INSERT` vào bảng có **UNIQUE** constraint, dựa vào kết quả transaction commit.
-- Transactional conditional update `status=ACTIVE -> CONSUMED` cho authorization code/refresh token.
-- Một consensus-backed KV có atomic compare-and-swap phù hợp.
+- Redis `SET key value NX PX <ttl-ms>` **on a primary with atomic semantics**.
+- SQL `INSERT` into a table with a **UNIQUE** constraint, checked via transaction commit outcome.
+- Transactional conditional update `status=ACTIVE -> CONSUMED` for authorization codes/refresh tokens.
+- A consensus-backed KV store with suitable atomic compare-and-swap.
 
-**Đây là điều kiện cần nhưng chưa phải điều kiện đủ cho bảo đảm toàn hệ thống:** replication/failover có thể làm **mất một write đã ack** hoặc tạo hai authorities trong partition nếu topology/policy yếu.
+**This is necessary but not sufficient for system-wide guarantees:** replication/failover can still **lose an acknowledged write** or produce split authorities during a partition under weak topologies/policies.
 
-### 5.2. Redis ví dụ: lệnh nguyên tử không đồng nghĩa durable multi-region
+### 5.2. Redis Example: An Atomic Command Does Not Mean Multi-Region Durability
 
 ```text
 SET replay:<fingerprint> 1 NX PX 90000
 ```
 
-Nếu trả `OK`, key chưa tồn tại tại primary lúc lệnh chạy. Nếu trả nil, key đã tồn tại. Nếu **timeout/connection reset sau khi gửi lệnh**, client không biết lệnh đã ghi hay chưa.
+If it returns `OK`, the key did not exist at the primary when the command ran. If it returns nil, the key already existed. If a **timeout/connection reset happens after sending the command**, the client does not know whether the write succeeded.
 
-Đặc biệt, một Redis primary có thể ACK write rồi crash trước khi replica nhận state. Failover lên replica thiếu key có thể khiến cùng proof được chấp nhận lần thứ hai. **Replication bất đồng bộ không tự bảo đảm at-most-once qua failover**.
+In particular, a Redis primary can ACK a write and then crash before a replica receives the state. Failing over to a replica missing that key allows the same proof to be accepted a second time. **Asynchronous replication does not automatically guarantee at-most-once across failovers.**
 
-Redis `WAIT` có thể tăng mức bảo đảm replicated acknowledgments nhưng **không biến mọi topology thành một transaction/consensus system tuyệt đối durable**. Muốn tuyên bố «không mất replay state sau bất kỳ failover nào», phải chọn/kiểm kiến trúc và failure model tương ứng.
+Redis `WAIT` can increase replicated acknowledgments, but **does not turn every topology into an unconditionally durable transactional/consensus system**. To claim "no replay state lost across any failover," you must choose and test the appropriate architecture and failure model.
 
-### 5.3. SQL unique constraint ví dụ
+### 5.3. SQL Unique Constraint Example
 
 ```sql
 CREATE TABLE proof_replay_seen (
@@ -298,7 +298,7 @@ CREATE TABLE proof_replay_seen (
     PRIMARY KEY (verifier_namespace, proof_key_hash)
 );
 
--- Pseudocode PostgreSQL: một lần insert thắng.
+-- PostgreSQL pseudocode: one insert wins.
 INSERT INTO proof_replay_seen (
     verifier_namespace, proof_key_hash, first_seen_at, expires_at
 ) VALUES (
@@ -307,21 +307,21 @@ INSERT INTO proof_replay_seen (
 ON CONFLICT DO NOTHING;
 ```
 
-Ứng dụng phải kiểm **số hàng đã insert sau commit**: 1 = first use, 0 = duplicate, SQL error/timeouts = indeterminate. Nếu key đã hết hạn nhưng row chưa cleanup, có thể từ chối proof hợp lệ mới với cùng key; do đó TTL/expiry và chiến lược cleanup cần định nghĩa rõ. Tuy nhiên với `jti` được sinh đủ entropy, trùng ngẫu nhiên hợp lệ phải cực hiếm.
+The application must check **the inserted row count after commit**: `1` = first use, `0` = duplicate, SQL errors/timeouts = indeterminate. If a key expires while its row has not yet been cleaned up, it could reject a fresh valid proof with the same key; thus TTL/expiry and cleanup strategies must be clearly defined. However, with sufficiently high-entropy `jti` generation, accidental legitimate collisions should be extraordinarily rare.
 
-**Không xử lý nghiệp vụ trước khi reservation đã commit đủ bền**; nếu transaction rollback sau side effect thì proof có thể được dùng lại.
+**Never process business logic before the reservation has durably committed**; if the transaction rolls back after a side effect, the proof could be reused.
 
-### 5.4. Compare-and-swap cho refresh rotation
+### 5.4. Compare-and-Swap for Refresh Rotation
 
-Đối với refresh token R1:
+For refresh token R1:
 
 ```text
 status(R1): ACTIVE -> CONSUMED
 ```
 
-Chỉ một transaction được chuyển `ACTIVE` sang `CONSUMED`, đồng thời sinh successor R2 theo grant/family policy. Một request khác phải thấy trạng thái **đã consumed**, không được tạo successor khác.
+Only one transaction may transition `ACTIVE` to `CONSUMED` while generating successor R2 per grant/family policy. Another request must see the **already consumed** state and must not create another successor.
 
-Ví dụ điều kiện transaction:
+Conditional transaction example:
 
 ```sql
 UPDATE refresh_token
@@ -330,15 +330,15 @@ UPDATE refresh_token
  WHERE token_id_hash = :token_hash
    AND status = 'ACTIVE';
 
--- Bắt buộc row_count == 1 trước khi phát successor,
--- cùng transaction với lưu successor/grant update.
+-- Require row_count == 1 before issuing successor,
+-- in the same transaction as persisting successor/grant updates.
 ```
 
-Một câu lệnh UPDATE atomic trên một DB leader vẫn có thể cần **serializable/row lock/CAS** cho ràng buộc token family, grant revoke state và generation. Không tách «consume R1» khỏi «insert R2» rồi để crash tạo trạng thái không rõ.
+Even an atomic `UPDATE` on a single DB leader may still need **serializable isolation / row locks / CAS** to enforce token family, grant revocation state, and generation invariants. Never separate "consume R1" from "insert R2" and let a crash leave an ambiguous state.
 
-## 6. Các kiểu thiết kế phân tán và khả năng chống replay
+## 6. Distributed Design Patterns and Anti-Replay Capabilities
 
-### 6.1. Bộ nhớ local trên từng node
+### 6.1. Local Memory per Node
 
 ```text
 RS-A -> local set A
@@ -346,16 +346,16 @@ RS-B -> local set B
 RS-C -> local set C
 ```
 
-**Ưu điểm:** latency thấp, không thêm dependency ngoài request. **Nhược điểm:** replay qua node khác, restart quên trạng thái, autoscaling làm trạng thái phân mảnh. Sticky session có thể giảm một số tình huống request đi khác node, nhưng **không phải ranh giới bảo mật đáng tin**:
+**Pros:** low latency, zero external dependencies. **Cons:** replays across other nodes, state lost on restarts, autoscaling fragments state. Sticky sessions can reduce some cross-node routing, but **are not a reliable security boundary**:
 
-- Load balancer có thể đổi node khi scale/failover.
-- Attacker có thể chủ động gửi nhiều connection/route.
-- Một client đi qua gateway khác có thể rơi vào node mới.
-- Nếu replay xảy ra ở cả AS và RS thì node-sticky của RS không đủ.
+- Load balancers can switch nodes during scaling/failover.
+- Attackers can deliberately open multiple connections/routes.
+- Clients traversing a different gateway can land on another node.
+- If replay spans both AS and RS, node stickiness at the RS is insufficient.
 
-**Chỉ dùng local cache làm bảo đảm duy nhất nếu yêu cầu one-time thực sự được giới hạn tại một verifier cô lập và điều kiện đó được chứng minh.** Với API public multi-node, thường không thỏa.
+**Use local cache as the sole guarantee only if the one-time requirement is genuinely confined to a single isolated verifier and that condition is proven.** For public multi-node APIs, that usually fails.
 
-### 6.2. Shared Redis primary
+### 6.2. Shared Redis Primary
 
 ```mermaid
 flowchart LR
@@ -365,41 +365,41 @@ flowchart LR
     R -. "async replication" .-> RP["Redis replica"]
 ```
 
-Tất cả pods dùng cùng atomic `SET NX` có thể bảo đảm **không hai request cùng được cấp FIRST_USE tại primary đang hoạt động**, với cùng key. Tuy nhiên:
+All pods sharing one atomic `SET NX` can guarantee **no two requests receive `FIRST_USE` at the active primary** for the same key. However:
 
-1. Một sự cố primary trước replication có thể làm **mất record đã ACK**.
-2. Replica failover với state thiếu có thể **mở lại replay window**.
-3. Nếu timeout sau lệnh ghi, caller không biết reservation đã tồn tại; không được mặc nhiên coi mình thắng.
-4. Key eviction do memory pressure có thể làm mất history trước TTL đã hứa.
-5. Nếu kiến trúc multi-region dùng **hai Redis primaries độc lập** rồi async replicate, hai vùng có thể đồng thời nhận FIRST_USE.
+1. A primary crash before replication can **lose an ACKed record**.
+2. Failing over to a replica missing state can **reopen the replay window**.
+3. On a post-write timeout, the caller does not know whether the reservation exists; it must not assume it won.
+4. Key eviction under memory pressure can erase history before the promised TTL.
+5. If a multi-region architecture uses **two independent Redis primaries** with async replication, both regions can grant `FIRST_USE` concurrently.
 
-**Kết luận:** Redis phù hợp khi failure model và cửa sổ rủi ro được chấp nhận; «SET NX» không tự là chứng minh end-to-end at-most-once qua mọi split-brain/failover.
+**Conclusion:** Redis fits when its failure model and risk window are acceptable; "`SET NX`" by itself is not an end-to-end at-most-once proof across every split-brain or failover.
 
-### 6.3. SQL transactional unique index
+### 6.3. SQL Transactional Unique Index
 
-Một relational DB có unique constraint và transaction commit bền có thể cung cấp điểm quyết định chặt hơn, nhất là khi **business side effect cũng ở cùng database/transaction**.
+A relational DB with unique constraints and durable transaction commits can offer a stronger decision point, especially when **the business side effect lives in the same database/transaction**.
 
-**Ưu điểm:** consistency rõ, hỗ trợ transaction, audit, dễ kết hợp revoke state hoặc payment uniqueness. **Nhược điểm:** thêm IO/latency, contention/index growth, cleanup và load cao nếu mọi request DPoP đều ghi row.
+**Pros:** clear consistency, transactional guarantees, auditing, easy to combine with revocation state or payment uniqueness. **Cons:** extra IO/latency, contention/index growth, cleanup, and heavy load if every DPoP request writes a row.
 
-Nếu API có hàng nghìn requests/giây, viết mọi proof `jti` vào cùng bảng durable có thể thành điểm nghẽn. Hệ thống nên tách:
+If an API handles thousands of requests per second, inserting every proof `jti` into the same durable table can become a bottleneck. The system should separate:
 
-- **Short-lived proof replay store**: dung lượng lớn nhưng TTL ngắn; phương án bảo đảm phù hợp.
-- **Longer-lived business idempotency/financial ledger**: độ bền và audit cao, transaction chặt, retention dài.
-- **Refresh family/authorization code state**: AS-owned, transactional, semantics one-time riêng.
+- **Short-lived proof replay store:** high throughput, short TTL; appropriate guarantee model.
+- **Longer-lived business idempotency / financial ledger:** high durability and auditability, strict transactions, longer retention.
+- **Refresh family / authorization code state:** AS-owned, transactional, distinct one-time semantics.
 
-**Không nên chọn một kho duy nhất cho mọi trường hợp chỉ vì thống nhất công nghệ.**
+**Do not force a single store onto every use case solely for technology uniformity.**
 
-### 6.4. Consensus-backed KV
+### 6.4. Consensus-Backed KV
 
-Một distributed KV sử dụng quorum/consensus đúng cấu hình có thể bảo đảm compare-and-swap theo một key dù một số node hỏng. Điểm đổi lấy:
+A properly configured quorum/consensus distributed KV store can guarantee compare-and-swap per key even if some nodes fail. Trade-offs:
 
-- Cross-region quorum có **latency lớn hơn** local memory.
-- Khi network partition mất quorum, một số vùng **không thể ghi**, thường phải fail closed.
-- Dung lượng/throughput, leader hot spots và chi phí vận hành tăng.
+- Cross-region quorum incurs **higher latency** than local memory.
+- When a network partition loses quorum, some regions **cannot write** and typically must fail closed.
+- Higher capacity/throughput demands, leader hot spots, and operational cost.
 
-**Bảo đảm phụ thuộc mode thực tế** (linearizable read/write, durability, quorum configuration), không chỉ vì tên hệ thống có từ «distributed».
+**Actual guarantees depend on configuration mode** (linearizable reads/writes, durability, quorum settings), not merely having "distributed" in the product name.
 
-### 6.5. Active-active multi-region với eventual replication
+### 6.5. Active-Active Multi-Region with Eventual Replication
 
 ```mermaid
 sequenceDiagram
@@ -409,50 +409,50 @@ sequenceDiagram
 
     X->>A: Proof J1
     X->>B: Proof J1
-    par Region A quyết định
-        A->>A: J1 chưa thấy -> ACCEPT
-    and Region B quyết định
-        B->>B: J1 chưa thấy -> ACCEPT
+    par Region A decides
+        A->>A: J1 not seen -> ACCEPT
+    and Region B decides
+        B->>B: J1 not seen -> ACCEPT
     end
-    A-->>B: Replicate J1 (đến sau)
-    B-->>A: Replicate J1 (đến sau)
-    Note over A,B: Replication đã quá muộn để chặn hai side effects
+    A-->>B: Replicate J1 (arrives later)
+    B-->>A: Replicate J1 (arrives later)
+    Note over A,B: Replication is too late to prevent two side effects
 ```
 
-**Eventual consistency phát hiện trùng sau khi đã xảy ra không đồng nghĩa ngăn replay trước khi xử lý.** Nó có thể hữu ích cho anomaly detection/compensation, nhưng không bảo đảm exactly-once authorization.
+**Eventually consistent duplicate detection after the fact does not equal pre-execution replay prevention.** It can help with anomaly detection/compensation, but cannot guarantee exactly-once authorization.
 
-### 6.6. Home-region / owner-shard routing
+### 6.6. Home-Region / Owner-Shard Routing
 
-Một phương án giảm cross-region coordination:
+An approach to reduce cross-region coordination:
 
-1. Tính owner shard/region từ **sender thumbprint/subject/family ID** bằng stable hash được cấu hình.
-2. Mọi request cần `ReserveOnce(K)` được **route tới đúng authority** cho key K.
-3. Authority áp atomic state/transaction.
-4. Các API pods ở region khác hỏi authority hoặc proxy request trước khi xử lý.
+1. Compute the owner shard/region from **sender thumbprint / subject / family ID** via a configured stable hash.
+2. **Route** every request requiring `ReserveOnce(K)` to the right authority for key K.
+3. The authority applies atomic state/transactions.
+4. API pods in other regions query the authority or proxy the request before proceeding.
 
-Ưu điểm: **một nơi quyết định**, latency có thể tối ưu nếu client gần home region, dễ phân shard. Nhược điểm: request từ region xa phải gọi cross-region, home region outage làm phạm vi key đó mất availability, re-sharding/failover đòi **fencing/epoch** để tránh hai owners cùng chấp thuận.
+Pros: **a single decision point**, optimal latency when clients sit near their home region, clean sharding. Cons: remote-region requests pay cross-region calls, home-region outages impact availability for those keys, and re-sharding/failover requires **fencing/epochs** so two owners never approve concurrently.
 
-**Đừng tạo hai home owners đang active khi failover chưa hoàn tất**. Một region mới chỉ nhận quyền ghi khi có leader epoch/fencing bảo đảm region cũ không còn quyền quyết định.
+**Never leave two home owners active while failover is incomplete.** A new region may accept writes only once a leader epoch/fencing guarantees the old region can no longer decide.
 
-### 6.7. Ma trận lựa chọn kiến trúc
+### 6.7. Architecture Selection Matrix
 
-| Kiến trúc | Độ trễ thường thấy | Consistency trong phạm vi key | Lỗi đáng quan tâm | Phù hợp |
+| Architecture | Typical latency | Consistency within key scope | Key failure concerns | Best fit |
 | --- | --- | --- | --- | --- |
-| Local in-memory set | Rất thấp | Một process, nếu atomic local | Restart, cross-node replay | Dev/test hoặc trust domain thật sự một node |
-| Sticky session + local set | Thấp | Không bảo đảm cross-node | Migration/failover/attacker routing | Tối ưu UX, **không làm lớp bảo vệ duy nhất** |
-| Redis `SET NX` một primary | Thấp đến vừa | Atomic trên primary | Async replication mất write, eviction | API scale lớn với risk model kiểm soát |
-| SQL unique index | Vừa đến cao | Chặt theo transaction/DB authority | IO hot spots, cleanup, failover DB | Authorization code, refresh, business uniqueness |
-| Consensus KV/quorum | Vừa đến cao | Có thể linearizable theo config | Quorum unavailable, cross-region RTT | One-time safety nghiêm ngặt multi-node |
-| Active-active eventual replication | Thấp từng vùng | Chỉ eventual | Double acceptance trong partition | Analytics/detection, không dùng làm one-time guard duy nhất |
-| Owner/home shard | Tùy client region | Chặt theo authority + fencing | Owner failover/routing skew | Quy mô lớn, yêu cầu route nhất quán |
+| Local in-memory set | Very low | Single process, if locally atomic | Restarts, cross-node replays | Dev/test or truly single-node trust domains |
+| Sticky sessions + local set | Low | Not guaranteed cross-node | Migration/failover/attacker routing | UX optimization, **never as the sole defense** |
+| Single Redis primary `SET NX` | Low to moderate | Atomic at primary | Async replication losing writes, eviction | Large-scale APIs with controlled risk models |
+| SQL unique index | Moderate to high | Strong per transaction/DB authority | IO hot spots, cleanup, DB failover | Authorization codes, refresh tokens, business uniqueness |
+| Consensus KV / quorum | Moderate to high | Linearizable if configured | Quorum unavailability, cross-region RTT | Strict multi-node one-time safety |
+| Active-active eventual replication | Low per region | Eventual only | Double acceptance during partition | Analytics/detection, not sole one-time guard |
+| Owner/home shard | Depends on client region | Strong per authority + fencing | Owner failover / routing skew | Large scale requiring consistent routing |
 
-**Không có phương án «tốt nhất» độc lập workload.** Phải nêu rõ proof acceptance window, yêu cầu safety, latency SLO, khu vực triển khai và phạm vi chấp nhận downtime.
+**There is no "best" choice independent of workload.** Specify the proof acceptance window, safety requirements, latency SLOs, deployment regions, and acceptable downtime boundaries.
 
-## 7. Đánh đổi TTL, clock skew, retention và dung lượng
+## 7. Trade-Offs in TTL, Clock Skew, Retention, and Capacity
 
-Một proof DPoP có claim `iat`, `jti`; verifier chỉ nên chấp nhận proof theo khoảng thời gian/cửa sổ mà RFC 9449 và policy quy định. Replay store phải nhớ proof **đủ lâu để một bản sao vẫn có thể được chấp nhận về thời gian**.
+A DPoP proof carries `iat` and `jti`; the verifier should only accept proofs within the window specified by RFC 9449 and policy. The replay store must remember a proof **at least as long as a duplicate could still be time-accepted**.
 
-### 7.1. Công thức thiết kế định tính
+### 7.1. Qualitative Design Formula
 
 ```text
 ProofAcceptable(p, now) =
@@ -464,25 +464,25 @@ ProofAcceptable(p, now) =
 StoreRetention(K) >= timeUntilNoVerifierCouldAcceptSameProof(K)
 ```
 
-Nếu replay entry bị xóa **sớm hơn** cửa sổ accept, một attacker có thể giữ proof P1, đợi key bị evict nhưng `iat` vẫn trong khoảng hợp lệ, sau đó trình lại P1.
+If a replay entry is deleted **earlier** than the acceptance window, an attacker can hold onto proof P1, wait for cache eviction while `iat` stays valid, and replay P1.
 
-### 7.2. Ví dụ TTL sai
+### 7.2. Incorrect TTL Example
 
 ```text
-DPoP accepted proof age:  120 giây (ví dụ)
-Replay store TTL:          30 giây (ví dụ)
+DPoP accepted proof age:  120 seconds (example)
+Replay store TTL:          30 seconds (example)
 
-t0   P1 được chấp nhận, jti=J1 lưu đến t0+30s
-t45  Key J1 đã biến mất
-t45  Proof P1 vẫn đủ mới theo policy 120s
-     -> P1 có thể được nhận lần thứ hai!
+t0   P1 accepted, jti=J1 stored until t0+30s
+t45  Key J1 has disappeared
+t45  Proof P1 is still fresh under the 120s policy
+     -> P1 can be accepted a second time!
 ```
 
-**Số liệu chỉ để minh họa.** TTL đúng phụ thuộc cách verifier giới hạn `iat` cũ/mới, đồng hồ lệch, nonce validity, policy hệ thống và việc entry TTL bắt đầu từ thời điểm nào.
+**Numbers are illustrative only.** Actual TTL depends on how the verifier bounds past/future `iat`, clock skew, nonce validity, system policy, and when entry TTL begins counting.
 
-### 7.3. Đồng hồ phân tán
+### 7.3. Distributed Clocks
 
-Hai RS nodes có đồng hồ lệch:
+Two RS nodes have skewed clocks:
 
 ```text
 Pod A now = 12:00:00
@@ -490,19 +490,19 @@ Pod B now = 12:00:20
 DPoP proof iat = 11:59:30
 ```
 
-Nếu cửa sổ/clock skew mỗi node cấu hình khác, Pod A có thể nhận trong khi Pod B từ chối, hoặc ngược lại. Nghiêm trọng hơn, một node cho phép `iat` tương lai quá xa làm kéo dài quãng thời gian proof có thể được phát lại.
+If windows/clock skew are configured differently across nodes, Pod A may accept while Pod B rejects, or vice versa. Worse, a node allowing `iat` too far into the future extends how long a proof remains replayable.
 
-Biện pháp:
+Mitigations:
 
-- Đồng bộ đồng hồ máy chủ, monitor clock drift, xác định max clock skew.
-- Dùng **wall clock đáng tin** để kiểm `iat`/`exp`, tránh để user control server time.
-- Dùng **monotonic time** cho đo timeout/budget trong process; không dùng nó thay Unix timestamp claim.
-- Tính replay-store retention bao phủ **toàn bộ acceptance range** của các verifier có thể nhận cùng proof.
-- Không cố «chữa» đồng hồ lệch bằng cách nới cửa sổ chấp nhận vô hạn.
+- Synchronize host clocks, monitor clock drift, define max clock skew.
+- Use a **trusted wall clock** for validating `iat`/`exp`; never let users control server time.
+- Use **monotonic time** for in-process timeouts/budgets; do not substitute it for Unix timestamp claims.
+- Size replay-store retention to cover **the full acceptance range** of all verifiers that could receive the same proof.
+- Do not try to "fix" clock skew by stretching acceptance windows indefinitely.
 
-### 7.4. Kích thước store và tốc độ
+### 7.4. Store Sizing and Throughput
 
-Một mô hình sizing đơn giản:
+A simple sizing model:
 
 ```text
 EstimatedEntries ≈ AcceptedUniqueProofsPerSecond
@@ -512,54 +512,54 @@ EstimatedMemory ≈ EstimatedEntries
                 × (key bytes + metadata bytes + store overhead)
 ```
 
-Ví dụ, mỗi proof request hợp lệ cần một entry; tăng TTL gấp đôi có xu hướng tăng số entry đang lưu nếu lưu lượng ổn định. Nhưng còn những yếu tố:
+For example, each valid proof request requires one entry; doubling TTL tends to double active entries under steady traffic. Also account for:
 
-- Burst rate, retry storms và attacker flood proof với `jti` ngẫu nhiên.
-- Memory overhead của Redis index/hash/bucket.
-- Replication, snapshots và failover recovery.
-- Lock contention/DB indexes/cleanup overhead.
-- Số tenant, issuer và resource domains.
+- Burst rates, retry storms, and attacker proof floods with random `jti`s.
+- Redis index/hash/bucket memory overhead.
+- Replication, snapshots, and failover recovery.
+- Lock contention / DB indexes / cleanup overhead.
+- Number of tenants, issuers, and resource domains.
 
-Đây là **ước lượng để capacity plan**, không thay load test thực tế. Nhiều hệ thống cần quota theo sender/client/issuer và rate-limit **trước** các thao tác replay-store tốn kém khi có thể.
+This is a **capacity-planning estimate**, not a substitute for real load testing. Many systems need per-sender/client/issuer quotas and rate limiting **before** expensive replay-store operations whenever possible.
 
-### 7.5. Eviction không được phá bảo đảm an toàn một cách im lặng
+### 7.5. Eviction Must Not Silently Break Safety Guarantees
 
-Nếu memory cache bắt đầu LRU evict key `jti` **trước TTL**, verifier có thể quên proof vẫn còn trong replay window. Nếu yêu cầu security nghiêm ngặt:
+If an in-memory cache starts LRU-evicting `jti` keys **before TTL expires**, the verifier can forget proofs still inside the replay window. When security is strict:
 
-- Có budget capacity và alert sớm.
-- Dùng no-eviction/deny-on-capacity policy cho replay keys quan trọng hoặc một storage khác có bảo đảm phù hợp.
-- Khi store đầy, **fail closed/degrade có chủ đích**, không âm thầm cho request qua.
-- Kiểm retention thực tế dưới tải, không chỉ giá trị TTL cấu hình.
+- Budget capacity and set early alerts.
+- Use a `no-eviction`/deny-on-capacity policy for critical replay keys or use storage with appropriate guarantees.
+- When the store is full, **fail closed / degrade deliberately** instead of silently letting requests through.
+- Measure actual retention under load, not merely the configured TTL.
 
-### 7.6. Có nên dùng Bloom filter/Cuckoo filter?
+### 7.6. Should You Use Bloom Filters or Cuckoo Filters?
 
-Các cấu trúc dữ liệu xác suất có thể giảm memory/cost, nhưng semantics:
+Probabilistic data structures can reduce memory/cost, but note their semantics:
 
-- **False positive** có thể làm proof mới bị coi là đã dùng, từ chối request hợp pháp.
-- Tùy cấu trúc/cách triển khai, khả năng xóa, TTL và consistency phân tán khác nhau.
-- Nếu chỉ dùng filter để trả «not seen» thì cần chứng minh **không false negative** trong failure model đã chọn; filter bị mất state hoặc shard sai vẫn có thể tạo false negative thực tế.
+- **False positives** can mark a brand-new proof as already used, rejecting legitimate requests.
+- Depending on the structure and implementation, deletion, TTL support, and distributed consistency vary.
+- If a filter is used only to answer "not seen," you must prove **zero false negatives** under your chosen failure model; state loss or mis-sharding can still create practical false negatives.
 
-Một cách dùng an toàn là **filter như tầng tối ưu**: có thể loại nhanh các trường hợp chắc chắn chưa thấy theo model, còn trường hợp «có thể đã thấy» hỏi authoritative store; hoặc filter được dùng theo chính sách đã chấp nhận false positive rõ ràng. **Không cho một filter local thay thế atomic global uniqueness chỉ vì tiết kiệm RAM**.
+A safe usage is **filter as an optimization layer**: fast-path clearly unseen cases per model while querying the authoritative store on "maybe seen"—or using a filter under a policy that explicitly accepts its false-positive rate. **Never let a local filter replace atomic global uniqueness just to save RAM.**
 
-## 8. Network partitions, crash, retry và trạng thái «không biết đã ghi hay chưa»
+## 8. Network Partitions, Crashes, Retries, and "Unknown Whether Written"
 
-### 8.1. Ba kết quả của `ReserveOnce`
+### 8.1. Three Outcomes of `ReserveOnce`
 
 ```text
 FIRST_USE:
-    store xác nhận reservation duy nhất đã commit đủ theo policy
+    store confirms unique reservation committed per policy
 
 DUPLICATE:
-    store xác nhận key này đã được reserve/consumed
+    store confirms key was already reserved/consumed
 
 UNKNOWN:
     timeout, connection reset, leader changed,
-    failover đang diễn ra hoặc write result mơ hồ
+    failover in progress, or ambiguous write result
 ```
 
-**UNKNOWN không phải FIRST_USE**. Một request có thể đã ghi replay key rồi mất response. Nếu retry lệnh tại cùng authoritative store và thấy DUPLICATE, server không được kết luận chắc «chính request này từng thắng, cho phép business» nếu thiếu một **idempotency/operation identity được ràng buộc và kiểm trạng thái giao dịch**.
+**`UNKNOWN` is not `FIRST_USE`.** A request may have written the replay key and then lost the response. If you retry the command against the same authoritative store and get `DUPLICATE`, the server must not conclude "I definitely won earlier, proceed with business" without a **bound operation/idempotency identity and transaction state check**.
 
-### 8.2. Crash sau reservation nhưng trước business action
+### 8.2. Crash After Reservation Before Business Action
 
 ```mermaid
 sequenceDiagram
@@ -571,62 +571,62 @@ sequenceDiagram
     C->>RS: Request with DPoP proof P1
     RS->>ST: ReserveOnce(jti=J1)
     ST-->>RS: FIRST_USE
-    Note over RS: Pod crash trước khi ghi business
-    C->>RS: Retry với P1 (không đúng cách)
+    Note over RS: Pod crashes before writing business state
+    C->>RS: Retry with P1 (incorrect)
     RS->>ST: ReserveOnce(J1)
     ST-->>RS: DUPLICATE
-    RS-->>C: Từ chối P1 replay
-    Note over C: Client cần proof P2 mới + cùng idempotency key nghiệp vụ
+    RS-->>C: Reject P1 replay
+    Note over C: Client needs new proof P2 + same business idempotency key
 ```
 
-Đây là trade-off an toàn:
+This is a deliberate safety trade-off:
 
-- **Reserve trước business:** không dùng proof cũ hai lần, nhưng request đầu có thể thất bại và client phải tạo proof mới.
-- **Business trước reserve:** có nguy cơ thực hiện action rồi crash trước ghi replay, cho phép phát lại gây side effect thứ hai.
+- **Reserve before business:** prevents reusing an old proof twice, though the first request might fail and require the client to mint a fresh proof.
+- **Business before reserve:** risks executing the action and crashing before writing the replay key, allowing a replay to cause a second side effect.
 
-Vì vậy, **không xóa replay reservation chỉ vì HTTP handler trả 500**. Cần retry contract và idempotency ở business layer.
+Therefore, **do not delete a replay reservation merely because the HTTP handler returned 500**. Use a proper retry contract and business-layer idempotency.
 
-### 8.3. Exactly-once không chỉ có một ý nghĩa
+### 8.3. "Exactly Once" Has More Than One Meaning
 
-Nên phân biệt:
+Distinguish carefully:
 
-1. **At-most-one proof acceptance:** một DPoP proof `jti` chỉ được chấp thuận một lần trong replay domain.
-2. **At-most-one token issuance:** một authorization code/refresh rotation chỉ phát successor hợp lệ theo state machine.
-3. **Exactly-once business effect:** một payment/command không tạo side effect trùng.
+1. **At-most-one proof acceptance:** one DPoP proof `jti` is accepted at most once within its replay domain.
+2. **At-most-one token issuance:** one authorization code / refresh rotation issues a valid successor per its state machine.
+3. **Exactly-once business effect:** one payment/command does not create duplicate side effects.
 
-Một distributed queue thường giao event **at least once**, còn DB unique constraint/inbox/outbox cho phép consumer xử lý **idempotently**. Không cam kết «exactly-once end to end» chỉ vì Kafka hoặc queue có tùy chọn transaction — external HTTP calls, payment providers, email sending và DB khác vẫn có failure boundary riêng.
+A distributed queue usually delivers events **at least once**, while DB unique constraints / inbox / outbox let consumers process **idempotently**. Never promise "end-to-end exactly once" merely because Kafka or a queue has a transaction flag—external HTTP calls, payment providers, emails, and separate DBs each have their own failure boundaries.
 
-### 8.4. Fencing và stale leader
+### 8.4. Fencing and Stale Leaders
 
-Khi owner shard thay đổi, hai nodes có thể cùng tin mình là leader nếu thiếu fencing. Dùng **monotonic leader epoch/fencing token** được kiểm tại authoritative state/side-effect sink:
+When an owner shard moves, two nodes can simultaneously believe they are leader without fencing. Use a **monotonic leader epoch / fencing token** verified at the authoritative state/side-effect sink:
 
 ```text
 Leader A epoch=41
 Failover -> Leader B epoch=42
 
-A cố ghi với epoch=41
-Authoritative store từ chối stale epoch
-B được phép ghi với epoch=42
+A tries to write with epoch=41
+Authoritative store rejects stale epoch
+B is allowed to write with epoch=42
 ```
 
-**Chỉ chạy leader election không đủ** nếu leader cũ vẫn có thể thực hiện side effects sau khi bị mất lease. Business DB/sink cần có cách kiểm fencing khi yêu cầu consistency nghiêm ngặt.
+**Leader election alone is insufficient** if an old leader can still perform side effects after losing its lease. The business DB/sink needs fencing checks when strict consistency is required.
 
-### 8.5. Multi-region availability phải được tuyên bố theo failure model
+### 8.5. Multi-Region Availability Must Be Stated Against a Failure Model
 
-Một thiết kế có thể đảm bảo at-most-once khi một pod chết nhưng **không** khi cả region mất mạng; hoặc bảo đảm khi một vùng lỗi nhưng không khi hai vùng cùng partition/leader split. Hãy ghi rõ trong ADR:
+A design may guarantee at-most-once when a single pod dies, **but not** when an entire region goes offline; or survive one region failing, but not split-brain across two regions. Document in an ADR:
 
-- Failures được giả định (process crash, network partition, AZ loss, region isolation).
-- Consistency được bảo đảm ở key/domain nào.
-- Recovery time và data-loss bounds sau failover.
-- Loại endpoint **không được chấp nhận** khi không có authoritative replay decision.
+- Assumed failure modes (process crash, network partition, AZ loss, region isolation).
+- Which keys/domains have consistency guarantees.
+- Recovery time and data-loss bounds after failover.
+- Which endpoints **refuse requests** when no authoritative replay decision is available.
 
-Không quảng cáo «anti-replay distributed 100%» khi mới kiểm thử happy path.
+Never claim "100% distributed anti-replay" when only the happy path has been tested.
 
-## 9. DPoP trong hệ thống RS phân tán: chữ ký tốt vẫn cần anti-replay state
+## 9. DPoP in a Distributed RS: Valid Signatures Still Need Anti-Replay State
 
-**DPoP (RFC 9449)** là cơ chế sender-constrained access token dựa trên proof JWT, thường dùng ở AS token endpoint và RS. Client giữ private key, ký proof mới theo HTTP request. Token chứa hoặc gắn với confirmation/thumbprint của public key đó, ví dụ `cnf.jkt`.
+**DPoP (RFC 9449)** is a sender-constrained access token mechanism based on proof JWTs, commonly used at the AS token endpoint and RS. The client holds a private key and signs a fresh proof per HTTP request. The token carries or binds to the confirmation/thumbprint of that public key, e.g., `cnf.jkt`.
 
-### 9.1. HTTP request minh họa
+### 9.1. Illustrative HTTP Request
 
 ```http
 POST /payments HTTP/1.1
@@ -639,9 +639,9 @@ Content-Type: application/json
 {"orderId":"order-42","amount":250000,"currency":"VND"}
 ```
 
-Đây là cấu trúc minh họa. Access token, proof, idempotency key là **ba giá trị với vai trò khác nhau**. Không gửi raw token vào URL/log hoặc dùng business idempotency key làm `jti` proof.
+This is an illustrative layout. Access token, proof, and idempotency key are **three values with different roles**. Never put raw tokens in URLs/logs or use a business idempotency key as a proof `jti`.
 
-Một DPoP proof payload có thể chứa:
+A DPoP proof payload may contain:
 
 ```json
 {
@@ -654,35 +654,35 @@ Một DPoP proof payload có thể chứa:
 }
 ```
 
-Đây không phải token thật được ký. Khi request mang access token đến RS, phải kiểm `ath` đúng SHA-256 token theo RFC 9449. `htu` so HTTP URI target theo quy tắc DPoP, **không tự ràng buộc request body hay query**; thanh toán phải có transaction-level checks riêng.
+This is not a real signed token. When a request brings an access token to the RS, verify `ath` equals the SHA-256 of the token per RFC 9449. `htu` matches the target HTTP URI per DPoP rules and **does not automatically bind the request body or query**; payments must enforce separate transaction-level checks.
 
-### 9.2. Những kiểm tra không thể bỏ
+### 9.2. Non-Negotiable Checks
 
-| Kiểm tra | Mục tiêu |
+| Check | Purpose |
 | --- | --- |
-| JOSE `typ=dpop+jwt`, thuật toán bất đối xứng được phép và chữ ký proof | Chỉ chấp nhận proof hợp lệ đúng loại |
-| Public JWK và access token confirmation `cnf.jkt` | Không chấp nhận key do attacker tự tạo cho token bị đánh cắp |
-| `htm` và `htu` | Proof thuộc đúng method/URI đích |
-| `iat` và nonce nếu được yêu cầu | Giới hạn thời gian/pre-computation, chống proof cũ |
-| `ath` tại RS | Proof gắn đúng access token đang trình |
-| `jti` uniqueness tại verifier | Phát hiện nguyên proof bị phát lại |
-| Access token `iss`, `aud`, `typ`/profile, `exp`, `scope` | Token đúng issuer/RS/lifetime/quyền |
-| Owner/tenant/object policy | Người có token/proof vẫn phải có quyền tài nguyên |
+| JOSE `typ=dpop+jwt`, allowed asymmetric algorithm, proof signature | Accept only valid proofs of the proper type |
+| Public JWK and access-token confirmation `cnf.jkt` | Reject keys fabricated by an attacker for a stolen token |
+| `htm` and `htu` | Bind proof to the intended target method/URI |
+| `iat` and `nonce` if required | Limit lifetime/pre-computation, block old proofs |
+| `ath` at RS | Bind proof to the exact access token presented |
+| `jti` uniqueness at verifier | Detect replay of the same proof |
+| Access token `iss`, `aud`, `typ`/profile, `exp`, `scope` | Verify issuer, target RS, lifetime, and granted permissions |
+| Owner/tenant/object policy | Token/proof holder must still be authorized for the resource |
 
-Đối với token opaque, RS có thể lấy confirmation metadata qua introspection đáng tin. DPoP proof **không thay** kiểm token active theo policy, audience/scope hoặc revocation state.
+For opaque tokens, the RS can obtain confirmation metadata via trusted introspection. A DPoP proof **does not replace** verifying that the token is active per policy, audience/scope, or revocation state.
 
-### 9.3. DPoP nonce: giảm thời gian proof có giá trị, không tự biến nó thành one-time
+### 9.3. DPoP Nonce: Shrinks Proof Lifetime Without Automatically Making It One-Time
 
-Server có thể yêu cầu DPoP nonce để client không tạo trước hàng loạt proof có `iat` tùy ý. Tuy nhiên:
+A server can require a DPoP nonce so clients cannot pre-mint batches of proofs with arbitrary `iat`s. However:
 
-- Nonce còn sống có thể được nhiều proof dùng trong thời gian cho phép nếu server thiết kế như vậy.
-- Nếu server không kiểm `jti`, **cùng proof vẫn có thể bị gửi lại** khi nonce còn hợp lệ.
-- Nếu nonce được thiết kế **single-use**, việc tiêu thụ nonce cần **atomic shared state** giống vấn đề replay key.
-- Nonce tự khai từ client không phải sự chứng thực của server.
+- An active nonce can be used by multiple proofs during its validity window if designed that way.
+- If the server skips checking `jti`, **the same proof can still be resent** while the nonce remains valid.
+- If nonces are designed as **single-use**, consuming a nonce requires **atomic shared state**—the exact same problem as replay keys.
+- A client-supplied nonce is not server attestation.
 
-**Nonce hay timestamp chỉ giới hạn cửa sổ tấn công; tính duy nhất trong cửa sổ vẫn cần cơ chế phù hợp với RFC/profile.**
+**Nonces or timestamps only bound the attack window; uniqueness within that window still requires an RFC/profile-compliant mechanism.**
 
-### 9.4. URI qua reverse proxy phải đáng tin
+### 9.4. URIs Behind a Reverse Proxy Must Be Trusted
 
 ```text
 Public request:
@@ -692,21 +692,21 @@ Backend request:
     http://payments-pod:8080/payments
 ```
 
-Verifier cần biết **URI bên ngoài thực mà client ký**, không xây `htu` từ `X-Forwarded-Host` do Internet caller có thể giả. Gateway phải xóa/ghi đè forwarded headers không được tin, truyền context đáng tin xuống RS. Nếu RS kiểm ở gateway và backend chỉ dùng verified principal, cần thiết kế đường truy cập nội bộ không cho attacker bypass gateway hoặc giả headers.
+The verifier needs **the real external URI that the client signed**, not an `htu` constructed from `X-Forwarded-Host` spoofable by Internet callers. The gateway must strip/overwrite untrusted forwarded headers and pass trusted context to the RS. If the RS checks at the gateway and the backend trusts a verified principal, isolate internal routes so attackers cannot bypass the gateway or forge headers.
 
-### 9.5. mTLS-bound token giải bài toán khác
+### 9.5. mTLS-Bound Tokens Solve a Different Problem
 
-Với **RFC 8705**, AS có thể cấp access token bound với TLS client certificate, ví dụ `cnf.x5t#S256`. RS hoặc gateway đã tin xác minh certificate thực trong mTLS handshake và so token binding.
+Under **RFC 8705**, the AS can issue an access token bound to a TLS client certificate, e.g., `cnf.x5t#S256`. The RS or trusted gateway verifies the actual certificate during the mTLS handshake and matches the token binding.
 
-**Ưu điểm:** bản sao token đơn thuần thường không đủ để trình lại nếu attacker không có private key của certificate. **Nhược điểm:** bảo vệ token *string theft* chứ **không cấm client hợp pháp gửi cùng transaction hai lần**; nếu certificate key cũng bị chiếm thì attacker vẫn có thể tạo requests.
+**Pros:** a copied token string alone cannot be replayed without the certificate's private key. **Cons:** mitigates token *string theft*, **does not stop a legitimate client from sending the same transaction twice**; if the certificate key is also compromised, an attacker can still make requests.
 
-DPoP `jti` giúp chống replay **cùng proof**; mTLS chứng minh sở hữu certificate tại connection. Cả hai vẫn cần authorization và business idempotency.
+DPoP `jti` prevents replaying **the same proof**; mTLS proves certificate possession at the connection layer. Both still require authorization and business idempotency.
 
-## 10. Java pseudocode: verifier RS phân tán, không fail-open
+## 10. Java Pseudocode: Distributed RS Verifier Without Fail-Open
 
-Các API bên dưới là **pseudocode mô tả trách nhiệm**, không phải Spring Security classes có sẵn. Production cần thư viện OAuth/JOSE/DPoP đã kiểm thử, HTTP request normalization chính xác, trusted issuer/JWKS metadata và xử lý exceptions theo framework.
+The APIs below are **responsibility-illustrating pseudocode**, not ready-made Spring Security classes. Production requires battle-tested OAuth/JOSE/DPoP libraries, accurate HTTP request normalization, trusted issuer/JWKS metadata, and framework-native exception handling.
 
-### 10.1. Kết quả replay store phải là ba trạng thái
+### 10.1. Replay Store Outcome Must Be Three-State
 
 ```java
 enum ReservationOutcome {
@@ -725,9 +725,9 @@ interface DistributedReplayStore {
 }
 ```
 
-Không có giá trị `ALLOW_BY_DEFAULT`. `UNAVAILABLE` nghĩa là **chưa có kết luận đủ tin về one-time**, không phải `FIRST_USE`.
+There is no `ALLOW_BY_DEFAULT`. `UNAVAILABLE` means **uniqueness has not been reliably established**, never `FIRST_USE`.
 
-### 10.2. Bộ kiểm tra DPoP theo request
+### 10.2. Per-Request DPoP Verifier
 
 ```java
 VerifiedPrincipal verifyDpopApiRequest(
@@ -735,12 +735,12 @@ VerifiedPrincipal verifyDpopApiRequest(
     TrustedRouteContext trustedContext,
     Deadline deadline
 ) {
-    // Trusted context do router/issuer registration quyết định.
+    // Trusted context is determined by router/issuer registration.
     String rawAccessToken =
         request.requireAuthorizationScheme("DPoP");
 
     // JWT: verify signature/issuer/audience/typ/exp/claims.
-    // Opaque: introspection active + metadata đủ cho RS policy.
+    // Opaque: introspection active + sufficient metadata for RS policy.
     VerifiedAccessToken token = accessTokenVerifier.verify(
         rawAccessToken,
         trustedContext.expectedIssuer(),
@@ -784,7 +784,7 @@ VerifiedPrincipal verifyDpopApiRequest(
         c.jti()
     );
 
-    // Lệnh reserve phải atomic ở authoritative store.
+    // Reservation must be atomic at the authoritative store.
     ReservationOutcome outcome = replayStore.reserveOnce(
         trustedContext.replayNamespace(),
         replayKey,
@@ -801,23 +801,23 @@ VerifiedPrincipal verifyDpopApiRequest(
             throw dependencyUnavailable("replay_state_unavailable");
     }
 
-    // Việc proof là first-use không thay các kiểm tra quyền.
+    // Proof being first-use does not replace permission checks.
     tokenPolicy.requireScope(token, request.requiredScope());
     senderPolicy.requireTokenActiveAccordingToPolicy(token);
     return VerifiedPrincipal.from(token);
 }
 ```
 
-**Quan trọng:**
+**Important:**
 
-1. `replayWindow.retentionDeadline` phải bao trùm **toàn bộ khoảng proof có thể được verifier chấp nhận**, kể cả clock tolerance; không nhận TTL tùy ý từ client.
-2. Replay store có thể **đã ghi key nhưng trả timeout**. Server không suy đó là FIRST_USE; trả UNAVAILABLE/fail closed.
-3. Một proof đã reserve có thể bị từ chối ở bước scope/authorization sau; **không gỡ reservation** để tái dùng proof.
-4. Có thể tối ưu thứ tự để kiểm scope/token trước khi reserve, miễn không thực hiện side effect và vẫn bảo đảm mỗi proof được consumed theo policy.
-5. Tránh chấp nhận attacker-supplied `jku`/`x5u`/issuer URL để tải key hoặc introspection vào host tùy ý.
-6. **Không log** raw access token, DPoP proof, public JWK fingerprint dưới dạng public tracking ID nếu không có privacy policy.
+1. `replayWindow.retentionDeadline` must cover **the full interval during which a verifier could accept the proof**, including clock tolerance; never accept arbitrary client-supplied TTLs.
+2. The replay store might **have written the key yet returned a timeout**. The server must not assume `FIRST_USE`; return `UNAVAILABLE`/fail closed.
+3. A reserved proof may still be rejected at later scope/authorization checks; **do not clear the reservation** to let the proof be reused.
+4. You may optimize order to check scope/token before reserving, provided no side effect occurs and each proof is still consumed per policy.
+5. Never accept attacker-supplied `jku`/`x5u`/issuer URLs to fetch keys or perform introspection against arbitrary hosts.
+6. **Do not log** raw access tokens, DPoP proofs, or public JWK fingerprints as public tracking IDs without a privacy policy.
 
-### 10.3. Backend nghiệp vụ vẫn cần idempotency
+### 10.3. Business Backend Still Needs Idempotency
 
 ```java
 PaymentResult createPayment(
@@ -829,7 +829,7 @@ PaymentResult createPayment(
         principal.subject(), principal.tenant(), command.orderId()
     );
 
-    // Business dedup key không phải DPoP proof jti.
+    // Business dedup key is not the DPoP proof jti.
     PaymentKey key = PaymentKey.of(
         principal.subject(),
         principal.tenant(),
@@ -845,11 +845,11 @@ PaymentResult createPayment(
 }
 ```
 
-Nếu payment provider bên ngoài chỉ cung cấp at-least-once HTTP API, **business `exactly once` phải được diễn giải theo idempotency keys/transaction state của cả hệ thống**, không tự tin chỉ vì local ledger có unique constraint.
+If an external payment provider offers only an at-least-once HTTP API, **business `exactly once` must be understood in terms of idempotency keys/transaction state across the whole system**, not merely assuming a local ledger unique constraint suffices.
 
-### 10.4. Giao diện fail closed và response API
+### 10.4. Fail-Closed Interface and API Response
 
-Khi replay store unavailable, trả lỗi dependency phù hợp, ví dụ `503 Service Unavailable`, **không thực thi business effect**. Khi proof thực sự trùng, từ chối theo DPoP/Bearer error semantics của endpoint. **Không trả toàn bộ `jti`, key hoặc trạng thái nội bộ** cho caller, để tránh rò correlation.
+When the replay store is unavailable, return an appropriate dependency error such as `503 Service Unavailable` **with no business side effect**. When the proof genuinely duplicates, reject per the endpoint's DPoP/Bearer error semantics. **Never return the full `jti`, key, or internal state** to callers to avoid leaking correlation metadata.
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -864,13 +864,13 @@ Retry-After: 2
 }
 ```
 
-`Retry-After: 2` là ví dụ, không phải giá trị chuẩn. Client cần retry **với proof mới**, **giữ business idempotency key cũ**, và backoff/cap attempts.
+`Retry-After: 2` is an example, not a standard value. Clients should retry **with a fresh proof**, **keeping the same business idempotency key**, using backoff and attempt caps.
 
-## 11. Refresh token rotation trên nhiều AS pods
+## 11. Refresh Token Rotation Across Multiple AS Pods
 
-**Refresh token rotation** là bài toán trạng thái bền hơn DPoP replay window. AS phát `R2` khi tiêu thụ `R1`; nếu `R1` được trình lại, AS phát hiện reuse và có thể revoke toàn bộ token family theo policy.
+**Refresh token rotation** is a more durable state problem than the DPoP replay window. The AS issues `R2` while consuming `R1`; if `R1` is re-presented, the AS detects reuse and may revoke the entire token family per policy.
 
-### 11.1. Không để mỗi AS instance giữ token family riêng
+### 11.1. Never Let Each AS Instance Hold Its Own Token Family State
 
 ```mermaid
 sequenceDiagram
@@ -880,11 +880,11 @@ sequenceDiagram
     participant DB as Shared Grant DB
 
     C->>A: refresh R1
-    C->>B: refresh R1 (request khác)
+    C->>B: refresh R1 (another request)
     par Pod A
         A->>DB: Lock family + CAS R1 ACTIVE->CONSUMED
         DB-->>A: 1 row updated
-        A->>DB: Persist successor R2 trong transaction
+        A->>DB: Persist successor R2 in transaction
     and Pod B
         B->>DB: Lock family + CAS R1 ACTIVE->CONSUMED
         DB-->>B: R1 already CONSUMED / no update
@@ -893,26 +893,26 @@ sequenceDiagram
     B-->>C: invalid_grant / reuse policy
 ```
 
-Nếu A và B dùng hai grant DB eventual-consistency độc lập, cả hai có thể phát successors. **Một AS cluster phải có authority đủ nhất quán cho một token family**, hoặc không xử lý refresh khi mất authority.
+If A and B read from two independent eventually consistent grant DBs, both can issue successors. **An AS cluster must have a sufficiently consistent authority for a token family**, or refuse refreshes when authority is lost.
 
-### 11.2. State machine
+### 11.2. State Machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Active: Phát R1
-    Active --> Consumed: Đổi R1 thành công, cấp R2
-    Active --> Expired: Hết hạn
+    [*] --> Active: Issue R1
+    Active --> Consumed: Successfully exchange R1, issue R2
+    Active --> Expired: Expired
     Active --> Revoked: Admin/user revoke
-    Consumed --> ReuseDetected: R1 xuất hiện lần nữa
-    ReuseDetected --> FamilyRevoked: Policy revoke family
+    Consumed --> ReuseDetected: R1 appears again
+    ReuseDetected --> FamilyRevoked: Policy revokes family
     FamilyRevoked --> [*]
     Expired --> [*]
     Revoked --> [*]
 ```
 
-**Không có cách từ một request reuse duy nhất biết chắc requester nào là attacker.** Trình lại R1 có thể do attacker, do client retry sau timeout hoặc hai workers cùng refresh sai concurrency. Phản ứng của AS cần theo security policy; không vì UX mà cho R1 tiếp tục được dùng vô hạn.
+**There is no way from a single reuse request to be sure which requester is the attacker.** Re-presenting R1 can stem from an attacker, a client retrying after timeout, or two workers racing on refresh. The AS response must follow security policy; never let UX convenience allow infinite reuse of R1.
 
-### 11.3. Java pseudocode: transaction và quyết định reuse
+### 11.3. Java Pseudocode: Transaction and Reuse Decision
 
 ```java
 RefreshOutcome refreshWithRotation(
@@ -963,87 +963,87 @@ RefreshOutcome refreshWithRotation(
 }
 ```
 
-Đây là **pseudocode**, không thể copy trực tiếp để tự triển khai OAuth AS an toàn. Hệ thống thật cần:
+This is **pseudocode** and cannot be copied verbatim to build a secure OAuth AS. A real system needs:
 
-- Client authentication cho confidential client; public client ID không phải secret.
-- Binding sender/client/grant/subject và quyền scope; không mở scope khi refresh.
-- Absolute/idle expiry, revocation, reuse detection, token family lineage.
-- Token hash/HMAC lookup và encryption/storage không lộ refresh token.
-- Tất cả updates cần commit đúng; không **throw exception khiến transaction rollback cả state revoke**.
-- Token response và transaction durability phải có failure semantics rõ; không hứa exactly-once delivery cho HTTP response.
-- Nếu refresh token family vừa bị revoke ở transaction khác, transaction phát R2 không được dùng snapshot stale để hồi sinh grant.
+- Client authentication for confidential clients; public client IDs are not secrets.
+- Sender/client/grant/subject binding and scope checks; never escalate scopes on refresh.
+- Absolute/idle expiry, revocation, reuse detection, and token family lineage.
+- Token hash/HMAC lookup and encryption/storage that never expose refresh tokens.
+- Proper transaction commit handling; never **throw an exception that rolls back the revocation state updates**.
+- Clear failure semantics between token responses and transaction durability; never promise exactly-once HTTP response delivery.
+- If the refresh token family was just revoked in another transaction, the R2 issuance transaction must never read a stale snapshot and resurrect the grant.
 
-### 11.4. Trade-off của client single-flight và AS strict rotation
+### 11.4. Trade-Off Between Client Single-Flight and Strict AS Rotation
 
-Với một BFF nhiều pod, **client cũng phải serialize refresh** cho một token family:
+With a multi-pod BFF, **the client must also serialize refreshes** for a token family:
 
 ```text
 RP Pod A sees access token expiring -> refresh R1
 RP Pod B sees access token expiring -> refresh R1
 ```
 
-Nếu AS thực thi strict one-time, một request sẽ thất bại/reuse. **Giải pháp tốt nhất** là single-flight refresh trên shared session state, lock/lease đủ an toàn và **CAS trước khi lưu token kế nhiệm**. Không «chữa» bằng cách mở rộng cửa sổ reuse vô hạn tại AS.
+If the AS enforces strict single-use, one request will fail/trigger reuse. **The best solution** is single-flight refresh over shared session state, reliable locks/leases, and **CAS before storing the successor token**. Never "fix" this by widening the AS reuse window indefinitely.
 
-Nếu AS cấp grace/idempotent retry theo provider-specific policy, client có thể dùng theo contract; đó không phải bảo đảm mặc định của RFC 6749/9700.
+If an AS provides a grace/idempotent-retry window under a provider-specific policy, clients may use it per contract; that is not a default guarantee of RFC 6749/9700.
 
-### 11.5. Logout và refresh race
+### 11.5. Logout and Refresh Race
 
 ```text
-t0  Refresh R1 bắt đầu
-t1  User logout -> session/grant revoked
-t2  Response R2 về BFF
+t0  Refresh R1 starts
+t1  User logs out -> session/grant revoked
+t2  Response R2 returns to BFF
 ```
 
-BFF phải đối chiếu session version/epoch **sau khi nhận response, trước khi lưu R2**; AS phải kiểm grant state ngay tại issuance. Không cho một refresh response đến muộn tạo lại session đã logout hoặc resurrect refresh family.
+The BFF must check the session version/epoch **after receiving the response, before storing R2**; the AS must check grant state at issuance time. Never let a late-arriving refresh response recreate a logged-out session or resurrect a refresh family.
 
-## 12. Authorization code, OIDC nonce và one-time callback khi client chạy nhiều pod
+## 12. Authorization Code, OIDC Nonce, and One-Time Callbacks in Multi-Pod Clients
 
-### 12.1. Authorization code do AS tiêu thụ
+### 12.1. Authorization Code Consumed by the AS
 
-Code K của Authorization Code Flow phải:
+An Authorization Code Flow code K must:
 
-- Có TTL ngắn, dùng một lần.
-- Gắn `client_id`, `redirect_uri` và PKCE `code_challenge`.
-- Được token endpoint đổi bằng `code_verifier` đúng, cùng client authentication khi cần.
-- Có state một lần dùng để không cấp hai token thành công từ cùng K.
+- Have a short TTL and single use.
+- Bind `client_id`, `redirect_uri`, and PKCE `code_challenge`.
+- Be exchanged at the token endpoint with the matching `code_verifier`, plus client authentication when applicable.
+- Track single-use state so two successful token responses cannot be issued from the same K.
 
-Trong AS cluster, consumed status của K cần được **chia sẻ và atomic**. Nếu chỉ Pod A biết K đã dùng thì attacker có thể thử K ở Pod B. Một DB transactional/conditional consume trên K phù hợp hơn local cache.
+In an AS cluster, K's consumed status must be **shared and atomic**. If only Pod A knows K was used, an attacker can try K at Pod B. A transactional/conditional DB consume on K fits far better than a local cache.
 
-### 12.2. OIDC `state` và `nonce` là correlation khác nhau
+### 12.2. OIDC `state` and `nonce` Serve Different Correlations
 
-`state` ràng buộc authorization response với browser/RP transaction, chống login CSRF và mix-up. `nonce` ràng buộc ID token với Authentication Request nếu được gửi; RP cần so `nonce` trong ID token đã xác minh với transaction.
+`state` binds the authorization response to the browser/RP transaction, mitigating login CSRF and mix-up. `nonce` binds the ID token to the Authentication Request when sent; the RP must compare the `nonce` in the verified ID token with the transaction.
 
-Trong RP nhiều pod:
+In a multi-pod RP:
 
-- Transaction store phải được chia sẻ hoặc có cơ chế state độc lập đủ an toàn.
-- `state`/`nonce`/PKCE verifier phải có TTL, one-time consumption và session binding.
-- Callback đến Pod B dù request bắt đầu ở Pod A vẫn phải được xác minh đúng.
-- Không đọc ID token cũ từ browser rồi «nhận lại» chỉ vì signature valid.
-- Không nhầm `nonce` OIDC với DPoP nonce; chúng là các giao thức, vai trò và trust boundaries khác nhau.
+- The transaction store must be shared or use a sufficiently secure self-contained state mechanism.
+- `state`/`nonce`/PKCE verifier must have TTLs, one-time consumption, and session binding.
+- Callbacks hitting Pod B after starting on Pod A must still validate properly.
+- Never read an old ID token from the browser and "re-accept" it just because its signature is valid.
+- Never confuse OIDC `nonce` with DPoP nonce; they belong to different protocols, roles, and trust boundaries.
 
-### 12.3. Callback timeout sau consume
+### 12.3. Callback Timeout After Consumption
 
-Nếu RP consume `state`/authorization transaction rồi gọi AS token endpoint và gặp timeout, retry callback nguyên xi có thể bị từ chối bởi chính RP (state đã dùng), đồng thời code K có thể đã consumed tại AS. Đây là hành vi **ưu tiên chống replay**, không phải bằng chứng client implementation sai. Cần flow khởi tạo authorization mới hoặc recovery contract cụ thể, tránh tự phục hồi callback cũ như active.
+If the RP consumes `state`/the authorization transaction, calls the AS token endpoint, and hits a timeout, retrying the exact callback may be rejected by the RP itself (`state` already used), while code K may already be consumed at the AS. This is **anti-replay-first behavior**, not proof of a broken client implementation. Provide a clean restart-authorization flow or explicit recovery contract rather than reviving an old callback as active.
 
-### 12.4. Device Authorization Grant không phải token one-time ở mọi bước
+### 12.4. Device Authorization Grant Is Not One-Time at Every Step
 
-Trong **RFC 8628**, client **được poll bằng `device_code` nhiều lần khi authorization vẫn pending**, tuân `interval` và `slow_down`. Nếu đánh dấu device code consumed ở poll đầu, hệ thống phá flow. Nhưng **sau khi token đã được cấp thành công**, cùng device code không được mint thêm token trái policy.
+Under **RFC 8628**, clients **poll repeatedly using `device_code` while authorization is pending**, respecting `interval` and `slow_down`. Marking the device code consumed on the first poll breaks the flow. However, **once tokens have been issued successfully**, the same device code must not mint additional tokens against policy.
 
-**Mỗi credential có state machine riêng**. Không lấy rule «DPoP proof `jti` one-time» áp thẳng cho device_code pending, bearer access token hay session cookie.
+**Each credential has its own state machine.** Do not apply the "one-time DPoP proof `jti`" rule blindly to pending `device_code`s, bearer access tokens, or session cookies.
 
-## 13. Sự khác nhau giữa replay protection, token revocation và business idempotency
+## 13. Differences Between Replay Protection, Token Revocation, and Business Idempotency
 
-Ba yêu cầu này thường xuất hiện trong cùng một API nhưng giải quyết các câu hỏi khác nhau:
+These three requirements often appear in the same API yet answer different questions:
 
-| Lớp | Câu hỏi | Trạng thái/thao tác | Rủi ro khi nhầm |
+| Layer | Question | State/operation | Risk if confused |
 | --- | --- | --- | --- |
-| **Replay protection** | Proof/code/token one-time này đã dùng chưa? | Atomic `ReserveOnce`/consume | Hai yêu cầu cùng được coi first-use |
-| **Token validation/revocation** | Credential hiện còn active, đúng RS/issuer/scope không? | JWT verify/introspection/denylist/grant state | Nhận token đã revoke hoặc sai audience |
-| **Business idempotency** | Ý định thanh toán/lệnh nghiệp vụ này đã được commit chưa? | Unique idempotency key + transaction ledger | Double-charge/double-order |
+| **Replay protection** | Has this one-time proof/code/token already been used? | Atomic `ReserveOnce`/consume | Two requests both treated as first-use |
+| **Token validation/revocation** | Is the credential currently active and valid for RS/issuer/scope? | JWT verify / introspection / denylist / grant state | Accepting revoked or wrong-audience tokens |
+| **Business idempotency** | Has this payment intent/business command already committed? | Unique idempotency key + transaction ledger | Double-charging / double-ordering |
 
-Một access token còn active **không chứng minh DPoP proof chưa bị dùng**. Một proof DPoP mới **không chứng minh payment chưa được tạo**. Một idempotency key đúng **không xác thực caller**.
+An active access token **does not prove a DPoP proof is unused**. A fresh DPoP proof **does not prove a payment was not already created**. A valid idempotency key **does not authenticate the caller**.
 
-### 13.1. Lớp business cần unique key riêng
+### 13.1. Business Layer Needs Its Own Unique Key
 
 ```http
 POST /payments HTTP/1.1
@@ -1056,16 +1056,16 @@ Content-Type: application/json
 {"orderId":"order-42","amount":250000,"currency":"VND"}
 ```
 
-Client retry hợp lệ sau HTTP timeout:
+Valid client retry after HTTP timeout:
 
 ```text
-Access token T:      vẫn có thể dùng
-DPoP proof:          phải tạo P3 mới, jti mới
-Payment intent/key:  giữ nguyên "pay-order-42-attempt-1"
-Business payload:    giữ nguyên về ngữ nghĩa
+Access token T:      may remain the same
+DPoP proof:          must mint new P3, new jti
+Payment intent/key:  keep "pay-order-42-attempt-1"
+Business payload:    keep semantically identical
 ```
 
-RS vẫn kiểm token/proof/owner/tenant/amount mỗi request. Business service dùng một key kiểu:
+The RS still validates token/proof/owner/tenant/amount on every request. The business service uses a key such as:
 
 ```text
 BusinessKey = (
@@ -1076,9 +1076,9 @@ BusinessKey = (
 )
 ```
 
-và lưu **payload fingerprint** để phát hiện cùng key nhưng body/số tiền/người nhận khác. Một key do client tự đặt nhưng không ràng buộc subject/tenant có thể gây collision/IDOR hoặc làm user A đọc response của user B.
+and stores a **payload fingerprint** to catch the same key reused with a different body/amount/recipient. A client-chosen key not scoped to subject/tenant can cause collisions/IDOR or let user A read user B's response.
 
-### 13.2. Transaction atomic với ledger
+### 13.2. Atomic Transaction with the Ledger
 
 ```sql
 CREATE TABLE payment_intent (
@@ -1093,17 +1093,17 @@ CREATE TABLE payment_intent (
 );
 ```
 
-**Cần xác minh quyền trước khi để user đọc response của một idempotency key đã tồn tại.** Dựa trên unique constraint cùng transaction, hệ thống có thể chỉ tạo một payment intent cho key, nhưng một payment provider bên ngoài vẫn cần **provider idempotency token hoặc outbox/reconciliation**.
+**Verify permissions before letting a user read the response of an existing idempotency key.** Using a unique constraint in the same transaction ensures the system creates at most one payment intent for the key, while an external payment provider still needs **provider idempotency tokens or outbox/reconciliation**.
 
-### 13.3. Mô hình inbox/outbox cho sự kiện phát lại
+### 13.3. Inbox/Outbox Pattern for Replayed Events
 
-Một event consumer có thể nhận cùng `event_id` nhiều lần từ queue. Để tránh xử lý trùng:
+An event consumer may receive the same `event_id` multiple times from a queue. To avoid duplicate processing:
 
-1. Transaction đọc/insert `event_id` vào durable inbox theo unique key.
-2. Áp dụng business state change trong cùng transaction nếu có thể.
-3. Ghi outbox event/side-effect intent cùng transaction.
-4. Worker gửi tới downstream với idempotency key ổn định; nhận ACK và đánh dấu delivered.
-5. Retry là bình thường; consumer downstream cũng cần dedup nếu delivery at least once.
+1. Transactionally read/insert `event_id` into a durable inbox under a unique key.
+2. Apply business state changes in the same transaction when possible.
+3. Write the outbox event/side-effect intent in the same transaction.
+4. Worker dispatches to downstream with a stable idempotency key, receives ACK, and marks delivered.
+5. Retries are normal; downstream consumers must also deduplicate under at-least-once delivery.
 
 ```mermaid
 sequenceDiagram
@@ -1116,7 +1116,7 @@ sequenceDiagram
     C->>DB: Transaction: INSERT inbox(E1) + update state + outbox
     DB-->>C: Committed
     C-->>Q: ACK
-    Q->>C: E1 lại do retry/duplicate
+    Q->>C: E1 again via retry/duplicate
     C->>DB: INSERT inbox(E1)
     DB-->>C: Unique conflict/already processed
     C-->>Q: ACK idempotently
@@ -1124,136 +1124,136 @@ sequenceDiagram
     D-->>DB: ACK / safe retry
 ```
 
-**Không gọi việc queue chỉ giao ít nhất một lần là «exactly-once processing» nếu downstream side effect có thể được thực thi hai lần.** Exactly-once business outcome phải được thiết kế và kiểm thử trên toàn bộ các ranh giới cần thiết.
+**Never label an at-least-once queue as "exactly-once processing" if downstream side effects can still happen twice.** Exactly-once business outcomes must be designed and tested across all necessary boundaries.
 
-## 14. Chọn policy fail-closed, degraded mode và độ sẵn sàng
+## 14. Choosing Fail-Closed Policy, Degraded Mode, and Availability
 
-### 14.1. Mặc định: fail closed tại điểm quyết định bảo mật
+### 14.1. Default: Fail Closed at Security Decision Points
 
-Đối với một API yêu cầu DPoP proof uniqueness, khi authoritative replay store không sẵn sàng thì verifier **không thể xác nhận proof này là lần đầu**. Quy tắc an toàn:
+For an API requiring DPoP proof uniqueness, when the authoritative replay store is unavailable, the verifier **cannot establish that this proof is first-seen**. Safe rule:
 
 ```text
 ReplayStoreOutcome = UNAVAILABLE
-    -> Không thực thi endpoint protected
-    -> Trả dependency error/503 theo API contract
-    -> Alert, throttle/backoff, không cập nhật "seen" giả
+    -> Do not execute protected endpoint
+    -> Return dependency error/503 per API contract
+    -> Alert, throttle/backoff, do not write fake "seen" state
 ```
 
-**Đừng bắt exception rồi return `true`.** Fail-open khiến outage của replay store trở thành thời điểm attacker có thể gửi lại proof.
+**Never catch an exception and return `true`.** Failing open turns a replay-store outage into an open window for attackers to replay proofs.
 
-### 14.2. Có phải mọi request đều phải ngừng?
+### 14.2. Does Every Request Have to Stop?
 
-**Không.** Phân loại workload:
+**No.** Classify workloads:
 
-| Loại tác vụ | Replay guarantee cần thiết | Hành vi khi không có store/quorum |
+| Workload type | Required replay guarantee | Behavior without store/quorum |
 | --- | --- | --- |
-| Public status/documentation không cần token | Không áp token proof | Tiếp tục phục vụ phần public độc lập |
-| Đọc dữ liệu công khai | Không cần private authorization | Có thể tiếp tục không dùng protected session |
-| Đọc hồ sơ cá nhân | Cần token/sender validation và policy freshness | Mặc định fail closed; cache có proof đủ tin theo thiết kế |
-| Chỉnh sửa hồ sơ | Phải bảo vệ resource và chống duplicate nguy hiểm | Fail closed hoặc queue lệnh chưa commit theo contract |
-| Thanh toán/hoàn tiền | One-time/transaction authorization và idempotency | Fail closed; không tạo side effect |
-| Cấp quyền/admin/rotate key | Safety ưu tiên | Fail closed, cần authoritative authorization |
-| Event analytics không có side effect tài chính | Dedup có thể eventual nếu business chấp nhận | Có thể quarantine/reconcile, không gọi là strict anti-replay |
+| Public status/docs requiring no token | No token proof applied | Continue serving public parts independently |
+| Reading public data | No private authorization required | Can continue without protected sessions |
+| Reading personal profile | Needs token/sender validation and fresh policy | Fail closed by default; cached evidence only if trusted per design |
+| Editing profile | Must protect resources and block dangerous duplicates | Fail closed or queue uncommitted commands per contract |
+| Payments/refunds | One-time/transaction authorization and idempotency | Fail closed; create no side effects |
+| Granting roles / admin / rotating keys | Safety takes priority | Fail closed; require authoritative authorization |
+| Analytics events with no financial side effect | Deduplication may be eventual if business accepts it | Can quarantine/reconcile; do not call it strict anti-replay |
 
-**Không dùng HTTP method làm thước đo duy nhất.** Một `GET` tải dữ liệu y tế/tài chính nhạy cảm có thể nguy hiểm hơn một `POST` thay tùy chọn giao diện.
+**Never use the HTTP method as the sole gauge.** A `GET` downloading sensitive medical/financial records can be more dangerous than a `POST` changing a UI preference.
 
-### 14.3. Degraded mode nên **giảm chức năng**, không «bỏ xác thực»
+### 14.3. Degraded Mode Should **Reduce Functionality**, Not "Skip Authentication"
 
-Ví dụ một dashboard có phần public và private:
+For example, a dashboard with public and private sections:
 
-- Khi replay verifier/AS unreachable, server có thể trả phần **public** không liên quan token.
-- Không được trả dữ liệu private từ cache của user khác hoặc cho qua bearer không verify.
-- Các thao tác thay đổi business state phải bị khóa/queue theo contract.
-- Trạng thái dịch vụ phải được báo rõ là **authorization dependency degraded**, không giả `invalid_token`.
+- When the replay verifier/AS is unreachable, the server may serve the **public** parts unrelated to tokens.
+- Never serve private data from another user's cache or accept unverified bearer tokens.
+- Business-state mutations must be blocked/queued per contract.
+- Service status must be reported clearly as **authorization dependency degraded**, not falsely as `invalid_token`.
 
-### 14.4. Ngoại lệ «availability-first» cần công bố rủi ro
+### 14.4. "Availability-First" Exceptions Require Explicit Risk Sign-Off
 
-Một sản phẩm có thể chấp nhận xử lý event analytics ít nhạy cảm theo **eventual deduplication** trong lúc partition, rồi chạy reconciliation để bỏ duplicates. Đó là **quyết định nghiệp vụ** chấp nhận duplicates, không phải bằng chứng hệ thống chống replay hoàn chỉnh.
+A product might accept processing low-sensitivity analytics events with **eventual deduplication** during a partition and run reconciliation later to drop duplicates. That is a **business decision** accepting duplicates, not proof of complete replay protection.
 
-Nếu exception cho một đường API private có yêu cầu replay protection, cần security risk owner phê duyệt rõ:
+If granting an exception for a private API path requiring replay protection, require explicit approval from the security risk owner covering:
 
-- Loại request nào được nhận trong degraded mode và những quyền nào bị cắt bỏ?
-- Bằng chứng bảo mật nào vẫn phải kiểm đầy đủ?
-- Tối đa bao lâu, bao nhiêu request, mức tổn thất chấp nhận?
-- Cơ chế phát hiện/rollback/compensation sau sự cố?
-- Chuyển về fail-closed khi vượt giới hạn?
+- Which request types are permitted in degraded mode and which privileges are stripped?
+- Which security proofs must still be verified in full?
+- Maximum duration, request count, and acceptable loss threshold?
+- Post-incident detection, rollback, and compensation mechanisms?
+- Automatic fallback to fail-closed once limits are exceeded?
 
-**Không dùng «rủi ro thấp» làm lý do mặc định accept token chưa được xác minh**. Giảm bảo đảm one-time chỉ có thể chấp nhận khi policy riêng thực sự cho phép và không mâu thuẫn giao thức/đòi hỏi bảo mật của endpoint.
+**Never cite "low risk" as a blanket excuse to accept unverified tokens.** Relaxing one-time guarantees is permissible only when explicit policy allows it and it does not conflict with the endpoint's protocol/security requirements.
 
-### 14.5. Bảng quyết định khi có sự cố
+### 14.5. Incident Decision Table
 
-| Trạng thái | Từ store/AS biết gì? | Có thể xử lý protected action? |
+| State | What is known from store/AS? | May protected action proceed? |
 | --- | --- | --- |
-| `FIRST_USE` sau commit đủ tin | Proof mới theo replay policy | Chỉ sau khi đủ token/sender/authorization/business checks |
-| `DUPLICATE` đã xác minh | Proof/one-time token đã dùng | Không xử lý lần nữa |
-| `UNAVAILABLE` | Không rõ key đã ghi hay chưa | **Không** đối với strict one-time API |
-| `ACTIVE` từ token introspection | Token còn active theo AS/metadata | Chưa đủ: DPoP proof và resource auth riêng |
-| `INACTIVE` | AS xác nhận token không active | Từ chối |
-| `JWT local valid` | Signature/claims đúng, revocation state chưa chắc | Chỉ theo policy offline chấp nhận; không tự chứng minh proof one-time |
+| `FIRST_USE` after trusted commit | Fresh proof per replay policy | Only after all token/sender/authorization/business checks pass |
+| Verified `DUPLICATE` | Proof/one-time token already used | Do not process again |
+| `UNAVAILABLE` | Unknown whether key was written | **No** for strict one-time APIs |
+| `ACTIVE` from token introspection | Token active per AS/metadata | Insufficient alone: DPoP proof and resource auth are separate |
+| `INACTIVE` | AS confirms token is inactive | Reject |
+| `JWT local valid` | Signature/claims valid, revocation state uncertain | Only per accepted offline policy; does not prove proof is one-time |
 
-## 15. Latency budget, circuit breaker và bảo vệ replay store khỏi DoS
+## 15. Latency Budgets, Circuit Breakers, and Protecting the Replay Store from DoS
 
-### 15.1. Latency budget minh họa
+### 15.1. Illustrative Latency Budget
 
-Một API có deadline 500 ms có thể cần chia budget:
+An API with a 500 ms deadline might allocate its budget as follows:
 
 ```text
 API overall request deadline:          500 ms
-JWT/DPoP signature+claims validation:  15 ms  (ví dụ)
-Replay store reservation budget:       80 ms  (ví dụ)
-Business DB/transaction budget:       300 ms  (ví dụ)
-Serialization/transport reserve:      105 ms  (ví dụ)
+JWT/DPoP signature+claims validation:  15 ms  (example)
+Replay store reservation budget:       80 ms  (example)
+Business DB/transaction budget:       300 ms  (example)
+Serialization/transport reserve:      105 ms  (example)
 ```
 
-**Các con số chỉ minh họa**, không phải giá trị RFC hoặc SLO đề xuất cho mọi hệ thống. Cần đo histogram p50/p95/p99, latency cross-region, retry costs và clock skew.
+**These numbers are illustrative only**, not RFC values or universal SLO recommendations. Measure p50/p95/p99 histograms, cross-region latencies, retry costs, and clock skew.
 
-**Overall deadline luôn thắng retry**. Nếu replay store timeout sau 70 ms, không được tự chạy ba retry mỗi lần 80 ms rồi để API vượt 500 ms. Timeout cần bao phủ connection pool, DNS/connect/TLS/read và toàn bộ operation.
+**The overall deadline always overrides retries.** If the replay store times out after 70 ms, do not automatically fire three 80 ms retries and blow past 500 ms. Timeouts must cover connection pools, DNS/connect/TLS/reads, and the whole operation.
 
-### 15.2. Không retry mù quáng một atomic reservation mơ hồ
+### 15.2. Never Blindly Retry an Ambiguous Atomic Reservation
 
-Nếu `ReserveOnce(J1)` timeout, lần đầu có thể đã ghi. Retry có thể trả DUPLICATE; đừng diễn giải DUPLICATE là «chắc lần trước chính mình đã thắng, nên tiếp tục» khi request có thể đã bị attacker hoặc worker khác gửi.
+If `ReserveOnce(J1)` times out, the first attempt may have written the key. A retry could return `DUPLICATE`; do not interpret `DUPLICATE` as "the first attempt must have been mine, continue" when another worker or attacker might have sent a request.
 
-Để phục hồi đúng, cần một **durable operation identity/transaction state** khác đủ tin và xác minh được binding; trong nhiều trường hợp đơn giản, RS trả UNAVAILABLE và client gửi **proof mới với business idempotency key cũ**.
+To recover safely, you need an independent **durable operation identity/transaction state** with verifiable binding; in many simpler designs, the RS returns `UNAVAILABLE` and the client sends **a fresh proof with the old business idempotency key**.
 
-### 15.3. Circuit breaker với security dependency
+### 15.3. Circuit Breakers for Security Dependencies
 
-Khi replay store hoặc introspection endpoint outage:
+When the replay store or introspection endpoint experiences an outage:
 
-- Circuit breaker OPEN giúp tránh flood/queue vô hạn.
-- Response nhanh hơn nhưng phải **fail closed** cho protected action.
-- Half-open probes có giới hạn và jitter, không tạo thundering herd khi phục hồi.
-- **Không** coi `DUPLICATE` hoặc `active=false` là lỗi hạ tầng làm mở circuit: attacker có thể gửi nhiều token/proofs rác để gây denial-of-service.
+- An OPEN circuit breaker prevents unbounded request queuing/flooding.
+- Responses fail faster, yet must **fail closed** for protected actions.
+- Half-open probes must be bounded and jittered to avoid thundering herds on recovery.
+- **Never** treat `DUPLICATE` or `active=false` as infrastructure failures that trip the circuit breaker: attackers could send junk tokens/proofs to trigger a denial-of-service.
 
-### 15.4. Bulkhead và quota
+### 15.4. Bulkheads and Quotas
 
-Giới hạn:
+Bound:
 
 - In-flight replay-store calls.
-- Connection-pool acquisition timeout.
-- Queue length và pending futures.
-- Proof parser/body size, JOSE header size, allowed algorithms.
-- Rate per client/sender/tenant và untrusted source phù hợp policy.
-- Số replay entries được giữ theo time window.
+- Connection-pool acquisition timeouts.
+- Queue depth and pending futures.
+- Proof parser/body size, JOSE header size, and allowed algorithms.
+- Rates per client/sender/tenant and untrusted sources per policy.
+- Number of retained replay entries per time window.
 
-Không cho attacker tạo hàng triệu proof với `jti` ngẫu nhiên chỉ để làm đầy Redis và kích hoạt eviction của keys hợp lệ. Ở gateway, một số cheap checks (token format, content length, rate limits) nên chạy trước expensive crypto/store lookup, **nhưng** đừng đánh đồng early reject với đủ chứng cứ cho accept.
+Do not let attackers mint millions of proofs with random `jti`s just to fill Redis and trigger eviction of valid keys. At the gateway, cheap checks (token format, content length, rate limits) should run before expensive crypto/store lookups, **but** never equate surviving early checks with sufficient proof to allow access.
 
-### 15.5. Auth dependency không nên là single point of failure không kiểm soát
+### 15.5. Auth Dependencies Must Not Be Unmanaged Single Points of Failure
 
-Một store có leader primary vẫn có thể thiết kế HA, replicated durability và backup, nhưng **failover policy quan trọng hơn số replica**:
+A store with a leader primary can still be designed for HA, replicated durability, and backups, yet **failover policy matters more than replica count**:
 
-1. Khi primary chết, replay state đã ACK có được recover không?
-2. Replica vừa được promote có nguy cơ stale không?
-3. Có hai leaders nhận writes trong network split không?
-4. Có thể cô lập một vùng/endpoint để giữ safety không?
-5. Các pods có nhận config/leader epoch mới một cách đủ nhất quán không?
+1. When the primary dies, is ACKed replay state recovered?
+2. Could a newly promoted replica be stale?
+3. Can two leaders accept writes during a network split?
+4. Can a region/endpoint be fenced off to preserve safety?
+5. Do pods pick up new configs / leader epochs consistently enough?
 
-**HA đúng** là duy trì đúng security semantics trong các lỗi được giả định, không chỉ giữ TCP port luôn mở.
+**True HA** preserves security semantics across assumed failures, not merely keeping a TCP port open.
 
-## 16. Ba case study về đánh đổi trong hệ thống thật
+## 16. Three Real-World Trade-Off Case Studies
 
-### 16.1. Case A: DPoP ở hai vùng active-active
+### 16.1. Case A: Active-Active Dual-Region DPoP
 
-Kiến trúc:
+Architecture:
 
 ```text
 Client:         finance-web
@@ -1261,273 +1261,273 @@ AS:             https://login.example.test
 RS:             payments-api
 Regions:        asia-east, eu-west
 Access token:   DPoP-bound, audience payments-api
-Replay key:     (issuer, jkt, proof jti) trong RS verifier domain
+Replay key:     (issuer, jkt, proof jti) within RS verifier domain
 ```
 
-**Thiết kế ban đầu:** mỗi vùng có Redis local, async replicate mỗi vài giây. Client hợp lệ gửi proof P1 đến châu Á; attacker có bản sao P1 gửi cùng lúc đến châu Âu. Cả hai vùng đọc cache local «chưa có J1», cùng cho phép request.
+**Initial design:** each region runs a local Redis, replicating asynchronously every few seconds. The legitimate client sends proof P1 to Asia; an attacker with a copy of P1 sends it simultaneously to Europe. Both regions read "J1 not in local cache" and both allow the request.
 
-**Sai lầm:** cho rằng «active-active + Redis replication = globally one-time». Sự đồng bộ đến **sau** quyết định không thể ngăn hai hành động đã xảy ra.
+**Mistake:** assuming "active-active + Redis replication = globally one-time." Synchronization arriving **after** the decision cannot undo two already-executed actions.
 
-**Thiết kế sửa:** chọn authoritative replay decision theo sender shard hoặc một quorum/consensus store có semantics phù hợp; vùng không tới được authority **không xử lý protected POST**. Đồng thời, payment ledger có unique idempotency key/transaction intent như lớp thứ hai.
+**Fixed design:** route authoritative replay decisions by sender shard or use a quorum/consensus store with fitting semantics; regions unable to reach the authority **refuse protected POSTs**. Meanwhile, the payment ledger enforces unique idempotency keys/transaction intents as a second layer.
 
-**Đánh đổi:** một số request cross-region tăng latency; khi authority unavailable, availability của protected payments giảm. Đổi lại một proof P1 không được chấp nhận ở cả hai vùng trong failure model đã cam kết.
+**Trade-off:** cross-region requests see higher latency; when the authority is unavailable, availability for protected payments drops. In exchange, one proof P1 cannot be accepted in both regions under the committed failure model.
 
-### 16.2. Case B: refresh token family trong AS cluster
+### 16.2. Case B: Refresh Token Family Across an AS Cluster
 
 ```text
-AS Pod A và B cùng phục vụ /token
-Client BFF có refresh R1
-Request R1 #1 và #2 cùng đến vì hai workers tự refresh
+AS Pods A and B both serve /token
+BFF client holds refresh R1
+Requests R1 #1 and #2 arrive together because two workers refresh independently
 ```
 
-Nếu mỗi AS pod đọc trạng thái R1 từ một replica lag:
+If each AS pod reads R1 state from a lagging replica:
 
 ```text
 A sees R1=ACTIVE -> issues R2
 B sees R1=ACTIVE -> issues R3
 ```
 
-Hai successors cùng tồn tại là lỗi atomicity nghiêm trọng. **Sửa:** route family tới authority nhất quán, lock/CAS/transaction consume + issue, client single-flight refresh. Khi AS thấy R1 consumed rồi lại xuất hiện, xử lý reuse/rủi ro theo policy.
+Two coexisting successors are a severe atomicity bug. **Fix:** route families to a consistent authority, lock/CAS/transactionally consume + issue, and enforce client single-flight refresh. When the AS sees an already-consumed R1 again, handle reuse/risk per policy.
 
-**Đánh đổi:** DB lock/contention và false-positive reuse khi client retry sau mất response; phải có retry guidance, session recovery và monitoring. **Không nên bỏ rotation để tránh làm user đăng nhập lại** nếu rủi ro bị đánh cắp refresh token đáng kể.
+**Trade-off:** DB locks/contention and false-positive reuse if clients retry after lost responses; you need retry guidance, session recovery, and monitoring. **Never abandon rotation just to avoid making users re-authenticate** if refresh-token theft risk is significant.
 
-### 16.3. Case C: payment retry sau DPoP `jti` đã tiêu thụ
+### 16.3. Case C: Payment Retry After DPoP `jti` Consumption
 
 ```text
-t0 Client gửi P1, jti=J1, payment key=K1
-t1 RS reserve J1 -> FIRST_USE
-t2 Business DB xử lý xong nhưng response mạng bị mất
-t3 Client không biết payment đã tạo chưa
+t0 Client sends P1, jti=J1, payment key=K1
+t1 RS reserves J1 -> FIRST_USE
+t2 Business DB finishes, but network response is lost
+t3 Client does not know whether payment was created
 ```
 
-**Client retry đúng:** tạo proof P2 (`jti=J2`), giữ business key K1 và cùng payload/identity. RS verify token/proof P2, hỏi business idempotency ledger: K1 đã có result, trả result cũ hoặc trạng thái đang xử lý theo contract.
+**Proper client retry:** mint a new proof P2 (`jti=J2`), keep business key K1 and the same payload/identity. The RS verifies the token/proof P2 and queries the business idempotency ledger: K1 already has a result, returning the cached result or in-progress status per contract.
 
-**Client retry sai:** gửi lại P1 vì «nội dung HTTP giống nhau»; RS phải coi đây là proof replay và từ chối. **Server retry sai:** xóa J1 khỏi replay store khi HTTP 500, làm attacker có thể dùng bản sao P1 trong replay window.
+**Wrong client retry:** resending P1 because "the HTTP payload is identical"; the RS must treat that as proof replay and reject it. **Wrong server retry handling:** deleting J1 from the replay store on HTTP 500, letting an attacker replay the copied P1 within the replay window.
 
-**Đánh đổi:** client phải hiểu hai identity domains (proof vs business operation). Sự phức tạp này là chi phí để vừa chống replay proof vừa hỗ trợ retry nghiệp vụ an toàn.
+**Trade-off:** clients must understand two identity domains (proof vs. business operation). This complexity is the cost of simultaneously stopping proof replays and supporting safe business retries.
 
-## 17. Kiểm thử fault injection: phải tấn công đúng failure model
+## 17. Fault-Injection Testing: Attack the Exact Failure Model
 
-Một test đơn giản `reserveOnce(J1)` lần đầu trả true, lần hai false **không chứng minh hệ thống chống replay trong môi trường phân tán**. Phải kiểm cạnh tranh, crash, network partition, eviction, clock drift và business retry.
+A trivial test verifying `reserveOnce(J1)` returns `true` first and `false` second **does not prove distributed anti-replay**. You must test concurrency, crashes, network partitions, evictions, clock drift, and business retries.
 
-### 17.1. Ma trận kiểm thử giao thức và token
+### 17.1. Protocol and Token Test Matrix
 
-| Ca kiểm thử | Tình huống | Kết quả mong đợi |
+| Test case | Scenario | Expected outcome |
 | --- | --- | --- |
-| Access token dùng nhiều GET | Client hợp lệ dùng cùng bearer T hai lần | Cả hai có thể được phép; không one-time hóa `jti` của access token |
-| JWT signature sai | Payload bị sửa | RS từ chối |
-| JWT issuer sai | Token AS-B gửi tới RS trust AS-A | RS từ chối |
-| JWT audience sai | Token `orders-api` tới `payments-api` | RS từ chối |
-| JWT hết `exp` | Clock sau expiry | RS từ chối, dù replay cache còn key |
-| JWT đúng nhưng thiếu scope | `payments:read` gọi `payments:create` | RS từ chối |
-| JWT đúng scope nhưng sai tenant | Token user A gọi object tenant B | Business authorization từ chối |
-| Opaque token inactive | AS `active=false` | RS từ chối |
-| Opaque introspection timeout | AS không phản hồi | Fail closed hoặc policy evidence fresh, không accept-all |
-| ID token làm API access token | `aud=client_id` đem tới RS | Token type/audience validation từ chối |
-| DPoP proof hợp lệ | Signature/binding/method/URI/hash/iat/jti đúng | FIRST_USE, rồi kiểm business auth |
-| DPoP proof chữ ký sai | JWT bị thay bytes | Từ chối |
-| DPoP sender key sai | Token `cnf.jkt=K1`, proof key K2 | Từ chối dù K2 ký hợp lệ |
-| DPoP `htm` sai | Proof GET gửi POST | Từ chối |
-| DPoP `htu` sai | Proof endpoint khác | Từ chối |
-| DPoP `ath` sai | Proof của token T1 kèm T2 | Từ chối |
-| DPoP `iat` quá cũ | Ngoài acceptance window | Từ chối |
-| DPoP nonce thiếu | Server yêu cầu nonce | Challenge/từ chối theo profile |
-| DPoP nonce sai | Proof dùng nonce không được chấp nhận | Từ chối |
-| DPoP `jti` trùng | Cùng proof P1 gửi lần hai | Chỉ lần first-use có thể đi tiếp |
-| DPoP access token `jti` giống qua requests | Token T hợp lệ kèm P1/P2 riêng | Không coi access token T là one-time |
-| DPoP trusted external URI | Gateway TLS termination | Verifier dùng trusted public URI, không nhận forged headers |
-| mTLS token cert mismatch | Chỉ đánh cắp token, không có private key cert | RS từ chối |
-| Gateway cert header giả | Client tự gửi `X-Client-Cert` | Backend không coi là mTLS proof |
-| Refresh R1 lần đầu | R1 ACTIVE, client/binding đúng | Consume R1, phát R2 một lần |
-| Refresh R1 dùng lại | R1 CONSUMED | Reuse policy, không phát successor mới |
-| Refresh R1 sai client | Credential thuộc client A, caller B | AS từ chối |
-| Refresh scope escalation | R1 chỉ grant read, xin write | Không mở rộng grant |
-| Authorization code K dùng lần hai | Code đã consumed | Token endpoint từ chối `invalid_grant` |
-| Authorization code PKCE sai | Verifier không match challenge | AS từ chối |
-| OIDC callback `state` sai | Flow bắt đầu session khác | RP từ chối |
-| OIDC ID token `nonce` sai | ID token cũ đưa vào flow mới | RP từ chối khi nonce được yêu cầu |
-| Device code đang pending | Poll hợp lệ theo RFC 8628 | Cho tiếp tục polling, không consume quá sớm |
-| Device code sau success | Poll lại sau khi phát token | Không phát thêm token trái policy |
+| Access token across multiple GETs | Legitimate client uses same bearer T twice | Both allowed; do not make access token `jti` one-time |
+| Invalid JWT signature | Tampered payload | RS rejects |
+| Wrong JWT issuer | Token from AS-B sent to RS trusting AS-A | RS rejects |
+| Wrong JWT audience | `orders-api` token sent to `payments-api` | RS rejects |
+| Expired JWT `exp` | Clock past expiry | RS rejects, even if key remains in replay cache |
+| Valid JWT missing scope | `payments:read` calls `payments:create` | RS rejects |
+| Valid scope but wrong tenant | User A token calls tenant B object | Business authorization rejects |
+| Inactive opaque token | AS returns `active=false` | RS rejects |
+| Opaque introspection timeout | AS unresponsive | Fail closed or valid cached policy evidence, never accept-all |
+| ID token used as API access token | `aud=client_id` presented to RS | Token type/audience validation rejects |
+| Valid DPoP proof | Valid signature/binding/method/URI/hash/iat/jti | `FIRST_USE`, then check business auth |
+| Invalid DPoP signature | Tampered JWT bytes | Reject |
+| Wrong DPoP sender key | Token `cnf.jkt=K1`, proof signed with K2 | Reject even if K2 signature is valid |
+| Wrong DPoP `htm` | GET proof sent on POST | Reject |
+| Wrong DPoP `htu` | Proof for a different endpoint | Reject |
+| Wrong DPoP `ath` | Proof for token T1 sent with T2 | Reject |
+| Stale DPoP `iat` | Outside acceptance window | Reject |
+| Missing DPoP nonce | Server requires nonce | Challenge/reject per profile |
+| Wrong DPoP nonce | Proof uses unaccepted nonce | Reject |
+| Duplicate DPoP `jti` | Same proof P1 sent twice | Only first-use may proceed |
+| Same DPoP access-token `jti` across requests | Valid token T with separate P1/P2 | Do not treat access token T as one-time |
+| DPoP trusted external URI | Gateway TLS termination | Verifier uses trusted public URI, ignores forged headers |
+| mTLS token cert mismatch | Only token stolen, no cert private key | RS rejects |
+| Forged gateway cert header | Client sends `X-Client-Cert` | Backend does not treat as mTLS proof |
+| First refresh with R1 | R1 ACTIVE, valid client/binding | Consume R1, issue R2 once |
+| Reused refresh with R1 | R1 CONSUMED | Reuse policy, issue no new successor |
+| Refresh R1 from wrong client | Credential belongs to client A, caller B | AS rejects |
+| Refresh scope escalation | R1 grant only allows read, requests write | Do not expand grant |
+| Authorization code K used twice | Already-consumed code | Token endpoint rejects `invalid_grant` |
+| Wrong authorization code PKCE | Verifier does not match challenge | AS rejects |
+| Wrong OIDC callback `state` | Flow started in another session | RP rejects |
+| Wrong OIDC ID token `nonce` | Old ID token injected into new flow | RP rejects when nonce is required |
+| Pending device code | Valid polling per RFC 8628 | Allow polling to continue, do not consume prematurely |
+| Device code after success | Polling again after tokens issued | Issue no extra tokens against policy |
 
-### 17.2. Ma trận kiểm thử consistency và race
+### 17.2. Consistency and Race Test Matrix
 
-| Ca | Tình huống | Kết quả mong đợi |
+| Case | Scenario | Expected outcome |
 | --- | --- | --- |
-| Hai threads trên một pod | Cùng `jti=J1` đồng thời | Chỉ một `FIRST_USE`, atomic |
-| Hai pods cùng Redis primary | Cùng J1 | Chỉ một `SET NX` thành công |
-| `contains` rồi `put` | Inject scheduling giữa hai bước | Test phát hiện race, không dùng implementation này |
-| Hai regions eventual replication | Cùng J1 gửi đồng thời | Phải chứng minh hiện trạng có thể double-accept; không khai «globally protected» |
-| Network partition mất quorum | RS không reserve được | `UNAVAILABLE`/fail closed cho strict protected API |
-| Redis primary crash sau ACK | Replica chưa có J1 | Fault test phát hiện khả năng replay sau failover |
-| Redis timeout sau write | Client không nhận ACK | Không coi timeout là first-use |
-| Leader failover hai owners | Region cũ và mới cùng active | Fencing/epoch chặn stale owner |
-| Node restart | Replay key vẫn còn trong window | Durable/shared store không quên |
-| Pod autoscale | Proof replay tới pod mới | Key namespace không phụ thuộc pod ID |
-| Store bị eviction sớm | J1 bị xóa trước cửa sổ `iat` hết | Test phát hiện replay bug; fail closed trên overload |
-| Replay key TTL quá ngắn | J1 hết record nhưng proof còn valid | Không nhận lại P1 |
-| Clock drift giữa pods | Một pod lệch 20 giây | Acceptance window và TTL consistent theo policy |
-| `jti` collision khác sender | Cùng text JTI, JWK khác | Key scope đúng, không sai false-positive |
-| Key kèm request ID | Cùng proof trên hai requests khác ID | Test bắt false-negative trong dedup |
-| Replay store connection pool đầy | Nhiều requests đồng thời | Bounded wait/unavailable, không bypass |
-| Circuit breaker OPEN | Store outage | Protected request fail closed nhanh |
-| Circuit do duplicate flood | Attacker gửi P1 lặp nhiều lần | Không coi duplicate như dependency error |
-| Quota theo sender/tenant | Nhiều `jti` ngẫu nhiên | Không làm cạn shared store |
-| Encryption/HMAC key rotation | Store còn replay keys chưa hết TTL | Không làm quên keys trước hết replay window |
-| Namespace config thay giữa pods | Pod A/B dùng version khác | Test phát hiện cross-version duplicate acceptance |
-| Shared replay store dùng sai tenant | Cross-tenant request | Không reuse/chiếm key sai trust domain |
+| Two threads on one pod | Same `jti=J1` concurrently | Only one `FIRST_USE`, atomic |
+| Two pods sharing Redis primary | Same J1 | Only one `SET NX` succeeds |
+| `contains` then `put` | Inject scheduling delay between steps | Test catches race; disallow implementation |
+| Two regions with eventual replication | Same J1 sent concurrently | Proves double-accept can occur; do not claim "globally protected" |
+| Network partition losing quorum | RS cannot reserve | `UNAVAILABLE`/fail closed for strict protected APIs |
+| Redis primary crash after ACK | Replica missing J1 | Fault test exposes post-failover replay risk |
+| Redis timeout after write | Client misses ACK | Never treat timeout as first-use |
+| Leader failover with two owners | Old and new regions both active | Fencing/epoch blocks stale owner |
+| Node restart | Replay key still within window | Durable/shared store does not forget |
+| Pod autoscale | Replay proof hits new pod | Key namespace does not depend on pod ID |
+| Store premature eviction | J1 evicted before `iat` window expires | Test catches replay bug; fail closed on overload |
+| Replay key TTL too short | J1 expires while proof still valid | Must not re-accept P1 |
+| Clock drift across pods | One pod skewed 20 seconds | Acceptance window and TTL consistent per policy |
+| `jti` collision across senders | Same JTI text, different JWKs | Properly scoped key, no false positives |
+| Key includes request ID | Same proof across two requests with different IDs | Test catches dedup false negative |
+| Replay store connection pool full | High concurrency | Bounded wait/unavailable, never bypass |
+| Circuit breaker OPEN | Store outage | Protected requests fail closed fast |
+| Circuit tripped by duplicate flood | Attacker spams P1 | Do not count duplicates as dependency errors |
+| Per-sender/tenant quota | Flood of random `jti`s | Does not exhaust shared store |
+| Encryption/HMAC key rotation | Store holds un-expired replay keys | Does not forget keys before replay window ends |
+| Namespace config drift between pods | Pods A/B on different versions | Test detects cross-version duplicate acceptance |
+| Shared replay store cross-tenant misuse | Cross-tenant request | No key reuse/squatting across trust domains |
 
-### 17.3. Ma trận kiểm thử business and recovery
+### 17.3. Business and Recovery Test Matrix
 
-| Ca | Tình huống | Kết quả mong đợi |
+| Case | Scenario | Expected outcome |
 | --- | --- | --- |
-| Proof P1 reserve xong, handler crash | J1 đã recorded | Retry nguyên P1 bị từ chối; client dùng proof mới |
-| Proof P1 reserve rồi DB rollback | Không có payment mới | Không gỡ J1 để cho P1 replay |
-| Payment retry với proof mới P2 | Giữ idempotency K1 | Trả kết quả K1, không double-charge |
-| Payment key cũ nhưng payload khác | Same K1, amount thay | Conflict/từ chối, không dùng response người khác |
-| Payment key same nhưng tenant khác | K1 trùng ở tenant khác | Khóa namespace, authorization đúng |
-| Payment provider timeout sau nhận request | Unknown business result | Reconciliation/provider idempotency, không tạo blindly |
-| Queue giao E1 hai lần | At-least-once delivery | Inbox/outbox idempotent |
-| Crash sau business commit trước ACK queue | E1 được gửi lại | Không lặp side effect |
-| Hai AS pods refresh R1 | Hai refresh requests đồng thời | Chỉ một successor hợp lệ |
-| AS revoke family do reuse nhưng transaction rollback | Throw exception sớm | Test phát hiện bug; commit revoke/outbox trước error |
-| Client refresh response đến sau logout | Session version đã revoke | Không lưu R2 vào session active |
-| Redis/DNS/TLS outage | Authentication dependency unavailable | Không tự đổi sang HTTP/host khác hoặc accept-all |
-| Health probe khi AS outage | RS vẫn phục vụ public route | Không tự restart toàn cluster do lỗi phụ thuộc |
-| Metrics privacy | Bật debug/traces | Không log access/refresh token, private key/proof raw |
+| P1 reserved, handler crashes | J1 already recorded | Resending P1 rejected; client uses fresh proof |
+| P1 reserved then DB rollback | No payment created | Do not delete J1 to allow P1 replay |
+| Payment retry with fresh proof P2 | Preserves idempotency K1 | Returns K1 result, no double-charge |
+| Old payment key with different payload | Same K1, altered amount | Reject conflict, never return another user's response |
+| Same payment key across tenants | K1 reused in another tenant | Tenant-isolated key namespace, proper authorization |
+| Payment provider timeout after receipt | Unknown business state | Reconciliation/provider idempotency, no blind creation |
+| Queue delivers E1 twice | At-least-once delivery | Idempotent inbox/outbox |
+| Crash after business commit before queue ACK | E1 redelivered | No repeated side effect |
+| Two AS pods refreshing R1 | Two concurrent refresh requests | Only one valid successor |
+| AS revokes family on reuse but tx rolls back | Exception thrown too early | Test catches bug; commit revocation/outbox before failing |
+| Client refresh response arrives after logout | Session version revoked | Do not store R2 into active session |
+| Redis/DNS/TLS outage | Authentication dependency unavailable | Never fall back to HTTP/another host or accept-all |
+| Health probes during AS outage | RS still serves public routes | Avoid cluster-wide crash-loop from dependency failures |
+| Metrics privacy | Debug/traces enabled | No raw access/refresh tokens, private keys, or proofs logged |
 
-### 17.4. Cách chạy kiểm thử có ý nghĩa
+### 17.4. How to Run Meaningful Tests
 
-**Unit tests** nên dùng fake clock, deterministic concurrency scheduler, fake store có atomic semantics và fault injection ở mức từng bước. **Integration tests** cần:
+**Unit tests** should use fake clocks, deterministic concurrency schedulers, fake stores with atomic semantics, and step-level fault injection. **Integration tests** need:
 
-- Nhiều pod thực sự chạy song song, không chỉ gọi hai lần tuần tự.
-- AS test signer/JOSE verifier thực; JWT key/algorithm/token type được kiểm.
-- Redis primary/replica failover hoặc SQL leader failover theo topology sản xuất.
-- Các network faults: packet delay/loss, TCP reset sau write, DNS/TLS timeout, partition liên vùng.
-- Kill process tại **điểm sau reservation, trước business commit**, và sau commit trước HTTP response.
-- Đo **zero double-accept** trong phạm vi bảo đảm đã cam kết, không chỉ tỉ lệ lỗi trung bình.
-- Đo **false-positive** từ drift/eviction/collision và tác động tới user hợp pháp.
+- Multiple pods truly running in parallel, not sequential calls.
+- Real AS test signers/JOSE verifiers; verify JWT keys/algorithms/token types.
+- Production-like Redis primary/replica failover or SQL leader failover.
+- Network faults: packet delay/loss, post-write TCP resets, DNS/TLS timeouts, cross-region partitions.
+- Process kills **after reservation and before business commit**, and after commit before the HTTP response.
+- Measuring **zero double-accepts** within promised guarantee boundaries, not merely average error rates.
+- Measuring **false positives** from drift/eviction/collisions and their impact on legitimate users.
 
-Không cần có tất cả các bài kiểm thử trong mỗi unit test; nhưng trước khi tuyên bố strict replay protection ở production, cần chứng minh hệ thống chịu được các failure modes đã nêu trong threat model.
+Not every unit test needs all of these scenarios; however, before claiming strict replay protection in production, prove the system withstands the failure modes in its threat model.
 
-## 18. Observability, alerting và chi phí vận hành
+## 18. Observability, Alerting, and Operational Costs
 
-### 18.1. Những metric cần có
+### 18.1. Essential Metrics
 
-| Metric | Ý nghĩa | Cảnh báo |
+| Metric | Meaning | Alerting |
 | --- | --- | --- |
 | `proof_replay_reserve_total{result}` | FIRST_USE/DUPLICATE/UNAVAILABLE | Duplicate spike, unavailable > SLO |
-| `proof_replay_store_latency_seconds` | p50/p95/p99 reservation | Store bị chậm, cross-region path |
-| `proof_replay_store_pool_wait_seconds` | Chờ connection slot | Saturation/bulkhead |
-| `proof_replay_cache_entry_count` | Số keys theo shard/namespace | Dung lượng tăng bất thường |
-| `proof_replay_evicted_before_expiry_total` | Keys bị eviction sớm | **Security incident** nếu strict window |
-| `proof_replay_clock_skew_rejection_total` | Proof từ chối vì `iat`/nonce | Device/network drift hoặc abuse |
-| `proof_replay_failover_recovery_lag_seconds` | State recovery sau failover | Rủi ro mất replay history |
-| `proof_replay_partition_unavailable_total` | Request bị từ chối khi thiếu quorum | Availability vs safety impact |
-| `refresh_token_reuse_detected_total` | Token đã consumed xuất hiện lại | Compromise hoặc client race |
-| `authorization_code_reuse_total` | Code dùng lại | Code theft, duplicate callback, network ambiguity |
-| `idempotency_conflict_total` | Cùng key nhưng payload khác | Logic/abuse |
-| `business_duplicate_side_effect_total` | Giao dịch ngoài dự kiến | Ưu tiên điều tra cao |
-| `token_revoke_propagation_lag_seconds` | Từ revoke đến RS từ chối | Freshness SLA không đạt |
+| `proof_replay_store_latency_seconds` | Reservation p50/p95/p99 | Store slowness, cross-region path |
+| `proof_replay_store_pool_wait_seconds` | Waiting for connection slot | Saturation/bulkhead pressure |
+| `proof_replay_cache_entry_count` | Key count per shard/namespace | Abnormal capacity growth |
+| `proof_replay_evicted_before_expiry_total` | Keys evicted early | **Security incident** if strict window |
+| `proof_replay_clock_skew_rejection_total` | Proofs rejected for `iat`/nonce | Device/network drift or abuse |
+| `proof_replay_failover_recovery_lag_seconds` | Post-failover state recovery | Risk of lost replay history |
+| `proof_replay_partition_unavailable_total` | Requests rejected lacking quorum | Availability vs. safety impact |
+| `refresh_token_reuse_detected_total` | Consumed token reappeared | Compromise or client race |
+| `authorization_code_reuse_total` | Code reused | Code theft, duplicate callback, network ambiguity |
+| `idempotency_conflict_total` | Same key with differing payload | Bug/abuse |
+| `business_duplicate_side_effect_total` | Unintended duplicate transaction | High-priority investigation |
+| `token_revoke_propagation_lag_seconds` | Time from revocation to RS denial | Freshness SLA miss |
 
-**Không log** raw bearer token, refresh token, DPoP proof/private key, client secret hoặc full authorization headers. Nếu cần tương quan, dùng request trace ID và keyed fingerprints trong log được phân quyền, có retention.
+**Do not log** raw bearer tokens, refresh tokens, DPoP proofs/private keys, client secrets, or full authorization headers. For correlation, use request trace IDs and keyed fingerprints in access-controlled logs with bounded retention.
 
-### 18.2. Alert theo security semantics, không chỉ HTTP uptime
+### 18.2. Alert on Security Semantics, Not Just HTTP Uptime
 
-Một Redis cluster có uptime 99,99% vẫn có thể **mất replay entries sau failover**. Do đó cần kiểm:
+A Redis cluster with 99.99% uptime can still **lose replay entries on failover**. Monitor:
 
-- Sau promotion, recovery marker/epoch và state continuity có đáng tin không?
-- Có proof nào được chấp nhận hai lần trong fault injection không?
-- Có outage khiến endpoint fail-open không?
-- Có key nào bị evict trước replay acceptance window hết không?
-- Có refresh family nào phát hai successors dưới concurrent requests không?
+- After promotion, are recovery markers/epochs and state continuity trustworthy?
+- Was any proof accepted twice during fault injection?
+- Did any outage cause an endpoint to fail open?
+- Was any key evicted before its replay acceptance window expired?
+- Did any refresh family issue two successors under concurrent requests?
 
-**«Service healthy» không chứng minh «anti-replay invariant được giữ».**
+**"Service healthy" does not prove "the anti-replay invariant held."**
 
-### 18.3. Runbook khi replay store lỗi
+### 18.3. Runbook When the Replay Store Fails
 
-1. Chuyển protected endpoints sang **fail closed/degraded-public** theo policy đã chốt; không tự tắt replay check.
-2. Xác định lỗi thuộc DNS/network, primary failover, thiếu quorum, capacity, eviction hay clock drift.
-3. Ngăn retry storm bằng circuit breaker, rate limiting, backoff và bulkhead.
-4. Kiểm state continuity sau failover, leader epoch và khả năng lost acknowledgments.
-5. Nếu không chứng minh được historical replay state, cân nhắc **tạm ngừng** các endpoint yêu cầu strict one-time cho tới khi proof window cũ hết hoặc có cơ chế authoritative recovery.
-6. Đo business impact và potential duplicate acceptance trong khoảng outage; dùng transaction/audit để điều tra.
-7. Chỉ bật lại protected traffic khi replay invariant/failure mode đã được khôi phục, có approval và ghi biên bản.
+1. Switch protected endpoints to **fail-closed / degraded-public** per agreed policy; never disable replay checks silently.
+2. Diagnose whether the fault is DNS/network, primary failover, lost quorum, capacity, eviction, or clock drift.
+3. Prevent retry storms with circuit breakers, rate limiting, backoff, and bulkheads.
+4. Verify post-failover state continuity, leader epochs, and potential lost acknowledgments.
+5. If historical replay state cannot be verified, consider **pausing** strict one-time endpoints until old proof windows expire or authoritative recovery completes.
+6. Quantify business impact and potential duplicate acceptances during the outage; investigate via transaction/audit logs.
+7. Re-enable protected traffic only after the replay invariant/failure mode is restored, approved, and documented.
 
-### 18.4. Runbook khi phát hiện refresh-token reuse
+### 18.4. Runbook When Refresh-Token Reuse Is Detected
 
-1. Kiểm current family state, không công bố raw token.
-2. Revoke token family/grant theo policy và tránh transaction rollback.
-3. Kiểm access tokens đã phát và revocation freshness tại RS; denylist/online check nếu cần.
-4. Phân biệt client concurrency bug với token theft bằng audit/client telemetry, nhưng **đừng tự cho token cũ tiếp tục dùng**.
-5. Buộc reauthentication/key rotation nếu compromise được xác nhận hoặc policy quy định.
-6. Sửa đường lộ token (logs, XSS, storage, malware) và client single-flight refresh.
+1. Inspect current family state without exposing raw tokens.
+2. Revoke the token family/grant per policy while avoiding transaction rollbacks.
+3. Check issued access tokens and RS revocation freshness; apply denylist/online checks if needed.
+4. Distinguish client concurrency bugs from token theft via audit/client telemetry, **but do not re-allow the old token**.
+5. Force re-authentication/key rotation if compromise is confirmed or policy mandates.
+6. Remediate the leak vector (logs, XSS, storage, malware) and client single-flight refresh.
 
-## 19. Anti-pattern trong thiết kế replay protection phân tán
+## 19. Anti-Patterns in Distributed Replay Protection
 
-| Anti-pattern | Vì sao nguy hiểm? | Thiết kế phù hợp |
+| Anti-pattern | Why is it dangerous? | Proper design |
 | --- | --- | --- |
-| Cache `seenJti` trong từng pod | Replay qua pod khác | Shared authoritative state theo verifier domain |
-| Sticky sessions làm lớp bảo vệ duy nhất | Failover/route thay đổi | Atomic decision không phụ thuộc LB affinity |
-| `contains` rồi `put` | TOCTOU race ngay cả trong một pod | Atomic reserve/conditional insert |
-| Redis `SET NX` = strict durable mọi failover | Async replication có thể mất ACKed write | Kiểm failure model, durability/quorum |
-| Hai Redis primaries async replicate | Có thể double-accept trong partition | Một authority/key, fencing hoặc strict quorum |
-| Timeout store -> accept proof | Fail-open trong outage | UNAVAILABLE, fail closed |
-| Timeout store -> mark duplicate chắc chắn | Suy trạng thái chưa biết | Phân biệt unknown và duplicate |
-| Retry `ReserveOnce` rồi coi duplicate là own success | Có thể do request khác đã thắng | Business operation identity/flow recovery đúng |
-| Redis eviction sớm vẫn accept | Quên proof còn valid | Capacity/TTL/no-eviction policy |
-| TTL nhỏ hơn `iat` acceptance window | Replay sau entry expiry | Retention bao phủ mọi verifier |
-| Nới clock skew vô hạn | Proof cũ còn valid lâu | Sync clock và acceptance window hữu hạn |
-| Key theo pod ID | Mỗi node xem là proof mới | Shared verifier namespace |
-| Key theo request ID mới | Replay cùng proof có key khác | Key từ proof/sender/trust domain ổn định |
-| Key chỉ global `jti` không phân context | False-positive/correlation | Namespace đúng issuer/sender/resource context |
-| Dùng access token `jti` như proof one-time | Chặn API request hợp lệ thứ hai | Phân biệt JWT access `jti` và DPoP proof `jti` |
-| DPoP chữ ký đúng là đủ | Attacker có thể ký bằng key tự tạo | So `cnf.jkt` và token/`ath` |
-| Bỏ `htm`/`htu`/`ath` | Proof bị dùng sai method/target/token | Full DPoP validation |
-| Tin `X-Forwarded-Host` từ Internet | URI spoofing | Trusted proxy normalization |
-| Tin `X-Client-Cert` caller tự khai | mTLS spoofing | Verified TLS peer/trusted propagation |
-| Đổi JWT thành opaque là xong replay | Opaque bearer vẫn bị copy | Sender constraint/revoke/storage |
-| JWT offline nên revoke tức thì | Token cũ còn `exp` | Denylist/online check/TTL theo SLA |
-| Refresh family state per AS pod | Hai successors được phát | Transactional consume/issue trên authority |
-| Reuse detect rồi throw rollback DB revoke | Family vẫn active | Commit security state/outbox trước lỗi |
-| BFF nhiều pod cùng refresh R1 | Reuse giả/rotation race | Shared single-flight, CAS session generation |
-| Authorization code chỉ lưu local | Code dùng lại qua AS node khác | Atomic one-time consume |
-| One-time rule áp cho device_code pending | Phá polling RFC 8628 | State machine theo flow |
-| DPoP `jti` = payment idempotency | Một proof/retry thay đổi semantics | Proof mới, business key cố định |
-| Side effect trước replay reservation | Crash tạo double effect | Security admission trước business |
-| Xóa replay key khi handler 500 | Proof cũ có thể replay | Giữ key, retry với proof mới |
-| Queue «exactly once» thay DB uniqueness | External side effects vẫn có thể lặp | Transactional inbox/outbox/idempotency |
-| Multi-region eventual dedup = prevention | Chỉ phát hiện sau accept | Strict authority hoặc chấp nhận rủi ro rõ |
-| Chạy circuit theo duplicate count | Attacker gây outage bằng replay spam | Circuit theo dependency failure thực |
-| Log raw token/proof để debug | Rò credential/PII | Redaction, keyed fingerprint có kiểm soát |
+| Per-pod `seenJti` cache | Replays across other pods | Shared authoritative state per verifier domain |
+| Sticky sessions as sole defense | Failover/routes change | Atomic decision independent of LB affinity |
+| `contains` then `put` | TOCTOU race even inside one pod | Atomic reserve / conditional insert |
+| Treating Redis `SET NX` as strictly durable across all failovers | Async replication can lose ACKed writes | Verify failure model, durability/quorum |
+| Two async-replicated Redis primaries | Double-accept possible in partition | Single authority/key, fencing, or strict quorum |
+| Store timeout -> accept proof | Fail-open during outages | `UNAVAILABLE`, fail closed |
+| Store timeout -> definitively mark duplicate | Guessing an unknown state | Distinguish unknown from duplicate |
+| Retrying `ReserveOnce` and treating duplicate as own success | Another request may have won | Proper business identity / recovery flow |
+| Still accepting despite early Redis eviction | Forgets valid proofs | Capacity/TTL/no-eviction policy |
+| TTL shorter than `iat` acceptance window | Replays after entry expiry | Retention covers every verifier |
+| Infinite clock-skew tolerance | Old proofs stay valid too long | Clock sync and bounded acceptance window |
+| Key scoped by pod ID | Every node treats proof as new | Shared verifier namespace |
+| Key scoped by fresh request ID | Same proof gets different keys | Key from stable proof/sender/trust domain |
+| Global `jti` key without context | False positives / correlation | Proper issuer/sender/resource namespace |
+| Treating access-token `jti` as one-time proof | Breaks second valid API request | Separate JWT access `jti` from DPoP proof `jti` |
+| Assuming valid DPoP signature suffices | Attacker can sign with own key | Verify `cnf.jkt` and token/`ath` |
+| Skipping `htm`/`htu`/`ath` | Proof used on wrong method/target/token | Full DPoP validation |
+| Trusting Internet `X-Forwarded-Host` | URI spoofing | Trusted proxy normalization |
+| Trusting caller-supplied `X-Client-Cert` | mTLS spoofing | Verified TLS peer / trusted propagation |
+| Switching JWT to opaque solves replay | Opaque bearer can still be copied | Sender constraint / revocation / storage |
+| Assuming offline JWT revokes immediately | Old token stays valid until `exp` | Denylist/online check/TTL per SLA |
+| Per-AS-pod refresh family state | Two successors issued | Transactional consume/issue at authority |
+| Throwing on reuse detection and rolling back DB revoke | Family remains active | Commit security state/outbox before error |
+| Multi-pod BFF concurrently refreshing R1 | False reuse / rotation race | Shared single-flight, CAS session generation |
+| Local-only authorization code storage | Code reused across AS nodes | Atomic one-time consume |
+| Applying one-time rule to pending `device_code` | Breaks RFC 8628 polling | Flow-specific state machine |
+| Using DPoP `jti` as payment idempotency | Retries break semantics | Fresh proof, fixed business key |
+| Side effects before replay reservation | Crash creates double effect | Security admission before business |
+| Deleting replay key on HTTP 500 | Old proof becomes replayable | Keep key, retry with fresh proof |
+| Relying on "exactly-once" queue instead of DB uniqueness | External side effects still repeat | Transactional inbox/outbox/idempotency |
+| Treating multi-region eventual dedup as prevention | Detects only after acceptance | Strict authority or explicit risk acceptance |
+| Tripping circuit breaker on duplicate counts | Attackers cause outages via replay spam | Trip only on real dependency failures |
+| Logging raw tokens/proofs for debugging | Credential/PII leaks | Redaction, controlled keyed fingerprints |
 
-## 20. Checklist quyết định kiến trúc và production
+## 20. Architecture and Production Decision Checklist
 
-1. **Semantics:** đã xác định token/proof/command nào được dùng nhiều lần, cái nào one-time, ai tiêu thụ và khi nào?
-2. **Domain:** replay key có đúng issuer/RS/sender/`jti` namespace, không kèm pod ID/request ID ngẫu nhiên?
-3. **Atomicity:** mọi lần cạnh tranh cùng key có một linearization point/unique reservation đủ tin?
-4. **Durability:** đã kiểm failover/replication có thể mất ACKed write không, và điều đó tác động tới replay invariant thế nào?
-5. **Network partition:** vùng không có quorum/authority có fail closed cho protected operations không?
-6. **Ownership/fencing:** nếu có home shard, có cách chặn stale leader sau failover?
-7. **TTL:** replay record tồn tại lâu hơn **toàn bộ thời gian proof có thể được chấp nhận**, kể cả clock skew?
-8. **Capacity:** rate/burst/quota và eviction không làm key bị xóa sớm?
-9. **Timeouts:** reserve có overall deadline, phân biệt FIRST_USE/DUPLICATE/UNAVAILABLE, không retry storm?
-10. **Client retry:** proof mới cho request mới, business idempotency key giữ nguyên khi cùng intent?
-11. **DPoP:** proof `typ`/signature/JWK/`jkt`/`htm`/`htu`/`iat`/`ath`/nonce/`jti` được kiểm đúng RFC 9449?
-12. **mTLS:** token `cnf` so với certificate đã xác minh, không tin client-supplied cert header?
-13. **Access token:** JWT/opaque `iss`/`aud`/`exp`/`scope`/type được kiểm; không biến access token `jti` thành one-time?
-14. **Revocation:** JWT offline và opaque introspection caches có revoke freshness SLA, không tự hứa revoked ngay?
-15. **Refresh token:** AS có rotation/sender constraint, family state, atomic consume, reuse detection và không hồi sinh grant qua race?
-16. **Authorization code/OIDC:** one-time code, PKCE/client binding, `state`/`nonce`/issuer transaction correlation qua các pod?
-17. **Business:** unique idempotency key theo subject/tenant/action, payload binding, transactional ledger/inbox/outbox?
-18. **Degraded mode:** service public có thể hoạt động riêng; private/payment/admin fail closed khi thiếu security evidence?
-19. **Observability:** duplicate/unavailable, p99 reserve, eviction, clock skew, failover loss và business duplicates được đo?
-20. **Privacy:** raw tokens/refresh secrets/JWK private keys không đi vào cache key/log/traces/event payload?
-21. **Fault testing:** đã ép hai pods/regions, partition, primary crash sau ACK, clock drift, store full, DB rollback và lost response?
-22. **SLO/ADR:** đã ghi rõ ranh giới safety, latency, availability, RTO/RPO, revoke lag và người chấp nhận ngoại lệ chưa?
+1. **Semantics:** Defined which tokens/proofs/commands are reusable vs. one-time, who consumes them, and when?
+2. **Domain:** Do replay keys use the proper issuer/RS/sender/`jti` namespace without pod IDs or per-request IDs?
+3. **Atomicity:** Do competing requests for the same key pass through a reliable linearization point / unique reservation?
+4. **Durability:** Evaluated whether failover/replication can lose ACKed writes and how that impacts the replay invariant?
+5. **Network partitions:** Do regions without quorum/authority fail closed on protected operations?
+6. **Ownership/fencing:** If using home shards, is there fencing to block stale leaders after failover?
+7. **TTL:** Do replay records outlive **the entire time a proof could be accepted**, including clock skew?
+8. **Capacity:** Do rate/burst/quota controls and eviction rules ensure keys are not evicted prematurely?
+9. **Timeouts:** Does reservation enforce an overall deadline, distinguish `FIRST_USE`/`DUPLICATE`/`UNAVAILABLE`, and avoid retry storms?
+10. **Client retries:** Fresh proof for new requests, unchanged business idempotency key for the same intent?
+11. **DPoP:** Are proof `typ`/signature/JWK/`jkt`/`htm`/`htu`/`iat`/`ath`/nonce/`jti` checked per RFC 9449?
+12. **mTLS:** Is token `cnf` verified against the actual certificate rather than client-supplied headers?
+13. **Access tokens:** Are JWT/opaque `iss`/`aud`/`exp`/`scope`/type checked without turning access-token `jti` into one-time?
+14. **Revocation:** Do offline JWTs and opaque introspection caches specify revocation freshness SLAs rather than promising instant revocation?
+15. **Refresh tokens:** Does the AS enforce rotation/sender constraints, family state, atomic consume, reuse detection, and prevent race-condition grant resurrection?
+16. **Authorization code/OIDC:** One-time codes, PKCE/client bindings, and cross-pod `state`/`nonce`/issuer transaction correlation?
+17. **Business:** Subject/tenant/action-scoped unique idempotency keys, payload binding, transactional ledger/inbox/outbox?
+18. **Degraded mode:** Can public routes stay up while private/payment/admin endpoints fail closed when security evidence is missing?
+19. **Observability:** Measured duplicate/unavailable rates, p99 reservation latency, evictions, clock skew, failover loss, and business duplicates?
+20. **Privacy:** Kept raw tokens, refresh secrets, and JWK private keys out of cache keys, logs, traces, and event payloads?
+21. **Fault testing:** Tested multi-pod/multi-region races, partitions, post-ACK primary crashes, clock drift, full stores, DB rollbacks, and lost responses?
+22. **SLO/ADR:** Documented safety, latency, availability, RTO/RPO, revocation lag, and explicit risk-exception sign-offs?
 
-## 21. Mẫu Architecture Decision Record (ADR) cho replay protection
+## 21. Architecture Decision Record (ADR) Template for Replay Protection
 
-Một ADR ngắn gọn nên trả lời đúng các câu hỏi sau, thay vì chỉ ghi «Dùng Redis chống replay»:
+A concise ADR should directly answer these questions instead of merely writing "Use Redis for anti-replay":
 
 ```yaml
 decision: "DPoP proof replay protection for payments-api"
@@ -1552,22 +1552,18 @@ tests:
   - "timeout after reservation but before business commit"
 ```
 
-Đây là **YAML ví dụ cho bài học**, không phải cấu hình có sẵn của một thư viện/framework. Giá trị `authoritative_store` và bảo đảm thật phải được kiểm bằng kiến trúc hiện hữu; không thể tự thiết lập «quorum-backed» chỉ bằng một string.
+This is **illustrative YAML for this lesson**, not a built-in framework/library config. The actual `authoritative_store` and guarantees must be verified against real architecture; putting `"quorum-backed"` in a string does not create quorum guarantees.
 
-## Tổng kết
+## Summary
 
-**Trade-off giữa replay protection và phân tán** xuất hiện khi bảo đảm «một proof/code/refresh generation chỉ được chấp nhận đúng phạm vi» phải đúng trên **nhiều node, nhiều vùng, qua crash, retry và network partition**. Chữ ký JWT, DPoP sender binding, TLS, `exp`/`aud`/`scope` đều quan trọng nhưng không tự tạo ra **atomic shared knowledge** rằng một one-time credential đã được sử dụng.
+**Trade-offs between replay protection and distribution** emerge when guaranteeing "a proof/code/refresh generation is accepted only once within its scope" must hold across **multiple nodes, multiple regions, crashes, retries, and network partitions**. JWT signatures, DPoP sender binding, TLS, and `exp`/`aud`/`scope` are essential, yet do not by themselves establish **atomic shared knowledge** that a one-time credential has already been spent.
 
-Ba lựa chọn luôn phải được đặt cạnh nhau:
+Three choices always sit side by side:
 
-1. **Safety/consistency:** một authority, atomic reservation, fencing, durability và fail closed khi không xác định được tính duy nhất.
-2. **Availability/latency:** shared coordination và replication có chi phí; active-active eventual state có thể cho cả hai vùng chấp thuận cùng proof trong partition.
-3. **User/business correctness:** proof đã dùng không được gửi lại, nhưng một business intent có thể retry an toàn với **proof mới và idempotency key cũ**.
+1. **Safety/consistency:** a single authority, atomic reservation, fencing, durability, and fail-closed behavior when uniqueness cannot be established.
+2. **Availability/latency:** shared coordination and replication incur cost; active-active eventual state can let both regions approve the same proof during a partition.
+3. **User/business correctness:** spent proofs must not be resent, yet a business intent can retry safely with **a fresh proof and the old idempotency key**.
 
-**Đừng đồng nhất các lớp:** DPoP proof `jti` có replay state; access token `jti` của bearer token thường không one-time; refresh token rotation cần consume/family state tại AS; authorization code cần atomic exchange; business payment cần transactional idempotency. Phân biệt rõ semantics, ranh giới tin cậy và failure model là cách thiết kế hệ thống vừa chống replay đúng nghĩa, vừa có mức sẵn sàng và độ trễ được kiểm soát.
+**Never collapse the layers:** DPoP proof `jti` carries replay state; bearer access-token `jti` is usually not one-time; refresh token rotation needs consume/family state at the AS; authorization codes need atomic exchange; business payments need transactional idempotency. Clearly separating semantics, trust boundaries, and failure models is how you build systems that genuinely prevent replays while keeping latency and availability under control.
 
-**Tài liệu tham khảo:** RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession — DPoP); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 6749 (OAuth 2.0 Authorization Framework); RFC 7636 (PKCE); RFC 6750 (Bearer Token Usage); RFC 7662 (Token Introspection); RFC 7009 (Token Revocation); RFC 7519 (JWT); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 8628 (Device Authorization Grant); RFC 8693 (Token Exchange); OpenID Connect Core 1.0 (Authentication Request, state và nonce).
-
-
-
-
+**References:** RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession — DPoP); RFC 8705 (OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens); RFC 9700 (Best Current Practice for OAuth 2.0 Security); RFC 6749 (OAuth 2.0 Authorization Framework); RFC 7636 (PKCE); RFC 6750 (Bearer Token Usage); RFC 7662 (Token Introspection); RFC 7009 (Token Revocation); RFC 7519 (JWT); RFC 8725 (JWT Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); RFC 8628 (Device Authorization Grant); RFC 8693 (Token Exchange); OpenID Connect Core 1.0 (Authentication Request, state, and nonce).

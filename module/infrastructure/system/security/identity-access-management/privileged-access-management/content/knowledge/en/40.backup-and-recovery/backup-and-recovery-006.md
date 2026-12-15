@@ -1,209 +1,209 @@
-# Restore test: kiểm chứng khả năng khôi phục hệ thống PAM
+# Restore test: verifying PAM system recoverability
 
-Một tác vụ backup báo thành công chỉ chứng minh quá trình tạo bản sao đã kết thúc theo kiểm tra của công cụ backup. Nó chưa chứng minh đội vận hành có thể dựng lại hệ thống Privileged Access Management (PAM), giải mã đúng dữ liệu, đăng nhập bằng cơ chế phục hồi, cấp quyền có kiểm soát và ghi lại bằng chứng sau sự cố.
+A backup job reporting success only proves that the backup creation process completed according to the backup tool's checks. It does not prove that the operations team can rebuild the Privileged Access Management (PAM) system, decrypt the data properly, log in using recovery mechanisms, grant controlled privileges, and record evidence after an incident.
 
-Restore test là một cuộc kiểm thử có kế hoạch nhằm chứng minh chuỗi khôi phục đó bằng thao tác thực tế. Với PAM, câu hỏi nghiệm thu không dừng ở “dịch vụ đã chạy lại”, mà là: **hệ thống đã khôi phục có thể kiểm soát quyền đặc biệt một cách đúng đắn, trong thời gian cho phép, với trạng thái credential và quyền truy cập đã được đối chiếu hay chưa?**
+A restore test is a planned exercise to prove that recovery chain through practical execution. For PAM, acceptance does not stop at "the service is running again", but asks: **can the restored system properly control special privileges within the allowed time, with credential states and access permissions reconciled?**
 
-Bài học tập trung vào kiểm thử khôi phục PAM trong môi trường được cấp phép và cách ly. Các bước mô tả là khung thiết kế trung lập với sản phẩm; cách sao lưu nhất quán, thứ tự phục hồi thành phần và thao tác với kho khóa phải theo cơ chế được sản phẩm thực tế hỗ trợ.
+This lesson focuses on PAM restore testing in an authorized, isolated environment. The described steps are a product-neutral design framework; consistent backup methods, component restoration order, and keystore operations must follow mechanisms supported by the actual product.
 
-## 1. Mục tiêu của một restore test
+## 1. Objectives of a restore test
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt kiểm tra tính toàn vẹn bản sao với kiểm thử khôi phục dịch vụ PAM.
-- Xác định các thành phần và phụ thuộc cần có để khôi phục một luồng truy cập đặc quyền.
-- Thiết kế bài kiểm thử có môi trường cách ly, dữ liệu thử và giới hạn kết nối rõ ràng.
-- Đo RPO, RTO và xác định phần thời gian thường bị bỏ sót.
-- Xử lý rủi ro credential, quyền truy cập và phiên bị lệch về quá khứ sau restore.
-- Xây dựng tiêu chí PASS/FAIL và gói bằng chứng có thể kiểm tra lại.
+- Distinguish backup integrity checks from PAM service recovery tests.
+- Identify components and dependencies required to restore a privileged access flow.
+- Design a test with an isolated environment, test data, and explicit connectivity limits.
+- Measure RPO and RTO and identify frequently overlooked time segments.
+- Handle post-restore risks of credentials, permissions, and sessions reverting to the past.
+- Build PASS/FAIL criteria and an auditable evidence package.
 
-Một cuộc kiểm thử tốt phải tạo ra kết luận có giới hạn rõ ràng. Nếu chỉ khôi phục được cơ sở dữ liệu, kết luận là “khôi phục cơ sở dữ liệu đạt”; không mở rộng thành “PAM đã sẵn sàng phục vụ”.
+A good test must produce a clearly scoped conclusion. If only the database was restored, the conclusion is "database restore passed"; do not expand it to "PAM is ready to serve".
 
-## 2. Vì sao PAM cần kiểm thử khôi phục riêng?
+## 2. Why does PAM require dedicated recovery testing?
 
-PAM thường nằm trên đường truy cập tới những hệ thống cần dùng để khắc phục sự cố: máy chủ, thiết bị mạng, hạ tầng ảo hóa, dịch vụ danh tính hoặc kho bí mật của ứng dụng. Khi PAM ngừng hoạt động, tổ chức có thể mất cả công cụ quản lý quyền lẫn đường truy cập để sửa công cụ đó.
+PAM typically sits on the access path to the systems needed to resolve incidents: servers, network gear, virtualization infrastructure, identity services, or application secret stores. When PAM goes down, an organization can lose both its privilege management tool and the access path to fix that tool.
 
-Có bốn lớp rủi ro cần kiểm chứng cùng nhau.
+Four risk layers must be verified together.
 
-| Lớp | Điều cần chứng minh | Ví dụ thất bại dù dữ liệu đã restore |
-| --- | --- | --- |
-| Dữ liệu | Cấu hình, tài khoản, policy và quan hệ được phục hồi nhất quán | Kho bí mật có bản ghi nhưng thiếu metadata để xác định tài khoản đích |
-| Mật mã | Dữ liệu được giải mã bằng đúng khóa, đúng cơ chế phục hồi | Backup còn nguyên nhưng không có quyền sử dụng khóa cần thiết |
-| Chức năng | Luồng yêu cầu, phê duyệt, cấp quyền và truy cập hoạt động | Portal đăng nhập được nhưng session broker không mở được phiên |
-| Kiểm soát | Least privilege, thu hồi, TTL và audit vẫn có hiệu lực | Bản sao cũ làm xuất hiện lại một grant đã bị thu hồi |
+| Layer | What must be proven | Example failure even after data restore |
+|---|---|---|
+| Data | Configs, accounts, policies, and relationships restore consistently | Vault has records yet lacks metadata identifying target accounts |
+| Cryptography | Data decrypts with the right keys and recovery mechanism | Backup is intact yet lacks permission to use required keys |
+| Function | Request, approval, grant, and access flows operate | Portal allows login yet session broker cannot open sessions |
+| Control | Least privilege, revocation, TTL, and auditing remain effective | Old backup reintroduces a revoked grant |
 
-Tính sẵn sàng và tính an toàn phải được đánh giá độc lập. Một PAM hoạt động nhưng cấp lại quyền đã thu hồi không đáp ứng tiêu chí khôi phục an toàn. Ngược lại, một kho dữ liệu nguyên vẹn nhưng không thể phục vụ người dùng cũng chưa đáp ứng mục tiêu sẵn sàng.
+Availability and security must be evaluated independently. A running PAM that restores revoked permissions fails safe-recovery criteria. Conversely, an intact datastore unable to serve users fails availability targets.
 
-## 3. Xác định phạm vi trước khi chọn bản backup
+## 3. Defining scope before choosing a backup
 
-### 3.1. Đơn vị cần khôi phục là một dịch vụ có phụ thuộc
+### 3.1. The unit of recovery is a service with dependencies
 
-Một luồng truy cập PAM có thể đi qua nhiều thành phần:
+A PAM access flow may traverse multiple components:
 
 ```text
-Người dùng thử
-    -> xác thực và MFA
-    -> yêu cầu quyền / phê duyệt
+Test user
+    -> authentication and MFA
+    -> access request / approval
     -> policy / JIT
-    -> vault hoặc cơ chế cấp credential
+    -> vault or credential provider
     -> session broker / connector
-    -> máy đích thử nghiệm
-    -> audit / giám sát / lưu bằng chứng
+    -> test target host
+    -> audit / monitoring / evidence store
 ```
 
-Không phải sản phẩm nào cũng có đầy đủ các thành phần này. Đội kiểm thử cần lập sơ đồ đúng với kiến trúc đang dùng, thay vì biến danh sách trên thành một yêu cầu cài đặt mặc định.
+Not every product includes all of these components. The test team must diagram the actual architecture in use rather than treating the list above as a default installation requirement.
 
-Phạm vi có thể gồm:
+Scope may include:
 
-- Cơ sở dữ liệu cấu hình, inventory tài khoản và ánh xạ tài khoản với máy đích.
-- Kho bí mật và metadata mô tả phiên bản, trạng thái luân chuyển, chủ sở hữu.
-- Policy, role, nhóm, cấu hình phê duyệt và quy tắc JIT/JEA.
-- Thành phần quản lý, session broker, gateway và connector.
-- Chứng thư, trust store, cấu hình tích hợp và tham chiếu tới khóa.
-- Kho audit, chỉ mục tìm kiếm và bản ghi phiên nếu chúng nằm trong mục tiêu phục hồi.
-- Cấu hình kết nối tới hệ thống danh tính, MFA, DNS, NTP, PKI, KMS hoặc HSM.
+- Configuration database, account inventory, and account-to-target mappings.
+- Secret vault and metadata describing versions, rotation status, and owners.
+- Policies, roles, groups, approval workflows, and JIT/JEA rules.
+- Management components, session brokers, gateways, and connectors.
+- Certificates, trust stores, integration settings, and key references.
+- Audit stores, search indices, and session recordings if within recovery objectives.
+- Connection settings for identity systems, MFA, DNS, NTP, PKI, KMS, or HSM.
 
-Đánh dấu rõ thành phần nào được phục hồi từ backup, thành phần nào dựng lại từ cấu hình chuẩn, thành phần nào được giả lập và thành phần nào nằm ngoài kiểm thử.
+Explicitly mark which components are restored from backup, rebuilt from baseline configuration, simulated, or out of test scope.
 
-### 3.2. Kiểm tra vòng phụ thuộc phục hồi
+### 3.2. Checking for recovery circular dependencies
 
-Một vòng phụ thuộc nguy hiểm có dạng:
+A dangerous circular dependency takes the form:
 
 ```text
-Muốn restore vault -> cần credential kho backup
-Credential kho backup -> chỉ nằm trong vault đang hỏng
+Need to restore vault -> need backup repository credential
+Backup repository credential -> lives only inside the broken vault
 ```
 
-Tình huống tương tự có thể xuất hiện với tài khoản quản trị hypervisor, quyền dùng KMS, recovery material hoặc tài khoản truy cập hạ tầng mạng.
+Similar situations can arise with hypervisor admin accounts, KMS usage permissions, recovery material, or network infrastructure access accounts.
 
-Restore test phải xác minh đội phục hồi có đường bootstrap độc lập theo thiết kế đã phê duyệt. Đường này cần có chủ sở hữu, kiểm soát truy cập, cách lấy vật liệu phục hồi và cách ghi nhận việc sử dụng.
+Restore tests must verify the recovery team has an independent bootstrap path per approved design. This path requires an owner, access controls, a method to obtain recovery material, and usage logging.
 
-Không đưa recovery material thật vào ticket hoặc báo cáo. Bằng chứng chỉ cần cho thấy đúng người có thể tiếp cận đúng vật liệu theo quy trình; không cần tiết lộ giá trị của vật liệu đó.
+Never put real recovery material into tickets or reports. Evidence only needs to show authorized personnel could obtain the right material per procedure; it need not disclose the material's value.
 
-### 3.3. Chốt giả định sự cố
+### 3.3. Locking down incident assumptions
 
-Mỗi kịch bản cần mô tả điều kiện ban đầu, ví dụ:
+Each scenario must describe initial conditions, for example:
 
-- Mất một node quản lý, nhưng dịch vụ khóa và hệ thống danh tính vẫn hoạt động.
-- Mất toàn bộ site chính, cần sử dụng hạ tầng tại site dự phòng.
-- Mất cơ sở dữ liệu, cần phục hồi tới một điểm nhất quán.
-- Nghi ngờ môi trường chính bị xâm nhập, phải dựng môi trường sạch và chọn điểm phục hồi được đánh giá.
-- Mất một phụ thuộc phục hồi quan trọng, cần chứng minh phương án thay thế đã được phê duyệt.
+- Loss of one management node while key services and identity systems remain up.
+- Loss of the entire primary site, requiring standby-site infrastructure.
+- Loss of the database, requiring restoration to a consistent point.
+- Suspected compromise of the primary environment, requiring a clean build and evaluated recovery point.
+- Loss of a critical recovery dependency, proving an approved fallback exists.
 
-Khôi phục khi hạ tầng chính còn nguyên không đại diện đầy đủ cho kịch bản mất cả site. Một bài kiểm thử không nên nhận công lao cho những phụ thuộc chưa từng bị loại khỏi giả định.
+Restoring while primary infrastructure remains intact does not fully represent a full site-loss scenario. A test must not claim credit for dependencies that were never removed from its assumptions.
 
-## 4. RPO và RTO phải đo như thế nào?
+## 4. How must RPO and RTO be measured?
 
-### 4.1. RPO: điểm dữ liệu thực sự khôi phục được
+### 4.1. RPO: the data point actually recoverable
 
-Recovery Point Objective (RPO) là mục tiêu về mức mất dữ liệu chấp nhận được, thường biểu diễn bằng thời gian. Khi kiểm thử, cần xác định thời điểm dữ liệu nhất quán cuối cùng thực sự được khôi phục.
+Recovery Point Objective (RPO) is the target for acceptable data loss, typically expressed in time. When testing, determine the latest consistent data timestamp actually restored.
 
 ```text
-Khoảng mất dữ liệu của kịch bản
-    = thời điểm sự cố quy ước
-      - thời điểm dữ liệu nhất quán cuối cùng khôi phục được
+Scenario data loss window
+    = agreed incident timestamp
+      - latest consistent data timestamp recoverable
 ```
 
-Tên file backup hoặc thời điểm tác vụ backup kết thúc chưa chắc là thời điểm dữ liệu nhất quán. Với chuỗi backup và nhật ký, phải xác định được điểm phục hồi được hỗ trợ và xác minh chuỗi dữ liệu cần thiết còn đủ.
+The backup filename or job completion time is not necessarily the consistent data point. For backup chains and transaction logs, identify the supported recovery point and verify all required data links remain intact.
 
-Ví dụ:
+Example:
 
-- Tác vụ backup kết thúc lúc 09:00.
-- Điểm dữ liệu nhất quán có thể khôi phục của bản đó là 08:55.
-- Thời điểm sự cố giả lập là 09:10.
+- Backup job finished at 09:00.
+- The consistent recoverable data point of that backup is 08:55.
+- Simulated incident timestamp is 09:10.
 
-Khoảng mất dữ liệu của kịch bản là 15 phút, không phải 10 phút.
+The scenario data loss window is 15 minutes, not 10 minutes.
 
-Đối với PAM, “mất 15 phút dữ liệu” còn có ý nghĩa bảo mật. Trong 15 phút đó có thể đã xảy ra luân chuyển credential, thu hồi quyền hoặc thay đổi policy. Cần xác định các thay đổi này bằng nguồn đối chiếu tin cậy và hòa giải trước khi đưa dịch vụ trở lại phạm vi sử dụng đã cam kết.
+For PAM, "losing 15 minutes of data" also carries security significance. Within those 15 minutes, credential rotations, privilege revocations, or policy changes may have occurred. Identify those changes from trusted comparison sources and reconcile them before returning the service to its committed scope.
 
-### 4.2. RTO: thời gian tới khi được nghiệm thu phục vụ
+### 4.2. RTO: time until service acceptance
 
-Recovery Time Objective (RTO) là mục tiêu thời gian để khôi phục hoạt động tới mức dịch vụ đã xác định. Trong kế hoạch kiểm thử, chốt mốc bắt đầu và điểm kết thúc trước khi thực hiện.
+Recovery Time Objective (RTO) is the target time to restore operations to a defined service level. In the test plan, lock in the start timestamp and end criteria beforehand.
 
 ```text
-Thời gian khôi phục quan sát được
-    = thời điểm dịch vụ đạt tiêu chí nghiệm thu
-      - mốc bắt đầu khôi phục đã thống nhất
+Observed recovery duration
+    = timestamp when service meets acceptance criteria
+      - agreed recovery start milestone
 ```
 
-Nếu mục tiêu vận hành tính từ lúc tuyên bố sự cố, bài kiểm thử phải tính cả việc huy động người, lấy quyền truy cập, tìm bản sao, dựng hạ tầng và xác minh kiểm soát. Không chỉ đo thời gian chạy lệnh restore.
+If the operational target counts from incident declaration, the test must include mobilizing personnel, obtaining access, locating backups, building infrastructure, and verifying controls. Do not measure only restore-command runtime.
 
-Ví dụ với mốc bắt đầu là 09:10:
+Example starting at 09:10:
 
-| Mốc | Thời điểm |
-| --- | --- |
-| Tuyên bố sự cố giả lập | 09:10 |
-| Bắt đầu thao tác phục hồi | 09:12 |
-| Dịch vụ quản lý khởi động được | 09:40 |
-| Đối chiếu credential và quyền hoàn tất | 09:55 |
-| Luồng truy cập cùng audit được nghiệm thu | 10:02 |
+| Milestone | Timestamp |
+|---|---|
+| Simulated incident declared | 09:10 |
+| Recovery operations begin | 09:12 |
+| Management services start | 09:40 |
+| Credential and permission reconciliation finishes | 09:55 |
+| Access flow and auditing accepted | 10:02 |
 
-Thời gian khôi phục đầu cuối là 52 phút. Thời gian từ thao tác đầu tiên tới nghiệm thu là 50 phút. Cả hai số có ích, nhưng số thứ hai không thay thế số thứ nhất khi mục tiêu tính từ lúc tuyên bố sự cố.
+End-to-end recovery time is 52 minutes. Time from first action to acceptance is 50 minutes. Both figures are useful, but the second does not replace the first when the objective starts at incident declaration.
 
-Nếu bài kiểm thử dùng hạ tầng chuẩn bị sẵn hoặc vật liệu đã đặt sẵn, ghi rõ phần thời gian được loại khỏi phép đo. Kết quả đó chưa chứng minh toàn bộ RTO của kịch bản dựng lại từ đầu.
+If the test uses pre-staged infrastructure or pre-positioned material, explicitly state which time segments were excluded from measurement. That result does not prove full RTO for a rebuild-from-scratch scenario.
 
-### 4.3. Điểm phục hồi sạch có thể cũ hơn mục tiêu thông thường
+### 4.3. A clean recovery point may be older than normal targets
 
-Trong kịch bản nghi ngờ xâm nhập, bản mới nhất không tự động là bản thích hợp nhất. Có thể cần một điểm phục hồi cũ hơn đã được đánh giá, đồng thời áp dụng thêm biện pháp kiểm soát trước khi phục vụ.
+In a suspected intrusion scenario, the newest backup is not automatically the most appropriate. An older evaluated recovery point may be needed, paired with extra controls prior to resuming service.
 
-Báo cáo riêng:
+Report separately:
 
-- Điểm dữ liệu phục hồi.
-- Cơ sở lựa chọn điểm đó.
-- Khoảng mất dữ liệu thực tế.
-- Mục tiêu có đạt hay không.
-- Biện pháp bù đắp và quyết định xử lý phần không đạt.
+- Restored data point.
+- Basis for selecting that point.
+- Actual data loss window.
+- Whether objectives were met.
+- Compensating controls and decisions addressing unmet portions.
 
-Không thay đổi mục tiêu sau khi kiểm thử chỉ để biến kết quả thất bại thành đạt.
+Never alter targets post-test merely to turn a failure into a pass.
 
-## 5. Chọn mức kiểm thử phù hợp
+## 5. Choosing the right test level
 
-Các mức dưới đây bổ sung cho nhau, không thay thế lẫn nhau.
+The levels below complement one another; they do not substitute for each other.
 
-| Mức kiểm thử | Phạm vi chính | Kết luận có thể đưa ra |
-| --- | --- | --- |
-| Kiểm tra artifact | Đọc được bản sao, kiểm tra manifest và tính toàn vẹn | Artifact được chọn có thể đọc và vượt qua kiểm tra đã định |
-| Khôi phục thành phần | Dựng lại một cơ sở dữ liệu hoặc một dịch vụ | Thành phần đó khôi phục được trong điều kiện thử |
-| Khôi phục đầu cuối | Dựng luồng từ yêu cầu quyền tới truy cập máy đích thử | Luồng PAM đã chọn hoạt động và giữ các kiểm soát được kiểm tra |
-| Diễn tập mất site | Thực hiện theo giả định site chính không sử dụng được | Phương án DR được kiểm chứng trong phạm vi phụ thuộc đã mô phỏng |
-| Phục hồi sau xâm nhập | Môi trường sạch, điểm phục hồi được đánh giá, hòa giải trạng thái | Quy trình phục hồi an toàn được kiểm chứng theo giả định sự cố |
+| Test level | Primary scope | Conclusion supported |
+|---|---|---|
+| Artifact check | Read backup, inspect manifest and integrity | Selected artifact is readable and passes defined checks |
+| Component restore | Stand up a database or single service | That component recovers under test conditions |
+| End-to-end recovery | Stand up flow from access request to test target access | Selected PAM flow works and enforces tested controls |
+| Site-loss drill | Execute assuming primary site is unusable | DR approach verified within simulated dependencies |
+| Post-intrusion recovery | Clean environment, evaluated recovery point, state reconciliation | Safe recovery workflow verified per incident assumptions |
 
-Có thể kiểm tra artifact thường xuyên hơn và chạy diễn tập đầu cuối theo lịch riêng. Tuy nhiên, tỷ lệ tác vụ backup thành công cao không bù được việc chưa từng thực hiện kiểm thử đầu cuối.
+Artifact checks can run more frequently while end-to-end drills follow a separate schedule. However, a high backup-job success rate never compensates for never running an end-to-end test.
 
-Việc chuyển sang một replica đang hoạt động cũng không tự chứng minh khả năng phục hồi từ backup. Replica có thể đã tiếp nhận lỗi logic hoặc trạng thái không mong muốn cùng với hệ thống chính.
+Failing over to an active replica also does not by itself prove recoverability from backups. The replica may have ingested logical errors or unwanted state alongside the primary system.
 
-## 6. Thiết kế môi trường cách ly
+## 6. Designing an isolated environment
 
-### 6.1. Cách ly phải được chứng minh
+### 6.1. Isolation must be proven
 
-Khôi phục một bản sao PAM vào lab có thể đưa theo endpoint, job, connector và cấu hình tác vụ của môi trường thật. Nếu để chúng tự chạy, môi trường thử có thể luân chuyển credential, gửi yêu cầu hoặc mở phiên tới máy sản xuất.
+Restoring a PAM backup into a lab can bring along production endpoints, jobs, connectors, and scheduled tasks. If left to run automatically, the test environment may rotate credentials, issue requests, or open sessions to production hosts.
 
-Trước khi bật thành phần được khôi phục, cần xác minh:
+Before powering on restored components, verify:
 
-- Mạng thử không có đường tới máy đích sản xuất và các API quản trị sản xuất nằm ngoài phạm vi.
-- Egress được giới hạn tới những đích đã phê duyệt cho bài thử.
-- DNS, tên dịch vụ, địa chỉ quảng bá và chứng thư không làm người dùng thật đi nhầm vào lab.
-- Job luân chuyển, discovery, đồng bộ quyền, tác vụ lịch và connector chưa được phép chạy đều được vô hiệu hóa hoặc chặn ở lớp độc lập.
-- Tích hợp email, webhook, ITSM và SIEM được chuyển tới đích thử hoặc được chặn theo kế hoạch.
-- Bản clone không tự gia nhập cụm đang phục vụ thật.
+- The test network has no route to production targets or out-of-scope production admin APIs.
+- Egress is restricted to approved destinations for the test.
+- DNS, service names, advertised addresses, and certificates cannot misroute live users into the lab.
+- Rotation, discovery, permission-sync jobs, scheduled tasks, and unauthorized connectors are disabled or blocked at an independent layer.
+- Email, webhook, ITSM, and SIEM integrations point to test sinks or are blocked per plan.
+- The clone cannot auto-join the live serving cluster.
 
-Nút tắt scheduler trong ứng dụng không đủ làm bằng chứng duy nhất. Một lớp chặn kết nối độc lập giúp giảm rủi ro khi trạng thái job trong bản backup khác với dự kiến.
+An in-app scheduler toggle is insufficient as sole proof. An independent network-blocking layer reduces risk when job states inside the backup differ from expectations.
 
-Có thể dùng kiểm tra kết nối bị từ chối, log firewall hoặc flow log để chứng minh ranh giới mạng. Chỉ thực hiện phép thử tới những địa chỉ và dịch vụ thuộc phạm vi đã được cấp phép.
+Connection-refused checks, firewall logs, or flow logs can prove network boundaries. Run probes only against addresses and services explicitly authorized for the test.
 
-### 6.2. Môi trường thử vẫn chứa dữ liệu nhạy cảm
+### 6.2. The test environment still holds sensitive data
 
-Nếu sử dụng backup sản xuất, bản khôi phục có thể chứa bí mật, lịch sử phiên, tên tài khoản và cấu hình nhạy cảm. Môi trường thử phải được bảo vệ tương xứng với dữ liệu đó.
+If production backups are used, the restored instance may contain secrets, session histories, account names, and sensitive configurations. Protect the test environment commensurately with that data.
 
-Dùng dữ liệu tổng hợp khi mục tiêu kiểm thử cho phép. Nếu cần kiểm thử tính đại diện bằng backup thật, giới hạn người truy cập, nơi lưu, thời gian giữ và cách hủy dữ liệu theo kế hoạch.
+Use synthetic data when test objectives allow. If representative testing requires real backups, restrict users, storage locations, retention duration, and disposal methods per plan.
 
-Không xuất mật khẩu, private key, token hoặc recovery material để chứng minh restore thành công. Không ghi chúng vào console, ảnh chụp màn hình hoặc báo cáo.
+Do not export passwords, private keys, tokens, or recovery material to prove restore success. Never capture them in consoles, screenshots, or reports.
 
-### 6.3. Xác định phụ thuộc thật và phụ thuộc thay thế
+### 6.3. Identify real vs. substitute dependencies
 
-Một hệ thống danh tính giả lập có thể đủ để kiểm tra luồng chức năng nhưng chưa chứng minh tích hợp với hệ thống danh tính dự phòng thật. Tương tự, một kho khóa thử không chứng minh khả năng tiếp cận vật liệu khóa phục hồi của môi trường vận hành.
+A mock identity provider may suffice to verify functional workflows yet fail to prove integration with a real backup identity system. Similarly, a test keystore does not prove access to operational recovery key material.
 
-Ghi nhãn từng phụ thuộc:
+Label every dependency:
 
 ```yaml
 dependency_coverage:
@@ -214,11 +214,11 @@ dependency_coverage:
   production_connectivity: denied
 ```
 
-Đây là ví dụ mô tả phạm vi, không phải cấu hình triển khai cho một sản phẩm cụ thể.
+This is a scope-description example, not a deployment config for a specific product.
 
-## 7. Chuẩn bị hợp đồng kiểm thử và dữ liệu mốc
+## 7. Preparing the test charter and marker data
 
-Một bài kiểm thử nên có hồ sơ được thống nhất trước khi thực hiện.
+A test should have a pre-agreed charter before execution.
 
 ```yaml
 restore_test:
@@ -245,331 +245,331 @@ restore_test:
     - unexpected_credential_change
 ```
 
-Các con số và thời điểm trong ví dụ chỉ phục vụ diễn giải; mục tiêu thực tế phải xuất phát từ yêu cầu dịch vụ.
+Numbers and timestamps in the example are purely illustrative; real objectives must derive from service requirements.
 
-### 7.1. Vai trò cần có
+### 7.1. Required roles
 
-- Người điều phối chốt phạm vi, mốc thời gian và quyết định dừng.
-- Người vận hành thực hiện runbook và ghi nhận từng bước.
-- Người quản lý khóa hoặc recovery material thực hiện phần việc được phân quyền.
-- Chủ hệ thống đích xác nhận trạng thái credential và tác động nghiệp vụ trong phạm vi thử.
-- Người nghiệm thu đối chiếu tiêu chí với bằng chứng.
+- Coordinator: locks scope, timings, and stop decisions.
+- Operator: executes the runbook and logs every step.
+- Key or recovery material custodian: performs authorized cryptographic duties.
+- Target system owner: confirms credential state and business impact within test scope.
+- Acceptor: compares criteria against evidence.
 
-Có thể một người kiêm nhiều vai trò nếu chính sách cho phép, nhưng không làm mất yêu cầu phân tách trách nhiệm hoặc quorum đã được thiết kế cho quy trình phục hồi.
+One person may wear multiple hats if policy permits, provided separation-of-duties or quorum requirements designed for recovery are preserved.
 
-### 7.2. Tạo các mốc kiểm chứng không chứa bí mật
+### 7.2. Creating non-secret verification markers
 
-Với dữ liệu thử, có thể tạo trước backup:
+With test data, stage prior to backup:
 
-- Một tài khoản quản trị thử thuộc đúng nhóm được phép.
-- Một tài khoản thử không có quyền truy cập.
-- Một policy yêu cầu phê duyệt cho tài sản nhạy cảm giả lập.
-- Một grant có TTL xác định.
-- Một yêu cầu bị từ chối.
-- Một phiên thử có mã tương quan.
-- Một phiên bản credential được đánh dấu bằng ID hoặc thời điểm luân chuyển.
+- A test admin account in an authorized group.
+- A test account lacking access rights.
+- A policy requiring approval for a simulated sensitive asset.
+- A grant with a defined TTL.
+- A denied request.
+- A test session with a correlation ID.
+- A credential version tagged by ID or rotation timestamp.
 
-Sau điểm backup, tạo thêm các thay đổi có kiểm soát để kiểm tra lệch trạng thái, chẳng hạn thu hồi grant hoặc luân chuyển credential trên máy đích thử.
+After the backup point, create controlled changes to test state drift, such as revoking a grant or rotating a credential on the test target host.
 
-Bằng chứng đối chiếu dùng ID, timestamp, kết quả xác thực và trạng thái. Không cần lưu giá trị credential, cũng không dùng hash của mật khẩu làm bằng chứng mặc định.
+Reconciliation evidence uses IDs, timestamps, authentication outcomes, and states. There is no need to store credential values, nor should password hashes be used as default evidence.
 
-## 8. Runbook kiểm thử khôi phục đầu cuối
+## 8. End-to-end restore test runbook
 
-### Bước 1 — Ghi nhận điểm xuất phát
+### Step 1 — Record the starting point
 
-Ghi mã bài thử, người tham gia, giả định sự cố, bản backup được chọn và các mốc RPO/RTO. Xác nhận nguồn thời gian của các thành phần để có thể đối chiếu log.
+Record test ID, participants, incident assumptions, chosen backup, and RPO/RTO targets. Confirm component time sources so logs can be correlated.
 
-Chốt trước những việc được chuẩn bị sẵn. Nếu lab đã có hạ tầng, certificate hoặc image cài đặt, ghi rõ chúng có nằm trong thời gian đo hay không.
+Lock down pre-staged items beforehand. If the lab already has infrastructure, certificates, or installation images, specify whether they fall inside or outside timed measurements.
 
-### Bước 2 — Chứng minh ranh giới cách ly
+### Step 2 — Prove isolation boundaries
 
-Kiểm tra đường mạng, endpoint và trạng thái job trước khi dịch vụ có khả năng thực thi tác vụ được bật. Ghi lại kết quả của các phép kiểm tra được cấp phép.
+Verify network paths, endpoints, and job states before enabling any service capable of executing actions. Record results of authorized probes.
 
-Nếu phát hiện kết nối ngoài phạm vi hoặc thay đổi credential không mong đợi, kích hoạt điều kiện dừng. Giữ lại bằng chứng, cô lập thành phần liên quan và đánh giá tác động trước khi tiếp tục.
+If unexpected outbound connectivity or credential changes appear, trigger stop conditions. Preserve evidence, isolate affected components, and assess impact before continuing.
 
-Không tiếp tục restore với giả định rằng sẽ sửa endpoint sau khi hệ thống đã chạy.
+Do not continue restoring on the assumption that endpoints will be fixed after the system starts.
 
-### Bước 3 — Chuẩn bị hạ tầng và phụ thuộc bootstrap
+### Step 3 — Prepare infrastructure and bootstrap dependencies
 
-Dựng nền tảng, lưu trữ, nguồn thời gian, phân giải tên và các phụ thuộc được xác định trong kế hoạch. Xác nhận phiên bản phần mềm và đường phục hồi tương thích với bản backup.
+Stand up platform, storage, time sources, name resolution, and planned dependencies. Confirm software versions and recovery paths match the backup.
 
-Đảm bảo có thể truy cập bản sao và sử dụng cơ chế khóa phục hồi bằng quy trình độc lập đã phê duyệt. Không tạm thời nới quyền quản trị rộng để che đi một bước bootstrap thất bại.
+Ensure backups are accessible and recovery key mechanisms work via the approved independent procedure. Never temporarily widen administrative rights to mask a failing bootstrap step.
 
-### Bước 4 — Xác minh bộ backup
+### Step 4 — Verify the backup set
 
-Kiểm tra danh tính bản sao, thời điểm phục hồi, thành phần đi kèm và tính đầy đủ của chuỗi backup nếu có.
+Inspect backup identity, recovery timestamp, included components, and backup-chain completeness if applicable.
 
-Kiểm tra checksum giúp phát hiện một số dạng sai hỏng, nhưng checksum chỉ đáng tin khi giá trị đối chiếu đến từ nguồn được bảo vệ. Checksum nằm ngay cạnh một bản sao có thể bị sửa đồng thời không tự chứng minh tính xác thực của bản sao.
+Checksum checks detect certain corruption types, yet checksums are trustworthy only when reference values come from a protected source. Checksums stored right next to a backup modifiable by the same actor do not prove backup authenticity.
 
-Xác minh manifest hoặc cơ chế xác thực mà hệ thống sử dụng, quyền đọc bản sao và điều kiện giải mã. Nếu nghi ngờ xâm nhập, việc bản sao nguyên vẹn về byte không đồng nghĩa dữ liệu bên trong sạch.
+Verify manifests or authentication mechanisms used by the system, backup read rights, and decryption prerequisites. When intrusion is suspected, byte-level intactness does not imply clean inner data.
 
-### Bước 5 — Restore theo thứ tự được hỗ trợ
+### Step 5 — Restore in supported order
 
-Thực hiện trình tự khôi phục của sản phẩm, bao gồm quan hệ nhất quán giữa cơ sở dữ liệu, kho bí mật, metadata, cấu hình và vật liệu mật mã.
+Execute the product's restoration sequence, preserving consistency across databases, secret vaults, metadata, configs, and cryptographic material.
 
-Không giả định có thể ghép tùy ý cơ sở dữ liệu lúc T1 với kho bí mật lúc T2. Nếu sản phẩm hỗ trợ phục hồi theo điểm thời gian hoặc chuỗi nhật ký, dùng đúng cơ chế và xác nhận điểm nhất quán đã đạt.
+Do not assume a database from T1 can be arbitrarily paired with a secret vault from T2. If the product supports point-in-time or transaction-log recovery, use the exact mechanism and confirm the consistency point was reached.
 
-Với khóa do KMS/HSM quản lý, kiểm thử phải dùng phương án phục hồi được hỗ trợ cho thiết kế đó. Không giả định khóa luôn có thể xuất ra file hoặc có thể phục hồi chỉ bằng bản backup của ứng dụng PAM.
+For KMS/HSM-managed keys, testing must use the recovery method supported for that design. Do not assume keys can always be exported to files or restored solely from the PAM application backup.
 
-Ghi thời điểm bắt đầu, kết thúc và lỗi của từng giai đoạn. Nếu phải thao tác ngoài runbook, ghi lại thao tác cùng lý do để cập nhật quy trình sau bài thử.
+Record start time, end time, and errors per stage. If off-runbook actions become necessary, document the action and rationale to update procedures post-test.
 
-### Bước 6 — Khởi động có kiểm soát
+### Step 6 — Controlled startup
 
-Bật từng thành phần cần thiết trong môi trường cách ly. Kiểm tra sức khỏe dịch vụ, liên kết thành phần, chứng thư, trust, cấu hình kết nối và khả năng truy cập dữ liệu.
+Bring up required components sequentially inside the isolated environment. Check service health, inter-component links, certificates, trust, connection configs, and data accessibility.
 
-Đăng nhập quản trị thành công chỉ là một checkpoint kỹ thuật. Chưa tuyên bố đạt RTO nếu những kiểm tra quyền, credential và audit bắt buộc còn chưa hoàn tất.
+Successful admin login is only a technical checkpoint. Do not declare RTO met until mandatory permission, credential, and audit checks finish.
 
-### Bước 7 — Hòa giải trạng thái sau điểm phục hồi
+### Step 7 — Reconcile post-backup state changes
 
-Đối chiếu dữ liệu phục hồi với nguồn tin cậy cho các thay đổi sau điểm backup:
+Cross-check restored data against trusted sources for changes after the backup point:
 
-- Credential đã được luân chuyển hoặc bị vô hiệu hóa.
-- Tài khoản và quyền đã bị thu hồi.
-- Thiết bị hoặc tài khoản đã bị loại khỏi phạm vi quản lý.
-- Policy và cấu hình trust đã thay đổi.
-- Phiên, token hoặc grant có thể không còn hợp lệ.
+- Rotated or disabled credentials.
+- Revoked accounts and permissions.
+- Devices or accounts removed from management scope.
+- Modified policies and trust settings.
+- Potentially invalid sessions, tokens, or grants.
 
-Trong lab, đối chiếu bằng các thay đổi tổng hợp đã chuẩn bị. Khi áp dụng quy trình cho phục hồi thật, nguồn đối chiếu có thể là hệ thống danh tính, hệ thống đích, nhật ký độc lập hoặc hồ sơ thay đổi được bảo vệ, tùy kiến trúc.
+In the lab, reconcile using the staged synthetic changes. When applying this workflow to real recovery, comparison sources may be identity systems, target systems, independent logs, or protected change records, depending on architecture.
 
-Không sao chép trạng thái từ một nguồn chưa đáng tin trong kịch bản xâm nhập chỉ để làm hai phía khớp nhau.
+Do not copy state from an untrusted source during an intrusion scenario merely to make both sides match.
 
-### Bước 8 — Thử luồng truy cập và các kiểm soát âm
+### Step 8 — Test access flows and negative controls
 
-Thực hiện các luồng đại diện theo tiêu chí đã chốt. Bao gồm cả trường hợp được phép và trường hợp phải bị từ chối.
+Execute representative flows per agreed criteria, covering both permitted cases and cases that must be denied.
 
-Đối với JIT/JEA, xác minh phạm vi, TTL và giới hạn thao tác thực tế. Đối với phiên qua broker, xác minh mở phiên tới máy đích thử và khả năng quy thuộc phiên về đúng người dùng, yêu cầu và tài khoản đích.
+For JIT/JEA, verify scope, TTL, and actual command/action restrictions. For brokered sessions, verify opening a session to the test target and attributing the session to the exact user, request, and target account.
 
-Không chỉ nhìn cấu hình hiển thị trên portal. Một policy tồn tại trong cơ sở dữ liệu chưa chứng minh nó đã được áp dụng trên luồng truy cập thực tế.
+Do not look solely at configuration displayed in the portal. A policy existing in the database does not prove it is enforced on live access paths.
 
-### Bước 9 — Xác minh audit và bằng chứng phiên
+### Step 9 — Verify audit and session evidence
 
-Tạo sự kiện mới sau restore và lần theo mã tương quan qua các thành phần. Kiểm tra sự kiện được chuyển tới kho log thử, timestamp có thể đối chiếu, danh tính và kết quả đủ để giải thích hành động.
+Generate new post-restore events and trace correlation IDs across components. Verify events reach the test log store, timestamps align, and identities and outcomes sufficiently explain actions.
 
-Nếu khả năng xem lại bản ghi phiên cũ nằm trong mục tiêu, chọn mẫu dữ liệu đã định và xác minh truy xuất được bằng cơ chế được hỗ trợ. Việc tạo được log mới không chứng minh các bản ghi cũ đã được phục hồi.
+If viewing old session recordings is in scope, select defined samples and verify retrieval via supported mechanisms. Generating new logs does not prove historical recordings were restored.
 
-### Bước 10 — Nghiệm thu, đóng bài thử và xử lý tồn tại
+### Step 10 — Acceptance, test closure, and follow-up
 
-Chốt thời điểm nghiệm thu, tính các chỉ số, ghi kết quả từng tiêu chí và phân loại giới hạn kiểm thử. Đưa mỗi lỗi thành một đầu việc có chủ sở hữu và điều kiện kiểm thử lại.
+Lock acceptance timestamp, compute metrics, record per-criterion results, and classify test limitations. Convert every defect into a tracked item with an owner and re-test condition.
 
-Khi kết thúc, xử lý tài nguyên lab và dữ liệu nhạy cảm theo kế hoạch. Không để lại bản clone PAM chạy với cấu hình hoặc credential còn hiệu lực ngoài thời gian thử.
+Upon completion, dispose of lab resources and sensitive data per plan. Never leave PAM clones running with active configs or valid credentials outside the test window.
 
-## 9. Bẫy quan trọng: vault và máy đích không cùng phiên bản credential
+## 9. Critical trap: vault and target hold different credential versions
 
-Giả sử có chuỗi sự kiện sau:
-
-```text
-T1: Vault và máy đích thử đều dùng credential phiên bản A.
-T2: Tạo backup chứa phiên bản A.
-T3: Hệ thống luân chuyển; vault và máy đích thử chuyển sang phiên bản B.
-T4: Restore vault từ T2; máy đích thử vẫn đang ở phiên bản B.
-```
-
-Sau T4, vault phục hồi chứa A trong khi máy đích cần B. Dữ liệu backup có thể hoàn toàn hợp lệ nhưng luồng truy cập thất bại.
-
-Cách kiểm thử đúng:
-
-1. Dùng tài khoản và máy đích tổng hợp thuộc phạm vi bài thử.
-2. Ghi lại ID phiên bản hoặc mốc luân chuyển trước và sau backup.
-3. Xác nhận bài thử phát hiện được trạng thái không khớp.
-4. Thực hiện quy trình reconcile hoặc thiết lập lại credential được sản phẩm và chủ hệ thống đích hỗ trợ.
-5. Kiểm tra luồng truy cập qua PAM thành công với trạng thái đã hòa giải.
-6. Khi quy trình đã vô hiệu hóa phiên bản cũ, kiểm tra phiên bản cũ bị từ chối theo thiết kế.
-7. Kiểm tra audit ghi lại việc hòa giải và người thực hiện.
-
-Bước reconcile có thể cần tài khoản phục hồi hoặc cơ chế độc lập. Không mặc định mọi sản phẩm có cùng cách phát hiện và sửa lệch trạng thái.
-
-Không kiểm chứng bằng cách ép máy đích sản xuất quay lại credential cũ trong backup. Trong lab, việc khôi phục cả vault lẫn máy đích về cùng snapshot cũng có thể làm biến mất tình huống lệch trạng thái cần kiểm thử; nếu dùng cách đó, phải có một nhánh thử riêng cho credential drift.
-
-Đừng chỉ kiểm tra đăng nhập mới. Tùy loại credential, phiên hoặc token đã cấp trước đó có thể có vòng đời khác với mật khẩu vừa đổi. Tiêu chí phải nêu rõ loại quyền truy cập nào cần bị vô hiệu hóa và cách xác minh.
-
-## 10. Quyền bị thu hồi không được sống lại ngoài ý muốn
-
-Khôi phục policy hoặc cơ sở dữ liệu cũ có thể làm xuất hiện lại dữ liệu về quyền đã bị thu hồi sau backup.
-
-Một kịch bản kiểm thử nên gồm:
+Suppose the following event sequence occurs:
 
 ```text
-Trước backup: người dùng thử U có grant G tới máy đích thử H.
-Sau backup: G bị thu hồi.
-Sau restore: xác minh G không trở thành quyền truy cập sử dụng được
-             trước khi hoàn tất bước đối chiếu và kiểm soát đã quy định.
+T1: Both vault and test target use credential version A.
+T2: Backup created containing version A.
+T3: System rotates; vault and test target move to version B.
+T4: Vault restored from T2; test target remains on version B.
 ```
 
-Không có một câu trả lời chung rằng mọi bản backup sẽ tự biết các lần thu hồi xảy ra sau đó. Đội thiết kế cần xác định nguồn trạng thái hiện hành và hàng rào trước khi đưa hệ thống phục hồi vào phục vụ.
+After T4, the restored vault holds A while the target expects B. Backup data may be completely valid yet access fails.
 
-Với grant có TTL, kiểm tra cả thời gian của hệ thống phục hồi. Đồng hồ sai có thể làm kết quả đánh giá hạn dùng sai hoặc làm log khó đối chiếu.
+Proper testing approach:
 
-Với break-glass, kiểm tra quyền dùng, người giữ, cơ chế giám sát và bước xử lý sau sử dụng. Một tài khoản phục hồi hoạt động không đủ nếu nó mở ra đường truy cập không thể quy thuộc hoặc không có quy trình đóng lại.
+1. Use synthetic accounts and test targets within test scope.
+2. Record version IDs or rotation timestamps before and after backup.
+3. Confirm the test detects the state mismatch.
+4. Execute reconciliation or credential reset supported by the product and target owner.
+5. Verify the PAM access flow succeeds with reconciled state.
+6. When the workflow disables old versions, verify the old version is rejected as designed.
+7. Confirm audits capture reconciliation and operator identity.
 
-Nếu thử nghiệm phát hiện quyền cũ được cấp lại, đó là lỗi kiểm soát cần ghi nhận. Không bỏ qua chỉ vì bài thử “chủ yếu đo tốc độ restore”.
+Reconciliation may require recovery accounts or independent mechanisms. Do not assume every product detects and fixes state drift identically.
 
-## 11. Ma trận nghiệm thu tối thiểu cho luồng đã chọn
+Do not validate by forcing production targets back to old backup credentials. In the lab, restoring both vault and target to the same snapshot can erase the drift condition needing testing; if used, include a dedicated test branch for credential drift.
 
-Mỗi tiêu chí phải có kết quả mong đợi, bằng chứng quan sát và người xác nhận.
+Do not test only new logins. Depending on credential type, previously issued sessions or tokens may have lifecycles distinct from a changed password. Criteria must specify which access types must be invalidated and how to verify them.
 
-| Phép thử | Kết quả mong đợi | Bằng chứng phù hợp |
-| --- | --- | --- |
-| Đọc và giải mã dữ liệu | Truy cập được dữ liệu mẫu bằng cơ chế được hỗ trợ | ID bản sao, log phục hồi, ID đối tượng mẫu |
-| Truy cập hợp lệ | Người dùng đúng vai trò đi qua đủ bước bắt buộc | Request ID, quyết định policy, session ID |
-| Truy cập trái quyền | Người dùng thiếu quyền bị từ chối, không tới được đích | Sự kiện deny và đối chiếu ở luồng đích thử |
-| Phê duyệt | Yêu cầu cần phê duyệt không được cấp trước khi đủ điều kiện | Lịch sử trạng thái yêu cầu và grant |
-| JIT và TTL | Quyền có hiệu lực đúng phạm vi, hết hạn theo thiết kế | Mốc cấp, mốc hết hạn, kết quả thử sau hạn |
-| Thu hồi sau điểm backup | Quyền cũ được xử lý theo quy trình trước phục vụ | Kết quả đối chiếu, sự kiện thu hồi hoặc chặn |
-| Credential drift | Phát hiện lệch và hòa giải được bằng quy trình đã định | ID phiên bản, kết quả trước/sau, audit reconcile |
-| Giám sát phiên | Phiên được quy thuộc và ghi nhận theo yêu cầu | Session ID, metadata, kết quả truy xuất mẫu |
-| Audit sau restore | Sự kiện mới tới kho thu thập trong giới hạn đã chốt | Mã tương quan, thời gian gửi/nhận, kết quả truy vấn |
-| Cách ly | Không có tương tác ngoài phạm vi được phép | Chính sách mạng và log kiểm tra ranh giới |
+## 10. Revoked permissions must not revive unintentionally
 
-Bằng chứng đăng nhập bị từ chối phải đủ để giải thích nguyên nhân. Nếu tài khoản bị từ chối chỉ vì dịch vụ đích đang tắt, phép thử đó không chứng minh policy PAM đã chặn đúng.
+Restoring old policies or databases can reintroduce records of permissions revoked after the backup.
 
-Tương tự, nếu audit không xuất hiện nhưng mọi phép truy cập đều thành công, kết quả đầu cuối vẫn không đạt khi audit là điều kiện bắt buộc.
-
-## 12. Ghi kết quả và tránh PASS thiếu căn cứ
-
-Có thể dùng bốn trạng thái:
-
-- **PASS:** đã thực hiện và đáp ứng toàn bộ tiêu chí bắt buộc của phạm vi.
-- **FAIL:** đã thực hiện nhưng ít nhất một tiêu chí bắt buộc không đạt.
-- **BLOCKED:** chưa thể thực hiện đầy đủ vì thiếu phụ thuộc, quyền hoặc điều kiện cần thiết.
-- **NOT TESTED:** nằm ngoài phần đã thực hiện; không được tính là đạt.
-
-Ví dụ, thiếu quyền dùng recovery key dẫn tới không thể hoàn tất giải mã. Báo cáo phải phản ánh việc chưa chứng minh được khả năng khôi phục, thay vì ghi PASS vì “file backup vẫn còn”.
-
-Nếu tổ chức dùng trạng thái “đạt có điều kiện”, phải nêu rõ tiêu chí nào chưa đạt và không dùng trạng thái đó để khẳng định mục tiêu bắt buộc đã được đáp ứng.
-
-### 12.1. Chỉ số nên thu thập
-
-- Thời gian huy động và tiếp cận vật liệu phục hồi.
-- Thời gian chuẩn bị hạ tầng và phụ thuộc.
-- Thời gian lấy bản sao, restore và kiểm tra dữ liệu.
-- Thời gian hòa giải credential, quyền và cấu hình.
-- Thời gian xác minh chức năng cùng audit.
-- Tổng thời gian tới nghiệm thu.
-- Điểm dữ liệu nhất quán thực sự đạt được.
-- Số bước cần thao tác ngoài runbook và số tiêu chí chưa kiểm thử.
-
-Không cộng máy móc thời gian của các công việc chạy song song để suy ra RTO. Tổng thời gian đầu cuối dựa trên hai mốc đã định; thời gian từng công việc dùng để tìm phần gây chậm.
-
-### 12.2. Gói bằng chứng
-
-Một gói bằng chứng nên cho phép người khác hiểu được bài thử mà không cần biết bí mật của hệ thống:
+A test scenario should include:
 
 ```text
-Mã bài thử và phiên bản runbook
-Giả định sự cố, phạm vi và phần được chuẩn bị sẵn
-Mã backup, điểm phục hồi, cách kiểm tra tính toàn vẹn
-Danh sách phụ thuộc thật / giả lập / chưa kiểm thử
-Mốc thời gian đầu cuối và từng giai đoạn
-Kết quả tiêu chí chức năng, quyền, credential và audit
-Tham chiếu log, request ID, session ID đã được kiểm tra
-Sai lệch, lỗi, chủ sở hữu và kế hoạch kiểm thử lại
-Xác nhận xử lý dữ liệu và tài nguyên thử
+Before backup: test user U holds grant G to test target H.
+After backup: G is revoked.
+After restore: verify G does not become usable access
+               before completing specified reconciliation and controls.
 ```
 
-Giữ bằng chứng trong nơi được phân quyền và có thời hạn lưu phù hợp. Che dữ liệu trước khi chụp hoặc xuất, thay vì phát tán bản chứa bí mật rồi mới xóa.
+No universal mechanism ensures every backup knows about subsequent revocations on its own. Designers must define current authoritative sources and safeguards before returning a restored system to service.
 
-## 13. Ví dụ diễn tập: phục hồi được dịch vụ nhưng chưa đạt nghiệm thu
+For TTL grants, also check system time on the restored host. Skewed clocks can mis-evaluate expiration or complicate log correlation.
 
-Một đội đặt mục tiêu cho kịch bản mất management plane:
+For break-glass, test usage rights, custodians, monitoring, and post-use closure. A working recovery account is inadequate if it opens unattributable access or lacks closure workflows.
 
-- RPO tối đa 15 phút.
-- RTO tối đa 60 phút tính từ tuyên bố sự cố.
-- Bắt buộc có truy cập hợp lệ, từ chối trái quyền, xử lý credential drift và audit.
-- Toàn bộ máy đích là máy thử; kết nối tới sản xuất bị chặn.
+If testing reveals an old permission became active again, log it as a control failure. Never dismiss it simply because the exercise "mainly measured restore speed".
 
-Kết quả quan sát:
+## 11. Minimum acceptance matrix for the selected flow
 
-| Hạng mục | Kết quả |
-| --- | --- |
-| Điểm dữ liệu phục hồi | Cách thời điểm sự cố giả lập 15 phút |
-| Portal và dịch vụ quản lý | Hoạt động sau 31 phút |
-| Credential drift | Phát hiện và hòa giải xong ở phút 48 |
-| Luồng truy cập hợp lệ | Thành công ở phút 51 |
-| Truy cập trái quyền | Bị từ chối đúng policy |
-| Audit tới collector thử | Không nhận được sự kiện phiên mới |
-| Hết thời gian mục tiêu | Audit vẫn chưa đạt |
+Each criterion requires an expected outcome, observed evidence, and a verifier.
 
-Kết luận: RPO đạt trong kịch bản đã đo; kiểm thử đầu cuối FAIL và chưa chứng minh đạt RTO phục vụ theo tiêu chí đã chốt. Không lấy mốc portal khởi động ở phút 31 làm thời gian khôi phục hoàn chỉnh.
+| Test | Expected outcome | Appropriate evidence |
+|---|---|---|
+| Read and decrypt data | Sample data accessible via supported mechanism | Backup ID, restore log, sample object ID |
+| Authorized access | Authorized role completes all mandatory steps | Request ID, policy decision, session ID |
+| Unauthorized access | Unauthorized user denied, cannot reach target | Deny event and cross-check on test target |
+| Approval | Requests requiring approval are not granted prematurely | Request and grant status history |
+| JIT and TTL | Access valid within scope, expires as designed | Grant time, expiry time, post-expiry test result |
+| Post-backup revocation | Old privilege handled per workflow before serving | Reconciliation result, revocation or block event |
+| Credential drift | Drift detected and reconciled via defined procedure | Version IDs, before/after checks, reconcile audit |
+| Session monitoring | Session attributed and recorded as required | Session ID, metadata, sample retrieval check |
+| Post-restore audit | New events reach collector within agreed bounds | Correlation ID, send/receive timestamps, query result |
+| Isolation | No out-of-scope interactions | Network policy and boundary test logs |
 
-Đội xác định cấu hình trust tới collector thử chưa đúng sau restore, cập nhật runbook và kiểm thử lại. Lần chạy lại được ghi thành một lần thực hiện riêng, giữ cả kết quả thất bại ban đầu. Không sửa lịch sử để chỉ còn lần đạt.
+Denied-login evidence must explain why access failed. If an account failed simply because the target service was down, that test does not prove PAM policy blocked it properly.
 
-Ví dụ này cho thấy restore test tạo giá trị bằng cách tìm ra phần dịch vụ chưa hồi phục đầy đủ, kể cả khi dữ liệu và portal đều có vẻ bình thường.
+Similarly, if audit events never arrive while all access tests succeed, end-to-end testing fails whenever auditing is a mandatory condition.
 
-## 14. Những lỗi thiết kế thường gặp
+## 12. Recording results and avoiding unsupported PASS claims
 
-### Chỉ kiểm tra một bản backup “đẹp”
+Four statuses may be used:
 
-Nếu người vận hành luôn chọn trước bản dễ phục hồi nhất, bài thử không phản ánh khả năng lấy đúng bản sao trong sự cố. Có thể thiết kế lịch chọn mẫu theo độ tuổi, loại backup, vị trí lưu và chuỗi phụ thuộc, phù hợp với mục tiêu dịch vụ.
+- **PASS:** executed and met all mandatory criteria within scope.
+- **FAIL:** executed and at least one mandatory criterion was not met.
+- **BLOCKED:** could not execute fully due to missing dependencies, rights, or prerequisites.
+- **NOT TESTED:** outside what was executed; never counted as passing.
 
-Không bắt buộc thử mọi bản sao, nhưng cần biết phạm vi chọn mẫu và những loại bản sao chưa được kiểm chứng.
+For example, lacking permission to use a recovery key prevents completing decryption. The report must reflect that recoverability was not proven, rather than marking PASS because "the backup file still exists".
 
-### Dựa hoàn toàn vào người nhớ thao tác
+If an organization uses "conditional pass", explicitly list unmet criteria and never use that status to claim mandatory targets were met.
 
-Một chuyên gia nhớ recovery key ở đâu và tự sửa vài bước còn thiếu có thể làm bài thử thành công nhưng runbook vẫn không sử dụng được bởi người được phân công khác.
+### 12.1. Metrics to collect
 
-Ghi mọi thao tác bổ sung và thử lại với người vận hành phù hợp. Mục tiêu là quy trình có thể lặp lại với nhân sự và quyền truy cập dự kiến.
+- Time to mobilize and access recovery material.
+- Time to prepare infrastructure and dependencies.
+- Time to retrieve backup, restore, and verify data.
+- Time to reconcile credentials, permissions, and configurations.
+- Time to verify functionality and auditing.
+- Total time to acceptance.
+- Consistent data point actually achieved.
+- Count of off-runbook steps and untested criteria.
 
-### Đo thời gian sau khi mọi thứ đã sẵn sàng
+Do not mechanically sum parallel task durations to derive RTO. End-to-end time rests on the two agreed milestones; per-task timings help pinpoint bottlenecks.
 
-Nếu bắt đầu đồng hồ sau khi đã dựng hạ tầng, cấp quyền và tải backup, kết quả chỉ đại diện cho một phần thao tác. Báo cáo riêng phần đó và không so sánh trực tiếp với RTO đầu cuối.
+### 12.2. Evidence package
 
-### Kiểm tra dữ liệu nhưng không kiểm tra hành vi
+An evidence package should let someone understand the test without learning system secrets:
 
-Số lượng policy hoặc tài khoản khớp không chứng minh người thiếu quyền bị chặn. Cần thử hành vi trên luồng truy cập thực tế.
+```text
+Test ID and runbook version
+Incident assumptions, scope, and pre-staged items
+Backup ID, recovery point, integrity verification method
+List of real / simulated / untested dependencies
+End-to-end and per-stage timestamps
+Results for function, permission, credential, and audit criteria
+References to inspected logs, request IDs, session IDs
+Deviations, failures, owners, and re-test plan
+Confirmation of test data and resource disposal
+```
 
-### Thử credential drift bằng hệ thống sản xuất
+Store evidence in an access-controlled location with appropriate retention. Redact sensitive data before capturing or exporting rather than distributing secret-bearing files and deleting them afterward.
 
-Một phép thử không có cách ly có thể tạo ra chính sự cố mất truy cập mà đội đang muốn phòng tránh. Dùng máy đích thử và tài khoản thử để tái tạo lệch trạng thái; các kết nối thật chỉ được dùng nếu nằm trong phạm vi được phê duyệt riêng của bài thử.
+## 13. Drill example: service restored yet acceptance failed
 
-### Kết thúc mà không đóng môi trường clone
+A team sets targets for a management-plane loss scenario:
 
-Một bản clone còn chạy có thể giữ credential, bản ghi phiên và job đã được khôi phục. Bài thử cần có bước xử lý tài nguyên, dữ liệu và tài khoản tạm; xác nhận bước này bằng bằng chứng phù hợp.
+- Max RPO 15 minutes.
+- Max RTO 60 minutes from incident declaration.
+- Mandatory authorized access, unauthorized denial, credential drift handling, and audit.
+- All targets are test hosts; production connectivity blocked.
 
-## 15. Bài thực hành thiết kế
+Observed results:
 
-Thiết kế một restore test cho hệ thống PAM giả định gồm vault, cơ sở dữ liệu cấu hình, session broker và collector audit.
+| Item | Result |
+|---|---|
+| Restored data point | 15 minutes before simulated incident |
+| Portal and management services | Running after 31 minutes |
+| Credential drift | Detected and reconciled at minute 48 |
+| Authorized access flow | Succeeded at minute 51 |
+| Unauthorized access | Denied per policy |
+| Audit to test collector | New session events never received |
+| Target time reached | Audit still failing |
 
-Các điều kiện:
+Conclusion: RPO met for the measured scenario; end-to-end test FAIL and service RTO per agreed criteria not proven. Do not use portal startup at minute 31 as complete recovery time.
 
-- Backup được tạo trước một lần luân chuyển credential trên máy đích thử.
-- Sau backup có một grant bị thu hồi.
-- Môi trường phục hồi không được kết nối tới sản xuất.
-- Mục tiêu RPO là 30 phút, RTO là 90 phút tính từ tuyên bố sự cố.
-- Không được đưa bí mật vào log hoặc báo cáo.
+The team found trust config to the test collector was wrong post-restore, updated the runbook, and re-tested. The re-run was logged as a separate execution while preserving the initial failure record. Never rewrite history to leave only passing runs.
 
-Hãy lập kế hoạch có các phần sau:
+This example shows restore tests create value by uncovering incomplete service recovery even when data and portals appear normal.
 
-1. Sơ đồ phụ thuộc và đường bootstrap để lấy backup cùng quyền dùng khóa.
-2. Điểm phục hồi dự kiến và cách xác định dữ liệu nhất quán cuối cùng.
-3. Cách chứng minh cách ly trước khi bật scheduler hoặc connector.
-4. Phép thử làm lộ credential drift và quy trình hòa giải được giả định.
-5. Phép thử ngăn grant đã thu hồi trở thành quyền sử dụng ngoài ý muốn.
-6. Một luồng truy cập hợp lệ, một luồng trái quyền và bằng chứng audit tương ứng.
-7. Mốc bắt đầu, kết thúc RTO cùng những phần chuẩn bị sẵn.
-8. Điều kiện dừng, tiêu chí PASS/FAIL và cách đóng môi trường thử.
+## 14. Common design mistakes
 
-Một đáp án đạt không cần nêu lệnh của một sản phẩm cụ thể, nhưng phải giải thích được quan sát nào chứng minh từng tiêu chí. “Kiểm tra hệ thống hoạt động tốt” không phải một tiêu chí có thể nghiệm thu.
+### Testing only one "clean" backup
 
-## 16. Các câu hỏi tự kiểm tra
+If operators always pick the easiest copy to restore, tests fail to reflect retrieving the right copy during an incident. Sample schedules can rotate across age, backup type, storage location, and dependency chains matching service objectives.
 
-**Vì sao kiểm tra checksum chưa đủ?**
+Testing every copy is unnecessary, provided sampling scope and untested copy types are known.
 
-Checksum chỉ hỗ trợ kiểm tra tính toàn vẹn theo giá trị đối chiếu đã chọn. Nó không chứng minh có thể giải mã, dựng đủ dịch vụ, áp dụng đúng quyền hoặc chọn được một trạng thái sạch sau xâm nhập.
+### Relying entirely on tribal memory
 
-**Vì sao portal đăng nhập được chưa phải mốc kết thúc RTO?**
+An expert who remembers where recovery keys sit and improvises missing steps may make a drill succeed while leaving the runbook unusable by other assigned operators.
 
-Vì mức phục vụ đã cam kết có thể bao gồm truy cập máy đích, kiểm soát quyền, credential đã hòa giải và audit. Mốc kết thúc phải khớp tiêu chí được thống nhất trước bài thử.
+Document every extra step and re-test with representative operators. The goal is a repeatable process with expected staff and permissions.
 
-**Nếu backup cũ hơn lần đổi mật khẩu trên máy đích thì điều gì xảy ra?**
+### Starting the clock after everything is ready
 
-Vault phục hồi có thể giữ credential không còn phù hợp với máy đích. Bài thử cần phát hiện lệch trạng thái và chứng minh quy trình hòa giải trong phạm vi được phép.
+Starting the timer after building infrastructure, granting access, and downloading backups measures only one segment. Report that segment separately and never compare it directly against end-to-end RTO.
 
-**Vì sao phải thử cả từ chối truy cập?**
+### Checking data without checking behavior
 
-Một hệ thống cấp được quyền cho người hợp lệ vẫn có thể cấp nhầm quyền cho người không hợp lệ. Kiểm soát âm giúp chứng minh ranh giới quyền còn hiệu lực sau restore.
+Matching counts of policies or accounts do not prove unauthorized users are blocked. Test behavior on live access paths.
 
-**Nếu chỉ dùng hệ thống danh tính và kho khóa giả lập thì có thể kết luận gì?**
+### Testing credential drift on production systems
 
-Có thể kết luận về phần chức năng đã thực hiện với các phụ thuộc giả lập. Chưa thể khẳng định đường phục hồi của các phụ thuộc vận hành thật đã được kiểm chứng.
+An unisolated test can cause the exact access outage the team aims to prevent. Use test targets and synthetic accounts to reproduce drift; live connections may be used only within separately approved test scope.
 
-Restore test hoàn chỉnh biến phương án backup thành bằng chứng phục hồi: dữ liệu có thể sử dụng, quyền được kiểm soát, credential được đối chiếu, hoạt động được ghi nhận và mức phục vụ đạt tiêu chí trong thời gian đã cam kết.
+### Ending without tearing down clones
+
+A running clone can retain restored credentials, session recordings, and jobs. Tests require cleanup of temporary resources, data, and accounts, confirmed by appropriate evidence.
+
+## 15. Design practice exercise
+
+Design a restore test for a hypothetical PAM system comprising a vault, configuration database, session broker, and audit collector.
+
+Conditions:
+
+- Backup was taken before a credential rotation on a test target host.
+- After the backup, a grant was revoked.
+- The recovery environment cannot connect to production.
+- Target RPO is 30 minutes, RTO is 90 minutes from incident declaration.
+- No secrets may appear in logs or reports.
+
+Create a plan with these sections:
+
+1. Dependency diagram and bootstrap path for backups and key access.
+2. Expected recovery point and how to determine the latest consistent data.
+3. How to prove isolation before enabling schedulers or connectors.
+4. Test exposing credential drift and assumed reconciliation workflow.
+5. Test preventing the revoked grant from becoming unintended usable access.
+6. One authorized flow, one unauthorized flow, and corresponding audit evidence.
+7. RTO start/end milestones and pre-staged exclusions.
+8. Stop conditions, PASS/FAIL criteria, and test teardown.
+
+A passing answer need not cite product-specific commands, but must explain which observations prove each criterion. "Verify system works well" is not an acceptable acceptance criterion.
+
+## 16. Self-check questions
+
+**Why is checksum verification insufficient?**
+
+Checksums only support integrity checking against a chosen reference value. They do not prove decryptability, full service restoration, proper privilege enforcement, or a clean post-intrusion state.
+
+**Why is a working login portal not the RTO end milestone?**
+
+Because committed service levels may include target access, permission enforcement, reconciled credentials, and auditing. The end milestone must match pre-agreed test criteria.
+
+**What happens if a backup is older than a target password change?**
+
+The restored vault may hold credentials no longer accepted by the target. Tests must detect the state drift and prove reconciliation workflows within permitted scope.
+
+**Why must access denial also be tested?**
+
+A system granting access to authorized users can still mistakenly grant access to unauthorized users. Negative controls prove privilege boundaries hold post-restore.
+
+**What can be concluded if only mock identity and key systems were used?**
+
+Conclusions apply to functional flows executed against simulated dependencies. Recovery paths for real operational dependencies cannot yet be claimed as verified.
+
+A complete restore test turns a backup plan into recovery evidence: data is usable, privileges are controlled, credentials are reconciled, activity is logged, and service levels meet committed timelines.

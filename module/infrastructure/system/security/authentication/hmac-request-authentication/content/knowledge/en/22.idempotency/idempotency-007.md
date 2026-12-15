@@ -1,52 +1,52 @@
-# Duplicate request trong Idempotency của HTTP HMAC Request Authentication
+# Duplicate Requests in Idempotency for HTTP HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Định nghĩa **duplicate request** ở ba mức: bản sao HTTP request, lần retry của cùng **ý định nghiệp vụ**, và hai thao tác trông giống nhau nhưng thực sự độc lập.
-- Giải thích vì sao **HMAC**, **timestamp/nonce chống replay** và **idempotency** giải quyết các vấn đề khác nhau; nonce mới không khiến một thao tác nghiệp vụ cũ trở thành thao tác mới.
-- Thiết kế hợp đồng `Idempotency-Key` **ổn định qua retries**, nằm trong canonical request có HMAC, và **request fingerprint** ràng buộc key với nội dung, principal, tenant, endpoint và các điều kiện nghiệp vụ.
-- Phân biệt trạng thái `IN_PROGRESS`, `COMPLETED`, `FAILED_FINAL` và `UNKNOWN` của một idempotency ledger; quyết định trả kết quả cũ, báo đang xử lý, từ chối key reuse hay từ chối an toàn khi trạng thái commit chưa rõ.
-- Xử lý **hai bản sao đồng thời** bằng unique constraint/atomic reservation, hiểu tại sao cache cục bộ, `GET` rồi `SET` và replication không nhất quán không đủ.
-- Viết Java 17 mô phỏng ledger có atomic claim, fingerprint, chia sẻ kết quả cho các request cùng key và kiểm tra side effect chỉ chạy một lần; biết giới hạn của demo in-memory.
-- Thiết kế kết hợp **database transaction**, outbox hoặc idempotency phía hệ thống ngoài, lưu giữ kết quả, TTL/retention và chính sách retry sau timeout.
-- Kiểm thử end-to-end qua HTTP client, proxy/gateway, HMAC verifier, nonce store, idempotency store và backend, bao gồm key rotation và **authorization độc lập**.
+- Define **duplicate requests** at three levels: an exact HTTP request copy, a retry of the same **business intent**, and two similar-looking yet genuinely independent operations.
+- Explain why **HMAC**, **timestamp/nonce anti-replay**, and **idempotency** solve different problems; a fresh nonce does not turn an old business operation into a new one.
+- Design an `Idempotency-Key` contract **stable across retries**, included in the HMAC-protected canonical request, alongside a **request fingerprint** binding the key to content, principal, tenant, endpoint, and business conditions.
+- Distinguish `IN_PROGRESS`, `COMPLETED`, `FAILED_FINAL`, and `UNKNOWN` states in an idempotency ledger; decide when to return an old result, report in-progress, reject key reuse, or fail safely when commit state is unclear.
+- Handle **two concurrent duplicates** via unique constraints / atomic reservations, understanding why local caches, `GET` then `SET`, and inconsistent replication are insufficient.
+- Write Java 17 simulating a ledger with atomic claims, fingerprints, result sharing across same-key requests, and asserting the side effect runs only once; understand the limits of an in-memory demo.
+- Design combinations of **database transactions**, outboxes or external-system idempotency, result retention, TTLs, and post-timeout retry policies.
+- Test end-to-end across HTTP client, proxy/gateway, HMAC verifier, nonce store, idempotency store, and backend, including key rotation and **independent authorization**.
 
-**Ngữ cảnh module:** Bài thuộc chương **Idempotency** của `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module thiết kế xác thực HTTP request bằng **shared secret** và **canonical request** gồm method, URI, headers hoặc body; sau đó xác minh HMAC, chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử proxy/gateway và phân biệt authentication với authorization. Chủ đề trực tiếp của bài là **Duplicate request** — khi một hành động được yêu cầu nhiều lần vì retry, truyền thông mạng hoặc race, làm thế nào để backend **không tạo side effect trùng** trong khi vẫn bảo vệ từng request bằng HMAC?
+**Module context:** This lesson belongs to the **Idempotency** chapter of `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module designs HTTP request authentication using **shared secrets** and a **canonical request** covering method, URI, headers, or body; then verifies HMAC, prevents replay via timestamp/nonce, manages key rotation, tests proxies/gateways, and distinguishes authentication from authorization. This lesson's direct topic is **Duplicate requests** — when an action is requested multiple times due to retries, network transmission, or races, how does the backend **avoid duplicate side effects** while still protecting every request with HMAC?
 
-> Giao thức `orders-idem-v1`, endpoint, tên header và chính sách phản hồi trong bài là **profile minh họa do chúng ta định nghĩa**. Các ví dụ Redis/SQL/Java chỉ chứng minh những phần có thể kiểm thử, không tự động tạo ra bảo đảm exactly-once cho một hệ thống phân tán.
+> The `orders-idem-v1` protocol, endpoints, header names, and response policies in this lesson are an **illustrative profile defined by us**. The Redis/SQL/Java examples only prove the testable parts and do not automatically provide an exactly-once guarantee for a distributed system.
 
-## 1. Duplicate request là gì?
+## 1. What Is a Duplicate Request?
 
-Một HTTP request có thể được gửi lại bởi client SDK, reverse proxy, load balancer, job worker, hoặc người dùng bấm nút nhiều lần. Từ “duplicate” có thể chỉ **cùng bytes**, **cùng ý định**, hoặc **cùng dữ liệu**; ba khái niệm không đồng nhất.
+An HTTP request can be resent by a client SDK, reverse proxy, load balancer, job worker, or a user clicking a button repeatedly. The word "duplicate" can refer to **the same bytes**, **the same intent**, or **the same data**; these three concepts are not identical.
 
-### 1.1. Ba kiểu “trùng”
+### 1.1. Three Kinds of "Duplicate"
 
-| Kiểu | Ví dụ | Có chắc là cùng nghiệp vụ? | Cách xử lý |
+| Type | Example | Definitely the same business operation? | How to handle |
 |---|---|---|---|
-| **Exact replay** | Gửi lại đúng method, URI, headers, timestamp, nonce, signature và body | Là bản sao của cùng request đã ký | **Replay gate** từ chối nonce đã dùng |
-| **Retry của cùng ý định** | Client giữ `Idempotency-Key` và payload, nhưng tạo timestamp/nonce/HMAC mới | Có, nếu fingerprint và scope khớp hợp đồng | **Idempotency ledger** trả cùng kết quả hoặc chờ xử lý |
-| **Hai ý định độc lập có payload giống nhau** | Cùng khách hàng thực sự đặt hai đơn giống hệt, mỗi đơn có idempotency key khác | Không thể suy ra là trùng chỉ từ body | Không được tự gộp chỉ vì JSON giống |
+| **Exact replay** | Resending the exact method, URI, headers, timestamp, nonce, signature, and body | Copy of the exact same signed request | **Replay gate** rejects already-used nonces |
+| **Retry of the same intent** | Client keeps `Idempotency-Key` and payload, but creates fresh timestamp/nonce/HMAC | Yes, if fingerprint and scope match contract | **Idempotency ledger** returns the same outcome or pending status |
+| **Two independent intents with identical payloads** | Same customer intentionally places two identical orders, each with a different idempotency key | Cannot infer duplication from body alone | Never merge solely because JSON looks identical |
 
-Ví dụ khách hàng nhấn “Đặt hàng”, server đã tạo đơn, nhưng response `201 Created` bị mất. SDK không biết server đã commit hay chưa và thử gửi lại. Lần thử này có thể chứa nonce mới và HMAC mới — **không phải replay nguyên văn**, nhưng vẫn là **duplicate logical operation**.
+For example, a customer clicks "Place Order", the server creates the order, yet the `201 Created` response drops. The SDK does not know whether the server committed and resends. That retry may carry a fresh nonce and fresh HMAC — **not a verbatim replay**, yet still a **duplicate logical operation**.
 
-Ngược lại, khách hàng chủ động đặt **hai đơn hàng giống nhau** trong hai ngày là hai ý định hợp lệ. Cơ chế idempotency phải phân biệt chúng, không được “deduplicate” toàn bộ request có body giống nhau mãi mãi.
+Conversely, a customer intentionally placing **two identical orders** on two days represents two valid intents. The idempotency mechanism must distinguish them rather than "deduplicating" every request with an identical body forever.
 
-### 1.2. Idempotency và tính chất HTTP method
+### 1.2. Idempotency and HTTP Method Properties
 
-Trong HTTP semantics, một method là **idempotent** khi hiệu ứng dự kiến của nhiều request giống nhau có cùng tác dụng mong muốn như một request đơn (ví dụ `PUT` thay thế state tại một URI xác định; `DELETE` xóa tài nguyên). `GET` còn thuộc nhóm **safe** về ngữ nghĩa ứng dụng. `POST` thông thường **không idempotent** theo mặc định vì mỗi lần có thể tạo tài nguyên mới.
+In HTTP semantics, a method is **idempotent** when the intended effect of multiple identical requests equals that of a single request (e.g., `PUT` replaces state at a specific URI; `DELETE` deletes a resource). `GET` is also **safe** under application semantics. `POST` is **not idempotent** by default because each call can create a new resource.
 
-Cần cẩn thận:
+Be careful:
 
-- `PUT /v1/settings/theme` đặt theme thành `dark` nhiều lần thường có cùng state cuối, nhưng log, audit hoặc các side effect phụ có thể vẫn được ghi nhiều lần; thiết kế phải nói rõ mục tiêu tránh trùng nào.
-- `DELETE /v1/orders/O-42` có thể trả `204` ở lần đầu và `404` ở lần sau mà vẫn có ngữ nghĩa idempotent; **response giống nhau không phải định nghĩa duy nhất**.
-- `POST /v1/orders` có thể được **làm idempotent ở cấp API** bằng `Idempotency-Key` cùng ledger.
-- Một response `5xx` không chứng minh thao tác chưa diễn ra; lỗi có thể xảy ra **sau commit nhưng trước khi client nhận response**.
+- Repeating `PUT /v1/settings/theme` to set theme `dark` usually leaves the same final state, yet logs, audits, or secondary side effects might still be recorded multiple times; designs must state which duplicates are prevented.
+- `DELETE /v1/orders/O-42` may return `204` the first time and `404` afterward while still having idempotent semantics; **identical responses are not the sole definition**.
+- `POST /v1/orders` can be **made idempotent at the API layer** using `Idempotency-Key` paired with a ledger.
+- A `5xx` response does not prove an operation did not happen; the failure may have occurred **after commit but before the client received the response**.
 
-**Đích thiết kế:** đảm bảo cùng **logical operation identity** không gây side effect trùng ngoài chính sách, đồng thời cho phép hai logical operations độc lập có payload giống nhau.
+**Design goal:** ensure the same **logical operation identity** does not cause duplicate side effects outside policy, while permitting two independent logical operations to carry identical payloads.
 
-## 2. Kịch bản mất response: vì sao retry có thể nhân đôi kết quả?
+## 2. Lost Response Scenario: Why Can Retries Duplicate Outcomes?
 
 ```mermaid
 sequenceDiagram
@@ -56,85 +56,85 @@ sequenceDiagram
     participant V as HMAC + Replay Verifier
     participant D as Idempotency Ledger
     participant B as Orders Service
-    C->>C: Tạo key I cho 1 ý định đặt hàng
-    C->>C: Sinh timestamp T1, nonce N1 và HMAC tag S1
+    C->>C: Create key I for 1 order intent
+    C->>C: Generate timestamp T1, nonce N1, and HMAC tag S1
     C->>G: POST /v1/orders; Idempotency-Key I
     G->>V: Forward signed request
     V->>V: HMAC valid; claim nonce N1
     V->>D: Reserve(scope,I,fingerprint)
     D-->>V: First request: reserved
-    V->>B: Tạo order O-42
-    B->>D: Commit kết quả cho I
-    B--xC: Response 201 bị mất trên đường truyền
-    C->>C: Retry cùng key I và cùng nghiệp vụ
-    C->>C: Sinh T2, nonce N2, HMAC tag S2
+    V->>B: Create order O-42
+    B->>D: Commit result for I
+    B--xC: Response 201 lost in transit
+    C->>C: Retry same key I and same business data
+    C->>C: Generate T2, nonce N2, HMAC tag S2
     C->>G: POST /v1/orders; Idempotency-Key I
     G->>V: Forward retry
     V->>V: HMAC valid; claim nonce N2
     V->>D: Lookup(scope,I,fingerprint)
-    D-->>V: COMPLETED: trả kết quả đã lưu
-    V-->>C: Replay kết quả order O-42, không tạo O-43
+    D-->>V: COMPLETED: return stored result
+    V-->>C: Replay order O-42 result, do not create O-43
 ```
 
-Lần thứ hai **được phép vượt qua replay gate** vì nonce N2 mới và HMAC S2 được tính lại chính xác. Nhưng idempotency ledger trả kết quả đã có vì **key I cùng fingerprint trong cùng scope**.
+The second request **is permitted past the replay gate** because nonce N2 is fresh and HMAC S2 is properly recomputed. Yet the idempotency ledger returns the existing result because **key I and fingerprint match within the same scope**.
 
-### Điều gì xảy ra nếu không có ledger?
+### What Happens Without a Ledger?
 
-1. Server tạo đơn O-42, commit thành công.
-2. Response thất lạc do network timeout, client hiểu “không biết kết quả”.
-3. Client ký request mới với nonce mới.
-4. HMAC và nonce checks đều pass.
-5. Backend không biết đây là cùng ý định, tạo O-43.
+1. Server creates order O-42 and commits successfully.
+2. Response drops due to a network timeout; the client interprets it as "outcome unknown."
+3. Client signs a new request with a fresh nonce.
+4. Both HMAC and nonce checks pass.
+5. Backend does not know this is the same intent, and creates O-43.
 
-Đây không phải lỗi của HMAC — HMAC làm đúng nhiệm vụ chứng thực request — mà là **thiếu nhận diện duplicate logical operation**.
+This is not an HMAC bug — HMAC did its job authenticating the request — it is **missing duplicate logical operation detection**.
 
-### Một giả định quan trọng
+### An Important Assumption
 
-Client **không được đổi idempotency key mỗi lần retry của cùng ý định**. Nếu key mới, backend có cơ sở xem đó là operation mới. Việc “thử tạo lại key cho chắc” khi timeout thường làm **tăng** nguy cơ duplicate side effect.
+The client **must not change the idempotency key on each retry of the same intent**. With a new key, the backend rightly treats it as a new operation. "Generating a fresh key just to be safe" on timeout actually **increases** duplicate side-effect risk.
 
-## 3. Phân biệt replay protection và idempotency
+## 3. Distinguishing Replay Protection from Idempotency
 
-| Thuộc tính | Replay protection (nonce) | Idempotency (logical operation key) |
+| Property | Replay protection (nonce) | Idempotency (logical operation key) |
 |---|---|---|
-| Bảo vệ trước | Phát lại **signed request** đã dùng | Thực thi trùng **cùng nghiệp vụ** |
-| Định danh | `(client scope, nonce)` | `(principal/tenant/operation scope, Idempotency-Key)` |
-| Giá trị từ client | **Nonce mới cho mỗi lần ký/gửi mới** | **Key giữ nguyên khi retry cùng ý định** |
-| Có cần HMAC bao phủ? | Có, nonce và timestamp phải được ký | Có, idempotency key và dữ liệu điều kiện phải được ký |
-| Server lưu gì? | Nonce đã claim + TTL | Fingerprint, trạng thái xử lý, kết quả hoặc liên kết resource |
-| Thời gian giữ | Theo timestamp acceptance window | Theo **retry horizon** và cam kết nghiệp vụ, thường dài hơn |
-| Request không khớp | Nonce trùng → reject | Key trùng + fingerprint khác → conflict |
-| Request khớp | Nonce mới → có thể cho qua | Key trùng + fingerprint giống → không chạy nghiệp vụ lần nữa |
-| Nhiều replica | Atomic shared nonce claim | Atomic shared business reservation/transaction |
-| Bảo đảm tuyệt đối “exactly once”? | Không | Không, nếu state và side effect không được phối hợp an toàn |
+| Protects against | Replaying a previously used **signed request** | Re-executing the **same business operation** |
+| Identifier | `(client scope, nonce)` | `(principal/tenant/operation scope, Idempotency-Key)` |
+| Client-supplied value | **Fresh nonce on each new signing/send** | **Same key kept when retrying same intent** |
+| Needs HMAC coverage? | Yes, nonce and timestamp must be signed | Yes, idempotency key and conditional data must be signed |
+| What does server store? | Claimed nonce + TTL | Fingerprint, processing state, outcome or resource link |
+| Retention duration | Matches timestamp acceptance window | Matches **retry horizon** and business commitments, usually longer |
+| Mismatched request | Duplicate nonce → reject | Same key + different fingerprint → conflict |
+| Matching request | Fresh nonce → may proceed | Same key + same fingerprint → do not run business logic again |
+| Multiple replicas | Atomic shared nonce claim | Atomic shared business reservation/transaction |
+| Absolute "exactly once" guarantee? | No | No, unless state and side effects are safely coordinated |
 
-Từ đó có ba quy tắc:
+This yields three rules:
 
-1. **Không dùng `X-Nonce` làm `Idempotency-Key`.** Nonce thay đổi theo từng lần gửi, idempotency key giữ ổn định theo ý định.
-2. **Không dùng `Idempotency-Key` thay cho nonce.** Cùng key có thể được gửi lại với chữ ký cũ; nếu thiếu replay gate, việc phát lại signed request không bị nhận diện đúng.
-3. **Không gộp hai store theo một TTL duy nhất.** Nonce cần retention che phủ cửa sổ time validity; idempotency cần retention che phủ khoảng thời gian client có thể retry và trạng thái side effect có thể được kiểm tra.
+1. **Never use `X-Nonce` as `Idempotency-Key`.** Nonces change per transmission; idempotency keys stay fixed per intent.
+2. **Never use `Idempotency-Key` instead of a nonce.** The same key could be replayed with an old signature; without a replay gate, verbatim replays of a signed request are not properly caught.
+3. **Never merge the two stores under one single TTL.** Nonces need retention covering the time-validity window; idempotency needs retention covering how long clients can retry and side-effect states may be queried.
 
-### Retry cùng ý định phải re-sign
+### Retries of the Same Intent Must Re-Sign
 
 ```text
 Logical operation: place-order-123
-  Idempotency-Key = I     // GIỮ NGUYÊN giữa các attempts
-  JSON payload     = P    // GIỮ NGUYÊN theo hợp đồng
+  Idempotency-Key = I     // KEPT UNCHANGED across attempts
+  JSON payload     = P    // KEPT UNCHANGED per contract
   Request 1: (timestamp T1, nonce N1, signature S1)
   Request 2: (timestamp T2, nonce N2, signature S2)
   Request 3: (timestamp T3, nonce N3, signature S3)
 ```
 
-Ba request đều có thể là **HTTP requests mới được xác thực**, nhưng chỉ một **business operation** được commit.
+All three requests can be **validly authenticated new HTTP requests**, yet only one **business operation** commits.
 
-## 4. Hợp đồng `orders-idem-v1` cho `POST /v1/orders`
+## 4. The `orders-idem-v1` Contract for `POST /v1/orders`
 
-Để tránh đoán semantics, giả sử chúng ta định nghĩa API server-to-server:
+To avoid guessing semantics, assume we define a server-to-server API:
 
 ```http
 POST /v1/orders HTTP/1.1
 Host: api.example.test
 Content-Type: application/json
-Idempotency-Key: <key-stable-cua-1-order>
+Idempotency-Key: <stable-key-for-1-order>
 X-Client-Id: partner-17
 X-Key-Id: k2
 X-Timestamp: <unix-seconds>
@@ -144,24 +144,24 @@ X-Signature: <43-char-base64url>
 {"orderId":"client-order-123","amountMinor":120000,"currency":"VND"}
 ```
 
-Các chuỗi `<...>` là placeholder. Ví dụ body được gửi dưới dạng **raw UTF-8 bytes không có newline cuối**.
+Strings in `<...>` are placeholders. For example, the body is sent as **raw UTF-8 bytes without a trailing newline**.
 
-### 4.1. Phần xác thực
+### 4.1. Authentication Portion
 
-| Trường | Quy định ví dụ |
+| Field | Example specification |
 |---|---|
 | Method | `POST` |
-| Raw request-target | Chính xác `/v1/orders`, không query ở version này |
-| Public authority | `api.example.test` từ ingress đáng tin |
-| `Content-Type` | Chính xác `application/json` |
-| `X-Client-Id` / `X-Key-Id` | ASCII, chọn secret theo `(environment, clientId, keyId, audience)` |
-| `X-Timestamp` | Unix epoch seconds decimal canonical, được ký |
-| `X-Nonce` | 16 byte CSPRNG → Base64URL không padding 22 ký tự, được ký |
-| `X-Signature` | 32-byte HMAC-SHA256 → Base64URL không padding 43 ký tự |
-| Body | Exact raw bytes được hash SHA-256 và đưa vào canonical request |
-| `Idempotency-Key` | **Được ký**, xuất hiện đúng một lần; ổn định cho một logical operation |
+| Raw request-target | Exact `/v1/orders`, no query in this version |
+| Public authority | `api.example.test` from trusted ingress |
+| `Content-Type` | Exact `application/json` |
+| `X-Client-Id` / `X-Key-Id` | ASCII, selects secret by `(environment, clientId, keyId, audience)` |
+| `X-Timestamp` | Canonical decimal Unix epoch seconds, signed |
+| `X-Nonce` | 16 CSPRNG bytes → 22-char unpadded Base64URL, signed |
+| `X-Signature` | 32-byte HMAC-SHA256 → 43-char unpadded Base64URL |
+| Body | Exact raw bytes hashed with SHA-256 and placed in canonical request |
+| `Idempotency-Key` | **Signed**, appears exactly once; stable for one logical operation |
 
-Hợp đồng ký:
+Signing contract:
 
 ```text
 orders-idem-v1
@@ -177,7 +177,7 @@ x-nonce:<nonce-22-char-base64url>
 body-sha256:<base64url-sha256-of-raw-body>
 ```
 
-Nối các dòng bằng **LF** (`0x0A`), không có LF cuối, encode UTF-8 không BOM. Tính:
+Join lines with **LF** (`0x0A`), no trailing LF, UTF-8 encoded without BOM. Compute:
 
 ```text
 bodyDigest  = SHA256(exactRawBodyBytes)
@@ -186,26 +186,26 @@ tagBytes    = HMAC-SHA256(secretKeyBytes, message)
 X-Signature = Base64URL_NoPadding(tagBytes)
 ```
 
-**HMAC không ký chính `X-Signature`** để tránh tự tham chiếu; nhưng ký **Idempotency-Key**, timestamp và nonce. Verifier phải lấy mọi signed field từ request thực nhận, không dùng một chuỗi canonical do client tự cung cấp.
+**HMAC does not sign `X-Signature` itself** to avoid self-reference; it signs **`Idempotency-Key`**, timestamp, and nonce. The verifier must take every signed field from the actual received request, never trusting a client-supplied canonical string.
 
-### 4.2. Phần idempotency
+### 4.2. Idempotency Portion
 
-| Chính sách | Giá trị minh họa |
+| Policy | Illustrative value |
 |---|---|
-| Key | Từ client, chỉ ASCII theo grammar xác định; có thể sinh từ CSPRNG 16 byte → Base64URL 22 ký tự |
-| Ý nghĩa | **Một key cho một logical order**, không phải một key cho mỗi HTTP attempt |
-| Header cardinality | Chỉ một `Idempotency-Key`; reject duplicate, empty, comma-joined |
+| Key | Client-supplied, ASCII only per defined grammar; may be 16 CSPRNG bytes → 22-char Base64URL |
+| Meaning | **One key per logical order**, not one key per HTTP attempt |
+| Header cardinality | Single `Idempotency-Key`; reject duplicates, empty values, comma-joined values |
 | Ledger scope | `(environment, audience, authenticated principal, tenant, operation, key)` |
-| Fingerprint | Ràng buộc method, target/operation, tenant, content type, **raw body bytes** và mọi tham số nghiệp vụ có ảnh hưởng |
-| Reuse cùng key, fingerprint giống | Trả lại kết quả cũ hoặc trạng thái đang xử lý; **không chạy side effect nữa** |
-| Reuse cùng key, fingerprint khác | **409 Conflict** trong profile minh họa |
-| Retention | Ví dụ **24 giờ từ khi tạo record**, hoặc lâu hơn theo retry horizon/SLA nghiệp vụ |
-| Pending khi request trùng đến | Ví dụ `202 Accepted` + polling hoặc chờ có giới hạn; không spawn side effect thứ hai |
-| Commit | Kết quả idempotency và side effect phải được phối hợp **atomically**, không để khoảng trống hai lần xử lý |
+| Fingerprint | Binds method, target/operation, tenant, content type, **raw body bytes**, and all influential business parameters |
+| Reuse same key, same fingerprint | Return prior result or in-progress status; **do not run side effect again** |
+| Reuse same key, different fingerprint | **`409 Conflict`** in illustrative profile |
+| Retention | E.g. **24 hours from record creation**, or longer per retry horizon / business SLA |
+| Duplicate arrives while pending | E.g. `202 Accepted` + polling or bounded wait; never spawn a second side effect |
+| Commit | Idempotency outcome and side effect must coordinate **atomically**, leaving no double-processing gap |
 
-**24 giờ** chỉ là một quyết định ví dụ. Hệ thống thanh toán hoặc tạo đơn có retry dài, delayed queue hay reconciliation có thể cần retention dài hơn; một key hết hạn **không còn bảo vệ khỏi duplicate** nếu client tiếp tục retry cùng ý định sau thời điểm đó.
+**24 hours** is only an illustrative choice. Payment or order systems with long retries, delayed queues, or reconciliation may need longer retention; an expired key **no longer protects against duplicates** if the client retries the same intent past that point.
 
-### 4.3. Sinh key ở client
+### 4.3. Generating Keys on the Client
 
 ```java
 import java.security.SecureRandom;
@@ -217,18 +217,18 @@ random.nextBytes(logicalOperationBytes);
 String idempotencyKey = Base64.getUrlEncoder()
         .withoutPadding()
         .encodeToString(logicalOperationBytes);
-// idempotencyKey dài 22 ký tự; lưu ổn định cho operation này.
+// idempotencyKey is 22 chars long; persist stably for this operation.
 ```
 
-Không bắt buộc mọi API phải chọn format 22 ký tự; một số API dùng UUID hoặc client-generated operation IDs. Điểm quan trọng là **duy nhất theo logical operation**, có grammar và scope rõ, và key phải đủ khó va chạm trong môi trường thực tế.
+Not every API has to pick a 22-character format; some use UUIDs or client-generated operation IDs. What matters is **uniqueness per logical operation**, clear grammar and scope, and sufficient collision resistance in practice.
 
-**Không sinh lại key khi retry** cùng order. Nếu client có thể khởi động lại, key cần được lưu trong state của job/order để worker khác tiếp tục cùng ý định sử dụng lại đúng key.
+**Never regenerate the key when retrying** the same order. If the client might restart, persist the key in the job/order state so another worker continuing the same intent reuses the exact same key.
 
-## 5. Fingerprint: cùng key phải gắn với cùng thao tác
+## 5. Fingerprint: The Same Key Must Bind to the Same Operation
 
-**Idempotency-Key một mình không đủ.** Nếu client vô tình hoặc cố ý dùng lại một key với body khác, backend phải ngăn việc lấy kết quả của thao tác cũ gán cho một thao tác mới.
+**`Idempotency-Key` alone is insufficient.** If a client accidentally or intentionally reuses a key with a different body, the backend must prevent applying the old operation's result to a new operation.
 
-Giả sử:
+Suppose:
 
 ```text
 Attempt A:
@@ -242,11 +242,11 @@ Attempt B:
   body: {"orderId":"O-42","amountMinor":900000,"currency":"VND"}
 ```
 
-Nếu server chỉ thấy key I đã tồn tại và trả kết quả cũ mà **không kiểm tra payload**, SDK có thể tưởng rằng amount mới đã được áp dụng. Trong hệ thống tiền tệ, lỗi này đặc biệt nguy hiểm.
+If the server simply sees key I exists and returns the old result **without checking the payload**, the SDK might assume the new amount took effect. In monetary systems, this bug is particularly hazardous.
 
-### 5.1. Fingerprint gồm những gì?
+### 5.1. What Goes into the Fingerprint?
 
-Một lựa chọn an toàn, dễ kiểm thử ở profile này:
+A safe, testable choice in this profile:
 
 ```text
 fingerprint = SHA256(
@@ -259,21 +259,21 @@ fingerprint = SHA256(
 )
 ```
 
-Principal/tenant/operation đã là thành phần của **ledger scope**, nhưng ta vẫn có thể đưa các trường ngữ cảnh vào fingerprint như một lớp ràng buộc bổ sung.
+Principal/tenant/operation are already in the **ledger scope**, yet contextual fields can also be included in the fingerprint as an extra binding layer.
 
-**Không** đưa những trường thay đổi trên mỗi lần gửi vào fingerprint nghiệp vụ:
+**Do not** include fields that vary per send in the business fingerprint:
 
-- `X-Timestamp` mới.
-- `X-Nonce` mới.
-- `X-Signature` mới.
-- `X-Key-Id` thay đổi khi rotate nhưng vẫn cùng owner và operation.
-- Hop-by-hop headers hoặc các giá trị truyền tải ngẫu nhiên.
+- Fresh `X-Timestamp`.
+- Fresh `X-Nonce`.
+- Fresh `X-Signature`.
+- `X-Key-Id` changing during rotation for the same owner and operation.
+- Hop-by-hop headers or random transport metadata.
 
-Nếu fingerprint chứa nonce hoặc chữ ký, **retry hợp lệ luôn trông khác** và bị trả conflict dù cùng ý định.
+If the fingerprint includes nonce or signature, **valid retries always look different** and return conflict despite identical intent.
 
-### 5.2. Raw body fingerprint hay semantic fingerprint?
+### 5.2. Raw-Body Fingerprint or Semantic Fingerprint?
 
-Hai JSON body:
+Two JSON bodies:
 
 ```json
 {"orderId":"O-42","amountMinor":120000,"currency":"VND"}
@@ -283,62 +283,62 @@ Hai JSON body:
 { "currency":"VND", "amountMinor":120000, "orderId":"O-42" }
 ```
 
-có thể được một JSON parser diễn giải thành đối tượng nghiệp vụ tương đương, nhưng **raw bytes khác**.
+may parse into equivalent business objects in a JSON parser, yet their **raw bytes differ**.
 
-Hai lựa chọn hợp lệ nếu đặc tả đúng:
+Two valid options when specified properly:
 
-1. **Strict raw-body fingerprint (bài này chọn):** cùng key và byte-level payload khác → conflict. Client phải tái sử dụng exact serialized payload khi retry; đơn giản, không có JSON canonicalization ngầm.
-2. **Semantic fingerprint:** parse bằng một parser/schema có kiểm soát, chuẩn hóa có phiên bản, tính fingerprint từ giá trị nghiệp vụ đã kiểm tra. Cần định nghĩa duplicate JSON keys, charset, Unicode normalization, số thập phân, null/missing, thứ tự array, và bảo đảm backend **thực thi chính semantics đã fingerprint**.
+1. **Strict raw-body fingerprint (chosen in this lesson):** same key with byte-different payload → conflict. Clients must reuse the exact serialized payload on retries; simple, with no implicit JSON canonicalization.
+2. **Semantic fingerprint:** parse with a controlled parser/schema, apply versioned canonicalization, and fingerprint validated business values. Must specify duplicate JSON keys, charset, Unicode normalization, decimal numbers, nulls/missing fields, array ordering, and ensure the backend **executes the exact semantics fingerprinted**.
 
-Không chỉ hash `Map.toString()` hoặc serialize lại JSON tùy tiện. Cũng không tự coi mọi request có body giống nhau nhưng **khác Idempotency-Key** là cùng ý định; hệ thống có thể cần hai đơn giống nhau thật.
+Never just hash `Map.toString()` or arbitrarily re-serialize JSON. And never assume requests with identical bodies yet **different `Idempotency-Key`s** share the same intent; the system may genuinely need two identical orders.
 
-### 5.3. Trường nghiệp vụ ngoài body cũng phải ràng buộc
+### 5.3. Business Fields Outside the Body Must Also Be Bound
 
-Nếu handler dùng `X-Tenant-Id`, `Currency`, `If-Match`, query parameter, destination account hay resource ID, những trường này phải được **bảo vệ bởi HMAC** và **ràng buộc với fingerprint/scope** phù hợp. Không để attacker thay header không được ký khiến verifier HMAC request A, nhưng backend thực thi B.
+If the handler uses `X-Tenant-Id`, `Currency`, `If-Match`, query parameters, destination account, or resource IDs, those fields must be **HMAC-protected** and **bound into the fingerprint/scope**. Never let an attacker alter an unsigned header so the verifier checks HMAC for request A while the backend executes B.
 
-Khi một giao thức có nhiều endpoint dùng cùng key namespace, thêm **operation/endpoint** vào scope để key của `POST /orders` không bị nhầm với `POST /refunds`.
+When one protocol shares a key namespace across multiple endpoints, include **operation/endpoint** in the scope so a key for `POST /orders` never collides with `POST /refunds`.
 
-## 6. Một state machine cho idempotency ledger
+## 6. A State Machine for the Idempotency Ledger
 
-Một bản ghi idempotency không chỉ có `key exists`. Nó cần mô tả **tiến độ và kết quả** của operation, nhất là khi request đồng thời hoặc backend bị crash.
+An idempotency record is more than `key exists`. It needs to represent **progress and outcome**, especially under concurrent requests or backend crashes.
 
 ```mermaid
 stateDiagram-v2
     [*] --> RESERVED: Atomic reserve(scope,key,fingerprint)
-    RESERVED --> IN_PROGRESS: Worker sở hữu operation
-    IN_PROGRESS --> COMPLETED: Business commit + lưu kết quả
-    IN_PROGRESS --> FAILED_FINAL: Lỗi xác định, được contract cache
-    IN_PROGRESS --> UNKNOWN: Crash / timeout / outcome không rõ
-    UNKNOWN --> COMPLETED: Reconcile thấy đã commit
-    UNKNOWN --> FAILED_FINAL: Reconcile chứng minh chưa/không commit
-    COMPLETED --> [*]: Retention hết hạn theo chính sách
-    FAILED_FINAL --> [*]: Retention hết hạn theo chính sách
+    RESERVED --> IN_PROGRESS: Worker owns operation
+    IN_PROGRESS --> COMPLETED: Business commit + save result
+    IN_PROGRESS --> FAILED_FINAL: Deterministic error, cached per contract
+    IN_PROGRESS --> UNKNOWN: Crash / timeout / outcome unclear
+    UNKNOWN --> COMPLETED: Reconcile finds committed
+    UNKNOWN --> FAILED_FINAL: Reconcile proves not/never committed
+    COMPLETED --> [*]: Retention expired per policy
+    FAILED_FINAL --> [*]: Retention expired per policy
 ```
 
-Bảng quyết định:
+Decision table:
 
-| State của cùng `(scope,key)` | Fingerprint giống | Phản ứng với duplicate |
+| State of `(scope,key)` | Fingerprint matches | Duplicate reaction |
 |---|---|---|
-| **Không có record** | — | Atomic reserve, request thắng race được thực thi |
-| `RESERVED`/`IN_PROGRESS` | Có | Không thực thi lại; `202 Accepted`/polling hoặc chờ có giới hạn |
-| `COMPLETED` | Có | Trả **kết quả đã lưu** hoặc tham chiếu resource tương ứng |
-| `FAILED_FINAL` | Có | Trả lỗi đã lưu **nếu hợp đồng quy định cache lỗi này** |
-| `UNKNOWN` | Có | Không chạy lại mù quáng; reconciliation hoặc trả trạng thái chưa xác định |
-| Bất kỳ state nào | **Không** | `409 Conflict`: key reuse cho payload khác |
+| **No record** | — | Atomic reserve; race winner executes |
+| `RESERVED`/`IN_PROGRESS` | Yes | Do not re-execute; `202 Accepted`/polling or bounded wait |
+| `COMPLETED` | Yes | Return **stored result** or corresponding resource reference |
+| `FAILED_FINAL` | Yes | Return stored error **if contract specifies caching this error** |
+| `UNKNOWN` | Yes | Do not blindly rerun; reconcile or return undetermined status |
+| Any state | **No** | `409 Conflict`: key reused for different payload |
 
-**Chú ý:** các tên state và HTTP status là lựa chọn thiết kế. Một số API định nghĩa retry khi pending là `409` với mã `request_in_progress`; API khác dùng `202`. Điều quan trọng là client hiểu **không có side effect mới** được tạo và có thể tra cứu trạng thái.
+**Note:** state names and HTTP statuses are design choices. Some APIs return `409` with code `request_in_progress` when pending; others return `202`. What matters is that clients understand **no new side effect** was created and can query status.
 
-### Cần phân loại lỗi theo thời điểm
+### Errors Must Be Classified by When They Occur
 
-- **Lỗi validation chắc chắn trước khi reserve/side effect:** có thể trả `400` và không lưu idempotency record, nếu đã quy định.
-- **Lỗi nghiệp vụ xác định đã commit kết quả** (ví dụ bị từ chối hạn mức trong một giao dịch đã kết thúc): có thể lưu `FAILED_FINAL` và trả cùng kết quả theo policy.
-- **Lỗi hạ tầng sau khi có thể đã commit:** phải ghi/giữ trạng thái `UNKNOWN` và reconcile; **không đơn giản xóa key** để request sau chạy lại.
+- **Validation error definitely prior to reservation/side effect:** may return `400` without storing an idempotency record, if specified.
+- **Deterministic business error with committed outcome** (e.g., rejected due to limit exceeded in a finalized transaction): may store `FAILED_FINAL` and return the same result per policy.
+- **Infrastructure error after possible commit:** must record/keep `UNKNOWN` and reconcile; **never simply delete the key** so the next request runs again.
 
-Một `500` trả về client có thể xảy ra **sau commit**. Quy tắc “xóa idempotency key khi HTTP status là 500” có thể tạo duplicate side effect.
+A `500` returned to the client can happen **after commit**. A rule saying "delete the idempotency key when HTTP status is 500" can produce duplicate side effects.
 
-## 7. Atomic reservation: tránh hai request cùng thắng
+## 7. Atomic Reservation: Preventing Two Requests from Both Winning
 
-Nếu hai request cùng key và cùng fingerprint được gửi gần như đồng thời:
+If two requests with the same key and fingerprint arrive nearly simultaneously:
 
 ```text
 Replica A: SELECT key I -> not found
@@ -346,14 +346,14 @@ Replica B: SELECT key I -> not found
 Replica A: execute createOrder() -> O-42
 Replica B: execute createOrder() -> O-43
 Replica A: INSERT idempotency record I
-Replica B: INSERT idempotency record I -> duplicate error (đã quá muộn)
+Replica B: INSERT idempotency record I -> duplicate error (too late)
 ```
 
-Mặc dù ledger cuối cùng có một record, **hai đơn đã được tạo**. Lỗi nằm ở chỗ business side effect chạy **trước khi giành quyền xử lý duy nhất**.
+Although the ledger ends up with one record, **two orders were created**. The flaw is executing the business side effect **before winning exclusive processing ownership**.
 
-### 7.1. Reservation với unique constraint
+### 7.1. Reservation with a Unique Constraint
 
-Bảng ví dụ PostgreSQL:
+Example PostgreSQL table:
 
 ```sql
 CREATE TABLE idempotency_records (
@@ -381,7 +381,7 @@ CREATE TABLE idempotency_records (
 );
 ```
 
-Một reservation minh họa:
+Illustrative reservation:
 
 ```sql
 INSERT INTO idempotency_records (
@@ -398,53 +398,53 @@ ON CONFLICT DO NOTHING
 RETURNING state;
 ```
 
-- Có hàng được `RETURNING` → caller này đã reserve thành công.
-- Không có hàng → đã có request khác giữ key; **đọc record đã commit và so fingerprint**, không tiếp tục tạo đơn.
-- Nếu có race với transaction đang chờ commit, truy vấn đọc record có thể cần đợi và/hoặc **retry truy vấn** theo isolation semantics của PostgreSQL; không suy từ một `SELECT` rỗng sau conflict rằng key chưa tồn tại.
-- Khi `request_hash` khác, **reject conflict**, không trả kết quả cũ như thể payload tương đương.
-- Đừng đọc bản ghi từ replica eventual-consistent rồi cho chạy side effect vì “chưa thấy record”.
+- Row returned by `RETURNING` → this caller won the reservation.
+- No row returned → another request already holds the key; **read the committed record and compare fingerprint**, do not proceed to create an order.
+- If racing with an uncommitted transaction, the read query may need to wait and/or **retry the query** per PostgreSQL isolation semantics; never infer from an empty `SELECT` after conflict that the key does not exist.
+- When `request_hash` differs, **reject conflict** rather than returning the old result as if payloads matched.
+- Never read from an eventually consistent replica and run side effects because "record wasn't visible yet."
 
-Unique constraint giúp **một key chỉ có một reservation được commit trong miền database đó**, nhưng **không tự liên kết** reservation với transaction tạo đơn và không tự đảm bảo an toàn khi dữ liệu bị mất qua failover.
+A unique constraint ensures **one key gets at most one committed reservation in that database domain**, though it **does not automatically couple** the reservation to the order-creation transaction or protect against data loss across failovers.
 
-### 7.2. Reservation và business commit phải phối hợp
+### 7.2. Reservation and Business Commit Must Coordinate
 
-Giả sử:
+Suppose:
 
 ```text
 TX1: INSERT idempotency RESERVED; COMMIT
 TX2: INSERT orders O-42; COMMIT
-CRASH trước khi UPDATE idempotency COMPLETED
+CRASH before UPDATE idempotency COMPLETED
 ```
 
-Retry thấy `RESERVED` nhưng không biết O-42 đã được tạo hay chưa. Nếu hệ thống tự xóa record sau timeout và tạo lại order, có thể nhân đôi.
+A retry sees `RESERVED` without knowing whether O-42 was created. If the system auto-deletes expired records and re-creates the order, duplicates occur.
 
-Với **một database có thể chứa cả idempotency record và business state**, phương án mạnh là thiết kế **một transaction** bảo đảm:
+When **one database holds both the idempotency record and business state**, the strong approach is designing **a single transaction** guaranteeing:
 
-- Có một điểm quyết định duy nhất cho `(scope,key)`.
-- Thực thi business state change và ghi kết quả/idempotency outcome cùng transaction.
-- Nếu transaction rollback, cả business change và idempotency outcome rollback theo thiết kế.
-- Nếu transaction commit, cả hai được nhìn thấy nhất quán.
+- One single decision point for `(scope,key)`.
+- Executing the business state change and recording the outcome/idempotency result in the same transaction.
+- On rollback, both the business change and idempotency outcome roll back as designed.
+- On commit, both become visible consistently.
 
-Tùy mức độ trễ và throughput, transaction có thể khóa/reserve record hoặc dùng unique business constraint và state machine để phối hợp. Không giữ transaction mở vô hạn khi gọi dịch vụ bên ngoài hoặc chờ HTTP response của client.
+Depending on latency and throughput requirements, the transaction may lock/reserve the record or combine unique business constraints with a state machine. Never hold transactions open indefinitely while calling external services or waiting for client HTTP responses.
 
-## 8. External side effect: outbox và provider idempotency
+## 8. External Side Effects: Outbox and Provider Idempotency
 
-Với chuyển tiền, gửi email hoặc gọi payment provider, một database transaction nội bộ **không thể tự atomic** với dịch vụ bên ngoài.
+For money transfers, sending emails, or calling a payment provider, a local database transaction **cannot be atomic** with the external service.
 
-Tình huống khó:
+The hard case:
 
-1. Server gửi yêu cầu thanh toán tới provider.
-2. Provider đã ghi nhận tiền, nhưng connection giữa server và provider timeout.
-3. Server không biết provider đã commit hay chưa.
-4. Server thử gọi lần nữa → có nguy cơ thanh toán hai lần.
+1. Server sends a payment request to the provider.
+2. Provider records the funds transfer, yet the connection between server and provider times out.
+3. Server does not know whether the provider committed.
+4. Server retries the call → risk of paying twice.
 
-Khi xử lý external side effect:
+When handling external side effects:
 
-- Dùng **outbox pattern**: cùng transaction với business intent và idempotency state, ghi một outbox command có **stable operation ID**.
-- Worker xử lý outbox có thể bị retry; gửi tới provider với **idempotency key ổn định** nếu provider hỗ trợ, gắn với cùng logical operation.
-- Lưu provider transaction ID và trạng thái reconciliation; nếu outcome unknown, **tra cứu kết quả** thay vì gửi side effect mới một cách mù quáng.
-- Dùng unique constraint/business invariant ở các điểm có thể kiểm soát.
-- Định nghĩa rõ thời gian retention của provider idempotency key có phù hợp retry horizon của hệ thống hay không.
+- Use the **outbox pattern**: in the same transaction as business intent and idempotency state, write an outbox command carrying a **stable operation ID**.
+- Outbox workers can retry; send to the provider with a **stable provider-side idempotency key** if supported, tied to the same logical operation.
+- Persist the provider transaction ID and reconciliation state; when the outcome is unknown, **query the status** rather than blindly sending a new side effect.
+- Enforce unique constraints/business invariants wherever possible.
+- Verify that the provider idempotency key's retention aligns with your system's retry horizon.
 
 ```mermaid
 sequenceDiagram
@@ -474,15 +474,15 @@ sequenceDiagram
     A-->>C: Existing status/result
 ```
 
-**At-least-once delivery của outbox** là bình thường; bảo vệ khỏi duplicate nằm ở stable command identity, provider idempotency (nếu có) và reconciliation. Không hứa “exactly once cross-system” nếu không có cơ chế phối hợp và bằng chứng từ cả hai hệ thống.
+**At-least-once outbox delivery** is normal; duplicate prevention relies on stable command identity, provider idempotency (when available), and reconciliation. Never promise "cross-system exactly once" without coordination and proof from both systems.
 
-## 9. Java 17: ledger mô phỏng duplicate request và race
+## 9. Java 17: Ledger Simulating Duplicate Requests and Races
 
-Ví dụ này tập trung vào **idempotency sau khi HMAC authentication/replay verification đã thành công**. `VerifiedOrder` chỉ là DTO cho **context nội bộ đáng tin**; trong sản phẩm thật nó phải được tạo bởi security pipeline, không nhận principal/tenant từ header do client tự khai.
+This example focuses on **idempotency after HMAC authentication/replay verification has passed**. `VerifiedOrder` is merely a DTO for **trusted internal context**; in a real product it must be constructed by the security pipeline rather than accepting principal/tenant from client-supplied headers.
 
-Đoạn mã mô phỏng một ledger trong **một JVM**, sử dụng `ConcurrentHashMap.putIfAbsent` để **chỉ một request sở hữu** việc gọi `createOrder` cho một key. Các request đồng thời có cùng fingerprint chờ cùng một `CompletableFuture` và nhận kết quả như nhau.
+The code simulates a ledger within **one JVM**, using `ConcurrentHashMap.putIfAbsent` so **only one request owns** invoking `createOrder` per key. Concurrent requests sharing the same fingerprint wait on the same `CompletableFuture` and receive the identical result.
 
-### 9.1. Mã đầy đủ
+### 9.1. Complete Code
 
 ```java
 import java.nio.ByteBuffer;
@@ -538,7 +538,7 @@ public final class DuplicateOrdersDemo {
 
     public static final class Conflict extends RuntimeException {
         public Conflict(String message) {
-            super(message); // HTTP adapter có thể map sang 409.
+            super(message); // HTTP adapter can map to 409.
         }
     }
 
@@ -569,7 +569,7 @@ public final class DuplicateOrdersDemo {
         }
     }
 
-    // Length-prefix: dữ liệu a|bc và a + bc không tạo cùng scope.
+    // Length-prefix: inputs a|bc and a + bc do not collide on scope.
     private static String field(String s) {
         return s.length() + ":" + s;
     }
@@ -595,8 +595,8 @@ public final class DuplicateOrdersDemo {
         digest.update(bytes);
     }
 
-    // HMAC đã bảo vệ raw body/Idempotency-Key ở tầng trước.
-    // Fingerprint NHIỆM VỤ không có nonce, timestamp, signature.
+    // HMAC already protected raw body/Idempotency-Key in earlier layer.
+    // Fingerprint INTENTIONALLY excludes nonce, timestamp, signature.
     private static byte[] fingerprint(VerifiedOrder r) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -612,7 +612,7 @@ public final class DuplicateOrdersDemo {
         }
     }
 
-    // Một JVM: demo atomic claim và share future, KHÔNG durable/multi-node.
+    // Single JVM: demos atomic claim and shared future, NOT durable/multi-node.
     public Outcome handle(
             VerifiedOrder verified, Supplier<HttpResult> createOrder) {
         checkRequest(verified);
@@ -623,7 +623,7 @@ public final class DuplicateOrdersDemo {
         Slot existing = slots.putIfAbsent(key, mine);
 
         if (existing == null) {
-            // Chỉ owner này được gọi business side effect.
+            // Only this owner invokes the business side effect.
             try {
                 HttpResult result = createOrder.get();
                 if (result == null) {
@@ -632,22 +632,22 @@ public final class DuplicateOrdersDemo {
                 mine.completed.complete(result);
                 return new Outcome(result, false);
             } catch (RuntimeException failure) {
-                // Outcome có thể UNKNOWN nếu side effect đã commit.
-                // KHÔNG xóa slot và retry tự động.
+                // Outcome may be UNKNOWN if side effect committed.
+                // DO NOT delete slot and auto-retry.
                 mine.completed.completeExceptionally(failure);
                 throw failure;
             }
         }
 
-        // Cùng key nhưng request khác phải bị conflict, không lấy result cũ.
+        // Same key with different request must conflict, never reuse old result.
         if (!MessageDigest.isEqual(
                 existing.fingerprint, requestHash)) {
             throw new Conflict(
                     "Idempotency-Key reused with different request");
         }
 
-        // Demo chỉ chờ Future; production cần timeout/polling/PENDING state.
-        // Không gọi createOrder ở nhánh duplicate.
+        // Demo simply waits on Future; production needs timeout/polling/PENDING state.
+        // Do not call createOrder on the duplicate branch.
         try {
             HttpResult oldResult = existing.completed.get();
             return new Outcome(oldResult, true);
@@ -671,8 +671,8 @@ public final class DuplicateOrdersDemo {
                 "{\"orderId\":\"O-42\",\"amountMinor\":120000}"
                         .getBytes(StandardCharsets.UTF_8));
 
-        // Tám signed HTTP attempts giả định đều đã qua HMAC,
-        // timestamp, nonce gate và authorization độc lập.
+        // Eight signed HTTP attempts assumed to have passed HMAC,
+        // timestamp, nonce gate, and independent authorization.
         int attempts = 8;
         ExecutorService pool = Executors.newFixedThreadPool(attempts);
         CountDownLatch start = new CountDownLatch(1);
@@ -707,7 +707,7 @@ public final class DuplicateOrdersDemo {
             throw new AssertionError("Duplicate business side effect");
         }
 
-        // Cùng key + payload khác: conflict, không tạo order mới.
+        // Same key + different payload: conflict, do not create new order.
         VerifiedOrder changed = new VerifiedOrder(
                 operation.environment(), operation.audience(),
                 operation.principal(), operation.tenant(),
@@ -741,70 +741,70 @@ public final class DuplicateOrdersDemo {
 }
 ```
 
-### 9.2. Demo đã chứng minh gì?
+### 9.2. What Did the Demo Prove?
 
-- `putIfAbsent` là **atomic owner election trong một JVM** cho cùng ledger scope; các request cùng key không đồng thời tạo đơn.
-- Request thứ hai với **fingerprint giống** chỉ chờ kết quả cũ; không gọi lại `createOrder`.
-- Request thứ hai với **fingerprint khác** bị từ chối (`Conflict`); không dùng lại kết quả không tương ứng.
-- Fingerprint **không chứa nonce/timestamp/tag HMAC**, nên việc re-sign mỗi HTTP attempt không làm một logical operation thành operation khác.
-- `MessageDigest.isEqual` so digest bytes; đây là một cách so phù hợp, dù fingerprint không phải secret như expected HMAC tag.
-- Test cạnh tranh xác nhận **tám calls trong cùng JVM chỉ có một business callback**.
+- `putIfAbsent` performs **atomic owner election within one JVM** for the same ledger scope; same-key requests do not create orders simultaneously.
+- A second request with the **same fingerprint** simply waits for the existing outcome and does not re-invoke `createOrder`.
+- A second request with a **different fingerprint** is rejected (`Conflict`), never reusing an inapplicable result.
+- The fingerprint **excludes nonce/timestamp/HMAC tag**, so re-signing each HTTP attempt does not turn one logical operation into another.
+- `MessageDigest.isEqual` compares digest bytes; this is an appropriate comparison method, even though fingerprints are not secrets like expected HMAC tags.
+- The contention test confirms **eight calls in one JVM produce only one business callback**.
 
-### 9.3. Giới hạn cần nêu đúng
+### 9.3. Limits That Must Be Stated Accurately
 
-Đây **không phải production idempotency service**. Nó không có:
+This is **not a production idempotency service**. It lacks:
 
-- Persistent ledger; restart JVM làm mất mọi slot.
-- TTL/expiration và chính sách xoá record, recovery khi owner chết.
-- Atomicity giữa ledger và database business.
-- Đồng bộ giữa verifier replicas, vùng triển khai hoặc shard.
-- Lease/fencing token, timeout hoặc reconciliation cho `IN_PROGRESS`/`UNKNOWN`.
-- Kiểm soát response cache bảo vệ PII, authorization, provider idempotency hoặc transactional outbox.
-- HTTP parser, HMAC verifier và shared nonce store thật. `VerifiedOrder` chỉ là kiểu DTO trong demo; không phải bằng chứng bảo mật nếu để caller Internet tự tạo giá trị principal/tenant.
+- A persistent ledger; restarting the JVM wipes all slots.
+- TTL/expiration, record deletion policies, and recovery when an owner dies.
+- Atomicity between the ledger and the business database.
+- Synchronization across verifier replicas, deployment regions, or shards.
+- Leases/fencing tokens, timeouts, or reconciliation for `IN_PROGRESS`/`UNKNOWN`.
+- Response-cache PII protections, authorization, provider idempotency, or a transactional outbox.
+- A real HTTP parser, HMAC verifier, and shared nonce store. `VerifiedOrder` is only a demo DTO; it is no security guarantee if internet callers could construct principal/tenant directly.
 
-Đặc biệt, **sau khi business callback ném exception**, demo giữ slot thất bại và các duplicate sau không tự chạy lại. Đó là cách an toàn hơn việc tự xóa slot khi **không biết** callback đã commit hay chưa, nhưng production cần trạng thái `UNKNOWN`, reconciliation và quy tắc trả lời client rõ ràng.
+In particular, **after the business callback throws an exception**, the demo leaves the slot failed and later duplicates do not auto-rerun. That is safer than deleting the slot when **it is unknown** whether the callback committed, yet production needs an explicit `UNKNOWN` state, reconciliation, and clear client response rules.
 
-**Không chuyển ví dụ này thành production bằng cách chỉ thay `ConcurrentHashMap` thành Redis cache**. Cần thiết kế atomically consistent business-state transition, retention, multi-region và xử lý failure modes thực tế.
+**Do not turn this example into production merely by swapping `ConcurrentHashMap` for a Redis cache**. You need atomically consistent business-state transitions, retention, multi-region coordination, and real failure-mode handling.
 
-## 10. Tích hợp HMAC, nonce và Idempotency-Key đúng thứ tự
+## 10. Integrating HMAC, Nonce, and Idempotency-Key in the Right Order
 
-Giao thức HMAC trong module bảo vệ tính toàn vẹn request, nhưng kết quả idempotency **phải dựa trên authenticated principal**, không dựa trên client ID khai báo chưa verify.
+The module's HMAC protocol protects request integrity, yet idempotency outcomes **must rely on the authenticated principal**, not an unverified client-declared ID.
 
 ```mermaid
 flowchart TD
     A["HTTP request: POST /v1/orders + Idempotency-Key"] --> B["Ingress: limits, duplicate headers, trusted authority/URI/body"]
     B --> C["Parse signature, timestamp, nonce; scoped key lookup"]
     C --> D["Server canonical request + HMAC-SHA256 compare"]
-    D --> E{"HMAC hợp lệ?"}
-    E -- Không --> F["Reject authentication"]
-    E -- Có --> G["Timestamp policy + atomic nonce claim"]
-    G --> H{"Nonce còn mới?"}
-    H -- Không --> I["Reject replay"]
-    H -- Có --> J["Authenticated principal + resource authorization"]
-    J --> K{"Có quyền trên tenant/operation?"}
-    K -- Không --> L["Reject authorization"]
-    K -- Có --> M["Fingerprint + atomic idempotency reservation"]
-    M --> N{"Cùng key đã tồn tại?"}
-    N -- Fingerprint khác --> O["409 Conflict"]
-    N -- Đang xử lý --> P["202/Pending hoặc wait giới hạn"]
-    N -- Completed --> Q["Trả kết quả đã lưu, không thực thi lại"]
-    N -- Chưa có --> R["Một owner chạy transaction/operation"]
+    D --> E{"HMAC valid?"}
+    E -- No --> F["Reject authentication"]
+    E -- Yes --> G["Timestamp policy + atomic nonce claim"]
+    G --> H{"Nonce fresh?"}
+    H -- No --> I["Reject replay"]
+    H -- Yes --> J["Authenticated principal + resource authorization"]
+    J --> K{"Authorized for tenant/operation?"}
+    K -- No --> L["Reject authorization"]
+    K -- Yes --> M["Fingerprint + atomic idempotency reservation"]
+    M --> N{"Same key exists?"}
+    N -- Different fingerprint --> O["409 Conflict"]
+    N -- Processing --> P["202/Pending or bounded wait"]
+    N -- Completed --> Q["Return stored result, do not re-execute"]
+    N -- Absent --> R["One owner runs transaction/operation"]
     R --> S["Commit outcome + cached result"]
 ```
 
-Một số hệ thống làm time-window prefilter **trước HMAC** để giảm tải. Điểm không được phá vỡ là:
+Some systems prefilter the time window **before HMAC** to shed load. The invariants that must never be broken are:
 
-- Không tin client/key ID thành principal trước verify.
-- Không claim nonce trước HMAC đúng.
-- Không trả cached idempotency result của principal/tenant khác.
-- Không thực thi business side effect trước khi atomic reservation/authorization.
-- Không gửi cached response chứa dữ liệu nhạy cảm cho caller không còn được cấp quyền.
+- Never trust client/key ID as principal before verification.
+- Never claim a nonce before HMAC succeeds.
+- Never return another principal/tenant's cached idempotency result.
+- Never execute business side effects before atomic reservation and authorization.
+- Never return cached responses containing sensitive data to a caller whose permissions were revoked.
 
-### Khi retry cùng idempotency key, nonce mới hay nonce cũ?
+### When Retrying the Same Idempotency Key: Fresh Nonce or Old Nonce?
 
-Đối với **lần HTTP attempt mới** trong profile này, client tạo **nonce mới**, timestamp hiện tại, tính chữ ký HMAC mới. `Idempotency-Key` **giữ nguyên** và body/signed business fields **giữ nguyên**. Việc phát lại y nguyên nonce/tag sẽ bị replay gate chặn trước khi idempotency ledger trả kết quả.
+For a **new HTTP attempt** in this profile, the client generates a **fresh nonce**, current timestamp, and new HMAC signature. `Idempotency-Key` **stays unchanged** and body/signed business fields **stay unchanged**. Replaying the verbatim old nonce/tag will be blocked by the replay gate before the idempotency ledger returns a result.
 
-Vì vậy SDK nên cung cấp hai tầng riêng:
+Therefore an SDK should provide two separate layers:
 
 ```text
 Logical operation context:
@@ -814,204 +814,204 @@ Per-attempt signing context:
   fresh timestamp, fresh nonce, key version, HMAC tag
 ```
 
-Nếu client đổi payload sau timeout, không được âm thầm sử dụng lại key cũ. Cần xác định đó là **new logical operation** hay xử lý conflict một cách có chủ đích.
+If the client changes the payload after a timeout, never silently reuse the old key. Determine whether it is a **new logical operation** or handle the conflict deliberately.
 
-## 11. Phản hồi HTTP cho duplicate request
+## 11. HTTP Responses for Duplicate Requests
 
-Một API cần công bố rõ cách trả lời khi duplicate xuất hiện. Profile `orders-idem-v1` minh họa:
+An API must publish clearly how it responds when duplicates appear. Illustrative `orders-idem-v1` profile:
 
-| Điều kiện | Response ví dụ | Cần giải thích với client |
+| Condition | Example response | What to explain to the client |
 |---|---|---|
-| Lần đầu tạo order thành công | `201 Created`, body chứa order ID, `Location` | Đã commit |
-| Retry cùng key/payload sau thành công | **Cùng kết quả đã lưu**, ví dụ `201` và cùng resource ID | Không tạo order mới |
-| Duplicate trong khi operation pending | `202 Accepted` + operation/status URL; có thể `Retry-After` | Chưa chạy thêm side effect |
-| Cùng key, fingerprint khác | `409 Conflict` + mã `idempotency_key_reused` | Không được đổi payload nhưng giữ key |
-| Outcome không xác định | Error/status pending để client tra cứu hoặc reconcile | Không retry vô điều kiện với key mới |
-| Authentication không hợp lệ | `401 Unauthorized` theo scheme | Không đọc cache theo key chưa xác thực |
-| Authenticated nhưng ngoài quyền | `403 Forbidden` (theo policy) | Không làm lộ kết quả của tenant khác |
+| First order creation succeeds | `201 Created`, body with order ID, `Location` | Committed |
+| Retry same key/payload after success | **Same stored result**, e.g. `201` and same resource ID | No new order created |
+| Duplicate while operation pending | `202 Accepted` + operation/status URL; optionally `Retry-After` | No additional side effect run |
+| Same key, different fingerprint | `409 Conflict` + code `idempotency_key_reused` | Cannot alter payload while keeping same key |
+| Outcome undetermined | Error/pending status for client lookup or reconciliation | Never unconditionally retry with a new key |
+| Invalid authentication | `401 Unauthorized` per scheme | Never read cache by unauthenticated key |
+| Authenticated, outside permissions | `403 Forbidden` (per policy) | Never leak another tenant's outcome |
 
-**Có thể trả lại chính response gốc**, gồm status `201` và body. Một số API thay đổi response thành `200` cho replay thành công; lựa chọn nào cũng được nếu được **đặc tả và test**. Điều bắt buộc là **cùng logical operation không sinh thêm side effect**.
+**Returning the exact original response** (including status `201` and body) is valid. Some APIs return `200` on successful replay instead; either works if **specified and tested**. What is mandatory is **never creating an extra side effect for the same logical operation**.
 
-### Không cache response tùy tiện
+### Never Cache Responses Carelessly
 
-Response có thể chứa thông tin khách hàng, số tiền, token hoặc header nhạy cảm. Idempotency ledger cần:
+Responses can hold customer details, amounts, tokens, or sensitive headers. The idempotency ledger must:
 
-- Phân quyền scope trước khi trả cached result.
-- Mã hóa/giới hạn truy cập dữ liệu lưu, giữ retention tối thiểu phù hợp.
-- Không cache nguyên `Set-Cookie`, `Authorization`, các header hop-by-hop hoặc thông tin hết hạn nếu không có policy.
-- Có thể chỉ lưu `resourceId` và trạng thái, sau đó tái dựng response an toàn bằng quyền truy cập hiện tại.
-- Quy định cached lỗi nào được trả lại và lỗi nào chỉ là **UNKNOWN** cần reconciliation.
+- Scope authorization before returning cached results.
+- Encrypt / restrict access to stored data, keeping retention minimally sufficient.
+- Never blindly cache `Set-Cookie`, `Authorization`, hop-by-hop headers, or expiring credentials without policy.
+- Optionally store only `resourceId` and status, reconstructing a safe response under current access rights.
+- Specify which error responses are cached and which count as **`UNKNOWN`** needing reconciliation.
 
-Không để raw idempotency key trong cache key công khai không có scope; dù key không phải secret, khả năng đọc record của principal khác vẫn là lỗ rò rỉ dữ liệu.
+Never place raw idempotency keys into an unscoped public cache key; even though keys are not secrets, letting another principal read a record is a data leak.
 
-## 12. TTL và lifecycle của idempotency record
+## 12. TTL and Lifecycle of an Idempotency Record
 
-Nonce store và idempotency ledger có **retention khác nhau**.
+The nonce store and idempotency ledger have **different retention windows**.
 
-Giả sử timestamp window là `±300s`; nonce TTL cố định có thể cần ít nhất `2W + margin`, ví dụ `605s` trong lab. Nhưng idempotency key của một đơn hàng có thể cần được nhận diện trong **24 giờ** hoặc theo thời gian retry của đối tác.
+Suppose the timestamp window is `±300s`; fixed nonce TTL needs at least `2W + margin`, e.g., `605s` in the lab. Yet an order's idempotency key may need recognition for **24 hours** or according to partner retry horizons.
 
 ```text
 Nonce protection:
-    khoảng request đã ký còn hợp lệ, quy mô phút
+    interval during which a signed request stays valid, on the scale of minutes
 
 Idempotency:
-    khoảng client có thể retry một logical operation, quy mô giờ/ngày
-    hoặc lâu hơn theo nghiệp vụ và reconciliation
+    interval during which clients can retry a logical operation, on the scale of hours/days
+    or longer per business and reconciliation rules
 ```
 
-### Hết hạn idempotency record có ý nghĩa gì?
+### What Does Expiration of an Idempotency Record Mean?
 
-Nếu server **đã xóa key I**, một request mới dùng lại I sau retention có thể bị xem là operation mới và tạo side effect mới. Đây là lý do API phải công bố:
+Once the server **deletes key I**, a new request reusing I after retention may be seen as a new operation and produce a new side effect. That is why the API must publish:
 
-- Retry horizon tối đa mà key được bảo vệ.
-- Cách client tra cứu kết quả khi đã quá hạn retention.
-- Liệu operation ID ổn định hoặc unique business constraint có bảo vệ lâu hơn không.
-- Chính sách dọn record `IN_PROGRESS`/`UNKNOWN`, **không được xóa sớm** khi side effect còn chưa reconcile xong.
+- Maximum retry horizon covered by the key.
+- How clients query outcomes after retention expires.
+- Whether stable operation IDs or unique business constraints protect longer.
+- Cleanup policy for `IN_PROGRESS`/`UNKNOWN` records, **never purging early** before reconciliation finishes.
 
-Đối với thanh toán hay order creation, một **business unique ID** (ví dụ client order ID được enforce unique theo tenant) có thể bổ sung bảo vệ dài hạn vượt quá thời gian lưu cache response.
+For payments or order creation, a **business unique ID** (such as a tenant-scoped unique client order ID) can add long-term protection beyond response-cache retention.
 
-### TTL và high throughput
+### TTL and High Throughput
 
-Một idempotency record thường **lớn hơn** nonce record vì chứa fingerprint, state, result và metadata. Ước lượng sơ bộ:
+An idempotency record is usually **larger** than a nonce record because it holds fingerprint, state, result, and metadata. Rough estimate:
 
 ```text
 active_records ≈ new_logical_operations_per_second * retention_seconds
 ```
 
-Nếu 100 logical operations mới mỗi giây và retention 24 giờ:
+At 100 new logical operations per second and 24-hour retention:
 
 ```text
 100 * (24 * 60 * 60) = 8,640,000 records
 ```
 
-Đây là **ước lượng dung lượng**, không phải giới hạn giao thức. Cần sizing chỉ mục, storage, partition, cleanup, response data, encryption và khả năng phục hồi, không chỉ tạo một Redis key vô hạn.
+This is a **capacity estimate**, not a protocol limit. Plan indexes, storage, partitioning, cleanup, response sizes, encryption, and recovery rather than throwing unbounded keys into Redis.
 
-## 13. Multi-replica, multi-region và sự cố failover
+## 13. Multi-Replica, Multi-Region, and Failover Failures
 
-### Vấn đề với in-memory cache
+### The Problem with In-Memory Caches
 
-Một client gửi hai request cùng key I tới hai replica A và B. Nếu mỗi replica có `ConcurrentHashMap` riêng:
+A client sends two requests with key I to replicas A and B. If each replica keeps its own `ConcurrentHashMap`:
 
 ```text
 Replica A: I not found -> create O-42
 Replica B: I not found -> create O-43
 ```
 
-Dù mỗi cache local thread-safe, **global idempotency bị phá vỡ**.
+Even though each local cache is thread-safe, **global idempotency is broken**.
 
-### Vấn đề với eventual consistency
+### The Problem with Eventual Consistency
 
-Hai region có thể cùng nhận I, mỗi region ghi vào database local rồi replicate **sau**. Trong khoảng trước khi đồng bộ, cả hai region đều tin mình là owner. Nếu yêu cầu chỉ một business side effect trên toàn hệ thống, cần:
+Two regions can both receive I, each writing to a local database and replicating **later**. Before synchronization catches up, both regions think they own it. If the system requires at most one global business side effect, you need:
 
-1. Một **claim domain** có tính nhất quán đủ mạnh cho cùng `(scope,key)`.
-2. Hoặc định tuyến mọi operation của cùng scope tới một **writer owner ổn định**, với failover/fencing đúng.
-3. Hoặc ràng buộc bằng unique business constraints/transaction ở nơi side effect thực sự được commit.
+1. A **claim domain** with sufficiently strong consistency for `(scope,key)`.
+2. Or routing all operations of a scope to a **stable writer owner**, with proper failover/fencing.
+3. Or enforcement via unique business constraints/transactions where the side effect actually commits.
 
-**Không** lấy eventual replication làm bằng chứng “tối đa một operation toàn cầu”. Khi store không thể xác nhận claim (network partition, timeout hoặc failover), endpoint nhạy cảm nên **fail closed** hoặc trả `UNKNOWN/pending` để reconcile; không tự chạy nghiệp vụ mới.
+**Never** cite eventual replication as proof of "at-most-one global operation." When the store cannot confirm a claim (network partition, timeout, or failover), sensitive endpoints should **fail closed** or return `UNKNOWN/pending` to reconcile rather than running new business logic.
 
-### Failover có thể mất record đã được xác nhận
+### Failover Can Lose Acknowledged Records
 
-Nếu ledger claim I và business commit đã thành công, nhưng idempotency record bị mất khi chuyển primary, retry có thể thấy key chưa tồn tại. Vì vậy cần đánh giá cả:
+If the ledger claimed I and the business commit succeeded, yet the idempotency record was lost during primary failover, a retry sees the key absent. Therefore evaluate:
 
-- Durability của reservation và outcome.
-- Transaction atomicity với business state.
-- Replica acknowledgment/consensus hoặc cơ chế bảo đảm phù hợp.
-- Recovery từ backup, rollback snapshot và reconciliation sau failover.
-- Thời gian client được phép retry và TTL ở từng vùng.
+- Durability of both reservations and outcomes.
+- Transaction atomicity with business state.
+- Replica acknowledgments / consensus or suitable durability guarantees.
+- Backup restoration, snapshot rollbacks, and post-failover reconciliation.
+- Permitted client retry duration and per-region TTLs.
 
-Phát biểu “dùng Redis `SET NX`/SQL unique nên exactly-once” là quá mạnh. **Đúng thao tác nguyên tử trong một miền dữ liệu chưa đồng nghĩa đúng toàn chuỗi phân tán.**
+Saying "using Redis `SET NX`/SQL unique gives exactly-once" is overclaiming. **Atomicity inside one datastore does not automatically mean end-to-end distributed correctness.**
 
-## 14. Proxy/gateway và request canonicalization có thể phá idempotency
+## 14. Proxies/Gateways and Request Canonicalization Can Break Idempotency
 
-HMAC request authentication phụ thuộc việc **signed bytes = dữ liệu verifier xác nhận = semantics handler thực thi**. Idempotency tiếp tục phụ thuộc việc fingerprint thực sự biểu diễn **cùng logical operation**.
+HMAC request authentication depends on **signed bytes = verifier-checked data = handler-executed semantics**. Idempotency further depends on the fingerprint truly representing **the same logical operation**.
 
-| Tình huống | Nguy cơ | Cách xử lý |
+| Scenario | Risk | Mitigation |
 |---|---|---|
-| Gateway xóa `Idempotency-Key` | Retry không được nhận diện | Yêu cầu và ký header; reject nếu thiếu |
-| Header trùng hoặc bị gộp | Verifier/backend chọn first/last khác nhau | Reject duplicate tại ingress |
-| Proxy đổi raw path/query | Request được route/lookup scope khác với bản client ký | Chốt target theo contract, original target từ nguồn tin cậy |
-| `Host` public thành internal | HMAC ký authority sai | Trusted public Host context hoặc verify ở edge |
-| Header tenant không được ký | Key có thể được dùng với tenant khác | Ràng buộc tenant bằng signed fields và authz context |
-| Gateway đổi JSON whitespace/field order | Raw HMAC body digest/fingerprint khác | Serialize payload một lần, bảo toàn exact body |
-| Retry middleware giữ nguyên nonce/tag | Replay gate reject trước idempotency | SDK re-sign mỗi HTTP attempt |
-| Retry middleware sinh **Idempotency-Key mới** | Operation mới, có thể tạo duplicate | Stable key trong logical operation context |
-| Proxy tự động retry POST | Có thể gọi backend nhiều lần khi timeout | Chỉ retry khi policy và backend idempotency hỗ trợ |
-| Gateway lưu cached response không scope | Lộ kết quả cho caller khác | Principal/tenant/operation in cache scope và authz |
-| HTTP framing/parser không nhất quán | Các hop thấy body/headers khác nhau | Reject ambiguous `Content-Length`/`Transfer-Encoding`, header conflicts |
-| HTTP/2 `:authority` khác Host | Routing/audience mismatch | Chính sách đối chiếu authority rõ ràng |
+| Gateway strips `Idempotency-Key` | Retries go unrecognized | Require and sign header; reject if missing |
+| Duplicate or merged headers | Verifier/backend pick different first/last values | Reject duplicates at ingress |
+| Proxy alters raw path/query | Request routes/scopes differently from what client signed | Lock target per contract; trusted original target |
+| Public `Host` rewritten to internal | HMAC signs wrong authority | Trusted public Host context or verify at edge |
+| Tenant header unsigned | Key can be used across tenants | Bind tenant via signed fields and authz context |
+| Gateway alters JSON whitespace/field order | Raw HMAC body digest/fingerprint changes | Serialize payload once, preserve exact body |
+| Retry middleware keeps same nonce/tag | Replay gate rejects before idempotency | SDK re-signs every HTTP attempt |
+| Retry middleware generates a **new `Idempotency-Key`** | New operation, risks duplicates | Keep stable key in logical operation context |
+| Proxy auto-retries POSTs | Can hit backend multiple times on timeout | Retry only when policy and backend idempotency support it |
+| Gateway caches responses unscoped | Leaks outcomes to other callers | Principal/tenant/operation in cache scope and authz |
+| Inconsistent HTTP framing/parsing | Hops see different bodies/headers | Reject ambiguous `Content-Length`/`Transfer-Encoding`, header conflicts |
+| HTTP/2 `:authority` differs from Host | Routing/audience mismatch | Explicit authority-matching policy |
 
-**Thử nghiệm quan trọng:** retry phải đi qua **đường đi HTTP thật**, không chỉ gọi hàm xử lý trong unit test. Client library, reverse proxy và backend serializer có thể tự thêm header, chuẩn hóa URI hoặc đọc body stream nhiều lần làm dữ liệu thay đổi.
+**Crucial test:** retries must traverse the **real HTTP path**, not just call a handler method in a unit test. Client libraries, reverse proxies, and backend serializers can inject headers, normalize URIs, or re-read/re-encode body streams and mutate data.
 
-### Key rotation có làm mất idempotency không?
+### Does Key Rotation Break Idempotency?
 
-Không nên. Nếu client chuyển từ `keyId=k1` sang `keyId=k2` nhưng cùng **authenticated principal** và cùng logical operation, idempotency scope **không tự đổi theo key version**. HMAC tag và nonce thay đổi theo lần ký, còn key I và business fingerprint vẫn tương ứng một ý định.
+It should not. If a client rotates from `keyId=k1` to `keyId=k2` while keeping the same **authenticated principal** and same logical operation, the idempotency scope **must not change with the key version**. HMAC tag and nonce change per signing, while key I and the business fingerprint still refer to the same intent.
 
-Tất nhiên key bị revoke phải bị từ chối ở **authentication layer**; một request với chữ ký từ revoked key không được “đi tắt” vào idempotency cache để nhận kết quả riêng tư.
+Of course, revoked keys must be rejected at the **authentication layer**; a request signed with a revoked key must never take a shortcut into the idempotency cache to retrieve private results.
 
-## 15. Authorization, idempotency và an toàn dữ liệu
+## 15. Authorization, Idempotency, and Data Safety
 
-**Không có bước nào trong idempotency cho phép bỏ authorization.**
+**Nothing in idempotency permits skipping authorization.**
 
-Giả sử `partner-17` có HMAC hợp lệ, nonce mới và một idempotency key I đã từng được dùng. Backend lưu kết quả cho `tenant-17`. Kẻ khác biết I và gửi request có principal `partner-42`:
+Suppose `partner-17` has a valid HMAC, fresh nonce, and an already-used idempotency key I whose outcome was stored for `tenant-17`. Another caller learning I sends a request as principal `partner-42`:
 
-- Không được trả cached result của `tenant-17` chỉ vì chuỗi key trùng.
-- Ledger scope phải gồm **authenticated principal/tenant/audience/operation**, hoặc có ràng buộc tương đương.
-- Backend phải kiểm tra quyền hiện tại trước khi đọc/trả kết quả có dữ liệu nhạy cảm.
-- Một principal mất quyền trong khoảng từ lần gửi đầu tới lần retry **không được mặc nhiên tiếp tục xem dữ liệu** chỉ vì trước đó đã có quyền.
+- Must never receive `tenant-17`'s cached result merely because the key string matches.
+- Ledger scope must include **authenticated principal/tenant/audience/operation**, or an equivalent binding.
+- Backend must verify current permissions before reading/returning results containing sensitive data.
+- A principal whose permissions were revoked between the first send and retry **must not keep viewing data** just because it was previously authorized.
 
-### HMAC không thay đổi business duplicate rule
+### HMAC Does Not Alter Business Duplicate Rules
 
-Một request có HMAC đúng, nonce mới và idempotency key mới vẫn có thể xung đột unique business ID `client-order-123`. Do đó có thể cần cả:
+A request with a valid HMAC, fresh nonce, and fresh idempotency key can still collide on a unique business ID like `client-order-123`. Thus you may need all of:
 
 - HMAC authentication.
 - Replay protection.
-- Idempotency ledger theo key I.
-- Business unique constraints theo order/client reference.
-- Authorization theo principal/tenant/resource.
-- Transaction và reconciliation.
+- Idempotency ledger by key I.
+- Business unique constraints on order/client reference.
+- Authorization by principal/tenant/resource.
+- Transactions and reconciliation.
 
-**Không tin một chuỗi `principal` hoặc `tenant` từ header do client tự gửi**. Tài khoản đã xác thực phải xuất phát từ key record đã verify; tenant cần được xác định từ context có kiểm soát và kiểm tra quyền.
+**Never trust a `principal` or `tenant` string from a client-supplied header**. The authenticated identity must come from the verified key record; the tenant must come from a controlled context and pass permission checks.
 
-## 16. Ma trận kiểm thử Duplicate request
+## 16. Duplicate Request Testing Matrix
 
-| Case | Hành vi | Kỳ vọng |
+| Case | Behavior | Expectation |
 |---|---|---|
-| First request | HMAC đúng, nonce mới, key I chưa có | Reserve và thực thi một lần |
-| Replay nguyên HTTP request | Giữ nguyên timestamp/nonce/tag | Replay gate reject |
-| Retry cùng ý định | Giữ I/body, timestamp/nonce/tag mới | HMAC pass; trả kết quả cũ, không tạo đơn mới |
-| Duplicate đồng thời | 20 request cùng I/fingerprint, mỗi attempt ký hợp lệ | **Tối đa một** business commit |
-| Key trùng, body khác | Cùng I nhưng `amountMinor` đổi | `409 Conflict`; không thực thi request mới |
-| Key trùng, Content-Type khác | Parse semantics thay đổi | Reject/409 theo contract, không dùng cached result tùy tiện |
-| Key trùng, tenant khác | Khác authenticated tenant | Scope khác, không rò rỉ response của tenant trước |
-| Key trùng, principal khác | Caller mới biết key cũ | Không được truy cập cached result của principal cũ |
-| Key trùng, endpoint khác | `/orders` vs `/refunds` | Namespace/operation tách biệt |
-| Same body, key khác | Hai ý định độc lập | Cho phép nếu business policy cho phép |
-| Same body, key khác nhưng cùng client order ID | Business unique constraint | Chặn duplicate theo business invariant |
-| Header thiếu | Không có `Idempotency-Key` ở POST yêu cầu key | Reject trước side effect |
-| Header trùng | Hai `Idempotency-Key` khác case | Reject tại HTTP parser |
-| Ký thiếu idempotency key | Attacker thay I mà giữ HMAC | Test phải phát hiện bypass, sửa canonical |
-| Chữ ký sai | HMAC không khớp | Không đọc/trả cached result cho caller chưa authn |
-| Nonce trùng | Retry giữ nonce cũ | Reject replay, chưa chạm ledger |
-| Key rotation | `k1 → k2`, key I và principal không đổi | Replay gate có nonce mới; ledger vẫn nhận ra I |
-| Revoked HMAC key | Tag đúng bằng secret bị revoke | Authentication reject, không trả cache |
-| Pending | Request đầu chưa hoàn thành, retry same I | Pending/wait, **không chạy lại** |
-| Crash sau business commit | Ledger state chưa cập nhật | Reconcile, không tạo duplicate |
-| Database timeout khi reserve | Không biết owner | Fail closed, không tự tạo order |
-| Redis/SQL failover mất state | Record I đã ack nhưng biến mất | Chaos test phát hiện; thiết kế durability/transaction |
-| Two-region race | Cùng I qua hai region chưa sync | Chỉ một claim global hoặc fail closed |
-| Retention hết hạn | Client retry I sau TTL | Contract nói rõ rủi ro duplicate; status/business ID hỗ trợ |
-| External provider timeout | Side effect có thể đã diễn ra | Query/reconcile/provider idem, không gửi lại mù |
-| Response cũ chứa dữ liệu nhạy cảm | Caller đã mất quyền | Authz hiện tại kiểm soát việc trả response |
-| Gateway reserialize body | Raw fingerprint/HMAC mismatch | Reject hoặc client re-sign theo contract |
-| Retry tự động qua redirect | Chuyển Host/authority | Không forward credential cũ sang origin khác |
-| Idempotency cache trả kết quả khác payload | Lỗi fingerprint check | Phải `409`, không silently return old result |
+| First request | Valid HMAC, fresh nonce, absent key I | Reserve and execute once |
+| Verbatim HTTP request replay | Keeps timestamp/nonce/tag | Replay gate rejects |
+| Retry same intent | Keeps I/body, fresh timestamp/nonce/tag | HMAC passes; returns old result, no new order |
+| Concurrent duplicates | 20 requests same I/fingerprint, each validly signed | **At most one** business commit |
+| Same key, different body | Same I with altered `amountMinor` | `409 Conflict`; does not run new request |
+| Same key, different Content-Type | Parsing semantics changed | Reject/`409` per contract; never blindly reuse cached result |
+| Same key, different tenant | Different authenticated tenant | Distinct scope; no cross-tenant leak |
+| Same key, different principal | New caller knows old key | Cannot access prior principal's cached result |
+| Same key, different endpoint | `/orders` vs `/refunds` | Separate namespaces/operations |
+| Same body, different key | Two independent intents | Permitted if business policy allows |
+| Same body, different key, same client order ID | Business unique constraint | Blocked per business invariant |
+| Missing header | No `Idempotency-Key` on key-requiring POST | Rejected before side effects |
+| Duplicate header | Two `Idempotency-Key` headers differing in case | Rejected at HTTP parser |
+| Signing without idempotency key | Attacker alters I keeping HMAC | Test catches bypass; fix canonical request |
+| Bad signature | HMAC mismatch | Never reads/returns cached results for unauthenticated callers |
+| Duplicate nonce | Retry keeps old nonce | Replay rejected before touching ledger |
+| Key rotation | `k1 → k2`, same key I and principal | Replay gate sees fresh nonce; ledger still matches I |
+| Revoked HMAC key | Tag computed with revoked secret | Authentication rejected, cache not returned |
+| Pending | First request unfinished, retry same I | Pending/wait, **never re-run** |
+| Crash after business commit | Ledger state not updated yet | Reconcile, no duplicate created |
+| Database timeout during reserve | Owner unknown | Fail closed, never auto-create order |
+| Redis/SQL failover loses state | Acknowledged record I vanishes | Chaos test catches it; improve durability/transactions |
+| Two-region race | Same I across unsynced regions | Only one global claim or fail closed |
+| Retention expired | Client retries I after TTL | Contract documents duplicate risk; status/business IDs assist |
+| External provider timeout | Side effect may have occurred | Query/reconcile/provider idem; never blindly resend |
+| Old response contains sensitive data | Caller lost permissions | Current authz governs returning response |
+| Gateway re-serializes body | Raw fingerprint/HMAC mismatch | Reject or client re-signs per contract |
+| Auto-retry across redirect | Host/authority changes | Never forward old credentials to another origin |
+| Idempotency cache returns result for wrong payload | Broken fingerprint check | Must be `409`, never silently return old result |
 
-### Kiểm thử race bằng một bất biến rõ ràng
+### Testing Races with an Explicit Invariant
 
 ```text
-Cho 20 attempts cùng logical key I,
-mỗi attempt có timestamp/nonce/HMAC hợp lệ,
-cùng authenticated principal và fingerprint.
+Given 20 attempts with the same logical key I,
+each having valid timestamp/nonce/HMAC,
+and the same authenticated principal and fingerprint:
 
 assert reservationOwners == 1
 assert businessCommits <= 1
@@ -1019,38 +1019,38 @@ assert allCompletedResponsesReferenceSameResource
 assert noConflictingFingerprintWasExecuted
 ```
 
-Điều kiện `businessCommits <= 1` chỉ có thể khẳng định end-to-end nếu callback side effect **thực sự gắn với ledger/unique business constraint**. Đếm số lần `putIfAbsent` trả success trong unit test **không đủ** nếu backend có đường gọi bypass.
+`businessCommits <= 1` holds end-to-end only if the side-effect callback is **genuinely tied to the ledger / unique business constraint**. Counting `putIfAbsent` successes in a unit test **is not enough** if the backend has a bypass path.
 
-### Các cấp kiểm thử cần có
+### Required Testing Tiers
 
-1. **Unit:** fingerprint ổn định qua nonce mới, đổi body gây conflict, state transitions, response replay.
-2. **Integration:** unique reservation, transaction, pending lease/recovery, SQL/Redis persistence và TTL.
-3. **E2E:** HTTP client qua proxy/gateway, HMAC, nonce store, authz, idempotency ledger, backend và external provider giả lập.
-4. **Chaos:** kill process sau reserve, sau business commit, trước response; network partition, failover, store outage, lost provider response.
+1. **Unit:** fingerprint stability across fresh nonces, conflict on altered body, state transitions, response replay.
+2. **Integration:** unique reservations, transactions, pending leases/recovery, SQL/Redis persistence, and TTLs.
+3. **E2E:** HTTP client through proxy/gateway, HMAC, nonce store, authz, idempotency ledger, backend, and simulated external provider.
+4. **Chaos:** kill process after reserve, after business commit, before response; network partitions, failovers, store outages, lost provider responses.
 
-## 17. Bài tập thực hành: không tạo duplicate order khi retry
+## 17. Practical Exercise: Preventing Duplicate Orders on Retry
 
-Hệ thống `orders-api` dùng HMAC-SHA256 với shared secret theo client/key ID, hai replica và một API gateway. Client gọi `POST /v1/orders` tạo đơn. Sau khi server đã commit, response đôi khi mất, dẫn đến retry. Key rotation `k1 → k2` đang diễn ra. Timestamp window là `±300s`, nonce store dùng chung có TTL được thiết kế đúng.
+The `orders-api` system uses HMAC-SHA256 with per-client/key-ID shared secrets, two replicas, and an API gateway. Clients call `POST /v1/orders` to create orders. After the server commits, responses occasionally drop, triggering retries. Key rotation `k1 → k2` is underway. Timestamp window is `±300s`, and the shared nonce store uses a properly designed TTL.
 
-**Yêu cầu triển khai:**
+**Implementation requirements:**
 
-1. **Phân loại duplicate:** mô tả exact replay, retry của cùng order và hai order độc lập có body giống nhau. Vẽ hai timeline: retry trước commit và retry sau commit bị mất response.
-2. **Hợp đồng HMAC:** định nghĩa canonical string có method, raw URI, trusted Host, Content-Type, `Idempotency-Key`, client/key ID, timestamp, nonce và SHA-256 raw body. Chốt LF, UTF-8, Base64URL.
-3. **Client SDK:** sinh một `Idempotency-Key` khi user bắt đầu logical order, lưu nó khi queue/restart. Mỗi HTTP attempt sinh **timestamp/nonce mới**, ký lại, nhưng giữ key và business payload.
-4. **Fingerprint:** triển khai SHA-256 trên length-prefixed method/target/Content-Type/tenant/raw body, không chứa nonce/timestamp/tag/key version. Kiểm tra same key + changed amount trả `409`.
-5. **Ledger:** thiết kế bảng có unique key `(env,audience,principal,tenant,operation,idemKey)`, fingerprint, state, outcome và expiry. Dùng atomic reserve trước side effect.
-6. **Transaction:** chứng minh khi process crash giữa tạo order và ghi result, hệ thống **không tự tạo thêm order**. Đề xuất cách commit atomic hoặc reconcile theo business unique ID.
-7. **Concurrency:** chạy ít nhất 20 request same key qua hai replica, xác nhận một owner/commit và tất cả request hợp lệ còn lại nhận pending hoặc cùng resource.
-8. **Provider bên ngoài:** tích hợp outbox có stable command ID, provider idempotency key và reconciliation khi response không rõ.
-9. **Retention:** chọn retry horizon, TTL và policy sau expiry; không dùng nonce TTL vài phút để thay idempotency retention nhiều giờ.
-10. **Authorization:** caller A và B có cùng chuỗi key nhưng khác tenant không được nhìn thấy kết quả nhau; caller A bị thu hồi quyền thì không được bypass authz vì kết quả đã cache.
-11. **Key rotation:** retry cùng logical operation khi ký bằng `k2` sau request đầu bằng `k1`; nếu principal không đổi và key còn hợp lệ, ledger vẫn nhận ra cùng key I.
-12. **End-to-end:** test proxy rewrite Host/URI/body, duplicate `Idempotency-Key` header, nonce replay, store unavailable, multi-region split-brain và retry sau response loss.
+1. **Classify duplicates:** describe exact replay, retry of the same order, and two independent orders with identical bodies. Draw two timelines: retry before commit and retry after commit with a lost response.
+2. **HMAC contract:** define a canonical string covering method, raw URI, trusted Host, Content-Type, `Idempotency-Key`, client/key IDs, timestamp, nonce, and SHA-256 of raw body. Standardize LF, UTF-8, Base64URL.
+3. **Client SDK:** generate one `Idempotency-Key` when the user starts a logical order, persisting it across queues/restarts. Each HTTP attempt generates a **fresh timestamp/nonce**, re-signs, and keeps the key and business payload fixed.
+4. **Fingerprint:** compute SHA-256 over length-prefixed method/target/Content-Type/tenant/raw body, excluding nonce/timestamp/tag/key version. Verify same key + changed amount returns `409`.
+5. **Ledger:** design a table with unique key `(env,audience,principal,tenant,operation,idemKey)`, fingerprint, state, outcome, and expiry. Use atomic reservation before side effects.
+6. **Transaction:** prove that if the process crashes between creating the order and saving the result, the system **does not create another order**. Propose atomic commits or reconciliation by business unique ID.
+7. **Concurrency:** send at least 20 same-key requests across two replicas, verifying one owner/commit and that all other valid contenders receive pending or the same resource.
+8. **External provider:** integrate an outbox with stable command IDs, provider idempotency keys, and reconciliation on unclear responses.
+9. **Retention:** pick a retry horizon, TTL, and post-expiry policy; never substitute a multi-minute nonce TTL for multi-hour idempotency retention.
+10. **Authorization:** callers A and B with the same key string in different tenants must never see each other's outcomes; if caller A loses permissions, cached results must not bypass authz.
+11. **Key rotation:** retry the same logical operation signed with `k2` after an initial attempt with `k1`; while principal stays unchanged and keys are valid, the ledger still matches the same key I.
+12. **End-to-end:** test proxy rewrites of Host/URI/body, duplicate `Idempotency-Key` headers, nonce replays, store unavailability, multi-region split-brain, and retries after response loss.
 
-**Tiêu chí hoàn thành:** Người học có bằng chứng cho chuỗi **HMAC verification → nonce chống replay → authenticated principal/authorization → atomic idempotency reservation → một business operation outcome**, trong đó request retry **có HMAC mới** nhưng **idempotency key không đổi**. Phải giải thích được rằng **một request được ký hợp lệ không đồng nghĩa được xử lý đúng một lần** nếu thiếu ledger và transaction/reconciliation thích hợp.
+**Completion criteria:** Learners have evidence for the chain **HMAC verification → anti-replay nonce → authenticated principal/authorization → atomic idempotency reservation → single business operation outcome**, where retries carry **new HMACs** yet **unchanged idempotency keys**. They can explain why **a validly signed request does not imply once-only processing** without proper ledgers and transactions/reconciliation.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Duplicate request** thường phát sinh khi client hoặc proxy **retry một ý định nghiệp vụ** sau timeout hay response loss. HMAC bảo vệ tính toàn vẹn request, **nonce** chặn phát lại **đúng signed request**, còn **Idempotency-Key** giữ ổn định qua retries giúp nhận ra **cùng logical operation** dù timestamp/nonce/HMAC thay đổi. Hãy ký `Idempotency-Key`, scope ledger theo **principal/tenant/operation đã xác thực**, ràng buộc cùng key với fingerprint, reserve nguyên tử trước side effect, lưu kết quả và phối hợp transaction/outbox khi cần. Idempotency không thay thế replay protection, key rotation, nhất quán qua proxy/gateway hay **authorization theo tài nguyên**.
+In `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **duplicate requests** typically arise when a client or proxy **retries a business intent** after a timeout or response loss. HMAC protects request integrity, **nonces** block replay of **the exact signed request**, and **`Idempotency-Key`** stays stable across retries to recognize the **same logical operation** even as timestamp/nonce/HMAC change. Sign `Idempotency-Key`, scope the ledger by **authenticated principal/tenant/operation**, bind the key to a fingerprint, reserve atomically before side effects, persist outcomes, and coordinate transactions/outboxes where needed. Idempotency does not replace replay protection, key rotation, proxy/gateway consistency, or **resource-level authorization**.

@@ -1,93 +1,93 @@
-# Delegator identity: xác minh danh tính bên ủy quyền
+# Delegator Identity: Verifying the Identity of the Delegating Party
 
-Giám đốc Mai có quyền đọc báo cáo ngân sách R-17 trong tenant A. Mai muốn ủy quyền cho Bình đọc báo cáo này trong ba ngày để chuẩn bị cuộc họp. Nếu backend nhận JSON `{ "delegatorId": "user-mai", "delegateId": "user-binh", "action": "report.read" }` rồi tạo grant mà không chứng minh **ai thực sự ủy quyền**, bất kỳ người đã đăng nhập nào cũng có thể tự khai tên Mai để mượn quyền của Mai.
+Director Mai holds permission to read budget report R-17 in tenant A. Mai wants to delegate reading this report to Binh for three days to prepare for a meeting. If the backend accepts JSON `{ "delegatorId": "user-mai", "delegateId": "user-binh", "action": "report.read" }` and creates a grant without proving **who actually delegated**, any authenticated user could supply Mai's name to borrow Mai's authority.
 
-Một lỗ hổng khác xảy ra ở thời điểm sử dụng: Bình đăng nhập bằng tài khoản của mình, gửi header `X-Acting-For: user-mai` rồi yêu cầu xuất toàn bộ báo cáo. Nếu server chỉ kiểm tra Mai có quyền export và quên xác minh quan hệ ủy quyền thực sự giữa Mai và Bình, backend trở thành *confused deputy*: sử dụng quyền của một chủ thể có thẩm quyền để phục vụ yêu cầu không được cho phép.
+Another vulnerability occurs at usage time: Binh logs in with his own account, sends header `X-Acting-For: user-mai`, and requests an export of the entire report. If the server checks only that Mai has export permission and forgets to verify a genuine delegation relationship between Mai and Binh, the backend becomes a *confused deputy*: exercising an authoritative principal's privileges to serve an unauthorized request.
 
-**Delegator identity** là danh tính **đã được xác minh của chủ thể ủy quyền**, được dùng để xác định nguồn gốc, phạm vi và giới hạn của quyền được chuyển giao. Trong chương **Delegation** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, mục tiêu là nắm vững mô hình **subject–action–resource–context**, phối hợp RBAC, ABAC, quyền theo đối tượng và tenant, thực thi tại server, quản lý grant, kiểm toán và kiểm thử tránh leo thang đặc quyền.
+**Delegator identity** is the **verified identity of the delegating principal**, used to establish the origin, scope, and limits of transferred authority. In the **Delegation** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, the goal is to master the **subject–action–resource–context** model, coordinate RBAC, ABAC, object-level and tenant-level permissions, server-side enforcement, grant management, auditing, and testing to prevent privilege escalation.
 
-Bài này trả lời: *ai là delegator*, *lấy danh tính đó từ đâu*, *làm sao chứng minh người đó đã ủy quyền thật*, và *vì sao ngay cả grant hợp lệ cũng không cho phép bỏ qua những điều kiện khác của authorization*.
+This lesson answers: *who is the delegator*, *where does that identity come from*, *how to prove that person actually delegated*, and *why even a valid grant does not allow bypassing other authorization checks*.
 
-## 1. Các danh tính trong một lần ủy quyền
+## 1. Identities Involved in a Delegation
 
-Một workflow delegation có thể có **nhiều danh tính khác nhau**:
+A delegation workflow can involve **several distinct identities**:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Delegator** (bên ủy quyền) | Quyền bắt nguồn từ ai? | Mai, người có quyền đọc R-17 |
-| **Delegate / grantee** (bên nhận ủy quyền) | Ai được phép thực hiện action trong phạm vi grant? | Bình |
-| **Authenticated actor** | Tài khoản/service nào thực sự gửi request hiện tại? | `user-binh` |
-| **Grant issuer / operator** | Ai thực sự tạo binding delegation trên hệ thống? | Mai trực tiếp, hoặc một admin được ủy quyền cấp thay |
-| **Approver** | Ai phê duyệt việc ủy quyền nếu quy trình yêu cầu? | Bộ phận quản trị dữ liệu |
-| **Resource owner** | Ai sở hữu đối tượng nghiệp vụ? | Nhóm Finance hoặc user Mai |
-| **Target resource** | Quyền được thực hiện trên đối tượng nào? | Báo cáo R-17 |
-| **Effective authorization context** | Quyền nào đang được đánh giá cho thao tác cụ thể? | Bình dùng grant từ Mai để `report.read` R-17 |
+| **Delegator** | Where does the authority originate? | Mai, who holds permission to read R-17 |
+| **Delegate / grantee** | Who is allowed to perform actions within the grant scope? | Binh |
+| **Authenticated actor** | Which account/service is actually sending the current request? | `user-binh` |
+| **Grant issuer / operator** | Who actually created the delegation binding in the system? | Mai directly, or an admin authorized to issue on behalf |
+| **Approver** | Who approved the delegation if required by workflow? | Data governance department |
+| **Resource owner** | Who owns the business object? | Finance team or user Mai |
+| **Target resource** | On which object is the action performed? | Report R-17 |
+| **Effective authorization context** | Which authority is being evaluated for the specific operation? | Binh using a grant from Mai for `report.read` on R-17 |
 
-Trong kịch bản thông thường, Mai tự phát grant cho Bình, nên `delegatorId = issuerId = user-mai`. Nhưng nếu **admin thay mặt Mai** khởi tạo grant theo một quy trình đã được duyệt, `issuerId` có thể khác `delegatorId`. Việc khác nhau này **phải được ghi nhận và kiểm tra**, không được lặng lẽ đổi audit thành “Mai tự cấp”.
+In the common scenario, Mai issues the grant to Binh herself, so `delegatorId = issuerId = user-mai`. However, if an **admin initiates a grant on Mai's behalf** under an approved workflow, `issuerId` may differ from `delegatorId`. That difference **must be recorded and checked**, never silently rewritten in audit logs as "Mai self-issued."
 
-### Định danh rõ actor và delegator khi sử dụng quyền
+### Explicitly Identifying Actor and Delegator During Usage
 
 ```text
-Tại lúc grant:
+At grant time:
   authenticated actor  = user-mai
-  delegator             = user-mai
-  delegate              = user-binh
-  resource              = tenant-A / report R-17
-  action được cấp       = report.read
-  thời hạn              = 3 ngày
+  delegator            = user-mai
+  delegate             = user-binh
+  resource             = tenant-A / report R-17
+  granted action       = report.read
+  duration             = 3 days
 
-Tại lúc dùng grant:
+At use time:
   authenticated actor  = user-binh
-  delegator             = user-mai (đã xác minh qua grant)
-  action thực tế        = report.read
-  resource thực tế      = tenant-A / report R-17
-  permission            = chỉ khi policy trả Permit
+  delegator            = user-mai (verified via grant)
+  actual action        = report.read
+  actual resource      = tenant-A / report R-17
+  permission           = only when policy returns Permit
 ```
 
-Khi Bình sử dụng grant, **Bình vẫn là actor**. Không thay đổi `request.user` thành Mai rồi bỏ qua audit; không trả về rằng “Mai vừa truy cập báo cáo” nếu thao tác do Bình thực hiện. Nếu service thao tác thay Bình, phải còn xác minh **service actor**, **delegate** và **delegator** theo chuỗi được phép.
+When Binh uses the grant, **Binh remains the actor**. Never overwrite `request.user` with Mai and skip auditing; never report that "Mai just accessed the report" if Binh performed the operation. If a service acts on behalf of Binh, you must still verify the **service actor**, **delegate**, and **delegator** along the permitted chain.
 
-### Delegator không đồng nghĩa người tạo hoặc chủ sở hữu
+### Delegator Is Not Synonymous with Creator or Owner
 
-Một người có role analyst có thể được cấp `report.read` cho tài nguyên nhưng không là owner. Ngược lại, owner có thể bị hạn chế `report.export` vì dữ liệu restricted. Do đó:
+Someone with an analyst role may be granted `report.read` on a resource without being the owner. Conversely, an owner may be restricted from `report.export` because the data is restricted. Therefore:
 
-- `createdBy` cho biết lịch sử tạo đối tượng, không chứng minh quyền ủy quyền hiện tại.
-- `ownerId` là một quan hệ có thể tham gia policy, không tự làm mọi quyền có thể ủy quyền.
-- `delegatorId` là một principal cụ thể, không phải role như `"manager"`.
-- Quyền của delegator phải được kiểm tra cho **action và resource cụ thể**, không chỉ sự tồn tại của tài khoản.
+- `createdBy` records object creation history, not current delegation authority.
+- `ownerId` is a relationship that can participate in policy, without making every permission automatically delegable.
+- `delegatorId` is a specific principal, not a role like `"manager"`.
+- The delegator's authority must be checked for the **exact action and resource**, not merely account existence.
 
-## 2. Identity proof: ai là nguồn sự thật của delegator?
+## 2. Identity Proof: What Is the Source of Truth for the Delegator?
 
-Một request có thể chứa tên, email, user ID hoặc tenant ID, nhưng đó chỉ là **input không đáng tin** nếu chưa đối chiếu với danh tính/ủy quyền được xác minh.
+A request may contain a name, email, user ID, or tenant ID, yet that is only **untrusted input** until verified against an authenticated identity/authority.
 
-| Tín hiệu | Có thể dùng thế nào? | Không được suy ra |
+| Signal | How It May Be Used | What Must Not Be Inferred |
 | --- | --- | --- |
-| `req.body.delegatorId` | Chỉ là một selector trong workflow admin được thiết kế riêng | Người gửi chính là delegator |
-| `X-On-Behalf-Of: user-mai` | Dữ liệu yêu cầu để server kiểm tra grant | Đã tồn tại delegation hợp lệ |
-| `email=mai@example.test` | Hiển thị hoặc tìm user theo dữ liệu đã xác minh | Danh tính an ninh ổn định; email có thể đổi/tái sử dụng |
-| `sub` trong token | Principal theo issuer sau khi token được xác minh đúng | Có quyền tại tenant/resource bất kỳ |
-| `iss`, `aud`, `exp`, `nbf` | Thành phần cần kiểm tra theo hợp đồng token | Chứng minh có quyền delegation chỉ vì token hợp lệ |
-| `act` / actor claims | Có thể biểu diễn actor trong cơ chế token delegation được chuẩn hóa và cấu hình đúng | Mọi token có trường này đều là bằng chứng hợp lệ |
-| Bản ghi delegation grant ở server | Xác định cặp delegator–delegate, action, resource, thời hạn | Grant vẫn đủ quyền nếu người cấp đã bị thu hồi quyền |
-| Membership/permission hiện tại | Kiểm tra scope và quyền nguồn theo chính sách | Hai tenant có role giống nhau thì được truy cập chéo |
+| `req.body.delegatorId` | Only a selector in a dedicated admin workflow | That the sender is the delegator |
+| `X-On-Behalf-Of: user-mai` | Request input for the server to look up a grant | That a valid delegation already exists |
+| `email=mai@example.test` | Display or looking up a user from verified data | Stable security identity; emails can change or be reused |
+| `sub` in a token | Principal per issuer after proper token validation | Holding permissions in arbitrary tenants/resources |
+| `iss`, `aud`, `exp`, `nbf` | Claims to verify per token contract | Proving delegation permission merely because a token is valid |
+| `act` / actor claims | May represent the actor in a standardized, properly configured token delegation mechanism | That any token containing this field is valid evidence |
+| Server-side delegation grant record | Identifies delegator–delegate pair, action, resource, duration | That the grant remains sufficient if the issuer's authority was revoked |
+| Current membership/permissions | Checks scope and source authority per policy | That matching role names across two tenants permit cross-tenant access |
 
-**Nguyên tắc:** dùng một định danh principal **ổn định, có namespace theo issuer và tenant khi cần**, từ IAM/kho định danh có thẩm quyền. Nếu dùng ID như `user-42` trong nhiều tenant, phải kèm namespace/issuer hoặc tenant để không trộn các danh tính khác nhau.
+**Principle:** use a **stable principal identifier, namespaced by issuer and tenant when needed**, from an authoritative IAM/identity store. If IDs like `user-42` are used across multiple tenants, pair them with namespace/issuer or tenant so distinct identities are never mixed.
 
-### Kiểm tra token trước khi dùng subject
+### Verifying Tokens Before Using the Subject
 
-Một token chữ ký hợp lệ vẫn phải được kiểm tra **issuer, audience, thời hạn, mục đích sử dụng, thuật toán và các claim bắt buộc** theo hợp đồng của hệ thống. Token dành cho service A không tự được chấp nhận ở API service B. Token của Bình không được chuyển thành token của Mai chỉ bằng cách thêm một header hoặc JSON body.
+A token with a valid signature must still be checked for **issuer, audience, lifetime, intended purpose, algorithm, and mandatory claims** per the system contract. A token meant for service A is not automatically accepted at API service B. Binh's token must not become Mai's token merely by adding a header or JSON body field.
 
-Trong OAuth 2.0 token exchange, actor/subject có thể được biểu diễn bằng các token và claim theo cơ chế được hỗ trợ (ví dụ `act` trong profile phù hợp). Nhưng **không được tự suy OBO/delegation** chỉ vì thấy claim `act`: phải xác minh issuer/audience, kiểu token, luồng cấp phát, quyền, scope, chain và ngữ nghĩa từng claim **với identity provider cụ thể**.
+In OAuth 2.0 token exchange, actor/subject can be represented using tokens and claims via supported mechanisms (such as `act` in an appropriate profile). However, **never assume OBO/delegation** merely because an `act` claim appears: you must verify issuer/audience, token type, issuance flow, permissions, scope, chain, and exact claim semantics **with the specific identity provider**.
 
-### Hai mốc xác minh khác nhau
+### Two Distinct Verification Checkpoints
 
-1. **Grant-time:** ai đang yêu cầu tạo delegation? Delegator có tự xác nhận và có quyền ủy quyền hành động này không? Nếu admin cấp thay, admin có action đó và có approval/consent cần thiết không?
-2. **Use-time:** ai thực sự gọi API? Người gọi có phải delegate đã ghi trên grant không? Delegator còn hợp lệ theo chính sách thời điểm sử dụng không? Grant còn hiệu lực, đúng action/resource/tenant và chưa revoke không?
+1. **Grant-time:** who is requesting delegation creation? Did the delegator self-confirm and hold permission to delegate this action? If an admin issues on behalf, does the admin have that action and required approval/consent?
+2. **Use-time:** who is actually calling the API? Is the caller the delegate recorded on the grant? Is the delegator still valid per use-time policy? Is the grant still active, matching action/resource/tenant, and unrevoked?
 
-Một grant được tạo hợp lệ **hôm qua** không tự tạo Permit **hôm nay** nếu quyền của delegator đã bị thu hồi hoặc tài nguyên đã bị chuyển tenant.
+A grant validly created **yesterday** does not automatically produce Permit **today** if the delegator's authority was revoked or the resource moved to another tenant.
 
-## 3. Identity binding: gắn đúng ba chủ thể vào một grant
+## 3. Identity Binding: Binding All Three Principals into One Grant
 
-Một bản ghi delegation nên giữ nguyên quan hệ:
+A delegation record should preserve the relationship:
 
 ```json
 {
@@ -107,27 +107,27 @@ Một bản ghi delegation nên giữ nguyên quan hệ:
 }
 ```
 
-Đây là **schema minh họa**, không phải chuẩn chung mọi hệ thống. Từng trường quan trọng cho một lỗi khác nhau:
+This is an **illustrative schema**, not a universal standard across all systems. Each field guards against a different flaw:
 
-- `delegatorPrincipalId`: quyền bắt nguồn từ chủ thể nào.
-- `delegatePrincipalId`: **chỉ chủ thể này** được dùng grant, trừ khi policy hỗ trợ cơ chế đại diện rõ ràng.
-- `issuedByPrincipalId`: người/service phát hành grant; có thể khác delegator nếu workflow admin có thẩm quyền.
-- `tenantId`, `resourceType` và `resourceId`: ngăn mang grant cho R-17/A dùng trên R-18/B.
-- `actions`: giới hạn những thao tác được ủy quyền; `read` không bao gồm `export` hoặc `approve`.
-- `validFrom`, `expiresAt`, `status`, `version`: quản lý hiệu lực, thu hồi và cạnh tranh.
-- `maySubdelegate`: quyền có thể được ủy quyền tiếp không; mặc định **không** trong ví dụ.
+- `delegatorPrincipalId`: which principal the authority originates from.
+- `delegatePrincipalId`: **only this principal** may use the grant, unless policy explicitly supports a clear proxy mechanism.
+- `issuedByPrincipalId`: user/service that issued the grant; may differ from delegator in an authorized admin workflow.
+- `tenantId`, `resourceType`, and `resourceId`: prevent carrying a grant for R-17/A onto R-18/B.
+- `actions`: restricts delegated operations; `read` does not include `export` or `approve`.
+- `validFrom`, `expiresAt`, `status`, `version`: manages validity, revocation, and concurrency.
+- `maySubdelegate`: whether the authority may be re-delegated; defaults to **false** in the example.
 
-**Grant là dữ liệu có thẩm quyền**, không phải toàn bộ JSON do delegate tự tải lên. Nếu hệ thống dùng token quyền hạn thay vì DB grant, token phải được ký/bảo vệ, ràng buộc audience và có chiến lược kiểm tra thu hồi/độ mới tương ứng.
+**A grant is authoritative data**, not arbitrary JSON uploaded by the delegate. If the system uses authority tokens instead of DB grants, the token must be signed/protected, audience-bound, and backed by an appropriate revocation/freshness strategy.
 
-### Một quyền được cấp có thể có nhiều nguồn
+### A Granted Permission Can Have Multiple Sources
 
-Bình vừa có `report.read` trực tiếp do role viewer, vừa nhận grant read từ Mai. Khi grant của Mai bị revoke, Bình **có thể vẫn đọc** nhờ role viewer. Muốn kết luận Bình không còn quyền nào, phải kiểm tra **effective permission** từ mọi nguồn: RBAC, ReBAC, ACL, tenant, delegation khác và ABAC.
+Binh may simultaneously have `report.read` directly from a viewer role and a read grant from Mai. When Mai's grant is revoked, Binh **may still read** via the viewer role. To conclude Binh has no remaining access, you must evaluate **effective permissions** across all sources: RBAC, ReBAC, ACLs, tenant, other delegations, and ABAC.
 
-Ngược lại, việc Bình có một grant `report.read` không được nâng Bình thành owner của R-17 hoặc cho quyền tự cấp `report.read` tiếp cho người khác.
+Conversely, holding a `report.read` grant must never elevate Binh to owner of R-17 or let Binh issue `report.read` onward to others.
 
-## 4. Nguyên tắc attenuation: không thể ủy quyền rộng hơn quyền nguồn
+## 4. Attenuation Principle: Cannot Delegate Broader Than Source Authority
 
-Delegation thông thường phải **giảm hoặc giữ phạm vi**, không mở rộng:
+Standard delegation must **narrow or preserve scope**, never expand it:
 
 ```text
 Delegated authority ⊆ Delegator's delegable authority
@@ -136,73 +136,73 @@ Delegated authority ⊆ Delegator's delegable authority
                      ∩ Resource/tenant/ABAC constraints
 ```
 
-Ví dụ:
+Examples:
 
-- Mai có quyền `report.read` trên R-17, không có `report.export` → không thể cấp grant export R-17.
-- Mai có quyền `report.read` trên R-17 tenant A → grant không áp dụng cho R-88 tenant B.
-- Mai có quyền đọc R-17 đến ngày 30/11 → grant không được ngầm kéo dài quyền Mai sau khi quyền gốc hết hiệu lực.
-- Mai là owner R-17 nhưng resource bị gắn classification `restricted`, policy cấm chia sẻ → quyền owner không phá được điều kiện đó.
-- Mai có role `approver` → không có nghĩa được ủy quyền thao tác approve nếu chính sách yêu cầu đích thân checker độc lập thực hiện.
+- Mai holds `report.read` on R-17, not `report.export` → cannot issue an export grant for R-17.
+- Mai holds `report.read` on R-17 in tenant A → grant does not apply to R-88 in tenant B.
+- Mai holds read permission on R-17 until 30/11 → grant must not implicitly extend Mai's authority after the source right expires.
+- Mai owns R-17 yet the resource carries `restricted` classification and policy forbids sharing → ownership cannot override that restriction.
+- Mai holds the `approver` role → does not mean approval can be delegated if policy requires an independent checker personally executing it.
 
-### Quyền có thể dùng không đồng nghĩa quyền có thể ủy quyền
+### Permission to Use Does Not Imply Permission to Delegate
 
-Một policy có thể định nghĩa:
+A policy can define:
 
 ```text
 canUse(Mai, report.export, R-17)      = true
 canDelegate(Mai, report.export, R-17) = false
 ```
 
-Ví dụ xuất dữ liệu nhạy cảm có thể yêu cầu từng người tự thực hiện MFA và truy xuất dưới danh tính riêng, không thể cấp quyền qua delegation. Hãy kiểm tra **permission delegable** riêng, không suy tất cả quyền sử dụng đều được phép chuyển tiếp.
+For example, exporting sensitive data may require each person to perform MFA individually and access under their own identity, disallowing delegated grants. Check **delegable permission** separately rather than assuming all usable permissions can be transferred.
 
-### Grant-time và use-time đều cần kiểm soát
+### Both Grant-Time and Use-Time Require Controls
 
-Ở lúc cấp grant phải kiểm tra Mai có thẩm quyền và grant chỉ bao phủ những action/resource được phép ủy quyền. Ở lúc dùng, ứng dụng quyết định **có cần kiểm tra lại quyền hiện tại của Mai không**. Với action nhạy cảm hoặc quyền bị thu hồi cần hiệu lực kịp thời, nên kiểm tra lại hoặc dùng cơ chế version/epoch/revocation fence.
+At grant time, verify Mai holds authority and the grant covers only delegable actions/resources. At use time, the application decides **whether Mai's current authority must be rechecked**. For sensitive actions or revocations needing timely effect, recheck or use a version/epoch/revocation-fence mechanism.
 
-Nếu sản phẩm dùng snapshot quyền có hạn và cho grant tồn tại độc lập sau khi role của Mai đổi, đây phải là **chính sách cấp quyền rõ ràng**, được review, giới hạn thời hạn, audit và đáp ứng ràng buộc thu hồi; không phải hệ quả ngẫu nhiên của việc chỉ đọc grant cũ.
+If a product uses a time-bounded authority snapshot and allows a grant to persist independently after Mai's role changes, that must be an **explicit authorization policy**, reviewed, time-bounded, audited, and compliant with revocation constraints—not an accidental side effect of reading stale grants.
 
-## 5. Sơ đồ các luồng tạo và dùng delegation
+## 5. Sequence Diagram for Creating and Using a Delegation
 
 ```mermaid
 sequenceDiagram
     actor M as Mai - Delegator
-    actor B as Bình - Delegate
+    actor B as Binh - Delegate
     participant API as API / PEP
     participant IAM as Identity + Membership
     participant DB as Delegation Store
     participant PDP as Policy Decision
-    M->>API: Tạo grant read R-17 cho Bình
-    API->>IAM: Xác thực Mai, tenant, quyền nguồn
-    IAM-->>API: Principal + scope đáng tin
+    M->>API: Create read grant R-17 for Binh
+    API->>IAM: Authenticate Mai, tenant, source authority
+    IAM-->>API: Trusted principal + scope
     API->>PDP: authorize delegation.create
-    alt Không được cấp hoặc thiếu điều kiện
+    alt Not permitted or missing conditions
         PDP-->>API: DENY
-        API-->>M: Không tạo grant
-    else Đủ điều kiện
+        API-->>M: Do not create grant
+    else Conditions satisfied
         PDP-->>API: PERMIT
-        API->>DB: Lưu grant với delegatorId=Mai, issuerId=Mai
-        DB-->>API: Grant dg-501 đã commit
-        API-->>M: Xác nhận grant
+        API->>DB: Save grant with delegatorId=Mai, issuerId=Mai
+        DB-->>API: Grant dg-501 committed
+        API-->>M: Confirm grant
     end
-    B->>API: GET R-17 sử dụng grant dg-501
-    API->>IAM: Xác thực actor Bình, membership
-    API->>DB: Nạp grant thật + report + quyền nguồn Mai
-    DB-->>API: Dữ liệu đã xác minh
-    API->>PDP: Bình / Mai / report.read / R-17 / context
-    alt Grant sai/expired/revoked hoặc thiếu quyền
+    B->>API: GET R-17 using grant dg-501
+    API->>IAM: Authenticate actor Binh, membership
+    API->>DB: Load real grant + report + Mai's source authority
+    DB-->>API: Verified data
+    API->>PDP: Binh / Mai / report.read / R-17 / context
+    alt Grant wrong/expired/revoked or missing authority
         PDP-->>API: DENY
-        API-->>B: Không phát R-17
+        API-->>B: Do not return R-17
     else PERMIT
         PDP-->>API: PERMIT
-        API-->>B: Chỉ dữ liệu R-17 được phép đọc
+        API-->>B: Only R-17 data permitted to read
     end
 ```
 
-**Trách nhiệm tách biệt:** grant-time chứng minh **nguồn của ủy quyền**; use-time chứng minh **người đang dùng và phạm vi tác động**. Không được bỏ bước use-time vì grant ID có vẻ hợp lệ hoặc khó đoán.
+**Separated responsibilities:** grant-time proves **the source of delegation**; use-time proves **who is using it and the scope of impact**. Never skip the use-time check simply because a grant ID looks valid or hard to guess.
 
-## 6. Cấp grant: delegator identity phải đến từ actor thực
+## 6. Issuing Grants: Delegator Identity Must Come from the Real Actor
 
-Ví dụ API đơn giản:
+Simple API example:
 
 ```http
 POST /tenants/A/reports/R-17/delegations
@@ -215,18 +215,18 @@ Content-Type: application/json
 }
 ```
 
-Trong luồng **tự ủy quyền**, server phải lấy `delegatorId` từ **authenticated principal**. Body không cần và không được tự quyết định `delegatorId`.
+In a **self-delegation** flow, the server must take `delegatorId` from the **authenticated principal**. The body neither needs nor should be allowed to decide `delegatorId`.
 
 ```ts
-// ĐÚNG VỀ NGUYÊN TẮC:
+// PRINCIPALLY CORRECT:
 const principal = await authenticate(request);
-const delegatorId = principal.id; // Không phải req.body.delegatorId.
+const delegatorId = principal.id; // Not req.body.delegatorId.
 ```
 
-Một lỗi nguy hiểm:
+A dangerous flaw:
 
 ```ts
-// SAI: attacker tự khai nguồn thẩm quyền.
+// WRONG: attacker self-declares the authority source.
 await delegationRepository.create({
   delegatorPrincipalId: request.body.delegatorId,
   delegatePrincipalId: request.body.delegateUserId,
@@ -234,55 +234,55 @@ await delegationRepository.create({
 });
 ```
 
-Không đủ chỉ kiểm tra `delegatorId` *có tồn tại* trong DB. User A có thể truyền một ID thật của admin B. Cần ràng buộc **người gửi yêu cầu** với danh tính delegator đã được xác minh hoặc **một action admin issue-on-behalf được phân quyền riêng**.
+Checking merely that `delegatorId` *exists* in the DB is insufficient. User A could pass the real ID of admin B. You must bind **the requester** to the verified delegator identity or **a separately authorized admin issue-on-behalf action**.
 
-### Admin cấp thay delegator
+### Admin Issuing on Behalf of a Delegator
 
-Một workflow hỗ trợ có thể là:
+A supported workflow might look like:
 
 ```text
-Actor: security-admin Hạnh
+Actor: security-admin Hanh
 Delegator: Mai
-Delegate: Bình
+Delegate: Binh
 Issue action: delegation.issue_on_behalf
 Approval: AR-51
 Resource: R-17 / tenant A
 ```
 
-Trong trường hợp này, `issuedBy=Hạnh` và `delegator=Mai`. Server phải xác minh **Hạnh có quyền admin cấp thay trên đúng tenant/resource**, approval/consent cần thiết và quyền nguồn của Mai; không biến việc Hạnh có role admin thành quyền tùy ý giả mạo tất cả delegator.
+In this case, `issuedBy=Hanh` and `delegator=Mai`. The server must verify **Hanh has admin permission to issue on behalf in the exact tenant/resource**, required approval/consent, and Mai's source authority; never turn Hanh's admin role into arbitrary power to spoof every delegator.
 
-Audit cần giữ **cả ba danh tính**. Nếu hệ thống chưa có quy trình issue-on-behalf, **không hỗ trợ** client gửi delegatorId khác authenticated actor.
+Audits must preserve **all three identities**. If the system has no issue-on-behalf workflow, **do not allow** clients to send a `delegatorId` differing from the authenticated actor.
 
-### Nhận grant: có cần consent từ delegate?
+### Receiving a Grant: Is Delegate Consent Required?
 
-Một số hệ thống cho phép gán grant cho delegate mà không cần họ xác nhận; hệ thống khác yêu cầu delegate **accept**, xác nhận nghĩa vụ và thời hạn. Nếu có accept, phải xác thực đúng `delegatePrincipalId`; **accept không thể tự mở rộng actions/resource** đã được delegator cho phép.
+Some systems allow assigning a grant to a delegate without confirmation; others require the delegate to **accept**, acknowledging obligations and duration. If acceptance exists, verify the exact `delegatePrincipalId`; **acceptance cannot expand the actions/resources** authorized by the delegator.
 
-Không nên tự coi người được nhận grant đã đồng ý chịu trách nhiệm pháp lý chỉ vì hệ thống lưu tên họ. Điều này là policy nghiệp vụ riêng.
+Do not assume the recipient agreed to legal accountability merely because the system stored their name. That is a separate business policy.
 
-## 7. Xử lý multi-tenant và scope tài nguyên
+## 7. Handling Multi-Tenancy and Resource Scope
 
-Bình là thành viên tenant A/P-10, nhận quyền read R-17. Nếu Bình cũng tham gia tenant B, quyền của Mai ở A **không tự xuất hiện** trong B.
+Binh is a member of tenant A/P-10 and receives read permission for R-17. If Binh also belongs to tenant B, Mai's authority in A **does not carry over** into B.
 
-| Yêu cầu | Kiểm tra cần thiết |
+| Request | Required Check |
 | --- | --- |
-| Dùng grant A để đọc R-17/A | Actor Bình active ở A, grant đúng, Mai có quyền nguồn |
-| Dùng grant A để đọc R-22/A | **DENY** nếu grant chỉ gắn R-17 |
-| Dùng grant A để đọc R-17/B trùng ID | **DENY** vì tenant mismatch |
-| Dùng grant A để export R-17/A | **DENY** nếu grant chỉ có `report.read` |
-| Dùng grant A sau khi Bình rời tenant A | **DENY** nếu policy yêu cầu active membership |
-| Dùng grant A sau khi Mai bị thu hồi quyền R-17 | **DENY** theo chính sách kiểm tra lại quyền nguồn |
-| Dùng grant A khi R-17 chuyển P-20 | Đánh giá lại scope/quan hệ resource mới |
-| Dùng grant A sau khi R-17 bị gắn restricted | Quy tắc classification/ABAC có thể **DENY** |
+| Use grant A to read R-17/A | Actor Binh active in A, valid grant, Mai holds source authority |
+| Use grant A to read R-22/A | **DENY** if grant is bound only to R-17 |
+| Use grant A to read R-17/B with colliding ID | **DENY** due to tenant mismatch |
+| Use grant A to export R-17/A | **DENY** if grant has only `report.read` |
+| Use grant A after Binh leaves tenant A | **DENY** if policy requires active membership |
+| Use grant A after Mai's R-17 permission is revoked | **DENY** per source-authority recheck policy |
+| Use grant A when R-17 moves to P-20 | Re-evaluate scope / new resource relationship |
+| Use grant A after R-17 is marked restricted | Classification/ABAC rules may **DENY** |
 
-Một số sản phẩm hỗ trợ **cross-tenant delegation** với hợp đồng chia sẻ riêng. Cần cấp quyền cả ở phía nguồn và phía nhận, quản lý consent, resource classification, thời hạn và audit hai phía. Đây là **ngoại lệ được thiết kế tường minh**, không phải thêm `OR isDelegated` để bỏ qua tenant guard.
+Some products support **cross-tenant delegation** with dedicated sharing agreements. Authority must be granted on both source and recipient sides, managing consent, resource classification, duration, and dual-sided audits. This is an **explicitly designed exception**, not adding `OR isDelegated` to bypass tenant guards.
 
-### Delegator thuộc nhiều tenant
+### Delegator Belonging to Multiple Tenants
 
-Mai có role finance ở A và role viewer ở B. Khi tạo grant, quyền cần xác định ở **tenant của resource**. Đừng lấy “role cao nhất của Mai trên mọi tenant” để tạo một delegator entitlement không có phạm vi.
+Mai holds the finance role in A and the viewer role in B. When creating a grant, authority must be evaluated in the **resource's tenant**. Never take "Mai's highest role across all tenants" to construct an unscoped delegator entitlement.
 
-## 8. Dữ liệu và schema grant để giữ danh tính đáng tin
+## 8. Grant Data and Schema to Preserve Trusted Identity
 
-Giả định ứng dụng lưu báo cáo và grant trong database:
+Assume the application stores reports and grants in a database:
 
 ```text
 reports(tenant_id, id, project_id, state, classification)
@@ -295,7 +295,7 @@ delegation_grants(
 delegation_actions(grant_id, action)
 ```
 
-DDL minh họa theo PostgreSQL:
+Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE TABLE delegation_grants (
@@ -322,11 +322,11 @@ CREATE TABLE delegation_actions (
 );
 ```
 
-Schema có thể bổ sung `approvalId`, `createdAt`, `revokedAt`, `revokedBy`, `sourcePolicyVersion`, `sessionBinding` và `chainParentGrantId` tùy nhu cầu. Các foreign key đúng tenant, constraints về resource type hoặc ownership có thể cần bảng chuyên biệt hay composite key, bởi `resource_type/resource_id` kiểu polymorphic không tự tạo một FK tới đúng bảng.
+The schema may add `approvalId`, `createdAt`, `revokedAt`, `revokedBy`, `sourcePolicyVersion`, `sessionBinding`, and `chainParentGrantId` as needed. Tenant-scoped foreign keys, resource-type constraints, or ownership checks may require specialized tables or composite keys, since polymorphic `resource_type/resource_id` cannot directly form a single FK to the right table.
 
-**Constraint không thay authorization**: một grant có delegator và delegate khác nhau chưa chứng minh người phát đã xác thực, có quyền cấp, hoặc tất cả IDs thuộc đúng tenant.
+**Constraints do not replace authorization**: a grant whose delegator and delegate differ does not prove the issuer was authenticated, authorized to grant, or that all IDs belong to the right tenant.
 
-### Truy vấn grant theo đúng actor, action, resource và tenant
+### Querying Grants by Exact Actor, Action, Resource, and Tenant
 
 ```sql
 SELECT g.id, g.delegator_principal_id,
@@ -348,36 +348,36 @@ WHERE g.id = :grantId
   AND g.expires_at > CURRENT_TIMESTAMP;
 ```
 
-Truy vấn này ràng buộc grant vào **actor thật và action thực**, nhưng **chưa đủ** để trả Permit. PDP vẫn cần xem membership của Bình và Mai, quyền nguồn hiện tại của Mai, resource/project/classification, MFA nếu có và chính sách có cho phép ủy quyền action đó hay không.
+This query binds the grant to the **real actor and actual action**, yet **is insufficient** to return Permit. The PDP must still check Binh's and Mai's memberships, Mai's current source authority, resource/project/classification, MFA if applicable, and whether policy permits delegating that action.
 
-Lưu ý: `:actualAction` phải do **handler server xác định**, không phải giá trị `action=report.read` client tự khai khi đang gọi export.
+Note: `:actualAction` must be **determined by the server handler**, not an `action=report.read` parameter self-declared by the client when calling export.
 
-### Không dùng OR để vô tình mở rộng grant
+### Never Use OR to Accidentally Broaden Grants
 
 ```sql
--- SAI: nhánh OR có thể bỏ qua ràng buộc actor/tenant.
+-- WRONG: the OR branch can bypass actor/tenant constraints.
 WHERE g.tenant_id = :tenantId
   AND g.delegate_principal_id = :actorId
    OR g.delegator_principal_id = :actorId;
 ```
 
-Một actor là delegator ở grant nào đó không có nghĩa họ được **sử dụng grant như delegate**. Không gom hai vai trò vào cùng điều kiện query mơ hồ.
+An actor being the delegator on some grant does not mean they may **use the grant as a delegate**. Never mix both roles inside an ambiguous query condition.
 
-## 9. TypeScript: model actor, delegator và delegation scope
+## 9. TypeScript: Modeling Actor, Delegator, and Delegation Scope
 
-Ví dụ policy cho **đọc và xuất báo cáo** trong tenant, không cho phép ủy quyền approve, share hoặc cấp role.
+Example policy for **reading and exporting reports** within a tenant, disallowing delegation of approve, share, or role assignment.
 
-Giả định:
+Assumptions:
 
-- `viewer` được `report.read`; `analyst` được `report.read` và `report.export`.
-- Actor Bình và delegator Mai đều phải là member active ở tenant/project của report.
-- Grant chỉ được dùng bởi **đúng delegate**, trên **đúng tenant và report**, trong thời hạn hiệu lực.
-- Grant phải được tạo bởi một issuer hợp lệ qua luồng cấp quyền. Trong ví dụ cấp tự thân, `issuedByPrincipalId` là delegator.
-- Delegator phải còn quyền nguồn hiện tại cho action; một user không thể chuyển giao quyền mà mình đã mất.
-- Export chỉ được thực thi khi report `published`, không phải `restricted`, purpose đã được phê duyệt và delegate đã hoàn thành MFA đủ mới.
-- Mặc định **không** cho subdelegation; grant không có hiệu lực với action lạ hoặc thiếu thuộc tính.
+- `viewer` has `report.read`; `analyst` has `report.read` and `report.export`.
+- Actor Binh and delegator Mai must both be active members in the report's tenant/project.
+- The grant may only be used by the **exact delegate**, on the **exact tenant and report**, within its validity window.
+- The grant must be created by a valid issuer through the issuance flow. In this self-issue example, `issuedByPrincipalId` is the delegator.
+- The delegator must still hold current source authority for the action; a user cannot transfer authority they have already lost.
+- Export may execute only when the report is `published`, not `restricted`, the purpose is approved, and the delegate completed sufficiently fresh MFA.
+- By default, **disallow** subdelegation; grants are invalid for unrecognized actions or missing attributes.
 
-### 9.1. Kiểu dữ liệu
+### 9.1. Types
 
 ```ts
 type DelegableAction = "report.read" | "report.export";
@@ -386,7 +386,7 @@ type Classification = "internal" | "restricted";
 
 type AuthenticatedPrincipal = {
   id: string;
-  // Được xây từ access token/session đã xác minh, không từ body.
+  // Built from verified access token/session, not from body.
   sessionId: string;
 };
 
@@ -424,7 +424,7 @@ type DelegationGrant = {
 
 type TrustedUseContext = {
   nowMs: number;
-  // Không phải req.body.mfaVerifiedAtMs.
+  // Not req.body.mfaVerifiedAtMs.
   delegateMfaVerifiedAtMs: number | null;
   approvedExportPurpose: boolean;
 };
@@ -442,9 +442,9 @@ const EXPORT_MFA_MAX_AGE_MS = 5 * 60 * 1000;
 const deny = (reason: string): Decision => ({ effect: "DENY", reason });
 ```
 
-TypeScript chỉ mô tả shape. Một object bị ép kiểu `as DelegationGrant` từ client **chưa có độ tin cậy**; grant phải được tải từ kho có thẩm quyền, có xác minh runtime và ràng buộc chống sửa/tráo.
+TypeScript only describes shape. An object cast `as DelegationGrant` from the client **has zero trustworthiness**; grants must be loaded from an authoritative store, runtime-verified, and protected against tampering/substitution.
 
-### 9.2. Tính quyền nguồn của delegator
+### 9.2. Computing the Delegator's Source Authority
 
 ```ts
 function hasCurrentSourceRight(
@@ -468,9 +468,9 @@ function hasCurrentSourceRight(
 }
 ```
 
-Đây là **điều kiện entitlement minh họa**, không thay thế toàn bộ object-level/ACL/ABAC của ứng dụng thực. Nếu quyền đọc còn phụ thuộc quan hệ owner, object grant hoặc classification, hàm phải áp các điều kiện đó. Không được chỉ vì `delegator.role=analyst` mà bỏ qua resource thật.
+This is an **illustrative entitlement condition**, not a substitute for a real application's full object-level/ACL/ABAC logic. If read access also depends on ownership, object grants, or classification, the function must enforce those checks. Never bypass the real resource merely because `delegator.role=analyst`.
 
-### 9.3. PDP khi delegate sử dụng grant
+### 9.3. PDP When the Delegate Uses a Grant
 
 ```ts
 function authorizeDelegatedReportUse(input: {
@@ -492,7 +492,7 @@ function authorizeDelegatedReportUse(input: {
     return deny("TRUSTED_ATTRIBUTES_UNAVAILABLE");
   }
 
-  // Deny by default: action thật phải thuộc registry cho phép delegation.
+  // Deny by default: real action must belong to the delegable registry.
   if (actionId !== "report.read" && actionId !== "report.export") {
     return deny("ACTION_NOT_DELEGABLE");
   }
@@ -539,8 +539,8 @@ function authorizeDelegatedReportUse(input: {
     return deny("DELEGATOR_SOURCE_RIGHT_DENIED");
   }
 
-  // Policy ví dụ chỉ chấp nhận grant do chính delegator phát.
-  // Luồng issuer-admin cần evidence và policy riêng.
+  // Sample policy accepts only grants issued by the delegator themselves.
+  // Admin-issuer flows require separate evidence and policy.
   if (grant.issuedByPrincipalId !== grant.delegatorPrincipalId) {
     return deny("ISSUER_NOT_SELF_DELEGATOR");
   }
@@ -561,19 +561,19 @@ function authorizeDelegatedReportUse(input: {
 }
 ```
 
-**Ý nghĩa của code:**
+**Meaning of the code:**
 
-1. Actor được xác thực **là Bình**, không chuyển `actor.id` thành Mai.
-2. `grant.delegatePrincipalId` phải bằng **actor.id thật** từ session.
-3. `grant.delegatorPrincipalId` xác định ai đã ủy quyền; membership và quyền nguồn của người đó được kiểm tra lại.
-4. Tenant/project/resource/action/expiry đều khớp; grant bị revoke không còn hiệu lực.
-5. `report.export` đòi chính **Bình** hoàn thành MFA trong context được server xác minh.
-6. Policy ví dụ từ chối grant do issuer khác delegator, vì chưa triển khai workflow admin issue-on-behalf.
-7. Không cho subdelegation hoặc action nhạy cảm chưa được định nghĩa.
+1. The authenticated actor **is Binh**, never swapping `actor.id` to Mai.
+2. `grant.delegatePrincipalId` must equal the **real `actor.id`** from the session.
+3. `grant.delegatorPrincipalId` identifies who delegated; their membership and source authority are rechecked.
+4. Tenant/project/resource/action/expiry all match; revoked grants are no longer valid.
+5. `report.export` requires **Binh** himself to have completed MFA in a server-verified context.
+6. The sample policy rejects grants whose issuer differs from the delegator, since an admin issue-on-behalf workflow is not implemented here.
+7. Disallows subdelegation or undefined sensitive actions.
 
-**Giới hạn có chủ đích:** `hasCurrentSourceRight` chưa kiểm tra ACL chi tiết hay trạng thái tài liệu khi đọc; triển khai thật phải bổ sung. `delegateMfaVerifiedAtMs` phải được verifier gắn đúng user/session; không dùng timestamp do client khai. Nếu chứng cứ quyền từ IDP/relationship store lỗi, PEP không được tự tạo membership rỗng rồi cố Permit.
+**Intentional limitations:** `hasCurrentSourceRight` does not yet check fine-grained ACLs or document state on read; real implementations must add those. `delegateMfaVerifiedAtMs` must be bound to the exact user/session by the verifier; never use a client-declared timestamp. If authority evidence from the IdP/relationship store fails, the PEP must never synthesize an empty membership and attempt to Permit.
 
-### 9.4. PEP đọc báo cáo với grant
+### 9.4. PEP Reading a Report Using a Grant
 
 ```ts
 async function readDelegatedReportEndpoint(request: Request) {
@@ -586,7 +586,7 @@ async function readDelegatedReportEndpoint(request: Request) {
     );
     if (!grant) return forbidden();
 
-    // Request URL chọn tenant/report; DB xác minh thật.
+    // Request URL selects tenant/report; DB verifies reality.
     const report = await reports.findOneScoped({
       tenantId: request.params.tenantId,
       reportId: request.params.reportId,
@@ -599,14 +599,14 @@ async function readDelegatedReportEndpoint(request: Request) {
     const delegatorMembership = await memberships.findActive({
       userId: grant.delegatorPrincipalId, tenantId: report.tenantId,
     });
-    // Khi dữ liệu quyền không đủ: từ chối, không thử "dùng role actor".
+    // When authority data is insufficient: deny, do not fall back to actor role.
     const decision = authorizeDelegatedReportUse({
       actor: principal,
       actorMembership,
       delegatorMembership,
       report,
       grant,
-      actionId: "report.read", // Do handler cố định.
+      actionId: "report.read", // Fixed by handler.
       context: {
         nowMs: Date.now(),
         delegateMfaVerifiedAtMs: null,
@@ -615,7 +615,7 @@ async function readDelegatedReportEndpoint(request: Request) {
     });
     if (decision.effect !== "PERMIT") return forbidden();
 
-    // Chỉ phát projection có quyền; không trả raw report từ DB.
+    // Return only authorized projection; never return raw report from DB.
     const dto = await buildAuthorizedReportView({
       actorId: principal.id,
       delegatorId: grant.delegatorPrincipalId,
@@ -634,16 +634,16 @@ async function readDelegatedReportEndpoint(request: Request) {
     return ok(dto);
   } catch (error) {
     await reportOperationalFailureSafely(error);
-    return serviceUnavailable(); // Không lộ dữ liệu khi lỗi.
+    return serviceUnavailable(); // Do not leak data on error.
   }
 }
 ```
 
-Đây là **pseudocode**, các helper phải được hiện thực ở server. Một triển khai production còn cần nạp resource/grant từ **nguồn nhất quán** theo độ rủi ro, kiểm tra trường dữ liệu nhạy cảm, chống cache Permit cũ và bảo đảm audit nghĩa vụ trước khi phát dữ liệu. `request.params.grantId` chỉ là selector; biết grant ID không có nghĩa được sử dụng grant.
+This is **pseudocode**; helpers must be implemented on the server. A production implementation also needs to load resources/grants from a **consistent source** commensurate with risk, check sensitive fields, guard against stale Permit caches, and guarantee mandatory auditing before emitting data. `request.params.grantId` is only a selector; knowing a grant ID does not mean being permitted to use it.
 
-## 10. TypeScript: tạo delegation đúng danh tính nguồn
+## 10. TypeScript: Creating a Delegation with Verified Source Identity
 
-Một endpoint tạo grant dùng nguyên tắc **self-delegation only** (Mai chỉ được tự phát grant trên quyền của chính Mai).
+A grant-creation endpoint using **self-delegation only** (Mai may issue grants solely from Mai's own authority).
 
 ```ts
 async function createReportDelegationEndpoint(request: Request) {
@@ -656,7 +656,7 @@ async function createReportDelegationEndpoint(request: Request) {
   if (!delegateId || !action || durationHours === null) {
     return badRequest();
   }
-  // Reject extra fields như delegatorId, issuerId, isAdmin, tenantId.
+  // Reject extra fields like delegatorId, issuerId, isAdmin, tenantId.
   if (!hasExactlyAllowedKeys(
     request.body, ["delegateUserId", "action", "durationHours"],
   )) return badRequest();
@@ -688,14 +688,14 @@ async function createReportDelegationEndpoint(request: Request) {
         return forbidden();
       }
 
-      // Điều kiện nguồn bắt buộc, không phụ thuộc vào việc policy
-      // bên dưới có xử lý flag sourceEntitled đúng hay không.
+      // Mandatory source condition, independent of whether policy
+      // below handles the sourceEntitled flag properly.
       const sourceEntitled = hasCurrentSourceRight(
         delegator, action, report,
       );
       if (!sourceEntitled) return forbidden();
 
-      // Phải phân biệt canUse và canDelegate.
+      // Must distinguish canUse from canDelegate.
       const mayIssue = await tx.policies.canDelegate({
         principalId: principal.id,
         tenantId: report.tenantId,
@@ -706,8 +706,8 @@ async function createReportDelegationEndpoint(request: Request) {
       });
       if (!mayIssue) return forbidden();
 
-      // Với action nhạy cảm, kiểm tra step-up/approval/consent
-      // của người cấp nếu chính sách yêu cầu, không bỏ qua.
+      // For sensitive actions, check issuer step-up/approval/consent
+      // if required by policy; never skip.
       const issueRequirementsSatisfied =
         await tx.policies.verifyIssueRequirements({
           actor: principal,
@@ -756,23 +756,23 @@ async function createReportDelegationEndpoint(request: Request) {
 }
 ```
 
-Đây là **pseudocode**. `parseBoundedHours` phải kiểm tra số nguyên dương và giới hạn thời gian của tenant; `hasExactlyAllowedKeys` phải xử lý object/prototype một cách an toàn. `verifyIssueRequirements` phải thực thi MFA/approval/consent **từ nguồn có thẩm quyền**, không tin cờ `approved=true`. Mọi mutation liên quan quyền cần transaction/idempotency và quản trị policy theo phiên bản.
+This is **pseudocode**. `parseBoundedHours` must validate positive integers and tenant duration limits; `hasExactlyAllowedKeys` must handle objects/prototypes safely. `verifyIssueRequirements` must enforce MFA/approval/consent **from authoritative sources**, never trusting an `approved=true` flag. Every permission-related mutation needs transactions/idempotency and versioned policy governance.
 
-**Lưu ý quan trọng:** không nhận `delegatorPrincipalId` hoặc `issuedByPrincipalId` từ body ở endpoint này. Nếu muốn cấp grant thay người khác, phải có **endpoint và action riêng**, không nới lỏng hàm này bằng `if (actor.isAdmin) use body.delegatorId` mà thiếu review, approval và scope.
+**Important note:** do not accept `delegatorPrincipalId` or `issuedByPrincipalId` from the body in this endpoint. If issuing grants on behalf of others is needed, create a **separate endpoint and action**, rather than relaxing this function with `if (actor.isAdmin) use body.delegatorId` lacking review, approval, and scope.
 
-## 11. On-behalf-of và delegated identity trong service-to-service
+## 11. On-Behalf-Of and Delegated Identity in Service-to-Service Calls
 
-Một hệ thống thực tế có thể gồm:
+A real system may consist of:
 
 ```text
-Browser (Bình)
+Browser (Binh)
     -> API Gateway
       -> Report API
         -> Export Worker
           -> Object Storage
 ```
 
-Report API có thể nhận một token hợp lệ của Bình, sau đó gọi worker bằng service credential. Trong log, phải phân biệt:
+The Report API may receive a valid token from Binh, then invoke the worker using a service credential. Logs must distinguish:
 
 ```text
 current machine actor: service:report-worker
@@ -783,113 +783,113 @@ resource/action:      report:R-17 / report.export
 tenant:               tenant-A
 ```
 
-**Không thay thế tên gọi:** service account là actor của hop hiện tại, nhưng không tự trở thành chủ thể con người độc lập được Mai ủy quyền. Worker phải xác minh rằng request đến từ service tin cậy và có **delegated task authorization** hợp lệ.
+**Do not substitute names:** the service account is the actor of the current hop, yet does not become an independent human principal delegated by Mai. The worker must verify that the request originated from a trusted service and holds a valid **delegated task authorization**.
 
-### Tránh confused deputy
+### Avoiding Confused Deputy
 
-Một attacker có thể gọi một API nội bộ có quyền DB rất rộng, truyền `tenantId=B` và `delegatorId=admin-B` để backend dùng service credential đọc dữ liệu B.
+An attacker might call an internal API with broad DB privileges, passing `tenantId=B` and `delegatorId=admin-B` so the backend uses its service credential to read B's data.
 
-Kiểm soát:
+Controls:
 
-1. Gateway và service xác thực **bên gọi thực** (end user + service hop).
-2. Delegation evidence được xác minh, không chỉ nhận header `X-User` hoặc `On-Behalf-Of` từ mạng ngoài.
-3. Resource, tenant, action, audience và thời hạn được ràng buộc trên mỗi hop.
-4. Worker chỉ nhận job từ nguồn tin cậy, có chữ ký/ủy quyền phù hợp; queue payload không tự là permission.
-5. Service account quyền rộng không bypass PEP của tài nguyên và người dùng được đại diện.
-6. Logs/audit ghi actor service, delegate và delegator, tránh quy mọi hành vi cho một ID duy nhất.
+1. Gateway and services authenticate the **real caller** (end user + service hop).
+2. Delegation evidence is verified, rather than accepting `X-User` or `On-Behalf-Of` headers from external networks.
+3. Resource, tenant, action, audience, and duration are bound on every hop.
+4. Workers accept jobs only from trusted sources with proper signatures/authorization; queue payloads are not permissions by themselves.
+5. Broad-privilege service accounts never bypass the PEP of the resource and represented user.
+6. Logs/audits record service actor, delegate, and delegator, avoiding attributing every action to a single ID.
 
-### Delegation chain nhiều cấp
+### Multi-Level Delegation Chains
 
-Nếu Mai ủy quyền cho Bình rồi Bình muốn ủy quyền tiếp cho An:
-
-```text
-Mai ->[report.read R-17] Bình
-Bình ->[report.read R-17] An
-```
-
-**Mặc định nên từ chối** nếu grant đầu không cho phép subdelegation. Nếu sản phẩm hỗ trợ, mỗi hop cần:
-
-- Bằng chứng cạnh/hop hợp lệ và người tạo cạnh đó đã được phép ủy quyền tiếp.
-- Scope action/resource/tenant ở hop sau **không rộng hơn** hop trước.
-- Tổng thời hạn không vượt thời hạn grant nguồn.
-- Giới hạn độ sâu, kiểm tra vòng lặp/cycle và tránh grant tự quay về cùng principal.
-- Cơ chế revoke grant nguồn kéo theo vô hiệu hóa quyền dẫn xuất theo chính sách.
-- Đủ thông tin để audit **original delegator**, từng issuer/delegate và actor hiện tại.
-
-Không được suy rằng Bình **trở thành delegator nguồn có mọi quyền** chỉ vì một grant read của Mai. Ở chuỗi nhiều cấp, cần định nghĩa rõ **người cấp cạnh hiện tại** và **nguồn authority gốc**; nếu không, một cấp trung gian có thể vô tình nới scope.
-
-## 12. SoD: delegator identity không được dùng để tự phê duyệt
-
-Maker-checker yêu cầu người phê duyệt độc lập với người lập/sửa nội dung trọng yếu. Delegation không được biến thành cách **rửa danh tính** để vượt Separation of Duties.
-
-Ví dụ:
+If Mai delegates to Binh and Binh wants to delegate onward to An:
 
 ```text
-Mai tạo invoice I-17.
-Mai ủy quyền cho Bình thao tác trên I-17.
-Bình gửi approve, "on behalf of Mai".
+Mai ->[report.read R-17] Binh
+Binh ->[report.read R-17] An
 ```
 
-Nếu policy cấm Mai tự duyệt, việc Bình hành động nhân danh Mai **có thể vẫn không đáp ứng độc lập** theo mô hình ủy quyền. Với thao tác có trách nhiệm phê duyệt cá nhân, tổ chức có thể **cấm delegation hoàn toàn**.
+**Deny by default** if the initial grant disallows subdelegation. If supported by the product, each hop requires:
 
-Một policy SoD an toàn cần xem:
+- Proof of a valid edge/hop and that the creator of that edge was authorized to delegate onward.
+- Action/resource/tenant scope on the later hop **no broader** than the preceding hop.
+- Total duration not exceeding the source grant's duration.
+- Depth limits, cycle detection, and preventing grants from looping back to the same principal.
+- Revocation of the source grant invalidating derived authority per policy.
+- Sufficient information to audit the **original delegator**, each issuer/delegate, and the current actor.
 
-- **Maker/submitter/material editor** của revision đang được duyệt.
-- **Actor thật** của request.
-- **Delegator / represented principal** trong chuỗi.
-- **Verified human identity** nếu một người có nhiều account.
-- Quan hệ proxy/ủy quyền và các quy tắc độc lập theo nghiệp vụ.
+Never infer that Binh **becomes a root delegator with full authority** merely because of Mai's read grant. In multi-level chains, clearly define **the current edge issuer** and **the root authority source**; otherwise, an intermediate hop could accidentally widen scope.
 
-Nếu một action được phép ủy quyền, kiểm tra `actor != maker` đơn giản chưa đủ. Cần xét identity của cả bên ủy quyền, bên thực thi và những người được đại diện, theo policy có thẩm quyền. Không để token mới với `sub=Bình` làm biến mất lịch sử Mai là maker.
+## 12. SoD: Delegator Identity Must Not Be Used to Self-Approve
 
-## 13. Vòng đời delegator: đổi role, rời tenant, bị vô hiệu hóa
+Maker-checker requires the approver to be independent of the creator/material editor. Delegation must never become a way to **launder identity** and bypass Separation of Duties.
 
-Delegation chỉ an toàn nếu hệ thống xử lý biến động danh tính và quyền nguồn:
+Example:
 
-| Sự kiện | Điều cần làm |
+```text
+Mai creates invoice I-17.
+Mai delegates operations on I-17 to Binh.
+Binh submits approve, "on behalf of Mai".
+```
+
+If policy forbids Mai from self-approving, Binh acting on behalf of Mai **may still fail independence** under the delegation model. For operations with personal approval accountability, organizations may **forbid delegation altogether**.
+
+A safe SoD policy must inspect:
+
+- The **maker/submitter/material editor** of the revision being approved.
+- The **actual actor** of the request.
+- The **delegator / represented principal(s)** in the chain.
+- **Verified human identity** if one person holds multiple accounts.
+- Proxy/delegation relationships and business independence rules.
+
+If an action is delegable, simply checking `actor != maker` is insufficient. Check the identities of the delegator, executor, and represented parties per authoritative policy. Never let a new token with `sub=Binh` erase the history that Mai was the maker.
+
+## 13. Delegator Lifecycle: Role Changes, Leaving Tenant, Deactivation
+
+Delegation is safe only if the system handles identity and source-authority changes:
+
+| Event | Required Action |
 | --- | --- |
-| Mai mất quyền `report.read` trên R-17 | Grant dựa trên quyền Mai phải mất hiệu lực theo policy use-time/revocation |
-| Mai rời tenant A | Không cho tiếp tục dùng quyền nguồn không còn hợp lệ |
-| Mai đổi tên/email | ID ổn định giữ nguyên; audit hiển thị tên mới có thể khác tên lịch sử |
-| Tài khoản Mai bị deactivate | Kiểm tra quy tắc dừng delegation, xử lý job và grant còn tồn |
-| Bình rời tenant A | Từ chối dùng grant nếu delegate membership active là bắt buộc |
-| Grant hết hạn | Không Permit; không tự gia hạn bằng request của delegate |
-| Mai tự revoke grant | Ngăn dùng grant sau mốc hiệu lực đã cam kết |
-| Tài liệu chuyển project/tenant | Đánh giá lại scope/grant và có thể invalidate |
-| Policy thay đổi action delegable | Kiểm tra lại theo phiên bản/quy tắc hiệu lực |
-| Service/IdP không khả dụng | Không tự coi `delegatorIdentityValid=true` |
+| Mai loses `report.read` on R-17 | Grants based on Mai's authority must lose validity per use-time/revocation policy |
+| Mai leaves tenant A | Disallow continued use of invalid source authority |
+| Mai changes name/email | Stable ID remains unchanged; audit display name may differ from historical name |
+| Mai's account is deactivated | Check rules for halting delegations, handling queued jobs and existing grants |
+| Binh leaves tenant A | Deny grant usage if active delegate membership is required |
+| Grant expires | Never Permit; do not auto-extend via delegate's request |
+| Mai manually revokes grant | Block grant usage after committed effective cutoff |
+| Document moves project/tenant | Re-evaluate scope/grant and invalidate if appropriate |
+| Policy changes delegable actions | Re-check per version/effectiveness rules |
+| Service/IdP unavailable | Never assume `delegatorIdentityValid=true` |
 
-Nếu người khác tiếp quản tài khoản hoặc user ID được tái sử dụng sau khi xóa, grant cũ có thể vô tình áp cho principal mới. **ID an ninh không nên được tái sử dụng**; nếu phải migration identity, cần có quy trình liên kết an toàn, thu hồi và audit.
+If another person takes over an account or a user ID is reused after deletion, an old grant could accidentally apply to a new principal. **Security IDs must never be reused**; if identity migration is unavoidable, enforce safe linking, revocation, and auditing procedures.
 
-### Revoke grant và cache
+### Grant Revocation and Caching
 
-Một cache `canActFor(Bình, Mai, R-17)=true` có thể còn sau khi Mai revoke. Với quyền nhạy cảm, cần TTL phù hợp, invalidation, version/epoch hoặc **revocation fence** ở PEP. JWT/capability có thời hạn dài không tự bị xóa chỉ vì một row database thay đổi.
+A cached `canActFor(Binh, Mai, R-17)=true` may linger after Mai revokes. For sensitive permissions, use appropriate TTLs, invalidation, versions/epochs, or a **revocation fence** at the PEP. Long-lived JWTs/capabilities are not automatically erased simply because a database row changed.
 
-Không tuyên bố “revoke lập tức ở mọi hệ thống” nếu worker, cache, policy graph hoặc signed URL còn có thể cấp quyền từ bản cũ. Định nghĩa và kiểm thử **thời điểm hiệu lực của thu hồi**.
+Never claim "instant revocation across every system" if workers, caches, policy graphs, or signed URLs can still authorize from stale state. Define and test **revocation effective latency**.
 
-## 14. List, search, export, cache và file tải xuống
+## 14. List, Search, Export, Cache, and File Downloads
 
-Grant read một báo cáo không tự cấp quyền xem **mọi báo cáo trong cùng dự án**. Các đường dữ liệu gián tiếp phải giữ đúng identity binding:
+A grant to read one report does not confer permission to view **every report in the same project**. Indirect data paths must preserve identity binding:
 
-| Đường | Rủi ro | Kiểm soát |
+| Path | Risk | Control |
 | --- | --- | --- |
-| `GET /reports/R-17` | Thay report ID để đọc R-18 | Grant khớp resource và actor |
-| `GET /reports` | Liệt kê cả tài nguyên không được delegate | Filter tập resource theo grant và quyền khác |
-| Search/index | Snippet từ report không được quyền | Tenant, object, field, delegated action scope |
-| `COUNT(*)`/aggregate | Lộ số lượng/giá trị ngoài phạm vi | Policy cho aggregate và scope |
-| `POST /export` | Dùng grant read để xuất tệp | Quyền export riêng, MFA/purpose/audit |
-| Bulk export | Một grant R-17 bị dùng cho R-17..R-100 | Kiểm tra từng resource/action, contract batch |
-| GraphQL | Nested resolver bỏ qua relation | PEP tại từng resource/field |
-| Cache | Tái dùng DTO của delegator cho delegate | Cache key/scope/policy/field, projection lại |
-| Background worker | Quyền tại enqueue đã hết trước lúc chạy | Đánh giá lại hoặc task grant riêng theo policy |
-| Signed URL | Link còn dùng sau revoke | TTL, audience/scope và cơ chế revocation phù hợp |
-| Audit | Chỉ ghi `delegatorId`, quên actor | Ghi cả actor, delegator, issuer và grant |
+| `GET /reports/R-17` | Swapping report ID to read R-18 | Grant matches resource and actor |
+| `GET /reports` | Listing undelegated resources | Filter resource set by grants and other permissions |
+| Search/index | Snippets from unauthorized reports | Tenant, object, field, delegated action scope |
+| `COUNT(*)`/aggregates | Leaking counts/values outside scope | Policy for aggregates and scope |
+| `POST /export` | Using read grant to export files | Separate export permission, MFA/purpose/audit |
+| Bulk export | Grant for R-17 used on R-17..R-100 | Check every resource/action, batch contract |
+| GraphQL | Nested resolver skips relation | PEP at every resource/field |
+| Cache | Serving delegator's DTO to delegate | Cache key/scope/policy/field, re-project |
+| Background worker | Permission at enqueue expired before run | Re-evaluate or separate task grant per policy |
+| Signed URL | Link remains usable after revoke | TTL, audience/scope, and proper revocation mechanism |
+| Audit | Recording only `delegatorId`, omitting actor | Record actor, delegator, issuer, and grant |
 
-**Delegation không miễn trừ field-level authorization.** Nếu Mai được đọc phiên bản đã che số tài khoản, Bình không được xem số tài khoản gốc chỉ vì họ có grant read. PEP phải áp masking/projection đúng với quyền được ủy quyền và chính sách dữ liệu.
+**Delegation does not exempt field-level authorization.** If Mai is allowed to read a version with masked account numbers, Binh must not see raw account numbers just because of a read grant. The PEP must apply masking/projection matching delegated authority and data policy.
 
-## 15. Audit: ai làm gì dưới thẩm quyền của ai?
+## 15. Auditing: Who Acted Under Whose Authority?
 
-Log truy cập delegated cần phân biệt **actor trực tiếp**, **nguồn thẩm quyền**, **issuer**, **delegate** và **target**:
+Delegated access logs must distinguish **direct actor**, **authority source**, **issuer**, **delegate**, and **target**:
 
 ```json
 {
@@ -911,14 +911,14 @@ Log truy cập delegated cần phân biệt **actor trực tiếp**, **nguồn t
 }
 ```
 
-Trong hệ thống nhiều hop, có thể thêm `serviceActorId`, `originalInitiatorId` và chain ID có kiểm soát. Không ghi raw access token, session cookie, chữ ký, recovery code hoặc toàn bộ nội dung báo cáo.
+In multi-hop systems, add `serviceActorId`, `originalInitiatorId`, and a controlled chain ID. Never log raw access tokens, session cookies, signatures, recovery codes, or full report contents.
 
-### Các event cần phân biệt
+### Events to Distinguish
 
 ```text
 DELEGATION_REQUESTED
 DELEGATION_ISSUED
-DELEGATION_ACCEPTED       // Nếu policy yêu cầu accept.
+DELEGATION_ACCEPTED       // If policy requires acceptance.
 DELEGATED_ACCESS_DENIED
 DELEGATED_ACCESS_PERMITTED
 DELEGATED_ACTION_COMMITTED
@@ -927,111 +927,111 @@ DELEGATION_EXPIRED
 DELEGATION_SYNC_FAILED
 ```
 
-**PERMIT không có nghĩa nghiệp vụ đã thành công**: ví dụ quyền export được cho phép nhưng tạo file bị lỗi. Audit phải tách decision và business outcome, tránh ghi sự kiện “file đã xuất” khi mới thông qua policy.
+**PERMIT does not mean the business operation succeeded**: for instance, export permission was granted yet file generation failed. Audits must separate decision from business outcome, avoiding logging "file exported" when only policy evaluation passed.
 
-Nếu một admin issued grant thay Mai, đừng ghi `issuedBy=Mai` cho đẹp lịch sử. Tính minh bạch về issuer là điều kiện để điều tra việc cấp quyền không đúng thẩm quyền.
+If an admin issued a grant on Mai's behalf, never write `issuedBy=Mai` to make the history look tidy. Transparency about the issuer is essential for investigating unauthorized issuance.
 
-## 16. Những lỗ hổng phổ biến về delegator identity
+## 16. Common Vulnerabilities Around Delegator Identity
 
-| Lỗi | Hậu quả | Cách phòng ngừa |
+| Flaw | Consequence | Prevention |
 | --- | --- | --- |
-| Tin `delegatorId` trong body | User tự nhận quyền của admin | Self-delegation lấy ID từ principal đã xác thực |
-| Tin `X-On-Behalf-Of` | Bypass grant bằng header | Dùng như selector rồi xác minh grant |
-| Dùng email làm identity key | Trùng/đổi/tái sử dụng địa chỉ | Stable principal ID theo namespace |
-| Chỉ kiểm tra token chữ ký, bỏ audience | Token service khác được lạm dụng | Verify issuer/audience/purpose/expiry |
-| Đổi `request.user` thành delegator | Mất actor thật, bypass SoD/audit | Giữ actor và delegator riêng |
-| Không lưu `issuedBy` | Admin cấp thay nhưng giả như delegator tự cấp | Audit issuer khác delegator |
-| Có grant ID nghĩa là có quyền | Attacker dùng grant bị lộ | Bind delegate actor, action, tenant, resource |
-| Grant read được dùng cho export/approve | Leo thang action | Exact action allowlist |
-| Bỏ quyền nguồn tại use-time | Grant sống sau khi role delegator đã thu hồi | Recheck hoặc authority epoch theo policy |
-| Grant vượt tenant của resource | Cross-tenant data leak | Tenant isolation hai phía |
-| Chỉ kiểm tra role, bỏ report ID | BOLA/IDOR | Object-level và relation đúng |
-| Cho subdelegation mặc định | Chain mở rộng vô hạn | Mặc định deny, scope attenuation và depth |
-| Worker tin queue payload | Confused deputy qua service account | Auth job + delegated task authorization |
-| Dùng grant trong MFA của delegator | Delegate bỏ step-up cá nhân | Kiểm tra context/assurance của actor thực |
-| Dùng delegator để bypass maker-checker | Self-approval qua proxy | SoD trên actor + represented identities |
-| Dùng quyền owner để delegate mọi action | Bỏ classification/export restrictions | Delegable permission độc lập |
-| Cache không được vô hiệu hóa | Quyền cũ tồn tại sau revoke | Invalidation/version/revocation fence |
-| Cập nhật grant khi không audit | Mất truy vết | Transaction/outbox và event phân biệt |
-| Lỗi IdP/PDP thì fallback vào delegator ID | Fail-open | Không thực thi khi không chứng minh được grant |
-| Body thay status/revokedAt/version | Client can thiệp vòng đời grant | Server-owned fields và conditional update |
+| Trusting `delegatorId` in body | User claims an admin's authority | Self-delegation derives ID from authenticated principal |
+| Trusting `X-On-Behalf-Of` | Bypassing grants via header | Use as selector only, then verify grant |
+| Using email as identity key | Collisions/changes/reuse of address | Namespaced stable principal ID |
+| Checking only token signature, skipping audience | Token for another service abused | Verify issuer/audience/purpose/expiry |
+| Replacing `request.user` with delegator | Loses real actor, bypasses SoD/audit | Keep actor and delegator separate |
+| Not storing `issuedBy` | Admin issues on behalf yet appears self-issued | Audit issuer separately from delegator |
+| Having grant ID implies having access | Attacker uses leaked grant | Bind authenticated delegate, action, tenant, resource |
+| Read grant accepted for export/approve | Action escalation | Exact action allowlist |
+| Skipping source authority at use-time | Grant survives after delegator role revoked | Recheck or authority epoch per policy |
+| Grant crosses resource tenant | Cross-tenant data leak | Two-sided tenant isolation |
+| Checking role only, skipping report ID | BOLA/IDOR | Object-level and exact relation checks |
+| Allowing subdelegation by default | Unbounded chain expansion | Default deny, scope attenuation, and depth |
+| Worker trusts queue payload | Confused deputy via service account | Auth job + delegated task authorization |
+| Using grant under delegator's MFA | Delegate bypasses personal step-up | Check real actor's context/assurance |
+| Using delegator to bypass maker-checker | Self-approval via proxy | SoD over actor + represented identities |
+| Using owner right to delegate any action | Bypasses classification/export restrictions | Independent delegable permission |
+| Uninvalidated cache | Stale permission persists after revoke | Invalidation/version/revocation fence |
+| Updating grant without audit | Lost traceability | Transaction/outbox and distinct events |
+| Falling back to delegator ID on IdP/PDP error | Fail-open | Do not execute when grant cannot be proven |
+| Body modifies status/revokedAt/version | Client tampers with grant lifecycle | Server-owned fields and conditional updates |
 
-## 17. Kiểm thử Delegator identity
+## 17. Testing Delegator Identity
 
-Thiết kế fixture có **hai tenant, nhiều role, hai report và grant trùng resource ID** để phát hiện sai ranh giới.
+Design fixtures with **two tenants, multiple roles, two reports, and colliding resource IDs** to uncover boundary flaws.
 
 ```text
 Tenant A / Project P-10:
-  Mai: analyst active; được read và export R-17
-  Bình: viewer active; là delegate trong grant dg-501
-  Lan: viewer active; không phải delegate
-  Hạnh: security-admin active; chưa có issue-on-behalf flow
+  Mai: active analyst; allowed to read and export R-17
+  Binh: active viewer; is delegate in grant dg-501
+  Lan: active viewer; not a delegate
+  Hanh: active security-admin; no issue-on-behalf flow yet
   R-17: published, internal
   R-18: published, internal
 
 Tenant B / Project P-10:
-  Mai-B: analyst, principal khác Mai tenant A
-  R-17: published, internal (ID trùng ở tenant B)
+  Mai-B: analyst, different principal from Mai in tenant A
+  R-17: published, internal (colliding ID in tenant B)
 
 Grant dg-501:
-  delegator=Mai/A, delegate=Bình/A, issuer=Mai/A
+  delegator=Mai/A, delegate=Binh/A, issuer=Mai/A
   tenant=A, resource=R-17, actions={report.read}
-  active, valid trong 3 ngày, maySubdelegate=false
+  active, valid for 3 days, maySubdelegate=false
 ```
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expected |
 | --- | --- | --- |
-| 1 | Bình dùng dg-501 để đọc R-17/A | **PERMIT** nếu điều kiện khác đúng |
-| 2 | Lan dùng grant ID dg-501 của Bình | **DENY** vì actor khác delegate |
-| 3 | Bình đổi `delegatorId=Hạnh` trong JSON | Không làm thay đổi grant thật |
-| 4 | Lan gọi create grant với `delegatorId=Mai` | Từ chối field hoặc chỉ cấp từ Lan theo contract |
-| 5 | Bình dùng dg-501 đọc R-18/A | **DENY** vì resource khác |
-| 6 | Bình dùng dg-501 đọc R-17/B trùng ID | **DENY** vì tenant khác |
-| 7 | Bình dùng dg-501 cho `report.export` | **DENY** vì action không nằm trong grant |
-| 8 | Bình dùng dg-501 cho `report.approve` | **DENY**; action không delegable |
-| 9 | Mai bị thu hồi quyền read R-17 trước khi Bình dùng | **DENY** theo policy source recheck |
-| 10 | Bình bị xóa membership A | **DENY** |
-| 11 | Mai bị deactivate/rời A | **DENY** |
-| 12 | Grant hết hạn | **DENY** |
-| 13 | Grant chưa tới validFrom | **DENY** |
+| 1 | Binh uses dg-501 to read R-17/A | **PERMIT** if other conditions hold |
+| 2 | Lan uses Binh's grant ID dg-501 | **DENY** because actor differs from delegate |
+| 3 | Binh sets `delegatorId=Hanh` in JSON | Does not alter the real grant |
+| 4 | Lan calls create grant with `delegatorId=Mai` | Reject field or issue only from Lan per contract |
+| 5 | Binh uses dg-501 to read R-18/A | **DENY** because resource differs |
+| 6 | Binh uses dg-501 to read R-17/B with colliding ID | **DENY** because tenant differs |
+| 7 | Binh uses dg-501 for `report.export` | **DENY** because action not in grant |
+| 8 | Binh uses dg-501 for `report.approve` | **DENY**; action not delegable |
+| 9 | Mai's read permission on R-17 revoked before Binh uses | **DENY** per source-recheck policy |
+| 10 | Binh removed from tenant A membership | **DENY** |
+| 11 | Mai deactivated / leaves A | **DENY** |
+| 12 | Grant expired | **DENY** |
+| 13 | Grant before validFrom | **DENY** |
 | 14 | Grant revoked | **DENY** |
-| 15 | Grant còn active nhưng version/cấu hình bất thường | Không auto-Permit |
-| 16 | Grant issuer khác Mai trong self-issue policy | **DENY** hoặc workflow admin riêng |
-| 17 | Hạnh cố issue-on-behalf bằng endpoint self-issue | **DENY** |
-| 18 | Admin issue-on-behalf được duyệt, actor khác delegator | Chỉ Permit trong workflow riêng có audit issuer |
-| 19 | Mai grant `report.export` sau khi mất quyền export | Không tạo grant |
-| 20 | Mai grant read đến hạn vượt max policy | Từ chối/giới hạn thời gian rõ ràng |
-| 21 | Request create có `isAdmin=true` | Không tăng thẩm quyền |
-| 22 | Bình tự gửi `X-On-Behalf-Of=Mai` mà không có grant | **DENY** |
-| 23 | Token dành cho audience khác | Không xác thực để dùng grant |
-| 24 | Token hết hạn nhưng body có delegator hợp lệ | **DENY** |
-| 25 | ID user/email được tái sử dụng | Không cho grant cũ tự áp principal mới |
-| 26 | R-17 chuyển P-20, Bình chỉ ở P-10 | **DENY** |
-| 27 | R-17 chuyển sang classification restricted | Quyền đọc/xuất theo policy mới; không dùng grant vượt hạn chế |
-| 28 | Mai giao Bình grant read; Bình ủy quyền tiếp An | **DENY** vì maySubdelegate=false |
-| 29 | Có chain được phép nhưng hop sau cấp rộng hơn | **DENY** |
-| 30 | Cache quyền vẫn nhớ grant sau revoke | Không Permit trái hợp đồng thu hồi |
-| 31 | Worker đọc job có `delegator=Mai` do client tự gửi | Không coi payload là grant |
-| 32 | Worker chạy sau khi dg-501 hết hạn | Không thực thi theo policy thời điểm chạy |
-| 33 | GraphQL resolver trả field restricted ngoài grant | Không rò dữ liệu |
-| 34 | Bulk export chứa R-17 và R-18 | Không dùng grant R-17 để xuất R-18 |
-| 35 | Mai là maker, Bình approve “on behalf of Mai” | **DENY** nếu SoD/policy cấm |
-| 36 | Một người dùng hai account tạo + dùng grant để tự duyệt | Kiểm tra verified human identity nếu policy đòi |
-| 37 | Grant store/IdP timeout | **Fail closed**; không dùng header fallback |
-| 38 | PDP trả NOT_APPLICABLE/INDETERMINATE | Không thực thi |
-| 39 | Audit insert bắt buộc lỗi trong giao dịch cấp grant | Rollback, grant không được cấp |
-| 40 | Grant revoke đồng thời với request dùng | Tôn trọng mốc nhất quán/thu hồi đã cam kết |
-| 41 | Search/list dùng grant R-17 | Không liệt kê R-18 |
-| 42 | Response cache của Mai được phát cho Bình | Không lộ field ngoài quyền của delegate |
-| 43 | Signed URL R-17 được xin từ Bình sau revoke | Không cấp URL từ grant đã hết |
-| 44 | Bình có viewer role trực tiếp sau grant revoke | Có thể vẫn đọc bằng **quyền độc lập**, không do grant |
-| 45 | Audit ghi mỗi Mai nhưng không ghi Bình | Test phải phát hiện thiếu actor |
-| 46 | Admin A cố dùng issuer role để cấp grant ở B | **DENY** cross-tenant |
+| 15 | Grant still active yet anomalous version/config | Never auto-Permit |
+| 16 | Grant issuer differs from Mai in self-issue policy | **DENY** or separate admin workflow |
+| 17 | Hanh attempts issue-on-behalf via self-issue endpoint | **DENY** |
+| 18 | Approved admin issue-on-behalf, actor differs from delegator | Permit only in dedicated workflow with audited issuer |
+| 19 | Mai grants `report.export` after losing export right | Do not create grant |
+| 20 | Mai grants read exceeding policy max duration | Clear rejection / duration limit |
+| 21 | Create request has `isAdmin=true` | Does not elevate authority |
+| 22 | Binh sends `X-On-Behalf-Of=Mai` without a grant | **DENY** |
+| 23 | Token meant for another audience | Not authenticated to use grant |
+| 24 | Expired token yet body has valid delegator | **DENY** |
+| 25 | User ID/email reused | Prevent old grant from applying to new principal |
+| 26 | R-17 moves to P-20, Binh only in P-10 | **DENY** |
+| 27 | R-17 changes to classification restricted | Read/export per new policy; grant cannot bypass restriction |
+| 28 | Mai gives Binh read grant; Binh delegates onward to An | **DENY** because maySubdelegate=false |
+| 29 | Permitted chain yet later hop grants broader scope | **DENY** |
+| 30 | Permission cache remembers grant after revoke | Never Permit contrary to revocation contract |
+| 31 | Worker reads job with client-supplied `delegator=Mai` | Never treat payload as grant |
+| 32 | Worker runs after dg-501 expires | Do not execute per run-time policy |
+| 33 | GraphQL resolver returns restricted field outside grant | Do not leak data |
+| 34 | Bulk export includes R-17 and R-18 | Do not use R-17 grant to export R-18 |
+| 35 | Mai is maker, Binh approves "on behalf of Mai" | **DENY** if forbidden by SoD/policy |
+| 36 | One person uses two accounts to create + use grant to self-approve | Check verified human identity if required by policy |
+| 37 | Grant store/IdP timeout | **Fail closed**; never fall back to headers |
+| 38 | PDP returns NOT_APPLICABLE/INDETERMINATE | Do not execute |
+| 39 | Mandatory audit insert fails during grant-issuance transaction | Rollback, grant not issued |
+| 40 | Grant revoked concurrently with usage request | Respect committed consistency/revocation boundary |
+| 41 | Search/list using grant R-17 | Do not list R-18 |
+| 42 | Mai's response cache served to Binh | Do not leak fields outside delegate's permissions |
+| 43 | Signed URL for R-17 requested by Binh after revoke | Do not issue URL from expired/revoked grant |
+| 44 | Binh holds direct viewer role after grant revoke | May still read via **independent authority**, not the grant |
+| 45 | Audit records only Mai and omits Binh | Test must catch missing actor |
+| 46 | Admin A attempts to use issuer role to issue grant in B | **DENY** cross-tenant |
 
-### Pseudocode test tích hợp
+### Integration Test Pseudocode
 
 ```ts
-test("không được tự khai delegatorId của người khác", async () => {
+test("cannot self-declare another user's delegatorId", async () => {
   const response = await api.post(
     "/tenants/A/reports/R-17/delegations",
   ).asUser("user-lan")
@@ -1046,7 +1046,7 @@ test("không được tự khai delegatorId của người khác", async () => {
   expect(await grants.countIssuedFor("user-mai", "R-17")).toBe(0);
 });
 
-test("grant bị lộ ID không thể sử dụng bởi user khác", async () => {
+test("leaked grant ID cannot be used by another user", async () => {
   const response = await api.get(
     "/tenants/A/reports/R-17/delegated/dg-501",
   ).asUser("user-lan");
@@ -1055,7 +1055,7 @@ test("grant bị lộ ID không thể sử dụng bởi user khác", async () =>
   expect(response.body).not.toContain("R-17-secret");
 });
 
-test("delegator mất quyền thì delegate không được mượn quyền cũ",
+test("when delegator loses permission, delegate cannot borrow stale right",
   async () => {
     await roles.revokeAction("user-mai", "report.read", "R-17");
     const response = await api.get(
@@ -1067,7 +1067,7 @@ test("delegator mất quyền thì delegate không được mượn quyền cũ"
   }
 );
 
-test("read grant không cấp export", async () => {
+test("read grant does not authorize export", async () => {
   const response = await api.post(
     "/tenants/A/reports/R-17/export",
   ).asUser("user-binh")
@@ -1078,46 +1078,46 @@ test("read grant không cấp export", async () => {
 });
 ```
 
-Đây là **pseudocode**, helper/route có thể khác hệ thống thật. Nếu Bình có role viewer trực tiếp, test “delegator mất quyền thì Bình không được đọc” phải **ép request dùng đúng delegation path**, hoặc fixture không cho Bình có quyền read độc lập. Không nhầm việc **delegation bị từ chối** với việc mọi nguồn quyền khác cũng bị từ chối.
+This is **pseudocode**; helpers/routes may differ in real systems. If Binh holds a direct viewer role, the test "when delegator loses permission, Binh cannot read" must **force the request through the delegation path**, or the fixture must give Binh no independent read permission. Never confuse **delegation denied** with every other permission source also being denied.
 
-## 18. Bài tập tình huống: người quản lý ủy quyền theo tenant
+## 18. Case Study: Manager Delegating Within a Tenant
 
-Một nền tảng quản lý đơn hàng có dữ liệu:
+An order management platform has the following data:
 
-- Tenant A gồm dự án P-1 và P-2; tenant B gồm P-1 khác.
-- Mai là manager tenant A/P-1, có quyền `order.read` và `order.update` trên O-10; không có `order.approve`.
-- Bình là analyst tenant A/P-1.
-- Lan là auditor tenant A/P-2.
-- An là manager tenant B/P-1.
-- Grant G-10 do Mai tự cấp Bình, chỉ cho `order.read` trên O-10/A trong hai ngày, không cho ủy quyền tiếp.
-- Mai bị thu hồi quyền `order.read` sau ngày đầu, trước khi Bình sử dụng grant lần tiếp theo.
+- Tenant A has projects P-1 and P-2; tenant B has a different P-1.
+- Mai is manager of tenant A/P-1, with `order.read` and `order.update` on O-10; no `order.approve`.
+- Binh is an analyst in tenant A/P-1.
+- Lan is an auditor in tenant A/P-2.
+- An is manager of tenant B/P-1.
+- Grant G-10 was self-issued by Mai to Binh, solely for `order.read` on O-10/A for two days, no onward delegation.
+- Mai had `order.read` revoked after the first day, before Binh's next use of the grant.
 
-| Yêu cầu | Kết quả gợi ý |
+| Request | Suggested Outcome |
 | --- | --- |
-| Bình dùng G-10 đọc O-10/A trước khi Mai mất quyền | **ALLOW** nếu các điều kiện khác đủ |
-| Bình dùng G-10 sửa O-10/A | **DENY** vì grant không có `order.update` |
-| Bình dùng G-10 đọc O-20/A | **DENY** vì resource khác |
-| Bình dùng G-10 đọc O-10/B trùng ID | **DENY** vì tenant khác |
-| Bình dùng G-10 sau khi Mai mất quyền đọc O-10 | **DENY** theo policy kiểm tra quyền nguồn |
-| Lan/P-2 dùng grant ID G-10 của Bình | **DENY** vì actor khác delegate và scope |
-| Bình gửi `delegatorId=An` để đọc O-10/B | Không tự đổi nguồn ủy quyền |
-| Mai ủy quyền `order.approve` dù Mai không có quyền | **DENY** tại grant-time |
-| Bình thử ủy quyền tiếp cho Lan | **DENY** vì subdelegation không được cho phép |
-| Support admin A phát grant mang danh Mai không có approval | **DENY** nếu workflow cần approval |
-| Backend mất kết nối delegation store | **Không đọc/sửa theo delegation**, fail closed |
-| Mai thu hồi G-10, Bình còn role khác cho phép đọc O-10 | Có thể đọc bằng quyền độc lập, **không qua G-10** |
+| Binh uses G-10 to read O-10/A before Mai loses permission | **ALLOW** if other conditions hold |
+| Binh uses G-10 to edit O-10/A | **DENY** because grant lacks `order.update` |
+| Binh uses G-10 to read O-20/A | **DENY** because resource differs |
+| Binh uses G-10 to read O-10/B with colliding ID | **DENY** because tenant differs |
+| Binh uses G-10 after Mai loses permission to read O-10 | **DENY** per source-authority check policy |
+| Lan/P-2 uses Binh's grant ID G-10 | **DENY** because actor differs from delegate and scope |
+| Binh sends `delegatorId=An` to read O-10/B | Cannot arbitrarily switch delegation source |
+| Mai delegates `order.approve` even though Mai lacks it | **DENY** at grant-time |
+| Binh tries to delegate onward to Lan | **DENY** because subdelegation is disallowed |
+| Support admin A issues a grant in Mai's name without approval | **DENY** if workflow requires approval |
+| Backend loses connection to delegation store | **Do not read/edit via delegation**, fail closed |
+| Mai revokes G-10, Binh still has another role allowing reading O-10 | May read via independent permission, **not via G-10** |
 
-**Câu hỏi 1:** Nếu người vận hành Hạnh được phép tạo grant thay Mai theo quy trình được duyệt, audit nên ghi `issuedBy` là ai?
+**Question 1:** If operator Hanh is allowed to create a grant on Mai's behalf under an approved workflow, who should the audit record as `issuedBy`?
 
-**Trả lời:** `issuedBy=Hạnh`, `delegator=Mai` và `delegate=Bình`, kèm approval, tenant/resource/action, grant ID, thời điểm và policy version. Đừng ghi Mai là người thực hiện yêu cầu nếu Mai không trực tiếp gửi.
+**Answer:** `issuedBy=Hanh`, `delegator=Mai`, and `delegate=Binh`, along with approval, tenant/resource/action, grant ID, timestamp, and policy version. Never record Mai as the requester if Mai did not submit it directly.
 
-**Câu hỏi 2:** Tại sao `request.user = delegator` là một cách thiết kế nguy hiểm khi xử lý delegated request?
+**Question 2:** Why is `request.user = delegator` a dangerous design pattern when handling delegated requests?
 
-**Trả lời:** Nó có thể che danh tính **actor thực**, làm sai audit, bỏ qua hạn chế của delegate, mở đường confused-deputy và vi phạm maker-checker. Phải giữ **actor, delegator, issuer và delegated authority** như các thành phần riêng được xác minh, rồi đưa tất cả vào quyết định.
+**Answer:** It can obscure the **actual actor**'s identity, corrupt audit logs, bypass delegate restrictions, open confused-deputy paths, and violate maker-checker. Keep **actor, delegator, issuer, and delegated authority** as separately verified components, then feed all of them into the decision.
 
-### Bài luyện tập thiết kế
+### Design Practice Exercise
 
-Thiết kế tối thiểu một `DelegationGrant` cho `order.read` trong tenant A với các trường:
+Design a minimal `DelegationGrant` for `order.read` in tenant A with fields:
 
 ```text
 grantId, tenantId, delegatorPrincipalId, delegatePrincipalId,
@@ -1125,19 +1125,19 @@ issuedByPrincipalId, resourceType, resourceId, action,
 validFrom, expiresAt, status, version, maySubdelegate
 ```
 
-Hãy mô tả:
+Describe:
 
-1. Những trường nào phải được **server-owned**?
-2. Khi tạo grant, làm thế nào chứng minh `delegatorPrincipalId` là **người đã thực sự ủy quyền**?
-3. Trong workflow admin issue-on-behalf, danh tính nào khác delegator?
-4. Khi use-time, phải so `delegatePrincipalId` với identity nào từ request?
-5. Khi delegator mất quyền gốc, điều gì xảy ra theo policy đã chọn?
-6. Làm sao tránh grant A bị dùng ở tenant B có cùng resource ID?
-7. Nếu subdelegation được bật, làm sao giới hạn phạm vi của từng hop?
-8. Audit và kiểm thử nào phát hiện một service tự lấy quyền dưới tên delegator?
+1. Which fields must be **server-owned**?
+2. At grant creation, how do you prove `delegatorPrincipalId` is **who actually delegated**?
+3. In an admin issue-on-behalf workflow, which identity differs from the delegator?
+4. At use-time, which identity from the request must `delegatePrincipalId` be compared against?
+5. When the delegator loses source authority, what happens under your chosen policy?
+6. How do you prevent a grant in A from being used in tenant B with a colliding resource ID?
+7. If subdelegation is enabled, how do you bound each hop's scope?
+8. Which audits and tests detect a service claiming authority under the delegator's name?
 
-Một phương án phù hợp phải có **identity binding mạnh, scope hẹp, re-evaluation/revocation rõ, PEP ở server và audit đầy đủ provenance**.
+An appropriate solution will feature **strong identity binding, narrow scope, clear re-evaluation/revocation, server-side PEP, and full provenance auditing**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Delegator identity** là danh tính **được xác minh của chủ thể làm nguồn cho quyền ủy quyền**, không phải một chuỗi ID do client tự khai. Cần giữ riêng **delegator, delegate, authenticated actor, grant issuer, approver và chủ thể được đại diện**. Ở lúc cấp grant phải chứng minh đúng người/phạm vi/quyền có thể ủy quyền; ở lúc dùng phải ràng grant với **đúng actor, tenant, resource, action, thời hạn và quyền nguồn đang có hiệu lực**. Delegation không tự vượt RBAC, ABAC, object-level authorization, tenant isolation, MFA hay Separation of Duties. Không dùng header `on-behalf-of` hoặc service account để giả danh; không cho subdelegation mặc định; phải xử lý revoke/cache/worker và audit các danh tính chính xác. Nếu không chứng minh được nguồn quyền hoặc grant hợp lệ, hãy **deny by default và fail closed**.
+**Delegator identity** is the **verified identity of the principal serving as the source of delegated authority**, not a client-declared ID string. Keep **delegator, delegate, authenticated actor, grant issuer, approver, and represented principal** separate. At grant time, prove the right party/scope/delegable permission; at use time, bind the grant to the **exact actor, tenant, resource, action, duration, and currently valid source authority**. Delegation does not automatically override RBAC, ABAC, object-level authorization, tenant isolation, MFA, or Separation of Duties. Never use `on-behalf-of` headers or service accounts to impersonate; disallow subdelegation by default; handle revocation/caches/workers properly and audit all identities accurately. Whenever source authority or a valid grant cannot be proven, **deny by default and fail closed**.

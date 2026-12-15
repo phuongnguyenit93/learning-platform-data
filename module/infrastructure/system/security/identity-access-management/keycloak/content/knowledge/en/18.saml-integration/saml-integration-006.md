@@ -1,152 +1,152 @@
-# Ký yêu cầu, ký phản hồi, ký assertion và cấu hình tin cậy
+# Signing Requests, Responses, Assertions, and Trust Configuration
 
-Trong SAML, chữ ký chỉ có giá trị khi bên nhận biết chính xác ai được phép ký, khóa nào được tin cậy và phần dữ liệu nào đã được bảo vệ. Một thông điệp có thẻ `Signature` hoặc mang theo một chứng thư không tự trở thành kết quả đăng nhập đáng tin.
+In SAML, a signature is only valuable when the receiver knows precisely who is permitted to sign, which key is trusted, and which portion of the data was protected. A message containing a `Signature` element or carrying a certificate does not automatically become a trustworthy login result.
 
-Với Keycloak, cần tách ba quyết định: Service Provider có ký `AuthnRequest` không, Keycloak có ký `Response` không và Keycloak có ký `Assertion` không. Khi Keycloak làm broker tới IdP bên ngoài, hướng phát hành và xác minh lại thay đổi theo vai trò của Keycloak trên kết nối đó.
+With Keycloak, three decisions must be separated: whether the Service Provider signs `AuthnRequest`, whether Keycloak signs `Response`, and whether Keycloak signs `Assertion`. When Keycloak brokers to an external IdP, the direction of issuance and verification reverses according to Keycloak's role on that connection.
 
-Bài học này giải thích phạm vi của từng loại chữ ký, cách thiết kế cấu hình tin cậy và cách vận hành khóa trong hệ thống SSO. Nội dung áp dụng độc lập với ngôn ngữ lập trình của ứng dụng.
+This lesson explains the scope of each signature type, how to design trust configurations, and how to operate keys in an SSO system. The content applies independently of the application's programming language.
 
-## 1. Chữ ký SAML bảo vệ điều gì?
+## 1. What does a SAML signature protect?
 
-Một chữ ký số hợp lệ giúp bên nhận xác minh:
+A valid digital signature allows the receiver to verify:
 
-- Phần dữ liệu được ký chưa bị sửa theo phép kiểm tra mật mã tương ứng.
-- Chữ ký được tạo bằng khóa riêng tương ứng với khóa công khai đang dùng để xác minh.
+- The signed portion of data has not been altered according to the corresponding cryptographic check.
+- The signature was created using the private key corresponding to the public key used for verification.
 
-Để kết luận “dữ liệu đến từ IdP/SP mà hệ thống tin cậy”, bên nhận còn phải có một ánh xạ tin cậy từ issuer/kết nối đến khóa công khai đó.
+To conclude that "the data came from an IdP/SP the system trusts," the receiver must also have a trust mapping from the issuer/connection to that public key.
 
-Chữ ký không tự bảo đảm:
+A signature does not by itself guarantee:
 
-- Assertion dành cho đúng ứng dụng.
-- Thông điệp còn trong thời hạn sử dụng.
-- Response đang trả lời một request hợp lệ.
-- Người dùng có quyền truy cập mọi tài nguyên.
-- Nội dung được giữ bí mật.
-- Kết quả chưa từng bị sử dụng lại.
+- That the assertion is intended for the right application.
+- That the message is still within its validity window.
+- That the response is answering a valid request.
+- That the user has permission to access all resources.
+- That the contents were kept confidential.
+- That the result has not already been reused.
 
-Vì vậy, cấu hình chữ ký phải đi cùng kiểm tra issuer, audience, recipient, destination, thời gian, tương quan request và chống replay.
+Therefore, signature configuration must be paired with checks for issuer, audience, recipient, destination, timing, request correlation, and replay protection.
 
-## 2. Xác định hướng ký theo vai trò
+## 2. Determining signing direction by role
 
-### 2.1. Keycloak là Identity Provider
+### 2.1. Keycloak as Identity Provider
 
 ```mermaid
 flowchart LR
-    S[Ứng dụng SP] -->|AuthnRequest: SP ký khi được yêu cầu| K[Keycloak IdP]
-    K -->|Response và/hoặc Assertion: Keycloak ký| S
-    SC[Khóa công khai SP đã đăng ký] -.-> K
-    KC[Khóa công khai Keycloak đã phân phối] -.-> S
+    S[SP Application] -->|AuthnRequest: SP signs when required| K[Keycloak IdP]
+    K -->|Response and/or Assertion: Keycloak signs| S
+    SC[Registered SP public key] -.-> K
+    KC[Distributed Keycloak public key] -.-> S
 ```
 
-| Thông điệp/phần dữ liệu | Ai giữ khóa riêng ký? | Ai xác minh? | Bên nhận cần tin khóa nào? |
+| Message/data portion | Who holds signing private key? | Who verifies? | Which key must receiver trust? |
 |---|---|---|---|
-| AuthnRequest | SP | Keycloak | Khóa ký của SP đã đăng ký |
-| Response | Keycloak | SP | Khóa ký của Keycloak IdP |
-| Assertion | Keycloak | SP | Khóa ký của Keycloak IdP |
+| `AuthnRequest` | SP | Keycloak | Registered signing key of the SP |
+| `Response` | Keycloak | SP | Signing key of the Keycloak IdP |
+| `Assertion` | Keycloak | SP | Signing key of the Keycloak IdP |
 
-Không đưa khóa riêng của Keycloak cho SP. SP chỉ cần khóa công khai/chứng thư để xác minh. Tương tự, Keycloak không cần khóa riêng của SP để kiểm tra request.
+Never give Keycloak's private key to the SP. The SP only needs the public key/certificate to verify. Similarly, Keycloak does not need the SP's private key to verify requests.
 
-### 2.2. Keycloak là broker tới IdP SAML bên ngoài
+### 2.2. Keycloak as broker to an external SAML IdP
 
-Trên kết nối nguồn ngoài, Keycloak là SP:
+On the external source connection, Keycloak is the SP:
 
-| Thông điệp/phần dữ liệu | Ai ký? | Ai xác minh? |
+| Message/data portion | Who signs? | Who verifies? |
 |---|---|---|
-| AuthnRequest gửi đến nguồn ngoài | Keycloak, nếu cấu hình yêu cầu | IdP bên ngoài |
-| Response từ nguồn ngoài | IdP bên ngoài theo hợp đồng | Keycloak |
-| Assertion từ nguồn ngoài | IdP bên ngoài theo hợp đồng | Keycloak |
+| `AuthnRequest` sent to external source | Keycloak, if configuration requires | External IdP |
+| `Response` from external source | External IdP per contract | Keycloak |
+| `Assertion` from external source | External IdP per contract | Keycloak |
 
-Nếu ứng dụng phía sau cũng dùng SAML, Keycloak lại phát hành response/assertion riêng cho ứng dụng đó. Hai kết nối có issuer, audience, endpoint, chính sách chữ ký và quan hệ tin cậy riêng. Không chuyển nguyên response của nguồn ngoài thành kết quả cho ứng dụng.
+If downstream applications also use SAML, Keycloak issues separate responses/assertions for those applications. The two connections have separate issuers, audiences, endpoints, signature policies, and trust relationships. Never forward the external source's response verbatim as the result for the application.
 
-## 3. Ký AuthnRequest: bảo vệ yêu cầu từ SP
+## 3. Signing AuthnRequest: protecting requests from the SP
 
-AuthnRequest có thể chứa issuer, request ID, destination, yêu cầu về ACS, NameID hoặc ngữ cảnh xác thực. Khi được ký đúng cách, IdP có thể xác minh yêu cầu đến từ SP sở hữu khóa đã đăng ký và các phần được ký không bị sửa.
+`AuthnRequest` can contain issuer, request ID, destination, and requests for ACS, NameID, or authentication context. When properly signed, the IdP can verify that the request came from the SP owning the registered key and that the signed parts were not modified.
 
-Ví dụ hợp đồng:
+Example contract:
 
 ```text
 SP Entity ID: https://reports.example.org/saml/metadata
 IdP: Keycloak realm workforce
 Request binding: HTTP-Redirect
-SP ký AuthnRequest: có
-Keycloak yêu cầu chữ ký client: có
-Khóa công khai SP: lấy từ metadata SP đã được xác nhận
-ACS hợp lệ: https://reports.example.org/saml/acs
+SP signs AuthnRequest: yes
+Keycloak requires client signature: yes
+SP public key: taken from verified SP metadata
+Valid ACS: https://reports.example.org/saml/acs
 ```
 
-Ngay cả khi chữ ký hợp lệ, Keycloak vẫn phải kiểm tra ACS và các giá trị khác theo cấu hình client. Một SP có khóa đúng không được phép yêu cầu gửi assertion đến URL bất kỳ.
+Even when the signature is valid, Keycloak must still check the ACS and other values against client configuration. An SP with a valid key must not be allowed to request sending assertions to an arbitrary URL.
 
-### Khi nào nên yêu cầu ký request?
+### When should request signing be required?
 
-Cần dựa vào hợp đồng bảo mật và khả năng của SP. Ký request đặc biệt hữu ích khi cần bảo vệ các tham số yêu cầu, xác thực nguồn phát yêu cầu và hạn chế request bị sửa trong quá trình truyền.
+Base this on the security contract and SP capabilities. Signing requests is especially helpful when protecting request parameters, authenticating the request's origin, and limiting request tampering in transit.
 
-Tuy nhiên, chữ ký request không thay thế:
+However, request signatures do not replace:
 
-- Đăng ký endpoint được phép.
-- Giới hạn client và binding được hỗ trợ.
-- Xác thực người dùng tại IdP.
-- Kiểm tra response tại SP.
+- Registering permitted endpoints.
+- Restricting supported clients and bindings.
+- Authenticating users at the IdP.
+- Validating responses at the SP.
 
-Nếu đối tác không hỗ trợ ký request, phải đánh giá riêng cấu hình và các ràng buộc cần thiết. Không dùng việc một SP không ký request làm lý do tắt xác minh chữ ký response/assertion ở chiều ngược lại.
+If a partner does not support signing requests, evaluate the configuration and required constraints separately. Never use an SP's inability to sign requests as an excuse to disable response/assertion signature verification in the opposite direction.
 
-## 4. Ký Response: bảo vệ thông điệp kết quả bao ngoài
+## 4. Signing Response: protecting the outer result message
 
-Response là phong bì giao thức, thường có:
+`Response` is the protocol envelope, typically containing:
 
-- ID và issuer của response.
+- Response ID and issuer.
 - `Destination`.
 - `InResponseTo`.
 - `Status`.
-- Assertion hoặc encrypted assertion bên trong.
+- Inner assertion or encrypted assertion.
 
-Khi response được ký, phạm vi bảo vệ phụ thuộc reference và transforms của chữ ký. Với cấu trúc được phát hành và xử lý đúng, chữ ký response bảo vệ nội dung của response theo phạm vi đó, bao gồm phần dữ liệu bên trong được bao phủ.
+When a response is signed, the protection scope depends on the signature's references and transforms. When properly issued and processed, a response signature protects the response's contents per that scope, including the covered inner data.
 
-Bên nhận phải dùng đúng response đã được xác minh để xử lý tiếp. Không xác minh một phần tử rồi đọc một phần tử khác có nội dung tương tự.
+The receiver must use the exact response that was verified for subsequent processing. Never verify one element and then read another element with similar content.
 
-Ký response hữu ích khi SP yêu cầu kiểm tra tính toàn vẹn của lớp bao ngoài. Tuy nhiên, SP vẫn phải kiểm tra audience, thời gian và các điều kiện của assertion; một response được ký không làm các điều kiện đó trở nên không cần thiết.
+Signing the response is useful when the SP requires integrity checks on the outer envelope. However, the SP must still check audience, timing, and assertion conditions; a signed response does not render those conditions unnecessary.
 
-## 5. Ký Assertion: bảo vệ khẳng định về chủ thể
+## 5. Signing Assertion: protecting claims about the subject
 
-Assertion có issuer, subject, conditions và các statement như thông tin xác thực hoặc thuộc tính. Chữ ký assertion bảo vệ chính khẳng định này theo reference của chữ ký.
+`Assertion` contains issuer, subject, conditions, and statements such as authentication information or attributes. An assertion signature protects that claim itself according to the signature's reference.
 
-Điều đó cho phép bên nhận kiểm tra dữ liệu chủ thể và thuộc tính do IdP phát hành. Nhưng nếu chỉ assertion được ký, không được mặc nhiên coi mọi trường của response bao ngoài cũng được chữ ký ấy bảo vệ.
+This allows the receiver to verify subject and attribute data issued by the IdP. However, if only the assertion is signed, do not automatically treat all outer response fields as protected by that signature.
 
-Ví dụ:
+Example:
 
 ```text
 Response
 ├── Destination
 ├── InResponseTo
 ├── Status
-└── Assertion  ← phần được ký trong mô hình chỉ ký assertion
+└── Assertion  ← signed portion in an assertion-only signing model
     ├── Issuer
-    ├── Subject và SubjectConfirmationData
-    ├── Conditions và AudienceRestriction
+    ├── Subject and SubjectConfirmationData
+    ├── Conditions and AudienceRestriction
     └── AuthnStatement / AttributeStatement
 ```
 
-Bên nhận vẫn phải áp dụng quy tắc Web Browser SSO phù hợp. Các ràng buộc recipient, request và thời gian trong subject confirmation cũng rất quan trọng, đặc biệt với bearer assertion.
+The receiver must still apply appropriate Web Browser SSO rules. Recipient, request, and timing constraints inside subject confirmation are also vital, especially for bearer assertions.
 
-### Ký Response, Assertion hay cả hai?
+### Sign Response, Assertion, or both?
 
-| Chính sách | Có thể phù hợp khi | Điều phải xác nhận |
+| Policy | May be appropriate when | What must be verified |
 |---|---|---|
-| Ký Response | SP chấp nhận mô hình ký response và xử lý assertion nằm trong phạm vi được bảo vệ | SP thực sự xác minh đúng response và mọi điều kiện assertion |
-| Ký Assertion | SP yêu cầu assertion có chữ ký riêng | Cách xử lý lớp bao ngoài và mọi ràng buộc profile vẫn an toàn |
-| Ký cả hai | Hợp đồng SP yêu cầu hoặc cần đáp ứng rõ cả hai dạng kiểm tra | Hai bên tương thích và xác minh đúng theo chính sách |
+| Sign Response | SP accepts the response-signing model and processes the assertion within the protected scope | SP actually verifies the right response and all assertion conditions |
+| Sign Assertion | SP requires assertions to have their own signature | Handling of the outer envelope and all profile constraints remains secure |
+| Sign both | SP contract requires it or both verification forms must be satisfied explicitly | Both sides are compatible and verify accurately per policy |
 
-Không tồn tại quy tắc “có bất kỳ một chữ ký nào là đủ” cho mọi SP. Cũng không nên kết luận mọi triển khai bắt buộc ký cả hai mà bỏ qua profile và hợp đồng đã chọn.
+There is no rule that "any single signature is enough" for every SP. Nor should one conclude that every deployment must sign both while ignoring the chosen profile and contract.
 
-## 6. XML Signature làm việc theo reference
+## 6. XML Signature works by reference
 
-Chữ ký XML không đơn giản là ký toàn bộ chuỗi XML như nó xuất hiện trên màn hình. Một cấu trúc khái niệm gồm:
+An XML signature does not simply sign the entire XML string as it appears on screen. A conceptual structure includes:
 
 ```xml
 <ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
   <ds:SignedInfo>
     <ds:CanonicalizationMethod Algorithm="..."/>
     <ds:SignatureMethod Algorithm="..."/>
-    <ds:Reference URI="#ID_CUA_PHAN_TU_CAN_BAO_VE">
+    <ds:Reference URI="#ID_OF_ELEMENT_TO_PROTECT">
       <ds:Transforms>...</ds:Transforms>
       <ds:DigestMethod Algorithm="..."/>
       <ds:DigestValue>...</ds:DigestValue>
@@ -157,242 +157,242 @@ Chữ ký XML không đơn giản là ký toàn bộ chuỗi XML như nó xuất
 </ds:Signature>
 ```
 
-Đây là sơ đồ cấu trúc, không phải chữ ký có thể xác minh.
+This is a structural diagram, not a verifiable signature.
 
-Quá trình kiểm tra phải bao phủ cả hai mặt:
+The verification process must cover both aspects:
 
-1. Reference phải trỏ đến đúng dữ liệu được xử lý, với biến đổi và digest hợp lệ.
-2. Chữ ký trên `SignedInfo` phải hợp lệ với thuật toán và khóa tin cậy được cho phép.
+1. The `Reference` must point to the exact data being processed, with valid transforms and digest.
+2. The signature over `SignedInfo` must be valid under an allowed algorithm and trusted key.
 
-Canonicalization đưa XML về biểu diễn theo quy tắc trước các phép kiểm tra tương ứng. Nó không làm mọi thay đổi văn bản trở nên vô hại. Việc pretty-print, thay đổi namespace, chuyển đổi tài liệu hoặc xử lý XML qua một lớp trung gian có thể ảnh hưởng đến kết quả.
+Canonicalization brings XML into a standardized representation before the corresponding checks. It does not make all text alterations harmless. Pretty-printing, changing namespaces, transforming documents, or passing XML through an intermediary layer can affect the result.
 
-### Nguy cơ xác minh một phần, sử dụng phần khác
+### Risk of verifying one part and using another
 
-Một bên nhận có thể gặp lỗi nếu nó:
+A receiver can fail if it:
 
 ```text
-Tìm chữ ký đầu tiên → xác minh thành công
-Tìm Assertion đầu tiên theo một truy vấn khác → dùng để tạo tài khoản
+Finds the first Signature → verifies successfully
+Finds the first Assertion via another query → uses it to create an account
 ```
 
-Hai truy vấn có thể không chọn cùng phần tử được bảo vệ. Đây là nhóm vấn đề liên quan đến XML signature wrapping và cách xử lý ID/cấu trúc XML không an toàn.
+The two queries may not select the same protected element. This belongs to the class of XML signature wrapping issues and unsafe XML ID/structure handling.
 
-Giải pháp không phải tự bổ sung vài điều kiện tìm kiếm vào parser tùy biến. Cần dùng triển khai SAML được duy trì, cập nhật bản vá và cấu hình để nó xác minh đúng profile, reference và phần tử dùng tạo danh tính.
+The solution is not adding a few extra search conditions to a custom parser. Use a maintained, patched SAML implementation and configure it to properly verify the profile, references, and the element used to establish identity.
 
-## 7. HTTP-Redirect và HTTP-POST có cách ký khác nhau
+## 7. HTTP-Redirect and HTTP-POST sign differently
 
 ### 7.1. Redirect binding
 
-Với HTTP-Redirect, chữ ký binding thường nằm trong các tham số URL, cùng các trường như:
+With HTTP-Redirect, the binding signature typically resides in URL parameters, alongside fields such as:
 
 ```text
 SAMLRequest=...
-RelayState=...        (nếu có)
+RelayState=...        (if present)
 SigAlg=...
 Signature=...
 ```
 
-Chữ ký được tính theo chuỗi tham số và quy tắc encoding của binding. Không được lấy XML đã giải nén rồi kiểm tra như thể đây luôn là chữ ký XML nằm trong tài liệu.
+The signature is computed over the parameter string and binding encoding rules. Never extract the decompressed XML and validate it as though it were always an embedded XML signature inside the document.
 
-Các lỗi thường gặp:
+Common errors:
 
-- Proxy hoặc một lớp trung gian thay đổi encoding query.
-- Thư viện tái sắp xếp hoặc dựng lại tham số không đúng quy tắc.
-- Hai bên không thống nhất thuật toán.
-- Chỉ nhìn XML giải mã và kết luận request “không được ký” vì không thấy thẻ `Signature`.
+- A proxy or intermediary layer alters query encoding.
+- A library reorders or reconstructs parameters violating the rules.
+- The two sides disagree on the algorithm.
+- Only looking at decoded XML and concluding the request is "unsigned" because no `Signature` element appears.
 
-Do đó, khi chẩn đoán Redirect binding, phải xem cả tham số binding theo cách được kiểm soát, không chỉ nội dung XML.
+Therefore, when diagnosing Redirect binding issues, inspect the binding parameters in a controlled manner, not just the XML contents.
 
 ### 7.2. POST binding
 
-Với HTTP-POST thường dùng trong Web Browser SSO, XML được mã hóa Base64 trong một form; chữ ký XML có thể nằm trong response hoặc assertion theo chính sách đã chọn.
+With HTTP-POST commonly used in Web Browser SSO, XML is Base64-encoded in a form; XML signatures may reside in the response or assertion per the selected policy.
 
-Base64 không bảo vệ dữ liệu và không chứng minh nguồn phát hành. Trình duyệt gửi form đến ACS không thay thế việc SP xác minh SAML.
+Base64 does not protect data and does not prove origin. The browser submitting a form to the ACS does not replace SAML validation by the SP.
 
-Không lấy cách ký của Redirect binding áp dụng cho một POST message hoặc ngược lại. Hãy để thư viện SAML xử lý binding đúng chuẩn.
+Do not apply the Redirect binding's signing method to a POST message or vice versa. Let a standards-compliant SAML library handle the binding.
 
-## 8. Cấu hình phía Keycloak khi làm IdP
+## 8. Keycloak-side configuration when acting as IdP
 
-Với SAML client, các lựa chọn thường gặp liên quan đến:
+For a SAML client, common options relate to:
 
-| Mục tiêu | Nhãn cấu hình thường gặp | Hướng tác động |
+| Goal | Common configuration label | Direction of effect |
 |---|---|---|
-| Yêu cầu SP ký request | Client Signature Required | Keycloak xác minh thông điệp từ client theo yêu cầu tương ứng |
-| Ký response/tài liệu gửi cho SP | Sign Documents | Keycloak phát hành tài liệu có chữ ký theo luồng hỗ trợ |
-| Ký riêng assertion | Sign Assertions | Keycloak ký assertion trước khi gửi cho SP |
-| Mã hóa assertion | Encrypt Assertions | Keycloak dùng khóa công khai mã hóa của SP khi được cấu hình |
-| Chọn thuật toán ký và định dạng khóa/chữ ký liên quan | Các trường thuật toán, chứng thư và khóa của cấu hình đang dùng | Thống nhất khả năng tương thích và chính sách |
+| Require SP to sign requests | Client Signature Required | Keycloak validates incoming messages from the client per the requirement |
+| Sign response/document sent to SP | Sign Documents | Keycloak issues signed documents per supported flows |
+| Sign assertions individually | Sign Assertions | Keycloak signs assertions before sending to SP |
+| Encrypt assertions | Encrypt Assertions | Keycloak uses the SP's encryption public key when configured |
+| Select signing algorithm and related key/signature format | Algorithm, certificate, and key fields in the active configuration | Align compatibility and policy |
 
-Tên nhãn hoặc vị trí có thể thay đổi theo phiên bản; cần đọc chúng theo hướng thông điệp. Ví dụ, yêu cầu chữ ký client là kiểm tra chiều vào, không tự bật chữ ký chiều ra của Keycloak.
+Label names or locations can change across versions; read them by message direction. For example, requiring client signatures checks the inbound direction and does not automatically enable Keycloak's outbound signing.
 
-Một cấu hình minh họa về mặt chính sách:
+A policy-level illustrative configuration:
 
 ```text
 Client: reports-saml
-Keycloak là: IdP
-SP phải ký AuthnRequest: có
-Khóa xác minh SP: chứng thư ký đã đăng ký
-Keycloak ký Response: có
-Keycloak ký Assertion: theo hợp đồng SP
-Thuật toán: chọn từ tập được hai bên hỗ trợ và tổ chức cho phép
-ACS: giới hạn đúng endpoint của ứng dụng
+Keycloak is: IdP
+SP must sign AuthnRequest: yes
+SP verification key: registered signing certificate
+Keycloak signs Response: yes
+Keycloak signs Assertion: per SP contract
+Algorithms: chosen from set supported by both parties and allowed by organization
+ACS: restricted strictly to application endpoints
 ```
 
-Đây không phải payload API. Cấu hình thực tế cần đối chiếu với metadata và khả năng của SP.
+This is not an API payload. Actual settings must be cross-checked against the SP's metadata and capabilities.
 
-## 9. Cấu hình phía Keycloak khi làm SAML broker
+## 9. Keycloak-side configuration when acting as a SAML broker
 
-Trong Identity Provider SAML, cần tách các yêu cầu:
+In a SAML Identity Provider, separate these requirements:
 
-| Mục tiêu | Hướng tin cậy |
+| Goal | Direction of trust |
 |---|---|
-| Ký AuthnRequest do Keycloak gửi đi | IdP ngoài tin cậy khóa công khai của Keycloak SP |
-| Xác minh chữ ký nguồn ngoài | Keycloak tin cậy khóa ký của IdP ngoài |
-| Yêu cầu assertion có chữ ký theo hợp đồng | Keycloak chỉ chấp nhận kết quả đáp ứng chính sách tương ứng |
-| Yêu cầu/cho phép assertion được mã hóa | IdP dùng khóa công khai của Keycloak; Keycloak giữ khóa riêng giải mã |
+| Sign AuthnRequests sent by Keycloak | External IdP trusts Keycloak SP's public key |
+| Verify external source signature | Keycloak trusts external IdP's signing key |
+| Require signed assertions per contract | Keycloak accepts only results meeting that policy |
+| Require/allow encrypted assertions | IdP uses Keycloak's public key; Keycloak holds the decryption private key |
 
-Các nhãn như yêu cầu ký AuthnRequest, Validate Signature hoặc yêu cầu assertion được ký phải được hiểu theo vai trò Keycloak đang là SP. Không sao chép nguyên giá trị từ một SAML client rồi coi chúng có cùng chiều tác động.
+Labels such as requiring signed AuthnRequests, Validate Signature, or requiring signed assertions must be read in the role where Keycloak is the SP. Do not copy values verbatim from a SAML client assuming they act in the same direction.
 
-Khi cần mã hóa, khóa giải mã và khóa xác minh chữ ký phục vụ hai mục đích khác nhau. Một số triển khai có thể sử dụng cùng vật liệu khóa theo cấu hình, nhưng không vì vậy mà nhầm chúng thành một quyền hoặc một thao tác.
+When encryption is needed, the decryption key and signature verification key serve two different purposes. Some deployments may use the same key material by configuration, yet one should never confuse them as one permission or one operation.
 
-Nếu nguồn ngoài ký response nhưng hợp đồng yêu cầu ký assertion, hai bên phải thống nhất lại cấu hình. Không khắc phục bằng cách chấp nhận bất kỳ dữ liệu nào sau khi tắt xác minh.
+If the external source signs responses while the contract requires signed assertions, both sides must align the configuration. Never resolve it by accepting arbitrary data after disabling verification.
 
-## 10. Chứng thư công khai không tự tạo ra quan hệ tin cậy
+## 10. Public certificates do not create trust on their own
 
-Một chứng thư X.509 thường được dùng để đóng gói khóa công khai trong metadata hoặc cấu hình SAML. Cần phân biệt:
+An X.509 certificate is commonly used to package a public key in SAML metadata or configuration. Distinguish:
 
-| Đối tượng | Chức năng |
+| Object | Function |
 |---|---|
-| Khóa riêng ký | Tạo chữ ký; phải được bảo vệ và chỉ bên phát hành được sử dụng |
-| Chứng thư/khóa công khai ký | Cho bên nhận xác minh chữ ký |
-| Khóa riêng giải mã | Đọc nội dung đã mã hóa cho bên nhận |
-| Chứng thư/khóa công khai mã hóa | Cho bên gửi mã hóa dữ liệu dành cho bên nhận |
-| Chứng thư TLS | Xác thực và bảo vệ kết nối HTTPS theo cơ chế TLS |
+| Signing private key | Creates signatures; must be protected and used only by the issuer |
+| Signing certificate/public key | Allows receivers to verify signatures |
+| Decryption private key | Reads content encrypted for the receiver |
+| Encryption certificate/public key | Allows senders to encrypt data intended for the receiver |
+| TLS certificate | Authenticates and protects HTTPS connections per TLS mechanisms |
 
-Chứng thư SAML và TLS không bắt buộc là cùng một chứng thư. Chúng cũng có thể có lịch xoay và nguồn tin cậy khác nhau.
+SAML and TLS certificates do not have to be the same certificate. They can also have different rotation schedules and trust roots.
 
-### 10.1. KeyInfo là gợi ý, không phải quyền tự khai báo tin cậy
+### 10.1. KeyInfo is a hint, not self-asserted trust
 
-Một message có thể mang `KeyInfo`, chứng thư hoặc thông tin giúp chọn khóa. Bên nhận không được chấp nhận mọi khóa do message tự đưa vào.
+A message can carry `KeyInfo`, certificates, or key selection hints. The receiver must never accept any arbitrary key carried by the message itself.
 
-Nếu làm như vậy, người gửi không được tin cậy có thể tự tạo khóa, tự ký dữ liệu và kèm khóa công khai của mình. Chữ ký sẽ đúng về mặt mật mã nhưng không chứng minh danh tính của đối tác đã đăng ký.
+Doing so would allow an untrusted sender to generate a key pair, self-sign data, and attach its own public key. The signature would be cryptographically valid yet would not prove the identity of the registered partner.
 
-Khóa phải khớp nguồn tin cậy đã cấu hình: metadata được xác thực, chứng thư được đăng ký hoặc một cơ chế xác minh tin cậy được tổ chức phê duyệt.
+The key must match a configured trust anchor: verified metadata, a registered certificate, or an organizationally approved trust verification mechanism.
 
-### 10.2. Tự ký không đồng nghĩa không thể dùng cho SAML
+### 10.2. Self-signed does not mean unusable for SAML
 
-Trong mô hình pin khóa/chứng thư từ metadata đã xác nhận, một chứng thư tự ký có thể phục vụ xác minh SAML. Điểm quyết định là cách phân phối và ràng buộc khóa với đúng bên tin cậy, không chỉ việc nó có chuỗi CA công cộng giống HTTPS hay không.
+In a model pinning keys/certificates from verified metadata, a self-signed certificate can serve SAML verification. The deciding factor is how the key is distributed and bound to the right trusted party, not merely whether it chains to a public CA like HTTPS.
 
-Ngược lại, một chứng thư được CA công cộng cấp cũng không tự cấp cho chủ sở hữu quyền phát hành assertion cho realm hoặc SP của tổ chức.
+Conversely, a certificate issued by a public CA does not by itself grant its holder permission to issue assertions for the organization's realm or SP.
 
-Cách kiểm tra hạn chứng thư và chuỗi chứng thư có thể khác nhau giữa các sản phẩm SAML. Không mặc nhiên suy ra hành vi từ trình duyệt HTTPS; cần có chính sách và kiểm chứng cụ thể về hết hạn, thay khóa và thu hồi tin cậy.
+How certificate expiration and chains are checked can vary across SAML products. Do not assume behavior from HTTPS browsers; define explicit policies and tests for expiration, key replacement, and trust revocation.
 
-## 11. Metadata là tài liệu cấu hình bảo mật
+## 11. Metadata is a security configuration document
 
-Metadata có thể cung cấp entity ID, endpoint và các khóa dùng ký hoặc mã hóa. Import metadata giúp giảm lỗi nhập tay, nhưng cần kiểm tra:
+Metadata can supply entity IDs, endpoints, and keys for signing or encryption. Importing metadata reduces manual errors, yet you must check:
 
-1. Nguồn metadata có thực sự là đối tác đã xác nhận không.
-2. Entity ID và endpoint có thuộc đúng môi trường không.
-3. Khóa nào dùng để ký, khóa nào dùng để mã hóa.
-4. Có nhiều khóa do đang xoay hay do cấu hình ngoài dự kiến.
-5. Metadata có được ký và chữ ký metadata có được xác minh theo nguồn tin cậy phù hợp không.
-6. Việc cập nhật là thủ công hay tự động, có cache và độ trễ nào.
+1. Whether the metadata source is truly the confirmed partner.
+2. Whether Entity IDs and endpoints belong to the right environment.
+3. Which keys are for signing and which are for encryption.
+4. Whether multiple keys exist due to an active rotation or an unintended setting.
+5. Whether metadata is signed and its signature is verified against an appropriate trust anchor.
+6. Whether updates are manual or automatic, and what caching or latency applies.
 
-HTTPS khi tải metadata bảo vệ kênh theo cấu hình TLS, nhưng không thay thế việc biết URL đó thuộc đúng đối tác và đúng mục đích. Tương tự, metadata có chữ ký chỉ hữu ích khi khóa ký metadata đã được thiết lập tin cậy.
+HTTPS when fetching metadata protects the channel per TLS settings, but does not substitute for knowing that the URL belongs to the right partner and purpose. Likewise, signed metadata is only helpful when the metadata-signing key is already established as trusted.
 
-Nhập metadata một lần không có nghĩa khóa mới của đối tác sẽ tự được chấp nhận về sau. Phải biết cơ chế thực tế của cả Keycloak và SP/IdP bên kia.
+Importing metadata once does not mean the partner's new keys will automatically be accepted later. You must know the actual mechanism of both Keycloak and the peer SP/IdP.
 
-## 12. Thuật toán và chính sách tương thích
+## 12. Algorithms and compatibility policy
 
-Chính sách nên chỉ cho phép các thuật toán đang được tổ chức chấp nhận và được cả hai bên triển khai đúng. Thuật toán ký, digest, canonicalization và cơ chế nhận diện khóa đều có thể gây lỗi tương thích.
+Policy should allow only algorithms currently approved by the organization and correctly implemented by both sides. Signing algorithms, digest algorithms, canonicalization, and key identification mechanisms can all cause compatibility failures.
 
-Một nguyên tắc thực hành:
+A practical rule:
 
 ```text
-Đối tác đề xuất thuật toán
-→ kiểm tra chính sách được phép
-→ kiểm tra Keycloak và sản phẩm đối tác hỗ trợ
-→ kiểm thử hai chiều thông điệp cần ký
-→ ghi lại hợp đồng
+Partner proposes algorithm
+→ check allowed policy
+→ check support in Keycloak and partner product
+→ test messages needing signatures in both directions
+→ document contract
 ```
 
-Không hạ xuống thuật toán yếu chỉ vì một cấu hình cũ đang dùng nó hoặc một bài hướng dẫn cũ có ví dụ như vậy. Nếu có ràng buộc hệ thống cũ, cần giải quyết rõ khả năng nâng cấp hoặc phạm vi tích hợp thay vì âm thầm giảm chính sách chung của realm.
+Never downgrade to weak algorithms just because a legacy configuration uses them or an old guide shows them in an example. If legacy system constraints exist, address upgrade plans or integration scope explicitly instead of silently lowering the realm's global policy.
 
-Chữ ký và digest là hai phép kiểm tra khác nhau. Đổi một trường thuật toán không có nghĩa toàn bộ cấu hình mật mã đã thống nhất.
+Signatures and digests are two distinct checks. Changing a single algorithm field does not mean the entire cryptographic configuration is aligned.
 
-## 13. Xoay khóa có kế hoạch
+## 13. Planned key rotation
 
-Xoay khóa là thay đổi đồng thời ở bên phát hành và bên xác minh. Một kế hoạch hợp lý thường có các pha:
+Key rotation requires coordinated changes on both the issuing and verifying sides. A sound plan typically has phases:
 
-### Pha 1: chuẩn bị khóa mới
+### Phase 1: prepare the new key
 
-- Tạo hoặc đưa khóa mới vào hệ thống quản lý khóa được sử dụng.
-- Xác định khóa nào sẽ dùng ký và phạm vi các client/provider chịu ảnh hưởng.
-- Phân phối khóa công khai mới qua kênh tin cậy hoặc metadata theo cơ chế đã thống nhất.
-- Kiểm tra bên nhận đã nạp khóa mới, bao gồm cache và nhiều nút của ứng dụng.
+- Generate or introduce the new key into the key management system in use.
+- Identify which key will sign and the scope of affected clients/providers.
+- Distribute the new public key via trusted channels or metadata per the agreed mechanism.
+- Verify receivers have loaded the new key, including caches and multiple application nodes.
 
-### Pha 2: chuyển sang phát hành bằng khóa mới
+### Phase 2: switch to issuing with the new key
 
-- Chuyển khóa ký theo cấu hình triển khai.
-- Thực hiện các luồng đăng nhập và logout có chữ ký liên quan.
-- Kiểm tra log lỗi và các SP/IdP quan trọng, không chỉ một client thử nghiệm.
+- Switch the signing key per deployment configuration.
+- Execute affected signed login and logout flows.
+- Check error logs and critical SPs/IdPs, not just a single test client.
 
-### Pha 3: kết thúc thời gian chuyển tiếp
+### Phase 3: conclude the transition period
 
-- Giữ khả năng xác minh khóa cũ trong thời gian cần thiết theo vòng đời thông điệp và chính sách.
-- Với khóa giải mã, xem riêng khả năng còn nhận nội dung mã hóa cho khóa cũ trong thời gian chuyển tiếp.
-- Gỡ khóa cũ khi đã đáp ứng điều kiện ngừng sử dụng.
-- Lưu bằng chứng và cập nhật kiểm kê.
+- Keep verifying the old key for as long as needed per message lifecycles and policy.
+- For decryption keys, separately ensure ability to still read content encrypted for the old key during transition.
+- Remove the old key once decommission criteria are met.
+- Archive evidence and update inventory.
 
-Không nhầm “khóa không còn dùng để ký mới” với “khóa công khai cũ phải bị xóa ngay khỏi mọi bên nhận”. Trong trường hợp lộ khóa, quy trình khẩn cấp có thể yêu cầu cắt tin cậy nhanh hơn và chấp nhận tác động dịch vụ; cần đánh giá riêng.
+Do not confuse "a key is no longer used for new signatures" with "the old public key must immediately be deleted from every receiver." In a key compromise event, emergency procedures may require faster trust revocation accepting service impact; evaluate separately.
 
-## 14. Khi nghi ngờ lộ khóa riêng
+## 14. Suspected private key compromise
 
-Khóa riêng ký bị lộ có thể cho phép phát hành thông điệp giả dưới danh tính bên sở hữu khóa nếu bên nhận vẫn tin khóa đó.
+A compromised signing private key can allow forged messages under the key owner's identity if receivers still trust that key.
 
-Ứng phó cần bao gồm:
+Response must include:
 
-- Ngừng sử dụng khóa bị nghi ngờ và tạo khóa thay thế.
-- Cập nhật tin cậy tại các đối tác chịu ảnh hưởng.
-- Đánh giá thông điệp, tài khoản, phiên và quyền có thể đã bị lạm dụng.
-- Xử lý phiên/token theo phạm vi sự cố; đổi khóa không tự xóa mọi phiên ứng dụng đã được tạo trước đó.
-- Xác định nguyên nhân lộ khóa và sửa đường quản lý khóa.
+- Stopping use of the suspected key and generating a replacement key.
+- Updating trust at affected partners.
+- Assessing messages, accounts, sessions, and permissions that may have been abused.
+- Handling sessions/tokens per incident scope; rotating keys does not automatically clear previously created application sessions.
+- Identifying the root cause of compromise and fixing key management paths.
 
-Không gửi khóa riêng trong email, ticket hoặc log để hỗ trợ bên kia xác minh. Một yêu cầu như vậy thể hiện nhầm lẫn về hướng sử dụng khóa và cần được sửa bằng việc phân phối khóa công khai đúng cách.
+Never send private keys in emails, tickets, or logs to help the other party verify. Such a request indicates confusion over key usage direction and must be corrected by distributing the public key properly.
 
-## 15. Ma trận kiểm chứng chữ ký và tin cậy
+## 15. Signature and trust verification matrix
 
-Bảng dưới là kế hoạch kiểm thử, không phải kết quả đã chạy:
+The table below is a test plan, not executed test results:
 
-| Trường hợp | Kết quả cần xác nhận |
+| Case | Outcome to confirm |
 |---|---|
-| Request được ký đúng bằng khóa SP đã đăng ký | Keycloak chấp nhận nếu các điều kiện khác hợp lệ |
-| Thiếu chữ ký khi yêu cầu chữ ký client | Bị từ chối |
-| Request bị sửa sau khi ký | Bị từ chối |
-| Response/assertion được ký bằng khóa IdP không tin cậy | Bị từ chối |
-| Message kèm chứng thư tự chọn trong KeyInfo | Không được tự động chấp nhận như một bên tin cậy mới |
-| Chữ ký đúng nhưng audience sai | Bị từ chối |
-| Chữ ký đúng nhưng assertion hết hạn | Bị từ chối |
-| Chỉ ký response trong khi SP yêu cầu assertion có chữ ký | Không được coi là đáp ứng hợp đồng |
-| Redirect binding bị thay encoding tham số | Phát hiện lỗi xác minh, không chuyển sang bỏ kiểm tra |
-| Khóa mới đã được phân phối | Cả hai phía và các nút liên quan xác minh đúng |
-| Gỡ khóa cũ sau thời gian chuyển tiếp | Không còn chấp nhận thông điệp theo khóa đã bị loại khỏi tin cậy |
-| Logout có chữ ký | Luồng logout tuân thủ chính sách riêng đã thống nhất |
+| Request properly signed with registered SP key | Keycloak accepts if other conditions are valid |
+| Missing signature when client signature is required | Rejected |
+| Request altered after signing | Rejected |
+| Response/assertion signed with untrusted IdP key | Rejected |
+| Message carries self-chosen certificate in `KeyInfo` | Not automatically accepted as a new trusted party |
+| Valid signature but wrong audience | Rejected |
+| Valid signature but expired assertion | Rejected |
+| Response signed only while SP requires signed assertion | Not treated as satisfying the contract |
+| Redirect binding parameter encoding altered | Verification failure caught, not bypassed by disabling checks |
+| New key distributed | Both sides and relevant nodes verify properly |
+| Old key removed after transition period | Messages under removed key are no longer accepted |
+| Signed logout | Logout flow complies with separately agreed policy |
 
-Các thử nghiệm chỉnh sửa hoặc thiếu chữ ký nên thực hiện bằng tài khoản và môi trường thử nghiệm, với dữ liệu được kiểm soát. Không cần ghi nguyên assertion có dữ liệu cá nhân vào báo cáo để chứng minh một lỗi chữ ký.
+Tests involving tampered or missing signatures should use test accounts and test environments with controlled data. There is no need to record raw assertions containing personal data in reports to prove a signature error.
 
-## 16. Chẩn đoán lỗi mà không làm yếu cấu hình
+## 16. Diagnosing errors without weakening configuration
 
-| Triệu chứng | Kiểm tra ưu tiên |
+| Symptom | Priority checks |
 |---|---|
-| Không thấy Signature trong XML request | Request có dùng chữ ký Redirect binding qua query không? |
-| Invalid signature sau khi thay khóa | Bên nhận đã có khóa mới chưa, có cache hoặc nhiều nút chưa cập nhật không? |
-| Chữ ký đúng ở công cụ nhưng sản phẩm từ chối | Có khác chính sách thuật toán, reference, cấu trúc hoặc trust issuer không? |
-| Ký response nhưng SP báo assertion chưa ký | SP yêu cầu chữ ký ở cấp assertion, không chỉ lớp response |
-| Metadata tải được nhưng khóa không được dùng | Kiểm tra cơ chế cập nhật, key usage và cấu hình chọn khóa |
-| Lỗi chỉ qua proxy | Query encoding, URL công khai và thay đổi thông điệp trên đường truyền |
-| Chữ ký hợp lệ nhưng đăng nhập vẫn lỗi | Audience, recipient, request correlation, thời gian và NameID |
+| No `Signature` seen in request XML | Does the request use Redirect binding query signatures? |
+| Invalid signature after key change | Does the receiver have the new key yet; are caches or multiple nodes stale? |
+| Signature valid in a tool yet rejected by product | Are there differences in algorithm policy, references, structure, or issuer trust? |
+| Response signed yet SP reports unsigned assertion | SP requires assertion-level signature, not just response envelope |
+| Metadata loads yet key is not used | Check update mechanism, key usage, and key selection settings |
+| Fails only behind proxy | Query encoding, public URLs, and message modification in transit |
+| Valid signature yet login still fails | Audience, recipient, request correlation, timing, and NameID |
 
-Trong quá trình chẩn đoán, thay đổi từng yếu tố có giả thuyết rõ ràng và giữ bằng chứng trước/sau. Tắt xác minh chữ ký chỉ làm mất một ranh giới tin cậy, không chứng minh đã sửa nguyên nhân tích hợp.
+During diagnosis, change one factor at a time with a clear hypothesis and keep before/after evidence. Disabling signature verification merely removes a trust boundary; it does not prove the integration issue is fixed.
 
-Một cấu hình SAML đáng tin cậy mô tả được cả hai chiều: ai ký bằng khóa nào và bên nào được phép tin khóa đó cho loại thông điệp nào. Ký request, ký response và ký assertion là các quyết định riêng, phải khớp vai trò Keycloak, binding, hợp đồng của đối tác và vòng đời quản lý khóa.
+A trustworthy SAML configuration documents both directions: who signs with which key, and who is allowed to trust that key for which message types. Signing requests, signing responses, and signing assertions are distinct decisions that must align with Keycloak's role, bindings, partner contracts, and key management lifecycles.

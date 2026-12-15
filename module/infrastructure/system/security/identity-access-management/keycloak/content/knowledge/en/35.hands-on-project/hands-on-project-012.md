@@ -1,78 +1,78 @@
-# Triển khai sau reverse proxy với TLS và giám sát
+# Deploying Behind a Reverse Proxy with TLS and Monitoring
 
-Bài thực hành này dựng Keycloak phía sau Nginx, kết thúc TLS tại reverse proxy, sử dụng PostgreSQL và thu thập metrics bằng Prometheus. Bạn sẽ kiểm tra hostname công khai, ranh giới tin cậy của forwarded headers, đường quản trị và các tín hiệu vận hành khi một thành phần gặp lỗi.
+This hands-on lab deploys Keycloak behind Nginx, terminates TLS at the reverse proxy, connects PostgreSQL, and scrapes metrics with Prometheus. You will verify the public hostname, forwarded-header trust boundaries, administrative paths, and operational signals when a component fails.
 
-Kết quả cần đạt là một đường đăng nhập HTTPS hoạt động với issuer nhất quán và một hệ thống quan sát giúp phân biệt lỗi proxy, lỗi Keycloak, lỗi database và lỗi xác thực. Ví dụ không phụ thuộc Java hay Spring Security.
+The goal is a working HTTPS login path with a consistent issuer and an observability stack capable of distinguishing proxy failures, Keycloak failures, database failures, and authentication failures. Examples are independent of Java and Spring Security.
 
-## 1. Kiến trúc và giới hạn của lab
+## 1. Lab Architecture and Boundaries
 
 ```mermaid
 flowchart LR
-    U[Trình duyệt] -->|HTTPS 443| N[Nginx]
-    N -->|HTTP nội bộ 8080| K[Keycloak]
-    K -->|Kết nối database nội bộ| D[PostgreSQL]
-    P[Prometheus] -->|HTTP nội bộ 9000 /metrics| K
-    T[Công cụ chẩn đoán nội bộ] -->|9000 /health/ready| K
+    U[Browser] -->|HTTPS 443| N[Nginx]
+    N -->|Internal HTTP 8080| K[Keycloak]
+    K -->|Internal DB connection| D[PostgreSQL]
+    P[Prometheus] -->|Internal HTTP 9000 /metrics| K
+    T[Internal diagnostic tool] -->|9000 /health/ready| K
 ```
 
-Quy ước:
+Conventions:
 
-| Thành phần | Địa chỉ hoặc vai trò |
+| Component | Address or Role |
 |---|---|
-| Hostname đăng nhập | `sso.lab.example` |
-| URL công khai | `https://sso.lab.example` |
-| Realm thử nghiệm | `ops-lab` |
-| Keycloak HTTP | Chỉ trong mạng container, cổng 8080 |
-| Management interface | Chỉ trong mạng giám sát, cổng 9000 |
-| Prometheus UI | `http://127.0.0.1:9090` trên máy lab |
-| Database | Không publish cổng ra host |
+| Login hostname | `sso.lab.example` |
+| Public URL | `https://sso.lab.example` |
+| Test realm | `ops-lab` |
+| Keycloak HTTP | Container network only, port 8080 |
+| Management interface | Monitoring network only, port 9000 |
+| Prometheus UI | `http://127.0.0.1:9090` on lab machine |
+| Database | No ports published to host |
 
-Đây là lab một nút trên máy cá nhân. Nó không cung cấp tính sẵn sàng cao và chưa thay thế thiết kế backup, quản lý khóa hoặc vận hành production. TLS chỉ bảo vệ đoạn từ trình duyệt tới Nginx; đoạn từ proxy tới Keycloak dùng HTTP trong mạng lab. Nếu mạng nội bộ không đáp ứng yêu cầu tin cậy, phải thiết kế TLS cho đoạn đó thay vì gọi đây là mã hóa đầu cuối.
+This is a single-node lab on a personal machine. It provides neither high availability nor a replacement for production backup, key management, or operational design. TLS protects only the segment from browser to Nginx; the proxy-to-Keycloak hop uses HTTP inside the lab network. If an internal network fails trust requirements, design TLS for that hop too rather than calling this end-to-end encryption.
 
-## 2. Những điều phải nhất quán
+## 2. What Must Stay Consistent
 
-### 2.1. Hostname và issuer
+### 2.1. Hostname and Issuer
 
-Keycloak phải biết URL mà người dùng và ứng dụng thực sự sử dụng. Trong bài, issuer của realm là:
+Keycloak must know the exact URL used by users and applications. In this lab, the realm issuer is:
 
 ```text
 https://sso.lab.example/realms/ops-lab
 ```
 
-Nó không được biến thành `http://keycloak:8080/...`, đổi qua `localhost` hoặc phụ thuộc vào một header Host tùy ý từ người gọi. Ứng dụng kiểm tra issuer chính xác, nên thay đổi hostname không có kế hoạch có thể làm mọi token bị từ chối.
+It must never turn into `http://keycloak:8080/...`, switch to `localhost`, or depend on an arbitrary `Host` header from callers. Applications enforce exact issuer matching, so unplanned hostname drift can cause all tokens to be rejected.
 
-### 2.2. Forwarded headers là dữ liệu có ranh giới tin cậy
+### 2.2. Forwarded Headers Have a Trust Boundary
 
-Proxy cần thông báo rằng người dùng đã vào bằng HTTPS, dù backend nhận HTTP. Nhưng các header như `X-Forwarded-Proto` và `X-Forwarded-For` cũng có thể do người gọi tự gửi.
+The proxy must inform Keycloak that the user arrived over HTTPS even though the backend receives HTTP. Yet headers like `X-Forwarded-Proto` and `X-Forwarded-For` can also be forged by callers.
 
-Bài dùng ba lớp kiểm soát:
+The lab applies three layers of control:
 
-1. Nginx ghi đè các forwarded header liên quan theo cấu hình của chính nó.
-2. Keycloak chỉ tin forwarded headers từ địa chỉ proxy được chỉ định.
-3. Không publish cổng HTTP và management của Keycloak ra host.
+1. Nginx overwrites relevant forwarded headers from its own configuration.
+2. Keycloak trusts forwarded headers strictly from the designated proxy IP address.
+3. Neither Keycloak's HTTP port nor its management port is published to the host.
 
-Không dùng `$proxy_add_x_forwarded_for` một cách mặc định trong mô hình chỉ có một proxy nếu bạn chưa xử lý chuỗi header không tin cậy. Trong bài, Nginx thay giá trị bằng địa chỉ nguồn mà nó quan sát được.
+Do not use `$proxy_add_x_forwarded_for` blindly in a single-proxy setup if untrusted upstream chains are unhandled. Here, Nginx replaces the value with the source address it directly observes.
 
-### 2.3. Management interface không phải Admin Console
+### 2.3. Management Interface Is Not the Admin Console
 
-Admin Console và Admin REST API thuộc đường ứng dụng quản trị của Keycloak. Management interface phục vụ các endpoint như health và metrics theo cấu hình của phiên bản. Không giả định mở cổng 9000 sẽ tạo một đường đăng nhập quản trị an toàn.
+Admin Console and Admin REST API belong to Keycloak's administrative application path. The management interface serves operational endpoints like health and metrics per version configuration. Never assume opening port 9000 creates a secure admin login path.
 
-Không publish management endpoint ra Internet. Thông tin health và metrics cũng có thể tiết lộ trạng thái, cấu trúc và hoạt động hệ thống.
+Never publish management endpoints to the Internet. Health and metrics payloads can expose internal state, architecture, and operational activity.
 
-## 3. Chuẩn bị phiên bản, tên miền và thư mục
+## 3. Preparing Versions, Domain Name, and Directory Structure
 
-Cần Docker có Compose, OpenSSL, trình duyệt và công cụ HTTP. Chọn tag phiên bản cụ thể cho từng image, kiểm tra tương thích Keycloak với PostgreSQL và ghi lại các phiên bản đã dùng.
+You need Docker with Compose, OpenSSL, a browser, and HTTP tooling. Pin specific version tags for every image, verify Keycloak-PostgreSQL compatibility, and record all used versions.
 
-Ví dụ cấu hình dưới giả định phiên bản Keycloak hỗ trợ:
+The sample config below assumes your Keycloak version supports:
 
-- Hostname theo URL đầy đủ.
-- `proxy-headers` và giới hạn `proxy-trusted-addresses`.
-- Health và metrics trên management interface cổng 9000.
-- Các biến bootstrap admin tương ứng.
+- Full URL hostname configuration.
+- `proxy-headers` and `proxy-trusted-addresses` restrictions.
+- Health and metrics on management interface port 9000.
+- Matching bootstrap admin environment variables.
 
-Nếu phiên bản đã chọn có cấu hình khác, đối chiếu tài liệu của đúng phiên bản trước khi chạy. Không thay một tùy chọn không được nhận diện bằng cách bỏ ranh giới tin cậy hoặc quay về các biến proxy cũ theo suy đoán.
+If your selected version uses different options, consult documentation for that exact release before running. Never work around an unrecognized flag by dropping trust boundaries or guessing legacy proxy variables.
 
-Cấu trúc dự án:
+Project structure:
 
 ```text
 keycloak-proxy-lab/
@@ -92,31 +92,31 @@ keycloak-proxy-lab/
     alerts.yml
 ```
 
-Không đưa `.env` và private key vào kho mã. Nếu cần lưu cấu hình mẫu, chỉ lưu tên biến và giá trị giữ chỗ.
+Never commit `.env` or private keys to source repositories. When saving example configs, store only variable names and placeholders.
 
-Trên máy lab, cấu hình phân giải `sso.lab.example` thành `127.0.0.1`, chẳng hạn bằng tệp hosts theo hệ điều hành. Chỉ thêm dòng có phạm vi lab; không thay DNS hoặc hosts của hệ thống sản xuất.
+On the lab machine, resolve `sso.lab.example` to `127.0.0.1`, e.g., via the OS hosts file. Add only lab-scoped entries; never alter production DNS or hosts configs.
 
-Subnet Docker trong ví dụ là `172.30.101.0/24`. Kiểm tra nó không xung đột với VPN, mạng công ty hoặc mạng Docker hiện có. Nếu đổi subnet, phải đổi đồng bộ địa chỉ proxy và cấu hình trusted addresses.
+The Docker subnet in the example is `172.30.101.0/24`. Verify it does not collide with VPNs, corporate networks, or existing Docker networks. If changing the subnet, update the proxy IP and trusted addresses configuration synchronously.
 
-## 4. Tạo CA và chứng chỉ thử nghiệm
+## 4. Generating the Lab CA and Test Certificate
 
-Bài dùng CA riêng của lab, có thời hạn ngắn. Trong môi trường thật, dùng hệ thống cấp và gia hạn chứng chỉ được tổ chức quản lý.
+This lab uses a short-lived private lab CA. In real environments, use an organization-managed certificate issuance and renewal service.
 
-Tạo thư mục `tls`, rồi dùng OpenSSL. Các lệnh một dòng dưới đây dùng được trong môi trường có OpenSSL tương ứng.
+Create the `tls` directory, then run OpenSSL. The single-line commands below run in environments with compatible OpenSSL.
 
-Tạo CA; lệnh yêu cầu passphrase để bảo vệ private key CA:
+Create the CA; the command prompts for a passphrase protecting the CA private key:
 
 ```text
 openssl req -x509 -newkey rsa:3072 -sha256 -days 14 -keyout tls/lab-ca.key -out tls/lab-ca.crt -subj "/CN=Keycloak Lab CA" -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign"
 ```
 
-Tạo private key và CSR cho proxy:
+Create the private key and CSR for the proxy:
 
 ```text
 openssl req -new -newkey rsa:3072 -nodes -keyout tls/sso.key -out tls/sso.csr -subj "/CN=sso.lab.example"
 ```
 
-Tạo `tls/sso.ext`:
+Create `tls/sso.ext`:
 
 ```ini
 basicConstraints=critical,CA:FALSE
@@ -125,19 +125,19 @@ extendedKeyUsage=serverAuth
 subjectAltName=DNS:sso.lab.example
 ```
 
-Ký chứng chỉ:
+Sign the certificate:
 
 ```text
 openssl x509 -req -in tls/sso.csr -CA tls/lab-ca.crt -CAkey tls/lab-ca.key -CAcreateserial -days 7 -sha256 -extfile tls/sso.ext -out tls/sso.crt
 ```
 
-Chỉ proxy được đọc `sso.key`. Không mount private key của CA vào container. Thiết lập quyền file hoặc ACL phù hợp trên máy lab; bind mount read-only chỉ ngăn ghi từ container, không thay thế quyền truy cập ở host.
+Only the proxy may read `sso.key`. Never mount the CA private key into any container. Set appropriate file permissions or ACLs on the lab host; read-only bind mounts prevent container writes but do not replace host access controls.
 
-Để trình duyệt kiểm tra HTTPS mà không bỏ qua cảnh báo, thêm CA lab vào kho tin cậy phù hợp với chính sách máy thử nghiệm. Ghi nhận việc thêm và gỡ CA khi kết thúc. Với curl, bài dùng `--cacert`, không dùng tùy chọn bỏ kiểm tra chứng chỉ.
+For browsers to validate HTTPS without bypassing warnings, import the lab CA into an appropriate trust store per lab machine policy. Document adding and removing the CA when finished. With curl, the lab uses `--cacert` rather than skipping certificate verification.
 
-## 5. Cấu hình Nginx
+## 5. Configuring Nginx
 
-Tạo `proxy/nginx.conf`:
+Create `proxy/nginx.conf`:
 
 ```nginx
 events {}
@@ -145,7 +145,7 @@ events {}
 http {
     server_tokens off;
 
-    # Không ghi query string vào access log: callback có thể chứa code.
+    # Never log query strings in access logs: callbacks may contain codes.
     log_format lab '$remote_addr [$time_local] '
                    '"$request_method $uri $server_protocol" '
                    '$status $body_bytes_sent $request_time';
@@ -183,7 +183,7 @@ http {
         ssl_certificate_key /etc/nginx/tls/sso.key;
         ssl_protocols TLSv1.2 TLSv1.3;
 
-        # Thời hạn ngắn cho lab; không tự bật preload/includeSubDomains.
+        # Short max-age for lab; do not enable preload/includeSubDomains automatically.
         add_header Strict-Transport-Security "max-age=300" always;
 
         location = /metrics {
@@ -205,7 +205,7 @@ http {
             proxy_set_header X-Forwarded-For $remote_addr;
             proxy_set_header X-Real-IP $remote_addr;
 
-            # Bài chỉ dùng xforwarded, không dùng prefix hoặc Forwarded.
+            # Lab uses xforwarded only, not prefix or Forwarded.
             proxy_set_header Forwarded "";
             proxy_set_header X-Forwarded-Prefix "";
 
@@ -216,36 +216,36 @@ http {
 }
 ```
 
-Ví dụ giả định Nginx hỗ trợ `ssl_reject_handshake`. Cấu hình một hostname cố định giúp tránh chuyển hướng đến Host tùy ý. Nếu sau này đặt thêm load balancer trước Nginx, cần thiết kế lại nguồn IP tin cậy và chuỗi proxy; không chỉ đổi sang đọc một header do mọi client có thể tự gửi.
+This example assumes Nginx supports `ssl_reject_handshake`. Pinning a fixed hostname prevents redirects to arbitrary `Host` headers. If placing an additional load balancer in front of Nginx later, redesign trusted IP sources and proxy chains rather than blindly trusting a header any client can spoof.
 
-Log format trên loại query khỏi access log, nhưng error log và các lớp quan sát khác vẫn có thể chứa URL hoặc dữ liệu nhạy cảm trong tình huống lỗi. Cần áp dụng lọc, giới hạn quyền, thời gian lưu và kiểm tra nội dung trước khi chia sẻ.
+The log format strips query strings from access logs, yet error logs and other observability layers can still capture URLs or sensitive details on failure. Apply filtering, access controls, retention limits, and content checks before sharing.
 
-Nginx trong ví dụ phân giải upstream khi nạp cấu hình. Nếu container Keycloak được tạo lại với IP khác, cần reload proxy hoặc triển khai cơ chế phân giải động đã được kiểm thử. Không nhầm lỗi DNS upstream cũ với lỗi hostname issuer của Keycloak.
+Nginx in this example resolves upstream names when loading config. If the Keycloak container is recreated with a new IP, reload the proxy or implement a tested dynamic resolution strategy. Never confuse stale upstream DNS errors with Keycloak issuer hostname misconfiguration.
 
-## 6. Cấu hình Compose
+## 6. Configuring Compose
 
-Tạo `.env`, thay toàn bộ giá trị giữ chỗ trước khi chạy:
+Create `.env`, replacing all placeholders before running:
 
 ```dotenv
-KEYCLOAK_VERSION=TAG_CU_THE_DA_KIEM_THU
-POSTGRES_VERSION=TAG_CU_THE_TUONG_THICH
-NGINX_VERSION=TAG_CU_THE_DA_KIEM_THU
-PROMETHEUS_VERSION=TAG_CU_THE_DA_KIEM_THU
-CURL_VERSION=TAG_CU_THE_DA_KIEM_THU
-KEYCLOAK_DB_PASSWORD=MAT_KHAU_DB_NGAU_NHIEN
-KEYCLOAK_BOOTSTRAP_PASSWORD=MAT_KHAU_QUAN_TRI_LAB_NGAU_NHIEN
+KEYCLOAK_VERSION=SPECIFIC_TESTED_TAG
+POSTGRES_VERSION=COMPATIBLE_SPECIFIC_TAG
+NGINX_VERSION=SPECIFIC_TESTED_TAG
+PROMETHEUS_VERSION=SPECIFIC_TESTED_TAG
+CURL_VERSION=SPECIFIC_TESTED_TAG
+KEYCLOAK_DB_PASSWORD=RANDOM_DB_PASSWORD
+KEYCLOAK_BOOTSTRAP_PASSWORD=RANDOM_LAB_ADMIN_PASSWORD
 ```
 
-Tạo `compose.yml`:
+Create `compose.yml`:
 
 ```yaml
 services:
   database:
-    image: postgres:${POSTGRES_VERSION:?can_dat_phien_ban}
+    image: postgres:${POSTGRES_VERSION:?must_set_version}
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
-      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?can_dat_mat_khau_db}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?must_set_db_password}
       PGDATA: /var/lib/postgresql/lab-data
     volumes:
       - database-data:/var/lib/postgresql
@@ -258,15 +258,15 @@ services:
       retries: 20
 
   keycloak:
-    image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION:?can_dat_phien_ban}
+    image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION:?must_set_version}
     command: ["start"]
     environment:
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://database:5432/keycloak
       KC_DB_USERNAME: keycloak
-      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?can_dat_mat_khau_db}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?must_set_db_password}
       KC_BOOTSTRAP_ADMIN_USERNAME: lab-admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_BOOTSTRAP_PASSWORD:?can_dat_mat_khau_admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_BOOTSTRAP_PASSWORD:?must_set_admin_password}
       KC_HOSTNAME: https://sso.lab.example
       KC_HTTP_ENABLED: "true"
       KC_PROXY_HEADERS: xforwarded
@@ -282,7 +282,7 @@ services:
       - monitoring
 
   proxy:
-    image: nginx:${NGINX_VERSION:?can_dat_phien_ban}
+    image: nginx:${NGINX_VERSION:?must_set_version}
     ports:
       - "127.0.0.1:80:80"
       - "127.0.0.1:443:443"
@@ -298,7 +298,7 @@ services:
         ipv4_address: 172.30.101.10
 
   prometheus:
-    image: prom/prometheus:${PROMETHEUS_VERSION:?can_dat_phien_ban}
+    image: prom/prometheus:${PROMETHEUS_VERSION:?must_set_version}
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -312,7 +312,7 @@ services:
       - monitoring
 
   diagnostic:
-    image: curlimages/curl:${CURL_VERSION:?can_dat_phien_ban}
+    image: curlimages/curl:${CURL_VERSION:?must_set_version}
     profiles: ["tools"]
     entrypoint: ["curl"]
     networks:
@@ -335,17 +335,17 @@ volumes:
   prometheus-data:
 ```
 
-`PGDATA` được đặt rõ để không phụ thuộc đường dẫn mặc định của từng major image PostgreSQL. Vẫn cần xác nhận quyền volume và cách khởi tạo theo image đã chọn trước khi sử dụng dữ liệu có giá trị.
+`PGDATA` is set explicitly so it does not depend on default paths across major PostgreSQL image releases. Still verify volume permissions and initialization behavior for your selected image before storing valuable data.
 
-Keycloak dùng `start` và chưa dùng `--optimized` trong lab. Một số cấu hình như health hoặc metrics có yêu cầu tại bước build của bản phân phối; khi tạo image tối ưu cho production, phải đưa chúng vào đúng bước build và kiểm tra lại kết quả. Không giả định thêm biến runtime sẽ thay đổi được mọi tùy chọn đã cố định trong image.
+Keycloak uses `start` without `--optimized` in this lab. Certain settings like health or metrics have build-time requirements in distributed builds; when building an optimized production image, bake them into the build step and re-verify. Never assume adding runtime variables alters options baked at image build time.
 
-Mạng Compose là ranh giới kết nối cơ bản, không phải firewall theo từng cổng. Những container cùng một mạng với Keycloak có thể tiếp cận các cổng đang lắng nghe nếu không có kiểm soát bổ sung. Cấu hình trusted addresses giới hạn nguồn header được tin, còn việc hạn chế kết nối từng cổng trong triển khai thật cần chính sách mạng hoặc firewall phù hợp.
+Compose networks provide basic connectivity boundaries, not per-port firewalls. Containers sharing a network with Keycloak can reach listening ports unless restricted further. `proxy-trusted-addresses` constrains trusted header sources, whereas restricting port-level access in production requires network policies or firewalls.
 
-Không chạy `docker compose config` rồi chia sẻ nguyên đầu ra, vì các giá trị môi trường có thể đã được nội suy thành secret. Trước khi thu thập bằng chứng, lọc thông tin nhạy cảm.
+Never run `docker compose config` and share raw output, as environment variables may interpolate into secrets. Redact sensitive information before collecting evidence.
 
-## 7. Cấu hình Prometheus và cảnh báo
+## 7. Configuring Prometheus and Alerts
 
-Tạo `monitoring/prometheus.yml`:
+Create `monitoring/prometheus.yml`:
 
 ```yaml
 global:
@@ -364,7 +364,7 @@ scrape_configs:
           - keycloak:9000
 ```
 
-Tạo `monitoring/alerts.yml`:
+Create `monitoring/alerts.yml`:
 
 ```yaml
 groups:
@@ -376,48 +376,48 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Prometheus không scrape được Keycloak"
-          description: "Kiểm tra tiến trình, DNS, mạng và management endpoint."
+          summary: "Prometheus cannot scrape Keycloak"
+          description: "Check process, DNS, network, and management endpoint."
 ```
 
-Cảnh báo này có nghĩa endpoint metrics không scrape được; nó không khẳng định nguyên nhân là Keycloak đã dừng. Nó cũng không chứng minh đăng nhập hoạt động khi `up = 1`.
+This alert means the metrics endpoint could not be scraped; it does not prove Keycloak has stopped. Nor does `up = 1` prove logins are working.
 
-Trong lab, xem trạng thái cảnh báo tại Prometheus. Cấu hình trên chưa nối Alertmanager hoặc receiver, nên trạng thái firing không tự gửi email hay chat cho người trực.
+In the lab, inspect alert state inside Prometheus. This config connects neither Alertmanager nor receivers, so firing alerts do not send emails or chat messages automatically.
 
-## 8. Khởi động và kiểm tra HTTPS
+## 8. Starting Up and Verifying HTTPS
 
-Từ thư mục dự án:
+From the project directory:
 
 ```powershell
 docker compose up -d
 docker compose ps
 ```
 
-Ở lần khởi động đầu, database và Keycloak cần thời gian khởi tạo. Một phản hồi `502` ngắn lúc upstream chưa sẵn sàng phải được phân biệt với lỗi cấu hình kéo dài.
+On first startup, the database and Keycloak require initialization time. Distinguish a brief `502` while the upstream initializes from a persistent misconfiguration.
 
-Kiểm tra cấu hình Nginx:
+Validate Nginx syntax:
 
 ```powershell
 docker compose exec proxy nginx -t
 ```
 
-Sau khi sửa cấu hình và kiểm tra thành công, reload:
+After editing and validating config, reload:
 
 ```powershell
 docker compose exec proxy nginx -s reload
 ```
 
-Kiểm tra chứng chỉ bằng CA của lab:
+Verify the certificate against the lab CA:
 
 ```powershell
 curl.exe --cacert .\tls\lab-ca.crt -I https://sso.lab.example/
 ```
 
-Mở `https://sso.lab.example` trong trình duyệt đã tin CA. Đăng nhập Admin Console bằng tài khoản bootstrap, tạo realm `ops-lab` và một người dùng thử. Những biến bootstrap không phải cơ chế đặt lại mật khẩu cho database đã có quản trị viên.
+Open `https://sso.lab.example` in a browser trusting the CA. Sign in to the Admin Console with the bootstrap account, create realm `ops-lab`, and create a test user. Bootstrap variables are not a password-reset mechanism for a database that already contains an administrator.
 
-Tạo client ứng dụng kiểm thử với Authorization Code + PKCE, redirect URI và web origin chính xác. Thực hiện đăng nhập, đổi code, gọi API đại diện và đăng xuất qua hostname HTTPS đã cấu hình. Không dùng việc mở được trang chủ làm bằng chứng luồng OIDC đã hoàn tất.
+Create a test application client with Authorization Code + PKCE, exact redirect URI, and web origin. Execute login, code exchange, representative API call, and logout over the configured HTTPS hostname. Do not treat opening the homepage as proof the OIDC flow completed.
 
-## 9. Kiểm tra discovery, redirect và forwarded headers
+## 9. Verifying Discovery, Redirects, and Forwarded Headers
 
 ### 9.1. Discovery
 
@@ -425,71 +425,71 @@ Tạo client ứng dụng kiểm thử với Authorization Code + PKCE, redirect
 curl.exe --cacert .\tls\lab-ca.crt https://sso.lab.example/realms/ops-lab/.well-known/openid-configuration
 ```
 
-Kiểm tra trường `issuer` và các endpoint giao thức đều dùng hostname và scheme dự kiến. Không được có tên container hoặc cổng backend lộ vào URL dùng bởi ứng dụng.
+Confirm `issuer` and all protocol endpoints use the expected hostname and scheme. Neither container names nor backend ports may leak into URLs consumed by applications.
 
-### 9.2. Thử header giả mạo
+### 9.2. Testing Spoofed Headers
 
 ```powershell
 curl.exe --cacert .\tls\lab-ca.crt -H "X-Forwarded-Proto: http" -H "X-Forwarded-Host: attacker.example" -H "X-Forwarded-For: 203.0.113.77" https://sso.lab.example/realms/ops-lab/.well-known/openid-configuration
 ```
 
-Kết quả vẫn phải có issuer `https://sso.lab.example/realms/ops-lab`. Với một luồng đăng nhập lab có ghi sự kiện phù hợp, đối chiếu địa chỉ nguồn được ghi nhận để chứng minh giá trị giả mạo không được dùng như IP client tin cậy.
+The output must still report issuer `https://sso.lab.example/realms/ops-lab`. With a lab login flow emitting appropriate events, inspect the recorded source IP to prove spoofed values are never accepted as trusted client IPs.
 
-Trong Docker trên desktop, địa chỉ nguồn Nginx nhìn thấy có thể là một địa chỉ NAT hoặc gateway, không phải nguyên vẹn IP trình duyệt. Điều cần kiểm chứng là header do người gọi tự khai không làm thay đổi nguồn tin cậy, và kiến trúc thật có phương án truyền IP đúng từ các proxy đã được tin cậy.
+In desktop Docker environments, the source address seen by Nginx may be a NAT or gateway address rather than the literal browser IP. What matters is verifying caller-supplied headers cannot alter trusted sources, and that real architectures accurately propagate IPs from trusted proxies.
 
-### 9.3. Đường không được công khai
+### 9.3. Paths That Must Not Be Exposed Publicly
 
 ```powershell
 curl.exe --cacert .\tls\lab-ca.crt -i https://sso.lab.example/metrics
 curl.exe --cacert .\tls\lab-ca.crt -i https://sso.lab.example/health/ready
 ```
 
-Kết quả mong đợi ở proxy là `404`. Kiểm tra thêm Compose không publish cổng 8080, 9000 hoặc database. Điều này không thay thế kiểm tra firewall từ một máy khác khi triển khai lên hạ tầng dùng chung.
+Expected proxy response is `404`. Confirm further that Compose does not publish ports 8080, 9000, or database ports. This does not replace firewall testing from a separate host when deploying to shared infrastructure.
 
-Lab bind cổng host về `127.0.0.1`, nên Admin Console chỉ đi qua đường cục bộ. Khi chuyển sang môi trường có người dùng từ xa, cần thiết kế riêng truy cập `/admin`, VPN hoặc ingress quản trị và giới hạn Admin REST API theo yêu cầu, không chỉ đổi bind address thành mọi interface rồi giữ nguyên giả định của lab.
+The lab binds host ports to `127.0.0.1`, keeping the Admin Console local. When deploying for remote users, design dedicated `/admin` access controls, VPN or admin ingress, and Admin REST API restrictions rather than changing bind addresses to all interfaces while keeping lab assumptions.
 
-## 10. Kiểm tra health và metrics qua đường nội bộ
+## 10. Checking Health and Metrics Internally
 
-Image Keycloak không nhất thiết có sẵn curl hoặc shell đầy đủ. Dùng service diagnostic riêng thay vì cài công cụ vào container đang phục vụ xác thực.
+Keycloak images do not necessarily ship curl or full shells. Use the separate diagnostic service rather than installing tools inside authentication containers.
 
-Kiểm tra readiness:
+Check readiness:
 
 ```powershell
 docker compose --profile tools run --rm --no-deps diagnostic --fail --silent --show-error http://keycloak:9000/health/ready
 ```
 
-Kiểm tra metrics:
+Check metrics:
 
 ```powershell
 docker compose --profile tools run --rm --no-deps diagnostic --fail --silent --show-error http://keycloak:9000/metrics
 ```
 
-Các đường dẫn và scheme trên giả định management interface HTTP của cấu hình lab. Nếu bật HTTPS ở management hoặc thay relative path, phải cập nhật probe và scrape config tương ứng.
+These paths and schemes assume the lab's HTTP management interface. If enabling HTTPS on management or changing relative paths, update probes and scrape configs to match.
 
-Phân biệt các tín hiệu:
+Distinguishing signals:
 
-| Tín hiệu | Nó cho biết điều gì? | Chưa chứng minh điều gì? |
+| Signal | What It Tells You | What It Does Not Prove |
 |---|---|---|
-| Tiến trình/container đang chạy | Tiến trình chưa kết thúc | Dịch vụ sẵn sàng nhận đăng nhập |
-| Liveness | Tiến trình đáp ứng kiểm tra sống theo cấu hình | Database và IdP bên ngoài hoạt động đầy đủ |
-| Readiness | Các điều kiện sẵn sàng được health checks hiện tại kiểm tra đạt | Mọi luồng người dùng đều thành công |
-| Metrics `up = 1` | Prometheus scrape endpoint thành công | Luồng đăng nhập qua Nginx hoàn tất |
-| Discovery HTTPS thành công | Đường TLS và endpoint discovery hoạt động | Credential, MFA, federation hoặc callback của app đúng |
-| Kiểm thử OIDC đầu cuối | Một luồng ứng dụng đại diện hoạt động | Tất cả tenant, IdP và client đều hoạt động |
+| Process/container running | Process has not exited | Service is ready to serve logins |
+| Liveness | Process responds to liveness check | Database and external IdPs are healthy |
+| Readiness | Readiness conditions currently checked pass | All user flows succeed |
+| Metrics `up = 1` | Prometheus scraped the endpoint | Logins through Nginx succeed |
+| HTTPS discovery succeeds | TLS path and discovery endpoint work | Credentials, MFA, federation, or app callbacks work |
+| End-to-end OIDC test | One representative app flow works | Every tenant, IdP, and client works |
 
-Nếu chỉ dùng liveness để restart, cần tránh biến lỗi phụ thuộc ngắn hạn thành vòng restart hàng loạt. Readiness thường quyết định có đưa nút vào nhận traffic hay không; chính sách cụ thể cần phù hợp môi trường triển khai.
+When using liveness for restarts, avoid turning transient dependency glitches into cascading restart loops. Readiness normally controls whether a node receives traffic; align specific thresholds with deployment requirements.
 
-## 11. Quan sát bằng PromQL
+## 11. Observing with PromQL
 
-Mở `http://127.0.0.1:9090`, xem Targets và chạy:
+Open `http://127.0.0.1:9090`, view Targets, and run:
 
 ```promql
 up{job="keycloak"}
 ```
 
-Giá trị mong đợi là `1` khi endpoint metrics được scrape thành công.
+Expected value is `1` while the metrics endpoint scrapes cleanly.
 
-Các series do Prometheus tạo giúp kiểm tra chính đường scrape:
+Prometheus-generated series help verify the scrape pipeline itself:
 
 ```promql
 scrape_duration_seconds{job="keycloak"}
@@ -499,9 +499,9 @@ scrape_duration_seconds{job="keycloak"}
 scrape_samples_scraped{job="keycloak"}
 ```
 
-Sau đó xem metrics thật được phiên bản Keycloak xuất ra. Xác nhận tên, nhãn và đơn vị trước khi xây dashboard về HTTP, database pool, bộ nhớ hoặc sự kiện đăng nhập. Không chép một biểu thức có tên metric từ phiên bản khác rồi coi biểu đồ trống là “không có lỗi”.
+Next, inspect actual metrics emitted by your Keycloak version. Verify metric names, labels, and units before building dashboards for HTTP, database pools, memory, or login events. Never copy a metric expression from another release and assume an empty chart means "zero errors."
 
-Ví dụ, chỉ khi đã xác nhận tồn tại histogram `http_server_requests_seconds_bucket` với nhãn phù hợp, mới dùng biểu thức dạng:
+For example, only after confirming the histogram `http_server_requests_seconds_bucket` and its labels exist should you run expressions such as:
 
 ```promql
 histogram_quantile(
@@ -512,100 +512,100 @@ histogram_quantile(
 )
 ```
 
-Histogram không tồn tại hoặc không được bật thì biểu thức không đưa ra độ trễ hợp lệ. Cũng cần xét số mẫu và tách route khi muốn diễn giải một luồng đăng nhập cụ thể.
+If the histogram does not exist or is disabled, the expression yields no valid latency. Also check sample counts and split by route when interpreting specific login flows.
 
-Không thêm username, email, token hoặc ID phiên làm nhãn metric. Những nhãn này có thể lộ dữ liệu cá nhân và tạo số lượng chuỗi thời gian rất lớn. Dùng log sự kiện và cơ chế truy vết có quyền truy cập phù hợp khi cần điều tra theo danh tính.
+Never add usernames, emails, tokens, or session IDs as metric labels. Such labels expose PII and create high-cardinality time series explosions. Use properly access-controlled event logs and tracing when investigating specific identities.
 
-## 12. Thử lỗi để xác nhận giám sát hoạt động
+## 12. Fault Injection to Verify Monitoring Works
 
-Mỗi thí nghiệm chỉ thực hiện trên lab, ghi thời điểm, tác động mong đợi và bước phục hồi.
+Execute each experiment strictly on the lab, recording timestamps, expected impact, and recovery steps.
 
-### 12.1. Dừng Keycloak
+### 12.1. Stopping Keycloak
 
 ```powershell
 docker compose stop keycloak
 ```
 
-Quan sát:
+Observations:
 
-- Đường ứng dụng qua Nginx không hoàn tất bình thường, thường trả lỗi upstream.
-- Readiness probe nội bộ không lấy được kết quả thành công.
-- Sau một hoặc vài chu kỳ scrape, `up{job="keycloak"}` thành `0`.
-- Cảnh báo chuyển qua pending rồi firing sau khoảng `for` và lịch đánh giá tương ứng.
+- Application path via Nginx fails to complete, typically returning an upstream error.
+- Internal readiness probe fails.
+- After one or more scrape intervals, `up{job="keycloak"}` drops to `0`.
+- Alert transitions to pending and then firing after the `for` window and evaluation interval.
 
-Khởi động lại:
+Restart:
 
 ```powershell
 docker compose start keycloak
 ```
 
-Chờ readiness đạt, target trở lại `up = 1`, cảnh báo hết điều kiện và kiểm thử lại đăng nhập. Trạng thái container `running` chưa đủ để kết thúc thí nghiệm.
+Wait for readiness, target returning to `up = 1`, alert clearing, and re-test login. Container status `running` alone does not conclude recovery.
 
-### 12.2. Dừng database
+### 12.2. Stopping the Database
 
 ```powershell
 docker compose stop database
 ```
 
-Kiểm tra readiness, log lỗi kết nối và luồng đăng nhập cần dữ liệu. Trong cấu hình có health checks database tương ứng, readiness phải phản ánh tình trạng không sẵn sàng khi phụ thuộc bị mất theo cơ chế và timeout thực tế.
+Inspect readiness, connection error logs, and login flows requiring database state. When configured with matching database health checks, readiness must reflect unavailability per real driver and timeout settings.
 
-Endpoint discovery hoặc metrics vẫn có thể trả thành công trong một phần sự cố. Đây là lý do cảnh báo scrape không thay thế readiness và kiểm thử nghiệp vụ.
+Discovery or metrics endpoints may continue returning success during parts of an outage. This illustrates why scrape alerts do not replace readiness probes and synthetic business tests.
 
-Phục hồi:
+Recover:
 
 ```powershell
 docker compose start database
 ```
 
-Theo dõi thời gian khôi phục kết nối, readiness và một lần đăng nhập mới. Không khởi tạo lại volume database để chữa lỗi kết nối tạm thời.
+Track connection recovery time, readiness, and a fresh login. Never re-initialize the database volume to work around a transient connection failure.
 
-### 12.3. Dừng proxy
+### 12.3. Stopping the Proxy
 
 ```powershell
 docker compose stop proxy
 ```
 
-Trình duyệt không truy cập HTTPS được, trong khi Prometheus có thể vẫn scrape Keycloak bình thường. Điều này chứng minh cần thêm kiểm tra từ góc nhìn người dùng, chẳng hạn một synthetic probe HTTPS được cấu hình tin CA và kiểm tra nội dung mong đợi.
+Browsers lose HTTPS access, while Prometheus may continue scraping Keycloak uninterrupted. This demonstrates the need for user-perspective checks, such as a synthetic HTTPS probe configured with the right CA checking expected content.
 
-Khởi động lại proxy và kiểm tra TLS, discovery, đăng nhập. Một synthetic probe đặt ngay cạnh các container chỉ kiểm tra đoạn đường của vị trí đó; muốn đánh giá đường Internet hoặc VPN phải đặt probe ở vị trí phù hợp.
+Restart the proxy and verify TLS, discovery, and login. A synthetic probe co-located next to containers checks only that local path; to monitor Internet or VPN paths, place probes in matching vantage points.
 
-## 13. Gia hạn chứng chỉ và kiểm soát thay đổi
+## 13. Certificate Renewal and Change Control
 
-Chứng chỉ lab có thời hạn ngắn để việc quản lý hết hạn không bị bỏ quên. Khi thay chứng chỉ:
+Lab certificates are short-lived so expiration management stays top of mind. When rotating certificates:
 
-1. Xác nhận SAN, thời hạn, chuỗi tin cậy và private key tương ứng.
-2. Thay file qua quy trình có kiểm soát, giữ quyền truy cập phù hợp.
-3. Chạy `nginx -t` trước khi reload.
-4. Reload và kiểm tra từ client bằng trust store dự kiến.
-5. Kiểm tra một luồng OIDC và cập nhật theo dõi thời hạn.
+1. Verify SANs, validity period, trust chain, and matching private key.
+2. Replace files through a controlled workflow preserving permissions.
+3. Run `nginx -t` before reloading.
+4. Reload and test from clients using the intended trust store.
+5. Verify an OIDC flow and update expiration monitoring.
 
-Gia hạn chứng chỉ không phải lý do để thay hostname hoặc issuer. Nếu đổi hostname thật sự, phải có kế hoạch cập nhật client, redirect URI, trust và các thành phần xác minh token.
+Certificate renewal is no reason to alter hostnames or issuers. If actually changing hostnames, plan coordinated updates across clients, redirect URIs, trust configs, and token verifiers.
 
-Đối với image và cấu hình Keycloak, thực hiện thay đổi theo phiên bản đã kiểm thử. Kiểm tra lại các tùy chọn build, management endpoint, forwarded headers và metrics sau nâng cấp; không dựa vào việc container khởi động được để kết luận hành vi bảo mật giữ nguyên.
+For Keycloak images and config changes, test pinned releases carefully. Re-verify build options, management endpoints, forwarded headers, and metrics after upgrades; never assume a booting container preserved identical security behavior.
 
-## 14. Bằng chứng hoàn thành
+## 14. Completion Evidence
 
-| Hạng mục | Bằng chứng cần có |
+| Item | Required Evidence |
 |---|---|
-| TLS | Client kiểm tra thành công bằng CA đúng; không bỏ kiểm tra chứng chỉ |
-| Hostname | Issuer và endpoint đều dùng `https://sso.lab.example` |
-| Header | Header giả mạo không đổi scheme/host hoặc nguồn tin cậy |
-| Network | Không publish HTTP backend, management và database |
-| Đăng nhập | Một luồng OIDC thật hoàn tất qua proxy |
-| Readiness | Probe nội bộ phản ánh trạng thái sẵn sàng đã kiểm thử |
-| Metrics | Prometheus scrape được và biết ý nghĩa của series đang xem |
-| Cảnh báo | Thử dừng Keycloak làm cảnh báo chuyển trạng thái đúng |
-| Phụ thuộc | Đã quan sát lỗi database và lỗi proxy riêng |
-| Bí mật | Không có mật khẩu, private key hoặc token trong báo cáo |
+| TLS | Client validates successfully against proper CA without disabling checks |
+| Hostname | Issuer and endpoints consistently use `https://sso.lab.example` |
+| Headers | Spoofed headers do not change scheme/host or trusted IP sources |
+| Network | Backend HTTP, management, and database ports remain unpublished |
+| Login | A real OIDC flow completes through the proxy |
+| Readiness | Internal probe reflects verified readiness state |
+| Metrics | Prometheus scrapes cleanly and series semantics are understood |
+| Alerts | Stopping Keycloak transitions the alert properly |
+| Dependencies | Database outage and proxy outage observed independently |
+| Secrets | Passwords, private keys, and tokens excluded from reports |
 
-Lưu phiên bản, cấu hình đã lọc bí mật, kết quả thực của từng ca và những khác biệt so với mong đợi. Đây là bộ kiểm chứng của người thực hiện; các bảng trong bài mô tả kết quả cần đạt, không phải xác nhận đã chạy trên hệ thống của bạn.
+Record versions, secret-redacted configs, actual per-case outcomes, and deviations from expectations. This is the operator's verification checklist; tables in this lesson describe target outcomes rather than confirming your environment has been tested.
 
-Kết thúc lab bằng cách dừng môi trường:
+Conclude the lab by shutting down the stack:
 
 ```powershell
 docker compose down
 ```
 
-Không tự thêm tùy chọn xóa volume nếu muốn giữ database và metrics để kiểm tra lại. Thu hồi CA lab khỏi kho tin cậy khi không còn sử dụng, bảo quản hoặc xử lý private key theo quyết định của môi trường thử nghiệm.
+Do not add volume-removal flags if retaining databases and metrics for inspection. Remove the lab CA from trust stores when no longer used, and store or dispose of private keys per test environment policy.
 
-Một triển khai sau reverse proxy được kiểm chứng bằng đường đăng nhập đúng, nguồn header được tin cậy rõ ràng và tín hiệu vận hành có ý nghĩa. Chỉ có biểu tượng ổ khóa trên trình duyệt hoặc một biểu đồ `up = 1` chưa đủ để mô tả toàn bộ trạng thái hệ thống.
+A reverse-proxy deployment is proven by working login paths, explicit header trust boundaries, and meaningful operational signals. A browser padlock icon or a single `up = 1` chart is insufficient to describe total system health.

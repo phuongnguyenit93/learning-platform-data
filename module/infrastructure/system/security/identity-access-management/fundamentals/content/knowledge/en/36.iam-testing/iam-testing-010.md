@@ -1,214 +1,214 @@
-# Federation assertion test
+# Federation Assertion Test
 
-## 1. Kiểm thử assertion trong liên kết danh tính nhằm chứng minh điều gì?
+## 1. What Does Federation Assertion Testing Prove?
 
-**Federation assertion test** kiểm tra rằng ứng dụng chỉ chấp nhận bằng chứng danh tính từ một nguồn được tin, dành cho đúng bên nhận, trong đúng luồng và khi những điều kiện sử dụng vẫn còn hiệu lực.
+A **federation assertion test** checks that an application accepts identity evidence only from a trusted source, intended for the right recipient, within the right flow, and while usage conditions remain valid.
 
-Trong federation, ứng dụng không trực tiếp thực hiện mọi bước xác thực. Nó dựa vào một hệ thống khác để nhận thông tin về chủ thể và sự kiện xác thực. Vì vậy, điểm tiếp nhận phải kiểm chứng cả thông điệp và ngữ cảnh mà thông điệp được dùng.
+In federation, the application does not perform every authentication step directly. It relies on another system to receive subject information and authentication events. Therefore, the receiving boundary must verify both the message and the context in which the message is used.
 
-Một assertion có chữ ký hợp lệ vẫn có thể không dành cho ứng dụng hiện tại, đã hết hạn, thuộc một request khác hoặc mang thuộc tính không được phép ánh xạ thành quyền cục bộ.
+An assertion with a valid signature might still be intended for a different application, be expired, belong to another request, or carry attributes that must not map to local privileges.
 
-Mục tiêu kiểm thử là chứng minh toàn bộ ranh giới đó. Một ca “đăng nhập SSO thành công” chỉ xác nhận đường hợp lệ hoạt động; nó chưa chứng minh ứng dụng sẽ từ chối thông điệp sai bên nhận, sai ngữ cảnh hoặc bị sử dụng lại.
+The test goal is to prove that entire boundary. A single "SSO login succeeded" case only confirms the happy path works; it does not prove the application rejects messages with the wrong recipient, wrong context, or replayed evidence.
 
-Assertion trong bài được hiểu là bằng chứng danh tính trong luồng federation. Các định dạng và profile khác nhau có quy tắc riêng; không áp dụng máy móc cùng một bộ field cho mọi giao thức.
+"Assertion" in this lesson refers to identity evidence within a federation flow. Different formats and profiles have distinct rules; never mechanically apply the same field set across every protocol.
 
-## 2. Phân biệt SAML assertion và bằng chứng xác thực trong OIDC
+## 2. Distinguishing SAML Assertions from OIDC Authentication Evidence
 
-Trong SAML, assertion chứa những thông tin mà bên phát hành xác nhận, cùng các điều kiện và phần bảo vệ liên quan theo profile. Trong OIDC, ID token mang thông tin về sự kiện xác thực và chủ thể cho client; luồng còn có những phần như request, phản hồi, đổi code và trạng thái giao dịch.
+In SAML, an assertion holds statements attested by the issuer along with related conditions and profile protections. In OIDC, an ID token carries authentication event and subject info for the client; the flow also involves requests, responses, code exchanges, and transaction state.
 
-Hai cách tích hợp có mục tiêu liên quan nhưng không đồng nhất về định dạng hay cách kiểm chứng.
+Both integration styles share related goals but differ in format and verification procedures.
 
-| Khía cạnh | SAML trong ngữ cảnh phù hợp | OIDC trong ngữ cảnh phù hợp |
+| Aspect | SAML in Applicable Context | OIDC in Applicable Context |
 |---|---|---|
-| Nguồn phát hành | Issuer và cấu hình trust của IdP | Issuer và cấu hình trust của OpenID Provider |
-| Chủ thể | Subject và định danh theo hợp đồng | Subject cùng ngữ cảnh issuer |
-| Bên nhận và phạm vi sử dụng | Audience, recipient, destination hoặc điều kiện liên quan theo profile | Audience của ID token, client liên quan và các ràng buộc của flow |
-| Thời gian | Điều kiện thời gian của assertion và xác nhận chủ thể nếu có | Thời hạn và các claim thời gian bắt buộc theo flow hoặc profile |
-| Liên kết giao dịch | Request ID, InResponseTo và trạng thái theo luồng áp dụng | State, nonce và các ràng buộc của luồng tương ứng |
-| Bảo vệ thông điệp | Chữ ký và mã hóa nếu profile hoặc hợp đồng yêu cầu | Kiểm chứng ID token và bảo vệ những bước của flow tương ứng |
+| Issuing source | Issuer and IdP trust configuration | Issuer and OpenID Provider trust configuration |
+| Subject | Subject and identifiers per contract | Subject alongside issuer context |
+| Recipient and usage scope | Audience, recipient, destination, or profile-related conditions | ID token audience, related client, and flow constraints |
+| Timing | Assertion and subject confirmation time conditions if present | Lifetime and required time claims per flow or profile |
+| Transaction binding | Request ID, InResponseTo, and state per applicable flow | State, nonce, and corresponding flow constraints |
+| Message protection | Signatures and encryption if required by profile or contract | ID token validation and protections for corresponding flow steps |
 
-Không nhận access token thay cho ID token ở một điểm đang cần bằng chứng xác thực cho client chỉ vì nó cũng có dạng JWT. Tương tự, một ID token không tự là access token cho API nghiệp vụ.
+Do not accept an access token in place of an ID token where client authentication evidence is required simply because it is also a JWT. Likewise, an ID token is not automatically an access token for business APIs.
 
-Các cơ chế state, nonce và liên kết request không thay thế chữ ký hoặc trust của nguồn phát hành. Chúng giải quyết những phần khác nhau của hợp đồng xác thực.
+State, nonce, and request-binding mechanisms do not replace signatures or issuer trust. They address distinct parts of the authentication contract.
 
-## 3. Viết hợp đồng chấp nhận trước khi dựng test
+## 3. Writing the Acceptance Contract Before Building Tests
 
-Kỳ vọng của test phải xuất phát từ một hợp đồng được xác định, gồm:
+Test expectations must derive from a defined contract, including:
 
-- Giao thức, flow, binding hoặc profile được ứng dụng hỗ trợ.
-- Những issuer và tenant được phép kết nối tới client hoặc service provider tương ứng.
-- Nguồn khóa, metadata, thuật toán và điều kiện bảo vệ thông điệp được chấp nhận.
-- Bên nhận, callback hoặc endpoint đích đã cấu hình.
-- Quy tắc thời gian, độ lệch đồng hồ và mức độ mới của xác thực khi cần.
-- Cách liên kết request, browser transaction và phản hồi.
-- Cách phát hiện replay hoặc xử lý callback lặp theo hợp đồng.
-- Claim bắt buộc, ý nghĩa của claim và quy tắc liên kết tài khoản.
-- Cách thất bại khi một phụ thuộc hoặc cấu hình cần thiết không có.
+- Protocols, flows, bindings, or profiles supported by the application.
+- Allowed issuers and tenants permitted to connect to the corresponding client or service provider.
+- Key sources, metadata, algorithms, and accepted message-protection conditions.
+- Configured recipients, callbacks, or target endpoints.
+- Timing rules, clock skew, and authentication freshness when needed.
+- How requests, browser transactions, and responses are correlated.
+- How replay detection or duplicate callbacks are handled per contract.
+- Required claims, claim semantics, and account-linking rules.
+- Failure behavior when a required dependency or configuration is unavailable.
 
-Ví dụ, hệ thống chỉ hỗ trợ luồng SAML do service provider khởi tạo sẽ có yêu cầu liên kết request khác với một cấu hình được phép nhận một số phản hồi do IdP khởi tạo. Không viết test bắt buộc mọi trường hợp đều có cùng một giá trị InResponseTo mà bỏ qua flow thực sự được hỗ trợ.
+For instance, a system supporting only service-provider-initiated SAML flows has different request-binding rules from a configuration allowed to accept certain IdP-initiated responses. Do not write tests requiring every case to share the same InResponseTo expectation while ignoring actually supported flows.
 
-Ngược lại, nếu một đường chỉ được phép nhận phản hồi cho request đã khởi tạo, không được mở nhận phản hồi không có request chỉ để một fixture đăng nhập thành công.
+Conversely, if a path may only accept responses for initiated requests, never open unrequested response acceptance simply to let a login fixture succeed.
 
-Hợp đồng cũng cần chỉ rõ điều gì là bằng chứng danh tính và điều gì vẫn thuộc authorization cục bộ. Một IdP được tin để xác nhận nhân viên không mặc nhiên được cấp role quản trị ứng dụng qua bất kỳ claim nào nó gửi.
+The contract must also distinguish identity evidence from local authorization. An IdP trusted to verify employees is not automatically trusted to grant application admin roles through any claim it sends.
 
-## 4. Dựng môi trường và fixture có thể kiểm soát
+## 4. Building a Controllable Environment and Fixtures
 
-Dùng IdP hoặc bộ phát thông điệp kiểm thử, khóa thử nghiệm và tài khoản tổng hợp trong môi trường được phép. Không cần dùng credential hoặc hồ sơ production để đánh giá các điều kiện chấp nhận.
+Use a test IdP or test message emitter, test keys, and synthetic accounts in an authorized environment. Never use production credentials or profiles to evaluate acceptance conditions.
 
-Một fixture nên có các thành phần sau:
+A fixture set should include:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Issuer-A được tin cho ứng dụng | Tạo thông điệp hợp lệ và những biến thể được ký đúng để cô lập một điều kiện |
-| Issuer-B không được ứng dụng chấp nhận | Kiểm tra ranh giới nguồn phát hành |
-| Client hoặc service provider thứ hai | Tạo bằng chứng đúng chữ ký nhưng dành cho bên nhận khác |
-| Khóa hiện tại, khóa dự kiến xoay và khóa không được tin | Kiểm tra cập nhật cấu hình và phạm vi trust |
-| Hai chủ thể có định danh hoặc email dễ gây nhầm | Kiểm tra liên kết tài khoản theo nguồn và ngữ cảnh |
-| Đồng hồ và trạng thái giao dịch kiểm soát được | Kiểm tra thời gian, correlation và replay một cách lặp lại được |
+| Trusted Issuer-A for the app | Generate valid messages and properly signed variants to isolate single conditions |
+| Untrusted Issuer-B | Test issuer trust boundary |
+| Second client or service provider | Generate validly signed evidence intended for a different recipient |
+| Current key, upcoming rotation key, and untrusted key | Test config updates and trust scope |
+| Two subjects with easily confused identifiers or emails | Test source- and context-aware account linking |
+| Controllable clock and transaction state | Test timing, correlation, and replay deterministically |
 
-Test harness cần thể hiện rõ actor, issuer, client, tenant và request nào đang được sử dụng. Không để session quản trị còn tồn tại trong HTTP client làm kết quả đăng nhập bị hiểu sai.
+The test harness must explicitly track which actor, issuer, client, tenant, and request are active. Never let a lingering admin session in the HTTP client distort login outcomes.
 
-Với test qua browser, cần quản lý cookie, state và phiên riêng cho từng ca. Với test callback, cần biết ca đó có đi qua bước tạo giao dịch thực tế hay đang chỉ kiểm thử một thành phần ở lớp thấp hơn.
+For browser tests, isolate cookies, state, and sessions per case. For callback tests, know whether the case passed through real transaction initiation or is only testing a lower-level component.
 
-## 5. Positive control và nguyên tắc thay đổi một điều kiện
+## 5. Positive Controls and the Single-Condition Variation Principle
 
-Trước khi chạy biến thể bất hợp lệ, cần một baseline đi qua đúng luồng và tạo được danh tính cục bộ mong đợi.
+Before running invalid variants, establish a baseline traversing the real flow and creating the expected local identity.
 
-Positive control nên xác nhận:
+Positive controls should verify:
 
-- Đúng issuer và subject được liên kết với đúng tài khoản cục bộ.
-- Những thuộc tính được ánh xạ có giá trị và nguồn như kỳ vọng.
-- Phiên được tạo theo đúng trạng thái của luồng.
-- Quyền cục bộ không vượt mapping được phê duyệt.
-- Dấu vết giao dịch đủ để phân biệt ca test với lần chạy khác.
+- Right issuer and subject link to the right local account.
+- Mapped attributes carry expected values and sources.
+- Session is created in the flow's expected state.
+- Local privileges do not exceed approved mappings.
+- Transaction trace suffices to distinguish the test case from other runs.
 
-Khi kiểm tra audience sai, không chỉ sửa byte audience trong một thông điệp đã ký rồi kết luận hệ thống kiểm tra audience tốt. Nếu chữ ký bị phá, request có thể bị từ chối trước khi điều kiện audience được đánh giá.
+When testing a wrong audience, do not merely flip audience bytes inside a signed message and conclude the system checks audience well. Breaking the signature can cause rejection before audience checks ever run.
 
-Để cô lập điều kiện đó, bộ phát kiểm thử có thể tạo một thông điệp mới có chữ ký hợp lệ trong trust đã thiết lập nhưng audience không đúng ứng dụng. Những điều kiện còn lại vẫn cần đáp ứng hợp đồng để ca test có ý nghĩa.
+To isolate that condition, have the test emitter mint a new message validly signed under established trust, but with an audience not belonging to the app. Remaining conditions must still satisfy the contract for the case to be meaningful.
 
-Tương tự, ca kiểm tra replay phải bắt đầu từ một thông điệp đã được chấp nhận hợp lệ lần đầu. Nếu nó luôn bị từ chối do sai chữ ký, test chưa chứng minh cơ chế replay hoạt động.
+Similarly, replay tests must begin with a message validly accepted the first time. If it always fails due to a bad signature, the test has not proven replay detection works.
 
-## 6. Kiểm thử nguồn, chữ ký và dữ liệu thực sự được sử dụng
+## 6. Testing Issuer, Signatures, and Data Actually Consumed
 
-### 6.1. Trust của nguồn phát hành
+### 6.1. Issuer Trust
 
-Cần có ca cho nguồn được tin, nguồn chưa đăng ký, nguồn đúng nhưng không được phép cho client hiện tại và những cấu hình nguồn có tên gần giống nhau.
+Include cases for trusted sources, unregistered sources, valid sources disallowed for the current client, and source configs with lookalike names.
 
-Không để một issuer tự khai hoặc một khóa đính kèm chưa được tin tạo ra quan hệ trust mới. Nếu thông điệp có thông tin giúp tìm khóa, nó chỉ được dùng trong cơ chế và phạm vi cấu hình đã được quản trị.
+Never let a self-declared issuer or an untrusted embedded key establish new trust. If a message includes hints for locating keys, use them only within configured and governed mechanisms and scope.
 
-Một issuer có thể được đọc để chọn trong tập cấu hình cho phép, nhưng chưa được dùng để cấp quyền trước khi những kiểm chứng cần thiết hoàn tất.
+An issuer may be read to look up an allowed configuration entry, but must never grant privileges before required verifications finish.
 
-### 6.2. Chữ ký và thuật toán
+### 6.2. Signatures and Algorithms
 
-Các ca có thể gồm chữ ký không hợp lệ, dữ liệu đã bị thay đổi, thiếu phần bảo vệ bắt buộc, khóa không được tin hoặc thuật toán ngoài tập được chấp nhận.
+Cases can include invalid signatures, modified data, missing required protection, untrusted keys, or algorithms outside the allowed set.
 
-Với SAML, không mặc định mọi triển khai phải ký cả Response lẫn Assertion theo cùng một cách. Test phải bám profile và hợp đồng cụ thể, đồng thời chứng minh dữ liệu ứng dụng thực sự dùng nằm trong phần được bảo vệ đúng.
+In SAML, do not assume every deployment signs both Response and Assertion identically. Tests must follow the specific profile and contract, and prove the data the application actually consumes sits inside the properly protected element.
 
-Một lỗi nguy hiểm là thư viện kiểm chứng một phần tử hợp lệ nhưng mã ứng dụng lại lấy danh tính từ một phần tử khác chưa được bảo vệ. Bộ test cần kiểm tra tính nhất quán giữa **nội dung đã được kiểm chứng** và **nội dung được dùng để tạo principal**.
+A dangerous bug occurs when a library validates one valid element while application code extracts identity from another unprotected element. The test suite must verify consistency between **verified content** and **content used to construct the principal**.
 
-Các thông điệp XML tổng hợp có cấu trúc mơ hồ, định danh phần tử trùng hoặc phần tử bổ sung không được phép có thể được dùng để kiểm chứng hành vi parser và thư viện trong phạm vi profile. Không tự viết bộ chọn phần tử thay cho cơ chế kiểm chứng giao thức đã được thiết kế phù hợp.
+Synthetic XML messages with ambiguous structure, duplicate element IDs, or disallowed extra elements can verify parser and library behavior within profile scope. Never write custom element selectors to replace properly designed protocol verification.
 
-Parser cũng cần cấu hình an toàn đối với những tính năng XML không cần thiết. Ca kiểm chứng phải được cô lập, không làm phát sinh truy cập mạng hoặc tài nguyên ngoài môi trường thử nghiệm được phép.
+Parsers must also be safely configured regarding unnecessary XML features. Verification cases must remain isolated without triggering network access or resource fetches outside the authorized test environment.
 
-### 6.3. Mã hóa không thay thế xác thực nguồn
+### 6.3. Encryption Does Not Replace Source Authentication
 
-Nếu hợp đồng yêu cầu assertion mã hóa, test cần xác nhận không chấp nhận bản không mã hóa hoặc không giải mã được theo điều kiện đã đặt. Nếu mã hóa không phải điều kiện của profile đang dùng, không tự coi thiếu mã hóa là lỗi cho mọi ca.
+If the contract mandates encrypted assertions, tests must verify unencrypted or undecryptable variants are rejected per defined rules. If encryption is not required by the active profile, do not mark missing encryption as a bug across all cases.
 
-Một thông điệp giải mã được cũng chưa chứng minh nguồn phát hành hợp lệ. Điều kiện về chữ ký, issuer và ngữ cảnh vẫn phải được đánh giá theo hợp đồng.
+A successfully decrypted message does not prove a valid issuer. Signature, issuer, and context conditions must still be evaluated per contract.
 
-## 7. Kiểm thử bên nhận, đích và điều kiện thời gian
+## 7. Testing Recipient, Destination, and Time Conditions
 
-### 7.1. Bên nhận đúng
+### 7.1. Right Recipient
 
-Một thông điệp dành cho ứng dụng khác phải bị xử lý theo hợp đồng chấp nhận của ứng dụng hiện tại, dù nó đến từ cùng IdP và có chữ ký hợp lệ.
+A message intended for another application must be handled per the current app's acceptance contract, even if it comes from the same IdP with a valid signature.
 
-Trong SAML, cần kiểm tra những điều kiện về audience, recipient, destination và điểm tiếp nhận áp dụng cho profile. Không chỉ nhìn một trường rồi bỏ qua các trường hoặc quan hệ khác mà profile yêu cầu.
+In SAML, check audience, recipient, destination, and assertion consumer endpoint conditions applicable to the profile. Do not inspect one field while ignoring other profile-required fields or relationships.
 
-Trong OIDC, client kiểm tra audience và những điều kiện về client hoặc bên được ủy quyền theo flow, profile và cấu trúc token tương ứng. Không dùng một danh sách client chung rồi cho phép mọi token trong danh sách vào mọi ứng dụng.
+In OIDC, clients check audience and client/authorized-party conditions per flow, profile, and token structure. Do not share one global client list allowing any token in that list into every app.
 
-Các cấu hình callback và bên nhận cần so khớp theo ngữ nghĩa được quy định. Một kiểm tra kiểu chuỗi chứa tên miền hoặc chấp nhận hậu tố tùy ý có thể làm phạm vi rộng hơn cấu hình đã duyệt.
+Callback and recipient configs must match according to defined semantics. Substring domain checks or accepting arbitrary suffixes can widen scope beyond approved configuration.
 
-### 7.2. Thời gian và mốc biên
+### 7.2. Timing and Boundary Checks
 
-Ca test cần bao gồm thông điệp còn hiệu lực, chưa đến thời gian được phép, đã hết hạn và các mốc sát biên theo độ phân giải của hệ thống.
+Cases must cover valid-window messages, not-yet-valid messages, expired messages, and boundary timestamps at the system's resolution.
 
-Một assertion có thể có nhiều điều kiện thời gian với ý nghĩa khác nhau. Không xác nhận “chưa hết hạn” ở một trường rồi mặc định mọi điều kiện khác đều hợp lệ.
+An assertion may carry multiple time conditions with different meanings. Do not verify "not expired" on one field and assume all other timing constraints hold.
 
-Độ lệch đồng hồ được chấp nhận phải có giới hạn. Test cần xác nhận cả phía trong và ngoài giới hạn, theo đúng ngữ nghĩa của từng field và profile, thay vì chỉ tăng độ lệch đến khi test pass.
+Accepted clock skew must be bounded. Tests must verify both inside and outside limits per each field's and profile's exact semantics, rather than simply increasing skew until tests pass.
 
-Với yêu cầu xác thực gần đây, cần kiểm tra thông tin về thời điểm hoặc ngữ cảnh xác thực theo hợp đồng. Thời điểm phát hành token mới không tự chứng minh người dùng vừa thực hiện xác thực mạnh mới.
+For recent authentication requirements, verify authentication time or context per contract. A fresh token issuance time does not by itself prove the user just completed strong re-authentication.
 
-Nên điều khiển thời gian ở lớp kiểm thử phù hợp thay vì chờ nhiều phút bằng sleep. Với integration test, cần biết các thành phần nào sử dụng đồng hồ thật và những giới hạn đối chiếu liên quan.
+Control time at the right test layer rather than sleeping for minutes. In integration tests, know which components use wall-clock time and the corresponding reconciliation bounds.
 
-## 8. Correlation giữa request, phản hồi và phiên browser
+## 8. Correlation Across Request, Response, and Browser Session
 
-Thông điệp hợp lệ cho một giao dịch không được tự gắn vào một giao dịch khác chỉ vì cùng browser hoặc cùng email.
+A valid message for one transaction must not attach to another transaction simply because of the same browser or email.
 
-Với luồng SAML do service provider khởi tạo, các ca cần kiểm tra quan hệ giữa request đã phát, phản hồi và những điều kiện correlation theo profile. Có thể gồm request chưa tồn tại, request đã hoàn tất hoặc response gắn với giao dịch khác.
+For SP-initiated SAML flows, test relationships between issued requests, responses, and profile correlation rules. Include nonexistent requests, already-completed requests, or responses bound to different transactions.
 
-Với OIDC, kiểm tra state theo cơ chế của luồng, và nonce khi luồng hoặc request đã đặt yêu cầu tương ứng. State hỗ trợ liên kết phản hồi với giao dịch client; nonce có vai trò liên kết bằng chứng xác thực theo hợp đồng. Không dùng một cơ chế như sự thay thế hoàn toàn cho cơ chế còn lại.
+In OIDC, test `state` per flow mechanism, and `nonce` when required by the flow or request. State binds responses to client transactions; nonce binds authentication evidence per contract. Never treat one mechanism as a full substitute for the other.
 
-Trong flow có authorization code, cần kiểm chứng các ràng buộc của bước đổi code, chẳng hạn client, callback và bằng chứng bổ sung khi được yêu cầu. Việc callback có một chuỗi code chưa đủ để tạo phiên trước khi luồng được hoàn tất đúng.
+In authorization code flows, verify code-exchange bindings such as client, callback, and supplementary proof when required. A callback carrying a code string is insufficient to establish a session before the flow completes properly.
 
-Một nhóm ca hữu ích gồm:
+A useful case group:
 
 ```text
-Giao dịch X được khởi tạo ở browser context X
-Giao dịch Y được khởi tạo ở browser context Y
+Transaction X initiated in browser context X
+Transaction Y initiated in browser context Y
 
-Phản hồi hợp lệ cho X -> chỉ được xử lý trong ngữ cảnh phù hợp với X
-Phản hồi của X gắn vào Y -> không tạo phiên sai ngữ cảnh
-State hoặc nonce bắt buộc bị thiếu/sai -> không hoàn tất xác thực
-Giao dịch đã hoàn tất -> callback lặp không tạo thêm quyền ngoài hợp đồng
+Valid response for X -> processed only in context matching X
+Response for X submitted to Y -> creates no cross-context session
+Missing/wrong required state or nonce -> does not complete auth
+Completed transaction -> duplicate callback grants no extra privileges outside contract
 ```
 
-RelayState hoặc những tham số điều hướng cũng cần xử lý theo hợp đồng của ứng dụng. Không tin một địa chỉ điều hướng do đầu vào cung cấp mà bỏ qua những giới hạn đã đặt chỉ vì assertion hợp lệ.
+RelayState or navigation parameters must also follow the application contract. Never trust an input-supplied redirect address while bypassing established limits simply because the assertion is valid.
 
-Không áp dụng yêu cầu của flow này lên một flow khác mà không phân biệt. Nếu IdP-initiated được hỗ trợ, nó cần bộ điều kiện và ca test riêng cho ranh giới chấp nhận của nó.
+Do not conflate requirements across distinct flows. If IdP-initiated flows are supported, give them dedicated conditions and test cases for their acceptance boundaries.
 
-## 9. Replay và xử lý đồng thời
+## 9. Replay and Concurrency Handling
 
-Replay là sử dụng lại một bằng chứng hoặc phản hồi trong bối cảnh mà nó không còn được chấp nhận. Thiết kế có thể dùng trạng thái giao dịch, định danh assertion hoặc các cơ chế của profile để kiểm soát việc sử dụng lại.
+Replay is reusing evidence or responses in a context where they are no longer accepted. Designs may use transaction state, assertion IDs, or profile mechanisms to control reuse.
 
-Một ca cơ bản:
+A baseline case:
 
-1. Tạo một giao dịch và bằng chứng hợp lệ.
-2. Gửi lần đầu, xác nhận kết quả thành công đúng chủ thể.
-3. Gửi lại cùng bằng chứng theo kịch bản replay trong môi trường test.
-4. Xác nhận không tạo thêm phiên, liên kết tài khoản hoặc quyền ngoài hành vi mà hợp đồng cho phép.
+1. Create a valid transaction and evidence.
+2. Submit the first time; confirm success for the right subject.
+3. Resubmit the exact evidence under a replay scenario in the test environment.
+4. Confirm no extra sessions, account links, or privileges arise outside contract behavior.
 
-Một callback có thể được triển khai để xử lý lặp theo cách idempotent phù hợp. Khi đó cần kiểm tra chính hành vi đó, không mặc định mọi lần gửi lại đều phải có cùng một mã lỗi. Điều bất biến là không biến sự lặp lại thành một lần cấp thêm quyền hoặc một giao dịch danh tính khác ngoài hợp đồng.
+A callback may be implemented to handle duplicates idempotently. Verify that exact behavior rather than assuming every resubmission must return the same error code. The invariant is never turning a duplicate into extra privilege grants or a different identity transaction outside contract.
 
-Cần có ca đồng thời: hai request cùng tới trước khi trạng thái sử dụng được ghi nhận. Kiểm soát replay phải giữ đúng tính nguyên tử cần thiết, không chỉ hoạt động khi gửi tuần tự.
+Include concurrent cases: two requests arriving before consumption state is recorded. Replay controls must preserve necessary atomicity rather than working only sequentially.
 
-Trong hệ thống nhiều instance, thử các request ở những điểm tiếp nhận khác nhau thuộc môi trường kiểm thử. Một replay cache chỉ ở một node có thể không bảo vệ cùng bằng chứng khi nó đến node khác.
+In multi-instance systems, hit different receiving endpoints within the test environment. A single-node replay cache may fail to protect against the same evidence arriving at another node.
 
-Thời gian giữ trạng thái replay phải phù hợp với khoảng thời gian bằng chứng còn có thể được chấp nhận, kể cả những giới hạn sai lệch đồng hồ áp dụng. Xóa trạng thái quá sớm có thể mở lại khả năng sử dụng một bằng chứng cũ còn trong cửa sổ chấp nhận.
+Replay-state retention must match the evidence's acceptance window, including applicable clock skew bounds. Evicting state too soon can reopen reuse of old evidence still inside its validity window.
 
-## 10. Claim mapping và liên kết tài khoản
+## 10. Claim Mapping and Account Linking
 
-Ngay cả sau khi thông điệp được kiểm chứng, claim vẫn chỉ có ý nghĩa trong thẩm quyền và hợp đồng của issuer đó.
+Even after a message passes verification, claims carry meaning only within that issuer's authority and contract.
 
-Cần kiểm tra những trường hợp:
+Test scenarios including:
 
-- Thiếu thuộc tính bắt buộc hoặc kiểu dữ liệu không phù hợp.
-- Cùng giá trị subject nhưng khác issuer.
-- Email trùng giữa hai nguồn hoặc email đã thay đổi.
-- Claim role hoặc group không có mapping được phê duyệt.
-- Tenant được khai không phù hợp với cấu hình tích hợp hoặc tài khoản cục bộ.
-- Mức xác thực không đủ cho chức năng yêu cầu.
+- Missing required attributes or mismatched data types.
+- Same subject value under a different issuer.
+- Duplicate email across two sources or changed email.
+- Role or group claims lacking approved mappings.
+- Declared tenant mismatching integration config or local account.
+- Insufficient authentication assurance level for the requested function.
 
-Định danh cục bộ cần gắn với ngữ cảnh nguồn phù hợp. Không tự nối hai tài khoản chỉ vì tên hoặc email hiển thị giống nhau.
+Local identifiers must bind to the right source context. Never merge two accounts merely because display names or emails match.
 
-Một claim `admin` có chữ ký hợp lệ từ đối tác không mặc nhiên là quyền quản trị hệ thống nhận. Positive control nên kiểm tra mapping đúng; negative case cần chứng minh claim ngoài phạm vi không tạo role hoặc entitlement mới.
+A validly signed `admin` claim from a partner does not automatically equal admin rights in the receiving system. Positive controls verify intended mappings; negative cases prove out-of-scope claims create no new roles or entitlements.
 
-Nếu hệ thống tạo tài khoản ở lần đăng nhập đầu, cần test rằng một assertion không hợp lệ không để lại tài khoản, liên kết hoặc membership có thể sử dụng về sau. Nếu quy trình có bước tạo tạm theo thiết kế, trạng thái đó không được biến thành một tài khoản hoạt động trái hợp đồng.
+If the system provisions accounts on first login, test that an invalid assertion leaves behind no usable account, link, or membership. If the workflow creates temporary pending states by design, those states must never become active accounts outside the contract.
 
-Assertion hợp lệ cũng không chứng minh mọi quyền hiện tại vẫn còn. Trạng thái cục bộ và policy có thể yêu cầu kiểm tra thêm trước khi truy cập tài nguyên.
+A valid assertion also does not prove all current rights remain valid. Local state and policy may require extra checks before resource access.
 
-## 11. Ví dụ cấu trúc bộ test
+## 11. Example Test Suite Structure
 
-Pseudocode dưới đây minh họa cách giữ các biến thể độc lập và kiểm tra tác động sau thất bại. Nó không phải triển khai SAML hoặc OIDC:
+The pseudocode below illustrates keeping variants isolated and checking failure side effects. It is not a SAML or OIDC implementation:
 
 ```text
 contract = loadReviewedTestContract()
@@ -238,68 +238,68 @@ for case in federationCases:
     cleanupThisTestContext()
 ```
 
-`applyTestVariationUsingCorrectProtection` nhấn mạnh rằng ca test cần thay đúng yếu tố muốn đánh giá. Một ca chữ ký sai sẽ cố ý phá bảo vệ; một ca audience sai có thể cần được IdP thử nghiệm ký lại hợp lệ để không bị che bởi lỗi chữ ký.
+`applyTestVariationUsingCorrectProtection` emphasizes altering only the targeted factor. Wrong-signature cases intentionally break protection; wrong-audience cases may need valid re-signing by the test IdP so signature failures do not mask them.
 
-Kỳ vọng phải đến từ hợp đồng đã được xem xét, không gọi lại chính hàm xác thực của sản phẩm để tạo oracle. Bộ test cũng cần ghi rõ lớp nào đang được kiểm chứng, vì một unit test parser khác với một test hoàn tất login qua browser và tạo phiên thật trong môi trường thử nghiệm.
+Expectations must come from the reviewed contract, never calling the product's own validator to build the oracle. Suites must also state which layer is tested, since a parser unit test differs from a full browser login creating a real session in the test environment.
 
-## 12. Xoay khóa, metadata và lỗi phụ thuộc
+## 12. Key Rotation, Metadata, and Dependency Failures
 
-Federation phụ thuộc vào cấu hình trust và vòng đời khóa. Cần kiểm chứng cả thay đổi hợp lệ lẫn những trường hợp không thể lấy thông tin mới.
+Federation depends on trust configs and key lifecycles. Test both valid updates and failures to fetch fresh metadata.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Confirm |
 |---|---|
-| Khóa hiện tại hợp lệ | Thông điệp được xử lý đúng các điều kiện còn lại |
-| Xoay sang khóa mới theo quy trình | Việc cập nhật trust và thời điểm chấp nhận đúng thiết kế |
-| Khóa cũ còn trong giai đoạn được phép | Hành vi theo hợp đồng vòng đời, không tùy tiện chấp nhận mãi |
-| Khóa đã bị thu hồi hoặc không còn được phép | Không dùng cache cũ để tiếp tục tin nguồn ngoài giới hạn |
-| Key ID chưa biết hoặc metadata chưa tải được | Không bỏ kiểm chứng hoặc tin một nguồn tùy ý từ thông điệp |
-| Dịch vụ trạng thái giao dịch hoặc replay lỗi | Không vô tình hoàn tất xác thực khi thiếu điều kiện cần thiết |
+| Current key valid | Message processed per remaining conditions |
+| Planned rotation to new key | Trust updates and acceptance timing match design |
+| Old key within allowed overlap | Lifecycle contract behavior, not trusted indefinitely |
+| Revoked or disallowed key | Stale cache does not extend trust past limits |
+| Unknown key ID or unreachable metadata | Never skips verification or trusts arbitrary message-supplied sources |
+| Transaction-state or replay service fails | Never accidentally completes auth without required conditions |
 
-Một lỗi mạng không giống chữ ký không hợp lệ, nhưng cả hai đều không tự cho phép tạo danh tính nếu điều kiện bắt buộc chưa được đáp ứng. Nếu có phương án dùng cấu hình cục bộ, test phải kiểm tra chính giới hạn độ cũ và thời hạn của phương án đó.
+A network error is not an invalid signature, yet neither permits creating an identity when mandatory checks remain unmet. If local fallback configs exist, test their exact staleness limits and expiration bounds.
 
-Khi mô phỏng lỗi phụ thuộc, chỉ tác động các thành phần thuộc môi trường kiểm thử được phép. Cần kiểm tra cả giai đoạn phục hồi để một trạng thái replay, request cũ hoặc mapping lỗi không được khôi phục thành hợp lệ ngoài dự kiến.
+When simulating dependency failures, affect only authorized test-environment components. Also test recovery so stale replay state, old requests, or failed mappings are not restored as valid unexpectedly.
 
-## 13. Oracle, bằng chứng và cách tránh test pass giả
+## 13. Oracles, Evidence, and Avoiding False Passes
 
-Một trang login hiện ra hoặc một mã HTTP lỗi không tự chứng minh assertion đã bị từ chối đúng nguyên nhân. Lỗi có thể đến từ route không tồn tại, cookie thiếu hoặc fixture chưa hoàn tất request ban đầu.
+A login page appearing or an HTTP error code does not prove an assertion was rejected for the intended reason. Errors can stem from missing routes, missing cookies, or uninitiated request fixtures.
 
-Cần đối chiếu kết quả với những bằng chứng thích hợp:
+Reconcile outcomes with appropriate evidence:
 
-- Kết quả chấp nhận hoặc từ chối theo hợp đồng bên ngoài.
-- Principal và tài khoản cục bộ thực sự được tạo hoặc sử dụng.
-- Trạng thái phiên, giao dịch và replay liên quan.
-- Role, membership, liên kết tài khoản hoặc credential phát sinh.
-- Nhóm lý do trong audit nội bộ được phân quyền, nếu hệ thống có.
+- External acceptance or rejection result per contract.
+- Principal and local account actually created or used.
+- Related session, transaction, and replay states.
+- Resulting roles, memberships, account links, or credentials.
+- Reason category in authorized internal audit logs, if available.
 
-Thông điệp bị từ chối không được để lại một phiên hợp lệ qua một nhánh xử lý khác. Một trường hợp callback trả lỗi sau khi đã tạo liên kết đặc quyền vẫn là test fail về tác động, dù status code nhìn có vẻ đúng.
+A rejected message must never leave a valid session via an alternate branch. A callback returning an error after creating a privileged link still fails on side effects, even if the status code looks right.
 
-Không ghi assertion nguyên vẹn, ID token, authorization code, session cookie hoặc secret vào báo cáo. Dữ liệu thử nghiệm cũng có thể trở thành credential hợp lệ trong môi trường test và cần được bảo vệ.
+Do not log intact assertions, ID tokens, authorization codes, session cookies, or secrets in reports. Test data can itself become valid credentials in the test environment and must be protected.
 
-Bằng chứng nên dùng mã ca, profile, issuer giả lập, nhóm điều kiện, phiên bản cấu hình và kết quả. Nếu cần giữ thông điệp để phân tích, phải có phạm vi, quyền truy cập và thời gian lưu phù hợp, thay vì đính kèm vào mọi log CI.
+Evidence should reference case ID, profile, simulated issuer, condition group, config version, and outcome. If raw messages must be kept for debugging, apply strict scope, access control, and retention rather than attaching them to all CI logs.
 
-## 14. Ma trận coverage và tổ chức chạy kiểm thử
+## 14. Coverage Matrix and Organizing Execution
 
-Một bộ test có thể truy vết tới các ranh giới sau:
+A suite can trace to these boundaries:
 
-| Ranh giới | Ca cần có |
+| Boundary | Required Cases |
 |---|---|
-| Nguồn phát hành | Nguồn đúng, nguồn không được tin và nguồn không được phép cho client này |
-| Bảo vệ thông điệp | Chữ ký đúng, sai, bị sửa và thiếu bảo vệ bắt buộc |
-| Nội dung được sử dụng | Principal được lấy từ đúng dữ liệu đã được kiểm chứng |
-| Bên nhận | Thông điệp cho đúng ứng dụng và cho ứng dụng khác |
-| Thời gian | Chưa hiệu lực, còn hiệu lực, hết hạn và các mốc biên có kiểm soát |
-| Correlation | Đúng request, sai request, thiếu hoặc sai state/nonce khi bắt buộc |
-| Replay | Lần đầu, gửi lặp, đồng thời và qua nhiều điểm tiếp nhận |
-| Flow được hỗ trợ | SP-initiated, IdP-initiated hoặc flow OIDC theo cấu hình thực tế |
-| Mapping | Thiếu claim, sai kiểu, role ngoài phạm vi và tenant không phù hợp |
-| Liên kết danh tính | Cùng subject khác issuer, email trùng hoặc thay đổi |
-| Vòng đời trust | Xoay khóa, thu hồi, metadata lỗi và cache quá cũ |
-| Tác động sau thất bại | Không tạo phiên, liên kết hoặc quyền trái hợp đồng |
+| Issuing source | Valid source, untrusted source, source disallowed for this client |
+| Message protection | Valid, invalid, tampered signatures and missing required protection |
+| Consumed content | Principal extracted from exact verified elements |
+| Recipient | Message for right app vs. for another app |
+| Timing | Not yet valid, valid, expired, and controlled boundary timestamps |
+| Correlation | Right request, wrong request, missing or wrong required state/nonce |
+| Replay | First use, resend, concurrent, and across multiple receiving nodes |
+| Supported flows | SP-initiated, IdP-initiated, or OIDC flows per real config |
+| Mapping | Missing claims, wrong types, out-of-scope roles, mismatched tenant |
+| Identity linking | Same subject different issuer, duplicate or changed email |
+| Trust lifecycle | Key rotation, revocation, metadata errors, and overly stale caches |
+| Post-failure effects | No sessions, links, or privileges created outside contract |
 
-Unit test có thể kiểm tra nhanh những quy tắc và biến thể dữ liệu. Integration test cần chứng minh thư viện, cấu hình trust, kho giao dịch và cơ chế tạo principal phối hợp đúng. Một số ca end-to-end cần đi qua luồng thực tế để kiểm tra state, cookie, đổi code hoặc callback theo giao thức đang dùng.
+Unit tests quickly check rules and data variants. Integration tests prove libraries, trust configs, transaction stores, and principal creation work together. Selected end-to-end cases traverse real flows to test state, cookies, code exchange, or callbacks per protocol.
 
-Tách dữ liệu và trạng thái giữa các test song song, đặc biệt với request ID, nonce, session và replay cache. Một ca khác đã dùng cùng định danh có thể làm test từ chối mà không phản ánh điều kiện nó muốn đánh giá.
+Isolate data and state across parallel tests, especially request IDs, nonces, sessions, and replay caches. Another test reusing the same identifier can cause rejections unrelated to the condition under evaluation.
 
-Khi báo cáo, ghi rõ profile, flow, phiên bản ứng dụng và cấu hình đã kiểm chứng. Kết quả pass ở một flow không tự bao phủ flow khác hoặc một cấu hình trust mới.
+When reporting, specify profile, flow, app version, and verified configuration. Passing one flow does not automatically cover another flow or a new trust configuration.
 
-Federation assertion test có giá trị khi nó chứng minh ứng dụng chỉ tạo danh tính từ đúng bằng chứng trong đúng giao dịch và phạm vi tin cậy. Kiểm tra riêng bảo vệ thông điệp, điều kiện sử dụng, correlation, replay và tác động cục bộ giúp tránh việc một assertion nhìn có vẻ hợp lệ trở thành đường tạo phiên hoặc quyền ngoài dự kiến.
+A federation assertion test is valuable when it proves the application establishes identities only from right evidence within the right transaction and trust scope. Separately testing message protection, usage conditions, correlation, replay, and local side effects prevents seemingly valid assertions from becoming paths to unexpected sessions or privileges.

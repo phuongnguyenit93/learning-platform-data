@@ -1,310 +1,310 @@
-# Điểm chia sẻ
+# Sharing Points
 
-Trong chương **Data map** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, biết dữ liệu nằm ở đâu mới giải quyết được một nửa vấn đề. Muốn bảo vệ dữ liệu trong toàn bộ vòng đời, tổ chức phải biết **dữ liệu được chuyển cho ai, qua đường nào, nhằm mục đích gì, với phạm vi nào và tiếp tục tồn tại ở những nơi nào sau khi chuyển**. Những vị trí hoặc thao tác cho phép dữ liệu đi từ một chủ thể hay vùng kiểm soát sang chủ thể hoặc vùng khác được gọi là **điểm chia sẻ dữ liệu** (*data sharing point*).
+In the **Data map** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, knowing where data resides solves only half the problem. To protect data across its entire lifecycle, an organization must know **who data is transferred to, through which path, for what purpose, within what scope, and where else it continues to exist after transfer**. Locations or operations allowing data to move from one actor or control zone to another are called **data sharing points**.
 
-Một điểm chia sẻ có thể là API cho dịch vụ khác truy xuất hồ sơ, một topic đưa sự kiện đến nhiều consumer, báo cáo tải xuống, pipeline phân tích, công cụ SaaS, bản sao phục vụ backup hoặc môi trường kiểm thử. Mỗi điểm có thể làm tăng số người đọc, quy mô dữ liệu, khả năng liên kết với thông tin khác và số bản sao phải bảo vệ. Vì vậy, **data map** cần gắn điểm chia sẻ với **kiểm kê, nhãn phân loại, mục đích, tối thiểu hóa, masking, retention, xóa dữ liệu, log, backup và dữ liệu test**.
+A sharing point can be an API allowing another service to retrieve profiles, a topic delivering events to multiple consumers, a downloaded report, an analytics pipeline, a SaaS tool, a backup copy, or a test environment. Each point can increase the number of readers, data volume, linkability with other information, and number of copies to protect. Therefore, the **data map** needs to link sharing points with **inventory, classification labels, purpose, minimization, masking, retention, data deletion, logs, backups, and test data**.
 
-Bài học hướng dẫn cách nhận diện và tài liệu hóa các điểm chia sẻ, kiểm soát dữ liệu trước và sau ranh giới chia sẻ, rồi kiểm chứng chính sách trên luồng thực tế.
+This lesson guides how to identify and document sharing points, control data before and after sharing boundaries, and verify policy on actual flows.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt tài sản dữ liệu, hệ thống lưu trữ, luồng dữ liệu, điểm chia sẻ và ranh giới tin cậy.
-2. Xác định điểm chia sẻ nội bộ, bên thứ ba, công khai, tự động, thủ công và gián tiếp.
-3. Lập bản đồ nguồn, trường được chuyển, bên nhận, mục đích, nhãn dữ liệu và các bản sao phát sinh.
-4. Xác định biện pháp kiểm soát phù hợp: xác thực, phân quyền theo bản ghi, hạn chế xuất, masking, mã hóa và audit.
-5. Thiết kế chia sẻ tối thiểu theo mục đích, thay vì chuyển toàn bộ bản ghi chỉ vì có sẵn.
-6. Quản lý retention, thay đổi, thu hồi và xóa dữ liệu đã chia sẻ, kể cả tại bên nhận.
-7. Dùng data map để rà soát hệ thống, xử lý sự cố và phát hiện luồng chia sẻ ngoài chính sách.
+1. Distinguish data assets, storage systems, data flows, sharing points, and trust boundaries.
+2. Identify internal, third-party, public, automated, manual, and indirect sharing points.
+3. Map sources, transferred fields, recipients, purposes, data labels, and generated copies.
+4. Identify appropriate controls: authentication, record-level authorization, export restrictions, masking, encryption, and auditing.
+5. Design minimal purpose-bound sharing, instead of transferring entire records merely because they are available.
+6. Manage retention, changes, revocation, and deletion of shared data, including at recipients.
+7. Use the data map to review systems, handle incidents, and detect out-of-policy sharing flows.
 
-## 2. Định nghĩa điểm chia sẻ trên data map
+## 2. Defining Sharing Points on the Data Map
 
-Một **điểm chia sẻ** là nơi một đối tượng nhận dữ liệu hoặc được cấp khả năng truy cập dữ liệu từ một đối tượng khác. Điểm này thường tương ứng với giao diện kỹ thuật hay thao tác nghiệp vụ có thể kiểm soát được, chẳng hạn:
+A **sharing point** is where one entity receives data or is granted access to data from another entity. This point typically corresponds to a controllable technical interface or business operation, such as:
 
-- Một endpoint API trả thông tin khách hàng cho dịch vụ hỗ trợ.
-- Một webhook gửi thông tin vận đơn đến đối tác vận chuyển.
-- Một topic sự kiện cho phép nhiều dịch vụ subscribe.
-- Một dashboard hay file CSV mà nhân viên, đối tác hoặc khách hàng có thể xem và tải.
-- Một pipeline xuất dữ liệu từ hệ thống sản xuất sang kho phân tích.
-- Một cơ chế replication hoặc snapshot tạo bản sao sang vùng lưu khác.
-- Một SDK quan sát gửi sự kiện, traces hoặc payload lỗi đến nền tảng vận hành.
+- An API endpoint returning customer info to a support service.
+- A webhook sending shipment info to a shipping partner.
+- An event topic allowing multiple services to subscribe.
+- A dashboard or CSV file that employees, partners, or customers can view and download.
+- A pipeline exporting data from production systems to an analytics warehouse.
+- A replication or snapshot mechanism creating copies to another storage region.
+- An observability SDK sending events, traces, or error payloads to an operations platform.
 
-Điểm chia sẻ không chỉ là một mũi tên trên hình. Để ra quyết định bảo vệ, tối thiểu phải biết: **nguồn, bên nhận, loại dữ liệu, mục đích, ranh giới, quyền truy cập, nơi lưu sau khi nhận và cách kết thúc việc chia sẻ**.
+A sharing point is not just an arrow on a diagram. To make protection decisions, you must minimally know: **source, recipient, data types, purpose, boundaries, access permissions, post-receipt storage, and how sharing terminates**.
 
-### 2.1. Phân biệt các thành phần
+### 2.1. Distinguishing Components
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| **Data asset** | Tập dữ liệu hoặc thông tin được quản trị | Thông tin liên hệ người nhận hàng |
-| **Data store/system** | Nơi dữ liệu được xử lý hoặc lưu | Cơ sở dữ liệu đơn hàng |
-| **Data flow** | Hướng hoặc quá trình dữ liệu di chuyển | Đơn hàng → dịch vụ vận chuyển |
-| **Sharing point** | Giao diện hoặc hành động trao quyền đọc/nhận dữ liệu | API tạo vận đơn |
-| **Recipient/consumer** | Người, dịch vụ, nhóm hoặc tổ chức nhận | Đối tác giao vận |
-| **Trust boundary** | Nơi quyền kiểm soát, môi trường, tổ chức hoặc mục đích thay đổi | Từ production nội bộ sang hệ thống đối tác |
-| **Downstream copy** | Bản dữ liệu tại đích hoặc phát sinh tiếp | Kho đơn giao vận, log, backup |
+| **Data asset** | Governed dataset or information | Delivery recipient contact info |
+| **Data store/system** | Where data is processed or stored | Orders database |
+| **Data flow** | Direction or process of data movement | Order → shipping service |
+| **Sharing point** | Interface or action granting read/receive rights | Shipment creation API |
+| **Recipient/consumer** | Receiving person, service, team, or organization | Delivery partner |
+| **Trust boundary** | Where control rights, environment, organization, or purpose changes | From internal production to partner system |
+| **Downstream copy** | Data copy at destination or generated onward | Shipping store, logs, backups |
 
-Một data flow có thể qua nhiều điểm chia sẻ. Ví dụ, hồ sơ từ database đi vào API, sau đó được publish lên message broker và cuối cùng đến đối tác. API, broker và endpoint đối tác có thể có các chính sách, bản sao và quyền truy cập khác nhau.
+One data flow can cross multiple sharing points. For example, a record moves from a database into an API, is then published onto a message broker, and finally reaches a partner. The API, broker, and partner endpoint may have different policies, copies, and access permissions.
 
-### 2.2. Không phải mọi luồng kỹ thuật đều cần một bản ghi riêng
+### 2.2. Not Every Technical Flow Needs a Separate Record
 
-Mức chi tiết của data map nên phục vụ việc xác định trách nhiệm và kiểm soát. Trong cùng một thành phần, việc truyền dữ liệu giữa hai hàm có thể không phải điểm cần quản trị riêng. Nhưng khi dữ liệu đi tới hệ thống, danh tính, vùng mạng, môi trường, nhóm hoặc mục đích khác, nên ghi nhận rõ quan hệ chia sẻ.
+Data map granularity should serve accountability and control identification. Within the same component, passing data between two functions might not require a separate governed point. However, when data moves to another system, identity, network zone, environment, team, or purpose, explicitly record the sharing relationship.
 
-Quy tắc thực hành: **nếu một thay đổi có thể khiến người mới đọc dữ liệu, bản sao mới xuất hiện hoặc mục đích xử lý thay đổi, hãy đánh giá liệu có cần thêm điểm chia sẻ trên bản đồ**.
+Rule of thumb: **if a change could allow a new person to read data, a new copy to appear, or the processing purpose to change, evaluate whether a sharing point should be added to the map**.
 
-## 3. Những loại điểm chia sẻ thường gặp
+## 3. Common Types of Sharing Points
 
-| Nhóm điểm chia sẻ | Tình huống | Rủi ro cần chú ý |
+| Sharing Point Category | Scenario | Risks to Watch |
 |---|---|---|
-| **API giữa các dịch vụ** | Dịch vụ hỗ trợ gọi API lấy thông tin đơn | Quyền quá rộng, lộ dữ liệu khác đơn hoặc tenant |
-| **Sự kiện và hàng đợi** | Topic phát cập nhật đơn hàng | Subscriber mới, replay dữ liệu cũ, thông điệp tồn tại lâu |
-| **ETL và phân tích** | Job chuyển bảng sang data warehouse | Sao chép hàng loạt, tích lũy nhiều năm, đổi mục đích |
-| **Giao diện người dùng** | Nhân viên tra cứu, xem hoặc tải hồ sơ | Khả năng xem hàng loạt, tải xuống, chia sẻ ảnh màn hình |
-| **File và báo cáo** | CSV gửi đối tác hoặc lưu thư mục chung | Tệp tồn tại ngoài hệ thống nguồn, khó thu hồi |
-| **SaaS/nhà cung cấp** | Công cụ CRM, hỗ trợ, giao vận | Bên nhận tiếp theo, điều kiện sử dụng, retention ở đích |
-| **Dashboard công khai** | Công bố dữ liệu tổng hợp | Suy ngược danh tính, chỉnh sửa số liệu |
-| **Log và telemetry** | Gửi request/response đến hệ thống giám sát | Vô tình ghi token, địa chỉ, payload nhạy cảm |
-| **Backup và snapshot** | Sao lưu dữ liệu sang kho hoặc vùng khác | Quyền restore, mã hóa, thời hạn và bản sao cũ |
-| **Dev/test** | Copy dữ liệu sản xuất sang test | Môi trường yếu bảo vệ hơn, tài khoản dùng chung |
+| **Service-to-service APIs** | Support service calls API for order details | Overly broad permissions, exposing other orders or tenants |
+| **Events and queues** | Topic emits order updates | New subscribers, replaying old data, long-lived messages |
+| **ETL and analytics** | Job moves tables to data warehouse | Bulk copying, multi-year accumulation, purpose drift |
+| **User interfaces** | Staff look up, view, or download profiles | Bulk viewing, downloads, screenshot sharing |
+| **Files and reports** | CSVs sent to partners or saved to shared folders | Files existing outside source system, hard to revoke |
+| **SaaS/vendors** | CRM, support, shipping tools | Onward recipients, usage terms, retention at destination |
+| **Public dashboards** | Publishing aggregated data | Re-identifying individuals, data tampering |
+| **Logs and telemetry** | Sending requests/responses to monitoring systems | Accidentally logging tokens, addresses, sensitive payloads |
+| **Backups and snapshots** | Backing up data to another store or region | Restore permissions, encryption, retention, old copies |
+| **Dev/test** | Copying production data to test | Weaker environment protection, shared accounts |
 
-Một điểm chia sẻ có thể là **push** (nguồn gửi), **pull** (bên nhận truy vấn), **stream** (nhận liên tục), **batch** (định kỳ), hoặc **manual** (do con người thực hiện). Data map nên chỉ ra kiểu truyền vì nó ảnh hưởng đến khả năng giới hạn lượng dữ liệu và thu hồi.
+A sharing point can be **push** (source sends), **pull** (recipient queries), **stream** (continuous receipt), **batch** (periodic), or **manual** (human-executed). The data map should indicate the transfer pattern because it affects volume-limiting and revocation capabilities.
 
-**Nội bộ không đồng nghĩa mặc nhiên được phép.** Dịch vụ phân tích thuộc cùng tổ chức vẫn cần mục đích và quyền phù hợp để đọc dữ liệu người dùng. Tương tự, dữ liệu gửi đến một tổ chức ngoài chưa chắc có tác động cao nếu chỉ là thông tin tổng hợp được phê duyệt công bố; phải đánh giá nội dung thực tế.
+**Internal does not mean permitted by default.** An analytics service within the same organization still needs an appropriate purpose and permissions to read user data. Similarly, data sent to an external organization is not necessarily high-impact if it is only aggregated information approved for publication; evaluate actual content.
 
-## 4. Tìm điểm chia sẻ từ data inventory
+## 4. Finding Sharing Points from the Data Inventory
 
-Hãy bắt đầu từ **tài sản dữ liệu đã kiểm kê**: tên tài sản, trường, mức phân loại, mục đích, Data owner, Data custodian và nơi lưu. Sau đó lần theo toàn bộ đường sử dụng dữ liệu.
+Start from **inventoried data assets**: asset name, fields, classification level, purpose, Data owner, Data custodian, and storage locations. Then trace every usage path.
 
-Một quy trình có thể áp dụng:
+An applicable workflow:
 
-1. **Chọn tài sản:** ví dụ dữ liệu liên hệ giao hàng, chứng từ giao dịch hoặc log sự kiện.
-2. **Ghi nơi dữ liệu hình thành:** form, API đầu vào, batch import, hệ thống đối tác.
-3. **Liệt kê nơi dữ liệu được đọc và gửi đi:** API, event, ETL, dashboard, export, webhook, công cụ quản trị.
-4. **Xác định bên nhận thực tế:** tài khoản dịch vụ, vai trò người dùng, đội nội bộ, đối tác, hệ thống SaaS.
-5. **Truy vết bản sao tại đích:** database, cache, search index, file, log, backup, bảng phân tích.
-6. **Xác định ranh giới và trách nhiệm:** nguồn/đích thuộc ai, ai có thể cấu hình quyền, ai được duyệt mục đích.
-7. **Đối chiếu với hoạt động thật:** quyền IAM, danh sách consumer topic, cấu hình job, contract tích hợp, audit.
-8. **Ghi nhận khoảng trống:** điểm chưa rõ người nhận, không có retention hoặc không biết cách xóa bản sao.
-9. **Xác minh và rà soát:** Data owner, steward và custodian cùng xác nhận phạm vi theo thẩm quyền.
+1. **Select an asset:** e.g., delivery contact details, transaction records, or event logs.
+2. **Record where data forms:** forms, ingress APIs, batch imports, partner systems.
+3. **List where data is read and sent out:** APIs, events, ETL, dashboards, exports, webhooks, admin tools.
+4. **Identify actual recipients:** service accounts, user roles, internal teams, partners, SaaS systems.
+5. **Trace copies at destination:** databases, caches, search indices, files, logs, backups, analytics tables.
+6. **Identify boundaries and accountability:** who owns source/destination, who configures permissions, who approves purposes.
+7. **Reconcile against live operations:** IAM permissions, topic consumer lists, job configs, integration contracts, audits.
+8. **Record gaps:** points with unclear recipients, missing retention, or unknown copy deletion methods.
+9. **Verify and review:** Data owner, steward, and custodian jointly confirm scope within their authority.
 
-Một số nguồn để đối chiếu:
+Sources to cross-check:
 
-| Nguồn chứng cứ | Hỗ trợ phát hiện | Giới hạn |
+| Evidence Source | Helps Detect | Limitations |
 |---|---|---|
-| API specification và gateway | Endpoint, method, client, schema | Không bao quát file xuất thủ công |
-| Cấu hình IAM/service account | Ai có quyền truy cập | Quyền được cấp chưa chắc đã được dùng |
-| Danh sách topic và subscriber | Luồng sự kiện, consumer | Cần kiểm tra replay, DLQ và nơi lưu |
-| Pipeline ETL và scheduler | Copy định kỳ, điểm nhận | Có thể không mô tả quyền downstream |
-| Audit truy cập | Chủ thể và thời điểm đã truy cập | Không được ghi lại payload nhạy cảm chỉ để audit |
-| Data catalog/lineage | Quan hệ tài sản và owner | Metadata có thể cũ |
-| Hợp đồng/tài liệu đối tác | Mục đích và điều kiện xử lý | Phải kiểm tra triển khai thực tế |
-| Quy trình của người dùng | Export, report, trao đổi thủ công | Cần xác minh các kênh thực sự được dùng |
+| API specifications and gateways | Endpoints, methods, clients, schemas | Does not cover manual exported files |
+| IAM/service account configs | Who has access permissions | Granted permissions may not actually be used |
+| Topic and subscriber lists | Event flows, consumers | Must check replay, DLQ, and storage locations |
+| ETL pipelines and schedulers | Periodic copies, receiving points | May not describe downstream permissions |
+| Access audits | Actors and timestamps of access | Must not record sensitive payloads just for audit |
+| Data catalog/lineage | Asset relationships and owners | Metadata may be stale |
+| Partner contracts/docs | Purposes and processing conditions | Must verify actual implementation |
+| User workflows | Exports, reports, manual exchanges | Must verify channels actually used |
 
-**Lưu ý:** metadata kiểm kê chỉ cần mô tả loại thông tin, không cần lưu bản sao dữ liệu khách hàng thật, mật khẩu hoặc khóa API vào data map.
+**Note:** inventory metadata only needs to describe information types; do not store copies of real customer data, passwords, or API keys in the data map.
 
-## 5. Metadata cần có cho một điểm chia sẻ
+## 5. Metadata Required for a Sharing Point
 
-Một bản ghi điểm chia sẻ có thể được xem là một cạnh trên đồ thị dữ liệu, có ID ổn định và các thuộc tính sau:
+A sharing point record can be viewed as an edge on a data graph, with a stable ID and the following attributes:
 
-| Nhóm | Trường gợi ý | Mục đích |
+| Group | Suggested Fields | Purpose |
 |---|---|---|
-| Định danh | sharing_point_id, name, status, version | Nhận diện và quản lý thay đổi |
-| Nguồn | source_asset, source_system, source_custodian | Biết dữ liệu từ đâu và ai trông coi |
-| Bên nhận | recipient, recipient_system, recipient_owner | Biết ai được phép nhận và chịu trách nhiệm |
-| Mục đích | approved_purpose, decision_reference | Xác định lý do chia sẻ và phê duyệt |
-| Phạm vi | fields, row_filter, transforms, frequency | Chia sẻ chính xác bao nhiêu dữ liệu |
-| Nhãn | classification, impact_C, impact_I, impact_A | Quyết định bảo vệ theo hậu quả |
-| Kênh | channel, direction, trust_boundary, environment | Biết cách và ranh giới truyền dữ liệu |
-| Bảo vệ | authn, authz, encryption, masking, audit | Kiểm chứng các kiểm soát |
-| Vòng đời | retention_policy, delete_trigger, downstream | Quản lý dữ liệu ở nguồn và đích |
-| Quản trị | owner, review_date, evidence, review_triggers | Biết ai kiểm tra và khi nào cần đánh giá lại |
+| Identification | sharing_point_id, name, status, version | Identify and manage changes |
+| Source | source_asset, source_system, source_custodian | Know where data comes from and who guards it |
+| Recipient | recipient, recipient_system, recipient_owner | Know who is permitted to receive and accountable |
+| Purpose | approved_purpose, decision_reference | Define sharing reason and approval |
+| Scope | fields, row_filter, transforms, frequency | Share exact amount of data needed |
+| Labels | classification, impact_C, impact_I, impact_A | Decide protection based on consequences |
+| Channel | channel, direction, trust_boundary, environment | Know transfer method and boundaries |
+| Protection | authn, authz, encryption, masking, audit | Verify controls |
+| Lifecycle | retention_policy, delete_trigger, downstream | Manage data at source and destination |
+| Governance | owner, review_date, evidence, review_triggers | Know who checks and when to re-evaluate |
 
-Nếu một topic có nhiều subscriber khác mục đích, không nên chỉ ghi một dòng “internal consumers”. Cần thể hiện quyền và dữ liệu cho từng consumer hoặc nhóm tiêu thụ có chính sách giống nhau. Với API đa đối tác, nên ghi rõ **client identity, scope, operation và phạm vi bản ghi** của từng đối tác.
+If a topic has multiple subscribers with different purposes, do not simply write one line "internal consumers." Represent permissions and data for each consumer or consumer group sharing the same policy. For multi-partner APIs, specify **client identity, scope, operation, and record scope** for each partner.
 
-### 5.1. Data owner và custodian
+### 5.1. Data Owner and Custodian
 
-- **Data owner** xác định mục đích và yêu cầu sử dụng hợp lệ, phạm vi được chia sẻ và phê duyệt trong thẩm quyền.
-- **Data steward** giữ nhất quán metadata, định nghĩa dữ liệu, danh mục và data lineage.
-- **Data custodian** vận hành nguồn/đích, cấu hình quyền, bảo vệ kênh, lọc trường, log, retention và xóa.
-- **Security/Privacy** tham vấn hoặc phê duyệt kiểm soát theo chính sách tổ chức.
-- **Bên nhận** sử dụng và bảo vệ dữ liệu trong phạm vi nghĩa vụ được áp dụng.
+- **Data owner** defines valid purposes and usage requirements, sharing scope, and approves within authority.
+- **Data steward** maintains consistency of metadata, data definitions, catalog, and data lineage.
+- **Data custodian** operates source/destination, configures permissions, secures channels, filters fields, logs, retention, and deletion.
+- **Security/Privacy** advises on or approves controls per organizational policy.
+- **Recipient** uses and protects data within applicable obligations.
 
-Một nhà cung cấp dịch vụ có thể vận hành hạ tầng nhận dữ liệu, nhưng tổ chức gửi vẫn cần đầu mối chịu trách nhiệm cho việc chia sẻ, kiểm soát và theo dõi yêu cầu xử lý sau đó.
+A service provider may operate receiving infrastructure, yet the sending organization still needs an accountable contact for the sharing, controls, and follow-up handling requests.
 
-## 6. Xác định ranh giới tin cậy
+## 6. Identifying Trust Boundaries
 
-Điểm chia sẻ có thể đi qua nhiều loại ranh giới:
+A sharing point may cross multiple types of boundaries:
 
-1. **Ranh giới danh tính:** từ một service account sang tài khoản hoặc vai trò khác.
-2. **Ranh giới dịch vụ:** từ dịch vụ quản lý dữ liệu sang consumer với quyền và lỗi riêng.
-3. **Ranh giới môi trường:** production, analytics, staging, dev hoặc test.
-4. **Ranh giới mạng:** từ mạng riêng ra môi trường public hoặc kết nối đối tác.
-5. **Ranh giới tổ chức:** chuyển dữ liệu sang nhà cung cấp hoặc bên xử lý khác.
-6. **Ranh giới địa lý/pháp lý:** chuyển lưu trữ hoặc xử lý sang khu vực có quy định áp dụng khác.
-7. **Ranh giới mục đích:** dùng dữ liệu thu thập để giao hàng cho một mục đích mới như quảng cáo.
+1. **Identity boundary:** from one service account to another account or role.
+2. **Service boundary:** from data-managing service to consumer with separate permissions and errors.
+3. **Environment boundary:** production, analytics, staging, dev, or test.
+4. **Network boundary:** from private network to public environment or partner connection.
+5. **Organizational boundary:** transferring data to a vendor or another processor.
+6. **Geographic/legal boundary:** transferring storage or processing to a region with different applicable regulations.
+7. **Purpose boundary:** using data collected for delivery for a new purpose like advertising.
 
-Một kênh truyền đã dùng TLS chỉ giải quyết một phần bảo vệ trên đường truyền. Bên nhận vẫn có thể lưu bản sao, cấp quyền rộng hoặc chuyển tiếp dữ liệu. Do đó, **không hạ nhãn phân loại chỉ vì có mã hóa, masking giao diện hoặc kết nối nội bộ**.
+A channel using TLS solves only part of protection in transit. The recipient can still store copies, grant broad permissions, or forward data. Therefore, **do not downgrade classification labels solely due to encryption, UI masking, or internal connections**.
 
-### 6.1. Kiểm tra tác động C, I, A
+### 6.1. Checking C, I, A Impact
 
-- **Confidentiality (C):** nếu dữ liệu bị đọc ngoài phạm vi, ai bị ảnh hưởng, quy mô bao nhiêu và có thể liên kết với nguồn khác không?
-- **Integrity (I):** nếu payload bị sửa sai, việc giao hàng, thanh toán, báo cáo hay quyết định của hệ thống bị ảnh hưởng thế nào?
-- **Availability (A):** nếu bên nhận không thể truy cập dữ liệu đúng thời điểm, dịch vụ có bị gián đoạn nghiêm trọng không?
+- **Confidentiality (C):** if data is read out of scope, who is affected, at what scale, and can it be linked with other sources?
+- **Integrity (I):** if payloads are altered erroneously, how are delivery, payment, reporting, or system decisions affected?
+- **Availability (A):** if the recipient cannot access data on time, is the service severely disrupted?
 
-Ví dụ, dữ liệu báo giá đã công khai có C thấp nhưng có thể có I cao vì thay đổi giá ngoài thẩm quyền gây thiệt hại. Một bảng tổng hợp chứa nhóm quá nhỏ cũng có thể làm lộ thông tin cá nhân khi kết hợp dữ liệu phụ.
+For example, published pricing data has low C yet can have high I because unauthorized price changes cause damage. An aggregated table containing groups that are too small can also expose personal info when combined with auxiliary data.
 
-Đánh giá tác động là **mức độ hậu quả**, khác với xác suất xảy ra sự cố. Một điểm được bảo vệ tốt vẫn có thể mang tác động cao nếu cơ chế bảo vệ thất bại.
+Impact assessment is **severity of consequence**, distinct from incident likelihood. A well-protected point can still carry high impact if safeguards fail.
 
-## 7. Tối thiểu hóa tại điểm chia sẻ
+## 7. Minimization at Sharing Points
 
-Tối thiểu hóa được thực hiện bằng cách giới hạn **đúng dữ liệu phục vụ đúng tác vụ**, không đơn giản là che tên hoặc cắt bớt một số cột.
+Minimization is achieved by restricting to **the exact data serving the exact task**, rather than simply masking names or dropping a few columns.
 
-Cần xem xét sáu chiều:
+Examine six dimensions:
 
-- **Trường:** chỉ thuộc tính thật sự cần.
-- **Bản ghi:** chỉ đơn, khách, tenant, hồ sơ được phép xử lý.
-- **Độ chi tiết:** dùng tổng hợp hoặc khoảng thay cho chi tiết khi phù hợp.
-- **Số lượng/tần suất:** không gửi cả bảng mỗi ngày nếu chỉ cần sự kiện thay đổi.
-- **Thời hạn:** bên nhận được lưu bao lâu theo mục đích và nghĩa vụ thực tế.
-- **Khả năng liên kết:** mã tham chiếu có thể nhận diện cá nhân nếu bên nhận có bảng ánh xạ.
+- **Fields:** only truly necessary attributes.
+- **Records:** only orders, customers, tenants, profiles permitted to process.
+- **Granularity:** use aggregates or ranges instead of exact details when appropriate.
+- **Volume/frequency:** do not send an entire table daily if only change events are needed.
+- **Duration:** how long the recipient may retain per actual purpose and obligations.
+- **Linkability:** reference codes can identify individuals if the recipient holds a mapping table.
 
-Ví dụ, dịch vụ thông báo trạng thái đơn có thể chỉ cần mã đơn, trạng thái và kênh liên lạc được phê duyệt; dịch vụ phân tích xu hướng đơn có thể chỉ cần số lượng theo ngày và nhóm sản phẩm. Không nên gửi nguyên hồ sơ khách hàng vào cả hai vì thuận tiện dùng chung một entity.
+For example, an order status notification service may need only order ID, status, and approved contact channel; an order trend analytics service may need only daily counts by product group. Do not send full customer profiles to both out of convenience of reusing one entity.
 
-### 7.1. Một ví dụ giảm trường
+### 7.1. Field-Reduction Example
 
-| Trường dữ liệu nguồn | Đối tác giao hàng có cần? | Quy tắc minh họa |
+| Source Data Field | Does Delivery Partner Need It? | Illustrative Rule |
 |---|---|---|
-| Mã vận đơn | Có | Truyền mã tham chiếu theo đơn |
-| Tên người nhận | Có thể cần | Chỉ truyền khi cần xác nhận giao nhận |
-| Số điện thoại | Có thể cần | Truyền trong phạm vi xử lý đơn; cân nhắc số trung gian nếu khả thi |
-| Địa chỉ giao | Cần | Chỉ cho đơn được phân công |
-| Email marketing | Không | Loại khỏi payload |
-| Ngày sinh | Không | Loại khỏi payload |
-| Lịch sử mua hàng | Không | Loại khỏi payload |
-| Session token | Không | Tuyệt đối không đưa vào payload |
-| Ghi chú tự do | Có thể chứa thông tin dư | Giảm hoặc lọc, cấu trúc lại nếu cần |
+| Tracking number | Yes | Transmit per-order reference code |
+| Recipient name | May be needed | Transmit only when needed for delivery confirmation |
+| Phone number | May be needed | Transmit within order handling scope; consider proxy number if feasible |
+| Delivery address | Needed | Only for assigned orders |
+| Marketing email | No | Exclude from payload |
+| Date of birth | No | Exclude from payload |
+| Purchase history | No | Exclude from payload |
+| Session token | No | Never include in payload |
+| Free-text notes | May contain excess info | Minimize or filter, restructure if needed |
 
-Nếu bên nhận chỉ cần trạng thái vận đơn sau khi giao thành công, không nên tiếp tục truyền số điện thoại và địa chỉ.
+If a recipient only needs shipment status after successful delivery, stop transmitting phone numbers and addresses.
 
-### 7.2. Biến đổi dữ liệu trước khi chia sẻ
+### 7.2. Transforming Data Before Sharing
 
-**Masking/redaction** che hoặc bỏ một phần giá trị khi bên nhận không cần toàn bộ. Nên thực hiện trước ranh giới chia sẻ; che ở UI không ngăn API trả dữ liệu gốc.
+**Masking/redaction** hides or strips part of a value when the recipient does not need the full value. Should occur before the sharing boundary; UI masking does not stop APIs from returning raw data.
 
-**Pseudonymization** thay định danh bằng mã có thể liên kết lại; có thể giảm phơi lộ nhưng không tự động làm dữ liệu vô danh.
+**Pseudonymization** replaces identifiers with re-linkable codes; can reduce exposure yet does not automatically render data anonymous.
 
-**Aggregation** giảm độ chi tiết; vẫn phải kiểm tra khả năng suy ngược khi nhóm quá nhỏ hoặc có dữ liệu phụ.
+**Aggregation** reduces granularity; still check re-identification potential when groups are too small or auxiliary data exists.
 
-**Anonymization** đòi hỏi đánh giá khả năng tái nhận diện trong ngữ cảnh thực tế; chỉ điều chỉnh nhãn và quyền sử dụng đầu ra khi có cơ sở kiểm chứng.
+**Anonymization** requires assessing re-identification likelihood in real context; adjust output labels and usage rights only with verifiable grounds.
 
-Dù đã biến đổi, **mục đích chia sẻ, người nhận và thời hạn giữ vẫn phải rõ ràng**.
+Even after transformation, **sharing purpose, recipient, and retention period must remain clear**.
 
-## 8. Vẽ data map thể hiện từng điểm chia sẻ
+## 8. Drawing a Data Map Showing Each Sharing Point
 
-Giả sử hệ thống bán hàng có các đường ra sau:
+Suppose a sales system has the following outbound paths:
 
 ~~~mermaid
 flowchart LR
-    O["Dịch vụ đơn hàng / DB\nPII liên hệ giao hàng"] -->|SP-01: API hỗ trợ\ntrường theo tác vụ| S["Dịch vụ hỗ trợ"]
-    O -->|SP-02: API giao vận\ntrường được duyệt| P["Đối tác vận chuyển"]
-    O -->|SP-03: ETL lọc trường| W["Kho phân tích"]
-    O -->|SP-04: Event mã đơn| B["Message broker"]
-    B -->|SP-05: Consumer| N["Dịch vụ thông báo"]
-    O -->|SP-06: Backup mã hóa| K["Kho sao lưu"]
-    S -->|SP-07: Audit đã giảm dữ liệu| L["Hệ thống log"]
-    W -->|SP-08: Báo cáo tổng hợp| D["Dashboard"]
+    O["Order Service / DB\nDelivery contact PII"] -->|SP-01: Support API\ntask-scoped fields| S["Support Service"]
+    O -->|SP-02: Shipping API\napproved fields| P["Delivery Partner"]
+    O -->|SP-03: Field-filtering ETL| W["Analytics Warehouse"]
+    O -->|SP-04: Order ID event| B["Message Broker"]
+    B -->|SP-05: Consumer| N["Notification Service"]
+    O -->|SP-06: Encrypted backup| K["Backup Storage"]
+    S -->|SP-07: Data-minimized audit| L["Logging System"]
+    W -->|SP-08: Aggregated reports| D["Dashboard"]
 ~~~
 
-Mỗi **SP** là một điểm cần mô tả chi tiết, bao gồm phạm vi trường, người nhận và nghĩa vụ lưu giữ. Một API nội bộ và một API đối tác không thể dùng chung kết luận bảo vệ nếu quyền và mục đích khác nhau.
+Each **SP** is a point requiring detailed description, including field scope, recipients, and retention obligations. An internal API and a partner API cannot share the same protection conclusion if permissions and purposes differ.
 
-Sơ đồ nên hiển thị:
+The diagram should display:
 
-1. Nút nguồn, nút nhận và các hệ thống trung gian quan trọng.
-2. Mũi tên có hướng, ID ổn định và loại dữ liệu được truyền.
-3. Ranh giới production/test, nội bộ/bên ngoài hoặc vùng quyền khác nhau.
-4. Bản sao và đường dùng tiếp nếu có ảnh hưởng đến classification/retention.
-5. Đường liên kết từ ID điểm chia sẻ tới metadata đầy đủ.
+1. Source nodes, receiving nodes, and key intermediate systems.
+2. Directed arrows, stable IDs, and transmitted data types.
+3. Boundaries between production/test, internal/external, or different privilege zones.
+4. Copies and onward usage paths if affecting classification/retention.
+5. Links from sharing point IDs to full metadata.
 
-Với hệ thống lớn, có thể dùng một sơ đồ tổng quan và nhiều sơ đồ chi tiết theo tài sản hoặc luồng nghiệp vụ. Giữ ID và quan hệ nguồn–đích nhất quán.
+For large systems, use one overview diagram and multiple detailed diagrams by asset or business flow. Keep IDs and source–destination relationships consistent.
 
-## 9. Quy trình đánh giá và phê duyệt điểm chia sẻ
+## 9. Process for Reviewing and Approving Sharing Points
 
-Điểm chia sẻ mới hoặc thay đổi phạm vi lớn cần trải qua quá trình xác định và duyệt theo thẩm quyền.
+New sharing points or major scope changes need review and approval per authority.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu chia sẻ mới hoặc thay đổi"] --> B["Xác định nguồn, bên nhận, mục đích"]
-    B --> C["Đối chiếu inventory, nhãn và tác động"]
-    C --> D["Giảm trường, hàng, tần suất, thời gian giữ"]
-    D --> E["Đánh giá ranh giới, quyền và nghĩa vụ"]
-    E --> F{"Được phê duyệt?"}
-    F -->|Không| G["Sửa yêu cầu hoặc dừng"]
+    A["New sharing request or change"] --> B["Identify source, recipient, purpose"]
+    B --> C["Check inventory, labels, and impact"]
+    C --> D["Minimize fields, rows, frequency, retention"]
+    D --> E["Assess boundaries, permissions, and obligations"]
+    E --> F{"Approved?"}
+    F -->|No| G["Revise request or stop"]
     G --> B
-    F -->|Có| H["Triển khai kiểm soát tại điểm chia sẻ"]
-    H --> I["Kiểm thử quyền, payload, log, xóa"]
-    I --> J["Ghi ID, evidence và review date trong data map"]
-    J --> K["Giám sát và rà soát khi có thay đổi"]
+    F -->|Yes| H["Implement controls at sharing point"]
+    H --> I["Test permissions, payloads, logs, deletion"]
+    I --> J["Record ID, evidence, and review date in data map"]
+    J --> K["Monitor and review upon changes"]
 ~~~
 
-Một yêu cầu có thể thiếu thông tin nếu chỉ viết “chia sẻ cho đối tác để phục vụ nghiệp vụ”. Cần nêu **đối tác cụ thể, tập dữ liệu, trường, phạm vi bản ghi, điều kiện truy cập, mục đích, kênh truyền, tần suất, retention và cơ chế thu hồi**.
+A request lacks sufficient detail if it merely says "share with partner for business operations." Specify **exact partner, dataset, fields, record scope, access conditions, purpose, channel, frequency, retention, and revocation mechanism**.
 
-Quyền quyết định mục đích và phạm vi thường thuộc Data owner hoặc người có thẩm quyền; custodian hiện thực hóa kỹ thuật. Security/Privacy có thể cần tham vấn hoặc phê duyệt tùy chính sách và nghĩa vụ áp dụng. Không dùng quyền quản trị API làm căn cứ tự cho phép chia sẻ.
+Authority to decide purpose and scope typically belongs to the Data owner or authorized party; the custodian implements technically. Security/Privacy may require consultation or approval depending on organizational policy and applicable obligations. Do not use API admin rights as grounds to self-authorize sharing.
 
-### 9.1. Trách nhiệm minh họa
+### 9.1. Illustrative Responsibilities
 
-| Hoạt động | Data owner | Data steward | Data custodian | Security/Privacy |
+| Activity | Data owner | Data steward | Data custodian | Security/Privacy |
 |---|---|---|---|---|
-| Đề xuất mục đích, phạm vi | A/R | C | C | C |
-| Ghi và đối chiếu metadata | A | R | R phần hệ thống | C |
-| Đánh giá nhãn dữ liệu | A | R | C | C |
-| Thiết kế quyền, mã hóa, masking, log | C | C | R | A/C theo quy trình |
-| Phê duyệt mở điểm chia sẻ | A theo thẩm quyền | C | C | C hoặc đồng phê duyệt |
-| Triển khai và kiểm chứng | I | C | A/R kỹ thuật | C |
-| Rà soát/đóng điểm | A | R catalog | R kỹ thuật | C |
+| Propose purpose, scope | A/R | C | C | C |
+| Record and reconcile metadata | A | R | R system portion | C |
+| Assess data labels | A | R | C | C |
+| Design permissions, encryption, masking, logs | C | C | R | A/C per process |
+| Approve opening sharing point | A per authority | C | C | C or co-approve |
+| Implement and verify | I | C | A/R technical | C |
+| Review/close point | A | R catalog | R technical | C |
 
-Bảng chỉ minh họa, cần điều chỉnh theo phân công thực tế. Khi bên nhận nằm ngoài tổ chức, các trách nhiệm giữ, dùng, xóa, thông báo sự cố và chuyển tiếp phải được làm rõ theo thỏa thuận và yêu cầu áp dụng.
+This table is illustrative only and must be adapted to actual assignments. When recipients are outside the organization, responsibilities for retention, usage, deletion, incident notification, and onward transfer must be clarified per agreements and applicable requirements.
 
-## 10. Các biện pháp kiểm soát kỹ thuật tại điểm chia sẻ
+## 10. Technical Controls at Sharing Points
 
-### 10.1. Xác thực và phân quyền
+### 10.1. Authentication and Authorization
 
-**Authentication** xác minh ai đang truy cập; **authorization** quyết định người đó được thao tác gì và trên bản ghi nào.
+**Authentication** verifies who is accessing; **authorization** decides what that actor may do and on which records.
 
-Điểm chia sẻ cần kiểm tra:
+Sharing points must check:
 
-- Mỗi client/bên nhận có danh tính riêng, có thể thu hồi độc lập.
-- Quyền được giới hạn theo scope, operation, tenant, đơn hoặc đối tượng khi cần.
-- Quyền đọc một bản ghi khác với quyền tìm kiếm hoặc tải hàng loạt.
-- Kiểm tra quyền diễn ra ở server, không dựa vào giá trị client tự nhập.
-- Token, chứng thực và mật khẩu không được xuất hiện trong URL, log, file export hoặc tài liệu data map.
-- Có quy trình rà soát đặc quyền và tài khoản dịch vụ không còn dùng.
+- Each client/recipient has a distinct identity, independently revocable.
+- Permissions are scoped by scope, operation, tenant, order, or subject when needed.
+- Permission to read one record differs from permission to search or bulk download.
+- Authorization checks occur server-side, not trusting client-supplied values.
+- Tokens, credentials, and passwords must not appear in URLs, logs, exported files, or data map documentation.
+- A process exists to review privileges and unused service accounts.
 
-Ví dụ, client giao vận A không được lấy đơn thuộc đối tác B chỉ bằng cách thay mã đơn trong URL.
+For example, shipping client A must not fetch orders belonging to partner B merely by changing an order ID in the URL.
 
-### 10.2. Kênh và lưu trữ ở đích
+### 10.2. Channel and Storage at Destination
 
-- Bảo vệ truyền tải bằng giao thức được phê duyệt như HTTPS/TLS, thêm xác thực lẫn nhau khi phù hợp.
-- Giới hạn endpoint, danh tính máy chủ và môi trường được phép kết nối.
-- Kiểm soát mã hóa tại nơi lưu, quyền giải mã, khóa và quyền export của bên nhận.
-- Làm rõ vùng lưu, backup, log và hệ thống downstream.
-- Với file, bảo vệ cả giai đoạn tạo, truyền, lưu tạm, tải về và hết hạn.
+- Protect transport using approved protocols like HTTPS/TLS, adding mutual authentication where suitable.
+- Restrict allowed endpoints, server identities, and environments permitted to connect.
+- Control encryption at rest, decryption rights, keys, and recipient export permissions.
+- Clarify storage regions, backups, logs, and downstream systems.
+- For files, protect creation, transfer, temporary storage, download, and expiration stages.
 
-**TLS không thể thay cho phân quyền tại đích:** file đã được tải xuống hoặc phản hồi API đã được lưu lại vẫn cần được quản lý trong vòng đời riêng.
+**TLS cannot replace destination authorization:** downloaded files or saved API responses still require separate lifecycle management.
 
-### 10.3. Allowlist và kiểm thử schema
+### 10.3. Allowlists and Schema Testing
 
-Ưu tiên schema đầu ra riêng cho từng mục đích hoặc nhóm bên nhận. Tạo payload từ danh sách trường được duyệt thay vì tự serialize toàn bộ entity nội bộ.
+Prefer dedicated output schemas per purpose or recipient group. Construct payloads from an approved field allowlist instead of auto-serializing entire internal entities.
 
-Cần kiểm thử:
+Must test:
 
-- Thêm cột nhạy cảm vào database không làm tự xuất hiện trong response.
-- API không trả dữ liệu tenant khác hoặc bản ghi ngoài quyền.
-- Header, error, trace và log không vô tình chứa payload/secret.
-- Limit, phân trang và quyền export không bị bỏ qua qua endpoint quản trị.
-- Đường truy cập dự phòng không bỏ qua chính sách.
+- Adding a sensitive column to the database does not make it auto-appear in responses.
+- APIs do not return other tenants' data or out-of-scope records.
+- Headers, errors, traces, and logs do not accidentally contain payloads/secrets.
+- Limits, pagination, and export rights are not bypassed via admin endpoints.
+- Fallback access paths do not bypass policy.
 
-### 10.4. Audit vừa đủ
+### 10.4. Minimal Sufficient Audit
 
-Audit nên ghi **ai, khi nào, điểm nào, yêu cầu gì, phạm vi nào, chính sách phiên bản nào và kết quả ra sao**, tránh lưu nguyên nội dung nhạy cảm.
+Audits should record **who, when, which point, what request, which scope, which policy version, and what outcome**, avoiding storing raw sensitive content.
 
 ~~~text
 sharing_point=SP-DELIVERY-02
@@ -316,62 +316,62 @@ decision=allowed
 result=accepted
 ~~~
 
-Mã tham chiếu có thể liên kết tới cá nhân và vẫn cần được phân loại, phân quyền, có retention. Không ghi số điện thoại, địa chỉ đầy đủ hoặc token chỉ để tiện debug.
+Reference codes may still link to individuals and require classification, access control, and retention. Do not log phone numbers, full addresses, or tokens just for debugging convenience.
 
-## 11. Đặc điểm riêng của từng kênh chia sẻ
+## 11. Specific Characteristics of Each Sharing Channel
 
-### 11.1. API đồng bộ
+### 11.1. Synchronous APIs
 
-Điểm chia sẻ là endpoint/operation và chính sách client được truy cập. Ngoài xác thực và phân quyền, cần giới hạn bản ghi, trường, tần suất và kích thước kết quả. Đánh giá việc cache response ở client hoặc tại gateway.
+The sharing point is the endpoint/operation and client access policy. Beyond authentication and authorization, limit records, fields, rate, and response size. Evaluate response caching at clients or gateways.
 
-Một payload đã giảm trường:
+A field-minimized payload:
 
 ~~~json
 {
   "shipment_ref": "SHIP-2048",
   "recipient_name": "Nguyen A",
   "recipient_phone": "09xxxxxxxx",
-  "shipping_address": "[dia chi giao hang]"
+  "shipping_address": "[delivery address]"
 }
 ~~~
 
-Đây là dữ liệu giả để minh họa. Nếu người giao hàng thật sự cần số điện thoại đầy đủ, phải ghi mục đích, giới hạn quyền và thời gian sử dụng phù hợp. Masking không nên cản trở tác vụ hợp lệ; thay vào đó cần giới hạn ai nhận giá trị đầy đủ.
+This is dummy illustrative data. If the courier genuinely needs the full phone number, document purpose, access limits, and appropriate usage timeframe. Masking should not block valid tasks; instead limit who receives full values.
 
-### 11.2. Event bus và queue
+### 11.2. Event Buses and Queues
 
-Một thông điệp có thể tồn tại lâu, được đọc bởi nhiều subscriber hoặc replay sau sự cố. Cần ghi nguồn publish, schema, danh sách consumer, quyền subscribe, thời hạn của topic, DLQ và các bản sao.
+A message may persist long-term, be read by multiple subscribers, or be replayed after incidents. Record publishing source, schema, consumer list, subscribe permissions, topic retention, DLQ, and copies.
 
-Với sự kiện đơn đã giao, có thể phát mã đơn, thời gian và trạng thái thay vì toàn bộ hồ sơ khách hàng. Nếu consumer cần thêm dữ liệu, truy xuất theo quyền ở một điểm riêng.
+For an order-delivered event, emit order ID, timestamp, and status instead of the full customer profile. If a consumer needs more data, retrieve via authorized lookup at a separate point.
 
-### 11.3. ETL, data warehouse và BI
+### 11.3. ETL, Data Warehouses, and BI
 
-Pipeline có thể chuyển nhiều bản ghi, làm tăng tác động do tích lũy và kết hợp dữ liệu. Cần kiểm tra biến đổi **trước khi chia sẻ**, danh sách trường, tần suất và thời hạn giữ trong kho phân tích.
+Pipelines can transfer many records, increasing impact via accumulation and data combination. Inspect transformations **before sharing**, field lists, frequency, and retention in the analytics warehouse.
 
-Nếu báo cáo chỉ cần số đơn theo ngày và nhóm sản phẩm, nên tính kết quả tổng hợp trước khi chuyển. Khi công bố dashboard, đánh giá lại khả năng suy ngược cá nhân từ những nhóm quá nhỏ.
+If a report needs only daily order counts by product group, compute aggregates before transferring. When publishing dashboards, re-assess re-identification potential from overly small groups.
 
-### 11.4. File export và thao tác của con người
+### 11.4. File Exports and Human Handling
 
-Một file CSV có thể được lưu trên máy cá nhân, thư mục chia sẻ hoặc gửi qua ứng dụng liên lạc. Điểm xuất file cần ghi quyền tải, trường được xuất, giới hạn hàng, người nhận, nơi lưu dự kiến và hạn xử lý.
+A CSV file may be saved on personal machines, shared folders, or sent over messaging apps. File export points must record download permissions, exported fields, row limits, recipients, intended storage locations, and handling deadlines.
 
-Cần phân biệt quyền **xem trên giao diện** với quyền **tải toàn bộ dữ liệu**. Việc đăng nhập hợp lệ không mặc nhiên cấp quyền xuất hàng loạt.
+Distinguish permission to **view in the UI** from permission to **download all data**. Valid login does not inherently grant bulk export rights.
 
-### 11.5. Log, trace và SDK quan sát
+### 11.5. Logs, Traces, and Observability SDKs
 
-Gửi request/response body vào log hoặc công cụ giám sát cũng là chia sẻ, đặc biệt nếu nền tảng thuộc nhà cung cấp khác. Cần lọc tại nguồn; không ghi mật khẩu, session token, thông tin liên hệ hoặc payload cá nhân không cần thiết.
+Sending request/response bodies to logs or monitoring tools is also sharing, especially if the platform is operated by another provider. Filter at source; do not log passwords, session tokens, contact info, or unnecessary personal payloads.
 
-Nếu đã ghi nhầm, cần xem log là một kho chứa dữ liệu nhạy cảm, phân loại lại theo nội dung thực tế, giới hạn truy cập và xử lý phạm vi bị ảnh hưởng.
+If logged by mistake, treat logs as a sensitive data store, reclassify per actual content, restrict access, and remediate affected scope.
 
-### 11.6. Backup, snapshot và dev/test
+### 11.6. Backups, Snapshots, and Dev/Test
 
-Bản backup có thể chứa dữ liệu như nguồn, dù đã mã hóa. Cần ghi điểm sao chép, vùng lưu, người giữ khóa, quyền restore, chu kỳ quay vòng và kiểm chứng dữ liệu đã xóa không tái xuất hiện.
+Backups can contain data identical to the source, even when encrypted. Record copy points, storage regions, key holders, restore permissions, rotation cycles, and verify deleted data does not reappear.
 
-Sao chép production sang test là điểm chia sẻ qua ranh giới môi trường. Ưu tiên dữ liệu giả lập hoặc dữ liệu đã biến đổi và đánh giá. Nếu thật sự cần dữ liệu sản xuất theo ngoại lệ, phải áp kiểm soát tương xứng và có hạn xóa, bao gồm cả snapshot, log và file export.
+Copying production to test is a sharing point across environment boundaries. Prefer synthetic data or transformed and assessed data. If production data is truly needed as an exception, apply commensurate controls and deletion deadlines, including snapshots, logs, and export files.
 
-## 12. Ví dụ hoàn chỉnh: gửi dữ liệu cho đối tác giao hàng
+## 12. Complete Example: Sending Data to a Delivery Partner
 
-Giả sử một nền tảng bán hàng dùng thông tin đơn để tạo vận đơn. Chủ sở hữu nghiệp vụ xác định mục đích: **chuyển những thông tin cần để giao đúng đơn trong thời gian thực hiện dịch vụ**.
+Suppose a sales platform uses order data to create shipments. The business owner defines the purpose: **transferring information needed to deliver the right order during service execution**.
 
-### 12.1. Thiết kế sai: gửi toàn bộ khách hàng
+### 12.1. Flawed Design: Sending Full Customer Object
 
 ~~~json
 {
@@ -379,61 +379,61 @@ Giả sử một nền tảng bán hàng dùng thông tin đơn để tạo vậ
   "customer": {
     "name": "Nguyen A",
     "phone": "09xxxxxxxx",
-    "shipping_address": "[dia chi]",
+    "shipping_address": "[address]",
     "email": "example@example.invalid",
     "birth_date": "1990-01-01",
     "purchase_history": ["ORD-1001", "ORD-1002"],
     "marketing_preferences": {"email_opt_in": true}
   },
-  "session_token": "[khong duoc chia se]"
+  "session_token": "[do not share]"
 }
 ~~~
 
-Payload có ngày sinh, lịch sử mua, sở thích tiếp thị và token phiên không phục vụ giao hàng. Mã hóa đường truyền không giải quyết việc dữ liệu dư đã tới đối tác.
+The payload contains birth date, purchase history, marketing preferences, and session token unrelated to delivery. Transport encryption does not solve excess data already reaching the partner.
 
-### 12.2. Thiết kế theo trường tối thiểu
+### 12.2. Minimal-Field Design
 
 ~~~json
 {
   "shipment_ref": "SHIP-2048",
   "recipient_name": "Nguyen A",
   "recipient_phone": "09xxxxxxxx",
-  "shipping_address": "[dia chi giao hang]",
-  "delivery_instruction": "[huong dan da loc neu can]"
+  "shipping_address": "[delivery address]",
+  "delivery_instruction": "[filtered instruction if needed]"
 }
 ~~~
 
-Những quyết định phải ghi trong data map:
+Decisions to record in the data map:
 
-1. Chỉ gửi khi đơn được giao cho đúng đối tác và vẫn trong trạng thái hợp lệ.
-2. Xác thực đối tác bằng danh tính riêng và giới hạn quyền theo vận đơn.
-3. Áp danh sách trường được duyệt, loại dữ liệu marketing, lịch sử và secrets.
-4. Cấu hình API/kênh được bảo vệ; audit metadata thay vì ghi payload.
-5. Xác định bên nhận có thể lưu bản nào và trong bao lâu theo căn cứ được duyệt.
-6. Làm rõ đối tác có chuyển dữ liệu cho đơn vị giao phụ hoặc SaaS khác không.
-7. Xác định quy trình sửa thông tin, hủy đơn, dừng chia sẻ và xóa tại đích.
-8. Kiểm thử quyền, log, file xuất, backup và dữ liệu test.
-9. Rà soát khi thêm trường, đối tác, mục đích, vùng lưu hoặc thay đổi retention.
+1. Send only when the order is assigned to that partner and still in a valid state.
+2. Authenticate partner with dedicated identity and scope permissions by shipment.
+3. Apply approved field allowlist, excluding marketing data, history, and secrets.
+4. Configure protected API/channel; audit metadata instead of logging payloads.
+5. Determine which copies the recipient may store and for how long under approved grounds.
+6. Clarify whether the partner transfers data to sub-contractors or other SaaS.
+7. Define workflows to update info, cancel orders, stop sharing, and delete at destination.
+8. Test permissions, logs, export files, backups, and test data.
+9. Review when adding fields, partners, purposes, storage regions, or changing retention.
 
-Một bảng quyết định rút gọn:
+Condensed decision table:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 |---|---|
 | Sharing point | SP-DELIVERY-02 |
-| Nguồn | Thông tin liên hệ giao hàng của đơn hợp lệ |
-| Đích | Dịch vụ giao nhận đã được phê duyệt |
-| Mục đích | Tạo và thực hiện vận đơn |
-| Ranh giới | Production nội bộ → hệ thống bên ngoài |
-| Phạm vi | Chỉ đơn được phân công; trường giao nhận cần thiết |
-| Nhãn | Mật theo mô hình minh họa, đánh giá C/I/A riêng |
-| Kiểm soát | Quyền theo đối tác/đơn, kênh bảo vệ, giới hạn export |
-| Retention | Theo chính sách và nghĩa vụ được xác minh tại bên nhận |
-| Xóa/thu hồi | Có yêu cầu xử lý và cách theo dõi kết quả |
-| Rà soát | Khi đổi schema, đối tác, mục đích, kênh hoặc hạn lưu |
+| Source | Delivery contact info of valid orders |
+| Destination | Approved shipping service |
+| Purpose | Create and fulfill shipment |
+| Boundary | Internal production → external system |
+| Scope | Assigned orders only; required delivery fields |
+| Label | Confidential per illustrative model, separate C/I/A assessment |
+| Controls | Partner/order-scoped permissions, encrypted channel, export limits |
+| Retention | Per verified policy and obligations at recipient |
+| Delete/revoke | Handling request and outcome tracking method exist |
+| Review | On changes to schema, partner, purpose, channel, or retention |
 
-## 13. Mẫu metadata cho một điểm chia sẻ
+## 13. Metadata Template for a Sharing Point
 
-Ví dụ YAML sau **chỉ minh họa record trong data catalog/data map**. Đây không phải cấu trúc file YAML bài học hay tiêu chuẩn bắt buộc. Các mức tác động T0–T3 và tên đơn vị là giả định để luyện tập.
+The YAML example below **only illustrates a record in a data catalog/data map**. It is not a lesson YAML file structure or mandatory standard. Impact tiers T0–T3 and unit names are hypothetical for practice.
 
 ~~~yaml
 sharing_point_id: SP-DELIVERY-02
@@ -501,17 +501,17 @@ governance:
   evidence_reference: controlled_governance_record
 ~~~
 
-Nội dung ví dụ yêu cầu **kiểm tra thực tế**. Một trường khai báo rằng đã hạn chế bulk export không chứng minh hệ thống đã chặn export; phải kiểm tra cấu hình, hành vi và quyền truy cập.
+Example contents require **actual verification**. A field declaring bulk export is restricted does not prove the system blocks exports; configurations, behavior, and access permissions must be checked.
 
-Không lưu credential, token hoặc dữ liệu khách hàng thực vào record metadata. Có thể dùng ID tham chiếu tới kho bí mật hoặc bằng chứng có phân quyền.
+Do not store credentials, tokens, or real customer data in metadata records. Use reference IDs pointing to secret stores or permission-controlled evidence.
 
-## 14. Ví dụ kiểm soát trường và quyền ở nguồn
+## 14. Example Controlling Fields and Permissions at Source
 
-Một truy vấn chỉ chọn các trường phục vụ vận chuyển:
+A query selecting only fields serving shipping:
 
 ~~~sql
--- Ví dụ học tập: caller phải được xác thực và có quyền đối với vận đơn.
--- :partner_id phải lấy từ danh tính đã xác thực, không tin client tự khai.
+-- Learning example: caller must be authenticated and authorized for the shipment.
+-- :partner_id must come from authenticated identity, never trusting client claims.
 SELECT
     shipment_ref,
     recipient_name,
@@ -523,9 +523,9 @@ WHERE shipment_ref = :shipment_ref
   AND shipment_status IN ('READY_FOR_DELIVERY', 'IN_TRANSIT');
 ~~~
 
-Trong ứng dụng thật còn cần kiểm tra tenant, scope, quyền tìm kiếm, kích thước response, lỗi và những kênh truy cập khác. Quan trọng là **các trường được phép phải được xác định trước**, không tự serialize mọi trường trong entity nguồn.
+In real applications, also check tenant, scope, search rights, response size, errors, and other access channels. Crucially, **permitted fields must be defined upfront**, rather than auto-serializing every field in the source entity.
 
-Pseudocode tối giản:
+Minimal pseudocode:
 
 ~~~text
 function shareShipment(clientIdentity, shipmentRef):
@@ -549,189 +549,189 @@ function shareShipment(clientIdentity, shipmentRef):
     return response
 ~~~
 
-Khi triển khai thực tế phải xử lý retry, idempotency, lỗi tạm thời, giới hạn tốc độ, quyền theo bản ghi, lệnh hủy/thu hồi, log của middleware và việc không lặp thông tin nhạy cảm trong thông báo lỗi.
+Real implementation must handle retries, idempotency, transient errors, rate limiting, record-level authorization, cancellation/revocation commands, middleware logs, and not repeating sensitive info in error messages.
 
-### 14.1. Các kiểm thử quan trọng
+### 14.1. Key Tests
 
-- Đối tác A không đọc được vận đơn của đối tác B dù biết mã vận đơn.
-- Token đã thu hồi không truy cập được bất kỳ operation thuộc điểm chia sẻ.
-- Thêm một trường vào model nguồn không làm tự xuất hiện ở payload đích.
-- API, log, trace, queue và thông báo lỗi không ghi secrets hoặc dữ liệu dư.
-- Quyền xem một vận đơn không đồng nghĩa quyền export hàng nghìn vận đơn.
-- Trường không được duyệt luôn bị loại, kể cả khi có null hoặc nested object mới.
-- Khi dừng điểm chia sẻ, các job gửi dữ liệu mới bị vô hiệu hóa.
-- Yêu cầu xóa có thể theo dõi đến từng hệ thống nhận có liên quan.
+- Partner A cannot read Partner B's shipment even if knowing the tracking number.
+- A revoked token cannot access any operation belonging to the sharing point.
+- Adding a field to the source model does not make it auto-appear in destination payloads.
+- APIs, logs, traces, queues, and error messages do not record secrets or excess data.
+- Permission to view one shipment does not equal permission to export thousands of shipments.
+- Unapproved fields are always stripped, even with nulls or new nested objects.
+- When closing a sharing point, jobs sending new data are disabled.
+- Deletion requests can be traced to each relevant receiving system.
 
-## 15. Retention và xóa sau khi chia sẻ
+## 15. Retention and Deletion After Sharing
 
-**Xóa dữ liệu ở nguồn không đồng nghĩa đã xóa ở đích.** Một file, message, bản sao CRM, kho phân tích hoặc backup có thể vẫn chứa dữ liệu ngay cả khi database nguồn đã xóa.
+**Deleting data at the source does not mean it is deleted at the destination.** Files, messages, CRM copies, analytics warehouses, or backups may still hold data even after the source database deletes it.
 
-Tại từng điểm chia sẻ cần trả lời:
+At each sharing point, answer:
 
-- Bên nhận dùng dữ liệu theo mục đích nào và có căn cứ giữ lại khác không?
-- Hạn giữ tính từ sự kiện gì, có khác thời hạn tại nguồn không?
-- Dữ liệu còn ở đâu: primary store, cache, index, log, export, backup hay bên nhận tiếp theo?
-- Khi sửa dữ liệu sai, đích cập nhật thế nào để bảo đảm tính toàn vẹn?
-- Khi có yêu cầu xóa hợp lệ, bên nào gửi, nhận, thực hiện và xác nhận?
-- Có ngoại lệ giữ lại/hold nào được phê duyệt và phạm vi cụ thể là gì?
-- Restore hoặc replay có thể tái tạo dữ liệu đã xóa không?
+- For which purpose does the recipient use data, and do they have another basis to retain?
+- From which event is retention counted, and does it differ from source retention?
+- Where else does data exist: primary store, cache, index, logs, exports, backups, or onward recipients?
+- When correcting wrong data, how does destination update to ensure integrity?
+- Upon a valid deletion request, who sends, receives, executes, and confirms?
+- Are there approved retention exceptions/holds and what is their specific scope?
+- Can restores or replays recreate deleted data?
 
 ~~~mermaid
 sequenceDiagram
-    participant O as Đầu mối yêu cầu/owner
-    participant S as Custodian nguồn
-    participant R as Custodian đích
+    participant O as Request coordinator/owner
+    participant S as Source custodian
+    participant R as Destination custodian
     participant C as Catalog/tracking
-    O->>S: Yêu cầu xử lý được duyệt
-    S->>S: Kiểm tra retention và hold hợp lệ
-    S->>C: Xác định điểm chia sẻ và hệ thống nhận
-    S->>S: Xóa hoặc hạn chế ở nguồn
-    S->>R: Gửi yêu cầu xử lý đến đích
-    R->>R: Xử lý bản chính và bản sao trong phạm vi
-    R-->>S: Kết quả, mã xác nhận và ngoại lệ
-    S->>C: Ghi trạng thái từng đích
-    S-->>O: Trả kết quả và phần còn cần xử lý
+    O->>S: Approved processing request
+    S->>S: Check retention and valid holds
+    S->>C: Identify sharing points and receiving systems
+    S->>S: Delete or restrict at source
+    S->>R: Send processing request to destination
+    R->>R: Handle primary and copies in scope
+    R-->>S: Outcome, confirmation ID, and exceptions
+    S->>C: Record status per destination
+    S-->>O: Return outcome and remaining items to handle
 ~~~
 
-Cần có cơ chế retry và idempotency, tức chạy lại lệnh không tạo hiệu ứng sai. Bằng chứng xóa nên giữ mã tham chiếu, phạm vi, policy version và kết quả cần thiết, không sao chép lại payload đã xóa.
+Retries and idempotency are needed so re-running commands produces no erroneous side effects. Deletion evidence should keep reference IDs, scope, policy version, and necessary outcomes, without re-copying deleted payloads.
 
-### 15.1. Backup và xóa sau restore
+### 15.1. Backups and Post-Restore Deletion
 
-Backup bất biến có thể không cho phép xóa một bản ghi riêng. Trong trường hợp đó, cần xác định lịch hết hạn, quyền truy cập, kiểm soát sử dụng và cách **tái áp yêu cầu xóa sau restore**. Cách xử lý phải tương thích nghĩa vụ thực tế, không mặc định mọi backup đều được miễn xóa.
+Immutable backups may not allow deleting an individual record. In that case, define expiration schedules, access permissions, usage controls, and how to **reapply deletion requests after restore**. Handling must align with real obligations rather than assuming all backups are exempt from deletion.
 
-Mã hóa backup bảo vệ tính bí mật; chưa tự chứng minh dữ liệu đã được tiêu hủy. Nếu định dùng hủy khóa như biện pháp xóa, cần kiểm tra bản sao khóa và khả năng phục hồi.
+Backup encryption protects confidentiality; it does not by itself prove data has been destroyed. If planning to use key destruction as deletion, inspect key copies and recovery possibilities.
 
-### 15.2. Đóng điểm chia sẻ
+### 15.2. Closing a Sharing Point
 
-Thu hồi token hoặc tắt webhook chủ yếu **ngăn chia sẻ tiếp theo**, không xóa những dữ liệu đã chuyển. Quy trình đóng điểm nên:
+Revoking tokens or disabling webhooks primarily **prevents further sharing**, without deleting already-transferred data. A point-closure procedure should:
 
-1. Dừng API, job, topic subscription hoặc quyền download tương ứng.
-2. Kiểm tra và thu hồi credential/quyền của bên nhận không còn hợp lệ.
-3. Liệt kê dữ liệu và bản sao đã chuyển theo phạm vi có thể truy vết.
-4. Yêu cầu xử lý/xóa ở đích và các downstream thuộc trách nhiệm áp dụng.
-5. Ghi ngoại lệ, thời hạn backup và xác nhận kỹ thuật.
-6. Đổi trạng thái điểm chia sẻ thành ngừng hoạt động cùng ngày hiệu lực và bằng chứng.
+1. Stop corresponding APIs, jobs, topic subscriptions, or download rights.
+2. Check and revoke credentials/permissions of recipients no longer valid.
+3. List transferred data and copies within traceable scope.
+4. Request processing/deletion at destination and downstream within applicable accountability.
+5. Record exceptions, backup expiration, and technical confirmation.
+6. Change sharing point status to inactive with effective date and evidence.
 
-## 16. Rà soát điểm chia sẻ khi hệ thống thay đổi
+## 16. Reviewing Sharing Points When Systems Change
 
-Data map cần phản ánh hoạt động hiện tại. Các thay đổi sau nên kích hoạt đánh giá lại:
+The data map should reflect current operations. The following changes should trigger re-evaluation:
 
-| Thay đổi | Điều cần kiểm tra |
+| Change | What to Check |
 |---|---|
-| Thêm trường dữ liệu | Trường mới có tự xuất sang đích, có tăng tác động không? |
-| Thêm consumer/đối tác | Có mục đích, quyền, kênh và retention riêng chưa? |
-| Mở quyền export | Có tăng khả năng truy xuất hàng loạt không? |
-| Đổi mục đích sử dụng | Mục đích mới có được chấp thuận, có thể giảm dữ liệu không? |
-| Đổi môi trường/vùng lưu | Có ranh giới mới, bản sao mới hoặc nghĩa vụ áp dụng không? |
-| Tăng quy mô/tần suất | Dữ liệu tích lũy có khiến mức tác động thay đổi không? |
-| Đổi chính sách retention | Có cần sửa đích và cơ chế xóa/downstream không? |
-| Thêm SDK hoặc SaaS | Có payload/log chuyển tới hệ thống mới không? |
-| Phát hiện dữ liệu lộ qua log | Phải xử lý kho phụ và kiểm soát nguồn log thế nào? |
-| Dừng tích hợp | Dữ liệu đã gửi được thu hồi, hạn chế và xóa ở đâu? |
+| Adding a data field | Does the new field auto-export to destinations, does it raise impact? |
+| Adding a consumer/partner | Do they have dedicated purpose, permissions, channel, and retention? |
+| Opening export rights | Does it increase bulk retrieval capability? |
+| Changing usage purpose | Is the new purpose approved, can data be reduced? |
+| Changing environment/storage region | Are there new boundaries, new copies, or applicable obligations? |
+| Increasing scale/frequency | Does accumulated data alter impact tier? |
+| Changing retention policy | Do destinations and deletion/downstream mechanisms need updates? |
+| Adding SDK or SaaS | Are payloads/logs sent to a new system? |
+| Discovering data leak via logs | How to remediate secondary stores and control log sources? |
+| Ending integration | Where is sent data revoked, restricted, and deleted? |
 
-Khi API schema hoặc hợp đồng xử lý dữ liệu thay đổi, nên đồng thời kiểm tra **cấu hình kỹ thuật, metadata data map, nhãn phân loại và chính sách retention**. Không chỉ cập nhật hình vẽ mà bỏ qua hệ thống thật.
+When API schemas or data processing contracts change, simultaneously check **technical configs, data map metadata, classification labels, and retention policies**, rather than updating only diagrams while ignoring real systems.
 
-### 16.1. Chỉ số giúp phát hiện khoảng trống
+### 16.1. Metrics That Help Spot Gaps
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ điểm chia sẻ có bên nhận và owner xác định | Đo mức rõ ràng trách nhiệm |
-| Tỷ lệ có purpose, classification và field allowlist | Đo khả năng giới hạn dữ liệu |
-| Số điểm không rõ retention ở đích | Phát hiện tồn tại dữ liệu ngoài vòng đời |
-| Số điểm có quyền export quá rộng | Ưu tiên kiểm soát truy cập |
-| Chênh lệch schema thực tế với schema được duyệt | Phát hiện dữ liệu dư |
-| Kết quả xóa theo từng đích | Xác minh khả năng xử lý downstream |
-| Kết quả thu hồi credential và quyền | Phát hiện quyền còn hoạt động sau khi đóng |
-| Tỷ lệ điểm được rà soát sau thay đổi | Giảm sai lệch giữa data map và hệ thống |
+| Percentage of sharing points with identified recipient and owner | Measures clarity of accountability |
+| Percentage with purpose, classification, and field allowlist | Measures data-limiting capability |
+| Count of points with unclear retention at destination | Detects data persisting outside lifecycle |
+| Count of points with overly broad export permissions | Prioritizes access control |
+| Divergence between actual schema and approved schema | Detects excess data |
+| Deletion outcomes per destination | Verifies downstream handling capability |
+| Credential and permission revocation results | Detects permissions still active after closure |
+| Percentage of points reviewed after changes | Reduces drift between data map and system |
 
-Không nên chỉ đếm số mũi tên đã vẽ. Một điểm chia sẻ có metadata và sơ đồ hoàn chỉnh nhưng thiếu kiểm soát thực tế vẫn cần được xử lý.
+Do not just count drawn arrows. A sharing point with complete metadata and diagrams yet lacking real controls still requires remediation.
 
-## 17. Những lỗi phổ biến
+## 17. Common Errors
 
-| Sai lầm | Hậu quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ ghi hệ thống nguồn–đích | Không biết mục đích, phạm vi dữ liệu, người nhận | Gắn ID và metadata cho điểm chia sẻ |
-| Coi mọi chia sẻ nội bộ là hợp lệ | Quyền dịch vụ nhận có thể rộng hơn nhu cầu | Phân quyền theo tác vụ, resource và client |
-| Gửi cả entity vì dễ triển khai | Trường mới tự lộ; payload dư đến đích | Allowlist trường và schema đầu ra riêng |
-| Chỉ masking trong UI | API, log hoặc export vẫn chứa giá trị gốc | Giảm dữ liệu trước ranh giới thật sự |
-| Nhiều đối tác dùng chung credential | Không thu hồi hoặc theo dõi riêng | Danh tính và quyền theo bên nhận |
-| Bỏ qua event replay/DLQ | Dữ liệu cũ tồn tại hoặc đến consumer ngoài dự kiến | Ghi subscriber, retention và quyền đọc |
-| Không kiểm kê file export | Dữ liệu thoát khỏi hệ thống có TTL | Ghi điểm tải và đầu mối quản lý bản sao |
-| Cho rằng dữ liệu tổng hợp luôn công khai | Có thể suy ngược cá nhân từ nhóm nhỏ | Đánh giá lại tập dữ liệu đầu ra |
-| Coi mã giả là dữ liệu vô danh | Vẫn có khả năng liên kết lại | Xét bảng ánh xạ, nguồn phụ và ngữ cảnh |
-| Xóa nguồn là hoàn tất yêu cầu | SaaS, backup, cache vẫn giữ dữ liệu | Theo dõi xử lý và xác nhận ở từng đích |
-| Tắt API là đã đóng chia sẻ | Dữ liệu cũ ở đích không được xử lý | Kiểm kê bản đã chuyển và quy trình chấm dứt |
-| Không sửa data map khi thêm trường | Schema thực tế khác chính sách | Gắn review vào thay đổi và kiểm thử |
-| Lưu token trong catalog | Catalog trở thành nguồn lộ bí mật | Chỉ lưu metadata và tham chiếu có kiểm soát |
+| Recording only source–destination systems | Unknown purpose, data scope, recipients | Attach IDs and metadata to sharing points |
+| Treating all internal sharing as valid | Receiving service rights may exceed needs | Authorize by task, resource, and client |
+| Sending full entities for ease of implementation | New fields auto-expose; excess payloads reach destination | Field allowlists and dedicated output schemas |
+| Masking only in UI | APIs, logs, or exports still hold raw values | Minimize data before the real boundary |
+| Multiple partners sharing credentials | Cannot revoke or track individually | Per-recipient identity and permissions |
+| Ignoring event replay/DLQ | Old data persists or reaches unexpected consumers | Record subscribers, retention, and read rights |
+| Not inventorying exported files | Data leaves system with no TTL | Record download points and copy custodians |
+| Assuming aggregated data is always public | Individuals may be inferred from small groups | Re-assess output datasets |
+| Treating pseudonymous codes as anonymous | Linkability still exists | Examine mapping tables, auxiliary sources, and context |
+| Deleting source completes the request | SaaS, backups, caches still retain data | Track handling and confirmation at each destination |
+| Turning off API closes sharing | Old data at destination goes unhandled | Inventory transferred copies and termination process |
+| Not updating data map when adding fields | Actual schema diverges from policy | Tie reviews to changes and tests |
+| Storing tokens in catalog | Catalog becomes a secret leak source | Store only metadata and controlled references |
 
-## 18. Tình huống luyện tập
+## 18. Practice Scenarios
 
-### Tình huống A — Topic dùng chung
+### Scenario A — Shared Topic
 
-Ba consumer nhận sự kiện cập nhật đơn. Một consumer chỉ cần trạng thái, một consumer tính tổng số đơn, một consumer gửi thông báo; event lại chứa toàn bộ thông tin liên hệ và địa chỉ.
+Three consumers receive order update events. One needs only status, one counts total orders, one sends notifications; yet the event contains full contact info and address.
 
-**Câu hỏi:** điểm chia sẻ nào cần rà soát, và nên giảm payload thế nào?
+**Question:** which sharing points need review, and how should payloads be minimized?
 
-**Gợi ý:** Xem quyền publish và quan hệ với từng consumer theo mục đích. Có thể phát mã đơn, trạng thái và thời điểm; consumer có nhu cầu hợp lệ sẽ lấy trường khác qua API được phân quyền. Kiểm tra retention, replay, DLQ và log.
+**Hint:** Examine publishing rights and relationships with each consumer by purpose. Emit order ID, status, and timestamp; consumers with valid needs fetch other fields via authorized APIs. Check retention, replay, DLQ, and logs.
 
-### Tình huống B — Đối tác muốn giữ dữ liệu vô thời hạn
+### Scenario B — Partner Wants to Keep Data Indefinitely
 
-Đối tác giao hàng muốn nhận lịch sử mua hàng để “tối ưu vận chuyển” và lưu không giới hạn.
+A delivery partner asks to receive purchase history to "optimize shipping" and retain it indefinitely.
 
-**Câu hỏi:** có thể phê duyệt ngay không?
+**Question:** can this be approved immediately?
 
-**Gợi ý:** Chưa. Cần làm rõ mục đích, nhu cầu từng trường, phạm vi, căn cứ, thời hạn, quyền chuyển tiếp và khả năng xóa. Lịch sử mua hàng có thể không cần cho vận chuyển. Không dùng nhãn dữ liệu để tự đặt thời hạn hoặc phê duyệt mục đích mới.
+**Hint:** Not yet. Clarify purpose, necessity of each field, scope, basis, duration, onward transfer rights, and deletion capability. Purchase history may be unnecessary for shipping. Do not use data labels to self-set retention or approve new purposes.
 
-### Tình huống C — Báo cáo công khai
+### Scenario C — Public Report
 
-Dashboard công bố số đơn theo quận và nhóm tuổi; một nhóm chỉ có một khách hàng. Người phát triển cho rằng không có tên nên đã an toàn.
+A dashboard publishes order counts by district and age group; one group has only one customer. The developer claims it is safe because there are no names.
 
-**Câu hỏi:** điểm chia sẻ là gì và cần đánh giá điều gì?
+**Question:** what are the sharing points and what needs assessment?
 
-**Gợi ý:** Dashboard và API export là điểm chia sẻ. Kiểm tra khả năng suy ngược, nhóm nhỏ, dữ liệu phụ, quyền công bố và tính toàn vẹn. Có thể gộp nhóm hoặc loại ô quá nhỏ trước khi phát hành.
+**Hint:** The dashboard and export API are sharing points. Check re-identification potential, small groups, auxiliary data, publishing rights, and integrity. Groups can be merged or overly small cells suppressed before release.
 
-### Tình huống D — Ngừng SaaS nhưng bản sao còn lại
+### Scenario D — Decommissioning SaaS While Copies Remain
 
-Tổ chức thu hồi token của một SaaS hỗ trợ khách hàng nhưng phía SaaS vẫn lưu file đính kèm, log và backup cũ.
+An organization revokes tokens for a customer support SaaS, yet the SaaS still keeps attachments, logs, and old backups.
 
-**Câu hỏi:** điểm chia sẻ đã đóng hoàn toàn chưa?
+**Question:** is the sharing point completely closed?
 
-**Gợi ý:** Chưa. Thu hồi token mới ngăn kết nối mới. Cần đối chiếu dữ liệu cũ, xác định nghĩa vụ và thời hạn ở đích, yêu cầu xóa/hạn chế, nhận xác nhận và ghi ngoại lệ phù hợp cho backup.
+**Hint:** No. Revoking tokens only prevents new connections. Reconcile old data, determine obligations and duration at destination, request deletion/restriction, obtain confirmation, and record appropriate exceptions for backups.
 
-### Tình huống E — Sao chép production sang test
+### Scenario E — Copying Production to Test
 
-Một job đêm chuyển toàn bộ khách hàng sang test. Test dùng account chung và ghi request body vào log.
+A nightly job transfers all customers to test. Test uses shared accounts and logs request bodies.
 
-**Câu hỏi:** các điểm chia sẻ và biện pháp ưu tiên là gì?
+**Question:** what are the sharing points and priority actions?
 
-**Gợi ý:** Production → test, test → log, snapshot và export là các quan hệ cần kiểm kê. Ưu tiên dữ liệu giả lập, bỏ trường không cần, giới hạn account, kiểm soát log, đặt hạn xóa và kiểm tra bản sao.
+**Hint:** Production → test, test → logs, snapshots, and exports are relationships to inventory. Prefer synthetic data, strip unneeded fields, restrict accounts, control logs, set deletion deadlines, and check copies.
 
-### Tình huống F — Thêm trường vào API không chủ ý
+### Scenario F — Unintended Field Added to API
 
-API dùng serializer tự động. Khi entity bổ sung số giấy tờ định danh, trường này xuất hiện trong response của đối tác.
+An API uses an automatic serializer. When the entity adds an identity document number, that field appears in partner responses.
 
-**Câu hỏi:** lỗi thuộc lớp nào?
+**Question:** which layer is the bug in?
 
-**Gợi ý:** Thiếu allowlist/schema đầu ra, thiếu review thay đổi dữ liệu và kiểm thử regression. Cần xử lý dữ liệu đã chuyển theo quy trình, sửa API, rà soát classification, cập nhật data map và tăng kiểm tra.
+**Hint:** Missing output allowlist/schema, missing data-change review and regression testing. Handle transferred data per process, fix the API, review classification, update the data map, and increase testing.
 
-## 19. Checklist điểm chia sẻ
+## 19. Sharing Point Checklist
 
-- [ ] Có ID, tên, trạng thái và vị trí rõ trên data map.
-- [ ] Xác định được tài sản nguồn, bên nhận và các hệ thống trung gian quan trọng.
-- [ ] Có Data owner, custodian nguồn, đầu mối/custodian đích và người duyệt.
-- [ ] Có mục đích được xác định, phạm vi sử dụng và bên nhận được phép.
-- [ ] Có allowlist trường, lọc bản ghi, tần suất và phép biến đổi phù hợp.
-- [ ] Đánh giá classification và tác động C/I/A theo bối cảnh.
-- [ ] Ghi ranh giới dịch vụ, môi trường, tổ chức, vùng lưu hoặc mục đích khi liên quan.
-- [ ] Xác thực và phân quyền ở server; hạn chế truy cập hàng loạt.
-- [ ] Bảo vệ kênh truyền, lưu trữ và thông tin xác thực.
-- [ ] Log, error, trace và file export không chứa trường nhạy cảm ngoài nhu cầu.
-- [ ] Có retention ở nguồn và đích, xác định trigger, trách nhiệm và bản sao.
-- [ ] Có quy trình thu hồi quyền, xử lý yêu cầu xóa và xác nhận từ downstream.
-- [ ] Có phương án xử lý hold, backup, restore và retry.
-- [ ] Có kiểm thử payload, quyền, schema thay đổi và hành vi thu hồi.
-- [ ] Có lịch rà soát, bằng chứng thực thi và quy trình đóng điểm chia sẻ.
+- [ ] Has clear ID, name, status, and position on the data map.
+- [ ] Identifies source asset, recipient, and key intermediate systems.
+- [ ] Has Data owner, source custodian, destination contact/custodian, and approver.
+- [ ] Has defined purpose, usage scope, and authorized recipients.
+- [ ] Has field allowlists, record filters, frequency, and suitable transformations.
+- [ ] Assesses classification and C/I/A impact in context.
+- [ ] Records service, environment, organization, storage region, or purpose boundaries when relevant.
+- [ ] Server-side authentication and authorization; restricts bulk access.
+- [ ] Protects transmission channels, storage, and authentication credentials.
+- [ ] Logs, errors, traces, and exported files contain no sensitive fields beyond needs.
+- [ ] Has retention at source and destination, defining triggers, responsibilities, and copies.
+- [ ] Has permission revocation, deletion request handling, and downstream confirmation workflows.
+- [ ] Has plans for holds, backups, restores, and retries.
+- [ ] Has tests for payloads, permissions, schema changes, and revocation behavior.
+- [ ] Has review schedule, enforcement evidence, and sharing point closure procedure.
 
 ---
 
-**Điểm cần ghi nhớ:** Trên data map, một **điểm chia sẻ** là nơi dữ liệu chuyển quyền tiếp cận hoặc đi sang một vùng kiểm soát khác. Mỗi điểm phải trả lời được **ai nhận, nhận để làm gì, nhận trường và bản ghi nào, qua quyền và kênh nào, lưu trong bao lâu và xử lý thế nào khi mục đích kết thúc**. Gắn các câu trả lời này với inventory, classification, minimization, masking, retention và các bản sao giúp chính sách bảo vệ dữ liệu có thể thực thi và kiểm chứng xuyên suốt vòng đời.
+**Key takeaway:** On a data map, a **sharing point** is where data transfers access rights or crosses into another control zone. Each point must answer **who receives, why they receive, which fields and records, through which permissions and channels, how long it is stored, and how it is handled when the purpose ends**. Tying these answers to inventory, classification, minimization, masking, retention, and copies makes data protection policies enforceable and verifiable across the lifecycle.

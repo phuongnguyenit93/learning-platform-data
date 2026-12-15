@@ -1,66 +1,66 @@
-# Deny by default
+# Deny by Default
 
-## 1. Một yêu cầu chưa được cho phép phải dừng ở đâu?
+## 1. Where must an unpermitted request stop?
 
-Một hệ thống quản lý tài liệu có API đọc, sửa và xuất tài liệu. Nhóm phát triển đã quy định ai được đọc và ai được sửa. Vài tháng sau, một API xuất dữ liệu được thêm vào nhưng chưa có chính sách phân quyền tương ứng. Người dùng đã đăng nhập gọi API mới này.
+A document management system has APIs for reading, editing, and exporting documents. The development team defined who can read and who can edit. A few months later, a data-export API is added without a corresponding authorization policy. Logged-in users call this new API.
 
-Nếu hệ thống cho phép vì không tìm thấy quy tắc cấm, chức năng mới trở thành một đường truy cập ngoài dự kiến. Nếu hệ thống yêu cầu có quy tắc cho phép phù hợp trước khi thực hiện, yêu cầu sẽ bị chặn cho tới khi quyền xuất dữ liệu được thiết kế rõ ràng.
+If the system allows access because it finds no prohibition rule, the new feature becomes an unintended access path. If the system requires a valid allow rule before executing, the request is blocked until export permissions are explicitly designed.
 
-**Deny by default** là nguyên tắc mặc định từ chối quyền truy cập: trong phạm vi tài nguyên được bảo vệ, yêu cầu chỉ được thực hiện khi có căn cứ cho phép hợp lệ, áp dụng cho đúng chủ thể, hành động, tài nguyên và điều kiện hiện tại.
+**Deny by default** is the principle of denying access by default: within the scope of protected resources, a request is executed only when a valid allow basis exists, applying to the exact subject, action, resource, and current conditions.
 
-Không có quyền cho phép phù hợp không đồng nghĩa với được phép. Đăng nhập thành công cũng không tạo ra quyền đối với mọi tài nguyên.
+The absence of a matching allow permission does not mean permitted. Logging in successfully also does not grant permission for every resource.
 
-OWASP khuyến nghị đặt mặc định từ chối, đồng thời cấu hình rõ hành vi này thay vì phụ thuộc hoàn toàn vào mặc định của thư viện. Đây là một phần của thiết kế authorization, không chỉ là một lựa chọn trong màn hình cấu hình. [OWASP Authorization Cheat Sheet — Deny by Default](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
+OWASP recommends denying by default and configuring this behavior explicitly rather than relying entirely on library defaults. It is part of authorization design, not merely a checkbox in a settings screen. [OWASP Authorization Cheat Sheet — Deny by Default](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#deny-by-default).
 
-Trong phạm vi IAM, nguyên tắc này áp dụng cho người dùng, tài khoản quản trị và danh tính workload. Một service đã xác thực bằng chứng thư hoặc access token vẫn phải được cấp quyền cho thao tác cụ thể mà nó yêu cầu.
+Within IAM, this principle applies to users, administrative accounts, and workload identities. A service authenticated by certificate or access token must still be authorized for the specific operation it requests.
 
-## 2. Deny by default liên quan thế nào đến các nguyên tắc khác?
+## 2. How does deny by default relate to other principles?
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong hệ thống tài liệu |
+| Concept | Core question | Example in document system |
 | --- | --- | --- |
-| Authentication | Chủ thể là ai và bằng chứng danh tính có hợp lệ không? | Token hợp lệ đại diện cho người dùng An |
-| Authorization | Chủ thể có được làm việc này với tài nguyên này không? | An được sửa tài liệu D-42 hay chỉ được đọc? |
-| Deny by default | Khi chưa xác lập được quyền cho phép, hệ thống làm gì? | Không có rule cho `document:export` thì chặn xuất |
-| Least privilege | Quyền được cấp nên rộng đến đâu? | Chỉ cấp đọc tài liệu thuộc bộ phận cần thiết |
-| Fail closed | Khi cơ chế kiểm soát lỗi, hệ thống có mở quyền không? | Không gọi được policy service thì không thực hiện thao tác được bảo vệ |
-| Explicit deny | Một lệnh cấm cụ thể xử lý trường hợp nào? | Tài khoản bị đình chỉ không được sửa tài liệu |
+| Authentication | Who is the subject and is the identity proof valid? | Valid token representing user An |
+| Authorization | May the subject do this to this resource? | Can An edit document D-42 or only read it? |
+| Deny by default | When no allow permission is established, what does the system do? | No rule for `document:export` means block export |
+| Least privilege | How broad should granted permissions be? | Grant read only for documents of the needed department |
+| Fail closed | When the control mechanism fails, does the system open access? | Cannot reach policy service means do not execute protected operation |
+| Explicit deny | What case does a specific prohibition rule handle? | Suspended accounts cannot edit documents |
 
-Least privilege định hướng phạm vi của những quyền được cấp. Deny by default xác định kết quả của những trường hợp chưa được cấp quyền. Một hệ thống có mặc định từ chối vẫn có thể vi phạm least privilege nếu rule cho phép quá rộng, chẳng hạn cấp `document:*` cho mọi nhân viên.
+Least privilege guides the scope of granted permissions. Deny by default determines the outcome for cases not granted permissions. A system with deny by default can still violate least privilege if allow rules are overly broad, such as granting `document:*` to every employee.
 
-Fail closed bổ sung hành vi khi kiểm soát gặp lỗi. Hệ thống có thể mặc định từ chối khi không khớp rule nhưng lại mở quyền khi policy service timeout. Khi đó, chỉ đường đi bình thường tuân thủ deny by default; đường đi lỗi vẫn làm hỏng ranh giới bảo vệ.
+Fail closed covers behavior when controls encounter errors. A system might deny by default when no rule matches, yet open access when the policy service times out. Then only the happy path obeys deny by default; the error path breaks the protection boundary.
 
-Explicit deny là một quy tắc cấm cụ thể, còn default deny là kết quả khi không có căn cứ cho phép. Hai khái niệm này cần được phân biệt khi đọc log và khi thiết kế thuật toán kết hợp nhiều policy.
+Explicit deny is a specific prohibition rule, whereas default deny is the outcome when no allow basis exists. These two concepts must be kept distinct when reading logs and designing algorithms that combine multiple policies.
 
-## 3. Mô hình quyết định: chủ thể, hành động, tài nguyên, ngữ cảnh
+## 3. Decision model: subject, action, resource, context
 
-Có thể biểu diễn một yêu cầu phân quyền bằng bộ dữ liệu:
+An authorization request can be represented by the tuple:
 
 ```text
 authorize(subject, action, resource, context)
 ```
 
-Trong đó:
+Where:
 
-- `subject`: danh tính đã được xác minh và thuộc tính liên quan, như tenant, trạng thái tài khoản, quyền được cấp.
-- `action`: hành động nghiệp vụ cụ thể, như `document:read`, `document:update`, `document:export`.
-- `resource`: tài nguyên đích và thuộc tính do hệ thống quản lý, như tenant sở hữu, chủ sở hữu, trạng thái tài liệu.
-- `context`: điều kiện đánh giá cần thiết, như thời điểm, mức xác thực hoặc thông tin phiên nếu policy yêu cầu.
+- `subject`: verified identity and relevant attributes, such as tenant, account state, and granted permissions.
+- `action`: specific business action, such as `document:read`, `document:update`, `document:export`.
+- `resource`: target resource and system-managed attributes, such as owning tenant, owner, and document state.
+- `context`: necessary evaluation conditions, such as timestamp, authentication level, or session details if required by policy.
 
-Trong ví dụ của bài này, một yêu cầu được thực hiện khi đồng thời thỏa mãn:
+In this lesson's example, a request executes when it simultaneously satisfies:
 
 ```text
-Danh tính hợp lệ
-AND các ràng buộc bắt buộc đều đạt
-AND có rule cho phép phù hợp
-AND không có quyết định cấm ưu tiên theo mô hình policy đã chọn
-AND kết quả đánh giá có thể được tin cậy tại thời điểm thực thi
+Valid identity
+AND mandatory constraints all satisfied
+AND a matching allow rule exists
+AND no overriding deny decision applies under the chosen policy model
+AND the evaluation result can be trusted at execution time
 ```
 
-Đây là mô hình thiết kế cho ví dụ, không phải một thuật toán kết hợp policy duy nhất dùng cho mọi sản phẩm IAM. Từng hệ thống phải xác định rõ thứ tự đánh giá và cách xử lý xung đột.
+This is a design model for the example, not a single policy-combining algorithm used by every IAM product. Each system must define its evaluation order and conflict resolution explicitly.
 
-### 3.1. Không biến dữ liệu từ client thành bằng chứng quyền hạn
+### 3.1. Do not turn client data into authority proof
 
-Giả sử request gửi:
+Suppose a request sends:
 
 ```json
 {
@@ -71,96 +71,96 @@ Giả sử request gửi:
 }
 ```
 
-Client có thể đang chọn một tài liệu, nhưng không được tự chứng minh rằng mình là chủ tài liệu hoặc là quản trị viên. Server phải lấy danh tính từ cơ chế xác thực đã kiểm chứng; tenant, chủ sở hữu và trạng thái tài nguyên phải lấy từ nguồn có thẩm quyền.
+The client may be selecting a document, but cannot prove it is the document owner or an administrator. The server must obtain identity from verified authentication; tenant, owner, and resource state must come from authoritative sources.
 
-Nếu ứng dụng cho người dùng chọn tenant đang thao tác, server còn phải xác minh người dùng có quan hệ hợp lệ với tenant đó. Header `X-Tenant-Id` tự nó chỉ là dữ liệu yêu cầu.
+If an application lets users pick the tenant to work in, the server must still verify the user has a valid relationship with that tenant. An `X-Tenant-Id` header by itself is merely request input.
 
-Không có tenant đáng tin cậy thì không được suy ra quyền truy cập mọi tenant. Không tải được danh sách quyền thì không được suy ra danh sách không hạn chế.
+Without a trustworthy tenant, do not infer access to all tenants. Failure to load a permission list must not be treated as an unrestricted list.
 
-### 3.2. Phân biệt các kết quả đánh giá
+### 3.2. Distinguishing evaluation outcomes
 
-Một mô hình giảng dạy hữu ích gồm bốn trạng thái:
+A useful instructional model has four states:
 
-| Kết quả | Ý nghĩa | Hành vi tại điểm thực thi |
+| Result | Meaning | Behavior at enforcement point |
 | --- | --- | --- |
-| `PERMIT` | Đã xác lập được quyền phù hợp | Có thể tiếp tục trong đúng phạm vi đã đánh giá |
-| `DENY` | Có điều kiện hoặc quy tắc cấm | Chặn thao tác |
-| `NOT_APPLICABLE` | Không có rule áp dụng để cấp quyền | Chặn thao tác theo mặc định |
-| `INDETERMINATE` | Thiếu dữ liệu hoặc không đánh giá được đáng tin cậy | Chặn thao tác và phân biệt lỗi vận hành |
+| `PERMIT` | Appropriate permission established | May proceed within the exact evaluated scope |
+| `DENY` | Condition or rule prohibits | Block operation |
+| `NOT_APPLICABLE` | No rule applies to grant access | Block operation by default |
+| `INDETERMINATE` | Missing data or cannot evaluate reliably | Block operation and distinguish operational error |
 
-Không phải policy engine nào cũng dùng bốn tên này. Điều cần giữ là hợp đồng giữa nơi quyết định và nơi thực thi: chỉ một kết quả cho phép hợp lệ mới mở đường thực hiện thao tác.
+Not every policy engine uses these four names. What must hold is the contract between decision point and enforcement point: only a valid permit outcome opens the path to execute the operation.
 
 ```text
-Thực hiện thao tác được bảo vệ chỉ khi decision == PERMIT
+Execute protected operation only when decision == PERMIT
 ```
 
-Một điều kiện như `decision != DENY` có thể vô tình cho `NOT_APPLICABLE`, `INDETERMINATE` hoặc `null` đi qua. Việc giữ lý do từ chối riêng vẫn quan trọng: thiếu quyền và lỗi hạ tầng có thể cùng chặn thao tác nhưng cần phản hồi, cảnh báo và cách khắc phục khác nhau.
+A condition like `decision != DENY` can accidentally let `NOT_APPLICABLE`, `INDETERMINATE`, or `null` pass through. Keeping rejection reasons distinct remains important: lacking permissions and infrastructure failures both block the operation, yet require different responses, alerts, and remediation.
 
-## 4. Ví dụ chính sách cho ứng dụng nhiều tenant
+## 4. Policy example for a multi-tenant application
 
-Giả sử ứng dụng tài liệu có các quyền sau:
+Suppose a document application has the following permissions:
 
-- `document:read:own`: đọc tài liệu của chính mình trong tenant đang được xác minh.
-- `document:read:tenant`: đọc tài liệu trong tenant đang được xác minh.
-- `document:update:own`: sửa tài liệu nháp của chính mình trong tenant đó.
+- `document:read:own`: read one's own documents within the verified tenant.
+- `document:read:tenant`: read documents within the verified tenant.
+- `document:update:own`: edit one's own draft documents within that tenant.
 
-Mọi yêu cầu đều phải qua ràng buộc tài khoản hoạt động và tenant của chủ thể trùng tenant tài nguyên. Bài này chưa cấp quyền xóa hay xuất tài liệu.
+Every request must pass the active-account constraint and subject tenant matching resource tenant. This lesson has not granted delete or export permissions.
 
-| Chủ thể và tài nguyên | Hành động | Kết quả | Căn cứ |
+| Subject and resource | Action | Outcome | Basis |
 | --- | --- | --- | --- |
-| An có `read:own`, là chủ D-42 trong T-A | Đọc D-42 | Cho phép | Khớp rule đọc tài liệu của mình |
-| Bình có `read:own`, không phải chủ D-42 trong T-A | Đọc D-42 | Từ chối | Không có quyền đọc tài liệu người khác |
-| Chi có `read:tenant`, thuộc T-A | Đọc D-42 của An trong T-A | Cho phép | Quyền đọc trong tenant áp dụng |
-| Chi có `read:tenant`, thuộc T-A | Đọc D-99 trong T-B | Từ chối | Vi phạm ranh giới tenant |
-| An có `update:own`, sở hữu D-42 đang nháp | Sửa D-42 | Cho phép | Khớp chủ sở hữu, quyền và trạng thái |
-| An có `update:own`, sở hữu D-42 đã duyệt | Sửa D-42 | Từ chối | Rule sửa bản nháp không áp dụng |
-| An có đầy đủ ba quyền kể trên | Xuất tài liệu | Từ chối | Chưa có rule cho `document:export` |
-| An bị đình chỉ | Đọc tài liệu của mình | Từ chối | Ràng buộc tài khoản hoạt động không đạt |
-| Không xác định được tenant của tài nguyên | Đọc tài liệu | Không thực hiện | Thiếu thuộc tính cần để quyết định |
+| An has `read:own`, owns D-42 in T-A | Read D-42 | Allow | Matches own-document read rule |
+| Binh has `read:own`, does not own D-42 in T-A | Read D-42 | Deny | No permission to read others' documents |
+| Chi has `read:tenant`, belongs to T-A | Read An's D-42 in T-A | Allow | Tenant-wide read permission applies |
+| Chi has `read:tenant`, belongs to T-A | Read D-99 in T-B | Deny | Violates tenant boundary |
+| An has `update:own`, owns draft D-42 | Edit D-42 | Allow | Matches owner, permission, and state |
+| An has `update:own`, owns approved D-42 | Edit D-42 | Deny | Draft-edit rule does not apply |
+| An holds all three permissions above | Export document | Deny | No rule exists yet for `document:export` |
+| An is suspended | Read own document | Deny | Active-account constraint fails |
+| Cannot determine resource tenant | Read document | Do not execute | Missing attribute required to decide |
 
-Quyền đọc không tự bao hàm quyền sửa hoặc xuất. Chức danh quản lý cũng không tự bao hàm quyền vượt tenant, trừ khi hệ thống có chính sách cho phép cụ thể và được thực thi rõ ràng.
+Read permission does not implicitly include edit or export. A management job title also does not imply cross-tenant access unless the system has an explicit, strictly enforced policy permitting it.
 
-Khi cần chức năng hỗ trợ xuyên tenant, hãy thiết kế một quyền chuyên biệt cùng điều kiện sử dụng, phạm vi tenant, thời hạn và dấu vết kiểm toán. Không thêm một nhánh `isAdmin -> true` đứng trước toàn bộ ràng buộc của hệ thống.
+When cross-tenant support functionality is needed, design a dedicated permission with usage conditions, tenant scope, duration, and audit trails. Never place an `isAdmin -> true` branch ahead of all system constraints.
 
-## 5. Đặt cổng kiểm soát trước tác dụng của thao tác
+## 5. Place enforcement gates before operation effects
 
-Hai thành phần thường được tách về mặt trách nhiệm:
+Two components are commonly separated in responsibility:
 
-- **Policy Decision Point — PDP**: đánh giá và đưa ra quyết định.
-- **Policy Enforcement Point — PEP**: chặn hoặc cho tiếp tục tại ranh giới thực thi.
+- **Policy Decision Point — PDP**: evaluates policies and produces a decision.
+- **Policy Enforcement Point — PEP**: blocks or allows continuation at the execution boundary.
 
-PDP trả `DENY` sẽ không có tác dụng nếu PEP vẫn gọi hàm xuất dữ liệu. PEP kiểm tra đúng cũng chưa đủ nếu tồn tại một đường gọi khác bỏ qua nó.
+A PDP returning `DENY` has no effect if the PEP still calls the data-export function. A PEP checking properly is also insufficient if another call path bypasses it.
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu] --> B[Xác minh danh tính hoặc policy công khai]
-    B --> C[Lấy thuộc tính từ nguồn có thẩm quyền]
-    C --> D[Đánh giá chính sách cho đúng hành động và tài nguyên]
-    D --> E{Kết quả là PERMIT hợp lệ?}
-    E -->|Có| F[Thực thi trong phạm vi đã kiểm tra]
-    E -->|Không| G[Dừng trước khi trả dữ liệu hoặc gây tác dụng]
-    F --> H[Ghi dấu vết phù hợp]
+    A[Receive request] --> B[Verify identity or public policy]
+    B --> C[Fetch attributes from authoritative sources]
+    C --> D[Evaluate policy for exact action and resource]
+    D --> E{Valid PERMIT decision?}
+    E -->|Yes| F[Execute within checked scope]
+    E -->|No| G[Stop before returning data or causing effects]
+    F --> H[Record appropriate trace]
     G --> H
 ```
 
-Trong sơ đồ, việc đọc metadata tối thiểu phục vụ đánh giá có thể xảy ra trước quyết định. Điều đó không cho phép trả nội dung tài liệu, gửi email, phát hành URL tải hoặc ghi thay đổi nghiệp vụ trước khi có quyền.
+In the diagram, reading minimal metadata for evaluation can happen before the decision. That does not permit returning document content, sending emails, issuing download URLs, or persisting business changes before permission exists.
 
-Một thứ tự nguy hiểm là:
+A dangerous ordering is:
 
 ```text
-1. Sinh file xuất chứa dữ liệu nhạy cảm.
-2. Đưa file lên một bucket có thể truy cập.
-3. Kiểm tra người gọi có quyền xuất không.
-4. Trả lỗi nếu không có quyền.
+1. Generate export file containing sensitive data.
+2. Upload file to an accessible bucket.
+3. Check whether caller has export permission.
+4. Return error if unauthorized.
 ```
 
-Trả lỗi ở bước cuối không thu hồi được dữ liệu đã lộ. Thứ tự phù hợp phải xác lập quyền trước khi tạo hoặc công bố đầu ra nhạy cảm. Nếu công việc kéo dài, còn cần xác định thời điểm kiểm tra lại quyền và kiểm tra quyền tải kết quả.
+Returning an error at the final step does not un-expose leaked data. The proper order establishes authorization before creating or publishing sensitive output. For long-running jobs, also define when permissions are re-checked and check download permissions for the output.
 
-## 6. Ví dụ Java: chỉ mở quyền ở những nhánh xác định
+## 6. Java example: open permissions only on explicit branches
 
-Ví dụ dưới đây dùng cú pháp Java 17, độc lập với framework. Nó minh họa policy đọc và sửa tài liệu ở mục trước; chưa triển khai xác thực token, HTTP, cơ sở dữ liệu, cache hoặc hệ thống kiểm toán.
+The example below uses Java 17 syntax, framework-independent. It illustrates the document read/edit policy from the prior section; it does not implement token verification, HTTP, database, caching, or auditing.
 
-`Subject` phải được dựng từ danh tính đã xác minh. `Document` phải là metadata server tải từ nguồn có thẩm quyền. Trong ứng dụng thực tế, tập quyền của `Subject` nên là snapshot bất biến, chẳng hạn được sao chép bằng `Set.copyOf` sau khi kiểm tra dữ liệu.
+`Subject` must be built from verified identity. `Document` must be metadata fetched by the server from an authoritative source. In real applications, `Subject`'s permission set should be an immutable snapshot, such as copied via `Set.copyOf` after validating data.
 
 ```java
 import java.util.Set;
@@ -209,7 +209,7 @@ public final class DenyByDefaultDemo {
             return Decision.INDETERMINATE;
         }
 
-        // Ràng buộc bắt buộc đứng trước các rule cấp quyền.
+        // Mandatory constraints precede allow rules.
         if (!subject.active()) {
             return Decision.DENY;
         }
@@ -267,7 +267,7 @@ public final class DenyByDefaultDemo {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 PERMIT
@@ -277,80 +277,80 @@ INDETERMINATE
 Authorized update may now begin
 ```
 
-Có ba chi tiết cần quan sát. Nhánh `default` không cấp quyền cho action mới. Ràng buộc tenant được kiểm tra trước các nhánh `PERMIT`. Hàm `requirePermit` chặn mọi giá trị khác `PERMIT`, kể cả `null`.
+There are three details to observe. The `default` branch does not grant permission for new actions. Tenant constraints are checked before `PERMIT` branches. `requirePermit` blocks every value other than `PERMIT`, including `null`.
 
-Trong ví dụ, `SecurityException` chỉ biểu diễn việc dừng luồng thực thi. Ứng dụng HTTP nên có lớp chuyển đổi quyết định và lỗi sang phản hồi phù hợp; không mặc định rằng mọi exception này đều phải trả cùng một mã trạng thái.
+In the example, `SecurityException` merely represents halting execution. An HTTP application should have a layer mapping decisions and errors to appropriate responses; do not assume all such exceptions must return the same status code.
 
-### 6.1. Những biến thể dễ mở quyền ngoài dự kiến
+### 6.1. Variants that easily open unintended access
 
 ```java
-// Nguy hiểm: hành động chưa biết được phép mặc định.
+// Dangerous: unknown actions are permitted by default.
 return switch (action) {
     case "document:delete" -> hasDeletePermission;
     default -> true;
 };
 ```
 
-Ví dụ trên chỉ kiểm soát hành động xóa. Một hành động mới như `document:export-all` sẽ được cho phép ngay khi xuất hiện.
+The snippet above controls only delete actions. A new action such as `document:export-all` is permitted immediately upon appearing.
 
 ```java
-// Nguy hiểm: kết quả chưa xác định cũng có thể được đi qua.
+// Dangerous: indeterminate results can also pass through.
 if (decision != Decision.DENY) {
     performProtectedOperation();
 }
 ```
 
-Điều kiện phù hợp với hợp đồng của ví dụ là kiểm tra chính xác `PERMIT` trước khi gọi thao tác. Nếu policy trả kèm nghĩa vụ như che trường dữ liệu hoặc giới hạn hàng được đọc, PEP còn phải thực hiện các nghĩa vụ đó; một cờ cho phép không được làm mất các giới hạn đi kèm.
+The condition matching the example's contract checks strictly for `PERMIT` before calling the operation. If a policy returns obligations such as field masking or row limits, the PEP must also enforce those obligations; an allow flag must not drop accompanying constraints.
 
-## 7. Default deny phải tồn tại ở từng bề mặt truy cập
+## 7. Default deny must exist on every access surface
 
-### 7.1. Route và phương thức HTTP
+### 7.1. Routes and HTTP methods
 
-Một danh sách các URL được bảo vệ có thể bỏ sót endpoint mới. Thay vào đó, có thể thiết kế bộ phân loại route với nhóm công khai được khai báo rõ, nhóm được bảo vệ có policy và phần còn lại bị chặn.
+A blocklist or list of protected URLs can miss new endpoints. Instead, design a route classifier with explicitly declared public routes, protected routes with policies, and everything else blocked.
 
 ```text
-GET  /public/help                  -> policy công khai
-GET  /documents/{id}               -> document:read trên tài liệu đích
-PATCH /documents/{id}              -> document:update trên tài liệu đích
-POST /documents/{id}/export        -> chưa có policy: không thực hiện
-Các route khác                    -> không được mở quyền ngầm
+GET   /public/help                 -> public policy
+GET   /documents/{id}              -> document:read on target document
+PATCH /documents/{id}              -> document:update on target document
+POST  /documents/{id}/export       -> no policy yet: do not execute
+All other routes                   -> must not open access implicitly
 ```
 
-Đây là ví dụ mô tả policy, không phải cấu hình sao chép trực tiếp vào một framework. Route không tồn tại vẫn có thể trả `404`; ý nghĩa bảo mật là nó không được rơi vào một handler nhạy cảm có mặc định cho phép.
+This is a policy-description example, not configuration to copy directly into a framework. Non-existent routes can still return `404`; the security meaning is that they must not fall into a sensitive handler that defaults to allow.
 
-Quy tắc route cần xét cả phương thức HTTP. Quyền `GET /documents/{id}` không tự áp dụng cho `PATCH`, `DELETE` hay một API bulk. Các wildcard rộng như `/api/** -> authenticated` có thể xác lập yêu cầu đăng nhập nhưng chưa đủ để quyết định quyền nghiệp vụ.
+Route rules must consider HTTP methods as well. Permission for `GET /documents/{id}` does not automatically apply to `PATCH`, `DELETE`, or a bulk API. Broad wildcards like `/api/** -> authenticated` can establish login requirements yet are insufficient to decide business permissions.
 
-Tài nguyên công khai là một trường hợp cho phép được thiết kế chủ động. Trang hướng dẫn công khai không cần buộc người dùng đăng nhập. Tuy nhiên, không nên vì mở `/public/help` mà cho phép mọi đường dẫn có tiền tố giống nhau truy cập dữ liệu nội bộ.
+Public resources are intentionally allowed cases. A public help page need not force login. However, opening `/public/help` must not allow every path sharing a similar prefix to access internal data.
 
-### 7.2. Tài nguyên cụ thể và kết quả dạng danh sách
+### 7.2. Specific resources and list results
 
-Quyền gọi endpoint không thay thế quyền trên từng đối tượng. Nếu An gọi `/documents/D-99`, server phải kiểm tra D-99 thực sự nằm trong phạm vi An được phép truy cập. ID khó đoán chỉ giảm khả năng tìm thấy tài nguyên; nó không cấp quyền cho người biết ID.
+Permission to call an endpoint does not replace per-object permissions. If An calls `/documents/D-99`, the server must verify D-99 actually lies within An's permitted scope. Hard-to-guess IDs only reduce resource discovery; they do not grant permission to someone who knows the ID.
 
-Đối với API danh sách, phạm vi phân quyền còn phải đi vào truy vấn. Đếm tổng số bản ghi, tính tổng tiền hoặc tạo thống kê từ toàn bộ tenant rồi chỉ lọc các hàng trả về vẫn có thể làm lộ thông tin qua số liệu tổng hợp.
+For list APIs, authorization scope must also enter the query. Counting total records, summing amounts, or generating statistics across the whole tenant before filtering returned rows can still leak information through aggregate numbers.
 
-Ví dụ, nếu policy chỉ cho An đọc tài liệu của mình trong T-A, truy vấn cần áp dụng cả điều kiện tenant và chủ sở hữu trước khi phân trang hoặc tính tổng tương ứng. Nếu An có quyền đọc toàn tenant, điều kiện chủ sở hữu có thể được mở theo đúng rule đó; điều kiện tenant vẫn giữ nguyên trong mô hình này.
+For instance, if policy lets An read only her own documents in T-A, the query must apply both tenant and owner conditions before pagination or totaling. If An has tenant-wide read permission, the owner condition can be relaxed per that exact rule; the tenant condition remains in this model.
 
-### 7.3. Tệp, URL tải và dữ liệu cache
+### 7.3. Files, download URLs, and cached data
 
-Một API kiểm tra quyền đúng vẫn có thể lộ tài liệu nếu bucket lưu file cho phép truy cập công khai. Đường dẫn tải trực tiếp, bản xem trước, thumbnail, file đính kèm và kết quả export đều cần nằm trong thiết kế quyền truy cập.
+An API with sound permission checks can still expose documents if the storage bucket allows public access. Direct download paths, previews, thumbnails, attachments, and export outputs all belong in the access-control design.
 
-Với URL ký sẵn, việc phát hành URL phải dựa trên quyền hợp lệ và giới hạn tài nguyên, thao tác, thời hạn. Người nắm URL có thể sử dụng nó theo cơ chế bearer mà nơi lưu trữ triển khai. Thu hồi quyền trong ứng dụng không nhất thiết làm URL đã phát hành mất hiệu lực ngay; phải tính cả giới hạn này khi chọn thời hạn hoặc cơ chế tải qua server.
+For pre-signed URLs, issuing the URL must rely on valid permissions and restrict resource, operation, and expiration. Anyone holding the URL can use it per the bearer semantics implemented by the storage service. Revoking permissions in the application does not necessarily invalidate already-issued URLs immediately; account for this limitation when choosing lifetimes or server-proxied downloads.
 
-Cache phản hồi cũng cần tách đúng đối tượng và phạm vi quyền. Một bản tài liệu đã được phép trả cho An không được trở thành phản hồi dùng chung cho Bình chỉ vì hai request có cùng đường dẫn.
+Response caches must also isolate objects and permission scopes properly. A document authorized for An must not become a shared cached response served to Binh merely because both requests share the same path.
 
-### 7.4. Job nền và danh tính workload
+### 7.4. Background jobs and workload identities
 
-Một yêu cầu export có thể đi qua HTTP, hàng đợi, worker nền và kho lưu trữ. Cần xác định rõ danh tính nào đang hành động ở mỗi chặng và ai được quyền lấy kết quả.
+An export request may pass through HTTP, a queue, a background worker, and a storage store. Explicitly identify which identity acts at each leg and who is allowed to retrieve results.
 
-Nếu worker dùng tài khoản kỹ thuật có quyền đọc toàn bộ cơ sở dữ liệu, quyền kỹ thuật đó không tự chứng minh người yêu cầu export được đọc tất cả dữ liệu. Job phải mang ngữ cảnh ủy quyền đủ tin cậy, hoặc worker phải tra lại phạm vi được phép từ nguồn có thẩm quyền.
+If the worker uses a technical account with read access to the entire database, that technical privilege does not prove the export requester may read all data. The job must carry a sufficiently trustworthy delegation context, or the worker must re-query permitted scope from an authoritative source.
 
-Đối với job chạy lâu, thiết kế phải nêu rõ quyền được chốt khi nhận job hay được đánh giá lại lúc chạy. Các tác vụ nhạy cảm có thể cần kiểm tra lại khi bắt đầu thực thi và khi phát hành kết quả. Không để lựa chọn này phụ thuộc ngẫu nhiên vào thời gian chờ hàng đợi.
+For long-running jobs, the design must state whether permissions are fixed at intake or re-evaluated at execution. Sensitive tasks may need re-checks when starting execution and when releasing output. Never let this choice depend accidentally on queue wait time.
 
-## 8. Lỗi policy, cache và nguy cơ fail open
+## 8. Policy errors, caches, and fail-open risks
 
-### 8.1. Timeout không phải quyết định cho phép
+### 8.1. Timeouts are not allow decisions
 
-Xem giả mã sau:
+Consider this pseudocode:
 
 ```text
 try:
@@ -359,81 +359,81 @@ catch Timeout:
     decision = PERMIT
 ```
 
-Khi policy service gặp sự cố, hệ thống chuyển từ phân quyền sang cho phép rộng. Chính đường xử lý lỗi đã mở quyền.
+When the policy service fails, the system shifts from authorization to broad allowance. The error-handling path itself opened access.
 
-Với thao tác được bảo vệ, cách xử lý phù hợp là dừng thực thi khi chưa có quyết định đáng tin cậy, giữ nguyên lý do lỗi và trả phản hồi dịch vụ phù hợp. Circuit breaker có thể giúp tránh gọi lặp vào dependency đang hỏng; nó không tạo ra quyền truy cập mới.
+For protected operations, proper handling halts execution when no trustworthy decision exists, preserves the error reason, and returns an appropriate service response. A circuit breaker helps avoid repeatedly calling a failing dependency; it does not create new access rights.
 
-Không phải mọi thành phần đều phải chờ một policy service từ xa. Hệ thống có thể sử dụng policy đã tải về để đánh giá tại chỗ. Điều cần kiểm soát là policy có được xác thực, còn hiệu lực, đủ dữ liệu và đáp ứng yêu cầu thu hồi quyền hay không.
+Not every component must block on a remote policy service. A system can use downloaded policies for local evaluation. What must be controlled is whether the policy is authenticated, still valid, has complete data, and meets permission-revocation requirements.
 
-### 8.2. Cache cho phép phải có phạm vi rõ
+### 8.2. Permit caches must be clearly scoped
 
-Giả sử hệ thống cache kết quả `An được đọc D-42`. Nếu khóa cache chỉ gồm `subjectId`, một request đọc D-99 có thể dùng nhầm kết quả của D-42.
+Suppose the system caches `An may read D-42`. If the cache key contains only `subjectId`, a request to read D-99 could mistakenly use D-42's result.
 
-Tùy policy, khóa và điều kiện hợp lệ của cache có thể cần gắn với:
+Depending on policy, cache keys and validity conditions may need to bind:
 
-- Chủ thể và tenant đang có hiệu lực.
-- Hành động cùng tài nguyên hoặc phạm vi tài nguyên đã được đánh giá.
-- Phiên bản policy, phiên bản quyền hoặc thuộc tính có liên quan.
-- Ngữ cảnh có ảnh hưởng đến quyết định, như yêu cầu xác thực tăng cường.
-- Thời hạn và cơ chế vô hiệu hóa khi quyền hoặc tài nguyên thay đổi.
+- Effective subject and tenant.
+- Evaluated action and resource or resource scope.
+- Policy version, permission version, or relevant attributes.
+- Context affecting the decision, such as step-up authentication requirements.
+- Expiration and invalidation mechanisms when permissions or resources change.
 
-Thời gian sống ngắn vẫn tạo ra một khoảng quyền cũ có thể còn hiệu lực. Nếu nghiệp vụ yêu cầu thu hồi ngay, cần một cơ chế phù hợp hơn chỉ đặt TTL.
+Short TTLs still create a window where stale rights remain active. If business rules require immediate revocation, a mechanism beyond TTL alone is required.
 
-Một cache entry đã quá hạn không phải là quyền cho phép hợp lệ theo hợp đồng yêu cầu dữ liệu còn hạn. Tiếp tục dùng entry đó khi dependency lỗi là một lựa chọn mở rộng thời gian sử dụng quyền cũ, phải được thiết kế rõ; không nên coi đó là deny by default đầy đủ.
+An expired cache entry is not a valid permit under a contract requiring fresh data. Continuing to use that entry when a dependency fails is a choice that extends stale permissions and must be explicitly designed; do not treat it as full deny by default.
 
-### 8.3. Dữ liệu thiếu không phải giá trị trung lập
+### 8.3. Missing data is not a neutral value
 
-Các phép chuyển đổi sau có thể âm thầm mở quyền:
+The following conversions can silently open permissions:
 
 ```text
-Không có tenantId      -> bỏ điều kiện tenant khỏi truy vấn.
-Không tải được grants -> coi là tài khoản đặc biệt không bị giới hạn.
-Không biết action     -> coi như document:read.
-Không có ownerId      -> mọi thành viên đều là chủ sở hữu.
-Không có policy       -> dùng policy cho phép chung.
+Missing tenantId      -> omit tenant filter from query.
+Failed to load grants -> treat as unrestricted special account.
+Unknown action        -> treat as document:read.
+Missing ownerId       -> every member is an owner.
+Missing policy        -> use a generic allow policy.
 ```
 
-Hãy xác định dữ liệu nào bắt buộc cho từng quyết định. Khi thiếu dữ liệu bắt buộc, hệ thống dừng thao tác và ghi lý do; không dùng một giá trị thay thế làm tăng quyền.
+Define which data is mandatory for each decision. When mandatory data is missing, halt the operation and log the reason; never substitute a value that escalates permissions.
 
-### 8.4. Kiểm tra đúng nhưng thực thi với dữ liệu đã đổi
+### 8.4. Checked accurately, then executed against changed data
 
-An được phép sửa D-42 khi tài liệu còn nháp. Sau khi kiểm tra quyền, một giao dịch khác duyệt tài liệu. Nếu thao tác sửa vẫn tiếp tục mà không xét thay đổi, quyền được kiểm tra cho một trạng thái khác với trạng thái được cập nhật.
+An is allowed to edit D-42 while it is a draft. After the permission check, another transaction approves the document. If the edit proceeds without checking for changes, permission was checked for a different state than the state being updated.
 
-Đây là vấn đề khoảng cách giữa kiểm tra và sử dụng. Tùy mô hình lưu trữ, có thể dùng giao dịch, khóa phù hợp hoặc câu lệnh cập nhật có điều kiện gồm tenant, chủ sở hữu, trạng thái và phiên bản bản ghi. Nếu điều kiện không còn đúng, thao tác phải thất bại hoặc được đánh giá lại.
+This is the time-of-check to time-of-use gap. Depending on the storage model, use transactions, appropriate locks, or conditional updates checking tenant, owner, state, and record version. If conditions no longer hold, the operation must fail or be re-evaluated.
 
-Default deny không tự giải quyết tính đồng thời. Quyền cho phép chỉ có ý nghĩa khi thao tác thực tế vẫn nằm trong điều kiện đã được cho phép.
+Default deny does not automatically solve concurrency. An allow decision is meaningful only while the actual operation remains within the permitted conditions.
 
-## 9. Default deny và thuật toán kết hợp nhiều policy
+## 9. Default deny and multi-policy combining algorithms
 
-Giả sử một policy cấp quyền đọc trong tenant, một policy cấm tài khoản bị đình chỉ và một policy cấp quyền hỗ trợ vận hành. Cần định nghĩa cách tổng hợp khi nhiều policy cùng áp dụng.
+Suppose one policy grants tenant read, one policy forbids suspended accounts, and one grants operational support access. Define how multiple applicable policies combine.
 
-Một mô hình có thể yêu cầu tất cả ràng buộc bắt buộc đạt, sau đó cần ít nhất một rule cho phép phù hợp. Một mô hình khác có thuật toán ưu tiên deny hoặc đánh giá theo thứ tự. Không được suy ra hành vi tổng hợp chỉ từ nhãn “default deny”.
+One model may require all mandatory constraints to pass, followed by at least one matching allow rule. Another model uses deny-overrides or ordered evaluation. Never infer combining behavior solely from the label “default deny.”
 
-Đặc biệt, deny by default không tự có nghĩa là mọi explicit deny luôn thắng mọi allow trong mọi công nghệ IAM. Phải đọc hợp đồng đánh giá của sản phẩm đang dùng và kiểm thử chính cấu hình đó.
+In particular, deny by default does not automatically mean explicit deny always beats allow in every IAM technology. Read the evaluation contract of the chosen product and test that exact configuration.
 
-Với Open Policy Agent, Rego cho phép khai báo `default allow := false`; khi không rule cùng tên nào xác định được giá trị, giá trị mặc định được dùng. Đây là một cơ chế cụ thể để biểu diễn nền tảng từ chối. Nó không tự xử lý lỗi gọi dịch vụ hoặc lỗi adapter bên ngoài OPA. [OPA Policy Language — Default Keyword](https://www.openpolicyagent.org/docs/policy-language/#default-keyword).
+With Open Policy Agent, Rego supports declaring `default allow := false`; when no rule of that name defines a value, the default is used. This is a concrete mechanism to express a deny baseline. It does not by itself handle remote service failures or adapter bugs outside OPA. [OPA Policy Language — Default Keyword](https://www.openpolicyagent.org/docs/policy-language/#default-keyword).
 
-Do đó, một thiết kế hoàn chỉnh phải kiểm tra cả hai phía: policy có mặc định đúng và ứng dụng tích hợp có chỉ chấp nhận kết quả cho phép hợp lệ hay không. Ví dụ, JSON phản hồi không có field `allow` không được chuyển thành `true` vì một giá trị mặc định trong bộ giải mã.
+Accordingly, a complete design must verify both sides: the policy has the right default, and the integrating application accepts only valid permit outcomes. For example, a JSON response missing the `allow` field must not default to `true` in a deserializer.
 
-## 10. Phản hồi cho người gọi và dấu vết vận hành
+## 10. Caller responses and operational traces
 
-### 10.1. Chặn thao tác không có nghĩa luôn trả cùng một mã HTTP
+### 10.1. Blocking an operation does not mean always returning the same HTTP status
 
-Đối với API HTTP, cần phân biệt tình huống theo ngữ nghĩa giao thức:
+For HTTP APIs, distinguish situations per protocol semantics:
 
-- `401`: thiếu thông tin xác thực hợp lệ; phản hồi phải có `WWW-Authenticate` phù hợp.
-- `403`: server hiểu request nhưng từ chối thực hiện.
-- `404`: có thể được dùng khi server chủ động không tiết lộ sự tồn tại của tài nguyên bị cấm.
+- `401`: lacks valid authentication credentials; response must include an appropriate `WWW-Authenticate` challenge.
+- `403`: server understood the request yet refuses to fulfill it.
+- `404`: may be used when the server intentionally hides the existence of a forbidden resource.
 
-Các ngữ nghĩa trên được mô tả trong [RFC 9110, mục 15.5.2–15.5.5](https://www.rfc-editor.org/rfc/rfc9110.html#name-401-unauthorized).
+These semantics are described in [RFC 9110, Sections 15.5.2–15.5.5](https://www.rfc-editor.org/rfc/rfc9110.html#name-401-unauthorized).
 
-Khi dependency phân quyền lỗi tạm thời làm dịch vụ không thể xử lý request, ứng dụng có thể thiết kế phản hồi `503` phù hợp với tình trạng không sẵn sàng. Cần phân biệt lỗi này với một quyết định thiếu quyền đã được xác lập. [RFC 9110 — 503 Service Unavailable](https://www.rfc-editor.org/rfc/rfc9110.html#name-503-service-unavailable).
+When a temporary authorization dependency outage prevents handling the request, the application can design a `503` response matching service unavailability. Distinguish this failure from an established lack-of-permission decision. [RFC 9110 — 503 Service Unavailable](https://www.rfc-editor.org/rfc/rfc9110.html#name-503-service-unavailable).
 
-Phản hồi lỗi không được chứa nội dung tài liệu hay thông tin nội bộ không cần thiết. Nếu chọn che giấu tài nguyên bằng `404`, phải xét cả endpoint danh sách, thống kê, thông báo lỗi và các đường truy cập liên quan; đổi riêng mã trạng thái chưa tạo ra một cơ chế che giấu nhất quán.
+Error responses must not leak document contents or unnecessary internal details. If `404` is chosen to hide resources, check list endpoints, statistics, error messages, and related access paths as well; changing only one status code does not create consistent hiding.
 
-### 10.2. Giữ lý do đủ để điều tra
+### 10.2. Keep enough reasoning for investigation
 
-Một bản ghi quyết định có thể có dạng:
+A decision record might take the form:
 
 ```json
 {
@@ -450,76 +450,76 @@ Một bản ghi quyết định có thể có dạng:
 }
 ```
 
-Đây là schema minh họa. Hệ thống thực tế cần xác định trường nào được phép ghi theo phân loại dữ liệu và quyền đọc log. Không ghi nguyên access token, mật khẩu hoặc nội dung tài liệu vào log quyết định.
+This is an illustrative schema. Real systems must specify which fields may be logged according to data classification and log-read permissions. Do not log raw access tokens, passwords, or document contents in decision logs.
 
-Hai biến động đáng theo dõi là số lần `NO_APPLICABLE_ALLOW` tăng sau khi thêm chức năng và số lần `INDETERMINATE` tăng do dependency lỗi. Trường hợp đầu có thể chỉ ra thiếu policy; trường hợp sau có thể chỉ ra vấn đề vận hành. Không xử lý cả hai bằng cách thêm một rule cho phép mọi người.
+Two fluctuations worth monitoring are spikes in `NO_APPLICABLE_ALLOW` after adding features and spikes in `INDETERMINATE` from dependency errors. The first may indicate missing policy; the second may indicate operational issues. Never fix either by adding a rule allowing everyone.
 
-## 11. Thiết kế kiểm thử cho default deny
+## 11. Designing tests for default deny
 
-Kiểm thử chỉ có trường hợp người hợp lệ đọc được tài liệu chưa chứng minh được mặc định từ chối. Cần có các trường hợp không được cấp quyền và các trường hợp thiếu căn cứ để đánh giá.
+Testing only that valid users can read documents does not prove default deny. Unauthorized cases and cases lacking sufficient basis to decide are essential.
 
-| Tình huống kiểm thử | Kết quả cần quan sát |
+| Test scenario | Outcome to observe |
 | --- | --- |
-| Chủ sở hữu có `read:own`, đúng tenant | Được đọc đúng tài liệu |
-| Người khác chỉ có `read:own` | Không nhận được nội dung tài liệu |
-| Có quyền đọc nhưng gọi hành động cập nhật | Không cập nhật được dữ liệu |
-| Có quyền đọc trong T-A nhưng truy cập T-B | Không đọc được dữ liệu T-B |
-| Action mới chưa được khai báo | Bị chặn mặc định |
-| Endpoint mới chưa có policy | Không được mở quyền tự động |
-| Thiếu tenant hoặc thuộc tính bắt buộc | Không thực hiện thao tác được bảo vệ |
-| Policy service timeout hoặc trả kết quả sai định dạng | Không chạy handler nhạy cảm |
-| Quyết định là `null` hoặc không xác định | Không được coi là cho phép |
-| Tài khoản bị đình chỉ nhưng vẫn có grants cũ | Bị chặn theo ràng buộc tài khoản |
-| Gọi trực tiếp API thay vì qua giao diện | Kết quả phân quyền vẫn được thực thi |
-| Đọc trực tiếp tệp hoặc kết quả export | Không có đường truy cập ngoài policy đã thiết kế |
-| Cache có permit của tài nguyên khác | Không tái sử dụng sai phạm vi |
-| Tài nguyên thay đổi trạng thái sau bước kiểm tra | Không thực hiện cập nhật trái với điều kiện |
+| Owner with `read:own`, matching tenant | Reads the exact document |
+| Another user with `read:own` only | Receives no document content |
+| Has read permission but calls update action | Does not update data |
+| Has read permission in T-A but accesses T-B | Reads no T-B data |
+| Newly undeclared action | Blocked by default |
+| New endpoint without policy | Does not open access automatically |
+| Missing tenant or mandatory attribute | Protected operation does not execute |
+| Policy service times out or returns malformed result | Sensitive handler does not run |
+| Decision is `null` or indeterminate | Not treated as allow |
+| Suspended account still holding old grants | Blocked by account constraint |
+| Direct API call bypassing UI | Authorization outcome still enforced |
+| Direct read of file or export output | No access path outside designed policy |
+| Cache holds permit for another resource | Not reused out of scope |
+| Resource changes state after check step | Does not execute update violating conditions |
 
-Một ca kiểm thử âm cần quan sát cả tác dụng của thao tác. API trả lỗi nhưng vẫn ghi dữ liệu, phát message hoặc tạo file nhạy cảm là thất bại. Với thao tác đọc, cần kiểm tra body, header và đường tải phụ không chứa dữ liệu ngoài phạm vi.
+Negative tests must observe side effects as well. An API returning an error yet still writing data, publishing messages, or creating sensitive files is a failure. For read operations, verify bodies, headers, and secondary download paths contain no out-of-scope data.
 
-Có thể chia việc xác minh thành kiểm thử hàm policy, kiểm thử tích hợp qua cổng thực thi và kiểm thử bao phủ các bề mặt truy cập. Việc tự động liệt kê route rồi phát hiện route thiếu phân loại có ích, nhưng chỉ phát hiện được thiếu khai báo; nó chưa chứng minh rule phân quyền đã phản ánh đúng nghiệp vụ.
+Verification can split into policy-function unit tests, integration tests through enforcement gates, and surface-coverage tests. Automatically enumerating routes to detect unclassified routes is helpful, though it only detects missing declarations; it does not prove authorization rules match business logic.
 
-Với API bulk, phải chọn hợp đồng rõ: từ chối cả yêu cầu nếu có phần tử không hợp lệ, hoặc chỉ thực hiện các phần tử được phép và báo kết quả theo thiết kế. Trong cả hai trường hợp, một phần tử không được phép không được tạo tác dụng chỉ vì nó nằm cạnh một phần tử hợp lệ.
+For bulk APIs, choose an explicit contract: reject the whole request if any item is invalid, or execute only permitted items and report per-item results per design. In both cases, an unauthorized item must produce no effect merely because it sits next to a valid item.
 
-## 12. Áp dụng vào hệ thống đang có người sử dụng
+## 12. Adopting in an active production system
 
-Chuyển sang mặc định từ chối có thể phát hiện nhiều đường truy cập trước đây chưa được mô tả. Cách triển khai cần giúp đội vận hành nhận ra thiếu policy mà vẫn giữ mục tiêu bảo vệ.
+Migrating to deny by default may uncover previously undocumented access paths. Rollouts must help operators spot missing policies while maintaining protection goals.
 
-Một lộ trình thực tế gồm:
+A practical roadmap includes:
 
-1. Lập danh mục tài nguyên, hành động, danh tính và điểm thực thi, bao gồm API nội bộ, job nền và đường tải file.
-2. Viết các trường hợp cho phép theo nhu cầu nghiệp vụ; xác định ràng buộc tenant, chủ sở hữu và trạng thái.
-3. Chọn cách kết hợp policy, kết quả mặc định và cách xử lý lỗi ở adapter.
-4. Thêm kiểm thử cho cả đường được phép, bị cấm, chưa có rule và dependency lỗi.
-5. Triển khai có quan sát, kiểm soát phạm vi thay đổi và chuẩn bị phương án quay lui chính xác.
-6. Sửa các rule thiếu đã được xác minh, rồi tiếp tục rà soát quyền theo vòng đời tài khoản và chức năng.
+1. Inventory resources, actions, identities, and enforcement points, including internal APIs, background jobs, and file downloads.
+2. Author allow cases matching business needs; define tenant, owner, and state constraints.
+3. Choose policy combining, default outcome, and adapter error handling.
+4. Add tests for permitted paths, denied paths, unruled paths, and dependency failures.
+5. Deploy with observability, controlled blast radius, and accurate rollback plans.
+6. Fix verified missing rules, then maintain reviews alongside account and feature lifecycles.
 
-Nếu dùng chế độ chỉ ghi nhận quyết định dự kiến, giai đoạn đó chưa thực thi default deny. Các tài nguyên cần bảo vệ vẫn phải được kiểm soát bằng cơ chế đang có; log dự kiến không thay thế cổng thực thi.
+If using an audit-only mode logging projected decisions, that phase is not yet enforcing default deny. Protected resources must remain controlled by existing mechanisms; projected logs do not replace enforcement gates.
 
-Không nên chữa lỗi gián đoạn bằng `permit all` ở cuối danh sách rule. Nếu cần ngoại lệ vận hành, ngoại lệ phải trở thành một quyền cho phép được giới hạn, có điều kiện sử dụng và có thời điểm hết hiệu lực. Quyền khẩn cấp cũng cần một chính sách rõ ràng, thay vì một đường đi bỏ qua toàn bộ hệ thống phân quyền.
+Do not fix outages with a `permit all` rule at the end of a rule list. If an operational exception is needed, make it a scoped allow permission with usage conditions and an expiration time. Emergency access also needs explicit policy rather than a path bypassing the entire authorization system.
 
-## 13. Bài tập tình huống
+## 13. Case study exercise
 
-Một ứng dụng lưu hóa đơn có ba sự kiện sau:
+An invoicing application experiences three incidents:
 
-1. Nhóm phát triển thêm `POST /invoices/bulk-export` và chỉ yêu cầu người gọi đã đăng nhập.
-2. Khi dịch vụ quyền không phản hồi, ứng dụng dùng kết quả `allow = true` để tránh gián đoạn.
-3. Người dùng được quyền đọc hóa đơn A nhận URL tải có thể truy cập thêm các hóa đơn khác bằng cách đổi ID trong đường dẫn.
+1. Developers add `POST /invoices/bulk-export` requiring only that the caller is logged in.
+2. When the permission service stops responding, the application uses `allow = true` to avoid disruption.
+3. A user allowed to read invoice A receives a download URL that can access other invoices by changing the ID in the path.
 
-Hãy xác định điều kiện cho phép cần có, vị trí chặn và hành vi khi không đủ dữ liệu.
+Identify the required allow conditions, enforcement locations, and behavior when data is insufficient.
 
-### Gợi ý phân tích
+### Analysis hints
 
-Ở sự kiện thứ nhất, đăng nhập chỉ xác lập danh tính. Bulk export cần một hành động phân quyền riêng cùng phạm vi hóa đơn mà người gọi được phép xuất. Nếu policy chưa được định nghĩa, endpoint không được tự mở quyền. Việc chỉ kiểm tra quyền đọc một hóa đơn trong danh sách cũng không cho phép xuất các hóa đơn còn lại.
+In the first incident, login establishes identity only. Bulk export requires a separate authorization action plus the scope of invoices the caller may export. If policy is not yet defined, the endpoint must not open access automatically. Checking read permission on a single invoice in the list also does not authorize exporting the remaining invoices.
 
-Ở sự kiện thứ hai, lỗi dependency đã bị chuyển thành quyền mới. Điểm thực thi phải dừng trước khi đọc hoặc công bố dữ liệu xuất, phân biệt lỗi vận hành với thiếu quyền và trả phản hồi phù hợp. Một policy cục bộ còn hiệu lực có thể là phương án kiến trúc nếu được thiết kế từ trước; `allow = true` trong nhánh timeout không phải một policy hợp lệ.
+In the second incident, a dependency error was turned into a new permission. The enforcement point must stop before reading or publishing export data, distinguish operational errors from lack of permission, and return an appropriate response. A still-valid local policy can be an architectural option if designed in advance; `allow = true` in a timeout branch is not a valid policy.
 
-Ở sự kiện thứ ba, cổng kiểm soát API không bao phủ đường tải. Cần xác định URL là đường truy cập qua server hay URL ủy quyền có giới hạn do kho lưu trữ thực thi. Quyền tải phải gắn với đúng tài nguyên và điều kiện đã cấp; không dựa vào việc người dùng chỉ biết một ID ban đầu.
+In the third incident, API controls do not cover the download path. Determine whether the URL is a server-proxied access path or a scoped delegated URL enforced by the storage service. Download rights must bind to the exact resource and granted conditions; never rely on the user knowing an initial ID.
 
-Trong cả ba sự kiện, câu hỏi thiết kế cần trả lời là: **căn cứ cho phép cụ thể nằm ở đâu, áp dụng cho phạm vi nào, và điều gì chặn thao tác khi căn cứ đó không tồn tại hoặc không còn đáng tin cậy?**
+In all three incidents, the design question to answer is: **where does the specific allow basis live, what scope does it cover, and what blocks the operation when that basis does not exist or is no longer trustworthy?**
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): khuyến nghị mặc định từ chối và các điểm cần lưu ý khi thiết kế authorization.
-- [Open Policy Agent — Policy Language, Default Keyword](https://www.openpolicyagent.org/docs/policy-language/#default-keyword): cách khai báo giá trị mặc định và ý nghĩa của kết quả chưa được xác định trong Rego.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): ngữ nghĩa phản hồi HTTP khi xác thực, từ chối truy cập hoặc dịch vụ không sẵn sàng.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): deny-by-default recommendations and key authorization design considerations.
+- [Open Policy Agent — Policy Language, Default Keyword](https://www.openpolicyagent.org/docs/policy-language/#default-keyword): how to declare default values and the meaning of undefined outcomes in Rego.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): HTTP response semantics for authentication, access denial, or service unavailability.

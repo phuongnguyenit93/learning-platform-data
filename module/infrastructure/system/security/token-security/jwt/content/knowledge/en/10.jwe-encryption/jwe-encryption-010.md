@@ -1,26 +1,26 @@
-# Giới hạn bảo mật của JWE đối với metadata và bên nhận
+# Security Limitations of JWE Regarding Metadata and Recipients
 
-## 1. JWE bảo vệ điều gì và không bảo vệ điều gì?
+## 1. What Does JWE Protect and What Does It Not Protect?
 
-JSON Web Encryption (JWE) cung cấp cơ chế mã hóa nội dung và kiểm tra tính toàn vẹn theo thuật toán JOSE được chọn. Người không có khóa giải mã phù hợp không thể đọc plaintext; bên nhận có thể phát hiện nội dung hoặc dữ liệu xác thực bị thay đổi.
+JSON Web Encryption (JWE) provides content encryption and integrity checking according to the chosen JOSE algorithms. Anyone without the appropriate decryption key cannot read the plaintext; the recipient can detect tampering with the encrypted content or authenticated data.
 
-Tuy nhiên, không nên hiểu JWE là một lớp bảo vệ toàn diện cho mọi thành phần của token. JWE có các giới hạn quan trọng:
+However, JWE should not be viewed as comprehensive protection for every part of a token. JWE has important limitations:
 
-- **Header và metadata thường vẫn nhìn thấy được.** Protected header được xác thực nhưng không được mã hóa.
-- **Không tự xác thực danh tính issuer.** Authentication tag không tương đương chữ ký số của bên phát hành.
-- **Không tự chứng minh ai là recipient dự kiến.** Khả năng giải mã chứng minh bên nhận có khóa phù hợp, không chứng minh danh sách recipient đã được issuer phê duyệt.
-- **Không ngăn replay.** Một JWE hợp lệ có thể bị sao chép và gửi lại.
-- **Không thu hồi được plaintext đã giải mã.** Recipient hợp lệ có thể lưu hoặc chia sẻ nội dung.
-- **Không tự cung cấp forward secrecy.** Việc lộ khóa dài hạn có thể làm lộ những JWE đã lưu trước đó.
-- **Không bảo vệ endpoint sau giải mã.** Plaintext, CEK và khóa riêng vẫn cần được bảo vệ trong bộ nhớ, log và hệ thống lưu trữ.
+- **Headers and metadata usually remain visible.** The protected header is authenticated but not encrypted.
+- **Does not by itself authenticate issuer identity.** An authentication tag is not equivalent to the issuer's digital signature.
+- **Does not by itself prove who the intended recipients are.** Decryption capability proves the recipient holds a matching key, not that the recipient list was approved by the issuer.
+- **Does not prevent replay.** A valid JWE can be copied and resent.
+- **Cannot revoke already-decrypted plaintext.** A valid recipient can save or share the content.
+- **Does not inherently provide forward secrecy.** Exposure of a long-term key can expose previously stored JWEs.
+- **Does not protect the endpoint after decryption.** Plaintext, CEK, and private keys still require protection in memory, logs, and storage systems.
 
-Bài học này thuộc phần **Mã hóa JWE** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Nội dung tập trung vào ranh giới bảo vệ của JWE, metadata và mô hình tin cậy recipient theo chuẩn JWT/JOSE nói chung, không phụ thuộc Java hoặc Spring Security.
+This lesson belongs to the **JWE Encryption** section of the **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`) module. The content focuses on JWE protection boundaries, metadata, and recipient trust models per JWT/JOSE standards generally, independent of Java or Spring Security.
 
-## 2. Protected header được xác thực nhưng không được mã hóa
+## 2. Protected Header Is Authenticated Yet Not Encrypted
 
-### 2.1. Header JWE vẫn có thể đọc được
+### 2.1. The JWE header remains readable
 
-Trong JWE Compact Serialization, token có năm phần:
+In JWE Compact Serialization, a token has five parts:
 
 ```text
 BASE64URL(protected-header)
@@ -30,9 +30,9 @@ BASE64URL(protected-header)
 .BASE64URL(authentication-tag)
 ```
 
-Phần đầu là protected header được mã hóa biểu diễn bằng Base64url. Base64url không phải mã hóa bí mật; bất kỳ ai có token đều có thể giải mã phần này để xem các tham số header.
+The first part is the Base64url-encoded protected header. Base64url is not secret encryption; anyone holding the token can decode this part to view header parameters.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -43,40 +43,40 @@ Ví dụ:
 }
 ```
 
-Người quan sát có thể biết:
+An observer can learn:
 
-- Token dùng thuật toán quản lý khóa nào (`alg`).
-- Thuật toán mã hóa nội dung nào (`enc`).
-- Định danh khóa nào được gợi ý (`kid`).
-- Nội dung bên trong có thể là một JWT (`cty`).
+- Which key management algorithm the token uses (`alg`).
+- Which content encryption algorithm is used (`enc`).
+- Which key identifier is hinted (`kid`).
+- That the inner content may be a JWT (`cty`).
 
-Payload có thể được mã hóa, nhưng các thông tin mô tả cách xử lý token vẫn lộ ra. Vì vậy, không đặt thông tin nhạy cảm như tên người dùng, email, mã khách hàng, tên nội bộ hoặc bí mật vào header.
+The payload may be encrypted, yet metadata describing how to process the token remains exposed. Therefore, never place sensitive information such as usernames, emails, customer IDs, internal names, or secrets into the header.
 
-### 2.2. Protected header có integrity, không có confidentiality
+### 2.2. Protected header has integrity, not confidentiality
 
-Trong JWE Compact, protected header được đưa vào Additional Authenticated Data (AAD) của phép mã hóa nội dung. Nếu ai đó sửa header, dữ liệu AAD thay đổi và kiểm tra authentication tag sẽ thất bại.
+In Compact JWE, the protected header is included in the Additional Authenticated Data (AAD) of content encryption. If someone alters the header, the AAD changes and authentication tag verification fails.
 
-Cần phân biệt:
+Distinguish:
 
-| Thuộc tính | Protected header |
+| Property | Protected Header |
 | --- | --- |
-| Có thể đọc từ token? | Có |
-| Có được mã hóa để che giấu? | Không |
-| Có được xác thực toàn vẹn bởi phép mã hóa nội dung? | Có |
-| Có chứng minh issuer đã ký header? | Không |
-| Có thể chứa dữ liệu bí mật? | Không nên |
+| Readable from the token? | Yes |
+| Encrypted to hide? | No |
+| Integrity-authenticated by content encryption? | Yes |
+| Proves the issuer signed the header? | No |
+| May contain secret data? | Should not |
 
-**Integrity không đồng nghĩa với confidentiality.** Header có thể được bảo vệ khỏi thay đổi nhưng vẫn công khai cho người có token.
+**Integrity does not equal confidentiality.** A header can be protected from tampering while remaining visible to anyone holding the token.
 
-### 2.3. Header không được bảo vệ trong JSON Serialization
+### 2.3. Unprotected headers in JSON Serialization
 
-JWE JSON Serialization có thể có nhiều vùng header:
+JWE JSON Serialization can have multiple header regions:
 
-- `protected`: header được Base64url và đưa vào AAD.
-- `unprotected`: header chung không được đưa vào AAD.
-- `header` trong từng recipient: thông tin header riêng của recipient, không được bảo vệ bởi authentication tag của nội dung.
+- `protected`: Base64url-encoded header included in AAD.
+- `unprotected`: shared header not included in AAD.
+- `header` inside each recipient: per-recipient header information, not protected by the content authentication tag.
 
-Ví dụ cấu trúc rút gọn:
+Abbreviated structural example:
 
 ```json
 {
@@ -99,224 +99,224 @@ Ví dụ cấu trúc rút gọn:
 }
 ```
 
-Các header không được bảo vệ có thể bị thay đổi mà không làm authentication tag nội dung thất bại. Vì vậy, không dùng unprotected header làm bằng chứng về issuer, danh tính recipient, quyền truy cập hoặc chính sách bảo mật.
+Unprotected headers can be modified without causing the content authentication tag to fail. Therefore, never use unprotected headers as evidence of issuer, recipient identity, access permissions, or security policy.
 
-Một số tham số có quy tắc bảo vệ cụ thể: `zip` MUST được integrity-protected và vì vậy chỉ được đặt trong protected header. Trong JWE JSON General Serialization, `alg` có thể nằm trong recipient unprotected header; khi đó authentication tag của nội dung không bảo vệ giá trị `alg` đó. `enc` và các tham số quyết định cách xử lý plaintext phải nhất quán giữa các recipient. Bên nhận cần áp dụng allowlist và profile cục bộ, không coi metadata unprotected là dữ liệu đã được xác thực.
+Certain parameters have specific protection rules: `zip` MUST be integrity-protected and therefore may only appear in the protected header. In JWE General JSON Serialization, `alg` may reside in a recipient unprotected header; in that case, the content authentication tag does not protect that `alg` value. `enc` and parameters governing plaintext handling must be consistent across recipients. The recipient must enforce local allowlists and profiles rather than treating unprotected metadata as authenticated data.
 
-## 3. Những metadata nào có thể bị lộ?
+## 3. What Metadata Can Be Exposed?
 
-Ngay cả khi payload được mã hóa, một số metadata vẫn có thể tiết lộ kiến trúc, công nghệ hoặc quan hệ giữa các hệ thống.
+Even when the payload is encrypted, certain metadata can still reveal architecture, technology, or relationships between systems.
 
-| Metadata | Có thể tiết lộ điều gì? | Cách giảm rủi ro |
+| Metadata | What Can It Reveal? | How to Reduce Risk |
 | --- | --- | --- |
-| `alg` | Cơ chế quản lý khóa, ví dụ RSA, ECDH hoặc key wrapping | Chỉ chấp nhận profile cần thiết; không xem tên thuật toán là bí mật |
-| `enc` | Thuật toán mã hóa nội dung và mức cấu hình | Dùng allowlist; tránh đưa dữ liệu nội bộ vào giá trị mở rộng |
-| `kid` | Hệ thống khóa, môi trường hoặc phiên bản khóa | Dùng ID opaque, không chứa tên người, email hay mã nghiệp vụ |
-| `epk` | Public key tạm thời và thông tin curve của ECDH | Chấp nhận rằng public key này cần công khai; bảo vệ private key tương ứng |
-| `apu`, `apv` | Thông tin PartyU/PartyV trong thỏa thuận khóa | Không đặt dữ liệu nhận dạng nhạy cảm vào các trường này |
-| `zip` | Token có dùng nén trước mã hóa hay không | Chỉ bật khi profile cho phép và đã đánh giá side-channel |
-| `typ`, `cty` | Loại token hoặc loại nội dung bên trong | Dùng giá trị tổng quát; không mã hóa bí mật nghiệp vụ trong metadata |
-| `iv`, `tag` | Tham số mật mã và kích thước tag | Các giá trị này không cần bí mật; phải xác minh đúng chuẩn |
-| Kích thước ciphertext | Độ dài gần đúng của nội dung sau xử lý | Giảm dữ liệu nhạy cảm, tránh nén chung secret với input attacker |
-| Số recipient và encrypted key | Số lượng hoặc nhóm bên nhận, loại khóa và độ dài encrypted key | Dùng serialization phù hợp; hạn chế recipient và tránh đưa danh tính nhạy cảm vào `kid` |
+| `alg` | Key management mechanism, e.g. RSA, ECDH, or key wrapping | Allow only necessary profiles; do not treat algorithm names as secrets |
+| `enc` | Content encryption algorithm and configuration level | Use an allowlist; avoid putting internal data into extension values |
+| `kid` | Key system, environment, or key version | Use opaque IDs; avoid usernames, emails, or business codes |
+| `epk` | Ephemeral public key and curve info for ECDH | Accept that this public key must be public; protect the matching private key |
+| `apu`, `apv` | PartyU/PartyV info in key agreement | Do not place sensitive identifying data into these fields |
+| `zip` | Whether the token uses pre-encryption compression | Enable only when allowed by profile and evaluated for side-channels |
+| `typ`, `cty` | Token type or inner content type | Use generic values; do not encode business secrets in metadata |
+| `iv`, `tag` | Cryptographic parameters and tag size | These values do not require secrecy; must be verified per standard |
+| Ciphertext size | Approximate length of processed content | Minimize sensitive data, avoid compressing secrets with attacker input |
+| Recipient count and encrypted keys | Number or group of recipients, key types, and encrypted key lengths | Use appropriate serialization; limit recipients and avoid sensitive IDs in `kid` |
 
-Không phải mọi metadata đều là lỗ hổng. Các trường như `alg`, `enc`, `iv` và `epk` cần thiết để bên nhận xử lý JWE. Mục tiêu là **không coi chúng là bí mật**, và không để chúng mang thông tin nghiệp vụ vượt quá mức cần thiết.
+Not all metadata is a vulnerability. Fields such as `alg`, `enc`, `iv`, and `epk` are required for the recipient to process the JWE. The goal is **not to treat them as secrets**, and not to let them carry business information beyond what is strictly necessary.
 
-### 3.1. Độ dài token và traffic analysis
+### 3.1. Token length and traffic analysis
 
-Kích thước token có thể tiết lộ thông tin về:
+Token size can reveal information about:
 
-- Payload ngắn hay dài.
-- Token có nhiều claim hoặc dữ liệu nhúng hay không.
-- Có nhiều recipient hay không.
-- Thuật toán quản lý khóa tạo encrypted key dài hay ngắn.
-- Token có được nén trước khi mã hóa hay không.
+- Whether the payload is short or long.
+- Whether the token contains many claims or embedded data.
+- Whether there are multiple recipients.
+- Whether the key management algorithm produces a long or short encrypted key.
+- Whether the token was compressed before encryption.
 
-Nếu người quan sát thấy token thay đổi kích thước theo loại giao dịch, họ có thể suy luận một số đặc điểm về hoạt động của hệ thống mà không cần giải mã nội dung.
+If an observer sees token sizes vary by transaction type, they may infer characteristics of system activity without decrypting the content.
 
-JWE không tự che giấu kích thước ciphertext. Nếu độ dài là thông tin nhạy cảm trong mô hình đe dọa, cần đánh giá padding ở tầng ứng dụng, giảm claim hoặc thay đổi cách trao đổi dữ liệu. Padding có thể làm giảm tín hiệu nhưng không bảo đảm che giấu hoàn toàn mọi metadata.
+JWE does not inherently hide ciphertext size. If length is sensitive under the threat model, evaluate application-layer padding, claim minimization, or alternative data exchange patterns. Padding can reduce signals yet does not guarantee hiding all metadata.
 
-## 4. JWE không tự xác thực danh tính issuer
+## 4. JWE Does Not by Itself Authenticate Issuer Identity
 
-### 4.1. Authentication tag xác thực dữ liệu bằng khóa
+### 4.1. The authentication tag authenticates data using a key
 
-JWE dùng mã hóa xác thực để bảo vệ ciphertext và AAD. Tag hợp lệ cho biết dữ liệu phù hợp với khóa và tham số đã dùng để tạo tag.
+JWE uses authenticated encryption to protect ciphertext and AAD. A valid tag indicates the data matches the key and parameters used to produce that tag.
 
-Nhưng điều đó không tự chứng minh **ai đã tạo JWE**:
+However, that does not by itself prove **who created the JWE**:
 
-- Với `dir` hoặc KEK đối xứng, mọi bên giữ khóa có thể tạo một JWE có tag hợp lệ.
-- Với RSA-OAEP hoặc mã hóa bằng public key recipient, bất kỳ ai có public key của recipient đều có thể tạo JWE gửi cho recipient.
-- Người quan sát có thể xác minh nội dung không bị thay đổi kể từ khi được tạo bằng khóa tương ứng, nhưng không có bằng chứng chữ ký gắn với một issuer cụ thể.
+- With `dir` or a symmetric KEK, any party holding the key can create a JWE with a valid tag.
+- With RSA-OAEP or encryption using the recipient's public key, anyone possessing the recipient's public key can create a JWE addressed to that recipient.
+- An observer can verify the content has not changed since creation with that key, yet holds no signature proof tied to a specific issuer.
 
-JWE cung cấp confidentiality và integrity/authentication ở mức mã hóa nội dung; nó không tự cung cấp tính xác thực nguồn phát hành theo nghĩa chữ ký số.
+JWE provides confidentiality and integrity/authentication at the content encryption level; it does not inherently provide issuer origin authentication in the sense of a digital signature.
 
-### 4.2. Khi cần xác thực issuer, dùng chữ ký phù hợp
+### 4.2. When issuer authentication is needed, use an appropriate signature
 
-Một mô hình phổ biến là **nested JWT: ký JWS trước rồi mã hóa JWS bằng JWE**:
+A common pattern is a **nested JWT: sign a JWS first, then encrypt the JWS with JWE**:
 
 ```mermaid
 flowchart TD
-    A[JWT Claims] --> B[Issuer ký JWS]
-    B --> C[JWS đã ký]
-    C --> D[Mã hóa JWS bằng JWE]
-    D --> E[Recipient nhận JWE]
-    E --> F[Giải mã và xác thực tag]
-    F --> G[Nhận JWS bên trong]
-    G --> H[Xác minh chữ ký bằng khóa issuer tin cậy]
-    H --> I[Kiểm tra issuer, audience, thời hạn và quyền]
+    A[JWT Claims] --> B[Issuer signs JWS]
+    B --> C[Signed JWS]
+    C --> D[Encrypt JWS with JWE]
+    D --> E[Recipient receives JWE]
+    E --> F[Decrypt and verify tag]
+    F --> G[Extract inner JWS]
+    G --> H[Verify signature with trusted issuer key]
+    H --> I[Check issuer, audience, expiration, and permissions]
 ```
 
-Bên nhận cần:
+The recipient needs to:
 
-1. Giải mã và xác thực JWE thành công.
-2. Xác minh chữ ký JWS bên trong bằng khóa issuer lấy từ nguồn tin cậy.
-3. Kiểm tra `iss`, `aud`, `exp`, `nbf`, loại token và các claim theo ngữ cảnh.
-4. Chỉ cấp quyền sau khi tất cả điều kiện cần thiết đạt.
+1. Successfully decrypt and authenticate the JWE.
+2. Verify the inner JWS signature using an issuer key obtained from a trusted source.
+3. Check `iss`, `aud`, `exp`, `nbf`, token type, and contextual claims.
+4. Grant access only after all required conditions pass.
 
-Không được bỏ qua bước xác minh chữ ký JWS chỉ vì authentication tag JWE hợp lệ. Nếu không dùng nested JWS, cần một cơ chế xác thực nguồn khác phù hợp với giao thức và mô hình tin cậy.
+Never skip JWS signature verification merely because the JWE authentication tag is valid. If nested JWS is not used, another origin authentication mechanism suitable for the protocol and trust model is required.
 
-## 5. JWE không tự chứng minh danh tính hoặc quyền của recipient
+## 5. JWE Does Not by Itself Prove Recipient Identity or Permissions
 
-### 5.1. Mã hóa thành công cho public key không chứng minh người nhận đã được phê duyệt
+### 5.1. Encrypting to a public key does not prove the recipient was verified
 
-Bên phát hành có thể mã hóa CEK cho public key của recipient. Tuy nhiên, điều này chỉ có ý nghĩa khi public key đã được xác thực và gắn với đúng danh tính bên nhận.
+The issuer can encrypt the CEK for the recipient's public key. However, this is meaningful only when the public key has been authenticated and bound to the right recipient identity.
 
-Nếu attacker thay thế public key trong quá trình discovery hoặc trao đổi khóa, bên phát hành có thể mã hóa JWE cho khóa của attacker. JWE vẫn có thể hợp lệ về mặt mật mã; chỉ có người giữ private key tương ứng mới giải mã được.
+If an attacker substitutes the public key during discovery or key exchange, the issuer may encrypt the JWE for the attacker's key. The JWE can remain cryptographically valid, yet only the holder of the matching private key can decrypt it.
 
-Do đó, trước khi dùng public key phải xác minh:
+Therefore, before using a public key, verify:
 
-- Khóa thuộc đúng recipient hoặc tổ chức dự kiến.
-- Khóa đến từ JWKS endpoint, chứng thư, trust store hoặc KMS đã được cấu hình tin cậy.
-- Khóa còn hiệu lực, chưa bị thu hồi và có đúng mục đích sử dụng.
-- `kid` được ánh xạ vào đúng key version trong kho tin cậy.
-- Thuật toán, key type, key size và key usage phù hợp với profile.
+- The key belongs to the intended recipient or organization.
+- The key comes from a trusted, configured JWKS endpoint, certificate, trust store, or KMS.
+- The key is active, unrevoked, and has the right intended usage.
+- `kid` maps to the right key version in the trusted store.
+- Algorithm, key type, key size, and key usage match the profile.
 
-Không tự động tải khóa từ URL `jku` hoặc `x5u` do token không tin cậy chỉ định. Không tin một JWK hoặc certificate nhúng trong header nếu chưa xác minh theo trust anchor và policy.
+Never automatically fetch keys from `jku` or `x5u` URLs specified by an untrusted token. Never trust a JWK or certificate embedded in a header without verifying it against a trust anchor and policy.
 
-### 5.2. Khả năng giải mã không đồng nghĩa quyền nghiệp vụ
+### 5.2. Ability to decrypt does not equal business authorization
 
-Một recipient có private key phù hợp có thể giải mã JWE, nhưng điều đó không có nghĩa người dùng hoặc dịch vụ đó được phép thực hiện mọi thao tác nghiệp vụ được mô tả trong payload.
+A recipient with the matching private key can decrypt the JWE, yet that does not mean that user or service is authorized to perform every business action described in the payload.
 
-Sau khi giải mã, ứng dụng vẫn phải kiểm tra:
+After decryption, the application must still check:
 
-- Danh tính chủ thể (`sub`) và issuer (`iss`).
-- Đối tượng nhận (`aud`).
-- Thời hạn (`exp`, `nbf`).
-- Scope, role hoặc quyền theo chính sách.
-- Tenant, giao dịch, tài nguyên và ngữ cảnh gọi.
-- Trạng thái phiên hoặc token nếu hệ thống có cơ chế thu hồi.
+- Subject identity (`sub`) and issuer (`iss`).
+- Intended audience (`aud`).
+- Validity window (`exp`, `nbf`).
+- Scope, role, or policy permissions.
+- Tenant, transaction, resource, and invocation context.
+- Session or token status if the system supports revocation.
 
-Mã hóa bảo vệ nội dung khỏi người không có khóa; **authorization** quyết định chủ thể được phép làm gì.
+Encryption protects content from parties lacking the key; **authorization** decides what the principal is permitted to do.
 
-## 6. Giới hạn của JWE nhiều recipient
+## 6. Limitations of Multi-Recipient JWE
 
-### 6.1. Recipient entries không phải chữ ký xác thực danh sách người nhận
+### 6.1. Recipient entries are not a signature authenticating the recipient list
 
-Trong JWE General JSON Serialization, một CEK có thể được bảo vệ riêng cho nhiều recipient trong khi ciphertext, IV và tag được dùng chung.
+In JWE General JSON Serialization, one CEK can be protected separately for multiple recipients while ciphertext, IV, and tag are shared.
 
-Các recipient headers và danh sách recipients không tự trở thành một danh sách được issuer ký. Authentication tag của nội dung không phải chữ ký số chứng minh rằng issuer đã phê duyệt từng recipient entry.
+The recipient headers and `recipients` list do not automatically form an issuer-signed list. The content authentication tag is not a digital signature proving the issuer approved every recipient entry.
 
-Một bên trung gian có thể tác động tới metadata không được bảo vệ, chẳng hạn xóa hoặc thay đổi recipient entry, gây từ chối dịch vụ hoặc làm sai lệch thông tin định tuyến. Việc thêm một recipient có khả năng giải mã vẫn cần có cách lấy CEK hợp lệ; nhưng bên nhận không nên dựa vào recipient list không được xác thực để kết luận ai là người gửi hoặc ai được issuer cho phép.
+An intermediary could tamper with unprotected metadata—such as deleting or altering a recipient entry—causing denial of service or misrouting. Adding a recipient capable of decrypting still requires a valid way to obtain the CEK; nevertheless, recipients must not rely on an unauthenticated recipient list to conclude who the sender is or who the issuer authorized.
 
-Nếu danh sách recipient là một phần của chính sách nghiệp vụ, hãy đưa thông tin recipient dự kiến vào nội dung được ký bởi issuer hoặc bảo vệ nó bằng một cơ chế xác thực envelope riêng. Recipient phải kiểm tra danh tính của mình với thông tin đã được xác thực.
+If the recipient list is part of business policy, place intended recipient information inside content signed by the issuer or protect it with a separate envelope authentication mechanism. Each recipient must check its own identity against the authenticated information.
 
-### 6.2. Tất cả recipient hợp lệ đọc cùng plaintext
+### 6.2. All valid recipients read the same plaintext
 
-Trong một JWE General dùng chung ciphertext, mọi recipient khôi phục được CEK đều có thể giải mã cùng nội dung.
+In a General JWE sharing one ciphertext, every recipient that recovers the CEK can decrypt the exact same content.
 
-Vì vậy:
+Therefore:
 
-- Không dùng một JWE nhiều recipient để phân phối các tập claim có quyền khác nhau.
-- Không thêm một dịch vụ vào danh sách chỉ vì dịch vụ đó có khả năng giải mã.
-- Không giả định recipient sẽ giữ plaintext trong phạm vi hệ thống của mình.
-- Không đưa secret vào payload nếu một trong các recipient không cần biết secret đó.
+- Do not use a multi-recipient JWE to distribute claim sets with different permission levels.
+- Do not add a service to the list merely because it happens to be capable of decrypting.
+- Do not assume a recipient will keep plaintext confined to its own system boundary.
+- Do not place secrets in the payload if one of the recipients does not need to know them.
 
-Nếu Billing chỉ cần dữ liệu thanh toán, Audit chỉ cần metadata kiểm toán và Archive chỉ cần bản đã ẩn danh, hãy tạo payload/JWE riêng theo nhóm quyền hoặc dùng API có kiểm soát truy cập.
+If Billing only needs payment data, Audit only needs audit metadata, and Archive only needs an anonymized version, create separate payloads/JWEs per permission group or use an access-controlled API.
 
-### 6.3. Không thể thu hồi dữ liệu đã nhận
+### 6.3. Already-received data cannot be revoked
 
-Xóa recipient entry khỏi một bản JWE mới không thu hồi được bản token mà recipient đã lưu trước đó. Một recipient hợp lệ có thể:
+Removing a recipient entry from a new JWE does not revoke tokens the recipient already received earlier. A legitimate recipient can:
 
-- Lưu ciphertext và encrypted key.
-- Lưu CEK sau khi giải mã.
-- Lưu plaintext.
-- Chuyển tiếp token hoặc nội dung cho bên khác.
+- Store the ciphertext and encrypted key.
+- Store the CEK after decryption.
+- Store the plaintext.
+- Forward the token or content to another party.
 
-Việc thay khóa hoặc thu hồi key version có thể ngăn giải mã các bản JWE chưa được giải mã nếu khóa cũ không còn khả dụng, nhưng không thể xóa plaintext đã được sao chép. Đây là giới hạn căn bản của việc chia sẻ dữ liệu cho một bên nhận hợp lệ.
+Rotating keys or revoking a key version can prevent decryption of undecrypted JWEs if the old key becomes unavailable, yet cannot delete plaintext that was already copied. This is a fundamental limitation of sharing data with an authorized recipient.
 
-## 7. JWE không tự ngăn replay hoặc cung cấp forward secrecy
+## 7. JWE Does Not Prevent Replay or Provide Forward Secrecy by Itself
 
 ### 7.1. Replay
 
-Một JWE hợp lệ có thể bị sao chép nguyên vẹn và gửi lại. Authentication tag vẫn hợp lệ vì token không bị thay đổi.
+A valid JWE can be copied verbatim and resent. The authentication tag remains valid because the token was not altered.
 
-Cần cơ chế ở tầng ứng dụng hoặc giao thức:
+Application- or protocol-layer mechanisms are needed:
 
-- Giới hạn thời hạn token bằng `exp` và kiểm tra `nbf`.
-- Dùng `jti` cùng kho trạng thái nếu cần phát hiện token đã dùng hoặc thu hồi.
-- Gắn nonce/challenge với giao dịch và kiểm tra tính duy nhất.
-- Ràng buộc token với người gửi khi giao thức hỗ trợ.
-- Có quy trình thu hồi phiên/token và xử lý token bị lộ.
+- Bound token lifetime via `exp` and validate `nbf`.
+- Use `jti` with a stateful store when detecting used or revoked tokens is needed.
+- Bind nonces/challenges to transactions and enforce uniqueness.
+- Sender-constrain tokens where supported by the protocol.
+- Maintain session/token revocation and compromised-token handling procedures.
 
-IV của AES-GCM là nonce mật mã; nó không phải nonce chống replay của ứng dụng.
+The AES-GCM IV is a cryptographic nonce; it is not an application anti-replay nonce.
 
 ### 7.2. Forward secrecy
 
-JWE không tự bảo đảm forward secrecy. Trong nhiều mô hình phổ biến, bên nhận dùng khóa dài hạn để khôi phục CEK:
+JWE does not inherently guarantee forward secrecy. In many common models, the recipient uses a long-term key to recover the CEK:
 
-- Với RSA-OAEP, attacker lưu JWE rồi sau này lấy được private key RSA của recipient có thể giải mã encrypted key và khôi phục CEK.
-- Với ECDH-ES dùng khóa dài hạn của recipient và ephemeral public key `epk` trong token, việc lộ private key dài hạn sau này có thể cho phép attacker tính lại khóa phiên từ những token đã lưu.
-- Với KEK đối xứng dài hạn, việc lộ KEK có thể làm lộ CEK được wrap bằng khóa đó.
+- With RSA-OAEP, an attacker who stores JWEs and later obtains the recipient's RSA private key can decrypt the encrypted key and recover the CEK.
+- With ECDH-ES using the recipient's long-term key and the ephemeral public key `epk` in the token, later compromise of the long-term private key can allow an attacker to recompute session keys from stored tokens.
+- With a long-term symmetric KEK, compromise of the KEK can expose CEKs wrapped with that key.
 
-Vì vậy, cần giới hạn thời gian và phạm vi sử dụng khóa, bảo vệ private key/KEK trong KMS hoặc HSM, thay khóa theo chính sách và đánh giá rủi ro lưu trữ ciphertext lâu dài. Không quảng bá ECDH-ES trong JWE như một bảo đảm forward secrecy nếu mô hình khóa không thực sự cung cấp thuộc tính đó.
+Therefore, limit key lifetimes and scopes, protect private keys/KEKs inside KMS or HSM, rotate keys per policy, and evaluate risks of long-term ciphertext retention. Never market ECDH-ES in JWE as providing forward secrecy if the key model does not actually deliver that property.
 
-## 8. JWE không thay thế TLS và bảo vệ endpoint
+## 8. JWE Does Not Replace TLS and Endpoint Protection
 
-JWE và TLS giải quyết các ranh giới bảo vệ khác nhau:
+JWE and TLS address different protection boundaries:
 
-| Cơ chế | Bảo vệ | Giới hạn |
+| Mechanism | Protects | Limitation |
 | --- | --- | --- |
-| TLS/HTTPS | Dữ liệu trên kết nối giữa hai điểm kết thúc TLS | Không bảo vệ dữ liệu sau khi TLS kết thúc hoặc token được lưu ở dạng đọc được |
-| JWE | Nội dung token ở dạng đối tượng, có thể giữ bí mật qua nhiều trung gian không có khóa | Không bảo vệ plaintext tại recipient hợp lệ hoặc endpoint bị xâm nhập |
-| JWS | Toàn vẹn và xác thực nguồn ký khi khóa xác minh được tin cậy | Không che giấu payload |
-| Kiểm soát truy cập | Quyết định chủ thể được phép đọc/thực hiện hành động | Không thay thế mã hóa và quản lý khóa |
+| TLS/HTTPS | Data in transit between two TLS termination points | Does not protect data after TLS terminates or when tokens are stored in readable form |
+| JWE | Token content as an object, preserving confidentiality across intermediaries without keys | Does not protect plaintext at a valid recipient or compromised endpoint |
+| JWS | Integrity and signing source authentication when verification key is trusted | Does not hide payload |
+| Access control | Decides which principal may read or perform actions | Does not replace encryption and key management |
 
-Ví dụ, nếu TLS kết thúc tại API gateway và gateway chuyển tiếp một JWE còn nguyên vẹn tới dịch vụ cuối, gateway có thể không đọc payload nếu không giữ khóa giải mã. Nhưng nếu gateway giải mã JWE, plaintext đã xuất hiện tại gateway và phải được bảo vệ tại đó.
+For example, if TLS terminates at an API gateway and the gateway forwards an intact JWE to the backend service, the gateway cannot read the payload if it does not hold the decryption key. However, if the gateway decrypts the JWE, the plaintext is now present at the gateway and must be protected there.
 
-Sau khi giải mã, cần bảo vệ:
+After decryption, protect:
 
-- Bộ nhớ tiến trình và bản sao plaintext.
-- Log, tracing, error report và telemetry.
-- Core dump, crash dump và bản sao lưu.
-- Cache, hàng đợi và hệ thống lưu trữ.
-- Khóa riêng, KEK và CEK trong bộ nhớ hoặc kho khóa.
-- Quyền của người vận hành và workload có khả năng gọi thao tác giải mã.
+- Process memory and plaintext copies.
+- Logs, tracing, error reports, and telemetry.
+- Core dumps, crash dumps, and backups.
+- Caches, queues, and storage systems.
+- Private keys, KEKs, and CEKs in memory or key stores.
+- Operator permissions and workloads authorized to invoke decryption operations.
 
-Không ghi toàn bộ token, plaintext hoặc khóa vào log để tiện debug. Chỉ ghi metadata tối thiểu đã được làm sạch.
+Never log full tokens, plaintext, or keys for debugging convenience. Log only sanitized minimal metadata.
 
-## 9. Các tình huống thực tế và hướng xử lý
+## 9. Practical Scenarios and Handling
 
-| Tình huống | Giới hạn của JWE | Biện pháp cần bổ sung |
+| Scenario | JWE Limitation | Additional Controls Needed |
 | --- | --- | --- |
-| Người quan sát thấy `kid`, `alg`, `enc` | Header không được mã hóa | Dùng metadata tổng quát, `kid` opaque và không đặt thông tin cá nhân vào header |
-| Attacker thay public key recipient trong quá trình discovery | JWE có thể được mã hóa cho khóa của attacker | Xác thực nguồn khóa, chứng thư/JWKS và binding recipient |
-| JWE có tag hợp lệ nhưng không biết issuer | Tag không xác thực danh tính issuer | Nested JWS hoặc cơ chế xác thực nguồn phù hợp |
-| Một recipient bị loại khỏi danh sách mới | Token cũ và plaintext đã lưu vẫn tồn tại | CEK mới cho nội dung mới, thu hồi token ở tầng ứng dụng và kiểm soát dữ liệu đã chia sẻ |
-| JWE bị sao chép và gửi lại | Tag vẫn hợp lệ | `exp`, `jti`, challenge/nonce giao dịch và sender constraint |
-| Private key recipient bị lộ | Token đã lưu có thể bị giải mã | Thu hồi/thay khóa, đánh giá dữ liệu lịch sử và hạn chế lưu ciphertext |
-| Gateway giải mã JWE | Gateway nhìn thấy plaintext | Giới hạn quyền giải mã, bảo vệ log và bộ nhớ tại gateway |
-| Token dài ngắn khác nhau | Có thể tiết lộ kích thước hoặc loại giao dịch | Giảm claim, đánh giá padding và tránh compression side-channel |
-| Recipient cố ý chia sẻ nội dung | JWE không kiểm soát hành vi sau giải mã | Giới hạn dữ liệu được chia sẻ, hợp đồng và kiểm soát truy cập tại nguồn |
+| Observer sees `kid`, `alg`, `enc` | Headers are not encrypted | Use generic metadata, opaque `kid`, and keep personal data out of headers |
+| Attacker replaces recipient public key during discovery | JWE may be encrypted for the attacker's key | Authenticate key source, certificates/JWKS, and recipient binding |
+| JWE has a valid tag yet issuer is unknown | Tag does not authenticate issuer identity | Nested JWS or appropriate origin authentication mechanism |
+| A recipient is removed from a new list | Old tokens and saved plaintext still exist | New CEK for new content, application-layer token revocation, and controls on shared data |
+| JWE is copied and replayed | Tag remains valid | `exp`, `jti`, transaction challenge/nonce, and sender constraints |
+| Recipient private key is compromised | Stored tokens can be decrypted | Revoke/rotate keys, assess historical data, and minimize ciphertext retention |
+| Gateway decrypts JWE | Gateway sees plaintext | Restrict decryption permissions, protect logs and memory at gateway |
+| Token lengths vary | Can reveal size or transaction type | Minimize claims, evaluate padding, and avoid compression side-channels |
+| Recipient intentionally shares content | JWE cannot control post-decryption behavior | Limit shared data, contracts, and source-side access controls |
 
-## 10. Ví dụ thiết kế một envelope có xác thực nguồn và recipient
+## 10. Example Design of an Envelope with Origin and Recipient Authentication
 
-Nếu hệ thống cần bí mật payload, xác thực issuer và kiểm tra recipient dự kiến, có thể thiết kế theo nguyên tắc:
+If the system needs payload confidentiality, issuer authentication, and intended-recipient checks, it can be designed as follows:
 
-1. Issuer tạo claims và thêm thông tin đối tượng nhận hoặc nhóm recipient theo hợp đồng.
-2. Issuer ký nội dung bằng JWS.
-3. Bên phát hành mã hóa JWS bằng JWE cho recipient được xác thực.
-4. Recipient giải mã JWE và xác minh chữ ký JWS bằng khóa issuer tin cậy.
-5. Recipient kiểm tra claim recipient/audience, thời hạn và quyền của chính mình.
+1. The issuer creates claims and includes intended audience or recipient group info per contract.
+2. The issuer signs the content with JWS.
+3. The issuer encrypts the JWS with JWE for an authenticated recipient.
+4. The recipient decrypts the JWE and verifies the JWS signature using a trusted issuer key.
+5. The recipient validates the recipient/audience claims, expiration, and its own permissions.
 
 ```text
 // ISSUER
@@ -355,30 +355,30 @@ claims = JWS.verify(
 validateIssuerAudienceExpiryAndRecipientPolicy(claims)
 ```
 
-Đây là mã giả minh họa, không phải API của thư viện cụ thể. Trong trường hợp JWE General có nhiều recipient, claim đã ký phải mô tả đúng nhóm recipient hoặc mục đích chia sẻ; không nên tuyên bố một danh sách recipient đã được xác thực nếu danh sách đó không nằm trong dữ liệu được ký.
+This is illustrative pseudocode, not a specific library API. In the case of a multi-recipient General JWE, the signed claims must accurately describe the recipient group or sharing purpose; do not claim a recipient list is authenticated if that list is not inside the signed data.
 
-Ngay cả với thiết kế này, recipient hợp lệ vẫn có thể sao chép plaintext sau khi giải mã. Chữ ký bảo vệ nguồn gốc và tính toàn vẹn của nội dung, không ngăn người nhận tiết lộ dữ liệu.
+Even with this design, an authorized recipient can still copy the plaintext after decryption. Signatures protect content origin and integrity, not against an authorized recipient leaking data.
 
-## 11. Checklist đánh giá giới hạn bảo mật JWE
+## 11. Checklist for Evaluating JWE Security Limitations
 
-- [ ] Đã xác định metadata nào lộ ra từ protected header, unprotected header, recipient entries và kích thước token.
-- [ ] Không đặt dữ liệu bí mật hoặc thông tin nhận dạng nhạy cảm vào header, `kid`, `apu`, `apv` hay metadata mở rộng.
-- [ ] Chỉ tin các tham số header được bảo vệ; không dùng unprotected header làm bằng chứng bảo mật.
-- [ ] Allowlist `alg`, `enc` và profile được cấu hình độc lập với token.
-- [ ] Public key recipient được xác thực và gắn với đúng danh tính bên nhận.
-- [ ] Đã phân biệt xác thực tag JWE với xác thực chữ ký issuer.
-- [ ] Nếu cần xác thực issuer, đã xác minh JWS hoặc cơ chế nguồn gốc tương đương.
-- [ ] Nếu cần xác thực danh sách recipient, metadata recipient nằm trong nội dung được ký hoặc envelope có xác thực riêng.
-- [ ] Đã hiểu mọi recipient thành công trong một JWE nhiều bên đều có thể đọc cùng plaintext.
-- [ ] Đã có cơ chế replay detection, thu hồi token và kiểm tra thời hạn khi cần.
-- [ ] Đã đánh giá ảnh hưởng khi private key hoặc KEK dài hạn bị lộ; không mặc định JWE có forward secrecy.
-- [ ] Đã bảo vệ plaintext và khóa tại endpoint sau giải mã.
-- [ ] TLS/HTTPS vẫn được sử dụng cho các kết nối theo yêu cầu của hệ thống.
-- [ ] Đã kiểm soát log, tracing, cache, crash dump và backup để tránh lộ token hoặc plaintext.
+- [ ] Identified what metadata is exposed from protected headers, unprotected headers, recipient entries, and token sizes.
+- [ ] Kept secrets and sensitive identifiers out of headers, `kid`, `apu`, `apv`, and extension metadata.
+- [ ] Trusted only integrity-protected header parameters; never used unprotected headers as security evidence.
+- [ ] Configured `alg`, `enc`, and profile allowlists independently of the token.
+- [ ] Authenticated recipient public keys and bound them to the right recipient identity.
+- [ ] Distinguished JWE tag authentication from issuer signature authentication.
+- [ ] If issuer authentication is required, verified JWS or equivalent origin mechanism.
+- [ ] If recipient list authentication is required, placed recipient metadata inside signed content or a separately authenticated envelope.
+- [ ] Understood that every successful recipient in a multi-party JWE can read the same plaintext.
+- [ ] Implemented replay detection, token revocation, and expiration checks as needed.
+- [ ] Assessed impact of long-term private key or KEK exposure; never assumed JWE provides forward secrecy.
+- [ ] Protected plaintext and keys at the endpoint after decryption.
+- [ ] Kept TLS/HTTPS in place for connections as required by the system.
+- [ ] Controlled logs, tracing, caches, crash dumps, and backups to prevent token or plaintext leakage.
 
-**Kết luận:** JWE bảo vệ nội dung token bằng mã hóa xác thực, nhưng header và nhiều metadata vẫn có thể quan sát được; các header không được bảo vệ không thể dùng làm bằng chứng tin cậy. JWE không tự xác thực issuer, không chứng minh danh sách recipient được phê duyệt, không ngăn replay, không thu hồi plaintext đã chia sẻ và không mặc định cung cấp forward secrecy. Thiết kế an toàn cần xác thực khóa recipient, ký nội dung khi cần xác thực nguồn, kiểm tra claim và quyền, quản lý vòng đời khóa, đồng thời bảo vệ endpoint sau giải mã.
+**Conclusion:** JWE protects token content with authenticated encryption, yet headers and substantial metadata remain observable; unprotected headers cannot serve as trust evidence. JWE does not by itself authenticate the issuer, prove an approved recipient list, prevent replay, revoke shared plaintext, or inherently provide forward secrecy. A secure design must authenticate recipient keys, sign content when origin authentication is needed, validate claims and permissions, manage key lifecycles, and protect endpoints after decryption.
 
-### Tài liệu tiêu chuẩn
+### Standard References
 
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)

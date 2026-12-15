@@ -1,64 +1,64 @@
-# Kiểm tra quyền ở boundary của từng API
+# Checking Permissions at Each API's Boundary
 
-Một ứng dụng có thể xác thực người dùng rất tốt, dùng JWT có chữ ký hợp lệ, cấp scope đúng quy trình OAuth 2.0, nhưng vẫn làm lộ dữ liệu nếu **một endpoint bỏ qua kiểm tra quyền**. Ví dụ: Alice được đăng nhập và có scope đọc hóa đơn; nếu API `GET /api/invoices/82` chỉ kiểm scope mà không kiểm hóa đơn 82 thuộc ai, Alice có thể đổi ID để đọc hóa đơn của Bob. Đây là lỗi **Broken Object Level Authorization (BOLA/IDOR)**, không phải lỗi mật khẩu hay thuật toán JWT.
+An application can authenticate users reliably, use validly signed JWTs, and issue scopes following OAuth 2.0 properly, yet still leak data if **one endpoint skips permission checks**. For instance, Alice is signed in and holds an invoice-reading scope; if `GET /api/invoices/82` only checks scope without verifying who invoice 82 belongs to, Alice can change the ID to read Bob's invoice. This is a **Broken Object Level Authorization (BOLA/IDOR)** flaw, not a password or JWT algorithm bug.
 
-Trong chủ đề **Authorization** của module **Security Token Security Fundamentals**, “kiểm tra quyền ở boundary của từng API” nghĩa là: **mỗi đường vào có thể thực thi hành động được bảo vệ phải thiết lập ngữ cảnh tin cậy, kiểm quyền phù hợp và từ chối an toàn trước khi thực hiện tác dụng phụ hoặc trả dữ liệu**. Boundary không chỉ là API gateway. Nó bao gồm endpoint của từng resource server, controller, resolver, RPC handler, consumer nhận sự kiện và các điểm thực thi lệnh nhạy cảm.
+Under **Authorization** in the **Security Token Security Fundamentals** module, "checking permissions at each API's boundary" means: **every entry point capable of executing a protected action must establish a trusted context, verify appropriate permissions, and fail closed before producing side effects or returning data**. The boundary is not solely the API gateway. It encompasses each resource server's endpoints, controllers, resolvers, RPC handlers, event consumers, and sensitive command execution points.
 
-Mục tiêu sau bài này:
+Objectives after this lesson:
 
-- Phân biệt **kiểm token** với **phân quyền** trên hành động và dữ liệu thực.
-- Biết các lớp kiểm soát tại gateway, API endpoint, service và kho dữ liệu; xác định trách nhiệm của từng lớp.
-- Thiết kế chính sách xét **subject, client/actor, action, resource, tenant và context**, đồng thời tránh cấp quyền dựa vào claims chưa được xác minh.
-- Áp dụng kiểm quyền cho đọc/ghi một đối tượng, tập kết quả, batch, service-to-service và các đường vào khác HTTP.
-- Viết được ma trận kiểm thử âm tính để tìm lỗi vượt quyền ngang, vượt quyền dọc và vượt tenant.
+- Distinguish **token validation** from **authorization** on actual actions and data.
+- Understand control layers at the gateway, API endpoint, service, and data store; define each layer's responsibilities.
+- Design policies evaluating **subject, client/actor, action, resource, tenant, and context**, while avoiding granting rights based on unverified claims.
+- Apply permission checks to single-object reads/writes, result sets, batch operations, service-to-service calls, and non-HTTP entry points.
+- Write a negative test matrix to uncover horizontal privilege escalation, vertical privilege escalation, and cross-tenant access flaws.
 
-## 1. “Boundary” là đâu và vì sao mỗi API cần tự bảo vệ?
+## 1. Where Is the "Boundary" and Why Must Each API Protect Itself?
 
-**Trust boundary** là ranh giới nơi dữ liệu hoặc yêu cầu đi từ vùng có mức tin cậy này sang vùng khác. Mỗi lần vượt ranh giới, thành phần nhận cần xác định bằng chứng nào có thể tin, việc nào được phép làm và điều kiện nào cần kiểm lại.
+A **trust boundary** is the boundary where data or requests cross from a zone of one trust level to another. Every time a boundary is crossed, the receiving component must determine which evidence can be trusted, which actions are permitted, and which conditions require re-checking.
 
-Một request điển hình:
+A typical request:
 
 ~~~mermaid
 flowchart LR
-    C["Client bên ngoài"] --> G["API gateway / edge"]
+    C["External client"] --> G["API gateway / edge"]
     G --> A["Invoice API / resource server"]
-    A --> S["Service và policy"]
-    S --> D[("Cơ sở dữ liệu")]
-    A -. "Gọi dịch vụ phụ trợ" .-> B["Downstream API"]
+    A --> S["Service and policy"]
+    S --> D[("Database")]
+    A -. "Call supporting service" .-> B["Downstream API"]
 ~~~
 
-| Lớp | Kiểm soát thường đặt ở đây | Không thể mặc định thay thế |
+| Layer | Controls Typically Placed Here | Cannot Implicitly Replace |
 |---|---|---|
-| **Gateway / ingress** | TLS, xác minh sơ bộ token, giới hạn lưu lượng, lọc đường dẫn, một số chính sách truy cập chung | Kiểm quyền sở hữu hóa đơn, tenant của từng bản ghi và quyền nghiệp vụ sâu bên trong API |
-| **Endpoint / resource server** | Kiểm access token dành cho API, scope, vai trò/quyền gọi chức năng, từ chối đường dẫn không có chính sách | Quyền trên từng bản ghi nếu endpoint chưa biết dữ liệu thực tế |
-| **Service / use case** | Quyết định quyền gắn với hành động và đối tượng, quan hệ sở hữu, tenant, trạng thái tài nguyên | Bảo vệ tất cả entrypoint nếu chỉ có một caller được kiểm |
-| **Repository / data access** | Giới hạn truy vấn theo tenant và chủ thể, row-level security khi phù hợp, cập nhật có điều kiện | Phân quyền chức năng và quyết định liệu thao tác có được phép về mặt nghiệp vụ |
-| **Downstream API** | Xác minh token/bằng chứng phù hợp với chính mình, kiểm quyền khi tiếp nhận lệnh | Giả định mọi request từ nội bộ/gateway đều được phép |
+| **Gateway / ingress** | TLS, preliminary token validation, rate limiting, path filtering, coarse access policies | Checking invoice ownership, per-record tenant, and deep business permissions inside the API |
+| **Endpoint / resource server** | Verifying access token intended for the API, scope, function roles/rights, denying routes lacking policies | Per-record permissions when the endpoint does not yet know actual data |
+| **Service / use case** | Action- and object-bound permission decisions, ownership relationships, tenant, resource state | Protecting all entry points if only one caller is checked |
+| **Repository / data access** | Constraining queries by tenant and subject, row-level security where suitable, conditional updates | Functional authorization and deciding whether the operation is business-permitted |
+| **Downstream API** | Verifying token/evidence meant for itself, checking permissions upon receiving commands | Assuming every internal/gateway request is automatically allowed |
 
-Lợi ích của gateway là áp dụng chính sách chung và giảm lượng request xấu đi sâu vào hệ thống. Tuy nhiên, nếu một container, hàng đợi, tác vụ nền hoặc đường mạng nội bộ có thể gọi trực tiếp Invoice API, chính Invoice API vẫn cần bảo vệ. **“Đã đi qua gateway” không phải bằng chứng đầy đủ rằng người gọi được phép đọc hóa đơn 82.**
+A gateway's benefit is enforcing shared policies and filtering bad requests early before they reach deep into the system. However, if a container, queue, background task, or internal network path can call Invoice API directly, Invoice API itself still needs protection. **"Already passed through the gateway" is not sufficient proof that the caller is permitted to read invoice 82.**
 
-**Nguyên tắc thực thi:** boundary nào nhận yêu cầu thực hiện một hành động thì boundary đó phải có cơ chế **policy enforcement point (PEP)** thích hợp. PEP có thể hỏi một **policy decision point (PDP)** tập trung, nhưng vẫn chịu trách nhiệm thực thi kết quả và chặn thao tác khi không xác minh được quyền.
+**Enforcement principle:** whichever boundary accepts a request to perform an action must have an appropriate **policy enforcement point (PEP)**. The PEP may consult a centralized **policy decision point (PDP)**, yet remains responsible for enforcing the result and blocking the operation whenever permissions cannot be verified.
 
-### Public API là một quyết định chính sách, không phải ngoại lệ ngầm
+### Public APIs Are a Policy Decision, Not an Implicit Exception
 
-Một số endpoint như `GET /public/catalog` được phép truy cập không cần đăng nhập. Điều này phải được **khai báo rõ trong chính sách**. Endpoint mới không được tự động trở thành public chỉ vì lập trình viên quên thêm rule; mặc định nên **deny by default**, sau đó cho phép có chủ đích.
+Some endpoints like `GET /public/catalog` are permitted without signing in. This must be **explicitly declared in policy**. New endpoints must never accidentally become public simply because a developer forgot to add a rule; default to **deny by default**, then allow intentionally.
 
-## 2. Phân tích quyết định quyền theo một yêu cầu cụ thể
+## 2. Breaking Down a Permission Decision for a Specific Request
 
-Một quyết định phân quyền đủ rõ thường xét:
+A sufficiently explicit authorization decision examines:
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| **Subject / principal** | Ai là chủ thể mà bằng chứng tin cậy mô tả? | `user:alice` hoặc `service:billing` |
-| **Client / actor** | Ứng dụng nào nhận token, dịch vụ nào đang hành động thay người dùng? | `accounting-web`, `report-service` |
-| **Action** | Thao tác thực sự được yêu cầu là gì? | `invoice:read`, `invoice:approve` |
-| **Resource** | Đối tượng cụ thể nào bị tác động? | `invoice/82` |
-| **Context** | Tenant, vai trò, quan hệ sở hữu, trạng thái, thời gian và rủi ro nào liên quan? | `tenant-a`, hóa đơn chưa khóa |
-| **Policy** | Ai được làm thao tác trên đối tượng này với các điều kiện đó? | Người sở hữu hoặc kế toán được phân công |
+| **Subject / principal** | Who is the subject described by trusted evidence? | `user:alice` or `service:billing` |
+| **Client / actor** | Which app received the token, or which service is acting on a user's behalf? | `accounting-web`, `report-service` |
+| **Action** | What actual operation is being requested? | `invoice:read`, `invoice:approve` |
+| **Resource** | Which specific object is affected? | `invoice/82` |
+| **Context** | Which tenant, role, ownership relation, state, time, and risk apply? | `tenant-a`, unlocked invoice |
+| **Policy** | Who may perform this action on this object under those conditions? | Owner or assigned accountant |
 
-Đừng đồng nhất các câu hỏi “token hợp lệ?”, “đường dẫn này yêu cầu scope gì?” và “chủ thể có quyền với bản ghi 82 không?”. Cả ba có thể cần thành công, nhưng trả lời những vấn đề khác nhau.
+Never conflate "is the token valid?", "what scope does this path require?", and "does the subject have rights to record 82?". All three may need to succeed, yet they answer different questions.
 
-Một cách diễn đạt policy:
+One way to express policy:
 
 ~~~text
 ALLOW(request) =
@@ -69,29 +69,29 @@ ALLOW(request) =
     AND business_constraints_satisfied
 ~~~
 
-Đây là mẫu tư duy cho API riêng tư; không phải mọi endpoint đều cần token hoặc người dùng cuối. Với OAuth `client_credentials`, chủ thể có thể là **service**, còn với delegation chủ thể có thể là **người dùng** và actor là một dịch vụ. Policy phải hiểu đúng ngữ nghĩa token của hệ thống, không mặc định mọi `sub` là người dùng.
+This is a mental pattern for private APIs; not every endpoint needs a token or end user. With OAuth `client_credentials`, the subject may be a **service**, whereas with delegation the subject may be a **user** and the actor a service. Policies must interpret the system's token semantics accurately, never assuming every `sub` is a human user.
 
-### Những lớp quyền thường kết hợp
+### Permission Layers Commonly Combined
 
-**Functional authorization** kiểm quyền gọi chức năng: nhân viên thông thường không được truy cập endpoint tạo admin hoặc xóa tổ chức. **Object-level authorization** kiểm quyền với từng đối tượng: Alice chỉ được đọc hóa đơn của mình hoặc hóa đơn được phân công. **Field/property-level authorization** kiểm trường nào được xem hoặc thay đổi: người dùng có quyền sửa tên hiển thị nhưng không được tự gán `isAdmin=true`. **Context-based authorization** kiểm tenant, trạng thái phê duyệt, giờ hoạt động hoặc chính sách riêng.
+**Functional authorization** checks permission to invoke a function: regular staff cannot reach admin-creation or org-deletion endpoints. **Object-level authorization** checks permission on individual objects: Alice can only read her own invoices or assigned invoices. **Field/property-level authorization** checks which fields may be viewed or modified: users can edit their display name, yet cannot set `isAdmin=true`. **Context-based authorization** verifies tenant, approval state, operating hours, or dedicated rules.
 
-**Scope** thường giới hạn khả năng gọi API được AS cấp cho client; **role** mô tả vai trò trong tổ chức; **permission** mô tả thao tác được phép; **ownership/relation** là quan hệ với đối tượng. Không yếu tố nào tự thay thế tất cả yếu tố còn lại.
+**Scope** generally limits API call capabilities granted by the AS to the client; **role** describes organizational duties; **permission** describes allowed operations; **ownership/relation** expresses relationships to the object. No single factor replaces all the others.
 
-## 3. Trước khi dùng quyền trong token: xác minh ngữ cảnh tin cậy
+## 3. Before Using Privileges From a Token: Verify Trusted Context
 
-Resource server thường nhận access token OAuth 2.0 dưới dạng **JWT** hoặc **opaque token**. Chúng là hai cách biểu diễn/kiểm chứng, trong khi access token, ID token và refresh token là **vai trò sử dụng** khác nhau.
+Resource servers typically receive OAuth 2.0 access tokens as **JWTs** or **opaque tokens**. These are two ways of representing/verifying tokens, whereas access tokens, ID tokens, and refresh tokens serve **different usage roles**.
 
-| Bước | JWT access token | Opaque access token |
+| Step | JWT Access Token | Opaque Access Token |
 |---|---|---|
-| **Nhận diện token phù hợp** | Kiểm token profile/loại được API chấp nhận, tránh lẫn ID token | Xác định qua giao thức/hợp đồng với AS |
-| **Nguồn tin cậy** | Xác minh chữ ký bằng khóa đáng tin của issuer, chỉ chấp nhận thuật toán mong đợi | Gọi introspection hoặc tra cứu qua kênh và cơ chế xác thực tin cậy |
-| **Claims/trạng thái** | Kiểm `iss`, `aud`, `exp`, `nbf` khi áp dụng, và claims yêu cầu | Kiểm trạng thái `active`, audience, phạm vi, chủ thể và thời hạn trả về theo hợp đồng |
-| **Thu hồi** | Tự kiểm chữ ký có thể không biết bị thu hồi ngay; cần chiến lược như token sống ngắn/kiểm trạng thái | Có thể biết trạng thái từ AS, nhưng còn phụ thuộc cache và độ trễ cập nhật |
-| **Đầu ra mong muốn** | Ngữ cảnh đã xác minh cho policy | Ngữ cảnh đã xác minh cho policy |
+| **Identify suitable token** | Check token profile/type accepted by API; avoid confusing with ID token | Identify via protocol/contract with AS |
+| **Trust source** | Verify signature using trusted issuer keys; accept only expected algorithms | Call introspection or lookup via trusted channel and authentication |
+| **Claims / state** | Verify `iss`, `aud`, `exp`, `nbf` as applicable, plus required claims | Verify `active` status, audience, scope, subject, and lifetime returned per contract |
+| **Revocation** | Local signature verification may not detect immediate revocation; requires strategies like short TTL/status checks | Can learn state from AS, though still subject to caching and update latency |
+| **Expected output** | Verified context for policy | Verified context for policy |
 
-**JWT payload có thể được đọc mà không cần khóa**; việc giải mã Base64URL không chứng minh claim là thật. Khi kiểm JWT, API cần chính sách ràng buộc **issuer**, **audience**, token profile, thuật toán và khóa hợp lệ; không chấp nhận thuật toán do token tự chọn ngoài allowlist. JWT có chữ ký hợp lệ nhưng `aud` dành cho Profile API phải bị Invoice API từ chối.
+**JWT payloads can be read without a key**; Base64URL decoding does not prove claims are real. When checking JWTs, the API needs policies binding **issuer**, **audience**, token profile, algorithms, and valid keys; never accept an algorithm chosen by the token outside an allowlist. A validly signed JWT whose `aud` is Profile API must be rejected by Invoice API.
 
-Payload minh họa dưới đây chỉ có ý nghĩa **sau khi** được issuer xác nhận và token đã qua kiểm tra:
+The illustrative payload below is meaningful **only after** being confirmed by the issuer and passing token validation:
 
 ~~~json
 {
@@ -105,49 +105,49 @@ Payload minh họa dưới đây chỉ có ý nghĩa **sau khi** được issuer
 }
 ~~~
 
-Claims tùy biến như `tenant_id` và `client_id` có ý nghĩa phụ thuộc **token profile/hợp đồng phát hành**. Không coi một giá trị tenant, role hay user ID do frontend tự gửi là nguồn xác thực. Nếu quyền thành viên tenant có thể thay đổi giữa vòng đời token, hệ thống phải xác định khi nào cần tra cứu nguồn dữ liệu hiện hành thay vì hoàn toàn phụ thuộc claim cũ.
+Custom claims like `tenant_id` and `client_id` have meanings governed by the **token profile/issuance contract**. Never treat a tenant, role, or user ID supplied by the frontend as an authoritative source. If tenant membership rights can change mid-token-lifetime, the system must specify when to look up current data sources rather than relying solely on stale claims.
 
-**ID token** của OIDC nhằm truyền thông tin xác thực đến client; không được sử dụng như bearer access token để gọi resource API. **Refresh token** dùng tại authorization server để xin access token mới; không đưa vào API nghiệp vụ như bằng chứng quyền. Với bearer token bị đánh cắp, bên giữ token có thể thử dùng nó; vì vậy chữ ký và `sub` không chứng minh người gửi request trực tiếp là Alice.
+OIDC **ID tokens** convey authentication info to the client; never use them as bearer access tokens to call resource APIs. **Refresh tokens** are used at the authorization server to obtain new access tokens; never pass them to business APIs as proof of permission. With stolen bearer tokens, whoever holds the token can try using it; thus signature and `sub` alone do not prove the immediate request sender is Alice.
 
-### Ranh giới của AuthN và AuthZ
+### Boundary Between AuthN and AuthZ
 
-Sau khi token qua kiểm định, API có thể trả lời “đây là một access token được chấp nhận cho Invoice API, liên quan đến subject Alice và scope đọc/ghi hóa đơn”. API vẫn **chưa biết** Alice có được sửa hóa đơn 82 không. Từ đây mới đến kiểm tra quyền đối tượng và chính sách nghiệp vụ.
+Once the token passes validation, the API can answer "this is an accepted access token for Invoice API, tied to subject Alice and invoice read/write scopes." The API **still does not know** whether Alice is allowed to edit invoice 82. From here proceed to object-level permission checks and business policies.
 
-## 4. Đặt policy ở boundary: kiểm từ tuyến API đến bản ghi
+## 4. Placing Policies at the Boundary: Checking From API Route Down to Record
 
-Thiết kế rõ ràng thường có hai lớp bổ sung cho nhau:
+A clean design typically has two complementary layers:
 
-1. **Endpoint policy** trả lời ai được gọi chức năng nào. Ví dụ `GET /api/invoices/{id}` yêu cầu `invoice:read`, còn `POST /api/invoices/{id}/approve` cần `invoice:approve` và role phù hợp. Mọi endpoint mới phải được khai báo hoặc mặc định bị từ chối.
-2. **Resource policy** trả lời chủ thể có quyền với **đối tượng cụ thể** và trạng thái hiện tại không. Ví dụ kế toán tenant A không được phê duyệt hóa đơn tenant B; người lập hóa đơn không tự phê duyệt nếu quy trình yêu cầu tách trách nhiệm.
+1. **Endpoint policy** answers who can invoke which function. For instance, `GET /api/invoices/{id}` requires `invoice:read`, while `POST /api/invoices/{id}/approve` requires `invoice:approve` and an appropriate role. Every new endpoint must be declared or denied by default.
+2. **Resource policy** answers whether the subject has permissions on the **specific object** and its current state. For instance, a tenant A accountant cannot approve a tenant B invoice; the invoice creator cannot self-approve if workflows enforce separation of duties.
 
-Một ma trận minh họa:
+An illustrative matrix:
 
-| Endpoint | Quyền chức năng tối thiểu | Quyền đối tượng/ngữ cảnh cần kiểm |
+| Endpoint | Minimum Functional Privilege | Object / Context Rights to Check |
 |---|---|---|
-| `GET /api/invoices/{id}` | `invoice:read` | Đúng tenant và là chủ sở hữu, người được phân công hoặc role có quyền xem |
-| `GET /api/invoices` | `invoice:read` | Chỉ trả về tập bản ghi caller được xem; lọc tenant và quan hệ |
-| `POST /api/invoices` | `invoice:create` | Không cho chọn tenant/owner vượt quyền; kiểm dữ liệu tạo |
-| `PATCH /api/invoices/{id}` | `invoice:write` | Có quyền sửa đúng hóa đơn; chỉ cho sửa các field được phép; trạng thái cho phép chỉnh |
-| `POST /api/invoices/{id}/approve` | `invoice:approve` | Đúng tenant, có vai trò phê duyệt, không vi phạm separation of duties |
-| `DELETE /api/invoices/{id}` | `invoice:delete` | Đúng tenant, có quyền xóa, hóa đơn chưa ở trạng thái cấm xóa |
-| `POST /api/admin/users/{id}/roles` | Quyền quản trị phù hợp | Chỉ thay role trong phạm vi tenant và không cấp cao hơn quyền được phép |
+| `GET /api/invoices/{id}` | `invoice:read` | Matching tenant and owner, assignee, or role with view rights |
+| `GET /api/invoices` | `invoice:read` | Return only records caller may view; filter tenant and relationships |
+| `POST /api/invoices` | `invoice:create` | Disallow picking unauthorized tenant/owner; validate creation data |
+| `PATCH /api/invoices/{id}` | `invoice:write` | Permitted to edit that exact invoice; allow only permitted fields; editable status |
+| `POST /api/invoices/{id}/approve` | `invoice:approve` | Matching tenant, approver role, no separation-of-duties violation |
+| `DELETE /api/invoices/{id}` | `invoice:delete` | Matching tenant, delete permission, invoice not in non-deletable status |
+| `POST /api/admin/users/{id}/roles` | Appropriate admin privilege | Modify roles only within tenant scope and never grant above permitted levels |
 
-Các tên scope và role ở bảng là **quy ước ví dụ**, không phải chuẩn chung của OAuth. AS có thể cấp scope để gọi endpoint; policy của chính API vẫn là nơi quyết định điều kiện trên tài nguyên cụ thể.
+Scope and role names in the table are **example conventions**, not universal OAuth standards. The AS can grant scopes to call endpoints; the API's own policies still govern conditions on specific resources.
 
-### Ví dụ lỗi BOLA khi chỉ kiểm scope
+### Example BOLA Flaw When Checking Only Scope
 
-Giả sử Alice có token với `sub=user:alice`, `tenant_id=tenant-a` và `scope=invoice:read`. API triển khai:
+Suppose Alice has a token with `sub=user:alice`, `tenant_id=tenant-a`, and `scope=invoice:read`. The API implements:
 
 ~~~text
 GET /api/invoices/{id}:
     claims = verifyAccessToken(request.bearer)
     requireScope(claims, "invoice:read")
-    return database.findInvoice(id)      // SAI: chưa kiểm owner/tenant
+    return database.findInvoice(id)      // WRONG: missing owner/tenant checks
 ~~~
 
-Alice có thể thử đổi `id` từ 41 sang 82, hoặc truyền ID ngẫu nhiên, để xem tài liệu không thuộc quyền của mình.
+Alice can simply swap `id` from 41 to 82, or pass arbitrary IDs, to view documents outside her permissions.
 
-Luồng đúng cần thêm kiểm tra trên dữ liệu thực:
+The proper flow adds checks on actual data:
 
 ~~~text
 GET /api/invoices/{id}:
@@ -173,26 +173,26 @@ GET /api/invoices/{id}:
     return 200, projectFieldsAllowedFor(ctx.subject, invoice)
 ~~~
 
-Điểm then chốt:
+Key points:
 
-- **Tìm theo tenant được xác minh** ngay ở lớp dữ liệu giúp giảm nguy cơ lộ dữ liệu chéo tenant. Tenant trong URL chỉ là **tham số yêu cầu**, không tự là tenant được phép.
-- **Kiểm quan hệ với bản ghi thực**, chẳng hạn owner, thành viên nhóm, người được phân công hoặc vai trò kế toán của tenant.
-- **Lọc cả field đầu ra** nếu một số trường chỉ được xem bởi nhóm có quyền riêng.
-- **403 hoặc 404** có thể được lựa chọn để hạn chế lộ việc đối tượng tồn tại. Mã phản hồi phải được áp dụng nhất quán theo chính sách; trả 404 không thay cho kiểm quyền.
+- **Querying within the verified tenant** at the data layer reduces cross-tenant leakage risk. The tenant in the URL is only a **request parameter**, not automatically an authorized tenant.
+- **Check relationship to the real record**, such as owner, team member, assignee, or tenant accountant role.
+- **Filter output fields as well** if certain fields are restricted to separate privilege groups.
+- **403 or 404** can be chosen to limit disclosing object existence. Response codes must be applied consistently per policy; returning 404 does not replace permission checks.
 
-## 5. Ba lỗi thường gặp khi kiểm sai boundary
+## 5. Three Common Bugs From Broken Boundary Checks
 
-### 5.1. BOLA/IDOR: vượt quyền ngang
+### 5.1. BOLA/IDOR: Horizontal Privilege Escalation
 
-Alice được đọc tài nguyên của Alice nhưng đổi `id` để xem tài nguyên của Bob. Một mã ID khó đoán không thay thế phân quyền. Hệ thống phải kiểm quyền trên **từng ID** dù đối tượng được định danh bằng số thứ tự, UUID hay khóa ngẫu nhiên.
+Alice may read Alice's resource, yet swaps `id` to view Bob's resource. Hard-to-guess IDs do not replace authorization. Systems must check permissions on **every ID**, whether objects are identified by sequential integers, UUIDs, or random keys.
 
-### 5.2. Broken Function Level Authorization: vượt quyền dọc
+### 5.2. Broken Function Level Authorization: Vertical Privilege Escalation
 
-Tài khoản thường gọi thẳng `DELETE /api/admin/tenants/7` hoặc đổi HTTP method từ `GET` sang `POST`. Nếu ứng dụng chỉ ẩn nút admin trong UI mà backend không giới hạn quyền chức năng, tài khoản thường vẫn có thể thực hiện. Các route, method, phiên bản API và đường dẫn tương đương phải dùng chính sách rõ ràng.
+A regular account calls `DELETE /api/admin/tenants/7` directly or switches HTTP method from `GET` to `POST`. If an app only hides the admin button in UI without restricting functional permissions on the backend, regular accounts can still execute it. Routes, methods, API versions, and equivalent paths must follow explicit policies.
 
-### 5.3. Broken Object Property Level Authorization: vượt quyền trên field
+### 5.3. Broken Object Property Level Authorization: Field-Level Escalation
 
-API cho Alice sửa tên hồ sơ qua `PATCH /api/users/me` nhưng bind toàn bộ JSON vào entity:
+An API lets Alice edit her profile name via `PATCH /api/users/me`, yet binds the entire JSON into the entity:
 
 ~~~json
 {
@@ -202,11 +202,11 @@ API cho Alice sửa tên hồ sơ qua `PATCH /api/users/me` nhưng bind toàn b�
 }
 ~~~
 
-Nếu không có allowlist field được sửa và kiểm quyền trên từng thuộc tính, Alice có thể nâng quyền dù endpoint “sửa hồ sơ” đã kiểm scope. Lớp service phải chỉ cập nhật các trường được cấp phép, **không** sao chép nguyên request vào entity nhạy cảm.
+Without an allowlist of editable fields and per-property permission checks, Alice can elevate privileges even though the "edit profile" endpoint checked scope. The service layer must update only permitted fields, **never** copying raw request objects into sensitive entities.
 
-## 6. Mẫu triển khai với Spring Security
+## 6. Implementation Pattern With Spring Security
 
-Trong ứng dụng Java/Spring, nên phân tách **quyền gọi endpoint** và **quyền với bản ghi**. Ví dụ sau là cấu trúc minh họa cho một resource server dùng JWT access token, với Spring Security 6.x:
+In Java/Spring apps, separate **endpoint invocation rights** from **record-level rights**. The example below is an illustrative structure for a resource server using JWT access tokens with Spring Security 6.x:
 
 ~~~java
 @Configuration
@@ -230,9 +230,9 @@ class ApiSecurityConfig {
 }
 ~~~
 
-Đây là **một phần cấu hình**, không phải cấu hình sản xuất đầy đủ. Mặc định ánh xạ scope thành authority dạng `SCOPE_...` là hành vi thường gặp với JWT trong Spring Security nhưng có thể được tùy biến. Cần cấu hình **issuer** đáng tin và **validator của audience** đối với chính API; chỉ bật kiểm chữ ký mà không kiểm `aud` là chưa đủ. Cần kiểm thêm token profile/loại access token khi áp dụng, cấu hình CSRF phù hợp loại client/credential và bảo đảm không có security filter chain nào bỏ lọt route.
+This is a **partial configuration**, not complete production setup. Mapping scopes to `SCOPE_...` authorities by default is standard Spring Security JWT behavior, though customizable. Configure trusted **issuer** and an **audience validator** for this exact API; enabling signature verification without checking `aud` is insufficient. Also validate token profile/access token type where applicable, configure CSRF appropriately for client/credential types, and ensure no security filter chain leaves routes uncovered.
 
-Các rule trên phân biệt chức năng; chúng **chưa** quyết định Alice được đọc hóa đơn 82. Lớp service cần kiểm quyền đối tượng:
+The rules above separate functions; they **do not yet** decide whether Alice may read invoice 82. The service layer must check object permissions:
 
 ~~~java
 @Service
@@ -255,21 +255,21 @@ public class InvoiceQueryService {
 }
 ~~~
 
-`VerifiedPrincipal` là **kiểu ngữ cảnh minh họa** do ứng dụng xây dựng từ token đã được xác minh và thông tin quyền đáng tin cậy; nó không phải class có sẵn của Spring. Controller có nhiệm vụ lấy ngữ cảnh đáng tin từ `SecurityContext` rồi gọi service. Không cho frontend tự dựng `VerifiedPrincipal` qua body/header.
+`VerifiedPrincipal` is an **illustrative context type** built by the app from a verified token and trusted entitlement data; it is not a built-in Spring class. The controller retrieves the trusted context from `SecurityContext` and invokes the service. Never let frontends construct `VerifiedPrincipal` via body/headers.
 
-Nếu dùng `@PreAuthorize` hay method security, các annotation đó có thể là thêm một PEP. Tuy nhiên, **kiểm scope ở controller/method không thể thay thế kiểm bản ghi** trong use case. Phải đảm bảo các đường gọi khác như scheduled job, queue consumer, RPC handler và invocation nội bộ vẫn đi qua chính sách phù hợp, kể cả khi proxy method security không được kích hoạt trong một số kiểu gọi nội bộ.
+If using `@PreAuthorize` or method security, those annotations act as an extra PEP. However, **checking scope on controllers/methods cannot replace record checks** inside use cases. Ensure other call paths like scheduled jobs, queue consumers, RPC handlers, and internal invocations still go through matching policies, even when method security proxies do not trigger on certain internal calls.
 
-### Lưu ý về audience khi cấu hình resource server
+### Note on Audience When Configuring a Resource Server
 
-Giả sử token được cấp cho `profile-api`, nhưng cũng có scope `invoice:read`. Invoice API phải từ chối ngay ở bước kiểm token, trước khi đi vào logic service. Spring Security cần được cấu hình kiểm `aud=invoice-api` theo hợp đồng phát hành, bằng `OAuth2TokenValidator<Jwt>` hoặc cơ chế tương đương của phiên bản framework đang dùng. **Không xem scope hay issuer trùng khớp là điều kiện thay thế audience.**
+Suppose a token was issued for `profile-api`, yet also holds scope `invoice:read`. Invoice API must reject it right at the token validation step, before reaching service logic. Spring Security must be configured to validate `aud=invoice-api` per issuance contract, using an `OAuth2TokenValidator<Jwt>` or equivalent mechanism for the framework version in use. **Never treat matching scope or issuer as a substitute for audience.**
 
-## 7. Với danh sách, tìm kiếm, batch và dữ liệu nhiều tenant
+## 7. Lists, Search, Batch Operations, and Multi-Tenant Data
 
-Quyền từng đối tượng không chỉ cần cho `GET /{id}`. Những API trả nhiều đối tượng hoặc thay đổi hàng loạt có thể rò rỉ dữ liệu mạnh hơn nếu bỏ qua lọc quyền.
+Per-object permissions are not needed solely for `GET /{id}`. APIs returning multiple objects or mutating batches can leak data far more severely if permission filtering is omitted.
 
-### API trả danh sách
+### List APIs
 
-Sai:
+Wrong:
 
 ~~~text
 GET /api/invoices?tenantId=tenant-b:
@@ -277,7 +277,7 @@ GET /api/invoices?tenantId=tenant-b:
     return repository.findAllByTenant(request.tenantId)
 ~~~
 
-Đúng là truy vấn giới hạn theo **tenant được phép** và điều kiện quan hệ:
+Correct behavior restricts queries to **permitted tenants** and relationship conditions:
 
 ~~~text
 GET /api/invoices:
@@ -290,61 +290,61 @@ GET /api/invoices:
     ).map(projectAllowedFields)
 ~~~
 
-Nếu người dùng được phép xem hóa đơn của nhóm kế toán thay vì chỉ hóa đơn mình sở hữu, điều kiện `visibleTo` phải biểu diễn chính sách đó và được kiểm trực tiếp theo dữ liệu thực. **Không tải mọi bản ghi rồi lọc bằng Java sau khi phân trang** nếu điều đó làm sai tổng số, gây lộ metadata, phá giới hạn hoặc tiêu thụ tài nguyên quá mức. Giới hạn quyền nên được áp dụng trước hoặc trong truy vấn đáng tin cậy.
+If users may view invoices belonging to an accounting group rather than only self-owned invoices, the `visibleTo` condition must represent that policy and be verified directly against real data. **Never load all records and filter in Java after pagination** if doing so skews totals, leaks metadata, breaks limits, or wastes resources. Permission constraints should be applied before or inside trusted queries.
 
-### API cập nhật hàng loạt
+### Batch Update APIs
 
-Với `POST /api/invoices/batch-approve` chứa nhiều ID, hãy quyết định rõ policy **all-or-nothing** hay **partial success**. Cả hai cách đều phải:
+For `POST /api/invoices/batch-approve` containing multiple IDs, explicitly decide **all-or-nothing** vs. **partial success** policy. Both must:
 
-1. Xác minh token và quyền chức năng trên batch.
-2. Kiểm quyền trên **từng ID** và từng tenant theo ngữ cảnh tin cậy.
-3. Kiểm trạng thái/phê duyệt thích hợp với **từng hóa đơn**.
-4. Nếu thao tác nguyên tử, từ chối toàn bộ khi có đối tượng không hợp lệ; nếu cho phép từng phần, chỉ thao tác đối tượng được phép và không tiết lộ dữ liệu của đối tượng bị từ chối.
-5. Kiểm lại điều kiện quan trọng trong transaction, hoặc dùng update có điều kiện, để tránh quyền/trạng thái thay đổi giữa lúc kiểm và lúc ghi.
+1. Verify token and functional permission for the batch operation.
+2. Check permissions on **each ID** and each tenant under trusted context.
+3. Check state/approval rules for **each invoice**.
+4. If atomic, reject the entire batch if any object is invalid; if partial, operate only on permitted objects and never leak details of denied objects.
+5. Re-check critical conditions inside a transaction, or use conditional updates, to prevent permissions/state from changing between check and write.
 
-### Nhiều tenant và row-level security
+### Multi-Tenancy and Row-Level Security
 
-Trong hệ thống nhiều tenant, lỗi chỉ kiểm role `ADMIN` mà quên tenant là rất nguy hiểm: admin tenant A không mặc nhiên là admin tenant B. Truy vấn hoặc database row-level security (RLS) có thể tăng khả năng ngăn vượt tenant. Tuy nhiên, RLS không tự biết chính sách như “người tạo hóa đơn không được tự phê duyệt”; lớp nghiệp vụ vẫn cần kiểm.
+In multi-tenant systems, checking only `ADMIN` role while forgetting tenant is perilous: tenant A admin is not automatically tenant B admin. Tenant-scoped queries or database row-level security (RLS) can strengthen isolation. However, RLS does not inherently understand rules like "invoice creator cannot self-approve"; the business layer still must enforce them.
 
-## 8. API-to-API, gateway và các entrypoint không phải REST
+## 8. API-to-API, Gateways, and Non-REST Entry Points
 
-### Service-to-service và delegation
+### Service-to-Service and Delegation
 
-Nếu Report Service A gọi Invoice API B thay mặt Alice, B cần biết token/bằng chứng đó **dành cho B** và quyền có hiệu lực là gì. Không lấy token `aud=report-api` chuyển sang B rồi hy vọng B chấp nhận vì “đều là dịch vụ nội bộ”. Có thể dùng **OAuth 2.0 Token Exchange** hoặc cơ chế phát hành token downstream đáng tin cậy để cấp token phù hợp với B, trong phạm vi AS hỗ trợ và policy cho phép.
+If Report Service A calls Invoice API B on behalf of Alice, B needs to know the token/evidence **is meant for B** and what effective privileges apply. Never take an `aud=report-api` token, forward it to B, and expect B to accept it because "both are internal services". Use **OAuth 2.0 Token Exchange** or a trusted downstream token-issuance mechanism to mint an appropriate token for B, within AS support and policy bounds.
 
-Phân biệt hai trường hợp:
+Distinguish two cases:
 
-- **`client_credentials`:** token thường biểu diễn **quyền của client/service**. API áp dụng policy dành cho service, không tự gán danh tính người dùng từ một header.
-- **Delegation / on-behalf-of:** token/ngữ cảnh có thể biểu diễn subject là người dùng và actor là service. API phải kiểm quyền của người dùng trên dữ liệu **và** giới hạn delegation của actor/client theo hợp đồng token.
+- **`client_credentials`:** the token generally represents **client/service permissions**. The API applies service-targeted policies and never assumes a user identity from a header.
+- **Delegation / on-behalf-of:** the token/context may represent the user as subject and the service as actor. The API must verify user permissions on data **and** actor/client delegation limits per token contract.
 
-Header như `X-User-Id` hay `X-Tenant-Id` do client tự điền không phải bằng chứng phân quyền. Trong hạ tầng tin cậy, một gateway có thể truyền ngữ cảnh đã xác thực bằng cơ chế riêng, nhưng backend phải **xác minh nguồn, tính toàn vẹn, đường truyền và ràng buộc quyền** thay vì tin bất cứ header trùng tên.
+Headers like `X-User-Id` or `X-Tenant-Id` populated by a client are not authorization proof. In trusted infrastructure, a gateway may forward authenticated context via a dedicated mechanism, yet backends must **verify origin, integrity, transport, and privilege bindings** instead of trusting any header carrying that name.
 
-### GraphQL, gRPC, WebSocket và hàng đợi
+### GraphQL, gRPC, WebSockets, and Queues
 
-| Kiểu đường vào | Điểm dễ bỏ lọt | Kiểm soát cần có |
+| Entry Point Type | Common Gap | Required Control |
 |---|---|---|
-| **GraphQL** | Một query lấy nhiều node/field; resolver bỏ kiểm quyền từng đối tượng | Kiểm ở resolver/service, object và field; giới hạn truy vấn, không chỉ kiểm endpoint `/graphql` |
-| **gRPC** | Interceptor kiểm danh tính nhưng một method bỏ kiểm role/tenant | Kiểm ở method handler và use case; xác minh metadata/credential qua kênh tin cậy |
-| **WebSocket** | Token chỉ được kiểm khi kết nối, nhưng subscription tới phòng khác không được kiểm | Kiểm subscribe/action và quyền với từng channel, xét thay đổi quyền trong phiên dài |
-| **Webhook** | Endpoint public nhận lệnh từ đối tác và tin payload tự khai | Xác minh chữ ký/mTLS theo thiết kế, chống replay, kiểm mapping đối tác → tài nguyên/quyền |
-| **Queue consumer / async job** | Job nhận message chứa `userId` do upstream đưa vào rồi tự thực thi quyền admin | Xác minh provenance của message, quyền dịch vụ, authorization context tối thiểu; kiểm lại quyền khi cần |
-| **Admin/maintenance endpoint** | Đường riêng bypass gateway hoặc security filter | Đặt policy rõ và giới hạn truy cập ở entrypoint thực tế |
+| **GraphQL** | Single query fetches multiple nodes/fields; resolvers skip per-object checks | Check at resolver/service, object, and field levels; bound query complexity, not just `/graphql` endpoint |
+| **gRPC** | Interceptor checks identity, yet a method skips role/tenant checks | Check in method handlers and use cases; verify metadata/credentials over trusted channels |
+| **WebSocket** | Token checked only on connect, yet subscriptions to other rooms go unchecked | Check subscribe/action and per-channel permissions; account for entitlement changes in long sessions |
+| **Webhook** | Public endpoint receives partner commands and trusts self-asserted payloads | Verify signature/mTLS per design, prevent replay, enforce partner → resource/permission mapping |
+| **Queue consumer / async job** | Job receives message carrying upstream `userId` and executes with admin rights | Verify message provenance, service rights, minimal authz context; re-check rights when needed |
+| **Admin/maintenance endpoint** | Separate path bypassing gateway or security filters | Define explicit policies and restrict access at actual entry points |
 
-Khi một thao tác được kích hoạt từ nhiều đường vào, hãy tái sử dụng **policy trong use case/service** để giảm nguy cơ có một đường gọi bỏ qua kiểm quyền. Gateway, controller và interceptor có thể thêm lớp từ chối sớm nhưng không tạo bảo đảm thay cho policy nghiệp vụ.
+When an operation can be triggered from multiple entry points, reuse **policies in the use case/service** to minimize the risk of one path bypassing authorization. Gateways, controllers, and interceptors add early-rejection layers but cannot replace business-level policies.
 
-## 9. Thay đổi quyền, thu hồi token và kiểm tra trong giao dịch
+## 9. Permission Changes, Token Revocation, and In-Transaction Checks
 
-Quyền có thể thay đổi sau lúc phát hành access token: người dùng bị gỡ khỏi tenant, role admin bị thu hồi, hóa đơn chuyển trạng thái đã khóa. Với JWT tự xác minh, resource server có thể chấp nhận token đến khi `exp` dù quyền bên ngoài đã đổi, nếu chỉ dựa vào claims tại thời điểm cấp. Với opaque token/introspection, thông tin hiệu lực có thể cập nhật nhanh hơn nhưng vẫn phụ thuộc cơ chế cache và cập nhật phía AS.
+Entitlements can change after an access token is issued: a user is removed from a tenant, an admin role is revoked, or an invoice transitions to locked status. With locally verified JWTs, a resource server may accept tokens until `exp` even after external privileges changed, if relying solely on issuance-time claims. With opaque tokens/introspection, validity can update sooner, still subject to AS caching and update delays.
 
-Các cách giảm độ trễ quyền:
+Ways to reduce permission lag:
 
-- Giữ **thời hạn access token** phù hợp với rủi ro; không xem refresh token là bằng chứng quyền tài nguyên.
-- Với quyền nhạy cảm hoặc hay thay đổi, **tra cứu policy/entitlement hiện tại** khi xử lý request, hoặc dùng cơ chế phiên bản quyền, danh sách thu hồi hay introspection phù hợp.
-- Khi xóa role hoặc khóa tài khoản, xác định chính sách thu hồi session/refresh token và ảnh hưởng của access token còn sống.
-- Trước khi ghi dữ liệu, **kiểm lại trạng thái quan trọng** trong transaction hay lệnh cập nhật có điều kiện. Việc kiểm lúc đọc rồi ghi sau nhiều giây mà không kiểm lại tạo nguy cơ **TOCTOU** (time-of-check/time-of-use).
-- Với tác vụ có thể bị gửi lặp, dùng **idempotency key** hoặc cơ chế chống replay phù hợp; nó bổ sung cho phân quyền và không cho phép bỏ qua kiểm token.
+- Keep **access token lifetimes** aligned with risk; never treat refresh tokens as resource access proof.
+- For sensitive or volatile rights, **query current policy/entitlements** while handling requests, or use entitlement versioning, revocation lists, or introspection as appropriate.
+- When removing roles or locking accounts, define revocation policies for sessions/refresh tokens and the impact of live access tokens.
+- Before writing data, **re-verify critical conditions** inside transactions or conditional updates. Checking at read time and writing seconds later without re-checking creates **TOCTOU** (time-of-check/time-of-use) risks.
+- For operations prone to duplicate submissions, use **idempotency keys** or appropriate anti-replay controls; they complement authorization and never permit skipping token validation.
 
-Ví dụ phê duyệt hóa đơn:
+Example invoice approval:
 
 ~~~text
 transaction:
@@ -360,20 +360,20 @@ transaction:
 commit
 ~~~
 
-Lệnh cập nhật phải thất bại an toàn nếu quyền, tenant hoặc trạng thái không còn phù hợp. Bản ghi audit nên phản ánh **subject, client/actor, hành động, tài nguyên và kết quả**, không ghi toàn bộ access token hoặc thông tin bí mật.
+Updates must fail safely if permissions, tenant, or state no longer qualify. Audit entries should reflect **subject, client/actor, action, resource, and outcome**, never logging full access tokens or secrets.
 
-## 10. HTTP 401, 403, 404 và phản hồi an toàn
+## 10. HTTP 401, 403, 404, and Safe Responses
 
-| Điều kiện | Phản hồi thường gặp | Diễn giải |
+| Condition | Common Response | Interpretation |
 |---|---|---|
-| Thiếu hoặc sai access token đối với API riêng tư | **401 Unauthorized** | API chưa có ngữ cảnh xác thực được chấp nhận; với bearer token gửi thử thách `WWW-Authenticate` phù hợp |
-| Token hợp lệ nhưng thiếu scope hoặc quyền gọi chức năng | **403 Forbidden** | Đã kiểm token nhưng không đủ quyền |
-| Token hợp lệ, đúng chức năng, nhưng không được truy cập đối tượng | **403** hoặc **404** theo chính sách | 404 có thể giảm tiết lộ sự tồn tại của đối tượng; không phải quy tắc bắt buộc |
-| Không tìm thấy đối tượng trong phạm vi dữ liệu được phép | **404 Not Found** | Không có tài nguyên khả kiến phù hợp |
-| Dữ liệu không còn ở trạng thái cho phép cập nhật | **409 Conflict** hoặc mã nghiệp vụ phù hợp | Điều kiện trạng thái không còn thỏa; vẫn phải kiểm quyền trước khi tiết lộ chi tiết |
-| Request công khai được chính sách cho phép | **200** hoặc mã thành công phù hợp | Không có token vẫn được phép theo rule đã khai báo |
+| Missing or invalid access token for a private API | **401 Unauthorized** | API lacks acceptable authentication context; for bearer tokens, send suitable `WWW-Authenticate` challenge |
+| Valid token, yet lacking scope or functional permission | **403 Forbidden** | Token verified, but insufficient permissions |
+| Valid token and function, yet unauthorized for the object | **403** or **404** per policy | 404 can reduce disclosing object existence; not a mandatory rule |
+| Object not found within permitted data scope | **404 Not Found** | No matching visible resource |
+| Data no longer in a state allowing updates | **409 Conflict** or appropriate business code | State condition unmet; must still verify permissions before revealing details |
+| Public request permitted by policy | **200** or appropriate success code | Allowed without token per declared rule |
 
-Ví dụ thử thách bearer token:
+Example bearer token challenges:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -387,33 +387,33 @@ WWW-Authenticate: Bearer error="insufficient_scope"
 Cache-Control: no-store
 ~~~
 
-Không trả stack trace, nội dung claims nhạy cảm, kết quả tìm kiếm của tenant khác hoặc toàn bộ quyền nội bộ trong thông báo lỗi. **CORS không phải cơ chế authorization**: CORS chủ yếu điều khiển việc trình duyệt cho phép JavaScript từ origin khác đọc phản hồi; attacker vẫn có thể gọi API ngoài trình duyệt. Tương tự, nút bị ẩn trong frontend không phải bằng chứng backend đã kiểm quyền.
+Never return stack traces, sensitive claim contents, search results from another tenant, or full internal privilege lists in error messages. **CORS is not an authorization mechanism**: CORS mainly governs whether browsers allow JavaScript from another origin to read responses; attackers can still call APIs outside browsers. Likewise, hiding buttons in the frontend is not proof that the backend checked permissions.
 
-## 11. Kế hoạch kiểm thử quyền theo ma trận âm tính
+## 11. Permission Testing Plan Using a Negative Matrix
 
-Kiểm thử bảo mật nên tập trung vào **yêu cầu hợp lệ về cú pháp nhưng sai quyền**, vì đây là nơi một API có thể trả dữ liệu ngoài ý muốn.
+Security testing should focus on **syntactically valid requests with wrong permissions**, as that is where APIs leak unintended data.
 
-| Nhóm kiểm thử | Đầu vào | Kết quả kỳ vọng |
+| Test Group | Input | Expected Outcome |
 |---|---|---|
-| **Không có token** | Gọi endpoint riêng tư không có Authorization | **401**, không thực thi tác dụng phụ |
-| **Sai issuer / chữ ký / thuật toán** | JWT do bên không tin cậy phát hành hoặc bị sửa | Từ chối trước khi đọc claims để cấp quyền |
-| **Sai audience** | Token hợp lệ dành cho API khác | Từ chối |
-| **Token sai mục đích** | Dùng ID token hoặc refresh token gọi resource API | Từ chối |
-| **Token hết hạn / chưa có hiệu lực** | `exp` quá hạn hoặc `nbf` ở tương lai | Từ chối |
-| **Thiếu scope** | Gọi `POST /approve` chỉ với `invoice:read` | **403** hoặc từ chối tương đương |
-| **Vượt quyền chức năng** | User thường gọi API admin qua URL trực tiếp | Từ chối dù UI không hiển thị chức năng |
-| **Vượt quyền ngang** | Alice đọc ID hóa đơn của Bob cùng tenant | Từ chối hoặc 404 theo policy |
-| **Vượt tenant** | Admin tenant A gọi ID thuộc tenant B | Từ chối hoặc 404 theo policy |
-| **Field nhạy cảm** | Tự gửi `isAdmin=true`, `tenantId` khác, `ownerId` khác trong JSON | Không ghi các field không được phép; từ chối phù hợp |
-| **Danh sách/batch** | Query chứa ID hỗn hợp được phép và không được phép | Không trả/ghi đối tượng trái quyền; đúng semantics batch đã định |
-| **Sai đường vào** | Gọi trực tiếp backend, GraphQL resolver, gRPC, consumer hoặc API phiên bản cũ | Mọi đường vào đều áp dụng policy thích hợp |
-| **Delegation sai** | Token có `aud=service-A` đem gọi service B hoặc giả `X-User-Id` | Từ chối |
-| **Quyền bị thu hồi** | Role/tenant membership đổi sau khi token cấp | Theo chính sách quyền hiện hành, không cấp quyền lỗi thời cho thao tác nhạy cảm |
-| **Race / replay** | Hai request đồng thời phê duyệt cùng hóa đơn | Không thực thi sai hoặc nhân đôi do kiểm/giao dịch không nguyên tử |
+| **No token** | Call private endpoint without Authorization | **401**, zero side effects executed |
+| **Wrong issuer / signature / algorithm** | JWT issued by untrusted party or tampered | Reject before reading claims for authorization |
+| **Wrong audience** | Valid token meant for another API | Reject |
+| **Wrong token purpose** | Use ID token or refresh token to call resource API | Reject |
+| **Expired / not-yet-valid token** | Past `exp` or future `nbf` | Reject |
+| **Missing scope** | Call `POST /approve` with only `invoice:read` | **403** or equivalent denial |
+| **Vertical privilege escalation** | Regular user calls admin API via direct URL | Deny even though UI hides feature |
+| **Horizontal privilege escalation** | Alice reads Bob's invoice ID in same tenant | Deny or 404 per policy |
+| **Cross-tenant access** | Tenant A admin calls ID belonging to tenant B | Deny or 404 per policy |
+| **Sensitive fields** | Send `isAdmin=true`, another `tenantId`, another `ownerId` in JSON | Never persist disallowed fields; deny appropriately |
+| **List/batch** | Query mixes permitted and unauthorized IDs | Never return/modify unauthorized objects; follow defined batch semantics |
+| **Alternate entry points** | Call backend directly, GraphQL resolver, gRPC, consumer, or legacy API version | Every entry point enforces appropriate policy |
+| **Improper delegation** | Token with `aud=service-A` calls service B or spoofs `X-User-Id` | Reject |
+| **Revoked permissions** | Role/tenant membership changes after token issuance | Honor current entitlement policy; never grant stale access on sensitive ops |
+| **Race / replay** | Two concurrent requests approve the same invoice | Never execute wrongly or duplicate due to non-atomic check/transaction |
 
-### Tình huống tổng hợp
+### Composite Scenario
 
-API nhận request:
+An API receives:
 
 ~~~http
 PATCH /api/invoices/82 HTTP/1.1
@@ -421,10 +421,10 @@ Host: api.example.test
 Authorization: Bearer eyJ...redacted...
 Content-Type: application/json
 
-{"description":"Đã kiểm tra","status":"APPROVED","tenantId":"tenant-b"}
+{"description":"Reviewed","status":"APPROVED","tenantId":"tenant-b"}
 ~~~
 
-Access token đã được xác minh, chứa:
+The access token has been verified and contains:
 
 ~~~json
 {
@@ -435,23 +435,23 @@ Access token đã được xác minh, chứa:
 }
 ~~~
 
-Hóa đơn 82 thực tế thuộc **tenant B**, đang chờ phê duyệt, và Alice chỉ có quyền sửa **description** cho hóa đơn được phân công trong tenant A.
+Invoice 82 actually belongs to **tenant B**, is awaiting approval, and Alice only has permission to edit **description** for assigned invoices in tenant A.
 
-**Câu hỏi:** Có thể cho phép request vì access token hợp lệ và có `invoice:write` không?
+**Question:** Can the request be allowed because the access token is valid and holds `invoice:write`?
 
-**Đáp án:** Không. Dù token hợp lệ cho Invoice API và có quyền chức năng viết, request **vượt tenant**, cố sửa `status` vốn thuộc hành động phê duyệt và tự khai `tenantId` khác quyền đã xác minh. Boundary phải áp dụng đồng thời kiểm **tenant**, **quyền đối tượng**, **quyền field** và **trạng thái nghiệp vụ**. Trả 403 hoặc 404 theo chính sách mà không cập nhật bất cứ trường nào. Một request hợp lệ khác để sửa description vẫn cần quyền trên đúng hóa đơn.
+**Answer:** No. Although the token is valid for Invoice API and has write functional scope, the request **crosses tenants**, attempts to alter `status` (which belongs to the approve action), and self-asserts a `tenantId` contradicting verified rights. The boundary must simultaneously enforce **tenant**, **object permissions**, **field permissions**, and **business state**. Return 403 or 404 per policy without updating any field. Even a valid request to edit description still requires permissions on that exact invoice.
 
-## 12. Checklist thiết kế API trước khi đưa vào sử dụng
+## 12. API Design Checklist Before Production
 
-1. **Liệt kê mọi entrypoint** (REST/method, GraphQL, gRPC, WebSocket, webhook, job, queue) và xác định policy cho từng hành động.
-2. **Deny by default**, khai báo rõ endpoint public; không phụ thuộc việc frontend ẩn nút hoặc gateway đã kiểm một lần.
-3. **Xác minh token đúng mục đích**: issuer, chữ ký/khóa hoặc introspection, audience, loại token/profile, thời hạn/trạng thái và cơ chế thu hồi phù hợp.
-4. **Phân biệt subject, client và actor**; không suy mọi access token đại diện người dùng, cũng không tin header user/tenant tự khai.
-5. **Kiểm quyền chức năng** bằng scope/permission/role phù hợp với endpoint và HTTP method.
-6. **Kiểm quyền đối tượng và tenant** trên dữ liệu thực; áp dụng điều kiện quyền vào truy vấn danh sách, batch và update.
-7. **Kiểm quyền trường và hành động**, tránh mass assignment, response field leakage và cho phép sửa trạng thái không được cấp quyền.
-8. **Kiểm lại chính sách quan trọng trước commit**; quản lý quyền thay đổi, race condition, replay và tính nguyên tử.
-9. **Thống nhất phản hồi từ chối** (401/403/404), giới hạn tiết lộ thông tin, ghi audit an toàn và giám sát hành vi bất thường.
-10. **Kiểm thử cả trường hợp âm tính**, đặc biệt việc đổi ID, đổi tenant, đổi method, thay claims, đi thẳng backend và gọi các entrypoint ít được dùng.
+1. **Enumerate all entry points** (REST/methods, GraphQL, gRPC, WebSockets, webhooks, jobs, queues) and define policies for each action.
+2. **Deny by default**, explicitly declare public endpoints; never depend on frontend-hidden buttons or a one-time gateway check.
+3. **Validate tokens for exact purpose**: issuer, signature/key or introspection, audience, token type/profile, lifetime/status, and appropriate revocation mechanisms.
+4. **Distinguish subject, client, and actor**; never assume every access token represents a user, and never trust self-asserted user/tenant headers.
+5. **Check functional permissions** using scope/permission/role matching the endpoint and HTTP method.
+6. **Check object and tenant permissions** on real data; apply permission predicates to list queries, batches, and updates.
+7. **Check field and action permissions**, preventing mass assignment, response field leakage, and unauthorized status edits.
+8. **Re-verify critical policies before commit**; handle entitlement changes, race conditions, replay, and atomicity.
+9. **Standardize denial responses** (401/403/404), limit information disclosure, record safe audits, and monitor anomalies.
+10. **Test negative cases thoroughly**, especially swapping IDs, swapping tenants, swapping methods, altering claims, hitting backend directly, and calling rarely used entry points.
 
-**Ghi nhớ:** Một access token hợp lệ chỉ thiết lập một phần **ngữ cảnh đáng tin cậy**. Mỗi API phải xác minh token dành cho mình và thực thi chính sách ở boundary; lớp nghiệp vụ tiếp tục kiểm **ai được làm hành động gì, trên đúng đối tượng nào, trong tenant và trạng thái nào**. Đây là cách ngăn token hợp lệ bị biến thành quyền truy cập không hợp lệ.
+**Key Takeaway:** A valid access token only establishes part of a **trusted context**. Every API must verify tokens meant for itself and enforce policies at its boundary; the business layer continues verifying **who can perform which action, on which exact object, in which tenant and state**. This is how valid tokens are prevented from turning into unauthorized access.

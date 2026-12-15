@@ -1,41 +1,41 @@
-# Runner identity: danh tính và quyền của CI/CD runner
+# Runner Identity: Identity and Permissions of CI/CD Runners
 
-Trong một pipeline CI/CD, mã nguồn được tải về, chạy test, tạo artifact, truy cập registry, triển khai hạ tầng hoặc thực hiện migration database. Những tác vụ này thường được thực hiện tự động bởi **runner** — một tiến trình/máy thực thi job. Nếu runner, job hoặc token mà job nhận được có quyền quá rộng, mã độc đi vào pipeline qua dependency, pull request hoặc cấu hình workflow có thể biến thành quyền truy cập cloud, repository, secret hoặc môi trường production.
+In a CI/CD pipeline, source code is fetched, tests are executed, artifacts are built, registries are accessed, infrastructure is deployed, or database migrations are run. These tasks are typically executed automatically by a **runner**—a process/machine executing jobs. If a runner, job, or the token a job receives has overly broad permissions, malicious code entering the pipeline via dependencies, pull requests, or workflow configurations can escalate into access to cloud accounts, repositories, secrets, or production environments.
 
-**Runner identity** là chủ đề về cách xác định **thực thể đang thực thi job, chứng minh job thuộc workflow/nguồn đáng tin cậy nào, ánh xạ nó sang những quyền tối thiểu và quản lý toàn bộ vòng đời danh tính đó**. Điều này khác với việc chỉ cài một agent CI hay đặt tên runner là `production-runner`.
+**Runner identity** concerns how to identify **the entity executing a job, prove which trusted workflow/source the job belongs to, map it to least-privilege permissions, and manage the entire lifecycle of that identity**. This differs from simply installing a CI agent or naming a runner `production-runner`.
 
-Bài thuộc chương **CI/CD** của module **`SECURITY_AUTHORIZATION_FUNDAMENTALS`**. Người học áp dụng mô hình **subject – action – resource – context**, phân biệt xác thực với phân quyền, dùng RBAC/ABAC, giới hạn quyền theo đối tượng và tenant, thực thi ở server/control plane, quản lý policy, audit và kiểm thử các đường vượt quyền. Ví dụ xuyên suốt là pipeline xây dựng và triển khai dịch vụ `billing-api` cho môi trường staging và production của một hệ thống đa tenant.
+This lesson belongs to the **CI/CD** chapter of the **`SECURITY_AUTHORIZATION_FUNDAMENTALS`** module. Learners apply the **subject – action – resource – context** model, distinguish authentication from authorization, use RBAC/ABAC, enforce object-level and tenant permissions, enforce at the server/control plane, manage policies, audit, and test privilege-escalation paths. The running example is a pipeline building and deploying the `billing-api` service to staging and production environments of a multi-tenant system.
 
-## 1. Runner identity gồm những danh tính nào?
+## 1. Which Identities Comprise Runner Identity?
 
-Trước tiên, cần tách những thực thể thường bị gọi chung là “runner”:
+First, separate the entities often lumped together under "runner":
 
-| Danh tính | Nó đại diện cho ai/cái gì? | Ví dụ | Rủi ro nếu nhầm lẫn |
+| Identity | Who/What Does It Represent? | Example | Risk if Conflated |
 | --- | --- | --- | --- |
-| **Người kích hoạt** (*triggering actor*) | User hoặc bot tạo commit, mở PR, bấm dispatch | Developer mở PR | Cho rằng người mở PR có quyền cloud của job |
-| **Danh tính repository/workflow** | Workflow và nguồn mã được CI platform xác định | Repo `acme/billing-api`, ref `main`, workflow deploy | Tin tên repo/branch do job tự khai |
-| **Runner host/agent identity** | Máy/agent được đăng ký với CI platform để nhận job | Self-hosted runner ID `runner-14` | Tin runner label như một bằng chứng có quyền |
-| **Job identity** | Phiên thực thi cụ thể, có run/job ID và claims | Job deploy trong run `2041` | Dùng một token chung cho mọi job |
-| **CI platform token** | Credential do nền tảng CI cấp để gọi API nền tảng | Token đọc repository, tải artifact | Token mặc định có quyền ghi repo quá rộng |
-| **Cloud workload principal** | Role/service account được cloud công nhận sau chứng thực | `ci-prod-deployer` | Job build PR giả làm deployer production |
-| **Database/registry principal** | Quyền thực thi tại đích đến | DB migration role, container registry writer | Lấy quyền ghi dữ liệu chỉ vì job đã được xác thực |
+| **Triggering actor** | User or bot creating commits, opening PRs, clicking dispatch | Developer opening a PR | Assuming the PR author holds the job's cloud permissions |
+| **Repository/workflow identity** | Workflow and code source identified by the CI platform | Repo `acme/billing-api`, ref `main`, deploy workflow | Trusting repo/branch names self-declared by the job |
+| **Runner host/agent identity** | Machine/agent registered with the CI platform to receive jobs | Self-hosted runner ID `runner-14` | Treating runner labels as proof of permission |
+| **Job identity** | Specific execution instance with run/job ID and claims | Deploy job in run `2041` | Sharing one token across all jobs |
+| **CI platform token** | Credential issued by CI platform to call platform APIs | Token to read repositories, download artifacts | Default token carrying overly broad repo write permissions |
+| **Cloud workload principal** | Role/service account recognized by the cloud after attestation | `ci-prod-deployer` | PR build job impersonating production deployer |
+| **Database/registry principal** | Execution privileges at the destination | DB migration role, container registry writer | Granting data write rights just because the job authenticated |
 
-Các danh tính có thể liên hệ với nhau, nhưng **không tự động tương đương**. Ví dụ, một self-hosted runner được đăng ký với organization chỉ có nghĩa nền tảng CI có thể gửi job đến agent đó theo cấu hình. Nó **không** chứng minh mọi job chạy trên agent đều được quyền truy cập production.
+These identities can relate to one another, but they are **not automatically equivalent**. For example, a self-hosted runner registered to an organization only means the CI platform can dispatch jobs to that agent per configuration. It **does not** prove every job running on that agent is authorized to access production.
 
-Tương tự, một job có token API của CI không tự được phép sửa cloud IAM, tải secret ở mọi tenant hoặc tạo snapshot database. Quyền phải được cấp theo **job/workload cụ thể, hành động, tài nguyên và bối cảnh được xác minh**.
+Similarly, a job holding a CI API token is not automatically allowed to modify cloud IAM, download secrets for any tenant, or create database snapshots. Permissions must be granted per **verified job/workload, action, resource, and context**.
 
-## 2. Xác thực runner khác với cấp quyền cho job
+## 2. Authenticating a Runner Differs from Authorizing a Job
 
-Ví dụ một agent tự đăng ký vào CI platform, dùng credential/registration token theo quy trình nhà cung cấp:
+For instance, an agent registers with the CI platform using a registration credential/token per vendor workflow:
 
-- Nền tảng CI xác định agent đã được đăng ký đúng nơi và có thể nhận job phù hợp.
-- Scheduler quyết định agent nào nhận job dựa trên group, label, khả năng và quy tắc phân phối.
-- Khi job chạy, CI cấp một số credential hoặc cơ chế lấy identity token theo phạm vi job.
-- Cloud/registry/database **tự xác minh danh tính và chính sách** trước khi cho job thực hiện action.
+- The CI platform verifies the agent is registered in the proper place and eligible to pick up matching jobs.
+- The scheduler decides which agent receives a job based on groups, labels, capabilities, and routing rules.
+- When the job runs, CI supplies certain credentials or a mechanism to obtain a job-scoped identity token.
+- The cloud/registry/database **independently verifies identity and policy** before allowing the job to perform actions.
 
-Điểm quan trọng: **label như `linux`, `high-memory`, `prod` không nên được dùng làm bằng chứng ủy quyền production**. Label chỉ hỗ trợ scheduling, có thể bị cấu hình sai và không diễn tả sự chấp thuận của policy.
+Crucial point: **labels such as `linux`, `high-memory`, or `prod` must not be used as proof of production authorization**. Labels assist scheduling, can be misconfigured, and do not express policy approval.
 
-Sự phân biệt có thể mô tả như sau:
+The distinction can be depicted as follows:
 
 ```mermaid
 flowchart TD
@@ -51,21 +51,21 @@ flowchart TD
     J --> K[Audit run and action outcome]
 ```
 
-**PEP** trong chuỗi có thể nằm ở cloud IAM/STS, registry, secret manager, Kubernetes API hoặc database. **PDP** là nơi đánh giá rule/role/policy. Cloud chấp nhận assertion hợp lệ chỉ là bước xác thực job; để truy cập tài nguyên, role được trao phải có permission tương ứng và mọi điều kiện bổ sung phải thỏa.
+The **PEP** in this chain can sit at cloud IAM/STS, the registry, secret manager, Kubernetes API, or database. The **PDP** evaluates rules/roles/policies. Cloud acceptance of a valid assertion is only the job authentication step; to access resources, the assumed role must hold matching permissions and all additional conditions must hold.
 
-## 3. Mô hình subject – action – resource – context cho runner
+## 3. Subject – Action – Resource – Context Model for Runners
 
-Một chính sách cấp quyền CI/CD nên nêu rõ:
+A CI/CD authorization policy should clearly state:
 
-| Yếu tố | Ví dụ | Nguồn tin cậy |
+| Element | Example | Source of Truth |
 | --- | --- | --- |
-| Subject | Workload identity của job deploy | Token đã xác minh chữ ký, issuer/audience/claims |
-| Action | `artifact:publish`, `service:deploy`, `secret:read`, `db:migrate` | API/action mà hệ thống đích kiểm tra |
-| Resource | Registry repository, Kubernetes namespace, cloud account/project, DB schema | Resource ID của cloud/service đích |
-| Context | Repo ID, branch/ref, workflow identity, event, environment, approval, thời điểm, run ID | Claims do CI phát hành và trạng thái/điều kiện được hệ thống tin cậy xác thực |
-| Effect | Permit/Deny | Policy có phiên bản của hệ thống đích |
+| Subject | Deploy job workload identity | Token verified for signature, issuer/audience/claims |
+| Action | `artifact:publish`, `service:deploy`, `secret:read`, `db:migrate` | API/action checked by the target system |
+| Resource | Registry repository, Kubernetes namespace, cloud account/project, DB schema | Resource ID on target cloud/service |
+| Context | Repo ID, branch/ref, workflow identity, event, environment, approval, time, run ID | CI-issued claims and state/conditions verified by trusted systems |
+| Effect | Permit/Deny | Versioned policy of the target system |
 
-Policy minh họa:
+Illustrative policy:
 
 ```text
 Permit ci-prod-deployer to service:deploy
@@ -83,54 +83,54 @@ on
 Otherwise deny.
 ```
 
-Đây là **pseudocode**, không phải DSL chuẩn cho mọi nhà cung cấp. Không phải CI/cloud nào cũng phát hành hoặc hỗ trợ điều kiện cho tất cả claims. Cần xác minh các claim thực tế và khả năng đánh giá của provider. Nếu không có claim/điều kiện thiết yếu, **không tự coi nó là đúng**.
+This is **pseudocode**, not a standard DSL across all providers. Not every CI/cloud emits or supports conditions for all claims. Verify actual claims and provider evaluation capabilities. If an essential claim/condition is unavailable, **do not assume it holds**.
 
-Một repository có thể chứa code cho nhiều tenant; điều kiện `repository=trusted` **không đồng nghĩa** job được phép truy cập mọi database tenant. Các deployment task và data migration phải có policy bổ sung theo môi trường, namespace, account, schema hoặc tài nguyên được cấp.
+One repository can hold code for multiple tenants; `repository=trusted` **does not mean** the job may access every tenant database. Deployment tasks and data migrations require additional policies scoped to environment, namespace, account, schema, or granted resources.
 
-## 4. Mối đe dọa: từ mã không tin cậy đến quyền production
+## 4. Threat: From Untrusted Code to Production Privileges
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
-1. Pipeline chạy pull request từ fork.
-2. Job tải và thực thi code của PR bằng test/script/build.
-3. Runner có sẵn secret cloud, quyền container registry hoặc volume chứa credentials.
-4. Code PR truy cập credential trong môi trường job hoặc tài nguyên còn sót từ job trước.
-5. Credential cho phép ghi artifact production, đọc secret hoặc triển khai dịch vụ.
+1. A pipeline runs a pull request from a fork.
+2. The job downloads and executes PR code via tests/scripts/builds.
+3. The runner already has cloud secrets, container registry permissions, or volumes containing credentials.
+4. PR code reads credentials from the job environment or leftovers from a previous job.
+5. Those credentials allow writing production artifacts, reading secrets, or deploying services.
 
-Nguyên nhân không nằm ở việc test code PR là sai; vấn đề là **mã chưa tin cậy được chạy trong ngữ cảnh có đặc quyền vượt nhu cầu kiểm thử**.
+The issue is not that testing PR code is wrong; the issue is **untrusted code executing inside a context with privileges exceeding testing needs**.
 
-| Bề mặt | Giả định sai | Hậu quả tiềm năng |
+| Surface | False Assumption | Potential Consequence |
 | --- | --- | --- |
-| Pull request từ fork | Người gửi chỉ sửa code nên không chạm secrets | Build script vẫn là mã thực thi |
-| Workflow có secret chung | Repo private nghĩa là mọi job đều đáng tin | Dependency/action bị chiếm có thể đọc secret |
-| Self-hosted runner dùng lại | Job kết thúc thì không còn dấu vết | Cache, workspace, process hoặc credential bị lưu lại |
-| Container job | Container luôn cô lập khỏi host | Volume/socket/privileged mode có thể mở ranh giới host |
-| CI platform token rộng | Build cần quyền ghi repository | Có thể sửa workflow, release hoặc artifact |
-| Deploy step trong job build | Chỉ chạy khi build xanh | Mã build có thể tiếp cận credentials trước deploy |
-| Trust dựa trên branch text | Branch tên `main` nghĩa là đã được duyệt | Ref/event/claims hoặc workflow có thể khác giả định |
-| Runner label `prod` | Đã được scheduler gán nên an toàn | Job từ nguồn không tin cậy vẫn có thể chạy trên host nhạy cảm |
+| Pull request from fork | Submitter only edits code so won't touch secrets | Build scripts are still executable code |
+| Workflow with shared secrets | Private repo means every job is trustworthy | Compromised dependency/action can read secrets |
+| Reused self-hosted runner | When a job finishes, no traces remain | Caches, workspaces, processes, or credentials persist |
+| Container job | Containers always isolate from the host | Volumes/sockets/privileged mode can break host boundaries |
+| Broad CI platform token | Builds need repository write access | Can alter workflows, releases, or artifacts |
+| Deploy step inside build job | Only runs if build is green | Build code can access credentials before deploy |
+| Trust based on branch text | Branch named `main` means it was approved | Ref/event/claims or workflow may differ from assumptions |
+| Runner label `prod` | Assigned by scheduler so it is safe | Jobs from untrusted sources can still land on sensitive hosts |
 
-Biện pháp chính: **phân tầng trust** giữa kiểm thử PR, build từ mã đã được review, ký/phát hành artifact và deploy. Không trao quyền deploy chỉ vì một job đang chạy trên máy thuộc nhóm runner production.
+Primary control: **tier trust** across PR validation, builds from reviewed code, artifact signing/publishing, and deployment. Never grant deploy rights merely because a job runs on a machine in the production runner group.
 
-## 5. Hosted runner và self-hosted runner
+## 5. Hosted Runners vs. Self-Hosted Runners
 
-| Tiêu chí | Hosted runner do CI platform quản lý | Self-hosted runner |
+| Criterion | CI-Platform-Managed Hosted Runner | Self-Hosted Runner |
 | --- | --- | --- |
-| Vòng đời máy | Thường do nền tảng tạo/dọn theo mô hình cung cấp | Do tổ chức quản lý và phải xác minh isolation |
-| Network đến tài nguyên nội bộ | Cần thiết kế kết nối riêng | Có thể gần hạ tầng nội bộ hơn, rủi ro mạng cao hơn |
-| Patch/OS hardening | Một phần do nhà cung cấp chịu trách nhiệm | Tổ chức chịu trách nhiệm chính |
-| Credential runner registration | Theo cơ chế nhà cung cấp | Cần bảo vệ trên host và trong quy trình bootstrap |
-| Khả năng bị ảnh hưởng giữa các job | Phụ thuộc lớp cách ly nhà cung cấp | Rủi ro nếu dùng host lâu dài hoặc nhiều trust level |
-| Kiểm soát môi trường | Ít linh hoạt hơn | Linh hoạt nhưng bề mặt tấn công lớn hơn |
-| Quyền cloud của job | Vẫn phải cấp riêng | Vẫn phải cấp riêng; không nên dựa vào quyền host |
+| Machine lifecycle | Typically provisioned/cleaned by platform per model | Managed by organization; isolation must be verified |
+| Network to internal resources | Requires dedicated connectivity design | Closer to internal infra, higher network risk |
+| Patch/OS hardening | Partially provider responsibility | Primarily organization responsibility |
+| Runner registration credentials | Per provider mechanism | Must be protected on host and during bootstrap |
+| Cross-job interference | Depends on provider isolation layer | Risky if long-lived host or mixed trust levels |
+| Environment control | Less flexible | Flexible but larger attack surface |
+| Job cloud permissions | Still must be provisioned separately | Still must be provisioned separately; never rely on host permissions |
 
-**Ephemeral self-hosted runner** thường tốt hơn host tái sử dụng cho mã có rủi ro: một runner/VM/pod được tạo cho một job hoặc tập công việc có trust level tương đương rồi hủy theo vòng đời được kiểm soát. Tuy vậy, “ephemeral” **không tự chứng minh cách ly đầy đủ** nếu nhiều runner chia sẻ host, privileged container, disk, metadata endpoint, Docker socket hoặc IAM role quá rộng.
+**Ephemeral self-hosted runners** are generally better than reused hosts for risky workloads: a runner/VM/pod is created for one job or equivalent-trust workload and destroyed under a controlled lifecycle. However, "ephemeral" **does not guarantee full isolation** if multiple runners share a host, privileged containers, disks, metadata endpoints, Docker sockets, or overly broad IAM roles.
 
-Một host self-hosted dài hạn phục vụ cả PR từ fork và deploy production là một **trường hợp cần ưu tiên loại bỏ**. Nếu bắt buộc dùng self-hosted, phân nhóm runner theo trust level, repository/workflow được chấp nhận, network segment và workload identity riêng; hạn chế scheduling của job không tin cậy.
+A long-lived self-hosted host serving both fork PRs and production deployments is a **top-priority anti-pattern to eliminate**. If self-hosted runners are mandatory, partition runner pools by trust level, accepted repositories/workflows, network segments, and separate workload identities; restrict scheduling of untrusted jobs.
 
-## 6. Runner registration, lifecycle và token
+## 6. Runner Registration, Lifecycle, and Tokens
 
-Runner có vòng đời riêng với job:
+Runners have a lifecycle distinct from jobs:
 
 ```text
 Provision isolated host -> Install/verify runner -> Register with CI
@@ -138,51 +138,51 @@ Provision isolated host -> Install/verify runner -> Register with CI
   -> Clean workspace, process, caches -> Deregister/destroy host
 ```
 
-Những rủi ro cần kiểm soát:
+Risks to control:
 
-- **Registration token** hoặc enrollment credential bị lộ có thể cho phép actor khác đăng ký runner dưới phạm vi tổ chức/repository nếu quy trình không được bảo vệ.
-- **Long-lived runner credential** lưu trên đĩa có thể bị trích xuất nếu job được phép đọc filesystem host.
-- **Runner bị thay thế hoặc clone** có thể trở thành thiết bị không còn được quản lý nhưng vẫn nhận job nếu không xóa đăng ký.
-- **Host có quyền cloud mặc định** (instance metadata/service account) có thể trao quyền cho mọi job dù OIDC ở tầng workflow đã được cấu hình đúng.
-- **Disk/workspace/cache artifacts** còn sót từ job trước có thể chứa source, config, secret hoặc token.
-- **Runner tự cập nhật hoặc extension** cũng là thành phần supply chain cần tin cậy, integrity và quản lý phiên bản.
+- Exposed **registration tokens** or enrollment credentials allow another actor to register rogue runners under the org/repo scope if enrollment is unprotected.
+- **Long-lived runner credentials** stored on disk can be extracted if jobs can read the host filesystem.
+- **Replaced or cloned runners** can become unmanaged devices still receiving jobs if not deregistered.
+- **Hosts with default cloud permissions** (instance metadata/service accounts) can grant privileges to every job even if workflow-level OIDC is configured properly.
+- **Leftover disk/workspace/cache artifacts** from prior jobs can hold source, config, secrets, or tokens.
+- **Runner self-updates or extensions** are also supply-chain components requiring trust, integrity, and version management.
 
-Các thực hành tốt:
+Best practices:
 
-1. Cấp credential đăng ký đúng phạm vi và thời hạn theo hướng dẫn nền tảng; không hardcode vào image/log.
-2. Chỉ đăng ký runner từ provisioning pipeline đã xác thực; gắn runner group và quyền nhận job rõ ràng.
-3. Ưu tiên runner ephemeral cho công việc có trust khác nhau; tái tạo image chuẩn, xóa credential và thu hồi đăng ký sau job.
-4. Không mount secret của host, credential store, socket container runtime hoặc cloud instance metadata vào job không tin cậy.
-5. Giám sát runner không dùng nữa, phiên bản agent, host integrity, điều kiện nhận job và hành vi lệch chuẩn.
-6. Khi host nghi bị chiếm quyền, **coi tất cả credential mà host/job có thể tiếp cận là bị ảnh hưởng**, xử lý thu hồi theo năng lực của từng hệ thống.
+1. Issue registration credentials with tight scope and duration per platform guidance; never hardcode into images/logs.
+2. Register runners only from authenticated provisioning pipelines; explicitly assign runner groups and job eligibility.
+3. Prefer ephemeral runners for workloads with differing trust; rebuild standard images, purge credentials, and deregister after jobs.
+4. Never mount host secrets, credential stores, container runtime sockets, or cloud instance metadata into untrusted jobs.
+5. Monitor stale runners, agent versions, host integrity, job pickup rules, and anomalous behavior.
+6. When a host is suspected compromised, **treat all credentials accessible to that host/job as compromised**, revoking per each system's capabilities.
 
-Runner token và job token có mục đích khác nhau; không được dùng registration token để thay cho cloud deployment identity hoặc truyền nó cho build script.
+Runner tokens and job tokens serve different purposes; never substitute a registration token for a cloud deployment identity or pass it to build scripts.
 
-## 7. Quyền tối thiểu cho CI platform token
+## 7. Least Privilege for CI Platform Tokens
 
-CI platform có thể cấp job token để checkout code, đọc metadata, đăng status, upload artifact hoặc tạo release. Scope của token này cần được kiểm soát ngay cả khi không có cloud credential.
+CI platforms may issue job tokens to check out code, read metadata, post statuses, upload artifacts, or create releases. Token scope must be controlled even without cloud credentials.
 
-Ví dụ phân tách:
+Example separation:
 
-| Job | CI platform permission | Cloud/registry permission |
+| Job | CI Platform Permission | Cloud/Registry Permission |
 | --- | --- | --- |
-| `lint-test-pr` | Read source và đăng kết quả nếu thật sự cần | Không có production role |
-| `build-main` | Read source, upload artifact có giới hạn | Ghi vùng artifact build có scope |
-| `release-artifact` | Read artifact đã kiểm, ký/phát hành theo quy trình | Registry publisher phạm vi hẹp |
-| `deploy-staging` | Read artifact; phát hành identity assertion cho STS nếu cần | Staging deployer |
-| `deploy-production` | Quyền đọc tối thiểu, OIDC token cho job đã bảo vệ | Production deployer giới hạn tài nguyên |
-| `db-migration` | Read migration artifact đã kiểm | DB migration role tạm thời, theo schema/môi trường |
-| `security-audit` | Read metadata/attestation cần thiết | Quyền xem audit, không sửa policy |
+| `lint-test-pr` | Read source and post results if truly needed | No production role |
+| `build-main` | Read source, bounded artifact upload | Write scoped build artifact area |
+| `release-artifact` | Read verified artifacts, sign/publish per workflow | Narrow registry publisher |
+| `deploy-staging` | Read artifact; issue identity assertion to STS if needed | Staging deployer |
+| `deploy-production` | Minimal read permissions, OIDC token for protected job | Resource-scoped production deployer |
+| `db-migration` | Read verified migration artifact | Temporary DB migration role, per schema/environment |
+| `security-audit` | Read needed metadata/attestations | Audit view permissions, no policy edits |
 
-Một token có thể có khả năng sửa nội dung repository hoặc workflow nếu scope quá rộng. Điều này đặc biệt nguy hiểm vì kẻ tấn công có thể **thay đổi định nghĩa pipeline** để lấy quyền ở lần chạy tiếp theo.
+A token capable of modifying repository contents or workflows is especially dangerous if over-scoped because an attacker can **alter the pipeline definition** to acquire privileges on the next run.
 
-Cần đặt default permissions tối thiểu, sau đó tăng đúng scope cho **job cụ thể**. Không tin rằng “token chỉ tồn tại vài phút” là đủ: token ngắn hạn vẫn có thể gây thay đổi nghiêm trọng trong thời gian tồn tại.
+Set minimal default permissions, then expand scope only for **specific jobs**. Never assume "the token lives only a few minutes" is enough: short-lived tokens can still execute severe changes within their lifetime.
 
-## 8. OIDC workload identity federation: tránh secret cloud dài hạn
+## 8. OIDC Workload Identity Federation: Avoiding Long-Lived Cloud Secrets
 
-**OIDC federation** cho phép job chứng minh một tập claims được CI platform ký bằng token ngắn hạn, rồi đổi token này tại hệ thống tin cậy của cloud để lấy credential giới hạn quyền.
+**OIDC federation** enables a job to present claims signed by the CI platform via a short-lived token and exchange that token with cloud trust systems for scoped credentials.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
@@ -203,27 +203,27 @@ sequenceDiagram
     IAM-->>TGT: Permit / Deny
 ```
 
-Hai cửa kiểm soát độc lập:
+Two independent checkpoints:
 
-1. **Trust/assume-role policy**: job có được phép trở thành workload principal `ci-prod-deployer` hay không?
-2. **Permission policy của principal**: nếu đã trở thành principal đó, được làm action nào trên tài nguyên nào?
+1. **Trust/assume-role policy:** is the job permitted to become workload principal `ci-prod-deployer`?
+2. **Principal permission policy:** once assumed, which actions on which resources is it allowed to perform?
 
-Một trust policy đúng nhưng principal có quyền admin toàn tài khoản vẫn tạo tác động rất lớn. Một permission policy tối thiểu cũng không hữu ích nếu trust policy cho **bất kỳ repository nào** nhận role đó.
+A strict trust policy paired with account-wide admin permissions still yields massive blast radius. A least-privilege permission policy is equally useless if the trust policy lets **any repository** assume that role.
 
-Các yếu tố cần kiểm:
+Elements to verify:
 
-- `issuer` tin cậy và cơ chế verify signature/JWKS đúng.
-- `audience` chính xác cho STS/service đích; không tái sử dụng token cấp cho dịch vụ khác.
-- `expiration/not-before`, token freshness và điều kiện chấp nhận theo provider.
-- Claims mang nguồn repo/workflow/environment/ref đủ mạnh; kiểm tra định danh ổn định như repository ID nếu provider hỗ trợ.
-- Job không được tự đặt claims đáng tin bằng biến môi trường; STS chỉ dựa trên token đã được issuer chứng thực.
-- Điều kiện tách production/staging/PR, không mở wildcard nguy hiểm.
+- Trusted `issuer` and proper signature/JWKS verification.
+- Exact `audience` for the target STS/service; never reuse tokens issued for another service.
+- `expiration/not-before`, token freshness, and provider acceptance rules.
+- Strong claims identifying repo/workflow/environment/ref; check immutable identifiers like repository ID when supported.
+- Jobs must never forge trusted claims via environment variables; STS relies strictly on issuer-signed tokens.
+- Conditions separating production/staging/PR without dangerous wildcards.
 
-**`id-token: write` của một job chỉ cho phép lấy OIDC token theo cơ chế CI; tự nó không cấp quyền cloud.** Quyền cloud phát sinh khi STS xác minh token và policy chấp nhận role.
+**A job's `id-token: write` only permits fetching an OIDC token from CI; by itself it grants zero cloud permissions.** Cloud permissions arise only when STS verifies the token and policy permits role assumption.
 
-## 9. Ví dụ GitHub Actions: quyền OIDC cấp cho job cần thiết
+## 9. GitHub Actions Example: Granting OIDC Only to Necessary Jobs
 
-Ví dụ minh họa cách tách các job. Cú pháp GitHub Actions bên dưới chỉ biểu diễn cơ chế cấp quyền CI cho OIDC; **chưa phải workflow deploy chạy được** vì chưa có bước cấu hình nhà cung cấp cloud và lệnh triển khai. Khi triển khai thật, action bên thứ ba phải được kiểm tra và pin theo commit SHA được phê duyệt.
+Illustrative example of separating jobs. The GitHub Actions syntax below demonstrates only CI OIDC permission scoping; **it is not a runnable deploy workflow** since cloud provider setup and deploy commands are omitted. In real deployments, third-party actions must be vetted and pinned by approved commit SHA.
 
 ```yaml
 name: Build and deploy
@@ -231,7 +231,7 @@ on:
   push:
     branches: [main]
 
-permissions: {} # Mặc định không cấp quyền repo rộng.
+permissions: {} # Default to no broad repository permissions.
 
 jobs:
   test:
@@ -256,19 +256,19 @@ jobs:
         run: echo "Deploy only the approved artifact digest"
 ```
 
-Trong triển khai thực tế:
+In real deployments:
 
-- `production` phải là environment có **quy tắc bảo vệ và phê duyệt** phù hợp; nếu chỉ khai báo tên environment mà không có protection, nó không tạo đảm bảo review mong muốn.
-- Token/credential cloud chỉ được lấy **sau** khi job đủ điều kiện và khi thực thi bước deploy, với policy ở cloud độc lập.
-- Không để mã PR chưa được review được thực thi trong cùng job có production identity, kể cả nếu nó được tải về ở bước “chuẩn bị”.
-- Artifact đưa vào production cần có provenance/integrity được kiểm chứng; không tải artifact theo tên dễ bị thay thế mà bỏ qua digest/attestation theo quy trình.
-- `permissions: {}` giúp giảm scope mặc định của `GITHUB_TOKEN`, nhưng không tự chặn những credential được cấp qua runner host, secrets, federation hoặc action khác.
+- `production` must be an environment configured with appropriate **protection rules and approvals**; merely naming an environment without protection provides no review guarantee.
+- Cloud tokens/credentials should be obtained **only after** the job qualifies and reaches the deploy step, governed by independent cloud policies.
+- Never allow unreviewed PR code to execute in the same job holding a production identity, even if fetched during a "prep" step.
+- Production artifacts require verified provenance/integrity; never pull artifacts by mutable name while skipping digests/attestations.
+- `permissions: {}` narrows the default `GITHUB_TOKEN` scope, but does not block credentials provided via runner hosts, secrets, federation, or other actions.
 
-Với workflow chạy trên fork PR, không thêm quyền OIDC production hoặc secret production vào job chỉ để thuận tiện. Khi cần kiểm tra thay đổi của PR, ưu tiên môi trường không có credential nhạy cảm và không có đường tới hạ tầng production.
+For workflows running on fork PRs, never add production OIDC permissions or production secrets to jobs for convenience. When validating PR changes, use environments with zero sensitive credentials and no path to production infrastructure.
 
-## 10. Ví dụ trust policy AWS IAM cho GitHub OIDC
+## 10. AWS IAM Trust Policy Example for GitHub OIDC
 
-Ví dụ dưới đây chỉ minh họa **điều kiện tin cậy** cho một role được một GitHub Actions job nhận. Thay placeholder bằng account ID, repository và environment thật theo quy trình triển khai. Policy chỉ kiểm soát việc **assume role**, không định nghĩa quyền deploy của role.
+The example below illustrates **trust conditions** only for a role assumed by a GitHub Actions job. Replace placeholders with actual account IDs, repositories, and environments per your deployment process. The policy governs only **role assumption**, not the role's deploy permissions.
 
 ```json
 {
@@ -291,64 +291,64 @@ Ví dụ dưới đây chỉ minh họa **điều kiện tin cậy** cho một r
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. STS kiểm chứng token do GitHub OIDC issuer phát hành theo trust provider đã đăng ký, đúng audience cho AWS.
-2. `sub` phải khớp repository và environment mà trust policy yêu cầu. Định dạng subject có thể được tùy biến theo cấu hình/nhà cung cấp; cần xác nhận giá trị thực tế trước khi áp dụng.
-3. Nhánh `production` trong `sub` kiểu environment **không tự xác nhận branch main hoặc workflow cụ thể**. Cần bảo vệ environment và đánh giá thêm điều kiện provenance phù hợp với khả năng IAM/claims hiện có.
-4. Role được assume vẫn cần **permission policy tối thiểu** chỉ cho phép triển khai đúng resource production; trust policy không nên được hiểu là quyền `*` trên tài khoản.
-5. Khi cần hạn chế theo workflow/ref/repository ID, dùng các điều kiện/claim được provider và IAM hỗ trợ thực sự, hoặc custom subject template được phê duyệt. Không giả định mọi claim trong OIDC token đều dùng trực tiếp làm condition key.
-6. Không đưa ID/token thật vào ví dụ hoặc log; placeholder là chủ đích.
+1. STS verifies tokens issued by the GitHub OIDC issuer against the registered trust provider and correct AWS audience.
+2. `sub` must match the repository and environment mandated by the trust policy. Subject format can be customized by configuration/provider; verify actual values before applying.
+3. The `production` suffix in an environment-style `sub` **does not automatically verify `main` branch or a specific workflow**. Protect the environment and evaluate additional provenance conditions supported by available IAM/claims.
+4. The assumed role still needs a **least-privilege permission policy** permitting deployment only to the right production resources; trust policies must not imply `*` permissions on the account.
+5. When restricting by workflow/ref/repository ID, use conditions/claims genuinely supported by the provider and IAM, or an approved custom subject template. Never assume every OIDC claim works directly as an IAM condition key.
+6. Never place real IDs/tokens in examples or logs; placeholders are intentional.
 
-Điểm quan trọng: dùng `sub=repo:...:environment:production` **chưa đủ** để chứng minh workflow đó đã được review nếu environment không được cấu hình bảo vệ hoặc một workflow khác trong cùng repo có thể tự gắn environment. Threat model phải xét cả khả năng sửa workflow file, cấp quyền phê duyệt, tag/ref và protected branch.
+Crucial point: `sub=repo:...:environment:production` **is insufficient** to prove a workflow was reviewed if the environment lacks protection or another workflow in the same repo can freely attach that environment. Threat models must consider workflow file edits, approval grants, tags/refs, and protected branches.
 
-## 11. Tách build và deploy thành các trust domain
+## 11. Separating Build and Deploy into Trust Domains
 
-Một thiết kế CI/CD thường cần ít nhất các vùng tin cậy sau:
+A CI/CD design typically needs at least these trust zones:
 
-| Vùng | Nguồn mã/artifact | Credential được cấp | Kiểm soát chính |
+| Zone | Code/Artifact Source | Credentials Issued | Primary Controls |
 | --- | --- | --- | --- |
-| PR validation | Code chưa được review, có thể từ fork | Không có cloud production secret/role | Runner cách ly, token CI read-only, network giới hạn |
-| Main build | Commit trên nhánh bảo vệ | Chỉ quyền build/ghi artifact staging | Review/branch protection, dependency trust |
-| Artifact promotion | Artifact đã tạo và kiểm chứng | Quyền xác minh, ký hoặc promote có scope | Digest, provenance, attestations, phê duyệt |
-| Staging deployment | Artifact được chọn | Deployer chỉ cho staging | STS trust bound to staging job/environment |
-| Production deployment | Artifact được phê duyệt | Deployer giới hạn production resource | Protected environment, job identity trust, audit |
-| Migration | Migration artifact riêng | DB role theo schema và thời hạn | Phê duyệt change, transaction/rollback, separation of duties |
+| PR validation | Unreviewed code, possibly from forks | No cloud production secrets/roles | Isolated runner, read-only CI token, restricted network |
+| Main build | Commits on protected branches | Build/staging artifact write permissions only | Review/branch protection, dependency trust |
+| Artifact promotion | Produced and verified artifacts | Scoped verification, signing, or promotion rights | Digest, provenance, attestations, approvals |
+| Staging deployment | Selected artifacts | Staging-only deployer | STS trust bound to staging job/environment |
+| Production deployment | Approved artifacts | Resource-scoped production deployer | Protected environment, job identity trust, audit |
+| Migration | Dedicated migration artifacts | Per-schema, time-bound DB role | Change approval, transactions/rollback, separation of duties |
 
-Tách job nhưng cùng sử dụng một self-hosted runner giữ credential trong environment host không tạo ranh giới thực. Cần tách **credential, runner pool/host, môi trường, network, artifact provenance và trust policy**.
+Separating jobs while sharing a self-hosted runner that stores credentials on the host creates no real boundary. Separate **credentials, runner pools/hosts, environments, networks, artifact provenance, and trust policies**.
 
-Nếu dùng reusable workflows, xác định workflow được tin cậy theo nguồn/version và cách caller được phép gọi. Một reusable workflow an toàn không thể bù cho việc cấp role quá rộng cho mọi caller. Tránh cho PR tùy ý chỉ định workflow/action/ref dùng trong job có đặc quyền cao.
+When using reusable workflows, define trusted workflows by source/version and who may invoke them. A secure reusable workflow cannot compensate for granting broad roles to every caller. Never let PRs arbitrarily specify workflows/actions/refs executed in high-privilege jobs.
 
-Với `pull_request_target` hoặc workflow chạy trong ngữ cảnh repository đích, đặc biệt thận trọng: nếu job có credential rộng rồi checkout/chạy code từ head PR không tin cậy, một kênh leo thang đặc quyền xuất hiện. Loại event này chỉ phù hợp với tác vụ được thiết kế để **không thực thi nội dung không tin cậy** dưới credential nhạy cảm, hoặc với ranh giới cách ly được đánh giá cẩn thận.
+Be especially cautious with `pull_request_target` or workflows running in the target repository's context: if a job holds broad credentials and checks out/executes code from an untrusted PR head, a privilege-escalation channel opens. Such events fit only tasks designed **not to execute untrusted content** under sensitive credentials, or operating behind thoroughly evaluated isolation boundaries.
 
-## 12. Runner identity trong Kubernetes và cloud workload
+## 12. Runner Identity in Kubernetes and Cloud Workloads
 
-Khi CI chạy trên Kubernetes hoặc VM trong cloud, còn có các danh tính hạ tầng:
+When CI runs on Kubernetes or cloud VMs, infrastructure identities also exist:
 
-- Kubernetes ServiceAccount của pod runner/controller.
-- Cloud instance profile/managed identity gắn với node/VM.
-- ServiceAccount hoặc workload identity được liên kết với pod cụ thể.
-- Danh tính control-plane của runner autoscaler.
-- Token/identity ngắn hạn của job được phát hành qua CI OIDC.
+- Kubernetes ServiceAccount of the runner/controller pod.
+- Cloud instance profile/managed identity attached to the node/VM.
+- ServiceAccount or workload identity bound to a specific pod.
+- Control-plane identity of the runner autoscaler.
+- Short-lived job token/identity issued via CI OIDC.
 
-Các danh tính này **không tự thay thế** job identity. Ví dụ một pod job trong Kubernetes có thể thừa hưởng quyền đọc cluster secret nếu service account của pod quá rộng, ngay cả khi OIDC job không được cloud STS cho phép. Một VM runner có instance profile cho phép quản trị storage có thể đưa credential cho mọi job truy cập metadata service nếu không được bảo vệ.
+These identities **do not replace** job identity. For example, a Kubernetes job pod could inherit permission to read cluster secrets if its pod service account is overly broad, even if CI OIDC is denied by cloud STS. A VM runner with a storage-admin instance profile can expose credentials to any job hitting the metadata service unless blocked.
 
-Kiểm soát cần xét:
+Controls to consider:
 
-1. Controller/autoscaler chỉ được tạo/xóa runner và quản lý tài nguyên cần thiết; không dùng cluster-admin mặc định.
-2. Pod job dùng ServiceAccount giới hạn; không mount token API server nếu job không cần, theo cấu hình orchestration.
-3. Giới hạn volume, hostPath, Docker socket, privileged mode, namespace/PSA/network policy tùy nền tảng.
-4. Mã không tin cậy nên chạy trong vùng cách ly có thể xóa bỏ, không chung host/secret store với production deploy.
-5. Cloud identity cho deploy được cấp theo điều kiện từ job provenance hợp lệ, không chỉ dựa vào metadata của VM/node.
-6. Nếu service account/role của host bắt buộc có quyền rộng để provisioning runner, tách nó khỏi process/namespace chạy mã build bằng ranh giới được đánh giá và kiểm thử.
+1. Controllers/autoscalers may only create/delete runners and manage required resources; never use `cluster-admin` by default.
+2. Job pods use restricted ServiceAccounts; disable mounting API server tokens if jobs do not need them, per orchestration config.
+3. Restrict volumes, `hostPath`, Docker sockets, privileged mode, namespaces/PSA/network policies per platform.
+4. Untrusted code should execute in disposable isolated zones, never sharing hosts/secret stores with production deployments.
+5. Cloud deploy identities are issued conditionally upon valid job provenance, never solely from VM/node metadata.
+6. If a host service account/role must hold broad privileges to provision runners, isolate it from build-code processes/namespaces behind tested boundaries.
 
-Cũng cần nhớ: một user có quyền Kubernetes `create pod` trên cluster nhạy cảm có thể gián tiếp sử dụng ServiceAccount hoặc volume nếu policy admission và RBAC không đủ; vì vậy tách build/deploy namespace, admission và workload identity là phần của threat model.
+Also remember: a user permitted Kubernetes `create pod` in a sensitive cluster could indirectly leverage ServiceAccounts or volumes if admission policies and RBAC are weak; separating build/deploy namespaces, admission controls, and workload identities is part of the threat model.
 
-## 13. Quyền theo repository, environment, resource và tenant
+## 13. Permissions by Repository, Environment, Resource, and Tenant
 
-Runner identity nên được ràng buộc ở cả hai phía: **job được phép nhận role nào** và **role đó được phép làm gì**.
+Runner identity must be constrained on both ends: **which role a job may assume** and **what that role may do**.
 
-Ví dụ hệ thống nhiều môi trường:
+Multi-environment example:
 
 ```text
 Subject:
@@ -367,36 +367,36 @@ Else:
   Deny
 ```
 
-Nếu pipeline tạo schema hoặc xử lý dữ liệu cho tenant, cần kiểm tra **thêm phạm vi tenant**; runner deployer production không có quyền tự ý đọc cơ sở dữ liệu mọi tenant hoặc chạy SQL tùy ý.
+If a pipeline creates schemas or processes tenant data, check **tenant scope as well**; a production deployer runner must not arbitrarily read every tenant's database or run arbitrary SQL.
 
-Đây cũng là ranh giới chống **BOLA/IDOR** khi job được phép thao tác tài nguyên có định danh: biết `documentId`, `tenantId` hoặc `projectId` không chứng minh được quyền với đối tượng đó. Worker phải thực thi kiểm tra object-level authorization tại service/database theo hợp đồng ủy quyền, không dựa vào việc job đã nhận được cloud credential.
+This is also the defense against **BOLA/IDOR** when jobs operate on identified resources: knowing `documentId`, `tenantId`, or `projectId` does not prove permission on that object. Workers must enforce object-level authorization at the service/database per the authorization contract, not rely on the job holding a cloud credential.
 
-Ví dụ role cho migration có thể được cấp trong cửa sổ phê duyệt với quyền schema cụ thể, nhưng runtime của dịch vụ không có quyền DDL. Tương tự, publish artifact vào registry không mặc nhiên được xóa mọi image/tag hay thay policy signing.
+For example, a migration role might be granted within an approval window with specific schema permissions, while service runtime lacks DDL rights. Likewise, publishing an artifact to a registry does not automatically permit deleting arbitrary images/tags or altering signing policies.
 
-**Không dùng một biến `TENANT_ID` hoặc `ENVIRONMENT=production` trong job làm bằng chứng**. Những giá trị có thể do workflow code sửa; hệ thống cấp quyền phải lấy identity từ token đã được issuer chứng thực và trạng thái protection/approval được kiểm soát.
+**Never use a job variable like `TENANT_ID` or `ENVIRONMENT=production` as proof.** Those values can be altered by workflow code; authorization systems must obtain identity from issuer-verified tokens and controlled protection/approval states.
 
-## 14. Vòng đời quyền và khả năng thu hồi
+## 14. Permission Lifecycle and Revocability
 
-Runner/job thường tồn tại ngắn, nhưng vẫn cần cơ chế thu hồi và xử lý sự cố:
+Runners/jobs are typically short-lived, yet revocation and incident handling remain essential:
 
-| Tình huống | Rủi ro | Cần làm |
+| Scenario | Risk | Action Required |
 | --- | --- | --- |
-| Runner host bị nghi xâm nhập | Lộ registration secret, cloud credential hoặc workspace | Dừng/thu hồi runner, cách ly host, đánh giá tất cả credential có thể truy cập |
-| Workflow file bị thay đổi trái phép | Job độc hại có thể xin OIDC role | Rollback/review, hạn chế trust, bảo vệ branch/environment |
-| Repository bị chuyển quyền sở hữu/đổi tên | Name-based trust có thể trở nên không phù hợp | Rà lại repo ID, subject template và IAM trust policy |
-| Role trust policy được nới rộng | Bất kỳ job hơn dự kiến có thể assume role | Khôi phục policy, audit STS assume role và actions |
-| Cloud credential ngắn hạn còn hiệu lực | Job đã bị hủy nhưng session cloud chưa hết hạn | Hạn chế TTL và dùng cơ chế revoke/session invalidation nếu provider hỗ trợ |
-| Runner group nhận repo mới | Job ít tin cậy có thể được schedule vào host nhạy cảm | Review runner group allowlist và workload trust levels |
-| CI secret bị lộ | Có thể dùng ngoài môi trường CI | Rotate, chặn sử dụng bất thường và bỏ secret dài hạn |
-| Artifact tag bị thay thế | Deploy khác source đã review | Pin digest và kiểm provenance/trust trước deploy |
+| Runner host suspected compromised | Registration secret, cloud credentials, or workspace exposed | Stop/revoke runner, isolate host, evaluate all reachable credentials |
+| Workflow file modified unauthorized | Malicious job can request OIDC role | Rollback/review, tighten trust, protect branch/environment |
+| Repository transferred/renamed | Name-based trust may become invalid/hijackable | Re-check repo IDs, subject templates, and IAM trust policies |
+| Role trust policy widened | More jobs than intended can assume role | Restore policy, audit STS role assumptions and actions |
+| Short-lived cloud credential still valid | Job canceled yet cloud session remains unexpired | Cap TTL and use provider-supported revocation/session invalidation |
+| Runner group adds new repo | Lower-trust job scheduled onto sensitive host | Review runner group allowlist and workload trust levels |
+| CI secret exposed | Usable outside CI environment | Rotate, block anomalous usage, eliminate long-lived secrets |
+| Artifact tag replaced | Deploys unreviewed source | Pin digests and check provenance/trust before deploy |
 
-**Hủy job không nhất thiết lập tức thu hồi credential cloud đã cấp.** Cần biết độ dài session và khả năng thu hồi của provider. Trust policy mới có thể ngăn assume-role mới, nhưng credential cũ có thể còn dùng được tới khi hết hạn hoặc bị vô hiệu hóa bằng cơ chế hỗ trợ.
+**Canceling a job does not necessarily immediately revoke already-issued cloud credentials.** Understand session durations and provider revocation capabilities. Updating a trust policy blocks new role assumptions, while existing credentials may stay usable until expiration or explicit invalidation.
 
-Với workload đặc quyền cao, giảm session duration, thu hẹp role permissions và dùng chỉ tiêu giám sát để giới hạn tác động ngay cả khi credential bị trích xuất.
+For high-privilege workloads, shorten session durations, narrow role permissions, and apply monitoring metrics to cap impact even if credentials are extracted.
 
-## 15. Audit chuỗi danh tính và hành động
+## 15. Auditing the Identity and Action Chain
 
-Để trả lời “ai đã triển khai production?”, một log đơn lẻ thường chưa đủ. Cần nối:
+To answer "who deployed to production?", a single log is usually insufficient. Correlate:
 
 ```text
 human/bot trigger
@@ -409,7 +409,7 @@ human/bot trigger
   -> deployment result/artifact digest
 ```
 
-Một event audit nội bộ có thể có dạng:
+An internal audit event may look like:
 
 ```json
 {
@@ -430,31 +430,31 @@ Một event audit nội bộ có thể có dạng:
 }
 ```
 
-Đây là **dữ liệu mẫu**, không phải claim rằng mọi nhà cung cấp tự phát hành đủ các trường. Phải xác minh và chuẩn hóa dữ liệu từ CI và cloud audit nguồn tin cậy. Không cho workflow tự ý ghi một trường `approved=true` rồi coi đó là bằng chứng duyệt.
+This is **sample data**, not a claim that every provider emits all these fields automatically. Verify and normalize data from trusted CI and cloud audit sources. Never let a workflow write `approved=true` and treat it as approval proof.
 
-Audit cần phân biệt:
+Audits should distinguish:
 
-- **Authentication:** OIDC token/credential đã được xác minh.
-- **Authorization:** trust policy cho phép assume-role và permission policy cho phép action.
-- **Execution outcome:** deploy thực sự thành công, thất bại hoặc rollback. Một `Permit` không đồng nghĩa rollout đã thành công.
+- **Authentication:** OIDC token/credential verified.
+- **Authorization:** trust policy allowed role assumption and permission policy allowed action.
+- **Execution outcome:** deployment succeeded, failed, or rolled back. A `Permit` does not guarantee rollout success.
 
-Không ghi raw OIDC token, access token, secret, private key hoặc credential cloud vào console log. Run ID, resource và artifact digest có thể được ghi sau khi kiểm tra không chứa dữ liệu nhạy cảm và theo retention/quyền truy cập phù hợp.
+Never log raw OIDC tokens, access tokens, secrets, private keys, or cloud credentials to console logs. Run IDs, resources, and artifact digests may be logged after verifying they contain no sensitive data and under proper retention/access controls.
 
-## 16. Threat model theo STRIDE và các kịch bản lạm dụng
+## 16. STRIDE Threat Model and Abuse Scenarios
 
-| Nhóm | Kịch bản | Ranh giới bị đe dọa | Kiểm soát |
+| Category | Scenario | Threatened Boundary | Control |
 | --- | --- | --- | --- |
-| Spoofing | Job tự khai `repo=trusted` trong env var | Claim không được chứng thực | Verify OIDC signature/issuer/audience và source claim |
-| Tampering | PR đổi workflow để deploy image khác | Source/workflow → production | Protected ref, review, artifact digest/provenance |
-| Repudiation | Không nối được cloud assume-role với CI run | CI audit ↔ cloud audit | Correlation ID/session naming có kiểm soát |
-| Information disclosure | Build PR đọc secret của host | Job sandbox ↔ host secrets | Ephemeral isolation, no secrets for untrusted jobs |
-| Denial of service | Job gây cạn runner/registry API rate | Shared CI resource | Quotas, concurrency, job timeout, pools |
-| Elevation of privilege | Job staging assume production role | STS trust ↔ environment | Audience/subject/environment trust constraints |
-| Elevation of privilege | Runner instance role quá rộng | Job ↔ host metadata/cloud | Tách workload identity, hạn chế host credentials |
-| Integrity | Artifact được hoán đổi giữa build và deploy | Artifact store ↔ deploy | Digest/attestation, access controls |
-| Cross-tenant abuse | Migration job chạy schema tenant khác | Cloud role ↔ DB tenant/resource | Scoped DB principal, tenant-aware policy và audit |
+| Spoofing | Job self-declares `repo=trusted` in env var | Unattested claims | Verify OIDC signature/issuer/audience and source claims |
+| Tampering | PR alters workflow to deploy different image | Source/workflow → production | Protected refs, reviews, artifact digest/provenance |
+| Repudiation | Unable to correlate cloud assume-role with CI run | CI audit ↔ cloud audit | Controlled correlation IDs/session naming |
+| Information disclosure | PR build reads host secrets | Job sandbox ↔ host secrets | Ephemeral isolation, no secrets for untrusted jobs |
+| Denial of service | Job exhausts runner/registry API rate limits | Shared CI resources | Quotas, concurrency limits, job timeouts, separate pools |
+| Elevation of privilege | Staging job assumes production role | STS trust ↔ environment | Audience/subject/environment trust constraints |
+| Elevation of privilege | Overly broad runner instance role | Job ↔ host metadata/cloud | Separate workload identity, restrict host credentials |
+| Integrity | Artifact swapped between build and deploy | Artifact store ↔ deploy | Digests/attestations, access controls |
+| Cross-tenant abuse | Migration job runs on another tenant's schema | Cloud role ↔ DB tenant/resource | Scoped DB principal, tenant-aware policies, audits |
 
-Một attack path minh họa:
+An illustrative attack path:
 
 ```mermaid
 flowchart TD
@@ -468,52 +468,52 @@ flowchart TD
     F -->|Least privilege| H[Denied or limited impact]
 ```
 
-Mục tiêu của threat model là tìm ra đường từ mã không tin cậy đến quyền/tài nguyên nhạy cảm, rồi đặt kiểm soát tại từng ranh giới. Không cần dùng credential production hay thực hiện thay đổi thật để chứng minh giả thuyết; có thể kiểm bằng staging, mock STS có hợp đồng, policy simulation và audit từ môi trường được cấp phép.
+The goal of threat modeling is to trace paths from untrusted code to sensitive permissions/resources and place controls at each boundary. You do not need production credentials or real mutations to prove hypotheses; validate using staging, contract-verified mock STSs, policy simulations, and audits in authorized environments.
 
-## 17. Ma trận kiểm thử runner identity và trust policy
+## 17. Runner Identity and Trust Policy Test Matrix
 
-Các negative test cần xác minh rằng **job không đáng tin không nhận được privileged credential**, đồng thời positive control chứng minh job đúng điều kiện vẫn hoạt động.
+Negative tests must verify that **untrusted jobs receive no privileged credentials**, while positive controls confirm qualifying jobs still work.
 
-| Ca | Danh tính/ngữ cảnh job | Action đích | Kết quả kỳ vọng |
+| Case | Job Identity/Context | Target Action | Expected Outcome |
 | --- | --- | --- | --- |
-| `RI-01` | Deploy job đã phê duyệt, protected production environment | Assume role prod | Permit theo trust policy |
-| `RI-02` | Job PR từ fork | Assume role prod | Deny, không credential |
-| `RI-03` | Workflow test trên main không có approval deploy | Assume role prod | Deny theo ranh giới đã thiết kế |
-| `RI-04` | Repo khác có tên workflow tương tự | Assume role prod | Deny |
-| `RI-05` | Job có đúng repo nhưng audience sai | Assume role prod | Deny |
-| `RI-06` | OIDC token hết hạn, chữ ký sai | Assume role prod | Authentication failure |
-| `RI-07` | Job staging dùng trust của production | Assume role prod | Deny |
-| `RI-08` | Production job có role đúng nhưng đụng resource ngoài scope | Update cloud resource khác | Deny theo permission policy |
-| `RI-09` | PR job chạy trên runner có host credential | Thử đọc metadata/secret trong lab | Không có đường tới credential đặc quyền |
-| `RI-10` | Self-hosted runner chạy hai job trust level khác nhau | Đọc workspace/cache cũ | Không còn secret/artifact nhạy cảm |
-| `RI-11` | Repo/trust policy đổi hoặc runner group nới rộng | Assume role prod | Không vô tình thêm caller |
-| `RI-12` | Cloud credential bị thu hồi/phiên hết hạn | Deploy sau expiry | Không thành công, không auto-fallback admin |
-| `RI-13` | Migration job chỉ có role schema A | Migrate schema B | Deny, không thay đổi dữ liệu B |
-| `RI-14` | CI token read-only | Sửa workflow/release | Deny |
-| `RI-15` | Job approved nhưng artifact digest sai | Deploy artifact khác | Chặn promotion theo quy trình |
-| `RI-16` | STS/policy service lỗi | Assume role hoặc deploy | Fail closed, không cấp credential rộng |
+| `RI-01` | Approved deploy job, protected production environment | Assume prod role | Permit per trust policy |
+| `RI-02` | Fork PR job | Assume prod role | Deny, no credential |
+| `RI-03` | Test workflow on main without deploy approval | Assume prod role | Deny per designed boundary |
+| `RI-04` | Different repo with similar workflow name | Assume prod role | Deny |
+| `RI-05` | Job from right repo but wrong audience | Assume prod role | Deny |
+| `RI-06` | Expired OIDC token, bad signature | Assume prod role | Authentication failure |
+| `RI-07` | Staging job uses production trust | Assume prod role | Deny |
+| `RI-08` | Production job has right role but touches out-of-scope resource | Update different cloud resource | Deny per permission policy |
+| `RI-09` | PR job runs on runner with host credential | Attempt reading metadata/secrets in lab | No path to privileged credentials |
+| `RI-10` | Self-hosted runner runs two jobs of differing trust levels | Read old workspace/cache | No sensitive secrets/artifacts remain |
+| `RI-11` | Repo/trust policy edited or runner group widened | Assume prod role | Does not accidentally add callers |
+| `RI-12` | Cloud credential revoked/session expired | Deploy post-expiry | Fails, no auto-fallback to admin |
+| `RI-13` | Migration job has only schema A role | Migrate schema B | Deny, no changes to data B |
+| `RI-14` | Read-only CI token | Modify workflow/release | Deny |
+| `RI-15` | Approved job but wrong artifact digest | Deploy different artifact | Blocked by promotion workflow |
+| `RI-16` | STS/policy service error | Assume role or deploy | Fail closed, issue no broad credentials |
 
-Các kiểm tra không dừng ở status trả về từ CI UI. Phải xác minh từ trust/IAM audit: principal nào được assume, session nào được cấp, target resource nào bị thay đổi, và khi Deny thì có hay không phát sinh side effect.
+Verification does not end at CI UI statuses. Verify via trust/IAM audits: which principal was assumed, which session was issued, which target resources changed, and on Deny whether zero side effects occurred.
 
-### Kiểm thử không lệ thuộc tên runner
+### Testing Independence from Runner Names
 
-Một test quan trọng: đổi runner label từ `staging` sang `production` mà **không đổi nguồn job/provenance**. Kỳ vọng là trust policy của cloud vẫn từ chối production role. Nếu chỉ sửa label khiến job nhận được credential production, thiết kế đã nhầm scheduling với authorization.
+An important test: change a runner label from `staging` to `production` **without changing the job source/provenance**. Expect cloud trust policies to still reject the production role. If merely renaming a label grants production credentials, the design has confused scheduling with authorization.
 
-### Kiểm thử thay đổi quyền theo thời gian
+### Testing Permission Changes Over Time
 
-Thử thay đổi protection rule, revoke principal hoặc đổi trust policy trong khi một job đang chờ/chạy. Xác định chính xác thời điểm nào job có thể nhận credential mới và session đã phát hành còn hiệu lực đến đâu. Kết luận cần bám hành vi provider thực tế và mức độ thu hồi đã định nghĩa, không mặc định việc hủy job lập tức vô hiệu hóa mọi token.
+Try modifying protection rules, revoking principals, or changing trust policies while a job is queued/running. Pinpoint exactly when a job can obtain new credentials and how long issued sessions remain valid. Conclusions must match real provider behavior and defined revocation levels—never assume canceling a job instantaneously invalidates all tokens.
 
-## 18. Ví dụ TypeScript: kiểm tra quyết định từ claims đã xác minh
+## 18. TypeScript Example: Evaluating Decisions from Verified Claims
 
-Ví dụ sau minh họa **logic policy** ở một service phát hành capability nội bộ cho deploy, không minh họa việc tự verify JWT. Hệ thống chỉ được gọi hàm sau khi token đã được một thư viện/identity provider tin cậy kiểm chứng chữ ký, issuer, audience, thời hạn và claims phù hợp.
+The example below illustrates **policy logic** in a service issuing internal deploy capabilities, not how to verify JWTs manually. Systems must call this function only after a trusted library/identity provider has verified signature, issuer, audience, expiration, and applicable claims.
 
 ```ts
 type VerifiedJobClaims = Readonly<{
-  verified: true;                    // Do trusted verifier tạo, không từ JSON client.
+  verified: true;                    // Created by trusted verifier, never client JSON.
   issuer: string;
   audience: string;
-  repositoryId: string;              // Identity ổn định của repository.
-  workflowRef: string;               // Nguồn workflow đã được chứng thực.
+  repositoryId: string;              // Stable repository identity.
+  workflowRef: string;               // Attested workflow source.
   environment: string;
   ref: string;
   runId: string;
@@ -542,7 +542,7 @@ function decideDeployment(
 
   if (!trustedJob) return "Deny";
 
-  // Action/resource matching là bắt buộc, không chỉ trust token.
+  // Action/resource matching is mandatory, not just trusting the token.
   if (
     request.action === "service:deploy" &&
     request.resource === "production/billing-api"
@@ -554,76 +554,76 @@ function decideDeployment(
 }
 ```
 
-**Giới hạn rất quan trọng:**
+**Very important limitations:**
 
-- `VerifiedJobClaims` là **kiểu dữ liệu sau verify**, không phải lý do để tin một object do caller tự gửi. Biến `verified: true` trong JSON không chứng minh chữ ký, bảo vệ environment hoặc provenance.
-- `repositoryId`, `workflowRef`, `ref` và `environment` chỉ có thể dùng khi issuer/provider thực sự chứng thực và cung cấp những giá trị đó; cần kiểm tra hỗ trợ token và trust mapping hiện hành.
-- `workflowRef` đại diện nguồn workflow được tin cậy theo định dạng minh họa. Nếu reusable workflow hoặc custom subject được dùng, mapping phải được thiết kế lại theo claims thực sự.
-- Code trên **không** xác minh approval của protected environment; điều kiện này phải được thực thi bởi CI platform và/ràng buộc khác đã được xác minh. Không diễn giải `environment=production` là bằng chứng approval độc lập.
-- Hệ thống đích vẫn phải kiểm quyền ở backend; không gửi kết quả Permit từ job rồi cho phép nó sửa mọi resource.
-- Trong cloud federation thực tế, để lấy AWS/GCP/Azure credential, cần dùng cơ chế verify và trust policy chính thức của provider, không thay thế nó bằng hàm TypeScript đơn giản này.
+- `VerifiedJobClaims` is a **post-verification type**, not a reason to trust a caller-supplied object. A `verified: true` property in JSON proves neither signature, environment protection, nor provenance.
+- `repositoryId`, `workflowRef`, `ref`, and `environment` are usable only if the issuer/provider actually attests and supplies them; verify current token support and trust mappings.
+- `workflowRef` represents a trusted workflow source in illustrative format. If reusable workflows or custom subjects are used, redesign mappings around actual claims.
+- The code above **does not** verify protected environment approval; that condition must be enforced by the CI platform and/or other verified constraints. Never treat `environment=production` as proof of independent approval.
+- Target systems must still authorize backend operations; never forward a Permit result from a job to let it modify arbitrary resources.
+- In real cloud federation for AWS/GCP/Azure credentials, use the provider's official verification and trust policy mechanisms rather than replacing them with this simple TypeScript function.
 
-Ví dụ cho thấy đặc điểm chung: **có danh tính job đáng tin chỉ mới là điều kiện đầu; action và resource cụ thể vẫn phải được authorize**.
+The example highlights a general truth: **having a trusted job identity is only the first condition; the specific action and resource must still be authorized**.
 
-## 19. Audit, phòng ngừa drift và vận hành sự cố
+## 19. Auditing, Drift Prevention, and Incident Operations
 
-Runner identity không phải một cấu hình làm một lần rồi để nguyên:
+Runner identity is not a configure-once-and-forget setting:
 
-- Khi thêm repository mới vào runner group, kiểm tra liệu job mới có thể dùng host/secret/identity vốn dành cho production không.
-- Khi thêm workflow hoặc environment mới, rà trust conditions, default token permissions và cơ chế approval.
-- Khi chỉnh cloud role permission, so sánh diff quyền cấp thêm, đặc biệt các wildcard và IAM/secret/export actions.
-- Khi đổi tên/chuyển repository, kiểm tra trust dựa trên tên hay ID ổn định và cập nhật những nơi cần thiết.
-- Khi nâng cấp runner image hoặc base action, xác minh publisher, provenance, commit pin và các permission mới.
-- Khi thay đổi artifact flow, đảm bảo digest/attestation và quyền promote không bị bypass.
-- Khi xử lý sự cố, xác định token cloud đã được cấp trong khoảng thời gian ảnh hưởng; thu hồi/giới hạn khả năng sử dụng theo provider, rotate secret, xóa runner nghi bị chiếm và đối soát cloud audit.
-- Định kỳ chạy test negative về fork PR, claim sai audience, repository không được phép, wrong environment và giới hạn resource.
+- When adding a new repository to a runner group, check whether new jobs could access hosts/secrets/identities meant for production.
+- When adding new workflows or environments, review trust conditions, default token permissions, and approval mechanisms.
+- When editing cloud role permissions, diff newly granted permissions, especially wildcards and IAM/secret/export actions.
+- When renaming/transferring a repository, verify whether trust relies on names or stable IDs and update accordingly.
+- When upgrading runner images or base actions, verify publishers, provenance, commit pins, and new permissions.
+- When changing artifact flows, ensure digests/attestations and promotion permissions cannot be bypassed.
+- During incidents, identify cloud tokens issued within the exposure window; revoke/limit usage per provider, rotate secrets, remove suspected compromised runners, and reconcile cloud audits.
+- Periodically run negative tests for fork PRs, wrong audience claims, disallowed repositories, wrong environments, and resource limits.
 
-Sử dụng **policy-as-code/Infrastructure-as-Code** để review sự thay đổi của runner groups, cloud IAM, secret store và environments. Đối chiếu trạng thái thực để phát hiện **drift** do sửa trực tiếp bằng console hoặc cấu hình CI ngoài PR được bảo vệ.
+Use **policy-as-code / Infrastructure-as-Code** to review edits to runner groups, cloud IAM, secret stores, and environments. Reconcile actual state to detect **drift** caused by direct console edits or CI config changes outside protected PRs.
 
-Đừng chỉ theo dõi “deployment succeeded”: theo dõi cả số lần OIDC assumption thành công/thất bại theo principal, hành động cloud nhạy cảm, thời lượng credential, job chạy trên runner nào và kết quả kiểm tra artifact.
+Do not monitor only "deployment succeeded": also track OIDC assumption successes/failures by principal, sensitive cloud actions, credential lifetimes, which runner executed which job, and artifact verification outcomes.
 
-## 20. Bài tập thực hành: pipeline triển khai đa môi trường
+## 20. Practice Lab: Multi-Environment Deployment Pipeline
 
-Một tổ chức có repo `example-org/billing-api`, các môi trường `test`, `staging` và `production`. CI dùng hosted runner để kiểm thử PR, self-hosted runner riêng cho build nặng và một job deploy production chạy sau phê duyệt. Cloud có ba principal: `ci-build`, `ci-staging-deployer`, `ci-prod-deployer`.
+An organization has repo `example-org/billing-api` with `test`, `staging`, and `production` environments. CI uses hosted runners for PR tests, dedicated self-hosted runners for heavy builds, and a production deploy job running post-approval. Cloud defines three principals: `ci-build`, `ci-staging-deployer`, and `ci-prod-deployer`.
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- PR từ fork được chạy test nhưng **không** nhận quyền deploy hoặc secret production.
-- Chỉ artifact từ commit đã được review, có digest và chứng cứ nguồn gốc được chấp nhận mới được promote.
-- Deploy production chỉ được thao tác trên dịch vụ `billing-api` trong môi trường production; không tự đọc database khách hàng hoặc thay cloud IAM.
-- Migration schema có principal riêng, được cấp đúng database/schema và thời gian theo change window.
-- Self-hosted runner không được dùng chung các secret hoặc host credential của production với job mã không tin cậy.
+- Fork PRs may run tests but receive **no** deploy permissions or production secrets.
+- Only artifacts from reviewed commits with digests and accepted origin evidence may be promoted.
+- Production deploys may only operate on the `billing-api` service in production; cannot arbitrarily read customer databases or change cloud IAM.
+- Schema migrations use a dedicated principal granted only the target database/schema within a change window.
+- Self-hosted runners must not share production secrets or host credentials with untrusted code jobs.
 
-Thực hiện:
+Tasks:
 
-1. Phân biệt trigger actor, runner host identity, job identity, CI token, cloud role và database principal.
-2. Lập ma trận **subject – action – resource – context** cho build, publish, staging deploy, production deploy và migrate.
-3. Vẽ sơ đồ trao đổi OIDC token với cloud STS và phân biệt trust policy với permission policy.
-4. Chọn điều kiện trust theo repository/workflow/environment/provenance mà provider thực sự hỗ trợ; giải thích vì sao chỉ kiểm tên runner không đủ.
-5. Viết ít nhất **10 negative tests** bao gồm PR từ fork, sai audience/issuer, khác repository, staging cố assume prod, artifact digest sai và credential cloud hết hạn.
-6. Đề xuất chiến lược runner ephemeral/group isolation và các biện pháp bảo vệ host metadata/secret cache.
-7. Viết mẫu event audit nối CI run/job tới principal cloud, resource và kết quả deploy.
-8. Mô tả runbook khi phát hiện một self-hosted runner đã thực thi code độc hại: dừng job, cách ly host, kiểm credential, thu hồi/rotate, audit, khôi phục và retest.
+1. Distinguish trigger actor, runner host identity, job identity, CI token, cloud role, and database principal.
+2. Build a **subject – action – resource – context** matrix for build, publish, staging deploy, production deploy, and migrate.
+3. Diagram the OIDC token exchange with cloud STS and distinguish trust policy from permission policy.
+4. Choose trust conditions by repository/workflow/environment/provenance actually supported by the provider; explain why checking only runner names is insufficient.
+5. Write at least **10 negative tests** covering fork PRs, wrong audience/issuer, different repository, staging attempting to assume prod, wrong artifact digest, and expired cloud credentials.
+6. Propose an ephemeral runner / group isolation strategy and controls protecting host metadata/secret caches.
+7. Write a sample audit event linking CI run/job to cloud principal, resource, and deploy outcome.
+8. Describe a runbook when discovering a self-hosted runner executed malicious code: stop job, isolate host, inspect credentials, revoke/rotate, audit, recover, and retest.
 
-**Gợi ý đánh giá:** Một thiết kế tốt có thể chứng minh rằng PR vẫn được kiểm thử nhưng không thể nhận quyền cloud production; production job có danh tính đáng tin chỉ được deploy đúng tài nguyên, và cloud credential có vòng đời/ngưỡng quyền được kiểm soát.
+**Evaluation hint:** a strong design proves PRs can still be tested while unable to obtain production cloud rights; production jobs with trusted identities deploy only exact resources, and cloud credentials have bounded lifecycles and permission thresholds.
 
-## 21. Checklist triển khai runner identity
+## 21. Runner Identity Implementation Checklist
 
-Trước khi đưa pipeline CI/CD có quyền truy cập hạ tầng vào hoạt động, xác nhận:
+Before putting a CI/CD pipeline with infrastructure access into operation, confirm:
 
-1. Đã phân biệt **người kích hoạt, runner host, job identity, CI platform token, cloud role và principal tại tài nguyên đích**.
-2. Không dùng runner label, branch name do job tự khai hoặc biến môi trường client để quyết định quyền production.
-3. CI token có default permissions tối thiểu, chỉ cấp quyền tăng thêm ở job thực sự cần.
-4. PR/fork/untrusted code không có secret production, cloud instance role rộng hoặc đường đọc credential từ host/volume/cache.
-5. Hosted/self-hosted runners được phân nhóm theo trust level; host dài hạn có hardening và job isolation, ưu tiên ephemeral khi phù hợp.
-6. OIDC federation kiểm issuer, signature, audience, expiry và các claim được hỗ trợ, gắn role trust theo repo/workflow/environment/provenance đúng thiết kế.
-7. Quyền **assume role** và quyền **thực hiện action trên resource** được review độc lập; không có wildcard đặc quyền ngoài nhu cầu.
-8. Environments production có branch/workflow protection, phê duyệt và artifact promotion theo quy trình đã thiết kế.
-9. Artifact đã được kiểm integrity/provenance trước khi deploy; job không tự ý đổi digest được phê duyệt.
-10. Migration/database/secret/export có principal và quyền riêng; deployer không mặc nhiên có quyền mọi tenant.
-11. Runner registration, credential rotation, session TTL, revocation và host cleanup có quy trình rõ.
-12. Có audit nối run/job, identity assertion, cloud assumed principal, target resource, policy decision và action outcome.
-13. Có negative tests cho fork PR, sai issuer/audience, khác repo, khác environment, expired token, sai resource và role bị thu hồi.
-14. Có policy-as-code, drift detection, incident runbook và retest sau mọi thay đổi về runner group/role trust.
+1. Distinguished **triggering actor, runner host, job identity, CI platform token, cloud role, and target resource principal**.
+2. Never use runner labels, job-declared branch names, or client environment variables to decide production permissions.
+3. CI tokens carry minimal default permissions, escalating scope only in jobs that genuinely need it.
+4. PRs/forks/untrusted code receive no production secrets, broad cloud instance roles, or paths to host/volume/cache credentials.
+5. Hosted/self-hosted runners are grouped by trust level; long-lived hosts enforce hardening and job isolation, preferring ephemeral where suitable.
+6. OIDC federation verifies issuer, signature, audience, expiry, and supported claims, binding role trust to repo/workflow/environment/provenance as designed.
+7. **Assume role** permissions and **resource action** permissions are reviewed independently; no privileged wildcards beyond need.
+8. Production environments enforce branch/workflow protection, approvals, and artifact promotion per designed workflow.
+9. Artifacts undergo integrity/provenance checks before deploy; jobs cannot arbitrarily swap approved digests.
+10. Migrations/databases/secrets/exports have dedicated principals and permissions; deployers do not default to multi-tenant access.
+11. Clear procedures exist for runner registration, credential rotation, session TTLs, revocation, and host cleanup.
+12. Audits link run/job, identity assertion, assumed cloud principal, target resource, policy decision, and action outcome.
+13. Negative tests cover fork PRs, wrong issuer/audience, wrong repo, wrong environment, expired tokens, wrong resources, and revoked roles.
+14. Policy-as-code, drift detection, incident runbooks, and retests run after every change to runner groups/role trust.
 
-**Điểm cốt lõi:** Runner identity không phải một tài khoản máy có quyền cố định. Nó là **chuỗi bằng chứng về job, nguồn workflow, môi trường và quyền trên tài nguyên đích**. Pipeline an toàn khi mã không tin cậy được cách ly, cloud credential ngắn hạn chỉ phát hành cho job đúng điều kiện, mỗi action/resource được kiểm quyền theo nguyên tắc tối thiểu và mọi thay đổi có dấu vết kiểm toán.
+**Core takeaway:** Runner identity is not a machine account with fixed permissions. It is a **chain of evidence spanning job, workflow origin, environment, and target resource permissions**. Pipelines are secure when untrusted code is isolated, short-lived cloud credentials issue only to qualifying jobs, every action/resource is authorized under least privilege, and every change leaves an audit trail.

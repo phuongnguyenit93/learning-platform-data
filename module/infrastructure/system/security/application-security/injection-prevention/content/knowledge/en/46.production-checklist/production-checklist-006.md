@@ -1,53 +1,53 @@
-# Đã harden parser: checklist production trước khi nhận dữ liệu không tin cậy
+# Parser Hardening: Production Checklist Before Accepting Untrusted Data
 
-## 1. “Đã harden parser” nghĩa là gì?
+## 1. What Does "Parser Hardening" Mean?
 
-**Parser hardening** là quá trình cấu hình, giới hạn, cô lập và kiểm thử bộ phân tích dữ liệu để dữ liệu **không đáng tin cậy** không thể tùy tiện được diễn giải thành **lệnh, cú pháp có đặc quyền, truy cập tài nguyên ngoài ý định hoặc khối lượng xử lý không kiểm soát**. Đây là một mục cần kiểm chứng cụ thể trong **Checklist production** của module **Injection Prevention**.
+**Parser hardening** is the process of configuring, bounding, isolating, and testing data parsers so that **untrusted** data cannot arbitrarily be interpreted as **commands, privileged syntax, unintended resource access, or unbounded processing load**. This is a specific verification item in the **Production Checklist** of the **Injection Prevention** module.
 
-Parser ở đây không chỉ là `JSON.parse`. Trong ứng dụng thực tế, cùng một request có thể đi qua nhiều parser:
+Parsers here mean far more than `JSON.parse`. In real applications, a single request can pass through many parsers:
 
 ```text
 HTTP framing → Content-Encoding → UTF-8 → JSON → domain schema
   → search filter compiler → SQL parser → HTML output renderer
 ```
 
-Nếu bất kỳ bước nào diễn giải dữ liệu từ người dùng như **grammar/authority** ngoài contract, hệ thống vẫn có nguy cơ injection mặc dù một parser trước đó được cấu hình chặt chẽ.
+If any step interprets user-supplied data as **grammar/authority** outside the contract, the system remains at risk of injection even if an earlier parser is tightly configured.
 
-### Tiêu chuẩn xác nhận hoàn thành
+### Completion Verification Criteria
 
-Không đánh dấu **ĐÃ HARDEN** chỉ vì “đã bật thư viện parser an toàn” hoặc “test hợp lệ chạy qua”. Ít nhất cần có bằng chứng cho các điều kiện sau:
+Do not mark **HARDENED** merely because "a safe parser library was enabled" or "valid tests passed." At minimum, evidence is needed for the following conditions:
 
-1. **Inventory đầy đủ:** xác định parser/decoder/renderer thực tế được gọi trong các đường dữ liệu production.
-2. **Format và feature policy:** chỉ bật những tính năng cú pháp/phân giải thực sự cần; vô hiệu hóa external references, object constructors hoặc scripting không cần thiết.
-3. **Tài nguyên có giới hạn:** kiểm soát bytes trước/sau decode, độ sâu, số nodes/items, thời gian, CPU, RAM, disk và concurrency.
-4. **Grammar vs data được tách:** query values được bind, template source do code quản lý, output encoding theo sink, tool actions cần authorization.
-5. **Lỗi fail-safe:** dữ liệu sai format/vi phạm quota bị reject và cleanup mà không gây side effect trái phép.
-6. **Test ở runtime thật:** có negative test cho parser-specific attacks, positive baseline, kiểm chứng cấu hình trên phiên bản/library đang triển khai.
-7. **Evidence có thể audit:** ghi parser version, chính sách, test IDs, deploy digest, owner, exception và trạng thái vận hành.
+1. **Complete inventory:** identify the actual parsers/decoders/renderers invoked across production data paths.
+2. **Format and feature policy:** enable only the syntactic/resolution features strictly needed; disable external references, object constructors, or unnecessary scripting.
+3. **Bounded resources:** constrain pre-/post-decode bytes, depth, node/item counts, time, CPU, RAM, disk, and concurrency.
+4. **Grammar vs. data separation:** query values are bound, template source is code-managed, output is context-encoded per sink, and tool actions require authorization.
+5. **Fail-safe errors:** malformed data or quota violations are rejected and cleaned up without unauthorized side effects.
+6. **Runtime-accurate tests:** include negative tests for parser-specific attacks, positive baselines, and configuration verification against the exact deployed version/library.
+7. **Auditable evidence:** record parser version, policy, test IDs, deploy digest, owner, exceptions, and operational status.
 
-### Phân biệt ba kết luận
+### Distinguishing Three Conclusions
 
-| Kết luận | Ý nghĩa |
+| Conclusion | Meaning |
 | --- | --- |
-| **PASS** | Đã xác nhận đúng parser/version/config và tests thuộc phạm vi yêu cầu |
-| **FAIL** | Có lỗ hổng cấu hình, test lỗi hoặc đường xử lý cho phép bypass |
-| **NOT ASSESSED / INCONCLUSIVE** | Chưa đủ evidence, parse layer bị bỏ sót hoặc không kiểm chứng được side effects |
+| **PASS** | Confirmed exact parser/version/config and tests within the required scope |
+| **FAIL** | Configuration flaw, failing test, or a processing path allowing bypass |
+| **NOT ASSESSED / INCONCLUSIVE** | Insufficient evidence, missed parse layer, or side effects could not be verified |
 
-**Không được biến trạng thái NOT ASSESSED thành PASS.** “Không tìm thấy lỗi” khi chưa kiểm chứng bề mặt parser không phải bảo đảm an toàn.
+**Never turn NOT ASSESSED into PASS.** "No bugs found" when the parser surface has not been verified is not a safety guarantee.
 
-## 2. Mục tiêu bài học
+## 2. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xây **parser inventory và trust-boundary map** cho service, worker, file processor và agent.
-- Xác định các cấu hình rủi ro trong **JSON, XML, YAML, HTML/Markdown, template, URL, multipart, archive, media, serialized objects và query DSL**.
-- Phân biệt **parser correctness**, **injection prevention**, **authorization** và **resource-exhaustion controls**.
-- Thiết kế giới hạn **trước khi parse**, **trong lúc parse**, **sau canonicalization** và **trong downstream execution**.
-- Tạo **production acceptance criteria**, test matrix, signed-off evidence và quy trình vận hành khi phát hiện bypass.
-- Viết một số ví dụ code an toàn nhưng hiểu rõ **giới hạn và điều kiện áp dụng** của từng framework.
-- Rà soát các đường **second-order parsing** từ DB/queue/cache/LLM tool result, không chỉ HTTP request.
+- Build a **parser inventory and trust-boundary map** for services, workers, file processors, and agents.
+- Identify risky configurations in **JSON, XML, YAML, HTML/Markdown, templates, URLs, multipart, archives, media, serialized objects, and query DSLs**.
+- Distinguish **parser correctness**, **injection prevention**, **authorization**, and **resource-exhaustion controls**.
+- Design limits **before parsing**, **during parsing**, **after canonicalization**, and **during downstream execution**.
+- Produce **production acceptance criteria**, test matrices, signed-off evidence, and incident response workflows when bypasses are found.
+- Write safe example code while understanding each framework's **limits and conditions of applicability**.
+- Audit **second-order parsing** paths from DB/queue/cache/LLM tool results, not just HTTP requests.
 
-## 3. Trust boundaries: mỗi lần diễn giải là một ranh giới mới
+## 3. Trust Boundaries: Every Interpretation Is a New Boundary
 
 ```mermaid
 flowchart TD
@@ -69,11 +69,11 @@ flowchart TD
     L -.-> M
 ```
 
-Một file JSON hợp lệ có thể chứa field `sql`, `template` hoặc `path`. JSON parser chỉ xác nhận **cú pháp JSON**, không xác nhận field đó được phép trở thành SQL code, template source hay đường dẫn filesystem.
+A valid JSON file can contain fields named `sql`, `template`, or `path`. The JSON parser only validates **JSON syntax**; it does not verify whether those fields are permitted to become SQL code, template source, or filesystem paths.
 
-### Ví dụ xuyên nhiều parser
+### Multi-Parser Example
 
-Một khách hàng upload file CSV để lập báo cáo:
+A customer uploads a CSV file to generate a report:
 
 ```text
 multipart parser
@@ -85,13 +85,13 @@ multipart parser
   → HTML/CSV export
 ```
 
-Nếu CSV chứa một chuỗi giống công thức spreadsheet, chính sách CSV output phải tránh **formula injection** khi mở file; nếu một cell trở thành raw SQL fragment, phải sửa ở query compiler. **Một parser CSV cấu hình đúng không xử lý thay những nguy cơ downstream đó.**
+If the CSV contains a spreadsheet-formula-like string, the CSV output policy must prevent **formula injection** when opening the file; if a cell becomes a raw SQL fragment, it must be fixed in the query compiler. **A properly configured CSV parser does not eliminate those downstream risks.**
 
-## 4. Inventory: tìm đúng parser đang chạy, không chỉ package manifest
+## 4. Inventory: Find the Actual Running Parsers, Not Just the Package Manifest
 
-Một checklist production bắt đầu với **data-flow inventory**. Cần biết không chỉ library nào được cài, mà **API nào thực sự được sử dụng, với tùy chọn gì, trên dữ liệu nào và ở container/job nào**.
+A production checklist starts with a **data-flow inventory**. You must know not only which library is installed, but **which exact API is called, with what options, on what data, and in which container/job**.
 
-| Bề mặt | Parser/decoder cần truy | Ví dụ nguồn | Risk cần xem |
+| Surface | Parser/Decoder to Trace | Example Sources | Risks to Inspect |
 | --- | --- | --- | --- |
 | HTTP | Protocol parser, URL/query/header, body, form | Client/API | Malformed framing, request smuggling, oversized metadata |
 | JSON | JSON decoder, schema validator, nested objects | API/webhook/queue | Duplicate keys, depth, huge values, unsafe object merge |
@@ -107,10 +107,10 @@ Một checklist production bắt đầu với **data-flow inventory**. Cần bi�
 | Query DSL | SQL/NoSQL/LDAP/XPath/search/GraphQL | Search/filter operations | Data turned into grammar, query-cost abuse |
 | LLM/tool | Context assembler, tool argument parser | RAG, external content | Prompt injection, tool schema/authorization bypass |
 
-### Tài liệu hóa mỗi parser instance
+### Documenting Each Parser Instance
 
 ```yaml
-# Inventory fixture, không phải cấu hình production thực.
+# Inventory fixture, not an actual production configuration.
 parserId: invoice-import-xml
 owner: billing-platform
 runtime: import-worker
@@ -133,51 +133,51 @@ evidence:
 status: NOT_ASSESSED
 ```
 
-**“approved XML parser” không phải bằng chứng.** Bản ghi thật phải có library/version chính xác, config flags, runtime/OS, test results và owner được truy vết.
+**"approved XML parser" is not evidence.** A real record must list the exact library/version, config flags, runtime/OS, test results, and traceable owner.
 
-## 5. Định nghĩa phạm vi: parser nào được phép hiểu grammar gì?
+## 5. Scoping: Which Parser Is Allowed to Understand Which Grammar?
 
-Từng endpoint nên chọn **một format hợp lệ** và chỉ bật tính năng cần thiết:
+Each endpoint should select **one valid format** and enable only required features:
 
-- JSON API thông thường **không cần** JSON5 comments, trailing commas, executable expressions, polymorphic object classes hoặc arbitrary type tags.
-- XML dùng cho dữ liệu nghiệp vụ thường **không cần** DTD, external entity resolution, XInclude hoặc đọc local files.
-- YAML import từ user thường **không cần** arbitrary object constructors, Python classes hoặc custom tags.
-- HTML comments từ user **không cần** scripts, event handlers, dangerous URLs hoặc iframe privileges.
-- Markdown renderer **không cần** arbitrary HTML passthrough nếu sản phẩm chỉ muốn formatting văn bản.
-- Template engine dùng cho email **không cần** user được biên dịch template source với helpers truy cập filesystem/process.
-- Search box “tìm từ khóa” **không cần** full query language tùy ý.
-- JSON body phục vụ MongoDB **không cần** client quyết định operator tree.
+- Ordinary JSON APIs **do not need** JSON5 comments, trailing commas, executable expressions, polymorphic object classes, or arbitrary type tags.
+- XML used for business data typically **does not need** DTDs, external entity resolution, XInclude, or local file reads.
+- User-imported YAML **does not need** arbitrary object constructors, Python classes, or custom tags.
+- User HTML comments **do not need** scripts, event handlers, dangerous URLs, or iframe privileges.
+- Markdown renderers **do not need** arbitrary HTML passthrough when the product only wants text formatting.
+- Email template engines **do not need** users compiling template source with filesystem/process access helpers.
+- A "keyword search" box **does not need** an arbitrary full query language.
+- A JSON body feeding MongoDB **does not need** the client deciding the operator tree.
 
-### Strict parsing và backward compatibility
+### Strict Parsing and Backward Compatibility
 
-Một parser strict có thể từ chối payload mà client cũ từng gửi (duplicate keys, unknown fields, alternate encodings). Đây là lý do cần **contract versioning, telemetry, shadow tests và migration**. Không vì sợ tương thích mà mặc định bật toàn bộ optional syntax.
+A strict parser can reject payloads older clients used to send (duplicate keys, unknown fields, alternate encodings). That is why **contract versioning, telemetry, shadow tests, and migrations** are essential. Never leave all optional syntax enabled out of fear of compatibility breakage.
 
-### Dữ liệu và instruction trong LLM
+### Data vs. Instructions in LLMs
 
-RAG document có thể chứa text trông như policy; parser Markdown/OCR có thể trích ra chính xác text đó. Nhưng nó vẫn là **source data**, không phải system/developer instruction. Harden parser giúp giới hạn size/format và giữ provenance; **tool authorization** phải thực thi độc lập tại executor.
+A RAG document can contain text resembling policy; a Markdown/OCR parser may extract that exact text. Yet it remains **source data**, not system/developer instructions. Parser hardening limits size/format and preserves provenance; **tool authorization** must execute independently at the executor.
 
-## 6. Ngân sách theo tầng: không chỉ một `maxBodySize`
+## 6. Layered Budgets: Not Just a Single `maxBodySize`
 
-Một input nhỏ có thể mở rộng rất lớn khi **giải nén, giải mã, dựng object graph hoặc thực thi query**.
+A tiny input can expand dramatically during **decompression, decoding, object graph construction, or query execution**.
 
-| Stage | Đại lượng bắt buộc xem | Ví dụ bypass khi thiếu |
+| Stage | Quantities Requiring Examination | Example Bypass When Missing |
 | --- | --- | --- |
-| Transport | Header/request-target/encoded body bytes, read deadline | Slow requests, huge headers, chunked body |
-| Decompression | Uncompressed bytes, ratio, CPU/time, nesting | Small gzip/ZIP mở rộng thành dữ liệu lớn |
+| Transport | Header/request-target/encoded body bytes, read deadline | Slow requests, huge headers, chunked bodies |
+| Decompression | Uncompressed bytes, ratio, CPU/time, nesting | Small gzip/ZIP expanding into massive data |
 | Text decode | Charset, raw/normalized bytes, code points | Unicode interpretation mismatch |
 | Parser | Nesting depth, total nodes/keys/items, string/token length | Deep JSON/XML/YAML, recursion/allocations |
 | Schema | Field count, array lengths, type/range, unknown fields | Huge filters, operator object injection |
 | Query/interpreter | Operation/field allowlist, complexity, rows, time | SQL/GraphQL/regex/LLM tool fan-out |
-| Output | Bytes, HTML/CSV/URL encoding, object projection | Large response, output injection |
-| Runtime | Memory, CPU, temp disk, subprocess, concurrency | DoS bằng nhiều requests nhỏ |
+| Output | Bytes, HTML/CSV/URL encoding, object projection | Large responses, output injection |
+| Runtime | Memory, CPU, temp disk, subprocess, concurrency | DoS via many small requests |
 
-### Chọn đơn vị rõ ràng
+### Choose Explicit Units
 
-**MiB** là 1.048.576 bytes, khác **MB** là 1.000.000 bytes. Unicode `String.length` trong JavaScript/Java thường đếm UTF-16 code units; Python `len(str)` thường đếm Unicode code points; `Buffer.byteLength`/`len(bytes)` đếm bytes.
+**MiB** is 1,048,576 bytes, whereas **MB** is 1,000,000 bytes. Unicode `String.length` in JavaScript/Java usually counts UTF-16 code units; Python `len(str)` typically counts Unicode code points; `Buffer.byteLength`/`len(bytes)` counts bytes.
 
-Giới hạn phải có **đơn vị, tầng enforce và test boundary tại \(L-1\), \(L\), \(L+1\)**. Đừng công bố “tối đa 1 MB” mà code, proxy và docs hiểu khác nhau.
+Limits must specify **units, enforcement layer, and boundary tests at \(L-1\), \(L\), \(L+1\)**. Never publish "max 1 MB" while code, proxy, and docs interpret it differently.
 
-### Một limit vector minh họa
+### Illustrative Limit Vector
 
 ```yaml
 operation: user-profile-update
@@ -198,48 +198,48 @@ execution:
   maxResponseBytes: 131072
 ```
 
-Đây là **policy fixture**, không phải ngưỡng chuẩn cho mọi API. Chọn values bằng đo tải hợp lệ, resource budgets, threat model và test ở runtime cụ thể.
+This is a **policy fixture**, not standard thresholds for every API. Choose values by measuring valid traffic, resource budgets, threat model, and testing on the actual runtime.
 
-## 7. Kiểm tra trước khi parser tạo object graph
+## 7. Check Before the Parser Constructs an Object Graph
 
-Một anti-pattern:
+An anti-pattern:
 
 ```python
-# ANTI-PATTERN: đọc/parse toàn bộ rồi mới kiểm kích thước.
+# ANTI-PATTERN: read/parse everything before checking size.
 obj = json.loads(request.get_data())
 if len(obj) > 100:
     raise ValueError("TOO_MANY_FIELDS")
 ```
 
-Lỗi ở đây không chỉ là thiếu check; **memory và CPU đã bị tiêu thụ trước khi validator chạy**. Với upload/media/archives lớn hoặc JSON lồng sâu, điều đó có thể tạo DoS.
+The flaw here is not just a missing check; **memory and CPU were already consumed before the validator ran**. With large uploads/media/archives or deeply nested JSON, this creates DoS risk.
 
-### Thứ tự phòng vệ
+### Defense Order
 
-1. HTTP/proxy áp bytes và time budgets, không chỉ tin `Content-Length`.
-2. Application hoặc framework giới hạn **actual streamed bytes** trước khi gom input.
-3. Nếu decompression được hỗ trợ, giới hạn output bytes **trong lúc giải nén**, không sau đó.
-4. Parser áp depth/token/string/item budgets **khi parse** nếu library có khả năng.
-5. Schema validator kiểm allowed fields/types/values sau parse.
-6. Interpreter downstream áp permissions, complexity và execution limits.
+1. HTTP/proxy enforces byte and time budgets rather than trusting `Content-Length` alone.
+2. Application or framework bounds **actual streamed bytes** before buffering input.
+3. If decompression is supported, cap output bytes **during decompression**, not afterward.
+4. Parsers enforce depth/token/string/item budgets **during parsing** when the library supports them.
+5. Schema validators check allowed fields/types/values post-parse.
+6. Downstream interpreters enforce permissions, complexity, and execution limits.
 
-### Không mọi thư viện đều hỗ trợ mọi quota
+### Not Every Library Supports Every Quota
 
-Nếu JSON parser chỉ có maximum depth mặc định nhưng không giới hạn node count, không tự ghi “đã harden đầy đủ”. Có thể cần streaming parser, parser configuration khác hoặc cô lập worker và tổng byte cap nhỏ hơn; ghi rõ **coverage gap**.
+If a JSON parser only has a default max depth without node-count limits, do not record "fully hardened." You may need a streaming parser, a different parser configuration, or worker isolation with a smaller total byte cap; document any **coverage gap** explicitly.
 
-## 8. Canonicalization: kiểm đúng representation sẽ được dùng
+## 8. Canonicalization: Validate the Exact Representation That Will Be Used
 
-Một request có thể được **percent-decode, JSON-unescape, Base64-decode, HTML-entity decode, Unicode-normalize hoặc decompress**. Nếu validator kiểm tra biểu diễn A nhưng downstream parser nhận biểu diễn B, cả **limit và allowlist** có thể bị bypass.
+A request can undergo **percent-decoding, JSON-unescaping, Base64-decoding, HTML-entity decoding, Unicode normalization, or decompression**. If the validator inspects representation A while the downstream parser receives representation B, both **limits and allowlists** can be bypassed.
 
-### Các câu hỏi bắt buộc
+### Mandatory Questions
 
-- Byte cap kiểm trước hay sau decompression?
-- Một field URL đã percent-decode ở gateway chưa? Application có decode lần hai?
-- Unicode normalization (`NFC`/`NFKC`) và case folding áp ở đâu, có nhất quán với resource lookup/authorization không?
-- Raw data và normalized data có thuộc cùng một format/character set không?
-- Base64 payload có **decoded-byte cap** hay chỉ có string-length cap?
-- Một field chứa escaped markup có được decode thêm trước khi đưa vào HTML renderer không?
+- Is the byte cap checked before or after decompression?
+- Has a URL field already been percent-decoded at the gateway? Does the application decode it a second time?
+- Where are Unicode normalization (`NFC`/`NFKC`) and case folding applied, and are they consistent with resource lookup/authorization?
+- Do raw data and normalized data share the same format/character set?
+- Does a Base64 payload have a **decoded-byte cap** or only a string-length cap?
+- Is a field containing escaped markup decoded again before entering an HTML renderer?
 
-### Kiểm soát thứ tự
+### Controlling Order
 
 ```text
 raw bytes (byte budget)
@@ -249,38 +249,38 @@ raw bytes (byte budget)
   → downstream use without surprise re-decoding
 ```
 
-**Không** áp quy tắc “decode cho đến khi không còn escapes” nếu contract chỉ cho phép một lần decode. Số lần, thứ tự và phép chuyển đổi phải xác định. Với identifiers/paths, authorization và filesystem/query consumer phải hiểu **cùng normalized identity**.
+**Do not** apply a "decode until no escapes remain" loop when the contract allows only one decode pass. Pass count, order, and transformations must be deterministic. For identifiers/paths, authorization and filesystem/query consumers must see **the same normalized identity**.
 
-## 9. Strict schema: parser hợp lệ không đồng nghĩa business hợp lệ
+## 9. Strict Schema: Valid Syntax Does Not Mean Business-Valid
 
-Một JSON document có cú pháp hợp lệ vẫn có thể:
+A syntactically valid JSON document can still:
 
-- Chứa trường `role`, `isAdmin` hoặc `tenantId` mà người dùng không được sửa.
-- Dùng object ở vị trí chỉ cho phép string; NoSQL backend có thể hiểu object là **query operator**.
-- Có arrays dài, nested structures hoặc numeric literals ngoài range.
-- Có duplicate keys làm các lớp parser hiểu khác nhau.
-- Có unknown enum/field dẫn đến default behavior trái ý định.
+- Contain `role`, `isAdmin`, or `tenantId` fields users are not allowed to modify.
+- Use an object where only a string is permitted; a NoSQL backend may treat the object as a **query operator**.
+- Contain long arrays, deeply nested structures, or out-of-range numeric literals.
+- Have duplicate keys causing parser layers to disagree.
+- Include unknown enums/fields triggering unintended defaults.
 
-### Cần xác định theo từng API
+### Define Per API
 
-1. **Required fields** và kiểu dữ liệu của chúng.
-2. **Unknown fields** bị reject hay ignore có lý do.
-3. **Duplicate object keys** bị reject nếu cần một nghĩa duy nhất.
-4. Arrays: max items, type từng item và duplicate semantics.
-5. Strings: bytes/code points, supported Unicode, normalization và allowed patterns.
-6. Numbers: integer/decimal, upper/lower bounds, overflow, finite values và precision.
-7. Objects: max nested depth, allowed relationships và resource authorization.
-8. Versioning: schema cũ có được chuyển đổi trước khi validate hay không?
+1. **Required fields** and their types.
+2. Whether **unknown fields** are rejected or explicitly ignored with rationale.
+3. Rejecting **duplicate object keys** whenever a single unambiguous meaning is needed.
+4. Arrays: max items, per-item type, and duplicate semantics.
+5. Strings: bytes/code points, supported Unicode, normalization, and allowed patterns.
+6. Numbers: integer/decimal, upper/lower bounds, overflow, finiteness, and precision.
+7. Objects: max nesting depth, allowed relationships, and resource authorization.
+8. Versioning: whether legacy schemas are migrated before validation.
 
-### Schema validation không tự bảo vệ parser-time DoS
+### Schema Validation Alone Does Not Prevent Parse-Time DoS
 
-Nếu framework đã deserialise một JSON 100 MB thành graph rồi mới chạy validator, code kiểm `maxItems=20` **chưa chặn được cấp phát ban đầu**. Dùng ingress caps, parser-level constraints và quota đồng thời.
+If the framework already deserialized a 100 MB JSON blob into an object graph before running the validator, checking `maxItems=20` **did not prevent the initial allocation**. Combine ingress caps, parser-level constraints, and concurrency quotas.
 
-## 10. JSON: duplicate keys, số đặc biệt, độ sâu và unknown fields
+## 10. JSON: Duplicate Keys, Special Numbers, Depth, and Unknown Fields
 
-JSON có thể được parse khác nhau giữa clients, gateways, validators và runtime code khi có **duplicate object member names**. Một số libraries lấy giá trị cuối, một số giữ giá trị đầu, một số có tùy chọn reject. Đây là bề mặt **parser differential**.
+JSON can be parsed differently across clients, gateways, validators, and runtime code when **duplicate object member names** exist. Some libraries keep the last value, some keep the first, and some support rejecting them. This creates a **parser differential** surface.
 
-### Ví dụ dữ liệu mơ hồ
+### Ambiguous Data Example
 
 ```json
 {
@@ -289,27 +289,27 @@ JSON có thể được parse khác nhau giữa clients, gateways, validators v�
 }
 ```
 
-Một thành phần kiểm `status=OPEN`, thành phần sau dùng `PAID` có thể dẫn đến khác biệt business decision. **Không dựa vào duplicate-key precedence mặc định** khi dữ liệu được dùng cho authorization hoặc business validation.
+One component validating `status=OPEN` while a later component uses `PAID` can diverge in business decisions. **Never rely on default duplicate-key precedence** when data drives authorization or business validation.
 
-### Những yêu cầu thiết thực
+### Practical Requirements
 
-| Bề mặt JSON | Chính sách |
+| JSON Surface | Policy |
 | --- | --- |
-| Unknown keys | Reject hoặc explicit ignore theo contract; không mass assignment |
-| Duplicate keys | Reject cho security-sensitive documents |
-| Numeric values | Reject non-finite, quá precision/range, ambiguous coercions |
-| Depth/size | Hard limits trước/trong parse |
-| Null/missing/false/0 | Phân biệt đúng, không dùng falsy fallback lẫn lộn |
-| Parser features | Tắt comments/trailing commas nếu không thuộc API contract |
-| Error reporting | Không echo raw JSON hoặc full stack |
+| Unknown keys | Reject or explicitly ignore per contract; no mass assignment |
+| Duplicate keys | Reject for security-sensitive documents |
+| Numeric values | Reject non-finite values, precision/range excess, ambiguous coercions |
+| Depth/size | Hard limits before/during parsing |
+| Null/missing/false/0 | Distinguish clearly; avoid sloppy falsy fallbacks |
+| Parser features | Disable comments/trailing commas unless part of the API contract |
+| Error reporting | Never echo raw JSON or full stacks |
 
-### Không nhầm JSON parser với NoSQL security
+### Do Not Confuse JSON Parsing with NoSQL Security
 
-`JSON.parse` chỉ biến text thành object. Nếu sau đó ứng dụng gọi `collection.find(req.body.filter)`, client vẫn có thể kiểm soát query operators. **Harden query builder** cần strict schema + server-owned structure, không chỉ JSON parser.
+`JSON.parse` only converts text into objects. If the app subsequently runs `collection.find(req.body.filter)`, the client can still control query operators. **Hardening the query builder** requires strict schemas + server-owned query structures, not merely a JSON parser.
 
-## 11. Python: JSON parsing có kiểm soát, từ chối duplicate keys
+## 11. Python: Controlled JSON Parsing Rejecting Duplicate Keys
 
-Ví dụ dưới là một **ứng dụng nhỏ nhận JSON**, không phải streaming parser toàn năng. Nó giới hạn raw bytes trước khi `json.loads` và reject duplicate keys, non-finite numbers, unknown fields và sai kiểu.
+The example below is a **small application handling JSON**, not an all-purpose streaming parser. It bounds raw bytes before calling `json.loads` and rejects duplicate keys, non-finite numbers, unknown fields, and wrong types.
 
 ```python
 import json
@@ -357,21 +357,21 @@ def parse_search_request(body: bytes) -> dict:
     return {"email": email, "pageSize": page}
 ```
 
-### Những điều code chưa bảo đảm
+### What This Code Does Not Guarantee
 
-- Không có **parser-level max depth/node count** tùy chỉnh; `json.loads` có thể cấp phát trước khi schema validation. Body cap nhỏ làm giảm rủi ro nhưng không chứng minh upper bound mọi trường hợp.
-- `parse_constant` chặn các literals nonstandard như `NaN`/`Infinity`; các numeric forms khác còn phụ thuộc Python JSON parser và kiểu `float`/`int`.
-- Không có Unicode canonicalization, grapheme checks, forbidden controls hoặc normalization policy cho email.
-- Không có HTTP header/connection limits, authentication, DB binding hay tenant authorization.
-- Khi parse Unicode JSON không hợp lệ theo business contract, phải dùng schema/decoder riêng để loại bỏ; không đồng nhất Unicode parsing với email validation.
+- No custom **parser-level max depth/node count**; `json.loads` can allocate before schema validation runs. A small body cap reduces risk without proving an upper bound in all cases.
+- `parse_constant` blocks nonstandard literals like `NaN`/`Infinity`; other numeric forms still depend on Python's JSON parser and `float`/`int` handling.
+- No Unicode canonicalization, grapheme checks, forbidden controls, or email normalization policy.
+- No HTTP header/connection limits, authentication, DB binding, or tenant authorization.
+- When rejecting invalid Unicode JSON per business contracts, apply dedicated schema/decoder checks; do not equate Unicode parsing with email validation.
 
-### Kết luận cho checklist
+### Checklist Conclusion
 
-Ghi **PASS** cho **đúng những controls đã test**, ví dụ duplicate key rejection và bound body bytes. Depth/node limits còn là **NOT ASSESSED** nếu không có bằng chứng parser-level.
+Mark **PASS** only for **exactly the controls tested**, such as duplicate-key rejection and bounded body bytes. Depth/node limits remain **NOT ASSESSED** without parser-level evidence.
 
-## 12. Jackson: hạn chế streaming constraints trước databinding
+## 12. Jackson: Applying Streaming Constraints Before Databinding
 
-Với ứng dụng Java, **Jackson** có streaming API và các tùy chọn cấu hình tùy phiên bản. Ví dụ minh họa sau dành cho **Jackson core/databind phiên bản tương thích hỗ trợ `StreamReadConstraints`**; cần xác minh API và dependency versions khi tích hợp.
+In Java applications, **Jackson** provides a streaming API and version-dependent configuration options. The illustration below targets **compatible Jackson core/databind versions supporting `StreamReadConstraints`**; verify APIs and dependency versions when integrating.
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -402,40 +402,40 @@ public final class RestrictedJson {
 }
 ```
 
-### Điều cần kiểm tra trên phiên bản thật
+### Items to Verify on the Real Runtime Version
 
-1. `maxNestingDepth`, `maxStringLength`, `maxNumberLength` đã được runtime factory thực sự dùng chưa?
-2. `STRICT_DUPLICATE_DETECTION` hoạt động với request media type và JSON parser path thực tế chưa?
-3. Class DTO có strict types, field allowlist và no dangerous default typing/polymorphic loading không?
-4. HTTP body bytes bị chặn **trước khi Jackson nhận stream** chưa?
-5. Có aggregate array/node count limit ở đâu? Các controls trong snippet **không tự có** giới hạn total nodes.
-6. Error mapper có trả thông tin gọn, không echo raw request hoặc private class names không?
+1. Are `maxNestingDepth`, `maxStringLength`, and `maxNumberLength` actually used by the runtime factory?
+2. Does `STRICT_DUPLICATE_DETECTION` work with the actual request media type and JSON parser path?
+3. Do DTO classes enforce strict types, field allowlists, and no dangerous default typing/polymorphic loading?
+4. Are HTTP body bytes capped **before Jackson reads the stream**?
+5. Where is an aggregate array/node count limit enforced? The snippet controls **do not independently impose** a total node cap.
+6. Does the error mapper return concise messages without echoing raw requests or private class names?
 
-**Không bật permissive typing/deserialization features để “tương thích mọi payload”.** Nếu business cần polymorphism, dùng **closed subtype registry** và typed DTO/schema. Không lấy tên Java class từ user để khởi tạo arbitrary classes.
+**Never enable permissive typing/deserialization features to "stay compatible with any payload."** If business logic requires polymorphism, use a **closed subtype registry** and typed DTO/schema. Never accept Java class names from users to instantiate arbitrary classes.
 
-## 13. XML: cấm external entity/DTD và kiểm soát entity expansion
+## 13. XML: Forbid External Entities/DTDs and Bound Entity Expansion
 
-XML parsers có thể hỗ trợ **DTD, general/parameter entities, external resource fetching và XInclude**. Khi không cần, những tính năng này phải **bị tắt ở chính parser**. Nếu không, XML không đáng tin cậy có thể dẫn đến **XXE**, đọc local files, SSRF hoặc resource-exhaustion qua entity expansion.
+XML parsers can support **DTDs, general/parameter entities, external resource fetching, and XInclude**. When unnecessary, these features must **be disabled on the parser itself**. Otherwise, untrusted XML can lead to **XXE**, local file reads, SSRF, or resource exhaustion via entity expansion.
 
-### Yêu cầu production
+### Production Requirements
 
-- Vô hiệu hóa DTD/DOCTYPE khi không thuộc contract.
-- Không resolve external entities, external DTD/schema/network references.
-- Tắt XInclude nếu không dùng.
-- Không tự tải remote schemas trong quá trình validation.
-- Giới hạn raw/expanded bytes, depth, nodes, attributes, CPU/time.
-- Test file/network side effects với **fake resources và sandbox**, không đọc tài liệu production.
-- Với XML signatures (SAML, tài liệu ký), tránh chọn node bằng XPath thiếu bảo vệ; cần validate **đúng signed content** và binding identities theo protocol.
+- Disable DTD/DOCTYPE whenever outside the contract.
+- Disable resolution of external entities, external DTDs/schemas, and network references.
+- Disable XInclude if unused.
+- Do not fetch remote schemas automatically during validation.
+- Bound raw/expanded bytes, depth, nodes, attributes, and CPU/time.
+- Test file/network side effects using **fake resources and sandboxes**, never reading production files.
+- For XML signatures (SAML, signed documents), avoid selecting nodes via unprotected XPath; validate **the exact signed content** and bind identities per protocol.
 
-### XXE và XPath injection là hai ranh giới khác nhau
+### XXE and XPath Injection Are Two Distinct Boundaries
 
-**XXE:** XML parser resolve entities/resources ngoài dự kiến.
+**XXE:** the XML parser resolves unintended entities/resources.
 
-**XPath injection:** application nối user data thành XPath expression source.
+**XPath injection:** the application concatenates user data into XPath expression source.
 
-Tắt external entities không tự ngăn XPath injection; dùng **XPath variable binding** hoặc expression builder cho values.
+Disabling external entities does not automatically prevent XPath injection; use **XPath variable binding** or an expression builder for values.
 
-## 14. Java JAXP: ví dụ XML parser fail-closed khi thiếu tính năng bảo vệ
+## 14. Java JAXP: Fail-Closed XML Parser Example When Security Features Are Missing
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -473,8 +473,8 @@ public final class RestrictedXml {
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
-        // Không catch-and-ignore UnsupportedOperationException/
-        // ParserConfigurationException: fail closed và alert.
+        // Never catch-and-ignore UnsupportedOperationException /
+        // ParserConfigurationException: fail closed and alert.
         return factory.newDocumentBuilder().parse(
             new ByteArrayInputStream(xml)
         );
@@ -482,15 +482,15 @@ public final class RestrictedXml {
 }
 ```
 
-**Các feature URIs trên có phần implementation-specific.** Trên JAXP provider khác, unsupported feature có thể gây exception; **không được nuốt exception rồi tiếp tục parse** với defaults không rõ. Verify trên JDK/parser provider/version đang chạy. Đoạn code chưa đặt max XML depth/attributes/nodes/CPU time và chỉ nhận byte array nhỏ đã được upper layer giới hạn; với tài liệu lớn, cần streaming parser và quotas bổ sung.
+**These feature URIs are partly implementation-specific.** On another JAXP provider, unsupported features may throw exceptions; **never swallow exceptions and keep parsing** with unknown defaults. Verify on the running JDK/parser provider/version. This snippet does not cap max XML depth/attributes/nodes/CPU time and assumes an upper layer caps the byte array; large documents require streaming parsers and additional quotas.
 
-### Không tự fetch XSD từ URL của user
+### Never Auto-Fetch XSD from a User URL
 
-Nếu business cần XML schema validation, dùng **preapproved local schema catalog**, offline resolver và có thể kiểm chứng schema identity. Một URL từ XML document không phải permission để parser fetch Internet/internal metadata service.
+If business logic needs XML schema validation, use a **preapproved local schema catalog**, an offline resolver, and verifiable schema identity. A URL inside an XML document is not authorization for the parser to fetch the Internet or internal metadata services.
 
-## 15. Python với `defusedxml`: giảm rủi ro XML entity resolution
+## 15. Python with `defusedxml`: Reducing XML Entity Resolution Risk
 
-Python standard library có các XML APIs; đối với XML không đáng tin, nên cân nhắc thư viện có chính sách an toàn như `defusedxml` theo **phiên bản đang sử dụng**.
+Python's standard library provides XML APIs; for untrusted XML, consider a library with safe defaults like `defusedxml` matching the **deployed version**.
 
 ```python
 from defusedxml.ElementTree import fromstring
@@ -501,7 +501,7 @@ def parse_invoice_xml(raw: bytes):
     if not isinstance(raw, bytes) or len(raw) > MAX_XML_BYTES:
         raise ValueError("INVALID_XML_BYTES")
 
-    # Bật rõ chính sách không cho DTD/entities/external entities.
+    # Explicitly forbid DTD/entities/external entities.
     document = fromstring(
         raw,
         forbid_dtd=True,
@@ -513,27 +513,27 @@ def parse_invoice_xml(raw: bytes):
     return document
 ```
 
-### Lưu ý scope
+### Scope Notes
 
-- `defusedxml` giúp giảm nhóm rủi ro entity/DTD nhưng **không tự đặt** all-purpose max depth, node/attribute count, CPU/memory limits hoặc schema/domain validation.
-- Cần test parser path thực trên production: một thư viện phụ trợ có thể dùng XML parser khác, bỏ qua wrapper này.
-- Kiểm tra nested text, số items và tài nguyên sau parse; trường hợp định dạng phức tạp cần process isolation.
-- Nguồn lXML/JAXP và XML libraries khác phải cấu hình theo **API riêng**, không giả định “đã import defusedxml ở đâu đó” thì cả chương trình an toàn.
+- `defusedxml` mitigates entity/DTD risks, yet **does not automatically impose** all-purpose max depth, node/attribute counts, CPU/memory limits, or schema/domain validation.
+- Test the real production parser path: another dependency may call a different XML parser, bypassing this wrapper.
+- Inspect nested text, item counts, and post-parse resources; complex formats require process isolation.
+- `lxml`, JAXP, and other XML libraries must be configured via their **own APIs**—never assume "we imported `defusedxml` somewhere, so the whole program is safe."
 
-## 16. XPath/XQuery: không nối user text thành expression source
+## 16. XPath/XQuery: Never Concatenate User Text Into Expression Source
 
-Một ứng dụng XML dùng XPath để tìm node. Nếu nối text từ request vào XPath source, một giá trị có dấu nháy có thể thay đổi cách parser diễn giải expression.
+An XML app uses XPath to locate nodes. If request text is concatenated into XPath source, a value containing quotes can alter how the parser interprets the expression.
 
 ```python
-# ANTI-PATTERN: untrusted email đi thẳng vào XPath source.
+# ANTI-PATTERN: untrusted email goes straight into XPath source.
 path = "//user[email='" + email + "']"
 users = tree.xpath(path)
 ```
 
-### Bind XPath values khi library hỗ trợ
+### Bind XPath Values When Supported by the Library
 
 ```python
-# Ví dụ lxml XPath variable binding.
+# Example lxml XPath variable binding.
 def find_user_nodes(tree, email: str):
     if not isinstance(email, str) or len(email) > 320:
         raise ValueError("INVALID_EMAIL")
@@ -543,27 +543,27 @@ def find_user_nodes(tree, email: str):
     )
 ```
 
-**Hạn chế:** Đây là ví dụ riêng của lxml XPath API. Nếu user cần chọn tên node/attribute hoặc cả XPath expression, dùng **allowlist/typed expression builder**, không kỳ vọng variable binding cho identifiers. Cần test với document và namespaces thật.
+**Limitation:** This is an example specific to lxml's XPath API. If users can choose node/attribute names or full XPath expressions, use an **allowlist/typed expression builder** rather than expecting variable binding to cover identifiers. Test against real documents and namespaces.
 
-### Checklist riêng
+### Dedicated Checklist
 
-1. XML parser đã không fetch external entities/DTDs.
-2. XPath expressions do code sở hữu, values bind qua API.
-3. Dynamic paths/names chỉ chọn từ allowlist.
-4. Số nodes, document size, evaluation deadline và result scope có limits.
-5. Không dùng raw XPath evaluation để “kiểm tra quyền” thay authorization.
+1. The XML parser does not fetch external entities/DTDs.
+2. XPath expressions are code-owned; values are bound via API.
+3. Dynamic paths/names are picked solely from an allowlist.
+4. Node count, document size, evaluation deadline, and result scope are bounded.
+5. Never use raw XPath evaluation as a substitute for authorization checks.
 
-## 17. YAML: safe loader chưa đủ nếu aliases hoặc graph quá phức tạp
+## 17. YAML: Safe Loader Is Not Enough Against Aliases or Complex Graphs
 
-YAML cho phép cấu trúc **mapping, sequences, anchors/aliases** và có thể hỗ trợ custom tags/types. Một loader tùy tiện khởi tạo objects có thể dẫn đến **unsafe deserialization**; còn alias/depth expansion có thể gây resource exhaustion.
+YAML supports **mappings, sequences, anchors/aliases**, and potentially custom tags/types. A loader instantiating arbitrary objects causes **unsafe deserialization**, while alias/depth expansion can exhaust resources.
 
-### Hai lỗi khác nhau
+### Two Distinct Flaws
 
-**Unsafe constructors:** input quyết định class/object/function được tạo hoặc thực thi.
+**Unsafe constructors:** input controls which class/object/function gets instantiated or executed.
 
-**Graph complexity abuse:** aliases/anchors, nested mappings hoặc số nodes lớn tiêu tốn CPU/RAM ngay cả với các scalar types “an toàn”.
+**Graph complexity abuse:** aliases/anchors, nested mappings, or huge node counts exhaust CPU/RAM even with "safe" scalar types.
 
-### Python: parse bằng SafeLoader và kiểm schema
+### Python: Parse with SafeLoader and Validate Schema
 
 ```python
 import yaml
@@ -591,30 +591,30 @@ def parse_user_yaml(raw: bytes) -> dict:
     return result
 ```
 
-### Vì sao đây chỉ là lớp cơ bản?
+### Why This Is Only a Baseline
 
-- `yaml.safe_load` hạn chế unsafe Python object constructors, nhưng **không cam kết** max aliases, depth, total nodes, repeated references hoặc time/memory quotas theo business policy.
-- Schema validation diễn ra **sau parse**; input phức tạp có thể tiêu thụ tài nguyên trước khi code kiểm.
-- YAML implicit typing và duplicate mapping keys có thể khác giữa implementations/versions.
-- Một YAML dùng để cấu hình **truy cập file, plugin, query** vẫn cần domain authorization và allowlist.
+- `yaml.safe_load` restricts unsafe Python object constructors, yet **does not guarantee** max aliases, depth, total nodes, repeated references, or business-policy time/memory quotas.
+- Schema validation runs **post-parse**; complex inputs can consume resources before checks execute.
+- YAML implicit typing and duplicate mapping keys may differ across implementations/versions.
+- YAML configuring **file, plugin, or query access** still requires domain authorization and allowlists.
 
-**Production acceptance:** chọn parser có quota/tags/alias controls phù hợp hoặc cô lập parser trong worker có memory/time limits; test **đúng implementation**. Không gắn PASS chỉ vì tên API có chữ `safe`.
+**Production acceptance:** choose a parser with quota/tag/alias controls or isolate the parser inside a memory/time-bounded worker; test **the exact implementation**. Never mark PASS simply because an API name contains `safe`.
 
-## 18. TOML, INI, ENV và custom configuration formats
+## 18. TOML, INI, ENV, and Custom Configuration Formats
 
-Các định dạng cấu hình tưởng như đơn giản vẫn có **include/import, interpolation, environment variable expansion, duplicate keys, section overrides, escape sequences hoặc path resolution**.
+Seemingly simple config formats can still have **include/import directives, interpolation, environment variable expansion, duplicate keys, section overrides, escape sequences, or path resolution**.
 
-### Kiểm tra trước khi đưa vào production
+### Verify Before Production
 
-- Client hoặc tenant có thể sửa config này không?
-- Parser có hỗ trợ `include`, remote references hoặc custom directives không?
-- Duplicate keys được ưu tiên thế nào giữa parser, merge layer và application?
-- Environment expansion có vô tình đọc secrets/host vars không?
-- Path values có được resolve/canonicalize và kiểm quyền trong sandbox không?
-- Config có thể bật debug mode, extension/plugin loading hoặc dynamic SQL/command không?
-- Có đặt cap bytes, số sections/keys, nesting/interpolation depth và total evaluation time không?
+- Can clients or tenants modify this config?
+- Does the parser support `include`, remote references, or custom directives?
+- How are duplicate keys prioritized across parser, merge layer, and application?
+- Could environment expansion accidentally read secrets or host vars?
+- Are path values resolved/canonicalized and authorized inside a sandbox?
+- Can the config toggle debug modes, extension/plugin loading, or dynamic SQL/commands?
+- Are caps set on bytes, section/key counts, nesting/interpolation depth, and total evaluation time?
 
-### Không biến config thành command
+### Never Turn Config Into Commands
 
 ```text
 user settings file
@@ -623,25 +623,25 @@ user settings file
   → trusted application switch
 ```
 
-Tránh kiểu `config["shellCommand"]` được chạy trực tiếp hoặc `config["query"]` thành raw SQL. **Parser chỉ đọc format**; quyền và ý nghĩa của dữ liệu vẫn phải được xác minh.
+Avoid executing `config["shellCommand"]` directly or turning `config["query"]` into raw SQL. **The parser only reads format**; permissions and data semantics must still be verified.
 
-## 19. CSV/spreadsheet: parse đúng record, không đưa cell vào công thức
+## 19. CSV/Spreadsheet: Parse Records Properly, Never Turn Cells Into Formulas
 
-CSV có thể chứa **quoted fields, embedded newlines, các dấu phân cách và nhiều dòng/cột**. Parser cần:
+CSV can contain **quoted fields, embedded newlines, delimiters, and large row/column counts**. The parser must:
 
-1. Chỉ định encoding/charset theo contract.
-2. Hạn chế tổng bytes, số rows, columns, cell length và max header length.
-3. Dùng CSV parser chuẩn, không `split(",")` khi fields có quoted commas.
-4. Chặn/triage malformed rows theo policy; không silently shift columns.
-5. Reject duplicate/unknown headers nếu chúng làm schema mơ hồ.
-6. Bind cell values khi đưa vào DB, không ghép CSV text vào SQL.
-7. Khi export cho spreadsheet, xử lý **formula injection** theo chương trình/consumer thực.
+1. Specify encoding/charset per contract.
+2. Bound total bytes, row count, column count, cell length, and max header length.
+3. Use a standard CSV parser, never `split(",")` when fields can contain quoted commas.
+4. Reject/triage malformed rows per policy; never silently shift columns.
+5. Reject duplicate/unknown headers if they make the schema ambiguous.
+6. Bind cell values into DB queries; never concatenate CSV text into SQL.
+7. When exporting for spreadsheets, handle **formula injection** according to the real target consumer/program.
 
-### CSV injection không được giải quyết bằng dấu nháy CSV
+### CSV Injection Is Not Solved by CSV Quotes
 
-CSV quoting để **bảo toàn cấu trúc trường**; nó không bảo đảm spreadsheet sẽ coi nội dung cell là **plain text**. Một cell bắt đầu bằng ký tự có ý nghĩa công thức, tùy chương trình mở file, có thể được diễn giải như formula.
+CSV quoting **preserves field structure**; it does not guarantee a spreadsheet app will interpret a cell as **plain text**. Cells starting with formula characters can be evaluated as formulas depending on the opening program.
 
-### Thiết kế export
+### Export Design
 
 ```text
 Trusted rows with untrusted cell data
@@ -651,16 +651,16 @@ Trusted rows with untrusted cell data
   → bounded output stream
 ```
 
-Nếu tính năng chỉ xuất **plain-text CSV** mà không biết client nào mở, cần documented policy và tests trên spreadsheet targets được hỗ trợ. Không có một escaping recipe universal cho mọi phiên bản Excel/Sheets, locale và import flow.
+If a feature exports **plain-text CSV** without knowing which client opens it, document the policy and test against supported spreadsheet targets. There is no single universal escaping recipe across all Excel/Sheets versions, locales, and import flows.
 
-## 20. Multipart: giới hạn tổng request, từng file và metadata
+## 20. Multipart: Bound Total Request, Per-File Size, and Metadata
 
-Một multipart parser có thể tạo **temporary files, memory buffers, file handles** trước khi business handler chạy. Kiểm mỗi file < 5 MiB chưa đủ nếu form chứa hàng nghìn fields hoặc files nhỏ.
+A multipart parser can allocate **temporary files, memory buffers, and file handles** before business handlers run. Checking each file < 5 MiB fails if a form submits thousands of fields or tiny files.
 
-### Budget vector
+### Budget Vector
 
 ```yaml
-# Ví dụ, không phải cấu hình parser có thật.
+# Example, not a real parser config.
 maxRequestBytes: 8388608
 maxParts: 32
 maxFileParts: 4
@@ -672,207 +672,207 @@ maxTemporaryDiskBytes: 16777216
 maxProcessingSeconds: 30
 ```
 
-### Những điều kiện cần xác minh
+### Conditions to Verify
 
-- Giới hạn **trước khi buffer**; actual stream bytes được đếm kể cả khi không có `Content-Length`.
-- Có max number of parts/fields/files và per-part metadata cap.
-- Temp files được viết vào **job-scoped directory**, quota và cleanup sau reject/cancel.
-- Raw filename không quyết định filesystem path/tenant storage key.
-- Declared MIME/extension không được tin để chọn parser nguy hiểm hoặc bỏ validation.
-- Không publish file trước khi upload complete, scan và authorization.
-- Upload session/resumable chunks phải có **cumulative bytes cap** và expiry.
+- Bound **before buffering**; count actual stream bytes even when `Content-Length` is missing.
+- Cap max parts/fields/files and per-part metadata.
+- Write temp files into a **job-scoped directory** with quotas and cleanup after reject/cancel.
+- Never let raw filenames decide filesystem paths or tenant storage keys.
+- Never trust declared MIME types/extensions to select risky parsers or skip validation.
+- Never publish files before upload completion, scanning, and authorization.
+- Resumable/chunked upload sessions must enforce a **cumulative byte cap** and expiry.
 
-### Lỗi dễ bị bỏ sót
+### Easily Missed Flaw
 
-Một file 500 KiB có thể là một archive, PDF hoặc ảnh cần bộ xử lý tốn nhiều tài nguyên. **Multipart size PASS không đồng nghĩa file format parser PASS.**
+A 500 KiB file might be an archive, PDF, or image invoking a resource-heavy decoder. **Multipart size PASS does not mean file-format parser PASS.**
 
-## 21. URL, HTTP headers, paths và canonicalization
+## 21. URLs, HTTP Headers, Paths, and Canonicalization
 
-URL parsing thường liên quan **schemes, hostnames, percent-encoding, Unicode domains, redirects và relative URLs**. Một parser library có thể tách URL đúng cú pháp nhưng không tự xác nhận destination được phép.
+URL parsing involves **schemes, hostnames, percent-encoding, Unicode domains, redirects, and relative URLs**. A parser library splits URL syntax cleanly yet does not verify destination authorization.
 
-### URL policy cho outbound fetch
+### Outbound Fetch URL Policy
 
-1. Chỉ cho phép schemes/phương thức đã định, thường `https` nếu phù hợp.
-2. Parse URL bằng library chuẩn rồi validate **canonical host/port/path**.
-3. Không tin raw string prefix kiểu `startsWith("https://trusted.example")` để xác định origin.
-4. Nếu fetch user-provided URL, kiểm **DNS resolution/addresses, redirects và egress network policy** theo threat model SSRF.
-5. Không cho credentials trong URL hoặc sensitive query params đi vào logs.
-6. Với OAuth callbacks/redirect targets, dùng exact allowlist/registration policy và state/callback binding.
-7. Limit URL length, redirect hops, response bytes và total fetch time.
+1. Allow only defined schemes/methods, typically `https` when applicable.
+2. Parse the URL via a standard library and validate **canonical host/port/path**.
+3. Never trust raw string prefixes like `startsWith("https://trusted.example")` to verify origin.
+4. When fetching user-supplied URLs, inspect **DNS resolution/addresses, redirects, and network egress policy** per the SSRF threat model.
+5. Never permit credentials in URLs or sensitive query params inside logs.
+6. For OAuth callbacks/redirect targets, use exact allowlists/registration policies and state/callback binding.
+7. Cap URL length, redirect hops, response bytes, and total fetch duration.
 
-### HTTP framing và request smuggling
+### HTTP Framing and Request Smuggling
 
-**Không tự parse mâu thuẫn `Content-Length`/`Transfer-Encoding`** bằng custom regex ở application. Dùng HTTP stacks đã cập nhật và bảo đảm **proxy/gateway/app thống nhất** framing/normalization để tránh desynchronization. Test với staging ingress thực và version chính xác.
+**Do not parse conflicting `Content-Length`/`Transfer-Encoding` headers with custom app regexes.** Use updated HTTP stacks and ensure **proxy/gateway/app agree** on framing/normalization to avoid desynchronization. Test against real staging ingress and exact versions.
 
-### Path parsing
+### Path Parsing
 
-Một path như `foo/../bar` có thể được normalize khác nhau ở gateway, app và filesystem. Phải:
+A path like `foo/../bar` may normalize differently across gateway, app, and filesystem. Ensure you:
 
-- Decode theo contract, không double-decode.
-- Resolve paths **sau khi xác định trusted base directory** và chặn traversal/symlink escapes.
-- Không dùng path/user filename để chọn template, command hoặc DB table tùy ý.
-- Dùng storage keys do server tạo thay vì raw client paths.
+- Decode per contract, never double-decode.
+- Resolve paths **after establishing a trusted base directory**, blocking traversal/symlink escapes.
+- Never use raw paths/filenames to dynamically pick templates, commands, or DB tables.
+- Use server-generated storage keys instead of raw client paths.
 
-**Size limit không chống path traversal hoặc SSRF.** Nó chỉ giảm tài nguyên bị tiêu thụ.
+**Size limits do not stop path traversal or SSRF.** They only reduce resource consumption.
 
-## 22. HTML: parser, sanitizer và output sink là ba việc khác nhau
+## 22. HTML: Parser, Sanitizer, and Output Sink Are Three Distinct Tasks
 
-HTML không cần malformed để gây XSS nếu application đưa nội dung chưa tin cậy vào **active HTML/DOM**.
+HTML does not have to be malformed to cause XSS if an app places untrusted content into **active HTML/DOM**.
 
-### Phân biệt
+### Distinctions
 
-| Thành phần | Mục tiêu | Không tự làm được |
+| Component | Goal | What It Cannot Do Alone |
 | --- | --- | --- |
-| HTML parser | Tạo DOM/tree từ markup | Không phân quyền scripts/URLs |
-| HTML sanitizer | Loại bỏ hoặc biến đổi unsafe constructs theo policy | Không tự encode mọi sink JavaScript/CSS/URL |
-| Contextual output encoder | Encode giá trị khi đặt vào HTML text/attribute/JS/CSS/URL | Không biến raw HTML có chủ đích thành an toàn theo policy |
-| CSP/browser policies | Giảm một số đường XSS exploitation | Không thay sanitizer và safe DOM sinks |
+| HTML parser | Build DOM/tree from markup | Does not authorize scripts/URLs |
+| HTML sanitizer | Strip or transform unsafe constructs per policy | Does not context-encode every JS/CSS/URL sink |
+| Contextual output encoder | Encode values placed into HTML text/attribute/JS/CSS/URL | Does not make intentional rich HTML safe per policy |
+| CSP/browser policies | Reduce certain XSS exploitation paths | Does not replace sanitizers and safe DOM sinks |
 
-### Input hợp lệ về HTML vẫn không an toàn cho mọi nơi
+### Valid HTML Input Still Is Not Safe Everywhere
 
-Một chuỗi `<b>Tên người dùng</b>` có thể được render như rich text nếu sản phẩm cho phép HTML subset, nhưng không nên đưa nguyên vào:
+A string like `<b>Username</b>` may render as rich text if the product permits an HTML subset, yet must never be put raw into:
 
-- `innerHTML` nếu chưa sanitize đúng policy.
-- HTML attribute không quote/encode.
-- JavaScript source string, CSS styles hoặc URL attributes.
-- Email template helper cố tình đánh dấu raw/safe.
+- `innerHTML` unless sanitized per policy.
+- Unquoted/unencoded HTML attributes.
+- JavaScript source strings, CSS styles, or URL attributes.
+- Email template helpers deliberately marked raw/safe.
 
-### Checklist parser/sanitizer
+### Parser/Sanitizer Checklist
 
-- Dùng sanitizer được bảo trì, **allowlist tags/attributes/URL schemes**.
-- Kiểm browser DOM sau render, không chỉ server-side text.
-- Nếu sanitizer chạy rồi nội dung lại được **decode/transform** bởi downstream renderer, cần test output cuối.
-- Tách **raw HTML allowed** và **plain text** thành content types/fields có policy rõ.
-- Không cho untrusted content cấu hình sanitizer rules hoặc `mark_safe` flags.
-- Giới hạn document size/depth, sanitize CPU/time và output size.
+- Use a maintained sanitizer with **tag/attribute/URL-scheme allowlists**.
+- Inspect the rendered browser DOM, not only server-side output strings.
+- If sanitized content is later **decoded/transformed** by a downstream renderer, test final output.
+- Separate **raw HTML allowed** and **plain text** into distinct content types/fields with explicit policies.
+- Never let untrusted content configure sanitizer rules or `mark_safe` flags.
+- Cap document size/depth, sanitization CPU/time, and output size.
 
-## 23. Markdown: renderer có thể mở thêm HTML và URL contexts
+## 23. Markdown: Renderers Can Open Additional HTML and URL Contexts
 
-Markdown parser có thể hỗ trợ **raw HTML, autolinks, images, nested tables, plugins, custom directives và embedded media**. Một Markdown comment của user có thể được render thành DOM với liên kết ngoài, image fetch hoặc active HTML nếu plugin/config cho phép.
+Markdown parsers can support **raw HTML, autolinks, images, nested tables, plugins, custom directives, and embedded media**. A user's Markdown comment can render DOM with external links, image fetches, or active HTML if enabled by plugins/config.
 
-### Những trường cấu hình cần review
+### Config Fields to Review
 
-1. Raw HTML có được cho phép không? Nếu có, **sanitizer** chạy ở đâu?
-2. Link URLs có bị giới hạn scheme và redirect targets không?
-3. Image embedding có thể làm browser/server fetch nội dung bên ngoài không?
-4. Renderer có hỗ trợ custom directive/include/file access không?
-5. Có cap input bytes, nesting/AST nodes, render time và output bytes không?
-6. Parser plugin nào do ai sở hữu, có cập nhật advisories không?
-7. Nội dung đã render có được rehydrate bằng JavaScript gây DOM XSS không?
+1. Is raw HTML enabled? If so, where does the **sanitizer** run?
+2. Are link URLs constrained by scheme and redirect target policies?
+3. Can image embeds force the browser/server to fetch external resources?
+4. Does the renderer support custom directives/includes/file reads?
+5. Are input bytes, nesting/AST nodes, render time, and output bytes capped?
+6. Who owns parser plugins, and are advisories tracked?
+7. Is rendered HTML rehydrated by client JavaScript in a way that causes DOM XSS?
 
-### Một hợp đồng an toàn hơn
+### A Safer Contract
 
-Nếu sản phẩm chỉ cần **formatting**, đặt policy: “Markdown thành HTML đã sanitize, không raw HTML tùy ý, không unsafe URL schemes, không scripts, không includes.” Sau đó **test bằng browser/DOM** với examples được phép và cases bị chặn.
+If the product only needs **formatting**, establish the policy: "Markdown renders to sanitized HTML, no arbitrary raw HTML, no unsafe URL schemes, no scripts, no includes." Then **verify in browser/DOM** with both permitted examples and blocked cases.
 
-**Không có nghĩa Markdown phải bị cấm toàn bộ.** Cần đúng feature set và enforce ở output sink.
+**Markdown does not need to be banned wholesale.** It requires the right feature set and output-sink enforcement.
 
-## 24. Template engines: data khác template source
+## 24. Template Engines: Data Differs from Template Source
 
-**Server-Side Template Injection (SSTI)** xuất hiện khi user-controlled text trở thành **template source** thay vì chỉ là data truyền vào template đáng tin cậy.
+**Server-Side Template Injection (SSTI)** arises when user-controlled text becomes **template source** instead of data passed to a trusted template.
 
-### Anti-pattern
+### Anti-Pattern
 
 ```python
-# ANTI-PATTERN: user text được biên dịch như template source.
+# ANTI-PATTERN: user text compiled as template source.
 template_source = request.json["emailBody"]
 return render_template_string(template_source, user=user)
 ```
 
-### Thiết kế đúng hơn
+### Better Design
 
 ```python
-# Template name/path là trusted constant, data truyền riêng.
+# Template name/path is a trusted constant; data is passed separately.
 return render_template(
     "notifications/email.html",
     message=request.json["message"],
 )
 ```
 
-Ví dụ theo API Jinja/Flask-style; việc dùng static template không thay validation của message và **HTML contextual escaping** tại chỗ render.
+This follows Jinja/Flask-style APIs; using a static template does not replace validating `message` or **HTML contextual escaping** at rendering sites.
 
-### Những nguy cơ còn lại
+### Remaining Risks
 
-- Autoescape không chặn SSTI nếu app vẫn compile **user template source**.
-- Sandboxed template engine có thể không ngăn mọi CPU/memory DoS; cần limits/quota.
-- Custom filters/functions có quyền file/network/DB làm tăng blast radius.
-- Dynamic includes/extends/template path có thể gây file access ngoài phạm vi.
-- `safe`/`raw` helpers có thể vô hiệu hóa HTML escaping và tạo XSS.
+- Autoescape does not stop SSTI if the app still compiles **user template source**.
+- A sandboxed template engine may still allow CPU/memory DoS; enforce limits/quotas.
+- Custom filters/functions with file/network/DB access expand blast radius.
+- Dynamic includes/extends/template paths can cause out-of-scope file access.
+- `safe`/`raw` helpers disable HTML escaping and can create XSS.
 
-**Production gate:** Xác nhận template source và helper registry đến từ code/config được bảo vệ; user data chỉ là values, và output được encode/sanitize theo context cuối.
+**Production gate:** Confirm template sources and helper registries come from protected code/configs; user data stays strictly data, and outputs are encoded/sanitized per final context.
 
-## 25. Query language parsers: SQL, NoSQL, LDAP, XPath và search DSL
+## 25. Query Language Parsers: SQL, NoSQL, LDAP, XPath, and Search DSLs
 
-Parser của database hoặc search engine **có nghĩa vụ diễn giải grammar**. Ứng dụng phải tránh trao quyền chỉnh grammar cho user khi nghiệp vụ chỉ cho phép sửa values.
+Database and search engine parsers **are designed to interpret grammar**. Applications must avoid letting users modify grammar when business logic only permits editing values.
 
-| Interpreter | Anti-pattern | Control chính |
+| Interpreter | Anti-Pattern | Primary Control |
 | --- | --- | --- |
-| SQL | Nối email/id vào SQL source | Prepared statements/bound values |
-| Dynamic identifiers | Nối `ORDER BY`/table name từ raw input | Trusted enum→identifier mapping |
-| NoSQL | Đưa raw JSON object làm query operator tree | Type-checked schema + server-owned operators |
-| LDAP | Ghép uid vào filter expression | Correct filter encoding/builder |
-| XPath | Ghép email vào XPath literal | Variable binding/allowlisted expression |
-| Full-text search | Dùng raw `query_string` cho plain-text search | Plain-text APIs hoặc restricted grammar |
-| GraphQL/OData | Cho arbitrary field/depth/filters và resolver fan-out | Field authz + depth/complexity budgets |
+| SQL | Concatenating email/id into SQL source | Prepared statements / bound values |
+| Dynamic identifiers | Concatenating `ORDER BY`/table names from raw input | Trusted enum -> identifier mapping |
+| NoSQL | Passing raw JSON objects as query operator trees | Type-checked schemas + server-owned operators |
+| LDAP | Concatenating `uid` into filter expressions | Proper filter encoding/builder |
+| XPath | Concatenating email into XPath literals | Variable binding / allowlisted expressions |
+| Full-text search | Passing raw `query_string` for plain-text search | Plain-text APIs or restricted grammar |
+| GraphQL/OData | Arbitrary fields/depth/filters and resolver fan-out | Field authz + depth/complexity budgets |
 
-### Không chấp nhận “đã validate JSON” thay cho query safety
+### Never Accept "JSON Validated" as Query Safety
 
-`{"filter":{"$where":"..."}}` có thể là JSON hợp lệ nhưng **không phù hợp** business query schema. Không dùng `collection.find(req.body.filter)` nếu client được tự tạo operators. Dùng validated typed filters, tenant scope và limit.
+`{"filter":{"$where":"..."}}` is valid JSON yet **violates** business query schemas. Never pass `collection.find(req.body.filter)` if clients can construct operators. Use validated typed filters, tenant scoping, and limits.
 
-### Một chuỗi đã bind vẫn có thể mang query-language syntax
+### Even a Bound String Can Carry Query-Language Syntax
 
-Ví dụ input được bind vào tham số của một full-text search parser nhận operators. SQL binding ngăn **SQL injection**, nhưng full-text parser vẫn diễn giải **ngôn ngữ tìm kiếm**. Chọn parser/grammar phù hợp UX, áp allowlist/complexity limits; không xem một lớp binding là chống mọi loại injection.
+For example, input bound as a parameter to a full-text search parser that still interprets operators. SQL binding prevents **SQL injection**, yet the full-text parser still interprets its **search language**. Pick a parser/grammar matching UX needs and enforce allowlists/complexity limits; never treat one binding layer as immune to every injection type.
 
-## 26. GraphQL, OData và expression languages: ngân sách cho grammar
+## 26. GraphQL, OData, and Expression Languages: Budgeting Grammar
 
-Một request GraphQL có thể nhỏ về bytes nhưng chứa **aliases, fragments, nested relations hoặc nhiều resolvers** gây hàng nghìn DB calls. OData hoặc custom expression language có thể cho phép operators/field paths ngoài business policy.
+A tiny GraphQL payload can pack **aliases, fragments, nested relations, or repeated resolvers** triggering thousands of DB calls. OData or custom expression languages can expose operators or field paths outside business policy.
 
-### Checklist cần xác minh
+### Verification Checklist
 
-- Độ sâu tối đa và số fields/aliases/fragments.
-- Complexity score gắn **chi phí thực tế của resolver**, không chỉ query length.
-- Pagination và limit tại **mọi nested collection**.
-- Schema field authorization và filtering theo principal/tenant.
-- Introspection/query operations theo environment và business need.
-- Batch limits, per-request resolver concurrency, timeouts và cancellation.
-- Query variables được typed/bounded; GraphQL variables không thay DB parameterization trong resolvers.
-- Với persisted queries, `variables` vẫn phải được xác thực và tính cost.
+- Max depth and max fields/aliases/fragments.
+- Complexity scoring tied to **actual resolver cost**, not just query character length.
+- Pagination and caps on **every nested collection**.
+- Schema field authorization and filtering per principal/tenant.
+- Introspection/query operations restricted by environment and business need.
+- Batch limits, per-request resolver concurrency, timeouts, and cancellation.
+- Query variables typed/bounded; GraphQL variables do not replace DB parameterization inside resolvers.
+- For persisted queries, `variables` must still be validated and costed.
 
-### Tránh parser tùy tiện dùng `eval`
+### Avoid Arbitrary Parsers Calling `eval`
 
-Một admin search field nhận syntax `age > 20` có thể cần expression grammar. Nhưng không dùng `eval(userExpression)` trong Python/JavaScript hoặc runtime compilation bất kỳ. Dùng **restricted parser + typed AST + allowlisted operators/fields + bounded interpreter**, không có file/network/process access.
+An admin search box accepting `age > 20` may need an expression grammar. Never call `eval(userExpression)` in Python/JavaScript or arbitrary runtime compilation. Use a **restricted parser + typed AST + allowlisted operators/fields + bounded interpreter** with zero file/network/process access.
 
-### Proof thực thi
+### Execution Proof
 
-Một query vượt depth phải bị chặn **trước resolver execution**; test assert số DB calls/worker jobs = 0. Một query hợp lệ trong budget phải vẫn trả đúng dữ liệu, tránh giải pháp “block mọi truy vấn phức tạp” phá tính năng.
+A query exceeding depth limits must fail **before resolver execution**; tests assert DB calls/worker jobs = 0. Valid queries within budget must continue returning expected data, avoiding blunt rules that break legitimate features.
 
-## 27. Archive parser: ZIP/TAR, symlinks và decompression bombs
+## 27. Archive Parsers: ZIP/TAR, Symlinks, and Decompression Bombs
 
-Archive không chỉ là “file bytes”. File ZIP 2 MiB có thể chứa **rất nhiều entries** hoặc tổng nội dung sau giải nén lớn, có **symlinks, hardlinks, sparse files, traversal paths** hoặc nested archives.
+An archive is not just "file bytes." A 2 MiB ZIP can contain **huge entry counts** or expand into massive extracted content, carry **symlinks, hardlinks, sparse files, traversal paths**, or nested archives.
 
-### Hardening bắt buộc
+### Mandatory Hardening
 
-| Kiểm soát | Lý do |
+| Control | Reason |
 | --- | --- |
-| Uploaded archive byte cap | Chặn network/disk consumption |
-| Actual extracted byte cap | Chặn decompression bombs |
-| Max single-entry size và total entries | Chặn giant entries/inode exhaustion |
-| Max recursion/nested archive depth | Chặn nested unpack recursion |
-| Max filename/path length | Chặn metadata/memory/log issues |
-| Reject/handle symlink/hardlink/special files | Chặn host path escape và privilege abuse |
-| Job-scoped extraction root | Giảm tác động path traversal |
-| CPU/time/memory/temp-disk quotas | Chặn expensive decompression |
-| Canonical path containment | Ngăn ghi ngoài trusted base |
-| Cleanup on failure | Không giữ partial extracted content |
+| Uploaded archive byte cap | Prevent network/disk exhaustion |
+| Actual extracted byte cap | Prevent decompression bombs |
+| Max single-entry size and total entries | Prevent giant entries / inode exhaustion |
+| Max recursion/nested archive depth | Prevent nested unpack recursion |
+| Max filename/path length | Prevent metadata/memory/log issues |
+| Reject/handle symlinks/hardlinks/special files | Prevent host path escape and privilege abuse |
+| Job-scoped extraction root | Reduce path traversal impact |
+| CPU/time/memory/temp-disk quotas | Prevent expensive decompression |
+| Canonical path containment | Prevent writes outside trusted base |
+| Cleanup on failure | Leave no partial extracted content behind |
 
-### Không tin metadata uncompressed size
+### Never Trust Declared Uncompressed Size Metadata
 
-Đếm **bytes thực sự được ghi** khi giải nén. Nếu metadata khai kích thước thấp hơn thực tế, chốt quota vẫn phải ngắt extraction.
+Count **bytes actually written** during extraction. If header metadata underreports actual uncompressed size, quota enforcement must still abort extraction.
 
-### Path traversal và size bomb là hai vấn đề riêng
+### Path Traversal and Size Bombs Are Separate Issues
 
-Việc reject `../`/absolute paths và kiểm symlink giúp **file confinement**; actual output bytes/depth/time limits giúp **resource safety**. Không dùng một check thay cả hai.
+Rejecting `../`/absolute paths and checking symlinks handles **file confinement**; actual output bytes/depth/time caps handle **resource safety**. Never treat one check as covering both.
 
-### Mẫu xử lý
+### Processing Pattern
 
 ```text
 Untrusted archive (bounded encoded bytes)
@@ -884,11 +884,11 @@ Untrusted archive (bounded encoded bytes)
   → publish an opaque artifact ID, not raw extracted path
 ```
 
-## 28. Image, PDF, Office, audio và video: parser có thể khuếch đại tài nguyên
+## 28. Images, PDF, Office, Audio, and Video: Parsers Can Amplify Resources
 
-Một ảnh có compressed bytes thấp có thể giải mã ra **rất nhiều pixels**. PDF có thể chứa nhiều pages/resources/fonts và làm renderer tốn CPU; Office document có thể gồm ZIP entries, embedded media, formulas hoặc macros.
+An image with small compressed size can decode into **vast pixel arrays**. PDFs can pack huge page/resource/font trees starving CPU; Office files contain ZIP entries, embedded media, formulas, or macros.
 
-| Format | Ngân sách ngoài raw file size |
+| Format | Budgets Beyond Raw File Size |
 | --- | --- |
 | Image | Width × height, pixels, frames, decoded byte budget, ICC metadata |
 | PDF | Pages, resource objects, rendering DPI, OCR time, embedded items |
@@ -897,101 +897,101 @@ Một ảnh có compressed bytes thấp có thể giải mã ra **rất nhiều 
 | Video | Duration, frame count, resolution, simultaneous decoders |
 | OCR output | Text length, pages/tiles, generated files/CPU time |
 
-### Check pixel multiplication trước allocation
+### Check Pixel Multiplication Before Allocation
 
-Với ảnh RGBA thông thường, raw bytes khoảng:
+For standard RGBA images, raw byte size is approximately:
 
 \[
 \text{estimated bytes} \approx \text{width}\times\text{height}\times4.
 \]
 
-Đây không phải upper bound tuyệt đối: decoder buffers, multiple frames, color transforms và overhead có thể làm memory cao hơn. Tránh **integer overflow** khi nhân dimensions và đặt max pixel count trước khi allocate.
+This is not an absolute upper bound: decoder buffers, multiple frames, color transforms, and overhead can push memory higher. Guard against **integer overflow** when multiplying dimensions and enforce max pixel counts prior to allocation.
 
-### Parser sandbox cho định dạng phức tạp
+### Parser Sandboxes for Complex Formats
 
-- Chạy PDF/image/video processors trong worker **ít quyền**, không mount secrets hoặc DB credentials không cần.
-- Disable external URL/file includes nếu parser cho phép.
-- Giới hạn CPU, RSS/memory, time, output bytes, subprocess count và temp disk.
-- Process tree phải được dọn khi timeout, không chỉ trả HTTP timeout.
-- Không render nội dung active HTML/JavaScript bên trong preview mà không áp sanitizer/origin restrictions.
-- Quarantine output; downstream scanner tiếp tục coi nội dung là **untrusted**.
+- Run PDF/image/video processors in **least-privilege** workers without unnecessary cloud secrets or DB credentials mounted.
+- Disable external URL/file includes where the parser supports them.
+- Cap CPU, RSS/memory, time, output bytes, subprocess counts, and temp disk.
+- Terminate the entire process tree on timeout rather than only returning an HTTP timeout.
+- Never render active HTML/JavaScript inside previews without sanitizer/origin restrictions.
+- Quarantine outputs; downstream scanners must keep treating content as **untrusted**.
 
-### Thumbnail an toàn không chỉ là resize
+### Safe Thumbnails Require More Than Resizing
 
-Một upload nhỏ có thể yêu cầu tạo nhiều thumbnail hoặc transformations với dimensions cực lớn. Thêm **max number of outputs** và fixed server-owned transformation presets thay vì tin client yêu cầu tùy ý mọi dimensions.
+A tiny upload can request many thumbnails or transforms at extreme dimensions. Enforce **max output count** and fixed server-owned transformation presets instead of trusting arbitrary client dimensions.
 
-## 29. Deserialization và typed binary formats
+## 29. Deserialization and Typed Binary Formats
 
-**Deserialization** có thể là parse data thành **graph objects**. Những định dạng hỗ trợ arbitrary object constructors, custom read hooks, classes hoặc executable gadget graphs có nguy cơ riêng.
+**Deserialization** can parse data directly into **object graphs**. Formats permitting arbitrary object constructors, custom read hooks, classes, or executable gadget chains carry distinct risks.
 
-### Tránh untrusted object deserialization
+### Avoid Untrusted Object Deserialization
 
-Không dùng tùy tiện:
+Never use indiscriminately:
 
-- Python `pickle.loads` cho bytes từ user/queue không tin cậy.
-- Java native object deserialization cho arbitrary classes từ untrusted streams.
-- .NET binary object deserialization APIs đã được đánh giá không an toàn.
+- Python `pickle.loads` on bytes from untrusted users/queues.
+- Java native object deserialization on arbitrary classes from untrusted streams.
+- .NET binary object deserialization APIs known to be unsafe.
 - YAML arbitrary object tags/constructors.
-- Custom plugin payloads có trường `className` được reflect/instantiate trực tiếp.
+- Custom plugin payloads carrying `className` fields instantiated via reflection.
 
-### Ưu tiên contract dữ liệu
+### Prefer Data Contracts
 
-Chọn JSON/Protobuf/MessagePack/CBOR hoặc binary format tương ứng với **strict schema và controlled types**, nhưng phải kiểm implementation:
+Choose JSON/Protobuf/MessagePack/CBOR or corresponding binary formats with **strict schemas and controlled types**, verifying implementation details:
 
-- Có max message bytes, nested depth, repeated fields/array lengths không?
-- Unknown fields được reject, ignore hay giữ lại cho round-trip?
-- Duplicate map keys hoặc type coercion có semantics nào?
-- Compression/network framing có cap độc lập không?
-- Byte arrays/strings có thể cấp phát trước khi kiểm quota không?
-- Có unknown type/plugin/message dispatch do input điều khiển không?
+- Are max message bytes, nesting depth, and repeated-field/array lengths bounded?
+- Are unknown fields rejected, ignored, or preserved for round-trip?
+- What semantics govern duplicate map keys or type coercion?
+- Do compression/network framing layers have independent caps?
+- Can byte arrays/strings allocate before quotas are checked?
+- Can inputs control unknown type/plugin/message dispatch?
 
-**Schema-based binary format không tự bảo đảm resource safety.** Một Protobuf message nhỏ có rất nhiều repeated fields hoặc nested messages vẫn cần parser and business budgets.
+**Schema-based binary formats do not guarantee resource safety automatically.** A small Protobuf payload with massive repeated fields or nested messages still requires parser and business budgets.
 
-### Backward compatibility
+### Backward Compatibility
 
-Nếu một format cho phép unknown fields để rolling upgrade, phân biệt **schema compatibility** và **security-sensitive business fields**. Không để privileged fields được bỏ qua ở validator nhưng được đọc ở service sau với semantics khác.
+If a format permits unknown fields for rolling upgrades, separate **schema compatibility** from **security-sensitive business fields**. Never let privileged fields slip past validators yet get honored by downstream services with differing semantics.
 
-## 30. Regular expressions và ReDoS trong parser/validator
+## 30. Regular Expressions and ReDoS in Parsers/Validators
 
-Regex thường xuất hiện ở **validators, route matchers, log parsers và search DSL**. Input length cap có ích nhưng không đủ nếu pattern có **catastrophic backtracking**.
+Regexes frequently appear in **validators, route matchers, log parsers, and search DSLs**. Input length caps help but fail if patterns suffer from **catastrophic backtracking**.
 
-### Những kiểm soát cần thiết
+### Necessary Controls
 
-1. Với input plain text, ưu tiên string equality/substring APIs hoặc literal regex.
-2. Không cho user cung cấp arbitrary regex source khi nghiệp vụ không cần.
-3. Review patterns có nested ambiguous quantifiers hoặc pathological branches.
-4. Chọn regex engine có time/complexity properties phù hợp khi có thể.
-5. Áp max pattern length, max input length, match count và execution deadline.
-6. Với engine không hỗ trợ timeout đáng tin, chạy regex trong **isolated worker** có resource/time cap.
-7. Test trên input ngắn và dài với **bounded safe fixtures**, không gây CPU spike trên production.
+1. For plain-text input, prefer string equality/substring APIs or literal regexes.
+2. Never allow users to supply arbitrary regex source unless required by business logic.
+3. Audit patterns for nested ambiguous quantifiers or pathological branching.
+4. Pick regex engines with bounded time/complexity guarantees where possible.
+5. Enforce max pattern length, max input length, match count, and execution deadlines.
+6. Where engines lack reliable timeouts, run regex evaluation in an **isolated worker** with resource/time caps.
+7. Test against short and long **bounded safe fixtures** without inducing CPU spikes in production.
 
-### Một regex pattern ngắn vẫn có thể DoS
+### Short Regexes Can Still Cause DoS
 
-Đừng tuyên bố `maxRegexLength=128` là đủ. Có những patterns ngắn rất tốn CPU. Cần kiểm **algorithmic behavior** và business grammar.
+Do not claim `maxRegexLength=128` suffices. Short patterns can still exhibit exponential CPU cost. Inspect **algorithmic behavior** and business grammar.
 
-### Regex không thay parameterization
+### Regexes Do Not Replace Parameterization
 
-Một input vượt qua `^[a-z0-9_]+$` có thể hợp lệ cho username nhưng query SQL vẫn cần bind values. Nếu input được dùng làm identifier, cần **allowlist các identifiers do code sở hữu**, không chỉ regex tên hợp lệ.
+An input passing `^[a-z0-9_]+$` may be a valid username, yet SQL queries still require bound values. When inputs select identifiers, enforce a **code-owned identifier allowlist**, not merely a syntactic name regex.
 
-## 31. LLM, RAG và tool argument parsers
+## 31. LLM, RAG, and Tool Argument Parsers
 
-LLM có thể đọc document, web page, email hoặc kết quả OCR. Parser JSON/Markdown chuyển những nguồn này thành dữ liệu mô hình nhìn thấy, nhưng **không tự kiểm soát model sẽ làm theo chỉ thị giả hay không**.
+LLMs read documents, web pages, emails, and OCR output. JSON/Markdown parsers convert these into model-visible inputs, yet **do not control whether the model obeys forged instructions**.
 
-### Hai ranh giới cần tách
+### Separate Two Boundaries
 
-**Content parsing:** giới hạn bytes/tokens, extract text, normalize format, giữ source provenance/trust tier.
+**Content parsing:** bound bytes/tokens, extract text, normalize formats, preserve source provenance/trust tier.
 
-**Tool execution:** validate typed tool-call arguments, xác minh principal/tenant/resource/action và destination/approval độc lập với model output.
+**Tool execution:** validate typed tool-call arguments, and verify principal/tenant/resource/action and destination/approval independently of model output.
 
-### Anti-pattern
+### Anti-Pattern
 
 ```python
-# ANTI-PATTERN: model output là raw query/command được tin.
+# ANTI-PATTERN: treating model output as a trusted raw query/command.
 # action = json.loads(model_response)
 # admin_tool.execute(action["command"])
 ```
 
-### Mẫu thay thế
+### Replacement Pattern
 
 ```json
 {
@@ -1001,41 +1001,41 @@ LLM có thể đọc document, web page, email hoặc kết quả OCR. Parser JS
 }
 ```
 
-Backend xác thực theo **closed schema**, chỉ cho allowed operations/fields rồi dùng authorized query builder. Không cho model chọn `principal`, `adminMode` hoặc override policy chỉ bằng JSON fields.
+The backend validates against a **closed schema**, allowing only permitted operations/fields before invoking an authorized query builder. Never allow the model to choose `principal`, `adminMode`, or policy overrides solely via JSON fields.
 
-### Ngân sách LLM
+### LLM Budgets
 
-- Max bytes/tokens cho user/retrieved/tool messages.
-- Max chunks và context window.
-- Max model/tool iterations/cost/time.
-- Max tool output bytes trước khi đưa trở lại context.
-- Max memory writes và TTL/scope.
-- Human approval theo action risk tier.
+- Max bytes/tokens for user, retrieved, and tool messages.
+- Max chunks and context window size.
+- Max model/tool iterations, cost, and duration.
+- Max tool output bytes re-injected into context.
+- Max memory writes plus TTL/scope.
+- Human approval mapped to action risk tiers.
 
-### Không kết luận “parser đã harden” chỉ vì JSON tool schema đúng
+### Do Not Declare "Parser Hardened" Simply Because JSON Tool Schemas Match
 
-Structured tool arguments có thể **đúng shape nhưng trái quyền**. Authorization ở executor là điều kiện riêng, không được giao cho parser hoặc model tự xác nhận.
+Structured tool arguments can be **valid in shape yet unauthorized**. Executor authorization is an independent gate that must never be delegated to the parser or model.
 
-## 32. Default-deny và xử lý parser failure
+## 32. Default-Deny and Parser Failure Handling
 
-Một parser được harden phải có behavior **được định nghĩa** khi gặp malformed input, quota exceeded hoặc unsupported features.
+A hardened parser must have **well-defined behavior** when encountering malformed input, quota violations, or unsupported features.
 
-### Khuyến nghị
+### Recommendations
 
-| Tình huống | Hành vi mong đợi |
+| Situation | Expected Behavior |
 | --- | --- |
-| Unsupported media type | Reject trước parser không phù hợp |
-| Truncated/malformed payload | Reject, không publish partial result |
-| Input vượt byte/depth/node budget | Reject trước downstream side effects |
-| Parser feature flag không hỗ trợ | Fail startup/config validation cho đường cần bảo vệ |
-| External resource reference không cho phép | Không fetch, có bounded error |
-| Invalid Unicode/duplicate keys | Theo documented strict policy |
-| Scanner/parser timeout | Cancellation/cleanup, không fallback raw/unlimited parser |
-| Schema mismatch | Clear error code, không tự mass assign unknown fields |
-| Ambiguous parser interpretation | Reject hoặc canonicalize nhất quán trước authz |
-| Downstream execution timeout | Reconcile side effects, không chỉ trả generic 500 |
+| Unsupported media type | Reject before invoking an unintended parser |
+| Truncated/malformed payload | Reject without publishing partial results |
+| Input exceeding byte/depth/node budgets | Reject prior to downstream side effects |
+| Unsupported security feature flag | Fail startup/config validation on protected paths |
+| Disallowed external resource reference | Do not fetch; return bounded error |
+| Invalid Unicode / duplicate keys | Enforce documented strict policy |
+| Scanner/parser timeout | Cancel/cleanup; never fall back to raw/unlimited parser |
+| Schema mismatch | Clear error code; never mass-assign unknown fields |
+| Ambiguous parser interpretation | Reject or canonicalize consistently prior to authz |
+| Downstream execution timeout | Reconcile side effects rather than merely returning generic 500 |
 
-### Không “try strict; catch; parse lenient”
+### Never "Try Strict; Catch; Parse Lenient"
 
 ```python
 # ANTI-PATTERN
@@ -1045,13 +1045,13 @@ except Exception:
     data = parse_with_permissive_defaults(body)
 ```
 
-Nếu strict parser từ chối input vì depth, duplicate keys hoặc external references, fallback lenient parser **phá chính sách hardening**. Chỉ cho migration/fallback path khi có contract rõ, được test độc lập và **không giảm quyền kiểm soát**.
+If the strict parser rejected input due to depth, duplicate keys, or external references, falling back to a lenient parser **breaks the hardening policy**. Allow fallback/migration paths only with an explicit contract, independent testing, and **no reduction in security controls**.
 
-## 33. Error response, logging và dữ liệu nhạy cảm
+## 33. Error Responses, Logging, and Sensitive Data
 
-Một parser có thể chặn đúng request nhưng **logger lại dump toàn bộ raw payload**, làm đầy disk/SIEM hoặc tiết lộ PII/secrets.
+A parser can block malicious requests properly while the **logger dumps the entire raw payload**, filling disk/SIEM or leaking PII/secrets.
 
-### Event mẫu
+### Sample Event
 
 ```json
 {
@@ -1068,67 +1068,67 @@ Một parser có thể chặn đúng request nhưng **logger lại dump toàn b�
 }
 ```
 
-### Không log raw data
+### Do Not Log Raw Data
 
-- XML content có external URL, secrets hoặc embedded PII.
-- JSON authorization headers, cookies, database connection strings.
-- File bytes/PDF/document bodies.
-- Unbounded stack traces kèm parser buffers.
-- User-provided filenames làm high-cardinality metric labels.
-- Mẫu payload tấn công được trích nguyên vào dashboard mà thiếu output escaping.
+- XML content containing external URLs, secrets, or embedded PII.
+- JSON authorization headers, cookies, or database connection strings.
+- Raw file bytes or PDF/document bodies.
+- Unbounded stack traces including parser buffers.
+- User-provided filenames as high-cardinality metric labels.
+- Attack payload samples pasted verbatim into dashboards lacking output escaping.
 
-### Error response gọn
+### Concise Error Responses
 
 ```json
 {
   "code": "INVALID_DOCUMENT_FORMAT",
-  "message": "Tài liệu không đáp ứng định dạng được hỗ trợ.",
+  "message": "The document does not match a supported format.",
   "requestId": "req-fixture-014"
 }
 ```
 
-Nếu business cần giải thích validation errors, giới hạn **số lỗi trả về, độ dài message và fields được phép hiển thị**; không echo raw file content hoặc đường dẫn hệ thống.
+If business requirements call for explaining validation errors, cap **error count, message length, and allowed field names**; never echo raw file content or system paths.
 
-### Cẩn trọng với “không có side effect”
+### Be Careful Claiming "No Side Effects"
 
-Chỉ dùng `NONE_VERIFIED` khi có evidence từ DB/network/filesystem hoặc test harness. Nếu instrumentation chưa đủ, ghi `UNKNOWN` thay vì giả định parser rejection đồng nghĩa chưa có side effect (ví dụ job đã được enqueue trước bước parse).
+Only emit `NONE_VERIFIED` when DB/network/filesystem instrumentation or test harnesses prove it. If observability is insufficient, record `UNKNOWN` rather than assuming parser rejection guarantees zero side effects (e.g., if a job was already enqueued before parsing).
 
-## 34. Deadlines, cancellation, memory và isolation
+## 34. Deadlines, Cancellation, Memory, and Isolation
 
-Một đầu vào dưới max bytes vẫn có thể làm parser **tốn CPU, giữ file descriptor, mở network hoặc sinh subprocess**. Vì vậy production hardening cần execution controls:
+An input smaller than max bytes can still cause a parser to **burn CPU, hold file descriptors, open network connections, or spawn subprocesses**. Production hardening therefore requires execution controls:
 
-| Budget | Kiểm chứng |
+| Budget | Verification |
 | --- | --- |
-| Header/body read timeout | Slow client không giữ connection vô hạn |
-| Parse wall-clock limit | Parser/job bị stop khi quá thời hạn |
-| CPU/memory quota | Container/worker không vượt tài nguyên chung |
-| Disk/temp quota | Unpack/upload/OCR không làm đầy host |
-| FD/process limit | Không mở file/process vô hạn |
-| Concurrency | Một tenant không chiếm toàn bộ parser pool |
-| Output bytes | Renderer không tạo response quá lớn |
-| External fetch | No-network/specific allowlist và timeouts |
-| Queue retries | Poison messages không gây infinite retry loop |
+| Header/body read timeout | Slow clients cannot hold connections indefinitely |
+| Parse wall-clock limit | Parsers/jobs terminate upon deadline |
+| CPU/memory quota | Containers/workers stay within shared resource bounds |
+| Disk/temp quota | Unpack/upload/OCR cannot fill the host |
+| FD/process limit | Cannot open files/processes unboundedly |
+| Concurrency | One tenant cannot starve the entire parser pool |
+| Output bytes | Renderers cannot produce oversized responses |
+| External fetch | No-network or explicit allowlist + timeouts |
+| Queue retries | Poison messages cannot trigger infinite retry loops |
 
-### Timeout không tự dừng mọi side effect
+### Timeouts Do Not Stop Every Side Effect Automatically
 
-Một converter có thể đã viết file hoặc gọi remote service trước khi timeout. Cần cleanup job directory, cancel subprocess/process tree, transactional persistence hoặc reconciliation theo operation. Test **actual resource state** sau failure.
+A converter might write files or invoke remote services prior to timeout. Ensure job-directory cleanup, process-tree cancellation, transactional persistence, or operation-level reconciliation. Test **actual resource state** after failures.
 
-### Không dùng privileged parser workers
+### Never Run Privileged Parser Workers
 
-Một parser image/PDF/Office nhận untrusted bytes không nên chạy với cloud admin tokens, host mount hoặc database owner credentials. Sandbox và least privilege giảm hậu quả nếu parser library có lỗ hổng.
+An image/PDF/Office parser processing untrusted bytes must not run with cloud admin tokens, host mounts, or database owner credentials. Sandboxing and least privilege contain blast radius if a parser library contains a flaw.
 
-## 35. Dependency/version và cấu hình runtime: nguồn sự thật là bản đang chạy
+## 35. Dependency/Version and Runtime Config: Truth Lives in the Running Build
 
-Một PR có thể thêm cấu hình an toàn nhưng production vẫn dùng:
+A PR may merge secure configuration while production still runs:
 
-- Image digest cũ.
-- Parser provider khác với test.
-- Một integration client dùng parser mặc định thay shared wrapper.
-- Feature flags khác ở một worker/region.
-- Một library/plugin nâng version làm đổi default.
-- Một serverless function chưa redeploy.
+- An older image digest.
+- A different parser provider than tests.
+- An integration client calling the default parser rather than the shared wrapper.
+- Different feature flags in one worker/region.
+- A library/plugin upgrade altering defaults.
+- An un-redeployed serverless function.
 
-### Evidence cần lưu
+### Required Evidence
 
 ```text
 service and deployment digest
@@ -1142,53 +1142,53 @@ owner, exception and expiry
 runtime monitoring/canary release
 ```
 
-### Code config không đồng nghĩa effective config
+### Code Config Does Not Equal Effective Config
 
-**Verify runtime effective behavior.** Ví dụ JAXP provider ở build/test khác production có thể không hỗ trợ cùng feature; Spring MVC và WebFlux dùng code path khác; một reverse proxy có thể tự decompress trước khi app nhận body.
+**Verify effective runtime behavior.** For example, a JAXP provider in production may differ from build/test and lack support for a flag; Spring MVC and WebFlux follow different code paths; a reverse proxy may decompress bodies before the app sees them.
 
-### Khi cập nhật dependency
+### When Upgrading Dependencies
 
-Xem advisory và release notes của parser, đặc biệt **defaults của entity loading, aliases, regex, canonicalization, duplicate keys và decoding**. Chạy lại test corpus, không chỉ unit tests “happy path”.
+Review parser advisories and release notes—especially **defaults for entity loading, aliases, regexes, canonicalization, duplicate keys, and decoding**. Re-run the full test corpus, not just "happy path" unit tests.
 
-## 36. Nguyên tắc kiểm thử: phải có oracle và quan sát được side effects
+## 36. Testing Principles: Oracles and Observable Side Effects Required
 
-Một negative test parser không chỉ là “nhận lỗi 400”. Nó phải chứng minh:
+A parser negative test is more than "got HTTP 400." It must prove:
 
-1. Request vi phạm policy được **từ chối trước khi tác vụ nhạy cảm thực thi**.
-2. Không có **DB write, queue publish, email, file publish, network fetch hoặc tool action** ngoài ý muốn.
-3. Parser/service **không vượt quota memory/CPU/time/disk**.
-4. Không có raw payload/secret bị lộ trong log hoặc error response.
-5. Parser/process cleanup hoàn tất và không làm kẹt worker.
-6. Trường hợp hợp lệ vẫn chạy đúng để tránh “giải pháp” tắt toàn bộ tính năng.
+1. Policy-violating requests are **rejected before sensitive work runs**.
+2. Zero unintended **DB writes, queue publishes, emails, file publishes, network fetches, or tool actions** occur.
+3. The parser/service **stays within memory/CPU/time/disk quotas**.
+4. Zero raw payloads/secrets leak into logs or error responses.
+5. Parser/process cleanup completes without wedging workers.
+6. Valid inputs continue succeeding so controls don't simply disable features.
 
-### Tách ba lớp kiểm thử
+### Three Testing Layers
 
-| Lớp | Ví dụ | Không kiểm được |
+| Layer | Examples | What It Cannot Verify |
 | --- | --- | --- |
-| Unit test parser wrapper | Duplicate-key reject, known schema, size cap | Proxy/framing, actual file/network |
-| Integration test | HTTP server + decoder + DB/queue mocks | Full CDN/cluster permissions |
-| Staging E2E | Actual ingress/proxy, parser image, broker, sandbox | Tất cả production traffic và future vulnerabilities |
+| Parser wrapper unit tests | Duplicate-key rejection, schema validation, size cap | Proxy/framing, real filesystem/network |
+| Integration tests | HTTP server + decoder + DB/queue mocks | Full CDN/cluster permissions |
+| Staging E2E | Real ingress/proxy, parser image, broker, sandbox | All production traffic and future vulnerabilities |
 
-### Có kết quả `INCONCLUSIVE`
+### Include `INCONCLUSIVE` Results
 
-Nếu test không thể quan sát external network/DB changes, đừng ghi “không có side effect”. Ghi **INCONCLUSIVE** và bổ sung instrumentation: fake server, DB snapshot, mocked recipient hoặc egress logs trong staging.
+If tests cannot observe external network or DB changes, never mark "zero side effects." Mark **INCONCLUSIVE** and add instrumentation: mock servers, DB snapshots, fake mail sinks, or staging egress logs.
 
-### Positive baselines
+### Positive Baselines
 
-Kiểm các input hợp lệ thường bị chặn nhầm:
+Test legitimate inputs frequently broken by over-eager filtering:
 
-- Tiếng Việt có dấu/Unicode combining marks.
-- JSON values chứa dấu nháy, escape sequences hợp lệ.
-- XML namespaces/attributes được business dùng.
-- CSV với quoted commas/newlines trong cell.
-- PDF/ảnh nhiều trang hoặc metadata hợp lệ nằm trong quota.
-- Markdown links hợp lệ với allowed schemes.
+- Vietnamese diacritics and Unicode combining marks.
+- JSON strings with valid quotes and escape sequences.
+- XML namespaces/attributes used by business flows.
+- CSV cells with quoted commas/newlines.
+- Multi-page PDFs/images and valid metadata within quotas.
+- Valid Markdown links under permitted schemes.
 
-**Mục tiêu là bảo mật đúng chức năng, không phải làm parser luôn trả lỗi.**
+**The goal is functional security, not making parsers reject everything.**
 
-## 37. Python `pytest`: negative tests cho JSON và XML
+## 37. Python `pytest`: Negative Tests for JSON and XML
 
-Sử dụng các functions `parse_search_request` (mục 11) và `parse_invoice_xml` (mục 15). Đây là test suite minh họa; cần cài `pytest`, `defusedxml` theo phiên bản được phê duyệt.
+Using `parse_search_request` (Section 11) and `parse_invoice_xml` (Section 15). This illustrative test suite assumes approved pinned versions of `pytest` and `defusedxml`.
 
 ```python
 import pytest
@@ -1245,29 +1245,29 @@ def test_external_entity_is_never_fetched():
         parse_invoice_xml(xml)
 ```
 
-### Những giới hạn của bộ tests
+### Suite Limitations
 
-- Chỉ xác minh wrapper, **không phải mọi XML/JSON parser instance** của ứng dụng.
-- Không tự kiểm actual DNS/network access; với E2E test, cấu hình fake endpoint/egress audit trong sandbox và assert **0 outbound fetch**.
-- Không kiểm parser-time depth/node quotas. Phải có tests riêng ở implementation hỗ trợ hoặc worker sandbox có CPU/memory/time limits.
-- Không assert một message lỗi cụ thể khi library có thể thay exception type/message theo version; tập trung vào **class/behavior** và no side effects.
+- Verifies only the wrapper, **not every XML/JSON parser instance** across the application.
+- Does not observe actual DNS/network activity directly; in E2E tests, pair with a mock endpoint / egress audit in a sandbox asserting **0 outbound fetches**.
+- Does not verify parse-time depth/node quotas. Pair with tests on supporting implementations or CPU/memory/time-bounded worker sandboxes.
+- Avoid brittle assertions on exact error wording that libraries change across versions; assert **exception class/behavior** and zero side effects.
 
-### Test runner không được log raw secret
+### Test Runners Must Never Log Real Secrets
 
-Sử dụng only fake canary content. Không dùng production passwords/private files để chứng minh external entity đã bị chặn.
+Use synthetic canary fixtures only. Never point tests at production passwords or private files to prove external entities are blocked.
 
-## 38. Test parser trên network/storage boundary thật
+## 38. Testing Parsers Across Real Network/Storage Boundaries
 
-Một unit test gọi `parse_search_request(body)` không kiểm được:
+A unit test calling `parse_search_request(body)` cannot verify:
 
-- Request headers quá lớn bị xử lý trước controller.
-- `Content-Length` absent/chunked transfer thực.
-- Proxy decompress trước khi application nhận bytes.
-- Multipart parser ghi temp files trước handler.
-- Header/URL decoding behavior giữa CDN và app.
-- Một worker chạy parser implementation khác phiên bản unit test.
+- Oversized request headers processed ahead of the controller.
+- Absent `Content-Length` or real chunked transfer encoding.
+- Proxies decompressing bodies prior to the application.
+- Multipart parsers buffering temp files before handlers run.
+- CDN vs. application header/URL decoding differentials.
+- Workers running a different parser version than unit tests.
 
-### Bộ test staging tối thiểu
+### Minimum Staging Test Flow
 
 ```text
 Given:
@@ -1292,61 +1292,61 @@ Then:
   normal requests continue to succeed
 ```
 
-### Tái hiện theo cấu hình triển khai
+### Reproducibility Against Deployed Configuration
 
-Ghi:
+Record:
 
 - Exact container/function digest.
 - Parser dependency & runtime versions.
-- Effective feature flags tại ingress/app/worker.
-- Per-route limits và timeout.
-- Test fixture hashes/IDs, không cần full sensitive contents.
-- DB/queue/fake network receipts.
-- PASS/FAIL/INCONCLUSIVE.
+- Effective feature flags across ingress, app, and workers.
+- Per-route limits and timeouts.
+- Test fixture hashes/IDs without dumping full sensitive payloads.
+- DB/queue/mock-network receipts.
+- PASS / FAIL / INCONCLUSIVE.
 
-**Nếu unit test PASS nhưng staging ingress FAIL, trạng thái production phải là FAIL/NOT ASSESSED**, không lấy kết quả đơn vị lấn át bằng chứng của đường chạy thật.
+**If unit tests PASS yet staging ingress FAILS, production status must be FAIL / NOT ASSESSED**—never let unit tests override real-path evidence.
 
-## 39. Matrix nghiệm thu theo từng parser và trust boundary
+## 39. Acceptance Matrix by Parser Type and Trust Boundary
 
-| Loại parser | Negative test | Positive baseline | Evidence cần có |
+| Parser Type | Negative Test | Positive Baseline | Required Evidence |
 | --- | --- | --- | --- |
-| HTTP framing | Malformed framing/oversized headers | Headers/URI hợp lệ | Ingress policy và không app-side effects |
-| HTTP body | \(L+1\), no length, chunked | \(L\) bytes hợp lệ | Actual streamed bytes, 413/contract |
-| Compression | Small input, overlarge decoded output | Valid compressed request nếu allowed | Bounded decompressor, CPU/memory |
+| HTTP framing | Malformed framing / oversized headers | Valid headers/URI | Ingress policy and zero app-side effects |
+| HTTP body | \(L+1\), missing length, chunked | \(L\) valid bytes | Actual streamed bytes, 413/contract |
+| Compression | Small input, huge decoded output | Valid compressed request if allowed | Bounded decompressor, CPU/memory |
 | Unicode | Invalid charset, unexpected normalization | Vietnamese accents/emoji | Consistent decode/canonical rules |
-| JSON | Duplicate keys, unknown fields | Known schema values | Strict parser+schema version |
-| JSON | Deep nested/huge arrays | Normal nested object | Parser-level and post-parse limits |
-| JSON | Non-finite/overflow values | Valid ints/decimals | Numeric type/range semantics |
-| XML | External DTD/entity | Valid XML with namespaces | No external file/network reads |
-| XML | Entity expansion/deep tree | Small valid document | Expansion/depth/resource quotas |
-| XPath | User quote in value/path | Bound value lookup | XPath variable binding |
+| JSON | Duplicate keys, unknown fields | Known schema values | Strict parser + schema version |
+| JSON | Deep nesting / huge arrays | Normal nested object | Parser-level and post-parse limits |
+| JSON | Non-finite / overflow values | Valid ints/decimals | Numeric type/range semantics |
+| XML | External DTD/entity | Valid XML with namespaces | Zero external file/network reads |
+| XML | Entity expansion / deep tree | Small valid document | Expansion/depth/resource quotas |
+| XPath | Quote in user value/path | Bound value lookup | XPath variable binding |
 | YAML | Unsafe object tags | Plain allowed mappings | Safe constructors/tag policy |
-| YAML | Alias/deep graph | Normal anchors if allowed | Alias/nodes/time limit |
-| CSV | Too many rows/columns | Quoted comma/newline | Row/column/byte caps |
+| YAML | Alias / deep graph | Normal anchors if allowed | Alias/node/time limits |
+| CSV | Too many rows/columns | Quoted commas/newlines | Row/column/byte caps |
 | CSV export | Formula-like text cells | Literal spreadsheet text | Spreadsheet consumer behavior |
 | Multipart | Many files, huge headers | Small file upload | Part/file/temp quotas |
-| Archive | Traversal/symlink entry | Valid nested archive in quota | No escaped filesystem writes |
+| Archive | Traversal/symlink entry | Valid nested archive within quota | Zero escaped filesystem writes |
 | Archive | Expansion beyond cap | Small archive | Actual extracted bytes, cleanup |
-| Media | Extreme dimensions/pages | Supported file in quota | Decoder bounded resources |
-| Template | User data as template source | Data into trusted template | No arbitrary template compile |
-| HTML/Markdown | Raw script/unsafe URL | Safe rich text | Final DOM sanitizer/URL checks |
+| Media | Extreme dimensions/pages | Supported file within quota | Decoder bounded resources |
+| Template | User data as template source | Data into trusted template | Zero arbitrary template compiles |
+| HTML/Markdown | Raw script / unsafe URL | Safe rich text | Final DOM sanitizer/URL checks |
 | SQL | Quote in bound value | Authorized lookup | Template/values separated |
 | NoSQL | Operator object in scalar field | Typed value filter | Server-owned query operators |
-| LDAP | Reserved filter chars in uid | Valid user lookup | Correct filter encoding |
+| LDAP | Reserved filter chars in `uid` | Valid user lookup | Accurate filter encoding |
 | Full-text | Operator text in plain-search box | Literal phrase search | Restricted query language |
-| GraphQL | Deep alias/fan-out | Allowed query | Complexity enforcement before resolvers |
-| Serialization | Untrusted class/type tag | Typed schema message | No arbitrary object construction |
+| GraphQL | Deep alias/fan-out | Permitted query | Complexity enforced before resolvers |
+| Serialization | Untrusted class/type tag | Typed schema message | Zero arbitrary object construction |
 | Regex | Expensive input/pattern | Normal literal match | Bounded CPU/time |
-| LLM/tool parser | Model requests unauthorized operation | Allowed scoped tool call | Broker authorization/receipts |
-| Output serializer | Huge response | Normal result | Response bytes and safe encoding |
+| LLM/tool parser | Model requests unauthorized op | Allowed scoped tool call | Broker authorization/receipts |
+| Output serializer | Huge response | Normal result | Bounded response bytes and safe encoding |
 
-### Không có “một scanner là đủ”
+### No Single Scanner Suffices
 
-SAST/DAST/fuzzers có thể tìm một số lỗi parser, nhưng vẫn cần **configuration assertions, runtime checks, safe defaults và actual side-effect tests**. Scanner “0 findings” không chứng minh an toàn nếu không hỗ trợ parser format hay cấu hình đang chạy.
+SAST/DAST/fuzzers catch certain parser bugs, yet **configuration assertions, runtime checks, safe defaults, and actual side-effect tests** remain mandatory. "Zero scanner findings" does not prove safety when the scanner lacks awareness of a parser format or running configuration.
 
-## 40. CI/CD release gate: evidence phải gắn với artifact triển khai
+## 40. CI/CD Release Gate: Evidence Must Bind to the Deployed Artifact
 
-Một quy trình đánh giá trước production có thể mô hình hóa:
+A pre-production evaluation pipeline can be modeled as:
 
 ```mermaid
 flowchart TD
@@ -1363,18 +1363,18 @@ flowchart TD
     E -->|"config drift / bypass"| Q
 ```
 
-### Gate cần kiểm
+### Gate Verifications
 
-1. Artifact digest đang phát hành có đúng phiên bản scanner/test/config được đánh giá?
-2. Parser inventory có đầy đủ **HTTP/app/worker/plugin paths** cần bảo vệ?
-3. Security flags có bị unsupported/ignored trong runtime?
-4. Required negative tests có pass? Positive tests có pass?
-5. Limits về bytes/complexity/time/memory có enforce đúng tầng?
-6. Có outstanding high-risk findings không?
-7. Exceptions có **scope, owner, evidence, expiry và approval**?
-8. Admission/deployment có xác minh exact digest, không tự dùng mutable tag?
+1. Does the released artifact digest match the exact version tested and audited?
+2. Does the parser inventory cover all **HTTP/app/worker/plugin paths** needing protection?
+3. Are any security flags unsupported or silently ignored at runtime?
+4. Do required negative tests and positive baselines pass?
+5. Are byte/complexity/time/memory limits enforced at the right layers?
+6. Are there any unresolved high-risk findings?
+7. Do exceptions specify **scope, owner, evidence, expiry, and approval**?
+8. Does admission/deployment verify the exact digest rather than mutable tags?
 
-### Bốn trạng thái cho từng control
+### Four States Per Control
 
 ```yaml
 controlId: XML_EXTERNAL_ENTITY_RESOLUTION
@@ -1388,339 +1388,339 @@ testEvidence:
 approvedBy: appsec-reviewer-role
 ```
 
-**Không cho build script từ PR không tin cậy tự viết file “PASS” rồi deploy production.** Attestation và approval phải có issuer/trust root phù hợp, subject digest đúng và được policy verifier xác nhận.
+**Never allow an untrusted PR script to mark itself `PASS` and trigger production deployment.** Attestations and approvals require a proper trust root, exact subject digest, and policy-verifier enforcement.
 
-## 41. Observability: theo dõi parser failures mà không ghi raw dữ liệu
+## 41. Observability: Track Parser Failures Without Recording Raw Data
 
-### Metric mẫu
+### Sample Metrics
 
-| Metric | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Notes |
 | --- | --- | --- |
-| `parser_requests_total` | Số lần parse theo loại/operation | Đếm đúng workflow |
-| `parser_rejections_total` | Reject theo reason code | Không tự gọi mọi reject là attack |
-| `parser_limit_exceeded_total` | Size/depth/node/time quotas | Group by limitType |
-| `parser_external_reference_denied_total` | XML/URL external fetch blocked | Cần evidence ở parser/network layer |
-| `parser_timeout_total` | Parser/decode jobs quá time | Tách business timeout |
-| `parser_coverage_gap_total` | Unsupported formats/no instrumentation | Không được coi là clean |
-| `parser_temp_cleanup_fail_total` | Temp files còn lại | Disk and security issue |
-| `parser_sandbox_violations_total` | Access denied by process sandbox | Runtime evidence |
-| `parser_regression_fail_total` | Test corpus fail sau nâng cấp | Release quality gate |
-| `parser_policy_drift_total` | Effective config khác approved config | Alert priority theo risk |
+| `parser_requests_total` | Parse attempts by type/operation | Count per workflow |
+| `parser_rejections_total` | Rejections by reason code | Do not treat every reject as an attack |
+| `parser_limit_exceeded_total` | Size/depth/node/time quota hits | Group by `limitType` |
+| `parser_external_reference_denied_total` | Blocked XML/URL external fetches | Requires parser/network layer evidence |
+| `parser_timeout_total` | Parse/decode jobs exceeding time | Separate from business timeouts |
+| `parser_coverage_gap_total` | Unsupported formats / uninstrumented paths | Must not be treated as clean |
+| `parser_temp_cleanup_fail_total` | Leftover temp files | Both disk and security risk |
+| `parser_sandbox_violations_total` | Process sandbox access denials | Runtime evidence |
+| `parser_regression_fail_total` | Post-upgrade test corpus failures | Release quality gate |
+| `parser_policy_drift_total` | Effective config diverges from approved policy | Prioritize alerts by risk |
 
-### Metrics không đủ để khẳng định exploitation
+### Metrics Alone Cannot Prove Exploitation
 
-Một malformed XML có thể do client lỗi hoặc attacker. Một XML external entity attempt bị chặn đúng policy là **control operating**, không phải confirmed compromise. Phải dựa vào **file/network/DB receipts và data exposure evidence** nếu đánh giá impact.
+Malformed XML may originate from a buggy client or an attacker. An external-entity attempt blocked per policy is a **working control**, not a confirmed compromise. Impact evaluation must rely on **file/network/DB receipts and data-exposure evidence**.
 
-### Logging và sampling
+### Logging and Sampling
 
-- Không dùng raw user content, filenames, URLs hoặc arbitrary keys làm metric labels.
-- Structured event ghi parserId, version, operation, source trust tier, reason code, digest/policy ref.
-- Secrets, PII và untrusted markup không được tự động vào APM traces.
-- Với security-critical denials và side effects, tránh sampling khiến incident không thể tái dựng.
-- Theo dõi observability pipeline health: dropped events, collector errors, schema drift.
+- Never place raw user content, filenames, URLs, or arbitrary keys into metric labels.
+- Structured events log `parserId`, version, operation, source trust tier, reason code, and digest/policy ref.
+- Secrets, PII, and untrusted markup must not automatically enter APM traces.
+- For security-critical denials and side effects, avoid aggressive sampling that breaks incident reconstruction.
+- Monitor observability pipeline health: dropped events, collector errors, schema drift.
 
-### Alerts có owner
+### Owned Alerts
 
-Phân nhóm **app/parser team** (schema/grammar), **platform/ingress team** (HTTP/decompression), **file-processing team** (archive/media) và **security/incident response** (confirmed unauthorized effects). Đặt severity theo **impact + evidence confidence**, không chỉ số lần parser reject.
+Route alerts across **app/parser teams** (schemas/grammars), **platform/ingress teams** (HTTP/decompression), **file-processing teams** (archives/media), and **security/incident response** (confirmed unauthorized effects). Set severity by **impact + evidence confidence**, not raw rejection count alone.
 
-## 42. Incident response khi parser hardening bị bypass
+## 42. Incident Response When Parser Hardening Is Bypassed
 
-Một incident có thể đến từ malformed input gây OOM, XML external fetch trái policy, template source được user điều khiển, PDF decoder crash, archive traversal hoặc query operator injection. Cần tách **suspected parser attempt** và **confirmed side effect**.
+Incidents can stem from malformed inputs causing OOM, unauthorized XML external fetches, user-controlled template source, PDF decoder crashes, archive traversal, or query operator injection. Distinguish **suspected parser attempt** from **confirmed side effect**.
 
-### Tám bước khuyến nghị
+### Eight Recommended Steps
 
-1. **Triage:** xác định affected service, parser/version, operation, input source và reported symptoms.
-2. **Contain:** tạm chặn format/feature, giảm concurrency, cô lập workers, chặn egress hoặc hạn chế endpoint theo business impact.
-3. **Xác minh evidence:** parser config effective, logs đã redact, egress/DB/file receipts, runtime memory/CPU, deployed digest.
-4. **Xác định scope:** những services, tenants, queues, cached documents hoặc background jobs dùng cùng parser/library/config.
-5. **Bảo vệ dữ liệu:** nếu parser có thể đọc file/token, rotate/revoke theo incident policy và kiểm tra khả năng đã lộ; không đưa secrets vào ticket.
-6. **Khắc phục root cause:** thay parser config/library hoặc xử lý đúng data→grammar/authorization; không chỉ blacklist một chuỗi đầu vào.
-7. **Regression:** tạo fixture vô hại, deterministic test ở boundary đã lỗi, test positive behavior và no side effects.
-8. **Phục hồi:** deploy pinned digest, verify runtime flags/quotas, monitoring canary, review alerts và đóng incident dựa vào evidence.
+1. **Triage:** identify affected service, parser/version, operation, input source, and symptoms.
+2. **Contain:** temporarily disable the risky format/feature, lower concurrency, isolate workers, block egress, or restrict endpoints based on business impact.
+3. **Verify evidence:** inspect effective parser config, redacted logs, egress/DB/file receipts, runtime CPU/memory, and deployed digest.
+4. **Scope impact:** find all services, tenants, queues, cached documents, or background jobs sharing the same parser/library/config.
+5. **Protect secrets/data:** if the parser could read local files/tokens, rotate/revoke per incident policy and check exposure; keep secrets out of tickets.
+6. **Fix root cause:** remediate parser config/library or fix data->grammar/authorization boundaries rather than blacklisting a single input payload.
+7. **Add regressions:** build harmless deterministic fixtures at the failed boundary, verifying positive functionality and zero side effects.
+8. **Recover:** deploy pinned digests, verify runtime flags/quotas, monitor canary rollouts, tune alerts, and close the incident on evidence.
 
-### Điều tra có căn cứ
+### Evidence-Driven Investigation
 
-| Quan sát | Khả năng cần xác minh |
+| Observation | Hypotheses to Verify |
 | --- | --- |
-| App OOM trước khi trả 413 | Body buffered/decompressed trước byte cap |
-| XML parse có outbound DNS/HTTP | External DTD/entity/schema fetch còn bật |
-| YAML safe loader vẫn dùng CPU lâu | Alias/deep graph chưa có quotas |
-| PDF/thumbnail worker tạo nhiều child processes | No subprocess/time/resource cap |
-| Duplicate JSON keys đổi nghĩa dữ liệu | Parser differential hoặc lenient fallback |
-| File xuất hiện ngoài extraction root | Path traversal/symlink containment failure |
-| Markdown preview chạy active content | HTML sanitizer/URL policy/sink failure |
-| Query response lộ tenant khác | Authorization failure, có thể kèm query injection |
-| Model tool JSON hợp lệ nhưng làm action trái quyền | Tool broker authorization failure |
-| Telemetry không có event | Monitoring gap, không tự khẳng định không có impact |
+| App OOM before returning 413 | Body buffered/decompressed ahead of byte cap |
+| XML parse triggers outbound DNS/HTTP | External DTD/entity/schema fetch still enabled |
+| YAML safe loader pegs CPU | Aliases/deep graphs lack quotas |
+| PDF/thumbnail worker spawns many child processes | Missing subprocess/time/resource cap |
+| Duplicate JSON keys alter meaning | Parser differential or lenient fallback |
+| File written outside extraction root | Path traversal/symlink confinement failure |
+| Markdown preview runs active content | HTML sanitizer/URL policy/sink failure |
+| Query response leaks another tenant | Authorization failure, possibly paired with query injection |
+| Valid model tool JSON performs unauthorized action | Tool broker authorization failure |
+| Telemetry shows no events | Observability gap; never assume zero impact |
 
-### Khi chưa rõ nguyên nhân
+### When Root Cause Is Unclear
 
-Ghi **INCONCLUSIVE** cho các side effects chưa chứng minh, không tuyên bố “không có data leak” chỉ vì HTTP request trả lỗi. Đồng thời không gắn nhãn mọi malformed document là exploit thành công. **Evidence từ hệ thống đích** quan trọng hơn lời giải thích của parser/model.
+Mark unverified side effects **INCONCLUSIVE**; never claim "zero data leak" merely because the HTTP call returned an error. Likewise, avoid labeling every malformed payload a successful exploit. **Target-system evidence** outweighs explanations from a parser or model.
 
-## 43. Hai mươi sáu tình huống A–Z: quyết định parser có thật sự harden chưa
+## 43. Twenty-Six Scenarios A–Z: Determining Whether a Parser Is Truly Hardened
 
-### A — JSON có duplicate keys trong request nhạy cảm
+### A — JSON with Duplicate Keys on a Sensitive Request
 
-Gateway lấy giá trị field đầu, service lấy giá trị cuối. **Kết luận:** FAIL vì interpretation khác nhau. **Khắc phục:** reject duplicates ở parser hoặc enforce cùng semantics tại mọi boundary; test actual ingress và service.
+The gateway picks the first value while the service takes the last. **Conclusion:** FAIL due to parser differential. **Fix:** reject duplicates in parsers or enforce identical semantics at all boundaries; test actual ingress and service.
 
-### B — `Content-Length` nhỏ nhưng body streaming vượt quota
+### B — Small `Content-Length` Yet Streaming Body Exceeds Quota
 
-Middleware chỉ kiểm header rồi buffer body. **Kết luận:** FAIL cho streaming byte budget. **Khắc phục:** đếm actual bytes ngay trong lúc đọc, test chunked/missing-length.
+Middleware checks only the header before buffering the body. **Conclusion:** FAIL on streaming byte budget. **Fix:** count actual bytes while reading; test chunked and missing-length streams.
 
-### C — gzip nhỏ bung thành dữ liệu cực lớn
+### C — Tiny gzip Expanding Into Massive Output
 
-Edge cap compressed body nhưng application decompress không giới hạn. **Kết luận:** FAIL. **Khắc phục:** giới hạn decoded bytes/CPU/time trong decompressor, không chỉ encoded bytes.
+The edge caps compressed bytes, yet the app decompresses unboundedly. **Conclusion:** FAIL. **Fix:** enforce decoded byte/CPU/time caps inside the decompressor, not solely on compressed size.
 
-### D — Jackson config chỉ áp lên controller mới
+### D — Jackson Config Applied Only to New Controllers
 
-Service có shared ObjectMapper strict, nhưng legacy consumer dùng `new ObjectMapper()` với defaults. **Kết luận:** inventory/config coverage incomplete. **Khắc phục:** enforce shared factory, test all entrypoints và runtime version.
+The service defines a strict shared `ObjectMapper`, while a legacy consumer constructs `new ObjectMapper()` with defaults. **Conclusion:** incomplete inventory/config coverage. **Fix:** enforce a shared factory, test every entrypoint, and verify runtime versions.
 
-### E — Python JSON parser đã reject unknown fields nhưng vẫn parse graph sâu
+### E — Python JSON Parser Rejects Unknown Fields Yet Parses Deep Graphs
 
-Schema validator chạy sau `json.loads` và không có parse-depth guard. **Kết luận:** partial hardening; parser-time DoS chưa được chứng minh. **Khắc phục:** streaming/constraints hoặc isolated bounded worker.
+Schema validation runs after `json.loads` with no parse-depth guard. **Conclusion:** partial hardening; parse-time DoS remains unproven. **Fix:** use streaming/constraints or bounded isolated workers.
 
-### F — XML external DTD vẫn được tải khi bật validation
+### F — XML External DTD Still Fetched When Validation Is Enabled
 
-Một parser dùng local settings nhưng validator tự fetch schema URL bên ngoài. **Kết luận:** FAIL. **Khắc phục:** preapproved local schema catalog, external resolver deny, no-network tests.
+The parser applies local restrictions, while the schema validator fetches an external URL. **Conclusion:** FAIL. **Fix:** preapproved local schema catalog, deny external resolvers, run no-network tests.
 
-### G — `setExpandEntityReferences(false)` là flag duy nhất
+### G — `setExpandEntityReferences(false)` Used as the Sole Flag
 
-Developer nghĩ nó luôn chặn XXE nhưng DTD/external features vẫn bật. **Kết luận:** không có evidence đầy đủ. **Khắc phục:** disable DTD, external entities/DTD, XInclude và external schema access; fail on unsupported flags.
+A developer assumes it always blocks XXE while DTD/external features remain active. **Conclusion:** insufficient evidence. **Fix:** disable DTDs, external entities/DTDs, XInclude, and external schema access; fail on unsupported flags.
 
-### H — Một XML file hợp lệ có namespaces bị từ chối
+### H — Valid Namespaced XML Rejected
 
-Hardening chặn cả namespaces dù nghiệp vụ cần. **Kết luận:** false positive/config contract sai. **Khắc phục:** cấu hình allowed features và positive tests; không tự tắt mọi XML processing.
+Hardening blocks namespaces required by business flows. **Conclusion:** false positive / misconfigured contract. **Fix:** enable permitted features explicitly with positive tests rather than blindly disabling all XML features.
 
-### I — YAML SafeLoader bị chặn object tags nhưng không có alias quota
+### I — YAML `SafeLoader` Blocks Object Tags Yet Lacks Alias Quotas
 
-File dùng references tạo resource pressure. **Kết luận:** chưa harden toàn diện. **Khắc phục:** parser alias/depth/node limits hoặc sandbox/time quotas, không đánh đồng `safe_load` với bounded parse.
+Documents with heavy alias references cause resource pressure. **Conclusion:** incomplete hardening. **Fix:** add parser alias/depth/node limits or time/sandbox quotas; never equate `safe_load` with bounded parsing.
 
-### J — YAML config cho phép user chọn executable helper
+### J — YAML Config Lets Users Pick an Executable Helper
 
-YAML syntax/schema hợp lệ nhưng server dùng `toolCommand` để chạy shell. **Kết luận:** semantic authorization failure. **Khắc phục:** fixed tool allowlist + argv validation, không thực thi code từ data.
+YAML syntax/schema passes, yet the server passes `toolCommand` to a shell. **Conclusion:** semantic authorization failure. **Fix:** fixed tool allowlist + argv validation; never execute code from data.
 
-### K — CSV import dùng `line.split(",")`
+### K — CSV Import Calls `line.split(",")`
 
-Tên công ty chứa quoted comma làm lệch cột và đưa dữ liệu vào sai field. **Kết luận:** parser correctness failure. **Khắc phục:** parser CSV chuẩn và schema mapping; test quoted commas/newlines.
+Company names with quoted commas shift columns into wrong fields. **Conclusion:** parser correctness failure. **Fix:** use a standard CSV parser and schema mapping; test quoted commas/newlines.
 
-### L — CSV xuất báo cáo chứa cell được spreadsheet coi là formula
+### L — Exported CSV Contains Cells Interpreted by Spreadsheets as Formulas
 
-CSV serialization đúng nhưng cell user-controlled bị thực thi theo spreadsheet semantics. **Kết luận:** output sink policy chưa đủ. **Khắc phục:** spreadsheet-safe text cell strategy, consumer tests và column typing.
+CSV quoting is valid, yet user-controlled cells execute under spreadsheet semantics. **Conclusion:** insufficient output sink policy. **Fix:** adopt spreadsheet-safe text cell policy, consumer tests, and column typing.
 
-### M — Multipart cho phép hàng nghìn file nhỏ
+### M — Multipart Allows Thousands of Tiny Files
 
-Per-file size cap pass nhưng temp directory/inodes đầy. **Kết luận:** incomplete limits. **Khắc phục:** part/file count, aggregate bytes, temp quota, cleanup và active session cap.
+Per-file byte caps pass, yet temp directories/inodes fill up. **Conclusion:** incomplete budgets. **Fix:** cap part/file counts, aggregate bytes, temp disk, cleanup, and active upload sessions.
 
-### N — ZIP entry dùng symlink ra ngoài extraction directory
+### N — ZIP Entry Uses a Symlink Escaping Extraction Directory
 
-Extractor kiểm path string nhưng theo symlink tới thư mục khác. **Kết luận:** path confinement FAIL. **Khắc phục:** symlink/hardlink policy, safe open/extract API, sandbox và actual filesystem test.
+The extractor checks path strings yet follows a symlink outside the root. **Conclusion:** path confinement FAIL. **Fix:** enforce symlink/hardlink policies, safe open/extract APIs, sandboxing, and real filesystem tests.
 
-### O — Image nhỏ với dimensions quá lớn
+### O — Small Image File Declaring Huge Dimensions
 
-Decoder tạo memory buffer vượt quota trước resize. **Kết luận:** media budget FAIL. **Khắc phục:** check dimensions/pixels/frames trước allocation và giới hạn worker memory.
+The decoder allocates memory exceeding quota before resizing. **Conclusion:** media budget FAIL. **Fix:** validate dimensions/pixels/frames pre-allocation and cap worker memory.
 
-### P — PDF converter timeout nhưng child process còn chạy
+### P — PDF Converter Times Out While Child Processes Keep Running
 
-API trả 504 nhưng OCR process giữ CPU/FD và ghi temp files. **Kết luận:** cancellation/cleanup FAIL. **Khắc phục:** process-tree termination, job quota, output quarantine và cleanup tests.
+The API returns 504 while OCR subprocesses retain CPU/FDs and write temp files. **Conclusion:** cancellation/cleanup FAIL. **Fix:** kill process trees, enforce job quotas, quarantine outputs, and test cleanup.
 
-### Q — Markdown renderer cho raw HTML nhưng không sanitize
+### Q — Markdown Renderer Allows Raw HTML Without Sanitization
 
-User comment trở thành active HTML trong preview. **Kết luận:** XSS boundary FAIL dù Markdown parser hoạt động đúng cú pháp. **Khắc phục:** restrict HTML feature hoặc sanitize final HTML và kiểm safe DOM sinks.
+User comments render active HTML inside previews. **Conclusion:** XSS boundary FAIL despite syntactically valid Markdown parsing. **Fix:** restrict raw HTML or sanitize final HTML and verify safe DOM sinks.
 
-### R — Template engine chỉ bật autoescape nhưng nhận user template source
+### R — Template Engine Enables Autoescape Yet Compiles User Template Source
 
-Người dùng có thể tạo template expressions với helpers được cấp quyền. **Kết luận:** SSTI risk chưa giải quyết. **Khắc phục:** trusted template source, user text chỉ là values, helper restrictions/sandbox/time quotas.
+Users write template expressions invoking privileged helpers. **Conclusion:** unresolved SSTI risk. **Fix:** keep template source trusted, treat user text strictly as values, and restrict/sandbox helpers with time quotas.
 
-### S — URL parser kiểm hostname bằng raw string prefix
+### S — URL Parser Checks Hostnames via Raw String Prefix
 
-Client cung cấp URL có cấu trúc/redirect không cùng origin dự kiến. **Kết luận:** SSRF/destination policy FAIL. **Khắc phục:** parse canonical URL, validate scheme/host/address/redirects và enforce egress.
+Clients craft URL structures or redirects targeting unintended origins. **Conclusion:** SSRF/destination policy FAIL. **Fix:** parse canonical URLs, validate scheme/host/address/redirects, and enforce egress policies.
 
-### T — GraphQL query nhỏ gây thousands of resolver operations
+### T — Small GraphQL Query Triggers Thousands of Resolver Operations
 
-Bytes cap pass nhưng aliases/nested fan-out quá nhiều. **Kết luận:** query complexity budget FAIL. **Khắc phục:** depth/alias/resolver cost/iteration quotas và pre-execution enforcement.
+Byte caps pass, yet aliases and nested fan-outs explode cost. **Conclusion:** query complexity budget FAIL. **Fix:** enforce depth/alias/resolver-cost/iteration quotas prior to execution.
 
-### U — NoSQL JSON schema cho object ở field email
+### U — NoSQL JSON Schema Permits Objects in the Email Field
 
-Backend đưa object đó vào Mongo query operator tree. **Kết luận:** query-structure injection. **Khắc phục:** strict string type và server-owned operators, tenant filter, query budget.
+The backend feeds the object directly into a Mongo query operator tree. **Conclusion:** query-structure injection. **Fix:** enforce strict string types, server-owned operators, tenant filters, and query budgets.
 
-### V — Python pickle được dùng cho queue “nội bộ”
-
-Một producer đưa bytes có nguồn từ user vào queue, consumer deserialise như arbitrary object. **Kết luận:** unsafe deserialization boundary. **Khắc phục:** typed message schema, không arbitrary object loading, producer/consumer validation và broker controls.
-
-### W — Regex validator có pattern ngắn nhưng chạy lâu
-
-App kiểm max input length nhưng regex backtracking vẫn làm CPU tăng. **Kết luận:** parser/validator algorithmic complexity gap. **Khắc phục:** safe pattern/engine, time/CPU budget và bounded regression fixture.
-
-### X — LLM tool-call JSON đúng schema nhưng truy vấn dữ liệu tenant khác
-
-JSON parser pass, model chọn resource B khi user có quyền A. **Kết luận:** authorization fail ở executor, không phải JSON syntax error. **Khắc phục:** principal/resource check ở tool broker, audit actual effects.
-
-### Y — Parser config trong source đã sửa nhưng production vẫn chạy image cũ
-
-CI tests pass trên new code, một async worker vẫn dùng old parser. **Kết luận:** release evidence và runtime inventory FAIL. **Khắc phục:** pin digest, check effective config trên mọi workloads/regions, re-run conformance.
-
-### Z — Một strict parser lỗi thì fallback về parser permissive
-
-Ứng dụng catch broad exception rồi parse lại với defaults để “không mất yêu cầu”. **Kết luận:** hardening bị bypass bởi fallback. **Khắc phục:** reject/incomplete theo policy; không parse lại bằng grammar mở rộng thiếu quyền kiểm soát.
-
-## 44. Checklist production: 100 tiêu chí xác nhận parser đã được harden
-
-Checklist dưới là **bảng kiểm review kỹ thuật**, không phải tập ngưỡng mặc định. Mỗi câu cần người chịu trách nhiệm, evidence và trạng thái **PASS/FAIL/INCOMPLETE/NOT_APPLICABLE**; `NOT_APPLICABLE` phải có lý do và được phê duyệt.
-
-### A. Inventory, scope và provenance
-
-1. Có danh sách **mọi parser/decoder/renderer** nhận nội dung user/webhook/queue/files/tool results không?
-2. Có gắn service, owner, entrypoint, source trust tier và parser ID không?
-3. Có xác định parser trong HTTP gateway và reverse proxy, không chỉ application code không?
-4. Có bao phủ batch jobs, schedulers, workers, serverless functions, sidecars và migrations không?
-5. Có ghi effective parser library/provider/version và deployment digest không?
-6. Có phân biệt parser trên source với parser thực sự đang chạy ở production không?
-7. Có tránh coi dữ liệu đọc từ DB/cache/queue là trusted syntax chỉ vì đã được lưu không?
-8. Có xác định output của parser nào sẽ thành **SQL/NoSQL, XPath, command, template, HTML hoặc LLM tool action** không?
-9. Có tài liệu hóa allowed features và forbidden features cho từng format không?
-10. Có ghi rõ những đường parser chưa được đánh giá là **INCOMPLETE** không?
-
-### B. Transport, encoding và representation
-
-11. Request target/URI, query string, headers và cookies có limits riêng không?
-12. Body bytes có được giới hạn **trước khi buffer toàn bộ** không?
-13. Có đếm **actual stream bytes** kể cả không có `Content-Length` không?
-14. Có test HTTP/1.1 chunked và HTTP/2/3 paths theo stack đang triển khai không?
-15. Có phân biệt compressed vs uncompressed size budgets không?
-16. Có chặn decoded output **trong quá trình decompression** không?
-17. Có giới hạn compression ratio, nesting, CPU/time và memory khi format cần không?
-18. Có từ chối unsupported charset/content-encoding trước expensive parse không?
-19. Có xác định thứ tự percent-decode, JSON-unescape, Base64-decode và Unicode normalization không?
-20. Có tránh double decoding ngoài contract và kiểm quyền trên representation cuối không?
-21. Có phân biệt bytes, Unicode code points, UTF-16 code units và grapheme clusters trong validation không?
-22. Có resource/identity canonicalization thống nhất giữa gateway, cache, app và filesystem/DB không?
-
-### C. JSON và structured schemas
-
-23. JSON parser có reject malformed/truncated documents rõ ràng không?
-24. Security-sensitive JSON documents có reject duplicate object keys theo policy không?
-25. Unknown fields có bị reject hoặc kiểm soát qua explicit schema/version không?
-26. Numeric values có type/range/finite checks, không silently overflow/coerce không?
-27. Null, missing, false, zero và empty string có semantic rules rõ không?
-28. Có parser-level depth/string/token/node limits hoặc recorded gap không?
-29. Có giới hạn array items, object fields và aggregate size theo business schema không?
-30. Có cấm permissive syntax như comments/trailing commas nếu contract không hỗ trợ không?
-31. Có tránh JSON objects trở thành unfiltered NoSQL operators/mass assignment không?
-32. Có tránh arbitrary polymorphic class/type instantiation từ user values không?
-33. Có test parser config có hiệu lực trên **mọi** JSON request/queue code paths không?
-34. Có test positive Unicode/quoted text được xử lý đúng và không bị reject nhầm không?
-
-### D. XML, XPath và schema resolution
-
-35. XML DTD/DOCTYPE có bị tắt nếu không cần không?
-36. External general/parameter entities có bị vô hiệu hóa không?
-37. External DTD/schema fetching có bị tắt hoặc giới hạn bằng trusted local catalog không?
-38. XInclude có bị tắt nếu không được phép không?
-39. JAXP/lxml/other parser provider có fail-closed khi flags không được hỗ trợ không?
-40. Có XML depth/attributes/nodes/expanded bytes/time budgets không?
-41. Có no-external-file/no-network tests bằng fake resources không?
-42. XPath values có được bind variables hoặc escape đúng grammar không?
-43. Dynamic XPath node names/paths có allowlist không?
-44. Có bảo vệ XML signature validation khỏi chọn sai signed node/identity nếu dùng protocol ký không?
-45. Có test XML namespace/schema hợp lệ không bị reject vì hardening quá mức không?
-
-### E. YAML, config và deserialization
-
-46. YAML loaders có hạn chế custom tags/object constructors không?
-47. YAML anchors/aliases/depth/node count có quotas hoặc sandbox không?
-48. Duplicate mapping keys/implicit types có semantics được ghi và test không?
-49. TOML/INI/env interpolation/include features có giới hạn rõ không?
-50. Có không lấy config values do user chỉnh làm executable commands/query fragments không?
-51. Có tránh Python pickle/Java native/.NET unsafe object deserialization từ untrusted bytes không?
-52. Typed serialization như Protobuf/MessagePack có message size/depth/repeated-field quotas không?
-53. Unknown fields và schema evolution có không tạo mismatch quyền giữa services không?
-54. Có test malformed binary data và object graph complexity trong môi trường cô lập không?
-
-### F. File, archive và media processing
-
-55. Multipart có total bytes, per-file, file/part count và header metadata limits không?
-56. File upload session có per-tenant quota, cumulative bytes và expiry không?
-57. Parser có không tin raw filename/extension/declared MIME để quyết định path/quyền không?
-58. Archive extractor có đếm actual extracted bytes và max entry count không?
-59. Có kiểm nested depth và single-entry size của archives không?
-60. Symlink/hardlink/traversal/special files có policy và sandbox confinement không?
-61. Có kiểm integer overflow khi tính image width × height/pixel bytes không?
-62. PDF/Office/video/audio có page/frame/duration/object/time/memory quotas không?
-63. Workers có network/secret/filesystem permissions tối thiểu không?
-64. Parser subprocess/process tree có bị dừng và cleanup khi timeout không?
-65. Temp disks/files/FDs có giới hạn và cleanup khi reject/cancel không?
-66. Output artifacts có quarantine, type/schema/ownership validation trước publish không?
-
-### G. HTML, Markdown, template và query languages
-
-67. HTML sanitizer có allowlist tags/attributes/URL schemes theo UX contract không?
-68. Có test final DOM/browser behavior thay vì chỉ raw HTML text không?
-69. Markdown raw HTML/links/images/includes/plugins có feature policy rõ không?
-70. Server template source có do code/trusted configs quản lý, không từ user text không?
-71. Autoescape/contextual output encoding có đúng sink HTML/attr/JS/CSS/URL không?
-72. Custom template helpers/functions có least privilege, time/output quotas không?
-73. SQL values có bind qua prepared statements/driver APIs, không nối string không?
-74. Dynamic SQL table/column/operator/sort có allowlist do code sở hữu không?
-75. Mongo/NoSQL filter/update/aggregation operators có typed schema và resource authorization không?
-76. LDAP filter values có builder/escaping đúng LDAP grammar, không nhầm DN escaping không?
-77. XPath variables/search DSL có ngăn user values thành parser grammar tùy ý không?
-78. Full-text search có phân biệt literal search với advanced query operators không?
-79. GraphQL/OData có field authorization, max depth/alias/complexity/resolver cost không?
-80. Regex có restricted syntax/safe engine và time/CPU budgets khi cần không?
-81. Output CSV/spreadsheets có formula-like text policy và consumer tests không?
-82. LLM/tool-call parser có policy/authz độc lập, không tin model output làm quyền không?
-
-### H. Error handling, monitoring và runtime budgets
-
-83. Parser invalid input có fail-safe mà không fallback về permissive parser không?
-84. Lỗi parser có trả response bounded, không raw stack/data/secrets không?
-85. Parser-time memory/CPU/deadline/temp disk quotas có được kiểm trên runtime thật không?
-86. Rate/concurrency quotas có tránh nhiều requests nhỏ chiếm parser pool không?
-87. Cancellation có cleanup và không tạo side effects trái phép không?
-88. Có audit/event taxonomy cho parser rejects, external reference denies, timeouts và coverage gaps không?
-89. Có metric labels bounded, không raw payload/filenames/PII không?
-90. Có alert cho config drift, scanner/parser failures, unexpectedly permissive behavior không?
-91. Monitoring pipeline có self-health: dropped events, errors, coverage không?
-92. Có incident runbook và owner cho parser bypass hoặc media/ZIP/XML abuse không?
-
-### I. Tests, release và continuous hardening
-
-93. Có positive fixtures cho dữ liệu hợp lệ của mỗi format và ngôn ngữ không?
-94. Có negative tests cho malformed, oversized, deeply nested, duplicate và unsupported features không?
-95. Có test tại \(L-1\), \(L\), \(L+1\) của đúng đại lượng được giới hạn không?
-96. Có staging E2E qua gateway/worker thực, không chỉ unit-test parser helper không?
-97. Có assert **không có unauthorized DB/file/network/queue/tool side effects** khi reject không?
-98. Có kiểm actual deployed digest, parser/config version và platform-specific differences không?
-99. Có rerun regression corpus sau dependency/parser/provider upgrade không?
-100. Có sign-off với **evidence, reviewer, owner, exceptions có expiry** và không tự đổi INCOMPLETE thành PASS không?
-
-### Self-check ngắn cho pull request/release
+### V — Python `pickle` Used on an "Internal" Queue
+
+An upstream producer enqueues user-derived bytes deserialized by a consumer as arbitrary objects. **Conclusion:** unsafe deserialization boundary. **Fix:** typed message schemas, zero arbitrary object loading, producer/consumer validation, and broker controls.
+
+### W — Regex Validator Uses a Short Pattern That Runs Too Long
+
+Input length is capped, yet regex backtracking spikes CPU. **Conclusion:** parser/validator algorithmic complexity gap. **Fix:** safe patterns/engines, time/CPU budgets, and bounded regression fixtures.
+
+### X — LLM Tool-Call JSON Matches Schema Yet Queries Another Tenant
+
+JSON parsing passes, while the model targets resource B when the user only owns A. **Conclusion:** executor authorization failure, not a JSON syntax bug. **Fix:** principal/resource verification at the tool broker and effect auditing.
+
+### Y — Parser Config Fixed in Source While Production Runs Stale Images
+
+CI passes on updated code while an async worker still runs the old parser. **Conclusion:** release evidence and runtime inventory FAIL. **Fix:** pin image digests, audit effective configs across workloads/regions, and re-run conformance tests.
+
+### Z — Strict Parser Failure Falls Back to a Permissive Parser
+
+The app catches broad exceptions and re-parses with permissive defaults "so requests aren't dropped." **Conclusion:** hardening bypassed by fallback. **Fix:** reject/fail closed per policy; never re-parse with looser unguarded grammars.
+
+## 44. Production Checklist: 100 Criteria Confirming Parsers Are Hardened
+
+This checklist is a **technical review instrument**, not default hardcoded thresholds. Every item needs an accountable owner, evidence, and status **PASS / FAIL / INCOMPLETE / NOT_APPLICABLE**; `NOT_APPLICABLE` requires justification and approval.
+
+### A. Inventory, Scope, and Provenance
+
+1. Are **all parsers/decoders/renderers** processing user/webhook/queue/file/tool data listed?
+2. Are service, owner, entrypoint, source trust tier, and parser ID attached?
+3. Are parsers inside HTTP gateways and reverse proxies included, not just app code?
+4. Are batch jobs, schedulers, workers, serverless functions, sidecars, and migrations covered?
+5. Are effective parser libraries/providers/versions and deployment digests recorded?
+6. Is source-code parser configuration distinguished from what actually runs in production?
+7. Are reads from DB/cache/queues prevented from being trusted as safe syntax merely because they were stored?
+8. Is it identified where parser output turns into **SQL/NoSQL, XPath, commands, templates, HTML, or LLM tool actions**?
+9. Are allowed and forbidden features documented per format?
+10. Are unassessed parser paths clearly recorded as **INCOMPLETE**?
+
+### B. Transport, Encoding, and Representation
+
+11. Do request target/URI, query strings, headers, and cookies have dedicated limits?
+12. Are body bytes bounded **prior to full buffering**?
+13. Are **actual streamed bytes** counted even when `Content-Length` is absent?
+14. Are HTTP/1.1 chunked and HTTP/2/3 paths tested per deployed stack?
+15. Are compressed vs. uncompressed size budgets separated?
+16. Is decoded output capped **during decompression**?
+17. Are compression ratio, nesting depth, CPU/time, and memory capped where formats require?
+18. Are unsupported charsets/content-encodings rejected before expensive parsing?
+19. Is the sequence of percent-decode, JSON-unescape, Base64-decode, and Unicode normalization deterministic?
+20. Is double decoding outside the contract avoided, with authorization checked on the final representation?
+21. Are bytes, Unicode code points, UTF-16 code units, and grapheme clusters distinguished in validation?
+22. Is resource/identity canonicalization consistent across gateway, cache, app, and filesystem/DB?
+
+### C. JSON and Structured Schemas
+
+23. Does the JSON parser cleanly reject malformed/truncated documents?
+24. Do security-sensitive JSON documents reject duplicate object keys per policy?
+25. Are unknown fields rejected or controlled under explicit schema versioning?
+26. Do numeric values enforce type/range/finiteness checks without silent overflow/coercion?
+27. Do `null`, missing, `false`, zero, and empty strings have clear semantic rules?
+28. Are parser-level depth/string/token/node limits configured, or gaps formally recorded?
+29. Are array items, object fields, and aggregate sizes capped by business schema?
+30. Are permissive syntaxes like comments/trailing commas disabled unless part of the contract?
+31. Are JSON objects prevented from turning into unfiltered NoSQL operators or mass assignment?
+32. Is arbitrary polymorphic class/type instantiation from user values prevented?
+33. Are parser configs tested effectively across **all** JSON request/queue code paths?
+34. Do positive tests verify valid Unicode and quoted text succeed without false rejection?
+
+### D. XML, XPath, and Schema Resolution
+
+35. Are XML DTD/DOCTYPE disabled when unneeded?
+36. Are external general/parameter entities disabled?
+37. Is external DTD/schema fetching disabled or restricted to a trusted local catalog?
+38. Is XInclude disabled unless permitted?
+39. Do JAXP/lxml/other parser providers fail closed when security flags are unsupported?
+40. Are XML depth/attribute/node/expanded-byte/time budgets enforced?
+41. Are no-external-file/no-network tests run using mock resources?
+42. Do XPath values use variable binding or grammar-accurate escaping?
+43. Do dynamic XPath node names/paths enforce an allowlist?
+44. Is XML signature verification protected against wrong-node/identity selection where signed protocols are used?
+45. Do tests ensure valid business XML namespaces/schemas are not broken by over-strict hardening?
+
+### E. YAML, Configuration, and Deserialization
+
+46. Do YAML loaders forbid custom tags and arbitrary object constructors?
+47. Do YAML anchors/aliases/depth/node counts have quotas or sandboxes?
+48. Are duplicate mapping keys and implicit typing semantics documented and tested?
+49. Are TOML/INI/env interpolation and `include` features strictly constrained?
+50. Are user-editable configuration values prevented from becoming executable commands/query fragments?
+51. Are Python `pickle`, Java native deserialization, and unsafe .NET deserializers avoided on untrusted bytes?
+52. Do typed binary formats like Protobuf/MessagePack enforce message size/depth/repeated-field quotas?
+53. Is it verified that unknown fields and schema evolution do not cause cross-service privilege mismatches?
+54. Are malformed binary inputs and complex object graphs tested in isolated environments?
+
+### F. File, Archive, and Media Processing
+
+55. Does multipart parsing bound total bytes, per-file size, file/part counts, and header metadata?
+56. Do file upload sessions enforce per-tenant quotas, cumulative bytes, and expiries?
+57. Do parsers avoid trusting raw filenames, extensions, or declared MIME types to determine paths or permissions?
+58. Do archive extractors count actual extracted bytes and max entry counts?
+59. Are archive nesting depth and single-entry sizes bounded?
+60. Are symlinks/hardlinks/traversal/special files governed by policy and sandbox confinement?
+61. Is integer overflow prevented when computing image width × height / pixel bytes?
+62. Do PDF/Office/video/audio decoders enforce page/frame/duration/object/time/memory quotas?
+63. Do workers operate with minimal network, secret, and filesystem permissions?
+64. Are parser subprocesses/process trees terminated and cleaned up on timeout?
+65. Are temp disks, files, and file descriptors bounded and cleaned up upon rejection/cancellation?
+66. Are output artifacts quarantined and validated for type/schema/ownership prior to publication?
+
+### G. HTML, Markdown, Templates, and Query Languages
+
+67. Does the HTML sanitizer enforce tag/attribute/URL-scheme allowlists matching the UX contract?
+68. Is final DOM/browser behavior tested rather than raw HTML text alone?
+69. Do Markdown raw HTML, links, images, includes, and plugins have an explicit feature policy?
+70. Are server template sources managed by code/trusted configs rather than user text?
+71. Does autoescaping/contextual output encoding match exact sinks (HTML/attr/JS/CSS/URL)?
+72. Do custom template helpers/functions operate under least privilege with time/output quotas?
+73. Are SQL values bound via prepared statements/driver APIs rather than string concatenation?
+74. Do dynamic SQL tables/columns/operators/sorts enforce a code-owned allowlist?
+75. Do Mongo/NoSQL filters, updates, and aggregations enforce typed schemas and resource authorization?
+76. Do LDAP filter values use builders/escaping matching LDAP filter grammar rather than DN escaping?
+77. Do XPath variables and search DSLs stop user values from altering parser grammar arbitrarily?
+78. Does full-text search separate literal search from advanced query operators?
+79. Do GraphQL/OData APIs enforce field authorization, max depth/alias/complexity, and resolver costs?
+80. Do regexes use restricted syntax / safe engines and CPU/time budgets where applicable?
+81. Do CSV/spreadsheet exports enforce formula-safe text policies and consumer tests?
+82. Does the LLM/tool-call parser rely on independent policy/authz rather than trusting model output for privileges?
+
+### H. Error Handling, Monitoring, and Runtime Budgets
+
+83. Do parsers fail safe on invalid input without falling back to permissive parsers?
+84. Do parser errors return bounded responses free of raw stack traces, payloads, and secrets?
+85. Are parse-time memory/CPU/deadline/temp-disk quotas verified on the live runtime?
+86. Do rate/concurrency quotas prevent many small requests from exhausting the parser pool?
+87. Does cancellation clean up resources without creating unauthorized side effects?
+88. Is there an audit/event taxonomy for parser rejections, denied external references, timeouts, and coverage gaps?
+89. Are metric labels bounded and free of raw payloads, filenames, and PII?
+90. Are alerts configured for config drift, scanner/parser failures, and unexpectedly permissive behavior?
+91. Does the monitoring pipeline monitor its own health (dropped events, errors, coverage)?
+92. Are incident runbooks and owners defined for parser bypasses and media/ZIP/XML abuse?
+
+### I. Tests, Release, and Continuous Hardening
+
+93. Are positive fixtures tested for valid data across formats and languages?
+94. Are negative tests executed for malformed, oversized, deeply nested, duplicate, and unsupported inputs?
+95. Are boundaries tested at \(L-1\), \(L\), and \(L+1\) for each exact constrained metric?
+96. Is staging E2E tested across real gateways and workers rather than solely via unit tests on parser helpers?
+97. Do rejection tests assert **zero unauthorized DB/file/network/queue/tool side effects**?
+98. Are exact deployed digests, parser/config versions, and platform differences verified?
+99. Is the regression corpus re-run after dependency, parser, or provider upgrades?
+100. Are sign-offs backed by **evidence, reviewers, owners, and expiring exceptions**, never silently turning INCOMPLETE into PASS?
+
+### Short Pull Request / Release Self-Check
 
 ```text
-[ ] Biết parser thật sự chạy ở mọi ingress/worker.
-[ ] Cấu hình chỉ bật format/feature cần thiết.
-[ ] Kiểm bytes trước parse và decoded size khi giải nén.
-[ ] Có depth/nodes/items/time/memory quotas phù hợp.
-[ ] DTD/entities/external fetch và object construction được kiểm.
-[ ] JSON/YAML duplicate/unknown/alias semantics có evidence.
-[ ] Multipart/archive/media có resource + path confinement controls.
-[ ] User text không thành SQL/NoSQL/XPath/template/command syntax.
-[ ] HTML/Markdown/CSV output có policy đúng sink.
-[ ] LLM tool-call có schema và authorization độc lập.
-[ ] Parser failure không lenient fallback hoặc side effect.
-[ ] Có positive + negative tests, staging E2E, no-secret logs.
-[ ] Test results và effective config gắn với deployed artifact digest.
-[ ] FAIL/INCOMPLETE/NOT_APPLICABLE được xử lý đúng policy.
+[ ] Exact parsers known across every ingress and worker.
+[ ] Configurations enable only required formats/features.
+[ ] Pre-parse bytes and post-decompression decoded size checked.
+[ ] Appropriate depth/node/item/time/memory quotas in place.
+[ ] DTD/entities/external fetches and object construction controlled.
+[ ] JSON/YAML duplicate/unknown/alias semantics evidenced.
+[ ] Multipart/archive/media have resource and path confinement controls.
+[ ] User text cannot become SQL/NoSQL/XPath/template/command syntax.
+[ ] HTML/Markdown/CSV outputs enforce sink-appropriate policies.
+[ ] LLM tool calls enforce independent schema validation and authorization.
+[ ] Parser failures do not fall back leniently or cause side effects.
+[ ] Positive + negative tests, staging E2E, and no-secret logs verified.
+[ ] Test results and effective config bound to deployed artifact digest.
+[ ] FAIL/INCOMPLETE/NOT_APPLICABLE handled strictly per policy.
 ```
 
-## 45. Phiếu xác nhận production: bằng chứng tối thiểu và người phê duyệt
+## 45. Production Acceptance Record: Minimum Evidence and Approvers
 
-Một phiếu ký duyệt có thể lưu cùng release artifacts/attestations hoặc hệ thống thay đổi cấu hình được bảo vệ. Nó **không** nên là một file do untrusted PR job tự đặt `PASS`.
+A sign-off record can be stored alongside release artifacts/attestations or in a protected configuration change system. It must **never** be a file written by an untrusted PR job marking itself `PASS`.
 
-### Mẫu acceptance record
+### Sample Acceptance Record
 
 ```yaml
-# Mẫu minh họa, không phải một bản phê duyệt thật.
+# Illustrative sample, not a real approval.
 reviewId: PARSER-RELEASE-FIXTURE-046
 service: document-import
 operation: xml-invoice-import
@@ -1747,50 +1747,50 @@ exceptions: []
 reviewedAt: "2026-11-30T00:00:00Z"
 ```
 
-### Vì sao `releaseDecision: BLOCK`?
+### Why `releaseDecision: BLOCK`?
 
-Trong fixture này, **XML depth/node budget chưa có evidence**, nên một policy nghiêm ngặt có thể block cho đến khi kiểm soát được rủi ro. Một số hệ thống có thể cho phép **scoped exception** dựa trên risk tier và compensating controls; nếu được phép, exception cần:
+In this fixture, **XML depth/node budget lacks evidence**, so a strict policy blocks release until the risk is controlled. Some organizations permit **scoped exceptions** based on risk tier and compensating controls; where allowed, an exception requires:
 
-- Chủ thể **artifact digest và parser instance** cụ thể.
-- Control/finding ID rõ.
-- Phạm vi deployment/workflow.
-- Bằng chứng, lý do và compensating controls có thể kiểm thử.
-- Owner/approver được ủy quyền.
-- Ngày hết hạn và trigger để re-evaluate.
+- Specific **artifact digest and parser instance** subjects.
+- Explicit control/finding ID.
+- Deployment/workflow scope.
+- Evidence, rationale, and testable compensating controls.
+- Authorized owner and approver.
+- Expiration date and re-evaluation trigger.
 
-Không có cơ chế “waive mọi parser risk mãi mãi” chỉ vì một customer yêu cầu phát hành gấp.
+There is no mechanism to "waive all parser risks forever" merely because a customer demands an urgent release.
 
-### Khi nào ký duyệt được?
+### When Can Sign-Off Be Granted?
 
-Chỉ khi **required checks PASS** (hoặc exception được policy cho phép) và evidence cho thấy:
+Only when **required checks PASS** (or hold policy-approved exceptions) and evidence proves:
 
-1. **Effective runtime configuration** trùng bản được review.
-2. **Negative tests** cho các parser features bị cấm đã pass.
-3. **Positive tests** cho nghiệp vụ được phép đã pass.
-4. **Resource budgets** enforce ở đúng stage.
-5. **No unauthorized side effects** được xác minh đủ.
-6. **Artifact identity** không đổi từ test qua production deploy.
-7. Có monitoring, on-call owner, rollback/containment path.
+1. **Effective runtime configuration** matches what was reviewed.
+2. **Negative tests** for forbidden parser features pass.
+3. **Positive tests** for permitted business flows pass.
+4. **Resource budgets** are enforced at the exact intended stages.
+5. **No unauthorized side effects** have been adequately verified.
+6. **Artifact identity** remained immutable from testing to production deployment.
+7. Monitoring, on-call ownership, and rollback/containment paths exist.
 
-### Không tự mở rộng phạm vi ký duyệt
+### Never Expand Sign-Off Scope Implicitly
 
-Một sign-off cho JSON parser của API A **không bao phủ** XML import worker, Markdown renderer hoặc LLM tool executor. Một parser version mới hoặc bật thêm feature/plugin có thể cần đánh giá lại.
+A sign-off for API A's JSON parser **does not cover** the XML import worker, Markdown renderer, or LLM tool executor. A new parser version or newly enabled feature/plugin requires re-evaluation.
 
-## 46. Tổng kết
+## 46. Summary
 
-**“Đã harden parser”** là một tuyên bố cần **bằng chứng kỹ thuật kiểm chứng được**, chứ không phải một checkbox mang tính hình thức. Trong ứng dụng thực tế, dữ liệu không đáng tin cậy thường qua **nhiều tầng diễn giải**: HTTP framing, decoding, JSON/XML/YAML, multipart, archive/media, template, query DSL, HTML output hoặc LLM tools. Mỗi tầng có grammar, resource costs và quyền truy cập riêng.
+**"Parser hardened"** is a claim demanding **verifiable technical evidence**, never a ceremonial checkbox. In real applications, untrusted data traverses **multiple interpretation layers**: HTTP framing, decoding, JSON/XML/YAML, multipart, archives/media, templates, query DSLs, HTML output, or LLM tools. Each layer carries its own grammar, resource costs, and access boundaries.
 
-Những nguyên tắc quan trọng nhất:
+Core principles to uphold:
 
-1. **Inventory trước khi bật config:** biết parser nào, phiên bản nào, ở đường dữ liệu nào và thực sự chạy tại deployment nào.
-2. **Định nghĩa grammar tối thiểu:** tắt DTD/entities/XInclude, arbitrary constructors, raw HTML/template source và query operators không thuộc business contract.
-3. **Limit trước và trong parse:** body/decompressed bytes, depth, nodes, aliases, entries, media dimensions, CPU/time/RAM và concurrency; validation sau parse không tự chặn parse-time DoS.
-4. **Canonicalization nhất quán:** validator, authorization và consumer phải cùng hiểu data sau decode/normalize.
-5. **Tách data với source code/query grammar:** SQL/NoSQL/LDAP/XPath binding/allowlists, trusted templates, contextual HTML/CSV encoding và safe file/URL handling.
-6. **Authorization độc lập với cú pháp:** JSON/tool arguments hợp lệ chưa đủ để thực hiện action trên resource của người khác.
-7. **Fail safe và cleanup:** malformed/oversized input phải bị chặn mà không dẫn tới lenient fallback, raw-logging, external fetch hoặc side effect trái phép.
-8. **Sandbox những parser phức tạp:** PDF, ảnh, archives, office docs, regex và model tools cần least privilege cùng quota tài nguyên.
-9. **Test đúng runtime và boundary:** unit, integration và staging E2E cần cả negative/positive baselines, verified side effects và effective config assertions.
-10. **Giữ evidence có thể audit:** parser/version/policy, tests, artifact digest, owner, exception/expiry và monitoring; khi chưa đánh giá, ghi INCOMPLETE thay vì PASS.
+1. **Inventory before configuring:** know which parser, which version, on which data path, and on which live deployment.
+2. **Define minimal grammar:** disable DTD/entities/XInclude, arbitrary constructors, raw HTML/template source, and query operators outside the business contract.
+3. **Bound before and during parsing:** body/decompressed bytes, depth, nodes, aliases, entries, media dimensions, CPU/time/RAM, and concurrency; post-parse validation alone does not stop parse-time DoS.
+4. **Canonicalize consistently:** validators, authorization, and consumers must agree on data post-decoding/normalization.
+5. **Separate data from source code / query grammar:** SQL/NoSQL/LDAP/XPath bindings/allowlists, trusted templates, contextual HTML/CSV encoding, and safe file/URL handling.
+6. **Keep authorization independent of syntax:** valid JSON/tool arguments do not authorize operations on someone else's resource.
+7. **Fail safe and clean up:** malformed/oversized inputs must be blocked without lenient fallbacks, raw logging, external fetches, or unauthorized side effects.
+8. **Sandbox complex parsers:** PDF, images, archives, office docs, regexes, and model tools need least privilege alongside resource quotas.
+9. **Test real runtimes and boundaries:** unit, integration, and staging E2E suites need both negative and positive baselines, side-effect verification, and effective-config checks.
+10. **Keep auditable evidence:** parser/version/policy, tests, artifact digests, owners, expiring exceptions, and monitoring; mark unassessed areas INCOMPLETE rather than PASS.
 
-**Ghi nhớ:** *Parser hardening hoàn tất khi ta có thể chứng minh dữ liệu không tin cậy **chỉ được diễn giải theo grammar cho phép, trong ngân sách tài nguyên cho phép và với quyền cho phép** — trên đúng phiên bản đang chạy ở production.* Những gì chưa được kiểm chứng phải được ghi rõ là **chưa được kiểm chứng**, không tự đánh dấu đã an toàn.
+**Remember:** *Parser hardening is complete only when you can prove untrusted data **is interpreted strictly according to permitted grammar, within permitted resource budgets, and under permitted privileges**—on the exact version running in production.* Everything unverified must be clearly recorded as **unverified**, never self-certified as safe.

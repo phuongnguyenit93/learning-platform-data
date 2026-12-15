@@ -1,120 +1,120 @@
-# Shared resource
+# Shared Resource
 
-## 1. Shared resource trong quản lý danh tính và quyền truy cập
+## 1. Shared Resources in Identity and Access Management
 
-**Shared resource** là tài nguyên được nhiều chủ thể sử dụng theo những quyền được xác định. Đó có thể là tài liệu, thư mục, bảng điều khiển, repository, báo cáo hoặc một tập dữ liệu. Các chủ thể cùng truy cập một đối tượng nhưng có thể được phép thực hiện những hành động khác nhau.
+A **shared resource** is a resource used by multiple subjects according to defined permissions. It may be a document, folder, dashboard, repository, report, or dataset. Multiple subjects access the same object yet may be permitted to perform different actions.
 
-Ví dụ, tài liệu kiến trúc D-108 có thể được chia sẻ như sau:
+For example, architecture document D-108 can be shared as follows:
 
-- Lan quản lý tài liệu và các quyền chia sẻ.
-- Thành viên nhóm Platform được sửa nội dung.
-- Bảo được xem để góp ý trong một đợt đánh giá.
-- Thành viên nhóm Audit được xem thông qua thư mục chứa tài liệu.
+- Lan manages the document and its sharing permissions.
+- Members of the Platform team can edit content.
+- Bảo can view to leave feedback during a review round.
+- Members of the Audit group can view via the folder containing the document.
 
-Trong IAM, vấn đề không chỉ là bật một cờ `shared=true`. Hệ thống cần trả lời: chia sẻ cho ai, trên tài nguyên nào, được làm gì, từ khi nào đến khi nào, có được chia sẻ lại không và thu hồi bằng cách nào.
+In IAM, the problem is not merely flipping a `shared=true` flag. The system must answer: shared with whom, on which resource, what can they do, from when to when, can they re-share, and how is it revoked?
 
-Tài nguyên dùng chung cũng không có nghĩa mọi người dùng chung một tài khoản. Mỗi người vẫn cần một danh tính riêng để hệ thống xác thực, kiểm tra quyền và truy vết hành động. Chia sẻ mật khẩu owner cho cả nhóm làm mất khả năng phân biệt ai đã thực hiện thao tác và khiến việc thu hồi quyền của một người trở nên khó kiểm soát.
+A shared resource also does not mean everyone shares one account. Each person still needs a separate identity so the system can authenticate, check permissions, and trace actions. Sharing the owner's password with the whole team destroys the ability to distinguish who performed an operation and makes revoking one person's access hard to control.
 
-## 2. Chia sẻ quyền truy cập khác với sao chép và chuyển sở hữu
+## 2. Sharing Access Differs from Copying and Transferring Ownership
 
-### 2.1. Chia sẻ cùng một tài nguyên
+### 2.1. Sharing the Same Resource
 
-Khi chia sẻ D-108, những người được cấp quyền vẫn truy cập cùng một resource có ID ổn định. Các thay đổi nội dung được thực hiện trên đối tượng đó theo cơ chế cộng tác của ứng dụng.
+When sharing D-108, granted users access the same resource with a stable ID. Content changes are performed on that object under the application's collaboration mechanics.
 
 ```text
-Lan ── owner ──┐
-              │
-Nhóm Platform ┼── document:acme/D-108
-              │
-Bảo ── viewer ┘
+Lan ── owner ────┐
+                 │
+Platform team ───┼── document:acme/D-108
+                 │
+Bảo ── viewer ───┘
 ```
 
-Việc mỗi người có một URL hiển thị khác nhau không nhất thiết tạo ra tài nguyên khác nhau. Ngược lại, cùng một đường dẫn giao diện cũng không chứng minh mọi người có cùng quyền.
+Each person having a different display URL does not necessarily create different resources. Conversely, having the same UI path does not prove everyone holds the same permissions.
 
-### 2.2. Sao chép tạo một đối tượng mới
+### 2.2. Copying Creates a New Object
 
-Nếu Bảo tạo một bản sao D-209, bản sao là một tài nguyên khác. Quyền của D-108 không tự động quyết định quyền của D-209 trừ khi sản phẩm có chính sách rõ ràng.
+If Bảo creates a copy D-209, the copy is a different resource. D-108's permissions do not automatically determine D-209's permissions unless the product has an explicit policy.
 
-Thu hồi quyền đọc D-108 không tự thu hồi dữ liệu Bảo đã tải xuống hoặc một bản sao đã được phép tạo trước đó. Kiểm soát truy cập của ứng dụng chủ yếu điều khiển các lần truy cập tiếp theo qua những kênh mà nó quản lý.
+Revoking read access on D-108 does not automatically recall data Bảo already downloaded or a copy legitimately created beforehand. Application access control primarily governs subsequent accesses through channels it manages.
 
-Vì vậy, “được xem”, “được tải xuống”, “được xuất” và “được tạo bản sao” có thể cần các permission khác nhau. Hạn chế nút tải xuống trên giao diện cũng không phải bảo đảm tuyệt đối rằng người đã xem không thể lưu lại thông tin.
+Therefore, “can view”, “can download”, “can export”, and “can make a copy” may require different permissions. Disabling a download button in the UI is also not an absolute guarantee that a viewer cannot save the information.
 
-### 2.3. Chuyển sở hữu là thay đổi quyền quản trị
+### 2.3. Ownership Transfer Is an Administrative Permission Change
 
-Chia sẻ quyền editor cho Minh không đồng nghĩa chuyển owner từ Lan sang Minh. Owner có thể có quyền quản lý truy cập, chuyển quyền sở hữu hoặc xóa tài nguyên mà editor không có.
+Sharing editor permission with Minh does not mean transferring owner from Lan to Minh. An owner may have permissions to manage access, transfer ownership, or delete the resource that an editor lacks.
 
-Ai thực sự sở hữu tài nguyên còn phụ thuộc nghiệp vụ: một người, một nhóm hay tổ chức. Người tạo tài liệu, người sửa gần nhất và người chịu trách nhiệm nghiệp vụ không nhất thiết là owner theo mô hình phân quyền.
+Who truly owns the resource also depends on business rules: an individual, a group, or an organization. The document creator, most recent editor, and business accountable person are not necessarily the owner under the authorization model.
 
-Quy trình chuyển ownership cần được thiết kế riêng nếu nó ảnh hưởng đến trách nhiệm quản trị và khả năng thu hồi quyền của chủ sở hữu cũ.
+Ownership transfer workflows must be designed separately if they affect administrative responsibilities and the ability to revoke the former owner's access.
 
-## 3. Một grant chia sẻ cần mô tả những gì?
+## 3. What Must a Sharing Grant Describe?
 
-Một **sharing grant** là một lần cấp quyền theo chính sách của ứng dụng. Bộ ba subject–relation–resource có thể biểu diễn lõi quan hệ, nhưng quy trình chia sẻ thường cần thêm thông tin quản trị.
+A **sharing grant** is a permission grant under the application's policy. A subject–relation–resource triple can represent the core relationship, yet sharing workflows typically need additional administrative data.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| Resource | Đối tượng nào được chia sẻ? | `document:acme/D-108` |
-| Grantee | Ai hoặc tập chủ thể nào được nhận? | `user:u-bao`, member của nhóm Platform |
-| Role hoặc relation | Gán quan hệ nào? | viewer, editor |
-| Permission hiệu lực | Quan hệ đó cho phép làm gì? | Đọc hoặc sửa nội dung |
-| Grantor | Ai khởi tạo việc chia sẻ? | `user:u-lan` |
-| Phạm vi | Chỉ một đối tượng hay gồm cả con? | Chỉ D-108 |
-| Điều kiện | Khi nào grant được dùng? | Còn hạn, tài khoản hoạt động |
-| Nguồn | Quyền đến trực tiếp hay gián tiếp? | Chia sẻ trực tiếp, nhóm, thư mục cha |
-| Vòng đời | Ai đổi, gia hạn hoặc thu hồi? | Owner quản lý grant |
-| Chia sẻ tiếp | Người nhận có được cấp quyền cho người khác? | Không với viewer và editor trong ví dụ |
+| Resource | Which object is being shared? | `document:acme/D-108` |
+| Grantee | Who or which subject set receives it? | `user:u-bao`, Platform team members |
+| Role or relation | Which relationship is assigned? | viewer, editor |
+| Effective permission | What does that relation allow doing? | Read or edit content |
+| Grantor | Who initiated the share? | `user:u-lan` |
+| Scope | Only one object or including children? | Only D-108 |
+| Conditions | When is the grant usable? | Unexpired, active account |
+| Source | Does permission arrive directly or indirectly? | Direct share, group, parent folder |
+| Lifecycle | Who modifies, extends, or revokes? | Owner manages grants |
+| Re-sharing | Can recipients grant access to others? | No for viewer and editor in example |
 
-Không phải tất cả thông tin này phải được lưu trong cùng một tuple. Một engine có thể lưu quan hệ và điều kiện, trong khi dịch vụ nghiệp vụ giữ grant ID, người phê duyệt và lịch sử thay đổi.
+Not all of this information must live in the same tuple. An engine may store relationships and conditions, while a business service holds grant IDs, approvers, and change history.
 
-Điểm cần giữ là không đánh đồng một hàng grant với toàn bộ quyền hiệu lực của người nhận. Một người có thể được cấp cùng hành động qua nhiều grant hoặc qua quan hệ kế thừa.
+The point to keep clear is never equating one grant row with the recipient's full effective permissions. One person can receive the same action via multiple grants or through inheritance relationships.
 
-## 4. Các cách chia sẻ tài nguyên
+## 4. Ways of Sharing a Resource
 
-### 4.1. Chia sẻ trực tiếp cho một danh tính
+### 4.1. Direct Sharing to an Identity
 
-Owner cấp viewer cho Bảo trên D-108. Đây là cách dễ giải thích vì grant gắn với đúng một người và một tài nguyên.
+Owner grants viewer to Bảo on D-108. This is easy to explain because the grant binds to one exact person and one resource.
 
-Nhược điểm là số grant có thể tăng khi chia sẻ cho nhiều người. Khi người dùng đổi vai trò hoặc rời tổ chức, các grant trực tiếp cũng cần được xem xét trong vòng đời quyền.
+A drawback is that grant counts can grow when sharing with many people. When users change roles or leave the organization, direct grants also need review in the permission lifecycle.
 
-Danh tính người nhận cần được ánh xạ về ID ổn định. Không nên coi một tên hiển thị hoặc email chưa xác minh là đủ để gán quyền cho tài khoản hiện hữu.
+Recipient identity must map to a stable ID. Do not treat a display name or unverified email as enough to assign permissions to an existing account.
 
-### 4.2. Chia sẻ cho thành viên một nhóm
+### 4.2. Sharing with Members of a Group
 
-D-108 được cấp editor cho tập member của nhóm Platform. Khi Minh được thêm vào nhóm, Minh có thể nhận quyền thông qua nhóm mà không cần tạo một grant trực tiếp trên từng tài liệu.
+D-108 is granted editor to the Platform group's member set. When Minh is added to the group, Minh can receive permissions through the group without creating a direct grant on every document.
 
-Một biểu diễn userset có thể là:
+A userset representation might be:
 
 ```text
 group:acme/platform#member
 ```
 
-OpenFGA dùng quan hệ trên nhóm để mô hình hóa việc cấp quyền cho tập thành viên của nhóm trên một tài nguyên. Đây là mô hình hữu ích cho chia sẻ theo team. [Nguồn: OpenFGA — User Groups](https://openfga.dev/docs/modeling/user-groups).
+OpenFGA uses relationships on groups to model granting permissions to a group's member set on a resource. This is a useful model for team-based sharing. [Source: OpenFGA — User Groups](https://openfga.dev/docs/modeling/user-groups).
 
-Quản trị nhóm vì thế trở thành một phần của quản trị quyền truy cập. Thêm người vào một nhóm có thể đồng thời mở quyền trên nhiều tài nguyên đã chia sẻ cho nhóm đó.
+Group administration thereby becomes part of access administration. Adding someone to a group can simultaneously open permissions across many resources shared with that group.
 
-### 4.3. Kế thừa qua tài nguyên chứa
+### 4.3. Inheritance Through a Containing Resource
 
-Một tài liệu nằm trong thư mục có thể được phép kế thừa quyền xem từ thư mục. Cách này giảm số grant phải tạo trên từng tài liệu, nhưng làm phạm vi ảnh hưởng của quyền trên thư mục lớn hơn.
+A document inside a folder can be permitted to inherit view permissions from the folder. This reduces the number of grants created per document, while widening the blast radius of folder permissions.
 
-Quan hệ “nằm trong thư mục” chỉ dẫn đến kế thừa khi chính sách quy định như vậy. Một hệ thống cũng có thể phân biệt thư mục phục vụ tổ chức dữ liệu với container dùng để kế thừa quyền.
+The “inside folder” relationship leads to inheritance only when policy specifies so. A system can also distinguish folders used for data organization from containers used for permission inheritance.
 
-Khi có kế thừa, giao diện cần cho biết quyền đến từ đâu. Người quản lý có thể không được xóa quyền ngay trên tài liệu con nếu quyền thực sự bắt nguồn ở thư mục cha.
+When inheritance exists, the UI should show where permissions come from. A manager may not be able to delete a permission directly on a child document if the permission actually originates at the parent folder.
 
-### 4.4. Chia sẻ trong tổ chức hoặc ra ngoài tổ chức
+### 4.4. Sharing Within or Outside the Organization
 
-“Nhân viên Acme” là một tập chủ thể khác với “tất cả người đăng nhập”. Chia sẻ trong tổ chức phải dựa trên membership hoặc cơ chế nhận diện tổ chức đáng tin cậy.
+“Acme employees” is a different subject set from “all logged-in users”. Intra-organization sharing must rely on membership or a trustworthy organization-identification mechanism.
 
-Chia sẻ cho khách bên ngoài thường cần một danh tính guest, một quy trình mời hoặc một cơ chế liên kết được kiểm soát. Quan hệ khách với tài liệu không nhất thiết làm khách trở thành member của toàn bộ tenant.
+Sharing with external guests usually requires a guest identity, an invitation workflow, or a controlled link mechanism. A guest relationship with a document does not necessarily make the guest a member of the entire tenant.
 
-### 4.5. Chia sẻ công khai và chia sẻ bằng liên kết
+### 4.5. Public Sharing and Link Sharing
 
-Chia sẻ công khai cho phép một tập rất rộng truy cập theo chính sách. Chia sẻ bằng liên kết có thể chỉ là gửi địa chỉ tài nguyên, hoặc có thể phát hành một liên kết chứa khả năng truy cập. Hai cách này có ranh giới tin cậy khác nhau và sẽ được phân tích ở phần sau.
+Public sharing permits a very broad set to access under policy. Link sharing can be simply sending a resource address, or issuing a link carrying an access capability. These two approaches have different trust boundaries and will be analyzed later.
 
-## 5. Ví dụ ReBAC: một tài liệu được chia sẻ qua nhiều đường
+## 5. ReBAC Example: One Document Shared via Multiple Paths
 
-### 5.1. Bối cảnh của ví dụ
+### 5.1. Example Context
 
-Tài liệu D-108 thuộc Acme và nằm trong thư mục Architecture. Ta chọn dữ liệu sau:
+Document D-108 belongs to Acme and resides in the Architecture folder. We choose the following data:
 
 ```text
 document:acme/D-108#owner@user:u-lan
@@ -130,13 +130,13 @@ group:acme/audit#member@user:u-ha
 group:acme/audit#member@user:u-bao
 ```
 
-Bài dùng ký hiệu `object#relation@subject` để trình bày tuple. Đây không phải một định dạng API chung cho mọi sản phẩm.
+This lesson uses `object#relation@subject` notation to present tuples. This is not a universal API format across all products.
 
-Bảo có viewer trực tiếp và đồng thời là member nhóm Audit. Hà chỉ có đường qua nhóm Audit. Minh và Linh có đường editor qua nhóm Platform.
+Bảo has direct viewer and is also a member of the Audit group. Hà has only the path through the Audit group. Minh and Linh have editor paths through the Platform group.
 
-### 5.2. Chính sách được chọn
+### 5.2. Chosen Policy
 
-Ta định nghĩa:
+We define:
 
 ```text
 can_read(document)
@@ -156,73 +156,73 @@ can_delete(document)
     = owner(document)
 ```
 
-Đây là biểu thức khái niệm. Những quan hệ nhận userset phải được giải quyết theo tập thành viên tương ứng. Ví dụ `viewer(parent(document))` có thể bao gồm những người nhận viewer trên thư mục thông qua một nhóm.
+These are conceptual expressions. Relations accepting usersets must be resolved over the corresponding member sets. For example, `viewer(parent(document))` can include people who receive viewer on the folder via a group.
 
-Mô hình này chỉ kế thừa quyền đọc từ thư mục. Nó không kế thừa quyền sửa, quản lý chia sẻ hoặc xóa. Tên “thư mục cha” không tự làm mọi permission trên cha áp dụng xuống con.
+This model inherits only read permission from the folder. It does not inherit edit, share-management, or delete permissions. The name “parent folder” does not automatically apply every permission on the parent down to the child.
 
-Giả định bổ sung cho ví dụ là những người đang xét thỏa điều kiện tài khoản và phạm vi tenant. Bài chưa thêm cơ chế public link hoặc grant hết hạn vào các biểu thức này.
+An additional assumption for the example is that the people considered satisfy account and tenant scope conditions. The lesson has not yet added public links or expired grants to these expressions.
 
-### 5.3. Nhìn các đường cấp quyền
+### 5.3. Viewing Permission-Granting Paths
 
 ```mermaid
 flowchart LR
-    Lan["Lan"] -->|owner| Doc["Tài liệu D-108"]
-    Bao["Bảo"] -->|"viewer trực tiếp"| Doc
-    Minh["Minh"] -->|member| Platform["Nhóm Platform"]
+    Lan["Lan"] -->|owner| Doc["Document D-108"]
+    Bao["Bảo"] -->|"direct viewer"| Doc
+    Minh["Minh"] -->|member| Platform["Group Platform"]
     Linh["Linh"] -->|member| Platform
-    Platform -->|"editor qua userset"| Doc
-    Ha["Hà"] -->|member| Audit["Nhóm Audit"]
+    Platform -->|"editor via userset"| Doc
+    Ha["Hà"] -->|member| Audit["Group Audit"]
     Bao -->|member| Audit
-    Audit -->|"viewer qua userset"| Folder["Thư mục Architecture"]
-    Folder -->|"kế thừa quyền đọc"| Doc
+    Audit -->|"viewer via userset"| Folder["Folder Architecture"]
+    Folder -->|"inherits read access"| Doc
 ```
 
-Sơ đồ diễn giải theo hướng người dùng nhận quyền trên tài nguyên. Khi lưu tuple, relation parent vẫn nằm trên đối tượng document như dữ liệu đã nêu.
+The diagram interprets permissions in the direction users receive access on the resource. When storing tuples, the parent relation still sits on the document object as shown in the data.
 
-### 5.4. Quyền hiệu lực
+### 5.4. Effective Permissions
 
-| Người dùng | Đọc | Sửa | Quản lý chia sẻ | Xóa | Nguồn quyền |
+| User | Read | Edit | Manage Sharing | Delete | Permission Source |
 | --- | --- | --- | --- | --- | --- |
-| Lan | Có | Có | Có | Có | Owner trực tiếp |
-| Minh | Có | Có | Không | Không | Editor qua Platform |
-| Linh | Có | Có | Không | Không | Editor qua Platform |
-| Hà | Có | Không | Không | Không | Kế thừa từ thư mục qua Audit |
-| Bảo | Có | Không | Không | Không | Viewer trực tiếp và đường qua Audit |
-| Vy, không có quan hệ phù hợp | Không | Không | Không | Không | Không có đường cho phép |
+| Lan | Yes | Yes | Yes | Yes | Direct owner |
+| Minh | Yes | Yes | No | No | Editor via Platform |
+| Linh | Yes | Yes | No | No | Editor via Platform |
+| Hà | Yes | No | No | No | Inherited from folder via Audit |
+| Bảo | Yes | No | No | No | Direct viewer and path via Audit |
+| Vy, no qualifying relations | No | No | No | No | No qualifying allow path |
 
-Bảng chỉ mô tả D-108 và chính sách của ví dụ. Minh được sửa D-108 không có nghĩa Minh được sửa mọi tài liệu thuộc Acme.
+The table describes only D-108 and the example's policy. Minh being able to edit D-108 does not mean Minh can edit every document belonging to Acme.
 
-## 6. Quyền sử dụng và quyền chia sẻ lại cần được phân biệt
+## 6. Usage Permission and Re-Sharing Permission Must Be Distinguished
 
-Một editor có thể cần sửa nội dung nhưng không được đưa thêm người vào tài liệu. Nếu ứng dụng mặc định “ai sửa được thì chia sẻ được”, phạm vi truy cập có thể mở rộng ngoài dự kiến của owner.
+An editor may need to edit content without bringing new people onto the document. If an application defaults to “anyone who can edit can share”, access scope can widen beyond the owner's expectations.
 
-Trong mô hình phần 5:
+In the section 5 model:
 
 ```text
 can_edit ≠ can_manage_sharing
 ```
 
-Minh không được tự thêm Vy làm viewer, dù Minh đang có editor. Lan có thể quản lý chia sẻ vì Lan là owner theo chính sách này.
+Minh cannot add Vy as viewer even though Minh has editor. Lan can manage sharing because Lan is owner under this policy.
 
-Ứng dụng khác có thể cho editor chia sẻ. Khi đó, cần quy định thêm:
+Another application might allow editors to share. In that case, additionally define:
 
-- Editor được cấp những role nào?
-- Có được cấp quyền ngang mình hoặc cao hơn không?
-- Có được tạo public link không?
-- Có được chia sẻ cho khách ngoài tổ chức không?
-- Khi quyền của người cấp bị thu hồi, grant họ đã tạo còn tồn tại không?
+- Which roles can an editor grant?
+- Can they grant permissions equal to or higher than their own?
+- Can they create public links?
+- Can they share with external guests?
+- When the grantor's permissions are revoked, do grants they created remain?
 
-Câu hỏi cuối không có một đáp án chung cho mọi sản phẩm. Một grant có thể tồn tại độc lập sau khi được tạo, hoặc phụ thuộc vào một chuỗi ủy quyền. Hệ thống cần chọn ngữ nghĩa và lưu thông tin đủ để thực thi.
+The final question has no single answer across all products. A grant can exist independently once created, or depend on a delegation chain. The system must choose semantics and store enough information to enforce them.
 
-Không nên suy ra quyền chia sẻ từ một phép so sánh số nguyên như `roleLevel >= 2` nếu quyền quản lý chia sẻ không thực sự nằm trên cùng một thứ bậc. Vai trò editor và người quản lý truy cập có thể có các tập quyền không bao hàm nhau.
+Do not derive sharing permission from an integer comparison such as `roleLevel >= 2` if share management does not actually sit on the same linear hierarchy. The editor role and access-manager role can have non-nested permission sets.
 
-Khả năng chuyển ownership cũng cần permission và quy trình riêng. Việc có thể thêm viewer không tự cho phép thêm owner mới hoặc tự thay mình thành owner.
+Ownership transfer capability also needs its own permission and workflow. Being able to add viewers does not automatically allow adding a new owner or turning oneself into owner.
 
-## 7. Luồng cấp quyền chia sẻ tại backend
+## 7. Backend Flow for Granting Sharing Permissions
 
-### 7.1. Kiểm tra người cấp và người nhận
+### 7.1. Checking Grantor and Recipient
 
-Một luồng chia sẻ trực tiếp có thể được mô tả như sau:
+A direct sharing flow can be described as follows:
 
 ```text
 actor = authentication.requireVerifiedPrincipal()
@@ -252,154 +252,154 @@ recordAuditEvent(grant, actor)
 returnConfirmedGrantState(grant)
 ```
 
-Đây là mã giả mô tả trách nhiệm, không phải lời gọi SDK. Trong hiện thực cần giữ bất biến trước thay đổi đồng thời và xử lý lỗi giữa các bước ghi.
+This is pseudocode describing responsibilities, not SDK calls. In implementation, preserve invariants against concurrent changes and handle failures across write steps.
 
-Việc người cấp có `can_manage_sharing` là một điều kiện cần trong ví dụ, nhưng chưa thay thế các giới hạn nghiệp vụ. Chẳng hạn, tài liệu được phân loại cấm chia sẻ ngoài tổ chức vẫn phải từ chối khách ngoài dù người thao tác là owner.
+The grantor having `can_manage_sharing` is a necessary condition in the example, yet does not replace business restrictions. For instance, a document classified as forbidding external sharing still must reject outside guests even when the actor is the owner.
 
-### 7.2. Không cho client ghi quan hệ tùy ý
+### 7.2. Do Not Let Clients Write Arbitrary Relationships
 
-Client có thể yêu cầu chia sẻ cho một người bằng viewer. Backend cần ánh xạ yêu cầu đó sang những relation được phép, thay vì chấp nhận mọi trường `object`, `relation`, `subject` do client gửi rồi ghi thẳng vào engine.
+A client can request sharing with someone as viewer. The backend must map that request to permitted relations rather than accepting arbitrary `object`, `relation`, `subject` fields from the client and writing them straight into the engine.
 
-Nếu không kiểm soát, người có quyền sửa tài liệu có thể gửi một tuple owner, hoặc đổi resource ID sang tài liệu mà họ không quản lý.
+Without controls, someone with edit permission could submit an owner tuple, or swap the resource ID to a document they do not manage.
 
-API cũng cần kiểm soát những trường ảnh hưởng đến kế thừa, như parent folder. Thay đổi parent có thể mở quyền cho cả một nhóm mà không tạo một grant viewer mới trên tài liệu.
+APIs must also guard fields affecting inheritance, such as parent folder. Changing parent can open access to an entire group without creating a new viewer grant on the document.
 
-### 7.3. Thông báo mời khác với xác nhận quyền
+### 7.3. Invitation Notification Differs from Permission Confirmation
 
-Gửi email mời thành công chưa chứng minh grant đã được ghi. Ngược lại, email gửi thất bại không nhất thiết có nghĩa người nhận chưa có quyền nếu grant đã được tạo trước đó.
+Successfully sending an invitation email does not prove the grant was persisted. Conversely, an email send failure does not necessarily mean the recipient lacks permission if the grant was already created.
 
-Cần phân biệt trạng thái lời mời, trạng thái grant và quyết định quyền hiệu lực. Nếu quy trình yêu cầu người nhận chấp nhận lời mời trước khi truy cập, điều kiện đó phải được thực thi chứ không chỉ hiển thị trên giao diện.
+Distinguish invitation status, grant status, and effective permission decision. If the workflow requires the recipient to accept the invitation before accessing, that condition must be enforced rather than only displayed in the UI.
 
-## 8. Kế thừa và phạm vi chia sẻ phải được giải thích rõ
+## 8. Inheritance and Sharing Scope Must Be Explained Clearly
 
-### 8.1. Chia sẻ một thư mục có thể ảnh hưởng tài nguyên hiện tại và tương lai
+### 8.1. Sharing a Folder Can Affect Present and Future Resources
 
-Khi folder được chia sẻ và mô hình cho con kế thừa, các tài liệu được thêm sau này có thể tự nhận phạm vi người đọc rộng hơn. Người cấp cần hiểu “chia sẻ folder” có thể không chỉ là chia sẻ những file đang thấy ở thời điểm bấm nút.
+When a folder is shared and the model lets children inherit, documents added later can automatically receive a broader reader set. The grantor must understand that “sharing a folder” may mean more than sharing only the files visible when clicking the button.
 
-Tương tự, di chuyển D-108 vào một thư mục được chia sẻ có thể thay đổi tập người đọc dù không sửa grant trực tiếp của D-108.
+Similarly, moving D-108 into a shared folder can change its reader set without modifying D-108's direct grants.
 
-Một chính sách di chuyển cần xét cả quyền thao tác và tác động truy cập: có được đưa tài liệu vào container đó không, quyền nào sẽ được mở và có cần phê duyệt không.
+A move policy must consider both operation permissions and access impact: is moving into that container allowed, which permissions will open, and is approval needed?
 
-### 8.2. Không giả định xóa quyền trên con sẽ chặn quyền từ cha
+### 8.2. Do Not Assume Deleting Child Permissions Blocks Parent Permissions
 
-Nếu Hà chỉ có quyền đọc D-108 từ thư mục Architecture, xóa một grant viewer trực tiếp không tồn tại trên D-108 sẽ không thay đổi quyền của Hà.
+If Hà has read access to D-108 only from the Architecture folder, deleting a nonexistent direct viewer grant on D-108 will not change Hà's permissions.
 
-Ứng dụng có thể yêu cầu sửa grant ở cha hoặc dùng cơ chế hạn chế kế thừa được thiết kế riêng. Nếu engine hỗ trợ phép loại trừ, cần xác định loại trừ áp dụng lên toàn bộ tập cho phép hay chỉ một nhánh.
+The application might require modifying the grant on the parent or using a specially designed inheritance-restriction mechanism. If the engine supports exclusions, determine whether exclusion applies to the entire allowed set or only one branch.
 
-Không được tự giả định mọi sản phẩm có cùng ngữ nghĩa. Chẳng hạn, tài liệu Drive API mô tả quyền truyền xuống các đối tượng con và những ràng buộc riêng khi giảm quyền kế thừa; đây là hành vi sản phẩm cụ thể, không phải thuộc tính tự động của mọi hệ thống ReBAC. [Nguồn: Google Drive API — Share files, folders, and drives](https://developers.google.com/workspace/drive/api/guides/manage-sharing).
+Never assume all products share identical semantics. For example, Drive API documentation describes permissions propagating down to child objects and specific constraints when reducing inherited permissions; this is product-specific behavior, not an automatic property of every ReBAC system. [Source: Google Drive API — Share files, folders, and drives](https://developers.google.com/workspace/drive/api/guides/manage-sharing).
 
-### 8.3. Thư mục riêng tư cần một cơ chế có hiệu lực
+### 8.3. Private Folders Need an Effective Mechanism
 
-Thêm trường `private=true` vào database không tự thay đổi kết quả của engine nếu trường đó không tham gia chính sách.
+Adding a `private=true` field in the database does not automatically change engine outcomes if that field does not participate in policy.
 
-Nếu một tài liệu cần ngắt quyền đọc kế thừa nhưng vẫn nằm trong cấu trúc thư mục phục vụ điều hướng, mô hình phải thể hiện được yêu cầu đó. Có thể cần tách quan hệ cấu trúc khỏi quan hệ kế thừa, hoặc dùng một cơ chế hạn chế rõ ràng.
+If a document needs to break inherited read permissions while remaining inside a folder structure for navigation, the model must express that requirement. It may be necessary to separate structural relationships from inheritance relationships, or use an explicit restriction mechanism.
 
-Người dùng cần thấy được quyền trực tiếp, quyền qua nhóm và quyền từ container để hiểu vì sao tài nguyên vẫn đang được chia sẻ.
+Users need to see direct permissions, group permissions, and container permissions to understand why a resource remains shared.
 
-## 9. Chia sẻ bằng liên kết: cần biết liên kết đang mang ý nghĩa gì
+## 9. Link Sharing: Know What the Link Means
 
-### 9.1. Liên kết chỉ định vị tài nguyên
+### 9.1. Links That Only Locate a Resource
 
-Một URL như:
+A URL such as:
 
 ```text
 https://app.example.test/documents/D-108
 ```
 
-có thể chỉ giúp người dùng tìm đúng tài liệu. Backend vẫn yêu cầu đăng nhập và kiểm tra quyền trên D-108. Gửi URL này cho Vy không tự cấp quyền nếu Vy không thuộc tập được phép.
+may only help users find the right document. The backend still requires authentication and permission checks on D-108. Sending this URL to Vy does not grant access if Vy is not in the allowed set.
 
-Trong thiết kế này, thu hồi grant của Bảo không nhất thiết cần đổi URL. Điều cần thay đổi là dữ liệu và quyết định truy cập.
+In this design, revoking Bảo's grant does not necessarily require changing the URL. What must change is authorization data and decisions.
 
-### 9.2. Liên kết có yêu cầu danh tính phù hợp
+### 9.2. Links Requiring a Matching Identity
 
-Một liên kết mời có thể yêu cầu đăng nhập đúng người nhận trước khi được dùng. Mã mời chỉ dẫn đến quy trình chấp nhận, còn backend vẫn phải xác minh danh tính và điều kiện của lời mời.
+An invitation link may require signing in as the exact recipient before use. The invite code only leads into the acceptance workflow, while the backend still must verify identity and invitation conditions.
 
-Không nên biến mọi người cầm một email chuyển tiếp thành người nhận đã xác minh nếu nghiệp vụ yêu cầu chia sẻ theo danh tính.
+Do not turn anyone holding a forwarded email into a verified recipient if business logic requires identity-bound sharing.
 
-### 9.3. Liên kết mang khả năng truy cập
+### 9.3. Links Carrying Access Capability
 
-Một liên kết chứa token có thể cho phép người cầm nó thực hiện một hành động trên tài nguyên. Trong trường hợp này, việc sở hữu token trở thành một căn cứ truy cập, có thể không chứng minh được người sử dụng cuối cùng là ai.
+A link containing a token can allow whoever holds it to perform an action on a resource. In this case, possessing the token becomes grounds for access, which might not prove who the final user is.
 
-Ví dụ thực tế là S3 presigned URL. AWS mô tả loại URL này như bearer token và giới hạn quyền của nó theo người ký, thao tác, đối tượng cùng các điều kiện liên quan. Người nhận cần bảo vệ URL như một giá trị có khả năng cấp quyền. [Nguồn: Amazon S3 — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html).
+A real-world example is an S3 presigned URL. AWS describes this URL type as a bearer token and limits its permissions by signer, operation, object, and relevant conditions. Recipients must protect the URL as a capability-granting value. [Source: Amazon S3 — Download and upload objects with presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html).
 
-Với liên kết kiểu này, thiết kế cần xác định:
+For links of this type, the design must define:
 
-- Token cho phép đúng tài nguyên và hành động nào?
-- Có thời hạn và cơ chế vô hiệu hóa nào?
-- Có được dùng nhiều lần hay không?
-- Có ràng buộc danh tính người nhận không?
-- URL có thể xuất hiện ở log, lịch sử trình duyệt hoặc nơi nào khác?
-- Nếu URL bị chuyển tiếp, hệ thống có chấp nhận người nhận mới không?
+- Which exact resource and action does the token permit?
+- What expiration and invalidation mechanisms exist?
+- Can it be used multiple times?
+- Is it bound to a recipient identity?
+- Can the URL appear in logs, browser history, or elsewhere?
+- If the URL is forwarded, does the system accept the new recipient?
 
-Token phải được tạo và xác minh bằng cơ chế phù hợp, có khả năng chống đoán. Không ghi token đầy đủ vào log hoặc dùng một ID tuần tự làm bí mật cấp quyền.
+Tokens must be generated and verified with suitable, guess-resistant mechanisms. Do not write full tokens into logs or use sequential IDs as permission-granting secrets.
 
-### 9.4. Public access không đồng nghĩa có một URL bí mật
+### 9.4. Public Access Is Not Synonymous with Having a Secret URL
 
-Nếu tài nguyên đã được cho phép truy cập công khai, một người biết ID có thể được phép xem theo chính sách public. Nếu chỉ người có token mới được xem, việc token bị lộ mang ý nghĩa khác với việc ID tài nguyên bị biết.
+If a resource is already permitted for public access, someone who knows the ID may be permitted to view under public policy. If only token holders may view, token exposure carries a different meaning from resource ID knowledge.
 
-Một wildcard trong engine cũng cần được đọc đúng phạm vi. OpenFGA có cú pháp type-bound public access như `user:*`, đại diện cho mọi đối tượng thuộc type user. Ứng dụng vẫn phải xác định cách xử lý người chưa đăng nhập; wildcard không tự mô tả toàn bộ cơ chế truy cập HTTP ẩn danh. [Nguồn: OpenFGA — Public Access](https://openfga.dev/docs/modeling/public-access).
+A wildcard in an engine also needs to be read within its exact scope. OpenFGA has type-bound public access syntax such as `user:*`, representing every object of type user. The application still must decide how to handle unauthenticated users; the wildcard does not describe the entire anonymous HTTP access mechanism on its own. [Source: OpenFGA — Public Access](https://openfga.dev/docs/modeling/public-access).
 
-| Kiểu liên kết | Căn cứ truy cập chính | Điều cần hiểu khi chuyển tiếp |
+| Link Type | Primary Access Basis | What to Understand When Forwarded |
 | --- | --- | --- |
-| URL định vị | Danh tính và quyền hiện hành | Người nhận URL chưa chắc có quyền |
-| Lời mời ràng buộc danh tính | Danh tính phù hợp và lời mời hợp lệ | Người nhận chuyển tiếp không tự là người được mời |
-| URL mang token truy cập | Token hợp lệ và các điều kiện của nó | Người khác cầm token có thể dùng được |
-| URL của tài nguyên công khai | Chính sách public | Phạm vi người dùng được phép đã rất rộng |
+| Locator URL | Current identity and permissions | URL recipient may not have permission |
+| Identity-bound invitation | Matching identity and valid invitation | Forwarding recipient is not automatically the invitee |
+| Access-token-bearing URL | Valid token and its conditions | Someone else holding the token can use it |
+| Public resource URL | Public policy | Set of permitted users is already very broad |
 
-## 10. Grant có thời hạn và điều kiện
+## 10. Time-Bounded and Conditional Grants
 
-Một grant cho đợt đánh giá có thể chỉ có hiệu lực trong một khoảng thời gian:
+A grant for a review round might be valid only for a time window:
 
 ```text
-grant có hiệu lực nếu:
-    trạng thái cho phép sử dụng
+grant is valid if:
+    status permits use
     AND now >= valid_from
     AND now < expires_at
 ```
 
-Đây là quy ước thời gian minh họa. Hệ thống cần dùng mốc thời gian đáng tin cậy, thống nhất múi giờ khi lưu và xác định rõ biên hết hạn.
+This is an illustrative time convention. The system needs a trusted clock, consistent time zones when storing, and clear expiration boundaries.
 
-Việc có một cột `expires_at` chưa đủ. Quyết định truy cập phải kiểm tra điều kiện này, hoặc dữ liệu cấp quyền phải được cập nhật bằng một cơ chế đáp ứng yêu cầu thời hạn.
+Having an `expires_at` column is not enough. Access decisions must check this condition, or authorization data must be updated by a mechanism meeting expiration requirements.
 
-Nếu chỉ có một job chạy mỗi đêm để xóa grant hết hạn, người dùng có thể tiếp tục truy cập sau giờ hết hạn cho đến khi job chạy. Cần đánh giá thời gian đó có được nghiệp vụ chấp nhận hay không.
+If only a nightly job deletes expired grants, users can continue accessing past expiration until the job runs. Evaluate whether that window is acceptable to the business.
 
-OpenFGA hỗ trợ conditional relationship tuples để kết hợp quan hệ với các điều kiện như một cửa sổ thời gian. Cơ chế đó vẫn yêu cầu mô hình khai báo điều kiện và dữ kiện đánh giá phù hợp. [Nguồn: OpenFGA — Conditions](https://openfga.dev/docs/modeling/conditions).
+OpenFGA supports conditional relationship tuples to combine relationships with conditions such as a time window. That mechanism still requires a model declaring the condition and appropriate evaluation context facts. [Source: OpenFGA — Conditions](https://openfga.dev/docs/modeling/conditions).
 
-Thời hạn của một grant không nhất thiết là thời hạn của mọi quyền người đó đang có. Nếu viewer trực tiếp của Bảo hết hạn nhưng membership Audit vẫn còn, Bảo vẫn có thể đọc D-108 qua thư mục.
+A grant's expiration is not necessarily the expiration of every permission that person holds. If Bảo's direct viewer expires while Audit membership remains, Bảo can still read D-108 through the folder.
 
-Cache cũng phải tôn trọng thời hạn. Một quyết định allow được lưu lâu hơn cửa sổ grant có thể tiếp tục cho phép truy cập sau khi điều kiện đã hết hiệu lực nếu không có cơ chế xử lý.
+Caches must also respect expiration. An allow decision cached longer than the grant window can continue allowing access after the condition has expired if unhandled.
 
-Nếu người dùng đang tải file hoặc giữ một kết nối cộng tác khi grant hết hạn, cần quy định thời điểm kiểm tra lại. Việc kết thúc grant không tự bảo đảm hủy mọi luồng dữ liệu đã được cấp trước đó.
+If a user is downloading a file or maintaining a collaboration connection when a grant expires, define re-check timing. Grant termination does not automatically guarantee canceling every previously authorized data stream.
 
-## 11. Chia sẻ với khách ngoài tổ chức
+## 11. Sharing with External Guests
 
-### 11.1. Quyền tài nguyên và membership tenant là hai lớp khác nhau
+### 11.1. Resource Permissions and Tenant Membership Are Two Distinct Layers
 
-Acme có thể mời một chuyên gia bên ngoài xem D-108 mà không cho người đó truy cập toàn bộ workspace.
+Acme can invite an external specialist to view D-108 without giving that person access to the entire workspace.
 
-Một thiết kế có thể tạo danh tính guest và grant viewer trên đúng tài liệu. Những quyền như liệt kê người dùng, xem mọi dự án hoặc duyệt thư mục gốc vẫn cần chính sách riêng.
+A design can create a guest identity and a viewer grant on that exact document. Permissions like listing users, viewing all projects, or browsing the root folder still require separate policies.
 
-Không nên thêm khách vào một nhóm nhân viên rộng chỉ để làm cho quyền xem một tài liệu hoạt động.
+Do not add guests into a broad employee group just to make view permission on one document work.
 
-### 11.2. Không dùng email domain như một bằng chứng đầy đủ
+### 11.2. Do Not Treat Email Domain as Sufficient Proof
 
-Một chuỗi email có đuôi công ty không tự chứng minh tài khoản thuộc tổ chức theo nghĩa mà ứng dụng cần. Nguồn danh tính, trạng thái xác minh và mapping tenant phải được kiểm soát.
+An email string with a company domain does not prove the account belongs to the organization in the sense the application needs. Identity source, verification status, and tenant mapping must be controlled.
 
-Nếu người nhận đổi email, grant cần tiếp tục gắn với đúng danh tính ổn định hoặc được xử lý theo quy trình chuyển đổi đã định nghĩa. Không nên tự chuyển quyền cho người khác chỉ vì một địa chỉ được tái sử dụng.
+If the recipient changes email, the grant needs to stay attached to the right stable identity or be handled via a defined transition workflow. Do not transfer permissions to someone else merely because an address is reused.
 
-Lời mời đang chờ cũng cần được phân biệt với quyền đã kích hoạt. Cần xác định ai có thể chấp nhận và liệu việc tạo tài khoản mới có làm lời mời tự nhận đúng người hay không.
+Pending invitations also need to be separated from activated permissions. Define who can accept and whether creating a new account causes an invitation to auto-bind to the right person.
 
-### 11.3. Chặn hoặc cho phép xuyên tenant phải là chính sách rõ ràng
+### 11.3. Blocking or Allowing Cross-Tenant Must Be an Explicit Policy
 
-Một tuple nối resource Acme với nhóm Beta có thể mở quyền nếu engine cho phép kiểu quan hệ đó. Tên resource chứa `acme/` không tự ngăn liên kết xuyên tenant.
+A tuple linking an Acme resource to a Beta group can open access if the engine allows that relationship type. A resource name containing `acme/` does not block cross-tenant links on its own.
 
-Với tài nguyên cấm chia sẻ ngoài tổ chức, kiểm tra phải được thực thi ở backend tại quy trình cấp quyền và những luồng có thể tạo đường cấp quyền tương đương. Tắt nút “mời người ngoài” chưa đủ nếu API ghi grant vẫn nhận người ngoài.
+For resources forbidding external organization sharing, checks must be enforced in the backend at the permission-granting workflow and any flows capable of creating equivalent permission paths. Disabling an “invite outsiders” button is insufficient if the grant-writing API still accepts outsiders.
 
-Nếu hệ thống cho phép cộng tác xuyên tenant, cần giới hạn tài nguyên, permission, thời hạn và người được quản lý grant. Owner của một tài liệu cũng không mặc nhiên có quyền bỏ qua mọi chính sách tổ chức áp dụng lên tài liệu đó.
+If the system permits cross-tenant collaboration, restrict resources, permissions, durations, and who can manage grants. Even a document owner does not automatically get to bypass every organizational policy applying to that document.
 
-## 12. Mỗi lần dùng tài nguyên vẫn cần quyết định quyền phù hợp
+## 12. Every Resource Use Still Requires the Right Permission Decision
 
-Chia sẻ là thao tác tạo hoặc thay đổi căn cứ truy cập. Khi tài nguyên được dùng, backend vẫn phải thực thi quyết định tương ứng.
+Sharing is an operation creating or modifying access grounds. When the resource is used, the backend still must enforce the corresponding decision.
 
 ```text
 principal = authentication.requirePrincipal()
@@ -417,176 +417,176 @@ if decision is not ALLOW:
 return documentRepository.readContent(resource.id)
 ```
 
-Đây là mã giả cho luồng đọc tài liệu có yêu cầu đăng nhập. Luồng public hoặc token link sẽ có cách xác lập căn cứ truy cập khác nhưng vẫn cần giới hạn đúng tài nguyên và hành động.
+This is pseudocode for an authenticated document-read flow. Public or token-link flows establish access grounds differently yet still need to bound the exact resource and action.
 
-Các điểm thực thi cần bao gồm cả:
+Enforcement points must also cover:
 
-- Xem nội dung, preview và thumbnail.
-- Tải file đính kèm và bản xuất.
-- Sửa, bình luận, xóa hoặc tạo bản sao.
-- API tìm kiếm và danh sách tài liệu.
-- Job nền thực hiện theo yêu cầu người dùng.
-- Kênh cộng tác hoặc kết nối dài nếu ứng dụng có.
+- Content viewing, previews, and thumbnails.
+- Downloading attachments and exports.
+- Editing, commenting, deleting, or making copies.
+- Search APIs and document lists.
+- Background jobs executed upon user request.
+- Collaboration channels or long-lived connections if present.
 
-Không trả tên, đoạn trích hoặc tổng số tài liệu nhạy cảm cho người dùng rồi mới ẩn ở giao diện. Quyền với nội dung chính và các dữ liệu phụ phải được thiết kế nhất quán.
+Never return sensitive document titles, snippets, or total counts to the user and hide them only in the UI. Permissions for primary content and secondary metadata must be designed consistently.
 
-OWASP khuyến nghị kiểm tra quyền trong mọi yêu cầu liên quan, áp dụng nguyên tắc ít quyền và từ chối khi chưa có căn cứ cho phép phù hợp. Trong hệ thống chia sẻ, các nguyên tắc này cần được áp dụng ở nơi backend thực sự trả dữ liệu hoặc thực hiện hành động. [Nguồn: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+OWASP recommends checking permissions on every relevant request, applying least privilege, and denying without valid allow grounds. In a sharing system, these principles must be enforced where the backend actually returns data or performs actions. [Source: OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-Quyết định deny và lỗi hạ tầng nên được ghi nhận khác nhau để vận hành. Với luồng đọc được bảo vệ trong ví dụ, timeout không được dùng làm lý do bỏ qua kiểm tra và trả tài liệu.
+Deny decisions and infrastructure errors should be logged separately for operations. For the protected read flow in this example, timeouts must not serve as a reason to skip checks and return documents.
 
-## 13. Thu hồi chia sẻ: kiểm tra quyền hiệu lực sau thay đổi
+## 13. Revoking Shares: Check Effective Permissions After Changes
 
-### 13.1. Trường hợp Bảo có hai đường đọc
+### 13.1. Case Where Bảo Has Two Read Paths
 
-Trong ví dụ phần 5, Bảo đọc D-108 qua:
-
-```text
-Đường A:
-Bảo → viewer trực tiếp của D-108
-
-Đường B:
-Bảo → member Audit → viewer thư mục Architecture
-    → kế thừa quyền đọc D-108
-```
-
-Lan xóa grant viewer trực tiếp của Bảo. Đường A biến mất, nhưng đường B vẫn tồn tại. Backend tiếp tục cho Bảo đọc là kết quả đúng với mô hình hiện tại.
-
-Do đó, giao diện không nên báo “Bảo đã mất quyền truy cập” chỉ vì đã xóa một grant. Có thể báo chính xác rằng grant trực tiếp đã được thu hồi và quyền qua Audit vẫn còn.
-
-### 13.2. Thu hồi toàn bộ quyền cần biết phạm vi tác động
-
-Muốn Bảo không đọc được D-108, người quản trị cần xác định cách xử lý đường B:
-
-- Bỏ Bảo khỏi Audit có thể ảnh hưởng mọi tài nguyên đã chia sẻ cho Audit.
-- Thu hồi viewer của Audit ở thư mục có thể ảnh hưởng mọi thành viên Audit.
-- Di chuyển hoặc thay mô hình kế thừa có thể ảnh hưởng nhiều người trên tài liệu.
-- Một cơ chế hạn chế riêng, nếu được thiết kế, cần có ngữ nghĩa rõ ràng.
-
-Không nên thay membership toàn tổ chức chỉ để xử lý một tài liệu nếu phạm vi tác động đó không đúng với ý định.
-
-Trong một mô hình có nhiều đường allow, việc thêm một deny hoặc loại trừ cũng phải xét đúng vị trí. Loại trừ một người khỏi nhánh viewer trực tiếp không chắc chặn được nhánh editor hoặc kế thừa.
-
-### 13.3. Phân biệt đã ghi thay đổi với đã có hiệu lực
-
-Một quy trình thu hồi có thể đi qua các mốc:
+In the section 5 example, Bảo reads D-108 via:
 
 ```text
-Yêu cầu thu hồi được chấp nhận
-    → grant nguồn được cập nhật
-    → dữ liệu phân quyền được đồng bộ
-    → cache hoặc bản sao liên quan được cập nhật
-    → lần truy cập mới nhận quyết định tương ứng
+Path A:
+Bảo → direct viewer of D-108
+
+Path B:
+Bảo → Audit member → Architecture folder viewer
+    → inherited read permission on D-108
 ```
 
-Thứ tự và số bước cụ thể phụ thuộc kiến trúc. Hệ thống cần định nghĩa mốc nào mới được xem là thu hồi hoàn tất.
+Lan deletes Bảo's direct viewer grant. Path A vanishes, yet path B remains. The backend continuing to let Bảo read is the right outcome under the current model.
 
-Nếu yêu cầu bảo mật cần hiệu lực nhanh, cần một thiết kế đáp ứng độ trễ đó. Chỉ thêm nút “Revoke” hoặc một cờ trạng thái trong database chưa bảo đảm mọi điểm truy cập đã dùng dữ liệu mới.
+Therefore, the UI should not report “Bảo has lost access” merely because one grant was deleted. It can accurately report that the direct grant was revoked and access through Audit remains.
 
-### 13.4. Những gì không thể thu hồi chỉ bằng xóa grant
+### 13.2. Revoking All Access Requires Knowing Blast Radius
 
-Thu hồi grant không tự xóa bản tải xuống, ảnh chụp hoặc bản sao người dùng đã lấy được. Nó cũng không tự vô hiệu hóa một capability đã phát hành ở một hệ thống lưu trữ khác.
+To stop Bảo from reading D-108, the administrator must decide how to handle path B:
 
-Nếu ứng dụng phát hành URL tải file có chữ ký, cần hiểu thời hạn và cơ chế thu hồi của URL đó. Không nên giả định việc xóa quan hệ trong ReBAC sẽ được hệ thống lưu trữ tự biết ngay.
+- Removing Bảo from Audit can affect every resource shared with Audit.
+- Revoking Audit's viewer on the folder can affect every Audit member.
+- Moving or changing the inheritance model can affect many people on the document.
+- A dedicated restriction mechanism, if designed, needs clear semantics.
 
-Với cache nội dung hoặc CDN, cần bảo đảm dữ liệu được bảo vệ không bị phục vụ như nội dung công khai sau khi thay đổi quyền. Kiểm soát quyền của API và cấu hình phân phối nội dung phải khớp với nhau.
+Do not alter organization-wide membership just to address one document if that blast radius does not match intent.
 
-## 14. Đồng thời, đồng bộ và nguồn grant
+In a model with multiple allow paths, adding a deny or exclusion must also be placed carefully. Excluding someone from the direct viewer branch does not necessarily block editor or inherited branches.
 
-### 14.1. Tránh ghi đè thay đổi của người quản trị khác
+### 13.3. Distinguishing Persisted Change from Taking Effect
 
-Lan và một người quản trị hợp lệ khác có thể cùng mở hộp thoại chia sẻ. Nếu cả hai gửi lại toàn bộ danh sách grant theo bản chụp cũ, cập nhật sau có thể làm mất cập nhật trước.
+A revocation flow may pass through milestones:
 
-Có thể dùng thao tác trên từng grant, kiểm soát phiên bản hoặc cơ chế xung đột phù hợp. Một giao diện hiển thị danh sách mới sau khi lưu cũng cần đọc đúng trạng thái đã được hệ thống xác nhận.
+```text
+Revocation request accepted
+    → source grant updated
+    → authorization data synchronized
+    → related caches or replicas updated
+    → new access attempts receive the corresponding decision
+```
 
-Ở các thao tác quan trọng, cần xử lý trường hợp quyền của người cấp đã bị thu hồi giữa lúc kiểm tra và lúc ghi. Cách bảo vệ phụ thuộc nơi lưu dữ liệu và những bất biến hệ thống cần giữ.
+The exact order and number of steps depend on architecture. The system must define which milestone counts as revocation complete.
 
-### 14.2. Hai kho dữ liệu không tự trở thành một giao dịch
+If security requirements demand fast effect, design for that latency. Simply adding a “Revoke” button or a database status flag does not ensure every access point already uses new data.
 
-Ứng dụng có thể lưu sharing grant trong database, còn engine giữ tuple. Khi một bên cập nhật thành công còn bên kia thất bại, giao diện và quyết định quyền có thể không khớp.
+### 13.4. What Cannot Be Revoked Merely by Deleting a Grant
 
-Một cơ chế đồng bộ có retry, idempotency và đối soát giúp xử lý lỗi. Nếu dùng outbox, cần hiểu nó hỗ trợ chuyển thay đổi đáng tin cậy nhưng không làm quyết định ở hai hệ thống cùng đổi tức thời.
+Revoking a grant does not delete downloads, screenshots, or copies a user already obtained. Nor does it automatically invalidate a capability issued in another storage system.
 
-Với cấp quyền, hệ thống có thể giữ trạng thái chưa hiệu lực cho đến khi đồng bộ thành công. Với thu hồi, cần chọn cách đáp ứng yêu cầu bảo vệ trong khoảng dữ liệu chưa hội tụ.
+If the application issues signed file download URLs, understand the URL's lifetime and revocation mechanisms. Never assume deleting a relationship in ReBAC is immediately known by the storage system.
 
-### 14.3. Nhiều nguồn có thể cùng tạo một quyền
+With content caches or CDNs, ensure protected data is not served as public content after permission changes. API permission controls and content-delivery configurations must align.
 
-Bảo có thể được cấp viewer bởi một quy trình dự án và bởi một quy trình kiểm toán. Nếu cả hai chỉ được gom thành một tuple giống hệt mà không lưu nguồn, xóa grant của một quy trình có thể xóa luôn căn cứ của quy trình còn lại.
+## 14. Concurrency, Synchronization, and Grant Sources
 
-Hệ thống cần chọn cách biểu diễn đủ để duy trì vòng đời từng nguồn, chẳng hạn sổ theo dõi grant hoặc các quan hệ trung gian phù hợp. Không nhất thiết phải đưa toàn bộ audit metadata vào engine, nhưng không được làm mất ý nghĩa quản trị của nó.
+### 14.1. Avoiding Overwriting Another Administrator's Changes
 
-Ngược lại, khi một nguồn grant đã bị thu hồi, dữ liệu suy ra từ nguồn đó không nên được giữ như một grant trực tiếp vĩnh viễn.
+Lan and another authorized administrator might open the sharing dialog simultaneously. If both re-submit the entire grant list from an old snapshot, the later update can wipe out the earlier update.
 
-## 15. Hiển thị quyền và kiểm toán chia sẻ
+Per-grant operations, version checks, or suitable conflict mechanisms can be used. A UI showing the updated list after saving should also read the state confirmed by the system.
 
-Một hộp thoại chia sẻ hữu ích cần giúp người dùng phân biệt ít nhất:
+For critical operations, handle cases where the grantor's permissions were revoked between check time and write time. Protection methods depend on where data is stored and which invariants the system must keep.
+
+### 14.2. Two Data Stores Do Not Automatically Form One Transaction
+
+The application might store sharing grants in a database while the engine holds tuples. When one side succeeds and the other fails, UI and authorization decisions can diverge.
+
+A sync mechanism with retries, idempotency, and reconciliation helps handle errors. If using an outbox, understand it supports reliable change delivery without making decisions in two systems flip instantaneously together.
+
+For granting, the system can hold an inactive state until sync succeeds. For revocation, choose how to satisfy protection requirements during the window before convergence.
+
+### 14.3. Multiple Sources Can Create the Same Permission
+
+Bảo might be granted viewer by a project workflow and by an audit workflow. If both collapse into an identical tuple without storing provenance, deleting one workflow's grant can delete the grounds of the other workflow too.
+
+The system must choose a representation capable of maintaining each source's lifecycle, such as a grant ledger or suitable intermediate relationships. It is not always necessary to put all audit metadata into the engine, yet its governance meaning must not be lost.
+
+Conversely, once a grant source is revoked, data derived from that source should not remain as a permanent direct grant.
+
+## 15. Displaying Permissions and Auditing Shares
+
+A useful sharing dialog should help users distinguish at least:
 
 ```text
 Bảo
-  Viewer trực tiếp: do Lan cấp
-  Viewer kế thừa: qua nhóm Audit và thư mục Architecture
+  Direct viewer: granted by Lan
+  Inherited viewer: via Audit group and Architecture folder
 
 Minh
-  Editor: qua nhóm Platform
+  Editor: via Platform group
 ```
 
-Không nên hiển thị “viewer” như thể đó là đường cấp quyền duy nhất khi người dùng còn editor qua nhóm. Việc hạ một grant trực tiếp xuống viewer cũng không làm giảm quyền sửa nếu nhánh editor vẫn tồn tại.
+Do not display “viewer” as though it were the sole permission path when the user also holds editor via a group. Downgrading a direct grant to viewer also does not reduce edit rights if the editor branch persists.
 
-Danh sách người được chia sẻ cũng có thể là dữ liệu nhạy cảm. Người được đọc tài liệu chưa chắc được xem toàn bộ membership của các nhóm liên quan hoặc danh tính khách khác.
+The list of shared users can itself be sensitive data. Someone allowed to read a document is not necessarily allowed to see full memberships of related groups or other guest identities.
 
-Log quản trị nên giúp trả lời:
+Administrative logs should help answer:
 
-- Ai yêu cầu cấp, đổi hoặc thu hồi quyền?
-- Tài nguyên và người nhận là ai?
-- Grant, nguồn hoặc phạm vi nào đã thay đổi?
-- Quyền hoặc thời hạn trước và sau là gì?
-- Thay đổi đã hoàn tất hay còn chờ đồng bộ?
-- Sự kiện có mã tương quan nào để điều tra?
+- Who requested granting, modifying, or revoking permission?
+- Which resource and recipient were involved?
+- Which grant, source, or scope changed?
+- What were the permissions or expiration before and after?
+- Is the change complete or pending synchronization?
+- Which correlation ID tracks the event for investigation?
 
-Không ghi token liên kết, credential hoặc toàn bộ nội dung tài liệu vào log quản trị. Nếu cần theo dõi một link, dùng định danh link phù hợp thay cho việc lưu bí mật của link.
+Do not write link tokens, credentials, or full document content into admin logs. When tracking a link, use an appropriate link identifier rather than storing the link secret.
 
-Với một nhóm lớn, thêm member có thể mở quyền trên nhiều tài nguyên mà không có grant tài liệu nào thay đổi. Kiểm toán vì thế cần bao gồm cả membership và quan hệ container, không chỉ những thao tác bấm nút Share trên từng tài liệu.
+With a large group, adding a member can open access across many resources without changing any per-document grant. Auditing therefore must cover membership and container relationships as well, not just clicks of the Share button on individual documents.
 
-## 16. Duy trì chia sẻ trong vòng đời tài nguyên và danh tính
+## 16. Maintaining Sharing Across Resource and Identity Lifecycles
 
-### 16.1. Người dùng rời dự án hoặc tổ chức
+### 16.1. Users Leaving a Project or Organization
 
-Cần xem xét cả membership, grant trực tiếp, guest access, phiên và token có liên quan. Chỉ xóa một group membership có thể không loại bỏ mọi đường truy cập.
+Examine memberships, direct grants, guest access, sessions, and related tokens together. Deleting a single group membership may not remove every access path.
 
-Nếu tài liệu thuộc sở hữu của một cá nhân rời tổ chức, cần một quy trình chuyển trách nhiệm quản trị phù hợp. Không nên để tài nguyên quan trọng mất người quản lý vì người tạo account bị xóa.
+If documents are owned by an individual leaving the organization, an appropriate administrative-responsibility transfer workflow is needed. Important resources should not lose management just because the account creator was deleted.
 
-### 16.2. Tài nguyên được lưu trữ, di chuyển hoặc xóa
+### 16.2. Resources Being Archived, Moved, or Deleted
 
-Trạng thái archived chưa tự có nghĩa quyền đọc hoặc sửa bị thay đổi. Nếu tài liệu lưu trữ phải chỉ đọc, điều kiện đó cần tham gia quyết định hành động.
+An archived status does not automatically mean read or edit permissions changed. If archived documents must become read-only, that condition must participate in action decisions.
 
-Khi di chuyển, cần đánh giá lại quyền từ container cũ và mới theo mô hình. Khi xóa, cần bảo đảm ID không bị tái sử dụng làm một tài nguyên mới vô tình nhận grant cũ.
+When moving, re-evaluate permissions from old and new containers per the model. When deleting, ensure IDs are not reused such that a new resource accidentally receives old grants.
 
-Bản sao và bản xuất có thể có vòng đời riêng. Một chính sách “xóa tài liệu gốc” không tự bảo đảm mọi bản phát sinh đã bị xóa nếu sản phẩm chưa có cơ chế quản lý chúng.
+Copies and exports can have their own lifecycles. A “delete original document” policy does not guarantee every derivative was deleted unless the product manages them.
 
-### 16.3. Rà soát định kỳ
+### 16.3. Periodic Reviews
 
-Một grant phù hợp khi bắt đầu dự án có thể không còn cần thiết sau khi dự án kết thúc. Rà soát nên dựa vào mục đích và quyền còn cần, không chỉ việc người dùng gần đây có mở tài liệu hay không.
+A grant appropriate at project kickoff may no longer be needed after the project finishes. Reviews should rely on purpose and ongoing need, not solely whether the user recently opened the document.
 
-Những điểm thường cần xem lại gồm khách ngoài, link còn hiệu lực, quyền sửa cấp rộng và nhóm có membership đã thay đổi. Việc người dùng chưa truy cập không tự chứng minh grant không hợp lệ; nó chỉ là một dữ kiện hỗ trợ đánh giá.
+Common areas to review include external guests, active links, broad edit rights, and groups whose membership has changed. A user not accessing recently does not prove a grant is invalid; it is just one input aiding review.
 
-## 17. Các tình huống tự kiểm tra
+## 17. Self-Check Scenarios
 
-Những tình huống sau dùng chính sách D-108 ở phần 5; chúng là bài tập suy luận, không phải báo cáo đã chạy kiểm thử trên một dịch vụ.
+The following scenarios use D-108's policy from section 5; they are reasoning exercises, not reports from running tests on a service.
 
-| Tình huống | Kết quả dự kiến hoặc điều cần xác minh |
+| Scenario | Expected Outcome or Point to Verify |
 | --- | --- |
-| Minh sửa D-108 | Cho phép qua editor của Platform |
-| Minh thêm Vy làm viewer | Từ chối vì Minh không có can_manage_sharing |
-| Hà mở D-108 | Cho phép đọc qua thư mục và Audit |
-| Lan xóa viewer trực tiếp của Bảo | Bảo vẫn đọc qua Audit |
-| Grant trực tiếp của Bảo hết hạn | Vẫn phải xét những đường còn hiệu lực |
-| Vy nhận URL định vị thông thường | Chưa có quyền nếu không có quan hệ phù hợp |
-| Vy nhận một bearer link hợp lệ | Có thể dùng trong phạm vi link nếu chính sách cho phép |
-| Tài liệu chuyển vào thư mục chia sẻ rộng | Cần xét tập người nhận quyền kế thừa mới |
-| Editor gửi thêm trường owner trong API sửa nội dung | Backend phải từ chối thay đổi quyền ngoài thẩm quyền |
-| Guest được mời đọc một tài liệu | Không tự nhận quyền trên toàn bộ tenant |
-| Engine timeout khi đọc tài liệu được bảo vệ | Không trả nội dung từ luồng chưa có quyết định allow |
-| Người dùng đã tải bản sao trước khi bị thu hồi | Xóa grant gốc không tự xóa bản sao đó |
+| Minh edits D-108 | Allowed via Platform editor |
+| Minh adds Vy as viewer | Denied because Minh lacks can_manage_sharing |
+| Hà opens D-108 | Allowed to read via folder and Audit |
+| Lan deletes Bảo's direct viewer | Bảo still reads via Audit |
+| Bảo's direct grant expires | Remaining valid paths still must be checked |
+| Vy receives a normal locator URL | No access yet without a qualifying relationship |
+| Vy receives a valid bearer link | Usable within link scope if policy permits |
+| Document moves into a broadly shared folder | Must evaluate new inherited recipient set |
+| Editor adds owner field in content-editing API | Backend must reject out-of-authority permission change |
+| Guest invited to read one document | Does not automatically gain tenant-wide permissions |
+| Engine times out while reading protected document | Do not return content from a flow lacking an allow decision |
+| User downloaded a copy before revocation | Deleting original grant does not delete that copy |
 
-Một bài tập mở rộng là cho phép editor mời viewer nhưng không được mời editor. Khi đó, hãy xác định permission quản lý chia sẻ cần nhận thêm tham số hoặc kiểm tra nghiệp vụ nào, grant do editor tạo có sống tiếp khi editor mất quyền không và ai được thu hồi grant đó.
+An extension exercise is to allow editors to invite viewers while forbidding inviting editors. Determine which extra parameters or business checks the share-management permission needs, whether grants created by an editor survive when the editor loses permissions, and who can revoke those grants.
 
-Thiết kế shared resource tốt cần giải thích được **quyền hiệu lực đến từ đâu và thay đổi nào thực sự làm quyền đó mất đi**. Giữ rõ danh tính, tài nguyên, permission, nguồn grant và vòng đời giúp hoạt động cộng tác đáp ứng nhu cầu nghiệp vụ mà vẫn duy trì nguyên tắc ít quyền nhất.
+Good shared-resource design can explain **where effective permissions come from and which change actually removes them**. Keeping identity, resource, permissions, grant sources, and lifecycles clear allows collaboration to meet business needs while upholding least privilege.

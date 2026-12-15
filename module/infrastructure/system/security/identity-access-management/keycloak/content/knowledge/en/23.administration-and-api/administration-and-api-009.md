@@ -1,57 +1,57 @@
-# Tính lặp lại an toàn trong tạo hoặc cập nhật cấu hình
+# Safe Idempotency When Creating or Updating Configurations
 
-## 1. Chạy lại cùng một yêu cầu phải đưa hệ thống về cùng trạng thái
+## 1. Re-Running the Same Request Must Converge to the Same State
 
-Một job tạo client có thể bị dừng sau khi Keycloak đã tạo tài nguyên nhưng trước khi job lưu ID. Khi chạy lại, nếu job tiếp tục tạo mới hoặc xóa đối tượng trùng tên để làm lại, nó có thể phá liên kết và tạo thay đổi ngoài mong muốn.
+A client-creation job may stop after Keycloak has created the resource yet before the job saves the ID. On re-run, if the job creates a second resource or deletes the same-named object to start over, it can break links and introduce unintended changes.
 
-Tính lặp lại an toàn, hay idempotency, hướng tới hành vi: **áp dụng lại cùng trạng thái mong muốn không tạo thêm thay đổi có ý nghĩa sau khi hệ thống đã đạt trạng thái đó**.
+Safe idempotency aims for this behavior: **re-applying the same desired state produces no further meaningful changes once the system has reached that state**.
 
-Ký hiệu:
+Notation:
 
 ```text
 reconcile(reconcile(current, desired), desired)
-    có kết quả nghiệp vụ tương đương
+    has equivalent business outcome to
 reconcile(current, desired)
 ```
 
-Điều này không chỉ có nghĩa một lệnh không báo lỗi. Cần giữ đúng ID, cấu hình, role mapping và những tác dụng phụ có liên quan.
+This does not merely mean a command returns no error. It requires preserving the exact ID, configuration, role mappings, and related side effects.
 
-Trong quản trị Keycloak, không có một quy tắc “thử create, lỗi thì update” phù hợp cho mọi tài nguyên. Automation cần hiểu định danh, quyền quản lý, schema và ngữ nghĩa của từng thao tác.
+In Keycloak administration, no single rule such as "try create, if it fails then update" suits every resource. Automation needs to understand identifiers, management authority, schemas, and the semantics of each operation.
 
-## 2. Phân biệt cấu hình với hành động tạo tác dụng phụ
+## 2. Distinguish Configuration State from Side-Effecting Actions
 
-Một số yêu cầu mô tả trạng thái; những yêu cầu khác là hành động xảy ra một lần.
+Some requests describe desired state; others are one-time actions.
 
-| Yêu cầu | Cách tiếp cận |
+| Request | Approach |
 | --- | --- |
-| Client có redirect URI cụ thể | Hòa giải cấu hình hiện tại với cấu hình mong muốn |
-| User có role nghiệp vụ được giao | Kiểm tra mapping hiện có rồi thêm hoặc gỡ đúng phạm vi |
-| Group có thuộc tính được quản lý | So sánh field mà job sở hữu |
-| Luân chuyển client secret | Quản lý như một hành động nhạy cảm, không lặp tùy tiện |
-| Gửi email hành động | Có thể gửi nhiều lần nếu retry; cần chính sách riêng |
-| Xóa tài nguyên | Có ảnh hưởng vòng đời và liên kết; không coi là cập nhật thông thường |
+| Client has specific redirect URIs | Reconcile current configuration against desired configuration |
+| User has assigned business roles | Inspect existing mappings, then add or remove strictly within scope |
+| Group has managed attributes | Compare only fields owned by the job |
+| Rotate client secret | Manage as a sensitive action; never repeat arbitrarily |
+| Send action email | May send multiple times if retried; requires dedicated policy |
+| Delete resource | Carries lifecycle and reference impacts; do not treat as a routine update |
 
-Không chạy lại lệnh sinh secret chỉ vì kết quả GET không cho phép so sánh secret ở dạng rõ. Tương tự, việc một job được chạy hai lần không nên làm người dùng nhận hai email ngoài chính sách.
+Do not re-run a secret-generation command simply because a GET response does not allow comparing the secret in plaintext. Similarly, running a job twice must not cause users to receive duplicate emails outside policy.
 
-HTTP method cũng chưa đủ để kết luận mọi chi tiết. Cần kiểm tra hợp đồng endpoint và hành vi của phiên bản, đặc biệt khi provider hoặc tích hợp mở rộng có thể tạo thêm tác dụng phụ.
+HTTP methods alone are also insufficient to conclude every detail. Verify the endpoint contract and version behavior, especially when providers or extensions can introduce additional side effects.
 
-## 3. Định danh tài nguyên phải có namespace
+## 3. Resource Identifiers Must Be Namespaced
 
-Một tên đơn lẻ thường chưa đủ để nhận diện đối tượng quản trị.
+A single name alone is rarely sufficient to identify an administrative object.
 
-| Tài nguyên | Khóa nghiệp vụ cần xét |
+| Resource | Business key to consider |
 | --- | --- |
-| Client | Realm và `clientId` |
-| Realm role | Realm và tên role |
-| Client role | Realm, client chứa role và tên role |
-| Group | Realm và vị trí trong cấu trúc group theo mô hình |
-| Client scope | Realm và tên scope |
-| Identity provider | Realm và alias theo cấu hình |
-| User | Định danh phù hợp với mô hình user, nguồn dữ liệu và chính sách của realm |
+| Client | Realm and `clientId` |
+| Realm role | Realm and role name |
+| Client role | Realm, owning client, and role name |
+| Group | Realm and position in group hierarchy per model |
+| Client scope | Realm and scope name |
+| Identity provider | Realm and configured alias |
+| User | Identifier matching the user model, data source, and realm policy |
 
-Tên group giống nhau ở hai nhánh không tự là cùng một group. Role `reader` của hai client khác nhau cũng không phải một quyền.
+Identical group names in two branches do not automatically refer to the same group. A `reader` role in two different clients is not a single permission either.
 
-Nhiều API dùng ID nội bộ trong path, trong khi người quản trị khai báo trạng thái mong muốn bằng tên nghiệp vụ. Automation cần phân giải và lưu ánh xạ đúng.
+Many APIs take an internal ID in the path, while administrators declare desired state by business name. Automation must resolve and record the accurate mapping.
 
 ```text
 Realm: training
@@ -59,30 +59,30 @@ Client ID: portal-web
 Internal ID: <client-resource-id>
 ```
 
-Nếu đối tượng bị xóa rồi tạo lại, ID có thể đổi dù tên vẫn giữ nguyên. Không coi delete-and-recreate là một cách update tương đương.
+If an object is deleted and recreated, its ID can change even if the name remains identical. Never treat delete-and-recreate as equivalent to an update.
 
-## 4. Resource ownership và field ownership
+## 4. Resource Ownership and Field Ownership
 
-Trước khi sửa một tài nguyên, cần trả lời hai câu hỏi:
+Before modifying a resource, answer two questions:
 
-1. Job có quyền quản lý đối tượng này không?
-2. Job sở hữu những field hoặc liên kết nào trên đối tượng đó?
+1. Does the job have authority to manage this object?
+2. Which fields or associations on that object does the job own?
 
-Ví dụ, một job cấu hình redirect URI không nhất thiết được quản lý role, secret hoặc mọi mapper của client.
+For example, a job configuring redirect URIs does not necessarily manage roles, secrets, or every mapper on the client.
 
-| Mô hình | Ý nghĩa | Rủi ro cần kiểm soát |
+| Model | Meaning | Risks to control |
 | --- | --- | --- |
-| Quản lý toàn bộ tài nguyên | Trạng thái mong muốn là nguồn chính cho tài nguyên | Có thể ghi đè thay đổi thủ công hoặc của hệ thống khác |
-| Quản lý một tập field | Chỉ thay những field đã xác định | Cần merge đúng và giữ dữ liệu ngoài phạm vi |
-| Quản lý một tập phần tử | Chỉ quản lý một số role mapping, scope hoặc thành viên | Cần phân biệt phần tử job sở hữu với phần tử do bên khác cấp |
+| Full-resource ownership | Desired state is the source of truth for the resource | May overwrite manual changes or another system's settings |
+| Field-subset ownership | Modifies only designated fields | Must merge accurately and preserve out-of-scope data |
+| Element-subset ownership | Manages only specific role mappings, scopes, or members | Must distinguish job-owned elements from those granted by others |
 
-Có thể dùng registry hoặc metadata được bảo vệ để ghi nhận quyền quản lý. Một attribute như `managed-by=automation` không đáng tin nếu chính người dùng hoặc caller có thể tự đặt nó để khiến job nhận đối tượng vào phạm vi.
+A protected registry or metadata store can record management authority. An attribute such as `managed-by=automation` is untrustworthy if users or callers themselves can set it to pull an object into the job's scope.
 
-Nếu tài nguyên trùng tên nhưng chưa xác định được ownership, dừng ở trạng thái xung đột. Việc tiếp quản phải là một thay đổi có chủ đích và có thể xem xét, không phải hệ quả mặc định của một lệnh search.
+If a resource shares a name yet ownership cannot be established, stop in a conflict state. Taking over ownership must be an intentional, reviewable change, not the default consequence of a search command.
 
-## 5. Khai báo trạng thái mong muốn rõ ràng
+## 5. Declare Desired State Explicitly
 
-Ví dụ một đặc tả ở tầng automation:
+Example automation-layer specification:
 
 ```json
 {
@@ -116,56 +116,56 @@ Ví dụ một đặc tả ở tầng automation:
 }
 ```
 
-Đây là schema minh họa của automation, không phải một request gửi nguyên trạng tới Admin REST API. Cách biểu diễn đường field cần được triển khai nhất quán; khóa `pkce.code.challenge.method` trong attributes là một khóa dữ liệu, không phải ba object lồng nhau.
+This is an illustrative automation schema, not a request sent verbatim to the Admin REST API. Field-path representation must be implemented consistently; the key `pkce.code.challenge.method` inside attributes is a single data key, not three nested objects.
 
-Ví dụ không chứa client secret. Cấp hoặc luân chuyển thông tin xác thực phải có quy trình riêng.
+The example contains no client secret. Issuing or rotating credentials must follow a separate workflow.
 
-Không đưa vào trạng thái mong muốn những giá trị sinh mới mỗi lần chạy như timestamp ngẫu nhiên, UUID mới hoặc secret mới nếu không có nhu cầu thay đổi thật. Những giá trị đó sẽ khiến mỗi lần chạy đều có diff.
+Do not place values generated fresh on every run—such as random timestamps, new UUIDs, or new secrets—inside desired state unless an actual change is intended. Such values will cause every run to detect a diff.
 
-## 6. Omitted, null, rỗng và mặc định không có cùng ý nghĩa
+## 6. Omitted, `null`, Empty, and Default Do Not Have the Same Meaning
 
-Trong một đặc tả quản trị, cần định nghĩa rõ:
+Within an administrative specification, define clearly:
 
-| Dạng dữ liệu | Ý nghĩa có thể có ở tầng automation |
+| Data form | Possible meaning at the automation layer |
 | --- | --- |
-| Không khai báo field | Không quản lý field đó |
-| `false` | Chủ đích đặt boolean thành false |
-| Danh sách rỗng | Chủ đích không có phần tử trong tập do job quản lý |
-| `null` | Một ý nghĩa đã quy định, nếu có; không tự mặc định là reset |
-| Giá trị cụ thể | Cấu hình cần đạt |
+| Field omitted | Do not manage that field |
+| `false` | Intentionally set boolean to false |
+| Empty list | Intentionally have zero elements in the job-managed set |
+| `null` | A defined meaning, if any; do not assume reset by default |
+| Specific value | Target configuration to achieve |
 
-Đó là ý nghĩa của hợp đồng automation. Khi chuyển sang API, phải dùng ngữ nghĩa của endpoint thật. Không suy rằng bỏ field, gửi `null` và gửi danh sách rỗng đều cho cùng kết quả.
+That is the automation contract's meaning. When translating to the API, use the exact semantics of the real endpoint. Never assume omitting a field, sending `null`, and sending an empty list yield the same result.
 
-Ví dụ, gửi `redirectUris: []` có thể làm client không còn callback được chấp nhận, trong khi việc không quản lý field redirect URI phải giữ nguyên trạng thái hiện có.
+For instance, sending `redirectUris: []` can leave a client with zero accepted callbacks, whereas leaving redirect URIs unmanaged must preserve existing state.
 
-Các giá trị mặc định có thể được server điền vào hoặc thay đổi theo phiên bản. Chỉ so sánh những field thuộc hợp đồng và chuẩn hóa chúng theo schema đã kiểm chứng, thay vì so byte toàn bộ JSON.
+Default values may be populated by the server or change across versions. Compare only in-contract fields and normalize them per verified schema, rather than byte-comparing entire JSON documents.
 
-## 7. Canonical diff: so ý nghĩa thay vì thứ tự JSON
+## 7. Canonical Diff: Compare Semantics Rather Than JSON Ordering
 
-Response GET thường có ID, dữ liệu do server sinh, giá trị mặc định hoặc những field chỉ đọc. Nếu so nguyên response với file mong muốn, job có thể luôn thấy khác biệt và luôn gửi update.
+GET responses typically contain IDs, server-generated data, defaults, or read-only fields. Comparing raw responses directly against desired files can cause the job to see differences constantly and always send updates.
 
-Một quy trình so sánh:
+A comparison pipeline:
 
 ```text
 Observed representation
-    -> loại field không thuộc phạm vi quản lý
-    -> chuẩn hóa kiểu và mặc định theo hợp đồng
-    -> chuẩn hóa những collection có ngữ nghĩa tập hợp
-    -> so với desired đã chuẩn hóa
+    -> strip out-of-scope fields
+    -> normalize types and defaults per contract
+    -> canonicalize collections with set semantics
+    -> compare against normalized desired state
 ```
 
-Cần thận trọng với collection:
+Be careful with collections:
 
-- Nếu thứ tự không có ý nghĩa theo hợp đồng, có thể chuẩn hóa để tránh diff giả.
-- Nếu thứ tự quyết định hành vi, phải giữ và so thứ tự.
+- If order has no contractual meaning, canonicalize to prevent spurious diffs.
+- If order determines behavior, preserve and compare ordering.
 
-Ví dụ, danh sách URI có thể được xử lý theo ngữ nghĩa tập hợp phù hợp với API, trong khi thứ tự hoặc độ ưu tiên của các bước authentication flow có thể mang ý nghĩa bảo mật. Không sắp xếp mọi mảng JSON một cách máy móc.
+For example, a URI list may be handled with set semantics appropriate to the API, whereas ordering or priority of authentication flow steps carries security significance. Do not sort every JSON array mechanically.
 
-Không ép chuỗi `"false"` thành boolean `false` ở mọi nơi. Một số map cấu hình sử dụng giá trị chuỗi theo schema, trong khi field khác là boolean thật.
+Do not coerce the string `"false"` into boolean `false` everywhere. Some configuration maps use string values per schema, while other fields are genuine booleans.
 
-Secret, giá trị đã che và dữ liệu không đọc lại được không nên tham gia diff như một field thông thường. Không so `"********"` với secret mong muốn rồi kết luận cần tạo secret mới.
+Secrets, masked values, and unreadable data must not participate in diffs like ordinary fields. Never compare `"********"` against a desired secret and conclude a new secret must be created.
 
-## 8. Thuật toán hòa giải tạo hoặc cập nhật
+## 8. Reconciliation Algorithm for Create or Update
 
 ```text
 function reconcile(spec):
@@ -194,13 +194,13 @@ function reconcile(spec):
     report APPLIED
 ```
 
-Nếu resource vừa được tạo đã có đúng cấu hình, không cần gửi update chỉ để tất cả nhánh đều chạy cùng một đoạn mã.
+If a newly created resource already has the exact desired configuration, do not send an update just so every code branch executes the same path.
 
-Một kết quả `NO_CHANGE` nên thực sự không có lời gọi ghi không cần thiết. Điều đó giảm tải, giảm nhiễu audit và giảm tác dụng phụ từ provider hoặc listener.
+A `NO_CHANGE` outcome should genuinely issue zero unnecessary write calls. That reduces load, audit noise, and side effects from providers or listeners.
 
-## 9. Create conflict và timeout không có nghĩa phải làm lại từ đầu
+## 9. Create Conflicts and Timeouts Do Not Mean Starting Over
 
-Ví dụ tìm client:
+Example searching for a client:
 
 ```http
 GET /admin/realms/training/clients?clientId=portal-web HTTP/1.1
@@ -208,171 +208,171 @@ Host: sso.example.com
 Authorization: Bearer <automation-token>
 ```
 
-Automation phải kiểm tra kết quả chính xác, số lượng và ownership. Nếu không có, nó có thể gửi POST tạo client theo hợp đồng.
+Automation must inspect exact matches, result count, and ownership. If absent, it can send a POST to create the client per contract.
 
-Một tình huống cạnh tranh:
-
-```text
-Job A đọc: chưa có client
-Job B đọc: chưa có client
-Job A tạo thành công
-Job B tạo và nhận conflict
-```
-
-Job B cần đọc lại và xác định đối tượng hiện tại có phải đối tượng trong cùng quy trình quản lý hay không. Conflict không tự cho phép chiếm một đối tượng bất kỳ trùng clientId.
-
-Một tình huống khác:
+A contention scenario:
 
 ```text
-POST đã được Keycloak xử lý
-Phản hồi bị mất trên mạng
-Job không biết tài nguyên đã được tạo
+Job A reads: client absent
+Job B reads: client absent
+Job A creates successfully
+Job B attempts creation and receives conflict
 ```
 
-Trước khi retry, kiểm tra bằng khóa nghiệp vụ và dữ liệu quản lý đáng tin cậy. Không gửi create vô hạn, cũng không xóa đối tượng tìm được để tạo lại cho dễ.
+Job B must read back and determine whether the existing object belongs to the same management workflow. A conflict does not automatically grant permission to take over an arbitrary object with the same `clientId`.
 
-Một số endpoint trả ID qua Location hoặc công cụ CLI có chế độ trả ID. Lưu và xác minh ID theo cách được hỗ trợ; không phân tích một câu thông báo giao diện bằng quy tắc dễ vỡ.
-
-## 10. Update phải giữ field ngoài phạm vi và hiểu request thật
-
-Khi API nhận một representation cập nhật, việc thiếu field có thể có ý nghĩa khác nhau theo endpoint. Automation phải biết liệu cần tạo một representation có merge hay có thể gửi một tập field hẹp.
-
-Một cách tiếp cận khi hợp đồng yêu cầu read-modify-write:
-
-1. Đọc trạng thái hiện tại.
-2. Giữ những field ghi được cần bảo toàn theo schema.
-3. Thay những field job sở hữu bằng giá trị mong muốn.
-4. Loại field chỉ đọc và dữ liệu không được phép gửi lại.
-5. Gửi update bằng request đúng endpoint.
-6. Đọc lại và so phần được quản lý.
-
-Không gửi toàn bộ JSON GET trở lại server mà chưa xem dữ liệu chỉ đọc, secret, metadata và những field có ngữ nghĩa đặc biệt.
-
-Cũng không giả định thao tác PUT hoặc lệnh CLI update có kiểm tra phiên bản. Nếu API không hỗ trợ điều kiện cập nhật tương ứng, một lần GET rồi PUT không tự là compare-and-swap nguyên tử.
-
-Thay đổi đồng thời từ Admin Console hoặc job khác có thể bị ghi đè. Cần chính sách một nguồn quản lý, điều phối writer hoặc khả năng kiểm tra cạnh tranh thực sự được endpoint hỗ trợ.
-
-Có thể đọc lại và so fingerprint các field quan trọng ngay trước khi ghi để phát hiện một phần thay đổi, nhưng vẫn phải hiểu khoảng đua còn lại. Không mô tả cách này như một giao dịch nguyên tử.
-
-## 11. Bộ field đầy đủ và tập phần tử được quản lý cần cách hòa giải khác nhau
-
-Giả sử role mapping hiện tại có:
+Another scenario:
 
 ```text
-reader    -> do job quản lý
-auditor   -> do quy trình khác cấp
+POST was processed by Keycloak
+Response was lost on the network
+Job does not know whether resource was created
 ```
 
-Nếu job chỉ quản lý `reader`, nó không được xóa `auditor` chỉ vì role đó không nằm trong input của job.
+Before retrying, verify using the business key and trustworthy management metadata. Neither retry creation endlessly nor delete the discovered object just to recreate it cleanly.
 
-Với mô hình quản lý toàn bộ tập, thiếu một phần tử có thể mang nghĩa phải gỡ. Với mô hình quản lý một tập con, cần biết những phần tử nào job đã tạo hoặc được giao quản lý trước đó.
+Some endpoints return the ID via `Location`, or CLI tools offer an ID-return mode. Store and verify the ID through supported mechanisms; never parse a UI notification sentence with brittle rules.
 
-Không thể luôn phân biệt điều đó chỉ từ danh sách hiện tại. Có thể cần một registry quản lý hoặc hợp đồng ownership đủ rõ.
+## 10. Updates Must Preserve Out-of-Scope Fields and Respect Real Requests
 
-Tương tự, một job quản lý một mapper không được thay toàn bộ danh sách mapper bằng danh sách chỉ có mapper đó. Một job quản lý một client scope không tự có quyền thay mọi default scope của client.
+When an API accepts an update representation, omitted fields can carry different meanings per endpoint. Automation must know whether to construct a merged representation or send a narrow subset of fields.
 
-Khi loại bỏ role hoặc scope, xem cả tác động tới quyền hiệu lực, composite và những bên đang tham chiếu. Một diff nhỏ về dữ liệu có thể là thay đổi lớn về quyền.
+An approach when the contract calls for read-modify-write:
 
-## 12. Phụ thuộc và trạng thái trung gian phải an toàn
+1. Read current state.
+2. Keep writable fields that must be preserved per schema.
+3. Replace job-owned fields with desired values.
+4. Strip read-only fields and data not permitted for re-submission.
+5. Send the update using the right endpoint request.
+6. Read back and compare the managed portion.
 
-Một cấu hình hoàn chỉnh có thể cần nhiều bước:
+Never send the entire GET JSON straight back to the server without examining read-only data, secrets, metadata, and fields with special semantics.
+
+Also do not assume a PUT operation or CLI `update` command checks versions. If the API lacks corresponding conditional update support, a GET followed by PUT is not an atomic compare-and-swap.
+
+Concurrent changes from the Admin Console or another job can be overwritten. Enforce a single-source-of-truth management policy, writer coordination, or genuine endpoint-supported concurrency checks.
+
+Re-reading and comparing fingerprints of critical fields right before writing can detect some changes, yet a race window still remains. Do not describe that technique as an atomic transaction.
+
+## 11. Full Field Sets vs. Managed Element Subsets Need Different Reconciliation
+
+Suppose existing role mappings contain:
+
+```text
+reader    -> managed by job
+auditor   -> granted by another workflow
+```
+
+If the job manages only `reader`, it must not remove `auditor` simply because that role is absent from the job's input.
+
+Under a full-set ownership model, omitting an element means removing it. Under a subset ownership model, you must track which elements the job previously created or was assigned to manage.
+
+That cannot always be inferred from the current list alone. A management registry or sufficiently explicit ownership contract may be needed.
+
+Similarly, a job managing one mapper must not replace the entire mapper list with a list containing only that mapper. A job managing one client scope does not automatically own replacing all default scopes on the client.
+
+When removing roles or scopes, examine effects on effective permissions, composites, and referencing parties. A small data diff can represent a major privilege change.
+
+## 12. Dependencies and Intermediate States Must Be Safe
+
+A complete configuration can span multiple steps:
 
 ```text
 Client
-  -> role hoặc client scope
-  -> mapper
-  -> liên kết scope
-  -> role mapping
-  -> xác minh hành vi token và API
+  -> roles or client scopes
+  -> mappers
+  -> scope bindings
+  -> role mappings
+  -> verify token and API behavior
 ```
 
-Hãy lập đồ thị phụ thuộc để không tham chiếu ID chưa tồn tại. Lưu checkpoint và đọc lại trạng thái khi chạy tiếp sau lỗi.
+Build a dependency graph so you never reference non-existent IDs. Save checkpoints and re-read state when resuming after failures.
 
-Một chuỗi Admin REST request không tự là một giao dịch. Nếu bước thứ ba lỗi, những bước trước có thể đã được áp dụng.
+A sequence of Admin REST requests is not automatically a transaction. If step three fails, earlier steps may already be applied.
 
-Ngoài trạng thái cuối, phải xem trạng thái trung gian. Không mở một redirect URI quá rộng hoặc cấp một role mạnh tạm thời chỉ để các bước tiếp theo chạy được rồi hy vọng sẽ thu hẹp sau.
+Beyond final state, inspect intermediate states. Never open an overly broad redirect URI or grant a strong temporary role hoping subsequent steps will work and planning to narrow it later.
 
-Khi phù hợp và được cơ chế hỗ trợ, có thể chuẩn bị tài nguyên chưa được kích hoạt rồi chỉ bật sau khi đã kiểm tra cấu hình cần thiết. Tuy nhiên, phải xác định danh tính nào vẫn có thể quản trị tài nguyên trong trạng thái đó và cách xử lý nếu job dừng giữa chừng.
+Where appropriate and supported, prepare resources in a disabled state and enable them only after verifying required configuration. However, determine which identities can still administer the resource in that state and how to handle mid-run interruptions.
 
-Rollback cũng cần ngữ nghĩa riêng. Xóa một client mới tạo có thể không an toàn nếu hệ thống khác đã sử dụng hoặc liên kết nó. Ưu tiên thiết kế khả năng hòa giải tiếp tục và chỉ bù trừ những bước có thể làm an toàn.
+Rollback also requires careful semantics. Deleting a newly created client may be unsafe if other systems already reference or bind to it. Prefer designing forward reconciliation and compensating only steps known to be safe.
 
-## 13. Xóa và luân chuyển secret cần workflow riêng
+## 13. Deletion and Secret Rotation Require Dedicated Workflows
 
-### Xóa tài nguyên
+### Resource Deletion
 
-Một resource không xuất hiện trong desired state không tự là lệnh xóa. Nếu muốn hỗ trợ pruning, phải định nghĩa rõ:
+A resource absent from desired state is not an automatic delete command. If supporting pruning, define explicitly:
 
-- Những resource thuộc ownership nào được xét.
-- Dữ liệu nguồn đã đầy đủ và đọc thành công chưa.
-- Những tài nguyên được bảo vệ hoặc có tham chiếu không được xóa tự động.
-- Cách lập kế hoạch và xác minh hậu quả.
-- Cách báo cáo thao tác chưa hoàn tất.
+- Which owned resources are eligible.
+- Whether source data is complete and was read successfully.
+- Which protected or referenced resources must never be auto-deleted.
+- How planning and impact verification work.
+- How incomplete operations are reported.
 
-Không xóa hàng loạt dựa trên một trang danh sách hoặc một file input bị tải thiếu.
+Never bulk-delete based on a single list page or an incompletely loaded input file.
 
-### Luân chuyển secret
+### Secret Rotation
 
-Rotation nên có một định danh hành động hoặc trạng thái workflow để biết lần luân chuyển nào đang được thực hiện. Kết quả cần được lưu vào hệ thống quản lý secret và phối hợp với bên sử dụng.
+Rotation should carry an action identifier or workflow state indicating which rotation instance is active. Results must be stored in a secret management system and coordinated with consumers.
 
-Nếu phản hồi bị mất sau khi server đã sinh secret, không lập tức sinh một secret khác rồi bỏ qua trạng thái của bên sử dụng. Xác minh và khôi phục theo API cùng quy trình được hỗ trợ.
+If a response is lost after the server generated a secret, do not immediately generate another secret while ignoring consumer state. Verify and recover using supported APIs and procedures.
 
-Không đưa secret thật vào plan, diff, audit hoặc source code. Một trạng thái cấu hình có thể chỉ tham chiếu phiên bản hoặc định danh secret, thay vì giá trị bí mật.
+Never put real secrets into plans, diffs, audits, or source code. A configuration state may reference a secret version or identifier instead of the secret value.
 
-## 14. Retry có giới hạn và kiểm tra kết quả sau ghi
+## 14. Bounded Retries and Post-Write Verification
 
-Phân biệt các nhóm lỗi:
+Distinguish error categories:
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling direction |
 | --- | --- |
-| Dữ liệu không hợp lệ | Dừng và sửa input, không retry vô hạn |
-| Không đủ quyền | Dừng, xác định đúng phạm vi quyền |
-| Conflict hoặc thay đổi đồng thời | Đọc lại và hòa giải theo ownership |
-| Timeout hoặc lỗi hạ tầng | Kiểm tra tính bất định rồi retry có giới hạn khi phù hợp |
-| Server chuẩn hóa dữ liệu khác desired | Kiểm tra schema và canonicalization, không tạo vòng update liên tục |
-| Readback không đạt | Báo trạng thái chưa hội tụ; không ghi nhận thành công |
+| Invalid data | Stop and fix input; do not retry infinitely |
+| Insufficient permissions | Stop and determine exact permission scope |
+| Conflict or concurrent change | Read back and reconcile per ownership |
+| Timeout or infrastructure error | Check indeterminacy, then bounded retry when appropriate |
+| Server normalizes data differently from desired | Inspect schema and canonicalization; avoid endless update loops |
+| Readback mismatch | Report unconverged state; do not record success |
 
-Backoff, jitter, số lần thử và tổng deadline cần phù hợp với tác vụ. Không để nhiều tầng retry nhân số request ngoài ý muốn.
+Backoff, jitter, attempt limits, and overall deadlines must fit the task. Avoid layered retries multiplying request counts unintentionally.
 
-Sau ghi, so dữ liệu đọc lại theo hợp đồng. Một response thành công chưa chứng minh mapper, scope và token có hành vi bảo mật đúng; với thay đổi liên quan xác thực hoặc quyền, cần thêm kiểm thử chức năng phù hợp trên token và API.
+After writing, compare readback data against the contract. A successful response alone does not prove mappers, scopes, and tokens enforce the intended security behavior; for authentication or authorization changes, add functional verification on tokens and APIs.
 
-Không cố sửa mọi khác biệt server trả về nếu khác biệt nằm ngoài ownership hoặc là giá trị do server quản lý.
+Do not try to "fix" every difference returned by the server if the difference falls outside ownership or is server-managed metadata.
 
-## 15. Kiểm thử tính lặp lại an toàn
+## 15. Testing Safe Idempotency
 
-| Ca thử | Kết quả mong muốn |
+| Test case | Expected result |
 | --- | --- |
-| Lần đầu trên trạng thái chưa có resource | Tạo đúng resource và ghi nhận ID |
-| Chạy lại cùng desired state | `NO_CHANGE`, không phát sinh ghi không cần thiết |
-| Server đổi thứ tự một tập không có ý nghĩa thứ tự | Không tạo diff giả |
-| Thứ tự authentication flow thay đổi | Phát hiện khi thứ tự thuộc hợp đồng |
-| Field ngoài ownership được thêm | Được giữ nguyên |
-| Resource trùng tên ngoài ownership | Dừng với xung đột, không tiếp quản ngầm |
-| Hai job cùng create | Hòa giải conflict đúng, không tạo hoặc xóa nhầm |
-| Mất phản hồi sau create | Tìm đúng trạng thái đã tồn tại, không làm lại mù quáng |
-| Dừng giữa các bước phụ thuộc | Chạy tiếp từ trạng thái quan sát được |
-| Admin sửa cấu hình cùng lúc | Phát hiện hoặc xử lý theo chính sách cạnh tranh đã chọn |
-| Desired thiếu resource hoặc input không đầy đủ | Không tự xóa ngoài chính sách pruning |
-| Response chứa secret bị che | Không tự rotation vì diff không thể so sánh |
-| Readback sai hoặc thiếu | Không báo hoàn thành |
-| Nâng cấp server làm thay schema hoặc mặc định | Phát hiện và cập nhật hợp đồng có kiểm thử |
+| First run when resource does not exist | Creates exact resource and records ID |
+| Second run with identical desired state | `NO_CHANGE`, zero unnecessary writes |
+| Server reorders an unordered set | Produces no spurious diff |
+| Authentication flow step order changes | Detected when order is in-contract |
+| Unowned field added externally | Preserved |
+| Same-named resource outside ownership | Stops with conflict; no silent takeover |
+| Two jobs create concurrently | Conflict reconciled properly; no miscreation or misdeletion |
+| Response lost after create | Finds existing state accurately; no blind recreation |
+| Interrupted between dependent steps | Resumes cleanly from observed state |
+| Admin edits configuration concurrently | Detected or handled per chosen concurrency policy |
+| Desired omits resources or input incomplete | No auto-deletion outside pruning policy |
+| Response contains masked secret | No auto-rotation triggered by uncomparable diff |
+| Readback wrong or incomplete | Does not report completion |
+| Server upgrade changes schema or defaults | Detected and contract updated under test |
 
-Một chỉ số hữu ích là số lời gọi ghi ở lần chạy thứ hai với cùng input: khi hệ thống đã hội tụ, giá trị nên bằng không đối với phần cấu hình không cần hành động lặp lại.
+A useful metric is the write call count on a second run with identical input: once converged, that count should be zero for configuration portions not requiring repeated actions.
 
-## 16. Báo cáo trạng thái hội tụ
+## 16. Reporting Convergence State
 
-Một báo cáo có thể gồm:
+A report can include:
 
 ```text
-Target server và realm
-Khóa nghiệp vụ và ID resource đã xác minh
-Ownership áp dụng
-Số resource tạo, cập nhật, không đổi và xung đột
-Các field thay đổi được phép công bố
-Kết quả readback
-Các bước phụ thuộc chưa hoàn tất
-Trạng thái cuối: converged, partial hoặc failed
+Target server and realm
+Business key and verified resource ID
+Applied ownership
+Counts of created, updated, unchanged, and conflicted resources
+Disclosable changed fields
+Readback results
+Incomplete dependent steps
+Final state: converged, partial, or failed
 ```
 
-Giữ mã liên kết để nối với sự kiện quản trị, nhưng không ghi token hoặc secret. Tách lỗi kỹ thuật với khác biệt cần quyết định ownership hoặc phạm vi quản lý.
+Preserve correlation IDs to link with admin events, without logging tokens or secrets. Separate technical errors from discrepancies requiring ownership or governance decisions.
 
-Tính lặp lại an toàn hình thành từ một hợp đồng trạng thái rõ ràng, quyền quản lý chính xác và khả năng đọc lại để hòa giải. Một automation đáng tin cậy biết khi nào cần thay đổi, khi nào phải giữ nguyên và khi nào cần dừng vì không đủ cơ sở để tiếp tục.
+Safe idempotency comes from a clear state contract, accurate management authority, and readback-driven reconciliation. Reliable automation knows when to change, when to leave untouched, and when to stop because it lacks sufficient grounds to proceed.

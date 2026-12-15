@@ -1,144 +1,144 @@
-# Giới hạn nguồn được phép truy cập quản trị
+# Restricting Allowed Management Access Sources
 
-Trong chương **Hardening thiết bị và dịch vụ mạng**, một bước quan trọng là kiểm soát **ai có thể kết nối đến giao diện quản trị từ đâu**. Router, switch, firewall, VPN gateway, IDS/IPS, máy chủ DNS, điểm truy cập không dây và bảng điều khiển dịch vụ đám mây thường cung cấp SSH, HTTPS, API, SNMP hoặc giao diện quản trị chuyên dụng. Nếu mọi máy trong mạng nội bộ, hoặc thậm chí Internet, đều có thể mở kết nối đến các cổng này, kẻ tấn công sẽ có thêm cơ hội dò mật khẩu, khai thác lỗi dịch vụ và lạm dụng tài khoản bị đánh cắp.
+Within the **Network Device and Service Hardening** chapter, a critical step is controlling **who can connect to management interfaces and from where**. Routers, switches, firewalls, VPN gateways, IDS/IPS, DNS servers, wireless access points, and cloud service consoles commonly expose SSH, HTTPS, APIs, SNMP, or dedicated management interfaces. If every host on the internal network—or worse, the Internet—can open connections to these ports, attackers gain more opportunities to guess passwords, exploit service flaws, and abuse stolen accounts.
 
-**Giới hạn nguồn được phép truy cập quản trị** (*management access source restriction*) là việc chỉ cho phép các nguồn kết nối đã được phê duyệt đi tới đúng giao diện, giao thức và cổng quản trị. Biện pháp này bổ sung cho xác thực mạnh, phân quyền tối thiểu, giám sát và phân đoạn mạng. Nó không có nghĩa rằng một địa chỉ IP nằm trong danh sách cho phép đã trở thành danh tính đáng tin cậy của người dùng.
+**Management access source restriction** means allowing only approved connection sources to reach the exact management interfaces, protocols, and ports. This measure complements strong authentication, least-privilege authorization, monitoring, and network segmentation. It does not mean that an IP address on an allowlist becomes a trusted user identity.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt mặt phẳng quản trị với mặt phẳng chuyển tiếp dữ liệu và các dịch vụ mạng công khai.
-2. Xây dựng ma trận nguồn–đích–giao thức phục vụ chính sách quản trị theo nguyên tắc **deny by default**.
-3. Đánh giá mô hình quản trị qua management VLAN/VRF, VPN, bastion host và Zero Trust Network Access (ZTNA).
-4. Chọn vị trí thực thi giới hạn nguồn: ACL trên thiết bị, firewall phân đoạn, host firewall và chính sách mạng đám mây.
-5. Áp dụng và kiểm tra cấu hình minh họa với SSH/HTTPS/SNMP, có tính đến IPv4, IPv6 và NAT.
-6. Triển khai thay đổi an toàn để tránh khóa mất quyền quản trị và thiết lập giám sát truy cập bất thường.
+1. Distinguish the management plane from the data-forwarding plane and public network services.
+2. Build a source–destination–protocol matrix for management policies following the **deny by default** principle.
+3. Evaluate management models using management VLANs/VRFs, VPNs, bastion hosts, and Zero Trust Network Access (ZTNA).
+4. Choose enforcement points for source restriction: device ACLs, segmentation firewalls, host firewalls, and cloud network policies.
+5. Apply and verify illustrative configurations for SSH/HTTPS/SNMP, accounting for IPv4, IPv6, and NAT.
+6. Deploy changes safely to avoid management lockout and establish monitoring for anomalous access.
 
-## 2. Hiểu đúng bề mặt quản trị
+## 2. Understanding the Management Surface Properly
 
-### 2.1. Management plane, control plane và data plane
+### 2.1. Management Plane, Control Plane, and Data Plane
 
-Thiết bị mạng thường xử lý ba nhóm hoạt động:
+Network devices typically handle three groups of operations:
 
-| Mặt phẳng | Vai trò | Ví dụ | Liên hệ với hardening |
+| Plane | Role | Examples | Connection to Hardening |
 |---|---|---|---|
-| **Management plane** | Cấu hình, vận hành và quan sát thiết bị | SSH, giao diện web quản trị, NETCONF/RESTCONF, SNMP, API cấu hình | Giới hạn nguồn, giao diện, tài khoản và quyền thao tác |
-| **Control plane** | Hình thành, duy trì thông tin điều khiển mạng | OSPF, BGP, ARP/ND, một số giao thức điều khiển | Áp dụng chính sách bảo vệ riêng, như xác thực láng giềng và CoPP khi phù hợp |
-| **Data plane** | Chuyển tiếp gói tin của ứng dụng/người dùng | Kết nối web tới máy chủ sau firewall, lưu lượng VPN người dùng | Không chặn nhầm lưu lượng sản xuất khi bảo vệ quản trị |
+| **Management plane** | Configure, operate, and observe the device | SSH, web admin UI, NETCONF/RESTCONF, SNMP, config APIs | Restrict sources, interfaces, accounts, and action privileges |
+| **Control plane** | Build and maintain network control state | OSPF, BGP, ARP/ND, certain control protocols | Apply dedicated protections, such as neighbor authentication and CoPP where appropriate |
+| **Data plane** | Forward application/user packets | Web connections to servers behind a firewall, user VPN traffic | Avoid accidentally blocking production traffic while securing management |
 
-Ví dụ: cùng một firewall có thể xử lý HTTPS của người dùng đi qua thiết bị và phục vụ giao diện HTTPS để nhân viên vận hành cấu hình. Quy tắc cho phép HTTPS của người dùng **không được mặc nhiên** cho phép họ truy cập HTTPS quản trị của chính firewall.
+For example, the same firewall may process user HTTPS traffic passing through the device while also serving an HTTPS interface for operations staff to configure it. Rules permitting user HTTPS **must not implicitly** allow users to access the firewall's management HTTPS.
 
-Tương tự, dịch vụ DNS phục vụ truy vấn cho khách hàng có thể cần cổng UDP/TCP 53 cho nhiều nguồn; bảng điều khiển quản trị DNS, SSH đến máy chủ DNS hoặc API thay đổi zone vẫn phải hạn chế theo nguồn đã phê duyệt.
+Similarly, a DNS service answering client queries may require UDP/TCP port 53 from many sources; the DNS admin console, SSH to the DNS server, or zone-modification APIs must still be restricted to approved sources.
 
-### 2.2. Vì sao chỉ tắt Telnet hoặc đổi cổng SSH là chưa đủ?
+### 2.2. Why Disabling Telnet or Changing the SSH Port Is Not Enough
 
-Đổi Telnet sang SSH bảo vệ tốt hơn tính bí mật của phiên quản trị. Tuy nhiên, nếu SSH được mở cho `0.0.0.0/0` (mọi địa chỉ IPv4), đối thủ vẫn có thể thử đăng nhập hoặc khai thác lỗi trong dịch vụ. Đổi SSH từ cổng 22 sang cổng khác chỉ làm giảm một phần quét tự động, không thay thế chính sách nguồn. Tương tự, MFA không ngăn hoàn toàn việc khai thác lỗ hổng ở dịch vụ trước giai đoạn đăng nhập.
+Switching from Telnet to SSH better protects management session confidentiality. However, if SSH is open to `0.0.0.0/0` (all IPv4 addresses), adversaries can still attempt logins or exploit pre-authentication flaws in the service. Changing SSH from port 22 to another port only reduces some automated scanning and does not replace source policies. Likewise, MFA does not completely prevent exploiting vulnerabilities in the service prior to the login stage.
 
-Một cấu hình vững hơn cần các lớp độc lập:
+A stronger configuration requires independent layers:
 
-- **Thu hẹp phạm vi kết nối:** chỉ các subnet/host quản trị được phép tiếp cận.
-- **Xác thực mạnh:** SSH key hoặc chứng chỉ, MFA ở VPN/IdP, tài khoản cá nhân thay cho tài khoản chia sẻ khi thiết bị hỗ trợ.
-- **Phân quyền:** vai trò chỉ đọc, vận hành, thay đổi cấu hình; ghi nhận thao tác nhạy cảm.
-- **Bảo vệ và giám sát dịch vụ:** bản vá, giao thức bảo mật, log đăng nhập và cảnh báo thay đổi bất thường.
+- **Narrow connectivity scope:** only authorized management subnets/hosts can reach the port.
+- **Strong authentication:** SSH keys or certificates, MFA at VPN/IdP, individual accounts instead of shared accounts when supported.
+- **Authorization:** read-only, operator, and config-change roles; logging sensitive actions.
+- **Service protection and monitoring:** patches, secure protocols, login logs, and alerts for anomalous changes.
 
-## 3. Xác định nguồn tin cậy và phạm vi áp dụng
+## 3. Identifying Trusted Sources and Scope of Application
 
-### 3.1. Không đồng nhất «mạng nội bộ» với «mạng quản trị»
+### 3.1. Do Not Equate "Internal Network" with "Management Network"
 
-Mạng văn phòng, Wi-Fi nhân viên, VLAN máy chủ ứng dụng hay IP của nhà cung cấp đều có thể bị xâm nhập. Vì vậy, không nên viết luật «mọi địa chỉ RFC 1918 được quản trị thiết bị». Nguồn quản trị phải được định nghĩa **cụ thể theo vai trò**:
+Office networks, staff Wi-Fi, application server VLANs, or vendor IPs can all be compromised. Therefore, never write a rule stating “all RFC 1918 addresses may manage devices”. Management sources must be defined **specifically by role**:
 
-| Nhóm nguồn | Trường hợp cho phép | Điều kiện đi kèm |
+| Source Group | Permitted Scenarios | Accompanying Conditions |
 |---|---|---|
-| **Bastion/jump host** | Quản trị SSH/HTTPS tập trung | Chỉ các máy được quản lý; MFA trước khi vào; ghi log phiên khi được yêu cầu |
-| **VPN quản trị** | Nhân viên từ xa đến mạng quản trị | Nhóm quyền riêng, xác thực mạnh, subnet cấp phát tách người dùng thường |
-| **Automation runner** | Sao lưu cấu hình, Ansible, API tự động hóa | Danh tính dịch vụ riêng, cấp quyền hạn chế, nhật ký thực thi |
-| **Hệ thống giám sát** | SNMPv3, API chỉ đọc hoặc health check | Chỉ mở đúng cổng, tài khoản/role giám sát |
-| **Thiết bị quản trị ngoài băng (OOB)** | Khôi phục sự cố khi mạng chính bị lỗi | Mạng/tuyến riêng, nguồn truy cập độc lập có kiểm soát |
-| **Đối tác bảo trì** | Truy cập tạm qua cổng trung gian | Phê duyệt, có thời hạn, giới hạn thiết bị và ghi nhận hoạt động |
+| **Bastion/jump host** | Centralized SSH/HTTPS administration | Managed hosts only; MFA before entry; session recording when required |
+| **Management VPN** | Remote staff accessing the management network | Dedicated role group, strong auth, IP pool separated from regular users |
+| **Automation runner** | Config backups, Ansible, automation APIs | Dedicated service identity, restricted privileges, execution logs |
+| **Monitoring systems** | SNMPv3, read-only APIs, or health checks | Open only exact ports, monitoring accounts/roles |
+| **Out-of-band (OOB) management gear** | Incident recovery when primary network fails | Dedicated network/path, controlled independent access sources |
+| **Maintenance partners** | Temporary access via intermediate gateway | Approval, expiration, device scope limits, and activity logging |
 
-**Nguồn được phép** nên là một tập IP/CIDR nhỏ đã kiểm soát được, hoặc là nguồn được xác định sau khi qua cổng truy cập với danh tính đã xác minh. Một subnet được cấp cho thiết bị đầu cuối thông thường không phải nguồn quản trị tốt chỉ vì nó nằm trong LAN.
+**Permitted sources** should be a small, controlled set of IPs/CIDRs, or sources identified after traversing an access gateway with verified identity. A subnet assigned to general endpoint devices is not a safe management source merely because it resides on the LAN.
 
-### 3.2. Xác định tài sản, dịch vụ và đường đi
+### 3.2. Identifying Assets, Services, and Paths
 
-Trước khi cấu hình, tạo danh mục các điểm vào:
+Before configuring, catalog all entry points:
 
-1. Địa chỉ quản trị riêng của switch/router/firewall và giao diện kết nối đến địa chỉ này.
-2. SSH, HTTPS, API, NETCONF/RESTCONF, SNMP và các cổng quản trị khác thực sự đang bật.
-3. Đường từ từng nhóm nguồn tới thiết bị: LAN, VPN, WAN, overlay cloud, đường OOB.
-4. Các thành phần thay đổi địa chỉ nguồn như NAT, proxy hoặc load balancer.
-5. Cách truy cập trong tình huống khẩn cấp khi bastion/VPN gặp sự cố.
+1. Dedicated management addresses of switches/routers/firewalls and the interfaces connecting to them.
+2. SSH, HTTPS, API, NETCONF/RESTCONF, SNMP, and other management ports actually enabled.
+3. Paths from each source group to devices: LAN, VPN, WAN, cloud overlays, OOB paths.
+4. Components modifying source addresses such as NAT, proxies, or load balancers.
+5. Emergency access paths when the bastion/VPN is unavailable.
 
-Không giới hạn ở cổng 22 và 443. Ví dụ, thiết bị có thể dùng giao diện web cổng 8443, NETCONF qua SSH cổng 830, SNMP cổng UDP 161 hoặc API vendor-specific. Phải kiểm kê cả IPv6 và giao diện quản trị phụ.
+Do not stop at ports 22 and 443. For example, a device may expose a web UI on port 8443, NETCONF over SSH on port 830, SNMP on UDP 161, or vendor-specific APIs. Inventory IPv6 and secondary management interfaces as well.
 
-### 3.3. Xây dựng ma trận chính sách
+### 3.3. Building a Policy Matrix
 
-Ví dụ giả lập cho một tổ chức có gateway VPN, bastion và máy giám sát. Các địa chỉ `192.0.2.0/24`, `198.51.100.0/24` và `2001:db8::/32` là **dải tài liệu minh họa**; cần thay bằng địa chỉ thực tế trong môi trường triển khai.
+Fictitious example for an organization with a VPN gateway, bastion, and monitoring host. The addresses `192.0.2.0/24`, `198.51.100.0/24`, and `2001:db8::/32` are **documentation-reserved ranges**; replace them with real addresses in deployment environments.
 
-| Nguồn | Đích | Dịch vụ | Quyết định | Giải thích |
+| Source | Destination | Service | Decision | Explanation |
 |---|---|---|---|---|
-| Bastion `192.0.2.10/32` | Router quản trị `10.20.0.1` | TCP 22 | Allow | Kỹ sư vận hành SSH |
-| Bastion `192.0.2.10/32` | Firewall quản trị `10.20.0.2` | TCP 443 | Allow | Giao diện cấu hình |
-| Automation `192.0.2.20/32` | Switch quản trị `10.20.0.3` | TCP 22 | Allow | Sao lưu cấu hình bằng key riêng |
-| Monitoring `192.0.2.30/32` | Switch `10.20.0.3` | UDP 161 | Allow | Thu thập SNMPv3 |
-| VPN người dùng thông thường | `10.20.0.0/24` | Mọi cổng quản trị | Deny | Không thuộc nhóm vận hành |
-| WAN/Internet | `10.20.0.0/24` | Mọi cổng quản trị | Deny | Không cho quản trị trực tiếp từ Internet |
-| Các nguồn còn lại | Các đích quản trị | Các dịch vụ quản trị | Deny | Mặc định từ chối |
+| Bastion `192.0.2.10/32` | Router mgmt `10.20.0.1` | TCP 22 | Allow | Operations engineers via SSH |
+| Bastion `192.0.2.10/32` | Firewall mgmt `10.20.0.2` | TCP 443 | Allow | Configuration interface |
+| Automation `192.0.2.20/32` | Switch mgmt `10.20.0.3` | TCP 22 | Allow | Config backup with dedicated key |
+| Monitoring `192.0.2.30/32` | Switch `10.20.0.3` | UDP 161 | Allow | SNMPv3 collection |
+| Regular user VPN | `10.20.0.0/24` | All management ports | Deny | Not in operations group |
+| WAN/Internet | `10.20.0.0/24` | All management ports | Deny | No direct management from Internet |
+| All remaining sources | Management destinations | Management services | Deny | Default deny |
 
-Khi thiết bị có IPv6, cần chính sách tương ứng cho IPv6, không chỉ tạo ACL IPv4. Nguyên tắc chung: **đúng nguồn, đúng đích, đúng dịch vụ, đúng mục đích, đúng thời hạn**.
+When devices have IPv6, equivalent IPv6 policies are required rather than creating IPv4 ACLs alone. General rule: **right source, right destination, right service, right purpose, right timeframe**.
 
-## 4. Thiết kế kiến trúc giới hạn nguồn
+## 4. Designing a Source-Restriction Architecture
 
-### 4.1. Mạng quản trị chuyên dụng
+### 4.1. Dedicated Management Network
 
-Đặt địa chỉ quản trị trên management VLAN, VRF hoặc mạng OOB chuyên dụng; chỉ định tuyến vào từ các điểm được phép. Tách subnet giúp giảm phạm vi tiếp cận và đơn giản hóa ACL.
+Place management addresses on a dedicated management VLAN, VRF, or OOB network; route into them only from permitted points. Separating subnets shrinks reachability and simplifies ACLs.
 
 ```mermaid
 flowchart LR
-    U["Nhân viên vận hành"] -->|MFA + truy cập có điều kiện| V["VPN/ZTNA quản trị"]
-    V --> B["Bastion đã kiểm soát"]
-    A["Automation runner"] --> F["Firewall phân đoạn quản trị"]
+    U["Operations staff"] -->|MFA + conditional access| V["Management VPN/ZTNA"]
+    V --> B["Controlled bastion"]
+    A["Automation runner"] --> F["Management segmentation firewall"]
     M["Monitoring"] --> F
     B --> F
-    G["Mạng người dùng / Wi-Fi / Internet"] -->|Deny| F
+    G["User network / Wi-Fi / Internet"] -->|Deny| F
     F --> S["Management VLAN / VRF"]
-    S --> R["Router, Switch"]
-    S --> W["Firewall, VPN, IDS/IPS"]
-    S --> D["Máy chủ DNS và dịch vụ hạ tầng"]
+    S --> R["Routers, Switches"]
+    S --> W["Firewalls, VPNs, IDS/IPS"]
+    S --> D["DNS servers & infra services"]
 ```
 
-Sơ đồ thể hiện ý tưởng kiểm soát tuyến đi. «Deny» có nghĩa là gói không được cho đi tiếp tới endpoint quản trị, tùy vị trí thực tế đặt firewall và route. Mạng OOB lý tưởng nên có đường kết nối độc lập với data plane để còn khôi phục được khi cấu hình định tuyến hoặc firewall chính gặp lỗi.
+The diagram illustrates path control intent. “Deny” means packets are not forwarded to management endpoints, depending on actual firewall and routing placement. An OOB network should ideally have connectivity independent of the data plane to allow recovery when primary routing or firewall configs fail.
 
-**Lưu ý:** VLAN chỉ là một thành phần phân đoạn. Nếu router/firewall giữa VLAN có luật cho phép quá rộng hoặc cùng thiết bị có nhiều giao diện quản trị mở, phân đoạn không còn tác dụng như mong muốn. VRF tách bảng định tuyến, nhưng vẫn cần kiểm soát việc *route leaking* và quyền truy cập vào dịch vụ local của thiết bị.
+**Note:** a VLAN is only one segmentation building block. If routers/firewalls between VLANs have overly broad allow rules or a device leaves multiple management interfaces open, segmentation loses its intended effect. VRFs separate routing tables, yet still require controlling *route leaking* and access to local device services.
 
-### 4.2. Bastion host và VPN/ZTNA
+### 4.2. Bastion Hosts and VPN/ZTNA
 
-**Bastion** là điểm tập trung các phiên quản trị. Lợi ích của cách này là thu hẹp danh sách nguồn tại các thiết bị đích: thay vì cho phép toàn bộ laptop nhân viên, chỉ cho phép IP của bastion. Đồng thời có thể áp dụng MFA ở lớp truy cập, quản lý phiên, ghi nhật ký và hạn chế tải file.
+A **bastion** centralizes management sessions. Its benefit is shrinking source lists on target devices: instead of allowing every staff laptop, only the bastion IP is allowed. It also enables MFA at the access layer, session management, logging, and file-transfer restrictions.
 
-**VPN quản trị** tạo đường đi được mã hóa cho nhân viên từ xa. Cần tách quyền và dải địa chỉ VPN quản trị khỏi VPN người dùng thông thường, áp dụng MFA, hạn chế thiết bị đích và kiểm tra tư thế thiết bị khi phù hợp. VPN vào mạng doanh nghiệp **không tự động** cấp quyền quản trị tất cả switch hay firewall.
+A **management VPN** provides an encrypted path for remote staff. Separate its privileges and IP ranges from regular user VPNs, enforce MFA, restrict target devices, and check device posture where appropriate. Connecting to the corporate VPN **does not automatically** grant permission to manage every switch or firewall.
 
-**ZTNA** có thể cho phép kết nối theo danh tính, trạng thái thiết bị, ứng dụng và ngữ cảnh, thay cho quyền định tuyến vào cả subnet. Tuy nhiên, các dịch vụ SSH/API cũ có thể vẫn cần một connector/bastion và ACL ở phía đích. Chính sách «người dùng được phép» trong IdP chỉ phát huy tác dụng nếu đường truy cập trực tiếp tới dịch vụ quản trị đã được đóng.
+**ZTNA** can authorize connections by identity, device state, application, and context instead of routing access to an entire subnet. However, legacy SSH/API services may still need a connector/bastion and destination ACLs. An “authorized users” policy in the IdP is only effective if direct paths to management services are closed.
 
-### 4.3. Kiểm soát tại nhiều điểm
+### 4.3. Multi-Point Enforcement
 
-| Vị trí áp dụng | Ví dụ | Ưu điểm | Giới hạn cần chú ý |
+| Enforcement Point | Example | Pros | Limits to Watch |
 |---|---|---|---|
-| **Firewall/ACL phân đoạn** | Rule ingress tới subnet quản trị | Chặn trước khi lưu lượng tới nhiều thiết bị | Cần bảo vệ đường vòng, kết nối trực tiếp, IPv6 |
-| **ACL trên thiết bị** | Giới hạn nguồn SSH vào VTY của router | Áp dụng ngay trên tài sản cần bảo vệ | Không nhất thiết bao phủ HTTPS, SNMP và mọi giao diện |
-| **Host firewall** | nftables/Windows Defender Firewall | Chặn ngay trên máy chạy dịch vụ | Phải phối hợp với các rule hiện có, kiểm tra đúng interface |
-| **Dịch vụ quản trị** | Bind SSH/API vào management IP; allowlist tích hợp | Giảm giao diện lắng nghe | Không phải dịch vụ nào cũng hỗ trợ |
-| **Cloud security group / NSG** | Inbound từ bastion/VPN đến management ENI | Kiểm soát mạng trước workload | Dễ mở nhầm do rule rộng, nhiều ENI, IP công khai |
-| **Identity-aware proxy** | ZTNA, IAP, PAM gateway | Kiểm tra danh tính/thiết bị/ngữ cảnh | Phải vô hiệu đường bypass trực tiếp |
+| **Segmentation firewall/ACL** | Ingress rules to management subnet | Blocks traffic before reaching multiple devices | Must guard bypasses, direct links, IPv6 |
+| **Device ACL** | Restrict SSH sources on router VTY lines | Enforced directly on the protected asset | Does not automatically cover HTTPS, SNMP, and all interfaces |
+| **Host firewall** | nftables / Windows Defender Firewall | Blocks right on the service host | Must coordinate with existing rules and exact interfaces |
+| **Management service** | Bind SSH/API to management IP; built-in allowlist | Reduces listening interfaces | Not supported by every service |
+| **Cloud security group / NSG** | Inbound from bastion/VPN to management ENI | Network control in front of workload | Easy to misconfigure via broad rules, multiple ENIs, public IPs |
+| **Identity-aware proxy** | ZTNA, IAP, PAM gateway | Verifies identity/device/context | Must disable direct bypass paths |
 
-Dùng nhiều lớp có mục đích rõ ràng. Ví dụ, firewall phân đoạn bảo vệ subnet quản trị; ACL trên router là hàng rào bổ sung nếu một rule mạng bị đặt sai.
+Use multiple layers with clear purpose. For example, a segmentation firewall protects the management subnet; a router ACL serves as a secondary barrier if a network rule is misplaced.
 
-## 5. Mẫu triển khai cho các môi trường phổ biến
+## 5. Implementation Patterns for Common Environments
 
-Tất cả cấu hình dưới đây mang tính **minh họa**. Trước khi áp dụng, xác nhận phiên bản hệ điều hành/firmware, giao diện thực tế, phương án dự phòng và cách hoàn tác; thực hiện trong phiên bảo trì phù hợp. Việc thay policy của firewall hoặc ACL truy cập quản trị có thể cắt ngay phiên làm việc hiện tại.
+All configurations below are **illustrative**. Before applying, verify OS/firmware version, actual interfaces, backup access, and rollback procedure; execute within an appropriate maintenance window. Modifying firewall policies or management ACLs can immediately sever your current session.
 
-### 5.1. Router/switch kiểu Cisco IOS: giới hạn SSH vào VTY
+### 5.1. Cisco IOS-Style Router/Switch: Restricting SSH on VTY
 
-Trong tình huống cần cho phép chỉ bastion `192.0.2.10` và máy vận hành dự phòng `192.0.2.11` truy cập SSH:
+When needing to allow only bastion `192.0.2.10` and backup ops host `192.0.2.11` for SSH access:
 
 ```text
 ip access-list standard MGMT-SSH-SOURCES
@@ -151,20 +151,20 @@ line vty 0 4
  access-class MGMT-SSH-SOURCES in
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `permit host` cho phép đúng một địa chỉ IPv4 nguồn.
-- `access-class ... in` áp hạn chế nguồn cho phiên vào đường VTY được cấu hình.
-- `transport input ssh` hạn chế giao thức VTY vào SSH, thay vì Telnet.
-- `deny any log` từ chối các nguồn còn lại; log có thể bị giới hạn, phụ thuộc nền tảng và phiên bản.
+- `permit host` allows a single exact source IPv4 address.
+- `access-class ... in` applies source restriction to incoming sessions on the configured VTY lines.
+- `transport input ssh` restricts VTY protocols to SSH rather than Telnet.
+- `deny any log` denies remaining sources; logging may be rate-limited depending on platform and version.
 
-Thiết bị có thể có thêm các đường VTY như `line vty 5 15`; phải kiểm tra và áp chính sách cho **tất cả** đường VTY liên quan. Chỉ thị này **không** tự bảo vệ web UI, SNMP hoặc API quản trị. IPv6 cần cấu hình lọc riêng theo khả năng nền tảng; không suy luận ACL IPv4 đã chặn IPv6. SSH vẫn phải có xác thực và phân quyền phù hợp (AAA/RBAC, key, logging).
+Devices may have additional VTY lines such as `line vty 5 15`; inspect and apply policy to **all** relevant VTY lines. This directive **does not** automatically protect web UIs, SNMP, or management APIs. IPv6 requires separate filtering per platform capabilities; never assume an IPv4 ACL blocks IPv6. SSH still needs proper authentication and authorization (AAA/RBAC, keys, logging).
 
-Trước và sau khi áp dụng, kiểm tra trạng thái SSH, các dòng VTY, ACL đang thực thi và phiên đăng nhập thực tế từ cả nguồn được phép lẫn nguồn không được phép. Cú pháp chi tiết có thể khác giữa IOS, IOS XE, NX-OS và các nhà cung cấp.
+Before and after applying, verify SSH status, VTY lines, active ACLs, and actual login sessions from both allowed and disallowed sources. Exact syntax varies across IOS, IOS XE, NX-OS, and other vendors.
 
-### 5.2. Linux: giới hạn ingress với nftables
+### 5.2. Linux: Restricting Ingress with nftables
 
-Giả sử một máy chủ hạ tầng có interface quản trị riêng `mgmt0` và chỉ chạy SSH/HTTPS quản trị trên đó. Nguồn IPv4 được phép là `192.0.2.10`, nguồn IPv6 được phép là `2001:db8:100::10`. Ví dụ cấu hình sau tạo một bảng có chuỗi `input` minh họa:
+Suppose an infrastructure server has a dedicated management interface `mgmt0` and runs management SSH/HTTPS only there. Permitted IPv4 source is `192.0.2.10`, and permitted IPv6 source is `2001:db8:100::10`. The example below creates an illustrative table with an `input` chain:
 
 ```nft
 table inet mgmt_guard {
@@ -189,228 +189,228 @@ table inet mgmt_guard {
 }
 ```
 
-Các quy tắc trên chặn những nguồn khác **đến TCP 22/443 qua interface `mgmt0`**. Chúng không kiểm soát lưu lượng tới các interface khác, không chặn dịch vụ quản trị khác và không thay thế các chính sách firewall sẵn có. Để bảo đảm không có đường vòng, cần:
+The rules above block other sources **targeting TCP 22/443 via interface `mgmt0`**. They do not govern traffic on other interfaces, do not block other management services, and do not replace existing firewall policies. To ensure no bypass paths remain:
 
-1. Chỉ bind dịch vụ quản trị vào IP của `mgmt0` nếu phần mềm hỗ trợ, hoặc có rule chặn truy cập quản trị ở các interface khác.
-2. Tích hợp rule với tập luật hiện hữu, tránh bảng/chuỗi ưu tiên khác tạo kết quả ngoài dự kiến; «accept» ở một base chain không bảo đảm vượt qua mọi base chain khác của nftables.
-3. Kiểm tra kết nối IPv4, IPv6, mạng người dùng, mạng WAN và mọi cổng quản trị đã kiểm kê.
-4. Lưu cấu hình và quy trình khôi phục bằng console hoặc công cụ quản lý cấu hình.
+1. Bind management services solely to `mgmt0`'s IP if supported by the software, or add rules blocking management access on all other interfaces.
+2. Integrate rules with the existing ruleset so other priority tables/chains do not produce unexpected outcomes; an `accept` in one base chain does not override drops in other nftables base chains.
+3. Test IPv4, IPv6, user networks, WAN networks, and all inventoried management ports.
+4. Save the configuration and maintain recovery via console or configuration management tools.
 
-Dùng `nft -c -f <file>` để kiểm tra cú pháp tập luật đã lưu, xem `nft list ruleset` để đối chiếu rule hiện hành, và chỉ áp dụng khi đã có phiên truy cập dự phòng. Ví dụ dùng dải IP tài liệu; cần thay bằng IP thật.
+Use `nft -c -f <file>` to validate syntax of saved rulesets, run `nft list ruleset` to inspect active rules, and apply only with a backup access session ready. The example uses documentation IP ranges; substitute real IPs.
 
-Nếu máy chủ còn phục vụ **ứng dụng HTTPS** trên cùng cổng 443, không được sao chép rule này một cách máy móc vì có thể chặn người dùng ứng dụng. Nên bind web quản trị vào địa chỉ/cổng riêng và điều kiện hóa rule theo **đích + interface + dịch vụ**.
+If the server also serves a **user HTTPS application** on the same port 443, do not copy this rule blindly or you may lock out app users. Bind web admin to a separate address/port and condition rules on **destination + interface + service**.
 
-### 5.3. Firewall/thiết bị bảo mật: local-in policy
+### 5.3. Firewalls/Security Appliances: Local-In Policy
 
-Với firewall làm gateway cho nhiều vùng mạng, cần phân biệt:
+For a firewall acting as gateway across multiple zones, distinguish:
 
-- **Transit policy:** cho phép/chặn lưu lượng *đi qua* firewall.
-- **Local-in / management policy:** cho phép/chặn lưu lượng *đến chính firewall* (ví dụ SSH, HTTPS, SNMP hoặc API cấu hình).
+- **Transit policy:** allows/blocks traffic passing *through* the firewall.
+- **Local-in / management policy:** allows/blocks traffic destined *to the firewall itself* (e.g., SSH, HTTPS, SNMP, or config APIs).
 
-Một rule chặn transit từ Internet vào subnet quản trị có thể không hạn chế được HTTPS tới địa chỉ IP WAN của firewall. Do đó, phải kiểm tra cấu hình cho phép dịch vụ trên từng interface, danh sách nguồn tin cậy của tài khoản quản trị hoặc local-in policy theo khả năng thiết bị.
+A transit rule blocking Internet to the management subnet might not restrict HTTPS hitting the firewall's own WAN IP. Therefore, verify per-interface service toggles, admin-account trusted host lists, or local-in policies per device capability.
 
-Ví dụ yêu cầu thiết kế: chỉ địa chỉ `10.10.30.5` (bastion nội bộ) được mở TCP 443 đến `10.20.0.2` (IP quản trị firewall); cổng WAN không bật web admin; SSH chỉ phục vụ mạng OOB. Với SNMP, chỉ máy monitoring được UDP 161, cấu hình SNMPv3 và hạn chế view/role phù hợp. Gửi syslog tới SIEM là **lưu lượng đi ra** (thường từ thiết bị tới bộ thu), không phải lý do để mở inbound cổng quản trị từ mọi nguồn.
+Design requirement example: only `10.10.30.5` (internal bastion) may open TCP 443 to `10.20.0.2` (firewall management IP); WAN ports have web admin disabled; SSH serves only the OOB network. For SNMP, only the monitoring host gets UDP 161, using SNMPv3 with appropriate view/role restrictions. Sending syslog to SIEM is **outbound traffic** (normally from device to collector), not a reason to open inbound management ports from anywhere.
 
-### 5.4. Dịch vụ đám mây: security group, NSG và quản trị qua đường riêng
+### 5.4. Cloud Services: Security Groups, NSGs, and Private Management Paths
 
-Ví dụ một máy ảo quản trị bằng SSH trong mạng cloud:
+Example of an SSH-managed VM in a cloud network:
 
-- Gỡ rule inbound `0.0.0.0/0:22` và `::/0:22` nếu đang mở.
-- Chỉ cho phép TCP 22 từ địa chỉ nguồn thực sự của bastion/VPN hoặc từ security group của bastion khi nền tảng hỗ trợ tham chiếu và hai tài nguyên ở phạm vi hợp lệ.
-- Ưu tiên kết nối private, dịch vụ truy cập có kiểm soát danh tính hoặc giải pháp session management thay vì gán public IP cho máy quản trị.
-- Đối chiếu rule trên mọi network interface và các đường bổ sung như peering, transit network hoặc private endpoint.
+- Remove inbound rules allowing `0.0.0.0/0:22` and `::/0:22` if open.
+- Allow TCP 22 only from the actual source IP of the bastion/VPN, or from the bastion's security group when the platform supports referencing and both resources are in valid scope.
+- Prefer private connectivity, identity-controlled access services, or session-management solutions instead of assigning public IPs to managed hosts.
+- Cross-check rules on all network interfaces and secondary paths such as peering, transit networks, or private endpoints.
 
-Không được giả định rằng IP máy nhân viên bên ngoài luôn là địa chỉ nguồn mà workload nhìn thấy: VPN có thể cấp IP nội bộ hoặc áp dụng SNAT. Hãy ghi nhận nguồn **sau NAT tại điểm áp luật** trước khi cấu hình allowlist.
+Never assume a remote employee's external IP is the source IP seen by the workload: VPNs may assign internal IPs or perform SNAT. Confirm the **post-NAT source address at the rule enforcement point** before configuring allowlists.
 
-### 5.5. Wi-Fi controller, DNS và nền tảng giám sát
+### 5.5. Wi-Fi Controllers, DNS, and Monitoring Platforms
 
-Các loại thiết bị và dịch vụ trong mạng có yêu cầu đặc thù:
+Different device and service classes have specific requirements:
 
-| Đối tượng | Kênh cần giới hạn | Lưu ý vận hành |
+| Target | Channels to Restrict | Operational Notes |
 |---|---|---|
-| Wi-Fi controller / AP | HTTPS, SSH, API điều khiển | Tách SSID người dùng và management VLAN; không phơi giao diện quản trị trên SSID khách |
-| DNS server | SSH, bảng điều khiển/API thay đổi zone, zone transfer khi liên quan | Không nhầm với cổng DNS phục vụ resolver; ACL zone transfer là chính sách riêng |
-| IDS/IPS sensor | SSH, web console, API quản lý | Chỉ SOC/bastion; luồng sensor gửi telemetry tới manager cần rule khác |
-| VPN gateway | API/web admin, SSH | Portal đăng nhập người dùng VPN và portal quản trị là hai bề mặt cần bảo vệ tách biệt |
-| Hypervisor / hệ thống ảo hóa | Web UI, SSH, API | Quản trị từ jump host, hạn chế mạng máy ảo thông thường |
-| SNMP agent | UDP 161 từ hệ thống giám sát | Ưu tiên SNMPv3 authPriv; nguồn được phép không thay thế xác thực mã hóa |
+| Wi-Fi controller / AP | HTTPS, SSH, control APIs | Separate user SSIDs from the management VLAN; never expose admin UI on guest SSIDs |
+| DNS server | SSH, zone-change UI/API, zone transfers where relevant | Do not confuse with DNS resolver service ports; zone transfer ACLs are separate policies |
+| IDS/IPS sensor | SSH, web console, management API | SOC/bastion only; sensor telemetry to manager needs separate rules |
+| VPN gateway | API/web admin, SSH | User VPN login portal and admin portal are two surfaces requiring separate protection |
+| Hypervisor / virtualization | Web UI, SSH, API | Manage from jump host; restrict access from regular VM networks |
+| SNMP agent | UDP 161 from monitoring system | Prefer SNMPv3 authPriv; allowed source IP does not replace encrypted auth |
 
-## 6. Những trường hợp dễ gây sai lệch khi viết allowlist
+## 6. Pitfalls That Cause Misaligned Allowlists
 
-### 6.1. NAT làm thay đổi địa chỉ nguồn
+### 6.1. NAT Alters Source Addresses
 
-Khi nhân viên kết nối từ Internet qua VPN, thiết bị đích có thể thấy IP pool VPN, IP SNAT của concentrator hoặc IP của bastion — không nhất thiết thấy IP công cộng của laptop. Vì vậy, phải xác nhận **địa chỉ nguồn tại điểm thực thi rule** bằng log/session table hoặc bắt gói tại vị trí được phép.
+When staff connect from the Internet over a VPN, target devices may see the VPN IP pool, concentrator SNAT IP, or bastion IP—not necessarily the laptop's public IP. Verify the **source address at the enforcement point** using logs, session tables, or authorized packet captures.
 
-NAT có thể khiến nhiều người cùng dùng một IP nguồn. IP allowlist chỉ chứng minh kết nối đến từ một đường mạng cho phép, **không phân biệt được từng người**. Danh tính vẫn phải đến từ chứng thực và log phiên.
+NAT can also make multiple users share one source IP. An IP allowlist proves only that traffic arrived via an authorized network path, **not who the individual user is**. Identity must still come from authentication and session logs.
 
-### 6.2. IPv6 là một đường quản trị độc lập
+### 6.2. IPv6 Is an Independent Management Path
 
-Thiết bị có thể có IPv6 global, ULA hoặc địa chỉ link-local, và giao diện SSH/HTTPS có thể lắng nghe trên `::`. Tắt hoặc chặn IPv4 không tự chặn IPv6. Cần:
+Devices may carry global, ULA, or link-local IPv6 addresses, and SSH/HTTPS daemons may listen on `::`. Disabling or blocking IPv4 does not block IPv6. You should:
 
-- Liệt kê mọi địa chỉ IPv6 và các interface lắng nghe.
-- Có rule IPv6 tương ứng hoặc tắt IPv6 trên dịch vụ quản trị nếu không sử dụng và môi trường cho phép.
-- Kiểm tra truy cập từ nguồn IPv6 không được phép.
-- Với địa chỉ link-local, chú ý phạm vi kết nối cùng link và chính sách trên các interface cục bộ.
+- List all IPv6 addresses and listening interfaces.
+- Implement matching IPv6 rules, or disable IPv6 on management services if unused and permitted by environment policy.
+- Test connectivity from unauthorized IPv6 sources.
+- For link-local addresses, consider same-link reachability and local interface policies.
 
-### 6.3. IP động, DNS và thay đổi nguồn
+### 6.3. Dynamic IPs, DNS, and Shifting Sources
 
-Không nên tự động đưa mọi IP mới của một nhà cung cấp vào allowlist chỉ vì đó là IP của nhà cung cấp. Với kỹ sư có IP tại nhà thay đổi liên tục, giải pháp thích hợp thường là **VPN/ZTNA quản trị** hoặc bastion có địa chỉ ổn định.
+Do not automatically allowlist every new ISP IP just because it belongs to an employee's ISP. For engineers with changing home IPs, the right solution is usually a **management VPN/ZTNA** or a bastion with a stable address.
 
-Dùng FQDN làm điều kiện nguồn nếu firewall hỗ trợ cần xem kỹ thời điểm phân giải DNS, TTL, failover, cập nhật và nguy cơ thay đổi không được phê duyệt. Không mặc định chuỗi tên miền luôn tương đương một danh tính mạng cố định.
+If using FQDNs as source conditions where firewalls support it, carefully examine DNS resolution timing, TTLs, failover, cache updates, and unauthorized DNS modification risks. Never assume a domain name equates to a static network identity.
 
-### 6.4. Danh sách quá rộng và cấp quyền tồn tại mãi
+### 6.4. Overly Broad Lists and Permanent Temporary Access
 
-Các cách làm dễ tạo lỗ hổng:
+Common practices that introduce gaps:
 
-- Cho phép toàn bộ `10.0.0.0/8` chỉ vì đó là dải nội bộ.
-- Cho phép mọi IP đối tác dù chỉ một kỹ sư cần hỗ trợ ngắn hạn.
-- Cho phép một VPN dành cho mọi nhân viên truy cập cả management VLAN.
-- Để allowlist tạm thời sau kỳ bảo trì mà không thu hồi.
-- Chỉ kiểm soát giao diện chính, bỏ sót IP WAN phụ, IPv6, API/port phụ hoặc đường OOB.
+- Allowing all of `10.0.0.0/8` simply because it is an internal range.
+- Allowing all partner IPs when one engineer needs short-term support.
+- Allowing a company-wide employee VPN into the management VLAN.
+- Leaving temporary maintenance allowlists open without revocation.
+- Controlling only the primary interface while missing secondary WAN IPs, IPv6, secondary APIs/ports, or OOB paths.
 
-Cần quy định chủ sở hữu rule, ticket/yêu cầu thay đổi, lý do, ngày rà soát và ngày hết hạn nếu là quyền tạm.
+Assign every allow rule an owner, change ticket/request, justification, review date, and expiration date for temporary access.
 
-## 7. Quy trình triển khai an toàn và tránh tự khóa truy cập
+## 7. Safe Deployment Process and Avoiding Self-Lockout
 
-**Rủi ro thực tế:** một ACL sai có thể cắt quyền SSH/HTTPS, khiến đội vận hành không thể sửa lại thiết bị. Vì vậy, chuẩn bị khả năng khôi phục là một phần của hardening.
+**Real risk:** a wrong ACL can sever SSH/HTTPS, preventing operations from fixing the device. Building recovery capability is therefore part of hardening.
 
-### Giai đoạn A — Khảo sát
+### Phase A — Survey
 
-1. Liệt kê cổng/giao thức quản trị và mọi interface/IP đang lắng nghe.
-2. Ghi nhận đường đi của quản trị viên và automation (địa chỉ nguồn sau VPN/NAT, đích, cổng).
-3. Xác minh tài khoản/nhóm thực sự cần truy cập; phân loại quyền theo vai trò.
-4. Kiểm tra các kết nối phụ thuộc như giám sát, sao lưu, orchestration và tài khoản vận hành khẩn cấp.
-5. Chuẩn bị sơ đồ route và ma trận allow/deny đã được duyệt.
+1. List management ports/protocols and every listening interface/IP.
+2. Document administrator and automation paths (post-VPN/NAT source IPs, destinations, ports).
+3. Verify which accounts/groups genuinely need access; classify privileges by role.
+4. Check dependent connections such as monitoring, backups, orchestration, and emergency ops accounts.
+5. Prepare routing diagrams and an approved allow/deny matrix.
 
-### Giai đoạn B — Chuẩn bị rollback
+### Phase B — Prepare Rollback
 
-- Sao lưu cấu hình hiện hành và kiểm tra khả năng khôi phục.
-- Thiết lập console/OOB hoặc phiên quản trị dự phòng **độc lập với rule chuẩn bị thay đổi**.
-- Sử dụng cơ chế **commit confirmed / rollback timer** nếu nền tảng hỗ trợ và đã hiểu rõ hành vi của nó.
-- Chuẩn bị lệnh khôi phục chính xác trước khi áp dụng, người chịu trách nhiệm và điểm dừng.
-- Với cloud, xác nhận có đường truy cập khẩn cấp được kiểm soát (ví dụ console/session access) trước khi thu hẹp security group.
+- Back up current configurations and verify restoration capability.
+- Establish console/OOB or a backup management session **independent of the rule about to change**.
+- Use **commit confirmed / rollback timers** if supported by the platform and well understood.
+- Prepare exact recovery commands, responsible owners, and abort criteria beforehand.
+- For cloud, ensure a controlled emergency access path (e.g., console/session access) exists before narrowing security groups.
 
-### Giai đoạn C — Thay đổi theo từng lớp
+### Phase C — Layered Rollout
 
-1. Tạo nguồn quản trị ổn định (bastion/VPN subnet/automation/monitoring).
-2. Thử kết nối hợp lệ từ từng nguồn, xác minh xác thực và log.
-3. Thêm allow rule cụ thể cho nguồn, đích và dịch vụ thực sự cần.
-4. Áp deny ở nơi kiểm soát management plane; đừng chặn nhầm data plane hoặc DNS/VPN người dùng.
-5. Rà soát IPv6, interface phụ, API và đường vòng.
-6. Lưu thay đổi sau khi xác nhận đầy đủ cả đường truy cập hợp lệ và đường bị cấm.
+1. Establish stable management sources (bastion/VPN subnet/automation/monitoring).
+2. Test valid connections from each source, verifying authentication and logging.
+3. Add explicit allow rules for genuinely required sources, destinations, and services.
+4. Apply denies where the management plane is controlled; avoid accidentally blocking the data plane or user DNS/VPN.
+5. Audit IPv6, secondary interfaces, APIs, and bypass paths.
+6. Save changes after confirming both authorized paths and blocked paths.
 
-Chỉ thử nghiệm quét cổng, đăng nhập hoặc kiểm tra kết nối trong phạm vi tài sản/mạng có quyền quản lý và theo quy trình thay đổi của tổ chức.
+Run port scans, logins, or connectivity checks strictly within authorized assets/networks and under organizational change control.
 
-## 8. Kiểm thử chính sách và tiêu chí chấp nhận
+## 8. Policy Testing and Acceptance Criteria
 
-Thử nghiệm cần có **kiểm thử dương tính** (nguồn hợp lệ vẫn vào được) và **kiểm thử âm tính** (nguồn không hợp lệ bị chặn). Cả hai là bắt buộc để tránh kết luận sai «đã an toàn» khi thiết bị thực chất đang bị mất kết nối vì lỗi route hoặc lỗi dịch vụ.
+Testing must include **positive tests** (valid sources still connect) and **negative tests** (invalid sources are blocked). Both are mandatory to avoid falsely concluding “secure” when a device actually lost connectivity due to a routing or service failure.
 
-| Test ID | Nguồn kiểm thử | Dịch vụ/đích | Kỳ vọng | Bằng chứng cần lưu |
+| Test ID | Test Source | Service/Target | Expected | Evidence to Save |
 |---|---|---|---|---|
-| T1 | Bastion được phép | SSH router quản trị | Kết nối thành công sau xác thực | Log phiên, user, IP, thời điểm |
-| T2 | Máy trong VLAN văn phòng | SSH router quản trị | Không vào được | Log deny/ACL counter; thử nghiệm từ nguồn xác định |
-| T3 | Bastion được phép | HTTPS web quản trị firewall | Truy cập thành công qua TLS | URL đích, TLS, log tài khoản |
-| T4 | Mạng khách/WAN | HTTPS quản trị firewall | Bị chặn | Rule hit hoặc bản ghi firewall |
-| T5 | Monitoring | SNMPv3 đến switch | Truy vấn được đúng quyền | Audit SNMPv3, địa chỉ nguồn |
-| T6 | Máy không thuộc monitoring | SNMP đến switch | Bị chặn | Log/counter từ chối |
-| T7 | IPv6 không được phép | SSH/HTTPS quản trị | Bị chặn | Rule IPv6 và kết quả thử |
-| T8 | Automation runner | API/SSH cần thiết | Hoạt động bình thường | Log backup/job, tài khoản dịch vụ |
-| T9 | Đường WAN/IP quản trị phụ | Mọi cổng quản trị | Không mở ngoài chính sách | Kiểm tra listener và policy |
-| T10 | Console/OOB khẩn cấp | Đường quản trị dự phòng | Vẫn sử dụng được | Biên bản thử khôi phục |
+| T1 | Permitted bastion | Router management SSH | Succeeds after auth | Session log, user, IP, timestamp |
+| T2 | Host in office VLAN | Router management SSH | Cannot connect | Deny log/ACL counter; test from known source |
+| T3 | Permitted bastion | Firewall web admin HTTPS | Connects via TLS | Target URL, TLS, account log |
+| T4 | Guest network/WAN | Firewall HTTPS admin | Blocked | Rule hit or firewall log |
+| T5 | Monitoring | SNMPv3 to switch | Queries with right role | SNMPv3 audit, source IP |
+| T6 | Non-monitoring host | SNMP to switch | Blocked | Deny log/counter |
+| T7 | Unauthorized IPv6 | Management SSH/HTTPS | Blocked | IPv6 rule and test output |
+| T8 | Automation runner | Required API/SSH | Operates normally | Backup/job logs, service account |
+| T9 | WAN / secondary mgmt IP | Any management port | Closed per policy | Listener and policy checks |
+| T10 | Emergency console/OOB | Backup admin path | Remains usable | Recovery test record |
 
-Lệnh minh họa từ **máy kiểm thử được phép**:
+Illustrative commands from an **authorized test host**:
 
 ```bash
-# Kiểm tra có mở kết nối TCP đến cổng SSH hay không.
+# Check whether a TCP connection opens to the SSH port.
 nc -vz -w 3 10.20.0.1 22
 
-# Kiểm tra chứng chỉ TLS và kết nối HTTPS quản trị.
+# Check TLS certificate and management HTTPS connection.
 curl -I --connect-timeout 3 https://10.20.0.2/
 
-# Truy vấn SSH từ bastion; chỉ thao tác bằng tài khoản được cấp.
+# SSH test from bastion; use only provisioned accounts.
 ssh -o ConnectTimeout=5 admin@10.20.0.1
 ```
 
-Phải đọc kết quả đúng ngữ cảnh:
+Interpret results in context:
 
-- `Connection refused` có thể là dịch vụ không lắng nghe, không nhất thiết ACL đang chặn.
-- `Timeout` có thể do lọc firewall, sự cố định tuyến hoặc thiết bị không hoạt động.
-- Phản hồi `401/403` từ web cho thấy đã đến được ứng dụng, có thể **không** đáp ứng yêu cầu chặn tiếp cận mạng.
-- Đăng nhập thất bại nhưng màn hình SSH/HTTPS xuất hiện vẫn chứng minh dịch vụ có thể bị truy cập từ nguồn kiểm thử.
+- `Connection refused` may mean the service is not listening, not necessarily that an ACL blocked it.
+- `Timeout` may reflect firewall filtering, routing failure, or a powered-off host.
+- A web `401/403` response shows traffic reached the application, which may **fail** network-reachability blocking requirements.
+- Failing login while seeing an SSH/HTTPS prompt still proves the service is reachable from the test source.
 
-Để xác nhận chính sách, kết hợp kết quả từ client, counters/rule logs trên thiết bị chặn, bảng định tuyến và log dịch vụ đích. Không chỉ dựa vào một mã lỗi.
+To confirm policy, combine client test results, counters/rule logs on the blocking device, routing tables, and target service logs. Never rely on a single error code.
 
-## 9. Vận hành liên tục, cảnh báo và rà soát
+## 9. Ongoing Operations, Alerting, and Reviews
 
-Sau triển khai, chính sách nguồn quản trị cần được quản lý như một thành phần có vòng đời:
+Post-deployment, management source policies must be managed as lifecycle assets:
 
-| Tín hiệu | Ý nghĩa có thể có | Phản ứng |
+| Signal | Possible Meaning | Response |
 |---|---|---|
-| Nhiều lần kết nối bị từ chối từ cùng nguồn | Quét dịch vụ, cấu hình sai, nguồn chưa được cấp quyền | Phân tích nguồn, tỷ lệ, đường mạng và bối cảnh |
-| Đăng nhập thành công từ IP mới trong allowlist | Bastion/NAT thay đổi hoặc phiên bất thường | Đối chiếu phiên VPN, người dùng, ticket và tài sản |
-| Rule allowlist được mở rộng đột ngột | Thay đổi hợp lệ hoặc sai cấu hình | Đối chiếu yêu cầu thay đổi, người thực hiện, phạm vi |
-| Nhiều thiết bị đột nhiên mất telemetry | SNMP/API bị chặn sau cập nhật | Kiểm tra policy, monitoring source và NAT |
-| Web quản trị xuất hiện trên WAN | Dịch vụ lắng nghe trên interface ngoài dự kiến | Tắt listener, chặn local-in, xác nhận lại từ nguồn ngoài |
-| Truy cập quản trị ngoài khung giờ | Hoạt động bảo trì hoặc lạm dụng tài khoản | Liên kết log IdP/VPN/bastion, xác minh thay đổi |
+| Repeated denied connections from same source | Service scanning, misconfiguration, unauthorized source | Analyze source, rate, path, and context |
+| Successful login from new IP within allowlist | Bastion/NAT change or anomalous session | Cross-check VPN session, user, ticket, and asset |
+| Allowlist rule suddenly widened | Legitimate change or misconfiguration | Check change request, actor, and scope |
+| Multiple devices suddenly lose telemetry | SNMP/API blocked after update | Check policies, monitoring source, and NAT |
+| Web admin appears on WAN | Service listening on unexpected interface | Disable listener, block local-in, re-verify externally |
+| Off-hours management access | Maintenance activity or account abuse | Correlate IdP/VPN/bastion logs, verify change |
 
-**Log nên có:** thời gian chuẩn hóa UTC, địa chỉ nguồn thực tế tại điểm kiểm soát, đích, port/protocol, action allow/deny, interface/zone, rule ID, user hoặc session ID nếu có, lý do thay đổi policy. Kết hợp log từ VPN, bastion, AAA, firewall và SIEM để truy vết từ địa chỉ mạng tới người thực hiện.
+**Logs should capture:** UTC-normalized timestamps, actual source IP at the control point, destination, port/protocol, allow/deny action, interface/zone, rule ID, user or session ID if available, and policy change rationale. Correlate VPN, bastion, AAA, firewall, and SIEM logs to trace from network address back to the human actor.
 
-Không cần ghi từng gói bị từ chối với tốc độ quá cao nếu gây tràn log hoặc ảnh hưởng hiệu năng. Có thể sử dụng counters, sampling/rate limiting và quy tắc cảnh báo có ngưỡng. Tuy nhiên, log thay đổi rule và phiên quản trị thành công cần đủ chi tiết để phục vụ kiểm tra, điều tra sự cố.
+You do not need to log every dropped packet at high rates if it floods storage or degrades performance. Use counters, sampling/rate limiting, and threshold alerts. However, rule-change logs and successful management sessions must remain detailed enough for audits and incident investigations.
 
-**Rà soát định kỳ:** xác nhận chủ sở hữu từng allow rule, thu hồi IP không còn dùng, kiểm tra thiết bị mới/địa chỉ mới, IPv6 và dịch vụ cổng phụ. Một rule đúng hôm nay có thể trở nên nguy hiểm khi subnet đổi mục đích hoặc bastion bị ngừng quản lý.
+**Periodic reviews:** confirm owners of every allow rule, retire unused IPs, check new devices/addresses, IPv6, and secondary ports. A rule that is valid today can become dangerous if a subnet is repurposed or a bastion falls out of management.
 
-## 10. Tình huống thực hành: bảo vệ quyền quản trị firewall chi nhánh
+## 10. Practical Scenario: Securing Branch Firewall Management
 
-Một tổ chức có firewall chi nhánh, Wi-Fi khách, LAN nhân viên, VPN người dùng và một bastion dùng cho vận hành. Đội ứng cứu phát hiện giao diện HTTPS quản trị của firewall cũng lắng nghe trên IP WAN. Quy tắc hiện tại chấp nhận kết nối TCP 443 từ nhiều dải mạng, trong đó có VPN người dùng.
+An organization operates a branch firewall, guest Wi-Fi, staff LAN, user VPN, and an operations bastion. Incident responders discover the firewall's HTTPS admin interface also listens on its WAN IP. Current rules accept TCP 443 from several ranges, including the user VPN.
 
-**Yêu cầu nghiệp vụ:** quản trị viên làm việc từ xa, truy cập firewall qua VPN quản trị và bastion; hệ thống giám sát vẫn lấy trạng thái bằng SNMPv3; người dùng LAN, Wi-Fi khách và Internet không được tiếp cận giao diện quản trị.
+**Business requirements:** remote admins access the firewall via management VPN and bastion; monitoring still polls status via SNMPv3; staff LAN, guest Wi-Fi, and the Internet must not reach the admin UI.
 
-**Thiết kế đề xuất:**
+**Proposed design:**
 
-1. Cấp IP quản trị riêng cho firewall trong management VLAN/VRF và chỉ dùng địa chỉ đó cho HTTPS quản trị.
-2. Tắt giao diện web quản trị trên WAN nếu thiết bị cho phép; áp local-in/management ACL cho phép bastion đến IP quản trị TCP 443.
-3. Giới hạn SSH (nếu thực sự cần) cho bastion hoặc OOB; chỉ mở UDP 161 từ monitoring, dùng SNMPv3.
-4. VPN quản trị xác thực MFA, cấp quyền tới bastion; nhóm VPN thông thường không có route/policy vào management VLAN.
-5. Đặt deny mặc định cho các nguồn khác ở điểm bảo vệ; kiểm tra IPv6 và mọi interface phụ.
-6. Thử kết nối từ bastion, VPN người dùng, LAN, Wi-Fi khách và mạng bên ngoài; lưu log/counters và kết quả.
-7. Thiết lập alert khi có rule local-in mới, khi login quản trị bất thường hoặc có kết nối tới cổng quản trị từ vùng không được phép.
+1. Assign a dedicated management IP to the firewall in the management VLAN/VRF and serve HTTPS admin only there.
+2. Disable web admin on the WAN interface if supported; apply local-in/management ACLs permitting only the bastion to the management IP on TCP 443.
+3. Restrict SSH (if genuinely needed) to the bastion or OOB; open UDP 161 solely from monitoring using SNMPv3.
+4. Enforce MFA on the management VPN, granting access to the bastion; regular user VPN groups have no route/policy to the management VLAN.
+5. Set default deny for all other sources at enforcement points; verify IPv6 and all secondary interfaces.
+6. Test connectivity from bastion, user VPN, LAN, guest Wi-Fi, and external networks; save logs/counters and outputs.
+7. Configure alerts for new local-in rules, anomalous admin logins, or connections to management ports from unauthorized zones.
 
-**Phân tích một tình huống phát sinh:** sau khi đóng WAN HTTPS, kỹ sư ở nhà không thể đăng nhập trực tiếp bằng IP công cộng như trước. Đây là kết quả đúng theo chính sách. Đường hợp lệ là VPN quản trị → bastion → IP quản trị riêng của firewall, với kiểm tra danh tính ở các lớp tương ứng. Nếu giám sát SNMPv3 cũng mất dữ liệu, cần kiểm tra IP nguồn mà firewall quan sát được, cổng/protocol, route, rule và cấu hình SNMPv3; không mở lại UDP 161 cho mọi nguồn để xử lý nhanh.
+**Analyzing an emerging event:** after closing WAN HTTPS, an engineer working from home can no longer log in directly via the public IP as before. That is the intended policy outcome. The valid path is management VPN → bastion → firewall's private management IP, with identity checks at each layer. If SNMPv3 monitoring also drops out, check the source IP observed by the firewall, port/protocol, routes, rules, and SNMPv3 settings; never reopen UDP 161 to all sources as a quick workaround.
 
-### Tiêu chí hoàn thành tình huống
+### Scenario Completion Criteria
 
-- Có bản đồ đường đi từ nguồn quản trị được phép đến thiết bị đích.
-- Có ma trận nguồn–đích–dịch vụ rõ ràng và kiểm thử dương/âm tính.
-- Không có giao diện quản trị trực tiếp trên WAN hoặc mạng người dùng ngoài nhu cầu đã phê duyệt.
-- Mọi trường hợp truy cập bằng IPv4/IPv6, qua VPN/NAT, automation và monitoring đã được xét.
-- Có phương án console/OOB và rollback đã thử.
-- Log truy cập quản trị cùng thay đổi ACL có thể truy vết về người/phương tiện thực hiện.
+- Path map exists from authorized management sources to target devices.
+- Clear source–destination–service matrix exists with positive and negative test results.
+- No direct management interfaces remain on WAN or user networks outside approved needs.
+- IPv4/IPv6, VPN/NAT traversal, automation, and monitoring cases have all been accounted for.
+- Console/OOB and tested rollback plan exist.
+- Management access logs and ACL changes trace back to the executing person/tool.
 
-## 11. Lỗi thường gặp và cách tự kiểm tra
+## 11. Common Mistakes and Self-Check
 
-| Sai sót | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Chỉ dùng mật khẩu mạnh, không giới hạn nguồn | Dịch vụ vẫn bị quét và khai thác từ nhiều nơi | Thu hẹp network reachability và bật MFA/AAA |
-| Chỉ chặn trên firewall transit | Giao diện quản trị trên chính firewall vẫn có thể mở | Kiểm tra local-in và listener từng interface |
-| Chỉ bảo vệ SSH | Web UI, API, SNMP còn lộ | Kiểm kê toàn bộ service quản trị |
-| Allow cả subnet người dùng | Máy người dùng bị xâm nhập có thể tiếp cận quản trị | Chỉ cho phép bastion, runner, monitoring cần thiết |
-| Chỉ tạo ACL IPv4 | IPv6 trở thành đường vòng | Kiểm soát cả hai giao thức và interface |
-| Đặt rule theo IP trước NAT | Nguồn hợp lệ bị chặn hoặc nguồn không mong muốn được cho qua | Xác nhận IP tại điểm thực thi |
-| Không kiểm tra đường quản trị dự phòng | Mất quyền sửa cấu hình sau ACL sai | Console/OOB, commit confirmed, rollback |
-| Nhầm kết nối bị timeout với đã chặn | Có thể là lỗi route hoặc host down | Xác thực bằng counters/log và thử nghiệm từ nhiều nguồn |
-| Không thu hồi quyền tạm thời | Đối tác giữ quyền ngoài thời gian bảo trì | Gắn ticket, expiry và rà soát định kỳ |
+| Using strong passwords without source restriction | Services remain exposed to scanning and exploits from anywhere | Narrow network reachability and enable MFA/AAA |
+| Filtering only on transit firewalls | Management UI on the firewall itself may stay open | Inspect local-in policies and per-interface listeners |
+| Securing only SSH | Web UI, API, and SNMP remain exposed | Inventory every management service |
+| Allowing entire user subnets | Compromised user hosts can reach management | Allow only required bastions, runners, and monitoring |
+| Creating only IPv4 ACLs | IPv6 becomes a bypass path | Control both IP families and all interfaces |
+| Writing rules using pre-NAT IPs | Valid sources blocked or unintended sources allowed | Verify IPs at the enforcement point |
+| Skipping backup management path checks | Loss of config access after a bad ACL | Console/OOB, commit confirmed, rollback |
+| Confusing timeouts with blocks | Could be routing failures or host down | Corroborate with counters/logs and multi-source tests |
+| Failing to revoke temporary access | Partners keep access after maintenance ends | Attach tickets, expirations, and periodic reviews |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao địa chỉ IP trong allowlist không thể thay thế xác thực quản trị viên?
-2. Sự khác biệt giữa firewall transit rule và local-in rule là gì? Nêu một ví dụ.
-3. Một thiết bị có SSH trên IPv4 và HTTPS trên IPv6. ACL IPv4 giới hạn SSH đã đủ chưa?
-4. Tại sao chính sách nên cho phép IP bastion thay vì toàn bộ dải VPN người dùng?
-5. Trong trường hợp VPN áp SNAT, cần ghi địa chỉ nào vào ACL nguồn của firewall đích?
-6. Bạn sẽ xác minh thế nào rằng một cổng quản trị bị chặn đúng bởi ACL chứ không phải dịch vụ đang tắt?
-7. Cần chuẩn bị những gì để tránh tự khóa quyền quản trị khi thay đổi rule?
-8. Hãy đề xuất ma trận cho bastion, automation runner và SNMP monitoring khi quản trị switch và firewall.
+1. Why can an IP address on an allowlist never replace administrator authentication?
+2. What is the difference between a firewall transit rule and a local-in rule? Give an example.
+3. A device runs SSH on IPv4 and HTTPS on IPv6. Is an IPv4 ACL restricting SSH sufficient?
+4. Why should policy permit the bastion IP rather than the entire user VPN pool?
+5. When a VPN performs SNAT, which address must be entered into the destination firewall's source ACL?
+6. How would you verify that a management port is genuinely blocked by an ACL rather than the service simply being stopped?
+7. What preparations prevent locking yourself out of management when modifying rules?
+8. Propose a matrix for a bastion, automation runner, and SNMP monitoring managing switches and firewalls.
 
-**Bài tập thiết kế:** hãy viết một ma trận 6–10 rule bảo vệ một management VLAN giả lập, trình bày nguồn, đích, giao thức/cổng, lý do, thời hạn, log và cách kiểm thử. Sau đó mô tả việc xử lý nếu laptop kỹ sư bị xâm nhập nhưng vẫn có IP nằm trong dải VPN quản trị; câu trả lời cần thể hiện sự phối hợp giữa kiểm soát mạng, danh tính, phân quyền và giám sát.
+**Design exercise:** write a 6–10 rule matrix protecting a fictitious management VLAN, presenting source, destination, protocol/port, rationale, expiration, logging, and test plan. Then describe how to respond if an engineer's laptop is compromised while still holding an IP in the management VPN range; your answer should show coordination across network controls, identity, authorization, and monitoring.
 
-Giới hạn nguồn quản trị là một biện pháp giảm bề mặt tấn công có thể đo lường: danh sách người/thiết bị cần quyền trở nên rõ ràng, các đường truy cập ngoài ý muốn bị chặn và mọi phiên quản trị có thể truy vết. Để đạt hiệu quả thực sự, chính sách phải bao phủ toàn bộ đường đi và giao diện quản trị, đồng thời vẫn bảo đảm khả năng vận hành và phục hồi khi có sự cố.
+Restricting management sources is a measurable attack-surface reduction control: authorized people and devices become explicit, unintended paths are blocked, and every management session becomes traceable. To be truly effective, the policy must cover every management path and interface while preserving operability and incident recovery.

@@ -1,133 +1,133 @@
-# Token revocation: ghi log và kiểm toán việc thu hồi token
+# Token revocation: logging and auditing token revocation
 
-## 1. Audit cần chứng minh điều gì đã bị thu hồi
+## 1. What must audits prove was revoked?
 
-**Token revocation** là việc kết thúc khả năng sử dụng một token hoặc một phạm vi cấp quyền liên quan theo cơ chế của hệ thống, có thể trước thời hạn vốn có của token.
+**Token revocation** is ending the ability to use a token or related authorization scope per the system's mechanism, potentially before the token's inherent expiration.
 
-Trong logging và audit IAM, câu hỏi không chỉ là “đã gọi API thu hồi chưa?”. Cần xác định:
+In IAM logging and auditing, the question is not just "was the revoke API called?". It is necessary to determine:
 
-- Ai yêu cầu và ai thực hiện?
-- Token, chuỗi token, phiên hoặc quyền cấp phát nào thuộc phạm vi?
-- Trạng thái thu hồi đã được lưu ở thành phần có thẩm quyền chưa?
-- Các điểm xác minh nào cần nhận thay đổi?
-- Khi nào việc sử dụng tiếp theo thực sự bị từ chối?
-- Còn phạm vi nào chưa được xử lý hoặc chưa đủ bằng chứng?
+- Who requested and who executed it?
+- Which token, token chain, session, or grant falls within scope?
+- Was the revocation state persisted at the authoritative component?
+- Which verification points must receive the change?
+- When is subsequent usage actually denied?
+- Which scopes remain unhandled or lack sufficient evidence?
 
-Ví dụ, tài khoản Lan bị nghi ngờ đã lộ thông tin truy cập. Hệ thống ngừng cho sử dụng refresh token của Lan để cấp access token mới. Nếu access token đã cấp vẫn được API chấp nhận, audit không nên ghi “mọi truy cập của Lan đã bị thu hồi”.
+For example, Lan's account is suspected of credential exposure. The system stops allowing Lan's refresh token to issue new access tokens. If already-issued access tokens are still accepted by APIs, audits should not record "all of Lan's access was revoked".
 
-Một dấu vết tốt mô tả đúng phạm vi và giới hạn của bằng chứng. Nó không biến việc tiếp nhận một yêu cầu thành khẳng định rằng mọi dịch vụ đã chặn mọi token.
+A good trail accurately describes the scope and limits of the evidence. It does not turn receiving a request into an assertion that every service blocked every token.
 
-## 2. Phân biệt token, phiên và quyền cấp phát
+## 2. Distinguishing tokens, sessions, and grants
 
-| Đối tượng | Vai trò | Điều cần xác định khi audit thu hồi |
+| Object | Role | What must be determined when auditing revocation |
 | --- | --- | --- |
-| Access token | Được trình cho dịch vụ để truy cập tài nguyên | Dịch vụ nhận có kiểm tra trạng thái thu hồi hoặc cơ chế hiệu lực nào? |
-| Refresh token | Dùng để yêu cầu token mới theo thiết kế | Token hoặc chuỗi refresh token nào không còn được sử dụng? |
-| Authorization grant hoặc quyền ủy nhiệm | Căn cứ cho một phạm vi cấp token hoặc truy cập | Thu hồi grant ảnh hưởng những token và lần cấp mới nào? |
-| Phiên tại nhà cung cấp danh tính | Duy trì ngữ cảnh đăng nhập tại nguồn danh tính | Có kết thúc phiên này và ngăn lần đăng nhập tiếp theo không? |
-| Phiên tại ứng dụng | Duy trì trạng thái truy cập riêng của ứng dụng | Ứng dụng có nhận và áp dụng yêu cầu kết thúc phiên không? |
+| Access token | Presented to services to access resources | Do receiving services check revocation status or some validity mechanism? |
+| Refresh token | Used to request new tokens per design | Which token or refresh token chain can no longer be used? |
+| Authorization grant or delegation | Basis for a token issuance or access scope | Which tokens and new issuances does revoking the grant affect? |
+| Session at identity provider | Maintains login context at identity source | Does it end this session and prevent the next login? |
+| Session at application | Maintains application's own access state | Did the application receive and apply the session termination request? |
 
-Một ứng dụng xóa cookie trên trình duyệt chưa chắc đã thu hồi token ở server. Ngược lại, thu hồi một refresh token không nhất thiết kết thúc mọi phiên ứng dụng đang tồn tại.
+An application clearing browser cookies has not necessarily revoked tokens on the server. Conversely, revoking a refresh token does not necessarily terminate all existing application sessions.
 
-Nếu hệ thống có token phục vụ mục đích khác, như xác nhận đăng nhập, phải ghi rõ loại và mục đích. Không gom tất cả thành một loại access token hoặc giả định mọi loại token đều được xử lý bằng cùng một cơ chế.
+If the system has tokens serving other purposes, such as login confirmation, explicitly log the type and purpose. Do not collapse everything into an access token type or assume all token types are handled by the same mechanism.
 
-Các quan hệ giữa token, grant và phiên cần được quản lý ở nguồn có thẩm quyền. Không nên suy ra quan hệ chỉ từ email hoặc một đoạn nội dung token chưa được xác minh.
+Relationships among tokens, grants, and sessions must be managed at authoritative sources. Do not infer relationships solely from email or an unverified token snippet.
 
-## 3. Vòng đời audit của một yêu cầu thu hồi
+## 3. Audit lifecycle of a revocation request
 
-Một chuỗi mốc minh họa:
+An illustrative milestone chain:
 
 ```text
-Tiếp nhận yêu cầu
-    -> xác minh thẩm quyền và phạm vi
-    -> ghi trạng thái thu hồi bền vững
-    -> phát thay đổi đến các thành phần liên quan
-    -> cập nhật cache hoặc trạng thái xác minh
-    -> quan sát và xác nhận theo phạm vi đã định
+Receive request
+    -> verify authority and scope
+    -> persist durable revocation state
+    -> publish change to relevant components
+    -> update cache or verification state
+    -> observe and confirm per defined scope
 ```
 
-Có thể định nghĩa các sự kiện sau:
+The following events can be defined:
 
-| Sự kiện minh họa | Bằng chứng sự kiện cung cấp |
-| --- | --- |
-| `TOKEN_REVOCATION_REQUESTED` | Một yêu cầu thu hồi đã được tiếp nhận |
-| `TOKEN_REVOCATION_DENIED` | Bên gọi không được thực hiện phạm vi yêu cầu |
-| `TOKEN_REVOCATION_STATE_COMMITTED` | Nguồn trạng thái có thẩm quyền đã lưu thay đổi |
-| `TOKEN_REVOCATION_PROPAGATION_STARTED` | Thay đổi đang được chuyển đến những nơi cần áp dụng |
-| `TOKEN_REVOCATION_ENFORCEMENT_RESULT` | Một điểm thực thi báo kết quả áp dụng trong phạm vi cụ thể |
-| `TOKEN_REVOCATION_PARTIAL` | Chưa hoàn tất một phần phạm vi bắt buộc |
-| `REVOKED_TOKEN_USE_DETECTED` | Có lần sử dụng token mà hệ thống xác định đã bị thu hồi |
-| `TOKEN_REVOCATION_FAILED` | Một bước cần thiết thất bại theo định nghĩa của quy trình |
+| Illustrative event | Evidence provided by event |
+|---|---|
+| `TOKEN_REVOCATION_REQUESTED` | A revocation request was received |
+| `TOKEN_REVOCATION_DENIED` | Caller not permitted to execute requested scope |
+| `TOKEN_REVOCATION_STATE_COMMITTED` | Authoritative state store saved the change |
+| `TOKEN_REVOCATION_PROPAGATION_STARTED` | Change is being forwarded to places needing enforcement |
+| `TOKEN_REVOCATION_ENFORCEMENT_RESULT` | An enforcement point reported application outcome in specific scope |
+| `TOKEN_REVOCATION_PARTIAL` | Part of mandatory scope not yet completed |
+| `REVOKED_TOKEN_USE_DETECTED` | Usage observed of a token the system determined was revoked |
+| `TOKEN_REVOCATION_FAILED` | A required step failed per workflow definition |
 
-Tên sự kiện là lựa chọn thiết kế, không phải schema bắt buộc.
+Event names are design choices, not a mandatory schema.
 
-Nếu một hệ thống chỉ kiểm soát được việc cấp token mới, trạng thái thành công của nó phải mang ý nghĩa tương ứng. Muốn tuyên bố đã chặn tại các resource server, cần biết tập resource server thuộc phạm vi và có bằng chứng phù hợp từ các nơi đó.
+If a system controls only new token issuance, its success state must carry that corresponding meaning. To assert blocking at resource servers, know the set of in-scope resource servers and obtain appropriate evidence from those locations.
 
-## 4. Ghi đúng actor và tài khoản bị tác động
+## 4. Recording the right actor and affected account
 
-### 4.1. Người dùng tự thu hồi
+### 4.1. User self-revoking
 
-Lan có thể tự đăng xuất khỏi một thiết bị hoặc ngắt một tích hợp đã cấp quyền. Audit cần ghi danh tính Lan đã được xác minh và phạm vi mà Lan được phép thu hồi.
+Lan may sign out of a device or disconnect an authorized integration herself. Audits must record Lan's verified identity and the scope Lan is permitted to revoke.
 
-Quyền thu hồi một token của mình không tự cho phép thu hồi token của người khác hoặc mọi token trong tenant.
+Permission to revoke one's own token does not grant permission to revoke others' tokens or all tokens in a tenant.
 
-### 4.2. Quản trị viên hoặc đội ứng phó sự cố
+### 4.2. Administrator or incident response team
 
-Nếu Minh thu hồi quyền truy cập của Lan, cần phân biệt:
+If Minh revokes Lan's access, distinguish:
 
 ```text
 actor = security-operator-minh
 targetSubject = user-lan
 operation = revoke-access
-scope = phạm vi đã được cho phép
+scope = permitted scope
 reasonReference = incident-128
 ```
 
-Không ghi actor thành Lan chỉ vì token thuộc tài khoản Lan.
+Do not log actor as Lan merely because the token belongs to Lan's account.
 
-Nếu công cụ quản trị gọi một dịch vụ nội bộ để thực hiện, có thể cần giữ cả người vận hành thật và danh tính workload thực thi. Điều này giúp phân biệt ai ra quyết định với thành phần nào đã thay đổi trạng thái.
+If an admin tool calls an internal service to execute, preserve both the human operator and executing workload identity if needed. This separates who made the decision from which component altered state.
 
-### 4.3. Tự động thu hồi
+### 4.3. Automated revocation
 
-Một chính sách có thể tự thu hồi khi phát hiện dùng lại refresh token, khi tài khoản bị khóa hoặc khi có thay đổi quyền.
+A policy may automatically revoke upon detecting refresh token reuse, account lockout, or permission changes.
 
-Audit nên ghi nguồn quyết định, phiên bản chính sách và sự kiện kích hoạt. Một cảnh báo rủi ro không tự chứng minh tài khoản đã bị chiếm; bản ghi cần giữ đúng lý do được hệ thống sử dụng.
+Audits should record the decision source, policy version, and triggering event. A risk alert does not by itself prove account compromise; records must retain the actual reason used by the system.
 
-### 4.4. Đầu vào chưa được xác minh
+### 4.4. Unverified inputs
 
-Một request chứa một token bất kỳ không đủ để kết luận người gửi là chủ token hoặc target được khai báo là chính xác.
+A request containing an arbitrary token is insufficient to conclude the sender owns the token or the declared target is accurate.
 
-Cần ghi trạng thái xác thực của bên gọi và chỉ xác lập tài khoản đích sau khi đối chiếu qua nguồn đáng tin cậy. Không dùng payload token chưa xác minh để ghi một kết quả thu hồi thành công cho một người dùng.
+Record the caller's authentication state and establish the target account only after cross-referencing a trusted source. Do not use an unverified token payload to log a successful revocation result for a user.
 
-## 5. Schema giúp liên kết yêu cầu với kết quả thực tế
+## 5. Schema helping link requests with actual outcomes
 
-Các trường có thể gồm:
+Fields may include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `eventId` | Định danh riêng của một sự kiện |
-| `schemaVersion`, `eventType` | Ý nghĩa và phiên bản cấu trúc |
-| `occurredAt`, `recordedAt` | Thời điểm phát sinh và thời điểm thu thập |
-| `revocationOperationId` | Liên kết toàn bộ lần thu hồi |
-| `requestId`, `correlationId` | Theo dõi xử lý kỹ thuật |
-| `actor`, `targetSubject` | Người thực hiện thật và chủ thể bị tác động |
-| `tenantId`, `environment` | Phạm vi tổ chức và môi trường |
-| `tokenType`, `tokenReference` | Loại và tham chiếu không mang khả năng sử dụng token |
-| `grantReference`, `sessionReference` | Quan hệ liên quan khi đã xác định hợp lệ |
-| `requestedScope`, `appliedScope` | Phạm vi được yêu cầu và phạm vi đã xử lý |
-| `stateVersion` | Phiên bản thay đổi để đối chiếu áp dụng |
-| `result`, `reasonCode` | Kết quả và lý do có cấu trúc |
-| `enforcementPoint` | Nơi áp dụng hoặc xác minh việc chặn |
+| `eventId` | Unique identifier of an event |
+| `schemaVersion`, `eventType` | Semantics and structure version |
+| `occurredAt`, `recordedAt` | Occurrence time and collection time |
+| `revocationOperationId` | Links the entire revocation attempt |
+| `requestId`, `correlationId` | Technical processing tracking |
+| `actor`, `targetSubject` | Actual executor and affected subject |
+| `tenantId`, `environment` | Organizational scope and environment |
+| `tokenType`, `tokenReference` | Type and reference carrying no token usability |
+| `grantReference`, `sessionReference` | Related relationships once validly determined |
+| `requestedScope`, `appliedScope` | Requested scope and processed scope |
+| `stateVersion` | Change version for cross-checking application |
+| `result`, `reasonCode` | Structured outcome and reason |
+| `enforcementPoint` | Where blocking is applied or verified |
 
-`tokenReference` cần là tham chiếu phục vụ quản lý, không phải chuỗi bearer token có thể sử dụng để truy cập. Nếu dùng một cơ chế tạo giá trị đối chiếu từ token, phải xem xét tính nhạy cảm, khả năng liên kết và quyền sử dụng của giá trị đó. Không mặc định mọi giá trị băm đều phù hợp để ghi log rộng rãi.
+`tokenReference` must be a management reference, not a bearer token string usable for access. If using a mechanism to derive a matching value from a token, assess sensitivity, linkability, and usability of that value. Do not assume every hash is appropriate for broad logging.
 
-Một session reference trong audit cũng không nên là cookie phiên hoặc bí mật đăng nhập.
+A session reference in audits must likewise not be a session cookie or login secret.
 
-## 6. Ví dụ: thu hồi refresh token chưa đồng nghĩa chặn mọi access token
+## 6. Example: revoking a refresh token does not mean blocking all access tokens
 
-### 6.1. Nguồn cấp token đã lưu trạng thái thu hồi
+### 6.1. Token issuer persisted revocation state
 
-Ví dụ minh họa với dữ liệu giả:
+Illustrative example with dummy data:
 
 ```json
 {
@@ -156,11 +156,11 @@ Ví dụ minh họa với dữ liệu giả:
 }
 ```
 
-Sự kiện nói rằng trạng thái thu hồi chuỗi refresh token đã được lưu tại token service theo thiết kế. Nó không nói rằng mọi access token đã cấp hoặc mọi phiên ứng dụng đều không còn dùng được.
+The event states that revocation state for the refresh token family was saved at the token service per design. It does not say all issued access tokens or all application sessions are no longer usable.
 
-Nếu thuật ngữ “family” được dùng, hệ thống phải định nghĩa chính xác những token nào thuộc chuỗi đó và nguồn dữ liệu xác định quan hệ.
+If the term "family" is used, the system must define precisely which tokens belong to that chain and the data source establishing the relationship.
 
-### 6.2. Một API xác nhận đã áp dụng thay đổi
+### 6.2. An API confirms applying the change
 
 ```json
 {
@@ -182,200 +182,200 @@ Nếu thuật ngữ “family” được dùng, hệ thống phải định ngh
 }
 ```
 
-Ví dụ giả định API có cơ chế kiểm tra trạng thái grant và đã áp dụng phiên bản tương ứng. Kết quả này chỉ có giá trị trong phạm vi được khai báo.
+The example assumes the API has a grant-status checking mechanism and applied the corresponding version. This outcome is valid only within the declared scope.
 
-Không suy ra dịch vụ báo cáo, ứng dụng ngoài hoặc kết nối đang mở cũng đã cập nhật nếu chưa có bằng chứng về những nơi đó.
+Do not infer that reporting services, external apps, or open connections also updated without evidence from those places.
 
-## 7. Hiểu các cơ chế thu hồi để không ghi sai kết luận
+## 7. Understanding revocation mechanisms to avoid recording false conclusions
 
-### 7.1. Token tham chiếu hoặc kiểm tra trạng thái trực tuyến
+### 7.1. Reference tokens or online status checks
 
-Khi bên nhận truy vấn trạng thái có thẩm quyền, việc thu hồi có thể được phản ánh ở các lần kiểm tra tiếp theo.
+When recipients query authoritative state, revocation can be reflected in subsequent checks.
 
-Tuy nhiên, cache kết quả, lỗi phụ thuộc hoặc một đường truy cập không kiểm tra trạng thái có thể làm hành vi thực tế khác với thời điểm ghi ở nguồn.
+However, cached results, dependency errors, or an access path skipping status checks can make actual behavior differ from the commit time at the source.
 
-Audit cần biết điểm nào kiểm tra, có giới hạn độ mới nào và khi nào thay đổi đã được áp dụng.
+Audits must know which points check, what freshness bounds exist, and when the change was applied.
 
-### 7.2. Token tự chứa được xác minh cục bộ
+### 7.2. Locally verified self-contained tokens
 
-Một token tự chứa có thể vẫn hợp lệ về chữ ký và thời hạn dù tài khoản hoặc grant liên quan đã bị thu hồi ở nguồn.
+A self-contained token may remain valid in signature and lifetime even after the associated account or grant was revoked at the source.
 
-Muốn chặn trước khi token hết hiệu lực tự nhiên, hệ thống có thể cần cơ chế bổ sung như trạng thái thu hồi, phiên bản quyền hoặc sự kiện cập nhật tại bên nhận. Chi tiết phụ thuộc thiết kế.
+To block before natural token expiration, the system may need supplementary mechanisms such as revocation state, permission versions, or update events at recipients. Details depend on design.
 
-Việc ghi token vào một danh sách thu hồi không có tác dụng với một API chưa từng kiểm tra danh sách đó.
+Putting a token onto a revocation list has no effect on an API that never checks that list.
 
-### 7.3. Refresh token và lần cấp tiếp theo
+### 7.3. Refresh tokens and subsequent issuances
 
-Thu hồi refresh token thường hướng đến việc ngăn sử dụng nó trong các lần yêu cầu token mới theo cơ chế hệ thống.
+Revoking a refresh token usually aims to prevent its use in new token requests per the system's mechanism.
 
-Những access token đã cấp cần được xét riêng. Audit nên thể hiện rõ “ngăn cấp mới bằng credential này” và “chặn token đã phát hành” là hai phạm vi cần bằng chứng khác nhau.
+Already-issued access tokens must be considered separately. Audits should clearly show "preventing new issuances with this credential" and "blocking already-issued tokens" are two scopes requiring different evidence.
 
-### 7.4. Khóa ký và phạm vi ảnh hưởng lớn
+### 7.4. Signing keys and broad blast radius
 
-Nếu xử lý sự cố liên quan khóa ký, việc ngừng tin khóa có thể tác động đến nhiều token và nhiều chủ thể.
+When handling incidents involving signing keys, ceasing trust in a key can affect many tokens and subjects.
 
-Thay khóa để ký token mới không tự làm bên nhận từ chối mọi token dưới khóa cũ. Cần theo dõi tập khóa được chấp nhận, cache tại bên nhận và phạm vi loại bỏ niềm tin.
+Rotating a key to sign new tokens does not automatically make recipients reject all tokens under the old key. Track accepted key sets, recipient caches, and the scope of trust removal.
 
-Audit không được ghi “token đã thu hồi toàn bộ” chỉ vì một khóa mới đã được tạo.
+Audits must not record "all tokens revoked" merely because a new key was generated.
 
-## 8. Phân biệt thời điểm ghi nhận và thời điểm có hiệu lực
+## 8. Distinguishing recording time from effective time
 
-Một lần thu hồi phân tán có thể có nhiều mốc:
+A distributed revocation may have multiple milestones:
 
 ```text
-T1: nguồn quản lý nhận yêu cầu
-T2: trạng thái thu hồi được commit
-T3: sự kiện được phát đi
-T4: điểm thực thi A áp dụng
-T5: điểm thực thi B áp dụng
-T6: quan sát một lần sử dụng tiếp theo bị từ chối
+T1: authoritative store receives request
+T2: revocation state committed
+T3: event emitted
+T4: enforcement point A applies
+T5: enforcement point B applies
+T6: subsequent usage observed denied
 ```
 
-T2 không nhất thiết bằng T4 hoặc T5. T6 chứng minh một lần kiểm tra cụ thể đã từ chối, không tự chứng minh mọi đường truy cập đều an toàn.
+T2 does not necessarily equal T4 or T5. T6 proves one specific check denied access, not that every access path is safe.
 
-Các trường thời gian cần có ý nghĩa rõ ràng. Nếu ghi `effectiveAt`, phải định nghĩa nó nói về nguồn trạng thái hay một điểm thực thi. Với nhiều điểm, có thể cần kết quả từng nơi thay vì một dấu thời gian toàn cục thiếu căn cứ.
+Time fields need clear semantics. If logging `effectiveAt`, define whether it refers to the state store or an enforcement point. With multiple points, per-point outcomes may be needed instead of an unsubstantiated global timestamp.
 
-Đồng hồ và độ trễ truyền có thể ảnh hưởng việc so sánh. Khi cần xác nhận cùng một thay đổi đã được áp dụng, định danh thao tác và phiên bản trạng thái thường hữu ích hơn chỉ so chuỗi thời gian.
+Clocks and propagation latency can affect comparisons. When confirming the same change was applied, operation identifiers and state versions are often more useful than comparing timestamp strings alone.
 
-Có thể đo độ trễ từ commit đến xác nhận áp dụng tại một điểm, nhưng phải ghi rõ tập điểm nào được đo và những trường hợp còn thiếu dữ liệu. Một giá trị trung bình không cho biết điểm chậm nhất đã hoàn tất.
+Latency from commit to application confirmation at a point can be measured, provided the measured set of points and missing-data cases are explicitly noted. An average does not show whether the slowest point has finished.
 
-## 9. Giao dịch, truyền sự kiện và retry
+## 9. Transactions, event delivery, and retries
 
-### 9.1. Không phát thành công trước khi trạng thái bền vững
+### 9.1. Do not emit success before durable state
 
-Nếu hệ thống phát audit “đã thu hồi” rồi giao dịch lưu trạng thái rollback, dấu vết sẽ không phản ánh thực tế.
+If the system emits audit "revoked" and then the state-saving transaction rolls back, the trail will not reflect reality.
 
-Nguồn phát cần phân biệt yêu cầu, kết quả commit và kết quả truyền. Một cơ chế lưu sự kiện bền vững cùng thay đổi trạng thái có thể hỗ trợ khôi phục việc phát sau khi tiến trình bị ngắt.
+Emitters must distinguish request, commit result, and delivery result. Persisting events durably alongside state changes helps recover emission after process interruptions.
 
-### 9.2. Phân biệt nhận sự kiện với áp dụng
+### 9.2. Distinguish event receipt from enforcement
 
-Một hàng đợi xác nhận đã nhận thông điệp không có nghĩa điểm thực thi đã cập nhật kiểm tra truy cập.
+A queue acknowledging receipt of a message does not mean the enforcement point updated its access checks.
 
-Ngay cả consumer đã đọc thông điệp cũng có thể gặp lỗi cập nhật cache hoặc trạng thái cục bộ. Audit cần phản ánh mốc có thẩm quyền, không gộp tất cả thành `SUCCESS`.
+Even a consumer that read the message can encounter errors updating local caches or state. Audits must reflect authoritative milestones rather than collapsing everything into `SUCCESS`.
 
-### 9.3. Chịu được sự kiện trùng và đến muộn
+### 9.3. Tolerating duplicate and late events
 
-Retry có thể làm một sự kiện được chuyển nhiều lần. Bên nhận cần định danh sự kiện hoặc phiên bản thay đổi để tránh tạo tác động ngoài dự kiến.
+Retries can deliver an event multiple times. Receivers need event IDs or change versions to avoid unintended side effects.
 
-Một sự kiện cũ đến muộn không nên làm trạng thái quay về chấp nhận token đã bị thu hồi. Cơ chế cập nhật phải xem xét thứ tự logic hoặc điều kiện phiên bản theo thiết kế.
+A late-arriving old event must not revert state back to accepting a revoked token. Update mechanisms must consider logical order or version conditions per design.
 
-Audit vẫn cần phân biệt các lần thử chuyển cùng một thay đổi với nhiều thao tác thu hồi độc lập.
+Audits still need to distinguish repeated delivery attempts of one change from multiple independent revocation operations.
 
-### 9.4. Giữ dữ liệu thực thi đủ lâu
+### 9.4. Retaining enforcement data long enough
 
-Nếu một bản ghi thu hồi bị xóa trong khi token còn có thể được chấp nhận, bên nhận có thể mất căn cứ từ chối.
+If a revocation record is deleted while the token can still be accepted, recipients may lose grounds to deny.
 
-Thời gian giữ trạng thái phục vụ thực thi cần gắn với thời hạn token, khả năng cấp tiếp, độ lệch và mô hình thu hồi cụ thể. Nó không nhất thiết bằng thời gian lưu audit phục vụ điều tra.
+Retention of enforcement-serving state must tie to token lifetime, re-issuance capability, skew, and the specific revocation model. It need not equal audit retention for investigation.
 
-Không dùng việc dọn audit hoặc giới hạn lưu log làm lý do xóa sớm trạng thái bảo mật đang còn cần.
+Do not use audit cleanup or log retention limits as a reason to prematurely purge still-needed security state.
 
-## 10. Phạm vi phiên và kết nối dài hạn
+## 10. Sessions and long-lived connections
 
-Một token bị thu hồi không tự ngắt một kết nối đã mở nếu ứng dụng không có cơ chế kiểm tra lại hoặc kết thúc kết nối tương ứng.
+A revoked token does not automatically sever an already-open connection unless the application has a mechanism to re-check or terminate the connection accordingly.
 
-Với kết nối thời gian thực, tải dữ liệu kéo dài hoặc job nền, cần xác định:
+For real-time connections, long-running downloads, or background jobs, determine:
 
-- Quyền được kiểm tra lúc mở, định kỳ hay trước từng tác động?
-- Sự kiện thu hồi có kết thúc kết nối không?
-- Job đang chạy có dừng, thu hẹp phạm vi hay hoàn tất theo một quyền ủy nhiệm đã định?
-- Thao tác kết thúc có được xác nhận tại thành phần sở hữu không?
+- Are permissions checked on open, periodically, or before each action?
+- Does a revocation event terminate the connection?
+- Does a running job stop, narrow scope, or finish under a defined delegated permission?
+- Is termination confirmed at the owning component?
 
-Audit phải ghi đúng kết quả. “Đã gửi yêu cầu đóng kết nối” khác “kết nối đã được đóng”. “Job bị yêu cầu hủy” khác “không còn tạo thêm kết quả”.
+Audits must record accurate outcomes. "Sent close-connection request" differs from "connection closed". "Job requested to cancel" differs from "no longer producing results".
 
-Thu hồi không lấy lại dữ liệu đã được tải trước đó. Khi điều tra, cần xác định các truy cập đã xảy ra trước và trong khoảng truyền thay đổi để đánh giá phạm vi ảnh hưởng.
+Revocation does not claw back data already downloaded beforehand. During investigation, identify accesses occurring before and during the change propagation window to assess impact scope.
 
-## 11. Tránh lộ token và thông tin nhạy cảm trong log
+## 11. Avoiding token and sensitive data exposure in logs
 
-Không ghi:
+Do not log:
 
-- Chuỗi access token hoặc refresh token.
-- Header `Authorization`, cookie phiên hoặc client secret.
-- Toàn bộ request đến endpoint thu hồi nếu có chứa token.
-- URL, query hoặc body mang credential.
-- Toàn bộ JWT đã giải mã chỉ để thuận tiện điều tra.
-- Bí mật hoặc dữ liệu xác minh dùng trong quy trình thu hồi.
+- Access token or refresh token strings.
+- `Authorization` headers, session cookies, or client secrets.
+- Full requests to revocation endpoints if containing tokens.
+- URLs, queries, or bodies carrying credentials.
+- Full decoded JWTs merely for investigative convenience.
+- Secrets or verification data used in the revocation workflow.
 
-Việc loại bỏ token khỏi audit chính chưa đủ nếu proxy, tracing hoặc thông báo lỗi vẫn ghi nó.
+Stripping tokens from main audits is insufficient if proxies, tracing, or error messages still log them.
 
-Một hướng an toàn hơn là dựng sự kiện từ danh sách trường được phép, dùng tham chiếu quản lý không mang quyền truy cập và giới hạn việc liên kết danh tính theo nhu cầu.
+A safer approach is constructing events from an allowlist of permitted fields, using management references without access rights, and limiting identity linkage per need.
 
-Định danh token, grant hoặc phiên có thể vẫn là dữ liệu nhạy cảm dù không phải credential. Chúng cần quyền truy vấn, thời gian lưu và kiểm soát xuất dữ liệu phù hợp.
+Token, grant, or session identifiers may still be sensitive data even though not credentials. They require appropriate query permissions, retention periods, and export controls.
 
-Ngữ cảnh như địa chỉ IP hoặc user agent chỉ hỗ trợ đối chiếu; không tự chứng minh ai đang cầm token. Các trường do client khai báo cần giới hạn, chuẩn hóa và phân biệt với dữ liệu hệ thống xác minh.
+Context like IP address or user agent only aids correlation; it does not prove who holds the token. Client-declared fields must be bounded, normalized, and kept separate from system-verified data.
 
-## 12. Token không tìm thấy, đã thu hồi và phản hồi bên ngoài
+## 12. Token not found, already revoked, and external responses
 
-Một request thu hồi có thể chứa token không tồn tại, đã hết hạn hoặc đã bị thu hồi từ trước.
+A revocation request may contain a nonexistent, already-expired, or previously revoked token.
 
-Hợp đồng API có thể dùng phản hồi bên ngoài không phân biệt một số trường hợp để tránh tiết lộ trạng thái token. Dù vậy, audit nội bộ cần ghi đúng điều có thể xác định:
+API contracts may use indistinguishable external responses to avoid disclosing token states. Even so, internal audits must accurately log what can be determined:
 
 ```text
 REQUEST_ACCEPTED
-    không tự tương đương
+    is not automatically equivalent to
 MATCHED_TOKEN_STATE_CHANGED
 ```
 
-Nếu không xác định được token, không tự gán nó cho một tài khoản lấy từ đầu vào chưa kiểm chứng và không ghi rằng một tài khoản cụ thể đã được thu hồi.
+If the token cannot be identified, do not assign it to an account taken from unverified input and do not log that a specific account was revoked.
 
-Nếu token đã ở trạng thái thu hồi, một request lặp có thể không tạo thêm thay đổi. Audit có thể ghi `ALREADY_REVOKED` hoặc một kết quả không thay đổi theo mô hình, cùng liên kết đến thao tác hiện tại.
+If the token is already revoked, a repeated request may produce no additional state change. Audits can log `ALREADY_REVOKED` or a no-change outcome per model, linked to the current operation.
 
-Đây cũng là lý do không đếm số response thành công của endpoint như số token mới bị thu hồi. Hai chỉ số đo những điều khác nhau.
+This is also why one must not count endpoint success responses as the number of newly revoked tokens. The two metrics measure different things.
 
-## 13. Quan sát và điều tra hoạt động sau thu hồi
+## 13. Observing and investigating post-revocation activity
 
-Một lần sử dụng token đã thu hồi là tín hiệu đáng chú ý nhưng cần ngữ cảnh:
+Using a revoked token is a noteworthy signal requiring context:
 
-- Client có thể vẫn giữ bản token cũ.
-- Một request đang truyền có thể đến sau thời điểm thu hồi.
-- Một vùng triển khai có thể chưa cập nhật.
-- Token có thể bị sao chép và được bên khác sử dụng.
-- Một job hoặc tích hợp có thể chưa xử lý đúng kết quả thu hồi.
+- The client may still hold an old token copy.
+- An in-flight request may arrive after revocation time.
+- A deployment region may not have updated yet.
+- The token may have been copied and used by another party.
+- A job or integration may not have handled revocation outcomes properly.
 
-Sự kiện phát hiện nên liên kết đến thao tác thu hồi, thời điểm và điểm xác minh. Không ghi lại token để chứng minh nó đã được dùng.
+Detection events should link to the revocation operation, timestamp, and verification point. Do not re-log the token to prove it was used.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-| Chỉ số | Ý nghĩa cần giữ rõ |
+| Metric | Meaning to keep clear |
 | --- | --- |
-| Yêu cầu thu hồi đã nhận | Khối lượng request, chưa phải số thay đổi |
-| Thay đổi thu hồi đã commit | Trạng thái được nguồn có thẩm quyền xác nhận |
-| Điểm thực thi đã áp dụng | Độ bao phủ trên tập điểm được theo dõi |
-| Thay đổi chưa được xác nhận | Backlog hoặc khoảng thiếu bằng chứng |
-| Độ trễ áp dụng từng điểm | Khoảng thời gian giữa các mốc đã định |
-| Lần sử dụng bị từ chối sau thu hồi | Hành vi được quan sát ở các đường có kiểm tra |
-| Kết quả thu hồi một phần hoặc lỗi | Phạm vi còn cần xử lý |
+| Revocation requests received | Request volume, not change count |
+| Revocation changes committed | State confirmed by authoritative source |
+| Enforcement points applied | Coverage across monitored point set |
+| Unconfirmed changes | Backlog or evidence gap |
+| Per-point application latency | Time elapsed between defined milestones |
+| Usages denied post-revocation | Behavior observed on checked paths |
+| Partial or errored revocation outcomes | Remaining scope needing action |
 
-“Không thấy request dùng token cũ” không chứng minh rằng token đã bị chặn. Nó chỉ có nghĩa chưa quan sát được lần sử dụng trong phạm vi dữ liệu đang có.
+"No requests seen using the old token" does not prove the token was blocked. It only means no usage was observed within the available data scope.
 
-Quyền đọc và xuất audit cần được giới hạn theo vai trò và tenant. Nếu một khách hàng xem được tham chiếu token và lịch sử hoạt động của tenant khác, hệ thống audit đã tạo ra một đường rò dữ liệu.
+Audit read and export permissions must be restricted by role and tenant. If one customer can view token references and activity history of another tenant, the audit system has created a data leak path.
 
-## 14. Kiểm thử tính đúng của dấu vết thu hồi
+## 14. Testing revocation trail accuracy
 
-| Tình huống | Bằng chứng cần kiểm tra |
+| Scenario | Evidence to verify |
 | --- | --- |
-| Người dùng tự thu hồi một phiên được phép | Actor và phạm vi được ghi chính xác |
-| Quản trị viên thu hồi cho người khác | Người thực hiện thật và tài khoản đích được tách |
-| Client yêu cầu phạm vi ngoài thẩm quyền | Không thay đổi trạng thái ngoài quyền |
-| Giao dịch ghi trạng thái rollback | Không phát kết quả commit thành công sai |
-| Tiến trình dừng sau commit trước khi gửi audit | Có khả năng phát lại từ trạng thái bền vững |
-| Hàng đợi đã nhận nhưng điểm thực thi chưa cập nhật | Không coi là đã áp dụng hoàn toàn |
-| Một điểm thực thi lỗi | Thấy rõ kết quả một phần và điểm chưa hoàn tất |
-| Sự kiện trùng hoặc đến sai thứ tự | Không khôi phục khả năng dùng token đã thu hồi |
-| Thu hồi refresh token khi access token còn tồn tại | Audit không khẳng định tất cả access token đã bị chặn |
-| Một kết nối cũ vẫn mở | Trạng thái kết thúc kết nối phản ánh đúng thực tế |
-| Token không tìm thấy hoặc đã thu hồi | Không tạo thay đổi hoặc gán chủ thể sai |
-| Token cũ được trình lại | Sự kiện liên kết đúng mà không ghi credential |
-| Kiểm tra log proxy và tracing | Không có token, cookie hoặc client secret |
-| Truy vấn audit xuyên tenant | Không trả dữ liệu ngoài phạm vi được cấp |
+| User self-revokes a permitted session | Actor and scope recorded accurately |
+| Admin revokes for someone else | Real executor and target account separated |
+| Client requests out-of-authority scope | Does not alter state beyond authority |
+| State-writing transaction rolls back | No false commit success emitted |
+| Process crashes post-commit before sending audit | Capable of re-emitting from durable state |
+| Queue received yet enforcement point not updated | Not treated as fully applied |
+| One enforcement point errors | Partial outcome and incomplete point clearly visible |
+| Duplicate or out-of-order events | Does not restore usability of revoked token |
+| Revoke refresh token while access tokens exist | Audit does not assert all access tokens are blocked |
+| Old connection stays open | Connection termination state reflects reality |
+| Token not found or already revoked | No changes fabricated or wrong subject assigned |
+| Old token re-presented | Event links accurately without logging credential |
+| Inspect proxy and tracing logs | No tokens, cookies, or client secrets |
+| Cross-tenant audit query | Returns no data outside granted scope |
 
-Nên đối soát audit với trạng thái ở nguồn và hành vi của điểm thực thi. Chỉ kiểm tra rằng “có một dòng log” chưa đủ để chứng minh nội dung dòng đó đúng.
+Reconcile audits against source state and enforcement point behavior. Checking only that "a log line exists" is insufficient to prove that line's content is accurate.
 
-## 15. Áp dụng vào sự cố của Lan
+## 15. Applying to Lan's incident
 
-Minh có thẩm quyền yêu cầu thu hồi quyền truy cập của Lan trong An Bình. Nguồn quản lý xác minh yêu cầu và ghi rõ Minh là actor, Lan là tài khoản đích, cùng phạm vi của thao tác.
+Minh has authority to request revoking Lan's access in An Binh. The authoritative source verifies the request and explicitly records Minh as actor, Lan as target account, and the operation scope.
 
-Nếu bước đầu thu hồi chuỗi refresh token, audit ghi nhận việc ngăn sử dụng chuỗi đó theo cơ chế của token service. Các access token, phiên ứng dụng và kết nối dài hạn được xử lý theo phạm vi riêng.
+If initially revoking the refresh token family, audits record preventing further use of that chain per the token service's mechanism. Access tokens, application sessions, and long-lived connections are handled under separate scopes.
 
-Khi các điểm thực thi áp dụng thay đổi, chúng phát kết quả liên kết cùng thao tác và phiên bản. Điểm chưa xác nhận vẫn xuất hiện trong trạng thái theo dõi, thay vì bị che bởi một nhãn thành công toàn cục.
+As enforcement points apply the change, they emit outcomes linked to the same operation and version. Unconfirmed points remain visible in tracking status rather than being hidden behind a global success label.
 
-Qua chuỗi sự kiện này, người điều tra biết được yêu cầu nào đã được chấp nhận, thay đổi nào đã bền vững, nơi nào đã chặn truy cập và phần nào còn chưa đủ bằng chứng. Đó là cơ sở để audit token revocation hỗ trợ ứng phó sự cố và trách nhiệm giải trình.
+Through this event chain, investigators know which request was accepted, which changes became durable, where access was blocked, and what still lacks sufficient evidence. That is the foundation for token revocation auditing to support incident response and accountability.

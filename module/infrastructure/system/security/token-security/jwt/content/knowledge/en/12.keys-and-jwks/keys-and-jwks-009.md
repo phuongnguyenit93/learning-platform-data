@@ -1,25 +1,25 @@
-# Bộ nhớ đệm JWKS, thời gian sống và xử lý `kid` chưa biết
+# JWKS Caching, Time-to-Live, and Handling Unknown `kid`
 
-## 1. Vì sao verifier cần cache JWKS?
+## 1. Why Do Verifiers Need to Cache JWKS?
 
-JSON Web Key Set (JWKS) là một đối tượng JSON chứa tập các JSON Web Key (JWK). Với JWT được ký bằng khóa bất đối xứng, bên xác minh thường lấy khóa công khai tương ứng từ JWKS do issuer công bố.
+A JSON Web Key Set (JWKS) is a JSON object containing a set of JSON Web Keys (JWKs). For JWTs signed with asymmetric keys, verifiers typically obtain the corresponding public key from the JWKS published by the issuer.
 
-Nếu mỗi request mang JWT đều tải JWKS từ xa, hệ thống sẽ tạo thêm độ trễ, tăng lưu lượng mạng và phụ thuộc vào khả năng sẵn sàng của endpoint khóa. Vì vậy, verifier thường **lưu bộ JWKS đã tải trong bộ nhớ đệm** rồi tái sử dụng trong một khoảng thời gian.
+If every request carrying a JWT fetched the JWKS remotely, the system would add latency, increase network traffic, and depend directly on the availability of the key endpoint. Verifiers therefore normally **cache the fetched JWKS** and reuse it for a period of time.
 
-Cache giúp:
+Caching helps:
 
-- Giảm số lần gọi endpoint JWKS.
-- Giảm độ trễ khi xác minh chữ ký.
-- Cho phép xác minh token khi endpoint JWKS tạm thời không truy cập được, trong giới hạn chính sách cache.
-- Giảm tải cho issuer và hạ tầng phân phối khóa.
+- Reduce calls to the JWKS endpoint.
+- Reduce signature verification latency.
+- Allow token verification during brief JWKS endpoint outages within cache policy limits.
+- Reduce load on the issuer and key distribution infrastructure.
 
-Tuy nhiên, cache cũng tạo ra độ trễ giữa thời điểm issuer thay đổi tập khóa và thời điểm mọi verifier nhìn thấy thay đổi đó. Nếu cache quá lâu, verifier có thể chưa biết khóa mới hoặc tiếp tục tin khóa đã bị loại bỏ. Nếu cache quá ngắn, hệ thống có thể gọi endpoint liên tục và dễ bị ảnh hưởng bởi lỗi mạng.
+However, caching also introduces lag between when the issuer changes its key set and when all verifiers observe that change. If cached too long, verifiers may fail to recognize new keys or keep trusting removed keys. If cached too briefly, the system hits the endpoint constantly and becomes brittle under network errors.
 
-Vì vậy, cache JWKS là một phần của chính sách tin cậy khóa và vòng đời khóa, không chỉ là tối ưu hiệu năng.
+JWKS caching is therefore part of key trust policy and the key lifecycle, not merely a performance optimization.
 
-## 2. JWKS và `kid` phối hợp với nhau như thế nào?
+## 2. How Do JWKS and `kid` Work Together?
 
-Một JWK mô tả một khóa và các thuộc tính liên quan. Một JWKS chứa mảng `keys` gồm nhiều JWK. Ví dụ:
+A JWK describes a single key and its associated properties. A JWKS contains a `keys` array of multiple JWKs. Example:
 
 ```json
 {
@@ -45,9 +45,9 @@ Một JWK mô tả một khóa và các thuộc tính liên quan. Một JWKS ch�
 }
 ```
 
-Trong ví dụ, JWKS công bố hai khóa công khai có mục đích ký/xác minh. `kid` (Key ID) giúp bên nhận đối chiếu khóa trong header JWT với JWK tương ứng.
+In this example, the JWKS publishes two public keys intended for signing/verification. `kid` (Key ID) helps the recipient match the key referenced in the JWT header to the corresponding JWK.
 
-Ví dụ JOSE header của một JWS:
+Example JOSE header of a JWS:
 
 ```json
 {
@@ -57,54 +57,54 @@ Ví dụ JOSE header của một JWS:
 }
 ```
 
-Verifier dùng `kid` để tìm ứng viên trong JWKS đã lấy từ nguồn tin cậy, sau đó còn phải kiểm tra loại khóa, thuật toán được cho phép, mục đích sử dụng và chữ ký thực tế.
+The verifier uses `kid` to find a candidate in the JWKS fetched from a trusted source, then must still validate the key type, permitted algorithm, intended usage, and actual signature.
 
-`kid` chỉ là **gợi ý định danh khóa**. Nó không phải khóa, không chứng minh chữ ký hợp lệ và không chỉ định một URL được tin cậy. Không được lấy một `kid` tùy ý làm tên miền, đường dẫn hoặc lệnh truy cập mạng.
+`kid` is solely a **key-identifier hint**. It is not the key itself, does not prove signature validity, and does not specify a trusted URL. Never treat an arbitrary `kid` as a hostname, path, or network fetch target.
 
-## 3. Cache JWKS được xác định theo issuer và nguồn khóa tin cậy
+## 3. JWKS Caches Are Scoped by Issuer and Trusted Key Source
 
-Một hệ thống có thể tin cậy nhiều issuer. Mỗi issuer có thể công bố một JWKS URI và có tập khóa riêng. Vì thế, cache không nên chỉ dùng `kid` làm khóa tra cứu toàn cục.
+A system may trust multiple issuers. Each issuer can publish its own JWKS URI and maintain its own key set. Consequently, a cache must never use `kid` alone as a global lookup key.
 
-Một khóa cache hợp lý có thể dựa trên:
+A sound cache key can be based on:
 
 ```text
 (trusted_issuer, trusted_jwks_uri)
 ```
 
-Sau khi lấy được JWKS, việc chọn khóa được thực hiện trong tập khóa của issuer đó, thường theo `kid` cùng các thuộc tính khóa phù hợp.
+After retrieving the JWKS, key selection happens strictly within that issuer's key set, typically by `kid` alongside matching key attributes.
 
-Ví dụ:
+Example:
 
-| Issuer | `kid` | Cache namespace |
+| Issuer | `kid` | Cache Namespace |
 | --- | --- | --- |
 | `https://issuer-a.example.test` | `signing-01` | `(issuer-a, jwks-uri-a)` |
 | `https://issuer-b.example.test` | `signing-01` | `(issuer-b, jwks-uri-b)` |
 
-Hai issuer có thể dùng cùng chuỗi `kid`; điều đó không khiến khóa của issuer này được dùng cho token của issuer kia.
+Two issuers may use the same `kid` string; that never permits one issuer's key to verify another issuer's token.
 
-### Nguồn JWKS phải được tin cậy từ cấu hình hoặc metadata đã xác minh
+### The JWKS Source Must Come from Configuration or Verified Metadata
 
-Verifier nên lấy `jwks_uri` từ cấu hình issuer đáng tin cậy hoặc metadata discovery được xác minh theo đúng giao thức. Không tự tải khóa từ `jku`, `x5u` hoặc URL khác do token chưa xác minh tùy ý đề xuất.
+Verifiers should obtain `jwks_uri` from trusted issuer configuration or protocol-verified metadata discovery. Never fetch keys from `jku`, `x5u`, or other URLs arbitrarily proposed by an unverified token.
 
-Nếu dùng metadata discovery, cần kiểm tra issuer trong metadata khớp chính xác với issuer cấu hình kỳ vọng và áp dụng chính sách HTTPS, redirect, hostname, DNS và mạng phù hợp. Điều này giúp ngăn token khiến verifier truy cập máy chủ nội bộ hoặc endpoint không được phép (SSRF).
+When using metadata discovery, confirm `issuer` in metadata matches the configured expected issuer exactly and enforce appropriate HTTPS, redirect, hostname, DNS, and network policies. This prevents tokens from tricking the verifier into accessing internal hosts or unauthorized endpoints (SSRF).
 
-## 4. Thời gian sống của cache JWKS đến từ đâu?
+## 4. Where Does JWKS Cache Lifetime Come From?
 
-JWKS không có một trường thời gian sống chung bắt buộc bên trong đối tượng JWK Set. Thời gian cache thường được điều khiển bởi **HTTP caching headers** của response và chính sách cache tại verifier hoặc hạ tầng trung gian.
+JWKS defines no mandatory universal TTL field inside the JWK Set JSON object. Cache duration is typically governed by **HTTP caching headers** on the response alongside verifier or intermediary cache policies.
 
-Các header thường gặp:
+Common headers:
 
-| Header | Vai trò |
+| Header | Role |
 | --- | --- |
-| `Cache-Control: max-age=300` | Response có thể được dùng lại trong tối đa 300 giây tính theo quy tắc freshness của HTTP |
-| `Cache-Control: no-cache` | Có thể lưu response nhưng phải revalidate với origin trước khi dùng lại |
-| `Cache-Control: no-store` | Không được lưu response trong cache theo chỉ thị này |
-| `Cache-Control: must-revalidate` | Khi response đã stale, cache phải revalidate trước khi dùng lại trong các điều kiện áp dụng |
-| `Expires` | Thời điểm response hết freshness nếu không có chỉ thị ưu tiên hơn |
-| `ETag` | Validator đại diện cho phiên bản response |
-| `Age` | Tuổi hiện tại của response trong cache dùng chung; ảnh hưởng đến freshness còn lại |
+| `Cache-Control: max-age=300` | Response may be reused for up to 300 seconds per HTTP freshness rules |
+| `Cache-Control: no-cache` | Response may be stored, but must be revalidated with the origin before reuse |
+| `Cache-Control: no-store` | Response must not be stored in caches under this directive |
+| `Cache-Control: must-revalidate` | Once stale, cache must revalidate before reuse under applicable conditions |
+| `Expires` | Timestamp when response loses freshness absent higher-precedence directives |
+| `ETag` | Validator identifying the response representation version |
+| `Age` | Current age of response in shared caches; reduces remaining freshness |
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -113,59 +113,59 @@ Cache-Control: public, max-age=300
 ETag: "jwks-version-42"
 ```
 
-Trong ví dụ, cache có thể tái sử dụng response trong thời gian freshness được HTTP tính toán, tối đa 300 giây theo `max-age` và các header liên quan. Đây không phải cam kết rằng khóa chỉ có hiệu lực trong 300 giây; đó là thời gian response JWKS có thể được cache mà không cần revalidation.
+In this example, the cache may reuse the response during its HTTP-computed freshness lifetime—up to 300 seconds per `max-age` and related headers. This is not a promise that the key itself is valid only for 300 seconds; it is how long the JWKS response may be cached without revalidation.
 
-### Phân biệt `no-cache` và `no-store`
+### Distinguishing `no-cache` and `no-store`
 
-- `no-cache` **không có nghĩa là không được lưu**. Cache có thể giữ response, nhưng phải xác minh lại với origin trước khi dùng response đó.
-- `no-store` yêu cầu cache không lưu response.
+- `no-cache` **does not mean "do not store."** A cache may store the response, provided it revalidates with the origin before reusing it.
+- `no-store` instructs caches not to store the response at all.
 
-Không nên nhầm hai chỉ thị này. Với JWKS, `no-cache` có thể vẫn giúp tiết kiệm dữ liệu nhờ revalidation bằng ETag và response `304 Not Modified`.
+Do not confuse these two directives. With JWKS, `no-cache` can still save bandwidth via `ETag` revalidation and `304 Not Modified` responses.
 
-### `max-age` và `Expires`
+### `max-age` and `Expires`
 
-Nếu response có `Cache-Control: max-age`, freshness thường được tính theo chỉ thị này thay vì chỉ dựa vào `Expires`. Khi thiết kế endpoint JWKS, nên công bố cache policy rõ ràng, nhất quán và phù hợp với tốc độ xoay vòng khóa.
+When a response contains `Cache-Control: max-age`, freshness is normally calculated from `max-age` rather than `Expires` alone. When designing a JWKS endpoint, publish clear, consistent caching policies aligned with key rotation cadence.
 
-Nếu không có cache directive rõ ràng, một số HTTP cache có thể áp dụng heuristic caching. Với khóa xác minh có ý nghĩa bảo mật, không nên để hành vi heuristic không được kiểm soát quyết định thời gian cache của mọi verifier; hãy định nghĩa chính sách rõ ở server hoặc client.
+Without explicit cache directives, some HTTP caches apply heuristic caching. For security-critical verification keys, do not let uncontrolled heuristic caching govern verifier lifetimes; define explicit policies on the server or client.
 
-## 5. Freshness, TTL và thời điểm cần tải lại JWKS
+## 5. Freshness, TTL, and When to Reload JWKS
 
-**Freshness lifetime** là khoảng thời gian response còn được xem là mới theo HTTP caching. **TTL** thường được dùng trong triển khai để nói về thời gian một mục cache còn được giữ hoặc còn được phép sử dụng; cần xác định rõ đang nói đến thời gian lưu trữ hay thời gian freshness.
+**Freshness lifetime** is how long a response remains considered fresh under HTTP caching rules. **TTL** is often used in implementations to describe how long a cache entry is retained or permitted for use; distinguish clearly between storage retention and freshness lifetime.
 
-Ví dụ cache JWKS với `max-age=300`:
+Example JWKS caching with `max-age=300`:
 
 ```text
-t = 12:00:00  tải JWKS thành công
-t = 12:00:00  response bắt đầu có freshness 300 giây
-t = 12:04:59  response vẫn còn fresh (nếu không bị Age/metadata làm giảm)
-t = 12:05:00  response đạt ranh giới hết freshness
-t > 12:05:00  cần revalidate hoặc tải response mới trước khi dùng theo chính sách
+t = 12:00:00  JWKS fetched successfully
+t = 12:00:00  response begins 300-second freshness lifetime
+t = 12:04:59  response remains fresh (unless reduced by Age/metadata)
+t = 12:05:00  response reaches freshness boundary
+t > 12:05:00  must revalidate or fetch a new response before use per policy
 ```
 
-Thời điểm chính xác còn phụ thuộc `Date`, `Age`, thời gian truyền, các cache trung gian và thuật toán tính current age trong HTTP. Không nên luôn lấy thời điểm nhận response rồi cộng nguyên `max-age` nếu response đã có `Age` lớn.
+Exact timing also depends on `Date`, `Age`, transit time, intermediary caches, and HTTP current-age calculations. Do not blindly add full `max-age` to receipt time if the response already arrived with a large `Age`.
 
-### Khi cache còn fresh
+### When the Cache Is Fresh
 
-Verifier có thể sử dụng JWKS đã cache để tìm khóa, không cần tải lại mỗi request. Đây là trường hợp thông thường giúp giảm độ trễ và tải mạng.
+The verifier can use the cached JWKS to look up keys without fetching on every request. This is the normal case, minimizing latency and network load.
 
-### Khi cache đã stale
+### When the Cache Is Stale
 
-Verifier cần revalidate hoặc tải JWKS mới theo HTTP caching và chính sách ứng dụng. Nếu origin hỗ trợ validator như ETag, verifier có thể hỏi xem phiên bản đã thay đổi chưa mà không cần tải lại toàn bộ nội dung.
+The verifier must revalidate or fetch a fresh JWKS per HTTP caching rules and application policy. If the origin supports validators like `ETag`, the verifier can check whether the representation changed without downloading the entire body.
 
-### Khi cache bị xóa hoặc verifier vừa khởi động
+### When Cache Is Cleared or Verifier Starts Up
 
-Verifier cần tải JWKS từ nguồn tin cậy trước khi xác minh token cần khóa công khai đó. Nếu không lấy được khóa cần thiết, không được tự chấp nhận chữ ký hoặc dùng một khóa không rõ nguồn gốc.
+The verifier must fetch the JWKS from the trusted source before verifying tokens requiring that public key. If the needed key cannot be retrieved, never accept the signature anyway or substitute an untrusted key.
 
-## 6. Revalidation bằng ETag và `304 Not Modified`
+## 6. Revalidation with ETag and `304 Not Modified`
 
-Để tránh tải toàn bộ JWKS khi tập khóa không đổi, endpoint có thể gửi `ETag`. Verifier lưu validator đó và gửi request có điều kiện:
+To avoid downloading the entire JWKS when keys have not changed, the endpoint can emit an `ETag`. The verifier stores that validator and sends conditional requests:
 
 ```http
 GET /.well-known/jwks.json HTTP/1.1
 If-None-Match: "jwks-version-42"
 ```
 
-Nếu JWKS không đổi, server có thể trả:
+If the JWKS is unchanged, the server can reply:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -173,71 +173,71 @@ Cache-Control: public, max-age=300
 ETag: "jwks-version-42"
 ```
 
-Response `304` không mang lại một JWKS body mới. Cache tiếp tục dùng representation đã lưu và cập nhật metadata freshness theo quy tắc HTTP. Nếu nội dung đã thay đổi, server trả `200 OK` với JWKS mới và validator mới.
+A `304` response carries no new JWKS body. The cache keeps using the stored representation and updates freshness metadata per HTTP rules. If content changed, the server returns `200 OK` with the new JWKS and a new validator.
 
-Một số lưu ý:
+Notes:
 
-- ETag phải thay đổi khi representation JWKS thay đổi theo cách cần được cache nhận biết.
-- Không giả định `304` đồng nghĩa khóa đã được cấp mới; nó chỉ cho biết representation được revalidate vẫn phù hợp.
-- Cần xử lý đúng các header cache trong response revalidation.
-- Nếu dùng nhiều cache trung gian, phải hiểu freshness và validator ở từng tầng.
+- `ETag` must change whenever the JWKS representation changes in a way caches need to detect.
+- Do not assume `304` means keys were newly rotated; it only means the revalidated representation remains current.
+- Process cache headers on revalidation responses accurately.
+- Across multiple intermediary caches, understand freshness and validator behavior at each layer.
 
-Revalidation giúp giảm băng thông, nhưng không loại bỏ độ trễ phát hiện khóa mới trong thời gian cache còn fresh nếu verifier chưa có lý do làm mới sớm.
+Revalidation saves bandwidth, yet does not eliminate detection delay for new keys while the cache remains fresh unless the verifier has a trigger to refresh early.
 
-## 7. Chọn cache TTL: cân bằng giữa hiệu năng và độ trễ xoay vòng khóa
+## 7. Choosing Cache TTL: Balancing Performance and Key Rotation Lag
 
-TTL dài và TTL ngắn tạo ra những đánh đổi khác nhau:
+Long and short TTLs impose different trade-offs:
 
-| Chính sách | Lợi ích | Đánh đổi |
+| Policy | Benefit | Trade-off |
 | --- | --- | --- |
-| TTL dài | Ít request đến JWKS endpoint, ít phụ thuộc mạng hơn | Khóa mới có thể được phát hiện chậm; khóa bị loại bỏ có thể còn trong cache lâu |
-| TTL ngắn | Phát hiện thay đổi khóa nhanh hơn | Tăng request, độ trễ và khả năng bị ảnh hưởng khi endpoint lỗi |
-| Revalidate thường xuyên bằng ETag | Phát hiện thay đổi mà có thể không cần tải lại body | Vẫn tạo request mạng và phụ thuộc endpoint |
-| TTL theo HTTP headers cộng với refresh khi `kid` lạ | Tận dụng cache bình thường và có đường xử lý xoay vòng sớm | Cần rate limit, concurrency control và chính sách lỗi rõ ràng |
+| Long TTL | Fewer JWKS endpoint requests, lower network dependency | New keys detected slowly; removed keys linger longer in cache |
+| Short TTL | Faster detection of key changes | Higher request volume, latency, and sensitivity to endpoint failures |
+| Frequent `ETag` revalidation | Detects changes often without re-downloading full body | Still generates network requests and endpoint dependency |
+| HTTP-header TTL plus refresh on unknown `kid` | Efficient normal caching with early rotation discovery | Requires rate limits, concurrency control, and clear error policies |
 
-Không có một TTL cố định phù hợp cho mọi hệ thống. Khi chọn TTL, cần xem xét:
+No single fixed TTL fits all systems. When choosing a TTL, weigh:
 
-- Tần suất và quy trình xoay vòng khóa của issuer.
-- Thời hạn tối đa của JWT được ký bằng từng khóa.
-- Số lượng verifier, vùng triển khai và cache trung gian.
-- Thời gian lan truyền thay đổi JWKS.
-- Khả năng chủ động yêu cầu refresh hoặc purge cache.
-- Mức rủi ro khi một khóa bị lộ hoặc bị thu hồi khẩn cấp.
-- Độ sẵn sàng của endpoint JWKS và yêu cầu xác minh khi mất kết nối.
+- Issuer key-rotation frequency and workflow.
+- Maximum JWT lifetime per key.
+- Number of verifiers, regions, and intermediary caches.
+- JWKS change propagation time.
+- Ability to push proactive refreshes or cache purges.
+- Risk exposure if a key leaks or needs emergency revocation.
+- JWKS endpoint availability and offline verification needs.
 
-TTL phải là một phần của thiết kế key rotation. Không nên chọn TTL chỉ dựa trên hiệu năng mà không tính đến thời gian các verifier cần để nhìn thấy khóa mới hoặc ngừng tin khóa cũ.
+TTL must be designed alongside key rotation. Never choose a TTL purely for performance without accounting for how long verifiers take to see new keys or stop trusting retired keys.
 
-## 8. Xử lý `kid` chưa biết (unknown `kid`)
+## 8. Handling Unknown `kid`
 
-Một **unknown `kid`** xảy ra khi header JWT chứa một giá trị `kid` nhưng JWKS hiện tại trong cache không có JWK phù hợp.
+An **unknown `kid`** occurs when a JWT header carries a `kid` value missing from the currently cached JWKS.
 
-Nguyên nhân có thể gồm:
+Possible causes include:
 
-- Issuer vừa xoay vòng và bắt đầu ký bằng khóa mới.
-- Cache của verifier chưa được cập nhật.
-- Token đến từ issuer khác hoặc môi trường khác.
-- Token có `kid` sai hoặc được tạo bởi kẻ tấn công.
-- JWKS endpoint đang trả tập khóa không đúng hoặc cập nhật chưa lan truyền.
-- Verifier đang dùng sai issuer/JWKS URI.
+- The issuer just rotated keys and began signing with the new key.
+- The verifier's cache has not updated yet.
+- The token came from a different issuer or environment.
+- The token contains an invalid `kid` or was forged by an attacker.
+- The JWKS endpoint is serving an outdated set or updates have not propagated.
+- The verifier is configured with the wrong issuer or JWKS URI.
 
-Không được kết luận ngay rằng mọi unknown `kid` đều là tấn công; nhưng cũng không được tin token hoặc tải khóa từ một URL do token tự khai báo. Cần thực hiện một quy trình refresh có kiểm soát.
+Do not immediately assume every unknown `kid` is an attack; equally, never trust the token or fetch keys from a token-supplied URL. Execute a controlled refresh flow.
 
-### Quy trình xử lý khuyến nghị
+### Recommended Handling Flow
 
-1. Chọn issuer/JWKS URI từ cấu hình hoặc metadata tin cậy.
-2. Kiểm tra cache của đúng issuer và tìm JWK phù hợp với `kid` cùng thuật toán/loại khóa được cho phép.
-3. Nếu không tìm thấy, yêu cầu **một lần refresh hoặc revalidation có kiểm soát** để xử lý trường hợp issuer vừa xoay vòng khóa.
-4. Nếu nhiều request cùng gặp một `kid` lạ, gộp chúng vào một lần refresh (*single-flight*) thay vì tạo nhiều request song song.
-5. Sau khi nhận JWKS mới, xác thực cấu trúc và thay cache một cách nguyên tử.
-6. Tìm lại khóa trong JWKS mới.
-7. Nếu vẫn không có khóa phù hợp, từ chối token.
-8. Áp dụng cooldown, rate limit hoặc negative cache ngắn cho miss để tránh mỗi request tiếp tục kích hoạt tải JWKS.
+1. Select the issuer/JWKS URI from trusted configuration or metadata.
+2. Search the right issuer's cache for a JWK matching `kid` and allowed algorithm/key type.
+3. If missing, trigger **one controlled refresh or revalidation** to handle recent issuer key rotation.
+4. If multiple concurrent requests encounter an unknown `kid`, coalesce them into one refresh (*single-flight*) instead of issuing parallel fetches.
+5. Upon receiving the new JWKS, validate its structure and swap the cache atomically.
+6. Look up the key again in the updated JWKS.
+7. If still no matching key exists, reject the token.
+8. Apply cooldowns, rate limits, or a short negative cache for misses so subsequent requests do not keep triggering fetches.
 
-Luồng này cho phép phát hiện khóa mới sớm hơn TTL thông thường mà vẫn kiểm soát số lần gọi endpoint.
+This flow discovers rotated keys faster than normal TTL expiry while capping endpoint calls.
 
-## 9. Vì sao không được refresh JWKS vô hạn khi gặp unknown `kid`?
+## 9. Why Never Refresh JWKS Infinitely on Unknown `kid`?
 
-Header JWT chưa được xác minh có thể do bất kỳ client nào tạo. Kẻ tấn công có thể gửi hàng nghìn token với các `kid` ngẫu nhiên khác nhau:
+Unverified JWT headers can be crafted by any client. An attacker can send thousands of tokens with random `kid` values:
 
 ```text
 kid = random-001
@@ -246,282 +246,282 @@ kid = random-003
 ...
 ```
 
-Nếu verifier tải JWKS cho mọi giá trị lạ, endpoint khóa có thể bị quá tải và verifier có thể bị buộc tạo lượng lớn kết nối ra ngoài. Đây là một dạng **resource exhaustion/DoS qua key refresh**.
+If the verifier fetches JWKS for every unknown value, the key endpoint can overload and the verifier can be forced into excessive outbound connections. This is a form of **resource exhaustion / DoS via key refresh**.
 
-Các biện pháp giảm thiểu:
+Mitigations:
 
-- Giới hạn tần suất refresh theo issuer, không chỉ theo từng `kid`.
-- Dùng single-flight để nhiều request đồng thời chia sẻ cùng một lần refresh.
-- Đặt cooldown sau một lần refresh thất bại hoặc sau khi xác nhận `kid` không tồn tại.
-- Có thể dùng negative cache ngắn cho cặp `(issuer, kid, alg)` sau một lần refresh thành công mà vẫn không tìm thấy khóa.
-- Giới hạn kích thước header, độ dài `kid`, kích thước response JWKS và thời gian chờ mạng.
-- Không để request của một issuer làm ảnh hưởng cache hoặc refresh budget của issuer khác.
-- Theo dõi tỷ lệ unknown `kid` và refresh bất thường.
+- Rate-limit refreshes per issuer, not merely per `kid`.
+- Use single-flight so concurrent requests share one in-flight refresh.
+- Enforce a cooldown after a failed refresh or after confirming a `kid` is absent.
+- Optionally apply a short negative cache for `(issuer, kid, alg)` after a successful refresh still lacks the key.
+- Bound header size, `kid` length, JWKS response size, and network timeouts.
+- Prevent requests for one issuer from exhausting caches or refresh budgets of other issuers.
+- Monitor unknown `kid` rates and anomalous refresh spikes.
 
-### Negative cache cần có thời hạn ngắn
+### Negative Caches Must Be Short-Lived
 
-Negative cache ghi nhận rằng một `kid` vừa được tìm kiếm nhưng không có trong JWKS mới nhất. Nó giúp ngăn cùng một `kid` lạ kích hoạt refresh liên tục.
+A negative cache temporarily records that a `kid` was looked up and absent from the latest JWKS. It stops the same unknown `kid` from triggering repeated refreshes.
 
-Ví dụ:
+Example:
 
 ```text
 negativeCacheKey = (issuer, kid, alg)
 negativeCacheTTL = short, bounded interval
 ```
 
-Negative cache không được giữ quá lâu vì issuer có thể công bố khóa đó ngay sau lần refresh. Khi JWKS thay đổi thành công, cần xóa hoặc vô hiệu hóa các negative entry liên quan để khóa mới được nhận diện.
+Never keep negative caches too long, because the issuer might publish that key shortly after the failed lookup. Whenever the JWKS snapshot updates successfully, clear or invalidate matching negative entries so new keys are recognized promptly.
 
-Không dùng negative cache như bằng chứng vĩnh viễn rằng một `kid` không hợp lệ. Đây chỉ là cơ chế điều tiết request, không thay thế lần xác minh khóa.
+Never treat a negative cache as permanent proof a `kid` is invalid. It is strictly a request-throttling mechanism, not a substitute for key verification.
 
-## 10. Chọn khóa sau khi refresh: `kid` chưa đủ
+## 10. Selecting a Key After Refresh: `kid` Alone Is Not Enough
 
-Ngay cả khi tìm thấy `kid` trong JWKS, verifier vẫn phải xác nhận JWK phù hợp với phép xác minh đang thực hiện.
+Even after locating `kid` in the JWKS, the verifier must confirm the JWK satisfies the active verification operation.
 
-Các thuộc tính thường cần kiểm tra:
+Properties typically checked:
 
-| Thuộc tính | Cách sử dụng |
+| Property | How It Is Used |
 | --- | --- |
-| `kid` | Đối chiếu định danh khóa theo chuỗi chính xác; không tự chuẩn hóa chữ hoa/chữ thường |
-| `kty` | Phải tương thích với loại thuật toán và cấu trúc khóa được phép |
-| `alg` | Nếu JWK có khai báo thuật toán, phải phù hợp với thuật toán được cấu hình và chính sách verifier |
-| `use` | Nếu có, phải phù hợp mục đích ký (`sig`) khi xác minh chữ ký |
-| `key_ops` | Nếu có, phải cho phép thao tác `verify` |
-| `crv` | Với khóa EC/OKP, đường cong phải được hỗ trợ và phù hợp thuật toán |
-| Material khóa | Các thành phần khóa phải hợp lệ về cấu trúc và kích thước theo thuật toán |
+| `kid` | Match key identifier strictly by exact string; never normalize case |
+| `kty` | Must be compatible with allowed algorithm family and key structure |
+| `alg` | If declared in JWK, must match configured algorithm and verifier policy |
+| `use` | If present, must fit signature purpose (`sig`) for signature verification |
+| `key_ops` | If present, must permit `verify` |
+| `crv` | For EC/OKP keys, curve must be supported and compatible with algorithm |
+| Key material | Key components must be structurally valid and properly sized for the algorithm |
 
-Nếu có nhiều JWK cùng `kid` và cùng thỏa điều kiện một cách không rõ ràng, verifier không nên tùy tiện chọn phần tử đầu tiên. Hãy yêu cầu tập khóa có định danh không mơ hồ hoặc từ chối theo chính sách.
+If multiple JWKs share the same `kid` and match ambiguously, never arbitrarily pick the first one. Require unambiguous key identifiers or reject per policy.
 
-Không cho phép token tự quyết định thuật toán chỉ qua header `alg`. Verifier phải dùng allowlist thuật toán được cấu hình trước, ràng buộc thuật toán với loại khóa và tránh fallback sang thuật toán yếu hoặc loại khóa không phù hợp.
+Never let the token dictate the algorithm solely through header `alg`. Verifiers must enforce a preconfigured algorithm allowlist, bind algorithms to key types, and forbid fallback to weak algorithms or mismatched key types.
 
-## 11. Cập nhật cache an toàn và nguyên tử
+## 11. Safe and Atomic Cache Updates
 
-Khi refresh JWKS, không nên xóa cache hiện tại ngay khi bắt đầu tải. Nếu request mạng thất bại hoặc response mới sai định dạng, verifier có thể mất tập khóa cuối cùng đã biết là hợp lệ.
+During a JWKS refresh, never clear the existing cache at the start of the fetch. If the network request fails or returns malformed data, the verifier would lose its last known valid key set.
 
-Một quy trình an toàn hơn:
+Safer workflow:
 
-1. Tải response từ JWKS URI đã tin cậy với timeout và giới hạn kích thước.
-2. Kiểm tra HTTP status, content type theo chính sách, cấu trúc JSON và mảng `keys`.
-3. Kiểm tra các JWK, loại khóa, trường bắt buộc và các điều kiện an toàn.
-4. Tạo một JWKS snapshot mới hoàn chỉnh.
-5. Chỉ khi snapshot hợp lệ, thay thế cache hiện tại bằng thao tác nguyên tử.
-6. Cập nhật ETag, freshness metadata và thời điểm refresh.
-7. Xóa negative cache phù hợp sau khi JWKS mới được chấp nhận.
+1. Fetch response from the trusted JWKS URI with timeouts and size limits.
+2. Validate HTTP status, policy-appropriate content type, JSON structure, and `keys` array.
+3. Validate each JWK, key type, required fields, and security constraints.
+4. Build a complete new JWKS snapshot.
+5. Only when the snapshot is valid, replace the active cache via an atomic swap.
+6. Update `ETag`, freshness metadata, and refresh timestamp.
+7. Clear relevant negative cache entries once the new JWKS is accepted.
 
-JWKS công khai dùng để xác minh chỉ nên chứa material khóa công khai phù hợp với mục đích công bố. Verifier cần từ chối hoặc không sử dụng JWK chứa material khóa riêng tư ngoài dự kiến, chẳng hạn `d` của RSA/EC/OKP hoặc `k` của khóa đối xứng. Không ghi material khóa nhạy cảm vào log khi parse response.
+Public JWKS used for verification must contain only public material appropriate for publication. Verifiers must reject or refuse JWKs containing unexpected private material such as RSA/EC/OKP `d` or symmetric `k`. Never log sensitive key material while parsing responses.
 
-Nếu response mới không hợp lệ, giữ lại trạng thái last-known-good trong bộ nhớ để phục vụ chẩn đoán và áp dụng chính sách lỗi. Không coi một response lỗi hoặc rỗng bất thường là lệnh xóa toàn bộ khóa tin cậy nếu giao thức/quy trình quản trị không xác nhận điều đó.
+If the new response is invalid, preserve the in-memory last-known-good state for diagnostics and apply error policy. Never treat an unexpected error or empty response as a command to wipe all trusted keys unless explicitly confirmed by protocol/governance.
 
-### Chống thundering herd
+### Preventing Thundering Herd
 
-Khi cache hết hạn, nhiều request có thể cùng lúc yêu cầu JWKS. Nếu mỗi request tạo một kết nối riêng, một endpoint có thể nhận một đợt tải lớn.
+When a cache expires, many requests may demand the JWKS simultaneously. If each opens a separate connection, the endpoint suffers a burst.
 
-Các cách xử lý:
+Mitigations:
 
-- Single-flight hoặc request coalescing: chỉ một tác vụ refresh cho mỗi issuer/cache key.
-- Làm mới nền trước thời điểm hết freshness nếu có thể, trong khi tiếp tục dùng cache còn fresh.
-- Jitter thời gian refresh để các node không đồng loạt gọi endpoint.
-- Giới hạn số lần retry và dùng backoff khi endpoint lỗi.
-- Giới hạn số lần refresh do unknown `kid`.
+- Single-flight or request coalescing: at most one refresh in flight per issuer/cache key.
+- Proactive background refresh ahead of freshness expiry where feasible while continuing to serve the fresh cache.
+- Refresh jitter so nodes do not query the endpoint in lockstep.
+- Cap retries and apply backoff on endpoint failures.
+- Limit refreshes triggered by unknown `kid`.
 
-## 12. Dùng JWKS stale khi endpoint lỗi: đánh đổi cần được định nghĩa
+## 12. Using Stale JWKS on Endpoint Errors: Defining the Trade-Off
 
-Nếu JWKS cache đã stale và endpoint không truy cập được, verifier phải quyết định có tiếp tục dùng snapshot cũ hay từ chối xác minh.
+If the JWKS cache goes stale and the endpoint is unreachable, the verifier must decide whether to continue using the old snapshot or reject verification.
 
-| Lựa chọn | Lợi ích | Rủi ro |
+| Option | Benefit | Risk |
 | --- | --- | --- |
-| Fail closed khi không thể revalidate theo chính sách | Tránh tiếp tục tin khóa có thể đã bị thu hồi | Endpoint JWKS lỗi có thể làm gián đoạn xác minh |
-| Dùng last-known-good trong một khoảng stale tối đa được cấu hình | Tăng khả năng sẵn sàng khi sự cố mạng ngắn hạn | Có thể tiếp tục tin khóa đã bị loại bỏ hoặc bị xâm phạm |
-| Dùng stale không giới hạn | Có thể tiếp tục xác minh khi endpoint lỗi kéo dài | Không kiểm soát được thời gian tin khóa cũ; rủi ro bảo mật cao |
+| Fail closed when unable to revalidate per policy | Prevents trusting potentially revoked keys | JWKS endpoint outages can disrupt verification |
+| Use last-known-good within a configured maximum stale window | Preserves availability during brief network blips | May keep trusting keys recently removed or compromised |
+| Use stale cache indefinitely | Continues verifying during prolonged outages | Unbounded trust in outdated keys; high security risk |
 
-Với dịch vụ nhạy cảm, mặc định nên thận trọng: không dùng khóa stale vô thời hạn. Việc dùng response stale còn phải tuân thủ HTTP cache directives; ví dụ `no-cache` yêu cầu revalidation trước khi reuse và `must-revalidate` không cho phép cache tự ý trả response stale. Chỉ áp dụng ngoại lệ khi có extension/chính sách stale-if-error phù hợp và được hỗ trợ rõ ràng. Nếu chấp nhận stale-on-error, cần giới hạn thời gian, ghi nhận trạng thái, cảnh báo và có cơ chế thu hồi khẩn cấp có thể vô hiệu hóa cache.
+For sensitive services, default conservatively: never use stale keys indefinitely. Stale usage must also respect HTTP cache directives—for instance, `no-cache` mandates revalidation before reuse and `must-revalidate` forbids serving stale responses arbitrarily. Apply exceptions only under explicit, supported stale-if-error policies. If stale-on-error is allowed, bound its duration, record state, alert, and ensure emergency revocation can override the cache.
 
-**Unknown `kid` không được giải quyết bằng cách dùng một khóa cũ bất kỳ.** Nếu refresh thất bại và cache không có khóa phù hợp, verifier phải từ chối token đó. Không được thử mọi khóa hoặc bỏ qua kiểm tra chữ ký để duy trì tính sẵn sàng.
+**Unknown `kid` must never be resolved using an arbitrary old key.** If refresh fails and the cache lacks a matching key, reject the token. Never try all keys or skip signature checks for availability.
 
-## 13. JWKS cache và quy trình xoay vòng khóa bình thường
+## 13. JWKS Caching and Normal Key Rotation
 
-Xoay vòng khóa cần phối hợp thời điểm công bố khóa mới, thời điểm bắt đầu ký bằng khóa mới và thời điểm loại bỏ khóa cũ.
+Key rotation coordinates publishing the new key, switching signing to the new key, and removing the old key.
 
-Một quy trình phổ biến:
+Common workflow:
 
-1. Tạo cặp khóa mới và gán `kid` mới, không tái sử dụng ID đang dùng cho khóa khác.
-2. Công bố khóa công khai mới trong JWKS, đồng thời tiếp tục công bố khóa cũ.
-3. Chờ thời gian lan truyền và cache freshness tối đa dự kiến để verifier có cơ hội nhận khóa mới; hoặc dùng cơ chế refresh chủ động đã được kiểm soát.
-4. Bắt đầu ký JWT mới bằng khóa mới và đặt `kid` mới trong header.
-5. Tiếp tục giữ khóa công khai cũ trong JWKS cho đến khi mọi token được ký bằng khóa cũ không còn được chấp nhận, tính cả leeway và giới hạn thời gian của profile.
-6. Loại khóa cũ khỏi JWKS sau giai đoạn chuyển tiếp.
-7. Theo dõi unknown `kid`, lỗi xác minh và cache refresh trong suốt quá trình.
+1. Generate a new key pair and assign a new `kid`, never reusing an ID already assigned to another key.
+2. Publish the new public key in the JWKS while retaining the old key.
+3. Wait for propagation and maximum expected cache freshness so verifiers can fetch the new key; or trigger controlled proactive refreshes.
+4. Begin signing new JWTs with the new key and set the new `kid` in headers.
+5. Keep the old public key in the JWKS until all tokens signed with the old key pass their acceptance window, including leeway and profile time bounds.
+6. Remove the old key from the JWKS after the transition window.
+7. Monitor unknown `kid`, verification failures, and cache refreshes throughout.
 
-### Vì sao phải công bố khóa mới trước khi dùng?
+### Why Pre-Publish Before Use?
 
-Verifier có thể đang giữ JWKS còn fresh và chưa biết khóa mới. Nếu issuer bắt đầu ký bằng khóa mới trước khi verifier có cơ hội nhận khóa, token hợp lệ sẽ bị từ chối với unknown `kid`.
+Verifiers may hold a still-fresh JWKS unaware of the new key. If the issuer signs with the new key before verifiers can fetch it, valid tokens will fail with unknown `kid`.
 
-Nếu dựa vào chu kỳ refresh định kỳ, thời gian công bố trước nên ít nhất bao phủ freshness interval lớn nhất mà verifier được phép dùng, cộng thời gian lan truyền qua CDN/proxy và cooldown refresh có liên quan. Unknown-kid refresh giúp phát hiện sớm hơn nhưng không nên là cơ chế phân phối khóa duy nhất.
+When relying on periodic refresh cycles, pre-publication lead time should cover at least the longest permitted verifier freshness interval, plus CDN/proxy propagation delay and refresh cooldowns. Unknown-`kid` refresh speeds up discovery, but should not be the sole key distribution mechanism.
 
-### Vì sao cần giữ khóa cũ?
+### Why Keep the Old Key?
 
-JWT đã được ký bằng khóa cũ vẫn cần xác minh được cho đến khi token đó hết thời hạn chấp nhận. Nếu xóa khóa cũ quá sớm, verifier đã cập nhật JWKS có thể từ chối token còn hạn.
+JWTs already signed with the old key still require verification until their acceptance window ends. Deleting the old key prematurely causes updated verifiers to reject unexpired tokens.
 
-Thời gian giữ khóa cũ cần xét:
+Old-key retention must consider:
 
-- Thời điểm cuối cùng issuer ký token bằng khóa cũ.
-- Thời hạn tối đa của token được ký bằng khóa đó.
-- Leeway tối đa mà verifier áp dụng.
-- Clock skew và quy tắc profile liên quan.
+- Latest timestamp the issuer signed a token with the old key.
+- Maximum lifetime of tokens signed by that key.
+- Maximum leeway applied by verifiers.
+- Clock skew and applicable profile rules.
 
-Không giữ khóa cũ vô thời hạn nếu không có nhu cầu. Sau khi các token cũ không còn được chấp nhận, có thể loại khóa khỏi JWKS theo quy trình quản trị.
+Do not retain old keys indefinitely without justification. Once older tokens are no longer acceptable, retire the key from the JWKS per governance.
 
-## 14. Xử lý khóa bị lộ hoặc cần thu hồi khẩn cấp
+## 14. Handling Compromised Keys or Emergency Revocation
 
-Xoay vòng bình thường khác với xử lý khóa riêng bị xâm phạm. Nếu private signing key bị lộ, kẻ tấn công có thể tạo token mới với chữ ký hợp lệ về mặt mật mã cho đến khi verifier ngừng tin public key tương ứng.
+Routine rotation differs from private key compromise. If a private signing key leaks, an attacker can forge cryptographically valid tokens until verifiers stop trusting the matching public key.
 
-Chỉ xóa khóa khỏi JWKS chưa chắc làm mọi verifier ngừng tin ngay lập tức, vì nhiều verifier có thể còn cache bản cũ.
+Deleting the key from the JWKS does not guarantee all verifiers stop trusting it immediately, because many verifiers hold cached copies.
 
-Quy trình ứng phó cần cân nhắc:
+Response steps to consider:
 
-1. Dừng sử dụng private key bị xâm phạm để ký token mới.
-2. Gỡ public key tương ứng khỏi JWKS và công bố phiên bản mới.
-3. Kích hoạt purge/invalidation hoặc refresh chủ động trên các verifier và cache trung gian có thể kiểm soát.
-4. Có thể duy trì danh sách `kid`/key fingerprint bị thu hồi để verifier từ chối ngay cả khi bản JWKS cũ còn trong cache.
-5. Phát hành token mới bằng khóa thay thế và cập nhật cấu hình tin cậy.
-6. Đánh giá token có thể đã được giả mạo trong khoảng thời gian nào; thu hồi token hoặc phiên liên quan theo chính sách.
-7. Theo dõi mọi node để xác nhận khóa cũ đã bị loại khỏi đường xác minh.
+1. Stop using the compromised private key to sign new tokens.
+2. Remove the matching public key from the JWKS and publish the new version.
+3. Trigger cache purges/invalidations or proactive refreshes on controllable verifiers and intermediary caches.
+4. Maintain a revoked `kid`/key-fingerprint denylist so verifiers reject the key even while stale JWKS copies sit in cache.
+5. Issue new tokens with a replacement key and update trust configuration.
+6. Assess the window in which tokens may have been forged; revoke affected tokens or sessions per policy.
+7. Verify every node has eliminated the old key from verification paths.
 
-Trong tình huống khẩn cấp, tính sẵn sàng có thể phải nhường cho việc ngừng tin khóa bị xâm phạm. Một cơ chế stale-on-error hoặc cache TTL quá dài có thể làm chậm việc vô hiệu hóa khóa, vì vậy cần có đường purge/deny-key độc lập với TTL bình thường.
+In emergencies, availability may yield to untrusting the compromised key. Overly aggressive stale-on-error policies or long cache TTLs slow down revocation, making a cache-independent purge/deny-key channel essential.
 
-## 15. Quy trình xử lý một JWT khi cache có và không có `kid`
+## 15. JWT Processing Flow with Cached Keys and Missing/Present `kid`
 
-Luồng dưới đây minh họa một verifier có issuer và JWKS URI được cấu hình tin cậy:
+The flow below illustrates a verifier with a trusted configured issuer and JWKS URI:
 
 ```mermaid
 flowchart TD
-    A[Nhận JWT] --> B[Đọc header chưa xác minh để lấy alg và kid]
-    B --> C[Chọn issuer/JWKS URI từ cấu hình tin cậy]
-    C --> D[Đọc JWKS cache của issuer]
-    D --> E{Header có kid?}
-    E -- Có --> F{JWKS có kid này?}
-    F -- Có --> I[Tìm khóa theo kid và kiểm tra thuộc tính]
-    I --> J{Có đúng một khóa phù hợp?}
-    J -- Có --> K[Xác minh chữ ký với thuật toán được phép]
-    J -- Không --> X
-    F -- Không --> G[Refresh/revalidate có rate limit và single-flight]
-    G --> H{JWKS mới hợp lệ?}
-    H -- Không --> X[Từ chối]
-    H -- Có --> L[Tìm lại khóa theo kid và thuộc tính]
-    L --> M{Có đúng một khóa phù hợp?}
-    M -- Không --> X
-    M -- Có --> K
-    E -- Không --> Y[Áp dụng quy tắc chọn khóa của profile]
-    Y --> Z{Có đúng một ứng viên an toàn?}
-    Z -- Không --> X
-    Z -- Có --> K
-    K --> N{Chữ ký hợp lệ?}
-    N -- Không --> X
-    N -- Có --> O[Kiểm tra claims và chính sách token]
-    O --> P{Claims đạt?}
-    P -- Không --> X
-    P -- Có --> Q[Chấp nhận token]
+    A[Receive JWT] --> B[Read unverified header for alg and kid]
+    B --> C[Select issuer/JWKS URI from trusted config]
+    C --> D[Read issuer's JWKS cache]
+    D --> E{Header has kid?}
+    E -- Yes --> F{JWKS has this kid?}
+    F -- Yes --> I[Look up key by kid and check properties]
+    I --> J{Exactly one matching key?}
+    J -- Yes --> K[Verify signature with permitted algorithm]
+    J -- No --> X
+    F -- No --> G[Rate-limited single-flight refresh/revalidate]
+    G --> H{New JWKS valid?}
+    H -- No --> X[Reject]
+    H -- Yes --> L[Look up key again by kid and properties]
+    L --> M{Exactly one matching key?}
+    M -- No --> X
+    M -- Yes --> K
+    E -- No --> Y[Apply profile key-selection rule]
+    Y --> Z{Exactly one safe candidate?}
+    Z -- No --> X
+    Z -- Yes --> K
+    K --> N{Signature valid?}
+    N -- No --> X
+    N -- Yes --> O[Validate claims and token policy]
+    O --> P{Claims valid?}
+    P -- No --> X
+    P -- Yes --> Q[Accept token]
 ```
 
-Sơ đồ là một chính sách tham khảo. Một số profile cho phép không có `kid`; khi đó verifier phải có quy tắc chọn khóa an toàn dựa trên loại khóa, thuật toán và các thuộc tính khác. Nếu không có ứng viên hoặc có nhiều ứng viên mơ hồ, từ chối thay vì chọn ngẫu nhiên. Chỉ refresh khi không tìm thấy ứng viên khóa phù hợp; không refresh lặp chỉ vì chữ ký của một token có khóa phù hợp bị sai.
+This diagram shows a reference policy. Some profiles permit omitting `kid`; verifiers must then apply safe deterministic rules using key type, algorithm, and other properties. If no candidate or ambiguous candidates exist, reject rather than guessing. Refresh only when no matching candidate exists; never trigger repeated refreshes merely because a signature fails against a matched key.
 
-## 16. Các lỗi thường gặp khi cache JWKS
+## 16. Common JWKS Caching Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Không cache JWKS, tải mỗi request | Tăng độ trễ, tải endpoint và phụ thuộc mạng | Cache theo HTTP freshness và chính sách rõ ràng |
-| Cache quá lâu mà không có đường refresh | Verifier không thấy khóa mới hoặc tiếp tục tin khóa cũ | Chọn TTL phù hợp và có refresh có kiểm soát |
-| Dùng `kid` làm cache key toàn cục | Có thể dùng nhầm khóa giữa issuer | Namespace cache theo issuer/JWKS URI |
-| Tải JWKS từ `jku` tùy ý trong JWT | Nguy cơ SSRF và tin khóa do token chỉ định | Dùng nguồn khóa được cấu hình/metadata tin cậy |
-| Mỗi unknown `kid` đều tạo request mới | Có thể bị DoS qua refresh | Rate limit, single-flight, cooldown và negative cache |
-| Không refresh khi `kid` mới xuất hiện | Token hợp lệ sau key rotation bị từ chối đến hết TTL | Thực hiện một lần revalidation có kiểm soát |
-| Tin token sau khi thấy `kid` trong JWKS | Bỏ qua xác minh chữ ký và thuộc tính khóa | Xác minh mật mã và key constraints |
-| Chọn phần tử đầu tiên khi nhiều JWK cùng khớp | Có thể xác minh bằng khóa không rõ ràng | Yêu cầu candidate duy nhất hoặc từ chối |
-| Thay cache trước khi kiểm tra JWKS mới | Response lỗi có thể xóa tập khóa hợp lệ | Validate snapshot rồi swap nguyên tử |
-| Dùng stale key vô thời hạn khi endpoint lỗi | Tiếp tục tin khóa đã bị thu hồi | Stale policy có giới hạn và cơ chế purge |
-| Xóa khóa cũ ngay khi bắt đầu ký khóa mới | Token cũ còn hạn không xác minh được | Duy trì overlap theo lifetime và leeway |
-| Dùng lại `kid` cho khóa khác | Cache và verifier có thể hiểu nhầm phiên bản khóa | Gán `kid` mới cho mỗi khóa mới |
-| Không purge cache khi khóa bị lộ | Verifier tiếp tục tin khóa bị xâm phạm | Emergency invalidation và deny-key policy |
-| Dùng `no-cache` như `no-store` | Hiểu sai hành vi cache và revalidation | Phân biệt chỉ thị HTTP |
-| Bỏ qua `Age` khi tính freshness | Dùng response lâu hơn dự kiến | Tuân thủ thuật toán HTTP cache age/freshness |
+| Not caching JWKS, fetching every request | High latency, endpoint overload, network fragility | Cache per HTTP freshness and explicit policy |
+| Caching too long with no refresh path | Verifiers miss new keys or keep trusting old ones | Choose balanced TTL and controlled refresh |
+| Using `kid` as a global cache key | Cross-issuer key confusion | Namespace cache by issuer/JWKS URI |
+| Fetching JWKS from arbitrary `jku` in JWT | SSRF risk and trusting attacker-specified keys | Use configured/metadata-verified trusted key sources |
+| Issuing a new fetch on every unknown `kid` | Refresh-driven DoS | Rate limits, single-flight, cooldown, and negative cache |
+| Not refreshing when a new `kid` appears | Valid rotated tokens rejected until TTL expires | Perform controlled one-time revalidation |
+| Trusting token merely upon finding `kid` in JWKS | Bypasses signature verification and key constraints | Verify cryptography and key properties |
+| Picking the first match when multiple JWKs collide | Ambiguous key selection | Require a unique candidate or reject |
+| Clearing cache before validating new JWKS | Failed responses wipe valid key sets | Validate snapshot first, then swap atomically |
+| Using stale keys indefinitely on endpoint outage | Keeps trusting revoked keys | Bounded stale policy and purge mechanisms |
+| Deleting old key immediately upon switching signing key | Valid unexpired old tokens fail | Maintain overlap per lifetime and leeway |
+| Reusing `kid` for a different key | Caches and verifiers confuse key versions | Assign a fresh `kid` per new key |
+| Failing to purge caches on key compromise | Verifiers keep trusting compromised keys | Emergency invalidation and deny-key policies |
+| Treating `no-cache` like `no-store` | Misunderstands caching and revalidation behavior | Distinguish HTTP directives properly |
+| Ignoring `Age` when computing freshness | Uses responses longer than intended | Follow HTTP cache age/freshness math |
 
-## 17. Giám sát cache JWKS trong vận hành
+## 17. Monitoring JWKS Caches in Operations
 
-Để phát hiện sớm sự cố xoay vòng khóa hoặc endpoint, nên theo dõi các chỉ số:
+To catch rotation or endpoint issues early, track:
 
-- Tỷ lệ cache hit/miss theo issuer.
-- Thời điểm tải JWKS thành công gần nhất và tuổi snapshot hiện tại.
-- Freshness còn lại, TTL cấu hình và trạng thái stale.
-- Số lần refresh, revalidation `304`, response `200` và lỗi HTTP.
-- Thời gian tải, parse và xác thực JWKS.
-- Số lượng unknown `kid`, số lần refresh do unknown `kid` và số miss sau refresh.
-- Số lần refresh bị gộp bởi single-flight hoặc bị chặn bởi rate limit.
-- Số verifier còn giữ key ID đã bị thu hồi.
-- Số lần dùng last-known-good/stale snapshot nếu chính sách cho phép.
+- Cache hit/miss rates per issuer.
+- Last successful JWKS fetch time and current snapshot age.
+- Remaining freshness, configured TTL, and stale state.
+- Refresh counts, `304` revalidations, `200` responses, and HTTP errors.
+- JWKS fetch, parse, and validation latencies.
+- Unknown `kid` counts, unknown-`kid` refresh counts, and post-refresh misses.
+- Refreshes coalesced by single-flight or blocked by rate limits.
+- Verifiers still holding revoked key IDs.
+- Last-known-good/stale snapshot usage counts if permitted by policy.
 
-Log cần đủ thông tin để xác định issuer, `kid`, cache version và lý do từ chối, nhưng không ghi toàn bộ JWT bearer, chữ ký hoặc dữ liệu bí mật. `kid` và issuer vẫn cần được giới hạn/kiểm soát độ dài để tránh log injection hoặc log flooding.
+Logs should identify issuer, `kid`, cache version, and rejection reason without recording full bearer tokens, signatures, or secret material. Bound/sanitize `kid` and issuer lengths to prevent log injection or log flooding.
 
-Khi có sự cố, cần phân biệt:
+During incidents, distinguish:
 
-- Unknown `kid` do xoay vòng hợp lệ nhưng cache chưa cập nhật.
-- Unknown `kid` do token sai issuer hoặc token giả.
-- JWKS endpoint lỗi hoặc metadata không hợp lệ.
-- JWK có `kid` nhưng không tương thích thuật toán/loại khóa.
-- Chữ ký sai dù đã tìm được khóa.
+- Unknown `kid` due to legitimate rotation ahead of cache update.
+- Unknown `kid` due to wrong-issuer or forged tokens.
+- JWKS endpoint errors or invalid metadata.
+- JWK matches `kid` yet fails algorithm/key-type compatibility.
+- Invalid signature despite finding the matching key.
 
-Mỗi nguyên nhân cần mã lỗi và hành vi vận hành riêng để tránh refresh lặp hoặc vô tình nới chính sách xác minh.
+Each cause requires distinct error codes and operational handling to avoid refresh loops or accidental policy relaxation.
 
-## 18. Kịch bản kiểm thử cache và unknown `kid`
+## 18. Test Scenarios for Caching and Unknown `kid`
 
-Nên kiểm thử các trường hợp sau:
+Verify the following cases:
 
-| Trường hợp | Kỳ vọng | Mục tiêu |
+| Scenario | Expectation | Goal |
 | --- | --- | --- |
-| Cache còn fresh và có khóa phù hợp | Dùng cache, không gọi endpoint | Cache hit |
-| Cache stale | Revalidate hoặc tải mới theo HTTP policy | TTL/freshness |
-| Response có ETag và JWKS không đổi | Gửi `If-None-Match`, xử lý `304` và cập nhật freshness | Conditional request |
-| JWKS thay đổi và ETag đổi | Nhận `200` với snapshot mới | Phát hiện key rotation |
-| `Cache-Control: no-cache` | Revalidate trước khi dùng lại | No-cache semantics |
-| `Cache-Control: no-store` | Không lưu response | No-store semantics |
-| Response có `Age` lớn | Tính freshness còn lại đúng, không cộng lại nguyên max-age | Shared cache age |
-| Unknown `kid` trong cache fresh | Thực hiện refresh sớm có kiểm soát | Phát hiện khóa mới |
-| Unknown `kid` xuất hiện đồng thời trên nhiều request | Chỉ một refresh cho cache key trong khoảng single-flight | Chống thundering herd |
-| Unknown `kid` vẫn không có sau refresh thành công | Từ chối token và áp dụng cooldown/negative cache | Unknown key |
-| Nhiều `kid` ngẫu nhiên liên tục | Refresh bị giới hạn theo issuer | Chống DoS |
-| JWKS endpoint timeout khi `kid` lạ | Từ chối token; không dùng khóa bất kỳ | Không có khóa xác minh |
-| JWKS mới sai JSON hoặc thiếu `keys` | Không thay last-known-good snapshot | Atomic cache update |
-| Có hai JWK cùng `kid` và cùng phù hợp | Từ chối vì lựa chọn mơ hồ theo chính sách | Candidate ambiguity |
-| JWK có `kid` đúng nhưng `kty`/`alg` không phù hợp | Từ chối | Key constraints |
-| Token dùng khóa mới trước khi verifier nhận JWKS | Từ chối hoặc refresh theo chính sách; rotation test phải phát hiện khoảng phân phối thiếu | Prepublication overlap |
-| Khóa cũ bị gỡ trong khi token cũ còn hạn | Token cũ vẫn xác minh được trong giai đoạn overlap | Retention |
-| Khóa bị lộ và cache đã được purge | Token ký bằng khóa bị thu hồi bị từ chối | Emergency revocation |
-| Một issuer có `kid` trùng issuer khác | Không dùng chéo khóa | Issuer namespace |
-| Verifier vừa khởi động và cache rỗng | Tải JWKS từ URI tin cậy trước khi xác minh | Cold start |
-| Endpoint lỗi và cache stale | Hành vi đúng stale policy đã cấu hình; không stale vô hạn | Availability/security tradeoff |
+| Fresh cache contains matching key | Use cache, zero endpoint calls | Cache hit |
+| Stale cache | Revalidate or fetch fresh per HTTP policy | TTL/freshness |
+| Response has `ETag` and JWKS unchanged | Send `If-None-Match`, process `304`, update freshness | Conditional request |
+| JWKS changes and `ETag` changes | Receive `200` with new snapshot | Key rotation detection |
+| `Cache-Control: no-cache` | Revalidate before reuse | `no-cache` semantics |
+| `Cache-Control: no-store` | Do not store response | `no-store` semantics |
+| Response carries large `Age` | Compute remaining freshness accurately without adding full `max-age` | Shared cache age |
+| Unknown `kid` while cache is fresh | Trigger controlled early refresh | New key discovery |
+| Simultaneous requests with same unknown `kid` | Only one refresh per cache key via single-flight | Thundering herd protection |
+| Unknown `kid` still missing after successful refresh | Reject token and apply cooldown/negative cache | Unknown key |
+| Continuous stream of random `kid` values | Refreshes rate-limited per issuer | DoS protection |
+| JWKS endpoint times out on unknown `kid` | Reject token; never use arbitrary key | Missing verification key |
+| New JWKS has invalid JSON or lacks `keys` | Preserve last-known-good snapshot | Atomic cache update |
+| Two JWKs share `kid` and both match | Reject due to ambiguous selection per policy | Candidate ambiguity |
+| JWK matches `kid` but `kty`/`alg` mismatches | Reject | Key constraints |
+| Token uses new key before verifiers fetch JWKS | Reject or refresh per policy; rotation tests catch missing propagation window | Pre-publication overlap |
+| Old key removed while old tokens remain valid | Old tokens continue verifying during overlap | Retention |
+| Compromised key purged from caches | Tokens signed by revoked key are rejected | Emergency revocation |
+| Two issuers share identical `kid` | No cross-issuer key usage | Issuer namespace |
+| Verifier starts up with cold cache | Fetch JWKS from trusted URI before verifying | Cold start |
+| Endpoint fails while cache is stale | Follows configured stale policy; never stale indefinitely | Availability/security trade-off |
 
-Kiểm thử tích hợp nên chạy qua nhiều verifier/node và cache trung gian để xác nhận mọi nơi cùng nhận phiên bản JWKS và cùng xử lý unknown `kid`.
+Run integration tests across multiple verifiers/nodes and intermediary caches to confirm consistent JWKS propagation and unknown-`kid` handling.
 
-## 19. Nguyên tắc cần ghi nhớ
+## 19. Key Principles to Remember
 
-1. JWKS cache giúp giảm tải và độ trễ nhưng tạo ra độ trễ nhận biết thay đổi khóa.
-2. Namespace cache theo issuer và nguồn JWKS tin cậy; không dùng `kid` toàn cục.
-3. Cache freshness thường được điều khiển bởi HTTP headers như `Cache-Control`, `Expires`, `ETag` và `Age`.
-4. Phân biệt `no-cache` (phải revalidate trước khi dùng lại) với `no-store` (không lưu response).
-5. Dùng ETag/`If-None-Match` để revalidate và xử lý `304 Not Modified` đúng quy tắc HTTP.
-6. Khi gặp unknown `kid`, có thể refresh sớm một lần nhưng phải có single-flight, rate limit, cooldown và negative cache ngắn.
-7. Sau refresh vẫn không tìm được khóa phù hợp thì từ chối token; không fallback sang khóa không rõ nguồn.
-8. Chỉ chọn khóa phù hợp với `kid`, `kty`, `alg`, `use`, `key_ops` và chính sách thuật toán.
-9. Validate JWKS mới trước khi thay cache; giữ last-known-good chỉ theo stale policy có giới hạn.
-10. Công bố khóa mới trước khi ký bằng khóa mới và giữ khóa cũ đến khi token cũ hết cửa sổ chấp nhận.
-11. Khóa bị lộ cần quy trình emergency invalidation/purge; xóa khỏi JWKS không tự xóa bản cache ở verifier.
-12. Theo dõi cache age, refresh, unknown `kid`, lỗi endpoint và trạng thái thu hồi trong vận hành.
+1. JWKS caching lowers load and latency, yet introduces lag in seeing key changes.
+2. Namespace caches by issuer and trusted JWKS source; never use global `kid` keys.
+3. Cache freshness is typically governed by HTTP headers such as `Cache-Control`, `Expires`, `ETag`, and `Age`.
+4. Distinguish `no-cache` (must revalidate before reuse) from `no-store` (never store response).
+5. Use `ETag`/`If-None-Match` to revalidate and handle `304 Not Modified` per HTTP rules.
+6. On unknown `kid`, allow one early refresh backed by single-flight, rate limits, cooldowns, and a short negative cache.
+7. If no matching key exists after refresh, reject the token; never fall back to untrusted keys.
+8. Select keys strictly matching `kid`, `kty`, `alg`, `use`, `key_ops`, and algorithm policy.
+9. Validate the new JWKS before replacing cache; keep last-known-good solely within bounded stale policy.
+10. Pre-publish new keys before signing with them, and keep old keys until old tokens exit their acceptance window.
+11. Compromised keys require emergency invalidation/purge workflows; removing from JWKS does not purge verifier caches automatically.
+12. Monitor cache age, refreshes, unknown `kid`, endpoint errors, and revocation status in operations.
 
-### Tài liệu chuẩn tham khảo
+### Reference Standards
 
-- [RFC 7517 — JSON Web Key (JWK), mục 5](https://www.rfc-editor.org/rfc/rfc7517#section-5): định dạng JWK Set và thuộc tính khóa.
-- [RFC 7515 — JSON Web Signature (JWS), mục 4.1.4](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.4): JOSE header parameter `kid`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, validation, cache directives và HTTP cache behavior.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): lựa chọn thuật toán/khóa và xác minh JWT an toàn.
-- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): metadata issuer và `jwks_uri`.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): metadata authorization server và endpoint JWKS.
+- [RFC 7517 — JSON Web Key (JWK), Section 5](https://www.rfc-editor.org/rfc/rfc7517#section-5): JWK Set format and key properties.
+- [RFC 7515 — JSON Web Signature (JWS), Section 4.1.4](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.4): JOSE header parameter `kid`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, validation, cache directives, and HTTP cache behavior.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): algorithm/key selection and secure JWT verification.
+- [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html): issuer metadata and `jwks_uri`.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): authorization server metadata and JWKS endpoints.
 
-**Kết luận:** Cache JWKS cần cân bằng freshness, khả năng sẵn sàng và tốc độ xoay vòng khóa. Khi gặp `kid` chưa biết, verifier nên refresh có kiểm soát từ nguồn JWKS tin cậy, xác thực snapshot mới, giới hạn request lặp và từ chối nếu vẫn không có khóa phù hợp. Quy trình cache, overlap khóa cũ/mới và purge khẩn cấp phải được thiết kế cùng nhau để vừa xác minh ổn định vừa ngừng tin khóa đúng lúc.
+**Conclusion:** JWKS caching must balance freshness, availability, and key rotation speed. When encountering an unknown `kid`, verifiers should perform a controlled refresh from the trusted JWKS source, validate the new snapshot, limit repeated fetches, and reject if no matching key exists. Caching, old/new key overlap, and emergency cache purging must be designed together to ensure stable verification and timely untrusting of retired or compromised keys.

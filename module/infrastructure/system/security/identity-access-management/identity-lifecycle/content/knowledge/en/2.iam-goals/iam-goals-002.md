@@ -1,191 +1,191 @@
-# Đúng quyền trong IAM: cấp đúng phạm vi, duy trì quyền tối thiểu và thu hồi kịp thời
+# Right Access in IAM: Granting the Right Scope, Maintaining Least Privilege, and Revoking on Time
 
-Trong quản lý định danh và truy cập (Identity and Access Management – **IAM**), mục tiêu **“đúng quyền”** là bảo đảm mỗi chủ thể chỉ được thực hiện **những hành động thực sự cần thiết, trên những tài nguyên được phép, trong điều kiện được phê duyệt**. Chủ thể có thể là nhân viên, nhà thầu, đối tác hoặc một dịch vụ tự động. Danh tính đã xác minh và đăng nhập thành công chưa có nghĩa là chủ thể được phép đọc mọi hồ sơ hay thực hiện mọi thao tác.
+In Identity and Access Management (**IAM**), the **"right access"** goal ensures that every subject can perform only **the actions genuinely needed, on permitted resources, under approved conditions**. A subject may be an employee, contractor, partner, or automated service. A verified identity and successful login do not mean the subject is allowed to read every record or perform every operation.
 
-Mục tiêu này đặc biệt quan trọng trong **quản lý vòng đời danh tính (Identity Lifecycle)** theo mô hình **Joiner–Mover–Leaver (JML)**. Quyền truy cập được cấp khi gia nhập, điều chỉnh khi thay đổi vai trò và thu hồi khi rời tổ chức. Nếu chỉ cấp thêm quyền khi chuyển bộ phận mà không gỡ quyền cũ, hệ thống sẽ tích lũy **quyền truy cập tồn dư** (*privilege creep*), tạo điều kiện cho lạm dụng hoặc khai thác tài khoản bị chiếm đoạt.
+This goal is especially critical in **Identity Lifecycle Management** under the **Joiner–Mover–Leaver (JML)** model. Access is granted upon joining, adjusted upon role changes, and revoked upon departure. If permissions are only added during department transfers without removing old ones, the system accumulates **residual access** (*privilege creep*), creating opportunities for abuse or exploitation of compromised accounts.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt mục tiêu **đúng người**, **đúng quyền**, **đúng thời điểm** và hiểu mối liên hệ giữa chúng.
-- Phân biệt **xác thực** (*authentication*) với **ủy quyền** (*authorization*), cũng như quyền, vai trò và gói quyền (*entitlement*).
-- Mô hình hóa quyết định cấp quyền theo chủ thể, hành động, tài nguyên và ngữ cảnh.
-- So sánh **RBAC**, **ABAC** và cách kết hợp chúng để thực hiện nguyên tắc **đặc quyền tối thiểu** (*least privilege*).
-- Áp dụng các bước cấp, thay đổi, rà soát và thu hồi quyền trong vòng đời JML.
-- Nhận biết rủi ro quyền chồng chéo, tài khoản đặc quyền, tài khoản dịch vụ và các lỗ hổng kiểm tra quyền ở cấp tài nguyên.
-- Đề xuất bằng chứng kiểm toán, chỉ số vận hành và biện pháp khắc phục quyền truy cập tồn dư.
+- Distinguish the **right person**, **right access**, and **right time** goals and understand how they relate.
+- Differentiate **authentication** from **authorization**, as well as permissions, roles, and **entitlements**.
+- Model an access decision by subject, action, resource, and context.
+- Compare **RBAC** and **ABAC** and combine them to implement the principle of **least privilege**.
+- Apply granting, modifying, reviewing, and revoking steps across the JML lifecycle.
+- Recognize risks from overlapping permissions, privileged accounts, service accounts, and resource-level authorization gaps.
+- Propose audit evidence, operational metrics, and remediations for residual access.
 
-## 2. Đúng quyền là gì?
+## 2. What Is Right Access?
 
-Hãy xét hệ thống xử lý hóa đơn. Một nhân viên kế toán cần xem hóa đơn của phòng ban mình, trong khi trưởng phòng được duyệt một số hóa đơn dưới hạn mức. Cả hai có thể đăng nhập qua cùng một IdP, nhưng quyền thực tế khác nhau.
+Consider an invoice processing system. An accounting clerk needs to view invoices for their own department, whereas a department manager can approve certain invoices below a monetary limit. Both may sign in through the same IdP, yet their effective permissions differ.
 
-| Câu hỏi IAM | Nội dung kiểm soát | Minh họa |
+| IAM Question | Control Scope | Illustration |
 | --- | --- | --- |
-| **Đúng người?** | Chủ thể truy cập có phải danh tính hợp lệ? | Tài khoản gắn với đúng nhân viên, đã xác thực. |
-| **Đúng quyền?** | Chủ thể được thực hiện hành động nào trên tài nguyên nào? | Nhân viên được xem hóa đơn; chỉ người có thẩm quyền mới được duyệt. |
-| **Đúng thời điểm?** | Quyền có đang có hiệu lực không? | Quyền duyệt tạm thời hết hạn sau khi kết thúc đợt thay ca. |
+| **Right person?** | Is the accessing subject a valid identity? | Account bound to the right employee, authenticated. |
+| **Right access?** | What actions on what resources may the subject perform? | Clerk may view invoices; only authorized approvers may approve. |
+| **Right time?** | Is the permission currently in effect? | Temporary approval permission expires after a shift coverage period ends. |
 
-**Đúng quyền** không có nghĩa là cấp quyền thật ít bằng mọi giá. Cấp **thiếu quyền** có thể cản trở công việc; cấp **thừa quyền** gây rủi ro. Mục tiêu là **đủ quyền để hoàn thành nhiệm vụ hợp lệ, không có đặc quyền ngoài phạm vi cần thiết**.
+**Right access** does not mean granting as few permissions as possible at all costs. **Under-provisioning** blocks legitimate work; **over-provisioning** introduces risk. The objective is **sufficient access to complete authorized duties, with no privileges beyond the necessary scope**.
 
-Một quyết định quyền thường có dạng:
+An authorization decision typically takes the form:
 
-> Chủ thể S có được thực hiện hành động A trên tài nguyên R trong ngữ cảnh C hay không?
+> Is subject S allowed to perform action A on resource R in context C?
 
-Ví dụ: “Nhân viên Lan có được duyệt hóa đơn #INV-42 trị giá 80 triệu đồng của tenant A vào lúc này không?” Chính sách có thể yêu cầu đồng thời: Lan đang làm việc, thuộc tenant A, giữ vai trò duyệt hóa đơn, có hạn mức từ 80 triệu đồng trở lên và không phải người tạo chính hóa đơn đó.
+Example: "Is employee Lan allowed to approve invoice #INV-42 worth 80 million VND in tenant A right now?" Policy may simultaneously require: Lan is actively employed, belongs to tenant A, holds the invoice-approval role, has an approval limit of at least 80 million VND, and did not create that specific invoice.
 
-### Phân biệt thuật ngữ
+### Distinguishing Key Terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Permission** – quyền thao tác | Cho phép hành động cụ thể trên tài nguyên/phạm vi. | `invoice:read`, `invoice:approve`. |
-| **Role** – vai trò | Tập quyền được đóng gói để gán cho nhóm nhiệm vụ. | `FINANCE_VIEWER`, `FINANCE_APPROVER`. |
-| **Entitlement** – quyền lợi truy cập được cấp | Đơn vị quyền/nhóm/chức năng mà chủ thể được cấp trong một hệ thống. | Thành viên nhóm `erp.invoice.approvers`. |
-| **Policy** – chính sách | Quy tắc đánh giá khi nào một yêu cầu được phép. | Chỉ duyệt hóa đơn cùng tenant và không vượt hạn mức. |
-| **Scope** – phạm vi | Giới hạn đối tượng mà quyền áp dụng. | Chỉ hóa đơn phòng ban X hoặc môi trường staging. |
-| **Privilege** – đặc quyền | Khả năng thao tác nhạy cảm, thường có tác động lớn. | Quản trị người dùng, thay đổi cấu hình bảo mật. |
+| **Permission** | Allows a specific action on a resource/scope. | `invoice:read`, `invoice:approve`. |
+| **Role** | A bundle of permissions assigned to a job function. | `FINANCE_VIEWER`, `FINANCE_APPROVER`. |
+| **Entitlement** | A unit of access/group/capability granted to a subject in a system. | Membership in group `erp.invoice.approvers`. |
+| **Policy** | Rules evaluating when a request is allowed. | Approve only same-tenant invoices within the monetary limit. |
+| **Scope** | Boundaries of objects to which a permission applies. | Only department X invoices or staging environment. |
+| **Privilege** | Capability for sensitive operations, usually with high impact. | User administration, changing security configuration. |
 
-Tên và ý nghĩa entitlement có thể khác nhau giữa IdP, hệ thống SaaS, cơ sở dữ liệu và ứng dụng nội bộ. Do đó, việc một người thuộc nhóm tên `Admin` chưa đủ để suy ra các quyền thực tế; cần kiểm tra **cách ứng dụng đích ánh xạ nhóm vào quyền**.
+Entitlement names and semantics can differ across an IdP, SaaS apps, databases, and internal applications. Therefore, membership in a group named `Admin` is insufficient to infer actual permissions; you must check **how the target application maps groups to permissions**.
 
-## 3. Quyền được quyết định ở đâu trong kiến trúc IAM?
+## 3. Where Are Permissions Decided in an IAM Architecture?
 
-IAM kết nối nhiều hệ thống, nhưng mỗi thành phần có trách nhiệm khác nhau:
+IAM connects multiple systems, each with distinct responsibilities:
 
-- **Hệ thống nguồn nhân sự/đối tác (HRIS, contractor management):** cung cấp trạng thái nhân sự, bộ phận, quản lý, loại hợp đồng và các thuộc tính có thẩm quyền.
-- **IdP – Identity Provider:** quản lý danh tính, xác thực, nhóm và có thể phát hành các claim/role phục vụ ủy quyền.
-- **SSO:** giúp ứng dụng sử dụng kết quả xác thực từ IdP; không tự bảo đảm từng thao tác trên dữ liệu đều hợp lệ.
-- **SCIM/provisioning:** đồng bộ tài khoản, thuộc tính và thành viên nhóm nếu ứng dụng hỗ trợ; không mặc nhiên thực thi toàn bộ chính sách quyền chi tiết.
-- **Ứng dụng hoặc dịch vụ API:** kiểm tra quyền **tại điểm thao tác**, sử dụng tài nguyên thực tế, quy tắc nghiệp vụ và ngữ cảnh đáng tin cậy.
-- **Hệ thống kiểm toán/IGA/PAM (nếu có):** quản lý quy trình yêu cầu, phê duyệt, rà soát, cấp quyền đặc quyền và truy vết.
+- **HR / partner source system (HRIS, contractor management):** supplies employment status, department, manager, contract type, and authoritative attributes.
+- **IdP – Identity Provider:** manages identities, authentication, groups, and may issue claims/roles for authorization.
+- **SSO:** lets applications consume authentication outcomes from the IdP; does not by itself validate every operation on data.
+- **SCIM / provisioning:** syncs accounts, attributes, and group memberships where supported by the application; does not automatically enforce all fine-grained authorization policies.
+- **Application or API service:** checks permissions **at the point of operation**, using real resource state, business rules, and trusted context.
+- **Audit / IGA / PAM systems (if present):** manage request workflows, approvals, reviews, privileged access elevation, and traceability.
 
 ```mermaid
 flowchart LR
-    HR[HRIS / nguồn đối tác] -->|Vai trò và trạng thái| JML[Điều phối JML]
-    JML -->|Cấp/gỡ nhóm, tài khoản| IDP[IdP]
-    IDP -->|SSO, token xác thực| APP[Ứng dụng / API]
-    JML -->|SCIM hoặc API| APP
-    APP -->|Yêu cầu trên tài nguyên| PEP[Điểm thực thi quyền]
-    PEP -->|Chủ thể, hành động, tài nguyên, ngữ cảnh| PDP[Động cơ chính sách]
+    HR[HRIS / partner source] -->|Roles and status| JML[JML Orchestrator]
+    JML -->|Provision/remove groups, accounts| IDP[IdP]
+    IDP -->|SSO, auth tokens| APP[Application / API]
+    JML -->|SCIM or API| APP
+    APP -->|Resource request| PEP[Policy Enforcement Point]
+    PEP -->|Subject, action, resource, context| PDP[Policy Decision Point]
     PDP -->|ALLOW / DENY| PEP
-    PEP -->|Quyết định và kết quả| AUDIT[Audit log]
+    PEP -->|Decision and outcome| AUDIT[Audit log]
     JML --> AUDIT
 ```
 
-Trong mô hình chính sách, **PEP** (*Policy Enforcement Point*) là nơi chặn hoặc cho phép thao tác; **PDP** (*Policy Decision Point*) là nơi đánh giá chính sách. Đây là cách phân chia trách nhiệm về mặt kiến trúc: chúng có thể cùng nằm trong một ứng dụng, không nhất thiết là hai dịch vụ độc lập.
+In policy architecture, the **PEP** (*Policy Enforcement Point*) intercepts and enforces whether an action proceeds; the **PDP** (*Policy Decision Point*) evaluates policies. This is a logical separation of responsibilities: both can reside inside the same application rather than being two separate services.
 
-**Quy tắc quan trọng:** kiểm tra quyền phải diễn ra ở backend hoặc tại một điểm thực thi đáng tin cậy. Ẩn nút “Duyệt” trên giao diện không ngăn người dùng gửi trực tiếp yêu cầu HTTP tới API duyệt.
+**Crucial rule:** authorization checks must happen on the backend or at a trusted enforcement point. Hiding an "Approve" button in the UI does not prevent a user from sending a direct HTTP request to the approval API.
 
-## 4. Ba nguyên tắc cốt lõi để cấp đúng quyền
+## 4. Three Core Principles for Granting Right Access
 
-### 4.1. Least privilege – đặc quyền tối thiểu
+### 4.1. Least Privilege
 
-Mỗi người hoặc workload chỉ có những quyền cần cho công việc cụ thể. Chẳng hạn, tác vụ xuất báo cáo cần quyền **đọc dữ liệu phục vụ báo cáo**, không cần quyền xóa toàn bộ bảng hoặc sửa chính sách cấp quyền.
+Every human or workload holds only the permissions required for its specific job. For example, a reporting export job needs **read access to reporting data**, not permission to drop entire tables or modify authorization policies.
 
-Khi định nghĩa quyền, cần xét ít nhất:
+When defining permissions, consider at least:
 
-1. **Hành động:** đọc, tạo, sửa, xóa, duyệt, xuất dữ liệu, quản trị.
-2. **Tài nguyên:** hóa đơn, hồ sơ khách hàng, repository, namespace, bucket.
-3. **Phạm vi:** dự án, tenant, phòng ban, môi trường, tập bản ghi.
-4. **Thời hạn:** quyền thường xuyên hay theo yêu cầu có thời hạn.
-5. **Điều kiện:** trạng thái nhân sự, phê duyệt, mức nhạy cảm, giới hạn số tiền, separation of duties.
+1. **Action:** read, create, update, delete, approve, export, administer.
+2. **Resource:** invoices, customer records, repositories, namespaces, buckets.
+3. **Scope:** project, tenant, department, environment, record subset.
+4. **Duration:** standing baseline access vs. time-bounded on-demand access.
+5. **Conditions:** employment status, approval, sensitivity level, monetary limit, separation of duties.
 
-Least privilege khác với “mọi người phải xin quyền từng phút”. Quyền nền thường xuyên có thể được xác định qua role chuẩn; quyền hiếm gặp hoặc nhạy cảm nên yêu cầu phê duyệt và hết hạn tự động.
+Least privilege does not mean "everyone must request permission every minute." Routine baseline access can be modeled through standard roles; rare or sensitive privileges should require approval and automatic expiration.
 
-### 4.2. Default deny – không có quyền rõ ràng thì từ chối
+### 4.2. Default Deny
 
-Khi chính sách không xác định được chủ thể, tài nguyên, hành động hoặc ngữ cảnh, lựa chọn an toàn là **không cho phép**. Ví dụ, yêu cầu đọc hóa đơn thiếu tenant hợp lệ không được tự động mở rộng sang tất cả tenant.
+When policy cannot positively identify the subject, resource, action, or context, the safe default is **deny**. For example, an invoice read request missing a valid tenant must not fall back to allowing access across all tenants.
 
-Đối với hệ thống kết hợp nhiều rule, phải định nghĩa rõ thứ tự ưu tiên và cách giải quyết xung đột (*deny overrides*, *permit overrides* hoặc mô hình khác). Không nên giả định mọi nền tảng IAM đều có cùng một quy tắc ưu tiên.
+For systems combining multiple rules, explicitly define precedence and conflict resolution (*deny overrides*, *permit overrides*, or another model). Never assume all IAM platforms share the same precedence rules.
 
-### 4.3. Separation of duties – phân tách nhiệm vụ
+### 4.3. Separation of Duties
 
-Một người không nên độc lập thực hiện toàn bộ chuỗi hành động dễ bị lạm dụng. Ví dụ: người tạo nhà cung cấp mới không đồng thời là người duy nhất phê duyệt thanh toán cho nhà cung cấp đó.
+No single person should independently execute an entire abuse-prone workflow. For instance, the person who creates a new vendor must not also be the sole approver of payments to that vendor.
 
-Có hai hình thức phổ biến:
+Two common forms exist:
 
-- **Phân tách tĩnh:** không cho một chủ thể đồng thời giữ hai role xung đột, như `PAYMENT_CREATOR` và `PAYMENT_AUDITOR` trong phạm vi đã định.
-- **Phân tách động:** một người có thể giữ các role liên quan nhưng không được phê duyệt **chính giao dịch do mình tạo**.
+- **Static separation of duties:** prohibits one subject from holding two conflicting roles simultaneously, such as `PAYMENT_CREATOR` and `PAYMENT_AUDITOR` within a defined scope.
+- **Dynamic separation of duties:** a person may hold related roles, but cannot approve **the specific transaction they created**.
 
-Phân tách nhiệm vụ cần được kiểm tra ở điểm quyết định, không chỉ trong màn hình phân công role.
+Separation of duties must be enforced at the decision point, not merely in the role-assignment UI.
 
-## 5. RBAC: quản lý quyền dựa trên vai trò
+## 5. RBAC: Role-Based Access Control
 
-**Role-Based Access Control (RBAC)** gắn các permission với role rồi gán role cho chủ thể. Thay vì cấp từng permission cho từng nhân viên, tổ chức cấp một hoặc một số role theo nhiệm vụ.
+**Role-Based Access Control (RBAC)** bundles permissions into roles and assigns roles to subjects. Instead of granting individual permissions per employee, the organization assigns one or more roles aligned with job duties.
 
-Ví dụ:
+Example:
 
-| Role | Quyền | Đối tượng điển hình |
+| Role | Permissions | Typical Assignee |
 | --- | --- | --- |
-| `FINANCE_READER` | Xem danh sách và chi tiết hóa đơn hợp lệ. | Nhân viên hỗ trợ tài chính. |
-| `FINANCE_EDITOR` | Xem, tạo và chỉnh sửa hóa đơn nháp. | Nhân viên nhập liệu. |
-| `FINANCE_APPROVER` | Xem và gửi yêu cầu duyệt hóa đơn. | Người được phân công phê duyệt. |
-| `IAM_ADMIN` | Quản trị danh tính và chính sách theo phạm vi. | Nhân sự vận hành IAM có thẩm quyền. |
+| `FINANCE_READER` | View lists and details of authorized invoices. | Finance support staff. |
+| `FINANCE_EDITOR` | View, create, and edit draft invoices. | Data entry staff. |
+| `FINANCE_APPROVER` | View and submit invoice approval actions. | Designated approvers. |
+| `IAM_ADMIN` | Administer identities and policies within scope. | Authorized IAM operations staff. |
 
-Role `FINANCE_APPROVER` **không tự động cho phép duyệt mọi hóa đơn**. Ứng dụng vẫn phải kiểm tra tenant, hạn mức, chủ sở hữu và điều kiện phân tách nhiệm vụ.
+Holding `FINANCE_APPROVER` **does not automatically permit approving every invoice**. The application must still verify tenant, approval limit, ownership, and separation-of-duties rules.
 
-#### Cách thiết kế RBAC có kiểm soát
+#### Controlled RBAC Design Practices
 
-- **Thiết kế theo trách nhiệm công việc:** tránh role kiểu “toàn quyền cho phòng ban”.
-- **Hạn chế gán quyền trực tiếp vào từng cá nhân:** dùng role/nhóm có owner để dễ rà soát, nhưng vẫn ghi nhận ngoại lệ khi bắt buộc.
-- **Mô tả rõ phạm vi role:** role `PROJECT_ADMIN` ở dự án A không tương đương quản trị viên toàn hệ thống.
-- **Quản lý vòng đời role:** xác định ai có quyền phê duyệt, ai sở hữu role, khi nào cần rà soát và cách ngừng sử dụng.
-- **Phát hiện role explosion:** không tạo role mới cho mọi tổ hợp bộ phận, vùng, dự án, sản phẩm nếu các điều kiện có thể được biểu diễn bằng thuộc tính.
+- **Design around job responsibilities:** avoid blanket roles like "full department access."
+- **Limit direct per-user permission grants:** use owner-backed roles/groups for easier review, while documenting exceptions when unavoidable.
+- **Define role scope explicitly:** `PROJECT_ADMIN` in project A is not equivalent to global system administrator.
+- **Manage role lifecycle:** define who can approve changes, who owns the role, review cadence, and retirement criteria.
+- **Watch for role explosion:** do not create a new role for every combination of department, region, project, and product when attributes can express those constraints.
 
-Một lỗi thường gặp là gán role nhóm “quản trị” để nhanh chóng giải quyết yêu cầu thiếu quyền. Đây có thể là cách mở rộng đặc quyền vô tình và tồn tại lâu sau khi sự cố đã kết thúc.
+A frequent mistake is assigning an "admin" group to quickly resolve a missing-permission ticket. This leads to accidental privilege escalation that persists long after the incident ends.
 
-## 6. ABAC: quản lý quyền dựa trên thuộc tính
+## 6. ABAC: Attribute-Based Access Control
 
-**Attribute-Based Access Control (ABAC)** đánh giá các thuộc tính của chủ thể, tài nguyên, hành động và môi trường thay vì chỉ xem tên role.
+**Attribute-Based Access Control (ABAC)** evaluates attributes of the subject, resource, action, and environment rather than relying solely on role names.
 
-| Loại thuộc tính | Ví dụ | Nguồn đáng tin |
+| Attribute Category | Examples | Trusted Source |
 | --- | --- | --- |
-| Chủ thể | `department`, `employmentStatus`, `tenantId`, `clearanceLevel`. | HRIS, IdP hoặc kho thuộc tính có kiểm soát. |
-| Tài nguyên | `ownerId`, `tenantId`, `classification`, `amount`. | Cơ sở dữ liệu nghiệp vụ đáng tin cậy. |
-| Hành động | `read`, `edit`, `approve`, `delete`. | API/router và mô hình permission. |
-| Môi trường | Thời gian, trạng thái phiên, yêu cầu xác thực tăng cường. | Hạ tầng xác thực/chính sách đã xác minh. |
+| Subject | `department`, `employmentStatus`, `tenantId`, `clearanceLevel`. | HRIS, IdP, or controlled attribute store. |
+| Resource | `ownerId`, `tenantId`, `classification`, `amount`. | Authoritative business database. |
+| Action | `read`, `edit`, `approve`, `delete`. | API/router and permission model. |
+| Environment | Time, session state, step-up authentication status. | Verified authentication/policy infrastructure. |
 
-Ví dụ chính sách đọc tài liệu mật:
+Example policy for reading confidential documents:
 
 ```text
-ALLOW khi:
+ALLOW when:
     subject.status == ACTIVE
     AND subject.tenantId == document.tenantId
     AND subject.department == document.owningDepartment
     AND subject.clearanceLevel >= document.classificationLevel
     AND action == "read"
-    AND session.authenticationAssurance đáp ứng mức yêu cầu
+    AND session.authenticationAssurance meets required level
 
-Ngược lại: DENY
+Otherwise: DENY
 ```
 
-Đây là mô tả chính sách, không phải mã thực thi chuẩn. Thứ tự mức phân loại phải được định nghĩa trong hệ thống; không được so sánh tùy tiện hai chuỗi ký tự như `CONFIDENTIAL` và `PUBLIC`.
+This is a policy specification, not standard executable code. Classification ordering must be explicitly defined in the system; never perform arbitrary lexicographical comparisons on strings like `CONFIDENTIAL` and `PUBLIC`.
 
-**Ưu điểm của ABAC** là biểu diễn điều kiện chi tiết, giảm số lượng role. **Thách thức** là quản trị nguồn thuộc tính, tính mới của dữ liệu, độ phức tạp chính sách và khả năng giải thích vì sao một yêu cầu bị từ chối. Nếu thuộc tính `department` có thể do người dùng tự sửa, ABAC không còn đáng tin cậy.
+**Strengths of ABAC** include fine-grained condition expression and reduced role sprawl. **Challenges** include governing attribute sources, data freshness, policy complexity, and explaining why a request was denied. If a user can self-edit their `department` attribute, ABAC ceases to be trustworthy.
 
-### Kết hợp RBAC + ABAC
+### Combining RBAC + ABAC
 
-Trong thực tế, có thể dùng:
+In practice, systems often combine:
 
-- **RBAC** để kiểm tra một người có năng lực nghiệp vụ cơ bản, như quyền duyệt hóa đơn.
-- **ABAC** để giới hạn hóa đơn thuộc tenant nào, trị giá bao nhiêu, trạng thái ra sao.
-- **Quan hệ nghiệp vụ** (*relationship-based checks*) khi cần xác định người đó có phải người quản lý dự án hoặc được chỉ định xử lý bản ghi hay không.
+- **RBAC** to check whether someone holds a baseline business capability, such as invoice approval.
+- **ABAC** to constrain which tenant's invoices, what monetary limits, and what document states apply.
+- **Relationship-based checks** when determining whether someone is the project manager or assigned handler for a record.
 
-Sự kết hợp này cho phép cấp role quản lý tương đối ổn định, đồng thời bảo vệ tài nguyên ở mức chi tiết.
+This combination allows relatively stable job roles while protecting resources at fine granularity.
 
-## 7. Kiểm tra quyền ở cấp API và từng tài nguyên
+## 7. Authorization Checks at API and Resource Levels
 
-Một ứng dụng có thể phân quyền đúng cho API “xem hóa đơn”, nhưng vẫn để lộ dữ liệu nếu không kiểm tra hóa đơn **cụ thể** nào thuộc quyền truy cập của người dùng. Đây là dạng lỗi phổ biến liên quan đến **Broken Object Level Authorization (BOLA)** hoặc **Insecure Direct Object Reference (IDOR)**.
+An application may properly gate the "view invoice" API by role, yet still leak data if it fails to check which **specific** invoices belong to the caller's scope. This is the classic **Broken Object Level Authorization (BOLA)** or **Insecure Direct Object Reference (IDOR)** vulnerability.
 
-Ví dụ, người dùng tenant A gọi:
+For example, a tenant A user calls:
 
 ```http
 GET /api/invoices/INV-TENANT-B-77
 Authorization: Bearer <access-token>
 ```
 
-Nếu backend chỉ kiểm tra token hợp lệ và role `FINANCE_READER`, người dùng có thể đọc hóa đơn tenant B. Việc ID khó đoán cũng không thay thế kiểm tra quyền.
+If the backend only verifies a valid token and the `FINANCE_READER` role, the user can read tenant B's invoice. Hard-to-guess IDs do not substitute for authorization checks.
 
-Một luồng triển khai an toàn ở mức khái niệm:
+A conceptual secure implementation flow:
 
 ```text
 function approveInvoice(token, invoiceId):
@@ -213,254 +213,254 @@ function approveInvoice(token, invoiceId):
     audit(actor.id, "invoice:approve", invoice.id, "SUCCEEDED")
 ```
 
-**Các lưu ý để hiện thực hóa đúng:**
+**Implementation requirements:**
 
-- `actor` được tải từ định danh đã xác thực và nguồn thuộc tính đáng tin; **không nhận role, tenant, hạn mức từ request body** nếu client có thể tự sửa.
-- Xác minh token cần kiểm tra chữ ký, issuer, audience, thời hạn và các ràng buộc phù hợp với giao thức.
-- Quyền ở cấp endpoint **và** ở cấp đối tượng đều phải được kiểm tra.
-- Khi dữ liệu hoặc trạng thái có thể thay đổi đồng thời, xác thực điều kiện và cập nhật cần nhất quán trong transaction hoặc cơ chế tương đương để ngăn *time-of-check/time-of-use*.
-- API cần áp dụng chính sách quyền tương ứng cho cả thao tác **liệt kê, xem, sửa, xuất hàng loạt**, không chỉ thao tác duyệt.
-- Kết quả lỗi nên hạn chế rò rỉ sự tồn tại của tài nguyên bên ngoài phạm vi; chiến lược trả lỗi có thể phụ thuộc chính sách sản phẩm.
-- Việc kiểm tra quyền tại server còn quan trọng khi client gửi một job chạy nền: worker thực thi job phải mang ngữ cảnh được cấp phép và được kiểm tra phù hợp.
+- `actor` is loaded from the verified identity and trusted attribute sources; **never accept roles, tenant, or approval limits from the request body** if the client can alter them.
+- Token verification must validate signature, issuer, audience, expiration, and protocol-specific bindings.
+- Both endpoint-level **and** object-level permissions must be checked.
+- Where data or state can change concurrently, condition checks and updates must be atomic within a transaction or equivalent mechanism to prevent *time-of-check/time-of-use* races.
+- APIs must enforce equivalent authorization policies on **list, view, edit, and bulk export** endpoints—not only approval actions.
+- Error responses should avoid leaking the existence of out-of-scope resources; error-return strategy may depend on product policy.
+- Server-side authorization also matters when a client submits a background job: the executing worker must carry an authorized context and perform proper checks.
 
-## 8. Quyền thay đổi như thế nào trong Joiner–Mover–Leaver?
+## 8. How Do Permissions Change Across Joiner–Mover–Leaver?
 
-### 8.1. Joiner: cấp quyền ban đầu theo vai trò
+### 8.1. Joiner: Granting Initial Role-Based Access
 
-Khi người mới gia nhập, mục tiêu là tạo một **tập quyền mặc định có căn cứ**. Quá trình thường gồm:
+When someone joins, the goal is to establish a **justified baseline permission set**. The workflow typically includes:
 
-1. Nhận sự kiện gia nhập từ nguồn có thẩm quyền, đã xác minh danh tính.
-2. Xác định nhóm đối tượng: nhân viên, nhà thầu, thực tập sinh, đối tác, workload.
-3. Ánh xạ nhiệm vụ và thuộc tính vào role/entitlement cơ bản đã được phê duyệt.
-4. Chỉ cấp quyền nhạy cảm sau khi có kiểm soát bổ sung: owner tài nguyên, người quản lý, đào tạo bắt buộc hoặc phê duyệt nghiệp vụ nếu quy định.
-5. Đồng bộ tài khoản/nhóm tới ứng dụng qua SCIM hoặc API; xác nhận quyền thực tế tại hệ thống đích.
-6. Ghi log nguồn yêu cầu, chính sách, người phê duyệt, thời điểm cấp và thời hạn của quyền.
+1. Receive a joiner event from the authoritative source after identity proofing.
+2. Determine the subject category: employee, contractor, intern, partner, or workload.
+3. Map job duties and attributes to approved baseline roles/entitlements.
+4. Grant sensitive permissions only after additional controls: resource owner, manager, mandatory training, or business approval as required.
+5. Sync accounts/groups to applications via SCIM or APIs; verify actual permissions in target systems.
+6. Log the request source, policy, approver, grant timestamp, and expiration.
 
-Ví dụ, người mới thuộc đội hỗ trợ chỉ cần quyền đọc ticket được giao và phản hồi khách hàng. Quyền xuất toàn bộ dữ liệu khách hàng hoặc thay đổi hệ thống thanh toán nên là yêu cầu riêng với lý do cụ thể.
+For instance, a new support agent only needs permission to read assigned tickets and reply to customers. Exporting all customer data or modifying billing systems should require a separate request with explicit justification.
 
-### 8.2. Mover: thay quyền khi đổi vai trò
+### 8.2. Mover: Transitioning Permissions on Role Change
 
-**Mover là giai đoạn dễ xảy ra quyền tồn dư.** Ví dụ, Nam chuyển từ bộ phận hỗ trợ sang đội vận hành. Nếu IAM chỉ thêm role `OPERATIONS_OPERATOR` mà vẫn giữ `SUPPORT_EXPORT_ALL`, Nam có quyền kết hợp mà cả hai công việc riêng lẻ đều không cần.
+**Mover is the stage most prone to privilege creep.** Suppose Nam transfers from customer support to operations. If IAM simply adds `OPERATIONS_OPERATOR` while leaving `SUPPORT_EXPORT_ALL` intact, Nam gains a combined privilege set neither role individually requires.
 
-Một quy trình Mover đầy đủ nên:
+A complete Mover workflow should:
 
-1. Nhận sự kiện vai trò, đơn vị, người quản lý hoặc loại hợp đồng thay đổi.
-2. Xác định **quyền cần có sau thay đổi** theo role, thuộc tính và phê duyệt còn hiệu lực.
-3. So sánh với **quyền hiệu lực hiện tại** trên IdP và các ứng dụng.
-4. Thu hồi quyền không còn cần thiết; cập nhật nhóm, scope, credential và quyền trong ứng dụng.
-5. Cấp quyền mới theo chính sách, xử lý ngoại lệ có thời hạn nếu bàn giao công việc.
-6. Đối soát hậu điều kiện và lưu bằng chứng rằng quyền cũ đã được gỡ.
+1. Consume the role, unit, manager, or contract-type change event.
+2. Compute **desired permissions after the change** from roles, attributes, and active approvals.
+3. Compare against **current effective permissions** across the IdP and applications.
+4. Revoke permissions no longer needed; update groups, scopes, credentials, and in-app permissions.
+5. Grant new permissions per policy, handling time-bounded exceptions if a handover period is needed.
+6. Reconcile post-conditions and store evidence that old permissions were removed.
 
-Có trường hợp cần **thời gian chuyển giao** hợp lệ. Khi đó, quyền cũ có thể được giữ tạm thời nếu có owner phê duyệt, giới hạn phạm vi và mốc tự hết hạn. Không nên xem ngoại lệ tạm là quyền thường xuyên.
+Legitimate **handover windows** sometimes occur. Old access may be retained temporarily with owner approval, narrowed scope, and automatic expiration. Temporary exceptions must never become standing permissions.
 
-### 8.3. Leaver: thu hồi toàn bộ quyền liên quan
+### 8.3. Leaver: Revoking All Related Access
 
-Khi chấm dứt quan hệ, cần ngừng mọi quyền truy cập không còn hợp lệ; phạm vi bao gồm **role, group, entitlement, tài khoản ứng dụng, quyền cục bộ, phiên, token và khóa cá nhân**.
+When a relationship terminates, all invalid access must cease; scope includes **roles, groups, entitlements, application accounts, local permissions, sessions, tokens, and personal keys**.
 
-| Lớp truy cập | Hành động cần kiểm tra khi Leaver |
+| Access Layer | Action to Verify on Leaver |
 | --- | --- |
-| IdP và SSO | Vô hiệu hóa đăng nhập, xử lý phiên và token theo tính năng hỗ trợ. |
-| SaaS / ứng dụng nội bộ | Deprovision qua SCIM/API và xác nhận trạng thái tại ứng dụng đích. |
-| Nhóm/role/ACL | Gỡ thành viên nhóm, quyền trực tiếp và quyền được thừa kế. |
-| Đặc quyền | Thu hồi quyền quản trị, vai trò khẩn cấp hoặc quyền truy cập tạm. |
-| Credential ngoài SSO | Thu hồi PAT, API key cá nhân, khóa SSH, thông tin xác thực cục bộ khi thuộc phạm vi. |
-| Tài nguyên được sở hữu | Chuyển giao ownership, dữ liệu và trách nhiệm theo quy trình được phê duyệt. |
+| IdP and SSO | Disable login, revoke sessions and tokens as supported. |
+| SaaS / internal apps | Deprovision via SCIM/API and confirm state in target applications. |
+| Groups / roles / ACLs | Remove group memberships, direct grants, and inherited permissions. |
+| Privileges | Revoke admin rights, emergency roles, or temporary access. |
+| Non-SSO credentials | Revoke PATs, personal API keys, SSH keys, and local credentials in scope. |
+| Owned resources | Transfer ownership, data, and responsibilities via approved workflows. |
 
-**Phân biệt rõ:** một tài khoản bị khóa trong IdP không chứng minh các quyền trong từng hệ thống đích đã mất hiệu lực. Ví dụ, một Personal Access Token đã được tạo độc lập có thể tiếp tục hoạt động cho đến khi bị thu hồi theo cơ chế ứng dụng.
+**Clear distinction:** a disabled account in the IdP does not prove permissions in every target system have lost effect. For example, an independently created Personal Access Token may remain usable until explicitly revoked via the application's mechanism.
 
-## 9. Quyền thực tế có thể rộng hơn quyền ghi trong một danh sách
+## 9. Effective Permissions Can Exceed What One List Shows
 
-Khi tính **effective permissions** (tập quyền thực sự có hiệu lực), phải xem tất cả đường cấp quyền:
+When calculating **effective permissions**, every grant path must be accounted for:
 
 ```mermaid
 flowchart TD
-    U[Chủ thể] --> D[Quyền gán trực tiếp]
-    U --> G[Nhóm IdP / ứng dụng]
-    G --> N[Nhóm lồng nhau hoặc role kế thừa]
-    U --> T[Entitlement tạm thời]
-    D --> E[Quyền hiệu lực]
+    U[Subject] --> D[Direct grants]
+    U --> G[IdP / application groups]
+    G --> N[Nested groups or inherited roles]
+    U --> T[Temporary entitlements]
+    D --> E[Effective permissions]
     N --> E
     T --> E
-    E --> C[Áp điều kiện tài nguyên và chính sách DENY]
-    C --> A[Quyết định truy cập thực tế]
+    E --> C[Apply resource conditions and DENY policies]
+    C --> A[Actual access decision]
 ```
 
-Đây là sơ đồ khái niệm: không phải mọi hệ thống đều hỗ trợ nhóm lồng nhau hoặc cùng cách xử lý DENY. Một số ứng dụng lưu role cục bộ độc lập với IdP; một số sử dụng claim trong access token và chưa cập nhật ngay khi nhóm bị gỡ. Cần hiểu **độ trễ đồng bộ, thời hạn token và cơ chế làm mới thông tin quyền** của từng hệ thống.
+This is a conceptual diagram: not every system supports nested groups or identical DENY precedence. Some apps store local roles independently of the IdP; others rely on claims inside access tokens that do not update immediately upon group removal. Understand **sync latency, token lifetimes, and permission refresh mechanics** per system.
 
-### Ví dụ về quyền cấp gián tiếp
+### Example of Indirectly Granted Permissions
 
-Hương thuộc nhóm `team-product`. Nhóm này được gán role `project-editor`; role lại có quyền sửa cấu hình của project X. Nếu chỉ rà soát các quyền **gán trực tiếp** cho Hương, người kiểm toán có thể kết luận sai rằng Hương không có quyền sửa cấu hình.
+Huong belongs to group `team-product`. That group holds role `project-editor`, which grants edit access to project X settings. Reviewing only **directly assigned** permissions on Huong would lead an auditor to wrongly conclude Huong cannot modify project settings.
 
-Vì vậy, một quy trình rà soát quyền tốt cần thể hiện **đường dẫn dẫn tới quyền hiệu lực**: chủ thể → nhóm → role → permission → phạm vi tài nguyên. Mỗi mắt xích nên có owner và căn cứ phê duyệt.
+Consequently, a sound access review must expose the **lineage to effective permissions**: subject → group → role → permission → resource scope. Each link should have an owner and approval basis.
 
-## 10. Quyền đặc quyền, quyền tạm thời và tài khoản dịch vụ
+## 10. Privileged, Temporary, and Service Account Access
 
-### 10.1. Privileged Access Management và JIT
+### 10.1. Privileged Access Management and JIT
 
-Tài khoản quản trị hạ tầng, cơ sở dữ liệu hoặc IAM thường có tác động lớn. Có thể kết hợp:
+Infrastructure, database, or IAM admin accounts carry high blast radius. Controls can combine:
 
-- **JIT (Just-in-Time):** chỉ cấp đặc quyền khi có yêu cầu hợp lệ, sau đó tự hết hạn.
-- **JEA (Just Enough Access):** giới hạn quyền trong phiên làm việc theo tác vụ.
-- **MFA/xác thực tăng cường:** xác minh thêm trước thao tác nhạy cảm.
-- **Phê duyệt và ghi nhận:** lưu mục đích, người phê duyệt, tài nguyên, thời gian và kết quả.
-- **Break-glass:** cơ chế khẩn cấp với giới hạn, cảnh báo và hậu kiểm, có quy trình thu hồi.
+- **JIT (Just-in-Time):** grant privileges only on valid request, expiring automatically afterward.
+- **JEA (Just Enough Access):** restrict session capabilities to the specific task.
+- **MFA / step-up authentication:** additional verification before sensitive operations.
+- **Approval and recording:** capture purpose, approver, resource, timing, and outcome.
+- **Break-glass:** emergency mechanism with tight constraints, alerts, post-audit, and revocation process.
 
-Không có một mô hình áp dụng cho mọi tổ chức. Quyền JIT chỉ an toàn khi thời điểm hết hạn được thực thi thật và khi hệ thống xử lý được phiên/credential đã phát hành.
+No single model fits every organization. JIT is only secure when expiration is genuinely enforced and active sessions/credentials are handled accordingly.
 
-### 10.2. Service account và workload identity
+### 10.2. Service Accounts and Workload Identities
 
-Dịch vụ tự động cũng cần **đúng quyền**. Một job sao lưu có thể cần quyền đọc nguồn và ghi vào kho sao lưu; nó không cần quyền quản trị IAM hoặc xóa mọi workload trong cluster.
+Automated services also require **right access**. A backup job may need read access to sources and write access to the backup repository; it does not need IAM admin rights or permission to delete all cluster workloads.
 
-Với mỗi danh tính phi con người, nên có:
+Each non-human identity should have:
 
-- **Owner chịu trách nhiệm** và mục đích sử dụng được ghi nhận.
-- **Phạm vi chính xác**: môi trường, workload, tài nguyên, permission.
-- **Cơ chế xác thực phù hợp**: ưu tiên credential ngắn hạn hoặc federation/workload identity nếu hạ tầng hỗ trợ.
-- **Tách biệt môi trường**: tránh dùng cùng credential có quyền sản xuất trong môi trường phát triển.
-- **Quy trình thay đổi/thu hồi** khi dịch vụ ngừng hoạt động, thay owner hoặc phát hiện lộ bí mật.
+- **An accountable owner** and documented business purpose.
+- **Precise scope**: environment, workload, resources, permissions.
+- **Appropriate authentication**: prefer short-lived credentials or federation/workload identity where infrastructure supports it.
+- **Environment isolation**: avoid using production-privileged credentials in development environments.
+- **Change/revocation procedures** when the service retires, changes owner, or experiences a secret leak.
 
-Một anti-pattern là chia sẻ một API key có quyền quản trị giữa nhiều microservice. Khi key bị lộ, khó biết dịch vụ nào gây ra yêu cầu và khó thu hồi mà không làm gián đoạn toàn bộ hệ thống.
+Sharing one admin-level API key across multiple microservices is an anti-pattern. If leaked, tracing which service sent a request and revoking the key without disrupting the whole platform becomes difficult.
 
-### 10.3. Service account không đồng nghĩa tài khoản người dùng
+### 10.3. Service Accounts Are Not User Accounts
 
-Với tài khoản người dùng, role thường xuất phát từ quan hệ nhân sự. Với service account, entitlement phải xuất phát từ **nhiệm vụ workload**, owner, hệ thống triển khai và chính sách vận hành. Không nên tự gán role nhân viên hoặc dùng tài khoản cá nhân để chạy job lâu dài.
+For human accounts, roles typically stem from HR relationships. For service accounts, entitlements must stem from **workload duties**, owner, deployment target, and operational policy. Never assign employee roles or use personal accounts to run long-lived jobs.
 
-## 11. Quy trình quản trị quyền từ yêu cầu đến kiểm toán
+## 11. End-to-End Access Governance from Request to Audit
 
-Một hệ thống IAM tốt cần có vòng kiểm soát khép kín:
+A sound IAM system operates a closed-loop control cycle:
 
 ```mermaid
 flowchart LR
-    R[Người dùng / hệ thống yêu cầu quyền] --> V[Kiểm tra chính sách và xung đột SoD]
-    V --> P[Phê duyệt theo rủi ro]
-    P --> G[Cấp entitlement / role]
-    G --> C[Xác nhận quyền tại ứng dụng đích]
-    C --> A[Kiểm toán và rà soát định kỳ]
-    A -->|Không còn cần / hết hạn| X[Thu hồi]
-    A -->|Còn hợp lệ| C
+    R[User / system requests access] --> V[Check policy and SoD conflicts]
+    V --> P[Risk-based approval]
+    P --> G[Provision entitlement / role]
+    G --> C[Verify permissions in target app]
+    C --> A[Periodic audit and access review]
+    A -->|No longer needed / expired| X[Revoke]
+    A -->|Still valid| C
 ```
 
-Các mắt xích cần được thiết kế rõ:
+Each link must be clearly designed:
 
-**Yêu cầu quyền.** Nêu chủ thể, tài nguyên, hành động, lý do công việc, phạm vi, thời hạn và ticket/căn cứ.
+**Access request.** Specify subject, resource, action, business justification, scope, duration, and ticket/reference.
 
-**Phê duyệt.** Chọn người có thẩm quyền phù hợp với rủi ro: người quản lý, data owner, resource owner hoặc nhóm quản trị đặc quyền. Không coi việc gửi yêu cầu là đồng nghĩa đã được phê duyệt.
+**Approval.** Route to an authority aligned with risk: manager, data owner, resource owner, or privileged access team. Submitting a request does not equate to approval.
 
-**Cấp quyền.** Áp dụng theo nhóm/role/policy, lưu quyết định; nếu ứng dụng đích không hỗ trợ tự động, cần có tác vụ thủ công được theo dõi.
+**Provisioning.** Apply via group/role/policy and record the decision; where target apps lack automation, track manual fulfillment tasks.
 
-**Xác nhận.** Đọc lại trạng thái tại ứng dụng đích hoặc kiểm tra hậu điều kiện. Một lệnh API trả về thành công không luôn chứng minh chính sách đã có hiệu lực tức thì.
+**Verification.** Read back state in the target application or check post-conditions. An API call returning success does not always mean the policy took effect immediately.
 
-**Rà soát.** Định kỳ hỏi resource owner có còn cần quyền không, chú ý quyền nhạy cảm, tài khoản không hoạt động, ngoại lệ và quyền chuyển vai trò.
+**Review.** Periodically ask resource owners whether access is still needed, focusing on sensitive privileges, dormant accounts, exceptions, and role transfers.
 
-**Thu hồi.** Thực thi quyết định hết hạn/hủy phê duyệt/Leaver và đối soát lại quyền hiệu lực.
+**Revocation.** Enforce expirations, revocations, and Leaver events, then reconcile effective permissions.
 
-### Ai nên chịu trách nhiệm?
+### Who Should Be Accountable?
 
-| Vai trò quản trị | Trách nhiệm điển hình |
+| Governance Role | Typical Responsibility |
 | --- | --- |
-| **HR/nguồn có thẩm quyền** | Duy trì đúng trạng thái nhân sự, vị trí, đơn vị và quan hệ làm việc. |
-| **Người quản lý** | Xác nhận nhu cầu công việc và thay đổi nhiệm vụ. |
-| **Chủ sở hữu dữ liệu/tài nguyên** | Quyết định phạm vi truy cập phù hợp với độ nhạy cảm. |
-| **Đội IAM** | Vận hành quy trình cấp/thu hồi, role catalog, đồng bộ, đối soát và bằng chứng. |
-| **Đội ứng dụng** | Thực thi quyền ở backend, xác nhận trạng thái cục bộ và bảo vệ API. |
-| **Kiểm toán/rủi ro** | Đánh giá hiệu quả kiểm soát, ngoại lệ và sai lệch chính sách. |
+| **HR / authoritative source** | Maintain accurate employment status, position, unit, and work relationship. |
+| **Manager** | Confirm business need and duty changes. |
+| **Data / resource owner** | Decide access scope commensurate with sensitivity. |
+| **IAM team** | Operate grant/revoke workflows, role catalog, synchronization, reconciliation, and evidence. |
+| **Application team** | Enforce backend authorization, confirm local state, and protect APIs. |
+| **Audit / risk** | Assess control effectiveness, exceptions, and policy drift. |
 
-Ranh giới trách nhiệm thực tế phụ thuộc cơ cấu tổ chức; mục đích của bảng là tránh tình trạng **không ai chịu trách nhiệm về quyền còn tồn tại trong một hệ thống**.
+Exact boundaries depend on organizational structure; the table's aim is to prevent situations where **nobody is accountable for access lingering in a system**.
 
-## 12. Ví dụ xuyên suốt: chuyển vai trò và nguy cơ tích lũy quyền
+## 12. End-to-End Example: Role Transfer and Privilege Creep Risk
 
-Giả sử Bình đang là nhân viên hỗ trợ khách hàng ở tenant A. Sau sáu tháng, Bình chuyển sang bộ phận tài chính của cùng tenant. Hệ thống sử dụng HRIS, IdP, SCIM và hai ứng dụng: ticketing, finance.
+Suppose Binh works in customer support in tenant A. Six months later, Binh transfers to finance within the same tenant. The environment uses HRIS, IdP, SCIM, and two apps: ticketing and finance.
 
-### Trạng thái quyền qua các thời điểm
+### Permission States Over Time
 
-| Thời điểm | Quyền cần có | Quyền phải xử lý | Kết quả mong muốn |
+| Point in Time | Required Permissions | Permissions to Handle | Desired Outcome |
 | --- | --- | --- | --- |
-| **Joiner** – hỗ trợ khách hàng | `ticket:read-assigned`, `ticket:reply`. | Không cấp quyền tài chính. | Chỉ thao tác trên ticket được giao. |
-| **Mover** – sang tài chính | `invoice:read`, `invoice:create-draft` trong tenant A. | Gỡ nhóm hỗ trợ và quyền export ticket nếu không còn cần. | Có quyền làm việc mới, không giữ quyền cũ. |
-| **Được giao duyệt tạm** | `invoice:approve` với hạn mức 50 triệu, hiệu lực bảy ngày. | Yêu cầu phê duyệt, kiểm tra SoD. | Không duyệt hóa đơn tự tạo; tự hết hạn sau bảy ngày. |
-| **Leaver** | Không còn quyền làm việc. | Gỡ role, nhóm, token, quyền ứng dụng và tài khoản cục bộ liên quan. | Mọi hệ thống xác nhận thu hồi. |
+| **Joiner** – customer support | `ticket:read-assigned`, `ticket:reply`. | Grant no finance access. | Operates only on assigned tickets. |
+| **Mover** – to finance | `invoice:read`, `invoice:create-draft` in tenant A. | Remove support group and ticket export rights if no longer needed. | Has new job permissions, retains no old ones. |
+| **Temporary approval duty** | `invoice:approve` up to 50M limit, valid seven days. | Require approval, check SoD. | Cannot approve self-created invoices; expires after seven days. |
+| **Leaver** | No work permissions remain. | Remove roles, groups, tokens, app permissions, and local accounts. | All systems confirm revocation. |
 
-Khi chuyển vai trò, IdP gỡ nhóm `support-agent`. Tuy nhiên, ứng dụng ticketing có role `supervisor` từng được cấp thủ công cho Bình trong một đợt hỗ trợ khẩn cấp. Role này không được đồng bộ qua SCIM nên vẫn tồn tại.
+Upon transfer, the IdP removes the `support-agent` group. However, the ticketing app holds a local `supervisor` role granted manually to Binh during an urgent support surge. Because this role is not synced via SCIM, it persists.
 
-Nếu chỉ kiểm tra nhóm IdP, IAM sẽ bỏ sót quyền cục bộ đó. Đối soát quyền hiệu lực giữa IdP và ứng dụng phát hiện Bình vẫn có quyền xuất toàn bộ ticket. Owner phải quyết định thu hồi hoặc cấp ngoại lệ mới với thời hạn rõ ràng.
+Checking only IdP groups misses this local permission. Reconciling effective permissions between the IdP and apps reveals Binh can still export all tickets. The owner must decide to revoke it or issue a new time-bounded exception.
 
-Ví dụ này cho thấy cần kiểm soát **mọi đường gán quyền**, đặc biệt các ngoại lệ phát sinh thủ công.
+This example demonstrates the need to govern **every grant path**, especially manual exceptions.
 
-## 13. Các chỉ số và bằng chứng kiểm chứng “đúng quyền”
+## 13. Metrics and Evidence to Verify "Right Access"
 
-### 13.1. Những câu hỏi kiểm toán nên trả lời được
+### 13.1. Audit Questions That Should Be Answerable
 
-1. Với từng entitlement, **ai sở hữu** và loại công việc nào cần nó?
-2. Có truy được một quyền đến yêu cầu, chính sách và người phê duyệt tương ứng không?
-3. Quyền hiệu lực của chủ thể đã phản ánh **vai trò hiện tại** hay vẫn giữ role cũ từ giai đoạn Mover?
-4. Có bao nhiêu quyền không dùng đến, quyền trực tiếp, quyền ngoài danh mục và ngoại lệ quá hạn?
-5. Việc thu hồi đã được **ứng dụng đích xác nhận** chưa?
-6. Hệ thống có kiểm tra role tại endpoint **và** quyền trên đúng đối tượng dữ liệu không?
-7. Tài khoản quản trị, service account, quyền JIT và break-glass có owner, lý do và dấu thời gian không?
+1. For every entitlement, **who owns it** and which job function requires it?
+2. Can any grant be traced to its request, policy, and approver?
+3. Do the subject's effective permissions reflect their **current role**, or do old Mover-era roles linger?
+4. How many unused entitlements, direct grants, out-of-catalog permissions, and overdue exceptions exist?
+5. Has revocation been **confirmed by the target application**?
+6. Does the system check roles at the endpoint **and** permissions on the exact data object?
+7. Do admin accounts, service accounts, JIT elevation, and break-glass access have an owner, reason, and timestamps?
 
-### 13.2. Một số chỉ số vận hành
+### 13.2. Operational Metrics
 
-| Chỉ số | Ý nghĩa | Cách dùng |
+| Metric | Meaning | Usage |
 | --- | --- | --- |
-| **Tỷ lệ quyền có owner/phê duyệt hợp lệ** | Phần entitlement truy vết được tới owner và căn cứ cấp. | Xác định quyền không có người chịu trách nhiệm. |
-| **Tỷ lệ Mover được làm sạch quyền cũ** | Số sự kiện chuyển vai trò đã xác nhận gỡ quyền không còn cần / tổng sự kiện cần xử lý. | Đo nguy cơ privilege creep. |
-| **Thời gian thu hồi quyền** | Từ mốc thu hồi bắt buộc đến lúc ứng dụng đích xác nhận hết quyền. | Theo dõi cửa sổ rủi ro. |
-| **Số quyền ngoại lệ quá hạn** | Quyền đặc biệt đã qua ngày hết hiệu lực nhưng còn active. | Ưu tiên xử lý rủi ro. |
-| **Tỷ lệ hoàn thành access review** | Quyền thuộc phạm vi rà soát được chủ sở hữu xác nhận và xử lý. | Đo chất lượng quản trị; không chỉ số lần bấm duyệt. |
-| **Số vi phạm SoD** | Những tổ hợp role hoặc hành động xung đột chưa được xử lý. | Phát hiện rủi ro gian lận và lạm dụng. |
+| **Access with valid owner/approval rate** | Share of entitlements traceable to an owner and grant basis. | Identify unowned access. |
+| **Mover cleanup completion rate** | Role-transfer events with confirmed removal of unneeded access / total events. | Measure privilege creep risk. |
+| **Revocation latency** | Time from mandatory revocation point to target confirmation of removal. | Track risk exposure window. |
+| **Overdue exception count** | Special grants past their expiration date that remain active. | Prioritize risk remediation. |
+| **Access review completion rate** | In-scope access attested and remediated by owners. | Measure governance quality, not mere click-approvals. |
+| **SoD violation count** | Unresolved conflicting role or action combinations. | Detect fraud and abuse risk. |
 
-Chỉ số cần ghi rõ **mẫu số, nguồn dữ liệu, thời điểm chốt và định nghĩa “hoàn tất”**. Đặc biệt, “đã gửi lệnh gỡ quyền” khác với “ứng dụng đã xác nhận không còn quyền”.
+Metrics must specify **denominator, data source, cutoff time, and definition of "complete"**. In particular, "revocation command sent" differs from "application confirmed access removed."
 
-### 13.3. Nhật ký cần lưu
+### 13.3. Logs to Retain
 
-Một quyết định cấp, sử dụng hoặc thu hồi quyền nên có đủ thông tin hỗ trợ điều tra:
+A grant, usage, or revocation decision should capture enough detail for investigation:
 
-- **Who:** subject ID ổn định và tác nhân thực hiện/thay mặt.
-- **What:** entitlement/permission, hành động, tài nguyên và phạm vi.
-- **Why:** chính sách, lý do nghiệp vụ, ticket/phê duyệt.
-- **When:** thời điểm yêu cầu, hiệu lực, hết hạn, thu hồi.
-- **Where:** ứng dụng đích, tenant, môi trường.
-- **Outcome:** cho phép/từ chối, cấp thành công/thất bại, kết quả xác nhận.
-- **Correlation:** request ID, event ID hoặc correlation ID liên kết các hệ thống.
+- **Who:** stable subject ID and acting/on-behalf-of principal.
+- **What:** entitlement/permission, action, resource, and scope.
+- **Why:** policy, business justification, ticket/approval.
+- **When:** request, effective, expiration, and revocation timestamps.
+- **Where:** target application, tenant, environment.
+- **Outcome:** allow/deny, provisioning success/failure, verification result.
+- **Correlation:** request ID, event ID, or correlation ID linking systems.
 
-Nhật ký nên dùng định danh và mã tham chiếu thay vì chứa password, access token hoặc bí mật đầy đủ. Quyền truy cập và thời gian lưu giữ log cần theo chính sách bảo vệ dữ liệu.
+Logs should use identifiers and reference IDs rather than full passwords, access tokens, or secrets. Log access and retention periods must align with data protection policies.
 
-## 14. Các sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách khắc phục |
+| Mistake | Why It Is Dangerous | Remediation |
 | --- | --- | --- |
-| Chỉ kiểm tra đăng nhập SSO | Người dùng hợp lệ vẫn có thể truy cập dữ liệu ngoài phạm vi. | Kiểm tra ủy quyền tại API và trên từng tài nguyên. |
-| Lấy role/tenant từ request body | Client có thể tự khai quyền cao hơn. | Tải thuộc tính từ nguồn server tin cậy. |
-| Cấp `ADMIN` để xử lý nhanh thiếu quyền | Phát sinh đặc quyền ngoài nhiệm vụ. | Thiết kế role tối thiểu, JIT và xử lý ngoại lệ có thời hạn. |
-| Mover chỉ thêm role mới | Tích lũy quyền cũ. | Tính lại quyền mục tiêu và gỡ quyền không còn hợp lệ. |
-| Chỉ rà soát role trực tiếp | Bỏ sót quyền qua nhóm/role kế thừa. | Tính effective permissions và chuỗi cấp quyền. |
-| Coi SCIM thành công là đủ | Role cục bộ, phiên và API key có thể chưa thu hồi. | Đối soát trạng thái từng hệ thống đích. |
-| Không áp dụng SoD cho giao dịch cụ thể | Người tạo có thể tự duyệt giao dịch. | Kiểm tra xung đột theo nghiệp vụ ở thời điểm thao tác. |
-| Chia sẻ credential quản trị giữa các dịch vụ | Quyền quá rộng, khó truy nguồn và thu hồi. | Mỗi workload có danh tính và quyền riêng. |
-| Không có lịch access review | Quyền lâu ngày không còn cần vẫn hoạt động. | Tự động hóa chiến dịch rà soát và thực thi quyết định thu hồi. |
+| Checking only SSO login | Valid users can still access out-of-scope data. | Enforce authorization at the API and per resource. |
+| Trusting role/tenant from request body | Clients can assert elevated privileges. | Load attributes from trusted server-side sources. |
+| Granting `ADMIN` as a quick fix | Creates privileges beyond job scope. | Design least-privilege roles, JIT, and time-bounded exceptions. |
+| Mover only adds new roles | Accumulates legacy permissions. | Recompute desired access and remove invalid entitlements. |
+| Reviewing only direct roles | Misses permissions via nested groups/inheritance. | Compute effective permissions and full grant lineage. |
+| Treating SCIM success as sufficient | Local roles, sessions, and API keys may remain active. | Reconcile state in each target system. |
+| Not applying SoD per transaction | Creators can approve their own transactions. | Check business conflicts at operation time. |
+| Sharing admin credentials across services | Overly broad access, hard to trace and revoke. | Give each workload its own identity and permissions. |
+| Lacking scheduled access reviews | Stale access remains active indefinitely. | Automate review campaigns and enforce revocation outcomes. |
 
-## 15. Bài tập tình huống
+## 15. Case Exercises
 
-**Tình huống A – Có role nhưng sai tài nguyên.** Mai có role `FINANCE_READER` tại tenant A, nhưng thử gọi API lấy hóa đơn của tenant B và nhận dữ liệu. Kiểm soát nào bị thiếu?
+**Case A – Right Role, Wrong Resource.** Mai holds `FINANCE_READER` in tenant A, calls the API for a tenant B invoice, and receives the data. What control is missing?
 
-**Gợi ý:** Backend đang thiếu kiểm tra ủy quyền theo đối tượng và tenant. Role chỉ trả lời loại thao tác; cần kiểm tra quan hệ của chủ thể với hóa đơn cụ thể, đồng thời bảo đảm list/export áp dụng cùng phạm vi.
+**Hint:** The backend lacks object- and tenant-level authorization checks. The role only governs action type; the system must verify the subject's relationship to the specific invoice and enforce the same scope on list/export endpoints.
 
-**Tình huống B – Mover với quyền tồn dư.** Tuấn đổi từ kỹ sư hỗ trợ sang đội sản phẩm. IAM thêm nhóm mới, không gỡ quyền SSH vào máy hỗ trợ sản xuất do đã được cấp trực tiếp. Giải pháp nào bền vững?
+**Case B – Mover with Residual Access.** Tuan moves from support engineer to the product team. IAM adds new groups but leaves direct SSH access to production support hosts intact. What is a sustainable fix?
 
-**Gợi ý:** Tạo tính toán chênh lệch giữa quyền hiện tại và quyền mục tiêu từ vai trò mới; rà soát quyền gán trực tiếp, quyền nhóm và quyền ở ứng dụng; thu hồi quyền không còn cần, ghi nhận ngoại lệ có thời hạn nếu có nhu cầu bàn giao.
+**Hint:** Compute the delta between current permissions and desired permissions from the new role; review direct grants, groups, and in-app permissions; revoke unneeded access and document a time-bounded handover exception if genuinely required.
 
-**Tình huống C – Quyền duyệt và phân tách nhiệm vụ.** Một trưởng nhóm có role `FINANCE_APPROVER` và hạn mức 100 triệu. Người này tạo hóa đơn 70 triệu rồi tự duyệt. Role và hạn mức đều hợp lệ. Có đạt “đúng quyền” không?
+**Case C – Approval Rights and Separation of Duties.** A team lead has `FINANCE_APPROVER` with a 100M limit. They create a 70M invoice and approve it themselves. Both role and limit are valid. Does this satisfy "right access"?
 
-**Gợi ý:** Chưa. Hệ thống còn phải áp dụng quy tắc SoD động: người tạo giao dịch không được tự phê duyệt, dù có role và hạn mức.
+**Hint:** No. The system must also enforce dynamic SoD: the transaction creator cannot self-approve, regardless of role and limit.
 
-**Tình huống D – Tài khoản dịch vụ.** Job tổng hợp báo cáo hằng đêm sử dụng credential có thể xóa mọi database. Khi rà soát, chủ hệ thống giải thích rằng job “chưa từng dùng quyền xóa”. Nên xử lý thế nào?
+**Case D – Service Account.** A nightly reporting job uses credentials capable of dropping any database. During review, the system owner argues the job "has never used the delete privilege." How should this be handled?
 
-**Gợi ý:** Việc chưa sử dụng không làm quyền trở nên cần thiết. Phân tách service identity, giảm quyền xuống các thao tác đọc cần thiết và ghi kết quả vào nơi phù hợp; thay credential theo phương thức được hỗ trợ; kiểm thử job sau khi thu hẹp quyền.
+**Hint:** Non-use does not justify unnecessary privilege. Separate the service identity, reduce permissions to required reads and appropriate result writes, rotate credentials via supported methods, and test the job after tightening scope.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Đúng quyền là quyết định ủy quyền có căn cứ, đúng phạm vi và được duy trì theo vòng đời công việc.** Trong mô hình JML, **Joiner** cấp tập quyền nền đã phê duyệt, **Mover** tính lại tập quyền mục tiêu và gỡ quyền cũ, còn **Leaver** thu hồi quyền qua mọi hệ thống và kiểm chứng kết quả.
+**Right access is an authorization decision that is justified, properly scoped, and maintained throughout the work lifecycle.** In the JML model, **Joiner** grants an approved baseline set, **Mover** recomputes target permissions and removes legacy access, and **Leaver** revokes permissions across all systems and verifies the outcome.
 
-**RBAC** trả lời chủ thể có vai trò nào; **ABAC** bổ sung điều kiện về thuộc tính và ngữ cảnh; **chính sách tại ứng dụng** bảo đảm thao tác đúng tài nguyên. IdP, SSO và SCIM giúp xác thực, liên kết và đồng bộ, nhưng **điểm thực thi quyền ở backend cùng quy trình đối soát, rà soát và kiểm toán** mới quyết định quyền truy cập có thực sự phù hợp hay không.
+**RBAC** answers what role a subject holds; **ABAC** adds attribute and context conditions; **application policies** ensure actions target the right resources. IdP, SSO, and SCIM help with authentication, binding, and synchronization, but **backend enforcement points alongside reconciliation, reviews, and auditing** ultimately determine whether access is truly appropriate.
 
-Nguyên tắc hữu ích để tự kiểm tra mọi thiết kế IAM là: **Ai được làm gì, trên tài nguyên nào, với điều kiện nào, vì lý do gì, trong bao lâu, và bằng chứng nào chứng minh quyền đã được cấp hoặc thu hồi đúng?**
+A useful self-check for any IAM design is: **Who may do what, on which resource, under what conditions, for what reason, for how long, and what evidence proves the access was properly granted or revoked?**

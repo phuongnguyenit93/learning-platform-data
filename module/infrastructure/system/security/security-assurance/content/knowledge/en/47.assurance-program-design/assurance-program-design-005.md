@@ -1,145 +1,145 @@
-# Xác định tần suất đánh giá trong chương trình Security Assurance
+# Defining Assessment Frequency in a Security Assurance Program
 
-## 1. Tại sao phải thiết kế tần suất thay vì chỉ đặt lịch?
+## 1. Why Design Frequency Instead of Just Setting a Schedule?
 
-Một chương trình **security assurance** cần trả lời liên tục câu hỏi: **“Có bằng chứng đủ đáng tin để kết luận các yêu cầu và security controls quan trọng vẫn đang được đáp ứng không?”**. Nếu kiểm tra quá thưa, kết luận có thể không còn phù hợp khi hệ thống đã thay đổi; nếu kiểm tra quá dày mà sai phạm vi hoặc không có khả năng xử lý findings, chương trình chỉ làm tăng chi phí và tạo cảm giác an toàn giả.
+A **security assurance** program must continuously answer: **"Is there sufficiently trustworthy evidence to conclude that critical security requirements and controls are still being met?"** If checks run too infrequently, conclusions may become outdated after the system changes; if checks run too often with the wrong scope or without capacity to handle findings, the program only raises costs and creates a false sense of security.
 
-**Xác định tần suất** là thiết kế **khi nào phải thu thập bằng chứng, khi nào phải đánh giá hiệu lực control, khi nào đánh giá lại claim/rủi ro, và khi nào bắt buộc người có thẩm quyền ra quyết định**. Tần suất phải gắn với **mức rủi ro, tốc độ thay đổi, khả năng quan sát, thời gian chịu đựng sai lệch và đặc tính kiểm thử**, không phải một con số mặc định áp cho mọi hệ thống.
+**Defining frequency** means designing **when evidence must be collected, when control effectiveness must be evaluated, when claims/risks must be re-evaluated, and when an authorized person must make a decision**. Frequency must tie to **risk level, rate of change, observability, deviation tolerance window, and test characteristics**, rather than a default number applied uniformly to every system.
 
-Trong chương **Thiết kế chương trình assurance** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là xây dựng khả năng đánh giá bằng bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật: từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, khắc phục phát hiện và assurance liên tục trong phát triển/vận hành. Tần suất là **tham số thiết kế của toàn bộ chương trình**, không phải chỉ là cấu hình cron.
+In the **Assurance Program Design** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the goal is building evidence-based assessment that systems satisfy security objectives: from risk analysis, requirements, and security controls through testing, auditing, finding remediation, and continuous assurance across development and operations. Frequency is a **design parameter of the entire program**, not merely a cron configuration.
 
-### Tình huống mở đầu
+### Opening Scenario
 
-Một doanh nghiệp kiểm tra quyền quản trị cloud mỗi quý. Vào ngày thứ hai sau đợt kiểm tra, tài khoản dịch vụ được cấp quyền admin rộng để xử lý sự cố; ba ngày sau quyền được thu hồi. Báo cáo quý tiếp theo có thể không nhìn thấy sự kiện này dù snapshot quyền của cả hai kỳ đều đạt.
+An enterprise reviews cloud administrative privileges every quarter. On day two after a review, a service account is granted broad admin rights to troubleshoot an incident; three days later the privileges are revoked. Next quarter's report may completely miss this event even though permission snapshots from both periods pass.
 
-Một thiết kế tốt sẽ kết hợp **audit sự kiện cấp/thu hồi quyền**, **đối chiếu quyền hiệu lực định kỳ**, **kiểm tra thời hạn ngoại lệ** và **review sau các thay đổi có rủi ro**. Kết quả không phải “kiểm tra mọi thứ từng giây” mà là biết **trong khoảng nào có thể không phát hiện sai lệch, và điều gì kích hoạt đánh giá lại ngay**.
+A strong design combines **auditing privilege grant/revoke events**, **reconciling effective permissions periodically**, **checking exception expirations**, and **reviewing after risky changes**. The outcome is not "check everything every second," but knowing **within what window deviations could go undetected, and what triggers immediate reassessment**.
 
-### Kết quả học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **evaluation frequency, evidence collection frequency, monitoring latency, review cadence, retention và remediation SLA**.
-2. Chọn kết hợp **event-driven, on-change, continuous streaming, scheduled, periodic drill và ad hoc review** theo loại control.
-3. Ước lượng tần suất theo **risk exposure window, change rate, threat context, detection/response latency, freshness** và giới hạn vận hành.
-4. Xây một ma trận tần suất cho IAM, cloud configuration, detection, data protection, CI/CD, vulnerability, DR, vendor và governance.
-5. Định nghĩa **điều kiện đánh giá lại trước lịch** khi assumption, asset scope hoặc bằng chứng bị mất hiệu lực.
-6. Quản lý **missed checks, API failures, timezone, sampling, false negatives** và hệ thống assurance bị lỗi.
-7. Thiết kế kế hoạch kiểm tra cân đối **chi phí, tác động production, quyền hạn, sự độc lập và năng lực khắc phục**.
-8. Viết **cadence policy, evidence record, scheduling pseudocode và dashboard metrics** có khả năng kiểm toán.
+1. Distinguish **evaluation frequency, evidence collection frequency, monitoring latency, review cadence, retention, and remediation SLA**.
+2. Select combinations of **event-driven, on-change, continuous streaming, scheduled, periodic drill, and ad hoc reviews** by control type.
+3. Estimate frequency from **risk exposure window, change rate, threat context, detection/response latency, freshness**, and operational constraints.
+4. Build a frequency matrix for IAM, cloud configuration, detection, data protection, CI/CD, vulnerabilities, DR, vendors, and governance.
+5. Define **early reassessment triggers** when assumptions, asset scope, or evidence become invalidated.
+6. Manage **missed checks, API failures, timezones, sampling, false negatives**, and broken assurance pipelines.
+7. Design inspection plans balancing **cost, production impact, permissions, independence, and remediation capacity**.
+8. Write auditable **cadence policies, evidence records, scheduling pseudocode, and dashboard metrics**.
 
-## 2. Những loại “tần suất” khác nhau trong assurance
+## 2. Different Types of "Frequency" in Assurance
 
-Các lịch sau liên quan nhưng **không thể thay thế cho nhau**:
+The following schedules are related yet **not interchangeable**:
 
-| Loại | Câu hỏi | Ví dụ | Hiểu sai thường gặp |
+| Type | Question | Example | Common Misconception |
 | --- | --- | --- | --- |
-| **Evidence collection cadence** | Thu raw config/log/test data bao lâu một lần? | Snapshot effective IAM permissions hằng ngày | Có dữ liệu không có nghĩa đã đánh giá claim |
-| **Control evaluation cadence** | Bao lâu áp acceptance criteria lên bằng chứng? | Kiểm tra privileged grants mỗi giờ/on-change | Chạy rule không đảm bảo nguồn đầy đủ |
-| **Assurance claim re-evaluation** | Khi nào kết luận trên toàn scope phải được tính lại? | Có cloud account mới, inventory tăng | Trạng thái PASS cũ không tự áp dụng phạm vi mới |
-| **Security monitoring latency** | Từ event tới detection/alert có độ trễ nào? | Alert loss-of-source trong vài phút | Polling hằng ngày không thay yêu cầu cảnh báo nhanh |
-| **Governance/risk review cadence** | Ai rà soát rủi ro và chấp nhận ngoại lệ? | Review open High findings hằng tuần | Risk review không thay test runtime |
-| **Independent assurance/audit cycle** | Bao lâu có kiểm tra độc lập có phương pháp? | Review controls theo kỳ đã duyệt | Annual audit không thay continuous controls |
-| **Recovery/exercise cadence** | Bao lâu diễn tập phục hồi, tabletop, penetration test? | Restore drill định kỳ và sau KMS change | Backup job success hằng ngày không phải DR test |
-| **Evidence freshness/TTL** | Bằng chứng được xem là còn đại diện bao lâu? | Config snapshot hết hiệu lực khi policy đổi | TTL còn hạn không thắng invalidating change |
-| **Remediation deadline/SLA** | Khi nào phải sửa và retest finding? | Hạn theo mức rủi ro | Deadline sửa không phải tần suất đánh giá |
-| **Evidence retention** | Hồ sơ phải lưu bao lâu? | Lưu audit artifacts theo policy | Giữ file lâu không làm claim PASS lâu |
+| **Evidence collection cadence** | How often are raw configs/logs/test data collected? | Daily snapshot of effective IAM permissions | Having data does not mean claims were evaluated |
+| **Control evaluation cadence** | How often are acceptance criteria applied to evidence? | Checking privileged grants hourly/on-change | Running rules does not guarantee complete sources |
+| **Assurance claim re-evaluation** | When must the full-scope conclusion be recomputed? | New cloud account added, inventory grows | Old PASS status does not automatically cover new scope |
+| **Security monitoring latency** | What is the lag from event to detection/alert? | Loss-of-source alert within minutes | Daily polling does not satisfy rapid-alert needs |
+| **Governance/risk review cadence** | Who reviews risks and exception acceptances? | Weekly review of open High findings | Risk review does not replace runtime tests |
+| **Independent assurance/audit cycle** | How often are methodical independent checks performed? | Reviewing controls per approved cycle | Annual audit does not replace continuous controls |
+| **Recovery/exercise cadence** | How often are recovery drills, tabletops, and pentests run? | Periodic restore drills and after KMS changes | Daily backup job success is not a DR test |
+| **Evidence freshness/TTL** | How long is evidence considered still representative? | Config snapshot expires when policy changes | Unexpired TTL does not override invalidating changes |
+| **Remediation deadline/SLA** | By when must findings be fixed and retested? | Deadlines by risk level | Remediation deadline is not assessment frequency |
+| **Evidence retention** | How long must records be kept? | Retaining audit artifacts per policy | Retaining files long-term does not keep PASS valid |
 
-Một chương trình có thể thu raw logs liên tục, chạy detector gần thời gian thực, đối chiếu coverage hằng ngày, review severity hằng tuần và có independent assessment hằng quý. **Không có xung đột** nếu từng nhịp đo phục vụ mục tiêu khác nhau.
+A program can collect raw logs continuously, run near-real-time detectors, reconcile coverage daily, review severity weekly, and run independent assessments quarterly. There is **no conflict** when each cadence serves a distinct objective.
 
-## 3. Đơn vị ra quyết định: claim, control, asset và risk tier
+## 3. Unit of Decision: Claim, Control, Asset, and Risk Tier
 
-Không nên đặt lịch “quét toàn bộ bảo mật mỗi 30 ngày” mà không xác định **đối tượng và tiêu chí**. Đơn vị hữu ích là:
+Never schedule "scan all security every 30 days" without specifying **subjects and criteria**. A practical unit is:
 
 > **(Assurance claim, control ID, applicable asset population, environment, risk tier, assessment method)**
 
-Ví dụ:
+Example:
 
-- Claim: “Mọi production cloud accounts được thu audit management events đủ theo baseline”.
+- Claim: "All production cloud accounts have management audit events collected completely per baseline."
 - Control: `LOG-01`, baseline version v2.1.
-- Population: accounts từ organization inventory revision R42.
-- Phép thử: config readback, source-to-sink canary, parser, detection, missing-source.
-- Rủi ro: High do có privileged activity.
-- Nhịp: kiểm tra **on account creation/policy change**, health stream, full reconciliation theo lịch.
-- Người chịu trách nhiệm: Cloud Platform, Security Monitoring, Assurance Reviewer.
-- Evidence: nguồn, event ID, time, scope, version và kết quả.
+- Population: accounts from organization inventory revision R42.
+- Checks: config readback, source-to-sink canary, parser, detection, missing-source.
+- Risk: High due to privileged activity.
+- Cadence: checks **on account creation/policy change**, health streaming, scheduled full reconciliation.
+- Accountable roles: Cloud Platform, Security Monitoring, Assurance Reviewer.
+- Evidence: source, event ID, timestamp, scope, version, and result.
 
-Với cùng control này, một account development sandbox giả định không xử lý dữ liệu nhạy cảm có thể có nhịp khác nếu chính sách cho phép; **một production account chưa được biết đến không thể bị loại khỏi mẫu số chỉ vì công cụ chưa onboard**.
+For the same control, a hypothetical development sandbox account processing no sensitive data may use a different cadence if policy allows; **an unknown production account must never be excluded from the denominator simply because tools have not onboarded it**.
 
-## 4. Tư duy Risk-Based Frequency
+## 4. Risk-Based Frequency Thinking
 
-Tần suất phải dựa trên **mức phơi lộ nếu control sai mà chưa được phát hiện**. Những yếu tố chính:
+Frequency must be grounded in **exposure if a control fails undetected**. Key factors:
 
-| Yếu tố | Vì sao ảnh hưởng tần suất? | Câu hỏi thực tế |
+| Factor | Why It Affects Frequency | Practical Question |
 | --- | --- | --- |
-| **Business impact** | Một sai lệch kéo dài có thể gây hậu quả lớn | BIA đánh giá dịch vụ/dữ liệu quan trọng tới đâu? |
-| **Exploitability/exposure** | Kẻ tấn công có thể lợi dụng gap nhanh hay chậm? | Internet-facing, privileged, cross-tenant? |
-| **Threat activity** | Bối cảnh khai thác thay đổi làm rủi ro tăng | Có exploit/incident đáng tin vừa xảy ra không? |
-| **Change velocity** | Nhiều thay đổi khiến snapshot nhanh lỗi thời | Số deployment/IAM grants/asset creations mỗi ngày? |
-| **Control volatility** | Control có dễ drift/disable/out-of-band không? | IAM/network/detection parser có thường xuyên đổi? |
-| **Existing prevention/detection** | Kiểm soát bù trừ làm giảm exposure nhưng cần test | Bù trừ đã có bằng chứng hoạt động chưa? |
-| **Tolerable exposure window** | Thời gian cho phép duy trì gap trước khi gây tác động lớn | Nếu sai, phải biết trong vài phút hay vài ngày? |
-| **Observability and latency** | Thu/đánh giá/alert mất thời gian | Event tới SIEM bị trễ bao lâu? |
-| **Recovery/remediation capacity** | Phát hiện nhanh vô nghĩa nếu không có người xử lý | Có on-call, rollback và owner? |
-| **Evidence trust/freshness** | Bằng chứng có mất hiệu lực sau thay đổi? | Collector có quyền/nguồn đủ và timestamp đáng tin? |
-| **Contractual/legal obligations** | Một số nghĩa vụ đặt lịch/hạn rõ | Legal/Compliance đã xác nhận applicability chưa? |
-| **Operational safety/cost** | Kiểm tra intrusive có thể gây outage | Có thể test an toàn/low impact không? |
+| **Business impact** | A prolonged deviation can cause major harm | How critical does BIA rate the service/data? |
+| **Exploitability/exposure** | How quickly can an attacker exploit a gap? | Internet-facing, privileged, cross-tenant? |
+| **Threat activity** | Changing exploitation context raises risk | Have credible exploits/incidents occurred recently? |
+| **Change velocity** | Frequent changes quickly age snapshots | Daily deployments / IAM grants / asset creations? |
+| **Control volatility** | Does the control easily drift/disable/change out-of-band? | Do IAM/network/detection parsers change often? |
+| **Existing prevention/detection** | Compensating controls lower exposure if tested | Do compensations have operating evidence? |
+| **Tolerable exposure window** | How long a gap can persist before major impact | If broken, must we know in minutes or days? |
+| **Observability and latency** | Collection/evaluation/alerting takes time | How long until events reach SIEM? |
+| **Recovery/remediation capacity** | Fast detection is pointless without responders | Are on-call, rollback, and owners available? |
+| **Evidence trust/freshness** | Does evidence lose validity after changes? | Do collectors have sufficient access/sources and trusted timestamps? |
+| **Contractual/legal obligations** | Some obligations mandate explicit cycles/deadlines | Have Legal/Compliance confirmed applicability? |
+| **Operational safety/cost** | Intrusive checks can trigger outages | Can tests run safely with low impact? |
 
-### Ba nguyên tắc
+### Three Principles
 
-1. **Rủi ro cao không luôn có nghĩa chạy pentest toàn hệ thống mỗi giờ**: chọn loại kiểm tra phù hợp và tăng monitoring/test ở các điểm có giá trị.
-2. **Rủi ro thấp không mặc định được bỏ kiểm tra**: tối thiểu vẫn cần biết scope, owner, trạng thái evidence và trigger đánh giá lại.
-3. **Nếu không có dữ liệu để ước lượng risk**, ghi assumptions và uncertainty, dùng tần suất bảo thủ phù hợp, chứ không tự gán “low” để giảm chi phí.
+1. **High risk does not always mean running full pentests hourly**: choose fitting check types and increase monitoring/testing at high-value points.
+2. **Low risk does not mean skipping checks by default**: at minimum track scope, owner, evidence status, and reassessment triggers.
+3. **If data is lacking to estimate risk**, document assumptions and uncertainty and use an appropriately conservative frequency, rather than labeling "low" to cut costs.
 
-## 5. Tần suất theo tính chất control
+## 5. Frequency by Control Nature
 
-Không có một lịch chung hiệu quả cho tất cả controls.
+No single schedule works effectively across all controls.
 
-| Control family | Trạng thái thay đổi thế nào? | Cách đánh giá phù hợp |
+| Control Family | How State Changes | Appropriate Assessment Approach |
 | --- | --- | --- |
-| **IAM/privileged access** | Grant, group, federation, sessions đổi bất kỳ lúc nào | Event-driven + effective-permissions review + negative test |
-| **Cloud configuration/network** | IaC và manual drift; asset churn | On-change hooks + scheduled runtime readback |
-| **Logging/detection** | Nguồn mất, parser/schema/rule đổi | Health streaming + canary + periodic coverage reconciliation |
-| **Secure development** | Commit, dependency, build, release | CI/CD tests + runtime digest post-deploy + advisory triggers |
-| **Data protection** | Data class, keys, flows, retention đổi | On-change data-flow review + config/access tests |
-| **Vulnerability management** | CVE/threat intelligence và asset exposure đổi | Advisory-based prioritization + risk-based scans + retest |
-| **Backup/DR** | Backup jobs theo lịch, restore khả năng thay khi key/schema đổi | Job health thường xuyên + restore drills và on-change |
-| **Incident readiness** | On-call, runbook, detection/response dependencies đổi | Staffing review + tabletop + event-driven rehearsal |
-| **Vendor assurance** | Reports theo kỳ, service/subprocessor đổi | Periodic reports + material-event reassessment |
-| **Policy/compliance** | Nghĩa vụ, quy trình và controls được sửa | Approved review cycle + change/incident triggers |
-| **Exception management** | Thời hạn và compensating controls hết hiệu lực | Time-driven expiry + condition monitoring + owner review |
-| **Remediation follow-up** | Finding thay trạng thái, fix đã deploy | Milestone monitoring + retest ngay khi change có hiệu lực |
+| **IAM/privileged access** | Grants, groups, federation, sessions change anytime | Event-driven + effective-permissions review + negative tests |
+| **Cloud configuration/network** | IaC and manual drift; asset churn | On-change hooks + scheduled runtime readback |
+| **Logging/detection** | Sources drop; parsers/schemas/rules change | Health streaming + canary + periodic coverage reconciliation |
+| **Secure development** | Commits, dependencies, builds, releases | CI/CD tests + post-deploy runtime digest + advisory triggers |
+| **Data protection** | Data classes, keys, flows, retention change | On-change data-flow review + config/access tests |
+| **Vulnerability management** | CVEs/threat intelligence and asset exposure change | Advisory-based prioritization + risk-based scans + retest |
+| **Backup/DR** | Scheduled backup jobs; restore ability shifts on key/schema changes | Frequent job health + restore drills and on-change |
+| **Incident readiness** | On-call, runbooks, detection/response dependencies change | Staffing review + tabletop + event-driven rehearsals |
+| **Vendor assurance** | Periodic reports; services/subprocessors change | Periodic reports + material-event reassessment |
+| **Policy/compliance** | Obligations, processes, and controls are revised | Approved review cycle + change/incident triggers |
+| **Exception management** | Deadlines and compensating controls expire | Time-driven expiry + condition monitoring + owner review |
+| **Remediation follow-up** | Finding state changes; fixes deploy | Milestone monitoring + immediate retest when fix takes effect |
 
-Một policy có thể quy định **tần suất tối thiểu**, nhưng **mức độ rủi ro cụ thể có thể đòi hỏi nhịp nhanh hơn** hoặc phương pháp khác.
+A policy may set **minimum frequencies**, yet **specific risk levels may demand faster cadences** or different methods.
 
-## 6. Continuous, event-driven, scheduled và manual review
+## 6. Continuous, Event-Driven, Scheduled, and Manual Review
 
-### Continuous streaming
+### Continuous Streaming
 
-Dùng khi tín hiệu có thể được thu và diễn giải với độ trễ ngắn, ví dụ privilege-change audit, log source failure, runtime health. Nhược điểm: **nếu sensor lỗi hoặc event không phát ra**, chương trình có thể mất quan sát mà không nhận biết. Cần missing-source và pipeline-health checks độc lập.
+Used when signals can be collected and interpreted with low latency, such as privilege-change audits, log source failures, and runtime health. Drawback: **if a sensor breaks or events stop emitting**, the program may lose visibility unnoticed. Independent missing-source and pipeline-health checks are mandatory.
 
-### Event-driven / on-change
+### Event-Driven / On-Change
 
-Thực hiện hoặc invalidation khi xảy ra sự kiện: tạo cloud account, thay network policy, deploy image mới, đổi key, vendor update. Cần xác định **event source tin cậy, ordering, replay/idempotency và hành động khi event bị mất**. Event-driven không thể đứng một mình nếu không chứng minh events đầy đủ.
+Executes or invalidates on events: cloud account creation, network policy edits, new image deployments, key changes, vendor updates. Define **trusted event sources, ordering, replay/idempotency, and actions when events are dropped**. Event-driven checks cannot stand alone without proving event completeness.
 
-### Scheduled / periodic
+### Scheduled / Periodic
 
-Chạy kiểm tra theo khung thời gian: reconciling asset inventory, quarterly access review, restore drill, internal audit. Ưu điểm là đơn giản để dự toán; hạn chế có **khoảng mù giữa hai lần** và có thể bỏ qua sai lệch ngắn sống.
+Runs inspections on fixed intervals: reconciling asset inventory, quarterly access reviews, restore drills, internal audits. Advantage is predictable budgeting; limitation is **blind windows between runs** and missing short-lived deviations.
 
-### Triggered human review
+### Triggered Human Review
 
-Cần khi có thay đổi business risk, nghĩa vụ pháp lý, critical assumption, incident hoặc quyết định risk exception. Không thể coi một câu trả lời tự động từ scanner là phê duyệt của risk owner.
+Needed when business risk, legal obligations, critical assumptions, incidents, or risk exception decisions change. An automated scanner output can never substitute for a risk owner's approval.
 
-### Hybrid — phương án nền tảng
+### Hybrid — The Foundational Approach
 
-Phần lớn controls trọng yếu nên kết hợp:
+Most critical controls should combine:
 
-- **Event-driven** cho biến động đột ngột.
-- **Periodic independent reconciliation** để phát hiện event bị mất.
-- **Behavioral test** theo kỳ/on change để chứng minh control effectiveness.
-- **Human risk review** theo lịch và trigger.
-- **Self-assurance** cho chất lượng chương trình.
+- **Event-driven** checks for sudden changes.
+- **Periodic independent reconciliation** to catch dropped events.
+- **Behavioral tests** periodically/on-change to prove control effectiveness.
+- **Human risk reviews** on schedule and triggers.
+- **Self-assurance** for program quality.
 
-## 7. Sơ đồ thiết kế vòng đánh giá theo hai nguồn kích hoạt
+## 7. Dual-Trigger Assessment Loop Design Diagram
 
 ```mermaid
 flowchart TD
@@ -151,10 +151,10 @@ flowchart TD
     C --> D
     C --> F
     E --> H{"Evidence complete, fresh, trusted?"}
-    H -->|Không| I["UNKNOWN / STALE + source-health finding"]
-    H -->|Có| J{"Mandatory acceptance criteria?"}
-    J -->|Đạt| K["PASS within scope + next trigger"]
-    J -->|Không đạt| L["FAIL + owner/risk escalation"]
+    H -->|No| I["UNKNOWN / STALE + source-health finding"]
+    H -->|Yes| J{"Mandatory acceptance criteria?"}
+    J -->|Pass| K["PASS within scope + next trigger"]
+    J -->|Fail| L["FAIL + owner/risk escalation"]
     I --> M["Repair evidence path / retest"]
     L --> N["Containment/remediation + retest"]
     M --> E
@@ -164,82 +164,82 @@ flowchart TD
     O --> F
 ```
 
-**Tần suất kiểm tra là một phần của chính sách**, nhưng **quyết định PASS/FAIL/UNKNOWN** đến từ chất lượng bằng chứng và tiêu chí; timer không phải evidence.
+**Inspection frequency is part of policy**, while **PASS/FAIL/UNKNOWN verdicts** come from evidence quality and criteria; timers are not evidence.
 
-## 8. Một công thức tư duy cho khoảng phát hiện tối đa
+## 8. A Conceptual Formula for Maximum Detection Window
 
-Giả sử tổ chức có một **thời gian phơi lộ tối đa chấp nhận được** \(W\) sau khi control mất hiệu lực; thời gian cần thiết sau khi phát hiện để triage/contain là \(R\); độ trễ thu/đánh giá/cảnh báo lớn nhất dự kiến là \(L\). Với polling có khoảng cách tối đa \(T\), trường hợp xấu nhất gần bằng:
+Suppose an organization has a **maximum tolerable exposure window** \(W\) after a control stops working; the time needed after detection to triage/contain is \(R\); and maximum expected collection/evaluation/alerting latency is \(L\). For polling with maximum interval \(T\), the worst case is roughly:
 
 \[
 T + L + R \le W.
 \]
 
-Suy ra một điều kiện **thiết kế minh họa**:
+Yielding an **illustrative design condition**:
 
 \[
-T \le W - L - R, \qquad \text{khi } W>L+R.
+T \le W - L - R, \qquad \text{when } W>L+R.
 \]
 
-**Ví dụ giả định:** một policy privileged-access có mục tiêu nhận diện và containment gap trong **30 phút**; độ trễ pipeline và đánh giá ở worst-case **4 phút**; triage và containment cần **10 phút**. Vậy \(T \le 16\) phút. Có thể chọn **polling mỗi 10–15 phút** và bổ sung event-driven audit; không nên chọn 30 phút vì đã bỏ qua các loại độ trễ còn lại.
+**Hypothetical example:** a privileged-access policy targets gap detection and containment within **30 minutes**; worst-case pipeline and evaluation latency is **4 minutes**; triage and containment need **10 minutes**. Thus \(T \le 16\) minutes. One might choose **polling every 10–15 minutes** plus event-driven auditing; 30 minutes would be too slow because it ignores the remaining latencies.
 
-### Các giới hạn rất quan trọng
+### Crucial Limitations
 
-- Đây **không phải công thức tiêu chuẩn NIST/ISO**, chỉ là phương pháp tính rough upper bound khi hệ thống kiểm tra định kỳ và các độ trễ đã có cơ sở.
-- Nếu \(W-L-R \le 0\), **polling không thể đáp ứng mục tiêu**. Cần giảm latency, dùng preventive enforcement, synchronous policy gate hoặc thay risk decision.
-- Trong thực tế độ trễ phân phối theo xác suất, sự kiện mất/không được tạo, scheduler có jitter, và một số failure là **không thể phát hiện bằng phép thử đang dùng**. Không được xem bất đẳng thức này là bằng chứng coverage hoặc cam kết tuyệt đối.
-- Tần suất polling cũng không đảm bảo phát hiện vi phạm tồn tại ngắn hơn \(T\). Cần **audit event capture** hoặc thiết kế preventive control nếu trạng thái có thể thay đổi rồi tự biến mất giữa hai lần chụp.
-- Không chọn \(W\) tùy tiện để đáp ứng giới hạn công cụ: nó phải gắn **business impact, threat model và risk appetite**.
+- This is **not a NIST/ISO standard formula**, just a rough upper-bound heuristic when checks run periodically and latencies are grounded.
+- If \(W-L-R \le 0\), **polling cannot meet the goal**. Reduce latency, use preventive enforcement, synchronous policy gates, or revise the risk decision.
+- In reality, latencies follow probability distributions, events drop or fail to emit, schedulers jitter, and certain failures are **undetectable by the test used**. Never treat this inequality as proof of coverage or an absolute guarantee.
+- Polling frequency also cannot guarantee detecting violations lasting less than \(T\). Use **audit event capture** or preventive controls if states can change and revert between snapshots.
+- Never pick \(W\) arbitrarily to match tool limits: it must align with **business impact, threat model, and risk appetite**.
 
-## 9. Mô hình xác suất phát hiện với kiểm tra lấy mẫu
+## 9. Probabilistic Detection Model for Sampling Checks
 
-Với một population lớn, chương trình có thể dùng sampling cho loại kiểm tra phù hợp. Nhưng cần hiểu giới hạn.
+For large populations, a program may use sampling where appropriate, while understanding its limits.
 
-Nếu mỗi mẫu độc lập có xác suất \(p\) giúp phát hiện một loại sai lệch cụ thể, thì xác suất phát hiện ít nhất một sai lệch sau \(n\) phép thử độc lập là:
+If each independent sample has probability \(p\) of detecting a specific deviation, the probability of at least one detection after \(n\) independent checks is:
 
 \[
-P(\text{ít nhất một phát hiện}) = 1-(1-p)^n.
+P(\text{at least one detection}) = 1-(1-p)^n.
 \]
 
-**Ví dụ minh họa:** giả sử tỷ lệ tình huống bị lỗi trong một population ổn định là \(p=0{,}10\), các mẫu được chọn ngẫu nhiên độc lập với xác suất đại diện như nhau. Với \(n=10\):
+**Illustrative example:** suppose the failure rate in a stable population is \(p=0.10\), and samples are drawn independently at random with equal representation probability. With \(n=10\):
 
 \[
-1-(0{,}9)^{10} \approx 65{,}1\%.
+1-(0.9)^{10} \approx 65.1\%.
 \]
 
-Với \(n=20\), xác suất khoảng **87,8%**.
+With \(n=20\), the probability is about **87.8%**.
 
-### Không được hiểu sai
+### Do Not Misinterpret
 
-- Công thức này dựa trên **giả định độc lập, xác suất không đổi và phép thử có khả năng nhận diện lỗi ở mẫu**. Các điều kiện ấy thường **không đúng** với shared dependencies, lỗi đồng loạt, stratified populations hoặc control có sensor fail.
-- Đây **không phải xác suất hệ thống an toàn** và không biến 20 mẫu thành coverage toàn bộ population.
-- Nếu một control bắt buộc áp dụng cho **mọi tài sản**, sampling chỉ hỗ trợ phát hiện/kiểm toán, không tự chứng minh toàn bộ đã PASS.
-- Khi rủi ro cao hoặc failure mode khó dự đoán, cần census cho các trường kiểm tra machine-readable và test hành vi có mục tiêu.
-- Với mẫu không hoàn lại từ population hữu hạn, mô hình xác suất cần điều chỉnh, không sử dụng công thức trên một cách máy móc.
+- This formula rests on **assumptions of independence, constant probability, and test ability to detect the defect in the sample**. Those assumptions often **fail** with shared dependencies, correlated failures, stratified populations, or failing sensors.
+- This is **not the probability that the system is safe**, nor does it turn 20 samples into full-population coverage.
+- If a control is mandatory across **every asset**, sampling supports detection/auditing only and does not prove full-population PASS.
+- When risk is high or failure modes are unpredictable, use a census for machine-readable checks and targeted behavioral tests.
+- For sampling without replacement from finite populations, adjust the probability model rather than applying this formula mechanically.
 
-**Lấy mẫu là quyết định về mức độ bằng chứng**, không phải cách làm biến mất các assets chưa được đánh giá.
+**Sampling is a decision about evidence depth**, not a way to make unassessed assets vanish.
 
-## 10. Thay đổi càng nhanh, snapshot càng dễ cũ
+## 10. Faster Change Makes Snapshots Age Quicker
 
-**Change rate** là một trong những biến quan trọng để chọn cadence:
+**Change rate** is a key variable when choosing cadence:
 
-- Production release mỗi giờ: cần post-deploy checks và policy gates theo change.
-- IAM group memberships đổi mỗi ngày: cần event log và periodic effective permission checks.
-- Data catalog cập nhật theo quý: cần kỳ review và trigger khi feature mới xử lý dữ liệu.
-- DR architecture thay hai lần/năm: không có nghĩa chỉ cần kiểm tra hai lần; backup validity và dependency health vẫn có thể thay hằng ngày.
+- Hourly production releases: require post-deploy checks and on-change policy gates.
+- Daily IAM group membership changes: require event logs and periodic effective-permission checks.
+- Quarterly data catalog updates: require periodic reviews and triggers when new features handle data.
+- Semi-annual DR architecture changes: does not mean checking only twice a year; backup validity and dependency health can still change daily.
 
-Một cách ước lượng sơ bộ: giả sử những thay đổi liên quan claim xảy ra theo quá trình Poisson với tốc độ \(\lambda\), xác suất **không có thay đổi** trong khoảng \(T\) là:
+A rough estimate: assuming claim-relevant changes occur as a Poisson process at rate \(\lambda\), the probability of **zero changes** within interval \(T\) is:
 
 \[
 P(N(T)=0) = e^{-\lambda T}.
 \]
 
-Nếu kỳ vọng \(2\) thay đổi/ngày, thì xác suất không có thay đổi trong 12 giờ khoảng \(e^{-1}\approx36{,}8\%\). Tuy nhiên, mô hình này **không phản ánh liệu thay đổi có làm control sai hay không**, và giả định Poisson chỉ có thể phù hợp với một số môi trường.
+At an expected \(2\) changes/day, the probability of no changes in 12 hours is roughly \(e^{-1}\approx 36.8\%\). However, this model **does not capture whether a change breaks the control**, and Poisson assumptions fit only certain environments.
 
-**Mục đích** là minh họa vì sao chứng cứ snapshot mất tính đại diện nhanh khi hệ thống biến động, **không phải** dùng tần suất deployment làm công thức tự động quyết định risk tier. Event-driven invalidation tốt hơn việc cứ nhân tần suất quét lên vô hạn.
+The **purpose** is illustrating why snapshot evidence loses representativeness rapidly in dynamic systems—**not** using deployment frequency as an automated formula for risk tiers. Event-driven invalidation beats infinitely multiplying scan frequencies.
 
-## 11. Tần suất và evidence freshness không phải một
+## 11. Frequency and Evidence Freshness Are Distinct
 
-Để đánh giá một claim tại thời điểm \(t\), evidence cần thỏa các điều kiện:
+To evaluate a claim at time \(t\), evidence must satisfy:
 
 \[
 \operatorname{usable}(e,t)
@@ -250,628 +250,628 @@ Nếu kỳ vọng \(2\) thay đổi/ngày, thì xác suất không có thay đ�
 \land \neg\operatorname{invalidated}(e,t).
 \]
 
-Một policy mẫu có thể đặt `maxAge=24h` cho runtime config evidence. Nhưng nếu có IAM grant event sau 20 phút, snapshot cũ có thể **đã mất hiệu lực ngay**, dù chưa đủ 24 giờ.
+A sample policy might set `maxAge=24h` for runtime config evidence. Yet if an IAM grant event occurs 20 minutes later, the old snapshot may **already be invalidated**, even though 24 hours have not elapsed.
 
-### Mốc thời gian cần ghi
+### Timestamps to Record
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `event_time` | Sự kiện xảy ra tại nguồn |
-| `observed_at` | Test/snapshot thực sự quan sát trạng thái |
-| `collected_at` | Collector lấy/nhận evidence |
-| `ingested_at` | Pipeline ghi nhận vào kho |
-| `evaluated_at` | Rule/reviewer đưa verdict |
-| `valid_until` | Cửa sổ freshness theo policy, nếu không bị vô hiệu sớm |
-| `invalidated_at` | Có thay đổi khiến kết luận cũ không còn đại diện |
-| `next_due_at` | Lịch kiểm tra/đánh giá kế tiếp |
-| `reviewed_at` | Reviewer phê duyệt kết luận khi cần |
+| `event_time` | When the event occurred at source |
+| `observed_at` | When the test/snapshot actually observed state |
+| `collected_at` | When the collector fetched/received evidence |
+| `ingested_at` | When the pipeline wrote to storage |
+| `evaluated_at` | When rules/reviewers produced the verdict |
+| `valid_until` | Policy freshness window, absent early invalidation |
+| `invalidated_at` | When a change made the prior conclusion non-representative |
+| `next_due_at` | Next scheduled inspection/evaluation |
+| `reviewed_at` | When a reviewer approved the conclusion where required |
 
-**Retention** cần lưu bằng chứng trong nhiều tháng/năm theo nghĩa vụ nếu áp dụng, nhưng lưu trữ lâu **không kéo dài validity của một kết quả PASS**.
+**Retention** requires keeping evidence for months or years under applicable obligations, yet long retention **does not extend the validity of a PASS verdict**.
 
-## 12. Mapping nhịp đánh giá theo mức rủi ro
+## 12. Mapping Assessment Cadence to Risk Levels
 
-Một tổ chức có thể đặt **baseline cadence matrix** như sau. Bảng chỉ **minh họa**; các con số phải được tổ chức phê duyệt theo BIA, risk appetite, threat model và nghĩa vụ thực tế.
+An organization may establish a **baseline cadence matrix** as follows. The table is **illustrative only**; actual figures must be approved per BIA, risk appetite, threat model, and real obligations.
 
-| Mức rủi ro | Monitoring/event triggers | Periodic check minh họa | Human review |
+| Risk Level | Monitoring / Event Triggers | Illustrative Periodic Check | Human Review |
 | --- | --- | --- | --- |
-| **Critical** | Near-real-time cho các events có thể thu, thêm preventive gate | Runtime/config checks nhiều lần/ngày hoặc ngắn hơn theo \(W\) | Theo sự kiện và review ngắn kỳ |
-| **High** | On change + health checks với alert routing | Hằng ngày đến hằng tuần tùy control | Hằng tuần hoặc khi material trigger |
-| **Moderate** | Triggers quan trọng và coverage checks | Hằng tuần đến hằng tháng | Hằng tháng/quý theo risk |
-| **Low** | On material change, self-health signal | Hằng tháng/quý tùy scope | Theo lịch đã duyệt |
+| **Critical** | Near-real-time for collectible events, plus preventive gates | Runtime/config checks multiple times/day or shorter per \(W\) | Event-driven and short-cycle reviews |
+| **High** | On change + health checks with alert routing | Daily to weekly depending on control | Weekly or on material triggers |
+| **Moderate** | Key triggers and coverage checks | Weekly to monthly | Monthly/quarterly per risk |
+| **Low** | On material change, self-health signals | Monthly/quarterly per scope | Per approved schedule |
 
-**Không diễn giải bảng như một SLA hoặc nghĩa vụ pháp lý.** Ví dụ Critical access không nên chỉ dựa vào “quét nhiều lần/ngày” nếu exposure chịu được trong vài phút; cần kiểm soát cấp quyền và detection gần ngay khi event xảy ra. Một restore drill Critical không thể chạy mỗi phút; cần nhiều lớp bằng chứng thay thế giữa các kỳ diễn tập.
+**Do not interpret this table as an SLA or legal obligation.** For instance, Critical access should not rely solely on "scanning multiple times/day" if exposure tolerance is measured in minutes; privilege-grant controls and near-immediate event detection are needed. A Critical restore drill cannot run every minute; multiple compensating evidence layers are needed between drills.
 
-## 13. Thiết kế cadence theo các tầng chi phí
+## 13. Designing Cadence Across Cost Tiers
 
-Hầu hết chương trình assurance có các phép thử với **chi phí và tác động rất khác nhau**:
+Most assurance programs span checks with **widely varying costs and impacts**:
 
-| Tầng | Ví dụ | Nhịp phù hợp | Giới hạn |
+| Tier | Examples | Appropriate Cadence | Limitations |
 | --- | --- | --- | --- |
-| **Cheap passive telemetry** | IAM audit events, collector health, queue lag | Streaming hoặc rất thường xuyên | Nguồn có thể mất/đổi semantics |
-| **Cheap read-only state** | IaC/runtime diff, cert expiry, cloud org inventory | On change + scheduled reconciliation | API quotas, account coverage |
-| **Moderate behavioral canary** | Source-to-SIEM alert, deny authorization, synthetic transaction | Theo change và một nhịp ngắn theo risk | Canary phải an toàn, không gây side effects |
-| **Expensive deep tests** | Full penetration test, chaos exercise, restore drill | Theo thay đổi quan trọng và kỳ được duyệt | Tác động hệ thống/đội ngũ, scope giới hạn |
-| **Human governance reviews** | Privileged access attestation, exception approval, vendor assurance | Risk-based periodic + trigger | Không thay kiểm thử kỹ thuật |
+| **Cheap passive telemetry** | IAM audit events, collector health, queue lag | Streaming or very frequent | Sources can drop or change semantics |
+| **Cheap read-only state** | IaC/runtime diffs, cert expiry, cloud org inventory | On change + scheduled reconciliation | API quotas, account coverage |
+| **Moderate behavioral canary** | Source-to-SIEM alerts, authz deny, synthetic transactions | On change and short risk-based interval | Canaries must be safe without side effects |
+| **Expensive deep tests** | Full pentests, chaos exercises, restore drills | On major changes and approved intervals | System/team impact, bounded scope |
+| **Human governance reviews** | Privileged access attestation, exception approvals, vendor assurance | Risk-based periodic + triggers | Does not replace technical testing |
 
-Nên phối hợp các tầng: **không chạy intrusive test quá thường xuyên nếu có lightweight monitors**, nhưng cũng không thay deep test bằng dashboard “không có lỗi”. Một số kiểm thử phải có **thẩm quyền, môi trường cô lập và runbook rollback**.
+Coordinate across tiers: **avoid running intrusive tests too frequently when lightweight monitors exist**, yet never replace deep tests with an "error-free" dashboard. Certain tests require **authorization, isolated environments, and rollback runbooks**.
 
-## 14. Mẫu cadence cho IAM và privileged access
+## 14. Cadence Patterns for IAM and Privileged Access
 
-### Phân tách tín hiệu
+### Signal Separation
 
-| Phép kiểm | Trigger/nhịp đề xuất theo nguyên tắc | Điều kiện kiểm chứng |
+| Check | Principle-Based Trigger / Cadence | Verification Conditions |
 | --- | --- | --- |
-| IAM grant/revoke events | Event-driven, nguồn audit được giám sát | Có actor, target, timestamp, approval và ingestion |
-| Effective permission baseline | Theo risk và sau material IAM change | Xem toàn bộ role/group/federation grants, không chỉ IaC |
-| Privileged sessions | Monitor session time/TTL và break-glass events | Các đường bypass, quyền tồn tại sau revoke |
-| Joiner/mover/leaver | On HR/IdP change + reconciliation theo lịch | Identity thực đã được deprovision như quyết định |
-| Access review | Chu kỳ theo sensitivity, policy và nghĩa vụ | Reviewers đủ thẩm quyền, scope đầy đủ |
-| Negative privilege test | Khi đổi policy và định kỳ rủi ro cao | Principal trái quyền bị từ chối trong test account |
-| Service-account ownership | Khi team/service change và theo kỳ | Không còn orphan identity không quản trị |
+| IAM grant/revoke events | Event-driven, monitored audit source | Has actor, target, timestamp, approval, and ingestion |
+| Effective permission baseline | Risk-based and after material IAM changes | Inspect all role/group/federation grants, not IaC alone |
+| Privileged sessions | Monitor session duration/TTL and break-glass events | Bypass paths, lingering privileges post-revocation |
+| Joiner/mover/leaver | On HR/IdP change + scheduled reconciliation | Actual identities deprovisioned as decided |
+| Access reviews | Cadence by sensitivity, policy, and obligations | Authorized reviewers, complete scope |
+| Negative privilege tests | On policy change and high-risk periodic schedule | Unauthorized principals denied in test accounts |
+| Service-account ownership | On team/service changes and periodically | No unmanaged orphan identities remain |
 
-**Sai lầm:** review quyền hằng quý nhưng không theo dõi grant giữa kỳ; một quyền ngắn sống có thể xuất hiện rồi biến mất trước snapshot.
+**Common mistake:** reviewing permissions quarterly while ignoring mid-quarter grants; a short-lived privilege can appear and vanish between snapshots.
 
-### Lưu ý session
+### Session Caveat
 
-Sửa role hiện tại chưa chắc thu hồi quyền trong **token/session cũ**. Thời gian review phải tính **token TTL, revocation behavior và permission propagation**, đặc biệt với access có hậu quả lớn.
+Modifying a current role may not revoke permissions inside **existing tokens/sessions**. Review timing must account for **token TTL, revocation behavior, and permission propagation**, especially for high-impact access.
 
-## 15. Mẫu cadence cho cloud configuration và network controls
+## 15. Cadence Patterns for Cloud Configuration and Network Controls
 
-Một cloud organization có thể tạo account, VPC, storage và namespaces tự động.
+A cloud organization can spin up accounts, VPCs, storage, and namespaces automatically.
 
-**Thiết kế nhịp nhiều tầng:**
+**Multi-layered cadence design:**
 
-1. **Khi asset xuất hiện:** onboarding security baseline, owner, logging, least privilege, backup applicability.
-2. **Khi config/policy change:** kiểm tra drift, public access, sensitive rules và IAM/network reachability.
-3. **Theo lịch:** reconcile authoritative organization inventory với CMDB, CSPM, SIEM và runtime.
-4. **Theo release/feature:** verify actual data flows và new internet exposure.
-5. **Sau incident/exception expiry:** kiểm tra backdoor/manual compensating changes đã được thu hồi.
-6. **Theo kỳ assurance review:** independent sampling và đánh giá rule false negatives.
+1. **On asset creation:** onboard security baseline, owner, logging, least privilege, backup applicability.
+2. **On config/policy change:** check drift, public access, sensitive rules, and IAM/network reachability.
+3. **On schedule:** reconcile authoritative organization inventory with CMDB, CSPM, SIEM, and runtime.
+4. **On release/feature:** verify actual data flows and new Internet exposure.
+5. **Post-incident / exception expiry:** verify backdoors/manual compensating changes are revoked.
+6. **Per assurance review cycle:** independent sampling and evaluation of rule false negatives.
 
-Một tool CSPM báo `100% of monitored resources compliant` chưa chứng minh **mọi resources trong authoritative inventory đã được theo dõi**. Tần suất scan dày không thể sửa lỗi mẫu số.
+A CSPM tool reporting `100% of monitored resources compliant` does not prove **all resources in the authoritative inventory are monitored**. Faster scans cannot fix a broken denominator.
 
-### Tình huống
+### Scenario
 
-Nếu phát hiện một bucket production public read, đừng chỉ ghi lịch scan thường xuyên hơn. Cần xem **nguyên nhân cấu hình, policy-as-code, runtime gate, ability to bypass, look-across tất cả buckets, và negative test**.
+If a production bucket is found publicly readable, do not simply schedule more frequent scans. Examine **configuration root cause, policy-as-code, runtime gates, bypass paths, look-across all buckets, and negative tests**.
 
-## 16. Mẫu cadence cho logging và detection engineering
+## 16. Cadence Patterns for Logging and Detection Engineering
 
-**Logging/detection** cần kiểm tra chất lượng **từng mắt xích**, không chỉ số lượng event.
+**Logging/detection** requires checking the quality of **every link in the chain**, not just event volume.
 
-| Lớp | Kiểm tra | Nhịp thiết kế |
+| Layer | Check | Design Cadence |
 | --- | --- | --- |
-| Source availability | Event type bắt buộc, config, quyền đọc | Health streaming, on change, reconcile định kỳ |
-| Delivery/ingestion | Queue lag, failed deliveries, source-to-sink | Theo risk latency và safe canary |
-| Parser/schema semantics | Field mapping, actor/target/resource completeness | On parser/provider version change + regression kỳ |
-| Detection analytics | Rule executable, scenario match, suppressions | On rule change + canary periodic |
-| Alert routing | Alert tới đúng owner/on-call và acknowledgement | Trong test end-to-end và khi route/team đổi |
-| Retention/retrieval | Dữ liệu còn truy xuất theo baseline | Theo chu kỳ retention/config change và evidence retrieval drill |
-| Missing-source | Account/host không gửi event | Reconcile expected vs observed và alert khi nguồn mất |
-| Telemetry coverage | Asset/event types bắt buộc đều trong scope | Khi asset mới và full inventory reconciliation |
+| Source availability | Required event types, config, read permissions | Health streaming, on change, periodic reconcile |
+| Delivery/ingestion | Queue lag, failed deliveries, source-to-sink | Per risk latency and safe canaries |
+| Parser/schema semantics | Field mapping, actor/target/resource completeness | On parser/provider version change + periodic regression |
+| Detection analytics | Executable rules, scenario match, suppressions | On rule change + periodic canary |
+| Alert routing | Alert reaches right owner/on-call and acknowledged | In end-to-end tests and when routes/teams change |
+| Retention/retrieval | Data retrievable per baseline | Per retention/config changes and evidence retrieval drills |
+| Missing-source | Account/host stops sending events | Reconcile expected vs. observed and alert on loss |
+| Telemetry coverage | Required asset/event types all in scope | On new assets and full inventory reconciliation |
 
-Ví dụ nguồn cloud audit thay field `targetRole`: ingestion metrics có thể vẫn xanh nhưng rule phát hiện IAM trust update không hoạt động. Cần trigger từ **schema change** và test analytic end-to-end, không chỉ tăng ingestion sampling.
+For example, a cloud audit source changes field `targetRole`: ingestion metrics may stay green while IAM trust-update detection silently stops firing. Trigger on **schema changes** and run end-to-end analytic tests, rather than merely increasing ingestion sampling.
 
-### Độ trễ và time window
+### Latency and Time Windows
 
-Detection latency nên phân thành **event generation → collection → normalization → rule → routing → acknowledgment**, không dùng `alert_created_at - ingested_at` nếu SLA yêu cầu đo từ **event_time**. Khi đồng hồ nguồn sai, đánh giá cần nêu uncertainty thay vì công bố con số chính xác giả.
+Break detection latency into **event generation → collection → normalization → rule → routing → acknowledgment**; never use `alert_created_at - ingested_at` when SLAs measure from **event_time**. When source clocks skew, assessments must state uncertainty rather than reporting false precision.
 
-## 17. Mẫu cadence cho secure SDLC và vulnerability assurance
+## 17. Cadence Patterns for Secure SDLC and Vulnerability Assurance
 
-### Secure development
+### Secure Development
 
-- **Mỗi PR** (theo loại/risk): review, SAST, secret scanning, dependency/license policy khi có căn cứ.
-- **Mỗi build/release:** artifact provenance, image digest, SBOM/vulnerability policy, CI/CD permission checks.
-- **Sau deployment:** runtime digest/config readback, authorization negative tests và monitoring.
-- **Khi có advisory mới:** đánh giá lại *đúng* images/dependencies/runtime đang dùng, không chờ bản build mới.
-- **Khi thay pipeline/runner:** review rights, secrets, build provenance và test integrity.
-- **Theo kỳ:** kiểm tra những repository/runner ngoài chuẩn và các false-negative gaps.
+- **Every PR** (by type/risk): reviews, SAST, secret scanning, dependency/license policies as justified.
+- **Every build/release:** artifact provenance, image digests, SBOM/vulnerability policies, CI/CD permission checks.
+- **Post-deployment:** runtime digest/config readback, authorization negative tests, and monitoring.
+- **On new advisories:** re-evaluate the *exact* running images/dependencies/runtimes without waiting for a new build.
+- **On pipeline/runner changes:** review permissions, secrets, build provenance, and test integrity.
+- **Periodically:** check non-standard repositories/runners and false-negative gaps.
 
-### Vulnerability management
+### Vulnerability Management
 
-Tần suất scan phải xét:
+Scan frequency must weigh:
 
-1. **Asset volatility** và thời gian phơi lộ.
-2. **Scanner coverage**: agent có mặt trên host/container image đang chạy không?
-3. **Exploit context**: evidence về exploitation/availability của exploit, exposure thực.
-4. **Patch cycle** và khả năng reboot/rollback an toàn.
-5. **Retest** sau mitigation/patch trước khi VERIFIED closure.
-6. **Blind spots**: server off-scan, non-agent assets, code logic flaws, vendor dependencies.
+1. **Asset volatility** and exposure duration.
+2. **Scanner coverage**: are agents present on running hosts/container images?
+3. **Exploit context**: evidence of active exploitation/exploit availability, actual exposure.
+4. **Patch cycle** and ability to reboot/rollback safely.
+5. **Retest** after mitigation/patching prior to VERIFIED closure.
+6. **Blind spots**: off-scan servers, agentless assets, code logic flaws, vendor dependencies.
 
-**Một CVSS score** không tự quyết định scan cadence hay remediation SLA; cần đánh giá rủi ro theo môi trường và khả năng khai thác.
+A **CVSS score alone** does not dictate scan cadence or remediation SLAs; assess risk using environment and exploitability context.
 
-## 18. Mẫu cadence cho data protection, encryption và privacy assurance
+## 18. Cadence Patterns for Data Protection, Encryption, and Privacy Assurance
 
-Một số controls cần kiểm tra trong **đường xử lý dữ liệu** và sau mỗi thay đổi:
+Certain controls must be checked along **data-processing paths** and after every change:
 
-| Sự kiện/loại kiểm tra | Mục tiêu | Cadence hợp lý |
+| Event / Check Type | Objective | Reasonable Cadence |
 | --- | --- | --- |
-| Data classification update | Security obligations và controls áp cho dữ liệu mới | Khi data categories/scope đổi |
-| New data flow/vendor/subprocessor | Quyền, mục đích, khu vực và hợp đồng | Review trước triển khai và on material change |
-| Encryption configuration | At-rest/in-transit coverage và actual key policy | On key/config change + scheduled readback |
-| Key rotation/expiry | Quyền/key lifecycle, recovery dependencies | Theo lifecycle policy + event-driven |
-| Sensitive access | Effective IAM/DB permissions, RLS | Khi grant/release và theo risk |
-| Retention/deletion | Policy đối chiếu data stores và delete jobs | Theo kỳ vận hành và lifecycle events |
-| Privacy obligations | Applicability/assessments/contract conditions | Khi processing purpose/legal changes + định kỳ |
-| Backup copy protections | Dữ liệu lưu phiên bản/region/retention | Theo backup/KMS/DR changes |
+| Data classification update | Security obligations and controls applied to new data | When data categories/scope change |
+| New data flow/vendor/subprocessor | Rights, purpose, region, and contracts | Pre-deployment review and on material change |
+| Encryption configuration | At-rest/in-transit coverage and actual key policies | On key/config change + scheduled readback |
+| Key rotation/expiry | Key permissions/lifecycle, recovery dependencies | Per lifecycle policy + event-driven |
+| Sensitive access | Effective IAM/DB permissions, RLS | On grant/release and per risk |
+| Retention/deletion | Policy reconciled against data stores and delete jobs | Per ops cycle and lifecycle events |
+| Privacy obligations | Applicability/assessments/contractual terms | On processing purpose/legal changes + periodically |
+| Backup copy protections | Data stored with right versions/regions/retention | On backup/KMS/DR changes |
 
-Một cấu hình “encryption enabled” có thể không nói gì về **quyền dùng key, bản sao dữ liệu cũ, dữ liệu phát ra log hoặc third-party processing**. Frequency phải bao phủ **những claim phù hợp**, không chỉ API flag dễ đọc.
+An "encryption enabled" flag reveals nothing about **key usage permissions, legacy data copies, data emitted to logs, or third-party processing**. Frequency must cover **relevant claims**, not just easy-to-read API flags.
 
-### Nghĩa vụ pháp lý
+### Legal Obligations
 
-Một luật/hợp đồng cụ thể có thể quy định kỳ kiểm tra, thời gian lưu hoặc thời hạn báo cáo. **Legal/Compliance phải xác nhận tính áp dụng và phiên bản nghĩa vụ**; không được tự suy mọi dịch vụ ở Việt Nam hoặc EU đều có cùng kỳ review.
+Specific laws or contracts may dictate review cycles, retention windows, or reporting deadlines. **Legal/Compliance must confirm applicability and obligation versions**; never assume every service in Vietnam or the EU shares identical review cycles.
 
-## 19. Mẫu cadence cho BCP, DR và recovery assurance
+## 19. Cadence Patterns for BCP, DR, and Recovery Assurance
 
-**Backup chạy thành công hằng ngày** không chứng minh dịch vụ có thể khôi phục an toàn và đáp ứng RTO/RPO.
+**Daily successful backups** do not prove a service can recover safely within RTO/RPO.
 
-### Nhiều lớp kiểm chứng
+### Multi-Layer Verification
 
-| Tầng | Năng lực | Nhịp |
+| Layer | Capability | Cadence |
 | --- | --- | --- |
-| Job health | Backup creation, errors, encryption, object integrity | Theo mỗi backup cycle |
-| Recoverability indicators | Backup access, key/replication status, restore point availability | Theo thay đổi và lịch |
-| Controlled restore | Restore data/workload trong môi trường an toàn | Theo kỳ được duyệt, sau thay đổi material |
-| Integrity reconciliation | DB/queue consistency, idempotency, business invariants | Trong restore exercise |
-| Security gates | IAM/TLS/logging/detection trong DR | Trong restore/DR drill và khi dependencies đổi |
-| End-to-end RTO/RPO | Từ impact start tới business/security acceptance | Theo BIA và scenario-based drills |
-| Manual fallback | Quy trình nghiệp vụ khi không khôi phục ngay | Tabletop/runbook exercise theo risk |
+| Job health | Backup creation, errors, encryption, object integrity | Every backup cycle |
+| Recoverability indicators | Backup access, key/replication status, restore point availability | On change and schedule |
+| Controlled restore | Restore data/workload in a safe environment | Per approved schedule, after material changes |
+| Integrity reconciliation | DB/queue consistency, idempotency, business invariants | During restore exercises |
+| Security gates | IAM/TLS/logging/detection in DR | During restore/DR drills and dependency changes |
+| End-to-end RTO/RPO | From impact start to business/security acceptance | Per BIA and scenario-based drills |
+| Manual fallback | Business procedures when immediate recovery fails | Tabletop/runbook exercises per risk |
 
-### Những trigger kiểm tra lại ngay
+### Immediate Re-Testing Triggers
 
-- Chuyển KMS key hoặc quyền giải mã DR.
-- Database schema/transaction model đổi.
-- Network isolation, DNS, failover path hoặc identity dependency đổi.
-- Thêm vùng/hạ tầng hoặc tăng dữ liệu quá giả định capacity.
-- Restore drill FAIL, mất backup hoặc phát hiện corruption.
-- Business criticality và mục tiêu BIA thay đổi.
+- KMS key changes or DR decryption permissions change.
+- Database schema/transaction models change.
+- Network isolation, DNS, failover paths, or identity dependencies change.
+- Regions/infrastructure expand or data volume exceeds capacity assumptions.
+- Restore drill FAILS, backups go missing, or corruption is detected.
+- Business criticality and BIA targets change.
 
-**Không đo một bài restore chỉ từ lệnh bắt đầu tới khi VM boot** nếu mục tiêu nghiệp vụ RTO tính từ gián đoạn tới mức dịch vụ chấp nhận. Cadence test sâu có thể thưa, nhưng **dependency changes và backup health phải được theo dõi giữa các kỳ**.
+**Never measure a restore drill only from command start to VM boot** if business RTO runs from disruption to acceptable service level. Deep tests can run less frequently, provided **dependency changes and backup health are monitored continuously between cycles**.
 
-## 20. Mẫu cadence cho third-party assurance và governance
+## 20. Cadence Patterns for Third-Party Assurance and Governance
 
-Nhà cung cấp không luôn phát hành evidence hằng ngày. Do đó, cần **tổ hợp lịch định kỳ và event-driven reassessment**:
+Vendors do not always publish daily evidence. Therefore, **combine periodic schedules with event-driven reassessment**:
 
-- Theo dõi SOC/ISO/report periods, scope và exceptions; hết hạn không phải yếu tố duy nhất.
-- Kiểm tra **Complementary User Entity Controls (CUECs)** trong shared-responsibility models.
-- Theo dõi changes: subprocessor mới, data region, product feature, security incident, service discontinuation.
-- Review định kỳ risk concentration, exit plan, contract/DPA và audit rights.
-- Kiểm tra customer-side controls (IAM, config, SIEM, backup, data access) theo tần suất riêng.
-- Gia hạn vendor exception cần evidence mới, scope, risk owner, expiry và remedial plan.
+- Track SOC/ISO/report periods, scope, and exceptions; expiration is not the sole factor.
+- Verify **Complementary User Entity Controls (CUECs)** in shared-responsibility models.
+- Monitor changes: new subprocessors, data regions, product features, security incidents, service discontinuation.
+- Periodically review risk concentration, exit plans, contracts/DPAs, and audit rights.
+- Check customer-side controls (IAM, configs, SIEM, backups, data access) on their own cadence.
+- Renewing vendor exceptions requires fresh evidence, scope, risk owner, expiry, and remediation plans.
 
-**Chứng chỉ nhà cung cấp còn hiệu lực nhưng scope của dịch vụ đã đổi** thì claim cũ vẫn có thể mất giá trị. Ngược lại, không nên bắt vendor làm cùng một full audit mỗi ngày chỉ để có dashboard “continuous”; theo dõi material changes và tìm nguồn evidence phù hợp.
+If a **vendor certificate is still valid while service scope changed**, prior claims may still lose validity. Conversely, avoid demanding a full daily vendor audit just to keep a "continuous" dashboard; track material changes and gather appropriate evidence.
 
-## 21. Quy trình 10 bước để xác định tần suất
+## 21. Ten-Step Process for Defining Frequency
 
-Một chương trình assurance nên thống nhất **quy trình ra quyết định về cadence**, thay vì để mỗi tool owner tự cấu hình nhịp tùy tiện.
+An assurance program should standardize a **cadence decision process**, rather than letting each tool owner configure intervals arbitrarily.
 
-| Bước | Hoạt động | Hiện vật đầu ra |
+| Step | Activity | Output Artifact |
 | --- | --- | --- |
-| **1** | Chọn business/security objectives và risk-critical services | BIA, threat context, risk tier |
-| **2** | Xác định claims, controls và **applicable population** | Claim IDs, control baseline, asset inventory |
-| **3** | Phân tích failure mode, change rate, impact và khả năng phát hiện | Risk-to-cadence rationale |
-| **4** | Xác định time-to-detect/time-to-respond cần thiết | Detection/exposure tolerance, latency budget |
-| **5** | Chọn phối hợp streaming, event, periodic, drill và human review | Cadence matrix draft |
-| **6** | Định nghĩa evidence TTL, invalidation triggers và failure handling | Evidence validity policy |
-| **7** | Xem operational safety, quyền test, quotas và năng lực xử lý | Feasibility/impact analysis |
-| **8** | Phê duyệt, version hóa policy và gán owners/reviewers | Approved cadence policy |
-| **9** | Kiểm thử bằng event injection, skipped jobs và negative fixtures | Test results, monitoring evidence |
-| **10** | Đo coverage, misses, incident learnings và cập nhật cadence | Review decision, improvements, next version |
+| **1** | Select business/security objectives and risk-critical services | BIA, threat context, risk tiers |
+| **2** | Define claims, controls, and **applicable population** | Claim IDs, control baselines, asset inventory |
+| **3** | Analyze failure modes, change rates, impact, and detectability | Risk-to-cadence rationale |
+| **4** | Define required time-to-detect / time-to-respond | Detection/exposure tolerance, latency budget |
+| **5** | Choose mix of streaming, event, periodic, drills, and human reviews | Draft cadence matrix |
+| **6** | Define evidence TTL, invalidation triggers, and failure handling | Evidence validity policy |
+| **7** | Review operational safety, test permissions, quotas, and remediation capacity | Feasibility/impact analysis |
+| **8** | Approve, version policy, and assign owners/reviewers | Approved cadence policy |
+| **9** | Test using event injection, skipped jobs, and negative fixtures | Test results, monitoring evidence |
+| **10** | Measure coverage, misses, incident learnings, and update cadence | Review decisions, improvements, next version |
 
-Điểm quan trọng là **kiểm thử cả chính cơ chế đánh giá**. Nếu một scheduled job không chạy mà dashboard vẫn hiển thị PASS, tần suất trên giấy không giúp security assurance.
+A key point is **testing the assessment mechanism itself**. If a scheduled job fails to run while the dashboard stays PASS, paper frequencies provide no security assurance.
 
-### Đầu ra cần được phê duyệt
+### Approved Outputs Required
 
-Với mỗi cặp claim/control/population, chương trình nên có:
+For each claim/control/population tuple, the program should document:
 
-- Baseline version và **ý nghĩa của việc đạt**.
-- Risk rationale cùng giả định nguồn.
-- Loại tín hiệu: configuration, behavioral test, audit event, independent review.
-- Event triggers và lịch periodic **bổ trợ nhau**.
-- **Max age** của evidence và điều kiện invalidation tức thời.
-- Tolerable detection delay, retry policy và điều kiện escalation.
-- Owner vận hành, reviewer, risk acceptance authority khi có deviation.
-- Hành động khi PASS/FAIL/UNKNOWN/STALE và quy trình retest.
-- Giá trị **cost/impact**, test environment, runbook an toàn.
-- Ngày review lại cadence và điều kiện thay đổi policy giữa kỳ.
+- Baseline version and **what passing means**.
+- Risk rationale with source assumptions.
+- Signal types: configuration, behavioral tests, audit events, independent reviews.
+- Complementary **event triggers and periodic schedules**.
+- **Max age** of evidence and immediate invalidation conditions.
+- Tolerable detection delay, retry policy, and escalation conditions.
+- Operational owner, reviewer, and risk acceptance authority for deviations.
+- Actions on PASS/FAIL/UNKNOWN/STALE and retest workflows.
+- **Cost/impact** estimates, test environments, and safe runbooks.
+- Next cadence review date and mid-cycle policy-change rules.
 
-## 22. Khung ra quyết định: tần suất nào là đủ?
+## 22. Decision Framework: What Frequency Is Enough?
 
-Hãy bắt đầu từ **hậu quả khi kết luận assurance không còn đúng**, rồi thiết kế đường phát hiện:
+Start from the **consequences when an assurance conclusion stops holding**, then design detection paths:
 
-1. **What can fail?** Lỗi privilege escalation, public data access, log loss, key unavailability?
-2. **How quickly can it matter?** Trong phút, giờ, ngày hay chỉ ở một sự kiện đặc biệt?
-3. **What signal catches it?** Auth event, runtime API, canary, reconciliation, human review?
-4. **What can hide it?** Missing inventory, parser mismatch, source outage, changed provider schema?
+1. **What can fail?** Privilege escalation, public data access, log loss, key unavailability?
+2. **How quickly can it matter?** In minutes, hours, days, or only during specific events?
+3. **What signal catches it?** Auth events, runtime APIs, canaries, reconciliation, human reviews?
+4. **What can hide it?** Missing inventory, parser mismatches, source outages, provider schema changes?
 5. **What is the safe action?** Alert, investigate, block new operations, rollback, isolate, escalate?
-6. **What does the organization actually tolerate?** Dựa trên BIA/risk appetite và ràng buộc pháp lý.
-7. **Can the chosen cadence prove enough?** Có positive/negative/missing-source tests hay chỉ xem trạng thái?
-8. **How will exceptions be governed?** Thẩm quyền, scope, expiry, compensating controls.
+6. **What does the organization actually tolerate?** Grounded in BIA/risk appetite and legal constraints.
+7. **Can the chosen cadence prove enough?** Are there positive/negative/missing-source tests or just state checks?
+8. **How will exceptions be governed?** Authority, scope, expiry, compensating controls.
 
-### Ví dụ quy trình quyết định
+### Example Decision Flow
 
-Một quy tắc IAM quan trọng có exposure tolerance ngắn. Chỉ chạy access review mỗi quý **không đáp ứng được việc phát hiện quyền được cấp trái phép ngay sau review**. Phương án tốt hơn:
+A critical IAM rule has a short exposure tolerance. Running quarterly access reviews alone **cannot detect unauthorized privilege grants occurring right after a review**. Better design:
 
-- **Preventive:** policy hạn chế quyền và yêu cầu approval trước khi cấp đặc quyền.
-- **Event-driven:** audit IAM grants/revocations ngay khi phát sinh.
-- **Detection:** alert bất thường và thiếu audit source với latency được đo.
-- **Periodic:** reconcile quyền hiệu lực, group inheritance và inventory.
-- **Human:** review đặc quyền trong các kỳ đã duyệt; hậu kiểm emergency/break-glass.
-- **Independent:** kiểm tra định kỳ rule/negative test và audit evidence.
+- **Preventive:** policies restricting privileges and requiring pre-grant approval.
+- **Event-driven:** audit IAM grants/revocations immediately on occurrence.
+- **Detection:** alert on anomalies and missing audit sources within measured latency.
+- **Periodic:** reconcile effective permissions, group inheritance, and inventories.
+- **Human:** review privileges on approved cycles; post-review emergency/break-glass uses.
+- **Independent:** periodically verify rules/negative tests and audit evidence.
 
-**Nhiều lớp không có nghĩa chồng chất chi phí vô hạn**: preventive gates rẻ và chắc hơn việc cố phát hiện sau vi phạm trong một số kịch bản.
+**Multiple layers do not mean piling on unlimited costs**: preventive gates are cheaper and stronger than post-violation detection in many scenarios.
 
-## 23. Ví dụ ma trận cadence hoàn chỉnh cho một SaaS giả định
+## 23. Example Complete Cadence Matrix for a Hypothetical SaaS
 
-Bảng dưới là **mô hình lớp học**, không phải yêu cầu phổ quát hoặc khuyến nghị mặc định cho mọi doanh nghiệp. Các nhịp do tổ chức thật phê duyệt theo criticality, chi phí, nghĩa vụ và chứng cứ đo được.
+The table below is a **classroom model**, not a universal requirement or default recommendation for every enterprise. Real cadences must be approved per criticality, cost, obligations, and measured evidence.
 
-| Control / claim | Event-driven / tức thời | Scheduled baseline *minh họa* | Deep review/test | Lý do |
+| Control / Claim | Event-Driven / Immediate | Illustrative Scheduled Baseline | Deep Review / Test | Rationale |
 | --- | --- | --- | --- | --- |
-| Privileged IAM | Grant/revoke, trust/group change | Effective permission diff hằng ngày | Negative test sau policy change; access review theo policy | Đường truy cập ngắn sống |
-| Cloud account coverage | New account/subscription event | Reconcile organization–CMDB–SIEM hằng ngày | Independent sample hằng quý | Chống bỏ sót inventory |
-| Public storage access | Policy/bucket/data-class change | Runtime readback hằng ngày | Access negative test theo change | Exposure Internet |
-| SIEM audit source | Ingestion loss/permission change | Source inventory/health kiểm tra nhiều lần/ngày | Canary source-to-alert mỗi ngày và khi parser/rule đổi | Chống blind spot |
-| CI/CD artifact integrity | PR/build/release/deploy events | Runtime image reconciliation theo kỳ | Supply-chain control review theo risk | Pin digest, tránh scan khác runtime |
-| Vulnerability exposure | Exploit/advisory/asset change | Authenticated scan theo risk | Pentest/abuse case theo threat model | CVE mới xuất hiện ngoài lịch |
-| Data flow/privacy | New feature/vendor/subprocessor | Data-flow catalog review theo kỳ | Privacy/legal assessment khi material change | Scope nghĩa vụ đổi |
-| Encryption/key lifecycle | Key policy/rotation/storage change | Key/config compliance review theo risk | Restore/key availability test khi change | Bảo vệ dữ liệu và DR |
-| Backup job | Mỗi backup run/event | Trend health hằng ngày | Restore drill theo BIA và khi KMS/schema đổi | Job success không phải restore |
-| DR recovery outcome | Topology/region/KMS change | Dependency monitoring theo lịch | End-to-end DR exercise được duyệt | Đo RTO/RPO nghiệp vụ |
-| Vendor assurance | Incident, contract/subprocessor/service change | Report expiry và risk status hằng tháng | In-depth reassessment theo risk | External evidence ít real-time |
-| Exceptions | Expiry và condition failure | Review active exceptions nhiều lần/kỳ | Renewal với fresh risk assessment | Không gia hạn mặc nhiên |
-| Remediation | Finding/update/implementation | Overdue và owner dashboard theo risk | Retest ngay sau fix; look-across | Verified closure khác code merge |
+| Privileged IAM | Grant/revoke, trust/group change | Daily effective permission diff | Negative test after policy change; policy-based access review | Short-lived access paths |
+| Cloud account coverage | New account/subscription event | Daily org–CMDB–SIEM reconciliation | Quarterly independent sample | Prevent inventory omissions |
+| Public storage access | Policy/bucket/data-class change | Daily runtime readback | On-change negative access tests | Internet exposure |
+| SIEM audit sources | Ingestion loss/permission change | Source inventory/health checked multiple times/day | Daily source-to-alert canary and on parser/rule changes | Prevent blind spots |
+| CI/CD artifact integrity | PR/build/release/deploy events | Periodic runtime image reconciliation | Risk-based supply-chain control review | Pin digests; avoid scan/runtime mismatch |
+| Vulnerability exposure | Exploit/advisory/asset change | Risk-based authenticated scans | Pentest/abuse cases per threat model | New CVEs arrive off-cycle |
+| Data flows/privacy | New feature/vendor/subprocessor | Periodic data-flow catalog review | Privacy/legal assessment on material changes | Obligation scope shifts |
+| Encryption/key lifecycle | Key policy/rotation/storage change | Risk-based key/config compliance review | Restore/key availability tests on change | Data protection and DR |
+| Backup jobs | Every backup run/event | Daily health trends | Restore drills per BIA and on KMS/schema changes | Job success is not restore |
+| DR recovery outcomes | Topology/region/KMS change | Scheduled dependency monitoring | Approved end-to-end DR exercises | Measure business RTO/RPO |
+| Vendor assurance | Incidents, contract/subprocessor/service changes | Monthly report expiry and risk status | Risk-based in-depth reassessment | External evidence rarely real-time |
+| Exceptions | Expiry and condition failures | Multiple checks per period on active exceptions | Renewal with fresh risk assessment | No silent auto-renewals |
+| Remediation | Finding/update/implementation | Risk-based overdue and owner dashboards | Immediate retest after fix; look-across | Verified closure differs from code merge |
 
-**Bảng không đồng nghĩa “mọi detection canary phải chạy hằng ngày”.** Với một số kịch bản Critical, việc test hằng ngày vẫn quá thưa; với kịch bản intrusive, chạy hằng ngày có thể không an toàn. Hãy chọn cụ thể theo control và khả năng ứng phó.
+**This table does not mean "every detection canary must run daily."** For certain Critical scenarios, daily tests are still too slow; for intrusive scenarios, daily runs may be unsafe. Tailor specifically to each control and response capability.
 
-## 24. Cadence của kiểm soát bù trừ và ngoại lệ
+## 24. Cadence for Compensating Controls and Exceptions
 
-Khi một control không thể đáp ứng baseline và **ngoại lệ có điều kiện** được chấp thuận, chương trình phải xác định **kiểm chứng compensating controls bao lâu một lần**.
+When a control cannot meet baseline and a **conditional exception** is approved, the program must define **how often compensating controls are verified**.
 
-Ví dụ, cho phép một legacy application vận hành 14 ngày với network isolation và giám sát đặc quyền:
+For example, permitting a legacy application to run for 14 days with network isolation and privileged monitoring:
 
-- **Continuous/on-change:** theo dõi network route, firewall grants, identity access và log source health.
-- **Scheduled:** runtime readback của network restrictions và effective permissions trong cửa sổ đủ ngắn.
-- **Review checkpoint:** risk owner xem milestones, incidents, scope và threat assumptions.
-- **Expiry:** kiểm tra tại mốc `expires_at`; yêu cầu renewal **được phê duyệt mới**, không tự cộng thêm thời gian.
-- **Retest:** khi ứng dụng nâng cấp xong, kiểm tra control chính; sau đó mới đóng finding theo thẩm quyền.
-- **Failure of compensation:** nếu giám sát mất nguồn hoặc mạng không còn isolated, phải **đánh giá lại ngay**, dù ngoại lệ chưa hết hạn.
+- **Continuous/on-change:** monitor network routes, firewall grants, identity access, and log source health.
+- **Scheduled:** runtime readback of network restrictions and effective permissions within short windows.
+- **Review checkpoint:** risk owner checks milestones, incidents, scope, and threat assumptions.
+- **Expiry:** evaluate at `expires_at`; require a **freshly approved** renewal rather than auto-extending.
+- **Retest:** once the application upgrades, test the primary control; only then close the finding per authority.
+- **Failure of compensation:** if monitoring loses its source or network isolation breaks, **re-evaluate immediately**, even before expiry.
 
-Lịch review ngoại lệ khác với **thời hạn khắc phục**. Một exception ACTIVE không biến control FAIL thành PASS và không tự miễn nghĩa vụ luật/hợp đồng bắt buộc.
+Exception review cadence differs from **remediation deadlines**. An ACTIVE exception does not turn control FAIL into PASS and cannot waive mandatory legal/contractual obligations.
 
-## 25. Lịch biểu, timezone và consistency của các mốc
+## 25. Schedules, Timezones, and Milestone Consistency
 
-Scheduler là công cụ kỹ thuật, nhưng **định nghĩa thời gian** là một phần của governance.
+Schedulers are technical tools, yet **time definitions** belong to governance.
 
-### Trường cần định nghĩa
+### Fields to Define
 
-- `schedule_expression`, `timezone` và chính sách DST.
-- `last_scheduled_at`: thời điểm một lần kiểm tra **phải** được chạy.
-- `last_started_at` và `last_completed_at`: thực tế có chạy và hoàn tất?
-- `observed_at`: trạng thái asset được ghi nhận.
-- `evaluated_at`: verdict được tính.
-- `next_due_at` và `max_lateness`: trễ tối đa trước khi tạo finding.
-- `valid_until`: evidence freshness TTL, nếu không bị invalidation.
-- `retry_count` và `last_error`: phân biệt lỗi test với control FAIL.
-- `source_event_time` và `ingested_at`: tính lag khi event tới chậm.
-- `reviewer_decision_at`: thời điểm kết luận được duyệt khi bắt buộc.
+- `schedule_expression`, `timezone`, and DST policy.
+- `last_scheduled_at`: when a check **should have** run.
+- `last_started_at` and `last_completed_at`: did it actually run and finish?
+- `observed_at`: when asset state was recorded.
+- `evaluated_at`: when the verdict was computed.
+- `next_due_at` and `max_lateness`: maximum delay before raising a finding.
+- `valid_until`: evidence freshness TTL, absent invalidation.
+- `retry_count` and `last_error`: distinguish test errors from control FAIL.
+- `source_event_time` and `ingested_at`: compute lag for late-arriving events.
+- `reviewer_decision_at`: when conclusions were approved where required.
 
-### Quy tắc biên và idempotency
+### Boundary Rules and Idempotency
 
-- Lưu mốc UTC hoặc timestamp có offset; hiển thị timezone cho người vận hành.
-- Event-driven trigger có thể gửi lặp; **chạy lại phải idempotent** hoặc có deduplication.
-- Một job chạy muộn không được ghi `completed_at` thành `scheduled_at` rồi xóa dấu vết trễ.
-- Nếu scheduler bỏ qua một kỳ, phải tạo **MISSED** hoặc tương đương, không coi “không có kết quả” là PASS.
-- Lịch DST (giờ lặp/mất) cần được kiểm thử với các hệ thống phụ thuộc múi giờ địa phương.
-- Các phép đo latency phải có **clock skew tolerance** và nguồn timestamp đáng tin.
-- Một review được lên lịch vào cuối tháng phải xác định **calendar month vs 30 days** vì hai quy tắc không giống nhau.
+- Store UTC or offset-aware timestamps; display local timezones for operators.
+- Event-driven triggers can fire duplicates; **re-runs must be idempotent** or deduplicated.
+- A late-running job must never overwrite `completed_at` with `scheduled_at` to erase lag traces.
+- If the scheduler skips an interval, generate **MISSED** or equivalent—never treat "no result" as PASS.
+- DST transitions (repeated/skipped hours) must be tested for systems relying on local timezones.
+- Latency metrics require **clock skew tolerance** and trusted timestamp sources.
+- A review scheduled for month-end must specify **calendar month vs. 30 days**, since the two rules differ.
 
-### Calendar-based vs elapsed-time cadence
+### Calendar-Based vs. Elapsed-Time Cadence
 
-| Loại | Ví dụ | Rủi ro |
+| Type | Example | Risks |
 | --- | --- | --- |
-| **Elapsed interval** | Mỗi 24 giờ từ checkpoint | Không nhất thiết cùng giờ địa phương mỗi ngày |
-| **Calendar schedule** | 09:00 ngày làm việc đầu tiên hằng tháng | Ngày nghỉ/DST cần quy tắc |
-| **Event-based** | 15 phút sau deployment | Event thiếu gây mất trigger |
-| **Deadline-based** | 7/3/1 ngày trước exception expiry | Lead time phải đủ cho quyết định |
-| **Adaptive** | Nhịp dày hơn sau incident/critical change | Phải có logic quay về và audit change |
+| **Elapsed interval** | Every 24 hours from checkpoint | May drift across local wall-clock hours |
+| **Calendar schedule** | 09:00 first business day monthly | Holidays/DST require explicit rules |
+| **Event-based** | 15 minutes post-deployment | Dropped events lose triggers |
+| **Deadline-based** | 7/3/1 days before exception expiry | Lead time must suffice for decisions |
+| **Adaptive** | Tighter cadence after incident/critical change | Must have revert logic and change audits |
 
-## 26. Thế nào là “missed check” và xử lý ra sao?
+## 26. What Is a "Missed Check" and How Should It Be Handled?
 
-Kết quả **không chạy được** cần được phân biệt với “đã chạy và không tìm thấy vi phạm”.
+Results that **failed to run** must be separated from "ran and found no violations."
 
-| Kết quả kiểm tra | Ý nghĩa | Ảnh hưởng tới claim |
+| Check Outcome | Meaning | Impact on Claim |
 | --- | --- | --- |
-| **PASS** | Bằng chứng đủ scope, test đạt tiêu chí | Có thể hỗ trợ claim trong window |
-| **FAIL** | Có bằng chứng control không đạt | Finding, risk/containment theo mức |
-| **UNKNOWN** | Thiếu quyền, dữ liệu, hoặc test không đủ | Không thể kết luận PASS |
-| **STALE** | Evidence hết TTL hoặc đã bị invalidated | Yêu cầu đánh giá lại |
-| **MISSED** | Kỳ theo lịch không chạy | Program-health issue và gap |
-| **ERROR** | Job/collector/test runner lỗi | Program-health issue; control outcome chưa xác định |
-| **SKIPPED_AUTHORIZED** | Bỏ theo quyết định hợp lệ, có lý do/scope/hạn | Không đồng nghĩa PASS |
-| **NOT_APPLICABLE** | Rule thực sự ngoài phạm vi theo baseline | Cần justification và reviewer |
-| **EXCEPTION** | Risk deviation có approval hợp lệ | Không chuyển control FAIL thành PASS |
+| **PASS** | Sufficient scope evidence; test met criteria | Supports claim within window |
+| **FAIL** | Evidence shows control failed criteria | Finding, risk/containment per severity |
+| **UNKNOWN** | Missing permissions, data, or insufficient tests | Cannot conclude PASS |
+| **STALE** | Evidence expired TTL or was invalidated | Requires reassessment |
+| **MISSED** | Scheduled run did not execute | Program-health issue and gap |
+| **ERROR** | Job/collector/test runner errored | Program-health issue; control outcome undetermined |
+| **SKIPPED_AUTHORIZED** | Skipped by valid decision with rationale/scope/expiry | Does not equal PASS |
+| **NOT_APPLICABLE** | Rule genuinely out of scope per baseline | Requires justification and reviewer |
+| **EXCEPTION** | Risk deviation with valid approval | Does not turn control FAIL into PASS |
 
-### Mẫu quy trình khi job không chạy
+### Sample Workflow When a Job Fails to Run
 
-1. Ghi `job_id`, schedule, error, affected assets và thời gian mất quan sát.
-2. Xác định liệu còn **nguồn độc lập** đủ hỗ trợ claim hay không.
-3. Đánh dấu evidence STALE/UNKNOWN theo policy nếu thiếu dữ liệu bắt buộc.
-4. Thông báo owner/on-call tương ứng risk, mở finding về assurance pipeline nếu cần.
-5. Khôi phục source/job an toàn, chạy backfill/retest khi có thể.
-6. Ghi **historical blind window**; không tự kết luận quá khứ PASS.
-7. Review root cause để tránh tái diễn (API permission, rate limit, scheduler, version mismatch).
+1. Record `job_id`, schedule, error, affected assets, and blind duration.
+2. Determine whether an **independent source** still suffices to support the claim.
+3. Mark evidence STALE/UNKNOWN per policy if mandatory data is missing.
+4. Notify owner/on-call commensurate with risk; open an assurance pipeline finding if needed.
+5. Safely restore source/job; run backfill/retest where possible.
+6. Record the **historical blind window**; never retroactively mark past windows PASS.
+7. Review root cause to prevent recurrence (API permissions, rate limits, scheduler, version mismatch).
 
-**Không thay một missed scan bằng số liệu PASS từ lần cũ** nếu lần cũ không còn đủ đại diện.
+**Never replace a missed scan with an old PASS metric** if the old run is no longer representative.
 
-## 27. Chọn nhịp theo năng lực vận hành và chi phí
+## 27. Sizing Cadence to Operational Capacity and Cost
 
-Đặt một lịch liên tục không thực tế có thể làm pipeline **thất bại thường xuyên hơn và tạo nhiễu**. Cần kiểm tra khả năng chịu tải và xử lý:
+Setting an unrealistic continuous schedule can make pipelines **fail more often and generate noise**. Check load and handling capacity:
 
-- **API quotas và cost:** truy vấn cloud metadata, vendor APIs, SIEM và asset inventory có giới hạn.
-- **Compute/storage:** khối lượng data, retention, indexing, duplicate event handling.
-- **Signal/noise:** alerts nhiều nhưng không có owner/on-call là failure mode riêng.
-- **Business impact:** scan intrusive, chaos/DR drills, load tests có thể làm giảm availability.
-- **Test isolation:** negative security tests cần tài khoản/dữ liệu giả và môi trường đã duyệt.
-- **Dependencies:** KMS, IdP, collectors, vendor portal có maintenance windows.
-- **Staffing:** SOC, SRE, security assurance và risk owners có khả năng triage trong cửa sổ phản ứng không?
-- **False-positive/false-negative:** yêu cầu quality checks để tránh đốt thời gian hoặc bỏ rủi ro.
-- **Regulatory requirements:** kỳ kiểm tra có thể bị ràng buộc bởi nghĩa vụ được xác nhận.
+- **API quotas and cost:** querying cloud metadata, vendor APIs, SIEM, and asset inventories has limits.
+- **Compute/storage:** data volume, retention, indexing, duplicate event handling.
+- **Signal/noise:** high alert volume without owners/on-call is its own failure mode.
+- **Business impact:** intrusive scans, chaos/DR drills, load tests can degrade availability.
+- **Test isolation:** negative security tests require synthetic accounts/data and approved environments.
+- **Dependencies:** KMS, IdP, collectors, and vendor portals have maintenance windows.
+- **Staffing:** do SOC, SRE, security assurance, and risk owners have capacity to triage within response windows?
+- **False positives/false negatives:** require quality checks to avoid wasting time or missing risk.
+- **Regulatory requirements:** inspection intervals may be constrained by confirmed obligations.
 
-### Phương án khi quá tốn kém
+### Options When Too Expensive
 
-1. Tách **cheap continuous signals** khỏi **expensive deep validation**.
-2. Dùng **event-driven retest** khi rủi ro thay đổi.
-3. Chia theo **risk criticality** và population cohorts thay vì giảm đều mọi control.
-4. Dùng **canary** an toàn đại diện để kiểm tra đường đi, kèm reconciliation bảo đảm scope.
-5. Lập **capacity budget** và đo job completion/latency; thêm nguồn lực nếu objective yêu cầu.
-6. Khi objective không thể đáp ứng bằng chi phí/công nghệ hiện tại, **đưa ra risk decision có thẩm quyền**, không âm thầm nới khoảng cách.
+1. Separate **cheap continuous signals** from **expensive deep validation**.
+2. Use **event-driven retests** when risk changes.
+3. Segment by **risk criticality** and population cohorts rather than cutting all controls equally.
+4. Use safe representative **canaries** to test paths, paired with reconciliation to protect scope.
+5. Set **capacity budgets** and measure job completion/latency; add resources if objectives demand it.
+6. When objectives cannot be met within current budget/tech, **issue an authorized risk decision** rather than silently widening intervals.
 
-Tăng thời gian giữa các lần đánh giá **không được dùng như biện pháp duy nhất** để giảm alert fatigue khi rủi ro cao. Có thể cần sửa detector và root cause.
+Increasing evaluation intervals **must never be used as the sole fix** for alert fatigue on high-risk systems. Fix detectors and root causes instead.
 
-## 28. RACI: ai đặt nhịp, ai chạy và ai quyết định thay đổi?
+## 28. RACI: Who Sets Cadence, Who Runs It, and Who Approves Changes?
 
-| Hoạt động | Control owner | Security Assurance | Platform/SOC | Risk owner | Business/Compliance |
+| Activity | Control Owner | Security Assurance | Platform / SOC | Risk Owner | Business / Compliance |
 | --- | --- | --- | --- | --- | --- |
-| Xác định security claim và acceptance criteria | A/R | C | C | C | C |
-| Xác định risk/exposure tolerance | C | C | C | A/R | C |
-| Đề xuất cadence/trigger/TTL | R | A/R | R | C | C |
-| Xác nhận nghĩa vụ pháp lý/hợp đồng khi cần | C | C | I | C | A/R trong phạm vi |
-| Triển khai collector/scheduler/test | C | C | A/R | I | I |
-| Theo dõi job health/missed runs | I | C | A/R | I | I |
-| Đánh giá control evidence & limitations | C | A/R | R cung cấp dữ liệu | I | C |
-| Phê duyệt ngoại lệ/risk acceptance | C | C | C | A/R | C |
-| Xử lý finding và retest | A (control) | R (review) | R (fix) | I | I |
-| Thay đổi policy cadence | C | A/R | C | C | C |
-| Independent audit/challenge | C | R hỗ trợ | C | I | Reviewer độc lập phù hợp |
+| Define security claims and acceptance criteria | A/R | C | C | C | C |
+| Define risk/exposure tolerance | C | C | C | A/R | C |
+| Propose cadence/triggers/TTL | R | A/R | R | C | C |
+| Confirm legal/contractual obligations when needed | C | C | I | C | A/R within scope |
+| Implement collectors/schedulers/tests | C | C | A/R | I | I |
+| Monitor job health/missed runs | I | C | A/R | I | I |
+| Evaluate control evidence & limitations | C | A/R | R provides data | I | C |
+| Approve exceptions/risk acceptance | C | C | C | A/R | C |
+| Remediate findings and retest | A (control) | R (review) | R (fix) | I | I |
+| Modify cadence policy | C | A/R | C | C | C |
+| Independent audit/challenge | C | R supports | C | I | Appropriate independent reviewer |
 
-Đây là **RACI minh họa**: trong tổ chức thật phải quy định một **Accountable** rõ cho từng quyết định cụ thể và phân vai theo cấu trúc quản trị. Người triển khai một change rủi ro Critical không nên tự duyệt nới nhịp đánh giá chỉ vì hệ thống của họ không đáp ứng.
+This is an **illustrative RACI**: real organizations must assign one clear **Accountable** per decision and align roles with governance structure. Teams deploying a Critical-risk change must not unilaterally relax its assessment cadence simply because their system cannot keep up.
 
-### Giảm nhịp có cần phê duyệt?
+### Does Reducing Cadence Require Approval?
 
-**Có**, nếu nhịp đó đã là một điều kiện của security baseline, risk treatment, audit plan hoặc hợp đồng. Việc giảm có thể tạo khoảng phơi lộ lớn hơn. Nên ghi:
+**Yes**, if that cadence is a condition of a security baseline, risk treatment, audit plan, or contract. Lowering frequency can create a wider exposure window. Document:
 
-- Lý do giảm nhịp và thay đổi threat/risk.
-- Bằng chứng preventive/compensating controls còn hiệu lực.
-- Tác động tới các claims phụ thuộc.
-- Khoảng thời gian, thẩm quyền và lịch review lại.
-- Ghi nhận gaps trong các kỳ bị bỏ qua.
+- Rationale for reducing cadence and any threat/risk changes.
+- Evidence that preventive/compensating controls remain effective.
+- Impact on dependent claims.
+- Duration, approval authority, and review schedule.
+- Explicit gaps recorded across skipped intervals.
 
-Không tự diễn giải “scanner không đủ license” thành một ngoại lệ rủi ro được duyệt.
+Never interpret "insufficient scanner licenses" as an approved risk exception.
 
-## 29. Khung evidence cho quyết định cadence
+## 29. Evidence Framework for Cadence Decisions
 
-Để người khác kiểm toán được **vì sao chọn 15 phút thay vì 24 giờ**, hồ sơ phải có **decision record** chứ không chỉ cron syntax.
+So others can audit **why 15 minutes was chosen over 24 hours**, maintain a **decision record** rather than cron syntax alone.
 
-| Nhóm | Trường đề xuất | Cách sử dụng |
+| Category | Suggested Fields | Usage |
 | --- | --- | --- |
-| Identity | `cadence_policy_id`, `version` | Duy trì lịch sử quyết định |
-| Scope | `claim_id`, `control_id`, `assets`, `environment` | Không suy rộng sai phạm vi |
-| Risk | `risk_tier`, `impact`, `threat_scenarios` | Căn cứ tần suất |
-| Constraints | `tolerable_exposure_window`, `latency_budget`, `response_time` | Kiểm tra khả thi |
-| Methods | `event_triggers`, `periodic_interval`, `deep_test_schedule` | Nhiều lớp kiểm tra |
-| Freshness | `evidence_ttl`, `invalidating_events` | Khi kết luận cũ không còn đủ |
-| Reliability | `missing_source_check`, `retry_policy`, `max_lateness` | Nhận diện khoảng mù |
-| Safety | `test_environment`, `safe_canary`, `rollback_plan` | Không gây tác động ngoài thẩm quyền |
-| Ownership | `collector_owner`, `reviewer`, `risk_owner` | Biết ai hành động |
-| Decisions | `approval`, `reviewed_at`, `next_cadence_review_at` | Phê duyệt và thời hạn |
-| Outcomes | `last_check`, `coverage`, `verdict`, `finding_ref` | Chứng minh lịch đang vận hành |
+| Identity | `cadence_policy_id`, `version` | Preserve decision history |
+| Scope | `claim_id`, `control_id`, `assets`, `environment` | Prevent scope over-extrapolation |
+| Risk | `risk_tier`, `impact`, `threat_scenarios` | Basis for frequency |
+| Constraints | `tolerable_exposure_window`, `latency_budget`, `response_time` | Verify feasibility |
+| Methods | `event_triggers`, `periodic_interval`, `deep_test_schedule` | Multi-layer checks |
+| Freshness | `evidence_ttl`, `invalidating_events` | When prior conclusions expire |
+| Reliability | `missing_source_check`, `retry_policy`, `max_lateness` | Identify blind spots |
+| Safety | `test_environment`, `safe_canary`, `rollback_plan` | Prevent unauthorized impact |
+| Ownership | `collector_owner`, `reviewer`, `risk_owner` | Clear action ownership |
+| Decisions | `approval`, `reviewed_at`, `next_cadence_review_at` | Approvals and expirations |
+| Outcomes | `last_check`, `coverage`, `verdict`, `finding_ref` | Prove schedule is operating |
 
-**Sửa YAML/cron file không đủ chứng minh một kỳ kiểm tra đã chạy**. Cần job receipt, evidence được thu, evaluator/test version và kết quả.
+**Editing a YAML/cron file does not prove a check actually ran.** Retain job receipts, collected evidence, evaluator/test versions, and outcomes.
 
-## 30. Metrics đo hiệu lực của tần suất
+## 30. Metrics for Measuring Cadence Effectiveness
 
-Một dashboard tốt phải phân biệt **đúng lịch**, **đủ bằng chứng**, **bao phủ phạm vi** và **phát hiện/khắc phục rủi ro**.
+A strong dashboard separates **schedule adherence**, **evidence sufficiency**, **scope coverage**, and **risk detection/remediation**.
 
-| Metric | Định nghĩa | Cảnh báo |
+| Metric | Definition | Caveat |
 | --- | --- | --- |
-| **On-time execution rate** | Lần chạy đúng hạn / tất cả kỳ phải chạy | Có chạy không có nghĩa test có chất lượng |
-| **Successful evaluation rate** | Lần kiểm tra có verdict đúng phương pháp / kỳ chạy | UNKNOWN vẫn là một verdict về evidence, không PASS |
-| **Evidence freshness coverage** | Cặp asset–control có evidence còn hiệu lực / tập expected | Mẫu số độc lập; invalidation thắng TTL |
-| **Observed asset coverage** | Assets có telemetry / expected assets | Không lấy SIEM list làm cả numerator/denominator |
-| **Verified PASS coverage** | Pairs có PASS đủ evidence / expected pairs | Không bỏ FAIL/UNKNOWN |
-| **Monitoring blind-window duration** | Khoảng evidence source mất hoặc không đáng tin | Đôi khi chỉ biết lower/upper bounds |
-| **Event-to-evaluation lag** | Từ event xảy ra tới verdict theo event time | Có late events và clock uncertainty |
-| **Change-to-invalidation lag** | Thời gian phát hiện claim cũ không còn đại diện | Phải có trigger và versioning |
-| **Time to detection / response** | Kết quả phát hiện và ứng phó đối với kịch bản | Phân biệt detection latency và remediation |
-| **Missed-check aging** | Các kỳ chưa chạy và thời gian trễ | Không thể xóa bằng chạy bù không có lịch sử |
-| **Retry recovery rate** | Lỗi tạm thời được phục hồi trong limit | Quá nhiều retry có thể che nguồn không ổn định |
-| **Canary reliability** | Kịch bản positive/negative test phát hiện đúng | Canary có thể quá đơn giản hoặc test bị skip |
-| **Cadence-related recurrence** | Lỗi tồn tại giữa các lần kiểm tra được phát hiện sau | Cần incident/postmortem và look-back |
-| **Cost per valid assessment** | Chi phí / kết quả có evidence và scope hợp lệ | Rẻ hơn chưa chắc hiệu quả hơn |
-| **Exception/missed-run debt** | Các ngoại lệ cadence/missed checks tồn đọng | Đừng gộp thành “đã hoàn thành” |
+| **On-time execution rate** | On-time runs / all required scheduled runs | Running does not guarantee test quality |
+| **Successful evaluation rate** | Checks yielding valid-method verdicts / runs | UNKNOWN is an evidence verdict, not PASS |
+| **Evidence freshness coverage** | Asset–control pairs with valid non-stale evidence / expected | Independent denominator; invalidation overrides TTL |
+| **Observed asset coverage** | Assets with telemetry / expected assets | Never use SIEM list as both numerator and denominator |
+| **Verified PASS coverage** | Pairs with passing sufficient evidence / expected pairs | Do not omit FAIL/UNKNOWN |
+| **Monitoring blind-window duration** | Intervals where evidence source was lost or untrusted | Sometimes only lower/upper bounds are known |
+| **Event-to-evaluation lag** | From event occurrence to verdict using event time | Account for late events and clock uncertainty |
+| **Change-to-invalidation lag** | Time to detect prior claim is no longer representative | Requires triggers and versioning |
+| **Time to detection / response** | Detection and response outcomes per scenario | Distinguish detection latency from remediation |
+| **Missed-check aging** | Unexecuted intervals and delay duration | Cannot be erased by unlogged backfills |
+| **Retry recovery rate** | Transient errors recovered within limit | High retries can mask unstable sources |
+| **Canary reliability** | Positive/negative tests detecting accurately | Canaries can be overly trivial or skipped |
+| **Cadence-related recurrence** | Defects persisting between checks found later | Requires incident/postmortem and look-back |
+| **Cost per valid assessment** | Cost / outcome with valid evidence and scope | Cheaper is not necessarily more effective |
+| **Exception/missed-run debt** | Backlog of cadence exceptions/missed checks | Never lump into "completed" |
 
-### Ví dụ định lượng
+### Quantitative Example
 
-Một control có lịch chạy **24 lần/ngày**, thực tế 22 lần bắt đầu, 20 lần hoàn thành, 2 lần lỗi. Nếu không có kỳ chạy bù theo định nghĩa:
+A control is scheduled **24 times/day**; 22 start, 20 complete, and 2 error. Absent defined make-up intervals:
 
-- **Execution coverage:** 22/24 = **91,7%**.
-- **Successful completion:** 20/24 = **83,3%** nếu 20 kết quả thực sự có evidence hợp lệ.
+- **Execution coverage:** 22/24 = **91.7%**.
+- **Successful completion:** 20/24 = **83.3%** if all 20 results genuinely carry valid evidence.
 - **Missed runs:** 2; **failed runs:** 2.
-- Nếu trong 20 lần hoàn thành có 3 kết quả **UNKNOWN**, chỉ có **17 lần trả về PASS/FAIL đủ điều kiện**, chứ không phải 20 lần control PASS.
+- If 3 of the 20 completed runs return **UNKNOWN**, only **17 runs return qualified PASS/FAIL**, not 20 PASS controls.
 
-Điều quan trọng là tính theo **các kỳ lịch bắt buộc**, không chỉ những jobs đã tự báo thành công. Chi phí tăng khi retry và backlog phải được phân tích chứ không che bằng tỷ lệ trung bình.
+Compute against **mandatory scheduled intervals**, not just jobs reporting success. Rising retry costs and backlogs must be analyzed rather than hidden by averages.
 
-## 31. Thiết kế feedback loop khi tần suất không đủ
+## 31. Designing Feedback Loops When Cadence Is Insufficient
 
-Một cadence phải được **cập nhật theo bằng chứng** khi chương trình phát hiện sai lệch:
+Cadence must be **updated from evidence** when the program uncovers deviations:
 
-- **Missed detection:** một IAM grant tồn tại 20 phút nhưng polling mỗi giờ không thấy ⇒ bổ sung event auditing hoặc preventive gate.
-- **Unknown population:** tài khoản cloud mới nằm ngoài scanner ⇒ thêm inventory reconciliation, không chỉ tăng scan frequency.
-- **Parser false negative:** log đều có nhưng rule không match ⇒ thêm semantic canary và on-schema-change validation.
-- **High alert fatigue:** điều chỉnh chất lượng detection, routing, ownership; không tự hạ nhịp Critical.
-- **Restore test gap:** backup success nhưng key mới khiến restore fail ⇒ thêm KMS-change trigger và restore drill.
-- **Vendor change:** SOC report còn hạn nhưng product scope đổi ⇒ event-driven reassessment.
-- **Resource overload:** tests gây outage ⇒ phân tầng lightweight/deep testing và thiết kế runbook an toàn.
+- **Missed detection:** a 20-minute IAM grant escaped hourly polling ⇒ add event auditing or preventive gates.
+- **Unknown population:** new cloud account sits outside scanners ⇒ add inventory reconciliation, not just higher scan frequency.
+- **Parser false negative:** logs arrive steadily yet rules fail to match ⇒ add semantic canaries and on-schema-change validation.
+- **High alert fatigue:** tune detection quality, routing, and ownership; never arbitrarily relax Critical cadence.
+- **Restore test gap:** backups succeed yet new keys break restores ⇒ add KMS-change triggers and restore drills.
+- **Vendor change:** SOC report remains unexpired while product scope changed ⇒ event-driven reassessment.
+- **Resource overload:** tests trigger outages ⇒ tier lightweight vs. deep tests and design safe runbooks.
 
-### Sơ đồ học hỏi
+### Learning Loop Diagram
 
 ```mermaid
 flowchart LR
     A["Approved cadence & control test plan"] --> B["Scheduled/event-driven execution"]
     B --> C["Verdicts + coverage + missed-run metrics"]
     C --> D["Findings / incidents / reviewer challenge"]
-    D --> E["RCA: frequency, sensor, scope hay test?"]
+    D --> E["RCA: frequency, sensor, scope, or test?"]
     E --> F["Revised cadence, controls, owners, safety"]
     F --> G["Versioned approval + test"]
     G --> B
 ```
 
-**Tăng tần suất không luôn là cách sửa đúng.** Nếu rule không thể phát hiện một kịch bản, chạy nó nhiều lần hơn vẫn bỏ sót. Phải sửa **test semantics hoặc data source** trước.
+**Raising frequency is not always the right fix.** If a rule cannot detect a scenario, running it more often still misses it. Fix **test semantics or data sources** first.
 
-## 32. Case study A: Cloud IAM được kiểm tra hằng quý nhưng bỏ lỡ quyền tạm
+## 32. Case Study A: Cloud IAM Reviewed Quarterly Misses Temporary Privileges
 
-### Bối cảnh
+### Context
 
-Doanh nghiệp giả định **NorthwindPay** có privileged-access baseline yêu cầu mọi grant đặc quyền phải có approval, phạm vi tối thiểu, audit log và thời hạn phù hợp. Đội assurance đang chỉ review effective permissions vào **ngày đầu mỗi quý**.
+Hypothetical enterprise **NorthwindPay** has a privileged-access baseline requiring every privileged grant to have approval, least-privilege scope, audit logs, and appropriate duration. Assurance only reviews effective permissions on the **first day of each quarter**.
 
-Ngày thứ 3 sau review, một service principal được cấp quyền rộng để xử lý lỗi production. Grant tồn tại 25 phút rồi được thu hồi. Snapshot của quý trước và quý sau đều không phát hiện quyền này, trong khi activity audit có thể cho biết nó đã tồn tại.
+On day 3 post-review, a service principal receives broad privileges to troubleshoot a production failure. The grant lasts 25 minutes before revocation. Snapshots from the previous and next quarters miss it completely, while activity audits show it existed.
 
-### Phân tích
+### Analysis
 
-| Câu hỏi | Quan sát | Tác động thiết kế |
+| Question | Observation | Design Impact |
 | --- | --- | --- |
-| Mẫu số identity | Có thêm principal và role ngoài danh mục review | Authoritative inventory reconciliation |
-| Thời gian sai lệch | 25 phút | Polling hằng quý không đủ cho state ngắn sống |
-| Phép thử hiện có | Snapshot effective permissions | Cần event-driven audit và grant approval validation |
-| Kết quả có thể kết luận | Không thấy grant trong hai snapshot | **Không thể kết luận grant chưa từng tồn tại** |
-| Historical review | Activity logs theo event time | Có thể điều tra actor, thời lượng, actions |
-| Preventive fix | Just-in-time privileged access và time-bound approval | Giảm phụ thuộc vào polling |
+| Identity denominator | Additional principal and role outside review catalog | Authoritative inventory reconciliation |
+| Deviation duration | 25 minutes | Quarterly polling fails on short-lived state |
+| Existing check | Effective permissions snapshot | Need event-driven audit and grant-approval validation |
+| Valid conclusion | Grant absent in two snapshots | **Cannot conclude grant never existed** |
+| Historical review | Event-time activity logs | Investigate actor, duration, actions |
+| Preventive fix | Just-in-time privileged access and time-bound approval | Reduce reliance on polling |
 
-### Cadence sau cải tiến
+### Improved Cadence
 
-1. Bắt **grant/revoke/federation events** từ nguồn cloud/IdP được giám sát.
-2. Trên event, kiểm tra approval, scope, actor và expiry theo rule tương ứng.
-3. Giữ **daily/weekly effective permission reconciliation** theo risk để phát hiện sự kiện bị mất.
-4. Khi có break-glass privilege, yêu cầu post-event review theo chính sách.
-5. Kiểm thử định kỳ event delivery, rule semantics, alert routing và missing-source.
-6. Nếu audit source không đủ, ghi UNKNOWN cho lịch sử thay vì bảo đảm đã không có truy cập trái phép.
+1. Capture **grant/revoke/federation events** from monitored cloud/IdP sources.
+2. On event, validate approval, scope, actor, and expiry against rules.
+3. Retain **daily/weekly effective permission reconciliation** per risk to catch dropped events.
+4. Require policy-mandated post-event review for break-glass privileges.
+5. Periodically test event delivery, rule semantics, alert routing, and missing-source detection.
+6. When audit sources are insufficient, record UNKNOWN for history rather than guaranteeing no unauthorized access occurred.
 
-**Bài học:** snapshot dù chạy thường xuyên hơn cũng có thể bỏ một grant ngắn sống; **event capture và preventive gate** mới là lớp quan trọng.
+**Lesson:** even more frequent snapshots can miss short-lived grants; **event capture and preventive gates** are the decisive layers.
 
-## 33. Case study B: SIEM luôn xanh nhưng thiếu một production account
+## 33. Case Study B: SIEM Shows Green While Missing One Production Account
 
-### Bối cảnh
+### Context
 
-Một nền tảng có **8 production cloud accounts** theo organization inventory. SIEM nhận log từ 7 và dashboard ghi `7/7 sources healthy`. Một đội đề xuất tăng health check từ mỗi 15 phút lên mỗi 5 phút để “đảm bảo 100%”.
+A platform has **8 production cloud accounts** in the organization inventory. SIEM receives logs from 7 and the dashboard reads `7/7 sources healthy`. One team proposes increasing health checks from every 15 minutes to every 5 minutes to "guarantee 100%."
 
-### Nhận xét
+### Observation
 
-Với nguồn SIEM đã khai báo, cả 7/7 có thể healthy; nhưng **expected population là 8**, nên observed coverage chỉ là **7/8 = 87,5%**. Tăng health polling của bảy nguồn **không giúp nhìn thấy nguồn thứ tám**.
+Among registered SIEM sources, all 7/7 may be healthy; yet **expected population is 8**, making observed coverage **7/8 = 87.5%**. Polling those seven sources faster **will never make the eighth account visible**.
 
-### Thiết kế đúng
+### Proper Design
 
-- **On new account creation:** gán owner, logging baseline, source onboarding và test.
-- **Scheduled reconciliation:** so organization inventory với registered SIEM sources.
-- **On parser or forwarding change:** semantic canary và missing-source behavior.
-- **Near-real-time health:** monitor collector lag, delivery và source heartbeats trong phạm vi đã biết.
-- **Independent review:** đánh giá evidence source-to-alert trên accounts được chọn, kể cả account mới.
-- **Risk response:** account thiếu nguồn tạo finding; nếu phù hợp, giới hạn privileged changes cho đến khi có coverage.
+- **On new account creation:** assign owner, logging baseline, source onboarding, and tests.
+- **Scheduled reconciliation:** compare organization inventory against registered SIEM sources.
+- **On parser or forwarding change:** semantic canaries and missing-source behavior.
+- **Near-real-time health:** monitor collector lag, delivery, and source heartbeats within known scope.
+- **Independent review:** assess source-to-alert evidence across sampled accounts, including new ones.
+- **Risk response:** accounts lacking sources trigger findings; where appropriate, restrict privileged changes until covered.
 
-### Điều kiện đóng finding
+### Finding Closure Criteria
 
-Khi account thứ tám đã onboard, cần chứng minh **nguồn audit tạo event, vận chuyển, parse đúng, detection/alert route thành công, dữ liệu truy xuất theo baseline và mất nguồn được cảnh báo**. Chỉ thấy source name xuất hiện trên dashboard chưa đủ.
+Once the eighth account is onboarded, prove **the audit source generates events, transports them, parses accurately, routes detections/alerts properly, allows retrieval per baseline, and alerts on source loss**. Seeing the source name on a dashboard is insufficient.
 
-**Bài học:** tần suất đo nhanh trên một mẫu số sai có thể làm assurance **nhanh hơn nhưng không đúng hơn**.
+**Lesson:** measuring faster against the wrong denominator makes assurance **faster, not more accurate**.
 
-## 34. Case study C: Backup thành công nhưng DR không đạt mục tiêu
+## 34. Case Study C: Backups Succeed Yet DR Misses Targets
 
-### Bối cảnh
+### Context
 
-Một Payment API có BIA giả định RTO 120 phút và RPO 15 phút. Backup jobs chạy mỗi 10 phút và health check hằng ngày đều PASS. Sau thay đổi KMS, bài diễn tập phục hồi mất **145 phút** đến khi business acceptance; một bước giải mã restore bị chậm do quyền DR key thiếu.
+A Payment API has a hypothetical BIA with RTO 120 minutes and RPO 15 minutes. Backup jobs run every 10 minutes and daily health checks all PASS. Following a KMS change, a recovery drill takes **145 minutes** until business acceptance; a restore decryption step stalls due to missing DR key permissions.
 
-### Phân tích theo claim
+### Claim-by-Claim Analysis
 
-| Claim | Evidence hiện có | Verdict |
+| Claim | Existing Evidence | Verdict |
 | --- | --- | --- |
-| Backup jobs chạy theo lịch | Job receipts | Có thể PASS cho scheduling |
-| Recovery points đạt yêu cầu | Watermark và kiểm chứng consistency | Cần kiểm tra RPO có phương pháp |
-| DR key access độc lập | Chưa kiểm tra sau KMS change | UNKNOWN/FAIL tùy test |
-| Restore đạt RTO | Diễn tập đo 145 phút > 120 phút | **FAIL** theo mục tiêu giả định |
-| DR security gates | Chưa chạy end-to-end logging/IAM checks | UNKNOWN |
-| Tần suất DR drill hiện tại | Định kỳ theo plan nhưng bỏ trigger KMS | Cadence design gap |
+| Backup jobs run on schedule | Job receipts | May PASS for scheduling |
+| Recovery points meet target | Watermarks and consistency checks | Requires methodical RPO verification |
+| Independent DR key access | Untested after KMS change | UNKNOWN/FAIL pending test |
+| Restore meets RTO | Drill measured 145 min > 120 min | **FAIL** against hypothetical target |
+| DR security gates | End-to-end logging/IAM checks not run | UNKNOWN |
+| Current DR drill cadence | Periodic per plan, missed KMS trigger | Cadence design gap |
 
-### Cải tiến tần suất
+### Cadence Improvements
 
-1. **Mỗi backup job:** kiểm tra tạo, trạng thái và nguồn lỗi.
-2. **Thường xuyên theo risk:** kiểm tra recovery point validity, key availability và replication health.
-3. **Trên KMS/DB schema/DR topology change:** invalidation claim và restore/dependency verification.
-4. **Theo exercise plan:** end-to-end restore/failover test đo đúng RTO từ mốc gián đoạn tới business acceptance.
-5. **Sau failure:** remediation và retest để chứng minh phục hồi đã đạt, có owner/risk decision trong thời gian chờ.
+1. **Every backup job:** verify creation, status, and error sources.
+2. **Frequently per risk:** check recovery point validity, key availability, and replication health.
+3. **On KMS/DB schema/DR topology changes:** invalidate claims and run restore/dependency verification.
+4. **Per exercise plan:** end-to-end restore/failover tests measuring RTO from disruption to business acceptance.
+5. **After failure:** remediation and retest to prove recovery holds, with owner/risk decisions while pending.
 
-Không thể “đáp ứng RTO” bằng cách chỉ tăng backup job frequency. **Tần suất sao lưu, khoảng cách điểm phục hồi và thời gian khôi phục là các yêu cầu khác nhau**.
+You cannot "meet RTO" merely by increasing backup job frequency. **Backup frequency, recovery point intervals, and recovery time are distinct requirements.**
 
-## 35. Case study D: Vendor audit hằng năm không bắt kịp feature mới
+## 35. Case Study D: Annual Vendor Audits Miss New Features
 
-### Bối cảnh
+### Context
 
-Một tổ chức đánh giá vendor SaaS hằng năm. Vendor có SOC report còn kỳ hiệu lực đối với service A. Giữa năm, doanh nghiệp bật feature AI mới sử dụng một **subprocessor** để xử lý nội dung khách hàng.
+An organization assesses a SaaS vendor annually. The vendor holds a valid SOC report covering service A. Mid-year, the enterprise enables a new AI feature using a **subprocessor** to process customer content.
 
-### Sai lầm
+### Mistake
 
-Risk register vẫn ghi “vendor approved đến cuối năm”, không xem change scope. Một số người đề xuất tăng full audit vendor từ hằng năm lên hằng quý. Điều đó có thể tăng chi phí nhưng **vẫn không phát hiện feature được bật ngay hôm nay** nếu quy trình không có trigger.
+The risk register still reads "vendor approved through year-end," ignoring scope changes. Some suggest increasing full vendor audits from annual to quarterly. That raises costs yet **still fails to catch a feature turned on today** if the process lacks triggers.
 
-### Thiết kế đúng
+### Proper Design
 
-- **Event-driven feature/subprocessor review** trước khi áp dụng data flow mới.
-- Theo dõi cập nhật DPA/contract và trách nhiệm customer-side.
-- Kiểm tra scope, period, exceptions và **CUECs** của vendor report.
-- Review API/OAuth permissions, tenant configuration và dữ liệu thực.
-- Reassess sau vendor incident, thay processing region hoặc security commitments.
-- Duy trì **periodic vendor reassessment** theo risk để kiểm tra các thay đổi chưa được khai báo.
-- Nếu không đủ evidence hoặc nghĩa vụ chưa được Legal xác định, ghi UNKNOWN/hold decision phù hợp.
+- **Event-driven feature/subprocessor review** prior to activating new data flows.
+- Track DPA/contract updates and customer-side responsibilities.
+- Inspect scope, period, exceptions, and **CUECs** of vendor reports.
+- Review API/OAuth permissions, tenant configuration, and actual data.
+- Reassess after vendor incidents, processing region changes, or security commitment changes.
+- Maintain risk-based **periodic vendor reassessments** to catch undisclosed changes.
+- If evidence is insufficient or obligations remain undetermined by Legal, record UNKNOWN and hold decisions appropriately.
 
-**Bài học:** định kỳ và event-driven phải bổ sung nhau; **không có kỳ audit nào làm giấy phép tự động cho những thay đổi ngoài scope**.
+**Lesson:** periodic and event-driven reviews must complement each other; **no audit period serves as a blank check for out-of-scope changes**.
 
-## 36. Case study E: Quá nhiều kiểm tra gây quá tải và false assurance
+## 36. Case Study E: Excessive Checks Overload Systems and Cause False Assurance
 
-### Bối cảnh
+### Context
 
-Một startup triển khai 120 scheduled jobs kiểm tra cấu hình mỗi 5 phút cho tất cả môi trường. Cloud APIs chạm rate limits. Job runner tự retry, nhiều phép thử timeout, nhưng dashboard tiếp tục dùng PASS của lần trước. SOC nhận hàng nghìn cảnh báo lặp lại và bỏ sót một mất nguồn audit quan trọng.
+A startup deploys 120 scheduled jobs checking configurations every 5 minutes across all environments. Cloud APIs hit rate limits. The job runner retries automatically, many checks time out, yet the dashboard continues displaying the prior run's PASS. SOC receives thousands of duplicate alerts and misses a critical audit-source outage.
 
 ### RCA
 
-- Tần suất cao hơn khả năng nguồn cung cấp dữ liệu.
-- Thiếu phân tầng tests theo chi phí và risk.
-- Không có **max lateness, backpressure, circuit breaker, scheduling jitter** hoặc deduplication.
-- Missing/timeout không invalidation verdict cũ.
-- Không đối chiếu expected vs actual source coverage.
-- Alert ownership và on-call capacity không tương xứng.
+- Frequency exceeded data-source capacity.
+- Lacked tiering of checks by cost and risk.
+- Missing **max lateness, backpressure, circuit breakers, scheduling jitter**, or deduplication.
+- Missing/timed-out runs failed to invalidate old verdicts.
+- No expected vs. actual source coverage reconciliation.
+- Alert ownership and on-call capacity did not match volume.
 
-### Thiết kế cải tiến
+### Improved Design
 
-1. Đặt **risk-tier priorities** cho các jobs Critical, High, Moderate.
-2. Dùng **event-driven checks** cho grants/config changes thay cho polling mọi resource một cách mù quáng.
-3. Tách passive health signals và full behavioral tests tốn kém.
-4. Cài **rate-limit budget, retries có giới hạn, bounded queues và jitter**.
-5. Khi missed/ERROR, đánh dấu evidence UNKNOWN/STALE theo policy và gửi alert về health pipeline.
-6. Dùng **canary/negative fixture** để chứng minh rule có thể phát hiện FAIL.
-7. Xây dashboard theo expected population, evidence validity, failure types và remediation owners.
-8. Retest sau thay đổi cadence; không mặc định “ít jobs hơn” là giảm assurance.
+1. Set **risk-tier priorities** for Critical, High, and Moderate jobs.
+2. Use **event-driven checks** for grants/config changes instead of blindly polling all resources.
+3. Separate passive health signals from expensive full behavioral tests.
+4. Implement **rate-limit budgets, bounded retries, bounded queues, and jitter**.
+5. On missed/ERROR runs, mark evidence UNKNOWN/STALE per policy and alert on pipeline health.
+6. Use **canaries/negative fixtures** to prove rules can detect FAIL.
+7. Build dashboards showing expected populations, evidence validity, failure types, and remediation owners.
+8. Retest after cadence adjustments; never equate "fewer jobs" with lower assurance.
 
-**Bài học:** mục tiêu không phải chạy càng nhiều càng tốt, mà là **tạo kết quả có độ tin cậy phù hợp trong thời gian rủi ro cho phép**.
+**Lesson:** the goal is not running as often as possible, but **producing sufficiently reliable verdicts within risk-tolerable windows**.
 
-## 37. YAML minh họa: cadence policy cho chương trình assurance
+## 37. Illustrative YAML: Cadence Policy for an Assurance Program
 
-Schema sau chỉ là **thiết kế học tập**, không phải cấu hình chuẩn cho SIEM, GRC, Kubernetes, cloud hay chuẩn NIST/ISO. Các tần suất và số liệu chỉ hợp lệ khi tổ chức phê duyệt.
+The schema below is an **educational design**, not a standard configuration for SIEM, GRC, Kubernetes, cloud, or NIST/ISO frameworks. Cadences and figures are valid only upon organizational approval.
 
 ```yaml
 assuranceCadencePolicy:
@@ -975,11 +975,11 @@ assuranceCadencePolicy:
     retention: follow-organization-policy
 ```
 
-`illustrativeInterval: "24h"` không phải mức an toàn mặc định cho IAM Critical; **event-driven audit và preventive control** vẫn cần đáp ứng exposure tolerance riêng. `nextReviewAt` và các đường dẫn `evidence://` chỉ là giá trị mẫu. Trong môi trường thật, phải kiểm tra test IDs, approval, nguồn và khả năng triển khai an toàn.
+`illustrativeInterval: "24h"` is not a safe default for Critical IAM; **event-driven auditing and preventive controls** must still meet dedicated exposure tolerances. `nextReviewAt` and `evidence://` paths are sample placeholders. In real environments, verify test IDs, approvals, sources, and safe execution capability.
 
-## 38. JSON minh họa: evidence cho một lần kiểm tra bị bỏ lỡ
+## 38. Illustrative JSON: Evidence for a Missed Check
 
-Một chương trình trưởng thành cần giữ **kết quả không thành công của chính hoạt động assurance**, không chỉ các PASS.
+A mature program must retain **failed runs of the assurance activity itself**, not just PASS outcomes.
 
 ```json
 {
@@ -1032,16 +1032,16 @@ Một chương trình trưởng thành cần giữ **kết quả không thành c
 }
 ```
 
-Đây là **dữ liệu minh họa**: trong thực tế, nếu nguồn độc lập xác nhận một account bắt buộc *không được onboard*, kết luận control coverage có thể là **FAIL** thay vì UNKNOWN. Ví dụ này giữ **UNKNOWN** vì evidence hiện không đủ để xác minh trạng thái toàn scope, đồng thời ghi gap để điều tra. Không dùng `test.executionResult="ERROR"` làm bằng chứng hệ thống chắc chắn vi phạm control; cần phân biệt **assurance pipeline failure** và **control failure**.
+This is **illustrative data**: in practice, if an independent source confirms a mandatory account *is not onboarded*, the control coverage verdict may be **FAIL** rather than UNKNOWN. This example preserves **UNKNOWN** because current evidence is insufficient to verify full-scope state while logging the gap for investigation. Never treat `test.executionResult="ERROR"` as proof the system certainly violates the control; separate **assurance pipeline failure** from **control failure**.
 
-## 39. SQL báo cáo: kỳ kiểm tra trễ và bằng chứng không còn mới
+## 39. Reporting SQL: Overdue Checks and Stale Evidence
 
-Các bảng SQL giả định: `assurance_schedules`, `assurance_run_history`, `expected_asset_controls`, `latest_control_evaluations`. Mục đích là **read-only reporting**; không phải migration/schema áp cho hệ thống production.
+Hypothetical SQL tables: `assurance_schedules`, `assurance_run_history`, `expected_asset_controls`, `latest_control_evaluations`. Purpose is **read-only reporting**, not a migration/schema for production systems.
 
-### 39.1. Các lịch đã quá hạn chưa có lần thực hiện hợp lệ
+### 39.1. Overdue Schedules Without Valid Execution
 
 ```sql
--- Giả định mỗi schedule lưu next_due_at và interval được quản lý bởi scheduler.
+-- Assumes each schedule stores next_due_at and interval managed by the scheduler.
 SELECT
     s.schedule_id,
     s.control_id,
@@ -1058,9 +1058,9 @@ WHERE s.enabled = TRUE
 ORDER BY s.risk_tier, s.next_due_at;
 ```
 
-Nếu scheduler tự cập nhật `next_due_at` khi job bị bỏ qua mà không ghi history, truy vấn sẽ không thấy missed runs. Vì vậy cần **planned-run log hoặc kỳ vọng lịch được dựng độc lập**; không chỉ dựa vào cột lịch hiện tại.
+If the scheduler automatically advances `next_due_at` when a job is skipped without logging history, this query will miss skipped runs. Therefore, maintain a **planned-run log or independently derived schedule expectations**, rather than relying solely on the current schedule column.
 
-### 39.2. Tìm kết quả kiểm tra thiếu, lỗi hoặc stale
+### 39.2. Finding Missing, Failed, or Stale Check Results
 
 ```sql
 SELECT
@@ -1087,9 +1087,9 @@ WHERE p.in_scope = TRUE
 ORDER BY p.service_id, p.control_id, p.asset_id;
 ```
 
-Phải bảo đảm bảng `latest_control_evaluations` không có nhiều bản same-key làm nhân dòng. Bản ghi còn TTL nhưng đã có **invalidating change** cũng phải bị xem lại; truy vấn này chưa bao gồm event-driven invalidation và **không thể dùng thay evaluator**.
+Ensure `latest_control_evaluations` does not hold duplicate same-key rows that multiply output rows. Records within TTL that have experienced an **invalidating change** must also be revisited; this query does not incorporate event-driven invalidation and **cannot replace an evaluator**.
 
-## 40. Pseudocode cho scheduler và re-evaluation có guardrails
+## 40. Pseudocode for Scheduler and Re-Evaluation with Guardrails
 
 ```text
 on timer_or_trusted_event(trigger):
@@ -1157,153 +1157,153 @@ on timer_or_trusted_event(trigger):
     require_human_approval_for_material_risk_decisions()
 ```
 
-Đây là **pseudocode**, không phải công cụ tự chạy. Trong hệ thống thật cần logic concurrency, retry/backoff, event replay, audit log, source authenticity, signed policy, stable IDs, privacy controls và khả năng thất bại an toàn. Không tự động rollback/xóa key hoặc ngắt production khi chưa có thẩm quyền và runbook được kiểm thử.
+This is **pseudocode**, not a directly runnable tool. Real systems require concurrency logic, retry/backoff, event replay, audit logs, source authenticity, signed policies, stable IDs, privacy controls, and safe failure modes. Never automate rollbacks, key deletion, or production shutdowns without proper authority and tested runbooks.
 
-## 41. Bộ kiểm thử cho chính chính sách tần suất
+## 41. Test Suite for the Cadence Policy Itself
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected Result |
 | --- | --- | --- |
-| **FREQ-T01** | Asset mới xuất hiện giữa hai lần scan | Event trigger/inventory reconciliation làm tăng mẫu số |
-| **FREQ-T02** | IAM grant tồn tại 10 phút rồi bị thu hồi | Event audit phát hiện dù snapshot bỏ lỡ |
-| **FREQ-T03** | Event stream mất nguồn | Missing-source health và UNKNOWN/STALE theo policy |
-| **FREQ-T04** | Scheduled job trễ quá max lateness | MISSED/overdue và escalation; không PASS cũ |
-| **FREQ-T05** | Một test timeout | ERROR/UNKNOWN, có retry giới hạn và owner |
-| **FREQ-T06** | Scheduler duplicate event | Idempotent result, không tạo findings trùng |
-| **FREQ-T07** | API rate limits nhiều lần | Backoff, alert và scope gaps rõ |
-| **FREQ-T08** | Parser schema đổi sau release | Regression canary và rule re-evaluation |
-| **FREQ-T09** | Một account thiếu trong SIEM | Reconciliation independent inventory phát hiện |
-| **FREQ-T10** | Evidence TTL chưa hết nhưng IAM grant mới | Invalidation sớm |
-| **FREQ-T11** | Evidence đã hết hạn mà không có change event | STALE, yêu cầu thu mới |
-| **FREQ-T12** | Exception đến đúng expires_at | Hết hiệu lực, không gia hạn tự động |
-| **FREQ-T13** | Rollback làm policy cũ không an toàn quay lại | Trigger review/repopen finding |
-| **FREQ-T14** | DR KMS đổi nhưng backup jobs vẫn PASS | Bắt restore/dependency reassessment |
-| **FREQ-T15** | Vendor thêm subprocessor mới | Event-driven review, không chờ annual audit |
-| **FREQ-T16** | Test read-only được chạy quá thường xuyên và vượt quota | Capacity guardrail, timeout không bị coi PASS |
-| **FREQ-T17** | Intrusive DR test ngoài approved window | Deferred/escalation, không chạy phá hoại |
-| **FREQ-T18** | Source clock lệch 3 phút | Timestamp uncertainty và đánh giá latency đúng |
-| **FREQ-T19** | Lịch theo DST có giờ lặp/thiếu | Đúng semantics UTC/calendar theo policy |
-| **FREQ-T20** | Automated score báo 100% nhưng expected assets lớn hơn observed | Dashboard ghi missing population |
-| **FREQ-T21** | Risk tier tăng khi có exploited vulnerability | Cadence được reassess và phê duyệt |
-| **FREQ-T22** | Risk owner muốn giảm cadence mà không có review | Không thay policy âm thầm |
-| **FREQ-T23** | Một negative fixture cố ý FAIL | Evaluator bắt buộc báo FAIL |
-| **FREQ-T24** | Alert route không có người nhận | Program-health finding và escalation |
-| **FREQ-T25** | Fix được deploy nhưng chưa retest | Finding vẫn OPEN/PENDING_VERIFICATION |
-| **FREQ-T26** | Kỳ kiểm tra thất bại rồi chạy bù thành công | Giữ history missed/ERROR; evidence mới chỉ hỗ trợ thời điểm mới |
-| **FREQ-T27** | Hai nguồn cùng phụ thuộc một IdP bị lỗi | Không nhầm thành hai nguồn độc lập |
-| **FREQ-T28** | Có evidence từ region khác region scope | Không kết luận PASS cho scope sai |
-| **FREQ-T29** | Bổ sung nghĩa vụ hợp đồng review ngắn hơn | Policy được cập nhật theo applicability đã xác nhận |
-| **FREQ-T30** | Deep test đã PASS nhưng new release invalidates assumption | Re-evaluation và retest phù hợp |
+| **FREQ-T01** | New asset appears between scans | Event trigger / inventory reconciliation expands denominator |
+| **FREQ-T02** | IAM grant lasts 10 minutes then revokes | Event audit detects it even though snapshot misses |
+| **FREQ-T03** | Event stream loses source | Missing-source health and UNKNOWN/STALE per policy |
+| **FREQ-T04** | Scheduled job exceeds max lateness | MISSED/overdue and escalation; never old PASS |
+| **FREQ-T05** | Check times out | ERROR/UNKNOWN, bounded retries, and owner |
+| **FREQ-T06** | Scheduler duplicates event | Idempotent result; no duplicate findings |
+| **FREQ-T07** | Repeated API rate limits | Backoff, alerts, and explicit scope gaps |
+| **FREQ-T08** | Parser schema changes post-release | Regression canary and rule re-evaluation |
+| **FREQ-T09** | Account missing from SIEM | Independent inventory reconciliation catches it |
+| **FREQ-T10** | Evidence TTL unexpired yet new IAM grant occurs | Early invalidation |
+| **FREQ-T11** | Evidence expires with no change event | STALE; requires fresh collection |
+| **FREQ-T12** | Exception reaches `expires_at` | Expires; no automatic renewal |
+| **FREQ-T13** | Rollback restores previously unsafe policy | Triggers review / reopens finding |
+| **FREQ-T14** | DR KMS changes while backup jobs still PASS | Forces restore/dependency reassessment |
+| **FREQ-T15** | Vendor adds new subprocessor | Event-driven review; do not wait for annual audit |
+| **FREQ-T16** | Read-only checks run too often and hit quotas | Capacity guardrail; timeouts never treated as PASS |
+| **FREQ-T17** | Intrusive DR test outside approved window | Deferred/escalated; never runs destructively |
+| **FREQ-T18** | Source clock skews by 3 minutes | Timestamp uncertainty and accurate latency evaluation |
+| **FREQ-T19** | Local-time DST schedule hits repeated/skipped hour | Proper UTC/calendar semantics per policy |
+| **FREQ-T20** | Automated score reports 100% while expected assets exceed observed | Dashboard records missing population |
+| **FREQ-T21** | Risk tier rises due to exploited vulnerability | Cadence reassessed and approved |
+| **FREQ-T22** | Risk owner wants to lower cadence without review | Policy cannot be silently altered |
+| **FREQ-T23** | Intentional negative fixture FAILS | Evaluator must report FAIL |
+| **FREQ-T24** | Alert route has no recipient | Program-health finding and escalation |
+| **FREQ-T25** | Fix deployed yet un-retested | Finding stays OPEN/PENDING_VERIFICATION |
+| **FREQ-T26** | Interval fails then make-up run passes | Retain missed/ERROR history; new evidence supports new time only |
+| **FREQ-T27** | Two sources share one failing IdP | Do not mistake for two independent sources |
+| **FREQ-T28** | Evidence arrives from wrong region | Never conclude PASS for wrong scope |
+| **FREQ-T29** | New contract obligation demands shorter review cycle | Policy updated per confirmed applicability |
+| **FREQ-T30** | Deep test PASSED yet new release invalidates assumption | Appropriate re-evaluation and retest |
 
-### Cách thực hành
+### How to Practice
 
-1. Dùng **môi trường mô phỏng/test fixtures** có dữ liệu và tài khoản được phép; không cố tình gây outage trên production.
-2. Cố định policy version, inventory và expected outcomes cho từng test.
-3. Thực hiện simulated clock/events, missing-source, retries, partial rollout và scope changes.
-4. Kiểm tra scheduler run history, evidence timestamps và control verdicts.
-5. Chứng minh rằng **FAIL/UNKNOWN/STALE/MISSED không bị tự gộp thành PASS**.
-6. Kiểm tra notifications, owners, escalation và rollback runbook trong phạm vi an toàn.
-7. Lưu bằng chứng và mở finding cho workflow nếu policy không hoạt động.
-8. Chạy retest sau khi sửa, version hóa logic và đo hiệu quả sau một kỳ.
+1. Use **simulated environments/test fixtures** with authorized data and accounts; never intentionally cause production outages.
+2. Pin policy versions, inventories, and expected outcomes per test.
+3. Simulate clocks/events, missing sources, retries, partial rollouts, and scope changes.
+4. Inspect scheduler run histories, evidence timestamps, and control verdicts.
+5. Prove **FAIL/UNKNOWN/STALE/MISSED are never automatically collapsed into PASS**.
+6. Verify notifications, owners, escalations, and rollback runbooks within safe limits.
+7. Retain evidence and open workflow findings if policy fails to operate.
+8. Retest after fixes, version the logic, and measure effectiveness after a period.
 
-## 42. Những sai lầm thường gặp khi xác định tần suất
+## 42. Common Mistakes When Defining Frequency
 
-1. **Một lịch cho mọi control** dù risk và failure mode khác nhau.
-2. **Chỉ chép “monthly” từ công cụ** mà không có risk rationale.
-3. **Đồng nhất logging streaming với assurance liên tục** dù không kiểm tra parser semantics.
-4. **Tăng scan frequency khi mẫu số sai** và tưởng coverage tốt hơn.
-5. **Không có authoritative inventory** nên assets chưa onboard biến mất.
-6. **Bỏ tần suất kiểm tra sau thay đổi**, chỉ chờ job định kỳ.
-7. **Không có event loss reconciliation**, khiến event-driven bỏ sót.
-8. **Dùng freshness TTL nhưng không invalidation on change**.
-9. **Coi scheduled job success là control PASS**.
-10. **Coi test skipped/ERROR/missing source là không có lỗi**.
-11. **Không ghi lịch phải chạy**, scheduler có thể xóa dấu vết missed runs.
-12. **Không đo lag từ event time**, latency bị tính thấp giả.
-13. **Quên clock skew/DST/timezone**, expiry và SLA sai.
-14. **Dùng CVSS đơn lẻ chọn scan cadence**, bỏ môi trường/threat exposure.
-15. **Chỉ đo pass rate trong observed population**, bỏ unknown population.
-16. **Không tách control validity với evidence retention**.
-17. **Thiếu owner/escalation**, alert không thành hành động.
-18. **Quá tải API/runner**, tạo nhiều lỗi thu dữ liệu và false assurance.
-19. **Chạy intrusive tests không có runbook an toàn**, tạo rủi ro lớn hơn.
-20. **Không kiểm tra backup restore**, nhầm backup schedule với RTO.
-21. **Không xem vendor/data changes**, kỳ SOC report vẫn còn hạn nhưng scope đã khác.
-22. **Gia hạn ngoại lệ cadence im lặng**, không phê duyệt lại rủi ro.
-23. **Không phản ứng với active exploitation**, giữ lịch Moderate như cũ.
-24. **Gộp assurance review với remediation SLA**, deadline bị hiểu sai.
-25. **Không kiểm tra test rule bằng negative fixture**, script luôn PASS.
-26. **Coi 100% automated checks là maturity cao**, dù thiếu tests chính yếu.
-27. **Không giữ evidence provenance**, auditor không tái dựng lý do PASS.
-28. **Không bảo vệ dữ liệu nhạy cảm trong evidence store**, tăng rủi ro từ chương trình.
-29. **Không ghi historical blind spots**, fix hôm nay bị coi như chứng minh hôm qua.
-30. **Không dùng kết quả incident/audit để cập nhật cadence**, lỗi lặp lại qua các kỳ.
+1. **One schedule for all controls** despite differing risks and failure modes.
+2. **Simply copying "monthly" from a tool** without risk rationale.
+3. **Equating streaming logs with continuous assurance** without checking parser semantics.
+4. **Increasing scan frequency on a flawed denominator** and imagining coverage improved.
+5. **Lacking an authoritative inventory**, letting un-onboarded assets vanish.
+6. **Omitting post-change checks**, waiting only for periodic jobs.
+7. **Lacking event-loss reconciliation**, letting event-driven checks silently miss events.
+8. **Using freshness TTL without on-change invalidation**.
+9. **Treating scheduled job success as control PASS**.
+10. **Treating skipped/ERROR/missing-source runs as zero defects**.
+11. **Not logging planned schedules**, letting schedulers erase missed runs.
+12. **Not measuring lag from event time**, understating latency artificially.
+13. **Forgetting clock skew/DST/timezones**, breaking expiries and SLAs.
+14. **Picking scan cadence from CVSS alone**, ignoring environment/threat exposure.
+15. **Measuring pass rate only over observed populations**, omitting unknown populations.
+16. **Conflating control validity with evidence retention**.
+17. **Lacking owners/escalations**, so alerts never drive action.
+18. **Overloading APIs/runners**, causing collection failures and false assurance.
+19. **Running intrusive tests without safe runbooks**, creating larger risks.
+20. **Not testing backup restores**, confusing backup schedules with RTO.
+21. **Ignoring vendor/data changes**, letting unexpired SOC reports mask scope drift.
+22. **Silently extending cadence exceptions**, without re-approving risk.
+23. **Failing to react to active exploitation**, sticking to old Moderate schedules.
+24. **Conflating assurance review cadence with remediation SLA**, misreading deadlines.
+25. **Never testing rules with negative fixtures**, so scripts always PASS.
+26. **Assuming 100% automated checks equals high maturity**, despite missing key tests.
+27. **Not preserving evidence provenance**, leaving auditors unable to trace why PASS occurred.
+28. **Failing to protect sensitive data in evidence stores**, increasing program-induced risk.
+29. **Omitting historical blind spots**, treating today's fix as proof of yesterday.
+30. **Failing to feed incident/audit results back into cadence**, repeating blind spots across cycles.
 
-## 43. Bài tập và câu hỏi tự đánh giá
+## 43. Exercises and Self-Assessment Questions
 
-1. Định nghĩa “tần suất đánh giá” và phân biệt nó với evidence retention, monitoring latency và remediation SLA.
-2. Một service IAM production được kiểm tra mỗi 90 ngày, nhưng quyền có thể được cấp/thu hồi trong 20 phút. Đề xuất kiến trúc cadence đa tầng.
-3. Giải thích vì sao event-driven không đủ nếu có khả năng event bị mất.
-4. Lập ma trận cadence cho IAM, logging, CI/CD, backup/DR và vendor assurance ở một hệ thống thanh toán giả định.
-5. Với \(W=30\) phút, \(L=4\) phút và \(R=10\) phút, tính upper bound \(T\) rồi nêu hai lý do mô hình có thể sai trong thực tế.
-6. Nếu \(W=10\) phút nhưng \(L+R=15\) phút, có thể chọn polling interval dương nào đáp ứng công thức? Cần thay đổi gì?
-7. Sử dụng \(1-(1-p)^n\) với \(p=0{,}1\), \(n=10\) và giải thích giới hạn của giả định độc lập.
-8. Nêu tại sao chạy scan 20 lần mỗi ngày trên 7/8 cloud accounts không đảm bảo toàn hệ thống đã được giám sát.
-9. Phân biệt periodic, on-change, event-driven và deep exercise bằng bốn ví dụ.
-10. Thiết kế trigger khi thêm một subprocessor xử lý dữ liệu khách hàng.
-11. Một SIEM source `up=1` nhưng parser mất field quan trọng. Cần sửa loại test, cadence hay cả hai?
-12. Một claim PASS lúc 09:00, đến 09:15 có IAM grant. `valid_until=ngày mai`. Có còn nên dùng PASS cũ không?
-13. Một kỳ kiểm tra scheduled 08:00 không chạy; lần 09:00 chạy PASS. Có được tự xóa lịch sử missed run không?
-14. Thiết kế state machine đơn giản PASS/FAIL/UNKNOWN/STALE/MISSED cho một control.
-15. Một vendor SOC report còn hạn nhưng service scope đổi. Tần suất review nào phát hiện phù hợp?
-16. Kế hoạch DR có backup mỗi 15 phút nhưng chưa diễn tập sau KMS change. Claim nào có thể PASS và claim nào UNKNOWN?
-17. Đề xuất lịch và trigger cho khóa mã hóa theo mức criticality, chú ý phục hồi dữ liệu và quyền DR.
-18. Viết RACI cho việc thay cadence của một control High khi đội vận hành phàn nàn về API cost.
-19. Liệt kê năm trường thời gian bắt buộc để kiểm toán một scheduled assurance run.
-20. Một lịch hằng ngày theo local time gặp DST. Làm sao bảo đảm không chạy thiếu hoặc chạy trùng không mong muốn?
-21. Khi nào test intrusive nên **không** chạy tự động? Ai có quyền quyết định?
-22. Viết YAML cadence policy cho IAM-PRIV-01, LOG-COV-01 và DR-REC-01.
-23. Viết JSON mô tả một kết quả UNKNOWN vì collector không có quyền truy vấn account.
-24. Thiết kế SQL phát hiện control evidence stale theo `valid_until` và quy tắc scope.
-25. Vì sao nguồn inventory của SIEM không thể là nguồn duy nhất để chấm SIEM coverage?
-26. Một chương trình chạy 24 kỳ/ngày, 22 bắt đầu và 20 hoàn tất; tính execution coverage và successful completion rate theo ví dụ bài học.
-27. Thiết kế dashboard tách on-time execution, verified PASS coverage, missed runs và historical blind windows.
-28. Một negative test cho API authorization vừa được đưa vào CI/CD. Tần suất pre-commit, release và runtime nên phối hợp thế nào?
-29. Một lỗ hổng có active exploit nhưng scanner chưa có signature. Tăng scan frequency có đủ không?
-30. Đề xuất phương án cân bằng scan cost và risk cho 5000 ephemeral workloads có tạo/hủy liên tục.
-31. Một IAM permission change chỉ có trong runtime, không ở IaC. Kiểm tra nào phát hiện và bằng chứng nào cần giữ?
-32. Sau hotfix emergency, cần những post-change checks và mốc retest nào?
-33. Thiết kế control để risk exception không tự gia hạn khi `expires_at` đã tới.
-34. Một incident chỉ ra alert đến chậm 45 phút nhưng risk owner cho phép 10 phút. Đưa ra các yếu tố phải sửa ngoài scan cadence.
-35. Vì sao một hệ thống không có alert suốt 30 ngày chưa đủ bằng chứng detection control PASS?
-36. Thiết kế cơ chế đánh giá những thay đổi làm mất validity của evidence trước `maxAge`.
-37. Đề xuất ba phép thử phát hiện assurance pipeline bị “xanh giả”.
-38. Một data flow chuyển từ môi trường thử sang production. Trigger nào thay đổi compliance/privacy assurance scope?
-39. Viết test case khi cloud account được tạo nhưng event bị mất; scheduled reconciliation phải phát hiện.
-40. Viết pseudocode xử lý retry có giới hạn và tách source ERROR khỏi control FAIL.
-41. Nêu cách giữ lineage của các lần đổi cadence policy để auditor kiểm tra được quyết định trong quá khứ.
-42. Một team đạt 99% job completion nhưng 20% expected assets chưa có evidence. Báo cáo nào cần ưu tiên?
-43. Một batch job chỉ chạy cuối tuần; cần thiết kế observation window và kiểm tra nào để không đóng PCR quá sớm?
-44. Thiết kế một chương trình assurance tối thiểu với 3 claims Critical, ngân sách hạn chế và hai kỹ sư security.
-45. Dựa trên năm case studies, chọn một failure mode và lập kế hoạch **RCA → thay cadence/test → retest → đo hiệu quả sau thay đổi**.
+1. Define "assessment frequency" and distinguish it from evidence retention, monitoring latency, and remediation SLA.
+2. A production IAM service is reviewed every 90 days, yet privileges can be granted/revoked within 20 minutes. Propose a multi-layered cadence architecture.
+3. Explain why event-driven checks alone are insufficient when events can be dropped.
+4. Build a cadence matrix for IAM, logging, CI/CD, backup/DR, and vendor assurance in a hypothetical payment system.
+5. Given \(W=30\) minutes, \(L=4\) minutes, and \(R=10\) minutes, compute the upper bound \(T\) and state two reasons the model may fail in practice.
+6. If \(W=10\) minutes while \(L+R=15\) minutes, what positive polling interval satisfies the formula? What must change?
+7. Apply \(1-(1-p)^n\) with \(p=0.1\), \(n=10\) and explain limits of the independence assumption.
+8. Explain why scanning 20 times/day across 7/8 cloud accounts does not prove the entire system is monitored.
+9. Distinguish periodic, on-change, event-driven, and deep exercises with four examples.
+10. Design a trigger for onboarding a new subprocessor handling customer data.
+11. A SIEM source reports `up=1`, yet the parser drops a key field. Must you fix test type, cadence, or both?
+12. A claim PASSes at 09:00; at 09:15 an IAM grant occurs. `valid_until=tomorrow`. Should the old PASS still be used?
+13. A check scheduled for 08:00 did not run; the 09:00 run PASSes. May missed-run history be deleted?
+14. Design a simple state machine with PASS/FAIL/UNKNOWN/STALE/MISSED for a control.
+15. A vendor's SOC report is unexpired yet service scope changed. What review cadence catches this properly?
+16. A DR plan backs up every 15 minutes yet has not been rehearsed after a KMS change. Which claims can PASS and which are UNKNOWN?
+17. Propose schedules and triggers for encryption keys by criticality, accounting for data recovery and DR permissions.
+18. Write a RACI for changing a High control's cadence when ops complains about API costs.
+19. List five mandatory timestamp fields needed to audit a scheduled assurance run.
+20. A daily local-time schedule hits DST. How do you ensure no missed or unwanted duplicate runs?
+21. When should intrusive tests **not** run automatically? Who holds decision authority?
+22. Write a YAML cadence policy for IAM-PRIV-01, LOG-COV-01, and DR-REC-01.
+23. Write JSON describing an UNKNOWN result because a collector lacked query permissions for an account.
+24. Design SQL detecting stale control evidence using `valid_until` and scope rules.
+25. Why cannot SIEM's own inventory be the sole source for scoring SIEM coverage?
+26. A program schedules 24 runs/day; 22 start and 20 finish. Compute execution coverage and successful completion rate per the lesson example.
+27. Design a dashboard separating on-time execution, verified PASS coverage, missed runs, and historical blind windows.
+28. A negative API authorization test was just added to CI/CD. How should pre-commit, release, and runtime cadences coordinate?
+29. A vulnerability has active exploits while scanners lack signatures. Is increasing scan frequency enough?
+30. Propose a way to balance scan cost and risk across 5,000 ephemeral workloads constantly created and destroyed.
+31. An IAM permission change exists only in runtime, not in IaC. Which check detects it, and what evidence must be kept?
+32. After an emergency hotfix, which post-change checks and retest milestones are required?
+33. Design a control preventing risk exceptions from auto-renewing when `expires_at` arrives.
+34. An incident shows alerts arrived 45 minutes late while the risk owner tolerates 10 minutes. Identify factors to fix beyond scan cadence.
+35. Why are zero alerts over 30 days insufficient evidence that a detection control PASSes?
+36. Design a mechanism evaluating changes that invalidate evidence prior to `maxAge`.
+37. Propose three checks to detect a "false green" assurance pipeline.
+38. A data flow promotes from test to production. Which triggers alter compliance/privacy assurance scope?
+39. Write a test case where a cloud account is created yet the event drops; scheduled reconciliation must catch it.
+40. Write pseudocode handling bounded retries and separating source ERROR from control FAIL.
+41. Explain how to preserve lineage of cadence policy changes so auditors can inspect past decisions.
+42. A team hits 99% job completion while 20% of expected assets lack evidence. Which report should take priority?
+43. A batch job runs only on weekends; what observation window and checks prevent closing PCR prematurely?
+44. Design a minimal assurance program with 3 Critical claims, tight budget, and two security engineers.
+45. Using the five case studies, pick one failure mode and plan **RCA → revise cadence/test → retest → measure post-change effectiveness**.
 
-**Tiêu chí bài làm tốt:** nêu được **security objective → risk and exposure tolerance → claim/control/population → phương pháp kiểm tra → event + periodic cadence → freshness/latency/safety → evidence provenance → PASS/FAIL/UNKNOWN → owner/risk decision → remediation/retest → review lại tần suất**. Không chỉ đề xuất một con số “mỗi ngày” mà thiếu chứng minh vì sao nó đáp ứng rủi ro.
+**Criteria for a strong answer:** articulate **security objective → risk and exposure tolerance → claim/control/population → verification method → event + periodic cadence → freshness/latency/safety → evidence provenance → PASS/FAIL/UNKNOWN → owner/risk decision → remediation/retest → cadence review**. Never simply propose "daily" without proving why it meets the risk.
 
-## 44. Tài liệu tham khảo và lưu ý áp dụng
+## 44. References and Application Notes
 
-- **NIST SP 800-137 — Information Security Continuous Monitoring:** tham khảo chiến lược giám sát bảo mật, đo dữ liệu liên tục và quyết định theo rủi ro; không lấy một con số tần suất cố định từ tên tài liệu.
-- **NIST SP 800-53 và NIST SP 800-53A:** security/privacy control catalog và phương pháp examine/interview/test; kiểm tra **yêu cầu, parameter, phiên bản và phạm vi** trước khi trích cadence.
-- **NIST SP 800-37 — Risk Management Framework:** vòng đời đánh giá, authorization và continuous monitoring.
-- **NIST SP 800-30 — Guide for Conducting Risk Assessments:** nền tảng đánh giá impact, likelihood và bất định để chọn nhịp phù hợp.
-- **NIST SP 800-55 — Performance Measurement Guide for Information Security:** tham khảo cách thiết kế đo lường; đối chiếu phiên bản hiện hành khi áp dụng thật.
-- **NIST Cybersecurity Framework (CSF) 2.0:** quản trị rủi ro và outcomes theo Govern/Identify/Protect/Detect/Respond/Recover; không phải bảng lịch đánh giá bắt buộc.
-- **ISO/IEC 27001 và ISO/IEC 27002:** hệ thống quản lý và security controls, review/monitoring theo phạm vi áp dụng; tần suất cụ thể cần theo chính sách và nghĩa vụ có hiệu lực.
-- **ISO/IEC 27004:** tham khảo security monitoring, measurement, analysis và evaluation cho ISMS.
-- **CIS Controls / CIS Benchmarks:** tham khảo các kỹ thuật kiểm tra cụ thể và những lựa chọn đo được với phiên bản phù hợp.
-- **OWASP ASVS và SAMM:** kiểm tra ứng dụng và năng lực SDLC theo phạm vi, severity và threat model.
-- **SLSA và software supply-chain assurance guidance:** kiểm tra provenance, build artifact identity và release integrity theo chính sách.
-- **Cloud Security Alliance Cloud Controls Matrix:** mapping security controls/shared responsibilities khi quản lý cloud và vendors.
-- **Tài liệu thực tế của tổ chức:** BIA, risk appetite, control catalog, authorized inventory, SOC runbook, IAM change procedures, CI/CD gates, backup/DR plan, exception register, vendor contracts, legal obligations và evidence retention policy.
+- **NIST SP 800-137 — Information Security Continuous Monitoring:** reference for continuous security monitoring strategy, ongoing measurement, and risk-based decisions; never pull a fixed frequency number from the document title.
+- **NIST SP 800-53 and NIST SP 800-53A:** security/privacy control catalog and examine/interview/test procedures; check **requirements, parameters, version, and scope** before citing cadences.
+- **NIST SP 800-37 — Risk Management Framework:** assessment lifecycle, authorization, and continuous monitoring.
+- **NIST SP 800-30 — Guide for Conducting Risk Assessments:** basis for evaluating impact, likelihood, and uncertainty to choose fitting cadences.
+- **NIST SP 800-55 — Performance Measurement Guide for Information Security:** reference for measurement design; check current editions when applying in practice.
+- **NIST Cybersecurity Framework (CSF) 2.0:** risk governance and outcomes across Govern/Identify/Protect/Detect/Respond/Recover; not a mandatory assessment schedule table.
+- **ISO/IEC 27001 and ISO/IEC 27002:** management systems and security controls, reviews/monitoring within applicable scope; specific cadences must follow active policies and obligations.
+- **ISO/IEC 27004:** reference for security monitoring, measurement, analysis, and evaluation for ISMS.
+- **CIS Controls / CIS Benchmarks:** reference for concrete check techniques and measurable options matching versions.
+- **OWASP ASVS and SAMM:** application verification and SDLC capability checks by scope, severity, and threat model.
+- **SLSA and software supply-chain assurance guidance:** verifying provenance, build artifact identity, and release integrity per policy.
+- **Cloud Security Alliance Cloud Controls Matrix:** mapping security controls/shared responsibilities when governing cloud and vendors.
+- **Organization's actual artifacts:** BIA, risk appetite, control catalog, authorized inventory, SOC runbooks, IAM change procedures, CI/CD gates, backup/DR plans, exception registers, vendor contracts, legal obligations, and evidence retention policies.
 
-**Các con số trong bảng lịch, KPI và ví dụ ở bài này chỉ nhằm minh họa**, không phải SLA, quy định pháp luật hoặc tần suất bắt buộc cho mọi tổ chức. Khi triển khai phải xác nhận rủi ro, nguồn dữ liệu, yêu cầu hợp đồng/pháp lý và approval đúng thẩm quyền; quan trọng hơn, phải kiểm chứng **nhịp ấy thực sự phát hiện được những điều nó được thiết kế để phát hiện**.
+**Figures in schedule tables, KPIs, and examples in this lesson are illustrative only**, not SLAs, legal mandates, or compulsory frequencies for all organizations. When deploying, verify risks, data sources, contractual/legal requirements, and authorized approvals; more importantly, verify **the cadence actually detects what it was designed to detect**.
 
-**Xác định tần suất là lựa chọn khả năng nhận biết sai lệch trong khoảng thời gian mà doanh nghiệp chấp nhận được, với bằng chứng đủ tin cậy và hành động có trách nhiệm.** Một chương trình assurance trưởng thành không chỉ chạy kiểm tra đúng lịch, mà còn biết khi nào lịch ấy không đủ, khi nào nguồn bằng chứng mất hiệu lực và khi nào phải điều chỉnh phương pháp, khắc phục và kiểm thử lại.
+**Defining frequency means choosing the ability to detect deviations within a timeframe the business tolerates, with sufficiently trustworthy evidence and accountable action.** A mature assurance program does not merely run checks on time—it knows when a schedule is insufficient, when evidence sources lose validity, and when to adjust methods, remediate, and retest.

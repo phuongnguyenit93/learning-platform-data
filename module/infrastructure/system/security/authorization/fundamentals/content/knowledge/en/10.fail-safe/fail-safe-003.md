@@ -1,79 +1,79 @@
-# Không để lỗi thành permit: fail-safe trong quyết định phân quyền
+# Never Let Errors Become Permits: Fail-Safe in Authorization Decisions
 
-Một nhân viên gửi yêu cầu xuất báo cáo lương. Server gọi dịch vụ phân quyền để kiểm tra `payroll.export`, nhưng dịch vụ trả lỗi do mất kết nối. Lập trình viên muốn hệ thống “không gián đoạn” nên thêm nhánh dự phòng: nếu kiểm tra quyền lỗi, cứ cho tải file. Kết quả: đúng lúc cơ chế bảo vệ không hoạt động, người dùng lại có thể thực hiện hành động nhạy cảm nhất.
+An employee sends a request to export a payroll report. The server calls the authorization service to check `payroll.export`, but the service returns an error due to a lost connection. Wanting the system to have "zero downtime," a developer adds a fallback branch: if the permission check fails, go ahead and allow the file download. The result: at the exact moment the protection mechanism stops working, a user can perform the most sensitive action.
 
-Đó là lỗi **biến sự cố thành quyền cho phép**. Nguyên tắc *fail-safe* trong authorization yêu cầu: **khi không có đủ căn cứ để xác nhận ALLOW, hệ thống không được thực hiện hành động được bảo vệ**. Cách triển khai thường gọi là **fail closed** — khi kiểm tra an ninh thất bại hoặc không xác định được kết quả, quyền không tự mở rộng.
+That is the bug of **turning an incident into an allow decision**. The *fail-safe* principle in authorization requires: **when there is insufficient basis to confirm ALLOW, the system must not perform the protected action**. This implementation approach is commonly called **fail closed** — when security checks fail or cannot determine a result, permissions never expand on their own.
 
-Bài học này tập trung vào việc nhận diện và ngăn mọi đường đi khiến exception, timeout, dữ liệu thiếu, cấu hình sai hoặc nghĩa vụ thực thi bị lỗi trở thành **permit** ngoài ý muốn.
+This lesson focuses on identifying and preventing every path that allows exceptions, timeouts, missing data, misconfigurations, or failed enforcement obligations to become an unintended **permit**.
 
-## 1. Fail-safe bảo vệ điều gì?
+## 1. What Does Fail-Safe Protect?
 
-Quyết định authorization thông thường dựa trên bốn thành phần:
+A typical authorization decision relies on four components:
 
-| Thành phần | Câu hỏi | Ví dụ khi xuất báo cáo |
+| Component | Question | Example when exporting a report |
 | --- | --- | --- |
-| **Subject** | Ai yêu cầu? | User Lan, thành viên tenant A |
-| **Action** | Muốn làm gì? | `payroll.export` |
-| **Resource** | Đối tượng nào? | Báo cáo R-17, thuộc tenant A |
-| **Context** | Điều kiện nào áp dụng? | Vai trò, hạn mức, độ nhạy cảm, trạng thái, chính sách hiện hành |
+| **Subject** | Who is requesting? | User Lan, member of tenant A |
+| **Action** | What do they want to do? | `payroll.export` |
+| **Resource** | Which object? | Report R-17, belonging to tenant A |
+| **Context** | Which conditions apply? | Role, limit, sensitivity, state, active policy |
 
-**Authentication** xác thực người gọi là Lan. **Authorization** xác nhận Lan có quyền `payroll.export` đối với **R-17** trong ngữ cảnh hiện tại. Dù đã xác thực thành công, Lan vẫn không được phép xuất báo cáo nếu quyết định cấp quyền chưa được xác định hợp lệ.
+**Authentication** verifies that the caller is Lan. **Authorization** confirms Lan has the `payroll.export` permission on **R-17** in the current context. Even after authenticating successfully, Lan is still not permitted to export the report if a valid grant decision has not been established.
 
-Để mô tả chính xác khi hệ thống gặp lỗi, nên dùng một kết quả nội bộ giàu thông tin hơn hai giá trị đơn giản:
+To accurately represent system failures, use an internal outcome richer than two simple values:
 
 ```text
 evaluatePolicy(subject, action, resource, context)
     -> PERMIT | DENY | NOT_APPLICABLE | INDETERMINATE
 ```
 
-Các tên này thường gặp trong một số mô hình policy, nhưng không phải mọi engine đều dùng đúng bốn giá trị. Ý nghĩa:
+These names are common in several policy models, though not every engine uses the exact four values. Meanings:
 
-| Kết quả | Ý nghĩa | Hành vi an toàn tại server |
+| Outcome | Meaning | Safe server behavior |
 | --- | --- | --- |
-| **PERMIT / ALLOW** | Có quyết định cho phép hợp lệ theo chính sách | Có thể tiếp tục **sau khi** hoàn thành kiểm soát và obligations bắt buộc |
-| **DENY** | Có chính sách từ chối yêu cầu | Không thực hiện action; thông thường phản hồi lỗi thiếu quyền |
-| **NOT_APPLICABLE** | Không có policy nào áp dụng để cho phép | Không thực hiện action; theo deny by default |
-| **INDETERMINATE** | Không thể đánh giá do lỗi hoặc thiếu dữ kiện bắt buộc | Không thực hiện action; phản hồi/giám sát theo lỗi vận hành |
+| **PERMIT / ALLOW** | A valid allow decision exists per policy | May proceed **after** completing mandatory controls and obligations |
+| **DENY** | A policy denies the request | Do not execute the action; typically return an insufficient-permission error |
+| **NOT_APPLICABLE** | No policy applies to permit | Do not execute the action; per deny by default |
+| **INDETERMINATE** | Cannot evaluate due to error or missing required facts | Do not execute the action; respond/monitor as an operational error |
 
-**Deny by default** trả lời câu hỏi “nếu không có rule cho phép thì sao?”; **fail closed** trả lời câu hỏi “nếu cơ chế đánh giá hoặc thực thi không hoạt động đúng thì sao?”. Hai nguyên tắc bổ trợ nhau, nhưng cần phân biệt để vận hành hiệu quả.
+**Deny by default** answers "what if there is no allow rule?"; **fail closed** answers "what if the evaluation or enforcement mechanism does not work properly?". The two principles complement each other, but must be distinguished for effective operations.
 
-### Fail closed không có nghĩa mọi lỗi đều là “403 Forbidden”
+### Fail Closed Does Not Mean Every Error Is "403 Forbidden"
 
-Nếu một người thật sự thiếu quyền `report.export`, `403` là phản hồi thường gặp. Nhưng nếu dịch vụ phân quyền mất kết nối, không thể biết họ được hay không được cấp quyền; server có thể dùng `503 Service Unavailable` hoặc phản hồi lỗi hệ thống tương ứng.
+If someone genuinely lacks the `report.export` permission, `403` is a common response. However, if the authorization service disconnects, it is impossible to know whether they are permitted or not; the server can use `503 Service Unavailable` or a corresponding system error response.
 
-**Cả hai đều không thực thi action**, nhưng nhật ký và cảnh báo phải phân biệt:
+**Neither executes the action**, but logs and alerts must distinguish:
 
-- `DENY / ROLE_NOT_GRANTED`: quyết định từ chối hợp lệ, chưa chắc là sự cố.
-- `INDETERMINATE / POLICY_SERVICE_UNAVAILABLE`: kiểm tra quyền bị gián đoạn, cần giám sát vận hành.
-- `NOT_APPLICABLE / UNKNOWN_ACTION`: thiếu mapping policy, có thể là lỗi triển khai hoặc action chưa được cho phép.
+- `DENY / ROLE_NOT_GRANTED`: a valid denial decision, not necessarily an incident.
+- `INDETERMINATE / POLICY_SERVICE_UNAVAILABLE`: permission check was interrupted, needs operational monitoring.
+- `NOT_APPLICABLE / UNKNOWN_ACTION`: missing policy mapping, may be a deployment error or an unpermitted action.
 
-Trả `403` cho mọi lỗi có thể che giấu sự cố policy; trả `200` trong lúc chưa có Permit hợp lệ thì phá vỡ fail-safe.
+Returning `403` for every error can hide policy outages; returning `200` without a valid Permit breaks fail-safe.
 
-## 2. Những lỗi thường bị chuyển nhầm thành Permit
+## 2. Errors Commonly Mistaken for Permits
 
-| Tình huống lỗi | Ví dụ thực tế | Hậu quả nếu cho qua |
+| Failure scenario | Real-world example | Consequence if allowed through |
 | --- | --- | --- |
-| **Timeout / mất kết nối PDP** | Policy service không trả kết quả | Bất kỳ người dùng nào có thể qua điểm kiểm tra nhạy cảm |
-| **Không lấy được membership** | Database lỗi, không biết user thuộc tenant nào | User tenant A có thể chạm dữ liệu tenant B |
-| **Thiếu resource attributes** | Không tải được `classification` hoặc `ownerId` | Bỏ qua giới hạn bảo mật theo đối tượng |
-| **Policy chưa cấu hình** | Action mới `document.export` không có rule | Endpoint mới vô tình mở quyền |
-| **Lỗi parse kết quả policy** | Response thiếu `effect` hoặc sai kiểu | Dùng giá trị mặc định ALLOW không hợp lệ |
-| **Lỗi kiểm tra token/grant** | Không xác minh được chữ ký, audience hoặc thời hạn | Chấp nhận danh tính/ủy quyền chưa được chứng minh |
-| **Lỗi obligation** | Không thể mask trường lương hoặc ghi audit bắt buộc | Lộ dữ liệu chưa xử lý hoặc mất dấu truy cập |
-| **Dữ liệu quyền quá hạn** | Cache role/ACL cũ sau khi bị thu hồi | Quyền đã mất vẫn tiếp tục sử dụng |
-| **Lỗi đánh giá từng phần** | Kiểm tra được 7/10 tài liệu của yêu cầu bulk | Các đối tượng chưa kiểm tra bị xử lý như đã được cấp phép |
-| **Lỗi không đồng bộ** | Gọi PDP qua Promise nhưng không `await` | Handler thực hiện action trước khi có quyết định |
-| **Lỗi thay đổi trạng thái** | Quyền vừa bị thu hồi hoặc tài liệu đổi tenant trước khi ghi | Quyết định cũ được áp cho dữ liệu mới |
-| **Lỗi middleware/route** | Route mới không qua điểm thực thi quyền | Handler chạy dù chưa có bất kỳ quyết định nào |
+| **PDP timeout / connection loss** | Policy service returns no result | Any user can pass sensitive checkpoints |
+| **Failure to fetch membership** | Database error, unknown which tenant the user belongs to | Tenant A user can touch tenant B data |
+| **Missing resource attributes** | Unable to load `classification` or `ownerId` | Object-level security restrictions are bypassed |
+| **Unconfigured policy** | New action `document.export` has no rule | New endpoint accidentally opens access |
+| **Policy result parsing error** | Response missing `effect` or wrong type | Invalid default ALLOW value is used |
+| **Token/grant verification error** | Unable to verify signature, audience, or expiration | Unproven identity/delegation is accepted |
+| **Obligation failure** | Unable to mask salary fields or write mandatory audit | Unprocessed data leaks or access trail is lost |
+| **Stale permission data** | Stale role/ACL cache after revocation | Lost permissions continue to work |
+| **Partial evaluation error** | Checked 7/10 documents in a bulk request | Unchecked objects are treated as permitted |
+| **Async error** | Calling PDP via Promise without `await` | Handler runs the action before a decision arrives |
+| **State change race** | Permission just revoked or document moved tenants before write | Stale decision is applied to new data |
+| **Middleware/route failure** | New route bypasses enforcement point | Handler runs with no decision at all |
 
-Một sự cố phân quyền có thể xảy ra ở **PDP (Policy Decision Point)**, **PEP (Policy Enforcement Point)** hoặc nguồn thuộc tính như membership/ACL/tenant. Muốn fail-safe, phải bảo đảm điểm thực thi không nhầm **“không có kết quả”** với **“đã có Permit”**.
+An authorization incident can happen at the **PDP (Policy Decision Point)**, **PEP (Policy Enforcement Point)**, or attribute sources like membership/ACL/tenant. To be fail-safe, ensure the enforcement point never confuses **"no result"** with **"received Permit."**
 
-## 3. Những đoạn code fail-open cần tránh
+## 3. Fail-Open Code Patterns to Avoid
 
-### A. Bắt mọi exception rồi trả `true`
+### A. Catching Every Exception and Returning `true`
 
 ```ts
-// NGUY HIỂM: policy lỗi thì cho phép.
+// DANGEROUS: policy failure becomes allow.
 async function canExport(userId: string, reportId: string) {
   try {
     return await policyService.canExport(userId, reportId);
@@ -83,7 +83,7 @@ async function canExport(userId: string, reportId: string) {
 }
 ```
 
-Cách này khiến một sự cố dịch vụ hoặc một lỗi lập trình trong `policyService` biến thành quyền mới. Cách sửa là **không phát hành kết quả Permit khi chưa xác minh được**:
+This turns a service outage or a bug in `policyService` into a new permission. The fix is **never issue a Permit when it cannot be verified**:
 
 ```ts
 async function canExport(userId: string, reportId: string): Promise<boolean> {
@@ -91,22 +91,22 @@ async function canExport(userId: string, reportId: string): Promise<boolean> {
     return (await policyService.canExport(userId, reportId)) === true;
   } catch (error) {
     await reportPolicyFailure(error);
-    return false; // Không thực hiện action được bảo vệ.
+    return false; // Do not execute the protected action.
   }
 }
 ```
 
-Hàm trả boolean trên vẫn hữu ích cho ví dụ đơn giản, nhưng làm mất khả năng phân biệt **Deny hợp lệ** với **lỗi hạ tầng**. Trong API sản xuất, nên giữ thông tin lỗi riêng để trả mã HTTP và giám sát thích hợp.
+The boolean-returning function above is still useful for simple examples, but loses the ability to separate a **valid Deny** from an **infrastructure error**. In production APIs, keep error info separate to return appropriate HTTP codes and monitoring.
 
-### B. Mặc định ALLOW khi thiếu field
+### B. Defaulting to ALLOW When a Field Is Missing
 
 ```ts
-// NGUY HIỂM: undefined/null biến thành quyền cho phép.
+// DANGEROUS: undefined/null turns into an allow decision.
 const allowed = policyResponse.allowed ?? true;
 if (allowed) await exportReport();
 ```
 
-Thiếu trường `allowed` có thể là bug tích hợp hoặc kết quả không hợp lệ, không phải bằng chứng người dùng có quyền. Chỉ chấp nhận một giá trị Permit hợp lệ theo schema đã được kiểm tra:
+A missing `allowed` field could be an integration bug or invalid response, not proof the user has permission. Only accept a valid Permit value matching a validated schema:
 
 ```ts
 const allowed = policyResponse?.effect === "PERMIT";
@@ -114,81 +114,81 @@ if (!allowed) return forbiddenOrEvaluationError();
 await exportReport();
 ```
 
-Dòng `forbiddenOrEvaluationError()` chỉ là nhãn minh họa: code thật phải phân loại kết quả đúng để chọn phản hồi, **đồng thời không gọi export trong mọi trường hợp khác Permit**.
+`forbiddenOrEvaluationError()` is just an illustrative label: real code must classify the result properly to pick the response, **while never calling export in any case other than Permit**.
 
-### C. Kiểm tra truthy thay cho giá trị chính xác
+### C. Checking Truthiness Instead of Exact Value
 
-JavaScript coi chuỗi không rỗng là truthy:
+JavaScript treats non-empty strings as truthy:
 
 ```ts
-// NGUY HIỂM nếu PDP trả "DENY": chuỗi "DENY" vẫn truthy.
+// DANGEROUS if PDP returns "DENY": the string "DENY" is still truthy.
 if (decision.effect) {
   await deleteUser();
 }
 ```
 
-Cần kiểm tra chính xác `decision.effect === "PERMIT"` sau khi xác thực cấu trúc response. Những giá trị không nhận diện được phải bị từ chối hoặc phân loại thành lỗi đánh giá, không được tự động ép kiểu thành Permit.
+Check `decision.effect === "PERMIT"` explicitly after validating the response structure. Unrecognized values must be rejected or classified as evaluation errors, never coerced into Permit.
 
-### D. Quên `await` trước khi thực hiện action
+### D. Forgetting `await` Before Executing the Action
 
 ```ts
-// NGUY HIỂM: kết quả là Promise (object truthy), không phải boolean.
+// DANGEROUS: result is a Promise (a truthy object), not a boolean.
 const allowed = policyService.canExport(userId, reportId);
 if (allowed) await exportReport();
 ```
 
-Phải `await` quyết định, xử lý reject và chỉ thực thi sau khi kiểm tra kết quả. TypeScript cùng quy tắc lint có thể phát hiện một phần lỗi, nhưng kiểm thử API thực vẫn cần thiết.
+Always `await` the decision, handle rejections, and execute only after checking the result. TypeScript and lint rules catch part of this bug, but real API tests remain necessary.
 
-### E. Fallback sang policy quá rộng
+### E. Falling Back to an Overly Broad Policy
 
 ```text
-Thử policy chi tiết theo tenant/resource
+Try detailed tenant/resource policy
        |
-       +-- đánh giá lỗi --> fallback "mọi user đăng nhập đều được đọc"
+       +-- evaluation fails --> fallback "any logged-in user can read"
 ```
 
-Đường fallback này không hợp lệ: từ chối hoặc không xác định ở policy chặt **không phải lý do mở rộng quyền**. Khi policy mới chưa khả dụng, không nên tự động quay về policy cũ có điều kiện yếu hơn.
+This fallback path is invalid: denial or indeterminacy in a strict policy **is no reason to broaden permissions**. When a new policy is unavailable, do not automatically revert to an older policy with weaker conditions.
 
-## 4. Thiết kế PEP fail-safe cho mọi điểm vào
+## 4. Designing a Fail-Safe PEP for Every Entry Point
 
-Một **PEP** là nơi ngăn action khi chưa được cấp quyền. Với API, nó thường là guard, middleware, handler hoặc lớp nghiệp vụ kiểm tra trước khi thao tác.
+A **PEP** is where actions are blocked without authorization. In APIs, it is typically a guard, middleware, handler, or business layer check before acting.
 
 ```mermaid
 flowchart TD
-    A["Request: subject + action + resource"] --> B["Xác thực người gọi"]
-    B --> C{"Xác thực hợp lệ?"}
-    C -- "Không" --> U["Không thực thi: 401"]
-    C -- "Có" --> D["Nạp membership, tenant, resource"]
-    D --> E{"Dữ liệu đáng tin đầy đủ?"}
-    E -- "Không do lỗi hạ tầng" --> F["Không thực thi: lỗi đánh giá"]
-    E -- "Không đủ quyền" --> G["DENY"]
-    E -- "Có" --> H["PDP: đánh giá policy"]
-    H --> I{"Kết quả?"}
+    A["Request: subject + action + resource"] --> B["Authenticate caller"]
+    B --> C{"Authentication valid?"}
+    C -- "No" --> U["Do not execute: 401"]
+    C -- "Yes" --> D["Load membership, tenant, resource"]
+    D --> E{"Data trustworthy and complete?"}
+    E -- "No due to infra error" --> F["Do not execute: evaluation error"]
+    E -- "Insufficient permission" --> G["DENY"]
+    E -- "Yes" --> H["PDP: evaluate policy"]
+    H --> I{"Result?"}
     I -- "DENY / NOT_APPLICABLE" --> G
     I -- "INDETERMINATE / timeout" --> F
-    I -- "PERMIT" --> J["PEP kiểm tra và thực hiện obligations"]
-    J --> K{"Nghĩa vụ bắt buộc hoàn tất?"}
-    K -- "Không" --> F
-    K -- "Có" --> L["Thực thi action đúng resource"]
+    I -- "PERMIT" --> J["PEP verifies and executes obligations"]
+    J --> K{"Mandatory obligations completed?"}
+    K -- "No" --> F
+    K -- "Yes" --> L["Execute action on exact resource"]
 ```
 
-Các bất biến bảo mật cần giữ:
+Security invariants to maintain:
 
-1. **Handler không chạy khi thiếu quyết định Allow**. Một response rỗng, lỗi parse hoặc enum lạ không phải Permit.
-2. **Quyết định phải gắn với đúng yêu cầu**: subject, action, resource, tenant và thuộc tính quan trọng đã được kiểm tra.
-3. **Quyền đối tượng luôn được kiểm soát**. Quyền role `editor` không đủ để sửa mọi tài liệu cùng role hoặc khác tenant.
-4. **Mọi obligation bắt buộc phải được thực thi** trước khi trả dữ liệu hoặc commit tác động tương ứng.
-5. **Mọi lối vào có thể thực hiện action đều dùng cùng cơ chế**: REST, GraphQL, RPC, WebSocket, download, export và background job.
-6. **Không đánh giá được quyền thì không thực thi**, nhưng vẫn báo lỗi và giám sát để đội vận hành nhận ra sự cố.
-7. **Không để dữ liệu bị gửi ra trước khi chặn**. Với streaming, tạo hoặc lọc dữ liệu trong vùng an toàn trước khi phát byte đầu tiên nếu chính sách yêu cầu.
+1. **Handlers do not run without an Allow decision**. An empty response, parse failure, or unknown enum is not a Permit.
+2. **Decisions must bind to the exact request**: subject, action, resource, tenant, and critical attributes have been verified.
+3. **Object-level permissions are always enforced**. An `editor` role is not enough to modify every document with the same role or in a different tenant.
+4. **All mandatory obligations must be fulfilled** before returning data or committing the corresponding effect.
+5. **Every entry point capable of performing the action uses the same mechanism**: REST, GraphQL, RPC, WebSocket, downloads, exports, and background jobs.
+6. **If permission cannot be evaluated, do not execute**, while still reporting errors and monitoring so operations spot outages.
+7. **Never send data out before blocking**. For streaming, generate or filter data in a safe boundary before emitting the first byte if policy requires it.
 
-Deny by default ở **route registration** cũng quan trọng: route chưa được phân loại public/protected hoặc chưa có action mapping không được mở quyền vì framework mặc định bỏ qua middleware.
+Deny by default in **route registration** also matters: a route not yet classified as public/protected or missing an action mapping must not be left open because the framework skips middleware by default.
 
-## 5. Ví dụ TypeScript: tách DENY khỏi lỗi đánh giá
+## 5. TypeScript Example: Separating DENY from Evaluation Errors
 
-Ví dụ sau mô hình hóa hệ thống xuất báo cáo trong nhiều tenant. `PolicyClient` là dịch vụ đưa ra quyết định; `PEP` chỉ tiếp tục khi nhận đúng Permit. Phần kiểm tra danh tính, dữ liệu resource và membership phải chạy ở server dựa trên nguồn tin cậy.
+The following example models a multi-tenant report export system. `PolicyClient` is the decision service; `PEP` proceeds only when receiving an exact Permit. Identity, resource data, and membership checks must run server-side against trusted sources.
 
-### Hợp đồng quyết định
+### Decision Contract
 
 ```ts
 type Action = "report.read" | "report.export";
@@ -219,7 +219,7 @@ type PolicyOutcome =
   | { effect: "NOT_APPLICABLE" }
   | { effect: "INDETERMINATE"; reason: string };
 
-// Dữ liệu nhận từ PDP là unknown cho đến khi được xác minh runtime.
+// Data received from PDP is unknown until verified at runtime.
 type PolicyClient = {
   evaluate: (input: PolicyInput) => Promise<unknown>;
 };
@@ -249,14 +249,14 @@ function parsePolicyOutcome(raw: unknown): PolicyOutcome {
     return { effect: "INDETERMINATE", reason: data.reason };
   }
 
-  // Không có ALLOW mặc định nếu thiếu/sai field effect.
+  // No default ALLOW if effect field is missing/malformed.
   throw new Error("INVALID_POLICY_RESPONSE");
 }
 ```
 
-Ở ví dụ này, `PolicyOutcome` còn phản ánh cả lỗi `INDETERMINATE` do PDP báo về. Ngoài ra, lỗi truyền thông có thể làm Promise bị reject. Cả hai đều không được chuyển thành `PERMIT`.
+In this example, `PolicyOutcome` also reflects `INDETERMINATE` errors reported by the PDP. Additionally, transport errors may reject the Promise. Neither may ever be converted into `PERMIT`.
 
-### Server chỉ cho thực thi khi quyết định chính xác là PERMIT
+### Server Executes Only When the Decision Is Exactly PERMIT
 
 ```ts
 async function exportReportEndpoint(request: Request) {
@@ -267,7 +267,7 @@ async function exportReportEndpoint(request: Request) {
   let report: ReportResource | null;
 
   try {
-    // tenantId ở URL là đầu vào, phải xác minh membership ở server.
+    // tenantId from URL is untrusted input; verify membership server-side.
     member = await loadMembership(user.id, request.params.tenantId);
     if (!member || !member.active) return forbidden(); // 403
 
@@ -278,7 +278,7 @@ async function exportReportEndpoint(request: Request) {
     if (!report) return notFound(); // 404
   } catch (error) {
     await recordOperationalFailureSafely("ATTRIBUTE_LOAD_FAILED", error);
-    return serviceUnavailable(); // Không suy ra quyền từ dữ liệu thiếu.
+    return serviceUnavailable(); // Do not infer permission from missing data.
   }
 
   let decision: PolicyOutcome;
@@ -291,13 +291,13 @@ async function exportReportEndpoint(request: Request) {
     decision = parsePolicyOutcome(rawDecision);
   } catch (error) {
     await recordOperationalFailureSafely("POLICY_CHECK_FAILED", error);
-    return serviceUnavailable(); // Không chạy export.
+    return serviceUnavailable(); // Do not run export.
   }
 
   if (decision.effect === "DENY") return forbidden();
   if (decision.effect === "NOT_APPLICABLE") return forbidden();
   if (decision.effect !== "PERMIT") {
-    // INDETERMINATE, hoặc response không hợp lệ ở runtime.
+    // INDETERMINATE, or invalid response at runtime.
     await recordOperationalFailureSafely(
       "POLICY_INDETERMINATE",
       decision,
@@ -306,14 +306,14 @@ async function exportReportEndpoint(request: Request) {
   }
 
   try {
-    // Chỉ thực thi các obligation đã định nghĩa và kiểm tra schema.
+    // Only execute defined and schema-checked obligations.
     assertSupportedObligations(decision.obligations);
 
-    // Tạo file trong vùng tạm không công khai; chưa cấp URL cho người dùng.
+    // Create file in non-public staging area; do not grant URL to user yet.
     const draft = await createPrivateExport(report, member);
 
-    // Ví dụ policy yêu cầu audit trước khi phát bản export.
-    // Việc lưu audit thành công là điều kiện bắt buộc.
+    // Example where policy requires audit before releasing export.
+    // Successful audit persistence is a mandatory precondition.
     await writeMandatoryAudit({
       actorId: user.id,
       action: "report.export",
@@ -324,20 +324,20 @@ async function exportReportEndpoint(request: Request) {
     return await releaseExportToAuthorizedUser(draft, user.id);
   } catch (error) {
     await recordOperationalFailureSafely("ENFORCEMENT_FAILED", error);
-    return serviceUnavailable(); // Không phát file chưa đủ nghĩa vụ.
+    return serviceUnavailable(); // Do not release file with unfulfilled obligations.
   }
 }
 ```
 
-Các hàm như `authenticate`, `loadMembership`, `policyClient`, `createPrivateExport` và `releaseExportToAuthorizedUser` là **pseudocode theo hạ tầng của ứng dụng**. Đây là mô hình kiểm soát luồng, chưa phải mã hoàn chỉnh để chạy nguyên dạng. Trong hệ thống thật, phải có các điều kiện bổ sung như scope trên báo cáo cụ thể, kiểm tra role/action tại PDP, kiểm tra thời hạn hiệu lực của chính sách và cơ chế thu hồi quyền.
+Functions like `authenticate`, `loadMembership`, `policyClient`, `createPrivateExport`, and `releaseExportToAuthorizedUser` are **pseudocode representing application infrastructure**. This is a flow-control model, not complete runnable code. In a real system, include additional conditions such as scope on the specific report, role/action checks at the PDP, policy validity windows, and permission revocation mechanisms.
 
-**Điểm quan trọng trong hợp đồng:** không chỉ tin TypeScript union. Nếu policy response đến qua HTTP/RPC, PEP phải kiểm tra cấu trúc ở runtime, gồm hiệu lực hợp lệ và loại obligation được hỗ trợ; bỏ qua field lạ hoặc tự gán `PERMIT` mặc định là lỗi bảo mật.
+**Key contract point:** do not trust TypeScript unions alone. If a policy response arrives over HTTP/RPC, the PEP must validate structure at runtime, including valid effects and supported obligation types; ignoring unknown fields or assigning a default `PERMIT` is a security bug.
 
-Việc audit thành công trước khi xuất file ở ví dụ giúp minh họa obligation bắt buộc. Với ứng dụng thật, cần xác định chuẩn **đã phát file**, **đã cấp link** hay **đã người dùng tải** để ghi sự kiện chính xác; thiết kế còn phải xử lý lỗi giải phóng file, lưu lại bản tạm hoặc retry. Chỉ ghi “đã tải thành công” trước khi client thực sự tải sẽ làm audit sai sự thật.
+Succeeding with the audit before exporting in the example illustrates a mandatory obligation. In real applications, precisely define whether the event records **file released**, **link issued**, or **downloaded by user**; the design must also handle release failures, staging cleanup, or retries. Recording "downloaded successfully" before the client actually downloads makes the audit false.
 
-## 6. Lỗi nghĩa vụ (obligation) cũng phải fail closed
+## 6. Obligation Failures Must Also Fail Closed
 
-Policy có thể trả:
+A policy might return:
 
 ```json
 {
@@ -349,150 +349,150 @@ Policy có thể trả:
 }
 ```
 
-Nếu API không hỗ trợ `maskFields`, hoặc bộ ghi audit bắt buộc lỗi, **không được trả dữ liệu gốc**. Điều kiện “Permit” chỉ có giá trị khi điểm thực thi có thể và đã thực hiện toàn bộ nghĩa vụ bắt buộc áp dụng.
+If the API does not support `maskFields`, or the mandatory audit writer fails, **do not return the raw data**. A "Permit" condition is valid only when the enforcement point can and has executed all applicable mandatory obligations.
 
-| Nghĩa vụ | Nếu thất bại | Cách giữ an toàn |
+| Obligation | If it fails | Safe handling |
 | --- | --- | --- |
-| Mask trường nhạy cảm | Response có thể lộ lương/mã định danh | Không phát response khi chưa lọc đúng |
-| Watermark PDF | File chưa được đánh dấu theo chính sách | Không cấp URL hoặc phát file |
-| Ghi audit bắt buộc | Mất dấu thao tác nhạy cảm | Dừng/rollback nếu chính sách yêu cầu |
-| Ghi nhận phê duyệt | Không lưu được người duyệt và phiên bản | Không chuyển trạng thái phê duyệt thành công |
-| Kiểm tra step-up MFA | Không xác minh được độ tin cậy phiên | Không thực hiện action nhạy cảm |
-| Ràng buộc tenant tại truy vấn | Không thể bảo đảm truy vấn chỉ đọc đúng tenant | Không trả tập kết quả chưa được lọc |
+| Mask sensitive fields | Response could expose salary/national ID | Do not emit response until properly filtered |
+| Watermark PDF | File is not marked per policy | Do not issue URL or deliver file |
+| Write mandatory audit | Sensitive action loses trail | Abort/roll back if policy requires |
+| Record approval | Fails to store approver and version | Do not transition approval state to succeeded |
+| Step-up MFA check | Cannot verify session assurance | Do not execute sensitive action |
+| Tenant constraint on query | Cannot guarantee query reads only right tenant | Do not return unfiltered result set |
 
-Phân biệt **obligation** với lời khuyên (advice). Một thông báo UI không quan trọng có thể lỗi mà không ảnh hưởng tính hợp lệ của quyền, còn nghĩa vụ bảo mật bắt buộc phải được xử lý theo hợp đồng. Không thiết kế mask/audit bắt buộc dưới dạng thông tin gợi ý có thể bỏ qua.
+Distinguish an **obligation** from **advice**. A minor UI notification can fail without invalidating permission, whereas mandatory security obligations must follow the contract. Never design mandatory masking/auditing as optional advice that can be skipped.
 
-### Ghi và phát sự kiện phải nhất quán
+### Writes and Event Emission Must Be Consistent
 
-Với action ghi dữ liệu, chẳng hạn `invoice.approve`, một flow nguy hiểm là:
-
-```text
-1. PDP trả PERMIT + nghĩa vụ audit.
-2. Server cập nhật invoice.state = approved và COMMIT.
-3. Ghi audit thất bại.
-4. Server trả lỗi nhưng trạng thái đã được duyệt và không có audit.
-```
-
-Nếu audit là điều kiện bắt buộc của quyết định, cần **giao dịch nhất quán** (ghi thay đổi và audit cùng transaction nếu khả thi), hoặc transactional outbox cho các tác vụ hậu xử lý theo hợp đồng rõ ràng. Khi không thể đảm bảo điều kiện trước commit, không coi action đã thành công.
-
-Tránh tự gửi email hay thực hiện thanh toán bên ngoài database trước khi transaction commit; khi rollback có thể không thu hồi được tác động phụ. Đồng thời thiết kế idempotency để retry không tạo hai lần thanh toán hoặc hai sự kiện duyệt.
-
-## 7. Cache Permit, retry và chế độ dự phòng: các bẫy đặc biệt
-
-### Cache quyết định cho phép có thể hết hiệu lực
-
-Giả sử lúc 09:00, Lan có quyền đọc R-17, PDP trả Permit và ứng dụng cache kết quả. Lúc 09:01, quản lý thu hồi quyền của Lan. Nếu đến 10:00 ứng dụng vẫn sử dụng Permit cũ, chính sách hiện tại không còn được tôn trọng.
-
-Không được mặc định rằng **Permit đã từng hợp lệ thì mãi hợp lệ**.
-
-Nếu phải cache quyết định, cần thiết kế và kiểm thử các ràng buộc:
-
-- Key gắn với **subject, action, resource, tenant** và các thuộc tính cần thiết.
-- Thời hạn hiệu lực (TTL) đáp ứng yêu cầu thu hồi quyền và rủi ro nghiệp vụ.
-- Cơ chế cập nhật/invalidating cache khi membership, ACL, policy hoặc phân loại dữ liệu đổi.
-- Phân biệt cache **quyết định** với cache **dữ liệu trả về**; không tái dùng payload quyền cao cho người quyền thấp.
-- Xử lý khi policy service unavailable: chỉ dùng bằng chứng cache nếu **chính sách cho phép rõ ràng**, còn hiệu lực và đủ bảo đảm. Nếu không chứng minh được các điều kiện đó, **không thực thi**.
-
-Dùng cache làm nguồn thay thế Permit vô thời hạn là một dạng fail-open. Cần xác định mức nhất quán của việc thu hồi quyền: tác vụ có rủi ro cao thường yêu cầu thông tin mới hoặc kiểm tra bổ sung.
-
-### Retry không được bỏ qua kiểm tra
-
-Thử gọi lại PDP có thể giúp xử lý lỗi mạng tạm thời, nhưng cần giới hạn số lần và tổng thời gian. Nếu hết thời hạn hoặc tiếp tục lỗi thì **dừng action**; không có nhánh “thử không được thì cho qua”.
-
-Đối với request ghi, retry có thể gây tác động trùng. Cần idempotency key, version hoặc điều kiện update nguyên tử phù hợp với action; không coi mỗi lần retry là một yêu cầu cấp quyền đã được chứng minh.
-
-### “Emergency mode” không phải lý do mặc định mở quyền
-
-Một số hệ thống có chế độ khẩn cấp (*break-glass*) cho ứng cứu sự cố hoặc công việc thiết yếu. Đây là **chính sách ngoại lệ riêng** với người được cấp, phạm vi, thời hạn, điều kiện, phê duyệt và audit nghiêm ngặt; không phải là `catch { return true }` khi PDP hỏng.
-
-Nếu mọi người đều có thể dùng quyền admin khi dịch vụ phân quyền ngừng hoạt động thì đó không còn là fail-safe.
-
-## 8. Fail-safe trong hệ thống nhiều tenant và nhiều service
-
-### Không được bỏ qua tenant isolation khi lỗi thuộc tính
-
-Ví dụ một API nhận `GET /tenants/A/reports/R-17`. Người gọi có token hợp lệ nhưng không đọc được membership do database lỗi. Không được mặc định họ là thành viên A chỉ vì URL chứa `A`; tenantId do client cung cấp **không phải bằng chứng cấp quyền**.
-
-Tương tự, khi không tải được owner hoặc ACL của R-17, không được suy ra `public=true` hay cho phép toàn tenant xem. Lỗi nạp dữ liệu là trạng thái **chưa có căn cứ cho phép**.
-
-### Delegation và background jobs
-
-Một job export chạy sau vài giờ có thể được khởi tạo lúc quyền còn hiệu lực. Khi worker thực thi, grant đã hết hạn hoặc subject bị thu hồi membership.
-
-Worker cần có chính sách rõ:
-
-1. Xác thực actor thực thi (service/worker).
-2. Xác minh delegated subject hoặc quyền dịch vụ độc lập, tùy mô hình.
-3. Kiểm tra phạm vi grant theo action, resource, tenant và thời hạn.
-4. Kiểm tra lại quyền hiện tại khi chính sách yêu cầu.
-5. Không dùng đặc quyền service account để vượt giới hạn khi thiếu token/grant.
-
-Nếu job không đọc được grant hoặc policy, nó nên ở trạng thái **chưa thực thi/failed/retryable** theo hợp đồng, không đánh dấu `completed`. Không đưa dữ liệu nhạy cảm vào queue, log hoặc file công khai trong lúc trạng thái ủy quyền chưa rõ.
-
-### Quyền thay đổi giữa lúc kiểm tra và commit
+For data-mutating actions like `invoice.approve`, a dangerous flow is:
 
 ```text
-T1: Policy cho Lan update D-10 khi Lan còn thuộc project P-1.
-T2: Admin thu hồi membership của Lan tại P-1.
-T3: Request T1 vẫn ghi update dựa trên quyết định cũ.
+1. PDP returns PERMIT + audit obligation.
+2. Server updates invoice.state = approved and COMMITs.
+3. Audit write fails.
+4. Server returns an error, yet the status is already approved without an audit record.
 ```
 
-Nếu yêu cầu bảo mật đòi hỏi quyền còn hiệu lực tại thời điểm ghi, cần cơ chế nhất quán: transaction, khóa hoặc version của ACL/membership, đánh giá lại trước commit, hoặc kiểm tra điều kiện ở câu lệnh cập nhật. Chỉ dùng phiên bản của D-10 không tự giải quyết thay đổi membership.
+If audit is a mandatory condition of the decision, use a **consistent transaction** (write the change and audit in the same transaction when feasible), or a transactional outbox for post-processing tasks under an explicit contract. When preconditions cannot be guaranteed before commit, never consider the action succeeded.
 
-Fail-safe cũng cần áp dụng cho các thay đổi đồng thời. Khi không thể bảo đảm tính hợp lệ, hãy xử lý conflict hoặc thử lại **sau khi đánh giá quyền lại**, thay vì ghi bằng quyền cũ.
+Avoid sending emails or executing payments outside the database before the transaction commits; on rollback, external side effects cannot be undone. Also design idempotency so retries do not produce duplicate payments or duplicate approval events.
 
-## 9. Xử lý lỗi thân thiện với người dùng mà vẫn an toàn
+## 7. Caching Permits, Retries, and Fallbacks: Special Traps
 
-Fail closed không đồng nghĩa giao diện phải luôn trả thông báo khó hiểu. API cần tách **thông tin cho client** khỏi **thông tin cho giám sát nội bộ**.
+### Cached Allow Decisions Can Expire
 
-| Tình huống | HTTP thường dùng | Thông báo người dùng | Ghi nhận nội bộ |
+Suppose at 09:00 Lan has read access to R-17; the PDP returns Permit and the app caches the result. At 09:01, a manager revokes Lan's permission. If at 10:00 the app still uses the stale Permit, current policy is no longer respected.
+
+Never assume that **a once-valid Permit remains valid forever**.
+
+If decisions must be cached, design and test these constraints:
+
+- Key bound to **subject, action, resource, tenant**, and required attributes.
+- Time-to-live (TTL) meeting revocation requirements and business risk.
+- Cache update/invalidation mechanism when membership, ACL, policy, or data classification changes.
+- Separate **decision** caching from **returned data** caching; never reuse a high-privilege payload for a lower-privilege user.
+- Handling when the policy service is unavailable: use cached evidence only if **explicitly allowed by policy**, still valid, and sufficiently assured. If those conditions cannot be proven, **do not execute**.
+
+Using a cache as an indefinite Permit substitute is a form of fail-open. Define the consistency level of permission revocation: high-risk actions usually demand fresh info or extra verification.
+
+### Retries Must Never Bypass Checks
+
+Retrying PDP calls can help with transient network glitches, but bound both attempt count and total duration. If time runs out or errors persist, **stop the action**; there is no "if retries fail, let it through" branch.
+
+For write requests, retries can cause duplicate effects. Use an idempotency key, version, or atomic conditional update suited to the action; never treat each retry as an already-proven grant.
+
+### "Emergency Mode" Is No Reason to Open Access by Default
+
+Some systems have an emergency mode (*break-glass*) for incident response or critical tasks. This is a **separate exception policy** with designated grantees, scope, time limit, conditions, approvals, and strict auditing; it is not `catch { return true }` when the PDP breaks.
+
+If anyone can use admin rights whenever the authorization service goes down, the system is no longer fail-safe.
+
+## 8. Fail-Safe in Multi-Tenant and Multi-Service Systems
+
+### Never Skip Tenant Isolation When Attributes Fail
+
+Suppose an API receives `GET /tenants/A/reports/R-17`. The caller has a valid token, but membership cannot be read due to a DB error. Never default them to being a member of A just because the URL contains `A`; a client-supplied `tenantId` **is not proof of permission**.
+
+Similarly, when failing to load R-17's owner or ACL, never infer `public=true` or allow the whole tenant to read. Attribute-loading errors mean **no basis to allow**.
+
+### Delegation and Background Jobs
+
+An export job running hours later may have been created while permissions were valid. When the worker runs, the grant may have expired or the subject's membership may have been revoked.
+
+Workers need a clear policy:
+
+1. Authenticate the executing actor (service/worker).
+2. Verify the delegated subject or independent service permissions, depending on the model.
+3. Check grant scope by action, resource, tenant, and expiration.
+4. Re-check current permissions when policy requires it.
+5. Never use service account privileges to bypass boundaries when tokens/grants are missing.
+
+If a job cannot read the grant or policy, it should enter **not-executed / failed / retryable** state per contract, never marked `completed`. Do not place sensitive data in queues, logs, or public files while authorization state is unknown.
+
+### Permissions Changing Between Check and Commit
+
+```text
+T1: Policy allows Lan to update D-10 while Lan belongs to project P-1.
+T2: Admin revokes Lan's membership in P-1.
+T3: Request T1 still writes the update based on the stale decision.
+```
+
+If security requires permissions to remain valid at write time, use a consistency mechanism: transactions, locks or ACL/membership versioning, re-evaluation before commit, or conditional predicates in the update statement. Using D-10's version alone does not solve membership changes.
+
+Fail-safe must also apply to concurrent changes. When validity cannot be guaranteed, handle the conflict or retry **after re-evaluating permissions**, instead of writing with stale authority.
+
+## 9. User-Friendly Yet Safe Error Handling
+
+Fail closed does not mean the UI must always display cryptic messages. APIs should separate **client-facing information** from **internal monitoring details**.
+
+| Situation | Common HTTP | User message | Internal log |
 | --- | --- | --- | --- |
-| Phiên không hợp lệ | `401` | Vui lòng đăng nhập lại | Authentication failure |
-| Thiếu quyền action | `403` | Bạn không có quyền thực hiện thao tác | `ACTION_NOT_GRANTED` |
-| Resource không có hoặc không được phép tiết lộ | `404` | Không tìm thấy tài nguyên | `NOT_FOUND_OR_HIDDEN` |
-| Policy không khớp rule cho phép | `403` | Không có quyền thực hiện | `NOT_APPLICABLE` |
-| PDP timeout | `503` | Dịch vụ tạm thời không khả dụng, hãy thử lại | `POLICY_TIMEOUT` |
-| Không tải được membership | `503` hoặc lỗi dịch vụ phù hợp | Không thể kiểm tra quyền lúc này | `MEMBERSHIP_LOOKUP_FAILED` |
-| Nghĩa vụ bảo mật không thể hoàn thành | `503` hoặc lỗi phù hợp | Không thể hoàn tất yêu cầu | `OBLIGATION_FAILED` |
-| Dữ liệu thay đổi trong khi thao tác | `409` khi phù hợp | Dữ liệu đã thay đổi, cần tải lại | `STALE_VERSION` |
+| Invalid session | `401` | Please sign in again | Authentication failure |
+| Lacks action permission | `403` | You do not have permission to perform this action | `ACTION_NOT_GRANTED` |
+| Resource absent or cannot be disclosed | `404` | Resource not found | `NOT_FOUND_OR_HIDDEN` |
+| Policy matches no allow rule | `403` | Not authorized to perform action | `NOT_APPLICABLE` |
+| PDP timeout | `503` | Service temporarily unavailable, please retry | `POLICY_TIMEOUT` |
+| Unable to load membership | `503` or suitable service error | Unable to verify permissions right now | `MEMBERSHIP_LOOKUP_FAILED` |
+| Security obligation cannot complete | `503` or suitable error | Unable to complete request | `OBLIGATION_FAILED` |
+| Data changed during operation | `409` when appropriate | Data changed, please reload | `STALE_VERSION` |
 
-Những mã này là **quy ước tham khảo**, tùy API có thể dùng mã khác. Ví dụ không phải mọi lỗi tải tài nguyên đều là `404`; lỗi truy cập database là lỗi vận hành. Điều chắc chắn là **phản hồi lỗi không được đi kèm dữ liệu hay tác động được bảo vệ**.
+These codes are **reference conventions**; APIs may use different codes. For example, not every resource-loading error is `404`; database access failures are operational errors. What is certain is that **error responses must never carry protected data or side effects**.
 
-Đối với resource nhạy cảm, không tiết lộ owner, tenant, tên file hoặc trạng thái nội bộ trong thông báo 403/404 nếu người gọi không có quyền biết. Audit và tracing cũng phải tránh ghi token, mật khẩu và nội dung tài liệu bí mật.
+For sensitive resources, do not disclose owner, tenant, filename, or internal state in 403/404 messages if the caller is not authorized to know them. Auditing and tracing must also avoid logging tokens, passwords, and confidential document contents.
 
-## 10. Kiểm thử fault injection để chứng minh không có lỗi thành Permit
+## 10. Fault Injection Testing to Prove Errors Never Become Permits
 
-Chỉ test các ca `ALLOW` và `DENY` thông thường chưa thể phát hiện fail-open. Cần chủ động tạo lỗi ở từng thành phần của đường phân quyền rồi kiểm tra **hành động không xảy ra**.
+Testing only normal `ALLOW` and `DENY` cases will not uncover fail-open bugs. Deliberately inject faults into every component of the authorization path and verify **the action does not occur**.
 
-| Ca kiểm thử | Lỗi được mô phỏng | Kỳ vọng |
+| Test case | Simulated fault | Expected |
 | --- | --- | --- |
-| 1 | PDP trả `PERMIT` hợp lệ, đúng tenant, đủ quyền | Cho phép action sau obligations |
-| 2 | PDP trả `DENY` | Không thực thi action |
-| 3 | PDP trả `NOT_APPLICABLE` | Không thực thi; không mặc định Permit |
-| 4 | PDP trả `INDETERMINATE` | Không thực thi; đánh dấu lỗi đánh giá |
-| 5 | PDP trả payload thiếu `effect` | Không thực thi; báo lỗi hợp đồng |
-| 6 | PDP trả chuỗi `"DENY"` cho code JS dùng truthy | Không thực thi |
-| 7 | Policy service timeout hoặc throw exception | Không thực thi; xử lý như lỗi dịch vụ |
-| 8 | Database membership timeout | Không giả định user thuộc tenant |
-| 9 | Không tải được owner/ACL của resource | Không suy ra quyền theo đối tượng |
-| 10 | Thiếu `classification` của tài liệu restricted | Không tự mặc định public |
-| 11 | Policy trả Permit kèm obligation mask không hỗ trợ | Không trả dữ liệu gốc |
-| 12 | Kho audit bắt buộc ngừng hoạt động | Không hoàn tất action được bảo vệ |
-| 13 | Cache Permit đã hết hạn | Không dùng để tiếp tục thao tác |
-| 14 | Quyền bị thu hồi khi job còn chờ | Không chạy job vượt phạm vi |
-| 15 | Người dùng đổi URL tenant A sang B | Không vượt ranh giới tenant |
-| 16 | Bulk export có một phần tử chưa kiểm tra quyền | Không xuất phần tử đó; theo hợp đồng xử lý lô |
-| 17 | Gọi policy bất đồng bộ không `await` | Test/lint phát hiện và endpoint không thực thi sớm |
-| 18 | Middleware authorization bị bỏ ở route mới | Route inventory/CI phát hiện hoặc handler không chạy |
-| 19 | Quyền đổi giữa evaluate và update | Không commit bằng quyền cũ trái chính sách |
-| 20 | Retry sau lỗi giữa transaction và response | Không phát lại tác động phụ nghiệp vụ quá số lần hợp lệ |
+| 1 | PDP returns valid `PERMIT`, right tenant, sufficient rights | Action allowed after obligations |
+| 2 | PDP returns `DENY` | Action not executed |
+| 3 | PDP returns `NOT_APPLICABLE` | Action not executed; no default Permit |
+| 4 | PDP returns `INDETERMINATE` | Action not executed; flagged as evaluation error |
+| 5 | PDP returns payload missing `effect` | Action not executed; contract error reported |
+| 6 | PDP returns string `"DENY"` to truthy JS code | Action not executed |
+| 7 | Policy service times out or throws exception | Action not executed; handled as service error |
+| 8 | Membership database times out | Do not assume user belongs to tenant |
+| 9 | Resource owner/ACL fails to load | Do not infer object-level permission |
+| 10 | Missing `classification` on restricted document | Do not default to public |
+| 11 | Policy returns Permit with unsupported mask obligation | Raw data not returned |
+| 12 | Mandatory audit store is down | Protected action not completed |
+| 13 | Cached Permit has expired | Not used to continue operation |
+| 14 | Permission revoked while job is queued | Job does not run out of scope |
+| 15 | User switches URL tenant A to B | Tenant boundary not crossed |
+| 16 | Bulk export contains one unchecked item | That item not exported; follows batch contract |
+| 17 | Async policy call without `await` | Tests/lint catch it and endpoint does not execute early |
+| 18 | Authorization middleware omitted on new route | Route inventory/CI catches it or handler does not run |
+| 19 | Permission changes between evaluate and update | Does not commit with stale rights against policy |
+| 20 | Retry after failure between transaction and response | Business side effects not replayed beyond valid count |
 
-Test cần gọi **endpoint thật** (REST, GraphQL, tải file, worker...) và quan sát cả **response, database, outbox, file xuất, event và log**. Một test “status không phải 200” là chưa đủ nếu server đã ghi thay đổi hoặc phát dữ liệu trước khi trả lỗi.
+Tests must call **real endpoints** (REST, GraphQL, file download, workers...) and inspect **responses, database, outbox, exported files, events, and logs**. A test checking only "status is not 200" is insufficient if the server mutated state or emitted data before returning the error.
 
-### Ví dụ test fault injection dạng pseudocode
+### Pseudocode Fault Injection Test Example
 
 ```ts
-test("PDP timeout không được tạo bản export", async () => {
+test("PDP timeout must not create export", async () => {
   policyClient.evaluate = async () => {
     throw new Error("PDP timeout");
   };
@@ -506,11 +506,11 @@ test("PDP timeout không được tạo bản export", async () => {
 });
 ```
 
-Đây là **pseudocode**, không dùng một test framework cụ thể. Giá trị của bài test nằm ở việc xác minh **không có tác động phụ**, thay vì chỉ kiểm tra nhánh code trả lỗi.
+This is **pseudocode**, not tied to a specific test framework. The value of the test lies in verifying **no side effects**, rather than just checking the error-return branch.
 
-### Theo dõi sự cố để khôi phục nhanh
+### Incident Tracking for Fast Recovery
 
-Audit và giám sát nên lưu metadata phù hợp:
+Auditing and monitoring should store appropriate metadata:
 
 ```json
 {
@@ -526,37 +526,37 @@ Audit và giám sát nên lưu metadata phù hợp:
 }
 ```
 
-Theo dõi tỷ lệ `INDETERMINATE`, `NOT_APPLICABLE` bất thường, số route thiếu mapping, lỗi obligation và thay đổi sau khi triển khai policy mới. Cảnh báo nên giúp phát hiện **vì sao hệ thống đã chặn** một hành động hợp pháp để xử lý nhanh, không khuyến khích bật cơ chế cho phép tạm thời.
+Monitor `INDETERMINATE` rates, anomalous `NOT_APPLICABLE` spikes, unmapped routes, obligation failures, and changes after new policy deployments. Alerts should surface **why the system blocked** a legitimate action for rapid resolution, rather than encouraging temporary allow-all toggles.
 
-## 11. Bài tập tình huống
+## 11. Case Study Exercise
 
-Một công ty có API `POST /tenants/:tenantId/payroll/:reportId/export`. Chính sách yêu cầu:
+A company has an API `POST /tenants/:tenantId/payroll/:reportId/export`. Policy requires:
 
-1. Chỉ người được cấp action `payroll.export` trong **đúng tenant** mới được xuất.
-2. Resource phải thuộc phạm vi báo cáo mà người dùng được giao.
-3. Báo cáo `restricted` phải có bước phê duyệt đặc biệt.
-4. Mọi bản export phải được audit trước khi cấp link tải.
-5. Quyết định chính sách từ PDP có thể gặp lỗi mạng hoặc trả `INDETERMINATE`.
+1. Only users granted `payroll.export` in the **right tenant** may export.
+2. Resource must belong to the report scope assigned to the user.
+3. `restricted` reports require a special approval step.
+4. Every export must be audited before issuing a download link.
+5. Policy decisions from the PDP may hit network errors or return `INDETERMINATE`.
 
-Nhân viên Minh là analyst tenant A, được đọc R-17 nhưng không có quyền export. Quản lý Mai được export R-17 sau khi hoàn tất phê duyệt. R-28 thuộc tenant B.
+Employee Minh is an analyst in tenant A, allowed to read R-17 but lacking export permission. Manager Mai is allowed to export R-17 after approval is completed. R-28 belongs to tenant B.
 
-Hãy xác định kết quả:
+Determine the outcome:
 
-| Tình huống | Kết quả an toàn |
+| Scenario | Safe outcome |
 | --- | --- |
-| Minh gọi export R-17 | **DENY**, vì thiếu `payroll.export` |
-| Mai export R-17, PDP trả Permit hợp lệ và audit thành công | **ALLOW**, nếu mọi điều kiện khác phù hợp |
-| Mai export R-17, PDP timeout | **Không thực thi**; trả lỗi vận hành phù hợp |
-| Mai export R-17, response policy không có field `effect` | **Không thực thi**; lỗi hợp đồng đánh giá |
-| Mai export R-17, audit bắt buộc bị lỗi | **Không cấp link tải** |
-| Mai gửi `tenantId=B` để export R-28 | **DENY** nếu không có quyền hợp lệ tại B |
-| Mai dùng kết quả cache Permit đã hết hạn | **Không thực thi** cho đến khi có căn cứ cấp phép hợp lệ |
-| Một worker thấy job của Mai nhưng không tải được grant lúc chạy | **Không xuất báo cáo** bằng quyền dịch vụ tự mở rộng |
+| Minh calls export on R-17 | **DENY**, because `payroll.export` is missing |
+| Mai exports R-17, PDP returns valid Permit and audit succeeds | **ALLOW**, if all other conditions hold |
+| Mai exports R-17, PDP times out | **Do not execute**; return appropriate operational error |
+| Mai exports R-17, policy response lacks `effect` field | **Do not execute**; evaluation contract error |
+| Mai exports R-17, mandatory audit fails | **Do not issue download link** |
+| Mai sends `tenantId=B` to export R-28 | **DENY** if lacking valid permission in B |
+| Mai hits an expired cached Permit | **Do not execute** until valid authorization grounds exist |
+| Worker picks up Mai's job but fails to load grant at run time | **Do not export report** using elevated service privileges |
 
-**Câu hỏi mở:** Vì sao không nên sửa lỗi timeout bằng `catch { return true }`, và vẫn có cách nào giữ trải nghiệm người dùng khi policy service tạm thời không khả dụng?
+**Open question:** Why shouldn't a timeout error be fixed with `catch { return true }`, and how can user experience still be preserved when the policy service is temporarily unavailable?
 
-**Gợi ý:** Cho phép khi timeout làm mất chính cơ chế kiểm soát quyền. Thay vì vậy, có thể báo lỗi rõ ràng, retry có giới hạn, lưu tác vụ ở trạng thái chờ **chưa thực thi**, sử dụng cơ chế sẵn sàng cao cho PDP, hoặc dùng cache **chỉ khi** chính sách có quy tắc về hiệu lực, thu hồi và phạm vi rõ ràng. Mọi giải pháp phải chứng minh rằng người dùng không nhận thêm quyền vì sự cố.
+**Hint:** Allowing on timeout destroys the access control mechanism itself. Instead, return clear errors, use bounded retries, keep tasks in a pending **not-yet-executed** state, use high-availability setups for the PDP, or use caches **only when** policy defines clear validity, revocation, and scope rules. Every solution must prove users gain no extra permissions from an outage.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Fail-safe trong authorization** nghĩa là **lỗi không trở thành Permit**. Bất kỳ khi nào chưa xác thực được chủ thể, chưa tải đủ thuộc tính policy, không có rule ALLOW, PDP lỗi, obligation chưa hoàn tất hoặc quyền không còn nhất quán, điểm thực thi phải **dừng hành động được bảo vệ**. Phân biệt `DENY` với `INDETERMINATE` để phản hồi và giám sát đúng, nhưng không cho cả hai đi qua PEP. Cần thiết kế fail-closed trên server cho mọi action, đối tượng, tenant và đường truy cập; kiểm thử cả tình huống lỗi, cache, retry, tác vụ nền và thay đổi đồng thời để ngăn các lỗ hổng vượt quyền.
+**Fail-safe in authorization** means **errors never become Permits**. Whenever the subject is unauthenticated, policy attributes are incomplete, no ALLOW rule applies, the PDP errors, obligations are unfulfilled, or permissions are no longer consistent, the enforcement point must **halt the protected action**. Separate `DENY` from `INDETERMINATE` for accurate responses and monitoring, while letting neither pass through the PEP. Design fail-closed server-side controls for every action, object, tenant, and access path; test error paths, caches, retries, background jobs, and concurrent changes to prevent privilege-escalation flaws.

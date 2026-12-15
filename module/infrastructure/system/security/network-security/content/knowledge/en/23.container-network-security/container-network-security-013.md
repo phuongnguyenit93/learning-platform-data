@@ -1,59 +1,59 @@
-# Bảo vệ network credential trong runtime container: danh tính, bí mật kết nối và vòng đời an toàn
+# Protecting Network Credentials in Container Runtime: Identity, Connection Secrets, and Secure Lifecycle
 
-## 1. Network credential trong runtime là gì và vì sao cần bảo vệ?
+## 1. What Are Runtime Network Credentials and Why Protect Them?
 
-Một ứng dụng chạy trong container không chỉ mở socket TCP/UDP. Nó thường phải **chứng minh danh tính** trước API, cơ sở dữ liệu, Kubernetes API server, cloud control plane hoặc một dịch vụ khác; đôi khi cũng phải **xác thực peer** trước khi trao đổi dữ liệu. Những vật liệu chứng thực đó được gọi chung trong bài là **network credentials**: các token, private keys, chứng chỉ, thông tin đăng nhập và shared secrets được dùng để **thiết lập kết nối hoặc xin quyền truy cập qua mạng**.
+An application running inside a container does far more than open TCP/UDP sockets. It must routinely **prove its identity** to APIs, databases, the Kubernetes API server, the cloud control plane, or peer services—and often **authenticate peers** before exchanging data. Those authentication materials are referred to throughout this lesson as **network credentials**: the tokens, private keys, certificates, login credentials, and shared secrets used to **establish network connections or obtain network access privileges**.
 
-Ví dụ, service **orders** trong Pod Kubernetes cần gọi **payments** qua mTLS, truy cập một database bằng credential ngắn hạn và đôi khi lấy cấu hình từ cloud secret manager. Nếu một container bị chiếm quyền thực thi hoặc bị cấu hình quá nhiều quyền, kẻ xâm nhập có thể tìm thấy credential ở **biến môi trường, volume, bộ nhớ process, file log, crash dump hoặc socket cục bộ**, rồi dùng credential đó truy cập một dịch vụ khác. Đến lúc này, rủi ro không còn nằm ở container ban đầu mà có thể lan sang **namespace, cluster, cloud account hoặc vùng dữ liệu Production**.
+For instance, the **`orders`** service in a Kubernetes Pod needs to call **`payments`** over mTLS, access a database using short-lived credentials, and fetch config from a cloud secret manager. If a container suffers code execution or holds excessive privileges, an attacker can harvest credentials from **environment variables, mounted volumes, process memory, log files, crash dumps, or local sockets**, then pivot to another service. At that point, the blast radius escapes the initial container and threatens **other namespaces, clusters, cloud accounts, or Production data**.
 
-Trong module **SECURITY_NETWORK_SECURITY**, bảo vệ credential là cầu nối giữa **network segmentation, firewall, VPN, IDS/IPS, TLS/mTLS, identity-based access control, phân tích lưu lượng và bảo mật mạng cloud**. Mã hóa đường truyền và NetworkPolicy rất quan trọng, nhưng **không thể thay cho quản lý danh tính và bí mật** nếu một token đã bị đánh cắp vẫn được hệ thống đích chấp nhận.
+Within the **SECURITY_NETWORK_SECURITY** module, credential protection bridges **network segmentation, firewalls, VPNs, IDS/IPS, TLS/mTLS, identity-based access control, traffic analysis, and cloud network security**. Transport encryption and NetworkPolicies matter greatly, yet **neither replaces identity and secret governance** if a stolen token remains valid at the target service.
 
-**Phạm vi bài:** tập trung vào **lúc workload đang chạy (runtime)**, bao gồm injection/consumption, file/socket/memory exposure, workload identity, quyền truy cập, luân chuyển/thu hồi, giám sát và ứng phó. Build-time secrets, image signing và registry credentials chỉ được nhắc khi ảnh hưởng tới runtime; chúng không phải trọng tâm.
+**Scope of this lesson:** focuses on **workload runtime**, covering injection and consumption, file/socket/memory exposure, workload identity, authorization, rotation/revocation, monitoring, and incident response. Build-time secrets, image signing, and registry credentials appear only where they affect runtime rather than serving as the primary focus.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **credential của workload**, **chứng chỉ public**, **private key**, **ServiceAccount token**, **OAuth access token**, **database secret** và **image pull credential**.
-2. Vẽ **đường đi của bí mật** từ identity provider/secret manager tới process, sidecar và network peer; xác định ranh giới tin cậy.
-3. Giải thích các rủi ro khi truyền credential bằng **environment variables, filesystem mounts, Kubernetes Secret, CSI driver, socket và log**.
-4. Sử dụng **workload identity và token ngắn hạn** với issuer/audience/subject/scopes, thay vì phát tán static cloud credentials.
-5. Phân tích **mTLS/SPIFFE/service mesh**, file private key, SDS/agent và tác động của sidecar khi bị compromise.
-6. Thiết kế **least privilege, NetworkPolicy/egress, RBAC/IAM, namespace isolation và runtime hardening** phối hợp.
-7. Lập **quy trình cấp phát, rotate, revoke, thu hồi và điều tra** credential theo từng nhóm.
-8. Đọc manifest và thực hành **kiểm tra offline bằng Python** trên dữ liệu cấu hình mô phỏng, không dùng secrets thật.
+1. Distinguish **workload credentials, public certificates, private keys, ServiceAccount tokens, OAuth access tokens, database secrets, and image pull credentials**.
+2. Trace **secret paths** from identity providers and secret managers to processes, sidecars, and network peers, mapping trust boundaries.
+3. Explain risks of passing credentials via **environment variables, filesystem mounts, Kubernetes Secrets, CSI drivers, sockets, and logs**.
+4. Apply **workload identity and short-lived tokens** bound by issuer, audience, subject, and scopes instead of scattering static cloud keys.
+5. Analyze **mTLS / SPIFFE / service meshes**, private key storage, SDS/agents, and the impact of sidecar or app compromise.
+6. Combine **least privilege, NetworkPolicy/egress, RBAC/IAM, namespace isolation, and runtime hardening**.
+7. Design **issuance, rotation, revocation, containment, and investigation** workflows per credential class.
+8. Inspect manifests and run **offline Python policy checks** over synthetic config data without touching real secrets.
 
-## 2. Phân loại các credential liên quan kết nối mạng
+## 2. Taxonomy of Network-Related Credentials
 
-| Vật liệu | Dùng ở đâu | Bản thân có bí mật? | Phạm vi rủi ro khi lộ |
+| Material | Where Used | Inherently Secret? | Exposure Impact |
 | --- | --- | --- | --- |
-| **Bearer access token** (OAuth/JWT hoặc opaque) | Gọi API, cloud API | **Có**; bên giữ token có thể dùng theo điều kiện token | Các API/resource được scope/audience cho phép |
-| **Kubernetes ServiceAccount token** | Kubernetes API, đôi khi làm assertion để xin cloud token | **Có** | Quyền RBAC của SA hoặc quyền liên kết federation |
-| **mTLS certificate (public)** | Xác định workload identity | Thường **không**, certificate được chia sẻ công khai | Lộ public certificate không tương đương lộ private key |
-| **mTLS private key** | Chứng minh danh tính trong handshake | **Có** | Mạo danh workload nếu trust policy vẫn chấp nhận |
-| **CA/root trust bundle** | Xác thực peer | Public CA certificate thường **không** | Bị **thay thế trái phép** có thể làm sai quyết định tin cậy |
-| **Cloud short-lived credentials** | Cloud storage, database/API services | **Có** | Tài nguyên cloud theo IAM session/role |
-| **Static API key / database password** | API/database/queue | **Có** | Quyền thường tồn tại lâu, khó thu hồi nếu chia sẻ |
-| **Registry pull credential** | Node/kubelet/container runtime kéo image | **Có** | Registry/repository theo quyền; thường không cần có trong app container |
-| **Webhook/HMAC signing secret** | Ký hoặc xác thực message | **Có** | Giả thông điệp hoặc xác nhận sai nguồn |
-| **Secret manager access identity** | Xin hoặc đọc các secrets khác | Có thể là assertion/token/key | Lộ quyền **truy cập nhiều secrets**, không chỉ một API |
-| **TLS session traffic secret** | Mã hóa một phiên TLS | **Có** | Traffic thuộc phiên tương ứng có thể bị lộ |
+| **Bearer access token** (OAuth/JWT or opaque) | API calls, cloud APIs | **Yes**; any holder can present it within token rules | Access to APIs/resources permitted by scope and audience |
+| **Kubernetes ServiceAccount token** | Kubernetes API; sometimes assertion for cloud STS | **Yes** | ServiceAccount RBAC permissions or federated cloud roles |
+| **mTLS certificate (public)** | Identifies workload identity | Usually **no**; certificates are exchanged publicly | Public cert disclosure is not equivalent to private key theft |
+| **mTLS private key** | Proves identity during TLS handshake | **Yes** | Workload impersonation while trust policy accepts it |
+| **CA / root trust bundle** | Authenticates peers | Public CA certs usually **no** | **Unauthorized tampering** corrupts trust decisions |
+| **Cloud short-lived credentials** | Cloud storage, databases, APIs | **Yes** | Cloud resources within IAM session/role grants |
+| **Static API key / DB password** | APIs, databases, queues | **Yes** | Long-lived privileges; hard to revoke if shared |
+| **Registry pull credential** | Node/kubelet/runtime pulling images | **Yes** | Registry/repo access; usually unneeded inside app containers |
+| **Webhook / HMAC signing secret** | Signs or verifies payloads | **Yes** | Message forgery or false origin validation |
+| **Secret manager access identity** | Retrieves or reads other secrets | Can be assertion/token/key | Exposes **access to many secrets**, not just one API |
+| **TLS session traffic secret** | Encrypts one TLS session | **Yes** | Decrypts traffic belonging to that session |
 
-### 2.1. Public identity khác authentication secret
+### 2.1. Public Identity Differs from Authentication Secrets
 
-**Certificate X.509 chứa public key, metadata và chữ ký số** thường được trao cho peer; việc ai đó xem certificate không cho phép tự ký hợp lệ thay cho workload. **Private key tương ứng** phải được bảo vệ. Một CA trust bundle cũng có thể được phân phối rộng cho workloads để xác thực peer, nhưng **quyền cập nhật trust bundle** lại đặc biệt nhạy cảm: thêm một CA sai có thể khiến workload tin server giả.
+**An X.509 certificate holds a public key, metadata, and signature** normally shared with peers; seeing a certificate never lets someone sign handshakes as that workload. The **corresponding private key** must stay secret. Likewise, a CA trust bundle can be distributed widely so workloads verify peers, yet **write permission over that trust bundle** is critical: injecting a rogue CA tricks workloads into trusting impersonated servers.
 
-**JWT không mặc định được mã hóa:** JWT dạng JWS thường là **base64url-encoded claims có chữ ký**, bất kỳ ai có token có thể đọc nhiều claims. Không đưa PII/secret trong payload rồi hy vọng mã hóa TLS đủ giải quyết nếu token bị xuất sang log. **Bearer token** phải được đối xử như mật khẩu trong phạm vi quyền của nó.
+**JWTs are not encrypted by default:** a JWS-format JWT carries **signed `base64url`-encoded claims**, meaning anyone holding the token can decode its claims. Never pack PII or secrets inside claims assuming TLS hides them if the token leaks to logs. Treat every **bearer token** like a password across its active scope.
 
-### 2.2. Pull secret không tự thuộc mọi container
+### 2.2. Pull Secrets Do Not Belong Inside Every App Container
 
-Trong Kubernetes, **imagePullSecrets** thường được **kubelet/container runtime** dùng để xác thực với registry khi kéo image. Chúng **không nhất thiết được mount vào application container**. Không tự đưa registry password vào Pod environment chỉ để image pull; tách quyền **pull image** khỏi quyền **ứng dụng gọi API**.
+In Kubernetes, **`imagePullSecrets`** are read by **kubelet and the container runtime** when pulling images. They are **not mounted into application containers**. Never place registry passwords in Pod environment variables just to pull images; separate **image pull authority** from **application runtime APIs**.
 
-### 2.3. Secret manager không làm biến mất trách nhiệm runtime
+### 2.3. Secret Managers Do Not Eliminate Runtime Responsibility
 
-Secret manager hoặc KMS có thể bảo vệ secrets **at rest**, audit việc đọc và cung cấp cơ chế rotation. Nhưng khi ứng dụng cần sử dụng secret, nó có thể hiện diện **trong memory, file, socket hoặc network response**. Nếu process có quyền sử dụng credential và bị chiếm quyền toàn phần, attacker có thể **sử dụng credential hoặc thực hiện hành động với identity ấy**, dù private key không export được. Mục tiêu thực tế là **giảm thời gian tồn tại, quyền và phạm vi ảnh hưởng**, không hứa bí mật tuyệt đối trước compromise cùng process.
+A secret manager or KMS protects secrets **at rest**, audits reads, and automates rotation. Yet once an application uses a secret, it may exist **in memory, files, sockets, or network calls**. If an attacker compromises the process holding that credential, they can **use the credential or act under that identity** even when raw private keys are non-exportable. The practical objective is **minimizing lifetime, privilege scope, and blast radius**, rather than promising absolute secrecy against in-process compromise.
 
-## 3. Mô hình đe dọa: credential đi qua những ranh giới nào?
+## 3. Threat Model: Which Boundaries Do Credentials Cross?
 
 ~~~mermaid
 flowchart LR
@@ -62,107 +62,107 @@ flowchart LR
     P -->|"TLS/mTLS, Authorization"| S["Remote API / database"]
     P --> M["Local sidecar / service mesh proxy"]
     M -->|"mTLS + workload identity"| T["Remote service mesh proxy"]
-    R["Cloud audit, K8s audit, eBPF/CNI / app logs"] -. "Quan sát có giới hạn" .-> P
+    R["Cloud audit, K8s audit, eBPF/CNI / app logs"] -. "Bounded observation" .-> P
     R -. "Identity + policy events" .-> I
 ~~~
 
-Các điểm tấn công/nhầm cấu hình điển hình:
+Typical attack and misconfiguration surfaces:
 
-- **Source:** secrets hardcode trong image, Git, CI output, Helm values hoặc ConfigMap.
-- **Delivery:** agent/CSI driver bị cấp quyền quá rộng, shared secret store, hostPath nhạy cảm.
-- **Process:** RCE, file đọc được bởi user/process khác, debug endpoint, memory dump, accidental logging.
-- **Node boundary:** privileged Pod, hostPID/hostNetwork/hostPath, Docker/container runtime socket, node compromise.
-- **Network:** plaintext hop, giả mạo peer, SSRF tới cloud metadata/secret services, egress không kiểm soát.
-- **Identity plane:** ServiceAccount rộng quyền, federation trust condition sai, token audience không đúng.
-- **Lifecycle:** token quá lâu, không rotate, certificate cũ còn hợp lệ, chưa revoke khi Pod/workload bị xóa.
-- **Response:** log phân tích chứa raw token; incident team chia sẻ file secret trong ticket.
+- **Source:** hardcoded secrets in images, Git, CI logs, Helm values, or ConfigMaps.
+- **Delivery:** over-privileged agents/CSI drivers, shared secret stores, risky `hostPath` mounts.
+- **Process:** RCE, world-readable files, debug endpoints, memory dumps, accidental logging.
+- **Node boundary:** privileged Pods, `hostPID`/`hostNetwork`/`hostPath`, Docker/runtime sockets, node compromise.
+- **Network:** plaintext hops, peer spoofing, SSRF to cloud metadata/secret services, unrestricted egress.
+- **Identity plane:** over-scoped ServiceAccounts, loose federation trust bindings, overly broad token audiences.
+- **Lifecycle:** long-lived tokens, unrotated secrets, lingering old certs, unrevoked tokens after Pod deletion.
+- **Response:** diagnostic logs containing raw tokens; IR teams pasting secret files into shared tickets.
 
-### 3.1. Tách các chủ thể
+### 3.1. Separating Principals
 
-| Chủ thể | Quyền/thông tin thường có | Không được mặc nhiên tin |
+| Principal | Typical Access / Data Held | Never Assume Blindly |
 | --- | --- | --- |
-| Application process | Credentials được cấp cho chức năng của chính nó | Không tự được quyền toàn namespace/cluster |
-| Sidecar/mesh proxy | Workload identity và khả năng xử lý lưu lượng giữa services | Không mặc nhiên hoàn toàn độc lập trust boundary với cùng Pod |
-| Node/kubelet/container runtime | Chạy workloads, thao tác volumes và network | Node compromise có thể ảnh hưởng nhiều Pods trên node |
-| Kubernetes API | ServiceAccounts, RBAC, Secret objects, Pod specs | Cần kiểm soát người có quyền tạo/patch Pod và đọc Secret |
-| Cloud STS/identity broker | Đổi workload assertion thành cloud temporary credential | Cần trust binding theo issuer, audience, subject và identity |
-| Remote API/database | Kiểm tra token/cert và application authorization | Không chỉ dựa vào source IP của Pod |
-| SOC/observability | Log/metrics/flow info để giám sát | Không mặc nhiên được xem raw credential |
+| Application process | Credentials scoped to its own function | Automatically trusted across namespace/cluster |
+| Sidecar / mesh proxy | Workload identity and inter-service routing | Completely isolated from sibling app containers in same Pod |
+| Node / kubelet / runtime | Runs workloads, manages volumes and networking | Node compromise can expose all Pods on that node |
+| Kubernetes API | ServiceAccounts, RBAC, Secrets, Pod specs | Must lock down who can create/patch Pods and read Secrets |
+| Cloud STS / identity broker | Exchanges workload assertions for temporary cloud creds | Needs strict trust on issuer, audience, subject, and identity |
+| Remote API / database | Verifies tokens/certs and enforces app authZ | Never authenticate solely by Pod source IP |
+| SOC / observability | Logs, metrics, flow metadata for monitoring | Never entitled to view raw credentials by default |
 
-### 3.2. Mục tiêu bảo mật theo STRIDE
+### 3.2. Security Objectives Under STRIDE
 
-| Nhóm | Ví dụ với network credential | Phòng vệ |
+| Category | Network Credential Example | Mitigation |
 | --- | --- | --- |
-| **Spoofing** | Token bị đánh cắp dùng mạo danh workload | Token audience/scope/time hạn hẹp, mTLS và peer validation |
-| **Tampering** | Kẻ tấn công thay trust bundle hoặc mount path | Read-only mounts, policy/attestation, file provenance |
-| **Repudiation** | Không biết workload nào dùng credential sai | Audit issuance/use và identity correlation không log raw secret |
-| **Information disclosure** | Bearer token rơi vào env dump, log, artifact | Secret handling, redaction, least privilege, retention |
-| **Denial of service** | Rotation lỗi khiến mọi mTLS connection fail | Graceful overlap/rollout, health metrics, rollback có kiểm soát |
-| **Elevation of privilege** | App Pod đọc cluster-wide Secrets hoặc cloud admin | RBAC/IAM tách theo workload, hạn chế projected token |
+| **Spoofing** | Stolen token impersonates a workload | Tight audience/scope/TTL, mTLS, and peer validation |
+| **Tampering** | Attacker alters trust bundle or mount path | Read-only mounts, policy/attestation, file integrity |
+| **Repudiation** | Unclear which workload misused a credential | Audit issuance/usage and correlate identities without raw secrets |
+| **Information disclosure** | Bearer token leaks in env dumps, logs, artifacts | Secret handling, redaction, least privilege, retention |
+| **Denial of service** | Broken rotation breaks all mTLS connections | Graceful overlap/rollout, health metrics, controlled rollback |
+| **Elevation of privilege** | App Pod reads cluster-wide Secrets or cloud admin | Per-workload RBAC/IAM, scoped projected tokens |
 
-**Quan trọng:** Network segmentation và firewall hạn chế **nơi có thể kết nối**, nhưng nếu một workload được phép gọi API nhạy cảm bằng credential có quyền rộng, attacker chiếm workload ấy có thể **lạm dụng chính đường được phép**. Phải kết hợp **network-level allowlist với identity-aware authorization**.
+**Crucial point:** network segmentation and firewalls restrict **where connections can open**, yet if a workload holds an over-privileged credential for an allowed API, compromising that workload lets attackers **abuse the permitted path**. Always pair **network allowlists with identity-aware authorization**.
 
-## 4. Quy tắc cốt lõi: credential tối thiểu, ngắn hạn, ràng buộc đúng nơi dùng
+## 4. Core Rule: Minimal, Short-Lived Credentials Bound to Exact Context
 
-Một credential tốt cần được thiết kế theo năm câu hỏi:
+Design every credential around five questions:
 
-1. **Ai?** Workload identity/subject là gì, được chứng minh bằng cách nào?
-2. **Dùng ở đâu?** Audience, service, tenant, namespace, environment nào được phép chấp nhận?
-3. **Được làm gì?** IAM role, Kubernetes RBAC, API scopes, database grants cụ thể ra sao?
-4. **Dùng bao lâu?** Expiry, TTL, rotation window và cơ chế làm mới thế nào?
-5. **Bị lấy mất sẽ ra sao?** Có thể revoke/chặn ở verifier không, và phát hiện misuse bằng logs nào?
+1. **Who?** What is the workload identity/subject, and how is it attested?
+2. **Where?** Which audience, service, tenant, namespace, and environment may accept it?
+3. **What?** Which exact IAM roles, Kubernetes RBAC verbs, API scopes, or DB grants apply?
+4. **How long?** What are its expiry, TTL, rotation overlap, and refresh flow?
+5. **What if stolen?** How do verifiers revoke/block it, and which logs detect misuse?
 
-| Thiết kế | Rủi ro | Khuyến nghị |
+| Design Choice | Risk | Recommendation |
 | --- | --- | --- |
-| Một API key Production dùng chung toàn bộ microservices | Khó biết ai dùng và thu hồi không gián đoạn | Tách identity/token theo workload, service và environment |
-| Static cloud access key ghi trong image/env | Dễ tồn tại lâu, lộ qua artifacts và debugging | Dùng workload identity + temporary credentials |
-| Token audience chung cho mọi dịch vụ | Token dùng sai service vẫn được nhận | Ràng buộc issuer/audience/subject và resource policy |
-| Token có cluster-admin hoặc cloud owner role | Chiếm một container dẫn tới toàn hệ thống | Least-privilege RBAC/IAM và policy checks |
-| Certificate mTLS dùng chung cho nhiều Pods lâu dài | Khó attribution, blast radius lớn | Danh tính riêng theo workload và short-lived certificates |
-| Không có kế hoạch refresh/revoke | Outage khi hết hạn hoặc lạm dụng kéo dài | Thiết kế trước lifecycle, observability và response |
+| One shared Production API key across microservices | Hard attribution and outage-prone revocation | Distinct identities/tokens per workload, service, and env |
+| Static cloud keys in images or env vars | Long persistence; leaks via artifacts and debugging | Use workload identity + temporary credentials |
+| Shared wildcard token audience across services | Tokens accepted by wrong services | Bind issuer, audience, subject, and resource policies |
+| `cluster-admin` or cloud owner role on app token | Single container compromise owns the platform | Least-privilege RBAC/IAM and policy guardrails |
+| Shared long-lived mTLS cert across many Pods | Poor attribution and huge blast radius | Per-workload identities and short-lived certificates |
+| Missing refresh / revocation plan | Expiry outages or prolonged abuse post-leak | Engineer full lifecycle, monitoring, and response upfront |
 
-### 4.1. TTL ngắn giúp gì và không giúp gì?
+### 4.1. What Short TTLs Help With—and What They Cannot Fix
 
-**TTL ngắn** giảm khoảng thời gian mà **một bản sao credential** còn hiệu lực, nếu verifier áp expiry đúng. Tuy nhiên attacker giữ quyền trong process **có thể xin token mới** hoặc sử dụng identity liên tục. Vì vậy cần ngăn **refresh path bị lạm dụng**, revoke quyền ở nơi cấp/kiểm tra, cô lập workload và xác minh nguyên nhân xâm nhập.
+**Short TTLs** shrink the window during which **one leaked copy** remains usable, provided verifiers strictly check expiry. However, an attacker controlling the live process **can request fresh tokens** or keep acting under that identity. Stop abuse by locking down **refresh paths**, revoking authority at issuers/verifiers, isolating the workload, and fixing root-cause compromise.
 
-### 4.2. Không biến expiry thành giả định revocation
+### 4.2. Do Not Confuse Expiry with Immediate Revocation
 
-Hết hạn token khác với **thu hồi ngay**. JWT có chữ ký có thể còn được verifier chấp nhận **tới khi hết hạn** nếu hệ thống không có cơ chế denylist/introspection/trust revocation tương ứng. Certificate ngắn hạn thường giảm rủi ro nhưng **CRL/OCSP, trust bundle và phân phối policy** cũng có semantics riêng. Không hứa “rotate là token cũ mất tác dụng lập tức”.
+Token expiration differs from **instant revocation**. Signed JWTs stay valid **until expiry** unless verifiers enforce denylists, token introspection, or trust revocation. Short-lived certificates shrink exposure, yet **CRL/OCSP, trust bundles, and policy propagation** carry their own timing caveats. Never promise "rotating revokes every old token instantaneously."
 
-## 5. Kubernetes Secret: cách đưa vào runtime và giới hạn
+## 5. Kubernetes Secrets: Runtime Delivery and Limits
 
-Kubernetes **Secret** lưu cấu hình nhạy cảm ở dạng Kubernetes API object, có thể được tiêu thụ bởi Pod qua **environment variables** hoặc **volume-mounted files**. Khả năng bảo vệ tùy **RBAC, node, etcd encryption at rest, audit, admission policy và cách ứng dụng dùng**.
+A Kubernetes **`Secret`** stores sensitive configuration in the API, consumed by Pods as **environment variables** or **volume-mounted files**. Protection depends on **RBAC, node security, etcd encryption at rest, audit logging, admission controls, and app handling**.
 
-### 5.1. Base64 không phải mã hóa
+### 5.1. Base64 Is Not Encryption
 
-Trong nhiều manifest Secret, trường data chứa **base64-encoded values**. Đây là **mã hóa biểu diễn**, không bảo mật khỏi người đọc được YAML hoặc object. Muốn bảo vệ bí mật khi lưu trong Kubernetes backend cần cấu hình **encryption at rest** của API server/etcd theo nền tảng, kết hợp **KMS, IAM, RBAC và backup controls**. Điều đó không tự bảo vệ file/memory sau khi Secret được cấp cho Pod.
+Secret manifests store `data` fields as **`base64`-encoded values**. Base64 is **encoding**, offering zero secrecy against anyone reading the YAML or API object. Protecting stored Secrets requires **API server / etcd encryption at rest**, integrated with **KMS, IAM, RBAC, and backup protections**—and even that never guards plaintext files or RAM once mounted into a Pod.
 
-### 5.2. Environment variables và mounted files
+### 5.2. Environment Variables vs. Mounted Files
 
-| Cách phân phối | Ưu điểm | Điểm cần bảo vệ |
+| Delivery Mechanism | Pros | Controls Required |
 | --- | --- | --- |
-| **Environment variable từ Secret** | Nhiều ứng dụng dễ dùng | Có thể lộ qua crash/debug/process inspection; thường **không tự cập nhật** trong process khi Secret thay |
-| **Secret mounted volume** | Có thể tách file, giới hạn mount path và read-only | Quyền đọc file, update behavior, path traversal, Pod/container access |
-| **CSI/external secret provider mount** | Có thể tích hợp external secret manager và rotation | Phụ thuộc driver/provider sync/permissions, node plugin/agent, lifecycle |
-| **Agent/socket-based delivery** | Có thể xin credentials theo identity trong runtime | Bảo mật Unix socket, API auth, buffer/memory, agent compromise |
-| **Workload identity + on-demand token** | Giảm static secret | Trust configuration, audience, refresh path và cloud IAM scope |
+| **Env var from Secret** | Simple for legacy apps | Exposed in crash/debug dumps and process inspection; **does not auto-update** in running processes on Secret edits |
+| **Secret mounted volume** | File separation, scoped paths, read-only mounts | File permissions, update latency, path handling, sibling container access |
+| **CSI / external secret mount** | Integrates external secret managers and rotation | Node driver/agent privileges, sync behavior, provider availability |
+| **Agent / socket delivery** | Fetches identity-bound credentials dynamically | Unix socket ACLs, API auth, memory handling, agent hardening |
+| **Workload identity + on-demand token** | Eliminates static secrets | Federation trust config, audiences, refresh paths, cloud IAM scoping |
 
-**Secret volume trên Linux Kubernetes thường dùng filesystem được quản lý dưới node (có thể memory-backed theo loại volume)**, nhưng chi tiết lưu trữ/phân phối khác nhau theo driver và OS. Không giả định mọi Secret mount không bao giờ chạm disk hoặc không thể đọc bởi node administrator.
+**Linux Kubernetes Secret volumes generally use node-managed filesystems (often memory-backed `tmpfs` by volume driver)**, yet exact storage behavior varies by CSI driver and OS. Never assume a mounted Secret cannot touch disk or be read by node-level root administrators.
 
-### 5.3. Secret volume update không đồng nghĩa ứng dụng đã rotate
+### 5.3. Secret Volume Updates Do Not Equal App Rotation
 
-Kubernetes có thể cập nhật dữ liệu Secret mounted volume theo cơ chế propagation của kubelet và cache; update **không tức thời**, và **mount qua subPath** không nhận cập nhật tự động tương tự volume thông thường. Ứng dụng có thể **giữ file descriptor, buffer hoặc TLS client context cũ** và không reload. Vì vậy cần cả:
+Kubernetes propagates Secret volume updates via kubelet sync intervals and caches; updates are **not instantaneous**, and **`subPath` mounts do not auto-update** like standard Secret volumes. Moreover, apps often **hold open file descriptors or stale TLS client contexts** without reloading. Effective rotation requires:
 
-1. Cơ chế cập nhật secret/certificate ở **storage/mount**.
-2. Cơ chế **reload và reconnect/rehandshake** ở ứng dụng hoặc sidecar.
-3. Giám sát **expiry, reload failures, stale credential usage**.
-4. Kế hoạch rollback/overlap khi certificate/key mới chưa được mọi peers tin cậy.
+1. Updating credentials at **storage/mounts**.
+2. **Reloading and reconnecting/rehandshaking** inside the app or sidecar.
+3. Alerting on **upcoming expiry, reload failures, and stale credential usage**.
+4. Staged overlap/rollback plans whenever peers haven't yet adopted new trust material.
 
-## 6. ServiceAccount token: đừng để credential cluster tự xuất hiện không cần thiết
+## 6. ServiceAccount Tokens: Stop Auto-Mounting Unneeded Cluster Keys
 
-Mỗi Pod gắn với một **Kubernetes ServiceAccount**. Tùy Pod/SA settings và cơ chế platform, token có thể được tự động mount để workload gọi **Kubernetes API**. Nếu một ứng dụng chỉ nhận HTTP requests và **không cần Kubernetes API**, việc có token API trong filesystem tăng rủi ro bị lạm dụng khi container bị xâm nhập.
+Every Pod binds to a **Kubernetes ServiceAccount**. Depending on Pod/SA config, kubelet mounts an API token so workloads can call the **Kubernetes API**. If an app merely serves HTTP traffic and **never touches the Kubernetes API**, mounting an API token hands attackers an unnecessary pivot token upon container compromise.
 
-### 6.1. Tắt automount ở Pod không cần Kubernetes API
+### 6.1. Disable Auto-Mounting on Pods That Need No Kubernetes API
 
 ~~~yaml
 apiVersion: v1
@@ -187,11 +187,11 @@ spec:
         - containerPort: 8080
 ~~~
 
-**Ví dụ manifest chỉ minh họa tính năng, không phải cấu hình production hoàn chỉnh.** Tắt automount ở Pod có thể ngăn token tự xuất hiện ở path mặc định, nhưng **không thu hồi các credential khác** do ứng dụng tự lấy hoặc các projected volumes được khai báo tường minh. Một số thư viện/mesh agents/cloud integrations **cần token** để hoạt động; cần inventory chức năng trước khi tắt.
+**This YAML illustrates only the setting, not a full production spec.** Setting `automountServiceAccountToken: false` blocks the default mount path, yet **does not remove explicit projected token volumes** or tokens fetched directly by apps. Verify first whether SDKs, mesh agents, or cloud tools legitimately rely on tokens before disabling.
 
-### 6.2. Projected ServiceAccount token có ràng buộc audience và hạn dùng
+### 6.2. Projected ServiceAccount Tokens Scoped by Audience and Expiry
 
-Kubernetes hỗ trợ **projected serviceAccountToken volume**: workload có thể xin token với **audience** và **expirationSeconds** phù hợp, thường do kubelet quản lý refresh/rotation. Token vẫn là **bearer credential**. Ví dụ mô tả ý tưởng cho một ứng dụng gọi identity broker riêng:
+Kubernetes supports **`serviceAccountToken` projected volumes**, issuing tokens scoped to an explicit **`audience`** and **`expirationSeconds`**, refreshed automatically by kubelet. Even then, tokens remain **bearer credentials**. Conceptual example for calling an internal identity broker:
 
 ~~~yaml
 apiVersion: v1
@@ -225,68 +225,68 @@ spec:
               expirationSeconds: 3600
 ~~~
 
-**Lưu ý bắt buộc:** Đây là **mẫu khái niệm, không cam kết chạy nguyên vẹn trên mọi cluster**; hỗ trợ/giới hạn expiration, volume ownership, group/mode, token refresh và đường dẫn khác nhau theo phiên bản/nền tảng. Trước production phải **xác minh Pod thực sự đọc được file bằng identity dự kiến**, **broker kiểm tra đúng issuer/audience/subject/expiry** và ứng dụng **reread token sau rotation**. Không chuyển token này thành token được chấp nhận bởi mọi API chỉ vì nó có chữ ký.
+**Mandatory caveats:** this is a **conceptual pattern, not guaranteed portable untouched across every cluster**—supported minimum expirations, volume ownership, `fsGroup`/`defaultMode`, refresh timing, and paths vary by Kubernetes version and platform. Before production, **verify the container reads the file cleanly as UID 10001**, **the broker validates issuer, audience, subject, and expiry**, and the app **re-reads refreshed tokens**. Never configure external APIs to accept Kubernetes tokens generically simply because they are signed.
 
-### 6.3. TokenRequest / bound token thay cho token tĩnh tồn tại dài
+### 6.3. TokenRequest / Bound Tokens Over Legacy Static Tokens
 
-Trong các phiên bản Kubernetes hiện đại, token ServiceAccount được **project với thời hạn và binding phù hợp** thay vì dựa vào token Secret tự sinh tồn tại mãi theo mô hình cũ. Vẫn có trường hợp người quản trị **tạo long-lived token hoặc công cụ legacy**; cần inventory/loại bỏ theo hướng dẫn phiên bản. Việc xóa Pod hay ServiceAccount có thể ảnh hưởng tính hợp lệ của bound tokens theo semantics token validation, nhưng không cho phép suy tất cả **external token exchanges** đã bị thu hồi đồng thời.
+Modern Kubernetes issues **time-bound, object-bound ServiceAccount tokens** via TokenRequest/projected volumes instead of auto-creating permanent Secret tokens. Legacy long-lived Secret tokens may still lurk in older namespaces or scripts—inventory and phase them out per version guidance. Deleting a Pod or ServiceAccount invalidates bound tokens for Kubernetes API verification, yet **does not automatically revoke downstream cloud STS sessions already exchanged**.
 
-### 6.4. RBAC là giới hạn quyền thật của token
+### 6.4. RBAC Governs What a Token Can Really Do
 
-Một token chỉ hữu ích theo **quyền được API server cho phép**. Không cấp quyền **get/list/watch Secrets trên toàn namespace/cluster** cho workload chỉ cần xem một ConfigMap. Không gán **cluster-admin** hoặc bind Role quá rộng chỉ để khắc phục lỗi kết nối SDK.
+A token is only as safe as its **API permissions**. Never grant namespace- or cluster-wide **`get/list/watch Secrets`** to a workload needing one ConfigMap, nor bind `cluster-admin` to silence SDK errors.
 
-Kiểm tra đường quyền của người dùng có thể **create Pods, update Deployments, exec vào Pods hoặc mount Secrets**: quyền thao tác workload đôi khi tạo đường đọc bí mật gián tiếp ngay cả khi tài khoản **không được quyền get Secret**. Cần review **RBAC verbs, admission control và PodSecurity** cùng nhau.
+Audit anyone permitted to **create Pods, patch Deployments, `exec` into Pods, or mount Secrets**: Pod-creation rights often unlock indirect Secret reading even when **`get secrets` is denied**. Review **RBAC verbs, admission controls, and Pod Security Standards** together.
 
-## 7. Workload identity và cloud federation: tránh phát static cloud keys vào Pod
+## 7. Workload Identity and Cloud Federation: Keep Static Cloud Keys Out of Pods
 
-Một mẫu thiết kế tốt là workload được chứng thực bằng **danh tính ngắn hạn của nền tảng container**, sau đó xin **temporary cloud credentials** qua cơ chế federation, thay vì đưa access key dài hạn vào environment hoặc image.
+Strong architectures authenticate workloads with **short-lived platform assertions** exchanged via federation for **temporary cloud credentials**, avoiding long-lived access keys inside images or env vars.
 
 ~~~mermaid
 sequenceDiagram
-    participant W as Workload trong Pod
+    participant W as Workload in Pod
     participant K as Kubernetes / Token issuer
     participant I as Cloud identity service / STS
     participant C as Cloud API
     K-->>W: Bound workload token / assertion
-    W->>I: Xin temporary token, kèm assertion hợp lệ
-    I->>I: Kiểm tra issuer, audience, subject, trust binding, policy
-    I-->>W: Temporary credential có scope và expiry
+    W->>I: Request temporary token with valid assertion
+    I->>I: Verify issuer, audience, subject, trust binding, policy
+    I-->>W: Scoped temporary credential with expiry
     W->>C: TLS + short-lived credential
-    C->>C: IAM/resource authorization
+    C->>C: IAM / resource authorization
     C-->>W: Response
 ~~~
 
-### 7.1. Mỗi tầng có một điều kiện tin cậy riêng
+### 7.1. Each Layer Enforces Its Own Trust Check
 
-| Tầng | Kiểm tra cần thiết | Lỗi thường gặp |
+| Layer | Required Verification | Common Mistake |
 | --- | --- | --- |
-| Kubernetes issuer | ServiceAccount/Pod identity và token hợp lệ | Mọi Pod dùng chung ServiceAccount |
-| Federation trust | Issuer/OIDC, **audience, subject**, binding claims | Trust bất kỳ service account trong cluster |
-| Cloud STS | Assertion, chính sách role và thời hạn credential | Cấp broad cloud admin thay cho tài nguyên cụ thể |
-| Cloud resource | IAM, resource policy, network path | Tin token hợp lệ là được đọc tất cả buckets/databases |
-| Application runtime | Refresh trước expiry, không log token | Cache token cũ hoặc sao chép ra disk/log |
+| Kubernetes issuer | Valid ServiceAccount/Pod identity and token | Sharing one ServiceAccount across all Pods |
+| Federation trust | OIDC issuer, **audience, subject**, claim bindings | Trusting any ServiceAccount in the cluster |
+| Cloud STS | Valid assertion, role policy, session lifetime | Granting broad cloud admin instead of targeted resources |
+| Cloud resource | IAM, resource policies, network path | Assuming valid tokens authorize all buckets/databases |
+| Application runtime | Refresh before expiry; scrub tokens from logs | Caching stale tokens or writing them to disk/logs |
 
-**Token có audience dành cho Kubernetes API không đương nhiên phù hợp để xin cloud credential.** Federation cần cấu hình **audience/trust policy đúng** và ràng buộc đúng workload subject. Sai audience có thể làm ứng dụng lỗi; mở rộng audience không cần thiết lại tăng phạm vi có thể lạm dụng.
+**A token with the Kubernetes API audience is not automatically safe for cloud federation.** Configure dedicated **audiences and tight subject trust bindings** (e.g., exact cluster/namespace/ServiceAccount). Wrong audiences break apps; overly broad trust policies allow privilege escalation.
 
-### 7.2. Triển khai trên các cloud phổ biến
+### 7.2. Cloud Provider Implementations Vary
 
-Tên cơ chế và cấu hình phụ thuộc phiên bản và nền tảng, ví dụ:
+Exact names and annotations depend on cloud platforms and versions:
 
-- **AWS:** identity dành cho workloads chạy trên EKS có thể dùng cơ chế **IAM Roles for Service Accounts (IRSA)** hoặc cơ chế identity cho Pod khác do nền tảng hỗ trợ. Phải kiểm tra policy trust, mapping ServiceAccount↔role, token audience và IAM/resource policy.
-- **Azure:** **Microsoft Entra Workload ID** hoặc cơ chế workload identity federation được hỗ trợ sử dụng issuer/subject/federated credential và managed identity/app identity theo thiết kế. Kiểm tra namespace/service account binding cùng quyền RBAC/cloud resource.
-- **Google Cloud:** **Workload Identity Federation for GKE** hoặc cơ chế liên kết workloads với IAM principal/service account theo cấu hình; cần kiểm tra pool/provider mapping, KSA identity và IAM roles.
+- **AWS:** EKS workloads commonly use **IAM Roles for Service Accounts (IRSA)** or EKS Pod Identity per platform version—verify trust policies, SA-to-role bindings, audiences, and resource policies.
+- **Azure:** **Microsoft Entra Workload ID** binds federated issuer/subject claims to managed identities or app registrations—verify namespace/SA claims and RBAC/resource roles.
+- **Google Cloud:** **Workload Identity Federation for GKE** maps Kubernetes ServiceAccounts to IAM principals/roles—verify pool/provider mappings, KSA bindings, and IAM policies.
 
-**Không chuyển nguyên YAML/annotation của một provider sang provider khác.** Trong cùng cloud, các mẫu triển khai có thể thay đổi theo service tier, region, identity plugin và phiên bản SDK. Bài này trình bày **security invariants**, không khẳng định một API cụ thể hiện có cùng flags trên mọi nền tảng.
+**Never copy YAML/annotations verbatim across cloud providers.** Patterns evolve across tiers, regions, plugins, and SDKs. Apply these **security invariants** alongside vendor documentation for your exact platform version.
 
-### 7.3. Chọn workload identity theo ranh giới cấp quyền
+### 7.3. Scope Workload Identities Along Privilege Boundaries
 
-Một ServiceAccount **orders-reader** chỉ cần đọc một bucket theo policy riêng; không gán cho tất cả Pods trong namespace. Khi Pod scale từ 2 lên 20 replicas, mỗi replica có thể xin **temporary credentials** nhưng quyền vẫn bị giới hạn bởi **identity và resource policy**; không được vì autoscale mà chia sẻ một static cloud admin token.
+A ServiceAccount **`orders-reader`** needing one bucket should never be shared with other namespace workloads. When a Deployment autoscales from 2 to 20 replicas, each Pod fetches **temporary credentials** governed by that narrow **identity and resource policy**—never switch to a shared static admin key for scaling convenience.
 
-**Cảnh báo về shared node:** Bảo đảm ranh giới giữa Pod identities đòi hỏi **node/agent isolation, token delivery protection, metadata service access controls và runtime hardening**. Nếu node bị chiếm quyền ở mức đủ cao, kẻ tấn công có thể quan sát credentials của nhiều workloads; federated identity giảm static secret sprawl nhưng không làm node compromise trở nên vô hại.
+**Shared-node caution:** isolating Pod identities still relies on **node/agent hardening, secure token delivery, metadata restrictions, and runtime confinement**. A root-level node compromise can expose credentials across co-located Pods; federation eliminates static key sprawl, not node compromise risk.
 
-## 8. mTLS trong service mesh: chứng chỉ riêng, khóa riêng và peer authorization
+## 8. Service Mesh mTLS: Per-Workload Certs, Private Keys, and Peer AuthZ
 
-**Mutual TLS (mTLS)** dùng hai phía để xác thực và thiết lập kênh TLS. Trong môi trường container, một service mesh thường có **workload identity**, **CA hoặc identity control plane**, **data plane proxy** và cơ chế phân phối certificate/private key ngắn hạn.
+**Mutual TLS (mTLS)** authenticates both endpoints and encrypts transport. Container meshes provide **workload identities**, a **CA/identity control plane**, **data-plane proxies**, and automated short-lived certificate/key distribution.
 
 ~~~mermaid
 flowchart LR
@@ -298,62 +298,62 @@ flowchart LR
     PB -. "Authorization policy" .-> AZ["Allow Orders -> Payments API"]
 ~~~
 
-### 8.1. Private key được đặt ở đâu?
+### 8.1. Where Does the Private Key Live?
 
-Tùy mesh/agent/runtime:
+Depending on architecture:
 
-- **Ứng dụng tự terminate mTLS:** private key có thể nằm trong process hoặc mounted file.
-- **Sidecar proxy terminate mTLS:** key có thể nằm trong **proxy memory, secret delivery socket hoặc filesystem được quản lý**, tùy implementation.
-- **Node/ambient proxy model:** secret/identity flow và trust boundary khác sidecar; cần đọc đặc tả của nền tảng đang triển khai.
-- **External KMS/HSM signing:** trong một số thiết kế private key không export, nhưng ai **được phép yêu cầu ký/xác thực** bằng key vẫn cần bảo vệ.
+- **App-terminated mTLS:** private key resides in app memory or a mounted file.
+- **Sidecar proxy mTLS:** key resides in **proxy memory, a secret-delivery Unix socket, or managed volume** per implementation.
+- **Node/ambient proxy models:** secret paths and trust boundaries differ from per-Pod sidecars—review platform specs carefully.
+- **External KMS/HSM signing:** private keys remain non-exportable, yet **who can request signing operations** still requires strict access controls.
 
-**Không được kết luận rằng sidecar luôn cách ly bí mật khỏi app container.** Các containers trong một Pod thường **chia sẻ network namespace** và có thể chia sẻ volumes; mức độ cô lập process/files/Unix sockets tùy Pod settings, runtime và mesh. Một app compromise có thể sử dụng **luồng mạng hợp lệ của workload** ngay cả khi không lấy được private key.
+**Never assume a sidecar completely isolates secrets from the app container.** Containers in one Pod **share a network namespace** and potentially volumes; true file/socket/process boundaries depend on runtime and mesh settings. Even without stealing the private key, a compromised app can send **arbitrary traffic out through its own legitimate sidecar**.
 
-### 8.2. SPIFFE identity và SVID
+### 8.2. SPIFFE Identities and SVIDs
 
-**SPIFFE** mô tả danh tính workload theo **SPIFFE ID**; **SVID** là chứng thực danh tính có thể ở dạng X.509 hoặc JWT tùy trường hợp. **SPIRE** là một implementation phổ biến có thể cấp SVID thông qua node/workload attestation, nhưng không phải service mesh nào cũng chạy SPIRE.
+**SPIFFE** standardizes workload identity via **SPIFFE IDs**, proven via **SVIDs** (X.509 certificates or JWTs). **SPIRE** is a common implementation issuing SVIDs via node/workload attestation, though not every mesh uses SPIRE.
 
-Ví dụ danh tính khái niệm:
+Conceptual identities:
 
 ~~~text
 spiffe://corp.example.org/ns/prod-apps/sa/orders-api
 spiffe://corp.example.org/ns/prod-apps/sa/payments-api
 ~~~
 
-Service payments nên kiểm tra **SPIFFE ID/subject/authorization policy** của caller, không chỉ certificate có chữ ký bởi cùng CA. Hai workloads có cert hợp lệ trong cùng trust domain **không đương nhiên** được phép gọi mọi RPC của nhau.
+`payments` must enforce the caller's **SPIFFE ID / SAN / authorization policy**, rather than trusting every cert signed by the shared CA. Two workloads in one trust domain are **not automatically permitted** to invoke every RPC on each other.
 
-### 8.3. Secret Discovery Service (SDS) và rotation
+### 8.3. Secret Discovery Service (SDS) and Rotation
 
-Một số proxy sử dụng **SDS hoặc cơ chế secret delivery tương tự** để nhận/update certificates, keys và trust bundles. Cần bảo vệ:
+Proxies using **SDS or similar secret-delivery APIs** require safeguarding:
 
-1. **Server/agent** trả secrets chỉ cho đúng workload identity.
-2. **Local socket/API** chống truy cập từ process/container khác.
-3. **TLS private key** không xuất vào access log, metrics labels hoặc debug dump.
-4. **Certificate renewal** có thời gian overlap, chain/trust bundle được rollout theo thứ tự an toàn.
-5. **Proxy health/reload/handshake metrics** cho thấy cert mới đã thực sự được dùng.
-6. **Revocation/quarantine** khi workload bị compromise, không chỉ chờ expiry.
+1. **Identity verification** so servers/agents issue secrets strictly matching verified workloads.
+2. **Local socket/API permissions** blocking access by unauthorized processes/containers.
+3. **Log/metrics hygiene** so TLS private keys never enter access logs, labels, or debug dumps.
+4. **Overlapping certificate renewal** and safe trust-bundle rollouts.
+5. **Proxy reload/handshake telemetry** confirming new certs took effect.
+6. **Quarantine/revocation** on compromise rather than waiting passively for expiry.
 
-### 8.4. Trust bundle và cert rotation hai pha
+### 8.4. Two-Phase Trust Bundle and Certificate Rotation
 
-Khi đổi CA/trust domain, làm đồng bộ sai thứ tự có thể khiến toàn bộ mTLS hỏng. Một lộ trình thông thường:
+Reordering CA changes breaks mTLS cluster-wide. A safe sequence:
 
-1. Phân phối **trust bundle mới** cho các bên kiểm tra peer, có thời gian overlap cần thiết với CA cũ.
-2. Phát hành và rotate **workload certificates** sang CA mới.
-3. Xác minh các đường mTLS gồm client/server, east-west, canary và DR.
-4. Sau khi tất cả phụ thuộc đã chuyển và có phê duyệt, **loại CA cũ** khỏi trust stores theo chính sách.
+1. Distribute the **new trust bundle** to all verifying peers while retaining overlap with the old CA.
+2. Issue and rotate **workload certificates** onto the new CA.
+3. Verify mTLS paths across clients, servers, east–west calls, canaries, and DR.
+4. Once dependencies finish migrating and checks pass, **remove the old CA** from trust bundles per policy.
 
-**Giữ CA cũ vô thời hạn để tránh downtime** cũng tạo rủi ro. Overlap cần có mốc kết thúc và kiểm soát CA key compromise.
+**Keeping old CAs indefinitely to dodge downtime risks** leaves revoked/compromised roots trusted. Schedule overlap deadlines and plan for CA key compromise.
 
-## 9. Cách đưa secrets vào container: chọn theo phạm vi và khả năng refresh
+## 9. Delivering Secrets into Containers: Scoping Access and Refresh
 
-### 9.1. Đừng hardcode trong image hoặc Dockerfile
+### 9.1. Never Hardcode Secrets in Images or Dockerfiles
 
 ~~~dockerfile
-# SAI: Không dùng trong thực tế.
+# WRONG: Never deploy like this.
 # ENV ORDERS_API_TOKEN=real-production-token
 # ARG CLOUD_SECRET_ACCESS_KEY=...
 
-# MẪU TƯ DUY: image không chứa network credentials.
+# TARGET PATTERN: image holds zero network credentials.
 FROM registry.example.org/runtime/base:example
 WORKDIR /app
 COPY --chown=10001:10001 . /app
@@ -361,11 +361,11 @@ USER 10001:10001
 ENTRYPOINT ["/app/orders"]
 ~~~
 
-**Không đưa secret vào Dockerfile ARG/ENV, image layers, build logs, artifact metadata hoặc registry tags**. Xóa một dòng ở layer cuối không đảm bảo bí mật đã biến mất khỏi **các layer/cache trước**. Một runtime image chỉ nên chứa code/dependencies cần thiết; secrets được cấp sau dựa trên workload identity.
+**Keep secrets out of Dockerfile `ARG`/`ENV`, image layers, build logs, artifact metadata, and tags.** Deleting a file in a later layer leaves bytes intact in **prior cached layers**. Runtime images should hold only code and dependencies, receiving identities and secrets dynamically at launch.
 
-### 9.2. File mount từ một Secret đã tồn tại
+### 9.2. Mounting Files from an Existing Governed Secret
 
-Ví dụ Pod sử dụng một Secret **đã được một hệ thống được phê duyệt tạo ra**; không ghi password, token hay private key trực tiếp trong tài liệu:
+Example Pod consuming a Secret **pre-provisioned by an approved mechanism**, omitting raw secrets from documentation:
 
 ~~~yaml
 apiVersion: v1
@@ -407,107 +407,107 @@ spec:
             path: tls.key
 ~~~
 
-**Điều kiện:** Secret **payments-client-creds** và các keys được tạo sẵn, đúng namespace; image/ứng dụng biết đọc đường dẫn và có quyền filesystem; runtime/CSI/kubelet hỗ trợ chính sách owner/group tương ứng. **fsGroup và file ownership phải được kiểm tra trên cluster thật**; cấu hình ở trên là ví dụ có chủ đích, không phải template production vạn năng. Để reload certificate phải có cơ chế trong app/proxy hoặc rollout.
+**Prerequisites:** Secret **`payments-client-creds`** and its keys must pre-exist in the right namespace; the app must read that path with proper permissions; kubelet/CSI must support ownership settings. **Test `fsGroup` and file modes on live clusters**—this example illustrates intent rather than a universal production template. Apps/proxies must still implement reload logic or rolling restarts when certs rotate.
 
-### 9.3. Mount bí mật vào đúng container
+### 9.3. Mount Secrets Strictly into the Container That Needs Them
 
-Trong Pod có nhiều containers (application, sidecar, metrics, init), **không mount secret volume vào tất cả** nếu chỉ proxy cần TLS key. Nếu một debug sidecar hoặc init container nhìn thấy cùng file, phạm vi bí mật đã mở rộng. Kiểm tra **volumeMounts của từng container, initContainers và ephemeralContainers** khi audit; một Pod-level volume definition không chứng minh mọi container đã mount nó.
+In multi-container Pods (app, sidecar, metrics, init), **never mount Secret volumes into every container** if only one proxy needs the TLS key. Sharing mounts with debug sidecars or init containers expands blast radius. Audit **every container's `volumeMounts`, `initContainers`, and `ephemeralContainers`**; declaring a volume in Pod spec does not require mounting it everywhere.
 
-### 9.4. Secret CSI và external stores
+### 9.4. Secret CSI Drivers and External Stores
 
-CSI driver/external secret provider có thể lấy bí mật từ Vault/cloud secret store và đặt vào Pod dưới dạng volume. Thiết kế tốt phải hỏi:
+CSI drivers pull secrets from Vault or cloud secret managers into Pod volumes. Design reviews must verify:
 
-- **Identity nào** được dùng để lấy secret từ external store?
-- Driver/agent chạy ở **node hay Pod**, có thể đọc secret của workload khác không?
-- Dữ liệu có **sync thành Kubernetes Secret object** hay chỉ mount, và điều đó thay đổi rủi ro etcd ra sao?
-- **Rotation poll interval**, file update semantics và readiness khi provider unavailable thế nào?
-- Nếu secret manager bị lỗi, ứng dụng **fail closed hay dùng cache** bao lâu theo policy?
-- Ai có quyền **đổi SecretProviderClass/config, mount path, role binding**?
+- **Which identity** authenticates to the external secret store?
+- Does the driver run **per node or per Pod**, and could a node compromise read other workloads' secrets?
+- Are secrets **synced into Kubernetes `Secret` objects** (impacting etcd exposure) or mounted solely in-memory?
+- What are **rotation poll intervals**, file update behavior, and outage behavior?
+- If the external store fails, does the app **fail closed or serve cached secrets**, and for how long?
+- Who holds RBAC rights to edit **`SecretProviderClass` configs, mount paths, or role bindings**?
 
-**External secrets không đồng nghĩa “secret không bao giờ xuất hiện trên node”.** Đường dữ liệu, nơi lưu trên đĩa/RAM, quyền root/node và agent logs vẫn cần audit. Dùng **short-lived credentials** không loại bỏ nhu cầu least privilege.
+**"External secrets" never means "zero node exposure."** Inspect storage paths, RAM/disk caches, node root access, and agent logs, and keep pairing **short-lived credentials** with least privilege.
 
-## 10. Environment variables, logs, core dumps và bộ nhớ process
+## 10. Environment Variables, Logs, Core Dumps, and Process Memory
 
-### 10.1. Vì sao env vars cần thận trọng?
+### 10.1. Why Environment Variables Require Caution
 
-Đặt token vào environment có thể tiện cho SDK, nhưng dễ bị rò qua:
+Passing tokens via env vars is convenient for SDKs yet exposes secrets through:
 
-- **Stack traces, exception diagnostics**, debugging/logging vô tình in environment.
-- **Process inspection, /proc** hoặc tooling có quyền tương ứng trong container/node.
-- **Crash/core dumps, heap dumps, profiling và support bundles** được đưa tới storage ngoài chính sách.
-- Các subprocess/connections được tạo bởi app có thể **kế thừa environment** không cần thiết.
-- Các công cụ vận hành hiển thị **Pod specs, debugging output** hoặc metadata nếu secret bị đặt trực tiếp bằng plaintext.
+- **Stack traces, crash dumps, and debug/diagnostic pages** printing `env`.
+- **Process inspection (`/proc/<pid>/environ`)** by other tools or sibling processes sharing PID/privileges.
+- **Heap dumps, core dumps, profiling captures, and support bundles** shipped outside secure zones.
+- **Child subprocesses** inheriting parent environments unnecessarily.
+- **Ops tooling** displaying Pod specs if plaintext secrets slip into manifests.
 
-**Dùng envFrom/secretKeyRef không đồng nghĩa Secret được bảo vệ khỏi chính process nhận được giá trị**. Với các trường hợp cần rotate thường xuyên, env var còn có nhược điểm **giá trị đang chạy không tự cập nhật khi object Secret thay**; Pod cần restart/SDK refresh tùy cách thiết kế.
+**Using `envFrom`/`secretKeyRef` never hides values from the container process itself.** Worse, env vars **never update live inside running processes** when the Secret changes, forcing Pod restarts or explicit SDK refresh logic.
 
-### 10.2. Quy tắc tránh ghi secret vào logs
+### 10.2. Rules Keeping Secrets Out of Logs
 
-| Dữ liệu | Có nên log? | Cách thay thế |
+| Data Type | Log Raw? | Safe Alternative |
 | --- | --- | --- |
-| Raw bearer token, kubeconfig client key, private key | **Không** | Log credential type, issuer/subject đã xác minh và token ID hash được thiết kế an toàn nếu cần |
-| HTTP Authorization, Cookie, Set-Cookie | **Không ở dạng raw** | Redaction trước khi gửi log, sampling cần thiết |
-| Certificate public serial/expiry | Có thể, theo privacy policy | Ghi expiry và fingerprint public certificate để audit |
-| Service identity, audience/scope names | Có thể theo quyền truy cập | Tránh PII/tenant secrets trong labels |
-| Secret path trong filesystem | Hạn chế chia sẻ chi tiết nhạy cảm | Log trạng thái đã load/refresh, không log file content |
-| Token expiry/reload result | **Có giá trị** | Ghi timestamp, success/failure, code lỗi và workload ID |
-| TLS session keylog | **Không dùng Production trừ ngoại lệ cực kỳ kiểm soát** | Dùng metadata và staging/lab synthetic traffic |
+| Raw bearer token, kubeconfig key, private key | **No** | Log credential type, verified issuer/subject, and a safe non-sensitive ID |
+| HTTP `Authorization`, `Cookie`, `Set-Cookie` | **Never raw** | Redact pre-ingest across logs and traces |
+| Public certificate serial / expiry | Yes, per privacy policy | Log expiry and public fingerprint for auditing |
+| Service identity, audience / scope names | Yes, scoped properly | Exclude tenant PII/secrets from labels |
+| Secret filesystem paths | Restrict sensitive details | Log load/refresh success without dumping contents |
+| Token expiry / reload outcome | **High value** | Log timestamp, pass/fail, error code, and workload ID |
+| TLS session keylog (`SSLKEYLOGFILE`) | **Never in Production absent extreme approved exception** | Use metadata and synthetic lab traffic |
 
-**Không đưa nguyên token vào công cụ hash rồi mặc định bảo mật:** hash của token có thể tạo **stable correlator nhạy cảm**, và những token có entropy thấp có thể bị đoán theo cách khác. Cần thiết kế telemetry chuyên dụng với owner, retention và access controls; có thể sử dụng **issuer-provided safe token ID** nếu được hỗ trợ.
+**Never feed raw tokens into a generic hash and assume safety:** deterministic token hashes remain **sensitive correlators**, and low-entropy tokens risk guessing. Rely on **issuer-provided token IDs (like `jti`)** when supported, paired with log access governance.
 
-### 10.3. Redaction phải có kiểm thử
+### 10.3. Redaction Must Be Tested
 
-Một pipeline có filter **Authorization** trong JSON không có nghĩa đã xử lý **URL query, gRPC metadata, HTTP trailers, exception messages, tracing baggage hoặc framework debug dumps**. Test bằng **fake tokens có marker dễ nhận dạng** trong staging và xác minh mọi log sink/APM/tracing/alert/ticket đã redact.
+Redacting `Authorization` JSON fields leaves **URL query strings, gRPC metadata, HTTP trailers, exception strings, tracing baggage, and framework debug dumps** exposed. Verify redaction end-to-end in staging using **easily spotted fake canary markers** across log sinks, APMs, tracers, alerts, and ticket exports.
 
-### 10.4. Memory và zeroization
+### 10.4. Memory and Zeroization
 
-Trong runtime managed languages, **garbage collector** có thể sao chép objects hoặc giữ bytes trong RAM đến khi thu gom; cố tự xóa một string không đảm bảo xóa mọi bản sao. Nên **giảm số lần copy secret, tránh lưu lâu, dùng SDK/secret APIs được hỗ trợ, vô hiệu hóa debug keylog** và kết hợp **process isolation, swap/dump restrictions, encryption/permissions** theo OS/runtime. Không tự viết crypto để “giữ token trong RAM an toàn tuyệt đối”.
+In garbage-collected runtimes, objects are copied across heap compaction, so zeroing one string rarely clears every RAM copy. Focus on **minimizing copies, keeping lifetimes short, using supported secret/SDK APIs, disabling debug keylogs**, and enforcing **process isolation, disabled core dumps/swap, and OS memory protections** instead of inventing fragile custom crypto wiping.
 
-## 11. Runtime isolation: bảo vệ credential trước các đường vượt Pod
+## 11. Runtime Isolation: Guarding Credentials Against Pod Escape Paths
 
-Kubernetes Pod không phải một máy ảo độc lập. Các containers thường chia sẻ **network namespace** và có thể có **volumes, process namespace hoặc host resources** được cấu hình chung; **container isolation không đảm bảo chống được host-level compromise**.
+A Kubernetes Pod is not a hardened VM. Containers share a **network namespace** and can share **volumes, PID namespaces, or host paths**; **container boundaries do not resist host-root compromise**.
 
-### 11.1. Những cấu hình làm tăng mức phơi lộ
+### 11.1. Settings That Widen Credential Exposure
 
-| Tùy chọn/điểm yếu | Vì sao liên quan credential? | Phòng vệ |
+| Setting / Weakness | Why It Threatens Credentials | Defense |
 | --- | --- | --- |
-| **privileged: true** | Tăng khả năng truy cập host/kernel và resources của Pods khác | Mặc định cấm với app; ngoại lệ hạ tầng có quản trị |
-| **hostPath** tới secrets/kubelet/runtime files | Có thể đọc dữ liệu host hoặc state của workload khác | Không mount host dirs nhạy cảm, dùng CSI/SDK được hỗ trợ |
-| **Docker/container runtime socket** | API quản lý containers có thể cho phép kiểm soát cấp host tùy quyền | Không đưa socket vào Pod ứng dụng |
-| **hostPID / shareProcessNamespace** | Mở rộng khả năng quan sát process/env/dump | Chỉ bật khi có nhu cầu và threat model phù hợp |
-| **hostNetwork** | Pod dùng network namespace host, thay đổi firewall/port/metadata exposure | Chỉ cấp cho workload hạ tầng cần thiết |
-| **allowPrivilegeEscalation** | Process có thể tận dụng khả năng tăng quyền theo điều kiện | Đặt false khi không có ngoại lệ |
-| **extra capabilities** | Có thể ảnh hưởng kernel/network/process observation | Drop ALL và chỉ bổ sung capability cần thiết |
-| **run as root** | Mở rộng quyền trong container và với mounted files | Non-root UID/GID, rootless runtime khi phù hợp |
-| **writable root filesystem** | Dễ lưu token/credential và tạo persistence | Read-only rootfs với vùng ghi tối thiểu |
-| **unconfined seccomp/AppArmor/SELinux** | Giảm biên độ hạn chế system calls/access | RuntimeDefault hoặc profile được đánh giá |
-| **shared writable volume** | Secret hoặc file token có thể bị container khác đọc/sửa | Mount riêng read-only, permissions và owner |
+| **`privileged: true`** | Grants broad host/kernel/cross-Pod access | Forbid for apps; tightly gate infra exceptions |
+| **`hostPath` to secrets/kubelet/runtime** | Exposes host credentials and sibling Pod states | Ban sensitive `hostPath`; use CSI or supported SDKs |
+| **Docker / CRI runtime socket** | Daemon control grants host-wide Pod/secret reach | Never mount sockets into app Pods |
+| **`hostPID` / `shareProcessNamespace`** | Exposes sibling process memory, `/proc`, and env | Enable only with strict justification |
+| **`hostNetwork`** | Shares host networking, firewalls, ports, metadata | Restrict strictly to required infra workloads |
+| **`allowPrivilegeEscalation`** | Enables setuid/capability escalation paths | Set `false` everywhere feasible |
+| **Extra Linux capabilities** | Enables raw sniffing, net admin, `ptrace` | `drop: ["ALL"]`, add back only proven needs |
+| **Running as root** | Widens file/process reach inside containers | Enforce non-root UID/GID or rootless mode |
+| **Writable root filesystem** | Aids staging tools and credential harvesting | Set `readOnlyRootFilesystem: true` + narrow writable mounts |
+| **Unconfined seccomp / AppArmor / SELinux** | Leaves dangerous syscalls/file paths open | Enforce `RuntimeDefault` or custom profiles |
+| **Shared writable volumes** | Lets sibling containers read/tamper token files | Use separate `readOnly` mounts with strict file modes |
 
-### 11.2. Pod Security Standards và admission policies
+### 11.2. Pod Security Standards and Admission Policies
 
-Áp **Pod Security Standards** hoặc cơ chế admission policy tương đương để **hạn chế privileged, host namespaces, hostPath, capabilities và privilege escalation** ở namespace Production. Nhưng policy admission chỉ bảo vệ những gì nó kiểm tra; cần kiểm soát **ai có quyền tạo/sửa Pod specs, attach ephemeral containers, dùng exception hoặc đổi namespaces**.
+Enforce **Pod Security Standards** (or Kyverno/Gatekeeper policies) blocking `privileged`, host namespaces, `hostPath`, excess capabilities, and privilege escalation in Production. Guardrails only protect against what they inspect—also restrict **who can edit Pod specs, attach ephemeral debug containers, approve exceptions, or move workloads across namespaces**.
 
-### 11.3. Docker socket không phải chỉ “một cổng debugging”
+### 11.3. The Docker Socket Is Not Merely "a Debug Port"
 
-Quyền truy cập **container runtime socket** thường có thể thực hiện thao tác tương đương quyền điều khiển containers trên node, do đó có rủi ro nghiêm trọng đối với **secrets và identity của nhiều workloads**. Không mount socket vào application container vì tiện thu logs/build images; dùng **controller/build service riêng có RBAC và isolation**.
+Access to a **container runtime socket** commonly grants host-level control over all local containers, exposing **secrets and workload identities across tenants**. Never mount sockets for logging or builds inside app Pods; run **isolated controllers/builders with strict RBAC**.
 
-### 11.4. Node compromise có phạm vi rộng hơn một Pod
+### 11.4. Node Compromise Reaches Beyond One Pod
 
-Khi node bị chiếm ở mức admin/root, attacker có thể tiếp cận **runtime files, credential caches, Pod volumes, network traffic hoặc kubelet services** theo quyền và cấu hình. Phòng vệ cần **node hardening, trusted images, patching, dedicated node pools cho workloads nhạy cảm, admission controls, cloud IAM segmentation và node-level detection**. Không tuyên bố mTLS hoặc Secret volume đủ cách ly khỏi node admin.
+Host-root node compromise exposes **runtime files, credential caches, mounted Pod secrets, node network traffic, and kubelet keys**. Mitigate with **node hardening, trusted OS images, timely patching, dedicated node pools for sensitive tiers, admission controls, cloud IAM segmentation, and node EDR**. Never claim mTLS or Secret volumes isolate workloads from a compromised host admin.
 
-## 12. NetworkPolicy và egress control: giảm khả năng lạm dụng credential
+## 12. NetworkPolicy and Egress Control: Containing Credential Abuse
 
-Ngay cả token hợp lệ cũng có thể bị sử dụng trái phép nếu một process bị chiếm có thể kết nối tới **mọi endpoint**. **Egress allowlist** theo workload/namespace/identity giúp giảm **đường sử dụng và đường đưa secret ra ngoài**, phối hợp với **API authorization và IAM**.
+Even a valid stolen token can be abused broadly if compromised processes can dial **any endpoint**. Workload-scoped **egress allowlists** constrain **where credentials can be spent or exfiltrated**, complementing **API authorization and IAM**.
 
-### 12.1. Phân biệt hai câu hỏi
+### 12.1. Separate Two Distinct Questions
 
-- **Workload A có kết nối được tới service B không?** — network policy, firewall, route, CNI, service mesh network controls.
-- **Danh tính A có được thực hiện operation X trên B không?** — mTLS identity, OAuth scopes, SPIFFE authorization, application/resource policy.
+- **Can workload A reach service B over the network?** — NetworkPolicy, firewalls, routing, CNI, mesh transport rules.
+- **May identity A execute operation X on B?** — mTLS peer identity, OAuth scopes, SPIFFE authZ, app/resource policies.
 
-**Cho phép network path không tự cho phép API operation.** Ngược lại, token đủ quyền cũng không nên được sử dụng từ một network source/zone ngoài dự kiến nếu chính sách mạng có thể hạn chế.
+**Opening a network path never authorizes API operations.** Conversely, never allow a privileged token to be presented from unexpected network zones when egress rules can block them.
 
-### 12.2. Ví dụ NetworkPolicy cho Pod cần gọi identity broker và DNS
+### 12.2. Example NetworkPolicy for Calling an Identity Broker and DNS
 
-Đây là **ví dụ Kubernetes NetworkPolicy với nhãn namespace/Pods giả định**; cần chỉnh selectors, DNS implementation và port theo cluster thực. NetworkPolicy chỉ được thực thi nếu **CNI hỗ trợ**, và chính sách này không thay cơ chế network security ở cloud/VPC.
+Illustrative Kubernetes NetworkPolicy using hypothetical namespace/Pod labels—adapt selectors, DNS setup, and ports to live clusters. Requires **CNI NetworkPolicy support** and does not replace cloud VPC security groups.
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -546,75 +546,75 @@ spec:
           port: 53
 ~~~
 
-**Quan trọng:** NetworkPolicy trên chỉ liệt kê **một số đích minh họa**. Nếu service còn cần **payments, database, cluster DNS ở hostNetwork/NodeLocal DNSCache hoặc external STS**, phải thiết kế rule theo đúng endpoint thực tế. Đừng copy manifest rồi dùng lỗi kết nối làm lý do mở egress ANY/ANY. NetworkPolicy chuẩn **không tự thực thi hostname/FQDN allowlist L7**, cũng không cung cấp chặn cloud metadata ở mọi CNI/topology.
+**Important:** this covers only **two illustrative targets**. Real apps needing **`payments`, databases, NodeLocal DNSCache, or external STS** require explicit matching rules—never widen egress to `ANY/ANY` to bypass troubleshooting. Native NetworkPolicy enforces neither **L7 FQDN allowlists** nor guaranteed metadata blocking across every CNI topology.
 
-### 12.3. Cloud metadata và SSRF
+### 12.3. Cloud Metadata and SSRF
 
-Một ứng dụng có khả năng fetch URL theo input chưa tin có thể bị **server-side request forgery (SSRF)** và truy cập metadata/identity endpoints hoặc những service nội bộ. Với Pod dùng cloud identity:
+Applications fetching untrusted URLs risk **Server-Side Request Forgery (SSRF)** reaching metadata/identity endpoints or internal control planes. Protect Pods holding cloud identities:
 
-1. Kiểm soát **trusted URL destinations** và tránh proxy HTTP tùy ý từ request bên ngoài.
-2. Áp **egress policy** ở Pod/node/VPC theo implementation, bảo vệ metadata service bằng cơ chế cloud hỗ trợ.
-3. Đảm bảo metadata/STS chỉ cấp role của **đúng workload identity**, không cấp node admin credential cho mọi Pod.
-4. Theo dõi các **token issuance, IAM access, unexpected metadata calls và network flows**.
-5. Không phá chính cơ chế workload identity đang dùng khi chặn metadata; cần hiểu kiến trúc provider.
+1. Validate **trusted destination URLs** and never proxy arbitrary user URLs blindly.
+2. Enforce **Pod/node/VPC egress controls** alongside provider metadata hardening.
+3. Scope metadata/STS strictly to **each Pod's least-privilege workload identity**, never shared broad node roles.
+4. Monitor **token issuance, IAM API access, unexpected metadata hits, and flows**.
+5. Avoid breaking legitimate cloud workload identity flows when tightening metadata rules—understand provider internals first.
 
-**Địa chỉ link-local như metadata endpoint không có cùng hành vi trên mọi cloud**. Không giả định một NetworkPolicy luôn chặn được đường tới metadata service qua host network hoặc provider-managed routing.
+**Link-local metadata behavior varies by cloud.** Never assume NetworkPolicy blocks metadata across host-networked components or provider-special routing automatically.
 
-### 12.4. Service mesh egress gateway có ích nhưng không toàn năng
+### 12.4. Mesh Egress Gateways Help Yet Are Not Omnipotent
 
-Egress gateway có thể **tập trung policy, mTLS origination, logging và route** cho một số traffic. Tuy nhiên phải đảm bảo **workload không thể đi vòng gateway** bằng direct IP, DNS alternative, hostNetwork hoặc CNI path khác. Nơi cần kiểm soát mạnh, kết hợp **network firewall/SG, CNI policy và identity** cùng kiểm thử DENY thực.
+Egress gateways centralize **policy, mTLS origination, logging, and routing**, provided **workloads cannot bypass the gateway** via raw IPs, alternate DNS, `hostNetwork`, or secondary CNI paths. Combine **cloud firewalls/SGs, CNI policies, and identity** with negative deny tests.
 
-## 13. Quy trình cấp phát credential trước khi container được phép gọi mạng
+## 13. Credential Provisioning Flow Before Network Calls Begin
 
-### 13.1. Cấp phát từ identity thay vì từ mật khẩu chung
+### 13.1. Issue from Workload Identity Instead of Shared Passwords
 
-Một flow lý tưởng cho **orders → payments**:
+Ideal flow for **`orders → payments`**:
 
 ~~~mermaid
 sequenceDiagram
     participant O as Orders Pod
     participant I as Identity / Token service
     participant P as Payments API
-    O->>I: Chứng minh workload identity
-    I->>I: Kiểm tra subject, namespace, env và policy
-    I-->>O: Short-lived credential cho audience payments
-    O->>P: mTLS + token chỉ có scope đọc/tạo cần thiết
-    P->>P: Verify issuer, audience, time và authorization
+    O->>I: Attest workload identity
+    I->>I: Verify subject, namespace, env, and policy
+    I-->>O: Short-lived credential for audience payments
+    O->>P: mTLS + narrowly scoped read/create token
+    P->>P: Verify issuer, audience, expiry, and authZ
     P-->>O: Authorized response
 ~~~
 
-**Không phải mọi hệ thống bắt buộc dùng cả mTLS và bearer token**: đôi khi **mTLS identity + application authorization** đủ, nơi khác cần **OAuth token** chứa delegation của người dùng. Phải chọn theo **trust model** và tránh token thừa tồn tại trong workload.
+**Not every architecture needs both mTLS and bearer tokens**: sometimes **mTLS workload identity + app authZ** suffices, while user delegation calls for **OAuth tokens**. Match choices to your **trust model** and strip redundant credentials.
 
-### 13.2. Các bước thiết kế cấp phát
+### 13.2. Ten Design Steps for Provisioning
 
-1. **Identity inventory:** Pod/Deployment, ServiceAccount, namespace, cluster và owner.
-2. **Resource mapping:** API, DB, bucket nào thực sự cần, method/resource scope.
-3. **Trust binding:** Issuer, audience, subject, tenant/env và trust root.
-4. **Credential lifetime:** TTL, refresh, expiry tolerance/clock skew và outage behavior.
-5. **Delivery mechanism:** Projected token, identity SDK, CSI/secret volume hoặc agent socket theo năng lực.
-6. **Permissions:** RBAC/IAM, filesystem UID/GID, socket access, namespace/Pod scope.
-7. **Network:** DNS, endpoint, mTLS, egress and backend policies.
-8. **Observability:** Issuance/refresh failure, certificate expiry, rejected auth, owner/audit.
-9. **Revocation:** Xác định cách giảm quyền, khóa subject/issuer, revoke/rotate secrets.
-10. **Validation:** ALLOW đúng workload và DENY workload/identity không được cấp quyền.
+1. **Identity inventory:** Pod/Deployment, ServiceAccount, namespace, cluster, and owner.
+2. **Resource mapping:** exact APIs, DBs, buckets, methods, and resource scopes needed.
+3. **Trust binding:** issuer, audience, subject, tenant/env, and root CA.
+4. **Credential lifetime:** TTL, refresh trigger, clock-skew tolerance, outage fallback.
+5. **Delivery mechanism:** projected tokens, identity SDK, CSI volumes, or agent sockets.
+6. **Permissions:** RBAC/IAM, filesystem UID/GID, socket ACLs, namespace/Pod bounds.
+7. **Networking:** DNS, endpoints, mTLS, egress allowlists, backend ingress.
+8. **Observability:** issuance/refresh errors, cert expiry, auth denials, owner audits.
+9. **Revocation:** narrowing permissions, disabling subjects/issuers, revoking/rotating secrets.
+10. **Validation:** positive ALLOW checks for authorized apps and negative DENY checks for unauthorized callers.
 
-### 13.3. Tách danh tính theo môi trường
+### 13.3. Isolate Identities Across Environments
 
-**Không dùng chung API key/CA issuance role hoặc ServiceAccount quyền rộng giữa Dev và Prod**. Một Pod Dev bị compromise không được có credential được Production payment API hoặc Prod database chấp nhận. Cả **issuer/trust policy, audience, RBAC/IAM, resource policies và network segmentation** cần phản ánh ranh giới môi trường.
+**Never share API keys, CA issuance roles, or broad ServiceAccounts across Dev and Prod.** A compromised Dev Pod must hold zero credentials accepted by Production payment APIs or databases. Enforce environment boundaries consistently across **trust policies, audiences, RBAC/IAM, resource policies, and network segmentation**.
 
-## 14. Rotation: thay credential mà không phá kết nối hợp lệ
+## 14. Rotation: Updating Credentials Without Breaking Live Connections
 
-**Rotation** thay một bí mật hoặc certificate bằng phiên bản mới. Mục tiêu là giảm thời gian tồn tại của credential và hạn chế blast radius, nhưng nếu ứng dụng không reload, reverse proxies hoặc verifier chưa nhận trust material mới, rollout có thể gây outage.
+**Rotation** replaces secrets or certificates with fresh versions to cap lifetime and blast radius—yet if apps fail to reload or verifiers lack updated trust bundles, rotations trigger outages.
 
-### 14.1. Ba lớp khác nhau cần rotate
+### 14.1. Three Distinct Layers to Rotate
 
-| Loại | Ai thực hiện | Rủi ro khi triển khai thiếu |
+| Credential Class | Rotating Actor | Failure Risk |
 | --- | --- | --- |
-| **Bearer access token** | SDK/identity provider/STS | 401 đột ngột, retry storm, token mới có audience sai |
-| **TLS certificate & private key** | CA/mesh agent/CSI/app | mTLS handshake failures, không đồng bộ trust bundle |
-| **Static shared secret/password** | Secret manager, DB/API và consumer | Old/new mismatch, stale Pods, database connection failures |
+| **Bearer access tokens** | SDK / IdP / STS | Sudden HTTP 401s, retry storms, mismatched audiences |
+| **TLS certs & private keys** | CA / mesh agent / CSI / app | mTLS handshake failures, trust-bundle skew |
+| **Static shared secrets / passwords** | Secret manager, DB/API, consumers | Old/new skew, stale Pods, DB login failures |
 
-### 14.2. Mô hình rotation có overlap
+### 14.2. Staged Overlap Rotation Model
 
 ~~~mermaid
 flowchart LR
@@ -626,324 +626,324 @@ flowchart LR
     F --> G["Audit complete: old still accepted?"]
 ~~~
 
-**Thứ tự có thể khác nhau** giữa shared secrets, asymmetric certificates và provider-managed IAM tokens. Chẳng hạn JWT signing key rotation cần publisher/verifiers phối hợp qua JWKS cache; secret manager DB credential rotation có thể dùng user/password staging; CA rotation đòi hỏi trust bundle overlap. Luôn có **tài liệu protocol/provider** và **rollback được phê duyệt**.
+**Exact sequencing differs** across shared secrets, asymmetric certs, and provider IAM tokens (e.g., JWT signing keys rely on JWKS cache overlap; DB secrets often alternate dual accounts; CA swaps demand trust-bundle overlap). Follow **protocol/provider docs** with **approved rollback plans**.
 
-### 14.3. Bài toán stale connections
+### 14.3. Stale Connection Traps
 
-Một ứng dụng có thể tiếp tục dùng **TCP connection pool** hoặc **TLS session** đã xác thực từ trước. Đổi file certificate hoặc IAM policy không nhất thiết làm **mọi kết nối hiện tại bị ngắt ngay**. Cần xác định các cơ chế:
+Applications hold **pooled TCP sockets** and long-lived **TLS/gRPC streams** authenticated at connect time. Rotating files on disk or IAM policies **does not cut existing established sessions immediately**. Design for:
 
-- Client credential cache, connection pool max lifetime, forced reauthentication.
-- TLS rehandshake/reconnect semantics theo protocol; gRPC long-lived streams.
-- Revocation enforcement tại **server** và token introspection/cache TTL.
-- Session termination/quarantine khi incident nghiêm trọng.
+- Bounded client token caches, connection max-lifetimes, and forced reauthentication.
+- Protocol TLS rehandshake/reconnect behavior and long-lived HTTP/2/gRPC streams.
+- Server-side revocation enforcement and short introspection/cache TTLs.
+- Explicit session termination/quarantine during major incidents.
 
-### 14.4. Chỉ số theo dõi rotation
+### 14.4. Rotation Health Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Credential expires in | Thời gian còn lại trước expiry |
-| Last successful refresh | Lần cuối workload nhận được credential mới |
-| Refresh error rate | Lỗi contact secret manager/identity issuer |
-| mTLS handshake failures | Sai trust, expired cert, identity mismatch |
-| Access 401/403 theo workload | Token hết hạn/không đủ quyền hoặc policy sai |
-| Old credential still used | Một instance chưa reload/đường fallback còn mở |
-| Secret delivery lag | Thời gian từ rotate tới khi mount/app dùng phiên bản mới |
-| Revocation effective time | Khoảng từ quyết định thu hồi tới lúc verifier từ chối |
+| Credential TTL remaining | Countdown before hard expiry |
+| Last successful refresh | Timestamp of last workload update |
+| Refresh error rate | Failures contacting secret managers or IdPs |
+| mTLS handshake failures | Trust skew, expired certs, identity mismatches |
+| 401/403 rate per workload | Expired/under-scoped tokens or policy mismatches |
+| Old credential still active | Unreloaded instance or fallback path lingering |
+| Secret delivery latency | Delay from rotation to workload adoption |
+| Revocation propagation lag | Delay from revoke command until verifiers deny |
 
-**Không log raw token để nhận diện “old credential still used”.** Dùng credential version ID, cert serial/public fingerprint hoặc identity audit metadata được cung cấp và bảo vệ phù hợp.
+**Never log raw tokens to spot "old credentials still in use."** Track credential version IDs, public cert serials/fingerprints, or safe issuer audit IDs instead.
 
-## 15. Revocation và containment khi credential bị lộ
+## 15. Revocation and Containment on Suspected Compromise
 
-Không có một nút “revoke mọi credential” giống nhau trên tất cả các công nghệ. Cần tách **token bearer**, **Kubernetes token**, **cloud STS session**, **database password** và **mTLS certificate**.
+No single universal "kill switch" fits every credential type. Distinguish **bearer tokens, Kubernetes tokens, cloud STS sessions, database passwords, and mTLS certificates**:
 
-| Credential | Cách giảm nguy cơ/thu hồi có thể có | Điều chưa nên giả định |
+| Credential Type | Available Containment / Revocation | What Never to Assume |
 | --- | --- | --- |
-| Kubernetes bound SA token | Cô lập Pod, hạn chế quyền SA/RBAC, xóa/recreate token-bound resource khi phù hợp, điều tra issuer | Mọi token copy đã bị chặn trên mọi external verifier tức thời |
-| OAuth opaque token | Thu hồi qua authorization server/introspection theo hỗ trợ | Mọi resource server cập nhật cache ngay |
-| Self-contained JWT access token | Disable identity/claims tại verifier hoặc blocklist theo kiến trúc, đợi TTL, rotate signing key khi cần | Rotate issuer key cho một token không ảnh hưởng rộng |
-| Cloud STS temporary credential | Giảm quyền/deny resource/trust, cô lập workload, dùng mechanism revoke session theo provider nếu có | Đã được thu hồi mọi session chỉ nhờ restart Pod |
-| mTLS certificate + key | Rotate/re-issue, block identity, trust/policy update, revocation nếu verifier có hỗ trợ | Certificate bị revoke sẽ luôn bị kiểm tra CRL/OCSP ở mọi connection |
-| Database password | Rotate account/password, hủy phiên/connection khi được hỗ trợ, kiểm tra user privileges | Đổi password tự động hủy mọi session đang mở |
-| Shared HMAC secret | Cấp secret mới, update verifier/consumer, ngừng chấp nhận old secret | Chỉ sửa env một Pod làm tất cả peers ngừng dùng old |
+| Kubernetes bound SA token | Quarantine Pod, strip SA/RBAC, recreate bound object where safe, audit issuer | Copied tokens vanished across all external verifiers instantly |
+| OAuth opaque token | Revoke at authorization server / introspection | Resource servers drop caches instantaneously |
+| Self-contained JWT | Disable subject/claims at verifiers or denylist; await short TTL; rotate signing key if warranted | Rotating issuer key for one token won't break sibling apps |
+| Cloud STS temporary creds | Tighten/deny resource/IAM trust, quarantine Pod, revoke STS sessions per provider | Restarting the Pod automatically cancels active cloud sessions |
+| mTLS cert + private key | Re-issue, block SPIFFE/peer identity, update trust/authZ policies, CRL/OCSP | Every peer enforces CRL/OCSP on every connection |
+| Database password | Rotate DB account/password, terminate live DB sessions, trim grants | Password updates automatically kick active pooled connections |
+| Shared HMAC secret | Issue new key, roll verifiers/consumers, drop old key | Editing one Pod env stops peers from accepting the old key |
 
-### 15.1. Thu hồi danh tính khác đổi network address
+### 15.1. Identity Revocation Differs from Network Address Changes
 
-**Xóa một Pod** thường làm endpoint IP biến mất nhưng **credential đã bị copy** có thể vẫn dùng được tại API ngoài nếu token còn hiệu lực và verifier không biết Pod đã bị xóa/binding. **Chặn egress tại Pod** giúp cô lập workload còn hoạt động, nhưng nếu token đã bị đưa ra ngoài, cần **server-side revoke/deny** tại resource/identity plane.
+**Deleting a Pod** removes its Pod IP, yet **stolen tokens continue working** at external APIs until expired or revoked. **Blocking Pod egress** contains the running container, yet server-side **revocation/denial at verifiers and issuers** is essential once tokens leave the Pod.
 
-### 15.2. Chuẩn bị emergency disable
+### 15.2. Prepare Emergency Kill-Switch Mechanisms
 
-Một hệ thống nhạy cảm nên có khả năng **chặn một workload identity cụ thể**, thu hẹp IAM scopes hoặc revoke service credential mà **không phải tắt toàn cluster**. Xác minh trước **who can revoke, emergency contacts, command/change mechanism, impact, evidence, và recovery path**. Không rotate cluster-wide signing keys để xử lý một app token lộ mà không phân tích blast radius.
+Sensitive architectures need surgical ways to **disable one specific workload identity**, shrink IAM scopes, or revoke service creds **without halting the entire cluster**. Pre-verify **revocation owners, contacts, commands, blast radius, evidence capture, and recovery steps**. Never rotate cluster-wide root keys impulsively over one leaked app token without modeling collateral outages.
 
-## 16. Runtime network credential và authorization phía server
+## 16. Runtime Credentials and Server-Side Authorization
 
-Mã hóa và identity **không đồng nghĩa quyền sử dụng dữ liệu**. Khi payments nhận mTLS certificate của orders, vẫn cần quyết định:
+Encryption and peer identity **never replace data authorization**. Even after `payments` validates `orders`' mTLS certificate, `payments` must still verify:
 
-- Orders được **tạo payment**, hay chỉ được **đọc payment status**?
-- API có kiểm tra **tenant/order ownership** và delegation của user không?
-- Một workload Dev có mTLS certificate hợp lệ trong một trust domain chung có được gọi Prod không?
-- Token có **audience=payments**, **scope=payment.read** và expiry phù hợp không?
-- Một request đến qua **ingress ngoài dự kiến** có bị kiểm tra identity như đường chính không?
+- May `orders` **create payments**, or only **read status**?
+- Does the API enforce **tenant/order ownership** and end-user delegation?
+- Should a Dev workload bearing a valid cert in a shared trust domain reach Prod?
+- Does the token carry **`audience=payments`**, **`scope=payment.read`**, and valid expiry?
+- Do requests arriving via **secondary/ingress paths** undergo identical identity checks?
 
-### 16.1. Không dùng một bearer token để chứng minh nhiều điều
+### 16.1. Never Overload One Bearer Token for Everything
 
-Một **ServiceAccount token dành cho Kubernetes API** không phải mặc định là **user access token**, càng không phải bằng chứng người dùng cuối có quyền tới order cụ thể. **Delegated user identity** và **workload identity** cần được phân biệt, ký/kiểm tra đúng **issuer/audience/scopes**, tránh **confused deputy**.
+A **Kubernetes API ServiceAccount token** is not an **end-user access token**, nor proof an end user owns an order. Separate **workload identity** from **delegated user identity**, enforcing exact **issuer, audience, and scopes** to block **confused-deputy** bugs.
 
-### 16.2. Không suy quyền từ IP Pod
+### 16.2. Never Derive Authorization from Pod IPs
 
-IP Pod thay đổi và có thể bị tái sử dụng. Một allowlist theo IP để xác định caller ở tầng ứng dụng dễ bị sai trong CNI/NAT/sidecar/scale. Với RPC nhạy cảm, ưu tiên **cryptographically authenticated workload identity** cộng authorization; IP/subnet policies vẫn hữu ích như **lớp phòng vệ bổ sung**.
+Pod IPs rotate and recycle. Application IP allowlists break across CNI, NAT, sidecars, and autoscaling. Gate sensitive RPCs on **cryptographically verified workload identities** plus API authZ, retaining IP/subnet policies strictly as **defense in depth**.
 
-### 16.3. Đồng bộ chính sách qua ingress/egress
+### 16.3. Align Policies Across All Ingress and Egress Paths
 
-Một app có thể được truy cập qua **ClusterIP, direct Pod IP, ingress, mesh service discovery hoặc node port**. Không nên đặt authentication chỉ ở một reverse proxy rồi cho **direct internal route bypass**. Đặc biệt secrets cho backend DB/cloud API phải gắn với **server-side policy** để bị từ chối khi sử dụng ngoài scope.
+Workloads may be reached over **ClusterIP, direct Pod IP, Ingress, mesh discovery, or NodePort**. Never enforce auth only at a reverse proxy while leaving **direct internal backend routes** open. Bind backend DB and cloud secrets to **server-side resource policies** so stolen credentials fail outside intended callers/scopes.
 
-## 17. DNS, TLS, proxy, VPN và các bí mật kết nối khác
+## 17. DNS, TLS, Proxies, VPNs, and Other Connection Secrets
 
-**Credential chỉ an toàn khi đúng peer được xác thực.** Một token ngắn hạn gửi qua HTTPS tới server giả nhưng client **bỏ qua certificate validation** vẫn có thể bị lấy cắp.
+**Credentials stay safe only when peers are properly verified.** Sending a short-lived token over HTTPS to an impersonated server while the client **skips certificate validation** hands credentials straight to attackers.
 
-### 17.1. Bảo vệ TLS đến đúng đích
+### 17.1. Enforce Proper End-to-End TLS Verification
 
-- Dùng TLS/mTLS theo protocol và threat model; kiểm tra **CA trust, hostname/SAN, expiry và peer identity**.
-- Không dùng option kiểu **insecureSkipVerify** hoặc bỏ kiểm tra hostname trong Production chỉ để khắc phục lỗi cert.
-- Không gắn **Authorization bearer token** vào request được phép **redirect tùy ý sang hostname khác**; kiểm tra hành vi client SDK.
-- Cẩn thận với **egress proxy TLS termination**: proxy được cấp phép có thể nhìn plaintext; credential handling và log redaction phải đúng.
-- Mỗi hop qua CDN/ingress/sidecar/reverse proxy là một **trust boundary độc lập**, cần peer validation và policy riêng.
+- Use TLS/mTLS per threat model, verifying **CA trust, hostname/SANs, expiry, and peer identity**.
+- Never deploy **`insecureSkipVerify`** or skip hostname checks in Production to mask certificate bugs.
+- Strip **`Authorization` bearer headers** before following HTTP redirects to untrusted domains; verify HTTP client SDK defaults.
+- Secure **egress proxy TLS termination**: authorized proxies inspect plaintext, requiring strict credential handling and log scrubbing.
+- Treat every hop across CDNs, ingresses, sidecars, and reverse proxies as a **distinct trust boundary** needing peer verification.
 
-### 17.2. DNS spoofing và service discovery
+### 17.2. DNS Spoofing and Service Discovery
 
-DNS/service discovery có thể quyết định nơi workload kết nối, nhưng **tên DNS trả địa chỉ không chứng minh peer identity**. Có thể dùng mTLS/service identity để chống gọi nhầm peer sau khi DNS/route thay đổi. DNS logs hỗ trợ điều tra nhưng không tự xác minh token đã gửi tới host nào khi dùng DoH/HTTP proxy/CDN shared IP.
+DNS/service discovery steers connections, yet **resolved IPs never prove server identity**. Enforce mTLS/workload identities to block misdirected calls after DNS/routing shifts. Remember DNS logs miss **DoH, proxy CONNECT tunnels, and shared CDN IPs**.
 
-### 17.3. IPsec/VPN và mạng cloud
+### 17.3. IPsec / VPNs and Cloud Networks
 
-Một workload chạy sau IPsec VPN hoặc private link vẫn cần **credential và application authorization** riêng. VPN bảo vệ/định tuyến đoạn mạng, không biến mọi Pod trong subnet thành cùng một identity đáng tin. Nếu mTLS private key hoặc API token bị copy ra khỏi subnet, phải **revoke tại dịch vụ đích**, không chỉ thay VPN route.
+Workloads behind an IPsec VPN or PrivateLink still need **per-workload credentials and app authorization**. VPNs encrypt segments rather than merging every Pod in a subnet into one trusted caller. If a token or mTLS key leaves the VPN subnet, **revoke it at the target service** rather than just editing VPN routes.
 
-### 17.4. Ingress credentials và egress credentials
+### 17.4. Ingress Credentials vs. Egress Credentials
 
-Phân biệt:
+Distinguish clearly:
 
-- **Ingress server credential:** private key/certificate để Pod/proxy chứng minh danh tính với caller.
-- **Egress client credential:** token/cert để Pod gọi upstream.
-- **Trust bundle:** CA/public keys để xác minh phía bên kia.
+- **Ingress server credential:** private key/cert proving server identity to callers.
+- **Egress client credential:** token/cert presented by the Pod to upstreams.
+- **Trust bundle:** CA/public keys authenticating remote peers.
 
-Nếu mọi service dùng chung **một bundle và private key** cho ingress/egress, compromised workload có thể mạo danh nhiều dịch vụ. Cấp **identity theo service/role và hướng quyền**, với certificate/EKU/scopes phù hợp giao thức được triển khai.
+Sharing **one keypair across all services** for both ingress and egress lets one compromised Pod impersonate multiple systems. Issue **per-service, per-role identities** with protocol-appropriate EKUs and scopes.
 
-## 18. Giám sát misuse và phát hiện rò rỉ credential từ runtime
+## 18. Monitoring Misuse and Detecting Runtime Credential Leaks
 
-Để phát hiện token/certificate bị lạm dụng, chỉ nhìn **Network flow logs** là chưa đủ: flow logs cho IP/port/bytes/time/action, nhưng không cho biết **credential nào** được dùng trong HTTP/TLS và user nào được ủy quyền.
+Network flow logs alone cannot spot stolen credentials: they record IPs, ports, bytes, and verdicts without knowing **which JWT or cert** rode inside TLS or which end user authenticated.
 
-### 18.1. Kết hợp telemetry nhiều lớp
+### 18.1. Correlate Multi-Layer Telemetry
 
-| Nguồn | Dữ liệu hữu ích | Giới hạn |
+| Source | Valuable Evidence | Blind Spots |
 | --- | --- | --- |
-| Kubernetes audit | SA và tài khoản nào gọi API, thay Secret/Role/Pod | Không thấy mọi traffic tới cloud/API bên ngoài |
-| Cloud IAM/STS audit | Role assumption, subject, service, resource access | Không mặc định thấy token đã bị copy ngoài nền tảng |
-| Mesh/proxy mTLS logs | Authenticated workload ID, peer, handshake outcome | Không chứng minh quyền sở hữu dữ liệu ở app |
-| CNI/eBPF/flow logs | Source/destination IP/port, egress bất thường | Không chứa bearer token, có sampling/coverage gaps |
-| Application access logs | Route, authenticated client/user, status/decision | Dễ lộ tokens nếu log headers không được redact |
-| Secret manager audit | Ai/bằng identity nào đọc hoặc rotate secret | Đọc hợp lệ không chứng minh không bị lạm dụng |
-| EDR/runtime detection | Process/file access, unexpected exec/dump, node events | Không luôn liên kết được chính xác với JWT/API operation |
-| CI/CD/admission audit | Image/mount/RBAC policy và deployment changes | Chỉ là cấu hình, không chứng minh runtime không có compromise |
+| Kubernetes audit | Which SA/user called APIs or touched Secrets/Roles/Pods | Blind to external cloud/partner calls |
+| Cloud IAM / STS audit | Role assumptions, subjects, services, resource calls | Misses stolen tokens until replayed against cloud APIs |
+| Mesh / proxy mTLS logs | Verified workload IDs, peers, handshake results | Does not verify app-level tenant ownership |
+| CNI / eBPF flow logs | Src/dst IPs, ports, unusual egress | Lacks bearer tokens; affected by sampling/gaps |
+| App access logs | Routes, verified clients/users, 200/401/403 decisions | Leaks secrets if headers go unredacted |
+| Secret manager audit | Who read/rotated secrets under which identity | Authorized reads don't show downstream misuse |
+| EDR / runtime detection | Process/file reads, rogue `exec`/dumps, node events | Harder to tie directly to specific HTTP/JWT calls |
+| CI/CD / admission audit | Image, mount, RBAC, and deploy policy diffs | Shows static config, not runtime compromise |
 
-### 18.2. Những tín hiệu đáng điều tra
+### 18.2. High-Signal Anomalies Worth Investigating
 
-- Workload **vốn không cần Kubernetes API** đột nhiên gọi API để đọc Secret hoặc liệt kê namespaces.
-- Một **ServiceAccount** được cấp Role mới hoặc binding thay đổi ngoài quy trình.
-- Pod không có nhiệm vụ quản trị truy cập **metadata, identity broker hoặc secret manager** bất thường.
-- Credential của service A được dùng từ **network origin, region, cluster hoặc workload identity** không phù hợp với policy.
-- **mTLS handshake failures/unknown peer ID** tăng đột biến ngay sau certificate/CA change.
-- Runtime logs/trace exporter phát hiện các **synthetic secret markers** trong staging hoặc scanner an toàn cảnh báo rò secrets thật đã được kiểm soát.
-- Container bắt đầu có **unexpected exec, privilege escalation, hostPath mount hoặc socket access**.
-- Egress tới **destination mới** cùng thời điểm IAM token issuance tăng mà không có change ticket.
+- Workload **needing zero Kubernetes API access** starts querying Secrets or listing namespaces.
+- **ServiceAccount** gains new RoleBindings outside change tickets.
+- Non-admin Pod unexpectedly contacts **metadata, identity brokers, or secret managers**.
+- Service A's identity appears from an anomalous **network origin, region, cluster, or workload**.
+- Spike in **mTLS handshake failures / unknown peer IDs** outside planned CA rollouts.
+- Staging pipelines or scanners flag **canary marker leaks** or exposed live credentials.
+- Containers trigger **unexpected `exec`, privilege escalation, `hostPath` mounts, or socket access**.
+- Outbound flows to **new destinations** coincide with unexpected IAM token minting.
 
-### 18.3. Tránh gán nhãn “token bị đánh cắp” quá sớm
+### 18.3. Avoid Jumping to "Stolen Token" Too Fast
 
-Một token được dùng từ IP lạ có thể do **NAT/LB, DR failover, cloud region mới, proxy egress hoặc thay đổi route hợp lệ**. Cần xác minh **issuer logs, workload/pod UID, cloud role session, authenticated client, NAT mapping, control-plane changes và traffic baseline**. Nếu evidence thiếu, ghi **suspected misuse** và mở điều tra; không coi một IP khác là bằng chứng hoàn tất.
+A token presenting from an unfamiliar IP might simply reflect **NAT/LB scaling, DR failover, new regions, egress proxies, or valid routing changes**. Correlate **issuer logs, Pod UIDs, cloud role sessions, authenticated callers, NAT maps, control-plane edits, and baselines**. Label gaps honestly as **suspected misuse** pending proof.
 
-### 18.4. Metrics tối thiểu
+### 18.4. Minimum Detection Metrics
 
-| Metric | Cảnh báo/ý nghĩa |
+| Metric | Operational Meaning |
 | --- | --- |
-| Certificate/token expires soon | Ngăn expiry outage |
-| Identity issuance failures | Workload không lấy được credential mới |
-| Secrets read by unusual identity | Bất thường cần review access |
-| RBAC/IAM policy drift | Quyền rộng hơn baseline |
-| mTLS peer authorization denies | Caller không thuộc allowed identity |
-| API 401/403 by service ID | Audience/scope/expiry hoặc misuse |
-| Egress to unexpected destinations | Có thể là exfiltration/misconfiguration |
-| Runtime debug/keylog enabled | Nguy cơ lộ raw traffic/session secrets |
-| Secret present in support artifacts | Lộ qua logs/dumps/ticket |
-| Revoked credential still accepted | Gap trong verifier cache/revocation |
+| Cert / token time-to-expiry | Prevents expiration outages |
+| Identity issuance failures | Catches broken credential fetching |
+| Unusual identities reading Secrets | Flags access creep or probing |
+| RBAC / IAM policy drift | Flags widening grants above baseline |
+| mTLS peer authorization denials | Catches wrong/unapproved callers |
+| API 401/403 grouped by service ID | Highlights audience/scope mismatch or abuse |
+| Unexpected outbound egress targets | Flags potential exfiltration or drift |
+| Runtime debug / keylog enabled | Flags raw traffic/key leak hazards |
+| Secrets spotted in support artifacts | Flags logging/dump hygiene breakdowns |
+| Revoked credentials still accepted | Exposes verifier cache or revocation gaps |
 
-## 19. Runbook xử lý khi nghi network credential bị lộ
+## 19. Runbook When Network Credential Exposure Is Suspected
 
-**Mục tiêu:** hạn chế việc dùng credential bị lộ, xác định phạm vi quyền và lưu lượng đã bị sử dụng, bảo toàn bằng chứng, phục hồi dịch vụ hợp lệ và ngăn tái diễn. Không cố giải quyết bằng cách **xóa log, đổi Pod name hoặc chỉ restart container**.
+**Objective:** halt unauthorized credential use, bound affected permissions and traffic, preserve evidence, restore clean services, and prevent recurrence. Never "fix" incidents by **deleting logs, renaming Pods, or merely restarting containers**.
 
-### 19.1. Phân vai
+### 19.1. Incident Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Incident commander | Ưu tiên rủi ro, quyết định cô lập/gián đoạn, điều phối và thời gian |
-| SOC/DFIR | Bằng chứng, timeline, identity usage, endpoint/network investigation |
-| Platform/Kubernetes team | Pod/node isolation, RBAC/admission, workload rollout, network policies |
-| IAM/PKI/Secret manager team | Revoke/rotate token/key/cert, kiểm tra trust và blast radius |
-| Application owner | Business SLI, retry behavior, authentication/authorization và recovery |
-| Cloud/network team | Cloud IAM/STS, SG/firewall/VPN/NAT/flow logs và đường bypass |
-| Data/privacy/legal owner | Data classification và nghĩa vụ thông báo nếu incident yêu cầu |
+| Incident commander | Risk triage, containment trade-offs, coordination, timeline |
+| SOC / DFIR | Evidence, timelines, identity usage, endpoint/network forensics |
+| Platform / Kubernetes team | Pod/node quarantine, RBAC/admission fixes, clean rollouts, NetworkPolicies |
+| IAM / PKI / Secret manager team | Revoke/rotate tokens/keys/certs, verify trust and blast radius |
+| Application owner | Business SLIs, retry behavior, app AuthN/AuthZ, functional recovery |
+| Cloud / network team | Cloud IAM/STS, SGs/firewalls/VPN/NAT/flow logs, closing bypasses |
+| Data / privacy / legal | Data classification and regulatory/breach notifications |
 
-### 19.2. Năm giai đoạn
+### 19.2. Five Phases
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện token/key có thể lộ"] --> B["Xác định loại bí mật & identity"]
-    B --> C["Cô lập nguồn rò, giữ bằng chứng"]
-    C --> D["Revoke/deny/rotate tại verifier và issuer"]
-    D --> E["Đối chiếu IAM, K8s, network, app logs"]
-    E --> F["Phục hồi workload từ nguồn tin cậy"]
-    F --> G["Kiểm tra old credential denied và app healthy"]
-    G --> H["Postmortem, hardening, retention và owners"]
+    A["Detect possible token/key exposure"] --> B["Identify secret class & identity"]
+    B --> C["Isolate leak source, preserve evidence"]
+    C --> D["Revoke/deny/rotate at verifiers & issuers"]
+    D --> E["Correlate IAM, K8s, network, app logs"]
+    E --> F["Rebuild workload from trusted source"]
+    F --> G["Verify old credential denied & app healthy"]
+    G --> H["Postmortem, hardening, retention & owners"]
 ~~~
 
-**Trình tự có thể thay đổi khi đang có truy cập trái phép nghiêm trọng.** Việc thu hồi credential đôi khi cần ưu tiên ngay để giảm thiệt hại; đồng thời vẫn phải có **forensic preservation tối thiểu** theo khả năng và kế hoạch incident. Không kéo dài compromise chỉ để có đủ log.
+**Ordering adapts during active exploitation.** Immediate revocation sometimes takes precedence over waiting for slow diagnostics, while still capturing **minimum forensic state** safely. Never let active abuse linger merely to collect extra telemetry.
 
-### 19.3. Thu thập chứng cứ không làm lộ thêm bí mật
+### 19.3. Preserving Evidence Without Spreading Secrets
 
-| Bằng chứng | Ghi lại | Không nên đưa vào ticket chung |
+| Domain | Record Safely | Keep Out of Shared Tickets |
 | --- | --- | --- |
-| Kubernetes | Namespace, Pod UID, node, ServiceAccount, RoleBinding, owner, timeline | Raw projected token, Secret data |
-| Identity/STS | Issuer, audience, subject, role ID, issuance time, policy revision | Bearer token hoặc session secret |
-| mTLS/PKI | Public certificate serial, fingerprint, expiry, trust domain | Private key, decrypted traffic keys |
-| Cloud/secret manager | IAM access events, secret version IDs, rotation/audit, object access | API keys, database password |
-| Runtime | Pod restart/exec events, image digest, mounts, privilege settings | Heap dump chứa secrets trừ khu vực evidence được khóa |
-| Network | Flow source/dest, port, NAT/LB, egress path, VPN tunnels | Packet payload/tokens ngoài phạm vi được phép |
-| Application | Request ID, verified identity, endpoint, 401/403, resource decisions | Authorization/Cookie headers, PII raw |
+| Kubernetes | Namespace, Pod UID, node, SA, RoleBinding, owner, timeline | Raw projected tokens, Secret payloads |
+| Identity / STS | Issuer, audience, subject, role ID, issue time, policy rev | Raw bearer tokens or session secrets |
+| mTLS / PKI | Public cert serial, fingerprint, expiry, trust domain | Private keys, TLS session keys |
+| Cloud / secret manager | IAM access events, secret version IDs, rotation/object audits | API keys, database passwords |
+| Runtime | Restart/`exec` events, image digest, mounts, privileges | Memory dumps with secrets outside locked evidence vaults |
+| Network | Src/dst IPs, ports, NAT/LB, egress paths, VPN hops | Unsanitized packet payloads/tokens |
+| Application | Request ID, verified identity, route, 401/403, resource verdicts | `Authorization`/`Cookie` headers, raw PII |
 
-### 19.4. Tình huống cụ thể: JWT access token lộ
+### 19.4. Playbook: Leaked JWT Access Token
 
-1. Xác định **issuer, audience, subject, scopes, expiry, token type và nơi có bản sao**. Nếu token lộ trong log, bảo vệ và hạn chế truy cập log đó.
-2. Áp **deny/revocation** theo khả năng verifier, giảm quyền/disable principal hoặc revoke session; phân biệt **self-contained JWT** với **opaque introspected token**.
-3. Cô lập container/process đã lộ, tắt export nhạy cảm, cập nhật secret injection và policy.
-4. Xem **API usage theo token identity/subject, resource/tenant access, nguồn/region, thời gian và audit**; không cần sao chép raw token vào SIEM.
-5. Cấp credential mới cho workload sạch, xác minh correct audience/scope và application SLI.
-6. Test **bản sao token cũ bị từ chối theo cơ chế được phê duyệt**, đồng thời không ghi nó vào log hay truyền trong kênh không an toàn.
+1. Identify **issuer, audience, subject, scopes, expiry, token type, and all copy locations**; lock down any exposed logs immediately.
+2. Enforce **denial/revocation** per verifier support (disabling principal/sessions, differentiating **stateless JWTs** vs. **introspected opaque tokens**).
+3. Quarantine the leaking container/process, shut off unsafe log/debug exports, fix injection/policy flaws.
+4. Audit **API usage by subject/token ID, tenant/resource hits, source regions, and timestamps** without indexing raw tokens into SIEMs.
+5. Deploy clean workloads with fresh credentials, verifying exact audience/scope and SLIs.
+6. Confirm **old token copies fail verification** via approved checks without logging raw secrets.
 
-### 19.5. Tình huống cụ thể: mTLS private key bị lộ
+### 19.5. Playbook: Compromised mTLS Private Key
 
-1. Xác định **workload identity, certificate serial, issuer/CA, expiry, pods/instances** dùng key.
-2. Cách ly điểm lộ; thay key/certificate và cập nhật **server-side authorization hoặc trust controls** để hạn chế identity cũ.
-3. Xem **CA key có bị lộ không**. Nếu chỉ một leaf key bị lộ thì **không mặc định** phải rotate cả CA; nếu CA key thực sự bị lộ, blast radius lớn hơn.
-4. Kiểm tra **revocation enforcement và existing TLS sessions**, không suy xóa Pod là tất cả kết nối đã đóng.
-5. Xác minh từng hop mesh/TLS **còn xác thực đúng peer** và không chấp nhận identity cũ ngoài chính sách.
-6. Đánh giá lưu lượng trái phép đã thực hiện bằng **proxy logs, API auth, workload audit và flow logs**.
+1. Identify **workload identity, cert serial, issuer/CA, expiry, and Pods/instances** using that key.
+2. Isolate the compromised endpoint; rotate the key/cert and tighten **server-side authZ or trust policies** blocking the compromised identity.
+3. Verify whether the **CA private key itself was exposed**. A single leaked leaf key does **not automatically** force rotating the whole CA; a compromised CA key triggers broader rotation.
+4. Inspect **revocation enforcement and active TLS connections**—deleting Pods does not drop pre-established peer sessions elsewhere.
+5. Verify every mesh/TLS hop continues validating peers strictly without lingering exceptions.
+6. Audit unauthorized API/traffic history across **proxy logs, app auth, workload audits, and flow logs**.
 
-### 19.6. Tình huống cụ thể: ServiceAccount token có quyền rộng
+### 19.6. Playbook: Over-Privileged ServiceAccount Token
 
-1. Inventory những **Role/ClusterRoleBindings**, group bindings, cloud federation grants liên quan SA.
-2. Tạm dừng/quarantine workload, thu hẹp **RBAC/IAM và external trust** đúng scope.
-3. Tìm **Kubernetes API audit** cho những request bất thường từ SA, đặc biệt get/list/watch Secrets, create pods, exec, modify workload.
-4. Kiểm tra **bound token issuance, Pod UID, kubelet logs, ServiceAccount lifecycle và audit** nếu có.
-5. Deploy workload với **SA quyền tối thiểu**, automount false nếu không cần hoặc scoped projected token nếu có.
-6. Test RBAC **ALLOW đúng action và DENY secrets/admin actions**, rồi quan sát SDK connectivity.
+1. Inventory all **Roles/ClusterRoleBindings**, groups, and cloud federation links tied to that SA.
+2. Quarantine the workload and narrow **RBAC/IAM and federation bindings** to strict scope.
+3. Search **Kubernetes API audits** for unusual SA calls—especially `get`/`list`/`watch secrets`, `create pods`, `exec`, and workload edits.
+4. Inspect **bound token issuance, Pod UIDs, kubelet logs, and SA audit events** where recorded.
+5. Redeploy with a **least-privilege SA**, disabling automount if unneeded or binding scoped projected tokens.
+6. Test RBAC: legitimate calls **ALLOW**, secrets/admin calls **DENY**, and confirm SDK health.
 
-### 19.7. Điều kiện kết thúc incident
+### 19.7. Incident Closure Criteria
 
-- Nguồn rò được **khắc phục**, workloads/hosts nghi compromise được xử lý bằng phương án tin cậy.
-- Credential hoặc quyền bị lộ đã được **vô hiệu hóa/giảm phạm vi** tại verifier, không chỉ đổi file.
-- Từng identity/role có **owner, affected resources và last authorized use**.
-- **Logs, artifacts, secrets** không tiếp tục phát tán qua incident ticket/pipeline.
-- Kết nối hợp lệ **TLS/mTLS/API/DB** phục hồi trong SLO; những request trái quyền **DENY**.
-- Có danh sách **remaining gaps**: token chưa thể revoke tức thời, session chưa kết thúc, log sampling, external provider caches.
-- Postmortem có **action owners, kiểm soát phòng ngừa, deadline và regression tests**.
+- Leak vector **fixed**; potentially compromised workloads/hosts rebuilt cleanly from trusted artifacts.
+- Compromised credentials/grants **revoked/disabled** at verifiers, not merely swapped on disk.
+- Each impacted identity/role has an **owner, resource impact list, and last authorized action**.
+- **Logs, artifacts, and secrets** purged from insecure tickets/pipelines.
+- Legitimate **TLS/mTLS/API/DB** paths pass SLOs while unauthorized retries return **DENY**.
+- **Residual gaps** documented openly (un-revocable short-TTL tokens, active session windows, log sampling, external caches).
+- Postmortem assigns **preventive guardrails, owners, deadlines, and regression tests**.
 
-## 20. Case study A: ServiceAccount token của một Pod bị gửi vào log
+## 20. Case Study A: Pod ServiceAccount Token Logged to Observability Pipeline
 
-**Bối cảnh giả định:** Một ứng dụng quản lý đơn hàng sử dụng thư viện Kubernetes SDK dù chức năng chính không cần Kubernetes API. Pod tự mount ServiceAccount token, trong một exception logger đã vô tình in một HTTP request chứa **Authorization: Bearer**. Log được chuyển tới một hệ thống quan sát có nhiều người có quyền xem.
+**Hypothetical scenario:** An order-management app bundles a Kubernetes SDK even though business logic needs zero Kubernetes API access. The Pod auto-mounts the default SA token, and an exception handler logs full HTTP client headers carrying **`Authorization: Bearer ...`**, shipping them into a broadly readable log cluster.
 
-### 20.1. Đánh giá rủi ro
+### 20.1. Risk Assessment
 
-| Câu hỏi | Điều cần làm rõ |
+| Question | What to Establish |
 | --- | --- |
-| Token có thực sự xuất hiện? | Xác minh trong restricted evidence channel, không copy raw token |
-| Token là loại nào? | Projected bound token hay credential legacy, issuer/audience/expiry |
-| ServiceAccount có quyền gì? | RBAC get/list/watch Secrets, Pod exec, config changes và bindings |
-| Log đã đi đâu? | Log agents, aggregator, retention, export, alert/webhook, downloads |
-| Ai có thể đọc log? | IAM/RBAC, external vendors, support tickets |
-| Có dấu hiệu misuse? | Kubernetes audit, cloud STS nếu federation, unusual API calls |
+| Did the token actually land in logs? | Verify inside restricted evidence channels without pasting raw tokens |
+| What token type was leaked? | Bound projected token vs. legacy static secret; issuer, audience, expiry |
+| What can the ServiceAccount access? | `get`/`list`/`watch` Secrets, Pod `exec`, Deployments, bindings |
+| Where did logs replicate? | Log agents, aggregators, archives, alerts, webhooks, downloads |
+| Who can read those logs? | Internal IAM/RBAC, third-party SaaS vendors, support exports |
+| Are there signs of misuse? | K8s audit, cloud STS federation logs, anomalous API calls |
 
-### 20.2. Các hành động
+### 20.2. Response Steps
 
-1. Hạn chế quyền truy cập log bị ảnh hưởng; xác định **toàn bộ nơi token đã được nhân bản** theo data lineage.
-2. Thu hẹp ServiceAccount RBAC ngay nếu quá rộng, cô lập Pod và xác minh issuer/expiry/revoke options.
-3. Nếu app không cần Kubernetes API, **tắt automount** và bỏ SDK không cần, hoặc tách chức năng sang workload có identity riêng.
-4. Sửa **log redaction** ở HTTP clients/framework và test với token giả.
-5. Rotate/revoke phù hợp, kiểm tra **credential cũ đã bị từ chối** và ứng dụng vẫn phục vụ đúng request.
-6. Rà soát **đường đọc Secret gián tiếp** qua quyền tạo Pod/mount thay vì chỉ kiểm tra get Secret.
+1. Lock down access to affected logs and trace **full log replication lineage**.
+2. Trim excessive SA RBAC grants immediately, quarantine affected Pods, verify token expiry/revocation options.
+3. Since the app needs zero Kubernetes API access, **disable automount**, strip unneeded SDK dependencies, or split admin duties into a dedicated identity.
+4. Fix **HTTP client/framework header redaction** and test with synthetic canary markers.
+5. Rotate/revoke as supported, confirming **old credentials fail** while business traffic stays green.
+6. Audit **indirect Secret exposure** via Pod-creation/mount rights rather than checking `get secrets` alone.
 
-### 20.3. Bài học
+### 20.3. Lesson Learned
 
-**Token ngắn hạn không bù được một logging pipeline công khai rộng**. Nếu workload không cần Kubernetes API, cách bảo vệ mạnh hơn là **không cấp credential ngay từ đầu**, rồi ràng buộc quyền và log hygiene cho những phần thật sự cần token.
+**Short-lived tokens cannot compensate for wide-open logging pipelines.** Whenever a workload needs no Kubernetes API access, the strongest fix is **never mounting the token at all**, paired with least-privilege RBAC and verified log redaction elsewhere.
 
-## 21. Case study B: certificate mTLS hết hạn sau khi sidecar không reload
+## 21. Case Study B: mTLS Certificate Expires Because Sidecar Fails to Reload
 
-**Bối cảnh giả định:** Service mesh cấp certificate có TTL ngắn cho Pod **payments**. Identity agent đã cập nhật file/secret và log báo “rotation success”, nhưng một phiên bản proxy cũ **vẫn giữ TLS context trước đó**. Sau khi certificate cũ hết hạn, một số RPC từ **orders** tới payments bắt đầu thất bại.
+**Hypothetical scenario:** A mesh issues short-lived certificates to **`payments`** Pods. The identity agent rotates the mounted cert file and logs `"rotation success"`, yet an older proxy build **keeps its old in-memory TLS context**. Once the old cert expires, RPCs from **`orders`** to `payments` fail.
 
-### 21.1. Điều không được suy đoán
+### 21.1. Never Assume From Indirect Signals
 
-- **File timestamp đổi** chưa chứng minh proxy đã đọc key mới.
-- **CA cấp certificate mới** chưa chứng minh tất cả peers có **trust bundle** phù hợp.
-- **Readiness trả OK** chưa chứng minh mTLS giữa hai workloads thành công.
-- **HTTP 503** từ gateway không chứng minh backend application process chết.
+- **Updated file timestamps** do not prove the proxy loaded the new private key.
+- **CA issuing a new cert** does not prove every peer holds the updated **trust bundle**.
+- **Readiness passing HTTP 200** does not prove workload-to-workload mTLS succeeds.
+- **Gateway HTTP 503** does not prove the backend app process crashed.
 
-### 21.2. Bằng chứng và xử lý
+### 21.2. Evidence and Remediation
 
-| Nguồn | Cần xem |
+| Source | Inspect |
 | --- | --- |
-| Identity/CA logs | Cert issued time, serial, notBefore/notAfter, workload identity |
-| Sidecar/agent | Secret delivery event, reload success/failure, SDS or equivalent status |
-| TLS metrics | Handshake failures: expired cert, unknown CA, identity mismatch |
-| Kubernetes events | Pod restart, image digest, config/secret mount behavior |
-| Application | RPC error types, retry, business SLI, active connections |
-| Security policy | Allowed peer identities, trust bundle revision và rollout |
+| Identity / CA logs | Issue timestamps, serials, `notBefore`/`notAfter`, workload identity |
+| Sidecar / agent | Secret delivery events, reload success/errors, SDS status |
+| TLS metrics | Handshake errors: expired cert, unknown CA, identity mismatch |
+| Kubernetes events | Pod restarts, image digests, volume mount updates |
+| Application | RPC errors, retries, business SLIs, active pooled connections |
+| Security policy | Allowed peer identities, trust bundle revisions, rollout status |
 
-**Khắc phục:** canary restart/reload proxy theo cơ chế được hỗ trợ, kiểm tra handshake thực trên luồng được phép, phối hợp CA trust rollout có overlap và xác nhận **old certificate không còn được dùng** sau hạn được phê duyệt. Không **tắt peer verification** hoặc cho mọi trust domain qua mTLS chỉ để bỏ lỗi.
+**Fix:** canary-reload or restart proxies safely, test live handshakes on permitted flows, coordinate overlapping CA rollouts, and verify **old certs are rejected** post-window. Never **disable peer verification** or accept wildcard trust domains just to silence expiry errors.
 
-### 21.3. Bài học
+### 21.3. Lesson Learned
 
-**Rotation có ba thành phần:** phát hành credential mới, đưa vào runtime và **thực sự sử dụng trong kết nối mới**. Muốn SLO ổn định cần cảnh báo trước expiry và test **mTLS end-to-end**, không chỉ kiểm file.
+**Rotation has three halves (stages):** minting the credential, delivering it to runtime, and **actually serving it on live connections**. Keep SLOs steady with pre-expiry alerts and **end-to-end mTLS checks** rather than file-stat checks.
 
-## 22. Case study C: nhầm quyền cloud identity khi dùng chung ServiceAccount
+## 22. Case Study C: Cloud Identity Privilege Confusion via Shared ServiceAccount Names
 
-**Bối cảnh giả định:** Dev và Prod workloads nằm trong hai namespaces nhưng cùng sử dụng một ServiceAccount name và identity trust policy quá rộng. Một Dev Pod không cần truy cập dữ liệu khách hàng lại có thể xin temporary credentials cho một cloud role đọc production storage.
+**Hypothetical scenario:** Dev and Prod workloads live in separate namespaces yet reuse the same ServiceAccount name alongside an overly broad OIDC federation trust policy. A Dev Pod needing zero customer data requests temporary cloud credentials for a role reading Production object storage.
 
-### 22.1. Vì sao đây là lỗi identity, không chỉ firewall?
+### 22.1. Why This Is an Identity Flaw, Not Just a Firewall Bug
 
-Một **cloud role** được cấp dựa trên điều kiện **OIDC issuer/audience/subject** và trust binding. Nếu trust cho phép quá rộng, token hợp lệ từ Dev có thể được chấp nhận như Prod. Dù ban đầu NetworkPolicy chặn egress, attacker có thể tìm **một allowed route, proxy hoặc external location** nơi cloud token được dùng, nếu đã lấy được token hoặc quyền cloud tương ứng.
+**Cloud roles** evaluate **OIDC issuer/audience/subject** conditions and trust bindings. Over-broad trust bindings accept Dev assertions as Production callers. Even if NetworkPolicy initially blocks Dev egress, attackers can pivot via **allowed routes, shared proxies, or external callers** once they extract valid temporary cloud tokens.
 
-### 22.2. Bằng chứng và cách giảm rủi ro
+### 22.2. Evidence and Mitigation
 
-1. Đối chiếu **OIDC trust conditions** và subject thật theo namespace/ServiceAccount/cluster.
-2. Kiểm tra **role/resource IAM permissions**; vai trò Prod có bị dùng bởi Dev caller không?
-3. Ràng buộc federation theo **đúng workload identity**; tách roles và resources giữa environments.
-4. Kiểm tra Pod không tự lấy token dành cho cloud broker nếu không cần, và source/service restrictions.
-5. Giảm blast radius bằng **resource-level permissions, permission boundaries và deny conditions** theo hỗ trợ.
-6. Correlate **STS/identity audit, cloud object access logs, workload/Pod identity và flow telemetry**.
-7. Test **Dev→Prod DENY**, Prod được phép đúng tài nguyên ALLOW, và unknown workload DENY.
+1. Audit **OIDC trust conditions** against exact cluster, namespace, and ServiceAccount subjects.
+2. Review **IAM role and resource policies** to catch Dev identities reaching Prod storage.
+3. Bind federation strictly to **distinct per-environment workload identities**, isolating Dev vs. Prod roles and resources.
+4. Keep unneeded Pods from accessing cloud token brokers and enforce service/source boundaries.
+5. Enforce **resource-level permissions, permission boundaries, and explicit denies**.
+6. Correlate **STS audit logs, object-storage access logs, Pod identities, and flow telemetry**.
+7. Test **Dev→Prod DENY**, valid Prod ALLOW, and unlisted workload DENY.
 
-**Bài học:** **Danh tính ServiceAccount chỉ có ý nghĩa trong ranh giới issuer/cluster/trust binding được kiểm chứng**. Tên giống nhau không phải bằng chứng cùng quyền, nhưng **trust quá rộng** có thể biến một token Dev thành cloud access ngoài chủ đích.
+**Lesson learned:** **a ServiceAccount name only means something inside verified issuer, cluster, and trust bindings.** Matching names never prove identical authority—loose federation turns Dev tokens into unintended Production cloud access.
 
-## 23. Thực hành Python offline: đánh giá cấu hình và vòng đời credential
+## 23. Offline Python Lab: Auditing Credential Configs and Lifecycles
 
-Bài lab này **chỉ phân tích dữ liệu Python giả lập trong bộ nhớ**, không đọc filesystem, không mở socket, không gọi Kubernetes/cloud API, không sinh/giải mã token và không sửa tài nguyên. Mục tiêu là **đánh dấu những cấu hình cần review**, không tự kết luận một workload an toàn hay đã bị xâm nhập.
+This lab analyzes **purely synthetic in-memory Python data**—reading zero filesystems, opening zero sockets, calling zero Kubernetes/cloud APIs, generating/decoding zero real tokens, and modifying zero infrastructure. Its goal is to **flag configurations needing human review**, never to certify a workload safe or compromised.
 
-### 23.1. Mô hình đầu vào
+### 23.1. Input Model
 
-Mỗi workload có:
+Each workload captures:
 
-- **namespace và owner** để phân định môi trường.
-- Cờ **automount ServiceAccount token**; riêng trường hợp cần token tường minh phải được đánh giá theo audience/role.
-- Có/không **static credential trong environment**.
-- Có/không **mTLS key volume**, chính sách read-only và bảo vệ quyền file.
-- **Privilege/hostPath/runtime socket** để nhận diện khả năng mở rộng blast radius.
-- Danh sách **credential audiences** dự kiến.
-- Số ngày **còn lại trước khi certificate hết hạn** (số giả định).
+- **`namespace` and name** distinguishing environments.
+- **`automount_service_account_token`** vs. actual API need (explicit projected tokens still require audience/role review).
+- Whether **static credentials sit in environment variables**.
+- **mTLS key mounts**, read-only volume settings, and permissions.
+- **Privileged flags / runtime socket mounts** reflecting blast radius.
+- Expected **credential audiences**.
+- Hypothetical **days remaining until certificate expiration**.
 
 ~~~python
 from dataclasses import dataclass
@@ -1045,85 +1045,85 @@ assert "CERT_EXPIRY_SOON" in review(examples[1])
 assert "RUNTIME_SOCKET_EXPOSURE" in review(examples[1])
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 orders []
 legacy-debug ['UNNEEDED_K8S_API_TOKEN', 'STATIC_TOKEN_ENV_RISK', 'TLS_KEY_VOLUME_NOT_READ_ONLY', 'PRIVILEGED_RUNTIME', 'RUNTIME_SOCKET_EXPOSURE', 'DEV_TO_PROD_CLOUD_ROLE', 'MULTIPLE_AUDIENCES_REVIEW', 'CERT_EXPIRY_SOON']
 ~~~
 
-### 23.2. Vì sao đây không phải công cụ kiểm toán bảo mật?
+### 23.2. Why Is This Not a Full Security Audit Tool?
 
-1. **Không parse manifest thật**, không đọc RBAC/IAM, PodSecurityAdmission, NetworkPolicy hoặc trust relationships.
-2. Cờ **automount** có thể được áp ở Pod/ServiceAccount, có projected token tường minh và các integrations riêng; lab không tính **effective** configuration.
-3. **Empty findings không chứng minh an toàn**. Một role có thể có permissions nguy hiểm dù có tên nghe hợp lý; audience string có thể được verifier kiểm sai.
-4. **static_token_in_env** là nhãn giả định; lab không quét token trong môi trường thật và không xử lý secret exfil.
-5. **Namespace startswith dev** chỉ là heuristic bài tập; Production cần **namespace labels, cluster/account ID, policy và identity provider trust**.
-6. **Certificate TTL** chỉ là một chỉ số: có thể sắp hết hạn nhưng rotation tự động hoạt động; ngược lại cert còn 45 ngày vẫn có thể bị lộ private key.
-7. **TLS key volume read-only** không ngăn process đã bị compromise **đọc file**; phải hạn chế quyền, identity và thư mục mount.
-8. Không có network connection, issuer verification, workload attestation hoặc thực thi revoke trong ví dụ.
+1. **Does not parse live manifests**, RBAC/IAM, PodSecurityAdmission, NetworkPolicies, or federation trusts.
+2. **Automount** can be overridden across Pod vs. SA, explicit projected volumes, or sidecars; the toy script skips effective precedence.
+3. **Empty findings never prove safety.** A benign-sounding role can still grant broad wildcard access, or verifiers may skip audience validation.
+4. **`static_token_in_env`** is a synthetic boolean rather than scanning live runtime environments or leaks.
+5. **`namespace.startswith("dev")`** is an educational heuristic; Production needs **namespace labels, cluster/account IDs, policies, and IdP trust assertions**.
+6. **Certificate TTL** is a single metric: imminent expiry works smoothly under healthy auto-rotation, while a 45-day cert might already have a leaked key.
+7. **`readOnly` TLS key volumes** still let a compromised process **read and copy the key**; restrict file permissions, identities, and mount scopes.
+8. Real systems also require network tests, issuer checks, workload attestation, and live revocation verification.
 
-### 23.3. Bài tập mở rộng
+### 23.3. Extension Exercises
 
-1. Thêm trường **serviceAccountName, projectedTokenAudience, issuer**, cảnh báo nếu token được gửi tới service khác audience.
-2. Thêm **credential_expiry** theo UTC, dùng timezone-aware timestamps và clock-skew tolerance.
-3. Thêm trường **RBAC verbs/resources** và cảnh báo nếu app thường có **get/list/watch secrets** hoặc **create privileged Pods**.
-4. Thêm **environment/cluster/account** để phân biệt Dev/Prod thay vì dựa vào tên namespace.
-5. Phân biệt **static API key** với **short-lived token lấy từ workload identity**, và đánh giá refresh/revoke plan.
-6. Thêm **network_egress_destinations** và policy mapping; một token audience hẹp vẫn đáng review nếu Pod có ANY/ANY egress.
-7. Tạo bài tập canary giả lập **certificate rotation**: cert cũ và mới cùng hợp lệ trong overlap window, rồi old cert bị từ chối sau deadline.
-8. Thêm nhãn **confidence level**: những heuristic nào chỉ là gợi ý, những điều nào có thể được chứng minh từ config.
+1. Add **`service_account_name`, `projected_token_audience`, and `issuer`**, flagging tokens sent to mismatched service audiences.
+2. Add UTC **`credential_expiry`** using timezone-aware timestamps and clock-skew tolerance.
+3. Add **RBAC verbs/resources**, alerting when regular apps hold **`get/list/watch secrets`** or **create privileged Pods**.
+4. Model explicit **environment/cluster/account** attributes rather than guessing from namespace prefixes.
+5. Distinguish **static API keys** from **federated short-lived tokens**, scoring refresh and revocation readiness.
+6. Add **`network_egress_destinations`** and policy mappings—narrow audiences still need review if `ANY/ANY` egress exists.
+7. Simulate a staged **certificate rotation** test: old and new certs both pass during overlap, then old certs fail past cutoff.
+8. Tag findings with **confidence levels** separating heuristics from provable config violations.
 
-## 24. Ma trận kiểm thử bảo vệ credential trong runtime
+## 24. Runtime Credential Protection Test Matrix
 
-Chỉ kiểm thử trên **lab, staging hoặc hệ thống được cấp quyền**; không tự trích xuất secrets từ Pods người khác, không tạo payload khai thác, không gửi credentials thật tới endpoint thử, không dùng quyền cluster-admin để kiểm thử ứng dụng thông thường. Các ca có thay đổi RBAC/IAM/NetworkPolicy hoặc gây tắt kết nối phải có **approval, scope, canary và rollback**.
+Execute strictly in **labs, staging, or authorized systems**. Never harvest secrets from other workloads, run exploits, transmit real credentials to test targets, or test normal apps under `cluster-admin`. Tests modifying RBAC/IAM/NetworkPolicies or cutting traffic require **approval, scope, canary, and rollback**.
 
-| Test ID | Tình huống | Kỳ vọng / bằng chứng |
+| Test ID | Scenario | Expected Outcome / Evidence |
 | --- | --- | --- |
-| NC-01 | Pod không cần Kubernetes API | ServiceAccount token không bị tự mount theo effective config |
-| NC-02 | Pod cần projected SA token | Token có audience và expiry phù hợp, app refresh thành công |
-| NC-03 | Token dùng sai audience | API/identity broker từ chối |
-| NC-04 | Token hết hạn trong lab | API từ chối, workload refresh an toàn không retry vô hạn |
-| NC-05 | ServiceAccount không có get/list Secrets | Kubernetes API DENY kể cả khi workload có token hợp lệ |
-| NC-06 | ServiceAccount không có create privileged Pods | Kubernetes API DENY thao tác vượt quyền |
-| NC-07 | User có quyền sửa Pod spec | Review khả năng mount/read Secrets gián tiếp và admission controls |
-| NC-08 | Dev workload thử role/trust của Prod | Cloud STS/IAM DENY không đúng subject/namespace/role |
-| NC-09 | Workload hợp lệ xin temporary cloud credential | ALLOW đúng audience, resource policy và TTL |
-| NC-10 | Static credential không nằm trong image/layers | Secret scan/build review với dữ liệu giả, không lộ keys |
-| NC-11 | Registry pull credential | Chỉ node/kubelet path cần thiết có quyền pull, app container không bị cấp vô cớ |
-| NC-12 | Secret từ environment trong runtime | Có risk register; không log/display, rotation/restart semantics rõ |
-| NC-13 | Mounted TLS private key | Chỉ đúng container nhận volume, read-only và quyền file phù hợp |
-| NC-14 | Secret file bị rotate | App/proxy thực sự reload credential mới trước expiry |
-| NC-15 | Mount Secret qua subPath trong lab | Phát hiện không cập nhật tự động như ordinary secret volume |
-| NC-16 | External CSI/secret provider unreachable | Hành vi fail-closed/cache theo policy; không phát tán fallback secrets |
-| NC-17 | Pod cố dùng privileged/hostPath ngoài ngoại lệ | Admission/RBAC/DENY theo môi trường |
-| NC-18 | Application Pod cố mount runtime socket | DENY bằng policy, không cấp host control |
-| NC-19 | Non-root, read-only rootfs và capabilities | Pod chạy được workload, có profile bảo mật đúng |
-| NC-20 | Sidecar chỉ cần mTLS key | App/debug containers không nhận key file/socket trái scope |
-| NC-21 | Workload mTLS đúng peer ID | TLS handshake và application authorization ALLOW |
-| NC-22 | Workload mTLS sai peer ID/trust domain | DENY dù network reachability hợp lệ |
-| NC-23 | mTLS certificate gần hết hạn | Alert trước hạn, auto-renew và handshake mới thành công |
-| NC-24 | Thay trust bundle/CA có overlap | Không tạo outage ngoài mục tiêu; CA cũ hết hạn chính sách bị loại |
-| NC-25 | Revoked/blocked workload identity | Kết nối/API mới bị từ chối theo supported revocation semantics |
-| NC-26 | Existing sessions sau credential rotation | Session lifetime/forced reconnect được đo, không suy revoke tức thời |
-| NC-27 | Container không được truy cập metadata service | Network/identity controls DENY đúng cách; workload identity hợp lệ vẫn hoạt động |
-| NC-28 | App bị thử SSRF bằng dữ liệu giả trong lab | Không fetch endpoints không được phép, không lộ token |
-| NC-29 | Workload egress ngoài allowlist | NetworkPolicy/SG/eBPF DENY, các đường bypass được rà soát |
-| NC-30 | DNS cho workload bị hạn chế egress | Resolver traffic cần thiết ALLOW, các nguồn khác DENY |
-| NC-31 | Dev/Guest → Prod API/database | DENY theo identity và network policy |
-| NC-32 | Log pipeline nhận fake Authorization marker | Marker được redact ở app/proxy/tracing/alert sinks |
-| NC-33 | Support bundle/core dump trong lab | Không xuất raw credentials ra hệ thống ticket không có quyền |
-| NC-34 | Workload gọi Kubernetes API bất thường | Audit/detection ghi identity/verb/resource mà không ghi bearer token |
-| NC-35 | Cloud STS session từ môi trường không phù hợp | Identity audit phát hiện, policy DENY/triage đúng |
-| NC-36 | Secret manager permission thay đổi | Alert về policy drift và access, không phải raw secret material |
-| NC-37 | Pod restart/scale/move node | Credentials được cấp lại đúng identity, không chia sẻ stale token |
-| NC-38 | Multi-region/DR service identity rollout | Issuer, trust, audience và permissions không trôi khỏi policy |
-| NC-39 | Emergency revoke credential giả lập | Actor không được phép DENY, workload hợp lệ được phục hồi |
-| NC-40 | Certificate/private key leak tabletop | Đánh giá identity, session, revocation và evidence, không hứa PFS bảo vệ key bị lộ |
-| NC-41 | Security incident thay ServiceAccount RBAC | Kiểm thử ALLOW cần thiết và DENY admin/secrets ngoài quyền |
-| NC-42 | Kubernetes Secret encryption at rest | Kiểm tra cấu hình provider/KMS và backup permissions theo policy |
+| NC-01 | Pod needs no Kubernetes API | No SA token auto-mounted in effective Pod state |
+| NC-02 | Pod needs projected SA token | Token has scoped audience & expiry; app refreshes cleanly |
+| NC-03 | Wrong-audience token presented | Target API / broker rejects |
+| NC-04 | Expired token in lab | API rejects; workload refreshes cleanly without retry storms |
+| NC-05 | SA lacks `get/list Secrets` | Kubernetes API returns DENY even with valid token |
+| NC-06 | SA lacks privileged Pod creation | Kubernetes API denies escalation |
+| NC-07 | User permitted to patch Pod specs | Audited indirect Secret-mount exposure and admission gates |
+| NC-08 | Dev workload requests Prod cloud role | Cloud STS/IAM denies wrong subject/namespace/role |
+| NC-09 | Valid workload requests temporary cloud cred | ALLOW scoped to exact audience, resource policy, and TTL |
+| NC-10 | Zero static creds inside image/layers | Secret scans pass using synthetic checks without leaks |
+| NC-11 | Registry pull credentials | Restricted to node/kubelet pull paths, omitted from app env |
+| NC-12 | Runtime secret via env var | Logged in risk register; scrubbed from logs; restart policy clear |
+| NC-13 | Mounted TLS private key | Mounted strictly in target container, read-only, tight mode |
+| NC-14 | Secret file rotated | App/proxy actively loads fresh credential pre-expiry |
+| NC-15 | Secret mounted via `subPath` in lab | Documented absence of automatic live updates |
+| NC-16 | External CSI/secret store unreachable | Follows fail-closed/cache policy without unsafe fallbacks |
+| NC-17 | Out-of-policy `privileged`/`hostPath` Pod | Rejected by admission/RBAC per environment |
+| NC-18 | App Pod tries mounting runtime socket | Denied by policy; zero host control granted |
+| NC-19 | Non-root, read-only rootfs, dropped caps | Workload functions normally under hardened security profile |
+| NC-20 | Sidecar needs mTLS key only | App/debug containers lack access to key file/socket |
+| NC-21 | Valid workload mTLS peer ID | TLS handshake and app authorization ALLOW |
+| NC-22 | Mismatched mTLS peer ID / trust domain | DENY despite L3/L4 reachability |
+| NC-23 | mTLS cert approaching expiry | Pre-expiry alert fires, auto-renews, new handshakes pass |
+| NC-24 | Overlapping trust bundle / CA swap | Zero unintended outage; old CA cleanly retired post-cutoff |
+| NC-25 | Revoked/blocked workload identity | New calls fail per supported revocation semantics |
+| NC-26 | Existing sessions post-rotation | Session lifetimes and reconnect behavior verified explicitly |
+| NC-27 | Container blocked from metadata service | Network/identity controls DENY while valid workload ID works |
+| NC-28 | Synthetic SSRF probe in lab | App refuses unapproved targets and leaks zero tokens |
+| NC-29 | Out-of-allowlist workload egress | NetworkPolicy/SG/eBPF DENY; bypass paths checked |
+| NC-30 | DNS on egress-restricted workload | Required resolver ALLOW; unapproved resolvers DENY |
+| NC-31 | Dev/Guest → Prod API or database | DENY across both identity and network policies |
+| NC-32 | Fake `Authorization` canary sent to logs | Scrubbed across app, proxy, tracing, and alert sinks |
+| NC-33 | Lab support bundle / core dump | Contains zero raw credentials shipped to tickets |
+| NC-34 | Unusual Kubernetes API calls by workload | Audit/detections record identity/verb/resource without raw tokens |
+| NC-35 | Cloud STS session from unexpected env | Caught by identity audits; policy denies/triages accurately |
+| NC-36 | Secret manager permission change | Alerts on drift/access without logging raw secrets |
+| NC-37 | Pod restart, scale, or node reschedule | Fresh identity issued properly without sharing stale tokens |
+| NC-38 | Multi-region / DR identity rollout | Issuer, trust, audience, and grants stay consistent |
+| NC-39 | Simulated emergency credential revocation | Unauthorized actor DENY; clean workload recovered |
+| NC-40 | Leaf cert / key leak tabletop | Assesses identity, sessions, revocation, and logs without overselling PFS |
+| NC-41 | Post-incident SA RBAC tightening | Confirms required ALLOWs pass while admin/secrets stay DENY |
+| NC-42 | Kubernetes Secret encryption at rest | Verified KMS provider config and encrypted backup permissions |
 
-### 24.1. Mẫu hồ sơ cho mỗi ca
+### 24.1. Sample Evidence Record per Case
 
 ~~~text
 TEST ID / CHANGE ID:
@@ -1140,19 +1140,19 @@ LOG REDACTION CHECK:
 OWNER / APPROVER / ROLLBACK / REMAINING RISK:
 ~~~
 
-### 24.2. Ba tầng bằng chứng
+### 24.2. Three Layers of Proof
 
-1. **Static:** Pod YAML, RBAC, IAM trust policy, admission controls, KMS/Secret manager settings và image supply-chain review.
-2. **Runtime:** Mount/UID/GID/memory/agent behavior theo quyền, token issuance, certificate reload, proxy session và identity use.
-3. **End-to-end:** Correct workload truy cập đúng API tài nguyên **ALLOW**; sai audience, identity, tenant hoặc network zone **DENY**, gồm cả sau rotate/failover.
+1. **Static:** Pod YAML, RBAC, IAM trust policies, admission rules, KMS/secret store config, and supply-chain checks.
+2. **Runtime:** live mounts, UID/GID/RAM/agent permissions, token issuance, cert reloads, proxy sessions, and identity usage.
+3. **End-to-end:** valid workload hits allowed APIs (**ALLOW**); wrong audience, identity, tenant, or zone fails (**DENY**), including post-rotation and failover.
 
-**Một YAML có securityContext đẹp không chứng minh runtime an toàn tuyệt đối.** CNI/admission/secret provider cần thực thi đúng, IAM resource policy phải hẹp và các đường vòng phải được kiểm thử.
+**Clean `securityContext` YAML alone never proves runtime credential safety.** Ensure CNI, admission, and secret providers enforce controls, keep IAM tight, and test bypass paths.
 
-## 25. Kiến trúc tham chiếu và quy trình triển khai an toàn
+## 25. Reference Architecture and Safe Deployment Process
 
-Một ứng dụng Production có network credentials tốt không phải ứng dụng dùng nhiều công nghệ nhất, mà là ứng dụng **nhận đúng credential cần thiết, chỉ gửi đến đúng peer, dễ thu hồi và có đủ bằng chứng khi sự cố xảy ra**.
+A Production workload with strong credential security isn't the one using the most tools—it is the one that **receives strictly minimal credentials, sends them solely to verified peers, revokes effortlessly, and leaves complete non-secret audit evidence**.
 
-### 25.1. Kiến trúc gợi ý
+### 25.1. Reference Architecture
 
 ~~~mermaid
 flowchart LR
@@ -1167,35 +1167,35 @@ flowchart LR
     P -. "Peer auth/metrics" .-> L
 ~~~
 
-Các bất biến nên được giữ:
+Invariants to preserve:
 
-1. **Không có shared Production static key** trong image, ConfigMap, repository hoặc debug logs.
-2. **ServiceAccount** của Orders không được quyền quản trị Kubernetes nếu không có use case được phê duyệt.
-3. **Cloud role** được cấp theo workload identity (issuer+subject+audience) và chỉ cho phép tài nguyên cần thiết.
-4. **mTLS identity** chứng minh service nào kết nối, và Payments vẫn kiểm tra **operation/resource authorization**.
-5. **Egress controls** chỉ cho phép các dịch vụ/ports theo chức năng; không dựa vào DNS/IP một mình để xác thực.
-6. **Các key/token ngắn hạn** có refresh/rotation, on-call, alert và revocation path được kiểm thử.
-7. **Pod được harden** với hạn chế privilege, runtime socket, filesystem và mounts.
-8. **SOC có audit metadata**, không cần biết raw bearer tokens hay private keys.
+1. **Zero shared Production static keys** inside images, ConfigMaps, Git repos, or debug logs.
+2. **Orders' ServiceAccount** holds zero cluster-admin privileges absent approved need.
+3. **Cloud roles** bind strictly to workload identity (issuer + subject + audience) with narrow resource grants.
+4. **mTLS identities** verify calling services while Payments still enforces **operation/resource authorization**.
+5. **Egress rules** open only functional services/ports, never relying on DNS/IP alone for identity.
+6. **Short-lived keys/tokens** have tested refresh, alerting, on-call ownership, and revocation paths.
+7. **Hardened Pods** restrict privileges, runtime sockets, rootfs writes, and secret mounts.
+8. **SOC receives rich audit metadata** without ever ingesting raw bearer tokens or private keys.
 
-### 25.2. Thứ tự rollout theo mức rủi ro
+### 25.2. Risk-Ordered Rollout Sequence
 
-| Bước | Thay đổi | Bằng chứng/điều kiện |
+| Step | Change | Required Evidence / Gates |
 | --- | --- | --- |
-| 1 | Inventory credentials và owner | Loại secret, nơi cấp, nơi dùng, thời hạn, audience và quyền |
-| 2 | Gán dedicated workload identity | Kubernetes SA/RBAC và cloud IAM review |
-| 3 | Loại static tokens nếu có thể | Temporary access qua broker/STS hoạt động trong staging |
-| 4 | Thay cách delivery | Mounted files/CSI/agent với permissions, app reload đúng |
-| 5 | Giảm runtime privilege | PodSecurity, drop caps, non-root, no runtime socket |
-| 6 | Giới hạn network egress | DNS, API, broker, DB ALLOW; unknown destinations DENY |
-| 7 | Chuẩn hóa mTLS peer authorization | Verified identity, trust bundle và fail-closed tests |
-| 8 | Kiểm thử rotation/revocation | New keys hoạt động, old keys bị chặn theo policy |
-| 9 | Quan sát logs | Auth/K8s/IAM/flow/secret access audit, redaction |
-| 10 | Canary Production | App SLO, token refresh, 401/403, latency, false positives |
-| 11 | Readback | Actual Pod specs/identity policies và runtime behavior phù hợp |
-| 12 | Retire credentials cũ | Revoke, xóa distribution, giảm quyền, update runbook |
+| 1 | Inventory credentials and owners | Secret types, issuers, consumers, TTLs, audiences, scopes |
+| 2 | Assign dedicated workload identities | Kubernetes SA/RBAC and cloud IAM review |
+| 3 | Eliminate static tokens where feasible | Broker/STS temporary credentials verified in staging |
+| 4 | Harden secret delivery | Scoped file/CSI/agent permissions + confirmed app reload |
+| 5 | Drop runtime privileges | PodSecurity, dropped caps, non-root, no runtime sockets |
+| 6 | Lock down network egress | DNS, APIs, broker, DBs ALLOW; unlisted targets DENY |
+| 7 | Enforce mTLS peer authorization | Verified identities, trust bundles, fail-closed tests |
+| 8 | Verify rotation & revocation | New keys succeed; old keys fail per policy |
+| 9 | Validate logging & redaction | Auth/K8s/IAM/flow/secret-manager audits scrubbed cleanly |
+| 10 | Canary Production rollout | Watch SLOs, refreshes, 401/403s, latency, false positives |
+| 11 | Live readback verification | Confirm live Pod specs, identity bindings, runtime behavior |
+| 12 | Retire legacy credentials | Revoke old secrets, purge distributions, trim grants, update runbooks |
 
-### 25.3. Mẫu change record
+### 25.3. Sample Change Record
 
 ~~~text
 CHANGE ID / OWNER / APPROVER:
@@ -1213,133 +1213,133 @@ CANARY + ROLLBACK: safe path, SLO triggers, affected clients
 READBACK / REMAINING GAPS:
 ~~~
 
-**Rollback không có nghĩa khôi phục secret đã bị lộ.** Khi rollout credential mới gây outage, phải có phương án **fix forward hoặc quay lại một credential/trust path vẫn được phê duyệt và không compromise**, không bật lại cloud admin key cũ chỉ để phục hồi tạm.
+**Rollback never means restoring leaked secrets.** If a new credential rollout trips an outage, **fix forward or fall back to an uncompromised approved path**—never re-enable a retired static cloud admin key temporarily.
 
-### 25.4. Audit định kỳ không phải chỉ kiểm tra expiry
+### 25.4. Periodic Audits Go Beyond Checking Expiry
 
-Đặt lịch review theo rủi ro:
+Schedule risk-based audits covering:
 
-- **Credential inventory drift:** workload mới có static token, secret mount không được review, SA/roles cũ còn quyền.
-- **Identity entitlement:** workload nào có permission vượt nhu cầu, Dev→Prod grants hoặc federation trust rộng.
-- **Runtime exposure:** privileged Pod, hostPath/socket, debug sidecar hoặc rootfs ghi được.
-- **Network path:** Pod có thể gọi secret manager/metadata/cloud APIs không thuộc contract.
-- **Rotation/revocation readiness:** cert/token gần hết hạn, old credentials còn được server chấp nhận.
-- **Logs/data leakage:** có log raw headers, TLS keylog, crash dumps hoặc support bundles nhạy cảm không.
+- **Credential inventory drift:** new static tokens, unreviewed mounts, lingering legacy SAs/roles.
+- **Identity entitlements:** over-privileged apps, Dev→Prod cross-grants, broad OIDC trusts.
+- **Runtime exposure:** privileged Pods, `hostPath`/sockets, debug sidecars, writable rootfs.
+- **Network reachability:** Pods reaching secret managers, metadata, or cloud APIs outside contract.
+- **Rotation/revocation readiness:** expiring certs/tokens, verifiers still trusting retired secrets.
+- **Log/artifact hygiene:** unredacted headers, TLS keylogs, core dumps, or support bundles.
 
-**Một báo cáo “mọi Secret đều encrypted at rest” chưa đủ:** dữ liệu có thể rò ở runtime/mount hoặc identity có quyền sử dụng sai. Mục tiêu đo là **số identities quá quyền, secrets tĩnh, người có đường đọc và thời gian thu hồi khi compromise**.
+**"All Secrets encrypted at rest" is never enough:** runtime mounts or over-scoped identities still leak data. Measure **over-privileged identities, static secrets remaining, secret read paths, and mean time to revoke**.
 
-## 26. Những hiểu nhầm thường gặp
+## 26. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Reality |
 | --- | --- |
-| “Kubernetes Secret đã base64 nên được mã hóa.” | Base64 chỉ là encoding; cần encryption at rest và IAM/RBAC. |
-| “Dùng Secret manager nghĩa là secret không bao giờ ở Pod.” | Process có thể cần secret trong RAM/file/socket khi sử dụng. |
-| “Một ServiceAccount token chỉ dùng trong namespace ấy.” | Quyền thực phụ thuộc RBAC và verifier/trust federation; scope phải được kiểm tra. |
-| “Tắt automount đồng nghĩa Pod không thể có credential.” | Explicit projected volumes, CSI, SDK và file riêng vẫn có thể cấp credential. |
-| “Projected token hết hạn thì không thể bị lạm dụng.” | Có thể được sử dụng trong TTL, hoặc attacker còn quyền xin mới. |
-| “Xóa Pod thu hồi mọi cloud token đã phát.” | External STS sessions có vòng đời/thu hồi riêng. |
-| “Một Pod dùng một ServiceAccount mặc định cũng đủ cho mọi microservice.” | Dedicated identity và least privilege giảm blast radius. |
-| “Registry pull credentials phải đưa vào app container.” | Kubelet/runtime thường là thành phần sử dụng khi kéo image. |
-| “TLS certificate là một password.” | Public certificate có thể công bố; private key cần bảo vệ. |
-| “Khi có mTLS, tất cả services cùng CA có thể gọi nhau.” | Còn cần peer identity authorization và operation/resource permissions. |
-| “Service mesh sidecar hoàn toàn cách ly secrets khỏi app.” | Pod có thể chia sẻ network/volumes; cần kiểm tra implementation và attacker control. |
-| “Rotate file cert là mọi kết nối dùng cert mới.” | Proxy/app có thể cache context và active sessions còn tồn tại. |
-| “KeyUpdate/TLS encryption ngăn attacker dùng token đã lấy.” | Mã hóa kênh không chặn việc dùng bearer token còn hợp lệ. |
-| “Đặt token trong env an toàn hơn file trong mọi trường hợp.” | Env có nguy cơ log/debug/process inspection; chọn theo rotation/permission model. |
-| “Secret volume read-only nghĩa là không ai đọc được.” | Read-only chỉ chặn ghi, process có quyền vẫn có thể đọc/copy. |
-| “Non-root container thì không có nguy cơ host-level compromise.” | Kernel vulnerabilities, capabilities, host mounts và runtime socket cần xét riêng. |
-| “Dùng NetworkPolicy là bảo vệ được cloud metadata trên mọi cloud.” | Hành vi phụ thuộc CNI, node/metadata service và provider routing. |
-| “Dùng IP allowlist là đủ để xác thực service.” | Pod IP có thể đổi/reuse; dùng workload identity và API authZ. |
-| “Workload identity không cần kiểm tra issuer/audience.” | Sai binding tạo confused-deputy hoặc quyền chéo Dev/Prod. |
-| “Đổi API key là mọi session cũ bị cắt.” | Active connections và verifier caches có thể kéo dài hiệu lực. |
-| “Flow log biết được JWT nào đã dùng.” | Flow logs thường chỉ có IP/port/time/volume; cần identity/app logs. |
-| “Không có 401/403 chứng minh secret chưa bị lộ.” | Attacker có thể dùng credential hợp lệ và nhận 200. |
-| “Log raw Authorization giúp điều tra chính xác hơn.” | Đây là cách phát tán bearer credential; nên log identity metadata đã xác thực. |
-| “Một quyền get Secret bị chặn nghĩa là user không thể đọc Secret.” | Quyền tạo Pod/mount hoặc exec có thể cho đường đọc gián tiếp theo policy. |
-| “Container isolation đủ để bảo vệ secrets trước node root.” | Node compromise có blast radius rộng; cần hardening và dedicated isolation. |
-| “TTL ngắn thay được giám sát và ứng phó.” | Attacker có thể xin token mới hoặc tận dụng refresh path khi còn kiểm soát process. |
-| “Chỉ cần khóa outbound Internet là hết data exfil.” | Secrets có thể bị dùng qua approved API/proxy hoặc internal paths; cần identity/resource policy. |
+| "Kubernetes Secrets are base64, so they're encrypted." | Base64 is plain encoding; enable encryption at rest plus IAM/RBAC. |
+| "Using a secret manager keeps secrets completely out of Pods." | Apps still hold active credentials in RAM, files, or sockets when using them. |
+| "A ServiceAccount token works only inside its namespace." | Reach depends on RBAC bindings and external federation trust; inspect actual scopes. |
+| "Disabling automount guarantees zero credentials in a Pod." | Explicit projected volumes, CSI, SDKs, or mounted files can still deliver credentials. |
+| "Short-lived projected tokens can't be abused." | Stolen tokens work across their TTL, and live compromised processes can mint new ones. |
+| "Deleting a Pod revokes all cloud tokens it fetched." | External STS sessions obey independent lifetimes and revocation controls. |
+| "One default ServiceAccount per namespace fits all microservices." | Dedicated per-workload identities contain blast radius. |
+| "Registry pull credentials belong inside app containers." | Kubelet/runtime consumes pull secrets before app containers launch. |
+| "A TLS certificate is like a password." | Public certs are public; private keys require strict protection. |
+| "With mTLS, any service sharing the same CA can call everything." | Peer identity authZ and operation/resource permissions remain essential. |
+| "Service mesh sidecars isolate secrets completely from the app." | Shared Pod networking/volumes and live sidecar channels vary by platform. |
+| "Rotating the cert file switches all live connections immediately." | Apps/proxies cache TLS contexts and keep established streams open. |
+| "TLS encryption stops attackers from using a stolen token." | Channel encryption never stops presenting valid stolen bearer tokens. |
+| "Env vars are always safer than mounted files." | Env vars leak in crashes, `/proc`, and debug dumps, and skip live rotation. |
+| "`readOnly` Secret volumes mean nothing can steal the secret." | Read-only blocks writes—permitted processes still read and copy files. |
+| "Non-root containers carry zero host-level escape risk." | Kernel bugs, capabilities, host mounts, and runtime sockets still pose host risks. |
+| "NetworkPolicy blocks cloud metadata identically everywhere." | Behavior depends on CNI, node networking, and cloud routing. |
+| "IP allowlists suffice to authenticate internal services." | Pod IPs rotate and recycle; use workload identities and API authZ. |
+| "Workload identities don't need strict issuer/audience checks." | Loose bindings invite confused-deputy attacks and Dev→Prod escalation. |
+| "Rotating an API key cuts every active session immediately." | Live sockets and verifier caches extend old-key acceptance. |
+| "Flow logs reveal which JWT was presented." | Flow logs see L3/L4 metadata only; inspect identity and app audit logs. |
+| "Zero 401/403 responses proves no secret leaked." | Attackers presenting valid stolen tokens get HTTP 200. |
+| "Logging raw `Authorization` headers aids debugging safely." | That broadcasts live bearer credentials; log verified identity metadata instead. |
+| "Denying `get secrets` stops users from reading Secrets." | Pod-creation, volume-mount, or `exec` permissions can yield indirect Secret access. |
+| "Container isolation shields secrets from host root." | Host compromise exposes everything on the node; harden hosts and dedicate pools. |
+| "Short TTLs replace monitoring and incident response." | Compromised processes keep refreshing tokens until contained. |
+| "Blocking outbound Internet eliminates credential exfiltration." | Compromised workloads still abuse internal APIs/proxies without strong authZ. |
 
-## 27. Câu hỏi tự kiểm tra và bài tập tổng hợp
+## 27. Review Questions and Capstone Exercise
 
-1. **Network credential là gì?** Vật liệu giúp xác thực danh tính, thiết lập kênh hoặc được chấp nhận khi gọi network API/database.
-2. **Public certificate khác private key ra sao?** Certificate thường được gửi công khai; private key chứng minh quyền sở hữu identity và phải bảo vệ.
-3. **Vì sao bearer JWT được xem như secret dù claims có thể đọc?** Ai giữ token có thể sử dụng theo quyền của nó; chữ ký không ngăn sao chép.
-4. **Image pull credential có bắt buộc nằm trong container không?** Không; thường kubelet/runtime dùng ở đường pull.
-5. **Tại sao không hardcode credential vào Dockerfile?** Bí mật có thể tồn tại trong image layers, cache, build logs, artifact.
-6. **Kubernetes Secret base64 có phải encryption?** Không; cần etcd/KMS/encryption at rest và RBAC.
-7. **Khi nào nên tắt automountServiceAccountToken?** Khi Pod không cần Kubernetes API hoặc token mặc định, sau khi xem integrations.
-8. **Projected token cần ba claims/thông tin gì đặc biệt?** Subject, issuer, audience, cộng thời hạn và binding theo cơ chế.
-9. **Tại sao workload federation tốt hơn static cloud key?** Giảm secret sprawl và cho phép temporary/scoped access, nhưng trust phải được ràng buộc đúng.
-10. **mTLS bảo vệ những gì?** Peer authentication và confidentiality/integrity của kênh, không tự cấp resource authorization.
-11. **SPIFFE ID được dùng để làm gì?** Xác định workload identity trong trust domain để kiểm tra peer/policy.
-12. **Tại sao không chỉ kiểm file tls.crt sau rotation?** Proxy có thể vẫn dùng TLS context/private key cũ hoặc peer chưa trust CA mới.
-13. **Secret volume update có tức thời không?** Không mặc định; propagation và ứng dụng reload có độ trễ, subPath đặc biệt.
-14. **Read-only rootfs có chặn được process đọc TLS key mount không?** Không; chỉ giảm khả năng ghi tại rootfs, file permissions/identity vẫn quan trọng.
-15. **Vì sao Docker socket nguy hiểm?** Có thể cấp quyền điều khiển container/node làm tăng blast radius vượt ứng dụng.
-16. **NetworkPolicy có thay thế OAuth scopes không?** Không; nó kiểm soát đường mạng, không quyết định quyền operation/resource.
-17. **SSRF tới metadata service đáng ngại vì sao?** Có thể khiến app truy cập identity/credential endpoints ngoài ý định.
-18. **Một Pod Dev lấy được role Prod thường sai ở đâu?** Cloud federation trust, IAM/resource policy, identity binding hoặc network isolation.
-19. **Vì sao xóa Pod chưa chắc thu hồi token đã copy?** Token có expiry/issuer/verifier và STS session lifecycle riêng.
-20. **Vì sao không thể kết luận misuse chỉ từ IP khác?** NAT, proxy, DR region, route và collector position có thể đổi.
-21. **Khi service vẫn trả 200, có chắc credential không bị lộ không?** Không; credential bị dùng trái phép có thể vẫn hợp lệ.
-22. **Runbook cần phân biệt certificate leaf key với CA key thế nào?** Blast radius và trust/revocation khác, không rotate toàn CA theo phản xạ.
-23. **Tại sao không lưu token hash tùy ý trong logs?** Stable identifier có thể nhạy cảm và tạo linkability, cần chính sách telemetry phù hợp.
-24. **Một kiểm thử đúng phải chứng minh hai chiều gì?** Caller đúng identity có quyền được ALLOW, caller sai audience/scope/zone bị DENY.
+1. **What are network credentials?** Materials used to prove identity, secure channels, or authenticate calls to network APIs and databases.
+2. **How do public certificates differ from private keys?** Certificates are shared publicly; private keys prove identity ownership and must stay secret.
+3. **Why is a bearer JWT secret even when its claims are readable?** Anyone possessing it can replay it across its permissions; signatures do not prevent copying.
+4. **Must image pull credentials reside inside app containers?** No; kubelet/runtime consumes them at image pull time.
+5. **Why keep credentials out of Dockerfiles?** Secrets persist across image layers, build caches, logs, and artifacts.
+6. **Is base64 in Kubernetes Secrets encryption?** No; configure etcd/KMS encryption at rest and RBAC.
+7. **When should `automountServiceAccountToken` be disabled?** Whenever a Pod needs no Kubernetes API access, after auditing agent integrations.
+8. **Which three claims/fields matter most on projected tokens?** Subject, issuer, and audience—paired with short lifetime and Pod bindings.
+9. **Why is workload federation safer than static cloud keys?** Cuts secret sprawl and grants short-lived scoped sessions, provided trust bindings stay narrow.
+10. **What does mTLS protect?** Peer authentication plus transport confidentiality/integrity—not resource authorization by itself.
+11. **What are SPIFFE IDs used for?** Naming workload identities inside trust domains for peer verification and authorization.
+12. **Why isn't checking `tls.crt` timestamps sufficient post-rotation?** Proxies may retain stale TLS contexts/keys, or peers may lack updated trust bundles.
+13. **Do Secret volume updates propagate instantaneously?** No; kubelet sync lags, apps must reload, and `subPath` mounts skip auto-updates.
+14. **Does `readOnlyRootFilesystem` stop processes from reading mounted TLS keys?** No; it stops rootfs writes, while read ACLs and process identity remain decisive.
+15. **Why is the Docker socket risky?** Daemon access typically grants host-level container control, exploding blast radius past one app.
+16. **Can NetworkPolicy replace OAuth scopes?** No; it governs network paths, not API operations or resources.
+17. **Why is SSRF toward metadata dangerous?** It tricks apps into hitting identity/credential services unintended by callers.
+18. **Where does Dev-to-Prod cloud role leakage usually happen?** Over-broad OIDC federation trust policies, IAM roles, or missing environment boundaries.
+19. **Why doesn't deleting a Pod revoke copied tokens?** Stolen tokens and STS sessions follow independent lifetimes at verifiers/issuers.
+20. **Why can't an unfamiliar source IP alone prove token theft?** NAT, proxies, DR failovers, routing, and collectors shift observed IPs.
+21. **If APIs still return HTTP 200, are secrets safe?** No; stolen valid credentials succeed silently until revoked.
+22. **How must IR distinguish leaf key leaks from CA key leaks?** Blast radius and revocation impact differ vastly; avoid knee-jerk root CA rotations for single leaf leaks.
+23. **Why avoid hashing raw tokens freely into logs?** Deterministic hashes create linkable sensitive correlators; prefer governed telemetry IDs.
+24. **Which two directions must every credential test prove?** Right identity with proper scope gets **ALLOW**; wrong audience/scope/zone gets **DENY**.
 
-### Bài tập cuối chương
+### End-of-Chapter Exercise
 
-Một tổ chức có ba môi trường **Dev, Staging, Prod** trên Kubernetes, service **orders** gọi **payments** và object storage. Orders dùng cloud temporary credentials, payments dùng mTLS trong service mesh; một CronJob cũ dùng static API key, mọi Pods từng dùng ServiceAccount mặc định. Cluster có egress qua NAT, CNI NetworkPolicy, centralized logs và secret manager.
+An enterprise runs **Dev, Staging, and Prod** on Kubernetes where **`orders`** calls **`payments`** and cloud object storage. `orders` uses temporary cloud credentials, `payments` uses mesh mTLS, a legacy CronJob holds a static API key, and all Pods previously shared the default ServiceAccount. The cluster uses egress NAT, CNI NetworkPolicy, centralized logging, and a secret manager.
 
-Hãy chuẩn bị tài liệu kiến trúc gồm:
+Produce an architecture specification covering:
 
-1. **Data flow và trust boundaries:** nơi phát token, nơi chứa key, path orders↔payments, cloud STS, NAT và secret manager.
-2. **Credential inventory:** owner, subject, issuer, audience, scopes, TTL, delivery, refresh và revoke.
-3. **Dedicated identities:** SA/RBAC, cloud roles cho Dev/Prod; không dùng chung static credentials.
-4. **Manifest bảo vệ runtime:** automount policy, securityContext, chỉ mount secret cần thiết, không dùng runtime socket.
-5. **Network rules:** DNS, payments, STS và storage có ALLOW cụ thể; unknown egress/admin/Dev→Prod DENY.
-6. **mTLS authorization:** Payments chỉ chấp nhận đúng Orders workload identity và operation rights.
-7. **Rotation plan:** TTL, refresh, CA trust overlap, app/proxy reload, active connection handling.
-8. **Observability:** Kubernetes API audit, cloud IAM/STS, mTLS logs, CNI/flow logs, secret manager audit và redaction.
-9. **Incident tabletop:** một token bị ghi vào log, cách cô lập, revoke và phục hồi mà không phát tán thêm.
-10. **Ma trận ít nhất 12 kiểm thử** có ALLOW/DENY, failover, expired token, stale cert, SSRF và secret leak.
+1. **Data flows and trust boundaries:** token issuers, key locations, `orders ↔ payments`, cloud STS, NAT, and secret manager paths.
+2. **Credential inventory:** owners, subjects, issuers, audiences, scopes, TTLs, delivery, refresh, and revocation.
+3. **Dedicated identities:** SA/RBAC and cloud roles separated cleanly across Dev/Prod with zero shared static keys.
+4. **Runtime-hardened manifests:** automount controls, `securityContext`, minimal Secret mounts, zero runtime sockets.
+5. **Network rules:** scoped ALLOWs for DNS, `payments`, STS, and storage; explicit DENYs for rogue egress, admin, and Dev→Prod.
+6. **mTLS authorization:** `payments` accepts strictly `orders`' verified workload identity and approved API methods.
+7. **Rotation design:** TTLs, refresh triggers, CA bundle overlap, app/proxy reload, and active connection cleanup.
+8. **Observability:** Kubernetes API audit, cloud IAM/STS, mTLS logs, CNI flows, secret-manager audits, and verified log redaction.
+9. **Incident tabletop:** handling a token leaked to central logs—containment, revocation, and recovery without wider leaks.
+10. **At least 12 test cases** covering ALLOW/DENY, failovers, expired tokens, stale certs, SSRF, and secret redaction.
 
-**Tiêu chí chấm:** Bản thiết kế không chỉ cất secret ở một nơi an toàn, mà phải chứng minh **credential có quyền tối thiểu, chỉ được cấp cho đúng process, dùng đúng peer, được refresh/thu hồi có kiểm chứng và không mở đường truy cập trái quyền khi container bị xâm nhập**.
+**Grading criteria:** designs must not merely "hide secrets safely," but prove **least privilege, exact process delivery, verified peer binding, tested refresh/revocation, and zero cross-boundary lateral paths on container compromise**.
 
-## 28. Checklist bảo vệ network credential trong runtime
+## 28. Runtime Network Credential Security Checklist
 
-- [ ] Đã inventory **token, API key, mTLS key, certificate, DB password, HMAC secret và registry pull credential**?
-- [ ] Phân biệt **public cert/trust bundle** với **private key/bearer credential**?
-- [ ] Mỗi workload/environment có **identity, owner và quyền riêng**, không dùng chung quyền admin?
-- [ ] Không có static production credentials trong **image, Dockerfile, ConfigMap, source, CI logs hoặc debugging artifacts**?
-- [ ] Kubernetes Secret có **RBAC thích hợp**, data at rest/backup/KMS được bảo vệ?
-- [ ] Đã review quyền **get/list/watch Secrets, create Pod, exec, update Deployments và mount Secret**?
-- [ ] Pod không dùng Kubernetes API đã **tắt automount** nếu không có integration bắt buộc?
-- [ ] Workload cần token đã dùng **projected/bound token** với audience/TTL phù hợp khi được hỗ trợ?
-- [ ] Broker/verifier kiểm tra **issuer, audience, subject, expiry, binding và đúng policy**?
-- [ ] Workload cloud identity được federation với **trust điều kiện hẹp**, quyền theo resource?
-- [ ] Dev/Staging/Prod không chia sẻ **cloud role/SA/API key** ngoài exception phê duyệt?
-- [ ] **mTLS private key** chỉ nằm trong đúng process/sidecar hoặc volume theo cần thiết?
-- [ ] Trusted peer/workload identity được **authorization**, không chỉ tin cùng CA?
-- [ ] Secret mounts có **read-only, UID/GID và filesystem permissions** được xác minh?
-- [ ] Nếu dùng CSI/agent, đã đánh giá **node privileges, sync behavior, cache và rotation**?
-- [ ] Ứng dụng/proxy **thực sự reload** sau token/certificate rotation, không chỉ đổi file?
-- [ ] Có cảnh báo **certificate expiry, refresh failure, mTLS handshake errors và old-key use**?
-- [ ] Có thể **revoke/deny credential** tại verifier/identity plane, không chỉ restart Pod?
-- [ ] Active connections/tokens đã copy và external STS sessions được xét khi compromise?
-- [ ] Không log raw **Authorization/Cookie/bearer token/private key/TLS keylog** vào Production telemetry?
-- [ ] Crash/core dumps, tracing, debug endpoints và support bundles có **redaction, retention và quyền đọc**?
-- [ ] Pod dùng **non-root, read-only rootfs, drop capabilities, seccomp/AppArmor/SELinux** theo policy?
-- [ ] **privileged/hostPID/hostNetwork/hostPath/runtime socket** bị hạn chế và review ngoại lệ?
-- [ ] Node/kubelet/mesh/secret manager có **hardening, IAM và audit** riêng?
-- [ ] Egress policy hạn chế **broker, APIs, DNS, metadata, external destinations** theo chức năng?
-- [ ] Đã kiểm thử **SSRF/metadata access** bằng phương pháp được phép, không phá workload identity hợp lệ?
-- [ ] NetworkPolicy/CNI/SG được **thực thi thật**, không chỉ tồn tại YAML?
-- [ ] Có quan sát **K8s API audit, cloud STS/IAM, mTLS, CNI/flow, app auth và secret manager**?
-- [ ] Detection rule phân biệt **identity misuse** với thay đổi route/NAT/region hợp lệ?
-- [ ] Sau rollout có **ALLOW đúng workload và DENY sai audience/scope/tenant/zone**?
-- [ ] Có test **scale, restart, node move, multi-region/DR, certificate renewal, old-key rejection**?
-- [ ] Runbook chứa **owner/IC, loại secret, blast radius, containment, revocation, evidence và rollback an toàn**?
-- [ ] Những quyền/credential cũ đã được **retire và audit** theo thời hạn được duyệt?
+- [ ] Inventoried all **tokens, API keys, mTLS keys, certificates, DB passwords, HMAC secrets, and pull credentials**.
+- [ ] Distinguished **public certs / trust bundles** from **private keys / bearer credentials**.
+- [ ] Assigned distinct **identities, owners, and minimal grants** per workload and environment without shared admin creds.
+- [ ] Eliminated static production secrets from **images, Dockerfiles, ConfigMaps, Git, CI logs, and debug bundles**.
+- [ ] Enforced **strict RBAC**, encryption at rest, KMS, and encrypted backups on Kubernetes Secrets.
+- [ ] Reviewed indirect access via **`get/list/watch secrets`, Pod creation, `exec`, Deployment edits, and Secret mounts**.
+- [ ] Disabled **`automountServiceAccountToken`** on Pods needing no Kubernetes API access.
+- [ ] Switched API-calling workloads to **projected/bound tokens** with narrow audiences and TTLs where supported.
+- [ ] Configured brokers/verifiers to check **issuer, audience, subject, expiry, bindings, and policy**.
+- [ ] Constrained cloud workload federation with **tight trust conditions** and resource-scoped IAM.
+- [ ] Eliminated **Dev/Staging/Prod sharing** of cloud roles, ServiceAccounts, and API keys outside approved exceptions.
+- [ ] Restricted **mTLS private keys** strictly to exact target containers/sidecars or volumes.
+- [ ] Enforced **peer/workload authorization**, not just trusting shared CAs.
+- [ ] Verified `readOnly` mounts, UID/GID ownership, and tight file modes on mounted secrets.
+- [ ] Audited **node privileges, sync timing, caching, and rotation** on CSI/agent secret drivers.
+- [ ] Verified apps/proxies **actively reload** updated tokens/certs rather than merely checking disk timestamps.
+- [ ] Enabled alerts for **cert expiry, refresh errors, mTLS handshake failures, and stale key usage**.
+- [ ] Tested **verifier/issuer revocation**, not relying solely on Pod restarts.
+- [ ] Accounted for live pooled sessions, copied tokens, and active cloud STS sessions during incident plans.
+- [ ] Excluded raw **`Authorization`, `Cookie`, bearer tokens, private keys, and TLS keylogs** from Production logs.
+- [ ] Applied **redaction, retention limits, and strict access controls** on dumps, traces, debug endpoints, and bundles.
+- [ ] Hardened Pods with **non-root, read-only rootfs, dropped capabilities, and seccomp/AppArmor/SELinux**.
+- [ ] Restricted and audited exemptions for **`privileged`, `hostPID`, `hostNetwork`, `hostPath`, and runtime sockets**.
+- [ ] Maintained separate **hardening, IAM, and auditing** for nodes, kubelet, meshes, and secret managers.
+- [ ] Enforced egress policies covering **brokers, APIs, DNS, metadata, and external targets** per function.
+- [ ] Tested **SSRF / metadata blocking** safely without breaking legitimate workload identity.
+- [ ] Verified live **CNI / SG / NetworkPolicy enforcement**, not merely YAML manifests.
+- [ ] Collected correlated **K8s audit, cloud STS/IAM, mTLS, CNI flow, app auth, and secret manager** telemetry.
+- [ ] Tuned detections to separate **identity misuse** from benign NAT/LB/region shifts.
+- [ ] Validated **ALLOW for valid callers and DENY for wrong audience, scope, tenant, or zone** post-rollout.
+- [ ] Tested **scaling, restarts, node rescheduling, multi-region/DR, cert renewals, and retired-key rejection**.
+- [ ] Maintained runbooks naming **owners/ICs, secret classes, blast radius, containment, revocation, evidence, and safe rollback**.
+- [ ] Retired and audited legacy credentials past approved deprecation windows.
 
-**Kết luận:** Bảo vệ **network credential trong runtime container** không thể chỉ dựa vào việc đặt một chuỗi vào Kubernetes Secret hoặc bật mTLS. Cần kết hợp **danh tính workload được xác minh, token/certificate ngắn hạn, audience và quyền tối thiểu, phân phối đúng process, bảo vệ file/memory/log, runtime isolation, egress segmentation, peer authorization và quy trình rotation/revocation**. Khi có sự cố, hãy phân biệt **credential nào đã lộ, verifier nào còn chấp nhận, những dịch vụ nào có thể bị truy cập**, dùng Kubernetes/IAM/app/network evidence để đánh giá mà không tiết lộ thêm secret. Một thiết kế thành công phải chứng minh **workload hợp lệ truy cập được đúng dịch vụ, workload không có quyền bị từ chối và credential cũ không còn được chấp nhận sau mốc thu hồi đã phê duyệt**.
+**Conclusion:** protecting **network credentials in container runtime** requires far more than tossing strings into Kubernetes Secrets or flipping on mTLS. Combine **attested workload identities, short-lived tokens/certificates, minimal audiences and permissions, container-scoped delivery, memory/file/log hygiene, runtime isolation, egress segmentation, peer authorization, and verified rotation/revocation**. During incidents, determine **which secret leaked, which verifiers still accept it, and which resources are exposed**, correlating Kubernetes, IAM, app, and network evidence cleanly without leaking additional secrets. A mature architecture proves that **authorized workloads reach authorized targets, unauthorized callers fail everywhere, and retired credentials stop working past revocation**.

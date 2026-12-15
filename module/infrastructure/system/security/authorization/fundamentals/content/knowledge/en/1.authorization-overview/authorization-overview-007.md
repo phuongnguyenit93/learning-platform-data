@@ -1,63 +1,63 @@
-# Resource cần bảo vệ
+# Resources That Need Protection
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **resource (tài nguyên)** trong authorization và phân biệt tài nguyên với URL, bản ghi cơ sở dữ liệu hoặc vai trò người dùng.
-2. Liệt kê tài nguyên cần bảo vệ trong một hệ thống, kể cả dữ liệu dẫn xuất, tệp đính kèm, trường nhạy cảm và thao tác trên tập hợp.
-3. Xác định ranh giới sở hữu, tổ chức/tenant, quan hệ cha–con và độ chi tiết cần kiểm soát cho từng tài nguyên.
-4. Mô tả cách server dùng **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)** để quyết định cấp quyền.
-5. Nhận diện và kiểm thử lỗi truy cập chéo đối tượng, chéo tenant, lộ dữ liệu qua danh sách, xuất dữ liệu và API liên quan.
+1. Explain what a **resource** is in authorization and distinguish a resource from a URL, a database record, or a user role.
+2. List the resources that need protection in a system, including derived data, attachments, sensitive fields, and collection operations.
+3. Define ownership boundaries, organization/tenant boundaries, parent–child relationships, and the required granularity of control for each resource.
+4. Describe how the server uses **subject, action, resource, and context** to make authorization decisions.
+5. Identify and test for cross-object access, cross-tenant access, and data leaks via lists, exports, and related APIs.
 
-## 1. Resource là gì trong authorization?
+## 1. What Is a Resource in Authorization?
 
-**Resource** là đối tượng, tập hợp đối tượng, dữ liệu hoặc năng lực mà hệ thống phải kiểm soát quyền truy cập. Resource trả lời câu hỏi: **“Chủ thể đang muốn tác động lên cái gì?”** Một yêu cầu được cấp quyền khi chính sách cho phép chủ thể thực hiện **hành động cụ thể** lên **resource cụ thể**, trong **ngữ cảnh cụ thể**.
+A **resource** is an object, collection of objects, piece of data, or capability to which the system must control access. A resource answers the question: **"What is the subject trying to act upon?"** A request is authorized when policy allows the subject to perform a **specific action** on a **specific resource**, in a **specific context**.
 
-Ví dụ trong ứng dụng quản lý tài liệu nhiều doanh nghiệp (multi-tenant):
+Example in a multi-tenant document management application:
 
-- **Subject:** nhân viên Minh đã đăng nhập và là thành viên của tenant `T-A`.
+- **Subject:** employee Minh, authenticated and a member of tenant `T-A`.
 - **Action:** `document.read`.
-- **Resource:** tài liệu `doc-481` thuộc dự án `project-12`, tenant `T-A`.
-- **Context:** phiên đăng nhập hợp lệ, tư cách thành viên còn hiệu lực, tài liệu chưa bị khóa bởi quy trình nghiệp vụ.
+- **Resource:** document `doc-481` belonging to `project-12`, tenant `T-A`.
+- **Context:** valid login session, active membership, document not locked by a business workflow.
 
-Minh đã **xác thực** thành công chỉ chứng tỏ hệ thống biết Minh là ai. Điều đó chưa chứng minh Minh được đọc `doc-481`. **Authorization** phải kiểm tra quan hệ giữa Minh, quyền đọc, tài liệu đích và ngữ cảnh. Đây là nền tảng xuyên suốt khi học RBAC (theo vai trò), ABAC (theo thuộc tính), quyền ở cấp đối tượng và tenant, kiểm toán và kiểm thử truy cập.
+The fact that Minh **authenticated** successfully only proves the system knows who Minh is. It does not prove Minh is allowed to read `doc-481`. **Authorization** must verify the relationship between Minh, read permission, the target document, and the context. This is the recurring foundation when studying RBAC (role-based), ABAC (attribute-based), object-level and tenant-level permissions, auditing, and access testing.
 
-### Resource khác gì URL, ID và quyền?
+### How Does a Resource Differ from a URL, ID, and Permission?
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Resource** | Thứ được bảo vệ; có thể là một đối tượng, trường dữ liệu, tập hợp hoặc thao tác nghiệp vụ | Tài liệu `doc-481` và tệp đính kèm của nó |
-| **Resource ID** | Khóa định danh để hệ thống tìm đối tượng | `doc-481` hoặc UUID |
-| **URL/API route** | Đường tiếp cận tài nguyên; nhiều route có thể trỏ đến cùng một tài nguyên | `GET /documents/doc-481`, `GET /projects/12/documents/481` |
-| **Action/permission** | Việc chủ thể muốn làm với tài nguyên | `document.read`, `document.update`, `document.share` |
-| **Subject** | Người dùng, dịch vụ hoặc tiến trình thực hiện yêu cầu | `user-7`, service account đồng bộ |
-| **Context** | Điều kiện tại thời điểm xét quyền | Tenant đang hoạt động, thời điểm, trạng thái bản ghi |
+| **Resource** | What is being protected; can be an object, field, collection, or business operation | Document `doc-481` and its attachments |
+| **Resource ID** | Identifier key the system uses to look up the object | `doc-481` or a UUID |
+| **URL/API route** | Access path to the resource; multiple routes can point to the same resource | `GET /documents/doc-481`, `GET /projects/12/documents/481` |
+| **Action/permission** | What the subject wants to do with the resource | `document.read`, `document.update`, `document.share` |
+| **Subject** | User, service, or process making the request | `user-7`, sync service account |
+| **Context** | Conditions at authorization evaluation time | Active tenant, timestamp, record state |
 
-Một URL **không tự động** tương ứng đúng một resource: `GET /invoices` đụng tới **tập hóa đơn**, trong khi `GET /invoices/42` đụng tới **hóa đơn số 42**. Ngược lại, một tài liệu có thể xuất hiện qua API xem chi tiết, API tải tệp, API tìm kiếm và job xuất dữ liệu. Mọi đường tiếp cận đều phải giữ cùng ranh giới cấp quyền.
+A URL does **not automatically** map one-to-one to a single resource: `GET /invoices` touches a **collection of invoices**, whereas `GET /invoices/42` touches **invoice number 42**. Conversely, a single document may surface through a detail API, a file download API, a search API, and an export job. Every access path must preserve the same authorization boundaries.
 
-**Không nên coi ID khó đoán là quyền truy cập.** UUID, slug dài, link chia sẻ hoặc khóa tệp chỉ là dữ liệu định vị, trừ khi hệ thống thiết kế rõ một capability token có phạm vi, thời hạn và cơ chế xác minh riêng. Người dùng biết ID của tài liệu chưa có nghĩa là họ được xem tài liệu đó.
+**Never treat an unguessable ID as an access permission.** UUIDs, long slugs, share links, or file keys are merely locators, unless the system explicitly designs a capability token with its own scope, expiration, and verification mechanism. A user knowing a document's ID does not mean they are allowed to view it.
 
-## 2. Những loại resource thường bị bỏ sót
+## 2. Types of Resources Often Overlooked
 
-Phần dễ thấy nhất của ứng dụng là các bản ghi chính như người dùng, dự án, đơn hàng. Tuy nhiên ranh giới cần bảo vệ còn rộng hơn.
+The most obvious parts of an application are primary records like users, projects, and orders. However, the boundary needing protection is broader.
 
-| Resource cần bảo vệ | Hành động cần xét quyền | Rủi ro nếu chỉ kiểm tra đăng nhập |
+| Resource to protect | Actions requiring authorization | Risk if only checking authentication |
 | --- | --- | --- |
-| Đối tượng riêng lẻ: tài liệu, hóa đơn, ticket | Đọc, sửa, xóa, duyệt, chuyển trạng thái | Truy cập bản ghi của người khác qua ID (IDOR/BOLA) |
-| Tập hợp: danh sách hóa đơn, kết quả tìm kiếm | Liệt kê, lọc, đếm, tổng hợp | Dữ liệu tenant khác xuất hiện trong danh sách hoặc số liệu tổng |
-| Quan hệ: thành viên dự án, người được chia sẻ | Thêm, loại, thay vai trò, cấp chia sẻ | Tự cấp quyền hoặc lôi người ngoài tenant vào dự án |
-| Trường nhạy cảm: lương, thông tin thanh toán, token | Đọc trường, sửa trường, xuất trường | API trả về cả đối tượng dù chỉ một số trường được phép xem |
-| Tệp và bản sao: ảnh, hợp đồng PDF, thumbnail, backup | Tải lên, đọc, tải xuống, xóa | URL tệp hoặc đường dẫn storage đi vòng qua API chính |
-| Tài nguyên dẫn xuất: báo cáo, bản xuất CSV, bản xem trước | Tạo, lấy kết quả, tải xuống | Job/đường tải cho phép lấy dữ liệu vượt quyền ở yêu cầu gốc |
-| Tác vụ nền và trạng thái: export job, import job | Tạo, xem trạng thái, hủy, nhận kết quả | Đọc kết quả job của người khác khi biết `jobId` |
-| Chức năng đặc quyền: khóa tài khoản, phê duyệt, hoàn tiền | Thực thi thao tác | Một endpoint “chỉ admin” thiếu kiểm tra phạm vi đối tượng |
+| Individual objects: documents, invoices, tickets | Read, update, delete, approve, transition status | Accessing someone else's record by ID (IDOR/BOLA) |
+| Collections: invoice lists, search results | List, filter, count, aggregate | Another tenant's data appearing in lists or aggregate metrics |
+| Relationships: project members, share recipients | Add, remove, change role, grant share | Self-granting permissions or pulling external-tenant users into a project |
+| Sensitive fields: salary, payment info, tokens | Read field, edit field, export field | API returning the whole object even though only some fields are viewable |
+| Files and copies: images, PDF contracts, thumbnails, backups | Upload, read, download, delete | Direct file URLs or storage paths bypassing the main API |
+| Derived resources: reports, CSV exports, previews | Create, fetch result, download | Jobs/download paths leaking data beyond the original request's permissions |
+| Background jobs and status: export jobs, import jobs | Create, check status, cancel, fetch result | Reading another user's job output by knowing `jobId` |
+| Privileged functions: lock account, approve, refund | Execute operation | An "admin-only" endpoint missing object-scope checks |
 
-Ngoài dữ liệu có tính bền vững, hệ thống còn phải bảo vệ **khả năng thực hiện hành động**. Ví dụ `payment.refund` phải xét trên giao dịch cụ thể, số tiền, trạng thái và phạm vi xử lý, dù hành động này không tạo ra một resource mới được hiển thị cho người dùng.
+Beyond persistent data, the system must also protect **the capability to perform actions**. For example, `payment.refund` must be evaluated against the specific transaction, amount, state, and processing scope, even though the action does not create a new user-visible resource.
 
-### Tài nguyên cha, con và sự phụ thuộc
+### Parent Resources, Child Resources, and Dependencies
 
-Giả sử mô hình nghiệp vụ:
+Consider this business hierarchy:
 
 ~~~text
 Tenant T-A
@@ -70,61 +70,61 @@ Tenant T-B
     └── Document D-900
 ~~~
 
-Một request `GET /tenants/T-A/projects/P-12/documents/D-481/attachments/F-9` cần kiểm tra **các quan hệ thực tế trên server**, không chỉ việc các ID xuất hiện cạnh nhau trên đường dẫn:
+A request `GET /tenants/T-A/projects/P-12/documents/D-481/attachments/F-9` must verify **actual relationships on the server**, not merely that those IDs appear next to each other in the path:
 
-1. Người yêu cầu có tư cách thành viên hợp lệ tại `T-A` không?
-2. `P-12` có thực sự thuộc `T-A` không?
-3. `D-481` có thực sự thuộc `P-12` không?
-4. `F-9` có thực sự thuộc `D-481` không?
-5. Chủ thể được phép **tải tệp** (khác với quyền chỉ xem metadata) không?
+1. Does the requester hold an active membership in `T-A`?
+2. Does `P-12` actually belong to `T-A`?
+3. Does `D-481` actually belong to `P-12`?
+4. Does `F-9` actually belong to `D-481`?
+5. Is the subject permitted to **download the file** (distinct from merely viewing metadata)?
 
-Nếu client đổi riêng `F-9` thành ID tệp của tenant `T-B` mà server vẫn trả nội dung, hệ thống đã mắc lỗi kiểm soát quyền ở cấp đối tượng. **Quyền trên tài nguyên cha không nên được suy rộng sang mọi tài nguyên con khi nghiệp vụ có ngoại lệ.** Chẳng hạn người được xem dự án có thể không được xem hợp đồng lương trong dự án đó.
+If the client swaps only `F-9` for a file ID belonging to tenant `T-B` and the server still returns the content, the system has an object-level authorization flaw. **Permissions on a parent resource should not be extrapolated to all child resources when business rules have exceptions.** For example, someone allowed to view a project might not be allowed to view payroll contracts inside that project.
 
-## 3. Xác định ranh giới cấp quyền và độ chi tiết
+## 3. Defining Authorization Boundaries and Granularity
 
-Trước khi viết policy, hãy lập “bản đồ resource” cho từng luồng nghiệp vụ. Với mỗi resource, tối thiểu cần trả lời:
+Before writing policies, build a "resource map" for each business flow. For every resource, answer at least:
 
-| Câu hỏi thiết kế | Thông tin cần xác định |
+| Design question | Information to determine |
 | --- | --- |
-| Resource thực sự là gì? | `document`, `document.attachment`, `invoice`, `export_job`, tập kết quả truy vấn... |
-| Định danh chuẩn ở đâu? | ID server tra từ DB; ID cha và tenant liên kết qua dữ liệu tin cậy |
-| Ai sở hữu hoặc quản lý? | `owner_id`, thành viên được chia sẻ, quản trị dự án, quản trị tenant |
-| Resource thuộc phạm vi nào? | Tenant, tổ chức, workspace, dự án, nhóm; có được xuyên phạm vi không? |
-| Những hành động nào tách biệt? | `read`, `create`, `update`, `delete`, `approve`, `share`, `download` |
-| Trường/trạng thái nào đổi quyền? | `classification`, `status`, cờ khóa, người phê duyệt |
-| Resource xuất hiện qua kênh nào? | REST, GraphQL, tìm kiếm, export, WebSocket, job nền, object storage |
-| Dấu vết cần lưu? | Ai làm gì với resource nào, thuộc tenant nào, policy nào quyết định |
+| What is the actual resource? | `document`, `document.attachment`, `invoice`, `export_job`, query result set... |
+| Where is the canonical identifier? | Server ID looked up from DB; parent and tenant IDs linked via trusted data |
+| Who owns or manages it? | `owner_id`, shared members, project admins, tenant admins |
+| What scope does the resource belong to? | Tenant, organization, workspace, project, group; is cross-scope allowed? |
+| Which actions are distinct? | `read`, `create`, `update`, `delete`, `approve`, `share`, `download` |
+| Which fields/states change permissions? | `classification`, `status`, lock flag, approver |
+| Through which channels does the resource appear? | REST, GraphQL, search, export, WebSocket, background jobs, object storage |
+| What audit trail is required? | Who did what to which resource, in which tenant, decided by which policy |
 
-Độ chi tiết nên bám theo nghiệp vụ. **RBAC ở cấp route** (ví dụ chỉ người có role `editor` mới gọi `PATCH /documents/:id`) có thể cần thiết nhưng **chưa đủ**: hai editor trong cùng tenant có thể chỉ được sửa tài liệu do mình sở hữu. Đây là lúc quyết định phải xét thêm `owner_id`, quan hệ chia sẻ hoặc trạng thái tài liệu (ABAC/quyền cấp đối tượng).
+Granularity should track business rules. **Route-level RBAC** (for example, only users with role `editor` may call `PATCH /documents/:id`) may be necessary, but it is **insufficient**: two editors in the same tenant may only be allowed to edit documents they own. That is where the decision must also consider `owner_id`, sharing relationships, or document state (ABAC / object-level permissions).
 
-Ví dụ phân biệt:
+Distinguishing examples:
 
-| Phạm vi quyết định | Ví dụ | Vì sao cần |
+| Decision scope | Example | Why it is needed |
 | --- | --- | --- |
-| Cấp chức năng | Role `editor` được phép yêu cầu sửa tài liệu | Chặn loại hành động không thuộc chức năng |
-| Cấp tenant | Người dùng phải là thành viên hoạt động của tenant chứa tài liệu | Chặn truy cập chéo doanh nghiệp |
-| Cấp đối tượng | Editor chỉ sửa tài liệu mình sở hữu hoặc được giao | Chặn truy cập ngang hàng |
-| Cấp trường | Chỉ bộ phận tài chính được xem `bank_account` | Chặn lộ dữ liệu nhạy cảm khi đọc cùng resource |
-| Cấp trạng thái/ngữ cảnh | Tài liệu đã duyệt không được sửa, trừ quy trình mở khóa | Bảo vệ quy tắc nghiệp vụ |
+| Function level | Role `editor` may request document updates | Blocks action types outside the function's role |
+| Tenant level | User must be an active member of the document's tenant | Blocks cross-company access |
+| Object level | Editor only edits documents they own or are assigned | Blocks horizontal access |
+| Field level | Only finance staff may view `bank_account` | Blocks sensitive data leaks when reading the same resource |
+| State/context level | Approved documents cannot be edited unless unlocked via workflow | Protects business rules |
 
-**Không phải mọi quyền đều thừa kế.** Việc được đọc `project` không đương nhiên cho phép `document.delete`, `attachment.download` hoặc `membership.grant`. Cần đặt quy tắc thừa kế minh bạch và định nghĩa các ngoại lệ ở đúng cấp.
+**Not all permissions are inherited.** Being allowed to read `project` does not automatically grant `document.delete`, `attachment.download`, or `membership.grant`. Establish explicit inheritance rules and define exceptions at the right level.
 
-## 4. Chỉ tin resource được resolve từ dữ liệu phía server
+## 4. Trust Only Resources Resolved from Server-Side Data
 
-Client có thể gửi `documentId`, `tenantId`, `ownerId`, `projectId`, nhưng các giá trị này là **đầu vào chưa đáng tin**. Server phải dùng danh tính đã xác thực và dữ liệu lưu trữ để xác định resource và quan hệ chính xác.
+Clients can send `documentId`, `tenantId`, `ownerId`, and `projectId`, but these values are **untrusted input**. The server must use the authenticated identity and stored data to determine the true resource and relationships.
 
-Ví dụ một yêu cầu:
+Example request:
 
 ~~~http
 GET /api/tenants/T-A/documents/D-481
 Authorization: Bearer <access-token>
 ~~~
 
-Không thể cho phép chỉ vì token hợp lệ hoặc URL chứa `T-A`. Phải xác minh chủ thể là thành viên hợp lệ của tenant **chứa chính `D-481`** và có quyền `document.read` theo chính sách. Tenant do client chọn chỉ là tham số yêu cầu, không phải chứng cứ về quyền.
+Access cannot be granted merely because the token is valid or the URL contains `T-A`. You must verify that the subject is a valid member of the tenant **that actually owns `D-481`** and has `document.read` permission under policy. A client-selected tenant is only a request parameter, not proof of permission.
 
-### Mẫu kiểm tra ở server
+### Server-Side Verification Pattern
 
-Ví dụ TypeScript minh họa một policy tối giản: thành viên tenant còn hoạt động được **đọc** tài liệu thường; chỉ `editor` là chủ tài liệu mới được **sửa**.
+The TypeScript example illustrates a minimal policy: active tenant members may **read** normal documents; only an `editor` who owns the document may **edit** it.
 
 ~~~ts
 type Subject = { userId: string };
@@ -172,25 +172,25 @@ async function getDocument(request: Request, documentId: string) {
   const document = await repository.findDocumentById(documentId);
   if (!document) return notFound();
 
-  // Đọc tư cách thành viên từ server, theo tenant thực của document.
+  // Load membership from server using the document's actual tenant.
   const membership = await repository.findMembership(
     subject.userId,
     document.tenantId
   );
   if (!canReadDocument(subject, membership, document)) return notFound();
 
-  // Chỉ trả về các trường đã được phép hiển thị.
+  // Return only fields permitted to be displayed.
   return ok(toAuthorizedDocumentView(document, subject, membership));
 }
 ~~~
 
-`requireAuthenticatedSubject`, `repository` và các hàm trả response ở đây là thành phần **minh họa**, không phải thư viện có sẵn. Chính sách thật phải được điều chỉnh theo nghiệp vụ: chẳng hạn `admin` có quyền đọc tài liệu restricted hay không, quyền chia sẻ có tồn tại hay không, và quyền sửa của người không sở hữu được xác định thế nào.
+`requireAuthenticatedSubject`, `repository`, and the response helpers here are **illustrative** components, not an existing library. A real policy must be tailored to business rules: for instance, whether an `admin` can read restricted documents, whether sharing permissions exist, and how edit permissions for non-owners are defined.
 
-Điểm then chốt trong ví dụ là membership được tra theo `document.tenantId` **lấy từ bản ghi thật**. Server tuyệt đối không nhận một `ownerId` do client gửi rồi tin đó là chủ tài liệu.
+The key point in the example is that membership is looked up using `document.tenantId` **from the real record**. The server must never accept a client-supplied `ownerId` and trust it as the document owner.
 
-### Kiểm soát ở truy vấn dữ liệu
+### Enforcement at Data Queries
 
-Với danh sách, lọc phạm vi phải được áp dụng **trước** phân trang, đếm hoặc tổng hợp:
+For lists, scope filtering must be applied **before** pagination, counting, or aggregation:
 
 ~~~sql
 SELECT d.id, d.title, d.project_id
@@ -204,9 +204,9 @@ ORDER BY d.created_at DESC
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Truy vấn này chỉ minh họa lớp lọc **theo tenant**. Hệ thống vẫn phải bổ sung điều kiện theo role, chia sẻ, phân loại hoặc policy cấp đối tượng nếu có. Tránh lấy toàn bộ dữ liệu rồi lọc phía trình duyệt hoặc sau khi đã tính tổng và phân trang: kết quả có thể lộ số lượng, bản ghi hoặc bị phân trang sai.
+This query illustrates only the **tenant** filtering layer. The system must still add conditions for role, sharing, classification, or object-level policy where applicable. Avoid fetching all data and filtering in the browser or after computing totals and pagination: results could leak counts, leak records, or break pagination.
 
-Với lệnh cập nhật, ràng buộc đối tượng ngay trong thao tác ghi giúp giảm nguy cơ dữ liệu thay đổi giữa lúc kiểm tra và lúc thực thi:
+For updates, binding object constraints directly in the write operation reduces the risk of data changing between check and execution:
 
 ~~~sql
 UPDATE documents
@@ -218,110 +218,110 @@ WHERE id = :document_id
 RETURNING id;
 ~~~
 
-Đây chỉ là ví dụ khi **nghiệp vụ cho phép chủ sở hữu duyệt tài liệu**. Nếu phê duyệt phải do người khác thực hiện, policy và điều kiện SQL cần phản ánh quy tắc đó. Khi một quyết định liên quan nhiều bản ghi hoặc nhiều bước, nên giữ việc kiểm tra và thay đổi trong cùng transaction hoặc áp dụng cơ chế đồng bộ tương ứng để tránh lỗi *time-of-check/time-of-use* (TOCTOU).
+This is only an example where **business rules allow the owner to approve a document**. If approval must be performed by someone else, the policy and SQL conditions must reflect that rule. When a decision spans multiple records or steps, keep checks and mutations inside the same transaction or apply appropriate synchronization mechanisms to avoid *time-of-check/time-of-use* (TOCTOU) flaws.
 
-## 5. Các đường đi thường làm rò rỉ resource
+## 5. Common Pathways That Leak Resources
 
-### 5.1. Truy cập ngang đối tượng và chéo tenant
+### 5.1. Horizontal Object Access and Cross-Tenant Access
 
-Người dùng của tenant `T-A` thử đổi ID tài liệu từ `D-481` thành `D-900` thuộc `T-B`. Nếu server chỉ xác minh “đã đăng nhập” hoặc “có role editor” rồi trả `D-900`, đây là lỗi **Broken Object Level Authorization (BOLA)**, thường được biểu hiện qua **Insecure Direct Object Reference (IDOR)**. Việc dùng UUID khó đoán chỉ làm giảm khả năng dò ID, không sửa được lỗi quyết định quyền.
+A user in tenant `T-A` tries changing a document ID from `D-481` to `D-900`, which belongs to `T-B`. If the server only verifies "is logged in" or "has role editor" and returns `D-900`, this is **Broken Object Level Authorization (BOLA)**, often manifested as **Insecure Direct Object Reference (IDOR)**. Using hard-to-guess UUIDs only reduces ID guessing; it does not fix broken authorization decisions.
 
-Lỗi tương tự xảy ra ngay **trong cùng tenant** khi policy chỉ cho chủ tài liệu sửa nhưng editor A thay ID sang tài liệu của editor B và vẫn sửa được.
+The same flaw occurs **within the same tenant** when policy allows only the document owner to edit, yet editor A swaps the ID to editor B's document and succeeds in editing it.
 
-### 5.2. Danh sách, thống kê và bộ lọc
+### 5.2. Lists, Statistics, and Filters
 
-API `GET /documents?tenantId=T-B` không được tin tenant do người gọi chọn. Cần lọc theo các tenant mà chủ thể có quyền, cùng điều kiện trên từng resource. API đếm, dashboard và autocomplete cũng là bề mặt đọc dữ liệu: trả về `count=87` tài liệu bí mật vẫn có thể làm lộ thông tin ngay cả khi không trả chi tiết.
+`GET /documents?tenantId=T-B` must not trust the caller-selected tenant. It must filter by tenants the subject has access to, along with per-resource conditions. Count APIs, dashboards, and autocomplete endpoints are also data-read surfaces: returning `count=87` confidential documents can still leak information even without returning details.
 
-Kiểm tra thêm **tìm kiếm**, **sort/filter**, **cursor phân trang**, **GraphQL resolver** và **endpoint bulk**. Với bulk update, server cần xác minh từng đối tượng hoặc thực hiện một truy vấn ràng buộc toàn bộ phạm vi được phép, rồi quy định rõ xử lý khi một phần đối tượng không có quyền.
+Also audit **search**, **sort/filter**, **pagination cursors**, **GraphQL resolvers**, and **bulk endpoints**. For bulk updates, the server must verify every single object or run a query constrained to the full authorized scope, and clearly define behavior when part of the batch is unauthorized.
 
-### 5.3. Tệp đính kèm, liên kết tải và CDN
+### 5.3. Attachments, Download Links, and CDNs
 
-API đọc tài liệu có thể đã kiểm tra quyền, nhưng URL trực tiếp đến object storage lại công khai. Khi cấp signed URL, server phải xác minh quyền **download** đối với tệp thật, kiểm tra tệp thuộc tài liệu/tenant nào, giới hạn thời hạn và phạm vi URL. Không ký một `storageKey` tùy ý do client gửi. Quyền truy cập ở CDN, cache và bản thumbnail cũng cần phù hợp với resource gốc.
+The document-read API may enforce permissions, while direct URLs to object storage remain public. When issuing a signed URL, the server must verify **download** permission on the actual file, verify which document/tenant the file belongs to, and bound the URL's lifetime and scope. Never sign an arbitrary `storageKey` sent by the client. Access rules at CDNs, caches, and thumbnail variants must match the source resource.
 
-### 5.4. Export, job nền và thông báo bất đồng bộ
+### 5.4. Exports, Background Jobs, and Asynchronous Notifications
 
-Xét cả hai thời điểm: **tạo** báo cáo và **tải** kết quả. Chủ thể tạo job `J-4` chưa có nghĩa người khác biết `J-4` được tải kết quả. Worker chạy bằng service account có quyền dữ liệu rộng phải mang theo hoặc tái dựng **phạm vi được phép** của người yêu cầu; tránh xuất toàn bộ dữ liệu tenant chỉ vì worker có quyền kỹ thuật. Khi quyền bị thu hồi, thiết kế phải quy định rõ quyền tải kết quả cũ còn hiệu lực hay không.
+Examine both moments: **creating** a report and **downloading** its output. Creating job `J-4` does not mean anyone else knowing `J-4` may download the result. A worker running under a service account with broad data access must carry or reconstruct the requester's **authorized scope**; avoid exporting an entire tenant's data merely because the worker holds technical privileges. When permissions are revoked, the design must specify whether previously generated outputs remain downloadable.
 
-Các luồng WebSocket/subscription, event, webhook và notification cũng có thể chứa dữ liệu của resource; quyền đăng ký kênh và nội dung được phát cần kiểm tra theo phạm vi được phép.
+WebSocket/subscription streams, events, webhooks, and notifications can also carry resource data; channel subscriptions and emitted payloads must be checked against authorized scope.
 
-### 5.5. Metadata, lỗi và cache
+### 5.5. Metadata, Errors, and Caches
 
-Response HTTP có thể vô tình xác nhận “tài liệu `D-900` tồn tại” qua thông báo lỗi khác nhau. Tùy yêu cầu sản phẩm, server có thể trả **404** cho đối tượng không tồn tại hoặc người gọi không được biết sự tồn tại của nó, và **403** khi người gọi biết tài nguyên nhưng bị từ chối. Chọn quy ước nhất quán, tránh đưa tên/owner/tenant nhạy cảm vào lỗi.
+HTTP responses can inadvertently confirm that "document `D-900` exists" through differing error messages. Depending on product requirements, the server can return **404** for objects that do not exist or whose existence the caller is not permitted to know, and **403** when the caller knows the resource but is denied access. Pick a consistent convention and avoid putting sensitive names, owners, or tenants in error responses.
 
-Cache cũng cần khóa theo phạm vi phù hợp (ví dụ resource, tenant, người dùng, quyền hoặc phiên bản policy) và được vô hiệu hóa khi quyền thay đổi. Một response đã kiểm tra quyền của A không được tái sử dụng cho B chỉ vì cùng URL.
+Caches must also be keyed by the appropriate scope (such as resource, tenant, user, permissions, or policy version) and invalidated when permissions change. A response authorized for A must never be reused for B simply because the URL matches.
 
-## 6. Quy trình xác định và thực thi quyền cho resource
+## 6. Process for Determining and Enforcing Resource Permissions
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu: subject + action + resourceId"] --> B["Xác thực chủ thể"]
-    B --> C["Resolve resource thật từ server"]
-    C --> D["Nạp tenant, owner, quan hệ, trạng thái"]
-    D --> E["Đánh giá policy với subject/action/context"]
-    E --> F{"Được phép?"}
-    F -->|Không| G["Từ chối, không lộ dữ liệu"]
-    F -->|Có| H["Thao tác trong đúng phạm vi"]
-    H --> I["Giới hạn trường/kết quả & ghi audit"]
-    G --> J["Ghi audit kết quả từ chối phù hợp"]
+    A["Request: subject + action + resourceId"] --> B["Authenticate subject"]
+    B --> C["Resolve real resource from server"]
+    C --> D["Load tenant, owner, relationships, state"]
+    D --> E["Evaluate policy with subject/action/context"]
+    E --> F{"Allowed?"}
+    F -->|No| G["Deny without leaking data"]
+    F -->|Yes| H["Operate within exact scope"]
+    H --> I["Restrict fields/results & record audit"]
+    G --> J["Record appropriate denial audit"]
 ~~~
 
-Khi triển khai, có thể gom việc đánh giá policy trong một hàm dùng chung hoặc policy engine, nhưng **điểm thực thi** vẫn phải nằm ở server trên mọi đường truy cập. Middleware kiểm tra role toàn cục chỉ giải quyết một lớp; handler, service hoặc tầng dữ liệu còn phải ràng buộc resource thật.
+In implementation, policy evaluation can be centralized in a shared function or policy engine, but **enforcement points** must remain on the server across every access path. Global role-checking middleware solves only one layer; handlers, services, or the data layer must still constrain the actual resource.
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-1. **Deny by default:** không tìm thấy policy cho một cặp subject–action–resource thì từ chối.
-2. **Ràng buộc theo dữ liệu chuẩn:** tra owner, tenant, quan hệ cha–con từ dữ liệu đáng tin cậy; không lấy lời khai của client làm bằng chứng quyền.
-3. **Tối thiểu quyền:** định nghĩa riêng `read`, `download`, `share`, `approve`, `delete` khi rủi ro khác nhau.
-4. **Áp dụng trước truy cập hoặc ghi:** policy cần được thực thi trước khi tiết lộ nội dung và gắn vào truy vấn cập nhật để giảm race condition.
-5. **Không bỏ qua đường phụ:** áp dụng cùng ranh giới cho list, search, export, job, tệp, cache và sự kiện.
-6. **Audit có ích:** ghi chủ thể, hành động, loại/ID resource, tenant, thời điểm, kết quả allow/deny, lý do/mã policy ở mức phù hợp; hạn chế ghi nội dung nhạy cảm hoặc token vào log.
+1. **Deny by default:** if no policy matches a subject–action–resource tuple, deny access.
+2. **Bind to canonical data:** resolve owner, tenant, and parent–child relationships from trusted data; never use client claims as proof of permission.
+3. **Least privilege:** define `read`, `download`, `share`, `approve`, and `delete` separately whenever their risks differ.
+4. **Enforce before access or write:** evaluate policy before disclosing content and bind constraints into update queries to reduce race conditions.
+5. **Do not skip secondary paths:** apply the same boundaries to lists, search, exports, jobs, files, caches, and events.
+6. **Useful auditing:** log subject, action, resource type/ID, tenant, timestamp, allow/deny outcome, and reason/policy code at an appropriate level; avoid logging sensitive content or tokens.
 
-### Phân biệt policy với việc gán nhãn dữ liệu
+### Distinguishing Policy from Data Labeling
 
-Lưu `owner_id`, `tenant_id`, `classification` hoặc `role` trong database **chưa phải** là kiểm soát quyền. Các thuộc tính này chỉ trở thành ranh giới bảo vệ khi có policy đúng và **mọi truy cập** đều được thực thi qua policy đó. Một bảng có cột `tenant_id` nhưng truy vấn bỏ điều kiện tenant vẫn có thể làm rò rỉ toàn bộ dữ liệu.
+Storing `owner_id`, `tenant_id`, `classification`, or `role` in the database is **not yet** access control. Those attributes become protective boundaries only when backed by a correct policy and when **every access** goes through that policy. A table with a `tenant_id` column queried without a tenant filter can still leak all data.
 
-## 7. Bài tập tình huống và kiểm thử
+## 7. Scenario Exercises and Testing
 
-Giả sử sản phẩm có chính sách:
+Suppose a product has the following policy:
 
-- Mọi **thành viên active** của tenant được đọc tài liệu `normal` trong tenant đó.
-- Tài liệu `restricted` chỉ được chủ tài liệu đọc.
-- Chỉ **editor active** được sửa **tài liệu do chính mình sở hữu**, và chỉ khi tài liệu ở trạng thái `draft`.
-- Không ai được truy cập tài liệu tenant khác nếu không có tư cách thành viên hợp lệ tại tenant chứa tài liệu.
+- Any **active member** of a tenant may read `normal` documents in that tenant.
+- `restricted` documents may only be read by the document owner.
+- Only an **active editor** may edit **documents they own**, and only when the document is in `draft` status.
+- No one may access another tenant's documents without an active membership in the tenant owning that document.
 
-Dữ liệu ví dụ:
+Sample data:
 
-| Đối tượng | Tenant | Chủ sở hữu | Phân loại | Trạng thái |
+| Object | Tenant | Owner | Classification | Status |
 | --- | --- | --- | --- | --- |
 | `D-1` | `T-A` | Minh | `normal` | `draft` |
 | `D-2` | `T-A` | Lan | `restricted` | `draft` |
 | `D-3` | `T-B` | Hoa | `normal` | `draft` |
 | `D-4` | `T-A` | Minh | `normal` | `approved` |
 
-Minh có role `editor` tại `T-A`; Lan có role `viewer` tại `T-A`; Hoa có role `editor` tại `T-B`. Cả ba membership đều `active`.
+Minh has role `editor` in `T-A`; Lan has role `viewer` in `T-A`; Hoa has role `editor` in `T-B`. All three memberships are `active`.
 
-| Yêu cầu | Kết quả mong đợi | Lý do |
+| Request | Expected outcome | Reason |
 | --- | --- | --- |
-| Minh đọc `D-1` | Cho phép | Cùng tenant, tài liệu normal |
-| Minh đọc `D-2` | Từ chối | Restricted, không phải chủ |
-| Lan đọc `D-1` | Cho phép | Viewer active trong cùng tenant, tài liệu normal |
-| Minh sửa `D-1` | Cho phép | Editor, chủ sở hữu, draft |
-| Minh sửa `D-2` | Từ chối | Không phải chủ |
-| Lan sửa `D-2` | Từ chối | Viewer không có quyền sửa dù là chủ |
-| Minh sửa `D-4` | Từ chối | Tài liệu đã approved |
-| Hoa đọc `D-1` | Từ chối | Không có membership tại `T-A` |
+| Minh reads `D-1` | Allow | Same tenant, normal document |
+| Minh reads `D-2` | Deny | Restricted, not owner |
+| Lan reads `D-1` | Allow | Active viewer in same tenant, normal document |
+| Minh edits `D-1` | Allow | Editor, owner, draft |
+| Minh edits `D-2` | Deny | Not owner |
+| Lan edits `D-2` | Deny | Viewer has no edit permission even as owner |
+| Minh edits `D-4` | Deny | Document is already approved |
+| Hoa reads `D-1` | Deny | No membership in `T-A` |
 
-**Bài tập thực hành:** Thiết kế `GET /documents`, `GET /documents/:id`, `PATCH /documents/:id` và `GET /documents/:id/attachments/:fileId` theo chính sách trên. Cần nêu rõ:
+**Hands-on exercise:** Design `GET /documents`, `GET /documents/:id`, `PATCH /documents/:id`, and `GET /documents/:id/attachments/:fileId` according to the policy above. Address explicitly:
 
-1. Với endpoint danh sách, lọc resource theo tenant, classification và membership ở đâu để không lộ bản ghi, tổng số và dữ liệu phân trang?
-2. Nếu người dùng thay `fileId` bằng tệp thuộc tài liệu khác, server phải xác minh những quan hệ nào?
-3. Nếu đổi membership của Minh thành `suspended` trong lúc phiên đăng nhập còn hạn, kết quả các request sẽ thay đổi ra sao?
-4. Nếu có API xuất CSV, quyền tạo job và tải tệp kết quả cần kiểm tra ở những thời điểm nào?
+1. On the list endpoint, where do you filter resources by tenant, classification, and membership so records, total counts, and pagination metadata are not leaked?
+2. If a user replaces `fileId` with a file belonging to another document, which relationships must the server verify?
+3. If Minh's membership is changed to `suspended` while the login session is still valid, how do request outcomes change?
+4. If a CSV export API exists, at which points must permissions to create the job and download the result file be checked?
 
-**Gợi ý đối chiếu:** danh sách phải trả đúng phần tập hợp mà chủ thể được đọc và áp điều kiện quyền trước khi phân trang/đếm; tệp phải thực sự thuộc tài liệu và chủ thể có quyền download; membership `suspended` khiến mọi thao tác đã mô tả bị từ chối dù phiên còn hợp lệ; cả lúc tạo export và lúc nhận kết quả cần áp chính sách phù hợp, kể cả trường hợp quyền đã thay đổi.
+**Reference guidance:** the list must return only the subset the subject is allowed to read and apply permission filters before pagination/counting; the file must actually belong to the document and the subject must have download permission; a `suspended` membership denies all described operations even while the session remains valid; both export creation and result retrieval must enforce appropriate policy, including cases where permissions have since changed.
 
-Khi viết test tự động, hãy kết hợp kiểm tra **truy cập ngang** (cùng tenant, khác owner), **truy cập dọc** (viewer gọi hành động của editor/admin), **chéo tenant**, **sai quan hệ cha–con**, **thay đổi trạng thái**, **thu hồi quyền**, **trường nhạy cảm**, **list/aggregate/bulk** và **đường tải tệp**. Luôn có cả ca được phép lẫn bị từ chối; test chỉ kiểm tra “có token thì thành công” không chứng minh authorization đúng.
+When writing automated tests, combine checks for **horizontal access** (same tenant, different owner), **vertical access** (viewer calling editor/admin actions), **cross-tenant access**, **mismatched parent–child relationships**, **state transitions**, **permission revocation**, **sensitive fields**, **list/aggregate/bulk**, and **file download paths**. Always include both allowed and denied cases; tests checking only "succeeds with a token" do not prove authorization is correct.
 
-## Ghi nhớ
+## Takeaways
 
-Một resource cần bảo vệ được xác định bằng **bản chất đối tượng, phạm vi sở hữu/tenant, các quan hệ, hành động và dữ liệu có thể lộ ra**, không chỉ bằng route hoặc ID. Xác thực cho biết **ai gọi**; authorization phải quyết định **người đó có thể làm gì với resource cụ thể này, trong ngữ cảnh hiện tại**. Muốn tránh BOLA/IDOR và lộ dữ liệu tenant, hãy resolve tài nguyên từ server, thực thi policy ở đúng độ chi tiết trên mọi đường truy cập, và kiểm thử cả trường hợp quyền bị từ chối.
+A resource needing protection is defined by **object identity, ownership/tenant scope, relationships, actions, and exposable data**, not merely by a route or ID. Authentication tells us **who is calling**; authorization must decide **what that caller can do with this specific resource, in the current context**. To prevent BOLA/IDOR and tenant data leaks, resolve resources on the server, enforce policy at the proper granularity across all access paths, and test denied cases as well.

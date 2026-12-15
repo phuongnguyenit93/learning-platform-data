@@ -1,49 +1,49 @@
-# 401 Unauthorized trong xác thực HTTP request bằng HMAC
+# 401 Unauthorized in HTTP Request Authentication with HMAC
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Bài học thuộc chương **Error semantics**, trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**. Module này thiết kế xác thực HTTP request bằng **HMAC và shared secret**, dựa trên canonical request gồm phương thức, URI, header hoặc body theo hợp đồng ký; hệ thống còn phải chống replay bằng timestamp/nonce, quản lý key rotation, kiểm thử khi đi qua gateway/proxy và phân biệt **xác thực** với **phân quyền**.
+This lesson belongs to the **Error semantics** chapter in the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module. This module designs HTTP request authentication using **HMAC and a shared secret**, based on a canonical request consisting of the method, URI, headers, or body according to the signing contract; the system must also prevent replay using timestamps/nonces, manage key rotation, test requests passing through a gateway/proxy, and distinguish **authentication** from **authorization**.
 
-Vấn đề của bài này là: **khi nào một HTTP request phải nhận `401 Unauthorized`, phản hồi đó được phép tiết lộ những gì, và làm thế nào để trả đúng 401 trong ứng dụng Java/Spring?**
+The core question of this lesson is: **when must an HTTP request receive `401 Unauthorized`, what is that response allowed to disclose, and how do we return 401 properly in a Java/Spring application?**
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích đúng ý nghĩa của HTTP 401, kể cả yêu cầu `WWW-Authenticate`, thay vì suy luận từ tên lịch sử “Unauthorized”.
-- Phân loại tình huống thiếu, sai, hết hạn hoặc bị phát lại thông tin xác thực HMAC; phân biệt với 400, 403, 413, 429 và 5xx.
-- Thiết kế body lỗi nhất quán, có thể hỗ trợ client và vận hành nhưng không làm lộ sự tồn tại của key, lý do verify chi tiết hay dữ liệu nhạy cảm.
-- Nối lỗi từ bộ xác minh HMAC vào `AuthenticationEntryPoint` hoặc `ServerAuthenticationEntryPoint` trong Spring Security, tránh nuốt lỗi hạ tầng và tránh gửi response hai lần.
-- Viết kiểm thử cho cả HTTP status, header challenge, body lỗi, log/metrics và bảo đảm handler nghiệp vụ không chạy khi xác thực thất bại.
+- Explain the true meaning of HTTP 401, including the `WWW-Authenticate` requirement, rather than inferring from the historical name “Unauthorized”.
+- Classify scenarios involving missing, invalid, expired, or replayed HMAC authentication credentials; distinguish them from 400, 403, 413, 429, and 5xx.
+- Design a consistent error body that assists clients and operations without exposing key existence, detailed verification reasons, or sensitive data.
+- Connect errors from the HMAC verifier to `AuthenticationEntryPoint` or `ServerAuthenticationEntryPoint` in Spring Security, avoiding swallowing infrastructure errors and avoiding sending the response twice.
+- Write tests covering HTTP status, challenge headers, error body, and logs/metrics, and ensure business handlers do not execute when authentication fails.
 
-## 2. “401 Unauthorized” thực chất nói về xác thực
+## 2. “401 Unauthorized” Is Actually About Authentication
 
-Tên reason phrase “Unauthorized” dễ gây nhầm với “không có quyền”. Theo HTTP semantics hiện hành, **401** có nghĩa là yêu cầu chưa được áp dụng vì **thiếu hoặc không có thông tin xác thực hợp lệ** cho tài nguyên đích. Người gửi có thể thử lại **với thông tin xác thực mới/hợp lệ**.
+The reason phrase “Unauthorized” is easily confused with “lacking permission”. Under current HTTP semantics, **401** means the request has not been applied because it **lacks valid authentication credentials** for the target resource. The sender may retry **with new/valid credentials**.
 
-**403 Forbidden** được dùng khi server hiểu request và từ chối thực hiện hành động; trong API có xác thực, trường hợp điển hình là **đã xác thực client nhưng client không có quyền** đối với hành động/tài nguyên. HTTP không buộc server phải giải thích lý do cấm; hệ thống có thể dùng 404 để không tiết lộ sự tồn tại của một số tài nguyên, theo chính sách thống nhất.
+**403 Forbidden** is used when the server understood the request and refuses to perform the action; in authenticated APIs, the typical case is **the client is already authenticated but lacks permission** for the action/resource. HTTP does not require the server to explain why access is forbidden; the system may use 404 to avoid disclosing the existence of certain resources, under a consistent policy.
 
-Ví dụ:
+Examples:
 
-- Client `partner-a` không gửi `X-Key-Id` và `X-Signature`, trong khi `POST /partner/orders` yêu cầu HMAC: **401**.
-- Client gửi chữ ký HMAC không khớp canonical request: **401**.
-- Client gửi chữ ký hợp lệ nhưng `partner-a` chỉ được đọc đơn hàng của tenant A và đang muốn sửa đơn của tenant B: **403** (hoặc 404 nếu chính sách che giấu sự tồn tại tài nguyên được áp dụng).
-- Client gửi đúng HMAC nhưng body quá kích thước giới hạn của API: **413 Content Too Large**, không quy mọi lỗi thành 401.
+- Client `partner-a` does not send `X-Key-Id` and `X-Signature`, while `POST /partner/orders` requires HMAC: **401**.
+- Client sends an HMAC signature that does not match the canonical request: **401**.
+- Client sends a valid signature, but `partner-a` is only allowed to read orders for tenant A and attempts to modify an order for tenant B: **403** (or 404 if a resource-hiding policy is applied).
+- Client sends a valid HMAC, but the body exceeds the API's size limit: **413 Content Too Large**—do not turn every error into 401.
 
-Điểm phân biệt là quyết định tại **ranh giới authentication** và **ranh giới authorization**:
+The distinction lies in the decision at the **authentication boundary** and the **authorization boundary**:
 
 ```mermaid
 flowchart TD
-    A["Request đến API cần HMAC"] --> B{"Có credentials HMAC hợp lệ?"}
-    B -- "Không / không xác minh được" --> C["401 + WWW-Authenticate"]
-    B -- "Có" --> D["Principal đã xác thực"]
-    D --> E{"Được phép thực hiện hành động?"}
-    E -- "Không" --> F["403 (hoặc 404 theo policy)"]
-    E -- "Có" --> G["Handler nghiệp vụ"]
+    A["Request arrives at HMAC-protected API"] --> B{"Valid HMAC credentials?"}
+    B -- "No / cannot verify" --> C["401 + WWW-Authenticate"]
+    B -- "Yes" --> D["Authenticated principal"]
+    D --> E{"Allowed to perform action?"}
+    E -- "No" --> F["403 (or 404 per policy)"]
+    E -- "Yes" --> G["Business handler"]
 ```
 
-Sơ đồ trên minh họa luồng xác thực/phân quyền chính. Những lỗi độc lập với credential (request HTTP sai cấu trúc, quá tải, kho nonce không khả dụng...) có nhánh HTTP status khác, được phân loại ở phần tiếp theo.
+The diagram above illustrates the main authentication/authorization flow. Credential-independent errors (malformed HTTP requests, overload, unavailable nonce store, etc.) follow different HTTP status branches, classified in the next section.
 
-### 2.1. `WWW-Authenticate` là thành phần của 401
+### 2.1. `WWW-Authenticate` Is Part of 401
 
-HTTP yêu cầu response **401** phải có trường header `WWW-Authenticate` chứa **ít nhất một challenge áp dụng cho tài nguyên**. Challenge mô tả cơ chế xác thực mà server chấp nhận. Một ví dụ cho API có **hợp đồng HMAC riêng**:
+HTTP requires a **401** response to include a `WWW-Authenticate` header field containing **at least one challenge applicable to the resource**. The challenge describes the authentication mechanism accepted by the server. Here is an example for an API with a **custom HMAC contract**:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -54,93 +54,93 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401,"detail":"Authentication is required or invalid."}
 ```
 
-Trong ví dụ trên, `HMAC` là **tên scheme do hệ thống tự định nghĩa**. Nó không mặc nhiên là một chuẩn chung cho mọi SDK HTTP: đội phát triển phải tài liệu hóa cách client tạo các header, canonical request và chữ ký, cũng như cách xử lý challenge. `realm="partner-api"` chỉ mô tả phạm vi bảo vệ, không tiết lộ secret hay thông tin về tài khoản. Nếu hệ thống có nhiều scheme, challenge phải phản ánh những scheme thực sự áp dụng; không tự đưa `Basic` hoặc `Bearer` chỉ vì thư viện có sẵn nếu endpoint chỉ hỗ trợ HMAC.
+In the example above, `HMAC` is a **system-defined scheme name**. It is not by default a universal standard across all HTTP SDKs: the development team must document how clients construct headers, the canonical request, and the signature, as well as how to handle the challenge. `realm="partner-api"` only describes the protection scope and does not disclose secrets or account details. If the system supports multiple schemes, the challenge must reflect the schemes that actually apply; do not inject `Basic` or `Bearer` simply because a library provides them if the endpoint only supports HMAC.
 
-Nhiều hệ thống HMAC dùng các header `X-Key-Id`, `X-Timestamp`, `X-Nonce` và `X-Signature` thay vì `Authorization`. Điều đó **không làm mất nghĩa vụ thiết kế challenge phù hợp khi trả 401**. Không thể chỉ gửi JSON lỗi rồi xem như đầy đủ semantics của HTTP. Việc dùng tên scheme tự định nghĩa trong `WWW-Authenticate` cần được chuẩn hóa trong **hợp đồng API nội bộ/đối tác**, kể cả cách ứng xử với client trung gian.
+Many HMAC systems use `X-Key-Id`, `X-Timestamp`, `X-Nonce`, and `X-Signature` headers instead of `Authorization`. That **does not remove the obligation to design an appropriate challenge when returning 401**. You cannot simply send an error JSON body and treat it as complete HTTP semantics. Using a custom scheme name in `WWW-Authenticate` must be standardized in the **internal/partner API contract**, including how intermediary clients handle it.
 
-Lưu ý: 401 **không phải** chỉ thị bảo client gửi lại **chính xác cùng một request đã ký**. Với hệ thống chống replay, lần thử lại hợp lệ cần timestamp/nonce mới và phải ký lại canonical request; không gửi lại secret trong response.
+Note: 401 is **not** an instruction telling the client to resend the **exact same signed request**. With replay protection, a valid retry requires a new timestamp/nonce and must re-sign the canonical request; never return the secret in the response.
 
-## 3. Nhận diện lỗi HMAC dẫn đến 401
+## 3. Identifying HMAC Failures That Lead to 401
 
-Hệ thống xác minh HMAC thường phải kiểm tra đồng thời nhiều ràng buộc:
+An HMAC verifier typically must check multiple constraints simultaneously:
 
-1. Endpoint yêu cầu HMAC và request cung cấp đủ các trường xác thực theo hợp đồng.
-2. `keyId` có định dạng đúng; tra ra credential còn hiệu lực và đúng phạm vi client/tenant/hop.
-3. Timestamp là giá trị hợp lệ và nằm trong khoảng clock skew được chấp nhận.
-4. Nonce có định dạng đúng và chưa được sử dụng; chống replay cần **atomic claim** trên kho dùng chung nhiều instance.
-5. Canonical request được dựng **đúng một định dạng** từ method, raw URI/query, các header được ký và SHA-256 của byte body nhận thực tế.
-6. Chữ ký HMAC-SHA256 được giải mã đúng và so khớp với MAC tính bằng shared secret ứng với credential đó.
-7. Chỉ khi các điều kiện xác thực thỏa mãn, hệ thống mới tạo `Authentication`/principal rồi chuyển sang authorization.
+1. The endpoint requires HMAC and the request provides all authentication fields specified by the contract.
+2. `keyId` is properly formatted; looking it up yields an active credential matching the client/tenant/hop scope.
+3. Timestamp is a valid value and lies within the accepted clock skew window.
+4. Nonce is properly formatted and unused; anti-replay requires an **atomic claim** on a store shared across instances.
+5. The canonical request is constructed in **one exact format** from the method, raw URI/query, signed headers, and SHA-256 of the actual received body bytes.
+6. The HMAC-SHA256 signature is decoded properly and matches the MAC computed using the shared secret associated with that credential.
+7. Only when all authentication conditions are satisfied does the system create the `Authentication`/principal and proceed to authorization.
 
-Với API HMAC, các trường hợp sau thường được nhóm vào **401** khi lỗi thuộc về thông tin xác thực hoặc tính hợp lệ của bằng chứng HMAC:
+For an HMAC API, the following scenarios are typically grouped under **401** when the failure pertains to authentication information or the validity of the HMAC proof:
 
-| Tình huống | Lý do xác thực thất bại | HTTP |
+| Scenario | Reason Authentication Failed | HTTP |
 |---|---|---|
-| Thiếu `X-Key-Id`, `X-Signature` hoặc các trường bắt buộc của giao thức ký | Không có bộ credential đầy đủ | 401 |
-| `keyId` không tồn tại, bị vô hiệu hóa hoặc quá hạn | Không có credential có hiệu lực tương ứng | 401 |
-| Chữ ký sai, sai thuật toán/phiên bản được chấp nhận, hoặc Base64 hỏng | Không chứng minh được quyền sở hữu shared secret theo hợp đồng | 401 |
-| Body hash không khớp bytes server nhận | Bằng chứng toàn vẹn của request thất bại | 401 |
-| Chênh lệch timestamp vượt cửa sổ | Request không đủ điều kiện xác thực theo chính sách thời gian | 401 |
-| Nonce đã dùng với cùng namespace credential | Request bị phát lại theo cơ chế anti-replay | 401 |
-| Canonical request khác nhau do raw path/query/header sau proxy rewrite | MAC không xác minh được trên request tại điểm verify | 401 |
-| Header chữ ký trùng lặp, có giá trị không hợp lệ hoặc không theo chuẩn biểu diễn đã thống nhất | Không có một cách diễn giải credential đáng tin cậy | 401 nếu quy tắc thuộc hợp đồng xác thực |
+| Missing `X-Key-Id`, `X-Signature`, or required signing protocol fields | Incomplete credential set | 401 |
+| Non-existent, disabled, or expired `keyId` | No corresponding active credential | 401 |
+| Wrong signature, unsupported algorithm/version, or corrupted Base64 | Failed to prove possession of the shared secret per contract | 401 |
+| Body hash does not match bytes received by server | Request integrity proof failed | 401 |
+| Timestamp skew exceeds window | Request ineligible for authentication under time policy | 401 |
+| Nonce already used within the same credential namespace | Replayed request per anti-replay mechanism | 401 |
+| Canonical request differs due to raw path/query/header after proxy rewrite | MAC cannot be verified on the request at the verification point | 401 |
+| Duplicate signature header, invalid value, or non-conforming representation | No single reliable way to interpret credentials | 401 if rule belongs to auth contract |
 
-Với trường hợp **malformed authentication field**, API phải quy định nhất quán giữa 400 và 401: nếu lỗi là **credential HMAC không hợp lệ**, sử dụng 401 giúp giữ semantics “chưa xác thực” và dễ có chung response an toàn. Nếu **toàn bộ HTTP request sai cú pháp**, không thể parse request-target hoặc vi phạm giao thức HTTP ở mức transport, có thể bị server HTTP/gateway từ chối bằng 400 trước khi filter HMAC được gọi. Không nên cố thay tất cả phản hồi của HTTP parser thành 401.
+For **malformed authentication field** cases, the API must define a consistent rule between 400 and 401: if the error is an **invalid HMAC credential**, using 401 preserves “unauthenticated” semantics and facilitates a uniform safe response. If **the entire HTTP request is syntactically invalid**, the request-target cannot be parsed, or it violates HTTP at the transport level, the HTTP server/gateway may reject it with 400 before the HMAC filter is invoked. Do not force every HTTP parser response into 401.
 
-### 3.1. Đừng kiểm tra nonce trước khi xác minh chữ ký
+### 3.1. Do Not Claim the Nonce Before Verifying the Signature
 
-Nếu dùng Redis, một cách chống replay phổ biến là claim nonce bằng lệnh có tính nguyên tử (ví dụ `SET key 1 NX EX ttl`). **Chỉ claim sau khi MAC hợp lệ**; làm quá sớm sẽ cho phép kẻ tấn công biết key ID/nonce rồi “đốt” nonce hợp lệ của client mà chưa hề sở hữu secret.
+If using Redis, a common anti-replay approach is claiming the nonce with an atomic command (for example, `SET key 1 NX EX ttl`). **Claim only after the MAC is valid**; doing it too early allows an attacker who knows a key ID/nonce to “burn” a client's valid nonce without possessing the secret.
 
-Quy trình tối thiểu:
+Minimum sequence:
 
 ```text
-Parse header với giới hạn kích thước/số lượng
+Parse headers with size/count limits
     ↓
-Kiểm tra timestamp, định dạng nonce và key ID
+Validate timestamp, nonce format, and key ID
     ↓
-Tìm credential active
+Look up active credential
     ↓
-Tính digest body, dựng canonical request
+Compute body digest, build canonical request
     ↓
-Tính MAC bằng secret và so sánh an toàn
+Compute MAC with secret and compare securely
     ↓
-Claim nonce nguyên tử, dùng chung mọi node
+Atomically claim nonce shared across all nodes
     ↓
-Tạo principal → authorization
+Create principal → authorization
 ```
 
-Trong một số kiến trúc, thứ tự cụ thể của kiểm tra định dạng, tra key và đọc body có thể tối ưu theo tài nguyên, miễn là không tạo side effect không an toàn hoặc đưa request tới handler khi chưa chứng thực. Lỗi Redis timeout/đứt kết nối **không đồng nghĩa nonce đã trùng**: đó là lỗi phụ thuộc hạ tầng, phải fail-closed và được xử lý riêng.
+In some architectures, the exact ordering of format checks, key lookup, and body reading may be optimized for resource usage, provided it creates no unsafe side effects and never passes an unauthenticated request to a handler. A Redis timeout/disconnect **does not mean the nonce was duplicated**: it is an infrastructure dependency error, must fail closed, and must be handled separately.
 
-## 4. Bảng quyết định: 401 hay mã khác?
+## 4. Decision Table: 401 or Another Status Code?
 
-Không nên tạo một `catch (Exception) { return 401; }` vì sẽ làm mất dấu lỗi lập trình, lỗi mạng và sự cố của kho nonce.
+Do not write a `catch (Exception) { return 401; }`, as it hides programming bugs, network failures, and nonce store outages.
 
-| Điều kiện xảy ra | Phản hồi thường phù hợp | Gợi ý phân loại |
+| Condition | Typically Appropriate Response | Classification Hint |
 |---|---|---|
-| Thiếu/không hợp lệ chứng cứ HMAC | **401 Unauthorized** | Authentication failure |
-| HMAC hợp lệ, principal thiếu scope/quyền trên tenant hoặc tài nguyên | **403 Forbidden** | Authorization failure |
-| Request HTTP sai định dạng độc lập với việc ký (ví dụ cú pháp request-target không parse được) | **400 Bad Request** | Malformed request |
-| Body vượt giới hạn hạ tầng/API | **413 Content Too Large** | Payload/resource limit |
-| Rate limit cho IP/client/route bị vượt | **429 Too Many Requests** | Throttling; có thể gửi `Retry-After` |
-| Kho credential/nonce tạm thời không khả dụng | **503 Service Unavailable** hoặc 5xx phù hợp | Fail closed, không biến hạ tầng lỗi thành “secret sai” |
-| Lỗi xử lý nội bộ không dự kiến (bug, lỗi serialization response...) | **500 Internal Server Error** | Lỗi server; phải có log/correlation |
-| Proxy/gateway không nhận được response hợp lệ từ upstream | **502 Bad Gateway** ở gateway | Sự cố giao tiếp upstream; không quy cho client |
-| Request đến endpoint không yêu cầu HMAC | Theo policy route (có thể public hoặc dùng scheme khác) | Không bắt ép 401 HMAC toàn ứng dụng |
-| Chữ ký hợp lệ nhưng object/tài nguyên không tồn tại | **404 Not Found** | Không phải lỗi xác thực |
+| Missing/invalid HMAC proof | **401 Unauthorized** | Authentication failure |
+| Valid HMAC, principal lacks scope/permission on tenant or resource | **403 Forbidden** | Authorization failure |
+| Malformed HTTP request independent of signing (e.g., unparseable request-target syntax) | **400 Bad Request** | Malformed request |
+| Body exceeds infrastructure/API limit | **413 Content Too Large** | Payload/resource limit |
+| Rate limit exceeded for IP/client/route | **429 Too Many Requests** | Throttling; may send `Retry-After` |
+| Credential/nonce store temporarily unavailable | **503 Service Unavailable** or appropriate 5xx | Fail closed; do not turn infra outage into “wrong secret” |
+| Unexpected internal processing error (bug, response serialization error, etc.) | **500 Internal Server Error** | Server error; must have logs/correlation |
+| Proxy/gateway fails to receive valid response from upstream | **502 Bad Gateway** at gateway | Upstream communication failure; do not blame client |
+| Request hits an endpoint that does not require HMAC | Per route policy (may be public or use another scheme) | Do not force HMAC 401 app-wide |
+| Valid signature, but object/resource does not exist | **404 Not Found** | Not an authentication error |
 
-**Lưu ý về 503:** nếu request không thể xác minh do kho nonce/credential không sẵn sàng, không được tiếp tục với giả định “có lẽ hợp lệ”. Trạng thái client có thể là **503**, với `Retry-After` khi có dự đoán hợp lý; việc hiển thị lỗi hạ tầng tổng quát không bắt buộc phải tiết lộ nội bộ Redis/KMS/Vault. Một số hệ thống che thông tin ở edge theo chính sách riêng, nhưng vẫn phải đo lường và phân loại nguyên nhân thật trong telemetry.
+**Note on 503:** if a request cannot be verified because the nonce/credential store is unavailable, do not proceed assuming it is “probably valid”. The client status may be **503**, with `Retry-After` when a reasonable estimate exists; showing a generic infrastructure error does not require exposing Redis/KMS/Vault internals. Some systems mask details at the edge per policy, yet must still measure and classify the true cause in telemetry.
 
-**Lưu ý về 403:** xác thực thành công **không** trao quyền tự động. Nếu shared secret thuộc tenant A mà request cần quyền sửa dữ liệu tenant B, HMAC hợp lệ chỉ cho biết ai gửi request; tầng phân quyền vẫn phải từ chối.
+**Note on 403:** successful authentication **does not** automatically grant authorization. If the shared secret belongs to tenant A while the request requires modifying tenant B's data, a valid HMAC only identifies who sent the request; the authorization layer must still deny it.
 
-**Lưu ý về 401 vs 404:** khi resource tồn tại nhưng không được lộ cho bên không có quyền, API có thể dùng 404 theo một policy cố định, đã kiểm thử, tránh tạo oracle tiết lộ object ID. Không đổi ngẫu nhiên giữa 401/403/404 theo giá trị key ID hoặc chữ ký vì dễ lộ thông tin.
+**Note on 401 vs 404:** when a resource exists but must not be revealed to an unauthorized party, the API may return 404 under a fixed, tested policy to avoid creating an object-ID enumeration oracle. Never vary randomly between 401/403/404 based on key ID or signature values, as that easily leaks information.
 
-## 5. Thiết kế error response an toàn
+## 5. Designing a Safe Error Response
 
-Phản hồi tốt có ba đặc tính: **nhất quán về hợp đồng**, **đủ để client biết cần xác thực lại** và **không mở oracle** cho kẻ đoán key/chữ ký.
+A good response has three properties: **contract consistency**, **enough information for the client to know it must re-authenticate**, and **no oracle** for attackers guessing keys or signatures.
 
-### 5.1. Một response chung cho mọi lý do thất bại xác thực
+### 5.1. One Uniform Response for All Authentication Failure Reasons
 
-Ví dụ dạng `application/problem+json`, tương thích cấu trúc HTTP Problem Details:
+Example in `application/problem+json` format, compatible with HTTP Problem Details structure:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -158,24 +158,24 @@ X-Request-Id: req-e0c7a1
 }
 ```
 
-`requestId` là extension field do API tự quy định để đối chiếu log nội bộ; nó **không** phải trường chuẩn bắt buộc của Problem Details. Có thể dùng một `type` URL riêng, nhưng chỉ khi URL đó mô tả một loại lỗi chung và thực sự được vận hành. `Cache-Control: no-store` giảm nguy cơ lưu response mang ngữ cảnh xác thực; vẫn không được đưa secret/signature vào response.
+`requestId` is a custom extension field defined by the API to correlate internal logs; it is **not** a mandatory standard field of Problem Details. A custom `type` URL may be used, but only if that URL describes a general error category and is actively maintained. `Cache-Control: no-store` reduces the risk of caching responses containing authentication context; still, secrets/signatures must never be placed in the response.
 
-Giữ **cùng HTTP status, nội dung thông báo chung và shape body** cho các lỗi sau: key không tồn tại, key đã revoke, MAC sai, timestamp lỗi, nonce trùng. Client không cần biết nguyên nhân sâu bên trong để sử dụng an toàn: nó có thể đồng bộ giờ, làm mới nonce, ký lại và tra cứu tài liệu tích hợp. Nếu cần thông tin cho support, dùng request ID hoặc mã lỗi công khai **không phân biệt bí mật**.
+Keep the **same HTTP status, generic message content, and body shape** for the following failures: non-existent key, revoked key, wrong MAC, invalid timestamp, duplicate nonce. Clients do not need internal root causes to use the API safely: they can synchronize their clock, refresh the nonce, re-sign, and consult integration docs. If support requires extra context, use a request ID or a public error code that **does not distinguish secrets**.
 
-### 5.2. Những thông tin không đưa vào response 401
+### 5.2. Information That Must Not Appear in a 401 Response
 
-Không trả về:
+Do not return:
 
-- `sharedSecret`, `expectedSignature`, key material, payload thô có dữ liệu nhạy cảm hoặc toàn bộ canonical string.
-- “Key `partner-42` tồn tại nhưng đã hết hạn”, “nonce này đã được ghi”, “chữ ký chỉ sai ở body hash”, “tenant này không có key”.
-- Cấu hình thời gian chính xác đến mức giúp tối ưu tấn công, danh sách key ID đang active, trạng thái rotation chi tiết.
-- Full stack trace, đường dẫn file cấu hình, tên dịch vụ Redis/KMS/Vault hoặc chi tiết triển khai filter/gateway.
+- `sharedSecret`, `expectedSignature`, key material, raw payloads with sensitive data, or the full canonical string.
+- “Key `partner-42` exists but is expired”, “this nonce has already been recorded”, “signature only failed on body hash”, “this tenant has no key”.
+- Exact timing configurations precise enough to optimize attacks, active key ID lists, or detailed rotation state.
+- Full stack traces, configuration file paths, Redis/KMS/Vault service names, or filter/gateway implementation details.
 
-Cần nhận thức rằng **thời gian đáp ứng** và hành vi mạng cũng có thể tạo side channel. So sánh MAC dùng hàm so sánh an toàn như `MessageDigest.isEqual(byte[], byte[])` sau khi ràng buộc độ dài signature cố định; tránh phân nhánh trả về thông tin khác nhau theo key ID. Dù so sánh MAC an toàn, **toàn bộ pipeline HMAC không mặc nhiên constant-time** (ví dụ lookup key, đọc body). Áp dụng rate limit, giới hạn kích thước input, telemetry và chính sách xử lý key không tồn tại để giảm rủi ro.
+Be aware that **response timing** and network behavior can also create side channels. Compare MACs using a constant-time-oriented comparison function such as `MessageDigest.isEqual(byte[], byte[])` after enforcing a fixed signature length; avoid branching that returns different information per key ID. Even with safe MAC comparison, **the entire HMAC pipeline is not inherently constant-time** (e.g., key lookup, body reading). Apply rate limits, input size limits, telemetry, and non-existent key handling policies to mitigate risk.
 
-### 5.3. Chia sẻ lý do nội bộ qua metrics/log, không qua HTTP
+### 5.3. Sharing Internal Reasons via Metrics/Logs, Not via HTTP
 
-Hệ thống nên ghi sự kiện nội bộ có các trường như:
+The system should log internal events with fields such as:
 
 ```json
 {
@@ -189,26 +189,26 @@ Hệ thống nên ghi sự kiện nội bộ có các trường như:
 }
 ```
 
-`reason` có thể thuộc tập hữu hạn như `missing_credentials`, `malformed_credentials`, `unknown_or_revoked_key`, `invalid_mac`, `expired_timestamp`, `replayed_nonce`. Đừng dùng nonce/key ID/raw path tùy ý làm metrics label gây cardinality vô hạn; có thể log key ID đã băm/ẩn và kiểm soát quyền đọc log. Với mã lỗi nội bộ `invalid_mac`, không bao giờ in expected MAC để “debug”.
+`reason` can belong to a finite set such as `missing_credentials`, `malformed_credentials`, `unknown_or_revoked_key`, `invalid_mac`, `expired_timestamp`, `replayed_nonce`. Do not use arbitrary nonces/key IDs/raw paths as metric labels that cause unbounded cardinality; hashed/redacted key IDs may be logged with controlled log-read permissions. For internal error code `invalid_mac`, never print the expected MAC for “debugging”.
 
-Nếu các request lỗi HMAC tăng đột biến sau thay đổi gateway, đối chiếu **raw request-target** và digest byte body tại những điểm được phép quan sát, trong môi trường chẩn đoán kiểm soát; không cần lộ secret.
+If HMAC failure requests spike after a gateway change, compare the **raw request-target** and body byte digest at observable points in a controlled diagnostic environment—without exposing secrets.
 
-## 6. Xử lý 401 trong Spring Security
+## 6. Handling 401 in Spring Security
 
-Với Spring, nên nối lỗi từ bộ xác minh HMAC vào cơ chế **authentication failure** thay vì ghi HTTP 401 trong controller nghiệp vụ. Controller chỉ được chạy sau khi request qua kiểm tra xác thực và phân quyền. Việc chọn entry point và order filter khác nhau giữa Spring MVC và WebFlux.
+In Spring, wire errors from the HMAC verifier into the **authentication failure** mechanism rather than writing HTTP 401 inside a business controller. Controllers should only execute after a request passes both authentication and authorization checks. Entry point selection and filter ordering differ between Spring MVC and WebFlux.
 
-### 6.1. Spring MVC (Servlet stack)
+### 6.1. Spring MVC (Servlet Stack)
 
-Trong Spring Security cho ứng dụng Servlet:
+In Spring Security for Servlet applications:
 
-- Một `AuthenticationException` (ví dụ `BadCredentialsException`) đại diện cho lỗi authentication.
-- `AuthenticationEntryPoint` tạo response yêu cầu xác thực; chính sách lỗi của security chain phải dùng entry point phù hợp với scheme HMAC.
-- `AccessDeniedHandler` xử lý truy cập bị cấm khi đã xác thực (thường 403).
-- `ExceptionTranslationFilter` có thể chuyển `AuthenticationException` và `AccessDeniedException` từ **các filter nằm phía sau nó trong chain** sang entry point/handler thích hợp.
+- An `AuthenticationException` (e.g., `BadCredentialsException`) represents an authentication failure.
+- `AuthenticationEntryPoint` generates the response requesting authentication; the security chain's error policy must use an entry point matching the HMAC scheme.
+- `AccessDeniedHandler` handles forbidden access when already authenticated (typically 403).
+- `ExceptionTranslationFilter` can forward `AuthenticationException` and `AccessDeniedException` from **filters positioned after it in the chain** to the appropriate entry point/handler.
 
-Cần đặc biệt chú ý: **custom filter nằm trước `ExceptionTranslationFilter` không được giả định rằng exception tự động được filter đó bắt**. Filter phải được tích hợp vào đúng vị trí, hoặc dùng `AuthenticationFailureHandler`/entry point một cách có chủ đích. Không để một `RuntimeException` tùy ý tràn ra rồi mong framework luôn chuyển thành 401.
+Pay close attention: **a custom filter placed before `ExceptionTranslationFilter` must not assume exceptions are automatically caught by that filter**. The filter must be placed at the proper position, or intentionally invoke an `AuthenticationFailureHandler`/entry point. Do not let an arbitrary `RuntimeException` bubble out expecting the framework to always turn it into 401.
 
-Ví dụ entry point tối thiểu (minh họa, không tự thêm logic verify vào đây):
+Minimal entry point example (illustrative; do not add verification logic here):
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -230,7 +230,7 @@ public final class HmacServletEntryPoint implements AuthenticationEntryPoint {
             HttpServletResponse response,
             AuthenticationException exception) throws IOException {
         if (response.isCommitted()) {
-            return; // Ghi nhận bất thường nội bộ; không thể đổi status/body.
+            return; // Log internal anomaly; cannot change status/body.
         }
 
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
@@ -243,15 +243,15 @@ public final class HmacServletEntryPoint implements AuthenticationEntryPoint {
 }
 ```
 
-**Điểm nối:** cấu hình `http.exceptionHandling(ex -> ex.authenticationEntryPoint(new HmacServletEntryPoint()))` trong `SecurityFilterChain` có scope đúng route. Nếu custom HMAC filter dùng một `AuthenticationFailureHandler` riêng, hãy bảo đảm handler đó gọi cùng entry point để mọi đường thất bại authentication có contract thống nhất. Mã ví dụ sử dụng `jakarta.servlet` (Spring Framework 6 / Spring Security 6 trở lên); với phiên bản Servlet dùng `javax.servlet` cần import tương ứng.
+**Wiring point:** configure `http.exceptionHandling(ex -> ex.authenticationEntryPoint(new HmacServletEntryPoint()))` in the appropriately scoped `SecurityFilterChain`. If the custom HMAC filter uses a separate `AuthenticationFailureHandler`, ensure that handler invokes the same entry point so all authentication failure paths share a unified contract. The example uses `jakarta.servlet` (Spring Framework 6 / Spring Security 6 and above); Servlet versions using `javax.servlet` require corresponding imports.
 
-Không trả 401 ở cuối handler nghiệp vụ chỉ vì `SecurityContext` trống: cấu hình xác thực của security chain mới phải quyết định request nào cần credentials, điểm verify nào cần được chạy và failure nào phải chặn request.
+Do not return 401 at the end of a business handler merely because `SecurityContext` is empty: the security chain's authentication configuration must decide which requests require credentials, where verification runs, and which failures must block the request.
 
-### 6.2. Spring WebFlux (reactive stack)
+### 6.2. Spring WebFlux (Reactive Stack)
 
-Spring Security WebFlux cung cấp `ServerAuthenticationEntryPoint` để tạo response khi cần xác thực. Nếu sử dụng `AuthenticationWebFilter`, lỗi xác thực do `ReactiveAuthenticationManager` tạo ra nên là `AuthenticationException`. Thiết lập `ServerAuthenticationEntryPointFailureHandler` để chuyển failure về một entry point thống nhất.
+Spring Security WebFlux provides `ServerAuthenticationEntryPoint` to generate responses when authentication is required. When using `AuthenticationWebFilter`, authentication errors produced by `ReactiveAuthenticationManager` should be `AuthenticationException`. Configure `ServerAuthenticationEntryPointFailureHandler` to route failures to a unified entry point.
 
-Ví dụ dùng Java 17+, Spring Security WebFlux:
+Example using Java 17+, Spring Security WebFlux:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -283,7 +283,7 @@ public final class HmacReactiveEntryPoint
 
         ServerHttpResponse response = exchange.getResponse();
         if (response.isCommitted()) {
-            // Không thể viết thêm 401 lên response đã bắt đầu truyền.
+            // Cannot write 401 onto an already committed response.
             return Mono.error(error);
         }
 
@@ -296,14 +296,14 @@ public final class HmacReactiveEntryPoint
         response.getHeaders().set(
                 HttpHeaders.CACHE_CONTROL, "no-store");
 
-        // Tạo DataBuffer mới khi publisher được subscribe.
+        // Create a fresh DataBuffer when the publisher is subscribed.
         return response.writeWith(Mono.fromSupplier(() ->
                 response.bufferFactory().wrap(BODY.clone())));
     }
 }
 ```
 
-Để tích hợp entry point với filter authentication chuyên trách:
+To integrate the entry point with a dedicated authentication filter:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -350,21 +350,21 @@ class PartnerHmacSecurityConfig {
 }
 ```
 
-Trong ví dụ này, `hmacAuthenticationManager` và `hmacAuthenticationConverter` là **hai thành phần ứng dụng phải tự triển khai và đăng ký bean**:
+In this example, `hmacAuthenticationManager` and `hmacAuthenticationConverter` are **two components the application must implement and register as beans**:
 
-- `ServerAuthenticationConverter` đọc các header theo hợp đồng ký, kiểm soát trùng lặp/độ dài, tạo authentication token **chưa được xác thực**. Nếu hoàn toàn không có credential, converter có thể trả `Mono.empty()` và route được bảo vệ sẽ nhận 401 ở bước authorization. Nếu dữ liệu xác thực đã hiện diện nhưng sai định dạng, phát `AuthenticationException` phù hợp.
-- `ReactiveAuthenticationManager` xác minh key active, canonical request, MAC, timestamp và nonce; chỉ khi hợp lệ mới trả `Authentication` đã xác thực. Trong WebFlux, nếu chữ ký gắn với **body**, phải xử lý request body bất đồng bộ và cấp lại bytes cho downstream; việc chuyển body giữa converter/filter cần được thiết kế cẩn thận, có giới hạn bộ nhớ và giải phóng `DataBuffer` đúng cách.
-- Lỗi “MAC không hợp lệ”, key unknown hoặc nonce replay được chuyển thành các subclass của `AuthenticationException` như `BadCredentialsException`; không đưa chi tiết đó vào response công khai.
-- Lỗi hạ tầng như Redis timeout/KMS unavailable **không** được chuyển hết thành `BadCredentialsException`. Hãy để đường xử lý lỗi hệ thống trả 503/5xx tương ứng và ghi cảnh báo.
-- Đưa authentication thành công vào **Reactor Context** theo cơ chế security filter; không tự dựa vào `ThreadLocal` hoặc gọi `block()`/`subscribe()` trong reactive chain.
+- `ServerAuthenticationConverter` reads headers per the signing contract, enforces duplicate/length limits, and creates an **unauthenticated** authentication token. If credentials are completely absent, the converter may return `Mono.empty()` and the protected route will receive 401 at the authorization step. If authentication data is present but malformed, emit an appropriate `AuthenticationException`.
+- `ReactiveAuthenticationManager` verifies the active key, canonical request, MAC, timestamp, and nonce; only when valid does it return an authenticated `Authentication`. In WebFlux, if the signature covers the **body**, the request body must be processed asynchronously and its bytes replayed downstream; passing the body between converter/filter must be carefully designed with memory limits and proper `DataBuffer` release.
+- Failures such as “invalid MAC”, unknown key, or nonce replay are mapped to `AuthenticationException` subclasses like `BadCredentialsException`; do not expose those details in public responses.
+- Infrastructure failures such as Redis timeout/KMS unavailable must **not** all be turned into `BadCredentialsException`. Let the system error-handling path return the appropriate 503/5xx and emit an alert.
+- Place successful authentication into the **Reactor Context** via the security filter mechanism; never rely on `ThreadLocal` or call `block()`/`subscribe()` inside a reactive chain.
 
-Nếu không dùng `AuthenticationWebFilter` mà tự tạo `WebFilter`, custom filter phải chủ động gọi entry point khi xác minh trả `AuthenticationException` (và chỉ khi response chưa commit), đồng thời truyền authentication vào `ReactiveSecurityContextHolder` khi thành công. Filter phải được đăng ký **một lần** đúng order, tránh verify hai lần gây lỗi nonce replay.
+If building a custom `WebFilter` instead of `AuthenticationWebFilter`, the custom filter must explicitly invoke the entry point when verification yields `AuthenticationException` (and only if the response is not yet committed), while propagating authentication into `ReactiveSecurityContextHolder` upon success. The filter must be registered **once** at the proper order to avoid double verification causing false nonce replay errors.
 
-**Vì sao không viết `response.setStatusCode(401)` ở nhiều nơi?** Khi filter, error handler và gateway cùng có thể ghi response, application dễ gặp “response already committed”, sai Content-Type, thiếu challenge hoặc gửi partial JSON. Một entry point tập trung giảm các trạng thái không nhất quán.
+**Why avoid setting `response.setStatusCode(401)` in multiple places?** When filters, error handlers, and gateways can all write responses, applications easily hit “response already committed”, wrong Content-Type, missing challenge headers, or partial JSON. A centralized entry point reduces inconsistent states.
 
-### 6.3. Ánh xạ exception có chủ đích
+### 6.3. Intentional Exception Mapping
 
-Có thể quy hoạch exception theo các loại lỗi nội bộ, giữ cùng public contract:
+Exceptions can be organized by internal failure category while preserving the same public contract:
 
 ```text
 InvalidHmacSignatureException
@@ -372,11 +372,11 @@ ExpiredHmacTimestampException
 HmacNonceReplayException
 UnknownOrRevokedKeyException
 MalformedHmacCredentialsException
-        └── AuthenticationException (hoặc được ánh xạ về đây)
+        └── AuthenticationException (or mapped here)
                 └── Authentication entry point → 401
 
 AuthenticatedButForbiddenException
-        └── AccessDeniedException → 403 (theo policy authorization)
+        └── AccessDeniedException → 403 (per authorization policy)
 
 PayloadTooLargeException
         └── Dedicated error handler → 413
@@ -385,86 +385,86 @@ CredentialStoreUnavailableException / ReplayStoreUnavailableException
         └── Infrastructure error handler → 503/5xx
 ```
 
-Không dùng `onErrorResume(Throwable.class, error -> 401)` trong WebFlux hoặc `catch (Exception)` trong Servlet filter: chúng có thể làm các lỗi programming, tràn bộ nhớ, quá tải và timeout bị giả thành “client gửi sai chữ ký”. Với lỗi nội bộ khi response đã commit, cần log/correlation thay vì cố ghi thêm status/body mới.
+Never use `onErrorResume(Throwable.class, error -> 401)` in WebFlux or `catch (Exception)` in a Servlet filter: they can disguise programming bugs, out-of-memory conditions, overload, and timeouts as “client sent an invalid signature”. For internal errors after the response is already committed, log/correlate instead of attempting to write a new status/body.
 
-## 7. Gateway/proxy và vị trí phát sinh 401
+## 7. Gateways/Proxies and Where 401 Originates
 
-Trong kiến trúc có gateway, cần biết **ai xác minh chữ ký nào**:
+In gateway architectures, you must know **who verifies which signature**:
 
-- **Client → Gateway:** gateway kiểm tra HMAC của client trên canonical request ở ingress. Thiếu key, MAC sai, timestamp lỗi hoặc nonce replay → gateway có thể trả **401 ngay tại ingress**, không forward request tới backend.
-- **Gateway → Backend (ký lại):** gateway xác minh client, áp dụng rewrite rồi ký request outbound bằng key nội bộ. Backend xác minh chữ ký gateway, audience, nonce và các claim được ký. Nếu không hợp lệ → backend trả **401 cho hop nội bộ**. Gateway cần quyết định cách ánh xạ response cho client mà vẫn giữ nguyên phân loại lỗi/trace nội bộ và không lộ thông tin credential gateway.
-- **Proxy chỉ chuyển tiếp:** nếu backend trực tiếp xác minh chữ ký client, mọi thay đổi raw path/query, body hoặc header nằm trong hợp đồng ký có thể gây 401. Cần định nghĩa rõ điểm canonicalization và kiểm thử cả phía client lẫn backend.
+- **Client → Gateway:** the gateway verifies the client's HMAC over the canonical request at ingress. Missing key, wrong MAC, invalid timestamp, or nonce replay → the gateway can return **401 immediately at ingress** without forwarding to the backend.
+- **Gateway → Backend (re-signing):** the gateway verifies the client, applies rewrites, and signs the outbound request with an internal key. The backend verifies the gateway signature, audience, nonce, and signed claims. If invalid → the backend returns **401 for the internal hop**. The gateway must decide how to map the response to the client while preserving internal error classification/traces and without leaking gateway credential details.
+- **Pass-through proxy:** if the backend directly verifies the client's signature, any modification to the raw path/query, body, or headers covered by the signing contract can trigger 401. Clearly define the canonicalization boundary and test both client and backend.
 
-Ví dụ giao thức:
+Protocol example:
 
 ```text
-Client ký: POST /public/v1/orders?x=1
-Gateway rewrite: POST /internal/orders?x=1
-Backend thấy chữ ký HMAC của client gốc
+Client signs: POST /public/v1/orders?x=1
+Gateway rewrites: POST /internal/orders?x=1
+Backend sees original client's HMAC signature
 
-→ Nếu backend xây canonical trên /internal/orders, MAC không khớp.
-→ Trả 401 có thể đúng về mặt xác thực nhưng nguyên nhân gốc là
-  cấu hình gateway và hợp đồng ký chưa khớp.
+→ If backend builds canonical request on /internal/orders, MAC mismatches.
+→ Returning 401 may be authentication-correct, but the root cause is a
+  mismatch between gateway config and the signing contract.
 ```
 
-Không hướng dẫn client “thử secret khác” khi toàn bộ đối tác đồng loạt nhận 401 sau deploy gateway; nên kiểm tra rewrite, compression, encoding URI, proxy header và cách đọc body **trước** khi kết luận credential bị hỏng. Log nguồn lỗi và request ID giúp tách lỗi xác thực thực sự với lỗi cấu hình.
+Do not tell clients to “try another secret” when all partners suddenly receive 401 after a gateway deployment; inspect rewrites, compression, URI encoding, proxy headers, and body reading **before** concluding credentials are broken. Logging the error origin and request ID separates real authentication failures from configuration drift.
 
-Với gateway ký lại, backend không nên đọc `X-Verified-Client-Id` từ request Internet rồi mặc nhiên cấp quyền. Claim client/tenant phải do gateway tạo ra và được bảo vệ bằng chữ ký của hop nội bộ hoặc cơ chế xác thực tương đương. Nếu gateway bị mất kết nối credential store, không được ký hộ một request chưa xác minh.
+With a re-signing gateway, the backend must not blindly read `X-Verified-Client-Id` from an Internet request and grant access. Client/tenant claims must be generated by the gateway and protected by the internal hop signature or equivalent authentication. If the gateway loses connectivity to its credential store, it must not sign on behalf of an unverified request.
 
-### 7.1. Không để gateway phá hỏng 401
+### 7.1. Do Not Let the Gateway Corrupt 401 Responses
 
-Một số gateway có thể thay thế response body/headers hoặc ánh xạ mọi 401 thành 403/502. Cần kiểm thử rằng:
+Some gateways overwrite response bodies/headers or map every 401 into 403/502. Verify through testing that:
 
-- `WWW-Authenticate` còn phù hợp ở ranh giới hướng tới **client**. Không forward nguyên challenge nội bộ của gateway–backend nếu nó mô tả một scheme/key mà client Internet không được dùng.
-- `Cache-Control: no-store` và Content-Type được giữ đúng nếu response 401 đi qua proxy.
-- Các lỗi backend 401 do **gateway key** sai được ghi nội bộ như sự cố tích hợp; phản hồi công khai nên theo hợp đồng error mapping của edge, không hướng client đổi secret cá nhân một cách sai lệch.
-- Reverse proxy không tiêm thêm `Authorization` hoặc thay header HMAC trước điểm verify mà không tuân theo hợp đồng ký.
+- `WWW-Authenticate` remains appropriate at the **client-facing** boundary. Do not forward an internal gateway–backend challenge verbatim if it describes a scheme/key Internet clients cannot use.
+- `Cache-Control: no-store` and Content-Type are preserved when a 401 response passes through a proxy.
+- Backend 401s caused by an invalid **gateway key** are logged internally as integration incidents; public responses should follow edge error-mapping contracts rather than misleadingly telling clients to rotate personal secrets.
+- Reverse proxies do not inject extra `Authorization` headers or alter HMAC headers before the verification point outside the signing contract.
 
-Một API có thể cần challenge riêng ở mỗi hop; không áp dụng máy móc `WWW-Authenticate: HMAC realm="partner-api"` cho mọi response nội bộ.
+An API may require distinct challenges at each hop; do not mechanically apply `WWW-Authenticate: HMAC realm="partner-api"` to every internal response.
 
-## 8. Client nên phản ứng thế nào với 401?
+## 8. How Should Clients React to 401?
 
-Khi nhận 401 từ API HMAC, client nên:
+When receiving 401 from an HMAC API, clients should:
 
-1. Kiểm tra bản thân đang gọi đúng endpoint, đúng version hợp đồng ký và còn có credential hợp lệ.
-2. Đồng bộ clock theo cơ chế vận hành tin cậy; bảo đảm timestamp dùng **đơn vị giây** nếu hợp đồng định nghĩa Unix epoch seconds.
-3. Sinh **nonce mới**, tính lại body digest và canonical request từ đúng byte/method/raw URI/header sẽ được gửi.
-4. Nếu cần retry, **ký lại** với timestamp/nonce mới. Không retry vô hạn khi credential đã revoke hoặc sai secret.
-5. Dùng request ID liên hệ vận hành nếu lỗi vẫn xảy ra; không đính kèm shared secret, chữ ký đầy đủ hay body nhạy cảm vào ticket công khai.
+1. Verify they are calling the right endpoint, using the right signing contract version, and still hold a valid credential.
+2. Synchronize clocks using a reliable operational mechanism; ensure timestamps use **seconds** if the contract specifies Unix epoch seconds.
+3. Generate a **new nonce**, recompute the body digest and canonical request from the exact bytes/method/raw URI/headers to be sent.
+4. If retrying, **re-sign** with the new timestamp/nonce. Do not retry infinitely when a credential is revoked or the secret is wrong.
+5. Contact operations with the request ID if the issue persists; never attach the shared secret, full signature, or sensitive body to public tickets.
 
-Client **không** được gửi secret lên URL, trong query string hoặc vào header debug để “kiểm tra”. Nếu nhận `401` sau khi request có thể đã tới backend, cần cân nhắc idempotency: một request có nonce mới có thể là request hợp lệ thứ hai. HMAC replay prevention và idempotency nghiệp vụ là hai vấn đề khác nhau; các thao tác như tạo đơn/thanh toán cần idempotency key và kiểm tra giao dịch riêng.
+Clients must **not** put secrets in the URL, query string, or debug headers to “check” them. When receiving `401` after a request might have reached the backend, consider idempotency: a request with a new nonce can be treated as a valid second request. HMAC replay prevention and business idempotency are two distinct concerns; operations like order creation or payments require an idempotency key and separate transaction status checks.
 
-Với lỗi 429 hoặc 503, chiến lược retry/backoff theo `Retry-After` (nếu có) khác với xử lý 401. Việc tự động đổi credential hay spam ký lại mỗi giây khi nhận 401 thường khiến trạng thái lỗi nặng hơn.
+For 429 or 503 errors, retry/backoff strategies following `Retry-After` (if present) differ from handling 401. Automatically swapping credentials or spamming re-signed requests every second upon 401 typically worsens failure states.
 
-## 9. Ma trận kiểm thử cho 401
+## 9. Test Matrix for 401
 
-Kiểm thử mức đơn vị với bộ signer/verifier độc lập và kiểm thử tích hợp bằng `MockMvc` (Servlet) hoặc `WebTestClient` (WebFlux). Các trường hợp lỗi xác thực phải xác minh **cả status, header challenge, Content-Type, body và việc handler nghiệp vụ không được chạy**.
+Unit test with an independent signer/verifier and integration test using `MockMvc` (Servlet) or `WebTestClient` (WebFlux). Authentication failure cases must assert **status, challenge header, Content-Type, body, and that the business handler did not execute**.
 
-| Tình huống | HTTP mong đợi | Assertion cần kiểm tra |
+| Scenario | Expected HTTP | Assertions to Check |
 |---|---|---|
-| Không có header HMAC tại route yêu cầu ký | 401 | Có `WWW-Authenticate`; response chung; handler không chạy |
-| Thiếu một trường HMAC bắt buộc | 401 | Cùng public response với các credential sai khác |
-| Key ID không tồn tại hoặc đã revoke | 401 | Không lộ key có tồn tại hay lý do revoke |
-| Chữ ký sai, ký sai body hash hoặc body bị thay một byte | 401 | MAC/digest không hợp lệ; không có side effect nghiệp vụ |
-| Timestamp nằm ngoài cửa sổ | 401 | Thông báo công khai không tiết lộ cơ chế chính xác |
-| Cùng key/nonce đã được nhận, gửi lại request | 401 | Replay không thể chạy handler lần nữa |
-| Hai request đồng thời cùng key/nonce trên hai node | Một request có thể qua auth, một request 401 | Kho nonce dùng thao tác atomic; không có hai claim thành công |
-| HMAC hợp lệ, client không đủ quyền trên resource/tenant | 403 hoặc 404 theo policy | Không nhầm thành 401; không truy cập dữ liệu |
-| HTTP request-target không parse được | 400 theo server/gateway | Không bị custom filter ép về 401 |
-| Body vượt giới hạn được cấu hình | 413 | Không phải do MAC sai; không cấp authentication |
-| Rate limit vượt ngưỡng | 429 | Không bị map thành HMAC failure |
-| Redis/kho nonce tạm thời không khả dụng | 503/5xx | Không fail-open; error log là hạ tầng |
-| Secret store timeout | 503/5xx | Không phát ra 401 giả, không gọi handler |
-| Proxy rewrite thay raw path/query đã ký | 401 tại hop verify | Chẩn đoán được bằng trace/digest không nhạy cảm |
-| Gateway ký lại đúng, backend verify key/audience/nonce hợp lệ | Không 401 vì HMAC | Authorization vẫn được áp dụng tiếp |
-| Chữ ký đúng nhưng gateway–backend audience sai | 401 tại hop nội bộ | Không tiết lộ chi tiết gateway key cho client |
-| Đăng ký filter HMAC hai lần | Test phải phát hiện cấu hình sai | Không bị 401 replay giả do verify hai lần |
-| Nhiều kết quả lỗi auth khác nhau qua gateway | 401 theo hợp đồng public | Response body/challenge nhất quán, không lộ nguyên nhân |
+| Missing HMAC headers on a signing-required route | 401 | Has `WWW-Authenticate`; generic response; handler does not run |
+| Missing one required HMAC field | 401 | Same public response as other invalid credentials |
+| Non-existent or revoked Key ID | 401 | Does not leak key existence or revocation reason |
+| Wrong signature, wrong body hash, or single-byte body change | 401 | Invalid MAC/digest; no business side effects |
+| Timestamp outside window | 401 | Public message does not disclose exact mechanism |
+| Same key/nonce already accepted, request resent | 401 | Replay cannot run handler again |
+| Two concurrent requests with same key/nonce on two nodes | At most one passes auth, one gets 401 | Nonce store uses atomic op; no two successful claims |
+| Valid HMAC, client lacks permission on resource/tenant | 403 or 404 per policy | Not confused with 401; no data accessed |
+| Unparseable HTTP request-target | 400 per server/gateway | Not forced into 401 by custom filter |
+| Body exceeds configured limit | 413 | Not treated as wrong MAC; no authentication granted |
+| Rate limit threshold exceeded | 429 | Not mapped to HMAC failure |
+| Redis/nonce store temporarily unavailable | 503/5xx | Does not fail open; error logged as infrastructure |
+| Secret store timeout | 503/5xx | No fake 401 emitted; handler not called |
+| Proxy rewrite alters signed raw path/query | 401 at verify hop | Diagnosable via non-sensitive trace/digest |
+| Gateway re-signs properly; backend verifies key/audience/nonce | Not 401 due to HMAC | Authorization still enforced afterward |
+| Valid signature, but wrong gateway–backend audience | 401 at internal hop | Does not leak gateway key details to client |
+| HMAC filter registered twice | Test must catch misconfiguration | No false 401 replay from double verification |
+| Multiple distinct auth failures across gateway | 401 per public contract | Consistent response body/challenge; no root cause leaked |
 
-Một cách viết assertion mức ý tưởng:
+Conceptual assertion example:
 
 ```java
-// Với MockMvc (Servlet), kiểm tra request không có credential:
+// With MockMvc (Servlet), testing a request without credentials:
 mockMvc.perform(post("/partner/orders")
         .contentType("application/json")
         .content("{\"sku\":\"A7\"}"))
@@ -476,22 +476,22 @@ mockMvc.perform(post("/partner/orders")
             .value("Authentication is required or invalid."));
 ```
 
-Đây là ví dụ assertion, cần có cấu hình security và route mẫu tương ứng trong dự án test. Cần kiểm tra thêm đối tượng service/controller giả lập để bảo đảm **không gọi handler** nếu đã trả 401. Với kiểm thử nhiều node/Redis, mô phỏng hai request cùng nonce song song để xác minh atomic claim thay vì chỉ gửi tuần tự.
+This is an assertion example; the test project must provide the corresponding security configuration and sample route. Also verify mocked service/controller objects to guarantee **the handler is never invoked** when 401 is returned. For multi-node/Redis tests, simulate two concurrent requests with the same nonce to verify atomic claiming rather than only sending sequentially.
 
-### 9.1. Kiểm thử về tính an toàn của phản hồi
+### 9.1. Testing Response Safety
 
-Ngoài tình huống đúng/sai, cần cố tình thử:
+Beyond valid/invalid cases, intentionally test:
 
-- Một key ID tồn tại và một key ID không tồn tại: public error response phải không phân biệt được bởi thông điệp/lược đồ JSON.
-- Signature sai một byte và signature sai hoàn toàn: không trả expected MAC hay raw canonical.
-- Chữ ký hợp lệ nhưng timestamp cũ: không xuất hiện thông báo “nonce chưa từng tồn tại”/“key đã tồn tại”.
-- Header bị trùng, tên header khác chữ hoa/thường, body rỗng, UTF-8, JSON thay thứ tự field và query chứa `%2F`: phân loại lỗi theo **hợp đồng ký**.
-- Response đã commit do stream: không được chèn thêm body 401 vào giữa payload, không gây lỗi ghi response thứ hai.
-- Sau khi rotate key: key cũ bị revoke dẫn đến 401; key mới active hợp lệ; không tiết lộ lịch sử rotation.
+- An existing key ID vs. a non-existent key ID: public error responses must be indistinguishable in message/JSON schema.
+- Signature off by one byte vs. completely wrong signature: never return the expected MAC or raw canonical string.
+- Valid signature with an old timestamp: never emit messages like “nonce never existed” / “key already exists”.
+- Duplicate headers, different header-name casing, empty body, UTF-8, JSON field reordering, and queries containing `%2F`: classify errors according to the **signing contract**.
+- Response already committed due to streaming: never inject a 401 body mid-payload or trigger a second-response write error.
+- After key rotation: revoked old key yields 401; active new key succeeds; rotation history is not disclosed.
 
-## 10. Thực hành: tự thiết kế hợp đồng 401 cho API đối tác
+## 10. Practice: Design a 401 Contract for a Partner API
 
-Giả sử có endpoint `POST /partner/payments`, client ký:
+Assume an endpoint `POST /partner/payments` where the client signs:
 
 ```text
 HMAC-V1
@@ -501,25 +501,24 @@ POST
 <keyId>
 <timestamp>
 <nonce>
-<SHA-256 của body bytes>
+<SHA-256 of body bytes>
 ```
 
-Hãy xây dựng luồng verify và error handling theo các yêu cầu:
+Build the verification and error-handling flow per these requirements:
 
-1. Định nghĩa một **public 401 response** có `WWW-Authenticate`, body Problem Details chung, `Cache-Control: no-store` và request ID.
-2. Viết bộ kiểm tra key active, timestamp, body digest, MAC và nonce; chỉ claim nonce sau khi MAC hợp lệ. Thiết kế lớp lỗi để phân biệt auth failure với infrastructure failure.
-3. Khi chữ ký hợp lệ, gắn danh tính client/tenant vào security context và áp dụng quyền truy cập riêng: tenant A không thể sửa payment của tenant B.
-4. Mô phỏng proxy đổi `/partner/payments` thành `/internal/payments` trước bước verify; giải thích vì sao backend trả 401 nếu canonical contract không khớp và đưa ra phương án khắc phục (không đổi status để che lỗi).
-5. Tạo bảng test cho các tình huống: thiếu chữ ký, key revoke, nonce replay, body bị sửa, thiếu quyền, Redis ngừng hoạt động. Với mỗi ca, nêu HTTP status, challenge và handler có được chạy hay không.
+1. Define a **public 401 response** with `WWW-Authenticate`, a generic Problem Details body, `Cache-Control: no-store`, and a request ID.
+2. Write checks for active key, timestamp, body digest, MAC, and nonce; claim the nonce only after the MAC is valid. Design exception classes to separate auth failures from infrastructure failures.
+3. When the signature is valid, bind the client/tenant identity into the security context and enforce isolated access control: tenant A cannot modify tenant B's payments.
+4. Simulate a proxy changing `/partner/payments` to `/internal/payments` before verification; explain why the backend returns 401 when the canonical contract mismatches and propose a fix (without changing status codes to hide the error).
+5. Create a test table for these cases: missing signature, revoked key, nonce replay, modified body, missing permission, Redis down. For each case, state the HTTP status, challenge header, and whether the handler executes.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Tại sao 401 và 403 khác nhau dù reason phrase của 401 là “Unauthorized”?
-- Khi client gửi chữ ký HMAC sai, tại sao trả chung một thông báo an toàn tốt hơn báo “key này có tồn tại”?
-- Header `WWW-Authenticate` có vai trò gì, và phải định nghĩa thế nào khi dùng scheme HMAC tùy biến?
-- Vì sao lỗi kho nonce tạm thời không khả dụng không thể được biến thành “nonce chưa dùng” hoặc “MAC sai”?
-- Vì sao một request nhận 401 sau gateway rewrite có thể là lỗi cấu hình thay vì secret của client sai?
-- Vì sao retry sau 401 cần nonce mới, nhưng nonce mới không giải quyết được vấn đề idempotency thanh toán?
+- Why do 401 and 403 differ even though 401's reason phrase is “Unauthorized”?
+- When a client sends a wrong HMAC signature, why is returning a uniform safe message better than reporting “this key exists”?
+- What role does the `WWW-Authenticate` header play, and how must it be defined when using a custom HMAC scheme?
+- Why can a temporarily unavailable nonce store error never be turned into “unused nonce” or “wrong MAC”?
+- Why might a request receiving 401 after a gateway rewrite be a configuration bug rather than a wrong client secret?
+- Why does retrying after 401 require a new nonce, yet a new nonce does not solve payment idempotency?
 
-**Kết quả cần đạt:** với một HTTP API yêu cầu HMAC, người học xác định được chính xác khi nào phải trả **401 Unauthorized**, bảo đảm challenge và body response nhất quán, không rò rỉ thông tin nhạy cảm, giữ tách biệt 401/403/400/429/5xx, và triển khai đúng đường lỗi xác thực trong Spring Security kể cả khi có proxy, nonce replay và key rotation.
-
+**Target outcome:** given an HTTP API requiring HMAC, learners can accurately determine when to return **401 Unauthorized**, ensure consistent challenge and response bodies, prevent sensitive information leaks, maintain separation between 401/403/400/429/5xx, and implement proper authentication error paths in Spring Security even with proxies, nonce replay, and key rotation.

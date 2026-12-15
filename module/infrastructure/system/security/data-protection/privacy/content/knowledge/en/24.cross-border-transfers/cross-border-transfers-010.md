@@ -1,290 +1,290 @@
-# Kiểm tra cấu hình vùng triển khai
+# Deployment Region Configuration Checks
 
-Một nền tảng học tập triển khai cơ sở dữ liệu người học ở một vùng cloud đã được chọn. Nhóm kỹ thuật thấy trường `region` trong file cấu hình đúng giá trị, dashboard nhà cung cấp hiển thị đúng vùng, nên đánh dấu **“Dữ liệu không ra ngoài vùng triển khai”**. Vài tuần sau, họ phát hiện hệ thống APM gửi log có email tới một endpoint khác, backup được sao chép sang vùng dự phòng, tính năng AI gửi bài làm qua một API riêng, còn đội hỗ trợ của vendor có thể truy cập thông tin từ một quốc gia khác.
+A learning platform deploys its learner database in a chosen cloud region. The engineering team sees the `region` field in the configuration file matches the target value and the provider dashboard shows the expected region, so they mark **"Data does not leave the deployment region."** Weeks later, they discover the APM system sends logs containing emails to another endpoint, backups replicate to a standby region, an AI feature routes submissions through a separate API, and vendor support staff can access information from another country.
 
-Không nhất thiết mọi hoạt động kể trên đều bị cấm: điều đó phụ thuộc **dữ liệu, vai trò các bên, mục đích, luật và cơ chế chuyển giao áp dụng**. Tuy nhiên, kết luận ban đầu của đội kỹ thuật là **chưa đủ bằng chứng**. Một tham số `region` chỉ mô tả một phần của hệ thống; nó không chứng minh mọi bản sao, luồng xử lý, đường hỗ trợ và quyền truy cập đều nằm trong phạm vi đã đánh giá.
+Not all of those activities are automatically prohibited: that depends on **data, party roles, purposes, laws, and applicable transfer mechanisms**. However, the engineering team's initial conclusion **lacks sufficient evidence**. A single `region` parameter describes only one slice of the system; it does not prove that every copy, processing flow, support path, and access right remains within assessed boundaries.
 
-**Kiểm tra cấu hình vùng triển khai** là quy trình xác định và chứng minh **dịch vụ nào lưu hoặc xử lý loại dữ liệu nào, ở vùng nào, khi nào, qua bên nhận và đường truy cập nào**, sau đó đối chiếu kết quả với **thiết kế đã phê duyệt, điều kiện quyền riêng tư và cơ chế kiểm soát kỹ thuật**. Quá trình gồm kiểm kê, kiểm tra cấu hình, xem kiến trúc, quan sát runtime, thử kịch bản sai lệch, vận hành cảnh báo và quản trị thay đổi.
+**Deployment region configuration checking** is the process of identifying and evidencing **which service stores or processes which categories of data, in which region, when, via which recipients and access paths**, and reconciling those findings against **approved designs, privacy conditions, and technical controls**. The process spans inventorying, configuration inspection, architectural review, runtime observation, mismatch testing, alerting operations, and change governance.
 
-Bài thuộc chương **Chuyển dữ liệu xuyên biên giới** của module **SECURITY_DATA_PROTECTION_PRIVACY**, trong lộ trình tìm hiểu bảo vệ quyền riêng tư suốt vòng đời dữ liệu: xác định mục đích, tối thiểu hóa dữ liệu, thông báo minh bạch, quyền của chủ thể, *Privacy by Design*, chia sẻ và bên xử lý, lưu giữ/xóa dữ liệu, cùng đánh giá tác động quyền riêng tư.
+This lesson belongs to the **Cross-Border Data Transfers** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, within the curriculum on protecting privacy across the data lifecycle: purpose specification, data minimization, transparent notice, subject rights, *Privacy by Design*, sharing and processors, retention/deletion, and privacy impact assessment.
 
-> **Lưu ý pháp lý quan trọng:** “Dữ liệu lưu trong nước”, “xử lý tại một vùng”, “có người từ nước khác truy cập”, “chuyển dữ liệu xuyên biên giới” và “đáp ứng yêu cầu pháp luật” **không phải những khái niệm đồng nghĩa**. Phạm vi hoạt động nào được coi là chuyển giao, yêu cầu về nơi lưu, bên nhận, hợp đồng, cơ chế chuyển, thông báo, đánh giá tác động hay nghĩa vụ khác phụ thuộc **quy định pháp luật hiện hành và bối cảnh cụ thể**. Các vùng, quốc gia, trường cấu hình và ví dụ trong bài **không tạo kết luận pháp lý rằng một khu vực luôn hợp lệ hoặc bị cấm**. Người có trách nhiệm về pháp lý/privacy phải xác nhận điều kiện áp dụng cho từng luồng.
+> **Important legal note:** "Data stored domestically," "processed in one region," "accessed from another country," "cross-border data transfer," and "compliant with law" **are not synonymous concepts**. What constitutes a transfer, requirements on storage locations, recipients, contracts, transfer mechanisms, notices, impact assessments, or other duties depend on **current applicable laws and specific contexts**. Regions, countries, config fields, and examples in this lesson **do not establish a legal conclusion that any region is always valid or always prohibited**. Legal/privacy leads must confirm applicable conditions for each flow.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cloud region, availability zone, địa điểm lưu, địa điểm xử lý, nơi truy cập từ xa và việc chuyển dữ liệu**.
-2. Hiểu tại sao cấu hình vùng của database **không đủ** để kết luận vị trí của log, backup, CDN, AI, data warehouse hay subprocessor.
-3. Lập bản đồ **dữ liệu – dịch vụ – môi trường – mục đích – vùng – bên nhận – quyền** cho một nền tảng có nhiều thành phần.
-4. Xác định điều kiện pháp lý/privacy cần được xem xét **trước khi cho phép** một luồng xử lý hoặc chuyển dữ liệu mới.
-5. Thiết lập danh sách vùng được phê duyệt **theo hoạt động và loại dữ liệu**, không dùng một global allowlist cho mọi mục đích.
-6. Kiểm tra cấu hình **IaC, cloud console, database replica, backup, object storage, queue, log, KMS, workload AI và vendor API**.
-7. Thiết kế guardrail phát hiện resource hoặc endpoint ngoài scope, với **phân quyền sửa, ngoại lệ có hạn và không bỏ qua quyết định chuyên môn**.
-8. Kiểm tra failover, disaster recovery, restore, cross-region replication, support access và tác vụ bất đồng bộ.
-9. Sử dụng test case, manifest, bằng chứng runtime và cảnh báo để phát hiện drift sau phát hành.
-10. Giải quyết tình huống nền tảng học tập đa tenant muốn triển khai tại vùng đã chọn nhưng có các dịch vụ phụ ở nhiều nơi.
+1. Distinguish **cloud region, availability zone, storage location, processing location, remote access location, and data transfer**.
+2. Explain why database region settings **are insufficient** to determine the locations of logs, backups, CDNs, AI, data warehouses, or subprocessors.
+3. Map **data – service – environment – purpose – region – recipient – permissions** for a multi-component platform.
+4. Identify legal/privacy conditions requiring review **before permitting** a new processing or data-transfer flow.
+5. Define approved region lists **by activity and data category**, rather than one global allowlist for all purposes.
+6. Audit configurations across **IaC, cloud consoles, database replicas, backups, object storage, queues, logs, KMS, AI workloads, and vendor APIs**.
+7. Design guardrails detecting out-of-scope resources or endpoints, with **scoped remediation rights, time-bounded exceptions, and no bypassing of specialist decisions**.
+8. Test failover, disaster recovery, restores, cross-region replication, support access, and asynchronous jobs.
+9. Use test cases, manifests, runtime evidence, and alerts to catch post-release drift.
+10. Solve a scenario where a multi-tenant learning platform deploys in a selected region while auxiliary services span multiple locations.
 
-## 2. Từ vựng vùng triển khai dễ bị nhầm lẫn
+## 2. Deployment Region Terminology Commonly Confused
 
 ### 2.1. Region
 
-Trong nhiều nền tảng cloud, *region* là một đơn vị địa lý hoặc khu vực hạ tầng được nhà cung cấp định nghĩa. Region có thể có mã kỹ thuật như `region-a` hoặc một mã đặc thù của nhà cung cấp.
+In many cloud platforms, a *region* is a geographic unit or infrastructure area defined by the provider. A region may carry a technical code such as `region-a` or a provider-specific identifier.
 
-**Không suy vùng kỹ thuật bằng tên gần giống địa danh.** Cần xác nhận nhà cung cấp định nghĩa region, nơi lưu và phạm vi của **dịch vụ cụ thể** ra sao.
+**Never infer technical regions from place-like names.** Confirm how the provider defines the region, storage locality, and scope for the **specific service**.
 
-### 2.2. Availability zone (AZ)
+### 2.2. Availability Zone (AZ)
 
-AZ thường là một phần hoặc miền hạ tầng riêng trong một region, tùy cách nhà cung cấp định nghĩa. Đa AZ **khác** đa region. Phân bố giữa nhiều AZ có thể tăng khả năng sẵn sàng nhưng không đủ để xác định mọi hoạt động xử lý đều ở một vị trí pháp lý cụ thể.
+An AZ is typically a separate partition or fault domain within a region, as defined by the provider. Multi-AZ **differs from** multi-region. Distributing across AZs improves availability but does not establish that all processing remains inside a specific legal jurisdiction.
 
-### 2.3. Data residency
+### 2.3. Data Residency
 
-*Data residency* nói đến **nơi dữ liệu tồn tại/lưu trú** theo một khung nghĩa cụ thể. Cần hỏi nó áp dụng cho **primary storage, bản sao, backup, metadata, log, dữ liệu dẫn xuất hay tất cả những loại nào**.
+*Data residency* refers to **where data resides/is stored** under a defined meaning. Ask whether it applies to **primary storage, replicas, backups, metadata, logs, derived data, or which subset**.
 
-Một cam kết chỉ nói “customer content at rest resides in region X” có thể không bao phủ **telemetry, service-generated data, nhân viên support hoặc tuyến xử lý**.
+A commitment stating merely "customer content at rest resides in region X" may exclude **telemetry, service-generated data, support staff, or processing pipelines**.
 
-### 2.4. Data processing location
+### 2.4. Data Processing Location
 
-Địa điểm xử lý bao gồm nơi hệ thống **phân tích, biến đổi, suy luận, lập chỉ mục, kiểm tra, truyền hoặc thực hiện thao tác trên dữ liệu**. Compute có thể khác vùng database.
+Processing location covers where systems **analyze, transform, infer, index, inspect, transmit, or operate upon data**. Compute may reside in a different region from the database.
 
-### 2.5. Remote access location
+### 2.5. Remote Access Location
 
-Một nhân viên hỗ trợ hoặc subprocessor có thể truy cập dữ liệu qua mạng từ nơi khác mà **không tạo một bản sao database cố định**. Điều này có thể vẫn liên quan đến phân tích chuyển dữ liệu, quyền và bảo mật theo luật áp dụng.
+A support engineer or subprocessor may access data over the network from elsewhere without **creating a persistent database copy**. This may still matter for transfer analysis, rights, and security under applicable law.
 
-### 2.6. Data localization
+### 2.6. Data Localization
 
-Một số chế độ pháp lý hoặc yêu cầu hợp đồng đặt điều kiện **lưu trữ hoặc xử lý tại địa điểm nhất định**. Phạm vi, loại dữ liệu, ngoại lệ, thời điểm và cách chứng minh **khác nhau**; không tự hiểu “localization” luôn đòi mọi packet, secret và metadata đều không rời quốc gia.
+Some legal regimes or contractual requirements impose conditions to **store or process data in specific locations**. Scope, covered data categories, exceptions, timing, and proof **differ**; do not assume "localization" always forbids every packet, secret, or metadata item from ever leaving a country.
 
-### 2.7. Cross-border transfer và onward transfer
+### 2.7. Cross-Border Transfer and Onward Transfer
 
-*Cross-border transfer* thường đề cập một hoạt động chuyển hoặc cho tiếp cận dữ liệu qua ranh giới pháp lý **theo cách được luật áp dụng định nghĩa**. *Onward transfer* là việc dữ liệu tiếp tục được chuyển đến bên/địa điểm khác sau bên nhận đầu.
+*Cross-border transfer* generally refers to moving or making data accessible across legal boundaries **as defined by applicable law**. *Onward transfer* is when data moves further to another party or location after the initial recipient.
 
-**Một đường truyền mạng vượt biên không tự đủ để kết luận có hoặc không có nghĩa vụ chuyển giao**; cần phân tích vai trò, dữ liệu, bên nhận và luật liên quan.
+**A network transmission crossing a border does not by itself determine whether transfer duties exist**; analyze roles, data, recipients, and applicable law.
 
-### 2.8. Những cặp cần tách rõ
+### 2.8. Pairs to Keep Distinct
 
-| Hai khái niệm | Khác nhau ở đâu? |
+| Two concepts | Where do they differ? |
 | --- | --- |
-| Region của app và region của database | Compute và storage có thể đặt ở nơi khác. |
-| Primary và replica | Replica có thể nhân bản sang vùng riêng. |
-| Storage và processing | Dữ liệu được giữ ở một nơi nhưng xử lý ở nơi khác. |
-| Encryption key region và data region | Vị trí khóa không chứng minh mọi dữ liệu cùng vùng. |
-| Country và cloud region | Region là cấu trúc của nhà cung cấp, không tự là kết luận pháp lý. |
-| Endpoint URL và nơi xử lý | DNS/proxy/API gateway có thể định tuyến khác location tưởng tượng. |
-| “Không export file” và “không có transfer” | API call, remote access, log và support vẫn có thể liên quan. |
-| Cấu hình mong muốn và trạng thái đang chạy | IaC có thể khác tài nguyên được tạo thủ công hoặc cấu hình dịch vụ thực tế. |
+| App region and database region | Compute and storage may live in different places. |
+| Primary and replica | Replicas may replicate into separate regions. |
+| Storage and processing | Data rests in one place while processed elsewhere. |
+| Encryption key region and data region | Key location does not prove all data shares that region. |
+| Country and cloud region | A region is a provider construct, not a legal conclusion. |
+| Endpoint URL and processing location | DNS/proxies/API gateways can route differently than assumed. |
+| "No file export" and "no transfer" | API calls, remote access, logs, and support may still apply. |
+| Desired config and live state | IaC may diverge from manually created resources or actual service settings. |
 
-## 3. Bài toán kiểm tra phải bắt đầu bằng dữ liệu, không bắt đầu bằng cloud console
+## 3. Audits Must Start with Data, Not the Cloud Console
 
-Một người quản trị có thể kiểm tra tất cả instance ở region X rồi báo thành công; nhưng **không biết dữ liệu cá nhân đi qua các dịch vụ nào** thì danh sách instance đó thiếu ý nghĩa.
+An administrator can inspect every instance in region X and report success; yet **without knowing which services personal data traverses**, that instance inventory lacks meaning.
 
-### 3.1. Sáu câu hỏi trước khi kiểm tra cấu hình
+### 3.1. Six Questions Before Checking Configurations
 
-1. **Dữ liệu gì?** Hồ sơ người học, bài làm, tiến độ, event, token, log, dữ liệu suy luận.
-2. **Của ai?** Người học, nhân viên, trẻ em, giảng viên, bên thứ ba trong tài liệu.
-3. **Dùng cho mục đích gì?** Vận hành học, hỗ trợ, bảo mật, phân tích, AI, marketing khi phù hợp.
-4. **Đi qua những hệ thống nào?** App, queue, DB, object store, search, backup, CDN, APM, vendor.
-5. **Ai được tiếp cận?** Principal nội bộ, customer admin, vendor, subprocessor, support từ xa.
-6. **Điều kiện địa điểm và chuyển giao đã được đánh giá là gì?** Pháp luật, hợp đồng, thông báo, quyền và quyết định nội bộ có phạm vi.
+1. **What data?** Learner profiles, submissions, progress, events, tokens, logs, inferred outputs.
+2. **Whose data?** Learners, staff, children, instructors, third parties mentioned in files.
+3. **For what purpose?** Learning operations, support, security, analytics, AI, marketing where appropriate.
+4. **Through which systems?** Apps, queues, DBs, object stores, search, backups, CDNs, APM, vendors.
+5. **Who gains access?** Internal principals, customer admins, vendors, subprocessors, remote support.
+6. **What location and transfer conditions are assessed?** Laws, contracts, notices, rights, and scoped internal decisions.
 
-### 3.2. Cùng một dữ liệu có thể có nhiều luồng
+### 3.2. One Data Item Can Have Multiple Flows
 
-Ví dụ một email của người học có thể xuất hiện trong:
+For example, a learner's email address may appear in:
 
-- Database tài khoản chính.
-- Cache phiên hoặc index tìm kiếm.
-- Request tới dịch vụ gửi email.
-- Trace lỗi tạo tài khoản.
-- Báo cáo hỗ trợ có đính kèm CSV.
-- Dữ liệu khôi phục, bản chụp hoặc backup.
-- Data warehouse phục vụ phân tích khi được phép.
-- Vendor ticket nếu kỹ sư copy thông tin.
+- The primary account database.
+- Session caches or search indices.
+- Requests to an email delivery service.
+- Account-creation error traces.
+- Support reports with CSV attachments.
+- Restored data, snapshots, or backups.
+- Analytics data warehouses where permitted.
+- Vendor tickets if engineers paste details.
 
-**Địa điểm của bản gốc không xác định địa điểm của các bản sao.**
+**The origin's location does not determine the location of copies.**
 
-### 3.3. Ma trận inventory tối thiểu
+### 3.3. Minimum Inventory Matrix
 
-| Data category | Nguồn và mục đích | Đường tiếp nhận | Những nơi phải kiểm tra |
+| Data category | Source and purpose | Intake path | Places to check |
 | --- | --- | --- | --- |
-| Email tài khoản | Đăng nhập, thông báo phù hợp | API đăng ký | DB, log, email vendor, backup, cache. |
-| Tiến độ khóa học | Tiếp tục bài học, phản hồi giảng viên | Learning API | Primary, replica, queue, analytics, export. |
-| Bài làm/file | Chấm/đưa phản hồi theo điều kiện | Upload | Object store, CDN, scanner, AI nếu có, backup. |
-| Nhật ký an ninh | Vận hành và ứng phó sự cố | Gateway/agents | APM/SIEM, alert, support, archive. |
-| Kết quả suy luận | Tính năng cá nhân hóa nếu được đánh giá | AI adapter | Model API, output store, vector index, logs. |
-| Quyết định quyền/lựa chọn | Thực thi hoạt động theo mục đích | Rights/consent service | State store, queue, recipient coordination, backup. |
-| Dữ liệu nhân viên | Quản trị/học tập doanh nghiệp | Tenant import | HR integration, report, export, vendor support. |
+| Account email | Login, appropriate notifications | Sign-up API | DB, logs, email vendor, backups, caches. |
+| Course progress | Resuming lessons, instructor feedback | Learning API | Primary, replicas, queues, analytics, exports. |
+| Submissions/files | Grading/feedback under conditions | Upload | Object store, CDN, scanners, AI if used, backups. |
+| Security logs | Operations and incident response | Gateways/agents | APM/SIEM, alerts, support, archives. |
+| Inference outputs | Personalization features if assessed | AI adapter | Model API, output store, vector indices, logs. |
+| Rights/choice decisions | Enforcing purpose-based activities | Rights/consent service | State store, queues, recipient coordination, backups. |
+| Employee data | Enterprise admin/training | Tenant import | HR integrations, reports, exports, vendor support. |
 
-Không ghi “non-personal” chỉ vì một cột có mã thay tên. Khả năng nhận diện phải được đánh giá theo ngữ cảnh và nguồn kết hợp.
+Do not mark "non-personal" merely because a column uses an ID instead of a name. Identifiability must be evaluated by context and combinable sources.
 
-## 4. Bản đồ vùng theo toàn vòng đời dữ liệu
+## 4. Mapping Regions Across the Entire Data Lifecycle
 
-### 4.1. Các pha cần nhìn
+### 4.1. Phases to Inspect
 
-Một data flow liên quan tới vùng triển khai thường trải qua:
+A deployment-region data flow typically passes through:
 
-1. **Thu và gửi lên:** browser/mobile, DNS, edge, CDN, WAF, API gateway.
-2. **Xử lý trước lưu:** validation, upload scanner, service compute, enrichment.
-3. **Lưu chính:** database, object store, cache, index.
-4. **Xử lý sau lưu:** queue, batch, reporting, ETL, AI.
-5. **Dùng tiếp/chia sẻ:** vendor, API đối tác, admin portal, export.
-6. **Sao lưu/khôi phục:** snapshot, backup, replicas, DR.
-7. **Quan sát và hỗ trợ:** log, trace, metrics, alerts, service tickets.
-8. **Kết thúc vòng đời:** xóa, archive, giữ chứng cứ phù hợp, offboarding.
+1. **Collection and ingestion:** browser/mobile, DNS, edge, CDN, WAF, API gateway.
+2. **Pre-storage processing:** validation, upload scanners, service compute, enrichment.
+3. **Primary storage:** databases, object stores, caches, indices.
+4. **Post-storage processing:** queues, batches, reporting, ETL, AI.
+5. **Further use/sharing:** vendors, partner APIs, admin portals, exports.
+6. **Backup/recovery:** snapshots, backups, replicas, DR.
+7. **Observability and support:** logs, traces, metrics, alerts, service tickets.
+8. **End of lifecycle:** deletion, archiving, lawful evidence retention, offboarding.
 
-### 4.2. Lược đồ data flow minh họa
+### 4.2. Illustrative Data Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    U["Người học / trình duyệt"] --> E["Edge, DNS, CDN, WAF"]
-    E --> API["API / compute vùng triển khai"]
+    U["Learner / browser"] --> E["Edge, DNS, CDN, WAF"]
+    E --> API["Deployment-region API / compute"]
     API --> DB["Primary database"]
-    API --> OBJ["Object storage: bài làm"]
-    API --> Q["Queue / event"]
+    API --> OBJ["Object storage: submissions"]
+    API --> Q["Queue / events"]
     DB --> REPL["Replica / search index"]
     DB --> BK["Backup / DR"]
     Q --> JOB["Worker / ETL"]
     JOB --> WH["Warehouse / BI"]
-    API --> OBS["Log, tracing, APM / SIEM"]
+    API --> OBS["Logs, tracing, APM / SIEM"]
     OBJ --> SCAN["Scanner / media processor"]
-    API --> AI["AI/vendor API nếu có"]
-    AI --> SUB["Subprocessor và log vendor"]
-    S["Quyết định purpose / luật / privacy / region"] -.-> API
+    API --> AI["AI/vendor API if enabled"]
+    AI --> SUB["Subprocessors and vendor logs"]
+    S["Purpose / law / privacy / region decisions"] -.-> API
     S -.-> Q
     S -.-> BK
     S -.-> OBS
     S -.-> AI
-    I["Định danh / support / admin"] --> API
+    I["Identity / support / admin"] --> API
     I --> DB
 ~~~
 
-**Mỗi nút và mũi tên là một mục cần kiểm tra địa điểm**, không phải khẳng định chúng phải có mặt hoặc đặt khác vùng. Công cụ có thể triển khai nhiều dịch vụ trong một region; cũng có thành phần “global” không bảo đảm phạm vi theo cách kỳ vọng.
+**Every node and arrow is a location audit item**, not an assertion that it must exist or sit in another region. Tools can deploy multiple services inside one region; conversely, "global" components may not guarantee scope as expected.
 
-### 4.3. Cần biểu diễn gì trong data map?
+### 4.3. What Should the Data Map Represent?
 
-Với mỗi luồng: mã hệ thống, loại dữ liệu, nhóm chủ thể, mục đích, source/destination, region mong muốn, region quan sát được, bên quyết định/bên xử lý, subprocessor, vai trò truy cập từ xa, nơi log, nơi backup, thời gian lưu, cơ chế xóa và người chịu trách nhiệm.
+For each flow: system ID, data category, subject group, purpose, source/destination, desired region, observed region, decision-maker/processor, subprocessors, remote access roles, log locations, backup locations, retention periods, deletion mechanisms, and accountable owner.
 
-## 5. Định nghĩa “phạm vi vùng được phép” cho đúng hoạt động
+## 5. Defining "Permitted Region Scope" Per Activity
 
-### 5.1. Không tạo một allowlist cho mọi thứ rồi coi xong
+### 5.1. Never Build One Global Allowlist and Call It Done
 
-Có thể tổ chức có **nhiều quy tắc địa điểm** theo loại dữ liệu hoặc mục đích đã được đánh giá. Ví dụ một dịch vụ gửi email có thể cần tuyến xử lý và bên nhận khác hệ thống lưu bài làm.
+An organization may maintain **multiple location rules** by evaluated data category or purpose. For example, an email service might require different routing and recipients than a submission-storage system.
 
-Thiết kế nên tách:
+Designs should separate:
 
-- `storage_region_policy` cho từng data class.
-- `processing_region_policy` cho từng workload.
+- `storage_region_policy` per data class.
+- `processing_region_policy` per workload.
 - `backup_and_replication_policy`.
 - `support_access_policy`.
-- `recipient_and_transfer_policy` cho vendor/subprocessor.
+- `recipient_and_transfer_policy` for vendors/subprocessors.
 - `logging_telemetry_policy`.
-- `allowed_fallback_or_dr_regions` khi có điều kiện phù hợp.
+- `allowed_fallback_or_dr_regions` under appropriate conditions.
 
-Tất cả phải được **ràng buộc bởi đánh giá pháp lý và privacy**, không chỉ mong muốn kỹ thuật.
+All must be **bound by legal and privacy assessments**, not technical preference alone.
 
-### 5.2. Phân biệt desired, approved và observed
+### 5.2. Distinguishing Desired, Approved, and Observed
 
-| Loại trạng thái | Ý nghĩa | Bằng chứng |
+| State type | Meaning | Evidence |
 | --- | --- | --- |
-| **Desired** | Kiến trúc mong muốn. | Design docs, ADR, IaC. |
-| **Approved** | Phạm vi đã được người có thẩm quyền chấp thuận theo điều kiện. | Decision record, hợp đồng, đánh giá. |
-| **Configured** | Các tham số hiện khai báo. | IaC state, cloud console, runtime config. |
-| **Observed** | Dịch vụ thật đang chạy/gửi dữ liệu ở đâu. | Resource inventory, network trace, audit, test DR. |
-| **Verified** | Kết luận đối chiếu điều kiện với thực tế trong phạm vi rõ. | Kết quả test, review và hạn đánh giá lại. |
+| **Desired** | Intended architecture. | Design docs, ADRs, IaC. |
+| **Approved** | Scope authorized under conditions by competent leads. | Decision records, contracts, assessments. |
+| **Configured** | Currently declared parameters. | IaC state, cloud console, runtime configs. |
+| **Observed** | Where live services actually run/send data. | Resource inventories, network traces, audits, DR tests. |
+| **Verified** | Conclusion reconciling conditions with reality within defined scope. | Test results, reviews, and re-assessment deadlines. |
 
-Một hệ thống có `desired = approved` nhưng `observed` khác **không được tự coi là đạt**.
+A system where `desired = approved` yet `observed` diverges **cannot be treated as passing**.
 
-### 5.3. Một ngoại lệ cần phạm vi và hiệu lực
+### 5.3. Exceptions Need Scope and Expiration
 
-Nếu có chuyển dữ liệu để khôi phục khẩn cấp hoặc nhà cung cấp cụ thể, quyết định cần ghi mục đích, loại dữ liệu, điều kiện, bên nhận, thời hạn, ai phê duyệt và cách giám sát. Không nên tồn tại ngoại lệ `allow_any_region_forever` để “đỡ làm khó vận hành”.
+If data moves for emergency recovery or a specific vendor, the decision must record purpose, data categories, conditions, recipients, duration, approver, and monitoring. Never permit an `allow_any_region_forever` exception just to "avoid slowing operations."
 
-## 6. Cổng pháp lý và quyền riêng tư trước cổng cấu hình
+## 6. Legal and Privacy Gates Before Configuration Gates
 
-### 6.1. Cấu hình vùng là kiểm soát kỹ thuật
+### 6.1. Region Settings Are Technical Controls
 
-Việc chọn vùng có thể giúp đáp ứng một **điều kiện được xác định**, nhưng **không tự tạo căn cứ để xử lý hoặc chuyển dữ liệu**. Cần xác định ai đang gửi, ai nhận, vai trò, mục đích, dữ liệu và nghĩa vụ theo luật áp dụng.
+Choosing a region can help fulfill an **identified condition**, yet it **does not create legal grounds to process or transfer data**. You must identify sender, recipient, roles, purpose, data, and obligations under applicable law.
 
-### 6.2. Bộ câu hỏi bắt buộc về ngữ cảnh
+### 6.2. Mandatory Contextual Questions
 
-1. Hoạt động xử lý và mục đích đã được định nghĩa chưa?
-2. Loại dữ liệu nào có thể chịu yêu cầu đặc thù theo luật/hợp đồng?
-3. Bên gửi, bên nhận, bên xử lý phụ và pháp nhân nào tham gia?
-4. Nơi lưu, nơi xử lý, remote support và onward transfer thực tế ra sao?
-5. Hoạt động nào được coi là chuyển dữ liệu theo chế độ pháp lý liên quan?
-6. Cơ sở, cơ chế, thủ tục hoặc điều kiện chuyển nào cần được xem xét?
-7. Nghĩa vụ minh bạch, quyền của chủ thể và tác động có được đánh giá?
-8. Có yêu cầu đánh giá tác động, hồ sơ, thông báo hoặc bước phê duyệt riêng không?
-9. Nếu vendor đổi vùng hoặc subprocessor, điều kiện còn đúng không?
-10. Nếu không đủ điều kiện, có thể **ngừng, giảm dữ liệu hoặc chọn kiến trúc khác** không?
+1. Have the processing activity and purpose been defined?
+2. Could any data category carry special statutory or contractual obligations?
+3. Which senders, recipients, subprocessors, and legal entities participate?
+4. What are actual storage, processing, remote support, and onward transfer locations?
+5. Which activities count as data transfers under relevant legal regimes?
+6. Which legal bases, mechanisms, procedures, or transfer conditions must be reviewed?
+7. Have transparency duties, subject rights, and impacts been evaluated?
+8. Are separate impact assessments, filings, notices, or approval steps required?
+9. If a vendor changes regions or subprocessors, do conditions still hold?
+10. If conditions are unmet, can the system **halt, minimize data, or choose another architecture**?
 
-### 6.3. Không đánh đồng lưu tại chỗ với không có chia sẻ
+### 6.3. Never Equate Local Storage with Zero Sharing
 
-Một DB ở một quốc gia có thể cho phép vendor từ nơi khác truy vấn dữ liệu. Ngược lại, chuyển qua mạng trong cùng hệ thống không tự được phân loại bằng một nhãn duy nhất cho mọi luật. Cần **phân tích cụ thể theo vai trò, nơi tiếp cận, mục đích và điều kiện**.
+A database inside one country may still allow remote queries by a vendor elsewhere. Conversely, intra-system network routing is not classified identically across all laws. Perform **specific analysis by role, access location, purpose, and conditions**.
 
-### 6.4. Không chờ cloud resource có dữ liệu rồi mới hỏi Legal
+### 6.4. Do Not Wait Until Real Data Hits Cloud Resources Before Asking Legal
 
-Cần thực hiện đánh giá trước khi **dữ liệu cá nhân thật** được đưa đến luồng mới. Một test có dữ liệu giả có thể hỗ trợ kỹ thuật, nhưng không thay quyết định khi bật production.
+Conduct reviews before **real personal data** enters a new flow. Synthetic-data tests assist engineering, yet do not replace production go-live decisions.
 
-## 7. Kiểm tra cấu hình vùng mặc định trong cloud
+## 7. Auditing Default Region Settings in the Cloud
 
-### 7.1. Default region thường chỉ là lựa chọn cho một công cụ
+### 7.1. Default Regions Typically Apply to Only One Tool
 
-CLI, SDK, IaC provider hoặc bảng điều khiển có thể chọn vùng mặc định cho các lời gọi. Nhưng:
+CLIs, SDKs, IaC providers, or consoles may select a default call region. However:
 
-- Resource có thể được tạo với tham số vùng riêng.
-- Một số dịch vụ có phạm vi global hoặc multi-region.
-- Tool hoặc account khác có default khác.
-- Feature mới có thể chọn vùng khác nếu cấu hình rỗng.
-- Resource cũ không tự di chuyển khi đổi default.
-- Bên nhận và đường log có thể độc lập với default.
+- Individual resources may override region parameters.
+- Certain services have global or multi-region scopes.
+- Other tools or accounts carry different defaults.
+- New features may fall back elsewhere when config is empty.
+- Existing resources do not auto-migrate when defaults change.
+- Recipients and log pipelines may run independently of defaults.
 
-**Một biến môi trường `DEFAULT_REGION` không chứng minh toàn bộ tài nguyên đúng vùng.**
+**A `DEFAULT_REGION` environment variable does not prove every resource sits in that region.**
 
-### 7.2. Kiểm kê theo account, project, subscription và môi trường
+### 7.2. Inventory Across Accounts, Projects, Subscriptions, and Environments
 
-Đừng chỉ kiểm tra production account chính. Cần biết:
+Do not inspect only the main production account. Check:
 
-- Dev/staging/test có vô tình dùng bản sao production không?
-- Các project của team AI, BI, security, support dùng vùng nào?
-- Resource do vendor managed service tạo có xuất hiện ở account khác không?
-- Tài nguyên được tạo thủ công ngoài IaC có bị bỏ sót không?
-- Có account khôi phục/DR chỉ chạy khi sự cố không?
-- Có đường multi-tenant/shared infrastructure cần scope riêng không?
+- Do dev/staging/test environments accidentally hold production copies?
+- Which regions do AI, BI, security, and support team projects use?
+- Do vendor-managed resources appear in separate accounts?
+- Were manually provisioned resources outside IaC missed?
+- Are there DR/recovery accounts active only during incidents?
+- Do multi-tenant/shared infrastructure paths need separate scoping?
 
-### 7.3. Global service không phải “không có dữ liệu”
+### 7.3. Global Services Are Not "Data-Free"
 
-DNS, identity, certificate, monitoring hoặc management plane có thể là dịch vụ có phạm vi toàn cầu theo kiến trúc nhà cung cấp. Cần đọc **đặc tính dịch vụ cụ thể** và dữ liệu được xử lý: record name, IP, user identifier, request metadata, token và audit.
+DNS, identity, certificates, monitoring, or management planes may operate globally by provider architecture. Read **service-specific specs** and processed data: record names, IPs, user identifiers, request metadata, tokens, and audits.
 
-Không khẳng định mọi dịch vụ global đều lưu dữ liệu cá nhân ở ngoài vùng; cũng không mặc định chúng đều đáp ứng mọi yêu cầu vùng.
+Neither claim all global services store personal data out of region, nor assume they automatically satisfy every regional requirement.
 
-### 7.4. Cấu hình endpoint chính xác
+### 7.4. Exact Endpoint Configuration
 
-Có thể cần endpoint riêng theo vùng cho API hoặc vendor. Một hostname như `api.vendor.example` không đủ bằng chứng nơi xử lý. Cần đối chiếu **tài liệu, cấu hình dịch vụ, request thực tế, vùng xử lý cam kết và các đường phụ**.
+Region-specific endpoints may be needed for APIs or vendors. A hostname like `api.vendor.example` is insufficient proof of processing location. Cross-check **documentation, service configs, live requests, committed processing regions, and secondary paths**.
 
-## 8. Infrastructure as Code và policy-as-code
+## 8. Infrastructure as Code and Policy-as-Code
 
-### 8.1. Vì sao kiểm tra IaC?
+### 8.1. Why Inspect IaC?
 
-IaC giúp mô tả dự kiến: nơi triển khai compute, database, storage, queue, KMS và nơi sao lưu. Có thể review trước khi tạo resource và phát hiện thay đổi vùng trong pull request.
+IaC describes intent: where compute, databases, storage, queues, KMS, and backups deploy. Pull requests allow pre-creation review of region changes.
 
-Nhưng **IaC không phải nguồn duy nhất**: có console changes, autoscaling, managed resources, external vendor và trạng thái runtime.
+However, **IaC is not the sole source of truth**: console edits, autoscaling, managed services, external vendors, and runtime states still happen.
 
-### 8.2. Các kiểm tra cấu hình nên có
+### 8.2. Configuration Checks to Include
 
-- Vùng được khai báo rõ ở từng provider/module cần thiết.
-- Không dùng wildcard region khi scope yêu cầu giới hạn.
-- Không có resource chứa dữ liệu cá nhân được tạo ở vùng chưa duyệt.
-- Database replica, object replication và backup destination được liệt kê.
-- KMS/key-service phù hợp với dữ liệu và điều kiện đã đánh giá.
-- Log exporter, monitoring workspace và object archive được gắn region.
-- Môi trường tạm không chứa bản sao dữ liệu thật ngoài phạm vi.
-- DR/failover không tự hoạt động ở region chưa được đánh giá.
-- Service có tính năng global/multi-region được đánh dấu **cần thẩm định riêng**.
-- Ngoại lệ có owner, ticket, scope và hạn.
+- Regions explicitly declared on every required provider/module.
+- Disallow wildcard regions when scope demands restriction.
+- No personal-data resource created in unapproved regions.
+- Database replicas, object replication, and backup targets listed.
+- KMS/key services aligned with assessed data and conditions.
+- Log exporters, monitoring workspaces, and object archives bound to regions.
+- Ephemeral environments free of out-of-scope real data copies.
+- DR/failover prevented from auto-engaging unassessed regions.
+- Global/multi-region services flagged as **requiring separate assessment**.
+- Exceptions carry owners, tickets, scopes, and expirations.
 
-### 8.3. Mẫu policy-as-code ý niệm
+### 8.3. Conceptual Policy-as-Code Example
 
 ~~~yaml
-# MẪU HỌC TẬP — không phải cú pháp policy engine của cloud nào.
+# LEARNING EXAMPLE — not real syntax for any specific cloud policy engine.
 policy_id: learning-data-location-demo-v1
 status: illustrative_not_approved
 data_class: learner_personal_records
@@ -316,306 +316,306 @@ owner: learning-data-governance
 example_only: true
 ~~~
 
-### 8.4. Lưu ý về “deny by default”
+### 8.4. Caution on "Deny by Default"
 
-Chặn resource ngoài danh sách có thể giảm sai cấu hình, nhưng **không được phá hỏng khả năng khôi phục dịch vụ không có phương án dự phòng**. Thiết kế DR/khẩn cấp từ trước với scope và điều kiện rõ; không tạo đường `allow_all_regions` khi stress.
+Blocking unlisted resources reduces misconfiguration, yet **must never break service recovery without fallback options**. Design DR/emergency flows ahead of time with clear scope and conditions rather than opening `allow_all_regions` under stress.
 
-### 8.5. Kết hợp pre-deploy và post-deploy
+### 8.5. Combine Pre-Deploy and Post-Deploy
 
-- **Pre-deploy:** static analysis IaC, policy evaluation, code review.
-- **Deploy-time:** quyền tạo tài nguyên, hạn vùng, kiểm tra resource spec.
-- **Post-deploy:** inventory tài nguyên thật, cấu hình dịch vụ, network và event.
-- **Periodic:** drift detection, vendor change, test restore/failover.
-- **Decommission:** xóa bản tạm, thu hồi quyền và xác minh dữ liệu không còn ngoài vòng đời.
+- **Pre-deploy:** static IaC analysis, policy evaluation, code review.
+- **Deploy-time:** resource creation permissions, region restrictions, resource spec checks.
+- **Post-deploy:** live resource inventory, service configs, network and event inspection.
+- **Periodic:** drift detection, vendor updates, restore/failover drills.
+- **Decommission:** remove temp copies, revoke permissions, verify no data lingers beyond lifecycle.
 
-**Chỉ kiểm tra trước khi merge là chưa đủ nếu một thay đổi console có thể làm lệch trạng thái chạy.**
+**Checking only before merge is inadequate when a console edit can shift live state.**
 
-## 9. Database: primary, replica, search và cache
+## 9. Databases: Primary, Replicas, Search, and Caches
 
-### 9.1. Primary database
+### 9.1. Primary Database
 
-Kiểm tra cả **vùng, instance/cluster, storage, data encryption, read endpoint, quản trị và backup policy**. Một endpoint database ở vùng đúng chưa chứng minh log, backup hoặc replica cùng vùng.
+Inspect **region, instance/cluster, storage, encryption, read endpoints, admin paths, and backup policies**. A primary DB endpoint in the expected region does not prove logs, backups, or replicas share that region.
 
-### 9.2. Read replica và multi-region database
+### 9.2. Read Replicas and Multi-Region Databases
 
-Một replica có thể được tạo để giảm độ trễ hoặc phục hồi. Cần xác định **nơi bản sao thực sự tồn tại, dữ liệu được replicate, ai đọc được và cách ngừng replication**.
+Replicas may exist to lower latency or aid recovery. Determine **where copies actually reside, what replicates, who reads them, and how replication stops**.
 
-Một số database cung cấp tính năng global/multi-region, read cache hoặc failover tự động. Không bật mặc định nếu chưa biết phạm vi xử lý thực tế và điều kiện liên quan.
+Some databases offer global/multi-region features, read caches, or automatic failover. Never enable defaults without knowing real processing scope and applicable conditions.
 
-### 9.3. Search index và vector database
+### 9.3. Search Indices and Vector Databases
 
-Search index có thể chứa tên, nội dung bài tập hoặc embedding liên kết người học. Kiểm tra **index cluster, snapshot, ingest pipeline, query logs và replication**, không tự coi index “chỉ là dữ liệu phụ”.
+Search indices may store names, assignment text, or learner-linked embeddings. Check **index clusters, snapshots, ingest pipelines, query logs, and replication**; never dismiss indices as "just auxiliary data."
 
-### 9.4. Cache và session store
+### 9.4. Caches and Session Stores
 
-Cache có thể chứa object người học, token, kết quả bài kiểm tra hoặc dữ liệu nhạy cảm trong key/value. Xác định region, cross-region cache, TTL, eviction, snapshot và quyền debug.
+Caches may hold learner objects, tokens, quiz results, or sensitive values in keys/values. Verify region, cross-region caches, TTL, eviction, snapshots, and debug access.
 
-Không dùng key dạng email/số điện thoại nếu có cách dùng mã phù hợp; bản thân tên key có thể xuất hiện trong log.
+Avoid email/phone cache keys when opaque IDs work; key names themselves leak into logs.
 
-### 9.5. Connection pooling và read routing
+### 9.5. Connection Pooling and Read Routing
 
-Một router đọc có thể điều hướng query sang replica khác vùng. Cần thử **đường xử lý thật của các loại request**, không chỉ đường ghi. Nếu có failover, xem routing thay đổi thế nào.
+A read router may steer queries to an out-of-region replica. Test **actual execution paths across request types**, not writes alone. Also check how failover alters routing.
 
-### 9.6. Chỉ số kiểm tra hữu ích
+### 9.6. Useful Verification Signals
 
-- Resource region và trạng thái health.
-- Replication topology và destination.
+- Resource regions and health state.
+- Replication topology and destinations.
 - Snapshot/backup locations.
 - Active connection endpoints.
-- Query/slow-log destination.
-- Dữ liệu trong index/cache có thuộc nhóm được đánh giá không.
-- Hạn và quyền đọc của tài khoản admin, vendor/support.
+- Query/slow-log destinations.
+- Whether indexed/cached data falls within assessed groups.
+- Expiration and read scopes for admin and vendor/support accounts.
 
-## 10. Backup, snapshot, DR và failover
+## 10. Backups, Snapshots, DR, and Failover
 
-### 10.1. Vùng backup có thể khác vùng primary
+### 10.1. Backup Regions Can Differ from Primary
 
-Khôi phục có thể là mục tiêu hợp lệ của tổ chức, nhưng việc sao chép dữ liệu sang vùng dự phòng cần được **đánh giá và ghi rõ**. Cấu hình “cross-region backup enabled” không được coi là một chi tiết vô hại.
+Recovery is a legitimate organizational goal, yet copying data to a standby region must be **assessed and documented**. Enabling "cross-region backup" cannot be treated as a harmless toggle.
 
-### 10.2. Phân biệt các lớp bản sao
+### 10.2. Separating Copy Layers
 
-| Bản sao | Câu hỏi |
+| Copy layer | Questions |
 | --- | --- |
-| Backup tự động | Nơi lưu, thời hạn, quyền, bản mã hóa, điều kiện restore? |
-| Snapshot thủ công | Ai tạo, lưu ở đâu, có quên xóa bản test? |
-| Cross-region replication | Dữ liệu nào, đồng bộ theo lịch hay liên tục, khi nào dừng? |
-| Disaster recovery standby | Có dữ liệu thật, sẵn sàng đọc, hay chỉ tạo infrastructure? |
-| Restore vào test | Có làm dữ liệu production xuất hiện tại vùng/môi trường chưa duyệt? |
-| Archive/long-term retention | Bản lưu lâu dài ở dịch vụ/region nào, access policy ra sao? |
+| Automated backups | Storage location, duration, permissions, encryption keys, restore rules? |
+| Manual snapshots | Who created them, where stored, were test copies forgotten? |
+| Cross-region replication | Which data, scheduled or continuous, how stopped? |
+| Disaster recovery standby | Holds live data, readable, or infrastructure-only? |
+| Restore to test | Could production data surface in unapproved regions/environments? |
+| Long-term retention archives | Which service/region holds long-term archives, and what access policy applies? |
 
-### 10.3. Failover không được là quyết định privacy bất ngờ
+### 10.3. Failover Must Not Become a Surprise Privacy Decision
 
-Một sự cố region có thể kích hoạt **automatic failover** đến nơi khác. Nếu nơi dự phòng chưa được đánh giá, hệ thống có thể chuyển dữ liệu ngoài phạm vi trong khoảnh khắc đội vận hành đang tập trung khôi phục.
+A regional outage can trigger **automatic failover** elsewhere. If the standby region is unassessed, the system may shift data out of scope while responders focus entirely on recovery.
 
-Thiết kế nên có:
+Designs should establish:
 
-1. Danh sách DR region đã được đánh giá theo loại dữ liệu.
-2. Runbook và người quyết định khi cần.
-3. Kiểm tra trạng thái điều kiện pháp lý/privacy theo kịch bản.
-4. Thử failover/restore bằng dữ liệu giả hoặc phạm vi được phép.
-5. Giám sát transfer/replica thực tế.
-6. Cơ chế quay về hoặc tiếp tục an toàn.
-7. Xác minh bản sao/credential khi hết sự kiện.
+1. Assessed DR regions per data category.
+2. Runbooks and authorized decision-makers.
+3. Review of legal/privacy conditions per scenario.
+4. Failover/restore drills using synthetic data or authorized scopes.
+5. Monitoring of live transfers/replicas.
+6. Safe failback or continuation paths.
+7. Post-incident verification of copies and credentials.
 
-### 10.4. Khẩn cấp không tự miễn điều kiện
+### 10.4. Emergencies Do Not Automatically Waive Conditions
 
-Không mặc định “mất vùng chính” cho phép chuyển mọi dữ liệu đến bất kỳ nơi nào. Trong khẩn cấp, có thể phải áp dụng những quy định/ngoại lệ cụ thể theo luật, **không suy từ áp lực vận hành**.
+Do not assume "losing the primary region" permits moving all data anywhere. Emergencies may invoke specific legal provisions or exceptions, **not assumptions born of operational pressure**.
 
-### 10.5. Backup có thể làm sống lại quyết định cũ
+### 10.5. Backups Can Resurrect Old Decisions
 
-Sau restore, quyền đã thu hồi, yêu cầu xóa, cờ lựa chọn hoặc chương trình chia sẻ đã ngừng có thể trở về trạng thái cũ. Cần quy trình **reconcile quyết định hiện hành** trước khi phục vụ dữ liệu trở lại.
+After a restore, revoked grants, deletion requests, choice flags, or ended sharing programs may revert to stale states. Implement a **reconcile-current-decisions** step before serving restored data.
 
-### 10.6. Diễn tập có kiểm soát
+### 10.6. Controlled Drills
 
-Kiểm thử DR không nhất thiết phải phục hồi **toàn bộ dữ liệu người học thật** ở vùng khác. Có thể dùng dữ liệu giả, tập nhỏ được phép hoặc mô phỏng cấu hình để xác minh hành vi trước khi thực hiện hoạt động dữ liệu thực tế.
+DR drills need not restore **full real learner records** in another region. Use synthetic datasets, small permitted subsets, or configuration simulations to validate behavior before touching real data.
 
-## 11. Log, metrics, tracing, APM và SIEM
+## 11. Logs, Metrics, Tracing, APM, and SIEM
 
-### 11.1. “Chỉ metadata” chưa chắc không phải dữ liệu cá nhân
+### 11.1. "Metadata Only" Can Still Be Personal Data
 
-IP, user ID, token fingerprint, URL bài học, timestamp và chuỗi hành vi có thể cho phép liên kết đến cá nhân. Cần xem **loại trường, mức nhận diện và bên tiếp cận**.
+IPs, user IDs, token fingerprints, lesson URLs, timestamps, and behavioral sequences can link to individuals. Examine **field types, identifiability, and recipients**.
 
-### 11.2. Những điểm log dễ thoát khỏi vùng đã chọn
+### 11.2. Points Where Logs Easily Escape Chosen Regions
 
-- Agent gửi log trực tiếp đến SaaS observability.
-- API gateway ghi full request/response body.
-- Error reporting đính kèm payload khi exception.
-- Trace có URL hoặc header chứa định danh.
-- SIEM tập trung log từ nhiều cloud account.
-- Alert gửi vào email/chat/ticket của vendor.
-- Session recording support lưu màn hình có dữ liệu cá nhân.
-- Log archive hoặc object storage được sao chép sang vùng khác.
+- Agents shipping logs directly to SaaS observability platforms.
+- API gateways logging full request/response bodies.
+- Error reporting attaching exception payloads.
+- Traces carrying URLs or headers with identifiers.
+- SIEMs centralizing logs across cloud accounts.
+- Alerts dispatched to vendor email/chat/tickets.
+- Support session recordings capturing screens with personal data.
+- Log archives or object buckets replicated elsewhere.
 
-### 11.3. Kiểm tra cần làm
+### 11.3. Required Checks
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Log sink thuộc dịch vụ/region nào? | Config của agent, exporter, endpoint, account. |
-| Payload có dữ liệu cá nhân nào? | Test có dữ liệu giả, schema/field inspection. |
-| Có vendor/subprocessor nào tiếp cận log? | Hợp đồng, dataflow, role, support model. |
-| Retention được đặt ở đâu và có hiệu lực thực? | Console/config, kiểm tra dọn log. |
-| Alert có tự đính kèm dữ liệu thô? | Test incident/notification. |
-| Khi xóa hoặc hạn chế dữ liệu theo điều kiện, log xử lý thế nào? | Retention/rights analysis, ngoại lệ và evidence. |
+| Which service/region hosts log sinks? | Agent, exporter, endpoint, account configs. |
+| What personal data appears in payloads? | Synthetic-data tests, schema/field inspection. |
+| Which vendors/subprocessors access logs? | Contracts, data flows, roles, support models. |
+| Where is retention set and enforced? | Consoles/configs, purge verification. |
+| Do alerts auto-attach raw data? | Incident/notification tests. |
+| How are logs handled on conditional deletion/restriction? | Retention/rights analysis, exceptions, and evidence. |
 
-### 11.4. Không sửa sai bằng cách tắt toàn bộ audit vô điều kiện
+### 11.4. Do Not "Fix" Gaps by Blindly Disabling All Audits
 
-Audit có thể cần thiết cho an ninh, pháp lý và xử lý sự cố. Hướng hợp lý thường là **chỉ ghi metadata cần thiết, che nội dung, phân quyền xem, giới hạn nơi lưu và hạn phù hợp**. Nếu luật yêu cầu giữ một số bằng chứng, phải phân biệt mục đích chứng cứ với dùng lại dữ liệu.
+Audit logs may be essential for security, legal compliance, and incident response. The sensible path is usually **logging only needed metadata, redacting contents, scoping access permissions, restricting storage regions, and setting fitting TTLs**. Where laws require retaining evidence, separate evidentiary purposes from reuse.
 
-## 12. Object storage, file upload, CDN và xử lý nội dung
+## 12. Object Storage, File Uploads, CDNs, and Content Processing
 
-### 12.1. File người dùng chứa nhiều lớp dữ liệu
+### 12.1. User Files Contain Multiple Data Layers
 
-Một bài nộp có thể chứa tên người học, tên bạn học, hình ảnh, tài liệu nội bộ, metadata ảnh hoặc dữ liệu nhạy cảm. Cấu hình bucket đúng vùng **chưa chứng minh toàn bộ đường xử lý upload đúng phạm vi**.
+A submission may carry learner names, classmates' names, photos, internal docs, EXIF metadata, or sensitive info. A properly regioned bucket **does not prove the entire upload pipeline stays in scope**.
 
-### 12.2. Những dịch vụ phụ cần kiểm tra
+### 12.2. Auxiliary Services to Audit
 
 - Virus/malware scanning.
-- Chuyển đổi tài liệu hoặc thumbnail.
-- OCR và trích xuất nội dung.
+- Document conversion or thumbnailing.
+- OCR and text extraction.
 - Media transcoding.
-- Indexing và tìm kiếm.
-- CDN/edge cache.
-- Backup/snapshot và object versioning.
-- Preview/attachment trong support ticket.
-- AI summarization hoặc moderation khi có.
-- Cơ chế chia sẻ link và tải xuống.
+- Indexing and search.
+- CDN/edge caching.
+- Backups/snapshots and object versioning.
+- Previews/attachments inside support tickets.
+- AI summarization or moderation where used.
+- Link-sharing and download mechanisms.
 
-### 12.3. CDN và edge
+### 12.3. CDNs and Edge
 
-Một CDN có thể phục vụ và cache nội dung ở nhiều nơi theo cấu hình và đặc tính dịch vụ. Cần phân biệt **file công khai**, **file có kiểm soát** và **dữ liệu cá nhân được tải**. Hỏi về cache location, policy, TTL, invalidation, signed URL, log, bên vận hành và khả năng chặn caching ngoài phạm vi khi cần.
+A CDN may serve and cache content across many locations depending on config and service behavior. Distinguish **public files**, **controlled files**, and **uploaded personal data**. Ask about cache locations, policies, TTLs, invalidation, signed URLs, logs, operators, and disabling out-of-scope caching when needed.
 
-Không mặc định “origin bucket đúng vùng” nghĩa **mọi edge luôn đúng vùng**.
+Never assume "origin bucket is in region" means **every edge node stays in region**.
 
-### 12.4. Link hết hạn không thu hồi bản đã tải
+### 12.4. Expiring Links Do Not Recall Downloaded Files
 
-Một signed URL có hạn giúp giới hạn truy cập trong tương lai, không đảm bảo file đã được tải biến mất khỏi thiết bị hoặc hệ thống bên nhận. Điều này quan trọng khi xác định **nơi dữ liệu có thể tồn tại ngoài vùng**.
+A short-lived signed URL limits future downloads; it does not erase files already downloaded onto recipient devices or systems. This matters when mapping **where data may persist out of region**.
 
-### 12.5. Object metadata
+### 12.5. Object Metadata
 
-Tên file, đường dẫn, tag, content type, EXIF và thumbnail có thể mang dữ liệu cá nhân. Data minimization và kiểm tra vùng cần bao gồm **metadata và bản dẫn xuất**, không chỉ nội dung file.
+Filenames, paths, tags, content types, EXIF data, and thumbnails can convey personal data. Minimization and region checks must cover **metadata and derivatives**, not merely raw file bodies.
 
-## 13. Queue, stream, webhook, ETL và data warehouse
+## 13. Queues, Streams, Webhooks, ETL, and Data Warehouses
 
-### 13.1. Message broker có thể tạo bản sao riêng
+### 13.1. Message Brokers Can Create Separate Copies
 
-Một event hoàn thành khóa có thể ở queue, dead-letter, log và consumer store. Kiểm tra broker region, replication, retention, access, replay và destination của consumer.
+A course-completion event may reside in queues, dead-letter queues, logs, and consumer stores. Audit broker regions, replication, retention, access, replay, and consumer destinations.
 
 ### 13.2. Streaming/CDC
 
-Change data capture có thể liên tục đẩy thay đổi DB tới warehouse hoặc dịch vụ khác. Một lần bật connector có thể tạo **luồng chuyển dữ liệu kéo dài**, do đó phải xét mục đích, phạm vi, region, schema drift và điều kiện chấm dứt.
+Change data capture can continuously push DB edits to warehouses or external services. Enabling one connector creates a **persistent transfer stream**, demanding review of purpose, scope, regions, schema drift, and termination conditions.
 
-### 13.3. Batch ETL và tài khoản dịch vụ
+### 13.3. Batch ETL and Service Accounts
 
-Một job có thể chạy ở region khác DB và xuất tệp tạm sang object storage. Nên kiểm tra **compute region, read endpoint, staging bucket, job logs, temporary files, orchestration và target warehouse**.
+A job may run in another region from the DB and stage temporary files in object storage. Check **compute regions, read endpoints, staging buckets, job logs, temp files, orchestration, and target warehouses**.
 
-### 13.4. Warehouse và BI
+### 13.4. Warehouses and BI
 
-Kho dữ liệu có thể tập hợp nhiều tenant và dữ liệu hành vi chi tiết. Tính năng chia sẻ dataset tới workspace khác, scheduled report/email và data extract cần **kiểm tra vùng/bên nhận riêng**.
+Data warehouses aggregate multiple tenants and detailed behavior. Cross-workspace dataset sharing, scheduled report emails, and data extracts require **separate region/recipient checks**.
 
-### 13.5. Khi dừng chuyển dữ liệu
+### 13.5. When Stopping Data Transfers
 
-Nếu một mục đích hoặc hợp đồng kết thúc, dừng mỗi scheduler chính chưa đủ. Cần kiểm tra **queue backlog, retry, CDC connector, API token, webhook, worker và bản giao đã tạo** để không có transfer sau thời điểm cần dừng.
+When a purpose or contract ends, stopping only the primary scheduler is insufficient. Check **queue backlogs, retries, CDC connectors, API tokens, webhooks, workers, and generated exports** so zero transfers fire past the cutoff.
 
-### 13.6. Event replay
+### 13.6. Event Replay
 
-Một event cũ có thể được phát lại sau thay đổi quyền hoặc điều kiện chuyển giao. Với những thao tác liên quan, worker phải xét **trạng thái hiện hành** và dữ liệu thực sự cần xử lý thay vì coi event lịch sử là quyền vĩnh viễn.
+Old events may replay after permissions or transfer conditions change. For relevant operations, workers must validate **current state** and necessary fields rather than treating historical events as perpetual permission.
 
-## 14. KMS, secret, key management và dữ liệu mã hóa
+## 14. KMS, Secrets, Key Management, and Encrypted Data
 
-### 14.1. Key region không đủ kết luận data region
+### 14.1. Key Region Does Not Prove Data Region
 
-Khóa mã hóa có thể đặt ở vùng được duyệt nhưng dữ liệu mã hóa đã sao chép tới vùng khác. **Mã hóa bảo vệ một số rủi ro bảo mật, không biến một hoạt động chuyển dữ liệu thành không tồn tại**.
+Encryption keys may reside in an approved region while encrypted data replicates elsewhere. **Encryption mitigates certain security risks; it does not render a data transfer nonexistent**.
 
-### 14.2. Kiểm tra những yếu tố nào?
+### 14.2. Factors to Inspect
 
-- Dữ liệu được lưu ở vùng nào.
-- Khóa nào được dùng, ai có quyền gọi decrypt.
-- Khả năng export/replicate key và cách dùng multi-region key nếu có.
-- Secret manager có chứa token/dữ liệu nhạy cảm hay không, ở đâu.
-- Log của KMS/HSM/secret retrieval đi đâu.
-- Recovery key, backup secret và support access.
-- Cơ chế thu hồi key và ảnh hưởng đến backup/DR.
+- In which region is data stored?
+- Which keys are used, and who may invoke decrypt?
+- Key export/replication rules and multi-region keys if used.
+- Whether secret managers hold tokens or sensitive data, and where.
+- Where KMS/HSM/secret retrieval logs go.
+- Recovery keys, backup secrets, and support access.
+- Key revocation mechanisms and backup/DR impact.
 
-### 14.3. Rủi ro của việc “bảo vệ bằng encryption rồi gửi đi”
+### 14.3. Risks of "Encrypt First, Ship Anywhere"
 
-Dữ liệu mã hóa vẫn có thể được bên nhận giải mã theo hợp đồng/kỹ thuật hoặc liên kết với cá nhân qua metadata. Việc xem điều kiện chuyển dữ liệu phải dựa **hoạt động và luật áp dụng**, không chỉ trạng thái encrypted.
+Encrypted data may still be decrypted by recipients via contract/tech or linked to individuals through metadata. Transfer condition reviews depend on **activity and applicable law**, not merely encrypted status.
 
-### 14.4. Backup key và phục hồi
+### 14.4. Backup Keys and Recovery
 
-Nếu dữ liệu backup được giữ ở một nơi nhưng khóa không khả dụng khi DR, khôi phục có thể thất bại. Ngược lại, **đồng bộ khóa sang nhiều vùng** cần được đánh giá cùng dữ liệu và quyền truy cập, không tự bật cho tiện.
+If backups live in one region while keys are unreachable during DR, recovery fails. Conversely, **syncing keys across regions** must be evaluated alongside data and access permissions—never flipped on purely for convenience.
 
-## 15. Danh tính, quản trị hệ thống và hỗ trợ từ xa
+## 15. Identity, System Administration, and Remote Support
 
-### 15.1. Có quyền truy cập từ xa không đồng nghĩa có database copy
+### 15.1. Remote Access Without a Database Copy Still Counts
 
-Một nhân viên support có thể đọc màn hình từ nước khác. Đây có thể là hoạt động **tiếp cận dữ liệu từ nơi khác** cần xem trong phân tích pháp lý và quyền riêng tư, mặc dù DB vẫn ở vùng đã chọn.
+A support engineer may view a screen from another country. This can constitute **cross-location data access** requiring privacy and legal review even while the DB stays in its chosen region.
 
-### 15.2. Ma trận truy cập nên bao gồm
+### 15.2. Access Matrix Should Cover
 
-| Ai | Truy cập cái gì | Từ đâu | Trong điều kiện nào |
+| Who | Accesses what | From where | Under what conditions |
 | --- | --- | --- | --- |
-| SRE nội bộ | Cấu hình và log vận hành. | Thiết bị/kênh được quản trị. | Theo nhiệm vụ, quyền tối thiểu và audit. |
-| Support agent | Trạng thái ticket/metadata người học. | Công cụ support của tổ chức. | Chỉ đúng hồ sơ và mục đích. |
-| Vendor engineer | Hạ tầng hoặc diagnostic view. | Vùng/kênh được đánh giá. | JIT, phê duyệt, hạn quyền, ghi nhận. |
-| Database admin | Bản ghi production khi cần. | Truy cập được kiểm soát. | Scope/hành động cụ thể và hậu kiểm. |
-| Account recovery | Đường khôi phục tài khoản/admin. | Cơ chế dự phòng. | Runbook khẩn, định danh và evidence. |
+| Internal SRE | Configs and operational logs. | Managed devices/channels. | Task-based, least privilege, and audited. |
+| Support agent | Learner ticket status/metadata. | Organization support tools. | Only relevant record and purpose. |
+| Vendor engineer | Infrastructure or diagnostic views. | Assessed regions/channels. | JIT, approval, scoped rights, logged. |
+| Database admin | Production records when necessary. | Controlled access paths. | Specific scope/action and post-audit. |
+| Account recovery | Admin/account recovery paths. | Standby mechanisms. | Emergency runbook, identity verification, evidence. |
 
-### 15.3. Phân biệt quyền admin hạ tầng và quyền đọc nội dung
+### 15.3. Separate Infrastructure Admin From Content Read Access
 
-Kỹ sư cần sửa network hoặc IAM không nhất thiết được xem bài làm người học. Có thể tách quyền **điều khiển tài nguyên** và quyền **đọc dữ liệu cá nhân**.
+Engineers fixing networking or IAM rarely need to read learner submissions. Separate **resource-control permissions** from **personal-data read permissions**.
 
-### 15.4. Break-glass không phải bypass luật
+### 15.4. Break-Glass Is Not a Legal Bypass
 
-Tình huống nghiêm trọng có thể cần cơ chế dự phòng đã thiết kế; nó không tự cho phép mọi địa điểm, mọi bên nhận hoặc mọi mục đích xử lý. Cần có **điều kiện, giới hạn thời gian, giám sát, thu hồi và hậu kiểm** theo thực tế.
+Severe incidents may invoke pre-designed emergency paths; they do not automatically authorize arbitrary regions, recipients, or purposes. Enforce **conditions, time limits, monitoring, revocation, and post-event audits**.
 
-### 15.5. Support recording
+### 15.5. Support Recordings
 
-Nếu phiên remote support được ghi hình, bản ghi có thể chứa dữ liệu cá nhân và trở thành một bản sao khác vùng. Phải xác định **nơi lưu, người được xem, mục đích và thời hạn**, đồng thời cân nhắc cách che hoặc không ghi thông tin không cần.
+If remote support sessions are recorded, videos may capture personal data and become out-of-region copies. Define **storage location, viewers, purpose, and retention**, and mask or omit unnecessary fields.
 
-## 16. AI, inference, embedding và dịch vụ mô hình bên ngoài
+## 16. AI, Inference, Embeddings, and External Model Services
 
-### 16.1. Model endpoint có thể khác nơi dữ liệu gốc
+### 16.1. Model Endpoints Can Differ From Source Data Locations
 
-Một DB ở region X, nhưng API AI xử lý prompt ở region Y hoặc dịch vụ có phạm vi không rõ. Cần xác định **nơi inference thực tế**, log, file, model provider và bên xử lý phụ.
+A DB sits in region X while AI APIs process prompts in region Y or carry opaque regional scopes. Verify **actual inference location**, logs, files, model providers, and subprocessors.
 
-### 16.2. Dữ liệu AI gồm nhiều lớp
+### 16.2. AI Data Spans Multiple Layers
 
-- Prompt và chỉ dẫn người dùng.
-- Context được truy xuất từ bài học, bài nộp hoặc tài liệu.
-- Metadata request, token, user ID khi có.
-- Tệp upload, hình ảnh, âm thanh.
-- Output và thông tin suy luận về người học.
-- Embedding/vector gắn với bản ghi.
-- Safety/abuse logs và telemetry.
-- Cache, feedback, model training khi có.
-- Subprocessor hoặc nhà cung cấp mô hình nền.
+- User prompts and instructions.
+- Retrieved context from lessons, submissions, or docs.
+- Request metadata, tokens, user IDs where present.
+- Uploaded files, images, audio.
+- Model outputs and learner inferences.
+- Embeddings/vectors tied to records.
+- Safety/abuse logs and telemetry.
+- Caches, feedback, model training where applicable.
+- Subprocessors or foundation-model providers.
 
-### 16.3. “Không dùng để training” chưa đủ
+### 16.3. "No Training Use" Alone Is Insufficient
 
-Ngay cả khi điều khoản cấm training, vendor vẫn có thể xử lý hoặc giữ **prompt, log chống lạm dụng, cache và metadata** theo điều kiện riêng. Bài kiểm tra vùng cần xem **mỗi lớp dữ liệu**.
+Even when terms bar training, vendors may process or retain **prompts, abuse logs, caches, and metadata** under separate rules. Region checks must inspect **every data layer**.
 
-### 16.4. Retrieval theo tenant và vùng
+### 16.4. Retrieval by Tenant and Region
 
-Một vector index được tạo từ dữ liệu tenant A và B có thể đưa đoạn của tenant B vào prompt của người học tenant A nếu thiếu ràng buộc. Đây vừa là lỗi quyền riêng tư vừa có thể thành **chuyển dữ liệu tới bên nhận ngoài scope** khi model API được gọi.
+A vector index spanning tenants A and B could inject tenant B snippets into a tenant A prompt if constraints fail. That creates both a privacy breach and an **out-of-scope data transfer** when calling external model APIs.
 
-### 16.5. Lựa chọn ít dữ liệu hơn
+### 16.5. Lower-Data Alternatives
 
-Có thể gợi ý khóa học từ **chủ đề người học vừa chọn** thay vì chuyển toàn bộ lịch sử, điểm và bài làm. Mục tiêu đầu tiên là **không cần gửi dữ liệu không cần**, sau đó mới xem vùng triển khai và các điều kiện áp dụng.
+Courses can be recommended from **topics a learner just selected** instead of shipping full histories, grades, and submissions. Prioritize **not transmitting unneeded data** before evaluating regions and transfer conditions.
 
-### 16.6. Kiểm tra region của feature, không chỉ tài khoản vendor
+### 16.6. Check Feature Regions, Not Just Vendor Accounts
 
-Một nhà cung cấp có thể có các tính năng và gói dịch vụ với **phạm vi xử lý khác nhau**. Đừng áp đặc tính của API A cho API B, hoặc của một model/region cho tất cả model nếu không có bằng chứng.
+A single provider may offer tiers and features with **divergent processing scopes**. Do not apply API A's assurances to API B, or one model/region's guarantees to all models without evidence.
 
-## 17. Đặt data location vào vòng đời quyền của chủ thể
+## 17. Placing Data Locations Inside the Subject Rights Lifecycle
 
-### 17.1. Quyền có thể phải thực thi trên dữ liệu ở nhiều vùng
+### 17.1. Rights May Have to Execute Across Multiple Regions
 
-Khi người học yêu cầu truy cập, sửa, xóa hoặc phản đối theo điều kiện áp dụng, cần biết dữ liệu của họ tồn tại ở **nguồn, bản sao, bên nhận, log, backup, AI và các vùng liên quan**.
+When learners request access, rectification, deletion, or objection under applicable terms, you must locate their data across **sources, copies, recipients, logs, backups, AI, and relevant regions**.
 
-Một nguồn location inventory giúp xác định ai cần phối hợp; không tự quyết định quyền hoặc ngoại lệ.
+A location inventory identifies whom to coordinate with; it does not by itself decide legal rights or exceptions.
 
-### 17.2. Dữ liệu xóa ở vùng chính nhưng còn bản sao
+### 17.2. Deleted in Primary Region, Still Alive in Copies
 
-Chạy lệnh xóa DB chính chưa đủ để kết luận mọi bản sao đã được xử lý. Cần xem **replica, cache, search, queue, object versioning, backup, vendor và data product dẫn xuất**, cùng ngoại lệ lưu giữ hợp lệ.
+Running a primary DB delete is insufficient to conclude all copies are handled. Check **replicas, caches, search, queues, object versioning, backups, vendors, and derived data products**, alongside valid retention exceptions.
 
-### 17.3. Phân biệt xóa, hạn chế xử lý và giữ chứng cứ
+### 17.3. Distinguish Deletion, Processing Restriction, and Evidence Retention
 
-Một số dữ liệu có thể phải giữ cho mục đích được xác định theo luật/điều kiện riêng. **Việc giữ lại không tự cho phép tiếp tục sync sang vùng hoặc bên nhận khác**. Cần mục đích, quyền truy cập và thời hạn phù hợp.
+Some data must be retained for specified legal/conditional purposes. **Retention does not authorize continued syncing to other regions or recipients**. Enforce strict purpose, access controls, and duration.
 
-### 17.4. Khi người dùng rút lại lựa chọn cho hoạt động tùy chọn
+### 17.4. When Users Withdraw Optional Feature Choices
 
-Nếu một luồng xử lý/chia sẻ thực sự dựa trên sự đồng ý, thay đổi lựa chọn phải được xử lý theo điều kiện áp dụng. **Không dùng token của worker làm bằng chứng luồng còn được phép** sau khi trạng thái mục đích thay đổi.
+If a processing/sharing flow truly relies on consent, choice changes must take effect under applicable rules. **Never treat a worker's existing token as proof a flow remains permitted** once purpose state flips.
 
-### 17.5. Dữ liệu của người thứ ba trong file
+### 17.5. Third-Party Data Inside Uploaded Files
 
-Một file do học viên tải lên có thể chứa ảnh, lời kể hoặc danh tính của người khác. Chuyển file sang vùng/vendor ngoài phải đánh giá **cả dữ liệu người thứ ba**, không chỉ account owner.
+A learner upload may contain photos, narratives, or identities of others. Moving that file out of region or to external vendors requires assessing **third-party data**, not only the account holder.
 
-## 18. Hồ sơ cấu hình vùng — mẫu một nguồn sự thật
+## 18. Region Configuration Dossier — Single-Source-of-Truth Sample
 
-Một **location register** nên mô tả phạm vi đã phê duyệt và vị trí quan sát được, không chỉ danh sách mã region.
+A **location register** should describe approved scopes and observed locations, not merely region codes.
 
 ~~~yaml
-# MẪU HỌC TẬP — không phải policy pháp lý hoặc cấu hình cloud sẵn dùng.
+# LEARNING EXAMPLE — not a legal policy or production-ready cloud configuration.
 location_review_id: REGION-CHECK-DEMO-010
 review_status: draft_not_approved
 service_name: SECURITY_DATA_PROTECTION_PRIVACY
@@ -670,114 +670,113 @@ approval:
 example_only: true
 ~~~
 
-### 18.1. Không suy từ tên trường “approved” ra phê duyệt thật
+### 18.1. Do Not Infer Real Approval from the Word "Approved"
 
-`REGION-APPROVED-A` là placeholder minh họa. Trong hệ thống thật, quyết định phải gắn **địa điểm, dịch vụ, nhóm dữ liệu, mục đích, điều kiện, người chịu trách nhiệm, bằng chứng và mốc hiệu lực**.
+`REGION-APPROVED-A` is an illustrative placeholder. Real systems must bind **locations, services, data categories, purposes, conditions, accountable leads, evidence, and validity dates**.
 
-### 18.2. Trường chưa rõ phải là finding
+### 18.2. Unknown Fields Must Be Findings
 
-Nếu backup location chưa rõ, đừng để `backup_regions: []` rồi tuyên bố không có backup. Phải phân biệt **“không tồn tại, đã kiểm chứng”** với **“chưa có thông tin”**.
+If backup destinations are unverified, do not leave `backup_regions: []` and claim no backups exist. Separate **"verified absent"** from **"missing information."**
 
-### 18.3. Một hồ sơ không thay kiểm tra runtime
+### 18.3. A Register Does Not Replace Runtime Verification
 
-Hồ sơ giúp đối chiếu, nhưng không chứng minh các tài nguyên/endpoint thực tế đều tuân thủ. Bước tiếp theo là kiểm kê tài nguyên, kiểm thử và đánh giá sai lệch.
+Records enable comparison, yet do not prove live resources/endpoints comply. Follow up with resource inventories, tests, and drift assessments.
 
+## 19. End-to-End Region Configuration Checking Process
 
-## 19. Quy trình kiểm tra cấu hình vùng từ thiết kế đến thực tế
+### 19.1. Step 1 — Define Scope
 
-### 19.1. Bước 1 — Xác định scope
+Specify:
 
-Chỉ rõ:
+- Covered services, cloud accounts, projects, tenants, and environments.
+- Which personal data categories may pass through.
+- Purposes, sharing flows, and relevant recipients.
+- Location scopes already **justified and approved**.
+- Who owns policies, who tests, and who signs off residual risk.
 
-- Dịch vụ, tài khoản cloud, project, tenant và môi trường nào được xem.
-- Những loại dữ liệu cá nhân nào có thể đi qua.
-- Mục đích xử lý, luồng chia sẻ và bên nhận liên quan.
-- Phạm vi địa điểm nào đã được **phê duyệt có căn cứ**.
-- Ai quản lý chính sách, ai kiểm thử, ai kết luận rủi ro còn lại.
+Never begin by "moving every region to X" before knowing **whether location X suits the relevant activities**.
 
-Không bắt đầu bằng thao tác “đổi tất cả region về X” khi **chưa biết địa điểm X có phù hợp với các hoạt động liên quan hay không**.
+### 19.2. Step 2 — Inventory Desired vs. Observed
 
-### 19.2. Bước 2 — Kiểm kê desired và observed
+Compare:
 
-So sánh:
+- IaC/configs in source control.
+- Live resources in the cloud control plane.
+- Live application endpoints/configs.
+- Network egress and data sinks.
+- Recipients/vendors/subprocessors.
+- Backup/DR and recovery scenarios.
+- Credentials/support access and usage locations where relevant.
 
-- IaC/config trong source.
-- Tài nguyên thật ở cloud control plane.
-- Endpoint/config thực tế trong ứng dụng.
-- Network egress và data sink.
-- Bên nhận/vendor/subprocessor.
-- Backup/DR và kịch bản khôi phục.
-- Credential/support access và vị trí sử dụng khi liên quan.
+A script listing instances in one account is **part of** an inventory, not proof of system-wide completeness.
 
-Một script liệt kê instance ở một account là **một phần** của inventory, không chứng minh sự đầy đủ toàn hệ thống.
+### 19.3. Step 3 — Choose Verification Methods
 
-### 19.3. Bước 3 — Chọn phương thức kiểm tra
-
-| Nhóm kiểm tra | Phương pháp |
+| Audit group | Method |
 | --- | --- |
-| Resource location | API/console inventory, IaC state, configuration policy. |
-| Data location | Data lineage, storage object metadata, service architecture, test. |
-| Endpoint/recipient | Cấu hình client, egress gateway, network trace, DNS/route theo bối cảnh. |
-| Vendor processing | Hợp đồng, tính năng/gói thực, subprocessor, support/telemetry docs. |
-| Quyền remote | IAM/PAM, access log theo phạm vi, support model. |
-| DR/backup | Replication settings, backup policy, restore/failover drills. |
-| Dữ liệu thực sự gửi | Test synthetic payload, logging mask, schema inspection. |
-| Điều kiện pháp lý | Hồ sơ đánh giá, quyết định phạm vi và nghĩa vụ áp dụng. |
+| Resource location | API/console inventories, IaC state, configuration policies. |
+| Data location | Data lineage, object metadata, service architectures, testing. |
+| Endpoint/recipient | Client configs, egress gateways, network traces, contextual DNS/routes. |
+| Vendor processing | Contracts, exact plans/features, subprocessors, support/telemetry docs. |
+| Remote access | IAM/PAM, scoped access logs, support models. |
+| DR/backup | Replication settings, backup policies, restore/failover drills. |
+| Actual sent data | Synthetic payload tests, log masking checks, schema inspection. |
+| Legal conditions | Assessment dossiers, scoped decisions, applicable duties. |
 
-### 19.4. Bước 4 — Ghi finding thay vì chỉ một dấu X
+### 19.4. Step 4 — Log Findings Rather Than a Simple "X"
 
-Với mỗi sai lệch, ghi: resource/luồng, data class, desired, configured, observed, mức độ, bằng chứng, owner, biện pháp khắc phục, điều kiện chặn, kết quả retest.
+For each gap, log: resource/flow, data class, desired, configured, observed, severity, evidence, owner, remediation, blocking conditions, and retest result.
 
-### 19.5. Bước 5 — Kiểm chứng khắc phục
+### 19.5. Step 5 — Verify Remediation
 
-Đừng đóng finding chỉ vì một pull request được merge. Cần xác nhận **tài nguyên đã đổi, luồng gửi đúng, bản sao ngoài scope đã được đánh giá/xử lý và job cũ không tiếp tục tạo dữ liệu mới**.
+Do not close a finding simply because a pull request merged. Confirm **resources changed, live flows match, out-of-scope copies were assessed/handled, and old jobs stopped generating new data**.
 
-### 19.6. Bước 6 — Lưu hồ sơ và trigger đánh giá lại
+### 19.6. Step 6 — Retain Records and Trigger Re-Evaluation
 
-Quyết định nên có **phiên bản, ngày xác minh, hệ thống được bao phủ, giới hạn và mốc review**. Khi SDK, service, provider, region, subprocessor hoặc luồng dữ liệu thay đổi, không mặc định bằng chứng cũ còn đủ.
+Decisions should hold **version, verification date, covered systems, limits, and review cadence**. Whenever SDKs, services, providers, regions, subprocessors, or data flows change, never assume old evidence stays valid.
 
-## 20. Kiểm tra cloud resource và IaC bằng ma trận
+## 20. Auditing Cloud Resources and IaC via Matrix
 
-Một hệ thống có thể chạy đa cloud hoặc dùng nhiều dịch vụ managed. Bảng sau là **danh mục mục tiêu kiểm tra**, không phải khẳng định mọi nhà cung cấp cung cấp cùng thuộc tính hay API.
+Systems may span multiple clouds or managed services. The table below is a **check-target checklist**, not a claim that every provider exposes identical attributes or APIs.
 
-| Resource | Cấu hình cần xem | Bằng chứng runtime | Sai lệch phổ biến |
+| Resource | Configs to inspect | Runtime evidence | Common drift |
 | --- | --- | --- | --- |
-| Compute VM/container/serverless | Region/zone, network, image, environment. | Inventory instance/workload, deploy events. | Worker mới ở default region khác. |
-| Database | Primary, replica, read routing, backup. | Cluster topology, snapshot report. | Replica/backup ở vùng chưa review. |
-| Object store | Bucket region, replication, versioning, lifecycle. | Object metadata và replication status. | File upload đúng vùng nhưng copy tự động nơi khác. |
-| Cache | Node region, replica, snapshot. | Cache cluster và policy. | Session data được mirror ngoài scope. |
-| Search/vector index | Index location, ingest, snapshot, query log. | Resource inventory, test retrieval. | Embedding lưu khác nơi DB gốc. |
-| Queue/stream | Broker region, replication, DLQ, retention. | Broker/consumer inspection. | Event bị đẩy qua cluster chung khác vùng. |
-| ETL/batch | Runtime, staging, output, orchestration. | Job run record, artifact location. | Temporary export nằm ở project khác. |
-| Monitoring/APM | Collector, exporter, SaaS endpoint, log retention. | Network trace, console, sample redacted log. | Log chứa email đến endpoint global. |
-| CDN/edge | Origin, cache policy, edge behavior, logs. | Test với dữ liệu giả, vendor assurance. | File cá nhân bị cache ở edge ngoài scope. |
-| KMS/secrets | Key location, replication, access rights. | Key inventory và audit. | Copy secret/khóa sang vùng mới. |
-| AI/ML | Inference endpoint, model service, logs, vector index. | Vendor terms, API config, trace. | Prompt đi theo routing/model mặc định. |
-| Identity/support | IdP, remote operator, session recording. | Access model, audit/location analysis. | Support từ xa có thể xem dữ liệu. |
-| Backup/DR | Snapshot destination, failover target, restore region. | Backup inventory, DR test. | Automatic failover ra ngoài danh sách duyệt. |
+| Compute VM/container/serverless | Region/zone, network, image, env vars. | Workload/instance inventory, deploy events. | New workers using another default region. |
+| Database | Primary, replicas, read routing, backups. | Cluster topology, snapshot reports. | Unreviewed replicas/backups out of region. |
+| Object store | Bucket region, replication, versioning, lifecycle. | Object metadata and replication status. | Uploads land in region then auto-copy away. |
+| Cache | Node region, replicas, snapshots. | Cache cluster and policy. | Session data mirrored out of scope. |
+| Search/vector index | Index location, ingest, snapshots, query logs. | Resource inventory, retrieval tests. | Embeddings stored elsewhere from source DB. |
+| Queue/stream | Broker region, replication, DLQ, retention. | Broker/consumer inspection. | Events routed via shared cluster in another region. |
+| ETL/batch | Runtime, staging, output, orchestration. | Job run records, artifact locations. | Temp exports landing in another project. |
+| Monitoring/APM | Collector, exporter, SaaS endpoint, log retention. | Network traces, consoles, redacted log samples. | Email-laden logs going to a global endpoint. |
+| CDN/edge | Origin, cache policy, edge behavior, logs. | Synthetic-data tests, vendor assurances. | Personal files cached at out-of-scope edges. |
+| KMS/secrets | Key location, replication, access rights. | Key inventory and audits. | Secrets/keys copied into new regions. |
+| AI/ML | Inference endpoint, model service, logs, vector indices. | Vendor terms, API configs, traces. | Prompts following default model/routing. |
+| Identity/support | IdP, remote operators, session recordings. | Access models, audits/location reviews. | Remote support able to view data. |
+| Backup/DR | Snapshot destinations, failover targets, restore regions. | Backup inventories, DR drills. | Automatic failover into unlisted regions. |
 
-### 20.1. Không nên dùng một kết quả kiểm tra thay tất cả
+### 20.1. Never Substitute One Check for Everything
 
-Kiểm tra resource location bằng cloud API **không thấy được** dữ liệu vendor nhận qua HTTP. Kiểm tra egress **không biết** log nội bộ của vendor được lưu ở đâu. Hai nguồn cần **đối chiếu**, không thay thế.
+Cloud API resource checks **miss** HTTP payloads received by vendors. Egress checks **cannot see** where vendors store internal logs. Sources must be **cross-checked**, not substituted.
 
-### 20.2. Inventory có thể bị thiếu khi phân quyền thấp
+### 20.2. Low Permissions Cause Incomplete Inventories
 
-Nếu công cụ rà soát không có quyền liệt kê một số tài khoản hoặc vùng, kết luận đúng là **“chưa kiểm tra đủ”**, không phải **“không tồn tại resource”**. Ghi giới hạn quyền kiểm tra và owner cần xử lý.
+If an audit tool lacks permissions to list certain accounts or regions, the honest conclusion is **"insufficient coverage,"** not **"no resources exist."** Record access limits and owners to resolve them.
 
-## 21. Policy-as-code chặn vùng không nằm trong scope
+## 21. Policy-as-Code Blocking Out-of-Scope Regions
 
-### 21.1. Những điểm có thể áp chính sách
+### 21.1. Enforcement Points
 
-1. **Source review:** quy tắc cho các module IaC.
-2. **CI/CD:** chặn pull request tạo resource ngoài vùng đã đánh giá.
-3. **Cloud governance:** giới hạn quyền tạo hoặc thay resource theo điều kiện phù hợp.
-4. **Runtime:** adapter kiểm tra endpoint/bên nhận trước khi gửi dữ liệu.
-5. **Configuration drift:** cảnh báo khi tài nguyên thật khác IaC/decision record.
-6. **Data catalog:** gắn data class, purpose và yêu cầu vùng vào tài sản dữ liệu.
+1. **Source review:** rules on IaC modules.
+2. **CI/CD:** block pull requests provisioning resources outside assessed regions.
+3. **Cloud governance:** restrict resource creation or modification under fit conditions.
+4. **Runtime:** adapters validating endpoints/recipients prior to dispatch.
+5. **Configuration drift:** alert when live resources diverge from IaC/decision records.
+6. **Data catalog:** attach data class, purpose, and region mandates to data assets.
 
-Một policy chỉ kiểm tra `region` của VM không đủ cho **backup, log, CDN, AI và remote support**.
+A policy inspecting only VM `region` attributes misses **backups, logs, CDNs, AI, and remote support**.
 
-### 21.2. Dạng dữ liệu đầu vào policy
+### 21.2. Policy Input Shape
 
 ~~~json
 {
@@ -794,21 +793,21 @@ Một policy chỉ kiểm tra `region` của VM không đủ cho **backup, log, 
 }
 ~~~
 
-### 21.3. Guardrail cần kiểm tra phạm vi
+### 21.3. Guardrails Must Validate Full Scope
 
-Một policy tốt kiểm tra **data class + purpose + resource type + target + môi trường + phiên bản quyết định + hiệu lực**, thay vì chỉ đối chiếu target với danh sách vùng chung.
+A sound policy checks **data class + purpose + resource type + target + environment + decision version + validity window**, rather than checking target against one generic region list.
 
-### 21.4. Đừng cho admin tự thêm vùng từ màn hình yêu cầu
+### 21.4. Never Let Callers Self-Approve Regions in Requests
 
-Nếu caller có thể gửi `approved=true` hoặc sửa `allowed_regions` trong payload rồi được qua cổng, chính sách không có hiệu lực. Phải lấy quyết định từ **nguồn tin cậy**, được quản trị thay đổi và phân tách quyền.
+If a caller can supply `approved=true` or edit `allowed_regions` in the payload to pass the gate, the policy is toothless. Pull decisions from **trusted sources** governed by change controls and separation of duties.
 
-### 21.5. Giám sát hoạt động tạo resource
+### 21.5. Monitor Beyond Resource Creation
 
-Chặn tạo là hữu ích, nhưng một tài nguyên có thể đổi replication setting qua API khác hoặc bật tính năng mới. Cần theo dõi **cả lifecycle**, không chỉ create event.
+Blocking provisioning helps, yet existing resources can toggle replication via separate APIs or enable new features. Monitor the **entire lifecycle**, not only create events.
 
-## 22. Pseudocode kiểm tra vùng theo ngữ cảnh
+## 22. Contextual Region-Check Pseudocode
 
-Đoạn TypeScript sau minh họa cách hệ thống đánh giá **phạm vi một hành động xử lý**. Nó không tự kết luận luật hay tính hợp pháp của một hoạt động chuyển dữ liệu.
+The TypeScript snippet below shows how systems evaluate **scope for a processing action**. It does not determine applicable law or transfer legality.
 
 ~~~typescript
 type LocationDecision =
@@ -845,8 +844,8 @@ type TrustedLocationRequest = {
 function evaluateDataLocation(
   input: TrustedLocationRequest
 ): LocationDecision {
-  // Mẫu logic kỹ thuật: không tự phân loại chuyển giao theo pháp luật.
-  // Policy, recipient và time phải từ nguồn backend đáng tin cậy.
+  // Technical logic sample: does not legally classify transfers.
+  // Policy, recipient, and timestamp must come from trusted backend sources.
   const p = input.policy;
   if (p === null || p.status !== "active") {
     return { effect: "deny", reason: "location_policy_not_active" };
@@ -880,28 +879,28 @@ function evaluateDataLocation(
 }
 ~~~
 
-### 22.1. Giới hạn của hàm
+### 22.1. Function Limitations
 
-Hàm chưa xác định **destination có thật sự là nơi xử lý cuối không**, chưa phân tích luật, role hay khả năng nhận diện dữ liệu. Với dịch vụ cloud/AI thật, cần mapping **endpoint → service → region/processing terms → subprocessor** từ nguồn được xác minh.
+This function does not confirm whether **destination is truly the final processing location**, nor analyze laws, roles, or identifiability. For live cloud/AI services, maintain verified mappings from **endpoint → service → region/processing terms → subprocessors**.
 
-### 22.2. Kiểm tra ở thời điểm thực thi
+### 22.2. Execution-Time Checks
 
-Một job được enqueue khi vùng còn trong scope có thể chạy **sau khi phê duyệt đã hết hạn** hoặc khi vendor chuyển endpoint. Hệ thống cần kiểm tra điều kiện liên quan trước khi thực sự gửi/lưu dữ liệu ở đích.
+A job enqueued while a region was in scope may execute **after approvals expire** or after a vendor switches endpoints. Re-verify conditions immediately prior to writing/sending data to destinations.
 
-### 22.3. Race condition và thời điểm quan sát
+### 22.3. Race Conditions and Observation Timing
 
-Ngay cả khi kiểm tra ở lúc bắt đầu, endpoint có thể đổi routing giữa kiểm tra và gửi. Cần xem **cơ chế pinning/config control, phiên bản và giám sát thực tế** theo kiến trúc, không tuyên bố có thể kiểm soát tuyệt đối mọi tuyến hạ tầng.
+Even when checked at start, endpoints might re-route between check and send. Examine **pinning/config controls, versioning, and live monitoring** per architecture without claiming absolute control over every network hop.
 
-### 22.4. Khi nguồn chính sách không sẵn sàng
+### 22.4. When Policy Sources Are Unavailable
 
-Đối với luồng có dữ liệu nhạy cảm, không tự sử dụng `allow_any_destination` khi policy engine lỗi. Kênh khẩn nếu cần phải được **thiết kế riêng, có điều kiện và bằng chứng**, thay vì tùy tiện bỏ kiểm tra.
+For sensitive-data flows, never fail open with `allow_any_destination` when policy engines glitch. Emergency bypasses, if needed, must be **pre-designed, conditional, and evidenced**, rather than casually dropping checks.
 
-## 23. Kiểm thử Terraform/IaC dạng minh họa
+## 23. Illustrative Terraform/IaC Testing
 
-Ví dụ dưới đây là **HCL giả lập** nhằm chỉ ra các vị trí phải xem; `hypothetical_database` không phải resource type có sẵn để chạy.
+The snippet below is **hypothetical HCL** pointing out locations to inspect; `hypothetical_database` is not an executable resource type.
 
 ~~~hcl
-# PSEUDOCODE HCL - KHONG AP DUNG TRUC TIEP CHO CLOUD PROVIDER.
+# PSEUDOCODE HCL - NOT DIRECTLY APPLICABLE TO ANY CLOUD PROVIDER.
 variable "approved_primary_region" {
   type = string
 }
@@ -924,128 +923,128 @@ resource "hypothetical_log_sink" "api_logs" {
 }
 ~~~
 
-### 23.1. Điều đúng cần rút ra
+### 23.1. Correct Takeaways
 
-- Region của từng resource cần tường minh khi liên quan.
-- Backup/replication phải có danh sách và review.
-- Log sink độc lập với database.
-- Có thể dùng data class và purpose để chọn rule.
-- Cần phát hiện **các tài nguyên không do IaC kiểm soát**.
+- Individual resource regions should be explicit where relevant.
+- Backups/replication require explicit lists and review.
+- Log sinks operate independently of databases.
+- Data class and purpose can drive policy selection.
+- Detect **resources unmanaged by IaC**.
 
-### 23.2. Điều không được suy ra
+### 23.2. False Inferences to Avoid
 
-Không phải thêm `region` và `redact_fields` vào file là cloud tự hỗ trợ các thuộc tính đó. **Cú pháp thực, hành vi dịch vụ và giới hạn địa điểm phải xác minh theo tài liệu hiện hành của provider đang dùng**, sau đó kiểm thử trên hệ thống.
+Adding `region` and `redact_fields` to HCL does not mean a cloud provider supports those attributes. **Real syntax, service behavior, and regional boundaries must be verified against current provider documentation** and tested live.
 
-### 23.3. Kiểm soát thay đổi
+### 23.3. Change Control
 
-Một pull request thay `approved_backup_regions` không nên được duyệt chỉ vì pass syntax. Phải đối chiếu **quyết định cho phép vùng của backup và điều kiện chuyển dữ liệu tương ứng** trước khi triển khai.
+A pull request updating `approved_backup_regions` should never merge solely on passing syntax checks. Reconcile against **backup-region authorizations and corresponding transfer conditions** prior to rollout.
 
-## 24. Kiểm tra network egress và endpoint đích
+## 24. Checking Network Egress and Target Endpoints
 
-### 24.1. Kết nối đến hostname không chứng minh địa điểm dữ liệu
+### 24.1. Reaching a Hostname Does Not Prove Data Location
 
-DNS có thể trả IP khác nhau, endpoint có thể đặt sau CDN/proxy hoặc dịch vụ SaaS có nhiều tầng xử lý. Phép tra IP địa lý chỉ là **tín hiệu thô**, không đủ kết luận luật hoặc vị trí xử lý thật.
+DNS can resolve varying IPs, and endpoints may sit behind CDNs/proxies or multi-tier SaaS platforms. IP geolocation is only a **coarse hint**, insufficient for legal conclusions or true processing locations.
 
-### 24.2. Cần kết hợp những nguồn nào?
+### 24.2. Combine Multiple Sources
 
-- API/SDK config, endpoint và account của vendor.
-- Network flow và egress gateway logs **đã giảm dữ liệu**.
-- Dịch vụ và region theo hợp đồng/tài liệu có phạm vi.
-- Subprocessor và support/backup/telemetry.
-- Trace test cho từng nhánh upload, lỗi, retry.
-- Data lineage để biết **loại dữ liệu nào** đi qua endpoint.
-- Bằng chứng cấu hình region của vendor đúng gói sản phẩm.
+- Vendor API/SDK configs, endpoints, and accounts.
+- **Data-minimized** network flows and egress gateway logs.
+- Services and regions under scoped contracts/documentation.
+- Subprocessor and support/backup/telemetry info.
+- Test traces covering upload, error, and retry branches.
+- Data lineage showing **which data categories** cross each endpoint.
+- Plan-specific vendor region configuration evidence.
 
-### 24.3. Egress allowlist
+### 24.3. Egress Allowlists
 
-Một egress policy có thể chỉ cho phép request tới **đích được đánh giá**, giảm lỗi vô tình gửi sang endpoint không có trong scope. Nhưng:
+Egress policies restricting requests to **evaluated destinations** reduce accidental leaks to out-of-scope endpoints. However:
 
-- IP/domain có thể thay theo vendor.
-- Một domain có thể phục vụ nhiều chức năng với mục đích khác.
-- HTTPS có thể che nội dung khỏi thiết bị mạng; phải kiểm tra payload ở nơi phù hợp.
-- Webhook/callback có thể tạo đường ngược vào hệ thống.
-- Một đích hợp lệ vẫn có thể nhận **dữ liệu thừa**.
+- Vendor IPs/domains may rotate.
+- One domain may serve multiple functions under different purposes.
+- HTTPS hides payloads from network middleboxes; inspect payloads at appropriate layers.
+- Webhooks/callbacks create inbound/outbound loops.
+- Valid endpoints may still receive **excess fields**.
 
-Vì vậy cần kết hợp **địa chỉ đích, danh tính service, purpose và data contract**, không chỉ firewall.
+Combine **destinations, service identities, purposes, and data contracts**, not firewalls alone.
 
-### 24.4. Đừng ghi payload cá nhân để làm bằng chứng
+### 24.4. Never Log Personal Payloads as Proof
 
-Dùng synthetic payload trong test; trong vận hành ghi **destination ref, policy version, action, data class và kết quả** thay vì body đầy đủ khi không cần.
+Use synthetic payloads in testing; in operations record **destination ref, policy version, action, data class, and outcome** rather than full request bodies unless essential.
 
-## 25. Kiểm tra runtime: không chỉ đọc cấu hình mong muốn
+## 25. Runtime Checks: Beyond Reading Desired Configurations
 
-### 25.1. Kịch bản thử kỹ thuật
+### 25.1. Technical Test Scenarios
 
-Thử với dữ liệu giả đại diện cho các nhóm:
+Test with representative synthetic data across flows:
 
-- Đăng ký tài khoản và email thông báo.
-- Lưu tiến độ và đọc từ replica.
-- Upload/chấm bài và tạo thumbnail.
-- Xử lý lỗi sinh trace.
-- Event hoàn thành học đi qua queue và BI.
-- Gợi ý AI từ chủ đề được chọn.
-- Backup/restore hoặc DR diễn tập.
-- Nhà cung cấp support truy cập một nguồn mô phỏng.
-- Xóa/tạm dừng theo điều kiện và xử lý job đang chờ.
+- Account sign-up and notification emails.
+- Progress saves and replica reads.
+- Assignment upload/grading and thumbnail generation.
+- Error handling emitting traces.
+- Course-completion events crossing queues and BI.
+- AI recommendations from user-selected topics.
+- Backup/restore or DR drills.
+- Simulated vendor support access to a mock resource.
+- Conditional deletion/pause and pending-job cleanup.
 
-### 25.2. Thu những bằng chứng gì?
+### 25.2. Evidence to Collect
 
-| Câu hỏi | Bằng chứng mong đợi |
+| Question | Expected evidence |
 | --- | --- |
-| DB chính thực sự ở đâu? | Resource inventory/cluster topology. |
-| Read query đến đâu? | Routing và replica inspection. |
-| File có bị cache ở edge không? | CDN behavior test và cấu hình đã kiểm chứng. |
-| Log/tracing gửi đi đâu? | Exporter config và network trace. |
-| Event và DLQ ở đâu? | Broker resources, consumer destinations. |
-| AI xử lý request ở đâu? | Endpoint, hợp đồng/tài liệu có phạm vi và runtime config. |
-| Support có quyền từ xa gì? | Role/access design, audit được bảo vệ. |
-| Backup/failover tạo bản sao ở đâu? | Backup inventory và DR test. |
-| Xóa/hạn chế dữ liệu có đi tới nơi liên quan? | Workflow result theo điều kiện áp dụng. |
+| Where does the primary DB actually live? | Resource inventory / cluster topology. |
+| Where do read queries route? | Routing and replica inspection. |
+| Are files cached at edges? | CDN behavior tests and verified configs. |
+| Where do logs/traces ship? | Exporter configs and network traces. |
+| Where do events and DLQs reside? | Broker resources, consumer destinations. |
+| Where does AI process requests? | Endpoints, scoped contracts/docs, runtime configs. |
+| What remote support rights exist? | Role/access design, protected audits. |
+| Where do backups/failover replicate? | Backup inventories and DR drills. |
+| Do deletions/restrictions reach relevant places? | Workflow outputs under applicable conditions. |
 
-### 25.3. Không test toàn bộ bằng production data
+### 25.3. Do Not Test Everything Using Production Data
 
-Một buổi kiểm thử vùng không nhất thiết cần **sao chép dữ liệu học viên thật ra nhiều nơi để quan sát**. Dùng dữ liệu giả, môi trường test hoặc test cấu hình có kiểm soát. Nếu phải xử lý dữ liệu cá nhân thật, cần đánh giá mục đích, căn cứ, scope và điều kiện phù hợp trước.
+Regional audits rarely require **copying real learner files everywhere to watch where they land**. Use synthetic data, test environments, or controlled config checks. If real data inspection is unavoidable, assess purpose, grounds, scope, and safeguards first.
 
-### 25.4. Cơ chế test không được tự mở rộng quyền
+### 25.4. Testing Mechanisms Must Not Expand Permissions
 
-Một script kiểm thử có thể cần quyền liệt kê tài nguyên nhưng **không cần đọc toàn bộ nội dung bài làm**. Phân quyền theo nhiệm vụ, log metadata và tránh lưu secret trong báo cáo.
+A test script enumerating resource regions needs read-list access to metadata, **not full access to read learner assignments**. Scope script permissions by duty, log metadata, and keep secrets out of reports.
 
-## 26. Bảng test case âm tính: phát hiện sai vùng
+## 26. Negative Test Matrix: Detecting Region Mismatches
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Tạo database mới ngoài vùng đã duyệt. | Bị chặn hoặc phát hiện và không được đưa dữ liệu thật vào khi chưa giải quyết. |
-| Bật cross-region replica ngoài scope. | Guardrail từ chối/chặn dữ liệu liên quan. |
-| Bật automatic backup copy tới destination chưa review. | Không có bản sao production ngoài scope. |
-| Resource đang chạy do tạo thủ công, không có trong IaC. | Drift inventory phát hiện; yêu cầu owner và quyết định. |
-| Worker tự chọn default region khác. | Không xử lý dữ liệu liên quan ở đích chưa duyệt. |
-| Cloud service có phạm vi global chưa đánh giá. | Tạo finding cần giải thích; không tự coi đạt. |
-| Log agent gửi email test đến endpoint mới. | Phát hiện egress và sửa, không để log thừa. |
-| Trace chứa nguyên request body. | Masking/minimization test không đạt. |
-| CDN tự cache file người học ngoài cấu hình mong muốn. | Ngừng đường rủi ro, review và sửa cache policy. |
-| Database có read route sang replica khác vùng. | Test phát hiện và áp đúng giới hạn routing. |
-| API AI đổi model/region mặc định. | Không tự gửi dữ liệu cá nhân chưa được đánh giá. |
-| Vendor thêm subprocessor xử lý log. | Trigger privacy/vendor review theo điều kiện. |
-| Support đăng nhập từ địa điểm khác scope. | Hành động được kiểm soát và xem lại nghĩa vụ/role. |
-| Failover diễn ra sang vùng chưa duyệt. | Kịch bản phải được phòng ngừa/kiểm soát từ thiết kế, không tạo ngoại lệ vô hạn. |
-| Backlog queue vẫn gửi sau khi program bị thu hồi. | Recheck trạng thái hiện hành, ngừng luồng khi cần. |
-| KMS key nằm vùng đúng nhưng backup dữ liệu sai vùng. | Finding đối với bản sao; không đánh dấu đạt nhờ vị trí key. |
-| Restore làm sống lại cấu hình sync đã tắt. | Áp lại trạng thái hiện hành trước phục vụ. |
-| Dashboard chỉ hiện region chính nhưng API kiểm kê thiếu tài khoản phụ. | Báo thiếu độ bao phủ, không kết luận không có tài nguyên. |
-| Một nhóm người học chuyển tenant. | Job/export theo tenant và điều kiện mới, không dùng membership cũ. |
-| Quyền xóa đã xử lý ở nguồn nhưng replica vẫn còn bản. | Phối hợp xử lý theo nghĩa vụ, kiểm tra từng nguồn. |
-| Nhà cung cấp nói “EU region” nhưng support/log chưa rõ. | Kết luận cần bằng chứng, không tự đồng ý hoặc kết luận trái luật. |
-| Một endpoint có IP thay liên tục qua CDN. | Không coi geolocation IP là nguồn kết luận duy nhất. |
+| Provision DB outside approved regions. | Blocked or detected; zero real data admitted until resolved. |
+| Enable out-of-scope cross-region replica. | Guardrail denies/blocks relevant data. |
+| Enable auto-backup copies to unreviewed destination. | No production copies leave scope. |
+| Manual console resource missing from IaC. | Drift inventory alerts; owner and decision required. |
+| Worker picks a different default region. | Related data blocked from unapproved target. |
+| Unassessed global cloud service used. | Creates finding requiring explanation; never auto-passes. |
+| Log agent sends test email to new endpoint. | Egress caught and fixed; zero excess logs allowed. |
+| Trace captures raw request body. | Masking/minimization check fails. |
+| CDN caches learner files contrary to desired config. | Risky path stopped; cache policy reviewed and fixed. |
+| DB routes reads to out-of-region replica. | Test detects and enforces routing limits. |
+| AI API switches default model/region. | No unassessed personal data auto-transmitted. |
+| Vendor adds a log-processing subprocessor. | Triggers conditional privacy/vendor review. |
+| Support logs in from an out-of-scope location. | Access controlled and duties/roles reviewed. |
+| Failover shifts to unassessed region. | Prevented/controlled by design; no unbounded exceptions. |
+| Backlog queue fires after program revocation. | Re-checks live state and halts flow as required. |
+| KMS key sits in region while data backup sits elsewhere. | Finding raised on copy; never passed solely on key region. |
+| Restore revives disabled sync setting. | Re-applies current state before serving traffic. |
+| Dashboard shows primary region while API lacks secondary-account permissions. | Reports missing coverage, never "no resources exist." |
+| Learner cohort switches tenants. | Jobs/exports follow new tenant and conditions, not stale membership. |
+| Deletion processed at source while replica keeps rows. | Coordinated per obligations across each store. |
+| Vendor claims "EU region" with unclear support/logs. | Require evidence; never auto-accept or draw unlawful conclusions. |
+| Endpoint rotates IPs dynamically via CDN. | Do not rely solely on IP geolocation. |
 
-### 26.1. Test phải ghi phạm vi
+### 26.1. Tests Must Record Scope
 
-Mỗi kết quả cần biết **dịch vụ, build, môi trường, data class, mục đích, ngày và đường kiểm thử**. “Pass” cho một endpoint không có nghĩa toàn hệ thống đã được kiểm tra.
+Every test outcome needs **service, build, environment, data class, purpose, date, and tested path**. "Pass" on one endpoint does not certify the whole system.
 
-### 26.2. Kết quả fail không tự có nghĩa đã có vi phạm pháp luật
+### 26.2. A Failed Check Does Not Automatically Mean a Legal Violation
 
-Một cấu hình ngoài scope **có thể gây rủi ro hoặc đã tạo hoạt động cần xử lý**. Cần điều tra dữ liệu thật đã đi chưa, điều kiện áp dụng và nghĩa vụ, rồi quyết định ứng phó; không tự phân loại vi phạm pháp lý chỉ từ một cảnh báo.
+Out-of-scope configuration **may represent a configuration risk or an activity needing remediation**. Investigate whether real data actually moved, under what conditions and duties, and decide response actions—never declare a legal breach from a single raw alert alone.
 
-## 27. Minh họa JSON bằng chứng kiểm tra vùng
+## 27. Illustrative JSON for Region-Check Evidence
 
 ~~~json
 {
@@ -1070,505 +1069,505 @@ Một cấu hình ngoài scope **có thể gây rủi ro hoặc đã tạo hoạ
 }
 ~~~
 
-### 27.1. Bằng chứng phải phản ánh sự không chắc chắn
+### 27.1. Evidence Must Reflect Uncertainty
 
-`observed_destination_region` có thể là vùng tài nguyên theo control plane, không nhất thiết đã chứng minh nơi xử lý của một vendor. Khi chỉ có suy luận, nên ghi **nguồn và giới hạn bằng chứng**, tránh diễn đạt như đo trực tiếp.
+`observed_destination_region` may reflect the control-plane resource region without proving a vendor's inner processing location. Where details are inferred, log **evidence sources and limitations**, avoiding phrasing that claims direct measurement.
 
-### 27.2. Đừng lưu dữ liệu để chứng minh dữ liệu không ra ngoài
+### 27.2. Never Store Personal Data to Prove Data Stayed Put
 
-Audit của location policy có thể chỉ cần ID tài nguyên, loại data, vùng theo config/observed, thời điểm và policy version. Không cần đính kèm bài tập thật hoặc toàn bộ truy vấn vào mỗi sự kiện.
+Location-policy audits need only resource IDs, data classes, configured/observed regions, timestamps, and policy versions—never full learner assignments or raw query payloads attached to audit events.
 
-## 28. Xử lý phát hiện cấu hình sai vùng
+## 28. Handling Discovered Region Misconfigurations
 
-### 28.1. Quy trình khắc phục
+### 28.1. Remediation Workflow
 
-1. **Phát hiện:** drift ở IaC, resource, vendor endpoint hoặc runtime.
-2. **Xác định dữ liệu:** loại, quy mô, chủ thể, thời điểm, mục đích.
-3. **Phạm vi thật:** đã tạo resource hay đã thực sự xử lý/chuyển dữ liệu?
-4. **Giới hạn tác động:** dừng hoặc cô lập luồng phù hợp, bảo toàn bằng chứng an toàn.
-5. **Đánh giá:** privacy/legal/security/incident owner xác định rủi ro và nghĩa vụ.
-6. **Khắc phục:** đổi config, hủy replica/sink, dọn dữ liệu, thu hồi token, thông báo bên nhận nếu phù hợp.
-7. **Kiểm chứng:** test lại dataflow, xem bản sao/backup và job còn chờ.
-8. **Kết thúc:** có bản ghi quyết định, tình trạng còn tồn và biện pháp tránh tái diễn.
+1. **Detection:** drift in IaC, resources, vendor endpoints, or runtime.
+2. **Data identification:** categories, scale, subjects, timeframe, purposes.
+3. **Actual scope:** was an empty resource created, or did real data process/transfer?
+4. **Containment:** halt or isolate appropriate flows while preserving evidence safely.
+5. **Assessment:** privacy/legal/security/incident owners determine risk and obligations.
+6. **Remediation:** update configs, tear down replicas/sinks, purge copies, revoke tokens, notify recipients if needed.
+7. **Verification:** retest data flows, inspect remaining copies/backups and queued jobs.
+8. **Closure:** document decisions, residual status, and recurrence prevention.
 
-### 28.2. Không xóa log hoặc bằng chứng tùy tiện
+### 28.2. Never Delete Logs or Evidence Arbitrarily
 
-Nếu có nghi vấn dữ liệu đi ngoài scope, cần **bảo toàn chứng cứ tối thiểu theo quy trình và luật áp dụng**. Không tự xóa mọi bản ghi để làm hệ thống trông như chưa từng xảy ra sự kiện.
+If out-of-scope transfers are suspected, **preserve minimal evidence per procedure and law**. Never wipe records just to make systems look clean.
 
-### 28.3. Khắc phục không chỉ là sửa tham số
+### 28.3. Remediation Goes Beyond Editing Config Parameters
 
-Chuyển primary DB về đúng vùng không tự xóa **backup, object copy, log, cache hoặc dữ liệu downstream** đã phát sinh nơi khác. Có thể cần quy trình với vendor và xử lý các bản sao.
+Moving a primary DB back to the right region does not purge **backups, object copies, logs, caches, or downstream datasets** generated elsewhere. Vendor coordination and copy cleanup may be required.
 
-### 28.4. Không hợp thức hóa hồi tố
+### 28.4. Never Retroactively Rubber-Stamp Incidents
 
-Một đường truyền dữ liệu đã xảy ra ngoài scope phải được đánh giá và xử lý đúng sự thật. Đừng tạo approval có ngày lùi hoặc sửa finding thành “đã được duyệt từ trước” để né điều tra.
+Data paths that crossed boundaries out of scope must be assessed and handled honestly. Never backdate approvals or flip findings to "pre-approved" to evade investigation.
 
-## 29. Kiểm soát thay đổi khi nâng cấp hệ thống
+## 29. Change Control During System Upgrades
 
-### 29.1. Những thay đổi nên kích hoạt review
+### 29.1. Changes That Should Trigger Review
 
-- Tạo region hoặc account mới.
-- Đổi cơ sở dữ liệu từ single-region sang global/multi-region.
-- Bật replication, backup copy hoặc archive.
-- Chuyển log/APM/SIEM sang nhà cung cấp khác.
-- Thêm CDN, feature edge compute hoặc scanner file.
-- Đổi service email/SMS/push/analytics.
-- Thêm AI, model hoặc inference endpoint.
-- Thêm data warehouse, vector index, search replica.
-- Mở support ở địa điểm hoặc bên nhận mới.
-- Thay data class, mục đích, tenant hoặc nhóm người có dữ liệu.
-- Đổi điều khoản, vùng xử lý hoặc subprocessor của vendor.
-- Thay DR runbook hoặc auto-failover.
-- Đổi môi trường test từ dữ liệu giả sang dữ liệu production.
+- Creating new regions or cloud accounts.
+- Converting databases from single-region to global/multi-region.
+- Enabling replication, backup copies, or archives.
+- Switching log/APM/SIEM providers.
+- Adding CDNs, edge compute, or file scanners.
+- Changing email/SMS/push/analytics services.
+- Adding AI, models, or inference endpoints.
+- Adding data warehouses, vector indices, or search replicas.
+- Opening support in new locations or external parties.
+- Changing data classes, purposes, tenants, or subject groups.
+- Modifying vendor terms, processing regions, or subprocessors.
+- Changing DR runbooks or automatic failover.
+- Switching test environments from synthetic data to production data.
 
-### 29.2. Không chỉ xem diff của code
+### 29.2. Do Not Inspect Only Code Diffs
 
-Vendor có thể đổi hành vi theo **gói dịch vụ, model, thông số mặc định hoặc điều khoản** mà không cần sửa code của nền tảng. Cần theo dõi thay đổi từ **nhiều nguồn**, không chỉ Git diff.
+Vendors may change behavior via **service tiers, models, default settings, or terms** without touching platform source code. Track changes across **multiple feeds**, not Git diffs alone.
 
-### 29.3. Change approval phải có scope
+### 29.3. Change Approvals Must Carry Scope
 
-Một phê duyệt cho region bổ sung đối với **log an ninh đã giảm dữ liệu** không tự cho phép **backup bài làm hoặc AI prompt** trong cùng region. Ghi data class/purpose/service và thời hạn.
+Approving an extra region for **minimized security logs** does not authorize **submission backups or AI prompts** in that region. Record data classes, purposes, services, and expirations.
 
-### 29.4. Cơ chế rollback
+### 29.4. Rollback Readiness
 
-Trước deploy cần biết nếu phát hiện sai vùng sẽ **dừng egress, revert config, thu hồi credential hoặc dọn resource**, đồng thời xem dữ liệu đã gửi/bản sao đang tồn. Rollback code không phải xóa dữ liệu downstream.
+Before deploying, verify how region drift triggers **stopping egress, reverting configs, revoking credentials, or cleaning resources**, plus handling already-sent copies. Reverting code alone never deletes downstream data.
 
-## 30. Trách nhiệm của các nhóm và RACI
+## 30. Team Responsibilities and RACI
 
-RACI phân biệt người thực hiện (**R**), người chịu trách nhiệm quyết định trong phân cấp (**A**), người tham vấn (**C**) và người được thông tin (**I**). Ma trận dưới đây là **ví dụ vận hành**, không thay vai trò pháp lý của các tổ chức.
+RACI separates Responsible (**R**), Accountable (**A**), Consulted (**C**), and Informed (**I**). This matrix is an **operational illustration**, not a replacement for statutory organizational roles.
 
-| Hoạt động | Product/Data owner | Cloud/Platform | Privacy/Legal | Security/Vendor | QA/Compliance |
+| Activity | Product/Data owner | Cloud/Platform | Privacy/Legal | Security/Vendor | QA/Compliance |
 | --- | --- | --- | --- | --- | --- |
-| Xác định dữ liệu, mục đích và người nhận | **A/R** | C | C | C | I |
-| Phân tích yêu cầu địa điểm/chuyển theo luật | C | C | **A/R** chuyên môn | C | I |
-| Lập data map và location register | **A** | **R** | C | C | C |
-| Thiết kế vùng primary/replica/backup | C | **A/R** kỹ thuật | C | C | C |
-| Thẩm định vendor/subprocessor/support locations | C | C | C | **A/R** trong phạm vi | C |
-| Thiết kế policy-as-code, guardrails, IAM | C | **R** | C | **A** theo kiểm soát | C |
-| Kiểm thử runtime và DR | C | **R** | C | C | **A** điều phối kết quả |
-| Quyết định đưa luồng vào production | **A** hoặc người được phân cấp | C | C | C | R kiểm tra hồ sơ |
-| Xử lý sai lệch và sự cố dữ liệu | A điều phối hoặc incident owner | R khắc phục | R nghĩa vụ privacy | R điều tra | R bằng chứng |
-| Review thay đổi vùng/nhà cung cấp | A scope | R cấu hình | R điều kiện | R vendor | R theo dõi |
-| Thu hồi và dọn bản sao khi kết thúc | **A** | **R** | C | R với vendor | R kiểm chứng |
+| Define data, purposes, and recipients | **A/R** | C | C | C | I |
+| Analyze statutory location/transfer rules | C | C | **A/R** specialist | C | I |
+| Build data maps and location registers | **A** | **R** | C | C | C |
+| Design primary/replica/backup regions | C | **A/R** technical | C | C | C |
+| Assess vendor/subprocessor/support locations | C | C | C | **A/R** within scope | C |
+| Design policy-as-code, guardrails, IAM | C | **R** | C | **A** by controls | C |
+| Run runtime and DR tests | C | **R** | C | C | **A** coordinates results |
+| Approve production flow activation | **A** or delegate | C | C | C | R dossier check |
+| Handle drift and data incidents | A coordinator or incident owner | R remediation | R privacy duties | R investigation | R evidence |
+| Review region/provider changes | A scope | R config | R conditions | R vendor | R tracking |
+| Revoke and purge copies at offboarding | **A** | **R** | C | R with vendors | R verification |
 
-### 30.1. Không biến chữ ký DPO thành việc chuyển mọi trách nhiệm
+### 30.1. Do Not Turn DPO Sign-Off into Liability Shifting
 
-Vai trò và tính độc lập của DPO (nếu có) được xác định theo luật áp dụng. Người quản lý hệ thống và người quyết định hoạt động xử lý vẫn phải làm đúng trách nhiệm của mình; không dùng DPO làm “người ký thay” để hợp thức hóa một luồng chưa đủ điều kiện.
+A DPO's role and independence (where present) are defined by applicable law. System owners and processing decision-makers remain accountable for their duties; never treat a DPO as a rubber-stamp approver for unready flows.
 
-### 30.2. Owner của resource khác owner của dữ liệu
+### 30.2. Resource Owners Differ from Data Owners
 
-Một cloud engineer có thể quản lý bucket nhưng **không tự có quyền quyết định đem mọi dữ liệu trong bucket sang vùng mới**. Cần owner của hoạt động xử lý và quyết định có thẩm quyền tương ứng.
+A cloud engineer manages buckets, yet **has no independent authority to move all bucket data to a new region**. Activity owners and authorized leads must approve based on assessed grounds.
 
-## 31. Chỉ số và cảnh báo hiệu quả kiểm soát vùng
+## 31. Metrics and Alerts for Region-Control Effectiveness
 
-| Chỉ số / KRI | Ý nghĩa | Giới hạn cần lưu ý |
+| Metric / KRI | Meaning | Caveat |
 | --- | --- | --- |
-| Tỷ lệ resource có owner/data class/location được xác minh. | Mức độ bao phủ inventory. | “Có nhãn” chưa chứng minh nhãn đúng. |
-| Số resource ở ngoài vùng được duyệt theo scope. | Phát hiện drift cấu hình. | Cần xem dữ liệu thật có đi vào không. |
-| Số luồng egress tới vendor/endpoint chưa review. | Rủi ro chia sẻ/chuyển ngoài phạm vi. | Địa chỉ IP không xác định đầy đủ nơi xử lý. |
-| Số backup/replica không có vị trí và retention rõ. | Khoảng trống vòng đời. | Bản sao có thể nằm ở dịch vụ managed. |
-| Số global service chưa được đánh giá data types. | Khoảng trống dịch vụ có phạm vi rộng. | Global không tự là vi phạm. |
-| Số SDK/AI endpoints thay mà không review. | Thay đổi luồng và địa điểm. | Tài liệu phải đối chiếu runtime. |
-| Số quyền support từ xa chưa có giới hạn. | Nguy cơ truy cập dữ liệu ngoài scope. | Cần xem chức năng support có đọc dữ liệu hay không. |
-| Tỷ lệ change request qua region policy gate. | Bao phủ kiểm soát trước deploy. | Đường console/vendor có thể nằm ngoài CI. |
-| Số trường hợp failover sang nơi chưa đánh giá. | Rủi ro DR chưa đủ kiểm soát. | Không kết luận tự động về nghĩa vụ pháp lý. |
-| Số bản sao còn tồn sau khi chấm dứt. | Rủi ro retention và downstream. | Cần phân biệt chứng cứ giữ hợp lệ. |
-| Số finding overdue chưa owner. | Quản trị khắc phục yếu. | Mức độ quan trọng theo dữ liệu/ảnh hưởng. |
-| Tỷ lệ runtime test có bằng chứng gần đây. | Độ tin cậy của đánh giá. | Test trên một đường không chứng minh mọi đường. |
+| % of resources with verified owner/data class/location. | Inventory coverage. | Having a tag does not prove accuracy. |
+| Count of resources outside approved scope regions. | Configuration drift detection. | Verify whether real data entered. |
+| Count of egress flows to unreviewed vendors/endpoints. | Unscoped sharing/transfer risk. | IPs alone omit full processing location. |
+| Count of backups/replicas lacking clear location/retention. | Lifecycle gaps. | Copies may hide in managed services. |
+| Count of global services lacking data-type assessments. | Coverage gaps on wide services. | Global is not automatically unlawful. |
+| Count of SDK/AI endpoints altered without review. | Unmonitored flow/location shifts. | Docs must reconcile against runtime. |
+| Count of unbounded remote support permissions. | Out-of-scope viewing risk. | Inspect whether support UI exposes data. |
+| % of change requests passing region policy gates. | Pre-deploy control coverage. | Console/vendor changes bypass CI. |
+| Count of failovers to unassessed targets. | Uncontrolled DR risk. | Avoid automatic legal assumptions. |
+| Count of residual copies past termination. | Retention and downstream risk. | Distinguish lawful evidence retention. |
+| Count of overdue findings lacking owners. | Weak remediation governance. | Prioritize by data/impact severity. |
+| % of runtime tests with recent evidence. | Assessment freshness. | Testing one path ignores others. |
 
-### 31.1. Đừng chỉ đo “100% deployment ở đúng vùng”
+### 31.1. Never Measure Only "100% Deployment in Right Region"
 
-Có thể toàn bộ compute ở vùng được duyệt nhưng **APM, vendor AI hoặc tài khoản support** vẫn tạo đường tiếp cận khác. KPI phải nhìn **dataflow, recipient và quyền**, không chỉ số lượng VM.
+Compute instances may all sit inside approved regions while **APM, AI vendors, or support accounts** open external paths. Track **data flows, recipients, and permissions**, not VM counts alone.
 
-### 31.2. Đừng dùng cảnh báo để thu thêm dữ liệu cá nhân
+### 31.2. Never Leak More Personal Data Inside Alerts
 
-Alert có thể chứa resource ID, policy ID, data class, finding và owner. Không cần đưa nguyên bài làm, email hoặc mật khẩu vào kênh chat giám sát.
+Alerts need resource IDs, policy IDs, data classes, findings, and owners—never full submissions, emails, or passwords dumped into monitoring chats.
 
-## 32. Kịch bản xuyên suốt: nền tảng học tập đa tenant
+## 32. End-to-End Scenario: Multi-Tenant Learning Platform
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Một nền tảng học tập phục vụ nhiều doanh nghiệp, có người học trực tiếp và một số chương trình dành cho người nhỏ tuổi. Dữ liệu gồm:
+A learning platform serves multiple corporate tenants, individual learners, and some youth programs. Data spans:
 
-- Tài khoản, email và thông tin liên lạc.
-- Lớp/khóa học và tiến độ.
-- Kết quả kiểm tra, file bài làm.
-- Log hỗ trợ và an ninh.
-- Báo cáo nhóm, event phân tích.
-- Tính năng gợi ý AI nếu được bật.
-- Lựa chọn/quyền của cá nhân và lịch sử xử lý quyền.
+- Accounts, emails, and contact info.
+- Classes/courses and progress.
+- Quiz scores and uploaded submissions.
+- Support and security logs.
+- Cohort reports and analytics events.
+- Optional AI recommendation features.
+- Individual rights/choices and rights-handling logs.
 
-Tổ chức xác định cần đánh giá một **phạm vi vùng triển khai** cho hoạt động dịch vụ học. Đây là tình huống mô phỏng: **không chọn một vùng thật và không kết luận nghĩa vụ pháp lý cụ thể**.
+The organization needs to evaluate a **deployment region scope** for learning operations. This scenario is illustrative: **no real country is picked and no legal obligation is adjudicated**.
 
-### 32.2. Kiến trúc ban đầu được đề xuất
+### 32.2. Initially Proposed Architecture
 
-| Thành phần | Cấu hình được kể lại | Câu hỏi còn thiếu |
+| Component | Described setup | Missing questions |
 | --- | --- | --- |
-| API và database chính | `REGION-A`. | Có replica, read routing, backup nào khác vùng? |
-| File bài làm | Bucket `REGION-A`. | CDN, malware scanning, thumbnail và file preview ở đâu? |
-| Log/APM | “SaaS observability”. | Collector, retention, log payload, nơi xử lý/support? |
-| Queue sự kiện | Broker managed. | Broker/DLQ/consumer và backup vùng nào? |
-| Warehouse/BI | Account khác của team analytics. | Location, tenant scope, export, bên nhận? |
-| Email service | Vendor thứ ba. | Recipient, region, log, subprocessor? |
-| AI recommendations | API model ngoài. | Prompt, inference, log, subprocessor, dữ liệu suy luận? |
-| DR | “Auto failover enabled”. | Region và điều kiện khôi phục có được duyệt chưa? |
-| Support | Vendor engineer có thể hỗ trợ khẩn. | Từ đâu, xem dữ liệu gì, JIT và ghi phiên? |
+| API and primary DB | `REGION-A`. | Are there cross-region replicas, read routing, or backups? |
+| Submissions | Bucket in `REGION-A`. | Where are CDN, malware scanning, thumbnails, and previews? |
+| Logs/APM | "SaaS observability." | Where are collectors, retention, payloads, processing/support? |
+| Event queue | Managed broker. | Which regions host brokers, DLQs, consumers, backups? |
+| Warehouse/BI | Analytics team's separate account. | Locations, tenant scopes, exports, recipients? |
+| Email service | Third-party vendor. | Recipients, regions, logs, subprocessors? |
+| AI recommendations | External model API. | Prompts, inference, logs, subprocessors, inferred data? |
+| DR | "Auto failover enabled." | Are failover regions and recovery rules approved? |
+| Support | Vendor engineers assist emergencies. | From where, viewing what, JIT, session recordings? |
 
-### 32.3. Sai lầm ban đầu
+### 32.3. Initial Mistake
 
-Kỹ sư kết luận **“đạt”** vì DB chính có `REGION-A`. Không có data map hoặc kiểm tra log, queue, backup và AI. Kết luận này **vượt bằng chứng đang có**.
+Engineers marked **"Pass"** because the primary DB used `REGION-A`, skipping data maps and checks on logs, queues, backups, and AI. That conclusion **went beyond available evidence**.
 
-### 32.4. Phương án kiểm tra theo lớp
+### 32.4. Layered Verification Plan
 
-1. **Data owner** lập danh mục trường và nhóm chủ thể.
-2. **Privacy/Legal** xác định scope/điều kiện chuyển và nơi xử lý cần được đánh giá.
-3. **Cloud team** liệt kê resource thật, replica, backup, multi-region settings.
-4. **Engineering** kiểm tra mọi endpoint/SDK/worker, data contract và network.
-5. **Vendor management** rà subprocessor, điều khoản, địa điểm lưu/xử lý/support.
-6. **Security** xem IAM/JIT, mã hóa, log minimization, kill switch.
-7. **QA** tạo test data giả để kiểm chứng upload, event, lỗi, AI, restore.
-8. **Người có thẩm quyền** quyết định đúng phạm vi và điều kiện chưa hoàn tất.
+1. **Data owner** catalogs fields and subject groups.
+2. **Privacy/Legal** sets evaluation scope, transfer conditions, and locations needing review.
+3. **Cloud team** inventories live resources, replicas, backups, and multi-region flags.
+4. **Engineering** checks every endpoint/SDK/worker, data contract, and network call.
+5. **Vendor management** checks subprocessors, terms, storage/processing/support locations.
+6. **Security** audits IAM/JIT, encryption, log minimization, and kill switches.
+7. **QA** builds synthetic data verifying uploads, events, errors, AI, and restores.
+8. **Authorized leads** approve scoped flows and flag incomplete conditions.
 
-### 32.5. Phát hiện 1 — Log lỗi có email và bài làm
+### 32.5. Finding 1 — Error Logs Containing Emails and Submissions
 
-Agent APM gửi payload sang dịch vụ khác nơi đã được kể ban đầu. Đây là **finding về bản đồ dữ liệu, minimization và địa điểm**.
+An APM agent ships payloads to a service outside initial assumptions. This is a **data-map, minimization, and location finding**.
 
-Hành động phù hợp:
+Appropriate actions:
 
-- Xác định log nào thực sự có dữ liệu cá nhân, thời điểm và người nhận.
-- Đánh giá nghĩa vụ và rủi ro, không tự coi “đã mã hóa” là đủ.
-- Che/remove nội dung không cần, thay cấu hình exporter nếu phù hợp.
-- Kiểm chứng trace bằng dữ liệu giả và đánh giá bản sao đã tồn.
-- Cập nhật data map, scope và release test.
+- Identify which logs actually held personal data, timestamps, and recipients.
+- Assess obligations and risks without dismissing them as "encrypted."
+- Mask/strip unneeded bodies and adjust exporter settings where fit.
+- Re-verify traces using synthetic data and assess existing copies.
+- Update data maps, scopes, and release tests.
 
-### 32.6. Phát hiện 2 — Backup chạy đến vùng dự phòng chưa được rà
+### 32.6. Finding 2 — Backups Replicating to an Unreviewed Standby Region
 
-Đội vận hành nói “để an toàn khi mất vùng chính”. Đây có thể là nhu cầu hợp lệ, nhưng **không làm bước đánh giá điều kiện chuyển dữ liệu biến mất**.
+Ops cited "safety if the primary region fails." While valid operationally, it **does not waive transfer condition assessments**.
 
-Hành động: xác định loại backup, mốc, vùng thật, quyền, thời hạn; xem yêu cầu pháp lý/hợp đồng; chọn phương án DR phù hợp đã được xét và kiểm tra việc sao chép đang tồn.
+Actions: verify backup types, schedules, real regions, permissions, and TTL; review legal/contract terms; pick an assessed DR architecture and check active replication.
 
-### 32.7. Phát hiện 3 — Thư viện AI tự chọn endpoint
+### 32.7. Finding 3 — AI Library Auto-Selecting Endpoints
 
-Bản SDK được cập nhật và gọi model endpoint khác cấu hình mà product tưởng đang dùng. Việc **đổi model hoặc default routing** cần review về bên nhận, địa điểm xử lý, dữ liệu đầu vào và log.
+An updated SDK routes to a different model endpoint than Product assumed. **Switching models or default routing** triggers recipient, location, input, and log reviews.
 
-Nếu chưa đủ bằng chứng, giữ tính năng AI ở trạng thái **không gửi dữ liệu cá nhân thật**, nhưng không nhất thiết dừng chức năng học chính khi có thể tách biệt.
+Until evidence suffices, keep AI **blocked from receiving real personal data**, without necessarily halting core course delivery if cleanly decoupled.
 
-### 32.8. Phát hiện 4 — CDN giữ file bài tập
+### 32.8. Finding 4 — CDN Caching Submission Files
 
-Một số file upload có nội dung người thứ ba. Cần kiểm tra signed URL, cache policy, vùng/đặc tính edge, log và thời hạn; cân nhắc **không cache nội dung cá nhân** ở những đường không cần, dựa trên yêu cầu dịch vụ và kiểm soát đã đánh giá.
+Some uploads mention third parties. Audit signed URLs, cache policies, edge regions/behavior, logs, and TTL; consider **disabling caching on personal files** where unnecessary based on service needs and evaluated controls.
 
-### 32.9. Phát hiện 5 — Support từ xa
+### 32.9. Finding 5 — Remote Support
 
-Vendor vận hành có quyền mở dashboard diagnostics. Tùy giao diện, họ có thể chỉ thấy metric hoặc cả email/hồ sơ người học. Cần xác định **loại dữ liệu thật, nơi truy cập, vai trò, thỏa thuận, thời hạn, session audit và điều kiện pháp lý**. Không tự đánh đồng remote access với bản sao DB, nhưng cũng không bỏ qua.
+Vendor operators hold diagnostics dashboard access, exposing either metrics or full learner emails/profiles. Verify **actual viewable fields, access regions, roles, contracts, TTLs, session audits, and legal conditions**. Neither equate remote viewing with DB replication nor ignore it.
 
-### 32.10. Đánh giá kết quả cuối
+### 32.10. Final Assessment Summary
 
-| Hạng mục | Trạng thái học tập minh họa | Quyết định |
+| Item | Illustrative learning status | Decision |
 | --- | --- | --- |
-| Primary DB | Đã xác minh nằm trong scope mong muốn. | Chỉ kết luận đối với primary DB. |
-| Backup/DR | Chưa xác minh điều kiện vùng dự phòng. | Chặn bản sao ngoài phạm vi đang đánh giá, hoàn thiện phương án DR. |
-| APM/log | Payload và đích khác scope dự kiến. | Khắc phục minimization, đánh giá dữ liệu đã gửi, retest. |
-| CDN file cá nhân | Thiếu thông tin cache/dataflow. | Điều chỉnh thiết kế theo mức cần và đánh giá. |
-| AI model API | Endpoint/region/vendor chưa được xác minh. | Pilot giả hoặc giữ tính năng chưa bật với dữ liệu thật. |
-| Support access | Chưa xác định rõ quyền và địa điểm. | Review, giới hạn và kiểm chứng. |
-| Core course delivery | Có thể tiếp tục trong phạm vi đã đủ điều kiện. | Tách tính năng phụ chưa đủ khỏi luồng chính khi khả thi. |
+| Primary DB | Verified within desired scope. | Scope conclusion strictly to primary DB. |
+| Backup/DR | Standby region conditions unverified. | Block out-of-scope copies; finalize DR design. |
+| APM/logs | Payloads and targets deviate from scope. | Enforce minimization, assess sent data, retest. |
+| Personal files on CDN | Missing cache/data-flow evidence. | Adjust design to necessity and assessment. |
+| AI model API | Endpoint/region/vendor unverified. | Run synthetic pilot or keep real-data flow disabled. |
+| Support access | Permissions and locations unclear. | Review, restrict, and verify. |
+| Core course delivery | Ready within verified scope. | Decouple unready auxiliary features where feasible. |
 
-**Không phải mọi phát hiện đều là kết luận vi phạm luật.** Bảng nêu cách xử lý quản trị và kỹ thuật trước khi khẳng định một hoạt động nằm trong phạm vi được duyệt.
+**Not every finding proves a legal breach.** The table shows governance and engineering steps before declaring any flow approved.
 
-### 32.11. Khi người học yêu cầu xóa
+### 32.11. When a Learner Requests Deletion
 
-Nguồn dữ liệu ở DB chính không phải nơi duy nhất cần xem. Ticket quyền phải có khả năng tìm bản sao ở **backup, file, index, queue, log, AI/vendor, BI và các region liên quan**, rồi xử lý theo quyền/ngoại lệ thực tế.
+The primary DB is never the sole place to inspect. Rights tickets must locate copies across **backups, files, indices, queues, logs, AI/vendors, BI, and relevant regions**, fulfilling or applying lawful exceptions accurately.
 
-### 32.12. Khi khôi phục thảm họa
+### 32.12. During Disaster Recovery
 
-DR test phải kiểm tra **data location và trạng thái xử lý quyền hiện hành**, không chỉ thời gian máy chủ phục hồi. Không dùng việc khôi phục thành công để mặc nhiên hợp thức hóa bản sao ở nơi chưa đánh giá.
+DR drills must verify **data locations and live rights/choice state**, not merely recovery time objectives (RTO). Successful recovery never retroactively legitimizes copies in unassessed regions.
 
-## 33. Những tình huống khó cần phân biệt
+## 33. Nuanced Edge Cases to Distinguish
 
-### 33.1. Ứng dụng chạy một vùng nhưng người dùng ở nhiều quốc gia
+### 33.1. Single-Region App Serving Multi-Country Users
 
-Vị trí của người dùng, nơi dữ liệu được thu và nơi server xử lý có thể khác. **Không suy toàn bộ nghĩa vụ chuyển giao chỉ từ địa chỉ IP người dùng**, cũng không suy dữ liệu được phép xử lý ở bất kỳ đâu chỉ vì người dùng truy cập từ nước khác.
+User location, collection point, and server processing location may differ. **Never infer all transfer duties solely from user IP addresses**, nor assume data can travel anywhere simply because users connect from abroad.
 
-### 33.2. Một request chỉ đi qua router ở nước khác
+### 33.2. Requests Passing Through Foreign Network Routers
 
-Đường truyền kỹ thuật, xử lý dữ liệu bởi bên nhận và nơi dữ liệu được lưu là những yếu tố khác nhau. Cần đánh giá theo **định nghĩa và điều kiện pháp lý cụ thể**, không khẳng định mọi hop mạng là một hoạt động chuyển giao độc lập.
+Transit routing, recipient processing, and storage locations are distinct factors. Evaluate under **exact legal definitions and conditions**, without treating every network hop as an independent transfer.
 
-### 33.3. Vendor nói “dữ liệu khách hàng nằm ở region X”
+### 33.3. Vendors Claiming "Customer Data Stays in Region X"
 
-Hỏi chính xác **customer data, service-generated data, telemetry, log, support, backup và subprocessor** có nằm trong cam kết không. Không lấy tên marketing của tính năng “data residency” làm điều kiện pháp lý đầy đủ.
+Ask specifically whether **customer data, service-generated data, telemetry, logs, support, backups, and subprocessors** share that commitment. Never confuse a "data residency" marketing feature with complete legal clearance.
 
-### 33.4. App deploy ở vùng khác để giảm độ trễ
+### 33.4. Multi-Region Compute Deployment for Latency
 
-Có thể tạo nhu cầu vận hành thật, nhưng phải xem **dữ liệu nào được xử lý ở compute mới, cách cache, nơi log và pháp lý áp dụng**. Nếu không phù hợp, cân nhắc phân phối nội dung tĩnh hoặc phương án ít dữ liệu cá nhân hơn.
+Low latency can be a genuine need, yet inspect **what data the edge compute handles, caching, logging, and applicable laws**. Where unsuitable, consider caching only static assets or lowering personal data exposure.
 
-### 33.5. Multiregion active-active
+### 33.5. Multi-Region Active-Active
 
-Kiến trúc active-active có thể sao chép bản ghi và trạng thái phiên giữa các vùng theo thời gian thực. Không thể kết luận chỉ từ một cờ “primary region”. Cần **topology, data class, conflict resolution, cache và recovery paths**.
+Active-active architectures sync records and session state across regions in real time. Never rely on a single "primary region" flag; inspect **topology, data classes, conflict resolution, caches, and recovery paths**.
 
-### 33.6. Dịch vụ email có region riêng
+### 33.6. Separate-Region Email Providers
 
-Email có thể được gửi qua hạ tầng, log và nhà cung cấp phụ khác luồng học tập. Phải phân biệt **nội dung thông báo thiết yếu và marketing theo điều kiện**, địa chỉ liên lạc, người nhận, metadata và nơi xử lý.
+Email infrastructure, logs, and sub-providers may run separately from learning services. Separate **essential transactional notices from conditional marketing**, contact addresses, recipients, metadata, and processing sites.
 
-### 33.7. Dữ liệu của trẻ em trong file nộp bài
+### 33.7. Children's Data Inside Uploaded Submissions
 
-Một học viên lớn tuổi có thể tải tài liệu chứa thông tin trẻ em. Kiểm tra data class theo **nội dung thực tế hoặc khả năng tồn tại của nhóm dữ liệu**, không chỉ tuổi của tài khoản upload.
+An adult learner might upload files mentioning children. Classify data by **actual or likely contents**, not only the uploader's account age.
 
-### 33.8. Sự cố thiếu region inventory
+### 33.8. Missing Inventory Permissions During Audits
 
-Không nên kết luận “không có bản sao ngoài phạm vi” chỉ vì công cụ audit không có quyền liệt kê backup ở account phụ. Trạng thái đúng là **không đủ bằng chứng** và cần hành động khắc phục.
+Never conclude "no out-of-scope copies exist" if an audit tool lacked permissions to check backups in another account. State **insufficient evidence** and remediate access.
 
-### 33.9. Log có dữ liệu nhưng được mã hóa end-to-end
+### 33.9. End-to-End Encrypted Logs
 
-Mã hóa có thể giúp giảm rủi ro truy cập, nhưng không tự thay phân tích **địa điểm, bên nhận, quyền giải mã, mục đích và luật áp dụng**.
+Encryption reduces access exposure, yet never replaces assessing **locations, recipients, decryption capabilities, purposes, and applicable law**.
 
-### 33.10. Vendor nhận dữ liệu đã băm
+### 33.10. Vendors Receiving Hashed Data
 
-Một hash cố định hoặc pseudonymous ID có thể vẫn liên kết được với cá nhân qua bảng nối hay tập dữ liệu khác. **Không mặc định hash làm dữ liệu vô danh** hoặc tự bỏ qua đánh giá chuyển giao.
+Fixed hashes or pseudonymous IDs can re-link to individuals via lookup tables or external datasets. **Never assume hashing makes data anonymous** or exempts transfer reviews.
 
-## 34. Những ngộ nhận và lỗi điển hình
+## 34. Common Misconceptions and Typical Mistakes
 
-| Ngộ nhận | Vì sao sai hoặc thiếu? | Cách xử lý |
+| Misconception | Why wrong or incomplete? | Remediation |
 | --- | --- | --- |
-| “Chọn region cho DB là xong.” | Có log, replica, backup, CDN, AI, support. | Data map toàn hệ thống và runtime tests. |
-| “AZ khác đồng nghĩa quốc gia khác.” | AZ/region được nhà cung cấp định nghĩa riêng. | Xác minh topology/dịch vụ cụ thể. |
-| “Một region nằm trong quốc gia là mọi xử lý đều trong quốc gia.” | Global services, vendor và remote access có thể khác. | Kiểm tra storage, processing, access và onward transfer. |
-| “Dữ liệu mã hóa thì không có chuyển giao.” | Encryption không thay hoạt động/bên nhận. | Đánh giá điều kiện áp dụng, vị trí và key access. |
-| “KMS cùng vùng thì mọi data đúng vùng.” | Data copy/log có thể ở nơi khác. | Kiểm tra riêng storage, backup, egress. |
-| “Default region quyết định mọi tài nguyên.” | Dịch vụ/tài khoản/module có override. | Inventory và policy-as-code theo resource. |
-| “Global service không chứa dữ liệu cá nhân.” | Metadata, ID hoặc log có thể liên quan. | Xem dịch vụ và dữ liệu thật. |
-| “IP geolocation chứng minh server xử lý ở đó.” | Proxy/CDN/DNS và SaaS routing phức tạp. | Kết hợp dataflow, vendor terms và kiểm chứng. |
-| “Có chứng chỉ bảo mật là đủ địa điểm hợp lệ.” | Chứng chỉ không thay phân tích chuyển giao. | Legal/privacy scope + config/runtime evidence. |
-| “Chỉ file export mới là chuyển dữ liệu.” | API, support, SDK, log cũng có thể liên quan. | Kiểm tra đường tiếp cận và xử lý. |
-| “Một lần phê duyệt cho mọi vùng DR.” | Scope/data/luật/recipient có thể khác. | Review từng vùng và kịch bản. |
-| “Tắt replication là xóa mọi bản cũ.” | Backup, snapshot, archive còn tồn. | Inventory và xử lý bản sao theo điều kiện. |
-| “Không thấy resource trong console nghĩa là không có.” | Quyền account hoặc managed resource bị bỏ sót. | Ghi phạm vi kiểm kê và thiếu bằng chứng. |
-| “Mọi transfer ngoài biên đều bị cấm.” | Luật và cơ chế cho phép có thể khác. | Phân tích bối cảnh, không kết luận tuyệt đối. |
-| “Mọi dữ liệu trong một vùng là tuân thủ pháp luật.” | Mục đích/căn cứ/quyền có thể vẫn sai. | Đánh giá privacy suốt vòng đời. |
-| “Bật AI không ảnh hưởng location vì DB không đổi.” | Prompt/inference/log có thể qua vendor riêng. | Review từng model/API, data contract và output. |
-| “Chỉ kiểm tra IaC khi merge.” | Console drift, SDK, vendor thay đổi ngoài Git. | Post-deploy, runtime và periodic checks. |
-| “Điều tra sai vùng chỉ cần sửa config.” | Dữ liệu đã gửi có thể tồn tại nơi khác. | Incident, retention, vendor coordination và retest. |
-| “Đã xóa DB chính nên đã đáp ứng mọi quyền.” | Replica, log, backup và output có thể còn. | Rights mapping và xác minh từng nguồn. |
-| “Dùng break-glass được miễn mọi điều kiện.” | Khẩn cấp không tự tạo căn cứ pháp lý. | Runbook, điều kiện, hạn, audit và hậu kiểm. |
+| "Set the DB region and we're done." | Logs, replicas, backups, CDNs, AI, support exist. | Full-system data map and runtime tests. |
+| "Different AZ means different country." | Providers define AZs and regions independently. | Verify exact topology and service scope. |
+| "Domestic region means all processing stays domestic." | Global services, vendors, and remote access may differ. | Audit storage, processing, access, onward transfers. |
+| "Encrypted data isn't a transfer." | Encryption does not remove activities/recipients. | Assess conditions, locations, and key access. |
+| "KMS in region means all data sits in region." | Copies/logs can still sit elsewhere. | Audit storage, backups, and egress separately. |
+| "Default region governs all resources." | Services/accounts/modules can override it. | Resource-level inventories and policy-as-code. |
+| "Global services hold no personal data." | Metadata, IDs, or logs may still apply. | Inspect specific services and payloads. |
+| "IP geolocation proves processing location." | Proxies/CDNs/DNS and SaaS routing obscure endpoints. | Combine data flows, vendor terms, and verification. |
+| "Security certs suffice for region compliance." | Certs do not substitute transfer analysis. | Legal/privacy scoping + config/runtime evidence. |
+| "Only file exports count as transfers." | APIs, support, SDKs, logs may also qualify. | Inspect access and processing paths. |
+| "One approval covers all DR regions." | Scopes, data, laws, recipients may diverge. | Review each region and scenario. |
+| "Turning off replication deletes old copies." | Backups, snapshots, archives remain. | Inventory and handle existing copies properly. |
+| "Not visible in console means nonexistent." | Account permissions or managed services hide items. | Document inventory coverage and gaps. |
+| "All cross-border transfers are banned." | Laws and mechanisms vary widely. | Analyze context; avoid absolute claims. |
+| "Keeping data in one region guarantees compliance." | Purposes, grounds, or rights may still fail. | Evaluate privacy across the entire lifecycle. |
+| "Adding AI doesn't change location since DB stayed put." | Prompts/inference/logs traverse vendor endpoints. | Review every model/API, data contract, output. |
+| "Only audit IaC at merge." | Console drift, SDKs, vendors shift outside Git. | Post-deploy, runtime, and periodic checks. |
+| "Fixing misconfigured regions means editing one flag." | Previously transmitted copies may remain elsewhere. | Incident, retention, vendor coordination, retest. |
+| "Deleting primary DB fulfills all rights." | Replicas, logs, backups, outputs may remain. | Map rights and verify every source. |
+| "Break-glass waives all rules." | Emergencies do not create legal bases automatically. | Runbooks, conditions, limits, audits, post-reviews. |
 
-## 35. Bộ câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-**Câu 1.** Vì sao cấu hình `region` cho database không chứng minh toàn bộ hệ thống xử lý dữ liệu ở vùng đó?
+**Q1.** Why does a database's `region` setting fail to prove the whole system processes data there?
 
-**Gợi ý:** Còn replica, backup, log, CDN, queue, ETL, AI, vendor và support từ xa.
+**Hint:** Replicas, backups, logs, CDNs, queues, ETL, AI, vendors, and remote support also handle data.
 
-**Câu 2.** Sự khác nhau giữa storage location và processing location là gì?
+**Q2.** What is the difference between storage location and processing location?
 
-**Gợi ý:** Dữ liệu có thể nằm ở một nơi nhưng được phân tích, suy luận hoặc xử lý ở nơi khác.
+**Hint:** Data can sit at rest in one place while analyzed, inferred, or processed elsewhere.
 
-**Câu 3.** Có thể kết luận chuyển dữ liệu xuyên biên giới chỉ từ địa chỉ IP của API không?
+**Q3.** Can cross-border transfers be determined solely from an API's IP address?
 
-**Gợi ý:** Không. Cần xác định dịch vụ, vai trò, dữ liệu, nơi xử lý, bên nhận và định nghĩa pháp luật áp dụng.
+**Hint:** No. Check the service, roles, data, processing locations, recipients, and applicable statutory definitions.
 
-**Câu 4.** Multi-AZ có luôn là multi-region không?
+**Q4.** Is multi-AZ always multi-region?
 
-**Gợi ý:** Không. Phải xác nhận cấu trúc vùng/zone của nhà cung cấp và dịch vụ cụ thể.
+**Hint:** No. Confirm the specific provider's and service's zone/region definitions.
 
-**Câu 5.** Một dịch vụ có “data residency region X” có đủ để bỏ qua log và support không?
+**Q5.** Does "data residency region X" allow skipping log and support checks?
 
-**Gợi ý:** Không. Cần xem phạm vi cam kết và các lớp dữ liệu/đường truy cập.
+**Hint:** No. Inspect commitment scopes, data layers, and access paths.
 
-**Câu 6.** Khi nào nên ghi `pending_evidence` thay vì `pass`?
+**Q6.** When should a check record `pending_evidence` instead of `pass`?
 
-**Gợi ý:** Khi không xác minh được resource, bản sao, vendor, điều kiện pháp lý hoặc quyền truy cập liên quan.
+**Hint:** Whenever relevant resources, copies, vendors, legal conditions, or access rights remain unverified.
 
-**Câu 7.** KMS key lưu đúng vùng có tự khiến bản backup dữ liệu ở vùng khác phù hợp không?
+**Q7.** Does storing KMS keys in the approved region legitimize backups in an unapproved region?
 
-**Gợi ý:** Không. Vị trí khóa và dữ liệu là hai vấn đề riêng; encryption không thay điều kiện chuyển.
+**Hint:** No. Key location and data location are separate; encryption does not waive transfer conditions.
 
-**Câu 8.** Vì sao một AI API có thể làm thay đổi phân tích location dù database không đổi?
+**Q8.** Why can an AI API alter location analysis even when the DB stays fixed?
 
-**Gợi ý:** Prompt, context, log và output có thể được xử lý bởi vendor/model ở nơi khác.
+**Hint:** Prompts, retrieved context, logs, and outputs may be processed by vendors/models elsewhere.
 
-**Câu 9.** Có nên coi egress allowlist theo IP là cơ chế đủ duy nhất không?
+**Q9.** Should an IP-based egress allowlist be treated as the sole control needed?
 
-**Gợi ý:** Không. IP, CDN, domain và dịch vụ có thể thay; cần purpose, recipient, data contract và vendor mapping.
+**Hint:** No. IPs, CDNs, domains, and services shift; you also need purposes, recipients, data contracts, and vendor mappings.
 
-**Câu 10.** Khi đổi default region trong CLI, có tự di chuyển tất cả tài nguyên cũ không?
+**Q10.** When updating a CLI default region, do existing resources move automatically?
 
-**Gợi ý:** Không. Cần inventory thực tế và cấu hình từng dịch vụ/tài khoản.
+**Hint:** No. Check live inventories and per-service/account configurations.
 
-**Câu 11.** Một read replica ở vùng mới cần xem gì ngoài thông số region?
+**Q11.** Beyond its region setting, what must be checked for a read replica in a new region?
 
-**Gợi ý:** Dữ liệu gì được replicate, ai đọc, quyền, backup, log, mục đích, luật và khả năng dừng.
+**Hint:** Replicated fields, readers, permissions, backups, logs, purposes, laws, and stop mechanisms.
 
-**Câu 12.** Vì sao DR test không nên mặc định dùng toàn bộ hồ sơ người học thật?
+**Q12.** Why shouldn't DR drills default to restoring full real learner records?
 
-**Gợi ý:** Có thể kiểm tra bằng dữ liệu giả hoặc phạm vi được phép, tránh tạo bản sao thừa.
+**Hint:** Synthetic datasets or authorized subsets can validate behavior without creating unneeded personal copies.
 
-**Câu 13.** Một người hỗ trợ từ xa xem dữ liệu nhưng không tải file. Có thể bỏ qua kiểm tra privacy không?
+**Q13.** A remote support agent views data without downloading files. Can privacy checks be skipped?
 
-**Gợi ý:** Không. Tiếp cận từ xa cũng cần phân tích theo vai trò và luật áp dụng.
+**Hint:** No. Remote access still warrants review by role and applicable law.
 
-**Câu 14.** Bảng kê tài nguyên không liệt kê được account khác vì thiếu quyền. Kết luận nào đúng?
+**Q14.** An inventory lacks permissions to list a secondary account. What is the right conclusion?
 
-**Gợi ý:** Chưa đủ bao phủ, không phải không có tài nguyên.
+**Hint:** Insufficient coverage—never "zero resources exist."
 
-**Câu 15.** Một log exporter chứa email chuyển sang SaaS mới. Nên kiểm tra và làm gì?
+**Q15.** A log exporter ships emails to a new SaaS tool. What must be checked and done?
 
-**Gợi ý:** Xác định luồng, scope, điều kiện, dừng/giảm dữ liệu, đánh giá bản đã gửi và retest.
+**Hint:** Identify the flow, scope, and conditions; halt/minimize data, assess prior payloads, and retest.
 
-**Câu 16.** Khi có yêu cầu xóa, chỉ xóa bản ở primary DB có đủ không?
+**Q16.** On a deletion request, is purging only the primary DB sufficient?
 
-**Gợi ý:** Không tự kết luận; xem replica, cache, index, backup, vendor, AI và ngoại lệ hợp lệ.
+**Hint:** Never assume so; check replicas, caches, indices, backups, vendors, AI, and lawful retention exceptions.
 
-**Câu 17.** Khi restore backup cũ, những trạng thái nào có thể cần tái áp dụng?
+**Q17.** When restoring old backups, what states may need re-application?
 
-**Gợi ý:** Quyền, lựa chọn, yêu cầu xóa/hạn chế, grant, cấu hình chuyển dữ liệu đã dừng.
+**Hint:** Permissions, user choices, deletion/restriction orders, grants, and stopped transfer configs.
 
-**Câu 18.** Một CDN có thể làm kiểm tra vùng phức tạp hơn thế nào?
+**Q18.** How can a CDN complicate region checks?
 
-**Gợi ý:** Edge cache, log và bản sao nội dung có thể đi khác origin; cần xem đặc tính dịch vụ.
+**Hint:** Edge caches, logs, and content copies may sit outside the origin region; verify service behavior.
 
-**Câu 19.** Tại sao policy-as-code không tự bảo đảm compliance?
+**Q19.** Why doesn't policy-as-code alone guarantee compliance?
 
-**Gợi ý:** IaC có thể thiếu runtime/vendor; một vùng đúng không xác lập căn cứ/mục đích pháp lý.
+**Hint:** IaC misses runtime/vendors, and valid regions alone never establish legal grounds or purposes.
 
-**Câu 20.** Một job được enqueue khi region còn approved nhưng chạy sau khi policy bị thu hồi. Cần làm gì?
+**Q20.** A job enqueues while a region is approved, yet executes after the policy is revoked. What must happen?
 
-**Gợi ý:** Kiểm tra chính sách hiện hành trước xử lý khi liên quan, không chỉ khi enqueue.
+**Hint:** Re-validate live policies before execution where relevant, not solely at enqueue time.
 
-**Câu 21.** Vì sao không nên dùng `allow_all_regions` khi IdP/region chính lỗi?
+**Q21.** Why avoid `allow_all_regions` when the primary IdP or region fails?
 
-**Gợi ý:** Đường khẩn cần được thiết kế, đánh giá và giám sát từ trước, không bỏ hết kiểm soát.
+**Hint:** Emergency paths must be pre-designed, assessed, and monitored rather than dropping all controls.
 
-**Câu 22.** Nếu một resource ngoài scope chưa có dữ liệu thật, có nên tự báo đã vi phạm luật không?
+**Q22.** If an out-of-scope resource holds zero real data yet, should it automatically be reported as a statutory breach?
 
-**Gợi ý:** Cần điều tra trạng thái, dữ liệu và điều kiện; phân biệt rủi ro cấu hình với hoạt động đã xảy ra.
+**Hint:** Investigate state, data presence, and conditions; distinguish config risk from actual processing.
 
-**Câu 23.** Khi vendor đổi subprocessor lưu telemetry, bằng chứng nào cần cập nhật?
+**Q23.** When a vendor swaps telemetry subprocessors, what evidence updates?
 
-**Gợi ý:** Recipient dataflow, nơi xử lý, terms/contract, điều kiện chuyển, location register và test phù hợp.
+**Hint:** Recipient data flows, processing locations, terms/contracts, transfer conditions, location registers, and fitting tests.
 
-**Câu 24.** Tại sao dữ liệu đã bỏ tên vẫn có thể phải kiểm tra location?
+**Q24.** Why might de-identified data still require location checks?
 
-**Gợi ý:** Mã, metadata, embedding hoặc nguồn kết hợp vẫn có thể nhận diện cá nhân.
+**Hint:** IDs, metadata, embeddings, or combinable datasets can still identify individuals.
 
-## 36. Checklist sử dụng trực tiếp khi kiểm tra cấu hình vùng
+## 36. Practical Checklist for Deployment Region Auditing
 
-### A. Phạm vi và điều kiện
+### A. Scope and Conditions
 
-- [ ] Đã xác định dịch vụ, môi trường, account/project, tenant và owner.
-- [ ] Có data map theo nhóm dữ liệu, mục đích và chủ thể.
-- [ ] Có phân tích nơi lưu, nơi xử lý, remote access và các bên nhận.
-- [ ] Đã xác định luật/hợp đồng/điều kiện liên quan theo đúng hoạt động.
-- [ ] Không đồng nhất chọn vùng với quyền xử lý hoặc chuyển dữ liệu.
-- [ ] Phân biệt desired, approved, configured, observed và verified.
-- [ ] Có quyết định vùng với scope, phiên bản, người có thẩm quyền và hiệu lực.
-- [ ] Dữ liệu trẻ em, nhân viên, nhạy cảm và người thứ ba được xem khi liên quan.
-- [ ] Đã xem yêu cầu PIA/DPIA/đánh giá tác động nếu điều kiện/rủi ro yêu cầu.
-- [ ] Không coi một quốc gia/region luôn hợp lệ hoặc luôn bị cấm khi chưa đánh giá.
+- [ ] Identified services, environments, accounts/projects, tenants, and owners.
+- [ ] Built data maps by data class, purpose, and data subjects.
+- [ ] Analyzed storage, processing, remote access, and recipients.
+- [ ] Identified laws, contracts, and conditions specific to each activity.
+- [ ] Never equated region selection with permission to process or transfer.
+- [ ] Separated desired, approved, configured, observed, and verified states.
+- [ ] Recorded scoped, versioned region decisions with approvers and validity dates.
+- [ ] Included children's, employee, sensitive, and third-party data where relevant.
+- [ ] Evaluated PIA/DPIA duties where conditions or risks demand.
+- [ ] Never assumed any country/region is universally valid or prohibited without assessment.
 
-### B. Cloud, hạ tầng và bản sao
+### B. Cloud, Infrastructure, and Copies
 
-- [ ] Đã kiểm tra default region và override của từng module cần thiết.
-- [ ] Có inventory resource thật ở mọi account/environment liên quan.
-- [ ] Có đánh giá các dịch vụ global/multi-region nếu xử lý dữ liệu cá nhân.
-- [ ] Đã kiểm tra primary database và read replicas.
-- [ ] Đã kiểm tra object storage, file versioning và replication.
-- [ ] Đã kiểm tra cache, search, vector index và snapshots.
-- [ ] Đã kiểm tra queue, dead-letter, streaming/CDC và ETL staging.
-- [ ] Đã kiểm tra backup region, retention và restore location.
-- [ ] Đã kiểm tra DR target và automatic/manual failover path.
-- [ ] Đã kiểm tra KMS/secret/key replication và quyền decrypt.
-- [ ] Đã kiểm tra CDN/edge, file processor, thumbnail, virus scan.
-- [ ] Có cơ chế phát hiện resource không nằm trong IaC.
+- [ ] Checked default regions and per-module overrides.
+- [ ] Inventoried live resources across all accounts and environments.
+- [ ] Assessed global/multi-region services touching personal data.
+- [ ] Audited primary databases and read replicas.
+- [ ] Audited object storage, file versioning, and replication.
+- [ ] Audited caches, search, vector indices, and snapshots.
+- [ ] Audited queues, dead-letter queues, streaming/CDC, and ETL staging.
+- [ ] Audited backup regions, retention, and restore locations.
+- [ ] Audited DR targets and automatic/manual failover paths.
+- [ ] Audited KMS/secret/key replication and decrypt rights.
+- [ ] Audited CDNs/edges, file processors, thumbnails, and malware scans.
+- [ ] Implemented detection for resources unmanaged by IaC.
 
-### C. Vendor, mạng và quyền truy cập
+### C. Vendors, Networks, and Access Rights
 
-- [ ] Endpoint/egress được đối chiếu với bên nhận và data contract.
-- [ ] Không kết luận nơi xử lý chỉ từ IP hoặc tên domain.
-- [ ] Đã xem vendor service, gói, model/SDK và version thật.
-- [ ] Có thông tin subprocessor, log, support, nơi lưu và nơi xử lý.
-- [ ] Đã kiểm tra log/APM/SIEM/alert không gửi dữ liệu thừa ngoài scope.
-- [ ] Đã kiểm tra remote support access và session recording khi liên quan.
-- [ ] Có IAM/PAM/JIT/hạn quyền và kiểm chứng revocation khi phù hợp.
-- [ ] Đã xem AI prompt, retrieval, embedding, output và model provider.
-- [ ] Có cách dừng endpoint không được duyệt mà không mở wildcard để thay thế.
-- [ ] Thay vendor/region/subprocessor tạo trigger review theo nghĩa vụ.
+- [ ] Cross-checked endpoints/egress against recipients and data contracts.
+- [ ] Refrained from concluding processing locations solely from IPs or domains.
+- [ ] Verified vendor services, tiers, models/SDKs, and live versions.
+- [ ] Collected subprocessor, log, support, storage, and processing details.
+- [ ] Confirmed logs/APM/SIEM/alerts drop excess out-of-scope data.
+- [ ] Audited remote support access and session recordings where applicable.
+- [ ] Enforced IAM/PAM/JIT/scoped access and tested revocation.
+- [ ] Audited AI prompts, retrieval, embeddings, outputs, and model providers.
+- [ ] Provided ways to block unapproved endpoints without wildcard bypasses.
+- [ ] Tied vendor/region/subprocessor changes to review triggers.
 
-### D. Kiểm chứng và sự cố
+### D. Verification and Incidents
 
-- [ ] IaC và resource policy được kiểm tra trước deploy.
-- [ ] Runtime inventory và network trace được đối chiếu sau deploy.
-- [ ] Dùng dữ liệu giả khi có thể để kiểm thử các nhánh.
-- [ ] Có negative tests cho replica, backup, AI, log và CDN sai vùng.
-- [ ] Có diễn tập failover/restore với data location được xác minh.
-- [ ] Có test job retry/replay và policy hết hiệu lực.
-- [ ] Có phát hiện drift từ console, SDK/vendor ngoài Git.
-- [ ] Finding có source, bằng chứng, owner, độ rủi ro và điều kiện chặn.
-- [ ] Không đóng finding chỉ bằng việc merge code khi bản sao ngoài scope còn.
-- [ ] Sai lệch được xử lý trung thực theo quy trình sự cố/nghĩa vụ khi cần.
-- [ ] Audit ghi metadata tối thiểu, không chép payload cá nhân thừa.
+- [ ] Checked IaC and resource policies pre-deploy.
+- [ ] Reconciled runtime inventories and network traces post-deploy.
+- [ ] Used synthetic data where feasible to test branches.
+- [ ] Added negative tests for out-of-region replicas, backups, AI, logs, and CDNs.
+- [ ] Tested failover/restore drills verifying data locations.
+- [ ] Tested job retries/replays and expired policies.
+- [ ] Detected drift from console edits, SDKs, or vendors outside Git.
+- [ ] Logged findings with sources, evidence, owners, risk, and blockers.
+- [ ] Kept findings open past code merges until out-of-scope copies are resolved.
+- [ ] Handled discrepancies honestly under incident/obligation procedures.
+- [ ] Logged minimal audit metadata without copying excess personal payloads.
 
-### E. Vòng đời và tái đánh giá
+### E. Lifecycle and Re-Evaluation
 
-- [ ] Có bản đồ nơi dữ liệu tồn tại khi người học thực hiện quyền.
-- [ ] Có cơ chế xử lý replica, backup, cache, index, queue, vendor theo điều kiện.
-- [ ] Không coi xóa nguồn là xóa tự động mọi bản sao.
-- [ ] Có quy tắc retention riêng cho data, log, evidence và ngoại lệ giữ hợp lệ.
-- [ ] Đã xác định luồng/người nhận phải dừng khi mục đích hoặc hợp đồng kết thúc.
-- [ ] Restore không làm sống lại quyền hoặc transfer policy cũ.
-- [ ] Có kỳ review và trigger khi thêm data class, mục đích, region, vendor, AI.
-- [ ] Đã phân công trách nhiệm giữa data owner, infra, privacy/legal, security và QA.
-- [ ] Báo cáo kết luận nêu rõ **scope đã xác minh và giới hạn bằng chứng**.
-- [ ] Còn điều kiện chưa rõ thì ghi pending/review, không tự đánh dấu approved.
+- [ ] Mapped where data lives when learners exercise rights.
+- [ ] Established scoped handling for replicas, backups, caches, indices, queues, and vendors.
+- [ ] Avoided equating source deletion with automatic purge of all copies.
+- [ ] Defined separate retention rules for data, logs, evidence, and lawful exceptions.
+- [ ] Identified flows/recipients to halt when purposes or contracts end.
+- [ ] Verified restores never revive stale rights or transfer flags.
+- [ ] Scheduled periodic reviews and triggers for new data classes, purposes, regions, vendors, or AI.
+- [ ] Assigned clear ownership across data owners, infra, privacy/legal, security, and QA.
+- [ ] Stated **verified scope and evidence limitations** explicitly in reports.
+- [ ] Marked unclear items pending/review rather than approved.
 
-Checklist là công cụ quản trị và kiểm thử, **không phải giấy chứng nhận tuân thủ pháp luật**. Việc kiểm tra vùng triển khai phải được thực hiện cùng với đánh giá hoạt động xử lý và luồng chia sẻ thực tế.
+This checklist is a governance and testing aid, **not a legal compliance certificate**. Deployment region checks must accompany assessments of live processing activities and sharing flows.
 
-## 37. Mẫu kết luận sau một đợt rà soát
+## 37. Post-Audit Conclusion Template
 
-Một kết luận hữu ích không chỉ viết “Pass: Đúng region”, mà phải nêu rõ phạm vi và phần còn thiếu.
+A useful conclusion never states merely "Pass: Correct region"; it explicitly records covered scope and missing items.
 
 ~~~text
-KẾT QUẢ ĐÁNH GIÁ VÙNG — MẪU HỌC TẬP
+REGION AUDIT SUMMARY — LEARNING EXAMPLE
 
-Dịch vụ: Nền tảng học tập (mô phỏng)
-Môi trường: Synthetic test / dữ liệu giả
-Data classes: hồ sơ và tiến độ học được mô phỏng
-Mục đích: course delivery demo
-Phiên bản hồ sơ: REGION-APPROVAL-DEMO-V1
+Service: Learning platform (simulated)
+Environment: Synthetic test / synthetic data
+Data classes: simulated learner profiles and progress
+Purpose: course delivery demo
+Dossier version: REGION-APPROVAL-DEMO-V1
 
-Đã kiểm tra:
-- Primary DB và app compute theo inventory được cung cấp.
-- Một đường upload và một đường queue với dữ liệu giả.
-- Log exporter của bản build test.
+Verified:
+- Primary DB and app compute per supplied inventory.
+- One upload path and one queue path using synthetic data.
+- Test-build log exporter.
 
-Chưa xác minh:
-- Backup/restore region thực tế của production.
-- CDN edge cache đối với file người học.
-- Vendor AI và các nơi xử lý phụ.
-- Remote support access theo vùng/điều kiện.
-- Nghĩa vụ pháp lý cho chuyển giao production.
+Unverified:
+- Live production backup/restore regions.
+- CDN edge caching behavior for learner files.
+- AI vendor and downstream processing locations.
+- Remote support access locations and conditions.
+- Legal obligations for production transfers.
 
-Phát hiện cần xử lý:
+Open findings:
 - REGION-FINDING-DEMO-01: backup destination pending.
 - REGION-FINDING-DEMO-02: vendor processing location pending.
 
-Kết luận:
-Không đủ bằng chứng để xác nhận toàn bộ production dataflow
-nằm trong phạm vi vùng đã phê duyệt. Không bật các luồng
-chưa được đánh giá; giao owner xác minh và review trước quyết định.
+Conclusion:
+Insufficient evidence to confirm all production dataflows remain within
+approved region scopes. Do not enable unassessed flows; assign owners
+to verify and review prior to release decisions.
 
-Trạng thái: NOT_APPROVED_FOR_UNREVIEWED_PERSONAL_DATA_FLOW
+Status: NOT_APPROVED_FOR_UNREVIEWED_PERSONAL_DATA_FLOW
 ~~~
 
-### 37.1. “Chưa đủ bằng chứng” là một kết luận có giá trị
+### 37.1. "Insufficient Evidence" Is a Valuable Conclusion
 
-Không cần biến mọi báo cáo thành pass/fail tuyệt đối. Trong hệ thống phức tạp, quan trọng là **trình bày trung thực những gì đã thấy, điều chưa biết, phạm vi rủi ro và quyết định được phép**.
+Not every report must force a binary pass/fail. In complex systems, it is vital to **report honestly what was observed, what remains unknown, risk boundaries, and authorized decisions**.
 
-### 37.2. Khi một phần hệ thống đạt
+### 37.2. When One Slice Passes
 
-Có thể **xác nhận riêng một đường** (ví dụ primary DB và API) mà vẫn để những đường khác ở trạng thái pending. Không nên mở rộng kết luận một phần thành xác nhận tổng thể.
+You may **confirm one verified path** (e.g., primary DB and API) while keeping other paths pending. Never extrapolate a partial check into system-wide certification.
 
-## 38. Kết luận
+## 38. Conclusion
 
-**Kiểm tra cấu hình vùng triển khai** không phải thao tác nhìn một tham số `region`, mà là quá trình **đối chiếu thiết kế đã đánh giá với tài nguyên, luồng xử lý, bản sao, bên nhận và quyền truy cập thật**. Một kiến trúc gồm database, queue, log, backup, CDN, AI, support và DR có thể đặt nhiều loại dữ liệu ở nhiều nơi ngay cả khi ứng dụng chính dùng một region.
+**Deployment region configuration checking** is not reading a single `region` parameter; it is **reconciling assessed designs against real resources, processing flows, copies, recipients, and access rights**. Architectures combining databases, queues, logs, backups, CDNs, AI, support, and DR can scatter data across locations even when the core app targets one region.
 
-Một chương trình kiểm soát đáng tin cậy cần **bản đồ dữ liệu, phạm vi được phê duyệt theo mục đích, kiểm kê resource và endpoint, IaC guardrail, test runtime, phát hiện drift, cơ chế chặn/khắc phục, quản trị vendor và tái đánh giá khi thay đổi**. Vùng triển khai phải được xem cùng với **căn cứ xử lý, thông báo minh bạch, quyền chủ thể, giới hạn mục đích, tối thiểu hóa, lưu giữ/xóa và đánh giá tác động** theo luật/hợp đồng áp dụng.
+A trustworthy program combines **data maps, purpose-scoped approvals, resource and endpoint inventories, IaC guardrails, runtime tests, drift detection, blocking/remediation mechanisms, vendor governance, and change-triggered reviews**. Regions must always be evaluated alongside **processing grounds, transparent notices, subject rights, purpose limitation, minimization, retention/deletion, and impact assessments** under applicable law and contracts.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, câu hỏi quan trọng không phải **“Chúng ta đã chọn region nào?”**, mà là **“Dữ liệu của ai đang được lưu, xử lý, sao chép và tiếp cận tại những nơi nào; điều kiện nào cho phép từng luồng; bằng chứng nào xác minh thực tế; và hệ thống sẽ dừng, khắc phục, thông báo hoặc tái đánh giá thế nào khi vùng hoặc bên nhận thay đổi?”**
+Within **SECURITY_DATA_PROTECTION_PRIVACY**, the critical question is not **"Which region did we pick?"**, but **"Whose data is stored, processed, replicated, and accessed where; what conditions authorize each flow; what evidence proves live behavior; and how will the system halt, remediate, notify, or re-evaluate when regions or recipients change?"**

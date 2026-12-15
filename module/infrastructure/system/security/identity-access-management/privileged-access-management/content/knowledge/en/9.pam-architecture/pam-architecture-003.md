@@ -1,293 +1,293 @@
 # Session proxy
 
-Trong kiến trúc Privileged Access Management (PAM), **session proxy** là thành phần trung gian thiết lập và chuyển tiếp phiên truy cập đặc quyền giữa người sử dụng và tài nguyên đích. Thành phần này tạo một điểm thực thi chính sách trên đường đi của phiên, đồng thời cung cấp dữ liệu để giám sát và điều tra hoạt động quản trị.
+In Privileged Access Management (PAM) architecture, a **session proxy** is an intermediary component that establishes and forwards privileged access sessions between a user and a target resource. This component creates a policy enforcement point along the session path while providing data to monitor and investigate administrative activity.
 
-Bài học thuộc chương **Kiến trúc PAM**, trong phạm vi kiểm soát tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Trọng tâm là thiết kế session proxy phối hợp với kiểm kê tài nguyên, least privilege, cấp quyền đúng lúc (JIT), giới hạn khả năng thao tác (JEA), vault, luân chuyển credential và lưu bằng chứng kiểm toán. Với tác vụ tự động của dịch vụ, cần phân biệt phiên quản trị đi qua proxy với luồng ứng dụng lấy secret hoặc dùng danh tính workload; không phải mọi kết nối của dịch vụ đều cần biến thành phiên tương tác qua session proxy.
+This lesson belongs to the **PAM Architecture** chapter, within the scope of controlling administrative accounts, service accounts, and sensitive infrastructure. The focus is on designing a session proxy integrated with resource inventory, least privilege, Just-in-Time (JIT) access, Just Enough Administration (JEA), vaults, credential rotation, and audit evidence retention. For automated service tasks, distinguish administrative sessions routed through a proxy from application flows that retrieve secrets or use workload identities; not every service connection needs to become an interactive session through a session proxy.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của session proxy và mối quan hệ với vault, bộ máy chính sách và hệ thống ghi phiên.
-- Mô tả luồng mở, giám sát và kết thúc một phiên quản trị SSH hoặc RDP.
-- Nhận diện đường truy cập bỏ qua proxy, giới hạn của việc ghi phiên và rủi ro từ chính proxy.
-- Đề xuất chính sách vận hành, tính sẵn sàng và bằng chứng cho một kịch bản truy cập production.
+- Explain the role of a session proxy and its relationship to the vault, policy engine, and session recording system.
+- Describe the flow of opening, monitoring, and terminating an administrative SSH or RDP session.
+- Identify proxy-bypass access paths, limitations of session recording, and risks originating from the proxy itself.
+- Propose operational policies, availability designs, and evidence requirements for a production access scenario.
 
-## 1. Session proxy giải quyết vấn đề gì?
+## 1. What problem does a session proxy solve?
 
-Giả sử quản trị viên cần sửa cấu hình trên máy chủ production. Nếu họ nhận mật khẩu quản trị rồi kết nối trực tiếp, tổ chức phải giải quyết nhiều vấn đề riêng lẻ: ai thực sự sử dụng tài khoản, quyền được cấp trong bao lâu, phiên đã làm gì, có thể dừng phiên ngay không, và mật khẩu có tiếp tục được dùng sau ca bảo trì không.
+Suppose an administrator needs to modify configuration on a production server. If they receive an administrative password and connect directly, the organization must solve several problems separately: who actually used the account, how long access was granted, what the session did, whether the session can be terminated immediately, and whether the password remains usable after the maintenance window.
 
-Session proxy đưa kết nối qua một thành phần do PAM quản lý:
+A session proxy routes connections through a PAM-managed component:
 
 ```text
-Người quản trị → Session proxy → Tài nguyên đích
-                       ↑
-            Chính sách, credential, ghi phiên
+Administrator → Session proxy → Target resource
+                      ↑
+        Policy, credentials, session recording
 ```
 
-Mô hình này có thể giúp:
+This model can help:
 
-- Ràng buộc một phiên với danh tính cá nhân, tài nguyên, lý do và thời hạn được duyệt.
-- Sử dụng credential đích mà không cần hiển thị credential đó cho người truy cập, nếu giao thức và cách tích hợp hỗ trợ.
-- Hạn chế giao thức hoặc kênh phụ được phép sử dụng.
-- Giám sát, ghi nhận hoạt động và ngắt kết nối được proxy quản lý khi có vi phạm.
-- Liên kết phiên với bằng chứng để phục vụ kiểm toán và ứng phó sự cố.
+- Bind a session to an individual identity, resource, justification, and approved duration.
+- Use target credentials without displaying them to the user, when supported by the protocol and integration method.
+- Restrict which protocols or sub-channels are permitted.
+- Monitor, record activity, and terminate proxy-managed connections upon violations.
+- Correlate sessions with evidence for auditing and incident response.
 
-Các lợi ích này cần được thiết kế và cấu hình. Chỉ đặt một máy trung gian vào mạng chưa tạo ra đầy đủ những kiểm soát trên. Session proxy cũng không tự giảm quyền của tài khoản ở đích: nếu tài khoản đích vẫn là `root` hoặc có quyền quản trị toàn hệ thống, phạm vi tác động của phiên vẫn rất lớn.
+These benefits must be deliberately designed and configured. Simply placing an intermediary host on the network does not produce all of those controls. Nor does a session proxy automatically reduce the target account's privileges: if the target account is still `root` or holds full system-wide administrative rights, the session's potential impact remains vast.
 
-## 2. Phân biệt với các thành phần gần nhau
+## 2. Distinguishing from adjacent components
 
-| Thành phần | Vai trò chính | Quan hệ với session proxy |
+| Component | Primary role | Relationship to session proxy |
 |---|---|---|
-| Identity provider (IdP) | Xác thực danh tính, cung cấp ngữ cảnh như MFA hoặc nhóm người dùng | Cung cấp đầu vào xác thực; không tự chứng minh rằng một thao tác quản trị cụ thể được phép |
-| Bộ máy chính sách PAM | Đánh giá ai được truy cập tài nguyên nào, theo điều kiện và thời hạn nào | Quyết định cho phép; proxy thực thi các quyết định liên quan đến kết nối và phiên |
-| Vault | Bảo vệ secret, kiểm soát việc lấy và luân chuyển credential | Có thể cung cấp credential cho proxy; không tự chuyển tiếp hoặc ghi mọi phiên |
-| Session proxy | Trung gian giao thức và thực thi kiểm soát trên đường phiên | Kết nối người sử dụng với tài nguyên đích, phát sinh dữ liệu phiên |
-| Bastion hoặc jump host | Tạo điểm đi vào mạng quản trị | Có thể chỉ là máy để đăng nhập rồi tiếp tục SSH/RDP; mức kiểm soát phụ thuộc triển khai |
-| VPN | Cung cấp đường truyền vào mạng theo chính sách mạng | Có thể là lớp truy cập ban đầu; không thay thế chính sách cho từng tài khoản và phiên đặc quyền |
-| Bộ ghi phiên và kho bằng chứng | Thu thập, lưu và bảo vệ dữ liệu hoạt động | Có thể nằm cùng hoặc tách khỏi proxy; cần kiểm soát truy cập và tính toàn vẹn riêng |
-| Agent trên máy đích | Thực thi kiểm soát hoặc thu thập sự kiện tại tài nguyên | Bổ sung khả năng quan sát những gì diễn ra bên trong hệ điều hành |
+| Identity provider (IdP) | Authenticates identities, supplies context such as MFA or user groups | Provides authentication input; does not prove a specific administrative action is permitted |
+| PAM policy engine | Evaluates who may access which resource under what conditions and duration | Makes authorization decisions; the proxy enforces decisions related to connections and sessions |
+| Vault | Protects secrets, controls retrieval and credential rotation | Can supply credentials to the proxy; does not itself forward or record sessions |
+| Session proxy | Mediates protocols and enforces controls along the session path | Connects users to target resources and emits session data |
+| Bastion or jump host | Provides an entry point into an administrative network | May just be a host to log into and then SSH/RDP onward; control depth depends on implementation |
+| VPN | Provides network transport according to network policy | Can serve as an initial access layer; does not replace per-account and privileged-session policies |
+| Session recorder and evidence store | Collects, stores, and protects activity data | May be co-located with or separate from the proxy; requires dedicated access controls and integrity protection |
+| Agent on target host | Enforces controls or collects events at the resource | Supplements visibility into what happens inside the operating system |
 
-Một sản phẩm có thể gộp nhiều vai trò vào một dịch vụ. Khi thiết kế kiến trúc, vẫn cần xác định rõ nơi xác thực, nơi quyết định quyền, nơi xử lý credential và nơi lưu bằng chứng.
+A product may combine several roles into one service. When designing the architecture, still explicitly identify where authentication happens, where authorization decisions are made, where credentials are handled, and where evidence is stored.
 
-Một jump host chỉ cung cấp shell cho người dùng cũng có thể trở thành nơi họ mở các kết nối tùy ý. Muốn sử dụng như một thành phần kiểm soát PAM, cần bổ sung chính sách, quản lý credential, theo dõi và giới hạn đường ra phù hợp.
+A jump host that merely gives users a shell can also become a place from which they open arbitrary connections. To use it as a PAM control component, add appropriate policies, credential management, monitoring, and egress restrictions.
 
-## 3. Ranh giới tin cậy trong kiến trúc
+## 3. Trust boundaries in the architecture
 
-Có thể chia kiến trúc thành ba luồng có yêu cầu bảo vệ khác nhau:
+The architecture can be divided into three flows with different protection requirements:
 
-1. **Luồng điều khiển:** xác thực, phê duyệt, đánh giá chính sách, cấp quyền và thu hồi quyền.
-2. **Luồng dữ liệu phiên:** lưu lượng SSH, RDP hoặc giao thức được proxy hỗ trợ giữa client, proxy và máy đích.
-3. **Luồng bằng chứng:** sự kiện, bản ghi phiên, metadata và thông tin kiểm chứng được chuyển vào kho lưu trữ.
+1. **Control flow:** authentication, approval, policy evaluation, authorization grant, and privilege revocation.
+2. **Session data flow:** SSH, RDP, or proxy-supported protocol traffic between client, proxy, and target host.
+3. **Evidence flow:** events, session recordings, metadata, and verification data sent to storage.
 
 ```mermaid
 flowchart LR
-    U[Người quản trị] -->|Xác thực và yêu cầu| C[Điều khiển PAM]
-    I[IdP và MFA] --> C
-    C -->|Quyền phiên có thời hạn| P[Session proxy]
-    U -->|Kết nối phiên được duyệt| P
-    V[Vault hoặc dịch vụ cấp credential] -->|Credential được phép sử dụng| P
-    P -->|SSH hoặc RDP| T[Tài nguyên đích]
-    P -->|Sự kiện và bản ghi| E[Kho bằng chứng]
-    T -->|Audit tại đích| A[Hệ thống thu thập log]
-    C -->|Quyết định chính sách| A
-    A --> S[Giám sát và điều tra]
+    U[Administrator] -->|Auth and request| C[PAM control]
+    I[IdP and MFA] --> C
+    C -->|Time-bound session grant| P[Session proxy]
+    U -->|Approved session connect| P
+    V[Vault or credential issuer] -->|Authorized credential| P
+    P -->|SSH or RDP| T[Target resource]
+    P -->|Events and recordings| E[Evidence store]
+    T -->|Target audit| A[Log collection system]
+    C -->|Policy decisions| A
+    A --> S[Monitoring and investigation]
     E --> S
 ```
 
-Sơ đồ mô tả các vai trò logic, không bắt buộc mỗi vai trò phải là một máy chủ riêng.
+The diagram illustrates logical roles; each role does not have to be a separate server.
 
-### 3.1 Hai chặng kết nối và khả năng quan sát
+### 3.1 Two connection legs and visibility
 
-Một proxy có khả năng kiểm tra nội dung thường kết thúc kết nối từ client rồi tạo kết nối riêng tới đích. Khi đó tồn tại hai chặng bảo mật:
+A proxy capable of inspecting content typically terminates the client connection and initiates a separate connection to the target. This creates two security legs:
 
-- Client đến proxy: client phải xác minh danh tính dịch vụ proxy.
-- Proxy đến đích: proxy phải xác minh đúng máy chủ và dùng credential được phép cho tài nguyên đó.
+- Client to proxy: the client must verify the proxy service's identity.
+- Proxy to target: the proxy must verify the exact target host and use the credential authorized for that resource.
 
-Với SSH, việc xác minh host key hoặc chứng thư máy đích giúp giảm rủi ro kết nối tới máy giả mạo. Với RDP, cần xác minh danh tính máy chủ và cấu hình bảo mật phù hợp với cơ chế xác thực được triển khai. Không nên mặc định bỏ kiểm tra danh tính đích chỉ vì kết nối phát sinh trong mạng nội bộ.
+For SSH, verifying target host keys or certificates reduces the risk of connecting to an impostor machine. For RDP, verify machine identity and configure security settings appropriate to the deployed authentication mechanism. Do not skip target identity verification by default merely because the connection originates inside an internal network.
 
-Nếu proxy chỉ chuyển tiếp một luồng mã hóa xuyên suốt mà không kết thúc hoặc giải mã giao thức, khả năng quan sát nội dung bị giới hạn. Thiết kế cần nêu rõ proxy nhìn thấy metadata kết nối, nội dung terminal, hình ảnh màn hình hay các sự kiện ở mức ứng dụng. Không thể đồng thời giả định proxy hoàn toàn không thấy nội dung và vẫn ghi được toàn bộ thao tác từ chính luồng đó.
+If the proxy merely forwards an end-to-end encrypted stream without terminating or decrypting the protocol, content visibility is limited. Designs must state clearly whether the proxy sees connection metadata, terminal content, screen images, or application-level events. You cannot simultaneously assume the proxy sees zero content and still expect it to record every action inside that exact stream.
 
-### 3.2 Proxy trở thành tài sản có độ nhạy cảm cao
+### 3.2 The proxy becomes a high-sensitivity asset
 
-Tùy kiến trúc, proxy có thể xử lý credential, dữ liệu màn hình, lệnh quản trị hoặc kết nối tới nhiều vùng production. Nếu bị chiếm quyền, proxy có thể trở thành điểm xuất phát của tấn công vào nhiều tài nguyên.
+Depending on architecture, the proxy may handle credentials, screen data, administrative commands, or connections into many production zones. If compromised, the proxy can become a launchpad for attacking numerous resources.
 
-Các biện pháp cần có gồm hardening, cập nhật, danh tính dịch vụ riêng, giảm quyền lấy secret, kiểm soát đường mạng, bảo vệ khóa và giám sát thay đổi cấu hình. Quyền quản trị proxy, quyền quản lý vault và quyền xem bằng chứng nên được phân tách theo trách nhiệm.
+Required safeguards include hardening, patching, a dedicated service identity, least-privilege secret retrieval, network path controls, key protection, and configuration-change monitoring. Proxy administration permissions, vault management permissions, and evidence viewing permissions should be separated by responsibility.
 
-## 4. Vòng đời một phiên được kiểm soát
+## 4. Lifecycle of a controlled session
 
-Một luồng tham chiếu có thể diễn ra như sau:
+A reference flow can proceed as follows:
 
-1. **Xác định tài nguyên:** người dùng chọn máy đích từ danh mục đã kiểm kê. Mỗi tài nguyên có chủ sở hữu, môi trường, mức nhạy cảm và tập giao thức được hỗ trợ.
-2. **Xác thực danh tính:** PAM xác thực người dùng qua IdP và áp dụng MFA theo chính sách. Ngữ cảnh thiết bị hoặc vị trí chỉ được dùng nếu hệ thống thực sự thu thập và kiểm chứng các thuộc tính đó.
-3. **Yêu cầu truy cập:** yêu cầu chỉ rõ tài nguyên, vai trò đích, mục đích, mã thay đổi hoặc sự cố và khoảng thời gian cần dùng.
-4. **Đánh giá và phê duyệt:** chính sách kiểm tra quyền, phạm vi, thời gian và yêu cầu phê duyệt. Nếu điều kiện không đủ, phiên không được tạo.
-5. **Tạo quyền mở phiên:** hệ thống cấp một quyền hoặc token có thời hạn, ràng buộc với người dùng và tài nguyên. Proxy kiểm tra hiệu lực trước khi kết nối; cần có cơ chế hạn chế phát lại hoặc mở phiên ngoài phạm vi được duyệt.
-6. **Chuẩn bị credential:** proxy nhận credential từ vault, sử dụng chứng thư ngắn hạn hoặc nhận credential tạm thời theo khả năng tích hợp. Credential chỉ có quyền cần thiết tại đích.
-7. **Thiết lập kết nối:** proxy xác minh máy đích, đăng nhập bằng danh tính được cấp và áp dụng chính sách cho các kênh của giao thức. Sự kiện bắt đầu phiên được ghi với một mã phiên duy nhất.
-8. **Vận hành và giám sát:** hoạt động đi qua proxy, được ghi theo chính sách. Các sự kiện bất thường có thể dẫn đến cảnh báo, kiểm tra lại hoặc ngắt phiên.
-9. **Kết thúc phiên:** người dùng thoát, hết thời hạn hoặc phiên bị dừng. Proxy đóng các kết nối liên quan và ghi lý do kết thúc.
-10. **Thu hồi và đối soát:** quyền tạm thời được thu hồi, credential được hủy hoặc luân chuyển khi phù hợp. Bản ghi và sự kiện tại đích được đối chiếu để xác định phiên có hoàn tất việc thu hồi hay còn hành động cần xử lý.
+1. **Resource identification:** the user selects a target machine from an inventoried catalog. Each resource has an owner, environment, sensitivity level, and supported protocol set.
+2. **Identity authentication:** PAM authenticates the user via the IdP and applies MFA per policy. Device or location context should only be used if the system actually collects and verifies those attributes.
+3. **Access request:** the request specifies resource, target role, purpose, change or incident ID, and requested duration.
+4. **Evaluation and approval:** policy checks permissions, scope, time, and approval requirements. If conditions are insufficient, no session is created.
+5. **Session grant creation:** the system issues a time-bound authorization or token bound to the user and resource. The proxy checks validity before connecting; mechanisms must limit replay or opening sessions outside approved scope.
+6. **Credential preparation:** the proxy receives credentials from the vault, uses a short-lived certificate, or obtains a temporary credential depending on integration capabilities. The credential holds only needed target permissions.
+7. **Connection establishment:** the proxy verifies the target machine, logs in with the provisioned identity, and enforces policies on protocol channels. A session-start event is logged with a unique session ID.
+8. **Operation and monitoring:** activity traverses the proxy and is recorded per policy. Anomalous events can trigger alerts, re-checks, or session termination.
+9. **Session termination:** the user disconnects, duration expires, or the session is terminated. The proxy closes related connections and logs the termination reason.
+10. **Revocation and reconciliation:** temporary permissions are revoked, and credentials are destroyed or rotated where appropriate. Recordings and target events are reconciled to verify whether revocation completed or follow-up actions remain.
 
-Phải phân biệt các thời hạn sau:
+Distinguish these time bounds:
 
-| Thời hạn | Ý nghĩa |
+| Time bound | Meaning |
 |---|---|
-| Thời gian chờ dùng quyền mở phiên | Người dùng được phép bắt đầu kết nối trong bao lâu |
-| Thời hạn phê duyệt truy cập | Khoảng thời gian hoạt động được cho phép |
-| Thời lượng tối đa của phiên | Giới hạn tổng thời gian của một phiên đã mở |
-| Timeout không hoạt động | Khoảng im lặng trước khi phiên bị đóng, theo cách đo của giao thức |
-| Thời hạn credential hoặc chứng thư | Khi nào credential không còn được chấp nhận cho xác thực mới |
+| Session grant activation window | How long the user is allowed to initiate the connection |
+| Access approval window | The time window during which activity is permitted |
+| Maximum session duration | Limit on total elapsed time of an opened session |
+| Inactivity timeout | Idle duration before the session is closed, as measured by the protocol |
+| Credential or certificate lifetime | When the credential is no longer accepted for new authentication |
 
-Hết hạn credential hoặc token mở phiên không có nghĩa kết nối đã xác thực sẽ tự đóng. Ví dụ, việc một chứng thư SSH hết hạn sau khi đăng nhập không tự động ngắt phiên SSH đang chạy. Muốn giới hạn phiên đang hoạt động, cần cơ chế thực thi riêng ở proxy hoặc tại đích.
+Expiration of a credential or session-launch token does not mean an already-authenticated connection automatically closes. For instance, an SSH certificate expiring after login does not automatically disconnect an active SSH session. To bound active sessions, dedicated enforcement is needed on the proxy or target.
 
-## 5. Kiểm soát SSH qua session proxy
+## 5. Controlling SSH through a session proxy
 
-SSH bao gồm nhiều kiểu kênh và tác vụ. Chỉ kiểm tra đăng nhập thành công chưa đủ để xác định toàn bộ phạm vi truy cập.
+SSH encompasses multiple channel types and tasks. Checking login success alone is insufficient to define the entire access scope.
 
-| Khả năng SSH | Rủi ro hoặc giới hạn cần xét | Kiểm soát tham chiếu |
+| SSH capability | Risk or limitation to consider | Reference control |
 |---|---|---|
-| Shell tương tác | Người dùng thực hiện nhiều thao tác trong một shell, có thể nâng quyền nếu đích cho phép | Quyền hệ điều hành tối thiểu, `sudo` có phạm vi, audit tại đích |
-| Chạy lệnh không tương tác | Có thể không tạo terminal giống phiên tương tác | Kiểm tra hỗ trợ ghi nhận kênh thực thi và metadata của lệnh |
-| SCP hoặc SFTP | Dữ liệu có thể được đưa ra hoặc đưa vào hệ thống | Tách chính sách truyền tệp, ghi metadata và kiểm soát vị trí theo khả năng thực thi |
-| TCP forwarding | Có thể tạo đường hầm tới dịch vụ khác, vượt phạm vi tài nguyên được duyệt | Tắt mặc định khi không cần; chỉ mở trường hợp có mục đích và phạm vi cụ thể |
-| Agent forwarding | Cho phép máy từ xa yêu cầu agent thực hiện xác thực, làm tăng khả năng bị lạm dụng khi máy đó bị xâm nhập | Hạn chế hoặc vô hiệu hóa khi không cần; tránh mang quyền xác thực sang máy đích ngoài thiết kế |
-| X11 forwarding và kênh mở rộng | Tạo thêm bề mặt truyền dữ liệu và tương tác ngoài shell | Chỉ bật những kênh nằm trong chính sách đã xác định |
+| Interactive shell | Users run multiple actions in one shell and may escalate if target permits | Minimum OS privileges, scoped `sudo`, target auditing |
+| Non-interactive command execution | May not allocate a terminal like interactive sessions | Verify recording support for exec channels and command metadata |
+| SCP or SFTP | Data can be exfiltrated or uploaded to the system | Separate file-transfer policy, log metadata, and enforce location controls where possible |
+| TCP forwarding | Can tunnel to other services, exceeding approved resource scope | Disabled by default when unneeded; enable only with specific purpose and scope |
+| Agent forwarding | Allows remote hosts to request signatures from the user's agent, increasing abuse risk if that host is compromised | Restrict or disable when unneeded; avoid carrying auth capabilities to unintended targets |
+| X11 forwarding and extended channels | Creates extra data transfer and interaction surfaces outside the shell | Enable only channels defined in approved policy |
 
-Một session proxy không mặc nhiên hỗ trợ kiểm tra hoặc chặn tất cả các mục trên. Cần xác minh cả ở proxy và cấu hình SSH phía máy đích, đặc biệt khi có thể kết nối bằng client khác hoặc mở nhiều kênh trong cùng kết nối.
+A session proxy does not automatically support inspecting or blocking all items above. Verify both proxy capabilities and target-side SSH configuration, especially when alternative clients can connect or multiple channels can open within a single connection.
 
-### 5.1 Vì sao lọc chuỗi lệnh chưa phải JEA?
+### 5.1 Why command string filtering is not JEA
 
-Một danh sách cho phép dựa trên biểu thức chính quy có thể bị ảnh hưởng bởi shell expansion, script, alias, trình thông dịch, trình soạn thảo có chức năng mở shell hoặc lệnh gọi chương trình khác. Khi người dùng vẫn có shell với quyền rộng, việc chặn vài tên lệnh không tạo thành ranh giới phân quyền đáng tin cậy.
+An allowlist based on regular expressions can be bypassed or affected by shell expansion, scripts, aliases, interpreters, editors with shell-escape features, or commands invoking other programs. When a user still holds a shell with broad privileges, blocking a few command names does not form a reliable authorization boundary.
 
-Để giới hạn đúng khả năng thao tác, cần phối hợp quyền ở đích: vai trò hệ điều hành, `sudo` được thiết kế cẩn thận, endpoint quản trị giới hạn hoặc cơ chế chạy tác vụ có đầu vào được kiểm soát. JEA trong hệ sinh thái Windows còn có nghĩa cụ thể liên quan đến endpoint PowerShell giới hạn; một proxy RDP hoặc bộ lọc lệnh không tự tạo ra cơ chế đó.
+To properly constrain operational capability, combine target-side permissions: OS roles, carefully crafted `sudo` rules, constrained administrative endpoints, or task runners with controlled inputs. JEA in the Windows ecosystem also carries a specific meaning involving constrained PowerShell endpoints; an RDP proxy or command filter does not create that mechanism on its own.
 
-### 5.2 Nội dung terminal không phải toàn bộ hành vi của máy
+### 5.2 Terminal output is not the host's full behavior
 
-Bản ghi terminal giúp xem những gì đi qua kênh terminal, nhưng có thể không phản ánh đầy đủ truyền tệp, kết nối đường hầm hoặc các thay đổi được thực hiện bởi chương trình chạy nền. Nội dung hiển thị cũng không luôn khớp một đối một với tiến trình và syscall thực sự được thực thi.
+Terminal recordings show what passes through the terminal channel, yet they may miss file transfers, tunneled connections, or changes made by background programs. Displayed output also does not always map one-to-one with actual processes and syscalls executed.
 
-Vì vậy, điều tra phiên SSH thường cần kết hợp mã phiên PAM với log xác thực, sự kiện nâng quyền và audit ở máy đích. Phạm vi thu thập phải được mô tả rõ để người kiểm toán hiểu bằng chứng chứng minh được điều gì.
+Consequently, investigating SSH sessions typically requires combining the PAM session ID with authentication logs, privilege-escalation events, and target host auditing. Collection scope must be documented clearly so auditors understand what the evidence proves.
 
-## 6. Kiểm soát RDP qua session proxy
+## 6. Controlling RDP through a session proxy
 
-Với RDP, người quản trị tương tác với giao diện đồ họa. Proxy hoặc thành phần ghi phiên có thể ghi màn hình và các sự kiện liên quan tùy khả năng của giải pháp, nhưng việc ghi hình không tự diễn giải đầy đủ mọi thay đổi bên trong hệ điều hành.
+With RDP, administrators interact with a graphical interface. Depending on the solution, the proxy or recorder can capture the screen and related events, though video recording alone does not fully explain every change inside the operating system.
 
-Những điểm thiết kế quan trọng gồm:
+Key design considerations include:
 
-- **Danh tính đăng nhập:** xác định dùng tài khoản cá nhân, tài khoản tạm thời hay tài khoản được quản lý dùng chung; cần liên kết rõ người dùng PAM với tài khoản Windows thực tế.
-- **Quyền ở đích:** tài khoản thuộc nhóm nào, có thể nâng quyền theo cách nào, ứng dụng nào được chạy và quyền đó tồn tại bao lâu.
-- **Chuyển hướng thiết bị và dữ liệu:** clipboard, ổ đĩa, máy in và các kênh chuyển hướng khác phải được cho phép theo nhu cầu. Một bản ghi màn hình không bảo đảm phản ánh toàn bộ dữ liệu đi qua các kênh này.
-- **Phạm vi giao diện:** nếu chỉ cần một công cụ quản trị, có thể xem xét cơ chế cung cấp ứng dụng hoặc môi trường hạn chế phù hợp. Cung cấp một ứng dụng từ xa vẫn cần xem xét khả năng ứng dụng mở shell hoặc công cụ khác.
-- **Đăng xuất và ngắt kết nối:** đóng kết nối ở proxy có thể chỉ làm phiên Windows chuyển sang trạng thái disconnected. Cần kiểm tra chính sách logoff và cơ chế xử lý phiên còn tồn tại tại đích.
-- **Khởi động lại máy:** một lần reboot có thể kết thúc kết nối hiện tại; kết nối lại phải tuân thủ quyền truy cập còn hiệu lực và được ghi nhận đúng phiên hoặc phiên mới theo thiết kế.
+- **Login identity:** specify whether personal accounts, ephemeral accounts, or managed shared accounts are used; clearly link the PAM user to the actual Windows account.
+- **Target permissions:** which groups the account belongs to, how privilege elevation works, which applications can run, and how long permissions last.
+- **Device and data redirection:** clipboard, drives, printers, and other redirection channels must be permitted only per need. A screen recording does not guarantee visibility into all data transferred across these channels.
+- **Interface scope:** if only one administrative tool is needed, evaluate publishing a single application or restricted environment. Even a remotely published app requires checking whether the app can spawn a shell or other tools.
+- **Sign-out and disconnect:** closing the proxy connection may merely leave the Windows session in a disconnected state. Check logoff policies and mechanisms handling lingering target sessions.
+- **Machine reboot:** a reboot may terminate the current connection; reconnecting must respect still-valid access rights and be recorded under the proper or new session per design.
 
-Thông tin hiển thị trên màn hình có thể chứa secret hoặc dữ liệu nhạy cảm. Bản ghi RDP vì thế cần cơ chế phân quyền xem, ghi nhận lượt xem, thời hạn lưu và phương thức che hoặc giảm thu thập dữ liệu khi có thể thực hiện mà vẫn đáp ứng mục đích kiểm soát.
+On-screen information may contain secrets or sensitive data. RDP recordings therefore require viewing permissions, access logging, retention limits, and masking or data-minimization methods where feasible while still meeting control objectives.
 
-## 7. Chặn đường truy cập bỏ qua proxy
+## 7. Preventing proxy bypass paths
 
-Proxy chỉ kiểm soát các phiên thực sự đi qua nó. Nếu một máy quản trị vẫn có thể SSH trực tiếp vào production bằng credential khác, người dùng có thể bỏ qua điểm kiểm soát này.
+A proxy controls only the sessions that actually pass through it. If an administrative workstation can still SSH directly to production using another credential, users can bypass this checkpoint.
 
-### 7.1 Thiết kế mạng và quyền xác thực cùng nhau
+### 7.1 Design network and authentication controls together
 
-Ví dụ, một vùng Linux production có thể áp dụng:
+For example, a production Linux zone might apply:
 
-- Cổng SSH quản trị chỉ nhận lưu lượng từ các node proxy được chỉ định hoặc một đường khẩn cấp được kiểm soát riêng.
-- Máy người dùng không có đường quản trị trực tiếp tới nhóm máy production này.
-- Tài khoản và chính sách xác thực ở đích không để tồn tại các credential cá nhân có quyền rộng ngoài kiểm kê.
-- Đường ra từ proxy chỉ đến các tài nguyên và dịch vụ phụ trợ cần thiết, thay vì toàn bộ mạng nội bộ.
-- Nếu có nhiều vùng tin cậy, dùng nhóm proxy hoặc connector phù hợp với từng vùng để giảm phạm vi ảnh hưởng khi một thành phần bị xâm nhập.
+- Administrative SSH ports accept traffic only from designated proxy nodes or an independently controlled emergency path.
+- User workstations have no direct administrative network path to this production host group.
+- Target accounts and auth policies leave no uninventoried personal credentials with broad privileges.
+- Egress from the proxy reaches only required target resources and supporting services, rather than the entire internal network.
+- Across multiple trust zones, use zone-appropriate proxy or connector pools to reduce blast radius if one component is compromised.
 
-Giới hạn nguồn mạng không thay thế việc xác thực và phân quyền ở đích. Máy đích vẫn cần kiểm tra danh tính kết nối và quyền thực tế của tài khoản.
+Network source restrictions do not replace target-side authentication and authorization. The target machine still must verify connecting identity and the account's actual permissions.
 
-### 7.2 Kiểm kê cả các đường quản trị khác
+### 7.2 Inventory other administrative paths as well
 
-Các đường cần đưa vào mô hình đe dọa có thể bao gồm console của hypervisor, console cloud, VPN cũ, công cụ remote support, cổng quản trị thiết bị, agent quản trị hoặc tài khoản cục bộ khẩn cấp.
+Paths to include in the threat model may encompass hypervisor consoles, cloud consoles, legacy VPNs, remote support tools, device management ports, management agents, or local emergency accounts.
 
-Không phải mọi đường đó đều phải chuyển qua cùng một session proxy. Tuy nhiên, mỗi đường cần có chủ sở hữu, mục đích, kiểm soát tương đương phù hợp với rủi ro và cơ chế ghi bằng chứng. Một đường khẩn cấp hoạt động độc lập với PAM có thể cần thiết để phục hồi PAM, nhưng không nên trở thành đường truy cập thường ngày không được giám sát.
+Not every path must route through the same session proxy. However, each path needs an owner, purpose, risk-appropriate equivalent controls, and evidence capture. An emergency path independent of PAM may be necessary to recover PAM, yet it must not become an unmonitored routine access channel.
 
-## 8. Phối hợp với vault, JIT và least privilege
+## 8. Coordinating with vault, JIT, and least privilege
 
-### 8.1 Không hiển thị credential chỉ là một lớp bảo vệ
+### 8.1 Hiding credentials is only one layer of defense
 
-Việc proxy sử dụng credential thay người dùng giúp giảm nhu cầu chia sẻ hoặc sao chép mật khẩu. Credential vẫn có thể tồn tại trong bộ nhớ hoặc trong luồng xử lý của các thành phần tham gia, tùy phương án tích hợp.
+Having the proxy use credentials on the user's behalf reduces the need to share or copy passwords. Credentials may still exist in memory or processing pipelines of participating components, depending on the integration approach.
 
-Người dùng cũng có thể thực hiện hành vi nguy hiểm ngay trong phiên hợp lệ dù chưa từng biết mật khẩu. Vì vậy, cần phối hợp quyền tối thiểu, giới hạn thời gian, kiểm soát kênh và giám sát hành động.
+Users can also perform dangerous actions inside a legitimate session without ever knowing the password. Therefore, combine least privilege, time bounds, channel controls, and activity monitoring.
 
-Proxy chỉ nên được phép lấy credential thuộc tập tài nguyên mà nó phục vụ. Danh tính dịch vụ của proxy phải được bảo vệ và có thể thu hồi; không nên cấp cho mọi proxy quyền đọc toàn bộ vault chỉ để đơn giản hóa triển khai.
+A proxy should only be allowed to retrieve credentials belonging to the resource set it serves. The proxy's service identity must be protected and revocable; do not grant every proxy read access to the entire vault merely to simplify deployment.
 
-### 8.2 JIT phải gắn với trạng thái ở đích
+### 8.2 JIT must tie into target state
 
-JIT có thể được thực hiện bằng nhiều cách: thêm một quyền tạm thời, tạo tài khoản tạm, cấp chứng thư ngắn hạn hoặc mở một quyền kết nối có thời hạn. Cần phân biệt:
+JIT can be implemented in several ways: adding a temporary permission, creating a temporary account, issuing a short-lived certificate, or opening a time-bound connection grant. Distinguish between:
 
-- **Cấp quyền kết nối:** người dùng được mở phiên qua proxy.
-- **Cấp quyền tài khoản:** danh tính đăng nhập được đích chấp nhận.
-- **Cấp quyền hành động:** tài khoản ở đích được làm những việc cụ thể.
+- **Connection grant:** the user is allowed to open a session through the proxy.
+- **Account grant:** the login identity is accepted by the target.
+- **Action grant:** the account on the target is permitted specific tasks.
 
-Một thiết kế chỉ giới hạn quyền mở phiên nhưng giữ tài khoản quản trị dùng chung có quyền thường trực vẫn để lại quyền rộng tại tài nguyên. Nếu JIT tạo hoặc sửa quyền ở đích, cần thu hồi quyền và kiểm chứng kết quả sau phiên.
+A design that only time-bounds opening a proxy session while leaving a shared admin account permanently privileged still leaves broad privileges on the resource. If JIT creates or modifies target permissions, permissions must be revoked and verified after the session.
 
-### 8.3 Luân chuyển credential phải xét các bên phụ thuộc
+### 8.3 Credential rotation must consider dependencies
 
-Với credential được quản lý dùng chung, cần tránh đổi mật khẩu không phối hợp làm hỏng phiên hoặc tác vụ khác đang sử dụng credential đó. Tài khoản dịch vụ có thể còn được ứng dụng sử dụng ngoài PAM; việc luân chuyển cần cập nhật các bên phụ thuộc và có phương án khôi phục phù hợp.
+For shared managed credentials, avoid uncoordinated password changes that break active sessions or other tasks using that credential. Service accounts may also be used by applications outside PAM; rotation must update dependent consumers and have an appropriate recovery plan.
 
-Với credential tạm thời, ưu tiên hết hiệu lực hoặc thu hồi theo thiết kế và kiểm tra việc dọn tài khoản, quyền hoặc khóa được tạo. Đóng kết nối không đồng nghĩa các thay đổi về quyền đã được dọn sạch.
+For ephemeral credentials, favor designed expiration or revocation and check cleanup of created accounts, permissions, or keys. Closing a connection does not mean permission changes have been cleaned up.
 
-## 9. Quy trách nhiệm và bảo vệ bằng chứng
+## 9. Accountability and evidence protection
 
-### 9.1 Liên kết danh tính cá nhân với phiên đích
+### 9.1 Linking individual identity to target sessions
 
-Nếu nhiều người dùng cùng một tài khoản quản trị, log ở máy đích có thể chỉ hiển thị tên tài khoản đó. Để quy trách nhiệm, cần có chuỗi liên kết:
+If multiple users share one administrative account, target host logs may show only that account name. Attribution requires a correlation chain:
 
 ```text
-Danh tính cá nhân
-  → Yêu cầu và quyết định phê duyệt
-  → Mã phiên PAM
-  → Tài khoản, tài nguyên và kết nối đích
-  → Bản ghi phiên và sự kiện tại đích
+Individual identity
+  → Request and approval decision
+  → PAM session ID
+  → Target account, resource, and connection
+  → Session recording and target events
 ```
 
-Tài khoản cá nhân hoặc credential ngắn hạn riêng cho phiên thường giúp tăng khả năng phân biệt, khi môi trường hỗ trợ. Nếu phải dùng tài khoản chung, cần lưu ánh xạ đủ chính xác và kiểm soát các truy cập trực tiếp có thể phá vỡ ánh xạ đó.
+Individual accounts or per-session ephemeral credentials typically improve distinguishability when supported by the environment. If a shared account must be used, store sufficiently accurate mappings and control direct access paths that could break that mapping.
 
-### 9.2 Dữ liệu tối thiểu của một phiên
+### 9.2 Minimum metadata for a session
 
-Các trường nên được xem xét gồm:
+Fields to consider include:
 
-| Nhóm dữ liệu | Ví dụ |
+| Data group | Examples |
 |---|---|
-| Liên kết | `session_id`, `request_id`, mã thay đổi hoặc sự cố |
-| Danh tính | Định danh người dùng từ IdP, tài khoản đích, danh tính proxy |
-| Phạm vi | Tài nguyên đích, môi trường, giao thức, vai trò được cấp |
-| Chính sách | Quy tắc và phiên bản chính sách, người duyệt, thời hạn cho phép |
-| Thời gian | Bắt đầu, kết thúc, thời điểm cấp và thu hồi quyền |
-| Kết quả | Kết nối thành công hoặc thất bại, lý do ngắt, kết quả thu hồi |
-| Bằng chứng | Tham chiếu bản ghi, phạm vi được ghi, khoảng trống và trạng thái chuyển bản ghi |
+| Correlation | `session_id`, `request_id`, change or incident ID |
+| Identity | User identifier from IdP, target account, proxy identity |
+| Scope | Target resource, environment, protocol, granted role |
+| Policy | Policy rules and version, approver, authorized duration |
+| Timing | Start, end, grant issuance and revocation timestamps |
+| Outcome | Connection success or failure, disconnect reason, revocation result |
+| Evidence | Recording reference, recorded scope, gaps, and transfer status |
 
-Đồng bộ thời gian và dùng mã liên kết nhất quán giúp đối chiếu log. Không ghi mật khẩu, private key hoặc token xác thực vào metadata để tiện điều tra.
+Time synchronization and consistent correlation IDs aid log cross-referencing. Do not record passwords, private keys, or authentication tokens in metadata for investigative convenience.
 
-### 9.3 Tính toàn vẹn, khả năng truy cập và thời hạn lưu
+### 9.3 Integrity, availability, and retention
 
-Kho bằng chứng cần mã hóa phù hợp, phân quyền đọc, audit việc truy xuất và cơ chế phát hiện hoặc ngăn sửa/xóa trái phép. Có thể dùng lưu trữ bất biến theo chính sách và thiết kế bảo vệ khóa tách khỏi quyền vận hành proxy.
+The evidence store requires appropriate encryption, read access controls, access auditing, and mechanisms to detect or prevent unauthorized modification/deletion. Immutable storage per policy and key protection separated from proxy operational privileges can be used.
 
-Hash có ích để phát hiện thay đổi so với một giá trị tham chiếu đáng tin cậy. Nếu kẻ tấn công có thể sửa cả bản ghi lẫn hash trong cùng nơi lưu, riêng phép băm không đủ tạo bằng chứng chống sửa. Thiết kế có thể cần chữ ký, dấu thời gian hoặc nơi giữ giá trị kiểm chứng độc lập.
+Hashes help detect tampering against a trusted reference value. If an attacker can alter both the recording and the hash in the same store, hashing alone does not provide tamper-evident proof. Designs may require signatures, timestamps, or an independent store holding verification values.
 
-Thời hạn lưu dựa trên nhu cầu điều tra, kiểm toán và quy định áp dụng cho tổ chức. Sau thời hạn, việc xóa cũng cần theo chính sách. Năng lực xem bản ghi phải được kiểm tra định kỳ để tránh trường hợp có dữ liệu nhưng thiếu khóa giải mã hoặc công cụ phát lại.
+Retention periods depend on investigative, audit, and organizational regulatory needs. Post-retention deletion must also follow policy. Playback capability must be tested periodically to avoid cases where data exists yet decryption keys or playback tools are missing.
 
-## 10. Tính sẵn sàng và hành vi khi lỗi
+## 10. Availability and failure behavior
 
-Proxy nằm trên đường truy cập quản trị nên vừa là điểm kiểm soát vừa là một phụ thuộc vận hành. Thiết kế chỉ có một node có thể làm mất khả năng bảo trì hạ tầng khi node đó lỗi.
+Sitting on the administrative access path makes the proxy both a control point and an operational dependency. A single-node design can remove the ability to maintain infrastructure if that node fails.
 
-### 10.1 Mở rộng và dự phòng
+### 10.1 Scaling and redundancy
 
-- Sử dụng nhiều node theo vùng và năng lực cần thiết; cân bằng tải phải hiểu yêu cầu của giao thức và phương thức kết nối.
-- Dự trù đồng thời số phiên, CPU cho xử lý giao thức, băng thông, bộ đệm ghi và tốc độ đẩy bằng chứng.
-- Xem xét độ trễ tới máy đích và kho ghi; RDP và SSH có đặc điểm tài nguyên khác nhau.
-- Bảo vệ và dự phòng cả dịch vụ điều khiển, vault, phân giải tên, đồng bộ thời gian và kho bằng chứng theo mức độ phụ thuộc thực tế.
+- Deploy multiple nodes across zones and required capacity; load balancing must understand protocol and connection requirements.
+- Size for concurrent sessions, protocol-processing CPU, bandwidth, recording buffers, and evidence upload throughput.
+- Account for latency to target hosts and recording stores; RDP and SSH have different resource profiles.
+- Protect and make redundant the control service, vault, name resolution, time sync, and evidence store according to actual dependencies.
 
-Thêm một proxy dự phòng không mặc nhiên di chuyển được phiên đang hoạt động. Nếu node xử lý phiên chết, kết nối có thể bị mất; người dùng thường phải mở lại một phiên theo chính sách. Cần mô tả và kiểm thử khả năng giữ phiên, kết nối lại hoặc phục hồi mà giải pháp thực tế cung cấp.
+Adding a standby proxy does not automatically migrate active sessions. If the node handling a session dies, the connection may drop; users typically must open a new session per policy. Document and test actual session-persistence, reconnect, or recovery capabilities offered by the solution.
 
-### 10.2 Quyết định rõ khi thành phần phụ thuộc lỗi
+### 10.2 Explicit decisions when dependencies fail
 
-| Sự cố | Hành vi tham chiếu cần thiết kế |
+| Failure | Reference behavior to design |
 |---|---|
-| Không xác thực hoặc không đánh giá được chính sách | Từ chối phiên mới khi không có căn cứ cấp quyền hợp lệ |
-| Vault không khả dụng | Từ chối phiên mới cần credential từ vault; đánh giá riêng phiên đã được thiết lập |
-| Bộ ghi hoặc kho bằng chứng gián đoạn | Với phiên bắt buộc ghi, dùng bộ đệm bảo vệ có giới hạn nếu được phép; xác định khi nào phải từ chối hoặc ngắt phiên |
-| Dịch vụ điều khiển mất liên lạc với proxy | Quy định phiên hiện có được tiếp tục đến giới hạn nào và proxy thực thi thời hạn bằng cách nào |
-| Node proxy bị lỗi | Cảnh báo, xác định phiên bị ảnh hưởng, xử lý trạng thái tại đích và cho phép kết nối lại qua quy trình hợp lệ |
-| Thu hồi quyền hoặc luân chuyển thất bại | Phát sinh sự kiện xử lý còn tồn đọng, có chủ sở hữu và bước xác minh hoàn tất |
+| Cannot authenticate or evaluate policy | Reject new sessions when no valid authorization basis exists |
+| Vault unavailable | Reject new sessions needing vault credentials; evaluate established sessions separately |
+| Recorder or evidence store interrupted | For sessions requiring recording, use bounded protected buffering if permitted; define when to reject or terminate |
+| Control service loses contact with proxy | Specify up to what limit existing sessions may continue and how the proxy enforces expiration |
+| Proxy node fails | Alert, identify affected sessions, handle target-side state, and allow reconnection via valid workflow |
+| Permission revocation or rotation fails | Emit an outstanding remediation event with an owner and completion verification step |
 
-Với bản ghi bắt buộc, bộ đệm cục bộ cần được mã hóa, giới hạn dung lượng và giám sát. Cần quy định điều gì xảy ra khi bộ đệm đầy, node mất dữ liệu hoặc thời gian gián đoạn vượt ngưỡng; không âm thầm coi phiên thiếu bằng chứng là đã ghi đầy đủ.
+For mandatory recording, local buffers must be encrypted, capacity-bounded, and monitored. Specify what happens when the buffer fills, the node loses storage, or outage duration exceeds thresholds; never silently treat an evidence-deficient session as fully recorded.
 
-Chính sách phiên đang chạy cần tách khỏi chính sách mở phiên mới. Một phiên đã có credential và kết nối tới đích có thể tiếp tục khi vault gián đoạn, nhưng vẫn phải tuân thủ thời hạn và điều kiện tiếp tục đã thiết kế. Nếu quyết định ngắt phiên, cần xem xét cả tác động của việc gián đoạn thao tác bảo trì đang thực hiện.
+Active-session policy should be separate from new-session policy. A session that already holds credentials and a target connection might continue during a brief vault outage, yet still must honor designed lifetimes and continuation rules. If deciding to terminate active sessions, consider the impact of interrupting ongoing maintenance operations.
 
-### 10.3 Truy cập khẩn cấp
+### 10.3 Emergency access
 
-Đường break-glass cần có danh tính, quyền, điều kiện kích hoạt, thời hạn và bằng chứng sử dụng rõ ràng. Khi cần hoạt động độc lập với PAM để phục hồi sự cố, phải biết cách kiểm toán đường đó và đối soát sau khi hệ thống hoạt động trở lại. Credential khẩn cấp được bảo vệ, kiểm tra khả dụng và luân chuyển sau sử dụng theo chính sách phù hợp.
+Break-glass paths require clear identities, permissions, trigger conditions, lifetimes, and usage evidence. When needed independently of PAM to recover from an outage, ensure you know how to audit that path and reconcile once the system returns. Emergency credentials are protected, tested for availability, and rotated after use per appropriate policy.
 
-## 11. Ví dụ: bảo trì dịch vụ Linux production
+## 11. Example: maintaining a production Linux service
 
-Một kỹ sư cần khởi động lại dịch vụ `billing-api` trên máy `prod-linux-07` trong ca bảo trì. Yêu cầu là chỉ cho phép công việc đó trong 30 phút, không truyền tệp và không tạo đường hầm tới các dịch vụ khác.
+An engineer needs to restart the `billing-api` service on `prod-linux-07` during a maintenance window. Requirements allow only that task for 30 minutes, with no file transfer and no tunneling to other services.
 
-### 11.1 Chính sách mong muốn
+### 11.1 Desired policy
 
-Cấu hình dưới đây là **mô hình minh họa**, không phải cú pháp của một sản phẩm PAM hay một cấu hình có thể triển khai trực tiếp:
+The configuration below is an **illustrative model**, not syntax of a PAM product or a directly deployable config:
 
 ```yaml
 access_policy:
@@ -311,55 +311,55 @@ access_policy:
     x11_forwarding: false
 ```
 
-Những thuộc tính như `mfa_required` hoặc `recording_required` mô tả ý định chính sách. Triển khai thực tế phải xác định thành phần kiểm tra, bằng chứng kiểm tra và hành vi khi thành phần đó không hoạt động.
+Attributes such as `mfa_required` or `recording_required` express policy intent. Actual deployment must specify the checking component, check evidence, and behavior when that component is down.
 
-### 11.2 Quyền và đường kết nối thực tế
+### 11.2 Actual permissions and connection paths
 
-- Tài khoản đích chỉ có quyền vận hành cần thiết cho `billing-api`; nếu sử dụng `sudo`, phải giới hạn cả lệnh, đối số và những phụ thuộc có thể mở rộng quyền. Khả năng sửa script hoặc unit mà lệnh quản trị sẽ chạy cũng cần được xét.
-- Máy production chỉ nhận SSH quản trị từ nhóm proxy được chỉ định. Kênh chuyển tệp và forwarding được giới hạn tại những lớp có khả năng thực thi tương ứng.
-- Proxy sử dụng credential được vault quản lý hoặc credential ngắn hạn; người dùng được ánh xạ vào đúng yêu cầu và mã phiên.
-- Log dịch vụ và audit tại đích được dùng để xác nhận thời điểm khởi động lại. Bản ghi terminal bổ sung bối cảnh thao tác.
+- The target account holds only operational rights required for `billing-api`; if `sudo` is used, restrict commands, arguments, and dependencies that could broaden privilege. Also assess permissions to edit scripts or unit files invoked by the administrative command.
+- Production hosts accept administrative SSH only from designated proxy pools. File transfer and forwarding channels are restricted at layers capable of enforcing them.
+- The proxy uses vault-managed or short-lived credentials; the user is mapped to the exact request and session ID.
+- Service logs and target auditing confirm restart timestamps. Terminal recordings add operational context.
 
-Cho phép shell tương tác vẫn cho người dùng thực hiện những hành động nằm trong quyền cơ sở của tài khoản. Nếu yêu cầu thực sự chỉ là một thao tác cố định, cần đánh giá liệu một tác vụ quản trị được giới hạn có phù hợp hơn việc cấp shell hay không.
+Allowing an interactive shell still lets users perform actions within the account's base permissions. If the requirement is truly a single fixed operation, evaluate whether a constrained administrative task is more appropriate than granting a shell.
 
-### 11.3 Kết thúc và đối soát
+### 11.3 Termination and reconciliation
 
-Khi kỹ sư thoát hoặc hết 30 phút, proxy đóng phiên theo chính sách. Hệ thống thu hồi quyền tạm thời và xử lý credential theo cơ chế đã chọn. Người vận hành đối chiếu sự kiện khởi động lại, mã thay đổi, thời gian phiên và trạng thái thu hồi.
+When the engineer exits or 30 minutes elapse, the proxy closes the session per policy. The system revokes temporary privileges and handles credentials per the chosen mechanism. Operators reconcile restart events, change IDs, session duration, and revocation state.
 
-Nếu kết nối bị ngắt nhưng một tiến trình hoặc tác vụ nền vẫn tiếp tục ở máy đích, phải đánh giá tác vụ đó riêng. Ngắt session proxy không bảo đảm mọi hành động đã phát động trên máy đích đều dừng hoặc được hoàn tác.
+If the connection drops while a background process or task continues on the target host, evaluate that task separately. Disconnecting the session proxy does not guarantee every action started on the target has stopped or been rolled back.
 
-## 12. Tình huống ứng phó sự cố
+## 12. Incident response scenario
 
-Hệ thống giám sát phát hiện một phiên được duyệt để bảo trì dịch vụ nhưng đang tìm cách truy cập tài nguyên khác. Một quy trình có thể gồm:
+Monitoring detects a session approved for service maintenance attempting to access a different resource. A response procedure may include:
 
-1. Xác định mã phiên, người dùng, tài nguyên, tài khoản đích và chính sách đã cấp quyền.
-2. Kiểm tra phạm vi quan sát: sự kiện xuất phát từ proxy, audit máy đích hay công cụ giám sát khác.
-3. Ngắt phiên bị nghi ngờ và thu hồi quyền mở phiên mới theo quyết định ứng phó.
-4. Kiểm tra các phiên khác, credential, token, kết nối mạng và tác vụ tại đích có thể còn hoạt động. Vô hiệu hóa tài khoản hoặc luân chuyển credential theo phạm vi sự cố khi cần.
-5. Bảo toàn bản ghi và log liên quan, kiểm soát quyền truy cập bằng chứng, ghi lại hành động của người xử lý.
-6. Xác định có đường đi bỏ qua proxy hoặc quyền dư thừa nào đã cho phép hành vi; sửa kiểm soát trước khi cấp quyền trở lại.
+1. Identify the session ID, user, resource, target account, and authorizing policy.
+2. Check visibility scope: did the event originate from the proxy, target host audit, or another monitoring tool?
+3. Terminate the suspected session and revoke rights to open new sessions per incident decision.
+4. Inspect other active sessions, credentials, tokens, network connections, and tasks on the target. Disable accounts or rotate credentials per incident scope as needed.
+5. Preserve relevant recordings and logs, restrict evidence access, and log responder actions.
+6. Determine whether a bypass path or excess privilege enabled the behavior; fix controls before restoring access.
 
-Thu hồi quyền ở PAM, đóng kết nối và thu hồi khả năng hoạt động ở đích là các hành động khác nhau. Quy trình cần xác nhận kết quả của từng hành động phù hợp với sự cố.
+Revoking privileges in PAM, closing connections, and revoking operational capability on the target are distinct actions. Procedures must confirm outcomes of each action appropriate to the incident.
 
-## 13. Kiểm chứng thiết kế trong thực hành
+## 13. Verifying the design in practice
 
-Trong một môi trường lab được phép quản trị, có thể dùng các tình huống sau để kiểm chứng kiến trúc. Đây là gợi ý thực hành cho người học, không phải kết quả kiểm thử của một sản phẩm cụ thể.
+In an authorized lab environment, the following scenarios can validate the architecture. These are practice suggestions for learners, not test results of a specific product.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Mở phiên khi không có quyền hoặc quá thời hạn | Kết nối bị từ chối, có sự kiện giải thích và không tạo quyền ngoài dự kiến |
-| Truy cập trực tiếp từ máy người dùng tới máy đích | Đường quản trị ngoài thiết kế bị chặn hoặc được xử lý như một ngoại lệ có kiểm soát |
-| Dùng forwarding hoặc truyền tệp khi chính sách cấm | Kênh bị từ chối tại lớp có khả năng thực thi; việc thử sử dụng được ghi theo thiết kế |
-| Giữ phiên mở tới hết thời lượng tối đa | Phiên được xử lý đúng chính sách, thay vì chỉ hết hạn token mở phiên |
-| Mất kết nối tới vault hoặc kho bằng chứng | Phiên mới và phiên đang chạy có hành vi đúng với thiết kế lỗi |
-| Dừng một node proxy | Biết phiên nào bị mất, cách kết nối lại và cách xử lý trạng thái còn lại ở đích |
-| Thu hồi quyền thất bại | Có cảnh báo và đầu việc xử lý; không coi phiên đã hoàn tất thu hồi |
-| Tìm lại một phiên để kiểm toán | Có thể liên kết người dùng, yêu cầu, tài khoản đích, bản ghi và audit liên quan |
+| Open session without permission or past expiration | Connection denied, explanatory event logged, no unintended privilege created |
+| Direct access from user machine to target host | Out-of-design admin path blocked or handled as a controlled exception |
+| Use forwarding or file transfer when prohibited by policy | Channel denied at enforcing layer; attempt logged per design |
+| Keep session open up to maximum duration | Session handled per policy, rather than only expiring the launch token |
+| Lose connectivity to vault or evidence store | New and active sessions behave per failure design |
+| Stop one proxy node | Know which sessions dropped, how to reconnect, and how target state is handled |
+| Privilege revocation fails | Alert and follow-up task generated; session not treated as cleanly revoked |
+| Trace a session for audit | Can link user, request, target account, recording, and relevant audits |
 
-Các chỉ số vận hành hữu ích gồm tỷ lệ phiên mở thành công, thời gian thiết lập, số phiên đồng thời, độ trễ chuyển bằng chứng, số bản ghi thiếu, số lần truy cập bỏ qua đường chuẩn và thời gian hoàn tất thu hồi. Một dashboard chỉ hiển thị proxy còn sống chưa đủ phản ánh khả năng kiểm soát truy cập và bảo toàn bằng chứng.
+Useful operational metrics include session launch success rate, setup latency, concurrent sessions, evidence upload lag, missing recordings, out-of-band bypass attempts, and revocation completion time. A dashboard showing only that the proxy is alive is insufficient to reflect access control and evidence preservation.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-Session proxy tạo ra điểm kiểm soát cho phiên đặc quyền, nhưng hiệu quả phụ thuộc vào chính sách, quyền ở đích và việc kiểm soát các đường truy cập khác. Vault bảo vệ credential; JIT giới hạn thời điểm có quyền; quyền tối thiểu và cơ chế giới hạn thao tác giảm phạm vi hành động; ghi phiên và audit cung cấp bằng chứng bổ sung cho nhau.
+A session proxy provides a control point for privileged sessions, yet its effectiveness depends on policies, target permissions, and controlling alternate access paths. The vault protects credentials; JIT bounds when access is active; least privilege and action constraints reduce scope; session recording and auditing provide complementary evidence.
 
-Một thiết kế có thể vận hành được phải trả lời rõ: ai đang truy cập, vào tài nguyên nào, với quyền gì, trong bao lâu, qua những kênh nào, bằng chứng nằm ở đâu, và khi lỗi xảy ra thì quyền truy cập cùng các tác vụ tại đích được xử lý ra sao.
+An operable design must clearly answer: who is accessing, which resource, with what permissions, for how long, over which channels, where the evidence resides, and how access and target tasks are handled when failures occur.

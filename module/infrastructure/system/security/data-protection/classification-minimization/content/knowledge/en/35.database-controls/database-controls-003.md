@@ -1,39 +1,39 @@
 # Row classification
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **row classification** (phân loại theo bản ghi/hàng) và phân biệt với **column classification**, **table classification**, **row-level security (RLS)**, tenant isolation, sensitivity labels và purpose-based access control.
-- Xác định **bản ghi nào cần nhãn riêng**, nhãn phản ánh rủi ro gì, nguồn phân loại có thẩm quyền là ai, version nhãn, thời điểm hiệu lực và cách xem lại khi dữ liệu thay đổi.
-- Thiết kế một taxonomy với các mức như `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` và trạng thái `UNCLASSIFIED/REVIEW_REQUIRED`, nhưng không coi thứ tự mức độ là mô hình duy nhất cho mọi rủi ro.
-- Kết hợp **tenant, subject, case, compartment, purpose, lawful/approved processing activity, data category, lifecycle/retention, legal hold** và **role/attribute/relationship** khi đọc, sửa, xuất hoặc xóa bản ghi.
-- Hiểu vì sao một nhãn `classification=RESTRICTED` không tự tạo chính sách RLS, và một RLS theo tenant không tự ngăn truy cập dữ liệu vượt need-to-know trong cùng tenant.
-- Thiết kế **data inventory, row-label provenance, authorization decision, labeling workflow, concurrency, batch updates, CDC, joins, aggregates, views, caches và exports** với cách truyền nhãn có kiểm chứng.
-- Xây dựng ví dụ tham khảo **PostgreSQL SQL/RLS, Java/Spring Boot service boundary, policy YAML, JSON Schema, Python synthetic tests và audit evidence**, cùng các điều kiện triển khai thực tế.
-- Phân biệt **masking, omission, projection, pseudonymization và record-level filtering** trong API/BI/analytics; không coi masking một field là thay thế cho việc từ chối toàn bộ hàng khi không đúng quyền.
-- Xử lý **reclassification, correction, purpose end, retention, deletion, backup restore và dữ liệu dẫn xuất** mà không mở lại quyền truy cập sai.
-- Kiểm thử bằng **authorization matrix, negative cases, synthetic canary, concurrency/role/pool tests, cross-tenant checks** và ghi báo cáo `VERIFIED/PENDING/UNKNOWN` đúng phạm vi.
+- Explain **row classification** (record/row-level classification) and distinguish it from **column classification**, **table classification**, **row-level security (RLS)**, tenant isolation, sensitivity labels, and purpose-based access control.
+- Determine **which records need individual labels**, what risk a label reflects, who the authoritative labeling source is, label version, effective timestamp, and how to re-evaluate when data changes.
+- Design a taxonomy with levels such as `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`, and `UNCLASSIFIED/REVIEW_REQUIRED` states, without treating level ordering as the sole model for all risks.
+- Combine **tenant, subject, case, compartment, purpose, lawful/approved processing activity, data category, lifecycle/retention, legal hold**, and **role/attribute/relationship** when reading, modifying, exporting, or deleting records.
+- Understand why a `classification=RESTRICTED` label does not automatically create an RLS policy, and tenant-based RLS does not automatically prevent access exceeding need-to-know within the same tenant.
+- Design **data inventory, row-label provenance, authorization decisions, labeling workflows, concurrency, batch updates, CDC, joins, aggregates, views, caches, and exports** with verifiable label propagation.
+- Build reference examples in **PostgreSQL SQL/RLS, Java/Spring Boot service boundaries, policy YAML, JSON Schema, Python synthetic tests, and audit evidence**, along with practical deployment conditions.
+- Distinguish **masking, omission, projection, pseudonymization, and record-level filtering** in APIs/BI/analytics; avoid treating field masking as a substitute for denying an entire unauthorized row.
+- Handle **reclassification, correction, purpose expiry, retention, deletion, backup restore, and derived data** without reopening improper access.
+- Test using an **authorization matrix, negative cases, synthetic canaries, concurrency/role/pool tests, cross-tenant checks**, and report `VERIFIED/PENDING/UNKNOWN` accurately within scope.
 
-Bài thuộc chương **Database** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mục tiêu mô-đun là thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ; áp dụng masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. **Row classification** chuyển các nguyên tắc đó vào hệ quản trị dữ liệu khi **cùng một bảng chứa các bản ghi có độ nhạy, chủ thể, căn cứ sử dụng hoặc nghĩa vụ giữ khác nhau**. Không thể chỉ đặt nhãn cho cả bảng rồi xem mọi row là như nhau; đồng thời cũng không thể đặt một cột nhãn rồi mặc định mọi đường truy cập đã tuân chính sách.
+This lesson belongs to the **Database** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module's goal is designing data classification and minimization policies from inventory and sensitivity labeling to determining usage purposes and sharing scope; applying masking, collection limits, retention, deletion, and protecting logs, copies, and test data throughout the lifecycle. **Row classification** translates these principles into database management when **the same table holds records with different sensitivities, subjects, processing bases, or retention obligations**. One cannot simply label an entire table and treat every row identically; at the same time, one cannot add a label column and assume all access paths already obey the policy.
 
-## 1. Row classification là gì?
+## 1. What is row classification?
 
-**Row classification** là quy trình **gán và quản lý các thuộc tính phân loại cho một record/hàng cụ thể**, dựa trên bản chất nội dung, nguồn, chủ thể, mục đích, độ nhạy, hoàn cảnh xử lý hoặc các ràng buộc bảo vệ. Nhãn được sử dụng để hỗ trợ ra quyết định về đọc, sửa, xử lý, chia sẻ, lưu và xóa theo scope có thẩm quyền.
+**Row classification** is the process of **assigning and managing classification attributes for a specific record/row**, based on content nature, source, subject, purpose, sensitivity, processing context, or protective constraints. Labels inform decisions about reading, modifying, processing, sharing, retaining, and deleting within an authorized scope.
 
-Ví dụ, bảng `support_cases` cùng lưu:
+For example, a `support_cases` table stores together:
 
-- Case C1 hỏi về giờ làm việc, không chứa dữ liệu định danh.
-- Case C2 có email, số điện thoại và nội dung hỗ trợ khách hàng.
-- Case C3 chứa ảnh giấy tờ/OCR hoặc ghi chú nhạy cảm.
-- Case C4 thuộc diện giữ làm chứng cứ cho một tình huống cụ thể.
-- Case C5 đã hết mục đích hỗ trợ nhưng còn bản lịch sử cần lifecycle review.
+- Case C1 asking about business hours, containing no identifying data.
+- Case C2 containing email, phone number, and customer support content.
+- Case C3 containing ID document photos/OCR or sensitive notes.
+- Case C4 retained as evidence for a specific situation.
+- Case C5 whose support purpose has ended, leaving a historical record requiring lifecycle review.
 
-Cả năm row có thể dùng một schema, nhưng **không nhất thiết cùng classification, allowed purpose, access rights, retention và trạng thái phục vụ**.
+All five rows may share one schema, yet **do not necessarily share the same classification, allowed purposes, access rights, retention, and serving state**.
 
-### Mô hình quyết định
+### Decision model
 
-Một record nên được hiểu như:
+A record should be understood as:
 
 ```text
 Row = business fields
@@ -45,71 +45,71 @@ Row = business fields
     + policy version / effective time
 ```
 
-Không bắt buộc mọi thuộc tính là cột cùng bảng; có thể lưu ở registry/policy service. Điều quan trọng là **một quyết định có thể truy vết tới bản ghi chính xác và phiên bản có hiệu lực**.
+Not every attribute must be a column in the same table; they can live in a registry/policy service. What matters is that **a decision can be traced to the exact record and effective version**.
 
-## 2. Row classification khác gì với các khái niệm gần nhau?
+## 2. How does row classification differ from related concepts?
 
-| Khái niệm | Câu hỏi nó trả lời | Điều nó **không** tự giải quyết |
+| Concept | Question it answers | What it does **not** solve on its own |
 | --- | --- | --- |
-| **Database/table classification** | Toàn DB/bảng chứa nhóm dữ liệu nhạy cảm tới mức nào? | Các hàng khác nhau cùng bảng |
-| **Column classification** | Cột `email`, `ocr_text`, `risk_score` nhạy cảm ra sao? | Cùng cột nhưng ý nghĩa theo row khác |
-| **Row classification** | Record cụ thể mang nhãn/ràng buộc nào? | Chưa thực thi quyền đọc/xóa |
-| **Cell/field value classification** | Giá trị trong ô có nội dung nhạy cảm gì? | Chính sách toàn bộ row và những bản copy |
-| **Row-Level Security (RLS)** | DB sẽ lọc/từ chối hàng nào theo principal/context? | Không tự phát hiện hay gán classification |
-| **RBAC** | Role nào được thao tác gì? | Không đủ cho tenant, case, purpose động |
-| **ABAC** | Thuộc tính actor/resource/context quyết định quyền? | Thuộc tính có đúng/đáng tin không? |
-| **ReBAC** | Actor có quan hệ gì với resource? | Không tự xét độ nhạy, retention |
-| **Masking** | Khi được trả về, giá trị nào bị che? | Không loại row ngoài scope |
-| **Data minimization** | Có cần thu/lưu/đọc dữ liệu này không? | Không tự xác định permission |
-| **Retention/deletion** | Khi nào được/đang phải giữ hay xử lý? | Không đồng nghĩa row đã bị hạn chế quyền đọc |
-| **Encryption** | Data được bảo vệ khi lưu/truyền? | Application hoặc DBA có quyền decrypt sai scope |
+| **Database/table classification** | How sensitive is the data group across the whole DB/table? | Differing rows within the same table. |
+| **Column classification** | How sensitive are columns `email`, `ocr_text`, `risk_score`? | Same column having different meaning per row. |
+| **Row classification** | What labels/constraints does a specific record carry? | Does not enforce read/delete permissions yet. |
+| **Cell/field value classification** | What sensitive content is inside a cell value? | Policy for the whole row and copies. |
+| **Row-Level Security (RLS)** | Which rows will the DB filter/deny by principal/context? | Does not automatically detect or assign classification. |
+| **RBAC** | Which role can perform which operations? | Insufficient for dynamic tenants, cases, and purposes. |
+| **ABAC** | Do actor/resource/context attributes determine access? | Whether attributes are accurate/trusted. |
+| **ReBAC** | What relationship does the actor have to the resource? | Does not evaluate sensitivity or retention. |
+| **Masking** | When returned, which values are obfuscated? | Does not exclude out-of-scope rows. |
+| **Data minimization** | Should this data be collected/stored/read? | Does not determine permissions by itself. |
+| **Retention/deletion** | When may/must originals and copies be kept or disposed? | Does not mean the row's read permissions are already restricted. |
+| **Encryption** | Is data protected at rest/in transit? | Applications or DBAs with decrypt rights outside scope. |
 
-**Row classification là metadata/chính sách về độ nhạy và phạm vi; RLS là một cơ chế thực thi có thể dùng metadata đó**. Một hệ có classification tốt nhưng DB/API không enforce vẫn có rủi ro. Một hệ có RLS nhưng nhãn sai hoặc thiếu purpose cũng có thể cấp quyền quá mức.
+**Row classification is metadata/policy regarding sensitivity and scope; RLS is an enforcement mechanism that can consume that metadata.** A system with strong classification that DB/API fail to enforce still carries risk. A system with RLS using wrong labels or lacking purpose checks can still over-grant access.
 
-## 3. Ví dụ cùng bảng, khác mức độ nhạy
+## 3. Example: same table, differing sensitivity levels
 
-| tenant_ref | case_ref | mô tả nghiệp vụ | classification | trạng thái |
+| `tenant_ref` | `case_ref` | business description | classification | status |
 | --- | --- | --- | --- | --- |
-| TENANT-A | CASE-101 | Hỏi lịch làm việc | INTERNAL | ACTIVE |
-| TENANT-A | CASE-102 | Yêu cầu đổi số điện thoại | CONFIDENTIAL | ACTIVE |
-| TENANT-A | CASE-103 | Đính kèm giấy tờ xác minh | RESTRICTED | ACTIVE |
-| TENANT-B | CASE-201 | Phản hồi giao hàng | CONFIDENTIAL | ACTIVE |
-| TENANT-A | CASE-104 | Yêu cầu có hold cụ thể | RESTRICTED | PRESERVATION_HOLD |
-| TENANT-A | CASE-105 | Đã kết thúc purpose, chờ cleanup | CONFIDENTIAL | RESTRICTED_PENDING_DELETE |
+| `TENANT-A` | `CASE-101` | Inquiry on business hours | `INTERNAL` | `ACTIVE` |
+| `TENANT-A` | `CASE-102` | Request to change phone number | `CONFIDENTIAL` | `ACTIVE` |
+| `TENANT-A` | `CASE-103` | Attached verification document | `RESTRICTED` | `ACTIVE` |
+| `TENANT-B` | `CASE-201` | Delivery feedback | `CONFIDENTIAL` | `ACTIVE` |
+| `TENANT-A` | `CASE-104` | Request under specific hold | `RESTRICTED` | `PRESERVATION_HOLD` |
+| `TENANT-A` | `CASE-105` | Purpose ended, awaiting cleanup | `CONFIDENTIAL` | `RESTRICTED_PENDING_DELETE` |
 
-Bảng chỉ là dữ liệu tổng hợp. Với C3, có thể cần hạn việc đọc raw document nhưng cho nhân viên được phân công thấy `status=VERIFICATION_PENDING`. Đây là **quyết định về action/field/purpose**, không phải cứ có clearance `RESTRICTED` là đọc mọi trường.
+The table contains synthetic data. For C3, it may be necessary to restrict reading the raw document while letting an assigned agent see `status=VERIFICATION_PENDING`. This is a **decision about action/field/purpose**, not "having `RESTRICTED` clearance lets you read every field".
 
-### Hai yêu cầu tách biệt
+### Two separate requirements
 
-- **Ai được xem thông tin trạng thái xử lý?** Có thể rộng hơn.
-- **Ai được xem ảnh giấy tờ và OCR text?** Thường hẹp hơn, yêu cầu purpose/case assignment.
+- **Who can view processing status info?** Can be broader.
+- **Who can view document images and OCR text?** Usually narrower, requiring purpose/case assignment.
 
-Phân loại cấp row **không loại bỏ nhu cầu phân loại cấp cột/cell và object attachment**. Khi cùng record có các field với risk khác biệt, dùng kết hợp các cấp phân loại hoặc tách bảng/compartment, không để một nhãn chung che mất sự khác nhau.
+Row-level classification **does not eliminate the need for column/cell-level and object-attachment classification**. When a single record has fields with differing risks, combine classification levels or split tables/compartments so a single broad label does not obscure differences.
 
-## 4. Khi nào cần row classification?
+## 4. When is row classification needed?
 
-Cần cân nhắc khi:
+Consider it when:
 
-1. Một bảng chia sẻ bởi nhiều tenants hoặc business units.
-2. Cùng schema lưu nội dung của nhiều nhóm độ nhạy.
-3. Bản ghi có case-specific confidentiality hoặc legal hold.
-4. Có nhiều allowed purposes trên cùng loại record.
-5. Một row được bổ sung trường nhạy cảm qua thời gian.
-6. Dữ liệu được ingest từ nhiều hệ có nhãn nguồn khác nhau.
-7. Một user có quyền xem một số cases trong tenant chứ không phải tất cả.
-8. Một bản ghi bị hạn chế tạm thời do incident/investigation.
-9. Có dữ liệu dẫn xuất/feature liên kết tới từng chủ thể.
-10. Một row cần retention/lifecycle khác rows còn lại.
-11. Cần xuất dataset chỉ gồm những records được duyệt.
-12. Cần chứng minh truy cập vào record theo thời điểm/policy cụ thể.
+1. A table is shared by multiple tenants or business units.
+2. The same schema stores content spanning multiple sensitivity groups.
+3. Records have case-specific confidentiality or legal holds.
+4. Multiple allowed purposes exist over the same record type.
+5. A row gains sensitive fields over time.
+6. Data is ingested from multiple systems with differing source labels.
+7. A user may view some cases within a tenant, not all of them.
+8. A record is temporarily restricted due to an incident/investigation.
+9. Derived data/features exist linked to individual subjects.
+10. A row requires different retention/lifecycle from remaining rows.
+11. A dataset containing only approved records needs to be exported.
+12. Record access must be proven against a specific point in time/policy.
 
-### Khi nào classification cấp bảng có thể đủ?
+### When might table-level classification suffice?
 
-Nếu mọi record có cùng purpose, nhãn, chủ thể và access/retention policy trong một bounded dataset, classification cấp bảng có thể là một lớp đủ để quản trị chung. Nhưng vẫn cần **row/tenant authorization** nếu mỗi user chỉ được xem một tập records. Tránh bổ sung một hệ classification chi tiết không cần thiết nếu nó không tạo ra quyết định bảo vệ thực và gây drift; chọn granularity theo threat model và business constraints.
+If all records share the same purpose, label, subject scope, and access/retention policy inside a bounded dataset, table-level classification may be sufficient as a general governance layer. Yet **row/tenant authorization** is still needed if each user may view only a subset of records. Avoid adding an unnecessarily granular classification system if it produces no real protective decisions and causes drift; pick granularity according to threat model and business constraints.
 
-## 5. Đơn vị phân loại: record logic hay hàng vật lý?
+## 5. Unit of classification: logical record or physical row?
 
-Một record logic có thể nằm trong nhiều bảng:
+One logical record can span multiple tables:
 
 ```text
 Case C103
@@ -122,58 +122,58 @@ Case C103
   └─ audit_events (actor/action/decision)
 ```
 
-Một row vật lý `case_header` có thể chỉ chứa status và vẫn liên kết tới tài liệu restricted ở bảng khác. Khi nói “row classification” cần định nghĩa rõ:
+A physical `case_header` row may contain only `status` while linking to a restricted document in another table. When speaking of "row classification", clearly define:
 
-- Nhãn của **hàng đang lưu** dựa trên nội dung trực tiếp?
-- Nhãn của **business aggregate/entity** gồm các tài sản dẫn xuất?
-- Nhãn tối thiểu của **response** khi join nhiều bảng?
-- Nhãn áp cho **attachment** có thể được truy cập qua row?
-- Nhãn được tính ở **source** hay recompute từ downstream?
+- Label of the **stored row** based on direct content?
+- Label of the **business aggregate/entity** including derived assets?
+- Minimum label of the **response** when joining multiple tables?
+- Label applied to **attachments** accessible via the row?
+- Whether labels are computed at **source** or recomputed downstream?
 
-Không nhất thiết đặt mọi row header thành restricted chỉ vì nó có một attachment restricted, nhưng phải đảm bảo API không trả attachment trái quyền thông qua join hoặc serialization. **Tính nhất quán giữa logical entity và physical rows cần được mô tả trong data contract**.
+Not every header row must be marked `restricted` merely because it has a restricted attachment, yet APIs must be prevented from returning unauthorized attachments via joins or serialization. **Consistency between logical entities and physical rows must be described in the data contract**.
 
-## 6. Taxonomy phân loại và các chiều rủi ro
+## 6. Classification taxonomy and risk dimensions
 
-Một hệ minh họa có bốn mức:
+An illustrative system has four levels:
 
-| Mức | Ý nghĩa tham khảo | Ví dụ |
+| Level | Reference meaning | Example |
 | --- | --- | --- |
-| `PUBLIC` | Được duyệt công khai cho purpose cụ thể | Thông cáo đã xuất bản |
-| `INTERNAL` | Chỉ sử dụng trong tổ chức theo phạm vi | Tác vụ nội bộ không chứa raw PII |
-| `CONFIDENTIAL` | Giới hạn cho nhiệm vụ được phân công | Hồ sơ có thông tin liên hệ |
-| `RESTRICTED` | Kiểm soát cao do nội dung/ảnh hưởng | Giấy tờ, hồ sơ đặc biệt nhạy cảm |
+| `PUBLIC` | Approved public release for a specific purpose | Published announcement. |
+| `INTERNAL` | Internal organizational use within scope | Internal tasks without raw PII. |
+| `CONFIDENTIAL` | Restricted to assigned duties | Records with contact info. |
+| `RESTRICTED` | High control due to content/impact | Identity documents, particularly sensitive records. |
 
-**Đây chỉ là taxonomy minh họa**, không phải chuẩn bắt buộc hoặc nhãn pháp lý phổ quát. Nhiều tổ chức cần bổ sung compartments: `FINANCIAL`, `HEALTH`, `IDENTITY`, `LEGAL_HOLD`, `CROSS_BORDER_RESTRICTED`, `TENANT_PRIVATE`.
+**This is only an illustrative taxonomy**, not a mandatory standard or universal legal label. Many organizations need additional compartments: `FINANCIAL`, `HEALTH`, `IDENTITY`, `LEGAL_HOLD`, `CROSS_BORDER_RESTRICTED`, `TENANT_PRIVATE`.
 
-### Hai chiều độc lập
+### Two independent dimensions
 
-- **Sensitivity level:** mức độ nhạy cảm, có thể có thứ tự.
-- **Policy attributes/compartments:** nhóm mục đích, pháp lý, dự án, tenant, role, location, retention, có thể **không có thứ tự toàn phần**.
+- **Sensitivity level:** degree of sensitivity, potentially ordered.
+- **Policy attributes/compartments:** purpose, legal, project, tenant, role, location, retention groups, which may **have no total ordering**.
 
-Một nhân viên có clearance `RESTRICTED` nhưng không thuộc case assignment vẫn có thể phải bị từ chối. Một chương trình có entitlement `HEALTH` không tự đọc được `FINANCIAL`.
+An employee holding `RESTRICTED` clearance who is not on the case assignment may still need to be denied. A program with `HEALTH` entitlement cannot automatically read `FINANCIAL`.
 
-### Trạng thái không xác định
+### Unknown states
 
-Không ép `UNCLASSIFIED` thành `PUBLIC`. Dùng `UNCLASSIFIED`/`REVIEW_REQUIRED`/`QUARANTINED` với quy tắc **không phục vụ rộng cho tới khi đánh giá xong**; có owner và deadline để tránh dữ liệu treo vĩnh viễn.
+Never force `UNCLASSIFIED` to `PUBLIC`. Use `UNCLASSIFIED`/`REVIEW_REQUIRED`/`QUARANTINED` with rules **blocking broad serving until evaluated**, backed by owners and deadlines to prevent data from hanging forever.
 
-## 7. Chọn rule gán nhãn cho từng row
+## 7. Selecting labeling rules per row
 
-Các nguồn tín hiệu:
+Signal sources:
 
-- Data category và field có PII.
+- Data category and PII-bearing fields.
 - Source system/classification.
-- Loại business workflow.
+- Business workflow type.
 - Tenant/project/organization restrictions.
-- Attachments, OCR hoặc free-text content.
-- User/processor classification đề xuất (untrusted).
-- Inferred sensitive attributes hoặc kết quả model.
+- Attachments, OCR, or free-text content.
+- User/processor-proposed classification (untrusted).
+- Inferred sensitive attributes or model outputs.
 - Case/incident/legal preservation status.
-- Purpose hoặc recipient restrictions.
-- Data residency và transfer constraints.
-- Reclassification từ owner/auditor.
-- Version và context của nguồn.
+- Purpose or recipient restrictions.
+- Data residency and transfer constraints.
+- Reclassification by owner/auditor.
+- Source version and context.
 
-### Ví dụ rule giả định
+### Hypothetical rule example
 
 ```text
 IF contains_approved_public_release == true
@@ -194,127 +194,127 @@ THEN INTERNAL
 ELSE REVIEW_REQUIRED / restrict until classified
 ```
 
-Đây là **quy tắc khái niệm**; production cần xử lý xung đột, source trust, false positives/negatives, exceptions, allowed purposes và decision logging. Một `contains_contact_data=false` do detector trả không chứng minh không có PII trong PDF/free text.
+This is a **conceptual rule**; production must handle conflicts, source trust, false positives/negatives, exceptions, allowed purposes, and decision logging. A `contains_contact_data=false` returned by a detector does not prove no PII exists inside PDFs/free text.
 
-### Không downgrade tự động khi một field được mask
+### Do not auto-downgrade when one field is masked
 
-Nếu một row có raw identity đã xuất sang log/backup rồi ứng dụng tạo bản masked, **bản mới có thể giảm rủi ro ở output**, nhưng old rows, versions, attachments, exports và index cần xử lý riêng. Không đổi tất cả lịch sử sang `PUBLIC` chỉ vì một DTO được che trường hiển thị.
+If a row with raw identity was exported to logs/backups and the app then builds a masked version, **the new version can reduce exposure at output**, yet old rows, versions, attachments, exports, and indexes require separate handling. Do not switch all history to `PUBLIC` simply because one DTO masks a display field.
 
-## 8. Ai là nguồn có thẩm quyền cho row label?
+## 8. Who is the authoritative source for row labels?
 
-Đặt một cột `classification` và cho mọi writer sửa là lỗ hổng chính sách.
+Putting a `classification` column in a table and letting any writer edit it is a policy hole.
 
-### Vai trò
+### Roles
 
-| Vai trò | Được làm gì? | Điều kiện |
+| Role | What they may do | Conditions |
 | --- | --- | --- |
-| Data owner | Định nghĩa nhãn và review ngoại lệ | Có policy, scope và evidence |
-| Classification service | Tính/gắn nhãn theo rules được duyệt | Workload identity hẹp, versioned |
-| Application writer | Tạo/sửa business fields | Không tự hạ nhãn trái policy |
-| Sensitive reviewer | Review manual escalation/downgrade | Separation of duties nếu cần |
-| Data steward | Catalog/lineage và chất lượng nhãn | Không mặc nhiên có quyền đọc raw |
-| Analyst | Đọc dataset được duyệt | Không override label để xuất dữ liệu |
-| Lifecycle worker | Đánh giá retention/deletion | Không tự xóa hold hoặc thay classification |
-| Security/auditor | Kiểm policy và access outcomes | Có scope, không cần full PII by default |
+| Data owner | Defines labels and reviews exceptions | Has policy, scope, and evidence. |
+| Classification service | Computes/assigns labels per approved rules | Narrow workload identity, versioned. |
+| Application writer | Creates/edits business fields | Cannot downgrade labels against policy. |
+| Sensitive reviewer | Reviews manual escalations/downgrades | Separation of duties if needed. |
+| Data steward | Catalog/lineage and label quality | No default permission to read raw. |
+| Analyst | Reads approved datasets | Cannot override labels to export data. |
+| Lifecycle worker | Evaluates retention/deletion | Cannot clear holds or change classification. |
+| Security/auditor | Inspects policies and access outcomes | Scoped; no full PII by default. |
 
-### Nhãn đến từ client không đáng tin
+### Client-supplied labels are untrusted
 
 ```json
 {
   "caseRef": "CASE-103",
   "classification": "PUBLIC",
-  "message": "Ảnh giấy tờ..."
+  "message": "Document photo..."
 }
 ```
 
-Nếu user gửi `classification=PUBLIC` và backend chấp nhận, một record restricted có thể bị đưa vào dataset public. **Client label chỉ là hint/đề xuất**; authoritative policy phải dựa nguồn và quyền có thể kiểm, với reviewer khi cần.
+If a user sends `classification=PUBLIC` and the backend accepts it, a restricted record could enter a public dataset. **Client labels are only hints/proposals**; authoritative policy must rely on verifiable sources and permissions, involving reviewers when needed.
 
-### Review downgrade
+### Downgrade reviews
 
-Nâng nhãn có thể thực hiện theo rule khi phát hiện rủi ro cao; hạ nhãn thường cần xem nguồn, old copies, current content, chủ thể, purpose và allowed recipients. Không biến mọi downgrade thành chỉ cần role `editor` có thể đổi một số nguyên.
+Escalating labels can happen automatically via rules when high risk is detected; downgrading generally requires checking sources, old copies, current content, subjects, purposes, and allowed recipients. Never reduce every downgrade to an `editor` role changing an integer.
 
-## 9. Metadata tối thiểu cho row classification
+## 9. Minimal metadata for row classification
 
-Một row hoặc companion registry có thể có:
+A row or companion registry may hold:
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `tenant_ref` | Phạm vi tenant |
-| `record_ref` | ID logic không chứa PII trực tiếp |
-| `classification_level` | Mức nhạy cảm |
-| `compartment_refs` | Nhóm quyền/đặc tính không sắp thứ tự |
+| `tenant_ref` | Tenant scope |
+| `record_ref` | Logical ID containing no direct PII |
+| `classification_level` | Sensitivity level |
+| `compartment_refs` | Unordered permission/property groups |
 | `data_category_refs` | PII/contact/identity/sensitive attributes |
-| `purpose_refs` | Mục đích được duyệt |
-| `classification_source_ref` | Source hay reviewer nào |
-| `classification_rule_version` | Bản rule |
-| `classification_decision_ref` | Evidence của quyết định nhãn |
+| `purpose_refs` | Approved purposes |
+| `classification_source_ref` | Which source or reviewer |
+| `classification_rule_version` | Rule version |
+| `classification_decision_ref` | Evidence of the label decision |
 | `classification_revision` | Monotonic version |
-| `effective_at` | Mốc hiệu lực |
-| `source_revision` | Phiên bản business record |
-| `lifecycle_state` | ACTIVE/RESTRICTED/DELETION_PENDING... |
-| `retention_policy_ref` | Quy tắc giữ/xóa |
-| `hold_ref` | Trường hợp giữ có thẩm quyền |
-| `owner_ref` | Người chịu trách nhiệm |
-| `last_review_at` | Mốc kiểm lại |
+| `effective_at` | Effective timestamp |
+| `source_revision` | Business record version |
+| `lifecycle_state` | `ACTIVE`/`RESTRICTED`/`DELETION_PENDING`... |
+| `retention_policy_ref` | Retention/deletion rule |
+| `hold_ref` | Authorized hold case |
+| `owner_ref` | Accountable owner |
+| `last_review_at` | Re-inspection timestamp |
 
-Một metadata field có thể thiếu trong bảng chính nhưng được lấy từ registry khi ra quyết định. Tuy nhiên **mất kết nối hoặc cache stale** cần hành vi rõ: với data restricted, không coi label missing là `PUBLIC`.
+A metadata field can be absent from the main table and fetched from a registry at decision time. However, **disconnection or stale cache** needs explicit behavior: for restricted data, never treat a missing label as `PUBLIC`.
 
-### Avoid “classification as free text”
+### Avoid "classification as free text"
 
-Giới hạn enum/code, schema version và transformations; tránh `"secret-ish"`, `"normal-private"` không được định nghĩa khiến workers quyết định khác nhau. Nếu thêm classification mới, phải review compatibility toàn bộ readers/exporters.
+Constrain enums/codes, schema versions, and transformations; avoid undefined values like `"secret-ish"` or `"normal-private"` causing workers to make inconsistent decisions. Adding a new classification requires reviewing compatibility across all readers/exporters.
 
-## 10. Row classification và column classification phải kết hợp
+## 10. Row classification and column classification must combine
 
-Một record `customer_profile` có thể chứa:
+A `customer_profile` record may contain:
 
-| Field | Phân loại minh họa | Mục đích |
+| Field | Illustrative classification | Purpose |
 | --- | --- | --- |
-| `subject_ref` | Linkable/pseudonymous | Reference/joins theo quyền |
-| `display_name` | Direct identifier | Hỗ trợ theo case |
-| `contact_email` | Direct identifier | Gửi thông báo theo purpose |
-| `verification_status` | Confidential business attribute | Workflow |
-| `identity_number` | Restricted identifier | Xác minh có kiểm soát |
-| `identity_image_ref` | Link tới restricted object | Chỉ truy cập qua authorized path |
-| `created_at` | Quasi-identifier theo context | Audit/retention |
-| `internal_note` | Free text, có thể sensitive | Review/classification |
+| `subject_ref` | Linkable/pseudonymous | Reference/joins per privilege. |
+| `display_name` | Direct identifier | Case-based support. |
+| `contact_email` | Direct identifier | Purpose-bound notifications. |
+| `verification_status` | Confidential business attribute | Workflow. |
+| `identity_number` | Restricted identifier | Controlled verification. |
+| `identity_image_ref` | Link to restricted object | Accessed only via authorized path. |
+| `created_at` | Quasi-identifier by context | Audit/retention. |
+| `internal_note` | Free text, potentially sensitive | Review/classification. |
 
-Nếu cùng record chứa `identity_number`, row-level label có thể là `RESTRICTED` để cảnh báo rủi ro. Nhưng một API cho support agent chỉ cần `verification_status` có thể phục vụ **safe projection** theo permission, không bắt buộc cho đọc raw row.
+If the same record contains `identity_number`, the row-level label can be `RESTRICTED` to signal risk. Yet an API for a support agent needing only `verification_status` can serve a **safe projection** per permission rather than forcing a raw row read.
 
-### Hai lỗi đối xứng
+### Two symmetric errors
 
-- **Chỉ column masking:** User vẫn thấy những hàng mà họ không được phép biết tồn tại.
-- **Chỉ row filtering:** User được xem row nhưng nhận toàn bộ trường restricted qua `SELECT *`.
+- **Column masking only:** Users still see the existence of rows they have no permission to know exist.
+- **Row filtering only:** Users can view the row yet receive all restricted fields via `SELECT *`.
 
-Cần **row authorization + field projection/masking + purpose + action-specific access**, có thể tách materialized views/serving models để giảm nguy cơ.
+Combine **row authorization + field projection/masking + purpose + action-specific access**, potentially separating materialized views/serving models to reduce risk.
 
-## 11. Row classification không phải một “clearance number” toàn năng
+## 11. Row classification is not an all-powerful "clearance number"
 
-Cách đơn giản hóa:
+Oversimplification:
 
 ```text
 user.clearance >= record.classification
 => ALLOW
 ```
 
-Quy tắc này thiếu:
+This rule lacks:
 
 - Tenant ownership.
 - Case assignment/care team/project membership.
 - Allowed processing purpose.
-- Subject consent/basis review khi áp dụng.
-- Resource lifecycle state, hold và export limits.
-- Compartment hoặc residency restrictions.
+- Subject consent/basis review where applicable.
+- Resource lifecycle state, holds, and export limits.
+- Compartments or residency restrictions.
 - Field-level permissions.
-- Session trust/MFA, device/region, workload identity khi cần.
-- Action cụ thể: `read_summary` khác `read_document`, `train` khác `export`.
+- Session trust/MFA, device/region, workload identity where needed.
+- Specific actions: `read_summary` differs from `read_document`, `train` differs from `export`.
 - Rate limits/bulk query controls.
-- Version của classification và quyền.
+- Classification and permission versions.
 
-### Mô hình đúng hướng
+### Correct directional model
 
 ```text
 ALLOW(action, actor, record, context)
-  khi và chỉ khi các kiểm tra có hiệu lực đều đạt:
+  if and only if all effective checks pass:
   authenticated actor
   AND tenant / relationship scope
   AND purpose approved
@@ -326,30 +326,30 @@ ALLOW(action, actor, record, context)
   AND no stronger deny/exception condition
 ```
 
-**Đây là biểu thức tư duy, không là chính sách có thể copy chạy**. Các ràng buộc khác nhau giữa role và action; ví dụ legal hold có thể cấm xóa nhưng **không cho phép người thường đọc raw**.
+**This is a conceptual expression, not a policy to copy and execute.** Constraints vary by role and action; for example, a legal hold may prohibit deletion yet **still forbid regular users from reading raw content**.
 
-## 12. RLS thực thi điều gì, không thực thi điều gì?
+## 12. What RLS enforces and what it does not
 
-**Row-Level Security** trong database (khi hệ quản trị hỗ trợ) áp điều kiện ở mức hàng để giới hạn dữ liệu cho các database roles/contexts hoặc thao tác. Đây là một lớp bảo vệ quan trọng nhưng không bao phủ mọi đường:
+**Row-Level Security** in a database (when supported by the DBMS) applies row-level conditions to limit data for database roles/contexts or operations. It is an important protective layer, yet does not cover all paths:
 
-- Các DB roles có đặc quyền bypass/owner semantics.
-- Backup, replication, data dumps hoặc direct storage access.
-- ETL dùng service accounts có quyền rộng.
-- Materialized views/caches hoặc exports đã tạo.
+- DB roles with bypass privileges/owner semantics.
+- Backups, replication, data dumps, or direct storage access.
+- ETL using broad-privilege service accounts.
+- Materialized views/caches or already-generated exports.
 - ORM raw SQL, stored procedures/security-definer functions.
-- Query results chuyển tới AI, BI, search hoặc processor.
-- Dữ liệu đã tải offline trước khi revoke.
-- Quyền điều khiển lifecycle/delete/restore ngoài câu SELECT.
-- Derived records thiếu nhãn hoặc tenant.
-- Cross-tenant data leakage trước khi đưa vào database.
+- Query results passed to AI, BI, search, or processors.
+- Data already downloaded offline prior to revocation.
+- Lifecycle/delete/restore control privileges outside `SELECT`.
+- Derived records missing labels or tenants.
+- Cross-tenant data leakage prior to database insertion.
 
-### RLS không phải phân loại tự động
+### RLS is not automatic classification
 
-Một DB có thể có policy chỉ lọc `tenant_id` nhưng vẫn không phân biệt `INTERNAL`/`RESTRICTED`. Hoặc có classification column nhưng RLS chỉ đọc flag `is_public` cũ, tạo drift. Thiết kế cần **authoritative classification → policy binding → DB enforcement → API/egress verification**.
+A DB may have a policy filtering only `tenant_id` without distinguishing `INTERNAL`/`RESTRICTED`. Or it may have a classification column while RLS reads a legacy `is_public` flag, creating drift. Designs require **authoritative classification -> policy binding -> DB enforcement -> API/egress verification**.
 
-## 13. PDP, PEP và classification registry
+## 13. PDP, PEP, and classification registry
 
-Có thể thiết kế như sau:
+Can be designed as follows:
 
 ```mermaid
 flowchart TD
@@ -367,19 +367,19 @@ flowchart TD
   SQL -. "No broad raw logs" .-> AUD
 ```
 
-- **PEP (Policy Enforcement Point):** nơi chặn hoặc giới hạn thao tác, có thể API gateway, DB RLS, data access service, export gateway.
-- **PDP (Policy Decision Point):** trả quyết định dựa trên actor/resource/context/policy, có thể là service hoặc logic nội bộ.
-- **PIP/attribute sources:** nguồn tenant/case/classification/hold đã xác minh.
-- **Registry/lineage:** map record tới nhãn, source version và derived assets.
-- **Audit/evidence:** quyết định, execution và scope, tránh raw data.
+- **PEP (Policy Enforcement Point):** where operations are blocked or bounded—API gateway, DB RLS, data access service, export gateway.
+- **PDP (Policy Decision Point):** returns decisions based on actor/resource/context/policy—a service or internal logic.
+- **PIP/attribute sources:** verified sources for tenant/case/classification/hold.
+- **Registry/lineage:** maps records to labels, source versions, and derived assets.
+- **Audit/evidence:** decisions, executions, and scope, avoiding raw data.
 
-### Một lựa chọn kiến trúc
+### An architectural choice
 
-Khi DB RLS có thể enforce mạnh phần tenant/classification, đưa những điều kiện đó vào DB để hạn nguy cơ query sai. Những ràng buộc nghiệp vụ động như case assignment/purpose có thể ở policy service/gateway, nhưng cần đánh giá **chúng có bị bypass bởi service account hoặc direct SQL hay không**. Thiết kế defense in depth không tự cho phép một lớp bypass lớp khác.
+When DB RLS can strongly enforce tenant/classification filters, push those conditions into the DB to limit buggy queries. Dynamic business constraints like case assignment/purpose can live in a policy service/gateway, while assessing **whether service accounts or direct SQL can bypass them**. Defense-in-depth design does not permit one layer to bypass another.
 
-## 14. Classification theo lifecycle của bản ghi
+## 14. Classification across the record lifecycle
 
-Một record có thể đi qua:
+A record can progress through:
 
 ```mermaid
 stateDiagram-v2
@@ -401,49 +401,49 @@ stateDiagram-v2
   VERIFIED_WITH_SCOPE --> [*]
 ```
 
-Nhãn phân loại có thể thay đổi trong khi lifecycle state vẫn `ACTIVE`. Đừng dùng một enum `isSensitive` làm cả classification, access approval và retention state.
+Classification labels can change while the lifecycle state remains `ACTIVE`. Never use a single `isSensitive` boolean to represent classification, access approval, and retention state simultaneously.
 
-### Điểm thời gian phải rõ
+### Timestamps must be distinct
 
-- `created_at` là mốc tạo record, không tự là retention start.
-- `classified_at` chỉ nói quyết định nhãn xảy ra lúc nào.
-- `effective_at` xác định policy áp dụng từ mốc nào.
-- `purpose_ended_at` là trigger nghiệp vụ có thể cần cho retention.
-- `retention_due_at` là mốc đánh giá, không là bằng chứng đã xóa.
-- `hold_released_at` có thể mở lại việc đánh giá eligibility.
-- `verified_deleted_at` phải gắn target scope, không là cờ toàn hệ.
+- `created_at` is record creation time, not automatically retention start.
+- `classified_at` only tells when the label decision occurred.
+- `effective_at` defines from when the policy applies.
+- `purpose_ended_at` is a business trigger that may be needed for retention.
+- `retention_due_at` is an evaluation milestone, not proof of deletion.
+- `hold_released_at` can reopen eligibility evaluation.
+- `verified_deleted_at` must attach to a target scope, not a system-wide flag.
 
-## 15. Dữ liệu được phân loại từ nhiều nguồn: xử lý xung đột
+## 15. Multi-source classified data: resolving conflicts
 
-Giả sử một row do ba nguồn gửi:
+Suppose a row receives signals from three sources:
 
-- CRM nói `INTERNAL`.
-- OCR service phát hiện số giấy tờ và đề xuất `RESTRICTED`.
-- User form gửi `classification=PUBLIC`.
+- CRM says `INTERNAL`.
+- OCR service detects an ID number and proposes `RESTRICTED`.
+- User form sends `classification=PUBLIC`.
 
-Một hệ thống chỉ chọn “giá trị cập nhật gần nhất” có thể hạ nhãn. Cần định nghĩa **trust precedence và conflict resolution**.
+A system choosing only "most recent update wins" can downgrade labels. Define **trust precedence and conflict resolution**.
 
-### Một thiết kế tham khảo
+### A reference design
 
-1. Data owner duyệt classification taxonomy và rule version.
-2. Một số nguồn trusted có thể **nâng** nhãn khi phát hiện sensitive categories.
-3. Untrusted client tag không được hạ nhãn.
-4. Một dòng chứa restricted raw được quarantine hoặc gắn restricted cho tới review.
-5. Muốn downgrade cần review content, old versions/copies và purpose.
-6. Ghi cả `source_rule_ref`, `evidence_ref`, `classification_revision`.
-7. Khi sources không đồng thuận, chuyển `REVIEW_REQUIRED`, không chọn mức thấp nhất.
-8. Quản lý default deny theo action khi chưa có kết luận.
-9. Propagate thay đổi tới derived rows/exports đã quản lý.
-10. Có kiểm tra regression cho trường hợp dữ liệu thay đổi khi detector đã chạy.
+1. Data owner approves classification taxonomy and rule versions.
+2. Selected trusted sources may **escalate** labels when detecting sensitive categories.
+3. Untrusted client tags must never downgrade labels.
+4. Rows containing restricted raw data are quarantined or marked restricted pending review.
+5. Downgrades require reviewing content, old versions/copies, and purpose.
+6. Record `source_rule_ref`, `evidence_ref`, and `classification_revision`.
+7. When sources disagree, transition to `REVIEW_REQUIRED` rather than picking the lowest tier.
+8. Enforce default deny by action while unresolved.
+9. Propagate changes to managed derived rows/exports.
+10. Include regression tests for data changing after a detector already ran.
 
-**Thứ tự độ nhạy không thay tính có thẩm quyền của nguồn nhãn**. Không phải mọi người có clearance cao đều được tự sửa classification.
+**Sensitivity ordering does not replace source label authority.** Not everyone with high clearance may modify classifications at will.
 
-## 16. Aggregation/join làm thay đổi sensitivity
+## 16. Aggregation/joins alter sensitivity
 
-Một truy vấn có thể tạo result với rủi ro lớn hơn từng input:
+A query can produce a result with higher risk than any individual input:
 
 ```sql
--- Ví dụ không khuyến nghị cho analyst chỉ cần KPI
+-- Discouraged example for an analyst who only needs KPIs
 SELECT *
 FROM support_cases c
 JOIN customer_profiles p
@@ -454,49 +454,49 @@ JOIN identity_documents d
  AND d.case_ref = c.case_ref;
 ```
 
-Sau `JOIN`, một hàng có thể kết hợp case summary với email, ảnh giấy tờ, OCR hoặc risk score. Nếu chỉ giữ nhãn của `support_cases`, query result sẽ bị **under-classified**.
+After `JOIN`, a row can combine case summary with email, ID photo, OCR, or risk score. Keeping only `support_cases`'s label **under-classifies** the query result.
 
-### Quy tắc propagation
+### Propagation rules
 
-- Xác định `source_rows/source_fields` đã tham gia và transformation version.
-- Tính **output classification** từ inputs và phép biến đổi, không mù quáng copy nhãn của bảng đầu.
-- Với raw join hoặc concat, nhiều trường hợp cần nhãn phù hợp **mức nhạy cảm cao nhất và compartments kết hợp**.
-- Nhưng aggregation/generalization có thể giảm nguy cơ trong một **output được review**; không tự hạ nhãn chỉ vì SQL có `GROUP BY`.
-- Kiểm group nhỏ, differencing, drill-down và side-channel lộ sự tồn tại bản ghi.
-- Materialized views, search indexes, caches, BI extracts cần classification và retention riêng.
-- Khi input reclassified, output có thể phải invalidate/recompute/restrict.
-- Không dùng một số nguyên `MAX(classification_level)` làm chứng cứ đã xét đầy đủ compartments, purpose và recipient.
+- Identify participating `source_rows/source_fields` and transformation version.
+- Compute **output classification** from inputs and the transformation rather than blindly copying the first table's label.
+- For raw joins or concatenations, many cases require a label reflecting the **highest sensitivity and combined compartments**.
+- Aggregation/generalization can reduce risk in a **reviewed output**; never auto-downgrade labels solely because SQL contains `GROUP BY`.
+- Check small groups, differencing, drill-downs, and side channels revealing record existence.
+- Materialized views, search indexes, caches, and BI extracts need their own classification and retention.
+- When an input is reclassified, outputs may require invalidation/recomputation/restriction.
+- Never use an integer `MAX(classification_level)` as proof that compartments, purpose, and recipients were fully evaluated.
 
-### Hạn chế của “max label”
+### Limitation of "max label"
 
-Nếu kết hợp `FINANCIAL` và `HEALTH`, cả hai cùng mức `RESTRICTED` nhưng **compartment của output cần thể hiện cả hai**. Không thể chỉ giữ một mức numeric rồi cho mọi analyst có clearance ngang mức đọc dữ liệu hỗn hợp.
+Combining `FINANCIAL` and `HEALTH` both at `RESTRICTED` requires **the output's compartments to reflect both**. You cannot keep only one numeric level and let every analyst with matching clearance read mixed data.
 
-## 17. Aggregates và nguy cơ suy luận về một hàng
+## 17. Aggregates and single-row inference risk
 
-Một kết quả không chứa raw row vẫn có thể lộ:
+A result containing no raw rows can still disclose:
 
-- `COUNT(*)=1` trong nhóm hiếm.
-- Tổng/doanh thu của một subject.
-- Chênh lệch giữa hai queries chỉ thêm một record.
-- Pivot/filter theo địa điểm và thời gian cụ thể.
-- Thống kê nhiều ngày có thể suy ra event cá nhân.
-- Metadata `has_restricted_case=true` trong tenant chỉ một người.
+- `COUNT(*)=1` in a rare group.
+- Total/revenue of a single subject.
+- Difference between two queries differing by one record.
+- Pivoting/filtering by specific location and time.
+- Multi-day statistics revealing personal events.
+- Metadata `has_restricted_case=true` in a single-person tenant.
 
-### Biện pháp tham khảo
+### Reference mitigations
 
-- Threshold/suppression theo cohort và purpose.
-- Generalization của khu vực/thời gian/độ tuổi.
-- Giới hạn drill-down và query differencing.
-- Tách quyền `view_aggregate` với `view_row`.
-- Cân nhắc differential privacy cho thống kê phù hợp và có review.
-- Audit bulk/iterative queries, exports.
-- Không coi masked identifiers là anonymization.
+- Thresholds/suppression by cohort and purpose.
+- Generalization of region/time/age.
+- Restricting drill-downs and query differencing.
+- Separating `view_aggregate` from `view_row` permissions.
+- Considering differential privacy for suitable statistics with review.
+- Auditing bulk/iterative queries and exports.
+- Never treating masked identifiers as anonymization.
 
-**Row classification và RLS không tự ngăn inference từ output đã tổng hợp.** Phải review data product và recipient cụ thể.
+**Row classification and RLS do not prevent inference from aggregated outputs.** Specific data products and recipients must be reviewed.
 
-## 18. Classification không được mặc định kế thừa qua JSON/JSONB
+## 18. Classification must not inherit blindly through JSON/JSONB
 
-Một cột `payload` kiểu JSON có thể chứa biến động:
+A JSON column `payload` can hold volatile fields:
 
 ```json
 {
@@ -508,34 +508,34 @@ Một cột `payload` kiểu JSON có thể chứa biến động:
 }
 ```
 
-Nếu hệ tin giá trị `classification` trong payload, bản ghi restricted bị gắn nhãn thấp. Nếu hệ chỉ kiểm các cột cố định mà không inspect nội dung JSON nested/free text, phát sinh **schema blind spot**.
+If the system trusts the `classification` value inside the payload, a restricted record receives a low label. If the system inspects only fixed columns without inspecting nested JSON/free text, a **schema blind spot** arises.
 
-### Giảm rủi ro
+### Risk reduction
 
-1. Parse và validate theo schema allowlist.
-2. Loại keys không có purpose trước khi lưu khi khả thi.
-3. Xác định categories và label theo **source context và field classification**.
-4. Tránh raw JSON như một “hộp chứa mọi dữ liệu” không có retention.
-5. Không log full rejected JSON khi validation fail.
-6. Nếu parser/detector fail, giữ trạng thái `REVIEW_REQUIRED` hoặc quarantine.
-7. Đăng ký schema/policy versions.
-8. Kiểm downstream ETL `SELECT payload` và provider exports.
-9. Không dùng client-supplied classification field như nguồn có thẩm quyền.
-10. Test nested arrays, encoded values, attachments, OCR/free text.
+1. Parse and validate against an allowlist schema.
+2. Strip purposeless keys prior to storage when feasible.
+3. Determine categories and labels from **source context and field classification**.
+4. Avoid raw JSON as a "catch-all box" lacking retention.
+5. Do not log full rejected JSON on validation failure.
+6. If parsers/detectors fail, keep `REVIEW_REQUIRED` or quarantine status.
+7. Register schema/policy versions.
+8. Inspect downstream ETL `SELECT payload` and provider exports.
+9. Never treat a client-supplied classification field as authoritative.
+10. Test nested arrays, encoded values, attachments, and OCR/free text.
 
-## 19. Mô hình quan hệ tham khảo cho nhãn cấp row
+## 19. Reference relational model for row-level labels
 
-Tùy quy mô, thông tin classification có thể nằm:
+Depending on scale, classification info can live:
 
-- **Inline cùng row:** đơn giản để lọc, dễ đồng bộ khi transaction sửa business fields.
-- **Companion table:** metadata chuẩn hóa và phân quyền sửa nhãn độc lập.
-- **External classification registry:** tập trung policy/lineage xuyên nhiều databases, nhưng cần xử lý availability/cache/staleness.
-- **Hybrid:** các cột enforcement tối thiểu trong row, registry giữ provenance, compartments, history và decision evidence.
+- **Inline with the row:** simple to filter, easy to synchronize when transactions update business fields.
+- **Companion table:** normalized metadata with independent label-modification permissions.
+- **External classification registry:** centralized policy/lineage across databases, requiring availability/cache/staleness handling.
+- **Hybrid:** minimal enforcement columns inline, with a registry holding provenance, compartments, history, and decision evidence.
 
-### Schema SQL minh họa
+### Illustrative SQL schema
 
 ```sql
--- Minh họa PostgreSQL; IDs sử dụng UUID do hệ thống tạo.
+-- PostgreSQL illustration; IDs use system-generated UUIDs.
 CREATE TABLE case_records (
     tenant_id                 UUID NOT NULL,
     record_id                 UUID NOT NULL,
@@ -568,9 +568,9 @@ CREATE TABLE case_records (
 );
 ```
 
-Đây là **schema minh họa**, không đầy đủ các khóa/trigger, compartment relations, hold foreign keys, subject key scoping, encryption, write policies, source integrity và indexes của một hệ thật.
+This is an **illustrative schema**, omitting keys/triggers, compartment relations, hold foreign keys, subject key scoping, encryption, write policies, source integrity, and indexes of a real system.
 
-### Quy ước level minh họa
+### Illustrative level convention
 
 ```text
 1 = PUBLIC
@@ -579,9 +579,9 @@ CREATE TABLE case_records (
 4 = RESTRICTED
 ```
 
-Nhãn numeric giúp viết điều kiện đơn giản nhưng **không bảo đảm authorization**. Một bảng mapping taxonomy có version nên ghi nhãn/scope. **Không dùng 0 = UNKNOWN để vô tình cho mọi reader có clearance >= 0 đọc**; record chưa đánh giá nên quarantine hoặc fail closed.
+Numeric labels simplify writing predicates yet **do not guarantee authorization**. A versioned taxonomy mapping table should document labels/scopes. **Never use `0 = UNKNOWN` and accidentally allow any reader with `clearance >= 0` to read**; unevaluated records should quarantine or fail closed.
 
-### Metadata table có thể cần thêm
+### Additional metadata table that may be needed
 
 ```sql
 CREATE TABLE row_classification_decisions (
@@ -603,16 +603,16 @@ CREATE TABLE row_classification_decisions (
 );
 ```
 
-Bảng này là metadata history, không nên chứa raw `summary` hoặc OCR. Nếu labels/case refs linkable, bảng vẫn có classification, access và retention riêng.
+This table is metadata history and should not hold raw `summary` or OCR. Because labels/case refs can be linkable, the table still has its own classification, access, and retention.
 
-## 20. PostgreSQL Row-Level Security: ví dụ đọc theo tenant và nhãn
+## 20. PostgreSQL Row-Level Security: reading by tenant and label
 
-PostgreSQL hỗ trợ row security policies để lọc rows theo DB role và điều kiện. Ví dụ này **chỉ là lớp ràng buộc bổ sung** cho một application dùng service identity được kiểm soát, không thay business authorization theo case/purpose.
+PostgreSQL supports row security policies to filter rows by DB role and condition. This example **is only an additional constraint layer** for an application using a controlled service identity; it does not replace business authorization by case/purpose.
 
-### Cấu hình khái niệm
+### Conceptual configuration
 
 ```sql
--- Vai trò ví dụ; quản GRANT role/login phải làm riêng.
+-- Example role; login/role GRANT management must be done separately.
 CREATE ROLE app_case_reader NOLOGIN;
 
 ALTER TABLE case_records ENABLE ROW LEVEL SECURITY;
@@ -634,32 +634,32 @@ USING (
 );
 ```
 
-**Đây không phải policy production hoàn chỉnh**:
+**This is not a complete production policy**:
 
-- `current_setting('app.tenant_id')` và `app.clearance_level` là **session/transaction settings**. Nếu principal có thể tùy ý thực thi SQL, họ có thể tự đặt các giá trị này; chúng **không là nguồn identity đáng tin độc lập**.
-- Application phải lấy tenant/clearance từ authenticated/authorized context, không tin request body/header và **không cấp ad hoc SQL cho end users bằng cùng DB role**.
-- Role phải được grant quyền `SELECT` phù hợp và role membership đúng; policy không tự tạo quyền đọc bảng.
-- `classification_level <= clearance` chưa kiểm case assignment, purpose, compartments, field sensitivity, export rights và hold.
-- `FORCE ROW LEVEL SECURITY` giúp áp RLS cho table owner trong nhiều tình huống, nhưng **superuser/roles có `BYPASSRLS` và một số cơ chế đặc quyền vẫn là ngoại lệ**; phải giới hạn đường dùng.
-- Cần kiểm views, functions, partitioning, replication, backup và elevated jobs theo phiên bản PostgreSQL thực.
-- `current_setting` với giá trị sai định dạng UUID/int có thể gây lỗi; policy không cấp quyền rộng hơn nhưng cần xử lý lỗi đúng để tránh availability issue.
-- Query có quyền table owner hoặc các lối bypass khác không tự bị bảo vệ bởi logic application.
+- `current_setting('app.tenant_id')` and `app.clearance_level` are **session/transaction settings**. If a principal can execute arbitrary SQL, they can set these values themselves; they **are not an independent trusted identity source**.
+- The application must derive tenant/clearance from authenticated/authorized context, never trust request bodies/headers, and **never expose ad hoc SQL to end users under the same DB role**.
+- The role must be granted appropriate `SELECT` privileges and proper role membership; a policy does not create table read permission by itself.
+- `classification_level <= clearance` still omits case assignment, purpose, compartments, field sensitivity, export rights, and holds.
+- `FORCE ROW LEVEL SECURITY` applies RLS to table owners in many scenarios, yet **superusers/roles with `BYPASSRLS` and certain privileged mechanisms remain exceptions**; restrict their usage paths.
+- Inspect views, functions, partitioning, replication, backups, and elevated jobs under the actual PostgreSQL version.
+- `current_setting` with malformed UUID/int values can error; while policies do not broaden permissions, errors must be handled cleanly to avoid availability issues.
+- Queries running as table owner or via other bypasses are not automatically protected by application logic.
 
-### Tại sao còn cần application-level authorization?
+### Why application-level authorization is still needed
 
-Một người hỗ trợ trong `TENANT-A` có clearance `CONFIDENTIAL` vẫn không được tự xem mọi case confidential của tenant A. Application phải kiểm **assignment/team/approved purpose** trước khi truyền `record_id` hoặc phát query, và DB policies nên được tăng cường với relation-level constraints khi mô hình/chi phí cho phép.
+A support agent in `TENANT-A` with `CONFIDENTIAL` clearance still must not view every confidential case of tenant A. Applications must verify **assignment/team/approved purpose** before passing `record_id` or issuing queries, and DB policies should be reinforced with relation-level constraints where modeling/cost permit.
 
-## 21. Connection pooling: truyền tenant context đúng giao dịch
+## 21. Connection pooling: propagating tenant context per transaction
 
-Nếu application dùng connection pool, lỗi lớn là đặt một tenant context ở mức session rồi trả connection về pool. Request tenant B có thể nhận connection còn context tenant A.
+If an application uses a connection pool, a major bug is setting tenant context at session scope and returning the connection to the pool. Tenant B's request could receive a connection still holding tenant A's context.
 
-### Mẫu tư duy cho transaction-local context
+### Conceptual pattern for transaction-local context
 
 ```sql
 BEGIN;
 
--- Values minh họa; production backend phải derive từ
--- authenticated/authorized request và bind vào lệnh an toàn.
+-- Illustrative values; production backend must derive from
+-- authenticated/authorized request and bind safely.
 SELECT set_config(
     'app.tenant_id',
     '11111111-1111-4111-8111-111111111111',
@@ -667,38 +667,38 @@ SELECT set_config(
 );
 SELECT set_config('app.clearance_level', '3', true);
 
--- RLS policy được đánh giá trong transaction này.
+-- RLS policy is evaluated within this transaction.
 SELECT record_id, case_ref, summary
 FROM case_records;
 
 COMMIT;
 ```
 
-Tham số `is_local=true` tạo setting cục bộ trong transaction PostgreSQL. **Trong sản phẩm thực**, cần cân nhắc transaction boundaries, framework-managed transactions, datasource routing, error paths, retries, nested operations, async execution và statement/query cache.
+The `is_local=true` parameter makes the setting local to the PostgreSQL transaction. **In real products**, account for transaction boundaries, framework-managed transactions, datasource routing, error paths, retries, nested operations, async execution, and statement/query caches.
 
-### Một bộ kiểm thử bắt buộc
+### Mandatory test suite
 
-1. Tenant A query trên connection 1 rồi trả pool.
-2. Tenant B dùng lại connection 1.
-3. Không bị lộ row A.
-4. Transaction rollback không để context sai rò sang request sau.
-5. Khi không có tenant/clearance context, query deny/return empty.
-6. Async task không thừa hưởng security context của request trước.
-7. DBA/admin bypass paths không dùng trong API đa tenant.
-8. Read replica hoặc analytics connection có policy thích hợp.
-9. Không để user chạy arbitrary `SET`/`set_config` trực tiếp bằng DB role.
-10. Verify ORM native queries, stored functions và streaming cursors.
+1. Tenant A queries on connection 1 and returns it to the pool.
+2. Tenant B reuses connection 1.
+3. No tenant A row leaks.
+4. Transaction rollback does not leak stale context to the next request.
+5. Without tenant/clearance context, queries deny or return empty.
+6. Async tasks do not inherit security context from prior requests.
+7. DBA/admin bypass paths are not used in multi-tenant APIs.
+8. Read replicas or analytics connections have appropriate policies.
+9. Users cannot run arbitrary `SET`/`set_config` directly under the DB role.
+10. Verify ORM native queries, stored functions, and streaming cursors.
 
-**Một RLS policy đúng về SQL vẫn có thể thất bại nếu trust boundary của connection context bị thiết kế sai.**
+**An accurate SQL RLS policy can still fail if the connection context's trust boundary is poorly designed.**
 
-## 22. PostgreSQL write policies và hạn chế thay nhãn
+## 22. PostgreSQL write policies and restricting label modification
 
-Đọc, insert và update là các hành động khác nhau. Một service có thể được quyền sửa `summary` nhưng **không được tự hạ `classification_level`**.
+Reading, inserting, and updating are distinct actions. A service may have permission to update `summary` yet **must not be allowed to lower `classification_level` on its own**.
 
-### Ví dụ điều kiện update theo tenant/level
+### Example update condition by tenant/level
 
 ```sql
--- Tạo role riêng trong môi trường test; chưa cấp quyền.
+-- Create separate role in test environment; privileges not yet granted.
 CREATE ROLE app_case_editor NOLOGIN;
 
 CREATE POLICY case_records_editor_update
@@ -727,43 +727,43 @@ WITH CHECK (
 );
 ```
 
-**Chưa đủ để bảo vệ classification integrity**. Vì `WITH CHECK` xét hàng **mới**, một user có quyền update cột nhãn có thể thay `classification_level=4` thành `2` rồi qua rule. Cần:
+**Insufficient to protect classification integrity.** Because `WITH CHECK` evaluates the **new** row, a user permitted to update the label column could change `classification_level=4` to `2` and pass the rule. Require:
 
-- Cấp quyền update ở mức **những cột business được phép** khi DB hỗ trợ; tách role classification writer.
-- Trigger/constraint hoặc domain service bảo vệ các chuyển trạng thái classification.
-- Separation of duties/approval cho downgrade.
-- Optimistic locking trên `source_revision` và `classification_revision`.
-- Authz theo case/field/action/purpose, không chỉ clearance.
-- Kiểm UPDATE/INSERT/DELETE policies và grants theo từng role.
-- Không lạm dụng một shared admin role ở application layer.
-- Test update bằng role thấp, kể cả câu `UPDATE ... RETURNING` và SQL functions.
+- Grant `UPDATE` only on **permitted business columns** where the DB supports it; separate the classification writer role.
+- Triggers/constraints or domain services protecting classification state transitions.
+- Separation of duties/approval for downgrades.
+- Optimistic locking on `source_revision` and `classification_revision`.
+- Authz by case/field/action/purpose, not clearance alone.
+- Audit `UPDATE`/`INSERT`/`DELETE` policies and grants per role.
+- Avoid overusing a shared admin role at the application layer.
+- Test updates under low-privilege roles, including `UPDATE ... RETURNING` and SQL functions.
 
-### RLS không phải immutable record policy
+### RLS is not an immutable record policy
 
-Một record có legal hold vẫn có thể đọc theo quyền hẹp, nhưng có thể phải cấm delete/alter nội dung. Hành vi đó cần **lifecycle/hold-aware write control**, không tự xảy ra từ RLS `SELECT`.
+A record under legal hold may still be readable under a narrow scope yet must prohibit deletion/content alteration. That behavior requires **lifecycle/hold-aware write controls**, which do not emerge automatically from `SELECT` RLS.
 
-## 23. Views, functions, owner role và privilege bypass
+## 23. Views, functions, owner roles, and privilege bypasses
 
-Một policy đúng trên bảng nguồn có thể bị suy yếu ở đường truy vấn khác.
+A sound policy on a source table can be undermined through another query path.
 
-### Cần kiểm
+### Areas to verify
 
-- Table owner và roles có `BYPASSRLS`/superuser privileges.
-- `SECURITY DEFINER` functions chạy với đặc quyền người định nghĩa.
-- Views có owner/security semantics riêng; với một số phiên bản PostgreSQL có tùy chọn `security_invoker`.
-- Stored procedures, triggers, custom operators và external functions.
-- Direct BI connection bằng DBA/service role.
-- Materialized views được build bởi privileged jobs.
-- Database dumps, logical replication và CDC pipelines.
-- Row count/existence disclosure qua error, constraints, `RETURNING` hoặc function.
-- Connection pool/service-role credential dùng chung.
-- Test fixtures chạy dưới admin nên vượt tất cả RLS tests.
+- Table owners and roles with `BYPASSRLS`/superuser privileges.
+- `SECURITY DEFINER` functions executing with the definer's privileges.
+- Views having their own owner/security semantics; some PostgreSQL versions offer `security_invoker`.
+- Stored procedures, triggers, custom operators, and external functions.
+- Direct BI connections using DBA/service roles.
+- Materialized views built by privileged jobs.
+- Database dumps, logical replication, and CDC pipelines.
+- Row count/existence disclosure via errors, constraints, `RETURNING`, or functions.
+- Shared connection pool/service-role credentials.
+- Test fixtures running as admin and bypassing all RLS tests.
 
-### Nguyên tắc test
+### Testing principle
 
-**Test bằng chính database role và đường truy cập của client thật**, không chỉ chạy query trong psql bằng superuser rồi kết luận RLS có hiệu lực. Kiểm behavior của views/functions trên phiên bản DB đang triển khai; đừng đoán một view sẽ luôn tôn trọng policy theo invoker.
+**Test using the exact database role and access path of real clients**, not merely running queries in `psql` as superuser and concluding RLS works. Check view/function behavior on the deployed DB version; never assume a view always honors invoker policies.
 
-### Một truy vấn chỉ để demo không phải policy
+### A demo query alone is not a policy
 
 ```sql
 SELECT *
@@ -772,21 +772,21 @@ WHERE tenant_id = :tenant_id
   AND classification_level <= :clearance;
 ```
 
-Query này có thể hữu ích nhưng **không đủ làm cơ chế bảo vệ độc lập**, vì developer có thể quên filter, truyền tenant do client quyết định, hoặc dùng đường truy vấn khác. Cân nhắc DB RLS, authorized views/data access service và code/test guardrails cùng nhau.
+This query can be useful yet **is insufficient as an independent protection mechanism**, because developers can forget filters, pass client-controlled tenants, or use alternate query paths. Combine DB RLS, authorized views/data access services, and code/test guardrails.
 
-## 24. Column projection và row-aware masking
+## 24. Column projection and row-aware masking
 
-Một service có thể cho phép xem **status** của case nhưng không cho xem `identity_number`. Lựa chọn:
+A service may permit viewing a case's **status** while withholding `identity_number`. Options:
 
-1. **Omit** field không cần trong DTO/SQL `SELECT`.
-2. **Redact** field hoàn toàn khi output cần biết có field.
-3. **Partial mask** chỉ khi có need-to-know và đã đánh giá khả năng suy luận.
-4. **Tokenize** nếu cần correlation qua service chuyên trách, không để mapping rộng quyền.
-5. **Separate restricted table/object:** giảm data returned mặc định.
-6. **Restricted field endpoint:** kiểm quyền riêng khi muốn xem raw.
-7. **Per-row dynamic authorization:** field mask phụ thuộc classification, purpose và actor.
+1. **Omit** unneeded fields from DTOs/SQL `SELECT`.
+2. **Redact** fields completely when output needs to indicate presence.
+3. **Partial mask** only on need-to-know after assessing inference risk.
+4. **Tokenize** if correlation via a specialized service is needed, avoiding broad mapping rights.
+5. **Separate restricted tables/objects:** reduce default returned data.
+6. **Restricted field endpoints:** perform separate authorization when raw access is needed.
+7. **Per-row dynamic authorization:** field masking depends on classification, purpose, and actor.
 
-### Ví dụ API responses
+### API response example
 
 ```json
 {
@@ -797,128 +797,128 @@ Một service có thể cho phép xem **status** của case nhưng không cho xe
 }
 ```
 
-Đây có thể là response cho support agent không đủ quyền xem document, nhưng `documentAvailable` cũng là một tín hiệu về existence; chỉ cho nếu đáp ứng purpose. **Không đưa toàn customer entity vào serializer rồi rely on annotation mask cuối cùng** nếu raw đã bị log/cache/serialize ở nơi khác.
+This may be a response for a support agent lacking document permissions, yet `documentAvailable` is also an existence signal; expose it only if serving the purpose. **Do not pass full customer entities into serializers relying on final annotation masking** if raw data was already logged/cached/serialized elsewhere.
 
-### Tách data access objects
+### Separating data access objects
 
-Một `CaseSummaryView` chỉ có `caseRef/status/reasonCode` giúp giảm rủi ro hơn `CaseEntity` chứa raw OCR và các fields restricted được trả đi rồi mới che. **Projection tại DB/query** giảm volume và downstream copies.
+A `CaseSummaryView` containing only `caseRef`/`status`/`reasonCode` carries less risk than loading `CaseEntity` with raw OCR and restricted fields only to mask later. **DB/query projection** reduces volume and downstream copies.
 
-## 25. Authorization theo purpose và relationship
+## 25. Authorization by purpose and relationship
 
-Trong cùng tenant, một nhân viên có thể:
+Within the same tenant, an employee may:
 
-- Xem case được assignment.
-- Chỉ xem status đối với case của team liên quan.
-- Không đọc document attachments nếu không có verification task.
-- Được cập nhật note của case riêng.
-- Không xuất hàng loạt records sang CSV.
-- Được xử lý deletion workflow theo scope nhưng không có quyền đọc raw.
-- Không được dùng cases cho model training ngoài processing activity.
+- View assigned cases.
+- View only statuses for relevant team cases.
+- Be barred from reading document attachments without a verification task.
+- Update notes on their own cases.
+- Be barred from bulk-exporting records to CSV.
+- Execute scoped deletion workflows without permission to read raw content.
+- Be prohibited from using cases for model training outside approved processing activities.
 
-### Decision table ví dụ
+### Example decision table
 
-| Actor/purpose | Record | Action | Kết quả tham khảo |
+| Actor/purpose | Record | Action | Reference outcome |
 | --- | --- | --- | --- |
-| Assigned agent, support workflow | CONFIDENTIAL case assigned | Read summary | ALLOW scoped |
-| Same agent | RESTRICTED identity image | Read raw document | DENY unless approved verification role/purpose |
-| Unassigned agent | CONFIDENTIAL case khác | Read summary | DENY |
-| Tenant A actor | Tenant B case | Read any field | DENY |
-| Lifecycle worker | Eligible record with no hold | Delete via approved manifest | Controlled workflow |
-| Lifecycle worker | Hold-retained record | Delete | DENY/hold review |
-| Analyst | Aggregated KPI view | Read approved summary | ALLOW with disclosure checks |
-| Analyst | Raw support notes | Export | DENY outside approved purpose |
-| Backup restore worker | Old data snapshot | Serve externally | DENY until reconciliation |
+| Assigned agent, support workflow | Assigned `CONFIDENTIAL` case | Read summary | `ALLOW` scoped. |
+| Same agent | `RESTRICTED` identity image | Read raw document | `DENY` unless approved verification role/purpose. |
+| Unassigned agent | Another `CONFIDENTIAL` case | Read summary | `DENY`. |
+| Tenant A actor | Tenant B case | Read any field | `DENY`. |
+| Lifecycle worker | Eligible record with no hold | Delete via approved manifest | Controlled workflow. |
+| Lifecycle worker | Hold-retained record | Delete | `DENY`/hold review. |
+| Analyst | Aggregated KPI view | Read approved summary | `ALLOW` with disclosure checks. |
+| Analyst | Raw support notes | Export | `DENY` outside approved purpose. |
+| Backup restore worker | Old data snapshot | Serve externally | `DENY` until reconciliation. |
 
-Không dùng `sameTenant=true` làm một kết luận cấp quyền tổng quát. **Tenant isolation cần nhưng không đủ**.
+Never use `sameTenant=true` as a blanket authorization conclusion. **Tenant isolation is necessary but insufficient.**
 
-## 26. Reclassification: khi một row trở nên nhạy cảm hơn
+## 26. Reclassification: when a row becomes more sensitive
 
-Ví dụ:
+Example:
 
 ```text
-T0: case C103 chỉ có câu hỏi chung -> INTERNAL
-T1: user thêm số giấy tờ vào support note
-T2: detector phát hiện category IDENTITY
-T3: classification đề xuất RESTRICTED
-T4: owner/policy workflow xác nhận classification=RESTRICTED
-T5: cached summary, search results, BI extracts cũ cần review
+T0: case C103 has only a general question -> INTERNAL
+T1: user adds ID number into support note
+T2: detector identifies category IDENTITY
+T3: classification proposes RESTRICTED
+T4: owner/policy workflow confirms classification=RESTRICTED
+T5: cached summaries, search results, old BI extracts require review
 ```
 
-Nếu chỉ cập nhật cột `classification_level` mà không xử lý các bản khác:
+If only the `classification_level` column is updated without handling other copies:
 
-- Query cache có thể phục vụ raw theo policy cũ.
-- Search index không có label mới.
-- Export CSV đã gửi vẫn tồn tại.
-- RAG retriever dùng metadata stale.
-- Analytics dataset còn cột restricted.
-- Backup vẫn có phiên bản trước/sau.
-- Users còn open signed URLs hoặc links.
-- Frontend có cached response.
+- Query caches may serve raw data under the old policy.
+- Search indexes lack the new label.
+- Previously sent CSV exports still exist.
+- RAG retrievers use stale metadata.
+- Analytics datasets still contain restricted columns.
+- Backups still contain before/after versions.
+- Users may still hold open signed URLs or links.
+- Frontends may hold cached responses.
 
-### Workflow đúng hướng
+### Proper workflow
 
-1. Nhận event change có source revision.
-2. Re-evaluate classification theo policy version.
-3. Nếu tăng rủi ro, restrict sensitive paths kịp thời trước downstream update hoàn tất.
-4. Ghi authoritative label + revision atomically theo khả năng.
-5. Publish durable reclassification event qua outbox/CDC có kiểm soát.
-6. Invalidate/cập nhật search/cache/materialized views/exports có quản lý.
-7. Kiểm recipient/processor đang giữ bản theo quyền cũ.
-8. Verify từng target; không nói complete khi còn pending.
-9. Audit decision/source/rule phiên bản, không log raw PII.
-10. Chạy negative test old consumer/replay không hạ nhãn.
+1. Receive change event with source revision.
+2. Re-evaluate classification per policy version.
+3. If risk increases, restrict sensitive paths promptly before downstream updates complete.
+4. Persist authoritative label + revision atomically where feasible.
+5. Publish durable reclassification event via controlled outbox/CDC.
+6. Invalidate/update managed search/caches/materialized views/exports.
+7. Check recipients/processors holding copies under prior permissions.
+8. Verify each target; do not report complete while items remain pending.
+9. Audit decision/source/rule versions; do not log raw PII.
+10. Run negative tests confirming old consumers/replays cannot downgrade labels.
 
-## 27. Hạ nhãn (downgrade) phải có điều kiện kiểm chứng
+## 27. Downgrades require verifiable conditions
 
-Một record `RESTRICTED` không nên thành `PUBLIC` chỉ vì:
+A `RESTRICTED` record must not become `PUBLIC` solely because:
 
-- UI không còn hiển thị field nhạy cảm.
-- User xóa text ở một cột nhưng old versions còn.
-- Regex DLP không match sau một lần scan.
-- Data đã hash email nhưng vẫn linkable.
-- Một processor trả masked response, còn raw file source.
-- Account holder tự chọn mức thấp hơn.
-- Model prediction không chứa tên nên được gọi anonymous.
-- Backup encrypted nên classification không cần.
-- Một field bị null nhưng row còn identity attachment.
+- The UI no longer displays the sensitive field.
+- A user cleared text in one column while old versions remain.
+- DLP regex stopped matching after one scan.
+- Data hashed emails yet remains linkable.
+- A processor returned a masked response while holding the raw source file.
+- The account holder selected a lower tier themselves.
+- Model predictions omit names and are therefore called anonymous.
+- Backups are encrypted so classification is deemed unnecessary.
+- One field became null while the row still holds an identity attachment.
 
-### Điều kiện review
+### Review conditions
 
-- Xác định **record version, source/derived fields và attachments** được đánh giá.
-- Xác nhận purpose và nguồn có thẩm quyền.
-- Kiểm vẫn còn quasi-identifiers/linkage và inference rủi ro.
-- Xác định old exports/caches/versions/backup đã được xử lý/hạn chế đúng.
-- Review ai được phép downgrade và có cần hai người duyệt.
-- Ghi policy/rule version, reason code và effective time.
-- Cập nhật output/copy classification, không chỉ database column.
-- Recheck authorization và regression tests sau thay đổi.
+- Identify the evaluated **record version, source/derived fields, and attachments**.
+- Confirm purpose and authoritative source.
+- Check remaining quasi-identifiers/linkage and inference risks.
+- Confirm old exports/caches/versions/backups were properly handled/restricted.
+- Review who may approve downgrades and whether two-person approval is needed.
+- Record policy/rule version, reason code, and effective timestamp.
+- Update output/copy classifications, not solely database columns.
+- Recheck authorization and run regression tests after changes.
 
-**Downgrade không được vô tình mở quyền truy cập cũ trước khi hệ thống đồng bộ phân loại ở mọi nơi cần kiểm soát.**
+**Downgrades must never accidentally reopen old access paths before the system synchronizes classifications across all controlled locations.**
 
-## 28. Concurrency: tránh trạng thái business data và label lệch nhau
+## 28. Concurrency: avoiding drift between business data and labels
 
-Tình huống:
+Scenario:
 
-1. Transaction A đọc row `INTERNAL`.
-2. Transaction B thêm `identity_number` và ghi commit.
-3. A vẫn dùng label cũ để export.
-4. Classifier chạy asynchronous sau đó mới nâng nhãn.
+1. Transaction A reads row as `INTERNAL`.
+2. Transaction B adds `identity_number` and commits.
+3. A still uses the stale label to export.
+4. Asynchronous classifier runs later and raises the label.
 
-Khoảng giữa B và classifier là **classification lag**. Với data restricted, khoảng này có thể đủ để lộ.
+The window between B and the classifier is **classification lag**. For restricted data, this window can suffice for exposure.
 
-### Cách thiết kế
+### Design approaches
 
-- Tính/gắn nhãn đồng bộ trong transaction tạo/sửa sensitive fields khi phù hợp.
-- Với content cần OCR/ML detection bất đồng bộ, đặt row/new version ở `QUARANTINED/REVIEW_REQUIRED`, chưa mở serving/export.
-- Dùng `source_revision/classification_revision` cho optimistic concurrency.
-- Ghi outbox event cùng transaction khi có thể.
-- Đảm bảo downstream consumer không xử lý stale event như latest.
-- Nếu reclassification và read đồng thời, xây authorization ở **điểm sử dụng**, không chỉ ở bước load request trước đó.
-- Khi sự kiện fail, fail safe theo classification/purpose; có retry/owner.
-- Định nghĩa SLA monitoring cho label lag và impacted rows.
-- Không dùng `updated_at` do nhiều server clock để quyết định event nào mới hơn nếu có revision chuẩn.
+- Compute/assign labels synchronously inside the transaction creating/updating sensitive fields when feasible.
+- For content needing asynchronous OCR/ML detection, hold the row/new version in `QUARANTINED`/`REVIEW_REQUIRED`, blocking serving/export.
+- Use `source_revision`/`classification_revision` for optimistic concurrency.
+- Write outbox events in the same transaction where possible.
+- Prevent downstream consumers from treating stale events as latest.
+- Where reclassification and reads happen concurrently, enforce authorization at **point of use**, not only at an earlier request-load step.
+- When events fail, fail safe according to classification/purpose with retries/owners.
+- Define SLA monitoring for label lag and impacted rows.
+- Never use `updated_at` from multiple server clocks to order events when proper revisions exist.
 
-### Mẫu state
+### State pattern
 
 ```text
 SOURCE_REV=18, LABEL_REV=18, STATE=ACTIVE
@@ -928,62 +928,62 @@ SOURCE_REV=19, LABEL_REV=18, STATE=QUARANTINED
 SOURCE_REV=19, LABEL_REV=19, STATE=ACTIVE, LABEL=RESTRICTED
 ```
 
-Mô hình này dùng đồng bộ version lý tưởng; **không tự ép** mọi pipeline phải dùng cùng số revision, nhưng phải có một cách đáng tin để xác định nhãn có còn phù hợp với source version được phục vụ không.
+This model assumes ideal version synchronization; **do not blindly force** every pipeline onto identical revision numbers, yet ensure a reliable mechanism verifies whether a label remains valid for the served source version.
 
-## 29. Event ordering, CDC và distributed consumers
+## 29. Event ordering, CDC, and distributed consumers
 
-Một change-data-capture stream có thể có:
+A change-data-capture stream may see:
 
-- Event tạo row ở revision 7.
-- Event nâng nhãn ở revision 8.
-- Tombstone/deletion ở revision 9.
-- Retry của revision 7 đến **sau** revision 9.
+- Row creation event at revision 7.
+- Label escalation event at revision 8.
+- Tombstone/deletion at revision 9.
+- Retry of revision 7 arriving **after** revision 9.
 
-Nếu consumer áp “last arrival wins”, row đã xóa hoặc nhãn đã nâng có thể bị **hồi sinh/hạ nhãn** ở search, feature store hoặc export.
+If consumers apply "last arrival wins", a deleted row or escalated label can be **resurrected/downgraded** in search, feature stores, or exports.
 
-### Chống replay sai
+### Preventing invalid replays
 
-- Dùng monotonic source revision hoặc sequence theo entity/tenant.
-- Tách event time khỏi processing/arrival time.
-- Dùng idempotency key có event ID/source version.
-- Consumer lưu applied revision/tombstone state.
-- Reject/ignore stale events, kể cả async repair/rebuild.
-- Không cho event cũ ghi đè classification cao hơn mà không có quyết định downgrade hợp lệ.
-- Xử lý out-of-order events với reconciliation/compaction theo kiến trúc.
-- Quản lý DLQ/poison events và quyền truy cập payload.
-- Khi rebuild index từ snapshot, áp current label/deletion ledger.
-- Test concurrency, replay, duplicates, packet loss/partition recovery.
+- Use monotonic source revisions or sequences per entity/tenant.
+- Separate event time from processing/arrival time.
+- Use idempotency keys combining event ID and source version.
+- Consumers persist applied revision/tombstone state.
+- Reject/ignore stale events, including during async repairs/rebuilds.
+- Never allow an older event to overwrite a higher classification without a valid downgrade decision.
+- Handle out-of-order events with reconciliation/compaction per architecture.
+- Manage DLQs/poison events and payload access rights.
+- When rebuilding indexes from snapshots, apply the current label/deletion ledger.
+- Test concurrency, replays, duplicates, and partition/recovery scenarios.
 
-### Không log raw CDC records
+### Do not log raw CDC records
 
-Một CDC connector có thể gửi nguyên before/after images; đây là bản sao dữ liệu có classification, purpose, recipient và retention riêng. Event audit chỉ nên giữ metadata/refs, không tự dump CDC payload vào SIEM.
+A CDC connector may emit full before/after images; these are data copies with their own classification, purpose, recipients, and retention. Audit events should keep only metadata/refs, never dumping CDC payloads into SIEM.
 
-## 30. Tenant isolation trong row classification
+## 30. Tenant isolation in row classification
 
-Một row có thể là `INTERNAL` nhưng vẫn là **chỉ nội bộ của tenant A**, không có nghĩa tenant B đọc được.
+A row labeled `INTERNAL` is still **internal to tenant A**, not readable by tenant B.
 
-### Quy tắc cứng
+### Hard rules
 
-- Tenant của actor resolve từ trusted auth context.
-- Tenant của record resolve từ registry/DB, không từ client assertion.
-- Mọi JOIN giữa bảng multi-tenant dùng **đúng tenant key kết hợp với record key**.
-- Query/policy không thể bỏ tenant filter khi phân loại thấp.
-- Bulk operations phải kiểm scope của mọi row, không chỉ row đầu.
-- Service accounts/ETL có quyền đa tenant phải có purpose/authorization riêng.
-- Partitioning theo tenant không thay authorization nếu admin có cross-partition access.
-- Row-level security ở một DB không tự ràng buộc exports sang lake/BI.
-- Negative tests cố tình tráo `tenant_ref` và `record_ref`.
-- Log denied attempts không tiết lộ row tồn tại ở tenant khác.
+- Resolve actor tenant from trusted auth context.
+- Resolve record tenant from registry/DB, not client assertions.
+- All joins across multi-tenant tables use **the tenant key combined with the record key**.
+- Queries/policies must never drop tenant filters for low classifications.
+- Bulk operations must verify scope of every row, not only the first row.
+- Multi-tenant ETL/service accounts require explicit purpose/authorization.
+- Tenant partitioning does not replace authorization if admins have cross-partition access.
+- RLS in one DB does not automatically constrain exports to lakes/BI.
+- Negative tests deliberately swap `tenant_ref` and `record_ref`.
+- Log denied attempts without revealing row existence in another tenant.
 
-### Ví dụ JOIN sai và đúng hướng
+### Incorrect vs. properly scoped JOIN examples
 
 ```sql
--- Có thể sai nếu case_ref không unique toàn hệ:
+-- Can be wrong if case_ref is not globally unique:
 SELECT c.case_ref, m.message_text
 FROM support_cases c
 JOIN support_messages m ON m.case_ref = c.case_ref;
 
--- Cần tenant mapping và further row/purpose permissions:
+-- Requires tenant mapping plus further row/purpose permissions:
 SELECT c.case_ref, m.message_ref
 FROM support_cases c
 JOIN support_messages m
@@ -991,54 +991,54 @@ JOIN support_messages m
  AND m.case_ref = c.case_ref;
 ```
 
-**JOIN có tenant key chưa chứng minh caller được phép**. Nó chỉ giúp tránh một loại collision; các lớp RLS/ABAC/field restrictions vẫn cần.
+**A tenant-keyed JOIN does not prove the caller is authorized.** It only avoids one class of collisions; RLS/ABAC/field restrictions remain necessary.
 
-## 31. Mixed classifications trong một tenant và một case
+## 31. Mixed classifications within one tenant and one case
 
-Một case có thể gồm các tài sản:
+One case can involve multiple assets:
 
-| Asset | Classification minh họa | Allowed usage |
+| Asset | Illustrative classification | Allowed usage |
 | --- | --- | --- |
-| Case header/status | CONFIDENTIAL | Support status |
-| User reply free text | REVIEW_REQUIRED/CONFIDENTIAL | Assigned team only |
-| Identity document | RESTRICTED + IDENTITY | Verification staff |
-| OCR extract | RESTRICTED + IDENTITY | Restricted processing |
-| Verification result | CONFIDENTIAL | Approved downstream workflow |
-| Security audit event | RESTRICTED_METADATA | Security reviewer |
-| Public FAQ article | PUBLIC after approval | Published website |
+| Case header/status | `CONFIDENTIAL` | Support status |
+| User reply free text | `REVIEW_REQUIRED`/`CONFIDENTIAL` | Assigned team only |
+| Identity document | `RESTRICTED` + `IDENTITY` | Verification staff |
+| OCR extract | `RESTRICTED` + `IDENTITY` | Restricted processing |
+| Verification result | `CONFIDENTIAL` | Approved downstream workflow |
+| Security audit event | `RESTRICTED_METADATA` | Security reviewer |
+| Public FAQ article | `PUBLIC` after approval | Published website |
 
-### Đừng đưa raw restricted vào row summary
+### Do not pull raw restricted fields into row summaries
 
-Một service có thể lấy `case_header` đã được phép, rồi ORM eager-load `identity_documents` và serialize cả entity graph. Đây là rò dữ liệu dù RLS đã cho đọc case header.
+A service might fetch an authorized `case_header`, then let the ORM eager-load `identity_documents` and serialize the full entity graph. That leaks data even if RLS permitted reading `case_header`.
 
-**Giải pháp**: DTO/SQL projection theo action, tách lazy/restricted relationships, enforce quyền ở endpoint phục vụ attachment, kiểm cả ORM mapping/JSON serialization và logs. Nhãn cấp row là một đầu vào để tạo giới hạn, không phải thẻ mở mọi quan hệ.
+**Solution:** action-specific DTO/SQL projections, separate lazy/restricted relationships, endpoint authorization for attachments, and checks on ORM mappings/JSON serialization and logs. Row-level labels serve as an input to impose limits, not a pass opening every relation.
 
-## 32. ORM/JPA và các đường bypass chính sách
+## 32. ORM/JPA and policy bypass paths
 
-Với Spring Boot/JPA:
+In Spring Boot/JPA:
 
-- Entity retrieval thường lấy nhiều cột hơn DTO cần.
-- Lazy relationships có thể bị serialize khi mapping response.
-- Native queries có thể bypass repository specifications nhưng **DB RLS vẫn enforce với role được áp đúng**.
-- Service gọi nhiều repositories/transactions có thể dùng connections khác tenant context.
-- Batch jobs, scheduled tasks và migration tool có elevated credentials.
-- Second-level/query caches có thể trả dữ liệu ngoài tenant nếu key/scope sai.
-- Open Session in View có thể gây query không mong muốn sau service authorization.
-- Exceptions/traces có thể log SQL bind values hoặc raw entity.
-- Auditor/debug console có thể truy cập bằng superuser role.
-- Deserialization/client-binding có thể cho sửa `classification_level` trực tiếp.
+- Entity retrieval often loads more columns than DTOs need.
+- Lazy relationships can serialize during response mapping.
+- Native queries can bypass repository specifications, though **DB RLS still enforces under properly scoped roles**.
+- Services calling multiple repositories/transactions may use connections with differing tenant contexts.
+- Batch jobs, scheduled tasks, and migration tools hold elevated credentials.
+- Second-level/query caches can return cross-tenant data if keys/scopes are wrong.
+- Open Session in View can trigger unintended queries after service authorization.
+- Exceptions/traces can log SQL bind values or raw entities.
+- Admin/debug consoles may connect using superuser roles.
+- Deserialization/client binding may allow directly modifying `classification_level`.
 
-### Một nguyên tắc Spring Boot
+### A Spring Boot principle
 
-Không nhận Entity có field `classification` từ request rồi gọi `save()` vô điều kiện. Dùng request DTO chỉ có fields nghiệp vụ được phép, service resolve record theo tenant/actor, chạy policy, và classification writer làm việc riêng khi cần. **DB RLS là defense in depth**, không thay business validation và entity change controls.
+Never accept an Entity containing a `classification` field from a request and call `save()` unconditionally. Use request DTOs with only permitted business fields, have the service resolve the record by tenant/actor and run policy, and let a separate classification writer act when needed. **DB RLS is defense in depth**, not a substitute for business validation and entity mutation controls.
 
-### Cẩn trọng với JPA entity listeners
+### Caution with JPA entity listeners
 
-Gắn nhãn trong callback có thể thiếu thông tin context, không cover bulk SQL/native updates hoặc CDC từ hệ khác. Cần classification enforce tại nguồn dữ liệu/transaction boundary và test tất cả paths, không chỉ một `@PrePersist`.
+Labeling in callbacks can lack context and misses bulk SQL/native updates or external CDC. Enforce classification at the data source/transaction boundary and test all paths, not just `@PrePersist`.
 
-## 33. Java/Spring Boot: cổng đọc theo record và purpose
+## 33. Java/Spring Boot: record- and purpose-scoped read gateway
 
-Ví dụ interface biểu diễn ranh giới chính sách:
+Illustrative interfaces expressing policy boundaries:
 
 ```java
 package example.classification;
@@ -1064,7 +1064,7 @@ public record ClassifiedRecordView(
 ) {}
 ```
 
-Logic dịch vụ minh họa:
+Illustrative service logic:
 
 ```java
 package example.classification;
@@ -1089,7 +1089,7 @@ public final class ClassifiedCaseReader {
         String caseRef,
         RowPolicyContext context
     ) {
-        // Repository được scope bởi trusted tenant và DB role/RLS.
+        // Repository is scoped by trusted tenant and DB role/RLS.
         ClassifiedCase caseRecord = repository.findScoped(
             actor.tenantRef(), caseRef
         ).orElseThrow(
@@ -1104,7 +1104,7 @@ public final class ClassifiedCaseReader {
             throw new SecurityException("CASE_NOT_AVAILABLE");
         }
 
-        // Projection không đưa raw identity_document hay OCR.
+        // Projection omits raw identity_document or OCR.
         CaseSummaryDto result = new CaseSummaryDto(
             caseRecord.caseRef(),
             caseRecord.statusCode(),
@@ -1121,24 +1121,24 @@ public final class ClassifiedCaseReader {
 }
 ```
 
-Các kiểu `ClassifiedCase`, `ScopedCaseRepository`, `RowAuthorizationPolicy`, `RowAccessAudit`, `CaseSummaryDto` là interfaces/classes minh họa, **chưa phải chương trình biên dịch độc lập**.
+Types `ClassifiedCase`, `ScopedCaseRepository`, `RowAuthorizationPolicy`, `RowAccessAudit`, and `CaseSummaryDto` are illustrative interfaces/classes, **not a standalone compilable program**.
 
-### Phần production cần bổ sung
+### Production additions needed
 
-1. Tạo `VerifiedActor` từ authenticated context, không deserialize trực tiếp.
-2. Check purpose và assignment từ nguồn trusted, có version/revocation.
-3. Chống TOCTOU khi classification/lifecycle state thay đổi giữa load và phục vụ.
-4. Chỉ sử dụng trusted DB role và transaction-local RLS context.
-5. Dùng query projection, không cần load raw image/text vào memory.
-6. Hạn field/log/exception contents khi denied.
-7. Có read/export action separation, rate/volume controls.
-8. Test native queries và second-level caches.
-9. Test source revision/classification version stale.
-10. Audit metadata tối thiểu và verify actual response scope nếu cần.
+1. Construct `VerifiedActor` from authenticated context; never deserialize directly.
+2. Verify purpose and assignment from trusted sources with version/revocation checks.
+3. Prevent TOCTOU if classification/lifecycle state changes between load and serving.
+4. Use only trusted DB roles and transaction-local RLS context.
+5. Use query projections avoiding loading raw images/text into memory.
+6. Restrict field/log/exception contents on denial.
+7. Separate read/export actions with rate/volume controls.
+8. Test native queries and second-level caches.
+9. Test stale source revisions/classification versions.
+10. Record minimal audit metadata and verify actual response scope where needed.
 
-## 34. Policy YAML: kết hợp classification, RLS và vòng đời
+## 34. Policy YAML: combining classification, RLS, and lifecycle
 
-Mẫu sau là **tài liệu policy để review**, không phải config tự chạy trên PostgreSQL, Spring Security hoặc bất kỳ provider nào.
+The sample below is a **policy document for review**, not runnable config for PostgreSQL, Spring Security, or any provider.
 
 ```yaml
 row_classification_policy:
@@ -1217,19 +1217,19 @@ row_classification_policy:
     last_review_ref: null
 ```
 
-### Điểm cần đọc đúng
+### Reading it accurately
 
-- `approval_ref: null`: chưa phê duyệt.
-- `database_rls` là một yêu cầu cần mapping vào DB và roles thực, không tự bật policy.
-- `transaction_local_context` không tự tin cậy khi principal được chạy arbitrary SQL.
-- `unknown_context_action=DENY` phải có cơ chế xử lý nghiệp vụ không làm mất sự kiện/audit bắt buộc.
-- `downgrade_approval` bảo vệ quyết định nhãn nhưng không tự xác minh old versions/copies.
-- `derived_copy_reconciliation` cần targets, retries, evidence và owner.
-- `numeric_levels` không thay compartments, purpose, assignment hoặc retention.
+- `approval_ref: null`: not yet approved.
+- `database_rls` is a requirement needing mapping to actual DBs and roles; it does not enable policies by itself.
+- `transaction_local_context` is not trustworthy when principals can run arbitrary SQL.
+- `unknown_context_action=DENY` requires business handling that avoids losing mandatory events/audits.
+- `downgrade_approval` protects label decisions yet does not automatically verify old versions/copies.
+- `derived_copy_reconciliation` needs targets, retries, evidence, and owners.
+- `numeric_levels` do not replace compartments, purpose, assignment, or retention.
 
-## 35. JSON Schema: event cập nhật nhãn không mang raw content
+## 35. JSON Schema: label update event without raw content
 
-Một event classification nên chứa metadata cần đồng bộ, không dump toàn record.
+A classification event should carry metadata needed for synchronization rather than dumping the entire record.
 
 ```json
 {
@@ -1274,19 +1274,19 @@ Một event classification nên chứa metadata cần đồng bộ, không dump 
 }
 ```
 
-### Giới hạn
+### Limitations
 
-- Schema chặn extra fields **chỉ khi có validator thực thi**.
-- `format` có thể là annotation hoặc assertion tùy cấu hình validator.
-- Schema không xác thực actor/tenant/source ownership.
-- `classificationLevel` không bao gồm `PUBLIC` trong event minh họa; publication/downgrade cần workflow khác với approval riêng. Điều này là **lựa chọn thiết kế ví dụ**, không tiêu chuẩn.
-- Event không tự chứng minh nội dung record đã được phân loại đúng; cần rule/source evidence.
-- Consumer phải kiểm source revision/ordering trước khi update downstream.
-- Không log rejected raw events hoặc identifiers nhạy cảm khi schema fail.
+- Schema blocks extra fields **only when an enforcing validator runs**.
+- `format` may be annotation or assertion depending on validator config.
+- Schema does not authenticate actor/tenant/source ownership.
+- `classificationLevel` omits `PUBLIC` in the illustrative event; publication/downgrade requires a separate workflow with dedicated approval. This is an **illustrative design choice**, not a standard.
+- The event does not prove record content was classified accurately; rule/source evidence is required.
+- Consumers must verify source revision/ordering before updating downstream.
+- Never log raw rejected events or sensitive identifiers on schema failure.
 
-## 36. Python: mô phỏng decision theo nhãn, tenant, assignment
+## 36. Python: simulating decisions by label, tenant, assignment
 
-Đoạn này dùng dữ liệu synthetic và minh họa **policy decision function**, không là authentication service production.
+This snippet uses synthetic data to illustrate a **policy decision function**, not a production authentication service.
 
 ```python
 from dataclasses import dataclass
@@ -1379,71 +1379,71 @@ assert not allow_case_summary(
 )
 ```
 
-### Vì sao ví dụ còn thiếu?
+### Why the example is incomplete
 
-- `Actor` là fixture; production phải xác thực và lấy relationship/purpose từ nguồn đáng tin.
-- Một tập `assigned_case_refs` có thể stale sau revoke; cần version/real-time checks theo risk.
-- Một compartment string đơn giản không đại diện đầy đủ policy thực.
-- Không kiểm legal hold, field masking, bulk export, row existence side-channel, data owner exceptions.
-- Không có RLS hoặc kiểm DB role/connection context.
-- Không có enforcement ở caches/search/analytics/processor.
-- Boolean `True` không chứng minh bytes được phục vụ đúng scope; cần execution evidence và tests.
-- Test này chỉ mô phỏng một action `read_summary`; không dùng lại cho `export_raw` hoặc `train_model`.
+- `Actor` is a fixture; production must authenticate and pull relationships/purposes from trusted sources.
+- An `assigned_case_refs` set can grow stale after revocation; real-time/version checks are needed per risk.
+- A single compartment string does not represent complete real-world policies.
+- Omits legal holds, field masking, bulk exports, row-existence side channels, and data owner exceptions.
+- Includes no RLS or DB role/connection context checks.
+- Includes no enforcement across caches/search/analytics/processors.
+- Boolean `True` does not prove bytes were served within scope; execution evidence and tests are required.
+- This test models only `read_summary`; do not reuse it for `export_raw` or `train_model`.
 
-## 37. Row classification và retention là hai chiều riêng
+## 37. Row classification and retention are separate dimensions
 
-Một nhãn `RESTRICTED` không mặc nhiên nghĩa là giữ dữ liệu lâu hơn hoặc ngắn hơn; retention phải dựa trên **purpose, processing activity, nghĩa vụ có hiệu lực, thời điểm bắt đầu, hold và dạng bản sao**. Ngược lại, một record `INTERNAL` không được giữ mãi chỉ vì không chứa thông tin nhạy cảm trực tiếp.
+A `RESTRICTED` label does not by default mean retaining data longer or shorter; retention must be based on **purpose, processing activity, effective obligations, start triggers, holds, and copy types**. Conversely, an `INTERNAL` record must not be kept forever just because it lacks direct sensitive info.
 
-| Thành phần | Quyết định | Ví dụ |
+| Component | Decision | Example |
 | --- | --- | --- |
-| Row classification | Mức nhạy cảm/compartment | RESTRICTED + IDENTITY |
-| Access state | Có thể phục vụ cho actor/action nào? | Assigned verifier only |
-| Business retention | Còn căn cứ giữ record tới khi nào? | Theo purpose end + quy tắc được duyệt |
-| Hold/exception | Có tạm giữ vì nghĩa vụ cụ thể không? | Evidence case hold |
-| Derived-copy retention | Index/feature/export có hạn riêng không? | OCR cache và BI export |
-| Backup retention | Recovery copy được giữ bao lâu? | Theo backup window/lock |
-| Audit-evidence retention | Event quyết định/kiểm tra được giữ tới khi nào? | Metadata theo policy riêng |
-| Deletion state | Những target nào đã được xử lý? | Primary verified; backup pending |
+| Row classification | Sensitivity level/compartments | `RESTRICTED` + `IDENTITY` |
+| Access state | Which actor/action can be served? | Assigned verifier only |
+| Business retention | Until when is there basis to retain? | Per purpose end + approved rules |
+| Hold/exception | Temporarily preserved for specific obligation? | Evidence case hold |
+| Derived-copy retention | Do indexes/features/exports have separate limits? | OCR cache and BI export |
+| Backup retention | How long are recovery copies kept? | Per backup window/lock |
+| Audit-evidence retention | Until when are decision/check events kept? | Metadata per separate policy |
+| Deletion state | Which targets have been processed? | Primary verified; backup pending |
 
-### Không dùng một cột làm tất cả
+### Never use one column for everything
 
-Một field `classification_level=4` không chứng minh record đang legal hold. Một field `deleted=true` không chứng minh file attachment, search cache và backup đã được purge. Thiết kế theo các chiều riêng, nhưng **tập hợp vào policy decision trước khi đọc, xuất hoặc xóa**.
+A field `classification_level=4` does not prove a record is under legal hold. A field `deleted=true` does not prove attachments, search caches, and backups were purged. Model dimensions separately, while **composing them into policy decisions before reading, exporting, or deleting**.
 
-## 38. Deletion theo row classification
+## 38. Deletion under row classification
 
-Khi một record hết mục đích hoặc có yêu cầu xử lý phù hợp, các bước phải xét:
+When a record's purpose ends or a valid handling request arrives, consider these steps:
 
-1. **Xác thực yêu cầu và subject/tenant scope**.
-2. **Xác định bản ghi chính xác**, source revision và classification.
-3. **Đánh giá retention và hold**, không xóa dữ liệu đang có nghĩa vụ giữ không được phép.
-4. **Hạn chế serving/egress** khi đã không còn được phép sử dụng.
-5. Tạo **deletion manifest** gồm primary row, fields, attachments, derived objects, indexes, exports và provider copies.
-6. Xử lý từng target với authorized workload, idempotency và retry.
-7. Cập nhật **tombstone/source revision** để ngăn stale CDC/replay.
-8. Kiểm database row/partition/version theo ngữ nghĩa và quyền verifier.
-9. Đối soát feature store, OCR/RAG, BI, caches, logs và test copies.
-10. Xem backup/immutable retention và restore gate.
-11. Ghi outcome từng target, pending/unknown/hold rõ.
-12. Đóng phạm vi khi đáp ứng tiêu chí, không chỉ dựa vào một boolean.
+1. **Authenticate request and subject/tenant scope**.
+2. **Identify exact record**, source revision, and classification.
+3. **Evaluate retention and holds**, avoiding deleting data under active preservation obligations.
+4. **Restrict serving/egress** once no longer permitted for use.
+5. Generate a **deletion manifest** covering primary row, fields, attachments, derived objects, indexes, exports, and provider copies.
+6. Process each target with authorized workloads, idempotency, and retries.
+7. Update **tombstone/source revision** to prevent stale CDC/replays.
+8. Verify database rows/partitions/versions per DB semantics and verifier privileges.
+9. Reconcile feature stores, OCR/RAG, BI, caches, logs, and test copies.
+10. Account for backups/immutable retention and restore gates.
+11. Record per-target outcomes, clearly stating `pending`/`unknown`/`hold`.
+12. Close scope when criteria are met, rather than relying on a single boolean.
 
-### Xóa row là thao tác trên dữ liệu và quan hệ
+### Row deletion spans data and relationships
 
-Một `DELETE FROM case_records WHERE record_id = ...` có thể:
+A `DELETE FROM case_records WHERE record_id = ...` can:
 
-- Bỏ sót tenant condition.
-- Bị foreign key/trigger chặn hoặc cascade quá rộng.
-- Xóa business header nhưng để lại attachments và free-text.
-- Làm orphan indexes/exports.
-- Mất metadata cần tìm versions/copies.
-- Bỏ qua audit/legal hold.
-- Không tác động backups.
-- Không bảo vệ khỏi restore/replay.
+- Omit the tenant condition.
+- Be blocked by foreign keys/triggers or cascade too broadly.
+- Delete business headers while leaving attachments and free text behind.
+- Orphan indexes/exports.
+- Lose metadata needed to locate versions/copies.
+- Ignore audits/legal holds.
+- Leave backups untouched.
+- Fail to protect against restore/replay.
 
-**Không dùng bare SQL delete từ một request ngoài đã xác minh để tuyên bố hoàn thành vòng đời dữ liệu.** Dùng lifecycle workflow có quyền, manifest và kiểm chứng.
+**Do not use bare SQL deletes from an unverified external request to claim data lifecycle completion.** Use authorized lifecycle workflows, manifests, and verification.
 
-## 39. Deletion manifest và classification-aware propagation
+## 39. Deletion manifests and classification-aware propagation
 
-Một manifest minh họa:
+Illustrative manifest:
 
 ```yaml
 row_deletion_manifest:
@@ -1494,28 +1494,28 @@ row_deletion_manifest:
     owner_role: data-lifecycle-owner
 ```
 
-Mẫu chỉ chứa metadata synthetic, không có PII thực. **Primary verified** không đồng nghĩa mọi bản sao đã xóa. `UNKNOWN` là một trạng thái cần điều tra chứ không phải `VERIFIED`.
+The sample contains only synthetic metadata, no real PII. **`Primary verified` does not mean all copies are deleted.** `UNKNOWN` is a state requiring investigation rather than `VERIFIED`.
 
-### Classification của manifest/evidence
+### Manifest/evidence classification
 
-Dù không có raw body, `subject_ref`, `record_ref` và thông tin có một case restricted vẫn có thể liên kết đến người. Audit/manifest cũng phải được phân loại, giới hạn truy cập và retention hợp lý.
+Even without raw bodies, `subject_ref`, `record_ref`, and the fact a restricted case exists can link to a person. Audits/manifests must also be classified, access-restricted, and given reasonable retention.
 
-## 40. Reclassification xuyên nhiều targets
+## 40. Reclassification across multiple targets
 
-Một thay đổi nhãn từ `CONFIDENTIAL` sang `RESTRICTED` có thể ảnh hưởng:
+A label change from `CONFIDENTIAL` to `RESTRICTED` can impact:
 
-- API endpoints và field DTOs.
-- RLS policy/role context, nếu dùng nhãn inline.
-- Materialized views và cache keys.
+- API endpoints and field DTOs.
+- RLS policies/role context, if inline labels are used.
+- Materialized views and cache keys.
 - Search index/filter metadata.
 - Analytics/BI extracts.
-- Online/offline feature store.
-- OCR/RAG vectors và chunk ACL.
-- Queue consumers, CDC materializations.
+- Online/offline feature stores.
+- OCR/RAG vectors and chunk ACLs.
+- Queue consumers and CDC materializations.
 - External processors/recipients.
-- Backups và restore pre-serving policy.
+- Backups and pre-serving restore policies.
 - Developer/test cloned data.
-- Logs/traces từng ghi raw.
+- Logs/traces that previously captured raw data.
 
 ```mermaid
 flowchart TD
@@ -1541,39 +1541,39 @@ flowchart TD
   STATE -- "Yes" --> CLOSE["Complete within verified scope"]
 ```
 
-### Không tự sao mọi nhãn xuống output
+### Do not blindly copy every label to outputs
 
-Một model có thể sinh aggregate đã được review hoặc một result có mức rủi ro khác bản nguồn. Tính classification của **output**, chứng cứ transformation và quyền recipients thay vì chỉ copy string label. Tuy nhiên **không tự hạ** nhãn của raw join/copy mà không có căn cứ.
+A model may generate a reviewed aggregate or a result with a different risk level than the source. Compute classification for the **output**, transformation evidence, and recipient rights instead of merely copying a string label. However, **never automatically downgrade** raw joins/copies without justification.
 
-## 41. Caches và authorized views cần ràng theo classification version
+## 41. Caches and authorized views must bind to classification versions
 
-Các đường rò thường có:
+Common leak paths include:
 
-- Cache key chỉ theo `record_id`, không gồm tenant/purpose/authorization context.
-- Redis cache lưu full entity raw nhưng API mới trả masked.
-- Search index cũ không cập nhật label.
-- HTTP response caching giữa các role.
-- ORM second-level cache chia dữ liệu giữa tenants.
-- BI view materialized theo đặc quyền service admin.
-- Session đã có raw rows trước khi revoke.
-- Download link/export tồn tại sau khi classification nâng.
+- Cache keys built solely from `record_id`, omitting tenant/purpose/authorization context.
+- Redis caches holding full raw entities while new APIs return masked data.
+- Old search indexes failing to update labels.
+- HTTP response caching shared across roles.
+- ORM second-level caches sharing data across tenants.
+- BI views materialized under privileged service-admin rights.
+- Sessions holding raw rows prior to revocation.
+- Download links/exports surviving after classification escalates.
 
-### Nguyên tắc
+### Principles
 
-1. Cache chỉ lưu **đúng output scope** và ngăn reuse giữa các audience không tương đương.
-2. Tag cache entries với classification/source/policy version hoặc dùng invalidation đáng tin.
-3. Khi nhãn nâng, tạm chặn raw serving cho đến khi data paths được cập nhật.
-4. Không coi cache TTL như cơ chế phản hồi quyền bị revoke nếu access có yêu cầu tức thời.
-5. Giới hạn export/read link theo action, audience và expiry.
-6. Kiểm old caches sau policy migration/restore.
-7. Ghi outcome khi invalidation được nhận và được kiểm, không chỉ enqueue.
-8. Test simultaneous users/tenants/roles và token reuse.
+1. Caches store only **exact output scope** and prevent reuse across non-equivalent audiences.
+2. Tag cache entries with classification/source/policy versions or use reliable invalidation.
+3. When a label escalates, pause raw serving until data paths update.
+4. Do not treat cache TTL as a revocation mechanism when immediate access termination is required.
+5. Scope export/read links by action, audience, and expiry.
+6. Inspect old caches after policy migrations/restores.
+7. Record outcomes when invalidation is received and verified, not just enqueued.
+8. Test concurrent users/tenants/roles and token reuse.
 
-**Một query DB bị RLS từ chối không giúp gì nếu API trả từ cache raw đã lấy trước đó mà không recheck quyền**.
+**A DB query denied by RLS accomplishes nothing if the API returns previously cached raw data without rechecking permissions.**
 
-## 42. Phân loại row trong analytics, AI và batch ETL
+## 42. Row classification in analytics, AI, and batch ETL
 
-Một pipeline thường tạo các bản dữ liệu:
+A pipeline often generates data copies:
 
 ```text
 Primary DB rows
@@ -1585,26 +1585,26 @@ Primary DB rows
   -> Model output / RAG embedding / logs
 ```
 
-**RLS của primary không tự truyền theo toàn bộ pipeline**. Nếu ETL dùng privileged service account để copy raw, phải có:
+**Primary DB RLS does not automatically propagate down the entire pipeline.** If ETL uses a privileged service account to copy raw data, require:
 
-- Purpose-specific projection và row filtering ngay tại nguồn khi khả thi.
-- Source classification, tenant, record/version refs có thể kiểm.
-- Access policy riêng cho output datasets.
-- Schema allowlist, không `SELECT *` hoặc free-text dump không kiểm.
-- Review joins và small-cell disclosure.
-- Separate rights cho `read_summary`, `read_raw`, `train`, `export` và `share`.
-- Copy/recipient/processor inventory và retention.
-- Revision/tombstone propagation, idempotent reprocessing.
-- Privacy-specific evaluation cho derived model/inference outputs.
-- Backup/restore gate để không tái tạo data đã deleted/restricted.
+- Purpose-specific projections and row filtering right at the source where feasible.
+- Verifiable source classification, tenant, and record/version refs.
+- Dedicated access policies on output datasets.
+- Schema allowlists, avoiding `SELECT *` or uninspected free-text dumps.
+- Review of joins and small-cell disclosure.
+- Separate rights for `read_summary`, `read_raw`, `train`, `export`, and `share`.
+- Copy/recipient/processor inventory and retention.
+- Revision/tombstone propagation and idempotent reprocessing.
+- Privacy-specific evaluation of derived model/inference outputs.
+- Backup/restore gates preventing reintroduction of deleted/restricted data.
 
-### Nhãn của model output
+### Labels of model outputs
 
-Một `risk_score` gắn `subject_ref` có thể là **dữ liệu dẫn xuất liên quan cá nhân**. Nó cần classification, access, purpose, retention, correction/deletion impact riêng. Không suy từ “đây là prediction, không phải database input” rằng không có PII.
+A `risk_score` linked to `subject_ref` can be **personal-related derived data**. It requires its own classification, access, purpose, retention, and correction/deletion impact. Do not infer from "this is a prediction, not a database input" that no PII is involved.
 
-## 43. Logs và audit về row classification
+## 43. Logs and audits for row classification
 
-Một DB audit/trace sai cách có thể ghi:
+An improperly configured DB audit/trace may log:
 
 ```text
 SELECT * FROM cases WHERE email='real.person@...'
@@ -1612,22 +1612,22 @@ Bind params: identity_number=...
 Policy failure: rejected raw message=...
 ```
 
-Đây là nguồn lưu PII ngoài schema/row classification.
+This creates PII storage outside schema/row classification.
 
-### Audit metadata nên trả lời
+### What audit metadata should answer
 
-- Actor/workload nào yêu cầu action?
-- Tenant/resource/record refs nào?
-- Purpose, policy version và classification revision?
-- Quyết định ALLOW/DENY/REVIEW_REQUIRED?
-- Reason code nào?
-- Execution có thực hiện không?
-- Target/output scope và recipient?
-- Version lúc kiểm và lúc phục vụ?
-- Verification đã đạt trên target nào?
-- Có pending/unknown hoặc exception?
+- Which actor/workload requested the action?
+- Which tenant/resource/record refs?
+- Purpose, policy version, and classification revision?
+- Decision `ALLOW`/`DENY`/`REVIEW_REQUIRED`?
+- Which reason code?
+- Did execution take place?
+- Target/output scope and recipient?
+- Version at check time and at serving time?
+- On which targets was verification achieved?
+- Any `pending`/`unknown` or exceptions?
 
-### Ví dụ
+### Example
 
 ```json
 {
@@ -1648,102 +1648,102 @@ Policy failure: rejected raw message=...
 }
 ```
 
-Không ghi `summary`, raw OCR, rejected payload, SQL bind values hoặc signed URLs trong audit. **Nhãn và refs trong audit vẫn có thể nhạy cảm**, cần quyền và retention riêng.
+Never log `summary`, raw OCR, rejected payloads, SQL bind values, or signed URLs in audits. **Labels and refs in audits can still be sensitive** and require dedicated permissions and retention.
 
-## 44. Positive, negative và invariant testing
+## 44. Positive, negative, and invariant testing
 
-Một bài kiểm thử chỉ xác nhận user A xem được row A **không đủ**. Cần kiểm denied cases, transitions, propagation và concurrent use.
+A test confirming only that user A can view row A **is insufficient**. Test denied cases, transitions, propagation, and concurrent usage.
 
-### Invariants đề xuất
+### Proposed invariants
 
-1. Không có actor hợp lệ → không read row.
-2. Sai tenant → không read, update, delete hay suy ra sự tồn tại.
-3. Nhãn unknown/review → không phục vụ raw thông thường.
-4. Clearance phù hợp nhưng sai case assignment → deny.
-5. Assigned nhưng purpose không được duyệt → deny.
-6. Cho phép summary không mở raw fields/attachments.
-7. Không actor thường nào được tự hạ authoritative label.
-8. Classification cao hơn không bị stale event hạ xuống.
-9. Source revision mới phải đi với nhãn phù hợp hoặc trạng thái quarantine.
-10. Reclassification có thể invalidate cached/export paths.
-11. Row trên hold không bị xóa trái authority.
-12. Deleted row không tái xuất sau CDC/backup restore.
-13. Audit không giữ raw content của row.
-14. Denied access không tiết lộ record existence ngoài scope.
-15. Privileged/bypass roles không được dùng làm default application DB login.
-16. Verified target không được đại diện cho các bản chưa kiểm.
+1. No valid actor -> cannot read row.
+2. Wrong tenant -> cannot read, update, delete, or infer existence.
+3. `unknown`/`review` label -> not served as ordinary raw data.
+4. Matching clearance without case assignment -> deny.
+5. Assigned without approved purpose -> deny.
+6. Summary permission does not expose raw fields/attachments.
+7. No ordinary actor can downgrade authoritative labels.
+8. Higher classifications cannot be overwritten by stale events.
+9. New source revisions must pair with matching labels or quarantine state.
+10. Reclassification invalidates cached/export paths.
+11. Rows under hold are not deleted against authority.
+12. Deleted rows do not reappear via CDC/backup restores.
+13. Audits do not store raw row content.
+14. Denied access does not leak out-of-scope record existence.
+15. Privileged/bypass roles are not used as default application DB logins.
+16. Verified targets do not speak for unchecked copies.
 
-### Mô hình kiểm thử nhiều lớp
+### Multi-layer testing model
 
-- Unit policy engine.
-- Integration DB RLS trên role thật.
-- API authorization và serialization.
-- ORM native query/projection.
-- Connection pooling/transaction contexts.
-- Search/BI/feature/RAG copies.
-- Retention/deletion/restore pipeline.
-- Synthetic canary end-to-end.
+- Unit policy engine tests.
+- Integration DB RLS tests under real roles.
+- API authorization and serialization tests.
+- ORM native query/projection tests.
+- Connection pooling/transaction context tests.
+- Search/BI/feature/RAG copy tests.
+- Retention/deletion/restore pipeline tests.
+- Synthetic canary end-to-end tests.
 
-## 45. Ma trận kiểm thử Row classification
+## 45. Row classification test matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Row INTERNAL, actor đúng tenant và purpose | Có thể ALLOW theo action/assignment |
-| Row RESTRICTED, actor chỉ INTERNAL clearance | DENY |
-| Actor có RESTRICTED clearance nhưng unassigned | DENY |
-| Tenant B yêu cầu record tenant A | DENY, tránh leak existence |
-| Không có `tenant context` trong RLS query | Không trả row protected |
-| Tenant context không parse được UUID | Fail an toàn, không cho rộng |
-| App role là superuser/BYPASSRLS | Architecture/credential control fail |
-| RLS chạy dưới table owner không FORCE | Review bypass semantics |
-| Truy vấn view/security-definer bypass role | Integration test phát hiện |
-| Pool tenant A → tenant B reuse connection | Không rò context/rows A |
-| Transaction rollback và retry | Context không vượt transaction |
-| Async task mất trusted context | Deny/retry đúng, không dùng tenant khác |
-| Raw SQL bỏ `WHERE tenant` | DB RLS vẫn enforce theo role |
-| App service credential cho user chạy arbitrary SQL | Test fail, không tin custom GUC |
-| Analyst có `SELECT` trên raw table | Không có grant trái policy |
-| User có quyền summary nhưng `SELECT *` raw | Projection/field policy chặn |
-| ORM eager load restricted attachment | Không serialize raw ngoài scope |
-| Classifier chưa xong trên row mới | QUARANTINED/REVIEW_REQUIRED |
-| Client gửi label PUBLIC cho OCR | Không hạ authoritative classification |
-| Update thêm identity_number | Nhãn/serving phải được cập nhật an toàn |
-| Downgrade không có approval | DENY và audit |
-| Duplicate/out-of-order classification event | Không downgrade phiên bản mới |
-| Tombstone revision mới hơn stale CDC | Không tái tạo row |
-| Dùng `MAX(level)` trên multi-compartment join | Compartment review vẫn bắt buộc |
-| Aggregate nhóm duy nhất một subject | Disclosure review, không tự public |
-| Nhiều query aggregates có thể differencing | Query/publish risk review |
-| ROW CLASSIFICATION field trong JSON do client | Không authoritative |
-| Raw field nằm trong nested array | Phát hiện/đánh giá schema |
-| Backup restore snapshot trước reclassification | Current labels/revocations apply |
-| Cache response của role cao cho role thấp | Không leak |
-| CSV export trước khi revoke | Copy inventory/recipient handling |
-| Feature store online đã xóa, offline còn | Pending, không all deleted |
-| RAG retrieval lấy chunk restricted | Tenant/row/compartment authz trước prompt |
-| Legal hold vẫn hiệu lực | Không purge trái quyết định |
-| Hold service timeout | Không coi không hold |
-| SQL delete bỏ tenant filter | Deny/authorized workflow và kiểm phạm vi |
-| Audit log có full SQL bind/PII | Logging policy test fail |
-| Classification policy revision đổi | Drift/re-evaluation triggered |
-| Verifier thiếu quyền quan sát target | UNKNOWN, không PASS |
-| Processor trả ACK RECEIVED | Không coi all copies processed |
-| RLS policy deny nhưng service cache trả data | Test fail |
-| Synthetic record có embedded canary | Không xuất ở sink không được phép |
+| `INTERNAL` row, actor with valid tenant and purpose | May `ALLOW` per action/assignment. |
+| `RESTRICTED` row, actor with only `INTERNAL` clearance | `DENY`. |
+| Actor with `RESTRICTED` clearance yet unassigned | `DENY`. |
+| Tenant B requests tenant A record | `DENY`; avoid existence leaks. |
+| Missing `tenant context` in RLS query | Returns no protected rows. |
+| Unparseable UUID in tenant context | Fails safe; does not widen access. |
+| App role is superuser/`BYPASSRLS` | Architecture/credential control fails. |
+| RLS running under table owner without `FORCE` | Review bypass semantics. |
+| View/security-definer query bypasses role | Integration test catches it. |
+| Pool tenant A -> tenant B reuses connection | No leakage of A context/rows. |
+| Transaction rollback and retry | Context does not bleed across transactions. |
+| Async task loses trusted context | Denies/retries properly; never uses another tenant. |
+| Raw SQL omits `WHERE tenant` | DB RLS still enforces by role. |
+| App service credential lets users run arbitrary SQL | Test fails; do not trust custom GUC. |
+| Analyst holds `SELECT` on raw table | No grant violating policy. |
+| Summary-authorized user runs `SELECT *` raw | Projection/field policy blocks. |
+| ORM eager-loads restricted attachment | Does not serialize raw out of scope. |
+| Classifier incomplete on new row | `QUARANTINED`/`REVIEW_REQUIRED`. |
+| Client sends `PUBLIC` label for OCR | Does not lower authoritative classification. |
+| Update adds `identity_number` | Label/serving updated safely. |
+| Unapproved downgrade | `DENY` and audit. |
+| Duplicate/out-of-order classification event | Does not downgrade newer version. |
+| Tombstone revision newer than stale CDC | Does not recreate row. |
+| Using `MAX(level)` on multi-compartment join | Compartment review still mandatory. |
+| Single-subject aggregate group | Disclosure review; not auto-`public`. |
+| Multiple aggregate queries enabling differencing | Query/publish risk review. |
+| Client-supplied `ROW CLASSIFICATION` field in JSON | Not authoritative. |
+| Raw field inside nested array | Schema detection/evaluation. |
+| Restoring snapshot taken before reclassification | Current labels/revocations apply. |
+| High-role cached response served to low role | No leakage. |
+| CSV exported before revocation | Copy inventory/recipient handling. |
+| Online feature store deleted, offline remains | `Pending`, not `all deleted`. |
+| RAG retrieval fetches restricted chunk | Tenant/row/compartment authz before prompt. |
+| Active legal hold | Not purged against decision. |
+| Hold service timeout | Do not treat as no hold. |
+| SQL delete omits tenant filter | Deny/authorized workflow and scope check. |
+| Audit log has full SQL binds/PII | Logging policy test fails. |
+| Classification policy revision changes | Drift/re-evaluation triggered. |
+| Verifier lacks permission to observe target | `UNKNOWN`, not `PASS`. |
+| Processor returns `ACK RECEIVED` | Not treated as all copies processed. |
+| RLS policy denies yet service cache returns data | Test fails. |
+| Synthetic record contains embedded canary | Absent from unauthorized sinks. |
 
-### Cách tránh test giả an toàn
+### Avoiding false-security tests
 
-- Test RLS bằng `app_case_reader`/realistic login chứ không phải `postgres` superuser.
-- Test cả `SELECT/INSERT/UPDATE/DELETE`, query trả count, update returning và stored functions.
-- Test concurrent connections và async/reactive transitions.
-- Test named role và credential scopes, không “mock” mọi permission.
-- Test với **test tenant/record synthetic**, không dùng raw người thật.
-- Test output field projection/serializer, log/trace và exports.
-- Lưu version/capture method, không chỉ `passed=true`.
+- Test RLS using `app_case_reader`/realistic logins, not the `postgres` superuser.
+- Test `SELECT`/`INSERT`/`UPDATE`/`DELETE`, count queries, `UPDATE ... RETURNING`, and stored functions.
+- Test concurrent connections and async/reactive transitions.
+- Test named roles and credential scopes rather than "mocking" all permissions.
+- Test with **synthetic test tenants/records**, not real people's raw data.
+- Test output field projections/serializers, logs/traces, and exports.
+- Record versions/capture methods, not just `passed=true`.
 
-## 46. Synthetic canary cho phân loại theo row
+## 46. Synthetic canary for row classification
 
-Fixture không đại diện người thật:
+Fixture representing no real person:
 
 ```json
 {
@@ -1797,313 +1797,313 @@ THEN raw canary appears only in authorized test data paths
  AND never in prohibited sinks
 ```
 
-### Giới hạn kết luận
+### Conclusion limits
 
-Không thấy canary ở một log index không chứng minh mọi backups/offline exports đều sạch. Ghi **test version, principal, tenant, policy revision, source revision, action, output scope, sinks và thời điểm**. Với side channels và re-identification, cần review thêm ngoài canary.
+Not seeing a canary in one log index does not prove all backups/offline exports are clean. Record **test version, principal, tenant, policy revision, source revision, action, output scope, sinks, and timestamp**. Side channels and re-identification require additional reviews beyond canaries.
 
-## 47. Khi restore database: tái áp nhãn và quyền hiện hành
+## 47. On database restore: reapplying current labels and permissions
 
-Backup có thể chứa cả data và classification **trước** khi record bị hạn chế, xóa hoặc nâng nhãn.
+Backups may hold data and classifications **prior** to a record being restricted, deleted, or escalated.
 
 ### Runbook
 
-1. Restore snapshot vào môi trường cô lập.
-2. Xác minh database schema, roles, RLS, encryption và policy versions.
-3. Load authoritative classification/deletion/access revocation ledger **không chỉ từ snapshot cũ**.
-4. Reapply current labels, tenant relationships, purpose restrictions và tombstones.
-5. Kiểm legal hold/retention conditions.
-6. Invalidate/rebuild search, cache, materialized views, feature/RAG/index.
-7. Test RLS dưới realistic roles và connection context.
-8. Test synthetic deleted/reclassified rows không được phục vụ sai.
-9. Không mở API/export/training cho đến khi release gate approved.
-10. Audit restore run và theo dõi CDC stale replay sau release.
-11. Dọn test/restore copies, logs, credentials có TTL.
-12. Ghi UNKNOWN nếu chưa kiểm được processor/backups khác.
+1. Restore snapshot into an isolated environment.
+2. Verify database schema, roles, RLS, encryption, and policy versions.
+3. Load authoritative classification/deletion/access-revocation ledger **not solely from the old snapshot**.
+4. Reapply current labels, tenant relationships, purpose restrictions, and tombstones.
+5. Check legal hold/retention conditions.
+6. Invalidate/rebuild search, caches, materialized views, and feature/RAG/indexes.
+7. Test RLS under realistic roles and connection contexts.
+8. Test that synthetic deleted/reclassified rows are not wrongly served.
+9. Do not open APIs/exports/training until the release gate approves.
+10. Audit the restore run and watch for stale CDC replays post-release.
+11. Clean up test/restore copies, logs, and credentials with TTL.
+12. Record `UNKNOWN` if other processors/backups could not be verified.
 
-**Restore thành công về mặt kỹ thuật không đồng nghĩa classification và privacy lifecycle đã được phục hồi đúng chính sách hiện hành.**
+**Technical restore success does not mean classification and privacy lifecycles have been restored to current policy.**
 
-## 48. Reclassification/backfill khi triển khai trên dữ liệu cũ
+## 48. Reclassification/backfill when adopting on legacy data
 
-Một hệ đang vận hành có thể thêm cột classification sau nhiều năm.
+A running system may add classification columns after years of operation.
 
-### Vấn đề migration
+### Migration issues
 
-- Existing records chưa có nhãn.
-- Free text/JSON/attachments khó kiểm tự động.
-- Nhiều tenants/compartments dùng chung bảng.
-- Một số dataset đã export từ lâu.
-- Roles và queries trước đây dựa trên `SELECT *`.
-- Materialized views và search indexes không có label.
-- CDC event schema chưa biết classification version.
-- DB migrations/ETL dùng elevated credentials.
-- Tính toán nhãn trên bảng lớn tốn tài nguyên.
-- Backfill có thể gây lock/performance regression.
-- Old backups chứa schema/labels cũ.
-- Không biết record nào đã hết purpose/retention.
+- Existing records lack labels.
+- Free text/JSON/attachments are hard to inspect automatically.
+- Multiple tenants/compartments share tables.
+- Some datasets were exported long ago.
+- Prior roles and queries relied on `SELECT *`.
+- Materialized views and search indexes lack labels.
+- CDC event schemas lack classification versions.
+- DB migrations/ETL run with elevated credentials.
+- Computing labels across huge tables consumes resources.
+- Backfills can cause locks/performance regressions.
+- Old backups hold legacy schemas/labels.
+- Unclear which records already exceeded purpose/retention.
 
-### Triển khai theo pha
+### Phased rollout
 
 1. Inventory tables, fields, records, copy paths, owners, purposes.
-2. Xác định taxonomy/rule/source precedence và approval.
-3. Thêm metadata/registry với `REVIEW_REQUIRED`, không mặc định `PUBLIC`.
-4. Tạo restricted read path cho rows chưa được phân loại.
-5. Chạy backfill có giới hạn batch, idempotency, source revision.
-6. Quarantine records cần manual review, không lộ raw qua dashboard.
-7. Thêm/kiểm row-level policies với roles và realistic negative tests.
-8. Đổi application queries sang projection và purpose-specific APIs.
-9. Đồng bộ labels tới search/BI/feature/processor với version.
-10. Monitor data quality, unknown labels, classification lag.
-11. Rà deletion/retention/backup restore và drift.
-12. Thay quyền/rollout theo pha, có rollback plan không mở quyền trái phép.
-13. Đưa policy vào CI/change review và đào tạo teams.
-14. Đánh giá old exports/copies, không nói “mọi data đã được bảo vệ” khi chưa inventory đủ.
+2. Define taxonomy/rules/source precedence and approvals.
+3. Add metadata/registry defaulting to `REVIEW_REQUIRED`, not `PUBLIC`.
+4. Create restricted read paths for unclassified rows.
+5. Run batched backfills with idempotency and source revisions.
+6. Quarantine records needing manual review; do not expose raw on dashboards.
+7. Add/test row-level policies with roles and realistic negative tests.
+8. Switch application queries to projections and purpose-specific APIs.
+9. Synchronize versioned labels to search/BI/feature/processors.
+10. Monitor data quality, unknown labels, and classification lag.
+11. Audit deletion/retention/backup restores and drift.
+12. Phase permission cutovers with a rollback plan that never reopens unauthorized access.
+13. Put policies into CI/change reviews and train teams.
+14. Assess old exports/copies; never claim "all data protected" without sufficient inventory.
 
-### Đặt default đúng
+### Setting the right default
 
-Tạm thời từ chối read rộng với rows chưa phân loại là lựa chọn bảo thủ, nhưng phải có **quy trình review, phân loại và SLA**; không để hệ thống ngừng hoạt động vô hạn chỉ vì thiếu owner.
+Temporarily denying broad reads on unclassified rows is conservative, yet requires a **review, classification, and SLA process** so operations do not stall indefinitely simply for lack of an owner.
 
-## 49. Hiệu năng, tính nhất quán và chi phí vận hành
+## 49. Performance, consistency, and operational cost
 
-Row-level filtering, classification lookups và audit có thể ảnh hưởng database latency.
+Row-level filtering, classification lookups, and audits can affect database latency.
 
-### Các vấn đề
+### Issues
 
-- RLS predicates phức tạp trên mỗi row.
-- Join tới entitlement/case assignment table có dữ liệu lớn.
-- Không có indexes theo tenant, classification hoặc record key.
-- Extra round-trips đến external PDP/classification registry.
-- Cache attr stale sau grant revoke.
-- Cardinality changes và query planner chọn plan kém.
-- Bulk exports/training jobs scan toàn bảng.
-- Label backfill và index rebuild gây load.
-- Row-level audit events quá nhiều, tạo logs có PII.
-- Query result count và timing side channels.
-- Row-level filtering sau khi load raw vào memory thay vì tại DB.
-- Connection pooling transaction setup sai hoặc tăng overhead.
-- RLS policies khác nhau giữa primary/read replica.
-- Outbox/CDC backlog khiến label ở sink trễ.
+- Complex RLS predicates per row.
+- Joins to large entitlement/case assignment tables.
+- Missing indexes on tenant, classification, or record keys.
+- Extra round-trips to external PDPs/classification registries.
+- Stale attribute caches after grant revocation.
+- Cardinality changes causing poor query plans.
+- Bulk exports/training jobs scanning whole tables.
+- Label backfills and index rebuilds adding load.
+- Excessive row-level audit events generating PII-laden logs.
+- Query result count and timing side channels.
+- Row-level filtering in memory after loading raw data instead of in the DB.
+- Misconfigured or high-overhead connection pool transaction setup.
+- Differing RLS policies between primary and read replicas.
+- Outbox/CDC backlogs delaying sink labels.
 
-### Giảm rủi ro không đánh đổi chính sách
+### Reducing risk without compromising policy
 
-- Index theo trusted tenant/purpose/relationship keys khi phù hợp workload.
-- Dùng approved projections/materialized safe views theo purpose.
-- Cache decisions có scope/version/TTL hợp lý, invalidate khi revoke.
-- Precompute classification khi an toàn và giữ source revision.
-- Đưa điều kiện tenant vào query/DB enforcement sớm.
-- Đo query plans bằng synthetic/non-sensitive datasets được kiểm.
-- Tách bulk export/train action với online read.
-- Dùng batched classification/reconciliation jobs có checkpoint.
-- Không giảm policy từ `RESTRICTED` xuống `PUBLIC` chỉ để query nhanh.
-- Audit bounded metadata, sampling chỉ khi phù hợp và không mất sự kiện bắt buộc.
-- Đánh giá availability của PDP/registry và fail-safe paths.
+- Index trusted tenant/purpose/relationship keys suited to workloads.
+- Use approved projections/materialized safe views per purpose.
+- Cache decisions with proper scope/version/TTL and invalidate on revocation.
+- Precompute classifications safely while tracking source revisions.
+- Push tenant predicates early into queries/DB enforcement.
+- Measure query plans using controlled synthetic/non-sensitive datasets.
+- Separate bulk export/training actions from online reads.
+- Run batched classification/reconciliation jobs with checkpoints.
+- Never lower policy from `RESTRICTED` to `PUBLIC` solely to speed up queries.
+- Audit bounded metadata; sample only when appropriate without losing mandatory events.
+- Evaluate PDP/registry availability and fail-safe paths.
 
-**Hiệu năng là một thuộc tính cần tối ưu sau khi đã định nghĩa bất biến quyền và dữ liệu**, không phải lý do cấp wildcard access.
+**Performance is an attribute to optimize after access and data invariants are defined**, never an excuse for wildcard access.
 
-## 50. Monitoring và bằng chứng chất lượng classification
+## 50. Monitoring and classification quality evidence
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `row_classification_coverage` | Bao nhiêu records có nhãn có nguồn đáng tin? |
-| `unclassified_rows_overdue` | Rows `REVIEW_REQUIRED` vượt thời hạn review? |
-| `classification_revision_lag` | Nhãn chậm hơn source changes bao nhiêu? |
-| `classification_conflict_count` | Sources/rules bất đồng? |
-| `downgrade_approval_missing` | Downgrades thiếu review/authority? |
-| `restricted_row_access_denials` | Deny events theo action/scope? |
-| `cross_tenant_access_attempts` | Attempts ngoài tenant? |
-| `db_roles_bypass_rls` | Elevated roles còn trong application paths? |
-| `connection_context_leak_tests` | Tests tái dùng connection có fail? |
-| `unsafe_select_star_findings` | Queries đưa raw fields không cần? |
-| `classification_mismatch_in_search` | Index label stale so source? |
-| `derived_copy_label_drift` | BI/feature/exports khác authoritative label? |
-| `deleted_row_reintroduction_findings` | Backup/CDC rehydrate dữ liệu bị xóa? |
+| `row_classification_coverage` | How many records have labels from trusted sources? |
+| `unclassified_rows_overdue` | `REVIEW_REQUIRED` rows past review deadline? |
+| `classification_revision_lag` | How far do labels lag behind source changes? |
+| `classification_conflict_count` | Disagreements among sources/rules? |
+| `downgrade_approval_missing` | Downgrades lacking review/authority? |
+| `restricted_row_access_denials` | Deny events by action/scope? |
+| `cross_tenant_access_attempts` | Out-of-tenant attempts? |
+| `db_roles_bypass_rls` | Elevated roles still on application paths? |
+| `connection_context_leak_tests` | Connection-reuse tests failing? |
+| `unsafe_select_star_findings` | Queries pulling unneeded raw fields? |
+| `classification_mismatch_in_search` | Index labels stale compared to source? |
+| `derived_copy_label_drift` | BI/feature/exports differing from authoritative labels? |
+| `deleted_row_reintroduction_findings` | Backups/CDC rehydrating deleted data? |
 | `row_policy_decision_errors` | Missing attributes, unavailable PDP? |
-| `sensitive_fields_in_logs` | ORM/debug/trace ghi raw PII? |
-| `unsupported_bulk_exports` | Export không có approval/recipient? |
-| `retention_or_hold_exceptions` | Row quá hạn/hold cần review? |
-| `audit_evidence_gaps` | Decision/execution/target verification chưa đủ? |
-| `classification_correction_backlog` | Nhu cầu sửa nhãn/chất lượng? |
-| `synthetic_canary_leak_findings` | Rò qua sink không được phép? |
+| `sensitive_fields_in_logs` | ORM/debug/traces logging raw PII? |
+| `unsupported_bulk_exports` | Exports lacking approval/recipient? |
+| `retention_or_hold_exceptions` | Overdue/held rows needing review? |
+| `audit_evidence_gaps` | Incomplete decision/execution/target verification? |
+| `classification_correction_backlog` | Label correction/quality demand? |
+| `synthetic_canary_leak_findings` | Leaks into unauthorized sinks? |
 
-### Cẩn trọng khi đọc dashboard
+### Caution when reading dashboards
 
-Số `DENY` cao có thể do attack hoặc do workflow sai; số `DENY` thấp không chứng minh tốt nếu caller đang dùng role bypass. Tỷ lệ “100% rows labeled” cũng không chứng minh nhãn đúng, vì có thể toàn bộ bị gán `INTERNAL` mặc định. Đo **source provenance, accuracy review, enforcement coverage, action scope và thời hạn xử lý ngoại lệ**.
+High `DENY` counts may indicate attacks or broken workflows; low `DENY` counts prove nothing if callers use bypass roles. "100% rows labeled" also does not prove accuracy if everything defaulted to `INTERNAL`. Measure **source provenance, accuracy reviews, enforcement coverage, action scope, and exception lifespans**.
 
-## 51. Incident response: row bị gán nhãn thấp hoặc đọc trái quyền
+## 51. Incident response: row under-classified or read without authorization
 
-Các dạng sự cố:
+Incident patterns:
 
-- Row restricted bị phân loại thành internal/public.
-- Classifier bỏ qua PII trong JSON/OCR.
-- Client tự hạ label trong payload.
-- RLS sai tenant context từ connection pool.
-- Role service có `BYPASSRLS` vô tình dùng trong API.
-- Analyst dùng direct DB access vượt need-to-know.
-- API summary serialize cả restricted attachment.
-- Cache/search/index dùng stale classification.
-- Export dataset/csv với trường/rows ngoài scope.
-- Reclassification event đến trễ làm raw được phục vụ.
-- Backup restore mở lại deleted/reclassified row.
+- Restricted row classified as internal/public.
+- Classifier missed PII in JSON/OCR.
+- Client lowered label in payload.
+- RLS applied wrong tenant context from connection pool.
+- Service role with `BYPASSRLS` accidentally used in API.
+- Analyst used direct DB access beyond need-to-know.
+- Summary API serialized restricted attachment too.
+- Cache/search/index used stale classification.
+- Export dataset/CSV included out-of-scope fields/rows.
+- Delayed reclassification event allowed raw serving.
+- Backup restore reopened deleted/reclassified row.
 
 ### Runbook
 
-1. Xác minh row/source version, tenant, classification hiện có và label đúng dự kiến.
-2. Chặn ngay đường đọc/xuất sai, tránh thao tác xóa vội khi có hold/obligation.
-3. Ghi bounded incident metadata và evidence refs, không paste raw PII vào ticket chung.
-4. Xác định principals, roles, APIs, queries, recipients, time windows và những bản copy có thể bị ảnh hưởng.
-5. Kiểm source rule/classifier, schema drift, manual downgrade, quyền sửa label.
-6. Đánh giá DB roles/RLS bypass, views/functions, connection pool và ORM/serialization.
-7. Sửa authoritative label và restrict current serving trước khi downstream update xong.
-8. Reconcile caches/search/BI/feature/RAG, exports, processors và backups.
-9. Với secret bị lộ, phối hợp revoke/rotate và đánh giá truy cập.
-10. Xem nghĩa vụ báo cáo/notification theo dữ liệu và luật/hợp đồng áp dụng với owner có thẩm quyền.
-11. Chạy synthetic negative regression, concurrency và restore tests.
-12. Ghi per-target outcomes, `PENDING/UNKNOWN` và rủi ro còn lại.
-13. Review root cause, cập nhật classification policy và IAM/SDLC.
+1. Verify row/source version, tenant, current classification, and expected proper label.
+2. Immediately block improper read/export paths; avoid hasty deletes when holds/obligations exist.
+3. Record bounded incident metadata and evidence refs; never paste raw PII into broad tickets.
+4. Identify principals, roles, APIs, queries, recipients, time windows, and potentially affected copies.
+5. Inspect source rules/classifiers, schema drift, manual downgrades, and label-edit rights.
+6. Evaluate DB roles/RLS bypasses, views/functions, connection pools, and ORM/serialization.
+7. Fix authoritative labels and restrict current serving before downstream updates finish.
+8. Reconcile caches/search/BI/feature/RAG, exports, processors, and backups.
+9. For exposed secrets, coordinate revoke/rotate and access assessment.
+10. Evaluate reporting/notification obligations per data, law, and contracts with authorized owners.
+11. Run synthetic negative regression, concurrency, and restore tests.
+12. Record per-target outcomes, `PENDING/UNKNOWN`, and residual risks.
+13. Review root causes and update classification policies and IAM/SDLC.
 
-**Một lần update label thành RESTRICTED chỉ xử lý source state.** Nếu file đã được xuất hoặc token đã lọt log, xử lý phải đi xa hơn.
+**Updating one label to `RESTRICTED` fixes only source state.** If files were already exported or tokens leaked to logs, remediation must go further.
 
-## 52. Những sai lầm thường gặp
+## 52. Common mistakes
 
-1. **Coi row classification là RLS**, đặt nhãn mà không enforce.
-2. **Coi RLS theo tenant là đủ**, bỏ case assignment và purpose.
-3. **Chỉ gắn nhãn cấp table**, bỏ mixed sensitivity records.
-4. **Chỉ gắn nhãn cấp column**, bỏ khả năng lộ sự tồn tại row.
-5. **Tin label do client gửi**, tạo downgrade bypass.
-6. **Missing label = PUBLIC**, fail open.
-7. **Không phân biệt sensitivity và compartments**, mô hình quá đơn giản.
-8. **Chỉ so numeric clearance**, không xét relationship.
-9. **Role SUPPORT đọc mọi case trong tenant**, vượt need-to-know.
-10. **Actor có quyền summary được xem raw OCR**, thiếu field projection.
-11. **Dùng `SELECT *`** trong API/ORM, tải raw fields không cần.
-12. **Join bỏ tenant key**, làm rò dữ liệu giữa tenants.
-13. **Join xong giữ nhãn bảng đầu**, under-classify output.
-14. **GROUP BY được coi anonymous**, bỏ small cells.
-15. **Dùng hash email rồi hạ nhãn public**, còn linkage.
-16. **Không phân loại inferred features/model outputs**, bỏ derived PII.
-17. **RLS test bằng superuser**, false sense of enforcement.
-18. **App dùng BYPASSRLS/admin role**, DB filter vô hiệu.
-19. **Giữ custom GUC tenant context ở session pool**, cross-request leak.
-20. **Tin client có thể truyền `app.tenant_id` an toàn**, không trust boundary.
-21. **Không test view/SECURITY DEFINER**, bypass qua functions.
-22. **Cấp UPDATE quyền sửa classification**, user tự downgrade.
-23. **`WITH CHECK` được coi kiểm chứng downgrade**, dù cột nhãn có thể bị sửa.
-24. **Không có optimistic revision**, late event ghi đè nhãn mới.
-25. **Classifier chạy async nhưng row được public ngay**, classification lag.
-26. **CDC stale replay tái tạo row tombstoned**, thiếu guard.
-27. **Chỉ update DB label**, bỏ caches/search/index.
-28. **ORM eager-load restricted attachments**, DTO leak.
-29. **Cache không có tenant/role scope**, cross-tenant response.
-30. **Read-time authz bị bypass qua export/training job**, shared privileged role.
-31. **Analytics được dùng outside purpose**, không review.
-32. **RLS của source được coi tự bảo vệ Parquet exports**, không đúng.
-33. **Audit log dump record**, tạo kho PII mới.
-34. **Retention dùng chung classification number**, bỏ purpose/hold.
-35. **Delete row được coi all copies purged**, bỏ attachment/backup.
-36. **Xóa source rồi restore backup cũ**, tái phục vụ row.
-37. **Không có classification/deletion ledger độc lập khi restore**, mất policy mới.
-38. **Không review legal hold**, xóa chứng cứ phải giữ.
-39. **Chỉ ghi `success=true`**, thiếu execution/verification scope.
-40. **Processor ACK RECEIVED được coi completed**, thiếu copy inventory.
-41. **Không phân loại dataset trong notebook/BI**, quyền vượt source.
-42. **Không version taxonomy/policy**, khó tái dựng quyết định.
-43. **Không có owner cho unclassified rows**, trạng thái tồn đọng.
-44. **Downgrade sau masking nhưng old raw versions còn**, mở quyền sai.
-45. **Không kiểm free text/JSON nested**, detector false negative.
-46. **DLP detector không match bị coi không có PII**, quá lời.
-47. **Không test conflict giữa rules/source**, lấy timestamp mới nhất.
-48. **RLS có thể filter nhưng query count/exception lộ existence**, thiếu threat model.
-49. **Phần mềm chọn timeout rồi fail open**, rò khi PDP unavailable.
-50. **Tuyên bố đã QA học thuật chỉ vì Markdown được ghi**, nhầm kỹ thuật với đánh giá nội dung.
+1. **Treating row classification as RLS**, labeling without enforcing.
+2. **Treating tenant RLS as sufficient**, omitting case assignment and purpose.
+3. **Labeling only at table level**, ignoring mixed-sensitivity records.
+4. **Labeling only at column level**, ignoring row-existence disclosure.
+5. **Trusting client-sent labels**, creating downgrade bypasses.
+6. **Missing label = `PUBLIC`**, failing open.
+7. **Failing to separate sensitivity and compartments**, oversimplifying models.
+8. **Comparing only numeric clearance**, ignoring relationships.
+9. **`SUPPORT` role reading every case in a tenant**, violating need-to-know.
+10. **Summary-authorized actors viewing raw OCR**, lacking field projection.
+11. **Using `SELECT *`** in APIs/ORMs, loading unneeded raw fields.
+12. **Joining without tenant keys**, leaking across tenants.
+13. **Keeping first table's label after a join**, under-classifying outputs.
+14. **Treating `GROUP BY` as anonymous**, ignoring small cells.
+15. **Hashing emails and downgrading to public**, ignoring linkage.
+16. **Not classifying inferred features/model outputs**, missing derived PII.
+17. **Testing RLS as superuser**, creating false confidence in enforcement.
+18. **Apps using `BYPASSRLS`/admin roles**, nullifying DB filters.
+19. **Leaving custom GUC tenant context on pooled sessions**, leaking across requests.
+20. **Assuming clients can safely pass `app.tenant_id`**, breaking trust boundaries.
+21. **Not testing views/`SECURITY DEFINER`**, leaving function bypasses.
+22. **Granting `UPDATE` on classification columns**, letting users downgrade themselves.
+23. **Assuming `WITH CHECK` blocks all downgrades**, even when label columns are writable.
+24. **Lacking optimistic revisions**, letting late events overwrite newer labels.
+25. **Running async classifiers while making rows immediately public**, causing classification lag.
+26. **Stale CDC replays recreating tombstoned rows**, lacking guards.
+27. **Updating only DB labels**, ignoring caches/search/indexes.
+28. **ORM eager-loading restricted attachments**, leaking through DTOs.
+29. **Caches lacking tenant/role scope**, serving cross-tenant responses.
+30. **Bypassing read-time authz via export/training jobs**, using shared privileged roles.
+31. **Using analytics outside approved purpose**, lacking review.
+32. **Assuming source RLS protects Parquet exports**, which is false.
+33. **Dumping records into audit logs**, creating a new PII store.
+34. **Using classification numbers for retention**, ignoring purpose/holds.
+35. **Treating row deletion as purging all copies**, forgetting attachments/backups.
+36. **Deleting source then restoring old backups**, re-serving rows.
+37. **Lacking independent classification/deletion ledgers on restore**, losing newer policies.
+38. **Skipping legal hold checks**, deleting preserved evidence.
+39. **Logging only `success=true`**, lacking execution/verification scope.
+40. **Treating processor `ACK RECEIVED` as completed**, lacking copy inventory.
+41. **Not classifying notebook/BI datasets**, exceeding source permissions.
+42. **Not versioning taxonomies/policies**, blocking decision reconstruction.
+43. **No owner for unclassified rows**, leaving perpetual backlog.
+44. **Downgrading after masking while old raw versions remain**, opening wrong access.
+45. **Not checking free text/nested JSON**, causing detector false negatives.
+46. **Treating zero DLP matches as zero PII**, overclaiming.
+47. **Not testing rule/source conflicts**, picking latest timestamps blindly.
+48. **RLS filters rows yet query counts/exceptions leak existence**, missing threat modeling.
+49. **Software timing out and failing open**, leaking when PDP is unavailable.
+50. **Claiming academic QA passed just because Markdown was written**, confusing technical authoring with content review.
 
-## 53. Bài thực hành tổng hợp: phân loại row trong nền tảng hỗ trợ và xác minh
+## 53. Capstone exercise: row classification in a support and verification platform
 
-Hệ thống giả lập có các tài sản:
+Simulated system assets:
 
-- **A — `customer_profiles`:** tenant, subjectRef, email, phone.
-- **B — `support_cases`:** caseRef, status, owner, free-text note.
+- **A — `customer_profiles`:** tenant, `subjectRef`, email, phone.
+- **B — `support_cases`:** `caseRef`, status, owner, free-text note.
 - **C — `case_messages`:** raw text, attachments, source revision.
-- **D — `identity_documents`:** ảnh giấy tờ restricted và objectRef.
-- **E — `ocr_results`:** text/fields trích xuất từ D.
-- **F — `verification_results`:** status và purpose riêng.
+- **D — `identity_documents`:** restricted ID document images and `objectRef`.
+- **E — `ocr_results`:** text/fields extracted from D.
+- **F — `verification_results`:** status and separate purpose.
 - **G — `classification_registry`:** label, compartment, policy/source revisions.
 - **H — `case_assignments`:** users/teams/case relationships.
-- **I — `api_roles` và DB RLS context:** tenant, classification clearance, roles.
+- **I — `api_roles` and DB RLS context:** tenant, classification clearance, roles.
 - **J — `search_index`:** materialized case text/chunks.
 - **K — `analytics_warehouse`:** KPI/BI datasets.
-- **L — `feature_store`/RAG:** derived features và vector index.
-- **M — `log/audit`:** trace, SQL events, authorization evidence.
-- **N — `object_storage`:** attachments, versions và exports.
-- **O — `backup/restore`:** snapshot, PITR và recovery copy.
+- **L — `feature_store`/RAG:** derived features and vector index.
+- **M — `log/audit`:** traces, SQL events, authorization evidence.
+- **N — `object_storage`:** attachments, versions, and exports.
+- **O — `backup/restore`:** snapshots, PITR, and recovery copies.
 - **P — `processor`:** OCR/AI/SaaS vendor.
-- **Q — Governance:** retention, hold, deletion ledger, policy registry.
+- **Q — Governance:** retention, holds, deletion ledger, policy registry.
 
-### Diễn biến
+### Sequence of events
 
-1. Case C101 là câu hỏi lịch sử đơn giản, classification `INTERNAL`.
-2. Một user gửi ảnh giấy tờ D vào case C102; OCR E trích identity number.
-3. App chỉ lưu `classification=CONFIDENTIAL` ở B vì chưa có callback classifier.
-4. Backend chấp nhận user-supplied JSON `"classification":"PUBLIC"`.
-5. Support agent TENANT-A có role `CONFIDENTIAL`; API dùng `tenant_id` đúng nhưng bỏ kiểm case assignment.
-6. Application DB role có `BYPASSRLS` để “tránh lỗi migrate”.
-7. Connection pool giữ `app.tenant_id` ở session, request tenant B dùng lại.
-8. API trả `CaseEntity`, ORM load cả D/E dù chỉ cần status.
-9. K xây report bằng `SELECT *` và join `subject_ref`, không dùng tenant key.
-10. J chỉ lưu source label tại index time; G đã nâng nhãn nhưng J chưa nhận event.
-11. L lưu derived risk_score, không được phân loại.
-12. Một query `GROUP BY district, age` cho ra nhóm đúng một người.
-13. Data owner kết thúc purpose của D/E và duyệt deletion nếu không có hold.
-14. N có old object versions; O có backup trước deletion.
-15. Một processor P chỉ ACK `REQUEST_RECEIVED`.
-16. Restore O mở API trước khi áp Q deletion ledger và classification revision.
-17. Team nói “đã bật RLS và che email, vậy toàn hệ thống đã an toàn”.
+1. Case C101 is a simple schedule question, classification `INTERNAL`.
+2. A user submits an ID photo D into case C102; OCR E extracts an identity number.
+3. The app keeps `classification=CONFIDENTIAL` on B because no classifier callback ran yet.
+4. Backend accepts user-supplied JSON `"classification":"PUBLIC"`.
+5. Support agent `TENANT-A` holds `CONFIDENTIAL` role; API checks `tenant_id` properly yet omits case assignment check.
+6. Application DB role holds `BYPASSRLS` to "avoid migration errors".
+7. Connection pool keeps `app.tenant_id` in session; tenant B's request reuses it.
+8. API returns `CaseEntity`; ORM loads D/E too despite needing only status.
+9. K builds reports using `SELECT *` and joins `subject_ref` without tenant keys.
+10. J stores source label only at index time; G escalated the label yet J never received the event.
+11. L stores derived `risk_score`, unclassified.
+12. A query `GROUP BY district, age` produces a group of exactly one person.
+13. Data owner ends purpose for D/E and approves deletion if no holds apply.
+14. N holds old object versions; O holds backups pre-deletion.
+15. Processor P only ACKs `REQUEST_RECEIVED`.
+16. Restore of O opens API before applying Q deletion ledger and classification revisions.
+17. The team claims "RLS is on and emails are masked, so the whole system is safe".
 
-### Nhiệm vụ thực hành
+### Practice tasks
 
-1. Xây taxonomy level/compartment cho các rows A–F, source refs và owner.
-2. Ghi khác biệt classification cấp table/column/row và business record.
-3. Thiết kế schema G có revision, policy ref, provenance và effective time.
-4. Sửa trust boundary: client classification chỉ là hint, không authoritative.
-5. Thiết kế RLS/tenant context cho I, tránh `BYPASSRLS` trong app.
-6. Tạo matrix actor/action/tenant/assignment/purpose/clearance.
-7. Xử lý connection pooling và transaction boundaries.
-8. Tách `read_summary` và `read_document` bằng projections/DTOs.
-9. Thiết kế classification propagation tới J/K/L/N/P.
-10. Đánh giá join/aggregate và small-group inference.
-11. Xử lý classification lag, source revision và stale CDC.
-12. Tạo retention/deletion manifest cho D/E mà không xóa nhầm F.
-13. Thiết kế restore gate cho O và đối soát P.
-14. Viết audit event không có raw OCR/email/token.
-15. Chạy tối thiểu ba positive, mười negative và một canary test.
-16. Viết báo cáo kết luận phạm vi, pending và giới hạn.
+1. Build level/compartment taxonomy for rows A–F, source refs, and owners.
+2. Document differences between table/column/row classification and business records.
+3. Design schema G with revisions, policy refs, provenance, and effective times.
+4. Fix trust boundary: client classification is only a hint, never authoritative.
+5. Design RLS/tenant context for I, eliminating `BYPASSRLS` in the app.
+6. Build an actor/action/tenant/assignment/purpose/clearance matrix.
+7. Handle connection pooling and transaction boundaries.
+8. Separate `read_summary` and `read_document` via projections/DTOs.
+9. Design classification propagation to J/K/L/N/P.
+10. Evaluate joins/aggregates and small-group inference.
+11. Handle classification lag, source revisions, and stale CDC.
+12. Build retention/deletion manifest for D/E without wrongfully deleting F.
+13. Design restore gate for O and reconciliation with P.
+14. Write audit events without raw OCR/emails/tokens.
+15. Run at least three positive, ten negative, and one canary test.
+16. Write a conclusion report covering scope, pending items, and limitations.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-| Vấn đề | Biện pháp | Vì sao |
+| Issue | Mitigation | Why |
 | --- | --- | --- |
-| B label thấp khi D/E restricted | Review business aggregate và hạn serving trước reconcile | Row label cần bám source content và relations |
-| Client gửi PUBLIC | Reject/untrusted hint, server quyết định | Tránh downgrade |
-| Agent đúng tenant nhưng không assigned | ReBAC/ABAC + API/DB policy | Clearance không đủ |
-| Role `BYPASSRLS` trong app | Thay scoped DB login và least privilege | RLS không enforce nếu bypass |
-| Connection pool giữ tenant setting | Transaction-local verified context | Ngăn cross-tenant leak |
-| ORM eager-load D/E | DTO projection và separate authorized endpoint | Tối thiểu hóa read/serialize |
-| K `SELECT *`/JOIN thiếu tenant | Purpose-specific projection và correct keys | Tránh raw và cross-tenant |
-| J label stale | Source revision-aware reclassification + invalidate | Không phục vụ theo nhãn cũ |
-| L inferred risk score | Classify derived output, purpose và retention | Dữ liệu dẫn xuất vẫn linkable |
-| Aggregate cohort=1 | Disclosure review, suppression/query controls | Không tự anonymous |
-| D/E đủ điều kiện delete | Manifest + target-specific cleanup, hold check | Bảo vệ vòng đời |
-| F còn purpose | Giữ theo policy F | Không xóa nhầm output hợp lệ |
-| N/O old versions | Controlled pending + restore ledger gate | Không giả all copies purged |
-| P ACK request | PENDING tới khi đủ evidence theo contract | Receipt khác verification |
-| M raw logs | Schema allowlist, no bind/raw content | Log cũng là bản sao |
-| Security nói RLS+mask đủ | Multi-layer/negative/copy tests | Enforcement rộng hơn RLS |
+| B labeled low while D/E restricted | Review business aggregate and restrict serving before reconciliation | Row labels must follow source content and relations. |
+| Client sends `PUBLIC` | Reject/untrusted hint; server decides | Prevent downgrades. |
+| Same-tenant agent unassigned | ReBAC/ABAC + API/DB policy | Clearance alone is insufficient. |
+| `BYPASSRLS` role in app | Switch to scoped DB login and least privilege | RLS does not enforce if bypassed. |
+| Connection pool retains tenant setting | Transaction-local verified context | Prevent cross-tenant leaks. |
+| ORM eager-loads D/E | DTO projections and separate authorized endpoints | Minimize reads/serialization. |
+| K uses `SELECT *`/joins lacking tenant | Purpose-specific projections and proper keys | Avoid raw data and cross-tenant joins. |
+| J stale label | Source-revision-aware reclassification + invalidation | Stop serving under old labels. |
+| L inferred risk score | Classify derived output, purpose, and retention | Derived data remains linkable. |
+| Aggregate cohort=1 | Disclosure review, suppression/query controls | Not automatically anonymous. |
+| D/E eligible for deletion | Manifest + target-specific cleanup, hold checks | Lifecycle protection. |
+| F still has purpose | Retain under F's policy | Avoid deleting valid outputs. |
+| N/O old versions | Controlled pending + restore ledger gate | Do not pretend all copies are purged. |
+| P ACKs request | `PENDING` until contract evidence arrives | Receipt differs from verification. |
+| M raw logs | Schema allowlist, no bind/raw content | Logs are copies too. |
+| Security says RLS+mask suffices | Multi-layer/negative/copy tests | Enforcement extends beyond RLS. |
 
-**Ba test dương:** Assigned support agent đọc được safe status của case đúng tenant/purpose; authorized verifier đọc raw document trong scope; classification worker nâng nhãn và downstream J không phục vụ bản cũ sau khi reconcile.
+**Three positive tests:** Assigned support agent reads safe status of a case with valid tenant/purpose; authorized verifier reads raw document within scope; classification worker escalates label and downstream J stops serving stale version after reconciliation.
 
-**Mười test âm:** Cross-tenant `record_id`; unassigned agent cùng tenant; client gắn PUBLIC; RLS chạy role BYPASSRLS; connection pool leak tenant; ORM serialize D/E; update sửa nhãn thiếu approval; delayed CDC hạ nhãn; K join sai tenant; aggregate nhóm một người; RAG cross-tenant; raw SQL bind values trong log; delete D/E nhưng O restore hồi sinh; ACK P chỉ RECEIVED bị coi VERIFIED.
+**Ten negative tests:** Cross-tenant `record_id`; unassigned agent in same tenant; client sending `PUBLIC`; RLS running under `BYPASSRLS` role; connection pool tenant leak; ORM serializing D/E; unapproved label update; delayed CDC downgrading label; K joining wrong tenant; single-person group aggregate; cross-tenant RAG; raw SQL bind values in logs; D/E deleted yet O restore resurrects; P ACK `RECEIVED` treated as `VERIFIED`.
 
-**Canary:** `SYNTHETIC_ROW_CLASS_CANARY_4T8` chỉ xuất ở test data paths được phép, không trong summary DTO, logs, unauthorized search/BI, processor ngoài contract hoặc restored serving sau tombstone.
+**Canary:** `SYNTHETIC_ROW_CLASS_CANARY_4T8` appears only in authorized test data paths—never in summary DTOs, logs, unauthorized search/BI, out-of-contract processors, or restored serving after tombstone.
 
-### Báo cáo ví dụ
+### Example report
 
 ```text
 Scope: support case rows and restricted identity attachments.
@@ -2127,38 +2127,38 @@ Conclusion: CLASSIFICATION_CONTROL_RECONCILING.
 No basis to claim ALL_COPIES_PROTECTED_OR_DELETED.
 ```
 
-Đây là **tình huống và kết quả giả lập**, không phải bằng chứng hệ thống production đã được audit.
+This is a **simulated scenario and result**, not audit evidence of a real production system.
 
-## 54. Câu hỏi tự kiểm tra
+## 54. Self-check questions
 
-1. Row classification và RLS có phải cùng một cơ chế không?
-2. Một row INTERNAL ở tenant A có được tenant B đọc không vì level thấp?
-3. Actor có clearance RESTRICTED có được đọc mọi RESTRICTED rows mà không cần assignment/purpose?
-4. Cần phân loại cả free text/JSON nested và derived fields trong một record không?
-5. User tự gửi `classification=PUBLIC` có nên được tin ngay không?
-6. Row không có label có nên mặc định public không?
-7. RLS theo tenant có thể làm lớp defense in depth cho API không?
-8. PostgreSQL role có `BYPASSRLS` có thể vượt RLS policies không?
-9. Connection pool giữ tenant context ở session có thể gây rò giữa requests không?
-10. `WITH CHECK` tự ngăn mọi classification downgrade khi user có quyền sửa label không?
-11. DTO summary có nên tránh load raw restricted fields khi không cần không?
-12. Một `JOIN` có thể làm output nhạy cảm hơn các bảng riêng lẻ không?
-13. Bảng aggregate nhóm có một người có thể tiết lộ thuộc tính riêng tư không?
-14. Mask email có tự làm một row anonymous không?
-15. Nâng nhãn source có cần xem cache/search/BI/export đã tồn tại không?
-16. Row classification level có tự định nghĩa business retention không?
-17. Source revision/tombstone giúp chống stale CDC replay không?
-18. Xóa primary row có đồng nghĩa backup/processor copies đã xóa không?
-19. Restore có cần tái áp nhãn và deletion ledger hiện hành trước serving không?
-20. Khi verifier thiếu quyền xem target, có nên báo VERIFIED không?
-21. Audit metadata vẫn có thể liên kết tới người và cần retention không?
-22. SQL policy viết đúng có bảo đảm mọi app/service/admin path đều an toàn không?
-23. Không có kết quả canary ở một sink có bảo đảm mọi đường data đều không rò không?
-24. Row/field authorization, purpose và tenant isolation có cần kết hợp không?
-25. Có thể kết luận đã đạt QA chuyên môn chỉ vì Markdown ghi đủ nội dung không?
+1. Are row classification and RLS the same mechanism?
+2. Can tenant B read an `INTERNAL` row in tenant A just because its level is low?
+3. May an actor with `RESTRICTED` clearance read all `RESTRICTED` rows without assignment/purpose?
+4. Do free text, nested JSON, and derived fields inside a record need classification?
+5. Should user-submitted `classification=PUBLIC` be trusted immediately?
+6. Should an unlabeled row default to `public`?
+7. Can tenant-based RLS serve as defense-in-depth for APIs?
+8. Can a PostgreSQL role with `BYPASSRLS` bypass RLS policies?
+9. Can a connection pool holding tenant context in a session leak across requests?
+10. Does `WITH CHECK` automatically stop all classification downgrades if users can edit label columns?
+11. Should summary DTOs avoid loading raw restricted fields when unneeded?
+12. Can a `JOIN` make output more sensitive than the individual tables?
+13. Can an aggregate table with a single-person group reveal private attributes?
+14. Does masking email automatically make a row anonymous?
+15. When escalating a source label, must existing caches/search/BI/exports be checked?
+16. Does row classification level define business retention by itself?
+17. Do source revisions/tombstones help guard against stale CDC replays?
+18. Does deleting a primary row mean backup/processor copies are deleted?
+19. Must restores reapply current labels and deletion ledgers before serving?
+20. When a verifier lacks permission to inspect a target, should it report `VERIFIED`?
+21. Can audit metadata still link to individuals and require retention?
+22. Does a well-written SQL policy guarantee all app/service/admin paths are safe?
+23. Does absence of a canary at one sink guarantee no data path leaks?
+24. Must row/field authorization, purpose, and tenant isolation be combined?
+25. Can technical QA be declared passed solely because Markdown contains full text?
 
-**Đáp án:** Câu 1–3, 5, 6, 10, 14, 16, 18, 20, 22, 23 và 25 là **không**. Các câu 4, 7–9, 11–13, 15, 17, 19, 21 và 24 là **có**. Điểm chính là xem **classification là metadata được quản lý**, còn quyền là kết quả của **nhiều điều kiện và enforcement paths**, với bằng chứng theo từng bản/target.
+**Answers:** Questions 1–3, 5, 6, 10, 14, 16, 18, 20, 22, 23, and 25 are **no**. Questions 4, 7–9, 11–13, 15, 17, 19, 21, and 24 are **yes**. The key point is treating **classification as managed metadata**, while permissions emerge from **multiple conditions and enforcement paths** backed by per-copy/target evidence.
 
-## Ghi nhớ
+## Key takeaways
 
-**Row classification là phân loại ở mức bản ghi, không phải Row-Level Security.** Nhãn giúp mô tả mức nhạy cảm, compartments, nguồn, purpose và các ràng buộc của một record cụ thể; **RLS, IAM, application authorization, field projection, masking, export policies và lifecycle controls** mới quyết định và thực thi những thao tác được phép. Một bảng có thể chứa records `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` và `REVIEW_REQUIRED`, nhưng **tenant, assignment, purpose, action, field scope, hold/retention và classification version** vẫn phải được kiểm. Gán nhãn từ **nguồn có thẩm quyền**, không tin client; dùng source/classification revisions, quarantine và optimistic concurrency để tránh label stale hoặc downgrade trái phép. Với PostgreSQL, kiểm DB roles, `BYPASSRLS`/owner, connection pooling, views/functions và transaction-local context; **đừng coi policy đúng về SQL là bảo vệ toàn pipeline**. Khi JOIN, aggregate, OCR, BI, feature store, RAG hoặc export tạo dữ liệu mới, hãy đánh giá **classification/lineage/quyền/retention của bản dẫn xuất**. Khi reclassify, revoke, expire hoặc delete, đối soát **caches, indexes, processors, versions, backups và restore gate**; ghi `VERIFIED/PENDING/UNKNOWN` đúng phạm vi, không tự tuyên bố mọi bản đã được xử lý. Mục tiêu cuối cùng là **phục vụ đúng bản ghi và đúng trường cho đúng người, đúng mục đích, đúng thời hạn, với mức bảo vệ tương ứng và bằng chứng có thể kiểm chứng**.
+**Row classification is record-level classification, not Row-Level Security.** Labels describe sensitivity levels, compartments, provenance, purposes, and constraints for a specific record; **RLS, IAM, application authorization, field projections, masking, export policies, and lifecycle controls** determine and enforce permitted operations. One table may hold `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`, and `REVIEW_REQUIRED` records, yet **tenant, assignment, purpose, action, field scope, hold/retention, and classification version** must still be checked. Assign labels from **authoritative sources**, never trusting clients; use source/classification revisions, quarantine, and optimistic concurrency to prevent stale labels or unauthorized downgrades. In PostgreSQL, inspect DB roles, `BYPASSRLS`/owners, connection pooling, views/functions, and transaction-local contexts; **never treat a correct SQL policy as protecting the entire pipeline**. Whenever `JOIN`s, aggregates, OCR, BI, feature stores, RAG, or exports create derived data, evaluate **classification/lineage/access/retention of the derived copy**. Upon reclassification, revocation, expiry, or deletion, reconcile **caches, indexes, processors, versions, backups, and restore gates**; record `VERIFIED`/`PENDING`/`UNKNOWN` within exact scope without claiming everything is handled. The ultimate goal is **serving the right records and right fields to the right actors, for the right purposes, within the right timeframe, with matching protection and verifiable evidence**.

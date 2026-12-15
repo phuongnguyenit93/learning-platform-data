@@ -1,337 +1,337 @@
-# Impact (Mức độ tác động) trong quản lý rủi ro bảo mật
+# Impact in Security Risk Management
 
-## 1. Impact trả lời câu hỏi gì?
+## 1. What Question Does Impact Answer?
 
-Giả sử một dịch vụ thương mại điện tử có ba phát hiện:
+Suppose an e-commerce service has three findings:
 
-- Một endpoint quản trị bị lỗi phân quyền, có thể cho phép đọc hồ sơ của khách hàng thuộc tenant khác.
-- Một dịch vụ tạo đơn hàng có thể ngừng phục vụ trong giờ cao điểm do quá tải cơ sở dữ liệu.
-- Một giao diện phụ hiển thị sai một biểu tượng khi người dùng không đăng nhập.
+- An administrative endpoint has an authorization flaw that could allow reading profiles of customers from another tenant.
+- An order-creation service could go down during peak hours due to database connection pool exhaustion.
+- A secondary interface renders an icon incorrectly when users are not logged in.
 
-Cả ba đều là vấn đề cần xem xét, nhưng hậu quả nếu chúng thực sự xảy ra rất khác nhau. Không thể ưu tiên khắc phục hợp lý nếu chỉ dựa vào số lượng lỗi, nhãn mức độ của công cụ hoặc cảm nhận của người báo cáo.
+All three are issues worth examining, yet their consequences if they actually occur differ drastically. Remediation cannot be sensibly prioritized based solely on defect count, scanner severity labels, or the reporter's intuition.
 
-**Impact (mức độ tác động)** là mức độ hậu quả đối với tổ chức và các bên liên quan **nếu một kịch bản rủi ro thực sự xảy ra**. Trong quản lý rủi ro bảo mật, impact giúp trả lời:
+**Impact** is the magnitude of consequences to the organization and stakeholders **if a risk scenario actually occurs**. In security risk management, impact helps answer:
 
-> Nếu sự kiện bất lợi diễn ra trong phạm vi đã xác định, những tài sản, hoạt động, con người và nghĩa vụ nào bị ảnh hưởng; hậu quả nghiêm trọng tới đâu, kéo dài bao lâu và bằng chứng nào hỗ trợ nhận định đó?
+> If the adverse event unfolds within the defined scope, which assets, operations, people, and obligations are affected; how severe are the consequences, how long do they last, and what evidence supports that assessment?
 
-Ở chương **Quản lý rủi ro** của module **SECURITY_SECURITY_ASSURANCE**, đánh giá impact là bước nối **mục tiêu bảo mật** với **quyết định ưu tiên security controls, kiểm thử, audit và khắc phục phát hiện**. Mô tả module nhấn mạnh việc đánh giá có bằng chứng rằng hệ thống đáp ứng yêu cầu bảo mật; vì vậy, kết luận “impact cao” hay “impact thấp” cần có **kịch bản, giả định, tiêu chí và bằng chứng** thay vì chỉ có một con số.
+In the **Risk Management** chapter of the **SECURITY_SECURITY_ASSURANCE** module, impact assessment bridges **security objectives** and **prioritization decisions for security controls, testing, audits, and finding remediation**. The module emphasizes evidence-based evaluation that a system meets security requirements; therefore, concluding "high impact" or "low impact" requires **scenarios, assumptions, criteria, and evidence**, not just a standalone number.
 
-**Phân biệt ngay từ đầu:**
+**Distinguish upfront:**
 
-- **Impact:** hậu quả lớn đến đâu *nếu sự kiện xảy ra*.
-- **Likelihood:** khả năng hoặc tần suất sự kiện xảy ra trong khoảng thời gian và điều kiện đã xét.
-- **Risk:** sự kết hợp giữa hậu quả và sự không chắc chắn về việc xảy ra sự kiện, theo phương pháp quản lý rủi ro được tổ chức áp dụng.
+- **Impact:** how severe the consequences are *if the event occurs*.
+- **Likelihood:** the plausibility or frequency of the event occurring within the evaluated timeframe and conditions.
+- **Risk:** the combination of consequences and uncertainty regarding event occurrence, per the organization's risk management methodology.
 
-Một sự kiện có thể **rất hiếm nhưng impact rất lớn**, hoặc xảy ra thường xuyên với impact nhỏ. Không nên gọi impact là “khả năng xảy ra”, cũng không kết luận risk bằng cách nhìn impact đơn lẻ.
+An event can be **very rare yet carry massive impact**, or occur frequently with minor impact. Never call impact "probability of occurrence," and never conclude risk by looking at impact alone.
 
-## 2. Bắt đầu từ kịch bản sự cố, không từ tên lỗ hổng
+## 2. Start from an Incident Scenario, Not a Vulnerability Name
 
-Nhãn “SQL injection”, “DDoS”, “mất backup” hoặc “truy cập trái phép” chưa đủ để đánh giá tác động. Cần mô tả chuỗi nguyên nhân và hậu quả trong ngữ cảnh cụ thể.
+Labels like "SQL injection," "DDoS," "lost backup," or "unauthorized access" are insufficient to assess impact. You must describe the causal and consequential chain in specific context.
 
-Một kịch bản có ích nên nêu:
+A useful scenario should state:
 
-1. **Tài sản hoặc quy trình bị ảnh hưởng:** dữ liệu, chức năng, dịch vụ, con người hay chuỗi cung ứng nào?
-2. **Nguồn gây hại và sự kiện:** kẻ tấn công, lỗi người vận hành, sự cố hạ tầng, thay đổi phần mềm hoặc thảm họa nào?
-3. **Điều kiện khai thác/thất bại:** quyền cần có, bề mặt tiếp cận, phụ thuộc, kiểm soát hiện hữu và phạm vi ảnh hưởng.
-4. **Kết quả trực tiếp:** dữ liệu bị lộ/sửa/mất, chức năng ngừng hoạt động hoặc giao dịch không hoàn tất ra sao?
-5. **Hậu quả nghiệp vụ:** thiệt hại tài chính, gián đoạn phục vụ, tác động tới khách hàng, nghĩa vụ pháp lý, uy tín và an toàn.
-6. **Mốc thời gian và điều kiện phục hồi:** mất bao lâu để phát hiện, cô lập, khôi phục và xử lý hậu quả?
+1. **Affected asset or process:** which data, function, service, people, or supply chain?
+2. **Harm source and event:** which attacker, operator mistake, infrastructure failure, software change, or disaster?
+3. **Exploit/failure conditions:** required privileges, access surface, dependencies, existing controls, and impact scope.
+4. **Direct result:** how is data exposed/altered/lost, how does a function stop, or how do transactions fail to complete?
+5. **Business consequences:** financial loss, service disruption, customer impact, legal obligations, reputation, and safety.
+6. **Timeline and recovery conditions:** how long does it take to detect, contain, recover, and address aftermath?
 
-Ví dụ:
+Example:
 
-**Kịch bản mơ hồ:** “Có lỗi IDOR trong Invoice API, impact nghiêm trọng.”
+**Vague scenario:** "There is an IDOR bug in the Invoice API, severe impact."
 
-**Kịch bản kiểm chứng được:** “Trong bản triển khai đang xét, một người dùng tenant A có thể thay đổi mã hóa đơn trong yêu cầu API để đọc hóa đơn của tenant B nếu thiếu kiểm tra quyền theo đối tượng. Phạm vi API có thể truy cập, số hồ sơ có nguy cơ, mức nhạy cảm của thông tin hóa đơn và khả năng phát hiện/thu hồi phải được kiểm chứng trước khi đánh giá hậu quả.”
+**Verifiable scenario:** "In the evaluated deployment, a tenant A user can alter the invoice ID in an API request to read tenant B's invoice if object-level authorization is missing. Reachable API scope, number of records at risk, sensitivity of invoice data, and detection/containment capability must be verified before concluding consequences."
 
-Cách mô tả thứ hai tránh **tự suy diễn** rằng toàn bộ dữ liệu đã bị lộ, đồng thời chỉ ra thông tin còn thiếu. Impact có thể được ước lượng theo kịch bản có điều kiện và cần cập nhật khi bằng chứng thay đổi.
+The second phrasing avoids **assuming** all data was exposed while pinpointing missing information. Impact can be estimated per conditional scenario and updated as evidence changes.
 
-### Chuỗi nguyên nhân – sự kiện – hậu quả
+### Cause – Event – Consequence Chain
 
 ~~~mermaid
 flowchart LR
-    A["Bối cảnh và tài sản cần bảo vệ"] --> B["Sự kiện rủi ro"]
-    C["Điểm yếu / điều kiện"] --> B
-    B --> D["Ảnh hưởng trực tiếp lên C / I / A"]
-    D --> E["Gián đoạn và tổn thất nghiệp vụ"]
-    E --> F["Hậu quả cho khách hàng / nghĩa vụ / uy tín"]
-    G["Security controls"] -. "Ngăn ngừa, giới hạn, phát hiện, phục hồi" .-> B
+    A["Context and assets to protect"] --> B["Risk event"]
+    C["Weaknesses / conditions"] --> B
+    B --> D["Direct effect on C / I / A"]
+    D --> E["Disruption and business loss"]
+    E --> F["Consequences for customers / obligations / reputation"]
+    G["Security controls"] -. "Prevent, limit, detect, recover" .-> B
     G -.-> D
     G -.-> E
 ~~~
 
-**Lưu ý:** tác động có thể gồm nhiều tầng, nhưng cần tránh **đếm trùng cùng một tổn thất** ở nhiều tầng khi lượng hóa bằng tiền.
+**Note:** impacts may span multiple tiers, but avoid **double-counting the same loss** across tiers when quantifying monetarily.
 
-## 3. Các chiều tác động cần đánh giá
+## 3. Impact Dimensions to Evaluate
 
-Không phải mọi hậu quả đều quy đổi được thành tiền. Một tổ chức nên xác định trước các **impact dimensions** phù hợp với nghiệp vụ, nghĩa vụ và mức chịu đựng rủi ro.
+Not every consequence converts into money. An organization should predefine **impact dimensions** suited to its business, obligations, and risk tolerance.
 
-| Chiều tác động | Câu hỏi đánh giá | Ví dụ |
+| Impact Dimension | Assessment Questions | Example |
 | --- | --- | --- |
-| **Bí mật dữ liệu (Confidentiality)** | Dữ liệu nào có thể bị tiết lộ? Bao nhiêu bản ghi, chủ thể và đối tác bị ảnh hưởng? | Lộ hồ sơ khách hàng hoặc bí mật kinh doanh. |
-| **Toàn vẹn dữ liệu/quy trình (Integrity)** | Thông tin hay kết quả nghiệp vụ có bị thay đổi trái phép? Có thể phát hiện và khôi phục dữ liệu đúng không? | Sửa số tiền thanh toán, đổi tài khoản nhận tiền. |
-| **Sẵn sàng và tính liên tục (Availability)** | Dịch vụ nào bị gián đoạn, trong bao lâu, với bao nhiêu người dùng? | Không nhận đơn hoặc không đăng nhập được vào hệ thống. |
-| **Tài chính** | Tổn thất trực tiếp, doanh thu/lợi nhuận bị ảnh hưởng, chi phí phục hồi, hợp đồng? | Chi phí ứng cứu, mất đơn hàng, chi phí xử lý yêu cầu. |
-| **Khách hàng và đối tác** | Ai bị ảnh hưởng; họ mất dịch vụ, quyền riêng tư, tài sản hay cơ hội nào? | Khách hàng bị lừa đảo từ dữ liệu rò rỉ. |
-| **Pháp lý, hợp đồng và tuân thủ** | Có nghĩa vụ báo cáo/khắc phục hoặc nguy cơ xử phạt theo quy định áp dụng? | Phải điều tra và thông báo sự cố theo nghĩa vụ liên quan. |
-| **Uy tín và niềm tin** | Quan hệ với khách hàng, nhà đầu tư và đối tác bị ảnh hưởng đến mức nào? | Đối tác ngừng tích hợp; khách hàng chấm dứt hợp đồng. |
-| **An toàn, sức khỏe, môi trường** | Hệ thống số có thể gây tổn hại thực tế tới con người hoặc môi trường? | Mất tính toàn vẹn dữ liệu điều khiển thiết bị. |
-| **Chiến lược và vận hành dài hạn** | Sự cố gây chậm triển khai, mất năng lực cạnh tranh hoặc gián đoạn quy trình thiết yếu? | Dừng phát hành sản phẩm hoặc mất dữ liệu nghiên cứu quan trọng. |
+| **Data confidentiality** | Which data could be disclosed? How many records, subjects, and partners are affected? | Exposure of customer profiles or trade secrets. |
+| **Data/process integrity** | Can information or business outcomes be modified without authorization? Can accurate data be detected and restored? | Altering payment amounts, changing beneficiary accounts. |
+| **Availability and continuity** | Which services are disrupted, for how long, and for how many users? | Inability to accept orders or log into the system. |
+| **Financial** | Direct losses, impacted revenue/profit, recovery costs, contractual penalties? | Incident response costs, lost orders, claim processing costs. |
+| **Customers and partners** | Who is affected; what service, privacy, assets, or opportunities do they lose? | Customers defrauded using leaked data. |
+| **Legal, contractual, and compliance** | Are there reporting/remediation duties or penalty risks under applicable rules? | Mandatory investigation and incident notification per applicable obligations. |
+| **Reputation and trust** | To what extent are relationships with customers, investors, and partners harmed? | Partners halting integrations; customers terminating contracts. |
+| **Safety, health, environment** | Could the digital system cause physical harm to people or the environment? | Compromised integrity of device control data. |
+| **Long-term strategy and operations** | Does the incident delay launches, erode competitiveness, or disrupt vital workflows? | Halting product release or losing critical research data. |
 
-Không phải kịch bản nào cũng có đủ mọi chiều trên. Hãy ghi **không áp dụng**, **chưa xác định** hoặc **có bằng chứng thấp** khi thích hợp, thay vì tự thêm hậu quả không có căn cứ.
+Not every scenario involves all dimensions above. Mark **not applicable**, **undetermined**, or **low evidence** where appropriate rather than inventing unsubstantiated consequences.
 
-### 3.1. Tác động trực tiếp và gián tiếp
+### 3.1. Direct and Indirect Impacts
 
-**Trực tiếp** thường xảy ra ngay khi sự kiện tác động tới hệ thống: dừng API, bản ghi bị sửa, dữ liệu bị tải ra. **Gián tiếp** hình thành từ phản ứng và hệ quả: chi phí điều tra, khôi phục, bồi thường theo hợp đồng, khách hàng rời bỏ hoặc hoãn dự án.
+**Direct** impacts occur immediately when the event strikes the system: API downtime, altered records, exfiltrated data. **Indirect** impacts arise from response and fallout: investigation costs, recovery, contractual compensation, customer churn, or project delays.
 
-Phân biệt này có ích khi thu thập bằng chứng và xác định thời gian của tổn thất. Chẳng hạn, một API ngừng 90 phút là diễn biến trực tiếp; giao dịch bị bỏ dở và công sức hỗ trợ sau đó là hậu quả có thể phát sinh. Tổ chức phải chỉ rõ mức tổn thất nào **đã xảy ra**, mức nào **ước tính nếu kịch bản xảy ra**, và mức nào **phụ thuộc các giả định bổ sung**.
+This distinction helps when collecting evidence and defining loss timelines. For example, a 90-minute API outage is a direct unfolding event; abandoned transactions and subsequent support effort are potential ensuing consequences. Organizations must specify which losses **actually occurred**, which are **estimated if the scenario happens**, and which **depend on additional assumptions**.
 
-### 3.2. Tác động tức thời và kéo dài
+### 3.2. Immediate and Prolonged Impacts
 
-Việc khôi phục dịch vụ chưa chắc kết thúc hậu quả. Dữ liệu bị lộ có thể bị sao chép và sử dụng lâu dài; giao dịch sai cần đối soát; dữ liệu thiếu dấu vết kiểm toán có thể khiến điều tra kéo dài. Định nghĩa impact cần có **time horizon** phù hợp, ví dụ gián đoạn trong ngày, chi phí xử lý trong quý và tác động dài hạn lên quan hệ khách hàng.
+Restoring service does not necessarily end consequences. Exposed data can be copied and misused long-term; corrupted transactions require reconciliation; missing audit trails can prolong investigations. Impact definitions need an appropriate **time horizon**—such as same-day disruption, quarterly handling costs, and long-term customer relationship impact.
 
-Không nên dùng mặc định cùng một khoảng thời gian cho mọi kịch bản. Khoảng đánh giá và lý do chọn phải được ghi trong hồ sơ.
+Do not apply the same timeframe by default to every scenario. Document the evaluation window and rationale for choosing it.
 
-## 4. Tổ chức chọn thang Impact như thế nào?
+## 4. How Organizations Choose an Impact Scale
 
-Đánh giá định tính thường dùng 3, 4 hoặc 5 cấp. Quan trọng nhất là **các ngưỡng phải được mô tả trước và nhất quán trong tổ chức**, được người có thẩm quyền duyệt và phù hợp bối cảnh nghiệp vụ.
+Qualitative assessments commonly use 3, 4, or 5 levels. Most importantly, **thresholds must be pre-defined and consistent across the organization**, approved by appropriate authority, and aligned with business context.
 
-Ví dụ thang 5 cấp **minh họa**:
+Example of an **illustrative** 5-level scale:
 
-| Cấp | Nhãn | Hướng diễn giải hậu quả | Dấu hiệu có thể xem xét |
+| Level | Label | Consequence Guidance | Signals to Consider |
 | :---: | --- | --- | --- |
-| **1** | Không đáng kể | Hậu quả nhỏ, dễ khắc phục trong hoạt động bình thường. | Ảnh hưởng rất hẹp, không gián đoạn nghiệp vụ quan trọng; chi phí nằm trong vận hành thông thường. |
-| **2** | Thấp | Suy giảm cục bộ; có thêm công xử lý nhưng ít ảnh hưởng tới mục tiêu chính. | Một nhóm nhỏ bị gián đoạn ngắn, phục hồi đơn giản, không có hệ quả đáng kể khác. |
-| **3** | Trung bình | Hậu quả đáng kể ở một dịch vụ/đơn vị, cần điều phối khắc phục. | Gián đoạn nghiệp vụ hoặc ảnh hưởng dữ liệu trong phạm vi hạn chế; có chi phí và báo cáo nội bộ rõ rệt. |
-| **4** | Cao | Đe dọa mục tiêu nghiệp vụ quan trọng hoặc nhiều bên liên quan. | Dịch vụ trọng yếu ngừng đáng kể, lộ dữ liệu nhạy cảm trên phạm vi lớn, chi phí phục hồi cao. |
-| **5** | Nghiêm trọng | Hậu quả vượt mức chịu đựng thông thường, có thể làm gián đoạn hoạt động thiết yếu hoặc gây hại nghiêm trọng. | Tổn hại an toàn, mất năng lực phục vụ trọng yếu dài ngày, mất mát dữ liệu không thể phục hồi hoặc nghĩa vụ nghiêm trọng. |
+| **1** | Negligible | Minor consequence, easily resolved within normal operations. | Very narrow impact, no disruption to key business processes; costs within routine operations. |
+| **2** | Low | Localized degradation; adds handling effort with minimal effect on primary objectives. | Small group experiences brief disruption, simple recovery, no major downstream consequences. |
+| **3** | Medium | Significant consequence to a service/unit requiring coordinated remediation. | Business disruption or data impact within bounded scope; notable cost and internal reporting. |
+| **4** | High | Threatens critical business objectives or multiple stakeholders. | Vital service significantly disrupted, sensitive data exposed at large scale, high recovery cost. |
+| **5** | Severe | Consequences exceed normal tolerance, potentially halting essential operations or causing severe harm. | Safety harm, multi-day loss of vital service capability, unrecoverable data loss, or severe obligations. |
 
-Bảng trên là **mẫu phương pháp**, không phải tiêu chuẩn bắt buộc. Một ngân hàng, bệnh viện và ứng dụng thử nghiệm nội bộ sẽ có ngưỡng khác nhau. Tổ chức có thể gắn các mốc định lượng đã được phê duyệt cho từng chiều, như:
+The table above is a **methodological template**, not a mandatory standard. A bank, hospital, and internal experimental app will have different thresholds. Organizations may attach approved quantitative anchors to each dimension, such as:
 
-- Giá trị tổn thất tài chính theo ngưỡng tiền và thời kỳ.
-- Thời gian gián đoạn của từng chức năng thiết yếu.
-- Số lượng và mức nhạy cảm của hồ sơ hoặc người bị ảnh hưởng.
-- Mức độ ảnh hưởng đến an toàn, nghĩa vụ hoặc cam kết hợp đồng.
-- Khả năng khôi phục dữ liệu và thời gian tác động tồn lưu.
+- Financial loss value by monetary threshold and period.
+- Downtime duration for each essential function.
+- Number and sensitivity of affected records or individuals.
+- Degree of impact on safety, obligations, or contractual commitments.
+- Data recoverability and duration of residual impact.
 
-### 4.1. Chọn mức chung khi có nhiều chiều
+### 4.1. Selecting an Overall Level Across Multiple Dimensions
 
-Không nên cộng các nhãn 1–5 thành một con số như thể chúng là đơn vị đo vật lý. Cũng không nên tính trung bình khiến một hậu quả rất nghiêm trọng bị che bởi nhiều chiều có tác động thấp.
+Do not add labels 1–5 together as if they were physical units. Nor should you average them so that a severe consequence gets masked by several low-impact dimensions.
 
-Một quy tắc dễ giải trình là **lấy cấp cao nhất trong các chiều có khả năng bị tác động, nếu chính sách đã chọn quy tắc đó**, rồi ghi rõ chiều quyết định mức cuối cùng. Tuy nhiên, với tổ chức có mô hình tổng hợp khác (chẳng hạn đánh trọng số), cần tuân thủ mô hình đã phê duyệt và giải thích tại sao phù hợp; trọng số không được che khuất hậu quả về an toàn hoặc nghĩa vụ không thể bù trừ.
+An easily justifiable rule is to **take the highest level among plausibly affected dimensions, if policy selects that rule**, and note which dimension drove the final level. However, if an organization uses another aggregation model (such as weighting), follow the approved model and explain why it fits; weights must never obscure safety consequences or non-compensable obligations.
 
-Ví dụ kịch bản rò rỉ dữ liệu có tác động vận hành cấp 2, tài chính cấp 3 và bí mật dữ liệu cấp 4. Nếu dùng quy tắc cao nhất, **impact chung là 4**. Đây là đánh giá có điều kiện theo những chiều thực sự liên quan, không phải phép cộng 2 + 3 + 4.
+For example, a data leak scenario has operational impact level 2, financial level 3, and data confidentiality level 4. Under the highest-dimension rule, **overall impact is 4**. This is a conditional judgment over truly relevant dimensions, not the sum 2 + 3 + 4.
 
-### 4.2. Tính nhất quán và hiệu chuẩn
+### 4.2. Consistency and Calibration
 
-Để giảm sai lệch giữa người đánh giá:
+To reduce variance across assessors:
 
-1. Dùng **tiêu chí đã được duyệt trước** khi chấm từng kịch bản.
-2. Ghi lại ví dụ tham chiếu cho mỗi cấp và mỗi loại quy trình.
-3. Tham vấn các chức năng liên quan như business owner, finance, vận hành, privacy và an toàn khi cần.
-4. Tổ chức hiệu chuẩn các ca điển hình giữa nhiều nhóm.
-5. Lưu lý do chọn cấp và bằng chứng của giả định quan trọng.
+1. Use **pre-approved criteria** when scoring each scenario.
+2. Document reference examples for each level and process type.
+3. Consult relevant functions such as business owners, finance, operations, privacy, and safety when needed.
+4. Calibrate typical cases across multiple teams.
+5. Record the rationale for the chosen level and evidence behind key assumptions.
 
-Hai nhóm đánh giá cùng một loại sự cố với mức chênh lệch lớn cần giải thích khác biệt **phạm vi, khách hàng, thời gian, khả năng phục hồi hoặc dữ liệu liên quan**, thay vì chỉ chọn mức lớn hơn cho “an toàn”.
+Two teams scoring the same incident type very differently should explain differences in **scope, customers, duration, recoverability, or data involved**, rather than arbitrarily picking the higher rating "to be safe."
 
-## 5. Các yếu tố làm Impact thay đổi
+## 5. Factors That Change Impact
 
-Ngay cả khi cùng một lỗ hổng, hậu quả có thể thay đổi theo ngữ cảnh:
+Even for the same vulnerability, consequences vary with context:
 
-| Yếu tố | Vì sao quan trọng? | Câu hỏi chứng cứ |
+| Factor | Why Does It Matter? | Evidence Question |
 | --- | --- | --- |
-| **Mức nhạy cảm và giá trị dữ liệu** | Tiết lộ thông tin công khai khác với lộ dữ liệu định danh hoặc bí mật kinh doanh. | Data classification, data inventory, chủ sở hữu dữ liệu đã phê duyệt. |
-| **Số lượng và phạm vi đối tượng bị ảnh hưởng** | Một tenant bị tác động khác với truy cập xuyên toàn bộ tenant. | Access paths, giới hạn phân quyền, thống kê bản ghi/người dùng. |
-| **Tính trọng yếu của quy trình** | Mất chức năng thanh toán có thể nghiêm trọng hơn mất chức năng báo cáo phụ. | Business Impact Analysis (BIA), SLA/SLO, thời điểm cao điểm. |
-| **Thời gian diễn ra và phát hiện** | Gián đoạn càng lâu, hậu quả có thể càng tăng; dữ liệu bị sửa lâu ngày càng khó khôi phục. | Telemetry, log, thời gian phát hiện và cô lập. |
-| **Phụ thuộc và lan truyền** | Sự cố một thành phần có thể ảnh hưởng nhiều sản phẩm hoặc đối tác. | Sơ đồ kiến trúc, dependency map, data lineage. |
-| **Khả năng phục hồi** | Backup được kiểm thử khác với bản sao chưa từng restore hoặc không độc lập. | Restore drill, RTO/RPO, kết quả đối soát dữ liệu. |
-| **Kiểm soát giới hạn phạm vi** | Phân đoạn mạng, quyền theo tenant, quota hoặc giới hạn giao dịch có thể giảm blast radius. | Cấu hình thực tế, test, giám sát và phạm vi bao phủ. |
-| **Nghĩa vụ và điều kiện hợp đồng** | Hậu quả có thể khác theo khu vực, loại dữ liệu và cam kết. | Ý kiến pháp chế/compliance, tài liệu hợp đồng áp dụng. |
-| **Bối cảnh thời gian** | Mất dịch vụ 30 phút ngày thường khác với 30 phút trong cao điểm có nhiều giao dịch. | Lịch kinh doanh, dữ liệu lưu lượng, lịch sử giao dịch. |
+| **Data sensitivity and value** | Disclosing public info differs from exposing PII or trade secrets. | Data classification, data inventory, approved data owner. |
+| **Number and scope of affected targets** | Impacting one tenant differs from cross-access across all tenants. | Access paths, authorization boundaries, record/user counts. |
+| **Process criticality** | Losing payment functionality can be far worse than losing a secondary report. | Business Impact Analysis (BIA), SLA/SLO, peak traffic times. |
+| **Duration and time to detect** | Longer outages escalate losses; prolonged data tampering hinders recovery. | Telemetry, logs, detection and containment times. |
+| **Dependencies and propagation** | Failure in one component can affect multiple products or partners. | Architecture diagrams, dependency maps, data lineage. |
+| **Recoverability** | Tested backups differ from copies never restored or lacking isolation. | Restore drills, RTO/RPO, data reconciliation results. |
+| **Blast-radius controls** | Network segmentation, tenant isolation, quotas, or transaction limits reduce blast radius. | Live configs, tests, monitoring, and coverage scope. |
+| **Obligations and contract terms** | Consequences vary by jurisdiction, data type, and commitments. | Legal/compliance input, applicable contract terms. |
+| **Timing context** | 30 minutes of downtime off-peak differs from 30 minutes during high-volume peak sales. | Business calendar, traffic data, transaction history. |
 
-Một đánh giá impact có chất lượng cần cho phép người đọc thấy **vì sao các yếu tố trên dẫn tới kết luận**, thay vì chỉ ghi “High”.
+A quality impact assessment lets readers see **why these factors lead to the conclusion**, instead of merely writing "High."
 
-### “Blast radius” – phạm vi lan truyền
+### "Blast Radius" – Propagation Scope
 
-Blast radius là mức độ sự cố có thể lan ra qua các tài sản, tenant, khu vực hoặc tổ chức. Thiết kế nhiều tenant, phụ thuộc chung, dùng chung credential hay chính sách truy cập quá rộng có thể tăng phạm vi. Một control cách ly dữ liệu theo tenant có thể làm giảm **impact của kịch bản bị khai thác** nếu bằng chứng cho thấy phạm vi bị giới hạn, dù nó không nhất thiết loại trừ khả năng xảy ra sự kiện ban đầu.
+Blast radius is how far an incident can spread across assets, tenants, regions, or organizations. Multi-tenant designs, shared dependencies, shared credentials, or overly broad access policies expand blast radius. A tenant data-isolation control can reduce the **impact of an exploited scenario** if evidence shows scope is bounded, even if it does not necessarily eliminate the likelihood of the initial event.
 
-## 6. Đánh giá định lượng khi có đủ dữ liệu
+## 6. Quantitative Assessment When Data Is Sufficient
 
-Với một số kịch bản, tổ chức có thể ước lượng impact bằng tiền, số giao dịch, giờ ngừng hoạt động, số hồ sơ hay tỷ lệ khách hàng bị ảnh hưởng. Phép lượng hóa phải có **đơn vị, khoảng thời gian và nguồn dữ liệu** rõ ràng.
+For certain scenarios, organizations can estimate impact in currency, transactions, downtime hours, records, or percentage of affected customers. Quantification must state explicit **units, timeframes, and data sources**.
 
-### 6.1. Mô hình chi phí đơn giản
+### 6.1. A Simple Cost Model
 
-Đối với sự cố gián đoạn, một cách phân tách minh họa:
+For a disruption incident, an illustrative breakdown:
 
 \[
-\text{Tổn thất ước tính}
-= \text{Giá trị biên bị mất}
-+ \text{Chi phí ứng cứu/phục hồi}
-+ \text{Chi phí phát sinh khác}
+\text{Estimated loss}
+= \text{Lost margin}
++ \text{Response/recovery costs}
++ \text{Other incremental costs}
 \]
 
-Trong đó **giá trị biên bị mất** là phần đóng góp kinh tế thực sự bị mất do giao dịch không thể phục hồi về sau, chứ không mặc định bằng tổng doanh thu bị trì hoãn. Nếu khách hàng đặt lại đơn vào ngày hôm sau, không nên coi toàn bộ doanh thu trong thời gian gián đoạn là tổn thất vĩnh viễn.
+Here, **lost margin** is the net economic contribution genuinely lost from unrecoverable transactions—not automatically equal to total delayed revenue. If customers re-place orders the next day, do not count all revenue during the outage as a permanent loss.
 
-**Ví dụ minh họa:** một hệ thống đặt hàng ngừng hoạt động trong giờ cao điểm. Từ dữ liệu lịch sử, đội nghiệp vụ ước tính có **3.000 đơn** có nguy cơ không hoàn thành; **1.000 đơn** trong số đó được đặt lại sau khi phục hồi. Mỗi đơn không quay lại đóng góp khoảng **50.000 đồng** sau các chi phí biến đổi đã định nghĩa.
+**Illustrative example:** an ordering system goes down during peak hours. From historical data, the business team estimates **3,000 orders** are at risk of not completing; **1,000** of those are re-placed after recovery. Each unreturned order contributes about **50,000 VND** after defined variable costs.
 
 \[
-\text{Giá trị biên mất} = (3.000 - 1.000) \times 50.000
-= 100.000.000\text{ đồng}
+\text{Lost margin} = (3{,}000 - 1{,}000) \times 50{,}000
+= 100{,}000{,}000\text{ VND}
 \]
 
-Nếu chi phí tăng thêm để ứng cứu/phục hồi là **20 triệu đồng**, chi phí hỗ trợ khách hàng tăng thêm là **10 triệu đồng**, và các hạng mục không bị đếm trùng, thì impact tài chính minh họa của kịch bản này khoảng **130 triệu đồng**.
+If incremental response/recovery costs are **20 million VND**, incremental customer support costs are **10 million VND**, and items are not double-counted, the illustrative financial impact of this scenario is roughly **130 million VND**.
 
-Con số đó **chưa bao gồm** các ảnh hưởng khó lượng hóa như khách hàng mất niềm tin, nghĩa vụ hợp đồng hoặc sự cố lan sang hệ thống khác. Những phần chưa đo phải được ghi riêng, không được ngầm cho rằng bằng 0.
+That figure **excludes** hard-to-quantify impacts such as customer trust erosion, contractual obligations, or spillover to other systems. Unmeasured items must be noted separately rather than implicitly treated as zero.
 
-### 6.2. Phân biệt tổn thất có điều kiện với tổn thất kỳ vọng
+### 6.2. Distinguishing Conditional Loss from Expected Loss
 
-**Impact** trong ví dụ là **mức tổn thất nếu kịch bản gián đoạn xảy ra theo giả định đã chọn**. Nếu xác suất kịch bản xảy ra trong một năm là 10%, một phép tính giá trị kỳ vọng đơn giản có thể là:
+**Impact** in the example is **the loss if the outage scenario occurs under chosen assumptions**. If the scenario's annual probability is 10%, a simple expected-value calculation would be:
 
 \[
-130.000.000 \times 10\% = 13.000.000\text{ đồng/năm}
+130{,}000{,}000 \times 10\% = 13{,}000{,}000\text{ VND/year}
 \]
 
-Nhưng **13 triệu đồng/năm là giá trị tổn thất kỳ vọng trong mô hình đơn giản**, không phải mức impact của một lần xảy ra. Phép tính chỉ có ý nghĩa nếu xác suất, tần suất sự kiện, tổn thất có điều kiện và khoảng thời gian được xác định nhất quán; các sự kiện phụ thuộc và hậu quả đuôi dài có thể khiến mô hình đơn giản không phù hợp.
+However, **13 million VND/year is an expected loss in a simplified model**, not the impact of a single occurrence. The calculation makes sense only if probability, event frequency, conditional loss, and timeframe are consistently defined; dependent events and long-tail consequences can render simple models unsuitable.
 
-Không nên gán tùy tiện xác suất 10% chỉ để tạo một kết quả “có vẻ định lượng”. Khi thiếu dữ liệu, thang định tính có lập luận rõ ràng thường đáng tin hơn con số chính xác giả.
+Never assign an arbitrary 10% probability just to produce a "quantitative-looking" result. When data lacks, a well-reasoned qualitative scale is more reliable than false precision.
 
-### 6.3. Phân tích khoảng và giả định
+### 6.3. Range Analysis and Assumptions
 
-Một ước tính điểm duy nhất che giấu độ không chắc chắn. Khi cần, có thể xây dựng **kịch bản thấp – cơ sở – cao nhưng hợp lý**:
+A single point estimate hides uncertainty. When needed, construct **plausible low – baseline – high scenarios**:
 
-| Kịch bản | Giả định điển hình | Cách dùng |
+| Scenario | Typical Assumptions | Usage |
 | --- | --- | --- |
-| **Thấp** | Phạm vi được cô lập sớm, phần lớn giao dịch phục hồi. | Hiểu hậu quả khi biện pháp giới hạn hoạt động tốt. |
-| **Cơ sở** | Diễn biến phù hợp dữ liệu lịch sử hoặc tình huống đại diện. | Hỗ trợ quyết định và so sánh phương án. |
-| **Cao có cơ sở** | Gián đoạn xảy ra đúng cao điểm, phụ thuộc chung bị ảnh hưởng, khó phục hồi hơn. | Kiểm tra sức chịu đựng và mức ưu tiên khắc phục. |
+| **Low** | Scope contained early, most transactions recover. | Understand consequences when containment controls work well. |
+| **Baseline** | Unfolds consistent with historical data or representative conditions. | Support decisions and option comparisons. |
+| **Plausible high** | Disruption hits peak hours, shared dependencies affected, harder recovery. | Stress-test resilience and remediation priority. |
 
-“Cao có cơ sở” không đồng nghĩa tưởng tượng mọi điều xấu nhất cùng xảy ra. Phải nêu **căn cứ thực tế và điều kiện cần để kịch bản mở rộng**. Nếu không thể xác định được khoảng, ghi rõ mức tin cậy thấp và nhu cầu thu thập thêm bằng chứng.
+"Plausible high" does not mean imagining every worst-case disaster happening simultaneously. State **realistic grounds and conditions required for the scenario to expand**. If a range cannot be determined, record low confidence and the need to gather more evidence.
 
-## 7. Impact với tính bí mật, toàn vẹn và sẵn sàng
+## 7. Impact Across Confidentiality, Integrity, and Availability
 
-Cùng một tài sản có thể có mức tác động khác nhau với từng thuộc tính trong bộ ba **CIA**.
+The same asset can carry different impact levels across each attribute of the **CIA** triad.
 
-### 7.1. Bí mật (Confidentiality)
+### 7.1. Confidentiality
 
-Câu hỏi chính: *nếu dữ liệu bị đọc hoặc tiết lộ ngoài quyền, hậu quả là gì?* Cần xem xét độ nhạy, khả năng liên kết với các nguồn khác, số đối tượng, thời gian tiếp cận và khả năng thu hồi. Một file đã bị sao chép ra ngoài có thể **không thể thu hồi toàn bộ**, ngay cả khi quyền truy cập đã được khóa.
+Core question: *if data is read or disclosed without authorization, what are the consequences?* Consider sensitivity, linkability with other sources, number of subjects, exposure duration, and revocability. An exfiltrated file may be **impossible to fully recall**, even after access is revoked.
 
-**Ví dụ:** API cung cấp lịch sử hóa đơn của một tenant. Nếu lỗi chỉ ảnh hưởng một bản ghi thử nghiệm đã vô danh hóa, hậu quả khác với lỗi cho phép tải dữ liệu định danh của nhiều khách hàng. **Mức impact phải phản ánh bằng chứng về phạm vi và tính chất dữ liệu**, không chỉ nhãn “IDOR”.
+**Example:** An API serves invoice history for a tenant. If a bug affects only one anonymized test record, consequences differ from a bug letting users download PII for many customers. **Impact levels must reflect evidence of scope and data nature**, not just the "IDOR" label.
 
-### 7.2. Toàn vẹn (Integrity)
+### 7.2. Integrity
 
-Câu hỏi chính: *nếu dữ liệu hoặc quá trình xử lý bị sửa sai, điều gì sẽ xảy ra trước khi được phát hiện và sửa đúng?* Cần xét cơ chế đối soát, khả năng truy nguồn thay đổi, giao dịch không thể đảo ngược và sự lan truyền sang hệ thống khác.
+Core question: *if data or processing is altered improperly, what happens before detection and correction?* Consider reconciliation mechanisms, change traceability, irreversible transactions, and propagation to other systems.
 
-**Ví dụ:** sửa sai địa chỉ giao hàng có thể gây giao hàng nhầm, trong khi sửa sai số tài khoản nhận tiền có thể dẫn tới chuyển tiền nhầm và hậu quả khó đảo ngược. Có bản sao backup chưa chắc đủ để khôi phục nếu không biết dữ liệu đúng tại thời điểm nào.
+**Example:** altering a shipping address may cause misdelivery, whereas altering a beneficiary bank account can cause misdirected transfers with hard-to-reverse consequences. Having backups may not suffice for recovery if it is unknown when data was last valid.
 
-### 7.3. Sẵn sàng (Availability)
+### 7.3. Availability
 
-Câu hỏi chính: *nếu một chức năng hoặc dữ liệu không sử dụng được, hoạt động nào bị dừng, trong bao lâu và mức độ phục hồi ra sao?* Cần gắn impact với **BIA**, SLI/SLO, RTO/RPO khi phù hợp và đặc biệt với **giao dịch nghiệp vụ đầu cuối**, thay vì chỉ với tình trạng CPU hay máy chủ.
+Core question: *if a function or dataset becomes unusable, which operations stop, for how long, and how recoverable are they?* Tie impact to **BIA**, SLIs/SLOs, RTO/RPO where applicable, and especially **end-to-end business transactions**, rather than solely CPU or server health.
 
-**Ví dụ:** mất API nhận đơn 20 phút giữa đêm có thể không tạo nhiều tổn thất ở một dịch vụ theo giờ; nhưng cùng 20 phút trong đợt bán hàng giới hạn số lượng có thể gây hậu quả đáng kể.
+**Example:** losing an order-intake API for 20 minutes overnight may cause minimal loss on an hourly service; yet the same 20 minutes during a limited-stock flash sale can cause substantial impact.
 
-### 7.4. Không bỏ sót ảnh hưởng phối hợp
+### 7.4. Do Not Miss Combined Effects
 
-Một cuộc tấn công mã hóa dữ liệu có thể đồng thời gây **mất sẵn sàng** và **nghi ngờ mất toàn vẹn**. Một vụ chiếm tài khoản có thể vừa lộ dữ liệu, vừa sửa dữ liệu và làm gián đoạn dịch vụ. Khi đánh giá, tách các chiều để hiểu nguyên nhân và biện pháp xử lý, sau đó tổng hợp theo quy tắc đã thống nhất; tránh đếm trùng cùng một tổn thất.
+A ransomware attack encrypting data can simultaneously cause **loss of availability** and **suspected loss of integrity**. An account compromise can expose data, alter records, and disrupt service at once. During assessment, separate dimensions to understand causes and treatments, then aggregate per agreed rules while avoiding double-counting.
 
-## 8. Từ inherent impact đến residual impact
+## 8. From Inherent Impact to Residual Impact
 
-Đánh giá impact có thể xét hai trạng thái:
+Impact assessment can examine two states:
 
-- **Inherent impact:** hậu quả có thể xảy ra theo kịch bản khi chưa tính các biện pháp kiểm soát được lựa chọn để làm giảm rủi ro, theo định nghĩa *inherent* của phương pháp tổ chức. Đây là mô hình giả định; cần nói rõ điều kiện nào đang được bỏ qua.
-- **Residual impact:** hậu quả còn lại theo kịch bản sau khi tính đến **các controls đã được triển khai và có bằng chứng hiệu quả** trong phạm vi đánh giá.
+- **Inherent impact:** plausible consequences under the scenario before accounting for selected risk-reducing controls, per the organization's definition of *inherent*. This is a hypothetical model; clearly state which conditions are excluded.
+- **Residual impact:** remaining consequences under the scenario after accounting for **implemented controls with evidence of effectiveness** within the evaluated scope.
 
-Không phải mọi control đều giảm impact. Có control chủ yếu làm giảm **likelihood**, ví dụ một số biện pháp ngăn khai thác ban đầu. Control khác giảm **phạm vi hoặc thời gian hậu quả**, ví dụ phân đoạn tenant, giới hạn quyền, giảm thời gian phát hiện và khả năng khôi phục.
+Not every control reduces impact. Some controls mainly lower **likelihood**, such as measures preventing initial exploitation. Others reduce **consequence scope or duration**, such as tenant segmentation, privilege limits, faster detection, and recovery capabilities.
 
-| Control | Có thể tác động phần nào? | Cần kiểm chứng gì? |
+| Control | What Can It Affect? | What Must Be Verified? |
 | --- | --- | --- |
-| Xác thực mạnh và chặn hành vi đăng nhập không hợp lệ | Chủ yếu giảm khả năng chiếm tài khoản trong kịch bản phù hợp. | Phạm vi MFA, đường bypass, kết quả thử và tài khoản ngoại lệ. |
-| Giới hạn quyền theo từng đối tượng/tenant | Có thể giảm phạm vi dữ liệu bị ảnh hưởng khi một quyền bị lạm dụng; đồng thời giảm khả năng thành công của hành vi vượt quyền. | Test truy cập chéo tenant, code path và cấu hình thực tế. |
-| Phân đoạn mạng và giới hạn blast radius | Giảm khả năng lan truyền và phạm vi hậu quả trong một số kịch bản. | Sơ đồ phụ thuộc, chính sách thực tế, kiểm thử phân đoạn. |
-| Phát hiện và phản ứng nhanh | Có thể giảm thời gian sự cố và hậu quả tiếp diễn nếu có quy trình ứng cứu hiệu quả. | Kết quả diễn tập, MTTD/MTTR được định nghĩa, timeline thực tế. |
-| Backup và khôi phục được diễn tập | Có thể giảm mất dữ liệu và thời gian ngừng dịch vụ ở kịch bản phục hồi. | Kết quả restore, RTO/RPO, khả năng dùng dữ liệu sau phục hồi. |
-| Công cụ chỉ báo cáo phát hiện nhưng không ai xử lý | Chưa đủ cơ sở để mặc định impact giảm. | Có owner, alert đến người trực, hành động và thời gian khắc phục đã được chứng minh không? |
+| Strong authentication and blocking invalid logins | Mainly lowers account compromise likelihood in relevant scenarios. | MFA coverage, bypass paths, test results, and exception accounts. |
+| Object/tenant-level privilege restriction | Can shrink affected data scope if a privilege is abused; also lowers success rate of privilege escalation. | Cross-tenant access tests, code paths, and live configurations. |
+| Network segmentation and blast-radius limits | Reduces lateral movement and consequence scope in some scenarios. | Dependency maps, actual policies, segmentation tests. |
+| Rapid detection and response | Can shorten incident duration and ongoing harm if response processes work well. | Drill results, defined MTTD/MTTR, real timelines. |
+| Backups and rehearsed recovery | Can reduce data loss and downtime in recovery scenarios. | Restore results, RTO/RPO, post-recovery data usability. |
+| Tool only alerts with nobody handling findings | Insufficient basis to assume impact dropped. | Is there an owner, on-call routing, verified actions, and remediation times? |
 
-### Không giảm điểm chỉ dựa vào kế hoạch
+### Do Not Lower Scores Based Solely on Plans
 
-Những phát biểu như “sẽ bật MFA”, “đã mua dịch vụ chống DDoS”, “đang bổ sung backup” **không chứng minh residual impact đã giảm**. Phải phân biệt:
+Statements like "we will enable MFA," "we bought DDoS protection," or "we are adding backups" **do not prove residual impact has decreased**. Distinguish:
 
-1. **Existing control:** đang triển khai, có bằng chứng còn hiệu lực.
-2. **Planned control:** đã đề xuất hoặc đang thực hiện, chưa được tính như đã có hiệu quả.
-3. **Assumed control:** được giả định trong kịch bản nhưng chưa kiểm chứng; cần làm rõ và giảm mức tin cậy của kết luận.
+1. **Existing control:** deployed with valid evidence of effectiveness.
+2. **Planned control:** proposed or in progress; not yet counted as effective.
+3. **Assumed control:** assumed in the scenario but unverified; must be flagged and lowers conclusion confidence.
 
-Sau khi sửa hoặc thay đổi control, cần chạy lại các phép kiểm tra liên quan và **đánh giá lại impact hoặc likelihood tùy cơ chế tác động thực tế**, không tự động giảm cả hai.
+After fixing or modifying controls, re-run relevant checks and **reassess impact or likelihood according to actual mechanism of effect**—never drop both automatically.
 
-## 9. Tình huống thực hành: lộ hóa đơn giữa các tenant
+## 9. Practical Scenario: Cross-Tenant Invoice Exposure
 
-Một nền tảng SaaS quản lý hóa đơn cho nhiều doanh nghiệp. API đọc hóa đơn sử dụng ID trong đường dẫn. Kiểm thử phát hiện một nhánh xử lý có thể bỏ qua bước kiểm tra tenant của principal.
+A SaaS platform manages invoices for multiple businesses. The invoice-read API uses an ID in the URL path. Testing discovers a processing branch that bypasses the principal's tenant check.
 
-### Bước 1 — Xác định phạm vi và bằng chứng hiện có
+### Step 1 — Define Scope and Existing Evidence
 
-Nhóm thu thập:
+The team gathers:
 
-- Kiểu dữ liệu trong hóa đơn: tên doanh nghiệp, mã số hóa đơn, hàng hóa/dịch vụ, giá trị giao dịch, thông tin liên hệ.
-- Số tenant và hóa đơn thuộc nhánh API có vấn đề; có giới hạn phân trang, quyền hoặc rate limit hay không.
-- Endpoint nào dùng chung đường xử lý; tài khoản và quyền gì là điều kiện để khai thác.
-- Logging nào có thể cho biết yêu cầu truy cập trái phép đã xảy ra; có dấu hiệu exfiltration không.
-- Nghĩa vụ hợp đồng hoặc xử lý dữ liệu liên quan, cần ý kiến của pháp chế/privacy khi áp dụng.
+- Data fields in invoices: business name, invoice number, goods/services, transaction value, contact details.
+- Number of tenants and invoices reachable via the flawed API branch; presence of pagination, privilege, or rate limits.
+- Which endpoints share that code path; what accounts and permissions are preconditions to exploit.
+- Which logs show whether unauthorized requests occurred; any exfiltration indicators.
+- Contractual or data-processing obligations, seeking legal/privacy input as applicable.
 
-Không nên nhầm **“có thể đọc”** với **“đã có bằng chứng dữ liệu bị đọc”**. Khả năng hậu quả của kịch bản có thể vẫn nghiêm trọng, song hồ sơ phải tách **impact tiềm năng** khỏi **tổn thất thực tế đã xác nhận**.
+Do not confuse **"readable"** with **"confirmed evidence data was read."** Potential consequences may still be severe, yet records must separate **potential impact** from **confirmed actual loss**.
 
-### Bước 2 — Viết các chiều Impact
+### Step 2 — Document Impact Dimensions
 
-Ví dụ một bảng làm việc theo thang 1–5 **minh họa**, với điều kiện đánh giá đã nêu và có thể thay đổi theo bằng chứng:
+Example of an **illustrative** 1–5 worksheet with stated assessment conditions, subject to change as evidence arrives:
 
-| Chiều | Nhận định và căn cứ | Cấp sơ bộ |
+| Dimension | Judgment and Rationale | Preliminary Level |
 | --- | --- | :---: |
-| Bí mật dữ liệu | Hóa đơn chứa thông tin kinh doanh nhạy cảm; có khả năng truy cập giữa tenant. Chưa xác định hết phạm vi nhánh API. | **4** |
-| Toàn vẹn | Phát hiện hiện tại chỉ ở luồng đọc; chưa có bằng chứng cho đường sửa hóa đơn. | **Chưa kết luận cho kịch bản sửa** |
-| Sẵn sàng | Lỗi đọc hóa đơn không tự gây gián đoạn dịch vụ trong kịch bản đang xét. | **1** |
-| Tài chính và hợp đồng | Có thể phát sinh chi phí điều tra và xử lý khách hàng; chưa đủ dữ liệu lượng hóa chính xác. | **3, sơ bộ** |
-| Uy tín/khách hàng | Khách doanh nghiệp có thể mất niềm tin nếu dữ liệu giao dịch bị tiết lộ. | **3–4, cần hiệu chuẩn** |
+| Confidentiality | Invoices contain commercially sensitive data; cross-tenant access possible. Full scope of API branches still undetermined. | **4** |
+| Integrity | Current finding is read-only; no evidence of invoice modification path. | **Inconclusive for tampering scenario** |
+| Availability | Invoice-read flaw does not directly cause service outage in the evaluated scenario. | **1** |
+| Financial and contractual | Could incur investigation and customer-handling costs; insufficient data for precise quantification. | **3, preliminary** |
+| Reputation/customers | Business clients could lose trust if transaction details are disclosed. | **3–4, needs calibration** |
 
-Nếu chính sách dùng cấp **cao nhất có căn cứ**, impact sơ bộ là **4** do khả năng ảnh hưởng bí mật dữ liệu. Đây là **giá trị giả định của bài học**, không phải kết luận đối với một hệ thống thật. Cần mở các công việc xác minh phạm vi, kiểm tra các endpoint cùng cơ chế và xem lại ảnh hưởng pháp lý/hợp đồng.
+If policy takes the **highest grounded level**, preliminary impact is **4** based on confidentiality exposure. This is an **illustrative lesson value**, not a conclusion on a real system. Open tasks to verify scope, inspect sibling endpoints sharing the mechanism, and review legal/contractual effects.
 
-### Bước 3 — Liên kết impact với hành động
+### Step 3 — Link Impact to Actions
 
-Trong thời gian đánh giá, nhóm triển khai biện pháp giảm thiểu phù hợp như giới hạn tạm đường truy cập có rủi ro, sửa kiểm tra phân quyền và bổ sung kiểm thử chéo tenant. Security assurance phải xác định:
+During assessment, the team deploys appropriate mitigations such as temporarily restricting risky paths, fixing authorization checks, and adding cross-tenant tests. Security assurance must determine:
 
-1. Có kết quả test **được phép và không được phép** trên toàn bộ endpoint thuộc phạm vi không?
-2. Có bằng chứng phiên bản đã sửa **thực sự được triển khai** không?
-3. Những đường truy cập phụ hoặc dữ liệu trong cache/export có được xem xét không?
-4. Có bằng chứng nào cho thấy phạm vi bị giới hạn đủ để giảm mức impact giả định không?
-5. Phần chưa biết và rủi ro còn lại có owner và người quyết định có thẩm quyền không?
+1. Are there **allowed and denied** test results across all in-scope endpoints?
+2. Is there evidence the fixed version is **actually deployed**?
+3. Were secondary paths or data in caches/exports examined?
+4. Is there evidence scope is sufficiently bounded to lower the assumed impact level?
+5. Do unknowns and residual risk have an accountable owner and authorized decision-maker?
 
-Nếu sửa authorization làm hành vi vượt tenant không còn xảy ra theo phạm vi test, **likelihood của kịch bản khai thác có thể giảm**; chưa đủ lý do để khẳng định **impact nếu một vụ lộ dữ liệu vẫn xảy ra** đã giảm. Chỉ khi phạm vi dữ liệu bị ảnh hưởng có bằng chứng giới hạn hơn hoặc cách giảm hậu quả thực tế đã được chứng minh mới nên xem xét giảm impact có điều kiện.
+If fixing authorization stops cross-tenant access within test scope, **exploitation likelihood may decrease**; that alone is not grounds to claim **the impact if an exposure still occurred** has dropped. Reconsider impact conditionally only when evidence proves the affected data scope is bounded or real post-event harm reduction is verified.
 
-### Bước 4 — Kết luận có giới hạn
+### Step 4 — Scoped Conclusion
 
-Ví dụ một kết luận assurance phù hợp:
+Example of an appropriate assurance conclusion:
 
-> “Impact tiềm năng của kịch bản đọc hóa đơn xuyên tenant được xếp cấp 4 theo tiêu chí bí mật dữ liệu đã chọn. Căn cứ là tính nhạy cảm của thông tin hóa đơn và khả năng truy cập qua nhánh API được xác nhận bằng kiểm thử. Quy mô bản ghi có thể tiếp cận và dấu hiệu truy cập thực tế vẫn đang xác minh; việc sửa phân quyền phải được retest trên phiên bản triển khai. Kết luận sẽ được cập nhật khi có bằng chứng mới.”
+> "Potential impact of the cross-tenant invoice read scenario is rated level 4 under the chosen data confidentiality rubric. Rationale rests on invoice sensitivity and confirmed reachability via the API branch in testing. Reachable record volume and indicators of actual access remain under verification; the authorization fix must be retested on the deployed version. Conclusions will update upon new evidence."
 
-Kết luận này nêu được **điều biết, điều giả định, điều chưa biết và hành động tiếp theo**.
+This conclusion clearly states **what is known, assumed, unknown, and next actions**.
 
-## 10. Tình huống đối chiếu: gián đoạn dịch vụ nhận đơn
+## 10. Comparison Scenario: Order Intake Service Disruption
 
-Giả sử một dịch vụ nhận đơn hàng có kịch bản **database connection pool bị cạn**. Sự kiện có thể làm API tạo đơn timeout trong giờ cao điểm.
+Suppose an order service faces a **database connection pool exhaustion** scenario. The event could cause the order-creation API to time out during peak hours.
 
-**Bằng chứng cần có:** thống kê lượng đơn theo giờ, tỉ lệ đơn được đặt lại sau gián đoạn, giá trị đóng góp kinh tế theo đơn, hợp đồng dịch vụ, hệ thống thanh toán và phụ thuộc, kết quả load test, lịch sử sự cố, năng lực failover và kết quả diễn tập restore.
+**Evidence needed:** hourly order statistics, post-outage reorder rate, economic margin per order, SLAs, payment systems and dependencies, load test results, incident history, failover capacity, and restore drill results.
 
-Một cách đánh giá:
+One evaluation approach:
 
-1. **Phạm vi:** chỉ API tạo đơn hay toàn bộ chức năng mua hàng? Có ảnh hưởng mọi vùng không?
-2. **Thời gian:** gián đoạn 15 phút, 2 giờ hay cả ngày? Các phương án phục hồi đã được kiểm chứng chưa?
-3. **Người dùng:** tỉ lệ giao dịch lỗi bao nhiêu, khách có thể đặt lại không?
-4. **Hệ quả dữ liệu:** đơn thất bại có ghi nửa chừng và tạo sai lệch tồn kho/thanh toán không?
-5. **Hậu quả tài chính:** phần giá trị biên không thể thu hồi, công ứng cứu, nghĩa vụ hợp đồng và các tác động khác.
+1. **Scope:** only the order-creation API or the entire purchasing flow? Does it affect all regions?
+2. **Duration:** 15-minute, 2-hour, or full-day outage? Are recovery plans verified?
+3. **Users:** what percentage of transactions fail, and can customers reorder?
+4. **Data consequences:** do failed orders write partial state and corrupt inventory/payment records?
+5. **Financial consequences:** unrecoverable lost margin, response labor, contractual duties, and other impacts.
 
-Ví dụ cùng kịch bản mất database nhưng một hệ thống có **chế độ nhận đơn dự phòng đã được thử nghiệm** sẽ có hậu quả khác với hệ thống chỉ có backup chưa từng restore. Để lập luận residual impact giảm, phải chứng minh chế độ dự phòng có thể xử lý đủ luồng thiết yếu và dữ liệu nhất quán theo tiêu chí nghiệp vụ.
+For instance, under the same database outage scenario, a system with a **tested fallback order-intake mode** has different consequences from one holding untested backups. To argue lower residual impact, prove the fallback mode handles essential flows and keeps data consistent per business criteria.
 
-Không dùng trực tiếp nhãn mức độ CPU cao, số lỗi 500 hoặc thời gian downtime dự kiến để suy ra impact cấp 5 nếu không có **liên kết tới hậu quả nghiệp vụ**.
+Never infer level 5 impact directly from high CPU, HTTP 500 counts, or expected downtime without **linking to business consequences**.
 
-## 11. Hồ sơ Impact có thể kiểm toán và truy vết
+## 11. Auditable and Traceable Impact Records
 
-Impact là một đầu vào quan trọng cho lựa chọn controls và ưu tiên kiểm chứng. Một đánh giá tốt cần được lưu cùng **risk scenario** và các quyết định liên quan. Mẫu YAML sau **chỉ minh họa cách ghi hồ sơ phân tích**, không phải cấu trúc metadata của bài học hay mẫu bắt buộc của tổ chức:
+Impact is a critical input for control selection and verification priorities. Good assessments should be stored alongside **risk scenarios** and related decisions. The YAML template below **illustrates only how analysis records can be structured**, not lesson metadata or a mandatory organizational schema:
 
 ~~~yaml
 risk_id: RISK-INVOICE-ACCESS-014
@@ -375,164 +375,164 @@ review_triggers:
 assessment_status: "Preliminary; evidence gaps open"
 ~~~
 
-Trong thực tế, cần bổ sung **ngày đánh giá, phiên bản tiêu chí, người phê duyệt, liên kết hiện vật thật, trạng thái kiểm tra và lịch sử thay đổi**. Chỉ có đường dẫn hoặc tên báo cáo không chứng minh hiện vật tồn tại hay kết quả hợp lệ.
+In practice, include **assessment date, rubric version, approver, links to real artifacts, verification status, and change history**. A path or report name alone does not prove an artifact exists or results are valid.
 
-### Liên kết Impact vào Claim – Argument – Evidence
+### Linking Impact into Claim – Argument – Evidence
 
-Trong security assurance, có thể ghi:
+In security assurance, you can state:
 
-- **Claim (tuyên bố):** “Tác động tối đa có cơ sở của sự cố đọc hóa đơn xuyên tenant trong phạm vi đã phân tích là cấp 4 theo tiêu chí bí mật dữ liệu của tổ chức.”
-- **Argument (lập luận):** “Hóa đơn chứa dữ liệu kinh doanh nhạy cảm; khả năng truy cập chéo tenant và phạm vi endpoint tạo ra hậu quả tương ứng; các giới hạn chưa được chứng minh vẫn được ghi rõ.”
-- **Evidence (bằng chứng):** danh mục dữ liệu, thông tin số lượng tenant/bản ghi, kết quả kiểm thử đường truy cập, kiến trúc, log, chính sách phân loại và biên bản tham vấn Data owner.
+- **Claim:** "The maximum grounded impact of a cross-tenant invoice read incident within the analyzed scope is level 4 per organizational data confidentiality criteria."
+- **Argument:** "Invoices hold commercially sensitive data; cross-tenant reachability and endpoint scope produce corresponding consequences; unproven limits remain explicitly documented."
+- **Evidence:** data catalog, tenant/record count data, access-path test results, architecture diagrams, logs, classification policy, and Data Owner consultation notes.
 
-Để một claim đáng tin, người đánh giá phải kiểm tra **evidence có hỗ trợ đúng lập luận không**, bằng chứng có đúng phiên bản/môi trường không, những gì đang được *giả định* và những lỗ hổng bằng chứng nào có thể làm thay đổi kết luận.
+For a claim to be credible, assessors must verify **whether evidence supports the argument**, matches the exact version/environment, what is *assumed*, and which evidence gaps could alter the conclusion.
 
-### Bảng bằng chứng: cái gì chứng minh được, cái gì chưa
+### Evidence Table: What Is Proven vs. Not Proven
 
-| Bằng chứng | Hỗ trợ kết luận gì? | Không tự chứng minh điều gì? |
+| Evidence | What Conclusion Does It Support? | What Does It Not Prove on Its Own? |
 | --- | --- | --- |
-| Data catalog, phân loại được duyệt | Độ nhạy, loại dữ liệu và yêu cầu bảo vệ trong phạm vi catalog. | Toàn bộ bản sao dữ liệu hoặc mọi đường truy cập đã được liệt kê. |
-| Log truy cập có đủ độ tin cậy | Yêu cầu cụ thể đã được ghi nhận trong khoảng lưu trữ. | Không có truy cập trái phép ngoài phạm vi log hoặc trước thời điểm bật log. |
-| Integration test truy cập chéo tenant | Hành vi của endpoint trong phiên bản, môi trường và case đã kiểm tra. | Mọi endpoint khác hoặc sản xuất với cấu hình khác đều an toàn. |
-| BIA và thống kê giao dịch | Mức quan trọng nghiệp vụ, tải điển hình, hậu quả gián đoạn có cơ sở. | Tổn thất sẽ luôn đúng bằng ước tính trong mọi sự cố tương lai. |
-| Kết quả restore/failover drill | Khả năng phục hồi trong kịch bản, phiên bản và cấu hình đã thử. | Khả năng phục hồi trong mọi loại thảm họa hay ở mọi thời điểm. |
-| Phân tích pháp chế/compliance | Các nghĩa vụ và rủi ro pháp lý liên quan trong phạm vi xem xét. | Một mức phạt cụ thể chắc chắn sẽ xảy ra trong tương lai. |
+| Approved data catalog and classification | Sensitivity, data types, and protection needs within catalog scope. | That all data copies or access paths have been listed. |
+| Sufficiently reliable access logs | Specific requests recorded within the retention window. | Absence of unauthorized access outside log scope or before logging started. |
+| Cross-tenant integration tests | Endpoint behavior in tested version, environment, and cases. | That all other endpoints or production under different configs are secure. |
+| BIA and transaction statistics | Business criticality, typical load, grounded outage consequences. | That loss will always match the estimate in every future incident. |
+| Restore/failover drill results | Recoverability in tested scenario, version, and configuration. | Recoverability across every disaster type or at every point in time. |
+| Legal/compliance analysis | Relevant legal obligations and risks within review scope. | That a specific fine will definitely occur in the future. |
 
-## 12. Ai tham gia đánh giá và phê duyệt Impact?
+## 12. Who Participates in Assessing and Approving Impact?
 
-Impact có cả yếu tố kỹ thuật và kinh doanh. Nếu chỉ giao cho công cụ quét lỗ hổng hoặc một kỹ sư tự quyết, dễ đánh giá sai hậu quả.
+Impact spans both technical and business factors. Leaving it solely to a vulnerability scanner or a single engineer easily misjudges consequences.
 
-| Vai trò | Đóng góp vào Impact |
+| Role | Contribution to Impact |
 | --- | --- |
-| **Business/process owner** | Chỉ rõ chức năng trọng yếu, ảnh hưởng khách hàng, thời điểm quan trọng và mức gián đoạn chấp nhận được. |
-| **Data owner** | Xác nhận loại dữ liệu, độ nhạy, mục đích, số lượng/nhóm dữ liệu có thể bị ảnh hưởng. |
-| **System/service owner** | Cung cấp kiến trúc, phụ thuộc, phiên bản, log, khả năng cô lập và phục hồi. |
-| **Security/control owner** | Giải thích kịch bản, điều kiện khai thác, control, giới hạn bảo vệ và phát hiện. |
-| **Finance, legal/privacy/compliance** | Hỗ trợ lượng hóa hậu quả hoặc nghĩa vụ khi phù hợp và đúng thẩm quyền. |
-| **Risk owner** | Chịu trách nhiệm quản lý rủi ro và quyết định xử lý/chấp nhận trong quyền hạn tổ chức giao. |
-| **Security assurance/assessor** | Kiểm tra cách áp tiêu chí, chất lượng bằng chứng, tính nhất quán và khoảng trống lập luận. |
+| **Business/process owner** | Identifies critical functions, customer impact, sensitive periods, and tolerable disruption. |
+| **Data owner** | Confirms data types, sensitivity, purpose, and potentially affected data volume/groups. |
+| **System/service owner** | Supplies architecture, dependencies, versions, logs, isolation, and recovery capabilities. |
+| **Security/control owner** | Explains scenarios, exploit conditions, controls, protection limits, and detection. |
+| **Finance, legal/privacy/compliance** | Assists quantifying consequences or obligations where appropriate and authorized. |
+| **Risk owner** | Accountable for managing risk and deciding treatment/acceptance within delegated authority. |
+| **Security assurance/assessor** | Inspects rubric application, evidence quality, consistency, and reasoning gaps. |
 
-**Người ghi đánh giá Impact không mặc nhiên là người được quyền chấp nhận rủi ro.** Rủi ro có tác động cao hoặc ảnh hưởng nhiều đơn vị có thể phải được trình cấp có thẩm quyền theo chính sách. Tổ chức nên xác định quyền phê duyệt, trách nhiệm tham vấn, thời hạn xem lại và đường leo thang trước khi phát sinh phát hiện.
+**The person recording an impact assessment is not automatically authorized to accept the risk.** High-impact risks or multi-unit impacts may require escalation to designated authorities per policy. Organizations should define approval rights, consultation duties, review deadlines, and escalation paths before findings emerge.
 
-### Khi có bất đồng về mức Impact
+### When Teams Disagree on Impact Level
 
-Ví dụ đội kỹ thuật cho rằng gián đoạn database là cấp 2 vì có thể khởi động lại trong 30 phút; bộ phận nghiệp vụ cho rằng cấp 4 do 30 phút đó nằm trong kỳ chốt thanh toán không thể lùi. Cách xử lý là:
+For instance, engineering says a database outage is level 2 because it restarts in 30 minutes; business says level 4 because those 30 minutes fall inside an unmovable payment settlement cutoff. Resolution steps:
 
-1. Xác định cùng một **kịch bản, thời gian và phạm vi**.
-2. Đối chiếu **BIA, giao dịch thực tế, điều kiện cam kết và khả năng phục hồi**.
-3. Kiểm tra có nhầm giữa tác động trên máy chủ và hậu quả đối với quy trình nghiệp vụ không.
-4. Áp dụng **rubric đã duyệt**; ghi mọi giả định khác nhau hoặc phân tích nhiều kịch bản nếu cần.
-5. Chuyển tới người có thẩm quyền khi các yếu tố chưa thể được giải quyết bằng bằng chứng hiện có.
+1. Align on the exact same **scenario, timeframe, and scope**.
+2. Cross-check **BIA, real transactions, SLA commitments, and recoverability**.
+3. Check whether server-level effects are being confused with business-process consequences.
+4. Apply the **approved rubric**; document differing assumptions or analyze multiple scenarios if needed.
+5. Escalate to proper authority when factors cannot be resolved with current evidence.
 
-Mục tiêu của hiệu chuẩn là một đánh giá **có thể giải thích và tái kiểm tra**, không phải ép các nhóm đồng ý với một con số thiếu cơ sở.
+The goal of calibration is an **explainable, re-verifiable assessment**, not forcing teams to agree on an ungrounded number.
 
-## 13. Từ Impact đến quyết định xử lý rủi ro
+## 13. From Impact to Risk Treatment Decisions
 
-Impact hỗ trợ ưu tiên, nhưng **không tự quyết định** có sửa ngay, chấp nhận hay chuyển giao rủi ro. Quyết định còn phụ thuộc likelihood, thời gian phơi lộ, mức rủi ro chấp nhận được, nghĩa vụ bắt buộc, hiệu quả controls, chi phí và các phương án xử lý.
+Impact informs prioritization, yet **does not single-handedly decide** whether to fix immediately, accept, or transfer risk. Decisions also depend on likelihood, exposure duration, acceptable risk thresholds, mandatory obligations, control efficacy, costs, and treatment alternatives.
 
-Một quy trình ra quyết định nên:
+A decision workflow should:
 
-1. **Xác định kịch bản và hậu quả** với các chiều Impact phù hợp.
-2. **Đánh giá likelihood** theo phương pháp đã chọn và nêu độ không chắc chắn.
-3. **Tổng hợp mức risk** theo tiêu chí/tolerance đã phê duyệt, tránh gắn nhãn severity của scanner trực tiếp làm Impact.
-4. **Chọn phương án xử lý**: tránh hoạt động gây rủi ro, giảm bằng controls, chuyển giao một phần hậu quả tài chính nếu phù hợp, hoặc chấp nhận rủi ro còn lại trong thẩm quyền.
-5. **Lập bằng chứng sau xử lý**: kiểm thử, quan sát, review thiết kế, xác nhận triển khai, retest và cập nhật phạm vi.
-6. **Đánh giá lại** Impact/likelihood/residual risk khi có thay đổi hoặc bằng chứng mới.
+1. **Define scenario and consequences** across relevant impact dimensions.
+2. **Assess likelihood** per chosen methodology and state uncertainty.
+3. **Synthesize risk level** using approved criteria/tolerance, avoiding direct use of scanner severity labels as impact.
+4. **Select treatment**: avoid the risky activity, reduce via controls, transfer part of financial consequences if suitable, or accept residual risk within authority.
+5. **Produce post-treatment evidence**: testing, observation, design review, deployment confirmation, retest, and scope updates.
+6. **Reassess** impact/likelihood/residual risk when changes or new evidence arise.
 
-Trong một số tình huống impact rất lớn, tổ chức có thể áp chính sách không cho phép chấp nhận rủi ro dù likelihood thấp. Việc này phụ thuộc **risk appetite, obligations và các ngưỡng bắt buộc** được phê duyệt; không tự suy ra từ phép nhân điểm trong ma trận.
+In certain very high-impact situations, policy may forbid accepting risk even when likelihood is low. This depends on approved **risk appetite, obligations, and mandatory thresholds**—not matrix score multiplication.
 
-### Phân biệt Impact, risk rating và vulnerability severity
+### Distinguishing Impact, Risk Rating, and Vulnerability Severity
 
-| Khái niệm | Dùng để đánh giá | Sai lầm thường gặp |
+| Concept | Evaluates | Common Mistake |
 | --- | --- | --- |
-| **Impact** | Hậu quả có điều kiện nếu một sự kiện xảy ra trong bối cảnh xác định. | Coi mọi lỗi cùng loại đều có hậu quả như nhau. |
-| **Likelihood** | Khả năng/tần suất sự kiện xảy ra trong thời kỳ đã xét. | Nhầm hậu quả cao với khả năng xảy ra cao. |
-| **Risk rating** | Mức rủi ro từ phương pháp tổng hợp hậu quả và khả năng hoặc bất định. | Nhân điểm 1–5 rồi hiểu kết quả như xác suất hay tiền thực tế. |
-| **Vulnerability severity (ví dụ CVSS)** | Mức nghiêm trọng kỹ thuật của lỗ hổng theo hệ thống chấm điểm tương ứng. | Dùng điểm kỹ thuật làm bằng chứng duy nhất cho tác động nghiệp vụ. |
-| **Incident impact thực tế** | Hậu quả đã xác nhận khi sự cố thật xảy ra. | Dùng mức tiềm năng như thể tổn thất thực tế đã xảy ra. |
+| **Impact** | Conditional consequences if an event occurs in a defined context. | Assuming all bugs of the same class share identical consequences. |
+| **Likelihood** | Plausibility/frequency of the event occurring within the evaluated horizon. | Confusing severe consequences with high probability. |
+| **Risk rating** | Risk level from synthesizing consequences and likelihood or uncertainty. | Multiplying 1–5 scores and reading the product as real probability or currency. |
+| **Vulnerability severity (e.g., CVSS)** | Technical severity of a flaw under the corresponding scoring system. | Treating technical scores as sole evidence of business impact. |
+| **Actual incident impact** | Confirmed consequences when a real incident occurs. | Treating potential impact as if real loss already happened. |
 
-Điểm số kỹ thuật có thể là **đầu vào** cho kịch bản, nhưng Impact cuối cùng cần bổ sung tài sản, dữ liệu, khách hàng, phụ thuộc và bối cảnh vận hành.
+Technical scores can be an **input** to scenarios, yet final impact requires adding assets, data, customers, dependencies, and operational context.
 
-## 14. Duy trì đánh giá Impact liên tục
+## 14. Maintaining Continuous Impact Assessment
 
-Impact thay đổi theo dữ liệu, sản phẩm, cách sử dụng và môi trường. Một đánh giá lập ở giai đoạn thiết kế chưa chắc còn đúng sau khi có khách hàng mới hoặc chuyển dữ liệu sang hệ thống phân tích.
+Impact shifts alongside data, products, usage, and environments. An assessment written at design time may no longer hold after onboarding new customers or piping data into analytics.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định tài sản và kịch bản"] --> B["Thu thập hậu quả, bằng chứng, giả định"]
-    B --> C["Chấm từng chiều Impact theo rubric"]
-    C --> D["Tổng hợp và review với owner"]
-    D --> E["Liên kết với Likelihood và quyết định Risk"]
-    E --> F["Triển khai kiểm soát / khắc phục"]
-    F --> G["Kiểm thử, audit, thu evidence"]
-    G --> H{"Bằng chứng hoặc bối cảnh thay đổi?"}
-    H -- "Có" --> B
-    H -- "Chưa" --> I["Giám sát và tái đánh giá theo lịch"]
+    A["Identify assets and scenarios"] --> B["Gather consequences, evidence, assumptions"]
+    B --> C["Score each impact dimension per rubric"]
+    C --> D["Aggregate and review with owner"]
+    D --> E["Link with likelihood and risk decision"]
+    E --> F["Implement controls / remediation"]
+    F --> G["Test, audit, gather evidence"]
+    G --> H{"Did evidence or context change?"}
+    H -- "Yes" --> B
+    H -- "No" --> I["Monitor and reassess on schedule"]
     I --> H
 ~~~
 
-Các sự kiện nên kích hoạt xem lại gồm:
+Events that should trigger a review include:
 
-- Bổ sung dữ liệu nhạy cảm, thay đổi phân loại hoặc số lượng đối tượng liên quan.
-- Mở API, tenant, vùng triển khai, bên nhận dữ liệu hoặc tích hợp đối tác mới.
-- Thay đổi RTO/RPO, phụ thuộc quan trọng, mô hình hoạt động hoặc khối lượng giao dịch.
-- Xuất hiện exploit, threat hoặc sự cố làm thay đổi cách hiểu kịch bản.
-- Security control bị vô hiệu, thay đổi, mở rộng phạm vi hoặc được triển khai lại.
-- Kết quả test, pentest, audit, BIA hoặc diễn tập cho thấy giả định không còn đúng.
-- Chính sách, hợp đồng hoặc nghĩa vụ được áp dụng thay đổi.
+- Adding sensitive data, changing classification, or increasing target record counts.
+- Opening new APIs, tenants, deployment regions, data recipients, or partner integrations.
+- Changes in RTO/RPO, critical dependencies, operating models, or transaction volumes.
+- New exploits, threats, or incidents altering scenario understanding.
+- Security controls disabled, modified, expanded in scope, or redeployed.
+- Test, pentest, audit, BIA, or drill results invalidating assumptions.
+- Changes to applicable policies, contracts, or obligations.
 
-**Impact review phải gắn với phiên bản bằng chứng.** Khi thay đổi làm mất hiệu lực kết luận cũ, cần đánh dấu đánh giá đang chờ cập nhật và giao người sở hữu xử lý, thay vì để dashboard tiếp tục hiển thị điểm cũ như còn được xác nhận.
+**Impact reviews must bind to evidence versions.** When a change invalidates old conclusions, flag the assessment as pending update and assign an owner, rather than letting dashboards keep displaying stale ratings as confirmed.
 
-### Từ phát hiện đến bằng chứng đã khắc phục
+### From Finding to Evidence of Remediation
 
-Một chu trình assurance hữu ích:
+A useful assurance cycle:
 
-**Phát hiện → xác định kịch bản → đánh giá Impact có bằng chứng → giao owner → khắc phục/giảm thiểu → kiểm tra lại → đánh giá residual risk → quyết định và giám sát.**
+**Finding → define scenario → evidence-based impact assessment → assign owner → remediate/mitigate → retest → evaluate residual risk → decision and monitoring.**
 
-Đóng một ticket vì “đã merge code” không tự chứng minh impact được giảm. Cần kiểm tra phần thay đổi có đúng phiên bản triển khai, còn đường đi nào chưa bao phủ và hậu quả còn lại trong kịch bản có khác hay không.
+Closing a ticket because "code was merged" does not prove impact dropped. Check whether changes match the deployed version, whether uncovered paths remain, and whether remaining scenario consequences actually changed.
 
-## 15. Các sai lầm cần tránh
+## 15. Mistakes to Avoid
 
-| Ngộ nhận | Cách xử lý đúng |
+| Misconception | Proper Handling |
 | --- | --- |
-| “Impact và likelihood đều là khả năng sự cố xảy ra.” | Impact đo hậu quả có điều kiện; likelihood đo khả năng hoặc tần suất. |
-| “Điểm CVSS Critical thì business impact luôn Critical.” | Phải phân tích dữ liệu, quy trình, phạm vi và controls của hệ thống cụ thể. |
-| “Chưa có bằng chứng khai thác nghĩa là impact bằng 0.” | Tách impact **tiềm năng** nếu kịch bản xảy ra với thiệt hại **đã xác nhận**. |
-| “Dùng một mức Impact cho cả ứng dụng.” | Xem xét từng kịch bản và quy trình; một dịch vụ có nhiều mức hậu quả khác nhau. |
-| “Lấy trung bình tất cả chiều để tránh điểm quá cao.” | Tuân thủ quy tắc tổng hợp đã duyệt; không che khuất hậu quả nghiêm trọng. |
-| “Impact bằng tổng doanh thu đi qua hệ thống khi outage.” | Phân biệt doanh thu trì hoãn, giao dịch mất thực sự và chi phí tăng thêm; tránh đếm trùng. |
-| “Mọi giá trị tiền đều biết chính xác.” | Dùng khoảng, giả định và mức độ tin cậy khi thông tin không đủ. |
-| “Thêm control nghĩa là impact giảm.” | Kiểm tra control tác động đến likelihood, phạm vi hoặc hậu quả; đòi hỏi bằng chứng hiệu quả. |
-| “Backup thành công nghĩa là hậu quả mất dữ liệu thấp.” | Cần thử restore, kiểm tra dữ liệu và đo RTO/RPO cho kịch bản phù hợp. |
-| “Điểm Impact đã chấm thì dùng mãi.” | Đánh giá lại khi dữ liệu, khách hàng, phụ thuộc, nghĩa vụ hoặc controls thay đổi. |
-| “Người báo lỗi tự quyết định chấp nhận rủi ro.” | Quyền quyết định thuộc risk owner/cấp có thẩm quyền theo governance. |
+| "Impact and likelihood both measure how likely an incident is." | Impact measures conditional consequences; likelihood measures plausibility or frequency. |
+| "Critical CVSS means business impact is always Critical." | Analyze specific system data, processes, scope, and controls. |
+| "No exploitation evidence means impact is 0." | Separate **potential** impact if the scenario occurs from **confirmed** actual loss. |
+| "Use one impact level for the whole application." | Evaluate per scenario and workflow; one service carries varying consequence levels. |
+| "Average all dimensions to avoid overly high scores." | Follow approved aggregation rules; never mask severe consequences. |
+| "Outage impact equals all revenue flowing through the system." | Separate delayed revenue, truly lost transactions, and incremental costs; avoid double-counting. |
+| "Every monetary figure is known exactly." | Use ranges, assumptions, and confidence levels when information is incomplete. |
+| "Adding a control means impact drops." | Check whether the control alters likelihood, scope, or consequences; require effectiveness evidence. |
+| "Backup succeeded means data loss impact is low." | Run restore tests, verify data integrity, and measure RTO/RPO for relevant scenarios. |
+| "Once scored, impact lasts forever." | Reassess when data, customers, dependencies, obligations, or controls change. |
+| "The bug reporter decides risk acceptance." | Decision authority lies with the risk owner/authorized governance. |
 
-## 16. Bài tập áp dụng
+## 16. Applied Exercises
 
-### Bài tập A — Phân biệt hậu quả và xác suất
+### Exercise A — Distinguishing Consequences from Probability
 
-Một lỗ hổng hiếm có thể làm sai số dư tiền của nhiều khách hàng; một lỗi thường xuyên làm báo cáo nội bộ chậm 20 giây. Sự kiện nào có Impact cao hơn?
+A rare flaw can corrupt cash balances across many customers; a frequent bug delays an internal report by 20 seconds. Which event has higher impact?
 
-**Hướng phân tích:** tác động đến toàn vẹn dữ liệu tài chính và khách hàng có thể lớn hơn đáng kể so với độ trễ báo cáo, **dù lỗ hổng đầu tiên ít có khả năng xảy ra hơn**. Cần xác định phạm vi dữ liệu, hậu quả đối soát, khả năng khôi phục và rubric của tổ chức trước khi chấm cấp.
+**Analysis guidance:** impact on financial data integrity and customers can vastly exceed report latency, **even though the first flaw is less likely to occur**. Define data scope, reconciliation consequences, recoverability, and the organizational rubric before assigning levels.
 
-### Bài tập B — Lượng hóa gián đoạn
+### Exercise B — Quantifying Disruption
 
-Một dịch vụ bị gián đoạn, có 800 đơn dự kiến trong khoảng đó. Sau phục hồi, 600 đơn được khách đặt lại; mỗi đơn không quay lại đóng góp 40.000 đồng. Chi phí ứng cứu phát sinh là 6 triệu đồng; giả sử không có đếm trùng và chưa tính các hậu quả khác.
+A service goes down with 800 expected orders during that window. After recovery, 600 orders are re-placed by customers; each unreturned order contributes 40,000 VND. Incremental response cost is 6 million VND; assume no double-counting and exclude other consequences.
 
-**Hướng tính:** (800 − 600) × 40.000 + 6.000.000 = **14.000.000 đồng**. Đây là **một phần impact tài chính có điều kiện**, chưa phản ánh tổn thất hợp đồng, uy tín hay hậu quả khác nếu có; cũng chưa tính likelihood của gián đoạn.
+**Calculation guidance:** (800 − 600) × 40,000 + 6,000,000 = **14,000,000 VND**. This is **partial conditional financial impact**, excluding contractual, reputational, or other effects if any, and excluding outage likelihood.
 
-### Bài tập C — Có nên giảm Impact sau khi bật MFA?
+### Exercise C — Should Impact Drop After Enabling MFA?
 
-Một rủi ro được đánh giá là “nếu tài khoản quản trị bị chiếm, kẻ tấn công có thể xóa nhiều bản ghi khách hàng”. Đội IAM triển khai MFA toàn bộ tài khoản quản trị. Có thể tự động giảm điểm Impact từ 5 xuống 2 không?
+A risk states "if an admin account is compromised, an attacker can delete many customer records." IAM enables MFA on all admin accounts. Can the impact score automatically drop from 5 to 2?
 
-**Hướng phân tích:** MFA có thể giảm likelihood chiếm tài khoản theo cơ chế phù hợp, nhưng **nếu tài khoản vẫn bị chiếm** thì khả năng xóa dữ liệu và hậu quả có thể chưa đổi. Chỉ thay đổi impact khi có bằng chứng control làm giảm phạm vi/khả năng xóa hoặc giảm hậu quả sau sự kiện (ví dụ quyền tối thiểu, phục hồi đã kiểm chứng). Ghi riêng các giả định và kiểm tra MFA có bao phủ mọi đường đăng nhập không.
+**Analysis guidance:** MFA can lower account compromise likelihood appropriately, yet **if an account is still compromised**, deletion capability and consequences may remain unchanged. Lower impact only when evidence proves controls bound deletion scope/capability or reduce post-event harm (e.g., least privilege, verified recovery). Document assumptions separately and verify MFA covers all login paths.
 
-### Bài tập D — Đánh giá không chắc chắn
+### Exercise D — Assessing Under Uncertainty
 
-Khi phát hiện API đọc chéo tenant, log chỉ được giữ 24 giờ; không biết có bị khai thác trước đó hay không. Đội kỹ thuật kết luận “impact thấp vì không tìm thấy log truy cập”.
+When a cross-tenant read API flaw is discovered, logs exist for only 24 hours; prior exploitation is unknown. Engineering concludes "low impact because no access logs were found."
 
-**Hướng phân tích:** thiếu log ngoài 24 giờ **không chứng minh không có truy cập**; cần xác định impact tiềm năng dựa trên độ nhạy và phạm vi dữ liệu có thể tiếp cận, tách biệt với tổn thất thực tế đã xác nhận, ghi mức tin cậy/giới hạn bằng chứng và đề xuất điều tra hoặc cải thiện telemetry.
+**Analysis guidance:** lacking logs beyond 24 hours **does not prove no access occurred**; evaluate potential impact based on reachable data sensitivity and scope, separate it from confirmed loss, record confidence/evidence limits, and recommend investigation or telemetry improvements.
 
-## Kết luận
+## Conclusion
 
-**Impact** là mức độ hậu quả của một kịch bản rủi ro bảo mật khi sự kiện xảy ra, xét theo **tài sản, dữ liệu, quy trình, khách hàng, thời gian và nghĩa vụ thực tế**. Đánh giá đáng tin cần kịch bản có phạm vi rõ, tiêu chí đã được hiệu chuẩn, bằng chứng cho từng chiều, giả định và độ không chắc chắn được ghi nhận, cùng người có thẩm quyền xem xét. Trong chương trình **SECURITY_SECURITY_ASSURANCE**, kết quả Impact không đứng một mình: nó dẫn dắt lựa chọn controls, kiểm thử, audit, ưu tiên khắc phục, đánh giá residual risk và quyết định có thể giải trình. Khi hệ thống thay đổi hoặc bằng chứng mới xuất hiện, Impact phải được xem lại để kết luận bảo mật luôn phản ánh tình trạng hiện tại.
+**Impact** is the magnitude of consequences for a security risk scenario if the event occurs, evaluated across **assets, data, processes, customers, timeframes, and real obligations**. Credible assessments need clearly scoped scenarios, calibrated criteria, per-dimension evidence, documented assumptions and uncertainties, and review by authorized stakeholders. Within **SECURITY_SECURITY_ASSURANCE**, impact does not stand alone: it drives control selection, testing, audits, remediation priorities, residual risk evaluation, and accountable decisions. Whenever systems shift or new evidence emerges, impact must be revisited so security conclusions continuously reflect current reality.

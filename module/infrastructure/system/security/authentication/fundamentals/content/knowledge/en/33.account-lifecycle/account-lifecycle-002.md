@@ -1,354 +1,354 @@
-# User activation — Kích hoạt tài khoản an toàn
+# User activation — Secure account activation
 
-## 1. User activation là gì?
+## 1. What is user activation?
 
-**User activation** (kích hoạt tài khoản người dùng) là quá trình chuyển một tài khoản mới từ trạng thái chờ sang trạng thái được phép tham gia các luồng xác thực và sử dụng dịch vụ theo chính sách. Trước khi kích hoạt, tài khoản có thể đã được tạo từ đăng ký, lời mời của tổ chức hoặc hệ thống provisioning, nhưng chưa hoàn tất điều kiện bắt buộc như xác minh email, chấp nhận lời mời hoặc hoàn thành bước thiết lập ban đầu.
+**User activation** is the process of transitioning a new account from a pending state to a state where it is permitted to participate in authentication flows and use services according to policy. Before activation, the account may already have been created via registration, an organizational invitation, or a provisioning system, but it has not yet completed mandatory conditions such as email verification, invitation acceptance, or initial setup steps.
 
-Ví dụ: một nhân viên mới được quản trị viên mời vào cổng nội bộ. Hệ thống tạo bản ghi tài khoản ở trạng thái pending, gửi lời mời tới địa chỉ công ty đã được ghi nhận trong hồ sơ nhân sự và yêu cầu người nhận xác nhận. Khi người nhận hoàn tất xác minh, hệ thống kiểm tra lời mời còn hiệu lực, đúng tài khoản và đúng tổ chức, sau đó kích hoạt tài khoản theo policy. Người dùng tiếp tục thiết lập passkey hoặc MFA trước khi truy cập các chức năng nhạy cảm.
+For example, a new employee is invited by an administrator to an internal portal. The system creates an account record in a pending state, sends an invitation to the corporate address recorded in HR records, and asks the recipient to confirm. When the recipient completes verification, the system checks that the invitation is still valid, matches the right account, and belongs to the right organization, then activates the account per policy. The user proceeds to set up a passkey or MFA before accessing sensitive functions.
 
-Trong chương **Account lifecycle** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, user activation kết nối credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần hiểu activation là một chuyển trạng thái có kiểm soát, mô hình hóa ranh giới tin cậy và phòng chống phishing, replay, lạm dụng đăng ký cũng như chiếm quyền tài khoản.
+In the **Account lifecycle** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, user activation connects credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners should understand activation as a controlled state transition, modeling trust boundaries and defending against phishing, replay, registration abuse, and account takeover.
 
-**Kích hoạt tài khoản không tự chứng minh danh tính pháp lý và cũng không tự động có nghĩa người dùng đã đăng nhập.** Xác minh email chỉ cho biết người thực hiện có khả năng truy cập hộp thư tại thời điểm xác minh. Authentication xác minh chủ thể khi đăng nhập; authorization quyết định chủ thể được phép làm gì.
+**Activating an account does not by itself prove legal identity, nor does it automatically mean the user is signed in.** Email verification only shows that the actor had access to the mailbox at the time of verification. Authentication verifies the subject at sign-in; authorization decides what the subject is allowed to do.
 
-## 2. Phân biệt activation, registration, verification và authentication
+## 2. Distinguishing activation, registration, verification, and authentication
 
-Các bước thường xuất hiện gần nhau trong vòng đời tài khoản nhưng có mục đích khác nhau:
+These steps often appear close together in the account lifecycle but serve different purposes:
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Goal | Example |
 | --- | --- | --- |
-| **Registration** | Tạo yêu cầu hoặc bản ghi tài khoản mới. | Người dùng điền tên, email và thông tin đăng ký. |
-| **Verification** | Xác minh một thuộc tính hoặc bằng chứng cụ thể. | Xác minh quyền truy cập hộp thư bằng liên kết một lần. |
-| **Activation** | Chuyển tài khoản sang trạng thái được phép tiếp tục theo policy. | Kích hoạt account sau khi lời mời được chấp nhận. |
-| **Authentication** | Xác minh chủ thể đang đăng nhập. | Người dùng chứng minh bằng passkey hoặc mật khẩu + MFA. |
-| **Authorization** | Quyết định quyền trên tài nguyên và hành động. | Nhân viên chỉ được truy cập dữ liệu thuộc tenant của mình. |
-| **Identity proofing** | Xác minh danh tính theo mức bảo đảm đã định. | Đối chiếu hồ sơ nhân sự hoặc quy trình xác minh trực tiếp. |
+| **Registration** | Create a new account request or record. | User fills in name, email, and registration details. |
+| **Verification** | Verify a specific attribute or piece of evidence. | Verify mailbox access using a one-time link. |
+| **Activation** | Transition the account to a state permitted to proceed per policy. | Activate the account after the invitation is accepted. |
+| **Authentication** | Verify the subject signing in. | User proves identity with a passkey or password + MFA. |
+| **Authorization** | Decide permissions on resources and actions. | Employee may only access data in their own tenant. |
+| **Identity proofing** | Verify identity to a defined assurance level. | Cross-check HR records or an in-person verification process. |
 
-Một tài khoản có thể được tạo nhưng chưa active; có thể active nhưng chưa có mật khẩu hoặc passkey; cũng có thể active nhưng bị suspended do rủi ro. Không nên gộp tất cả thành một cờ boolean nếu hệ thống cần phân biệt trạng thái và lý do.
+An account may be created but not yet active; it may be active without a password or passkey yet; or it may be active and then suspended due to risk. Do not collapse everything into a single boolean flag if the system needs to distinguish state and reason.
 
-### Xác minh email không đồng nghĩa xác minh danh tính
+### Email verification does not equal identity verification
 
-Người dùng bấm liên kết gửi tới email chứng minh họ có quyền truy cập hộp thư hoặc kênh nhận thư tại thời điểm đó. Nó không chứng minh:
+A user clicking a link sent to an email proves access to the mailbox or delivery channel at that moment. It does not prove:
 
-- Hộp thư thuộc đúng một cá nhân theo danh tính pháp lý.
-- Người dùng là nhân viên đang được tổ chức cho phép.
-- Người dùng có quyền vào tenant hoặc nhóm cụ thể.
-- Hộp thư chưa bị chiếm hoặc chuyển tiếp.
-- Người bấm liên kết là người đã bắt đầu đăng ký.
+- The mailbox legally belongs to a specific individual.
+- The user is an employee currently authorized by the organization.
+- The user is authorized for a specific tenant or group.
+- The mailbox has not been compromised or forwarded.
+- The person clicking the link is the person who initiated registration.
 
-Vì vậy, ứng dụng cần kết hợp email verification với invitation, provisioning, identity proofing hoặc policy phù hợp khi tài khoản có rủi ro cao.
+Therefore, applications must combine email verification with invitations, provisioning, identity proofing, or appropriate policy for high-risk accounts.
 
-## 3. Các mô hình tạo tài khoản và kích hoạt
+## 3. Account creation and activation models
 
-Tài khoản có thể đến từ nhiều nguồn:
+Accounts can originate from multiple sources:
 
-| Mô hình | Ai khởi tạo? | Điều kiện activation thường gặp |
+| Model | Who initiates? | Common activation conditions |
 | --- | --- | --- |
-| **Self-service registration** | Người dùng | Xác minh kênh liên hệ, chấp nhận điều khoản và hoàn thành bước bảo vệ bắt buộc. |
-| **Invitation-based** | Admin, manager hoặc người dùng được cấp quyền mời | Chấp nhận invitation gắn đúng người nhận, tenant và vai trò. |
-| **Workforce provisioning** | HR/IdP/SCIM hoặc hệ thống quản lý nhân sự | Nguồn authoritative xác nhận người dùng đủ điều kiện; người dùng hoàn tất bootstrap. |
-| **Partner/customer provisioning** | Đối tác hoặc hệ thống nghiệp vụ | Xác minh tổ chức, hợp đồng, domain và người đại diện theo policy. |
-| **Administrator-created** | Quản trị viên | Phê duyệt, ghi audit và bootstrap credential an toàn. |
+| **Self-service registration** | User | Verify contact channel, accept terms, and complete mandatory protection steps. |
+| **Invitation-based** | Admin, manager, or user authorized to invite | Accept invitation bound to the right recipient, tenant, and role. |
+| **Workforce provisioning** | HR/IdP/SCIM or HR management system | Authoritative source confirms user eligibility; user completes bootstrap. |
+| **Partner/customer provisioning** | Partner or business system | Verify organization, contract, domain, and representative per policy. |
+| **Administrator-created** | Administrator | Approval, audit logging, and secure credential bootstrap. |
 
-Không dùng cùng một luồng cho mọi loại tài khoản. Tài khoản khách tự đăng ký có thể cần xác minh email; tài khoản nhân viên cần liên kết với hồ sơ nhân sự và tenant; tài khoản quản trị cần phê duyệt và phương thức chống phishing mạnh.
+Do not use the same flow for every account type. Self-registered customer accounts may require email verification; employee accounts need linking to HR records and tenant; administrative accounts require approval and strong phishing-resistant methods.
 
-### Domain email không phải bằng chứng đủ để cấp quyền
+### Email domain is not sufficient evidence to grant permissions
 
-Việc email kết thúc bằng một domain của công ty không tự chứng minh người dùng là nhân viên hoặc được phép vào mọi ứng dụng. Domain có thể có nhà thầu, cựu nhân viên, alias hoặc hộp thư dùng chung. Hãy kiểm tra membership từ nguồn authoritative và áp dụng least privilege.
+Having an email ending with a company domain does not by itself prove the user is an employee or allowed into every application. A domain may include contractors, former employees, aliases, or shared mailboxes. Check membership from an authoritative source and enforce least privilege.
 
-## 4. Trạng thái tài khoản và state machine
+## 4. Account statuses and state machine
 
-Một mô hình trạng thái có thể gồm:
+A state model may include:
 
-| Trạng thái | Ý nghĩa | Được đăng nhập? |
+| Status | Meaning | Sign-in allowed? |
 | --- | --- | --- |
-| **Invited** | Có lời mời đang chờ người nhận chấp nhận. | Không, trừ trang invitation giới hạn. |
-| **Pending verification** | Đã tạo account nhưng chưa xác minh điều kiện bắt buộc. | Không vào tài nguyên bảo vệ. |
-| **Pending setup** | Đã xác minh bước đầu nhưng còn yêu cầu bootstrap như đặt credential/MFA. | Chỉ vào luồng setup giới hạn. |
-| **Active** | Đủ điều kiện account-level để đăng nhập theo policy. | Có thể, nếu authentication thành công. |
-| **Suspended** | Tạm đình chỉ do policy, rủi ro hoặc quyết định quản trị. | Không hoặc bị giới hạn theo policy. |
-| **Disabled** | Tài khoản bị vô hiệu hóa. | Không. |
-| **Expired** | Invitation hoặc quyền truy cập có thời hạn đã hết. | Không qua luồng tương ứng. |
-| **Deprovisioned** | Nguồn authoritative đã thu hồi quan hệ/tài khoản. | Không; cần xử lý session và credential liên quan. |
+| **Invited** | An invitation is waiting for recipient acceptance. | No, except a restricted invitation page. |
+| **Pending verification** | Account created, mandatory verification condition not yet met. | No access to protected resources. |
+| **Pending setup** | Initial step verified, bootstrap such as credential/MFA still required. | Limited setup flow only. |
+| **Active** | Account-level conditions met to sign in per policy. | Yes, if authentication succeeds. |
+| **Suspended** | Temporarily paused due to policy, risk, or admin decision. | No, or restricted per policy. |
+| **Disabled** | Account is disabled. | No. |
+| **Expired** | Invitation or time-limited access has expired. | No via the corresponding flow. |
+| **Deprovisioned** | Authoritative source revoked the relationship/account. | No; associated sessions and credentials must be handled. |
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Invited: Tạo lời mời
-    [*] --> PendingVerification: Đăng ký
-    Invited --> PendingVerification: Chấp nhận lời mời
-    PendingVerification --> PendingSetup: Xác minh điều kiện ban đầu
-    PendingVerification --> Expired: Hết hạn
-    PendingSetup --> Active: Hoàn tất bootstrap
-    PendingSetup --> Suspended: Vi phạm policy / rủi ro
-    Active --> Suspended: Tạm đình chỉ
-    Active --> Disabled: Quản trị vô hiệu hóa
-    Active --> Deprovisioned: Nguồn authoritative thu hồi
-    Suspended --> Active: Gỡ đình chỉ có kiểm soát
-    Disabled --> Active: Tái kích hoạt được phê duyệt
+    [*] --> Invited: Create invitation
+    [*] --> PendingVerification: Register
+    Invited --> PendingVerification: Accept invitation
+    PendingVerification --> PendingSetup: Verify initial conditions
+    PendingVerification --> Expired: Expire
+    PendingSetup --> Active: Complete bootstrap
+    PendingSetup --> Suspended: Policy violation / risk
+    Active --> Suspended: Suspend
+    Active --> Disabled: Admin disable
+    Active --> Deprovisioned: Authoritative source revoke
+    Suspended --> Active: Controlled lift
+    Disabled --> Active: Approved reactivation
     Expired --> [*]
     Deprovisioned --> [*]
 ~~~
 
-Đây là mô hình tham khảo; hệ thống có thể có trạng thái riêng. Điều quan trọng là mỗi chuyển trạng thái có điều kiện, actor được phép, audit event và tác động tới session/token rõ ràng. Không cho client tự gửi trạng thái mới trong request.
+This is a reference model; systems may define their own states. What matters is that every state transition has clear conditions, authorized actors, audit events, and impacts on sessions/tokens. Never let the client send a new status directly in a request.
 
-### Account status khác authentication status
+### Account status differs from authentication status
 
-Tài khoản có thể active nhưng người dùng chưa xác thực. Người dùng cũng có thể đã xác thực thành công ở IdP nhưng RP phải từ chối vì account bị suspended hoặc tenant membership đã bị thu hồi. Mỗi request cần kiểm tra trạng thái account và policy hiện tại, không chỉ tin session cũ.
+An account may be active while the user has not authenticated. Conversely, a user may have authenticated successfully at the IdP, yet the RP must reject them because the account is suspended or tenant membership was revoked. Every request must check current account status and policy, rather than trusting an old session alone.
 
-## 5. Luồng activation tổng quát
+## 5. General activation flow
 
-Một luồng activation an toàn thường gồm:
+A secure activation flow typically includes:
 
-1. **Create:** tạo bản ghi ở trạng thái invited/pending với dữ liệu tối thiểu.
-2. **Bind:** gắn account với tenant, invitation hoặc nguồn provisioning đã được xác minh.
-3. **Issue:** tạo activation transaction/token có entropy cao, purpose và expiry.
-4. **Deliver:** gửi hướng dẫn qua kênh phù hợp đã được xác định.
-5. **Verify:** người nhận chủ động xác nhận; server kiểm tra token, transaction và điều kiện.
-6. **Activate/setup:** chuyển trạng thái bằng thao tác nguyên tử hoặc chuyển sang pending setup.
-7. **Protect:** thiết lập credential/MFA theo policy trước khi cấp quyền nhạy cảm.
-8. **Notify/audit:** thông báo và ghi nhận thay đổi.
+1. **Create:** create a record in invited/pending state with minimal data.
+2. **Bind:** bind the account to a verified tenant, invitation, or provisioning source.
+3. **Issue:** create an activation transaction/token with high entropy, purpose, and expiry.
+4. **Deliver:** send instructions through the designated appropriate channel.
+5. **Verify:** recipient actively confirms; server checks token, transaction, and conditions.
+6. **Activate/setup:** transition state atomically or move to `pending setup`.
+7. **Protect:** configure credential/MFA per policy before granting sensitive permissions.
+8. **Notify/audit:** notify and record the change.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant A as Account service
     participant D as Account store
     participant N as Notification service
-    U->>B: Đăng ký hoặc mở invitation
-    B->>A: Yêu cầu tạo/chấp nhận tài khoản
-    A->>A: Kiểm tra policy, tenant và quyền inviter
-    A->>D: Tạo account pending + activation transaction
-    A->>N: Gửi liên kết/mã qua kênh phù hợp
-    N-->>U: Hướng dẫn activation
-    U->>B: Mở liên kết và xác nhận
+    U->>B: Register or open invitation
+    B->>A: Request account creation/acceptance
+    A->>A: Check policy, tenant, and inviter permission
+    A->>D: Create pending account + activation transaction
+    A->>N: Send link/code via appropriate channel
+    N-->>U: Activation instructions
+    U->>B: Open link and confirm
     B->>A: POST transaction + token + CSRF binding
-    A->>A: Kiểm tra purpose, expiry, replay và recipient
-    A->>D: Consume token và chuyển trạng thái nguyên tử
-    A-->>B: Active hoặc pending setup
-    A->>N: Gửi thông báo kết quả
+    A->>A: Check purpose, expiry, replay, and recipient
+    A->>D: Consume token and transition state atomically
+    A-->>B: Active or pending setup
+    A->>N: Send result notification
 ~~~
 
-Không nhất thiết mọi tài khoản đều đi qua email link. Với workforce provisioning, nguồn authoritative có thể tạo account pending setup; người dùng đăng ký passkey qua luồng bootstrap của tổ chức. Dù mô hình nào, server phải xác minh nguồn và điều kiện trước khi chuyển trạng thái.
+Not every account needs an email link. With workforce provisioning, the authoritative source can create a `pending setup` account; the user registers a passkey via the organization's bootstrap flow. Regardless of the model, the server must verify the source and conditions before transitioning state.
 
-## 6. Activation token và invitation token
+## 6. Activation tokens and invitation tokens
 
-Activation token là bearer secret: ai có token có thể thử thực hiện hành động được token cho phép. Vì vậy, token phải được bảo vệ như credential:
+An activation token is a bearer secret: anyone holding the token can attempt the action it permits. Therefore, the token must be protected like a credential:
 
-- Sinh bằng CSPRNG với entropy đủ cao.
-- Gắn với account, tenant, purpose và transaction cụ thể.
-- Có thời hạn ngắn, attempt limit và one-time use.
-- Lưu verifier/hash của token ở server nếu kiến trúc cho phép.
-- Không đưa token vào log, analytics, crash report hoặc ticket hỗ trợ.
-- Không cho token của activation được dùng để reset password, thêm passkey hay đổi email.
-- Thu hồi token cũ khi phát hành token mới hoặc khi invitation bị hủy.
+- Generated via CSPRNG with sufficient entropy.
+- Bound to a specific account, tenant, purpose, and transaction.
+- Short-lived, attempt-limited, and single-use.
+- Store a verifier/hash of the token on the server if architecture permits.
+- Never place tokens in logs, analytics, crash reports, or support tickets.
+- Never allow an activation token to reset passwords, add passkeys, or change email.
+- Revoke old tokens when issuing a new token or when an invitation is canceled.
 
-Invitation token còn cần ràng buộc với người nhận, tổ chức, vai trò được mời và người có quyền mời. Không dùng token chung cho nhiều người hoặc nhiều lần chấp nhận.
+Invitation tokens must also be bound to the recipient, organization, invited role, and authorized inviter. Never reuse a shared token for multiple people or multiple acceptances.
 
-### Token không phải session
+### A token is not a session
 
-Activation token chỉ cho phép một thao tác giới hạn, ví dụ xác nhận invitation hoặc xác minh kênh liên hệ. Nó không nên tự trở thành session authenticated toàn quyền. Sau activation, người dùng cần thực hiện authentication bằng credential đã thiết lập hoặc tiếp tục bootstrap theo policy.
+An activation token authorizes only a limited operation, such as confirming an invitation or verifying a contact channel. It should not automatically become a full authenticated session. After activation, the user must authenticate with an established credential or continue bootstrap per policy.
 
-## 7. Liên kết activation và email security scanner
+## 7. Activation links and email security scanners
 
-Một số hệ thống email tự động mở URL để kiểm tra phishing/malware. Nếu server kích hoạt tài khoản ngay khi nhận GET request, scanner có thể tiêu thụ token trước người dùng.
+Some email systems automatically open URLs to check for phishing or malware. If the server activates the account immediately upon receiving a `GET` request, a scanner could consume the token before the user does.
 
-Thiết kế an toàn:
+Secure design:
 
-1. GET chỉ hiển thị trang xác nhận và kiểm tra sơ bộ; không thay đổi trạng thái.
-2. Trang giải thích tài khoản/tổ chức hoặc mục đích invitation ở mức phù hợp.
-3. Người dùng chủ động nhấn nút xác nhận.
-4. Browser gửi POST có CSRF binding và transaction reference.
-5. Server xác minh token, recipient, purpose, expiry và trạng thái.
-6. Server consume token và cập nhật trạng thái nguyên tử.
+1. `GET` only displays a confirmation page and performs preliminary checks; it makes no state change.
+2. The page explains the account/organization or invitation purpose at an appropriate level.
+3. The user actively clicks a confirmation button.
+4. The browser sends a `POST` with CSRF binding and a transaction reference.
+5. The server verifies the token, recipient, purpose, expiry, and state.
+6. The server consumes the token and updates state atomically.
 
-Trang chứa token cần:
+Pages handling tokens require:
 
-- HTTPS và HSTS theo cấu hình hệ thống.
-- Referrer-Policy hạn chế rò rỉ URL.
-- Không tải analytics, quảng cáo hoặc script bên thứ ba không cần thiết.
-- Redact token ở reverse proxy, access log, APM và error reporting.
-- Không hiển thị token trong DOM lâu hơn cần thiết.
+- HTTPS and HSTS per system configuration.
+- `Referrer-Policy` restricting URL leakage.
+- No unnecessary analytics, ads, or third-party scripts loaded.
+- Token redaction at reverse proxies, access logs, APM, and error reporting.
+- Not keeping the token in the DOM longer than needed.
 
-Không thực hiện activation bằng GET. Không chuyển token sang một URL tùy ý sau khi xác minh; nếu cần chuyển trang, dùng session/transaction reference an toàn và xóa thông tin nhạy cảm khỏi URL.
+Do not perform activation via `GET`. Do not forward the token to an arbitrary URL after verification; if redirecting, use a safe session/transaction reference and strip sensitive data from the URL.
 
-## 8. Xác minh email và số điện thoại
+## 8. Email and phone number verification
 
 ### Email verification
 
-Email verification chứng minh quyền truy cập hộp thư tại thời điểm xác minh. Một luồng thường có token một lần, thời hạn, account binding và thông báo kết quả. Hệ thống cần chuẩn hóa email nhất quán nhưng tránh tự ý biến đổi local-part theo quy tắc riêng của từng nhà cung cấp.
+Email verification proves mailbox access at the time of verification. A flow typically has a one-time token, expiration, account binding, and result notification. The system must normalize emails consistently while avoiding arbitrary transformations of the local-part based on provider-specific rules.
 
-Các điểm cần lưu ý:
+Key considerations:
 
-- Xử lý domain quốc tế hóa (IDN) và so sánh domain theo thư viện chuẩn.
-- Không tự xóa dấu chấm hoặc phần +tag của local-part; hành vi này không phổ quát.
-- Tránh tiết lộ email đầy đủ trong giao diện hoặc response công khai.
-- Khi đổi email sau activation, dùng luồng thay đổi email riêng có step-up và xác minh địa chỉ mới.
-- Không cho email mới vừa thêm tự xác minh ngược quyền sở hữu tài khoản cũ.
+- Handle internationalized domain names (IDN) and domain comparisons using standard libraries.
+- Do not strip dots or `+tag` suffixes from the local-part; that behavior is not universal.
+- Avoid exposing full email addresses in public UIs or responses.
+- When changing email after activation, use a dedicated email-change flow with step-up and verification of the new address.
+- Do not allow a newly added email to retroactively verify ownership of the old account.
 
 ### SMS/phone verification
 
-OTP SMS có thể xác minh khả năng nhận tin nhắn trên số điện thoại tại thời điểm đó. Nó có rủi ro SIM swap, chuyển tiếp, phishing và phụ thuộc nhà mạng. Không coi SMS là bằng chứng danh tính mạnh hoặc phương thức chống phishing.
+SMS OTP can verify the ability to receive messages on a phone number at that moment. It carries risks of SIM swapping, forwarding, phishing, and carrier dependency. Do not treat SMS as strong identity proof or a phishing-resistant method.
 
-OTP cần ngắn hạn, giới hạn số lần thử/gửi lại và gắn đúng account/purpose. Không gửi mã tới số điện thoại do client thay đổi trong cùng transaction mà chưa xác minh quyền thay đổi.
+OTPs must be short-lived, rate-limited for attempts/resends, and bound to the right account/purpose. Do not send codes to a phone number modified by the client in the same transaction without verifying authorization to make that change.
 
 ## 9. Invitation-based activation
 
-Với tài khoản tổ chức, invitation cần thể hiện rõ:
+For organizational accounts, an invitation should clearly state:
 
-- Tổ chức/tenant mời.
-- Ứng dụng hoặc phạm vi truy cập.
-- Vai trò/quyền được đề nghị.
-- Người hoặc hệ thống tạo lời mời.
-- Người nhận dự kiến và thời hạn.
-- Hướng dẫn liên hệ nếu lời mời không được mong đợi.
+- Inviting organization/tenant.
+- Application or access scope.
+- Proposed role/permissions.
+- Person or system that created the invitation.
+- Intended recipient and expiration.
+- Contact instructions if the invitation is unexpected.
 
-### Kiểm tra phía server
+### Server-side checks
 
-- Inviter có quyền mời người dùng vào đúng tenant không?
-- Role/scope có nằm trong phạm vi inviter được phép cấp không?
-- Email/subject người nhận có khớp lời mời không?
-- Invitation còn pending, chưa hết hạn và chưa bị thu hồi không?
-- Tài khoản có tồn tại ở tenant khác hoặc có xung đột danh tính cần xử lý không?
-- Người nhận có phải hoàn tất identity proofing hoặc MFA bootstrap không?
+- Is the inviter authorized to invite users into the right tenant?
+- Are the role/scope within what the inviter is permitted to grant?
+- Does the recipient's email/subject match the invitation?
+- Is the invitation still pending, unexpired, and unrevoked?
+- Does the account exist in another tenant or is there an identity conflict to resolve?
+- Must the recipient complete identity proofing or MFA bootstrap?
 
-Không cho inviter tự cấp quyền cao hơn quyền của họ. Không coi người biết invitation URL là đã được phép tham gia tenant nếu token không ràng buộc recipient và scope.
+Do not let an inviter grant permissions higher than their own. Do not treat anyone who knows the invitation URL as authorized to join the tenant unless the token binds recipient and scope.
 
-### Chấp nhận invitation
+### Accepting an invitation
 
-Người nhận cần xác minh kênh/identity theo policy rồi mới chấp nhận. Nếu đã có tài khoản, hệ thống phải xác thực tài khoản hiện tại và liên kết membership vào đúng tenant. Không tạo tài khoản trùng chỉ vì email hiển thị giống nhau; cũng không tự hợp nhất account chỉ dựa vào email.
+The recipient must verify their channel/identity per policy before accepting. If an account already exists, the system must authenticate the existing account and link membership to the right tenant. Do not create a duplicate account merely because display emails look similar; nor auto-merge accounts based solely on email.
 
-## 10. Workforce provisioning và activation
+## 10. Workforce provisioning and activation
 
-Trong môi trường doanh nghiệp, tài khoản có thể được tạo bởi HR, directory, IdP hoặc SCIM provisioning. Nguồn authoritative có thể cung cấp trạng thái nhân sự, department, manager, tenant và nhóm.
+In enterprise environments, accounts may be created by HR, directory, IdP, or SCIM provisioning. The authoritative source can supply employment status, department, manager, tenant, and groups.
 
-Các nguyên tắc:
+Principles:
 
-- Xác định nguồn authoritative cho từng thuộc tính; không để người dùng tự sửa thuộc tính do HR quản lý.
-- Provisioning create/update/disable phải được xác thực nguồn và kiểm tra quyền.
-- Activation của người dùng mới có thể yêu cầu hoàn tất bootstrap như passkey/MFA, thiết lập recovery method và chấp nhận policy.
-- Không cấp quyền production chỉ vì bản ghi đã được provision.
-- Khi nguồn authoritative gửi disable/deprovision, xử lý session, refresh token và credential liên quan theo policy.
-- Idempotency và event ordering phải được xử lý để message retry không tạo nhiều account hoặc đảo ngược trạng thái mới hơn.
+- Identify the authoritative source for each attribute; do not let users edit HR-managed attributes.
+- Provisioning create/update/disable must authenticate the source and verify permissions.
+- Newcomer activation may require completing bootstrap such as passkey/MFA, setting a recovery method, and accepting policy.
+- Do not grant production permissions merely because a record was provisioned.
+- When the authoritative source sends disable/deprovision, handle associated sessions, refresh tokens, and credentials per policy.
+- Idempotency and event ordering must be handled so retried messages do not create duplicate accounts or revert newer state.
 
-### SCIM và trạng thái người dùng
+### SCIM and user status
 
-SCIM có thể truyền trạng thái user như active/inactive cùng thuộc tính provisioning. Ứng dụng phải hiểu semantics của nguồn và ánh xạ sang state machine nội bộ. Không dùng một trường active đơn lẻ để suy ra người dùng đã xác minh email, đã đăng ký MFA hoặc đã hoàn tất authentication.
+SCIM can carry user status such as active/inactive along with provisioning attributes. Applications must understand the source semantics and map them to their internal state machine. Never use a single `active` field to infer that a user has verified email, enrolled MFA, or completed authentication.
 
-## 11. Bootstrap credential sau activation
+## 11. Credential bootstrap after activation
 
-Sau khi điều kiện activation đạt, người dùng có thể cần thiết lập credential:
+Once activation conditions are met, the user may need to establish credentials:
 
-| Credential | Bootstrap an toàn |
+| Credential | Secure bootstrap |
 | --- | --- |
-| **Mật khẩu** | Thiết lập qua HTTPS, password hashing chuyên dụng, kiểm tra mật khẩu yếu/bị lộ và không gửi mật khẩu qua email. |
-| **Passkey** | WebAuthn registration với challenge mới, origin/RP ID đúng và xác minh user presence/verification theo policy. |
-| **TOTP** | Sinh secret riêng, hiển thị provisioning QR trong session đúng và chỉ active sau khi xác minh mã. |
-| **Security key** | Đăng ký credential qua WebAuthn, kiểm tra challenge và lưu public key. |
-| **Client certificate** | Provision private key trong môi trường phù hợp, xác minh certificate chain, subject/SAN và policy PKI. |
-| **Recovery codes** | Sinh mã ngẫu nhiên dùng một lần, hiển thị một lần và lưu verifier an toàn. |
+| **Password** | Set over HTTPS, dedicated password hashing, check weak/breached passwords, never email passwords. |
+| **Passkey** | WebAuthn registration with a fresh challenge, correct origin/RP ID, and user presence/verification per policy. |
+| **TOTP** | Generate a dedicated secret, display provisioning QR inside the right session, activate only after code verification. |
+| **Security key** | Register credential via WebAuthn, verify challenge, and store public key. |
+| **Client certificate** | Provision private key in an appropriate environment, verify certificate chain, subject/SAN, and PKI policy. |
+| **Recovery codes** | Generate single-use random codes, display once, and store verifiers securely. |
 
-### Không để activation link trở thành credential lâu dài
+### Never let an activation link become a long-lived credential
 
-Activation token có thời hạn và purpose riêng. Sau khi người dùng xác nhận, token phải được consume; người dùng tiếp tục đăng ký credential mới qua một transaction riêng. Không tái sử dụng activation token làm password reset token hoặc bearer session.
+An activation token has its own expiration and purpose. After the user confirms, the token must be consumed; the user proceeds to register new credentials in a separate transaction. Do not reuse an activation token as a password reset token or bearer session.
 
-### MFA bootstrap cho tài khoản nhạy cảm
+### MFA bootstrap for sensitive accounts
 
-Tài khoản quản trị, tài khoản tài chính hoặc tài khoản truy cập dữ liệu nhạy cảm có thể phải đăng ký passkey/MFA trước khi được cấp quyền sử dụng ứng dụng. Nếu MFA enrollment thất bại, giữ tài khoản ở pending setup hoặc trạng thái giới hạn; không tự bỏ qua policy để hoàn tất activation.
+Administrative accounts, financial accounts, or accounts accessing sensitive data may be required to register passkeys/MFA before being granted application access. If MFA enrollment fails, keep the account in `pending setup` or a restricted state; never bypass policy just to complete activation.
 
-## 12. Activation không tự động đăng nhập
+## 12. Activation does not automatically sign the user in
 
-Sau khi bấm activation link, người dùng có thể được đưa tới trang đăng nhập hoặc trang setup. Việc có token activation không tự chứng minh họ đã hoàn tất authentication:
+After clicking an activation link, the user may be sent to a login page or setup page. Holding an activation token does not prove they completed authentication:
 
-- Token có thể được chuyển tiếp hoặc bị lấy từ hộp thư.
-- Email có thể đang mở trên thiết bị dùng chung.
-- Người bấm liên kết có thể không phải người đã khởi tạo registration.
-- Activation chỉ xác minh một điều kiện; nó không chứng minh password/passkey hiện tại.
+- The token could have been forwarded or extracted from a mailbox.
+- Email might be open on a shared device.
+- The person clicking the link might not be the one who initiated registration.
+- Activation only verifies one condition; it does not prove a current password or passkey.
 
-Một số sản phẩm có thể thiết kế passwordless magic-link sign-in, nhưng đó là một authentication flow riêng. Nếu dùng, phải áp dụng semantics, transaction binding, expiry, one-time use, session issuance và risk controls của đăng nhập; không gọi đơn giản là activation.
+Some products implement passwordless magic-link sign-in, which is a separate authentication flow. If used, it must apply full sign-in semantics, transaction binding, expiry, one-time use, session issuance, and risk controls—not simply be called activation.
 
-Sau activation, nếu tự động tạo session giới hạn cho bootstrap, session đó phải có quyền rất hẹp, thời hạn ngắn và không truy cập protected resources trước khi hoàn tất authentication/MFA policy.
+After activation, if a limited bootstrap session is created automatically, that session must have very narrow scope, short lifetime, and no access to protected resources until authentication/MFA policy is satisfied.
 
-## 13. Chống account enumeration và lạm dụng activation
+## 13. Preventing account enumeration and activation abuse
 
-Kẻ tấn công có thể dùng registration/invitation/resend endpoint để dò tài khoản, spam email/SMS hoặc chiếm tên người dùng:
+Attackers can use registration/invitation/resend endpoints to probe accounts, spam email/SMS, or squat usernames:
 
-- Dùng phản hồi công khai chung cho tài khoản tồn tại/không tồn tại khi phù hợp.
-- Rate limit theo identifier đã chuẩn hóa, IP/ASN, thiết bị, client và toàn hệ thống.
-- Có cooldown và giới hạn số lần gửi lại.
-- Không cho phép resend vô hạn hoặc gửi OTP tới địa chỉ tùy ý.
-- Dùng CAPTCHA/risk challenge như một lớp chống automation có phương án accessible; không coi đó là bằng chứng danh tính.
-- Không hiển thị trạng thái activation hoặc credential của người khác.
-- Phát hiện invitation hàng loạt, domain giả mạo và hành vi tạo account bất thường.
-- Chặn việc tự mời hoặc tự cấp role vượt quyền.
+- Return generic public responses for existing/non-existing accounts where appropriate.
+- Rate limit by normalized identifier, IP/ASN, device, client, and globally.
+- Enforce cooldowns and maximum resend counts.
+- Do not allow unlimited resends or sending OTPs to arbitrary addresses.
+- Use CAPTCHA/risk challenges as an anti-automation layer with accessible alternatives; never treat them as proof of identity.
+- Do not expose another person's activation or credential status.
+- Detect bulk invitations, spoofed domains, and anomalous account creation.
+- Block self-inviting or granting roles beyond one's privileges.
 
-Không khóa vĩnh viễn account chỉ vì có nhiều activation request. Attacker có thể cố tình spam hoặc làm hết hạn invitation của nạn nhân. Dùng throttling và quy trình cấp lại invitation có kiểm soát.
+Do not permanently lock an account solely because of repeated activation requests. An attacker could intentionally spam or expire a victim's invitations. Use throttling and a controlled invitation re-issuance flow.
 
-## 14. Race condition, replay và idempotency
+## 14. Race conditions, replay, and idempotency
 
-Activation có thể nhận request đồng thời từ người dùng, link scanner, retry mạng hoặc nhiều instance server. Nếu token không được consume nguyên tử, cùng một token có thể kích hoạt nhiều lần hoặc gắn sai trạng thái.
+Activation may receive concurrent requests from the user, link scanners, network retries, or multiple server instances. If the token is not consumed atomically, the same token could activate multiple times or leave inconsistent state.
 
-Các bất biến:
+Invariants:
 
-- Token chỉ thuộc một account, tenant, purpose và transaction.
-- Token chỉ được consume một lần.
-- Chỉ một state transition hợp lệ được commit.
-- Account activation không cấp role/scope ngoài invitation/provisioning đã xác minh.
-- Retry sau khi commit trả kết quả idempotent, không tạo thêm session hoặc credential.
-- Transaction hết hạn/hủy không thể quay lại trạng thái active bằng token cũ.
+- A token belongs to only one account, tenant, purpose, and transaction.
+- A token can be consumed only once.
+- Only one valid state transition is committed.
+- Account activation grants no roles/scopes beyond the verified invitation/provisioning.
+- Retries after commit return an idempotent result without creating extra sessions or credentials.
+- Expired/canceled transactions cannot return to active state via an old token.
 
-Sử dụng transaction database, unique constraint, compare-and-swap hoặc cơ chế atomic state transition phù hợp. Không dựa vào kiểm tra “đã dùng chưa” rồi cập nhật bằng hai thao tác tách rời có race.
+Use database transactions, unique constraints, compare-and-swap, or appropriate atomic state transition mechanisms. Never rely on separate "is it used?" check and update operations vulnerable to races.
 
-## 15. Thông báo và bảo vệ chủ tài khoản
+## 15. Notifications and protecting the account owner
 
-Sau khi activation hoàn tất, hệ thống nên gửi thông báo qua kênh đã xác minh hoặc kênh tổ chức đã provision:
+After activation completes, the system should send a notification via a verified channel or organization-provisioned channel:
 
-- Tài khoản đã được kích hoạt.
-- Tenant/tổ chức và ứng dụng liên quan.
-- Thời điểm và loại phương thức bootstrap đã hoàn tất ở mức metadata.
-- Hướng dẫn báo cáo nếu người dùng không thực hiện.
-- Liên kết tới trang quản lý session/credential chính thức.
+- The account has been activated.
+- Associated tenant/organization and application.
+- Timestamp and metadata-level type of bootstrap completed.
+- Instructions to report if the user did not perform it.
+- Link to the official session/credential management page.
 
-Không gửi password, OTP, recovery code, private key, activation token hoặc QR provisioning trong thông báo sau khi sử dụng. Nếu thông báo không gửi được, ghi nhận lỗi và retry có kiểm soát; không rollback account state mù quáng nếu activation đã commit.
+Do not send passwords, OTPs, recovery codes, private keys, activation tokens, or provisioning QR codes in post-use notifications. If notification delivery fails, log the error and retry in a controlled manner; do not blindly roll back committed account state.
 
-Với invitation không mong đợi, người nhận cần có cách từ chối hoặc báo cáo. Không bắt người nhận đăng nhập để xem nội dung invitation nếu điều đó làm lộ thông tin tenant hoặc tổ chức cho người không liên quan.
+For unexpected invitations, recipients need a way to decline or report them. Do not force recipients to sign in to view invitation details if doing so exposes tenant or organizational information to unrelated parties.
 
-## 16. Session, token và account state sau activation
+## 16. Sessions, tokens, and account state after activation
 
-Activation thay đổi trạng thái account-level, nhưng session và token có vòng đời riêng:
+Activation changes account-level state, while sessions and tokens have their own lifecycles:
 
-| Tài sản | Nguyên tắc |
+| Asset | Principle |
 | --- | --- |
-| **Activation token** | Consume/revoke sau khi hoàn tất; không dùng lại cho authentication. |
-| **Invitation** | Đánh dấu accepted/revoked/expired; không cho dùng lại. |
-| **Pending setup transaction** | Chỉ cho phép bootstrap cần thiết; TTL ngắn và quyền hạn giới hạn. |
-| **Authenticated session** | Chỉ tạo sau authentication đạt policy; xoay session ID sau đăng nhập. |
-| **Access/refresh token** | Chỉ phát hành theo grant và policy; gắn audience/scope/client đúng. |
-| **Credential mới** | Chỉ active sau khi registration/verification hoàn tất. |
-| **Account state** | Được kiểm tra tại các điểm truy cập quan trọng; không chỉ tin cookie cũ. |
+| **Activation token** | Consume/revoke upon completion; do not reuse for authentication. |
+| **Invitation** | Mark accepted/revoked/expired; disallow reuse. |
+| **Pending setup transaction** | Allow only necessary bootstrap; short TTL and restricted permissions. |
+| **Authenticated session** | Create only after policy-compliant authentication; rotate session ID after login. |
+| **Access/refresh token** | Issue only per grant and policy; bind correct audience/scope/client. |
+| **New credential** | Active only after registration/verification completes. |
+| **Account state** | Checked at critical access points; do not trust stale cookies alone. |
 
-Nếu account bị suspended hoặc deprovisioned sau activation, ứng dụng cần ngăn request mới và xử lý session/token theo chính sách. Không cho session tồn tại vô hạn chỉ vì tài khoản từng active.
+If an account is suspended or deprovisioned after activation, applications must block new requests and handle existing sessions/tokens per policy. Do not let sessions live indefinitely simply because the account was once active.
 
-## 17. Các tấn công nhắm vào user activation
+## 17. Attacks targeting user activation
 
-| Rủi ro | Kịch bản | Biện pháp |
+| Risk | Scenario | Countermeasure |
 | --- | --- | --- |
-| **Activation token theft** | Token bị lộ trong URL, log, Referer hoặc analytics. | HTTPS, Referrer-Policy, redaction, TTL ngắn và one-time use. |
-| **Link scanner consumption** | Email scanner mở GET và kích hoạt trước người dùng. | GET chỉ hiển thị; POST chủ động mới consume token. |
-| **Invitation hijacking** | Người khác lấy invitation URL và chấp nhận thay người nhận. | Recipient binding, token purpose-bound, xác minh kênh và tenant. |
-| **Account enumeration** | Endpoint tiết lộ email/tài khoản tồn tại. | Response chung, rate limit và kiểm tra timing/status. |
-| **Registration spam** | Attacker tạo hàng loạt account/invitation hoặc gửi OTP. | Throttling đa chiều, abuse detection và quota. |
-| **Role escalation** | Inviter cấp role vượt quyền hoặc client sửa role. | Server-side authorization, role allowlist và least privilege. |
-| **Domain confusion** | Email cùng domain bị coi là đủ điều kiện vào tenant. | Kiểm tra membership từ nguồn authoritative. |
-| **Replay** | Activation token đã dùng được gửi lại. | Atomic consume, expiry và trạng thái transaction. |
-| **Race condition** | Hai request đồng thời kích hoạt hoặc accept invitation. | Atomic state transition và idempotency. |
-| **Session confusion** | Activation token bị dùng như bearer session. | Tách token purpose; không cấp session toàn quyền. |
-| **Bootstrap downgrade** | Tài khoản nhạy cảm bỏ qua MFA vì activation gặp lỗi. | Giữ pending setup và assurance floor. |
-| **Provisioning replay/order** | Message cũ ghi đè trạng thái account mới hơn. | Event versioning, source authority và idempotent processing. |
-| **Notification tampering** | Attacker đổi kênh rồi nhận thông báo activation. | Kênh đã xác minh trước, audit và step-up khi đổi kênh. |
+| **Activation token theft** | Token leaked in URL, logs, Referer, or analytics. | HTTPS, Referrer-Policy, redaction, short TTL, and one-time use. |
+| **Link scanner consumption** | Email scanner opens `GET` and activates before the user. | `GET` only renders; active `POST` consumes the token. |
+| **Invitation hijacking** | Someone grabs the invitation URL and accepts for the recipient. | Recipient binding, purpose-bound token, channel and tenant verification. |
+| **Account enumeration** | Endpoint reveals whether an email/account exists. | Generic responses, rate limits, and timing/status checks. |
+| **Registration spam** | Attacker creates bulk accounts/invitations or sends OTPs. | Multi-dimensional throttling, abuse detection, and quotas. |
+| **Role escalation** | Inviter grants excessive roles or client tampers with role. | Server-side authorization, role allowlist, and least privilege. |
+| **Domain confusion** | Same-domain email treated as sufficient to join a tenant. | Check membership from authoritative source. |
+| **Replay** | Used activation token is resubmitted. | Atomic consume, expiry, and transaction status. |
+| **Race condition** | Two concurrent requests activate or accept an invitation. | Atomic state transition and idempotency. |
+| **Session confusion** | Activation token used as a bearer session. | Separate token purposes; do not issue full session. |
+| **Bootstrap downgrade** | Sensitive account skips MFA because activation errored. | Keep pending setup and assurance floor. |
+| **Provisioning replay/order** | Older message overwrites newer account state. | Event versioning, source authority, and idempotent processing. |
+| **Notification tampering** | Attacker changes channel to receive activation alerts. | Pre-verified channels, audit, and step-up on channel change. |
 
-## 18. Mã giả: kích hoạt bằng token một lần
+## 18. Pseudocode: one-time token activation
 
-Mã giả dưới đây mô tả logic khái niệm, không thay thế thư viện mật mã hoặc hệ thống transaction đã được kiểm thử:
+The pseudocode below illustrates conceptual logic and does not replace vetted cryptographic libraries or transaction systems:
 
 ~~~text
 requestActivation(identifier, requestContext):
@@ -390,126 +390,126 @@ confirmActivation(txId, token, csrfProof):
     return activationSuccessOrPendingSetup()
 ~~~
 
-Trong triển khai thực tế:
+In production implementations:
 
-- Token phải có entropy cao, lưu verifier/hash và không xuất hiện trong log.
-- GET không gọi confirmActivation; thao tác xác nhận cần POST chủ động.
-- State transition và token consumption phải nguyên tử.
-- Transaction phải kiểm tra lại account/tenant/invitation state trước commit.
-- Retry sau commit cần trả kết quả idempotent.
-- Activation không tự tạo authenticated session hoặc cấp role ngoài policy.
+- Tokens must have high entropy, be stored as verifiers/hashes, and never appear in logs.
+- `GET` must not call `confirmActivation`; confirmation requires an intentional `POST`.
+- State transitions and token consumption must be atomic.
+- Transactions must re-check account/tenant/invitation state before commit.
+- Retries after commit must return an idempotent result.
+- Activation must not directly create a full authenticated session or grant roles outside policy.
 
-## 19. Tình huống thực tế: lời mời nhân viên mới
+## 19. Practical scenario: new employee invitation
 
-Một quản trị viên mời nhân viên mới vào tenant công ty với quyền xem tài liệu nội bộ. Hệ thống HR là nguồn authoritative xác nhận nhân viên và địa chỉ công ty.
+An administrator invites a new employee into the company tenant with permission to view internal documents. The HR system is the authoritative source confirming the employee and corporate email address.
 
-### Kiểm tra trước khi gửi invitation
+### Checks before sending the invitation
 
-| Kiểm tra | Điều kiện |
+| Check | Condition |
 | --- | --- |
-| Inviter | Có quyền mời vào đúng tenant. |
-| Recipient | Khớp hồ sơ nhân sự đã xác minh. |
-| Tenant | Tổ chức đang active và cho phép onboarding. |
-| Role | Nằm trong phạm vi quyền inviter được cấp. |
-| Invitation | Pending, có expiry và token riêng. |
-| Audit | Ghi người mời, thời điểm, tenant và role được đề nghị. |
+| Inviter | Authorized to invite into the specific tenant. |
+| Recipient | Matches verified HR record. |
+| Tenant | Organization is active and allows onboarding. |
+| Role | Within the scope the inviter is allowed to grant. |
+| Invitation | Pending, with expiry and a unique token. |
+| Audit | Record inviter, timestamp, tenant, and proposed role. |
 
-### Khi người nhận chấp nhận
+### When the recipient accepts
 
-1. Mở trang HTTPS từ liên kết invitation.
-2. Xem tên tổ chức và quyền được mời.
-3. Chủ động xác nhận; server kiểm tra token, recipient binding, expiry và transaction.
-4. Hệ thống liên kết membership với đúng principal; không tự hợp nhất account chỉ vì email trùng.
-5. Chuyển account sang pending setup nếu cần đăng ký passkey/MFA.
-6. Sau bootstrap, người dùng đăng nhập bằng credential riêng.
-7. Hệ thống ghi audit và gửi thông báo.
+1. Open the HTTPS page from the invitation link.
+2. View the organization name and invited permissions.
+3. Actively confirm; the server checks token, recipient binding, expiry, and transaction.
+4. The system links membership to the right principal; it never auto-merges accounts solely on matching email.
+5. Transition the account to `pending setup` if passkey/MFA registration is required.
+6. After bootstrap, the user signs in with their own credentials.
+7. The system records an audit event and sends a notification.
 
-Nếu invitation được chuyển tiếp cho người khác, recipient binding hoặc bước xác minh danh tính phải ngăn người nhận sai chấp nhận. Nếu nhân viên đã rời công ty trước khi chấp nhận, HR/IdP provisioning phải có quyền thu hồi invitation và ngăn activation.
+If the invitation is forwarded to someone else, recipient binding or identity verification must block the wrong recipient from accepting. If the employee leaves the company before accepting, HR/IdP provisioning must be able to revoke the invitation and prevent activation.
 
-## 20. Kiểm thử user activation
+## 20. Testing user activation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Account pending và token đúng, còn hạn | Chuyển trạng thái theo policy; token bị consume. |
-| Token sai, hết hạn hoặc đã dùng | Từ chối; account không active do request đó. |
-| Token activation dùng để reset password | Từ chối do purpose mismatch. |
-| Email scanner thực hiện GET | Không consume token, không kích hoạt account. |
-| Người dùng chủ động POST xác nhận | Kiểm tra CSRF, recipient, purpose và state trước commit. |
-| Invitation bị thu hồi trước khi accept | Từ chối dù token chưa hết hạn. |
-| Người nhận khác recipient binding | Từ chối hoặc yêu cầu quy trình xác minh đúng người. |
-| Inviter không đủ quyền cấp role | Không tạo invitation hoặc không cấp role đó. |
-| Client sửa tenant/role/account ID | Server bỏ qua hoặc từ chối; không thay đổi dữ liệu trái phép. |
-| Hai request accept đồng thời | Chỉ một state transition thành công; retry idempotent. |
-| Account đã active | Không tạo credential/session mới ngoài policy; trả kết quả an toàn. |
-| Account disabled/deprovisioned | Không kích hoạt từ invitation cũ. |
-| Email/phone không tồn tại | Public response không tiết lộ account enumeration. |
-| Resend liên tục | Rate limit/cooldown; token cũ được xử lý theo policy. |
-| Notification service lỗi | Ghi nhận và retry; không rollback mù quáng hoặc báo gửi thành công. |
-| MFA bootstrap chưa hoàn tất | Account giữ pending setup/limited; không truy cập chức năng yêu cầu MFA. |
-| Provisioning event cũ tới muộn | Không ghi đè trạng thái mới hơn; dùng version/source authority. |
-| Activation token xuất hiện trong log | Kiểm thử phải thất bại; token được redaction. |
+| Pending account and valid, unexpired token | Transition state per policy; token is consumed. |
+| Wrong, expired, or already-used token | Reject; account does not become active from that request. |
+| Activation token used for password reset | Reject due to purpose mismatch. |
+| Email scanner issues `GET` | Token not consumed, account not activated. |
+| User actively submits `POST` confirmation | Verify CSRF, recipient, purpose, and state before commit. |
+| Invitation revoked prior to acceptance | Reject even if token has not expired. |
+| Recipient differs from recipient binding | Reject or require verification flow for the right person. |
+| Inviter lacks authority for role | Do not create invitation or grant that role. |
+| Client tampers with tenant/role/account ID | Server ignores or rejects; no unauthorized data change. |
+| Two concurrent accept requests | Only one state transition succeeds; retry is idempotent. |
+| Account already active | No extra credentials/sessions created outside policy; safe response returned. |
+| Account disabled/deprovisioned | Cannot be activated from an old invitation. |
+| Non-existent email/phone | Public response does not leak account enumeration. |
+| Repeated resends | Rate limit/cooldown; old tokens handled per policy. |
+| Notification service error | Log and retry; do not blindly roll back or falsely report sent. |
+| MFA bootstrap incomplete | Account stays pending setup/limited; no access to MFA-required features. |
+| Late-arriving old provisioning event | Does not overwrite newer state; use version/source authority. |
+| Activation token appears in logs | Test must fail; token is redacted. |
 
-### Kiểm thử vận hành và quyền riêng tư
+### Operational and privacy testing
 
-- Kiểm tra email normalization, IDN và alias không bị hợp nhất sai.
-- Kiểm tra status code, response body, redirect và timing cho enumeration.
-- Kiểm tra invitation có thể bị thu hồi và hết hạn.
-- Kiểm tra log/trace không chứa token, OTP, password hoặc QR.
-- Kiểm tra thông báo gửi đúng kênh đã xác minh.
-- Kiểm tra hỗ trợ người dùng từ chối invitation không mong đợi.
-- Kiểm tra trạng thái account được áp dụng nhất quán ở API, UI và background job.
+- Test that email normalization, IDNs, and aliases are not wrongly merged.
+- Check status codes, response bodies, redirects, and timing for enumeration.
+- Test that invitations can be revoked and expire.
+- Verify logs/traces contain no tokens, OTPs, passwords, or QR codes.
+- Verify notifications go to the right verified channel.
+- Test support for users declining unexpected invitations.
+- Verify account status is enforced consistently across APIs, UI, and background jobs.
 
-## 21. Checklist thiết kế user activation
+## 21. User activation design checklist
 
-- [ ] Phân biệt registration, verification, activation, authentication và authorization.
-- [ ] Chọn mô hình self-service, invitation hoặc provisioning theo loại tài khoản.
-- [ ] Xác định nguồn authoritative cho principal, tenant, membership và trạng thái nhân sự.
-- [ ] State machine có trạng thái và chuyển đổi rõ ràng; client không tự sửa trạng thái.
-- [ ] Activation/invitation token có entropy cao, purpose/account/tenant binding, TTL và one-time use.
-- [ ] Lưu verifier/hash token; redaction ở log, analytics, proxy và APM.
-- [ ] GET chỉ hiển thị; POST chủ động mới consume token và thay đổi trạng thái.
-- [ ] Chống account enumeration ở registration, activation, resend và recovery endpoints.
-- [ ] Rate limit và quota theo identifier, nguồn, client và toàn hệ thống.
-- [ ] Invitation ràng buộc recipient, inviter, tenant, role và expiry.
-- [ ] Không cấp role vượt quyền inviter; áp dụng least privilege.
-- [ ] Email/phone verification không bị coi là identity proofing hoặc phishing-resistant MFA.
-- [ ] Credential mới chỉ active sau khi bootstrap/registration được xác minh.
-- [ ] Không biến activation token thành authenticated session hoặc token đa mục đích.
-- [ ] Có thông báo qua kênh đã xác minh và audit thay đổi.
-- [ ] Xử lý retry, replay, race condition và provisioning event ordering.
-- [ ] Account disabled/deprovisioned không thể được kích hoạt bằng invitation cũ.
-- [ ] Kiểm tra session/token và authorization theo account state hiện tại.
+- [ ] Distinguish registration, verification, activation, authentication, and authorization.
+- [ ] Select self-service, invitation, or provisioning model by account type.
+- [ ] Identify authoritative sources for principal, tenant, membership, and employment status.
+- [ ] State machine has explicit states and transitions; client cannot alter state directly.
+- [ ] Activation/invitation tokens have high entropy, purpose/account/tenant binding, TTL, and one-time use.
+- [ ] Store token verifiers/hashes; redact across logs, analytics, proxies, and APM.
+- [ ] `GET` only renders; active `POST` consumes token and updates state.
+- [ ] Prevent account enumeration across registration, activation, resend, and recovery endpoints.
+- [ ] Rate limits and quotas per identifier, source, client, and globally.
+- [ ] Invitations bind recipient, inviter, tenant, role, and expiry.
+- [ ] Never grant roles exceeding inviter authority; apply least privilege.
+- [ ] Email/phone verification is never treated as identity proofing or phishing-resistant MFA.
+- [ ] New credentials activate only after verified bootstrap/registration.
+- [ ] Never turn an activation token into a full authenticated session or multi-purpose token.
+- [ ] Send notifications via verified channels and audit changes.
+- [ ] Handle retries, replays, race conditions, and provisioning event ordering.
+- [ ] Disabled/deprovisioned accounts cannot be activated with old invitations.
+- [ ] Enforce session/token checks and authorization against current account state.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-**Câu 1.** Activation khác authentication như thế nào?
+**Question 1.** How does activation differ from authentication?
 
-**Gợi ý:** Activation chuyển trạng thái tài khoản sau khi điều kiện ban đầu đạt; authentication xác minh chủ thể trong một lần đăng nhập. Activation link không tự tạo bằng chứng đăng nhập đầy đủ.
+**Hint:** Activation transitions account state after initial conditions are met; authentication verifies the subject during a sign-in attempt. An activation link alone does not establish full login evidence.
 
-**Câu 2.** Bấm liên kết xác minh email chứng minh điều gì?
+**Question 2.** What does clicking an email verification link prove?
 
-**Gợi ý:** Chứng minh quyền truy cập hộp thư/kênh tại thời điểm xác minh, không chứng minh danh tính pháp lý hoặc quyền vào tenant.
+**Hint:** It proves access to the mailbox/channel at the time of verification, not legal identity or authorization to join a tenant.
 
-**Câu 3.** Vì sao GET không nên kích hoạt tài khoản?
+**Question 3.** Why should `GET` not activate an account?
 
-**Gợi ý:** Email scanner hoặc preview có thể tự mở liên kết. Cần thao tác xác nhận chủ động qua POST và consume token nguyên tử.
+**Hint:** Email scanners or link previews can automatically open links. An explicit `POST` confirmation and atomic token consumption are needed.
 
-**Câu 4.** Vì sao invitation token phải gắn với recipient và tenant?
+**Question 4.** Why must an invitation token be bound to recipient and tenant?
 
-**Gợi ý:** Ngăn URL bị chuyển tiếp hoặc token bị dùng để tham gia sai tổ chức/tài khoản.
+**Hint:** To prevent URL forwarding or using the token to join the wrong organization or account.
 
-**Câu 5.** Tài khoản active có nghĩa người dùng đã đăng nhập và có quyền truy cập mọi chức năng không?
+**Question 5.** Does an active account mean the user is signed in and authorized for everything?
 
-**Gợi ý:** Không. Authentication và authorization là bước riêng; account có thể active nhưng chưa có session hoặc không có role trên tài nguyên.
+**Hint:** No. Authentication and authorization are separate steps; an account can be active without a session or without a role on a resource.
 
-**Câu 6.** Vì sao không tự hợp nhất hai account chỉ vì email giống nhau?
+**Question 6.** Why not automatically merge two accounts just because their emails match?
 
-**Gợi ý:** Email có thể thay đổi, tái cấp hoặc chưa được xác minh; cần liên kết danh tính theo issuer/subject và quy trình có xác thực.
+**Hint:** Emails can change, be reassigned, or be unverified; identity linking requires issuer/subject and an authenticated workflow.
 
-**Câu 7.** Khi HR deprovision nhân viên, vì sao cần xử lý session/token?
+**Question 7.** When HR deprovisions an employee, why must sessions and tokens be handled?
 
-**Gợi ý:** Account status thay đổi không tự động vô hiệu hóa mọi session/token đã phát hành; verifier phải áp dụng thu hồi theo policy.
+**Hint:** Changing account status does not automatically invalidate already-issued sessions/tokens; verifiers must enforce revocation per policy.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-**User activation là một chuyển trạng thái tài khoản có kiểm soát, nằm giữa việc tạo tài khoản và khả năng sử dụng dịch vụ theo policy.** Hệ thống cần phân biệt registration, verification, activation, authentication và authorization; xác định nguồn authoritative; dùng activation/invitation token ngắn hạn, purpose-bound và one-time; không kích hoạt bằng GET; chống enumeration, replay, spam và role escalation; rồi yêu cầu bootstrap credential/MFA phù hợp trước khi cấp quyền nhạy cảm. Account state, credential, session và token có vòng đời riêng, nên phải được kiểm tra và thu hồi nhất quán khi invitation hết hạn, tài khoản bị đình chỉ hoặc nguồn provisioning deprovision người dùng.
+**User activation is a controlled account state transition sitting between account creation and policy-governed service usage.** Systems must distinguish registration, verification, activation, authentication, and authorization; identify authoritative sources; use short-lived, purpose-bound, single-use activation/invitation tokens; avoid activation via `GET`; defend against enumeration, replay, spam, and role escalation; and require appropriate credential/MFA bootstrap before granting sensitive permissions. Account state, credentials, sessions, and tokens have independent lifecycles, so they must be checked and revoked consistently when invitations expire, accounts are suspended, or provisioning sources deprovision a user.

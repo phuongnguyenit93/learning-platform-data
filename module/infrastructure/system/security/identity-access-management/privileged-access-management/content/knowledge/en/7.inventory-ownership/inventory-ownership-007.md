@@ -1,180 +1,180 @@
-# Allowed use case
+# Allowed Use Case
 
-Trong chương **Inventory và ownership**, allowed use case là trường hợp sử dụng được phép của một danh tính, tài khoản, credential hoặc quyền đặc biệt. Nó mô tả **công việc nào được làm, bởi ai, trên tài nguyên nào và dưới những điều kiện gì**, đồng thời chỉ rõ đơn vị chịu trách nhiệm xác nhận nhu cầu đó.
+In the **Inventory and ownership** chapter, an allowed use case is the permitted usage scenario of an identity, account, credential, or privileged entitlement. It describes **what work may be done, by whom, on which resources, and under what conditions**, while identifying the unit accountable for confirming that need.
 
-Trong quản lý truy cập đặc quyền (PAM), thông tin này kết nối nhu cầu nghiệp vụ với kiểm kê quyền, đặc quyền tối thiểu, JIT/JEA, vault, luân chuyển credential và bằng chứng sử dụng. Một tài khoản có quyền kỹ thuật rộng không có nghĩa mọi công việc mà nó làm được đều được tổ chức cho phép.
+In Privileged Access Management (PAM), this information connects business need with entitlement inventory, least privilege, JIT/JEA, vaults, credential rotation, and usage evidence. An account holding broad technical privileges does not mean everything it is technically capable of doing is authorized by the organization.
 
-Bài học dùng allowed use case theo nghĩa mô hình quản trị. Tên trường, trạng thái và ví dụ không phải một chuẩn dữ liệu hay cấu hình riêng của sản phẩm PAM nào.
+This lesson uses allowed use case in the sense of a governance model. Field names, states, and examples are not a single data standard or configuration of any particular PAM product.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Viết một allowed use case đủ cụ thể để owner xem xét và người vận hành áp dụng.
-- Phân biệt mục đích được phép, quyền kỹ thuật, phê duyệt từng yêu cầu và grant thực tế.
-- Liên kết use case với danh tính, credential, system scope, consumer và trách nhiệm.
-- Chuyển các điều kiện có thể kiểm tra thành kiểm soát khi cấp quyền và thực thi.
-- Xử lý yêu cầu ngoài mục đích, ngoại lệ, thay đổi phiên bản và ngừng sử dụng.
-- Đánh giá bằng chứng để phân biệt sử dụng phù hợp, vi phạm đã xác minh và phần chưa đủ dữ liệu.
+- Write an allowed use case concrete enough for owners to review and operators to apply.
+- Distinguish permitted purpose, technical privileges, per-request approval, and actual grants.
+- Link use cases to identities, credentials, system scope, consumers, and accountability.
+- Translate verifiable conditions into controls at grant issuance and execution time.
+- Handle out-of-purpose requests, exceptions, version changes, and retirement.
+- Evaluate evidence to distinguish compliant usage, verified violations, and insufficient-data cases.
 
-## 2. Vì sao inventory cần ghi mục đích sử dụng được phép?
+## 2. Why Must Inventory Record Permitted Usage Purposes?
 
-Một inventory chỉ ghi `svc-admin` là tài khoản quản trị và mật khẩu nằm trong vault vẫn chưa giải thích được tài khoản đó dùng để làm gì. Khi có yêu cầu sử dụng, người duyệt khó biết thao tác đề nghị có phù hợp với mục đích ban đầu hay không.
+An inventory listing only `svc-admin` as an admin account with its password in the vault still fails to explain what the account is used for. When a usage request arrives, approvers struggle to tell whether the proposed action aligns with original intent.
 
-Allowed use case tạo căn cứ cho các câu hỏi:
+Allowed use cases establish grounds for these questions:
 
-- Tài khoản này phục vụ vận hành, triển khai, sao lưu, khôi phục hay truy cập khẩn cấp?
-- Nó dành cho workload tự động, con người hoặc một broker thực thi thay?
-- Những tài nguyên và thao tác nào thực sự cần cho công việc?
-- Có được xem hoặc xuất giá trị credential không?
-- Điều kiện nào phải có trước khi cấp quyền hoặc thực hiện thao tác?
-- Ai chịu trách nhiệm xác nhận nhu cầu, rà soát thay đổi và xử lý khi dùng sai?
+- Does this account serve operations, deployment, backup, recovery, or emergency access?
+- Is it intended for automated workloads, humans, or a broker executing on their behalf?
+- Which resources and actions are genuinely needed for the work?
+- Is viewing or exporting credential values allowed?
+- Which conditions must hold before granting privileges or performing operations?
+- Who is accountable for confirming need, reviewing changes, and handling misuse?
 
-Ví dụ, tài khoản backup có thể cần đọc dữ liệu để tạo bản sao. Điều đó không tự cho phép dùng nó để truy vấn dữ liệu khách hàng cho một báo cáo tùy ý, mở console quản trị hoặc khôi phục dữ liệu production sang development.
+For example, a backup account may need to read data to create copies. That does not implicitly allow using it to query customer data for an ad-hoc report, open an administrative console, or restore production data to development.
 
-Thông tin mục đích cũng giúp phát hiện quyền vượt nhu cầu. Nếu use case chỉ yêu cầu xem trạng thái và restart một dịch vụ, nhưng danh tính có thể sửa mọi dịch vụ trên máy, quyền kỹ thuật còn rộng hơn nhu cầu đã được xác nhận.
+Purpose information also exposes privileges exceeding need. If the use case only calls for checking status and restarting one service, yet the identity can modify every service on the host, technical privileges exceed confirmed need.
 
-## 3. Phân biệt bốn lớp quyết định
+## 3. Distinguishing Four Decision Layers
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Allowed use case | Loại công việc nào được tổ chức cho phép trong điều kiện xác định? | Restart hai service instance khi xử lý sự cố production |
-| Quyền kỹ thuật | Danh tính có khả năng thực hiện những thao tác nào? | Tài khoản có quyền quản trị toàn máy |
-| Phê duyệt yêu cầu cụ thể | Lần sử dụng này có đủ điều kiện và được chấp thuận không? | Duyệt yêu cầu gắn với sự cố INC-2092 |
-| Grant và thực thi | Quyền nào thực sự được cấp, trong bao lâu, và đã làm gì? | Grant 20 phút, broker thực hiện restart đúng instance |
+| Allowed use case | What type of work is organizationally permitted under defined conditions? | Restart two service instances during production incident handling |
+| Technical privileges | Which actions is the identity capable of performing? | Account holds full host administrative privileges |
+| Specific request approval | Does this instance meet conditions and receive approval? | Approve request tied to incident INC-2092 |
+| Grant and execution | Which privileges are actually granted, for how long, and what was done? | 20-minute grant; broker restarts the exact instance |
 
-Allowed use case đã được chấp thuận không tự thay thế phê duyệt từng lần nếu chính sách vẫn yêu cầu bước đó. Ngược lại, một người bấm duyệt yêu cầu không nên tự mở rộng mục đích đã được phép nếu người đó không có thẩm quyền thay đổi chính sách hoặc use case.
+An approved allowed use case does not replace per-request approval when policy still requires that step. Conversely, someone clicking approve on a request should not unilaterally expand permitted purposes if they lack authority to modify policies or use cases.
 
-Một dòng mô tả trong inventory cũng không tự cưỡng chế hành vi. Nếu người dùng được nhận mật khẩu admin toàn máy, câu “chỉ dùng để restart dịch vụ” chưa ngăn họ dùng mật khẩu cho thao tác khác. Cần kiểm soát tương ứng ở lớp cấp quyền, broker hoặc hệ thống đích.
+A line of text in inventory also does not enforce behavior by itself. If users receive a host-wide admin password, writing "only use to restart services" does not stop them from using the password for other actions. Corresponding controls are needed at the entitlement, broker, or target-system layer.
 
-### Mục đích, thao tác và kết quả mong đợi
+### Purpose, Actions, and Expected Outcome
 
-Ba nội dung nên được ghi riêng:
+Three items should be recorded separately:
 
 ```text
-Mục đích: Khôi phục xử lý đơn hàng bị treo trong một sự cố.
-Thao tác: Xem trạng thái và restart service instance đã chọn.
-Kết quả mong đợi: Instance hoạt động trở lại, có bằng chứng kiểm tra sau thao tác.
+Purpose: Recover stalled order processing during an incident.
+Actions: View status and restart the selected service instance.
+Expected outcome: Instance returns to healthy operation, with post-action verification evidence.
 ```
 
-Một kết quả mong muốn không tự cho phép mọi cách đạt kết quả đó. “Khôi phục dịch vụ” không mặc nhiên cho phép reboot toàn máy, sửa mã nguồn, tắt giám sát hoặc đọc secret của ứng dụng khác.
+A desired outcome does not automatically permit every means of achieving it. "Recover the service" does not implicitly allow rebooting the entire host, modifying source code, disabling monitoring, or reading another application's secrets.
 
-## 4. Viết allowed use case đủ cụ thể
+## 4. Writing a Sufficiently Specific Allowed Use Case
 
-### 4.1. Các thành phần tối thiểu
+### 4.1. Minimum Components
 
-| Thành phần | Nội dung cần ghi |
+| Component | Content to Record |
 |---|---|
-| Định danh và phiên bản | Use case ID, phiên bản, trạng thái và thời gian hiệu lực |
-| Nhu cầu nghiệp vụ | Công việc hợp lệ và lý do cần đặc quyền |
-| Chủ thể sử dụng | Người, nhóm đủ điều kiện hoặc workload có định danh xác minh được |
-| Danh tính thực thi | Tài khoản đích, vai trò hoặc danh tính broker thực sự dùng quyền |
-| Tài nguyên | System scope và tập đích cụ thể hoặc quy tắc chọn được kiểm soát |
-| Thao tác | Hành động được phép ở mức đủ dùng |
-| Điều kiện | Mã công việc, môi trường, kênh, thời gian, xác thực và phê duyệt cần thiết |
-| Xử lý credential | Có cấp secret trực tiếp không, dùng qua broker hay cấp credential ngắn hạn |
-| Bằng chứng | Dữ liệu cần để đối chiếu yêu cầu, grant và hoạt động thực tế |
-| Ownership | Đầu mối xác nhận nhu cầu, vận hành, credential và rà soát |
-| Vòng đời | Mốc xem lại, điều kiện tạm dừng, thay thế hoặc ngừng use case |
+| Identifier and version | Use case ID, version, state, and validity period |
+| Business need | Valid work and rationale for needing privileges |
+| Eligible subjects | Eligible humans, groups, or workloads with verifiable identifiers |
+| Executing identity | Target account, role, or broker identity actually exercising privileges |
+| Resources | System scope and exact targets or controlled selection rules |
+| Actions | Permitted actions at a sufficient level of granularity |
+| Conditions | Work reference, environment, channel, timing, authentication, and required approvals |
+| Credential handling | Whether secrets are issued directly, used via broker, or issued as short-lived credentials |
+| Evidence | Data required to reconcile requests, grants, and actual activity |
+| Ownership | Contacts confirming business need, operations, credentials, and reviews |
+| Lifecycle | Review milestones, conditions for suspension, replacement, or retirement |
 
-Không cần nhồi mọi chi tiết triển khai vào một ô văn bản. Có thể chia thành bản ghi use case và các quan hệ tới inventory, chính sách hoặc runbook được quản lý phiên bản. Điều quan trọng là người kiểm tra có thể truy tới đúng nội dung đang áp dụng.
+There is no need to cram every implementation detail into one text box. You can split into a use case record and links to version-controlled inventory, policies, or runbooks. What matters is that reviewers can trace directly to the exact applicable content.
 
-### 4.2. So sánh mô tả yếu và mô tả có thể kiểm tra
+### 4.2. Comparing Weak vs. Auditable Descriptions
 
-| Mô tả quá rộng | Cách viết rõ hơn |
+| Overly Broad Description | Clearer Formulation |
 |---|---|
-| Quản trị production | Xem trạng thái và restart hai service instance orders qua broker khi có sự cố thuộc hệ thống này |
-| Dùng cho automation | Workload backup đã định danh được đọc đối tượng dữ liệu đã chọn trong lịch chạy được quản lý |
-| Hỗ trợ kỹ thuật | Nhân sự nhà cung cấp đã được xác nhận được xem chẩn đoán trên tài nguyên chỉ định trong cửa sổ hỗ trợ |
-| Xử lý khẩn cấp | Vai trò ứng cứu sử dụng luồng khẩn cấp theo điều kiện kích hoạt, thời hạn và bằng chứng riêng |
-| Dùng khi cần | Nêu điều kiện phát sinh công việc, người có thẩm quyền và giới hạn trước khi sử dụng |
+| Production administration | Check status and restart two orders service instances via broker during incidents on this system |
+| Used for automation | Identified backup workload reads selected data objects during managed scheduled runs |
+| Technical support | Verified vendor personnel view diagnostics on designated resources within support windows |
+| Emergency handling | Responder role uses emergency flow per separate triggers, duration limits, and evidence |
+| Used as needed | Specify triggering work conditions, authorized parties, and constraints prior to usage |
 
-Không dùng `maintenance`, `admin` hoặc `support` như cách bao phủ mọi thao tác chưa nghĩ đến. Nếu một công việc mới xuất hiện, cần đánh giá và bổ sung có kiểm soát.
+Do not use `maintenance`, `admin`, or `support` as catch-alls for unimagined tasks. If new work emerges, evaluate and add it in a controlled manner.
 
-## 5. Gắn use case với inventory và ownership
+## 5. Tying Use Cases to Inventory and Ownership
 
-### 5.1. Quan hệ không nhất thiết một–một
+### 5.1. Relationships Are Not Necessarily One-to-One
 
-Một danh tính có thể phục vụ nhiều use case, và một use case có thể sử dụng nhiều danh tính ở các bước khác nhau. Tuy nhiên, việc dùng chung danh tính làm phạm vi quyền và trách nhiệm khó tách hơn.
+One identity may serve multiple use cases, and one use case may involve multiple identities across different steps. However, sharing identities makes privilege boundaries and accountability harder to separate.
 
-Ví dụ:
+Example:
 
 ```text
-Use case restart dịch vụ
-    → kỹ sư trực ca được xác thực riêng
-    → broker thực thi bằng danh tính vận hành có giới hạn
-    → service instance đã được duyệt
+Service restart use case
+    → individually authenticated on-call engineer
+    → broker executes via constrained operational identity
+    → approved service instance
 
-Use case workload chạy nghiệp vụ
-    → danh tính workload
-    → credential truy cập database
-    → database orders
+Business workload execution use case
+    → workload identity
+    → database access credential
+    → orders database
 ```
 
-Kỹ sư cần restart dịch vụ không vì thế được phép đọc credential database của workload. Hai use case liên quan cùng một hệ thống nhưng khác chủ thể, quyền và cách xử lý secret.
+An engineer needing to restart a service is not thereby permitted to read the workload's database credentials. Both use cases relate to the same system, yet have different actors, privileges, and secret handling.
 
-Nếu một tài khoản vẫn phải phục vụ nhiều công việc, inventory cần thể hiện từng use case và tập quyền hợp nhất thực sự của tài khoản. Không đánh giá từng use case hẹp rồi bỏ qua việc danh tính thực tế có tổng quyền rộng hơn.
+If an account still must serve multiple tasks, inventory must capture each use case alongside the account's actual consolidated privilege set. Do not evaluate each narrow use case in isolation while ignoring that the underlying identity holds broader aggregate privileges.
 
-### 5.2. Các trách nhiệm cần làm rõ
+### 5.2. Responsibilities to Clarify
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical Responsibility |
 |---|---|
-| Chủ sở hữu hệ thống/nghiệp vụ | Xác nhận mục đích có còn cần thiết và tác động chấp nhận được |
-| Chủ sở hữu kỹ thuật | Xác định tài nguyên, thao tác tối thiểu, phụ thuộc và cách kiểm tra kết quả |
-| Chủ sở hữu danh tính dịch vụ | Xác nhận consumer và việc danh tính có được dùng cho mục đích đó không |
-| Đơn vị quản lý credential | Xác nhận phương thức cấp phát, luân chuyển và thu hồi phù hợp |
-| Đơn vị vận hành PAM | Thực thi kiểm soát và cung cấp bằng chứng theo thẩm quyền |
-| Người/cơ chế duyệt từng yêu cầu | Đánh giá lần sử dụng cụ thể theo chính sách hiện hành |
+| System/business owner | Confirms whether purpose remains necessary and impact is acceptable |
+| Technical owner | Identifies resources, minimum actions, dependencies, and verification methods |
+| Service identity owner | Confirms consumers and whether the identity may be used for that purpose |
+| Credential management unit | Confirms appropriate issuance, rotation, and revocation methods |
+| PAM operations unit | Enforces controls and supplies evidence within authority |
+| Per-request approver/mechanism | Evaluates specific usage instances per current policy |
 
-Người tạo tài khoản không tự trở thành owner hợp lệ. Owner được ghi trong inventory cũng không mặc nhiên có quyền bỏ qua phê duyệt, đọc secret hoặc sửa chính sách.
+The account creator does not automatically become a valid owner. An owner listed in inventory also does not implicitly hold authority to bypass approvals, read secrets, or alter policies.
 
-Với nhóm chịu trách nhiệm, cần đầu mối và cơ chế bàn giao khi thành viên hoặc đội vận hành thay đổi. Use case không nên tiếp tục được coi là đã rà soát chỉ vì trường owner còn chứa một tên nhóm không còn hoạt động.
+For accountable groups, maintain contacts and handover mechanisms when members or operations teams change. A use case should not keep being treated as reviewed simply because the owner field still contains an inactive group name.
 
-## 6. Từ mục đích được phép đến điều kiện có thể thực thi
+## 6. From Permitted Purpose to Enforceable Conditions
 
-Có thể chia điều kiện thành ba nhóm:
+Conditions can be divided into three groups:
 
-| Nhóm | Ví dụ | Cách kiểm soát |
+| Group | Example | Control Method |
 |---|---|---|
-| Có thể kiểm tra kỹ thuật trực tiếp | Danh tính, tài nguyên, thao tác, thời hạn, kênh | Kiểm tra tại backend, broker và hệ thống đích |
-| Cần đối chiếu nguồn nghiệp vụ | Ticket có đúng hệ thống, trạng thái, cửa sổ công việc không | Tra nguồn có thẩm quyền và áp quy tắc xác minh |
-| Cần đánh giá trách nhiệm | Công việc có hợp lý, tác động có phù hợp tình huống không | Owner hoặc người duyệt có thẩm quyền đánh giá, lưu lý do |
+| Directly technically checkable | Identity, resource, action, duration, channel | Check at backend, broker, and target system |
+| Requiring business-source lookup | Does the ticket match the right system, status, and work window? | Query authoritative source and apply verification rules |
+| Requiring accountability judgment | Is the work reasonable and impact appropriate to the situation? | Authorized owner or approver evaluates and records rationale |
 
-Không thể chứng minh toàn bộ ý định của con người chỉ bằng một chuỗi lý do. Người dùng nhập “xử lý sự cố” chưa đủ. Hệ thống cần thu hẹp những gì họ có thể thực hiện và lưu bằng chứng để đánh giá việc sử dụng.
+Human intent cannot be fully proven by a free-text justification string. A user typing "handling incident" is not enough. The system must constrain what they can execute and retain evidence to evaluate usage.
 
-### 6.1. Điều kiện chủ thể
+### 6.1. Subject Conditions
 
-Nhóm đủ điều kiện là một đầu vào, không phải toàn bộ quyết định. Cần xác nhận danh tính cá nhân hoặc workload, trạng thái còn hợp lệ, môi trường và điều kiện xác thực theo chính sách.
+An eligible group is one input, not the entire decision. Confirm the human or workload identity, active status, environment, and authentication conditions per policy.
 
-Một người không nên lấy danh tính workload để tránh phê duyệt của con người. Với nhà cung cấp, cần xác định cá nhân hoặc danh tính được quản lý, phạm vi hỗ trợ và thời hạn; không dùng tên chung của nhà cung cấp để cho mọi nhân sự quyền truy cập.
+A human should not use a workload identity to bypass human approvals. For vendors, identify specific individuals or managed identities, support scope, and expiration; do not use a generic vendor name to grant access to all vendor staff.
 
-### 6.2. Điều kiện thao tác và tài nguyên
+### 6.2. Action and Resource Conditions
 
-Use case cần xác định đích bằng định danh và miền quản lý phù hợp. “Mọi tài nguyên trong system scope” thường rộng hơn nhu cầu của một công việc cụ thể.
+Use cases should identify targets by appropriate identifiers and management domains. "All resources in system scope" is usually broader than what a specific task needs.
 
-Nếu chỉ cho restart dịch vụ, broker không nên đồng thời cho truyền lệnh tùy ý, chọn executable hoặc sửa cấu hình mà tiến trình đặc quyền sẽ thực thi. Những khả năng đó có thể làm thao tác thực tế vượt khỏi use case dù API vẫn được đặt tên là `restart`.
+If only service restart is permitted, the broker should not simultaneously allow passing arbitrary commands, choosing executables, or modifying configs executed by privileged processes. Those capabilities can push actual operations beyond the use case even if the API is still named `restart`.
 
-Các hệ thống chỉ hỗ trợ vai trò rộng hơn nhu cầu cần được đánh giá trung thực. Không ghi nhận đã thực thi JEA chỉ vì inventory có danh sách hành động hẹp. Có thể cần cơ chế trung gian, tách danh tính hoặc ngoại lệ theo chính sách tổ chức.
+Systems supporting only roles broader than needed must be assessed honestly. Do not claim JEA is enforced merely because inventory lists a narrow action list. Intermediary mechanisms, identity splitting, or formal exceptions per organizational policy may be required.
 
-### 6.3. Điều kiện thời gian và credential
+### 6.3. Time and Credential Conditions
 
-Use case xác định giới hạn; từng grant phải có thời điểm bắt đầu, hết hạn và xử lý thu hồi thực tế. Không coi use case còn hiệu lực một tháng là cho phép giữ một phiên admin suốt tháng.
+Use cases define boundaries; individual grants must have start times, expirations, and actual revocation handling. Do not treat a use case valid for one month as permitting an active admin session for the entire month.
 
-Nếu thiết kế không cho xuất secret, cần cơ chế thực thi tương ứng. Quyền vault cho đọc giá trị secret rồi yêu cầu người dùng “chỉ dùng qua broker” không đáp ứng giới hạn đó.
+If design prohibits secret export, corresponding enforcement is required. Giving vault read permission for secret values and telling users "only use via broker" does not enforce that constraint.
 
-Đối với workload hoạt động liên tục, có thể áp chính sách cấp hoặc gia hạn tự động khi điều kiện còn hợp lệ. Phải mô tả rõ chu kỳ, consumer, giới hạn và điều kiện dừng; không mặc nhiên áp luồng bấm duyệt thủ công cho từng lần cấp của mọi workload.
+For continuously running workloads, automated issuance or renewal policies may apply while conditions remain valid. Clearly document intervals, consumers, limits, and stop conditions; do not blindly force manual click-approvals for every single run of every workload.
 
-## 7. Ví dụ: use case restart service instance production
+## 7. Example: Production Service Instance Restart Use Case
 
-Giả sử đội orders cho phép kỹ sư trực ca xem trạng thái và restart `svc-72e8` hoặc `svc-91a4` để xử lý một sự cố. Công việc đi qua broker, không cấp shell hoặc xuất credential.
+Suppose the orders team allows on-call engineers to check status and restart `svc-72e8` or `svc-91a4` to resolve an incident. Work goes through a broker, without granting shell access or exporting credentials.
 
-Đặc tả dưới đây là **YAML minh họa**, không phải cấu hình nạp vào sản phẩm:
+The specification below is **illustrative YAML**, not a production-loadable config:
 
 ```yaml
 use_case_id: UC-ORDERS-PROD-RESTART
 version: 3
 state: approved
-purpose: Khoi phuc order-worker instance bi treo trong su co
+purpose: Recover stalled order-worker instance during incident
 valid_from: '2026-11-01T00:00:00+07:00'
 valid_until: '2026-12-31T00:00:00+07:00'
 owner_ref: team-orders-service
@@ -209,40 +209,40 @@ requirements:
 review_due_at: '2026-12-01T17:00:00+07:00'
 ```
 
-Trong ví dụ, use case là khuôn khổ cho một loại công việc. Mỗi yêu cầu vẫn cần chọn instance thực sự cần thao tác và đáp ứng chính sách phê duyệt từng lần. Người đủ điều kiện không tự nhận quyền trên cả hai instance nếu chỉ cần một.
+In this example, the use case frames a class of work. Each request must still select the exact instance requiring action and satisfy per-request approval policies. Eligible subjects do not automatically receive access to both instances when only one is needed.
 
-`review_due_at` là mốc cần rà soát, còn `valid_until` là hạn hiệu lực của mô hình ví dụ. Hành vi khi quá hạn rà soát phải được chính sách quy định; không tự coi hai trường này đồng nghĩa.
+`review_due_at` is the milestone for re-review, whereas `valid_until` is the validity deadline in the illustrative model. Behavior when review is overdue must be defined by policy; do not assume the two fields mean the same thing.
 
-Với thiết kế yêu cầu grant không vượt hạn use case, có thể tính:
+With designs requiring grants not to exceed use case expiry, you can compute:
 
 ```text
 expires_at = min(
-    activated_at + 20 phút,
-    thời điểm kết thúc cửa sổ công việc đã duyệt,
-    valid_until của use case
+    activated_at + 20 minutes,
+    end time of approved work window,
+    use case valid_until
 )
 ```
 
-Chỉ kích hoạt khi các cửa sổ liên quan đang hợp lệ. Nếu không còn khoảng thời gian được phép, từ chối cấp mới. Việc đồng hồ hoặc trạng thái ở các thành phần bị trễ cần được tính đến trong thiết kế thực thi và thu hồi.
+Activate only while relevant windows remain valid. If no permitted timeframe remains, deny new issuance. Clock skew or state propagation delays across components must be accounted for in enforcement and revocation design.
 
-### 7.1. Những việc thuộc và ngoài use case
+### 7.1. In-Scope vs. Out-of-Scope Activities
 
-| Tình huống | Kết quả theo use case ví dụ |
+| Scenario | Outcome Under Example Use Case |
 |---|---|
-| Kỹ sư đủ điều kiện xem trạng thái đúng instance trong yêu cầu hợp lệ | Có thể tiếp tục luồng kiểm tra, phê duyệt và cấp quyền |
-| Restart đúng instance qua broker sau khi mọi điều kiện đã đủ | Được phép trong giới hạn grant |
-| Restart một dịch vụ khác trên cùng máy | Ngoài tập tài nguyên |
-| Reboot máy chủ chứa instance | Ngoài tập thao tác và có phạm vi ảnh hưởng rộng hơn |
-| Sửa file cấu hình hoặc binary của dịch vụ | Cần use case hoặc yêu cầu thay đổi phù hợp riêng |
-| Lấy mật khẩu database để tự chẩn đoán | Không thuộc mục đích và phương thức credential được phép |
-| Dùng tài khoản runtime của workload để mở console cá nhân | Không được suy ra từ use case restart |
-| Trích xuất dữ liệu production cho thử nghiệm development | Công việc khác, cần quy trình và kiểm soát tương ứng |
+| Eligible engineer views status of exact instance in valid request | May proceed through checks, approval, and grant flow |
+| Restarts exact instance via broker once all conditions are met | Permitted within grant boundaries |
+| Restarts another service on the same host | Outside resource set |
+| Reboots server hosting the instance | Outside action set and carries broader blast radius |
+| Edits service config files or binaries | Requires separate appropriate use case or change request |
+| Retrieves database password to self-diagnose | Outside permitted purpose and credential handling method |
+| Uses workload runtime account to open personal console | Cannot be inferred from restart use case |
+| Extracts production data for development testing | Different task requiring corresponding process and controls |
 
-Một hành động nằm ngoài use case không nhất thiết không bao giờ được tổ chức cho phép. Nó cần một căn cứ và luồng phù hợp khác, thay vì mượn use case hiện tại để bỏ qua đánh giá.
+An action falling outside a use case is not necessarily forbidden by the organization forever. It requires its own proper basis and workflow, rather than piggybacking on the current use case to skip evaluation.
 
-## 8. Kiểm tra use case khi tiếp nhận yêu cầu
+## 8. Checking Use Cases at Request Intake
 
-Mã giả sau chỉ minh họa đánh giá tính phù hợp của yêu cầu. Nó không cấp quyền và không thay thế kiểm tra tại thời điểm thực thi:
+The pseudocode below only illustrates assessing request fit. It neither grants access nor replaces checks at execution time:
 
 ```text
 function assess_use_case_fit(request, trusted_context):
@@ -268,17 +268,17 @@ function assess_use_case_fit(request, trusted_context):
     return ELIGIBLE_FOR_REQUIRED_APPROVAL_AND_GRANT_CHECKS
 ```
 
-Backend tự lấy danh tính, thời gian và thông tin công việc từ nguồn tin cậy; không chỉ tin các cờ do client gửi. Nhận kết quả phù hợp mới là một bước trong luồng. Vẫn cần kiểm tra quyết định phê duyệt, trạng thái tài nguyên và những điều kiện khác trước khi cấp quyền.
+The backend resolves identity, time, and work references from authoritative sources rather than trusting client-supplied flags. Receiving a fit result is only one step in the flow. Approval decisions, resource states, and other conditions must still be checked before granting.
 
-Khi thực thi, tiếp tục ràng buộc thao tác và đích với grant đã cấp. Nếu mục đích được ghi đúng nhưng broker gửi lệnh sang tài nguyên khác, mục tiêu kiểm soát vẫn chưa đạt.
+At execution time, continue binding actions and targets to the issued grant. If purpose is accurately recorded yet the broker sends commands to another resource, the control objective remains unmet.
 
-Các trường hợp không xác định được phiên bản, tài nguyên hoặc công việc cần đi vào trạng thái rõ ràng theo chính sách. Không dùng giá trị thiếu như “mọi tài nguyên”, “không giới hạn thời gian” hoặc “mục đích bất kỳ”.
+Cases with undetermined version, resource, or work reference must enter explicit policy-defined states. Do not fall back to missing defaults such as "all resources," "unlimited time," or "any purpose."
 
-## 9. Thay đổi, ngoại lệ và vòng đời
+## 9. Changes, Exceptions, and Lifecycles
 
-### 9.1. Quản lý phiên bản
+### 9.1. Version Management
 
-Có thể dùng vòng đời minh họa:
+An illustrative lifecycle can be used:
 
 ```text
 DRAFT → UNDER_REVIEW → APPROVED
@@ -287,127 +287,127 @@ DRAFT → UNDER_REVIEW → APPROVED
                          └→ RETIRED
 ```
 
-Mỗi phiên bản đã được chấp thuận cần giữ được nội dung và quyết định tương ứng. Khi thêm tài nguyên, thao tác, loại chủ thể hoặc cách xuất credential, cần đánh giá lại ảnh hưởng. Không sửa nội dung rồi để các quyết định cũ trông như đã duyệt nội dung mới.
+Each approved version must retain its content and corresponding decisions. When adding resources, actions, subject types, or credential export methods, re-assess impact. Do not edit content in place so old approvals look like they approved new content.
 
-Việc đổi một lỗi chính tả có thể được xử lý khác với mở rộng quyền nếu quy trình phân biệt được. Dù vậy, lịch sử cần cho thấy nội dung nào đã được áp dụng cho từng lần sử dụng.
+Fixing a typo may be handled differently from expanding privileges if workflows distinguish them. Even so, history must show which exact content applied to each usage.
 
-### 9.2. Mở rộng công việc giữa sự cố
+### 9.2. Expanding Work Mid-Incident
 
-Sau khi restart, kỹ sư có thể phát hiện cần sửa cấu hình. Đây là nhu cầu mới so với use case ban đầu. Có thể dùng một use case thay đổi cấu hình đã có hoặc gửi yêu cầu bổ sung theo thẩm quyền; không tự nâng quyền của grant restart.
+After restarting, an engineer may discover a configuration fix is needed. This is a new need compared to the original use case. Use an existing configuration-change use case or submit a supplemental request under proper authority; do not self-elevate the restart grant.
 
-Nếu cần ngoại lệ, phải có phạm vi, lý do, trách nhiệm, thời hạn và bằng chứng phù hợp. Ngoại lệ có thời hạn không nên biến thành allowed use case thường trực chỉ vì đã dùng một lần.
+If an exception is needed, require appropriate scope, rationale, accountability, deadline, and evidence. A time-bound exception should not silently become a permanent allowed use case simply because it was used once.
 
-### 9.3. Truy cập khẩn cấp
+### 9.3. Emergency Access
 
-Use case khẩn cấp cần xác định điều kiện kích hoạt, chủ thể ứng cứu, phạm vi tối thiểu có thể thực thi, thời hạn và việc rà soát. Nếu tổ chức cho phép luồng break-glass không chờ phê duyệt thông thường, phải ghi đúng đó là luồng ngoại lệ được quản trị riêng.
+Emergency use cases must define trigger conditions, responder subjects, minimum executable scope, duration, and review. If the organization permits a break-glass flow without pre-approval, accurately record it as a separately governed exception flow.
 
-Rà soát sau sự kiện hữu ích để đánh giá mục đích và tác động, nhưng không biến một phê duyệt hồi tố thành bằng chứng rằng đã hoàn thành điều kiện phê duyệt trước.
+Post-event review is useful for evaluating purpose and impact, but does not turn a retroactive approval into proof that pre-access approval conditions were satisfied.
 
-### 9.4. Khi tạm dừng hoặc ngừng use case
+### 9.4. Suspending or Retiring a Use Case
 
-Ngừng cấp mới không tự chấm dứt mọi grant, phiên hay credential đang có. Cần quy định việc rà soát và thu hồi các quyền còn hiệu lực, cùng xử lý workload đang phụ thuộc để tránh gián đoạn ngoài dự kiến.
+Stopping new grants does not automatically terminate active grants, sessions, or existing credentials. Define reviews and revocation of active entitlements, alongside handling dependent workloads to avoid unexpected disruption.
 
-Nếu use case bị dừng vì nghi bị lạm dụng, luồng ứng phó cần quyết định việc chặn cấp tiếp, thu hồi grant, xử lý credential và bảo toàn bằng chứng. Nếu use case bị thay thế bình thường, cần kiểm tra phiên bản mới có bảo toàn những kiểm soát cần thiết và consumer đã chuyển đúng cách.
+If a use case is halted due to suspected abuse, response workflows must decide on blocking further grants, revoking grants, handling credentials, and preserving evidence. If replaced normally, verify the new version preserves required controls and consumers migrated cleanly.
 
-Đổi owner cũng cần bàn giao nhu cầu, trách nhiệm credential và quyền quyết định. Một thay đổi trường owner không tự xác nhận mọi quyền cũ vẫn còn phù hợp.
+Owner changes also require handing over business need, credential accountability, and decision rights. Editing an owner field alone does not confirm old privileges remain appropriate.
 
-## 10. Rà soát use case bằng hoạt động thực tế
+## 10. Reviewing Use Cases Against Actual Activity
 
-Rà soát định kỳ hoặc theo sự kiện nên đặt các câu hỏi:
+Periodic or event-driven reviews should ask:
 
-- Công việc còn cần thiết không, hay hệ thống và quy trình đã thay đổi?
-- Chủ thể, danh tính thực thi và consumer còn đúng không?
-- Thao tác và tài nguyên có thể thu hẹp hơn không?
-- Có lần sử dụng nào nằm ngoài điều kiện đã xác nhận không?
-- Có đường dùng credential trực tiếp ngoài kênh được phép không?
-- Bằng chứng có đủ nối hoạt động tới người/workload và công việc cụ thể không?
-- Owner, kiểm soát và cơ chế thu hồi còn hoạt động không?
+- Is the work still needed, or have systems and workflows changed?
+- Are subjects, executing identities, and consumers still accurate?
+- Can actions and resources be narrowed further?
+- Were any uses outside confirmed conditions?
+- Are there direct credential usage paths bypassing permitted channels?
+- Is evidence sufficient to link activity to specific humans/workloads and tasks?
+- Are owners, controls, and revocation mechanisms still working?
 
-Không thấy sử dụng trong một cửa sổ ngắn chưa đủ để ngừng use case. Công việc khôi phục, tác vụ theo quý hoặc hỗ trợ hiếm gặp có thể vẫn cần. Cần đối chiếu mục đích và lịch sử phù hợp với chu kỳ công việc.
+Seeing no usage over a short window is insufficient to retire a use case. Recovery tasks, quarterly jobs, or rare support duties may still be necessary. Match purpose and history to the work's cadence.
 
-Ngược lại, thấy nhiều lần dùng thành công không chứng minh việc dùng đều đúng mục đích. Thành công kỹ thuật có thể xảy ra qua quyền rộng chưa được kiểm soát. Cần đánh giá thao tác, đích, ngữ cảnh và điều kiện.
+Conversely, seeing many successful uses does not prove all usage aligned with purpose. Technical success can occur through uncontrolled broad privileges. Evaluate actions, targets, context, and conditions.
 
-### Phân loại kết quả đánh giá
+### Classifying Evaluation Results
 
-| Kết quả | Cách diễn giải |
+| Outcome | Interpretation |
 |---|---|
-| Phù hợp theo bằng chứng đã quan sát | Thao tác, đích và điều kiện được ghi nhận khớp use case áp dụng |
-| Vi phạm đã xác minh | Có bằng chứng hoạt động ngoài một ràng buộc bắt buộc |
-| Chưa đủ bằng chứng | Thiếu phiên bản, liên kết phiên, log hoặc thông tin điều kiện |
-| Yêu cầu mới ngoài phạm vi | Cần đánh giá use case khác hoặc thay đổi được quản lý |
+| Compliant per observed evidence | Recorded actions, targets, and conditions match the applicable use case |
+| Verified violation | Evidence exists of activity violating a mandatory constraint |
+| Insufficient evidence | Missing version, session links, logs, or condition details |
+| New out-of-scope requirement | Needs evaluation of another use case or managed change |
 
-Không gộp phần thiếu bằng chứng vào phần phù hợp. Một tài khoản dùng chung chỉ ghi username ở hệ thống đích có thể chưa đủ để xác định chủ thể hoặc công việc đã dùng quyền.
+Do not merge insufficient-evidence items into compliant ones. A shared account logging only a username on the target system may be insufficient to identify the human actor or task that used the privilege.
 
-## 11. Bằng chứng và chỉ số quản trị
+## 11. Governance Evidence and Metrics
 
-### 11.1. Chuỗi bằng chứng cần liên kết
+### 11.1. Evidence Chain to Link
 
-| Đối tượng | Thông tin cần giữ |
+| Object | Information to Retain |
 |---|---|
-| Use case | ID, phiên bản, nội dung, trạng thái, owner và quyết định chấp thuận |
-| Yêu cầu cụ thể | Chủ thể, mục đích, công việc tham chiếu, tài nguyên và thao tác đề nghị |
-| Đánh giá và phê duyệt | Kết quả kiểm tra, nguồn dữ liệu, người/cơ chế quyết định và thời điểm |
-| Grant | Danh tính thực thi, quyền thực tế, thời hạn và tham chiếu use case áp dụng |
-| Hoạt động | Chủ thể, phiên, đích, thao tác, kết quả cho phép/từ chối và kết quả thực hiện |
-| Thu hồi hoặc đóng việc | Quyền/phiên đã xử lý, xác minh kết quả và phần còn tồn tại |
+| Use case | ID, version, content, state, owner, and approval decision |
+| Specific request | Subject, purpose, work reference, proposed resources, and actions |
+| Evaluation and approval | Check outcomes, data sources, decision-maker/mechanism, and timestamp |
+| Grant | Executing identity, actual privileges, duration, and applicable use case reference |
+| Activity | Subject, session, target, action, allow/deny outcome, and execution result |
+| Revocation or closure | Handled privileges/sessions, result verification, and remaining items |
 
-Quyết định cho phép và kết quả thao tác là hai sự kiện khác nhau. Một lệnh restart được phép nhưng thất bại không nên được ghi thành đã khôi phục dịch vụ thành công.
+An authorization decision and an operation result are two separate events. An authorized restart command that fails should not be recorded as a successful service recovery.
 
-Không đưa mật khẩu, token hoặc private key vào bản ghi use case và log đánh giá. Mô tả mục đích có thể chứa chi tiết sự cố hoặc dữ liệu cá nhân, nên cũng cần giới hạn nội dung và quyền xem phù hợp.
+Never put passwords, tokens, or private keys into use case records or evaluation logs. Purpose descriptions may contain incident details or personal data, so content and read access must also be scoped appropriately.
 
-### 11.2. Chỉ số với mẫu số rõ ràng
+### 11.2. Metrics with Clear Denominators
 
 ```text
-Độ bao phủ mục đích đã xác nhận =
-    số danh tính đặc quyền trong phạm vi có ít nhất một
-    allowed use case còn hợp lệ và ownership đã xác nhận
-    / tổng số danh tính đặc quyền trong phạm vi
+Confirmed purpose coverage =
+    privileged identities in scope with at least one
+    valid allowed use case and confirmed ownership
+    / total privileged identities in scope
 ```
 
-Ví dụ, có năm danh tính đặc quyền và bốn danh tính đạt điều kiện trên thì độ bao phủ là `4/5`. Chỉ số này chưa chứng minh mọi quyền của bốn danh tính đều cần thiết. Cần kiểm tra thêm phần quyền vượt nhu cầu hoặc hoạt động không gắn với use case nào.
+For example, given five privileged identities and four meeting those criteria, coverage is `4/5`. This metric does not yet prove all privileges on those four identities are necessary. Further check privileges exceeding need or activities unbound to any use case.
 
-Có thể bổ sung số use case quá hạn rà soát, số lần sử dụng ngoài phạm vi đã xác minh, số hoạt động chưa đủ bằng chứng và tỷ lệ grant có liên kết đúng phiên bản.
+Supplemental metrics can include overdue use case reviews, verified out-of-scope uses, activities lacking sufficient evidence, and percentage of grants linked to exact versions.
 
-Nếu có mười hoạt động được đánh giá, tám phù hợp, một vi phạm đã xác minh và một chưa đủ dữ liệu, cần giữ cả ba nhóm. Không báo cáo toàn bộ là phù hợp bằng cách bỏ hoạt động thiếu dữ liệu khỏi mẫu số mà không giải thích.
+If ten activities are evaluated—eight compliant, one verified violation, and one insufficient data—keep all three groups visible. Do not report 100% compliance by dropping data-missing activities from the denominator without explanation.
 
-Tỷ lệ liên kết use case cao cũng chưa chứng minh kiểm soát hiệu quả. Cần phân biệt “đã gắn nhãn mục đích” với “điều kiện đã được cưỡng chế và xác minh”.
+A high use case linkage rate likewise does not prove controls are effective. Distinguish "labeled with purpose" from "conditions enforced and verified."
 
-## 12. Bài tập thiết kế và kiểm thử chấp nhận
+## 12. Design Exercise and Acceptance Testing
 
-### Tình huống
+### Scenario
 
-Tài khoản `svc-orders-ops` đang có quyền quản trị rộng, được dùng để restart dịch vụ, triển khai bản mới và hỗ trợ một tác vụ backup. Inventory chỉ ghi allowed use case là “vận hành orders”. Kỹ sư thường nhận mật khẩu trực tiếp, trong khi workload cũng dùng cùng credential.
+Account `svc-orders-ops` currently holds broad administrative privileges, used to restart services, deploy new releases, and support a backup job. Inventory lists allowed use case simply as "orders operations." Engineers routinely receive passwords directly, while workloads also use the same credential.
 
-### Yêu cầu thực hành
+### Practice Requirements
 
-1. Tách các công việc thành những use case có mục đích, chủ thể, tài nguyên và thao tác cụ thể.
-2. Xác định việc nào do con người thực hiện, việc nào là workload, và có nên tách danh tính không.
-3. Ghi ownership cho nhu cầu nghiệp vụ, danh tính, credential và vận hành.
-4. Chỉ ra điều kiện có thể thực thi kỹ thuật và phần cần người có thẩm quyền đánh giá.
-5. Thiết kế cách cấp quyền phù hợp cho restart mà không mặc nhiên cho đọc credential hoặc sửa cấu hình.
-6. Liệt kê bằng chứng và cách xử lý khi phát hiện dùng tài khoản để xuất dữ liệu ngoài mục đích.
+1. Split tasks into use cases with specific purpose, subjects, resources, and actions.
+2. Identify which tasks are human-executed, which are workloads, and whether identities should be split.
+3. Record ownership for business need, identities, credentials, and operations.
+4. Distinguish technically enforceable conditions from parts requiring authorized human judgment.
+5. Design appropriate access granting for restarts without implicitly allowing credential reads or config edits.
+6. List evidence and handling steps if account usage is discovered exporting data outside its purpose.
 
-### Hướng giải tham khảo
+### Reference Approach
 
-Tách restart, triển khai và backup thành các use case riêng. Đánh giá danh tính tối thiểu cho từng công việc thay vì giữ một tài khoản rộng cho mọi nhu cầu. Con người dùng xác thực cá nhân và kênh thao tác được kiểm soát; workload có danh tính và cơ chế cấp credential phù hợp với vòng đời của nó.
+Separate restart, deployment, and backup into distinct use cases. Evaluate minimum identities per task instead of keeping one broad account for all needs. Humans use individual authentication and controlled execution channels; workloads have identities and credential delivery mechanisms matching their lifecycles.
 
-Nếu chưa thể tách ngay, cần ghi rõ tổng quyền thực tế, mức độ chia sẻ, phụ thuộc và phần kiểm soát chưa đạt. Một mô tả use case mới không tự thu hẹp tài khoản hiện tại. Việc thay đổi quyền, chuyển credential hoặc luân chuyển phải đi qua công việc triển khai riêng với kiểm tra tác động.
+If immediate splitting is not feasible, explicitly record aggregate effective privileges, sharing extent, dependencies, and unmet controls. A new use case description does not automatically narrow the existing account. Privilege changes, credential migration, or rotation must go through dedicated implementation tasks with impact checks.
 
-### Ma trận nghiệm thu trên dữ liệu hoặc môi trường thực hành
+### Acceptance Matrix on Practice Data or Environment
 
-| Ca kiểm tra | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
-| Yêu cầu đúng use case nhưng chưa đủ phê duyệt bắt buộc | Chưa cấp quyền |
-| Đúng chủ thể, thao tác, đích, thời gian và mọi điều kiện cần thiết | Cấp grant giới hạn, thực thi và có bằng chứng liên kết |
-| Chủ thể chỉ nhập lý do đúng mẫu nhưng không đủ điều kiện | Bị chặn bởi kiểm tra danh tính và chính sách |
-| Tài nguyên nằm cùng system scope nhưng ngoài tập use case | Không tự cho phép |
-| Đúng tài nguyên nhưng yêu cầu sửa cấu hình trong use case restart | Chuyển đánh giá phù hợp, không tự mở rộng grant |
-| Kỹ sư cố dùng danh tính workload để mở console cá nhân | Không được coi là sử dụng workload hợp lệ |
-| Use case đã hết hiệu lực, bị tạm dừng hoặc sai phiên bản | Chặn cấp mới theo chính sách và đánh giá quyền đang tồn tại |
-| Mô tả không cho xuất secret nhưng vault vẫn cấp giá trị trực tiếp | Phát hiện khoảng cách giữa mô tả và kiểm soát thực tế |
-| Chủ sở hữu không còn hoạt động hoặc chưa bàn giao | Gắn trạng thái cần xử lý, không tự coi ownership đã xác nhận |
-| Log thiếu liên kết cá nhân–phiên ở tài khoản dùng chung | Đánh giá là chưa đủ bằng chứng cho phần chủ thể |
-| Grant hết hạn nhưng phiên vẫn thao tác được | Phát hiện kiểm soát thu hồi chưa đạt, không chỉ dựa vào trạng thái UI |
-| Yêu cầu dùng cho công việc khẩn cấp ngoài luồng hiện tại | Áp dụng luồng khẩn cấp hoặc ngoại lệ có thẩm quyền, giữ đúng loại bằng chứng |
+| Request matches use case but lacks mandatory approval | No privilege granted |
+| Exact subject, action, target, timing, and all required conditions | Bounded grant issued, executed, and evidence linked |
+| Subject enters template-matching reason but is ineligible | Blocked by identity and policy checks |
+| Resource sits in same system scope but outside use case set | Not automatically permitted |
+| Right resource, but config edit requested under restart use case | Routed to proper evaluation; grant not automatically expanded |
+| Engineer attempts to use workload identity for personal console | Not treated as valid workload usage |
+| Use case expired, suspended, or version mismatched | Block new issuance per policy and assess active privileges |
+| Description forbids secret export yet vault issues raw value | Gap detected between description and actual controls |
+| Owner inactive or unhanded over | Flagged for action; ownership not assumed confirmed |
+| Logs lack human–session link on shared account | Assessed as insufficient evidence for subject attribution |
+| Grant expired yet session can still execute commands | Revocation control gap detected; do not rely solely on UI state |
+| Emergency request outside current flow | Apply authorized emergency or exception flow; preserve proper evidence type |
 
-Một allowed use case có ích phải giúp xác định công việc hợp lệ và đối chiếu được với quyền thực tế. Giá trị của nó nằm ở sự nhất quán giữa mục đích đã xác nhận, ownership, điều kiện thực thi và bằng chứng về những gì đã xảy ra.
+A useful allowed use case must identify valid work and reconcile against actual privileges. Its value lies in consistency across confirmed purpose, ownership, enforcement conditions, and evidence of what actually happened.

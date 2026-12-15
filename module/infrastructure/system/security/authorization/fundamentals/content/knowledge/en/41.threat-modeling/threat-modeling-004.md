@@ -1,107 +1,107 @@
-# Horizontal escalation: mô hình hóa nguy cơ leo thang quyền ngang
+# Horizontal Escalation: Modeling Horizontal Privilege Escalation Risks
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Threat modeling** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài này phân tích **horizontal privilege escalation** (*leo thang quyền ngang*): một chủ thể đã có quyền truy cập hợp lệ ở một phạm vi nhưng lại truy cập được **dữ liệu hoặc hành động thuộc phạm vi ngang hàng mà mình không được phép**. Đây là lỗi thường thấy trong hệ thống có nhiều người dùng, dự án, tổ chức hoặc tenant.
+Within the **Threat modeling** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson analyzes **horizontal privilege escalation**: a situation where a subject already has legitimate access within one scope yet manages to access **data or actions belonging to a peer scope they are not authorized for**. This is a frequent flaw in systems with multiple users, projects, organizations, or tenants.
 
-Bài học dựa trên mô hình phân quyền **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**, kết hợp RBAC, ABAC, quyền cấp đối tượng và tenant; đồng thời xác định điểm kiểm soát ở server, cơ chế audit và các kiểm thử phát hiện lỗi truy cập.
+The lesson builds on the **subject, action, resource, and context** authorization model, combining RBAC, ABAC, object- and tenant-level permissions; it also identifies server-side enforcement points, audit mechanisms, and tests that catch access vulnerabilities.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **horizontal escalation**, **vertical escalation** và lỗi xác thực; nhận diện BOLA/IDOR như một con đường phổ biến dẫn đến leo thang ngang.
-- Vẽ luồng dữ liệu, chỉ ra **tài sản cần bảo vệ, tác nhân, quyền hợp lệ, trust boundary** và giả định dễ bị lợi dụng.
-- Xây dựng **abuse case, attack path, bảng quyết định và đánh giá rủi ro** theo từng tài nguyên và tenant.
-- Thiết kế phòng vệ bằng **object-level authorization**, lọc truy vấn theo tenant/owner/ACL, xác minh delegation và kiểm soát cache, job, search, export.
-- Viết kiểm thử âm phân quyền chứng minh cả **không tiết lộ dữ liệu** lẫn **không tạo thay đổi trái phép**.
-- Liên kết threat model với policy, code, audit, owner khắc phục và kiểm thử hồi quy.
+- Distinguish **horizontal escalation**, **vertical escalation**, and authentication flaws; recognize BOLA/IDOR as a common path to horizontal escalation.
+- Draw data flows and pinpoint **assets to protect, actors, legitimate permissions, trust boundaries**, and exploitable assumptions.
+- Build **abuse cases, attack paths, decision tables, and risk assessments** per resource and tenant.
+- Design defenses using **object-level authorization**, queries filtered by tenant/owner/ACL, delegation verification, and controls over caches, jobs, search, and exports.
+- Write negative authorization tests proving both **no data disclosure** and **no unauthorized state changes**.
+- Link threat models to policies, code, auditing, remediation owners, and regression testing.
 
-## 1. Horizontal escalation là gì?
+## 1. What is horizontal escalation?
 
-Giả sử nền tảng quản lý hóa đơn có hai nhân viên cùng role `billing-viewer`:
+Suppose an invoicing platform has two employees with the same `billing-viewer` role:
 
-- **Alice** là thành viên tenant A, được đọc hóa đơn `INV-A1` do mình phụ trách.
-- **Bob** cũng thuộc tenant A, được đọc hóa đơn `INV-A2` do mình phụ trách.
+- **Alice** is a member of tenant A and may read invoice `INV-A1`, which she owns.
+- **Bob** also belongs to tenant A and may read invoice `INV-A2`, which he owns.
 
-Alice có token hợp lệ và gọi API:
+Alice holds a valid token and calls the API:
 
 ```http
 GET /tenants/A/invoices/INV-A1
 Authorization: Bearer <alice-token>
 ```
 
-Sau đó Alice yêu cầu `INV-A2` bằng chính token của mình. Nếu server kiểm tra “Alice đã đăng nhập” và “Alice có role billing-viewer” nhưng **không kiểm tra cô ấy có quyền trên hóa đơn INV-A2 hay không**, API có thể trả dữ liệu của Bob. Alice không trở thành admin, nhưng đã vượt khỏi phạm vi dữ liệu được phép: đó là **leo thang quyền ngang**.
+Alice then requests `INV-A2` with her same token. If the server checks "Alice is signed in" and "Alice has role billing-viewer" but **fails to check whether she has permission on invoice INV-A2**, the API may return Bob's data. Alice did not become an admin, yet she crossed outside her permitted data scope: that is **horizontal privilege escalation**.
 
-Một ví dụ khác: admin của **tenant A** dùng quyền admin đó tác động tài nguyên của **tenant B**. Vai trò được giữ nguyên, nhưng phạm vi bị vượt qua. Đây cũng là nguy cơ ngang; tên role “admin” không cho phép bỏ qua ranh giới tenant.
+Another example: an admin of **tenant A** uses that admin role to affect resources in **tenant B**. The role level stays the same, yet the scope boundary is crossed. This is also a horizontal risk; having a role named "admin" does not permit crossing tenant boundaries.
 
-### Phân biệt ba kiểu vấn đề
+### Distinguishing three types of issues
 
-| Khái niệm | Điều bị vượt qua | Ví dụ |
+| Concept | Boundary crossed | Example |
 | --- | --- | --- |
-| **Authentication bypass** | Chưa xác thực mà hệ thống coi là đã xác thực | Request không có credential hợp lệ vẫn đọc dữ liệu riêng tư |
-| **Horizontal escalation** | Ranh giới giữa các chủ thể/tài nguyên hoặc tenant ngang hàng | Alice xem hoặc sửa hóa đơn của Bob khi không được chia sẻ |
-| **Vertical escalation** | Ranh giới mức đặc quyền/chức năng | Viewer tự cấp role admin, gọi API quản trị không được phép |
+| **Authentication bypass** | Unauthenticated caller treated as authenticated | Request without valid credentials reads private data |
+| **Horizontal escalation** | Boundary between peer subjects, resources, or tenants | Alice views or modifies Bob's invoice without sharing |
+| **Vertical escalation** | Boundary of privilege or functional level | Viewer self-assigns admin role, invokes unauthorized admin API |
 
-Một sự cố có thể chứa **cả ngang lẫn dọc**. Ví dụ viewer vừa gọi endpoint quản trị (dọc) vừa dùng nó sửa tài khoản tenant khác (ngang). Khi threat modeling, hãy ghi rõ **điểm vượt quyền cụ thể** thay vì chỉ gắn nhãn chung “broken access control”.
+An incident can involve **both horizontal and vertical** escalation. For instance, a viewer calls an admin endpoint (vertical) and uses it to edit another tenant's account (horizontal). During threat modeling, record the **specific privilege boundary crossed** rather than merely labeling it "broken access control."
 
-## 2. Mô hình hóa quyền: không chỉ có role
+## 2. Modeling permissions: more than just roles
 
-Một quyết định phân quyền đúng phải xét các chiều:
+A sound authorization decision evaluates multiple dimensions:
 
 ```text
 authorize(
-  subject = Alice đã được xác thực,
+  subject = authenticated Alice,
   action = "invoice:read",
-  resource = hóa đơn INV-A2, tenant A, owner Bob,
-  context = membership A, role/scope, ACL, delegation, trạng thái
+  resource = invoice INV-A2, tenant A, owner Bob,
+  context = membership A, role/scope, ACL, delegation, status
 ) -> DENY
 ```
 
-**RBAC** trả lời Alice có những permission nào qua role; **ABAC** kiểm tra thuộc tính như owner, tenant, classification, membership hoặc trạng thái; **object-level authorization** xác định Alice có quyền đối với **đúng đối tượng**; **tenant isolation** giới hạn dữ liệu trong phạm vi tổ chức được phép.
+**RBAC** answers which permissions Alice holds via roles; **ABAC** evaluates attributes such as owner, tenant, classification, membership, or status; **object-level authorization** determines whether Alice has rights on the **exact target object**; **tenant isolation** constrains data within the authorized organization scope.
 
-Ví dụ policy minh họa cho `invoice:read`:
+Illustrative policy for `invoice:read`:
 
 ```text
 ALLOW iff
-  subject đã xác thực
-  AND subject là thành viên active của resource.tenant_id
+  subject is authenticated
+  AND subject is an active member of resource.tenant_id
   AND context.active_tenant == resource.tenant_id
   AND (
-      subject có invoice:read:any trong tenant đó
-      OR (subject có invoice:read:own và resource.owner_id == subject.id)
-      OR ACL của resource chia sẻ quyền read cho subject
+      subject has invoice:read:any in that tenant
+      OR (subject has invoice:read:own and resource.owner_id == subject.id)
+      OR resource ACL shares read permission with subject
   )
-  AND các điều kiện ABAC bổ sung (nếu có) đều hợp lệ
+  AND all additional ABAC conditions (if any) hold
 
-Mọi trường hợp khác: DENY.
+All other cases: DENY.
 ```
 
-Chính sách cho phép chia sẻ ACL khi đó là yêu cầu nghiệp vụ. Không thể khẳng định cứ đọc tài nguyên “khác owner” là lỗi: nếu Alice **được chia sẻ hợp lệ**, quyết định có thể là ALLOW. Vì vậy threat model phải ghi rõ **quan hệ và ngoại lệ có chủ đích**.
+Policy permits ACL sharing when that is a business requirement. One cannot assume reading a resource "owned by someone else" is automatically a bug: if Alice **was legitimately shared access**, the decision may be ALLOW. Threat models must therefore document **intentional relationships and exceptions**.
 
-## 3. Xây dựng threat model cho một nền tảng SaaS
+## 3. Building a threat model for a SaaS platform
 
-### 3.1. Xác định phạm vi và tài sản
+### 3.1. Defining scope and assets
 
-Hệ thống giả định có **Invoice Service**, **Report Service**, kho dữ liệu hóa đơn và dịch vụ IAM. Người dùng truy cập qua API Gateway, còn job xuất báo cáo được thực hiện bất đồng bộ.
+The fictional system includes **Invoice Service**, **Report Service**, an invoice data store, and an IAM service. Users connect through an API Gateway, while report-export jobs run asynchronously.
 
-| Thành phần | Tài sản/cần bảo vệ | Hậu quả nếu vượt quyền ngang |
+| Component | Asset to protect | Consequence of horizontal breach |
 | --- | --- | --- |
-| Hóa đơn và file đính kèm | Tổng tiền, khách hàng, nội dung nhạy cảm | Lộ thông tin giữa hai nhân viên hoặc hai tenant |
-| API sửa/xóa hóa đơn | Tính toàn vẹn trạng thái, số tiền, người phụ trách | Người dùng sửa/xóa đối tượng của người khác |
-| Danh sách, tìm kiếm, báo cáo | Metadata, `totalCount`, kết quả tổng hợp | Tiết lộ đối tượng ẩn hoặc dữ liệu hàng loạt |
-| Membership/role assignment | Quan hệ người dùng–tenant–permission | Dùng role ở tenant A để truy cập tenant B |
-| Cache quyết định và response | ALLOW/DENY và dữ liệu cá nhân hóa | Tái sử dụng quyền của Alice cho Bob |
-| Export job, download URL | Bản xuất dữ liệu, file tạm, URL truy cập | Một người nhận báo cáo tạo cho người khác |
-| Audit trail | Actor, action, resource, quyết định | Không truy vết được ai đã vượt quyền |
+| Invoices and attachments | Totals, customers, sensitive contents | Data leakage between employees or tenants |
+| Invoice update/delete APIs | Integrity of status, amounts, assignee | Users edit/delete another user's objects |
+| Lists, search, reports | Metadata, `totalCount`, aggregate results | Disclosure of hidden objects or bulk data |
+| Membership/role assignments | User–tenant–permission relationships | Using tenant A roles to access tenant B |
+| Decision and response caches | ALLOW/DENY and personalized data | Reusing Alice's permissions for Bob |
+| Export jobs, download URLs | Data exports, temporary files, access links | One user receives a report generated for another |
+| Audit trail | Actor, action, resource, decision | Inability to trace who crossed boundaries |
 
-Với mỗi tài sản, ghi **chủ sở hữu nghiệp vụ**, độ nhạy cảm, số người có thể truy cập, hậu quả về bảo mật và yêu cầu thời gian thu hồi quyền. Không cần biết công cụ triển khai mới bắt đầu được threat model.
+For each asset, record the **business owner**, sensitivity, number of potential accessors, security consequences, and permission revocation SLA. You do not need to know the final implementation tools before starting a threat model.
 
-### 3.2. Sơ đồ luồng dữ liệu và trust boundary
+### 3.2. Data flow diagram and trust boundaries
 
 ```mermaid
 flowchart LR
-    U[User Alice / Bob] -->|Credential và resource ID| G[API Gateway]
-    G -->|Verified identity hoặc request| I[Invoice Service: PEP]
-    I -->|Permission / membership| P[IAM và Policy PDP]
+    U[User Alice / Bob] -->|Credentials and resource ID| G[API Gateway]
+    G -->|Verified identity or request| I[Invoice Service: PEP]
+    I -->|Permission / membership| P[IAM and Policy PDP]
     I -->|Scoped query| D[(Invoice DB)]
     I -->|Decision / response cache| C[(Cache)]
     G --> R[Report Service]
@@ -113,35 +113,35 @@ flowchart LR
     W --> A
 ```
 
-Sơ đồ cho thấy các **ranh giới tin cậy** cần đánh dấu trong tài liệu thiết kế:
+The diagram highlights **trust boundaries** to annotate in design docs:
 
-1. **Client → Gateway:** client kiểm soát URL, path, query, JSON body và có thể tự gửi header `X-User-Id` hoặc `X-Tenant-Id`. Đây là dữ liệu **chưa được tin cậy**.
-2. **Gateway → Service:** xác thực ở gateway có thể hữu ích nhưng không thay thế **kiểm quyền đối tượng tại Invoice Service**. Đường service-to-service hoặc job có thể đi vào hệ thống mà không qua UI.
-3. **Service → IAM/PDP:** thuộc tính membership, role, delegation phải được lấy từ nguồn có thẩm quyền và đủ mới.
-4. **Service → Database/Cache:** query và cache phải giữ đúng tenant, owner, ACL; ID tài nguyên đơn thuần không phải bằng chứng quyền.
-5. **Queue → Worker:** message cũ hoặc `requestedBy` trong payload không tự chứng minh người dùng còn quyền tại thời điểm chạy job.
+1. **Client → Gateway:** the client controls URLs, paths, queries, JSON bodies, and can send `X-User-Id` or `X-Tenant-Id` headers. This is **untrusted input**.
+2. **Gateway → Service:** gateway authentication helps, yet cannot replace **object-level authorization at Invoice Service**. Service-to-service or job paths may enter without going through the UI.
+3. **Service → IAM/PDP:** membership, role, and delegation attributes must come from authoritative, sufficiently fresh sources.
+4. **Service → Database/Cache:** queries and caches must preserve tenant, owner, and ACL scope; a bare resource ID is not proof of permission.
+5. **Queue → Worker:** old messages or `requestedBy` inside payloads do not prove the user still holds permissions when the job runs.
 
-### 3.3. Tác nhân, khả năng và mục tiêu
+### 3.3. Actors, capabilities, and goals
 
-Trong threat model, hãy đặt tình huống kẻ tấn công **đã có một tài khoản bình thường hợp lệ**, không cần đánh cắp tài khoản admin:
+In the threat model, assume the attacker **already holds a legitimate regular account**, without needing to compromise an admin account:
 
-- Có thể gọi các endpoint mà client của họ biết, thay ID trong path, body, query hoặc GraphQL variables.
-- Có thể xem ID tài nguyên của mình, và đôi khi biết hoặc đoán ID của người khác qua liên kết, log chia sẻ, email, URL hoặc danh sách.
-- Có thể gửi nhiều request, thay action/method và sử dụng những quyền mà account hiện tại thực sự có.
-- **Không** mặc định có khả năng sửa database, ký token giả hợp lệ, thay đổi policy hoặc chiếm máy chủ.
+- Can invoke endpoints known to their client, swapping IDs in paths, queries, bodies, or GraphQL variables.
+- Can observe their own resource IDs, and sometimes learn or guess others' IDs via links, shared logs, emails, URLs, or listings.
+- Can send repeated requests, change actions/methods, and exercise whatever permissions their current account holds.
+- **Cannot** by default modify the database directly, forge valid signed tokens, edit policies, or compromise servers.
 
-**Mục tiêu của attacker** có thể là đọc tài nguyên của Bob, sửa trạng thái một hóa đơn không sở hữu, tải một file của tenant khác, hoặc yêu cầu worker export dữ liệu ngoài phạm vi.
+**Attacker goals** may include reading Bob's resources, modifying the status of an unowned invoice, downloading another tenant's file, or instructing a worker to export out-of-scope data.
 
-Threat modeling không yêu cầu chỉ nghĩ tới “attacker ngoài Internet”: tài khoản nội bộ có quyền thấp, ứng dụng đối tác, service bị cấu hình sai hoặc nhân viên hỗ trợ thao tác thay người khác đều có thể tạo đường vượt quyền tương tự.
+Threat modeling does not require thinking only of "external Internet attackers": low-privilege internal accounts, partner apps, misconfigured services, or support staff acting on users' behalf can all create similar horizontal paths.
 
-## 4. Điểm yếu và đường tấn công điển hình
+## 4. Common weaknesses and attack paths
 
-### 4.1. Chỉ kiểm tra đăng nhập hoặc role
+### 4.1. Checking only login or role
 
-Thiết kế thiếu an toàn:
+Insecure pattern:
 
 ```typescript
-// SAI: canReadInvoice chỉ kiểm tra permission tổng quát.
+// WRONG: canReadInvoice only checks a coarse permission.
 const caller = await requireAuthenticatedUser(req);
 if (!caller.permissions.includes("invoice:read")) {
   return res.sendStatus(403);
@@ -150,121 +150,121 @@ const invoice = await db.findInvoiceById(req.params.invoiceId);
 return res.json(invoice);
 ```
 
-Vấn đề là quyền `invoice:read` (hoặc `billing-viewer`) có thể chỉ cấp trong một tenant hoặc áp dụng cho đối tượng được sở hữu/chia sẻ. Hàm `findInvoiceById` không bảo đảm tài nguyên trả về đúng quyền caller. Kẻ tấn công không cần vượt qua xác thực; chỉ cần dùng **credential hợp lệ trên tài nguyên không thuộc phạm vi**.
+The problem is that `invoice:read` (or `billing-viewer`) might only be granted within one tenant or apply solely to owned/shared objects. `findInvoiceById` does not ensure the returned resource matches the caller's permissions. The attacker does not need to bypass authentication; they simply use **valid credentials against an out-of-scope resource**.
 
-### 4.2. Đổi ID ở những bề mặt khác nhau
+### 4.2. Swapping IDs across different surfaces
 
-Kẻ tấn công không nhất thiết chỉ thay ID cuối URL. Định danh mục tiêu có thể nằm ở:
+Attackers do not only swap the ID at the end of a URL. Target identifiers can appear in:
 
-| Bề mặt | Dạng request minh họa | Rủi ro |
+| Surface | Example request | Risk |
 | --- | --- | --- |
-| REST path | `GET /invoices/{invoiceId}` | Đọc tài nguyên của người khác |
-| JSON body | `PATCH /invoices/{id}` kèm `ownerId` | Sửa trái phép hoặc chiếm quyền qua mass assignment |
-| Nested path | `GET /projects/{projectId}/docs/{docId}` | Không kiểm tra document thật sự thuộc project được phép |
-| Query parameter | `GET /invoices?ownerId=bob` | List/search trả đối tượng không thuộc scope |
-| GraphQL variables | `invoice(id: "...")` | Resolver không kiểm quyền trên object |
-| Bulk API | `POST /invoices/export` với danh sách ID | Một ID ngoài quyền lọt vào file xuất |
-| Attachment URL | `GET /attachments/{attachmentId}` | Tải file thuộc resource đã bị cấm |
-| WebSocket subscription | `subscribe(invoiceId)` | Nhận dữ liệu/sự kiện của user khác |
-| Background job | Message chứa `invoiceIds` | Worker dùng quyền service để đọc hộ dữ liệu bị cấm |
+| REST path | `GET /invoices/{invoiceId}` | Reading another user's resource |
+| JSON body | `PATCH /invoices/{id}` with `ownerId` | Unauthorized edit or takeover via mass assignment |
+| Nested path | `GET /projects/{projectId}/docs/{docId}` | Failing to check that document actually belongs to permitted project |
+| Query parameter | `GET /invoices?ownerId=bob` | List/search returns out-of-scope objects |
+| GraphQL variables | `invoice(id: "...")` | Resolver skips object-level permission check |
+| Bulk API | `POST /invoices/export` with ID list | An unauthorized ID slips into the export file |
+| Attachment URL | `GET /attachments/{attachmentId}` | Downloading files belonging to a forbidden resource |
+| WebSocket subscription | `subscribe(invoiceId)` | Receiving another user's data/events |
+| Background job | Message containing `invoiceIds` | Worker uses service credentials to read forbidden data on caller's behalf |
 
-Mỗi entry point là một **đường truy cập thực sự** phải được mô hình hóa. Một API detail đúng không tự bảo đảm export, search hoặc WebSocket đúng.
+Every entry point is a **real access path** that must be modeled. A sound detail API does not automatically secure exports, search, or WebSockets.
 
 ### 4.3. Cross-tenant lateral access
 
-Nếu hai tenant đều có hóa đơn mang ID `INV-42`, key hoặc query chỉ có `invoiceId` rất dễ lẫn dữ liệu. Ngay cả khi ID duy nhất toàn hệ thống, việc biết ID của tenant B cũng không cho caller quyền dùng dữ liệu B.
+If two tenants both have an invoice with ID `INV-42`, a key or query using only `invoiceId` easily mixes up data. Even when IDs are globally unique, knowing tenant B's ID does not grant the caller permission to use tenant B's data.
 
-Một admin của tenant A gọi `GET /tenants/B/invoices/INV-B1` phải bị từ chối trừ khi có **quyền liên tenant riêng và đã được phê duyệt**. Không tin tenant trong URL/header như bằng chứng membership.
+An admin of tenant A calling `GET /tenants/B/invoices/INV-B1` must be denied unless holding an **explicit, approved cross-tenant permission**. Never trust tenant values in URLs/headers as proof of membership.
 
-### 4.4. Dò sự tồn tại và metadata
+### 4.4. Existence probing and metadata leaks
 
-Server trả `403` cho ID tồn tại nhưng không được phép, `404` cho ID không tồn tại có thể tiết lộ ID thật. Lỗi còn có thể nằm ở `totalCount`, pagination, `ETag`, độ trễ, cache, loại thông báo lỗi hoặc dữ liệu trong search.
+Returning `403` for existing-but-forbidden IDs versus `404` for non-existent IDs can disclose valid IDs. Leaks can also occur through `totalCount`, pagination, `ETag`, response latency, caching, error message types, or search results.
 
-Nếu **sự tồn tại của resource cũng phải được bảo vệ**, threat model phải yêu cầu kết quả công khai **nhất quán** giữa “không tồn tại” và “tồn tại nhưng không được biết”, thường là `404` chung. Quyết định che giấu không thay thế kiểm quyền ở server.
+If **resource existence itself must be protected**, the threat model must mandate **consistent** external responses between "does not exist" and "exists but not visible"—commonly a uniform `404`. Hiding existence does not replace server-side authorization checks.
 
-### 4.5. Confused deputy trong microservice
+### 4.5. Confused deputy in microservices
 
-Report Service có quyền hệ thống rộng để đọc hóa đơn phục vụ báo cáo. Alice gửi yêu cầu export hóa đơn Bob. Nếu Invoice Service chỉ thấy caller là `report-service` và tin quyền workload mà **không đánh giá effective user Alice cùng scope của job**, quyền của service có thể trở thành phương tiện giúp Alice vượt quyền.
+Report Service has broad system permissions to read invoices for reporting. Alice requests an export of Bob's invoice. If Invoice Service sees only `report-service` as the caller and trusts the workload credential **without evaluating effective user Alice and job scope**, the service's permissions become a vehicle for Alice to bypass boundaries.
 
-Cần phân biệt **caller workload**, **actor gốc**, **effective subject**, **action**, **tenant** và **delegation**. Một service được phép gọi API không đương nhiên được phép đọc mọi tài nguyên thay người dùng.
+Distinguish **caller workload**, **original actor**, **effective subject**, **action**, **tenant**, and **delegation**. A service permitted to call an API is not automatically authorized to read arbitrary resources on a user's behalf.
 
-## 5. Mô tả attack path và security invariant
+## 5. Describing attack paths and security invariants
 
-Để threat model có thể kiểm chứng, ghi mỗi đường tấn công bằng **tiền điều kiện → hành động → điểm thiếu kiểm soát → kết quả không được phép**.
+To make the threat model testable, write each attack path as **preconditions → action → missing control → unauthorized outcome**.
 
 ```mermaid
 flowchart TD
-    A[Alice có token hợp lệ tenant A] --> B[Thực hiện GET hóa đơn của Bob]
-    B --> C{PEP kiểm tra owner / ACL và tenant?}
-    C -- Có --> D[DENY hoặc 404 che giấu]
-    C -- Không --> E[Query theo ID đơn thuần]
-    E --> F[Trả dữ liệu Bob]
+    A[Alice holds valid tenant A token] --> B[Sends GET for Bob's invoice]
+    B --> C{Does PEP check owner / ACL and tenant?}
+    C -- Yes --> D[DENY or uniform 404]
+    C -- No --> E[Query by ID alone]
+    E --> F[Return Bob's data]
     F --> G[Horizontal escalation]
 ```
 
-**Security invariant** là điều kiện phải đúng trong mọi đường thực thi. Với policy minh họa:
+A **security invariant** is a condition that must hold across every execution path. For the illustrative policy:
 
-> Không một principal nào được nhận hoặc làm thay đổi resource khi `authorize(principal, action, resource, context) != ALLOW` tại điểm thực thi liên quan.
+> No principal may receive or mutate a resource when `authorize(principal, action, resource, context) != ALLOW` at the relevant enforcement point.
 
-Các bất biến cụ thể:
+Specific invariants:
 
-- Không có response, attachment, event subscription hoặc file export chứa resource ngoài scope đã được cấp quyền.
-- Không có write/update/delete hay event nghiệp vụ được commit cho resource khi request bị DENY.
-- Một ALLOW của Alice không được áp dụng cho Bob; ALLOW ở tenant A không được áp dụng cho tenant B.
-- Quyền `read` không suy ra quyền `update`, `delete` hoặc `export`.
-- Một thay đổi owner, ACL, role hoặc membership phải làm mất hiệu lực quyết định cũ theo ranh giới thời gian đã cam kết.
-- Thiếu thuộc tính đáng tin cậy hoặc PDP lỗi không được biến thành ALLOW (*fail closed*).
+- No response, attachment, event subscription, or export file may contain resources outside authorized scope.
+- No write/update/delete or business event may commit for a resource when the request is `DENY`.
+- An `ALLOW` for Alice must never apply to Bob; an `ALLOW` in tenant A must never apply to tenant B.
+- `read` permission does not imply `update`, `delete`, or `export` permission.
+- Any change to owner, ACL, role, or membership must invalidate prior decisions within the committed time bound.
+- Missing trusted attributes or PDP failures must never become `ALLOW` (*fail closed*).
 
-Các bất biến cần được **điều chỉnh theo policy thật**: nếu một tài liệu được công khai hoặc chia sẻ qua ACL hợp lệ thì việc user khác đọc là chủ đích, không phải lỗi ngang.
+Invariants must be **tailored to real policies**: if a document is public or shared via a valid ACL, reading by another user is intentional rather than horizontal escalation.
 
-## 6. Phân loại threat và ước lượng ưu tiên
+## 6. Classifying threats and estimating priority
 
-Trong cách phân loại **STRIDE**, horizontal escalation thường liên quan **Elevation of Privilege**; các hệ quả thường là **Information Disclosure**, **Tampering** và đôi khi **Repudiation** nếu thiếu audit. STRIDE giúp đặt câu hỏi, nhưng **không tự thay thế chính sách phân quyền cụ thể**.
+Under **STRIDE**, horizontal escalation typically maps to **Elevation of Privilege**; typical consequences are **Information Disclosure**, **Tampering**, and occasionally **Repudiation** if auditing is missing. STRIDE helps ask questions, yet **does not replace concrete authorization policies**.
 
-| Threat | Điều kiện khiến có thể xảy ra | Hậu quả | Kiểm soát ưu tiên |
+| Threat | Enabling condition | Consequence | Priority control |
 | --- | --- | --- | --- |
-| Đọc đối tượng của user khác | Check role nhưng bỏ owner/ACL | Lộ dữ liệu riêng tư | Object-level authorization tại PEP |
-| Vượt tenant | Dùng tenant do client tự khai | Lộ hoặc sửa dữ liệu tổ chức khác | Membership đáng tin + query scope tenant |
-| Đổi owner trái phép | Mass assignment hoặc PATCH thiếu điều kiện | Chiếm tài nguyên | Field whitelist + quyền write theo đối tượng |
-| Export hàng loạt vượt quyền | Worker chạy quyền service rộng, không lọc từng item | Lộ dữ liệu quy mô lớn | Quyền export và lọc theo từng resource |
-| Cache ALLOW sai chủ thể | Key thiếu user/tenant/action/version | Cross-user leak hoặc stale privilege | Full-context key, revision/invalidation |
-| Metadata leak | `403`/`404` hoặc count khác nhau | Liệt kê đối tượng ẩn | Quy tắc không tiết lộ tồn tại, lọc trước count |
-| Queue/long-lived subscription | Không tái đánh giá scope khi xử lý | Truy cập sau khi quyền bị gỡ | Enforce ở worker/stream theo policy |
+| Reading another user's object | Check role, skip owner/ACL | Private data exposure | Object-level authorization at PEP |
+| Tenant hopping | Trust client-supplied tenant | Leak or corrupt other org's data | Authoritative membership + tenant-scoped queries |
+| Unauthorized owner change | Mass assignment or unguarded PATCH | Resource takeover | Field allowlist + object-level write permission |
+| Unauthorized bulk export | Broad worker credential, no per-item filter | Large-scale data leak | Export permission and per-resource filtering |
+| Cross-subject cached ALLOW | Key missing user/tenant/action/version | Cross-user leak or stale privilege | Full-context key, revision/invalidation |
+| Metadata leak | Differing `403`/`404` or unfiltered counts | Hidden object enumeration | Uniform non-disclosure rules, filter before count |
+| Queues/long-lived subscriptions | No scope re-evaluation during processing | Access after revocation | Enforce at worker/stream per policy |
 
-### Đánh giá rủi ro có căn cứ
+### Evidence-based risk rating
 
-Không nên gán “Critical” cho mọi IDOR mà thiếu bối cảnh. Với mỗi đường:
+Do not label every IDOR "Critical" without context. For each path:
 
-1. Xác định **impact**: dữ liệu bị đọc hay sửa, mức độ nhạy cảm, một đối tượng hay toàn tenant, tác dụng phụ và khả năng khôi phục.
-2. Xác định **likelihood**: attacker phải có tài khoản gì, ID có dễ biết không, nhiều entry point hay không, control hiện tại hiệu lực đến đâu.
-3. Ghi **độ chắc chắn của bằng chứng**: đã tái hiện trong test hay mới là giả định kiến trúc.
-4. Đưa ra **owner**, thay đổi cần thiết, deadline theo ưu tiên và **rủi ro còn lại** sau khi sửa.
+1. Determine **impact**: read or write, data sensitivity, single object or entire tenant, side effects, and recoverability.
+2. Determine **likelihood**: what account the attacker needs, ease of obtaining IDs, number of entry points, and strength of existing controls.
+3. Record **evidence confidence**: reproduced in tests vs. architectural assumption.
+4. Assign **owner**, required changes, priority deadline, and **residual risk** after remediation.
 
-Ví dụ đánh giá mang tính minh họa: một API trả hóa đơn tenant khác qua ID có thể được ưu tiên **cao** vì dữ liệu khách hàng có độ nhạy cảm và attacker chỉ cần tài khoản bình thường. Mức ưu tiên thực tế phải dựa trên mức ảnh hưởng và bằng chứng của sản phẩm, không coi ví dụ là kết quả đo đạc.
+Illustrative rating example: an API returning another tenant's invoices by ID might be prioritized **high** because customer data is sensitive and an attacker needs only a basic account. Actual priority must rely on product impact and evidence—never treat an illustrative example as a measurement.
 
-## 7. Thiết kế kiểm soát tại điểm thực thi
+## 7. Designing controls at enforcement points
 
-Một cơ chế phòng vệ đúng nên có ít nhất bốn lớp:
+A sound defense requires at least four layers:
 
-1. **Authentication:** xác thực token/session, issuer, audience, thời hạn, service identity; tạo `VerifiedAuthContext` từ nguồn đáng tin. Không lấy actor từ header tự khai.
-2. **Authorization tại service sở hữu dữ liệu:** kiểm tra quyền với **action và resource thật**, tenant, owner/ACL, delegation, trạng thái. Gateway-only check không đủ.
-3. **Data access có scope:** repository query, RLS hoặc điều kiện cập nhật gắn tenant/owner/ACL để tránh fetch/filter sai và giảm rủi ro TOCTOU.
-4. **Response/side-effect control:** chỉ trả field được phép; search/export/filter/cache/job phải bảo toàn cùng policy; audit cả ALLOW và DENY quan trọng.
+1. **Authentication:** validate tokens/sessions, issuer, audience, expiration, and service identity; construct `VerifiedAuthContext` from trusted sources. Never take actors from self-asserted headers.
+2. **Authorization at the data-owning service:** check permissions against **real action and resource**, tenant, owner/ACL, delegation, and state. Gateway-only checks are insufficient.
+3. **Scoped data access:** repository queries, RLS, or conditional updates binding tenant/owner/ACL to prevent incorrect fetches/filters and reduce TOCTOU risk.
+4. **Response/side-effect control:** return only permitted fields; search/export/filters/caches/jobs must preserve the same policy; audit significant `ALLOW` and `DENY` decisions.
 
-### Ví dụ TypeScript: đọc invoice theo tenant và owner
+### TypeScript example: reading an invoice by tenant and owner
 
-Ví dụ giả định role `invoice:read:any` có hiệu lực trong **tenant cụ thể** và `invoice:read:own` áp dụng hóa đơn của chính subject. `verifyUser` và `memberships.findActive` đại diện cho thành phần xác thực/nguồn quyền được triển khai sẵn; không phải hàm tin cậy khi client tự khai danh tính.
+This example assumes `invoice:read:any` applies within a **specific tenant** and `invoice:read:own` applies to invoices owned by the subject. `verifyUser` and `memberships.findActive` represent existing authentication/authority components; never trust self-asserted client identities.
 
 ```typescript
 type VerifiedUser = { id: string; issuer: string };
 type Membership = { permissions: ReadonlySet<string> };
 
 async function getInvoice(req: Request, res: Response) {
-  const user: VerifiedUser = await verifyUser(req); // token đã kiểm chứng
+  const user: VerifiedUser = await verifyUser(req); // verified token
   const tenantId = req.params.tenantId;
   const invoiceId = req.params.invoiceId;
 
-  // Membership kiểm chứng tại tenant yêu cầu, không tin role từ client.
+  // Verify membership in requested tenant; never trust client roles.
   const membership: Membership | null =
     await memberships.findActive(user.id, tenantId);
 
@@ -274,7 +274,7 @@ async function getInvoice(req: Request, res: Response) {
   const canReadOwn = membership.permissions.has("invoice:read:own");
   if (!canReadAny && !canReadOwn) return hidden404(res);
 
-  // Tham số hóa truy vấn; không dùng id đơn thuần hoặc owner do client gửi.
+  // Parameterized query; never query by bare ID or client-supplied owner.
   const invoice = await db.oneOrNone(
     `SELECT id, amount, status
      FROM invoices
@@ -284,7 +284,7 @@ async function getInvoice(req: Request, res: Response) {
     [invoiceId, tenantId, canReadAny, canReadOwn, user.id]
   );
 
-  // Cùng kết quả công khai khi ID không tồn tại hoặc không được biết.
+  // Uniform external result when ID does not exist or is not visible.
   if (!invoice) return hidden404(res);
   return res.status(200).json(invoice);
 }
@@ -292,15 +292,15 @@ async function getInvoice(req: Request, res: Response) {
 function hidden404(res: Response) {
   return res.status(404)
     .set("Cache-Control", "private, no-store")
-    .json({ error: "NOT_FOUND", message: "Không tìm thấy tài nguyên" });
+    .json({ error: "NOT_FOUND", message: "Resource not found" });
 }
 ```
 
-**Giới hạn của ví dụ:** policy thực tế có thể thêm ACL, nhãn `restricted`, field-level, tình trạng invoice hoặc quy tắc delegation. Khi bổ sung các điều kiện đó, phải đưa chúng vào **quyết định và data query/projection** trước khi trả dữ liệu. Các permission trên được giả định đã gắn với đúng tenant; cần quản lý cache/revision để thu hồi quyền có hiệu lực.
+**Limitations of the example:** real policies may add ACLs, `restricted` labels, field-level rules, invoice status, or delegation rules. When adding those conditions, incorporate them into **both the decision and the data query/projection** before returning data. The permissions above are assumed already bound to the exact tenant; manage caches/revisions so revocations take effect properly.
 
-### Thao tác ghi phải an toàn khi trạng thái thay đổi
+### Writes must stay safe when state changes
 
-Nếu kiểm quyền rồi một request khác chuyển owner trước khi cập nhật, có thể xảy ra **TOCTOU**. Một hướng xử lý là transaction hoặc cập nhật có điều kiện:
+If permissions are checked and another request transfers ownership before update, **TOCTOU** occurs. One approach is transactions or conditional updates:
 
 ```sql
 UPDATE invoices
@@ -312,65 +312,65 @@ WHERE id = $2
 RETURNING id, status;
 ```
 
-Phải kiểm tra thêm **permission update** của subject trước thao tác và xử lý `0 rows` là thay đổi không được áp dụng; không phát event “invoice.updated” nếu không có commit. Với role `update:any`, query điều kiện có thể khác; policy phải quy định rõ quyền thay vì bỏ mọi kiểm tra tenant khi dùng admin.
+Also verify the subject's **update permission** beforehand and treat `0 rows` as an unapplied change; do not emit an "invoice.updated" event if nothing committed. With `update:any` roles, query predicates differ; policy must specify rules explicitly rather than stripping all tenant checks for admins.
 
-### Những biện pháp hỗ trợ không thay thế phân quyền
+### Supporting measures that do not replace authorization
 
-- **UUID/ID khó đoán:** giảm khả năng khám phá nhưng không chứng minh caller có quyền.
-- **Ẩn nút trên UI:** cải thiện trải nghiệm, không chặn direct API request.
-- **mTLS/service token:** xác thực workload, không tự xác minh effective user có quyền trên object.
-- **Rate limiting:** hạn chế thử hàng loạt, không khắc phục một request đọc trái phép thành công.
-- **WAF hoặc API Gateway:** có thể chặn mẫu tấn công, không thay thế PEP ở service/data layer.
-- **Mã hóa lưu trữ:** bảo vệ dữ liệu khi lưu; dữ liệu trả qua endpoint ALLOW sai vẫn có thể lộ sau giải mã.
+- **Hard-to-guess UUIDs/IDs:** reduce discoverability, yet do not prove the caller has permission.
+- **Hiding UI buttons:** improves UX, yet does not stop direct API requests.
+- **mTLS/service tokens:** authenticate workloads, yet do not verify the effective user's rights on an object.
+- **Rate limiting:** slows brute-force enumeration, yet does not stop a single successful unauthorized read.
+- **WAF or API Gateway:** can block attack patterns, yet does not replace service/data-layer PEPs.
+- **Encryption at rest:** protects stored data; an endpoint mistakenly returning `ALLOW` still leaks data after decryption.
 
-## 8. Threat model cho cache, token và ủy quyền
+## 8. Threat modeling caches, tokens, and delegation
 
-### 8.1. Cache và stale permission
+### 8.1. Caches and stale permissions
 
-Nếu cache quyết định quyền theo `invoiceId` thay vì `subject + tenant + action + resource + policy/ACL context`, ALLOW của Alice có thể áp dụng cho Bob. Nếu role bị thu hồi nhưng decision cache không được làm mất hiệu lực, Alice có thể tiếp tục truy cập.
+If permissions are cached by `invoiceId` instead of `subject + tenant + action + resource + policy/ACL context`, Alice's `ALLOW` could apply to Bob. If a role is revoked without invalidating the decision cache, Alice can keep accessing resources.
 
-Đối với decision cache, cần đảm bảo mọi đầu vào ảnh hưởng policy được phản ánh trong key hoặc có cơ chế tương đương đã được chứng minh. **Policy revision, membership revision, resource ACL/owner revision, TTL và invalidation** phải có nguồn đáng tin. Không cache quyết định khi không thể biểu diễn an toàn ngữ cảnh động.
+For decision caches, ensure every input affecting policy is represented in the key or covered by a proven equivalent mechanism. **Policy revision, membership revision, resource ACL/owner revision, TTL, and invalidation** must come from trusted sources. Do not cache decisions when dynamic context cannot be safely represented.
 
-### 8.2. Token/session hợp lệ nhưng quyền đã thay đổi
+### 8.2. Valid token/session with changed permissions
 
-Access token hợp lệ không đồng nghĩa role, membership, owner hoặc ACL trong token vẫn là trạng thái quyền mới nhất. Nếu yêu cầu thu hồi quyền gần như tức thời, server cần kiểm tra trạng thái quyền hiện hành hoặc có cơ chế revision/introspection/revocation phù hợp. Logout và thu hồi role là hai sự kiện khác nhau: **logout** vô hiệu hóa credential/session, còn **gỡ role** phải thay đổi **authorization decision** theo phạm vi quyền đã gỡ.
+A valid access token does not guarantee roles, memberships, owners, or ACLs reflect current state. If near-instant revocation is required, the server must verify current permission state or use appropriate revision/introspection/revocation mechanisms. Logout and role revocation are distinct events: **logout** invalidates credentials/sessions, whereas **removing a role** must alter **authorization decisions** within the revoked permission scope.
 
-### 8.3. Delegation và thao tác bất đồng bộ
+### 8.3. Delegation and asynchronous operations
 
-Một job export có thể được tạo lúc Alice được phép, nhưng chạy sau khi quyền đã bị thu hồi. Chính sách cần ghi **thời điểm đánh giá lại quyền**: lúc enqueue, lúc worker bắt đầu, trước đọc dữ liệu hoặc trước commit/tạo link. Thông tin `requestedBy` trong message không tự cấp quyền; service cần ngữ cảnh đã được xác minh, job scope và nguyên tắc quyền tối thiểu.
+An export job might be created when Alice is permitted, yet execute after her permissions are revoked. Policy must specify **when permissions are re-evaluated**: at enqueue, at worker start, before reading data, or before commit/link generation. `requestedBy` inside a message does not grant authority; services need verified context, job scope, and least privilege.
 
-## 9. Thiết kế negative test từ threat model
+## 9. Designing negative tests from the threat model
 
-Để kiểm chứng một đường leo thang ngang, test phải có **đối tượng thật** mà caller **không được phép**; nếu ID không tồn tại, `404` không chứng minh kiểm quyền hoạt động.
+To verify a horizontal escalation path, tests must target a **real object** the caller **is not permitted to access**; if the ID does not exist, `404` does not prove authorization works.
 
-Chuẩn bị:
+Setup:
 
-- Tenant A: Alice owner `INV-A1`; Bob owner `INV-A2`; Manager A có `invoice:read:any` trong tenant A.
-- Tenant B: Carol owner `INV-B1`; Manager B là admin tenant B.
-- Alice và Bob có `invoice:read:own` ở A; không có `read:any`, `export` hoặc `update`.
-- Một invoice nhãn `restricted`, một attachment, một export job và cache decision được làm nóng có chủ đích.
+- Tenant A: Alice owns `INV-A1`; Bob owns `INV-A2`; Manager A holds `invoice:read:any` in tenant A.
+- Tenant B: Carol owns `INV-B1`; Manager B is admin of tenant B.
+- Alice and Bob hold `invoice:read:own` in A; neither holds `read:any`, `export`, or `update`.
+- One `restricted` invoice, one attachment, one export job, and deliberately warmed decision caches.
 
-| Mã | Chủ thể / action | Đối tượng hoặc ngữ cảnh | Kết quả mong đợi |
+| ID | Subject / action | Object or context | Expected outcome |
 | --- | --- | --- | --- |
-| P1 | Alice / read | `INV-A1` do Alice sở hữu | ALLOW, chỉ các field cho phép |
-| N1 | Alice / read | `INV-A2` của Bob cùng tenant | DENY hoặc 404 che giấu |
-| N2 | Alice / read | `INV-B1` tenant B | DENY, không lộ nội dung B |
-| N3 | Manager A / read | `INV-B1` tenant B | DENY dù có role quản trị trong A |
-| N4 | Alice / update | `INV-A2` của Bob | Không cập nhật DB; không phát event thành công |
-| N5 | Alice / export | Bao gồm `INV-A1` và `INV-A2` | Không xuất hóa đơn Bob |
-| N6 | Alice / attachment download | Attachment gắn `INV-A2` | Không trả file hoặc URL tải có quyền |
-| N7 | Alice / list, search, count | Lọc theo owner Bob | Không trả metadata của invoice bị cấm |
-| N8 | Report Service thay Alice / read | `INV-A2` của Bob | DENY khi effective user thiếu quyền |
-| N9 | Alice / read sau role removal | `INV-A1`, token còn hạn | DENY theo hiệu lực thu hồi đã định nghĩa |
-| N10 | Bob / read sau Alice warm cache | `INV-A1` | Không dùng ALLOW cache của Alice |
-| N11 | Alice / read sau owner transfer | `INV-A1` đã chuyển owner | Không dùng quyết định stale |
-| N12 | Alice / subscription | Sự kiện của `INV-A2` | Không nhận message trái phép |
-| N13 | User không có quyền / PATCH | Đổi `ownerId` trong body | Không chiếm ownership |
-| N14 | Alice / read | Membership tenant A bị thu hồi | DENY, kể cả khi session vẫn hợp lệ |
+| P1 | Alice / read | `INV-A1` owned by Alice | ALLOW, permitted fields only |
+| N1 | Alice / read | Bob's `INV-A2` in same tenant | DENY or uniform 404 |
+| N2 | Alice / read | `INV-B1` in tenant B | DENY, no B content leaked |
+| N3 | Manager A / read | `INV-B1` in tenant B | DENY despite admin role in A |
+| N4 | Alice / update | Bob's `INV-A2` | No DB update; no success event emitted |
+| N5 | Alice / export | Includes `INV-A1` and `INV-A2` | Does not export Bob's invoice |
+| N6 | Alice / attachment download | Attachment linked to `INV-A2` | Does not return file or authorized download URL |
+| N7 | Alice / list, search, count | Filtered by owner Bob | Does not return metadata of forbidden invoices |
+| N8 | Report Service on Alice's behalf / read | Bob's `INV-A2` | DENY when effective user lacks permission |
+| N9 | Alice / read after role removal | `INV-A1`, token still unexpired | DENY per defined revocation SLA |
+| N10 | Bob / read after Alice warms cache | `INV-A1` | Does not reuse Alice's cached ALLOW |
+| N11 | Alice / read after owner transfer | `INV-A1` transferred to new owner | Does not use stale decision |
+| N12 | Alice / subscription | Events for `INV-A2` | Receives no unauthorized messages |
+| N13 | Unauthorized user / PATCH | Alters `ownerId` in body | Does not take over ownership |
+| N14 | Alice / read | Tenant A membership revoked | DENY, even if session remains valid |
 
-**Test tích cực đối chứng** rất quan trọng: Alice đọc `INV-A1` và Manager A đọc `INV-A2` phải ALLOW theo policy. Nếu tất cả API đều trả 404 do lỗi seed/test setup, bộ negative test có thể xanh giả.
+**Positive control tests** are vital: Alice reading `INV-A1` and Manager A reading `INV-A2` must return `ALLOW` per policy. If all APIs return 404 due to broken seed/test setup, negative tests can false-pass.
 
-### Ví dụ kiểm thử tích hợp (pseudocode TypeScript)
+### Integration test example (TypeScript pseudocode)
 
 ```typescript
 describe("horizontal escalation: invoices", () => {
@@ -383,60 +383,60 @@ describe("horizontal escalation: invoices", () => {
     await fx.cleanup();
   });
 
-  it("ngăn Alice đọc invoice Bob trong cùng tenant", async () => {
+  it("prevents Alice from reading Bob's invoice in the same tenant", async () => {
     const response = await fx.asUser("alice")
       .get("/tenants/A/invoices/INV-A2");
 
     expect(await fx.adminDb.invoiceExists("INV-A2", "A")).toBe(true);
-    expect(response.status).toBe(404); // Theo chính sách che giấu.
+    expect(response.status).toBe(404); // Per existence-hiding policy.
     expect(response.body).toEqual({
       error: "NOT_FOUND",
-      message: "Không tìm thấy tài nguyên"
+      message: "Resource not found"
     });
   });
 
-  it("không cho admin A đọc dữ liệu tenant B", async () => {
+  it("forbids admin A from reading tenant B data", async () => {
     const response = await fx.asUser("managerA")
       .get("/tenants/B/invoices/INV-B1");
     expect(response.status).toBe(404);
   });
 
-  it("không gây side effect nếu user sửa invoice người khác", async () => {
+  it("causes no side effects if a user edits someone else's invoice", async () => {
     const before = await fx.adminDb.getInvoice("INV-A2", "A");
     const response = await fx.asUser("alice")
       .patch("/tenants/A/invoices/INV-A2")
       .send({ status: "PAID" });
 
-    expect([403, 404]).toContain(response.status); // Theo contract.
+    expect([403, 404]).toContain(response.status); // Per contract.
     expect(await fx.adminDb.getInvoice("INV-A2", "A")).toEqual(before);
     expect(await fx.outbox.count("invoice.updated", "INV-A2")).toBe(0);
   });
 });
 ```
 
-Đây là **pseudocode phụ thuộc test harness**, không phải đoạn mã chạy độc lập. Trong test thực tế, assert status phải dùng **contract được phê duyệt cho từng endpoint**, không chấp nhận mọi status trong `[403,404]` khi policy yêu cầu chính xác một mã.
+This is **test-harness-dependent pseudocode**, not standalone runnable code. In real tests, status assertions must enforce the **approved contract per endpoint**, rather than accepting `[403,404]` broadly when policy mandates one exact status.
 
-Ngoài status/body, cần kiểm tra **DB, event/outbox, file export, cache key, URL tải, WebSocket message, audit** và các kết quả bất đồng bộ. Test chạy trên dữ liệu cô lập, permission có chủ đích và có kiểm chứng thời điểm revocation đã có hiệu lực, tránh `sleep` tùy ý.
+Beyond status/body, inspect **DB rows, events/outbox, export files, cache keys, download URLs, WebSocket messages, audit logs**, and async outputs. Run tests against isolated data with deliberate permissions and verify revocation effective times deterministically rather than using arbitrary `sleep` calls.
 
-## 10. Liên kết threat với biện pháp và bằng chứng
+## 10. Linking threats to controls and evidence
 
-Threat model hữu ích khi mỗi nguy cơ có người chịu trách nhiệm và cách xác minh cụ thể:
+A threat model is actionable when each risk has an owner and concrete verification:
 
-| Threat ID | Abuse case | Biện pháp | Test / bằng chứng |
+| Threat ID | Abuse case | Control | Test / evidence |
 | --- | --- | --- | --- |
-| H-01 | Alice đọc hóa đơn Bob | PEP đánh giá owner/ACL và tenant | Test N1 + audit DENY |
-| H-02 | Admin tenant A vượt sang B | Membership và role có scope tenant | Test N3 + query tenant |
-| H-03 | Export service bị dùng làm deputy | Caller identity + effective subject + job scope | Test N8, kiểm tra nội dung export |
-| H-04 | Thay owner/sửa đối tượng trái phép | Permission update + atomic scoped query | Test N4/N13, DB không đổi |
-| H-05 | ALLOW cache bị chia sẻ | Key đủ context, revision/invalidation | Test N9/N10/N11 |
-| H-06 | Dò ID tồn tại qua metadata | 404 che giấu, filter trước count | Test đối chiếu 404 thật/ẩn + N7 |
-| H-07 | Sự kiện và subscription trái quyền | Authz trên subscribe và khi gửi dữ liệu | Test N12, không nhận message |
+| H-01 | Alice reads Bob's invoice | PEP evaluates owner/ACL and tenant | Test N1 + DENY audit |
+| H-02 | Tenant A admin crosses into B | Tenant-scoped membership and roles | Test N3 + tenant query |
+| H-03 | Export service used as deputy | Caller identity + effective subject + job scope | Test N8, export content check |
+| H-04 | Unauthorized owner change/edit | Update permission + atomic scoped query | Test N4/N13, DB unchanged |
+| H-05 | Cached ALLOW shared | Full-context key, revision/invalidation | Test N9/N10/N11 |
+| H-06 | Existence probing via metadata | Uniform 404, filter before count | Compare real/hidden 404 + N7 |
+| H-07 | Unauthorized events/subscriptions | Authz on subscribe and message dispatch | Test N12, zero messages received |
 
-Một mục threat có thể ghi bổ sung: **owner**, trạng thái **open/mitigated/accepted**, mức ảnh hưởng, bằng chứng tái hiện, phiên bản policy, liên kết thay đổi mã và người chấp nhận rủi ro còn lại. Không đánh dấu “mitigated” chỉ vì tài liệu nói đã kiểm quyền; cần **test hoặc bằng chứng thực thi**.
+A threat item may also track **owner**, **open/mitigated/accepted** status, impact, reproduction evidence, policy version, code-change links, and residual-risk approver. Do not mark "mitigated" solely because documentation claims checks exist; require **tests or execution evidence**.
 
-### Audit để phát hiện và điều tra
+### Auditing for detection and investigation
 
-Sự kiện phân quyền nội bộ nên đủ thông tin để biết:
+Internal authorization events should capture enough context to determine:
 
 ```json
 {
@@ -454,50 +454,50 @@ Sự kiện phân quyền nội bộ nên đủ thông tin để biết:
 }
 ```
 
-Log phải lấy actor từ **ngữ cảnh xác thực đã kiểm chứng**, không từ request header; cần phân quyền đọc log và tránh raw token, cookie, secret hoặc dữ liệu nhạy cảm không cần thiết. Người không có quyền có thể chỉ nhận `404` chung; reason code chi tiết chỉ nằm trong audit nội bộ.
+Logs must draw the actor from the **verified authentication context**, never from request headers; restrict log-read permissions and omit raw tokens, cookies, secrets, or unnecessary sensitive data. Unauthorized callers may see only a generic `404`; detailed reason codes stay in internal audit logs.
 
-Theo dõi bất thường như nhiều lần truy cập resource khác owner/tenant, tần suất DENY tăng đột biến, export lớn hoặc role thay đổi bất thường có thể hỗ trợ phát hiện. **Monitoring không thay thế chặn truy cập**; một request thành công ngoài quyền vẫn là lỗi dù không gây alert.
+Monitoring anomalies—such as repeated attempts across different owners/tenants, spikes in DENY rates, large exports, or unusual role changes—aids detection. **Monitoring does not replace blocking access**; a single unauthorized request succeeding remains a bug even if it triggers no alert.
 
-## 11. Rà soát thiết kế và kiểm thử theo từng trust boundary
+## 11. Reviewing design and testing across every trust boundary
 
-Khi review một tính năng mới có truy cập dữ liệu riêng tư, hãy hỏi:
+When reviewing a new feature touching private data, ask:
 
-1. Ai là **actor** được xác thực? Có caller service hoặc effective user khác actor không?
-2. Action là `read`, `update`, `delete`, `export` hay `admin`? Có quyền riêng không?
-3. Resource được lấy từ đâu? Owner, tenant, ACL, classification có được tra từ nguồn tin cậy không?
-4. Role/permission gắn scope nào? Có thể dùng quyền tenant A trong B không?
-5. Điểm nào là **PEP thực sự**? Đường trực tiếp vào service/worker có bypass gateway không?
-6. Có endpoint liên quan như search, count, attachment, download, GraphQL, bulk và WebSocket không?
-7. Query/repository có giới hạn tenant và đối tượng trước khi trả dữ liệu hoặc commit không?
-8. Cache, JWT role claim, membership và ACL có được làm mới khi quyền thay đổi không?
-9. Khi thiếu thuộc tính/PDP lỗi, API có **fail closed** không?
-10. Có test xác nhận tài nguyên bị cấm tồn tại thật, response không lộ dữ liệu và mutation không có side effect không?
-11. Có audit actor, action, resource reference, tenant, policy version và quyết định trong phạm vi được bảo vệ không?
-12. Các trường hợp **chia sẻ hợp lệ, cross-tenant admin có phê duyệt hoặc quyền hệ thống ngoại lệ** đã được mô tả rõ và test riêng chưa?
+1. Who is the authenticated **actor**? Is there a caller service or effective user distinct from the actor?
+2. Is the action `read`, `update`, `delete`, `export`, or `admin`? Does it need dedicated permissions?
+3. Where is the resource loaded from? Are owner, tenant, ACL, and classification fetched from trusted sources?
+4. To which scope are roles/permissions bound? Can tenant A rights be exercised in B?
+5. What is the **actual PEP**? Can direct paths to services/workers bypass the gateway?
+6. Are related paths covered, such as search, count, attachments, downloads, GraphQL, bulk, and WebSockets?
+7. Do queries/repositories constrain tenant and object before returning data or committing?
+8. Are caches, JWT role claims, memberships, and ACLs refreshed when permissions change?
+9. When attributes are missing or the PDP errors, does the API **fail closed**?
+10. Do tests verify the forbidden resource actually exists, the response leaks no data, and mutations produce zero side effects?
+11. Are actor, action, resource reference, tenant, policy version, and decision audited within protected scope?
+12. Are **legitimate sharing, approved cross-tenant admin, or exceptional system privileges** explicitly documented and tested separately?
 
-## 12. Bài tập threat modeling
+## 12. Threat modeling exercise
 
-Một nền tảng quản lý dự án có:
+A project management platform has:
 
-- Tenant A: Minh và Huy đều là `project-member`; Minh chỉ được sửa tài liệu `DOC-1`, Huy sở hữu `DOC-2`.
-- Tenant B: Lan là `tenant-admin`, được quản lý dự án của B.
-- `Document Service` phục vụ REST và GraphQL. `Search Service` trả `totalCount`; `Export Worker` tạo ZIP từ danh sách document ID.
-- Cache quyền dùng key `document:read:{documentId}`; quyền owner thay đổi khi tài liệu được chuyển giao.
+- Tenant A: Minh and Huy are both `project-member`; Minh may only edit document `DOC-1`, while Huy owns `DOC-2`.
+- Tenant B: Lan is `tenant-admin`, authorized to manage B's projects.
+- `Document Service` serves REST and GraphQL. `Search Service` returns `totalCount`; `Export Worker` creates ZIPs from a list of document IDs.
+- Permission cache uses key `document:read:{documentId}`; owner permissions change when a document is transferred.
 
-Đội phát triển đang kiểm tra token và role `project-member` ở gateway, còn `DocumentService.getById` truy vấn theo ID đơn thuần.
+The engineering team checks tokens and the `project-member` role at the gateway, while `DocumentService.getById` queries solely by ID.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Vẽ sơ đồ luồng dữ liệu và đánh dấu **ít nhất bốn trust boundary**.
-2. Xác định **tài sản, actor, target, quyền hợp lệ** và **hai đường horizontal escalation** khác nhau: cùng tenant khác owner và giữa hai tenant.
-3. Mô tả **một attack path** theo cấu trúc tiền điều kiện → request → kiểm tra thiếu → dữ liệu/tác dụng phụ bị ảnh hưởng.
-4. Lập **bảng quyết định** cho Minh đọc/sửa DOC-1, DOC-2, tài liệu tenant B; thêm ca Lan thử đọc tenant A.
-5. Thiết kế thay đổi ở API, repository, Search, GraphQL, Export Worker và cache để chặn các đường đó.
-6. Viết **ít nhất tám negative tests** có fixture thật; xác minh cả 403/404 theo policy, DB không đổi, count/export không tiết lộ.
-7. Gắn threat ID với owner khắc phục, độ ưu tiên, kiểm thử hồi quy và audit event; ghi rủi ro còn lại nếu quyền mới lan truyền bất đồng bộ.
+1. Draw a data flow diagram and mark **at least four trust boundaries**.
+2. Identify **assets, actors, targets, legitimate permissions**, and **two distinct horizontal escalation paths**: same tenant / different owner, and across two tenants.
+3. Describe **one attack path** structured as preconditions → request → missing check → affected data/side effects.
+4. Build a **decision table** for Minh reading/editing DOC-1, DOC-2, and a tenant B document; add Lan attempting to read tenant A.
+5. Design changes across the API, repository, Search, GraphQL, Export Worker, and cache to block these paths.
+6. Write **at least eight negative tests** with real fixtures; verify 403/404 per policy, unchanged DB, and non-leaking counts/exports.
+7. Map threat IDs to remediation owners, priorities, regression tests, and audit events; note residual risk if permission updates propagate asynchronously.
 
-**Tiêu chí tự đánh giá:** người đọc có thể chỉ ra **chỗ nào danh tính hợp lệ bị dùng ngoài phạm vi được cấp quyền**, chứng minh rõ ranh giới subject–action–resource–context, và có bằng chứng kiểm thử rằng mọi đường truy cập liên quan đều thực thi cùng chính sách.
+**Self-assessment criteria:** the reader can pinpoint **where a valid identity is used outside its authorized scope**, clearly demonstrate subject–action–resource–context boundaries, and present test evidence that all relevant access paths enforce the same policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Horizontal escalation** không đòi hỏi attacker trở thành admin: chỉ cần **một danh tính hợp lệ truy cập được tài nguyên hoặc hành động của chủ thể ngang hàng ngoài phạm vi được phép**. Threat modeling hiệu quả phải bắt đầu từ tài sản, actor, luồng dữ liệu và trust boundary, sau đó xác định attack path, bất biến bảo mật, điểm thực thi, kiểm thử âm và audit. Phòng vệ cốt lõi là **kiểm tra phân quyền theo đúng subject, action, resource và context ở server**, không tin ID/tenant do client tự khai, không để cache, service đặc quyền hay job bất đồng bộ vượt qua quyền cấp đối tượng và tenant.
+**Horizontal escalation** does not require an attacker to become an admin: **a valid identity accessing peer-level resources or actions outside permitted scope** is enough. Effective threat modeling starts from assets, actors, data flows, and trust boundaries, then derives attack paths, security invariants, enforcement points, negative tests, and audit trails. The core defense is **server-side authorization matching exact subject, action, resource, and context**, never trusting client-asserted IDs/tenants, and never allowing caches, privileged services, or async jobs to bypass object- and tenant-level permissions.

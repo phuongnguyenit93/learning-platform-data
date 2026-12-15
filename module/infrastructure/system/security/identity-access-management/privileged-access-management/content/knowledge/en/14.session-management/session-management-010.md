@@ -1,487 +1,487 @@
 # Session evidence retention
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Session management**, session evidence retention là việc quy định và thực thi vòng đời lưu giữ bằng chứng của phiên đặc quyền: thu nhận, bảo vệ, tra cứu, khôi phục, giữ lại khi cần và xóa theo chính sách.
+In the **Session management** chapter, session evidence retention is defining and enforcing the storage lifecycle for privileged session evidence: capture, protection, retrieval, recovery, holds when needed, and policy-driven deletion.
 
-Trong **Privileged Access Management (PAM)**, bằng chứng có thể gắn với tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Nó giúp giải thích việc sử dụng quyền, kiểm tra least privilege và JIT/JEA, liên kết credential từ vault với phiên ở đích, hỗ trợ kiểm toán và ứng phó sự cố.
+In **Privileged Access Management (PAM)**, evidence can attach to administrative accounts, service accounts, and sensitive infrastructure. It helps explain privilege usage, verify least privilege and JIT/JEA, link vault credentials to target sessions, and support auditing and incident response.
 
-**Giữ một tệp ghi hình không tự chứng minh đã giữ đủ bằng chứng.** Cần biết tệp thuộc phiên nào, danh tính và quyết định nào liên quan, nội dung có đầy đủ không, có bị thay đổi không và còn đọc được trong suốt thời gian cần thiết không.
+**Keeping a recording file does not prove sufficient evidence was retained.** It is necessary to know which session the file belongs to, which identities and decisions relate, whether content is complete, whether it remained unaltered, and whether it stays readable throughout the required period.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân loại bằng chứng phiên và xác định phạm vi cần lưu.
-- Thiết kế chính sách lưu giữ có mốc tính thời gian, owner và ngoại lệ rõ ràng.
-- Bảo vệ tính bí mật, toàn vẹn và khả năng truy xuất của bằng chứng.
-- Liên kết recording với yêu cầu, danh tính, credential và hệ thống đích.
-- Quản lý bản sao, dữ liệu lưu trữ dài hạn, khóa và định dạng phát lại.
-- Giữ bằng chứng phục vụ điều tra và xác minh xóa khi hết hạn.
+- Classify session evidence and determine retention scope.
+- Design retention policies with clear calculation milestones, owners, and exceptions.
+- Protect confidentiality, integrity, and retrievability of evidence.
+- Link recordings to requests, identities, credentials, and target systems.
+- Manage copies, long-term archives, keys, and playback formats.
+- Preserve evidence for investigations and verify deletion upon expiration.
 
-## 1. Bằng chứng phiên gồm những gì?
+## 1. What does session evidence include?
 
-Tùy đường truy cập và khả năng giải pháp, một hồ sơ phiên có thể gồm:
+Depending on access path and solution capability, a session record may include:
 
-| Loại | Ví dụ | Câu hỏi có thể hỗ trợ |
+| Type | Examples | Questions it can support |
 | --- | --- | --- |
-| Metadata phiên | ID, thời gian, đích, giao thức, broker | Phiên nào đã được thiết lập và diễn ra ở đâu? |
-| Bằng chứng danh tính | Principal ban đầu, tài khoản đích, ngữ cảnh được xác minh | Ai yêu cầu và ai thực thi tại đích? |
-| Quyết định truy cập | Policy, phiên bản, phê duyệt, phạm vi JIT | Vì sao phiên được phép? |
-| Bản ghi nội dung | Hình ảnh, dữ liệu tương tác hoặc transcript theo khả năng | Những hoạt động nào quan sát được? |
-| Audit hệ thống đích | Xác thực, thao tác, thay quyền hoặc kết quả | Đích ghi nhận điều gì? |
-| Vòng đời phiên | Bắt đầu, reconnect, timeout, yêu cầu kết thúc, xác nhận | Phiên đã được xử lý như thế nào? |
-| Vòng đời credential | Tham chiếu phiên bản, lần cấp, rotation hoặc thu hồi | Credential nào liên quan và đã được quản lý ra sao? |
-| Hồ sơ xử lý | Cảnh báo, nhận xét, xuất dữ liệu, quyết định điều tra | Bằng chứng đã được sử dụng và bảo quản thế nào? |
+| Session metadata | IDs, timestamps, target, protocol, broker | Which session was established and where? |
+| Identity evidence | Original principal, target account, verified context | Who requested and who executed at target? |
+| Access decision | Policy, version, approvals, JIT scope | Why was the session permitted? |
+| Content recording | Video, interactive data, or transcript per capability | Which activities were observed? |
+| Target system audit | Auth, operations, privilege changes, or outcomes | What did the target log? |
+| Session lifecycle | Start, reconnect, timeout, stop request, confirmation | How was the session handled? |
+| Credential lifecycle | Version ref, checkout, rotation, or revocation | Which credential was involved and how was it managed? |
+| Handling records | Alerts, notes, exports, investigative decisions | How was evidence used and safeguarded? |
 
-Không phải mọi phiên đều có video hoặc transcript. Không nên hứa có nội dung mà giao thức và tích hợp không thực sự ghi được.
+Not every session has video or transcripts. Never promise content that protocols and integrations do not actually capture.
 
-### Bằng chứng có phạm vi quan sát
+### Evidence has observation scope
 
-Một bản ghi màn hình không tự chứng minh mọi hành động ở hệ thống đích. Một transcript có thể không bao phủ thao tác qua đường khác. Audit database có thể chỉ ghi tài khoản chung, chưa biết người dùng ban đầu.
+A screen recording does not prove every action on the target system. A transcript may not cover operations over other paths. Database audits may log only a shared account without knowing the original user.
 
-Chính sách cần nêu cả dữ liệu có và giới hạn của nó. Lưu thật lâu một tập dữ liệu thiếu không làm tập đó trở nên đầy đủ.
+Policies must state both available data and its limits. Storing an incomplete dataset for a long time does not make it complete.
 
-## 2. Lưu giữ để phục vụ mục đích nào?
+## 2. For what purposes is evidence retained?
 
-Những mục đích điển hình gồm:
+Typical purposes include:
 
-- Kiểm tra truy cập có đúng phê duyệt và phạm vi không.
-- Review việc dùng đặc quyền và các ngoại lệ.
-- Điều tra sự kiện được phát hiện sau thời điểm phiên xảy ra.
-- Đối soát hành động giữa PAM, vault và hệ thống đích.
-- Xác minh timeout, thu hồi hoặc thao tác ứng phó.
-- Đánh giá hiệu quả kiểm soát và khắc phục khoảng trống.
+- Checking whether access matched approvals and scope.
+- Reviewing privileged usage and exceptions.
+- Investigating events discovered after the session occurred.
+- Reconciling actions across PAM, vault, and target systems.
+- Verifying timeouts, revocations, or response actions.
+- Assessing control effectiveness and remediating gaps.
 
-Cần chuyển mục đích thành yêu cầu dữ liệu cụ thể.
+Translate purposes into concrete data requirements.
 
-Ví dụ, nếu cần xác định ai thực hiện thay đổi, giữ video nhưng mất liên kết giữa người yêu cầu và tài khoản đích có thể không đáp ứng mục tiêu. Nếu cần kiểm tra việc kết thúc phiên, chỉ giữ thời điểm đóng cửa sổ client cũng chưa đủ.
+For instance, if identifying who made a change is required, keeping video while losing the link between requester and target account may miss the goal. If verifying session termination is needed, keeping only client window-close timestamps is insufficient.
 
-### Không chọn thời hạn theo dung lượng còn trống
+### Do not choose retention duration by free disk space
 
-Dung lượng là một ràng buộc cần lập kế hoạch, không phải nguồn duy nhất quyết định thời gian lưu.
+Capacity is a constraint to plan for, not the sole determiner of retention period.
 
-Thời hạn phải dựa trên mục tiêu đã xác nhận, mức nhạy cảm, thời gian thường cần để phát hiện và xử lý vấn đề, cùng những yêu cầu thực tế áp dụng cho tổ chức.
+Duration must reflect validated goals, sensitivity, typical discovery and handling times, and practical requirements applicable to the organization.
 
-Không có một số ngày chung phù hợp cho mọi loại bằng chứng PAM.
+There is no single universal day count suitable for all PAM evidence types.
 
-## 3. Phân loại trước khi đặt retention
+## 3. Classify before setting retention
 
-Có thể phân loại theo:
+Classification can be based on:
 
-- Mức đặc quyền và độ nhạy cảm của tài nguyên.
-- Loại phiên hoặc nhiệm vụ.
-- Môi trường.
-- Loại bằng chứng và khả năng tái tạo.
-- Mức nhạy cảm của nội dung được ghi.
-- Sự kiện hoặc hồ sơ điều tra liên quan.
+- Privilege level and resource sensitivity.
+- Session or task type.
+- Environment.
+- Evidence type and reproducibility.
+- Sensitivity of captured content.
+- Linked incidents or investigative cases.
 
-Một phiên đọc trạng thái ở môi trường thử nghiệm có thể có profile khác phiên quản trị production. Metadata, recording và audit cũng có thể có thời hạn khác nhau nếu mục đích được đáp ứng.
+A read-only status session in a test environment may use a different profile from production administration. Metadata, recordings, and audits can also carry distinct durations if goals are still satisfied.
 
-### Giữ đủ liên kết
+### Keep sufficient links
 
-Nếu recording được giữ lâu hơn metadata cần để hiểu nó, tệp có thể trở thành dữ liệu khó sử dụng. Nếu metadata còn nhưng khóa giải mã đã mất, bản ghi nội dung không còn truy xuất được.
+If a recording is kept longer than the metadata needed to interpret it, the file may become unusable data. If metadata remains while decryption keys were lost, content recordings become irretrievable.
 
-Cần xác định những thành phần phụ thuộc phải còn hiệu lực cùng bằng chứng, thay vì quản lý từng loại dữ liệu như một kho độc lập.
+Identify dependencies that must stay valid alongside evidence rather than managing each data type as an isolated silo.
 
-### Tránh gom mọi thứ vào một nhóm không thể quản lý
+### Avoid lumping everything into an unmanageable bucket
 
-Nếu cùng một đối tượng lưu trữ chứa dữ liệu của nhiều profile, việc xóa một phần hoặc giữ theo một yêu cầu riêng có thể khó thực hiện.
+If one storage object holds data from multiple profiles, partial deletion or per-request holds become difficult to execute.
 
-Phân vùng, cách đóng gói, khóa và index cần hỗ trợ đơn vị quản lý đã chọn. Đừng chỉ đặt nhãn retention rồi giả định hệ thống có thể thực thi theo từng phiên.
+Partitioning, packaging, keys, and indexes must support the chosen management unit. Never simply slap a retention label on and assume the system enforces it per session.
 
-## 4. Hợp đồng chính sách lưu giữ
+## 4. Retention policy contract
 
-Một profile retention nên trả lời:
+A retention profile should answer:
 
-| Nhóm | Nội dung |
+| Group | Content |
 | --- | --- |
-| Phạm vi | Loại phiên, tài nguyên, môi trường và loại bằng chứng |
-| Mục đích | Những câu hỏi hoặc quy trình cần phục vụ |
-| Thời hạn | Khoảng lưu và cơ sở của quyết định |
-| Mốc tính | Từ sự kiện nào và nguồn thời gian nào |
-| Truy xuất | Ai được tìm, xem, phát lại và xuất |
-| Bảo vệ | Mã hóa, toàn vẹn, quyền quản trị và bản sao |
-| Khôi phục | Thời gian truy xuất mục tiêu và phụ thuộc cần có |
-| Giữ riêng | Điều kiện, người quyết định và cách kết thúc việc giữ |
-| Xóa | Phạm vi bản sao, kiểm tra điều kiện và bằng chứng |
-| Trách nhiệm | Owner chính sách, owner bằng chứng và đội thực thi |
+| Scope | Session types, resources, environments, and evidence types |
+| Purpose | Questions or processes to support |
+| Duration | Retention span and basis for decision |
+| Calculation milestone | From which event and which time source |
+| Retrieval | Who may search, view, replay, and export |
+| Protection | Encryption, integrity, admin rights, and copies |
+| Recovery | Target retrieval times and required dependencies |
+| Preservation holds | Conditions, deciders, and how holds end |
+| Disposal | Copy scope, condition checks, and proof |
+| Accountability | Policy owner, evidence owner, and operations team |
 
-### Mốc tính phải rõ
+### Calculation milestones must be explicit
 
-Những mốc có thể được cân nhắc gồm thời điểm phiên kết thúc theo định nghĩa nguồn hoặc recording được hoàn tất. Mỗi lựa chọn cần xử lý tình huống bất thường.
+Candidate milestones include session end per source definition or recording finalization. Each option must handle anomalies.
 
-Ví dụ:
+For example:
 
-- Nếu tính từ lúc hoàn tất recording, bản upload treo phải có cách phát hiện và xử lý.
-- Nếu tính từ sự kiện kết thúc, cần biết sự kiện nói về broker hay phiên đích.
-- Nếu không có sự kiện kết thúc, phải có quy tắc xử lý chứ không tự lưu mãi hoặc xóa ngay.
+- If counted from recording finalization, stalled uploads must be detected and handled.
+- If counted from a termination event, know whether it refers to broker or target session.
+- If no termination event exists, apply handling rules rather than storing forever or deleting immediately.
 
-Một sự kiện broker đóng phiên có thể là mốc của profile, nhưng không vì vậy trở thành bằng chứng mọi tiến trình ở đích đã dừng.
+A broker closing a session can be a profile milestone, yet does not thereby become proof all target processes stopped.
 
-### Không tự đặt lại hạn
+### Do not silently reset deadlines
 
-Chuyển dữ liệu sang kho lạnh, phát lại hoặc nhận một bản gửi lại không nên âm thầm đặt lại thời hạn, trừ khi chính sách có quy tắc rõ cho trường hợp đó.
+Moving data to cold storage, replaying, or receiving a duplicate resend must not silently reset retention clocks unless policy specifies explicit rules for that case.
 
-Khi profile thay đổi, cần quyết định tác động tới dữ liệu đã có. Không coi cấu hình mới tự động được phép rút ngắn mọi cam kết lưu trước đó.
+When profiles change, decide the impact on existing data. Never treat new config as automatically shortening prior retention commitments.
 
-## 5. Kiến trúc vòng đời bằng chứng
+## 5. Evidence lifecycle architecture
 
 ~~~mermaid
 flowchart TD
-    Capture[Thu nhận phiên và audit] --> Buffer[Bộ đệm được bảo vệ]
-    Buffer --> Ingest[Tiếp nhận và kiểm tra]
-    Ingest --> Store[Kho bằng chứng]
-    Store --> Catalog[Metadata và liên kết]
-    Store --> Archive[Lưu trữ dài hạn]
-    Catalog --> Retrieve[Tra cứu và phát lại]
+    Capture[Capture session and audit] --> Buffer[Protected buffer]
+    Buffer --> Ingest[Ingest and verify]
+    Ingest --> Store[Evidence store]
+    Store --> Catalog[Metadata and links]
+    Store --> Archive[Long-term archive]
+    Catalog --> Retrieve[Search and replay]
     Archive --> Retrieve
-    Store --> Hold[Giữ phục vụ điều tra]
+    Store --> Hold[Investigative hold]
     Archive --> Hold
-    Store --> Expiry[Đánh giá hết hạn]
+    Store --> Expiry[Evaluate expiration]
     Archive --> Expiry
     Hold --> Expiry
-    Expiry --> Delete[Xóa có kiểm soát]
-    Delete --> Receipt[Bằng chứng xử lý]
+    Expiry --> Delete[Controlled deletion]
+    Delete --> Receipt[Disposal proof]
 ~~~
 
-Sơ đồ thể hiện trách nhiệm logic. Một giải pháp có thể gộp nhiều khối, nhưng vẫn cần biết thành phần nào chịu trách nhiệm tại mỗi giai đoạn.
+The diagram shows logical responsibilities. One solution may merge multiple blocks, yet it remains necessary to know which component owns each stage.
 
-### Từ thu nhận đến lưu bền vững
+### From capture to durable storage
 
-Bộ đệm không nên xóa dữ liệu chỉ vì đã gửi một yêu cầu upload. Cần hiểu xác nhận từ nơi nhận có nghĩa gì: đã nhận ở đầu vào, đã ghi bền vững hay đã kiểm tra đầy đủ.
+Buffers should not delete data simply because an upload request was sent. Understand what acknowledgments from receivers mean: received at ingress, durably written, or fully verified.
 
-Khi có lỗi, cần retry có kiểm soát và tránh tạo các bản ghi mâu thuẫn.
+On errors, use controlled retries and avoid creating conflicting records.
 
-### Từ lưu đến sử dụng được
+### From storage to usability
 
-Một đối tượng đã được ghi vào kho nhưng chưa có metadata đúng có thể không tìm thấy. Một recording thiếu đoạn có thể vẫn hiện trên giao diện.
+An object written to storage without accurate metadata may be unsearchable. A recording missing segments might still appear in the UI.
 
-Cần tách trạng thái lưu, toàn vẹn, lập chỉ mục, độ đầy đủ và khả năng phát lại theo yêu cầu, không chỉ dùng một cờ “uploaded”.
+Separate storage, integrity, indexing, completeness, and playback states per requirements rather than using one "uploaded" flag.
 
-## 6. Liên kết và định danh bằng chứng
+## 6. Linking and identifying evidence
 
-Một manifest hoặc hồ sơ liên kết có thể cần:
+A manifest or linkage record may require:
 
-- ID phiên PAM.
-- ID yêu cầu và quyết định truy cập.
-- Principal ban đầu và tài khoản đích.
-- ID tài nguyên, tenant và môi trường.
-- Broker, node hoặc nguồn tạo.
-- Thời điểm, múi giờ hoặc chuẩn thời gian thống nhất.
-- Phiên bản policy và schema.
-- Danh sách thành phần recording, thứ tự và trạng thái.
-- Tham chiếu audit tại đích.
-- Profile retention, mốc tính và hạn tương ứng.
-- Trạng thái giữ riêng hoặc việc xóa.
-- Thông tin kiểm tra toàn vẹn và cách truy xuất khóa.
+- PAM session ID.
+- Request and access decision IDs.
+- Original principal and target account.
+- Resource ID, tenant, and environment.
+- Broker, node, or emitter source.
+- Timestamps, timezone, or unified time standard.
+- Policy and schema versions.
+- List of recording components, ordering, and statuses.
+- Target audit references.
+- Retention profile, calculation milestone, and matching deadline.
+- Hold or deletion status.
+- Integrity check details and key-retrieval method.
 
-Không ghi password, token hoặc khóa riêng vào manifest.
+Never write passwords, tokens, or private keys into manifests.
 
-### Định danh theo nguồn và thời điểm
+### Identification by source and point in time
 
-Tên tài khoản hoặc tên người dùng có thể thay đổi. Cần ID và ngữ cảnh đủ ổn định để tránh gộp nhầm giữa môi trường hoặc những lần tồn tại khác nhau.
+Account names or usernames can change. Use stable IDs and context to prevent conflating environments or distinct lifespans.
 
-Cũng cần giữ khả năng giải thích vai trò và thẩm quyền tại thời điểm phiên. Owner hiện tại không nhất thiết là người chịu trách nhiệm cho một quyết định cũ.
+Also preserve the ability to explain roles and authority at session time. The current owner is not necessarily accountable for an old decision.
 
-### Tham chiếu credential không phải lưu bí mật
+### Credential references, not storing secrets
 
-Audit có thể giữ ID phiên bản credential đã dùng mà không giữ giá trị. Mục tiêu là giải thích vòng đời, không tạo một cách lấy lại mật khẩu đã thu hồi.
+Audits can retain the ID of the credential version used without keeping its value. The goal is explaining lifecycles, not creating a backdoor to recover revoked passwords.
 
-Retention của bằng chứng không kéo dài hiệu lực của credential và không thay thế rotation.
+Evidence retention neither extends credential validity nor replaces rotation.
 
-## 7. Tính toàn vẹn và độ đầy đủ
+## 7. Integrity and completeness
 
-### 7.1. Kiểm tra nội dung không bị thay đổi
+### 7.1. Checking content remained unaltered
 
-Có thể dùng hash cho các đoạn và manifest, chữ ký hoặc cơ chế lưu có bảo vệ tùy thiết kế. Cần biết giá trị kiểm chứng được giữ ở đâu và ai có thể thay nó.
+Hashes for segments and manifests, signatures, or protected storage mechanisms can be used depending on design. Know where verification values live and who can alter them.
 
-Nếu người sửa tệp cũng dễ dàng sửa mọi hash tham chiếu, khả năng phát hiện thay đổi có thể không đạt mục tiêu.
+If someone modifying a file can easily edit all reference hashes too, tamper detection may fail its goal.
 
-Chữ ký cần đi cùng quản lý khóa và quy trình xác minh. Nó không tự chứng minh nguồn ghi chưa bị kiểm soát trước khi tạo bản ghi.
+Signatures require key management and verification workflows. They do not prove the capture source was uncompromised prior to generating the recording.
 
-### 7.2. Kiểm tra recording có đủ thành phần
+### 7.2. Checking recordings have all components
 
-Với recording chia đoạn, cần biết:
+For segmented recordings, know:
 
-- Đoạn nào được kỳ vọng.
-- Thứ tự và khoảng thời gian tương ứng.
-- Đoạn nào đã được tiếp nhận.
-- Có kết thúc hợp lệ hoặc manifest cuối không.
-- Có khoảng trống do lỗi hoặc điều kiện ghi không.
+- Which segments were expected.
+- Corresponding sequence and time intervals.
+- Which segments were received.
+- Whether a valid ending or final manifest exists.
+- Whether gaps occurred due to errors or capture conditions.
 
-Một tập đoạn đều có hash đúng vẫn có thể thiếu phần cuối. Cần bằng chứng về trạng thái kết thúc và phạm vi thu nhận, không chỉ tính hash từng tệp.
+A set of segments all passing hash checks can still miss the tail. Evidence of termination state and capture scope is needed, not just per-file hashing.
 
-### 7.3. Giới hạn của nguồn
+### 7.3. Source limitations
 
-Không thể chứng minh mọi hoạt động từ một nguồn vốn chỉ ghi một phần. Có thể cần đối chiếu audit ở đích, metadata phiên và sức khỏe bộ thu.
+One cannot prove all activity from a source that only captures a portion. Target audits, session metadata, and collector health may need cross-referencing.
 
-Nếu việc ghi bị gián đoạn hoặc được tạm dừng theo một quy trình, cần thể hiện khoảng đó. Không tạo cảm giác recording liên tục đầy đủ khi thực tế không phải vậy.
+If recording dropped or paused under a workflow, reflect that gap explicitly. Never create the illusion of continuous complete recording when reality differs.
 
-## 8. Bảo vệ bí mật và dữ liệu nhạy cảm
+## 8. Protecting secrets and sensitive data
 
-Bản ghi phiên có thể chứa:
+Session recordings may contain:
 
-- Mật khẩu bị gõ hoặc hiển thị ngoài ý định.
-- Token trong câu lệnh hoặc kết quả.
-- Nội dung tệp cấu hình.
-- Dữ liệu được truy vấn từ hệ thống đích.
-- Thông tin cá nhân hoặc nội bộ.
-- Sơ đồ hạ tầng, địa chỉ và đường quyền.
+- Passwords typed or displayed inadvertently.
+- Tokens in commands or outputs.
+- Configuration file contents.
+- Data queried from target systems.
+- Personal or internal information.
+- Infrastructure topologies, addresses, and privilege paths.
 
-Vì vậy, kho bằng chứng cũng là tài nguyên nhạy cảm.
+Therefore, the evidence store is also a sensitive resource.
 
-### Giảm thu thập không cần thiết
+### Minimize unnecessary collection
 
-Cần xác định loại dữ liệu cần cho mục đích, khả năng che hoặc loại dữ liệu và giới hạn của kỹ thuật đó.
+Determine what data is needed for purpose, masking/redaction capability, and technical limits of that method.
 
-Không mặc định mọi giao thức đều che được mọi bí mật. Dữ liệu có thể xuất hiện trong đầu ra, màn hình, tham số hoặc thông báo lỗi.
+Do not assume every protocol masks every secret. Data can surface in outputs, screens, parameters, or error messages.
 
-Nếu phải tạo một bản đã che để chia sẻ, nên quản lý nó như bản dẫn xuất với liên kết tới nguồn, quy trình biến đổi và quyền phù hợp. Không ghi đè nguồn rồi làm mất khả năng giải thích thay đổi.
+If a masked copy must be created for sharing, manage it as a derived artifact linked to the source, transformation workflow, and matching rights. Never overwrite the source and lose the ability to explain changes.
 
-### Mã hóa và khóa
+### Encryption and keys
 
-Bằng chứng cần được bảo vệ khi truyền và lưu theo thiết kế. Khóa giải mã phải còn dùng được trong thời gian cần truy xuất, đồng thời được giới hạn quyền.
+Evidence needs protection in transit and at rest per design. Decryption keys must remain usable throughout retrieval needs while tightly access-controlled.
 
-Đổi khóa mã hóa của kho không đồng nghĩa thu hồi mật khẩu đã vô tình xuất hiện trong recording. Nếu phát hiện bí mật bị lộ, cần xử lý vòng đời credential và sự cố riêng.
+Rotating store encryption keys does not revoke passwords accidentally captured in recordings. When secret exposure is found, handle credential lifecycles and incidents separately.
 
-### Quyền xem không tự theo quyền quản trị đích
+### View permissions do not follow target admin rights
 
-Người từng có quyền mở một phiên không tự có quyền đọc mọi recording. Chủ sở hữu tài nguyên cũng không nên mặc định được xem mọi dữ liệu thuộc các phiên khác.
+Someone authorized to open a session does not automatically get to read all recordings. Resource owners should also not automatically view all data from other sessions.
 
-Quyền tra cứu, xem nội dung, xuất và quản trị kho cần gắn với mục đích cụ thể.
+Search, content viewing, export, and store administration permissions must tie to specific purposes.
 
-## 9. Truy cập, phát lại và xuất bằng chứng
+## 9. Access, playback, and exporting evidence
 
-| Hành động | Điều cần kiểm soát |
+| Action | What to control |
 | --- | --- |
-| Tìm kiếm metadata | Phạm vi tài nguyên, danh tính và thông tin được hiển thị |
-| Phát lại nội dung | Mục đích, quyền xem và mức dữ liệu nhạy cảm |
-| Tải hoặc xuất | Người nhận, nơi lưu, bản sao và vòng đời |
-| Ghi nhận nhận xét | Danh tính, thời gian và không làm thay đổi nguồn |
-| Thay policy hoặc quyền | Thẩm quyền, kiểm soát thay đổi và audit |
-| Xóa | Điều kiện hết hạn, trạng thái giữ riêng và phạm vi thực thi |
+| Search metadata | Resource scope, identities, and displayed fields |
+| Play back content | Purpose, view permissions, and data sensitivity level |
+| Download or export | Recipients, storage destination, copies, and lifecycle |
+| Add annotations | Identity, timestamp, and non-alteration of source |
+| Alter policy or rights | Authority, change control, and audit |
+| Delete | Expiration criteria, hold status, and execution scope |
 
-Những quyền này có thể thuộc các vai trò khác nhau. Một người được tra metadata không nhất thiết được xuất toàn bộ nội dung.
+These permissions can belong to distinct roles. Someone allowed to search metadata need not be permitted to export full content.
 
-### Dấu vết tiếp cận bằng chứng
+### Evidence access trails
 
-Nên ghi ai đã truy vấn, xem, xuất hoặc thay quyền đối với bằng chứng nhạy cảm. Log không cần sao chép chính nội dung recording.
+Log who searched, viewed, exported, or changed rights on sensitive evidence. Logs need not duplicate recording contents themselves.
 
-Việc xuất cần tạo được định danh bộ bằng chứng, phạm vi, bộ lọc, thời điểm, người thực hiện và người hoặc kênh nhận được chấp nhận.
+Exports should capture evidence package ID, scope, filters, timestamp, actor, and approved recipient or channel.
 
-### Bản xuất là một bản sao cần quản lý
+### Exports are copies requiring management
 
-Retention tại kho chính không tự xóa bản đã tải xuống hoặc được chuyển sang nơi khác.
+Retention in the primary store does not automatically delete downloaded or transferred copies.
 
-Cần biết những bản xuất nào thuộc phạm vi kiểm soát, ai giữ và chính sách nào áp dụng. Không tuyên bố đã xóa mọi bản sao nếu chỉ xóa đối tượng gốc.
+Know which exports sit inside control scope, who holds them, and which policy applies. Never claim all copies were deleted if only the primary object was removed.
 
-Với bản sao nằm ngoài khả năng quản lý, phải ghi giới hạn và xử lý theo quy trình, không giả định thao tác thu hồi quyền xem sẽ làm bản sao biến mất.
+For copies outside management reach, record limitations and follow procedures rather than assuming revoking view rights makes copies disappear.
 
-## 10. Giữ riêng phục vụ điều tra
+## 10. Investigative preservation holds
 
-Một sự kiện có thể được phát hiện khi bằng chứng gần hết hạn. Cần cơ chế giữ lại theo quyết định có thẩm quyền để tránh xóa theo lịch trong lúc đang cần phân tích.
+An incident may surface just as evidence nears expiration. A mechanism to hold data upon authorized decision is required to avoid scheduled deletion during active analysis.
 
-Một hồ sơ giữ nên có:
+A hold record should contain:
 
-- Mã hồ sơ hoặc mục đích.
-- Người quyết định và phạm vi thẩm quyền.
-- Tập phiên, tài nguyên, thời gian và loại bằng chứng.
-- Thời điểm có hiệu lực.
-- Người chịu trách nhiệm review.
-- Điều kiện và quyết định kết thúc.
-- Những bản sao, khóa và liên kết cần bảo vệ.
+- Case reference or purpose.
+- Decider and scope of authority.
+- Session set, resources, timeframe, and evidence types.
+- Effective timestamp.
+- Review owner.
+- Conditions and decision to release.
+- Protected copies, keys, and links.
 
-### Giữ có phạm vi
+### Scoped holds
 
-Không nên mặc định giữ toàn bộ kho vô thời hạn vì một phiên có liên quan. Cần phạm vi đủ cho công việc và khả năng mở rộng khi có bằng chứng mới.
+Do not default to holding the entire store indefinitely because one session is relevant. Scope sufficiently for the task with ability to expand as new evidence emerges.
 
-Metadata phục vụ tìm kiếm, manifest và khóa cần thiết cũng phải được giữ cùng nội dung. Giữ video nhưng để liên kết hoặc khóa hết hạn có thể làm mất giá trị sử dụng.
+Search metadata, manifests, and needed keys must also be preserved alongside content. Holding video while letting links or keys expire destroys usability.
 
-### Xung đột với công việc xóa
+### Conflicts with deletion jobs
 
-Trước bước xóa không thể đảo ngược, hệ thống cần kiểm tra trạng thái giữ và phiên bản policy còn hiệu lực.
+Before irreversible deletion steps, the system must check current hold status and active policy version.
 
-Cần cơ chế phối hợp để tránh một worker xóa đang dùng quyết định cũ trong khi lệnh giữ mới đã có hiệu lực. Một lần kiểm tra rất sớm rồi để công việc chạy độc lập có thể không đủ.
+Coordination mechanisms are needed so a deletion worker does not run on stale decisions while a new hold took effect. One early check followed by independent execution may be insufficient.
 
-Nếu dữ liệu đã bị xóa trước quyết định giữ, cần ghi rõ thực tế; không có cơ chế nào tạo lại bằng chứng chưa được bảo toàn chỉ bằng việc đổi nhãn.
+If data was deleted prior to the hold decision, state the facts clearly; no mechanism recreates unpreserved evidence merely by flipping a label.
 
-## 11. Lưu trữ dài hạn và khả năng phát lại
+## 11. Long-term archiving and playback capability
 
-Chuyển sang kho lạnh có thể giảm một phần chi phí nhưng tạo thêm yêu cầu vận hành.
+Moving to cold storage can trim costs while adding operational requirements.
 
-Cần giữ:
+Retain:
 
-- Định dạng và phiên bản dữ liệu.
-- Manifest và thứ tự thành phần.
-- Metadata để tìm đúng đối tượng.
-- Khóa và cấu hình giải mã.
-- Công cụ hoặc khả năng phát lại tương thích.
-- Quyền và quy trình khôi phục.
-- Bằng chứng kiểm tra toàn vẹn.
+- Format and data version.
+- Manifest and component ordering.
+- Metadata to locate the right object.
+- Keys and decryption configs.
+- Compatible tools or playback capability.
+- Recovery permissions and procedures.
+- Integrity verification evidence.
 
-Một đối tượng còn tồn tại nhưng không có cách giải mã hoặc đọc định dạng chưa đáp ứng mục tiêu truy xuất.
+An object still on disk without decryption means or format readers fails retrieval goals.
 
-### Không tự đổi thời hạn khi chuyển tầng
+### Do not auto-change deadlines on tiering
 
-Bản ghi cần giữ mốc và policy ban đầu hoặc quyết định thay đổi được chấp nhận. Chuyển tầng không nên khởi động lại đồng hồ retention một cách ngầm định.
+Recordings must preserve original milestones and policy or approved change decisions. Tiering must not implicitly restart retention clocks.
 
-### Chuyển định dạng
+### Format migration
 
-Nếu cần chuyển định dạng để duy trì khả năng đọc, phải giữ bằng chứng về nguồn, công cụ hoặc phiên bản biến đổi, kiểm tra kết quả và policy cho bản nguồn lẫn bản dẫn xuất.
+If migrating formats to sustain readability, keep provenance of the source, transformation tool or version, verification results, and policies for both source and derived copies.
 
-Hash của hai định dạng khác nhau không giống nhau là điều bình thường. Cần liên kết và xác minh quá trình, không kết luận dữ liệu hỏng chỉ vì hash thay đổi sau một phép biến đổi có chủ ý.
+Hashes differing across two formats are expected. Link and verify the conversion rather than concluding data corrupted solely because hashes changed after intentional conversion.
 
-Mức giữ bản nguồn phụ thuộc mục tiêu và quyết định chính sách, không tự xóa nguồn sau chuyển đổi mà chưa xác nhận.
+Retention of the source copy depends on goals and policy decisions, never auto-deleting the source post-conversion without verification.
 
-## 12. Backup và khôi phục
+## 12. Backup and recovery
 
-Backup bảo vệ khả năng phục hồi, còn retention xác định dữ liệu nào cần tồn tại và đến khi nào. Hai cơ chế phải phối hợp nhưng không phải một.
+Backup protects resilience, while retention defines what data must exist and until when. Both mechanisms must coordinate, yet they are not the same.
 
-### Những mục tiêu cần xác định
+### Objectives to define
 
-- **RPO:** mức mất dữ liệu có thể chấp nhận trong kịch bản phục hồi.
-- **RTO:** thời gian mục tiêu để khôi phục khả năng truy xuất cần thiết.
-- Phạm vi được bảo vệ bởi backup hoặc nhân bản.
-- Khóa, catalog, manifest và quyền cần có.
-- Khả năng phát lại sau phục hồi.
-- Cách nhận diện dữ liệu thiếu, lặp hoặc xung đột.
+- **RPO:** acceptable data loss in recovery scenarios.
+- **RTO:** target time to restore required retrieval capability.
+- Scope protected by backups or replication.
+- Needed keys, catalogs, manifests, and rights.
+- Post-recovery playback capability.
+- Detecting missing, duplicate, or conflicting data.
 
-Mở được kho dữ liệu chưa chứng minh người điều tra tìm và phát lại được phiên cần thiết trong thời gian yêu cầu.
+Opening a data store does not prove investigators can find and play back required sessions within target times.
 
-### Khôi phục không làm sống lại dữ liệu đã phải xóa
+### Recovery must not resurrect deleted data
 
-Một backup cũ có thể chứa bằng chứng đã hết hạn và được xóa khỏi kho chính.
+Old backups can hold evidence already expired and deleted from the primary store.
 
-Quy trình khôi phục cần áp dụng lại trạng thái xóa, giữ riêng và quyền liên quan trước khi công bố dữ liệu cho sử dụng theo thiết kế. Có thể cần hồ sơ tối thiểu về những đối tượng đã xử lý để đối soát.
+Restore procedures must reapply deletion, hold, and permission states before exposing data for use per design. Minimal records of disposed objects may be needed for reconciliation.
 
-Không dùng restore làm cách vô tình đặt lại retention.
+Never use restores to accidentally reset retention.
 
-### Kiểm tra khôi phục
+### Testing recovery
 
-Cần xác minh cả dữ liệu, metadata, khóa và player hoặc công cụ đọc. Có thể kiểm tra mẫu đại diện theo profile và rủi ro, cùng kiểm tra toàn vẹn theo đơn vị dữ liệu đã thiết kế.
+Verify data, metadata, keys, and players or readers. Representative samples can be tested by profile and risk, alongside integrity checks per designed data unit.
 
-Không cần phát lại mọi bản ghi trong mỗi lần kiểm tra, nhưng phải có cơ sở cho phạm vi và độ bao phủ kết luận.
+Full playback of every recording on each test is unnecessary, yet conclusions need sound scope and coverage basis.
 
-## 13. Xóa khi hết hạn
+## 13. Deletion upon expiration
 
-Một luồng xóa có kiểm soát có thể gồm:
+A controlled deletion flow may include:
 
-1. Xác định đối tượng đã đủ điều kiện theo policy.
-2. Kiểm tra trạng thái giữ và những phụ thuộc còn cần.
-3. Xác nhận thẩm quyền hoặc cơ chế tự động được chấp nhận.
-4. Thực hiện trên đúng phạm vi.
-5. Theo dõi từng nơi lưu và lỗi.
-6. Kiểm tra kết quả.
-7. Ghi bằng chứng tối thiểu về quyết định và thao tác.
+1. Identify objects eligible per policy.
+2. Verify hold statuses and still-needed dependencies.
+3. Confirm authority or approved automation mechanism.
+4. Execute across the exact scope.
+5. Track each storage location and errors.
+6. Verify outcomes.
+7. Record minimal evidence of decision and operation.
 
-### Xác định phạm vi bản sao
+### Defining copy scope
 
-| Thành phần | Câu hỏi |
+| Component | Questions |
 | --- | --- |
-| Kho chính | Nội dung và phiên bản cũ đã được xử lý chưa? |
-| Nhân bản | Dữ liệu còn ở node hoặc vùng khác không? |
-| Kho lạnh | Đối tượng lưu trữ dài hạn còn tồn tại không? |
-| Index và cache | Có còn nội dung hoặc metadata nhạy cảm ngoài ý định không? |
-| Bản xuất được quản lý | Ai chịu trách nhiệm xử lý và xác nhận? |
-| Backup | Khi nào dữ liệu hết khỏi vòng đời backup, và restore xử lý thế nào? |
-| Khóa | Việc giữ hoặc xóa khóa có phù hợp với các dữ liệu khác không? |
+| Primary store | Were content and old versions handled? |
+| Replicas | Does data persist on other nodes or regions? |
+| Cold archive | Do long-term archive objects remain? |
+| Indexes and caches | Do unintended sensitive contents or metadata persist? |
+| Managed exports | Who owns handling and confirmation? |
+| Backups | When does data age out of backup lifecycles, and how do restores handle it? |
+| Keys | Does keeping or deleting keys conflict with other data? |
 
-Không nên báo “đã xóa mọi nơi” khi thực tế chỉ gửi một yêu cầu xóa khỏi catalog.
+Never report "deleted everywhere" when only a catalog-removal request was dispatched.
 
-### Dữ liệu dùng chung và deduplication
+### Shared data and deduplication
 
-Nếu nhiều phiên tham chiếu chung một thành phần lưu trữ, xóa tham chiếu của một phiên không tự xóa nội dung vật lý.
+When multiple sessions reference a shared storage chunk, removing one session's reference does not delete physical content.
 
-Ngược lại, xóa chunk dùng chung có thể làm hỏng bằng chứng còn trong hạn hoặc đang được giữ.
+Conversely, deleting a shared chunk can corrupt evidence still within retention or under hold.
 
-Cần theo dõi các tham chiếu và điều kiện lưu của chúng. Phải phân biệt xóa logic, mất khả năng truy cập và xóa vật lý theo cơ chế thực tế.
+Track references and storage conditions. Distinguish logical deletion, loss of access, and physical deletion per actual mechanism.
 
-### Xóa bằng khóa có giới hạn
+### Cryptographic erasure has limits
 
-Hủy khóa có thể được dùng trong một số thiết kế để làm dữ liệu không còn giải mã được, nhưng phải hiểu phạm vi khóa, bản sao khóa và những bản dữ liệu đã xuất ở dạng khác.
+Key destruction can render data undecipherable in some designs, yet scope of keys, key backups, and copies exported in other forms must be understood.
 
-Nếu khóa dùng chung, hủy nó có thể làm mất dữ liệu vẫn cần giữ. Nếu còn bản rõ hoặc khóa ngoài phạm vi, không thể suy ra mọi bản sao đều không thể truy cập.
+If keys are shared, destroying them can wipe data still needed. If plaintext or out-of-scope keys remain, one cannot infer all copies are inaccessible.
 
-Không coi một thao tác quản lý khóa là bằng chứng tuyệt đối cho mọi dạng xóa.
+Never treat one key-management action as absolute proof for every form of deletion.
 
-## 14. Ước lượng dung lượng theo profile
+## 14. Capacity estimation by profile
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
-Dung lượng nội dung mỗi ngày
-    = số phiên mỗi ngày
-    × thời lượng trung bình
-    × tốc độ dữ liệu đầu ra trung bình
+Daily content volume
+    = sessions per day
+    × average duration
+    × average output data rate
 
-Dung lượng cơ sở theo retention
-    = dung lượng mỗi ngày
-    × số ngày giả định
+Baseline capacity by retention
+    = daily volume
+    × assumed retention days
 ~~~
 
-Cần dùng dữ liệu đo từ loại recording thực tế. Phiên đồ họa, terminal, metadata và audit có đặc tính khác nhau.
+Use measured data from real recording types. Graphical sessions, terminals, metadata, and audits carry different characteristics.
 
-### Ví dụ tính toán
+### Calculation example
 
-Giả sử một nhóm recording có:
+Suppose a recording group has:
 
-- 2.000 phiên mỗi ngày.
-- Trung bình 20 phút mỗi phiên.
-- Đầu ra sau cơ chế ghi và nén trung bình 50 kB mỗi giây.
-- Thời gian lưu giả định 90 ngày.
+- 2,000 sessions per day.
+- Average 20 minutes per session.
+- Post-capture/compression output averaging 50 kB per second.
+- Assumed 90-day retention.
 
-Dùng đơn vị thập phân:
+Using decimal units:
 
 ~~~text
-2.000 × 1.200 giây × 50.000 byte
-    = 120.000.000.000 byte mỗi ngày
-    = 120 GB mỗi ngày
+2,000 × 1,200 seconds × 50,000 bytes
+    = 120,000,000,000 bytes per day
+    = 120 GB per day
 
 120 GB × 90
-    = 10.800 GB
-    = 10,8 TB
+    = 10,800 GB
+    = 10.8 TB
 ~~~
 
-Đây là ví dụ giả định để tính dung lượng, không phải khuyến nghị thời hạn lưu hoặc tốc độ dữ liệu chuẩn.
+This is a hypothetical example for sizing, not a recommended retention span or standard data rate.
 
-Nếu có hai bản đầy đủ, phần nội dung tương ứng là khoảng 21,6 TB trước những phần bổ sung. Còn phải tính metadata, index, manifest, overhead, backup, bản xuất, dữ liệu giữ riêng và tăng trưởng.
+With two full copies, content alone is roughly 21.6 TB before additions. Also account for metadata, indexes, manifests, overhead, backups, exports, holds, and growth.
 
-Không mặc định chuyển sang kho lạnh hoặc dùng deduplication luôn đạt một tỷ lệ giảm cố định. Cần đo và xét ảnh hưởng tới truy xuất, xóa và phạm vi lỗi.
+Do not assume cold tiering or deduplication always hits a fixed reduction ratio. Measure and assess impact on retrieval, deletion, and failure blast radius.
 
-## 15. Ví dụ xuyên suốt: phiên bảo trì production
+## 15. End-to-end example: production maintenance session
 
-Một kỹ sư mở phiên bảo trì qua broker. Bằng chứng gồm metadata yêu cầu, quyết định JIT, recording chia đoạn và audit đích.
+An engineer opens a maintenance session via a broker. Evidence includes request metadata, JIT decision, segmented recording, and target audit.
 
-### 15.1. Tiếp nhận
+### 15.1. Ingestion
 
-Broker gửi các đoạn vào kho. Một đoạn bị gửi lại sau lỗi mạng. Nơi nhận đối soát ID và nội dung để tránh đếm trùng, đồng thời kiểm tra manifest cuối.
+The broker sends segments to the store. One segment resends after a network error. The receiver reconciles IDs and payloads to avoid double-counting while checking the final manifest.
 
-Nếu cùng ID nhưng nội dung khác, không im lặng bỏ một bản. Cần ghi nhận xung đột và xử lý.
+If the same ID arrives with different content, never quietly drop one copy. Log the conflict and investigate.
 
-Recording chỉ được đánh dấu đủ thành phần khi đạt tiêu chí đã định nghĩa. Metadata cần giữ trạng thái phần nào chưa xác minh.
+The recording is marked complete only once defined criteria pass. Metadata retains status on any unverified parts.
 
-### 15.2. Lưu và truy xuất
+### 15.2. Storage and retrieval
 
-Kho giữ recording theo profile, đồng thời duy trì liên kết với người yêu cầu, tài khoản đích và quyết định.
+The store retains recordings per profile while maintaining links to requester, target account, and decision.
 
-Khi cần chuyển sang kho lạnh, profile và hạn không tự đổi. Công cụ phát lại, manifest và khóa vẫn phải truy xuất được theo mục tiêu.
+When moved to cold storage, profile and deadline do not auto-change. Playback tools, manifests, and keys must stay retrievable per targets.
 
-### 15.3. Phát hiện bất thường gần hết hạn
+### 15.3. Anomaly found near expiration
 
-Một cảnh báo liên quan xuất hiện gần thời điểm dự kiến xóa. Người có thẩm quyền yêu cầu giữ một tập phiên cùng audit liên quan.
+A related alert surfaces near scheduled deletion. An authorized person requests holding a set of sessions and related audits.
 
-Công việc xóa kiểm tra trạng thái mới trước bước không thể đảo ngược và không xử lý những đối tượng đang thuộc phạm vi giữ.
+The deletion job checks current status right before irreversible steps and skips objects under hold scope.
 
-Nhóm điều tra phát hiện một khoảng thiếu dữ liệu. Kết luận phải nêu khoảng trống, không gọi recording là đầy đủ chỉ vì phần còn lại phát được.
+Investigators discover a missing data interval. Conclusions must state the gap rather than calling the recording complete just because the rest plays back.
 
-### 15.4. Kết thúc việc giữ
+### 15.4. Releasing the hold
 
-Sau quyết định kết thúc, hệ thống đánh giá lại điều kiện lưu. Không mặc định tạo thêm một chu kỳ retention đầy đủ nếu policy không quy định.
+Once released, the system re-evaluates retention eligibility. Never automatically grant another full retention cycle unless policy specifies it.
 
-Việc xóa cần đi qua các lớp lưu thuộc phạm vi, ghi lỗi hoặc phần chờ xử lý. Bản xuất cho điều tra cũng có owner và vòng đời riêng.
+Deletion must traverse in-scope storage layers, logging errors or pending items. Investigative exports also carry their own owners and lifecycles.
 
-## 16. Hồ sơ retention minh họa
+## 16. Illustrative retention record
 
-Ví dụ sau là **mô tả thiết kế, không phải cấu hình chạy trực tiếp của một sản phẩm**. Thời hạn cụ thể được tham chiếu từ profile đã được tổ chức chấp nhận.
+The following example is a **design description, not directly runnable product config**. Specific durations are referenced from organization-approved profiles.
 
 ~~~yaml
 evidence_package:
@@ -525,108 +525,108 @@ evidence:
   deletion_result_reference: not-created-while-preservation-active
 ~~~
 
-Trạng thái giữ đang active nên dữ liệu không được xóa chỉ vì hạn thông thường đã tới.
+Because hold status is active, data must not be deleted merely because standard expiration arrived.
 
-Mọi trường tham chiếu phải phân giải được và có thẩm quyền. Một nhãn do client tùy ý gửi không tự tạo hoặc kết thúc quyết định giữ.
+Every reference field must resolve and be authoritative. Arbitrary client-sent tags neither initiate nor release preservation holds.
 
-## 17. Phân công trách nhiệm và xác minh
+## 17. Role assignment and verification
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| Chủ sở hữu chính sách PAM | Xác định phạm vi và mục tiêu bằng chứng |
-| Chủ sở hữu tài nguyên hoặc dịch vụ | Giải thích mức nhạy cảm, tác động và nhu cầu vận hành |
-| Đội vận hành PAM | Thu nhận và liên kết phiên theo phạm vi được giao |
-| Đội quản lý kho | Vận hành lưu, bảo vệ, chuyển tầng, backup và xóa |
-| Đội bảo mật hoặc điều tra | Đánh giá bằng chứng và đề xuất phạm vi giữ |
-| Người có thẩm quyền quyết định | Chấp nhận profile, ngoại lệ hoặc quyết định giữ theo phân công |
-| Người xem xét độc lập | Kiểm tra kết quả và giới hạn với mức độc lập phù hợp |
+| PAM policy owner | Defines evidence scope and goals |
+| Resource or service owner | Explains sensitivity, impact, and operational needs |
+| PAM operations team | Captures and links sessions within assigned scope |
+| Storage management team | Operates storage, protection, tiering, backups, and deletion |
+| Security or investigation team | Evaluates evidence and proposes hold scopes |
+| Authorizing decider | Approves profiles, exceptions, or hold decisions per delegation |
+| Independent reviewer | Inspects outcomes and limits with appropriate independence |
 
-Phải có đầu mối khi upload thiếu, mất khóa, phát lại lỗi hoặc một bản sao không xóa được. Chỉ gửi cảnh báo không bảo đảm công việc đã được nhận.
+Assign an escalation point when uploads miss segments, keys are lost, playback fails, or a copy fails deletion. Merely sending alerts does not guarantee intake.
 
-### Ma trận xác minh gợi ý
+### Suggested verification matrix
 
-| Kịch bản | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Một phiên hoàn tất bình thường | Nội dung, metadata, manifest và liên kết đúng |
-| Mất kết nối trong upload | Retry, độ đầy đủ và trạng thái chưa rõ được xử lý |
-| Một đoạn bị thay đổi hoặc thiếu | Có tín hiệu toàn vẹn hoặc thiếu thành phần |
-| Người ngoài phạm vi xem hoặc xuất | Bị hạn chế đúng policy, có bằng chứng phù hợp |
-| Khôi phục từ backup | Tìm, giải mã và phát lại được phần thuộc phạm vi |
-| Dữ liệu tới hạn nhưng đang được giữ | Không bị xóa theo lịch thông thường |
-| Policy thay đổi khi công việc xóa chờ chạy | Có kiểm tra trạng thái có hiệu lực |
-| Xóa một đối tượng dùng chunk chung | Không làm hỏng bằng chứng khác còn phải giữ |
-| Restore chứa dữ liệu đã xóa | Áp dụng lại trạng thái trước khi công bố theo thiết kế |
+| Normal completed session | Content, metadata, manifest, and links accurate |
+| Disconnection during upload | Retries, completeness, and unknown states handled |
+| Segment altered or missing | Integrity or missing-component signal raised |
+| Out-of-scope user views or exports | Restricted per policy with matching audit evidence |
+| Restoring from backup | In-scope portions searchable, decryptable, and playable |
+| Data hits deadline while on hold | Not deleted under normal schedule |
+| Policy changes while delete job queued | Effective state checked before execution |
+| Deleting object sharing chunks | Does not corrupt other evidence still under retention |
+| Restore contains deleted data | Reapplies status before publishing per design |
 
-Những phép kiểm tra cần dùng dữ liệu và môi trường phù hợp. Không xóa thử bằng chứng production đang cần giữ.
+Checks must use appropriate data and environments. Never test-delete production evidence that needs preserving.
 
-## 18. Chỉ số theo dõi và giới hạn kết luận
+## 18. Tracking metrics and conclusion limits
 
-Có thể theo dõi:
+Track:
 
-- Phiên có đủ gói bằng chứng theo profile.
-- Recording thiếu đoạn hoặc chưa có manifest cuối.
-- Độ trễ từ kết thúc thu nhận tới khả năng truy xuất.
-- Lỗi toàn vẹn, khóa hoặc công cụ phát lại.
-- Yêu cầu truy xuất đạt mục tiêu khôi phục.
-- Dữ liệu quá hạn chưa xử lý và nguyên nhân.
-- Quyết định giữ chưa được review.
-- Bản xuất chưa rõ owner hoặc vòng đời.
-- Công việc xóa chưa xác nhận đủ phạm vi.
+- Sessions with complete evidence packages per profile.
+- Recordings missing segments or final manifests.
+- Latency from capture end to retrievability.
+- Integrity, key, or playback tool failures.
+- Retrieval requests meeting recovery targets.
+- Overdue unaddressed data and root causes.
+- Holds awaiting review.
+- Exports lacking clear owners or lifecycles.
+- Deletion jobs unconfirmed across full scope.
 
-Cần định nghĩa mẫu số và trạng thái. Số tệp lưu thành công không bằng số phiên có bằng chứng đủ. Số yêu cầu xóa đã gửi không bằng số gói đã xử lý đầy đủ.
+Define denominators and states clearly. Successfully stored file counts do not equal sessions with complete evidence. Dispatched delete requests do not equal fully disposed packages.
 
-Một tỷ lệ toàn vẹn tốt trên những tệp đã nhận cũng không chứng minh không có tệp chưa từng được gửi. Phải kết hợp sức khỏe thu nhận và danh sách thành phần kỳ vọng.
+A strong integrity rate across received files also does not prove zero files failed to ship. Combine collector health with expected component lists.
 
-## 19. Những lỗi thường gặp
+## 19. Common mistakes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Chỉ lưu video | Có thể mất danh tính, quyết định và liên kết | Quản lý gói bằng chứng theo mục đích |
-| Mọi dữ liệu dùng chung một thời hạn | Lưu thiếu hoặc giữ quá nhiều không cần thiết | Phân loại và xác định profile |
-| Upload xong là báo đầy đủ | Có thể thiếu đoạn hoặc metadata | Kiểm tra manifest và trạng thái thu nhận |
-| Có hash là coi bằng chứng tuyệt đối tin cậy | Bỏ qua nguồn, khóa và dữ liệu chưa ghi | Xác định giả định và đối chiếu nguồn |
-| Chuyển kho lạnh đặt lại retention | Vòng đời lệch chính sách | Giữ mốc hoặc quyết định thay đổi rõ |
-| Không giữ khóa và công cụ đọc | Dữ liệu còn nhưng không sử dụng được | Quản lý phụ thuộc phục hồi |
-| Người từng mở phiên được xem mọi recording | Lộ dữ liệu ngoài nhiệm vụ | Phân quyền tiếp cận bằng chứng riêng |
-| Xóa tài khoản là xóa bằng chứng | Mất lịch sử cần giải thích | Tách vòng đời tài khoản và bằng chứng |
-| Xóa catalog rồi báo xóa mọi bản | Bản sao và backup có thể còn | Theo dõi phạm vi xử lý thực tế |
-| Restore làm xuất hiện dữ liệu đã hết hạn | Chính sách xóa bị vô hiệu hóa | Đối soát trạng thái sau khôi phục |
-| Giữ toàn kho vô thời hạn cho một vụ việc | Tăng dữ liệu và khó quản trị | Giữ có phạm vi, owner và review |
-| Ghi bí mật vào manifest điều tra | Tạo thêm nơi lộ credential | Dùng tham chiếu và xử lý bí mật riêng |
+| Storing video only | Loses identities, decisions, and links | Manage evidence packages by purpose |
+| All data shares one duration | Under-retains or over-keeps unnecessarily | Classify and define profiles |
+| Reporting complete on upload finish | May miss segments or metadata | Verify manifests and capture status |
+| Treating hashes as absolute proof | Overlooks source, keys, and uncaptured actions | State assumptions and cross-check sources |
+| Cold tiering resets retention | Lifecycle drifts from policy | Preserve milestone or explicit change decision |
+| Neglecting keys and readers | Data remains yet unusable | Manage recovery dependencies |
+| Session openers view all recordings | Out-of-task data exposure | Enforce separate evidence-access rights |
+| Deleting accounts deletes evidence | Loses audit history | Separate account and evidence lifecycles |
+| Deleting catalog reported as all copies gone | Replicas and backups may persist | Track actual processing scope |
+| Restore brings back expired data | Deletion policy defeated | Reconcile statuses post-restore |
+| Holding whole store indefinitely for one case | Bloat and governance burden | Scoped holds, owners, and reviews |
+| Writing secrets into investigation manifests | Creates extra credential exposure | Use references and handle secrets separately |
 
-## 20. Bài tập tự đánh giá
+## 20. Self-assessment exercise
 
-Một tổ chức giữ recording trong kho lạnh nhưng xóa metadata sớm hơn. Khóa giải mã do một nhóm cũ quản lý và chưa được kiểm tra khôi phục. Gần ngày hết hạn, một hồ sơ điều tra được mở nhưng công việc xóa đã đọc danh sách từ hôm trước. Nhóm vận hành cho rằng có thể khôi phục từ backup nếu lỡ xóa.
+An organization keeps recordings in cold storage while deleting metadata earlier. Decryption keys are managed by a legacy team and lack recovery testing. Near expiration, an investigative hold opens, yet the deletion job read its target list the prior day. Operations assumes accidental deletion can be recovered from backup.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao còn tệp recording chưa đủ đáp ứng mục tiêu bằng chứng?
-2. Những phụ thuộc nào cần có để tìm và phát lại?
-3. Vì sao công việc xóa cần đánh giá lại quyết định giữ?
-4. Backup có thay thế được cơ chế giữ đúng thời điểm không?
-5. Restore cần xử lý dữ liệu đã hết hạn hoặc đã xóa ra sao?
-6. Cần báo trạng thái thế nào nếu một phần bằng chứng đã mất?
+1. Why is having the recording file insufficient for evidence goals?
+2. Which dependencies are needed to locate and play it back?
+3. Why must deletion jobs re-evaluate holds?
+4. Can backups substitute for timely hold mechanisms?
+5. How must restores handle expired or deleted data?
+6. How should status be reported if part of the evidence was lost?
 
-### Gợi ý phân tích
+### Analysis hints
 
-**Giá trị sử dụng:** thiếu metadata có thể làm mất liên kết với người, tài nguyên và quyết định. Thiếu khóa hoặc công cụ đọc khiến nội dung không truy xuất được.
+**Usability:** missing metadata can sever links to people, resources, and decisions. Missing keys or readers render content irretrievable.
 
-**Phụ thuộc:** cần catalog, manifest, quyền, khóa, định dạng, công cụ và ngữ cảnh thời gian phù hợp.
+**Dependencies:** require catalog, manifest, permissions, keys, format, reader tools, and matching time context.
 
-**Quyết định giữ:** danh sách cũ có thể không còn hợp lệ. Cần cơ chế phối hợp trước bước không thể đảo ngược.
+**Holds:** yesterday's list may be stale. Coordination before irreversible steps is essential.
 
-**Backup:** không bảo đảm có đúng phần dữ liệu, đủ mới hoặc truy xuất kịp; không phải lý do bỏ kiểm soát xóa.
+**Backups:** do not guarantee exact data presence, freshness, or timely retrieval; never a reason to drop deletion controls.
 
-**Restore:** phải đối soát trạng thái giữ, xóa và quyền trước khi công bố dữ liệu theo thiết kế.
+**Restores:** must reconcile holds, deletions, and permissions before exposing data per design.
 
-**Thiếu bằng chứng:** ghi rõ phạm vi mất, nguồn còn lại và giới hạn kết luận. Không coi một bản phát lại được là bằng chứng toàn bộ phiên còn đầy đủ.
+**Missing evidence:** explicitly report lost scope, remaining sources, and conclusion limits. Never treat one playable file as proof the whole session remains intact.
 
-## 21. Những điểm cần ghi nhớ
+## 21. Key takeaways
 
-- Retention quản lý một gói bằng chứng có ngữ cảnh, không chỉ một tệp ghi hình.
-- Thời hạn, mốc tính, profile và trách nhiệm phải rõ; không có số ngày chung cho mọi trường hợp.
-- Tính toàn vẹn phải đi cùng độ đầy đủ, nguồn tin cậy và khả năng truy xuất.
-- Nội dung phiên và metadata đều có thể nhạy cảm; không biến bằng chứng thành kho bí mật thứ hai.
-- Kho lạnh, khóa, công cụ đọc và backup cần được quản lý như những phụ thuộc của bằng chứng.
-- Giữ phục vụ điều tra phải phối hợp với công việc xóa; restore không được âm thầm làm sống lại dữ liệu đã phải xử lý.
-- Chỉ kết luận theo phạm vi đã xác minh, gồm bản sao, lỗi và những giới hạn còn tồn tại.
+- Retention governs a contextual evidence package, not just a video file.
+- Duration, calculation milestones, profiles, and accountability must be explicit; no single day count fits all cases.
+- Integrity must accompany completeness, trusted sources, and retrievability.
+- Both session content and metadata can be sensitive; never turn evidence into a second secret store.
+- Cold storage, keys, readers, and backups must be managed as evidence dependencies.
+- Investigative holds must coordinate with deletion jobs; restores must never silently revive data slated for disposal.
+- Conclude strictly within verified scope, covering copies, failures, and remaining limits.

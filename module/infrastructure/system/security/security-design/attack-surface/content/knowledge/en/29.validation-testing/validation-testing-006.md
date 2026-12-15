@@ -1,16 +1,16 @@
-# Input fuzz testing
+# Input Fuzz Testing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích fuzz testing và vai trò của nó trong xác minh bề mặt tấn công; chọn đúng input surface, parser và trust boundary để kiểm thử; thiết kế harness, seed corpus, mutation strategy và test oracle; phân biệt coverage-guided, mutation-based, generation-based, property-based và protocol-aware fuzzing; phát hiện crash, memory corruption, parser differential, resource exhaustion và lỗi logic; đồng thời triage, tái hiện, sửa lỗi và đưa fuzzing vào CI/CD một cách an toàn. Bạn cũng sẽ biết cách giới hạn phạm vi, bảo vệ dữ liệu và dịch vụ, quản lý finding và chứng minh remediation bằng regression test.
+After this lesson, you will be able to explain fuzz testing and its role in validating the attack surface; choose appropriate input surfaces, parsers, and trust boundaries to test; design harnesses, seed corpora, mutation strategies, and test oracles; distinguish coverage-guided, mutation-based, generation-based, property-based, and protocol-aware fuzzing; detect crashes, memory corruption, parser differentials, resource exhaustion, and logic flaws; and triage, reproduce, fix bugs, and safely integrate fuzzing into CI/CD. You will also know how to restrict scope, protect data and services, manage findings, and prove remediation with regression tests.
 
-## 1. Fuzz testing là gì?
+## 1. What is fuzz testing?
 
-**Fuzz testing (fuzzing)** là kỹ thuật tự động tạo, biến đổi hoặc phát lại nhiều đầu vào khác nhau để quan sát cách một chương trình xử lý chúng. Mục tiêu là tìm hành vi bất thường mà test case được viết thủ công có thể bỏ sót, chẳng hạn crash, exception không được xử lý, memory corruption, parser disagreement, trạng thái không nhất quán hoặc tiêu thụ tài nguyên vượt giới hạn.
+**Fuzz testing (fuzzing)** is a technique that automatically generates, mutates, or replays a wide variety of inputs to observe how a program handles them. The goal is to uncover abnormal behavior that manually written test cases may miss, such as crashes, unhandled exceptions, memory corruption, parser disagreements, inconsistent states, or excessive resource consumption.
 
-Fuzzer có thể tạo input ngẫu nhiên, biến đổi input hợp lệ, sinh dữ liệu theo grammar/schema hoặc khám phá đường thực thi dựa trên coverage. Input được đưa vào một **target** (hàm, parser, API, service hoặc protocol implementation) thông qua một **harness** (môi trường gọi target và kiểm tra kết quả). Một **oracle** quyết định hành vi nào được xem là lỗi.
+A fuzzer can generate random inputs, mutate valid inputs, synthesize data from grammars/schemas, or explore execution paths guided by coverage. Inputs are fed into a **target** (a function, parser, API, service, or protocol implementation) through a **harness** (the environment that invokes the target and inspects results). An **oracle** decides which behaviors count as failures.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~text
 Seed corpus / input model
@@ -31,217 +31,217 @@ Crash / sanitizer / invariant / timeout / coverage
 Triage -> Minimize -> Reproduce -> Fix -> Regression corpus
 ~~~
 
-Fuzzing không thay thế unit test, integration test, code review, threat modeling hoặc penetration test. Nó bổ sung một cách khám phá input space rộng và khó dự đoán.
+Fuzzing does not replace unit tests, integration tests, code reviews, threat modeling, or penetration testing. It complements them by systematically exploring a broad, hard-to-predict input space.
 
-## 2. Vì sao fuzz testing quan trọng với attack surface?
+## 2. Why is fuzz testing important for the attack surface?
 
-Attack surface có nhiều điểm nhận dữ liệu từ bên ngoài hoặc từ thành phần khác: API, file upload, message queue, webhook, protocol, parser, import/export, configuration, archive, image, document, token và RPC. Mỗi điểm vào đều có thể nhận dữ liệu không đầy đủ, sai định dạng, bất thường hoặc được tạo có chủ đích.
+An attack surface has many points that accept data from outside or from other components: APIs, file uploads, message queues, webhooks, protocols, parsers, imports/exports, configurations, archives, images, documents, tokens, and RPCs. Every entry point can receive incomplete, malformed, anomalous, or intentionally crafted data.
 
-Fuzzing hỗ trợ:
+Fuzzing helps:
 
-- Tìm input validation thiếu hoặc không nhất quán.
-- Phát hiện parser crash, memory safety bug và lỗi xử lý boundary value.
-- Tìm khác biệt giữa gateway, proxy, framework và backend khi diễn giải cùng một input.
-- Kiểm tra giới hạn kích thước, độ sâu, số phần tử, timeout và concurrency.
-- Phát hiện state machine xử lý sai thứ tự message hoặc retry.
-- Kiểm tra các giả định trong trust boundary và data flow.
-- Tìm lỗi trong thư viện, codec và dependency được dùng bởi nhiều service.
-- Tạo regression corpus để ngăn lỗi tái xuất hiện.
+- Find missing or inconsistent input validation.
+- Detect parser crashes, memory safety bugs, and boundary-value handling flaws.
+- Uncover differences among gateways, proxies, frameworks, and backends when interpreting the same input.
+- Test limits on size, depth, element counts, timeouts, and concurrency.
+- Detect state machines mishandling out-of-order messages or retries.
+- Verify assumptions across trust boundaries and data flows.
+- Find bugs in libraries, codecs, and dependencies shared across many services.
+- Build a regression corpus to prevent bugs from reappearing.
 
-Một parser được gọi từ public API có thể là entry point quan trọng. Một parser chỉ nhận message nội bộ vẫn cần được kiểm tra nếu producer khác có thể publish dữ liệu hoặc workload bị compromise có thể ghi vào queue.
+A parser called from a public API can be a critical entry point. A parser that only receives internal messages still needs testing if another producer can publish data or a compromised workload can write to the queue.
 
-## 3. Phân biệt fuzzing với các kỹ thuật kiểm thử khác
+## 3. Distinguishing fuzzing from other testing techniques
 
-| Kỹ thuật | Cách tiếp cận | Vai trò bổ sung |
+| Technique | Approach | Complementary Role |
 |---|---|---|
-| Unit test | Kiểm tra case được viết rõ | Xác nhận hành vi mong đợi và regression |
-| Boundary testing | Kiểm tra giá trị biên đã chọn | Bao phủ các giới hạn đã biết |
-| Property-based testing | Sinh dữ liệu và kiểm tra property/invariant | Tìm phản ví dụ cho quy tắc tổng quát |
-| Fuzz testing | Sinh/biến đổi nhiều input và quan sát hành vi | Khám phá case chưa được dự đoán |
-| Static analysis | Phân tích source/bytecode mà không chạy target | Phát hiện pattern rủi ro và data flow |
-| Dynamic analysis | Quan sát chương trình khi chạy | Phát hiện lỗi runtime, memory và behavior |
-| Penetration testing | Kiểm tra exploitability trong scope được duyệt | Đánh giá đường tấn công thực tế |
+| Unit testing | Tests explicitly written cases | Confirms expected behavior and prevents regressions |
+| Boundary testing | Tests chosen boundary values | Covers known limits |
+| Property-based testing | Generates data and checks properties/invariants | Finds counterexamples to general rules |
+| Fuzz testing | Generates/mutates many inputs and observes behavior | Discovers unanticipated cases |
+| Static analysis | Analyzes source/bytecode without executing the target | Identifies risky patterns and data flows |
+| Dynamic analysis | Observes the program during execution | Detects runtime, memory, and behavioral bugs |
+| Penetration testing | Tests exploitability within an approved scope | Evaluates real-world attack paths |
 
-Property-based testing và fuzzing có thể kết hợp. Một property như “parse rồi serialize không làm thay đổi giá trị chuẩn hóa” có thể được kiểm tra trên hàng nghìn input được sinh tự động.
+Property-based testing and fuzzing can be combined. A property such as "parsing then serializing preserves the canonical value" can be tested across thousands of automatically generated inputs.
 
-## 4. Thuật ngữ cơ bản
+## 4. Basic terminology
 
-- **Target:** hàm, binary, service, endpoint hoặc protocol implementation được kiểm tra.
-- **Harness:** code hoặc môi trường đưa input vào target, cấu hình state và quan sát output.
-- **Seed corpus:** tập input ban đầu, thường gồm input hợp lệ và đại diện cho các nhánh quan trọng.
-- **Mutation:** biến đổi seed bằng cách chèn, xóa, thay byte, đổi field hoặc thay cấu trúc.
-- **Generation:** tạo input từ grammar, schema, model hoặc constraint.
-- **Coverage:** mức độ code/branch/state được thực thi trong lần fuzzing.
-- **Feedback:** tín hiệu giúp fuzzer chọn input tiếp theo, ví dụ coverage mới hoặc crash.
-- **Oracle:** quy tắc phát hiện hành vi sai.
-- **Crash artifact:** input tối thiểu hoặc input gây lỗi được lưu để tái hiện.
-- **Corpus minimization:** loại input dư thừa mà vẫn giữ coverage/behavior cần thiết.
-- **Reproducer:** lệnh, harness, seed và cấu hình để tái hiện finding.
-- **Flaky finding:** lỗi không tái hiện ổn định do race, timing, environment hoặc nondeterminism.
+- **Target:** the function, binary, service, endpoint, or protocol implementation under test.
+- **Harness:** code or environment that feeds inputs to the target, sets up state, and observes outputs.
+- **Seed corpus:** the initial set of inputs, typically containing valid inputs representing key branches.
+- **Mutation:** altering a seed by inserting, deleting, flipping bytes, changing fields, or modifying structure.
+- **Generation:** creating inputs from grammars, schemas, models, or constraints.
+- **Coverage:** the extent of code/branches/states executed during a fuzzing run.
+- **Feedback:** signals helping the fuzzer pick the next input, such as new coverage or crashes.
+- **Oracle:** the rule that detects erroneous behavior.
+- **Crash artifact:** the minimal or triggering input saved for reproduction.
+- **Corpus minimization:** removing redundant inputs while preserving necessary coverage/behavior.
+- **Reproducer:** the command, harness, seed, and configuration to reproduce a finding.
+- **Flaky finding:** an intermittently reproducible failure caused by races, timing, environment, or nondeterminism.
 
-## 5. Xác định phạm vi và quy tắc an toàn
+## 5. Defining scope and safety rules
 
-Fuzzing có thể tạo lượng lớn request hoặc input bất thường. Trước khi chạy, xác định rõ target, môi trường, cường độ và tác động được phép.
+Fuzzing can generate high volumes of requests or malformed inputs. Before running, clearly define targets, environments, intensity, and permitted impact.
 
-Scope tối thiểu:
+Minimum scope:
 
-- Target, phiên bản, build ID và owner.
-- Environment: local, dedicated test, staging hoặc production được phê duyệt rõ ràng.
-- Entry point, route, protocol, parser và downstream dependency.
-- Source identity và credential test.
-- Data classification; chỉ dùng synthetic hoặc dữ liệu đã được phê duyệt.
-- Giới hạn request rate, concurrency, payload size, CPU, memory và thời lượng.
-- Network egress và destination được phép.
-- Điều kiện dừng, rollback, người trực và kênh liên lạc.
-- Vị trí lưu corpus, crash artifact, log và retention.
+- Target, version, build ID, and owner.
+- Environment: local, dedicated test, staging, or explicitly approved production.
+- Entry points, routes, protocols, parsers, and downstream dependencies.
+- Source identity and test credentials.
+- Data classification; use only synthetic or approved data.
+- Limits on request rate, concurrency, payload size, CPU, memory, and duration.
+- Permitted network egress and destinations.
+- Stop conditions, rollback, on-call contacts, and communication channels.
+- Storage location for corpora, crash artifacts, logs, and retention.
 
-Nguyên tắc an toàn:
+Safety principles:
 
-- Chỉ fuzz hệ thống do tổ chức sở hữu hoặc đã được cho phép bằng văn bản.
-- Ưu tiên target local/container cô lập hoặc test environment chuyên dụng.
-- Không fuzz public service của bên thứ ba hoặc Internet-wide target.
-- Không dùng dữ liệu khách hàng, credential thật hoặc secret thật làm seed.
-- Không để test tự động gửi email, thanh toán, xóa dữ liệu hoặc kích hoạt side effect thật.
-- Chặn egress không cần thiết và dùng test identity có quyền tối thiểu.
-- Có resource quota, timeout, rate limit và kill switch.
-- Không chạy payload gây phá hoại ngoài scope; mục tiêu là quan sát xử lý input, không gây gián đoạn.
+- Fuzz only systems owned by the organization or authorized in writing.
+- Prefer isolated local/container targets or dedicated test environments.
+- Never fuzz third-party public services or Internet-wide targets.
+- Never use customer data, real credentials, or real secrets as seeds.
+- Never allow automated tests to send real emails, process payments, delete data, or trigger real side effects.
+- Block unnecessary egress and use least-privilege test identities.
+- Enforce resource quotas, timeouts, rate limits, and a kill switch.
+- Never run destructive payloads out of scope; the goal is observing input handling, not causing disruption.
 
-Nếu chỉ có production để kiểm tra, ưu tiên review cấu hình, harness offline, canary endpoint hoặc test synthetic có giới hạn và change approval. Không mặc định rằng “fuzz nhẹ” là an toàn.
+If only production is available to check, prioritize config reviews, offline harnesses, canary endpoints, or constrained synthetic tests with change approval. Never assume "light fuzzing" is automatically safe.
 
-## 6. Chọn input surface
+## 6. Selecting input surfaces
 
-Bắt đầu từ inventory entry point và data flow. Xác định nơi bytes hoặc structured input đi vào parser/handler.
+Start from the entry point and data flow inventory. Identify where bytes or structured inputs enter a parser/handler.
 
-| Input surface | Ví dụ | Đặc điểm cần fuzz |
+| Input Surface | Examples | Characteristics to Fuzz |
 |---|---|---|
-| HTTP/API | Path, query, header, body, cookie | Encoding, method, duplicate field, size, schema |
-| File upload/import | JSON, XML, YAML, PDF, image, archive | Parser, compression, metadata, nesting, truncation |
-| Authentication | Token, JWT, SAML/OIDC response, session blob | Encoding, claim, signature boundary, expiry, parser |
-| Network protocol | TLS framing, custom binary protocol | Length, state transition, fragmentation, malformed frame |
-| Messaging | Queue event, webhook, RPC message | Schema, ordering, duplicate, replay, version |
-| Database boundary | Query parameter, serialized field, migration input | Type, encoding, constraint, transaction invariant |
-| Configuration | YAML/TOML/JSON/env/config file | Unknown key, type, nesting, default, precedence |
-| Archive/document | ZIP/TAR, office document, media container | Entry count, path, compression, malformed structure |
-| CLI/IPC | Argument, environment, pipe, local socket | Quoting, delimiter, length, state, permissions |
-| Cloud integration | Event payload, metadata response, policy document | Trust context, schema, pagination, size, retry |
+| HTTP/API | Paths, queries, headers, bodies, cookies | Encoding, methods, duplicate fields, sizes, schemas |
+| File upload/import | JSON, XML, YAML, PDF, images, archives | Parsers, compression, metadata, nesting, truncation |
+| Authentication | Tokens, JWTs, SAML/OIDC responses, session blobs | Encoding, claims, signature boundaries, expiry, parsers |
+| Network protocols | TLS framing, custom binary protocols | Lengths, state transitions, fragmentation, malformed frames |
+| Messaging | Queue events, webhooks, RPC messages | Schemas, ordering, duplicates, replays, versions |
+| Database boundaries | Query parameters, serialized fields, migration inputs | Types, encoding, constraints, transaction invariants |
+| Configuration | YAML/TOML/JSON/env/config files | Unknown keys, types, nesting, defaults, precedence |
+| Archives/documents | ZIP/TAR, office documents, media containers | Entry counts, paths, compression, malformed structures |
+| CLI/IPC | Arguments, environment, pipes, local sockets | Quoting, delimiters, lengths, state, permissions |
+| Cloud integrations | Event payloads, metadata responses, policy documents | Trust context, schemas, pagination, sizes, retries |
 
-Không chỉ fuzz endpoint public. Một file được đưa vào worker, message từ partner hoặc configuration được nạp lúc startup cũng có thể là attack surface.
+Do not fuzz only public endpoints. A file passed to a worker, a message from a partner, or a configuration loaded at startup can all be part of the attack surface.
 
-## 7. Ưu tiên target
+## 7. Prioritizing targets
 
-Không thể fuzz mọi thứ cùng lúc. Chọn target theo rủi ro và khả năng quan sát.
+Not everything can be fuzzed at once. Select targets based on risk and observability.
 
-Yếu tố ưu tiên:
+Prioritization factors:
 
-- Mức độ exposure: Internet, partner, internal, privileged hoặc local.
-- Độ nhạy cảm của asset downstream.
-- Độ phức tạp của parser/protocol và số dependency.
-- Quyền của process/worker xử lý input.
-- Lịch sử bug, CVE, crash hoặc incident.
-- Khả năng input được attacker kiểm soát.
-- Số service dùng chung parser/library.
-- Khả năng tạo harness và oracle ổn định.
-- Mức độ ảnh hưởng nếu target crash hoặc tiêu thụ tài nguyên.
+- Exposure level: Internet, partner, internal, privileged, or local.
+- Sensitivity of downstream assets.
+- Complexity of the parser/protocol and dependency count.
+- Privileges of the process/worker handling the input.
+- History of bugs, CVEs, crashes, or incidents.
+- Extent to which inputs are attacker-controlled.
+- Number of services sharing the parser/library.
+- Feasibility of building a stable harness and oracle.
+- Impact if the target crashes or exhausts resources.
 
-Ưu tiên parser public xử lý file hoặc token có quyền cao hơn một helper nội bộ ít exposure. Tuy nhiên, thư viện dùng chung cho nhiều service có thể có blast radius lớn và cần fuzz ở cấp library.
+Prioritize public parsers handling files or tokens with high privileges over low-exposure internal helpers. However, a shared library used across many services can have a large blast radius and needs library-level fuzzing.
 
-## 8. Các phương pháp fuzzing
+## 8. Fuzzing approaches
 
 ### 8.1. Mutation-based fuzzing
 
-Mutation-based fuzzer bắt đầu từ seed và biến đổi input:
+Mutation-based fuzzers start from seeds and alter inputs:
 
-- Bit/byte flip, insertion, deletion và duplication.
-- Thay delimiter, encoding, length hoặc magic value.
-- Thay số, string, null, boolean và enum.
-- Thay thứ tự field hoặc lặp field.
-- Cắt input ở nhiều offset.
-- Ghép đoạn từ nhiều seed.
-- Thay boundary value và ký tự Unicode.
+- Bit/byte flips, insertions, deletions, and duplications.
+- Altering delimiters, encoding, lengths, or magic values.
+- Changing numbers, strings, nulls, booleans, and enums.
+- Reordering or repeating fields.
+- Truncating inputs at various offsets.
+- Splicing segments across multiple seeds.
+- Substituting boundary values and Unicode characters.
 
-Ưu điểm là đơn giản, tận dụng input thực tế và thường giữ được cấu trúc đủ để parser đi sâu. Nhược điểm là mutation ngẫu nhiên có thể phá cấu trúc quá sớm và không vượt được validation phức tạp.
+The advantage is simplicity—leveraging realistic inputs and often preserving enough structure to reach deeper parser paths. The disadvantage is that random mutations may break structure too early and fail to pass complex validation.
 
 ### 8.2. Generation-based fuzzing
 
-Generation-based fuzzer tạo input từ grammar, schema hoặc model. Ví dụ, sinh JSON theo schema API, message theo protobuf descriptor hoặc request theo state machine.
+Generation-based fuzzers synthesize inputs from grammars, schemas, or models—for example, generating JSON from an API schema, messages from a protobuf descriptor, or requests from a state machine.
 
-Ưu điểm:
+Advantages:
 
-- Sinh được nhiều input hợp lệ để đi sâu vào business logic.
-- Kiểm soát được type, field và dependency giữa field.
-- Có thể tập trung vào tổ hợp boundary value.
+- Produces many valid inputs that reach deep into business logic.
+- Controls types, fields, and cross-field dependencies.
+- Can focus on combinations of boundary values.
 
-Nhược điểm là cần xây dựng và duy trì grammar/schema; nếu model quá giống implementation, có thể bỏ sót sai lệch trong parser.
+The disadvantage is needing to build and maintain grammars/schemas; if the model mirrors the implementation too closely, it may miss divergences in the parser.
 
 ### 8.3. Coverage-guided fuzzing
 
-Coverage-guided fuzzer đo code path/branch được thực thi và ưu tiên input tạo coverage mới. Đây là cách hữu ích với parser, codec và library có harness ổn định.
+Coverage-guided fuzzers measure executed code paths/branches and prioritize inputs that yield new coverage. This is effective for parsers, codecs, and libraries with stable harnesses.
 
-Coverage không phải thước đo hoàn chỉnh của security. Một nhánh được chạy không có nghĩa logic đúng; code coverage cao không chứng minh mọi state hoặc authorization path đã được kiểm tra.
+Coverage is not a complete measure of security. Executing a branch does not mean its logic is right; high code coverage does not prove every state or authorization path has been checked.
 
-### 8.4. Grammar-aware và structure-aware fuzzing
+### 8.4. Grammar-aware and structure-aware fuzzing
 
-Fuzzer hiểu cấu trúc input có thể thay đổi field hoặc node mà vẫn giữ định dạng hợp lệ. Ví dụ JSON AST mutation, XML tree mutation hoặc protocol message mutation.
+Fuzzers that understand input structure can modify fields or nodes while keeping the format valid—for example, JSON AST mutation, XML tree mutation, or protocol message mutation.
 
-Kết hợp cả input hợp lệ và input sai cấu trúc để kiểm tra:
+Combine both valid and structurally malformed inputs to test:
 
 - Parser acceptance/rejection.
 - Schema validation.
 - Semantic validation.
-- Error handling và resource limit.
-- Khác biệt giữa parser trước và sau gateway.
+- Error handling and resource limits.
+- Differences between pre-gateway and post-gateway parsers.
 
 ### 8.5. Stateful/protocol fuzzing
 
-Một protocol có thể phụ thuộc thứ tự message và trạng thái session. Stateful fuzzer tạo chuỗi thao tác thay vì một input độc lập.
+A protocol may depend on message ordering and session state. Stateful fuzzers generate sequences of operations rather than isolated single inputs.
 
-Ví dụ:
+Example:
 
 ~~~text
 Connect -> Authenticate -> Create resource -> Update -> Close
 ~~~
 
-Biến thể có thể gồm gửi update trước authenticate, duplicate create, close lặp lại, token hết hạn giữa flow hoặc message đến sai thứ tự. Chỉ kiểm tra trong environment test và với resource giả.
+Variants may include sending update before authenticate, duplicate creates, repeated closes, token expiration mid-flow, or out-of-order messages. Test only in test environments with synthetic resources.
 
 ### 8.6. Differential fuzzing
 
-Differential fuzzing đưa cùng input vào hai implementation hoặc hai phiên bản và so sánh kết quả. Nó hữu ích để tìm parser disagreement giữa proxy và backend, giữa runtime version hoặc giữa serializer và deserializer.
+Differential fuzzing feeds the same input into two implementations or two versions and compares outputs. It helps find parser disagreements between proxies and backends, across runtime versions, or between serializers and deserializers.
 
-Khác biệt không tự động là vulnerability. Cần xác định semantics mong đợi, normalization và liệu disagreement có thể tạo bypass, data corruption hoặc security boundary mismatch.
+A difference is not automatically a vulnerability. Determine the intended semantics, normalization rules, and whether the disagreement creates a bypass, data corruption, or security boundary mismatch.
 
 ### 8.7. Property-based fuzzing
 
-Property-based testing sinh nhiều giá trị và kiểm tra invariant. Ví dụ:
+Property-based testing generates many values and verifies invariants. Examples:
 
-- Parse input hợp lệ không crash.
-- Serialize rồi parse lại giữ cùng giá trị chuẩn hóa.
-- Parser từ chối dữ liệu vượt giới hạn.
-- Authorization không bao giờ cho phép tenant A đọc resource tenant B.
-- Một operation idempotent không tạo side effect trùng khi retry.
+- Parsing valid inputs never crashes.
+- Serializing then re-parsing preserves the same canonical value.
+- Parsers reject data exceeding limits.
+- Authorization never allows tenant A to read tenant B's resources.
+- Idempotent operations create no duplicate side effects on retry.
 
-Property cần độc lập với implementation để tránh test chỉ xác nhận lại cùng lỗi.
+Properties must be independent of the implementation to avoid tests simply confirming the same bug.
 
-## 9. Thiết kế harness
+## 9. Harness design
 
-Harness quyết định fuzzing có đi đến đúng code path và cho kết quả đáng tin cậy hay không.
+The harness determines whether fuzzing reaches the intended code paths and produces trustworthy results.
 
-Harness nên:
+A harness should:
 
-- Nhận input theo interface chuẩn, ví dụ byte array hoặc message object.
-- Reset state giữa các lần chạy nếu target cần trạng thái sạch.
-- Khởi tạo dependency giả hoặc test fixture.
-- Gọi target với timeout/resource limit.
-- Bắt exception dự kiến nhưng không che crash bất thường.
-- Kiểm tra invariant và output.
-- Không gọi hệ thống bên ngoài hoặc side effect thật.
-- Có thể tái hiện bằng một input duy nhất.
-- Ghi build ID, target version và seed ID.
+- Accept input through a standard interface, such as a byte array or message object.
+- Reset state between runs if the target requires clean state.
+- Initialize mock dependencies or test fixtures.
+- Invoke the target with timeouts/resource limits.
+- Catch expected exceptions without masking abnormal crashes.
+- Check invariants and outputs.
+- Avoid external system calls or real side effects.
+- Reproduce deterministically from a single input.
+- Record build ID, target version, and seed ID.
 
-Một harness kém có thể che lỗi bằng cách bắt mọi exception rồi trả success, hoặc gây false positive do state từ input trước còn tồn tại. Cần kiểm tra harness trước khi chạy campaign dài.
+A poor harness can mask bugs by catching all exceptions and returning success, or cause false positives via leftover state from prior inputs. Validate the harness before running long campaigns.
 
-### 9.1. Harness cho parser
+### 9.1. Parser harnesses
 
-Parser thường là target tốt vì có thể chạy in-process, không cần network và dễ kiểm soát input. Một harness cơ bản cần gọi parser, kiểm tra output contract và giải phóng resource.
+Parsers are often strong targets because they run in-process, need no network, and offer easy input control. A basic harness invokes the parser, checks the output contract, and releases resources.
 
 Pseudocode:
 
@@ -257,393 +257,393 @@ fuzz_one(input_bytes):
         assert rejection is controlled and does not leak secrets
 ~~~
 
-Không bắt mọi lỗi rồi bỏ qua. Crash, sanitizer finding, timeout hoặc invariant violation cần được giữ lại để triage.
+Do not catch and ignore every error. Crashes, sanitizer findings, timeouts, or invariant violations must be preserved for triage.
 
-### 9.2. Harness cho API
+### 9.2. API harnesses
 
-API harness có thể gọi handler trực tiếp trong test app hoặc gửi request đến service chuyên dụng. Ưu tiên in-process khi muốn tốc độ và kiểm soát; dùng integration harness khi cần kiểm tra gateway, auth middleware, serialization hoặc network boundary.
+API harnesses can call handlers directly inside a test app or send requests to a dedicated service. Prefer in-process for speed and control; use integration harnesses when testing gateways, auth middleware, serialization, or network boundaries.
 
-API harness cần:
+API harnesses need:
 
-- Test tenant/user và credential giả.
-- Database/storage/queue sandbox.
-- Cleanup hoặc transaction rollback.
-- Request rate/concurrency limit.
-- Không gửi email, thanh toán hoặc webhook thật.
-- Kiểm tra status, response schema, side effect và audit event.
+- Test tenants/users and synthetic credentials.
+- Sandboxed databases/storage/queues.
+- Cleanup or transaction rollbacks.
+- Request rate/concurrency limits.
+- No real emails, payments, or webhooks.
+- Verification of status, response schemas, side effects, and audit events.
 
-### 9.3. Harness cho parser native
+### 9.3. Native parser harnesses
 
-Với parser native hoặc memory-unsafe, dùng build có sanitizer, symbol và debug information. Tách process nếu crash có thể làm dừng test runner; giới hạn memory/CPU và lưu input gây lỗi.
+For native or memory-unsafe parsers, use builds with sanitizers, symbols, and debug information. Isolate processes if crashes can halt the test runner; enforce memory/CPU limits and save failing inputs.
 
-## 10. Seed corpus
+## 10. Seed corpora
 
-Seed corpus tốt giúp fuzzer đi vào nhiều code path hơn.
+A good seed corpus helps the fuzzer reach deeper code paths.
 
-Nguồn seed:
+Seed sources:
 
-- Input hợp lệ từ schema/spec và test fixture.
-- Input tối thiểu cho từng message/format.
-- Input bao phủ từng version hoặc feature.
-- Regression test từ bug đã sửa.
-- Synthetic sample đại diện cho dữ liệu thật nhưng không chứa PII/secret.
-- Edge case được viết thủ công.
-- Protocol sequence hợp lệ.
+- Valid inputs from schemas/specs and test fixtures.
+- Minimal inputs for each message/format.
+- Inputs covering each version or feature.
+- Regression tests from previously fixed bugs.
+- Synthetic samples representing real data without PII/secrets.
+- Handcrafted edge cases.
+- Valid protocol sequences.
 
-Seed nên nhỏ, đa dạng và được phân loại. Không đưa log hoặc file khách hàng trực tiếp vào corpus. Loại bỏ credential, token, metadata định danh và dữ liệu không cần thiết.
+Seeds should be small, diverse, and categorized. Do not put logs or customer files directly into a corpus. Strip credentials, tokens, identifying metadata, and unnecessary data.
 
-Quản lý corpus:
+Corpus management:
 
-- Gắn ID, format, source, version và expected behavior.
-- Hash file để nhận diện duplicate.
-- Minimize input nhưng giữ đặc trưng cần thiết.
-- Review seed trước khi commit.
-- Tách corpus công khai, nội bộ và nhạy cảm.
-- Retain crash reproducer theo policy.
-- Theo dõi kích thước và thời gian chạy của corpus.
+- Tag ID, format, source, version, and expected behavior.
+- Hash files to detect duplicates.
+- Minimize inputs while retaining essential features.
+- Review seeds before committing.
+- Separate public, internal, and sensitive corpora.
+- Retain crash reproducers per policy.
+- Monitor corpus size and execution time.
 
-## 11. Mutation strategy và boundary value
+## 11. Mutation strategies and boundary values
 
-Mutation hiệu quả cần bao phủ cả lỗi cú pháp, cấu trúc và ngữ nghĩa.
+Effective mutation must cover syntactic, structural, and semantic errors.
 
-Nhóm mutation:
+Mutation categories:
 
-- **Length:** 0, 1, giới hạn tối đa, vượt giới hạn, length mismatch.
-- **Encoding:** UTF-8 lỗi, Unicode normalization, null byte, invalid sequence.
-- **Structure:** field thiếu/thừa, duplicate key, nesting sâu, array rỗng/lớn.
-- **Type:** string thay số, boolean thay object, null thay required field.
-- **Ordering:** đổi thứ tự field/message, duplicate hoặc reorder event.
-- **Numeric:** âm, zero, max/min, overflow boundary, exponent và precision.
-- **Path/identifier:** separator, case, percent-encoding, reserved character.
-- **Compression/archive:** entry count, metadata, truncated stream, ratio boundary.
-- **State:** token expiry, duplicate operation, retry, disconnect và reconnect.
+- **Length:** 0, 1, maximum limit, over limit, length mismatches.
+- **Encoding:** malformed UTF-8, Unicode normalization, null bytes, invalid sequences.
+- **Structure:** missing/extra fields, duplicate keys, deep nesting, empty/large arrays.
+- **Type:** string instead of number, boolean instead of object, null for required fields.
+- **Ordering:** swapping field/message order, duplicating or reordering events.
+- **Numeric:** negative, zero, max/min, overflow boundaries, exponents, and precision.
+- **Path/identifier:** separators, case, percent-encoding, reserved characters.
+- **Compression/archive:** entry counts, metadata, truncated streams, ratio boundaries.
+- **State:** token expiry, duplicate operations, retries, disconnects, and reconnects.
 
-Không chỉ fuzz các input hoàn toàn ngẫu nhiên. Input gần hợp lệ thường đi sâu hơn vào logic ứng dụng và tạo finding có giá trị.
+Do not fuzz only completely random inputs. Near-valid inputs often penetrate deeper into application logic and yield higher-value findings.
 
-## 12. Test oracle và hành vi cần phát hiện
+## 12. Test oracles and behaviors to detect
 
-Fuzzer cần biết điều gì là bất thường. Không có oracle, một campaign có thể chạy lâu nhưng chỉ thu thập output khó diễn giải.
+A fuzzer needs to know what constitutes abnormal behavior. Without an oracle, a campaign can run for hours collecting hard-to-interpret output.
 
-Oracle phổ biến:
+Common oracles:
 
-- Process crash hoặc unexpected termination.
-- Memory sanitizer: out-of-bounds, use-after-free, double-free, undefined behavior.
-- Unhandled exception hoặc panic không được phép.
-- Timeout hoặc resource consumption vượt budget.
-- Vi phạm invariant/business rule.
-- Parser chấp nhận input ngoài schema hoặc từ chối input hợp lệ.
-- Hai implementation diễn giải cùng input khác nhau ở security-relevant field.
-- Side effect không được phép hoặc trạng thái bị thay đổi một phần.
-- Authorization/tenant isolation invariant bị vi phạm.
-- Audit event bị thiếu hoặc ghi sai actor/outcome.
+- Process crashes or unexpected terminations.
+- Memory sanitizers: out-of-bounds, use-after-free, double-free, undefined behavior.
+- Unhandled exceptions or disallowed panics.
+- Timeouts or resource consumption exceeding budgets.
+- Invariant/business rule violations.
+- Parser accepting out-of-schema inputs or rejecting valid inputs.
+- Two implementations interpreting the same input differently on security-relevant fields.
+- Unauthorized side effects or partially mutated state.
+- Authorization/tenant isolation invariant violations.
+- Missing audit events or misrecorded actors/outcomes.
 
-HTTP 500 có thể là dấu hiệu cần điều tra nhưng không phải mọi 500 đều là vulnerability. Một HTTP 400 có thể là hành vi đúng nếu input sai. Oracle cần phân biệt rejection an toàn với crash, leakage hoặc state corruption.
+An HTTP 500 may warrant investigation, though not every 500 is a vulnerability. An HTTP 400 may be correct behavior for bad input. Oracles must distinguish safe rejection from crashes, leakage, or state corruption.
 
-## 13. Memory safety và runtime instrumentation
+## 13. Memory safety and runtime instrumentation
 
-Với code native, sanitizer và runtime instrumentation giúp phát hiện lỗi khó thấy.
+For native code, sanitizers and runtime instrumentation help reveal hard-to-spot bugs.
 
-Các loại tín hiệu:
+Signal types:
 
-- AddressSanitizer: một số lỗi truy cập bộ nhớ ngoài giới hạn, use-after-free.
-- UndefinedBehaviorSanitizer: một số hành vi undefined trong C/C++.
-- MemorySanitizer: một số trường hợp đọc uninitialized memory.
-- ThreadSanitizer: data race trong cấu hình và workload phù hợp.
-- Leak sanitizer/profiler: memory leak hoặc resource growth.
-- Runtime assertion và invariant checker.
+- AddressSanitizer: certain out-of-bounds memory accesses, use-after-free.
+- UndefinedBehaviorSanitizer: certain undefined behaviors in C/C++.
+- MemorySanitizer: certain reads of uninitialized memory.
+- ThreadSanitizer: data races under suitable configurations and workloads.
+- Leak sanitizers/profilers: memory leaks or resource growth.
+- Runtime assertions and invariant checkers.
 
-Chọn instrumentation phù hợp với target và toolchain. Sanitizer build có thể chậm hơn production build và không đại diện đầy đủ cho mọi hành vi runtime; dùng nó để tìm lỗi, sau đó xác minh trong cấu hình build phù hợp.
+Select instrumentation suited to the target and toolchain. Sanitizer builds can run slower than production builds and may not reflect every runtime behavior; use them to find bugs, then verify in appropriate build configurations.
 
-## 14. Resource exhaustion và denial of service
+## 14. Resource exhaustion and denial of service
 
-Input có thể làm parser hoặc service tiêu thụ tài nguyên bất thường dù không gây crash.
+Inputs can cause a parser or service to consume excessive resources without crashing.
 
-Kiểm tra:
+Check:
 
-- Payload size và decompressed size.
-- Nesting depth, object count, field count và alias expansion.
-- CPU time và memory allocation.
-- Regex/backtracking và algorithmic complexity.
-- Queue backlog, retry storm và concurrency.
+- Payload size and decompressed size.
+- Nesting depth, object count, field count, and alias expansion.
+- CPU time and memory allocations.
+- Regex/backtracking and algorithmic complexity.
+- Queue backlogs, retry storms, and concurrency.
 - Connection/session exhaustion.
-- File descriptor, thread, socket và temporary storage.
-- Timeout propagation và cancellation.
+- File descriptors, threads, sockets, and temporary storage.
+- Timeout propagation and cancellation.
 
-Đặt budget rõ ràng cho mỗi iteration. Dừng campaign nếu target vượt ngưỡng đã thỏa thuận. Không dùng payload lớn hoặc concurrency cực đoan trên production để “thử xem có sập không”.
+Set clear budgets per iteration. Stop the campaign if the target breaches agreed thresholds. Never send huge payloads or extreme concurrency to production to "see if it crashes".
 
-## 15. Fuzzing API và web input
+## 15. Fuzzing API and web inputs
 
-Với HTTP/API, fuzz từng lớp input và quan sát cách các thành phần diễn giải.
+For HTTP/APIs, fuzz each input layer and observe how components interpret them.
 
 ### 15.1. Request components
 
-- Path segment và path normalization.
-- Query parameter, duplicate parameter và parameter order.
-- Header name/value, duplicate header và case handling.
-- Cookie và session encoding.
-- JSON/XML/form/multipart body.
-- Content-Type, Content-Length và transfer framing.
-- Method, version và route fallback.
-- Unicode, percent-encoding và canonicalization.
+- Path segments and path normalization.
+- Query parameters, duplicate parameters, and parameter ordering.
+- Header names/values, duplicate headers, and case handling.
+- Cookies and session encoding.
+- JSON/XML/form/multipart bodies.
+- Content-Type, Content-Length, and transfer framing.
+- Methods, versions, and route fallbacks.
+- Unicode, percent-encoding, and canonicalization.
 
-### 15.2. Security-relevant oracle
+### 15.2. Security-relevant oracles
 
-- Gateway và backend có cùng cách xác định route không?
-- Authorization có được áp dụng cho đúng canonical resource không?
-- Duplicate parameter có làm bypass policy hoặc thay đổi giá trị được xác thực không?
-- Request bị từ chối có tạo side effect không?
-- Parser error có làm lộ stack trace hoặc secret không?
-- Rate limit và request size limit có được enforce nhất quán không?
+- Do gateway and backend resolve the same route?
+- Is authorization applied to the exact canonical resource?
+- Do duplicate parameters bypass policy or alter validated values?
+- Do rejected requests cause side effects?
+- Do parser errors leak stack traces or secrets?
+- Are rate limits and request size limits enforced consistently?
 
-Fuzzing HTTP cần dùng test gateway/backend và account giả. Không tạo request volume cao tới hệ thống không được cấp phép.
+HTTP fuzzing must use test gateways/backends and synthetic accounts. Never direct high request volumes at unauthorized systems.
 
-## 16. Fuzzing file, document và archive parser
+## 16. Fuzzing file, document, and archive parsers
 
-File parser thường có input space lớn, nhiều metadata và dependency native.
+File parsers typically have large input spaces, rich metadata, and native dependencies.
 
-Target ví dụ:
+Example targets:
 
-- Image decoder và thumbnail generator.
-- PDF/document previewer.
-- XML/JSON/YAML import.
-- ZIP/TAR/archive extraction.
-- Audio/video codec.
-- Font, metadata và binary resource parser.
-- Backup/restore reader.
+- Image decoders and thumbnail generators.
+- PDF/document previewers.
+- XML/JSON/YAML importers.
+- ZIP/TAR/archive extractors.
+- Audio/video codecs.
+- Font, metadata, and binary resource parsers.
+- Backup/restore readers.
 
 Test dimensions:
 
-- File rỗng, truncated hoặc có magic bytes không khớp extension.
-- Header/length/checksum không nhất quán.
-- Metadata lặp, thiếu hoặc sai type.
-- Nested object/archive và entry count lớn.
-- Compression ratio và decompressed size.
-- Path entry và tên file bất thường trong sandbox.
-- Version/feature không được hỗ trợ.
-- Parser output không nhất quán giữa các library/version.
+- Empty, truncated files, or magic bytes mismatching extensions.
+- Inconsistent headers/lengths/checksums.
+- Duplicate, missing, or mistyped metadata.
+- Deeply nested objects/archives and high entry counts.
+- Compression ratios and decompressed sizes.
+- Unusual path entries and filenames inside a sandbox.
+- Unsupported versions/features.
+- Inconsistent parser outputs across libraries/versions.
 
-File fuzzing nên chạy trong sandbox với filesystem giả, quyền non-root, không có secret và network egress bị chặn. Không giải nén hoặc mở file fuzz vào thư mục production/shared.
+File fuzzing should run inside a sandbox with a mock filesystem, non-root privileges, no secrets, and blocked network egress. Never extract or open fuzzed files in production/shared directories.
 
-## 17. Fuzzing protocol và state machine
+## 17. Fuzzing protocols and state machines
 
-Protocol fuzzing cần kiểm tra cả framing và trình tự tương tác.
+Protocol fuzzing must test both framing and interaction sequences.
 
-Các dimension:
+Dimensions:
 
-- Length prefix, delimiter và frame boundary.
-- Fragmentation, coalescing và partial message.
-- Version negotiation và unsupported feature.
-- State transition không hợp lệ.
-- Duplicate, replay, reorder và out-of-sequence message.
-- Disconnect/reconnect và timeout.
-- Authentication trước/sau message.
-- Concurrent request và cancellation.
+- Length prefixes, delimiters, and frame boundaries.
+- Fragmentation, coalescing, and partial messages.
+- Version negotiation and unsupported features.
+- Invalid state transitions.
+- Duplicate, replayed, reordered, and out-of-sequence messages.
+- Disconnects/reconnects and timeouts.
+- Authentication before/after messages.
+- Concurrent requests and cancellation.
 
-Với protocol có state, harness cần reset session hoặc tạo session mới giữa test case để tránh state leakage. Khi fuzz sequence, lưu toàn bộ sequence và state setup để tái hiện.
+For stateful protocols, the harness must reset or create fresh sessions between test cases to avoid state leakage. When fuzzing sequences, save the full sequence and state setup for reproduction.
 
-## 18. Differential fuzzing tại trust boundary
+## 18. Differential fuzzing at trust boundaries
 
-Một attack path có thể đi qua nhiều parser hoặc normalization layer. Cùng một input có thể được hiểu khác nhau bởi CDN, WAF, API gateway, framework và backend.
+An attack path may pass through multiple parsers or normalization layers. The same input may be interpreted differently by a CDN, WAF, API gateway, framework, and backend.
 
-Thiết kế differential test:
+Differential test design:
 
-1. Chọn hai implementation/layer cần so sánh.
-2. Định nghĩa output semantic cần tương đương, không chỉ byte-for-byte.
-3. Tạo input hợp lệ và gần hợp lệ.
-4. Gửi input trong test environment.
-5. So sánh route, identity, parsed field, authorization decision và side effect.
-6. Phân loại khác biệt: expected normalization, compatibility issue hay security boundary mismatch.
+1. Select two implementations/layers to compare.
+2. Define semantic equivalence for outputs, not merely byte-for-byte equality.
+3. Generate valid and near-valid inputs.
+4. Send inputs in a test environment.
+5. Compare routes, identities, parsed fields, authorization decisions, and side effects.
+6. Classify discrepancies: expected normalization, compatibility issue, or security boundary mismatch.
 
-Không giả định mọi khác biệt là lỗ hổng. Tập trung vào khác biệt có thể làm gateway cho qua nhưng backend diễn giải thành resource/action khác, hoặc ngược lại.
+Do not assume every discrepancy is a vulnerability. Focus on discrepancies that allow a gateway to pass a request while the backend interprets it as a different resource/action, or vice versa.
 
-## 19. Fuzzing authorization và tenant isolation
+## 19. Fuzzing authorization and tenant isolation
 
-Fuzzing không chỉ kiểm tra parser. Có thể sinh tổ hợp principal, role, tenant, object ID, action và state để kiểm tra invariant.
+Fuzzing is not limited to parsers. Combinations of principals, roles, tenants, object IDs, actions, and states can be generated to test invariants.
 
-Ví dụ invariant:
+Example invariants:
 
-- User tenant A không thể đọc hoặc sửa object tenant B.
-- Read-only role không thể thực hiện write/delete/export.
-- Token hết hạn hoặc sai audience không được chấp nhận.
-- Resource bị revoke không tiếp tục truy cập qua cache stale ngoài policy.
-- Request bị deny không tạo side effect.
-- Retry cùng idempotency key không tạo giao dịch trùng.
+- A tenant A user cannot read or modify tenant B objects.
+- Read-only roles cannot perform write/delete/export operations.
+- Expired or wrong-audience tokens are never accepted.
+- Revoked resources cannot continue to be accessed via stale caches beyond policy limits.
+- Denied requests produce no side effects.
+- Retrying with the same idempotency key never creates duplicate transactions.
 
-Dùng tenant/user giả và fixture có owner rõ. Không fuzz bằng cách thay ID trên dữ liệu khách hàng thật hoặc tạo thao tác thanh toán/ủy quyền thật.
+Use synthetic tenants/users and clearly owned fixtures. Never fuzz by altering IDs against real customer data or triggering real payment/authorization actions.
 
-## 20. Coverage và hiệu quả campaign
+## 20. Coverage and campaign effectiveness
 
-Coverage giúp đánh giá fuzzer có đi sâu vào target hay không.
+Coverage helps evaluate whether the fuzzer is reaching deeper into the target.
 
-Các metric:
+Metrics:
 
-- Function/line/branch coverage phù hợp với target.
-- Unique paths hoặc coverage edges.
+- Function/line/branch coverage suited to the target.
+- Unique paths or coverage edges.
 - Input executions per second.
-- Corpus size và corpus growth.
-- Unique crash/sanitizer finding.
-- Timeout/hang rate.
-- Resource usage và campaign stability.
-- Thời gian từ finding đến reproducer và fix.
-- Tỷ lệ finding trở thành regression test.
+- Corpus size and corpus growth.
+- Unique crashes/sanitizer findings.
+- Timeout/hang rates.
+- Resource usage and campaign stability.
+- Time from finding to reproducer and fix.
+- Percentage of findings converted into regression tests.
 
-Không tối ưu chỉ executions per second. Fuzzer chạy rất nhanh nhưng không đi qua validation hoặc không có oracle có thể kém hiệu quả. Coverage tăng cũng không đồng nghĩa giảm risk; cần map target và finding về attack surface/asset.
+Do not optimize solely for executions per second. A fast fuzzer that fails early validation or lacks an oracle can be ineffective. Rising coverage does not automatically reduce risk; map targets and findings back to attack surfaces/assets.
 
-## 21. Campaign design và thời lượng
+## 21. Campaign design and duration
 
-Một campaign có mục tiêu, cấu hình và tiêu chí kết thúc rõ ràng.
+A campaign needs clear objectives, configurations, and exit criteria.
 
-Campaign record nên có:
+A campaign record should include:
 
 - Target/build/version/commit.
-- Harness và fuzzer/tool version.
+- Harness and fuzzer/tool versions.
 - Seed corpus hash/version.
 - Mutation/generation configuration.
 - Sanitizer/runtime flags.
-- CPU/memory/worker quota.
-- Start/end time và duration.
-- Environment và network scope.
+- CPU/memory/worker quotas.
+- Start/end times and duration.
+- Environment and network scope.
 - Coverage snapshot.
-- Crash/hang count và finding IDs.
-- Người chịu trách nhiệm và trạng thái triage.
+- Crash/hang counts and finding IDs.
+- Accountable owner and triage status.
 
-Chạy smoke fuzz trong pull request hoặc nightly; campaign dài hơn theo lịch hoặc trước release cho parser quan trọng. Với mỗi target, chọn thời lượng dựa trên risk, throughput và ngân sách. Không dùng “đã chạy 24 giờ” làm bằng chứng tuyệt đối rằng target an toàn.
+Run smoke fuzzing on pull requests or nightly; schedule longer campaigns periodically or pre-release for critical parsers. Choose duration per target based on risk, throughput, and budget. Never use "ran for 24 hours" as absolute proof that a target is safe.
 
-## 22. Triage finding
+## 22. Triaging findings
 
-Fuzzing có thể tạo nhiều artifact tương tự hoặc lỗi không ổn định. Triage giúp phân biệt bug thật, duplicate, harness defect và expected rejection.
+Fuzzing can produce many similar artifacts or unstable errors. Triage separates real bugs, duplicates, harness defects, and expected rejections.
 
-Quy trình:
+Workflow:
 
-1. Lưu input gây lỗi, command, build ID, seed và environment.
-2. Re-run input trên target/harness cùng version.
-3. Xác định crash, sanitizer, timeout, invariant hoặc differential mismatch.
-4. Kiểm tra harness có reset state và oracle có đúng không.
-5. Minimize input để bỏ phần không cần thiết.
-6. Nhóm duplicate theo stack trace, root cause và code location.
-7. Xác định reachability từ entry point và attacker control.
-8. Xác định process privilege, asset và impact.
-9. Đánh giá reproducibility và confidence.
-10. Tạo finding với owner, severity, evidence và remediation.
+1. Save the failing input, command, build ID, seed, and environment.
+2. Re-run the input on the exact same target/harness version.
+3. Identify crash, sanitizer, timeout, invariant, or differential mismatch.
+4. Check whether the harness reset state properly and whether the oracle is valid.
+5. Minimize the input to strip unnecessary parts.
+6. Group duplicates by stack trace, root cause, and code location.
+7. Determine reachability from entry points and attacker control.
+8. Identify process privileges, assets, and impact.
+9. Assess reproducibility and confidence.
+10. Create a finding with owner, severity, evidence, and remediation.
 
-Không xếp mọi crash cùng mức nghiêm trọng. Crash trong test-only utility khác với memory corruption trong parser public chạy bằng identity có quyền rộng. Ngược lại, crash DoS trên public endpoint vẫn có thể có impact cao.
+Do not assign every crash the same severity. A crash in a test-only utility differs from memory corruption in a public parser running with broad privileges. Conversely, a DoS crash on a public endpoint can still have high impact.
 
-## 23. Reproduction và minimization
+## 23. Reproduction and minimization
 
-Một finding có giá trị cần có reproducer nhỏ, ổn định và không chứa dữ liệu nhạy cảm.
+A valuable finding needs a small, reliable reproducer free of sensitive data.
 
-Thông tin tái hiện:
+Reproduction details:
 
-- Input hoặc sequence tối thiểu.
-- Target version/commit và build flags.
+- Minimal input or sequence.
+- Target version/commit and build flags.
 - Harness/fuzzer version.
-- Environment và dependency.
-- Lệnh chạy test an toàn.
-- Expected behavior và observed behavior.
-- Stack trace/sanitizer report đã redact phù hợp.
-- Reproduction rate và điều kiện phụ thuộc.
+- Environment and dependencies.
+- Safe command to run the test.
+- Expected behavior and observed behavior.
+- Appropriately redacted stack trace/sanitizer report.
+- Reproduction rate and dependent conditions.
 
-Minimization có thể loại byte, field, node hoặc message mà vẫn giữ failure. Giữ bản gốc ở kho evidence theo policy; không thay thế bằng minimized sample nếu cần bảo toàn forensic.
+Minimization can drop bytes, fields, nodes, or messages while preserving the failure. Keep the original in an evidence store per policy; do not overwrite it with the minimized sample if forensic preservation is needed.
 
-## 24. Severity và attack-path context
+## 24. Severity and attack-path context
 
-Severity của fuzz finding cần được đánh giá theo khả năng attacker đưa input đến target và hậu quả của lỗi.
+Severity of a fuzz finding must be evaluated by how an attacker can deliver the input to the target and the consequences of the bug.
 
-Yếu tố:
+Factors:
 
-- Entry point public, partner, internal hay privileged.
-- Authentication/authorization requirement.
-- Attacker kiểm soát được toàn bộ input hay chỉ một phần.
-- Parser chạy với quyền và network access nào.
-- Asset downstream có thể đọc, sửa hoặc làm gián đoạn.
-- Crash có thể lặp lại từ xa hay chỉ cần file local.
-- Memory corruption có thể ảnh hưởng confidentiality/integrity/execution không.
-- Có sandbox, resource limit, rate limit và monitoring không.
-- Số service dùng chung parser/library.
-- Exploitability, confidence và điều kiện khai thác.
+- Public, partner, internal, or privileged entry point.
+- Authentication/authorization requirements.
+- Whether an attacker controls the full input or only part of it.
+- Privileges and network access of the parser process.
+- Downstream assets that can be read, modified, or disrupted.
+- Whether the crash is remotely repeatable or requires a local file.
+- Whether memory corruption can affect confidentiality/integrity/execution.
+- Presence of sandboxing, resource limits, rate limits, and monitoring.
+- Number of services sharing the parser/library.
+- Exploitability, confidence, and preconditions.
 
-Ghi impact, likelihood, exploitability và confidence riêng. Không suy luận remote code execution chỉ từ một sanitizer report; cũng không hạ thấp DoS nếu attacker có thể kích hoạt từ public endpoint với chi phí thấp.
+Record impact, likelihood, exploitability, and confidence separately. Do not infer remote code execution from a sanitizer report alone; equally, do not downplay DoS if an attacker can trigger it cheaply from a public endpoint.
 
-## 25. Remediation và regression corpus
+## 25. Remediation and regression corpus
 
-Khi sửa lỗi, xử lý nguyên nhân gốc thay vì chỉ thêm một check cục bộ cho input đã tìm thấy.
+When fixing bugs, address the root cause rather than adding a localized check just for the discovered input.
 
-Remediation có thể gồm:
+Remediation may include:
 
-- Validate schema/type/range trước khi xử lý.
-- Sửa parser bounds, ownership, lifetime và error handling.
-- Thay thư viện lỗi thời hoặc cấu hình parser an toàn.
-- Giới hạn size, depth, decompression ratio và timeout.
-- Chuẩn hóa input nhất quán giữa proxy/gateway/backend.
-- Enforce authorization và tenant scope tại server/data layer.
-- Tách parser khỏi secret và giảm process privilege.
-- Thêm rate limit, quota, circuit breaker và monitoring.
+- Validating schemas/types/ranges before processing.
+- Fixing parser bounds, ownership, lifetimes, and error handling.
+- Replacing outdated libraries or configuring parsers safely.
+- Limiting size, depth, decompression ratio, and timeouts.
+- Normalizing inputs consistently across proxies/gateways/backends.
+- Enforcing authorization and tenant scope at the server/data layer.
+- Isolating parsers from secrets and reducing process privileges.
+- Adding rate limits, quotas, circuit breakers, and monitoring.
 
-Sau khi sửa:
+After fixing:
 
-1. Thêm minimized reproducer vào regression corpus.
-2. Tạo deterministic test cho root cause.
-3. Chạy target với sanitizer và fuzz campaign ngắn.
-4. Kiểm tra behavior hợp lệ không bị phá vỡ.
-5. Kiểm tra các version/consumer dùng chung parser.
-6. Xác minh alert/log và resource limit.
-7. Ghi finding closure evidence và residual risk.
+1. Add the minimized reproducer to the regression corpus.
+2. Write a deterministic test for the root cause.
+3. Run the target with sanitizers and a short fuzz campaign.
+4. Verify valid behavior is not broken.
+5. Check other versions/consumers sharing the parser.
+6. Verify alerts/logs and resource limits.
+7. Record finding closure evidence and residual risk.
 
-Regression corpus cần được review và không chứa secret, PII hoặc file độc quyền ngoài phạm vi lưu trữ được phép.
+The regression corpus must be reviewed and must contain no secrets, PII, or proprietary files outside permitted storage scopes.
 
-## 26. Tích hợp fuzzing vào CI/CD
+## 26. Integrating fuzzing into CI/CD
 
-Không phải campaign nào cũng phù hợp chạy trong mỗi pull request.
+Not every campaign belongs in every pull request.
 
-| Giai đoạn | Kiểm thử | Mục tiêu |
+| Stage | Testing | Objective |
 |---|---|---|
-| Pull request | Unit/property tests và smoke fuzz ngắn | Phát hiện regression nhanh |
-| Merge/main | Corpus replay và sanitizer test | Bảo vệ nhánh chính |
-| Nightly | Coverage-guided campaign có quota | Khám phá input mới |
-| Pre-release | Targeted campaign cho parser/API quan trọng | Đánh giá rủi ro release |
-| Dependency update | Replay corpus và differential test | Phát hiện behavior drift |
-| Incident fix | Regression reproducer và retest | Ngăn lỗi tái xuất hiện |
+| Pull request | Unit/property tests and short smoke fuzz | Detect regressions quickly |
+| Merge/main | Corpus replay and sanitizer tests | Protect the main branch |
+| Nightly | Quota-bounded coverage-guided campaigns | Discover new inputs |
+| Pre-release | Targeted campaigns for critical parsers/APIs | Assess release risk |
+| Dependency update | Corpus replay and differential tests | Detect behavior drift |
+| Incident fix | Regression reproducer and retest | Prevent bug recurrence |
 
-Pipeline cần:
+Pipelines must:
 
-- Pin fuzzer/toolchain version.
-- Lưu corpus và crash artifact có access control.
-- Giới hạn CPU, memory, duration và parallelism.
-- Phân biệt expected timeout với finding.
-- Không cho PR untrusted truy cập secret hoặc production credential.
-- Cô lập runner và chặn egress ngoài scope.
-- Có owner triage và SLA cho finding.
-- Không tự động publish artifact chứa input nhạy cảm.
+- Pin fuzzer/toolchain versions.
+- Store corpora and crash artifacts with access control.
+- Cap CPU, memory, duration, and parallelism.
+- Distinguish expected timeouts from findings.
+- Prevent untrusted PRs from accessing secrets or production credentials.
+- Isolate runners and block out-of-scope egress.
+- Assign triage owners and SLAs for findings.
+- Avoid auto-publishing artifacts containing sensitive inputs.
 
-## 27. Ví dụ: fuzz parser JSON của API import
+## 27. Example: fuzzing a JSON parser in an import API
 
-Một service nhận JSON import qua API, validate schema rồi gửi message cho worker. Worker chạy với quyền đọc object storage và ghi database tenant.
+A service accepts JSON imports via API, validates the schema, and sends a message to a worker. The worker runs with permission to read object storage and write to the tenant database.
 
 Test plan:
 
-1. Tạo schema fixture cho các loại import hợp lệ.
-2. Sinh input có field thiếu/thừa, duplicate key, sai type, nested array, Unicode và numeric boundary.
-3. Giới hạn payload bytes, nesting depth và item count.
-4. Dùng test tenant, test bucket và database sandbox.
-5. Kiểm tra parser không crash, timeout hoặc tạo memory growth bất thường.
-6. Kiểm tra schema reject không gửi message và không tạo side effect.
-7. Kiểm tra tenant ID được lấy từ server-side context, không tin field do client gửi.
-8. Kiểm tra lỗi trả reason code an toàn và audit event ghi outcome.
-9. Lưu mọi input làm crash hoặc vi phạm invariant.
-10. Minimize input, sửa parser/validation và thêm regression test.
+1. Create schema fixtures for valid import types.
+2. Generate inputs with missing/extra fields, duplicate keys, wrong types, nested arrays, Unicode, and numeric boundaries.
+3. Bound payload bytes, nesting depth, and item counts.
+4. Use a test tenant, test bucket, and sandboxed database.
+5. Verify the parser does not crash, time out, or exhibit abnormal memory growth.
+6. Verify schema rejections emit no messages and create no side effects.
+7. Verify tenant ID is taken from server-side context, ignoring client-supplied fields.
+8. Verify errors return safe reason codes and audit events record outcomes.
+9. Save every input causing crashes or invariant violations.
+10. Minimize inputs, fix parser/validation, and add regression tests.
 
-Oracle chính:
+Primary oracles:
 
-- Input hợp lệ được xử lý theo schema.
-- Input không hợp lệ bị từ chối có kiểm soát.
-- Không có message hoặc database write khi validation thất bại.
-- Không thể đọc/ghi tenant khác.
-- CPU/memory/time nằm trong budget.
-- Audit event có actor, tenant, outcome và request reference; không log raw payload.
+- Valid inputs are processed per schema.
+- Invalid inputs are rejected cleanly.
+- No messages or database writes occur when validation fails.
+- Cross-tenant reads/writes are impossible.
+- CPU/memory/time remain within budget.
+- Audit events contain actor, tenant, outcome, and request reference; raw payloads are not logged.
 
-## 28. Ví dụ: property-based test cho tenant boundary
+## 28. Example: property-based test for tenant boundaries
 
-Một property có thể kiểm tra rằng mọi object được trả về đều thuộc tenant của principal đã xác minh.
+A property can verify that every returned object belongs to the verified principal's tenant.
 
 ~~~python
 from hypothesis import given, strategies as st
@@ -666,44 +666,44 @@ def test_read_never_crosses_tenant(caller_tenant, object_tenant, object_id):
         assert result.object.tenant_id == caller_tenant
 ~~~
 
-Đây là ví dụ minh họa; `test_principal`, `test_object` và `read_object` phải dùng fixture cô lập. Test cần kiểm tra cả side effect, cache và repository layer, không chỉ response HTTP. Nếu API cố ý che existence bằng 404, oracle phải chấp nhận semantics đó.
+This is an illustrative example; `test_principal`, `test_object`, and `read_object` must use isolated fixtures. Tests should check side effects, caches, and the repository layer, not just HTTP responses. If an API intentionally hides existence with 404, the oracle must accept those semantics.
 
-## 29. Những lỗi thường gặp khi triển khai fuzzing
+## 29. Common mistakes when deploying fuzzing
 
-- **Harness che exception:** bắt mọi lỗi rồi trả success khiến oracle mất tín hiệu.
-- **State không reset:** input trước ảnh hưởng input sau, tạo flaky result.
-- **Chỉ dùng input random:** parser từ chối quá sớm, không đi sâu vào business logic.
-- **Seed không đại diện:** corpus thiếu format/version/state quan trọng.
-- **Không có oracle:** chỉ đếm request mà không kiểm tra invariant hoặc side effect.
-- **Không giới hạn resource:** fuzz campaign làm cạn runner hoặc service.
-- **Fuzz target không đúng boundary:** test parser trực tiếp nhưng bỏ qua normalization/auth layer cần đánh giá.
-- **Không lưu reproducer:** finding không thể xác minh hoặc regression.
-- **Không triage duplicate:** nhiều crash cùng root cause bị đếm thành nhiều finding.
-- **Đánh đồng coverage với security:** coverage cao không chứng minh absence of vulnerability.
-- **Không có owner:** crash artifact tích tụ nhưng không được sửa.
-- **Đưa dữ liệu thật vào corpus:** tạo thêm kho chứa PII/secret và rủi ro rò rỉ.
-- **Fuzz production không giới hạn:** có thể gây gián đoạn và side effect thật.
+- **Harness swallowing exceptions:** catching all errors and returning success blinds the oracle.
+- **Unreset state:** prior inputs pollute later inputs, creating flaky results.
+- **Using only random inputs:** parsers reject too early without reaching deep business logic.
+- **Unrepresentative seeds:** corpus lacks critical formats, versions, or states.
+- **Missing oracles:** counting requests without checking invariants or side effects.
+- **Unbounded resources:** fuzz campaigns exhaust runners or services.
+- **Fuzzing at the wrong boundary:** testing a parser directly while bypassing normalization/auth layers that need evaluation.
+- **Not saving reproducers:** findings cannot be verified or turned into regression tests.
+- **Not triaging duplicates:** multiple crashes with the same root cause get counted as separate findings.
+- **Equating coverage with security:** high coverage does not prove the absence of vulnerabilities.
+- **No owner:** crash artifacts pile up unfixed.
+- **Putting real data into corpora:** creates another store of PII/secrets and leakage risk.
+- **Unbounded production fuzzing:** risks outages and real side effects.
 
-## 30. Checklist input fuzz testing
+## 30. Input fuzz testing checklist
 
-- [ ] Target, owner, build/version và environment đã được xác định chưa?
-- [ ] Scope, permission, rate, concurrency, time và stop condition đã được duyệt chưa?
-- [ ] Input surface và trust boundary đã được inventory chưa?
-- [ ] Đã phân loại parser, protocol, API, file, message và configuration input chưa?
-- [ ] Harness reset state, cô lập dependency và có thể tái hiện không?
-- [ ] Seed corpus có input hợp lệ, boundary và regression case không?
-- [ ] Mutation/generation strategy phù hợp với cấu trúc target không?
-- [ ] Oracle phát hiện crash, sanitizer, timeout, invariant và side effect không?
-- [ ] Resource limit cho input, CPU, memory, time và concurrency đã có chưa?
-- [ ] Fuzz runner có non-secret test identity, synthetic data và egress restriction không?
-- [ ] Campaign có coverage, execution, crash, timeout và corpus metric không?
-- [ ] Crash artifact có build ID, command, seed và environment để tái hiện không?
-- [ ] Finding được minimize, deduplicate, đánh giá attack-path context và gán owner chưa?
-- [ ] Root cause đã được sửa và regression corpus được cập nhật chưa?
-- [ ] CI/CD phân biệt smoke fuzz, nightly và pre-release campaign chưa?
-- [ ] Artifact/corpus được bảo vệ khỏi PII, secret và truy cập trái phép chưa?
-- [ ] Có incident/stop procedure khi target gây tải hoặc phát hiện side effect không?
+- [ ] Target, owner, build/version, and environment are defined?
+- [ ] Scope, permissions, rate, concurrency, time, and stop conditions are approved?
+- [ ] Input surfaces and trust boundaries are inventoried?
+- [ ] Parser, protocol, API, file, message, and configuration inputs are classified?
+- [ ] Harness resets state, isolates dependencies, and reproduces reliably?
+- [ ] Seed corpus includes valid, boundary, and regression cases?
+- [ ] Mutation/generation strategy fits the target's structure?
+- [ ] Oracle detects crashes, sanitizers, timeouts, invariants, and side effects?
+- [ ] Resource limits for input size, CPU, memory, time, and concurrency are enforced?
+- [ ] Fuzz runners use non-secret test identities, synthetic data, and egress restrictions?
+- [ ] Campaigns track coverage, executions, crashes, timeouts, and corpus metrics?
+- [ ] Crash artifacts include build ID, command, seed, and environment for reproduction?
+- [ ] Findings are minimized, deduplicated, assessed in attack-path context, and assigned owners?
+- [ ] Root causes are fixed and the regression corpus is updated?
+- [ ] CI/CD separates smoke fuzz, nightly, and pre-release campaigns?
+- [ ] Artifacts/corpora are protected from PII, secrets, and unauthorized access?
+- [ ] Incident/stop procedures exist if the target experiences load or side effects?
 
-## Kết luận
+## Conclusion
 
-Input fuzz testing giúp khám phá cách ứng dụng xử lý dữ liệu ngoài dự kiến trên các entry point, parser và trust boundary. Hiệu quả phụ thuộc vào việc chọn target theo rủi ro, tạo harness và oracle đáng tin, kết hợp seed hợp lệ với mutation/generation, giới hạn tài nguyên và giữ môi trường kiểm thử an toàn. Mỗi finding cần được tái hiện, tối thiểu hóa, gắn với asset và attack path, sửa nguyên nhân gốc rồi đưa vào regression corpus. Khi tích hợp smoke fuzz, nightly campaign và pre-release testing vào CI/CD, tổ chức có thể phát hiện sớm lỗi input handling và giảm khả năng lỗi cũ quay lại.
+Input fuzz testing reveals how applications handle unexpected data across entry points, parsers, and trust boundaries. Effectiveness depends on choosing targets by risk, building trustworthy harnesses and oracles, combining valid seeds with mutation/generation, bounding resources, and keeping the test environment safe. Every finding must be reproduced, minimized, linked to assets and attack paths, fixed at the root cause, and added to the regression corpus. When smoke fuzzing, nightly campaigns, and pre-release testing are integrated into CI/CD, organizations catch input handling bugs early and reduce the chance of old bugs returning.

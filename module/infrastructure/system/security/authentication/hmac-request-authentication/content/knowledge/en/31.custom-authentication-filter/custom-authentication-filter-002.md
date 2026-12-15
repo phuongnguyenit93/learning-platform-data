@@ -1,12 +1,12 @@
-# Đọc request body trong custom authentication filter dùng HMAC
+# Reading the Request Body in an HMAC Custom Authentication Filter
 
-## 1. Vì sao đọc request body là một phần quan trọng của xác thực HMAC?
+## 1. Why Is Reading the Request Body Crucial to HMAC Authentication?
 
-Một HTTP API có thể dùng **shared secret** để tạo chữ ký HMAC nhằm xác minh nguồn gửi và tính toàn vẹn của request. Nếu hợp đồng ký bao gồm body, server phải tính chữ ký trên **đúng dữ liệu mà client đã ký**. Chỉ một byte khác nhau, chẳng hạn dấu cách, xuống dòng hoặc cách encode JSON, có thể làm kết quả HMAC thay đổi hoàn toàn.
+An HTTP API can use a **shared secret** to generate an HMAC signature that verifies the sender and the integrity of a request. When the signing contract includes the body, the server must compute the signature over the **exact data that the client signed**. Even a single byte difference—such as a space, newline, or JSON encoding detail—completely changes the resulting HMAC.
 
-Trong Spring Security, custom authentication filter thường chạy **trước controller**. Filter cần đọc body để lấy SHA-256 digest hoặc các bytes phục vụ canonical request, nhưng controller cũng cần đọc chính body đó thông qua `@RequestBody`. Servlet request body thông thường được cung cấp dưới dạng stream, nên một lần đọc ở filter có thể khiến downstream thấy stream đã đến cuối.
+In Spring Security, a custom authentication filter normally runs **before the controller**. The filter must read the body to obtain its SHA-256 digest or bytes for the canonical request, yet the controller also needs to read that same body via `@RequestBody`. Standard Servlet request bodies are exposed as one-shot streams, so a single read inside the filter can leave downstream components seeing an already-exhausted stream.
 
-Ví dụ client gọi:
+Example client call:
 
 ~~~http
 POST /api/hmac/orders?currency=VND HTTP/1.1
@@ -16,31 +16,31 @@ X-Client-Id: partner-a
 X-Key-Id: partner-a-v3
 X-Timestamp: 2026-11-28T04:00:00Z
 X-Nonce: 9d73f4de-8b9f-4e7a-99f4-8498ed6e57da
-X-Signature: <chu-ky-base64-minh-hoa>
+X-Signature: <illustrative-base64-signature>
 
 {"orderId":"o-100","amount":120000}
 ~~~
 
-Ở đây `X-Signature` là chỗ giữ chỗ, chưa phải chữ ký được tính. Một hợp đồng HMAC minh họa có thể ký method, canonical URI, key ID, timestamp, nonce và **SHA-256 của body bytes**. Filter phải giải quyết đồng thời ba vấn đề:
+Here `X-Signature` is a placeholder, not a computed signature. An illustrative HMAC contract might sign the method, canonical URI, key ID, timestamp, nonce, and **SHA-256 of the body bytes**. The filter must solve three problems simultaneously:
 
-1. Lấy body đúng dạng bytes do Servlet container cung cấp, không tự ý deserialize rồi serialize lại.
-2. Tái cung cấp **cùng body bytes** cho controller hoặc các filter phía sau.
-3. Không làm mất các kiểm tra khác: trạng thái key, canonical request, chữ ký HMAC, timestamp/nonce chống replay và phân quyền.
+1. Obtain the body in the exact byte form provided by the Servlet container, without deserializing and re-serializing it.
+2. Re-supply the **exact same body bytes** to the controller or downstream filters.
+3. Preserve all other security checks: key status, canonical request, HMAC signature, timestamp/nonce anti-replay, and authorization.
 
-Đây là trọng tâm của bài **Đọc request body** trong chương **Custom authentication filter** thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`.
+This is the core focus of the **Reading the request body** lesson in the **Custom authentication filter** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module.
 
-## 2. Body trong Servlet API: stream đọc một lần
+## 2. The Body in the Servlet API: A Read-Once Stream
 
-Với Spring MVC chạy trên Servlet, `HttpServletRequest` thường cung cấp nội dung request qua:
+In Spring MVC running on Servlet, `HttpServletRequest` typically exposes request content via:
 
-- `getInputStream()`: nhận `ServletInputStream` chứa các byte request body.
-- `getReader()`: đọc nội dung theo encoding được công bố/định nghĩa.
-- `getParameter(...)`: với một số content type, đặc biệt form URL-encoded, có thể kích hoạt parse body và ảnh hưởng cách đọc stream.
-- Bộ chuyển đổi của Spring MVC: `@RequestBody` thường đọc body qua `HttpMessageConverter` sau khi filter chạy.
+- `getInputStream()`: returns a `ServletInputStream` containing the request body bytes.
+- `getReader()`: reads content according to the declared/defined character encoding.
+- `getParameter(...)`: for certain content types, especially URL-encoded forms, can trigger body parsing and affect stream reads.
+- Spring MVC converters: `@RequestBody` typically reads the body via `HttpMessageConverter` after filters run.
 
-Đừng giả định có thể gọi `request.getInputStream().readAllBytes()` hai lần và thu được cùng dữ liệu. Servlet container có thể chỉ cung cấp một stream gốc; lần hai thường trả rỗng hoặc đã đi tới EOF.
+Do not assume you can call `request.getInputStream().readAllBytes()` twice and get the same data. The Servlet container may expose only a single underlying stream; the second call often returns empty bytes or sees EOF immediately.
 
-Ví dụ **sai**:
+**Incorrect** example:
 
 ~~~java
 @Override
@@ -52,18 +52,18 @@ protected void doFilterInternal(
 
     byte[] body = request.getInputStream().readAllBytes();
     String bodyHash = sha256Hex(body);
-    verifyHmac(request, bodyHash); // Giả định có hàm của ứng dụng
+    verifyHmac(request, bodyHash); // Assumes application helper exists
 
     chain.doFilter(request, response);
-    // Controller dùng @RequestBody có thể nhận body rỗng.
+    // Controller using @RequestBody may receive an empty body.
 }
 ~~~
 
-Đây là lỗi vòng đời stream, không phải lỗi HMAC. Ngay cả khi chữ ký xác minh đúng, nghiệp vụ phía sau vẫn có thể không nhận được body.
+This is a stream lifecycle bug, not an HMAC error. Even when the signature verifies cleanly, downstream business logic can fail to receive the body.
 
-### Body bytes khác với object JSON
+### Body Bytes Differ from JSON Objects
 
-Hai body sau có cùng dữ liệu JSON theo cách hiểu thông thường nhưng **khác bytes**:
+These two bodies hold the same logical JSON data yet have **different bytes**:
 
 ~~~json
 {"orderId":"o-100","amount":120000}
@@ -76,70 +76,70 @@ Hai body sau có cùng dữ liệu JSON theo cách hiểu thông thường nhưn
 }
 ~~~
 
-Nếu hợp đồng quy định `SHA-256(rawBodyBytes)`, hai body sinh digest khác nhau. Tương tự:
+If the contract specifies `SHA-256(rawBodyBytes)`, the two bodies yield different digests. Likewise:
 
-- `{"a":1,"b":2}` khác `{"b":2,"a":1}`.
-- `"\u00e9"` và `"é"` có thể biểu diễn giá trị JSON tương đương nhưng bytes khác nhau.
-- Dấu xuống dòng `LF` và `CRLF` khác nhau.
-- UTF-8, UTF-16, BOM, khoảng trắng cuối body có thể làm digest khác.
-- Body rỗng `byte[0]` khác JSON `{}` hoặc chuỗi văn bản `null`.
+- `{"a":1,"b":2}` differs from `{"b":2,"a":1}`.
+- `"\u00e9"` and `"é"` may represent equivalent JSON values yet have different bytes.
+- `LF` and `CRLF` line endings differ.
+- UTF-8, UTF-16, BOMs, or trailing whitespace alter the digest.
+- An empty body `byte[0]` differs from JSON `{}` or the text string `null`.
 
-Vì vậy, **không parse JSON rồi dùng `ObjectMapper.writeValueAsBytes(...)` để tái tạo body ký** trừ khi giao thức đã định nghĩa và kiểm thử một chuẩn canonical JSON cụ thể.
+Therefore, **never parse JSON and call `ObjectMapper.writeValueAsBytes(...)` to reconstruct the signed body** unless the protocol explicitly defines and tests a specific canonical JSON standard.
 
-## 3. Đọc body ở thời điểm nào trong SecurityFilterChain?
+## 3. When in SecurityFilterChain Should the Body Be Read?
 
-Một kiến trúc HMAC dùng Spring Security 6 (Java 17, Jakarta Servlet API) có thể gồm:
+An HMAC architecture using Spring Security 6 (Java 17, Jakarta Servlet API) might look like:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP client ký request"] --> B["Servlet container / reverse proxy"]
+    A["HTTP client signs request"] --> B["Servlet container / reverse proxy"]
     B --> C["SecurityFilterChain"]
-    C --> D["HmacAuthenticationFilter: đọc body có giới hạn"]
-    D --> E["Tạo replayable request + body digest"]
+    C --> D["HmacAuthenticationFilter: bounded body read"]
+    D --> E["Create replayable request + body digest"]
     E --> F["AuthenticationManager / HmacAuthenticationProvider"]
-    F --> G{"Credential, HMAC, timestamp, nonce hợp lệ?"}
-    G -->|Không| X["Từ chối xác thực"]
-    G -->|Có| H["Thiết lập SecurityContext"]
+    F --> G{"Credential, HMAC, timestamp, nonce valid?"}
+    G -->|No| X["Reject authentication"]
+    G -->|Yes| H["Set SecurityContext"]
     H --> I["AuthorizationManager"]
-    I -->|Được phép| J["Controller @RequestBody đọc lại cùng body"]
-    I -->|Bị từ chối| Y["403 theo chính sách"]
+    I -->|Permitted| J["Controller @RequestBody re-reads same body"]
+    I -->|Denied| Y["403 per policy"]
 ~~~
 
-Filter HMAC phải chạy trước điểm cần một principal đã xác thực. Đồng thời, **không được để một filter/interceptor trước đó tiêu thụ body** mà không cung cấp lại bytes chính xác. Cần kiểm tra ảnh hưởng của request logging, multipart resolver, form parsing, request wrapper hoặc bộ kiểm tra payload được áp dụng trước HMAC filter.
+The HMAC filter must run before any point needing an authenticated principal. At the same time, **no earlier filter or interceptor may consume the body** without re-providing the exact bytes. Audit the impact of request logging, multipart resolvers, form parsing, request wrappers, or payload validators running ahead of the HMAC filter.
 
-Việc đặt filter trước `UsernamePasswordAuthenticationFilter` chỉ là một cách bố trí thường gặp; thứ tự chính xác phụ thuộc các chain và filter đã cài. `SecurityFilterChain` phải match đúng endpoint HMAC, không để một chain khác tiếp nhận request trước. Nếu custom filter vừa được đăng ký làm Servlet filter toàn cục vừa nằm trong Spring Security chain, nó có thể chạy hai lần, đọc body hai lần hoặc ghi nonce hai lần.
+Placing the filter before `UsernamePasswordAuthenticationFilter` is merely a common convention; exact ordering depends on installed chains and filters. `SecurityFilterChain` must match the right HMAC endpoints so no other chain intercepts the request first. If the custom filter is registered both as a global Servlet filter and inside the Spring Security chain, it can execute twice, read the body twice, or record the nonce twice.
 
-**Ranh giới tin cậy:** body digest là một thành phần của canonical request, nhưng filter không được gán danh tính chỉ vì đã đọc body. Danh tính xuất hiện sau khi `AuthenticationManager` xác minh credential, chữ ký và các điều kiện chống replay. Sau đó, authorization mới quyết định principal có quyền gọi endpoint, tenant và resource hay không.
+**Trust boundary:** the body digest is one component of the canonical request, yet the filter must never assign an identity merely because it read the body. Identity arises only after `AuthenticationManager` verifies the credential, signature, and anti-replay conditions. Afterwards, authorization decides whether the principal is allowed to call the endpoint, tenant, and resource.
 
-## 4. ContentCachingRequestWrapper: hữu ích nhưng không tự phát lại body
+## 4. ContentCachingRequestWrapper: Useful, but Does Not Replay the Body Automatically
 
-Spring Web cung cấp `ContentCachingRequestWrapper`. Wrapper này **lưu vào cache những bytes được đọc qua stream/reader của nó**, giúp một số tình huống logging hoặc kiểm tra nội dung sau khi request được xử lý.
+Spring Web provides `ContentCachingRequestWrapper`. This wrapper **caches bytes as they are read through its stream/reader**, assisting in scenarios like logging or inspecting content after the request has been handled.
 
-Ví dụ:
+Example:
 
 ~~~java
 var wrapper = new ContentCachingRequestWrapper(request);
 byte[] beforeRead = wrapper.getContentAsByteArray();
-// Có thể vẫn rỗng vì body chưa từng được đọc qua wrapper.
+// May still be empty because nothing has read through the wrapper yet.
 
 byte[] read = wrapper.getInputStream().readAllBytes();
 byte[] cached = wrapper.getContentAsByteArray();
-// Lúc này cache có thể chứa những bytes đã đọc.
+// Now the cache can contain the bytes that were read.
 ~~~
 
-Có ba hiểu lầm cần tránh:
+Three misconceptions to avoid:
 
-1. **Bọc request không tự động đọc body.** `getContentAsByteArray()` có thể rỗng nếu chưa có code nào đọc stream.
-2. **Cache để xem lại khác với stream có thể đọc lại.** Sau khi filter đọc hết `wrapper.getInputStream()`, downstream không mặc nhiên có thể gọi lại và đọc từ đầu.
-3. **Cache limit không thay thế giới hạn kích thước request.** Giới hạn của cache có thể chỉ làm cache dừng lưu thêm, trong khi luồng body thực tế vẫn có nhiều dữ liệu. Nếu ký digest trên cache đã bị cắt, server có thể xác minh một payload khác với payload được nghiệp vụ nhận.
+1. **Wrapping the request does not read the body.** `getContentAsByteArray()` can remain empty until code reads the stream.
+2. **Caching for later inspection is not a re-readable stream.** Once the filter exhausts `wrapper.getInputStream()`, downstream cannot automatically call it again and read from the start.
+3. **A cache limit does not replace a request size limit.** A cache limit may simply stop storing bytes while the real body stream carries more data. If the digest is computed on a truncated cache, the server could verify a different payload than business logic receives.
 
-Khi mục tiêu là vừa đọc body **trước khi gọi AuthenticationManager** vừa cho controller đọc lại, cần một **replayable request wrapper** thật sự hoặc một pipeline có khả năng chia sẻ dữ liệu gốc mà không làm mất stream.
+When the goal is both reading the body **before calling AuthenticationManager** and letting the controller read it again, you need a true **replayable request wrapper** or a pipeline able to share the original data without losing the stream.
 
-Nếu chỉ muốn quan sát body **sau khi controller đã đọc**, `ContentCachingRequestWrapper` có thể phù hợp. Với HMAC ký body, thường phải xác minh trước khi controller thực hiện nghiệp vụ, nên cách đọc trước và phát lại có giới hạn cần được thiết kế chủ động.
+If you only want to observe the body **after the controller has read it**, `ContentCachingRequestWrapper` can fit well. For body-signing HMAC, verification must usually happen before the controller runs business logic, so bounded pre-reading and replay must be explicitly designed.
 
-## 5. Hợp đồng canonical request và body digest
+## 5. Canonical Request Contract and Body Digest
 
-Giả sử hợp đồng ký `HMAC-REQUEST-V1` dùng chuỗi UTF-8, mỗi trường ở một dòng, không tự động thêm dòng trống cuối:
+Suppose signing contract `HMAC-REQUEST-V1` uses UTF-8 strings, one field per line, with no automatic trailing blank line:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -149,10 +149,10 @@ partner-a
 partner-a-v3
 2026-11-28T04:00:00Z
 9d73f4de-8b9f-4e7a-99f4-8498ed6e57da
-<sha256-lowercase-hex-cua-raw-body-bytes>
+<sha256-lowercase-hex-of-raw-body-bytes>
 ~~~
 
-Dòng cuối là placeholder; vector ký hoàn chỉnh phải dùng SHA-256 hex thật của body. Công thức:
+The last line is a placeholder; a complete signing vector must use the actual SHA-256 hex of the body. Formula:
 
 \[
 \operatorname{bodyDigest} =
@@ -168,24 +168,24 @@ Dòng cuối là placeholder; vector ký hoàn chỉnh phải dùng SHA-256 hex 
 \right)
 \]
 
-Ở đây **body digest khác chữ ký HMAC**. Body digest không phải bí mật và tự nó không xác thực người gửi. HMAC phải bao gồm body digest (cùng các trường theo hợp đồng) để ràng buộc bytes body với danh tính sở hữu secret.
+Here **body digest is not the HMAC signature**. A body digest is not secret and does not authenticate the sender on its own. The HMAC must include the body digest (along with the other contract fields) to bind the body bytes to the identity owning the secret.
 
-Các bên phải thỏa thuận rõ:
+Both parties must explicitly agree on:
 
-| Thành phần | Điều cần cố định để client và server tương thích |
+| Component | What Must Be Fixed for Client/Server Interoperability |
 | --- | --- |
-| Method | Viết hoa? Dùng method container thấy hay method trước proxy? |
-| URI | Path/query sau chuẩn hóa nào? Có giữ duplicate query và percent-encoding không? |
-| Signed headers | Tên header, thứ tự, case, khoảng trắng, giá trị trùng và cách nối |
-| Body | Bytes nguyên gốc tại lớp ứng dụng hay nội dung sau giải nén? |
-| Body digest | SHA-256 hex lowercase, Base64 hoặc format khác? |
-| Newline | Ký tự phân cách `LF`, có dòng cuối hay không? |
-| Timestamp/nonce | Chuỗi định dạng chuẩn, cửa sổ cho phép và cách chống replay |
-| Key ID / tenant | Ràng buộc vào canonical string và kiểm tra owner/policy |
+| Method | Uppercase? Container-observed method or pre-proxy method? |
+| URI | Normalized path/query? Are duplicate query keys and percent-encoding preserved? |
+| Signed headers | Header names, order, casing, whitespace, duplicate values, and joining format |
+| Body | Original wire bytes at application layer or decompressed content? |
+| Body digest | SHA-256 lowercase hex, Base64, or another format? |
+| Newline | `LF` delimiter, trailing newline present or absent? |
+| Timestamp/nonce | Canonical string format, acceptance window, and anti-replay method |
+| Key ID / tenant | Bound into canonical string and checked against owner/policy |
 
-**Không tự chọn cách chuẩn hóa khác ở gateway và service.** Nếu proxy giải nén, thay query, chuẩn hóa URL hoặc đổi encoding, bytes mà client ký và bytes mà verifier dùng có thể không còn giống nhau.
+**Never pick different canonicalizations at the gateway and service.** If a proxy decompresses, alters queries, normalizes URLs, or changes encodings, the bytes signed by the client and the bytes verified by the server may no longer match.
 
-### Mẫu tính SHA-256 trực tiếp từ bytes
+### Computing SHA-256 Directly from Bytes
 
 ~~~java
 import java.security.MessageDigest;
@@ -205,17 +205,17 @@ final class BodyDigest {
 }
 ~~~
 
-Với body rỗng (không có bytes), SHA-256 hex phải là:
+For an empty body (zero bytes), SHA-256 hex must be:
 
 ~~~text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ~~~
 
-**Không bỏ dòng body hash khỏi canonical request chỉ vì request không có body.** Nếu hợp đồng ký có trường body digest, hãy sử dụng digest của mảng bytes rỗng, trừ khi hợp đồng định nghĩa một giá trị khác một cách tường minh.
+**Do not omit the body hash line from the canonical request just because a request has no body.** If the signing contract includes a body digest field, use the empty byte array's digest unless the contract explicitly defines another value.
 
-## 6. Xây dựng replayable HttpServletRequest với giới hạn kích thước
+## 6. Building a Size-Bounded Replayable HttpServletRequest
 
-Một cách phù hợp cho **API JSON nhỏ, xử lý Servlet đồng bộ** là buffer body tối đa một ngưỡng định sẵn, sau đó mỗi lần `getInputStream()` tạo một stream mới đọc từ buffer bất biến trong phạm vi request. Ví dụ dưới đây dùng Java 17 và Jakarta Servlet API.
+A practical pattern for **small JSON APIs using synchronous Servlet processing** is buffering the body up to a configured threshold, then having each `getInputStream()` call return a new stream reading from that request-scoped immutable buffer. The example below uses Java 17 and the Jakarta Servlet API.
 
 ~~~java
 import jakarta.servlet.ReadListener;
@@ -237,7 +237,7 @@ import java.util.HexFormat;
 public final class ReplayableBodyRequest extends HttpServletRequestWrapper {
     private final byte[] body;
 
-    // Giới hạn được quyết định theo endpoint/policy, ví dụ 1 MiB.
+    // Limit determined by endpoint/policy, e.g. 1 MiB.
     public static ReplayableBodyRequest capture(
             HttpServletRequest request, int maxBytes) throws IOException {
 
@@ -245,8 +245,8 @@ public final class ReplayableBodyRequest extends HttpServletRequestWrapper {
             throw new IllegalArgumentException("Invalid body limit");
         }
 
-        // Chỉ đọc tối đa maxBytes + 1; không gọi readAllBytes()
-        // trên một payload có thể lớn vô hạn.
+        // Read at most maxBytes + 1; never call readAllBytes()
+        // on a potentially unbounded payload.
         InputStream original = request.getInputStream();
         byte[] read = original.readNBytes(maxBytes + 1);
         if (read.length > maxBytes) {
@@ -297,7 +297,7 @@ public final class ReplayableBodyRequest extends HttpServletRequestWrapper {
 
             @Override
             public boolean isReady() {
-                // Wrapper này chỉ dùng cho luồng Servlet đồng bộ.
+                // This wrapper is for synchronous Servlet flows only.
                 return true;
             }
 
@@ -338,35 +338,35 @@ public final class ReplayableBodyRequest extends HttpServletRequestWrapper {
 }
 ~~~
 
-Đây là **wrapper cho luồng xử lý đồng bộ, body nhỏ**; nó có giới hạn quan trọng:
+This is a **wrapper for synchronous processing and small bodies**; it has important limitations:
 
-- `isReady()` và `setReadListener()` không triển khai đúng hợp đồng Servlet **non-blocking I/O**. Không sử dụng wrapper này cho pipeline `ReadListener`, servlet async hoặc streaming reactive; cần adapter tuân thủ API async riêng.
-- `readNBytes(maxBytes + 1)` giới hạn số bytes đi vào bộ nhớ cho mỗi request nhưng vẫn phải cấu hình giới hạn tổng request ở reverse proxy/Servlet container, timeout đọc và giới hạn số request đồng thời. `maxBytes` phải là ngưỡng nhỏ, do server quyết định, không nhận từ client.
-- Trong thực tế có thể cần xử lý thêm `getParameterMap()` cho `application/x-www-form-urlencoded`, multipart và khả năng wrapper giữ metadata của entity. Đừng giả định body form đã được đọc bằng `getParameter` trước khi filter này chạy.
-- `getReader()` phục vụ downstream đọc text theo encoding. **Để tính HMAC luôn dùng bytes**, không chuyển qua `Reader` rồi encode lại.
-- `bodySnapshot()` trả bản sao, tránh code khác thay đổi mảng buffer được dùng để tính digest hoặc phát lại body.
+- `isReady()` and `setReadListener()` do not implement the full Servlet **non-blocking I/O** contract. Do not use this wrapper for `ReadListener` pipelines, async servlets, or reactive streaming; a dedicated async-compliant adapter is required.
+- `readNBytes(maxBytes + 1)` bounds the bytes buffered per request, yet you must still configure total request limits, read timeouts, and concurrency caps at the reverse proxy/Servlet container. `maxBytes` must be a small server-chosen threshold, never taken from the client.
+- In production you may also need to handle `getParameterMap()` for `application/x-www-form-urlencoded`, multipart, and preserving entity metadata. Never assume form parameters were read via `getParameter` before this filter ran.
+- `getReader()` serves downstream text reading per encoding. **Always compute HMAC from raw bytes**, never via `Reader` and re-encoding.
+- `bodySnapshot()` returns a defensive copy so external code cannot mutate the buffer used for digesting or replaying the body.
 
-Khi body lớn hoặc streaming, chiến lược buffer toàn bộ sẽ không phù hợp. Cần thiết kế khác, ví dụ vừa tính digest khi stream đi qua vừa lưu tạm có giới hạn để service đọc lại, hoặc xác minh ở điểm có thể dùng cùng một luồng bytes trước khi thực thi nghiệp vụ. Cơ chế lưu tạm phải có phân quyền, giới hạn dung lượng, hủy an toàn và kiểm thử sự cố.
+For large bodies or streaming, full buffering is unsuitable. A different design is required, such as hashing the stream on the fly while spooling up to a limit for service reads, or verifying at a point able to inspect the single byte stream ahead of business execution. Spooling mechanisms need proper permissions, capacity limits, safe cleanup, and failure testing.
 
-### Vì sao giới hạn bộ nhớ rất quan trọng?
+### Why Are Memory Limits Critical?
 
-Nếu mỗi request được buffer tối đa 1 MiB và hệ thống đang giữ 2.000 request đồng thời, riêng dữ liệu body đã có thể chiếm gần 2 GiB, chưa kể bản sao, object Java, parser và overhead GC. Một lệnh `readAllBytes()` không giới hạn có thể tạo lỗ hổng từ chối dịch vụ.
+If each request buffers up to 1 MiB and the system holds 2,000 concurrent requests, raw body buffers alone approach 2 GiB—before copies, Java objects, parsers, and GC overhead. An unbounded `readAllBytes()` call can create a denial-of-service vulnerability.
 
-Cần xác định giới hạn theo loại endpoint, kích thước JSON dự kiến, số request đồng thời, budget heap và chính sách từ chối; thông thường trả **413 Content Too Large** (nhiều stack vẫn dùng tên cũ Payload Too Large) nếu vượt ngưỡng. Không đọc tiếp vô hạn hoặc bỏ qua bytes vượt ngưỡng rồi xác minh trên body bị cắt.
+Determine limits per endpoint type, expected JSON size, concurrency, heap budget, and rejection policy; typically return **413 Content Too Large** (many stacks still name it Payload Too Large) when exceeded. Never continue reading unboundedly or truncate excess bytes and verify against the truncated body.
 
-## 7. Tích hợp wrapper vào custom authentication filter
+## 7. Integrating the Wrapper into the Custom Authentication Filter
 
-Filter cần chuẩn bị một request đã buffer trước khi gọi `AuthenticationManager`, rồi truyền **chính wrapper đó** tới filter chain phía sau. `AuthenticationManager` và provider xác minh HMAC theo canonical request, trạng thái credential, timestamp/nonce; controller đọc lại body sau khi filter thành công.
+The filter must prepare a buffered request before calling `AuthenticationManager`, then pass **that exact wrapper** down the filter chain. `AuthenticationManager` and its provider verify the HMAC over canonical request, credential state, and timestamp/nonce; the controller re-reads the body after the filter succeeds.
 
-Một cách tách trách nhiệm:
+A clean division of responsibilities:
 
-- `ReplayableBodyRequest`: đọc body có giới hạn, giữ bytes và tạo các stream phát lại.
-- `HmacEvidenceExtractor`: parse signed headers, canonical URI, xây chuỗi ký với body digest.
-- `AuthenticationManager`: gọi provider HMAC tương ứng, xác minh secret và replay.
-- `AuthenticationEntryPoint`: tạo phản hồi xác thực thất bại.
-- `AuthorizationManager`: kiểm tra principal, tenant và quyền endpoint.
+- `ReplayableBodyRequest`: reads the body within bounds, retains bytes, and supplies replayable streams.
+- `HmacEvidenceExtractor`: parses signed headers, canonical URI, and constructs the signing string with the body digest.
+- `AuthenticationManager`: invokes the matching HMAC provider, verifying secret and replay.
+- `AuthenticationEntryPoint`: produces authentication failure responses.
+- `AuthorizationManager`: verifies principal, tenant, and endpoint permissions.
 
-Ví dụ cấu trúc Spring Security 6, bỏ qua phần triển khai extractor cụ thể:
+Spring Security 6 structural example, omitting concrete extractor implementation:
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -386,8 +386,8 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 interface HmacEvidenceExtractor {
-    // Trả Authentication chưa được xác thực; dùng các
-    // giá trị từ HTTP thực tế và bodyDigest do wrapper tạo.
+    // Returns an unauthenticated Authentication using values from
+    // the actual HTTP request and bodyDigest produced by the wrapper.
     Authentication extract(
         HttpServletRequest request,
         String bodyDigestHex
@@ -462,93 +462,93 @@ public final class HmacBodyAuthenticationFilter
 }
 ~~~
 
-**Giới hạn của mẫu filter:** đây là ví dụ kiến trúc, không phải một hệ thống xác thực chạy độc lập. `HmacEvidenceExtractor` phải dựng canonical request từ method, URI, query và signed headers theo hợp đồng, **không dùng chuỗi canonical do client tự cung cấp**. `AuthenticationManager` phải được nối với provider HMAC có kiểm tra trạng thái credential, secret, timestamp và nonce. Endpoint khác có thể cần chain riêng.
+**Scope limitations of this filter pattern:** this is an architectural illustration, not a standalone authentication system. `HmacEvidenceExtractor` must build the canonical request from method, URI, query, and signed headers per contract, **never using a client-supplied canonical string**. `AuthenticationManager` must be wired with an HMAC provider checking credential state, secret, timestamp, and nonce. Other endpoints may require separate chains.
 
-Nếu việc đọc body gây `IOException` do kết nối lỗi hoặc input stream bị hỏng, filter không được bỏ qua HMAC rồi cho controller chạy; ví dụ để lỗi lan truyền sang cơ chế xử lý lỗi hạ tầng. Cần bảo đảm response lỗi nhất quán, không lộ secret/stack trace.
+If reading the body raises an `IOException` due to connection drop or a broken input stream, the filter must never skip HMAC and let the controller run; the example lets the error propagate to infrastructure error handling. Ensure error responses remain consistent and never leak secrets or stack traces.
 
-Nếu filter đặt trước `ExceptionTranslationFilter`, một `AuthenticationException` phát sinh ngay trong filter không mặc nhiên được filter phía sau bắt. Bởi vậy ví dụ tự bắt lỗi xác thực và gọi `AuthenticationEntryPoint`. Khi dùng `AbstractAuthenticationProcessingFilter`, có thể sử dụng success/failure handler tương ứng, nhưng vẫn phải giữ body cho downstream.
+If the filter runs ahead of `ExceptionTranslationFilter`, an `AuthenticationException` thrown inside the filter will not automatically be caught downstream. That is why the example catches authentication failures itself and invokes `AuthenticationEntryPoint`. When using `AbstractAuthenticationProcessingFilter`, corresponding success/failure handlers can be used, though the body must still be preserved for downstream.
 
-**Lưu ý về `SecurityContext`:** tạo context mới khi xác thực thành công, chỉ chứa principal/authorities từ server. Với filter tự quản lý context, dọn sau request để tránh thông tin của client trước bị rò sang request sau trên thread pool. Nếu có async dispatch, cần một chiến lược propagation/lifecycle thích hợp; ví dụ này dành cho request đồng bộ.
+**`SecurityContext` note:** create a fresh context upon authentication success carrying only server-derived principal/authorities. When a filter manages the context itself, clear it after the request so a prior client's identity never leaks across pooled threads. Async dispatches require an appropriate propagation/lifecycle strategy; this example targets synchronous requests.
 
-## 8. Request body nào cần ký và canonical hóa ở đâu?
+## 8. Which Request Bodies Need Signing and Where Does Canonicalization Happen?
 
-### JSON và text
+### JSON and Text
 
-Đối với JSON, nên định nghĩa rõ hợp đồng ký trên **raw bytes** hay JSON canonical. Ký raw bytes đơn giản hơn về mặt xác định dữ liệu; client phải ký đúng bytes được gửi, không ký object trước khi một thư viện HTTP tự serialize.
+For JSON, explicitly define whether signing covers **raw bytes** or canonical JSON. Signing raw bytes is simpler deterministically; the client must sign the exact bytes transmitted rather than signing an object before an HTTP client library serializes it.
 
-Với text, cần thống nhất charset và `Content-Type` nếu có trong danh sách signed headers. Không dùng `request.getReader()` để tính digest vì bước chuyển đổi sang ký tự có thể thay bytes.
+For text, align on charset and `Content-Type` if included in signed headers. Never use `request.getReader()` to compute the digest because character decoding can alter bytes.
 
 ### application/x-www-form-urlencoded
 
-`getParameter()` hoặc `getParameterMap()` có thể kích hoạt parse body. Nếu filter ở phía sau đã bị code khác đọc form parameters, `getInputStream()` có thể không còn giữ nguyên bytes. Vì vậy cần quyết định từ đầu: HMAC filter chạy trước form parser hoặc xác thực được thực hiện trên một representation chuẩn được hợp đồng định nghĩa rõ. Kiểm thử order và encoding với các trường lặp.
+`getParameter()` or `getParameterMap()` can trigger body parsing. If earlier code already read form parameters, `getInputStream()` may no longer retain the raw bytes. Decide upfront: either the HMAC filter runs ahead of any form parser, or verification operates on an explicitly defined canonical representation. Test ordering and encoding with repeated fields.
 
 ### multipart/form-data
 
-Multipart có boundary, thứ tự part, Content-Disposition và bytes file. Ký raw body có nghĩa **boundary và các metadata part cũng nằm trong digest**. Không tái dựng multipart bằng thư viện khác trước khi verify, vì các boundary/bytes có thể khác. Buffer toàn bộ file lớn có thể vượt giới hạn; giải pháp streaming/temp-storage cần thiết kế riêng. Không cho multipart resolver tự tiêu thụ body trước khi bộ xác minh có quyền quan sát bytes cần ký.
+Multipart carries boundaries, part ordering, Content-Disposition, and file bytes. Signing the raw body means **boundaries and part metadata are part of the digest**. Do not reconstruct multipart payloads with another library before verification, as boundaries/bytes may differ. Buffering entire large files can exceed limits; streaming/temp-storage solutions require dedicated design. Never let a multipart resolver consume the body before the verifier observes the signed bytes.
 
-### Body rỗng và các method ít gửi body
+### Empty Bodies and Bodyless Methods
 
-`GET`, `HEAD` thường không có body, nhưng giao thức HTTP và các framework vẫn có các trường hợp đặc biệt. Hợp đồng phải quyết định endpoint nào cho phép entity body, dùng digest của bytes rỗng nếu không có body và từ chối các dạng không được hỗ trợ. Không tự bỏ qua xác thực body chỉ vì method là GET.
+`GET` and `HEAD` normally carry no body, yet HTTP protocols and frameworks have edge cases. The contract must state which endpoints permit entity bodies, use the empty-byte-array digest when no body is sent, and reject unsupported forms. Never skip body verification merely because the method is GET.
 
-### Content-Encoding và proxy
+### Content-Encoding and Proxies
 
-Nếu client gửi body gzip cùng `Content-Encoding: gzip`, cần quy định đang ký **bytes entity nén** hay bytes sau giải nén. Servlet container/reverse proxy có thể xử lý transfer framing, compression hoặc request transformation trước khi filter thấy body.
+If the client sends a gzip body with `Content-Encoding: gzip`, specify whether signing covers the **compressed entity bytes** or decompressed bytes. The Servlet container or reverse proxy may handle transfer framing, compression, or request transformations before the filter sees the body.
 
-- Nếu ký bytes sau giải nén, client và server phải có chính xác cùng quy tắc giải nén, giới hạn decompressed size và signed `Content-Encoding` phù hợp.
-- Nếu ký bytes entity đã nén, proxy không được thay chúng trước điểm xác minh.
-- Không nhầm `Transfer-Encoding: chunked` (framing) với nội dung entity body cần ký. Bytes framing mạng không nhất thiết là bytes mà `ServletInputStream` trả về.
-- Kiểm tra `Content-Length` chỉ để hỗ trợ sàng lọc sớm, **không tin hoàn toàn** vào header này để xác định số bytes đã đọc.
+- If signing decompressed bytes, client and server must follow identical decompression rules, decompressed size limits, and signed `Content-Encoding` handling.
+- If signing compressed entity bytes, proxies must not alter them ahead of the verification point.
+- Do not confuse `Transfer-Encoding: chunked` (framing) with the entity body content being signed. Network framing bytes are not necessarily the bytes returned by `ServletInputStream`.
+- Use `Content-Length` only for early screening; **never trust it alone** to determine the actual byte count read.
 
-Đảm bảo signed method/URI/header/body là dữ liệu mà service sẽ thực sự xử lý. Gateway thay query string, rewrite path hoặc normalize signed headers mà không có hợp đồng thống nhất là nguyên nhân phổ biến của HMAC mismatch.
+Ensure the signed method/URI/headers/body match the data the service actually processes. Gateways altering query strings, rewriting paths, or normalizing signed headers without an aligned contract are a frequent cause of HMAC mismatches.
 
-## 9. Giới hạn bảo mật khi đọc body trước xác thực
+## 9. Security Limits When Reading the Body Before Authentication
 
-Đọc body là thao tác tốn CPU, bộ nhớ và thời gian network xảy ra **trước khi biết client có hợp lệ không**. Đây là bề mặt DoS cần kiểm soát.
+Reading the body consumes CPU, memory, and network time **before knowing whether the client is valid**. This is a DoS surface that must be controlled.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Body rất lớn | Giới hạn ở proxy, container và HMAC filter; đọc tối đa `limit + 1` |
-| Client gửi body cực chậm | Read timeout, connection timeout, rate limit và quota trước xác thực |
-| Compression bomb | Giới hạn cả kích thước nén lẫn sau giải nén nếu có decompress |
-| Nhiều request đồng thời | Concurrency limit, queue/heap budget và backpressure |
-| Payload được đọc nhưng chữ ký sai | Không deserialize/ghi dữ liệu trước khi xác thực |
-| Body bị cắt khi cache tràn | Từ chối 413; không ký trên phần bị truncate |
-| Multipart/file lớn | Dùng giải pháp streaming, storage tạm bảo mật và cleanup |
-| Leak trong log/exception | Không log secret, chữ ký, body nhạy cảm hoặc canonical request đầy đủ |
-| Header trùng hoặc bất thường | Parser từ chối sớm theo hợp đồng ký |
-| JSON parser chạy trước HMAC | Kiểm soát filter order, không xử lý nghiệp vụ khi chưa xác thực |
+| Oversized bodies | Enforce limits at proxy, container, and HMAC filter; read at most `limit + 1` |
+| Slow-loris body transmission | Read timeouts, connection timeouts, rate limits, and pre-auth quotas |
+| Compression bombs | Cap both compressed and decompressed sizes if decompressing |
+| High request concurrency | Concurrency limits, queue/heap budgets, and backpressure |
+| Payload read but signature wrong | Never deserialize or persist data before authentication |
+| Truncated body on cache overflow | Reject with 413; never verify against a truncated slice |
+| Large multipart/file uploads | Use streaming, secure temp storage, and cleanup |
+| Leaks in logs/exceptions | Never log secrets, signatures, sensitive bodies, or full canonical requests |
+| Duplicate or anomalous headers | Parser rejects early per signing contract |
+| JSON parser runs before HMAC | Control filter order; do not run business logic unauthenticated |
 
-Có thể kiểm tra cú pháp và độ dài của các header HMAC trước khi buffer body để loại request hiển nhiên không hợp lệ. Tuy nhiên **không thể tin vào key ID hoặc timestamp client khai** như chứng cứ xác thực trước khi chữ ký được kiểm tra.
+You may validate the syntax and length of HMAC headers before buffering the body to reject obviously invalid requests early. However, **never trust client-declared key ID or timestamp** as authentication proof before checking the signature.
 
-Khi hết dung lượng bộ nhớ hoặc storage tạm, phải fail closed và trả lỗi phù hợp. Không chuyển sang đường xử lý “bỏ body hash nhưng vẫn xác thực header” vì làm thay đổi hợp đồng ký ở thời điểm rủi ro cao.
+When memory or temporary storage is exhausted, fail closed and return an appropriate error. Never fall back to a path that "drops the body hash and still verifies headers," as that changes the signing contract under high-risk conditions.
 
-### Không xem digest body là dữ liệu công khai vô hại trong mọi trường hợp
+### Do Not Treat Body Digests as Harmless Public Data in Every Case
 
-SHA-256 digest của body không chứa body dưới dạng rõ, nhưng digest của dữ liệu có entropy thấp hoặc body dự đoán được vẫn có thể hỗ trợ suy đoán giá trị. Hạn chế log digest của payload nhạy cảm; tránh dùng digest của body làm key cache toàn hệ thống nếu chưa đánh giá rò dữ liệu.
+A SHA-256 digest does not contain the plaintext body, yet digests of low-entropy or predictable payloads can still aid value-guessing attacks. Restrict logging digests of sensitive payloads; avoid using body digests as global cache keys without assessing data leakage.
 
-## 10. Timestamp, nonce và key rotation khi filter đọc body
+## 10. Timestamp, Nonce, and Key Rotation When the Filter Reads the Body
 
-Body digest chỉ bảo vệ tính toàn vẹn **nếu nó được bao gồm trong dữ liệu ký HMAC đã xác minh**. Các lớp bảo vệ khác vẫn bắt buộc.
+The body digest protects integrity **only if it is included in the verified HMAC input**. All other protections remain mandatory.
 
-### Chống replay
+### Anti-Replay
 
-Server kiểm tra `X-Timestamp` so với đồng hồ server trong cửa sổ chấp nhận. Sau khi HMAC đúng, đăng ký `(credentialId, nonce)` bằng thao tác nguyên tử chỉ nhận lần đầu trong một kho dùng chung giữa các verifier. TTL phải bao phủ toàn bộ khoảng thời gian request cũ còn có thể được chấp nhận.
+The server validates `X-Timestamp` against the server clock within an acceptance window. After a valid HMAC, it registers `(credentialId, nonce)` using a first-seen-only atomic operation in a store shared across all verifiers. The TTL must cover the entire window during which an old request could still be accepted.
 
-Không ghi nonce trước khi HMAC đúng, vì kẻ không có secret có thể gửi nonce bất kỳ để gây lỗi cho client hợp lệ. Nếu replay store không khả dụng, từ chối theo chính sách fail closed; không bỏ qua nonce chỉ vì đọc body đã tốn chi phí.
+Never record the nonce before the HMAC succeeds, because an attacker without the secret could send arbitrary nonces to lock out a legitimate client. If the replay store is unavailable, reject under a fail-closed policy; never skip nonce checking just because reading the body already incurred cost.
 
-### Rotation và thu hồi
+### Rotation and Revocation
 
-Key ID xác định **một secret cụ thể**. Nếu K3 và K4 cùng ACTIVE trong thời gian rotation, một request khai K4 phải được xác minh bằng đúng K4. Không fallback K3 khi chữ ký K4 sai. Credential REVOKED, RETIRED hoặc hết hạn phải bị từ chối dù body hash và HMAC vẫn đúng với secret cũ.
+A Key ID identifies **one specific secret**. If K3 and K4 are both ACTIVE during rotation, a request claiming K4 must be verified strictly with K4. Never fall back to K3 if K4's signature fails. `REVOKED`, `RETIRED`, or expired credentials must be rejected even if the body hash and HMAC still validate under the old secret.
 
-Cache trạng thái credential cần độ mới phù hợp: một node còn snapshot ACTIVE sau khi nguồn đã REVOKED có thể tiếp tục chấp nhận request. Điều đó không liên quan đến cách buffer body, nhưng là một phần bắt buộc của đường xác thực HMAC đầy đủ.
+Credential status caches need appropriate freshness: a node holding a stale ACTIVE snapshot after revocation at the source can continue accepting requests. That is independent of body buffering, yet mandatory for a complete HMAC authentication path.
 
-### Multi-client và multi-tenant
+### Multi-Client and Multi-Tenant
 
-Client ID, key ID, tenant ID do request khai phải được ràng buộc nhất quán với canonical request và quan hệ key → principal → tenant trong registry. Chữ ký hợp lệ chỉ xác thực quyền sở hữu secret; không chứng minh client được phép truy cập tenant khác. `AuthorizationManager` hoặc policy nghiệp vụ phải kiểm tra principal, effective tenant, action và resource.
+Client ID, key ID, and tenant ID declared in the request must be bound consistently against the canonical request and the key → principal → tenant mapping in the registry. A valid signature only proves possession of the secret; it does not prove the client may access another tenant. `AuthorizationManager` or business policy must verify the principal, effective tenant, action, and resource.
 
-## 11. Unit test cho replayable request wrapper
+## 11. Unit Tests for the Replayable Request Wrapper
 
-Các test dưới đây minh họa cách kiểm tra lớp wrapper **bằng một request thực của Spring Test**, không cần chạy server. Dùng Java 17, JUnit Jupiter và `MockHttpServletRequest` trong dependency `spring-test`.
+The tests below show how to verify the wrapper layer **using a real Spring Test request** without booting a server. Uses Java 17, JUnit Jupiter, and `MockHttpServletRequest` from `spring-test`.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -640,40 +640,40 @@ class ReplayableBodyRequestTest {
 }
 ~~~
 
-Đây là test cho wrapper; chưa phải test xác thực HMAC end-to-end. Các test HMAC đầy đủ phải có signer độc lập, secret test, `AuthenticationManager`, `ReplayStore` và controller thực sự đọc body.
+These test the wrapper; they are not end-to-end HMAC authentication tests. Full HMAC tests require an independent signer, test secrets, `AuthenticationManager`, `ReplayStore`, and a controller actually reading the body.
 
-## 12. Integration test: HMAC đúng và controller thấy chính body đã ký
+## 12. Integration Tests: Valid HMAC and Controller Sees the Exact Signed Body
 
-Một bộ integration test `MockMvc` hoặc HTTP thật cần kiểm tra cả hai đầu: filter đọc bytes và controller nhận bytes không đổi. Đừng chỉ assert `200 OK` khi có thể controller đã nhận body rỗng hoặc bị serialize lại.
+A `MockMvc` or real HTTP integration suite must test both ends: the filter reading bytes and the controller receiving identical bytes. Do not merely assert `200 OK` when the controller could have received an empty or re-serialized body.
 
-| Test ID | Input | Kỳ vọng |
+| Test ID | Input | Expectation |
 | --- | --- | --- |
-| BODY-01 | JSON dưới giới hạn, HMAC đúng | Filter xác thực, controller nhận đúng bytes |
-| BODY-02 | JSON đúng nhưng thêm 1 dấu cách sau ký | HMAC sai, controller không chạy |
-| BODY-03 | JSON đổi thứ tự field sau ký | HMAC sai nếu ký raw bytes |
-| BODY-04 | Body rỗng, digest SHA-256 rỗng | Chấp nhận hoặc từ chối theo endpoint policy, dùng digest đúng |
-| BODY-05 | Body `{}` thay body rỗng | Digest khác; chữ ký không thể dùng lại |
-| BODY-06 | Body đúng bằng giới hạn | Được đọc đầy đủ nếu các điều kiện khác hợp lệ |
-| BODY-07 | Body lớn hơn giới hạn 1 byte | 413, không gọi manager/controller |
-| BODY-08 | `Content-Length` khai nhỏ hơn bytes thực | Không dựa hoàn toàn vào header để chấp nhận quá giới hạn |
-| BODY-09 | Mã hóa UTF-8/BOM/Unicode | HMAC tính trên bytes thống nhất, không tái encode |
-| BODY-10 | `CRLF` thay `LF` | HMAC sai nếu bytes ký ban đầu khác |
-| BODY-11 | Form URL-encoded đã bị parser đọc trước | Phát hiện lỗi filter order, không xác thực trên body thiếu |
-| BODY-12 | Multipart có boundary khác | Ký đúng raw multipart bytes hoặc từ chối theo policy |
-| BODY-13 | Gateway rewrite path/query | Server dùng canonical URI đúng hợp đồng |
-| BODY-14 | Client giả mạo `X-Original-URI` | Không được điều khiển canonical URI bằng header không tin cậy |
-| BODY-15 | Key đã REVOKED, body/HMAC đúng | Từ chối trạng thái credential |
-| BODY-16 | HMAC đúng nhưng nonce trùng | Từ chối replay |
-| BODY-17 | HMAC đúng nhưng principal thiếu quyền | Authorization từ chối, không thực thi nghiệp vụ |
-| BODY-18 | Hai request liên tiếp cùng thread | Không rò `SecurityContext` hoặc body của request trước |
-| BODY-19 | Filter bị đăng ký hai lần | Phát hiện chạy lặp, không đánh dấu nonce sai |
-| BODY-20 | Backend đọc body qua `getReader()` | Nội dung đúng charset theo hợp đồng, không thay digest đã ký |
+| BODY-01 | JSON under limit, valid HMAC | Filter authenticates, controller receives exact bytes |
+| BODY-02 | Valid JSON with 1 space added after signing | HMAC fails, controller does not run |
+| BODY-03 | JSON with reordered fields after signing | HMAC fails if signing raw bytes |
+| BODY-04 | Empty body, empty SHA-256 digest | Accepted or rejected per endpoint policy using exact digest |
+| BODY-05 | `{}` body instead of empty body | Different digest; signature cannot be reused |
+| BODY-06 | Body exactly at limit | Read completely if other checks pass |
+| BODY-07 | Body 1 byte over limit | 413, manager/controller not called |
+| BODY-08 | `Content-Length` claims smaller than actual bytes | Never trust header alone to accept over-limit payloads |
+| BODY-09 | UTF-8/BOM/Unicode encoding | HMAC computed on consistent bytes without re-encoding |
+| BODY-10 | `CRLF` instead of `LF` | HMAC fails if original signed bytes differed |
+| BODY-11 | URL-encoded form already parsed earlier | Filter order bug detected, never verify on missing body |
+| BODY-12 | Multipart with altered boundary | Sign exact raw multipart bytes or reject per policy |
+| BODY-13 | Gateway rewrites path/query | Server uses canonical URI matching contract |
+| BODY-14 | Client spoofs `X-Original-URI` | Canonical URI cannot be controlled via untrusted header |
+| BODY-15 | REVOKED key, valid body/HMAC | Rejected by credential status |
+| BODY-16 | Valid HMAC, duplicate nonce | Rejected as replay |
+| BODY-17 | Valid HMAC, principal lacks permission | Authorization denies, no business execution |
+| BODY-18 | Two consecutive requests on same thread | No `SecurityContext` or prior body leak |
+| BODY-19 | Filter registered twice | Duplicate execution detected, no false nonce marking |
+| BODY-20 | Backend reads body via `getReader()` | Content matches charset per contract without altering signed digest |
 
-Thêm negative test khi kết nối bị cắt giữa chừng, request body chậm, chunked transfer, `Content-Encoding` nén, timeout, và giới hạn tổng bộ nhớ trong tải cao. Với non-blocking Servlet I/O, phải dùng adapter khác và bộ test async tương ứng; wrapper đồng bộ ở trên **không được coi là đã hỗ trợ async**.
+Add negative tests for mid-stream connection drops, slowloris bodies, chunked transfer, compressed `Content-Encoding`, timeouts, and total memory bounds under high load. For non-blocking Servlet I/O, use a dedicated adapter and corresponding async test suite; the synchronous wrapper above **must not be assumed async-compatible**.
 
-### Test vector độc lập
+### Independent Test Vector
 
-Nên lưu cố định các trường sau cho từng vector:
+Store fixed fields for each vector:
 
 ~~~yaml
 id: HMAC-BODY-001
@@ -690,45 +690,45 @@ expectedSignature: computed_by_independent_signer
 expectedControllerBody: exactly_equal_to_signed_body
 ~~~
 
-YAML chỉ là mẫu dữ liệu kiểm thử, không phải một test vector hoàn chỉnh có giá trị hash/chữ ký cố định. Người triển khai cần thay hai giá trị `computed_...` bằng hash/HMAC chuẩn đã tính độc lập và assert bytes cụ thể; không lấy kết quả từ chính verifier đang được kiểm thử để làm expected result.
+The YAML is only a test-data template, not a complete test vector with fixed hash/signature values. Implementers must replace the two `computed_...` values with independently calculated standard hash/HMAC values and assert exact bytes; never take output from the verifier under test as the expected result.
 
-## 13. Lỗi triển khai điển hình và cách nhận biết
+## 13. Typical Implementation Mistakes and How to Spot Them
 
-### Lỗi A: Cache body sau khi một filter khác đã đọc
+### Mistake A: Caching the Body After Another Filter Already Read It
 
-HMAC filter đọc request nhưng `getInputStream()` trả rỗng; digest là SHA-256 của body rỗng trong khi client ký JSON thực. Kiểm tra thứ tự filter, parameter parser và logging filter. Không “chữa” bằng cách tắt ký body; sửa điểm thu bytes.
+The HMAC filter reads the request, yet `getInputStream()` returns empty; the digest becomes SHA-256 of an empty body while the client signed real JSON. Inspect filter order, parameter parsers, and logging filters. Never "fix" this by disabling body signing; fix the byte-capture point.
 
-### Lỗi B: Cache body đúng nhưng gọi `chain.doFilter(request, response)`
+### Mistake B: Caching the Body Properly, Then Calling `chain.doFilter(request, response)`
 
-Wrapper đã được tạo nhưng downstream vẫn nhận request gốc đã hết stream. Cần truyền **wrapped request** vào chain. Unit test wrapper đơn lẻ không bắt được lỗi này; phải có integration test controller.
+The wrapper was created, yet downstream still receives the original exhausted request. Pass the **wrapped request** into the chain. Wrapper-only unit tests miss this bug; controller integration tests are required.
 
-### Lỗi C: Dùng `ContentCachingRequestWrapper` rồi cho rằng `getInputStream()` đã rewind
+### Mistake C: Using `ContentCachingRequestWrapper` and Assuming `getInputStream()` Rewound
 
-Cache giữ bản sao của bytes được đọc nhưng stream gốc đã đến EOF. Cần wrapper thực sự cấp stream mới, hoặc thiết kế điểm tiêu thụ body khác.
+The cache holds a copy of read bytes, yet the original stream sits at EOF. Use a wrapper that genuinely provides a new stream, or redesign the body-consumption point.
 
-### Lỗi D: Tin hoàn toàn vào Content-Length
+### Mistake D: Trusting Content-Length Blindly
 
-Server đặt giới hạn 1 MiB nhưng client khai `Content-Length: 128` rồi gửi payload vượt giới hạn qua cách framing không hợp lệ hoặc proxy có lỗi. Không chỉ kiểm tra header; giới hạn **số bytes thực sự đọc**. Proxy và server cũng cần cấu hình từ chối framing HTTP không hợp lệ để giảm nguy cơ request smuggling.
+The server enforces a 1 MiB limit, yet a client sends `Content-Length: 128` and streams an oversized payload via invalid framing or a buggy proxy. Do not check only the header; bound the **actual bytes read**. Proxies and servers must also reject invalid HTTP framing to mitigate request smuggling.
 
-### Lỗi E: Băm object JSON thay vì bytes gốc
+### Mistake E: Hashing the JSON Object Instead of Raw Bytes
 
-Signer và verifier serialize JSON khác thứ tự field hoặc whitespace, HMAC mismatch. Dùng raw bytes, hoặc thiết kế canonical JSON có chuẩn rõ ràng nếu thật sự cần.
+Signer and verifier serialize JSON with different field ordering or whitespace, causing HMAC mismatch. Use raw bytes, or adopt an explicit canonical JSON standard if genuinely required.
 
-### Lỗi F: Log body để debug chữ ký
+### Mistake F: Logging Bodies to Debug Signatures
 
-Để điều tra mismatch, nhóm vận hành log toàn bộ request body và shared secret. Đây là rò rỉ mới. Ghi correlation ID, tên hợp đồng ký, route, mã lỗi, độ dài body (khi phù hợp) và metadata không nhạy cảm; dùng fixture test để đối chiếu canonical bytes.
+While troubleshooting mismatches, operations logs entire request bodies and shared secrets. That introduces a new leak. Log correlation ID, signing contract name, route, error code, body length (where appropriate), and non-sensitive metadata; use test fixtures to compare canonical bytes.
 
-### Lỗi G: Nonce được ghi trước khi HMAC đúng
+### Mistake G: Recording Nonce Before HMAC Passes
 
-Một người không có secret có thể gửi request dùng nonce dự đoán được và khiến client thật bị từ chối. Đăng ký nonce sau chữ ký hợp lệ, thao tác nguyên tử và TTL đúng.
+Someone without the secret sends requests with predictable nonces and locks out the legitimate client. Register the nonce only after a valid signature, atomically, with the right TTL.
 
-### Lỗi H: Bộ đệm body không có giới hạn trong tải đồng thời
+### Mistake H: Unbounded Body Buffering Under Concurrent Load
 
-Mỗi request có body vài chục MiB, nhiều kết nối cùng giữ buffer. Hệ thống hết heap và từ chối dịch vụ. Đặt giới hạn theo endpoint, heap budget và concurrent requests; nếu cần file lớn, dùng streaming/storage tạm với cleanup và kiểm tra toàn vẹn ở điểm an toàn.
+Each request carries tens of megabytes and many connections buffer simultaneously. The system runs out of heap and suffers denial of service. Set limits per endpoint, heap budget, and concurrent requests; for large files, use streaming/temporary storage with cleanup and verify integrity at a safe point.
 
-## 14. Bài tập thực hành
+## 14. Hands-on Exercise
 
-Một dịch vụ dùng custom filter trước `UsernamePasswordAuthenticationFilter` để xác minh `POST /api/hmac/transfers`. Filter có đoạn:
+A service uses a custom filter before `UsernamePasswordAuthenticationFilter` to verify `POST /api/hmac/transfers`. The filter runs:
 
 ~~~java
 byte[] body = request.getInputStream().readAllBytes();
@@ -740,36 +740,36 @@ authenticateUsingDigest(digest);
 chain.doFilter(request, response);
 ~~~
 
-Client thực tế ký **raw body bytes**. Khi triển khai, các request đôi lúc nhận 401 do HMAC mismatch; những request HMAC thành công lại khiến controller nhận body rỗng. Một khách hàng khác có thể gửi body 50 MiB và khiến heap tăng đột ngột.
+Real clients sign **raw body bytes**. In deployment, requests intermittently receive 401 due to HMAC mismatch; requests whose HMAC succeeds cause the controller to receive an empty body. Another client can send a 50 MiB body and spike heap usage.
 
-Hãy xác định:
+Identify:
 
-1. Hai nguyên nhân khác nhau gây HMAC mismatch và body rỗng là gì?
-2. Tại sao deserialize–serialize JSON không phù hợp khi hợp đồng ký raw bytes?
-3. Cần thay `readAllBytes()` bằng cách đọc có giới hạn nào? Khi vượt giới hạn trả mã gì?
-4. Sau khi tạo wrapper, phải truyền đối tượng nào vào `chain.doFilter(...)`?
-5. Nếu `GET` không có body, digest nào được dùng theo hợp đồng có trường body hash?
-6. Nếu gateway đổi `Content-Encoding` hoặc canonical URI, cần test điều gì?
-7. Nếu chữ ký đúng nhưng nonce trùng hoặc key đã REVOKED, request có được vào controller không?
-8. Sau khi HMAC đúng, client có mặc nhiên được phép truy cập tài khoản của tenant khác không?
+1. What are the two distinct causes of HMAC mismatch and empty body?
+2. Why is JSON deserialization–reserialization unsuitable when the contract signs raw bytes?
+3. What bounded reading approach should replace `readAllBytes()`? Which HTTP status should be returned when exceeded?
+4. After creating the wrapper, which object must be passed into `chain.doFilter(...)`?
+5. If a `GET` has no body, which digest is used under a contract containing a body hash field?
+6. If a gateway alters `Content-Encoding` or canonical URI, what must be tested?
+7. If the signature is valid but the nonce is duplicated or the key is REVOKED, may the request reach the controller?
+8. Once HMAC succeeds, is the client automatically allowed to access another tenant's accounts?
 
-**Hướng giải:** đọc đúng raw bytes có giới hạn; tính digest trước khi xử lý JSON; dùng replayable wrapper và chuyển wrapper xuống downstream; dùng SHA-256 của mảng rỗng cho body rỗng nếu hợp đồng quy định; từ chối 413 khi vượt giới hạn; thống nhất bytes/URI trước và sau proxy; tiếp tục kiểm tra trạng thái credential, timestamp/nonce và phân quyền tenant/resource. Không được bỏ chữ ký body hoặc bypass replay chỉ để giải quyết lỗi vận hành.
+**Solution guidance:** read exact raw bytes within bounds; compute the digest before JSON parsing; use a replayable wrapper and pass the wrapper downstream; use SHA-256 of an empty byte array for empty bodies if the contract specifies it; reject with 413 when exceeding limits; align bytes/URI before and after proxies; continue enforcing credential status, timestamp/nonce, and tenant/resource authorization. Never drop body signing or bypass replay checks to resolve operational bugs.
 
-## 15. Checklist áp dụng cho production
+## 15. Production Readiness Checklist
 
-Trước khi đưa custom authentication filter HMAC vào sử dụng, xác nhận:
+Before shipping an HMAC custom authentication filter, confirm:
 
-- Hợp đồng canonical request quy định rõ method, URI, signed headers, body bytes/digest, key ID, timestamp và nonce.
-- Body được đọc tại một điểm đáng tin, **trước khi bị parse/tiêu thụ bởi filter khác** hoặc có cơ chế chia sẻ bytes chính xác.
-- Giới hạn kích thước được kiểm tra trên **bytes thực tế**, không chỉ `Content-Length`; có timeout, concurrency limit và chính sách tải lớn.
-- Digest dùng body bytes thực tế, không JSON object được serialize lại; body rỗng được xử lý theo hợp đồng.
-- Controller nhận đúng body đã được ký; wrapper chuyển tới downstream, hỗ trợ reader/input stream ở mức cần thiết.
-- Cơ chế sync/async được phân định rõ; không dùng wrapper đồng bộ cho Servlet non-blocking mà chưa bổ sung xử lý.
-- Multipart, form parsing, encoding, compression và gateway rewrite được kiểm thử nếu endpoint hỗ trợ.
-- HMAC xác minh đúng key ID và trạng thái credential; key rotation không tạo fallback sang key khác.
-- Timestamp và nonce chống replay, nonce store dùng chung và ghi nguyên tử sau HMAC hợp lệ.
-- AuthenticationManager tạo principal tin cậy; SecurityContext được dọn; authorization kiểm tra quyền tenant/resource.
-- Test gồm unit wrapper, canonical vector độc lập, integration `@RequestBody`, proxy end-to-end và trường hợp body quá lớn.
-- Log và metric không làm lộ shared secret, HMAC signature, canonical request hoặc payload nhạy cảm.
+- Canonical request contract explicitly defines method, URI, signed headers, body bytes/digest, key ID, timestamp, and nonce.
+- Body is read at one trusted point, **before being parsed/consumed by other filters**, or exact bytes are shared cleanly.
+- Size limits are enforced on **actual bytes**, not just `Content-Length`; timeouts, concurrency caps, and large-payload policies exist.
+- Digest uses actual body bytes, never re-serialized JSON objects; empty bodies follow the contract.
+- Controller receives the exact signed body; wrapper is passed downstream supporting reader/input stream as required.
+- Sync/async mechanics are clearly separated; do not use synchronous wrappers on non-blocking Servlets without adding proper support.
+- Multipart, form parsing, encoding, compression, and gateway rewrites are tested if supported by endpoints.
+- HMAC verifies exact key ID and credential status; key rotation introduces no fallback to other keys.
+- Timestamp and nonce protect against replay; nonce store is shared and recorded atomically after valid HMAC.
+- `AuthenticationManager` builds a trusted principal; `SecurityContext` is cleared; authorization enforces tenant/resource permissions.
+- Tests include wrapper unit tests, independent canonical vectors, `@RequestBody` integration tests, end-to-end proxy tests, and oversized-body cases.
+- Logs and metrics do not expose shared secrets, HMAC signatures, canonical requests, or sensitive payloads.
 
-**Đọc request body trong custom authentication filter là một phần của ranh giới toàn vẹn dữ liệu.** Filter phải tính HMAC trên đúng bytes theo hợp đồng, giữ nguyên dữ liệu để nghiệp vụ xử lý, giới hạn tài nguyên trước xác thực và không bỏ qua trạng thái credential, chống replay hoặc phân quyền. Khi body digest, canonical request và downstream cùng dùng một nguồn bytes đáng tin, việc xác thực HMAC qua Spring Security và proxy/gateway trở nên có thể kiểm chứng được.
+**Reading the request body in a custom authentication filter is part of the data integrity boundary.** The filter must compute HMAC over the exact bytes per contract, preserve the data for business processing, cap resources pre-authentication, and never bypass credential status, anti-replay, or authorization. When body digest, canonical request, and downstream all consume one trusted byte source, HMAC authentication across Spring Security and proxies/gateways becomes verifiable.

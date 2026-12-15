@@ -1,91 +1,91 @@
-# Network inventory: kiểm kê tài sản mạng, địa chỉ IP và quan hệ kết nối
+# Network Inventory: Asset, IP Address, and Connectivity Relationship Management
 
-**Network inventory (kiểm kê mạng)** là tập hợp dữ liệu có cấu trúc về những tài sản, giao diện, địa chỉ, dịch vụ, vùng mạng, đường kết nối và người chịu trách nhiệm trong một hệ thống. Đó không chỉ là “danh sách IP đang ping được”, mà là khả năng trả lời có bằng chứng: **thiết bị nào đang ở đâu, dùng địa chỉ nào vào thời điểm nào, thuộc quyền ai, kết nối tới những vùng nào và được phép cung cấp dịch vụ gì?**
+A **network inventory** is a structured dataset of the assets, interfaces, addresses, services, network zones, connectivity paths, and accountable owners within a system. It is not merely a "list of pingable IPs," but an evidence-backed capability to answer: **which device is where, which address did it use at what time, who owns it, which zones can it reach, and which services is it authorized to expose?**
 
-Trong chương **DHCP và IP management** của học phần **SECURITY_NETWORK_SECURITY**, network inventory giúp quản lý vòng đời cấp phát IPv4/IPv6, DHCP, DNS và IPAM; đồng thời là nền tảng cho phân đoạn, firewall, VPN, IDS/IPS, NAC/802.1X, bảo vệ Wi-Fi, cloud security và phân tích mối đe dọa. Nếu không biết tài sản và địa chỉ thật sự thuộc về ai, đội bảo mật khó thiết kế rule chính xác hoặc truy vết một sự kiện theo thời gian.
+In the **DHCP and IP management** chapter of the **SECURITY_NETWORK_SECURITY** module, network inventory underpins the lifecycle of IPv4/IPv6 allocation, DHCP, DNS, and IPAM; it also forms the foundation for segmentation, firewalls, VPNs, IDS/IPS, NAC/802.1X, Wi-Fi protection, cloud security, and threat modeling. Without knowing who truly owns assets and addresses, security teams struggle to craft accurate rules or trace events over time.
 
-Bài này xây dựng cách tư duy từ mô hình dữ liệu tới thu thập, đối soát, kiểm chứng, quản lý thay đổi và sử dụng inventory trong điều tra an ninh. Các ví dụ dùng địa chỉ private hoặc dải tài liệu minh họa; những lệnh quan sát chỉ dành cho hệ thống do người học sở hữu hay được cấp quyền quản trị.
+This lesson builds a cohesive methodology from data modeling through collection, reconciliation, verification, change control, and security investigations. Examples use private or documentation ranges; inspection commands are strictly for systems owned or administered with authorization.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **network inventory**, **asset inventory**, **IP Address Management (IPAM)**, **DHCP**, **DNS** và **CMDB**.
-2. Đề xuất các trường thông tin đủ để quản lý thiết bị, interface, VLAN/subnet, IP, lease, hostname, owner và trạng thái vòng đời.
-3. Giải thích vì sao quan hệ **IP ↔ thiết bị ↔ người dùng** thay đổi theo thời gian, đặc biệt với DHCP, VPN, Wi-Fi, NAT và cloud.
-4. Xây quy trình kết hợp dữ liệu từ DHCP, DNS, switch/router, NAC, EDR, firewall, VPN, IPAM và API cloud.
-5. Phân biệt địa chỉ **được khai báo**, **được cấp phát**, **được quan sát** và **được xác minh**, tránh kết luận từ một nguồn đơn lẻ.
-6. Thiết kế kiểm tra đối soát để tìm tài sản không có owner, IP trùng, DNS lệch, lease cũ, rule chưa có căn cứ và thiết bị ngoài chính sách.
-7. Áp dụng inventory vào phát hiện bất thường, threat modeling, phân đoạn east–west, quản trị firewall và ứng phó sự cố.
-8. Thực hiện một số thao tác xem thông tin mạng cục bộ không gây tải và xây checklist duy trì dữ liệu.
+1. Distinguish **network inventory**, **asset inventory**, **IP Address Management (IPAM)**, **DHCP**, **DNS**, and **CMDB**.
+2. Propose data fields sufficient to manage devices, interfaces, VLANs/subnets, IPs, leases, hostnames, owners, and lifecycle states.
+3. Explain why **IP ↔ device ↔ user** relationships shift over time—especially with DHCP, VPNs, Wi-Fi, NAT, and cloud.
+4. Build workflows combining data from DHCP, DNS, switches/routers, NAC, EDR, firewalls, VPNs, IPAM, and cloud APIs.
+5. Differentiate addresses that are **declared**, **allocated**, **observed**, and **verified**, avoiding conclusions from any single source.
+6. Design reconciliation checks to surface ownerless assets, duplicate IPs, DNS drift, stale leases, ungrounded rules, and non-compliant devices.
+7. Apply inventory to anomaly detection, threat modeling, east–west segmentation, firewall governance, and incident response.
+8. Execute non-intrusive local network inspection commands and establish a data-maintenance checklist.
 
-## 2. Network inventory là gì và không phải là gì?
+## 2. What Network Inventory Is—and Is Not
 
-Một network inventory có thể gồm thiết bị vật lý, máy ảo, container, workload cloud, firewall, switch, access point, load balancer, DNS resolver, subnet, VLAN, VPN endpoint và những dịch vụ mạng quan trọng.
+A network inventory spans physical devices, virtual machines, containers, cloud workloads, firewalls, switches, access points, load balancers, DNS resolvers, subnets, VLANs, VPN endpoints, and critical network services.
 
-Tuy nhiên **đơn vị kiểm kê không nhất thiết phải là một IP**. Một máy có nhiều NIC/IP; một IP ảo phục vụ nhiều backend; một workload đổi IP khi được tạo lại; một địa chỉ NAT đại diện hàng trăm client. Do đó inventory tốt tách **đối tượng**, **thuộc tính** và **mối quan hệ theo thời gian**.
+However, **the inventory unit does not have to be an IP address**. One host may have multiple NICs/IPs; one virtual IP fronts many backends; an ephemeral workload changes IPs upon recreation; one NAT address represents hundreds of clients. Effective inventories therefore separate **entities**, **attributes**, and **time-bounded relationships**.
 
-### 2.1. Các hệ thống dễ bị nhầm lẫn
+### 2.1. Commonly Confused Systems
 
-| Khái niệm | Câu hỏi chính | Thông tin thường quản lý | Giới hạn nếu chỉ dùng riêng |
+| Concept | Core Question | Typical Data Managed | Limitation If Used Alone |
 |---|---|---|---|
-| **Network inventory** | Trong mạng có tài sản, interface và kết nối nào? | Device, NIC, IP, VLAN, zone, vị trí, trạng thái, owner | Có thể thiếu cấu hình nghiệp vụ hoặc nguồn quyền sở hữu |
-| **Asset inventory** | Tổ chức sở hữu/quản trị tài sản nào? | Serial, model, OS, chủ sở hữu, vòng đời, độ nhạy | Không luôn cập nhật IP và đường kết nối thực |
-| **IPAM** | Prefix/subnet/IP nào đã được phân bổ, giữ chỗ hoặc đang sử dụng? | Prefix, address, reservation, subnet owner, VRF, trạng thái | Một bản ghi IPAM chưa chứng minh host có mặt |
-| **DHCP** | IP được cấp cho client nào, trong khoảng thời gian nào? | Lease, pool, client ID, MAC/DUID, thời hạn | Lease có thể tồn tại khi máy đã rời mạng |
-| **DNS** | Tên nào phân giải ra bản ghi nào? | A/AAAA, CNAME, PTR, TXT, TTL, zone | DNS record có thể cũ, alias không phải danh tính tài sản |
-| **CMDB** | Configuration Item nào có quan hệ với hệ thống/nghiệp vụ? | CI, service owner, environment, dependency, change | Có thể không thấy endpoint xuất hiện tự phát |
-| **NAC/802.1X** | Thiết bị hoặc tài khoản nào được tham gia mạng? | Identity, posture, VLAN/role, authentication session | Thành công xác thực không chứng minh đã dùng dịch vụ nào |
-| **Discovery/telemetry** | Hệ thống đã quan sát những gì? | L2 neighbor, flow, interface, ARP/ND, hostname, process | Một dấu hiệu quan sát không luôn xác nhận chính xác identity |
+| **Network inventory** | Which assets, interfaces, and links exist on the network? | Devices, NICs, IPs, VLANs, zones, locations, states, owners | May lack business-service configs or authoritative ownership |
+| **Asset inventory** | Which assets does the organization own/manage? | Serials, models, OS, owners, lifecycle, sensitivity | Often lacks live IPs and actual network paths |
+| **IPAM** | Which prefixes/subnets/IPs are allocated, reserved, or in use? | Prefixes, addresses, reservations, subnet owners, VRFs, states | An IPAM entry does not prove a host is present |
+| **DHCP** | Which client was leased which IP, and during what window? | Leases, pools, client IDs, MAC/DUID, lifetimes | Leases can persist after a host leaves the network |
+| **DNS** | Which name resolves to which records? | A/AAAA, CNAME, PTR, TXT, TTL, zones | DNS records can go stale; aliases are not asset identities |
+| **CMDB** | Which Configuration Items relate to business services? | CIs, service owners, environments, dependencies, changes | May miss ad-hoc endpoints appearing on the wire |
+| **NAC/802.1X** | Which devices or accounts are permitted onto the network? | Identity, posture, VLAN/role, authentication sessions | Auth success does not reveal which services were accessed |
+| **Discovery/telemetry** | What did the infrastructure observe? | L2 neighbors, flows, interfaces, ARP/ND, hostnames, processes | A single observed signal does not always confirm identity |
 
-**Giá trị của inventory nằm ở việc liên kết các nguồn.** DHCP biết ai được cấp IP theo hợp đồng lease; switch biết thiết bị xuất hiện ở cổng; NAC biết phiên xác thực; EDR có thể biết host ID; firewall thấy luồng; CMDB/IPAM giúp giải thích vai trò và mức độ được phê duyệt.
+**Inventory derives its power from cross-source linkage.** DHCP shows who was leased an IP; switches show which port saw the host; NAC shows the auth session; EDR provides host ID; firewalls see flows; CMDB/IPAM clarify business role and authorization.
 
-### 2.2. Bốn trạng thái cần phân biệt
+### 2.2. Four States to Distinguish
 
-- **Planned/allocated:** địa chỉ hoặc prefix được thiết kế/giữ chỗ cho một nhóm, chưa chắc đã có thiết bị.
-- **Assigned/leased:** hệ thống cấp phát ghi nhận một client đang có quyền dùng địa chỉ trong một khoảng thời gian.
-- **Observed:** nguồn telemetry thấy một địa chỉ, MAC hoặc luồng vào thời điểm cụ thể.
-- **Verified/approved:** đã đối chiếu với owner, cấu hình hay nguồn tin cậy để xác nhận tài sản và mục đích được phép.
+- **Planned/allocated:** an address or prefix designated/reserved for a group, not necessarily attached to a live device yet.
+- **Assigned/leased:** the allocation system records that a client holds the right to use an address for a window.
+- **Observed:** telemetry observed an address, MAC, or flow at a specific timestamp.
+- **Verified/approved:** corroborated against owners, configs, or trusted sources confirming the asset and authorized purpose.
 
-Một địa chỉ được phân bổ trong IPAM, có lease DHCP và xuất hiện trong flow logs chưa mặc định có **người dùng** xác định nếu không có dữ liệu về VPN/NAC/endpoint tại cùng thời điểm.
+An IP allocated in IPAM with an active DHCP lease and appearing in flow logs still does not automatically identify a **user** without corresponding VPN/NAC/endpoint data from that exact timeframe.
 
-## 3. Mô hình dữ liệu: tài sản, interface, địa chỉ, mạng và dịch vụ
+## 3. Data Model: Assets, Interfaces, Addresses, Networks, and Services
 
-Một mô hình bền vững nên có **ID ổn định** cho đối tượng và các bảng quan hệ thay vì chỉ giữ một file “IP → hostname”.
+A durable model relies on **stable IDs** for entities and relational tables rather than a flat "IP → hostname" file.
 
 ~~~mermaid
 flowchart LR
-    ASSET[Tài sản / workload ID] --> IF[Interface / NIC]
-    IF --> IP[IP assignment hoặc lease]
+    ASSET[Asset / workload ID] --> IF[Interface / NIC]
+    IF --> IP[IP assignment or lease]
     IP --> NET[Prefix / subnet / VRF]
     IF --> L2[Switch port / Wi-Fi AP / VLAN]
     ASSET --> OWN[Owner / service / business role]
-    ASSET --> SVC[Dịch vụ / listener]
+    ASSET --> SVC[Service / listener]
     ASSET --> SEC[Security zone / policy]
     IP --> DNS[DNS record A/AAAA/PTR]
     ASSET --> EV[Observation / evidence]
     EV --> TIME[Observed_at / validity interval]
 ~~~
 
-### 3.1. Các lớp thực thể
+### 3.1. Entity Classes
 
-| Thực thể | Trường nên có | Ví dụ ý nghĩa |
+| Entity | Recommended Fields | Example Meaning |
 |---|---|---|
-| **Asset/Workload** | asset_id, loại, tên, owner, environment, criticality, lifecycle | VM chạy API trong production |
-| **Interface** | interface_id, asset_id, MAC nếu có, network attachment, trạng thái | NIC ảo của VM hoặc cổng LAN |
-| **IP assignment** | address, IP version, scope/VRF, interface, nguồn cấp, thời gian hiệu lực | IPv4 DHCP được thuê từ pool Staff |
-| **Prefix/Subnet** | CIDR, VLAN, VRF/VPC, gateway, DHCP scope, zone, chủ quản | 10.40.20.0/24 thuộc Staff |
-| **L2 connection** | switch/AP, port, SSID, VLAN, thời gian quan sát | Máy đang qua AP trong Guest VLAN |
-| **DNS record** | zone, name, record type, value, TTL, owner | app.corp.example → private IP |
-| **Service/Endpoint** | service_id, protocol/port, exposure, identity, backend | API TCP/443 có load balancer |
-| **Identity/Session** | user/workload ID, NAC/VPN session, start/end | Người dùng xác thực với WLAN |
-| **Evidence/Source** | nguồn, event ID, observed_at, ingested_at, confidence | DHCP ACK và log cổng switch |
+| **Asset/Workload** | `asset_id`, type, name, owner, environment, criticality, lifecycle | Production API virtual machine |
+| **Interface** | `interface_id`, `asset_id`, MAC if applicable, network attachment, state | Virtual NIC on VM or LAN port |
+| **IP assignment** | address, IP version, scope/VRF, interface, source, validity window | IPv4 leased from Staff DHCP pool |
+| **Prefix/Subnet** | CIDR, VLAN, VRF/VPC, gateway, DHCP scope, zone, owner | 10.40.20.0/24 assigned to Staff |
+| **L2 connection** | switch/AP, port, SSID, VLAN, observation timestamp | Host attached via AP on Guest VLAN |
+| **DNS record** | zone, name, record type, value, TTL, owner | `app.corp.example` → private IP |
+| **Service/Endpoint** | `service_id`, protocol/port, exposure, identity, backend | TCP/443 API behind load balancer |
+| **Identity/Session** | user/workload ID, NAC/VPN session, start/end | User authenticated on WLAN |
+| **Evidence/Source** | source, event ID, `observed_at`, `ingested_at`, confidence | DHCP ACK and switch port log |
 
-**Một MAC không phải ID toàn cục bất biến**: NIC thay, máy ảo nhân bản, Wi-Fi MAC randomization hoặc công nghệ ảo hóa có thể làm địa chỉ này thay đổi. IP cũng không bất biến. Tài sản nên có một ID hệ thống được quản trị và các identifier khác được lưu thành quan hệ có mốc thời gian.
+**A MAC address is not an immutable global ID**: NIC swaps, cloned VMs, Wi-Fi MAC randomization, or virtualization can alter it. IPs are not immutable either. Every asset needs a managed system ID, with transient identifiers stored as time-bounded relationships.
 
-### 3.2. Mô hình record minh họa
+### 3.2. Illustrative Record Model
 
-Đây là **YAML biểu diễn dữ liệu inventory**, không phải cấu hình import bắt buộc của một sản phẩm IPAM hoặc CMDB:
+This is **YAML representing inventory data**, not a mandatory import schema for a specific IPAM or CMDB product:
 
 ~~~yaml
 asset:
@@ -133,245 +133,245 @@ review:
   next_review_due: "2026-12-28"
 ~~~
 
-Địa chỉ **10.40.x.x** là ví dụ private, **corp.example** là tên minh họa. MAC bắt đầu bằng **02:** là ví dụ địa chỉ unicast locally administered. Không dùng các định danh minh họa để tìm tài sản ngoài phạm vi.
+`10.40.x.x` is a private example and `corp.example` is an illustrative name. A MAC starting with `02:` is an example locally administered unicast address. Never use illustrative identifiers to query assets out of scope.
 
-Cần tránh một trường mơ hồ như **last_seen** không nói rõ được thấy từ đâu. Tốt hơn là giữ **last_seen_by_dhcp**, **last_seen_by_nac**, **last_seen_by_edr** hoặc một tập evidence riêng, mỗi nguồn có timestamp và độ tin cậy.
+Avoid ambiguous fields like a bare `last_seen` without provenance. Prefer `last_seen_by_dhcp`, `last_seen_by_nac`, `last_seen_by_edr`, or a structured evidence list recording source, timestamp, and confidence.
 
-## 4. Quan hệ IP và thiết bị luôn có yếu tố thời gian
+## 4. IP-to-Device Relationships Always Have a Time Dimension
 
-Một sự kiện firewall có nội dung “10.40.20.45 kết nối TCP tới 10.40.30.15 lúc 10:05” không đủ để kết luận máy nào đã gửi. Phải xác định **IP thuộc đối tượng nào tại thời điểm 10:05**, chứ không dùng owner hiện tại của IP.
+A firewall log stating "10.40.20.45 opened TCP to 10.40.30.15 at 10:05" does not identify the sender by itself. You must determine **which entity owned that IP at 10:05**, rather than consulting the IP's current owner.
 
-### 4.1. Ví dụ DHCP cấp lại địa chỉ
+### 4.1. DHCP Address Reassignment Example
 
 ~~~text
-08:00  Máy A nhận lease 10.40.20.45
-10:10  Máy A rời mạng, lease được giải phóng hoặc hết hiệu lực
-11:00  Máy B được cấp 10.40.20.45
-13:00  Đội SOC điều tra firewall log phát sinh lúc 09:30
+08:00  Host A receives lease for 10.40.20.45
+10:10  Host A leaves network; lease is released or expires
+11:00  Host B is leased 10.40.20.45
+13:00  SOC investigates a firewall log recorded at 09:30
 ~~~
 
-Nếu chỉ tra cứu dashboard **hiện tại**, SOC có thể thấy 10.40.20.45 thuộc **Máy B** và gán sai sự kiện 09:30. Phải đối chiếu lịch sử lease cùng mốc thời gian và các nguồn khác, không mặc định thiết bị dùng IP tại 13:00 là thiết bị dùng IP tại 09:30.
+Checking only the **current** dashboard at 13:00 shows 10.40.20.45 belonging to **Host B**, misattributing the 09:30 event. Correlate timestamped lease history and supporting sources rather than assuming the host using the IP at 13:00 used it at 09:30.
 
-Thực tế hành vi release, renew, lease expiry, DHCP failover và lease time tùy cấu hình. Không phải máy rời mạng là lease lập tức được giải phóng; một lease đang còn hiệu lực cũng không chứng minh máy đang online.
+Release, renewal, expiry, DHCP failover, and lease durations vary by configuration. A host leaving the network does not always release its lease immediately; conversely, an active lease does not prove the host is currently online.
 
-### 4.2. Quan hệ nhiều–nhiều và NAT
+### 4.2. Many-to-Many Relationships and NAT
 
-- Một **asset** có thể có nhiều IP trên nhiều NIC hoặc nhiều IP cùng một NIC.
-- Một **IP public** trên NAT gateway có thể đại diện nhiều host nội bộ.
-- Một **VIP** của load balancer đại diện nhiều backend.
-- Một **hostname** có thể phân giải ra nhiều A/AAAA; nhiều hostname cùng trỏ tới một IP.
-- Một **container/pod** có IP riêng rồi bị thay thế trong một deployment.
-- Một **client VPN** có IP khác nhau ở các phiên; cùng IP pool được tái sử dụng.
+- One **asset** may hold multiple IPs across multiple NICs or on one NIC.
+- One **public IP** on a NAT gateway may represent many internal hosts.
+- One load-balancer **VIP** fronts many backends.
+- One **hostname** may resolve to multiple A/AAAA records; many hostnames can point to one IP.
+- One **container/pod** holds a transient IP replaced during deployments.
+- One **VPN client** gets different IPs across sessions as pool addresses recycle.
 
-Trong bài toán attribution, **IP + thời điểm + port + NAT mapping + routing domain + identity** có giá trị hơn IP đơn lẻ.
+For attribution, **IP + timestamp + port + NAT mapping + routing domain + identity** beats an isolated IP address.
 
-### 4.3. Tính hợp lệ của bản ghi
+### 4.3. Record Validity Semantics
 
-Nên phân biệt:
+Distinguish clearly:
 
-| Mốc | Nội dung |
+| Timestamp | Meaning |
 |---|---|
-| **valid_from / valid_until** | Khoảng thời gian một quan hệ/assignment được coi có hiệu lực |
-| **observed_at** | Khi thiết bị hoặc sensor thực sự ghi nhận sự kiện |
-| **ingested_at** | Khi hệ thống inventory nhận dữ liệu |
-| **updated_at** | Khi database inventory bị sửa, không nhất thiết là lúc dữ liệu có hiệu lực |
-| **verified_at** | Khi đã được xác nhận bằng quy trình hoặc nguồn hỗ trợ |
-| **expires_at** | Khi bằng chứng/lease/policy dự kiến không còn đáng tin |
+| **`valid_from` / `valid_until`** | Time interval during which a relationship/assignment is considered active |
+| **`observed_at`** | When the device or sensor actually recorded the event |
+| **`ingested_at`** | When the inventory system received the data |
+| **`updated_at`** | When the inventory database row was modified, not necessarily when the fact took effect |
+| **`verified_at`** | When confirmed via workflow or corroborating sources |
+| **`expires_at`** | When evidence/lease/policy is expected to become stale |
 
-Đây là thiết kế **temporal inventory**. Nếu event tới muộn, không dùng **ingested_at** thay **observed_at** mà không ghi rõ, vì sẽ làm sai timeline điều tra.
+This is a **temporal inventory** design. When events arrive late, never overwrite `observed_at` with `ingested_at` silently, as doing so distorts investigation timelines.
 
-## 5. DHCPv4 đóng góp gì cho network inventory?
+## 5. How Does DHCPv4 Contribute to Network Inventory?
 
-**DHCPv4** cấp cấu hình mạng cho client như IP, subnet mask, default gateway, DNS server và lease time. Trao đổi phổ biến gồm các bước **Discover, Offer, Request, Acknowledge (DORA)**, nhưng thực tế có nhiều trạng thái như renew, rebind, release và các tình huống client đã có địa chỉ.
+**DHCPv4** supplies client network parameters such as IP, subnet mask, default gateway, DNS servers, and lease time. Initial exchanges commonly follow **Discover, Offer, Request, Acknowledge (DORA)**, though real traffic involves renewals, rebinds, releases, and hosts reusing remembered addresses.
 
 ~~~mermaid
 sequenceDiagram
     participant C as DHCP client
-    participant R as DHCP relay (nếu có)
+    participant R as DHCP relay (if present)
     participant S as DHCP server
     C->>R: Discover
-    R->>S: Discover chuyển tiếp
-    S-->>R: Offer (địa chỉ đề xuất)
+    R->>S: Forward Discover
+    S-->>R: Offer (proposed address)
     R-->>C: Offer
     C->>R: Request
     R->>S: Request
-    S-->>R: ACK + cấu hình/lease
+    S-->>R: ACK + config/lease
     R-->>C: ACK
-    Note over S: Lease state và log cấp phát
+    Note over S: Lease state and allocation log
 ~~~
 
-Trong mạng cùng broadcast domain, client có thể liên hệ DHCP server trực tiếp, không cần relay. Sơ đồ có relay nhằm minh họa trường hợp server nằm ở subnet khác.
+Within the same broadcast domain, clients talk directly to the DHCP server without a relay. Relays appear here to show cross-subnet servers.
 
-### 5.1. Trường DHCP hữu ích
+### 5.1. Useful DHCP Fields
 
-| Thuộc tính | Giá trị với inventory |
+| Attribute | Value for Inventory |
 |---|---|
-| Lease IP | Địa chỉ được cấp theo DHCP |
-| Client hardware address | Có thể dùng để đối chiếu MAC, nếu phù hợp |
-| Client identifier (DHCPv4 option 61) | Một định danh có thể được client gửi, không luôn trùng MAC |
-| Scope/pool | Gắn IP với subnet hoặc phạm vi cấp phát |
-| Lease start/end | Khoảng cấp phát theo log server |
-| DHCP relay/giaddr | Gợi ý subnet nơi client yêu cầu, nếu qua relay |
-| Option 82 / relay agent information | Có thể chứa thông tin circuit/remote ID ở mạng hỗ trợ |
-| Hostname option | Tên client công bố, không mặc nhiên đáng tin |
-| Server ID | DHCP server đã xử lý transaction |
-| Reservation | Dữ liệu cấu hình dự kiến gán IP cho một client theo rule |
+| Lease IP | IP assigned via DHCP |
+| Client hardware address | Usable for MAC correlation where valid |
+| Client identifier (DHCPv4 Option 61) | Client-supplied identifier; does not always match MAC |
+| Scope/pool | Links IP to subnet or allocation range |
+| Lease start/end | Allocation window per server logs |
+| DHCP relay/`giaddr` | Indicates source subnet when relayed |
+| Option 82 / relay agent information | Can carry circuit/remote ID metadata where supported |
+| Hostname option | Client-claimed name; not inherently trustworthy |
+| Server ID | DHCP server handling the transaction |
+| Reservation | Intended static IP-to-client mapping rule |
 
-**Client-supplied hostname/MAC/client ID có thể bị giả mạo hoặc thay đổi**, nên không coi một trường do client cung cấp là chứng thực danh tính. Cần đối chiếu NAC, switch port, EDR, hypervisor hoặc hệ thống quản trị khác.
+**Client-supplied hostname/MAC/client ID can be spoofed or altered**, so never treat client-provided fields as strong identity authentication. Cross-check NAC, switch ports, EDR, hypervisors, or management systems.
 
-### 5.2. DHCP lease không phải bảng “máy đang online”
+### 5.2. A DHCP Lease Table Is Not an "Online Hosts" Table
 
-Một lease đang active có thể tồn tại khi thiết bị đã tắt, ngủ hoặc ra khỏi mạng. Ngược lại, thiết bị dùng **static IP** sẽ không có lease trong DHCP server.
+An active lease persists even when a device powers off, sleeps, or leaves. Conversely, hosts using **static IPs** never appear in DHCP server leases.
 
-Cần tách:
-- **Address allocated/leased:** server đã cấp quyền dùng địa chỉ.
-- **Seen on network:** switch/AP/ARP/ND/flow có dấu vết giao tiếp.
-- **Authenticated:** thiết bị/user có session NAC/VPN được ghi.
-- **Actively managed:** EDR/MDM/CMDB xác nhận tài sản thuộc phạm vi quản trị.
+Separate:
+- **Address allocated/leased:** server granted time-bounded right to use the address.
+- **Seen on network:** switch/AP/ARP/ND/flows observed traffic.
+- **Authenticated:** device/user holds an active NAC/VPN session.
+- **Actively managed:** EDR/MDM/CMDB confirms the asset is under governance.
 
-Nếu DHCP server có **failover**, nhiều site hoặc nhiều scope, cần thu lịch sử đầy đủ và giữ ID nguồn; không gộp hai bản ghi cùng IP từ những routing domain khác nhau như thể chúng là một đối tượng.
+Where DHCP servers run **failover**, multiple sites, or multiple scopes, collect full history retaining source IDs; never merge identical IPs from different routing domains into one object.
 
-### 5.3. Rogue DHCP và biến động bất thường
+### 5.3. Rogue DHCP and Abnormal Churn
 
-Một DHCP server không được phê duyệt có thể cung cấp gateway/DNS không mong muốn, gây mất kết nối hoặc chuyển hướng DNS. Inventory giúp phát hiện **DHCP server ID lạ, thay đổi option, pool không đúng, nhiều nguồn cấp phát** hoặc endpoint chuyển VLAN ngoài dự kiến.
+An unapproved DHCP server can inject unwanted gateways/DNS, causing outages or DNS redirection. Inventory detects **unrecognized DHCP server IDs, option changes, wrong pools, multiple issuers**, or endpoints appearing in unexpected VLANs.
 
-Phòng vệ có thể gồm **DHCP snooping**, kiểm soát cổng switch, 802.1X/NAC và chính sách phát hiện tại tầng mạng. Tính năng phụ thuộc thiết bị; chỉ dựa vào việc lưu lease trong IPAM không tự chặn rogue DHCP.
+Defenses include **DHCP snooping**, switch port controls, 802.1X/NAC, and network-layer detection policies. Capabilities depend on hardware; simply storing leases in IPAM does not block rogue DHCP.
 
-## 6. IPv6 làm network inventory khác đi thế nào?
+## 6. How Does IPv6 Change Network Inventory?
 
-Với IPv6, một interface có thể đồng thời có **link-local address**, địa chỉ global, stable address và temporary/privacy address. Không phải mọi IPv6 được cấp qua DHCPv6.
+In IPv6, an interface can simultaneously hold a **link-local address**, global addresses, stable addresses, and temporary/privacy addresses. Not every IPv6 address comes from DHCPv6.
 
-### 6.1. SLAAC, RA và DHCPv6
+### 6.1. SLAAC, RA, and DHCPv6
 
-- **Router Advertisement (RA):** cung cấp thông tin prefix và tham số để host cấu hình IPv6; có thể hỗ trợ **SLAAC**.
-- **SLAAC:** host tự tạo địa chỉ từ prefix và thông tin của nó; không đòi một DHCPv6 lease tương ứng.
-- **DHCPv6:** có thể cấp địa chỉ/trạng thái hoặc các tham số bổ sung tùy môi trường.
-- **Link-local:** phạm vi link, thường bắt đầu bằng **fe80::/10**, không định tuyến như địa chỉ global.
-- **Temporary/privacy address:** có thể thay đổi theo thời gian nhằm giảm việc theo dõi một thiết bị bằng địa chỉ IPv6 cố định.
+- **Router Advertisement (RA):** router advertises prefixes and parameters for IPv6 configuration; may enable **SLAAC**.
+- **SLAAC:** hosts self-generate addresses from announced prefixes without needing a DHCPv6 address lease.
+- **DHCPv6:** can assign addresses/state or supplemental parameters depending on environment.
+- **Link-local:** link-scoped, typically **`fe80::/10`**, not routed like global addresses.
+- **Temporary/privacy address:** rotates over time to limit tracking a device via a fixed IPv6 address.
 
-**Một inventory chỉ đọc DHCPv6 có thể bỏ sót nhiều IPv6 address** đang sử dụng qua SLAAC, bao gồm các địa chỉ tạm. Cần dữ liệu từ endpoint, ND/neighbour cache, switch/router và nguồn quản trị hạ tầng phù hợp.
+**An inventory reading only DHCPv6 will miss many active IPv6 addresses** generated via SLAAC, including temporary addresses. Gather data from endpoints, ND/neighbor caches, switches/routers, and infrastructure management sources.
 
-### 6.2. DUID, IAID và identifier IPv6
+### 6.2. DUID, IAID, and IPv6 Identifiers
 
-Trong DHCPv6, **DUID** là định danh client; **IAID** phân biệt identity association trong phạm vi client. Chúng không phải MAC address một-một và phải được diễn giải trong ngữ cảnh cấp phát.
+In DHCPv6, **DUID** identifies clients/servers and **IAID** distinguishes identity associations per client. They do not map 1:1 to MAC addresses and must be interpreted within allocation context.
 
-Đối với SLAAC/privacy address, không thể suy ra danh tính tài sản chắc chắn chỉ từ phần interface identifier của IPv6. Các cơ chế tạo địa chỉ ngày nay khác nhau theo OS và cấu hình.
+For SLAAC/privacy addresses, you cannot reliably deduce asset identity from the IPv6 interface identifier alone. Modern OS address-generation schemes vary by platform and config.
 
-### 6.3. Ví dụ prefix IPv6 trong lab
+### 6.3. Lab IPv6 Prefix Example
 
 ~~~text
 Routing domain: corp-v6-lab
-Prefix minh họa: 2001:db8:40:20::/64
-Interface có thể có:
+Illustrative prefix: 2001:db8:40:20::/64
+Interface may hold:
   fe80::...             (link-local)
-  2001:db8:40:20::42    (địa chỉ được quản trị)
+  2001:db8:40:20::42    (managed address)
   2001:db8:40:20::...   (temporary/privacy address)
 ~~~
 
-**2001:db8::/32** là dải dành cho tài liệu IPv6, không phải prefix thực dùng trên Internet. Khi lưu inventory cần có **IP version, prefix, zone/routing domain, nguồn bằng chứng và valid interval**. Chính sách IPv4 không tự bảo vệ IPv6; các luồng IPv6 cần được phân đoạn và log phù hợp.
+**2001:db8::/32** is reserved for IPv6 documentation, not live Internet routing. Inventory records need **IP version, prefix, zone/routing domain, evidence source, and validity interval**. IPv4 policies do not protect IPv6 automatically; segment and log IPv6 flows explicitly.
 
-### 6.4. Neighbor Discovery và RA security
+### 6.4. Neighbor Discovery and RA Security
 
-IPv6 dùng **Neighbor Discovery (ND)** để tìm hàng xóm và router theo những cơ chế ICMPv6. Một số kiểm soát doanh nghiệp như **RA Guard** có thể giúp hạn chế RA không được phê duyệt trong điều kiện thiết bị hỗ trợ. Host và switch cần giám sát prefix/router lạ, nhưng không được chặn tùy tiện ICMPv6 thiết yếu vì có thể làm hỏng mạng.
+IPv6 uses **Neighbor Discovery (ND)** via ICMPv6 to discover neighbors and routers. Enterprise switch features such as **RA Guard** help block unauthorized RAs where supported. Hosts and switches must monitor anomalous prefixes/routers without blindly dropping essential ICMPv6 traffic, which breaks connectivity.
 
-**Nhìn thấy một IPv6 trong ND cache không chứng minh đây là tài sản được phê duyệt.** Cần đối chiếu với endpoint identity và ownership theo thời gian.
+**Seeing an IPv6 address in an ND cache does not prove it is an approved asset.** Correlate with endpoint identity and ownership over time.
 
-## 7. DNS, hostname và IPAM phải được đối soát với nhau
+## 7. DNS, Hostnames, and IPAM Must Be Reconciled
 
-IPAM mô tả **địa chỉ được quản lý như thế nào**; DNS mô tả **tên được công bố ra sao**; DHCP mô tả **địa chỉ được cấp khi nào**. Ba nguồn thường liên quan, nhưng không hoàn toàn tương đương.
+IPAM describes **how addresses are governed**; DNS describes **how names are published**; DHCP describes **when addresses were leased**. These three sources are closely related, yet not equivalent.
 
-### 7.1. A, AAAA, PTR và CNAME
+### 7.1. A, AAAA, PTR, and CNAME
 
-| Bản ghi | Vai trò | Sai lầm thường gặp |
+| Record | Role | Common Mistake |
 |---|---|---|
-| **A** | Tên → địa chỉ IPv4 | Coi A record là chứng minh máy đang online |
-| **AAAA** | Tên → địa chỉ IPv6 | Bỏ sót IPv6 khi chỉ tra A |
-| **PTR** | Địa chỉ → tên reverse DNS | Coi PTR là định danh đã xác thực |
-| **CNAME** | Alias → canonical name | Coi alias là một máy vật lý độc lập |
-| **SRV** | Khám phá dịch vụ theo tên, protocol, port trong môi trường có dùng | Coi có SRV record nghĩa listener luôn đang hoạt động |
+| **A** | Name → IPv4 address | Treating an A record as proof the host is online |
+| **AAAA** | Name → IPv6 address | Missing IPv6 when querying only A |
+| **PTR** | Address → reverse DNS name | Treating PTR as verified identity |
+| **CNAME** | Alias → canonical name | Treating an alias as a separate physical host |
+| **SRV** | Service discovery by name, protocol, port where used | Assuming an SRV record means the listener is active |
 
-Một **A/AAAA** có thể trỏ tới VIP, load balancer, CDN, nhiều IP hoặc container tồn tại ngắn. Một **PTR** có thể chưa cập nhật sau khi IP được cấp lại. **DNS không thay thế asset ID**; nó là một tập record được quản lý với TTL, owner và thời điểm cập nhật.
+An **A/AAAA** record may point to a VIP, load balancer, CDN, multiple IPs, or short-lived container. A **PTR** may lag after IP reassignment. **DNS does not replace an asset ID**; it is a managed record set with TTLs, owners, and update timestamps.
 
-### 7.2. Dynamic DNS update
+### 7.2. Dynamic DNS Updates
 
-Một số mạng để DHCP hoặc client cập nhật DNS tự động. Quy trình cần xác định:
+Some networks let DHCP or clients update DNS automatically. Policies must specify:
 
-- Ai có quyền tạo/sửa/xóa A/AAAA/PTR?
-- Khi lease hết hiệu lực, record có được thu hồi đúng không?
-- Có kiểm tra xung đột và quyền sở hữu tên?
-- Có tách public/private zones và split DNS?
-- Có log thay đổi kèm actor/time?
-- DNSSEC validation và secure updates có phù hợp với hệ thống không?
+- Who is authorized to create/modify/delete A/AAAA/PTR records?
+- When a lease expires, are records properly scavenged?
+- Are name collisions and name ownership checked?
+- Are public/private zones and split DNS separated?
+- Are updates logged with actor and timestamp?
+- Are DNSSEC validation and secure updates appropriate for the environment?
 
-**Không mặc định DHCP ACK sẽ đồng thời làm DNS chính xác.** Nếu cơ chế cập nhật bị lỗi hoặc cấu hình không phù hợp, DNS và lease có thể lệch.
+**Never assume a DHCP ACK guarantees accurate DNS.** If update mechanisms fail or policies misalign, DNS and leases diverge.
 
-### 7.3. Ví dụ đối soát
+### 7.3. Reconciliation Example
 
 ~~~text
-IPAM: 10.40.20.45 dự kiến thuộc host-app-01
-DHCP: 10.40.20.45 được cấp client-id của host-laptop-15
+IPAM: 10.40.20.45 intended for host-app-01
+DHCP: 10.40.20.45 leased to client-id of host-laptop-15
 DNS:  host-app-01.corp.example -> 10.40.20.45
-NAC:  Interface hiện thuộc Staff VLAN, không phải App
+NAC:  Interface currently in Staff VLAN, not App
 ~~~
 
-Đây là **xung đột cần điều tra**, chưa thể chọn một trong bốn nguồn là đúng tuyệt đối. Cần kiểm tra lịch sử lease, thời điểm DNS update, reservation rule, switch port, owner và routing context. Một bản ghi IPAM cũ và DNS chưa xóa có thể giải thích tình huống mà không cần giả định có tấn công.
+This is a **conflict requiring investigation**; none of the four sources can be blindly declared absolute truth. Inspect lease history, DNS update timestamps, reservation rules, switch ports, owners, and routing context. A stale IPAM entry and uncleaned DNS record can explain this without assuming an attack.
 
-## 8. Nguồn dữ liệu để dựng inventory
+## 8. Data Sources for Building Inventory
 
-Không nên dùng một công cụ duy nhất cho toàn bộ môi trường. Mỗi nguồn trả lời một loại câu hỏi.
+Do not rely on a single tool across the entire environment. Each source answers a distinct question.
 
-| Nguồn | Có thể cung cấp | Hạn chế |
+| Source | What It Can Provide | Limitations |
 |---|---|---|
-| DHCPv4/DHCPv6 server | Lease, scope, client ID, DUID/IAID, thời gian | Không thấy static IP và nhiều SLAAC IPv6 |
-| DNS server/resolver | Tên, record, query activity, zone/owner | Tên có thể cũ; query không chứng minh endpoint tồn tại |
-| Switch/router | Interface, VLAN, MAC forwarding database, LLDP, ARP/ND, route | Bảng động hết hạn; MAC không phải user identity |
-| Wi-Fi controller/AP | SSID, AP, client association, VLAN, thời gian | MAC randomization, roaming, session thay đổi |
-| NAC/802.1X/RADIUS | Identity, session, posture, role/VLAN | Cần đối chiếu timestamp và cấp quyền |
-| Firewall/flow logs | Luồng source–destination–port, zone, NAT, action | Không thấy traffic không đi qua; không chứng minh owner |
-| VPN gateway | User/device session, IP pool, start/end | IP tái sử dụng; quyền tunnel khác quyền vào dịch vụ |
-| EDR/MDM/agent | Asset ID, OS, NIC, process, trạng thái quản lý | Không phủ unmanaged endpoints; agent có thể offline |
-| Hypervisor / VM inventory | VM UUID, vNIC, vSwitch, cluster, power state | Không luôn phản ánh traffic hoặc IP thực tế |
-| Cloud API / config inventory | Instance, ENI/NIC, IP, VPC/VNet, SG, tags, LB | Tài nguyên ngắn hạn, tag có thể thiếu/sai |
-| Kubernetes API / CNI | Pod UID, node, namespace, service, labels, IP | Pod thay đổi nhanh; service IP không phải pod identity |
-| CMDB / ticket system | Owner, service, criticality, lifecycle, approval | Dữ liệu nhập tay có thể chưa cập nhật |
-| LLDP/CDP | Láng giềng kết nối vật lý/logic theo giao thức | Không áp dụng mọi endpoint, thông tin quảng bá có thể giả |
-| SNMP / streaming telemetry | Interface counters, device type, cấu hình thiết bị | Cần xác thực, phân quyền, tương thích version/schema |
+| DHCPv4/DHCPv6 server | Leases, scopes, client IDs, DUID/IAID, timestamps | Misses static IPs and many SLAAC IPv6 addresses |
+| DNS server/resolver | Names, records, query activity, zones/owners | Records can be stale; queries do not prove endpoint exists |
+| Switch/router | Interfaces, VLANs, MAC forwarding database, LLDP, ARP/ND, routes | Dynamic tables age out; MAC is not user identity |
+| Wi-Fi controller/AP | SSIDs, APs, client associations, VLANs, timestamps | MAC randomization, roaming, changing sessions |
+| NAC/802.1X/RADIUS | Identity, sessions, posture, roles/VLANs | Requires timestamp and authorization correlation |
+| Firewall/flow logs | Source–destination–port flows, zones, NAT, actions | Blind to non-transiting traffic; does not prove owner |
+| VPN gateway | User/device sessions, IP pools, start/end | IP reuse; tunnel access differs from service authorization |
+| EDR/MDM/agent | Asset ID, OS, NICs, processes, management state | Misses unmanaged endpoints; agents can go offline |
+| Hypervisor / VM inventory | VM UUID, vNICs, vSwitches, clusters, power state | Does not always reflect live traffic or guest IP |
+| Cloud API / config inventory | Instances, ENIs/NICs, IPs, VPC/VNet, SGs, tags, LBs | Ephemeral resources; tags may be missing/wrong |
+| Kubernetes API / CNI | Pod UIDs, nodes, namespaces, services, labels, IPs | Pods churn rapidly; Service IP is not pod identity |
+| CMDB / ticketing system | Owners, services, criticality, lifecycle, approvals | Manual entries may lag reality |
+| LLDP/CDP | Physical/logical link neighbors per protocol | Not on all endpoints; advertised strings can be spoofed |
+| SNMP / streaming telemetry | Interface counters, device types, device configs | Requires auth, RBAC, version/schema alignment |
 
-### 8.1. Chủ động và thụ động
+### 8.1. Active vs. Passive Discovery
 
-**Passive discovery** dùng log, flow, switch table, DHCP events, agent inventory và dữ liệu API có sẵn. Phương pháp này thường ít tác động tới thiết bị hơn, nhưng không thể thấy mọi host chưa phát traffic hoặc nằm ngoài nguồn thu.
+**Passive discovery** consumes existing logs, flows, switch tables, DHCP events, agent inventories, and APIs. It imposes minimal load on devices, though it cannot see completely silent hosts or assets outside telemetry coverage.
 
-**Active discovery** tạo những phép hỏi/kiểm tra tới thiết bị được cho phép, như ICMP reachability, giao thức quản lý hoặc kết nối đến dịch vụ. Nó có thể làm rõ trạng thái thực tế nhưng cần **scope và rate giới hạn**, nhất là với mạng OT, thiết bị cũ, IoT hoặc môi trường sản xuất nhạy cảm.
+**Active discovery** sends probes/queries to authorized assets, such as ICMP reachability, management protocols, or service checks. It clarifies live state but requires **strict scope and rate limits**, particularly on OT networks, legacy gear, IoT, or sensitive production systems.
 
-**Không tự động quét toàn bộ subnet khi chưa có phê duyệt.** Có thể bắt đầu bằng nguồn passive và API quản trị, rồi bổ sung kiểm tra nhỏ, phù hợp thay đổi nghiệp vụ.
+**Never run blanket subnet scans without authorization.** Start with passive telemetry and administrative APIs, adding small scoped checks aligned with operational change windows.
 
-### 8.2. SNMP, LLDP và quản lý thiết bị
+### 8.2. SNMP, LLDP, and Device Management
 
-**SNMP** có thể cung cấp thông tin interface, thiết bị và bộ đếm. Với mạng doanh nghiệp, nên ưu tiên **SNMPv3 có xác thực/mã hóa** khi khả thi, phân quyền read-only và kiểm soát máy collector; không lưu community string/credential trong tài liệu hay inventory công khai.
+**SNMP** supplies interface, device, and counter telemetry. In enterprise networks, prefer **SNMPv3 with authentication and encryption** where feasible, read-only permissions, and restricted collector access; never store community strings or credentials in plain documentation or public inventories.
 
-**LLDP** giúp thu neighbor relationship giữa các thiết bị hỗ trợ nhưng là dữ liệu công bố tại link; không mặc định chính xác hoặc đủ để xác thực đối tượng. Ghép LLDP với cấu hình switch port, inventory phần cứng và vị trí thiết bị để có sơ đồ topology đáng tin hơn.
+**LLDP** reveals link-level neighbor relationships among supporting devices, but is self-advertised on the link; never assume it is tamper-proof or sufficient for authentication. Combine LLDP with switch port configs, hardware inventories, and physical locations for trustworthy topology maps.
 
-### 8.3. Trust level của từng nguồn
+### 8.3. Trust Level by Source
 
-Một bảng đánh giá ví dụ:
+Illustrative evaluation table:
 
-| Bằng chứng | Giá trị thường có | Điểm cần kiểm tra |
+| Evidence | Typical Value | What to Verify |
 |---|---|---|
-| Cloud instance ID từ API control plane | Mạnh về identity của VM/workload trong account được quản lý | Scope account/region và quyền API, thời điểm tài nguyên tồn tại |
-| EDR agent ID được quản trị | Mạnh về một endpoint managed | Agent có bị giả/nhân bản hay offline không |
-| DHCP lease do server tin cậy cấp | Mạnh về IP assignment tại thời điểm đó | Client ID/MAC có thể thay đổi; không tự xác minh user |
-| NAC session đã xác thực | Mạnh về access identity trong phạm vi session | Mapping identity–IP/VLAN phải đồng bộ và đúng thời gian |
-| ARP/ND cache | Dấu hiệu mạng thấy láng giềng | Có thể stale/spoofed, không phải chứng minh owner |
-| DNS PTR | Gợi ý tên miền | Có thể cũ hoặc không phản ánh host thật |
-| Banner/service fingerprint | Gợi ý ứng dụng/OS | Không chứng minh asset ID, phiên bản hoặc quyền truy cập |
+| Cloud instance ID from control-plane API | High confidence for VM/workload identity inside managed account | Account/region scope, API permissions, resource lifetime |
+| Managed EDR agent ID | High confidence for a managed endpoint | Whether agent was spoofed/cloned or offline |
+| DHCP lease from trusted server | Strong for IP assignment at that timestamp | Client ID/MAC can change; does not verify user |
+| Authenticated NAC session | Strong for network access identity during session | Identity–IP/VLAN mapping must stay time-synced |
+| ARP/ND cache | Network indicator of on-link neighbor | Can be stale/spoofed; not proof of owner |
+| DNS PTR | Hostname hint | May be stale or reflect wrong host |
+| Banner/service fingerprint | Application/OS hint | Does not prove asset ID, version, or access rights |
 
-**Độ tin cậy phụ thuộc threat model và quyền kiểm soát nguồn**, không có thứ hạng tuyệt đối trong mọi trường hợp.
+**Confidence depends on your threat model and control over the source**, not a universal fixed ranking.
 
-## 9. Network inventory trong LAN, Wi-Fi và VPN
+## 9. Network Inventory Across LAN, Wi-Fi, and VPN
 
-### 9.1. LAN có VLAN và switch port
+### 9.1. LAN with VLANs and Switch Ports
 
-Một bản ghi thiết bị tại LAN có thể gắn:
+A LAN device record may link:
 
 ~~~text
 asset_id: laptop-managed-041
@@ -384,31 +384,31 @@ observed_by: switch FDB + NAC + DHCP
 time: 2026-11-28T03:00:00Z
 ~~~
 
-Cùng một cổng switch có thể đi qua **IP phone, docking station, hypervisor hoặc bridge** chứa nhiều MAC. Một MAC forwarding entry thường chỉ cho biết switch đã học MAC trên port; chưa chắc mỗi MAC là một laptop riêng.
+A single switch port can sit upstream of an **IP phone, docking station, hypervisor, or bridge** carrying multiple MACs. A MAC forwarding entry merely indicates the switch learned that MAC on that port—not necessarily that each MAC is a separate laptop.
 
-### 9.2. Wi-Fi và MAC randomization
+### 9.2. Wi-Fi and MAC Randomization
 
-Thiết bị Wi-Fi hiện đại có thể dùng địa chỉ MAC riêng cho từng SSID hoặc thay đổi theo chính sách OS. Vì thế một thiết bị có thể xuất hiện với nhiều MAC tại nhiều thời điểm hoặc SSID.
+Modern Wi-Fi devices can use per-SSID randomized MACs or rotate MACs per OS policy. Thus one physical device can appear under multiple MACs across times or SSIDs.
 
-Nên kết hợp **802.1X identity, certificate/device ID, DHCP lease, AP association và MDM/EDR** thay vì gán toàn bộ lịch sử chỉ theo MAC. Với Wi-Fi Guest, dữ liệu identity có thể ít hơn; cần ghi rõ giới hạn attribution và thời hạn lưu riêng tư.
+Correlate **802.1X identity, device certificates/IDs, DHCP leases, AP associations, and MDM/EDR** rather than tying full history solely to MAC. On Guest Wi-Fi, identity data may be sparser; document attribution limits and privacy retention rules.
 
-### 9.3. VPN và địa chỉ ảo
+### 9.3. VPN and Virtual Addresses
 
-VPN concentrator có thể cấp IP từ một pool cho mỗi session. Inventory cần lưu:
+VPN concentrators assign tunnel IPs from per-session pools. Inventory should record:
 
-- VPN session ID, authenticated identity, device posture nếu có.
-- Assigned tunnel IP, routing domain, bắt đầu/kết thúc phiên.
-- Gateway/region và loại đường full tunnel/split tunnel.
-- Quyền theo nhóm/role và những subnet được truy cập.
-- Mapping với firewall/flow logs có cùng timestamp.
+- VPN session ID, authenticated identity, and device posture if collected.
+- Assigned tunnel IP, routing domain, and session start/end timestamps.
+- Gateway/region and full-tunnel vs. split-tunnel mode.
+- Group/role entitlements and reachable subnets.
+- Correlation with timestamped firewall/flow logs.
 
-**Một người đăng nhập VPN thành công không mặc nhiên được quyền vào mọi mạng.** Inventory kết hợp policy giúp xác định chính xác nguồn được phép tới server quản trị hoặc DB và truy vết một log từ VPN pool mà không gán sai user.
+**Successful VPN login does not automatically authorize access to every network.** Combining inventory with policy pinpoints which sources may reach management servers or databases and attributes VPN-pool logs accurately.
 
-## 10. Network inventory trong cloud, container và Kubernetes
+## 10. Network Inventory in Cloud, Containers, and Kubernetes
 
-### 10.1. Cloud infrastructure inventory
+### 10.1. Cloud Infrastructure Inventory
 
-Trong cloud, nên lấy từ **API quản trị** các thông tin: account/project/subscription, region/zone, VPC/VNet, subnet, NIC/ENI, private/public IP, instance ID, image, IAM role, network/security group, load balancer và tag owner.
+In cloud environments, ingest from **management APIs**: account/project/subscription, region/zone, VPC/VNet, subnet, NIC/ENI, private/public IP, instance ID, image, IAM role, network/security groups, load balancers, and owner tags.
 
 ~~~mermaid
 flowchart TD
@@ -422,40 +422,40 @@ flowchart TD
     VM --> LOG[Flow + audit + monitoring]
 ~~~
 
-Tài nguyên auto-scaling có thể tồn tại chỉ vài phút. Không nên đợi một lần quét hàng tháng mới cập nhật inventory. Có thể dùng **cloud events + API polling/reconciliation** để duy trì trạng thái và lịch sử thay đổi.
+Auto-scaled resources may live only minutes. Never rely on monthly scans to refresh inventory. Combine **cloud events + API polling/reconciliation** to preserve live state and change history.
 
-**Cloud resource tag có thể bị thiếu hoặc tự đặt sai.** Để xác minh owner/criticality, cần kết hợp CI/CD metadata, account ownership, service catalog và quyền thay tag.
+**Cloud resource tags can be missing or misapplied.** Confirm ownership/criticality using CI/CD metadata, account ownership, service catalogs, and tag-modification permissions.
 
-### 10.2. Kubernetes: không dùng IP pod làm ID ổn định
+### 10.2. Kubernetes: Never Use Pod IP as a Stable ID
 
-Một **Pod UID** xác định một lần tồn tại pod, còn tên deployment/namespace/label mô tả nhóm workload. Pod có thể được thay bằng pod mới với IP khác; service có **ClusterIP/VIP** và backend thay đổi theo endpoints.
+A **Pod UID** identifies one pod instance's lifetime, while deployment names/namespaces/labels describe workload groups. Pods get replaced with new IPs; Services hold **ClusterIPs/VIPs** fronting shifting endpoint sets.
 
-Nên liên hệ:
+Track:
 - Cluster ID, namespace, node ID.
-- Deployment/StatefulSet/Job và owner references.
-- Pod UID, creation/deletion time, labels.
-- Pod IP, node IP, Service IP, ingress/gateway endpoint.
-- NetworkPolicy và CNI thực thi.
+- Deployment/StatefulSet/Job and owner references.
+- Pod UID, creation/deletion timestamps, labels.
+- Pod IP, node IP, Service IP, ingress/gateway endpoints.
+- Enforced NetworkPolicies and CNI behavior.
 - Workload/service account identity.
-- Bằng chứng flow từ CNI hoặc proxy.
+- Flow evidence from CNI or proxies.
 
-Khi điều tra **10.244.2.15 lúc 09:30**, phải xác định pod UID nào giữ địa chỉ đó lúc 09:30. Chỉ xem danh sách pod hiện tại không đủ để truy nguồn sự kiện cũ.
+When investigating **10.244.2.15 at 09:30**, determine which Pod UID held that address at 09:30. Querying currently running pods cannot reliably attribute historical events.
 
-### 10.3. CIDR trùng nhau và network context
+### 10.3. Overlapping CIDRs and Network Context
 
-Dải **10.40.20.0/24** có thể xuất hiện ở hai VPC độc lập hoặc ở mạng lab và production. Một IP **10.40.20.42** trong VPC A không phải cùng tài sản với IP đó trong VPC B.
+**10.40.20.0/24** can exist in two independent VPCs or in both lab and production networks. IP **10.40.20.42** in VPC A is not the same asset as that IP in VPC B.
 
-Vì vậy khóa địa chỉ inventory nên bao gồm **routing domain/VRF, VPC/VNet hoặc tenant, IP version, địa chỉ và khoảng hiệu lực**, không chỉ địa chỉ IP.
+Inventory address keys must include **routing domain/VRF, VPC/VNet or tenant, IP version, address, and validity window**—never the IP alone.
 
-### 10.4. Các endpoint không gắn với một máy
+### 10.4. Non-Host Network Endpoints
 
-Load balancer, CDN, NAT gateway, service VIP, DNS alias và private endpoint là **network entities** đáng kiểm kê. Chúng có thể sở hữu IP nhưng không phải host chạy ứng dụng cuối.
+Load balancers, CDNs, NAT gateways, service VIPs, DNS aliases, and private endpoints are **network entities** worth inventorying. They hold IPs without being end-user application hosts.
 
-Cần lưu quan hệ **public endpoint → load balancer → target group/backend → application → data dependency**, để thiết kế firewall và điều tra không nhầm một VIP với một máy duy nhất.
+Map **public endpoint → load balancer → target group/backend → application → data dependency** so firewall design and investigations never mistake a VIP for a single host.
 
-## 11. Chuẩn hóa và đối soát dữ liệu từ nhiều nguồn
+## 11. Normalizing and Reconciling Multi-Source Data
 
-### 11.1. Pipeline tổng quát
+### 11.1. General Pipeline
 
 ~~~mermaid
 flowchart LR
@@ -470,18 +470,18 @@ flowchart LR
     INV --> SOC[Firewall, SOC, IPAM, risk, operations]
 ~~~
 
-Các bước nên độc lập, có khả năng audit:
+Make stages modular and auditable:
 
-1. **Thu dữ liệu:** API, event stream, syslog hoặc export từ những nguồn được phép.
-2. **Chuẩn hóa:** IP version, CIDR, casing hostname, asset ID, timestamp UTC và routing domain.
-3. **Lưu bằng chứng gốc:** source event ID, payload tham chiếu, observed_at/ingested_at.
-4. **Ghép đối tượng:** dùng identifier có mức tin cậy phù hợp và đúng thời gian.
-5. **Đối soát:** tìm mâu thuẫn giữa địa chỉ dự kiến và quan sát.
-6. **Phân loại:** confirmed, inferred, unverified, conflict, stale, decommissioned.
-7. **Đưa vào quy trình:** yêu cầu owner xác minh, cập nhật IPAM/CMDB/DNS hoặc tạo ticket.
-8. **Lưu lịch sử:** không xóa bản ghi cũ trước khi giữ các mốc cần điều tra.
+1. **Collect:** APIs, event streams, syslogs, or authorized exports.
+2. **Normalize:** IP version, CIDR, hostname casing, asset ID, UTC timestamps, and routing domain.
+3. **Preserve raw evidence:** source event ID, reference payload, `observed_at`/`ingested_at`.
+4. **Correlate entities:** match identifiers by confidence and exact time window.
+5. **Reconcile:** flag contradictions between expected and observed addresses.
+6. **Classify:** confirmed, inferred, unverified, conflict, stale, decommissioned.
+7. **Route to workflow:** ask owners to verify, update IPAM/CMDB/DNS, or open tickets.
+8. **Retain history:** preserve historical records needed for investigations.
 
-### 11.2. Pseudocode ghép một event theo thời gian
+### 11.2. Time-Bounded Event Correlation Pseudocode
 
 ~~~text
 input:
@@ -508,117 +508,117 @@ else:
   return asset candidate with confidence and source trail
 ~~~
 
-Đây là logic khái niệm, không phải truy vấn áp dụng trực tiếp cho hệ thống thật. Với NAT, cần xét **source port, mapping tại thời điểm đó và public/private hop**; với IP trùng, bắt buộc phân biệt routing domain.
+This is conceptual logic, not a production query. For NAT, include **source port, point-in-time translation mapping, and public/private hops**; for duplicate private ranges, always filter by routing domain.
 
-### 11.3. Không tự chọn “nguồn cuối cùng ghi là đúng”
+### 11.3. Never Blindly Use "Last Writer Wins"
 
-**Last writer wins** có thể làm xóa bằng chứng lịch sử đúng. Ví dụ, bản ghi DHCP đến chậm sẽ cập nhật asset hiện tại sai nếu hệ thống dùng ingestion time thay event time. Nên phân biệt **source of authority** theo loại thuộc tính:
+**Last writer wins** can overwrite accurate historical evidence. For instance, a delayed DHCP log arriving late will corrupt current asset state if ingestion time is mistaken for event time. Define **source of authority** per attribute type:
 
-| Thuộc tính | Nguồn có thể có thẩm quyền chính | Cần đối chiếu |
+| Attribute | Likely Primary Authority | Cross-Check With |
 |---|---|---|
-| Prefix owner / subnet purpose | IPAM/network design được phê duyệt | Router/VPC config, CMDB |
-| DHCP allocation | DHCP server authoritative cho scope đó | NAC, switch/AP, client logs |
-| Asset lifecycle | CMDB/cloud control plane/MDM tùy asset | EDR, CI/CD, owner xác nhận |
-| User connected at time T | NAC/VPN/IdP session logs theo ngữ cảnh | DHCP assignment, endpoint identity |
-| Actual reachability | Flow logs và kiểm chứng đường đi có quyền | Firewall ACL, listener, routing |
-| Service owner | Service catalog/CMDB hoặc nhóm vận hành | Repo/CI/CD metadata và ticket |
-| IP currently answering | Nguồn quan sát có timestamp | Asset ID, lease, NAT, topology |
+| Prefix owner / subnet purpose | Approved IPAM / network design | Router/VPC config, CMDB |
+| DHCP allocation | Authoritative DHCP server for scope | NAC, switch/AP, client logs |
+| Asset lifecycle | CMDB / cloud control plane / MDM per asset type | EDR, CI/CD, owner confirmation |
+| User connected at time T | Contextual NAC/VPN/IdP session logs | DHCP assignment, endpoint identity |
+| Actual reachability | Flow logs and authorized path checks | Firewall ACLs, listeners, routing |
+| Service owner | Service catalog / CMDB or operations team | Repo/CI/CD metadata and tickets |
+| IP currently answering | Timestamped observation source | Asset ID, lease, NAT, topology |
 
-Nên lưu **provenance (nguồn gốc dữ liệu)** và quy tắc ưu tiên công khai, thay vì dùng tên cột owner đơn lẻ không giải thích lý do tin cậy.
+Store **provenance** and explicit precedence rules rather than a bare `owner` column with no explanation of trust.
 
-## 12. Phát hiện sai lệch và vấn đề bảo mật từ inventory
+## 12. Detecting Drift and Security Issues from Inventory
 
-Một hệ thống inventory có ích phải chỉ ra những điều **không phù hợp với thiết kế**.
+A valuable inventory surfaces everything **inconsistent with design**.
 
-### 12.1. Một số mẫu cần theo dõi
+### 12.1. Patterns Worth Monitoring
 
-| Dấu hiệu | Ý nghĩa khả dĩ | Kiểm chứng trước khi kết luận |
+| Indicator | Possible Meaning | Verify Before Concluding |
 |---|---|---|
-| IP quan sát được nhưng không có trong IPAM | Static IP chưa đăng ký, shadow IT, tài sản mới | Kiểm tra VRF, owner, DHCP/EDR/cloud |
-| DHCP lease gắn với identifier ngoài danh sách | BYOD, máy chưa quản trị hoặc identifier thay đổi | NAC, MAC randomization, MDM |
-| IP trùng trong cùng routing domain | Konflikt địa chỉ hoặc telemetry sai thời gian | Interface state, ARP/ND, lease timestamps |
-| PTR/A record vẫn trỏ IP đã cấp lại | Stale DNS | DNS TTL, DDNS update, release/renew |
-| AP/switch port thấy thiết bị lạ | Guest/unmanaged endpoint hoặc bridge | SSID/VLAN, NAC session, owner |
-| Có public IP mới ở máy nội bộ | Phơi bày dịch vụ ngoài kế hoạch | Cloud LB/SG, router policy, service owner |
-| Management device thiếu owner | Quản trị cấu hình và bản vá khó kiểm soát | CMDB, site owner, switch location |
-| Cloud resource không có tag | IaC/deployment không gắn metadata | Account/CI pipeline và actor |
-| Workload đã decommission nhưng flow vẫn xuất hiện | Reused IP, service chưa tắt hoặc ID nhầm | Bằng chứng thời gian, NAT, route |
-| Firewall rule trỏ subnet không còn dùng | Rule tồn dư hoặc thay đổi dependency | Rule hit, owner, change history |
-| VPN source IP không ánh xạ phiên | Log thiếu, thời gian sai hoặc địa chỉ bị tái sử dụng | VPN logs, clock/timezone, IP pool |
+| Observed IP absent from IPAM | Unregistered static IP, shadow IT, new asset | Check VRF, owner, DHCP/EDR/cloud |
+| DHCP lease bound to unlisted identifier | BYOD, unmanaged machine, or rotated ID | NAC, MAC randomization, MDM |
+| Duplicate IP in same routing domain | Address conflict or skewed telemetry timing | Interface state, ARP/ND, lease timestamps |
+| PTR/A record points to reassigned IP | Stale DNS | DNS TTL, DDNS updates, release/renew |
+| Unknown device on AP/switch port | Guest/unmanaged endpoint or bridge | SSID/VLAN, NAC session, owner |
+| New public IP on internal machine | Unplanned service exposure | Cloud LB/SG, router policy, service owner |
+| Management device lacks owner | Governance and patching gap | CMDB, site owner, switch location |
+| Cloud resource missing tags | IaC/deployment omitted metadata | Account/CI pipeline and actor |
+| Decommissioned workload still emits flows | Reused IP, unstopped service, or wrong ID | Timestamps, NAT, routes |
+| Firewall rule targets unused subnet | Orphaned rule or shifted dependency | Rule hits, owner, change history |
+| VPN source IP maps to no session | Missing logs, clock skew, or IP reuse | VPN logs, timezone/clock, IP pool |
 
-**Inventory là công cụ phát hiện sai lệch, không phải hệ thống phán quyết hành vi độc hại.** Một địa chỉ ngoài IPAM có thể là tài sản hợp lệ mới triển khai; không nên tự động cô lập khi chưa xác minh theo quy trình, đặc biệt với hệ thống trọng yếu.
+**Inventory is a drift-detection tool, not an automated verdict on maliciousness.** An unlisted IP may be a freshly deployed legitimate host; never auto-quarantine without workflow verification, especially on critical systems.
 
-### 12.2. Rogue DHCP, IP spoofing và giả mạo quan sát
+### 12.2. Rogue DHCP, IP Spoofing, and Telemetry Spoofing
 
-Trong một số mạng không đủ kiểm soát L2, client có thể giả MAC hoặc dùng source IP không được cấp. Do đó DHCP lease **không tự chứng minh** rằng mọi gói mang địa chỉ đó đều xuất phát từ client được cấp.
+In networks lacking adequate L2 controls, clients can spoof MACs or send packets from unassigned source IPs. Therefore, a DHCP lease **does not prove** every packet bearing that IP came from the leased client.
 
-Những lớp phòng vệ có thể hỗ trợ gồm:
+Protective layers include:
 
-- **DHCP snooping** để xây bảng gán cấp phát trên switch hỗ trợ.
-- **IP Source Guard** hoặc cơ chế tương tự để giới hạn nguồn IP trên port theo binding đáng tin.
-- **Dynamic ARP Inspection** trong IPv4 LAN phù hợp.
-- **802.1X/NAC**, posture/identity và phân đoạn theo vai trò.
-- **RA Guard** và kiểm soát IPv6 phù hợp.
-- **Host firewall, ACL, monitoring và IDS/IPS** để phát hiện traffic ngoài kỳ vọng.
+- **DHCP snooping** to build allocation bindings on supporting switches.
+- **IP Source Guard** or equivalent to restrict port source IPs against trusted bindings.
+- **Dynamic ARP Inspection** on applicable IPv4 LANs.
+- **802.1X/NAC**, posture/identity checks, and role-based segmentation.
+- **RA Guard** and appropriate IPv6 controls.
+- **Host firewalls, ACLs, monitoring, and IDS/IPS** to spot unexpected traffic.
 
-Từng tính năng có điều kiện hỗ trợ và nguy cơ cấu hình sai. Không bật hàng loạt trên production chỉ dựa vào một bảng inventory; cần thiết kế trust port, DHCP relay, virtual switch, IPv6 và các use case đặc biệt.
+Each feature carries prerequisites and misconfiguration risks. Never roll them out across production from an inventory table alone; design trusted ports, DHCP relays, virtual switches, IPv6, and special exceptions carefully.
 
-## 13. Inventory hỗ trợ thiết kế phân đoạn và firewall
+## 13. Using Inventory to Design Segmentation and Firewalls
 
-Một chính sách **source → destination → protocol/port** chỉ có giá trị khi nguồn và đích gắn với đúng asset/service:
+A **source → destination → protocol/port** policy has value only when sources and destinations map accurately to assets/services:
 
 ~~~mermaid
 flowchart LR
     STAFF[Staff VLAN 20] -->|HTTPS/443| WEB[Frontend]
     APP[App VLAN 30] -->|TCP/5432| DB[(Database)]
     GUEST[Guest VLAN 50] -.DENY.-> DB
-    VPN[Admin VPN] -->|SSH theo role| J[Jump Host]
+    VPN[Admin VPN] -->|Role-based SSH| J[Jump Host]
     INV[(Inventory + IPAM + Identity)] -.Role/owner/source truth.-> WEB
     INV -.Role/owner.-> DB
     INV -.Access context.-> J
 ~~~
 
-Khi App workload thay đổi IP hoặc một service được chuyển sang cloud, các rule cũ dựa trên IP có thể không còn chính xác. Network inventory giúp:
+When an application workload changes IP or migrates to cloud, legacy IP-based rules grow stale. Network inventory helps:
 
-1. Xác định **danh sách service và owner** đang sử dụng một vùng mạng.
-2. Thu hẹp rule từ **Any** thành subnet, host, service group hoặc workload identity có thể kiểm soát.
-3. Phát hiện subnet/VLAN bị gán sai trust zone.
-4. Xác định luồng nào cần đi qua firewall, VPN hoặc distributed policy.
-5. Đối chiếu rule thay đổi với deployment và IPAM plan.
-6. Review rule thừa sau khi một tài sản decommission.
-7. Đánh giá **blast radius** nếu một nguồn được phép bị chiếm quyền.
+1. List **services and owners** occupying each network zone.
+2. Narrow overly broad **Any** rules down to manageable subnets, hosts, service groups, or workload identities.
+3. Spot subnets/VLANs placed in the wrong trust zone.
+4. Identify which flows must traverse firewalls, VPNs, or distributed policies.
+5. Reconcile rule edits against deployments and IPAM plans.
+6. Prune leftover rules after asset decommissioning.
+7. Assess **blast radius** if a permitted source is compromised.
 
-**Đổi IP không thay thế việc kiểm tra danh tính ứng dụng.** Một workload có IP nằm trong dải được allow vẫn phải xác thực và chỉ có quyền nghiệp vụ tối thiểu khi truy cập DB/API.
+**Changing or pinning IPs never replaces application identity verification.** Workloads in an allowed subnet must still authenticate and hold least-privilege rights to DBs/APIs.
 
-### 13.1. Policy theo subnet và theo workload identity
+### 13.1. Subnet-Based vs. Workload-Identity Policies
 
-Với dịch vụ ổn định, IP/CIDR phù hợp để mô tả một số ranh giới mạng. Với cloud/Kubernetes có workload ngắn hạn, có thể dùng **security group reference, label, workload identity hoặc service account** khi nền tảng có thể thực thi đáng tin.
+For stable services, IPs/CIDRs effectively express network boundaries. In cloud/Kubernetes with ephemeral workloads, use **security group references, labels, workload identities, or service accounts** where the platform enforces them reliably.
 
-Inventory nên lưu cả **địa chỉ tại thời điểm hiện tại** và **nhóm vai trò có ý nghĩa nghiệp vụ**, vì IP và label đều có rủi ro khi bị thay đổi bởi actor không được cấp quyền. Phải bảo vệ control plane và log thay đổi policy.
+Inventory should capture both **current addresses** and **business-meaningful role groups**, recognizing both IPs and labels can be abused by unauthorized actors. Protect control planes and audit policy edits.
 
-### 13.2. Không nhầm tài sản với cổng dịch vụ
+### 13.2. Never Confuse an Asset Record with an Open Service Port
 
-Một asset được biết đang có IPv4 10.40.30.15 chưa chứng minh dịch vụ TCP/5432 đang lắng nghe hoặc reachable từ mọi zone. Inventory có thể lưu **expected service/port**, còn việc thực thi phải được kiểm chứng qua listener, network policy, flow/connection logs hoặc bài test có quyền.
+Knowing an asset holds IPv4 `10.40.30.15` does not prove TCP/5432 is listening or reachable from every zone. Inventory stores **expected services/ports**, while actual exposure must be verified via listeners, network policies, flow logs, or authorized tests.
 
-## 14. Network inventory phục vụ threat modeling và ứng phó sự cố
+## 14. Network Inventory for Threat Modeling and Incident Response
 
-### 14.1. Xác định tài sản và đường tấn công
+### 14.1. Mapping Assets and Attack Paths
 
-Threat modeling hỏi:
+Threat modeling asks:
 
-- Tài sản có dữ liệu/khả năng quan trọng nào?
-- Nó nằm ở subnet, zone, account và môi trường nào?
-- Nó liên lạc với ai, qua những port/giao thức nào?
-- Thiết bị bị chiếm ở Guest/Staff/App có thể tới tài sản nào?
-- Ai có quyền đổi routing, DHCP option, DNS record, VLAN, security group hoặc CNI policy?
-- Có điểm đo/IDS/EDR nào thực sự nhìn thấy traffic?
-- Có thể truy vết IP một sự kiện về asset và identity ở thời điểm đó không?
+- Which sensitive data or capabilities does the asset hold?
+- Which subnet, zone, account, and environment does it inhabit?
+- Whom does it communicate with, over which ports/protocols?
+- What can a compromised device in Guest/Staff/App reach?
+- Who holds permissions to alter routing, DHCP options, DNS records, VLANs, security groups, or CNI policies?
+- Which sensors/IDS/EDR tools actually observe that traffic?
+- Can an event IP be traced back to the exact asset and identity at that time?
 
-Inventory giúp biến sơ đồ lý thuyết thành **đối tượng thực có owner và bằng chứng**, giúp phân tích khả năng di chuyển ngang, quản lý phạm vi kiểm tra và phát hiện tài sản bỏ sót.
+Inventory turns abstract diagrams into **real entities with owners and evidence**, supporting lateral-movement analysis, test scoping, and discovery of forgotten assets.
 
-### 14.2. Điều tra một firewall event
+### 14.2. Investigating a Firewall Event
 
-Giả sử firewall có event:
+Suppose a firewall logs:
 
 ~~~text
 2026-11-28T03:10:00Z
@@ -627,235 +627,235 @@ destination=10.40.30.15:5432
 protocol=tcp action=deny rule=STAFF-TO-DB-DENY
 ~~~
 
-Một quy trình hợp lý:
+A sound investigation workflow:
 
-1. Xác định thiết bị firewall/zone và IP/port trước-sau NAT theo log.
-2. Tra IPAM: 10.40.20.45 thuộc **routing domain nào**, subnet/zone nào?
-3. Tra **lịch sử DHCP lease tại 03:10 UTC**, không chỉ lease hiện tại.
-4. Ghép DHCP client identifier với NAC/802.1X, switch port/AP và EDR đúng thời điểm.
-5. Kiểm tra asset owner, trạng thái quản trị và deployment/change ticket.
-6. Đối chiếu log khác từ cùng asset: DNS, VPN, EDR, firewall, DB nếu có.
-7. Xác định đây là thử kết nối không được phép, lỗi cấu hình hay hành vi nghi vấn; ghi độ tin cậy.
-8. Nếu cần biện pháp phản ứng, phối hợp owner và theo runbook được cấp quyền.
+1. Identify the firewall/zone and pre-/post-NAT IPs/ports per logs.
+2. Query IPAM: which **routing domain**, subnet, and zone does 10.40.20.45 belong to?
+3. Query **DHCP lease history at 03:10 UTC**, not just the current lease.
+4. Join DHCP client identifier with NAC/802.1X, switch port/AP, and EDR at that exact timestamp.
+5. Check asset owner, management state, and deployment/change tickets.
+6. Cross-check related logs from that asset: DNS, VPN, EDR, firewall, DB if available.
+7. Classify as unauthorized connection attempt, misconfiguration, or suspicious activity; record confidence.
+8. If containment is needed, coordinate with the owner and follow an authorized runbook.
 
-**Kết luận đúng mức:** firewall đã deny một flow từ địa chỉ được quan sát tại thời điểm đó. Không viết “người X cố tấn công DB” khi chưa có dữ liệu xác thực user cùng mốc.
+**Measured conclusion:** the firewall denied a flow from the IP observed at that time. Never write "Person X tried to attack the DB" without corroborating user authentication from the same timestamp.
 
-### 14.3. Độ bao phủ giám sát
+### 14.3. Measuring Monitoring Coverage
 
-Inventory có thể hỗ trợ trả lời những câu hỏi:
+Inventory helps answer:
 
-- Bao nhiêu server production được EDR quản lý?
-- Bao nhiêu subnet có firewall/flow logging?
-- Có VM public nào chưa có owner?
-- Bao nhiêu thiết bị mạng được cấu hình SNMPv3/streaming telemetry?
-- Có Wi-Fi guest client nào đi vào VLAN quản trị?
-- Có IPv6 address trên host quan trọng nhưng chưa có rule/log tương ứng?
+- How many production servers have active EDR?
+- How many subnets have firewall/flow logging enabled?
+- Are any public VMs missing an owner?
+- How many network devices run SNMPv3/streaming telemetry?
+- Are any Guest Wi-Fi clients reaching management VLANs?
+- Do critical hosts hold IPv6 addresses lacking corresponding rules/logs?
 
-**Không thể đo coverage chỉ dựa vào số dòng IPAM.** Cần mẫu số phù hợp: tập tài sản expected từ cloud/control plane, DHCP/ARP/ND, NAC, hypervisor, CMDB, hoặc dữ liệu khác; các nguồn đều có điểm mù nên phải ghi phương pháp ước lượng.
+**Never measure coverage solely by IPAM row counts.** Establish an authoritative denominator—expected assets from cloud/control planes, DHCP/ARP/ND, NAC, hypervisors, CMDB, etc.—and document blind spots explicitly.
 
-## 15. Đánh giá chất lượng Network inventory
+## 15. Assessing Network Inventory Quality
 
-Inventory phải được kiểm tra bằng tiêu chí định lượng chứ không chỉ “đã nhập dữ liệu”.
+Evaluate inventory quantitatively rather than treating "data imported" as done.
 
-| Chỉ số | Ý nghĩa | Ví dụ cách đo |
+| Metric | Meaning | Example Measurement |
 |---|---|---|
-| **Coverage** | Tỷ lệ tài sản trong phạm vi có record | Số VM cloud có record / tổng VM từ API được quản lý |
-| **Completeness** | Tỷ lệ record có trường quan trọng | Asset có owner, zone, environment, ID |
-| **Freshness** | Độ mới của evidence | Tuổi của lần xác minh gần nhất theo nguồn |
-| **Accuracy** | Thông tin đúng khi đối chiếu ground truth | Mẫu record được owner xác nhận |
-| **Conflict rate** | Tỷ lệ dữ liệu mâu thuẫn | IPAM vs DHCP vs DNS khác nhau |
-| **Uniqueness** | Không có định danh trùng sai | Asset ID duy nhất; IP theo VRF và thời gian |
-| **Attribution quality** | Tỷ lệ event map được tới asset/identity với bằng chứng | Firewall flow có mapping hợp lệ |
-| **Orphan rate** | Tỷ lệ tài sản thiếu owner | Unowned VM, network device, prefix |
-| **Lifecycle hygiene** | Tài sản nghỉ dùng có thu hồi không | Decommissioned assets còn IP/DNS/rule |
-| **Discovery latency** | Trễ từ khi xuất hiện đến lúc inventory nhận biết | Cloud event time → inventory ingest |
+| **Coverage** | Share of in-scope assets with records | Recorded cloud VMs / total VMs from managed API |
+| **Completeness** | Share of records containing key fields | Assets with owner, zone, environment, ID |
+| **Freshness** | Recency of corroborating evidence | Age of latest verification by source |
+| **Accuracy** | Alignment against ground truth | Sample of records confirmed by owners |
+| **Conflict rate** | Rate of contradictory records | IPAM vs. DHCP vs. DNS mismatches |
+| **Uniqueness** | Absence of erroneous duplicate IDs | Unique asset IDs; IPs scoped by VRF and time |
+| **Attribution quality** | Share of events mappable to asset/identity with proof | Firewall flows with valid mappings |
+| **Orphan rate** | Share of assets lacking an owner | Unowned VMs, network gear, prefixes |
+| **Lifecycle hygiene** | Whether retired assets are reclaimed | Decommissioned assets retaining IPs/DNS/rules |
+| **Discovery latency** | Delay from appearance to inventory visibility | Cloud event time → inventory ingest |
 
-### 15.1. Ví dụ tính coverage
+### 15.1. Coverage Calculation Example
 
-Nếu cloud API trong phạm vi được quản lý ghi nhận **200 VM** tại thời điểm kiểm tra và inventory có record hợp lệ cho **188 VM**, coverage theo nguồn đó là:
+If a managed cloud API reports **200 VMs** at audit time and the inventory holds valid records for **188 VMs**, coverage for that source is:
 
 \[
 \text{Coverage}_{VM} = \frac{188}{200}\times 100\% = 94\%.
 \]
 
-Con số này **không đại diện** cho tất cả endpoint, thiết bị vật lý, pod, IoT hoặc tài sản bên ngoài phạm vi API. Nên công bố **phạm vi và nguồn mẫu số** khi báo cáo.
+This figure **does not represent** endpoints, physical switches, pods, IoT, or assets outside that API's scope. Always state the **scope and denominator source** in reports.
 
-### 15.2. Ví dụ tính tỷ lệ owner đầy đủ
+### 15.2. Owner Completeness Example
 
-Nếu inventory có 500 record trong phạm vi đánh giá và 445 record có owner được xác minh:
+If inventory holds 500 in-scope records and 445 have a verified owner:
 
 \[
 \text{Owner completeness} = \frac{445}{500}\times 100\% = 89\%.
 \]
 
-Một trường owner không rỗng chưa chắc **đã xác minh**; có thể là tên nhóm cũ. Cần định nghĩa rõ trường được coi là đủ bằng chứng khi đo.
+A non-empty owner field is not necessarily **verified**; it may be an obsolete team name. Define clear verification criteria before measuring.
 
-### 15.3. Độ mới theo loại tài sản
+### 15.3. Freshness Thresholds by Asset Type
 
-Một IP của pod hoặc VPN session có thể thay đổi theo phút, trong khi serial của switch ít thay đổi hơn. Vì vậy **ngưỡng freshness nên khác nhau theo trường và loại tài sản**:
+A pod IP or VPN session may change within minutes, whereas a switch serial rarely changes. Therefore, **freshness thresholds must vary by field and asset class**:
 
-- Cloud VM/pod/lease: cần cập nhật gần real-time hoặc qua event và reconcile định kỳ.
-- Switch/router/interface: kiểm tra định kỳ và ngay sau change.
-- Owner/criticality: xác minh theo quy trình và chu kỳ review.
-- DHCP lease/VPN session: giữ lịch sử đầy đủ theo chính sách để truy nguồn event.
+- Cloud VMs/pods/leases: near real-time or event-driven plus periodic reconciliation.
+- Switches/routers/interfaces: periodic polling plus immediate post-change sync.
+- Owners/criticality: verified per workflow and review cadence.
+- DHCP leases/VPN sessions: retain full historical trails per policy for event attribution.
 
-Không nên dùng một TTL 30 ngày cho mọi trường rồi kết luận inventory “đang cập nhật”.
+Never apply a single 30-day TTL across all fields and declare the inventory "up to date."
 
-## 16. Quy trình vận hành inventory từ lúc cấp phát tới thu hồi
+## 16. Operating Inventory from Allocation to Retirement
 
-### Giai đoạn 1 — Thiết kế và cấp địa chỉ
+### Phase 1 — Design and Address Allocation
 
-1. Phê duyệt subnet/prefix, VRF/VPC, VLAN/zone và mục đích.
-2. Chọn dải DHCP, reservation, static assignment và DNS naming convention.
-3. Chỉ định subnet owner, service owner, gateway, DNS/DHCP service và chính sách IPv6.
-4. Ghi planned allocations trong IPAM trước khi mở kết nối nghiệp vụ.
-5. Xác định firewall/ACL và NAC policy tương ứng.
+1. Approve subnet/prefix, VRF/VPC, VLAN/zone, and purpose.
+2. Define DHCP ranges, reservations, static assignments, and DNS naming conventions.
+3. Assign subnet owner, service owner, gateway, DNS/DHCP services, and IPv6 policy.
+4. Record planned allocations in IPAM before opening business connectivity.
+5. Define corresponding firewall/ACL and NAC policies.
 
-### Giai đoạn 2 — Onboarding tài sản
+### Phase 2 — Asset Onboarding
 
-1. Tạo asset ID và owner hợp lệ.
-2. Gắn NIC/vNIC và network segment.
-3. Xác định loại IP assignment: static, DHCPv4, DHCPv6, SLAAC, cloud allocated.
-4. Đối chiếu DHCP/DNS/switch/NAC/EDR/cloud evidence.
-5. Xác minh thiết bị được phép hoạt động trong đúng zone.
-6. Lưu ngày onboarding và version cấu hình.
+1. Generate stable asset ID and assign valid owner.
+2. Attach NIC/vNIC and network segment.
+3. Record IP assignment mode: static, DHCPv4, DHCPv6, SLAAC, or cloud-allocated.
+4. Correlate DHCP/DNS/switch/NAC/EDR/cloud evidence.
+5. Verify the device is authorized inside its assigned zone.
+6. Record onboarding date and configuration version.
 
-### Giai đoạn 3 — Duy trì và quan sát
+### Phase 3 — Maintenance and Observation
 
-1. Nhận change events từ DHCP, cloud, hypervisor, Wi-Fi, VPN và CMDB.
-2. Định kỳ reconcile với dữ liệu tổng từ API/source of authority.
-3. Gắn evidence và timestamp cho từng thay đổi.
-4. Tạo ticket cho orphan asset, IP conflict và DNS mismatch.
-5. Review rule firewall và quyền service liên quan khi IP/role thay đổi.
-6. Theo dõi telemetry loss và độ mới của inventory.
+1. Ingest change events from DHCP, cloud, hypervisors, Wi-Fi, VPN, and CMDB.
+2. Periodically reconcile against authoritative APIs/sources.
+3. Attach evidence and timestamps to every update.
+4. Open tickets for orphan assets, IP conflicts, and DNS mismatches.
+5. Review firewall rules and service entitlements when IPs/roles change.
+6. Monitor telemetry loss and inventory freshness.
 
-### Giai đoạn 4 — Thay đổi/migration
+### Phase 4 — Change / Migration
 
-Nếu VM chuyển subnet hoặc tài nguyên được chuyển VPC:
+When a VM moves subnets or resources shift VPCs:
 
-1. Ghi desired state mới và kế hoạch thay đổi.
-2. Xác định DNS, IPAM, DHCP, security group/ACL, route, monitoring, backup và certificate dependencies.
-3. Thực hiện thay đổi theo quy trình được phê duyệt.
-4. Xác minh kết nối đúng luồng, ranh giới deny và trạng thái DNS.
-5. Chốt lịch sử old/new assignment cùng thời gian hiệu lực.
-6. Thu hồi rule hoặc địa chỉ cũ sau khi xác nhận không còn dependency.
+1. Record the new desired state and change plan.
+2. Identify DNS, IPAM, DHCP, security group/ACL, routing, monitoring, backup, and certificate dependencies.
+3. Execute under an approved change workflow.
+4. Verify intended connectivity, deny boundaries, and DNS state.
+5. Close out old/new assignment validity intervals cleanly.
+6. Reclaim old rules or addresses after confirming zero remaining dependencies.
 
-### Giai đoạn 5 — Decommission
+### Phase 5 — Decommission
 
-1. Xác nhận owner đồng ý ngừng tài sản.
-2. Thu hồi/tắt workload và credential phù hợp.
-3. Thu hồi IP reservation/lease khi điều kiện cho phép, DNS record và route liên quan.
-4. Xem xét security group, firewall rule, monitoring, backup, license và secret.
-5. Giữ lịch sử inventory, lease và audit theo retention để hỗ trợ điều tra cũ.
-6. Đổi lifecycle_state thành decommissioned và đánh dấu assignment đã hết hiệu lực.
+1. Confirm owner approval to retire the asset.
+2. Shut down/decommission workload and revoke credentials.
+3. Reclaim IP reservations/leases as appropriate, DNS records, and related routes.
+4. Review security groups, firewall rules, monitoring, backups, licenses, and secrets.
+5. Retain inventory, lease, and audit history per retention policy for future investigations.
+6. Set `lifecycle_state` to `decommissioned` and close out active assignment windows.
 
-**Không xóa sạch lịch sử** khi một IP được tái cấp; điều đó làm mất khả năng điều tra sự kiện cũ.
+**Never purge history** when an IP is re-allocated; doing so destroys your ability to investigate past events.
 
-## 17. Thực hành an toàn: đọc thông tin mạng trên máy được quản trị
+## 17. Safe Practice: Inspecting Network Info on Administered Hosts
 
-Các lệnh dưới đây **chỉ dùng để quan sát** máy do người học sở hữu hoặc được cấp quyền. Không quét mạng hay đăng nhập thiết bị của bên khác. Lệnh và output khác nhau theo OS, bản phân phối, quyền và công cụ được cài.
+The commands below are **read-only observations** for machines you own or are authorized to administer. Never scan networks or log into third-party devices. Commands and output vary by OS, distribution, privileges, and installed tools.
 
 ### 17.1. Linux
 
 ~~~bash
-# Liệt kê interface và địa chỉ IPv4/IPv6 ngắn gọn
+# Brief summary of interfaces and IPv4/IPv6 addresses
 ip -br addr
 
-# Xem route IPv4
+# View IPv4 routes
 ip -4 route show
 
-# Xem route IPv6
+# View IPv6 routes
 ip -6 route show
 
-# Xem neighbor entries đã được host ghi nhận
+# View neighbor entries cached by the host
 ip neigh show
 
-# Nếu dùng NetworkManager, xem cấu hình interface và DHCP properties
+# If using NetworkManager, view interface config and DHCP properties
 nmcli device show
 
-# Nếu hệ thống dùng systemd-resolved, xem DNS config
+# If using systemd-resolved, view DNS config
 resolvectl status
 ~~~
 
-**Cách đọc:** danh sách địa chỉ trên một máy là **local observation**. Nó không thể xác nhận prefix owner, trạng thái lease chính thức của DHCP server, identity NAC hoặc tài sản khác trên subnet. Neighbor cache có thể thiếu những endpoint im lặng hoặc chứa entry cũ, và không phải danh sách thiết bị đầy đủ.
+**How to read output:** addresses on one machine represent **local observation**. They cannot confirm prefix ownership, authoritative DHCP server lease states, NAC identity, or silent peers on the subnet. Neighbor caches miss quiet hosts and can hold stale entries, so they are never a full device list.
 
 ### 17.2. Windows PowerShell
 
 ~~~powershell
-# Địa chỉ IP và interface hiện tại
+# Current IP addresses and interfaces
 Get-NetIPAddress |
   Select-Object InterfaceAlias, AddressFamily, IPAddress, PrefixLength
 
-# Các interface mạng và thông tin MAC có sẵn
+# Network interfaces and available MAC info
 Get-NetAdapter |
   Select-Object Name, Status, MacAddress, InterfaceDescription
 
-# Route hiện có
+# Active routes
 Get-NetRoute |
   Select-Object DestinationPrefix, NextHop, InterfaceAlias
 
-# Neighbor cache ở máy
+# Host neighbor cache
 Get-NetNeighbor |
   Select-Object InterfaceAlias, IPAddress, LinkLayerAddress, State
 
-# DNS servers được cấu hình trên interface
+# DNS servers configured on interfaces
 Get-DnsClientServerAddress
 
-# Tổng quan cấu hình từ ipconfig, gồm DHCP nếu interface dùng
+# Overview from ipconfig, including DHCP where active
 ipconfig /all
 ~~~
 
-Không nên dùng output **ipconfig /all** làm bản kiểm kê “toàn mạng”; nó chỉ cho biết thông tin client đang được cấu hình và một số thuộc tính lease, không thay được DHCP server history và IPAM.
+Do not treat `ipconfig /all` output as a "network-wide inventory"; it reflects only the local client's current config and certain lease properties, never replacing DHCP server history and IPAM.
 
-### 17.3. Đọc thông tin Kubernetes trong cluster có quyền
+### 17.3. Reading Kubernetes Info in an Authorized Cluster
 
 ~~~bash
-# Liệt kê pod, node và pod IP hiện tại
+# List pods, nodes, and current pod IPs
 kubectl get pods -A -o wide
 
-# Liệt kê service (Service IP/VIP)
+# List services (Service IPs/VIPs)
 kubectl get services -A -o wide
 
-# Liệt kê node và địa chỉ được Kubernetes quảng bá
+# List nodes and Kubernetes-advertised addresses
 kubectl get nodes -o wide
 
-# Xem NetworkPolicy trong cluster
+# View NetworkPolicies in the cluster
 kubectl get networkpolicy -A
 ~~~
 
-Những lệnh này chỉ đọc tài nguyên Kubernetes khi có quyền RBAC phù hợp. Pod IP là trạng thái hiện tại; điều tra sự kiện cũ cần **lịch sử Pod UID và event/flow telemetry** chứ không chỉ danh sách vừa truy vấn.
+These commands only read Kubernetes resources under proper RBAC permissions. Pod IPs show current state; investigating past events requires **Pod UID history and event/flow telemetry**, not just a live query.
 
-### 17.4. Mẫu bảng ghi kết quả thực hành
+### 17.4. Practice Result Recording Template
 
-| Trường | Giá trị minh họa | Bằng chứng |
+| Field | Illustrative Value | Evidence |
 |---|---|---|
-| Asset ID | lab-laptop-01 | Bản ghi quản lý lab |
-| OS | Linux | Quan sát trên endpoint |
-| Interface | eth0 | ip -br addr |
-| IPv4 | 10.40.20.45/24 | ip -4 addr |
-| IPv6 | fe80::... | ip -6 addr |
-| Default gateway | 10.40.20.1 | ip route |
-| DNS resolver | 10.40.1.53 | resolvectl status |
-| DHCP lease | Cần đối chiếu server | DHCP lease log, không suy từ IP |
-| VLAN/zone | Cần xác minh | Switch/NAC/port profile |
-| Owner | Nhóm lab | Service/asset catalog |
-| Evidence time | 2026-11-28T03:00:00Z | Timestamp khi quan sát |
+| Asset ID | lab-laptop-01 | Lab asset record |
+| OS | Linux | Endpoint observation |
+| Interface | eth0 | `ip -br addr` |
+| IPv4 | 10.40.20.45/24 | `ip -4 addr` |
+| IPv6 | fe80::... | `ip -6 addr` |
+| Default gateway | 10.40.20.1 | `ip route` |
+| DNS resolver | 10.40.1.53 | `resolvectl status` |
+| DHCP lease | Verify on server | DHCP lease log, never infer from IP |
+| VLAN/zone | Verify | Switch/NAC/port profile |
+| Owner | Lab team | Service/asset catalog |
+| Evidence time | 2026-11-28T03:00:00Z | Timestamp at observation |
 
-Khi thực hành, hãy ghi **observed_at** theo thời gian thật của bài lab và đính kèm nguồn. Không chép dữ liệu thật chứa serial, định danh cá nhân, MAC, IP nội bộ hoặc thông tin nhạy cảm vào tài liệu chia sẻ công khai.
+During labs, record **`observed_at`** with the real lab timestamp and attach provenance. Never paste real production serials, personal identifiers, MACs, internal IPs, or sensitive data into shared public documents.
 
-## 18. Xây bài toán đối soát trong một lab nhỏ
+## 18. Building a Small-Lab Reconciliation Scenario
 
-Giả sử một mạng lab có:
+Suppose a lab network has:
 
-| Vùng | Prefix | Quy ước |
+| Zone | Prefix | Convention |
 |---|---|---|
-| Management | 10.40.99.0/24 | Thiết bị quản trị mạng |
-| Staff | 10.40.20.0/24 | Máy trạm có NAC |
-| Application | 10.40.30.0/24 | VM dịch vụ |
-| Guest | 10.40.50.0/24 | Thiết bị khách |
-| IPv6 lab | 2001:db8:40:20::/64 | Prefix minh họa |
+| Management | 10.40.99.0/24 | Network management gear |
+| Staff | 10.40.20.0/24 | NAC-managed workstations |
+| Application | 10.40.30.0/24 | Service VMs |
+| Guest | 10.40.50.0/24 | Guest devices |
+| IPv6 lab | 2001:db8:40:20::/64 | Illustrative prefix |
 
-Dữ liệu quan sát:
+Observed data:
 
 ~~~text
 DHCP log:
@@ -874,153 +874,153 @@ DNS:
   retired-laptop-07.corp.example -> 10.40.20.45
 ~~~
 
-**Câu hỏi:** có thể kết luận laptop-01 đã chiếm IP của retired-laptop-07 trái phép không?
+**Question:** can we conclude `laptop-01` hijacked `retired-laptop-07`'s IP improperly?
 
-**Phân tích:** chưa đủ. Reservation IPAM hoặc DNS có thể stale; lease hiện tại có thể hợp lệ nếu cấu hình reservation cũ đã được hủy nhưng IPAM chưa cập nhật. Cần kiểm tra DHCP scope/reservation thật, client ID tương ứng, MAC/DUID, thời điểm gắn identity của NAC, port switch, owner và change ticket.
+**Analysis:** insufficient evidence. IPAM or DNS may be stale; the current lease could be valid if the old reservation was retired in DHCP without updating IPAM. Check the live DHCP scope/reservation, matching client ID, MAC/DUID, NAC identity binding timestamp, switch port, owner, and change tickets.
 
-**Quy trình sửa dữ liệu:** khi xác định nguồn có thẩm quyền và trạng thái đúng, cập nhật IPAM/DNS theo quy trình, giữ lịch sử của bản ghi cũ, thêm ticket và kiểm chứng lại. Nếu có dấu hiệu rogue DHCP hoặc giả mạo identity, chuyển SOC/NOC xử lý theo runbook, không tự động xóa mọi lease.
+**Data-remediation workflow:** once the authoritative source and true state are confirmed, update IPAM/DNS per workflow, retain the old record's history, attach the ticket, and re-verify. If signs of rogue DHCP or identity spoofing appear, escalate to SOC/NOC via runbook rather than blindly purging all leases.
 
-### 18.1. Một bài toán NAT trong điều tra
+### 18.1. A NAT Problem in Investigations
 
-Firewall biên thấy **198.51.100.24:53124** gửi kết nối; phía trong NAT gateway có nhiều client. Muốn gắn sự kiện với một client phải biết **NAT mapping của source IP/port và thời gian**. Không thể lấy bảng client đang online hiện tại rồi chọn tùy ý một máy.
+A perimeter firewall sees **198.51.100.24:53124** initiating connections; many clients sit behind the NAT gateway. Attributing the event to a specific client requires the **NAT translation mapping of source IP/port and timestamp**. Never pick arbitrarily from a table of currently online clients.
 
-Dải **198.51.100.0/24** dành cho tài liệu, không đại diện một IP public hoạt động trong lab.
+Range **198.51.100.0/24** is for documentation and does not represent a live public IP in a lab.
 
-## 19. Bảo mật và quyền riêng tư của dữ liệu inventory
+## 19. Security and Privacy of Inventory Data
 
-Network inventory mô tả cấu trúc hạ tầng, vị trí máy, subnet, owner, dịch vụ và quan hệ truy cập. Nếu rò rỉ, nó có thể hỗ trợ đối thủ hiểu bề mặt mạng. Một số nguồn còn chứa danh tính người dùng, thiết bị hoặc hành vi sử dụng.
+Network inventory exposes infrastructure layout, host locations, subnets, owners, services, and access paths. If leaked, it maps your network surface for adversaries. Some sources also carry user identities, device details, and usage behavior.
 
-### 19.1. Nguyên tắc bảo vệ inventory
+### 19.1. Inventory Protection Principles
 
-1. **Least privilege:** người xem IPAM không tự có quyền sửa DHCP, DNS, firewall hay IAM.
-2. **Phân tách quyền:** owner subnet, operator DHCP, admin CMDB, SOC và auditor có scope khác nhau.
-3. **Xác thực nguồn thu thập:** API tokens, SNMPv3, syslog/agent trust và xác minh thiết bị gửi dữ liệu.
-4. **Bảo vệ transport và storage:** mã hóa phù hợp, quản lý khóa và backup.
-5. **Audit change:** ghi actor, trước/sau, lý do, thời gian, đối tượng và approval.
-6. **Tối thiểu hóa PII:** chỉ lưu identity cần cho mục đích được phê duyệt, giới hạn quyền truy vấn lịch sử DHCP/VPN/NAC.
-7. **Retention rõ:** giữ lịch sử đủ để điều tra theo chính sách, xóa dữ liệu hết hạn an toàn.
-8. **Kiểm soát export:** tránh xuất toàn bộ topology/subnet/credential vào spreadsheet chia sẻ rộng.
-9. **Bảo vệ control plane:** người sửa tag, label, DHCP reservation, DNS hoặc firewall rule có thể thay dữ liệu cần cho quyết định bảo mật.
-10. **Khả năng phục hồi:** có backup, kiểm tra integrity, phục hồi sau sự cố và phát hiện ingestion bất thường.
+1. **Least privilege:** IPAM readers do not automatically get write rights to DHCP, DNS, firewalls, or IAM.
+2. **Separation of duties:** subnet owners, DHCP operators, CMDB admins, SOC, and auditors hold distinct scopes.
+3. **Authenticate collection sources:** API tokens, SNMPv3, syslog/agent trust, and sender verification.
+4. **Protect data in transit and at rest:** strong encryption, key management, and secure backups.
+5. **Audit changes:** log actor, before/after state, reason, timestamp, target object, and approval.
+6. **Minimize PII:** store identity fields only as needed for approved purposes; restrict queries on DHCP/VPN/NAC histories.
+7. **Explicit retention:** keep histories long enough for investigations per policy, then securely purge expired records.
+8. **Control exports:** avoid exporting full topologies/subnets/credentials into widely shared spreadsheets.
+9. **Protect control planes:** anyone altering tags, labels, DHCP reservations, DNS, or firewall rules can subvert security-critical metadata.
+10. **Resilience:** maintain backups, integrity checks, incident recovery, and anomaly detection on ingestion.
 
-Không lưu mật khẩu SNMP, secret API, token VPN, khóa TLS hoặc thông tin xác thực dưới dạng plaintext trong record inventory. Nên giữ **tham chiếu tới hệ thống secret quản lý phù hợp**.
+Never store SNMP community strings, API secrets, VPN tokens, TLS keys, or credentials in plaintext inside inventory records. Store **references to a managed secrets store** instead.
 
-### 19.2. Dữ liệu lịch sử nhạy cảm
+### 19.2. Sensitive Historical Data
 
-Lịch sử **IP → user → vị trí AP/địa điểm** có thể là dữ liệu cá nhân. Phải xác định ai có quyền truy vấn, mục đích và thời hạn lưu. Đội bảo mật có thể cần dữ liệu để điều tra, nhưng điều đó không có nghĩa mọi nhóm vận hành đều phải nhìn thấy thông tin cá nhân chi tiết.
+Histories linking **IP → user → AP/physical location** can constitute personal data. Define who may query them, for what purpose, and retention limits. Security teams may require investigation access, but that does not mean every operations group should see granular personal timelines.
 
-**Data minimization** và **purpose limitation** giúp kiểm soát rủi ro, đồng thời giữ đủ evidence để xác minh sự kiện theo chính sách tổ chức.
+**Data minimization** and **purpose limitation** curb privacy risk while preserving sufficient evidence to investigate events under organizational policy.
 
-## 20. Sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Coi một IP là một thiết bị.** NAT/VIP, nhiều NIC và IP dùng lại làm mapping sai.
-2. **Coi DHCP lease active là host online.** Lease có thể còn hiệu lực khi thiết bị offline.
-3. **Chỉ dựa vào DHCP mà bỏ static IP và IPv6 SLAAC.** Inventory sẽ thiếu tài sản.
-4. **Dùng MAC làm định danh bất biến.** MAC randomization/VM clone làm thay đổi hoặc trùng identifier.
-5. **Coi DNS record là bằng chứng chủ sở hữu.** A/AAAA/PTR có thể stale hoặc trỏ VIP.
-6. **Dùng IPAM làm nguồn quan sát mạng.** IPAM phản ánh planned/managed allocation, không tự thấy traffic thật.
-7. **Gán user theo IP hiện tại khi điều tra log cũ.** DHCP/VPN tái sử dụng IP làm sai attribution.
-8. **Không ghi routing domain/VRF/VPC.** Hai mạng private trùng IP sẽ bị gộp sai.
-9. **Không tách observed_at và ingested_at.** Event đến muộn làm đảo lịch sử.
-10. **Xóa record khi decommission.** Mất bằng chứng truy vết IP và thay đổi cũ.
-11. **Chỉ quét chủ động để tìm tài sản.** Có nguy cơ gây tải, bỏ host im lặng và thiếu danh tính.
-12. **Không giám sát chất lượng nguồn dữ liệu.** Sensor/agent offline khiến inventory “trông sạch” giả tạo.
-13. **Tự tin vào hostname do client khai báo.** Có thể giả mạo, không thay xác thực.
-14. **Không liên hệ owner/criticality.** Danh sách IP không giúp ưu tiên vá lỗi hoặc xử lý incident.
-15. **Không phân biệt expected service và actual listener.** Một port được ghi trong CMDB chưa chắc đang open.
-16. **Chỉ cập nhật thủ công theo quý cho cloud/pod.** Tài nguyên tồn tại ngắn và nhiều thay đổi bị bỏ sót.
-17. **Không quản lý quyền sửa tag/label.** Actor có thể tự gán nhãn để đi qua security policy dựa trên identity.
-18. **Chỉ đếm số bản ghi làm coverage.** Một tài sản có thể có nhiều IP, một IP đại diện nhiều backend.
-19. **Thiếu kiểm soát riêng tư.** Lịch sử IP/VPN/Wi-Fi có thể gắn với danh tính và vị trí.
-20. **Cho rằng inventory chính là enforcement.** Kiểm kê phát hiện và hỗ trợ policy; firewall/NAC/OS/app mới thực thi quyền khi được cấu hình đúng.
+1. **Treating one IP as one device.** NAT/VIPs, multi-NIC hosts, and IP reuse break naive 1:1 assumptions.
+2. **Treating an active DHCP lease as an online host.** Leases persist while hosts are offline.
+3. **Relying solely on DHCP and ignoring static IPs and IPv6 SLAAC.** Leaves assets invisible.
+4. **Using MAC as an immutable identifier.** MAC randomization and VM cloning alter or duplicate IDs.
+5. **Treating DNS records as proof of ownership.** A/AAAA/PTR records go stale or point to VIPs.
+6. **Using IPAM as live network telemetry.** IPAM reflects planned/managed allocations, not real-time traffic.
+7. **Attributing old logs using current IP owners.** DHCP/VPN IP reuse skews attribution.
+8. **Omitting routing domain/VRF/VPC.** Overlapping private ranges get erroneously merged.
+9. **Conflating `observed_at` with `ingested_at`.** Delayed logs distort timelines.
+10. **Deleting records upon decommissioning.** Destroys audit and IP-attribution trails.
+11. **Relying solely on active scans for discovery.** Risks load, misses quiet hosts, and lacks identity.
+12. **Not monitoring data-source health.** Dead sensors/agents make inventories look artificially "clean."
+13. **Trusting client-claimed hostnames.** Easily spoofed and not authentication.
+14. **Omitting owner and criticality.** Bare IP lists cannot guide patching or incident triage.
+15. **Confusing expected service with live listener.** A CMDB port entry does not guarantee it is open.
+16. **Updating cloud/pod inventories manually each quarter.** Ephemeral resources churn far too quickly.
+17. **Failing to govern tag/label write permissions.** Actors can re-tag assets to bypass identity policies.
+18. **Measuring coverage by raw row count.** One asset can hold many IPs; one IP can front many backends.
+19. **Overlooking privacy controls.** IP/VPN/Wi-Fi histories tie to individuals and locations.
+20. **Assuming inventory equals enforcement.** Inventory detects and informs policy; firewalls/NAC/OS/apps enforce access when properly configured.
 
-## 21. Bài tập phân tích có đáp án gợi ý
+## 21. Analysis Exercises with Suggested Answers
 
-### Tình huống A — Lease cấp lại, SOC truy sai máy
+### Scenario A — Reassigned Lease Causes SOC to Blame Wrong Host
 
-Một log lúc 09:10 ghi 10.40.20.45 kết nối tới DB; dashboard hiện tại lúc 13:00 nói IP đó thuộc Máy B.
+A log at 09:10 shows `10.40.20.45` connecting to a DB; the live dashboard at 13:00 says that IP belongs to Host B.
 
-**Gợi ý:** tra DHCP/VPN/NAC history tại **09:10**, kèm VRF và NAT mapping nếu có. Không dùng owner hiện tại để gán log quá khứ. Nếu không đủ evidence, ghi attribution **unresolved**, không đoán.
+**Hint:** query DHCP/VPN/NAC history at **09:10**, including VRF and NAT mappings if applicable. Never assign past logs using the current owner. If evidence is insufficient, mark attribution **unresolved** rather than guessing.
 
-### Tình huống B — Thiết bị không có DHCP record
+### Scenario B — Device Missing from DHCP Records
 
-Firewall nhìn thấy một máy dùng 10.40.99.25, nhưng DHCP server không có lease.
+A firewall sees a host using `10.40.99.25`, yet the DHCP server has no lease.
 
-**Gợi ý:** có thể là IP tĩnh hợp lệ của thiết bị quản trị, địa chỉ cloud static, hoặc một thiết bị ngoài policy. Kiểm tra IPAM reservation, switch port, interface, device owner và dấu hiệu chống spoofing; thiếu DHCP lease không tự chứng minh rogue device.
+**Hint:** could be a valid static management IP, cloud static IP, or an out-of-policy device. Check IPAM reservations, switch ports, interfaces, device owner, and anti-spoofing indicators; missing a DHCP lease does not automatically prove a rogue device.
 
-### Tình huống C — IPv6 ngoài danh sách
+### Scenario C — Unlisted IPv6 Addresses
 
-Host có một IPv4 được quản lý và một vài IPv6 temporary addresses; IPAM chỉ có IPv4.
+A host has one managed IPv4 and several IPv6 temporary addresses; IPAM tracks only IPv4.
 
-**Gợi ý:** xác định IPv6 prefix/router, nguồn SLAAC/RA, endpoint identity và chính sách firewall IPv6. Không yêu cầu DHCPv6 lease cho địa chỉ sinh bằng SLAAC rồi kết luận nó giả mạo.
+**Hint:** identify the IPv6 prefix/router, SLAAC/RA source, endpoint identity, and IPv6 firewall policy. Never demand a DHCPv6 lease for a SLAAC-generated address and conclude it is spoofed.
 
-### Tình huống D — VPC trùng subnet
+### Scenario D — Overlapping Subnets Across VPCs
 
-Hai VPC độc lập đều dùng 10.40.20.0/24; cloud API trả cùng địa chỉ 10.40.20.42 cho hai VM khác nhau.
+Two independent VPCs both use `10.40.20.0/24`; cloud APIs report `10.40.20.42` for two distinct VMs.
 
-**Gợi ý:** khóa IP phải bao gồm **VPC/VRF/routing domain và valid interval**. Không gộp VM chỉ vì IP giống nhau. Ghi riêng cloud resource ID và account/region.
+**Hint:** IP keys must include **VPC/VRF/routing domain and validity interval**. Never merge VMs merely because IPs match. Track cloud resource IDs and accounts/regions separately.
 
-### Tình huống E — Cloud VM có public IP mới
+### Scenario E — Cloud VM Gains a New Public IP
 
-Một VM production vừa được cấp public IP, trong khi service catalog ghi “internal only”.
+A production VM just received a public IP while the service catalog marks it "internal only."
 
-**Gợi ý:** xác minh subnet, route, internet gateway, security group, load balancer, firewall và owner. Public IP assignment là tín hiệu cần review, không tự chứng minh đã có truy cập Internet hoặc vi phạm dữ liệu.
+**Hint:** check subnets, routes, internet gateways, security groups, load balancers, firewalls, and owner. A public IP attachment is a signal to review, not automatic proof of active Internet exposure or a breach.
 
-### Tình huống F — DNS PTR còn tên máy cũ
+### Scenario F — DNS PTR Still Shows Retired Hostname
 
-IP 10.40.20.45 đã cấp cho laptop mới, nhưng PTR trả retired-laptop-07.corp.example.
+IP `10.40.20.45` was leased to a new laptop, yet PTR returns `retired-laptop-07.corp.example`.
 
-**Gợi ý:** cần kiểm tra dynamic DNS update, TTL, quyền sửa zone, lease và CMDB trước khi cập nhật DNS. PTR là dữ liệu phân giải tên, không phải định danh tuyệt đối.
+**Hint:** check dynamic DNS updates, TTLs, zone update permissions, leases, and CMDB before updating DNS. PTR is name-resolution data, not absolute identity.
 
-### Tình huống G — Guest Wi-Fi bị nhận nhầm nhân viên
+### Scenario G — Guest Wi-Fi Mistaken for Employee Device
 
-Một thiết bị dùng MAC randomization, được thấy ở Guest rồi Staff SSID tại thời điểm khác nhau.
+A device using MAC randomization appears on Guest and then Staff SSIDs at different times.
 
-**Gợi ý:** không ghép hai MAC chỉ bằng phỏng đoán. Dùng xác thực 802.1X, device ID, MDM, AP session và timestamp, đồng thời bảo vệ quyền riêng tư.
+**Hint:** never link two MACs by guesswork. Use 802.1X authentication, device IDs, MDM, AP sessions, and timestamps while respecting privacy rules.
 
-### Tình huống H — Pod đổi IP sau triển khai
+### Scenario H — Pod Changes IP After Deployment
 
-Một alert NIDS lúc 10:00 gắn IP 10.244.2.15; lúc 11:00 IP đó đã thuộc pod khác.
+A NIDS alert at 10:00 flags `10.244.2.15`; by 11:00 that IP belongs to another pod.
 
-**Gợi ý:** tìm Kubernetes Pod UID/owner/namespace/node và thời gian tồn tại tại 10:00, kết hợp CNI flow logs. Không quy alert cho pod hiện tại.
+**Hint:** locate the Kubernetes Pod UID, owner, namespace, node, and lifetime at 10:00, correlated with CNI flow logs. Never attribute the alert to the currently running pod.
 
-### Tình huống I — IPAM và DHCP báo hai owner
+### Scenario I — IPAM and DHCP Report Conflicting Owners
 
-IPAM ghi một địa chỉ dành cho server, DHCP báo laptop được cấp cùng địa chỉ.
+IPAM marks an address reserved for a server; DHCP shows a laptop leased the same address.
 
-**Gợi ý:** ưu tiên điều tra cấu hình reservation/scope, routing domain, mốc thời gian, lịch thay đổi và owner. Không tự cập nhật owner theo bản ghi mới nhất mà không có kiểm chứng.
+**Hint:** investigate reservation/scope config, routing domain, timestamps, change logs, and owners first. Never blindly overwrite the owner with whichever record arrived most recently.
 
-### Tình huống J — Firewall rule cũ chưa được gỡ
+### Scenario J — Stale Firewall Rule Remains Unremoved
 
-Một subnet ứng dụng đã ngừng sử dụng, nhưng firewall vẫn cho subnet đó truy cập DB.
+An application subnet was decommissioned, yet the firewall still allows that subnet into the DB.
 
-**Gợi ý:** dùng IPAM, network inventory, flow logs và change tickets xác định subnet đã thực sự hết dependency; có owner phê duyệt thu hồi rule và kiểm thử cả luồng allow/deny sau thay đổi.
+**Hint:** use IPAM, network inventory, flow logs, and change tickets to confirm zero remaining dependencies; obtain owner approval to remove the rule and test both allow and deny flows afterward.
 
-## 22. Checklist triển khai và duy trì Network inventory
+## 22. Network Inventory Deployment and Maintenance Checklist
 
-- [ ] Đã xác định scope gồm on-prem, Wi-Fi, VPN, cloud, Kubernetes và vùng ngoại lệ.
-- [ ] Có entity model riêng cho asset, interface, IP assignment, subnet, DNS và service.
-- [ ] Dùng asset ID ổn định, không dùng IP/MAC/hostname làm ID duy nhất mặc định.
-- [ ] Ghi routing domain/VRF/VPC/tenant, IP version và thời gian hiệu lực cho IP.
-- [ ] Có dữ liệu DHCPv4/DHCPv6, static IP, SLAAC IPv6 và network attachment khi cần.
-- [ ] Lưu cả DHCP lease start/end, observed_at, ingested_at và các nguồn evidence.
-- [ ] Đối soát DNS A/AAAA/PTR, reservations, IPAM, DHCP và owner.
-- [ ] Có nguồn từ switch/LLDP/ARP/ND, NAC, AP, VPN, firewall, EDR và cloud API theo khả năng.
-- [ ] Xác định source of authority cho từng nhóm thuộc tính; không áp last-writer-wins tùy tiện.
-- [ ] Có cơ chế xử lý duplicate, conflict, stale record và orphan asset.
-- [ ] Có tag environment, criticality, business service, owner, lifecycle và network zone.
-- [ ] Kiểm kê được VIP/load balancer/NAT/public endpoint, không chỉ máy chủ.
-- [ ] Có bản ghi cloud instance/pod/service theo thời gian thay đổi, đặc biệt tài nguyên ngắn hạn.
-- [ ] Theo dõi coverage, completeness, freshness, accuracy và discovery latency.
-- [ ] Có quy trình onboarding, change, migration và decommission có audit.
-- [ ] Có thể gắn firewall/VPN/NIDS alert với tài sản đúng **thời điểm sự kiện** hoặc ghi unresolved.
-- [ ] Kết hợp inventory để kiểm chứng phân đoạn, egress, rule và policy giữa các zone.
-- [ ] Có kiểm soát chống rogue DHCP/spoofing và quyền sửa network control plane khi cần.
-- [ ] Bảo vệ dữ liệu inventory và lịch sử identity bằng quyền truy cập, encryption và retention.
-- [ ] Có người chịu trách nhiệm review chất lượng dữ liệu và xử lý exception.
+- [ ] Defined scope across on-prem, Wi-Fi, VPN, cloud, Kubernetes, and exclusion zones.
+- [ ] Separate entity models for assets, interfaces, IP assignments, subnets, DNS, and services.
+- [ ] Stable asset IDs used rather than defaulting to IP/MAC/hostname as unique keys.
+- [ ] Recorded routing domain/VRF/VPC/tenant, IP version, and validity intervals for every IP.
+- [ ] Coverage for DHCPv4/DHCPv6, static IPs, SLAAC IPv6, and network attachments as needed.
+- [ ] Stored DHCP lease start/end, `observed_at`, `ingested_at`, and evidence provenance.
+- [ ] Reconciled DNS A/AAAA/PTR, reservations, IPAM, DHCP, and owners.
+- [ ] Ingested switch/LLDP/ARP/ND, NAC, AP, VPN, firewall, EDR, and cloud APIs where feasible.
+- [ ] Defined source of authority per attribute group; avoided arbitrary last-writer-wins.
+- [ ] Workflows in place for duplicates, conflicts, stale records, and orphan assets.
+- [ ] Tagged environment, criticality, business service, owner, lifecycle, and network zone.
+- [ ] Inventoried VIPs/load balancers/NAT/public endpoints in addition to servers.
+- [ ] Tracked time-bounded cloud instance/pod/service records, especially ephemeral workloads.
+- [ ] Monitored coverage, completeness, freshness, accuracy, and discovery latency.
+- [ ] Audited onboarding, change, migration, and decommissioning workflows.
+- [ ] Capable of linking firewall/VPN/NIDS alerts to assets at **exact event time** or flagging unresolved.
+- [ ] Used inventory to verify segmentation, egress, rules, and inter-zone policies.
+- [ ] Enforced rogue DHCP/spoofing defenses and network control-plane write protections as needed.
+- [ ] Protected inventory and identity histories via access control, encryption, and retention.
+- [ ] Assigned accountable reviewers for data quality and exception handling.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Network inventory** là mô hình đang được duy trì về **tài sản, địa chỉ, đường kết nối và trách nhiệm vận hành**, có nguồn bằng chứng và thời gian hiệu lực rõ ràng. Trong bài toán **DHCP và IP management**, nó liên kết IPAM, DHCP lease, DNS, VLAN, switch/AP, NAC, VPN, cloud và Kubernetes thay vì chỉ lưu một bảng IP–hostname dễ lỗi thời.
+A **network inventory** is an actively maintained model of **assets, addresses, connectivity paths, and operational accountability** backed by clear evidence provenance and validity windows. In **DHCP and IP management**, it connects IPAM, DHCP leases, DNS, VLANs, switches/APs, NAC, VPNs, cloud, and Kubernetes instead of relying on an easily outdated IP–hostname table.
 
-Giá trị bảo mật xuất hiện khi inventory được dùng để **xác định đúng chủ thể ở đúng thời điểm, tìm tài sản chưa quản trị, kiểm chứng phân đoạn/firewall, thu hẹp quyền kết nối, ưu tiên giám sát IDS/IPS và hỗ trợ điều tra**. Muốn đạt kết quả đáng tin, phải bảo toàn lịch sử, đối soát nhiều nguồn, quản lý dữ liệu nhạy cảm và đo chất lượng liên tục. Network inventory không thay thế các cơ chế enforcement; nó cung cấp bức tranh và bằng chứng để những cơ chế đó được thiết kế và vận hành đúng.
+Security value emerges when inventory is used to **attribute the right entity at the right time, uncover unmanaged assets, validate segmentation/firewalls, tighten access, prioritize IDS/IPS monitoring, and accelerate investigations**. Achieving reliability requires preserving history, reconciling multiple sources, protecting sensitive metadata, and measuring data quality continuously. Network inventory does not replace enforcement controls—it provides the visibility and evidence needed to design and operate them accurately.

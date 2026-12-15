@@ -1,12 +1,12 @@
-# Authorization theo resource và action
+# Resource- and Action-Based Authorization
 
-## 1. Bài toán: một token hợp lệ chưa có nghĩa được làm mọi việc
+## 1. The Problem: A Valid Token Does Not Mean Everything Is Allowed
 
-Trong chương **Authorization** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, chúng ta cần đi từ câu hỏi "token này có đáng tin không?" đến câu hỏi chính xác hơn: **chủ thể nào được phép thực hiện hành động nào trên tài nguyên nào, trong ngữ cảnh nào?**
+In the **Authorization** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, we need to move from the question "is this token trustworthy?" to a more precise question: **which principal is allowed to perform which action on which resource, in which context?**
 
-Hệ thống bảo mật token phải phân biệt JWT và opaque token, access token và refresh token, kiểm tra issuer, audience, scope, vòng đời phát hành và thu hồi. Tuy nhiên, ngay cả khi toàn bộ việc xác minh access token đều đúng, API vẫn có thể làm lộ dữ liệu hoặc cho sửa nhầm đối tượng nếu bỏ qua **authorization theo resource và action**.
+A token security system must distinguish JWTs from opaque tokens, access tokens from refresh tokens, and verify issuer, audience, scope, issuance lifecycle, and revocation. However, even when all access token verification is done properly, an API can still leak data or allow modifying the wrong object if it omits **resource- and action-based authorization**.
 
-Ví dụ, Alice đăng nhập và có access token hợp lệ với scope `documents:read`. Hai request sau phải có kết quả khác nhau:
+For example, Alice signs in and obtains a valid access token with scope `documents:read`. The following two requests must have different outcomes:
 
 ~~~http
 GET /api/documents/doc-201 HTTP/1.1
@@ -20,111 +20,111 @@ Host: documents.example.com
 Authorization: Bearer <ALICE_ACCESS_TOKEN>
 ~~~
 
-Giả sử `doc-201` thuộc dự án Alice được phép xem, còn `doc-901` thuộc tenant khác và không được chia sẻ. Request đầu có thể được **ALLOW**, request thứ hai phải **DENY**. Việc thay ID không làm access token mất chữ ký hoặc hết hạn; điểm khác biệt là **quyền trên resource cụ thể**.
+Suppose `doc-201` belongs to a project Alice is permitted to view, while `doc-901` belongs to another tenant and is not shared. The first request can be **ALLOW**, while the second must be **DENY**. Changing the ID does not invalidate the access token's signature or expire it; the difference lies in **permissions on the specific resource**.
 
-Một mô hình tư duy:
+A mental model:
 
 ~~~text
 authorize(
-    principal,      // ai yêu cầu?
-    action,         // muốn thực hiện hành động gì?
-    resource,       // đối tượng nghiệp vụ nào?
-    context         // tenant, trạng thái, quan hệ, môi trường ...
+    principal,      // who is requesting?
+    action,         // what action do they want to perform?
+    resource,       // which business object?
+    context         // tenant, state, relationship, environment ...
 ) -> ALLOW | DENY
 ~~~
 
-| Đầu vào | Ví dụ | Cần làm rõ |
+| Input | Example | Needs Clarification |
 |---|---|---|
-| **Principal** | Người dùng Alice, service account báo cáo | Danh tính và loại chủ thể có được xác thực đáng tin cậy không? |
-| **Action** | `document:read`, `document:update`, `document:delete`, `document:share` | Thao tác nghiệp vụ và tác động phụ thực tế là gì? |
-| **Resource** | `doc-201`, một hóa đơn, tài khoản ngân hàng, đơn hàng | Đối tượng thuộc ai, tenant nào, chịu policy nào? |
-| **Context** | Project membership, trạng thái DRAFT, legal hold, thời điểm | Điều kiện động nào giới hạn hành động? |
-| **Decision** | ALLOW, DENY | Đã có đủ bằng chứng tin cậy để cho phép chưa? |
+| **Principal** | User Alice, reporting service account | Are the identity and subject type reliably authenticated? |
+| **Action** | `document:read`, `document:update`, `document:delete`, `document:share` | What is the actual business operation and its side effects? |
+| **Resource** | `doc-201`, an invoice, a bank account, an order | Who owns the object, which tenant does it belong to, and which policy governs it? |
+| **Context** | Project membership, DRAFT status, legal hold, timestamp | What dynamic conditions constrain the action? |
+| **Decision** | ALLOW, DENY | Is there sufficient trusted evidence to grant access? |
 
-**Quy tắc mặc định: không chứng minh được quyền thì từ chối.** Việc đã xác thực không mặc nhiên cấp quyền với mọi resource.
+**Default rule: if permission cannot be proven, deny it.** Being authenticated does not implicitly grant permissions across all resources.
 
-> **Phân biệt:** Trong OAuth 2.0, *resource server* là API được access token dùng để truy cập, ví dụ Documents API. *Resource* trong bài này chủ yếu là **đối tượng nghiệp vụ** mà API quản lý, chẳng hạn một tài liệu. Claim `aud` thường ràng buộc token với API nhận token; nó không tự chứng minh quyền đọc từng tài liệu.
+> **Distinction:** In OAuth 2.0, a *resource server* is the API accessed using an access token, such as the Documents API. *Resource* in this lesson primarily refers to the **business object** managed by the API, such as a document. The `aud` claim typically binds the token to the receiving API; it does not by itself prove permission to read every document.
 
-## 2. Ba câu hỏi liên tiếp: authentication, token validation, authorization
+## 2. Three Sequential Questions: Authentication, Token Validation, Authorization
 
-**Authentication** xác định danh tính người dùng, service account hoặc workload. Trong OpenID Connect (OIDC), client có thể nhận ID token để biết kết quả đăng nhập; resource server thường nhận **access token** khi client gọi API.
+**Authentication** establishes the identity of a user, service account, or workload. In OpenID Connect (OIDC), a client may receive an ID token to learn the sign-in outcome; a resource server typically receives an **access token** when the client calls an API.
 
-**Token validation** kiểm tra access token có được phát hành và sử dụng đúng cách hay không:
+**Token validation** checks whether the access token was issued and used properly:
 
-1. Token đến từ **issuer** đã được cấu hình tin cậy; với JWT, kiểm tra chữ ký, thuật toán và khóa phù hợp; với opaque token, kiểm tra qua introspection hoặc cơ chế xác minh đáng tin cậy.
-2. `aud` chỉ **resource server hiện tại**, token đúng loại; không lấy ID token làm access token.
-3. Token còn hiệu lực theo `exp`, `nbf` và thông tin trạng thái/thu hồi nếu áp dụng.
-4. Token có các scope/permissions mà API đòi hỏi cho nhóm hành động.
+1. The token comes from a configured trusted **issuer**; for JWTs, verify signature, algorithm, and appropriate key; for opaque tokens, verify via introspection or a trusted verification mechanism.
+2. `aud` designates the **current resource server**, and the token is of the right type; never use an ID token as an access token.
+3. The token is still valid according to `exp`, `nbf`, and status/revocation information where applicable.
+4. The token carries the scopes/permissions the API requires for the action group.
 
-**Authorization** quyết định principal đã xác thực có được thực hiện **action trên chính resource yêu cầu** hay không. Quyết định có thể phải đọc owner, tenant, membership hoặc trạng thái từ dữ liệu nghiệp vụ hiện tại.
+**Authorization** decides whether the authenticated principal is allowed to perform the **action on the exact requested resource**. The decision may require reading owner, tenant, membership, or state from current business data.
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi request và access token] --> B{Token hợp lệ cho API?}
-    B -- Không --> C[401 hoặc lỗi invalid_token]
-    B -- Có --> D{Scope cho action phù hợp?}
-    D -- Không --> E[403 hoặc insufficient_scope]
-    D -- Có --> F[Đọc resource và thuộc tính tin cậy]
-    F --> G{Principal có quyền với resource và context?}
-    G -- Không --> H[403 hoặc 404 theo chính sách]
-    G -- Có --> I[Thực thi action với điều kiện quyền còn hiệu lực]
+    A[Client sends request and access token] --> B{Valid token for this API?}
+    B -- No --> C[401 or invalid_token error]
+    B -- Yes --> D{Scope appropriate for action?}
+    D -- No --> E[403 or insufficient_scope]
+    D -- Yes --> F[Load resource and trusted attributes]
+    F --> G{Principal authorized for resource and context?}
+    G -- No --> H[403 or 404 per policy]
+    G -- Yes --> I[Execute action while authorization remains valid]
 ~~~
 
-Một số hệ thống kết hợp các bước thành một PDP/policy engine, nhưng vẫn cần phân biệt logic. Scope có thể là điều kiện cần để đi tới quyết định trên tài liệu; nó **không phải bằng chứng Alice sở hữu mọi tài liệu**.
+Some systems combine these steps into a single PDP/policy engine, yet the logical distinction must still be maintained. Scope can be a necessary condition to reach the document-level decision; it is **not proof that Alice owns every document**.
 
-## 3. Ví dụ xuyên suốt: hệ thống tài liệu đa tenant
+## 3. Running Example: Multi-Tenant Document System
 
-Giả sử có nền tảng quản lý tài liệu:
+Suppose there is a document management platform:
 
-| Đối tượng | Thuộc tính |
+| Entity | Attributes |
 |---|---|
-| **Alice** | `sub=alice-123`, thành viên `tenant-A`, chủ sở hữu `doc-201` |
-| **Bob** | `sub=bob-456`, editor dự án Alpha của `tenant-A` |
-| **Carol** | `sub=carol-789`, viewer dự án Alpha của `tenant-A` |
-| **Mallory** | Thành viên `tenant-B`, không có quyền tại `tenant-A` |
-| **doc-201** | Tài liệu dự án Alpha, `tenant-A`, owner Alice, trạng thái `DRAFT` |
-| **doc-901** | Tài liệu `tenant-B`, không chia sẻ sang `tenant-A` |
-| **Documents API** | `https://documents.example.com`, API bảo vệ các tài liệu |
+| **Alice** | `sub=alice-123`, member of `tenant-A`, owner of `doc-201` |
+| **Bob** | `sub=bob-456`, editor of project Alpha in `tenant-A` |
+| **Carol** | `sub=carol-789`, viewer of project Alpha in `tenant-A` |
+| **Mallory** | Member of `tenant-B`, no permissions in `tenant-A` |
+| **doc-201** | Document in project Alpha, `tenant-A`, owner Alice, state `DRAFT` |
+| **doc-901** | Document in `tenant-B`, not shared with `tenant-A` |
+| **Documents API** | `https://documents.example.com`, API protecting documents |
 
-Policy minh họa:
+Illustrative policy:
 
-- Owner được xem, sửa và chia sẻ tài liệu của mình khi trạng thái và chính sách tổ chức cho phép.
-- Editor của dự án được đọc và sửa tài liệu dự án khi tài liệu còn `DRAFT`.
-- Viewer của dự án chỉ được đọc.
-- Xóa là action riêng, chỉ owner hoặc vai trò xóa hợp lệ được thực hiện, và bị chặn khi tài liệu đang chịu **legal hold**.
-- Principal của tenant khác không được truy cập nếu không có ủy quyền hoặc chia sẻ liên tenant hợp lệ.
+- Owners can view, edit, and share their own documents when state and organizational policies permit.
+- Project editors can read and edit project documents while the document is still in `DRAFT`.
+- Project viewers can only read.
+- Deletion is a separate action, permitted only to the owner or a valid deletion role, and blocked when the document is under **legal hold**.
+- Principals from another tenant cannot access documents without valid authorization or cross-tenant sharing.
 
-### 3.1. Ma trận quyết định theo resource và action
+### 3.1. Resource- and Action-Based Decision Matrix
 
 | Principal | Action | Resource | Context | Decision |
 |---|---|---|---|---|
-| Alice | `document:read` | doc-201 | Là owner | **ALLOW** |
-| Bob | `document:update` | doc-201 | Editor dự án Alpha, trạng thái DRAFT | **ALLOW** |
-| Carol | `document:read` | doc-201 | Viewer dự án Alpha | **ALLOW** |
-| Carol | `document:update` | doc-201 | Không có quyền sửa | **DENY** |
-| Alice | `document:read` | doc-901 | Thuộc tenant-B, không được chia sẻ | **DENY** |
-| Alice | `document:delete` | doc-201 | Tài liệu đang bị legal hold | **DENY** |
-| Mallory | `document:update` | doc-201 | Không có quyền tại tenant-A | **DENY** |
+| Alice | `document:read` | doc-201 | Is owner | **ALLOW** |
+| Bob | `document:update` | doc-201 | Project Alpha editor, DRAFT state | **ALLOW** |
+| Carol | `document:read` | doc-201 | Project Alpha viewer | **ALLOW** |
+| Carol | `document:update` | doc-201 | No edit permission | **DENY** |
+| Alice | `document:read` | doc-901 | Belongs to tenant-B, not shared | **DENY** |
+| Alice | `document:delete` | doc-201 | Document under legal hold | **DENY** |
+| Mallory | `document:update` | doc-201 | No permissions in tenant-A | **DENY** |
 
-**Một principal có thể được phép làm action A trên resource X nhưng không được làm action B trên X hoặc action A trên Y.** Ngay cả owner cũng không nhất thiết được bỏ qua hạn chế nghiệp vụ.
+**A principal may be allowed to perform action A on resource X, yet forbidden from performing action B on X or action A on Y.** Even an owner is not necessarily exempt from business constraints.
 
-### 3.2. Action là khả năng nghiệp vụ, không chỉ là HTTP verb
+### 3.2. Actions Are Business Capabilities, Not Just HTTP Verbs
 
-| Endpoint ví dụ | Action/policy tương ứng | Ghi chú |
+| Example Endpoint | Corresponding Action/Policy | Notes |
 |---|---|---|
-| `GET /documents/{id}` | `document:read` | Quyền xem nội dung |
-| `PATCH /documents/{id}` | `document:update` | Quyền sửa nội dung/metadata có thể tách riêng |
-| `DELETE /documents/{id}` | `document:delete` | Quyền xóa, chú ý legal hold |
-| `POST /documents/{id}/share` | `document:share` | Có thể thay đổi quyền của người khác |
-| `POST /documents/{id}/publish` | `document:publish` | Thay đổi phạm vi công bố |
-| `GET /documents?project=alpha` | `document:list` và `document:read` trên từng phần tử | Không lộ các bản ghi ngoài quyền |
-| `POST /documents/export` | `document:export` và quyền đọc từng mục | Xuất hàng loạt thường nhạy cảm hơn đọc một mục |
+| `GET /documents/{id}` | `document:read` | Permission to view content |
+| `PATCH /documents/{id}` | `document:update` | Permission to edit content/metadata can be separated |
+| `DELETE /documents/{id}` | `document:delete` | Permission to delete; mind legal holds |
+| `POST /documents/{id}/share` | `document:share` | Can alter other users' permissions |
+| `POST /documents/{id}/publish` | `document:publish` | Changes publication visibility |
+| `GET /documents?project=alpha` | `document:list` and `document:read` per item | Do not leak records outside authorization |
+| `POST /documents/export` | `document:export` and read permission per item | Bulk export is typically more sensitive than single-item read |
 
-Một endpoint POST có thể gây nhiều tác động. Ví dụ `share` vừa ghi quan hệ quyền, vừa gửi lời mời. Không nên đồng nhất mọi hành động trong endpoint với một quyền `write` chung nếu rủi ro khác nhau.
+A single POST endpoint can trigger multiple side effects. For example, `share` both writes a permission relationship and sends an invitation. Do not lump every action in an endpoint under a single generic `write` permission if the risks differ.
 
-## 4. Claims nào có ích, claims nào không đủ?
+## 4. Which Claims Are Useful, and Which Are Insufficient?
 
-Ví dụ payload **JWT access token minh họa**:
+Illustrative **JWT access token** payload example:
 
 ~~~json
 {
@@ -140,69 +140,69 @@ Ví dụ payload **JWT access token minh họa**:
 }
 ~~~
 
-Đây chỉ là JSON đã diễn giải để học; **không phải JWT hoàn chỉnh có chữ ký**. `tenant_id` là claim tùy biến, ý nghĩa của nó phải được issuer và hợp đồng token xác định. `client_id` có thể có trong JWT access token theo profile tương ứng; không phải token nào cũng có cùng cấu trúc.
+This is merely decoded JSON for learning purposes; **it is not a complete signed JWT**. `tenant_id` is a custom claim whose semantics must be defined by the issuer and token contract. `client_id` may appear in a JWT access token depending on the profile; not every token has the same structure.
 
-| Trường | Giúp biết điều gì sau khi xác minh | Không tự bảo đảm điều gì |
+| Field | What It Helps Establish After Verification | What It Does Not Guarantee on Its Own |
 |---|---|---|
-| `iss` | Issuer chịu trách nhiệm phát hành | Issuer đáng tin thì mọi tài liệu đều được phép |
-| `sub` | Principal được token mô tả trong phạm vi issuer | Principal sở hữu document ID trong URL |
-| `aud` | API/token recipient hợp lệ | Mọi action trên API đều được phép |
-| `scope` | Phạm vi quyền được cấp cho token | Mọi tài liệu đều có thể đọc/sửa |
-| `client_id` | Client được cấp token theo profile | Client chính là người dùng hoặc có toàn quyền người dùng |
-| `tenant_id` | Tenant do issuer khẳng định theo hợp đồng | Document trong request chắc chắn thuộc tenant đó |
-| `exp`, `nbf`, `iat` | Điều kiện thời gian | Membership và quyền nghiệp vụ chưa từng thay đổi |
-| `jti` | Định danh token khi có | Token mặc nhiên chống replay hoặc đã được kiểm tra thu hồi |
+| `iss` | Issuer responsible for minting the token | That a trusted issuer grants access to every document |
+| `sub` | Principal described by the token within the issuer's scope | That the principal owns the document ID in the URL |
+| `aud` | Valid target API/token recipient | That every action on the API is permitted |
+| `scope` | Access scope granted to the token | That every document can be read or edited |
+| `client_id` | Client issued the token per profile | That the client is the user or holds all user permissions |
+| `tenant_id` | Tenant asserted by the issuer per contract | That the document in the request actually belongs to that tenant |
+| `exp`, `nbf`, `iat` | Time bounds | That memberships and business entitlements have never changed |
+| `jti` | Token identifier, when present | That the token is inherently replay-protected or checked for revocation |
 
-**Không sử dụng chuỗi payload JWT chưa kiểm tra chữ ký để quyết định quyền.** API phải xác minh issuer, chữ ký/active, audience, loại token, thời gian và scope trước khi tin vào claims. Không nên tải khóa xác thực theo JWKS URL tùy ý do token chưa được xác minh cung cấp.
+**Never use an unverified JWT payload string to make authorization decisions.** The API must verify issuer, signature/active status, audience, token type, timestamps, and scopes before trusting claims. Do not fetch verification keys from an arbitrary JWKS URL supplied by an unverified token.
 
-### 4.1. Định danh có phạm vi issuer
+### 4.1. Issuer-Scoped Identities
 
-Nếu hệ thống hỗ trợ nhiều issuer, hai token cùng `sub=alice-123` nhưng khác `iss` **không bảo đảm cùng một người**. Khóa principal có thể dựa trên cặp `(iss, sub)` và các giới hạn tenant theo thiết kế. Email, tên hiển thị hoặc `userId` do client gửi không phải bằng chứng cấp quyền tương đương.
+If a system supports multiple issuers, two tokens with the same `sub=alice-123` but different `iss` **are not guaranteed to refer to the same person**. Principal keys may need to be based on the `(iss, sub)` pair and tenant boundaries by design. Email, display name, or a client-sent `userId` are not equivalent authorization credentials.
 
-### 4.2. Access token, ID token và refresh token có mục đích khác nhau
+### 4.2. Access Token, ID Token, and Refresh Token Have Different Purposes
 
-| Loại token | Nơi sử dụng | Vai trò với authorization resource/action |
+| Token Type | Where It Is Used | Role in Resource/Action Authorization |
 |---|---|---|
-| **Access token** | Client gửi tới resource server đúng audience | API xác minh token và dùng claims đáng tin làm đầu vào policy |
-| **ID token (OIDC)** | Client nhận để xác minh thông tin đăng nhập | Không thay access token để gọi Documents API |
-| **Refresh token** | Client gửi đến token endpoint của Authorization Server | Xin access token mới; không chứng minh quyền trên document |
+| **Access token** | Client sends to the resource server matching audience | API verifies token and feeds trusted claims into policy |
+| **ID token (OIDC)** | Client receives to verify authentication info | Must not replace an access token to call Documents API |
+| **Refresh token** | Client sends to the Authorization Server's token endpoint | Obtains new access tokens; does not prove document permissions |
 
-JWT và opaque token là hai cách **biểu diễn/kiểm tra credential**. JWT có thể xác minh cục bộ bằng khóa tin cậy; opaque token thường cần introspection. Dù cách kiểm tra nào, quyết định theo resource/action vẫn thuộc trách nhiệm của API hoặc thành phần policy được API tin cậy.
+JWT and opaque tokens are two ways of **representing/verifying credentials**. JWTs can be verified locally using trusted keys; opaque tokens typically require introspection. Regardless of verification method, resource/action decisions remain the responsibility of the API or a policy component trusted by the API.
 
-## 5. Mô hình RBAC, ABAC, ReBAC và cách kết hợp
+## 5. RBAC, ABAC, ReBAC Models and How to Combine Them
 
-### 5.1. RBAC — quyền theo vai trò có phạm vi
+### 5.1. RBAC — Scoped Role-Based Permissions
 
-Role-Based Access Control (RBAC) gán quyền cho role, rồi gán role cho principal. Ví dụ: editor có quyền cập nhật tài liệu trong **dự án cụ thể**.
+Role-Based Access Control (RBAC) assigns permissions to roles, then assigns roles to principals. For example, an editor has permission to update documents in a **specific project**.
 
 ~~~text
-Sai:
-    hasRole("ADMIN") -> cho sửa mọi tài liệu
+Wrong:
+    hasRole("ADMIN") -> allow editing every document
 
-Rõ ràng hơn:
+Clearer:
     hasRoleInProject(principal, "EDITOR", document.projectId)
     AND document.state == "DRAFT"
 ~~~
 
-Role `ADMIN` của tenant-A không tự trở thành role `ADMIN` trên tenant-B. Nếu một người có nhiều vai trò ở nhiều tổ chức, policy phải kiểm tra **vai trò đó có hiệu lực đối với tài nguyên hiện tại hay không**.
+An `ADMIN` role in tenant-A does not automatically become an `ADMIN` role in tenant-B. If a person holds multiple roles across multiple organizations, policy must check whether **that role is valid for the current resource**.
 
-### 5.2. ABAC — quyền theo thuộc tính
+### 5.2. ABAC — Attribute-Based Permissions
 
-Attribute-Based Access Control (ABAC) sử dụng thuộc tính của principal, resource, action và ngữ cảnh:
+Attribute-Based Access Control (ABAC) uses attributes of the principal, resource, action, and context:
 
 ~~~text
 ALLOW document:update
-IF  principal.tenant được phép truy cập document.tenant
-AND principal có quyền editor trên document.project
+IF  principal.tenant is allowed to access document.tenant
+AND principal has editor permission on document.project
 AND document.state == "DRAFT"
 AND document.locked == false
 ~~~
 
-ABAC hữu ích khi quyền phụ thuộc trạng thái động. Khi tài liệu chuyển từ DRAFT sang PUBLISHED, token của Bob có thể còn hạn nhưng thao tác cập nhật bị từ chối theo trạng thái mới.
+ABAC is useful when access depends on dynamic state. When a document transitions from DRAFT to PUBLISHED, Bob's token may still be unexpired, yet the update operation is denied under the new state.
 
-### 5.3. ReBAC — quyền theo quan hệ
+### 5.3. ReBAC — Relationship-Based Permissions
 
-Relationship-Based Access Control (ReBAC) dựa trên quan hệ như sở hữu, thành viên dự án hoặc chia sẻ:
+Relationship-Based Access Control (ReBAC) relies on relationships such as ownership, project membership, or sharing:
 
 ~~~text
 document:doc-201 --owned_by--> user:alice-123
@@ -211,34 +211,34 @@ project:alpha     --editor--> user:bob-456
 project:alpha     --viewer--> user:carol-789
 ~~~
 
-Khi Bob rời dự án Alpha, quyền sửa có thể mất dù access token còn sống. Nếu API cache membership hoặc quyết định quyền, cần thiết kế cách vô hiệu hóa phù hợp.
+When Bob leaves project Alpha, his edit permission may be lost even while his access token remains alive. If the API caches memberships or access decisions, an appropriate invalidation strategy must be designed.
 
-### 5.4. Policy kết hợp
+### 5.4. Combined Policy
 
-Trong thực tế, một policy có thể kết hợp:
+In practice, a policy can combine all three:
 
 ~~~text
 ALLOW UPDATE(document)
-IF  principal hợp lệ trong tenant của document
+IF  principal is valid in the document's tenant
 AND (
-       principal là owner
-       OR principal là editor của project chứa document
+       principal is owner
+       OR principal is editor of the project containing the document
     )
 AND document.state == DRAFT
 AND document.locked == false
-AND access token được cấp scope phù hợp cho API này
+AND access token has been granted the appropriate scope for this API
 ~~~
 
-**RBAC trả lời khả năng theo role; ReBAC trả lời quan hệ với resource; ABAC kiểm tra các điều kiện bổ sung.** Không mô hình nào thay thế được việc thực thi kiểm tra đúng vị trí.
+**RBAC answers role-based capabilities; ReBAC answers relationships to the resource; ABAC checks additional attribute conditions.** None of these models replaces enforcing checks at the right boundary.
 
-## 6. Kiến trúc thực thi: PEP, PDP và PIP
+## 6. Enforcement Architecture: PEP, PDP, and PIP
 
-Một cách tổ chức dễ kiểm soát là:
+A manageable way to organize this is:
 
-- **PEP (Policy Enforcement Point):** nơi chặn request và thực thi quyết định, thường là endpoint/service/repository.
-- **PDP (Policy Decision Point):** nơi đánh giá `(principal, action, resource, context)` để trả ALLOW hoặc DENY.
-- **PIP (Policy Information Point):** nơi cung cấp owner, tenant, membership, trạng thái tài liệu và dữ liệu quyền đáng tin cậy.
-- **Authorization Server/Issuer:** bên cấp token; thường không biết ngay mọi trạng thái của từng resource nghiệp vụ.
+- **PEP (Policy Enforcement Point):** where requests are intercepted and decisions enforced, typically an endpoint/service/repository.
+- **PDP (Policy Decision Point):** where `(principal, action, resource, context)` is evaluated to return ALLOW or DENY.
+- **PIP (Policy Information Point):** where trusted owner, tenant, membership, document state, and entitlement data are provided.
+- **Authorization Server/Issuer:** the token issuer; typically does not have real-time knowledge of every business resource's state.
 
 ~~~mermaid
 sequenceDiagram
@@ -247,34 +247,34 @@ sequenceDiagram
     participant API as Documents API / PEP
     participant PDP as Document Policy / PDP
     participant DB as Document & Permissions / PIP
-    U->>C: Yêu cầu sửa doc-201
+    U->>C: Request to edit doc-201
     C->>API: PATCH /documents/doc-201 + access token
-    API->>API: Xác minh token, issuer, audience, scope
-    API->>DB: Lấy metadata, ownership và membership
+    API->>API: Verify token, issuer, audience, scope
+    API->>DB: Fetch metadata, ownership, and membership
     DB-->>API: tenant, owner, project, state, permissions
     API->>PDP: authorize(Alice, UPDATE, doc-201, context)
-    PDP-->>API: ALLOW hoặc DENY
+    PDP-->>API: ALLOW or DENY
     alt ALLOW
-        API->>DB: Cập nhật có điều kiện theo policy/trạng thái
-        DB-->>API: Kết quả ghi
-        API-->>C: 200/204 thành công
+        API->>DB: Conditional update per policy/state
+        DB-->>API: Write result
+        API-->>C: 200/204 success
     else DENY
-        API-->>C: 403/404 theo chính sách
+        API-->>C: 403/404 per policy
     end
-    C-->>U: Hiển thị kết quả
+    C-->>U: Display result
 ~~~
 
-Với **JWT access token**, API thường xác minh chữ ký và claims bằng khóa tin cậy đã cấu hình. Với **opaque access token**, có thể cần introspection đến Authorization Server và chính sách cache trạng thái tương ứng. Đây là bước xác thực credential trước khi lấy principal vào PDP.
+With a **JWT access token**, the API typically verifies signature and claims using configured trusted keys. With an **opaque access token**, introspection against the Authorization Server and a corresponding state-caching policy may be required. This is the credential verification step before feeding the principal into the PDP.
 
-### 6.1. Phải cưỡng chế quyền trên mọi đường vào dữ liệu
+### 6.1. Permissions Must Be Enforced on Every Data Entry Path
 
-Chỉ kiểm tra ở API Gateway thường chưa đủ, vì gateway có thể không biết chủ sở hữu tài liệu, trạng thái hiện tại hoặc quan hệ chia sẻ. Documents API phải cưỡng chế quyền gần nơi truy cập dữ liệu.
+Checking only at the API Gateway is usually insufficient, because the gateway may not know document ownership, current state, or sharing relationships. The Documents API must enforce permissions close to where data is accessed.
 
-Các đường vào cần bao phủ: lấy theo ID; danh sách; tìm kiếm; export; attachment/download; bulk update; GraphQL resolver; background job; gRPC; webhook; endpoint legacy; tác vụ quản trị. **Ẩn nút trên UI, kiểm tra CORS hay dùng ID khó đoán không thay thế authorization phía server.**
+Entry paths to cover include: get by ID; list; search; export; attachment/download; bulk update; GraphQL resolvers; background jobs; gRPC; webhooks; legacy endpoints; administrative tasks. **Hiding UI buttons, checking CORS, or using hard-to-guess IDs does not replace server-side authorization.**
 
-### 6.2. Dùng giao diện chính sách thống nhất
+### 6.2. Use a Unified Policy Interface
 
-Thay vì mỗi controller tự kiểm tra role theo cách khác nhau, có thể tổ chức giao diện:
+Rather than each controller checking roles in ad-hoc ways, an interface can be structured as:
 
 ~~~text
 PolicyDecision authorize(
@@ -285,19 +285,19 @@ PolicyDecision authorize(
 )
 ~~~
 
-Các kiểu trên là kiến trúc minh họa. Dù chính sách được đặt trong cùng ứng dụng hoặc dịch vụ riêng, PEP cần áp dụng **deny-by-default** và không bỏ qua quyết định khi PDP/PIP lỗi hoặc không có đủ thông tin. Kết quả ALLOW ở một API cũng không tự cho phép mọi API downstream bỏ kiểm tra audience và quyền của mình.
+These types illustrate an architectural pattern. Whether policy lives in the same application or a separate service, the PEP must apply **deny-by-default** and must not bypass decisions when the PDP/PIP fails or lacks sufficient information. An ALLOW result at one API also does not authorize downstream APIs to skip checking their own audience and permissions.
 
-## 7. Java/Spring Security: triển khai theo từng lớp
+## 7. Java/Spring Security: Layer-by-Layer Implementation
 
-Các đoạn sau là mã **minh họa kiến trúc**. `VerifiedPrincipal`, `DocumentPolicy`, `DocumentRepository` và `PolicyDecision` là kiểu do ứng dụng tự định nghĩa, không phải API sẵn có của Spring Security.
+The following snippets are **architectural illustrations**. `VerifiedPrincipal`, `DocumentPolicy`, `DocumentRepository`, and `PolicyDecision` are application-defined types, not built-in Spring Security APIs.
 
-### 7.1. Bước 1: giới hạn action bằng scope
+### 7.1. Step 1: Restrict Actions Using Scopes
 
-Khi Spring Security OAuth2 Resource Server được cấu hình phù hợp, request có thể được xác thực thành `Authentication` với authorities từ access token. Ví dụ:
+When Spring Security OAuth2 Resource Server is configured properly, requests can be authenticated into an `Authentication` with authorities derived from the access token. Example:
 
 ~~~java
-// Cần bật method security, cấu hình JWT/opaque token validation
-// và ánh xạ scope thành SCOPE_documents:write phù hợp.
+// Requires enabling method security, configuring JWT/opaque token validation,
+// and mapping scopes to SCOPE_documents:write appropriately.
 @PreAuthorize("hasAuthority('SCOPE_documents:write')")
 @PatchMapping("/api/documents/{id}")
 public DocumentDto update(
@@ -311,12 +311,12 @@ public DocumentDto update(
 }
 ~~~
 
-`SCOPE_documents:write` là cách ánh xạ scope thường gặp, phụ thuộc converter/configuration. Với JWT, **phải kiểm tra audience của Documents API** bằng cấu hình/validator phù hợp, không mặc định rằng chỉ khai báo `issuer-uri` đã thực hiện mọi điều kiện cần thiết. Method security kiểm tra điều kiện chung, chưa kiểm tra Alice có quyền sửa `doc-201` không.
+`SCOPE_documents:write` is a common scope mapping convention depending on converter/configuration. For JWTs, **the Documents API's audience must be validated** with an appropriate configuration/validator—do not assume merely configuring `issuer-uri` satisfies every required condition. Method security checks a coarse condition; it does not yet verify whether Alice is allowed to edit `doc-201`.
 
-### 7.2. Bước 2: tải resource thực từ nguồn đáng tin
+### 7.2. Step 2: Load the Actual Resource From a Trusted Source
 
 ~~~java
-// Pseudocode minh họa: documentPolicy dùng dữ liệu server-side.
+// Illustrative pseudocode: documentPolicy uses server-side data.
 DocumentDto update(
         VerifiedPrincipal caller,
         String documentId,
@@ -340,12 +340,12 @@ DocumentDto update(
 }
 ~~~
 
-**Không lấy `ownerId`, `tenantId`, `role` từ body để tự cấp quyền.** Resource ID cũng là dữ liệu không đáng tin về mặt quyền; API chỉ dùng nó để tìm đối tượng rồi đối chiếu quyền đã xác minh. Cách xử lý not found/forbidden phải tránh tiết lộ thông tin tenant khác.
+**Do not take `ownerId`, `tenantId`, or `role` from the request body to self-grant permissions.** The resource ID itself is also untrusted regarding authorization; the API only uses it to look up the object and compare against verified entitlements. Handling of not-found vs. forbidden responses must avoid leaking information from another tenant.
 
-### 7.3. Bước 3: policy đánh giá action/resource/context
+### 7.3. Step 3: Policy Evaluates Action/Resource/Context
 
 ~~~java
-// Pseudocode: các helper là thành phần policy của ứng dụng.
+// Pseudocode: helpers are application policy components.
 PolicyDecision authorize(
         VerifiedPrincipal caller,
         DocumentAction action,
@@ -387,20 +387,20 @@ PolicyDecision authorize(
 }
 ~~~
 
-Ví dụ giả định validation của **scope cho action** đã được xử lý riêng và các helper có dữ liệu tin cậy. Đây không phải policy chung cho mọi sản phẩm: role quản trị, external collaborator, quy tắc chia sẻ, phiên bản tài liệu và quyền theo tổ chức cần được thiết kế theo nghiệp vụ. Action chưa được định nghĩa phải bị từ chối; tránh trường hợp thêm endpoint mới nhưng vô tình tái sử dụng quyền quá rộng.
+The example assumes **action-level scope** validation has been handled separately and helpers rely on trusted data. This is not a universal policy for every product: admin roles, external collaborators, sharing rules, document versioning, and organization-level permissions must be tailored to business rules. Undefined actions must be denied; avoid situations where adding a new endpoint accidentally reuses overly broad permissions.
 
-### 7.4. TOCTOU: trạng thái thay đổi giữa kiểm tra và ghi
+### 7.4. TOCTOU: State Changes Between Check and Write
 
-Giả sử `doc-201` là DRAFT khi bước authorize chạy, nhưng một transaction khác publish tài liệu trước khi update. Nếu API vẫn ghi bằng quyết định cũ, policy "chỉ sửa bản DRAFT" bị phá vỡ.
+Suppose `doc-201` is DRAFT when the authorize step runs, but another transaction publishes the document before the update executes. If the API still writes using the stale decision, the "edit only DRAFT documents" policy is violated.
 
-Các cách xử lý:
+Mitigations:
 
-- Dùng transaction và locking thích hợp.
-- Dùng **optimistic locking** với `version`, xử lý conflict và đánh giá lại policy khi thử lại.
-- Ràng buộc tenant, ownership, trạng thái và version vào thao tác ghi nguyên tử.
-- Khi policy phụ thuộc dịch vụ quyền bên ngoài, xác định ranh giới nhất quán và cách xử lý lúc PIP không sẵn sàng.
+- Use transactions and appropriate locking.
+- Use **optimistic locking** with `version`, handle conflicts, and re-evaluate policy on retry.
+- Bind tenant, ownership, state, and version into an atomic write operation.
+- When policy depends on an external authorization service, define consistency boundaries and behavior when the PIP is unavailable.
 
-Ví dụ SQL minh họa phép cập nhật có điều kiện:
+Illustrative SQL example of a conditional update:
 
 ~~~sql
 UPDATE documents
@@ -424,23 +424,23 @@ WHERE id = :document_id
   );
 ~~~
 
-`:authorized_tenant_id` và `:verified_principal_id` phải được dẫn xuất từ danh tính và chính sách đáng tin, không lấy trực tiếp từ body. Câu SQL chỉ minh họa một policy đơn giản, chưa xét tất cả biến thể phân quyền. Nếu số hàng được cập nhật bằng 0, thao tác không được thực hiện; API cần xử lý xung đột/từ chối mà không làm lộ dữ liệu ngoài quyền.
+`:authorized_tenant_id` and `:verified_principal_id` must be derived from trusted identity and policy, not taken directly from the request body. The SQL illustrates only a simple policy and does not cover all authorization variants. If affected rows equals 0, the operation did not execute; the API must handle the conflict/denial without leaking unauthorized data.
 
-## 8. Danh sách, tìm kiếm, phân trang và bulk action
+## 8. List, Search, Pagination, and Bulk Actions
 
-Authorization theo resource không chỉ áp dụng cho `GET /documents/{id}`. Một endpoint danh sách có thể làm lộ hàng trăm bản ghi nếu nó chỉ kiểm tra `documents:read` rồi gửi tất cả dữ liệu cho frontend lọc.
+Resource-based authorization does not apply only to `GET /documents/{id}`. A list endpoint can leak hundreds of records if it only checks `documents:read` and sends all data to the frontend to filter.
 
-### 8.1. Lọc trước khi phân trang
+### 8.1. Filter Before Pagination
 
-Sai:
+Wrong:
 
 ~~~text
 SELECT * FROM documents;
-trả kết quả về client;
-frontend chỉ hiển thị các document của tenant hiện tại.
+return results to client;
+frontend only displays documents for the current tenant.
 ~~~
 
-Lúc này dữ liệu đã bị chuyển tới client. Quyền nên được áp dụng trong truy vấn hoặc bằng cơ chế lọc server-side được thiết kế đúng.
+By then, the data has already been transferred to the client. Permissions should be applied in the query or via a properly designed server-side filtering mechanism.
 
 ~~~sql
 SELECT d.id, d.title, d.state
@@ -460,23 +460,23 @@ ORDER BY d.id
 LIMIT :page_size OFFSET :page_offset;
 ~~~
 
-Đây là truy vấn tối giản, chưa mô hình hóa mọi kiểu chia sẻ/role/issuer. Tên, số lượng bản ghi, tổng số trang, facet tìm kiếm, gợi ý và thumbnail cũng có thể là **thông tin cần phân quyền**. Nên áp dụng bộ lọc quyền trước khi tính tổng và phân trang.
+This is a minimal query and does not model every sharing/role/issuer variant. Titles, record counts, total pages, search facets, suggestions, and thumbnails can also be **authorization-sensitive information**. Apply permission filters before computing totals and pagination.
 
-### 8.2. Bulk update/export cần xét từng đối tượng
+### 8.2. Bulk Update/Export Must Evaluate Each Object
 
-Với `POST /documents/bulk-delete` chứa 100 document ID:
+For `POST /documents/bulk-delete` containing 100 document IDs:
 
-1. Kiểm tra caller có quyền thực hiện loại action bulk/delete.
-2. Tải resource và dữ liệu quyền từ nguồn tin cậy cho từng ID.
-3. Đánh giá action `document:delete` theo từng principal-resource-context.
-4. Xác định rõ giao dịch **all-or-nothing** hoặc **partial success**.
-5. Không để lỗi/response làm lộ dữ liệu của resource ngoài quyền.
+1. Check whether the caller has permission to perform the bulk/delete action type.
+2. Load resources and entitlement data from a trusted source for each ID.
+3. Evaluate action `document:delete` per principal–resource–context.
+4. Clearly define transactional semantics: **all-or-nothing** or **partial success**.
+5. Do not let errors/responses leak data about unauthorized resources.
 
-`document:export` nên có policy riêng với giới hạn số lượng/dữ liệu khi cần. Job bất đồng bộ phải giữ được ngữ cảnh người yêu cầu và đánh giá lại quyền ở thời điểm thực thi theo chính sách, tránh âm thầm dùng service account toàn quyền cho mọi yêu cầu.
+`document:export` should have a separate policy with quantity/data limits where needed. Asynchronous jobs must preserve the requester's context and re-evaluate permissions at execution time per policy, avoiding silently using an all-powerful service account for every request.
 
-## 9. Multi-tenant và delegation giữa các dịch vụ
+## 9. Multi-Tenant and Cross-Service Delegation
 
-### 9.1. Tenant ID từ URL không phải bằng chứng quyền
+### 9.1. Tenant ID From the URL Is Not Proof of Permission
 
 ~~~http
 GET /api/tenants/tenant-B/documents/doc-901 HTTP/1.1
@@ -484,161 +484,161 @@ Host: documents.example.com
 Authorization: Bearer <TOKEN_OF_TENANT_A_USER>
 ~~~
 
-`tenant-B` và `doc-901` có thể do client thay đổi. API cần kiểm tra principal có quyền tại tenant-B và có quyền với `doc-901`. Role `ADMIN` thuộc tenant-A không tự có giá trị ở tenant-B.
+`tenant-B` and `doc-901` can be altered by the client. The API must verify that the principal has permissions in tenant-B and permissions on `doc-901`. An `ADMIN` role belonging to tenant-A carries no authority in tenant-B.
 
-Ngược lại, một người có thể được cấp quyền ở nhiều tenant hợp lệ. Policy không nên chỉ so sánh máy móc hai chuỗi tenant; phải xét membership, phạm vi ủy quyền và tenant đang được chọn theo hợp đồng ứng dụng.
+Conversely, a person may validly hold permissions in multiple tenants. Policy should not blindly compare two tenant strings; it must check membership, authorization scope, and the selected tenant per the application contract.
 
-### 9.2. Client credentials không phải quyền của người dùng
+### 9.2. Client Credentials Are Not User Permissions
 
-Giả sử Report Service có service token với scope `documents:read:all`. Alice yêu cầu Report Service xuất `doc-901` thuộc tenant-B. Nếu service dùng token quyền rộng để đọc tài liệu mà không xét Alice có được quyền đọc `doc-901` hay không, đó có thể là **confused deputy**.
+Suppose Report Service holds a service token with scope `documents:read:all`. Alice asks Report Service to export `doc-901` belonging to tenant-B. If the service uses its broad token to read the document without checking whether Alice is allowed to read `doc-901`, that can result in a **confused deputy**.
 
-Hai mô hình cần tách rõ:
+Two models must be clearly separated:
 
-- **Application permission:** tác vụ nội bộ dùng quyền của service account, thường qua client credentials.
-- **Delegated permission:** dịch vụ hành động thay mặt user hoặc actor khác với phạm vi được cấp.
+- **Application permission:** internal tasks using a service account's permissions, typically via client credentials.
+- **Delegated permission:** a service acting on behalf of a user or another actor within granted boundaries.
 
-Giải pháp có thể gồm kiểm tra quyền user ở deputy, giới hạn service token theo tenant/mục đích, và dùng **OAuth 2.0 Token Exchange (RFC 8693)** hoặc on-behalf-of nếu issuer hỗ trợ để cấp token downstream đúng `aud`, scope và ngữ cảnh delegation. Resource server đích vẫn phải kiểm tra quyền trên resource. Không chuyển tiếp token của Report Service cho Documents API nếu audience sai.
+Solutions can include checking user permissions at the deputy, scoping service tokens by tenant/purpose, and using **OAuth 2.0 Token Exchange (RFC 8693)** or on-behalf-of if supported by the issuer to obtain a downstream token with the right `aud`, scopes, and delegation context. The target resource server must still check resource-level permissions. Never forward Report Service's token to Documents API if the audience does not match.
 
-### 9.3. Ngữ cảnh quyền phải có nguồn tin cậy
+### 9.3. Authorization Context Must Come From a Trusted Source
 
-Không tin tự động vào `X-User-Id`, `X-Tenant-Id`, `X-Role` hoặc JSON do caller gửi. Nếu hệ thống có kênh truyền identity context nội bộ, cần ràng buộc danh tính của dịch vụ truyền, tính toàn vẹn thông điệp và hợp đồng authorization. Nhãn "internal" hoặc kết nối cùng mạng không tự chứng minh dữ liệu header đáng tin.
+Do not automatically trust `X-User-Id`, `X-Tenant-Id`, `X-Role`, or JSON sent by the caller. If the system has an internal identity context forwarding channel, it must bind the forwarding service's identity, message integrity, and authorization contract. An "internal" label or sharing the same network does not by itself prove header data is trustworthy.
 
-## 10. Vòng đời token và thay đổi quyền nghiệp vụ
+## 10. Token Lifecycle and Business Entitlement Changes
 
-Bob có thể bị loại khỏi dự án Alpha trong khi access token vẫn còn hạn 10 phút và chứa `scope=documents:write`. Nếu API chỉ dựa vào scope, Bob vẫn có thể sửa `doc-201` trái với membership hiện tại.
+Bob might be removed from project Alpha while his access token still has 10 minutes remaining and contains `scope=documents:write`. If the API relies only on scope, Bob can still edit `doc-201` contrary to his current membership.
 
-Cần phân biệt:
+Distinguish:
 
-- **Token validity:** token còn hạn, đúng issuer, aud, scope, chưa bị thu hồi theo cơ chế hệ thống.
-- **Business authorization:** quan hệ sở hữu, chia sẻ, role theo dự án, tenant, trạng thái document và chính sách hiện tại.
+- **Token validity:** token is unexpired, right issuer, aud, scope, and not revoked by system mechanisms.
+- **Business authorization:** ownership, sharing, project roles, tenant, document state, and current policy.
 
-Thay đổi quyền nghiệp vụ không nhất thiết làm JWT access token mất hiệu lực ngay; JWT được xác minh offline thường có thể tiếp tục được nhận tới hết hạn nếu không có thêm cơ chế kiểm tra trạng thái. Opaque token qua introspection có thể phản ánh thu hồi sớm hơn, nhưng phụ thuộc cache và cách issuer triển khai. **Thu hồi refresh token** giúp hạn chế xin token mới, không tự xóa tức thì mọi access token đã cấp.
+Business permission changes do not necessarily invalidate a JWT access token immediately; JWTs verified offline may continue to be accepted until expiration unless additional state checks exist. Opaque tokens via introspection can reflect revocation sooner, depending on caching and issuer implementation. **Revoking a refresh token** restricts obtaining new tokens, but does not instantly delete every already-issued access token.
 
-Để giảm rủi ro token bị đánh cắp hoặc phát lại, hệ thống nên có TLS, bảo vệ nơi lưu trữ, hạn chế scope/audience/thời hạn, không log bearer token, dùng refresh token rotation và sender-constrained access token (như DPoP hoặc mTLS) khi phù hợp. Các biện pháp đó **không thay thế** policy theo resource/action.
+To reduce risks of stolen or replayed tokens, systems should use TLS, storage protection, narrow scopes/audiences/lifetimes, no bearer token logging, refresh token rotation, and sender-constrained access tokens (such as DPoP or mTLS) where appropriate. Those measures **do not replace** resource- and action-based policies.
 
-### 10.1. Cache authorization đúng ngữ cảnh
+### 10.1. Context-Aware Authorization Caching
 
-Sai:
+Wrong:
 
 ~~~text
 cache["alice-123"] = ALLOW
 ~~~
 
-Một quyết định của Alice với `doc-201` có thể bị tái sử dụng sai cho `doc-901` hoặc action `delete`.
+A decision for Alice on `doc-201` could be wrongly reused for `doc-901` or the `delete` action.
 
-Khóa logic phải tính đến ít nhất các chiều phù hợp:
+The logical cache key must account for at least the relevant dimensions:
 
 ~~~text
 (issuer, subject, client, tenant, action, resource, policyVersion, context)
 ~~~
 
-Tùy mô hình, còn phải xét membership version, trạng thái tài liệu, loại principal hoặc delegation. Cần TTL/invalidation theo yêu cầu an toàn; đặc biệt các thay đổi như thu hồi quyền, khóa tài khoản hoặc legal hold phải được phản ánh trong khoảng thời gian chấp nhận được.
+Depending on the model, it must also consider membership version, document state, principal type, or delegation. TTL/invalidation must match security requirements; in particular, changes like permission revocation, account lockouts, or legal holds must take effect within an acceptable timeframe.
 
-## 11. HTTP status và thông tin lỗi
+## 11. HTTP Status Codes and Error Information
 
-| Tình huống | Kết quả thông dụng |
+| Scenario | Common Outcome |
 |---|---|
-| Không có token khi API yêu cầu bearer | **401 Unauthorized** và challenge phù hợp |
-| Token không hợp lệ, hết hạn, sai issuer/audience | **401 Unauthorized** hoặc lỗi `invalid_token` theo RFC 6750 |
-| Token hợp lệ nhưng thiếu scope | **403 Forbidden** hoặc `insufficient_scope` theo giao thức |
-| Token có scope nhưng không đủ quyền trên `doc-901` | **403 Forbidden** hoặc **404 Not Found** nếu cần che sự tồn tại |
-| Resource không tồn tại | **404 Not Found** |
-| Tài liệu đã đổi version/state trong lúc cập nhật | Xử lý conflict/điều kiện theo thiết kế API, không thực hiện cập nhật trái policy |
+| Missing token when API requires bearer auth | **401 Unauthorized** with appropriate challenge |
+| Invalid or expired token, or wrong issuer/audience | **401 Unauthorized** or `invalid_token` error per RFC 6750 |
+| Valid token but missing required scope | **403 Forbidden** or `insufficient_scope` per protocol |
+| Token has scope but insufficient permissions on `doc-901` | **403 Forbidden** or **404 Not Found** if hiding existence |
+| Resource does not exist | **404 Not Found** |
+| Document changed version/state during update | Handle conflict/condition per API design; do not perform update violating policy |
 
-Tên HTTP `401 Unauthorized` có tính lịch sử; nó thường thể hiện yêu cầu xác thực credential hợp lệ. Phản hồi lỗi nên hạn chế tiết lộ owner, tenant hoặc dữ liệu của resource mà caller không được phép xem.
+The HTTP name `401 Unauthorized` is historical; it usually indicates a requirement for valid authentication credentials. Error responses should limit disclosing owner, tenant, or data about resources the caller is not allowed to see.
 
-## 12. Checklist kiểm thử authorization theo resource và action
+## 12. Resource- and Action-Based Authorization Testing Checklist
 
-| Trường hợp | Kỳ vọng |
+| Test Case | Expected |
 |---|---|
-| Alice đọc tài liệu của mình bằng token đúng audience/scope | ALLOW nếu các điều kiện khác đạt |
-| Carol có quyền viewer nhưng thử cập nhật tài liệu | DENY |
-| Alice thay document ID trong URL sang tài liệu tenant khác | DENY, không lộ nội dung ngoài quyền |
-| Bob là editor nhưng tài liệu đã PUBLISHED | DENY với action chỉ cho sửa DRAFT |
-| Owner thử xóa tài liệu đang legal hold | DENY |
-| Client gửi `"role":"admin"` trong JSON body | Không mở rộng quyền |
-| JWT có chữ ký hợp lệ nhưng `aud` là Payments API | Từ chối trước khi dùng claims |
-| Client gửi ID token thay access token | Từ chối |
-| List/search chứa bản ghi ngoài quyền | Không trả dữ liệu, count, metadata ngoài quyền |
-| Bulk-delete có cả ID được phép và không được phép | Xử lý đúng chính sách all-or-nothing/partial success |
-| Membership bị thu hồi khi token còn hạn | Quyền đổi theo policy và ràng buộc cache đã định |
-| Hai issuer cùng cấp `sub=alice-123` | Không nhập nhầm hai danh tính |
-| Hai request đồng thời làm đổi state và update | Không vượt policy do race/TOCTOU |
-| Service token quyền rộng xử lý ID do user chỉ định | Không bỏ qua quyền của user trên resource |
+| Alice reads her own document with a token having right audience/scope | ALLOW if other conditions hold |
+| Carol has viewer role but tries to update document | DENY |
+| Alice swaps document ID in URL to a document in another tenant | DENY, no unauthorized content leaked |
+| Bob is an editor, but the document is already PUBLISHED | DENY for actions restricted to DRAFT |
+| Owner tries to delete a document under legal hold | DENY |
+| Client sends `"role":"admin"` in JSON body | No privilege escalation |
+| Validly signed JWT, but `aud` is Payments API | Reject before using claims |
+| Client sends ID token instead of access token | Reject |
+| List/search includes records outside permissions | Do not return unauthorized data, counts, or metadata |
+| Bulk-delete contains both authorized and unauthorized IDs | Handle strictly per all-or-nothing / partial-success policy |
+| Membership revoked while token is still valid | Permissions update per defined policy and cache bounds |
+| Two issuers both issue `sub=alice-123` | Do not conflate the two identities |
+| Two concurrent requests change state and update | Do not bypass policy due to race/TOCTOU |
+| Broad service token processes user-specified IDs | Do not bypass user permissions on the resource |
 
-Chỉ kiểm thử happy path của owner không đủ. Cần thử **cùng action với nhiều resource, cùng resource với nhiều principal và nhiều action**, đặc biệt khi khác tenant hoặc quyền thay đổi theo thời gian.
+Testing only the owner happy path is insufficient. Test **the same action across multiple resources, and the same resource across multiple principals and actions**, especially across tenants or when permissions change over time.
 
-### 12.1. Audit và quan sát
+### 12.1. Audit and Observability
 
-Với các quyết định quan trọng, log có thể ghi `traceId`, issuer/principal ID được bảo vệ phù hợp, client, loại principal, tenant, action, resource ID, policy version, quyết định và trạng thái phản hồi. Không ghi raw access token, refresh token hoặc header Authorization. Audit giúp phát hiện lỗi như truy cập chéo tenant, hành động quyền cao do endpoint công khai khởi phát và policy cho phép nhầm.
+For important decisions, logs can record `traceId`, appropriately protected issuer/principal ID, client, principal type, tenant, action, resource ID, policy version, decision, and response status. Do not log raw access tokens, refresh tokens, or Authorization headers. Audits help detect flaws such as cross-tenant access, privileged actions triggered from public endpoints, and overly permissive policies.
 
-## 13. Những lỗi thiết kế cần tránh
+## 13. Design Mistakes to Avoid
 
-| Lỗi | Vì sao nguy hiểm | Sửa theo nguyên tắc |
+| Mistake | Why It Is Dangerous | Fix by Principle |
 |---|---|---|
-| Chỉ kiểm tra authenticated | Mọi người đăng nhập có thể thử tài nguyên của người khác | Xét principal + action + resource + context |
-| Coi scope đọc là quyền đọc mọi bản ghi | BOLA/IDOR | Kiểm tra ownership, sharing, tenant |
-| Role `ADMIN` không phạm vi | Admin tenant/dự án này có thể tác động tenant/dự án khác | Gắn role với ranh giới và action |
-| Tin tenant/owner/role trong request | Client tự khai quyền | Lấy từ nguồn danh tính và dữ liệu quyền tin cậy |
-| Chỉ ẩn tính năng trên UI | API vẫn có thể bị gọi trực tiếp | Enforcement server-side |
-| Chỉ kiểm tra endpoint theo ID | List, export, attachment, bulk còn rò dữ liệu | Bảo vệ mọi đường vào |
-| Dùng policy ALLOW đã cũ khi dữ liệu đổi | TOCTOU, thay đổi membership hoặc legal hold | Ghi có điều kiện, version, transaction, invalidation |
-| Tin service token nội bộ là đủ | Dịch vụ có thể thành confused deputy | Kiểm tra caller, hạn chế quyền, bảo vệ delegation |
-| Chỉ decode JWT | Claims có thể bị giả mạo | Validation đầy đủ chữ ký/issuer/audience/thời hạn |
-| Cache quyền theo mỗi user | Nhầm action/resource/tenant | Cache theo context và cơ chế thu hồi |
+| Checking only authenticated | Any signed-in user can probe others' resources | Evaluate principal + action + resource + context |
+| Treating read scope as permission to read all records | BOLA/IDOR | Check ownership, sharing, tenant |
+| Unscoped `ADMIN` role | Admin of one tenant/project can affect another | Bind roles to boundaries and actions |
+| Trusting tenant/owner/role in request | Client self-asserts permissions | Derive from trusted identity source and entitlement store |
+| Hiding features only in UI | API can still be called directly | Server-side enforcement |
+| Checking only the get-by-ID endpoint | List, export, attachment, bulk still leak data | Protect every entry path |
+| Using stale ALLOW policy when data changes | TOCTOU, membership change, or legal hold | Conditional writes, versioning, transactions, invalidation |
+| Assuming internal service token is enough | Service can become a confused deputy | Check caller, scope permissions, secure delegation |
+| Only decoding JWT | Claims can be forged | Full validation of signature/issuer/audience/lifetime |
+| Caching permissions solely per user | Confuses action/resource/tenant | Context-keyed cache and revocation mechanism |
 
-## 14. Câu hỏi tự ôn
+## 14. Self-Review Questions
 
-**1. Alice có JWT đúng issuer, đúng audience, scope `documents:read`. Cô có thể dùng nó đọc mọi tài liệu trên Documents API không?**
+**1. Alice has a JWT with valid issuer, audience, and scope `documents:read`. Can she use it to read every document on Documents API?**
 
-Không. Các điều kiện trên cho phép tiến tới bước authorization, nhưng API vẫn phải quyết định quyền của Alice trên từng tài liệu.
+No. Those checks allow proceeding to the authorization step, but the API must still determine Alice's permissions on each individual document.
 
-**2. Bob là admin dự án Alpha nhưng muốn xóa tài liệu dự án Beta. Chỉ `hasRole("ADMIN")` có đủ không?**
+**2. Bob is an admin of project Alpha and wants to delete a document in project Beta. Is `hasRole("ADMIN")` alone enough?**
 
-Không. Role phải được kiểm tra đúng phạm vi; còn phải kiểm tra action xóa và các giới hạn như legal hold.
+No. Roles must be checked within the right scope; the delete action and constraints like legal hold must also be verified.
 
-**3. Alice là chủ sở hữu tài liệu nhưng gửi token có audience dành cho API khác. Có nên bỏ qua audience vì cô có quyền đối với tài liệu?**
+**3. Alice owns the document, yet sends a token whose audience is a different API. Should audience checking be skipped because she owns the document?**
 
-Không. Token phải hợp lệ **cho Documents API** trước khi dùng claims đánh giá quyền nghiệp vụ.
+No. The token must be valid **for Documents API** before using its claims to evaluate business permissions.
 
-**4. Carol rời dự án Alpha, nhưng access token vẫn còn hạn. Chuyển từ JWT sang opaque token có tự động sửa tất cả quyền đọc không?**
+**4. Carol leaves project Alpha, but her access token is still valid. Does switching from JWT to opaque tokens automatically fix all read permissions?**
 
-Không. Introspection có thể giúp kiểm tra trạng thái token; quyền dự án vẫn cần được lấy từ nguồn đáng tin cậy hiện hành hoặc một cơ chế đồng bộ quyền đã định nghĩa.
+No. Introspection helps verify token state; project permissions still must come from current trusted sources or a defined entitlement synchronization mechanism.
 
-**5. Report Service có token ứng dụng `documents:read:all`. Alice yêu cầu export tài liệu không thuộc quyền của cô. Report Service có được dùng token của mình để đáp ứng không?**
+**5. Report Service has an application token `documents:read:all`. Alice requests exporting a document she has no access to. May Report Service use its own token to fulfill it?**
 
-Không. Token của service chứng minh quyền kỹ thuật của service, không tự chứng minh yêu cầu của Alice là hợp lệ. Phải kiểm tra quyền Alice trên từng resource hoặc dùng luồng delegation được kiểm soát.
+No. The service token proves the service's technical capability; it does not prove Alice's request is authorized. User permissions must be checked per resource or via a controlled delegation flow.
 
-**6. Endpoint danh sách không trả nội dung ngoài quyền nhưng trả tổng count của cả tenant khác. Đã an toàn chưa?**
+**6. A list endpoint returns no unauthorized content, yet returns the total count including another tenant's records. Is it safe?**
 
-Chưa chắc. Count, facet, tên nhãn hoặc các metadata có thể tiết lộ thông tin và cần được lọc theo quyền.
+Not necessarily. Counts, facets, tag names, or other metadata can leak information and must be filtered by permissions.
 
-**7. API authorize UPDATE khi tài liệu đang DRAFT, nhưng tài liệu bị publish trước lúc ghi. Cần xử lý thế nào?**
+**7. The API authorizes UPDATE while a document is DRAFT, but the document gets published before the write occurs. How should this be handled?**
 
-Dùng transaction/locking, optimistic version hoặc thao tác ghi có điều kiện để ngăn quyết định quyền cũ dẫn tới cập nhật trái policy.
+Use transactions/locking, optimistic versioning, or conditional writes to prevent stale authorization decisions from causing policy-violating updates.
 
-## 15. Tóm tắt mô hình quyết định
+## 15. Decision Model Summary
 
-Khi thiết kế endpoint, tự kiểm tra theo thứ tự:
+When designing an endpoint, check sequentially:
 
-1. **Ai gọi?** Xác thực credential và danh tính `(iss, sub)` hoặc principal dịch vụ.
-2. **Token có dùng được tại API này không?** Xác minh chữ ký/active, issuer, audience, thời hạn, loại token, scope và trạng thái khi áp dụng.
-3. **Action thực tế là gì?** Đọc, sửa, xóa, chia sẻ, công bố, xuất dữ liệu hoặc tác động phụ.
-4. **Resource thực sự là gì?** Lấy owner, tenant, membership, trạng thái và hạn chế từ dữ liệu đáng tin cậy.
-5. **Policy có ALLOW không?** Kết hợp RBAC, ABAC, ReBAC hoặc mô hình phù hợp; từ chối mặc định.
-6. **Thực thi có giữ quyền không?** Bao phủ list/bulk/job và chống TOCTOU; lưu audit vừa đủ.
+1. **Who is calling?** Authenticate credentials and `(iss, sub)` identity or service principal.
+2. **Can the token be used at this API?** Verify signature/active state, issuer, audience, lifetime, token type, scope, and status as applicable.
+3. **What is the actual action?** Read, update, delete, share, publish, export, or side effect.
+4. **What is the actual resource?** Retrieve owner, tenant, membership, state, and restrictions from trusted data.
+5. **Does policy ALLOW it?** Combine RBAC, ABAC, ReBAC, or an appropriate model; deny by default.
+6. **Does enforcement preserve permissions?** Cover list/bulk/jobs and prevent TOCTOU; record sufficient audit logs.
 
-**Một access token hợp lệ trả lời API có thể tin credential và phạm vi cấp quyền ở mức nào; authorization theo resource và action trả lời principal này có được làm việc cụ thể với chính đối tượng đó ngay lúc này không.** Hai lớp phải đi cùng nhau trong toàn bộ mô hình tin cậy và vòng đời token.
+**A valid access token tells the API to what extent it can trust the credential and granted access scope; resource- and action-based authorization answers whether this principal is allowed to perform this specific operation on this exact object right now.** Both layers must work together across the entire trust model and token lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): các vai trò, scope và mô hình OAuth 2.0.
-- [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): sử dụng bearer access token, lỗi invalid_token và insufficient_scope.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): issuer, audience và claims của JWT access token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): trạng thái token qua introspection.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm tra JWT an toàn.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegation và token exchange.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): thực hành bảo vệ vòng đời token.
-- [OWASP API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): lỗi phân quyền theo đối tượng.
-- [OWASP API5:2023 Broken Function Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/): lỗi phân quyền theo chức năng/action.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny-by-default và kiểm tra quyền ở phía server.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): roles, scopes, and OAuth model.
+- [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer access token usage, `invalid_token` and `insufficient_scope` errors.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): issuer, audience, and claims for JWT access tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): token state via introspection.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure JWT verification.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): delegation and token exchange.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): practices for protecting token lifecycle.
+- [OWASP API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): object-level authorization vulnerabilities.
+- [OWASP API5:2023 Broken Function Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa5-broken-function-level-authorization/): function/action-level authorization vulnerabilities.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny-by-default, and server-side authorization checks.

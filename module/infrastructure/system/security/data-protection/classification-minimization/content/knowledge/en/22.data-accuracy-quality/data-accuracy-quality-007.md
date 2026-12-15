@@ -1,201 +1,201 @@
 # Conflicting source
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **conflicting source (nguồn dữ liệu mâu thuẫn)** trong quản trị độ chính xác và chất lượng dữ liệu: hai hay nhiều nguồn đưa ra những khẳng định **khác nhau về cùng một thuộc tính, đối tượng và ngữ cảnh**, khiến hệ thống không thể sử dụng an toàn nếu chưa làm rõ.
-- Phân biệt **mâu thuẫn thật** với sai khác hợp lệ do **mục đích, thời điểm hiệu lực, mức độ chi tiết, đơn vị đo, chuẩn hóa, quyền cập nhật hoặc trạng thái xử lý**.
-- Xây dựng quy tắc **nguồn có thẩm quyền theo field – mục đích – đối tượng – khoảng thời gian**, không dùng máy móc “nguồn mới nhất luôn đúng” hay “nguồn có cấp quyền cao nhất luôn đúng”.
-- Thiết kế metadata **data provenance/lineage** đủ để biết giá trị đến từ đâu, ai xác nhận, được ghi nhận và có hiệu lực lúc nào, qua phép biến đổi gì, đang ở trạng thái xác minh nào.
-- Phát hiện, phân loại và điều phối **reconciliation** bằng quy trình có owner, tác động, bằng chứng, lựa chọn giữ nguyên/tách bối cảnh/chờ xác minh/sửa có kiểm soát và cách thông báo downstream.
-- Áp dụng các cơ chế **field projection, object-level authorization, consent/preference provenance, versioning, event idempotency, out-of-order handling, audit, masking, pseudonymization** đúng phạm vi.
-- Phân tích tác động của nguồn mâu thuẫn tới **privacy by design**, tối thiểu hóa thu thập/lưu trữ/chia sẻ, dữ liệu cá nhân, log, bản sao, backup, đối tác và quy trình sửa/xóa.
-- Xây dựng ví dụ bằng **Java/Spring Boot, SQL minh họa, YAML metadata, bảng quyết định, test matrix và bài thực hành**, có khả năng kiểm chứng mà không sao chép dữ liệu khách hàng thật.
+- Explain **conflicting sources** in data accuracy and quality governance: two or more sources make **differing assertions about the same attribute, subject, and context**, preventing safe system use until clarified.
+- Distinguish **true conflicts** from valid differences caused by **purpose, effective time, granularity, units of measure, normalization, update authority, or processing state**.
+- Build **authoritative source rules by field – purpose – object – time period**, avoiding mechanical shortcuts like "newest source always wins" or "highest-permission source always wins."
+- Design **data provenance/lineage** metadata sufficient to show where a value came from, who verified it, when it was recorded and effective, what transforms it underwent, and its verification status.
+- Detect, classify, and orchestrate **reconciliation** via workflows with owners, impact, evidence, options to preserve/split context/await verification/remediate safely, and downstream notifications.
+- Apply **field projection, object-level authorization, consent/preference provenance, versioning, event idempotency, out-of-order handling, auditing, masking, and pseudonymization** within proper scope.
+- Analyze impacts of conflicting sources on **privacy by design**, collection/storage/sharing minimization, personal data, logs, copies, backups, partners, and correction/deletion workflows.
+- Build examples using **Java/Spring Boot, illustrative SQL, YAML metadata, decision tables, test matrices, and practice exercises**, verifiable without copying real customer data.
 
-## 1. Conflicting source là gì?
+## 1. What is a conflicting source?
 
-Trong một hệ thống có nhiều nguồn dữ liệu, **conflicting source** xảy ra khi các nguồn cung cấp những phát biểu không thể đồng thời được xem là giá trị đúng cho **cùng một sự kiện, thuộc tính hoặc trạng thái trong cùng ngữ cảnh cần sử dụng**.
+In multi-source systems, a **conflicting source** occurs when sources provide assertions that cannot simultaneously be treated as the valid value for **the same event, attribute, or state within the same usage context**.
 
-Ví dụ, một đơn đang giao có:
+For example, an active delivery has:
 
-- **Order DB:** địa chỉ đã được người mua xác nhận lúc tạo đơn.
-- **Customer Profile:** địa chỉ mặc định được người mua sửa sau khi tạo đơn.
-- **Shipping Provider:** địa chỉ giao hàng đã được điều phối viên xác nhận sau cuộc gọi.
-- **Analytics Warehouse:** địa chỉ snapshot cũ do ETL đồng bộ chậm.
+- **Order DB:** address confirmed by the buyer when placing the order.
+- **Customer Profile:** default address edited by the buyer after placing the order.
+- **Shipping Provider:** delivery address confirmed by a dispatcher after a phone call.
+- **Analytics Warehouse:** stale snapshot address due to delayed ETL sync.
 
-Nếu tất cả cùng nằm trong một trường tên `address`, hệ thống dễ kết luận “địa chỉ không nhất quán”. Tuy nhiên, **địa chỉ hồ sơ dùng cho đơn trong tương lai** và **địa chỉ thực hiện đơn hiện tại** có thể cùng hợp lệ. Trái lại, hai giá trị khác nhau cùng được tuyên bố là **địa chỉ giao chính thức của chính vận đơn tại cùng thời điểm** có thể là mâu thuẫn cần xử lý.
+If all of these sit in a single `address` field, the system may easily conclude "inconsistent address." However, the **profile address for future orders** and the **fulfillment address for the current order** can both be valid. Conversely, two differing values both claiming to be the **official delivery address of the exact same shipment at the same time** represent a conflict requiring handling.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, giải quyết nguồn mâu thuẫn phải tuân thủ nguyên tắc: **chỉ đối chiếu dữ liệu cần thiết cho mục đích được phê duyệt; không thu thêm hoặc sao chép hồ sơ của mọi nguồn chỉ để tìm một “bản đúng nhất” chung cho toàn hệ thống**.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, resolving conflicting sources must follow the principle: **reconcile only data necessary for an approved purpose; never over-collect or copy full profiles from every source just to build a single universal "best copy" across the whole system**.
 
-> **Quy tắc nền tảng:** Muốn kết luận hai nguồn xung đột, trước hết phải xác định chúng có thực sự mô tả **cùng subject, field, purpose và thời điểm hiệu lực** hay không.
+> **Foundational rule:** Before concluding two sources conflict, first verify whether they truly describe the **same subject, field, purpose, and effective timestamp**.
 
-### 1.1. Mâu thuẫn không phải cứ hai chuỗi khác nhau
+### 1.1. A conflict is not simply two differing strings
 
-| Giá trị nguồn A | Giá trị nguồn B | Kết luận ban đầu |
+| Source A value | Source B value | Initial conclusion |
 |---|---|---|
-| Số điện thoại định dạng nội địa | Số có mã quốc gia và định dạng hợp lệ tương đương | Có thể là khác biệt biểu diễn |
-| Địa chỉ hồ sơ mới | Địa chỉ trên đơn đã chốt trước đó | Có thể khác bối cảnh/thời điểm |
-| `marketing_preference=UNSET` | `marketing_preference=OPTED_IN` do backend mặc định | Có thể có lỗi provenance hoặc default |
-| Carrier báo `DELIVERED` | Order DB vẫn `IN_TRANSIT` | Có thể là đồng bộ chậm; cần kiểm tra event và mốc |
-| Hai khách có cùng tên | Hai customer ID khác nhau | Không đủ căn cứ nói cùng người |
-| Hệ thống A lưu `null` | Hệ thống B không có field | Chưa đủ căn cứ nói một bên sai |
-| `total_amount=100000` VND | `total_amount=100` nghìn VND | Có thể khác đơn vị |
-| Dữ liệu theo giờ UTC | Dữ liệu theo múi giờ khác | Cần quy đổi trước khi đối chiếu |
+| Domestic-format phone number | Equivalent valid format with country code | Likely a representation difference |
+| New profile address | Address on previously locked order | Likely differing context/time |
+| `marketing_preference=UNSET` | `marketing_preference=OPTED_IN` set by backend default | Likely a provenance or default bug |
+| Carrier reports `DELIVERED` | Order DB still `IN_TRANSIT` | Likely sync lag; inspect events and timestamps |
+| Two customers sharing a name | Two different customer IDs | Insufficient basis to claim same person |
+| System A stores `null` | System B lacks field | Insufficient basis to call one side wrong |
+| `total_amount=100000` VND | `total_amount=100` thousand VND | Likely differing units |
+| Data in UTC | Data in another timezone | Convert before comparing |
 
-Việc chuẩn hóa có thể loại bỏ **xung đột giả**, nhưng cũng có thể tạo ra lỗi nếu làm mất thông tin. Không dùng normalize/trim/lowercase bừa bãi cho những trường mà chữ hoa, dấu hoặc định dạng có ý nghĩa nghiệp vụ.
+Normalization eliminates **false conflicts**, yet can also introduce bugs if it strips meaningful information. Never run `normalize`/`trim`/`lowercase` indiscriminately on fields where casing, diacritics, or formatting carry business semantics.
 
-### 1.2. Một nguồn không có giá trị chưa chắc là nguồn sai
+### 1.2. A source lacking a value is not necessarily wrong
 
-`MISSING`, `NULL`, chuỗi rỗng và giá trị **chưa được xác minh** có ngữ nghĩa riêng. Đối với API PATCH, thiếu key có thể nghĩa là “không thay đổi”; `null` có thể nghĩa là “yêu cầu bỏ giá trị” nếu contract quy định. Một hệ thống khác không có dữ liệu không chứng minh giá trị ở nguồn A là sai.
+`MISSING`, `NULL`, empty strings, and **unverified** values carry distinct semantics. In PATCH APIs, omitting a key may mean "unchanged"; `null` may mean "clear value" if specified by the contract. Another system lacking data does not prove Source A's value is wrong.
 
-Không biến “không biết” thành “đã xác nhận không có” rồi lan truyền như một dữ kiện.
+Never turn "unknown" into "confirmed absent" and propagate it as fact.
 
-## 2. Tại sao conflicting source là bài toán accuracy và data quality?
+## 2. Why is conflicting source an accuracy and data quality problem?
 
-**Accuracy (độ chính xác)** hỏi giá trị có mô tả đúng thực tế nghiệp vụ trong ngữ cảnh áp dụng hay không. **Data quality (chất lượng dữ liệu)** còn bao gồm tính đầy đủ, hợp lệ, nhất quán, kịp thời, khả năng truy vết và mức thích hợp cho mục đích sử dụng.
+**Accuracy** asks whether a value describes real-world business reality in the applicable context. **Data quality** also covers completeness, validity, consistency, timeliness, traceability, and fitness for use.
 
-Nguồn mâu thuẫn có thể tác động nhiều chiều:
+Conflicting sources affect multiple dimensions:
 
-| Chiều chất lượng | Câu hỏi | Ví dụ |
+| Quality dimension | Question | Example |
 |---|---|---|
-| **Accuracy** | Thông tin phản ánh đúng điều cần biết không? | Địa chỉ giao chính thức bị ghi sai |
-| **Consistency** | Những bản đại diện cho cùng thuộc tính/ngữ cảnh có nhất quán? | Order và Carrier cùng nhận là trạng thái hiện hành nhưng khác |
-| **Timeliness/Freshness** | Giá trị còn hiệu lực và được cập nhật đúng lúc? | Warehouse chậm đồng bộ hai giờ |
-| **Completeness** | Có thiếu dữ liệu bắt buộc cho quyết định? | Chưa có xác nhận đổi địa chỉ |
-| **Validity** | Giá trị phù hợp schema/đơn vị/quy tắc nghiệp vụ? | Mã vùng không thuộc format được hỗ trợ |
-| **Uniqueness/Identity** | Có trộn hoặc tách sai chủ thể? | Hai khách cùng số điện thoại bị gộp |
-| **Provenance** | Có biết nguồn, actor, thời điểm và phép biến đổi? | Không biết `opt_in=true` do người dùng hay default |
-| **Fit for purpose** | Dữ liệu phù hợp quyết định sắp thực hiện? | Địa chỉ mới trong profile không dùng để đổi đơn đã giao |
+| **Accuracy** | Does the info reflect the real fact needed? | Official delivery address recorded wrongly |
+| **Consistency** | Do copies representing the same attribute/context align? | Order and Carrier both claim current state yet disagree |
+| **Timeliness/Freshness** | Is the value still valid and updated on time? | Warehouse lags two hours behind sync |
+| **Completeness** | Is mandatory data present for the decision? | Missing confirmation of address change |
+| **Validity** | Does the value conform to schema/units/business rules? | Area code outside supported format |
+| **Uniqueness/Identity** | Were subjects wrongly merged or split? | Two customers sharing a phone number merged |
+| **Provenance** | Are source, actor, timestamp, and transformations known? | Unclear whether `opt_in=true` came from user or default |
+| **Fit for purpose** | Does data suit the upcoming decision? | New profile address does not alter an already delivered order |
 
-**Consistency không đồng nghĩa accuracy.** Hai hệ thống có thể cùng giữ một địa chỉ sai vì chúng đồng bộ từ một nguồn sai. Ngược lại, hai giá trị khác nhau có thể **đều chính xác với mục đích hoặc thời điểm riêng**.
+**Consistency does not equal accuracy.** Two systems can hold the same wrong address because both synced from one bad source. Conversely, two differing values can **each be accurate for their respective purpose or point in time**.
 
-### 2.1. “Single source of truth” có giới hạn
+### 2.1. Limits of a "Single source of truth"
 
-Cụm từ **single source of truth (SSOT)** hữu ích khi xác định nơi chịu trách nhiệm cho một loại thông tin. Nhưng hiếm khi một hệ thống luôn có thẩm quyền tuyệt đối đối với **mọi field, mục đích, thời gian và quy trình**.
+The phrase **single source of truth (SSOT)** helps identify accountability for a type of info. Yet rarely does one system hold absolute authority over **every field, purpose, point in time, and workflow**.
 
-Ví dụ:
+For example:
 
-- Hồ sơ khách có thể là nguồn được người dùng quản lý cho **địa chỉ ưu tiên trong tương lai**.
-- Bản chụp của đơn là bằng chứng về **địa chỉ đặt hàng lúc xác nhận**.
-- Quy trình giao nhận được xác minh có thể là nguồn cho **địa chỉ giao đã điều chỉnh của chính vận đơn**.
-- Hệ thống analytics nhận **dữ liệu dẫn xuất** và không nên tự sửa địa chỉ nguồn chỉ vì ETL thấy sai khác.
+- Customer profile can be user-managed for **future preferred addresses**.
+- Order snapshot is evidence of **the address confirmed at checkout**.
+- A verified delivery workflow can be authoritative for an **adjusted delivery address on that specific shipment**.
+- Analytics receives **derived data** and should never unilaterally overwrite source addresses just because ETL spotted a difference.
 
-Vì vậy, nên thiết kế **field-level hoặc purpose-scoped authority**, không áp một câu “CRM luôn thắng Order DB”.
+Therefore, design **field-level or purpose-scoped authority**, rather than declaring "CRM always beats Order DB."
 
-## 3. Phân loại các dạng mâu thuẫn thường gặp
+## 3. Classification of common conflict types
 
-### 3.1. Mâu thuẫn do biểu diễn
+### 3.1. Representation conflicts
 
-Hai nguồn cùng ý nghĩa nhưng khác định dạng, múi giờ, đơn vị đo, mã quốc gia, ký tự khoảng trắng, chuẩn địa chỉ hoặc version schema.
+Two sources carry identical meaning yet differ in format, timezone, units, country code, whitespace, address standards, or schema versions.
 
-**Xử lý:** đối chiếu contract, canonicalization theo field, giữ nguyên giá trị đầu vào ở phạm vi cần thiết, kiểm thử độ chính xác của phép chuyển đổi. Không mặc định mọi chuỗi “trông gần giống” là đồng nhất.
+**Handling:** check contracts, apply field-specific canonicalization, preserve raw inputs within needed scope, and test conversion accuracy. Never assume strings that "look close" are identical.
 
-### 3.2. Mâu thuẫn theo thời gian
+### 3.2. Temporal conflicts
 
-Một nguồn giữ snapshot tại `t1`, nguồn khác ghi thay đổi tại `t2`. Nếu hai nguồn phục vụ các quyết định khác nhau, không nên ghi đè snapshot lịch sử bằng dữ liệu mới.
+One source holds a snapshot at `t1`, while another records a change at `t2`. If the two serve distinct decisions, never overwrite historical snapshots with newer data.
 
-**Xử lý:** phân biệt **effective time**, **recorded/observed time**, event order và trạng thái nghiệp vụ; đặt câu hỏi “giá trị đúng tại thời điểm nào?”.
+**Handling:** distinguish **effective time**, **recorded/observed time**, event order, and business state; ask "at what point in time was this value valid?"
 
-### 3.3. Mâu thuẫn nguồn cập nhật
+### 3.3. Update-source conflicts
 
-Người dùng, nhân viên hỗ trợ, service hoặc đối tác đều có thể cập nhật cùng field, nhưng **không phải ai cũng có thẩm quyền trong mọi tình huống**.
+Users, support agents, services, or partners may all update the same field, yet **not everyone has authority in every situation**.
 
-**Xử lý:** quy định workflow, owner, điều kiện phê duyệt, scope bản ghi và quyền sửa; không cho “nguồn gửi sau cùng” tự ghi đè khi không có thẩm quyền.
+**Handling:** specify workflows, owners, approval conditions, record scopes, and edit permissions; never let "whichever source sent last" overwrite without authority.
 
-### 3.4. Mâu thuẫn ngữ nghĩa
+### 3.4. Semantic conflicts
 
-Hai hệ thống dùng tên field giống nhau nhưng nghĩa khác:
+Two systems share a field name with differing meanings:
 
-- `customer_status`: tình trạng tài khoản hay trạng thái giao dịch?
-- `verified_at`: xác minh email hay xác minh người nhận?
-- `address`: địa chỉ hồ sơ, giao hàng hay xuất hóa đơn?
-- `active`: đang mở đơn, đang giao hay tài khoản còn hoạt động?
+- `customer_status`: account state or transaction state?
+- `verified_at`: email verification or recipient verification?
+- `address`: profile address, shipping address, or billing address?
+- `active`: active order, in transit, or active account?
 
-**Xử lý:** data dictionary và contract theo purpose, không hòa trộn các giá trị chỉ vì trùng tên trường.
+**Handling:** data dictionaries and purpose-scoped contracts; never blend values solely due to matching column names.
 
-### 3.5. Mâu thuẫn do event đến sai thứ tự
+### 3.5. Out-of-order event conflicts
 
-Một sự kiện `DELIVERED` đến trước `IN_TRANSIT` vì retry hoặc độ trễ broker. Nếu consumer ghi trạng thái theo **thời điểm nhận**, nó có thể đưa trạng thái quay lùi.
+A `DELIVERED` event arrives before `IN_TRANSIT` due to retries or broker lag. If the consumer updates state by **receipt time**, state can move backward.
 
-**Xử lý:** version/sequence/event time và state-transition validation; kiểm soát idempotency, replay và điều kiện chấp nhận event.
+**Handling:** versioning/sequencing/event times and state-transition validation; control idempotency, replays, and event acceptance rules.
 
-### 3.6. Mâu thuẫn do định danh sai
+### 3.6. Identity-resolution conflicts
 
-Những bản ghi được gộp vào cùng `customer_id` dù thực ra là hai người; hoặc một người có nhiều ID và bị coi là các chủ thể khác nhau. **Đây có thể nguy hiểm hơn sai khác một field** vì tác động đến mọi phép join và quyền truy cập.
+Records merged into one `customer_id` despite being two people, or one person split across multiple IDs as distinct subjects. **This can be more dangerous than a single-field error** because it corrupts every join and access permission.
 
-**Xử lý:** phân tích identity/tenant scope, không auto merge trên email/điện thoại/tên chung; review có thẩm quyền khi evidence chưa đủ.
+**Handling:** verify identity/tenant scope, never auto-merge on shared email/phone/name; route to authorized review when evidence is insufficient.
 
-### 3.7. Mâu thuẫn do default và dữ liệu giả
+### 3.7. Default and synthetic-data conflicts
 
-Backend tạo `newsletter=true`, database tự điền `UNKNOWN` hoặc staging fixture có chuỗi giống dữ liệu thật; downstream có thể coi đó là **lựa chọn đã xác nhận**.
+Backend sets `newsletter=true`, the database auto-fills `UNKNOWN`, or staging fixtures resemble real strings; downstream may treat them as **confirmed user choices**.
 
-**Xử lý:** provenance và trạng thái `UNSET`/`SYSTEM_DEFAULT`/`USER_CONFIRMED`, kiểm tra contract create/PATCH và ngăn default giả được dùng làm chứng cứ hành động.
+**Handling:** provenance and `UNSET`/`SYSTEM_DEFAULT`/`USER_CONFIRMED` states, audit create/PATCH contracts, and block fake defaults from serving as action evidence.
 
-### 3.8. Mâu thuẫn do dữ liệu bị sửa trái phép
+### 3.8. Unauthorized modification conflicts
 
-Nhãn, trạng thái hoặc giá trị bị thay qua API không có object-level authorization, token bị lạm dụng, hoặc thao tác nội bộ không được kiểm toán. Đây là **rủi ro an ninh và toàn vẹn**, không chỉ data quality.
+Labels, statuses, or values altered via APIs lacking object-level authorization, abused tokens, or unaudited internal actions. This is a **security and integrity risk**, not merely data quality.
 
-**Xử lý:** phân loại incident khi có dấu hiệu, giữ bằng chứng an toàn, xem quyền, audit, integrity, nguồn phát và phạm vi downstream; không tự “sửa cho khớp” rồi bỏ qua nguyên nhân.
+**Handling:** classify as an incident when indicators appear, preserve evidence safely, review permissions, audits, integrity, origins, and downstream scope; never "patch values to match" and ignore the root cause.
 
-## 4. Các khái niệm thời gian bắt buộc phân biệt
+## 4. Temporal concepts that must be distinguished
 
-Một câu “Nguồn B cập nhật sau nên đúng hơn” có thể sai nếu không biết **đồng hồ và ngữ nghĩa cập nhật**.
+A claim like "Source B updated later so it must be right" fails without understanding **clocks and update semantics**.
 
-| Thuộc tính thời gian | Ý nghĩa | Ví dụ |
+| Temporal attribute | Meaning | Example |
 |---|---|---|
-| `event_time` | Thời điểm sự kiện nghiệp vụ xảy ra | Đơn được giao lúc 10:00 |
-| `effective_from` | Khi một giá trị bắt đầu có hiệu lực trong nghiệp vụ | Địa chỉ mới chỉ dùng cho đơn tạo từ ngày mai |
-| `effective_to` | Khi giá trị hết hiệu lực | Mã địa chỉ tạm hết hiệu lực sau khi giao |
-| `recorded_at` | Khi hệ thống nguồn ghi nhận | Carrier ghi vào hệ thống lúc 10:05 |
-| `ingested_at` | Khi pipeline nhận dữ liệu | Warehouse đồng bộ lúc 11:30 |
-| `processed_at` | Khi consumer xử lý | Worker xử lý retry lúc 11:45 |
-| `verified_at` | Khi nguồn được kiểm chứng theo quy trình | Support xác minh thay đổi lúc 10:15 |
-| `source_version` | Phiên bản trạng thái ở nguồn | Đơn từ version 8 lên version 9 |
+| `event_time` | When business event occurred | Order delivered at 10:00 |
+| `effective_from` | When value becomes effective in business logic | New address applies only to orders placed from tomorrow |
+| `effective_to` | When value expires | Temporary address code expires after delivery |
+| `recorded_at` | When source system persisted it | Carrier logged into system at 10:05 |
+| `ingested_at` | When pipeline received data | Warehouse synced at 11:30 |
+| `processed_at` | When consumer processed it | Worker processed retry at 11:45 |
+| `verified_at` | When source was checked per workflow | Support verified edit at 10:15 |
+| `source_version` | State version at source | Order moved from version 8 to 9 |
 
-### 4.1. Temporal conflict hay temporal difference?
+### 4.1. Temporal conflict or temporal difference?
 
-Giả sử Order DB ghi “Giao tới địa chỉ A” lúc 09:00, Carrier ghi “Đã xác nhận đổi sang B” lúc 10:00, Customer Profile được cập nhật thành C lúc 10:10.
+Suppose Order DB records "Deliver to Address A" at 09:00, Carrier logs "Confirmed switch to B" at 10:00, and Customer Profile updates to C at 10:10.
 
-Không thể chỉ chọn C vì **mới nhất**. Cần biết liệu địa chỉ profile C áp dụng cho **đơn hiện tại** không; liệu B đã được xác thực/cho phép thay đổi; và địa chỉ A còn cần giữ như lịch sử đơn không.
+You cannot pick C merely as **latest**. Determine whether profile address C applies to **the active order**, whether B was authenticated/authorized to change, and whether A must remain as order history.
 
 ### 4.2. Bitemporal thinking
 
-Một số bài toán cần hai góc thời gian:
+Some problems need two time axes:
 
-- **Valid/effective time:** khi một sự thật được coi là có hiệu lực trong nghiệp vụ.
-- **System/transaction time:** khi một hệ thống biết hoặc ghi lại sự thật ấy.
+- **Valid/effective time:** when a fact is considered valid in business terms.
+- **System/transaction time:** when a system learned or recorded that fact.
 
-Ví dụ, thông tin “địa chỉ đổi hiệu lực lúc 10:00” có thể chỉ được nhập lúc 10:30. Giữ hai trục thời gian có thể giúp giải thích vì sao một báo cáo tạo lúc 10:15 khác báo cáo chạy lại sau đó.
+For instance, "address change effective at 10:00" might only be entered at 10:30. Keeping both axes explains why a report run at 10:15 differs from one re-run later.
 
-Không phải mọi bảng đều cần triển khai cơ sở dữ liệu bitemporal đầy đủ. Cần chọn metadata theo **tác động của việc ra quyết định dựa trên dữ liệu cũ/sai** và chi phí vận hành; tránh thu/gắn lịch sử chi tiết vô hạn chỉ vì có thể.
+Not every table needs a full bitemporal database. Select metadata based on **the impact of decisions made on old/wrong data** and operational cost; avoid collecting/storing granular histories forever just because you can.
 
-### 4.3. Clock skew và mất thứ tự
+### 4.3. Clock skew and lost ordering
 
-Timestamp đến từ thiết bị, đối tác hoặc máy có đồng hồ lệch có thể không đủ tin cậy để quyết định. Khi cần thứ tự chặt, cân nhắc **sequence/version từ nguồn có thẩm quyền**, event causality hoặc state-transition validation.
+Timestamps from devices, partners, or skewed hosts may be untrustworthy for ordering. Where strict order matters, consider **authoritative source sequences/versions**, event causality, or state-transition validation.
 
-Không dùng thuật toán `max(updated_at)` như quy tắc hòa giải chung cho mọi field.
+Never use `max(updated_at)` as a universal reconciliation rule across all fields.
 
-## 5. Data provenance: biết giá trị đến từ đâu
+## 5. Data provenance: knowing where values originate
 
-**Data provenance** là thông tin mô tả nguồn gốc và quá trình tạo, biến đổi hoặc xác minh dữ liệu. Đây là nền tảng để quyết định khi nguồn mâu thuẫn.
+**Data provenance** describes origin and creation, transformation, or verification lineage. It is the basis for deciding when sources conflict.
 
-Một record có thể cần:
+A record may need:
 
-- `asset_id`, `field_id`, `subject_ref` hoặc `business_object_ref`.
-- `purpose_id`, ngữ nghĩa field và đơn vị đo.
+- `asset_id`, `field_id`, `subject_ref`, or `business_object_ref`.
+- `purpose_id`, field semantics, and units.
 - `source_system`, `source_event_ref`, `source_version`.
-- `source_actor_type`, quyền cập nhật đã kiểm tra và kênh thu thập.
-- `observed_at`, `effective_at`, `recorded_at` theo nhu cầu.
-- `transform_ref`, phiên bản normalize/mapping.
-- `verification_state`, `verified_by_role` nếu cần.
-- `classification` và chính sách bảo vệ/giữ metadata.
-- `conflict_state`, `review_ref`, quyết định/owner.
-- `retention_reference` và deletion path.
+- `source_actor_type`, checked update authority, and collection channel.
+- `observed_at`, `effective_at`, `recorded_at` as needed.
+- `transform_ref`, normalization/mapping version.
+- `verification_state`, `verified_by_role` if required.
+- `classification` and metadata protection/retention policy.
+- `conflict_state`, `review_ref`, decision/owner.
+- `retention_reference` and deletion path.
 
-**Provenance không có nghĩa lưu nguyên request body mãi mãi.** Một ID của sự kiện đã được kiểm soát, tên nguồn, version và trạng thái xác minh có thể đủ; không cần sao chép email/điện thoại/địa chỉ thật vào risk ticket hoặc event audit.
+**Provenance does not mean storing full request bodies forever.** A controlled event ID, source name, version, and verification state often suffice; no need to copy real emails/phones/addresses into risk tickets or event audits.
 
-### 5.1. Ví dụ metadata cho một dữ kiện
+### 5.1. Example metadata for a claim
 
 ```yaml
 claim_id: CLAIM-SHIPMENT-TEST-007
@@ -232,36 +232,36 @@ governance:
   retention_reference: shipment-data-lifecycle
 ```
 
-Đây là **metadata giả định**; không có địa chỉ thật, khóa, token hoặc kết luận pháp lý. `authenticated_source: true` chỉ có giá trị khi cơ chế xác thực và quyền được triển khai/kiểm chứng, không phải cờ do bên gửi tự khai.
+This is **hypothetical metadata**; it holds no real addresses, keys, tokens, or legal conclusions. `authenticated_source: true` is meaningful only when authentication and authorization are actually implemented and verified, never as a self-asserted sender flag.
 
-### 5.2. Đặc tính nguồn không bằng độ tin cậy tuyệt đối
+### 5.2. Source status does not equal absolute reliability
 
-Một hệ thống có tên “master” hoặc “golden record” có thể lỗi, chậm đồng bộ, bị nhập sai hay chịu tác động từ nguồn ngoài. Metadata provenance cần hỗ trợ **kiểm tra và phản biện**, không biến một label tên hệ thống thành sự thật không thể sửa.
+A system named "master" or "golden record" can have bugs, sync lag, data-entry typos, or external tampering. Provenance metadata must support **inspection and challenge**, never turn a system label into uneditable truth.
 
-### 5.3. Những metadata nhạy cảm
+### 5.3. Sensitive metadata
 
-`subject_ref`, địa điểm, thời gian chính xác, actor ID, nguồn xử lý đặc thù và token có thể cho phép liên kết cá nhân hoặc tiết lộ nghiệp vụ. Phân loại và hạn quyền của metadata phải xét **khả năng nhận diện gián tiếp**, không chỉ có/không có tên thật.
+`subject_ref`, locations, exact timestamps, actor IDs, specialized processing sources, and tokens can enable individual linkage or disclose operations. Metadata classification and access controls must evaluate **indirect identifiability**, not just presence/absence of real names.
 
-## 6. Nguồn có thẩm quyền theo field, purpose và thời điểm
+## 6. Authoritative sources by field, purpose, and time
 
-Một **authority matrix** nên trả lời “trong điều kiện nào, nguồn nào có quyền tạo hoặc xác nhận giá trị cho field này”.
+An **authority matrix** should answer "under which conditions is which source authorized to create or confirm a value for this field?"
 
-| Thuộc tính và ngữ cảnh | Nguồn thường cần xem xét | Không tự chấp nhận | Cách xác minh |
+| Attribute and context | Sources typically evaluated | Must not accept blindly | Verification method |
 |---|---|---|---|
-| Địa chỉ ưu tiên cho **đơn tương lai** | Customer Profile do chủ tài khoản quản lý qua workflow hợp lệ | Snapshot đơn cũ | Provenance cập nhật hồ sơ, phiên bản |
-| Địa chỉ trên **đơn khi được chốt** | Order snapshot tại thời điểm đặt | Profile vừa thay sau đó | Order version và thời điểm chốt |
-| Địa chỉ giao đã điều chỉnh cho **vận đơn hiện tại** | Shipping workflow có xác minh/chấp thuận phù hợp | Mọi thông báo text từ vendor | Assignment, trạng thái, actor, verification |
-| Trạng thái thanh toán của một giao dịch | Payment system/confirmation theo contract | UI “thanh toán thành công” chưa được xác thực | Transaction ref, event version, idempotency |
-| Trạng thái giao theo mốc | Carrier event đã xác thực và state machine | Event cũ đến chậm hoặc consumer bất kỳ | Event sequence, transition, shipment assignment |
-| Email liên hệ hiện tại | Account/profile workflow phù hợp | Email từng dùng trong một đơn cũ | Verification state, effective time |
-| Preference dùng dữ liệu tùy chọn | Luồng lựa chọn/điều kiện xử lý được quản trị | `true` do database default | State `UNSET/OPTED_IN/OPTED_OUT`, evidence |
-| Mã số thống kê | Aggregator theo định nghĩa metric | Bản raw ở client với cùng tên cột | Metric definition, version và phạm vi |
+| Preferred address for **future orders** | Customer Profile managed by account holder via valid workflow | Old order snapshots | Profile update provenance, version |
+| Address on **locked order** | Order snapshot at checkout time | Profile edited later | Order version and lock timestamp |
+| Adjusted delivery address for **active shipment** | Shipping workflow with proper verification/approval | Arbitrary text messages from vendor | Assignment, status, actor, verification |
+| Payment status of a transaction | Payment system/confirmation per contract | Unverified UI "payment succeeded" | Transaction ref, event version, idempotency |
+| Milestone delivery status | Authenticated carrier events and state machine | Late stale events or arbitrary consumers | Event sequence, transitions, shipment assignment |
+| Current contact email | Appropriate account/profile workflow | Email once used on an old order | Verification state, effective time |
+| Optional data usage preference | Governed choice/processing-condition flow | `true` from database default | `UNSET/OPTED_IN/OPTED_OUT` state, evidence |
+| Statistical metrics | Aggregator following metric definitions | Client raw tables sharing column name | Metric definition, version, and scope |
 
-Ma trận chỉ là **ví dụ học tập**. Không được suy rằng mọi giá trị từ Carrier luôn ưu tiên hoặc mọi yêu cầu người dùng luôn phải ghi đè bản ghi có nghĩa vụ giữ lịch sử. Quyền, mục đích, điều kiện xử lý và workflow cần do tổ chức xác định.
+This matrix is solely an **illustrative learning example**. Never assume every Carrier value always wins or every user request must overwrite records subject to historical retention. Permissions, purposes, processing conditions, and workflows must be defined by the organization.
 
-### 6.1. Authority là quan hệ có điều kiện
+### 6.1. Authority is a conditional relationship
 
-Có thể hình dung:
+Conceptually:
 
 ```text
 authority(
@@ -274,17 +274,17 @@ authority(
 ) -> permitted_claims_and_resolution_rules
 ```
 
-Mã này chỉ mô tả ý tưởng. Một policy có thể kết luận “không nguồn nào tự đủ thẩm quyền, cần đối chiếu/human review” đối với hành động có tác động lớn.
+This merely expresses the concept. A policy may conclude "no single source has sufficient authority; cross-check/human review required" for high-impact actions.
 
-### 6.2. Không “chọn nguồn thắng” khi đang nói về hai sự thật khác nhau
+### 6.2. Do not "pick a winning source" when talking about two distinct truths
 
-Ví dụ hóa đơn cần **địa chỉ tại thời điểm phát hành**, còn đơn mới cần **địa chỉ hiện tại**. Cố ép cả hai vào một field `address_current` có thể làm mất lịch sử cần thiết hoặc tạo lỗi khi phát hành lại.
+For example, invoices need the **address at issuance time**, whereas new orders need the **current address**. Forcing both into one `address_current` field destroys needed history or breaks re-issuance.
 
-Giải pháp thường là **tách field/record/scope** thành những khái niệm chính xác hơn, không phải ép đồng bộ bằng cách ghi đè lẫn nhau.
+The solution is usually **separating fields/records/scopes** into clearer concepts, not forcing synchronization by overwriting one another.
 
-### 6.3. Quyền ghi và quyền xác nhận khác nhau
+### 6.3. Write permission differs from confirmation authority
 
-Một API đối tác được phép gửi thông báo tình trạng giao hàng không tự được phép **thay đổi địa chỉ nguồn** hoặc cờ sử dụng dữ liệu tùy chọn. Cần tách:
+A partner API allowed to submit delivery status observations is not automatically allowed to **alter source addresses** or optional data preferences. Separate:
 
 - `submit_observation`;
 - `propose_correction`;
@@ -292,304 +292,304 @@ Một API đối tác được phép gửi thông báo tình trạng giao hàng 
 - `approve_effective_value`;
 - `publish_reconciled_state`.
 
-Đối với thay đổi có tác động lớn, có thể cần phê duyệt hoặc kiểm tra bổ sung; không bắt mọi trường nhỏ phải qua cùng quy trình nặng nề.
+High-impact edits may require approvals or extra checks; do not force every minor field through the same heavy process.
 
-## 7. Nhận diện mâu thuẫn trước khi quyết định sửa
+## 7. Identifying conflicts before deciding to edit
 
-### 7.1. Xác định đúng khóa đối tượng
+### 7.1. Confirm the exact object key
 
-Đối chiếu `shipment_ref` chỉ khi bảo đảm đó là cùng vận đơn và cùng tenant/đối tác; không lấy tên, điện thoại hoặc email trùng để mặc định là cùng người.
+Reconcile `shipment_ref` only after verifying it is the same shipment and tenant/partner; never use matching names, phones, or emails to assume same person.
 
-Một sai lệch identity có thể khiến sửa thông tin của **người khác**, vi phạm privacy và integrity.
+Identity mismatches can alter **someone else's data**, violating privacy and integrity.
 
-### 7.2. Xác định cùng field có cùng ngữ nghĩa không
+### 7.2. Confirm fields share identical semantics
 
-Trước khi so sánh `address`, xem data dictionary:
+Before comparing `address`, consult the data dictionary:
 
-- Địa chỉ giao, địa chỉ hồ sơ hay địa chỉ hóa đơn?
-- Ở thời điểm nào và trạng thái nào?
-- Dữ liệu đã được người dùng xác nhận, nhân viên đề xuất hay máy suy ra?
-- Field nào chứa mã vùng, field nào chứa địa chỉ đầy đủ?
-- Đơn vị và chuẩn version nào đang áp dụng?
+- Delivery address, profile address, or billing address?
+- At which timestamp and state?
+- User-confirmed, staff-proposed, or machine-inferred?
+- Which field holds area codes vs. full address?
+- Which units and schema versions apply?
 
-### 7.3. Chuẩn hóa theo rule có version
+### 7.3. Versioned normalization rules
 
-Ví dụ các bước có thể gồm:
+Steps may include:
 
-- Chuẩn hóa định dạng số điện thoại theo quốc gia/ngữ cảnh.
-- Chuẩn hóa mã currency/unit và timezone.
-- Loại whitespace kỹ thuật không có ý nghĩa theo field.
-- Kiểm tra alias mã trạng thái trong schema mới/cũ.
-- Chuẩn hóa địa chỉ **chỉ ở những phần đã được xác minh** và không tự thay nội dung người nhận.
+- Normalizing phone formats per country/context.
+- Normalizing currency/unit codes and timezones.
+- Stripping insignificant technical whitespace per field.
+- Checking status code aliases across old/new schemas.
+- Normalizing addresses **only on verified parts** without altering recipient content.
 
-Không xóa dấu, gộp từ gần giống hoặc biến đổi số giấy tờ bằng thuật toán tùy ý. **Normalize không được tự biến thông tin thiếu hoặc không chắc chắn thành dữ liệu đã xác nhận**.
+Never strip diacritics, merge near-matching words, or transform ID numbers with arbitrary algorithms. **Normalization must never convert missing or uncertain info into confirmed data.**
 
-### 7.4. Phân biệt loại đối chiếu
+### 7.4. Distinguish comparison types
 
-| Phép so | Khi phù hợp | Hạn chế |
+| Comparison | When appropriate | Limitations |
 |---|---|---|
-| **Exact match** | Enum, mã trạng thái, ID đã chuẩn hóa | Dữ liệu biểu diễn khác nhưng cùng nghĩa có thể bị coi khác |
-| **Canonical match** | Đơn vị, timezone, format được contract định nghĩa | Phải kiểm soát normalization version |
-| **Semantic comparison** | Văn bản hoặc địa chỉ nhiều thành phần | Có thể nhầm dữ liệu của người khác; cần review |
-| **Temporal comparison** | Trạng thái theo thời điểm | Cần event/effective time đáng tin |
-| **Rule-based state check** | Trạng thái vận đơn hoặc giao dịch | Phải có state machine nghiệp vụ |
-| **Human verification** | Claim tác động cao, chứng cứ mâu thuẫn | Chi phí/thời gian; cần kiểm soát quyền tiếp xúc |
+| **Exact match** | Enums, status codes, normalized IDs | Differing representations with identical meaning look different |
+| **Canonical match** | Units, timezones, contract-defined formats | Must control normalization versions |
+| **Semantic comparison** | Free text or multi-part addresses | May confuse two people's data; needs review |
+| **Temporal comparison** | Point-in-time states | Needs trusted event/effective times |
+| **Rule-based state check** | Shipment or transaction states | Requires a business state machine |
+| **Human verification** | High-impact claims, conflicting evidence | Cost/time; requires exposure access controls |
 
-Một mô hình ML hoặc heuristic có thể **đề xuất** khả năng tương đương, nhưng không nên tự quyết định hợp nhất danh tính hoặc thay đổi dữ liệu nhạy cảm nếu không có chính sách và kiểm chứng thích hợp.
+An ML model or heuristic can **propose** equivalence, yet should never unilaterally merge identities or modify sensitive data without proper policy and verification.
 
-## 8. Kiến trúc phát hiện và hòa giải nguồn mâu thuẫn
+## 8. Architecture for detecting and reconciling conflicting sources
 
-Một luồng minh họa có thể gồm:
+An illustrative flow may include:
 
 ```mermaid
 flowchart LR
     A[Customer / Order Source] --> I[Ingest contract + identity validation]
     B[Carrier / Partner Source] --> I
     C[Support verified update] --> I
-    I --> N[Normalize có version]
-    N --> D[Compare theo field, purpose, effective time]
+    I --> N[Versioned normalization]
+    N --> D[Compare by field, purpose, effective time]
     P[(Authority / Purpose Registry)] --> D
-    D --> Q{Conflict hoặc uncertainty?}
-    Q -->|Không| S[Publish state phù hợp]
-    Q -->|Có| R[Case + restricted review]
-    R -->|Đã đủ chứng cứ| S
-    R -->|Chưa đủ chứng cứ| H[Giữ nguyên/trì hoãn hành động rủi ro]
+    D --> Q{Conflict or uncertainty?}
+    Q -->|No| S[Publish appropriate state]
+    Q -->|Yes| R[Case + restricted review]
+    R -->|Sufficient evidence| S
+    R -->|Insufficient evidence| H[Hold / delay risky actions]
     S --> X[Purpose-bound API / Event]
-    S --> L[(Audit metadata tối thiểu)]
+    S --> L[(Minimal audit metadata)]
     R --> L
 ```
 
-Đường đi thực tế còn có queue, retry, DLQ, cache, index, backup, export và vendor. Mỗi hop phải được kiểm kê vì một bản dữ liệu **chưa xác minh** có thể bị chép sang nhiều consumer nếu publish sớm.
+Actual paths also include queues, retries, DLQs, caches, indexes, backups, exports, and vendors. Every hop must be inventoried because **unverified** data can spread across consumers if published prematurely.
 
-### 8.1. Không đưa raw bản ghi của mọi nguồn vào “conflict hub”
+### 8.1. Do not dump raw records from all sources into a "conflict hub"
 
-Một cách làm dễ gây hại là tạo kho trung tâm nhận **toàn bộ hồ sơ khách, địa chỉ, giao dịch, ghi chú hỗ trợ và lịch sử hành vi** chỉ để phát hiện sai khác ở một field.
+A harmful approach builds a central warehouse ingesting **full customer profiles, addresses, transactions, support notes, and behavioral histories** merely to detect single-field discrepancies.
 
-Phương án giảm dữ liệu:
+Data-reduction strategies:
 
-1. Chọn đúng **business object và field** theo mục đích đối chiếu.
-2. Lọc **row scope** trước khi đưa vào pipeline.
-3. So sánh tại vùng tin cậy phù hợp; chỉ gửi **result/status + reference** xuống nơi không cần bản rõ.
-4. Không log raw values của các nguồn.
-5. Giữ provenance metadata tối thiểu với vòng đời rõ.
-6. Xóa dữ liệu tạm và không giữ snapshot đối chiếu vô hạn.
+1. Select exact **business objects and fields** needed for comparison.
+2. Filter **row scope** before entering the pipeline.
+3. Compare inside an appropriate trusted zone; emit only **result/status + reference** where plaintext is unneeded.
+4. Never log raw values from sources.
+5. Retain minimal provenance metadata with clear lifecycles.
+6. Purge temporary data and avoid keeping reconciliation snapshots indefinitely.
 
-### 8.2. Các trust boundary cần xét
+### 8.2. Trust boundaries to inspect
 
-| Boundary | Nguy cơ | Kiểm soát |
+| Boundary | Risk | Control |
 |---|---|---|
-| Client → API | Khai sai nguồn, purpose hoặc thời điểm | Identity/server validation, không tin client metadata |
-| Partner → Adapter | Gửi claim giả, sai tenant hoặc replay | AuthN/AuthZ, assignment, event/version validation |
-| Ingest → Reconciliation | Merge nhầm subject, field hoặc semantic | ID scope, contract và data dictionary |
-| Reconciliation → Source | Ghi đè không có quyền | Authority matrix, optimistic locking, review |
-| Source → Analytics | Phát dữ liệu chưa xác minh thành sự thật | Quality state, projection và consumer contract |
-| Service → Logs/APM | Lộ raw địa chỉ, token, exception | Structured logging, field allowlist, kiểm thử error path |
-| Production → Test | Bản copy chứa dữ liệu thật | Synthetic fixtures, tách khóa/quyền |
-| Backup → Restore | Khôi phục bản sai hoặc đã hết hạn | Version/reconciliation và lifecycle workflow |
+| Client → API | Spoofing source, purpose, or timestamp | Server-side identity/validation, distrust client metadata |
+| Partner → Adapter | Sending fake claims, wrong tenant, or replays | AuthN/AuthZ, assignment, event/version checks |
+| Ingest → Reconciliation | Merging wrong subject, field, or semantics | ID scopes, contracts, and data dictionary |
+| Reconciliation → Source | Unauthorized overwrites | Authority matrix, optimistic locking, review |
+| Source → Analytics | Publishing unverified data as truth | Quality state, projections, and consumer contracts |
+| Service → Logs/APM | Leaking raw addresses, tokens, exceptions | Structured logging, field allowlists, error-path tests |
+| Production → Test | Copies holding real data | Synthetic fixtures, isolated keys/permissions |
+| Backup → Restore | Restoring wrong or expired versions | Versioning/reconciliation and lifecycle workflows |
 
-## 9. Trạng thái conflict và quyết định giải quyết
+## 9. Conflict statuses and resolution decisions
 
-### 9.1. Không gộp tất cả vào true/false
+### 9.1. Do not collapse everything into true/false
 
-Một workflow hữu ích có thể có:
+A useful workflow can include:
 
-- `UNASSESSED`: chưa đối chiếu.
-- `CONSISTENT`: phù hợp theo policy ở scope đang xét.
-- `APPARENT_CONFLICT`: có sai khác thô, cần normalize và xét ngữ nghĩa.
-- `CONFLICT_CONFIRMED`: đã xác nhận mâu thuẫn cùng scope.
-- `PENDING_VERIFICATION`: cần nguồn hoặc người có thẩm quyền xác minh.
-- `RESOLVED`: có quyết định được ghi nhận theo policy.
-- `DISPUTED`: có bằng chứng khiếu nại/chưa thống nhất; không xem resolved là tuyệt đối.
-- `SUPERSEDED`: claim cũ đã hết hiệu lực nhưng có thể vẫn cần giữ theo mục đích/lịch sử.
-- `REOPENED`: bằng chứng mới hoặc kết quả downstream khiến phải review lại.
+- `UNASSESSED`: not yet compared.
+- `CONSISTENT`: aligned per policy in evaluated scope.
+- `APPARENT_CONFLICT`: raw difference, needs normalization and semantic check.
+- `CONFLICT_CONFIRMED`: confirmed contradiction within same scope.
+- `PENDING_VERIFICATION`: requires authoritative source or human verification.
+- `RESOLVED`: decision recorded per policy.
+- `DISPUTED`: contested/unsettled evidence; never treat resolved as absolute.
+- `SUPERSEDED`: older claim expired yet may require retention for purpose/history.
+- `REOPENED`: new evidence or downstream findings require re-review.
 
-Một `RESOLVED` ở release/version trước có thể trở thành `STALE` nếu schema/authority policy đổi. Không dùng một boolean `verified=true` cho mọi loại xác minh.
+A `RESOLVED` status from an earlier release/version may become `STALE` if schemas/authority policies change. Never use one `verified=true` boolean for every verification type.
 
-### 9.2. Những hành động giải quyết khác nhau
+### 9.2. Distinct resolution actions
 
-| Hành động | Khi phù hợp | Điều cần chú ý |
+| Action | When appropriate | Watch out for |
 |---|---|---|
-| **Tách ngữ nghĩa** | Hai giá trị đúng cho các purpose khác nhau | Không ghi đè một snapshot lịch sử |
-| **Chọn claim có thẩm quyền** | Chính sách đủ rõ, nguồn/actor/version hợp lệ | Ghi policy version và evidence |
-| **Chờ xác minh** | Mâu thuẫn tác động lớn, chưa đủ thông tin | Hạn chế quyết định rủi ro; tránh chặn toàn hệ thống |
-| **Yêu cầu bổ sung từ chủ thể/owner** | Chỉ người có quyền hoặc chủ thể mới xác nhận được | Không chuyển nhiều dữ liệu hơn cần |
-| **Sửa có version** | Một giá trị thực sự sai theo quy trình | CAS/optimistic lock, audit, downstream correction |
-| **Loại/không dùng field** | Mục đích không thật sự cần field | Ưu tiên minimization, không cần tìm “golden value” |
-| **Giảm độ chính xác** | Nhu cầu chỉ cần mã vùng/aggregate | Không tự tổng quát hóa nếu làm sai nghiệp vụ |
-| **Giữ cả claim có provenance** | Cần điều tra/quyết định theo thời điểm | Quyền/retention riêng, không tạo kho raw vô hạn |
-| **Escalate security incident** | Có dấu hiệu sửa trái phép/tampering | Bảo toàn bằng chứng có kiểm soát, không xóa sạch dấu vết |
+| **Separate semantics** | Two values are each right for different purposes | Do not overwrite historical snapshots |
+| **Select authoritative claim** | Clear policy, valid source/actor/version | Log policy version and evidence |
+| **Pending verification** | High-impact conflict lacking sufficient info | Restrict risky actions; avoid blocking entire system |
+| **Request supplement from subject/owner** | Only owner or subject can confirm | Do not transfer more data than necessary |
+| **Versioned correction** | A value is genuinely wrong per workflow | CAS/optimistic locking, audits, downstream fixes |
+| **Omit/stop using field** | Purpose does not genuinely need the field | Prioritize minimization over chasing a "golden value" |
+| **Reduce precision** | Only region code/aggregate needed | Do not generalize if it breaks business logic |
+| **Retain claims with provenance** | Needed for investigation/point-in-time decisions | Separate permissions/retention, avoid unlimited raw stores |
+| **Escalate security incident** | Signs of unauthorized edits/tampering | Preserve evidence under control, never erase trails |
 
-### 9.3. Trạng thái không chắc chắn phải được giữ đúng nghĩa
+### 9.3. Uncertain states must retain accurate meaning
 
-Nếu hai nguồn cung cấp ngày sinh khác nhau, không nên tạo giá trị trung bình. Nếu hai địa chỉ giao khác nhau mà chưa được xác minh, không nên lấy một địa chỉ theo `MAX(updated_at)` để xuất sang carrier.
+If two sources give different birth dates, never compute an average. If two unverified delivery addresses disagree, never pick one via `MAX(updated_at)` to send to carriers.
 
-Với một số báo cáo thống kê, có thể **loại bản ghi chưa xác minh khỏi phép tính**, hoặc hiển thị tỷ lệ `unknown` theo policy; nhưng phải đánh giá sai lệch phân tích do bỏ dữ liệu và truyền đạt tính không chắc chắn phù hợp.
+In certain statistical reports, you can **exclude unverified records from calculations** or report an `unknown` share per policy; assess analytical bias from exclusions and communicate uncertainty clearly.
 
-## 10. Các quy tắc precedence: khi nào dùng và không dùng
+## 10. Precedence rules: when to use and avoid
 
-### 10.1. “Latest write wins” (LWW)
+### 10.1. "Latest write wins" (LWW)
 
-LWW có thể phù hợp với một số trường ít rủi ro, nguồn đồng nhất và quy tắc cập nhật rõ. Nhưng với địa chỉ giao, trạng thái thanh toán, preference hoặc xóa dữ liệu, nó có thể làm **dữ liệu cũ ghi đè dữ liệu đã được xác minh**.
+LWW can fit low-risk fields with uniform sources and clear update rules. Yet for delivery addresses, payment statuses, preferences, or deletions, it can let **stale data overwrite verified data**.
 
-Ví dụ event `DELIVERED` phát ra trước nhưng đến sau không được xem là sai chỉ vì `received_at`; cần dựa vào **source sequence và state transition**.
+For example, an earlier `DELIVERED` event arriving late must not lose merely because of `received_at`; rely on **source sequences and state transitions**.
 
-### 10.2. “Highest-ranked source wins”
+### 10.2. "Highest-ranked source wins"
 
-Một ranking cố định như `CRM > Order > Carrier` có thể hợp với một field và sai với field khác. Một nguồn được coi là tin cậy về **trạng thái giao hàng** không tự có quyền xác nhận **preference tiếp thị của người dùng**.
+A static ranking like `CRM > Order > Carrier` may fit one field yet fail another. A source trusted for **shipping status** has no automatic authority over **user marketing preferences**.
 
-### 10.3. “Majority vote”
+### 10.3. "Majority vote"
 
-Ba nguồn cùng trả địa chỉ A, một nguồn trả B không chứng minh A đúng: ba nguồn có thể đều **sao chép từ một bản gốc sai**. Đếm số nguồn mà không xét **quan hệ nguồn gốc/lineage** tạo độ tin cậy giả.
+Three sources returning Address A and one returning B does not prove A is right: all three may have **copied from one wrong origin**. Counting sources without checking **lineage independence** creates false confidence.
 
-### 10.4. “Merge all”
+### 10.4. "Merge all"
 
-Gộp mọi bản ghi thành hồ sơ “đủ nhất” có thể kết hợp thông tin từ **hai người khác nhau** hoặc gom dữ liệu ngoài purpose, làm tăng rủi ro riêng tư. Không tự động điền field thiếu từ nguồn khác khi chưa xác minh identity, quyền và nhu cầu.
+Merging all records into the "most complete" profile can combine info from **two different people** or gather out-of-purpose data, raising privacy risks. Never auto-fill missing fields from other sources without verifying identity, authority, and need.
 
-### 10.5. “Never overwrite”
+### 10.5. "Never overwrite"
 
-Giữ vĩnh viễn tất cả claim để tránh mất bằng chứng cũng có nhược điểm: tạo bản sao nhạy cảm, tăng truy cập và không thực hiện vòng đời dữ liệu. Cần phân biệt **lịch sử tối thiểu có cơ sở lưu** với raw payload thừa.
+Retaining all claims forever to avoid losing proof has downsides too: creating sensitive copies, widening access, and breaking data lifecycles. Distinguish **minimal retained history with legal/business basis** from superfluous raw payloads.
 
-### 10.6. Rule precedence có thể dùng được
+### 10.6. Workable precedence rules
 
-Một rule đáng tin nên ghi:
+A trustworthy rule states:
 
 ```text
-Chỉ có thể chọn claim C khi:
-- business object + tenant đúng;
-- field semantics và purpose khớp;
-- nguồn/caller được ủy quyền cập nhật trong workflow;
-- effective time và source version hợp lệ;
-- state transition hợp lệ;
-- claim chưa bị thu hồi/hết hiệu lực;
-- không có tín hiệu xung đột cần human review;
-- bản ghi được cập nhật atomic/version-safe.
+Claim C may be selected only when:
+- business object + tenant match;
+- field semantics and purpose align;
+- source/caller is authorized to update in workflow;
+- effective time and source version are valid;
+- state transition is valid;
+- claim has not been revoked/expired;
+- no conflict signals require human review;
+- record is updated atomically and version-safely.
 ```
 
-Đây là nguyên tắc, không phải logic có sẵn từ framework. Kết quả có thể là **không chọn claim nào** cho tới khi xác minh.
+This is a principle, not built-in framework logic. The outcome may be **selecting no claim** until verified.
 
-## 11. Các trường liên quan quyền riêng tư cần chú ý đặc biệt
+## 11. Privacy-related fields needing special care
 
-### 11.1. Marketing preference và lựa chọn của người dùng
+### 11.1. Marketing preferences and user choices
 
-Giả sử:
+Suppose:
 
-- UI không hiển thị lựa chọn nhận tin.
-- Backend đặt mặc định `marketing_opt_in=true`.
-- Preference Service có trạng thái `UNSET`.
-- CRM có `true` sau batch migration.
+- UI does not show messaging opt-in options.
+- Backend defaults `marketing_opt_in=true`.
+- Preference Service shows `UNSET`.
+- CRM shows `true` after a batch migration.
 
-Không thể lấy “giá trị xuất hiện nhiều nhất” để kết luận người dùng **đã chủ động đồng ý**. Phải phân biệt **dữ liệu do người dùng xác nhận, giá trị hệ thống suy ra, trạng thái chưa chọn và điều kiện xử lý thực tế**.
+You cannot use "most frequent value" to conclude the user **actively opted in**. Distinguish **user-confirmed values, system-inferred values, unset states, and actual processing conditions**.
 
-Nếu nghiệp vụ/điều kiện pháp lý yêu cầu một hành động rõ, metadata phải phản ánh đúng hành động đó. Đồng thời, không kết luận rằng **mọi hoạt động xử lý** luôn cần consent: căn cứ và nghĩa vụ cụ thể phải được thẩm định theo bối cảnh.
+Where operations/legal conditions require affirmative action, metadata must accurately reflect that action. At the same time, do not assume **every processing activity** always requires consent: specific bases and duties must be evaluated in context.
 
-### 11.2. Dữ liệu cá nhân được chủ thể yêu cầu sửa
+### 11.2. Personal data subject to rectification requests
 
-Một nguồn lịch sử có thể vẫn cần lưu theo nghĩa vụ xác định, trong khi hệ thống vận hành phải dùng giá trị đã được sửa. Nên tách **current operational view**, **historical record** và **correction/rectification state**.
+A historical source may still require retention under specific obligations while operational systems must use corrected values. Separate **current operational views**, **historical records**, and **correction/rectification states**.
 
-Không dùng lý do “hệ thống cũ chưa đồng bộ” để mặc định tiếp tục chia sẻ một trường đã có xác minh sai, nếu rủi ro và nghĩa vụ yêu cầu xử lý. Cần workflow thông báo/đồng bộ downstream theo phạm vi.
+Never cite "legacy systems haven't synced yet" to keep sharing a verified-inaccurate field when risks and obligations demand remediation. Maintain scoped downstream notification/sync workflows.
 
-### 11.3. Pseudonym và identity mapping
+### 11.3. Pseudonyms and identity mappings
 
-Hai pseudonym giống nhau ở **hai scope** khác nhau không tự chứng minh là cùng người. Một global hashed email có thể vô tình nối dữ liệu nhiều purpose; một phone number chung gia đình không phải định danh người duy nhất.
+Matching pseudonyms across **two different scopes** do not prove the same person. A global hashed email can accidentally link data across purposes; a shared household phone number is not a unique person identifier.
 
-Một conflict ở identity resolution cần review đặc biệt vì có thể dẫn tới **trộn quyền truy cập, lịch sử hành vi hoặc yêu cầu xóa/sửa của hai chủ thể**.
+Identity-resolution conflicts require special review because errors can **mix access rights, behavioral histories, or correction/deletion requests of two individuals**.
 
-### 11.4. Dữ liệu nhạy cảm trong văn bản tự do
+### 11.4. Sensitive data in free text
 
-Ghi chú giao hàng, ticket hỗ trợ hoặc mô tả sự cố có thể chứa dữ liệu cá nhân mà schema không thể dự đoán. Không gửi raw notes sang hệ reconciliation hoặc log để “so sánh semantic” nếu mục đích có thể hoàn thành bằng trạng thái/flag an toàn hơn.
+Delivery notes, support tickets, or incident descriptions can contain unpredictable personal data. Never send raw notes to reconciliation engines or logs for "semantic matching" if safer statuses/flags meet the goal.
 
-## 12. Privacy by design khi đối chiếu và sửa dữ liệu
+## 12. Privacy by design during comparison and correction
 
-Giải quyết conflicting source có thể **làm tăng thu thập** nếu team quyết định sao chép mọi data store vào một “golden record hub”. Phải áp tối thiểu hóa **ngay trong reconciliation**.
+Resolving conflicting sources can **increase collection** if teams copy every store into a "golden record hub." Enforce minimization **inside reconciliation itself**.
 
-### 12.1. Phương pháp ưu tiên
+### 12.1. Preferred practices
 
-1. **Xác định đúng quyết định cần đưa ra:** giao vận đơn nào? báo cáo metric nào? sửa preference nào?
-2. **Chọn đúng field/subject/time** cần đối chiếu, không lấy hồ sơ đầy đủ.
-3. **So sánh tại nguồn hoặc vùng xử lý hạn quyền** khi có thể; trả trạng thái/conflict code cho nơi không cần bản rõ.
-4. **Chỉ giữ provenance metadata cần thiết** để giải trình; không lưu raw bản sao mãi.
-5. **Tách quyền** đọc claim, chọn claim, sửa record, tra danh tính, xuất dữ liệu và đóng case.
-6. **Giới hạn retention** của case evidence, raw samples, cache, retry và bản xuất; đánh giá ngoại lệ.
-7. **Tái áp dụng dữ liệu đúng** ở downstream theo purpose, không fan-out toàn bộ lịch sử nếu chỉ cần cập nhật một field.
+1. **Identify the exact decision needed:** which shipment to deliver? which metric to report? which preference to honor?
+2. **Select only fields/subjects/times** needing comparison—never pull full profiles.
+3. **Compare at the source or restricted zones** where possible; return status/conflict codes where plaintext is unneeded.
+4. **Keep only needed provenance metadata** for accountability; never store raw copies forever.
+5. **Separate permissions** for reading claims, proposing, verifying, editing, exporting, and auditing.
+6. **Limit retention** of case evidence, raw samples, caches, retries, and exports; assess exceptions.
+7. **Reapply accurate data** downstream per purpose—never fan out full history when only one field changed.
 
-### 12.2. Mã hóa không thay giải quyết chất lượng
+### 12.2. Encryption does not fix data quality
 
-Mã hóa địa chỉ sai vẫn tạo địa chỉ sai. Một service có quyền giải mã có thể gửi **bản sai** cho đối tác. Cần validation, authority rules, correction workflow và provenance cùng với IAM/mã hóa.
+Encrypting a wrong address still yields a wrong address. A service authorized to decrypt can send **wrong copies** to partners. Validation, authority rules, correction workflows, and provenance are needed alongside IAM/encryption.
 
-### 12.3. Masking và pseudonymization có giới hạn
+### 12.3. Masking and pseudonymization have limits
 
-Masking ở dashboard giúp người vận hành chỉ nhìn vài ký tự, nhưng bản nguồn vẫn cần kiểm tra tính chính xác. Pseudonymization làm giảm tiếp xúc định danh trong phân tích, nhưng một pseudonym gắn với người sai sẽ làm join nhầm và có thể gây hậu quả lớn.
+Dashboard masking lets operators see only partial characters, yet source records still need accuracy checks. Pseudonymization limits identifier exposure in analytics, yet a pseudonym bound to the wrong person corrupts joins with major impact.
 
-Không dùng hash không khóa của email/điện thoại làm “đối chiếu vô danh” mặc định; rủi ro dictionary attack và liên kết vẫn tồn tại.
+Never treat unkeyed hashes of emails/phones as "anonymous matching" by default; dictionary attacks and linkability risks persist.
 
-### 12.4. Nguồn sai có thể gây tác hại không đo bằng số dòng
+### 12.4. Wrong sources cause harm not captured by row counts
 
-Sai địa chỉ của một người có thể gây lộ nơi ở hoặc giao nhầm hàng; sai preference của một nhóm có thể dẫn tới tiếp thị ngoài kỳ vọng; sai identity mapping có thể lộ lịch sử của người này cho người khác. Đừng dùng **mức khớp phần trăm cao** để bỏ qua các trường hợp cá nhân có tác động nghiêm trọng.
+One person's wrong address can expose a home location or misdeliver goods; one group's wrong preferences can cause unwanted marketing; one bad identity mapping can leak one person's history to another. Never use **high aggregate match percentages** to overlook severe individual-level impacts.
 
-## 13. Workflow xử lý xung đột có owner
+## 13. Owner-backed conflict resolution workflow
 
-### Bước 1 — Phát hiện có kiểm chứng
+### Step 1 — Verifiable detection
 
-Nhận cảnh báo từ contract test, comparison job, event consumer, đối tác, người dùng hoặc bộ phận hỗ trợ. Ghi `conflict_ref` và loại sai khác, không đính kèm toàn bộ raw payload.
+Receive alerts from contract tests, diff jobs, event consumers, partners, users, or support. Record `conflict_ref` and discrepancy type without attaching full raw payloads.
 
-### Bước 2 — Khoanh phạm vi
+### Step 2 — Scope containment
 
-Xác minh subject/tenant, field, purpose, time và source lineage; loại bỏ sai khác do format/đơn vị/thời gian. Không để một người có quyền ở tenant A xem claim của tenant B chỉ vì cùng conflict queue.
+Verify subject/tenant, field, purpose, time, and source lineage; eliminate format/unit/time differences. Never let someone authorized in Tenant A view Tenant B's claims just because they share a conflict queue.
 
-### Bước 3 — Xác định tác động
+### Step 3 — Impact assessment
 
-Có quyết định nghiệp vụ đang dựa trên trường này không? Có dữ liệu bị chia sẻ cho bên ngoài, đưa vào log, tạo báo cáo hoặc dùng để xác minh danh tính không? Có rủi ro sửa trái phép cần escalation an ninh không?
+Do active business decisions depend on this field? Was data shared externally, logged, reported, or used for identity verification? Are there unauthorized-edit indicators needing security escalation?
 
-### Bước 4 — Áp trạng thái bảo vệ tạm
+### Step 4 — Temporary protective states
 
-Đối với hành động rủi ro cao, có thể **giữ lại xuất dữ liệu hoặc yêu cầu xác minh**; đối với tính năng không cần field xung đột, có thể tiếp tục xử lý bằng projection đã giảm dữ liệu. Không áp `fail open` hoặc `fail closed` máy móc cho toàn hệ thống; thiết kế theo mức tác động và nhu cầu thiết yếu.
+For high-risk actions, **hold exports or require verification**; for features not needing the conflicted field, continue using reduced projections. Never apply mechanical `fail open` or `fail closed` system-wide; design by impact and essential needs.
 
-### Bước 5 — Chọn người/nguồn có thẩm quyền
+### Step 5 — Select authoritative source/person
 
-Dựa trên authority matrix được phê duyệt, xác minh actor, workflow và chứng cứ. Những trường hợp không đủ căn cứ phải để `PENDING_VERIFICATION` thay vì đoán.
+Using the approved authority matrix, verify actor, workflow, and evidence. Cases lacking sufficient basis must stay `PENDING_VERIFICATION` rather than guessing.
 
-### Bước 6 — Quyết định có version
+### Step 6 — Versioned decision
 
-Ghi lựa chọn và lý do: tách bối cảnh, chấp nhận claim, yêu cầu sửa, giữ lịch sử, loại field không cần hoặc escalation. Thực thi concurrency control để tránh một update mới làm mất kết quả đã xác minh.
+Record choice and rationale: split context, accept claim, request correction, retain history, drop unneeded field, or escalate. Enforce concurrency controls so newer updates do not overwrite verified outcomes.
 
-### Bước 7 — Phát sự kiện correction tối thiểu
+### Step 7 — Emit minimal correction events
 
-Đối với downstream thực sự dùng field này, phát event/command có scope rõ và quyền thích hợp. Không tự gửi toàn bộ hồ sơ cho mọi consumer chỉ để “đồng bộ cho chắc”.
+For downstream consumers truly using the field, emit scoped events/commands under proper authorization. Never broadcast whole profiles to every consumer just to "sync safely."
 
-### Bước 8 — Kiểm tra bản sao và tác động trước đó
+### Step 8 — Check copies and prior impact
 
-Xác định analytics, cache, search index, export, log, vendor, backup và bản test nào đã nhận dữ liệu sai. Không kết luận đã sửa chỉ vì primary DB đổi giá trị.
+Identify which analytics, caches, search indexes, exports, logs, vendors, backups, and test datasets received wrong data. Never mark resolved just because the primary DB changed.
 
-### Bước 9 — Theo dõi và đóng case
+### Step 9 — Track and close case
 
-Ghi trạng thái thực hiện, kết quả xác minh, exception, owner, thời điểm review và residual risk. Nếu nguồn có quyền cung cấp chứng cứ mới, workflow cho phép reopen.
+Record execution state, verification results, exceptions, owner, review date, and residual risk. If an authoritative source supplies new evidence, allow reopening.
 
 ```mermaid
 flowchart TD
-    A[Detect conflicting claim] --> B[Kiểm tra cùng identity/field/purpose/time?]
-    B -->|Không| C[Tách ngữ nghĩa hoặc scope, không ghi đè]
-    B -->|Có| D[Normalize/version/provenance]
-    D --> E{Quy tắc authority đủ kết luận?}
-    E -->|Có| F[Chọn state theo policy và version]
-    E -->|Chưa| G[Pending verification + giảm hành động rủi ro]
-    G --> H[Owner/reviewer đánh giá evidence]
+    A[Detect conflicting claim] --> B[Same identity/field/purpose/time?]
+    B -->|No| C[Separate semantics or scope, do not overwrite]
+    B -->|Yes| D[Normalize/version/provenance]
+    D --> E{Authority rules sufficient?}
+    E -->|Yes| F[Select state per policy and version]
+    E -->|Not yet| G[Pending verification + reduce risky actions]
+    G --> H[Owner/reviewer assesses evidence]
     H --> F
-    F --> I[Publish correction đúng consumer]
-    I --> J[Kiểm tra cache/export/log/vendor/retention]
+    F --> I[Publish correction to right consumers]
+    I --> J[Check cache/export/log/vendor/retention]
     J --> K[Audit metadata + verification]
-    K --> L{Có chứng cứ hoặc drift mới?}
-    L -->|Có| B
-    L -->|Không| M[Close case có residual risk]
+    K --> L{New evidence or drift?}
+    L -->|Yes| B
+    L -->|No| M[Close case with residual risk]
 ```
 
-## 14. Thiết kế API và service trong Java/Spring Boot
+## 14. API and service design in Java/Spring Boot
 
-Mục tiêu ví dụ là **các quyết định có thể kiểm chứng**, không xây một bộ hòa giải tự động thay thế mọi logic nghiệp vụ.
+The goal of these examples is **verifiable decisions**, not building an auto-reconciler that replaces all business logic.
 
-### 14.1. Mô hình claim tối thiểu
+### 14.1. Minimal claim model
 
 ```java
-// Minh họa Java: chưa bao gồm validation, storage, auth hoặc crypto.
+// Java illustration: omits validation, storage, auth, or crypto.
 public record FieldClaim(
     String businessObjectRef,
     String fieldId,
@@ -618,9 +618,9 @@ public enum ResolutionDecision {
 }
 ```
 
-`protectedValueRef` là tham chiếu minh họa tới giá trị được bảo vệ. Không đặt raw địa chỉ, email hoặc token trong một object dùng làm log/metric. Giá trị cần so sánh phải được đọc **ở môi trường/luồng có quyền**, đúng scope.
+`protectedValueRef` is an illustrative reference to a protected value. Never place raw addresses, emails, or tokens in objects used for logging/metrics. Values needing comparison must be read **in an authorized environment/flow** with proper scope.
 
-### 14.2. Quy tắc giải quyết theo policy
+### 14.2. Policy-based resolution rules
 
 ```java
 public ResolutionDecision evaluate(
@@ -655,16 +655,16 @@ public ResolutionDecision evaluate(
 }
 ```
 
-Đây là **pseudocode Java**: `AuthenticatedWorkload`, `ResolutionPolicy`, `authorization` và helper functions không phải API mặc định của Spring. Một implementation thực tế còn cần xác thực actor, tenant, input contract, dữ liệu so sánh, transaction, lỗi, idempotency, concurrency và audit.
+This is **Java pseudocode**: `AuthenticatedWorkload`, `ResolutionPolicy`, `authorization`, and helper methods are not built-in Spring APIs. Real implementations still require actor/tenant authentication, input contracts, comparison data handling, transactions, errors, idempotency, concurrency, and audits.
 
-**Không để policy được chọn chỉ vì client gửi `sourceId=trusted` hoặc `verified=true`.** Nguồn/actor/version phải được xác thực qua hạ tầng và workflow đáng tin.
+**Never let policy selection trust client-supplied `sourceId=trusted` or `verified=true`.** Sources/actors/versions must be authenticated via trusted infrastructure and workflows.
 
-### 14.3. Kiểm soát optimistic concurrency
+### 14.3. Optimistic concurrency control
 
-Nếu reviewer xác nhận trạng thái ở version 8, nhưng trong lúc xử lý một event hợp lệ đã đưa sang version 9, thao tác `UPDATE` dựa trên dữ liệu cũ phải bị phát hiện:
+If a reviewer confirms state at version 8 while a valid concurrent event advances it to version 9, an `UPDATE` based on stale assumptions must be caught:
 
 ```sql
--- SQL minh họa; truyền tham số đúng kiểu và kiểm tra affected rows.
+-- Illustrative SQL; pass typed parameters and check affected rows.
 UPDATE shipment_current_state
 SET status_code = :new_status,
     state_version = state_version + 1
@@ -673,11 +673,11 @@ WHERE shipment_ref = :shipment_ref
   AND state_version = :expected_version;
 ```
 
-Nếu số dòng cập nhật bằng **0**, hệ thống không nên coi update thành công. Có thể cần đọc lại trạng thái đã được phân quyền và đánh giá conflict mới. Đối với các nghiệp vụ phức tạp, transaction, uniqueness và isolation phải được thiết kế theo database và workflow thực tế.
+If affected rows equal **0**, do not treat the update as successful. Re-read authorized state and evaluate the new conflict. For complex workflows, design transactions, uniqueness, and isolation around actual database and business mechanics.
 
-### 14.4. Không trả raw claims cho mọi người dùng
+### 14.4. Do not return raw claims to all users
 
-API dashboard vận hành có thể chỉ cần:
+An operations dashboard API may only need:
 
 ```json
 {
@@ -690,28 +690,28 @@ API dashboard vận hành có thể chỉ cần:
 }
 ```
 
-Đây là fixture giả lập. Không có địa chỉ thật hoặc hai bản raw trong response. Người có thẩm quyền xác minh có thể được cấp **luồng riêng với trường đủ cần**, hạn quyền và audit.
+This is a simulated fixture—no real addresses or dual raw payloads in the response. Authorized verifiers can use a **separate scoped flow** with strict access and auditing.
 
-### 14.5. Xử lý thiếu nguồn và lỗi registry
+### 14.5. Handling missing sources and registry outages
 
-Nếu authority registry hoặc upstream service không sẵn sàng, không tự chọn giá trị mới nhất để ghi đè hoặc coi dữ liệu chưa xác minh là chính thức. Có thể:
+If the authority registry or an upstream service is unavailable, never auto-pick the latest value to overwrite or treat unverified data as official. Options:
 
-- Giữ state hiện hành nếu vẫn phù hợp và **không hành động rủi ro**.
-- Đưa request vào queue hạn chế có TTL, retry và idempotency.
-- Chuyển case `PENDING_VERIFICATION`.
-- Từ chối export hoặc thay đổi nhạy cảm cho tới khi xác minh.
-- Tiếp tục những tác vụ không cần field đang xung đột.
+- Keep current state if still suitable and **avoid risky actions**.
+- Queue requests in a restricted TTL queue with retries and idempotency.
+- Route cases to `PENDING_VERIFICATION`.
+- Block exports or sensitive changes until verified.
+- Allow tasks unaffected by the conflicted field to proceed.
 
-Chọn fallback phải dựa vào mục đích, an toàn của người sử dụng và khả năng vận hành, không mặc định khóa toàn bộ dịch vụ.
+Fallbacks must fit purpose, user safety, and operability rather than locking down the entire service by default.
 
-## 15. SQL và dữ liệu dẫn xuất: tìm sai khác có kiểm soát
+## 15. SQL and derived data: controlled discrepancy detection
 
-### 15.1. So sánh những trường có cùng ý nghĩa
+### 15.1. Comparing fields with matching semantics
 
-Một truy vấn đối chiếu cần **join trên khóa đã xác minh**, scope theo tenant và purpose, tránh `SELECT *`:
+A reconciliation query must **join on verified keys**, scope by tenant and purpose, and avoid `SELECT *`:
 
 ```sql
--- Ví dụ sơ đồ giả định trong vùng reconciliation hạn quyền.
+-- Illustrative schema example inside an authorized reconciliation zone.
 SELECT
     o.shipment_ref,
     o.state_version AS order_version,
@@ -726,39 +726,39 @@ WHERE o.tenant_ref = :authorized_tenant
   AND o.status_code <> c.status_code;
 ```
 
-Kết quả này chỉ nêu **bất đồng trạng thái thô**, không chứng minh giá trị nào đúng. Phải kiểm tra effective time, phiên bản sự kiện và state transition; dữ liệu thay đổi hoặc `NULL` có thể cần logic so sánh riêng. Không nên đưa raw địa chỉ hoặc thông tin cá nhân vào kết quả báo cáo rộng quyền.
+This shows only **raw status disagreement**, without proving which side is right. Inspect effective times, event versions, and state transitions; edits or `NULL`s may need special comparison logic. Avoid putting raw addresses or personal info into wide-audience report outputs.
 
-### 15.2. Không biến `NULL` thành “không xung đột”
+### 15.2. Do not turn `NULL` into "no conflict"
 
-Trong SQL, `A <> B` thường trả về UNKNOWN khi có `NULL` và có thể không hiện trong `WHERE`. Nếu mục tiêu là kiểm tra trường chưa biết, cần quy định rõ:
+In SQL, `A <> B` returns UNKNOWN when `NULL` is involved and drops from `WHERE` results. When checking unknown fields, specify clearly:
 
-- Hai giá trị `NULL` có cùng nghĩa “không có thông tin” trong workflow không?
-- Một `NULL` có nghĩa “chưa được nhập” hay “đã yêu cầu xóa”?
-- Có sự kiện correction hoặc deletion cần xử lý riêng không?
+- Do two `NULL`s share the meaning "no info" in this workflow?
+- Does a `NULL` mean "not yet entered" or "deletion requested"?
+- Are there correction or deletion events needing separate handling?
 
-Một số DB có toán tử so sánh null-safe như `IS DISTINCT FROM`; không tự dùng tùy tiện nếu contract ngữ nghĩa khác hoặc database không hỗ trợ. **So sánh dữ liệu là quyết định nghiệp vụ, không chỉ là toán tử SQL.**
+Some DBs provide null-safe operators like `IS DISTINCT FROM`; do not use them arbitrarily if contract semantics differ or the DBMS lacks support. **Comparing data is a business decision, not just a SQL operator.**
 
-### 15.3. Normalization và log đối chiếu
+### 15.3. Normalization and reconciliation logs
 
-Chạy batch normalize trên trường cá nhân có thể tạo bảng tạm chứa raw địa chỉ/điện thoại. Nên giới hạn thời gian, quyền, loại trường, lưu tạm và logging; chỉ giữ những bản raw cần cho xử lý có cơ sở. **Hash không khóa** của email/phone không mặc nhiên biến bảng đối chiếu thành anonymous.
+Running batch normalization on personal fields can produce temp tables with raw addresses/phones. Limit retention, permissions, field types, temp storage, and logging; retain only justified raw records. **Unkeyed hashes** of email/phone do not automatically render comparison tables anonymous.
 
 ### 15.4. Change Data Capture (CDC)
 
-Một hệ thống CDC truyền thay đổi từ nguồn sang warehouse, nhưng:
+A CDC pipeline streams changes from source to warehouse, yet:
 
-- Dữ liệu dẫn xuất có thể chậm hơn nguồn.
-- Event retry có thể đến lại nhiều lần.
-- Schema mới có thể thêm trường nhạy cảm vào stream.
-- Snapshot ban đầu và incremental event có thể đè lên nhau.
-- Đồng hồ producer và consumer có thể không đồng bộ.
+- Derived data can lag behind the source.
+- Retried events may arrive repeatedly.
+- New schemas may inject sensitive fields into the stream.
+- Initial snapshots and incremental events can overlap.
+- Producer and consumer clocks may drift.
 
-Cần phân biệt **replication lag** với **source conflict**. Consumer nên dùng source version/ordering trong scope và duy trì phép biến đổi đúng version, không xem `ingested_at` là thời điểm sự thật có hiệu lực.
+Distinguish **replication lag** from **source conflicts**. Consumers should use scoped source versions/ordering and versioned transforms, never treating `ingested_at` as effective truth time.
 
-## 16. Distributed systems: eventual consistency và out-of-order event
+## 16. Distributed systems: eventual consistency and out-of-order events
 
-### 16.1. Ví dụ trạng thái vận đơn
+### 16.1. Shipment status example
 
-Một carrier phát:
+A carrier emits:
 
 ```text
 event #101: PICKED_UP at 09:00
@@ -766,33 +766,33 @@ event #102: IN_TRANSIT at 09:20
 event #103: DELIVERED at 10:15
 ```
 
-Do retry, consumer có thể nhận `#103` rồi mới `#102`. Nếu consumer cập nhật state theo thời điểm nhận, trạng thái có thể quay từ `DELIVERED` về `IN_TRANSIT`.
+Due to retries, the consumer might receive `#103` before `#102`. If the consumer updates state by arrival time, status can regress from `DELIVERED` to `IN_TRANSIT`.
 
-**Control:** kiểm tra event identity, source/tenant/shipment, sequence, state transition và idempotency. Nếu event chưa rõ ordering, giữ `PENDING_VERIFICATION` hoặc tái đồng bộ theo API đã được duyệt thay vì đoán.
+**Control:** check event identity, source/tenant/shipment, sequence, state transitions, and idempotency. If ordering is unclear, hold at `PENDING_VERIFICATION` or resync from an approved API rather than guessing.
 
-### 16.2. Duplicates khác conflicts
+### 16.2. Duplicates differ from conflicts
 
-Hai event **cùng event ID và nội dung** đến hai lần có thể là retry/idempotent duplicate, không phải hai claim xung đột. Hai event khác nhau nhưng cùng source version và payload khác nhau có thể là tình huống nghiêm trọng cần điều tra tính toàn vẹn.
+Two events **sharing event ID and content** arriving twice are likely retry/idempotent duplicates, not two conflicting claims. Two distinct events sharing a source version yet differing in payload can be a serious integrity issue requiring investigation.
 
-Không hợp nhất bằng cách chỉ bỏ những bản có cùng `shipment_ref`, vì một vận đơn có nhiều sự kiện hợp lệ.
+Never deduplicate merely by dropping rows with the same `shipment_ref`, as one shipment has many valid events.
 
-### 16.3. Idempotency không thay authorization
+### 16.3. Idempotency does not replace authorization
 
-Một event có ID duy nhất nhưng phát từ **nguồn không có quyền** vẫn không được phép cập nhật. Cần xác thực producer, quyền và scope **trước** hoặc trong quá trình ghi trạng thái.
+An event with a unique ID emitted by an **unauthorized source** must still be rejected. Authenticate producers, permissions, and scope **before** or during state persistence.
 
-### 16.4. Hòa giải sau outage
+### 16.4. Reconciling after outages
 
-Khi consumer bị gián đoạn, backlog có thể gồm sự kiện cũ và mới. Thay vì phát lại tất cả raw customer data tới mọi hệ, có thể đồng bộ **những state/field cần thiết** theo source version và purpose đã được kiểm chứng.
+When a consumer goes down, backlogs mix old and new events. Rather than replaying all raw customer data across every system, sync **only needed states/fields** by verified source version and purpose.
 
-Đồng bộ lại phải kiểm tra yêu cầu xóa/hạn chế đã phát sinh trong lúc outage để tránh hồi sinh dữ liệu không còn được phép dùng.
+Resynchronization must also check deletion/restriction requests raised during the outage so disallowed data is never resurrected.
 
-## 17. Bên nhận, export và sửa sai downstream
+## 17. Recipients, exports, and downstream remediation
 
-Một record đã được chia sẻ có thể còn tồn tại **ngoài khả năng ghi đè trực tiếp của hệ thống nguồn**.
+A shared record can persist **beyond the source system's direct overwrite reach**.
 
-### 17.1. Correction event có phạm vi
+### 17.1. Scoped correction events
 
-Nếu một địa chỉ giao của **một vận đơn đang thực hiện** được sửa hợp lệ, sự kiện correction có thể chỉ cần:
+If a delivery address for an **active shipment** is validly corrected, the correction event may only need:
 
 ```json
 {
@@ -806,33 +806,33 @@ Nếu một địa chỉ giao của **một vận đơn đang thực hiện** đ
 }
 ```
 
-Ví dụ này **không chứa raw địa chỉ**. Carrier được xác thực có thể truy xuất phần dữ liệu cần trong workflow được phép. Một hệ thống khác có thể cần payload được bảo vệ gửi trực tiếp; thiết kế phụ thuộc tích hợp và khả năng vận hành, nhưng **không mặc định broadcast toàn bộ hồ sơ khách**.
+This example **contains no raw address**. The authenticated carrier retrieves needed data via an authorized workflow. Other systems may require protected payloads directly depending on integration constraints, yet **never broadcast full customer profiles by default**.
 
-### 17.2. Onward sharing và sử dụng sai mục đích
+### 17.2. Onward sharing and misuse
 
-Nếu đối tác vận chuyển đã chia sẻ dữ liệu cho đơn vị chặng cuối, việc sửa đúng ở hệ thống nguồn chưa chắc lan tới bên nhận tiếp theo. Cần biết:
+If a shipping partner shared data with a last-mile subcontractor, fixing the source may not reach onward recipients. Track:
 
-- Recipient chính và những onward recipients được phép.
-- Contract và phương thức correction/revocation.
-- Tập trường nhận, row scope và thời điểm sử dụng.
-- Retention, cache, export, backup và quyền còn hiệu lực.
-- Bằng chứng xác nhận bản cần sửa đã được xử lý theo thỏa thuận và nghĩa vụ áp dụng.
+- Primary recipients and authorized onward recipients.
+- Contracts and correction/revocation mechanisms.
+- Field sets, row scopes, and usage timestamps.
+- Retention, caches, exports, backups, and active permissions.
+- Confirmation evidence that corrections were applied per agreements and obligations.
 
-### 17.3. BI và báo cáo lịch sử
+### 17.3. BI and historical reporting
 
-Một chỉ số trong báo cáo tuần trước có thể khác sau khi một giao dịch được sửa hồi tố. Cần quyết định **report-as-known-at-time** so với **report-restated-with-corrections** theo định nghĩa metric và nhu cầu giải trình.
+A metric in last week's report can change after a retroactive transaction correction. Decide between **report-as-known-at-time** and **report-restated-with-corrections** per metric definition and accountability needs.
 
-Không âm thầm ghi đè lịch sử báo cáo nếu điều đó làm mất khả năng giải thích số liệu; cũng không nhất thiết giữ vĩnh viễn raw dữ liệu cá nhân chỉ để phục vụ đối soát.
+Never silently rewrite historical reports if that destroys explainability; equally, never retain raw personal data forever just for reconciliation.
 
-### 17.4. Dừng chia sẻ khi trạng thái không chắc chắn
+### 17.4. Halt sharing when state is uncertain
 
-Nếu mâu thuẫn có thể dẫn tới gửi địa chỉ của **người không liên quan** cho carrier hoặc gửi preference sai cho marketing vendor, nên cân nhắc **chặn chính hành động chia sẻ rủi ro** cho tới khi xác minh, thay vì phát giá trị được chọn bằng một heuristic không có cơ sở.
+If a conflict could send an **unrelated person's** address to a carrier or wrong preferences to a marketing vendor, consider **blocking the risky sharing action itself** until verified, rather than emitting values picked by unfounded heuristics.
 
-## 18. Log, audit và bằng chứng: không nhân bản conflict thành dữ liệu thừa
+## 18. Logs, audits, and evidence: avoid duplicating conflicts into superfluous data
 
-### 18.1. Dòng log tốt hơn
+### 18.1. Better log lines
 
-Tránh:
+Avoid:
 
 ```text
 ERROR Conflict found:
@@ -840,7 +840,7 @@ sourceA={"email":"...", "address":"...", "phone":"..."}
 sourceB={"email":"...", "address":"...", "phone":"..."}
 ```
 
-Ưu tiên:
+Prefer:
 
 ```text
 WARN event=data_conflict_detected
@@ -853,83 +853,83 @@ WARN event=data_conflict_detected
      schema_version=3
 ```
 
-Nếu `conflict_ref` nối được với người thật, log vẫn là metadata cần hạn quyền, phân loại và retention. Không sử dụng log như kho lưu **hai bản raw** để thuận tiện debug.
+If `conflict_ref` can link to a real person, logs remain metadata requiring access limits, classification, and retention. Never use logs to store **dual raw copies** for debugging convenience.
 
-### 18.2. Audit sự kiện sửa cần gì?
+### 18.2. What should correction audits record?
 
-- Actor/service được xác thực và role hợp lệ.
-- Business object/field và purpose.
-- Conflict/review reference, source version và policy version.
-- Quyết định, trạng thái, thời điểm, kết quả và downstream correction reference.
-- Bằng chứng kiểm tra quyền và cách khôi phục theo quy định.
-- Lý do thay đổi **dưới dạng mã hoặc metadata được kiểm soát**, không chứa ghi chú riêng tư ngoài nhu cầu.
+- Authenticated actor/service and valid role.
+- Business object/field and purpose.
+- Conflict/review reference, source version, and policy version.
+- Decision, state, timestamp, outcome, and downstream correction reference.
+- Permission-check evidence and recovery mechanisms per policy.
+- Change rationale **as controlled codes or metadata**, without unneeded private notes.
 
-Với một số tình huống điều tra, có thể cần bảo tồn bằng chứng chi tiết hơn trong kho hạn quyền có thời hạn và quy trình riêng. Nhưng **không mặc định giữ raw mọi claim vĩnh viễn** trong log ứng dụng.
+Some investigations need finer evidence in time-bound, restricted stores under separate workflows. Never retain raw copies of every claim forever in application logs.
 
-### 18.3. Không bỏ qua log của framework và SDK
+### 18.3. Do not overlook framework and SDK logs
 
-Even when business service logs only metadata, HTTP middleware, gateway, ORM SQL parameters, tracing baggage, exception message, collector error logs và APM có thể ghi raw claim. Test cả **happy path, conflict path, timeout, retry, DLQ và exception**.
+Even when business services log only metadata, HTTP middleware, gateways, ORM SQL parameters, tracing baggage, exception messages, collector error logs, and APM can capture raw claims. Test **happy paths, conflict paths, timeouts, retries, DLQs, and exceptions**.
 
-### 18.4. Báo cáo dữ liệu sai không nên chứa dữ liệu thật
+### 18.4. Bad-data reports should not hold real data
 
-Để chứng minh reconciliation engine phát hiện mâu thuẫn, dùng **synthetic fixture** và thống kê theo field/reason/version. Khi cần kiểm tra production, chỉ người có quyền trong workflow được phép xem giá trị thật; không dán ảnh raw hồ sơ vào ticket.
+To prove a reconciliation engine detects conflicts, use **synthetic fixtures** and statistics by field/reason/version. When production inspection is required, only workflow-authorized staff may view real values; never paste raw record screenshots into tickets.
 
-## 19. Retention, bản sao và xóa sau correction
+## 19. Retention, copies, and post-correction deletion
 
-### 19.1. “Chọn nguồn đúng” không tự xóa nguồn sai
+### 19.1. "Selecting the right source" does not automatically delete wrong copies
 
-Một cập nhật thành công ở Order DB có thể chưa thay:
+A successful update in Order DB may leave unchanged:
 
-- Cache của Shipping Service.
-- Search index và data warehouse.
-- Queue retry/DLQ chứa payload cũ.
-- CSV export đã tải hoặc gửi đối tác.
-- Error log, APM và archive.
-- Backup, snapshot và bản restore.
-- Production dump dùng trong test.
-- Mapping hoặc hồ sơ pseudonym khác liên kết từ dữ liệu sai.
+- Shipping Service's cache.
+- Search indexes and data warehouses.
+- Retry queues/DLQs carrying old payloads.
+- Downloaded or partner-sent CSV exports.
+- Error logs, APM, and archives.
+- Backups, snapshots, and restores.
+- Production dumps used in testing.
+- Mappings or other pseudonymous profiles linked from wrong data.
 
-Cần data map và workflow correction riêng cho những nơi thực sự có bản sao.
+Data maps and explicit correction workflows are needed wherever copies actually exist.
 
-### 19.2. Phân biệt dữ liệu lịch sử và dữ liệu thừa
+### 19.2. Distinguish historical data from superfluous data
 
-Một bản địa chỉ tại thời điểm đặt đơn có thể cần giữ để giải thích quyết định nghiệp vụ theo mục đích/điều kiện được duyệt. Nhưng file tạm copy toàn bộ hồ sơ khách để debug xung đột có thể không cần giữ.
+An address snapshot at order placement may need retention to explain business decisions under approved purposes/conditions. Temporary files copying full customer profiles to debug a conflict generally do not.
 
-Không dùng khẩu hiệu “accuracy” để mặc định lưu mãi mọi phiên bản dữ liệu. Retention phải được đánh giá theo **mục đích, nghĩa vụ, quyền truy cập, tác động và khả năng xóa**.
+Never invoke "accuracy" to justify keeping every data version forever. Evaluate retention by **purpose, obligations, access rights, impact, and deletability**.
 
-### 19.3. Xử lý yêu cầu sửa/xóa hợp lệ
+### 19.3. Handling valid rectification/deletion requests
 
-Một quy trình tham khảo:
+Reference workflow:
 
-1. Xác minh yêu cầu, chủ thể/phạm vi và những điều kiện/ngoại lệ áp dụng.
-2. Tìm đúng asset, field và những claim có thể liên quan theo purpose/time.
-3. Xác định current state, lịch sử cần thiết và các bản sao/recipient.
-4. Thực hiện correction/deletion hoặc biện pháp phù hợp theo chính sách.
-5. Ghi event tối thiểu, đồng bộ downstream và kiểm tra kết quả.
-6. Xử lý failure/retry, theo dõi ngoại lệ và bằng chứng thực hiện.
-7. Khi restore backup cũ, tái áp dụng trạng thái đã sửa/xóa/hết hạn trước khi phục vụ bình thường.
+1. Verify request, subject/scope, and applicable conditions/exceptions.
+2. Locate exact assets, fields, and relevant claims by purpose/time.
+3. Determine current state, necessary history, and copies/recipients.
+4. Execute correction/deletion or appropriate measures per policy.
+5. Emit minimal events, sync downstream, and verify outcomes.
+6. Handle failures/retries, track exceptions, and keep execution evidence.
+7. When restoring old backups, reapply corrected/deleted/expired states before normal serving.
 
-Không giả định mọi yêu cầu đều dẫn tới xóa ngay mọi nơi; một số nghĩa vụ lưu giữ, ngoại lệ hoặc giới hạn kỹ thuật có thể cần thẩm định. **Không tuyên bố hoàn tất khi chưa có bằng chứng ở những điểm lưu quan trọng.**
+Never assume every request triggers immediate deletion everywhere; retention duties, exceptions, or technical constraints may require assessment. **Never declare completion without evidence across key storage points.**
 
-### 19.4. Khôi phục backup có thể tái tạo mâu thuẫn
+### 19.4. Restoring backups can reintroduce conflicts
 
-Backup ngày trước có thể giữ claim cũ và authority policy version cũ. Sau restore:
+Yesterday's backup may hold old claims and older authority policy versions. Post-restore:
 
-- Không để snapshot cũ ghi đè state/correction hợp lệ của giai đoạn sau.
-- Tái áp dụng event hoặc mapping correction cần thiết từ nguồn đáng tin.
-- Kiểm tra vòng đời và những dữ liệu đã hết hạn/xóa hợp lệ.
-- Kiểm tra key/version, quyền và consumer reprocessing.
-- Có runbook và thử nghiệm restore bằng dữ liệu giả lập.
+- Prevent old snapshots from overwriting later valid states/corrections.
+- Replay or reconcile needed correction events/mappings from trusted sources.
+- Verify lifecycles and lawfully expired/deleted data.
+- Check keys/versions, permissions, and consumer reprocessing.
+- Maintain runbooks and test restores using synthetic data.
 
-## 20. Quản lý nguồn mâu thuẫn trong analytics và dashboard
+## 20. Managing conflicting sources in analytics and dashboards
 
-### 20.1. Đừng biến “golden record” thành hồ sơ cá nhân không giới hạn
+### 20.1. Do not turn a "golden record" into an unbounded personal profile
 
-Một pipeline analytics ghép CRM, shipping, payment và support để tạo hồ sơ “đầy đủ nhất” có thể vượt mục đích của báo cáo. Chọn **projection/aggregate theo câu hỏi phân tích**, không tạo bảng định danh hợp nhất chỉ vì có thể join.
+An analytics pipeline joining CRM, shipping, payment, and support to build the "most complete" profile can exceed reporting purposes. Choose **projections/aggregates tailored to analytical questions**, rather than building unified identity tables merely because joins are possible.
 
-### 20.2. Phân biệt thiếu dữ liệu, mâu thuẫn và không hợp lệ
+### 20.2. Separate missingness, conflicts, and invalidity
 
-Một bảng thống kê có thể hiển thị:
+A summary table can display:
 
 - `valid_records`;
 - `missing_field_count`;
@@ -937,328 +937,328 @@ Một bảng thống kê có thể hiển thị:
 - `pending_verification_count`;
 - `out_of_scope_count`.
 
-Những đếm số này **không cần log danh sách tên/địa chỉ** cho mọi người xem. Cần cân nhắc nhóm nhỏ và khả năng suy ra cá nhân từ các tổ hợp filter.
+These counts **need not expose lists of names/addresses** to everyone. Account for small groups and individual inference across filter combinations.
 
-### 20.3. Không tự xóa khỏi báo cáo mà không báo ảnh hưởng
+### 20.3. Do not silently drop records from reports without disclosing impact
 
-Nếu 10% bản ghi bị loại do thiếu thông tin, tỷ lệ giao thành công tính trên phần còn lại có thể bị lệch. Một quality gate phải nêu **nguyên tắc xử lý missing/conflict**, phạm vi số liệu và mức không chắc chắn để người sử dụng không suy ra kết quả quá chắc chắn.
+If 10% of records are dropped due to missing info, delivery success rates over the remainder can skew. Quality gates must state **missing/conflict handling rules**, metric scope, and uncertainty so readers do not draw overconfident conclusions.
 
-### 20.4. Metric definition là một nguồn ngữ nghĩa
+### 20.4. Metric definitions are a semantic source
 
-Hai dashboard “tỷ lệ đơn giao thành công” khác nhau có thể dùng **mẫu số, thời điểm cắt hoặc trạng thái** khác nhau. Đây là xung đột định nghĩa metric, không nhất thiết dữ liệu nguồn sai.
+Two "delivery success rate" dashboards may differ due to **denominators, cutoffs, or included statuses**. That is a metric-definition conflict, not necessarily corrupt source data.
 
-Giải pháp: metric contract/version, lineage tới nguồn và phân biệt report-as-of time, không ép một metric thắng mà không đánh giá purpose.
+Solution: metric contracts/versions, source lineage, and distinguishing report-as-of times rather than picking one winner without reviewing purpose.
 
-## 21. Đánh giá rủi ro và ưu tiên xử lý
+## 21. Risk assessment and remediation prioritization
 
-Không phải mọi conflict cần dừng dịch vụ hoặc escalate cùng mức. Đánh giá:
+Not every conflict demands halting services or identical escalation. Evaluate:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 |---|---|
-| **Data category** | Field có chứa dữ liệu cá nhân, nhạy cảm theo bối cảnh, secret hay dữ liệu kinh doanh quan trọng? |
-| **Decision impact** | Giá trị có dẫn tới giao nhầm, mất quyền, chia sẻ nhầm, thanh toán sai, quyết định ảnh hưởng cá nhân? |
-| **Propagation** | Đã đi tới bao nhiêu hệ thống/recipient/bản sao? |
-| **Time sensitivity** | Quyết định cần ngay, hay có thể chờ xác minh? |
-| **Confidence/evidence** | Nguồn/provenance có xác thực, version và thời điểm đáng tin không? |
-| **Reversibility** | Sửa sai hoặc thu hồi có dễ không? |
-| **Likelihood** | Đường lỗi có đang xảy ra thường xuyên hoặc exposed không? |
-| **Privacy impact** | Có nguy cơ profiling, lộ địa chỉ, nhầm chủ thể, xử lý ngoài purpose không? |
-| **Availability** | Chặn quyết định có ảnh hưởng dịch vụ thiết yếu không? |
-| **Obligations** | Có điều kiện xử lý, yêu cầu sửa hoặc nghĩa vụ liên quan cần review không? |
+| **Data category** | Does the field hold personal data, context-sensitive data, secrets, or critical business data? |
+| **Decision impact** | Can values cause misdelivery, lost access, wrongful sharing, bad payments, or personal harm? |
+| **Propagation** | How many systems/recipients/copies did it reach? |
+| **Time sensitivity** | Is a decision immediate, or can it await verification? |
+| **Confidence/evidence** | Are source/provenance authenticated with trusted version and timestamp? |
+| **Reversibility** | How easily can mistakes be corrected or recalled? |
+| **Likelihood** | Is the bug path frequent or exposed? |
+| **Privacy impact** | Risk of profiling, address exposure, wrong subject, or out-of-purpose use? |
+| **Availability** | Would blocking the decision disrupt essential services? |
+| **Obligations** | Do processing conditions, rectification requests, or duties need review? |
 
-### 21.1. Phân mức minh họa
+### 21.1. Illustrative severity tiers
 
-- **Thấp:** khác biểu diễn không ảnh hưởng nghiệp vụ, có canonicalization được kiểm chứng.
-- **Trung bình:** khác trạng thái dẫn xuất, có thể trì hoãn báo cáo hoặc tái đồng bộ.
-- **Cao:** khác địa chỉ đang giao, thay đổi quyền, preference hoặc dữ liệu chia sẻ cho bên ngoài mà thiếu nguồn xác minh.
-- **Nghiêm trọng theo bối cảnh:** có dấu hiệu trộn identity/tenant, lộ dữ liệu người khác hoặc thay đổi trái phép ở phạm vi lớn.
+- **Low:** non-functional formatting differences with verified canonicalization.
+- **Medium:** derived state mismatch where reports can pause or resync.
+- **High:** differing active delivery addresses, permission/preference shifts, or externally shared data lacking verified source.
+- **Context-critical:** signs of mixed identities/tenants, exposing another person's data, or large-scale unauthorized modification.
 
-Đây là **rubric minh họa**, không phải bảng điểm pháp lý hoặc công thức bắt buộc. Một trường hợp tác động cá nhân lớn có thể ưu tiên xử lý cao dù chỉ một record.
+This is an **illustrative rubric**, not a legal scorecard or mandatory formula. Even a single record with severe personal impact warrants high priority.
 
-### 21.2. Risk register nên tách inherent và residual risk
+### 21.2. Risk registers should separate inherent and residual risk
 
-Ghi threat scenario, control được đề xuất, trạng thái đã triển khai, bằng chứng kiểm chứng và rủi ro còn lại. Không giảm mức rủi ro chỉ vì policy viết “ưu tiên nguồn CRM” trong khi chưa test nguồn có thẩm quyền theo field và purpose.
+Record threat scenarios, proposed controls, implementation status, verification evidence, and remaining risk. Never lower risk ratings merely because a policy says "prefer CRM" before testing field- and purpose-scoped source authority.
 
-## 22. Test matrix cho conflicting source
+## 22. Test matrix for conflicting sources
 
-| Kiểm tra | Tình huống | Kết quả mong đợi |
+| Check | Scenario | Expected outcome |
 |---|---|---|
-| **Same semantics, different format** | Số điện thoại hợp lệ có hai dạng biểu diễn | Không sinh conflict giả sau normalize theo version |
-| **Different purpose** | Địa chỉ profile khác snapshot đơn | Tách context; không tự ghi đè snapshot |
-| **Effective time** | Địa chỉ đổi sau khi chốt đơn | Dùng giá trị đúng cho từng giai đoạn |
-| **Out-of-order events** | `DELIVERED` đến trước `IN_TRANSIT` | Không rollback trạng thái hợp lệ |
-| **Duplicate event** | Cùng event ID gửi lại | Idempotent; không nhân bản correction |
-| **Invalid actor** | Caller giả `verified=true` | Không nâng claim thành verified |
-| **Wrong tenant/object** | Claim tenant A trỏ đơn tenant B | Bị từ chối, không rò dữ liệu B |
-| **Missing/null/empty** | Field không có, `null` hoặc chuỗi rỗng | Xử lý theo contract, không đoán nghĩa |
-| **Consent/default** | Backend default true nhưng preference UNSET | Không tạo bằng chứng khẳng định giả |
-| **Simultaneous updates** | Hai bản update dựa trên version 8 | CAS/optimistic lock phát hiện conflict |
-| **Source compromise** | Metadata/event đến từ nguồn không có quyền | Không chọn theo timestamp, ghi security finding khi phù hợp |
-| **Identity collision** | Hai người dùng tên/điện thoại giống nhau | Không tự merge danh tính |
-| **Schema evolution** | Thêm field nhạy cảm vào DTO | Không tự copy sang reconciliation/analytics |
-| **Source outage** | Authority registry/partner không sẵn sàng | Fallback không fail-open hoặc ghi đè sai |
-| **Audit/log** | Error có marker nhạy cảm giả | Không thấy raw payload ở app/gateway/collector |
-| **Recipient correction** | Địa chỉ sửa đúng khi đã gửi Carrier A | Chỉ bên nhận hợp lệ được thông báo theo contract |
-| **Warehouse lag** | CDC chậm 2 giờ | Phân biệt stale replica với conflict chính thức |
-| **Export** | Download quality report | Không chứa nguyên PII khi chỉ cần counts/reasons |
-| **Backup restore** | Restore snapshot trước correction | Tái áp dụng state correction và retention/deletion |
-| **Staging/test** | Chạy case mâu thuẫn với fixture | Không dùng production dump hoặc khóa production |
-| **Retention** | Case đã đóng và hết purpose | Dữ liệu tạm/copy được xử lý theo policy |
-| **Reopen case** | Evidence mới đến sau khi resolved | Có workflow version để đánh giá lại không ghi đè mù |
+| **Same semantics, different format** | Valid phone in two formats | No false conflict after versioned normalization |
+| **Different purpose** | Profile address differs from order snapshot | Split context; do not overwrite snapshot |
+| **Effective time** | Address edited after order locked | Use right value per stage |
+| **Out-of-order events** | `DELIVERED` arrives before `IN_TRANSIT` | Valid state not rolled back |
+| **Duplicate event** | Same event ID redelivered | Idempotent; no duplicate corrections |
+| **Invalid actor** | Caller spoofs `verified=true` | Claim not promoted to verified |
+| **Wrong tenant/object** | Tenant A claim targets Tenant B order | Rejected without leaking Tenant B data |
+| **Missing/null/empty** | Absent, `null`, or empty string | Handled per contract, no guessing |
+| **Consent/default** | Backend defaults true while preference UNSET | No fake affirmative evidence created |
+| **Simultaneous updates** | Two updates against version 8 | CAS/optimistic lock detects conflict |
+| **Source compromise** | Metadata/event from unauthorized source | Ignored regardless of timestamp, security finding logged if apt |
+| **Identity collision** | Two users share name/phone | Identities not auto-merged |
+| **Schema evolution** | Sensitive field added to DTO | Not auto-copied to reconciliation/analytics |
+| **Source outage** | Authority registry/partner unavailable | Fallback avoids fail-open or bad overwrites |
+| **Audit/logs** | Error carries fake canary sensitive marker | Raw payload absent from app/gateway/collector |
+| **Recipient correction** | Address fixed after sending to Carrier A | Only authorized recipient notified per contract |
+| **Warehouse lag** | CDC lags 2 hours | Stale replica distinguished from official conflict |
+| **Export** | Download quality report | No raw PII when counts/reasons suffice |
+| **Backup restore** | Restore snapshot predating correction | Correction state and retention/deletion reapplied |
+| **Staging/test** | Run conflict cases with fixtures | No production dumps or production keys |
+| **Retention** | Case closed and purpose ended | Temp data/copies disposed per policy |
+| **Reopen case** | New evidence arrives post-resolution | Versioned workflow re-evaluates without blind overwrite |
 
-### 22.1. Test phải xem cả output và bản sao
+### 22.1. Tests must inspect outputs and copies
 
-Một unit test cho hàm `resolve` không chứng minh event consumer, DLQ, log, vendor hoặc backup đã đúng. Cần integration/end-to-end test với **dữ liệu synthetic** và quyền ở từng boundary.
+A unit test on `resolve()` does not prove event consumers, DLQs, logs, vendors, or backups behave rightly. Run integration/end-to-end tests using **synthetic data** and boundary permissions.
 
-### 22.2. Positive và negative tests
+### 22.2. Positive and negative tests
 
-- **Positive:** nguồn đã xác minh cập nhật đúng field trong đúng scope, downstream được phép nhận đúng projection.
-- **Negative:** nguồn khác purpose/tenant, version cũ, claim không xác thực, export sai recipient bị từ chối.
-- **Regression:** lỗi đã sửa không tái diễn khi schema/SDK/consumer thay đổi.
-- **Lifecycle:** sửa và xóa không bị backup/restore làm sai trở lại.
+- **Positive:** verified source updates right field in right scope; authorized downstream gets right projection.
+- **Negative:** wrong purpose/tenant, stale version, unverified claim, or wrong-recipient export denied.
+- **Regression:** fixed bugs stay fixed across schema/SDK/consumer updates.
+- **Lifecycle:** corrections and deletions survive backup/restore.
 
-### 22.3. Bằng chứng cần lưu
+### 22.3. Evidence to retain
 
-- Policy/authority matrix version.
-- Data dictionary, contract, DFD và lineage trong phạm vi.
-- Test cases, fixture, phiên bản code/schema và môi trường.
-- Audit metadata quyết định, actor, owner và trạng thái downstream.
-- Những điểm chưa kiểm tra/ngoại lệ và thời hạn đánh giá lại.
+- Policy/authority matrix versions.
+- Scoped data dictionary, contracts, DFDs, and lineage.
+- Test cases, fixtures, code/schema versions, and environments.
+- Decision audit metadata, actors, owners, and downstream statuses.
+- Unchecked gaps/exceptions and review deadlines.
 
-Không lưu tên, email, điện thoại hoặc địa chỉ khách thật trong test report nếu có thể dùng ID giả và metadata.
+Never store real customer names, emails, phones, or addresses in test reports when dummy IDs and metadata suffice.
 
-## 23. Quality metrics và ngưỡng cảnh báo
+## 23. Quality metrics and alert thresholds
 
-Một hệ thống cần phát hiện drift nhưng **đếm conflict không đủ giải thích độ chính xác**.
+Systems need drift detection, yet **counting conflicts alone cannot explain accuracy**.
 
-| Chỉ số | Diễn giải | Điều cần tránh |
+| Metric | Interpretation | Pitfalls to avoid |
 |---|---|---|
-| `conflict_rate` | Tỷ lệ đối tượng có conflict trong cùng scope/purpose | Tính gộp những field/nguồn không cùng nghĩa |
-| `false_conflict_rate` | Tỷ lệ conflict do format/độ trễ/semantic | Không bỏ qua source tampering thật |
-| `pending_verification_age` | Thời gian case chưa được quyết định | Đẩy auto-resolve bừa chỉ để giảm tuổi queue |
-| `time_to_detect` | Thời gian phát hiện từ sự kiện liên quan | Timestamp không đồng bộ gây đo sai |
-| `time_to_resolve` | Từ phát hiện đến quyết định kiểm chứng | Không coi “đóng ticket” là đã sửa downstream |
-| `propagation_lag` | Độ trễ từ correction tới consumer | Xác định rõ nguồn/đích và version |
-| `reopen_rate` | Case bị mở lại vì evidence/contract đổi | Không mặc định reopen là thất bại cá nhân |
-| `unauthorized_claim_rejections` | Claim bị từ chối vì quyền/scope | Không ghi payload thật vào metric label |
-| `downstream_correction_coverage` | Bên nhận bắt buộc đã xử lý correction | Không nhầm “event emitted” với “đã áp dụng” |
-| `stale_backup_reappearance` | Lỗi tái xuất hiện sau restore | Có workflow lifecycle và quyền riêng |
+| `conflict_rate` | Share of objects with conflicts in same scope/purpose | Lumping fields/sources with differing semantics |
+| `false_conflict_rate` | Share of conflicts caused by format/lag/semantics | Overlooking genuine source tampering |
+| `pending_verification_age` | Age of unresolved cases | Auto-resolving recklessly just to shrink queue age |
+| `time_to_detect` | Detection time from triggering event | Unsynced clocks skewing measurements |
+| `time_to_resolve` | Detection to verified resolution | Equating "ticket closed" with downstream fixed |
+| `propagation_lag` | Latency from correction to consumer | Specify exact source/target and version |
+| `reopen_rate` | Cases reopened due to new evidence/contract changes | Treating reopens as individual failure by default |
+| `unauthorized_claim_rejections` | Claims rejected due to permissions/scope | Putting raw payloads into metric labels |
+| `downstream_correction_coverage` | Mandatory recipients confirmed updated | Confusing "event emitted" with "applied" |
+| `stale_backup_reappearance` | Bugs resurfacing post-restore | Needs lifecycle workflows and separate access |
 
-### 23.1. Ngưỡng nên phụ thuộc field/purpose
+### 23.1. Thresholds should depend on field/purpose
 
-Một tỷ lệ conflict 0,1% ở tên hiển thị khác với 0,1% ở **địa chỉ giao hiện hành, danh tính hoặc quyền**. Ngưỡng cảnh báo phải dựa trên tác động, SLA của pipeline, thời gian đối chiếu cho phép và evidence, không đặt một phần trăm cố định cho mọi tập.
+A 0.1% conflict rate on display names differs sharply from 0.1% on **active delivery addresses, identities, or permissions**. Base alert thresholds on impact, pipeline SLAs, allowable reconciliation windows, and evidence rather than one fixed percentage everywhere.
 
-### 23.2. Monitoring không được tạo kho PII thứ hai
+### 23.2. Monitoring must not create a second PII store
 
-Metric labels không nên chứa `email`, `phone`, `customer_id` hoặc raw `address`. Dùng `asset_id`, `field_id`, `reason_code`, `source_type` và các chiều đo đã review; tránh cardinality quá lớn và thông tin có khả năng nhận diện.
+Metric labels should exclude `email`, `phone`, `customer_id`, or raw `address`. Use `asset_id`, `field_id`, `reason_code`, `source_type`, and reviewed dimensions; avoid high cardinality and identifying info.
 
-## 24. Case study xuyên suốt: bốn nguồn về địa chỉ giao hàng
+## 24. End-to-end case study: four sources for a delivery address
 
-### 24.1. Hệ thống và mục đích
+### 24.1. System and purposes
 
-Một nền tảng bán hàng có:
+An e-commerce platform has:
 
-- **Customer Profile:** địa chỉ ưu tiên cho các đơn tương lai.
-- **Order DB:** snapshot địa chỉ khi khách đặt đơn.
-- **Shipping Workflow:** địa chỉ giao hiện hành, có thể thay đổi theo quy trình.
-- **Carrier Adapter:** phản hồi điều chỉnh hoặc tình trạng thực hiện.
-- **Analytics Warehouse:** chỉ số giao hàng, không cần toàn bộ địa chỉ.
-- **Support Tool:** xác minh yêu cầu sửa khi có ticket.
-- **Log/Backup/Staging:** bản sao phục vụ vận hành, phục hồi và kiểm thử.
+- **Customer Profile:** preferred address for future orders.
+- **Order DB:** address snapshot when the customer placed the order.
+- **Shipping Workflow:** active delivery address, adjustable per workflow.
+- **Carrier Adapter:** adjustment feedback or execution status.
+- **Analytics Warehouse:** delivery metrics, unneeded full addresses.
+- **Support Tool:** verifies correction requests on tickets.
+- **Logs/Backups/Staging:** copies for operations, recovery, and testing.
 
-Purpose chính cho xử lý địa chỉ là **giao đúng vận đơn và liên hệ đúng người nhận**. Một purpose khác là **thống kê tỷ lệ giao thành công** và có thể chỉ cần mã vùng/aggregate.
+Primary purpose for processing addresses is **delivering the right shipment and contacting the right recipient**. A secondary purpose is **delivery success rate statistics**, needing only region codes/aggregates.
 
-### 24.2. Tình huống theo thời gian
+### 24.2. Timeline scenario
 
-| Thời điểm minh họa | Nguồn | Claim | Ngữ cảnh |
+| Illustrative time | Source | Claim | Context |
 |---|---|---|---|
-| 09:00 | Order DB | Address A | Snapshot tại lúc tạo đơn |
-| 09:20 | Customer Profile | Address B | Cập nhật địa chỉ mặc định cho tương lai |
-| 09:40 | Carrier Adapter | Address C | Đối tác gửi yêu cầu điều chỉnh, chưa xác minh |
-| 09:50 | Support Workflow | Address D | Nhân viên được phân quyền ghi nhận yêu cầu từ khách, còn chờ xác minh |
-| 10:00 | Shipping Workflow | Address A | Địa chỉ giao chính thức vẫn đang được sử dụng |
-| 10:10 | BI Warehouse | Address A | Bản sao snapshot; BI thật ra chỉ cần mã vùng |
+| 09:00 | Order DB | Address A | Snapshot at order creation |
+| 09:20 | Customer Profile | Address B | Default updated for future orders |
+| 09:40 | Carrier Adapter | Address C | Partner sent adjustment request, unverified |
+| 09:50 | Support Workflow | Address D | Authorized agent logged customer request, pending verification |
+| 10:00 | Shipping Workflow | Address A | Official active delivery address still in use |
+| 10:10 | BI Warehouse | Address A | Snapshot copy; BI actually needs only region codes |
 
-Tất cả **Address A/B/C/D** là nhãn giả; không phải địa chỉ thật. Không thể tự kết luận **D mới nhất nên đúng**, hoặc **Carrier luôn biết thực địa nên C đúng**.
+**Address A/B/C/D** are all dummy labels, not real addresses. You cannot assume **D is latest so it wins**, or **Carrier knows ground reality so C wins**.
 
-### 24.3. Phân loại các claim
+### 24.3. Classifying the claims
 
-- **A tại Order DB:** đúng ở ngữ cảnh snapshot, không nhất thiết đúng cho mọi bước sau.
-- **B tại Profile:** có thể đúng cho đơn tương lai, không tự áp dụng cho đơn đang giao.
-- **C từ Carrier:** là một **đề xuất** cần xác thực nguồn, assignment và workflow.
-- **D từ Support:** có thể có thẩm quyền cập nhật, nhưng phải kiểm tra trạng thái **chưa xác minh**.
-- **A tại Shipping Workflow:** là current state đang có hiệu lực theo policy hiện hành, cần đánh giá có nên chờ điều chỉnh trước khi giao.
-- **A tại BI:** có thể là dữ liệu cũ, nhưng nếu BI chỉ cần thống kê thì nên **không truyền địa chỉ đầy đủ**.
+- **A in Order DB:** right in snapshot context, not automatically right for all later steps.
+- **B in Profile:** right for future orders, must not auto-apply to active deliveries.
+- **C from Carrier:** a **proposal** needing source authentication, assignment, and workflow validation.
+- **D from Support:** may hold update authority, yet remains **unverified**.
+- **A in Shipping Workflow:** current effective state under active policy; assess whether to hold delivery for adjustment.
+- **A in BI:** may lag, though if BI only needs statistics it should **omit full addresses**.
 
-### 24.4. Quyết định đề xuất
+### 24.4. Recommended decisions
 
-1. Giữ snapshot A ở Order History theo purpose/retention phù hợp.
-2. Không dùng B để ghi đè đơn hiện tại.
-3. Xác thực Carrier C là nguồn đúng đối tác và vận đơn; lưu claim metadata hạn quyền.
-4. Đưa C và D qua workflow xác minh địa chỉ giao, trạng thái `PENDING_VERIFICATION`.
-5. Tùy rủi ro, không gửi một địa chỉ chưa xác minh mới cho Carrier cho đến khi có quyết định.
-6. Khi có quyết định hợp lệ, cập nhật Shipping Workflow với **source_version**.
-7. Chỉ thông báo correction cho Carrier đang được phân công và consumer thực sự cần field.
-8. Giữ BI ở dạng số liệu đã tổng hợp, không copy tất cả A/B/C/D để đối chiếu.
-9. Kiểm tra log, retry/DLQ, export và bản lưu cũ; áp retention và correction workflow.
-10. Ghi audit metadata, owner, giả định và cách giải quyết những claim tồn đọng.
+1. Retain Snapshot A in Order History per appropriate purpose/retention.
+2. Do not let B overwrite the active order.
+3. Verify Carrier C matches the assigned partner and shipment; store restricted claim metadata.
+4. Route C and D through delivery address verification at `PENDING_VERIFICATION`.
+5. Depending on risk, withhold sending unverified new addresses to Carrier until decided.
+6. Upon valid decision, update Shipping Workflow with **source_version**.
+7. Notify correction only to the assigned Carrier and consumers truly needing the field.
+8. Keep BI aggregated rather than copying all of A/B/C/D for comparison.
+9. Audit logs, retries/DLQs, exports, and old copies; apply retention and correction workflows.
+10. Record audit metadata, owners, assumptions, and handling of unresolved claims.
 
-### 24.5. Rủi ro cần ghi
+### 24.5. Risks to log
 
-| Risk ID | Kịch bản | Tác động | Control |
+| Risk ID | Scenario | Impact | Control |
 |---|---|---|---|
-| `R-ADDR-01` | LWW lấy B từ Profile ghi đè địa chỉ đơn | Giao sai, mất tính toàn vẹn | Scope theo purpose, order snapshot |
-| `R-ADDR-02` | Carrier C không thuộc vận đơn nhưng được chấp nhận | Lộ hoặc sửa địa chỉ không có quyền | Identity/assignment check |
-| `R-ADDR-03` | D chưa xác minh vẫn được gửi ra ngoài | Chia sẻ giá trị sai | Verification gate theo risk |
-| `R-ADDR-04` | BI giữ cả A/B/C/D và customer ID | Phơi lộ dữ liệu ngoài mục đích thống kê | Aggregate, field minimization |
-| `R-ADDR-05` | Debug log raw cả hai bản địa chỉ | Tạo dữ liệu phụ trong collector/vendor | Log allowlist, test error/retry |
-| `R-ADDR-06` | Restore snapshot cũ làm A thắng sau correction | Tái xuất hiện sai lệch | Restore reconciliation/versioning |
+| `R-ADDR-01` | LWW lets Profile B overwrite order address | Misdelivery, lost integrity | Purpose scoping, order snapshots |
+| `R-ADDR-02` | Carrier C lacks shipment assignment yet gets accepted | Unauthorized address exposure or edit | Identity/assignment checks |
+| `R-ADDR-03` | Unverified D sent externally | Sharing inaccurate value | Risk-based verification gates |
+| `R-ADDR-04` | BI retains A/B/C/D and customer IDs | Exposure beyond statistical purpose | Aggregation, field minimization |
+| `R-ADDR-05` | Debug logs print both raw addresses | Secondary PII in collectors/vendors | Log allowlists, error/retry tests |
+| `R-ADDR-06` | Old snapshot restore lets A beat post-correction state | Discrepancy returns | Restore reconciliation/versioning |
 
-### 24.6. Bằng chứng chấp nhận thiết kế
+### 24.6. Design acceptance evidence
 
-- Data dictionary tách `profile_default_address`, `order_address_snapshot` và `active_delivery_address`.
-- Authority matrix quy định nguồn và workflow cho từng field.
-- Test Profile đổi sau khi đặt đơn không tự đổi snapshot.
-- Test Carrier sai assignment bị từ chối.
-- Test event mới đến sau/cũ đến sau không làm rollback.
-- Test Support claim chưa verified không tự publish.
-- Test analytics event không chứa raw địa chỉ.
-- Test log/collector không có payload thật.
-- Test correction chỉ tới recipient có quyền.
-- Test backup restore và bản copy hết hạn theo chính sách.
+- Data dictionary separating `profile_default_address`, `order_address_snapshot`, and `active_delivery_address`.
+- Authority matrix specifying sources and workflows per field.
+- Test confirming Profile edits post-order do not alter snapshots.
+- Test confirming unassigned Carrier submissions are rejected.
+- Test confirming late old/new events do not trigger backward rollbacks.
+- Test confirming unverified Support claims do not auto-publish.
+- Test confirming analytics events exclude raw addresses.
+- Test confirming logs/collectors contain no real payloads.
+- Test confirming corrections reach only authorized recipients.
+- Test confirming backup restores and expired copies follow policy.
 
-## 25. Bài thực hành: giải quyết nguồn mâu thuẫn cho profile và giao hàng
+## 25. Practice exercise: resolving conflicting sources for profiles and delivery
 
-**Tình huống:** Một hệ thống Spring Boot quản lý profile khách, vận đơn, thông báo email và data warehouse. Người dùng sửa email trong hồ sơ; một order cũ lưu email lúc đặt đơn; Support ghi một email khác theo ticket; Email Provider báo bounce; backend có `DEFAULT 'UNKNOWN'` trong trường liên hệ; job CDC chạy trễ và đẩy trạng thái cũ. Team BI muốn “chọn email đúng duy nhất” để gửi báo cáo.
+**Scenario:** A Spring Boot system manages customer profiles, shipments, email notifications, and a data warehouse. Users edit profile emails; old orders store email at checkout; Support logs a different email on a ticket; Email Provider reports a bounce; backend uses `DEFAULT 'UNKNOWN'` on contact fields; CDC lags and pushes old states. BI wants to "pick one single right email" for reporting.
 
-### 25.1. Nhiệm vụ
+### 25.1. Tasks
 
-1. Viết **purpose statement** cho: đăng nhập/liên hệ tài khoản, thông báo đơn cũ, liên hệ hỗ trợ và BI báo cáo.
-2. Liệt kê những claim nào có thể **khác nhau nhưng cùng hợp lệ theo thời gian/mục đích**, và claim nào cần verification.
-3. Thiết kế **data dictionary** cho `account_email`, `order_notification_email_snapshot`, `support_contact_email_proposal`, `email_delivery_status`.
-4. Lập **authority matrix** theo field, actor, effective time và workflow; không dùng ranking một nguồn cho mọi field.
-5. Vẽ DFD từ Profile/Order/Support/Email Provider tới reconciliation, notification, BI, logs, backups và staging.
-6. Phân biệt `MISSING`, `NULL`, `UNSET`, `UNKNOWN`, địa chỉ được xác minh và email bị bounce; tránh biến dấu hiệu giao thất bại thành bằng chứng email không thuộc người dùng.
-7. Thiết kế dữ liệu **provenance tối thiểu** cho hai claim, bao gồm source ID/version, time, purpose, trạng thái xác minh và owner; không chứa email thật.
-8. Đề xuất xử lý khi event CDC đến sai thứ tự hoặc gửi trùng.
-9. Đề xuất endpoint/DTO **chỉ trả phần cần thiết** cho Notification Service và dữ liệu aggregate cho BI.
-10. Viết tám đến mười hai test case cho wrong account, outdated event, default, concurrency, source spoofing, raw logging, correction, vendor và restore.
-11. Phân tích tác động privacy nếu một email cũ của người khác bị dùng để gửi nội dung đơn.
-12. Lập **risk register** có likelihood/impact định tính, control, residual risk, owner, unknowns và bằng chứng.
-13. Đề xuất cách xử lý dữ liệu đã gửi sai trong log, export, vendor và backup theo quy trình có thẩm quyền.
+1. Write **purpose statements** for: account login/contact, old order notifications, support outreach, and BI reporting.
+2. List which claims can **differ yet both be valid by time/purpose**, and which require verification.
+3. Design a **data dictionary** for `account_email`, `order_notification_email_snapshot`, `support_contact_email_proposal`, and `email_delivery_status`.
+4. Build an **authority matrix** by field, actor, effective time, and workflow—never rank one source across all fields.
+5. Draw a DFD from Profile/Order/Support/Email Provider to reconciliation, notifications, BI, logs, backups, and staging.
+6. Distinguish `MISSING`, `NULL`, `UNSET`, `UNKNOWN`, verified addresses, and bounced emails; avoid turning delivery failures into proof an address does not belong to the user.
+7. Design **minimal provenance** metadata for two claims, including source ID/version, time, purpose, verification state, and owner, with zero real emails.
+8. Propose handling for out-of-order or duplicate CDC events.
+9. Design endpoints/DTOs **returning only needed fields** for Notification Service and aggregates for BI.
+10. Write 8–12 test cases covering wrong accounts, stale events, defaults, concurrency, source spoofing, raw logging, corrections, vendors, and restores.
+11. Analyze privacy impact if someone else's old email receives order details.
+12. Build a **risk register** with qualitative likelihood/impact, controls, residual risk, owners, unknowns, and evidence.
+13. Propose handling for misdirected data in logs, exports, vendors, and backups under authorized procedures.
 
-### 25.2. Gợi ý lời giải
+### 25.2. Solution hints
 
-**Không có “email đúng duy nhất” cho mọi mục đích.**
+**There is no "single right email" for all purposes.**
 
-- Email hiện tại của tài khoản có thể thuộc **workflow xác minh profile**.
-- Email ghi trên đơn ở thời điểm tạo có thể là **snapshot lịch sử**.
-- Email Support đề xuất chưa chắc đã **được xác minh hoặc có quyền sửa account**.
-- Bounce event chỉ chứng minh **một lần gửi không thành công theo trạng thái của provider**, không tự chứng minh địa chỉ không thuộc người dùng.
-- BI tổng hợp tỷ lệ bounce không cần lấy **toàn bộ email thật** hoặc hợp nhất định danh khách.
+- Current account email belongs to **profile verification workflows**.
+- Checkout email on old orders can be a **historical snapshot**.
+- Support-proposed email may not yet be **verified or authorized to alter accounts**.
+- Bounce events prove only **one failed delivery per provider status**, not that the address belongs to someone else.
+- BI aggregating bounce rates does not need **all real emails** or merged customer identities.
 
-**Ma trận rút gọn:**
+**Condensed matrix:**
 
-| Field/purpose | Giá trị cần dùng | Dữ liệu tránh dùng |
+| Field/purpose | Value to use | Data to avoid using |
 |---|---|---|
-| Đăng nhập/xác minh account | Email được quản trị và xác minh theo workflow | Email chỉ thấy trong ticket nếu chưa có quyền/verification |
-| Thông báo một đơn | Người nhận theo policy thông báo đơn và trạng thái liên hệ phù hợp | Toàn bộ email của mọi order khách |
-| Hỗ trợ một case | Claim/provenance có quyền, trạng thái cần xác minh | Auto merge hai account cùng tên |
-| Báo cáo bounce | Thời gian, loại lỗi, số lượng hoặc nhóm cần thiết | Danh sách email/raw payload |
-| Reconciliation | Source/version/purpose/time/status | Full customer profile không liên quan |
+| Account login/verification | Workflow-governed and verified email | Email seen only in tickets lacking authority/verification |
+| Order notifications | Recipient per order notification policy and contact status | All emails across every customer order |
+| Ticket support | Authorized claim/provenance, verification-needed status | Auto-merging two accounts sharing a name |
+| Bounce reporting | Time, error type, counts, or needed groupings | Lists of emails/raw payloads |
+| Reconciliation | Source/version/purpose/time/status | Unrelated full customer profiles |
 
-### 25.3. Test ví dụ
+### 25.3. Example test
 
 ```text
 Given:
-  Account A đã xác minh email hiện tại E2.
-  Order O có email snapshot E1 từ trước.
-  Support tạo claim E3 nhưng verification=PENDING.
-  Provider báo bounce cho một lần gửi tới E1.
+  Account A verified current email E2.
+  Order O holds earlier email snapshot E1.
+  Support created claim E3 with verification=PENDING.
+  Provider reported a bounce on a send to E1.
 
 When:
-  Email update event v11 đến trước event v10;
-  consumer được retry và BI yêu cầu số liệu.
+  Email update event v11 arrives before event v10;
+  consumer retries and BI requests metrics.
 
 Then:
-  current account email vẫn là E2 theo nguồn đã xác minh;
-  snapshot O không bị viết lại chỉ vì account đổi;
-  E3 không tự thành verified;
-  bounce không tự sửa account email;
-  Notification Service dùng recipient theo purpose/policy;
-  BI chỉ nhận thống kê cần, không có raw E1/E2/E3;
-  log không chứa email, token hoặc nội dung đơn;
-  trạng thái correction/retention có owner và bằng chứng.
+  current account email remains E2 per verified source;
+  snapshot O is not rewritten merely because account changed;
+  E3 does not auto-become verified;
+  bounce does not auto-edit account email;
+  Notification Service uses recipient per purpose/policy;
+  BI receives only needed metrics, zero raw E1/E2/E3;
+  logs contain no emails, tokens, or order details;
+  correction/retention statuses have owners and evidence.
 ```
 
-Các email `E1/E2/E3` là tên giả, không phải giá trị liên hệ thực. Đáp án cuối phải phụ thuộc **policy/authority/điều kiện xử lý** của hệ thống, không coi ví dụ là nghĩa vụ áp dụng phổ quát.
+`E1/E2/E3` are dummy placeholders, not real contacts. Final answers must depend on actual system **policies/authority/processing conditions**, rather than treating the example as universal obligations.
 
-### 25.4. Tiêu chí tự chấm
+### 25.4. Self-grading criteria
 
-Bài làm được xem là đạt khi:
+A passing solution:
 
-- Không nhầm **giá trị mới nhất, giá trị nhiều nguồn giống nhau và giá trị có thẩm quyền**.
-- Tách được scope theo subject, purpose, time và field semantics.
-- Có workflow `PENDING_VERIFICATION`, source provenance và version-safe update.
-- Đề xuất tối thiểu hóa **cả công đoạn đối chiếu**, không sao chép raw mọi nguồn.
-- Có test sai quyền/tenant, event order, logging, export, backup và correction downstream.
-- Không tự suy một thời hạn pháp lý, một cách xin consent hoặc một “nguồn thật” cho mọi trường hợp.
+- Does not conflate **latest value, majority value across sources, and authoritative value**.
+- Scopes by subject, purpose, time, and field semantics.
+- Includes `PENDING_VERIFICATION` workflows, source provenance, and version-safe updates.
+- Proposes minimization **in reconciliation itself**, never copying raw data from all sources.
+- Includes tests for bad permissions/tenants, event ordering, logging, exports, backups, and downstream corrections.
+- Never invents universal legal retention periods, consent flows, or a single "true source" for all cases.
 
-## 26. Những sai lầm thường gặp
+## 26. Common pitfalls
 
-| Sai lầm | Hậu quả | Cách xử lý đúng hơn |
+| Pitfall | Consequence | Better approach |
 |---|---|---|
-| “Giá trị mới nhất luôn đúng.” | Event cũ/retry hay profile mới có thể ghi đè snapshot hợp lệ | Dùng effective time, authority và source version |
-| “Nguồn master thắng tất cả.” | Sai purpose/field ownership | Authority matrix theo ngữ cảnh |
-| “Đa số nguồn khớp thì đúng.” | Các nguồn có thể đều copy từ một bản sai | Xét lineage và nguồn độc lập |
-| “Trùng tên/email/phone nghĩa là cùng người.” | Merge nhầm identity, lộ dữ liệu người khác | Xác minh chủ thể/tenant và matching có kiểm soát |
-| “Hai giá trị khác nhau luôn là conflict.” | Khác snapshot, đơn vị hoặc ngữ nghĩa | Data dictionary, temporal context |
-| “NULL nghĩa là người dùng yêu cầu xóa.” | Sai ngữ nghĩa PATCH/CREATE | Contract presence và provenance |
-| “Default true là người dùng đã xác nhận.” | Tạo evidence sai | Tri-state và nguồn xác nhận phù hợp |
-| “Một warehouse có mọi bản raw giúp đối chiếu dễ.” | Thu và giữ dữ liệu vượt purpose | So sánh scope hẹp, lưu metadata tối thiểu |
-| “Hash email nghĩa là có thể join công khai.” | Khả năng đoán và liên kết còn | Bảo vệ định danh, purpose-scoped linkage |
-| “Có TLS/TDE thì giá trị được coi chính xác.” | Encryption không giải quyết integrity nghiệp vụ | Verification, authorization, state transition |
-| “Chỉ cần sửa row nguồn.” | Cache, export, log, vendor và backup vẫn sai | Lineage và downstream correction |
-| “Đã phát event correction là mọi nơi đã sửa.” | Consumer lỗi, DLQ, offline hay quyền cũ | Theo dõi acknowledgement/verification |
-| “Conflict log phải chứa cả hai bản raw.” | Nhân đôi dữ liệu nhạy cảm | Reason code và audit metadata |
-| “Chỉ sửa dữ liệu cũ bằng overwrite.” | Mất provenance/history cần thiết | Tách current view, history và retention |
-| “Để analyst tra mọi hồ sơ tìm lỗi.” | Over-access và mục đích quá rộng | Role/field/row controls, aggregate |
-| “Đóng ticket = conflict đã hết.” | Dữ liệu sai ở downstream hoặc mới tái xuất | Test end-to-end và residual risk |
-| “Không có nguồn thì coi là PUBLIC/UNVERIFIED đã đúng.” | Bypass phân loại hoặc publish thiếu xác minh | Fallback thận trọng theo risk |
-| “Một ngưỡng conflict rate đủ cho mọi dữ liệu.” | Bỏ qua trường hợp cá nhân nghiêm trọng | Impact theo field/purpose |
-| “Backup encrypted không cần thử restore.” | Khôi phục sai state hoặc không có khóa | Restore drill + correction/deletion reconciliation |
-| “Staging dùng production dump đã đổi email là an toàn.” | Hành vi/vị trí vẫn có thể nhận diện | Synthetic fixtures và ngoại lệ được review |
-| “Đã sửa lỗi tương lai thì log cũ tự mất.” | Archive, index, vendor/export vẫn còn | Historical remediation theo policy |
-| “Dữ liệu chất lượng cao nghĩa là phải giữ hết lịch sử.” | Vi phạm minimization/retention | Chỉ giữ provenance/evidence cần thiết |
+| "Latest value is always right." | Stale/retried events or new profiles overwrite valid snapshots | Use effective time, authority, and source versions |
+| "Master source beats everything." | Wrong purpose/field ownership | Context-aware authority matrix |
+| "Majority match means true." | Sources may all copy from one wrong origin | Inspect lineage and independent sources |
+| "Matching name/email/phone means same person." | Wrongful identity merges expose another person's data | Subject/tenant verification and controlled matching |
+| "Two different values always mean conflict." | Differing snapshots, units, or semantics | Data dictionary, temporal context |
+| "NULL means user requested deletion." | Wrong PATCH/CREATE semantics | Presence contracts and provenance |
+| "Default true means user confirmed." | Fabricates affirmative evidence | Tri-state and proper confirmation sources |
+| "Central warehouse with all raw sources simplifies diffing." | Collects and retains data beyond purpose | Narrow-scope comparisons, minimal metadata |
+| "Email hashes allow public joining." | Guessability and linkability remain | Protect identifiers, purpose-scoped linkage |
+| "TLS/TDE guarantees accurate values." | Encryption does not solve business integrity | Verification, authorization, state transitions |
+| "Just fix the source row." | Caches, exports, logs, vendors, and backups stay wrong | Lineage and downstream corrections |
+| "Correction event emitted means everywhere is fixed." | Failing consumers, DLQs, offline, or stale permissions | Track acknowledgments/verification |
+| "Conflict logs must store both raw copies." | Duplicates sensitive data | Reason codes and audit metadata |
+| "Fix historical data only by overwriting." | Loses needed provenance/history | Separate current view, history, and retention |
+| "Let analysts query every record to find bugs." | Over-access and overly broad purposes | Role/field/row controls, aggregates |
+| "Ticket closed = conflict gone." | Stale data persists downstream or resurfaces | End-to-end tests and residual risk |
+| "Missing source defaults to PUBLIC/UNVERIFIED OK." | Bypasses classification or publishes unverified info | Risk-based conservative fallback |
+| "One conflict-rate threshold fits all data." | Overlooks severe individual harms | Tier impact by field/purpose |
+| "Encrypted backups need no restore drills." | Restores stale states or lacks keys | Restore drills + correction/deletion reconciliation |
+| "Staging production dumps with swapped emails are safe." | Behaviors/locations remain identifying | Synthetic fixtures and reviewed exceptions |
+| "Fixing future bugs clears old logs automatically." | Archives, indexes, vendors/exports persist | Policy-driven historical remediation |
+| "High-quality data means keeping all history." | Breaches minimization/retention | Retain only needed provenance/evidence |
 
-## 27. Checklist triển khai Conflicting source
+## 27. Conflicting source implementation checklist
 
-- [ ] Đã xác định **business object, tenant, field, purpose và effective time** trước khi đối chiếu.
-- [ ] Có data dictionary tách rõ semantic của các field trùng tên.
-- [ ] Có authority matrix theo field/purpose/time và workflow phê duyệt.
-- [ ] Đã phân biệt data quality: accuracy, completeness, consistency, timeliness, validity và provenance.
-- [ ] Không dùng máy móc LWW, nguồn master, majority vote hoặc merge toàn bộ để quyết định.
-- [ ] Có nguồn/provenance đáng tin: source ID, actor/role, version, event/effective/recorded time.
-- [ ] Không tin `verified`, `tenant`, `purpose` hoặc `source` do client tự khai thiếu xác thực.
-- [ ] Có normalization version và test không làm mất ngữ nghĩa nghiệp vụ.
-- [ ] Phân biệt `MISSING`, `NULL`, `EMPTY`, `UNSET`, default và lựa chọn thực.
-- [ ] Đã xem nguy cơ trộn identity, cross-tenant và re-identification.
-- [ ] Có trạng thái `PENDING_VERIFICATION`, `RESOLVED`, `DISPUTED` và workflow reopen phù hợp.
-- [ ] Chọn control theo mức ảnh hưởng tới cá nhân, an ninh, nghiệp vụ và nghĩa vụ áp dụng.
-- [ ] Chỉ dùng dữ liệu **tối thiểu** cho reconciliation, không copy nguyên hồ sơ không liên quan.
-- [ ] Phân quyền riêng cho đọc claim, đề xuất, xác minh, sửa, export và kiểm toán.
-- [ ] Có optimistic locking/idempotency, kiểm tra out-of-order, replay và CDC lag.
-- [ ] API/event/BI có field/row/purpose projection, không serialize nguyên entity.
-- [ ] Không log raw claim, credential hoặc thông tin cá nhân không cần trong conflict/error/retry path.
-- [ ] Đã kiểm tra gateway, SQL debug, tracing/APM, collector, DLQ và vendor khi phát hiện conflict.
-- [ ] Có correction path tới cache, index, analytics, export, bên nhận và các bản sao được duyệt.
-- [ ] Backup/restore và deletion reconciliation không hồi sinh dữ liệu sai/đã hết hạn ngoài chính sách.
-- [ ] Staging/test ưu tiên synthetic data và không dùng khóa/vault production mặc định.
-- [ ] Retention của claim history, review record, evidence và bản sao có owner/điều kiện rõ.
-- [ ] Có test dương, âm, concurrency, identity, wrong-purpose, source spoofing, recovery và lifecycle.
-- [ ] Quality metrics không chứa PII trong labels và không coi điểm % khớp là bằng chứng tuyệt đối.
-- [ ] Risk register ghi unknowns, owner, residual risk, version và điểm cần đánh giá lại.
-- [ ] Review trigger bao gồm thêm nguồn/field, thay schema, consent/default, vendor, purpose, key, backup hoặc quyền.
-- [ ] Quy trình sửa/xóa theo yêu cầu hợp lệ được thẩm định theo nghĩa vụ áp dụng, không suy kết luận pháp lý chung.
+- [ ] Defined **business object, tenant, field, purpose, and effective time** before reconciling.
+- [ ] Maintained a data dictionary separating semantics of identically named fields.
+- [ ] Established an authority matrix by field/purpose/time and approval workflows.
+- [ ] Distinguished data quality dimensions: accuracy, completeness, consistency, timeliness, validity, and provenance.
+- [ ] Avoided mechanical LWW, master-source, majority-vote, or merge-all rules.
+- [ ] Captured trusted provenance: source ID, actor/role, version, event/effective/recorded times.
+- [ ] Refused unverified client-declared `verified`, `tenant`, `purpose`, or `source`.
+- [ ] Versioned normalizations and tested they do not strip business semantics.
+- [ ] Distinguished `MISSING`, `NULL`, `EMPTY`, `UNSET`, defaults, and genuine choices.
+- [ ] Assessed risks of mixed identities, cross-tenant leakage, and re-identification.
+- [ ] Implemented `PENDING_VERIFICATION`, `RESOLVED`, `DISPUTED`, and reopen workflows.
+- [ ] Selected controls proportional to personal, security, business, and obligation impacts.
+- [ ] Used **minimal** data for reconciliation—no copying full unrelated profiles.
+- [ ] Separated permissions to read claims, propose, verify, edit, export, and audit.
+- [ ] Enforced optimistic locking/idempotency, out-of-order checks, replay, and CDC lag handling.
+- [ ] Enforced field/row/purpose projections on APIs/events/BI without serializing whole entities.
+- [ ] Omitted raw claims, credentials, or unneeded personal info from conflict/error/retry logs.
+- [ ] Audited gateways, SQL debug logs, tracing/APM, collectors, DLQs, and vendors on conflicts.
+- [ ] Maintained correction paths across caches, indexes, analytics, exports, recipients, and approved copies.
+- [ ] Backup/restore and deletion reconciliation prevent resurfacing wrong/expired data outside policy.
+- [ ] Staging/test prefer synthetic data and avoid production keys/vaults by default.
+- [ ] Clear owners/conditions for retention of claim history, review records, evidence, and copies.
+- [ ] Positive, negative, concurrency, identity, wrong-purpose, source-spoofing, recovery, and lifecycle tests.
+- [ ] Quality metrics exclude PII from labels and never treat % match scores as absolute proof.
+- [ ] Risk register tracks unknowns, owners, residual risk, versions, and reassessment points.
+- [ ] Review triggers cover new sources/fields, schema shifts, consent/defaults, vendors, purposes, keys, backups, or permissions.
+- [ ] Correction/deletion workflows for valid requests reviewed against applicable obligations, without inventing universal legal rules.
 
-**Ghi nhớ:** **Conflicting source là xung đột giữa những khẳng định có nguồn gốc, thời điểm và mục đích khác nhau; không chỉ là hai ô có giá trị khác nhau.** Xử lý đúng bắt đầu bằng **data dictionary, provenance, authority theo field/purpose/time, xác minh identity và version**, sau đó **giải quyết có kiểm soát và kiểm tra downstream**. Trong một hệ thống chú trọng phân loại và tối thiểu hóa, việc nâng chất lượng dữ liệu **không được biến thành lý do tạo kho bản sao quá mức**: chỉ thu và đối chiếu phần cần thiết, bảo vệ quyền/metadata/log, quản lý retention, correction và xóa trên toàn bộ vòng đời.
+**Takeaway:** **A conflicting source is a clash between assertions differing in origin, time, and purpose—not merely two cells with different values.** Proper handling starts with **data dictionaries, provenance, field/purpose/time authority, identity checks, and versioning**, followed by **controlled resolution and downstream verification**. In systems prioritizing classification and minimization, improving data quality **must never justify building excessive copy hubs**: collect and compare only what is needed, protect permissions/metadata/logs, and manage retention, corrections, and deletions across the entire lifecycle.

@@ -1,121 +1,121 @@
 # Recovery token parsing
 
-## 1. Parsing là cổng cú pháp, chưa phải quyết định khôi phục
+## 1. Parsing is a syntax gate, not a recovery decision
 
-**Recovery token parsing** là quá trình lấy token từ một vị trí đã quy định trong request, kiểm tra cấu trúc và chuyển nó thành biểu diễn mà tầng kiểm chứng có thể xử lý nhất quán.
+**Recovery token parsing** is the process of extracting a token from a designated location in a request, checking its structure, and converting it into a representation that the verification layer can process consistently.
 
-Một parser an toàn cần trả lời các câu hỏi hẹp:
+A safe parser needs to answer narrow questions:
 
-- Request có đúng một token ở đúng vị trí không?
-- Token có kích thước và bảng ký tự được phép không?
-- Các thành phần có đúng số lượng và định dạng không?
-- Việc giải mã có tạo ra đúng dữ liệu mà giao thức quy định không?
-- Chuỗi nhận được có phải cách biểu diễn chuẩn được chấp nhận không?
+- Does the request have exactly one token in the right location?
+- Does the token have the allowed size and character alphabet?
+- Do the components have the right count and format?
+- Does decoding produce the exact data specified by the protocol?
+- Is the received string in the accepted canonical representation?
 
-Parser chưa trả lời token có do hệ thống phát hành, còn hạn, chưa sử dụng hoặc có quyền thay MFA hay không.
+The parser does not yet answer whether the token was issued by the system, is unexpired, is unused, or has authority to change MFA.
 
-Ví dụ, một chuỗi được tạo hoàn toàn từ các ký tự hợp lệ vẫn có thể qua parser dù hệ thống chưa từng phát hành nó. Đây là hành vi bình thường của tầng cú pháp. Lỗi bảo mật xuất hiện khi chương trình dùng kết quả parse thành công để cấp quyền reset.
+For example, a string built purely from valid characters can pass the parser even though the system never issued it. This is normal syntax-layer behavior. A security flaw arises when the program uses a successful parse result to grant reset authority.
 
 ```text
-Request chưa tin cậy
+Untrusted request
     ↓
-Tách một giá trị token theo hợp đồng transport
+Extract a single token value per transport contract
     ↓
-Kiểm tra cú pháp và biểu diễn
+Check syntax and representation
     ↓
-Kiểm chứng bí mật hoặc chữ ký
+Verify secret or signature
     ↓
-Kiểm tra tài khoản, mục đích, thời hạn và trạng thái
+Check account, purpose, expiration, and state
     ↓
-Tiêu thụ có kiểm soát khi thực hiện hành động được phép
+Consume under control when executing the allowed action
 ```
 
-Trong module khôi phục tài khoản, ranh giới này đặc biệt quan trọng vì token có thể dẫn đến đặt lại mật khẩu, thiết lập MFA mới hoặc đăng ký passkey sau khi mất thiết bị.
+In an account recovery module, this boundary is especially critical because tokens can lead to password resets, setting up new MFA, or registering a passkey after device loss.
 
-## 2. Định nghĩa hợp đồng token trước khi viết parser
+## 2. Define the token contract before writing the parser
 
-Không nên viết một hàm “cố đọc mọi token”. Hệ thống cần xác định định dạng phát hành và những định dạng endpoint được phép nhận.
+Do not write a function that "tries to read every token." The system needs to specify the issued format and the formats each endpoint is allowed to accept.
 
-Một hợp đồng tối thiểu nên mô tả:
+A minimal contract should specify:
 
-| Thành phần | Điều cần xác định |
+| Component | What to specify |
 | --- | --- |
-| Vị trí nhận | Query parameter, JSON body hoặc vị trí cụ thể khác |
-| Tên trường | Tên chính xác, cách xử lý trường lặp và trường không biết |
-| Kiểu dữ liệu | Chuỗi; không tự chuyển mảng, số hoặc object thành chuỗi |
-| Phiên bản | Những phiên bản được chấp nhận và đường xử lý tương ứng |
-| Độ dài | Giới hạn trước khi thực hiện thao tác tốn tài nguyên |
-| Bảng ký tự | Ví dụ ASCII Base64url và dấu phân cách cụ thể |
-| Padding | Có cho phép `=` hay dùng dạng không padding |
-| Giải mã | Lớp nào URL-decode, lớp nào Base64url-decode |
-| Dạng chuẩn | Có từ chối biểu diễn không chuẩn không |
-| Đầu ra | Dữ liệu đã parse, không phải một đối tượng “đã xác thực” |
+| Reception location | Query parameter, JSON body, or another specific location |
+| Field name | Exact name, handling of duplicate fields and unknown fields |
+| Data type | String; do not coerce arrays, numbers, or objects into strings |
+| Version | Accepted versions and corresponding handling paths |
+| Length | Bounds enforced before expensive operations |
+| Character alphabet | E.g. ASCII Base64url and specific delimiters |
+| Padding | Whether `=` is allowed or unpadded form is required |
+| Decoding | Which layer URL-decodes, which layer Base64url-decodes |
+| Canonical form | Whether non-canonical representations are rejected |
+| Output | Parsed data, not an "authenticated" object |
 
-Bài học sử dụng một định dạng **minh họa**, không phải tiêu chuẩn token chung:
+This lesson uses an **illustrative** format, not a universal token standard:
 
 ```text
 rt1.<selector>.<secret>
 ```
 
-Trong đó:
+Where:
 
-- `rt1` là phiên bản định dạng.
-- `selector` là 16 byte được mã hóa Base64url không padding, dài 22 ký tự.
-- `secret` là 32 byte được mã hóa Base64url không padding, dài 43 ký tự.
-- Toàn bộ chuỗi chuẩn dài `4 + 22 + 1 + 43 = 70` ký tự ASCII.
-- `selector` giúp tìm bản ghi; biết selector không đủ chứng minh quyền recovery.
-- `secret` là dữ liệu bí mật dùng ở tầng kiểm chứng.
+- `rt1` is the format version.
+- `selector` is 16 bytes encoded as unpadded Base64url, 22 characters long.
+- `secret` is 32 bytes encoded as unpadded Base64url, 43 characters long.
+- The entire canonical string is `4 + 22 + 1 + 43 = 70` ASCII characters long.
+- `selector` helps locate the record; knowing the selector is not enough to prove recovery authority.
+- `secret` is the secret data used at the verification layer.
 
-Các kích thước này thuộc thiết kế minh họa. Chất lượng ngẫu nhiên được bảo đảm ở bước sinh token, không được suy ra chỉ từ việc chuỗi có đúng 70 ký tự.
+These sizes belong to the illustrative design. Randomness quality is guaranteed at token generation, not inferred merely from the string being 70 characters long.
 
-Nếu dịch vụ chỉ dùng một opaque token ngẫu nhiên duy nhất, parser có thể đơn giản hơn và không cần tách selector. Không thêm thành phần hoặc metadata chỉ vì một token có nhiều trường trông có vẻ an toàn hơn.
+If a service uses only a single random opaque token, the parser can be simpler and does not need to split a selector. Do not add components or metadata merely because a multi-part token looks more secure.
 
-## 3. Tách giá trị token mà không tạo mơ hồ
+## 3. Extracting the token value without creating ambiguity
 
-### 3.1. Mỗi endpoint chỉ nhận token theo một hợp đồng rõ ràng
+### 3.1. Each endpoint accepts tokens via only one clear contract
 
-Một lỗi dễ gặp là thử lấy token lần lượt từ query, body, header rồi cookie. Nếu có nhiều giá trị khác nhau, các tầng có thể chọn khác nhau.
+A common mistake is trying to read a token sequentially from query, body, header, then cookie. If multiple different values are present, different layers may pick different ones.
 
-Ví dụ:
+For example:
 
 ```text
 Query: token=TOKEN_A
 JSON:  {"token": "TOKEN_B"}
 ```
 
-Nếu lớp giới hạn thử lại xét A nhưng lớp cấp quyền dùng B, các kiểm soát không còn bảo vệ cùng một đầu vào.
+If the rate-limiting layer inspects A while the authorization layer uses B, controls no longer protect the same input.
 
-Một thiết kế rõ ràng có thể dùng:
+A clear design might use:
 
-- Endpoint mở trang recovery nhận token từ query.
-- Endpoint xác nhận hành động nhận token hoặc recovery session theo hợp đồng POST riêng.
-- Mỗi endpoint từ chối nguồn credential không được quy định hoặc sự hiện diện mơ hồ của nhiều nguồn.
+- A recovery page-open endpoint receiving the token from query.
+- An action-confirmation endpoint receiving the token or recovery session via a dedicated POST contract.
+- Each endpoint rejecting unspecified credential sources or ambiguous presence of multiple sources.
 
-Đây là lựa chọn kiến trúc, không phải yêu cầu mọi bước đều dùng cùng một phương thức HTTP.
+This is an architectural choice, not a requirement that every step use the same HTTP method.
 
-### 3.2. Từ chối tham số lặp
+### 3.2. Reject duplicate parameters
 
-Request sau có hai giá trị cho cùng một tên:
+The following request has two values for the same name:
 
 ```text
 /recovery?token=TOKEN_A&token=TOKEN_B
 ```
 
-Một thư viện có thể trả giá trị đầu, thư viện khác trả giá trị cuối hoặc một danh sách. Không dựa vào việc các tầng “chắc sẽ chọn giống nhau”.
+One library may return the first value, another the last, or a list. Do not rely on layers "probably picking the same one."
 
-Cần giữ được thông tin số lần xuất hiện trước khi chuyển sang cấu trúc chỉ chứa một giá trị. Trong thiết kế minh họa, `token` phải xuất hiện đúng một lần, kể cả khi các giá trị lặp giống nhau.
+Occurrence count must be preserved before converting to a single-value structure. In the illustrative design, `token` must appear exactly once, even if duplicate values are identical.
 
-Tên tham số sau giải mã transport cũng cần được xử lý nhất quán. Không để một cách viết percent-encoded của tên trường vượt qua kiểm tra trùng rồi trở thành cùng tên ở tầng sau.
+Parameter names after transport decoding must also be handled consistently. Do not let a percent-encoded spelling of a field name slip past duplicate checks and become the same name at a downstream layer.
 
-Với JSON, cần cấu hình hoặc dùng bộ đọc có khả năng phát hiện key lặp nếu hợp đồng yêu cầu từ chối. Không mặc định mọi parser JSON đều báo lỗi cho:
+With JSON, configure or use a reader capable of detecting duplicate keys if the contract requires rejecting them. Do not assume every JSON parser errors on:
 
 ```json
 {"token": "TOKEN_A", "token": "TOKEN_B"}
 ```
 
-### 3.3. Không ép kiểu và không lấy một phần đầu vào
+### 3.3. Do not coerce types and do not take partial input
 
-Các đầu vào sau không phải chuỗi token hợp lệ theo hợp đồng:
+The following inputs are not valid token strings under the contract:
 
 ```json
 {"token": null}
@@ -124,83 +124,83 @@ Các đầu vào sau không phải chuỗi token hợp lệ theo hợp đồng:
 {"token": {"value": "TOKEN_A"}}
 ```
 
-Không lấy phần tử đầu của mảng, gọi `toString()` trên object hoặc cắt chuỗi dài về 70 ký tự để thử tiếp. Đầu vào sai hợp đồng cần bị từ chối.
+Do not take the first element of an array, call `toString()` on an object, or slice a long string down to 70 characters to keep trying. Inputs violating the contract must be rejected.
 
-Giới hạn kích thước request, số tham số và độ dài trường phải được áp dụng từ lớp nhận request. Kiểm tra trong hàm parse không ngăn được mọi chi phí mà web server đã bỏ ra để đọc một request quá lớn.
+Request size limits, parameter counts, and field length bounds must be applied starting at the request-ingestion layer. Checks inside the parse function cannot prevent all cost already incurred by the web server to read an oversized request.
 
-## 4. Tách giải mã transport khỏi giải mã token
+## 4. Separate transport decoding from token decoding
 
-### 4.1. URL-decode đúng một lần tại lớp được chỉ định
+### 4.1. URL-decode exactly once at the designated layer
 
-Nếu framework đã giải mã query parameter, hàm parse token nhận giá trị sau bước đó. Nó không được tiếp tục gọi URL decoder để “chắc chắn”.
+If the framework has already decoded query parameters, the token parser receives the post-decode value. It must not run a URL decoder again "just to be sure."
 
-Ví dụ về hai lớp encoding:
-
-```text
-Dữ liệu đến:          %252E
-Sau URL-decode lần 1: %2E
-Sau URL-decode lần 2: .
-```
-
-Nếu một tầng nhìn thấy `%2E` còn tầng khác nhìn thấy dấu chấm, việc tách thành phần và kiểm tra cú pháp có thể khác nhau.
-
-Trong định dạng `rt1` minh họa, ký tự `%` còn lại trong giá trị đưa vào parser không thuộc bảng ký tự được phép và bị từ chối. Parser không tìm cách giải mã tiếp.
-
-Một dấu chấm được biểu diễn qua percent-encoding hợp lệ ở lớp URL có thể trở thành dấu chấm sau đúng một lần giải mã. Việc chấp nhận biểu diễn transport đó phải nhất quán ở các tầng; không nhầm nó với việc cho phép decode lặp đến khi đầu vào “đọc được”.
-
-### 4.2. Base64url khác Base64 thông thường
-
-Base64url dùng `-` và `_` thay cho `+` và `/`. Không dùng bộ giải mã MIME có hành vi bỏ qua ký tự ngoài bảng chữ cái cho một token có hợp đồng chặt.
-
-Với một số cách giải mã form, dấu `+` có thể được hiểu là khoảng trắng. Việc chọn Base64url giúp tránh vấn đề đó trong thiết kế phù hợp, nhưng không thay thế hợp đồng transport.
-
-Không tự sửa `+` thành `-`, `/` thành `_` hoặc xóa ký tự lạ để cứu một token lỗi. Nếu cần hỗ trợ định dạng cũ, hãy có đường parser riêng theo phiên bản được cho phép.
-
-### 4.3. Không chuẩn hóa token như tên người
-
-Token dạng opaque thường phân biệt hoa/thường. Không tự:
-
-- Gọi `trim()` để chấp nhận khoảng trắng ngoài hợp đồng.
-- Chuyển toàn bộ sang chữ thường.
-- Chuẩn hóa Unicode hoặc thay ký tự trông giống nhau.
-- Bỏ ký tự xuống dòng được chèn giữa token.
-- Cắt bỏ dấu phân cách hoặc thành phần thừa.
-
-Một mã nhập tay được thiết kế để chấp nhận dấu cách là một giao thức khác. Quy tắc của mã đó không tự áp dụng cho token opaque trong URL.
-
-## 5. Kiểm tra biểu diễn Base64url chuẩn
-
-**Canonical encoding** nghĩa là chọn một cách biểu diễn chuẩn cho cùng một dữ liệu nhị phân.
-
-RFC 4648 mô tả bảng chữ cái Base64url và vấn đề các bit đệm không có ý nghĩa dữ liệu. Một decoder cho phép biểu diễn không chuẩn có thể nhận nhiều chuỗi khác nhau thành cùng một dãy byte. [RFC 4648 — Canonical Encoding và Base64url](https://www.rfc-editor.org/rfc/rfc4648.html#section-3.5)
-
-Vì vậy, kiểm tra regex và gọi decoder chưa nhất thiết hoàn thành hợp đồng dạng chuẩn.
-
-Một cách kiểm tra trong thiết kế này:
+Example of double encoding:
 
 ```text
-Kiểm tra độ dài và bảng ký tự
-        ↓
-Giải mã bằng Base64url decoder
-        ↓
-Kiểm tra đúng số byte
-        ↓
-Mã hóa lại bằng Base64url không padding
-        ↓
-Yêu cầu chuỗi mã hóa lại bằng chính chuỗi đầu vào
+Incoming data:          %252E
+After 1st URL-decode:   %2E
+After 2nd URL-decode:   .
 ```
 
-Bước mã hóa lại chỉ so hai biểu diễn của cùng dữ liệu đầu vào. Nó chưa so secret được gửi với bí mật hoặc giá trị kiểm tra đã lưu.
+If one layer sees `%2E` while another sees a dot, component splitting and syntax checks can diverge.
 
-Các thành phần của hệ thống cũng cần thống nhất biểu diễn dùng làm khóa trạng thái. Nếu kho token dùng byte đã giải mã, còn chống phát lại hoặc giới hạn thử lại dùng chuỗi nhận được, biểu diễn không chuẩn có thể tạo hành vi không nhất quán.
+In the illustrative `rt1` format, any `%` remaining in the value passed to the parser is outside the allowed alphabet and is rejected. The parser does not attempt further decoding.
 
-Một đầu ra canonical giúp giảm khác biệt đó. Tuy nhiên, khóa chống phát lại vẫn nên dựa trên định danh và trạng thái có thẩm quyền của token, thay vì trông chờ riêng vào chuỗi do người gửi cung cấp.
+A dot validly represented via percent-encoding at the URL layer may become a dot after exactly one decode. Accepting that transport representation must be consistent across layers; do not confuse it with repeatedly decoding until input "looks readable."
 
-## 6. Ví dụ parser Java cho định dạng minh họa
+### 4.2. Base64url differs from standard Base64
 
-Đoạn mã dưới đây nhận **giá trị chuỗi sau bước xử lý transport đã quy định**. Nó chỉ kiểm tra định dạng `rt1`, không phát hành token, không truy vấn tài khoản và không quyết định quyền recovery.
+Base64url uses `-` and `_` instead of `+` and `/`. Do not use a MIME decoder that ignores out-of-alphabet characters for a token with a strict contract.
 
-Java cung cấp decoder Base64 có thể đọc đầu vào không có padding; vì vậy, quy tắc “chỉ nhận dạng không padding” của ứng dụng cần được thực thi riêng. [Java SE 21 — Base64.Decoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Base64.Decoder.html)
+With certain form decoding schemes, `+` can be interpreted as a space. Choosing Base64url avoids that problem in appropriate designs, though it does not replace a transport contract.
+
+Do not silently rewrite `+` to `-`, `/` to `_`, or strip unknown characters to rescue a malformed token. If an older format must be supported, provide a separate parser path per permitted version.
+
+### 4.3. Do not normalize tokens like human names
+
+Opaque tokens are typically case-sensitive. Do not automatically:
+
+- Call `trim()` to accept out-of-contract whitespace.
+- Convert everything to lowercase.
+- Normalize Unicode or substitute lookalike characters.
+- Strip newlines inserted inside the token.
+- Truncate delimiters or extra segments.
+
+A manual-entry code designed to accept spaces is a different protocol. Its rules do not automatically apply to opaque URL tokens.
+
+## 5. Checking canonical Base64url representation
+
+**Canonical encoding** means choosing a single standard representation for the same binary data.
+
+RFC 4648 describes the Base64url alphabet and the issue of unused pad bits carrying no data meaning. A decoder that accepts non-canonical encodings can decode multiple different strings into the same byte sequence. [RFC 4648 — Canonical Encoding and Base64url](https://www.rfc-editor.org/rfc/rfc4648.html#section-3.5)
+
+Therefore, checking a regex and calling a decoder does not necessarily satisfy a canonical-form contract.
+
+One check approach in this design:
+
+```text
+Check length and character alphabet
+        ↓
+Decode with Base64url decoder
+        ↓
+Verify exact byte count
+        ↓
+Re-encode with unpadded Base64url
+        ↓
+Require re-encoded string to equal original input
+```
+
+The re-encode step only compares two representations of the same input data. It does not compare the submitted secret with the stored secret or verification value.
+
+System components must also agree on the representation used as state keys. If the token store uses decoded bytes while replay protection or rate limiting uses the raw received string, non-canonical representations can cause inconsistent behavior.
+
+Canonical output reduces that discrepancy. Still, replay-protection keys should rely on the token's authoritative identifier and state rather than relying solely on the caller-supplied string.
+
+## 6. Java parser example for the illustrative format
+
+The snippet below accepts **the string value after designated transport processing**. It only validates the `rt1` format; it does not issue tokens, query accounts, or decide recovery authority.
+
+Java provides a Base64 decoder capable of reading unpadded input; therefore, the application's "accept unpadded form only" rule must be enforced explicitly. [Java SE 21 — Base64.Decoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Base64.Decoder.html)
 
 ```java
 import java.util.Base64;
@@ -291,173 +291,173 @@ public final class RecoveryTokenParser {
 }
 ```
 
-Các điểm cần hiểu từ ví dụ:
+Key takeaways from the example:
 
-1. Kiểm tra độ dài trước regex và giải mã.
-2. Regex chỉ nhận bảng ASCII đã quy định, đúng dấu chấm và đúng phiên bản.
-3. `matches()` yêu cầu toàn bộ chuỗi khớp, không tìm một token con trong chuỗi rác.
-4. Cả độ dài sau giải mã lẫn biểu diễn mã hóa lại đều được kiểm tra.
-5. Thông báo ngoại lệ không chứa token hoặc thành phần bí mật.
-6. Đối tượng đầu ra có tên `ParsedToken`, không mang tên ngụ ý đã xác thực.
-7. Getter trả bản sao để bên gọi không sửa trực tiếp mảng nội bộ.
+1. Check length before regex and decoding.
+2. The regex accepts only the specified ASCII alphabet, exact dots, and exact version.
+3. `matches()` requires the entire string to match, rather than finding a sub-token inside garbage text.
+4. Both decoded length and re-encoded representation are checked.
+5. Exception messages do not contain the token or secret components.
+6. The output object is named `ParsedToken`, avoiding names that imply verification.
+7. Getters return clones so callers cannot mutate internal arrays directly.
 
-Phép `equals` trong kiểm tra canonical không phải phép so sánh credential với dữ liệu lưu. Tầng kiểm chứng phải dùng cách so sánh phù hợp cho giá trị bí mật hoặc giá trị kiểm tra có độ dài cố định.
+The `equals` call in the canonical check is not a credential comparison against stored data. The verification layer must use a comparison method suitable for fixed-length secrets or verification values.
 
-`toString()` được che không làm đối tượng hết nhạy cảm. Không đưa nó qua serializer, log request body hay công cụ thu thập biến cục bộ của lỗi. Chuỗi đầu vào và các bản sao byte vẫn cần được giữ trong phạm vi cần thiết.
+A redacted `toString()` does not make the object non-sensitive. Do not pass it through serializers, request-body logs, or error local-variable collectors. The input string and byte copies still need to stay strictly scoped.
 
-Đoạn mã không xử lý tham số lặp hay URL-decode: những việc đó thuộc adapter nhận request và phải hoàn tất trước khi gọi `parse`.
+The snippet does not handle duplicate parameters or URL-decoding: those belong to the request adapter and must finish before calling `parse`.
 
-## 7. Những đầu vào minh họa cần được phân biệt
+## 7. Illustrative inputs that must be distinguished
 
-Bảng sau mô tả hành vi theo hợp đồng `rt1` của bài học. Các giá trị `S` và `V` ở đây là ký hiệu cho selector và secret hợp lệ, không phải token thực.
+The table below describes behavior under the lesson's `rt1` contract. Here `S` and `V` stand for valid selector and secret symbols, not real tokens.
 
-| Đầu vào hoặc tình huống | Tầng xử lý | Kết quả theo hợp đồng |
+| Input or situation | Handling layer | Outcome per contract |
 | --- | --- | --- |
-| Thiếu trường token | Adapter request | Từ chối, không gọi verifier |
-| Hai trường `token` | Adapter request | Từ chối vì mơ hồ |
-| Giá trị là mảng hoặc object | Adapter request | Từ chối kiểu dữ liệu |
-| `rt1.S.V` có đủ kích thước thật và canonical | Parser | Có thể parse thành công |
-| `RT1.S.V` | Parser | Từ chối phiên bản không khớp |
-| Có thêm khoảng trắng ở đầu hoặc cuối | Parser | Từ chối, không trim |
-| Có `=` padding | Parser | Từ chối trong định dạng không padding này |
-| Có `+`, `/` hoặc Unicode ngoài bảng | Parser | Từ chối |
-| Có thành phần thứ tư sau dấu chấm | Parser | Từ chối cấu trúc |
-| Còn `%` sau xử lý transport | Parser | Từ chối, không decode thêm |
-| Đúng bảng ký tự nhưng mã hóa lại khác chuỗi gốc | Parser | Từ chối dạng không canonical |
-| Chuỗi đúng cú pháp nhưng chưa từng được phát hành | Verifier | Không đủ điều kiện cấp quyền |
-| Token đúng secret nhưng đã dùng | Tầng trạng thái và tiêu thụ | Từ chối sử dụng lại |
+| Missing token field | Request adapter | Reject, do not call verifier |
+| Two `token` fields | Request adapter | Reject due to ambiguity |
+| Value is array or object | Request adapter | Reject data type |
+| `rt1.S.V` with real sizes and canonical form | Parser | May parse successfully |
+| `RT1.S.V` | Parser | Reject version mismatch |
+| Leading or trailing whitespace | Parser | Reject, do not trim |
+| Contains `=` padding | Parser | Reject in this unpadded format |
+| Contains `+`, `/`, or out-of-alphabet Unicode | Parser | Reject |
+| Has a fourth segment after a dot | Parser | Reject structure |
+| Remaining `%` after transport handling | Parser | Reject, do not decode further |
+| Valid alphabet but re-encoding differs from input | Parser | Reject non-canonical form |
+| Syntactically valid string never issued | Verifier | Not eligible for authorization |
+| Token with valid secret but already used | State & consumption layer | Reject reuse |
 
-Một ví dụ hữu ích về ranh giới là chuỗi được tạo bằng:
+A useful boundary example is a string built as:
 
 ```text
-"rt1." + 22 ký tự "A" + "." + 43 ký tự "A"
+"rt1." + 22 "A" characters + "." + 43 "A" characters
 ```
 
-Hai phần Base64url này biểu diễn các byte bằng không và có thể đáp ứng cú pháp của ví dụ. Parser không thể nhìn chuỗi rồi kết luận nó đã được sinh ngẫu nhiên hoặc được phát hành cho một tài khoản.
+Both Base64url segments represent all-zero bytes and can satisfy the example's syntax. The parser cannot look at a string and conclude it was randomly generated or issued to an account.
 
-Tầng kiểm chứng phải từ chối nếu không có bản ghi và giá trị bí mật tương ứng hợp lệ. Không thêm quy tắc đặc biệt chỉ để nhận diện mỗi chuỗi ví dụ này rồi coi vấn đề đã được giải quyết.
+The verification layer must reject it if no matching record and valid secret value exist. Do not add a special rule just to recognize this one example string and treat the problem as solved.
 
-## 8. Sau parsing: kiểm chứng và gắn với đúng hành động
+## 8. After parsing: verify and bind to the right action
 
-Với mô hình selector và secret, luồng phía máy chủ có thể là:
+In a selector-and-secret model, the server-side flow can be:
 
 ```text
 ParsedToken
     ↓
-Tìm bản ghi theo selector trong đúng phạm vi dịch vụ
+Locate record by selector within the right service scope
     ↓
-Tính và kiểm tra giá trị bí mật theo scheme phát hành
+Compute and verify secret value per issuance scheme
     ↓
-Kiểm tra accountRef, caseRef, purpose và phiên bản
+Check accountRef, caseRef, purpose, and version
     ↓
-Kiểm tra hạn, thu hồi và trạng thái đã dùng
+Check expiration, revocation, and used state
     ↓
-Cập nhật có điều kiện để tiêu thụ và thực hiện hành động
+Conditionally update to consume and execute the action
 ```
 
-Bản ghi có thẩm quyền xác định tài khoản và mục đích. Không lấy `userId` do trình duyệt gửi rồi áp token đã kiểm chứng của tài khoản khác vào đó.
+The authoritative record determines the account and purpose. Do not take a browser-supplied `userId` and apply a verified token from another account to it.
 
-Cách tạo giá trị kiểm tra khi phát hành và cách kiểm chứng phải dùng cùng một biểu diễn. Nếu hệ thống chọn byte đã giải mã, không có tầng khác tự đổi sang băm một chuỗi đã trim hoặc đã chuyển chữ thường.
+Verification-value computation at issuance and at verification must use the same representation. If the system chooses decoded bytes, no other layer may switch to hashing a trimmed or lowercased string.
 
-Các thành phần có kích thước cố định giúp việc ghép byte ít mơ hồ hơn, nhưng scheme kiểm chứng vẫn cần quy định phiên bản và phạm vi sử dụng. Không tự sáng tạo phép ghép hoặc thay thuật toán trong parser.
+Fixed-size components make byte concatenation less ambiguous, though the verification scheme still needs to specify version and usage scope. Do not invent concatenation schemes or swap algorithms inside the parser.
 
-Dù kiểm chứng secret thành công, vẫn phải từ chối nếu token:
+Even if secret verification succeeds, the token must still be rejected if it:
 
-- Dành cho đặt lại mật khẩu nhưng được dùng để bỏ MFA.
-- Thuộc hồ sơ đã hủy hoặc tài khoản không còn đủ điều kiện.
-- Đã hết hạn theo nguồn giờ có thẩm quyền.
-- Đã bị thu hồi hoặc thay thế theo chính sách.
-- Đã được tiêu thụ trong một yêu cầu khác.
+- Is meant for password reset but used to bypass MFA.
+- Belongs to a canceled case or an account that is no longer eligible.
+- Has expired according to the authoritative clock.
+- Was revoked or superseded by policy.
+- Was already consumed in another request.
 
-Đọc được token không tạo quyền; kiểm chứng đúng secret cũng chưa thay mọi điều kiện nghiệp vụ.
+Being able to parse a token grants no authority; verifying the secret also does not replace all business conditions.
 
-## 9. Nếu token là JWT, decode payload vẫn chưa đủ
+## 9. If the token is a JWT, decoding the payload is still not enough
 
-Không chọn parser bằng số dấu chấm rồi thử JWT trước, opaque token sau cho đến khi một hàm trả kết quả. Định dạng `rt1` minh họa cũng có ba thành phần, nhưng không phải JWT.
+Do not pick a parser by counting dots and trying JWT first then opaque token until one returns a result. The illustrative `rt1` format also has three parts, yet it is not a JWT.
 
-Endpoint cần biết những loại token được phép nhận. Khi dùng JWT, hãy dùng thư viện JOSE phù hợp và cấu hình kiểm chứng theo hợp đồng của ứng dụng.
+An endpoint must know which token types it is permitted to accept. When using JWTs, use a proper JOSE library and configure verification according to the application contract.
 
-Các giới hạn cần giữ:
+Boundaries to maintain:
 
-- Header và payload đọc được trước kiểm chứng vẫn là dữ liệu chưa tin cậy.
-- Thuật toán được chấp nhận phải do máy chủ quy định, không do trường `alg` tự quyết định.
-- Khóa phải đến từ nguồn tin cậy; không dùng dữ liệu trong token như đường dẫn hoặc URL tùy ý để lấy khóa.
-- Các claim như issuer, audience, mục đích và thời gian phải được kiểm tra theo yêu cầu của loại recovery token.
-- Kiểu dữ liệu và đơn vị thời gian phải rõ ràng; không tự ép một giá trị sai kiểu cho vừa schema.
-- Token của luồng đăng nhập không tự được dùng làm token recovery.
+- Header and payload read before verification remain untrusted data.
+- Accepted algorithms must be specified by the server, not decided by the `alg` field.
+- Keys must come from a trusted source; do not use token fields like arbitrary paths or URLs to fetch keys.
+- Claims such as issuer, audience, purpose, and timestamps must be validated per the recovery token type's requirements.
+- Data types and time units must be explicit; do not coerce mistyped values to fit a schema.
+- Login-flow tokens must not automatically be accepted as recovery tokens.
 
-RFC 8725 nêu các biện pháp kiểm chứng thuật toán, issuer, audience và phân biệt những loại JWT có mục đích khác nhau. Những kiểm tra đó nằm sau hoặc đi cùng xử lý cấu trúc; Base64url-decode payload không thay thế chúng. [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3)
+RFC 8725 describes checks for algorithms, issuer, audience, and distinguishing JWT types with different purposes. Those checks come after or alongside structural handling; Base64url-decoding the payload does not replace them. [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html#section-3)
 
-Một JWT có chữ ký đúng và còn hạn cũng không tự có tính dùng một lần. Nếu luồng yêu cầu chống phát lại, hệ thống cần trạng thái tiêu thụ hoặc cơ chế tương ứng có thẩm quyền.
+A JWT with a valid signature and unexpired lifetime is also not inherently single-use. If the flow requires replay protection, the system needs authoritative consumption state or an equivalent mechanism.
 
-Không đưa nhánh JWT vào parser opaque chỉ để tăng số định dạng được hỗ trợ khi dịch vụ không cần nó.
+Do not add a JWT branch to an opaque parser merely to support more formats when the service does not need it.
 
-## 10. Lỗi parsing cần an toàn và có giới hạn tài nguyên
+## 10. Parsing errors must be safe and resource-bounded
 
-### 10.1. Không để lỗi trở thành nguồn lộ token
+### 10.1. Do not let errors become a token leak source
 
-Không viết log kiểu:
+Do not write logs like:
 
 ```text
-Invalid recovery token: <nguyên token người dùng gửi>
+Invalid recovery token: <raw user-submitted token>
 ```
 
-Log có thể đi qua proxy, công cụ giám sát, hệ thống hỗ trợ và kho phân tích với nhiều người được quyền xem. Token còn hạn có thể bị dùng như một bearer credential nếu bị lộ.
+Logs can traverse proxies, monitoring tools, support systems, and analytics stores accessible to many people. An active token can be used as a bearer credential if exposed.
 
-Có thể ghi mã lỗi nội bộ như `TOKEN_FORMAT_INVALID`, định danh request do hệ thống tạo và thông tin cần thiết đã được tối thiểu hóa. Không phản chiếu nguyên token lên HTML hoặc thông báo lỗi.
+You can log internal error codes such as `TOKEN_FORMAT_INVALID`, a system-generated request ID, and minimized required context. Never reflect the raw token into HTML or error messages.
 
-Việc debug cũng không cần cắt một phần secret để đưa vào log. Nếu cần liên kết sự kiện, ưu tiên định danh nội bộ được thiết kế cho mục đích đó.
+Debugging also does not need slicing part of the secret into logs. If event correlation is needed, prefer an internal identifier designed for that purpose.
 
-### 10.2. Phân biệt lỗi dữ liệu với lỗi vận hành ở phía nội bộ
+### 10.2. Distinguish data errors from internal operational failures
 
-Token sai cấu trúc có thể bị từ chối trước khi truy vấn kho dữ liệu. Nhưng kho token không truy cập được là một lỗi vận hành, không phải lý do coi mọi token đã kiểm chứng.
+A malformed token can be rejected before querying the data store. However, an unreachable token store is an operational failure, not a reason to treat any token as verified.
 
-Không bắt mọi exception rồi trả kết quả “hợp lệ để người dùng không bị chặn”. Ngược lại, không công khai chi tiết kho dữ liệu, khóa hoặc trạng thái tài khoản qua thông báo bên ngoài.
+Do not catch all exceptions and return "valid so users are not blocked." Conversely, do not expose data-store details, keys, or account status through external messages.
 
-Thông báo chung như “Liên kết không hợp lệ hoặc không còn hiệu lực” có thể phù hợp. Không cần tiết lộ selector có tồn tại, tài khoản nào gắn với nó hoặc token đã được dùng lúc nào.
+A generic message like "This link is invalid or no longer active" can be appropriate. There is no need to disclose whether the selector exists, which account it belongs to, or when the token was used.
 
-### 10.3. Không dùng parsing để làm công việc không cần thiết
+### 10.3. Do not use parsing for unnecessary work
 
-Tránh giải nén, giải mã đệ quy hoặc xử lý cấu trúc lồng nhau nếu hợp đồng token không có những tính năng đó.
+Avoid decompression, recursive decoding, or nested structure processing if the token contract has no such features.
 
-Giới hạn đầu vào trước các thao tác cấp phát bộ nhớ. Regex cần có cấu trúc đơn giản và giới hạn rõ; không dùng một biểu thức phức tạp để tìm mọi dạng token trong một chuỗi tùy ý.
+Bound inputs before memory allocations. Regular expressions need simple structures and clear bounds; do not use a complex regex to search for all token forms inside an arbitrary string.
 
-Token chỉ là dữ liệu. Không dùng thành phần của nó làm câu SQL ghép chuỗi, đường dẫn file, tên lớp hoặc địa chỉ gọi mạng.
+A token is data only. Never use its components in concatenated SQL queries, file paths, class names, or network target addresses.
 
-## 11. URL, trình duyệt và tiêu thụ token
+## 11. URLs, browsers, and token consumption
 
-Nếu token được gửi qua liên kết, việc parsing diễn ra trong một bối cảnh có nguy cơ lộ qua lịch sử, log và referrer.
+If a token is sent via a link, parsing occurs in a context with exposure risks through browser history, logs, and referrers.
 
-OWASP khuyến nghị dùng HTTPS, kiểm soát URL reset từ miền tin cậy và dùng chính sách referrer phù hợp để giảm lộ token. Token reset cũng cần thời hạn và chỉ dùng một lần. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#url-tokens)
+OWASP recommends using HTTPS, controlling reset URLs from trusted domains, and applying an appropriate referrer policy to reduce token leakage. Reset tokens also need expiration and single-use enforcement. [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#url-tokens)
 
-Một thiết kế cần xác định:
+A design needs to determine:
 
-1. Trang mở liên kết có tải tài nguyên từ bên thứ ba làm lộ thông tin không?
-2. Query chứa token có được che ở các lớp log liên quan không?
-3. Token còn nằm trong URL sau khi chuyển sang bước xử lý khác không?
-4. Endpoint nhận hành động có cơ chế bảo vệ request và ràng buộc ngữ cảnh phù hợp không?
-5. Việc đổi token sang recovery session có giới hạn quyền và thời gian ra sao?
+1. Does the link-opening page load third-party resources that leak information?
+2. Are queries containing tokens redacted in relevant log layers?
+3. Does the token remain in the URL after transitioning to the next step?
+4. Does the action endpoint have appropriate request protections and context bindings?
+5. How are permissions and lifetime bounded when exchanging a token for a recovery session?
 
-Không tiêu thụ token chỉ vì một GET mở liên kết. Trình quét an toàn email hoặc chức năng xem trước có thể tự truy cập URL. Cần thiết kế điểm tiêu thụ gắn với bước xác nhận hoặc hành động rõ ràng.
+Do not consume a token merely because a GET opens the link. Email security scanners or preview features can fetch the URL automatically. The consumption point should be tied to an explicit confirmation or action step.
 
-Nếu đổi token sang một recovery session giới hạn, việc đổi phải được bảo vệ và có kiểm soát dùng một lần; không được trở thành cách phát nhiều session từ cùng một token.
+If exchanging a token for a restricted recovery session, the exchange must be protected and single-use controlled; it must not become a way to mint multiple sessions from the same token.
 
-Token hết hạn hoặc dùng rồi không được hồi sinh bằng retry. Việc thay yếu tố xác thực, xử lý session cũ và thông báo thay đổi bảo mật vẫn cần chính sách riêng sau khi đủ điều kiện thực hiện.
+Expired or already-used tokens must not be revived by retries. Replacing authentication factors, handling old sessions, and sending security-change notifications still require separate policies once eligibility is established.
 
-## 12. Giữ hợp đồng parsing thống nhất khi thay phiên bản
+## 12. Keeping parsing contracts consistent across versions
 
-Trong quá trình nâng cấp, có thể tồn tại nhiều phiên bản token còn hạn. Hệ thống cần mô tả rõ phiên bản nào được phát và phiên bản nào còn được nhận.
+During upgrades, multiple unexpired token versions may coexist. The system must explicitly specify which versions are issued and which versions are still accepted.
 
-Một router phiên bản an toàn chỉ chọn trong các parser đã được cấu hình cho endpoint. Gặp `rt9` không có nghĩa tự thử parser `rt1` sau khi bỏ tiền tố.
+A safe version router selects only from parsers configured for that endpoint. Seeing `rt9` does not mean falling back to the `rt1` parser after stripping the prefix.
 
-Khi thay thư viện hoặc quy tắc decode, cần xem sự khác nhau về:
+When changing libraries or decoding rules, inspect differences in:
 
-- Padding và ký tự ngoài bảng.
-- Biểu diễn canonical.
-- Tham số hoặc key lặp.
-- URL-decode và ép kiểu.
-- Độ dài tối đa và cách báo lỗi.
+- Padding and out-of-alphabet characters.
+- Canonical representations.
+- Duplicate parameters or keys.
+- URL-decoding and type coercion.
+- Maximum length and error reporting.
 
-Không dùng cơ chế fallback rộng để làm mọi token cũ “vẫn chạy”. Nếu cần tương thích, hãy giữ hợp đồng của phiên bản cũ rõ ràng và giới hạn vòng đời theo chính sách.
+Do not use a broad fallback mechanism to keep all legacy tokens "still working." If compatibility is required, keep the legacy version's contract explicit and bound its lifetime by policy.
 
-Một parser tốt làm nhỏ bề mặt đầu vào: đúng một giá trị, đúng cấu trúc, đúng bảng ký tự và một biểu diễn nhất quán. Quyền khôi phục chỉ xuất hiện sau kiểm chứng mật mã hoặc bí mật, kiểm tra ngữ cảnh và bước tiêu thụ có thẩm quyền.
+A good parser narrows the input surface: exactly one value, exact structure, exact alphabet, and one consistent representation. Recovery authority arises only after cryptographic or secret verification, context checks, and an authoritative consumption step.

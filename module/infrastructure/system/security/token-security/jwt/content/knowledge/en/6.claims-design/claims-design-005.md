@@ -1,27 +1,27 @@
-# Chọn thông tin cần chứa và thông tin cần tra cứu bên ngoài
+# Choosing Information to Embed vs. Information to Look Up Externally
 
-## 1. JWT không phải bản sao của cơ sở dữ liệu
+## 1. A JWT Is Not a Copy of the Database
 
-Một **JSON Web Token (JWT)** mang các claim do bên phát hành (*issuer*) đưa ra tại thời điểm phát hành. Khi token được ký, bên nhận có thể kiểm tra tính toàn vẹn và nguồn ký theo khóa tin cậy. Những claim đó là **khẳng định tại một thời điểm**, không phải bản sao luôn cập nhật của hồ sơ người dùng, quyền truy cập hay trạng thái nghiệp vụ.
+A **JSON Web Token (JWT)** carries claims asserted by an *issuer* at the time of issuance. When the token is signed, the recipient can verify integrity and signing origin using a trusted key. Those claims are **assertions at a point in time**, not an always-up-to-date replica of the user profile, access rights, or business state.
 
-Ví dụ, token được phát hành lúc người dùng còn là thành viên của cửa hàng `store_17`. Mười phút sau, người dùng bị thu hồi tư cách thành viên. Chữ ký của token vẫn hợp lệ và claim `store_id` vẫn giữ nguyên; token không tự biết sự thay đổi vừa xảy ra.
+For instance, a token is issued while a user is still a member of store `store_17`. Ten minutes later, the user's membership is revoked. The token's signature remains valid and the `store_id` claim remains unchanged; the token itself does not know about the change that just occurred.
 
-Vì vậy, khi thiết kế JWT cần quyết định rõ:
+Therefore, when designing JWTs, clearly decide:
 
-- Thông tin nào cần có ngay trong token để consumer xác định chủ thể, mục đích và ngữ cảnh của yêu cầu?
-- Thông tin nào đủ ổn định để dùng như một snapshot trong thời hạn token?
-- Thông tin nào phải lấy từ hệ thống đang sở hữu dữ liệu tại thời điểm xử lý?
-- Khi thông tin thay đổi, hệ thống chấp nhận độ trễ bao lâu trước khi quyết định truy cập phản ánh thay đổi đó?
+- Which information must be directly inside the token so the consumer can identify the subject, purpose, and context of the request?
+- Which information is stable enough to serve as a snapshot during the token's lifetime?
+- Which information must be retrieved from the data-owning system at request processing time?
+- When information changes, how much latency can the system tolerate before access decisions reflect that change?
 
-**Mục tiêu là mang theo lượng thông tin vừa đủ cho quyết định đã xác định, còn dữ liệu cần độ tươi cao phải được kiểm tra tại nguồn có thẩm quyền.** JWT tự chứa giúp giảm một số lần tra cứu, nhưng không loại bỏ nhu cầu đọc dữ liệu nghiệp vụ.
+**The goal is to carry just enough information for defined decisions, while data requiring high freshness must be checked at an authoritative source.** Self-contained JWTs reduce some lookups, but they do not eliminate the need to read business data.
 
-## 2. Hai cách cung cấp thông tin cho consumer
+## 2. Two Ways to Supply Information to Consumers
 
-### 2.1. Mang claim trong token
+### 2.1. Carrying Claims Inside the Token
 
-Issuer đưa thông tin vào JWT Claims Set. Consumer xác minh token, sau đó đọc các claim cần thiết mà không cần gọi issuer để lấy lại chính những giá trị đó.
+The issuer places information into the JWT Claims Set. The consumer verifies the token and then reads the required claims without calling the issuer to retrieve those same values again.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -35,157 +35,157 @@ Ví dụ:
 }
 ```
 
-Trong hợp đồng minh họa:
+In the illustrative contract:
 
-- `iss`, `sub`, `aud`, `iat`, `exp` là registered claims theo RFC 7519.
-- `tenant_id` là ngữ cảnh tenant do hệ thống quy ước.
-- `scope` là quy ước phổ biến trong các hồ sơ OAuth; JWT không tự quy định mọi cách đặt tên hoặc ngữ nghĩa scope.
+- `iss`, `sub`, `aud`, `iat`, and `exp` are registered claims per RFC 7519.
+- `tenant_id` is a system-defined tenant context.
+- `scope` is a common convention in OAuth profiles; JWT itself does not mandate every naming convention or scope semantics.
 
-Token có thể được xác minh cục bộ tại nhiều API nếu chúng có khóa tin cậy và cùng áp dụng một hồ sơ xác minh. Điều này giảm phụ thuộc vào một dịch vụ tra cứu trong đường đi của mỗi yêu cầu.
+Tokens can be verified locally across multiple APIs if they hold the trusted keys and apply the same verification profile. This reduces reliance on a lookup service in the path of every request.
 
-Đổi lại, giá trị claim là snapshot tại thời điểm phát hành. Nếu quyền, trạng thái hoặc quan hệ nghiệp vụ thay đổi, consumer có thể tiếp tục sử dụng snapshot cũ cho đến khi token hết hạn hoặc có cơ chế thu hồi/kiểm tra bổ sung.
+In return, claim values are snapshots taken at issuance time. If permissions, state, or business relationships change, the consumer may continue using the stale snapshot until the token expires or an additional revocation/check mechanism intervenes.
 
-### 2.2. Chỉ mang định danh/ngữ cảnh rồi tra cứu bên ngoài
+### 2.2. Carrying Only Identifiers/Context and Looking Up Externally
 
-Token có thể chỉ mang định danh ổn định và thông tin tối thiểu để consumer biết cần tra cứu gì. API dùng định danh đó để hỏi hệ thống sở hữu dữ liệu, dịch vụ entitlement, policy decision point hoặc kho dữ liệu nghiệp vụ.
+A token may carry only stable identifiers and minimal information so the consumer knows what to look up. The API uses those identifiers to query the data-owning system, entitlement service, policy decision point, or business data store.
 
-Ví dụ, token có `sub = "user_42"` và `tenant_id = "tenant_17"`. Khi người dùng yêu cầu đọc đơn hàng, API truy vấn dịch vụ phân quyền để kiểm tra:
+For example, a token carries `sub = "user_42"` and `tenant_id = "tenant_17"`. When the user requests to read an order, the API queries the authorization service to check:
 
-- Người dùng còn là thành viên tenant đó không?
-- Người dùng hiện có quyền `orders:read` không?
-- Người dùng có quan hệ được phép với đơn hàng cụ thể không?
-- Tài khoản, tenant hoặc đơn hàng có đang ở trạng thái cho phép không?
+- Is the user still a member of that tenant?
+- Does the user currently hold the `orders:read` permission?
+- Does the user have an authorized relationship with the specific order?
+- Are the account, tenant, and order currently in an allowed state?
 
-Kết quả tra cứu phản ánh trạng thái gần với thời điểm xử lý hơn, tùy mức nhất quán của nguồn dữ liệu. Tuy nhiên, API phải chịu thêm độ trễ mạng, phụ thuộc khả dụng của dịch vụ, chi phí vận hành và các tình huống lỗi khi tra cứu.
+Lookup results reflect state closer to processing time, depending on the consistency level of the data source. However, the API incurs extra network latency, dependency on service availability, operational cost, and lookup failure scenarios.
 
-### 2.3. Mô hình kết hợp
+### 2.3. The Hybrid Model
 
-Nhiều hệ thống dùng **mô hình kết hợp**: JWT mang định danh, audience, thời hạn, ngữ cảnh và phạm vi truy cập thô; API tra cứu các quyền hoặc trạng thái thay đổi nhanh.
+Many systems adopt a **hybrid model**: the JWT carries identity, audience, expiration, context, and coarse-grained access scope; the API looks up rapidly changing permissions or state.
 
 ```text
 Client
   |
   | Access token
   v
-API nhận yêu cầu
+Receiving API
   |
-  +--> Xác minh chữ ký, iss, aud, exp, loại token
+  +--> Verify signature, iss, aud, exp, token type
   |
-  +--> Đọc sub, tenant_id, scope
+  +--> Read sub, tenant_id, scope
   |
-  +--> Kiểm tra scope có cho phép gọi chức năng?
+  +--> Check whether scope permits calling the operation
   |
-  +--> Tra cứu trạng thái/quyền hiện hành khi cần
+  +--> Look up current state/permissions when needed
   |       |
   |       +--> Identity / Membership / Entitlement / Policy
-  |       +--> Dữ liệu tài nguyên và trạng thái nghiệp vụ
+  |       +--> Resource data and business state
   |
-  +--> Kết hợp kết quả với chính sách truy cập
+  +--> Combine results with access policy
           |
-          +--> Cho phép hoặc từ chối
+          +--> Allow or deny
 ```
 
-Mô hình kết hợp thường cân bằng được hiệu năng và độ tươi dữ liệu. Không có một tỷ lệ cố định giữa claims và tra cứu ngoài; ranh giới cần dựa trên yêu cầu nghiệp vụ và mức rủi ro.
+The hybrid model typically balances performance and data freshness. There is no fixed ratio between embedded claims and external lookups; the boundary must be based on business requirements and risk level.
 
-## 3. Tiêu chí quyết định thông tin nào nên nằm trong JWT
+## 3. Criteria for Deciding What Should Live Inside a JWT
 
-### 3.1. Độ ổn định của thông tin
+### 3.1. Volatility of Information
 
-Thông tin ít thay đổi trong thời hạn token thường phù hợp hơn để mang theo. Ví dụ, định danh chủ thể ổn định, issuer, audience và một số ngữ cảnh đã được xác nhận tại thời điểm cấp token.
+Information that changes infrequently during a token's lifetime is generally better suited to be carried inside it. Examples include stable subject identifiers, issuer, audience, and certain context confirmed at token issuance.
 
-Thông tin thay đổi liên tục như số dư, hạn mức còn lại, trạng thái đơn hàng hoặc điểm rủi ro thường nên được lấy từ nguồn có thẩm quyền khi cần. Nếu đưa vào token, consumer có thể sử dụng một giá trị đã lỗi thời.
+Frequently changing information such as balances, remaining limits, order status, or risk scores should usually be retrieved from an authoritative source when needed. Putting them into a token risks consumers acting on stale values.
 
-Hãy hỏi: **Nếu giá trị này thay đổi ngay sau khi token được phát hành, điều gì sẽ xảy ra?** Nếu hệ thống vẫn có thể chấp nhận giá trị cũ trong một khoảng thời gian xác định, snapshot có thể phù hợp. Nếu giá trị cũ gây thiệt hại hoặc vi phạm chính sách, cần tra cứu hoặc cơ chế cập nhật/thu hồi nhanh hơn.
+Ask: **If this value changes immediately after the token is issued, what happens?** If the system can tolerate the stale value for a defined window, a snapshot may be acceptable. If a stale value causes harm or violates policy, a lookup or faster refresh/revocation mechanism is needed.
 
-### 3.2. Yêu cầu về độ trễ thu hồi
+### 3.2. Revocation Latency Requirements
 
-Độ trễ thu hồi là khoảng thời gian từ lúc một thay đổi có hiệu lực ở nguồn dữ liệu đến lúc mọi quyết định truy cập phản ánh thay đổi đó.
+Revocation latency is the time elapsed from when a change takes effect at the data source until all access decisions reflect that change.
 
-Ví dụ:
+Examples:
 
-- Một nhân viên chuyển cửa hàng có thể được phép dùng ngữ cảnh cũ thêm vài phút trong một hệ thống rủi ro thấp.
-- Một tài khoản bị vô hiệu hóa do sự cố bảo mật có thể cần mất quyền truy cập gần như ngay lập tức.
-- Một giao dịch vượt hạn mức phải được kiểm tra theo số dư/hạn mức hiện hành, không dựa trên snapshot đã phát hành từ trước.
+- An employee switching stores might be allowed to use the old context for a few minutes in a low-risk system.
+- An account disabled due to a security incident may need to lose access almost immediately.
+- A transaction exceeding limits must be checked against the current balance/limit, not a previously issued snapshot.
 
-JWT sống lâu và chỉ kiểm tra cục bộ thường tạo ra cửa sổ sử dụng claims cũ. Nếu yêu cầu thu hồi nhanh, cân nhắc token ngắn hạn, tra cứu trạng thái, danh sách thu hồi, token introspection hoặc một cơ chế cập nhật quyền tương đương. Mỗi phương án có chi phí và giới hạn riêng.
+Long-lived, locally verified JWTs create a window for using stale claims. If fast revocation is required, consider short-lived tokens, state lookups, revocation lists, token introspection, or an equivalent permission-update mechanism. Each option carries its own costs and limitations.
 
-### 3.3. Nguồn có thẩm quyền
+### 3.3. Authoritative Source
 
-Mỗi thông tin cần có một **nguồn sự thật (source of truth)**:
+Every piece of information needs a **source of truth**:
 
-| Thông tin | Nguồn thường có thẩm quyền |
+| Information | Typical Authoritative Source |
 | --- | --- |
-| Định danh chủ thể được cấp | Hệ thống định danh |
-| Quan hệ thành viên tenant | Dịch vụ quản lý tổ chức/thành viên |
-| Quyền theo vai trò hiện hành | Hệ thống quản lý quyền hoặc policy service |
-| Chủ sở hữu đơn hàng | Dịch vụ quản lý đơn hàng |
-| Trạng thái đơn hàng | Hệ thống xử lý đơn hàng |
-| Số dư và hạn mức | Hệ thống tài chính/sổ cái có thẩm quyền |
-| Tình trạng rủi ro tức thời | Hệ thống phát hiện gian lận hoặc quản trị rủi ro |
+| Issued subject identifier | Identity system |
+| Tenant membership | Organization/membership management service |
+| Current role-based permissions | Permission management or policy service |
+| Order owner | Order management service |
+| Order status | Order processing system |
+| Balance and limits | Authoritative financial/ledger system |
+| Real-time risk posture | Fraud detection or risk management system |
 
-Issuer chỉ nên đưa một khẳng định vào token nếu có thẩm quyền xác nhận khẳng định đó và consumer hiểu rõ ngữ nghĩa. Không nên dùng một claim được phát hành từ dữ liệu sao chép hoặc cache cũ làm nguồn quyết định cuối cùng cho thông tin cần độ tươi cao.
+An issuer should place an assertion into a token only if it has authority to attest to that assertion and the consumer clearly understands its semantics. Avoid using a claim issued from replicated data or a stale cache as the final authority for data requiring high freshness.
 
-### 3.4. Kích thước token và chi phí truyền tải
+### 3.4. Token Size and Transmission Overhead
 
-Mỗi claim làm payload lớn hơn. Khi token được gửi theo từng yêu cầu HTTP, kích thước tăng có thể làm tăng:
+Every claim enlarges the payload. When tokens are sent with every HTTP request, increased size can raise:
 
-- Dung lượng header hoặc cookie.
-- Băng thông giữa client, proxy, gateway và API.
-- Chi phí chuyển đổi Base64URL, ký/xác minh mật mã và phân tích JSON.
-- Nguy cơ vượt giới hạn header của một thành phần trung gian.
-- Rủi ro token bị ghi vào log hoặc công cụ quan sát với nhiều dữ liệu hơn.
+- Header or cookie size.
+- Bandwidth between clients, proxies, gateways, and APIs.
+- Base64URL encoding/decoding, cryptographic signing/verification, and JSON parsing costs.
+- Risk of exceeding header size limits of intermediate components.
+- Exposure risk if tokens with more data are written into logs or observability tools.
 
-Một mảng hàng trăm quyền, danh sách nhóm lớn hoặc hồ sơ cá nhân đầy đủ thường không phù hợp với access token. Chỉ mang các thông tin thật sự cần trong đường đi của yêu cầu; dữ liệu chi tiết nên được truy vấn khi chức năng cần đến.
+An array of hundreds of permissions, large group lists, or complete personal profiles generally does not belong in an access token. Carry only the information truly needed on the request path; detailed data should be queried when a feature needs it.
 
-### 3.5. Quyền riêng tư và tối thiểu hóa dữ liệu
+### 3.5. Privacy and Data Minimization
 
-JWT ký theo JWS không mặc nhiên mã hóa payload. Người giữ token thường có thể giải mã phần payload và đọc claims. Token cũng có thể xuất hiện trong bộ nhớ client, log, trace, URL do cấu hình sai hoặc các hệ thống trung gian.
+A JWS-signed JWT does not encrypt its payload by default. Token holders can typically decode the payload and read the claims. Tokens can also appear in client memory, logs, traces, misconfigured URLs, or intermediate systems.
 
-Không đưa vào JWT những dữ liệu không cần thiết như:
+Do not place unnecessary data into a JWT, such as:
 
-- Mật khẩu, bí mật xác thực, khóa riêng hoặc credential có thể dùng lại.
-- Số dư tài chính, dữ liệu thanh toán chi tiết hoặc thông tin nhạy cảm nếu API không cần chúng.
-- Hồ sơ cá nhân đầy đủ, địa chỉ, số điện thoại hoặc dữ liệu nhận dạng không phục vụ quyết định truy cập.
-- Danh sách tài nguyên dài hoặc thông tin nội bộ có thể tiết lộ cấu trúc hệ thống.
+- Passwords, authentication secrets, private keys, or reusable credentials.
+- Financial balances, detailed payment data, or sensitive records when the API does not need them.
+- Full personal profiles, addresses, phone numbers, or identifying data not serving access decisions.
+- Long lists of resources or internal details that could reveal system structure.
 
-Nếu cần bảo mật nội dung token, JWE có thể bảo vệ tính bí mật theo mô hình khóa phù hợp, nhưng mã hóa không thay thế việc giảm thiểu dữ liệu. Bên nhận vẫn phải kiểm tra quyền truy cập và xử lý dữ liệu theo chính sách.
+If token content confidentiality is needed, JWE can protect secrecy under an appropriate key model, but encryption does not replace data minimization. Recipients must still verify access rights and handle data according to policy.
 
-### 3.6. Độ trễ và khả dụng của hệ thống tra cứu
+### 3.6. Lookup System Latency and Availability
 
-Tra cứu bên ngoài tạo một phụ thuộc trong đường đi của yêu cầu. Nếu dịch vụ entitlement chậm hoặc ngừng hoạt động, API có thể không đưa ra quyết định kịp thời.
+External lookups introduce a dependency in the request path. If an entitlement service is slow or down, the API may fail to make timely decisions.
 
-Đánh giá:
+Evaluate:
 
-- Độ trễ p95/p99 của tra cứu và ngân sách thời gian của API.
-- Khả năng sẵn sàng của dịch vụ nguồn.
-- Số lượng yêu cầu đồng thời và nguy cơ tạo tải dây chuyền.
-- Khả năng cache, batch hoặc gộp truy vấn.
-- Hành vi khi timeout, lỗi mạng hoặc dữ liệu nguồn không nhất quán.
+- Lookup p95/p99 latency and the API's latency budget.
+- Availability of the source service.
+- Concurrency volume and risk of cascading load.
+- Feasibility of caching, batching, or coalescing queries.
+- Behavior during timeouts, network errors, or inconsistent source data.
 
-Với quyết định bảo mật, không nên mặc định cho phép truy cập khi không tra cứu được dữ liệu bắt buộc. Nếu chính sách cho phép dùng cache khi nguồn tạm lỗi, phải xác định trước dữ liệu nào được cache, tuổi tối đa và giới hạn rủi ro.
+For security decisions, do not default to allowing access when required data cannot be looked up. If policy permits using a cache during temporary source outages, define upfront which data may be cached, maximum age, and risk limits.
 
-## 4. Bảng quyết định: đưa vào token hay tra cứu?
+## 4. Decision Matrix: Embed in Token or Look Up?
 
-| Loại thông tin | Lựa chọn thường phù hợp | Lý do và lưu ý |
+| Information Type | Typically Suitable Choice | Rationale and Notes |
 | --- | --- | --- |
-| Issuer, subject, audience, expiration | Claim trong JWT | Là thông tin cốt lõi để xác định nguồn, chủ thể, bên nhận và thời hạn token |
-| Định danh tenant đang chọn | Có thể đưa vào JWT | Là ngữ cảnh của token; vẫn phải kiểm tra tenant của tài nguyên và membership khi chính sách yêu cầu |
-| Scope thô cho API | Có thể đưa vào JWT | Giúp kiểm tra phạm vi endpoint; cần hiểu đây là quyền được cấp tại thời điểm phát hành |
-| Vai trò ít thay đổi, chấp nhận snapshot | Có thể đưa vào JWT | Giảm tra cứu; phải giới hạn thời gian sử dụng claims cũ |
-| Thành viên tenant có thể bị thu hồi ngay | Tra cứu hoặc kết hợp | Cần phản ánh thay đổi membership nhanh |
-| Quyền trên từng đơn hàng/tài liệu | Tra cứu dữ liệu và chính sách | Phụ thuộc chủ sở hữu, trạng thái và quan hệ với tài nguyên cụ thể |
-| Số dư, hạn mức, tồn kho | Tra cứu nguồn có thẩm quyền | Giá trị thay đổi thường xuyên và có thể ảnh hưởng quyết định tài chính/nghiệp vụ |
-| Trạng thái khóa tài khoản, rủi ro tức thời | Tra cứu hoặc kiểm tra trạng thái bổ sung | Cần phản ánh các sự kiện bảo mật mới |
-| Hồ sơ người dùng đầy đủ | Tra cứu khi cần | Tránh token lớn, lộ dữ liệu và dữ liệu lỗi thời |
-| Feature flag hoặc cấu hình thay đổi thường xuyên | Thường tra cứu/cache riêng | Không nên phát hành lại token mỗi lần cấu hình thay đổi |
+| Issuer, subject, audience, expiration | Claims in JWT | Core fields identifying source, subject, recipient, and token lifetime |
+| Selected tenant identifier | Can embed in JWT | Token context; still check resource tenant and membership when policy requires |
+| Coarse-grained API scope | Can embed in JWT | Helps check endpoint scope; understand this reflects grants at issuance time |
+| Low-churn roles, snapshot acceptable | Can embed in JWT | Reduces lookups; must bound the window of stale claims |
+| Tenant membership revocable immediately | Lookup or hybrid | Must reflect membership changes rapidly |
+| Per-order / per-document permissions | Look up data and policy | Depends on ownership, state, and relationship to specific resource |
+| Balance, limits, inventory | Look up authoritative source | Values change frequently and impact financial/business decisions |
+| Account lock status, real-time risk | Look up or additional state check | Must reflect recent security events |
+| Full user profile | Look up as needed | Avoids large tokens, data exposure, and stale data |
+| Feature flags or frequently changing config | Usually separate lookup/cache | Do not reissue tokens every time configuration changes |
 
-Đây là hướng dẫn lựa chọn, không phải quy tắc tuyệt đối. Ví dụ, một hệ thống có thể đưa entitlement vào token nếu nghiệp vụ chấp nhận snapshot trong 5 phút và có cơ chế thu hồi phù hợp. Một hệ thống khác có thể yêu cầu tra cứu mỗi lần vì hậu quả của quyền cũ quá lớn.
+This is a selection guide, not an absolute rule. For instance, one system may embed entitlements in a token if the business accepts a 5-minute snapshot and has a suitable revocation mechanism. Another system may require a lookup every time because the impact of stale privileges is too severe.
 
-## 5. Ví dụ: API đơn hàng đa tenant
+## 5. Example: Multi-Tenant Orders API
 
-### 5.1. Chỉ mang thông tin cần thiết trong token
+### 5.1. Carrying Only Necessary Information in the Token
 
-Giả sử một nền tảng bán hàng có nhiều tenant. Access token có thể chứa:
+Suppose a sales platform supports multiple tenants. An access token may contain:
 
 ```json
 {
@@ -199,173 +199,173 @@ Giả sử một nền tảng bán hàng có nhiều tenant. Access token có th
 }
 ```
 
-Token cho biết issuer, chủ thể, API đích, thời gian, tenant đang chọn và scope được cấp. Nó không chứa danh sách tất cả đơn hàng, trạng thái tài khoản, quan hệ membership chi tiết hoặc quyền sở hữu từng đơn hàng.
+The token states the issuer, subject, target API, timestamps, selected tenant, and granted scopes. It does not contain a list of all orders, account status, detailed membership relationships, or per-order ownership rights.
 
-Khi nhận `GET /orders/order_777`, API có thể:
+Upon receiving `GET /orders/order_777`, the API can:
 
-1. Xác minh chữ ký, issuer, audience, thời gian và loại token.
-2. Kiểm tra `scope` có cho phép gọi chức năng đọc đơn hàng.
-3. Đọc `sub` và `tenant_id` từ claims đã xác minh.
-4. Tải đơn hàng từ dịch vụ sở hữu dữ liệu.
-5. Kiểm tra đơn hàng có thuộc `tenant_17` không.
-6. Kiểm tra membership, quyền theo tài nguyên và trạng thái tài khoản nếu chính sách yêu cầu.
-7. Chỉ trả dữ liệu nếu tất cả điều kiện bắt buộc đạt.
+1. Verify signature, issuer, audience, timestamps, and token type.
+2. Check whether `scope` allows invoking the order-reading capability.
+3. Read `sub` and `tenant_id` from the verified claims.
+4. Load the order from the data-owning service.
+5. Check whether the order belongs to `tenant_17`.
+6. Check membership, resource-level permissions, and account status if required by policy.
+7. Return data only if all mandatory conditions pass.
 
-### 5.2. Vì sao không nhúng toàn bộ quyền vào token?
+### 5.2. Why Not Embed All Permissions in the Token?
 
-Giả sử người dùng có quyền đọc 2.000 đơn hàng. Nếu issuer đưa danh sách ID của cả 2.000 đơn vào token, token sẽ lớn, khó truyền tải, dễ vượt giới hạn header và nhanh chóng lỗi thời khi quyền sở hữu thay đổi.
+Suppose a user has permission to read 2,000 orders. If the issuer embeds all 2,000 order IDs into the token, the token becomes huge, hard to transmit, prone to exceeding header limits, and quickly stale whenever ownership changes.
 
-Thay vào đó, token mang định danh chủ thể và tenant. API truy vấn quan hệ giữa người dùng với đơn hàng cần đọc. Nếu có thể, dịch vụ đơn hàng nên kiểm tra quyền trong cùng truy vấn hoặc cùng transaction với thao tác đọc, tránh tải dữ liệu xong rồi áp dụng một quyết định đã cũ.
+Instead, the token carries the subject identifier and tenant. The API queries the relationship between the user and the requested order. Where possible, the order service should check permissions within the same query or transaction as the read operation, avoiding loading data only to apply a stale decision.
 
-### 5.3. Khi nào có thể cache kết quả tra cứu?
+### 5.3. When Can Lookup Results Be Cached?
 
-Nếu membership được truy vấn nhiều lần, API có thể cache kết quả trong thời gian ngắn để giảm độ trễ. Tuy nhiên, cache tạo ra một cửa sổ dữ liệu cũ. Nếu TTL là 30 giây, thay đổi membership có thể chưa được phản ánh trong tối đa khoảng thời gian đó, cộng thêm độ trễ đồng bộ và xử lý invalidation.
+If membership is queried frequently, the API can cache results briefly to reduce latency. However, caching creates a staleness window. With a 30-second TTL, membership changes may not be reflected for up to that duration, plus synchronization and invalidation delays.
 
-Với quyền có rủi ro cao, có thể cần TTL ngắn hơn, cơ chế invalidation theo sự kiện hoặc truy vấn trực tiếp. Không dùng cache vô thời hạn cho quyền có thể bị thu hồi.
+For high-risk permissions, shorter TTLs, event-driven invalidation, or direct queries may be necessary. Do not cache revocable permissions indefinitely.
 
-## 6. Đánh đổi khi tra cứu trạng thái bên ngoài
+## 6. Trade-offs in External State Lookups
 
-### 6.1. Tra cứu trực tiếp theo từng yêu cầu
+### 6.1. Direct Per-Request Lookup
 
-API gọi nguồn có thẩm quyền mỗi khi cần quyết định. Cách này phù hợp khi dữ liệu thay đổi thường xuyên hoặc yêu cầu thu hồi nhanh. Đổi lại, độ trễ và khả dụng của nguồn trở thành một phần của độ trễ/khả dụng API.
+The API calls the authoritative source whenever a decision is required. This fits data that changes frequently or needs rapid revocation. In return, the source's latency and availability become part of the API's latency and availability.
 
-Nên đặt timeout, giới hạn retry, circuit breaker và ngân sách độ trễ phù hợp. Retry không kiểm soát có thể làm sự cố của dịch vụ nguồn trở nên nghiêm trọng hơn.
+Configure appropriate timeouts, retry limits, circuit breakers, and latency budgets. Uncontrolled retries can worsen an outage at the source service.
 
-### 6.2. Cache có thời hạn
+### 6.2. Time-Bounded Caching
 
-Cache giúp giảm tải và độ trễ, nhưng phải mô tả rõ:
+Caching reduces load and latency, but must clearly define:
 
-- Key cache bao gồm định danh nào, ví dụ issuer, subject, tenant và loại quyền.
-- TTL tối đa cho từng loại dữ liệu.
-- Cách invalidation khi quyền bị thay đổi hoặc thu hồi.
-- Hành vi khi dữ liệu hết hạn mà nguồn không truy cập được.
-- Có cho phép dùng stale value khi lỗi hay không và trong giới hạn nào.
+- Which identifiers form the cache key, e.g., issuer, subject, tenant, and permission type.
+- Maximum TTL for each type of data.
+- How invalidation works when permissions change or are revoked.
+- Behavior when cached data expires and the source is unreachable.
+- Whether stale values may be served on errors and within what bounds.
 
-Không cache chỉ theo `sub` nếu quyền còn phụ thuộc tenant hoặc audience; dễ dùng nhầm kết quả của ngữ cảnh khác. Cache phải được phân vùng theo đúng các yếu tố ảnh hưởng quyết định.
+Do not cache solely by `sub` if permissions also depend on tenant or audience; doing so risks reusing results from the wrong context. Cache keys must be partitioned by every factor affecting the decision.
 
-### 6.3. Event-driven invalidation
+### 6.3. Event-Driven Invalidation
 
-Nguồn dữ liệu có thể phát sự kiện khi người dùng bị khóa, rời tenant hoặc thay đổi vai trò. Các API nhận sự kiện và xóa cache liên quan. Cách này giảm cửa sổ dữ liệu cũ nhưng phụ thuộc khả năng phát sự kiện, giao nhận, thứ tự và xử lý lại.
+Data sources can emit events when a user is locked, leaves a tenant, or changes roles. APIs consume those events and evict relevant cache entries. This shrinks the staleness window, though it depends on event emission, delivery, ordering, and retry handling.
 
-Sự kiện có thể bị trễ hoặc thất lạc. Với quyết định quan trọng, nên có cơ chế đối soát hoặc giới hạn tuổi cache; không giả định event-driven invalidation luôn tức thời.
+Events can be delayed or lost. For critical decisions, include reconciliation or a maximum cache age; never assume event-driven invalidation is always instantaneous.
 
-### 6.4. Introspection hoặc trạng thái token tập trung
+### 6.4. Introspection or Centralized Token State
 
-Trong một số kiến trúc, API có thể hỏi authorization server về trạng thái token hoặc thông tin liên quan thay vì chỉ xác minh JWT cục bộ. OAuth Token Introspection (RFC 7662) định nghĩa cách một resource server hỏi authorization server về trạng thái token, thường gồm trạng thái active và metadata được phép trả về.
+In some architectures, an API can query the authorization server for token status or related metadata rather than verifying JWTs purely locally. OAuth Token Introspection (RFC 7662) defines how a resource server queries an authorization server about token state, typically returning active status and authorized metadata.
 
-Introspection hữu ích khi cần trạng thái tập trung hoặc token có thể bị thu hồi trước hạn. Nó thêm một lần gọi mạng và cần kiểm soát xác thực giữa resource server với authorization server. Không phải mọi JWT đều bắt buộc phải dùng introspection; lựa chọn phụ thuộc yêu cầu thu hồi và kiến trúc.
+Introspection is useful when centralized state is needed or tokens may be revoked early. It adds a network call and requires authentication controls between the resource server and the authorization server. Not every JWT requires introspection; the choice depends on revocation requirements and architecture.
 
-## 7. Cache, nhất quán và giới hạn thời gian sử dụng
+## 7. Caching, Consistency, and Usage Time Limits
 
-### 7.1. Xác định độ trễ chấp nhận được
+### 7.1. Define Acceptable Latency
 
-Trước khi chọn TTL hoặc thời hạn JWT, hãy xác định yêu cầu nghiệp vụ:
+Before choosing TTLs or JWT lifetimes, establish business requirements:
 
-| Dữ liệu/quyết định | Ví dụ yêu cầu | Hướng cân nhắc |
+| Data / Decision | Example Requirement | Considerations |
 | --- | --- | --- |
-| Ngữ cảnh giao diện ít rủi ro | Chấp nhận thay đổi chậm vài phút | Snapshot hoặc cache ngắn có thể đủ |
-| Membership tenant | Thu hồi trong vòng vài chục giây | Cache ngắn và invalidation; cân nhắc kiểm tra trực tiếp |
-| Tài khoản bị khóa do sự cố | Thu hồi gần như tức thời | Kiểm tra trạng thái tập trung hoặc cơ chế thu hồi nhanh |
-| Số dư/hạn mức giao dịch | Phải phản ánh giá trị hiện tại | Đọc nguồn tài chính có thẩm quyền, có kiểm soát đồng thời |
-| Quyền sở hữu tài nguyên | Phải đúng tại thời điểm thao tác | Kiểm tra cùng truy vấn/transaction khi có thể |
+| Low-risk UI context | Tolerates a few minutes' delay | Snapshot or short cache may suffice |
+| Tenant membership | Revoke within tens of seconds | Short cache plus invalidation; consider direct check |
+| Account locked due to incident | Near-instant revocation | Centralized state check or rapid revocation mechanism |
+| Transaction balance / limit | Must reflect current value | Read authoritative financial source with concurrency control |
+| Resource ownership | Must be accurate at operation time | Check within the same query/transaction when possible |
 
-Các con số thời gian là yêu cầu ví dụ, không phải giá trị mặc định cho mọi hệ thống. Chủ sở hữu nghiệp vụ và bảo mật cần thống nhất mức rủi ro chấp nhận được.
+These timeframes are illustrative requirements, not defaults for every system. Business and security owners must agree on acceptable risk levels.
 
-### 7.2. JWT expiration không phải cơ chế thu hồi tức thời
+### 7.2. JWT Expiration Is Not Immediate Revocation
 
-`exp` giới hạn thời điểm token không còn được chấp nhận. Nó không làm token bị vô hiệu ngay khi một quyền bị thu hồi. Nếu access token còn hạn 15 phút và API chỉ kiểm tra chữ ký cùng `exp`, snapshot claims có thể được sử dụng trong phần thời gian còn lại.
+`exp` bounds the time after which a token is no longer accepted. It does not invalidate the token the instant a permission is revoked. If an access token has 15 minutes remaining and the API checks only signature and `exp`, snapshot claims can be used for the rest of that window.
 
-Các biện pháp có thể kết hợp:
+Measures that can be combined:
 
-- Access token có thời hạn ngắn phù hợp với mức rủi ro.
-- Tra cứu trạng thái tài khoản hoặc entitlement hiện hành.
-- Danh sách thu hồi theo `jti` hoặc một định danh phiên/token phù hợp.
-- Introspection hoặc cơ chế kiểm tra trạng thái tập trung.
-- Xoay khóa khi cần vô hiệu hóa token ký bằng khóa bị xâm phạm, có đánh giá phạm vi ảnh hưởng.
+- Short-lived access tokens aligned with risk level.
+- Lookups of current account status or entitlements.
+- Revocation lists keyed by `jti` or an appropriate session/token identifier.
+- Introspection or centralized state-checking mechanisms.
+- Key rotation when invalidating tokens signed by a compromised key, with impact assessment.
 
-Không có một biện pháp đơn lẻ phù hợp cho mọi tình huống. Chọn theo độ trễ thu hồi, quy mô hệ thống, khả năng chịu lỗi và chi phí vận hành.
+No single measure fits every situation. Choose based on revocation latency, system scale, fault tolerance, and operational cost.
 
-### 7.3. Tránh lỗi TOCTOU
+### 7.3. Avoiding TOCTOU Bugs
 
-TOCTOU (*time-of-check to time-of-use*) xảy ra khi quyền được kiểm tra ở một thời điểm nhưng trạng thái tài nguyên thay đổi trước khi thao tác thực sự diễn ra.
+TOCTOU (*time-of-check to time-of-use*) occurs when a permission is checked at one moment, but the resource state changes before the operation actually executes.
 
-Ví dụ:
+Example:
 
-1. API kiểm tra người dùng là chủ sở hữu đơn hàng.
-2. Đơn hàng được chuyển sang tài khoản khác.
-3. API vẫn thực hiện thao tác dựa trên kết quả kiểm tra cũ.
+1. The API verifies the user is the order owner.
+2. The order is transferred to another account.
+3. The API still performs the operation based on the earlier check.
 
-Với hành động nhạy cảm, cần gắn kiểm tra quyền với thao tác tài nguyên trong cùng transaction, truy vấn có điều kiện hoặc cơ chế khóa/kiểm soát đồng thời phù hợp. Cache hoặc claim trong token không giải quyết được cửa sổ TOCTOU ở dữ liệu thay đổi nhanh.
+For sensitive actions, bind the permission check to the resource operation within the same transaction, conditional query, or appropriate locking/concurrency control. Caching or token claims cannot close a TOCTOU window on fast-changing data.
 
-## 8. Chính sách khi dịch vụ tra cứu gặp lỗi
+## 8. Policy When Lookup Services Fail
 
-Nếu một quyết định yêu cầu dữ liệu hiện hành nhưng dịch vụ nguồn timeout, API cần có hành vi đã được thiết kế trước:
+If a decision requires current data and the source service times out, the API needs pre-designed behavior:
 
-| Tình huống | Cách xử lý thường an toàn |
+| Situation | Generally Safe Handling |
 | --- | --- |
-| Không tra cứu được quyền bắt buộc | Từ chối tạm thời hoặc trả lỗi dịch vụ phù hợp; không tự cấp quyền |
-| Cache còn trong TTL cho phép | Dùng theo chính sách cache đã công bố |
-| Cache đã quá hạn | Không dùng stale data nếu chính sách không cho phép |
-| Nguồn trả về “không có quyền” | Từ chối truy cập |
-| Nguồn trả dữ liệu sai kiểu/không đầy đủ | Xem là lỗi dữ liệu; không suy đoán quyền |
-| Sự kiện invalidation bị trễ | Áp dụng TTL tối đa và cơ chế đối soát |
+| Cannot look up required permission | Temporarily deny or return an appropriate service error; do not grant access by default |
+| Cache still within allowed TTL | Use according to published cache policy |
+| Cache has expired | Do not serve stale data unless explicitly allowed by policy |
+| Source returns "unauthorized" | Deny access |
+| Source returns wrong type / incomplete data | Treat as data error; do not infer permissions |
+| Invalidation event is delayed | Enforce maximum TTL and reconciliation mechanism |
 
-**Fail closed** là nguyên tắc phù hợp cho quyết định phân quyền: nếu không có đủ thông tin đáng tin cậy để chứng minh quyền, không cho phép hành động. Điều này không có nghĩa mọi lỗi đều phải trả HTTP 403; lỗi phụ thuộc dịch vụ có thể cần phản hồi 503 hoặc mã lỗi phù hợp để phân biệt với trường hợp người dùng thực sự không có quyền.
+**Fail closed** is the right principle for authorization decisions: without sufficient trustworthy information proving authorization, do not allow the action. That does not mean every error must return HTTP 403; service dependency failures may require HTTP 503 or an appropriate error code to distinguish them from cases where the user genuinely lacks permission.
 
-Chỉ dùng stale cache khi chủ sở hữu nghiệp vụ chấp nhận rõ ràng rủi ro và đã xác định loại thao tác nào được phép. Không áp dụng một chính sách fallback chung cho cả đọc dữ liệu ít nhạy cảm và giao dịch tài chính.
+Serve stale cache entries only when business owners explicitly accept the risk and specify which operations are permitted. Do not apply a single fallback policy across both low-sensitivity reads and financial transactions.
 
-## 9. Quy trình chọn claim hay tra cứu
+## 9. Process for Choosing Claim vs. Lookup
 
-Với mỗi thông tin dự kiến đưa vào JWT, có thể đi theo các bước:
+For each piece of information considered for inclusion in a JWT, follow these steps:
 
-1. **Xác định quyết định cần thông tin.** Thông tin dùng để định danh, chọn ngữ cảnh, kiểm tra scope hay quyết định quyền trên một tài nguyên?
-2. **Xác định nguồn sự thật.** Thành phần nào có quyền xác nhận và cập nhật thông tin?
-3. **Đánh giá độ biến động.** Giá trị có thể thay đổi trong thời hạn token không? Nếu thay đổi, hậu quả của việc dùng giá trị cũ là gì?
-4. **Đặt mục tiêu thu hồi.** Hệ thống cần phản ánh thay đổi trong vài giây, vài phút hay chấp nhận đến khi token hết hạn?
-5. **Đánh giá chi phí.** So sánh kích thước token, quyền riêng tư, độ trễ, khả dụng và chi phí tra cứu.
-6. **Chọn cách cung cấp.** Đưa vào claim, tra cứu trực tiếp, cache có giới hạn hoặc kết hợp.
-7. **Định nghĩa fallback.** Khi nguồn lỗi hoặc dữ liệu không hợp lệ, cho phép, từ chối hay dùng cache trong giới hạn nào?
-8. **Kiểm thử thay đổi trạng thái.** Kiểm thử thu hồi quyền, chuyển tenant, khóa tài khoản, thay đổi chủ sở hữu và sự cố dịch vụ tra cứu.
+1. **Identify the decision needing the data.** Is it for identity, context selection, scope checks, or per-resource authorization?
+2. **Identify the source of truth.** Which component has authority to attest to and update the data?
+3. **Evaluate volatility.** Can the value change within the token's lifetime? If it changes, what is the consequence of using a stale value?
+4. **Set the revocation target.** Must the system reflect changes within seconds, minutes, or can it wait until token expiration?
+5. **Evaluate costs.** Compare token size, privacy, latency, availability, and lookup cost.
+6. **Select the delivery mechanism.** Embed as claim, direct lookup, bounded cache, or hybrid.
+7. **Define fallbacks.** When the source fails or data is invalid, allow, deny, or use cache within what bounds?
+8. **Test state changes.** Test permission revocation, tenant switching, account locking, ownership changes, and lookup service outages.
 
-Một câu hỏi hữu ích để chốt thiết kế: **Nếu dữ liệu này đổi ngay sau khi JWT được phát hành, API có được phép tiếp tục tin giá trị cũ không?** Nếu câu trả lời là không, thông tin đó cần được kiểm tra ở nguồn có thẩm quyền hoặc có cơ chế thu hồi/cập nhật đủ nhanh.
+A helpful question to finalize the design: **If this data changes immediately after the JWT is issued, is the API permitted to keep trusting the old value?** If the answer is no, that information must be checked at an authoritative source or backed by a sufficiently fast revocation/update mechanism.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Pitfalls
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa toàn bộ hồ sơ người dùng vào token | Token lớn, lộ dữ liệu và nhanh lỗi thời | Chỉ mang định danh và thông tin cần cho consumer |
-| Nhúng danh sách quyền/tài nguyên rất dài | Header lớn, khó cập nhật khi quan hệ thay đổi | Tra cứu quyền theo tài nguyên hoặc dùng policy service |
-| Cho rằng chữ ký hợp lệ nghĩa là dữ liệu còn mới | Quyền đã thu hồi vẫn được dùng | Giới hạn tuổi token hoặc kiểm tra trạng thái hiện hành |
-| Tra cứu bên ngoài nhưng không có timeout | API bị treo khi dịch vụ nguồn chậm | Đặt timeout, ngân sách độ trễ và giới hạn retry |
-| Cho phép truy cập khi dịch vụ phân quyền lỗi | Có thể cấp quyền khi không xác minh được | Fail closed cho quyết định bảo mật bắt buộc |
-| Cache quyền không có TTL/invalidation | Quyền cũ tồn tại không giới hạn | Đặt tuổi tối đa, invalidation và đối soát |
-| Cache chỉ theo subject | Dùng nhầm quyền giữa tenant hoặc audience | Bao gồm mọi yếu tố ảnh hưởng quyết định vào cache key |
-| Kiểm tra quyền tách xa thao tác tài nguyên | Có thể phát sinh TOCTOU | Gắn kiểm tra với truy vấn/transaction khi có thể |
-| Đưa dữ liệu nhạy cảm vào JWT ký | Người giữ token có thể đọc payload | Giảm thiểu dữ liệu; dùng JWE khi thật sự cần bí mật |
+| Putting full user profile in token | Large tokens, data exposure, rapid staleness | Carry only identifiers and data needed by consumer |
+| Embedding very long permission/resource lists | Large headers, hard to update when relationships change | Look up per-resource permissions or use policy service |
+| Assuming valid signature means fresh data | Revoked permissions remain usable | Limit token age or check current state |
+| External lookups without timeouts | API hangs when source service slows down | Configure timeouts, latency budgets, and retry limits |
+| Allowing access when authz service fails | May grant privileges without verification | Fail closed for mandatory security decisions |
+| Caching permissions without TTL/invalidation | Stale permissions persist indefinitely | Enforce maximum age, invalidation, and reconciliation |
+| Caching solely by subject | Reuses permissions across wrong tenant or audience | Include all decision-affecting factors in cache key |
+| Decoupling permission check from resource action | Can introduce TOCTOU vulnerabilities | Bind checks to query/transaction where possible |
+| Putting sensitive data in signed JWT | Token holders can read the payload | Minimize data; use JWE when confidentiality is genuinely required |
 
-## 11. Tình huống tự kiểm tra
+## 11. Self-Check Scenario
 
-Một nhân viên nhận access token lúc 09:00. Token có `sub`, `tenant_id`, `scope = "orders:read"` và hết hạn lúc 09:15. Đến 09:05, quản trị viên thu hồi quyền thành viên của nhân viên trong tenant. API chỉ xác minh chữ ký, `iss`, `aud`, `exp` và scope cục bộ; không tra cứu membership hoặc trạng thái token.
+An employee receives an access token at 09:00. The token contains `sub`, `tenant_id`, and `scope = "orders:read"`, and expires at 09:15. At 09:05, an administrator revokes the employee's membership in the tenant. The API only validates signature, `iss`, `aud`, `exp`, and scope locally; it does not look up membership or token status.
 
-**Câu hỏi:** API có thể tiếp tục chấp nhận yêu cầu đọc đơn hàng lúc 09:06 không?
+**Question:** Can the API continue accepting order-read requests at 09:06?
 
-**Trả lời:** Theo cách triển khai đã mô tả, có thể token vẫn vượt qua các kiểm tra cục bộ vì chữ ký và thời hạn còn hợp lệ. Điều đó cho thấy quyết định vẫn dựa trên snapshot cũ. Nếu nghiệp vụ yêu cầu thu hồi membership ngay, API phải bổ sung kiểm tra trạng thái hiện hành hoặc cơ chế thu hồi có độ trễ đáp ứng yêu cầu. Nếu nghiệp vụ chấp nhận cửa sổ đến 09:15, cần ghi rõ rủi ro và bảo đảm thời hạn token thực sự giới hạn cửa sổ đó.
+**Answer:** Under the described implementation, the token may still pass local checks because its signature and expiration remain valid. That demonstrates the decision is still relying on an old snapshot. If the business requires immediate membership revocation, the API must add current-state checks or a revocation mechanism meeting the latency requirement. If the business accepts the window until 09:15, document that risk and ensure the token lifetime actually bounds that window.
 
-**Câu hỏi tiếp:** Nếu dịch vụ membership không truy cập được lúc 09:06, API có nên mặc định cho phép?
+**Follow-up question:** If the membership service is unreachable at 09:06, should the API allow access by default?
 
-**Trả lời:** Không, nếu membership là điều kiện bắt buộc để chứng minh quyền. API nên từ chối tạm thời hoặc dùng cache còn trong giới hạn đã được phê duyệt; không tự suy luận rằng quyền vẫn tồn tại.
+**Answer:** No, if membership is a mandatory condition proving authorization. The API should temporarily deny or use a cache within approved limits; never assume the permission still exists.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-JWT phù hợp để mang các khẳng định gọn, có ý nghĩa rõ và đủ ổn định trong thời hạn token. Những thông tin thay đổi nhanh, cần thu hồi ngay, phụ thuộc trạng thái tài nguyên hoặc có hậu quả lớn khi bị lỗi thời nên được lấy từ nguồn có thẩm quyền tại thời điểm cần thiết.
+JWTs are suited to carrying concise assertions with clear semantics that remain sufficiently stable over the token's lifetime. Information that changes rapidly, requires immediate revocation, depends on resource state, or carries severe consequences when stale should be fetched from an authoritative source at the time it is needed.
 
-Trong thực tế, mô hình kết hợp thường hiệu quả: token mang định danh, audience, thời hạn, ngữ cảnh và phạm vi thô; API tra cứu membership, entitlement, trạng thái và quyền trên tài nguyên khi yêu cầu nghiệp vụ đòi hỏi. Hãy định nghĩa rõ độ trễ thu hồi, chính sách cache, hành vi khi nguồn lỗi và cách giữ kiểm tra quyền gần với thao tác tài nguyên.
+In practice, the hybrid model works well: the token carries identifiers, audience, expiration, context, and coarse scopes; the API looks up membership, entitlements, state, and per-resource permissions when business requirements demand. Clearly define revocation latency, caching policy, failure behavior, and keep permission checks close to resource operations.
 
-**Chọn claim hay tra cứu là một quyết định về độ tươi, ranh giới tin cậy và chi phí vận hành.** Thiết kế tốt giúp API vừa tránh phụ thuộc không cần thiết vào các dịch vụ tra cứu, vừa không dùng snapshot cũ cho những quyết định cần dữ liệu hiện hành.
+**Choosing between embedding claims and looking them up is a decision about freshness, trust boundaries, and operational cost.** Good design helps APIs avoid unnecessary dependencies on lookup services while avoiding stale snapshots for decisions requiring current data.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set, registered claims và NumericDate.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành bảo mật khi xác minh và sử dụng JWT.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): cơ chế resource server truy vấn authorization server về trạng thái token.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): hồ sơ JWT access token trong OAuth 2.0.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set, registered claims, and NumericDate.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security practices when verifying and using JWTs.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): mechanism for resource servers to query authorization servers on token state.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile in OAuth 2.0.

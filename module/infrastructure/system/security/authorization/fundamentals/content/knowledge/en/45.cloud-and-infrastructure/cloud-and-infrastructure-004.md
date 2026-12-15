@@ -1,102 +1,102 @@
-# Security group policy: chính sách kiểm soát luồng mạng trong cloud
+# Security Group Policy: Controlling Network Flows in the Cloud
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Cloud và infrastructure** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, bài học này hướng dẫn cách thiết kế, áp dụng và kiểm thử **security group policy**: các quy tắc giới hạn những kết nối mạng nào được phép đến hoặc đi khỏi một tài nguyên cloud. Đây là lớp phòng vệ hạ tầng bổ sung cho phân quyền theo **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**; không thay thế RBAC, ABAC, quyền cấp đối tượng, quyền theo tenant, xác thực hoặc các quyết định tại server.
+In the **Cloud and Infrastructure** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this lesson guides how to design, apply, and test **security group policies**: rules that restrict which network connections are permitted to or from a cloud resource. This is an infrastructure defense layer complementing authorization by **subject, action, resource, and context**; it does not replace RBAC, ABAC, object-level permissions, tenant-level permissions, authentication, or server-side decisions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **network security group** với **IAM policy**, **application authorization policy**, firewall lớp ứng dụng và network ACL.
-- Đặc tả rõ **nguồn, đích, giao thức, cổng, chiều lưu lượng, phạm vi, lý do và thời hạn** của một quy tắc.
-- Thiết kế mạng nhiều tầng (load balancer → API → database) với **least privilege**, egress control, tách môi trường và hạn chế di chuyển ngang (*lateral movement*).
-- Hiểu những khác biệt quan trọng giữa **AWS Security Group**, **Azure Network Security Group** và **Google Cloud VPC firewall rules**, tránh sao chép sai ngữ nghĩa.
-- Viết ví dụ Infrastructure as Code (IaC), review thay đổi, nhận diện cấu hình rủi ro và kiểm thử đường truy cập được phép/bị chặn.
-- Giải thích tại sao một kết nối TCP được mở **không có nghĩa** caller được quyền đọc hóa đơn, cập nhật role hoặc truy cập tài nguyên tenant khác.
+- Distinguish **network security groups** from **IAM policies**, **application authorization policies**, application-layer firewalls, and network ACLs.
+- Clearly specify the **source, destination, protocol, port, traffic direction, scope, justification, and expiration** of a rule.
+- Design multi-tier networking (load balancer → API → database) with **least privilege**, egress controls, environment isolation, and restricted *lateral movement*.
+- Understand key differences between **AWS Security Groups**, **Azure Network Security Groups**, and **Google Cloud VPC firewall rules**, avoiding copying semantics incorrectly.
+- Write Infrastructure as Code (IaC) examples, review changes, spot risky configurations, and test allowed/blocked access paths.
+- Explain why an open TCP connection **does not mean** the caller is authorized to read invoices, update roles, or access another tenant's resources.
 
-## 1. Security group policy là gì?
+## 1. What Is a Security Group Policy?
 
-**Security group policy** là tập các quy tắc lọc kết nối mạng gắn với workload hoặc điểm thực thi mạng của nền tảng cloud. Mỗi quy tắc trả lời câu hỏi tương tự:
+A **security group policy** is a set of rules filtering network connections attached to a workload or network enforcement point of a cloud platform. Each rule answers a question like:
 
-> Có cho phép lưu lượng **từ nguồn S tới đích D**, theo **giao thức P**, **cổng C**, **chiều ingress/egress** và phạm vi cụ thể hay không?
+> Is traffic allowed **from source S to destination D**, over **protocol P**, **port C**, **ingress/egress direction**, and within a specific scope?
 
-Ví dụ một dịch vụ hóa đơn có:
+For example, an invoicing service has:
 
-- **Application Load Balancer (ALB)** nhận HTTPS từ Internet trên cổng `443`.
-- **Invoice API** phục vụ nội bộ trên cổng `8443`, chỉ nên được ALB gọi.
-- **PostgreSQL** trên cổng `5432`, chỉ nên được Invoice API kết nối.
+- **Application Load Balancer (ALB)** receiving HTTPS from the Internet on port `443`.
+- **Invoice API** serving internally on port `8443`, which should only be called by the ALB.
+- **PostgreSQL** on port `5432`, which should only be connected to by the Invoice API.
 
-Khi áp dụng policy mạng đúng, một máy ảo không liên quan không thể mở kết nối trực tiếp tới database chỉ vì biết địa chỉ IP. Nhưng ngay cả ALB gọi được Invoice API, API **vẫn phải** kiểm tra token/session, user, action, owner/ACL và tenant trước khi trả hóa đơn.
+When proper network policies are applied, an unrelated virtual machine cannot open a direct connection to the database simply by knowing its IP address. Yet even when the ALB can reach the Invoice API, the API **still must** check tokens/sessions, user, action, owner/ACL, and tenant before returning an invoice.
 
-### Các lớp kiểm soát cần phân biệt
+### Control Layers to Distinguish
 
-| Lớp | Kiểm soát điều gì? | Ví dụ | Không đảm bảo |
+| Layer | What Does It Control? | Example | Does Not Guarantee |
 | --- | --- | --- | --- |
-| **Security group / network firewall** | Kết nối tới/đi từ IP, subnet, workload group, port và protocol | ALB SG được gọi API:8443 | Alice được đọc hóa đơn của Bob |
-| **IAM / cloud identity policy** | Principal cloud được phép thao tác với dịch vụ/tài nguyên cloud nào | Workload được gọi một API quản trị cloud cụ thể | Endpoint Invoice API đã kiểm quyền trên từng bản ghi |
-| **Authentication** | Danh tính và credential của caller | Kiểm tra JWT issuer, audience, expiry | User có quyền `invoice:export` |
-| **Application authorization** | Subject–action–resource–context theo RBAC/ABAC | Alice chỉ đọc invoice thuộc tenant A và được chia sẻ | Cổng DB không bị mở cho Internet |
-| **WAF / API protection** | Mẫu request tầng ứng dụng, giới hạn và lọc lưu lượng | Chặn một số request HTTP rủi ro | Kiểm tra owner/tenant cho mọi object |
-| **Encryption / mTLS** | Bảo mật luồng truyền và có thể xác thực peer | TLS giữa ALB và API; mTLS giữa services | Có permission nghiệp vụ sau khi xác thực peer |
+| **Security group / network firewall** | Connections to/from IP, subnet, workload group, port, and protocol | ALB SG can call API:8443 | Alice is allowed to read Bob's invoice |
+| **IAM / cloud identity policy** | Which cloud services/resources a cloud principal may operate on | Workload can call a specific cloud management API | Invoice API endpoint checked per-record permissions |
+| **Authentication** | Identity and credentials of caller | Verify JWT issuer, audience, expiry | User has `invoice:export` permission |
+| **Application authorization** | Subject–action–resource–context per RBAC/ABAC | Alice reads only invoices in tenant A shared with her | DB port is not exposed to the Internet |
+| **WAF / API protection** | Application-layer request patterns, rate limits, and traffic filtering | Block certain risky HTTP requests | Owner/tenant checks on every object |
+| **Encryption / mTLS** | Secures transport stream and optionally authenticates peers | TLS between ALB and API; mTLS between services | Business permissions after peer authentication |
 
-**Kết luận:** security group là **điểm thực thi chính sách mạng** (*network enforcement point*), còn quyết định “user X được làm action Y trên object Z trong tenant T” cần một **điểm thực thi phân quyền ứng dụng** ở service hoặc tầng dữ liệu.
+**Conclusion:** a security group is a **network enforcement point**, whereas the decision "user X may perform action Y on object Z in tenant T" requires an **application authorization enforcement point** at the service or data layer.
 
-## 2. Từ subject–action–resource–context đến chính sách mạng
+## 2. From Subject–Action–Resource–Context to Network Policy
 
-Mô hình phân quyền của module vẫn hữu ích để đặt câu hỏi, nhưng đối tượng của một policy mạng khác với đối tượng của một policy nghiệp vụ:
+The module's authorization model remains useful for framing questions, though the objects of a network policy differ from those of a business policy:
 
-| Chiều | Trong security group policy | Trong application authorization |
+| Dimension | In Security Group Policy | In Application Authorization |
 | --- | --- | --- |
-| **Subject / source** | Địa chỉ CIDR, subnet, nguồn được tham chiếu theo SG hoặc tiêu chí workload do nền tảng hỗ trợ | User, service principal, actor và effective subject |
-| **Action** | Kết nối mạng ingress/egress với TCP/UDP/ICMP, cổng liên quan | `invoice:read`, `invoice:update`, `role:assign` |
-| **Resource / destination** | NIC/instance/workload group, subnet, địa chỉ/cổng đích | Hóa đơn, file, báo cáo, role assignment, đối tượng tenant |
-| **Context** | VPC/VNet, hướng đi, giao thức, phạm vi mạng, vùng/môi trường, thời điểm triển khai | Tenant membership, owner, ACL, role, ABAC, delegation, policy revision |
-| **Decision** | Cho hoặc chặn lưu lượng mạng | ALLOW/DENY quyết định nghiệp vụ và bảo vệ dữ liệu |
+| **Subject / source** | CIDR address, subnet, SG-referenced source, or platform-supported workload criteria | User, service principal, actor, and effective subject |
+| **Action** | Ingress/egress network connection with TCP/UDP/ICMP, relevant ports | `invoice:read`, `invoice:update`, `role:assign` |
+| **Resource / destination** | NIC/instance/workload group, subnet, destination address/port | Invoice, file, report, role assignment, tenant object |
+| **Context** | VPC/VNet, direction, protocol, network scope, region/environment, deployment time | Tenant membership, owner, ACL, role, ABAC, delegation, policy revision |
+| **Decision** | Permit or block network traffic | ALLOW/DENY business decision and data protection |
 
-Một SG rule tham chiếu đến **security group của API** không có nghĩa cloud đã xác thực danh tính **người dùng** đang gọi API. Nếu một workload không đáng tin được gắn vào security group đã được cho phép, nó có thể có đường mạng tương tự. Vì thế quyền tạo, chỉnh và gán network policy cũng là một tài sản cần bảo vệ bằng IAM.
+An SG rule referencing the **API's security group** does not mean the cloud has authenticated the **end user** calling the API. If an untrusted workload is attached to the allowed security group, it gains the same network path. Therefore, permissions to create, edit, and attach network policies are also assets that must be protected with IAM.
 
-### Câu hỏi thiết kế quan trọng
+### Key Design Questions
 
-Khi viết policy mạng, hãy trả lời:
+When writing network policies, answer:
 
-1. Workload nào **thật sự cần** nói chuyện với workload nào?
-2. Giao thức/cổng nào là tối thiểu và chiều kết nối do ai khởi tạo?
-3. Traffic nguồn được xác định bằng CIDR hay bằng nhóm workload đáng tin?
-4. Phạm vi áp dụng là môi trường production/staging, VPC/VNet, subnet, tài khoản cloud hay dự án?
-5. Quy tắc có thay đổi khi hệ thống autoscale, có NAT, proxy, private endpoint hoặc service mesh không?
-6. Có đường thay thế qua peering, VPN, endpoint công khai, IPv6, load balancer hoặc job/worker không?
-7. Ai được phê duyệt thay đổi và làm sao chứng minh một cổng ngoài whitelist bị chặn?
+1. Which workloads **truly need** to talk to which workloads?
+2. What are the minimal protocols/ports, and who initiates the connection direction?
+3. Is source traffic identified by CIDR or by a trusted workload group?
+4. Is the scope production/staging, VPC/VNet, subnet, cloud account, or project?
+5. Do rules change when the system autoscales, uses NAT, proxies, private endpoints, or a service mesh?
+6. Are there alternate paths via peering, VPN, public endpoints, IPv6, load balancers, or jobs/workers?
+7. Who approves changes, and how is it proven that non-allowlisted ports are blocked?
 
-## 3. Ingress, egress, stateful và default behavior
+## 3. Ingress, Egress, Stateful Behavior, and Defaults
 
-**Ingress (inbound)** là lưu lượng bắt đầu từ bên ngoài đi **vào** tài nguyên được bảo vệ. **Egress (outbound)** là lưu lượng tài nguyên đó chủ động gửi **ra** nơi khác.
+**Ingress (inbound)** is traffic initiated from outside going **into** the protected resource. **Egress (outbound)** is traffic that the resource actively initiates **outward** to elsewhere.
 
-Ví dụ:
+Example:
 
 ```text
 Internet --HTTPS:443--> ALB --TCP:8443--> Invoice API --TCP:5432--> DB
 ```
 
-Một policy tốt phải mô tả **hai chiều đường đi** cùng các yêu cầu truy cập hợp lệ. Tuy nhiên nếu firewall **stateful**, traffic phản hồi của một kết nối đã được cho phép thường được tự động nhận diện; không nhất thiết cần mở toàn bộ dải cổng phản hồi để kết nối hoạt động.
+A good policy must describe **both directions along the path** along with legitimate access requirements. However, if the firewall is **stateful**, return traffic for an allowed connection is typically recognized automatically; you do not necessarily need to open the entire ephemeral port range for connections to work.
 
-### So sánh ngữ nghĩa giữa các nền tảng
+### Comparing Semantics Across Platforms
 
-| Nền tảng | Cơ chế liên quan | Điểm cần chú ý |
+| Platform | Relevant Mechanism | Key Considerations |
 | --- | --- | --- |
-| **AWS** | Security Groups gắn với ENI/tài nguyên hỗ trợ | SG là **stateful**, quy tắc **allow** (không khai báo deny trong SG); security group mới thường có outbound allow-all mặc định nếu chưa quản lý; inbound mặc định không mở |
-| **Azure** | Network Security Group (NSG) áp dụng cho subnet hoặc network interface | NSG hỗ trợ **allow và deny** theo **priority**, stateful và có các **default rules**; kết hợp rule ở subnet/NIC theo ngữ nghĩa nền tảng |
-| **Google Cloud** | VPC firewall rules và các loại firewall policy | Không có đối tượng AWS Security Group tương đương một-một; rule có direction, priority, allow/deny, target theo cơ chế được hỗ trợ; VPC có các **implied** ingress/egress rules |
+| **AWS** | Security Groups attached to ENIs/supported resources | SGs are **stateful**, **allow** rules only (no deny declarations inside an SG); new SGs often default to allow-all outbound until managed; inbound defaults closed |
+| **Azure** | Network Security Group (NSG) applied to subnet or network interface | NSGs support **allow and deny** by **priority**, are stateful, and have **default rules**; subnet/NIC rules combine per platform semantics |
+| **Google Cloud** | VPC firewall rules and firewall policy types | No direct 1:1 AWS Security Group equivalent; rules have direction, priority, allow/deny, and supported targets; VPCs have **implied** ingress/egress rules |
 
-**Đừng sao chép kết luận “mặc định deny mọi egress” giữa các cloud.** Ví dụ trên AWS, security group mới thường cho phép outbound rộng cho đến khi được cấu hình hạn chế; trên Google Cloud VPC, hành vi implied ingress deny/egress allow cần được xem xét với các rule áp dụng; trên Azure, default NSG rules và thứ tự ưu tiên phải được tính đến.
+**Do not copy conclusions like "default deny all egress" across clouds.** For instance, on AWS, new security groups often permit broad outbound traffic until restricted; on Google Cloud VPCs, implied ingress-deny/egress-allow behaviors must be evaluated alongside applicable rules; on Azure, default NSG rules and priority ordering must be accounted for.
 
-Những ngữ nghĩa trên là tóm tắt khái quát. Khi triển khai, phải đối chiếu khả năng cụ thể của phiên bản dịch vụ, loại workload và tài liệu nhà cung cấp; các lớp mạng như network ACL, route table, firewall tập trung, private endpoint hoặc network policy của Kubernetes còn có thể ảnh hưởng kết quả.
+These semantics are high-level summaries. During implementation, verify exact capabilities of the service version, workload type, and provider documentation; additional network layers such as network ACLs, route tables, centralized firewalls, private endpoints, or Kubernetes network policies also affect outcomes.
 
-### Network ACL khác Security Group
+### Network ACL vs. Security Group
 
-Trong AWS, **Network ACL (NACL)** hoạt động ở ranh giới subnet và có ngữ nghĩa **stateless** với rule allow/deny theo thứ tự, khác với **Security Group** stateful gắn ở resource/NIC. Kết nối hợp lệ có thể cần xem xét cổng phản hồi khi đi qua lớp stateless; không áp dụng máy móc logic “đã allow outbound thì phản hồi tự qua” cho mọi thiết bị mạng.
+In AWS, **Network ACLs (NACLs)** operate at the subnet boundary and have **stateless** semantics with ordered allow/deny rules, unlike stateful **Security Groups** attached to resources/NICs. Valid connections may require accounting for return ports across stateless layers; do not mechanically apply "outbound allowed means return traffic passes automatically" to every network control.
 
-## 4. Kiến trúc ba tầng và security boundary
+## 4. Three-Tier Architecture and Security Boundaries
 
-### Sơ đồ luồng mạng
+### Network Flow Diagram
 
 ```mermaid
 flowchart LR
@@ -110,72 +110,72 @@ flowchart LR
     Internet[Internet] -. Blocked direct .-> API
 ```
 
-Các khu vực cần xem xét:
+Zones to examine:
 
-- **Public edge:** chỉ ALB hoặc điểm public endpoint được thiết kế để nhận Internet traffic. Không vì ALB đã public mà mở trực tiếp API hoặc DB cho Internet.
-- **Application zone:** API chỉ nhận traffic từ những nguồn được phép, ví dụ SG của ALB và service nội bộ thực sự cần kết nối.
-- **Data zone:** database chỉ nhận từ API/batch worker đã được cấp quyền mạng, hạn chế egress không cần thiết.
-- **Management zone:** truy cập vận hành qua cơ chế quản lý an toàn, có xác thực và audit; không mở SSH/RDP cho toàn Internet theo mặc định.
-- **Outbound dependencies:** API có thể cần tới DNS, IAM, log collector, secrets manager hoặc các endpoint riêng; không được bỏ quên rồi nới egress thành allow-all vô thời hạn.
+- **Public edge:** only the ALB or designated public endpoints intended to accept Internet traffic. Having a public ALB is no reason to expose the API or DB directly to the Internet.
+- **Application zone:** the API only accepts traffic from permitted sources, such as the ALB SG and internal services that genuinely require connectivity.
+- **Data zone:** the database accepts traffic only from authorized API/batch workers, with unnecessary egress restricted.
+- **Management zone:** operational access via secure, authenticated, audited management mechanisms; never open SSH/RDP to the entire Internet by default.
+- **Outbound dependencies:** the API may need DNS, IAM, log collector, secrets manager, or specific endpoints; do not overlook them and then loosen egress to allow-all indefinitely.
 
-### Một policy baseline minh họa
+### Illustrative Baseline Policy
 
-| Đích | Chiều | Nguồn/đích đối ứng | Giao thức/cổng | Cho phép? | Lý do |
+| Target | Direction | Counterpart Source/Destination | Protocol/Port | Allowed? | Justification |
 | --- | --- | --- | --- | --- | --- |
-| ALB | Ingress | Internet hoặc dải client hợp lệ | TCP/443 | Có, **nếu ALB chủ đích public** | HTTPS entry point |
-| ALB | Egress | Invoice API SG | TCP/8443 | Có | Chuyển request tới API |
-| Invoice API | Ingress | ALB SG | TCP/8443 | Có | Chỉ load balancer gọi đường này |
-| Invoice API | Ingress | Internet | TCP/8443 | Không | Không bypass ALB/WAF |
-| Invoice API | Egress | PostgreSQL SG | TCP/5432 | Có | Truy vấn DB |
-| Invoice API | Egress | Endpoint IAM, logs đã xác định | Cổng/protocol bắt buộc | Có, phạm vi rõ | Xác thực, kiểm quyền và audit |
-| Invoice API | Egress | Internet bất kỳ | TCP/0–65535 | Không theo baseline | Hạn chế exfiltration và kết nối bất kỳ |
-| PostgreSQL | Ingress | Invoice API SG | TCP/5432 | Có | Chỉ ứng dụng được kết nối |
-| PostgreSQL | Ingress | 0.0.0.0/0 và ::/0 | TCP/5432 | Không | Không public DB |
-| PostgreSQL | Ingress | Unrelated Workload | TCP/5432 | Không | Ngăn lateral movement |
+| ALB | Ingress | Internet or valid client ranges | TCP/443 | Yes, **if ALB is intentionally public** | HTTPS entry point |
+| ALB | Egress | Invoice API SG | TCP/8443 | Yes | Forward requests to API |
+| Invoice API | Ingress | ALB SG | TCP/8443 | Yes | Only load balancer calls this path |
+| Invoice API | Ingress | Internet | TCP/8443 | No | Do not bypass ALB/WAF |
+| Invoice API | Egress | PostgreSQL SG | TCP/5432 | Yes | Query DB |
+| Invoice API | Egress | Defined IAM, logs endpoints | Required port/protocol | Yes, explicit scope | Auth, authz, and auditing |
+| Invoice API | Egress | Arbitrary Internet | TCP/0–65535 | No per baseline | Limit exfiltration and arbitrary connections |
+| PostgreSQL | Ingress | Invoice API SG | TCP/5432 | Yes | Only application may connect |
+| PostgreSQL | Ingress | 0.0.0.0/0 and ::/0 | TCP/5432 | No | Never make DB public |
+| PostgreSQL | Ingress | Unrelated Workload | TCP/5432 | No | Prevent lateral movement |
 
-Baseline phải được điều chỉnh theo hệ thống thực tế. Đối với IPv6, **`::/0` cũng là phạm vi Internet rất rộng**, không được kiểm tra chỉ IPv4 rồi tuyên bố tài nguyên private.
+Baselines must be tailored to the actual system. For IPv6, **`::/0` is also an Internet-wide scope**; never audit only IPv4 and declare a resource private.
 
-## 5. Threat model: đường đi nào có thể vượt ranh giới?
+## 5. Threat Model: Which Paths Can Cross Boundaries?
 
-### 5.1. Lateral movement trong cùng VPC/VNet
+### 5.1. Lateral Movement Within the Same VPC/VNet
 
-Giả sử `worker-A` và Invoice API ở cùng mạng private. Nếu API ingress cho phép toàn bộ CIDR của VPC trên cổng quản trị, attacker chiếm `worker-A` có thể thử kết nối tới API qua đường vốn dành cho đội vận hành.
+Suppose `worker-A` and Invoice API reside in the same private network. If API ingress allows the entire VPC CIDR on an administrative port, an attacker compromising `worker-A` can attempt to reach the API through a path meant only for operations teams.
 
-Rủi ro không đến từ việc attacker trở thành admin cloud; chỉ cần một workload có điểm bám và **network policy quá rộng**. Phòng vệ là chia theo chức năng, chỉ cho nhóm workload hợp lệ kết nối đúng port, hạn chế quản lý từ các endpoint chuyên trách và thực thi authentication/authorization ở application.
+The risk does not require the attacker to become a cloud admin; a single foothold workload plus an **overly broad network policy** suffices. Defense means segmenting by function, allowing only valid workload groups on exact ports, restricting admin access to dedicated endpoints, and enforcing authentication/authorization in the application.
 
-### 5.2. Cross-tenant trong hạ tầng dùng chung
+### 5.2. Cross-Tenant in Shared Infrastructure
 
-Nếu tenant A và tenant B dùng chung Invoice Service/DB, SG của service có thể hoàn toàn đúng mà API vẫn bị **BOLA/IDOR**: Alice có kết nối hợp lệ tới API và đổi `invoiceId` sang hóa đơn tenant B.
+If tenant A and tenant B share the Invoice Service/DB, the service's SG can be completely correct while the API still suffers from **BOLA/IDOR**: Alice has a valid connection to the API and swaps `invoiceId` to a tenant B invoice.
 
-**Security group không đọc tenant ID trong HTTP body/URL để đưa ra quyền nghiệp vụ.** Service phải xác minh subject, action, resource và context tenant hiện hành; repository/query cần lọc đúng tenant/owner/ACL. Với kiến trúc tenant có tài nguyên riêng, SG giúp cô lập mạng giữa các cell/tenant, nhưng **vẫn không thay thế** kiểm quyền ở từng resource.
+**Security groups do not read a tenant ID inside HTTP bodies/URLs to make business authorization decisions.** The service must verify subject, action, resource, and current tenant context; repositories/queries must filter by tenant/owner/ACL. Even in architectures with per-tenant resources, SGs help isolate networks between cells/tenants, yet **still do not replace** per-resource authorization checks.
 
-### 5.3. Open egress và exfiltration
+### 5.3. Open Egress and Exfiltration
 
-API có thể bị SSRF hoặc code execution. Nếu egress mở tới mọi IP/port, một endpoint bị lợi dụng có thể gửi dữ liệu ra một địa chỉ tùy ý hoặc gọi các dịch vụ nội bộ khác.
+An API may suffer from SSRF or code execution. If egress is open to all IPs/ports, an exploited endpoint can exfiltrate data to an arbitrary address or call other internal services.
 
-Egress whitelist giảm phạm vi nhưng không thay thế kiểm tra input, chặn SSRF, bảo vệ metadata service, quản lý secret, sandbox và identity của workload. Một kẻ tấn công vẫn có thể lợi dụng **đích nằm trong whitelist** nếu ứng dụng thiếu kiểm soát.
+An egress allowlist shrinks exposure but does not replace input validation, SSRF defenses, metadata service protection, secret management, sandboxing, and workload identity. An attacker can still abuse **destinations on the allowlist** if the application lacks controls.
 
-### 5.4. Rule tham chiếu group quá rộng
+### 5.4. Rules Referencing Overly Broad Groups
 
-Trên nền tảng hỗ trợ source/destination theo security group, tham chiếu SG thường thể hiện **membership mạng của resource**, không phải “chỉ có ứng dụng hợp lệ”. Nếu có quá nhiều resource được gắn vào `trusted-services-sg`, quy tắc `allow from trusted-services-sg` cũng trở nên rất rộng.
+On platforms supporting SG-based source/destination references, an SG reference reflects **network membership of resources**, not "only valid applications." If too many resources are attached to `trusted-services-sg`, the rule `allow from trusted-services-sg` becomes overly broad.
 
-Phải review cả **rule** lẫn **những workload được phép gắn vào nhóm đó**, quyền IAM cho thao tác gán/chỉnh SG, và lifecycle của workload khi autoscale hoặc di chuyển môi trường.
+Review both **the rules** and **which workloads are permitted to attach to that group**, IAM permissions for attaching/modifying SGs, and workload lifecycle during autoscaling or environment moves.
 
-### 5.5. Shadow paths và layer khác
+### 5.5. Shadow Paths and Other Layers
 
-Một thay đổi SG tưởng như đã chặn truy cập nhưng vẫn có:
+An SG change appearing to block access may leave gaps through:
 
-- Public endpoint thứ hai, IP trực tiếp, IPv6 listener, port quản trị hoặc debug khác.
-- Kubernetes Service/Ingress, container port mapping, service mesh policy không nhất quán.
-- Peering/VPN/private connectivity thay đổi đường mạng hoặc tập nguồn hợp lệ.
-- Load balancer/NAT/proxy khiến source IP quan sát ở lớp kiểm soát khác với IP client thực.
-- Một rule khác trong Azure NSG/GCP firewall policy có độ ưu tiên hoặc phạm vi cho phép cao hơn.
+- A second public endpoint, direct IP, IPv6 listener, management port, or debug port.
+- Kubernetes Service/Ingress, container port mappings, or inconsistent service mesh policies.
+- Peering/VPN/private connectivity altering network paths or valid source sets.
+- Load balancers/NAT/proxies causing the source IP seen at the enforcement layer to differ from the true client IP.
+- Another rule in Azure NSG / GCP firewall policies with higher priority or broader allow scope.
 
-Vì vậy phải kiểm tra **effective policy toàn đường đi**, không chỉ đọc một rule IaC riêng lẻ.
+Therefore, inspect **effective policy across the entire path**, not just a single isolated IaC rule.
 
-## 6. Đặc tả Security group policy trước khi viết IaC
+## 6. Specifying a Security Group Policy Before Writing IaC
 
-Một rule nên có định danh, chủ thể quản trị, nguồn và lý do rõ ràng:
+A rule should have a clear identifier, governance owner, source, and justification:
 
 ```yaml
 policy_id: NET-INVOICE-API-INGRESS
@@ -203,13 +203,13 @@ review:
   review_interval: quarterly
 ```
 
-Đây là **mẫu đặc tả**, không phải schema cấu hình của một cloud. Các giá trị `owner`, `approver` và `change_reference` chỉ minh họa. Nơi có rule tạm thời phải ghi thêm `expires_at`, lý do khẩn cấp và tự động thu hồi, thay vì để ngoại lệ tồn tại vô hạn.
+This is a **specification template**, not a cloud configuration schema. Values for `owner`, `approver`, and `change_reference` are illustrative. Temporary rules must include `expires_at`, emergency justification, and automatic revocation rather than leaving exceptions indefinitely.
 
-### Cách diễn giải một rule
+### How to Interpret a Rule
 
-**Rule:** “ALB SG → Invoice API trên TCP/8443”.
+**Rule:** "ALB SG → Invoice API on TCP/8443."
 
-**Không có nghĩa:** “Mọi user đi qua ALB có quyền xem mọi hóa đơn”. Khi request đến API, server phải kiểm tra:
+**Does not mean:** "Every user passing through the ALB is authorized to view every invoice." When a request reaches the API, the server must verify:
 
 ```text
 authenticate(caller_credentials) -> verified_principal
@@ -218,14 +218,14 @@ authorize(
   action = "invoice:read",
   resource = { id: "INV-42", tenant_id: "tenant-a" },
   context = { membership, owner, role, ACL, policy_revision }
-) -> ALLOW hoặc DENY
+) -> ALLOW or DENY
 ```
 
-Quyết định không có đủ dữ liệu phải **fail closed** thay vì bỏ qua phân quyền vì luồng mạng đã được SG cho qua.
+Decisions lacking sufficient data must **fail closed** rather than skipping authorization because network flow was allowed by the SG.
 
-## 7. Ví dụ Terraform cho AWS Security Group
+## 7. Terraform Example for an AWS Security Group
 
-Giả định một VPC đã có **ALB SG** và **database SG** được quản lý riêng. Ví dụ chỉ triển khai **SG của Invoice API**; các biến được cung cấp qua IaC của môi trường. Cấu hình theo cách dùng rule inline trong `aws_security_group`, không trộn cùng tài nguyên quản lý rule riêng cho **cùng một SG**.
+Assume a VPC already has an **ALB SG** and **database SG** managed separately. This example deploys only the **Invoice API SG**; variables are supplied via environment IaC. Configuration uses inline rules inside `aws_security_group` rather than mixing standalone rule resources on **the same SG**.
 
 ```hcl
 variable "vpc_id" {
@@ -270,20 +270,20 @@ resource "aws_security_group" "invoice_api" {
 }
 ```
 
-### Phân tích ví dụ
+### Example Analysis
 
-- API nhận TCP/8443 **từ resource thuộc ALB SG** trong phạm vi SG reference hợp lệ, không cho Internet gọi trực tiếp port đó.
-- API chủ động kết nối TCP/5432 đến resource thuộc DB SG. Cần thêm rule **ingress trên DB SG từ API SG** và rule **egress trên ALB SG tới API SG** để toàn bộ đường đi hoạt động.
-- Ví dụ cố ý chỉ cho API egress đến DB. Trong môi trường thật, API có thể cần **IAM, DNS, log collector, secrets manager, policy service và health-check**; phải khai báo các đường này riêng, ưu tiên private endpoint/destination cụ thể thay vì mở toàn bộ egress.
-- SG stateful cho phép traffic phản hồi của kết nối hợp lệ theo ngữ nghĩa AWS. Nhưng phải xem thêm route table, network ACL, endpoint policy và cấu hình ứng dụng.
-- SG reference không tự tạo đường mạng giữa hai VPC; phải có kết nối mạng và đáp ứng quy tắc hỗ trợ SG reference tương ứng.
+- The API accepts TCP/8443 **from resources in the ALB SG** within valid SG reference scope, preventing direct Internet calls to that port.
+- The API initiates TCP/5432 connections to resources in the DB SG. You also need an **ingress rule on the DB SG from the API SG** and an **egress rule on the ALB SG to the API SG** for the full path to work.
+- The example intentionally grants API egress only to the DB. In real environments, the API may need **IAM, DNS, log collector, secrets manager, policy service, and health-checks**; declare these paths explicitly, preferring private endpoints/specific destinations rather than opening all egress.
+- Stateful SGs permit return traffic for valid connections per AWS semantics. Still evaluate route tables, network ACLs, endpoint policies, and application configuration.
+- An SG reference does not create a network route between two VPCs; network connectivity and applicable SG reference rules must be met.
 
-**Lưu ý triển khai:** đây là ví dụ học thuật về cách diễn đạt least privilege, không phải module Terraform production hoàn chỉnh. Provider/resource syntax và cách quản lý lifecycle outbound mặc định phải được xác nhận với phiên bản provider đang dùng. Nếu chuyển sang tài nguyên rule riêng như `aws_vpc_security_group_ingress_rule` hoặc `aws_vpc_security_group_egress_rule`, cần tuân thủ khuyến nghị quản lý nhất quán, tránh hai cơ chế cùng tranh quyền trên một SG. Không apply thay đổi mạng production mà chưa kiểm tra plan, đường quản trị và khả năng rollback.
+**Implementation note:** this is an educational example illustrating least privilege, not a complete production Terraform module. Provider/resource syntax and default outbound lifecycle management must be confirmed against the active provider version. If migrating to standalone rule resources like `aws_vpc_security_group_ingress_rule` or `aws_vpc_security_group_egress_rule`, follow consistent management practices to avoid two mechanisms competing over one SG. Never apply production network changes without inspecting the plan, management paths, and rollback capability.
 
-### Những cấu hình nguy hiểm dễ thấy
+### Obvious Dangerous Configurations
 
 ```hcl
-# Phản ví dụ: không đặt quy tắc này cho database.
+# Anti-example: never place this rule on a database.
 ingress {
   from_port   = 5432
   to_port     = 5432
@@ -292,40 +292,40 @@ ingress {
 }
 ```
 
-Rule này cho phép **mọi IPv4** làm nguồn cho TCP/5432 ở lớp SG. Nó không tự tạo public route hay làm dịch vụ lắng nghe trên Internet, nhưng tạo **đường cho phép rất rộng** nếu các điều kiện mạng khác cũng mở. Cũng cần kiểm tra `ipv6_cidr_blocks = ["::/0"]`; chỉ scan IPv4 không thể kết luận hệ thống kín.
+This rule allows **every IPv4 address** as a source for TCP/5432 at the SG layer. It does not create a public route or make the service listen on the Internet on its own, yet creates a **very broad allow path** if other network conditions are also open. Also check `ipv6_cidr_blocks = ["::/0"]`; scanning only IPv4 cannot conclude a system is closed.
 
-## 8. Quy trình quản lý chính sách bằng IaC và review
+## 8. Managing Policies with IaC and Review Workflows
 
-Security group policy cần có vòng đời và bằng chứng như các chính sách phân quyền khác.
+Security group policies need a lifecycle and evidence just like other authorization policies.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu mở luồng mạng] --> B[Đặc tả nguồn, đích, port và lý do]
-    B --> C[Đánh giá threat và scope tenant/môi trường]
-    C --> D[Thay đổi IaC và tạo plan]
-    D --> E{Review platform + security?}
-    E -- Không đạt --> B
-    E -- Đạt --> F[Triển khai theo môi trường]
-    F --> G[Kiểm thử allow và deny thực tế]
-    G --> H[Giám sát, phát hiện drift và review định kỳ]
-    H --> I[Thu hồi rule hết nhu cầu]
+    A[Request to open network flow] --> B[Specify source, destination, port, and justification]
+    B --> C[Assess threats and tenant/environment scope]
+    C --> D[Edit IaC and generate plan]
+    D --> E{Platform + security review?}
+    E -- Not approved --> B
+    E -- Approved --> F[Deploy by environment]
+    F --> G[Test actual allow and deny paths]
+    G --> H[Monitor, detect drift, and periodically review]
+    H --> I[Revoke rules no longer needed]
 ```
 
-### Thông tin bắt buộc trong pull request
+### Required Information in Pull Requests
 
-- **Workload và environment** được áp dụng; người chịu trách nhiệm.
-- **Source/destination chính xác**: CIDR/SG/reference và lý do lựa chọn.
-- **Protocol/port**, ingress/egress, các route/subnet ảnh hưởng.
-- **Lý do nghiệp vụ**, ticket/approval, thời gian hiệu lực.
-- **Blast radius** nếu nguồn hoặc đích bị chiếm quyền.
-- **Thử nghiệm positive và negative**, gồm IPv4/IPv6 nếu có.
-- **Rollback** và kịch bản cứu hộ nếu vô tình chặn traffic quản trị, DNS, logging hoặc policy service.
+- **Workload and environment** targeted; accountable owner.
+- **Exact source/destination**: CIDR/SG/reference and rationale for choice.
+- **Protocol/port**, ingress/egress, affected routes/subnets.
+- **Business justification**, ticket/approval, effective duration.
+- **Blast radius** if the source or destination is compromised.
+- **Positive and negative tests**, including IPv4/IPv6 where applicable.
+- **Rollback** and recovery plan if management, DNS, logging, or policy service traffic is inadvertently blocked.
 
-### Quyền chỉnh policy cũng phải được phân quyền
+### Policy Editing Permissions Must Also Be Authorized
 
-Một service không nên tự thay SG của mình thành `0.0.0.0/0` chỉ vì có cloud credential. IAM cần giới hạn ai được tạo, thay, xóa và **gắn** SG, ở tài khoản/project/region/VPC nào; với thay đổi rủi ro cao có approval hoặc guardrail.
+A service should not be able to change its own SG to `0.0.0.0/0` simply because it holds cloud credentials. IAM must restrict who can create, modify, delete, and **attach** SGs, in which account/project/region/VPC; high-risk changes require approval or guardrails.
 
-Nguyên tắc phân quyền ở đây vẫn là **subject–action–resource–context**:
+The authorization principle here remains **subject–action–resource–context**:
 
 ```text
 subject  = platform-deployer-role
@@ -334,58 +334,58 @@ resource = invoice-api-sg in production-account
 context  = approved-change, environment, policy guardrails
 ```
 
-Cloud IAM policy và tổ chức guardrail giúp hạn chế người/automation thay rule; **SG policy** lại kiểm soát các kết nối của workload sau khi rule được áp dụng. Hai lớp bảo vệ bổ trợ nhau.
+Cloud IAM policies and organizational guardrails restrict who/what automation can change rules; **SG policies** then control workload connections once rules are applied. The two protection layers reinforce each other.
 
-### Policy-as-code và drift detection
+### Policy-as-Code and Drift Detection
 
-Có thể tạo kiểm tra trước merge/deploy để phát hiện:
+Pre-merge/pre-deploy checks can detect:
 
-- TCP/22, TCP/3389 hoặc cổng DB mở từ `0.0.0.0/0` / `::/0` ngoài ngoại lệ được phê duyệt.
-- Rule all ports/all protocols quá rộng hoặc không có lý do.
-- Mở toàn CIDR VPC thay vì một workload group được chỉ định.
-- SG production được gắn vào môi trường khác không đúng phạm vi.
-- Egress allow-all hoặc nguồn/destination mới ngoài whitelist.
-- Rule tạm thời đã quá hạn hoặc không còn owner/phê duyệt.
+- TCP/22, TCP/3389, or DB ports opened from `0.0.0.0/0` / `::/0` outside approved exceptions.
+- Overly broad or unjustified all-ports/all-protocols rules.
+- Opening an entire VPC CIDR instead of a specific workload group.
+- Production SGs attached to other out-of-scope environments.
+- Allow-all egress or new unallowlisted sources/destinations.
+- Expired temporary rules or rules lacking an owner/approval.
 
-Không nên chỉ tin bản IaC trong repository: cần **so sánh desired state với effective policy đang triển khai** để phát hiện sửa tay, automation ngoài pipeline, rule drift và lỗi rollout.
+Do not trust only IaC files in the repository: **compare desired state against deployed effective policies** to catch manual edits, out-of-band automation, rule drift, and rollout failures.
 
-## 9. Kiểm thử chính sách mạng và phân quyền ứng dụng
+## 9. Testing Network Policies and Application Authorization
 
-Security group policy nên có **hai tầng bằng chứng**:
+Security group policies should have **two tiers of evidence**:
 
-1. **Network test:** nơi được phép có thể kết nối đúng dịch vụ/cổng; nơi bị cấm không thể kết nối qua đường mạng cần bảo vệ.
-2. **Application authorization test:** một caller hợp lệ về mạng nhưng không đủ quyền trên tenant/object/action phải nhận DENY, không có dữ liệu hoặc tác dụng phụ.
+1. **Network test:** permitted sources can connect to the exact service/port; forbidden sources cannot connect over the protected network path.
+2. **Application authorization test:** a network-valid caller lacking permissions on the tenant/object/action must receive DENY with no data or side effects.
 
-### Ma trận kiểm thử minh họa
+### Illustrative Testing Matrix
 
-| Test | Source | Destination / action | Kỳ vọng |
+| Test | Source | Destination / Action | Expectation |
 | --- | --- | --- | --- |
-| N1 | Client hợp lệ | ALB HTTPS/443 | Kết nối được, TLS hợp lệ |
-| N2 | Internet | Invoice API direct TCP/8443 | Không mở đường truy cập trực tiếp |
-| N3 | ALB SG | Invoice API TCP/8443 | Kết nối được |
-| N4 | Unrelated Workload | Invoice API TCP/8443 | Bị chặn |
-| N5 | Invoice API SG | PostgreSQL TCP/5432 | Kết nối được |
-| N6 | Unrelated Workload | PostgreSQL TCP/5432 | Bị chặn |
-| N7 | Internet IPv4 | PostgreSQL TCP/5432 | Không có đường trực tiếp |
-| N8 | Internet IPv6 | PostgreSQL TCP/5432 | Không có đường trực tiếp |
-| N9 | Invoice API | Đích Internet bất kỳ ngoài whitelist | Bị chặn theo baseline |
-| N10 | Invoice API | IAM, DNS, audit endpoints đã được duyệt | Hoạt động theo kiến trúc |
-| N11 | Workload ngoài môi trường production | Production DB | Bị chặn trừ khi policy có ngoại lệ cụ thể |
-| N12 | SG thay đổi bằng tay | Effective cloud policy | Phát hiện drift và alert |
-| A1 | Alice (tenant A) qua ALB | `invoice:read` trên invoice của Alice | ALLOW theo RBAC/ABAC |
-| A2 | Alice (tenant A) qua ALB | `invoice:read` trên invoice của Bob cùng tenant | DENY nếu không được chia sẻ |
-| A3 | Alice (tenant A) qua ALB | `invoice:read` trên invoice tenant B | DENY, không lộ dữ liệu |
-| A4 | Viewer qua ALB | `role:assign` hoặc `invoice:export` | DENY nếu thiếu permission |
-| A5 | Report Worker được phép kết nối API | Đọc thay Alice ngoài phạm vi Alice | DENY, không bị confused deputy |
-| A6 | Admin vừa gỡ quyền Alice | Token Alice còn hạn; cache ALLOW cũ | Quyền bị thu hồi có hiệu lực theo SLA |
+| N1 | Valid client | ALB HTTPS/443 | Connects, valid TLS |
+| N2 | Internet | Invoice API direct TCP/8443 | No direct access path open |
+| N3 | ALB SG | Invoice API TCP/8443 | Connects |
+| N4 | Unrelated Workload | Invoice API TCP/8443 | Blocked |
+| N5 | Invoice API SG | PostgreSQL TCP/5432 | Connects |
+| N6 | Unrelated Workload | PostgreSQL TCP/5432 | Blocked |
+| N7 | Internet IPv4 | PostgreSQL TCP/5432 | No direct path |
+| N8 | Internet IPv6 | PostgreSQL TCP/5432 | No direct path |
+| N9 | Invoice API | Arbitrary non-allowlisted Internet destination | Blocked per baseline |
+| N10 | Invoice API | Approved IAM, DNS, audit endpoints | Operates per architecture |
+| N11 | Non-production workload | Production DB | Blocked unless policy has explicit exception |
+| N12 | Manually modified SG | Effective cloud policy | Drift detected and alerted |
+| A1 | Alice (tenant A) via ALB | `invoice:read` on Alice's invoice | ALLOW per RBAC/ABAC |
+| A2 | Alice (tenant A) via ALB | `invoice:read` on Bob's invoice in same tenant | DENY if not shared |
+| A3 | Alice (tenant A) via ALB | `invoice:read` on tenant B invoice | DENY, no data leak |
+| A4 | Viewer via ALB | `role:assign` or `invoice:export` | DENY if lacking permission |
+| A5 | Report Worker allowed to reach API | Read on behalf of Alice outside Alice's scope | DENY, no confused deputy |
+| A6 | Admin just revoked Alice's access | Alice's token still valid; stale ALLOW cache | Revocation takes effect within SLA |
 
-Lưu ý **TCP probe thất bại không tự chứng minh SG là lớp chặn**: DNS sai, route không tồn tại hoặc service không lắng nghe cũng có thể làm kết nối không thành. Dùng thông tin đường đi, log/drop counter/flow logs và các công cụ phân tích reachability của cloud để quy trách nhiệm cho lớp mạng cụ thể.
+Note that **a failed TCP probe does not by itself prove an SG blocked it**: bad DNS, missing routes, or a non-listening service can also cause failed connections. Use path info, drop logs/counters/flow logs, and cloud reachability analyzers to attribute blocks to the specific network layer.
 
-### Pseudocode cho test mạng và application
+### Pseudocode for Network and Application Tests
 
 ```typescript
 describe("invoice network segmentation", () => {
-  it("chỉ ALB được gọi cổng API", async () => {
+  it("only ALB can call API port", async () => {
     const permitted = await probeTcpFrom("alb-test-source", "api", 8443);
     const blocked = await probeTcpFrom("unrelated-worker", "api", 8443);
 
@@ -393,14 +393,14 @@ describe("invoice network segmentation", () => {
     expect(blocked).toBe("BLOCKED_BY_NETWORK_POLICY");
   });
 
-  it("qua được ALB không đồng nghĩa được đọc hóa đơn khác tenant", async () => {
+  it("passing ALB does not equate to reading another tenant's invoice", async () => {
     const result = await requestThroughAlb({
       token: await tokenFor("alice", "tenant-a"),
       method: "GET",
       path: "/tenants/tenant-b/invoices/INV-B1"
     });
 
-    expect([403, 404]).toContain(result.status); // Theo contract.
+    expect([403, 404]).toContain(result.status); // Per contract.
     expect(result.body).not.toHaveProperty("amount");
     expect(await adminDb.invoiceExists("tenant-b", "INV-B1"))
       .toBe(true);
@@ -408,46 +408,46 @@ describe("invoice network segmentation", () => {
 });
 ```
 
-Đây là **pseudocode**: `probeTcpFrom` phải kết hợp kết quả kết nối với công cụ chứng minh nguyên nhân chặn, thay vì gán mọi timeout thành `BLOCKED_BY_NETWORK_POLICY`. Với bài test authorization production, mã `403` hoặc `404` cần chọn **đúng một mã theo contract đã phê duyệt**; assertion linh hoạt trong ví dụ chỉ biểu thị hai cách thiết kế phổ biến.
+This is **pseudocode**: `probeTcpFrom` must combine connection results with tooling proving the blocking layer, rather than labeling every timeout `BLOCKED_BY_NETWORK_POLICY`. In production authorization tests, pick **one exact status code (`403` or `404`) per the approved contract**; the flexible assertion in the example simply shows two common design conventions.
 
-### Các công cụ kiểm tra hữu ích
+### Useful Verification Tools
 
-- **AWS:** kiểm tra security group effective rules, VPC Flow Logs và công cụ phân tích reachability/đường đi phù hợp.
-- **Azure:** effective NSG rules, IP flow verify, flow logs/diagnostic theo dịch vụ được hỗ trợ.
-- **Google Cloud:** Connectivity Tests, effective VPC firewall policies/rules và Firewall Rules Logging khi được cấu hình.
-- **CI/IaC:** policy-as-code check, plan review, drift detection và bài kiểm thử end-to-end sau deploy.
+- **AWS:** inspect effective security group rules, VPC Flow Logs, and appropriate reachability/path analysis tools.
+- **Azure:** effective NSG rules, IP flow verify, flow logs/diagnostics per supported services.
+- **Google Cloud:** Connectivity Tests, effective VPC firewall policies/rules, and Firewall Rules Logging when configured.
+- **CI/IaC:** policy-as-code checks, plan reviews, drift detection, and post-deploy end-to-end tests.
 
-Các công cụ có giới hạn và khả năng thay đổi theo dịch vụ. Ví dụ **flow log không tự chứng minh ứng dụng đã thực thi RBAC**, còn connectivity test không thay thế request thực có token và policy nghiệp vụ.
+Tools have limitations and service-dependent behavior. For example, **flow logs do not prove the application enforced RBAC**, and connectivity tests do not replace real requests carrying tokens and business policies.
 
-## 10. Availability, rollout và incident response
+## 10. Availability, Rollout, and Incident Response
 
-Một thay đổi từ allow-all sang least privilege có thể ngắt dịch vụ nếu quên dependency. Cần xử lý **bảo mật cùng availability**:
+Shifting from allow-all to least privilege can break a service if a dependency is missed. Handle **security alongside availability**:
 
-1. Đo hiện trạng traffic trong giới hạn logging được phép; phân loại đường thật sự cần so với đường chưa xác định.
-2. Định nghĩa policy mục tiêu, source/destination và cổng; thêm endpoint phụ thuộc đã được phê duyệt.
-3. Review trong IaC, kiểm tra plan và dự đoán thay đổi đường mạng.
-4. Kiểm thử ở môi trường đại diện, có cả luồng được phép và bị từ chối.
-5. Rollout có giám sát, cảnh báo, rollback và quyền quản trị thay đổi độc lập.
-6. Đối chiếu effective rules, phát hiện drift và gỡ ngoại lệ cũ sau chuyển đổi.
+1. Measure current traffic within permitted logging bounds; classify truly needed paths vs. unidentified paths.
+2. Define target policy, source/destination, and ports; include approved dependency endpoints.
+3. Review in IaC, inspect the plan, and anticipate network path changes.
+4. Test in a representative environment, including both allowed and denied flows.
+5. Roll out with monitoring, alerts, rollback, and independent change-management permissions.
+6. Verify effective rules, detect drift, and remove temporary transition exceptions.
 
-### Khi thấy một rule mở quá rộng
+### When an Overly Broad Rule Is Found
 
-Nếu phát hiện cổng DB mở từ Internet:
+If a DB port is discovered open to the Internet:
 
-- Xác minh **effective exposure** trên toàn đường: SG, route, IP public, NACL/firewall, listener, IPv6.
-- Ghi nhận rule ID, owner, tài nguyên liên quan, thời điểm thay đổi và nguồn change để phục vụ điều tra.
-- Giới hạn nguồn về các workload được phép, thực hiện theo quy trình khắc phục có kiểm soát nhằm không làm ngừng khôi phục/quản trị.
-- Kiểm tra có kết nối hoặc truy cập không mong muốn, IAM và credential liên quan; nếu cần thì luân chuyển secret, cô lập workload bị nghi ngờ.
-- Xác minh cả **network deny** lẫn **application deny**, không kết luận đã an toàn chỉ vì TCP probe hiện tại thất bại.
-- Cập nhật rule IaC/guardrail/test để lỗi không tái diễn.
+- Verify **effective exposure** across the full path: SG, routes, public IPs, NACLs/firewalls, listeners, IPv6.
+- Record rule ID, owner, affected resources, change timestamp, and change source for investigation.
+- Restrict sources to authorized workloads via controlled remediation so recovery/administration is not disrupted.
+- Check for unexpected connections or accesses, related IAM and credentials; rotate secrets and isolate suspected workloads if needed.
+- Verify both **network deny** and **application deny**; do not declare safety solely because a current TCP probe fails.
+- Update IaC rules/guardrails/tests so the mistake does not recur.
 
-**Chú ý phiên đang tồn tại:** thay security group không phải lúc nào cũng đồng nghĩa mọi kết nối đã thiết lập hoặc token/session ở ứng dụng lập tức chấm dứt. Phải kiểm tra hành vi nền tảng và có biện pháp ngắt phiên/credential thích hợp nếu sự cố đòi hỏi.
+**Mind existing sessions:** updating a security group does not always mean already-established connections or application tokens/sessions immediately terminate. Check platform behavior and apply appropriate session/credential termination if the incident demands it.
 
-### Metrics và audit
+### Metrics and Auditing
 
-Theo dõi rule changes, rule wildcard/cidr rộng, SG attach/detach, drift, traffic bị drop và chiều lưu lượng bất thường; kết hợp audit IAM của người thay đổi rule và audit app của quyết định RBAC/ABAC.
+Track rule changes, broad wildcard/CIDR rules, SG attach/detach events, drift, dropped traffic, and anomalous traffic directions; combine IAM audits of who altered rules with app audits of RBAC/ABAC decisions.
 
-Một bản ghi thay đổi mạng cần có:
+A network change audit record should contain:
 
 ```json
 {
@@ -468,50 +468,50 @@ Một bản ghi thay đổi mạng cần có:
 }
 ```
 
-Đây là cấu trúc audit **minh họa**, không phải sự kiện mặc định của AWS/Azure/GCP. Việc triển khai thật cần dựa trên event API/hạ tầng đáng tin, tránh ghi credential hoặc secret vào log và phân quyền truy cập audit.
+This is an **illustrative** audit structure, not a default AWS/Azure/GCP event. Real implementations must rely on trusted API/infrastructure events, avoid logging credentials or secrets, and authorize audit access.
 
-## 11. Những anti-pattern thường gặp
+## 11. Common Anti-Patterns
 
-| Anti-pattern | Tại sao rủi ro | Cách sửa |
+| Anti-Pattern | Why Risky | Fix |
 | --- | --- | --- |
-| Mở database từ `0.0.0.0/0` hoặc `::/0` | Mở nguồn mạng quá rộng nếu có đường tới DB | Chỉ cho phép SG/workload thực sự cần truy vấn |
-| Dùng cả CIDR private VPC thay vì workload SG hẹp | Máy bị chiếm cùng VPC có thể di chuyển ngang | Segment theo vai trò ứng dụng, kiểm soát membership |
-| Chỉ kiểm ingress, để egress allow-all vô hạn | Tăng đường exfiltration và gọi dịch vụ không liên quan | Xác định egress dependencies và whitelist phù hợp |
-| Gắn mọi instance vào một “trusted SG” | Group tham chiếu trở thành quyền mạng quá rộng | SG theo chức năng, kiểm soát gán SG |
-| Chỉ quét IPv4 | Bỏ sót public IPv6 | Kiểm cả IPv4 và IPv6 trên đường truy cập |
-| SG production dùng lại trong staging không kiểm soát | Trộn ranh giới môi trường | Namespace và tài khoản/VPC policy riêng |
-| Rule mở tạm không có `expires_at` | Privilege creep của network access | TTL, review và tự động thu hồi ngoại lệ |
-| Tin rằng port mở = user được phép | Bỏ qua owner, tenant, role và action | PEP RBAC/ABAC ở API/data layer |
-| Chỉ kiểm network connectivity, không kiểm trực tiếp API | BOLA/IDOR và function-level vẫn lọt | Negative authorization tests cho user/tenant/object |
-| Chỉ chỉnh SG trên console | IaC lệch trạng thái thực, thiếu review/audit | Change management, drift detection và reconciler |
-| Mở egress vì ứng dụng gặp timeout chưa rõ nguyên nhân | Che dependency lỗi, mở rộng blast radius | Đo luồng mạng, thêm rule hẹp có bằng chứng |
-| Coi SG là ranh giới tenant duy nhất trong shared service | Mọi tenant vẫn gọi cùng endpoint | Kiểm membership, tenant, ACL và repository scoping |
+| Opening DB from `0.0.0.0/0` or `::/0` | Exposes overly broad network source if a route to DB exists | Allow only SGs/workloads that truly need to query |
+| Using entire private VPC CIDR instead of narrow workload SG | Compromised machine in same VPC can move laterally | Segment by app role, control membership |
+| Checking only ingress, leaving unlimited allow-all egress | Increases exfiltration paths and calls to unrelated services | Identify egress dependencies and allowlist properly |
+| Attaching every instance to one "trusted SG" | Referenced group becomes overly broad network permission | Role-specific SGs, control SG attachment |
+| Scanning only IPv4 | Misses public IPv6 | Audit both IPv4 and IPv6 on access paths |
+| Reusing production SG in staging uncontrolled | Blurs environment boundaries | Separate namespaces and account/VPC policies |
+| Temporary open rules without `expires_at` | Network access privilege creep | TTL, reviews, and automatic exception revocation |
+| Assuming open port = user authorized | Ignores owner, tenant, role, and action | RBAC/ABAC PEP at API/data layer |
+| Testing only network connectivity, not API directly | BOLA/IDOR and function-level flaws slip through | Negative authorization tests for user/tenant/object |
+| Editing SGs only in console | IaC diverges from actual state, lacks review/audit | Change management, drift detection, and reconcilers |
+| Opening egress due to unexplained app timeouts | Masks broken dependency, widens blast radius | Measure traffic, add narrow rules with evidence |
+| Treating SG as sole tenant boundary in shared service | All tenants still hit the same endpoint | Verify membership, tenant, ACL, and repository scoping |
 
-## 12. Bài tập vận dụng
+## 12. Applied Exercise
 
-Một nền tảng SaaS có:
+A SaaS platform has:
 
-- **Tenant A và B** sử dụng chung Invoice API.
-- **Public ALB** xử lý HTTPS/443, chuyển tới Invoice API trên TCP/8443.
-- **PostgreSQL** TCP/5432 đặt trong subnet private; chỉ Invoice API được phép truy cập.
-- **Report Worker** gửi yêu cầu xuất báo cáo qua Invoice API; quyền xuất dữ liệu phụ thuộc effective user và tenant.
-- **Support VM** ở cùng VPC chỉ dùng để kiểm tra health, không cần vào DB.
+- **Tenants A and B** sharing the Invoice API.
+- **Public ALB** handling HTTPS/443, forwarding to Invoice API on TCP/8443.
+- **PostgreSQL** TCP/5432 in a private subnet; only Invoice API is allowed to connect.
+- **Report Worker** sends report export requests through Invoice API; data export permissions depend on effective user and tenant.
+- **Support VM** in the same VPC used only for health checks, needing no DB access.
 
-Hiện tại đội triển khai có các rule: API nhận TCP/8443 từ `0.0.0.0/0`; DB nhận TCP/5432 từ toàn CIDR VPC; API egress tất cả; IAM cho nhiều kỹ sư quyền chỉnh mọi SG production.
+Currently the team has rules: API accepts TCP/8443 from `0.0.0.0/0`; DB accepts TCP/5432 from the whole VPC CIDR; API egress all; IAM grants many engineers edit access on all production SGs.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Vẽ lại luồng **Internet → ALB → API → DB**, đánh dấu bốn trust boundary và tài sản nhạy cảm.
-2. Lập bảng ingress/egress cho ALB, API, DB và Report Worker, ghi **nguồn, đích, port, protocol, owner, lý do và phạm vi môi trường**.
-3. Giải thích ít nhất **ba nguy cơ** từ các rule hiện tại: lateral movement, direct API exposure, exfiltration hoặc đường DB bị mở quá rộng.
-4. Viết một policy-as-code/IaC rule cho API ingress từ **ALB SG** và egress tới **DB SG**; liệt kê các dependency ngoài DB cần khảo sát trước khi khóa egress.
-5. Đề xuất IAM policy/guardrail để ngăn developer tự mở SG production rộng mà không có approval.
-6. Tạo **sáu network negative tests**, trong đó có IPv6 và Support VM truy cập DB, cùng **bốn application authorization tests** cho user A/B, owner khác, viewer export và worker on-behalf-of.
-7. Nêu kế hoạch rollout, cách xác minh effective rule và cơ chế rollback nếu chặn nhầm kết nối đến IAM hoặc log collector.
-8. Giải thích vì sao chỉ tạo “một security group riêng cho mỗi tenant” chưa thể thay thế kiểm tra `tenant_id`/ACL trong Invoice Service khi nhiều tenant vẫn chia sẻ chung API.
+1. Redraw the flow **Internet → ALB → API → DB**, marking four trust boundaries and sensitive assets.
+2. Build an ingress/egress table for ALB, API, DB, and Report Worker, specifying **source, destination, port, protocol, owner, justification, and environment scope**.
+3. Explain at least **three risks** from the current rules: lateral movement, direct API exposure, exfiltration, or overly broad DB paths.
+4. Write a policy-as-code/IaC rule for API ingress from **ALB SG** and egress to **DB SG**; list non-DB dependencies to investigate before locking down egress.
+5. Propose IAM policies/guardrails preventing developers from widening production SGs without approval.
+6. Create **six network negative tests**, including IPv6 and Support VM accessing DB, plus **four application authorization tests** for users A/B, different owner, viewer export, and worker on-behalf-of.
+7. Outline a rollout plan, how to verify effective rules, and rollback mechanisms if connections to IAM or log collectors are mistakenly blocked.
+8. Explain why merely creating "one security group per tenant" cannot replace `tenant_id`/ACL checks inside Invoice Service when tenants share the API.
 
-**Tiêu chí tự đánh giá:** một lời giải tốt chứng minh được **đường mạng nào được phép, đường nào bị chặn, ai được quyền thay đổi chính sách**, đồng thời giữ nguyên sự phân biệt giữa **network authorization** và **business authorization** đối với từng user, action, tài nguyên và tenant.
+**Self-assessment criteria:** a strong solution proves **which network paths are allowed, which are blocked, and who can modify policies**, while preserving the distinction between **network authorization** and **business authorization** for each user, action, resource, and tenant.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Security group policy** là lớp giới hạn kết nối mạng của hạ tầng cloud. Thiết kế an toàn cần **ít quyền nhất, mô tả ingress/egress, tách network zone/workload, kiểm soát ai được sửa rule, quản lý bằng IaC, kiểm thử cả allow và deny, phát hiện drift và audit**. Nhưng SG chỉ quyết định đường mạng: **mọi API vẫn phải xác thực và kiểm tra RBAC/ABAC theo subject–action–resource–context, quyền cấp đối tượng và tenant tại server**. Kết nối được tới API không bao giờ là bằng chứng caller có quyền đọc hay sửa dữ liệu.
+A **security group policy** is the network-connection-limiting layer of cloud infrastructure. Secure design requires **least privilege, explicit ingress/egress, network zone/workload segmentation, control over who modifies rules, IaC management, both allow and deny testing, drift detection, and auditing**. Yet SGs only govern network paths: **every API must still authenticate and check RBAC/ABAC by subject–action–resource–context, object-level permissions, and tenant on the server**. Reachability to an API is never proof that the caller is authorized to read or modify data.

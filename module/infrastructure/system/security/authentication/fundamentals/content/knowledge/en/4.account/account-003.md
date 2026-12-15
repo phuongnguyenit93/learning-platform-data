@@ -1,181 +1,181 @@
-# Account status — Trạng thái tài khoản trong hệ thống xác thực
+# Account Status — Account Status in Authentication Systems
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một yêu cầu đăng nhập có thể cung cấp đúng mật khẩu hoặc chữ ký passkey nhưng vẫn phải bị từ chối nếu tài khoản đang bị vô hiệu hóa. Tương tự, một tài khoản vừa bị đình chỉ có thể vẫn còn cookie hoặc access token được cấp trước đó. Đó là lý do **trạng thái tài khoản (account status)** phải là một phần của quyết định truy cập được thực thi ở phía máy chủ, xuyên suốt vòng đời của tài khoản.
+A sign-in request may supply the right password or passkey signature and still must be rejected if the account is disabled. Similarly, a newly suspended account may still have previously issued cookies or access tokens. That is why **account status** must be part of the access decision enforced on the server side throughout the account's lifecycle.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt trạng thái tài khoản với trạng thái xác minh danh tính, credential, lần đăng nhập, phiên, token và quyền hạn.
-- Đề xuất các trạng thái, ý nghĩa và quy tắc chuyển trạng thái phù hợp với sản phẩm.
-- Thiết kế hành vi đăng nhập, xác thực lại, cấp token, thu hồi phiên và khôi phục khi trạng thái thay đổi.
-- Tách khóa đăng nhập tạm thời do lạm dụng khỏi việc đình chỉ hoặc vô hiệu hóa tài khoản.
-- Áp dụng kiểm soát truy cập, giao dịch nguyên tử, ghi nhật ký và kiểm thử để tránh việc tài khoản bị chặn vẫn có thể hoạt động.
+- Distinguish account status from identity verification status, credentials, sign-in attempts, sessions, tokens, and permissions.
+- Propose statuses, meanings, and state transition rules tailored to a product.
+- Design sign-in, re-authentication, token issuance, session revocation, and recovery behavior when status changes.
+- Separate temporary sign-in lockouts caused by abuse from account suspension or deactivation.
+- Apply access control, atomic transactions, logging, and testing to prevent blocked accounts from continuing to operate.
 
-Bài thuộc chương **Account** trong mô-đun **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Mô-đun khảo sát credential, mật khẩu, MFA, passkey, chứng chỉ, token, phiên, liên kết danh tính và khôi phục tài khoản. Những cơ chế này đều chịu ảnh hưởng của trạng thái tài khoản, nhưng **không được tự suy diễn trạng thái từ một credential hoặc một token**.
+This lesson belongs to the **Account** chapter in the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module examines credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity federation, and account recovery. All of these mechanisms are affected by account status, but **status must never be inferred from a credential or a token alone**.
 
-## 1. Trạng thái tài khoản trả lời câu hỏi gì?
+## 1. What questions does account status answer?
 
-**Account status** là thuộc tính vòng đời do hệ thống quản lý, dùng để xác định liệu tài khoản có còn được phép tham gia các luồng nghiệp vụ hay không. Nó thường trả lời các câu hỏi như:
+**Account status** is a system-managed lifecycle attribute used to determine whether an account is still permitted to participate in business workflows. It typically answers questions such as:
 
-- Tài khoản đã hoàn tất điều kiện kích hoạt chưa?
-- Tài khoản có đang được phép đăng nhập và sử dụng tài nguyên không?
-- Tài khoản bị đình chỉ theo quyết định của bộ phận bảo mật hoặc quản trị viên chưa?
-- Người sở hữu đã chủ động ngừng dùng hoặc yêu cầu xóa tài khoản chưa?
-- Tài khoản còn được phép khôi phục, kích hoạt lại hoặc liên kết credential mới không?
+- Has the account completed activation requirements?
+- Is the account currently allowed to sign in and use resources?
+- Has the account been suspended by security or administrative decision?
+- Has the owner proactively deactivated or requested deletion of the account?
+- Is the account still allowed to recover, reactivate, or link new credentials?
 
-Ví dụ, tài khoản của An có email đã xác minh, mật khẩu đúng và passkey hợp lệ. Quản trị viên phát hiện tài khoản bị chiếm đoạt nên chuyển tài khoản sang `SUSPENDED`. Lúc này, xác thực mật khẩu/passkey vẫn có thể chứng minh người gửi biết bí mật hoặc nắm khóa, **nhưng chính sách truy cập phải từ chối sử dụng tài khoản**.
+For example, An's account has a verified email, the correct password, and a valid passkey. An administrator detects compromise and transitions the account to `SUSPENDED`. At this point, password/passkey verification can still prove the sender knows the secret or holds the key, **but access policy must deny use of the account**.
 
-### Phân biệt các lớp trạng thái
+### Distinguishing layers of state
 
-| Khái niệm | Câu hỏi được trả lời | Vì sao khác account status? |
+| Concept | Question Answered | Why Is It Different from Account Status? |
 | --- | --- | --- |
-| **Account status** | Tài khoản đang ở giai đoạn nào, có được phép hoạt động không? | Chính sách vòng đời áp dụng cho tài khoản |
-| **Identity verification** | Email, số điện thoại hoặc danh tính bên ngoài đã được xác minh đến đâu? | Một tài khoản `ACTIVE` có thể không cần định danh pháp lý; email xác minh không tự kích hoạt mọi quyền |
-| **Credential/authenticator status** | Mật khẩu, passkey, chứng chỉ hoặc MFA đã đăng ký, bị thu hồi hay hết hạn? | Một credential hỏng không nhất thiết làm toàn bộ tài khoản bị đình chỉ |
-| **Authentication result** | Lần xác thực hiện tại có thành công và mạnh đến đâu? | Xác thực thành công không đảm bảo tài khoản được phép hoạt động |
-| **Session/token status** | Phiên/token có hợp lệ, còn hạn, đúng chủ thể và chưa bị thu hồi không? | Token được cấp trước khi tài khoản bị khóa có thể vẫn còn hạn |
-| **Authorization** | Chủ thể có quyền thực hiện hành động trên tài nguyên cụ thể không? | `ACTIVE` không mặc nhiên có quyền quản trị hoặc truy cập tài nguyên của người khác |
-| **Risk/abuse signals** | Yêu cầu có dấu hiệu bất thường hoặc tấn công không? | Tín hiệu có thể dẫn đến kiểm soát tạm thời mà không cần thay đổi vòng đời tài khoản |
+| **Account status** | What stage is the account in, and is it allowed to operate? | Lifecycle policy applied to the account |
+| **Identity verification** | How far have email, phone number, or external identity been verified? | An `ACTIVE` account might not need legal identity verification; email verification does not automatically enable all permissions |
+| **Credential/authenticator status** | Is the password, passkey, certificate, or MFA registered, revoked, or expired? | A broken or revoked credential does not necessarily suspend the entire account |
+| **Authentication result** | Did the current authentication succeed, and how strong was it? | Successful authentication does not guarantee the account is allowed to operate |
+| **Session/token status** | Is the session/token valid, unexpired, bound to the right subject, and unrevoked? | A token issued before the account was locked may still be unexpired |
+| **Authorization** | Does the subject have permission to perform the action on the specific resource? | `ACTIVE` does not automatically grant admin rights or access to others' resources |
+| **Risk/abuse signals** | Does the request show signs of anomaly or attack? | Signals can trigger temporary controls without changing the account's lifecycle state |
 
-Có thể hình dung một quyết định cho phép truy cập gồm nhiều điều kiện:
+You can think of an access decision as comprising multiple conditions:
 
 ```text
-Cho phép =
-    bằng chứng xác thực/phiên hợp lệ
-    AND trạng thái tài khoản cho phép
-    AND không có chặn bảo mật áp dụng
-    AND mức xác thực đủ cho hành động
-    AND quyền truy cập tài nguyên hợp lệ
+Allow =
+    valid authentication/session proof
+    AND account status permits
+    AND no applicable security hold/block
+    AND authentication level sufficient for action
+    AND valid resource access permission
 ```
 
-Đây là **quy tắc tư duy**: mỗi điều kiện phải được đánh giá bằng dữ liệu đáng tin cậy ở máy chủ hoặc từ nhà cung cấp danh tính đã được hệ thống xác minh. Trình duyệt không được tự gửi `accountStatus=ACTIVE` để vượt qua chính sách.
+This is a **design rule of thumb**: every condition must be evaluated using trusted data on the server or from an identity provider verified by the system. The browser must never send `accountStatus=ACTIVE` itself to bypass policy.
 
-## 2. Xây dựng tập trạng thái có ý nghĩa
+## 2. Building a meaningful set of statuses
 
-Không có một danh sách trạng thái bắt buộc cho mọi sản phẩm. Cần đặt tên rõ, định nghĩa nhất quán và chỉ sử dụng những trạng thái làm thay đổi hành vi hệ thống. Mô hình dưới đây là **ví dụ**, dùng cho ứng dụng có đăng ký tự phục vụ và khả năng quản trị tài khoản.
+There is no single mandatory list of statuses for every product. Name them clearly, define them consistently, and use only statuses that actually change system behavior. The model below is an **example** for an application with self-service registration and account administration.
 
-| Trạng thái | Ý nghĩa | Hành vi chính |
+| Status | Meaning | Key Behavior |
 | --- | --- | --- |
-| `PENDING_VERIFICATION` | Tài khoản được tạo nhưng chưa hoàn tất điều kiện kích hoạt, chẳng hạn xác nhận email hoặc phê duyệt bắt buộc | Chỉ cho phép các bước hoàn tất đăng ký đã quy định; chưa cho truy cập tài nguyên được bảo vệ |
-| `ACTIVE` | Tài khoản đã đáp ứng điều kiện vòng đời để hoạt động | Có thể đăng nhập và truy cập **nếu** đáp ứng các kiểm tra xác thực, phiên và phân quyền |
-| `SUSPENDED` | Bị đình chỉ theo quyết định bảo mật, kiểm soát gian lận hoặc quản trị | Chặn đăng nhập và sử dụng tài nguyên; chỉ người/luồng có thẩm quyền mới được gỡ |
-| `DEACTIVATED` | Đã ngừng hoạt động theo yêu cầu hợp lệ của chủ tài khoản hoặc quy trình tổ chức | Không cho sử dụng; kích hoạt lại cần quy trình xác minh và chính sách riêng |
-| `PENDING_DELETION` | Đã bắt đầu quy trình xóa, có thể đang trong thời gian chờ được phép hủy theo chính sách | Chặn hoạt động thông thường, xử lý dữ liệu/phiên theo chính sách xóa |
-| `DELETED` | Tài khoản đã hoàn tất xóa về mặt vòng đời | Không đăng nhập, không khôi phục qua đăng nhập thường; việc giữ tombstone tối thiểu tùy pháp luật và thiết kế |
+| `PENDING_VERIFICATION` | Account created but has not completed activation requirements, such as email confirmation or required approval | Allow only specified registration-completion steps; deny access to protected resources |
+| `ACTIVE` | Account has met lifecycle requirements to operate | Can sign in and access **if** authentication, session, and authorization checks pass |
+| `SUSPENDED` | Suspended by security, fraud-control, or administrative decision | Block sign-in and resource usage; only authorized actors/flows may lift it |
+| `DEACTIVATED` | Deactivated at the valid request of the account owner or organizational workflow | Disallow usage; reactivation requires a dedicated verification flow and policy |
+| `PENDING_DELETION` | Deletion workflow started, potentially within a policy-defined grace period | Block normal operations; handle data/sessions per deletion policy |
+| `DELETED` | Account has completed deletion from a lifecycle perspective | No sign-in, no recovery via normal sign-in; retaining a minimal tombstone depends on law and design |
 
-**Cảnh báo về tên gọi:** Một sản phẩm có thể gọi `DISABLED` là `DEACTIVATED` hoặc gọi `BLOCKED` là `SUSPENDED`. Điều quan trọng là định nghĩa nguyên nhân, phạm vi, quyền thay đổi và quy tắc phục hồi. Nếu hai trạng thái có chính sách giống hệt nhau, hãy cân nhắc liệu có cần tách chúng hay không.
+**Warning on naming:** One product may call `DISABLED` `DEACTIVATED`, or call `BLOCKED` `SUSPENDED`. What matters is defining cause, scope, authority to change, and recovery rules. If two statuses share identical policies, consider whether separating them is necessary.
 
-### Không trộn mọi điều kiện vào một enum
+### Do not mix every condition into one enum
 
-Một hệ thống thực tế thường cần **nhiều chiều trạng thái độc lập**:
+A real-world system typically needs **multiple independent state dimensions**:
 
-| Thuộc tính | Ví dụ | Mục đích |
+| Attribute | Example | Purpose |
 | --- | --- | --- |
-| `accountStatus` | `ACTIVE`, `SUSPENDED`, `PENDING_DELETION` | Vòng đời tài khoản |
-| `emailVerified` | `true/false` | Đã xác minh quyền kiểm soát email |
-| `loginLockUntil` | Thời điểm hết khóa đăng nhập tạm | Giảm thử mật khẩu hoặc OTP hàng loạt |
-| `securityHold` | Chờ rà soát nguy cơ chiếm đoạt | Chặn hoặc hạn chế hành động theo chính sách |
-| `credentialStatus` | Hoạt động, mất, bị thu hồi | Trạng thái của **từng** authenticator |
-| `sessionRevocationVersion` hoặc `authEpoch` | Số tăng dần khi thu hồi quyền phiên | Vô hiệu hóa phiên/token cũ |
-| `riskTier` | Mức rủi ro được máy chủ tính toán | Quyết định yêu cầu step-up, cảnh báo hoặc từ chối |
+| `accountStatus` | `ACTIVE`, `SUSPENDED`, `PENDING_DELETION` | Account lifecycle |
+| `emailVerified` | `true/false` | Email control verified |
+| `loginLockUntil` | Expiration time of temporary sign-in lock | Mitigate bulk password or OTP guessing |
+| `securityHold` | Pending compromise review | Block or restrict actions per policy |
+| `credentialStatus` | Active, lost, revoked | Status of **each individual** authenticator |
+| `sessionRevocationVersion` or `authEpoch` | Monotonically increasing number on session revocation | Invalidate old sessions/tokens |
+| `riskTier` | Server-computed risk level | Decide whether to require step-up, alert, or deny |
 
-Ví dụ, người dùng đang `ACTIVE` nhưng nhập sai mật khẩu liên tục. Hệ thống có thể áp dụng `loginLockUntil` cùng rate limit, giữ nguyên `accountStatus=ACTIVE`. Nếu quản trị viên đồng thời đình chỉ tài khoản, việc hết thời gian khóa đăng nhập **không được tự động đổi `SUSPENDED` thành `ACTIVE`**.
+For example, a user is `ACTIVE` but repeatedly enters the wrong password. The system can apply `loginLockUntil` together with rate limiting while keeping `accountStatus=ACTIVE`. If an administrator simultaneously suspends the account, expiration of the temporary login lock **must not automatically change `SUSPENDED` back to `ACTIVE`**.
 
-Trạng thái tài khoản nên phản ánh quyết định có ý nghĩa và có chủ sở hữu rõ; việc áp dụng khóa tạm, CAPTCHA hoặc tăng độ khó thử đăng nhập là những cơ chế riêng.
+Account status should reflect meaningful decisions with clear ownership; applying temporary lockouts, CAPTCHAs, or increasing sign-in attempt friction are separate mechanisms.
 
-## 3. Thiết kế chuyển trạng thái như một máy trạng thái
+## 3. Designing state transitions as a state machine
 
-Mỗi chuyển trạng thái phải được định nghĩa bằng **trạng thái nguồn, sự kiện kích hoạt, điều kiện kiểm tra, người/cơ chế có thẩm quyền và tác dụng phụ**. Không cho client gửi trực tiếp một giá trị mới rồi ghi vào cơ sở dữ liệu.
+Each transition must be defined by **source state, triggering event, precondition checks, authorized actor/mechanism, and side effects**. Never allow the client to send a new value directly to be written to the database.
 
-Sơ đồ minh họa một số đường hợp lệ:
+The diagram illustrates several valid paths:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_VERIFICATION: Tạo tài khoản
-    PENDING_VERIFICATION --> ACTIVE: Hoàn tất xác minh/phê duyệt
-    PENDING_VERIFICATION --> PENDING_DELETION: Hủy đăng ký
-    ACTIVE --> SUSPENDED: Quyết định bảo mật/quản trị
-    SUSPENDED --> ACTIVE: Rà soát và cho phép hoạt động
-    ACTIVE --> DEACTIVATED: Chủ tài khoản/tổ chức ngừng hoạt động
-    DEACTIVATED --> ACTIVE: Kích hoạt lại được phê duyệt
-    ACTIVE --> PENDING_DELETION: Yêu cầu xóa hợp lệ
-    DEACTIVATED --> PENDING_DELETION: Yêu cầu xóa hợp lệ
-    SUSPENDED --> PENDING_DELETION: Quy trình xóa được phép
-    PENDING_DELETION --> DELETED: Hoàn tất xóa
-    PENDING_DELETION --> DEACTIVATED: Hủy yêu cầu xóa nếu chính sách cho phép
+    [*] --> PENDING_VERIFICATION: Create account
+    PENDING_VERIFICATION --> ACTIVE: Complete verification/approval
+    PENDING_VERIFICATION --> PENDING_DELETION: Cancel registration
+    ACTIVE --> SUSPENDED: Security/admin decision
+    SUSPENDED --> ACTIVE: Review and restore operation
+    ACTIVE --> DEACTIVATED: Account owner/org deactivates
+    DEACTIVATED --> ACTIVE: Approved reactivation
+    ACTIVE --> PENDING_DELETION: Valid deletion request
+    DEACTIVATED --> PENDING_DELETION: Valid deletion request
+    SUSPENDED --> PENDING_DELETION: Permitted deletion flow
+    PENDING_DELETION --> DELETED: Complete deletion
+    PENDING_DELETION --> DEACTIVATED: Cancel deletion if policy permits
     DELETED --> [*]
 ```
 
-Sơ đồ thể hiện chính sách ví dụ, **không phải** các đường chuyển trạng thái bắt buộc. Việc cho phép hủy xóa, kích hoạt lại hoặc xóa tài khoản bị đình chỉ tùy sản phẩm, quy định lưu giữ dữ liệu và quyết định của người có thẩm quyền.
+The diagram shows an example policy, **not** mandatory transitions. Whether canceling deletion, reactivating, or deleting suspended accounts is allowed depends on product policy, data retention rules, and authorized decision-makers.
 
-### Đặc tả các chuyển trạng thái quan trọng
+### Specifying critical transitions
 
-| Chuyển trạng thái | Ai/cái gì có quyền thực hiện? | Kiểm tra và tác dụng phụ điển hình |
+| Transition | Who/What Is Authorized? | Typical Checks and Side Effects |
 | --- | --- | --- |
-| `PENDING_VERIFICATION → ACTIVE` | Luồng xác minh tin cậy, hệ thống phê duyệt | Kiểm tra challenge còn hạn, dùng một lần, gắn đúng tài khoản; hoàn tất các điều kiện bắt buộc |
-| `ACTIVE → SUSPENDED` | Cơ chế bảo mật hoặc người quản trị được phân quyền | Lưu lý do, tăng phiên bản thu hồi, thu hồi phiên/refresh token, cảnh báo phù hợp |
-| `SUSPENDED → ACTIVE` | Người/luồng có thẩm quyền gỡ đình chỉ | Kiểm tra nguyên nhân đã được xử lý; cân nhắc đặt lại credential/MFA và yêu cầu đăng nhập mới |
-| `ACTIVE → DEACTIVATED` | Chủ tài khoản đã xác thực phù hợp, hoặc tổ chức có quyền | Xác thực lại với thao tác nhạy cảm, thu hồi phiên, vô hiệu hóa truy cập |
-| `DEACTIVATED → ACTIVE` | Quy trình kích hoạt lại đã kiểm chứng | Đánh giá danh tính, credential và quyền tổ chức; không khôi phục mù quáng token cũ |
-| `ACTIVE/DEACTIVATED → PENDING_DELETION` | Chủ tài khoản hoặc quy trình được ủy quyền | Xác minh thẩm quyền, chặn truy cập thường, tạo yêu cầu xóa có thể kiểm toán |
-| `PENDING_DELETION → DELETED` | Tác vụ xóa đáng tin cậy theo chính sách | Xóa/ẩn danh dữ liệu theo phạm vi và thời hạn áp dụng; thu hồi mọi đường truy cập còn lại |
+| `PENDING_VERIFICATION → ACTIVE` | Trusted verification flow, approval system | Verify unexpired, single-use challenge bound to right account; complete mandatory conditions |
+| `ACTIVE → SUSPENDED` | Security mechanism or authorized administrator | Store reason, increment revocation version, revoke sessions/refresh tokens, emit appropriate alerts |
+| `SUSPENDED → ACTIVE` | Actor/flow authorized to lift suspension | Verify root cause resolved; consider resetting credentials/MFA and requiring fresh sign-in |
+| `ACTIVE → DEACTIVATED` | Properly authenticated owner or authorized organization | Re-authenticate for sensitive operation, revoke sessions, disable access |
+| `DEACTIVATED → ACTIVE` | Verified reactivation workflow | Evaluate identity, credentials, and organizational permissions; do not blindly restore old tokens |
+| `ACTIVE/DEACTIVATED → PENDING_DELETION` | Account owner or authorized workflow | Verify authority, block normal access, create auditable deletion request |
+| `PENDING_DELETION → DELETED` | Trusted deletion job per policy | Delete/anonymize data per applicable scope and deadline; revoke all remaining access paths |
 
-### Những bất biến nên duy trì
+### Invariants to maintain
 
-1. **Mặc định từ chối:** Trạng thái không nhận diện được, giá trị `null` bất ngờ hoặc bản ghi không tồn tại không được hiểu là `ACTIVE`.
-2. **Đình chỉ có ưu tiên:** Đăng nhập, khôi phục mật khẩu, xác minh email hoặc hết hạn khóa tạm không được tự gỡ đình chỉ.
-3. **Xác minh đúng chủ thể:** Sự kiện xác minh, liên kết credential và hủy xóa phải gắn với chính tài khoản đích, không với ID do client tự chọn.
-4. **Thu hồi hiệu lực:** Khi chuyển sang trạng thái chặn, access token/phiên đã phát hành không được tiếp tục vượt qua kiểm tra chỉ vì chưa đến hạn hết hạn.
-5. **Không tái sử dụng ngầm:** Một tài khoản `DELETED` không được âm thầm chuyển về `ACTIVE` bởi email xác minh muộn hoặc một callback từ IdP.
-6. **Có nhật ký:** Ghi nhận chủ thể ra quyết định, nguyên nhân, trạng thái trước/sau, thời điểm và ID sự kiện một cách có kiểm soát.
+1. **Deny by default:** Unrecognized status, unexpected `null`, or missing record must never be interpreted as `ACTIVE`.
+2. **Suspension takes precedence:** Sign-in, password recovery, email verification, or temporary lock expiration must never automatically lift a suspension.
+3. **Verify the exact subject:** Verification events, credential linking, and deletion cancellations must bind to the exact target account, not a client-chosen ID.
+4. **Effective revocation:** When transitioning to a blocking status, previously issued access tokens/sessions must not continue passing checks merely because they have not expired yet.
+5. **No silent resurrection:** A `DELETED` account must not silently revert to `ACTIVE` due to a late email verification or an IdP callback.
+6. **Auditable:** Record the deciding actor, reason, before/after states, timestamp, and event ID in a controlled manner.
 
-## 4. Từ trạng thái đến quyết định đăng nhập và truy cập
+## 4. From status to sign-in and access decisions
 
-Trạng thái tài khoản cần được kiểm tra **ít nhất tại các ranh giới nơi hệ thống cấp hoặc tiếp tục quyền truy cập**:
+Account status must be checked **at least at the boundaries where the system grants or continues access**:
 
-- Trước khi cấp phiên/token sau khi credential đã được xác minh.
-- Tại điểm kiểm soát truy cập của API/tài nguyên đã đăng nhập, theo yêu cầu về tính tức thời của thu hồi.
-- Trước khi thực hiện hành động nhạy cảm: đổi email, thêm/xóa passkey, cập nhật MFA, cấp quyền, chuyển tiền, xuất dữ liệu.
-- Khi refresh token được dùng để lấy access token mới.
-- Sau các sự kiện thay đổi trạng thái, thay credential, khóa bảo mật hoặc kết thúc khôi phục.
+- Before issuing a session/token after credentials have been verified.
+- At the access control point of signed-in APIs/resources, according to revocation immediacy requirements.
+- Before performing sensitive actions: changing email, adding/removing passkeys, updating MFA, granting roles, transferring funds, exporting data.
+- When a refresh token is used to obtain a new access token.
+- After events changing status, credentials, security locks, or completing recovery.
 
-### Cần kiểm tra cả phiên cũ
+### Old sessions must also be checked
 
-Giả sử một dịch vụ cấp JWT còn hạn 30 phút. Phút thứ năm tài khoản chuyển sang `SUSPENDED`. Nếu API chỉ xác minh chữ ký và `exp` của JWT, kẻ đang giữ token có thể tiếp tục gửi yêu cầu đến phút thứ ba mươi. **Đổi trạng thái trong cơ sở dữ liệu không tự vô hiệu hóa JWT stateless đã cấp.**
+Suppose a service issues a JWT valid for 30 minutes. At minute 5, the account transitions to `SUSPENDED`. If APIs only verify the JWT signature and `exp`, whoever holds the token can continue sending requests until minute 30. **Changing status in the database does not automatically invalidate already-issued stateless JWTs.**
 
-Một số cách kiểm soát gồm:
+Control options include:
 
-- Kiểm tra trạng thái tài khoản và phiên ở server-side mỗi lần truy cập, hoặc tại gateway/authorization service có cơ chế đồng bộ đáng tin cậy.
-- Gắn `authEpoch`/phiên bản thu hồi với session hay token; từ chối nếu phiên bản được xác minh cũ hơn bản hiện hành.
-- Thu hồi refresh token, chặn cấp access token mới, và thu hồi server-side session ngay khi trạng thái thay đổi.
-- Giảm thời gian sống access token để **giới hạn** cửa sổ rủi ro nếu chưa thể kiểm tra thu hồi tức thời; thời gian sống ngắn **không thay thế** yêu cầu thu hồi ngay của nghiệp vụ nhạy cảm.
+- Checking account and session status server-side on every access, or at a gateway/authorization service with reliable synchronization.
+- Binding `authEpoch`/revocation version to the session or token; reject if the verified version is older than the current one.
+- Revoking refresh tokens, blocking issuance of new access tokens, and revoking server-side sessions immediately upon status change.
+- Shortening access token lifetime to **limit** the risk window if immediate revocation checking is not yet feasible; short lifetimes **do not replace** immediate revocation requirements for sensitive operations.
 
-Nếu dùng cache trạng thái, phải xác định giới hạn độ trễ đồng bộ, xử lý mất kết nối và mức độ chấp nhận token cũ. Với thao tác quan trọng, dữ liệu trạng thái không xác minh được thường phải được xử lý theo nguyên tắc **fail closed**. Đồng thời cần cân bằng tính sẵn sàng bằng kiến trúc nguồn trạng thái đủ tin cậy, không tùy tiện bỏ qua kiểm tra bảo mật.
+If status caching is used, define synchronization latency bounds, disconnect handling, and stale-token tolerance. For critical operations, unverifiable status data generally must be handled **fail closed**. At the same time, balance availability via a sufficiently reliable status source rather than arbitrarily skipping security checks.
 
-### Thứ tự kiểm tra hợp lý
+### Logical check ordering
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu đến ứng dụng/API"] --> B{"Chứng thực phiên/token hợp lệ?"}
-    B -- "Không" --> X["Từ chối yêu cầu"]
-    B -- "Có" --> C["Lấy account ID từ nguồn đã xác thực"]
-    C --> D{"Trạng thái tài khoản cho phép?"}
-    D -- "Không" --> X
-    D -- "Có" --> E{"Có chặn bảo mật áp dụng?"}
-    E -- "Có" --> Y["Từ chối hoặc yêu cầu xử lý bảo mật"]
-    E -- "Không" --> F{"Mức xác thực đủ mới và đủ mạnh?"}
-    F -- "Không" --> G["Yêu cầu xác thực lại / step-up"]
-    F -- "Có" --> H{"Có quyền với tài nguyên?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Thực hiện thao tác và ghi log phù hợp"]
+    A["Request arrives at app/API"] --> B{"Valid session/token proof?"}
+    B -- "No" --> X["Deny request"]
+    B -- "Yes" --> C["Get account ID from verified source"]
+    C --> D{"Account status permits?"}
+    D -- "No" --> X
+    D -- "Yes" --> E{"Security block applies?"}
+    E -- "Yes" --> Y["Deny or require security resolution"]
+    E -- "No" --> F{"Auth level recent and strong enough?"}
+    F -- "No" --> G["Require re-authentication / step-up"]
+    F -- "Yes" --> H{"Authorized for resource?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Execute operation and log appropriately"]
 ```
 
-Quy tắc thiết kế: **một xác thực đúng là điều kiện cần, không phải quyết định truy cập cuối cùng**. Những ranh giới như client ↔ backend, backend ↔ IdP và gateway ↔ dịch vụ nghiệp vụ phải thống nhất ý nghĩa của tài khoản bị đình chỉ.
+Design rule: **valid authentication is a necessary condition, not the final access decision**. Boundaries such as client ↔ backend, backend ↔ IdP, and gateway ↔ business services must agree on what a suspended account means.
 
-### Ví dụ mã Java: chính sách phía máy chủ
+### Java code example: server-side policy
 
-Ví dụ bên dưới minh họa một lớp kiểm tra vòng đời tài khoản. `VerifiedSession` phải được tạo **sau khi** middleware xác minh chữ ký/token, nguồn phát hành, người nhận, thời hạn và trạng thái phiên. `AccountSnapshot` phải được đọc từ kho dữ liệu đáng tin cậy. Đối tượng này không được lấy trực tiếp từ body của request.
+The example below illustrates an account lifecycle check layer. `VerifiedSession` must be created **after** middleware verifies signature/token, issuer, audience, expiration, and session status. `AccountSnapshot` must be read from a trusted data store and must never come directly from the request body.
 
 ```java
 import java.time.Instant;
@@ -226,7 +226,7 @@ class AccountAccessPolicy {
             return AccessDecision.DENY;
         }
 
-        // authEpoch thay đổi khi thu hồi tất cả phiên của tài khoản.
+        // authEpoch increments when all sessions of the account are revoked.
         if (account.authEpoch() != session.issuedAtAuthEpoch()) {
             return AccessDecision.DENY;
         }
@@ -235,7 +235,7 @@ class AccountAccessPolicy {
             return AccessDecision.DENY;
         }
 
-        // Chỉ là ngưỡng minh họa của ứng dụng, không phải chuẩn AAL.
+        // Illustrative application threshold only, not an AAL standard.
         if (sensitiveAction
                 && (session.strongAuthAt() == null
                     || session.strongAuthAt().isAfter(now)
@@ -249,100 +249,100 @@ class AccountAccessPolicy {
 }
 ```
 
-Một số giới hạn quan trọng của mẫu này:
+Important limitations of this sample:
 
-- `strongAuthAt` chỉ được gán sau một lần xác thực đủ mạnh **theo chính sách của hành động** (ví dụ xác thực chống phishing cho thay đổi credential quan trọng). Thời gian gần không tự chứng minh phương thức mạnh.
-- `authorizedForResource` phải được kiểm tra phía máy chủ với **tài nguyên cụ thể**; tài khoản `ACTIVE` không có nghĩa là đã được ủy quyền.
-- `loginLockUntil` thường chặn **lần đăng nhập mới**, không mặc nhiên làm chết mọi phiên đang hoạt động. Nếu có nghi ngờ chiếm đoạt, `securityHold` và `authEpoch` có thể chặn phiên hiện hữu theo quyết định bảo mật.
-- Giá trị “10 phút” trong ví dụ chỉ là lựa chọn minh họa. Quy tắc sản phẩm có thể khác theo mức rủi ro và yêu cầu tuân thủ.
-- Mẫu giả định trạng thái tài khoản được lấy đủ mới. Một cache cũ hoặc sự kiện thu hồi truyền chậm cần có cơ chế xử lý riêng.
+- `strongAuthAt` must be set only after an authentication strong enough **for the action's policy** (e.g., phishing-resistant auth for critical credential changes). Recency alone does not prove a strong method.
+- `authorizedForResource` must be checked server-side against the **specific resource**; an `ACTIVE` account does not mean it is authorized.
+- `loginLockUntil` typically blocks **new sign-in attempts**, without automatically killing all active sessions. If compromise is suspected, `securityHold` and `authEpoch` can block existing sessions per security decision.
+- The “10 minutes” value in the example is purely illustrative. Product rules may differ by risk level and compliance requirements.
+- The sample assumes account status is fetched with sufficient freshness. Stale caches or delayed revocation events require dedicated handling.
 
-## 5. Khóa đăng nhập, hạn chế rủi ro và đình chỉ không giống nhau
+## 5. Login lockouts, risk restrictions, and suspensions are not the same
 
-Các hệ thống xác thực phải chống credential stuffing, đoán mật khẩu, thử OTP hàng loạt và MFA fatigue. Tuy nhiên, **khóa tài khoản vĩnh viễn sau một số lần nhập sai cố định** có thể bị kẻ tấn công lợi dụng để gây từ chối dịch vụ cho người dùng hợp pháp.
+Authentication systems must defend against credential stuffing, password guessing, bulk OTP trials, and MFA fatigue. However, **permanently locking an account after a fixed number of failed attempts** can be abused by attackers to cause denial of service for legitimate users.
 
-Nên xem xét nhiều biện pháp phối hợp:
+Multiple coordinated measures should be considered:
 
-| Trường hợp | Cơ chế thích hợp | Lưu ý |
+| Scenario | Appropriate Mechanism | Notes |
 | --- | --- | --- |
-| Nhiều lần nhập sai trên một tài khoản | Giới hạn tốc độ, tăng thời gian chờ, khóa đăng nhập tạm thời có thời hạn | Không tự biến thành quyết định `SUSPENDED` lâu dài |
-| Một nguồn thử nhiều tài khoản | Rate limit theo nguồn, tài khoản, mạng/thiết bị và phân tích tín hiệu | Không chỉ dựa vào IP vì IP có thể chia sẻ hoặc thay đổi |
-| MFA push bị gửi lặp lại | Giới hạn số yêu cầu, number matching/ngữ cảnh giao dịch khi phù hợp, phát hiện lạm dụng | Tránh để người dùng mệt mỏi rồi bấm chấp thuận |
-| Đăng nhập ở ngữ cảnh bất thường | Bước xác minh bổ sung, tạm chặn thao tác, cảnh báo | Rủi ro là tín hiệu; không tự coi vị trí/IP là yếu tố xác thực |
-| Có bằng chứng credential/phiên bị chiếm đoạt | `securityHold`, thu hồi phiên và điều tra; có thể `SUSPENDED` | Yêu cầu gỡ chặn được kiểm soát và có nhật ký |
+| Repeated failed attempts on one account | Rate limiting, increasing backoff, time-bound temporary login lock | Do not turn automatically into a long-term `SUSPENDED` decision |
+| One source trying many accounts | Rate limit by source, account, network/device, and signal analysis | Do not rely solely on IP because IPs can be shared or rotated |
+| Repeated MFA push prompts | Limit request count, number matching/transaction context where appropriate, abuse detection | Prevent users from approving out of fatigue |
+| Sign-in from unusual context | Additional verification step, temporarily block action, alert | Risk is a signal; do not treat location/IP itself as an authentication factor |
+| Evidence of credential/session compromise | `securityHold`, revoke sessions, investigate; possibly `SUSPENDED` | Requires controlled unblocking and audit logs |
 
-Giả sử có 100 lần nhập sai cho tài khoản A. Hệ thống đặt `loginLockUntil = 10:30`. Đến 10:30, khóa thử đăng nhập có thể hết hiệu lực; **không có sự kiện nào mặc nhiên cho phép chuyển `SUSPENDED → ACTIVE`**. Trạng thái vòng đời và chặn tự động do lạm dụng phải được quản lý độc lập.
+Suppose there are 100 failed attempts for account A. The system sets `loginLockUntil = 10:30`. At 10:30, the temporary login attempt lock can expire; **no event should implicitly allow `SUSPENDED → ACTIVE`**. Lifecycle state and automated anti-abuse blocks must be managed independently.
 
-Khi hiển thị lỗi đăng nhập, nên cân nhắc thông báo chung như “Không thể đăng nhập bằng thông tin đã cung cấp” để tránh tiết lộ tài khoản có tồn tại hoặc bị đình chỉ hay không. Sau khi chủ tài khoản được xác thực an toàn, hệ thống có thể đưa hướng dẫn hỗ trợ chi tiết hơn. Ghi log nội bộ phải đủ cụ thể để xử lý sự cố mà không công khai lý do nhạy cảm cho người lạ.
+When displaying sign-in errors, consider a generic message like “Unable to sign in with the provided credentials” to avoid revealing whether an account exists or is suspended. Once the account owner is securely authenticated, the system can provide more detailed support guidance. Internal logs must be specific enough for incident response without exposing sensitive reasons to strangers.
 
-## 6. Trạng thái tài khoản trong các luồng đặc biệt
+## 6. Account status in special flows
 
-### 6.1. Đăng ký và xác minh email
+### 6.1. Registration and email verification
 
-Người dùng tạo tài khoản mới ở trạng thái `PENDING_VERIFICATION`. Một mã xác minh hoặc đường dẫn xác nhận email chứng minh người đang thực hiện bước đó có quyền truy cập kênh liên lạc tại thời điểm xác minh; nó **không tự chứng minh danh tính pháp lý**.
+Users create a new account in `PENDING_VERIFICATION` status. A verification code or email confirmation link proves the actor performing that step has access to the communication channel at verification time; it **does not by itself prove legal identity**.
 
-Luồng kích hoạt nên:
+The activation flow should:
 
-1. Tạo challenge khó đoán, hết hạn và sử dụng một lần, gắn với `accountId` cùng mục đích xác minh.
-2. Giới hạn tốc độ phát/gửi lại challenge để tránh spam và lạm dụng.
-3. Khi nhận challenge, kiểm tra đúng mục đích, thời hạn, tài khoản đích và trạng thái nguồn.
-4. Chỉ chuyển `PENDING_VERIFICATION → ACTIVE` nếu các điều kiện khác đã hoàn tất. Nếu tài khoản đã bị đình chỉ hoặc chờ xóa, không chuyển về `ACTIVE` bởi sự kiện đến muộn.
-5. Xác định phiên đăng ký có được tiếp tục hay bắt buộc đăng nhập lại; không cấp đặc quyền vượt phạm vi trước khi kích hoạt.
+1. Generate an unpredictable, expiring, single-use challenge bound to `accountId` and verification purpose.
+2. Rate-limit issuing/resending challenges to prevent spam and abuse.
+3. Upon receiving the challenge, check exact purpose, expiration, target account, and source state.
+4. Transition `PENDING_VERIFICATION → ACTIVE` only if all other prerequisites are satisfied. If the account is already suspended or pending deletion, do not transition to `ACTIVE` from a late event.
+5. Decide whether the registration session may continue or requires signing in again; do not grant out-of-scope privileges prior to activation.
 
-Tương tự, liên kết xác minh email cũ **không** được dùng để phục hồi tài khoản đã xóa hoặc gỡ một lệnh đình chỉ quản trị.
+Likewise, an old email verification link must **never** restore a deleted account or lift an administrative suspension.
 
-### 6.2. Quên mật khẩu và khôi phục tài khoản
+### 6.2. Forgot password and account recovery
 
-Đặt lại mật khẩu là thao tác với credential, **không mặc định là chuyển account status**. Cần kiểm tra trạng thái và chính sách khôi phục riêng:
+Resetting a password is a credential operation, **not implicitly an account status transition**. Check status and apply separate recovery policies:
 
-- Với `ACTIVE`, cho phép đặt lại theo quy trình kiểm chứng đủ mạnh, token khôi phục một lần, có hạn và chống dò quét.
-- Với `SUSPENDED`, không tự xóa cờ đình chỉ sau khi mật khẩu được đặt lại; việc gỡ đình chỉ cần thẩm quyền riêng.
-- Với `DEACTIVATED`, quy trình kích hoạt lại có thể yêu cầu bước xác minh bổ sung và không nhất thiết thực hiện ngay khi đổi mật khẩu.
-- Với `PENDING_DELETION` hoặc `DELETED`, không cho khôi phục qua đường thông thường nếu chính sách không cho phép.
+- For `ACTIVE`, allow reset via sufficiently strong verification, single-use, expiring, anti-enumeration recovery tokens.
+- For `SUSPENDED`, do not automatically clear the suspension flag after resetting the password; lifting suspension requires separate authority.
+- For `DEACTIVATED`, reactivation may require extra verification and need not occur automatically upon password change.
+- For `PENDING_DELETION` or `DELETED`, disallow normal recovery if policy prohibits it.
 
-Một email khôi phục hoặc OTP SMS yếu hơn cơ chế đăng nhập chính có thể là đường vòng của MFA/passkey. Sau khôi phục, cân nhắc thu hồi các phiên, yêu cầu đăng ký lại yếu tố phù hợp, cảnh báo thay đổi và hạn chế tạm thời các thao tác nhạy cảm. Không tự giữ mức bảo đảm cao từ phiên hoặc authenticator cũ.
+Recovery email or SMS OTP that is weaker than the primary sign-in mechanism can become a bypass around MFA/passkeys. After recovery, consider revoking sessions, requiring re-enrollment of appropriate factors, alerting on changes, and temporarily restricting sensitive operations. Do not carry over high assurance from old sessions or authenticators.
 
-### 6.3. Đăng nhập liên kết (federation) và SSO
+### 6.3. Federated sign-in and SSO
 
-Khi ứng dụng tin vào Identity Provider (IdP), có thể tồn tại hai lớp quyết định:
+When an application trusts an Identity Provider (IdP), two decision layers can exist:
 
-- IdP xác minh danh tính xác thực, trạng thái tài khoản tại IdP và phát hành assertion/token.
-- Ứng dụng (relying party) kiểm tra assertion/token và **trạng thái tài khoản cục bộ** theo chính sách ứng dụng.
+- The IdP verifies authentication identity, account status at the IdP, and issues an assertion/token.
+- The application (relying party) checks the assertion/token and **local account status** per application policy.
 
-Ứng dụng không nên nhận định “IdP vừa đăng nhập thành công, vậy tài khoản cục bộ chắc chắn `ACTIVE`”. Tài khoản ở ứng dụng có thể đã bị đình chỉ, bị thu hồi quyền thành viên hoặc chờ xóa.
+An application must not assume “the IdP just succeeded at login, so the local account is definitely `ACTIVE`.” The application account might already be suspended, have its membership revoked, or be pending deletion.
 
-Khi đồng bộ tài khoản từ tổ chức (ví dụ luồng provisioning/deprovisioning), cần định nghĩa rõ mapping: sự kiện người dùng bị vô hiệu hóa ở nguồn có chặn đăng nhập, chặn API, thu hồi phiên và thu hồi quyền nhóm ở ứng dụng hay không. Xử lý cập nhật trùng lặp hoặc sai thứ tự bằng phiên bản/timestamp đáng tin cậy và quy tắc ưu tiên; **không để sự kiện kích hoạt cũ ghi đè quyết định đình chỉ mới**.
+When syncing accounts from an organization (e.g., provisioning/deprovisioning flows), clearly define the mapping: whether disabling a user at the source blocks sign-in, blocks APIs, revokes sessions, and revokes group permissions in the application. Handle duplicate or out-of-order updates using trusted versions/timestamps and precedence rules; **never let a stale activation event overwrite a newer suspension decision**.
 
-Nếu dùng OIDC, phải xác minh token theo giao thức, đặc biệt `iss`, `aud`, chữ ký, `exp` và những ràng buộc cần thiết. Khi liên kết tài khoản, dùng khóa định danh ổn định của nhà phát hành, thường là cặp `iss + sub`, thay vì mặc định nối tài khoản chỉ vì cùng địa chỉ email. Tên email giống nhau không chứng minh hai tài khoản thuộc cùng một chủ thể.
+When using OIDC, validate tokens per protocol—especially `iss`, `aud`, signature, `exp`, and required constraints. When linking accounts, use the issuer's stable identifier key, typically the `iss + sub` pair, instead of auto-linking solely because email addresses match. Identical email strings do not prove two accounts belong to the same subject.
 
-### 6.4. Xóa tài khoản, dữ liệu và tái đăng ký
+### 6.4. Account deletion, data, and re-registration
 
-Trạng thái `PENDING_DELETION` cần đi kèm chính sách rõ ràng về quyền hủy xóa, thời hạn (nếu có), xử lý phiên và bảo toàn bằng chứng phục vụ kiểm toán theo luật áp dụng. Khi quá trình xóa hoàn tất, `DELETED` là trạng thái logic; dữ liệu cá nhân có thể được xóa/ẩn danh, trong khi một bản ghi tombstone tối thiểu được giữ lại **chỉ nếu** có cơ sở pháp lý và mục đích rõ ràng.
+`PENDING_DELETION` requires explicit policy on cancellation rights, grace period (if any), session handling, and evidence preservation for audits under applicable law. Once deletion completes, `DELETED` is a logical state; personal data can be deleted/anonymized, while a minimal tombstone record is kept **only if** there is a clear legal basis and purpose.
 
-Cần phòng tránh:
+Prevent the following:
 
-- **Tái sử dụng định danh:** người mới đăng ký cùng email không được thừa hưởng tài nguyên, quyền, token hoặc liên kết IdP của tài khoản đã xóa.
-- **Callback đến muộn:** email verify, job bất đồng bộ, webhook IdP hoặc sự kiện thanh toán cũ không được kích hoạt lại tài khoản.
-- **Phiên chưa thu hồi:** API tiếp tục cho phép truy cập trong thời gian chờ xóa hoặc sau khi xóa.
-- **Cạnh tranh thao tác:** yêu cầu hủy xóa và công việc xóa nền diễn ra cùng lúc; phải quy định thứ tự và tính nguyên tử.
+- **Identifier reuse:** a new registrant using the same email must not inherit resources, permissions, tokens, or IdP links of the deleted account.
+- **Late callbacks:** delayed verification emails, async jobs, IdP webhooks, or old billing events must not reactivate the account.
+- **Unrevoked sessions:** APIs continuing to allow access during pending deletion or after deletion.
+- **Concurrent race conditions:** a deletion cancellation request and a background deletion job running simultaneously; enforce ordering and atomicity.
 
-Không nên coi “gỡ kích hoạt” và “xóa dữ liệu” là cùng một thao tác: một bên chặn truy cập, bên kia xử lý vòng đời dữ liệu theo nghĩa vụ sản phẩm và pháp lý.
+Do not treat “deactivation” and “data deletion” as the same operation: one blocks access, while the other handles the data lifecycle under product and legal obligations.
 
-## 7. Lưu trữ và cập nhật trạng thái an toàn
+## 7. Storing and updating status safely
 
-### Mô hình dữ liệu minh họa
+### Illustrative data model
 
 ```text
 Account
-  id                       UUID (ổn định, không lấy email làm khóa chính)
+  id                       UUID (stable, never use email as primary key)
   status                   AccountStatus
-  statusReasonCode         mã nguyên nhân nội bộ
-  statusChangedAt          thời điểm máy chủ
-  statusChangedBy          chủ thể/hệ thống thực hiện
-  version                  số phiên bản bản ghi
-  authEpoch                số phiên bản thu hồi phiên
-  loginLockUntil           khóa đăng nhập tạm thời (nếu có)
-  securityHold             cờ kiểm soát rủi ro (nếu có)
+  statusReasonCode         internal reason code
+  statusChangedAt          server timestamp
+  statusChangedBy          acting subject/system
+  version                  record version number
+  authEpoch                session revocation version
+  loginLockUntil           temporary login lock (if any)
+  securityHold             risk control flag (if any)
 
 AccountStatusEvent
   eventId, accountId
@@ -351,16 +351,16 @@ AccountStatusEvent
   correlationId, previousVersion, newVersion
 ```
 
-Không nên đưa token khôi phục, mật khẩu, khóa riêng hoặc bí mật MFA vào nhật ký sự kiện. Nhật ký cần bảo vệ khỏi sửa/xóa trái phép và giới hạn quyền truy cập; mã nguyên nhân có thể được lưu thay cho dữ liệu nhạy cảm chi tiết.
+Do not put recovery tokens, passwords, private keys, or MFA secrets in event logs. Logs must be protected from unauthorized modification/deletion with restricted access; reason codes can be stored in place of detailed sensitive data.
 
-### Chuyển trạng thái phải nguyên tử
+### State transitions must be atomic
 
-Hai yêu cầu đồng thời có thể dẫn đến trạng thái sai. Ví dụ, một luồng xác minh email đang kích hoạt tài khoản trong lúc quản trị viên đang đình chỉ. Nếu mỗi luồng chỉ “đọc → ghi”, thao tác đến sau có thể ghi đè thao tác trước.
+Two concurrent requests can lead to an invalid state. For example, an email verification flow activates an account while an administrator suspends it. If each flow simply does “read → write”, the later operation can overwrite the earlier one.
 
-Một cách xử lý là **optimistic concurrency control**: cập nhật chỉ khi bản ghi còn đúng trạng thái nguồn và phiên bản đã đọc.
+One approach is **optimistic concurrency control**: update only when the record still has the expected source state and version that were read.
 
 ```sql
--- Ví dụ: chỉ đình chỉ một tài khoản hiện ACTIVE ở phiên bản mong đợi.
+-- Example: suspend an account only if currently ACTIVE at the expected version.
 UPDATE accounts
 SET status = 'SUSPENDED',
     status_reason_code = :reason,
@@ -373,83 +373,83 @@ WHERE id = :account_id
   AND version = :expected_version;
 ```
 
-Nếu số dòng cập nhật bằng **0**, thao tác không thành công: có thể trạng thái đã đổi, phiên bản đã cũ hoặc tài khoản không tồn tại. Dịch vụ phải đọc lại và quyết định có thử lại hay trả lỗi xung đột; **không bỏ điều kiện phiên bản để ép ghi**.
+If the updated row count is **0**, the operation failed: the status may have changed, the version may be stale, or the account may not exist. The service must re-read and decide whether to retry or return a conflict error; **never drop the version condition to force a write**.
 
-Trong cùng giao dịch, có thể ghi sự kiện vào outbox để phát đi sau commit, phục vụ thông báo và thu hồi ở các hệ thống khác. Các bên nhận phải xử lý sự kiện lặp lại một cách idempotent và không áp dụng sự kiện cũ hơn phiên bản đã biết.
+Within the same transaction, an event can be written to an outbox for publishing after commit to drive notifications and revocation across other systems. Consumers must process duplicate events idempotently and never apply an event older than the latest known version.
 
-### Quyền thay đổi status là quyền nhạy cảm
+### Permission to change status is sensitive
 
-API như `PATCH /admin/accounts/{id}/status` cần xác thực quản trị, phân quyền đủ hẹp, kiểm tra phạm vi tổ chức/tenant và kiểm toán. Trường `status` do client gửi chỉ là **yêu cầu chuyển trạng thái**, không phải quyền quyết định cuối cùng. Với thao tác nhạy cảm, cần xác thực lại/step-up, tách nhiệm vụ hoặc phê duyệt hai người nếu mô hình rủi ro yêu cầu.
+APIs like `PATCH /admin/accounts/{id}/status` require administrative authentication, narrowly scoped authorization, organization/tenant scope checks, and auditing. The `status` field sent by a client is only a **transition request**, not the final decision authority. For sensitive actions, require re-authentication/step-up, separation of duties, or two-person approval if the risk model demands it.
 
-Trong hệ thống đa tenant, tài khoản toàn cục `ACTIVE` không có nghĩa là còn là thành viên mọi tổ chức. Trạng thái **membership** (ví dụ `ENABLED`/`REVOKED` trong tenant) nên được lưu và kiểm tra độc lập. Đình chỉ ở một tenant không nhất thiết chặn tài khoản trên toàn hệ thống; chính sách phải nêu rõ phạm vi.
+In multi-tenant systems, a globally `ACTIVE` account does not mean the user remains a member of every organization. **Membership** status (e.g., `ENABLED`/`REVOKED` in a tenant) should be stored and checked independently. Suspending in one tenant does not necessarily block the account system-wide; policy must specify the scope.
 
-## 8. Kịch bản thực tế và cách kiểm chứng
+## 8. Real-world scenarios and verification
 
-### Tình huống A: Lạm dụng đăng nhập rồi yêu cầu hỗ trợ
+### Scenario A: Sign-in abuse followed by support request
 
-Kẻ tấn công thử nhiều mật khẩu sai cho tài khoản của Linh. Hệ thống giới hạn tốc độ, áp dụng `loginLockUntil` và cảnh báo nếu cần. Linh vẫn có `accountStatus=ACTIVE`; khi khóa tạm hết hạn và qua được các kiểm tra xác thực, Linh có thể đăng nhập. Nếu có dấu hiệu tài khoản đã bị chiếm quyền, hệ thống có thể đặt `securityHold`, thu hồi phiên và chuyển `SUSPENDED` qua luồng có thẩm quyền. Việc hết hạn `loginLockUntil` không được gỡ `securityHold` hoặc `SUSPENDED`.
+An attacker tries many wrong passwords on Linh's account. The system rate-limits, applies `loginLockUntil`, and alerts if needed. Linh remains `accountStatus=ACTIVE`; once the temporary lock expires and authentication checks pass, Linh can sign in. If there are signs the account was compromised, the system can set `securityHold`, revoke sessions, and transition to `SUSPENDED` via an authorized flow. Expiration of `loginLockUntil` must not clear `securityHold` or `SUSPENDED`.
 
-### Tình huống B: Đình chỉ nhưng token cũ vẫn còn hạn
+### Scenario B: Suspended while old token is still unexpired
 
-Tài khoản quản trị được cấp access token có hạn 20 phút; sau 5 phút, bộ phận an ninh đình chỉ tài khoản. Hệ thống tăng `authEpoch`, thu hồi refresh token và chặn phiên tại lớp kiểm soát truy cập. API có kiểm tra trạng thái/phiên bản sẽ từ chối token cũ dù chữ ký còn hợp lệ. Nếu API chỉ xác minh chữ ký và hạn token, đó là **lỗ hổng thu hồi truy cập** cần sửa theo mức bảo đảm mà sản phẩm yêu cầu.
+An admin account is issued a 20-minute access token; after 5 minutes, security suspends the account. The system increments `authEpoch`, revokes refresh tokens, and blocks sessions at the access control layer. APIs checking status/version reject the old token even though its signature is still valid. If an API checks only token signature and expiration, that is an **access revocation vulnerability** that must be fixed according to the product's assurance requirements.
 
-### Tình huống C: Tự đặt lại mật khẩu để vượt đình chỉ
+### Scenario C: Self-service password reset to bypass suspension
 
-Tài khoản `SUSPENDED` yêu cầu khôi phục mật khẩu và xác minh thành công liên kết email. Dịch vụ có thể ghi nhận việc cập nhật credential theo chính sách nhưng **không** chuyển tài khoản sang `ACTIVE`. Người dùng nhận hướng dẫn liên hệ hỗ trợ qua kênh thích hợp; quản trị viên có quyền kiểm tra nguyên nhân trước khi gỡ đình chỉ.
+A `SUSPENDED` account requests password recovery and successfully verifies the email link. The service may record the credential update per policy, but **must not** transition the account to `ACTIVE`. The user receives guidance to contact support through an appropriate channel; authorized administrators examine the cause before lifting the suspension.
 
-### Tình huống D: Nhân viên nghỉ việc, tài khoản SSO còn phiên ứng dụng
+### Scenario D: Employee offboarding while SSO app session persists
 
-Hệ thống nhân sự/IdP tắt tài khoản nhân viên. Ứng dụng nhận sự kiện deprovisioning, xác định đúng cặp định danh và cập nhật trạng thái hoặc membership tương ứng. Mọi phiên còn hiệu lực trong ứng dụng phải được xử lý theo chính sách thu hồi. SSO không tự xóa cookie ứng dụng đã cấp; ứng dụng phải chủ động thực thi trạng thái cục bộ hoặc cơ chế thu hồi.
+HR/IdP disables an employee's account. The application receives the deprovisioning event, resolves the exact identifier pair, and updates the corresponding account status or membership. Any active sessions in the application must be handled per revocation policy. SSO does not automatically clear cookies already issued by the application; the application must actively enforce local status or revocation mechanisms.
 
-### Bảng kiểm thử đề xuất
+### Recommended test matrix
 
-| Điều kiện | Kết quả mong đợi |
+| Condition | Expected Result |
 | --- | --- |
-| `PENDING_VERIFICATION` + mật khẩu đúng | Chỉ cho phép thao tác hoàn tất xác minh, không cấp quyền truy cập thường |
-| `ACTIVE` + credential sai | Từ chối, áp dụng chống lạm dụng thích hợp |
-| `ACTIVE` + phiên hợp lệ + đủ quyền | Có thể cho phép nếu không có chặn và đạt mức xác thực cần thiết |
-| `SUSPENDED` + passkey hợp lệ | Từ chối sử dụng tài khoản |
-| `SUSPENDED` + token cũ chưa hết hạn | Từ chối truy cập theo chính sách thu hồi |
-| `DEACTIVATED` + yêu cầu reset mật khẩu | Không tự chuyển sang `ACTIVE` |
-| `PENDING_DELETION` + callback xác minh email cũ | Không kích hoạt lại tài khoản |
-| `DELETED` + email được người khác đăng ký | Tạo danh tính/tài khoản mới, không thừa hưởng quyền hoặc phiên cũ |
-| `ACTIVE` + `loginLockUntil` chưa hết hạn | Chặn lượt thử đăng nhập mới, không tự đổi trạng thái vòng đời |
-| `SUSPENDED` + `loginLockUntil` vừa hết hạn | Vẫn `SUSPENDED` |
-| Hai tác vụ cập nhật account cùng `version` | Chỉ tác vụ đáp ứng điều kiện nguyên tử được ghi; tác vụ còn lại xử lý xung đột |
-| Client gửi `status=ACTIVE` khi backend đang lưu `SUSPENDED` | Backend không tin client; vẫn từ chối |
-| IdP kích hoạt nhưng account cục bộ bị đình chỉ | Ứng dụng vẫn từ chối |
-| Token hợp lệ nhưng thiếu quyền tài nguyên | Từ chối truy cập tài nguyên |
+| `PENDING_VERIFICATION` + correct password | Allow only verification-completion steps; do not grant normal access |
+| `ACTIVE` + wrong credential | Deny, apply appropriate anti-abuse controls |
+| `ACTIVE` + valid session + sufficient permissions | Allow if no blocks apply and required auth level is met |
+| `SUSPENDED` + valid passkey | Deny use of account |
+| `SUSPENDED` + unexpired old token | Deny access per revocation policy |
+| `DEACTIVATED` + password reset request | Do not auto-transition to `ACTIVE` |
+| `PENDING_DELETION` + old email verification callback | Do not reactivate account |
+| `DELETED` + email registered by someone else | Create new identity/account; do not inherit old permissions or sessions |
+| `ACTIVE` + unexpired `loginLockUntil` | Block new sign-in attempts; do not change lifecycle status |
+| `SUSPENDED` + `loginLockUntil` just expired | Remains `SUSPENDED` |
+| Two tasks updating account with same `version` | Only the task satisfying atomic condition writes; the other handles conflict |
+| Client sends `status=ACTIVE` while backend stores `SUSPENDED` | Backend does not trust client; still denies |
+| IdP active but local account suspended | Application still denies |
+| Valid token but missing resource permission | Deny resource access |
 
-Ngoài kiểm thử chức năng, theo dõi số lần thử thất bại, tỷ lệ kích hoạt lại, sự kiện thay trạng thái, độ trễ thu hồi phiên, số lỗi đồng bộ IdP và các lần không khớp trạng thái với cache. Cảnh báo cho hành vi bất thường, nhưng tránh đưa thông tin đăng nhập nhạy cảm vào telemetry.
+Beyond functional testing, monitor failed attempt counts, reactivation rates, status-change events, session revocation latency, IdP sync errors, and status mismatches with caches. Alert on anomalous behavior while avoiding sensitive credentials in telemetry.
 
-## 9. Checklist thiết kế và bài tập vận dụng
+## 9. Design checklist and practice exercise
 
-Trước khi triển khai account status, hãy kiểm tra các câu hỏi sau:
+Before implementing account status, verify these questions:
 
-1. Mỗi trạng thái có **nghĩa, điều kiện vào, điều kiện ra và chủ thể có quyền thay đổi** rõ ràng không?
-2. Hệ thống có phân biệt `PENDING_VERIFICATION`, `SUSPENDED`, `DEACTIVATED` và `DELETED` theo hành vi thực sự không?
-3. Có tách khóa đăng nhập tạm, tín hiệu rủi ro, credential, phiên/token và trạng thái thành viên tenant khỏi vòng đời tài khoản không?
-4. Khi tài khoản bị đình chỉ, các phiên/token đã cấp có bị thu hồi hoặc bị từ chối trong giới hạn thời gian mà nghiệp vụ yêu cầu không?
-5. Luồng đăng ký, reset mật khẩu, liên kết danh tính và khôi phục có thể vô tình đưa tài khoản bị chặn về `ACTIVE` không?
-6. Chuyển trạng thái có kiểm tra quyền, nguồn trạng thái, phiên bản dữ liệu và ghi log kiểm toán không?
-7. Ứng dụng có xử lý callback đến muộn, webhook lặp, lỗi đồng bộ IdP và yêu cầu cập nhật đồng thời không?
-8. Các API có tiếp tục kiểm tra quyền đối với tài nguyên cụ thể sau khi xác thực và kiểm tra status không?
-9. Khi trạng thái không rõ hoặc kho trạng thái lỗi, hệ thống có hành vi từ chối phù hợp với rủi ro thay vì mặc định cho phép không?
+1. Does every status have a clear **meaning, entry condition, exit condition, and authorized actor**?
+2. Does the system genuinely distinguish `PENDING_VERIFICATION`, `SUSPENDED`, `DEACTIVATED`, and `DELETED` in actual behavior?
+3. Are temporary login lockouts, risk signals, credentials, sessions/tokens, and tenant membership states separated from the account lifecycle?
+4. When an account is suspended, are issued sessions/tokens revoked or rejected within the timeframe required by the business?
+5. Could registration, password reset, identity linking, or recovery accidentally move a blocked account back to `ACTIVE`?
+6. Do state transitions check authorization, source state, data version, and write audit logs?
+7. Does the application handle late callbacks, duplicate webhooks, IdP sync failures, and concurrent update requests?
+8. Do APIs continue checking permissions for the specific resource after authentication and status checks?
+9. When status is unknown or the status store fails, does the system fail closed appropriately for the risk rather than defaulting to allow?
 
-### Bài tập tình huống
+### Case study exercise
 
-Một nền tảng học trực tuyến có tài khoản `ACTIVE` khi học viên xác minh email. Học viên có thể đăng nhập bằng mật khẩu hoặc passkey; phiên có hạn 7 ngày. Hệ thống tự khóa đăng nhập 15 phút sau quá nhiều lần nhập sai và quản trị viên có thể đình chỉ tài khoản. Sau khi quên mật khẩu, học viên dùng email để khôi phục.
+An online learning platform marks accounts `ACTIVE` when learners verify their email. Learners can sign in with passwords or passkeys; sessions last 7 days. The system automatically locks sign-in for 15 minutes after too many failed attempts, and administrators can suspend accounts. After forgetting a password, a learner uses email to recover.
 
-Hãy thiết kế một chính sách hoàn chỉnh:
+Design a complete policy:
 
-- Vẽ máy trạng thái account và chỉ rõ trạng thái nào dành cho khóa thử đăng nhập tạm.
-- Chỉ ra các điểm phải kiểm tra account status khi cấp phiên mới, refresh token và truy cập bài học hoặc thao tác quản trị.
-- Mô tả điều gì xảy ra với phiên còn hạn 7 ngày ngay sau khi quản trị viên đình chỉ tài khoản.
-- Xử lý trường hợp học viên đang `SUSPENDED` vẫn đặt lại mật khẩu thành công qua email.
-- Thiết kế cách xử lý an toàn khi sự kiện xác minh email cũ và yêu cầu đình chỉ xảy ra gần như đồng thời.
+- Draw the account state machine and indicate where temporary failed-login locks reside.
+- Identify the points where account status must be checked when issuing a new session, refreshing tokens, and accessing lessons or admin actions.
+- Describe what happens to an unexpired 7-day session immediately after an administrator suspends the account.
+- Handle the case where a `SUSPENDED` learner still completes a password reset via email.
+- Design safe handling when a delayed email verification event and a suspension request arrive nearly simultaneously.
 
-**Tiêu chí tự đánh giá:** Không một thao tác xác minh email, đặt lại mật khẩu, hết hạn khóa tạm hay callback IdP nào được tự vượt qua lệnh đình chỉ. Token còn hạn không được mặc nhiên qua kiểm tra trạng thái; mọi chuyển trạng thái quan trọng có điều kiện, quyền thực hiện và dấu vết kiểm toán.
+**Self-assessment criteria:** No email verification, password reset, temporary lock expiration, or IdP callback may bypass a suspension order. Unexpired tokens must not implicitly bypass status checks; all critical transitions must have preconditions, authorized actors, and an audit trail.
 
 ---
 
-**Điểm cốt lõi:** Account status là quyết định quản lý **vòng đời và quyền hoạt động của tài khoản**. Nó khác với việc credential đúng, MFA đã bật, phiên còn sống hay người dùng có quyền với một tài nguyên. Hệ thống xác thực an toàn phải thực thi status trong cả đăng nhập lẫn truy cập tiếp diễn, quản lý chuyển trạng thái có kiểm soát, và đóng các đường vòng từ khôi phục tài khoản, token cũ hoặc sự kiện bất đồng bộ.
+**Core takeaway:** Account status is a lifecycle decision governing **account lifecycle and operational eligibility**. It is distinct from whether a credential is valid, MFA is enabled, a session is alive, or a user has permissions on a resource. Secure authentication systems must enforce status during both sign-in and ongoing access, control state transitions strictly, and close bypasses via account recovery, stale tokens, or asynchronous events.

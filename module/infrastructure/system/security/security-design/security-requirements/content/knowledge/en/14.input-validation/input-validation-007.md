@@ -1,89 +1,89 @@
-# Kiểm tra định dạng đầu vào — Format validation
+# Input Format Validation — Format validation
 
-## 1. Kiểm tra định dạng trả lời câu hỏi nào?
+## 1. Which question does format validation answer?
 
-**Format validation** kiểm tra một giá trị có tuân theo cách biểu diễn mà hệ thống đã công bố hay không. Ví dụ, một mã đơn có phải dạng `ORD-` theo sau bởi đúng tám chữ số ASCII, hoặc một ngày có được viết theo dạng năm-tháng-ngày đã quy định hay không.
+**Format validation** verifies whether a value conforms to the representation published by the system. For example, whether an order ID has the form `ORD-` followed by exactly eight ASCII digits, or whether a date is written in the specified year-month-day pattern.
 
-Đây là một phần của yêu cầu kiểm tra dữ liệu đầu vào. Nó giúp hệ thống nhận một tập biểu diễn rõ ràng, giảm cách hiểu khác nhau giữa các thành phần và từ chối dữ liệu không thể xử lý đúng hợp đồng.
+This is one part of input validation requirements. It helps the system accept a clear set of representations, reduce interpretation differences between components, and reject data that cannot be processed per contract.
 
-Tuy nhiên, đúng định dạng không đồng nghĩa với được phép sử dụng:
+However, valid format does not mean permitted for use:
 
-| Giá trị | Kết luận về định dạng | Điều chưa được chứng minh |
+| Value | Format conclusion | What remains unproven |
 | --- | --- | --- |
-| `ORD-00004217` | Đúng mẫu mã đơn trong ví dụ | Mã đã tồn tại, chưa bị dùng lại hoặc thuộc quyền người gọi |
-| `2028-02-29` | Là ngày hợp lệ theo hợp đồng lịch trong ví dụ | Ngày đó có nằm trong kỳ giao dịch được phép không |
-| `0.00` | Đúng biểu diễn số tiền hai chữ số thập phân | Nghiệp vụ có cho phép tổng tiền bằng 0 không |
-| `ZZZ` | Đúng hình dạng ba chữ cái ASCII viết hoa | Đây có phải mã tiền tệ dịch vụ hỗ trợ không |
+| `ORD-00004217` | Matches example order ID pattern | Whether the ID exists, has not been reused, or belongs to the caller |
+| `2028-02-29` | Valid date under the example calendar contract | Whether that date falls inside an allowed transaction period |
+| `0.00` | Valid two-decimal monetary representation | Whether business rules allow a zero total amount |
+| `ZZZ` | Valid three uppercase ASCII letters | Whether this currency code is supported by the service |
 
-Một đặc tả chỉ ghi “kiểm tra mã đơn hợp lệ” khiến người triển khai phải đoán đang kiểm tra định dạng, sự tồn tại hay quyền truy cập. Trong thiết kế yêu cầu bảo mật, cần tách các kết luận này để đặt đúng điểm thực thi và bằng chứng nghiệm thu.
+A specification stating only "validate order ID" forces implementers to guess whether it checks format, existence, or access permissions. In security requirements design, separate these conclusions to assign the right enforcement point and acceptance evidence.
 
-OWASP phân biệt tính hợp lệ về cú pháp với tính hợp lệ về ngữ nghĩa, đồng thời khuyến nghị xác định miền đầu vào được chấp nhận. Quy tắc định dạng là một phần của miền đó. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
+OWASP distinguishes syntactic validity from semantic validity and recommends defining the accepted input domain. Format rules form part of that domain. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
 
-Bài học này sử dụng một API nhận đơn từ đối tác làm ví dụ. Mã yêu cầu, endpoint, định dạng và giới hạn được chọn để minh họa việc đặc tả; chúng không phải chính sách mặc định bắt buộc cho mọi ứng dụng.
+This lesson uses a partner order-ingestion API as an example. Requirement IDs, endpoints, formats, and limits illustrate specification practice; they are not mandatory default policies for every application.
 
-## 2. Định dạng không chỉ là một biểu thức chính quy
+## 2. Format is more than a regular expression
 
-Một chuỗi có thể vượt qua regex nhưng không tạo được một giá trị mà ứng dụng sử dụng được.
+A string can pass a regex yet fail to produce a value the application can use.
 
-Chẳng hạn:
+For instance:
 
 ~~~text
 [0-9]{4}-[0-9]{2}-[0-9]{2}
 ~~~
 
-Mẫu này kiểm tra được cấu trúc chữ số và dấu gạch nối. Nó vẫn nhận `2027-02-31` khi được dùng để khớp toàn chuỗi, dù tháng 2 không có ngày 31.
+This pattern checks digit structure and hyphens. It still accepts `2027-02-31` when matching the whole string, even though February has no 31st day.
 
-Do đó, nên phân biệt ba tầng:
+Therefore, distinguish three layers:
 
-| Tầng | Mục đích | Ví dụ |
+| Layer | Purpose | Example |
 | --- | --- | --- |
-| Biểu diễn | Chốt tập ký tự, dấu phân cách, độ dài và quy tắc khoảng trắng | Ngày có đúng 10 ký tự ASCII |
-| Cấu trúc | Kiểm tra toàn bộ chuỗi theo ngữ pháp hoặc mẫu | Bốn chữ số, `-`, hai chữ số, `-`, hai chữ số |
-| Diễn giải nghiêm ngặt | Tạo được giá trị kiểu dữ liệu theo chính sách đã chọn | Parse thành ngày lịch tồn tại, không tự sửa ngày sai |
+| Representation | Locks character set, delimiters, length, and whitespace rules | Date has exactly 10 ASCII characters |
+| Structure | Checks the whole string against a grammar or pattern | Four digits, `-`, two digits, `-`, two digits |
+| Strict interpretation | Produces a typed value per chosen policy | Parse into an existing calendar date without auto-fixing invalid dates |
 
-Những dự án khác nhau có thể đặt tên “ngày tồn tại” là kiểm tra kiểu hay kiểm tra ngữ nghĩa cơ bản. Tên gọi ít quan trọng hơn việc hợp đồng ghi rõ điều kiện và có ai chịu trách nhiệm thực hiện.
+Different projects may label "date exists" as type validation or basic semantic validation. The label matters less than the contract stating the condition explicitly and assigning clear enforcement ownership.
 
-Sau ba tầng này vẫn còn kiểm tra nghiệp vụ, ví dụ “ngày đơn không được nằm trong kỳ đã khóa sổ”. Không nên ép toàn bộ lịch, kỳ giao dịch và quyền thao tác vào một regex lớn.
+Beyond these three layers, business checks remain—for example, "order date must not fall in a closed accounting period." Do not cram the entire calendar, accounting periods, and operation permissions into one giant regex.
 
-Có thể diễn đạt điều kiện chấp nhận của một trường dưới dạng:
+A field's acceptance condition can be expressed as:
 
 ~~~text
-Chấp nhận về định dạng khi:
-    kiểu đầu vào đúng
-    AND chiều dài trong giới hạn
-    AND toàn bộ giá trị tuân cấu trúc
-    AND parser nghiêm ngặt tạo được giá trị
-    AND không có phép sửa ngầm ngoài hợp đồng.
+Format accepted when:
+    input type is valid
+    AND length is within bounds
+    AND entire value follows structure
+    AND strict parser produces a value
+    AND no implicit out-of-contract corrections occur.
 ~~~
 
-Với mã đơn ASCII đơn giản, bước khớp mẫu có thể đã đủ cho phần định dạng. Với ngày, số hoặc địa chỉ có cú pháp phức tạp, parser chuyên dụng thường là một phần cần thiết.
+For simple ASCII order IDs, pattern matching may suffice for format checks. For dates, numbers, or addresses with complex syntax, a dedicated parser is usually essential.
 
-## 3. Viết hợp đồng định dạng đủ rõ
+## 3. Writing a sufficiently clear format contract
 
-Một yêu cầu định dạng nên trả lời ít nhất các câu hỏi sau:
+A format requirement should answer at least these questions:
 
-1. Giá trị được kiểm tra ở đâu: byte trên đường truyền, token của parser hay chuỗi sau giải mã?
-2. Kiểu dữ liệu gốc là gì: string, number hay một cấu trúc khác?
-3. Trường có bắt buộc không; null và chuỗi rỗng được xử lý thế nào?
-4. Tập ký tự và độ dài được phép là gì?
-5. Có phân biệt hoa/thường, trim hoặc chuẩn hóa Unicode không?
-6. Mẫu phải khớp toàn bộ giá trị hay chỉ một phần?
-7. Nếu cần parse, dùng lịch, locale hoặc quy tắc số nào?
-8. Khi không đạt, trả lỗi gì và phải dừng trước tác dụng phụ nào?
+1. Where is the value checked: wire bytes, parser token, or decoded string?
+2. What is the source data type: string, number, or another structure?
+3. Is the field required; how are `null` and empty strings handled?
+4. What character set and length are allowed?
+5. Is it case-sensitive, trimmed, or Unicode-normalized?
+6. Must the pattern match the full value or only a substring?
+7. If parsing is needed, which calendar, locale, or numeric rules apply?
+8. On failure, what error is returned and before which side effects must processing stop?
 
-So sánh hai cách viết:
+Compare two ways of writing:
 
-> Mơ hồ: Ngày phải theo ISO, mã đơn phải đúng regex.
+> Vague: Date must follow ISO, order ID must match regex.
 
-> Có thể kiểm chứng: Trường `orderDate` phải là string sau giải mã JSON, dài đúng 10 ký tự ASCII theo dạng `uuuu-MM-dd`. Năm được phép từ 0001 đến 9999, tháng và ngày phải tạo được một ngày trong lịch ISO. Không nhận giờ, múi giờ, khoảng trắng, dạng rút gọn hoặc ngày được parser tự điều chỉnh.
+> Verifiable: The `orderDate` field must be a JSON-decoded string of exactly 10 ASCII characters in the form `uuuu-MM-dd`. Years `0001` through `9999` are allowed, and month and day must form a valid ISO calendar date. Time, timezone, whitespace, compact forms, or parser-adjusted dates are rejected.
 
-Cách viết thứ hai không đòi người đọc tự suy ra “ISO” đang chỉ ngày, timestamp, tuần hay ordinal date. Nó cũng loại bỏ một số cách biểu diễn mà thư viện đa dụng có thể hỗ trợ nhưng API không nhận.
+The second wording does not force readers to guess whether "ISO" means date, timestamp, week date, or ordinal date. It also rules out representations a general-purpose library might support that the API rejects.
 
-Yêu cầu không nhất thiết phải cố định tên một thư viện. Tuy nhiên, nếu hành vi phụ thuộc cấu hình parser, cần ghi cấu hình hoặc tính chất bắt buộc, chẳng hạn “từ chối ngày không tồn tại thay vì điều chỉnh về ngày gần nhất”.
+Requirements need not hardcode a library name. However, if behavior depends on parser configuration, state the configuration or mandatory property—such as "reject nonexistent dates rather than snapping to the nearest valid date."
 
-## 4. Hợp đồng minh họa cho đơn từ đối tác
+## 4. Illustrative contract for partner orders
 
-Giả sử `POST /partner-orders` nhận bốn trường bắt buộc dưới dạng JSON string:
+Suppose `POST /partner-orders` receives four required fields as JSON strings:
 
 ~~~json
 {
@@ -94,20 +94,20 @@ Giả sử `POST /partner-orders` nhận bốn trường bắt buộc dưới d�
 }
 ~~~
 
-`totalAmount` được thiết kế là string để API kiểm soát chính xác biểu diễn số thập phân. Đây là một lựa chọn hợp đồng của ví dụ, không phải quy định rằng API nào cũng phải biểu diễn tiền bằng JSON string.
+`totalAmount` is designed as a string so the API tightly controls decimal representation. This is an example contract choice, not a rule that every API must represent money as a JSON string.
 
-### 4.1. Quy tắc cho từng trường
+### 4.1. Per-field rules
 
-| Trường | Quy tắc định dạng minh họa | Giá trị bị từ chối tiêu biểu |
+| Field | Illustrative format rule | Typical rejected values |
 | --- | --- | --- |
-| `externalOrderId` | Đúng 12 ký tự ASCII; literal `ORD-` và tám chữ số `[0-9]` | `ord-00004217`, `ORD-4217`, `ORD-00004217 ` |
-| `orderDate` | Đúng `uuuu-MM-dd`, năm 0001–9999, ngày lịch tồn tại | `29/02/2028`, `2027-02-29`, `2028-2-29` |
-| `totalAmount` | Phần nguyên 1–9 chữ số; không có số 0 thừa ở đầu; dấu chấm; đúng hai chữ số thập phân | `01.00`, `1,00`, `1.0`, `1e2`, `+1.00` |
-| `currency` | Đúng ba chữ cái ASCII viết hoa `[A-Z]{3}` | `usd`, `US`, `USD ` |
+| `externalOrderId` | Exactly 12 ASCII characters; literal `ORD-` and eight `[0-9]` digits | `ord-00004217`, `ORD-4217`, `ORD-00004217 ` |
+| `orderDate` | Exact `uuuu-MM-dd`, year 0001–9999, valid calendar date | `29/02/2028`, `2027-02-29`, `2028-2-29` |
+| `totalAmount` | Integer part 1–9 digits; no leading zeros; dot; exactly two fractional digits | `01.00`, `1,00`, `1.0`, `1e2`, `+1.00` |
+| `currency` | Exactly three uppercase ASCII letters `[A-Z]{3}` | `usd`, `US`, `USD ` |
 
-Quy tắc áp dụng cho **giá trị string đã được JSON parser giải mã**, không áp dụng trực tiếp bằng regex lên toàn bộ văn bản JSON.
+Rules apply to **string values already decoded by the JSON parser**, not directly by running regexes across raw JSON text.
 
-Ví dụ, hai biểu diễn JSON sau tạo cùng giá trị `externalOrderId`:
+For example, these two JSON representations yield the same `externalOrderId` value:
 
 ~~~json
 "ORD-00004217"
@@ -117,34 +117,34 @@ Ví dụ, hai biểu diễn JSON sau tạo cùng giá trị `externalOrderId`:
 "\u004FRD-00004217"
 ~~~
 
-Theo hợp đồng kiểm tra ở cấp giá trị của ví dụ, cả hai đều có thể qua format validation vì `\u004F` được JSON giải mã thành chữ `O`. Điều này không có nghĩa byte của hai request giống nhau. Nếu hệ thống xác minh chữ ký trên byte gốc, phải làm theo giao thức chữ ký riêng, không coi kiểm tra format là canonicalization của tài liệu JSON.
+Under the example's value-level checking contract, both pass format validation because `\u004F` is decoded by JSON into `O`. This does not mean the raw bytes of the two requests are identical. If the system verifies signatures over raw bytes, follow a separate signature protocol rather than treating format checks as JSON document canonicalization.
 
-Ngược lại, `"%4FRD-00004217"` là string có ký tự phần trăm sau giải mã JSON. API không tự URL-decode trường này để biến nó thành một mã được chấp nhận.
+Conversely, `"%4FRD-00004217"` is a string containing literal percent characters after JSON decoding. The API does not auto-URL-decode this field to turn it into an accepted ID.
 
-### 4.2. Điều kiện chung
+### 4.2. General conditions
 
-Cả bốn trường đều không nhận null, thiếu trường, string rỗng hoặc kiểu khác string. Máy chủ không tự chuyển JSON number `1250.00` thành string để cho qua hợp đồng `totalAmount`.
+All four fields reject `null`, missing fields, empty strings, or non-string types. The server does not auto-convert JSON number `1250.00` into a string to satisfy the `totalAmount` contract.
 
-Không trim, đổi hoa/thường, bỏ dấu hoặc chuẩn hóa Unicode cho bốn trường này. Do hợp đồng yêu cầu ASCII, chữ số full-width và chữ cái trông giống từ bộ chữ khác đều nằm ngoài miền chấp nhận.
+Do not trim, change case, strip accents, or apply Unicode normalization to these four fields. Because the contract requires ASCII, full-width digits and lookalike letters from other scripts lie outside the accepted domain.
 
-Các giới hạn được áp dụng trên string đã giải mã:
+Length limits apply to the decoded strings:
 
-| Trường | Độ dài tối đa trước regex hoặc parse |
+| Field | Maximum length before regex or parse |
 | --- | --- |
 | `externalOrderId` | 12 |
 | `orderDate` | 10 |
 | `totalAmount` | 12 |
 | `currency` | 3 |
 
-Trong miền ASCII, số ký tự, số code point và số đơn vị UTF-16 của giá trị bằng nhau. Điều đó không có nghĩa kích thước body trên đường truyền bằng tổng chiều dài các giá trị: escape JSON, tên trường và whitespace vẫn chiếm thêm byte.
+Within ASCII, character count, code point count, and UTF-16 code unit count of a value are equal. That does not mean wire body size equals the sum of field lengths: JSON escapes, field names, and whitespace still consume bytes.
 
-Giới hạn body, độ sâu JSON, trường dư và tên trường lặp thuộc hợp đồng cấu trúc của endpoint. Chúng phải được xử lý tại tầng đọc request; validator định dạng trường không thay thế các kiểm soát đó.
+Body size, JSON depth, extra fields, and duplicate field names belong to the endpoint's structural contract. They must be enforced at the request-reading layer; field format validators do not replace those controls.
 
-## 5. Khớp toàn chuỗi và sai khác giữa các engine
+## 5. Full-string matching and differences across engines
 
-Một lỗi phổ biến là hỏi “chuỗi có chứa một đoạn đúng định dạng không?” trong khi yêu cầu là “toàn bộ chuỗi có đúng định dạng không?”.
+A common mistake is asking "does the string contain a properly formatted segment?" when the requirement is "is the entire string properly formatted?"
 
-Trong Java:
+In Java:
 
 ~~~java
 Pattern orderId = Pattern.compile("ORD-[0-9]{8}");
@@ -153,60 +153,60 @@ boolean contains = orderId.matcher("prefix-ORD-00004217-suffix").find();
 boolean complete = orderId.matcher("prefix-ORD-00004217-suffix").matches();
 ~~~
 
-`contains` cho kết quả true, nhưng `complete` cho kết quả false. Đối với hợp đồng mã đơn ở ví dụ, cần kết luận thứ hai.
+`contains` evaluates to true, whereas `complete` evaluates to false. For the example's order ID contract, the second result is required.
 
-Theo tài liệu Java, `matches()` kiểm tra toàn region hiện hành của matcher; region mặc định là toàn input. `find()` tìm một subsequence, còn `lookingAt()` kiểm tra từ đầu region mà không bắt buộc dùng hết nó. [Java SE 21 — Matcher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Matcher.html).
+Per Java documentation, `matches()` matches against the matcher's entire current region; the default region is the entire input. `find()` searches for a subsequence, while `lookingAt()` matches from the start of the region without requiring the entire region to be consumed. [Java SE 21 — Matcher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Matcher.html).
 
-Do đó, một yêu cầu triển khai có thể ghi:
+Thus, an implementation requirement can state:
 
-> Validator phải kiểm tra toàn bộ string sau giải mã. Trong triển khai Java minh họa, tạo matcher mới trên string gốc và gọi `matches()`, không thu hẹp region và không dùng `find()` làm điều kiện chấp nhận.
+> The validator must inspect the entire decoded string. In the illustrative Java implementation, create a new matcher over the original string and call `matches()`, without narrowing the region or using `find()` as the acceptance criterion.
 
-Không nên sao chép regex từ Java sang frontend, gateway hoặc schema rồi mặc định hành vi giữ nguyên:
+Do not copy a regex from Java to frontend, gateway, or schema and assume behavior stays identical:
 
-- Các engine có thể hỗ trợ tập cú pháp và cờ khác nhau.
-- Cách xử lý đầu/cuối dòng phụ thuộc engine, API và chế độ.
-- Lớp ký tự viết tắt có thể thay đổi theo cờ Unicode.
-- Một số nơi tìm đoạn khớp thay vì yêu cầu toàn bộ giá trị khớp.
+- Engines may support different syntax subsets and flags.
+- Line-start/end handling depends on engine, API, and mode.
+- Shorthand character classes can change behavior under Unicode flags.
+- Some environments search for matching substrings instead of requiring full-value matches.
 
-Trong Java, ý nghĩa của `\d` và `\w` có liên quan đến cờ `UNICODE_CHARACTER_CLASS`. Nếu hợp đồng yêu cầu chữ số ASCII, ghi `[0-9]` trực tiếp giúp thể hiện đúng ý định hơn là để người đọc suy ra cờ hiện hành. `Pattern` có thể được tái sử dụng; `Matcher` là đối tượng mang trạng thái và không được chia sẻ tùy ý giữa các thread. [Java SE 21 — Pattern](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html).
+In Java, the meaning of `\d` and `\w` relates to the `UNICODE_CHARACTER_CLASS` flag. If the contract requires ASCII digits, writing `[0-9]` directly expresses intent more clearly than making readers infer active flags. `Pattern` is reusable; `Matcher` is stateful and must not be shared arbitrarily across threads. [Java SE 21 — Pattern](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/regex/Pattern.html).
 
-JSON Schema cũng là một trường hợp cần chú ý: từ khóa `pattern` có thể khớp ở bất kỳ vị trí nào trong string. Việc chuyển một hợp đồng Java dùng `matches()` sang schema cần bảo toàn điều kiện toàn chuỗi, giới hạn độ dài và các trường hợp newline, thay vì chỉ chép nội dung mẫu. [JSON Schema — String, Regular Expressions](https://json-schema.org/understanding-json-schema/reference/string).
+JSON Schema also warrants care: the `pattern` keyword can match anywhere within a string. Translating a Java contract using `matches()` into a schema must preserve whole-string conditions, length bounds, and newline cases rather than merely copying pattern text. [JSON Schema — String, Regular Expressions](https://json-schema.org/understanding-json-schema/reference/string).
 
-## 6. Parse nghiêm ngặt ngày và số
+## 6. Strict parsing of dates and numbers
 
-### 6.1. Ngày: hình dạng đúng chưa đủ
+### 6.1. Dates: right shape is not enough
 
-Đối với `orderDate`, regex chỉ giới hạn hình dạng. Sau đó cần tạo `LocalDate` theo cấu hình nghiêm ngặt.
+For `orderDate`, regex restricts shape only. Next, construct `LocalDate` under strict settings.
 
-Trong Java, `DateTimeFormatter` phân biệt `u` là year, `y` là year-of-era và `Y` là week-based-year. Đối với hợp đồng ngày trong ví dụ, chọn `uuuu-MM-dd`, không thay bằng `YYYY-MM-dd`. [Java SE 21 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html).
+In Java, `DateTimeFormatter` distinguishes `u` (year), `y` (year-of-era), and `Y` (week-based-year). For the example's date contract, choose `uuuu-MM-dd`, not `YYYY-MM-dd`. [Java SE 21 — DateTimeFormatter](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/DateTimeFormatter.html).
 
-Chế độ resolve cũng là một phần của hành vi. `ResolverStyle.STRICT` từ chối ngày không hợp lệ cho tháng/năm; chế độ `SMART` có thể điều chỉnh ngày vượt quá ngày cuối tháng. Vì vậy, không để chế độ mặc định quyết định thay yêu cầu bảo mật. [Java SE 21 — ResolverStyle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/ResolverStyle.html).
+Resolver mode is also part of behavior. `ResolverStyle.STRICT` rejects dates invalid for the month/year; `SMART` mode may adjust dates past the end of the month. Therefore, do not let default settings decide security requirements. [Java SE 21 — ResolverStyle](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/format/ResolverStyle.html).
 
-Một ngày như `2027-02-29` phải thất bại. Validator không được biến nó thành ngày cuối tháng rồi tiếp tục, vì giá trị đó không còn là ý định đã gửi.
+A date such as `2027-02-29` must fail. The validator must not turn it into the last day of the month and proceed, because that value no longer represents what was submitted.
 
-Hợp đồng này không chứa giờ hay múi giờ. Không tự lấy múi giờ của máy chủ để diễn giải ngày thành thời điểm. Nếu nghiệp vụ cần timestamp, phải tạo một hợp đồng khác cho offset, độ chính xác, phạm vi và các dạng được chấp nhận.
+This contract includes neither time nor timezone. Do not implicitly use server timezone to interpret a date as an instant. If business logic requires timestamps, define a separate contract covering offsets, precision, ranges, and accepted formats.
 
-### 6.2. Số: parser có thể nhận nhiều dạng hơn API
+### 6.2. Numbers: parsers often accept more forms than the API
 
-Một parser số đa dụng có thể hỗ trợ biểu diễn mà API không muốn nhận. Vì thế, việc `parse` thành công không luôn chứng minh đúng format.
+A general-purpose number parser may accept representations the API does not intend to allow. Hence, succeeding at `parse` does not always prove valid format.
 
-Với `totalAmount`, ngữ pháp minh họa là:
+For `totalAmount`, the illustrative grammar is:
 
 ~~~text
 (?:0|[1-9][0-9]{0,8})\.[0-9]{2}
 ~~~
 
-Mẫu nhận `0.00`, `12.30` và `999999999.99`. Nó không nhận số mũ, dấu cộng, dấu trừ, dấu phân nhóm hàng nghìn hoặc dấu phẩy thập phân.
+The pattern accepts `0.00`, `12.30`, and `999999999.99`. It rejects exponents, plus signs, minus signs, thousands separators, and decimal commas.
 
-Sau khi xác nhận toàn bộ chuỗi tuân ngữ pháp và chiều dài, ứng dụng có thể tạo `BigDecimal` trực tiếp từ string. `BigDecimal` biểu diễn giá trị thập phân bằng unscaled value và scale, hỗ trợ parse từ string; parser này tự nó có miền cú pháp rộng hơn hợp đồng số tiền vừa nêu. [Java SE 21 — BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
+After confirming the entire string follows grammar and length bounds, the application can construct `BigDecimal` directly from the string. `BigDecimal` represents decimal values via unscaled value and scale, supporting string parsing; that parser itself accepts a broader syntax than the monetary contract just stated. [Java SE 21 — BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
 
-Không parse qua `double` rồi chuyển sang `BigDecimal` để kiểm tra lại biểu diễn ban đầu: một bước như vậy đã làm mất thông tin về string gốc và có thể thay đổi giá trị thập phân mong muốn.
+Do not parse via `double` and convert to `BigDecimal` to re-check the original representation: such a step loses original string information and can alter the intended decimal value.
 
-Tương tự, không làm tròn `"1.234"` về `"1.23"` rồi coi input đạt yêu cầu “đúng hai chữ số thập phân”. Làm tròn là một chính sách nghiệp vụ cần đặc tả riêng; format validation của ví dụ phải từ chối chuỗi gốc.
+Similarly, do not round `"1.234"` to `"1.23"` and consider input compliant with "exactly two decimal digits." Rounding is a business policy needing its own specification; this example's format validation must reject the raw string.
 
-## 7. Minh họa validator Java theo hợp đồng
+## 7. Illustrative Java validator matching the contract
 
-Đoạn mã sau dùng các kiểu và API có trong Java 21. Nó minh họa validator của bốn trường sau khi JSON parser đã xác nhận cấu trúc và kiểu string. Đây không phải HTTP server và không thay thế cấu hình parser ở đường vào.
+The following snippet uses types and APIs available in Java 21. It illustrates validating the four fields after a JSON parser has verified structure and string types. This is not an HTTP server and does not replace parser configuration at the entry point.
 
 ~~~java
 import java.math.BigDecimal;
@@ -289,111 +289,111 @@ public final class PartnerOrderFormats {
 }
 ~~~
 
-Mẫu và giới hạn chiều dài cùng thực hiện phần biểu diễn. Bộ parse ngày giải quyết tính hợp lệ lịch; bước kiểm tra năm áp dụng chính sách 0001–9999, thay vì nhận năm 0000 mà kiểu lịch có thể biểu diễn.
+Patterns and length bounds together enforce representation. The date parser handles calendar validity; the year check enforces the 0001–9999 policy rather than accepting year 0000 representable by the calendar type.
 
-Mẫu số tiền đã giới hạn cú pháp và chiều dài trước khi tạo `BigDecimal`. Validator trả kiểu có cấu trúc để phần sau không phải parse string lại bằng locale hoặc thư viện khác.
+The amount pattern bounds syntax and length before constructing `BigDecimal`. The validator returns typed values so downstream code does not re-parse strings under another locale or library.
 
-`IllegalArgumentException` chỉ minh họa cách báo lỗi trong phạm vi hàm. Tầng API phải chuyển lỗi thành hợp đồng phản hồi của endpoint, không mặc định trả stack trace hoặc exception message chưa được kiểm soát cho client.
+`IllegalArgumentException` merely illustrates reporting errors within the function scope. The API layer must translate errors into the endpoint's response contract rather than letting stack traces or uncontrolled exception messages reach clients by default.
 
-Quan trọng hơn, phương thức `validate` chưa quyết định:
+More importantly, `validate` has not yet decided:
 
-- Mã đơn đã tồn tại hay có được dùng bởi đối tác này không.
-- Ngày đơn có nằm trong kỳ được phép không.
-- Số tiền có phải lớn hơn 0 hoặc nằm trong hạn mức giao dịch không.
-- Mã tiền tệ có thuộc tập được dịch vụ và đối tác hỗ trợ không.
+- Whether the order ID already exists or can be used by this partner.
+- Whether the order date falls inside an allowed period.
+- Whether the amount must exceed 0 or fit within transaction limits.
+- Whether the currency code belongs to the set supported by the service and partner.
 
-Các điều kiện đó phải được xử lý ở tầng chịu trách nhiệm tương ứng. Không đặt tên kiểu `Parsed` hoặc validator theo cách khiến nhóm hiểu nhầm rằng một đối tượng vượt qua format là đã được phân quyền.
+Those conditions must be handled in their respective responsible layers. Never name types like `Parsed` or validators in a way that misleads the team into thinking format-validated objects are already authorized.
 
-## 8. Unicode, khoảng trắng và sửa đổi ngầm
+## 8. Unicode, whitespace, and silent mutations
 
-Quy tắc ASCII trong ví dụ không thích hợp để áp dụng hàng loạt cho họ tên, địa chỉ hoặc ghi chú. Một dịch vụ phục vụ người dùng Việt Nam không nên biến “chỉ nhận ASCII” thành chính sách chung cho mọi trường văn bản.
+The ASCII rule in the example is unsuitable for blanket application to personal names, addresses, or notes. A service serving Vietnamese users should not turn "ASCII only" into a universal policy for every text field.
 
-Cần chọn chính sách theo ý nghĩa dữ liệu:
+Select policies based on data semantics:
 
-| Loại trường | Lựa chọn đặc tả hợp lý cần xem xét |
+| Field kind | Reasonable specification choice to consider |
 | --- | --- |
-| Định danh giao thức do máy cấp | Tập ASCII và biểu diễn cố định nếu giao thức đã quy định như vậy |
-| Họ tên hoặc ghi chú | Unicode phù hợp nghiệp vụ, giới hạn tài nguyên và chính sách ký tự điều khiển |
-| Bí mật hoặc dữ liệu được ký | Bảo toàn đúng biểu diễn theo giao thức; không tự trim hay biến đổi |
-| Mã do người dùng gõ nhưng không phân biệt hoa/thường | Công bố rõ phép chuẩn hóa và cách so sánh |
+| Machine-issued protocol identifiers | ASCII set and fixed representation if protocol specifies it |
+| Names or notes | Business-appropriate Unicode, resource limits, and control character policy |
+| Secrets or signed data | Preserve exact representation per protocol; do not auto-trim or transform |
+| User-typed codes that are case-insensitive | Publish normalization and comparison rules explicitly |
 
-Ví dụ, `ORD-00004217` và `ＯＲＤ-00004217` trông tương tự nhưng không cùng chuỗi. Nếu hệ thống tự áp dụng một phép chuẩn hóa tương thích trước kiểm tra, nó có thể mở rộng miền input được nhận. Điều đó chỉ phù hợp khi hợp đồng đã cho phép, không phải một thao tác “làm sạch” vô hại.
+For example, `ORD-00004217` and `ＯＲＤ-00004217` look similar yet are not the same string. If the system auto-applies compatibility normalization before checking, it may widen the accepted input domain. That is appropriate only when permitted by contract, not as a harmless "cleanup" step.
 
-Tương tự, thêm U+200B ở giữa mã đơn phải bị từ chối theo hợp đồng ASCII, thay vì bị xóa âm thầm rồi nhận. Lỗi trả về chỉ cần chỉ ra trường sai định dạng; không cần phản chiếu ký tự khó nhìn hoặc toàn chuỗi vào log.
+Similarly, inserting U+200B inside an order ID must be rejected under the ASCII contract rather than silently stripped and accepted. Error responses need only indicate the malformed field; do not echo hard-to-see characters or the full string into logs.
 
-Đối với khoảng trắng, yêu cầu nên nêu cụ thể:
+For whitespace, requirements should state explicitly:
 
-> Mã đơn không nhận khoảng trắng trước, sau hoặc bên trong. Giá trị có khoảng trắng không được trim thành mã khác trong quá trình validation.
+> Order IDs reject leading, trailing, or internal whitespace. Values containing whitespace must not be trimmed into another ID during validation.
 
-Nếu sản phẩm muốn hỗ trợ người dùng paste dữ liệu có khoảng trắng, có thể thiết kế bước hỗ trợ trên giao diện hoặc một phiên bản hợp đồng cho phép chuẩn hóa. Khi đó, cần thống nhất giá trị được hiển thị, gửi, kiểm tra, lưu và so sánh.
+If the product wants to help users pasting data with whitespace, design a UI helper or a contract version permitting normalization. Even then, keep displayed, submitted, validated, stored, and compared values consistent.
 
-Việc decode cũng phải theo ngữ cảnh. String trong JSON không tự trở thành URL chỉ vì chứa `%`; một tên file không được decode lặp nhiều lần trước mỗi thao tác. Yêu cầu định dạng phải chỉ ra biểu diễn nào đã được kiểm tra để thành phần sau không tiếp tục biến đổi thành một giá trị khác.
+Decoding must also match context. A string in JSON does not become a URL just because it contains `%`; a filename must not be decoded repeatedly before each operation. Format requirements must specify which representation was checked so downstream components do not transform it into a different value.
 
-## 9. Các định dạng phức tạp cần hợp đồng chuyên biệt
+## 9. Complex formats requiring dedicated contracts
 
-Không nên mở rộng regex mã đơn thành một “regex an toàn cho mọi trường”. Một số định dạng đòi hỏi quyết định riêng:
+Do not expand an order ID regex into a "safe regex for all fields." Certain formats require separate decisions:
 
-| Trường | Kết luận format có thể cung cấp | Kiểm soát khác vẫn cần |
+| Field | What format checks can conclude | Other controls still needed |
 | --- | --- | --- |
-| Email | Cú pháp phù hợp tập địa chỉ dịch vụ hỗ trợ | Khả năng nhận thư và quyền sở hữu qua quy trình xác minh |
-| URL | Parser tạo được URL với cấu trúc được phép | Chính sách truy cập đích, redirect và bảo vệ SSRF nếu server đi tới URL |
-| UUID | Chuỗi tuân biến thể biểu diễn mà API nhận | Phiên bản/variant nếu giao thức yêu cầu, sự tồn tại và quyền truy cập |
-| Số điện thoại | Chuỗi tuân quy ước biểu diễn đã chốt | Tính khả dụng, quốc gia hỗ trợ và xác minh chủ thuê bao nếu cần |
-| Tên file | Tên tuân chính sách ký tự và chiều dài | Đường dẫn lưu, quyền ghi, nội dung file và cách phục vụ file |
+| Email | Syntax matches the address set supported by the service | Deliverability and ownership via verification workflow |
+| URL | Parser produces a URL with allowed structure | Target access policy, redirects, and SSRF protection if server fetches URL |
+| UUID | String follows the representation variant accepted by API | Version/variant if protocol requires, existence, and access control |
+| Phone number | String follows agreed representation convention | Reachability, supported countries, and subscriber verification if needed |
+| Filename | Name complies with character and length policy | Storage path, write permissions, file contents, and file serving method |
 
-Bảng này là cách phân ranh yêu cầu, không cung cấp một validator hoàn chỉnh cho từng loại. Khi chọn parser hoặc thư viện, phải đối chiếu tập biểu diễn mà nó nhận với hợp đồng ứng dụng.
+This table separates requirement boundaries rather than providing a complete validator for each type. When choosing a parser or library, reconcile the representations it accepts against the application contract.
 
-Ví dụ, viết “URL hợp lệ” không nói ứng dụng có nhận URL tương đối hay không, có bắt buộc HTTPS không và có được nhận user-info không. Những lựa chọn ấy phải được làm rõ trước khi triển khai.
+For example, writing "valid URL" leaves unsaid whether relative URLs are allowed, whether HTTPS is mandatory, or whether userinfo is permitted. Those choices must be clarified before implementation.
 
-Với email, một regex chỉ kiểm tra có một dấu `@` không đủ để tuyên bố đã hỗ trợ mọi cú pháp cần thiết. Ngược lại, cố viết regex bao phủ mọi dạng địa chỉ mà không xét khả năng gửi thư của hệ thống cũng tạo một hợp đồng thiếu thực tế. Cần chốt tập hỗ trợ, giới hạn và bước xác minh riêng.
+For email, a regex checking only for `@` is insufficient to claim all required syntax is supported. Conversely, trying to write a regex covering every address form without considering the system's mail delivery capabilities also creates an unrealistic contract. Lock down the supported subset, bounds, and separate verification step.
 
-Với UUID, cần phân biệt “thư viện parse được” với “đúng dạng canonical mà API công bố”. Nếu API yêu cầu chữ hex thường và dấu gạch nối tại vị trí cố định, phải có điều kiện bảo toàn yêu cầu đó; không chỉ dựa vào việc parser không ném exception.
+For UUIDs, distinguish "library can parse" from "exact canonical form published by the API." If the API requires lowercase hex digits and hyphens at fixed positions, enforce that explicitly rather than relying solely on the parser not throwing an exception.
 
-## 10. Chi phí xử lý là một phần của thiết kế định dạng
+## 10. Processing cost is part of format design
 
-Một validator định dạng chạy trên đầu vào do bên ngoài điều khiển cũng là một phần của bề mặt tiêu thụ CPU và bộ nhớ. Đặc tả không nên chỉ hỏi kết quả true hay false.
+A format validator running on externally controlled input is also part of the CPU and memory consumption surface. Specifications should not ask only for true or false outcomes.
 
-Ví dụ, dùng mẫu có nhiều lớp lặp chồng lên nhau trên string rất dài có thể tạo chi phí khớp không mong muốn trong một engine backtracking. Hợp đồng nên đặt giới hạn chiều dài trước regex, chọn mẫu đơn giản và kiểm chứng hành vi với dữ liệu gần khớp. OWASP nêu các biện pháp này trong hướng dẫn kiểm tra regex. [OWASP Input Validation — Regular Expressions](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
+For example, nested quantifiers on very long strings can trigger excessive matching cost in a backtracking engine. Contracts should place length bounds before regexes, keep patterns simple, and verify behavior on near-match inputs. OWASP notes these measures in regex validation guidance. [OWASP Input Validation — Regular Expressions](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
 
-Đối với ví dụ đơn đối tác:
+For the partner order example:
 
-- Mã đơn có độ dài tối đa 12 và cấu trúc cố định.
-- Ngày chỉ có 10 ký tự trước khi parse.
-- Số tiền chỉ có tối đa 12 ký tự trước khi tạo giá trị số.
-- Mã tiền tệ chỉ có 3 ký tự.
+- Order ID has maximum length 12 and fixed structure.
+- Date has exactly 10 characters before parsing.
+- Amount has at most 12 characters before creating a numeric value.
+- Currency code has exactly 3 characters.
 
-Những giới hạn này được chọn từ miền dữ liệu mong muốn, không từ việc regex có thể xử lý được một chuỗi dài bao nhiêu.
+These bounds derive from the intended data domain, not from how long a string a regex happens to tolerate.
 
-Cũng cần giới hạn request trước khi parser tạo các string. Việc gọi `value.length()` sau khi toàn body đã được đọc không thay thế giới hạn body ở tầng transport.
+Also bound requests before the parser creates strings. Calling `value.length()` after reading the entire body does not replace transport-layer body limits.
 
-Không nhận mẫu regex tùy ý từ client để sử dụng như chính sách kiểm tra trên đường xử lý request này. Nếu sản phẩm thật sự có chức năng cấu hình mẫu, đó là một tính năng khác cần phạm vi quyền, giới hạn engine, phiên bản và ngân sách xử lý riêng.
+Never accept arbitrary regex patterns from clients to use as validation policies on this request path. If the product genuinely features configurable patterns, that is a separate capability needing its own permission scope, engine constraints, versioning, and execution budget.
 
-Nếu đặt mục tiêu thời gian kiểm tra, phải nêu môi trường, kích thước dữ liệu và cách đo. Câu “regex phải nhanh” không thể dùng để nghiệm thu. Mục tiêu hiệu năng nên được xác định cùng yêu cầu tải của dịch vụ, không lấy một thời gian duy nhất làm bảo đảm cho mọi máy chủ.
+If setting check-latency targets, state environment, payload size, and measurement method. "Regex must be fast" cannot be used for sign-off. Performance targets should align with service load requirements rather than treating one timing number as a universal guarantee across all servers.
 
-## 11. Chuyển hợp đồng thành yêu cầu bảo mật
+## 11. Translating the contract into security requirements
 
-Các yêu cầu dưới đây liên kết những quyết định format với rủi ro và cách xác minh:
+The requirements below link format decisions to risks and verification methods:
 
-| ID minh họa | Rủi ro cần xử lý | Yêu cầu | Bằng chứng nghiệm thu |
+| Illustrative ID | Risk addressed | Requirement | Acceptance evidence |
 | --- | --- | --- | --- |
-| FMT-001 | Chấp nhận tiền tố/hậu tố ngoài mã hợp lệ | Khớp toàn string `externalOrderId`, không chỉ tìm đoạn mã | Chuỗi có tiền tố hoặc hậu tố đều thất bại |
-| FMT-002 | Các hệ thống hiểu khác kiểu dữ liệu | Chỉ nhận bốn trường ở kiểu string theo hợp đồng | JSON number, boolean, array và object không bị ép thành string |
-| FMT-003 | Parser tự sửa ngày sai | Parse ngày nghiêm ngặt; không điều chỉnh về ngày khác | `2027-02-29` thất bại; không tạo đơn ngày 28/02 |
-| FMT-004 | Locale làm đổi ý nghĩa số | Chỉ nhận dấu chấm và hai chữ số thập phân | `1,00`, `1.0`, `1e2` bị từ chối |
-| FMT-005 | Chuỗi tương tự bị coi nhầm định danh | Không trim, đổi case hoặc chuẩn hóa mã ASCII ngoài hợp đồng | Khoảng trắng, chữ full-width và ký tự ẩn bị từ chối |
-| FMT-006 | Một trường gây chi phí parse không giới hạn | Giới hạn chiều dài trước regex và parser giá trị | Chuỗi quá dài bị từ chối trước bước parse trường |
-| FMT-007 | Dữ liệu bị kiểm tra rồi được diễn giải khác | Dùng giá trị đã parse hoặc cùng chính sách trong phần xử lý tiếp | Không parse lại số/ngày theo locale khác |
-| FMT-008 | Request sai vẫn tạo thay đổi | Dừng trước tạo đơn và phát sự kiện nghiệp vụ | Số bản ghi và sự kiện tạo đơn cho request thất bại bằng 0 |
+| FMT-001 | Accepting prefixes/suffixes around valid IDs | Match full `externalOrderId` string, not just a matching segment | Strings with prefixes or suffixes fail |
+| FMT-002 | Systems interpret data types differently | Accept all four fields as strings only per contract | JSON numbers, booleans, arrays, and objects are not coerced to strings |
+| FMT-003 | Parser auto-adjusts invalid dates | Parse dates strictly; do not adjust to another day | `2027-02-29` fails; no order created for Feb 28 |
+| FMT-004 | Locale alters numeric meaning | Accept dot separator and exactly two fractional digits only | `1,00`, `1.0`, `1e2` are rejected |
+| FMT-005 | Lookalike strings mistaken for identifiers | Do not trim, change case, or normalize ASCII IDs outside contract | Whitespace, full-width characters, and hidden chars are rejected |
+| FMT-006 | Single field triggers unbounded parse cost | Bound lengths before regexes and value parsers | Oversized strings are rejected before field parsing |
+| FMT-007 | Data validated then interpreted differently | Use parsed values or identical policy downstream | Numbers/dates are not re-parsed under another locale |
+| FMT-008 | Invalid requests still mutate state | Stop before order creation and business event emission | Order records and order-created events for failed requests equal zero |
 
-Phân công cần gắn với nơi có thể quan sát điều kiện. Ví dụ, khi mapper đã chuyển một JSON number thành string, validator phía sau không còn biết kiểu gốc. FMT-002 phải được bảo đảm tại parser/mapper chứ không thể chỉ kiểm tra lại nội dung string.
+Assignment must match where conditions are observable. For instance, once a mapper turns a JSON number into a string, a downstream validator no longer knows the original type. FMT-002 must be guaranteed at the parser/mapper rather than re-checking string contents later.
 
-Tương tự, kiểm tra định dạng trong frontend giúp phản hồi sớm nhưng không chứng minh endpoint tuân hợp đồng khi request được gửi trực tiếp. Máy chủ là nơi phải thực thi điều kiện chấp nhận của API.
+Likewise, frontend format checks provide early feedback yet do not prove the endpoint complies when requests arrive directly. The server must enforce the API's acceptance conditions.
 
-Đối với đường nhập message hoặc file, cần ánh xạ lại cùng hợp đồng giá trị vào cơ chế tiếp nhận tương ứng. Không kết luận mọi đường vào đã được bảo vệ chỉ vì một controller HTTP gọi validator.
+For message or file ingestion paths, map the same value contract onto the corresponding receiving mechanism. Never conclude all entry paths are protected just because an HTTP controller invokes a validator.
 
-## 12. Hành vi lỗi và khả năng quan sát
+## 12. Error behavior and observability
 
-Trong API minh họa, nhóm chọn trả `400` với mã `INVALID_FORMAT` khi một trường sai định dạng. Đây là lựa chọn hợp đồng của ví dụ; dự án cần dùng quy ước lỗi nhất quán của mình.
+In the illustrative API, the team chooses to return `400` with code `INVALID_FORMAT` when a field fails format checks. This is an example contract choice; projects should apply their own consistent error conventions.
 
 ~~~json
 {
@@ -408,11 +408,11 @@ Trong API minh họa, nhóm chọn trả `400` với mã `INVALID_FORMAT` khi m�
 }
 ~~~
 
-Mã `DATE_YYYY_MM_DD` trong response chỉ là mã hiển thị cho hợp đồng ngày; nó không phải chuỗi pattern Java để lập trình viên sao chép. Pattern Java của ví dụ vẫn là `uuuu-MM-dd`.
+The code `DATE_YYYY_MM_DD` in the response is merely a display code for the date contract; it is not a Java pattern string for developers to copy. The example's Java pattern remains `uuuu-MM-dd`.
 
-Phản hồi nên giúp client sửa lỗi nhưng không cần lặp lại nguyên giá trị bị từ chối. Với trường có thể chứa dữ liệu nhạy cảm hoặc ký tự điều khiển, phản chiếu input còn tạo thêm vấn đề cho log hoặc giao diện hiển thị lỗi.
+Responses should help clients correct errors without repeating raw rejected values. For fields that might contain sensitive data or control characters, echoing input also creates issues for logs or error-display UIs.
 
-Bản ghi vận hành có thể chứa:
+Operational records may contain:
 
 ~~~json
 {
@@ -425,67 +425,67 @@ Bản ghi vận hành có thể chứa:
 }
 ~~~
 
-Tên trường và reason code lấy từ tập hữu hạn của hợp đồng, không lấy tùy ý từ client. Không đưa raw input làm tên metric hoặc nhãn có số lượng giá trị không giới hạn.
+Field names and reason codes come from the contract's finite set, never arbitrarily from clients. Do not use raw inputs as metric names or unbounded labels.
 
-Đặc tả cũng cần quyết định trả lỗi đầu tiên hay một tập lỗi bị giới hạn. Nếu trả lỗi đầu tiên như đoạn Java minh họa, không được dùng thứ tự lỗi để suy ra request đã hợp lệ ở các bước chưa chạy. Một field sai đủ để từ chối request; các field còn lại có thể chưa được đánh giá.
+The specification must also decide whether to return the first error or a bounded set of errors. If returning the first error as in the Java snippet, never infer from error order that the request is valid on unevaluated steps. One bad field suffices to reject the request; remaining fields may not have been evaluated.
 
-Khi dịch thông báo lỗi sang ngôn ngữ khác, mã hợp đồng cần ổn định để client tích hợp. Không dùng nội dung exception của parser làm API công khai vì nội dung đó có thể thay đổi khi nâng phiên bản thư viện.
+When localizing error messages, contract codes must remain stable for client integration. Do not expose raw parser exception messages as public APIs since their text can change across library upgrades.
 
-## 13. Tiêu chí nghiệm thu và ca biên
+## 13. Acceptance criteria and boundary cases
 
-Bảng dưới đây mô tả các ca cần thiết để nghiệm thu hợp đồng minh họa. Nó là đặc tả kiểm thử, không phải kết quả đã thực thi.
+The table below describes cases required to sign off on the illustrative contract. It is a test specification, not a report of executed results.
 
-| Ca | Dữ liệu | Kết quả mong đợi |
+| Case | Data | Expected outcome |
 | --- | --- | --- |
-| T01 | `ORD-00004217` | Qua định dạng mã |
-| T02 | `prefix-ORD-00004217` | Bị từ chối; không dùng substring hợp lệ |
-| T03 | `ORD-00004217-suffix` | Bị từ chối |
-| T04 | `ord-00004217` | Bị từ chối; không đổi hoa ngầm |
-| T05 | Mã có một space, tab hoặc newline ở cuối | Bị từ chối |
-| T06 | `ORD-` với 7 hoặc 9 chữ số | Bị từ chối |
-| T07 | Chữ số full-width hoặc U+200B trong mã | Bị từ chối theo miền ASCII |
-| T08 | JSON escape `\u004F` thay cho `O` ở đầu mã | Qua định dạng giá trị sau giải mã |
-| T09 | Literal `%4F` thay cho `O` trong JSON string | Bị từ chối; không URL-decode |
-| T10 | `2028-02-29` | Parse được ngày lịch hợp lệ |
-| T11 | `2027-02-29` hoặc `2028-04-31` | Bị từ chối; không tự điều chỉnh |
-| T12 | `2028-2-9`, `29/02/2028` | Bị từ chối do biểu diễn khác |
-| T13 | `0000-01-01` | Bị từ chối do chính sách năm |
-| T14 | `0001-01-01`, `9999-12-31` | Qua hợp đồng định dạng ngày; còn kiểm tra nghiệp vụ |
-| T15 | Ngày nối thêm giờ hoặc offset | Bị từ chối; field không phải timestamp |
-| T16 | `0.00`, `1.00`, `999999999.99` | Qua định dạng số tiền |
-| T17 | `1000000000.00` | Bị từ chối do phần nguyên vượt giới hạn |
-| T18 | `01.00`, `+1.00`, `-1.00`, `1e2` | Bị từ chối |
-| T19 | `1,00`, `1.0`, `1.000` | Bị từ chối; không đổi locale hoặc làm tròn |
-| T20 | JSON number thay vì string số tiền | Bị từ chối ở tầng kiểm tra kiểu |
-| T21 | `USD` và `usd` | `USD` qua format; `usd` bị từ chối |
-| T22 | `ZZZ` | Qua hình dạng currency; tập hỗ trợ được kiểm tra riêng |
-| T23 | Thiếu/null/rỗng ở một trường bắt buộc | Bị từ chối |
-| T24 | Một trường rất dài nhưng có tiền tố đúng | Bị từ chối trước regex hoặc parse trường |
-| T25 | Payload sai định dạng chứa dữ liệu nhạy cảm | Không có bản ghi đơn; response/log không phản chiếu raw value |
+| T01 | `ORD-00004217` | Passes ID format |
+| T02 | `prefix-ORD-00004217` | Rejected; valid substring not used |
+| T03 | `ORD-00004217-suffix` | Rejected |
+| T04 | `ord-00004217` | Rejected; not implicitly uppercased |
+| T05 | ID with trailing space, tab, or newline | Rejected |
+| T06 | `ORD-` with 7 or 9 digits | Rejected |
+| T07 | Full-width digits or U+200B inside ID | Rejected per ASCII domain |
+| T08 | JSON escape `\u004F` instead of leading `O` | Passes decoded value format |
+| T09 | Literal `%4F` instead of `O` in JSON string | Rejected; not URL-decoded |
+| T10 | `2028-02-29` | Parsed as valid calendar date |
+| T11 | `2027-02-29` or `2028-04-31` | Rejected; not auto-adjusted |
+| T12 | `2028-2-9`, `29/02/2028` | Rejected due to different representation |
+| T13 | `0000-01-01` | Rejected per year policy |
+| T14 | `0001-01-01`, `9999-12-31` | Passes date format contract; business checks still apply |
+| T15 | Date with appended time or offset | Rejected; field is not a timestamp |
+| T16 | `0.00`, `1.00`, `999999999.99` | Passes amount format |
+| T17 | `1000000000.00` | Rejected due to integer part exceeding limit |
+| T18 | `01.00`, `+1.00`, `-1.00`, `1e2` | Rejected |
+| T19 | `1,00`, `1.0`, `1.000` | Rejected; no locale swap or rounding |
+| T20 | JSON number instead of amount string | Rejected at type-checking layer |
+| T21 | `USD` and `usd` | `USD` passes format; `usd` rejected |
+| T22 | `ZZZ` | Passes currency shape; supported set checked separately |
+| T23 | Missing/null/empty on a required field | Rejected |
+| T24 | Very long field with valid prefix | Rejected before field regex or parsing |
+| T25 | Malformed payload containing sensitive data | No order record created; response/log do not echo raw value |
 
-Với ngày, thêm ca kiểm thử ở thời điểm chuyển năm giúp phát hiện việc vô tình dùng year theo tuần. Với số, kiểm tra trên các locale triển khai khác nhau giúp chứng minh cấu hình máy chủ không làm thay đổi miền chấp nhận.
+For dates, adding test cases across year transitions helps catch accidental use of week-based year. For numbers, testing under different deployment locales helps prove server settings do not alter the accepted domain.
 
-Để xác nhận tính nhất quán, nhóm có thể kiểm tra tính chất: với giá trị đã được chấp nhận, định dạng lại theo **chính formatter và hợp đồng canonical đã chốt** phải cho biểu diễn mong muốn. Không áp dụng tính chất “string gốc luôn giống string đã format” cho mọi parser mà chưa định nghĩa canonical form.
+To verify consistency, the team can check the property: for accepted values, re-formatting using **the exact agreed formatter and canonical contract** must yield the intended representation. Do not apply "original string always equals formatted string" to every parser without defining canonical forms first.
 
-Những ca trên cần đi qua cả validator đơn vị và đường vào thật ở mức thích hợp. Chẳng hạn, chỉ gọi phương thức Java bằng một `String` không kiểm chứng được việc JSON mapper có từ chối kiểu number ở T20 hay không.
+These cases must run through both unit validators and real entry paths as appropriate. For example, calling a Java method with a `String` alone does not verify whether the JSON mapper rejects numeric types in T20.
 
-Đối với FMT-008, chỉ xem HTTP status chưa đủ. Bằng chứng cần quan sát được đơn hàng và sự kiện nghiệp vụ tương ứng trong môi trường kiểm thử.
+For FMT-008, checking HTTP status alone is insufficient. Evidence must observe the corresponding order store and business events in the test environment.
 
-## 14. Quản lý thay đổi và giới hạn bảo vệ
+## 14. Change management and guardrails
 
-Thay đổi một regex có thể thay đổi tập dữ liệu được chấp nhận như một thay đổi API thực sự. Ví dụ, mở mã từ tám lên mười chữ số ảnh hưởng producer, schema, UI, database và các nơi dùng mã làm khóa. Siết từ “không phân biệt hoa/thường” sang “chỉ viết hoa” có thể làm client cũ thất bại.
+Changing a regex can alter the accepted dataset just like a breaking API change. For example, expanding an ID from eight to ten digits affects producers, schemas, UI, databases, and places using the ID as a key. Tightening from "case-insensitive" to "uppercase only" can break existing clients.
 
-Một thay đổi định dạng nên chỉ ra:
+A format change should specify:
 
-- Hợp đồng cũ và mới khác nhau ở biểu diễn nào.
-- Ai đang phát sinh những biểu diễn bị ảnh hưởng.
-- Thứ tự cập nhật producer và consumer.
-- Cách phân biệt phiên bản nếu hai dạng cùng tồn tại.
-- Dữ liệu cũ được so sánh, hiển thị và tra cứu như thế nào.
-- Ca biên nào bảo vệ quyết định mới.
+- Which representations differ between old and new contracts.
+- Who produces the affected representations.
+- Rollout order between producers and consumers.
+- How versions are distinguished if both forms coexist.
+- How legacy data is compared, displayed, and queried.
+- Which boundary cases protect the new decision.
 
-Không chấp nhận đồng thời mọi định dạng lịch sử bằng một chuỗi fallback không được công bố. Nếu một API cần hỗ trợ hai dạng, phải xác định rõ cách phân biệt và ưu tiên; tránh trường hợp cùng chuỗi được diễn giải thành hai ngày hoặc hai số khác nhau.
+Do not simultaneously accept all historical formats via an undocumented fallback chain. If an API must support two forms, specify clearly how to distinguish and prioritize them; avoid situations where the same string can be interpreted as two different dates or numbers.
 
-Cuối cùng, format validation chỉ chứng minh một giá trị thuộc miền biểu diễn đã chốt. Nó không thay thế truy vấn tham số hóa, bảo vệ ngữ cảnh hiển thị, phân quyền đối tượng, kiểm tra nghiệp vụ hoặc bảo đảm tính nhất quán khi ghi dữ liệu.
+Finally, format validation proves only that a value belongs to the agreed representation domain. It does not replace parameterized queries, output-context protection, object-level authorization, business validation, or consistency protections during data writes.
 
-Một yêu cầu tốt nêu được định dạng nào được nhận, kiểm tra ở biểu diễn nào, dùng toàn bộ chuỗi hay parser nào, có phép biến đổi nào được phép và phải dừng ở đâu nếu thất bại. Những chi tiết đó giúp nhóm chuyển một câu “input phải đúng format” thành kiểm soát có thể triển khai, truy vết và nghiệm thu.
+A good requirement states which formats are accepted, on which representation they are checked, whether whole-string matching or which parser applies, which transformations are permitted, and where execution must stop on failure. Those details help the team turn "input must have valid format" into an implementable, traceable, and verifiable control.

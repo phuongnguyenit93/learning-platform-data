@@ -1,466 +1,466 @@
-# Kiểm tra giấy tờ — Xác minh tài liệu định danh trong quy trình identity proofing
+# Document Verification — Verifying Identity Documents in Identity Proofing
 
-**Kiểm tra giấy tờ (document verification)** là quá trình đánh giá một tài liệu định danh có hợp lệ, còn giá trị và có dấu hiệu bị sửa đổi hoặc làm giả hay không, sau đó xác định tài liệu có đủ phù hợp để làm bằng chứng trong một quy trình **identity proofing** hay không. Tài liệu có thể là căn cước, hộ chiếu, giấy phép lái xe, thẻ cư trú hoặc giấy tờ khác được pháp luật và chính sách của dịch vụ chấp nhận.
+**Document verification** is the process of evaluating whether an identity document is valid, current, and free from signs of alteration or forgery, and then determining whether the document is suitable as evidence in an **identity proofing** workflow. The document may be a national ID card, passport, driver's license, residence permit, or other document accepted by law and service policy.
 
-Kiểm tra giấy tờ chỉ là một phần của identity proofing. Một hình ảnh giấy tờ trông thật không tự chứng minh người đang gửi hồ sơ là người được ghi trên giấy tờ; OCR đọc đúng họ tên cũng không chứng minh tài liệu là thật; chữ ký số của chip cũng không tự chứng minh giấy tờ chưa bị báo mất hoặc người trình diện là chủ thể hợp pháp. Quy trình tốt phải đánh giá riêng **tính xác thực của tài liệu**, **tính hợp lệ của dữ liệu**, **mối liên hệ giữa người trình diện và ảnh/chủ thể trên giấy tờ**, cùng **mức tin cậy cần thiết cho dịch vụ**.
+Document verification is only one part of identity proofing. A genuine-looking document photo does not by itself prove the submitter is the person named on the document; OCR accurately reading a full name does not prove the document is real; and a valid chip digital signature does not by itself prove the document has not been reported lost or that the presenter is its lawful holder. A sound process must separately evaluate **document authenticity**, **data validity**, **the link between the presenter and the document photo/subject**, and **the trust level required for the service**.
 
-Trong module SECURITY_AUTHENTICATION_FUNDAMENTALS, người học cần hiểu bằng chứng danh tính, ranh giới tin cậy và cách giảm gian lận trong các luồng đăng ký, khôi phục tài khoản hoặc cấp quyền truy cập. Bài này tập trung vào việc kiểm tra giấy tờ theo hướng có thể kiểm thử, bảo vệ dữ liệu cá nhân và không đánh đồng một kết quả kiểm tra tự động với kết luận chắc chắn về danh tính.
+In the SECURITY_AUTHENTICATION_FUNDAMENTALS module, learners need to understand identity evidence, trust boundaries, and how to reduce fraud in registration, account recovery, or access-granting flows. This lesson focuses on document verification in a way that is testable, protects personal data, and avoids equating a single automated check result with a definitive identity conclusion.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vai trò và giới hạn của giấy tờ định danh trong identity proofing.
-2. Phân biệt kiểm tra tính xác thực tài liệu, kiểm tra dữ liệu, kiểm tra hiệu lực và đối chiếu người trình diện.
-3. Thiết kế quy trình thu nhận ảnh/chip, kiểm tra chất lượng, OCR, kiểm tra dấu hiệu giả mạo và xác minh nguồn phát hành.
-4. Hiểu vai trò của MRZ, barcode, NFC chip, chữ ký số, ảnh chân dung và các đặc điểm bảo an.
-5. Phân biệt face matching với face liveness/presentation attack detection (PAD).
-6. Xây dựng quyết định pass/review/fail dựa trên bằng chứng, rủi ro và ngưỡng được kiểm định.
-7. Bảo vệ ảnh giấy tờ, dữ liệu OCR, dữ liệu sinh trắc và audit trail theo nguyên tắc tối thiểu hóa.
-8. Nhận diện các tấn công như giấy tờ giả, ảnh chụp màn hình, thay ảnh, replay, deepfake, document tampering và social engineering.
-9. Viết tiêu chí kiểm thử cho cả luồng tự động, kiểm tra thủ công, ngoại lệ và khiếu nại.
+1. Explain the role and limitations of identity documents in identity proofing.
+2. Distinguish document authenticity checks, data checks, validity checks, and presenter matching.
+3. Design workflows for image/chip capture, quality checks, OCR, tampering checks, and issuing-source verification.
+4. Understand the roles of MRZ, barcodes, NFC chips, digital signatures, portrait photos, and security features.
+5. Distinguish face matching from face liveness/presentation attack detection (PAD).
+6. Build pass/review/fail decisions based on evidence, risk, and validated thresholds.
+7. Protect document images, OCR data, biometric data, and audit trails under minimization principles.
+8. Recognize attacks such as forged documents, screen captures, photo substitution, replay, deepfakes, document tampering, and social engineering.
+9. Write acceptance criteria for automated flows, manual review, exceptions, and appeals.
 
-## 2. Giấy tờ chứng minh điều gì?
+## 2. What Does a Document Prove?
 
-Giấy tờ định danh là bằng chứng do một tổ chức phát hành, thường là cơ quan nhà nước hoặc tổ chức được ủy quyền. Tài liệu có thể chứa họ tên, ngày sinh, ảnh, số định danh, quốc tịch, ngày cấp, ngày hết hạn và các yếu tố bảo an.
+An identity document is evidence issued by an organization, typically a government agency or authorized body. A document may contain full name, date of birth, photo, ID number, nationality, issue date, expiration date, and security features.
 
-Khi kiểm tra, cần tách ít nhất bốn câu hỏi:
+During verification, separate at least four questions:
 
-| Câu hỏi | Điều cần xác minh | Ví dụ bằng chứng |
+| Question | What Needs to Be Verified | Example Evidence |
 | --- | --- | --- |
-| **Tài liệu có thật không?** | Tài liệu có được phát hành bởi nguồn được chấp nhận và có dấu hiệu giả/sửa không? | Đặc điểm bảo an, dữ liệu chip có chữ ký hợp lệ, kiểm tra với nguồn phát hành. |
-| **Dữ liệu có nhất quán không?** | Các vùng thông tin có khớp nhau và đúng định dạng không? | OCR so với MRZ/barcode, ngày tháng, số tài liệu, checksum. |
-| **Tài liệu còn hiệu lực không?** | Tài liệu còn trong thời hạn và chưa bị hủy/thu hồi theo nguồn có thẩm quyền không? | Ngày hết hạn, trạng thái từ issuer hoặc dịch vụ xác minh đáng tin. |
-| **Người đang trình diện có liên hệ với tài liệu không?** | Người thực hiện quy trình có phải người trong ảnh hoặc chủ thể được ghi nhận không? | Face comparison, kiểm tra hiện diện/liveness, kiểm tra trực tiếp hoặc bằng chứng bổ sung. |
+| **Is the document genuine?** | Was it issued by an accepted source and free of signs of forgery/tampering? | Security features, chip data with valid signature, check with issuing source. |
+| **Is the data consistent?** | Do information fields match each other and conform to format? | OCR vs. MRZ/barcode, dates, document number, checksums. |
+| **Is the document still valid?** | Is the document unexpired and not canceled/revoked per an authoritative source? | Expiration date, status from issuer or trusted verification service. |
+| **Is the presenter linked to the document?** | Is the person performing the workflow the person in the photo or recorded subject? | Face comparison, presence/liveness check, in-person check, or supplemental evidence. |
 
-Không phải tài liệu nào cũng cung cấp được tất cả loại bằng chứng. Ví dụ, một giấy tờ không có chip NFC có thể vẫn là tài liệu hợp lệ nếu có phương thức kiểm tra khác. Chính sách phải nêu rõ loại giấy tờ nào được chấp nhận và bằng chứng nào được yêu cầu cho từng mức rủi ro.
+Not every document can supply every type of evidence. For example, a document without an NFC chip may still be valid if other verification methods exist. Policy must clearly state which document types are accepted and which evidence is required for each risk level.
 
-### 2.1. Kiểm tra giấy tờ khác với xác minh danh tính toàn diện
+### 2.1. Document Verification Differs from Comprehensive Identity Proofing
 
-Một kết quả document verification có thể kết luận rằng hình ảnh/tài liệu có vẻ hợp lệ theo những phép kiểm tra đã thực hiện. Identity proofing còn có thể cần xác minh người trình diện, đối chiếu thuộc tính với nguồn có thẩm quyền, kiểm tra tính duy nhất hoặc xác minh liên hệ với tài khoản/tổ chức.
+A document verification result may conclude that an image/document appears valid under the checks performed. Identity proofing may additionally require verifying the presenter, matching attributes against an authoritative source, checking uniqueness, or verifying organizational/account linkage.
 
-Ví dụ: attacker sử dụng hộ chiếu thật bị đánh cắp. Kiểm tra chip và chữ ký có thể thành công vì tài liệu là thật. Nhưng người cầm hộ chiếu có thể không phải chủ thể hợp pháp. Vì vậy, kiểm tra tài liệu và kiểm tra người trình diện là hai lớp riêng.
+For example: an attacker uses a genuine stolen passport. Chip and signature checks may pass because the document itself is real. However, the person holding the passport may not be the lawful subject. Therefore, document checks and presenter checks are two separate layers.
 
-## 3. Phân loại tài liệu và chính sách chấp nhận
+## 3. Document Classification and Acceptance Policy
 
-Không nên dùng một quy tắc chung cho mọi loại giấy tờ. Mỗi loại có cấu trúc, cơ quan phát hành, tính năng bảo an, cách đọc và khả năng kiểm tra khác nhau.
+Do not apply one universal rule to every document type. Each type differs in structure, issuing authority, security features, reading methods, and verifiability.
 
-| Loại tài liệu | Dữ liệu thường có | Cách kiểm tra có thể áp dụng | Lưu ý |
+| Document Type | Typical Data | Applicable Checks | Notes |
 | --- | --- | --- | --- |
-| Căn cước/thẻ định danh | Họ tên, ngày sinh, số định danh, ảnh, ngày cấp/hết hạn | Kiểm tra layout/đặc điểm bảo an, OCR, mã 2D, nguồn xác minh nếu có | Mẫu tài liệu thay đổi theo quốc gia và phiên bản. |
-| Hộ chiếu | Trang dữ liệu, ảnh, MRZ; một số loại có chip điện tử | Kiểm tra MRZ, vùng ảnh, dữ liệu chip và chữ ký số nếu có | Chip điện tử không có trên mọi hộ chiếu hoặc mọi thế hệ. |
-| Giấy phép lái xe | Thông tin cá nhân, ảnh, hạng/điều kiện lái xe, ngày hết hạn | OCR, barcode, mẫu bảo an và nguồn cấp phép nếu được phép | Không phải lúc nào cũng được chấp nhận làm bằng chứng cho mọi dịch vụ. |
-| Thẻ cư trú/visa | Thông tin định danh và trạng thái cư trú/nhập cảnh | Kiểm tra định dạng, thời hạn, mã/ chip và nguồn có thẩm quyền | Quyền cư trú và danh tính là hai thuộc tính khác nhau. |
-| Thẻ nhân viên/sinh viên | Tên, ảnh, mã tổ chức, đơn vị | Đối chiếu hệ thống tổ chức hoặc người quản lý phát hành | Chỉ chứng minh quan hệ trong phạm vi tổ chức nếu nguồn đáng tin. |
-| Giấy tờ điện tử có chữ ký | Thuộc tính danh tính, chữ ký/chứng thư số | Xác minh chữ ký, chuỗi tin cậy, trạng thái chứng thư và issuer | Chữ ký hợp lệ không tự chứng minh nội dung đúng ngoài phạm vi issuer xác nhận. |
+| National ID / identity card | Name, DOB, ID number, photo, issue/expiry dates | Layout/security feature checks, OCR, 2D codes, verification source if available | Templates vary by country and version. |
+| Passport | Data page, photo, MRZ; some types include an electronic chip | MRZ, photo zone, chip data, and digital signature if present | Electronic chips are not present on all passports or generations. |
+| Driver's license | Personal info, photo, license class/conditions, expiry | OCR, barcode, security template, and licensing source if permitted | Not always accepted as evidence for every service. |
+| Residence permit / visa | Identity info and residency/entry status | Format, validity, codes/chip, and authoritative source checks | Residency rights and identity are distinct attributes. |
+| Employee / student card | Name, photo, org ID, unit | Match against organizational system or issuing administrator | Only proves organizational affiliation if source is trusted. |
+| Digitally signed electronic document | Identity attributes, digital signature/certificate | Verify signature, trust chain, certificate status, and issuer | A valid signature does not prove content accuracy outside issuer attestation scope. |
 
-### 3.1. Chính sách chấp nhận phải được công bố
+### 3.1. Acceptance Policy Must Be Published
 
-Trước khi thu thập, dịch vụ cần xác định:
-- Những loại tài liệu và quốc gia phát hành nào được chấp nhận.
-- Phiên bản tài liệu tối thiểu hoặc ngày cấp có liên quan.
-- Tài liệu hết hạn có được chấp nhận trong trường hợp đặc biệt không.
-- Có yêu cầu chip/NFC, đối chiếu ảnh hoặc nguồn xác minh độc lập không.
-- Có chấp nhận giấy tờ tạm thời, giấy tờ số hoặc bản sao có chứng thực không.
-- Trường hợp nào cần review thủ công hoặc bằng chứng thay thế.
-- Cách xử lý tài liệu hư hỏng, tên không dấu, khác thứ tự tên hoặc dữ liệu không khớp do quy tắc địa phương.
+Before collection, the service needs to define:
+- Which document types and issuing countries are accepted.
+- Minimum document version or relevant issue date.
+- Whether expired documents are accepted under special exceptions.
+- Whether chip/NFC, photo comparison, or independent source verification is required.
+- Whether temporary, digital, or certified copy documents are accepted.
+- When manual review or alternative evidence is needed.
+- How to handle damaged documents, diacritic-less names, differing name order, or local formatting mismatches.
 
-Không tự suy ra chính sách pháp lý từ hình thức tài liệu. Yêu cầu pháp lý khác nhau theo quốc gia, ngành, mục đích và loại giao dịch; cần xác nhận với bộ phận pháp chế/tuân thủ và cơ quan có thẩm quyền trước khi triển khai.
+Do not infer legal policy from document appearance. Legal requirements differ by country, industry, purpose, and transaction type; confirm with legal/compliance teams and relevant authorities before deployment.
 
-## 4. Quy trình kiểm tra giấy tờ từ đầu đến cuối
+## 4. End-to-End Document Verification Workflow
 
-Một quy trình thường gồm nhiều bước. Không nên đưa ra kết luận chỉ từ OCR hoặc một điểm số của nhà cung cấp.
+A workflow typically spans multiple steps. Never reach a conclusion solely from OCR or a single vendor score.
 
 ~~~mermaid
 flowchart TD
-    A["Thông báo mục đích và thu thập tối thiểu"] --> B["Chọn loại tài liệu được chấp nhận"]
-    B --> C["Thu nhận ảnh hoặc đọc chip"]
-    C --> D["Kiểm tra chất lượng và tính đầy đủ"]
-    D --> E{"Ảnh đủ chất lượng?"}
-    E -->|Không| F["Yêu cầu chụp lại / phương thức thay thế"]
+    A["Disclose purpose and collect minimally"] --> B["Select accepted document type"]
+    B --> C["Capture images or read chip"]
+    C --> D["Check quality and completeness"]
+    D --> E{"Sufficient image quality?"}
+    E -->|No| F["Request recapture / alternative method"]
     F --> C
-    E -->|Có| G["OCR và trích xuất thuộc tính"]
-    G --> H["Kiểm tra cấu trúc, MRZ/barcode/chip"]
-    H --> I["Kiểm tra dấu hiệu giả mạo và hiệu lực"]
-    I --> J["Đối chiếu ảnh người trình diện nếu policy yêu cầu"]
-    J --> K["Đánh giá rủi ro và nguồn bằng chứng"]
-    K --> L{"Kết quả"}
-    L -->|Đủ bằng chứng| M["Chấp nhận theo assurance policy"]
-    L -->|Chưa rõ| N["Review thủ công / yêu cầu bằng chứng bổ sung"]
-    L -->|Có dấu hiệu gian lận| O["Từ chối hoặc chuyển quy trình fraud"]
-    M --> P["Lưu kết quả tối thiểu và audit"]
+    E -->|Yes| G["OCR and extract attributes"]
+    G --> H["Check structure, MRZ/barcode/chip"]
+    H --> I["Check tampering signs and validity"]
+    I --> J["Match presenter photo if policy requires"]
+    J --> K["Evaluate risk and evidence sources"]
+    K --> L{"Result"}
+    L -->|Sufficient evidence| M["Accept per assurance policy"]
+    L -->|Unclear| N["Manual review / request supplemental evidence"]
+    L -->|Fraud indicators| O["Reject or route to fraud workflow"]
+    M --> P["Store minimal result and audit"]
     N --> P
     O --> P
 ~~~
 
-### 4.1. Bước 1 — Thông báo và thu thập có mục đích
+### 4.1. Step 1 — Notice and Purposeful Collection
 
-Trước khi yêu cầu người dùng chụp giấy tờ, hãy giải thích:
-- Vì sao cần kiểm tra giấy tờ và dịch vụ sẽ dùng kết quả cho việc gì.
-- Loại giấy tờ nào được chấp nhận.
-- Những trường dữ liệu nào sẽ được đọc.
-- Có dùng nhà cung cấp xử lý bên ngoài hoặc kiểm tra sinh trắc hay không.
-- Dữ liệu nào được lưu, thời gian lưu và cách yêu cầu hỗ trợ/xóa theo chính sách.
-- Người dùng có phương thức thay thế nào nếu không thể dùng camera, NFC hoặc sinh trắc.
+Before asking users to photograph a document, explain:
+- Why document verification is required and what the service will use the result for.
+- Which document types are accepted.
+- Which data fields will be read.
+- Whether external processing vendors or biometric checks are used.
+- Which data is retained, retention period, and how to request support/deletion per policy.
+- Which alternative methods are available if the user cannot use a camera, NFC, or biometrics.
 
-Không thu thập toàn bộ giấy tờ nếu chỉ cần xác minh một thuộc tính. Không yêu cầu chụp mặt sau nếu loại tài liệu và policy không cần. Nếu chỉ cần xác nhận tuổi hoặc quốc gia cư trú, cân nhắc giải pháp chỉ trả kết quả thuộc tính cần thiết thay vì lưu ảnh đầy đủ.
+Do not collect an entire document if only one attribute needs verification. Do not require photographing the back side if the document type and policy do not need it. If only age or country of residence needs confirmation, consider solutions returning only the needed attribute result instead of storing full images.
 
-### 4.2. Bước 2 — Thu nhận ảnh hoặc dữ liệu chip
+### 4.2. Step 2 — Capturing Images or Chip Data
 
-Khi chụp ảnh:
-- Hướng dẫn đặt giấy tờ trên nền phù hợp, đủ sáng, tránh phản chiếu và không che góc.
-- Chụp đủ bốn cạnh, không cắt mất vùng MRZ, barcode hoặc yếu tố bảo an.
-- Tránh làm mờ, rung, méo phối cảnh và ảnh bị nén quá mức.
-- Kiểm tra ảnh có phải ảnh trực tiếp từ luồng capture được yêu cầu hay là file không được phép.
-- Nếu chấp nhận upload, xác định rõ loại file, kích thước, metadata và cách xử lý ảnh chỉnh sửa.
+When taking photos:
+- Instruct placing the document on a suitable background, well-lit, avoiding glare, and without covering corners.
+- Capture all four edges without cropping MRZ, barcodes, or security elements.
+- Avoid blur, shake, perspective distortion, and excessive compression.
+- Check whether the image is live from the required capture flow or an impermissible file.
+- If uploads are accepted, clearly define file types, size, metadata, and handling of edited images.
 
-Capture SDK có thể giúp kiểm soát chất lượng và phát hiện một số bất thường, nhưng không phải bằng chứng độc lập rằng ảnh đến từ giấy tờ vật lý thật. Một ảnh chất lượng cao vẫn có thể là ảnh chụp lại màn hình hoặc tài liệu giả được in tinh vi.
+A capture SDK can help enforce quality and detect certain anomalies, but it is not standalone proof that an image comes from a genuine physical document. A high-quality image can still be a photo of a screen or a finely printed forgery.
 
-Nếu đọc chip NFC:
-- Yêu cầu người dùng đặt thiết bị đúng vị trí và giữ ổn định.
-- Đọc dữ liệu theo quy trình và tiêu chuẩn phù hợp của tài liệu.
-- Xác minh chữ ký/chứng thư của dữ liệu chip bằng trust anchor và danh sách issuer được chấp nhận.
-- Kiểm tra dữ liệu chip có khớp với trang in và ảnh người trình diện hay không.
-- Xử lý lỗi chip, thiết bị không hỗ trợ hoặc chứng thư không xác minh được theo nhánh riêng; không tự coi mọi lỗi đọc chip là gian lận.
+When reading an NFC chip:
+- Guide the user to position the device properly and hold steady.
+- Read data according to the document's appropriate protocol and standard.
+- Verify the chip data's signature/certificate against an accepted trust anchor and issuer list.
+- Check that chip data matches the printed page and presenter photo.
+- Handle chip errors, unsupported devices, or unverifiable certificates in a separate branch; do not assume every chip read failure is fraud.
 
-## 5. Chất lượng ảnh và OCR
+## 5. Image Quality and OCR
 
-**OCR (Optical Character Recognition)** chuyển hình ảnh văn bản thành dữ liệu có cấu trúc, ví dụ họ tên, số tài liệu và ngày sinh. OCR giúp giảm nhập tay nhưng có thể nhầm ký tự, đặc biệt khi ảnh mờ, chữ nhỏ, font đặc thù, dấu tiếng Việt hoặc tài liệu nhiều ngôn ngữ.
+**OCR (Optical Character Recognition)** converts text images into structured data, such as full name, document number, and date of birth. OCR reduces manual typing but can misread characters, especially with blurry images, small text, special fonts, Vietnamese diacritics, or multilingual documents.
 
-Ví dụ các ký tự dễ nhầm: O/0, I/1, B/8, S/5. Một kết quả OCR có độ tin cậy cao chỉ có nghĩa hệ thống tự tin về việc đọc ký tự; nó không chứng minh tài liệu thật hoặc người dùng là chủ thể.
+Commonly confused characters: O/0, I/1, B/8, S/5. High OCR confidence only means the system is confident in reading characters; it does not prove the document is genuine or the user is the subject.
 
-### 5.1. Kiểm tra chất lượng trước OCR
+### 5.1. Pre-OCR Quality Checks
 
-Các tín hiệu có thể đánh giá:
-- Độ phân giải và kích thước vùng tài liệu.
-- Độ nét, độ tương phản, ánh sáng và phản chiếu.
-- Góc nghiêng, phối cảnh và méo hình.
-- Bốn cạnh tài liệu có xuất hiện đầy đủ không.
-- Vùng ảnh chân dung, chữ, MRZ và barcode có bị che/cắt không.
-- Dấu hiệu ghép ảnh, viền bất thường hoặc nén không đồng đều.
+Signals that can be evaluated:
+- Resolution and document region dimensions.
+- Sharpness, contrast, lighting, and glare.
+- Tilt angle, perspective, and geometric distortion.
+- Whether all four document edges are fully visible.
+- Whether portrait, text, MRZ, and barcode regions are obscured or cropped.
+- Signs of splicing, unnatural edges, or uneven compression.
 
-Chất lượng kém nên dẫn tới yêu cầu chụp lại hoặc phương thức khác, thay vì tự động kết luận người dùng gian lận. Cần giới hạn số lần chụp lại hợp lý để tránh tạo vòng lặp gây khó khăn cho người dùng có thiết bị/camera kém.
+Poor quality should prompt a recapture request or alternative method, rather than automatically concluding the user is fraudulent. Cap retry attempts reasonably to avoid trapping users with low-end devices/cameras in an endless loop.
 
-### 5.2. Đối chiếu nhiều vùng dữ liệu
+### 5.2. Cross-Checking Multiple Data Regions
 
-Nếu tài liệu có nhiều vùng biểu diễn cùng thuộc tính, so sánh chúng:
-- Tên/ngày sinh trên vùng in với OCR.
-- Dữ liệu MRZ với vùng thông tin in.
-- Barcode/QR với các thuộc tính được in, nếu định dạng được hiểu và xác minh.
-- Dữ liệu chip NFC với trang dữ liệu và ảnh in.
-- Ngày cấp/hết hạn và số tài liệu với cấu trúc hợp lệ của loại giấy tờ.
+If a document represents the same attributes across multiple zones, compare them:
+- Printed name/DOB vs. OCR.
+- MRZ data vs. printed fields.
+- Barcode/QR vs. printed attributes, if the format is understood and verifiable.
+- NFC chip data vs. printed data page and portrait photo.
+- Issue/expiration dates and document number vs. valid format rules for that document type.
 
-Không tự sửa dữ liệu OCR để khớp một cách âm thầm. Nếu có sai lệch, ghi nhận trường nào không khớp, mức độ chắc chắn và quy trình review. Các quy tắc chuẩn hóa tên, dấu, khoảng trắng và thứ tự họ tên phải được định nghĩa theo quốc gia/tài liệu.
+Do not silently auto-correct OCR data to force a match. When discrepancies exist, log which field mismatches, confidence level, and review workflow. Rules for normalizing names, diacritics, whitespace, and name order must be defined per country/document.
 
-## 6. MRZ, barcode và chip điện tử
+## 6. MRZ, Barcodes, and Electronic Chips
 
 ### 6.1. MRZ (Machine Readable Zone)
 
-MRZ là vùng ký tự máy đọc được trên một số hộ chiếu và giấy tờ du lịch. Nó có định dạng, vị trí và các trường được quy định. Một số trường có **check digit** để phát hiện lỗi nhập/đọc.
+The MRZ is a machine-readable character area on some passports and travel documents. It has standardized formatting, placement, and fields. Certain fields carry **check digits** to detect input/read errors.
 
-Check digit giúp kiểm tra tính nhất quán của dữ liệu theo thuật toán định dạng. Nó **không phải chữ ký mật mã** và không chứng minh giấy tờ thật. Attacker có thể tạo dữ liệu giả với check digit đúng. Vì vậy MRZ phải được dùng như một nguồn dữ liệu để so sánh, không phải bằng chứng xác thực duy nhất.
+Check digits help verify data consistency according to formatting algorithms. They are **not cryptographic signatures** and do not prove a document is real. An attacker can fabricate fake data with valid check digits. Thus, MRZ must be used as a data source for comparison, not as standalone proof of authenticity.
 
-### 6.2. Barcode và QR code
+### 6.2. Barcodes and QR Codes
 
-Barcode/QR có thể chứa dữ liệu được in trên giấy tờ hoặc mã tham chiếu tới nguồn xác minh. Cần:
-- Giải mã theo chuẩn của loại tài liệu, không tự đoán format.
-- Kiểm tra checksum/chữ ký nếu định dạng hỗ trợ.
-- Đối chiếu dữ liệu giải mã với vùng in.
-- Nếu mã chỉ là URL hoặc ID tra cứu, chỉ truy cập endpoint issuer đã xác minh; không mở URL tùy ý từ mã QR.
-- Không coi việc mã đọc được là bằng chứng tài liệu thật.
+Barcodes/QR codes can hold data printed on the document or a reference ID to a verification source. You must:
+- Decode according to the document type's standard, without guessing formats.
+- Verify checksums/signatures if supported by the format.
+- Match decoded data against printed fields.
+- If the code is a URL or lookup ID, only query verified issuer endpoints; never open arbitrary URLs from QR codes.
+- Never treat readability of a code as proof of document authenticity.
 
-Mã 2D có thể bị sao chép từ tài liệu thật sang tài liệu giả. Tính xác thực phụ thuộc vào cơ chế chữ ký, trạng thái nguồn và cách gắn mã với tài liệu cụ thể.
+2D codes can be copied from a real document onto a forged one. Authenticity depends on signature mechanisms, source status, and how the code is bound to the specific document.
 
-### 6.3. Chip NFC và chữ ký số
+### 6.3. NFC Chips and Digital Signatures
 
-Một số hộ chiếu/thẻ điện tử lưu dữ liệu trong chip có thể đọc không tiếp xúc. Quy trình kiểm tra có thể bao gồm:
-- Đọc dữ liệu chip theo giao thức phù hợp.
-- Xác minh chữ ký số trên các nhóm dữ liệu bằng chứng thư phát hành và trust anchor phù hợp.
-- Kiểm tra dữ liệu chip nhất quán với trang dữ liệu in.
-- Kiểm tra cơ chế chống sao chép/chứng minh chip nếu tài liệu và tiêu chuẩn hỗ trợ.
+Some electronic passports/ID cards store data in a contactless chip. Verification workflows can include:
+- Reading chip data via the appropriate protocol.
+- Verifying digital signatures over data groups using the issuing certificate and appropriate trust anchors.
+- Checking that chip data is consistent with the printed data page.
+- Checking anti-cloning/chip proof mechanisms if supported by the document and standard.
 
-**Passive Authentication** xác minh chữ ký trên dữ liệu chip và giúp phát hiện dữ liệu bị thay đổi sau khi phát hành. Nó không tự chứng minh chip đang được đọc là chip gốc trong mọi trường hợp, không chứng minh người cầm hộ chiếu là chủ thể và không tự kiểm tra tài liệu đã bị báo mất/thu hồi. Các cơ chế như Active Authentication hoặc Chip Authentication có thể bổ sung bằng chứng sở hữu chip tùy loại tài liệu.
+**Passive Authentication** verifies signatures over chip data and helps detect post-issuance modification. It does not by itself prove the chip being read is the original chip in all cases, does not prove the passport holder is the subject, and does not automatically check whether the document was reported lost/revoked. Mechanisms like Active Authentication or Chip Authentication can provide additional chip-possession evidence depending on document type.
 
-Không phải mọi tài liệu có chip đều triển khai cùng cơ chế. Chỉ chấp nhận kết quả theo tiêu chuẩn, trust store và quy trình được phê duyệt cho đúng loại tài liệu.
+Not all chipped documents implement the same mechanisms. Only accept results matching approved standards, trust stores, and workflows for the specific document type.
 
-## 7. Kiểm tra tính xác thực và dấu hiệu giả mạo
+## 7. Authenticity Checks and Forgery Detection
 
-Kiểm tra tài liệu có thể kết hợp đặc điểm vật lý, dữ liệu số và nguồn xác minh.
+Document checks can combine physical features, digital data, and verification sources.
 
-### 7.1. Đặc điểm vật lý
+### 7.1. Physical Features
 
-Tùy loại giấy tờ, có thể có:
-- Hình chìm, nền in bảo an và hoa văn vi mô.
-- Hình ảnh thay đổi theo góc nhìn, hologram hoặc OVD.
-- Mực đổi màu, chi tiết phản quang hoặc UV.
-- Chất liệu, độ dày, cấu trúc lớp và kỹ thuật in.
-- Vị trí, font, khoảng cách và bố cục đặc trưng.
-- Dấu, chữ ký hoặc đặc điểm phát hành theo mẫu.
+Depending on the document type, features may include:
+- Watermarks, security backgrounds, and microprinting.
+- Optically variable images, holograms, or OVDs.
+- Color-shifting ink, reflective elements, or UV features.
+- Material, thickness, layering structure, and printing techniques.
+- Characteristic placement, fonts, spacing, and layout.
+- Seals, signatures, or template issuance characteristics.
 
-Kiểm tra qua ảnh thường không thể đánh giá đầy đủ các đặc điểm vật lý cần ánh sáng/góc nhìn đặc biệt. Nếu policy đòi hỏi, có thể cần kiểm tra trực tiếp, thiết bị chuyên dụng hoặc nguồn xác minh độc lập. Không kết luận tài liệu giả chỉ vì camera không ghi lại được một hiệu ứng vật lý.
+Photo-based inspection often cannot adequately evaluate physical features requiring special lighting or viewing angles. Where policy demands, in-person inspection, specialized hardware, or independent verification sources may be needed. Do not conclude a document is fake merely because a camera failed to capture a physical optical effect.
 
-### 7.2. Dấu hiệu chỉnh sửa số
+### 7.2. Digital Tampering Signals
 
-Hệ thống có thể tìm:
-- Vùng ảnh hoặc văn bản có độ nét/nhiễu khác biệt bất thường.
-- Font, baseline, khoảng cách hoặc màu nền không nhất quán.
-- Viền ghép, bóng đổ và phối cảnh không khớp.
-- Dấu hiệu ảnh bị cắt ghép, thay mặt hoặc chèn chữ.
-- Metadata ảnh bất thường hoặc dấu hiệu tái mã hóa nhiều lần.
-- Không khớp giữa trang in, MRZ, barcode và chip.
+Systems may look for:
+- Photo or text regions with abnormal sharpness/noise differences.
+- Inconsistent fonts, baselines, spacing, or background colors.
+- Splicing borders, mismatched shadows, and perspective inconsistencies.
+- Signs of cut-and-paste, face swapping, or text insertion.
+- Unusual image metadata or signs of repeated re-encoding.
+- Mismatches across printed page, MRZ, barcode, and chip.
 
-Các tín hiệu này có thể gây false positive do camera, ứng dụng nén ảnh, scan hoặc chất lượng bản gốc. Không dùng một heuristic đơn lẻ làm quyết định cuối cùng. Hệ thống phải lưu lý do và mức độ tin cậy để review.
+These signals can trigger false positives due to cameras, image-compression apps, scanners, or original document wear. Never rely on a single heuristic for the final decision. The system must record reasons and confidence levels for review.
 
-### 7.3. Xác minh với nguồn phát hành
+### 7.3. Verification with Issuing Sources
 
-Nếu có nguồn chính thức hoặc dịch vụ xác minh đáng tin:
-- Xác định endpoint/đối tác là nguồn được issuer hoặc cơ quan có thẩm quyền công nhận.
-- Xác minh quyền truy cập, mục đích xử lý và căn cứ pháp lý.
-- Gửi đúng thuộc tính tối thiểu cần tra cứu.
-- Kiểm tra trạng thái hiệu lực/thu hồi theo khả năng nguồn cung cấp.
-- Ghi thời điểm, nguồn và kết quả; xử lý khi dịch vụ ngoài không sẵn sàng.
-- Không gửi dữ liệu giấy tờ tới website/đối tác bất kỳ chỉ vì họ quảng cáo có khả năng OCR hoặc verification.
+If an authoritative source or trusted verification service exists:
+- Verify the endpoint/partner is recognized by the issuer or competent authority.
+- Verify access permissions, processing purpose, and legal basis.
+- Send only the minimum attributes required for lookup.
+- Check validity/revocation status as supported by the source.
+- Record timestamp, source, and result; handle external service unavailability.
+- Never send document data to arbitrary websites/partners simply because they advertise OCR or verification capabilities.
 
-Nguồn phát hành có thể không cung cấp API công khai hoặc dữ liệu trạng thái thời gian thực. Khi không thể kiểm tra trạng thái, kết quả phải ghi rõ giới hạn; không suy ra “chưa bị thu hồi” từ việc không có dữ liệu.
+Issuing sources may not offer public APIs or real-time status data. When status cannot be checked, record that limitation clearly; never infer "not revoked" from the absence of data.
 
-## 8. Đối chiếu ảnh và kiểm tra người trình diện
+## 8. Photo Comparison and Presenter Checks
 
-Sau khi đánh giá tài liệu, quy trình có thể cần xác định người đang thực hiện có tương ứng với ảnh chân dung trên giấy tờ hay không. Hai kỹ thuật thường gặp là **face matching** và **liveness/PAD**.
+After evaluating the document, the workflow may need to determine whether the participant matches the portrait photo on the document. Two common techniques are **face matching** and **liveness/PAD**.
 
-### 8.1. Face matching
+### 8.1. Face Matching
 
-Face matching so sánh hai ảnh khuôn mặt, thường là:
-- Ảnh chân dung trên tài liệu (ảnh tham chiếu).
-- Ảnh selfie/video được thu trong phiên hiện tại.
+Face matching compares two face images, typically:
+- The portrait photo on the document (reference image).
+- A selfie/video captured in the current session.
 
-Hệ thống trả về điểm tương đồng. Điểm số không phải xác suất chắc chắn người đó là chủ thể; ngưỡng quyết định phụ thuộc mô hình, chất lượng ảnh, điều kiện chụp, tập dữ liệu kiểm định và mức rủi ro. Không tự đặt một ngưỡng chung cho mọi nhóm người dùng và mọi tài liệu.
+The system returns a similarity score. The score is not a certainty probability that the person is the subject; decision thresholds depend on the model, image quality, capture conditions, validation datasets, and risk level. Do not set one universal threshold across all user groups and document types.
 
-Face matching là so sánh **một-một (1:1)** giữa người trình diện và ảnh trên tài liệu. Nó khác face identification 1:N, nơi hệ thống tìm một người trong kho ảnh. Không chuyển sang tìm kiếm 1:N nếu mục đích chỉ là đối chiếu tài liệu, vì rủi ro quyền riêng tư và tác động tới người dùng khác lớn hơn.
+Face matching is a **one-to-one (1:1)** comparison between the presenter and the document photo. It differs from 1:N face identification, which searches a person across a gallery. Do not switch to 1:N search when the purpose is solely document matching, as privacy risks and impacts on other users are much greater.
 
-### 8.2. Liveness và Presentation Attack Detection (PAD)
+### 8.2. Liveness and Presentation Attack Detection (PAD)
 
-Liveness/PAD đánh giá liệu đầu vào khuôn mặt có phải là một presentation attack như ảnh in, màn hình phát video, mặt nạ hoặc replay hay không. Phương pháp có thể gồm kiểm tra chuyển động, phản ứng theo challenge, phân tích ảnh/video hoặc cảm biến chuyên dụng.
+Liveness/PAD assesses whether the facial input is a presentation attack such as a printed photo, video screen playback, mask, or replay. Methods may include motion checks, challenge responses, image/video analysis, or specialized sensors.
 
-Liveness không chứng minh danh tính. Một người thật có thể thực hiện liveness nhưng dùng giấy tờ của người khác. Ngược lại, một video deepfake có thể tìm cách đánh lừa hệ thống. Do đó phải đánh giá riêng:
-- Tài liệu có thật và còn hiệu lực không?
-- Khuôn mặt có khớp với ảnh tài liệu không?
-- Đầu vào có dấu hiệu presentation attack không?
-- Giao dịch có đúng ngữ cảnh và thiết bị không?
+Liveness does not prove identity. A live person can pass liveness while holding someone else's document. Conversely, a deepfake video may attempt to deceive the system. Therefore, evaluate separately:
+- Is the document real and valid?
+- Does the face match the document photo?
+- Does the input show presentation attack indicators?
+- Are the transaction context and device valid?
 
-### 8.3. Ngưỡng và đánh giá sai số
+### 8.3. Thresholds and Error Evaluation
 
-Một hệ thống sinh trắc cần được đánh giá trên nhiều điều kiện và nhóm người dùng. Các chỉ số có thể gồm:
-- False Match Rate (FMR): tỷ lệ hai người khác nhau bị hệ thống coi là khớp.
-- False Non-Match Rate (FNMR): tỷ lệ cùng một người bị hệ thống coi là không khớp.
-- PAD error rates: tỷ lệ presentation attack bị chấp nhận hoặc người thật bị từ chối, theo phương pháp đánh giá tương ứng.
-- Tỷ lệ cần review thủ công và tỷ lệ người dùng hoàn thành quy trình.
-- Chênh lệch hiệu năng theo thiết bị, ánh sáng, tuổi, màu da, khuyết tật và điều kiện sử dụng.
+A biometric system must be evaluated across varied conditions and user groups. Metrics may include:
+- False Match Rate (FMR): rate at which two different people are judged by the system as a match.
+- False Non-Match Rate (FNMR): rate at which the same person is judged as a non-match.
+- PAD error rates: rates at which presentation attacks are accepted or real people are rejected, under corresponding evaluation methods.
+- Manual review rate and user completion rate.
+- Performance variance across devices, lighting, age, skin tone, disabilities, and usage conditions.
 
-Không chỉ tối ưu một chỉ số trung bình. Ngưỡng phải dựa trên đánh giá rủi ro, kiểm định độc lập phù hợp, giám sát sau triển khai và quy trình khiếu nại/biện pháp thay thế. Người dùng không thể thực hiện selfie hoặc NFC cần có lối xử lý thay thế có mức bảo đảm tương ứng.
+Do not optimize only a single average metric. Thresholds must be grounded in risk assessment, appropriate independent testing, post-deployment monitoring, and appeals/alternative workflows. Users unable to perform selfies or NFC need alternative paths with commensurate assurance.
 
-## 9. Quyết định: pass, review hay fail
+## 9. Decisions: Pass, Review, or Fail
 
-Không nên buộc mọi trường hợp vào quyết định nhị phân khi bằng chứng có thể chưa đủ. Có thể thiết kế ba trạng thái:
+Avoid forcing every case into a binary decision when evidence may be inconclusive. Design at least three states:
 
-| Trạng thái | Khi nào dùng | Hành động |
+| State | When to Use | Action |
 | --- | --- | --- |
-| **PASS** | Tài liệu thuộc loại chấp nhận, kiểm tra bắt buộc đạt, dữ liệu nhất quán và mức tin cậy đạt policy | Tiếp tục bước proofing tiếp theo hoặc hoàn tất theo assurance policy. |
-| **REVIEW** | Chất lượng chưa đủ, nguồn ngoài tạm lỗi, OCR không chắc chắn, có sai lệch cần giải thích hoặc điểm rủi ro ở vùng không chắc chắn | Chuyển người kiểm tra có đào tạo hoặc yêu cầu bằng chứng/phương thức khác. |
-| **FAIL** | Có bằng chứng rõ tài liệu không hợp lệ, bị thu hồi, chữ ký sai, không thuộc loại chấp nhận hoặc có dấu hiệu gian lận được xác nhận | Từ chối theo policy, thông báo phù hợp và lưu audit tối thiểu. |
+| **PASS** | Document is of an accepted type, mandatory checks pass, data is consistent, and confidence satisfies policy | Proceed to the next proofing step or finalize per assurance policy. |
+| **REVIEW** | Insufficient quality, external source temporarily down, uncertain OCR, explainable discrepancies, or uncertain risk score | Route to trained reviewer or request alternative evidence/method. |
+| **FAIL** | Clear evidence document is invalid, revoked, bad signature, unsupported type, or confirmed fraud indicators | Reject per policy, notify appropriately, and keep minimal audit trail. |
 
-### 9.1. Không biến thiếu dữ liệu thành gian lận
+### 9.1. Do Not Turn Missing Data into Fraud
 
-Ví dụ:
-- Camera không lấy nét: đây là lỗi chất lượng, không tự động là giấy tờ giả.
-- NFC không đọc được: có thể do điện thoại/antenna hoặc chip hỏng; cần nhánh thay thế.
-- OCR không đọc đúng tên có dấu: cần kiểm tra dữ liệu gốc và quy tắc ngôn ngữ.
-- Dịch vụ issuer timeout: trạng thái là chưa xác minh được, không phải tự động hợp lệ hoặc gian lận.
-- Face match dưới ngưỡng trong ánh sáng kém: có thể yêu cầu chụp lại hoặc review, tùy số lần và rủi ro.
+For example:
+- Camera out of focus: quality error, not automatically a fake document.
+- NFC unreadable: could be phone/antenna or damaged chip; needs an alternative branch.
+- OCR misreads diacritic names: check raw data and language rules.
+- Issuer service timeout: status is unverifiable, not automatically valid or fraudulent.
+- Face match below threshold in poor lighting: may prompt recapture or review, depending on attempt count and risk.
 
-### 9.2. Lý do quyết định phải có thể giải thích
+### 9.2. Decision Reasons Must Be Explainable
 
-Lưu mã lý do có cấu trúc, ví dụ:
-- DOCUMENT_TYPE_UNSUPPORTED
-- IMAGE_QUALITY_LOW
-- OCR_FIELD_MISMATCH
-- MRZ_CHECK_FAILED
-- CHIP_SIGNATURE_INVALID
-- DOCUMENT_EXPIRED
-- ISSUER_STATUS_UNAVAILABLE
-- FACE_MATCH_REVIEW
-- PAD_SUSPECTED
-- MANUAL_REVIEW_REQUIRED
+Store structured reason codes, for example:
+- `DOCUMENT_TYPE_UNSUPPORTED`
+- `IMAGE_QUALITY_LOW`
+- `OCR_FIELD_MISMATCH`
+- `MRZ_CHECK_FAILED`
+- `CHIP_SIGNATURE_INVALID`
+- `DOCUMENT_EXPIRED`
+- `ISSUER_STATUS_UNAVAILABLE`
+- `FACE_MATCH_REVIEW`
+- `PAD_SUSPECTED`
+- `MANUAL_REVIEW_REQUIRED`
 
-Không nhất thiết hiển thị toàn bộ tín hiệu chống gian lận cho người dùng, vì có thể giúp attacker điều chỉnh giấy tờ giả. Nhưng thông báo cần đủ rõ để người dùng biết cách khắc phục lỗi chất lượng hoặc khiếu nại quyết định.
+Do not necessarily expose every anti-fraud signal to the user, as that can help attackers tune forged documents. However, notices must be clear enough for users to fix quality errors or appeal decisions.
 
-## 10. Kiểm tra thủ công và quản lý ngoại lệ
+## 10. Manual Review and Exception Management
 
-Review thủ công hữu ích khi tài liệu hiếm, mẫu mới, OCR bất thường hoặc có sai lệch cần chuyên gia xem xét. Tuy nhiên, người kiểm tra cũng có thể bị đánh lừa hoặc mắc thiên kiến.
+Manual review is helpful for rare documents, new templates, unusual OCR errors, or discrepancies needing expert judgment. However, human reviewers can also be deceived or exhibit bias.
 
-Quy trình review cần:
-- Người review được đào tạo về loại tài liệu và giới hạn công cụ.
-- Hiển thị nguồn bằng chứng, kết quả tự động, vùng không chắc chắn và lý do chuyển review.
-- Có checklist theo loại tài liệu, không dựa vào cảm giác “trông có vẻ thật”.
-- Phân tách người xử lý và người phê duyệt đối với tài khoản/hành động rủi ro cao.
-- Audit ai xem dữ liệu, thay đổi kết quả và lý do.
-- Có quy trình khiếu nại và review lần hai.
-- Không cho nhân viên yêu cầu người dùng gửi mật khẩu, OTP, private key hoặc recovery code.
-- Hạn chế tải ảnh về máy cá nhân hoặc chia sẻ qua kênh không được quản lý.
+A review process needs:
+- Reviewers trained on document types and tool limitations.
+- Display of evidence sources, automated check results, uncertain regions, and the reason routed to review.
+- Document-type checklists rather than relying on a gut feeling that it "looks real."
+- Separation of processor and approver for high-risk accounts/actions.
+- Auditing of who viewed data, changed results, and why.
+- An appeals and second-level review process.
+- Prohibiting staff from asking users for passwords, OTPs, private keys, or recovery codes.
+- Restricting downloading images to personal machines or sharing over unmanaged channels.
 
-Nếu reviewer không đủ bằng chứng, kết quả phải là pending/review hoặc yêu cầu phương thức khác, không ép kết luận pass/fail tùy tiện.
+If a reviewer lacks sufficient evidence, the result must be pending/review or require another method—never force an arbitrary pass/fail conclusion.
 
-## 11. Các tấn công phổ biến và biện pháp phòng vệ
+## 11. Common Attacks and Defenses
 
-| Tấn công | Cách xảy ra | Kiểm soát |
+| Attack | How It Occurs | Controls |
 | --- | --- | --- |
-| **Giấy tờ giả hoàn toàn** | Tạo tài liệu với layout và dữ liệu giả | Kiểm tra mẫu/đặc điểm bảo an, chip/chữ ký hoặc nguồn issuer khi có; review rủi ro. |
-| **Document tampering** | Thay tên, ngày sinh, ảnh hoặc số tài liệu trên giấy tờ thật | Đối chiếu nhiều vùng, dữ liệu chip, đặc điểm vật lý và nguồn phát hành. |
-| **Ảnh chụp màn hình/in lại** | Trình diện ảnh hoặc bản sao trên màn hình | Capture guidance, kiểm tra phản chiếu/viền, PAD cho khuôn mặt, chip/NFC khi có. |
-| **Replay capture** | Phát lại ảnh/video đã dùng trong phiên khác | Challenge phiên, nonce/timestamp, ràng buộc transaction, phát hiện trùng lặp và PAD. |
-| **Stolen genuine document** | Dùng giấy tờ thật của người khác | Face matching, liveness/PAD, kiểm tra bổ sung và risk-based review. |
-| **Deepfake/face swap** | Thay khuôn mặt trong selfie/video | PAD được kiểm định, capture integrity, kiểm tra thiết bị và phương thức khác khi rủi ro cao. |
-| **MRZ/barcode copying** | Sao chép vùng mã từ giấy tờ thật | Không coi checksum/mã đọc được là bằng chứng duy nhất; xác minh chữ ký/chip/issuer. |
-| **OCR manipulation** | Lợi dụng lỗi đọc ký tự hoặc thay dữ liệu đầu vào | Đối chiếu nhiều nguồn, kiểm tra thủ công khi bất nhất, không auto-correct âm thầm. |
-| **Synthetic identity** | Kết hợp thuộc tính thật/giả để tạo hồ sơ khó phát hiện | Đối chiếu nguồn độc lập, kiểm tra tính nhất quán và uniqueness theo policy. |
-| **Insider abuse** | Nhân viên xem, tải hoặc sửa kết quả trái phép | Least privilege, audit, phân tách nhiệm vụ, giám sát truy cập và hạn chế export. |
-| **Vendor/API substitution** | Gửi ảnh tới dịch vụ giả hoặc endpoint không được phê duyệt | Ghim nhà cung cấp/endpoint, xác thực kết nối, đánh giá hợp đồng và xử lý dữ liệu. |
+| **Completely forged document** | Fabricating layout and fake data | Template/security feature checks, chip/signature or issuer source when available; risk review. |
+| **Document tampering** | Altering name, DOB, photo, or ID number on a genuine document | Cross-zone checks, chip data, physical features, and issuing source. |
+| **Screen/printed recapture** | Presenting a photo or copy on a screen | Capture guidance, glare/border checks, face PAD, chip/NFC when available. |
+| **Replay capture** | Replaying photos/videos used in another session | Session challenges, nonce/timestamp, transaction binding, duplicate detection, and PAD. |
+| **Stolen genuine document** | Using someone else's real document | Face matching, liveness/PAD, supplemental checks, and risk-based review. |
+| **Deepfake/face swap** | Replacing face in selfie/video | Tested PAD, capture integrity, device checks, and alternative methods for high risk. |
+| **MRZ/barcode copying** | Copying code zones from a genuine document | Never treat checksums/readable codes as sole proof; verify signatures/chip/issuer. |
+| **OCR manipulation** | Exploiting character misreads or altering inputs | Multi-source matching, manual checks on inconsistencies, no silent auto-correction. |
+| **Synthetic identity** | Combining real/fake attributes into a hard-to-detect profile | Independent source checks, consistency checks, and policy-based uniqueness. |
+| **Insider abuse** | Staff viewing, downloading, or altering results without authorization | Least privilege, auditing, separation of duties, access monitoring, export limits. |
+| **Vendor/API substitution** | Routing images to a fake service or unapproved endpoint | Pin vendors/endpoints, authenticate connections, review contracts and data handling. |
 
-### 11.1. Ràng buộc capture với giao dịch
+### 11.1. Binding Capture to Transactions
 
-Nếu quy trình yêu cầu capture trực tiếp, server nên tạo transaction ID/challenge ngẫu nhiên, thời hạn ngắn và ràng buộc kết quả capture với đúng tài khoản/phiên. Không tin timestamp hoặc account ID do client tự khai. Khi nhận ảnh/video, kiểm tra transaction còn hiệu lực và chưa được sử dụng.
+If the process requires live capture, the server should generate a random, short-lived transaction ID/challenge and bind the capture result to the correct account/session. Never trust client-asserted timestamps or account IDs. When receiving photos/videos, verify the transaction is still active and unused.
 
-Challenge chống replay không tự chứng minh nguồn ảnh là camera vật lý thật. Attacker có thể điều khiển thiết bị hoặc phần mềm capture. Cần kết hợp kiểm soát thiết bị, PAD, kiểm tra dữ liệu và nguồn tin cậy theo mức rủi ro.
+Anti-replay challenges do not by themselves prove the image source is a genuine physical camera. Attackers can control the device or capture software. Combine device controls, PAD, data checks, and trusted sources according to risk level.
 
-## 12. Bảo vệ dữ liệu giấy tờ và sinh trắc
+## 12. Protecting Document and Biometric Data
 
-Ảnh giấy tờ và selfie thường chứa dữ liệu cá nhân nhạy cảm. Việc thu thập/lưu trữ cần được thiết kế ngay từ đầu, không chờ tới khi sản phẩm vận hành.
+Document photos and selfies typically contain sensitive personal data. Collection and storage must be designed from the outset, not postponed until production.
 
-Nguyên tắc:
-- **Purpose limitation:** chỉ dùng dữ liệu cho mục đích đã thông báo và được phép.
-- **Data minimization:** chỉ thu trường và ảnh cần thiết; không giữ toàn bộ bản sao nếu kết quả/thuộc tính là đủ.
-- **Access control:** giới hạn người và service được đọc ảnh gốc; phân quyền riêng cho review.
-- **Encryption:** mã hóa khi truyền và lưu, quản lý khóa độc lập.
-- **Retention:** đặt thời hạn lưu cho ảnh gốc, crop, OCR, sinh trắc, log và bản sao lưu; xóa theo lịch và kiểm chứng.
-- **Audit:** ghi ai truy cập, xuất, sửa trạng thái và vì sao; không đưa dữ liệu nhạy cảm vào log chung.
-- **Vendor governance:** đánh giá nơi xử lý, subprocessor, lưu trữ xuyên biên giới, thời hạn xóa và quyền sử dụng dữ liệu để huấn luyện.
-- **User rights:** cung cấp kênh yêu cầu truy cập, chỉnh sửa, khiếu nại hoặc xóa theo pháp luật/chính sách áp dụng.
+Principles:
+- **Purpose limitation:** use data only for disclosed and permitted purposes.
+- **Data minimization:** collect only required fields and photos; do not retain full copies if results/attributes suffice.
+- **Access control:** restrict humans and services permitted to read raw images; segregate permissions for review.
+- **Encryption:** encrypt in transit and at rest, with independent key management.
+- **Retention:** define retention periods for raw images, crops, OCR, biometrics, logs, and backups; delete on schedule and verify deletion.
+- **Audit:** log who accessed, exported, or modified state and why; keep sensitive data out of general logs.
+- **Vendor governance:** assess processing locations, subprocessors, cross-border storage, deletion timelines, and rights to use data for training.
+- **User rights:** provide channels to request access, correction, appeal, or deletion under applicable law/policy.
 
-Không coi mã hóa là thay thế kiểm soát truy cập. Người có quyền giải mã vẫn có thể lạm dụng. Cần tách quyền vận hành hệ thống khỏi quyền xem ảnh và dữ liệu sinh trắc.
+Do not treat encryption as a substitute for access control. Anyone with decryption rights can still abuse data. Separate system-operations privileges from privileges to view document images and biometrics.
 
-### 12.1. Lưu kết quả thay vì bản sao khi có thể
+### 12.1. Storing Results Instead of Copies Where Possible
 
-Nếu mục tiêu chỉ là xác minh một thuộc tính, hệ thống có thể lưu:
-- Trạng thái proofing và thời điểm.
-- Loại tài liệu và issuer ở mức cần thiết.
-- Các thuộc tính tối thiểu đã xác minh.
-- Phương pháp/nguồn và phiên bản policy.
-- Mã lý do, reviewer ID và audit reference.
-- Hash hoặc reference bảo vệ tới bằng chứng nếu cần điều tra và policy cho phép.
+If the goal is merely verifying an attribute, the system can store:
+- Proofing status and timestamp.
+- Document type and issuer as needed.
+- Minimum verified attributes.
+- Method/source and policy version.
+- Reason code, reviewer ID, and audit reference.
+- A hash or protected reference to evidence if needed for investigation and allowed by policy.
 
-Hash của ảnh không thay thế bản gốc khi cần xem lại, nhưng có thể giúp kiểm tra tính toàn vẹn của một artifact được lưu riêng. Không lưu hash/metadata có thể liên kết người dùng nếu không có mục đích rõ ràng.
+An image hash does not replace the original when visual inspection is needed, but it can help verify the integrity of a separately stored artifact. Avoid storing hashes/metadata capable of linking users without a clear purpose.
 
-### 12.2. Dữ liệu sinh trắc có rủi ro riêng
+### 12.2. Biometric Data Carries Specific Risks
 
-Khuôn mặt là thuộc tính khó thay đổi nếu bị lộ. Nếu dùng face matching hoặc PAD, cần đánh giá căn cứ xử lý, sự cần thiết, tính tương xứng, độ chính xác, khả năng thay thế và tác động tới nhóm người dùng. Không lưu template sinh trắc lâu hơn nhu cầu. Không dùng ảnh thu cho identity proofing sang mục đích quảng cáo, theo dõi hoặc nhận diện 1:N nếu không có căn cứ và quy trình riêng.
+A face is an attribute hard to change if exposed. If face matching or PAD is used, evaluate lawful basis, necessity, proportionality, accuracy, alternatives, and impact on user groups. Do not store biometric templates longer than necessary. Do not repurpose images collected for identity proofing into advertising, tracking, or 1:N recognition without a separate basis and process.
 
-## 13. Tích hợp nhà cung cấp document verification
+## 13. Integrating Document Verification Vendors
 
-Nhiều sản phẩm dùng dịch vụ bên ngoài để OCR, phân tích giả mạo, face matching hoặc đọc chip. Nhà cung cấp giúp giảm công sức triển khai nhưng tạo thêm trust boundary.
+Many products use external services for OCR, forgery analysis, face matching, or chip reading. Vendors reduce implementation effort but introduce additional trust boundaries.
 
-Trước khi tích hợp, cần đánh giá:
-- Nguồn dữ liệu/mẫu tài liệu được hỗ trợ và độ mới của thư viện mẫu.
-- Kết quả trả về có giải thích được hay chỉ là một điểm số tổng hợp.
-- Độ chính xác theo quốc gia, loại giấy tờ, thiết bị và nhóm người dùng.
-- Quy trình cập nhật mẫu khi giấy tờ đổi thiết kế.
-- Cơ chế bảo vệ ảnh, token API, webhook và dữ liệu trả về.
-- Nơi xử lý/lưu trữ, subprocessor, retention, xóa và sử dụng dữ liệu.
-- Cách xử lý lỗi timeout, outage, kết quả không xác định và retry.
-- Khả năng audit, xuất bằng chứng và khiếu nại.
-- Quyền kiểm tra độc lập và yêu cầu thông báo khi có thay đổi mô hình.
+Before integrating, evaluate:
+- Supported data sources/document templates and template library freshness.
+- Whether returned results are explainable or merely an opaque aggregate score.
+- Accuracy by country, document type, device, and user group.
+- Template update workflows when documents change design.
+- Protections for images, API tokens, webhooks, and returned payloads.
+- Processing/storage locations, subprocessors, retention, deletion, and data usage.
+- Handling of timeouts, outages, inconclusive results, and retries.
+- Auditability, evidence export, and appeals support.
+- Independent audit rights and notification requirements for model changes.
 
-Không coi một nhãn PASS của vendor là quyết định cuối cùng. Ứng dụng phải áp policy riêng, lưu nguồn/version, kết hợp tín hiệu và có cơ chế review. Webhook cần xác thực chữ ký hoặc cơ chế xác thực phù hợp, chống replay và gắn với transaction đã tạo.
+Never treat a vendor's `PASS` label as the final decision. The application must apply its own policy, store source/version, combine signals, and maintain review mechanisms. Webhooks must verify signatures or appropriate authentication, resist replay, and bind to created transactions.
 
-## 14. Bài thực hành: thiết kế kiểm tra giấy tờ cho StudyHub
+## 14. Lab Exercise: Designing Document Verification for StudyHub
 
-**Bối cảnh:** StudyHub cần proofing cho tài khoản giảng viên có quyền sửa điểm. Người dùng có thể dùng căn cước hoặc hộ chiếu. Hệ thống hỗ trợ chụp ảnh tài liệu, OCR và selfie; một số hộ chiếu có chip NFC. Kết quả PASS sẽ cho phép tiếp tục quy trình xác minh danh tính và cấp role theo chính sách tổ chức.
+**Context:** StudyHub needs proofing for instructor accounts with grade-editing privileges. Users may use an ID card or passport. The system supports document photography, OCR, and selfie; some passports have NFC chips. A PASS result allows continuing the identity verification workflow and assigning roles per organizational policy.
 
-### 14.1. Thiết kế quy trình
+### 14.1. Workflow Design
 
-Hãy xác định:
-1. Loại tài liệu/quốc gia nào được chấp nhận và lý do.
-2. Trường dữ liệu tối thiểu cần thu, mục đích và thời hạn lưu.
-3. Quy tắc chất lượng ảnh và số lần chụp lại.
-4. Thuộc tính nào được đọc bằng OCR, MRZ, barcode hoặc chip.
-5. Cách xác minh chữ ký/chứng thư chip và nguồn issuer.
-6. Có cần face matching, PAD hoặc kiểm tra thủ công không; vì sao.
-7. Ngưỡng PASS/REVIEW/FAIL được kiểm định và giám sát thế nào.
-8. Ai có quyền xem ảnh, thay đổi kết quả và phê duyệt ngoại lệ.
-9. Cách xử lý vendor timeout, NFC không hỗ trợ, giấy tờ hết hạn và người dùng khiếu nại.
-10. Hành động nào được phép sau proofing và có cần step-up cho thao tác sửa điểm không.
+Define:
+1. Which document types/countries are accepted and why.
+2. Minimum data fields to collect, purpose, and retention period.
+3. Image quality rules and recapture retry limits.
+4. Which attributes are read via OCR, MRZ, barcode, or chip.
+5. How chip signatures/certificates and issuing sources are verified.
+6. Whether face matching, PAD, or manual checks are needed, and why.
+7. How PASS/REVIEW/FAIL thresholds are validated and monitored.
+8. Who has permission to view images, change results, and approve exceptions.
+9. How to handle vendor timeouts, unsupported NFC, expired documents, and user appeals.
+10. Which actions are allowed post-proofing and whether grade modification requires step-up.
 
-### 14.2. Bộ ca kiểm thử chấp nhận
+### 14.2. Acceptance Test Suite
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Tài liệu đúng loại, ảnh rõ và dữ liệu nhất quán | Tiếp tục kiểm tra các bước bắt buộc; chỉ PASS khi toàn bộ policy đạt. |
-| Ảnh mờ hoặc mất góc tài liệu | Yêu cầu chụp lại hoặc phương thức thay thế; không tự kết luận gian lận. |
-| OCR đọc sai một ký tự | Đối chiếu vùng khác/nguồn khác hoặc review; không tự sửa âm thầm. |
-| MRZ check digit sai | Ghi nhận bất nhất và chuyển review/fail theo policy; không chỉ dựa vào một tín hiệu. |
-| Barcode đọc được nhưng dữ liệu không khớp vùng in | Không PASS tự động; review hoặc fail theo bằng chứng. |
-| Chip có chữ ký không hợp lệ | Từ chối nhánh xác minh chip; đánh giá theo policy và loại tài liệu. |
-| Chip không đọc được do thiết bị không hỗ trợ | Cho phép phương thức thay thế nếu policy có; không mặc định tài liệu giả. |
-| Tài liệu hết hạn | Từ chối hoặc xử lý ngoại lệ được phê duyệt theo mục đích/pháp luật. |
-| Tài liệu thật bị báo mất/thu hồi theo nguồn đáng tin | Không chấp nhận; chuyển quy trình xử lý gian lận/hỗ trợ. |
-| Ảnh tài liệu là bản chụp màn hình | Capture/PAD/risk controls phát hiện hoặc chuyển review; không chỉ dựa OCR. |
-| Selfie khớp nhưng PAD nghi ngờ | Không PASS; yêu cầu phương thức khác hoặc review. |
-| Face match dưới ngưỡng trong điều kiện ánh sáng kém | Yêu cầu capture lại hoặc review theo policy; không tự động kết luận giả mạo. |
-| Issuer verification timeout | Trạng thái chưa xác minh; retry có giới hạn hoặc review, không tự PASS. |
-| Capture transaction hết hạn hoặc đã dùng | Từ chối response replay. |
-| Webhook vendor có chữ ký sai hoặc transaction không khớp | Từ chối kết quả, ghi audit và cảnh báo. |
-| Reviewer thay đổi kết quả | Yêu cầu quyền phù hợp, lý do, audit và phê duyệt bổ sung nếu policy yêu cầu. |
-| Người dùng yêu cầu xóa ảnh sau khi hoàn tất | Xử lý theo retention/legal hold; xóa các bản sao thuộc phạm vi và giữ metadata tối thiểu được phép. |
-| Người dùng không thể dùng camera/sinh trắc | Cung cấp phương thức thay thế có mức bảo đảm phù hợp và khả năng tiếp cận. |
+| Supported document, clear image, consistent data | Proceed through mandatory checks; only PASS when entire policy is met. |
+| Blurry image or cropped document corner | Prompt recapture or alternative method; do not auto-conclude fraud. |
+| OCR misreads one character | Cross-check other zones/sources or review; do not silently auto-correct. |
+| MRZ check digit error | Record discrepancy and route to review/fail per policy; do not rely on a single signal. |
+| Readable barcode mismatched with printed zone | Do not auto-PASS; review or fail based on evidence. |
+| Chip with invalid signature | Reject chip-verification branch; evaluate per policy and document type. |
+| Chip unreadable due to unsupported device | Allow alternative method if policy permits; do not assume fake document. |
+| Expired document | Reject or handle via approved exception per purpose/law. |
+| Genuine document reported lost/revoked per trusted source | Do not accept; route to fraud/support workflow. |
+| Document image is a screen capture | Capture/PAD/risk controls detect or route to review; do not rely only on OCR. |
+| Selfie matches but PAD suspected | Do not PASS; require another method or review. |
+| Face match below threshold in poor lighting | Prompt recapture or review per policy; do not auto-conclude forgery. |
+| Issuer verification timeout | Unverified state; bounded retry or review, never auto-PASS. |
+| Expired or already-used capture transaction | Reject replayed response. |
+| Vendor webhook with bad signature or mismatched transaction | Reject result, log audit, and alert. |
+| Reviewer modifies result | Require proper permission, reason, audit, and extra approval if policy requires. |
+| User requests photo deletion after completion | Handle per retention/legal hold; delete in-scope copies and keep minimal permitted metadata. |
+| User cannot use camera/biometrics | Provide accessible alternative method with appropriate assurance. |
 
-### 14.3. Câu hỏi tự đánh giá
+### 14.3. Self-Assessment Questions
 
-1. Vì sao giấy tờ thật bị đánh cắp vẫn có thể được dùng trong một vụ giả mạo danh tính?
-2. OCR và document authenticity khác nhau ở đâu?
-3. MRZ check digit chứng minh được gì và không chứng minh được gì?
-4. Passive Authentication của chip hộ chiếu xác minh điều gì?
-5. Vì sao chữ ký chip hợp lệ không chứng minh người cầm tài liệu là chủ thể?
-6. Face matching khác liveness/PAD như thế nào?
-7. Vì sao cần trạng thái REVIEW thay vì chỉ PASS/FAIL?
-8. Khi nào nên kiểm tra với nguồn phát hành?
-9. Làm thế nào để reviewer không dựa vào cảm tính khi đánh giá giấy tờ?
-10. Dữ liệu giấy tờ và sinh trắc cần được tối thiểu hóa, mã hóa, audit và xóa như thế nào?
+1. Why can a stolen genuine document still be used in an identity impersonation attempt?
+2. How do OCR and document authenticity differ?
+3. What does an MRZ check digit prove and what does it not prove?
+4. What does Passive Authentication of a passport chip verify?
+5. Why does a valid chip signature not prove the holder is the subject?
+6. How does face matching differ from liveness/PAD?
+7. Why is a REVIEW state needed instead of only PASS/FAIL?
+8. When should you verify against an issuing source?
+9. How do you prevent reviewers from relying on gut feelings when evaluating documents?
+10. How must document and biometric data be minimized, encrypted, audited, and deleted?
 
-**Tiêu chí hoàn thành:** Người học có thể mô tả rõ từng loại bằng chứng, phân biệt tính xác thực tài liệu với việc xác minh người trình diện, thiết kế luồng PASS/REVIEW/FAIL, nêu giới hạn OCR/MRZ/chip/face matching và viết test cho replay, giả mạo, lỗi nguồn và quyền riêng tư.
+**Completion criteria:** Learners can clearly describe each evidence type, distinguish document authenticity from presenter verification, design a PASS/REVIEW/FAIL flow, state limits of OCR/MRZ/chip/face matching, and write tests for replay, forgery, source failures, and privacy.
 
-## 15. Vận hành, giám sát và cải tiến
+## 15. Operations, Monitoring, and Improvement
 
-Các chỉ số nên theo dõi:
-- Tỷ lệ hoàn tất proofing theo loại tài liệu, quốc gia và thiết bị.
-- Tỷ lệ capture lỗi do chất lượng, số lần chụp lại và tỷ lệ bỏ cuộc.
-- Tỷ lệ OCR mismatch, MRZ/barcode/chip validation failure.
-- Tỷ lệ PASS/REVIEW/FAIL và lý do theo policy version.
-- Tỷ lệ false rejection/appeal và kết quả review lại.
-- Hiệu năng face matching/PAD theo nhóm và điều kiện đã được phép đánh giá.
-- Thời gian xử lý manual review và tỷ lệ reviewer override.
-- Vendor availability, latency, webhook failure và dữ liệu thiếu.
-- Thời gian lưu ảnh, số lần truy cập/export và kết quả xóa.
+Metrics to monitor:
+- Proofing completion rate by document type, country, and device.
+- Capture failure rate due to quality, recapture counts, and drop-off rate.
+- OCR mismatch rate and MRZ/barcode/chip validation failure rates.
+- PASS/REVIEW/FAIL rates and reasons by policy version.
+- False rejection/appeal rate and re-review outcomes.
+- Face matching/PAD performance across permitted evaluation groups and conditions.
+- Manual review turnaround time and reviewer override rate.
+- Vendor availability, latency, webhook failures, and missing data.
+- Image retention duration, access/export counts, and deletion results.
 
-Cần giám sát drift khi mẫu giấy tờ thay đổi, camera/browser thay đổi hoặc vendor cập nhật mô hình. Mọi thay đổi threshold, model, issuer trust list hoặc policy phải được kiểm thử, phê duyệt và version hóa. Không âm thầm thay đổi ngưỡng khi tỷ lệ fraud tăng; cần đánh giá false positive và tác động tới người dùng hợp lệ.
+Monitor for drift when document templates change, cameras/browsers change, or vendors update models. Every change to thresholds, models, issuer trust lists, or policies must be tested, approved, and versioned. Never silently tweak thresholds when fraud rises; evaluate false positives and impact on legitimate users.
 
-Khi phát hiện sự cố, cần xác định tài liệu, transaction, policy version, nguồn xác minh và người/ hệ thống đã ra quyết định. Hạn chế quyền xem ảnh gốc; điều tra bằng metadata/audit trước nếu đủ. Nếu dữ liệu bị lộ, kích hoạt incident response và đánh giá nghĩa vụ thông báo theo pháp luật áp dụng.
+When an incident is detected, identify the document, transaction, policy version, verification source, and decision-making person/system. Restrict access to raw images; investigate via metadata/audit first if sufficient. If data was exposed, activate incident response and evaluate notification obligations under applicable law.
 
-## 16. Tài liệu nên đọc tiếp
+## 16. Further Reading
 
-- **NIST SP 800-63A — Identity Proofing and Enrollment**: mô hình proofing, bằng chứng và các yêu cầu xác minh danh tính; kiểm tra phiên bản hiện hành.
-- **ICAO Doc 9303 — Machine Readable Travel Documents**: cấu trúc hộ chiếu/tài liệu du lịch, MRZ và dữ liệu chip.
-- **W3C Verifiable Credentials Data Model**: mô hình credential có thể xác minh trong các hệ sinh thái danh tính số.
-- **NIST Face Recognition Vendor Test (FRVT)** và tài liệu đánh giá PAD liên quan: hiểu cách đo hiệu năng sinh trắc và giới hạn của chỉ số.
-- **ISO/IEC 30107**: khung đánh giá presentation attack detection cho sinh trắc.
-- **OWASP Application Security Verification Standard (ASVS)** và hướng dẫn privacy/security: chuyển kiểm soát dữ liệu, API và authentication thành tiêu chí xác minh.
-- **Tài liệu của cơ quan phát hành giấy tờ tại quốc gia liên quan**: mẫu tài liệu, đặc điểm bảo an, chip và cơ chế xác minh chính thức.
+- **NIST SP 800-63A — Identity Proofing and Enrollment**: proofing models, evidence, and identity verification requirements; check the current edition.
+- **ICAO Doc 9303 — Machine Readable Travel Documents**: passport/travel document structure, MRZ, and chip data.
+- **W3C Verifiable Credentials Data Model**: verifiable credential model in digital identity ecosystems.
+- **NIST Face Recognition Vendor Test (FRVT)** and related PAD evaluation materials: understanding biometric performance measurement and metric limits.
+- **ISO/IEC 30107**: evaluation framework for biometric presentation attack detection.
+- **OWASP Application Security Verification Standard (ASVS)** and privacy/security guides: translating data, API, and authentication controls into verification criteria.
+- **Documentation from relevant national document issuers**: document templates, security features, chips, and official verification mechanisms.
 
-Khi áp dụng thực tế, hãy xác định loại tài liệu, mục đích proofing, mức assurance cần đạt, nguồn tin cậy, khả năng tiếp cận và nghĩa vụ bảo vệ dữ liệu. **Kiểm tra giấy tờ là đánh giá bằng chứng có giới hạn; kết luận danh tính chỉ đáng tin khi các lớp xác minh được kết hợp đúng, các giới hạn được công bố và mọi quyết định có thể kiểm tra lại.**
+In practical implementation, define the document types, proofing purpose, required assurance level, trusted sources, accessibility, and data-protection obligations. **Document verification is evaluating bounded evidence; an identity conclusion is only trustworthy when verification layers are properly combined, limitations are stated, and every decision is auditable.**

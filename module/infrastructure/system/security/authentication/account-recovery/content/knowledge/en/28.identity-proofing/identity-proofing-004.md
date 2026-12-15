@@ -1,160 +1,160 @@
-# Nhà cung cấp kiểm chứng danh tính (Identity proofing provider)
+# Identity proofing provider
 
-## 1. Provider giúp xác minh điều gì trong luồng khôi phục?
+## 1. What does a provider help verify in a recovery flow?
 
-Trong chương **Identity Proofing** của module khôi phục tài khoản, identity proofing provider là đơn vị hoặc dịch vụ thực hiện một phần hay toàn bộ quy trình kiểm chứng danh tính. Hệ thống có thể dùng dịch vụ này khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực và cần một nhánh recovery dựa trên danh tính đã thiết lập trước đó.
+In the **Identity Proofing** chapter of the account recovery module, an identity proofing provider is an entity or service that performs part or all of an identity proofing process. Systems may use this service when users lose their password, MFA, passkey, or authentication device and require a recovery branch based on a previously established identity.
 
-Một provider có thể kiểm tra giấy tờ, đối chiếu thuộc tính với nguồn dữ liệu, so sánh khuôn mặt hoặc hỗ trợ nhân viên xét duyệt. Tuy nhiên, việc provider trả về “đã xác minh” chưa tự trả lời câu hỏi quan trọng nhất:
+A provider may check documents, cross-reference attributes against data sources, compare faces, or assist human reviewers. However, a provider returning “verified” does not automatically answer the most important question:
 
-> Người vừa được xác minh có phải là chủ của tài khoản đang yêu cầu khôi phục hay không?
+> Is the person just verified the owner of the account requesting recovery?
 
-Ví dụ, Lan từng mở một tài khoản có hồ sơ danh tính đã được kiểm chứng. Khi Lan mất tất cả thiết bị, một lần kiểm chứng lại có thể cung cấp bằng chứng để đối chiếu với hồ sơ cũ. Ngược lại, nếu tài khoản chỉ được tạo bằng biệt danh và chưa có liên kết đáng tin với danh tính ngoài đời, việc một người xuất trình giấy tờ thật của chính họ chưa chứng minh họ sở hữu tài khoản đó.
+For example, Lan previously opened an account with a verified identity profile. When Lan loses all devices, a repeated proofing check can provide evidence to match against the old record. Conversely, if an account was created only with an alias and lacks trustworthy linkage to a real-world identity, someone presenting their own genuine document does not prove they own that account.
 
-Mục tiêu của tích hợp là tạo ra **bằng chứng có nguồn gốc, phạm vi và điều kiện sử dụng rõ ràng**, để policy recovery của ứng dụng quyết định quyền tiếp theo. Provider không nên trở thành một nút mở khóa mọi tài khoản.
+The goal of integration is producing **evidence with clear provenance, scope, and usage conditions**, so the application's recovery policy decides subsequent permissions. A provider must not become a button that unlocks arbitrary accounts.
 
-Sau bài này, người học có thể xác định phạm vi provider, lập tiêu chí lựa chọn, thiết kế tích hợp bất đồng bộ, bảo vệ dữ liệu nhạy cảm và sử dụng kết quả kiểm chứng để cấp quyền recovery có giới hạn.
+After this lesson, readers can define provider scope, establish selection criteria, design asynchronous integrations, protect sensitive data, and use verification results to grant scoped recovery permissions.
 
-## 2. Hiểu đúng phạm vi của một dịch vụ kiểm chứng
+## 2. Understanding the exact scope of a proofing service
 
-NIST SP 800-63A-4 mô tả ba bước: resolution để phân giải danh tính trong tập đối tượng liên quan; validation để kiểm tra tính xác thực, chính xác và còn hiệu lực của bằng chứng; verification để xác nhận người trình bằng chứng là người gắn với bằng chứng đó. Xem [NIST: Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
+NIST SP 800-63A-4 describes three steps: resolution to distinguish an identity within a relevant population; validation to verify authenticity, accuracy, and validity of evidence; and verification to confirm the presenter is the person bound to that evidence. See [NIST: Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
 
-Một dịch vụ chỉ thực hiện một bước chưa chắc là một quy trình proofing đầy đủ.
+A service performing only one step is not necessarily a complete proofing process.
 
-| Năng lực | Có thể cung cấp điều gì? | Chưa tự chứng minh điều gì? |
+| Capability | What it can provide | What it does not prove on its own |
 | --- | --- | --- |
-| OCR giấy tờ | Trích xuất chữ, ngày tháng, số nhận dạng | Giấy tờ thật hoặc người trình là chủ giấy tờ |
-| Kiểm tra tài liệu | Tín hiệu về mẫu giấy tờ, đặc điểm bảo vệ hoặc nguồn phát hành | Quyền sở hữu tài khoản ứng dụng |
-| Đối chiếu thuộc tính | Mức phù hợp của thông tin với nguồn đối chiếu | Người gửi request đang kiểm soát authenticator cũ |
-| So khớp khuôn mặt | Mức tương đồng giữa ảnh và ảnh tham chiếu | Danh tính đã liên kết với đúng tài khoản cần phục hồi |
-| Kiểm tra hiện diện hoặc chống giả mạo | Tín hiệu chống một số cách trình ảnh, video hay đầu vào giả | Miễn nhiễm với mọi deepfake, injection hoặc cưỡng ép |
-| Nhân viên xét duyệt | Quyết định theo hồ sơ và quy trình được giao | Quyền bỏ qua policy recovery của ứng dụng |
-| Quy trình proofing được đánh giá | Kết quả của tổ hợp kiểm tra trong cấu hình cụ thể | Tự động đạt mọi yêu cầu xác thực, session và cấp quyền |
+| Document OCR | Extract text, dates, identification numbers | Document is genuine or presenter is document holder |
+| Document checks | Signals on template, security features, or issuing source | Ownership of the application account |
+| Attribute matching | Degree of match against a reference source | Requester controls the old authenticator |
+| Face matching | Similarity level between photos and reference photo | Identity is linked to the target account |
+| Liveness or anti-spoofing | Signals against certain fake photo, video, or injected inputs | Immunity to all deepfakes, injection, or coercion |
+| Human reviewer | Decision per assigned case and procedure | Authority to bypass the application's recovery policy |
+| Evaluated proofing workflow | Outcome of combined checks under a specific configuration | Automatic satisfaction of authentication, session, and authorization requirements |
 
-Khi đánh giá provider, cần biết chính xác các bước được thực hiện, bằng chứng nào được chấp nhận, nguồn đối chiếu nào được dùng và trường hợp nào bị chuyển xét duyệt. Một nhãn “AI verification” hoặc một điểm số chung không mô tả đủ những điều đó.
+When evaluating a provider, know exactly which steps are performed, which evidence is accepted, which reference sources are used, and which cases route to review. An “AI verification” label or a generic score does not sufficiently describe those details.
 
-### 2.1. Provider kiểm chứng danh tính khác IdP đăng nhập
+### 2.1. An identity proofing provider differs from a login IdP
 
-Một identity provider dùng cho SSO thường phát hành thông tin xác thực về người dùng theo giao thức liên kết danh tính. Một identity proofing provider kiểm tra danh tính theo quy trình đã thỏa thuận. Một nhà cung cấp có thể cung cấp cả hai chức năng, nhưng hai vai trò không tự đồng nhất.
+An identity provider used for SSO typically issues authentication assertions about a user over a federation protocol. An identity proofing provider checks identity per an agreed workflow. One vendor may offer both functions, yet the two roles are not identical.
 
-Tương tự, IAL mô tả mức bảo đảm của kiểm chứng danh tính, còn AAL thuộc bảo đảm xác thực. Không gắn AAL2 hoặc AAL3 cho session chỉ vì người dùng vừa hoàn tất một lần chụp giấy tờ.
+Similarly, IAL describes identity proofing assurance, while AAL belongs to authentication assurance. Do not assign AAL2 or AAL3 to a session solely because the user just completed a document capture flow.
 
-Nếu muốn tuyên bố một mức bảo đảm cụ thể, phải xem xét toàn bộ quy trình, cấu hình và phạm vi đánh giá liên quan. Không suy mức bảo đảm từ tên gói sản phẩm.
+To claim a specific assurance level, the entire workflow, configuration, and relevant evaluation scope must be examined. Do not infer an assurance level from a product tier name.
 
-## 3. Điều kiện tiên quyết: liên kết với danh tính lịch sử
+## 3. Prerequisite: linkage to historical identity
 
-Trong recovery dựa trên kiểm chứng lại, cần có một mốc đáng tin đã được thiết lập từ trước:
+In recovery based on repeated proofing, a trustworthy pre-established anchor is required:
 
 ~~~text
-Tài khoản ứng dụng
-    → hồ sơ danh tính đã được thiết lập
-    → nguồn gốc và phương pháp kiểm chứng ban đầu
-    → kết quả kiểm chứng lại
-    → quyết định phù hợp giữa danh tính hiện tại và hồ sơ cũ
+Application account
+    → established identity record
+    → provenance and initial verification method
+    → reproofing result
+    → match decision between current identity and historical record
 ~~~
 
-Theo NIST SP 800-63B-4, kiểm chứng lại phục vụ recovery cần xác nhận danh tính phù hợp với tài khoản đã thiết lập. Với tài khoản chưa từng được kiểm chứng danh tính, nhánh reproofing không có sẵn để dùng làm phương án recovery. Xem [NIST: Repeated Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63b/events/#repeated-identity-proofing).
+Under NIST SP 800-63B-4, repeated identity proofing for recovery requires confirming the identity is consistent with the established account. For accounts never previously identity-proofed, the reproofing branch is not available as a recovery option. See [NIST: Repeated Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63b/events/#repeated-identity-proofing).
 
-Ứng dụng có thể xây phương án riêng theo phân tích rủi ro, nhưng không được coi một giấy tờ mới là bằng chứng sở hữu tài khoản chỉ vì tên trên giấy tờ giống tên hiển thị.
+Applications may build their own options based on risk analysis, yet must not treat a new document as proof of account ownership solely because the name on the document resembles a display name.
 
-### 3.1. Những liên kết yếu thường bị nhầm là đủ
+### 3.1. Weak linkages often mistaken as sufficient
 
-| Cách đối chiếu | Rủi ro |
+| Matching method | Risk |
 | --- | --- |
-| Trùng tên hiển thị | Tên có thể phổ biến, tự khai hoặc đã bị sửa |
-| Trùng email vừa nhập trong recovery | Kênh mới có thể do người tấn công kiểm soát |
-| Provider nhận accountId từ client | Có thể gắn kết quả của một người vào tài khoản khác |
-| Trùng một số giấy tờ do người gọi đọc ra | Biết thuộc tính không đồng nghĩa sở hữu danh tính hoặc tài khoản |
-| Ảnh selfie giống avatar | Avatar có thể công khai, cũ hoặc không phải ảnh chủ tài khoản |
-| Trùng dữ liệu hồ sơ vừa được đổi | Thay đổi do kẻ chiếm phiên có thể làm sai mốc đối chiếu |
+| Matching display name | Names can be common, self-asserted, or recently edited |
+| Matching email just entered during recovery | New channel may be controlled by an attacker |
+| Provider accepting accountId from client | Could bind one person's result to another account |
+| Matching a document number read aloud by caller | Knowing an attribute does not prove identity or account ownership |
+| Selfie resembling avatar | Avatars may be public, outdated, or not photos of the account owner |
+| Matching recently changed profile data | Changes made by a session hijacker can corrupt the baseline |
 
-Mốc lịch sử cần có nguồn gốc và khả năng truy vết. Hệ thống nên ghi nhận phiên bản hồ sơ, thời điểm thiết lập, phương pháp đã dùng và các thay đổi liên quan.
+Historical anchors need provenance and traceability. The system should record profile version, establishment timestamp, method used, and related changes.
 
-Giấy tờ đổi số hoặc tên thay đổi không đồng nghĩa người dùng đã trở thành người khác. Quy trình đối chiếu cần có cách xử lý các thay đổi hợp lệ bằng bằng chứng thích hợp. Không nên vừa dùng so tên gần đúng để tự cấp quyền, vừa từ chối tuyệt đối mọi thay đổi giấy tờ.
+A changed document number or name change does not mean the user became someone else. The matching workflow needs a way to handle legitimate changes using appropriate evidence. One should neither use fuzzy name matching to auto-grant permissions nor strictly reject every document change.
 
-### 3.2. Kết quả đối chiếu cần có trạng thái riêng
+### 3.2. Matching outcomes need separate status
 
-Trong mô hình của bài, tách hai kết quả:
+In this lesson's model, separate two outcomes:
 
-- **Proofing outcome:** provider đã kiểm chứng điều gì về người đang thực hiện?
-- **Historical identity match:** kết quả đó có phù hợp với hồ sơ danh tính đáng tin của tài khoản cần recovery không?
+- **Proofing outcome:** what did the provider verify about the person currently executing the flow?
+- **Historical identity match:** does that result align with the trusted identity profile of the account needing recovery?
 
-Historical identity match có thể là MATCH, MISMATCH hoặc INCONCLUSIVE. Thiếu dữ liệu không được tự chuyển thành MATCH. Một tên và ngày sinh trùng nhau cũng không nên tự trở thành một phép nối tài khoản duy nhất.
+Historical identity match can be MATCH, MISMATCH, or INCONCLUSIVE. Missing data must not default to MATCH. A matching name and date of birth alone should also not become a unique account-joining key.
 
-Nếu phải dùng thuộc tính nhạy cảm để đối chiếu, thực hiện trong một dịch vụ được giới hạn truy cập. Có thể lưu tham chiếu hồ sơ hoặc giá trị đối chiếu được bảo vệ phù hợp thay cho việc sao chép dữ liệu giấy tờ sang mọi dịch vụ. Không coi hash của số giấy tờ có không gian đoán nhỏ là dữ liệu đã được ẩn danh.
+If sensitive attributes must be used for matching, perform it within a restricted-access service. Record references or properly protected matching values can be stored instead of copying document data across every service. Do not treat a hash of a document number with a small guessable space as anonymized data.
 
-## 4. Chọn provider bằng yêu cầu kiểm chứng có thể kiểm tra
+## 4. Selecting a provider with verifiable proofing requirements
 
-Không bắt đầu bằng câu hỏi “provider nào có điểm chính xác cao nhất”. Trước hết, xác định đối tượng người dùng, bằng chứng cần thu thập và quyết định recovery mà hệ thống muốn hỗ trợ.
+Do not start with the question “which provider has the highest accuracy score”. First, define the user population, evidence to collect, and recovery decisions the system wants to support.
 
-| Nhóm tiêu chí | Câu hỏi cần làm rõ |
+| Criteria group | Questions to clarify |
 | --- | --- |
-| Phạm vi giấy tờ và địa lý | Hỗ trợ loại giấy tờ, ngôn ngữ và nguồn phát hành nào? Có giới hạn phiên bản hoặc chất lượng ảnh không? |
-| Phương pháp kiểm chứng | Chỉ OCR, kiểm tra ảnh tài liệu, đọc chip, đối chiếu nguồn hay tổ hợp nào? |
-| Chống gian lận | Có bằng chứng đánh giá đối với giấy tờ giả, replay, video giả và đầu vào bị chèn không? |
-| Bảo đảm của quy trình | Quy trình và cấu hình nào được đánh giá, theo phiên bản nào, trong phạm vi nào? |
-| Khả năng giải thích | Có kết quả theo từng phép kiểm tra, mã lý do và phiên bản cấu hình không? |
-| Xét duyệt | Khi nào cần người duyệt, ai được xem dữ liệu và thời gian xử lý dự kiến là gì? |
-| Trải nghiệm | Người dùng có thể hoàn tất trên thiết bị phổ biến, mạng yếu hoặc với nhu cầu tiếp cận khác nhau không? |
-| Tích hợp | Có API server, webhook được xác thực, cơ chế truy vấn trạng thái và hỗ trợ idempotency không? |
-| Dữ liệu | Thu thập những gì, xử lý ở đâu, lưu trong bao lâu, chia sẻ cho bên nào và xóa theo cách nào? |
-| Vận hành | Có giới hạn lưu lượng, thông báo sự cố, thay đổi API và quy trình hỗ trợ phù hợp không? |
-| Chi phí | Tính phí theo phiên, lần thử, kết quả hay xét duyệt? Retry do lỗi kỹ thuật được tính thế nào? |
-| Khả năng rời nhà cung cấp | Có giữ đủ provenance để chuyển dịch vụ mà không phá liên kết danh tính lịch sử không? |
+| Document and geographic coverage | Which document types, languages, and issuing sources are supported? Are there version or image-quality limits? |
+| Verification methods | OCR only, document photo inspection, chip reading, source cross-check, or which combination? |
+| Anti-fraud | Is there evaluation evidence against forged docs, replay, fake videos, and injected inputs? |
+| Process assurance | Which workflow and configuration were evaluated, under which version and scope? |
+| Explainability | Are per-check results, reason codes, and configuration versions provided? |
+| Review | When is human review required, who sees data, and what is expected turnaround time? |
+| Accessibility and UX | Can users complete it on common devices, weak networks, or with varying accessibility needs? |
+| Integration | Are there server APIs, authenticated webhooks, status polling, and idempotency support? |
+| Data | What is collected, where is it processed, how long is it retained, who is it shared with, and how is it deleted? |
+| Operations | Are there rate limits, incident notices, API changelogs, and adequate support processes? |
+| Cost | Charged per session, attempt, result, or review? How are retries after technical errors billed? |
+| Portability | Is enough provenance preserved to switch services without breaking historical identity linkage? |
 
-Đây là khung đánh giá của ứng dụng, không phải danh sách chứng nhận. Một chứng nhận bảo mật của tổ chức không tự chứng minh cấu hình proofing đang dùng đáp ứng yêu cầu recovery của sản phẩm.
+This is an application evaluation framework, not a certification list. An organizational security certificate does not prove that a proofing configuration in use satisfies the product's recovery requirements.
 
-NIST yêu cầu tài liệu vận hành mô tả quy trình, loại bằng chứng, công nghệ, xử lý ngoại lệ, thay đổi dịch vụ và quản lý dữ liệu. Những nội dung này là căn cứ hữu ích để yêu cầu provider giải trình. Xem [NIST: Identity Service Documentation and Records](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#identity-service-documentation-and-records).
+NIST requires operational documentation describing processes, evidence types, technologies, exception handling, service changes, and data management. These points form a useful basis for requiring provider accountability. See [NIST: Identity Service Documentation and Records](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#identity-service-documentation-and-records).
 
-### 4.1. Đọc số liệu hiệu quả đúng ngữ cảnh
+### 4.1. Reading performance figures in context
 
-Tỷ lệ một phép so khuôn mặt nhận nhầm người khác khác với tỷ lệ toàn bộ quy trình chấp nhận một hồ sơ gian lận. Tỷ lệ từ chối nhầm cũng khác với tỷ lệ người dùng bỏ dở do camera, giấy tờ không hỗ trợ hoặc mạng lỗi.
+The rate at which a face comparison falsely matches two different people differs from the rate at which the entire workflow accepts a fraudulent case. The false rejection rate also differs from the user drop-off rate caused by cameras, unsupported documents, or network errors.
 
-Khi so sánh số liệu, cần biết tập đánh giá, ngưỡng quyết định, loại thiết bị, phương pháp tấn công, thời điểm và phạm vi kiểm tra. Không so hai con số phần trăm mà bỏ qua các điều kiện đó.
+When comparing numbers, know the evaluation dataset, decision threshold, device types, attack methods, timeframe, and test scope. Do not compare two percentages while ignoring those conditions.
 
-Trong vận hành, nên quan sát cả việc chấp nhận sai, từ chối nhầm, tỷ lệ hoàn tất và kết quả xét lại theo những nhóm người dùng có liên quan. Việc thu thập dữ liệu để đánh giá cũng cần có mục đích, phạm vi và quyền truy cập được kiểm soát.
+In operations, observe false acceptance, false rejection, completion rate, and review outcomes across relevant user groups. Collecting data for evaluation also requires defined purpose, scope, and controlled access.
 
-Ngưỡng provider chọn để tối ưu chuyển đổi chưa chắc phù hợp với recovery cho tài khoản đặc quyền. Ngược lại, thắt ngưỡng mà không có đường xử lý ngoại lệ có thể làm người dùng hợp lệ mất quyền truy cập lâu dài.
+Thresholds tuned by a provider to optimize conversion may not suit recovery of privileged accounts. Conversely, tightening thresholds without an exception pathway can cause legitimate users to lose access long-term.
 
-## 5. Phân chia trách nhiệm trước khi viết API
+## 5. Dividing responsibilities before writing APIs
 
-Thuê ngoài proofing không chuyển toàn bộ trách nhiệm khôi phục tài khoản sang provider.
+Outsourcing proofing does not transfer all account recovery responsibility to the provider.
 
-| Thành phần | Trách nhiệm trong mô hình minh họa |
+| Component | Responsibility in illustrative model |
 | --- | --- |
-| Recovery service | Xác định giao dịch, phương án recovery, quyền giới hạn và hạn mức |
-| Provider adapter | Gọi đúng API, xác thực webhook, chuẩn hóa kết quả theo hợp đồng |
-| Identity matching service | Đối chiếu với hồ sơ danh tính lịch sử đã được bảo vệ |
-| Recovery policy | Đánh giá kết quả, tổ hợp bằng chứng, rủi ro và quyền được cấp |
-| Authenticator service | Liên kết yếu tố mới khi có quyền hợp lệ |
-| Session service | Thu hồi và cấp phiên theo quyết định bảo mật |
-| Nhóm hỗ trợ và xét duyệt | Xử lý ngoại lệ theo thẩm quyền và lưu căn cứ quyết định |
+| Recovery service | Defines transaction, recovery options, scoped permissions, and limits |
+| Provider adapter | Calls APIs correctly, authenticates webhooks, normalizes results per contract |
+| Identity matching service | Matches against protected historical identity records |
+| Recovery policy | Evaluates results, evidence combinations, risk, and granted permissions |
+| Authenticator service | Binds new factors when valid permission exists |
+| Session service | Revokes and issues sessions per security decisions |
+| Support and review team | Handles exceptions per authority and records decision rationale |
 
-Provider không được tự gửi lệnh “tắt MFA” vào authenticator service. Kết quả của provider đi qua adapter và policy của ứng dụng.
+A provider must not directly send a “disable MFA” command to the authenticator service. Provider results flow through the application's adapter and policy.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng trong phiên recovery giới hạn"] --> R["Recovery service"]
-    R --> E{"Có phương án proofing phù hợp?"}
-    E -->|"Không"| O["Phương án recovery khác hoặc xử lý ngoại lệ"]
-    E -->|"Có"| A["Tạo attempt và chọn cấu hình ở backend"]
-    A --> P["Provider thu thập và kiểm chứng"]
-    P --> W["Webhook đã xác thực hoặc truy vấn trạng thái"]
-    W --> N["Chuẩn hóa kết quả và kiểm tra phạm vi"]
-    N --> M["Đối chiếu danh tính lịch sử"]
+    U["User in scoped recovery session"] --> R["Recovery service"]
+    R --> E{"Suitable proofing path available?"}
+    E -->|"No"| O["Other recovery path or exception handling"]
+    E -->|"Yes"| A["Create attempt and select config on backend"]
+    A --> P["Provider collects and verifies"]
+    P --> W["Authenticated webhook or status query"]
+    W --> N["Normalize result and verify scope"]
+    N --> M["Match historical identity"]
     M --> D["Recovery policy"]
-    D -->|"Chưa đủ"| X["Bổ sung, xét duyệt hoặc từ chối"]
-    D -->|"Đủ"| G["Quyền giới hạn cho thao tác đã duyệt"]
-    G --> B["Liên kết authenticator thay thế"]
-    B --> S["Xử lý session và yêu cầu xác thực phù hợp"]
+    D -->|"Insufficient"| X["Supplement, review, or deny"]
+    D -->|"Sufficient"| G["Scoped grant for approved action"]
+    G --> B["Bind replacement authenticator"]
+    B --> S["Handle sessions and require appropriate auth"]
 ~~~
 
-Đường quay lại từ trình duyệt của provider chỉ giúp người dùng trở về ứng dụng. Quyết định bảo mật dựa trên dữ liệu server đã kiểm chứng, không dựa vào tham số success=true trên URL.
+The browser redirect back from the provider only helps return the user to the application. Security decisions rely on server-verified data, not a `success=true` parameter in the URL.
 
-## 6. Mô hình dữ liệu: lưu kết quả và nguồn gốc riêng
+## 6. Data model: store results and provenance separately
 
-Trong bài này, một **proofing attempt** là một lần thực hiện proofing thuộc một giao dịch recovery. Nó khác với một lần chụp lại ảnh và khác với phiên recovery trong trình duyệt.
+In this lesson, a **proofing attempt** is a single proofing execution belonging to a recovery transaction. It differs from a photo recapture and differs from the browser recovery session.
 
-Ví dụ bản ghi attempt ở backend:
+Example backend attempt record:
 
 ~~~json
 {
@@ -179,13 +179,13 @@ Ví dụ bản ghi attempt ở backend:
 }
 ~~~
 
-Tên trường và giá trị là mô hình giả định, không phải API của một provider cụ thể. Nếu giấy tờ đã được nhà cung cấp thu thập trực tiếp, attempt không cần chứa ảnh giấy tờ hoặc video.
+Field names and values are a hypothetical model, not a specific provider's API. If documents are collected directly by the provider, the attempt record does not need to store document photos or videos.
 
-providerSessionId không đủ để xác định phạm vi tin cậy. Cần biết provider, tài khoản hoặc project phía provider và môi trường test hay production. Một ID có thể không có tính duy nhất trên mọi hệ thống bên ngoài.
+`providerSessionId` alone is insufficient to define trust scope. Provider, provider-side account or project, and test vs. production environment must be known. An ID may not be unique across all external systems.
 
-requiredProfile mô tả các kiểm tra mà ứng dụng yêu cầu. configurationFingerprint tham chiếu cấu hình thực tế đã dùng. Cấu hình phải do backend chọn; client không được tắt kiểm tra cần thiết rồi vẫn xin quyền recovery.
+`requiredProfile` describes checks required by the application. `configurationFingerprint` references the actual configuration used. Configuration must be chosen by the backend; the client must not disable necessary checks and still request recovery rights.
 
-### 6.1. Kết quả chuẩn hóa không được làm mất thông tin quan trọng
+### 6.1. Normalized results must not lose critical information
 
 ~~~json
 {
@@ -206,118 +206,118 @@ requiredProfile mô tả các kiểm tra mà ứng dụng yêu cầu. configurat
 }
 ~~~
 
-Đây là ví dụ theo profile đã chọn; các nhánh proofing khác có thể yêu cầu tổ hợp kiểm tra khác. Không mặc định mọi người dùng đều phải dùng cùng kiểu giấy tờ hay sinh trắc học.
+This is an example under a selected profile; other proofing branches may require different check combinations. Do not assume all users must use the same document type or biometrics.
 
-Mỗi phép kiểm tra nên phân biệt PASSED, FAILED, NOT_RUN và INCONCLUSIVE khi provider có thể cung cấp dữ liệu đó. Thiếu kết quả của một phép kiểm tra bắt buộc không được tự chuyển thành PASSED.
+Each check should distinguish PASSED, FAILED, NOT_RUN, and INCONCLUSIVE when the provider supplies that granularity. A missing result for a mandatory check must not automatically become PASSED.
 
-Các trạng thái sau không nên gộp vào một boolean verified:
+The following states should not be collapsed into a single `verified` boolean:
 
-- Đang xử lý.
-- Cần người dùng cung cấp lại đầu vào.
-- Cần xét duyệt.
-- Không đạt theo phép kiểm tra.
-- Lỗi kỹ thuật.
-- Đã hủy hoặc hết hạn.
-- Đã hoàn tất các kiểm tra theo cấu hình.
+- Processing.
+- User needs to re-provide input.
+- Review required.
+- Failed a check.
+- Technical error.
+- Canceled or expired.
+- Completed configured checks.
 
-Ví dụ thực tế về sự khác nhau giữa session và report có trong [Stripe: Verification Sessions API](https://docs.stripe.com/identity/verification-sessions). Tài liệu mô tả trạng thái verified khi các kiểm tra đã hoàn tất thành công và requires_input khi cần xử lý đầu vào sau kiểm tra không đạt. Các trạng thái này vẫn cần được adapter diễn giải theo cấu hình của ứng dụng.
+A practical example of the difference between session and report appears in [Stripe: Verification Sessions API](https://docs.stripe.com/identity/verification-sessions). The documentation describes a `verified` state when checks complete successfully and `requires_input` when input handling is needed after a failed check. These states still need interpretation by the adapter according to the application's configuration.
 
-Không dùng điểm số 0,9 của provider A như tương đương điểm 0,9 của provider B. Adapter phải giữ ý nghĩa của kết quả, phiên bản API và phiên bản mapping đang dùng.
+Do not treat a score of 0.9 from provider A as equivalent to 0.9 from provider B. The adapter must preserve result semantics, API version, and active mapping version.
 
-## 7. Tạo phiên provider an toàn và có thể khôi phục khi lỗi
+## 7. Creating provider sessions safely and recovering from failures
 
-Một luồng tạo phiên phù hợp có thể diễn ra như sau:
+A sound session-creation flow can proceed as follows:
 
-1. Recovery service xác minh quyền truy cập giao dịch giới hạn, kiểm tra phương án proofing được phép và hạn mức phát hành.
-2. Backend chọn provider, môi trường, profile và hồ sơ danh tính tham chiếu.
-3. Backend lưu attempt ở trạng thái CREATING với một khóa idempotency ổn định cho lần tạo này.
-4. Dispatcher gọi API provider ngoài transaction đang giữ khóa dữ liệu.
-5. Khi nhận kết quả, backend lưu providerSessionId và các tham chiếu cần thiết vào đúng attempt.
-6. Chỉ người đang được phép truy cập attempt mới nhận URL hoặc client token ngắn hạn để bắt đầu thu thập.
-7. Khi quay lại ứng dụng, client truy vấn trạng thái từ backend.
+1. The recovery service verifies scoped transaction access, allowed proofing options, and issuance quotas.
+2. The backend selects the provider, environment, profile, and reference identity record.
+3. The backend persists the attempt in `CREATING` state with a stable idempotency key for this creation.
+4. A dispatcher calls the provider API outside any database transaction holding locks.
+5. Upon receiving the response, the backend saves `providerSessionId` and required references to the exact attempt.
+6. Only the caller authorized to access the attempt receives the short-lived URL or client token to begin collection.
+7. Upon returning to the application, the client queries status from the backend.
 
-Khóa idempotency nên gắn với attempt hoặc giao dịch và generation, tránh chứa số giấy tờ hay dữ liệu cá nhân. Retry sau lỗi mạng dùng lại khóa của cùng thao tác tạo. Nếu cần tạo attempt mới theo policy, đó là một quyết định riêng với generation mới.
+Idempotency keys should bind to the attempt or transaction and generation, avoiding document numbers or personal data. Retries after network errors reuse the key of the same creation operation. If a new attempt is needed per policy, that is a separate decision with a new generation.
 
-### 7.1. Provider đã tạo phiên nhưng ứng dụng bị timeout
+### 7.1. Provider created the session but the application timed out
 
-Một timeout HTTP không chứng minh provider chưa tạo đối tượng. Nếu lập tức tạo lại bằng khóa mới, hệ thống có thể phát sinh nhiều phiên, mất lịch sử thử và tăng chi phí.
+An HTTP timeout does not prove the provider failed to create the object. Immediately creating again with a new key can spawn multiple sessions, lose attempt history, and increase costs.
 
-Cần dùng cơ chế idempotency hoặc tra cứu được provider hỗ trợ để đối soát. Attempt chưa biết kết quả tạo nên có trạng thái thể hiện sự chưa chắc chắn, thay vì bị ghi thành “không đạt danh tính”.
+Use provider-supported idempotency or lookup mechanisms to reconcile. Attempts with unknown creation outcomes should hold a state reflecting uncertainty rather than being recorded as “failed identity”.
 
-Nếu webhook đến trước khi mapping providerSessionId được lưu xong, nhận nó vào inbox đã xác thực và thực hiện đối soát có giới hạn. Không bỏ qua vĩnh viễn chỉ vì chưa tìm thấy mapping ở thời điểm đầu tiên; cũng không dùng metadata do client cung cấp để tự gắn vào một tài khoản bất kỳ.
+If a webhook arrives before the `providerSessionId` mapping finishes persisting, accept it into an authenticated inbox and perform bounded reconciliation. Do not permanently drop it just because the mapping was not found initially; nor should you use client-supplied metadata to attach it to an arbitrary account.
 
-### 7.2. URL và client token là dữ liệu nhạy cảm
+### 7.2. URLs and client tokens are sensitive data
 
-URL bắt đầu proofing hoặc client token có thể cấp khả năng truy cập một phiên chứa dữ liệu cá nhân. Chỉ chuyển chúng đến đúng phiên recovery, qua kênh bảo vệ và trong phạm vi cần thiết.
+A proofing start URL or client token can grant access to a session containing personal data. Deliver them only to the right recovery session, over a protected channel, and within needed scope.
 
-Không đặt API secret của provider trong frontend. Không đưa client token vào log, công cụ phân tích hành vi hoặc thông báo hỗ trợ. Trang xử lý nên tránh thành phần bên thứ ba không cần thiết có thể thu thập URL hay nội dung nhạy cảm.
+Never place provider API secrets in the frontend. Do not put client tokens into logs, behavioral analytics tools, or support notices. Processing pages should avoid unnecessary third-party scripts that could capture URLs or sensitive contents.
 
-Return URL cần được cấu hình hoặc kiểm tra theo danh sách được phép. Nó không được trở thành open redirect hoặc một nơi lộ token khi đưa người dùng quay lại ứng dụng.
+Return URLs must be configured or checked against an allowlist. They must not become an open redirect or a token leak vector when returning the user to the application.
 
-## 8. Webhook cần xác thực, chống lặp và đối soát trạng thái
+## 8. Webhooks need authentication, deduplication, and state reconciliation
 
-Webhook là dữ liệu đầu vào từ một hệ thống ngoài. Cần xác minh cả **nguồn gửi** lẫn **ý nghĩa và phạm vi của kết quả**.
+Webhooks are inputs from an external system. Both the **sender** and the **meaning and scope of the result** must be verified.
 
-### 8.1. Xác thực thông điệp
+### 8.1. Authenticating messages
 
-Các bước cụ thể phụ thuộc giao thức provider:
+Specific steps depend on the provider's protocol:
 
-1. Giới hạn kích thước request và chọn cấu hình endpoint đã biết.
-2. Xác thực chữ ký hoặc cơ chế xác thực theo SDK, tài liệu và khóa đúng môi trường.
-3. Nếu giao thức ký raw body, xác thực trên đúng byte nhận được trước khi framework thay đổi cách biểu diễn.
-4. Kiểm tra timestamp hoặc chống replay theo cơ chế được giao thức hỗ trợ.
-5. Chỉ sau khi xác thực mới tin eventId, provider object reference và các trường nghiệp vụ.
-6. Lưu bền vững vào inbox với khóa chống trùng rồi mới xác nhận đã nhận thành công.
+1. Limit request size and select the known endpoint configuration.
+2. Verify signature or authentication mechanism per SDK, documentation, and environment-specific keys.
+3. If the protocol signs raw body bytes, verify against the exact received bytes before the framework alters representation.
+4. Check timestamps or replay protection per protocol-supported mechanisms.
+5. Only after authentication should `eventId`, provider object references, and business fields be trusted.
+6. Durably store in an inbox with a deduplication key before acknowledging receipt.
 
-Chữ ký hợp lệ không ngăn cùng một sự kiện bị xử lý nhiều lần. OWASP phân biệt xác thực nguồn với chống replay và xử lý idempotent. Xem [OWASP: Webhook Security](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html).
+A valid signature does not prevent the same event from being processed multiple times. OWASP distinguishes source authentication from replay protection and idempotent handling. See [OWASP: Webhook Security](https://cheatsheetseries.owasp.org/cheatsheets/Webhook_Security_Cheat_Sheet.html).
 
-Nếu inbox không lưu được, không trả thông báo đã nhận thành công rồi bỏ mất sự kiện. Cách báo lỗi và retry cần phù hợp hợp đồng của provider.
+If the inbox fails to persist, do not return success and drop the event. Error reporting and retry behavior must align with the provider's contract.
 
-### 8.2. Dedupe theo đúng phạm vi
+### 8.2. Deduplicate at the right scope
 
-Khóa chống lặp có thể gồm:
+A deduplication key can include:
 
 ~~~text
 (providerId, providerAccountScope, environment, eventId)
 ~~~
 
-Ngoài chống trùng event, việc ghi evidence cần có tính idempotent theo attempt và report hoặc kết quả liên quan. Hai eventId khác nhau cùng phản ánh một report không được tạo hai quyền độc lập.
+Beyond event deduplication, recording evidence must be idempotent per attempt and report or related result. Two different `eventId` values reflecting the same report must not create two independent grants.
 
-Lưu bản ghi “đã xử lý” phải gắn với việc cập nhật trạng thái nội bộ trong cùng transaction hoặc một thiết kế inbox có thể retry an toàn. Đánh dấu đã xử lý trước rồi lỗi ở bước ghi evidence có thể làm mất kết quả.
+Recording a “processed” entry must accompany updating internal state in the same transaction or within a safely retryable inbox design. Marking processed first and failing during evidence persistence can lose results.
 
-### 8.3. Không suy trạng thái hiện tại từ thứ tự nhận
+### 8.3. Do not infer current state from delivery order
 
-Sự kiện PROCESSING có thể đến sau sự kiện hoàn tất. Một retry của report cũ có thể đến sau attempt mới. Không cập nhật theo quy tắc “event đến sau cùng luôn thắng”.
+A PROCESSING event can arrive after a completion event. A retry of an old report can arrive after a new attempt. Do not update using a “last received event always wins” rule.
 
-Tùy khả năng provider, adapter có thể dùng phiên bản đối tượng, phiên bản report hoặc truy vấn lại đối tượng chuẩn qua API đã cấu hình. Nếu không có version đáng tin, cần tuần tự hóa đối soát cho cùng attempt để tránh hai lần fetch hoàn tất trái thứ tự ghi đè nhau.
+Depending on provider capabilities, the adapter can use object version, report version, or re-fetch the canonical object via a configured API. If no reliable version exists, serialize reconciliation per attempt so two out-of-order fetches cannot overwrite each other.
 
-Tài liệu [Stripe: Webhooks](https://docs.stripe.com/webhooks) nêu yêu cầu dùng raw body khi kiểm tra chữ ký, khả năng nhận sự kiện không theo thứ tự và cách xử lý sự kiện lặp. Đây là ví dụ cho một giao thức cụ thể; provider khác có thể có cơ chế và cam kết khác.
+The [Stripe: Webhooks](https://docs.stripe.com/webhooks) documentation highlights using raw bodies for signature checks, potential out-of-order event delivery, and handling duplicate events. This is an example for one specific protocol; other providers may have different mechanisms and guarantees.
 
-Khi truy vấn lại, dùng provider reference đã lưu trong mapping của backend. Không gọi URL bất kỳ nằm trong webhook hoặc request của client. Endpoint, project và credential phải đến từ cấu hình được kiểm soát.
+When re-fetching, use the provider reference stored in the backend's mapping. Never call arbitrary URLs inside a webhook or client request. Endpoints, projects, and credentials must come from controlled configuration.
 
-### 8.4. Kết quả đến sau khi giao dịch đã đóng
+### 8.4. Results arriving after the transaction closed
 
-Provider có thể hoàn tất sau khi người dùng hủy recovery, giao dịch hết hạn hoặc một attempt mới đã thay thế attempt cũ. Có thể lưu kết quả để đối soát và quản lý dữ liệu, nhưng không tự tạo quyền recovery từ kết quả đó.
+A provider may complete after the user cancels recovery, the transaction expires, or a new attempt replaces an old one. Results can be saved for reconciliation and data management, but must not create recovery permissions from that outcome.
 
-Tương tự, webhook test có chữ ký hợp lệ của môi trường test không được ảnh hưởng tài khoản production. Tính hợp lệ về nguồn không xóa các ràng buộc môi trường, project và tài khoản.
+Similarly, a validly signed webhook from a test environment must not affect production accounts. Source authenticity does not override environment, project, and account bindings.
 
-## 9. Chuyển kết quả proofing thành điều kiện recovery
+## 9. Converting proofing outcomes into recovery conditions
 
-Bài này dùng mô hình quyết định sau:
+This lesson uses the following decision model:
 
 ~~~text
-Đủ điều kiện dùng kết quả proofing =
-    nguồn và môi trường được chấp nhận
-    AND đúng attempt, tài khoản, tenant và giao dịch
-    AND đúng profile và các kiểm tra bắt buộc
-    AND kết quả còn được phép sử dụng
-    AND danh tính phù hợp với hồ sơ lịch sử đáng tin
-    AND policy và trạng thái rủi ro cho phép
+Eligible to use proofing outcome =
+    source and environment accepted
+    AND right attempt, account, tenant, and transaction
+    AND right profile and mandatory checks
+    AND result still permitted for use
+    AND identity matches trusted historical record
+    AND policy and risk state permit
 ~~~
 
-Việc provider xác minh thành công chỉ là một thành phần. Nếu profile yêu cầu xác minh người giữ giấy tờ nhưng kết quả chỉ có OCR thành công, điều kiện vẫn chưa đạt.
+Provider verification succeeding is just one component. If the profile requires holder verification but the result only has successful OCR, the condition is not yet met.
 
-Mã giả Java dưới đây minh họa cách giữ các điều kiện riêng biệt. Các kiểu dữ liệu và phương thức là hợp đồng của ứng dụng giả định, chưa phải một bộ tích hợp hoàn chỉnh.
+The Java pseudocode below illustrates keeping conditions distinct. Data types and methods represent a hypothetical application contract, not a complete integration suite.
 
 ~~~java
 public RecoveryEvaluation evaluate(
@@ -376,143 +376,143 @@ public RecoveryEvaluation evaluate(
 }
 ~~~
 
-TrustedProviderObservation chỉ được tạo sau khi adapter đã xác thực nguồn và kiểm tra dữ liệu theo hợp đồng. HistoricalIdentityMatch cũng phải là kết quả của dịch vụ tin cậy, gắn với cùng attempt và cùng phiên bản hồ sơ; không nhận một trường match=true từ client.
+`TrustedProviderObservation` must only be built after the adapter authenticates the source and validates data per contract. `HistoricalIdentityMatch` must also be the output of a trusted service, bound to the same attempt and record version; never accept a `match=true` field from the client.
 
-rejectResult là từ chối sử dụng kết quả đó, không đồng nghĩa khóa tài khoản hoặc kết luận người dùng gian lận. REVIEW cũng chưa phải phê duyệt. Nó yêu cầu quy trình có căn cứ và thẩm quyền trước khi có quyền mới.
+`rejectResult` means rejecting use of that result, not locking the account or concluding user fraud. `REVIEW` is also not an approval. It requires a process with basis and authority before any new permission exists.
 
-### 9.1. ELIGIBLE chưa phải grant có thể sử dụng
+### 9.1. ELIGIBLE is not yet a usable grant
 
-Đầu ra của hàm chỉ ghi nhận đủ điều kiện theo dữ liệu đã đánh giá. Khi người dùng tiếp tục, backend còn phải xác minh quyền truy cập phiên recovery và kiểm tra trạng thái mới trước khi cấp grant.
+The function's output only records eligibility based on evaluated data. When the user proceeds, the backend must still verify recovery session access and check fresh state before issuing a grant.
 
-Quyết định cấp grant cần được ghi trong ranh giới nhất quán với giao dịch, evidence và trạng thái bảo mật. Không chỉ chạy hàm trên một snapshot cũ rồi cấp token bất chấp tài khoản vừa bị báo chiếm đoạt.
+Issuing the grant must be recorded within a consistency boundary alongside the transaction, evidence, and security state. Do not run the function on a stale snapshot and issue a token despite the account having just been reported compromised.
 
-Grant phải gắn với tài khoản, giao dịch, phiên recovery, thao tác và nội dung thay đổi được duyệt; có thời hạn và dùng một lần. Một kết quả proofing không được dùng để xin nhiều grant trái với policy của cùng lần recovery.
+A grant must bind to the account, transaction, recovery session, action, and approved change content; it must be time-limited and single-use. One proofing outcome must not be used to request multiple grants violating policy for that recovery event.
 
-### 9.2. Sau khi liên kết yếu tố thay thế
+### 9.2. After binding a replacement factor
 
-Khi thay MFA hoặc passkey, hệ thống cần xử lý authenticator cũ, các phiên và token trong phạm vi thu hồi, đồng thời thông báo qua kênh đã thiết lập.
+When replacing MFA or a passkey, the system must handle old authenticators, sessions and tokens within revocation scope, and send notifications through established channels.
 
-Người dùng nên xác thực theo phương tiện đã liên kết trước khi có phiên sử dụng phù hợp. Các tác vụ nhạy cảm như đổi email recovery, tạo API key hoặc xuất dữ liệu có thể tiếp tục cần điều kiện riêng.
+The user should authenticate with the newly bound factor to obtain an appropriate operational session. Sensitive tasks such as changing recovery email, creating API keys, or exporting data may still require separate conditions.
 
-Một passkey mới có chữ ký hợp lệ không hợp thức hóa ngược một lần recovery đã gắn sai danh tính. Chuỗi nguồn gốc từ proofing, historical match đến quyền liên kết phải được giữ lại.
+A new passkey with a valid signature does not retroactively legitimize a recovery bound to the wrong identity. The provenance chain from proofing and historical match to binding authorization must be preserved.
 
-## 10. Quyền riêng tư là một phần của kiến trúc tích hợp
+## 10. Privacy is part of integration architecture
 
-Ảnh giấy tờ, video và dữ liệu sinh trắc học làm tăng hậu quả nếu bị lộ. Cần quyết định dữ liệu nào thật sự cần cho recovery và thành phần nào được xử lý dữ liệu đó.
+Document photos, videos, and biometric data magnify consequences if exposed. Decisions must cover which data is truly needed for recovery and which components are allowed to process it.
 
-NIST yêu cầu đánh giá rủi ro quyền riêng tư đối với quy trình proofing, bao gồm dữ liệu do bên thứ ba xử lý và lịch lưu giữ. Xem [NIST: General Privacy Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#general-privacy-requirements).
+NIST requires privacy risk assessments for proofing processes, including third-party data processing and retention schedules. See [NIST: General Privacy Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#general-privacy-requirements).
 
-Trong thiết kế minh họa:
+In the illustrative design:
 
-| Dữ liệu | Cách giới hạn phù hợp |
+| Data | Appropriate restriction method |
 | --- | --- |
-| Ảnh giấy tờ, video | Ưu tiên không đi qua backend ứng dụng nếu kiến trúc thu thập trực tiếp đáp ứng yêu cầu |
-| Client token và URL phiên | Chỉ cấp cho đúng phiên recovery, tránh log và công cụ analytics |
-| Thuộc tính đã kiểm chứng | Chỉ lấy trường cần cho đối chiếu và quyết định |
-| Kết quả phép kiểm tra | Lưu trạng thái, nguồn gốc và lý do cần thiết thay cho toàn bộ hồ sơ thô |
-| Tham chiếu provider | Giới hạn quyền truy vấn dữ liệu nhạy cảm thông qua tham chiếu |
-| Hồ sơ xét duyệt | Phân quyền theo nhiệm vụ, ghi nhận truy cập và hạn chế xuất dữ liệu |
-| Log vận hành | Dùng mã tham chiếu nội bộ; lọc token, giấy tờ và payload nhạy cảm |
-| Bản sao lưu | Có kế hoạch hết hạn và xử lý dữ liệu tương ứng, không chỉ xóa hàng trong bảng chính |
+| Document photos, videos | Prefer bypassing application backend if direct collection architecture meets requirements |
+| Client tokens and session URLs | Issue only to the right recovery session; avoid logs and analytics tools |
+| Verified attributes | Retrieve only fields needed for matching and decisions |
+| Check results | Store statuses, provenance, and necessary reasons instead of entire raw dossiers |
+| Provider references | Restrict querying sensitive data via references |
+| Review cases | Role-based access per task, access logging, and restricted exports |
+| Operational logs | Use internal reference IDs; redact tokens, documents, and sensitive payloads |
+| Backups | Have corresponding expiration and data-handling plans, not just deleting rows in primary tables |
 
-Thu thập trực tiếp tại provider giảm dữ liệu đi qua ứng dụng, nhưng provider vẫn đang xử lý dữ liệu cho luồng của sản phẩm. Cần nắm rõ mục đích sử dụng, bên xử lý phụ, phạm vi truy cập của nhân viên và các điều kiện chia sẻ dữ liệu.
+Direct collection at the provider reduces data passing through the application, yet the provider is still processing data for the product's flow. Understand usage purposes, subprocessors, staff access scope, and data-sharing terms.
 
-Người dùng cần được biết lý do thu thập, đơn vị xử lý, dữ liệu cần cung cấp và phương án khi không thể hoàn tất. Không mặc định chấp nhận điều khoản của sản phẩm là đồng ý với mọi mục đích sử dụng dữ liệu sinh trắc học.
+Users must be informed of collection purpose, processing entity, required data, and alternatives when unable to complete. Do not assume acceptance of general product terms equals consent to every biometric data use.
 
-### 10.1. Lưu giữ và xóa phải có cơ chế kiểm chứng
+### 10.1. Retention and deletion must be verifiable
 
-Đặt thời hạn theo loại dữ liệu và mục đích, thay vì lưu mọi thứ vô thời hạn “để phòng tranh chấp”. Quyết định xóa cần bao phủ dữ liệu ở provider, bản sao nội bộ, file tải xuống và các hệ thống phụ trong phạm vi kiểm soát.
+Set periods by data type and purpose rather than keeping everything indefinitely “in case of disputes”. Deletion decisions must cover provider-side data, internal copies, downloads, and subsystems within control.
 
-Một request xóa được API tiếp nhận chưa chắc có nghĩa toàn bộ dữ liệu đã được xóa ngay. Theo dõi trạng thái hoàn tất theo hợp đồng, cách xử lý lỗi và các dữ liệu còn phải giữ theo chính sách đã xác định.
+An API accepting a deletion request does not guarantee all data is immediately purged. Track completion status per contract, error handling, and data required to remain per defined policy.
 
-Có thể cần lưu dấu vết quyết định tối thiểu sau khi dữ liệu thô đã được xóa, chẳng hạn thời điểm, provider, profile, tham chiếu report và quyền đã cấp. Bản ghi đó vẫn có thể liên quan đến một cá nhân nên vẫn cần bảo vệ và thời hạn phù hợp.
+Retaining minimal decision trails after raw data deletion may be necessary, such as timestamp, provider, profile, report reference, and granted permission. That record can still relate to an individual and thus requires appropriate protection and retention limits.
 
-Không lưu ảnh giấy tờ lâu dài chỉ để tạo một phương án recovery trong tương lai nếu không có phân tích nhu cầu và rủi ro tương ứng.
+Do not retain document photos long-term merely to create a future recovery option without corresponding necessity and risk analysis.
 
-## 11. Xét duyệt thủ công và hỗ trợ người dùng
+## 11. Manual review and user support
 
-Một luồng proofing không đạt có thể do ảnh mờ, giấy tờ không hỗ trợ, thay đổi tên, thiết bị không phù hợp hoặc một tín hiệu gian lận. Không gộp mọi trường hợp thành “người dùng giả mạo”.
+A proofing flow may fail due to blurry images, unsupported documents, name changes, unsuitable devices, or a fraud signal. Do not lump all cases into “fraudulent user”.
 
-Quy trình ngoại lệ cần nêu rõ:
+Exception procedures must specify:
 
-- Ai được xem hồ sơ và loại dữ liệu nào.
-- Căn cứ nào cho phép yêu cầu bổ sung.
-- Kết quả nào cần người có thẩm quyền khác xem xét.
-- Cách xử lý mâu thuẫn với hồ sơ lịch sử.
-- Thời hạn xử lý và cách người dùng theo dõi.
-- Điều kiện từ chối, khiếu nại hoặc bắt đầu phương án khác.
+- Who can view the case and what types of data.
+- What basis permits requesting supplementary evidence.
+- Which results require evaluation by another authorized person.
+- How conflicts with historical records are handled.
+- Processing timelines and how the user tracks status.
+- Conditions for rejection, appeal, or initiating another path.
 
-Nhân viên hỗ trợ không nên nhận ảnh giấy tờ qua hộp thư cá nhân rồi tự bấm “bỏ MFA”. Công cụ hỗ trợ cần đưa hồ sơ qua cùng hệ thống evidence, policy và kiểm toán.
+Support staff should not receive document photos in personal inboxes and click “remove MFA”. Support tools must route cases through the same evidence, policy, and audit system.
 
-Nếu áp dụng hai người phê duyệt cho tài khoản có tác động cao, cần độc lập về tài khoản, vai trò và quyết định theo policy. Hai lần bấm xác nhận không tự tạo thêm bằng chứng nếu cả hai chỉ lặp lại một kết luận chưa được kiểm chứng.
+If two-person approval is used for high-impact accounts, independence across accounts, roles, and decisions per policy is required. Clicking confirm twice adds no extra evidence if both merely repeat an unverified conclusion.
 
-Nếu tài khoản chưa có liên kết danh tính lịch sử, chuyển sang người duyệt không tự giải quyết khoảng trống đó. Cần một phương án recovery khác có căn cứ; có trường hợp dữ liệu hiện có không cho phép khôi phục an toàn.
+If an account lacks historical identity linkage, routing to a human reviewer does not solve that gap. Another grounded recovery method is needed; in some cases, existing data does not allow safe recovery.
 
-## 12. Provider lỗi, chậm hoặc bị nghi ngờ xâm phạm
+## 12. Provider errors, delays, or suspected compromise
 
-Một dịch vụ ngoài sẽ có lúc timeout, trả lỗi hoặc cần xét duyệt lâu hơn dự kiến. Các trạng thái kỹ thuật phải được tách khỏi kết quả kiểm chứng danh tính.
+An external service will occasionally time out, return errors, or take longer than expected for review. Technical states must be kept separate from identity proofing outcomes.
 
-| Sự cố | Cách xử lý phù hợp |
+| Incident | Appropriate handling |
 | --- | --- |
-| Timeout khi tạo phiên | Đối soát bằng idempotency hoặc tham chiếu đã biết trước khi tạo lại |
-| Webhook bị mất | Truy vấn lại các attempt đang chờ theo hạn mức và thời hạn |
-| API trả trường chưa biết | Không coi trường thiếu là thành công; dùng mapping có phiên bản và cảnh báo |
-| Provider gián đoạn | Giữ phiên recovery giới hạn, hướng dẫn chờ hoặc phương án đủ điều kiện khác |
-| Kết quả đến sau hủy | Ghi nhận để đối soát và quản lý dữ liệu; không cấp quyền |
-| Provider thay cấu hình kiểm tra | Đánh giá profile mới trước khi dùng cho quyết định mới |
-| Rò rỉ khóa API hoặc webhook | Thu hồi, thay khóa và đánh giá các kết quả bị ảnh hưởng |
-| Nghi ngờ kết quả bị làm giả từ provider | Dừng sử dụng nguồn ảnh hưởng để cấp quyền mới và rà soát các quyết định liên quan |
+| Timeout during session creation | Reconcile via idempotency or known reference before recreating |
+| Lost webhook | Re-query pending attempts within rate and time limits |
+| API returns unknown fields | Do not treat missing fields as success; use versioned mapping and alert |
+| Provider outage | Keep scoped recovery session, guide user to wait or use other qualifying path |
+| Result arrives after cancellation | Record for reconciliation and data governance; do not grant rights |
+| Provider changes check config | Evaluate new profile before using for new decisions |
+| Leaked API or webhook keys | Revoke, rotate keys, and assess affected results |
+| Suspected forged results from provider | Stop using affected source for new grants and review related decisions |
 
-Circuit breaker và retry có backoff có thể bảo vệ hệ thống khỏi lỗi dây chuyền. Chúng không được đổi một trạng thái chưa có kết quả thành PASSED.
+Circuit breakers and retries with backoff protect the system from cascading failures. They must never turn an absent result into PASSED.
 
-Nếu provider không hỗ trợ hủy khi đang xử lý, ứng dụng vẫn có thể đóng attempt tại phía mình và chặn sử dụng kết quả về sau. Việc dữ liệu tiếp tục được xử lý hoặc lưu ở provider cần theo dõi riêng theo hợp đồng.
+If a provider does not support canceling while processing, the application can still close the attempt on its side and block future use of its result. Continued processing or storage at the provider must be tracked separately per contract.
 
-### 12.1. Nhiều provider không tự tạo thêm độ tin cậy
+### 12.1. Multiple providers do not automatically add trustworthiness
 
-Chuyển từ provider A sang B có thể giúp khả năng phục vụ, nhưng phải bảo đảm profile B đáp ứng yêu cầu tương đương đã được đánh giá. Không dùng một phương án kiểm tra yếu hơn chỉ vì dịch vụ chính đang lỗi.
+Switching from provider A to B can help availability, provided profile B meets equivalent evaluated requirements. Do not use a weaker check scheme solely because the primary service is down.
 
-Nếu người dùng được thử không giới hạn qua nhiều provider cho đến khi có một nơi chấp nhận, nguy cơ chấp nhận sai tích lũy có thể tăng. Hạn mức cần nhìn theo tài khoản, giao dịch và lịch sử thử, không chỉ theo từng nhà cung cấp.
+If users are allowed unlimited attempts across multiple providers until one accepts, cumulative false acceptance risk increases. Limits must look across the account, transaction, and attempt history, not just per provider.
 
-Hai provider cùng dùng một nguồn đối chiếu hoặc cùng công nghệ lõi cũng không tự trở thành hai nguồn bằng chứng độc lập. Quy tắc “hai trong ba provider đồng ý thì khôi phục” không thay thế phân tích phương pháp và điểm phụ thuộc.
+Two providers querying the same database or sharing the same core technology do not automatically become two independent evidence sources. A rule like “recover if two of three providers agree” does not replace analyzing methods and dependency points.
 
-## 13. Ví dụ tổng hợp: phục hồi tài khoản đã có hồ sơ danh tính
+## 13. End-to-end example: recovering an account with an identity record
 
-Giả sử một ứng dụng lưu trữ tài liệu đã kiểm chứng danh tính của Lan khi mở tài khoản và lưu được tham chiếu hồ sơ cùng nguồn gốc kiểm chứng. Lan mất điện thoại và không còn passkey dự phòng.
+Suppose a document storage application proofed Lan's identity at account opening and saved a record reference with verification provenance. Lan loses her phone and has no backup passkey left.
 
-Luồng minh họa:
+Illustrative flow:
 
-1. Lan bắt đầu giao dịch recovery và có phiên giới hạn, chưa được xem tài liệu.
-2. Policy xác định tài khoản có phương án kiểm chứng lại phù hợp; backend chọn profile đã được phê duyệt.
-3. Backend tạo attempt, liên kết với tài khoản, hồ sơ danh tính lịch sử và project production của provider.
-4. Lan cung cấp bằng chứng qua phiên provider được cấp cho attempt đó.
-5. Backend nhận sự kiện đã xác thực, chống trùng và truy vấn report theo mapping đã lưu nếu cần.
-6. Adapter kiểm tra các phép kiểm tra bắt buộc; dịch vụ đối chiếu xác nhận danh tính phù hợp với hồ sơ lịch sử.
-7. Policy đánh giá rủi ro và các điều kiện còn lại. Nếu cần xét duyệt, Lan tiếp tục chờ trong phạm vi giới hạn.
-8. Khi đủ điều kiện, một request hợp lệ trong phiên recovery nhận quyền dùng một lần để liên kết authenticator thay thế cụ thể.
-9. Backend thực thi thay đổi nguyên tử theo grant, xử lý yếu tố cũ, các session liên quan và thông báo.
-10. Lan xác thực bằng phương tiện đã liên kết để nhận phiên sử dụng phù hợp.
+1. Lan starts a recovery transaction and receives a scoped session, unable to view stored documents yet.
+2. Policy determines the account has a suitable reproofing path; the backend selects an approved profile.
+3. The backend creates an attempt bound to the account, historical identity record, and provider's production project.
+4. Lan submits evidence through the provider session issued for that attempt.
+5. The backend receives the authenticated event, deduplicates it, and fetches the report via the stored mapping if needed.
+6. The adapter checks mandatory checks; the matching service confirms the identity matches the historical record.
+7. Policy evaluates risk and remaining conditions. If review is needed, Lan waits within the scoped session.
+8. Once eligible, a valid request in the recovery session receives a single-use grant to bind a specific replacement authenticator.
+9. The backend executes the change atomically per the grant, handles old factors, related sessions, and notifications.
+10. Lan authenticates with the newly bound factor to receive an operational session.
 
-Nếu ở bước 4, một người khác xuất trình giấy tờ thật của chính họ và provider xác minh thành công, bước 6 vẫn không cho phép nối danh tính đó vào tài khoản Lan.
+If at step 4 someone else presents their own genuine document and the provider verifies it, step 6 still prevents binding that identity to Lan's account.
 
-Nếu webhook của bước 5 bị gửi lại, hệ thống chỉ đọc hoặc cập nhật cùng kết quả đã biết, không phát thêm quyền. Nếu giao dịch bị hủy trước bước 8, kết quả provider không được tự mở lại giao dịch.
+If the webhook at step 5 is re-sent, the system only reads or updates the same known outcome without issuing extra grants. If the transaction is canceled before step 8, provider outcomes must not reopen it.
 
-Ví dụ này không giả định việc chụp giấy tờ luôn là phương án tốt nhất. Nếu Lan còn authenticator phù hợp hoặc có một tổ hợp recovery đã đăng ký đáp ứng policy, có thể dùng nhánh đó thay cho việc thu thập thêm dữ liệu danh tính.
+This example does not assume taking document photos is always best. If Lan still has a suitable authenticator or a registered recovery combination meeting policy, that branch can be used instead of collecting more identity data.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to avoid
 
-| Sai lầm | Hậu quả | Cách thiết kế |
+| Mistake | Consequence | Better design |
 | --- | --- | --- |
-| Browser redirect thành công thì bỏ MFA | Client có thể sửa hoặc phát lại URL | Dùng kết quả server đã kiểm chứng và policy recovery |
-| Provider PASSED thì tài khoản thuộc người gửi | Nối danh tính thật vào sai tài khoản | Đối chiếu với danh tính lịch sử đáng tin |
-| Một boolean verified cho mọi cấu hình | Kiểm tra bị bỏ qua vẫn trông như đầy đủ | Giữ profile, cấu hình và kết quả từng phép kiểm tra |
-| Chỉ biết providerSessionId | Dùng nhầm môi trường hoặc project | Ràng buộc đầy đủ provider scope |
-| Tin metadata do client khai | Chuyển kết quả sang tài khoản nạn nhân | Mapping do backend tạo và kiểm soát |
-| Có chữ ký webhook là đủ | Replay có thể tạo nhiều lần cấp quyền | Chống trùng event và idempotency ở evidence, grant |
-| Event đến sau luôn là trạng thái mới | Ghi đè sai do thứ tự giao hàng | Dùng version hoặc cơ chế đối soát phù hợp |
-| Timeout kỹ thuật là không đạt danh tính | Gây khóa và yêu cầu thử lại không cần thiết | Tách lỗi kỹ thuật với kết quả kiểm chứng |
-| Provider lỗi thì bỏ qua kiểm tra | Tạo đường recovery yếu trong lúc sự cố | Chờ hoặc dùng phương án tương đương đã duyệt |
-| Support có nút mở khóa không lưu căn cứ | Social engineering vượt qua toàn bộ luồng | Xét duyệt qua evidence, policy và thẩm quyền |
-| Lưu mọi ảnh, video trong log | Mở rộng phạm vi lộ dữ liệu | Tối thiểu hóa, phân quyền, lưu giữ và xóa có kiểm soát |
-| Tạo passkey mới là kết thúc mọi hạn chế | Người chiếm recovery nhận toàn quyền | Giữ chuỗi cấp quyền và xử lý session sau recovery |
+| Browser redirect succeeds so skip MFA | Client can tamper or replay URL | Use server-verified results and recovery policy |
+| Provider PASSED means account belongs to sender | Links real identity to wrong account | Match against trusted historical identity |
+| Single boolean verified across all configs | Skipped checks look complete | Preserve profile, config, and per-check results |
+| Knowing only providerSessionId | Wrong environment or project used | Fully bind provider scope |
+| Trusting client-supplied metadata | Transfers result to victim account | Backend-created and controlled mapping |
+| Webhook signature alone is enough | Replay creates multiple grants | Event deduplication and idempotency on evidence and grants |
+| Later event always reflects latest state | Out-of-order delivery causes wrong overwrites | Use versioning or proper reconciliation |
+| Technical timeout equals failed identity | Causes lockouts and needless retries | Separate technical errors from proofing outcomes |
+| Provider errors so skip checks | Creates weak recovery path during outages | Wait or use approved equivalent option |
+| Support has unlock button storing no rationale | Social engineering bypasses whole flow | Review through evidence, policy, and authority |
+| Storing all photos and videos in logs | Expands data-breach blast radius | Minimize, restrict access, controlled retention and deletion |
+| Creating new passkey ends all restrictions | Recovery hijacker gets full access | Maintain grant chain and post-recovery session handling |
 
-Giá trị của một identity proofing provider nằm ở bằng chứng mà quy trình của họ tạo ra và khả năng ứng dụng kiểm tra, ràng buộc, sử dụng bằng chứng đó đúng mục đích. Để giảm chiếm đoạt tài khoản, hệ thống phải giữ quyền quyết định recovery ở policy của mình, với liên kết danh tính lịch sử và phạm vi cấp quyền có thể giải thích được.
+The value of an identity proofing provider lies in the evidence its workflow produces and the application's ability to verify, bind, and use that evidence for the right purpose. To reduce account takeovers, the system must keep recovery decision authority in its own policy, with historical identity linkage and explainable grant scopes.

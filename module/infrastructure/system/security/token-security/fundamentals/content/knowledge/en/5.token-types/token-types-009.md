@@ -1,92 +1,92 @@
-# Verification token cho email hoặc password reset
+# Verification tokens for email or password reset
 
-Khi người dùng đăng ký tài khoản, hệ thống thường gửi một liên kết để xác minh địa chỉ email. Khi người dùng quên mật khẩu, hệ thống có thể gửi một liên kết khác để đặt lại mật khẩu. Cả hai liên kết thường mang một **verification token**: một bí mật có hiệu lực ngắn, chỉ được dùng cho một mục đích và cần bị vô hiệu hóa sau khi hoàn tất.
+When a user registers an account, the system typically sends a link to verify the email address. When a user forgets their password, the system may send a different link to reset the password. Both links normally carry a **verification token**: a short-lived secret, usable for only one purpose, which must be invalidated after completion.
 
-Điểm dễ nhầm là verification token **không phải access token**. Người giữ liên kết xác minh email không đương nhiên được gọi API đọc dữ liệu cá nhân; người giữ liên kết đặt lại mật khẩu không đương nhiên được đăng nhập, xem đơn hàng hay có quyền quản trị. Token này chỉ cho phép **một thao tác cụ thể** tại một endpoint được thiết kế để kiểm tra nó.
+A common point of confusion is that a verification token **is not an access token**. Someone holding an email verification link does not automatically get to call APIs to read personal data; someone holding a password reset link does not automatically get logged in, view orders, or gain admin privileges. This token permits only **one specific operation** at an endpoint designed to validate it.
 
-Trong chương **Token types** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài học đặt verification token vào mô hình tin cậy và vòng đời token bảo mật: phát hành, ràng buộc chủ thể/mục đích, lưu trữ, kiểm tra, tiêu thụ một lần, hết hạn, thu hồi và phòng chống đánh cắp hoặc phát lại. Các nguyên tắc này bổ trợ cho kiến thức về JWT, opaque token, access/refresh token, OAuth 2.0 và OIDC, nhưng cơ chế xác minh email/đặt lại mật khẩu **không cần phải triển khai bằng OAuth**.
+In the **Token types** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this lesson situates verification tokens within the security trust model and token lifecycle: issuance, subject/purpose binding, storage, verification, single-use consumption, expiration, revocation, and preventing theft or replay. These principles complement knowledge of JWT, opaque tokens, access/refresh tokens, OAuth 2.0, and OIDC, though email verification / password reset mechanisms **do not need to be implemented with OAuth**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **email verification**, **password reset** với xác thực đăng nhập và cấp access token.
-- Thiết kế token ngẫu nhiên khó đoán, chỉ dùng một lần, có **purpose**, chủ thể và thời hạn rõ ràng.
-- Mô tả luồng gửi email, mở liên kết, xác minh token và cập nhật trạng thái an toàn.
-- Xử lý token bị lộ, bị quét trước bởi email scanner, bị dùng lại, hết hạn hoặc bị thay thế bởi token mới.
-- Tránh **account enumeration**, **replay**, **race condition**, **cross-account token reuse** và các lỗi quản lý phiên sau khi reset mật khẩu.
+- Distinguish **email verification** and **password reset** from login authentication and access token issuance.
+- Design unpredictable, single-use tokens with explicit **purpose**, subject, and lifetime.
+- Describe the flow of sending email, opening the link, verifying the token, and safely updating state.
+- Handle exposed tokens, pre-fetching by email scanners, reuse, expiration, or replacement by new tokens.
+- Prevent **account enumeration**, **replay**, **race conditions**, **cross-account token reuse**, and post-reset session management flaws.
 
-## 1. Verification token chứng minh điều gì?
+## 1. What does a verification token prove?
 
-Đối với **xác minh email**, việc một người có thể nhận và sử dụng token được gửi đến địa chỉ email X là bằng chứng người đó có quyền truy cập kênh nhận thư X **tại thời điểm thao tác**, trong giới hạn cơ chế gửi thư và rủi ro bị chuyển tiếp/chiếm hộp thư. Điều này **không chứng minh danh tính pháp lý**, không chứng minh người đó luôn sở hữu email, cũng không tự chứng minh người đó đã đăng nhập vào ứng dụng.
+For **email verification**, the ability to receive and use a token sent to email address X is proof that the person had access to mailbox X **at the time of the operation**, within the limits of email delivery and risks of forwarding/mailbox compromise. It **does not prove legal identity**, does not prove permanent ownership of the email, and does not by itself prove the person is logged into the application.
 
-Đối với **password reset**, token chứng minh người thao tác đang giữ một bí mật có thể được gửi qua kênh khôi phục đã đăng ký. Khi token hợp lệ, hệ thống có thể cho phép đặt lại mật khẩu của **đúng tài khoản được ràng buộc với token**. Đây là thao tác nhạy cảm vì có thể thay đổi quyền kiểm soát tài khoản, nhưng nó **không nên tự động tạo phiên đăng nhập hoặc access token** nếu chính sách không chủ động cho phép và chưa đánh giá rủi ro.
+For **password reset**, the token proves the actor holds a secret deliverable via a registered recovery channel. When the token is valid, the system may permit resetting the password of **the exact account bound to the token**. This is a sensitive operation because it can alter account control, yet it **should not automatically create a login session or access token** unless policy intentionally permits it and risks have been assessed.
 
-Ví dụ:
+Examples:
 
-- Hệ thống gửi token **xác minh email** cho `new.user@example.com` sau khi tạo tài khoản. Token chỉ dùng để xác nhận địa chỉ này; nó không được phép reset mật khẩu.
-- Hệ thống gửi token **đặt lại mật khẩu** cho email khôi phục của tài khoản `user-42`. Token chỉ dùng để thay mật khẩu của `user-42`; nó không thể xác minh một email khác hay chỉnh sửa tài khoản `user-99`.
+- The system sends an **email verification** token to `new.user@example.com` after account creation. The token is solely for confirming this address; it must not allow resetting a password.
+- The system sends a **password reset** token to the recovery email of account `user-42`. The token is solely for changing `user-42`'s password; it cannot verify a different email or modify account `user-99`.
 
-Điều kiện được phép có thể biểu diễn như sau:
+The permitting condition can be expressed as:
 
-> Cho phép thao tác nếu **token tồn tại, khớp bản ghi đáng tin, đúng mục đích, đúng chủ thể/đích, chưa hết hạn, chưa sử dụng, chưa bị thu hồi và chính sách hiện hành vẫn cho phép**.
+> Allow the operation if **the token exists, matches a trusted record, has the right purpose, matches the right subject/target, is unexpired, unused, unrevoked, and current policy still permits it**.
 
-## 2. Phân biệt verification token với các loại token khác
+## 2. Distinguishing verification tokens from other token types
 
-| Loại token | Người nhận hoặc bên kiểm tra | Mục đích | Không được dùng để |
+| Token type | Recipient or verifier | Purpose | Must not be used to |
 | --- | --- | --- | --- |
-| **Email verification token** | Endpoint xác minh email của ứng dụng | Xác nhận quyền truy cập email đang chờ xác minh | Đăng nhập, gọi API nghiệp vụ, reset mật khẩu |
-| **Password reset token** | Endpoint đặt lại mật khẩu | Cho phép đổi mật khẩu của tài khoản đã được ràng buộc | Đọc hồ sơ, cấp role, gọi API bằng Bearer |
-| **Access token** | Resource server/API đúng `aud` | Ủy quyền gọi API theo scope, claims và chính sách | Thay token một lần của quy trình xác minh email |
-| **Refresh token** | Authorization server | Xin access token mới theo phiên/grant đã được cấp | Reset mật khẩu hoặc xác nhận email |
-| **ID token (OIDC)** | OIDC client | Truyền kết quả xác thực danh tính từ OpenID Provider | Gửi tới endpoint reset mật khẩu để coi là bí mật khôi phục |
-| **Session cookie** | Backend ứng dụng/IdP | Liên kết trình duyệt với phiên | Thay thế kiểm tra token được gửi đến email mới |
+| **Email verification token** | Application's email verification endpoint | Confirm access to an email pending verification | Log in, call business APIs, reset password |
+| **Password reset token** | Password reset endpoint | Allow changing the password of the bound account | Read profile, grant roles, call APIs as Bearer |
+| **Access token** | Resource server/API matching `aud` | Authorize API calls per scopes, claims, and policies | Replace single-use tokens of email verification flows |
+| **Refresh token** | Authorization server | Request new access tokens per granted session/grant | Reset password or verify email |
+| **ID token (OIDC)** | OIDC client | Convey identity authentication result from OpenID Provider | Send to password reset endpoint as a recovery secret |
+| **Session cookie** | Application backend/IdP | Bind browser to a session | Replace verifying a token sent to a new email |
 
-**Mục đích token** khác với **định dạng token**: verification token thường là một chuỗi **opaque** không mang claims đọc được. Có thể dùng JWT theo một thiết kế phù hợp, nhưng JWT ký hợp lệ **không tự đảm bảo** token chỉ được dùng một lần, chỉ phục vụ đúng endpoint hay có thể thu hồi ngay. Dù dùng JWT hay opaque, backend phải thực thi ràng buộc mục đích và vòng đời.
+**Token purpose** differs from **token format**: verification tokens are usually **opaque** strings carrying no readable claims. JWTs can be used in an appropriate design, yet a validly signed JWT **does not automatically ensure** the token is single-use, restricted to the right endpoint, or immediately revocable. Whether using JWT or opaque tokens, the backend must enforce purpose and lifecycle bindings.
 
-Ở đây thuật ngữ “verification token” dùng cho **email/password recovery**. Một số thư viện cũng có “email token”, “confirmation token”, “reset code” hoặc “recovery link” với tên khác; hãy xét khả năng và chính sách thay vì suy luận mức quyền từ tên.
+Here "verification token" refers to **email/password recovery**. Some libraries also call them "email tokens", "confirmation tokens", "reset codes", or "recovery links" under different names; evaluate capabilities and policies rather than inferring privilege levels from names.
 
-## 3. Mô hình tin cậy và các thành phần tham gia
+## 3. Trust model and participating components
 
-Một luồng tiêu biểu gồm:
+A typical flow includes:
 
-1. **Người yêu cầu**: tài khoản mới, chủ tài khoản muốn đổi email hoặc người khởi tạo yêu cầu quên mật khẩu.
-2. **Application server**: kiểm tra điều kiện phát hành, tạo token và quản lý trạng thái một lần.
-3. **Database hoặc token store**: lưu bản ghi token ở dạng **digest**, mục đích, user/email đích, thời hạn và trạng thái.
-4. **Email delivery provider**: chuyển thông điệp chứa liên kết hoặc mã đến địa chỉ đã đăng ký.
-5. **Người nhận thư và client**: dùng liên kết/mã qua trình duyệt hoặc mobile app.
-6. **Verification endpoint**: kiểm tra và tiêu thụ token, cập nhật dữ liệu trong một giao dịch nguyên tử.
+1. **Requester**: a new account, an account owner changing email, or someone initiating a forgot-password request.
+2. **Application server**: checks issuance conditions, generates tokens, and manages single-use state.
+3. **Database or token store**: stores the token record as a **digest**, along with purpose, target user/email, expiration, and status.
+4. **Email delivery provider**: delivers the message containing the link or code to the registered address.
+5. **Recipient and client**: uses the link/code via a browser or mobile app.
+6. **Verification endpoint**: validates and consumes the token, updating data within an atomic transaction.
 
 ```mermaid
 flowchart LR
-    U[Người yêu cầu] -->|Xin xác minh / khôi phục| APP[Application server]
-    APP -->|Sinh token + lưu digest| STORE[(Token store)]
-    APP -->|Gửi liên kết/mã| MAIL[Email provider]
-    MAIL --> BOX[Hộp thư đã đăng ký]
+    U[Requester] -->|Request verification / recovery| APP[Application server]
+    APP -->|Generate token + store digest| STORE[(Token store)]
+    APP -->|Send link/code| MAIL[Email provider]
+    MAIL --> BOX[Registered mailbox]
     BOX --> CLIENT[Browser / Mobile]
-    CLIENT -->|Trình token + thao tác cụ thể| VERIFY[Verification endpoint]
-    VERIFY -->|Kiểm tra purpose, owner, expiry, consumed| STORE
-    VERIFY -->|Cập nhật nguyên tử| USER[(User / credential store)]
+    CLIENT -->|Present token + specific action| VERIFY[Verification endpoint]
+    VERIFY -->|Check purpose, owner, expiry, consumed| STORE
+    VERIFY -->|Atomic update| USER[(User / credential store)]
 ```
 
-Ranh giới tin cậy quan trọng: **email là kênh chuyển một bí mật, không phải authorization server cấp access token**. URL hoặc mã trong thư có thể được người khác sao chép, chuyển tiếp, mở qua công cụ quét hoặc bị lộ từ log/history. API phải quyết định quyền từ bản ghi server, không tin các tham số `userId`/`email`/`purpose` do client gửi kèm.
+Crucial trust boundary: **email is a transport channel for a secret, not an authorization server issuing access tokens**. URLs or codes in emails can be copied, forwarded, opened by scanning tools, or leaked from logs/history. The API must derive permissions from server records, never trusting `userId`/`email`/`purpose` parameters sent alongside by the client.
 
-## 4. Các thuộc tính của verification token an toàn
+## 4. Properties of a secure verification token
 
-| Thuộc tính | Yêu cầu thiết kế | Vì sao? |
+| Property | Design requirement | Why? |
 | --- | --- | --- |
-| **Không thể đoán** | Sinh bằng CSPRNG với entropy đủ cao | Chống brute force và đoán token của người khác |
-| **Độc nhất** | Mỗi lần phát hành là một bí mật riêng | Tránh dùng chung khóa giữa tài khoản/lần yêu cầu |
-| **Mục đích cố định** | Gắn `EMAIL_VERIFY` hoặc `PASSWORD_RESET` tại server | Không đổi token reset thành token xác minh email và ngược lại |
-| **Ràng buộc chủ thể/đích** | Gắn với `user_id` và email/pending email hoặc phiên bản credential phù hợp | Tránh dùng token để sửa tài khoản hoặc email khác |
-| **Có hạn** | `expires_at` được kiểm tra trên server | Giảm thời gian bí mật có thể bị lạm dụng |
-| **Dùng một lần** | Sau thành công, trạng thái chuyển `consumed` trong giao dịch nguyên tử | Chống replay/race condition |
-| **Thu hồi được** | Có thể vô hiệu hóa theo user, loại token, phiên bản hoặc yêu cầu mới | Xử lý đổi email, reset thành công, nghi ngờ lộ |
-| **Giảm lộ lọt** | Lưu digest, hạn chế log/URL/Referrer | Database leak hoặc browser leak không dễ dẫn đến chiếm quyền |
+| **Unpredictable** | Generated via CSPRNG with high entropy | Prevents brute-forcing and guessing others' tokens |
+| **Unique** | Every issuance is a distinct secret | Avoids sharing keys across accounts or requests |
+| **Fixed purpose** | Bind `EMAIL_VERIFY` or `PASSWORD_RESET` server-side | Prevents turning a reset token into an email verification token and vice versa |
+| **Subject/target binding** | Bind to `user_id` and email/pending email or appropriate credential version | Prevents using a token to alter another account or email |
+| **Time-limited** | `expires_at` checked server-side | Limits the window during which a secret can be abused |
+| **Single-use** | On success, status transitions to `consumed` in an atomic transaction | Prevents replay/race conditions |
+| **Revocable** | Can be invalidated per user, token type, version, or new request | Handles email changes, successful resets, or suspected exposure |
+| **Leak-minimized** | Store digests; limit logs/URLs/Referrer | Database or browser leaks do not easily lead to takeover |
 
-### 4.1. Sinh token bằng nguồn ngẫu nhiên mật mã
+### 4.1. Generating tokens from cryptographic randomness
 
-Một mẫu dễ hiểu là tạo **32 byte ngẫu nhiên từ CSPRNG**, tương đương **256 bit entropy** nếu nguồn ngẫu nhiên đáp ứng giả định mật mã, rồi mã hóa bằng Base64URL không padding (thường dài 43 ký tự). Đây là ví dụ phù hợp cho token liên kết trong email; hệ thống phải chọn entropy theo threat model và yêu cầu nền tảng.
+An easy-to-follow pattern is generating **32 random bytes from a CSPRNG**, equivalent to **256 bits of entropy** assuming the random source meets cryptographic assumptions, then encoding with unpadded Base64URL (typically 43 characters long). This is a suitable example for email link tokens; systems must select entropy per their threat model and platform requirements.
 
-Ví dụ Java:
+Java example:
 
 ```java
 import java.security.MessageDigest;
@@ -114,11 +114,11 @@ public final class OneTimeToken {
 }
 ```
 
-**Không dùng** `Math.random()`, `Random` không được thiết kế cho mật mã, timestamp, email/user ID, số đếm tăng dần, UUID yếu không bảo đảm entropy, hoặc chuỗi dễ đoán để làm token khôi phục. Token cũng không nên được tạo bằng cách lấy một mật khẩu/API key cố định rồi biến đổi theo user.
+**Never use** `Math.random()`, non-cryptographic `Random`, timestamps, emails/user IDs, incremental counters, weak UUIDs without entropy guarantees, or predictable strings as recovery tokens. Tokens must also not be derived by transforming a static password or API key per user.
 
-Với chuỗi ngẫu nhiên đủ entropy, **SHA-256 của token** có thể được lưu để so khớp mà không cần mật khẩu-hash chậm như Argon2id/bcrypt; kẻ tấn công không thể brute force 256 bit thực tế. Có thể dùng **HMAC-SHA-256 với secret server** nếu mô hình đe dọa yêu cầu bảo vệ thêm khi cơ sở dữ liệu bị lộ. HMAC key cần được bảo vệ và luân chuyển có kế hoạch. **Mật khẩu người dùng là trường hợp khác:** phải băm bằng thuật toán băm mật khẩu phù hợp như Argon2id cùng salt và cấu hình chi phí hợp lý, không dùng SHA-256 đơn thuần.
+For sufficiently high-entropy random strings, a **SHA-256 of the token** can be stored for matching without slow password hashes like Argon2id/bcrypt; attackers cannot practically brute-force 256 bits. **HMAC-SHA-256 with a server secret** can be used if the threat model requires extra protection upon database compromise. The HMAC key must be protected and rotated on schedule. **User passwords are a different case:** they must be hashed using a proper password-hashing algorithm such as Argon2id with salt and appropriate cost parameters, never plain SHA-256.
 
-### 4.2. Một schema tham khảo
+### 4.2. A reference schema
 
 ```sql
 CREATE TABLE one_time_tokens (
@@ -126,8 +126,8 @@ CREATE TABLE one_time_tokens (
     token_digest BYTEA NOT NULL UNIQUE,
     user_id BIGINT NOT NULL,
     purpose VARCHAR(32) NOT NULL,    -- EMAIL_VERIFY / PASSWORD_RESET
-    target_email VARCHAR(320),      -- email cần xác minh, khi áp dụng
-    subject_version BIGINT NOT NULL, -- phiên bản trạng thái liên quan
+    target_email VARCHAR(320),      -- email to verify, when applicable
+    subject_version BIGINT NOT NULL, -- related state version
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
     expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
     consumed_at TIMESTAMP WITH TIME ZONE,
@@ -135,116 +135,116 @@ CREATE TABLE one_time_tokens (
 );
 ```
 
-Đây là schema minh họa, chưa bao gồm foreign key, chính sách lưu giữ và chỉ mục tối ưu cho hệ thống thực tế. `target_email` chỉ lưu email phải xác minh khi cần, không phải bằng chứng định danh từ client. `subject_version` có thể đại diện cho **phiên bản email đang chờ xác minh** hoặc **phiên bản credential** của tài khoản; khi thông tin gốc thay đổi, token phiên bản cũ trở nên vô hiệu. Ngoài ra có thể gắn token với một yêu cầu/chiến dịch bằng `request_id`, `purpose` và dấu vết audit phù hợp.
+This is an illustrative schema omitting foreign keys, retention policies, and optimal indexes for production systems. `target_email` stores only the email to be verified when needed, not client-supplied identity proof. `subject_version` can represent the **pending-verification email version** or the account's **credential version**; when the underlying info changes, old-version tokens become invalid. Tokens can also be linked to a request/campaign via `request_id`, `purpose`, and an appropriate audit trail.
 
-**Không lưu token thô** trong database, application logs, email-rendering logs, exception traces, analytics hoặc cột audit. Nếu hệ thống phải lưu bản sao có thể phục hồi để gửi lại email, cần đánh giá rủi ro và ưu tiên **phát hành token mới** thay cho lưu plaintext lâu dài.
+**Never store raw tokens** in the database, application logs, email-rendering logs, exception traces, analytics, or audit columns. If the system needs to resend emails, assess the risk and prefer **issuing a fresh token** instead of storing plaintext long-term.
 
-## 5. Vòng đời token: phát hành đến tiêu thụ
+## 5. Token lifecycle: from issuance to consumption
 
-Một vòng đời đầy đủ:
+A complete lifecycle:
 
-1. **Yêu cầu:** client gửi request qua HTTPS; server kiểm tra chính sách, tần suất, đích gửi và các điều kiện liên quan.
-2. **Tạo:** server sinh token mới bằng CSPRNG; tính digest từ token.
-3. **Ràng buộc:** tạo bản ghi gắn với `user_id`, `purpose`, `target_email`/phiên bản và `expires_at`.
-4. **Gửi:** gửi token thô **chỉ qua kênh phục vụ người nhận** (email hoặc một kênh khôi phục được phê duyệt), không trả token khôi phục trong API response công khai.
-5. **Trình token:** người dùng mở liên kết hoặc nhập mã; client đưa token về endpoint phù hợp qua HTTPS.
-6. **Xác minh:** server tính digest và kiểm tra purpose, subject, target, thời hạn, trạng thái, policy hiện hành.
-7. **Tiêu thụ:** thao tác nghiệp vụ và đánh dấu token đã dùng trong **cùng giao dịch nguyên tử**.
-8. **Hoàn tất:** cập nhật audit, thông báo cần thiết; token dùng lại phải bị từ chối, các token liên quan có thể bị thu hồi.
-9. **Dọn dẹp:** xóa/hết hạn các bản ghi không cần giữ theo retention policy, tránh lưu bí mật và dữ liệu cá nhân không cần thiết.
+1. **Request:** client sends request over HTTPS; server checks policy, rate limits, target destination, and related conditions.
+2. **Creation:** server generates a new token using CSPRNG; computes token digest.
+3. **Binding:** creates a record tied to `user_id`, `purpose`, `target_email`/version, and `expires_at`.
+4. **Delivery:** sends the raw token **only through the recipient's channel** (email or an approved recovery channel), never returning recovery tokens in public API responses.
+5. **Presentation:** user opens the link or types the code; client submits the token to the appropriate endpoint over HTTPS.
+6. **Verification:** server computes digest and checks purpose, subject, target, expiration, state, and current policy.
+7. **Consumption:** performs the business operation and marks the token consumed within **the same atomic transaction**.
+8. **Completion:** updates audit logs, sends necessary notifications; reuses of the token must be rejected, and related tokens may be revoked.
+9. **Cleanup:** deletes/expires obsolete records per retention policy, avoiding unnecessary storage of secrets and personal data.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Issued: CSPRNG + lưu digest
-    Issued --> Presented: Client gửi token
-    Presented --> Consumed: Hợp lệ, cập nhật nguyên tử
-    Presented --> Rejected: Sai purpose/owner, hết hạn, đã dùng
-    Issued --> Expired: Vượt expires_at
-    Issued --> Revoked: Thay đổi email/credential hoặc sự cố
+    [*] --> Issued: CSPRNG + store digest
+    Issued --> Presented: Client sends token
+    Presented --> Consumed: Valid, atomic update
+    Presented --> Rejected: Wrong purpose/owner, expired, used
+    Issued --> Expired: Past expires_at
+    Issued --> Revoked: Email/credential changed or incident
     Expired --> [*]
     Revoked --> [*]
     Consumed --> [*]
     Rejected --> [*]
 ```
 
-Thời hạn phụ thuộc mức rủi ro, độ trễ email và trải nghiệm. Ví dụ token reset có thể hết hạn sau **10–30 phút**, còn token xác minh email đăng ký có thể kéo dài hơn **vài giờ đến một ngày**; đây là **ví dụ thiết kế, không phải thời hạn chuẩn áp dụng cho mọi hệ thống**. Token sống quá dài tăng rủi ro nếu hộp thư bị lộ; quá ngắn gây khó cho người dùng và tăng thao tác gửi lại.
+Lifetimes depend on risk, email latency, and user experience. For instance, a reset token might expire in **10–30 minutes**, while a signup email verification token might last **several hours to a day**; these are **design examples, not standard durations for every system**. Overly long token lifetimes increase risk if a mailbox is compromised; overly short ones frustrate users and increase resends.
 
-## 6. Luồng xác minh email sau khi đăng ký
+## 6. Email verification flow after registration
 
-Giả sử người dùng vừa đăng ký với `lan@example.com`. Hệ thống tạo tài khoản ở trạng thái email chưa xác minh và sinh token ràng buộc với user đó, địa chỉ đang chờ xác minh và mục đích `EMAIL_VERIFY`.
+Suppose a user just registered with `lan@example.com`. The system creates the account in an unverified-email state and generates a token bound to that user, the pending address, and purpose `EMAIL_VERIFY`.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant APP as Application server
     participant DB as Token/User DB
     participant MAIL as Email provider
-    U->>APP: Đăng ký email
-    APP->>DB: Tạo user email_unverified + lưu digest token
-    APP->>MAIL: Gửi link xác minh (token thô)
-    MAIL-->>U: Email chứa link
-    U->>APP: GET /verify-email?token=... (hiển thị trang)
-    APP-->>U: Trang xác nhận, chưa tiêu thụ token
+    U->>APP: Register with email
+    APP->>DB: Create user email_unverified + store token digest
+    APP->>MAIL: Send verification link (raw token)
+    MAIL-->>U: Email containing link
+    U->>APP: GET /verify-email?token=... (render page)
+    APP-->>U: Confirmation page, token not yet consumed
     U->>APP: POST /verify-email/confirm + token
-    APP->>DB: Kiểm tra user, email đích, purpose, expiry; khóa hàng
-    DB-->>APP: Token hợp lệ và chưa dùng
-    APP->>DB: Đánh dấu email verified + token consumed trong một transaction
-    APP-->>U: Xác minh thành công
+    APP->>DB: Verify user, target email, purpose, expiry; lock row
+    DB-->>APP: Token valid and unused
+    APP->>DB: Mark email verified + token consumed in one transaction
+    APP-->>U: Verification succeeded
 ```
 
-**Các kiểm tra bắt buộc:**
+**Mandatory checks:**
 
-- `purpose` phải là `EMAIL_VERIFY`, không nhận `PASSWORD_RESET`.
-- Token phải gắn với **đúng user và đúng địa chỉ đang chờ xác minh**; không nhận email do client tự nhập rồi gán quyền xác minh cho email đó.
-- Chỉ đánh dấu email verified nếu token còn hạn, chưa dùng, chưa bị thu hồi và phiên bản email/pending email vẫn đúng.
-- Nếu email đang chờ xác minh đã đổi, token cũ không thể xác minh email mới.
-- Việc email đã được xác minh có thể là điều kiện để bật một số chức năng, nhưng **không tự đồng nghĩa** với đăng nhập thành công hoặc được cấp mọi scope.
+- `purpose` must be `EMAIL_VERIFY`, rejecting `PASSWORD_RESET`.
+- Token must bind to the **exact user and exact pending verification address**; never accept an email typed by the client and grant verification to that email.
+- Mark the email verified only if the token is unexpired, unused, unrevoked, and the email/pending-email version still matches.
+- If the pending email changed, old tokens cannot verify the new email.
+- Having a verified email may gate certain features, yet **does not automatically equate** to a successful login or granting all scopes.
 
-### 6.1. Xác minh email khi thay đổi địa chỉ
+### 6.1. Email verification when changing addresses
 
-Khi tài khoản đã đăng nhập muốn đổi từ `old@example.com` sang `new@example.com`, cần lưu **pending email** cho đến khi địa chỉ mới được xác minh. Không nên ghi đè ngay email chính trước khi kiểm soát quy trình, vì có thể làm mất đường khôi phục hoặc tạo đường chiếm quyền.
+When a signed-in account wants to switch from `old@example.com` to `new@example.com`, store a **pending email** until the new address is verified. Do not overwrite the primary email immediately before completing process controls, as that can break recovery paths or create account takeover paths.
 
-Với thao tác nhạy cảm, có thể yêu cầu **xác thực lại** người dùng, thông báo tới email cũ, kiểm tra địa chỉ mới và áp dụng chính sách phê duyệt/độ trễ thích hợp. Nếu gửi xác nhận tới cả địa chỉ cũ và mới, từng token phải có **purpose và chủ thể/đích riêng**, không dùng một token chung cho hai kênh. Việc xác minh email mới không được vô hiệu hóa an toàn của phiên hay đường khôi phục cũ một cách âm thầm.
+For sensitive operations, require **re-authentication** of the user, notify the old email, verify the new address, and enforce appropriate approval/delay policies. If confirmations are sent to both old and new addresses, each token must have its **own purpose and subject/target**, never sharing one token across two channels. Verifying a new email must not silently undermine the safety of existing sessions or old recovery channels.
 
-## 7. Luồng password reset an toàn
+## 7. Secure password reset flow
 
-Password reset là một **account recovery flow**: người dùng không nhớ mật khẩu hiện tại nhưng có thể chứng minh quyền kiểm soát một kênh khôi phục đã đăng ký. Luồng điển hình:
+Password reset is an **account recovery flow**: the user does not recall their current password but can prove control of a registered recovery channel. Typical flow:
 
-1. Client gọi `POST /password-resets` với định danh tài khoản/email. Server kiểm soát rate limit và trả **thông điệp chung**, không tiết lộ tài khoản có tồn tại.
-2. Nếu tài khoản đủ điều kiện, server sinh token `PASSWORD_RESET`, lưu digest, ràng buộc `user_id` và phiên bản credential, gửi liên kết đến **email đã được đăng ký và xác minh theo chính sách**.
-3. Người dùng mở link; giao diện cung cấp form nhập mật khẩu mới. **GET mở trang không tự đổi mật khẩu và không tự tiêu thụ token**.
-4. Client gửi token và mật khẩu mới qua HTTPS tới `POST /password-resets/confirm`. Server xác minh token, policy mật khẩu, trạng thái tài khoản và chặn replay.
-5. Trong transaction, server thay **password hash bằng thuật toán dành cho mật khẩu**, tiêu thụ token, tăng credential version/thu hồi các token reset còn lại theo chính sách.
-6. Sau commit, server xử lý phiên/refresh token đang tồn tại theo chính sách, thông báo đổi mật khẩu qua kênh đã đăng ký và yêu cầu người dùng **đăng nhập lại**.
+1. Client calls `POST /password-resets` with an account identifier/email. Server enforces rate limits and returns a **generic message**, without revealing whether the account exists.
+2. If the account is eligible, server generates a `PASSWORD_RESET` token, saves its digest, binds `user_id` and credential version, and sends the link to the **registered and policy-verified email**.
+3. User opens the link; the UI provides a form to enter a new password. **The GET opening the page does not change the password and does not consume the token.**
+4. Client sends the token and new password over HTTPS to `POST /password-resets/confirm`. Server validates the token, password policy, account status, and replay protection.
+5. Within a transaction, server updates the **password hash using a password-specific algorithm**, consumes the token, and increments credential version / revokes remaining reset tokens per policy.
+6. After commit, server handles existing sessions/refresh tokens per policy, sends a password-change notice via registered channels, and requires the user to **log in again**.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant APP as Application server
     participant DB as DB/token store
     participant MAIL as Email provider
     U->>APP: POST /password-resets (email)
-    APP-->>U: Câu trả lời chung không lộ tài khoản
-    APP->>DB: Sinh reset token, lưu digest + user_id + expiry
-    APP->>MAIL: Gửi link đến email khôi phục đã đăng ký
-    MAIL-->>U: Email reset
-    U->>APP: GET /reset-password?token=... (chỉ hiển thị form)
-    APP-->>U: Form nhập mật khẩu mới
+    APP-->>U: Generic reply without revealing account existence
+    APP->>DB: Generate reset token, store digest + user_id + expiry
+    APP->>MAIL: Send link to registered recovery email
+    MAIL-->>U: Reset email
+    U->>APP: GET /reset-password?token=... (render form only)
+    APP-->>U: New password form
     U->>APP: POST /password-resets/confirm (token + newPassword)
-    APP->>DB: Khóa token/user, kiểm tra purpose/expiry/state
-    APP->>DB: Ghi hash mật khẩu, consume/revoke token atomically
-    DB-->>APP: Commit thành công
-    APP->>APP: Thu hồi/đánh giá các phiên và refresh token
-    APP-->>U: Thành công; yêu cầu đăng nhập lại
+    APP->>DB: Lock token/user, verify purpose/expiry/state
+    APP->>DB: Write password hash, consume/revoke token atomically
+    DB-->>APP: Commit succeeded
+    APP->>APP: Revoke/evaluate existing sessions and refresh tokens
+    APP-->>U: Success; require re-login
 ```
 
-**Không được** nhận `userId` từ body để quyết định tài khoản cần reset mà không đối chiếu token. Chủ thể cần sửa mật khẩu phải được lấy từ **bản ghi token đáng tin**. Người giữ token của user A không được gửi `userId=B` để đổi mật khẩu user B.
+**Never** accept a `userId` from the request body to pick which account to reset without matching the token. The subject whose password is updated must be derived from the **trusted token record**. A holder of user A's token must never be able to send `userId=B` to change user B's password.
 
-**Không gửi mật khẩu mới hoặc cũ qua email.** Sau khi reset thành công, gửi thông báo thay đổi bảo mật đến địa chỉ tin cậy; nếu có nghi ngờ bị chiếm tài khoản, cung cấp luồng hỗ trợ/khôi phục đã kiểm soát.
+**Never send new or old passwords via email.** After a successful reset, send a security-change notification to the trusted address; if account compromise is suspected, provide a controlled support/recovery path.
 
-## 8. Đảm bảo single-use bằng cập nhật nguyên tử
+## 8. Guaranteeing single-use via atomic updates
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```text
 if token.valid && token.used == false:
@@ -252,17 +252,17 @@ if token.valid && token.used == false:
     token.used = true
 ```
 
-Hai request đồng thời có thể cùng nhìn thấy `used=false` rồi thực hiện thay đổi hai lần. Đó là **race condition / time-of-check to time-of-use (TOCTOU)**.
+Two concurrent requests can both see `used=false` and perform the update twice. That is a **race condition / time-of-check to time-of-use (TOCTOU)**.
 
-Với SQL database, một cách an toàn là dùng **transaction và khóa bản ghi**, hoặc một câu lệnh cập nhật có điều kiện/compare-and-swap có `RETURNING`. Giao dịch cần gắn kiểm tra token với thay đổi nghiệp vụ, để không tiêu thụ token khi cập nhật mật khẩu thất bại.
+With SQL databases, a safe approach is using a **transaction and row locking**, or a conditional update / compare-and-swap statement with `RETURNING`. The transaction must couple token validation with the business mutation, so the token is never consumed if updating the password fails.
 
-Ví dụ pseudocode cho password reset:
+Illustrative pseudocode for password reset:
 
 ```text
 function confirmReset(rawToken, newPassword):
     validatePasswordPolicy(newPassword)
     candidateHash = passwordHasher.argon2id(newPassword)
-    digest = sha256(rawToken)      // rawToken đến từ request, không ghi log
+    digest = sha256(rawToken)      // rawToken from request, never log
 
     BEGIN DATABASE TRANSACTION
       token = SELECT token row WHERE token_digest = digest FOR UPDATE
@@ -296,88 +296,88 @@ function confirmReset(rawToken, newPassword):
     return successNoAutoLogin
 ```
 
-Chỉ là mã giả mô tả giao dịch; SQL, chiến lược khóa và xử lý sự kiện ngoài transaction tùy database và hệ thống. Trong triển khai thực tế, muốn đảm bảo **việc thu hồi phiên và gửi thông báo không bị quên nếu tiến trình chết sau commit**, nên ghi một sự kiện **outbox** hoặc cơ chế tương đương trong transaction để worker xử lý sau. Nếu thu hồi phiên là yêu cầu bảo mật đồng bộ, cần đảm bảo điều kiện phiên mất hiệu lực ngay trong nơi kiểm tra phiên hoặc theo cam kết thu hồi được thiết kế, không chỉ dựa vào tác vụ gửi email bất đồng bộ.
+This is only pseudocode illustrating the transaction; SQL, locking strategy, and post-transaction event handling depend on the database and system. In production, to ensure **session revocation and notification are not lost if the process crashes after commit**, write an **outbox** event or equivalent inside the transaction for a worker to process later. If synchronous session revocation is a security requirement, ensure the session becomes invalid immediately at the session-checking layer or per designed revocation SLA, rather than relying solely on asynchronous email jobs.
 
-**Điều kiện chống replay:** sau request đầu tiên commit thành công, request thứ hai cùng token phải bị từ chối. Nếu cập nhật mật khẩu thất bại và transaction rollback, hệ thống cần có trạng thái nhất quán; không để token ở trạng thái `consumed` trong khi mật khẩu chưa đổi.
+**Anti-replay guarantee:** once the first request commits successfully, a second request with the same token must be rejected. If password updating fails and the transaction rolls back, system state must remain consistent; never leave the token in `consumed` state while the password was not changed.
 
-## 9. Dùng token trong URL mà không làm rò bí mật
+## 9. Using tokens in URLs without leaking secrets
 
-Liên kết email thường chứa token ở URL, ví dụ:
+Email links commonly contain tokens in the URL, for example:
 
 ```text
 https://accounts.example.com/reset-password?token=<random-secret>
 ```
 
-Đây là một **capability URL**: người có liên kết có thể trình bí mật đến backend. URL có thể rơi vào browser history, log của reverse proxy, dịch vụ phân tích, ảnh chụp, bản ghi giám sát, công cụ email security hoặc header `Referer` khi trang tải tài nguyên ngoài domain. Vì vậy:
+This is a **capability URL**: anyone holding the link can present the secret to the backend. URLs can land in browser history, reverse-proxy logs, analytics services, screenshots, monitoring records, email security tools, or the `Referer` header when the page loads external resources. Therefore:
 
-- Dùng **HTTPS**, hostname và domain tin cậy cố định do server cấu hình; không tự ghép host từ header không đáng tin để tránh **host-header poisoning/reset link poisoning**.
-- Không đưa token vào frontend analytics, crash report, event tracking, URL logs, tracing hoặc external redirect.
-- Trang nhận token nên gửi `Referrer-Policy: no-referrer` và `Cache-Control: no-store`, tránh tải script/ảnh/tài nguyên bên thứ ba trước khi token được xử lý an toàn.
-- Nếu token xuất hiện trong query, sau khi client lấy token để chuẩn bị gửi `POST` có thể xóa nó khỏi thanh địa chỉ bằng `history.replaceState`; **điều này không xóa được bản sao đã lọt vào network/proxy log hoặc email**.
-- Ưu tiên một trang GET chỉ hiển thị form/nút xác nhận, rồi gửi token qua **request POST body** tới endpoint xác minh. Chỉ giao dịch POST được kiểm tra đầy đủ mới làm thay đổi trạng thái.
-- Một lựa chọn khác là gửi **mã người dùng nhập thủ công** thay vì bearer URL. Nếu mã ngắn (ví dụ sáu chữ số), entropy thấp hơn nhiều nên bắt buộc có rate limit nghiêm ngặt, giới hạn số lần thử và thời hạn phù hợp.
+- Use **HTTPS** with a fixed, server-configured trusted hostname and domain; never assemble hosts from untrusted headers to prevent **host-header poisoning/reset link poisoning**.
+- Keep tokens out of frontend analytics, crash reports, event tracking, URL logs, tracing, or external redirects.
+- The token-receiving page should send `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, avoiding third-party scripts/images/resources before the token is safely handled.
+- If a token appears in the query string, once the client extracts it to prepare the `POST`, it can remove it from the address bar via `history.replaceState`; **this does not erase copies already logged by networks/proxies or stored in email**.
+- Prefer a GET page that only renders a confirmation form/button, then submits the token via a **POST request body** to the verification endpoint. Only the fully verified POST transaction mutates state.
+- Another option is sending a **manually entered code** instead of a bearer URL. If the code is short (e.g., six digits), entropy is much lower, mandating strict rate limits, attempt caps, and tight expiration.
 
-### Vì sao không nên “nhấp link là consume ngay”?
+### Why shouldn't "clicking the link consumes immediately"?
 
-Nhiều email provider và hệ thống bảo mật tự động **truy cập trước liên kết trong email** để quét malware/phishing hoặc tạo preview. Nếu endpoint GET đánh dấu email verified hay tiêu thụ reset token ngay khi URL được mở, email scanner có thể vô tình dùng mất token trước người thật.
+Many email providers and security systems automatically **pre-visit links in emails** to scan for malware/phishing or generate previews. If a GET endpoint marks an email verified or consumes a reset token immediately when the URL is opened, an email scanner can inadvertently burn the token before the real user.
 
-Giải pháp phổ biến là **GET không tạo tác dụng phụ bảo mật**, chỉ hiển thị trang chờ và yêu cầu **hành động xác nhận rõ ràng** (POST) hoặc nhập mật khẩu mới. Đối với xác minh email, cần thiết kế UX hợp lý để người dùng biết thao tác nào đã hoàn tất. Với reset mật khẩu, tuyệt đối không đổi mật khẩu ở bước GET.
+The standard solution is **GET produces no security side effects**, merely rendering a waiting page and requiring an **explicit confirmation action** (POST) or entering a new password. For email verification, design clean UX so users know which step completed. For password reset, never alter the password on a GET request.
 
-Vì email có thể được chuyển tiếp hoặc mailbox bị chiếm, **không coi scanner hay chỉ dấu email open là bằng chứng xác minh người dùng**. Xác minh mail chỉ chứng tỏ việc sử dụng đúng token được gửi tới địa chỉ đó, theo điều kiện của kênh email.
+Because emails can be forwarded or mailboxes compromised, **never treat scanners or email-open pixels as proof of user verification**. Email verification only proves use of the exact token sent to that address, subject to email-channel risks.
 
-## 10. Ngăn account enumeration và spam khôi phục
+## 10. Preventing account enumeration and recovery spam
 
-Endpoint yêu cầu quên mật khẩu rất dễ để lộ rằng email có tồn tại trong hệ thống. Ví dụ:
+Forgot-password endpoints easily leak whether an email exists in the system. Examples:
 
-- Sai: `404: Tài khoản với email này không tồn tại`.
-- Sai: `200: Đã gửi email đến user@example.com` trong khi lỗi khi không tồn tại lại khác.
-- Tốt hơn: **“Nếu địa chỉ được đăng ký và đủ điều kiện, chúng tôi sẽ gửi hướng dẫn.”** Hãy giữ hành vi/status code và phản hồi đủ nhất quán, tránh tiết lộ thông qua nội dung, mã lỗi hoặc chênh lệch thời gian dễ khai thác.
+- Wrong: `404: No account exists with this email`.
+- Wrong: `200: Email sent to user@example.com` while returning a distinct error when absent.
+- Better: **"If the address is registered and eligible, we will send instructions."** Keep behavior/status codes and responses consistent enough to avoid leaking via message content, error codes, or exploitable timing differences.
 
-Thực thi các kiểm soát:
+Enforce controls:
 
-1. **Rate limit** nhiều chiều: theo IP, user/email đã chuẩn hóa phù hợp, thiết bị/phiên và toàn hệ thống; ưu tiên cơ chế thích nghi để không khóa người dùng thật vì một attacker.
-2. **Giới hạn gửi lại và số token còn hiệu lực**, tránh email flooding. Quy tắc vô hiệu hóa token trước đó khi phát hành token mới phải được thiết kế cẩn thận: nếu bất kỳ ai có thể yêu cầu liên tục khiến token của người thật vô hiệu, đó là một kiểu denial of service.
-3. **Chỉ gửi đến địa chỉ khôi phục đã được xác thực theo chính sách**; không lấy tùy ý `sendToEmail` do client truyền để gửi token reset của tài khoản khác.
-4. **Giới hạn thử mã**, nhất là mã sáu/tám chữ số do người dùng nhập. Dùng backoff, giám sát, kiểm soát abuse và khóa theo phiên/thử nghiệm phù hợp.
-5. **Không để email provider là nguồn quyết định quyền**: gửi mail thành công không đồng nghĩa token đã được người nhận dùng hoặc tài khoản đã xác minh.
-6. **Log tối thiểu**: ghi request ID, loại tác vụ, kết quả, dấu thời gian, sự kiện bảo mật; tránh token thô, password, OTP và thông tin nhạy cảm không cần thiết.
+1. **Multi-dimensional rate limiting**: by IP, appropriately normalized user/email, device/session, and globally; prefer adaptive controls so an attacker cannot lock out legitimate users.
+2. **Limit resends and active token counts**, preventing email flooding. Rules that invalidate previous tokens upon issuing a new one must be designed carefully: if anyone can trigger repeated requests to invalidate a real user's token, that becomes a denial of service.
+3. **Send only to policy-verified recovery addresses**; never accept an arbitrary `sendToEmail` supplied by the client to route another account's reset token.
+4. **Limit code attempts**, especially six/eight-digit user-entered codes. Use backoff, monitoring, abuse controls, and session/attempt lockouts as appropriate.
+5. **Do not make the email provider the authorization authority**: successful email dispatch does not mean the recipient used the token or the account is verified.
+6. **Minimal logging**: log request ID, operation type, outcome, timestamp, and security events; avoid raw tokens, passwords, OTPs, and unnecessary sensitive data.
 
-Một trang thông báo thành công khi gửi yêu cầu không nên nói dối rằng email **chắc chắn** đã được gửi. Câu trả lời chung ở trên cho phép bảo vệ riêng tư mà vẫn mô tả đúng điều kiện.
+A success banner upon submitting a request should not lie that an email was **definitely** sent. The generic reply above protects privacy while accurately describing the condition.
 
-## 11. Thu hồi và thay thế token
+## 11. Token revocation and replacement
 
-| Sự kiện | Xử lý token đề xuất |
+| Event | Recommended token handling |
 | --- | --- |
-| Token được tiêu thụ thành công | Đánh dấu `consumed` ngay trong transaction; lần dùng tiếp theo từ chối |
-| Token hết hạn | Từ chối; có thể dọn bản ghi theo retention policy |
-| Người dùng yêu cầu gửi lại | Cấp token mới; áp dụng resend throttle và chính sách rõ về token cũ |
-| Email đang chờ xác minh thay đổi | Thu hồi token email verification cũ hoặc tăng `email_version` khiến token cũ không hợp lệ |
-| Password reset thành công | Thu hồi token reset còn hiệu lực và tăng `credential/recovery_version` |
-| Tài khoản bị khóa hoặc xác định lộ token | Vô hiệu token theo user/purpose/phiên, điều tra và thông báo thích hợp |
-| Người dùng thay mật khẩu qua phiên đăng nhập | Cân nhắc vô hiệu token reset cũ và các phiên liên quan |
+| Token consumed successfully | Mark `consumed` within the transaction; reject subsequent uses |
+| Token expired | Reject; purge records per retention policy |
+| User requests resend | Issue new token; apply resend throttling and clear rules for old tokens |
+| Pending verification email changes | Revoke old email verification tokens or increment `email_version` so old tokens fail |
+| Password reset succeeds | Revoke remaining valid reset tokens and increment `credential/recovery_version` |
+| Account locked or token exposure confirmed | Invalidate tokens by user/purpose/session, investigate, and notify appropriately |
+| User changes password via logged-in session | Consider invalidating old reset tokens and related sessions |
 
-Phát lại một verification token **không được** dẫn đến trạng thái “thành công lần nữa” nếu làm phát sinh quyền không kiểm soát. Với thao tác có thể idempotent về mặt dữ liệu (ví dụ email đã verified), server vẫn cần phân biệt token đã dùng với token hợp lệ để tránh tái sử dụng cho quy trình khác. UX có thể hiển thị “Liên kết đã được sử dụng hoặc không còn hiệu lực” và cho phép yêu cầu lại.
+Replaying a verification token **must not** produce a "succeeded again" state if doing so grants unchecked authority. Even for data-idempotent outcomes (such as an already-verified email), the server must distinguish consumed tokens from valid ones to avoid reuse in other flows. UX can display "Link has already been used or is no longer valid" and allow requesting a new one.
 
-### Password reset và những phiên đang hoạt động
+### Password reset and active sessions
 
-Khi thay mật khẩu, các **session cookie, refresh token và access token** đã phát hành trước đó có thể vẫn tồn tại. Chính sách nên xác định có:
+When a password is changed, previously issued **session cookies, refresh tokens, and access tokens** may still exist. Policy should specify whether to:
 
-- Thu hồi toàn bộ phiên và refresh token, hoặc ít nhất các phiên đáng ngờ, khi reset thành công.
-- Tăng `session_version`/`credential_version` để phiên cũ bị API/BFF từ chối nếu kiểm tra phiên bản.
-- Yêu cầu đăng nhập lại bằng mật khẩu mới và MFA nếu cần.
-- Thông báo thay đổi mật khẩu đến địa chỉ đã đăng ký và hỗ trợ người dùng báo cáo thao tác trái phép.
+- Revoke all sessions and refresh tokens, or at least suspicious ones, upon successful reset.
+- Increment `session_version`/`credential_version` so old sessions are rejected by APIs/BFFs checking versions.
+- Require re-login with the new password and MFA if needed.
+- Notify the registered address of the password change and provide a path to report unauthorized activity.
 
-**Access token JWT tự chứa** được API xác minh offline có thể vẫn hợp lệ đến `exp` nếu không có kiểm tra trạng thái phiên, denylist hoặc cơ chế thu hồi bổ sung. Thu hồi refresh token **không tự động** vô hiệu mọi access token cũ tức thì. Với opaque access token, introspection có thể phản ánh trạng thái thu hồi nhưng cache phía API vẫn tạo độ trễ.
+**Self-contained JWT access tokens** verified offline by APIs may remain valid until `exp` unless session state checks, denylists, or additional revocation mechanisms exist. Revoking refresh tokens **does not automatically** invalidate all old access tokens immediately. With opaque access tokens, introspection can reflect revocation status, though API-side caching still introduces lag.
 
-## 12. JWT hay opaque token cho email verification/password reset?
+## 12. JWT or opaque tokens for email verification/password reset?
 
-### Opaque token — lựa chọn thường đơn giản hơn
+### Opaque token — usually the simpler choice
 
-Một token ngẫu nhiên dài được lưu ở database dưới dạng digest là lựa chọn trực quan: server tự quản lý `purpose`, user/email đích, `expires_at`, `consumed_at` và `revoked_at`. Endpoint tra cứu digest và kiểm tra trạng thái. Khi cần thu hồi, chỉ cần cập nhật bản ghi hoặc phiên bản liên quan. Đây là cách dễ đạt **single-use có xác minh trạng thái trung tâm**.
+A long random token stored in the database as a digest is intuitive: the server manages `purpose`, target user/email, `expires_at`, `consumed_at`, and `revoked_at` directly. The endpoint looks up the digest and verifies status. To revoke, simply update the record or related version. This is the easiest way to achieve **single-use with centralized state verification**.
 
-### JWT — khả thi nhưng không tự giải quyết single-use
+### JWT — feasible, yet does not solve single-use on its own
 
-JWT ký có thể chứa:
+A signed JWT might contain:
 
 ```json
 {
@@ -393,28 +393,28 @@ JWT ký có thể chứa:
 }
 ```
 
-Đây chỉ là payload ví dụ, **không phải token thật**. Nếu dùng JWT, endpoint vẫn phải kiểm tra **chữ ký với issuer/khóa tin cậy và thuật toán allowlist**, `iss`, `aud`, `exp`, `nbf`, `purpose`, `sub`, đích và trạng thái tiêu thụ/thu hồi theo `jti` hoặc phiên bản server. Kể cả có `jti`, nếu không có state chống reuse, JWT có thể được phát lại trong thời hạn hiệu lực. Vì vậy JWT không giúp loại bỏ database hoàn toàn nếu yêu cầu **one-time và revocation**.
+This is an example payload only, **not a real token**. If using JWT, the endpoint must still verify **signature with trusted issuer/key and algorithm allowlist**, `iss`, `aud`, `exp`, `nbf`, `purpose`, `sub`, target, and consumption/revocation state by `jti` or server version. Even with `jti`, without reuse-tracking state, a JWT can be replayed throughout its validity period. Thus JWTs do not eliminate the database when **single-use and revocation** are required.
 
-JWT ký thông thường có payload đọc được (Base64URL), **không được mã hóa bảo mật**. Tránh đặt dữ liệu cá nhân nhạy cảm, mật khẩu, session secret hoặc thông tin không cần thiết vào claims. Đừng dùng OAuth access token hay OIDC ID token thay cho verification token: mục đích và audience khác nhau.
+Standard signed JWTs have readable payloads (Base64URL), **not confidentiality encryption**. Avoid placing sensitive personal info, passwords, session secrets, or unnecessary data in claims. Never substitute OAuth access tokens or OIDC ID tokens for verification tokens: their purposes and audiences differ.
 
-## 13. Email verification và password reset: giống và khác nhau
+## 13. Email verification and password reset: similarities and differences
 
-| Khía cạnh | Email verification | Password reset |
+| Aspect | Email verification | Password reset |
 | --- | --- | --- |
-| Trạng thái đầu vào | Email chưa xác minh/đang thay đổi | Người dùng không có hoặc không dùng được mật khẩu hiện tại |
-| Mục tiêu | Xác nhận quyền truy cập địa chỉ email đích | Thay credential xác thực của **đúng tài khoản** |
+| Starting state | Email unverified/changing | User lacks or cannot use current password |
+| Objective | Confirm access to the target email address | Replace the authentication credential of the **exact account** |
 | Token purpose | `EMAIL_VERIFY` | `PASSWORD_RESET` |
-| Ràng buộc | User ID + email đang chờ xác minh + phiên bản email | User ID + credential/recovery version và policy tài khoản |
-| Kết quả | Đánh dấu email đã xác minh | Ghi password hash mới, thu hồi token/phiên theo chính sách |
-| Tự tạo phiên đăng nhập? | **Không** nên mặc định | **Không** nên mặc định |
-| Rủi ro khi lộ token | Người khác có thể xác minh email hoặc làm sai quy trình thay đổi email | Người khác có thể đổi mật khẩu và chiếm quyền tài khoản |
-| Chính sách thời hạn | Phụ thuộc yêu cầu gửi email và rủi ro | Thường ngắn hơn do quyền khôi phục nhạy cảm |
+| Bindings | User ID + pending email + email version | User ID + credential/recovery version and account policy |
+| Outcome | Mark email verified | Write new password hash, revoke tokens/sessions per policy |
+| Auto-create login session? | **Should not** by default | **Should not** by default |
+| Risk if token leaks | Someone else could verify the email or disrupt email change | Someone else could change the password and take over the account |
+| Lifetime policy | Depends on email delivery needs and risk | Usually shorter due to sensitive recovery authority |
 
-Cả hai đều cần: CSPRNG, binding, HTTPS, rate limit, kiểm tra server-side, tiêu thụ nguyên tử và chống rò token. **Password reset đặc biệt nhạy cảm**, vì nó thay đổi bí mật dùng để xác thực tài khoản và có thể ảnh hưởng các phiên đã phát hành.
+Both require: CSPRNG, binding, HTTPS, rate limiting, server-side checks, atomic consumption, and leak prevention. **Password reset is especially sensitive**, because it alters the account's authentication secret and can affect issued sessions.
 
-## 14. Ví dụ API và lỗi cần xử lý
+## 14. API examples and errors to handle
 
-Thiết kế API tối giản:
+Minimal API design:
 
 ```http
 POST /v1/password-resets HTTP/1.1
@@ -424,17 +424,17 @@ Content-Type: application/json
 {"email":"user@example.com"}
 ```
 
-Phản hồi mẫu:
+Sample response:
 
 ```http
 HTTP/1.1 202 Accepted
 Content-Type: application/json
 Cache-Control: no-store
 
-{"message":"Nếu địa chỉ đủ điều kiện, hướng dẫn sẽ được gửi."}
+{"message":"If the address is eligible, instructions will be sent."}
 ```
 
-Khi người dùng xác nhận mật khẩu mới:
+When the user confirms a new password:
 
 ```http
 POST /v1/password-resets/confirm HTTP/1.1
@@ -444,9 +444,9 @@ Content-Type: application/json
 {"token":"<random-secret>","newPassword":"<new-password-from-user>"}
 ```
 
-Trong ví dụ, chuỗi trong dấu ngoặc nhọn là placeholder, không phải mật khẩu hoặc token thực tế. Request phải đi qua HTTPS và **không được ghi body chứa bí mật vào log**. Backend lấy user từ **token record**, kiểm tra policy mật khẩu, hash an toàn và tiêu thụ token trước khi trả kết quả. Nếu token sai, hết hạn, đã dùng hoặc bị thu hồi, server từ chối với nội dung rõ ràng cho người dùng mà không tiết lộ tài khoản khác.
+In the example, angle-bracketed strings are placeholders, not real passwords or tokens. The request must travel over HTTPS and **must not log bodies containing secrets**. The backend resolves the user from the **token record**, checks password policy, hashes securely, and consumes the token before returning. If the token is wrong, expired, used, or revoked, the server rejects with a clear user-facing message without leaking other accounts.
 
-API xác minh email có thể tổ chức tương tự:
+The email verification API can be organized similarly:
 
 ```http
 POST /v1/email-verifications/confirm HTTP/1.1
@@ -456,72 +456,72 @@ Content-Type: application/json
 {"token":"<random-secret>"}
 ```
 
-Không nhận `{"email":"someone-else@example.com"}` từ client rồi cập nhật email verified dựa trên request body. Email được phép xác minh phải được lấy từ record đã ràng buộc khi phát token.
+Never accept `{"email":"someone-else@example.com"}` from the client and mark an email verified based on the request body. The email allowed to be verified must come from the record bound when the token was issued.
 
-## 15. Những lỗi thiết kế dễ gặp
+## 15. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng số ngẫu nhiên yếu/timestamp/user ID làm token | Có thể đoán liên kết người khác | CSPRNG, entropy đủ cao |
-| Token của email verification dùng được tại reset endpoint | Vượt mục đích ban đầu | Kiểm tra `purpose` và endpoint |
-| Chỉ kiểm tra chữ ký JWT, không ghi nhận đã dùng | Replay token cho đến `exp` | State dùng một lần, `jti`/version, transaction |
-| Kiểm tra `used=false` rồi cập nhật ở hai bước rời nhau | Hai request đồng thời cùng thành công | Row lock / atomic conditional update + transaction |
-| Cập nhật theo `userId` từ body mà không ràng buộc token | Đổi mật khẩu tài khoản khác | Derive user từ token record |
-| GET link tự tiêu thụ token | Email scanner/prefetch làm mất token | GET hiển thị, POST xác nhận có chủ đích |
-| URL reset chứa token trên trang tải analytics bên thứ ba | Token lộ qua Referer, log hoặc script | `Referrer-Policy: no-referrer`, hạn chế tài nguyên ngoài, không log token |
-| Hostname link dựng từ header Host do client gửi | Reset link poisoning/phishing | Dùng canonical origin cấu hình server |
-| Trả lỗi khác nhau cho email tồn tại/không tồn tại | Account enumeration | Phản hồi thống nhất, hạn chế timing leak |
-| Gửi lại vô hạn hoặc gửi token cho email bất kỳ | Spam, DoS, chiếm đường khôi phục | Rate limit và kênh khôi phục đã đăng ký |
-| Sau reset vẫn giữ mọi session cũ vô hạn | Kẻ xấu còn quyền truy cập sau đổi mật khẩu | Thu hồi/kiểm tra phiên, refresh token và access token theo chính sách |
-| Lưu token thô trong DB/log | Lộ dữ liệu có thể dẫn đến chiếm tài khoản | Chỉ lưu digest, bảo vệ kênh gửi và log |
+| Using weak RNG/timestamps/user IDs as tokens | Attackers can guess others' links | CSPRNG, high entropy |
+| Email verification token accepted at reset endpoint | Exceeds original purpose | Enforce `purpose` and endpoint separation |
+| Checking JWT signature only without recording use | Replay token until `exp` | Single-use state, `jti`/version, transaction |
+| Checking `used=false` then updating in two separate steps | Two concurrent requests both succeed | Row lock / atomic conditional update + transaction |
+| Updating by `userId` from body without binding to token | Changing another account's password | Derive user from token record |
+| GET link immediately consumes token | Email scanner/prefetch burns the token | GET renders, POST performs intentional confirmation |
+| Reset URL containing token on a page loading third-party analytics | Token leaks via Referer, logs, or scripts | `Referrer-Policy: no-referrer`, restrict external assets, no token logging |
+| Building link hostname from client-sent Host header | Reset link poisoning/phishing | Use server-configured canonical origin |
+| Returning different errors for existing vs. nonexistent emails | Account enumeration | Consistent responses, minimize timing leaks |
+| Unlimited resends or sending tokens to arbitrary emails | Spam, DoS, recovery hijacking | Rate limits and registered recovery channels |
+| Keeping all old sessions alive indefinitely after reset | Attacker retains access after password change | Revoke/check sessions, refresh tokens, and access tokens per policy |
+| Storing raw tokens in DB/logs | Data exposure can lead to account takeover | Store digests only; protect delivery channels and logs |
 
-## 16. Những tình huống để tự đánh giá
+## 16. Scenarios for self-assessment
 
-### Tình huống A: Email scanner dùng mất token
+### Scenario A: Email scanner burns the token
 
-Ứng dụng gửi link xác minh. Email gateway tự mở URL trước khi thư đến hộp người dùng. Endpoint backend đánh dấu token đã dùng ngay trong `GET`, khiến người dùng mở link sau đó gặp lỗi. **Nguyên nhân:** tác dụng phụ bảo mật trên request GET. **Cách sửa:** GET chỉ hiển thị trang, còn xác minh và tiêu thụ token được thực hiện khi người dùng xác nhận bằng POST đã kiểm tra.
+An application sends a verification link. An email gateway automatically opens the URL before the message reaches the user's inbox. The backend endpoint marks the token used immediately on `GET`, causing an error when the user opens the link later. **Root cause:** security side effect on a GET request. **Fix:** GET only renders the page, while verification and token consumption happen when the user confirms via a validated POST.
 
-### Tình huống B: Attacker gửi mã reset của A nhưng yêu cầu đổi mật khẩu B
+### Scenario B: Attacker sends A's reset code while requesting password change for B
 
-API nhận `token` hợp lệ của user A và `userId=B` trong body. Nếu API chỉ kiểm tra token “có tồn tại” rồi dùng `userId` để chọn tài khoản cập nhật, attacker có thể sửa mật khẩu người khác. **Cách sửa:** tài khoản cập nhật **luôn được suy ra từ token record**; request body không được nâng quyền hoặc đổi chủ thể.
+The API receives a valid `token` for user A and `userId=B` in the body. If the API only verifies that the token "exists" and uses `userId` to pick which account to update, the attacker can alter someone else's password. **Fix:** the updated account must **always be derived from the token record**; request bodies must never escalate privileges or switch subjects.
 
-### Tình huống C: Hai request reset đồng thời
+### Scenario C: Two concurrent reset requests
 
-Hai client cùng gửi token và mật khẩu mới khác nhau. Cả hai đọc `consumed_at=NULL` trước khi bên nào ghi. **Cách sửa:** khóa record token trong transaction, cập nhật password và `consumed_at` nguyên tử; chỉ một request có thể commit hợp lệ.
+Two clients simultaneously submit the token with different new passwords. Both read `consumed_at=NULL` before either writes. **Fix:** lock the token record inside a transaction, update password and `consumed_at` atomically; only one request can validly commit.
 
-### Tình huống D: Đã reset thành công nhưng token access cũ vẫn gọi API
+### Scenario D: Reset succeeded yet old access tokens still call APIs
 
-Sau reset, ứng dụng thu hồi refresh token nhưng các JWT access token cũ vẫn còn hạn và API xác minh offline. **Nguyên nhân:** JWT không tự biết sự kiện đổi mật khẩu. **Cách sửa:** TTL phù hợp, kiểm tra phiên/credential version hoặc cơ chế thu hồi tại API tùy mục tiêu ngăn chặn. Không hứa rằng reset mật khẩu làm toàn bộ access token cũ mất hiệu lực tức thì nếu hạ tầng chưa hỗ trợ.
+After reset, the application revokes refresh tokens, yet old JWT access tokens remain unexpired and APIs verify offline. **Root cause:** JWTs do not inherently know about password change events. **Fix:** suitable TTLs, session/credential version checks, or API revocation mechanisms depending on prevention goals. Never promise that password reset invalidates all old access tokens immediately if the infrastructure does not support it.
 
-### Tình huống E: Người dùng đổi email đang chờ xác minh
+### Scenario E: User changes pending verification email
 
-Token `EMAIL_VERIFY` ban đầu gắn `old-pending@example.com`; sau đó người dùng sửa thành `new-pending@example.com` nhưng token cũ vẫn có hiệu lực. Nếu server chỉ kiểm tra user ID rồi cập nhật `email_verified=true`, token cũ có thể xác minh nhầm email mới. **Cách sửa:** token phải gắn email đích hoặc `email_version`; khi pending email đổi, token cũ không còn hợp lệ.
+An `EMAIL_VERIFY` token originally bound `old-pending@example.com`; later the user edits it to `new-pending@example.com`, yet the old token stays valid. If the server only checks user ID and sets `email_verified=true`, the old token could mistakenly verify the new email. **Fix:** tokens must bind the target email or `email_version`; when the pending email changes, old tokens become invalid.
 
-## 17. Checklist triển khai
+## 17. Implementation checklist
 
-Trước khi phát hành tính năng, hãy trả lời:
+Before shipping the feature, answer:
 
-1. **Mục đích:** endpoint nào chấp nhận `EMAIL_VERIFY` hoặc `PASSWORD_RESET`? Hai loại token có tách biệt rõ không?
-2. **Bí mật:** token được sinh bằng CSPRNG, đủ entropy, duy nhất và không dự đoán được chưa?
-3. **Lưu trữ:** server chỉ lưu digest/HMAC cùng user, purpose, target, version, expiry và consumed/revoked state chưa?
-4. **Binding:** có cách nào client dùng token của tài khoản/email A để thay đổi tài khoản/email B không?
-5. **Single-use:** kiểm tra và thay đổi nghiệp vụ có nằm trong transaction/atomic operation chống race condition không?
-6. **URL/email:** có HTTPS, canonical origin, no-referrer, no-store, giới hạn third-party và tránh log token không?
-7. **Prefetch:** GET mở link có an toàn khi email scanner tự truy cập không?
-8. **Abuse:** yêu cầu gửi/reset và nhập mã có giới hạn tốc độ, chống enumeration và chống spam chưa?
-9. **Thu hồi:** token hết hạn, đã dùng, đổi email/credential hoặc bị lộ có bị vô hiệu hóa đúng không?
-10. **Phiên sau reset:** cookie phiên, refresh token và access token còn hạn được xử lý theo chính sách có thể kiểm chứng không?
-11. **Audit:** có ghi đủ sự kiện bảo mật mà không ghi token/mật khẩu thô không?
-12. **Kiểm thử:** đã thử sai purpose, sai subject, hết hạn, dùng lại, request đồng thời, thay pending email, token cũ và scanner GET chưa?
+1. **Purpose:** which endpoints accept `EMAIL_VERIFY` or `PASSWORD_RESET`? Are the two token types strictly separated?
+2. **Secret:** is the token generated by CSPRNG, high-entropy, unique, and unpredictable?
+3. **Storage:** does the server store only the digest/HMAC along with user, purpose, target, version, expiry, and consumed/revoked state?
+4. **Binding:** is there any way a client can use account/email A's token to alter account/email B?
+5. **Single-use:** are validation and business updates inside a transaction/atomic operation preventing race conditions?
+6. **URL/email:** are HTTPS, canonical origin, `no-referrer`, `no-store`, third-party restrictions, and no-token-logging enforced?
+7. **Prefetch:** is opening the GET link safe when email scanners automatically visit it?
+8. **Abuse:** do send/reset requests and code submissions have rate limiting, anti-enumeration, and anti-spam controls?
+9. **Revocation:** are expired, used, email/credential-changed, or exposed tokens properly invalidated?
+10. **Post-reset sessions:** are session cookies, refresh tokens, and unexpired access tokens handled per a verifiable policy?
+11. **Audit:** are sufficient security events logged without logging raw tokens/passwords?
+12. **Testing:** have wrong purpose, wrong subject, expiration, reuse, concurrent requests, changing pending email, stale tokens, and GET scanners been tested?
 
-Nguyên tắc kết thúc: **verification token là quyền tạm thời dành cho một thao tác duy nhất**. Nó phải được phát hành từ nguồn ngẫu nhiên đáng tin, ràng buộc với đúng tài khoản và mục đích, lưu/kiểm tra an toàn, tiêu thụ nguyên tử, có hạn và có thể thu hồi. Không được nâng một token reset hoặc xác minh email thành access token, phiên đăng nhập hay quyền gọi API ngoài mục đích ban đầu.
+Closing principle: **a verification token is temporary authority for one single operation**. It must be issued from trusted randomness, bound to the exact account and purpose, stored/verified safely, consumed atomically, time-bounded, and revocable. Never promote a password reset or email verification token into an access token, login session, or API-calling privilege outside its original purpose.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset token, chống enumeration, xử lý phiên.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — xác thực và khôi phục tài khoản.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — phiên, cookie và kết thúc phiên.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — lưu trữ password hash.
-- [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) — hướng dẫn authenticator và vòng đời xác thực; áp dụng các quy định phù hợp phiên bản/chính sách hệ thống.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519) — định dạng claims của JWT, không mặc nhiên bảo đảm một lần sử dụng.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009) — đối chiếu khái niệm thu hồi OAuth token và thu hồi verification token do ứng dụng quản lý.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset tokens, anti-enumeration, session handling.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — authentication and account recovery.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — sessions, cookies, and session termination.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — storing password hashes.
+- [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) — authenticator and authentication lifecycle guidance; apply rules matching your system version/policy.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519) — JWT claims format, does not inherently guarantee single-use.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009) — comparing OAuth token revocation concepts with application-managed verification token revocation.

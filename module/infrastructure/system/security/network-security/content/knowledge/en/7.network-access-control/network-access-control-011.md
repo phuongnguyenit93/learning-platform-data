@@ -1,137 +1,137 @@
-# Temporary access trong Network Access Control
+# Temporary Access in Network Access Control
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **temporary access** (quyền truy cập tạm thời) trong Network Access Control (NAC), phân biệt quyền tạm với tài khoản tạm, phiên mạng, địa chỉ IP được cấp và quyền truy cập thường trực.
-2. Thiết kế chính sách cấp quyền có **thời điểm bắt đầu, thời điểm hết hạn, phạm vi tài nguyên, danh tính, thiết bị, lý do và người phê duyệt**.
-3. Phân tích cách thực thi truy cập tạm thời qua **802.1X/EAP, RADIUS, VLAN/dACL/SGT, VPN/ZTNA, firewall, bastion và hệ thống IAM/PAM**.
-4. Mô tả luồng **yêu cầu → đánh giá → phê duyệt → cấp quyền → giám sát → hết hạn/thu hồi → kiểm toán**, kể cả khi phiên còn mở hoặc có lỗi mạng.
-5. Nhận diện rủi ro như quá hạn không thu hồi, cache quyền, tài khoản chia sẻ, mở rộng phạm vi, thiết bị mất chuẩn an toàn và quy trình truy cập khẩn cấp.
-6. Xây dựng kịch bản thử nghiệm chứng minh quyền chỉ có hiệu lực trong khoảng cho phép, được **thu hồi thực tế** và có đủ dấu vết để điều tra.
+1. Explain **temporary access** in Network Access Control (NAC), distinguishing temporary grants from expiring accounts, network sessions, assigned IP addresses, and permanent access rights.
+2. Design authorization policies with **start time, expiration time, resource scope, identity, device, justification, and approver**.
+3. Analyze how temporary access is enforced across **802.1X/EAP, RADIUS, VLAN/dACL/SGT, VPN/ZTNA, firewalls, bastions, and IAM/PAM systems**.
+4. Describe the flow **request → evaluation → approval → provisioning → monitoring → expiration/revocation → audit**, including active sessions and network outages.
+5. Identify risks such as unrevoked expired grants, cached permissions, shared accounts, scope creep, non-compliant devices, and emergency access abuse.
+6. Build test scenarios proving access is valid only within the permitted window, **genuinely revoked**, and backed by sufficient investigative trails.
 
-## 1. Temporary access là gì và vì sao cần?
+## 1. What Is Temporary Access and Why Is It Needed?
 
-Trong **Network Access Control**, *temporary access* là khả năng cho một danh tính hoặc thiết bị truy cập **một tập tài nguyên mạng xác định**, trong **một khoảng thời gian có giới hạn** và dưới những điều kiện kiểm tra cụ thể. Hết hạn, hết lý do công việc hoặc khi điều kiện không còn đáp ứng, quyền phải được thu hồi.
+In **Network Access Control**, *temporary access* is the ability for an identity or device to access **a specific set of network resources**, during **a time-bounded window**, under explicit verification conditions. Once expired, once the work ends, or when conditions fail, the access must be revoked.
 
-Nhu cầu thường gặp:
+Common scenarios:
 
-- **Khách và nhà thầu:** cần dùng Wi-Fi khách, truy cập một dịch vụ hỗ trợ hoặc một vùng dự án trong vài giờ/ngày.
-- **Nhân viên hỗ trợ sự cố:** cần mở kết nối từ bastion đến một máy chủ production để xử lý một ticket được duyệt.
-- **Nhóm triển khai:** cần quyền kết nối đến một dịch vụ hoặc cổng quản trị trong cửa sổ bảo trì.
-- **Thiết bị mới/chưa đạt chuẩn:** chỉ được vào **vùng onboarding/remediation** để đăng ký chứng thư, cập nhật hệ điều hành hoặc cài agent.
-- **Truy cập khẩn cấp (*break-glass*):** sử dụng quy trình đặc biệt khi hạ tầng xác thực/chính sách chính gặp sự cố, với giám sát và truy cứu tăng cường.
+- **Guests and contractors:** need guest Wi-Fi, a support service, or a project zone for a few hours or days.
+- **Incident responders:** need to open a connection from a bastion to a production server to resolve an approved ticket.
+- **Deployment teams:** need connectivity to a service or management port during a maintenance window.
+- **New or non-compliant devices:** admitted only into an **onboarding/remediation zone** to enroll certificates, patch the OS, or install agents.
+- **Emergency access (*break-glass*):** uses a dedicated workflow when primary authentication/policy infrastructure fails, with heightened monitoring and accountability.
 
-Ví dụ: một nhà thầu được phép vào `build.corp.example.test:443` từ **09:00 đến 17:00 giờ Việt Nam** trong ngày bảo trì. Quyền phải gắn với danh tính nhà thầu, thiết bị đã xác minh, ứng dụng/cổng đích và ticket; việc nhà thầu còn kết nối Wi-Fi sau 17:00 **không có nghĩa** họ được tiếp tục dùng ứng dụng.
+For example, a contractor is permitted to reach `build.corp.example.test:443` from **09:00 to 17:00 Vietnam time** on a maintenance day. The grant must bind to the contractor's identity, verified device, target app/port, and ticket; staying connected to Wi-Fi after 17:00 **does not mean** they may keep using the application.
 
-Mục tiêu của module `SECURITY_NETWORK_SECURITY` là xây dựng các lớp phòng vệ mạng từ phân đoạn, firewall, VPN, IDS/IPS và xác thực kết nối tới DNS, mạng không dây, đám mây, phân tích lưu lượng và threat modeling. Temporary access áp dụng trực tiếp các lớp này để hạn chế **ai có thể kết nối tới đâu và trong bao lâu**, qua cả mạng nội bộ lẫn kết nối từ xa.
+The goal of module `SECURITY_NETWORK_SECURITY` is building layered network defenses spanning segmentation, firewalls, VPNs, IDS/IPS, and connection authentication through DNS, wireless networks, cloud, traffic analysis, and threat modeling. Temporary access directly applies these layers to restrict **who can connect where and for how long**, across both internal and remote access.
 
-### 1.1. Quyền truy cập tạm thời không chỉ là tài khoản hết hạn
+### 1.1. Temporary Access Is More Than an Expiring Account
 
-| Khái niệm | Điều được giới hạn | Điều **không** được đảm bảo chỉ bởi cơ chế đó |
+| Concept | What Is Bounded | What Is **Not** Guaranteed by That Mechanism Alone |
 |---|---|---|
-| **Account expiration** | Thời gian tài khoản còn được dùng để xác thực mới | Phiên đã xác thực trước đó có thể vẫn hoạt động |
-| **Access grant expiration** | Quyền/nhóm/role/policy có hiệu lực tới một mốc | Thiết bị thực thi có thể đang cache quyền cũ |
-| **Session timeout** | Tuổi tối đa của phiên kết nối/xác thực | Một phiên mới có thể được cấp lại nếu quyền nền chưa bị thu hồi |
-| **Idle timeout** | Thời gian phiên không có hoạt động | Phiên liên tục hoạt động có thể tồn tại tới khi bị giới hạn khác |
-| **DHCP lease** | Thời gian dùng địa chỉ IP được cấp | Không phải thời hạn cho phép truy cập tài nguyên |
-| **VPN tunnel lifetime** | Tuổi kết nối hoặc khóa/tunnel VPN | Không thay thế kiểm tra quyền cho từng tài nguyên |
-| **Token TTL** | Thời hạn dùng một access token cụ thể | Refresh token, cookie hoặc phiên mạng riêng có thể vẫn còn |
-| **Temporary firewall rule** | Cửa sổ rule allow được triển khai | Phiên TCP đã được stateful firewall theo dõi có thể cần xử lý riêng |
+| **Account expiration** | Time an account can still perform new authentications | Previously authenticated sessions may remain active |
+| **Access grant expiration** | Time a permission/group/role/policy stays valid | Enforcement points may cache older permissions |
+| **Session timeout** | Maximum age of a connection/auth session | A new session may be reissued if underlying rights were not revoked |
+| **Idle timeout** | Period of session inactivity | Continuously active sessions persist until another limit hits |
+| **DHCP lease** | Duration an assigned IP address is held | Not an authorization window for accessing resources |
+| **VPN tunnel lifetime** | Lifetime of a VPN connection or keys/tunnel | Does not replace per-resource authorization checks |
+| **Token TTL** | Lifetime of a specific access token | Refresh tokens, cookies, or separate network sessions may survive |
+| **Temporary firewall rule** | Window an allow rule is deployed | TCP sessions already tracked by a stateful firewall may need separate handling |
 
-Vì vậy, chính sách tốt cần cùng lúc quy định **thời hạn cấp quyền**, **thời hạn phiên**, **điểm kiểm tra lại** và **hành vi khi thu hồi**.
+Thus, a sound policy defines **grant expiration**, **session lifetime**, **re-evaluation points**, and **revocation behavior** together.
 
-## 2. Các nguyên tắc cốt lõi
+## 2. Core Principles
 
-1. **Least privilege:** cấp quyền tối thiểu về tài nguyên, giao thức, cổng, hành động và phạm vi mạng.
-2. **Just-in-time (JIT):** kích hoạt quyền gần thời điểm thực hiện công việc, rồi tự hết hạn.
-3. **Just-enough access (JEA):** chỉ cấp đủ thao tác cần thiết; ví dụ quyền đọc log thay vì quyền quản trị máy chủ toàn diện.
-4. **Identity-first:** dùng danh tính cá nhân hoặc workload được xác thực; không coi IP/VLAN là danh tính người dùng.
-5. **Device trust:** xét trạng thái thiết bị, chứng thư, endpoint posture và mức độ quản lý khi chính sách yêu cầu.
-6. **Explicit expiry and revocation:** mốc hết hạn là bắt buộc, không phụ thuộc thao tác thu hồi bằng tay.
-7. **Continuous/periodic evaluation:** đánh giá lại khi quyền, phiên, rủi ro hoặc trạng thái thiết bị thay đổi.
-8. **Auditability:** mỗi quyết định có bằng chứng: ai yêu cầu, ai duyệt, điều kiện, lúc bắt đầu/hết hạn, thực thi và thu hồi.
-9. **Defense in depth:** NAC, microsegmentation/firewall, ứng dụng và IAM đều giới hạn quyền ở lớp tương ứng.
+1. **Least privilege:** grant minimal scope across resources, protocols, ports, actions, and network segments.
+2. **Just-in-time (JIT):** activate access close to when work begins, then expire it automatically.
+3. **Just-enough access (JEA):** grant only the actions required—e.g., log-read rights instead of full server admin.
+4. **Identity-first:** rely on authenticated individual or workload identities; never treat IP/VLAN as user identity.
+5. **Device trust:** check device status, certificates, endpoint posture, and management state when policy requires.
+6. **Explicit expiry and revocation:** expiration timestamps are mandatory, never dependent on manual cleanup.
+7. **Continuous/periodic evaluation:** re-evaluate when privileges, sessions, risk, or device posture change.
+8. **Auditability:** every decision has evidence: who requested, who approved, conditions, start/expiry times, enforcement, and revocation.
+9. **Defense in depth:** NAC, microsegmentation/firewalls, applications, and IAM each constrain access at their respective layers.
 
-**Zero Trust** phù hợp với tư duy này: không tin một yêu cầu chỉ vì thiết bị đang ở mạng “nội bộ”. Quyền kết nối phải được xác thực và ủy quyền đúng tài nguyên, đồng thời được đánh giá lại theo khả năng của hệ thống.
+**Zero Trust** aligns with this mindset: never trust a request merely because a device sits on an “internal” network. Connectivity must be authenticated, authorized per resource, and re-evaluated within the system's capabilities.
 
-### 2.1. Bốn trục giới hạn quyền
+### 2.1. Four Axes of Access Limitation
 
-Một quyền temporary access có thể được mô hình hóa như:
+A temporary access grant can be modeled as:
 
 ```text
 GRANT = {
-  actor:        một danh tính cụ thể,
-  device:       thiết bị / trạng thái được phép,
-  resource:     ứng dụng, IP/hostname, segment hoặc dịch vụ,
-  action:       tập hành động/port/protocol hợp lệ,
+  actor:        a specific identity,
+  device:       permitted device / posture state,
+  resource:     application, IP/hostname, segment, or service,
+  action:       valid set of actions/ports/protocols,
   time_window:  [not_before, expires_at),
-  conditions:   MFA, posture, vị trí/chính sách, phê duyệt,
-  ticket:       lý do và mã yêu cầu,
-  controls:     logging, rate limit, reauthentication, revocation
+  conditions:   MFA, posture, location/policy, approval,
+  ticket:       justification and request ID,
+  controls:     logging, rate limiting, reauthentication, revocation
 }
 ```
 
-Ký hiệu khoảng `[not_before, expires_at)` nghĩa là quyền **có hiệu lực ở thời điểm bắt đầu và không còn hiệu lực từ đúng thời điểm hết hạn**. Cách diễn giải biên thời gian phải nhất quán trong các dịch vụ quản lý và thực thi.
+The half-open interval `[not_before, expires_at)` means access **becomes active at the start timestamp and ceases to be valid at the exact expiration timestamp**. Boundary-time interpretation must be consistent across management and enforcement services.
 
-Quyền truy cập tại một thời điểm chỉ nên được cho phép khi **tất cả các điều kiện bắt buộc** đều thỏa. Nếu không có ngoại lệ được phê duyệt, chính sách **deny by default** được ưu tiên.
+Access at any instant should be allowed only when **all mandatory conditions** hold. Absent an approved exception, **deny by default** takes precedence.
 
-## 3. Kiến trúc thực thi temporary access
+## 3. Architecture for Enforcing Temporary Access
 
-Các thành phần thường có:
+Typical components:
 
-- **Identity Provider (IdP):** xác minh người dùng hoặc workload, MFA và thông tin danh tính.
-- **Policy Decision Point (PDP):** quyết định có cho phép truy cập dựa trên thời gian, role, thiết bị, địa điểm, tình trạng rủi ro và ticket.
-- **Policy Administration Point (PAP):** nơi quản lý chính sách/quy trình phê duyệt và cấp quyền.
-- **Policy Enforcement Point (PEP):** chặn hoặc cho phép traffic/session tại switch, wireless controller, VPN gateway, ZTNA connector, proxy, firewall hay ứng dụng.
-- **NAC/RADIUS:** có thể gắn xác thực cổng mạng với VLAN, downloadable ACL (dACL), Security Group Tag (SGT) hoặc thuộc tính tương đương tùy hãng.
-- **PAM/bastion:** cho phép phiên quản trị có giới hạn và ghi audit; phù hợp quyền cần dùng lệnh nhạy cảm.
-- **Log/SIEM/asset inventory:** kiểm chứng quyền, phiên, lịch sử thay đổi và hiệu lực thực tế.
+- **Identity Provider (IdP):** verifies users or workloads, MFA, and identity claims.
+- **Policy Decision Point (PDP):** decides whether access is allowed based on time, role, device, location, risk state, and ticket.
+- **Policy Administration Point (PAP):** manages policies, approval workflows, and grant issuance.
+- **Policy Enforcement Point (PEP):** blocks or allows traffic/sessions at switches, wireless controllers, VPN gateways, ZTNA connectors, proxies, firewalls, or applications.
+- **NAC/RADIUS:** binds network-port auth to VLANs, downloadable ACLs (dACLs), Security Group Tags (SGTs), or vendor-specific equivalents.
+- **PAM/bastion:** provides bounded, audited administrative sessions; fits commands needing sensitive privileges.
+- **Logs/SIEM/asset inventory:** verifies grants, sessions, change history, and actual enforcement effectiveness.
 
 ```mermaid
 flowchart TD
-    U["Người dùng / thiết bị"] --> R["Yêu cầu quyền tạm\\nTài nguyên + lý do + thời hạn"]
-    R --> A["Quy trình phê duyệt\\n+ xác minh IdP/MFA"]
-    A --> P{"PDP: điều kiện\\nđã đáp ứng?"}
-    P -- "Không" --> D["Từ chối + audit"]
-    P -- "Có" --> G["Grant có grant_id,\\nnot_before, expires_at"]
-    G --> E["PEP: switch/WLC, VPN/ZTNA,\\nfirewall, bastion"]
-    E --> X["Tài nguyên cho phép\\ntrong phạm vi hẹp"]
-    G --> T["Bộ giám sát hạn\\n+ posture + risk"]
-    T --> C["Re-evaluate / CoA /\\nrevoke/disconnect"]
+    U["User / device"] --> R["Request temporary access\nResource + reason + duration"]
+    R --> A["Approval workflow\n+ IdP/MFA verification"]
+    A --> P{"PDP: conditions\nsatisfied?"}
+    P -- "No" --> D["Deny + audit"]
+    P -- "Yes" --> G["Grant with grant_id,\nnot_before, expires_at"]
+    G --> E["PEP: switch/WLC, VPN/ZTNA,\nfirewall, bastion"]
+    E --> X["Permitted resource\nin narrow scope"]
+    G --> T["Expiry monitor\n+ posture + risk"]
+    T --> C["Re-evaluate / CoA /\nrevoke/disconnect"]
     C --> E
-    A -.-> L["Audit tập trung"]
+    A -.-> L["Central audit"]
     P -.-> L
     E -.-> L
     C -.-> L
 ```
 
-Điểm mấu chốt: **PDP quyết định, PEP thực thi**. Việc grant đã hết hạn trong cơ sở dữ liệu PDP **không đủ** nếu PEP vẫn đang giữ ACL hoặc phiên truy cập cũ.
+Key point: **PDP decides, PEP enforces.** A grant marked expired in the PDP database **is not enough** if the PEP still holds an old ACL or live session.
 
-### 3.1. Những mô hình áp dụng thường gặp
+### 3.1. Common Deployment Patterns
 
-| Mô hình | Điểm thực thi | Phạm vi thích hợp | Vấn đề cần kiểm tra |
+| Pattern | Enforcement Point | Suitable Scope | What Needs Verification |
 |---|---|---|---|
-| **802.1X có NAC** | Switch cổng có dây, wireless controller/AP | Người/thiết bị vào LAN/Wi-Fi | RADIUS attributes, reauth, CoA, VLAN/dACL sau timeout |
-| **Guest Wi-Fi** | Captive portal + WLC/NAC | Khách truy cập Internet hoặc tài nguyên được duyệt | Giới hạn thời gian, isolation, tài khoản/sponsor, portal logout |
-| **VPN** | VPN concentrator/gateway | Kết nối từ xa đến subnet được phép | Tunnel timeout, split tunnel, route, policy, token và phiên tồn tại |
-| **ZTNA / application proxy** | Connector/proxy theo ứng dụng | Truy cập đúng một ứng dụng dịch vụ | Session policy, thiết bị, quyền ở backend, ứng dụng bỏ qua proxy |
-| **Firewall time-based rule** | Firewall/SDN policy | Cửa sổ mở một tuyến/giao thức/cổng | Session table, rule cleanup, IPv6 và đường mạng thay thế |
-| **PAM / bastion** | Gateway quản trị | SSH/RDP/DB admin có kiểm soát | JIT credential, session recording, kill session, tài khoản dùng chung |
-| **Cloud IAM + security controls** | Cloud control plane + network policy | Quyền thay đổi hạ tầng tạm thời | Role session expiry, quyền API và đường data plane cần kiểm soát riêng |
+| **802.1X with NAC** | Wired switch ports, wireless controller/AP | Users/devices joining LAN/Wi-Fi | RADIUS attributes, reauth, CoA, VLAN/dACL post-timeout |
+| **Guest Wi-Fi** | Captive portal + WLC/NAC | Guests accessing Internet or approved portals | Time limits, isolation, sponsor/account, portal logout |
+| **VPN** | VPN concentrator/gateway | Remote access to permitted subnets | Tunnel timeout, split tunnel, routes, policy, tokens, live sessions |
+| **ZTNA / application proxy** | App-level connector/proxy | Access to one exact application service | Session policy, device posture, backend auth, apps bypassing proxy |
+| **Firewall time-based rule** | Firewall/SDN policy | Window opening a path/protocol/port | Session table, rule cleanup, IPv6, alternate network paths |
+| **PAM / bastion** | Administrative gateway | Controlled SSH/RDP/DB admin | JIT credentials, session recording, session kill, shared accounts |
+| **Cloud IAM + security controls** | Cloud control plane + network policy | Temporary infrastructure changes | Role session expiry, API permissions, separate data-plane controls |
 
-Không có một điểm thực thi nào mặc định bao phủ mọi lớp. Ví dụ, NAC ở switch có thể giới hạn thiết bị vào VLAN, nhưng ứng dụng vẫn phải xác thực request và kiểm tra quyền dữ liệu.
+No single enforcement point covers every layer by default. For example, NAC on a switch can place a device in a VLAN, yet the application must still authenticate requests and check data permissions.
 
-## 4. Mối liên hệ với IEEE 802.1X, EAP và RADIUS
+## 4. Relationship With IEEE 802.1X, EAP, and RADIUS
 
-### 4.1. Luồng xác thực cổng mạng
+### 4.1. Network Port Authentication Flow
 
-Với mạng có dây hoặc WPA-Enterprise, mô hình điển hình gồm:
+For wired networks or WPA-Enterprise, the typical model includes:
 
-- **Supplicant:** client (người dùng hoặc thiết bị) thực hiện xác thực.
-- **Authenticator:** switch hoặc access point/wireless controller bảo vệ cổng/SSID.
-- **Authentication server:** thường là NAC/RADIUS phối hợp xác thực qua EAP và chính sách hệ thống.
+- **Supplicant:** client (user or device) performing authentication.
+- **Authenticator:** switch or access point/wireless controller protecting the port/SSID.
+- **Authentication server:** typically NAC/RADIUS coordinating EAP authentication and system policies.
 
 ```text
 Client/Supplicant        Switch/AP (Authenticator)      NAC/RADIUS
@@ -140,111 +140,111 @@ Client/Supplicant        Switch/AP (Authenticator)      NAC/RADIUS
        |                           | --- RADIUS/EAP -------> |
        |                           | <--- Access-Accept ---- |
        |                           |    + policy attributes  |
-       | <--- link được cho phép -- |                         |
+       | <--- link permitted ----- |                         |
        |                           |                         |
-       |    ... tới hạn / đổi posture / thu hồi ...          |
+       |   ... expiry / posture change / revocation ...      |
        |                           | <--- CoA/Disconnect --- |
-       |  reauth, đổi dACL/VLAN,    |                         |
-       |  hoặc ngắt phiên          |                         |
+       |  reauth, change dACL/VLAN,|                         |
+       |  or terminate session     |                         |
 ```
 
-**EAP-TLS** có thể xác minh chứng thư thiết bị/người dùng theo cấu hình hệ thống; nó không tự quyết định nhóm VLAN hay thời hạn quyền. **RADIUS Access-Accept** có thể mang thuộc tính phục vụ enforcement như `Session-Timeout`, VLAN assignment hoặc thuộc tính riêng của nhà cung cấp.
+**EAP-TLS** verifies device/user certificates per system configuration; it does not itself decide VLAN group or access duration. **RADIUS Access-Accept** can carry enforcement attributes such as `Session-Timeout`, VLAN assignments, or vendor-specific attributes.
 
-Các chi tiết quan trọng:
+Important details:
 
-- `Session-Timeout` có thể chỉ định số giây tối đa được phục vụ trước khi phiên bị kết thúc hoặc tái xác thực, tùy thiết bị và điều kiện kèm theo.
-- `Idle-Timeout` giới hạn nhàn rỗi ở những thiết bị hỗ trợ; không thay thế mốc hết hạn quyền tuyệt đối.
-- **RADIUS Change of Authorization (CoA)** và **Disconnect-Request** (khi thiết bị hỗ trợ và đã cấu hình bảo vệ) có thể yêu cầu thay đổi/quét phiên đang hoạt động.
-- Cấu hình **VLAN động**, **downloadable ACL**, role hoặc **SGT** phụ thuộc năng lực, phiên bản và cơ chế tích hợp của switch/WLC/NAC. Không nên giả định mọi thiết bị hiểu cùng một thuộc tính.
-- RADIUS accounting (`Start`, `Interim-Update`, `Stop`) hỗ trợ đối soát phiên; bộ phận vận hành vẫn cần xác minh log và phiên thực tế nếu dữ liệu accounting bị mất.
+- `Session-Timeout` can specify maximum seconds served before the session ends or triggers reauthentication, depending on device and accompanying conditions.
+- `Idle-Timeout` limits inactivity on supporting devices; it does not replace an absolute grant expiration timestamp.
+- **RADIUS Change of Authorization (CoA)** and **Disconnect-Request** (when supported and securely configured on devices) can modify or terminate active sessions.
+- **Dynamic VLAN**, **downloadable ACL**, role, or **SGT** support depends on switch/WLC/NAC capabilities, firmware versions, and integration. Do not assume every device interprets the same attribute identically.
+- RADIUS accounting (`Start`, `Interim-Update`, `Stop`) helps reconcile sessions; operations must still verify logs and live sessions if accounting records are lost.
 
-Nếu NAC đặt guest vào **remediation VLAN** nhưng policy firewall giữa VLAN và mạng production cho phép quá rộng, thiết kế vẫn thất bại. Kiểm soát truy cập phải hiệu lực xuyên các lớp phân đoạn.
+If NAC places a guest into a **remediation VLAN** while firewall policies between that VLAN and production are overly permissive, the design still fails. Access controls must hold across segmentation layers.
 
-### 4.2. MAB và thiết bị không hỗ trợ 802.1X
+### 4.2. MAB and Devices Without 802.1X Support
 
-Một số thiết bị như máy in, camera hoặc thiết bị IoT cũ có thể dùng **MAC Authentication Bypass (MAB)** ở môi trường đã được kiểm soát. Địa chỉ MAC có thể giả mạo nên **không tương đương xác thực chứng thư hoặc danh tính mạnh**.
+Devices such as legacy printers, cameras, or IoT gear may use **MAC Authentication Bypass (MAB)** in controlled environments. MAC addresses can be spoofed, so MAB is **not equivalent to certificate or strong identity authentication**.
 
-Nếu cần truy cập tạm cho thiết bị loại này:
+When granting temporary access to such devices:
 
-1. Đưa vào segment có phạm vi hẹp theo loại thiết bị/chức năng.
-2. Ghi asset ID, MAC, cổng switch hoặc SSID và người bảo trợ.
-3. Chỉ cho phép dịch vụ cần thiết đến đích cụ thể.
-4. Giới hạn thời gian, giám sát hành vi bất thường và thu hồi bằng NAC/port ACL.
-5. Có lộ trình thay bằng phương án định danh mạnh hơn khi khả thi.
+1. Place them in a tightly scoped segment matching device type/function.
+2. Record asset ID, MAC, switch port or SSID, and sponsor.
+3. Permit only required services to specific targets.
+4. Enforce time limits, monitor for anomalous behavior, and revoke via NAC/port ACL.
+5. Maintain a migration path to stronger identity mechanisms where feasible.
 
-## 5. Quy trình vòng đời một quyền tạm thời
+## 5. Lifecycle Workflow of a Temporary Grant
 
-Một hệ thống được thiết kế tốt cần coi quyền tạm là một **đối tượng có vòng đời** chứ không phải “mở rule rồi nhớ đóng”.
+A well-designed system treats temporary access as a **lifecycle-managed object**, not “open a rule and remember to close it later.”
 
-| Trạng thái | Ý nghĩa | Chuyển trạng thái điển hình |
+| State | Meaning | Typical Transitions |
 |---|---|---|
-| `REQUESTED` | Có yêu cầu, chưa được quyết định | `APPROVED` hoặc `DENIED` |
-| `APPROVED` | Đã phê duyệt, chưa tới thời gian có hiệu lực hoặc chưa triển khai | `ACTIVE`, `CANCELLED` |
-| `ACTIVE` | Đã được PEP xác nhận áp dụng chính sách | `SUSPENDED`, `EXPIRED`, `REVOKED` |
-| `SUSPENDED` | Tạm đình chỉ do posture/risk; có thể kiểm tra lại | `ACTIVE` hoặc `REVOKED` |
-| `EXPIRED` | Qua mốc `expires_at` và đã thực thi ngừng cấp | Kết thúc |
-| `REVOKED` | Thu hồi sớm theo lệnh/quyết định | Kết thúc |
-| `DENIED` / `CANCELLED` | Yêu cầu không được cấp hoặc bị hủy | Kết thúc |
+| `REQUESTED` | Request submitted, undecided | `APPROVED` or `DENIED` |
+| `APPROVED` | Approved, not yet active or not yet provisioned | `ACTIVE`, `CANCELLED` |
+| `ACTIVE` | Confirmed enforced by PEP | `SUSPENDED`, `EXPIRED`, `REVOKED` |
+| `SUSPENDED` | Paused due to posture/risk; may be re-checked | `ACTIVE` or `REVOKED` |
+| `EXPIRED` | Past `expires_at` and confirmed deactivated | Terminal |
+| `REVOKED` | Terminated early by command/decision | Terminal |
+| `DENIED` / `CANCELLED` | Request rejected or withdrawn | Terminal |
 
-Trong thực tế, có thể cần thêm trạng thái **REVOKE_PENDING / ENFORCEMENT_FAILED**: thời hạn đã hết nhưng PEP chưa xác nhận đóng quyền. **Không được báo “thu hồi thành công” chỉ vì tác vụ gỡ quyền đã được gửi.**
+In practice, an intermediate state **REVOKE_PENDING / ENFORCEMENT_FAILED** is often needed: the window expired, yet the PEP has not confirmed closure. **Never report “revoked successfully” solely because a revocation job was dispatched.**
 
-### 5.1. Request → approval
+### 5.1. Request → Approval
 
-Người yêu cầu cung cấp ít nhất:
+Requesters must provide at least:
 
-- **Who:** user/principal ID, loại tài khoản, nhóm công việc và thiết bị.
-- **Why:** ticket, yêu cầu bảo trì/sự cố, đơn vị phê duyệt.
-- **What:** ứng dụng hoặc resource ID, protocol/port, quyền đọc/ghi/quản trị.
-- **When:** thời điểm bắt đầu/hết hạn, múi giờ và thời lượng tối đa.
-- **Where/how:** phương thức truy cập (VPN, ZTNA, bastion, Wi-Fi khách), điều kiện thiết bị.
-- **Risk:** dữ liệu nhạy cảm, độ phơi bày, ảnh hưởng nếu quyền bị lạm dụng.
+- **Who:** user/principal ID, account type, work group, and device.
+- **Why:** ticket, maintenance/incident reference, approving business unit.
+- **What:** application or resource ID, protocol/port, read/write/admin level.
+- **When:** start/expiration timestamps, timezone, and maximum duration.
+- **Where/how:** access method (VPN, ZTNA, bastion, guest Wi-Fi), device requirements.
+- **Risk:** data sensitivity, exposure, blast radius if abused.
 
-Người phê duyệt cần có trách nhiệm với tài nguyên. Những trường hợp nhạy cảm có thể yêu cầu **nguyên tắc bốn mắt** (người yêu cầu và người phê duyệt khác nhau). Không nên để một người tự duyệt cho mình quyền admin production nếu quy trình không có kiểm soát thay thế.
+Approvers should be accountable for the resource. Sensitive cases may require the **four-eyes principle** (requester and approver must be different people). Never allow self-approval for production admin privileges without compensating controls.
 
-### 5.2. Activate → monitor
+### 5.2. Activate → Monitor
 
-Khi tới cửa sổ hiệu lực, policy engine kiểm tra lại:
+When the active window begins, the policy engine re-checks:
 
-1. Grant còn hợp lệ và chưa bị thu hồi?
-2. Người dùng được xác thực đúng IdP và đạt mức MFA yêu cầu?
-3. Thiết bị còn được quản lý/đủ posture, chứng thư còn hiệu lực?
-4. Tài nguyên thuộc phạm vi cho phép và chưa thay đổi chủ sở hữu?
-5. Giới hạn đồng thời, vị trí, rủi ro hoặc approval vẫn đáp ứng?
-6. Enforcement point có áp dụng thành công policy mới?
+1. Is the grant still valid and unrevoked?
+2. Is the user authenticated by the right IdP with required MFA?
+3. Is the device still managed/compliant with valid certificates?
+4. Is the resource still in scope with unchanged ownership?
+5. Are concurrency, location, risk, and approval limits still satisfied?
+6. Did the enforcement point successfully apply the new policy?
 
-Khi có thay đổi quyền cao, thiết bị bị mất quản lý, đánh dấu compromised hay lộ credential, hệ thống cần **re-evaluate** và thu hồi sớm; không mặc định chờ đến hạn.
+Upon privilege escalation changes, lost device management, compromise indicators, or credential exposure, the system must **re-evaluate** and revoke early—never passively wait for expiration.
 
-### 5.3. Expire → revoke → verify
+### 5.3. Expire → Revoke → Verify
 
-Đến thời điểm kết thúc, chỉ xóa bản ghi grant hoặc xóa người dùng khỏi một group chưa đủ. Cần xác định PEP nào đã thực thi quyền và xử lý phù hợp:
+At expiration, merely deleting a grant record or removing a user from a group is insufficient. Identify every PEP enforcing the grant and act accordingly:
 
-- **NAC/802.1X:** cập nhật policy, áp dụng CoA, reauthentication hoặc disconnect tùy hạ tầng; kiểm tra quyền VLAN/dACL thực tế.
-- **VPN/ZTNA:** kết thúc quyền phiên theo ứng dụng/tunnel, vô hiệu hóa token hay phiên khi nền tảng hỗ trợ, chặn xác thực lại.
-- **Firewall:** gỡ rule/đối tượng động, đồng thời xem hành vi của **state table/conntrack** và các kết nối được phép trước đó.
-- **Bastion/PAM:** đóng phiên quản trị, vô hiệu hóa credential JIT, kiểm tra process/kết nối phụ còn hoạt động.
-- **Cloud/IAM:** hết hạn role session hoặc credential tạm, hủy quyền API; các kết nối ở data plane có thể cần enforcement riêng.
-- **Ứng dụng:** kiểm tra quyền ở từng request hoặc giới hạn session để tránh một phiên ứng dụng tiếp tục dùng quyền cao.
+- **NAC/802.1X:** update policy, trigger CoA, reauthentication, or disconnect per infrastructure; verify effective VLAN/dACL privileges.
+- **VPN/ZTNA:** terminate app/tunnel session rights, invalidate tokens or sessions where supported, block re-authentication.
+- **Firewall:** remove dynamic rule/object, and inspect **state table/conntrack** behavior for pre-existing connections.
+- **Bastion/PAM:** close admin sessions, invalidate JIT credentials, inspect lingering child processes/connections.
+- **Cloud/IAM:** expire role sessions or temporary credentials, revoke API rights; data-plane connections may need separate enforcement.
+- **Application:** enforce per-request authorization or bounded sessions so an app session does not retain elevated rights.
 
-Phải có **bằng chứng xác nhận** đã đóng quyền: status từ PEP, session terminated/accounting Stop, kiểm tra không thể thiết lập phiên mới và nếu yêu cầu chính sách thì xác nhận phiên cũ cũng bị cắt.
+Always require **confirmation evidence** that access closed: status from the PEP, session terminated / accounting Stop, verification that new sessions fail, and—when policy demands—confirmation existing sessions were severed.
 
-## 6. Ví dụ thiết kế: nhà thầu truy cập một ứng dụng nội bộ
+## 6. Design Example: Contractor Accessing an Internal Application
 
-Giả sử doanh nghiệp có ứng dụng nội bộ `reports.corp.example.test`. Nhà thầu cần xem báo cáo từ 09:00 đến 12:00 giờ Việt Nam trong ngày làm việc, chỉ qua ZTNA. Hệ thống có IdP, device posture, application proxy và audit tập trung.
+Suppose an enterprise runs an internal app `reports.corp.example.test`. A contractor needs to view reports from 09:00 to 12:00 Vietnam time on a workday, strictly via ZTNA. The environment has an IdP, device posture checks, an application proxy, and centralized auditing.
 
-| Thành phần | Giá trị chính sách minh họa |
+| Component | Illustrative Policy Value |
 |---|---|
-| Actor | `contractor-024`, định danh cá nhân tại IdP |
-| Thiết bị | `managed-device-218`, trạng thái tuân thủ chính sách |
-| Tài nguyên | `reports.corp.example.test`, cổng HTTPS |
-| Quyền | Read-only tại ứng dụng; không có quyền admin hoặc tải hàng loạt |
-| Bắt đầu | `2026-11-30T02:00:00Z` (09:00 ICT) |
-| Kết thúc | `2026-11-30T05:00:00Z` (12:00 ICT) |
-| Điều kiện | MFA, session mới hoặc reauth, kiểm tra posture, không có cảnh báo rủi ro cao |
-| Phê duyệt | Owner ứng dụng; lưu ticket và grant ID |
+| Actor | `contractor-024`, individual IdP identity |
+| Device | `managed-device-218`, compliant posture state |
+| Resource | `reports.corp.example.test`, HTTPS port |
+| Permissions | Read-only in the application; no admin or bulk export rights |
+| Start | `2026-11-30T02:00:00Z` (09:00 ICT) |
+| End | `2026-11-30T05:00:00Z` (12:00 ICT) |
+| Conditions | MFA, fresh session or reauth, posture check, no high-risk alerts |
+| Approval | Application owner; record ticket and grant ID |
 | Enforcement | ZTNA proxy + application authorization |
-| Audit | Request/grant, decision, phiên, deny, expiration/revoke |
+| Audit | Request/grant, decisions, sessions, denies, expiration/revocation |
 
-Ví dụ cấu hình **pseudocode YAML**, không phải cú pháp của sản phẩm NAC hay ZTNA cụ thể:
+**YAML pseudocode** config example (not syntax for a specific NAC or ZTNA vendor):
 
 ```yaml
 grant_id: nac-temp-20261130-024
@@ -279,9 +279,9 @@ enforcement:
   audit_decisions: true
 ```
 
-**Tại sao cần cả `max_session_seconds`?** Nếu phiên bắt đầu lúc 11:55, thời hạn tuyệt đối 12:00 vẫn là giới hạn quan trọng: phiên **không thể hợp lệ đến 12:25** chỉ vì max session là 30 phút. Cần áp dụng giới hạn nhỏ hơn giữa **thời gian phiên còn được dùng** và **thời gian quyền còn hợp lệ**, đồng thời bảo đảm PEP ngắt/hạn chế phiên đang hoạt động theo khả năng thực tế.
+**Why also set `max_session_seconds`?** If a session starts at 11:55, the hard 12:00 ceiling still takes precedence: the session **cannot stay valid until 12:25** just because max session is 30 minutes. Enforce the minimum of **remaining session lifetime** and **remaining grant validity**, while ensuring the PEP disconnects or constrains active sessions per actual capabilities.
 
-### 6.1. Quy tắc quyết định ở mức khái niệm
+### 6.1. Conceptual Decision Logic
 
 ```python
 def allow_temporary_access(grant, request, now_utc):
@@ -302,114 +302,114 @@ def allow_temporary_access(grant, request, now_utc):
     return True
 ```
 
-Đây là **minh họa logic** ở PDP. Khi triển khai, cần tin dữ liệu danh tính và thiết bị từ nguồn xác thực, kiểm soát race condition, dùng cơ sở dữ liệu giao dịch, quản lý đồng hồ và tính đến cache ở PEP. Chỉ viết hàm trả về `False` sau giờ hết hạn **không có nghĩa** tất cả kết nối hiện tại tự ngắt.
+This is a **conceptual illustration** at the PDP. In production, source identity and device claims from trusted authenticators, handle race conditions, use transactional storage, guard against clock issues, and account for PEP caching. A function returning `False` after expiry **does not by itself drop** all open connections.
 
-## 7. Tính đúng đắn của thời gian và đồng bộ hóa
+## 7. Time Accuracy and Synchronization
 
-Temporary access đặc biệt dễ sai ở ranh giới thời gian.
+Temporary access is especially bug-prone at time boundaries.
 
-### 7.1. UTC, múi giờ và thời điểm hết hạn
+### 7.1. UTC, Timezones, and Expiration Boundaries
 
-- Lưu thời điểm dưới dạng **instant có timezone rõ ràng**, thường chuẩn hóa UTC.
-- Hiển thị giờ địa phương theo vùng và quy tắc lịch tương ứng (ví dụ `Asia/Ho_Chi_Minh`), nhưng không bỏ offset khi gửi API.
-- Không dùng chuỗi `2026-11-30 12:00` thiếu timezone làm dữ liệu quyết định.
-- Xác định rõ **hết hạn tại `expires_at`** hay cuối một giây/phút nào đó; dùng kiểm tra `now < expires_at`.
-- Khi gia hạn, tạo sự kiện phê duyệt/audit mới và đánh giá lại quyền; không cho phép client tự kéo dài TTL.
+- Store timestamps as **explicit timezone-aware instants**, normalized to UTC.
+- Render local times using the appropriate region/calendar rules (e.g., `Asia/Ho_Chi_Minh`), never stripping offsets on API payloads.
+- Never use bare strings like `2026-11-30 12:00` lacking timezone info in decision logic.
+- Define clearly whether expiration occurs **at `expires_at`** or at the end of a second/minute; use `now < expires_at`.
+- Extensions must generate a new approval/audit event and re-evaluate access; never let clients extend TTLs themselves.
 
-**Ví dụ:** `expires_at = 2026-11-30T05:00:00Z` tương ứng 12:00 ICT. Một sự kiện lúc `05:00:00.001Z` phải bị từ chối nếu chính sách dùng khoảng nửa mở nêu trên.
+**Example:** `expires_at = 2026-11-30T05:00:00Z` corresponds to 12:00 ICT. An event at `05:00:00.001Z` must be denied under the half-open interval above.
 
-### 7.2. Clock drift và độ trễ chính sách
+### 7.2. Clock Drift and Policy Propagation Latency
 
-Đồng hồ của IdP, PDP, PEP, NAC, VPN và SIEM có thể lệch nhau. Cần đồng bộ NTP/dịch vụ thời gian đáng tin, giám sát độ lệch và xác định **nguồn thời gian có thẩm quyền** cho quyết định.
+Clocks across IdP, PDP, PEP, NAC, VPN, and SIEM can drift. Synchronize using reliable NTP/time services, monitor drift, and designate an **authoritative time source** for decisions.
 
-Ngoài lệch giờ còn có:
+Beyond clock skew, watch for:
 
-- **Propagation delay:** quyền đã được thu hồi ở trung tâm nhưng chưa đến mọi PEP.
-- **Policy cache:** PEP vẫn dùng quyết định cũ đến khi re-evaluate.
-- **Offline enforcement:** một thiết bị không nhận được yêu cầu CoA/Disconnect.
-- **Queue/worker lag:** tác vụ hết hạn chờ xử lý chậm.
-- **Clock rollback:** đồng hồ bị chỉnh ngược gây sai thời hạn nếu lập trình thiếu bảo vệ.
+- **Propagation delay:** access is revoked centrally, yet not all PEPs have received the update.
+- **Policy cache:** PEP reuses a cached decision until re-evaluation.
+- **Offline enforcement:** a device misses CoA/Disconnect requests.
+- **Queue/worker lag:** expiration jobs fall behind in processing.
+- **Clock rollback:** system clock steps backward, skewing lifetimes if code lacks monotonic guards.
 
-Thiết kế cần **ngưỡng trễ thu hồi mục tiêu** rõ ràng, cảnh báo vi phạm và chính sách khi PEP mất kết nối với PDP. Ở tài nguyên nhạy cảm, có thể yêu cầu fail closed; với hạ tầng thiết yếu, phương án continuity phải được xác định và phê duyệt riêng trước khi xảy ra sự cố.
+Designs need a clear **target revocation latency threshold**, breach alerts, and policies for when a PEP loses contact with the PDP. Sensitive resources may require fail-closed behavior; critical infrastructure continuity plans must be defined and approved prior to an outage.
 
-### 7.3. Những TTL thường bị nhầm
+### 7.3. Commonly Confused TTLs
 
-- **DNS TTL** chỉ kiểm soát thời gian cache DNS record, không ảnh hưởng hiệu lực grant.
-- **DHCP lease** chỉ là thời hạn sử dụng IP và không phải cơ chế ủy quyền.
-- **TLS certificate validity** biểu thị thời gian chứng thư được xem là hợp lệ trong quá trình kiểm tra, không tự động bằng thời hạn truy cập nghiệp vụ.
-- **OAuth access-token expiry** kiểm soát token; refresh token hoặc phiên khác có thể cấp token mới nếu hệ thống không thu hồi quyền nguồn.
-- **Stateful firewall idle timeout** có thể giữ kết nối đủ lâu sau khi rule allow bị gỡ; cần chủ động xử lý nếu mục tiêu là chặn mọi lưu lượng từ thời điểm hết hạn.
+- **DNS TTL** controls DNS record caching only; it has no bearing on grant validity.
+- **DHCP lease** is IP address assignment duration, not an authorization mechanism.
+- **TLS certificate validity** marks when a certificate is cryptographically valid; it does not equal business access duration.
+- **OAuth access-token expiry** bounds a token; refresh tokens or other sessions may mint fresh tokens unless source rights are revoked.
+- **Stateful firewall idle timeout** can keep connections alive well after an allow rule is removed; handle actively if all traffic must halt at expiration.
 
-## 8. Rủi ro và lạm dụng liên quan temporary access
+## 8. Risks and Abuse Involving Temporary Access
 
-| Rủi ro | Hậu quả có thể xảy ra | Kiểm soát đề xuất |
+| Risk | Possible Consequence | Recommended Control |
 |---|---|---|
-| **Grant quá rộng** | Nhà thầu có thể di chuyển ngang sang mạng/ứng dụng ngoài nhu cầu | Scope theo app/resource, segment và hành động; deny mặc định |
-| **Hết hạn trên giấy, phiên vẫn chạy** | Tiếp tục truy cập sau giờ đã duyệt | CoA/disconnect, session TTL, per-request authorization, kiểm tra conntrack |
-| **Dùng group đặc quyền thường trực** | Quyền “tạm” thành quyền lâu dài vì quên xóa | JIT membership, expiration bắt buộc, đối soát định kỳ |
-| **Phê duyệt thiếu độc lập** | Người yêu cầu tự cấp quyền nhạy cảm | Approval từ resource owner hoặc PAM policy, kiểm tra xung đột vai trò |
-| **Shared account / guest chung** | Khó quy trách nhiệm, thu hồi ảnh hưởng nhiều người | Per-user identity/session, MFA, sponsor và audit |
-| **Thiết bị không an toàn** | Lộ dữ liệu, malware mở đường từ endpoint vào mạng | Posture, endpoint protection, quarantine/remediation zone |
-| **Cache hoặc mạng bị phân vùng** | Một PEP không nhận trạng thái revoke | Giới hạn tuổi policy cache, health alert, reconcile và xác minh enforcement |
-| **Thông tin thiết bị giả mạo** | Dựa vào MAC/IP đơn thuần để vượt chính sách | Danh tính EAP-TLS/thiết bị quản lý, xác minh posture từ nguồn đáng tin |
-| **Quên đường truy cập thay thế** | ZTNA chặn nhưng SSH trực tiếp còn mở | Kiểm soát toàn bộ ingress/egress, segmentation, firewall và ứng dụng |
-| **Thiếu log và correlation ID** | Không tái dựng ai đã được cấp và đã dùng quyền khi nào | Audit grant/decision/session/revoke, đồng bộ giờ, log tập trung |
-| **Quy trình khẩn cấp bị lạm dụng** | Break-glass trở thành lối vào quyền admin thường trực | Mục tiêu cụ thể, phê duyệt hậu kiểm, cảnh báo tức thời, thời hạn ngắn |
-| **Gia hạn lặp vô hạn** | Quyền tạm tích lũy thành lâu dài | Số lần/giới hạn gia hạn, phê duyệt mới và rà soát rủi ro |
+| **Overbroad grant** | Contractor moves laterally to unneeded networks/apps | Scope by app/resource, segment, and action; deny by default |
+| **Expired on paper, session still live** | Access continues past approved hours | CoA/disconnect, session TTL, per-request authZ, conntrack checks |
+| **Using permanent privilege groups** | “Temporary” access becomes permanent when forgotten | JIT membership, mandatory expiry, periodic reconciliation |
+| **Lack of independent approval** | Requester self-grants sensitive privileges | Approval from resource owner or PAM policy, SoD checks |
+| **Shared accounts / generic guest logins** | Poor attribution; revocation impacts others | Per-user identity/session, MFA, sponsor, and audit |
+| **Insecure devices** | Data leak or malware pivots from endpoint into network | Posture, endpoint protection, quarantine/remediation zones |
+| **Cache or network partition** | A PEP misses revocation updates | Bound policy cache age, health alerts, reconcile and verify enforcement |
+| **Spoofed device details** | Relying on MAC/IP alone to bypass policy | EAP-TLS/managed device identity, trusted posture sources |
+| **Forgotten alternate paths** | ZTNA blocks, yet direct SSH remains open | Control all ingress/egress, segmentation, firewalls, and apps |
+| **Missing logs and correlation IDs** | Cannot reconstruct who held and used access when | Audit grant/decision/session/revoke, sync clocks, centralize logs |
+| **Emergency process abuse** | Break-glass becomes a standing admin backdoor | Specific purpose, post-event review, real-time alerts, short TTL |
+| **Unbounded repeated renewals** | Temporary access effectively becomes permanent | Limit renewal count/duration, fresh approval and risk review |
 
-Một cuộc tấn công có thể tận dụng quyền tạm hợp lệ khi tài khoản người dùng bị chiếm đoạt; vì thế kiểm soát MFA, thiết bị và anomaly detection vẫn cần thiết ngay cả khi grant có TTL ngắn.
+An attacker can also abuse a valid temporary grant if a user's account is compromised; MFA, device checks, and anomaly detection remain essential even with short TTL grants.
 
-## 9. Hai tình huống cần thiết kế riêng
+## 9. Two Scenarios Requiring Dedicated Design
 
-### 9.1. Guest/BYOD onboarding và remediation
+### 9.1. Guest/BYOD Onboarding and Remediation
 
-Một khách tới văn phòng cần Internet nhưng không được vào production; một thiết bị nhân viên vừa cài lại hệ điều hành cần nhận profile/chứng thư trước khi được vào mạng nội bộ.
+An office visitor needs Internet access without touching production; an employee's freshly re-imaged laptop needs profiles/certificates before entering the corporate network.
 
-Luồng gợi ý:
+Suggested flow:
 
-1. Kết nối vào SSID guest/onboarding; switch/WLC đưa thiết bị vào segment giới hạn.
-2. Người dùng đăng ký với sponsor hoặc dùng SSO theo chính sách, nhận grant thời hạn ngắn.
-3. Hệ thống kiểm tra loại thiết bị, chứng thư và posture cần thiết.
-4. PEP chỉ cấp Internet, dịch vụ cập nhật hoặc endpoint onboarding đã được allowlist; tránh cho phép truy cập nội bộ mặc định.
-5. Sau khi thiết bị đủ chuẩn và người dùng được cấp quyền, áp chính sách mới qua reauthentication/CoA.
-6. Hết hạn hoặc sponsor thu hồi thì khóa quyền, ngắt phiên và ghi log.
+1. Connect to guest/onboarding SSID; switch/WLC places device in a restricted segment.
+2. User registers with a sponsor or authenticates via SSO per policy, receiving a short-lived grant.
+3. System checks device type, certificates, and required posture.
+4. PEP allows only Internet, OS/agent updates, or allowlisted onboarding endpoints; avoid default internal access.
+5. Once compliant and authorized, apply the new policy via reauthentication/CoA.
+6. Upon expiration or sponsor revocation, lock privileges, terminate sessions, and log.
 
-Captive portal **chỉ xác minh ở bước portal** không nhất thiết bảo vệ mọi đường mạng ở tầng liên kết. Đảm bảo kiểm soát ở switch/WLC/firewall vẫn hoạt động sau khi xác thực, đặc biệt đối với IPv6 và kết nối giữa các thiết bị khách (client isolation).
+A captive portal **verifying only at the portal step** does not automatically secure every link-layer path. Ensure switch/WLC/firewall controls stay active post-auth, especially for IPv6 and client-to-client isolation.
 
-### 9.2. Break-glass để khôi phục sự cố
+### 9.2. Break-Glass for Incident Recovery
 
-Khi IdP hoặc hệ thống PAM chính không sẵn sàng, đội trực có thể cần phương án khẩn cấp để khôi phục dịch vụ. Cơ chế này phải được thiết kế **từ trước**:
+When the primary IdP or PAM system goes down, on-call staff may need emergency access to restore services. This mechanism must be designed **in advance**:
 
-- Xác định người trực được phép, tài sản tối thiểu, mục đích và mức thời hạn.
-- Bảo vệ credential khẩn cấp bằng kho truy cập kiểm soát được, MFA/hardware factor nếu khả thi.
-- Theo dõi sử dụng bằng cảnh báo tức thời và audit tại bastion/thiết bị; log gửi tới điểm độc lập khi có thể.
-- Quy định điều kiện kích hoạt, xác minh danh tính qua kênh thay thế và phê duyệt/hậu kiểm.
-- Sau sự cố: thu hồi grant, rotate credential nếu cần, đối soát cấu hình/phiên, đóng ticket và tổ chức review.
+- Identify authorized on-call personnel, minimal target assets, purpose, and duration limits.
+- Store emergency credentials in a controlled vault, with hardware MFA where feasible.
+- Monitor usage via real-time alerts and bastion/device audit trails; ship logs to an independent sink if possible.
+- Define activation criteria, out-of-band identity verification, and post-incident approval/audit.
+- Post-incident: revoke grant, rotate credentials if needed, reconcile configs/sessions, close ticket, and conduct review.
 
-**Break-glass không đồng nghĩa bỏ qua tất cả kiểm soát.** Nếu một thành phần danh tính không hoạt động, tổ chức cần quyết định kiểm soát bù cụ thể; tài khoản khẩn cấp dùng thường ngày là anti-pattern nguy hiểm.
+**Break-glass does not mean bypassing all controls.** When an identity component fails, the organization must select specific compensating controls; using emergency accounts for routine daily work is a dangerous anti-pattern.
 
-## 10. Audit: chứng minh quyền đã được áp dụng và thu hồi
+## 10. Auditing: Proving Access Was Enforced and Revoked
 
-Audit tốt cần trả lời hai nhóm câu hỏi: **ai có quyền** và **quyền thực sự được sử dụng/thực thi thế nào**.
+Good auditing answers two questions: **who held access** and **how access was actually used and enforced**.
 
-### 10.1. Sự kiện nên ghi
+### 10.1. Events to Log
 
-| Loại sự kiện | Trường quan trọng |
+| Event Type | Key Fields |
 |---|---|
-| `access.requested` | request ID, actor, resource, lý do, yêu cầu thời hạn, thiết bị |
-| `access.approved` / `denied` | approver, quyết định, điều kiện, approval ID |
+| `access.requested` | request ID, actor, resource, justification, requested duration, device |
+| `access.approved` / `denied` | approver, decision, conditions, approval ID |
 | `grant.created` | grant ID, scope, `not_before`, `expires_at`, policy version |
-| `grant.activated` | thời gian, PEP ID, policy hash/version, kết quả xác nhận |
-| `session.started` / `ended` | session ID, principal, device, VPN/NAC/bastion, thời gian, nguyên nhân |
-| `access.denied` | resource, action, reason code, policy ID và nguồn đã xác thực |
-| `grant.expired` / `revoked` | nguyên nhân, ai/điều kiện kích hoạt, thời gian gửi thu hồi |
-| `enforcement.confirmed` | thiết bị PEP, trạng thái cuối, số phiên đã ngắt, thời gian |
-| `enforcement.failed` | điểm thực thi, loại lỗi, số lần thử, mức ưu tiên xử lý |
-| `access.extended` | grant cũ/mới, thời hạn mới, approval mới và ticket |
+| `grant.activated` | timestamp, PEP ID, policy hash/version, confirmation status |
+| `session.started` / `ended` | session ID, principal, device, VPN/NAC/bastion, timestamps, reason |
+| `access.denied` | resource, action, reason code, policy ID, and authenticated source |
+| `grant.expired` / `revoked` | cause, trigger actor/condition, revocation dispatch time |
+| `enforcement.confirmed` | PEP device, final state, terminated session count, timestamp |
+| `enforcement.failed` | enforcement point, error type, retry count, triage priority |
+| `access.extended` | old/new grant, new expiry, new approval, and ticket |
 
-Một bản ghi nên có `occurred_at` (UTC), `ingested_at`, nguồn đã xác thực, `event_id` và `correlation_id` để nối workflow approval với các log từ PEP. Các log có chứa IP, thiết bị, lịch sử truy cập và danh tính phải được bảo vệ phù hợp quyền riêng tư, phân quyền và thời hạn lưu.
+Each record should carry `occurred_at` (UTC), `ingested_at`, verified source, `event_id`, and `correlation_id` to tie approval workflows to PEP logs. Logs holding IPs, devices, access history, and identities must be protected per privacy, access-control, and retention policies.
 
-### 10.2. Ví dụ audit event minh họa
+### 10.2. Illustrative Audit Event Example
 
 ```json
 {
@@ -432,166 +432,166 @@ Một bản ghi nên có `occurred_at` (UTC), `ingested_at`, nguồn đã xác t
 }
 ```
 
-Đây là dữ liệu **giả lập**. Trong hệ thống thật, không suy luận `status=confirmed` chỉ từ việc tác vụ chạy xong: cần xác nhận từ PEP và, với quyền nhạy cảm, kiểm tra khả năng tạo phiên mới và tình trạng phiên cũ. Nếu chưa nhận xác nhận, lưu `pending` hoặc `failed` và cảnh báo.
+This is **simulated data**. In real systems, never infer `status=confirmed` solely because a job completed: require confirmation from the PEP and, for sensitive access, verify that new sessions fail and existing sessions ended. If unconfirmed, record `pending` or `failed` and alert.
 
-### 10.3. Số liệu vận hành có ích
+### 10.3. Useful Operational Metrics
 
-- **Grant có thời hạn:** tỷ lệ grant có `expires_at` hợp lệ và không vượt mức tối đa theo policy.
-- **Over-privileged grants:** số grant vượt quyền/tài nguyên đề nghị hoặc thiếu approval.
-- **Revocation latency:** chênh lệch giữa thời điểm phải thu hồi và thời điểm PEP xác nhận không còn cấp quyền.
-- **Stale sessions:** số phiên còn hiệu lực sau `expires_at`.
-- **Unknown owner:** số grant/tài nguyên không xác định rõ chủ sở hữu.
-- **Failed enforcement:** số lần CoA/disconnect/gỡ rule thất bại và thời gian khắc phục.
-- **Exception usage:** số lần break-glass, số lần gia hạn, mức độ đáp ứng hậu kiểm.
+- **Time-bounded grants:** percentage of grants with valid `expires_at` within policy caps.
+- **Over-privileged grants:** grants exceeding requested scope/resources or missing approvals.
+- **Revocation latency:** gap between scheduled revocation time and PEP confirmation that access ceased.
+- **Stale sessions:** sessions remaining active past `expires_at`.
+- **Unknown owner:** grants/resources lacking clear accountability.
+- **Failed enforcement:** count of CoA/disconnect/rule-removal failures and time to remediate.
+- **Exception usage:** break-glass activations, renewal counts, and post-review compliance.
 
-Chỉ số cần định nghĩa rõ dữ liệu nguồn và phạm vi đo. Tỷ lệ “job expire chạy thành công” không có nghĩa **thu hồi quyền trên toàn bộ PEP thành công**.
+Metrics must clearly specify data sources and scope. “Expiration job succeeded” does not mean **access revocation succeeded across all PEPs**.
 
-## 11. Kiểm thử thực tế trong lab được cấp phép
+## 11. Hands-On Testing in an Authorized Lab
 
-Giả sử một lab có:
+Suppose a lab includes:
 
-- Một máy khách `client-A` đã đăng ký danh tính thử nghiệm.
-- NAC/IdP thử nghiệm và một PEP (switch/WLC hoặc ZTNA gateway).
-- Một dịch vụ test `app.lab.example.test:443` và một dịch vụ đối chứng `admin.lab.example.test:22`.
-- Một grant có hiệu lực trong **10 phút** cho `client-A` vào **chỉ** `app.lab.example.test:443`.
+- A client `client-A` enrolled with a test identity.
+- Test NAC/IdP and a PEP (switch/WLC or ZTNA gateway).
+- A test service `app.lab.example.test:443` and a control target `admin.lab.example.test:22`.
+- A **10-minute** grant for `client-A` strictly to `app.lab.example.test:443`.
 
-Để giảm nhầm lẫn, hãy đánh dấu thời gian bắt đầu bằng đồng hồ UTC và giữ log tại PEP và ứng dụng.
+To avoid confusion, mark start time on a UTC clock and keep logs on both the PEP and application.
 
-### 11.1. Ma trận kiểm thử
+### 11.1. Test Matrix
 
-| Thời điểm / tác động | Hành vi mong đợi | Bằng chứng |
+| Time / Trigger | Expected Behavior | Evidence |
 |---|---|---|
-| **Trước `not_before`** | Truy cập app bị từ chối | PDP deny, PEP drop/deny, kết nối không thành công |
-| **Bắt đầu cửa sổ** | Xác thực đạt và PEP áp policy | Grant activated, session start, policy version |
-| **Trong cửa sổ, đúng tài nguyên** | Kết nối HTTPS tới app được phép | Access log ứng dụng, session ID, source đã xác thực |
-| **Trong cửa sổ, sai tài nguyên/cổng** | Kết nối SSH tới admin host bị chặn | Firewall/PEP deny, không có quyền network path |
-| **Thiết bị mất posture** | Thu hồi hoặc chuyển quarantine theo chính sách | Policy decision, CoA, session terminated |
-| **Đúng `expires_at`** | Không cấp phiên mới và xử lý phiên đang mở như đã thiết kế | Grant expired, enforcement confirmed, thử kết nối thất bại |
-| **Sau hạn, reconnect** | Bị từ chối dù DHCP lease/tunnel cũ còn | Log PEP và application authorization |
-| **Thu hồi sớm từ approver** | Quyền dừng trước hạn, không tái kích hoạt ngoài quy trình | Revoked event, kết quả áp dụng PEP |
-| **PEP mất liên lạc PDP** | Hành vi theo chính sách outage đã phê duyệt; không bỏ qua TTL | Log failover/cache, cảnh báo và kiểm thử |
-| **Gia hạn hợp lệ** | Chỉ hiệu lực sau phê duyệt mới, có thay đổi thời hạn được audit | New approval/grant version, audit trail đầy đủ |
+| **Before `not_before`** | App access denied | PDP deny, PEP drop/deny, connection fails |
+| **Window opens** | Auth succeeds and PEP applies policy | Grant activated, session start, policy version |
+| **Inside window, right resource** | HTTPS connection to app permitted | App access log, session ID, verified source |
+| **Inside window, wrong resource/port** | SSH to admin host blocked | Firewall/PEP deny, no network path permitted |
+| **Device loses posture** | Revoked or moved to quarantine per policy | Policy decision, CoA, session terminated |
+| **At `expires_at`** | No new sessions granted; open sessions handled per design | Grant expired, enforcement confirmed, connection test fails |
+| **Post-expiry reconnect** | Denied even if old DHCP lease/tunnel lingers | PEP logs and app authorization |
+| **Early revocation by approver** | Access stops before expiry, no out-of-band reactivation | Revoked event, PEP enforcement result |
+| **PEP loses contact with PDP** | Follows approved outage policy; does not ignore TTL | Failover/cache logs, alerts, and test evidence |
+| **Valid renewal** | Effective only after new approval, expiry change audited | New approval/grant version, full audit trail |
 
-**Không dùng kết quả một lệnh `ping` để chứng minh ACL ứng dụng.** ICMP có thể bị chặn hoặc được phép độc lập với TCP/443. Phải kiểm thử đúng giao thức/port/ứng dụng, đồng thời đối chiếu log của PEP.
+**Do not use a `ping` result to prove application ACLs.** ICMP can be blocked or allowed independently of TCP/443. Test the exact protocol/port/application and correlate PEP logs.
 
-### 11.2. Kiểm tra chủ động có giới hạn
+### 11.2. Scoped Active Verification
 
-Trong lab được cho phép, có thể dùng các lệnh sau trên client:
+In an authorized lab, run these commands on the client:
 
 ```bash
-# Kiểm tra dịch vụ HTTPS trong phạm vi lab
+# Test HTTPS service within lab scope
 curl --head --connect-timeout 3 --max-time 6 https://app.lab.example.test
 
-# Xem thời gian UTC của máy thử (Linux)
+# View UTC time on test machine (Linux)
 date -u +'%Y-%m-%dT%H:%M:%SZ'
 
-# Nếu có quyền xem log tại máy thử, ghi nhận địa chỉ và route
+# If authorized to view host state, record IP and routes
 ip addr show
 ip route show
 ```
 
-Kết quả HTTP `200`, `302`, `401` hoặc `403` cần được hiểu theo chính sách ứng dụng. Một TCP handshake thành công **chưa chứng minh người dùng được phép đọc dữ liệu**; một phản hồi `401` thường chứng tỏ có đường kết nối đến ứng dụng nhưng người dùng chưa được xác thực ở tầng ứng dụng.
+HTTP `200`, `302`, `401`, or `403` results must be interpreted against application policy. A successful TCP handshake **does not prove the user may read data**; a `401` usually shows the network path reached the app, yet the user is unauthenticated at the application layer.
 
-Cần kiểm tra thêm **phiên đã tồn tại trước lúc hết hạn**, vì yêu cầu ngắt phiên cũ khác với từ chối kết nối mới. Nếu policy yêu cầu ngắt ngay, quan sát đúng hành vi và số phiên còn lại ở gateway/firewall.
+Also test **sessions opened prior to expiration**, since terminating active sessions differs from denying new connections. If policy demands immediate cutoff, observe exact behavior and remaining session count on the gateway/firewall.
 
-### 11.3. Quy trình xử lý khi kiểm thử thất bại
+### 11.3. Troubleshooting When Access Persists Past Expiry
 
-Nếu quyền vẫn còn sau hạn:
+If access survives after expiration:
 
-1. Xác minh timezone, đồng hồ PDP/PEP và giá trị `expires_at` thực tế.
-2. Xem trạng thái grant ở policy store; đối chiếu audit `expired/revoked`.
-3. Xác định PEP cụ thể và kiểm tra rule/session table hoặc role đang áp dụng.
-4. Kiểm tra có đường kết nối thay thế, IP stack IPv6, session cookie hoặc policy cache còn hiệu lực.
-5. Kiểm tra CoA/Disconnect, queue và kết quả API; xử lý sự kiện mất xác nhận.
-6. Chặn đường truy cập theo thủ tục vận hành được phép, ghi lại thời gian và kết quả xác minh.
-7. Tạo incident/bug có bằng chứng và cập nhật cơ chế revoke/reconcile phù hợp.
+1. Verify timezones, PDP/PEP clocks, and the actual `expires_at` value.
+2. Inspect grant status in the policy store; check `expired/revoked` audit logs.
+3. Identify the exact PEP and inspect active rules/session tables or assigned roles.
+4. Check for alternate paths, IPv6 stacks, session cookies, or still-valid policy caches.
+5. Check CoA/Disconnect, job queues, and API responses; triage missing confirmations.
+6. Block the path following authorized operational procedures; record timestamps and verification.
+7. File an incident/bug with evidence and fix the revocation/reconciliation mechanism.
 
-Không xóa log hoặc reset cấu hình rộng trong quá trình kiểm tra; giữ dữ liệu để điều tra nguyên nhân.
+Never wipe logs or broadly reset configurations mid-investigation; preserve evidence for root-cause analysis.
 
-## 12. Mối quan hệ với firewall, VPN, microsegmentation và cloud
+## 12. Relationship With Firewalls, VPNs, Microsegmentation, and Cloud
 
-Temporary access phải phù hợp với kiến trúc mạng an toàn tổng thể:
+Temporary access must fit the broader secure network architecture:
 
-**Firewall/ACL:** rule nên quy định chính xác traffic nguồn → đích → protocol/port, chiều vào/ra và thời điểm. Một allow cho `TCP/443` khác `UDP/443`; policy phải xét cả IPv4/IPv6. Khi gỡ rule, kiểm tra ảnh hưởng đối với stateful connections/NAT.
+**Firewalls/ACLs:** rules should specify exact source → destination → protocol/port, direction, and time window. Allowing `TCP/443` differs from `UDP/443`; cover both IPv4/IPv6. When removing rules, check effects on stateful connections/NAT.
 
-**VPN/ZTNA:** VPN có thể cho một thiết bị vào mạng; ZTNA thường giới hạn theo ứng dụng. Trong cả hai trường hợp, quyền tạm phải được gắn với danh tính và phiên cụ thể, có thời điểm hết hạn và hành vi thu hồi được kiểm chứng.
+**VPN/ZTNA:** a VPN may admit a device onto a network; ZTNA typically restricts per application. In both cases, temporary access must bind to specific identities and sessions, with verified expiration and revocation behavior.
 
-**Microsegmentation:** sau khi thiết bị vào mạng, workload/ứng dụng đích vẫn cần chính sách east-west giới hạn. Truy cập tạm tới một máy không đồng nghĩa truy cập cả subnet.
+**Microsegmentation:** once a device joins the network, target workloads/apps still need restrictive east–west policies. Temporary access to one host does not imply access to the whole subnet.
 
-**IDS/IPS/monitoring:** thời gian và scope grant cung cấp ngữ cảnh cho detection; traffic bất thường ngoài thời gian/phạm vi là chỉ báo cần điều tra. Một grant hợp lệ không phải bằng chứng toàn bộ hành vi của phiên là an toàn.
+**IDS/IPS/monitoring:** grant timing and scope give context to detection; anomalous traffic outside active windows or scope warrants investigation. A valid grant does not prove all behavior inside the session is benign.
 
-**Cloud và container:** nhóm bảo mật cloud, network policy Kubernetes, service mesh hoặc API gateway có thể thực thi hạn chế ở các lớp khác nhau. Khi workload được tạo/xóa liên tục, nên gắn quyền với **resource identity/service account** và label đáng tin hơn là IP ngắn hạn; xác minh cơ chế selector và phiên bản policy.
+**Cloud and containers:** cloud security groups, Kubernetes network policies, service meshes, or API gateways enforce restrictions at distinct layers. When workloads churn rapidly, bind access to **resource identities/service accounts** and trusted labels rather than ephemeral IPs; verify selector mechanics and policy versions.
 
-**DNS:** hostname thuận tiện cho người dùng nhưng có thể trỏ đến nhiều IP hoặc thay đổi theo thời gian. Nếu enforcement dựa vào IP, cần xác định cách đồng bộ thay đổi DNS và tránh vô tình mở tới IP ngoài dự kiến. Không giả định DNS TTL bằng thời hạn quyền.
+**DNS:** hostnames are convenient yet can resolve to multiple IPs or change over time. If enforcement relies on IPs, define how DNS updates propagate and avoid accidentally opening unintended IPs. Never assume DNS TTL equals access duration.
 
-## 13. Anti-pattern và cách sửa
+## 13. Anti-Patterns and Fixes
 
-| Anti-pattern | Vì sao nguy hiểm | Cách sửa |
+| Anti-Pattern | Why It Is Dangerous | Fix |
 |---|---|---|
-| “Tạm thời” nhưng không có `expires_at` | Không có ranh giới kết thúc được máy kiểm tra | Bắt buộc mốc UTC, giới hạn tối đa và quy trình gia hạn |
-| Thêm nhà thầu vào group `network-admin` trong nhiều tuần | Vượt quyền, phạm vi lớn và dễ quên xóa | JIT role theo đúng tài nguyên, timeout ngắn và approval |
-| Chỉ xóa user khỏi group | Phiên đã cấp quyền và PEP cache vẫn tồn tại | Thu hồi ở từng PEP, disconnect/reauth, xác minh |
-| Cấp quyền theo public IP văn phòng | Nhiều người dùng cùng IP, không chứng minh danh tính | IdP + device identity + per-session policy |
-| Guest Wi-Fi dùng chung mật khẩu lâu dài | Khó thu hồi từng khách và khó điều tra | Sponsor/per-guest credential hoặc phương pháp guest identity phù hợp |
-| Dùng DHCP lease như thời hạn ủy quyền | Người dùng vẫn có thể kết nối với lease cũ | NAC policy và kiểm soát thực thi độc lập với DHCP |
-| Đặt session timeout nhưng cấp lại ngay vô hạn | Quyền có thể kéo dài ngoài thời gian phê duyệt | Kiểm tra absolute expiry khi reauth/token refresh |
-| Mất PDP thì mặc định permit all | Bất kỳ phiên mới nào cũng có thể vượt điều kiện | Outage policy được phê duyệt và giới hạn riêng từng loại tài nguyên |
-| Cấp quyền qua firewall nhưng ứng dụng không kiểm tra role | Người dùng có thể đọc/ghi quá quyền dù kết nối hợp lệ | Authorization ở lớp ứng dụng theo role/action |
-| Không giám sát failed revoke | Tin rằng hệ thống an toàn dù quyền cũ còn | Alert, retry có giới hạn, reconcile, báo trạng thái trung thực |
-| Ghi log nhưng thiếu grant/session ID | Không thể nối approval với traffic và sự kiện thu hồi | Dùng correlation ID xuyên IAM/NAC/PEP/SIEM |
+| “Temporary” access without `expires_at` | No machine-enforced end boundary | Require UTC timestamp, max caps, and renewal flow |
+| Adding contractor to `network-admin` group for weeks | Over-privileged, broad scope, easy to forget | Resource-scoped JIT roles, short timeouts, approvals |
+| Removing user from group only | Granted sessions and PEP caches survive | Revoke at every PEP, disconnect/reauth, verify |
+| Granting access by office public IP | Many users share one IP; does not prove identity | IdP + device identity + per-session policy |
+| Guest Wi-Fi with long-lived shared password | Hard to revoke one guest and hard to trace | Sponsor/per-guest credentials or proper guest identity |
+| Using DHCP lease as authorization duration | User can keep connecting with old lease | NAC policy and enforcement independent of DHCP |
+| Setting session timeout yet allowing unlimited re-issue | Access extends past approved hours | Enforce absolute expiry during reauth/token refresh |
+| Defaulting to permit-all on PDP outage | Any new session bypasses checks | Approved outage policy scoped by resource sensitivity |
+| Opening firewall while app skips role checks | Users read/write excessively over valid network path | Enforce role/action authorization at application layer |
+| Ignoring failed revocations | False confidence while old access stays live | Alerting, bounded retries, reconciliation, honest status reporting |
+| Logging without grant/session IDs | Cannot link approvals to traffic and revocations | Propagate correlation IDs across IAM/NAC/PEP/SIEM |
 
-## 14. Bài tập và đáp án
+## 14. Exercises and Answers
 
-**Bài 1 — Quyền đã hết nhưng tunnel còn.** Grant của nhà thầu hết lúc 12:00. Hệ thống IAM đã loại nhà thầu khỏi group, nhưng VPN tunnel mở trước đó vẫn truy cập được subnet nội bộ lúc 12:15. Temporary access đã được thu hồi đúng chưa?
+**Exercise 1 — Grant Expired, Tunnel Remains.** A contractor's grant expired at 12:00. IAM removed the contractor from the group, yet an earlier VPN tunnel still accesses an internal subnet at 12:15. Was temporary access properly revoked?
 
-**Đáp án:** **Chưa**. Việc xóa group mới thay đổi nguồn quyền; điểm thực thi VPN/firewall chưa chặn phiên cũ. Cần disconnect/re-evaluate và kiểm tra session/route/firewall thực tế, đồng thời ghi nhận độ trễ thu hồi.
+**Answer:** **No.** Group removal only updated the identity source; the VPN/firewall enforcement point did not block the existing session. Disconnect/re-evaluate and inspect live sessions/routes/firewalls, while recording revocation latency.
 
-**Bài 2 — MAB và thiết bị IoT.** Một camera không hỗ trợ 802.1X được whitelist theo MAC trong 24 giờ. Có thể khẳng định người gửi traffic là camera hợp lệ không?
+**Exercise 2 — MAB and IoT Devices.** A camera lacking 802.1X support is allowlisted by MAC for 24 hours. Can you be certain the traffic sender is the legitimate camera?
 
-**Đáp án:** Không. MAC có thể bị giả mạo. Cần segment riêng, giới hạn đích/giao thức, kiểm soát cổng switch và inventory, giám sát hành vi; thay bằng định danh mạnh khi khả thi.
+**Answer:** No. MAC addresses can be spoofed. Use an isolated segment, restrict destinations/protocols, lock switch ports and inventory, monitor behavior, and move to strong identity where feasible.
 
-**Bài 3 — Giới hạn phiên.** Grant từ 09:00 tới 11:00, tối đa 60 phút mỗi phiên. Một user đăng nhập lúc 10:50; phiên có thể tiếp tục đến 11:50 không?
+**Exercise 3 — Session Cap.** A grant runs 09:00 to 11:00, with a 60-minute max per session. A user logs in at 10:50; can the session continue until 11:50?
 
-**Đáp án:** Theo chính sách có hạn tuyệt đối 11:00, **không**. Session timeout một giờ là giới hạn bổ sung; hệ thống cần dừng quyền lúc 11:00 và xác nhận thực thi.
+**Answer:** Under a policy with a hard 11:00 expiration, **no**. The one-hour session timeout is a secondary cap; the system must end access at 11:00 and confirm enforcement.
 
-**Bài 4 — Kiểm tra port.** Nhà thầu chỉ có quyền TCP/443 tới một app. Kiểm tra ping báo thành công nhưng `curl` HTTPS không kết nối. Kết luận nào phù hợp?
+**Exercise 4 — Port Testing.** A contractor has TCP/443 access only to one app. `ping` succeeds, yet `curl` HTTPS fails to connect. What is the right conclusion?
 
-**Đáp án:** Ping dùng ICMP, không chứng minh TCP/443 được phép. Cần kiểm tra DNS, route, PEP, ACL TCP/443, TLS, application listener và policy app trong thời gian grant.
+**Answer:** `ping` uses ICMP and does not prove TCP/443 is permitted. Check DNS, routes, PEP, TCP/443 ACLs, TLS, application listener, and app policy during the grant window.
 
-**Bài 5 — Thời hạn trong sự cố.** Khi IdP hỏng, một tài khoản break-glass được dùng để sửa firewall. Có cần lưu audit và thời hạn không?
+**Exercise 5 — Outage Duration.** When the IdP fails, a break-glass account is used to fix a firewall. Do audit logging and time limits still apply?
 
-**Đáp án:** Có. Phải có phạm vi và thời gian ngắn, phương pháp xác minh thay thế, giám sát tức thời, hậu kiểm, thu hồi/rotate credential sau sự cố và lưu log tại nguồn độc lập nếu khả thi.
+**Answer:** Yes. Enforce narrow scope and short duration, alternate verification, real-time monitoring, post-incident review, credential revocation/rotation afterward, and independent log storage if possible.
 
-**Bài 6 — Kiểm soát cloud.** Kỹ sư được cấp temporary cloud IAM role để sửa security group trong 30 phút. Sau hạn, một kết nối TCP tới workload vẫn hoạt động. Đây có mâu thuẫn không?
+**Exercise 6 — Cloud Controls.** An engineer receives a temporary cloud IAM role for 30 minutes to modify a security group. After expiry, a TCP connection to the workload still works. Is that a contradiction?
 
-**Đáp án:** Không nhất thiết. IAM role hết hạn điều khiển quyền **API/control plane**, không tự chặn kết nối ở **data plane**. Cần chính sách riêng tại firewall/security group/ứng dụng nếu mục tiêu là đóng luồng truy cập đang hoạt động.
+**Answer:** Not necessarily. IAM role expiration controls **API/control-plane** rights, not active **data-plane** connections. Separate firewall/security-group/app policies are needed if the goal is cutting active traffic flows.
 
-## 15. Checklist thiết kế và nghiệm thu
+## 15. Design and Acceptance Checklist
 
-- [ ] Có **actor/owner**, thiết bị hoặc workload identity được xác thực.
-- [ ] Quyền được giới hạn theo **resource, protocol/port/action**, không cấp cả subnet nếu chỉ cần một ứng dụng.
-- [ ] Có lý do, ticket, phê duyệt và giới hạn thời lượng phù hợp mức rủi ro.
-- [ ] Có `not_before`, `expires_at` chuẩn UTC và xử lý đúng thời điểm biên.
-- [ ] Có MFA/phương pháp xác thực phù hợp; posture thiết bị được xem xét theo chính sách.
-- [ ] Quy trình cấp, gia hạn, thu hồi sớm và break-glass được định nghĩa rõ.
-- [ ] PDP/PEP tương thích: reauthentication, CoA, disconnect, policy push và cách nhận xác nhận.
-- [ ] Kiểm tra cả **phiên mới** và **phiên đang hoạt động** sau hết hạn.
-- [ ] Chính sách xét đầy đủ IPv4/IPv6, VPN routes, split tunneling, firewall states và đường đi thay thế.
-- [ ] Có xử lý cache, mất kết nối, clock drift, queue lag, retry và reconciliation.
-- [ ] Log kết nối được grant ID, session ID, request/approval ID, PEP, thời gian, lý do và outcome.
-- [ ] Có giám sát expired grants, stale sessions, failed revocation và tài khoản/quyền không owner.
-- [ ] Đã thử nghiệm trong lab: trước hạn, trong hạn, sau hạn, mất posture, thu hồi sớm, lỗi PEP, gia hạn.
-- [ ] Quy tắc DNS, segmentation, quản trị dịch vụ và ứng dụng phối hợp chặn các đường truy cập không được cấp.
+- [ ] Verified **actor/owner**, device, or workload identity.
+- [ ] Access scoped by **resource, protocol/port/action**—not entire subnets when one app suffices.
+- [ ] Justification, ticket, approval, and duration caps aligned with risk level.
+- [ ] UTC `not_before`, `expires_at`, and accurate boundary-time handling.
+- [ ] Appropriate MFA/auth method; device posture evaluated per policy.
+- [ ] Issuance, renewal, early revocation, and break-glass workflows clearly defined.
+- [ ] PDP/PEP compatibility: reauthentication, CoA, disconnect, policy push, and confirmation receipts.
+- [ ] Verified both **new sessions** and **existing sessions** post-expiration.
+- [ ] Policy covers IPv4/IPv6, VPN routes, split tunneling, firewall states, and alternate paths.
+- [ ] Handled caching, disconnects, clock drift, queue lag, retries, and reconciliation.
+- [ ] Logs link grant ID, session ID, request/approval ID, PEP, timestamps, rationale, and outcome.
+- [ ] Monitored expired grants, stale sessions, failed revocations, and ownerless grants.
+- [ ] Tested in lab: pre-start, active window, post-expiry, posture loss, early revoke, PEP failure, renewal.
+- [ ] DNS rules, segmentation, service management, and apps work together to block ungranted paths.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): mô hình quyết định và thực thi quyền truy cập theo tài nguyên, danh tính và bối cảnh.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): các nhóm kiểm soát Access Control, Identification and Authentication, Audit and Accountability.
-- **IEEE 802.1X**: port-based network access control, supplicant, authenticator và xác thực qua EAP.
-- [RFC 5216 — The EAP-TLS Authentication Protocol](https://www.rfc-editor.org/rfc/rfc5216): nền tảng xác thực bằng chứng thư trong EAP-TLS (tham khảo thêm [RFC 9190 — EAP-TLS 1.3](https://www.rfc-editor.org/rfc/rfc9190)).
-- [RFC 2865 — Remote Authentication Dial In User Service (RADIUS)](https://www.rfc-editor.org/rfc/rfc2865): thuộc tính RADIUS và giao tiếp xác thực/ủy quyền.
-- [RFC 2866 — RADIUS Accounting](https://www.rfc-editor.org/rfc/rfc2866): bản ghi Start/Stop và accounting.
-- [RFC 5176 — Dynamic Authorization Extensions to RADIUS](https://www.rfc-editor.org/rfc/rfc5176): CoA và Disconnect-Request để thay đổi phiên đã được cấp quyền.
-- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): biểu diễn thời điểm có timezone rõ ràng.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): model for deciding and enforcing access by resource, identity, and context.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): Access Control, Identification and Authentication, and Audit and Accountability families.
+- **IEEE 802.1X**: port-based network access control, supplicant, authenticator, and EAP authentication.
+- [RFC 5216 — The EAP-TLS Authentication Protocol](https://www.rfc-editor.org/rfc/rfc5216): foundations of certificate-based authentication in EAP-TLS (see also [RFC 9190 — EAP-TLS 1.3](https://www.rfc-editor.org/rfc/rfc9190)).
+- [RFC 2865 — Remote Authentication Dial In User Service (RADIUS)](https://www.rfc-editor.org/rfc/rfc2865): RADIUS attributes and authentication/authorization exchange.
+- [RFC 2866 — RADIUS Accounting](https://www.rfc-editor.org/rfc/rfc2866): Start/Stop records and accounting.
+- [RFC 5176 — Dynamic Authorization Extensions to RADIUS](https://www.rfc-editor.org/rfc/rfc5176): CoA and Disconnect-Request for modifying authorized sessions.
+- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): timezone-explicit timestamp representation.
 
-**Điểm cần nhớ:** Quyền tạm thời chỉ thật sự “tạm thời” khi **được cấp đúng đối tượng, đúng tài nguyên, đúng khoảng thời gian và được thu hồi tại mọi điểm thực thi liên quan**. Hết hạn trong cơ sở dữ liệu hoặc trong ticket chỉ là một bước; kết quả phải được chứng minh bằng trạng thái PEP và các thử nghiệm truy cập phù hợp.
+**Key takeaway:** Temporary access is genuinely “temporary” only when **granted to the right entity, for the right resource, for the right window, and revoked across every relevant enforcement point**. Expiring in a database or ticket is only one step; results must be proven via PEP state and live access tests.

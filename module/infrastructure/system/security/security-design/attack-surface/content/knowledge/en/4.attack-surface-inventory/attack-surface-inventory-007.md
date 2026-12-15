@@ -1,124 +1,124 @@
-# Dependency inventory
+# Dependency Inventory
 
-Một ứng dụng hiện đại hiếm khi được tạo ra từ mã nguồn do một nhóm tự viết. Ứng dụng có thể sử dụng thư viện mã nguồn mở, framework, package của nhà cung cấp, image container, hệ điều hành nền, công cụ build, dịch vụ cloud, API đối tác và nhiều dịch vụ nội bộ. Một thay đổi hoặc sự cố ở bất kỳ thành phần nào trong số đó đều có thể ảnh hưởng đến bảo mật của sản phẩm.
+A modern application is rarely built solely from source code written by a single team. Applications can use open-source libraries, frameworks, vendor packages, container images, base operating systems, build tools, cloud services, partner APIs, and many internal services. A change or incident in any of those components can affect product security.
 
-**Dependency inventory (kiểm kê các thành phần phụ thuộc)** là danh mục có cấu trúc về những thành phần, dịch vụ và hệ thống mà một ứng dụng hoặc môi trường cần đến để được xây dựng, triển khai, vận hành và cung cấp chức năng. Danh mục này ghi nhận thành phần là gì, phiên bản nào đang được dùng, nằm ở đâu, phụ thuộc vào thành phần nào, ai chịu trách nhiệm và có thể ảnh hưởng đến tài sản hoặc đường tấn công nào.
+A **dependency inventory** is a structured catalog of the components, services, and systems an application or environment requires to be built, deployed, operated, and deliver functionality. This catalog records what each component is, which version is in use, where it resides, what it depends on, who is responsible, and which assets or attack paths it can affect.
 
-Trong quản lý attack surface, dependency inventory giúp tổ chức nhận biết những thành phần có thể tạo điểm tiếp xúc, mở rộng quyền truy cập, xử lý dữ liệu hoặc trở thành đường lan truyền khi bị xâm phạm. Nó cũng hỗ trợ xác định phạm vi ảnh hưởng khi một thư viện có lỗ hổng, một package bị chiếm quyền phát hành, một API bên thứ ba ngừng hoạt động hoặc một dịch vụ dùng chung thay đổi cấu hình.
+In attack surface management, a dependency inventory helps organizations identify components that can create exposure points, expand access permissions, process data, or serve as propagation paths when compromised. It also helps determine impact scope when a library has a vulnerability, a package's publishing account is hijacked, a third-party API goes down, or a shared service changes configuration.
 
-## 1. Dependency là gì?
+## 1. What Is a Dependency?
 
-Dependency là thành phần mà một ứng dụng, dịch vụ hoặc quy trình cần đến để thực hiện một chức năng. Sự phụ thuộc có thể trực tiếp hoặc gián tiếp, được khai báo rõ trong mã nguồn hoặc hình thành khi chạy trong môi trường.
+A dependency is a component that an application, service, or process relies on to perform a function. Dependencies can be direct or indirect, explicitly declared in source code or formed at runtime within an environment.
 
-Ví dụ:
+Examples:
 
-- Một ứng dụng Java phụ thuộc vào framework web, thư viện xử lý JSON và driver kết nối cơ sở dữ liệu.
-- Một image container phụ thuộc vào image nền, package hệ điều hành, runtime và các thành phần được cài thêm.
-- Một pipeline build phụ thuộc vào compiler, build plugin, package registry, runner và action của bên thứ ba.
-- Một dịch vụ thanh toán phụ thuộc vào API, SDK, chứng thư, DNS và nền tảng của nhà cung cấp.
-- Một ứng dụng cloud phụ thuộc vào identity provider, secret manager, message broker, object storage và dịch vụ giám sát.
-- Một luồng nghiệp vụ phụ thuộc vào dịch vụ nội bộ khác để xác minh danh tính, tính giá hoặc gửi thông báo.
+- A Java application depends on a web framework, a JSON processing library, and a database connectivity driver.
+- A container image depends on a base image, operating system packages, a runtime, and additionally installed components.
+- A build pipeline depends on compilers, build plugins, package registries, runners, and third-party actions.
+- A payment service depends on vendor APIs, SDKs, certificates, DNS, and platforms.
+- A cloud application depends on an identity provider, secret manager, message broker, object storage, and monitoring service.
+- A business workflow depends on other internal services to verify identity, calculate pricing, or send notifications.
 
-Dependency không chỉ là thư viện trong file manifest. Một ứng dụng có thể không khai báo rõ rằng nó cần một dịch vụ DNS, một chứng thư TLS, một tài khoản dịch vụ hoặc một endpoint của đối tác, nhưng nếu thành phần đó ngừng hoạt động hoặc bị kiểm soát, ứng dụng vẫn có thể bị ảnh hưởng.
+Dependencies are not limited to libraries in manifest files. An application may not explicitly declare that it needs a DNS service, a TLS certificate, a service account, or a partner endpoint, yet if that component fails or is compromised, the application can still be impacted.
 
-### 1.1. Dependency trực tiếp và gián tiếp
+### 1.1. Direct and Transitive Dependencies
 
-**Dependency trực tiếp** là thành phần được dự án khai báo hoặc sử dụng trực tiếp. **Dependency gián tiếp (transitive dependency)** là thành phần được kéo vào bởi một dependency khác.
+A **direct dependency** is a component explicitly declared or used by the project. A **transitive (indirect) dependency** is a component pulled in by another dependency.
 
-Ví dụ: ứng dụng A khai báo thư viện B; thư viện B lại sử dụng thư viện C và D. A phụ thuộc trực tiếp vào B và gián tiếp vào C, D. Nếu C có lỗ hổng, ứng dụng A vẫn có thể chịu ảnh hưởng dù nhóm phát triển không gọi API của C trực tiếp.
+For example: application A declares library B; library B in turn uses libraries C and D. A depends directly on B and transitively on C and D. If C has a vulnerability, application A may still be affected even though developers do not call C's APIs directly.
 
-Độ sâu của cây phụ thuộc và số lượng package có thể thay đổi khi cập nhật phiên bản hoặc thay đổi cấu hình build. Vì vậy, cần kiểm kê kết quả phân giải dependency thực tế, không chỉ đọc các khai báo trực tiếp.
+Dependency tree depth and package counts can change when updating versions or modifying build configurations. Therefore, inventory the resolved dependency output actually produced, not just direct declarations.
 
-### 1.2. Dependency theo giai đoạn sử dụng
+### 1.2. Dependencies by Usage Phase
 
-Một thành phần có thể chỉ được dùng ở một giai đoạn cụ thể:
+A component may be used only in a specific phase:
 
-| Nhóm | Mục đích | Ví dụ | Rủi ro cần xem xét |
+| Group | Purpose | Examples | Risks to Consider |
 |---|---|---|---|
-| Build-time | Biên dịch và đóng gói phần mềm | Compiler, build plugin, package manager | Mã độc hoặc hành vi không an toàn trong quá trình build |
-| Development-time | Hỗ trợ phát triển và kiểm thử | Test framework, linter, IDE plugin | Rò rỉ secret hoặc quyền truy cập từ máy phát triển |
-| Test-time | Chạy kiểm thử tự động | Test runner, mock server, browser driver | Môi trường test có quyền hoặc dữ liệu quá rộng |
-| Runtime | Cần thiết khi ứng dụng đang chạy | Framework, driver, thư viện xử lý dữ liệu | Khai thác lỗ hổng trong luồng xử lý thực tế |
-| Deployment-time | Triển khai và cấu hình môi trường | Helm chart, deployment action, IaC module | Thay đổi hạ tầng hoặc cấp quyền sai |
-| Operational | Hỗ trợ vận hành và quan sát | Agent, log forwarder, backup tool | Truy cập đặc quyền và ảnh hưởng diện rộng |
+| Build-time | Compile and package software | Compilers, build plugins, package managers | Malicious code or unsafe behavior during build |
+| Development-time | Support development and testing | Test frameworks, linters, IDE plugins | Secret leakage or access permissions from developer machines |
+| Test-time | Run automated tests | Test runners, mock servers, browser drivers | Test environments holding overly broad permissions or data |
+| Runtime | Required while the application runs | Frameworks, drivers, data processing libraries | Vulnerability exploitation during live processing flows |
+| Deployment-time | Deploy and configure environments | Helm charts, deployment actions, IaC modules | Infrastructure alteration or mis-assigned permissions |
+| Operational | Support operations and observability | Agents, log forwarders, backup tools | Privileged access and widespread impact |
 
-Phân loại theo giai đoạn giúp đánh giá khả năng tiếp cận và tác động. Một package chỉ dùng để build vẫn có thể có rủi ro cao nếu nó chạy script với quyền truy cập token phát hành hoặc secret của pipeline.
+Classifying by phase helps assess reachability and impact. A package used only during builds can still carry high risk if it executes scripts with access to release tokens or pipeline secrets.
 
-## 2. Phạm vi của dependency inventory
+## 2. Scope of a Dependency Inventory
 
-Phạm vi kiểm kê cần phù hợp với kiến trúc và mục tiêu bảo mật. Một danh mục chỉ có thư viện ứng dụng sẽ bỏ sót các phụ thuộc có thể tác động đến quá trình phát hành, hạ tầng hoặc dữ liệu.
+Inventory scope must align with the architecture and security goals. A catalog containing only application libraries will miss dependencies capable of impacting releases, infrastructure, or data.
 
-### 2.1. Thành phần phần mềm
+### 2.1. Software Components
 
-Bao gồm:
+Includes:
 
-- Thư viện và package trực tiếp, gián tiếp.
-- Framework, runtime, SDK và driver.
-- Package hệ điều hành và thành phần hệ thống.
-- Image container, image nền và các lớp được đóng gói.
-- Plugin, extension, module và binary được phân phối kèm ứng dụng.
-- Thành phần độc quyền hoặc package do tổ chức tự phát triển.
+- Direct and transitive libraries and packages.
+- Frameworks, runtimes, SDKs, and drivers.
+- Operating system packages and system components.
+- Container images, base images, and packaged layers.
+- Plugins, extensions, modules, and binaries distributed alongside the application.
+- Proprietary components or packages developed internally by the organization.
 
-### 2.2. Công cụ và chuỗi build
+### 2.2. Tooling and Build Chain
 
-Bao gồm compiler, build tool, package manager, plugin, runner CI/CD, action, script triển khai, công cụ ký mã, registry và nơi lưu artifact. Các thành phần này có thể có quyền đọc source code, secret, token, artifact hoặc quyền triển khai production.
+Includes compilers, build tools, package managers, plugins, CI/CD runners, actions, deployment scripts, code-signing tools, registries, and artifact stores. These components may hold permissions to read source code, secrets, tokens, artifacts, or deploy to production.
 
-### 2.3. Dịch vụ và tích hợp
+### 2.3. Services and Integrations
 
-Bao gồm API nội bộ, API đối tác, SaaS, cổng thanh toán, dịch vụ email/SMS, identity provider, hệ thống hỗ trợ khách hàng, nền tảng phân tích và dịch vụ xử lý tệp. Với mỗi tích hợp, cần ghi nhận dữ liệu trao đổi, danh tính kết nối, quyền, endpoint và nhà cung cấp.
+Includes internal APIs, partner APIs, SaaS, payment gateways, email/SMS services, identity providers, customer support systems, analytics platforms, and file processing services. For each integration, record data exchanged, connecting identity, permissions, endpoints, and vendor.
 
-### 2.4. Hạ tầng và dịch vụ nền tảng
+### 2.4. Infrastructure and Platform Services
 
-Bao gồm dịch vụ cloud, cơ sở dữ liệu, cache, message broker, DNS, CDN, WAF, load balancer, secret manager, key management service, logging, monitoring, backup và network service. Đây có thể là phụ thuộc dùng chung cho nhiều ứng dụng.
+Includes cloud services, databases, caches, message brokers, DNS, CDN, WAF, load balancers, secret managers, key management services, logging, monitoring, backups, and network services. These may be shared dependencies across multiple applications.
 
-### 2.5. Danh tính và quyền của dependency
+### 2.5. Dependency Identities and Permissions
 
-Một dependency thường cần credential hoặc danh tính máy để gọi dịch vụ khác. Cần ghi nhận service account, workload identity, role, API key, token, chứng thư máy và phạm vi quyền liên quan. Secret thực tế không nên được sao chép vào inventory; chỉ lưu định danh tham chiếu, nơi quản lý, chủ sở hữu và quy trình luân chuyển.
+A dependency often needs credentials or a machine identity to call other services. Record service accounts, workload identities, roles, API keys, tokens, machine certificates, and associated permission scopes. Actual secret values should not be copied into the inventory; store only reference identifiers, management location, owner, and rotation procedures.
 
-## 3. Vì sao cần kiểm kê dependency?
+## 3. Why Inventory Dependencies?
 
-Dependency inventory có vai trò trong nhiều hoạt động bảo mật:
+A dependency inventory plays a role in many security activities:
 
-1. **Đánh giá lỗ hổng:** xác định ứng dụng, image và môi trường nào đang chứa phiên bản thành phần bị ảnh hưởng.
-2. **Quản lý chuỗi cung ứng:** biết package đến từ đâu, ai phát hành, cách xác minh tính toàn vẹn và thành phần nào được đưa vào artifact.
-3. **Hiểu đường tấn công:** nhận biết thành phần nào có thể gọi dịch vụ khác, đọc dữ liệu hoặc sử dụng quyền đặc biệt.
-4. **Giảm phụ thuộc không cần thiết:** tìm package, tích hợp hoặc dịch vụ đã lỗi thời, không còn dùng hoặc có quyền quá rộng.
-5. **Ứng phó sự cố nhanh hơn:** khoanh vùng sản phẩm, phiên bản, môi trường và khách hàng có thể bị ảnh hưởng.
-6. **Quản lý thay đổi:** đánh giá tác động khi nâng cấp, thay thế, thêm hoặc gỡ một dependency.
-7. **Hỗ trợ kiểm toán và tuân thủ:** cung cấp bằng chứng về thành phần được sử dụng, nguồn gốc và trách nhiệm quản lý.
+1. **Vulnerability assessment:** identify which applications, images, and environments contain affected component versions.
+2. **Supply chain management:** know where packages originate, who publishes them, how integrity is verified, and which components enter artifacts.
+3. **Understanding attack paths:** recognize which components can call other services, read data, or exercise special privileges.
+4. **Reducing unnecessary dependencies:** identify outdated, unused, or overly privileged packages, integrations, or services.
+5. **Faster incident response:** scope potentially affected products, versions, environments, and customers.
+6. **Change management:** assess impact when upgrading, replacing, adding, or removing a dependency.
+7. **Audit and compliance support:** provide evidence of components used, provenance, and governance accountability.
 
-Không có inventory đáng tin cậy, tổ chức khó trả lời nhanh câu hỏi “chúng ta có sử dụng thành phần này ở đâu?” hoặc “nếu nhà cung cấp này bị xâm phạm thì những hệ thống nào bị ảnh hưởng?”.
+Without a reliable inventory, organizations struggle to quickly answer "where are we using this component?" or "if this vendor is compromised, which systems are affected?".
 
-## 4. Trường thông tin cần thu thập
+## 4. Information Fields to Collect
 
-Một bản ghi dependency cần đủ chi tiết để định danh, truy vết, đánh giá và giao trách nhiệm. Các trường phù hợp tùy loại dependency, nhưng có thể dùng cấu trúc chung sau:
+A dependency record needs enough detail for identification, traceability, assessment, and accountability assignment. Appropriate fields depend on dependency type, though this common structure can be used:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| Dependency ID | Định danh bản ghi | DEP-PAYMENT-SDK-01 |
-| Tên thành phần | Tên package, dịch vụ hoặc công cụ | payment-client |
-| Hệ sinh thái / loại | Hệ package hoặc loại dịch vụ | npm, Maven, container, SaaS |
-| Phiên bản / định danh | Phiên bản, digest, release hoặc mã dịch vụ | 4.2.1, sha256 digest |
-| Nguồn | Registry, repository, vendor hoặc endpoint | Registry chính thức của nhà cung cấp |
-| Thành phần sử dụng | Ứng dụng, image hoặc pipeline tiêu thụ dependency | checkout-api |
-| Quan hệ | Trực tiếp, gián tiếp hoặc dịch vụ ngoài | Transitive |
-| Giai đoạn | Build, test, runtime, deployment, operational | Runtime |
-| Chủ sở hữu | Nhóm chịu trách nhiệm cập nhật và chấp nhận rủi ro | Nhóm thanh toán |
-| Vị trí triển khai | Repository, artifact, cluster, account hoặc môi trường | Production cluster |
-| Mức tiếp cận | Internet-facing, nội bộ, build-only hoặc đặc quyền | Runtime nội bộ |
-| Quyền và dữ liệu | Credential, dữ liệu hoặc hành động dependency có thể truy cập | Đọc secret thanh toán qua workload identity |
-| Trạng thái | Đang dùng, thử nghiệm, ngừng dùng hoặc chờ gỡ | Active |
-| Rủi ro / phát hiện | CVE, cấu hình yếu, license hoặc nguồn không rõ | Có bản cập nhật bảo mật |
-| Bằng chứng | Manifest, lockfile, SBOM, scan hoặc cấu hình | SBOM của release |
-| Ngày xác minh | Thời điểm inventory được đối chiếu | Ngày build gần nhất |
+| Dependency ID | Record identifier | DEP-PAYMENT-SDK-01 |
+| Component name | Package, service, or tool name | payment-client |
+| Ecosystem / type | Package ecosystem or service type | npm, Maven, container, SaaS |
+| Version / identifier | Version, digest, release, or service code | 4.2.1, sha256 digest |
+| Source | Registry, repository, vendor, or endpoint | Official vendor registry |
+| Consuming component | Application, image, or pipeline consuming the dependency | checkout-api |
+| Relationship | Direct, transitive, or external service | Transitive |
+| Phase | Build, test, runtime, deployment, operational | Runtime |
+| Owner | Team accountable for updates and risk acceptance | Payments Team |
+| Deployment location | Repository, artifact, cluster, account, or environment | Production cluster |
+| Reachability | Internet-facing, internal, build-only, or privileged | Internal runtime |
+| Permissions and data | Credentials, data, or actions the dependency can access | Reads payment secrets via workload identity |
+| Status | Active, trial, deprecated, or pending removal | Active |
+| Risks / findings | CVEs, weak configurations, licenses, or unknown source | Security update available |
+| Evidence | Manifest, lockfile, SBOM, scan, or configuration | Release SBOM |
+| Verification date | When the inventory was reconciled | Most recent build date |
 
-Không phải mọi dependency đều có phiên bản theo cách giống nhau. Dịch vụ SaaS có thể cần ghi plan, region, endpoint, tenant account và phiên bản API; image container cần ghi digest; API bên ngoài cần ghi phiên bản contract hoặc endpoint. Dùng định danh phù hợp với loại thành phần để tránh ghi nhận một tên chung chung không thể truy vết.
+Not every dependency is versioned identically. SaaS services may require recording plan, region, endpoint, tenant account, and API version; container images require digests; external APIs require contract versions or endpoints. Use identifiers suited to each component type to avoid recording generic names that cannot be traced.
 
-### 4.1. Ghi nhận quan hệ phụ thuộc
+### 4.1. Recording Dependency Relationships
 
-Danh mục nên thể hiện dependency nào được thành phần nào sử dụng và nó lại phụ thuộc vào thành phần nào. Quan hệ này tạo thành dependency graph.
+The catalog should show which component uses which dependency and what that dependency itself depends on. These relationships form a dependency graph.
 
-Ví dụ:
+Example:
 
 ~~~text
 checkout-api
@@ -131,11 +131,11 @@ checkout-api
   -> secrets-manager
 ~~~
 
-Khi một package có lỗ hổng, đồ thị giúp truy ngược các ứng dụng và artifact có thể bị ảnh hưởng. Khi một dịch vụ bên ngoài gặp sự cố, đồ thị giúp xác định những chức năng nào phụ thuộc vào dịch vụ đó.
+When a package has a vulnerability, the graph traces upstream to affected applications and artifacts. When an external service experiences an outage or incident, the graph identifies which functions depend on that service.
 
-### 4.2. Ví dụ bản ghi dependency
+### 4.2. Example Dependency Record
 
-Ví dụ YAML minh họa một dependency phần mềm. Giá trị là giả định và không mô tả hệ thống thực tế:
+Illustrative YAML example of a software dependency. Values are hypothetical and do not describe a real system:
 
 ~~~yaml
 dependency_id: DEP-CHECKOUT-HTTP-01
@@ -160,280 +160,280 @@ evidence:
 last_verified: 2026-11-20
 ~~~
 
-Inventory không nên chứa token, mật khẩu, private key hoặc nội dung dữ liệu khách hàng. Những thông tin này phải được giữ trong hệ thống quản lý bí mật hoặc kho dữ liệu có kiểm soát; inventory chỉ tham chiếu đến nơi lưu và quyền liên quan.
+The inventory should not store tokens, passwords, private keys, or customer data contents. These must be kept in secret management systems or controlled data stores; the inventory only references storage locations and related permissions.
 
-## 5. Nguồn phát hiện và xác minh dependency
+## 5. Sources for Discovering and Verifying Dependencies
 
-Không có một nguồn duy nhất thể hiện toàn bộ dependency. Cần đối chiếu khai báo của nhà phát triển với artifact được build và những gì thực sự đang chạy.
+No single source reveals all dependencies. Reconcile developer declarations against built artifacts and what is actually running.
 
-### 5.1. Repository và manifest
+### 5.1. Repositories and Manifests
 
-Manifest mô tả dependency mà dự án khai báo. Lockfile ghi lại phiên bản đã được phân giải và thường bao gồm dependency gián tiếp. Ví dụ:
+Manifests describe dependencies declared by the project. Lockfiles record resolved versions and typically include transitive dependencies. Examples:
 
-- package.json và package-lock.json trong hệ sinh thái npm.
-- pom.xml và các kết quả phân giải dependency của Maven.
-- build.gradle và Gradle lockfile.
-- requirements.txt, pyproject.toml và lockfile của Python.
-- go.mod và go.sum.
-- Cargo.toml và Cargo.lock.
-- Gemfile và Gemfile.lock.
+- `package.json` and `package-lock.json` in the npm ecosystem.
+- `pom.xml` and Maven dependency resolution outputs.
+- `build.gradle` and Gradle lockfiles.
+- `requirements.txt`, `pyproject.toml`, and Python lockfiles.
+- `go.mod` and `go.sum`.
+- `Cargo.toml` and `Cargo.lock`.
+- `Gemfile` and `Gemfile.lock`.
 
-Manifest giúp hiểu ý định khai báo; lockfile giúp xác định phiên bản đã khóa. Tuy nhiên, chúng không nhất thiết phản ánh chính xác mọi package được đóng vào image hoặc mọi thành phần được thêm thủ công khi triển khai.
+Manifests explain declared intent; lockfiles establish locked versions. However, they do not necessarily reflect every package baked into an image or every component added manually during deployment.
 
-### 5.2. Artifact và image đã build
+### 5.2. Built Artifacts and Images
 
-Phân tích artifact sau build giúp xác định thành phần thực sự được đóng gói. Có thể quét JAR, WAR, binary, package archive, image container và các lớp image. Nên ghi nhận digest hoặc định danh bất biến để liên kết kết quả kiểm kê với đúng artifact được phát hành.
+Post-build artifact analysis identifies what was actually packaged. JARs, WARs, binaries, package archives, container images, and image layers can be scanned. Record digests or immutable identifiers to link inventory results to the exact released artifact.
 
-Một image nền có thể chứa package hệ điều hành mà manifest ứng dụng không đề cập. Tương tự, một binary có thể mang theo thư viện được liên kết tĩnh. Nếu chỉ quét manifest ở repository, các thành phần này có thể bị bỏ sót.
+A base image may contain OS packages unmentioned in application manifests. Similarly, a binary may carry statically linked libraries. Scanning only repository manifests can miss these components.
 
 ### 5.3. SBOM
 
-**Software Bill of Materials (SBOM)** là bản kê các thành phần phần mềm trong một sản phẩm hoặc artifact. SBOM có thể ghi package, phiên bản, nhà cung cấp, quan hệ giữa các thành phần và thông tin định danh phục vụ truy vết.
+A **Software Bill of Materials (SBOM)** is an inventory of software components in a product or artifact. An SBOM can record packages, versions, suppliers, relationships between components, and identifying metadata for traceability.
 
-Hai định dạng phổ biến là:
+Two common formats are:
 
-- **SPDX:** định dạng và đặc tả dùng để mô tả thành phần phần mềm, license và thông tin liên quan.
-- **CycloneDX:** định dạng SBOM hỗ trợ mô tả thành phần, quan hệ và nhiều loại thông tin phục vụ quản lý rủi ro chuỗi cung ứng.
+- **SPDX:** a format and specification for describing software components, licenses, and related metadata.
+- **CycloneDX:** an SBOM format supporting component descriptions, relationships, and various information types for supply chain risk management.
 
-SBOM có thể được tạo từ source, build hoặc artifact. Cần ghi rõ SBOM được tạo ở giai đoạn nào, công cụ và phiên bản nào đã tạo, phạm vi quét, thời điểm tạo và artifact tương ứng. SBOM không tự chứng minh phần mềm an toàn, không bảo đảm phát hiện mọi thành phần và không thay thế việc xác minh nguồn gốc hay đánh giá khả năng khai thác.
+An SBOM can be generated from source, build, or artifacts. Record the stage at which the SBOM was generated, the tool and version used, scan scope, generation timestamp, and corresponding artifact. An SBOM does not by itself prove software is secure, guarantee detection of every component, or replace provenance verification or exploitability assessment.
 
-### 5.4. Container, cloud và môi trường đang chạy
+### 5.4. Containers, Cloud, and Running Environments
 
-Đối chiếu với container registry, cluster, workload inventory, package inventory của máy chủ, cấu hình cloud và dịch vụ đang hoạt động. Việc này giúp phát hiện khác biệt giữa thứ được khai báo trong repository và thứ đang triển khai.
+Reconcile against container registries, clusters, workload inventories, host package inventories, cloud configurations, and active services. This uncovers differences between repository declarations and deployed reality.
 
-Các tình huống cần tìm:
+Situations to look for:
 
-- Image chạy khác digest so với artifact được phê duyệt.
-- Package được cài thủ công trên máy chủ mà không có trong manifest.
-- Workload sử dụng image nền cũ hoặc đã bị thu hồi.
-- Dịch vụ cloud hoặc SaaS được tạo ngoài quy trình quản lý.
-- Tích hợp bên ngoài đang hoạt động nhưng không có owner hoặc hồ sơ.
+- Running images with digests differing from approved artifacts.
+- Packages installed manually on hosts without appearing in manifests.
+- Workloads using outdated or revoked base images.
+- Cloud or SaaS services created outside managed processes.
+- Active external integrations lacking owners or records.
 
-### 5.5. CI/CD và công cụ build
+### 5.5. CI/CD and Build Tools
 
-Kiểm kê pipeline cần bao gồm runner, plugin, action, task, script, image build, registry, secret và quyền triển khai. Cần lưu phiên bản hoặc digest của thành phần quan trọng, nguồn tải, người duy trì và quyền mà nó được cấp.
+Pipeline inventorying should include runners, plugins, actions, tasks, scripts, build images, registries, secrets, and deployment permissions. Save versions or digests of critical components, download sources, maintainers, and granted permissions.
 
-Các action hoặc plugin tham chiếu một nhánh thay đổi được có thể đưa mã mới vào pipeline mà không cần thay đổi rõ ràng trong repository. Với thành phần quan trọng, nên ghim phiên bản hoặc digest, xác minh nguồn và rà soát quyền truy cập.
+Actions or plugins referencing mutable branches can introduce new code into pipelines without visible changes in the repository. For critical components, pin versions or digests, verify sources, and review access permissions.
 
-### 5.6. Dịch vụ và nhà cung cấp bên ngoài
+### 5.6. External Services and Vendors
 
-Đối chiếu danh sách tích hợp trong kiến trúc, API gateway, cấu hình ứng dụng, hợp đồng, danh mục SaaS và hồ sơ nhà cung cấp. Ghi nhận endpoint, dữ liệu được gửi/nhận, danh tính kết nối, phạm vi quyền, vùng xử lý, chủ sở hữu và cơ chế thay thế khi dịch vụ không sẵn sàng.
+Reconcile integration lists across architecture docs, API gateways, application configs, contracts, SaaS catalogs, and vendor records. Record endpoints, sent/received data, connecting identities, permission scopes, processing regions, owners, and fallback mechanisms when a service is unavailable.
 
-Không nên coi một nhà cung cấp là dependency chỉ vì có hợp đồng. Cần xác minh dịch vụ thực tế nào được gọi, ứng dụng nào đang sử dụng và dữ liệu nào đang được trao đổi.
+A vendor should not be treated as a dependency solely because a contract exists. Verify which actual services are called, which applications use them, and what data is exchanged.
 
-## 6. Từ inventory đến SBOM và dependency graph
+## 6. From Inventory to SBOM and Dependency Graph
 
-Inventory, SBOM và dependency graph có quan hệ bổ trợ:
+Inventory, SBOM, and dependency graph play complementary roles:
 
-| Khái niệm | Trả lời câu hỏi | Phạm vi |
+| Concept | Question Answered | Scope |
 |---|---|---|
-| Dependency inventory | Tổ chức đang phụ thuộc vào những thành phần nào và ai quản lý? | Phần mềm, dịch vụ, hạ tầng, công cụ và quan hệ |
-| SBOM | Artifact hoặc sản phẩm phần mềm chứa những thành phần nào? | Thành phần phần mềm trong một sản phẩm hoặc bản build |
-| Dependency graph | Thành phần nào phụ thuộc vào thành phần nào? | Quan hệ trực tiếp và gián tiếp |
-| Vulnerability report | Thành phần nào có điểm yếu đã biết? | Phát hiện bảo mật gắn với package/phiên bản |
-| Provenance / attestation | Artifact được tạo ra từ nguồn và quy trình nào? | Nguồn gốc và bằng chứng build/phát hành |
+| Dependency inventory | Which components does the organization depend on and who manages them? | Software, services, infrastructure, tooling, and relationships |
+| SBOM | Which components are inside a software product or artifact? | Software components within a product or build |
+| Dependency graph | Which component depends on which component? | Direct and transitive relationships |
+| Vulnerability report | Which components have known weaknesses? | Security findings tied to packages/versions |
+| Provenance / attestation | From which sources and processes was an artifact created? | Origin and build/release evidence |
 
-Một quy trình có thể tạo SBOM cho từng release, nhập kết quả vào inventory chung, liên kết package với ứng dụng và nhóm sở hữu, rồi xây dựng dependency graph để hỗ trợ phân tích ảnh hưởng. Khi có cảnh báo mới, tổ chức truy vấn inventory để tìm đúng artifact, môi trường và chủ sở hữu cần hành động.
+A workflow can generate an SBOM per release, ingest results into a central inventory, link packages to applications and owning teams, and construct a dependency graph for impact analysis. When a new advisory arrives, the organization queries the inventory to find the exact affected artifacts, environments, and owners needing action.
 
-### 6.1. Nguồn gốc và tính toàn vẹn
+### 6.1. Provenance and Integrity
 
-Tên package và phiên bản chưa đủ để chứng minh thành phần đến từ nguồn tin cậy. Cần xem registry, publisher, chữ ký hoặc checksum, quy trình build, artifact digest và bằng chứng provenance nếu có.
+Package names and versions alone do not prove a component came from a trusted source. Inspect registries, publishers, signatures or checksums, build processes, artifact digests, and provenance evidence where available.
 
-Một package độc hại có thể dùng tên gần giống package phổ biến, bị chiếm tài khoản maintainer hoặc được phát hành qua registry không được phê duyệt. Vì vậy, kiểm kê nên ghi nhận nguồn thực tế và quy trình xác minh, không chỉ tên package.
+A malicious package can mimic a popular package name, result from a compromised maintainer account, or be published through an unapproved registry. Thus, inventorying should capture actual provenance and verification steps, not just package names.
 
-### 6.2. Độ đầy đủ và giới hạn của SBOM
+### 6.2. Completeness and Limitations of SBOMs
 
-SBOM có thể thiếu thành phần do công cụ không nhận diện được binary, thư viện liên kết tĩnh, package được cài động hoặc thành phần do nhà cung cấp đóng gói. SBOM cũ cũng có thể không còn đại diện cho artifact đang chạy. Nên liên kết SBOM với digest của artifact và tái tạo khi build hoặc dependency thay đổi.
+An SBOM may miss components if tools fail to recognize binaries, statically linked libraries, dynamically installed packages, or vendor-bundled components. Outdated SBOMs may no longer represent running artifacts. Link SBOMs to artifact digests and regenerate them whenever builds or dependencies change.
 
-## 7. Đánh giá rủi ro của dependency
+## 7. Assessing Dependency Risk
 
-Không phải mọi dependency có cảnh báo đều tạo rủi ro như nhau. Ưu tiên cần xét cả mức độ nghiêm trọng của điểm yếu lẫn khả năng thành phần được tiếp cận và ảnh hưởng đến hệ thống.
+Not every dependency with an alert creates equal risk. Prioritization must examine both weakness severity and the component's reachability and potential system impact.
 
-Các yếu tố cần xem:
+Factors to consider:
 
-- **Mức độ nghiêm trọng:** điểm yếu có thể dẫn đến thực thi mã, đọc dữ liệu, vượt quyền, từ chối dịch vụ hoặc tác động khác ở mức nào?
-- **Khả năng khai thác:** có mã khai thác công khai, khai thác thực tế hoặc điều kiện khai thác dễ đạt được không?
-- **Khả năng tiếp cận:** dependency có nằm trong đường xử lý dữ liệu không tin cậy, endpoint công khai hoặc pipeline có quyền cao không?
-- **Reachability:** đoạn mã dễ bị ảnh hưởng có thực sự được nạp hoặc gọi trong sản phẩm không? Việc chưa thấy đường gọi không tự động chứng minh không thể khai thác.
-- **Quyền của thành phần:** dependency hoặc công cụ có thể đọc secret, ghi artifact, truy cập dữ liệu hoặc triển khai production không?
-- **Tầm ảnh hưởng:** có bao nhiêu ứng dụng, image, môi trường, tenant hoặc khách hàng phụ thuộc?
-- **Nguồn gốc và khả năng thay thế:** package có được duy trì, có bản sửa và có phương án thay thế không?
-- **License và nghĩa vụ:** điều kiện sử dụng có phù hợp với sản phẩm và chính sách tổ chức không?
+- **Severity:** to what extent can the weakness lead to code execution, data read, privilege escalation, denial of service, or other impacts?
+- **Exploitability:** are public exploits, active exploitation, or easily met exploitation conditions present?
+- **Reachability / exposure:** is the dependency in a path handling untrusted input, on a public endpoint, or in a high-privilege pipeline?
+- **Code reachability:** is the vulnerable code actually loaded or invoked in the product? Not finding a call path does not automatically prove unexploitability.
+- **Component permissions:** can the dependency or tool read secrets, write artifacts, access data, or deploy to production?
+- **Blast radius:** how many applications, images, environments, tenants, or customers depend on it?
+- **Origin and replaceability:** is the package maintained, is a fix available, and are alternatives available?
+- **Licenses and obligations:** are usage terms compatible with the product and organizational policy?
 
-Ví dụ, một lỗ hổng trong thư viện xử lý request được dùng trên API công khai có thể cần ưu tiên cao nếu dữ liệu đầu vào đi qua đoạn mã bị ảnh hưởng. Một package chỉ dùng trong test có thể có mức phơi lộ khác, nhưng vẫn cần đánh giá nếu pipeline chạy test có quyền truy cập secret hoặc artifact phát hành.
+For example, a vulnerability in a request-handling library used on a public API may warrant high priority if input data reaches the affected code. A test-only package may have different exposure, yet still requires evaluation if the test pipeline accesses secrets or release artifacts.
 
-Không nên xếp hạng chỉ theo số lượng CVE hoặc điểm CVSS. Cần kết hợp phiên bản, trạng thái vá, khả năng khai thác, reachability, quyền, mức phơi lộ và tác động nghiệp vụ. Việc một package chưa có CVE cũng không chứng minh nó an toàn hoặc có nguồn gốc đáng tin cậy.
+Do not rank solely by CVE count or CVSS score. Combine version, patch status, exploitability, reachability, permissions, exposure, and business impact. A package having no CVEs also does not prove it is safe or from a trustworthy source.
 
-## 8. Liên kết dependency với attack path
+## 8. Linking Dependencies to Attack Paths
 
-Dependency có thể là điểm đầu, mắt xích trung gian hoặc đường lan truyền trong một attack path.
+A dependency can be the entry point, an intermediate link, or a propagation path in an attack path.
 
-Ví dụ 1: một thư viện xử lý tệp có lỗ hổng được gọi từ API tải tệp công khai. Kẻ tấn công gửi tệp được tạo đặc biệt, kích hoạt lỗi trong thư viện và tác động đến tiến trình ứng dụng. Từ tiến trình đó, kẻ tấn công có thể tìm cách truy cập dữ liệu hoặc credential mà workload được cấp.
+Example 1: a vulnerable file-processing library is invoked from a public file-upload API. An attacker submits a crafted file, triggers the bug in the library, and impacts the application process. From that process, the attacker may attempt to access data or credentials granted to the workload.
 
-Ví dụ 2: một action CI/CD của bên thứ ba bị chiếm quyền phát hành. Pipeline sử dụng action đó với token có quyền ghi artifact và triển khai. Mã độc có thể làm thay đổi gói phát hành và được đưa lên production.
+Example 2: a third-party CI/CD action's publishing permissions are hijacked. A pipeline uses that action with a token holding permissions to write artifacts and deploy. Malicious code can alter the release package and push it to production.
 
-Sơ đồ khái quát một đường tấn công qua dependency:
+High-level diagram of an attack path via a dependency:
 
 ~~~mermaid
 flowchart LR
-  attacker["Tác nhân"] --> entry["API hoặc pipeline"]
-  entry --> dep["Dependency bị xâm phạm"]
-  dep --> process["Ứng dụng / build process"]
-  process --> credential["Credential hoặc quyền workload"]
-  credential --> target["Dữ liệu hoặc môi trường quan trọng"]
+  attacker["Actor"] --> entry["API or pipeline"]
+  entry --> dep["Compromised dependency"]
+  dep --> process["Application / build process"]
+  process --> credential["Credential or workload permissions"]
+  credential --> target["Critical data or environment"]
 ~~~
 
-Inventory có giá trị khi liên kết được dependency với thành phần tiêu thụ, luồng dữ liệu, quyền và tài sản đích. Nếu chỉ có danh sách package rời rạc, đội ngũ khó xác định đường lan truyền hoặc mức độ ưu tiên thực tế.
+An inventory is valuable when it links dependencies to consuming components, data flows, permissions, and target assets. With only a disconnected package list, teams struggle to determine propagation paths or real-world priority.
 
-## 9. Quản lý và giảm rủi ro dependency
+## 9. Managing and Reducing Dependency Risk
 
-Sau khi phát hiện và đánh giá, có thể chọn biện pháp phù hợp:
+After detection and assessment, choose appropriate controls:
 
-### 9.1. Cập nhật hoặc thay thế
+### 9.1. Update or Replace
 
-- Nâng cấp lên phiên bản đã sửa theo hướng dẫn của nhà cung cấp.
-- Thay thế package không còn được duy trì hoặc không có nguồn phát hành đáng tin.
-- Gỡ dependency không còn sử dụng.
-- Hạn chế tính năng hoặc module không cần thiết nếu có thể cấu hình an toàn.
-- Kiểm tra tương thích, regression và ảnh hưởng trước khi triển khai.
+- Upgrade to fixed versions per vendor guidance.
+- Replace unmaintained packages or packages lacking trustworthy release sources.
+- Remove unused dependencies.
+- Disable unnecessary features or modules if safely configurable.
+- Test compatibility, regressions, and impact before deploying.
 
-### 9.2. Kiểm soát nguồn và quy trình phát hành
+### 9.2. Control Sources and Release Processes
 
-- Chỉ sử dụng registry và nguồn package được phê duyệt.
-- Khóa phiên bản và xác minh checksum hoặc digest cho thành phần quan trọng.
-- Xác minh chữ ký, publisher và provenance khi có hỗ trợ.
-- Bảo vệ tài khoản maintainer, quyền publish và quyền sửa repository.
-- Tạo SBOM cho artifact và lưu bằng chứng gắn với release.
-- Hạn chế script cài đặt hoặc hook chạy tự động với quyền cao.
+- Use only approved registries and package sources.
+- Pin versions and verify checksums or digests for critical components.
+- Verify signatures, publishers, and provenance where supported.
+- Protect maintainer accounts, publishing permissions, and repository write permissions.
+- Generate SBOMs for artifacts and store evidence linked to releases.
+- Restrict install scripts or hooks running automatically with high privileges.
 
-### 9.3. Giảm quyền và phạm vi ảnh hưởng
+### 9.3. Reduce Permissions and Blast Radius
 
-- Chạy build và workload với quyền tối thiểu.
-- Tách secret build khỏi secret runtime và giới hạn thời hạn token.
-- Cô lập runner, môi trường build và môi trường triển khai.
-- Giới hạn network egress và endpoint mà dependency được phép gọi.
-- Phân đoạn dịch vụ dùng chung và bảo vệ dữ liệu mà dependency có thể truy cập.
-- Theo dõi hành vi bất thường của package, plugin và service account.
+- Run builds and workloads with least privilege.
+- Separate build secrets from runtime secrets and limit token lifetimes.
+- Isolate runners, build environments, and deployment environments.
+- Restrict network egress and endpoints that dependencies are permitted to call.
+- Segment shared services and protect data reachable by dependencies.
+- Monitor abnormal behavior from packages, plugins, and service accounts.
 
-### 9.4. Xử lý khi chưa thể vá ngay
+### 9.4. Handling When Immediate Patching Is Not Possible
 
-Nếu chưa thể nâng cấp vì tương thích hoặc phụ thuộc nghiệp vụ, cần ghi nhận lý do, chủ sở hữu chấp nhận rủi ro, thời hạn xem xét và biện pháp giảm thiểu. Có thể tắt chức năng bị ảnh hưởng, giới hạn nguồn truy cập, chặn loại dữ liệu kích hoạt lỗi hoặc cô lập thành phần. Biện pháp bù trừ phải được xác minh và có ngày hết hạn; không để ngoại lệ trở thành trạng thái vĩnh viễn không được rà soát.
+If upgrading is blocked by compatibility or business dependencies, record the rationale, risk-accepting owner, review deadline, and mitigating controls. Affected features may be disabled, access sources restricted, bug-triggering data types blocked, or the component isolated. Compensating controls must be verified and have an expiration date; do not allow exceptions to become unreviewed permanent states.
 
-## 10. Quy trình xây dựng dependency inventory
+## 10. Process for Building a Dependency Inventory
 
-Một quy trình thực tế có thể triển khai theo các bước:
+A practical process can be deployed in these steps:
 
-### Bước 1: Xác định phạm vi
+### Step 1: Define Scope
 
-Liệt kê ứng dụng, repository, artifact, image, pipeline, môi trường và dịch vụ cần kiểm kê. Xác định có bao gồm dependency build, test, runtime, cloud, SaaS và nhà cung cấp bên ngoài hay không. Ghi lại các giả định và phần chưa thể quan sát.
+List applications, repositories, artifacts, images, pipelines, environments, and services to inventory. Decide whether build, test, runtime, cloud, SaaS, and external vendor dependencies are included. Document assumptions and unobservable portions.
 
-### Bước 2: Thu thập từ nhiều nguồn
+### Step 2: Collect from Multiple Sources
 
-Đọc manifest và lockfile, tạo SBOM, quét artifact và image, thu thập cấu hình CI/CD, đối chiếu workload đang chạy và danh sách tích hợp. Ghi nguồn và thời điểm thu thập để có thể đánh giá độ mới.
+Read manifests and lockfiles, generate SBOMs, scan artifacts and images, gather CI/CD configurations, and reconcile running workloads and integration lists. Record source and collection time to evaluate freshness.
 
-### Bước 3: Chuẩn hóa định danh
+### Step 3: Normalize Identifiers
 
-Chuẩn hóa tên, hệ sinh thái, phiên bản, publisher, registry và digest. Xử lý các alias hoặc tên khác nhau của cùng một package. Không gộp hai thành phần chỉ vì tên giống nhau nếu nguồn, namespace hoặc publisher khác nhau.
+Normalize names, ecosystems, versions, publishers, registries, and digests. Handle aliases or differing names for the same package. Do not merge two components solely because names match if sources, namespaces, or publishers differ.
 
-### Bước 4: Xác định quan hệ và chủ sở hữu
+### Step 4: Determine Relationships and Owners
 
-Liên kết dependency với repository, ứng dụng, image, pipeline, dịch vụ tiêu thụ và nhóm sở hữu. Ghi rõ trực tiếp hay gián tiếp, giai đoạn sử dụng và quyền liên quan.
+Link dependencies to repositories, applications, images, pipelines, consuming services, and owning teams. Specify direct vs. transitive, usage phase, and related permissions.
 
-### Bước 5: Xác minh với trạng thái thực tế
+### Step 5: Reconcile Against Actual State
 
-So sánh khai báo với artifact và môi trường đang chạy. Điều tra thành phần không rõ nguồn, phiên bản lệch, package cài thủ công, image cũ và dịch vụ không có chủ sở hữu.
+Compare declarations with artifacts and running environments. Investigate unknown-source components, version drift, manually installed packages, outdated images, and unowned services.
 
-### Bước 6: Đánh giá và ưu tiên
+### Step 6: Evaluate and Prioritize
 
-Kết hợp lỗ hổng, reachability, exposure, quyền, tác động, nguồn gốc và khả năng thay thế. Chọn hành động, người chịu trách nhiệm và thời hạn.
+Combine vulnerabilities, reachability, exposure, permissions, impact, provenance, and replaceability. Choose actions, accountable persons, and deadlines.
 
-### Bước 7: Duy trì theo thay đổi
+### Step 7: Maintain Through Changes
 
-Cập nhật inventory mỗi khi build, release, thay đổi lockfile, nâng image, thêm tích hợp hoặc thay đổi dịch vụ. Định kỳ đối chiếu với trạng thái runtime và xác nhận owner.
+Update the inventory on every build, release, lockfile change, image upgrade, added integration, or service change. Periodically reconcile against runtime state and confirm owners.
 
-## 11. Tích hợp kiểm kê vào CI/CD
+## 11. Integrating Inventorying into CI/CD
 
-Đưa kiểm kê vào quy trình build giúp có dữ liệu mới ở mỗi release và phát hiện dependency không được phê duyệt trước khi phát hành.
+Embedding inventorying into build pipelines keeps data fresh on every release and catches unapproved dependencies prior to release.
 
-Một pipeline minh họa:
+An illustrative pipeline:
 
 ~~~mermaid
 flowchart TD
-  source["Source và lockfile"] --> resolve["Resolve dependency"]
-  resolve --> scan["Quét package và license"]
+  source["Source and lockfile"] --> resolve["Resolve dependencies"]
+  resolve --> scan["Scan packages and licenses"]
   scan --> build["Build artifact / container"]
-  build --> sbom["Tạo SBOM gắn với digest"]
-  sbom --> verify["Xác minh nguồn và policy"]
-  verify --> decision{"Đạt điều kiện phát hành?"}
-  decision -->|Có| publish["Publish artifact"]
-  decision -->|Không| review["Tạo finding và yêu cầu xử lý"]
-  publish --> inventory["Cập nhật dependency inventory"]
+  build --> sbom["Generate SBOM bound to digest"]
+  sbom --> verify["Verify provenance and policy"]
+  verify --> decision{"Meets release criteria?"}
+  decision -->|Yes| publish["Publish artifact"]
+  decision -->|No| review["Create finding and require remediation"]
+  publish --> inventory["Update dependency inventory"]
   review --> inventory
 ~~~
 
-Policy có thể quy định:
+Policies can mandate:
 
-- Không cho phát hành dependency có nguồn không được phê duyệt.
-- Yêu cầu có lockfile và SBOM cho release thuộc phạm vi.
-- Chặn hoặc yêu cầu phê duyệt với lỗ hổng vượt ngưỡng đã thống nhất.
-- Yêu cầu digest bất biến cho image và artifact quan trọng.
-- Kiểm tra license theo chính sách sử dụng phần mềm.
-- Yêu cầu owner và trạng thái xử lý cho ngoại lệ.
+- Blocking release of dependencies from unapproved sources.
+- Requiring lockfiles and SBOMs for in-scope releases.
+- Blocking or requiring approval for vulnerabilities exceeding agreed thresholds.
+- Requiring immutable digests for critical images and artifacts.
+- Checking licenses against software usage policies.
+- Requiring owners and remediation tracking for exceptions.
 
-Không nên biến pipeline thành một cổng chặn không có ngữ cảnh. Finding cần chỉ rõ package, phiên bản, ứng dụng, đường phụ thuộc, bằng chứng, mức ảnh hưởng và hướng xử lý để nhóm phát triển có thể hành động.
+Do not turn the pipeline into a contextless blocking gate. Findings must specify the package, version, application, dependency path, evidence, impact level, and remediation guidance so development teams can act.
 
-## 12. Duy trì chất lượng inventory
+## 12. Maintaining Inventory Quality
 
-Dependency inventory nhanh chóng lỗi thời nếu chỉ tạo một lần. Package có thể được cập nhật, dịch vụ có thể thay endpoint, image có thể được build lại và nhóm sở hữu có thể thay đổi.
+A dependency inventory goes stale rapidly if generated once. Packages get updated, services change endpoints, images are rebuilt, and owning teams change.
 
-Nên theo dõi các chỉ số:
+Metrics to track:
 
-- Tỷ lệ ứng dụng và artifact quan trọng có inventory hoặc SBOM còn hiệu lực.
-- Tỷ lệ dependency có nguồn, phiên bản và owner xác định.
-- Số dependency không còn được duy trì hoặc có nguồn không rõ.
-- Số dependency có lỗ hổng chưa xử lý theo mức ưu tiên.
-- Thời gian từ khi công bố lỗ hổng đến khi xác định được các sản phẩm bị ảnh hưởng.
-- Thời gian xử lý dependency rủi ro cao.
-- Số ngoại lệ quá hạn hoặc chưa có người chịu trách nhiệm.
-- Mức chênh lệch giữa inventory khai báo và thành phần thực tế đang chạy.
+- Percentage of critical applications and artifacts with valid inventories or SBOMs.
+- Percentage of dependencies with identified source, version, and owner.
+- Count of unmaintained dependencies or dependencies with unknown sources.
+- Count of unresolved vulnerable dependencies by priority level.
+- Time from vulnerability disclosure to identifying affected products.
+- Time to remediate high-risk dependencies.
+- Count of overdue exceptions or exceptions lacking an accountable person.
+- Drift between declared inventory and actual running components.
 
-Chỉ số cần được diễn giải theo phạm vi và độ đầy đủ của dữ liệu. Một ứng dụng có ít finding không nhất thiết an toàn hơn nếu inventory của nó thiếu hoặc công cụ quét không nhận diện được thành phần.
+Metrics must be interpreted alongside scope and data completeness. An application with few findings is not necessarily safer if its inventory is incomplete or scanners fail to recognize components.
 
-## 13. Ví dụ thực hành: truy vết một dependency có lỗ hổng
+## 13. Practical Example: Tracing a Vulnerable Dependency
 
-Giả sử một thông báo bảo mật cho biết thư viện xử lý HTTP có lỗ hổng ở một dải phiên bản. Đội ngũ có thể:
+Suppose a security advisory reports a vulnerability in an HTTP processing library across a range of versions. Teams can:
 
-1. Tra cứu package và phiên bản bị ảnh hưởng trong inventory.
-2. Tìm dependency trực tiếp và gián tiếp có chứa thư viện đó.
-3. Xác định repository, artifact, image và môi trường đang sử dụng.
-4. Kiểm tra thư viện có nằm trong luồng xử lý có thể tiếp cận từ đầu vào không tin cậy hay không.
-5. Xác định quyền của tiến trình và dữ liệu mà nó có thể truy cập.
-6. Chỉ định owner cho từng ứng dụng hoặc image bị ảnh hưởng.
-7. Nâng cấp hoặc áp dụng biện pháp giảm thiểu đã được phê duyệt.
-8. Build lại, quét lại, tạo SBOM mới và xác minh digest được triển khai.
-9. Cập nhật trạng thái finding và lưu bằng chứng xử lý.
+1. Query the affected package and version range in the inventory.
+2. Find direct and transitive dependencies containing that library.
+3. Identify repositories, artifacts, images, and environments in use.
+4. Check whether the library sits in a processing path reachable from untrusted input.
+5. Determine process permissions and data reachable by it.
+6. Assign owners for each affected application or image.
+7. Upgrade or apply approved mitigations.
+8. Rebuild, re-scan, generate new SBOMs, and verify deployed digests.
+9. Update finding status and store remediation evidence.
 
-Nếu inventory thể hiện quan hệ dependency và artifact rõ ràng, tổ chức có thể tìm phạm vi ảnh hưởng mà không phải suy đoán từ tên dự án hoặc yêu cầu từng nhóm tự kiểm tra thủ công.
+When the inventory clearly represents dependency and artifact relationships, the organization can scope impact without guessing from project names or asking every team to check manually.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Chỉ kiểm kê dependency trực tiếp:** bỏ qua package gián tiếp và thành phần được đóng trong image.
-- **Chỉ dựa vào manifest:** không đối chiếu artifact đã build và workload đang chạy.
-- **SBOM không gắn với release:** không biết bản kê thuộc artifact hoặc digest nào.
-- **Không ghi nguồn package:** bỏ sót rủi ro package giả mạo, registry không tin cậy hoặc publisher bị chiếm quyền.
-- **Bỏ qua dependency build:** quên rằng công cụ build và action CI/CD có thể truy cập secret và quyền phát hành.
-- **Không liên kết owner:** finding tồn tại nhưng không có nhóm chịu trách nhiệm xử lý.
-- **Đánh giá chỉ theo CVE:** bỏ qua reachability, exposure, quyền và tác động thực tế.
-- **Không theo dõi dịch vụ bên ngoài:** API, SaaS và nhà cung cấp tiếp tục xử lý dữ liệu dù inventory phần mềm đã đầy đủ.
-- **Không cập nhật theo release:** inventory cũ không còn phản ánh những gì thực sự được triển khai.
-- **Lưu secret trong inventory:** tạo thêm một kho thông tin nhạy cảm có thể bị lạm dụng.
+- **Inventorying only direct dependencies:** missing transitive packages and components packaged inside images.
+- **Relying only on manifests:** failing to reconcile built artifacts and running workloads.
+- **Unbound SBOMs not tied to releases:** not knowing which artifact or digest an inventory belongs to.
+- **Omitting package sources:** missing risks of typosquatted/forged packages, untrusted registries, or hijacked publishers.
+- **Ignoring build dependencies:** forgetting that build tools and CI/CD actions can access secrets and release permissions.
+- **Failing to link owners:** findings exist without an accountable team to fix them.
+- **Assessing solely by CVE:** ignoring reachability, exposure, permissions, and actual impact.
+- **Failing to track external services:** APIs, SaaS, and vendors continue processing data even when software inventory is complete.
+- **Failing to update on release:** stale inventories stop reflecting what is actually deployed.
+- **Storing secrets in the inventory:** creating another sensitive repository that can be abused.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Dependency trực tiếp khác dependency gián tiếp như thế nào?
-2. Vì sao lockfile và SBOM cung cấp thông tin khác nhau, và cần liên kết chúng với artifact ra sao?
-3. Một dependency chỉ chạy trong pipeline build vẫn có thể ảnh hưởng đến production bằng cách nào?
-4. Khi một package có lỗ hổng, vì sao cần biết reachability, quyền và artifact đang chạy?
-5. Những nguồn nào cần đối chiếu để phát hiện khác biệt giữa dependency khai báo và dependency thực tế?
+1. How does a direct dependency differ from a transitive dependency?
+2. Why do lockfiles and SBOMs provide different information, and how should they be linked to artifacts?
+3. How can a dependency that runs only in the build pipeline still affect production?
+4. When a package has a vulnerability, why is it necessary to know reachability, permissions, and running artifacts?
+5. Which sources must be reconciled to detect discrepancies between declared and actual dependencies?
 
-Dependency inventory là nền tảng để hiểu những thành phần mà ứng dụng và quy trình vận hành đang dựa vào. Khi danh mục có định danh, phiên bản, nguồn gốc, quan hệ, chủ sở hữu và bằng chứng cập nhật, đội ngũ có thể truy vết ảnh hưởng, đánh giá đường tấn công, xử lý lỗ hổng và kiểm soát thay đổi trong toàn bộ chuỗi cung ứng.
+A dependency inventory is the foundation for understanding what components applications and operational processes rely on. When the catalog captures identifiers, versions, provenance, relationships, owners, and fresh evidence, teams can trace impact, assess attack paths, address vulnerabilities, and control changes across the entire supply chain.

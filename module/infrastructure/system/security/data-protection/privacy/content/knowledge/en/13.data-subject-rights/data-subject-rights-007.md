@@ -1,57 +1,57 @@
-# Quyền nhận dữ liệu có cấu trúc
+# Right to Receive Structured Data
 
-> **Chương:** Quyền của chủ thể dữ liệu  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Hiểu quyền nhận dữ liệu cá nhân ở định dạng có cấu trúc, thông dụng và máy đọc được; xác định phạm vi dữ liệu phải hoặc có thể cung cấp; thiết kế xuất và chuyển dữ liệu an toàn, có thể sử dụng lại và tôn trọng quyền của những người liên quan.
+> **Chapter:** Data Subject Rights  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Understanding the right to receive personal data in a structured, commonly used, and machine-readable format; scoping data that must or can be provided; designing secure, reusable exports and transfers that respect the rights of others involved.
 
-Hãy tưởng tượng một người đã theo dõi quá trình tập luyện trên một ứng dụng trong nhiều năm. Giờ đây họ muốn chuyển sang ứng dụng khác. Hệ thống cũ cho phép xem hàng trăm màn hình lịch sử hoạt động và tải một bản PDF ảnh chụp tổng kết, nhưng không cung cấp cách nhập lại dữ liệu vào ứng dụng mới. Người dùng có thể **nhìn thấy dữ liệu** nhưng chưa chắc **tái sử dụng hoặc chuyển dữ liệu** một cách hiệu quả.
+Imagine someone who tracked workouts on an app for years. Now they want to switch to another app. The old system lets them view hundreds of activity history screens and download a PDF snapshot summary, yet offers no way to import records into the new app. The user can **see the data** yet cannot **effectively reuse or transfer it**.
 
-Ở một hệ thống thương mại điện tử, khách hàng cũng có thể muốn tải danh sách đơn, ngày giao dịch và các trường họ đã cung cấp. Nếu tổ chức chỉ gửi hình ảnh chụp màn hình, gói dữ liệu khó xử lý bằng chương trình máy tính. Nếu tổ chức xuất tất cả hồ sơ nội bộ, kể cả dữ liệu bí mật của người khác và điểm dự đoán riêng, gói dữ liệu có thể vượt phạm vi quyền hoặc gây hại.
+In an e-commerce system, customers might likewise want to download their order list, transaction dates, and fields they provided. If the organization sends only screenshots, the package is hard to process programmatically. If it exports every internal record, including confidential data of others and proprietary predictive scores, the package may exceed rights scope or cause harm.
 
-**Quyền nhận dữ liệu có cấu trúc** liên quan trực tiếp đến khả năng người liên quan **nhận và, trong các trường hợp đủ điều kiện, chuyển dữ liệu cá nhân của mình theo cách có thể xử lý tự động**. Trong nhiều tài liệu về quyền riêng tư, nội dung này gắn với **quyền chuyển dữ liệu (right to data portability)**. Thực thi tốt đòi hỏi đồng thời hiểu điều kiện pháp lý, nguồn gốc dữ liệu, cấu trúc tệp, quyền của bên thứ ba, xác minh danh tính, bảo mật khi xuất và hiệu lực của việc chuyển.
+**The right to receive structured data** relates directly to an individual's ability to **receive and, where eligible, transmit their personal data in a manner suitable for automated processing**. In much privacy literature, this corresponds to the **right to data portability**. Proper execution simultaneously requires understanding legal conditions, data origins, file structures, third-party rights, identity verification, export security, and transfer validity.
 
-Bài học của **SECURITY_DATA_PROTECTION_PRIVACY** đặt quyền này trong toàn bộ vòng đời dữ liệu: xác định mục đích, tối thiểu hóa thu thập và dữ liệu xuất, thông báo minh bạch, lựa chọn, Privacy by Design, quản lý chia sẻ, thời hạn lưu và xóa, hỗ trợ quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+This lesson in **SECURITY_DATA_PROTECTION_PRIVACY** situates this right within the full data lifecycle: purpose specification, collection and export minimization, transparent notice, choice, Privacy by Design, sharing governance, retention and deletion, supporting data subject rights, and privacy impact assessment.
 
-> **Lưu ý pháp lý:** Quyền chuyển dữ liệu có điều kiện cụ thể trong từng hệ thống pháp luật; không phải mọi luật đều định nghĩa giống **Điều 20 GDPR**. Trong khung GDPR, quyền này liên quan đến dữ liệu cá nhân mà người liên quan đã cung cấp cho controller, khi xử lý dựa trên sự đồng ý hoặc hợp đồng theo những điều khoản được chỉ định và được thực hiện bằng phương tiện tự động; có các giới hạn và ngoại lệ. Bài dùng GDPR làm ví dụ để giải thích khái niệm, **không tự động áp dụng các tiêu chí đó cho Việt Nam hoặc mọi hoạt động**. Đội triển khai phải đối chiếu pháp luật hiện hành, phạm vi quyền, nghĩa vụ đặc thù và hướng dẫn của đầu mối pháp lý/quyền riêng tư trước khi đưa ra cam kết chính thức.
+> **Legal note:** The right to data portability carries specific conditions in each legal system; not every law defines it identically to **GDPR Article 20**. Under GDPR, this right covers personal data provided by the individual to a controller when processing is based on consent or contract under specified provisions and carried out by automated means, subject to limits and exceptions. This lesson uses GDPR as an example to explain concepts, **without automatically applying those criteria to Vietnam or every activity**. Deployment teams must cross-check effective laws, scope of rights, specific obligations, and guidance from Legal/Privacy leads before making formal commitments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích ý nghĩa của dữ liệu **có cấu trúc**, **thông dụng**, **máy đọc được** và giá trị của khả năng chuyển dữ liệu giữa dịch vụ.
-2. Phân biệt quyền chuyển dữ liệu với **quyền truy cập**, quyền xem bản sao, quyền đính chính, quyền xóa và các cơ chế xuất dữ liệu tự nguyện của sản phẩm.
-3. Phân tích điều kiện áp dụng quyền theo một khuôn khổ pháp luật cụ thể, không mặc định toàn bộ dữ liệu trong tài khoản đều thuộc phạm vi chuyển.
-4. Xác định dữ liệu **người dùng chủ động cung cấp**, dữ liệu **quan sát từ hoạt động**, và dữ liệu **được suy luận hoặc tạo ra bằng phân tích**.
-5. Lựa chọn định dạng CSV, JSON, XML hoặc định dạng khác sao cho dữ liệu đủ ngữ nghĩa và có thể dùng lại.
-6. Thiết kế quy trình yêu cầu, xác minh danh tính, thu thập dữ liệu, xem xét quyền của người khác, tạo gói, bảo vệ đường truyền và xóa tệp tạm.
-7. Đánh giá khả năng **chuyển trực tiếp cho controller khác khi khả thi về kỹ thuật**, cùng các rủi ro ở bên nhận.
-8. Xây dựng data contract, checklist kiểm thử và hồ sơ xử lý yêu cầu theo hướng Privacy by Design.
+1. Explain what **structured**, **commonly used**, and **machine-readable** data mean and the value of portability between services.
+2. Distinguish data portability from the **right of access**, right to view a copy, rectification, erasure, and voluntary product export features.
+3. Analyze applicability conditions under a specific legal framework rather than assuming all account data falls within transfer scope.
+4. Distinguish data **actively provided by users**, data **observed from activity**, and data **inferred or generated via analytics**.
+5. Choose CSV, JSON, XML, or other formats so data carries sufficient semantics and reusability.
+6. Design workflows for intake, identity verification, data collection, checking others' rights, packaging, transport protection, and temporary file cleanup.
+7. Evaluate **direct transmission to another controller where technically feasible**, along with risks on the receiving side.
+8. Build data contracts, testing checklists, and request handling records aligned with Privacy by Design.
 
-## 2. Dữ liệu có cấu trúc là gì?
+## 2. What Is Structured Data?
 
-### 2.1. Có cấu trúc (structured)
+### 2.1. Structured
 
-Dữ liệu **có cấu trúc** được tổ chức theo những trường, đối tượng, bản ghi hoặc mối quan hệ có thể xác định. Ví dụ, mỗi giao dịch có:
+**Structured data** is organized into identifiable fields, objects, records, or relationships. For example, each transaction has:
 
-- Mã tham chiếu đơn hàng.
-- Thời gian đặt.
-- Danh sách mặt hàng.
-- Số lượng, giá trị và đơn vị tiền tệ.
-- Trạng thái đơn và các mốc liên quan.
+- Order reference code.
+- Order timestamp.
+- List of items.
+- Quantity, amount, and currency unit.
+- Order status and relevant milestones.
 
-Máy tính có thể tìm từng bản ghi và hiểu trường nào là thời gian, số tiền hoặc mã tham chiếu. Cấu trúc có thể là **bảng** (CSV), **đối tượng phân cấp** (JSON) hoặc **phần tử có định nghĩa** (XML), tùy trường hợp.
+A computer can locate each record and tell which field is timestamp, amount, or reference ID. The structure may be **tabular** (CSV), **hierarchical objects** (JSON), or **defined elements** (XML), depending on the case.
 
-Một thư mục có các ảnh chụp màn hình không tự trở thành dữ liệu có cấu trúc dù tên tệp được đặt theo ngày. Một bảng PDF có thể đọc bằng mắt nhưng thường không phải cách thuận tiện để phần mềm khác xử lý hàng nghìn bản ghi.
+A folder of screenshots does not become structured data merely because filenames follow dates. A PDF table may be human-readable yet is usually inconvenient for other software to ingest thousands of records.
 
-### 2.2. Thông dụng (commonly used)
+### 2.2. Commonly Used
 
-Định dạng thông dụng là định dạng có khả năng được phần mềm phổ biến và các thư viện hiện có đọc hoặc xử lý. CSV, JSON và XML thường là những lựa chọn thực hành vì có hệ sinh thái hỗ trợ rộng.
+A commonly used format is one that mainstream software and existing libraries can read or parse. CSV, JSON, and XML are practical choices thanks to broad ecosystem support.
 
-Điều này **không có nghĩa một định dạng luôn là bắt buộc**. Lựa chọn cần căn cứ vào dữ liệu, khả năng tương tác, thông số kỹ thuật và yêu cầu của luật áp dụng. Một định dạng độc quyền chỉ ứng dụng gốc hiểu có thể tạo rào cản khi người dùng muốn chuyển dữ liệu.
+This **does not mean one format is universally mandatory**. Selection should reflect data characteristics, interoperability, technical specifications, and applicable legal requirements. A proprietary format readable only by the original app creates barriers when users try to port data.
 
-### 2.3. Máy đọc được (machine-readable)
+### 2.3. Machine-Readable
 
-Máy đọc được nghĩa là nội dung có thể được chương trình xử lý theo một cấu trúc và quy tắc kỹ thuật, thay vì chỉ nhìn bằng mắt. Ví dụ:
+Machine-readable means content can be processed by software following a formal structure and technical rules rather than only read visually. Example:
 
 ~~~json
 {
@@ -69,230 +69,230 @@ Máy đọc được nghĩa là nội dung có thể được chương trình x�
 }
 ~~~
 
-Ví dụ dùng dữ liệu hoàn toàn giả lập. Một công cụ đọc JSON có thể tìm trường ngày đặt và số lượng. **Machine-readable không đồng nghĩa tự động chuyển được sang mọi hệ thống**: các bên còn phải thống nhất ngữ nghĩa, mã hóa, kiểu dữ liệu và cách ánh xạ trường.
+This example uses purely synthetic data. A JSON parser can extract order dates and quantities. **Machine-readable does not automatically guarantee seamless import into any system**: parties must also align semantics, encoding, data types, and field mappings.
 
-### 2.4. Ba đặc tính phải đi cùng nhau
+### 2.4. Three Characteristics Must Go Together
 
-| Đặc tính | Câu hỏi | Dấu hiệu chưa đạt |
+| Characteristic | Question | Signs of failure |
 | --- | --- | --- |
-| **Có cấu trúc** | Có thể nhận diện trường, bản ghi và quan hệ không? | Dữ liệu bị dồn thành đoạn văn không định dạng |
-| **Thông dụng** | Có công cụ phổ biến có thể đọc mà không cần hệ thống độc quyền không? | Chỉ ứng dụng cũ giải mã được |
-| **Máy đọc được** | Có thể xử lý bằng phần mềm mà không nhập lại thủ công không? | Chỉ là ảnh hoặc bản quét |
-| **Có ngữ nghĩa sử dụng lại** | Người nhận có hiểu thời gian, đơn vị, mã trạng thái và cách liên kết không? | Tên trường mơ hồ, thiếu mô tả, lệch kiểu dữ liệu |
+| **Structured** | Can fields, records, and relations be identified? | Data dumped into unformatted prose paragraphs |
+| **Commonly used** | Can common tools read it without proprietary software? | Only legacy app can decode it |
+| **Machine-readable** | Can software process it without manual re-entry? | Only images or scanned copies |
+| **Reusable semantics** | Can recipients understand timestamps, units, status codes, and links? | Vague field names, missing docs, mismatched types |
 
-Hàng cuối là **thực hành chất lượng bổ sung**: dù một tệp đúng định dạng, nếu người nhận không biết trường “status=3” nghĩa là gì, việc chuyển dữ liệu vẫn khó hữu ích.
+The last row is an **additional quality practice**: even in a valid format, if a recipient does not know what `"status=3"` means, portability remains unhelpful.
 
-## 3. Phân biệt quyền chuyển dữ liệu với các quyền liên quan
+## 3. Distinguishing Data Portability from Related Rights
 
-Một người có thể muốn biết tổ chức giữ dữ liệu gì, xem một bản sao, chuyển dữ liệu sang dịch vụ khác hoặc yêu cầu xóa. Đây là những nhu cầu khác nhau.
+An individual may want to know what data an organization holds, view a copy, move data to another service, or request deletion. These are distinct needs.
 
-| Nhu cầu của cá nhân | Quyền/quy trình cần xem xét | Kết quả có thể phù hợp |
+| Individual's need | Right / workflow to examine | Appropriate potential outcome |
 | --- | --- | --- |
-| “Tôi muốn biết công ty đang xử lý dữ liệu gì về tôi.” | **Quyền được thông tin/truy cập** theo luật áp dụng | Thông tin về mục đích, dữ liệu, bên nhận và bản sao trong phạm vi quyền |
-| “Tôi muốn lấy những bản ghi của mình để nhập sang ứng dụng khác.” | **Quyền chuyển dữ liệu** nếu đủ điều kiện; hoặc tính năng xuất tự nguyện | Tệp có cấu trúc, thông dụng, máy đọc được |
-| “Ngày sinh của tôi bị sai.” | **Quyền đính chính** theo điều kiện áp dụng | Thông tin được sửa và phản ánh ở hệ thống liên quan |
-| “Tôi không muốn công ty tiếp tục lưu dữ liệu không còn cần.” | **Quyền xóa/hạn chế** nếu đủ điều kiện | Xử lý xóa hoặc hạn chế, có xét ngoại lệ/ nghĩa vụ lưu |
-| “Tôi muốn chuyển dữ liệu trực tiếp cho nhà cung cấp mới.” | **Chuyển trực tiếp**, khi quyền và điều kiện kỹ thuật áp dụng | Luồng chuyển có kiểm soát, đúng bên nhận |
-| “Tôi muốn toàn bộ suy luận, thuật toán và bí mật kinh doanh.” | Cần **phân tích phạm vi từng quyền** và giới hạn liên quan | Không kết luận thuộc quyền chuyển dữ liệu chỉ vì nằm trong hồ sơ |
+| "I want to know what data the company processes about me." | **Right to information / access** under applicable law | Info on purposes, data, recipients, and copy within right scope |
+| "I want my records to import into another app." | **Right to data portability** if eligible; or voluntary export feature | Structured, commonly used, machine-readable file |
+| "My birth date is wrong." | **Right to rectification** under applicable conditions | Info corrected and reflected across relevant systems |
+| "I don't want the company keeping unneeded data." | **Right to erasure / restriction** if eligible | Deletion or restriction applied, considering exceptions/retention duties |
+| "I want data sent directly to a new provider." | **Direct transfer**, where right and technical feasibility apply | Controlled transfer flow to verified recipient |
+| "I want all inferences, algorithms, and trade secrets." | Requires **analyzing each right's scope** and relevant limits | Do not conclude included in portability merely because it sits in a record |
 
-### 3.1. Quyền truy cập không đồng nghĩa quyền chuyển dữ liệu
+### 3.1. Right of Access Does Not Equal Data Portability
 
-Quyền truy cập có thể bao phủ loại dữ liệu hoặc thông tin rộng hơn quyền chuyển dữ liệu trong một số hệ thống pháp luật. Đồng thời, cách cung cấp của quyền truy cập **không phải lúc nào cũng có cùng yêu cầu định dạng máy đọc được**.
+The right of access may cover broader data types or processing information in some legal systems. Meanwhile, access delivery **does not always carry the same machine-readable format mandate**.
 
-Ví dụ, một báo cáo PDF có thể giúp người dùng đọc và kiểm tra thông tin nhưng chưa đáp ứng mục tiêu chuyển hàng nghìn bản ghi sang một ứng dụng khác. Khi nhận yêu cầu, tổ chức cần **xác định người dùng đang yêu cầu quyền nào** và không tự thay thế việc cung cấp định dạng phù hợp bằng một ảnh chụp màn hình.
+For example, a PDF report may help a user read and inspect info yet fail the goal of porting thousands of records to another app. Upon receiving a request, the organization must **identify which right the user is exercising** and avoid substituting a screenshot for a proper format.
 
-### 3.2. Quyền chuyển dữ liệu không tự kích hoạt xóa dữ liệu gốc
+### 3.2. Data Portability Does Not Auto-Trigger Deletion of Source Data
 
-Khi người dùng nhận gói dữ liệu, bản gốc ở tổ chức cũ **không tự động bị xóa**. Nếu cá nhân đồng thời yêu cầu xóa, cần đánh giá quyền xóa và nghĩa vụ lưu giữ theo điều kiện áp dụng. Không được tự động giữ mãi mọi dữ liệu chỉ vì người dùng đã xuất, cũng không được xóa hồ sơ bắt buộc trước khi xử lý nghĩa vụ tương ứng.
+When a user receives a data package, original data at the old organization **is not automatically deleted**. If the individual simultaneously requests erasure, evaluate erasure rights and retention obligations under applicable conditions. Never keep all data forever just because the user exported it, nor delete mandatory records before honoring retention duties.
 
-### 3.3. Tính năng “Tải dữ liệu của tôi” có thể rộng hơn quyền luật định
+### 3.3. "Download My Data" Features May Be Broader Than Statutory Rights
 
-Một sản phẩm có thể tự nguyện cho người dùng xuất toàn bộ lịch sử học, hóa đơn hoặc cài đặt để cải thiện trải nghiệm, kể cả khi một phần dữ liệu không thuộc quyền chuyển dữ liệu theo một luật cụ thể. Đây có thể là quyết định thiết kế có ích, nhưng phải phân biệt:
+A product may voluntarily let users export full learning histories, invoices, or settings to improve UX, even when parts fall outside statutory portability under a given law. That can be a helpful design choice, yet distinguish:
 
-- **Dữ liệu phải cung cấp theo quyền** trong trường hợp đủ điều kiện.
-- **Dữ liệu sản phẩm chọn cung cấp thêm** với mục đích, quyền truy cập và biện pháp bảo vệ phù hợp.
+- **Data required under statutory right** where conditions apply.
+- **Data the product chooses to offer additionally** with appropriate purposes, access controls, and safeguards.
 
-Không nên tuyên bố “quyền luật định của bạn chỉ cho phép những gì chúng tôi đã xây trong tính năng export” hoặc ngược lại “mọi thứ hệ thống có thể export đều bắt buộc phải chuyển theo luật”.
+Do not claim "your statutory rights only cover what we built into our export tool" or conversely "everything the system can export is legally mandated to be portable".
 
-## 4. Phạm vi quyền theo ví dụ GDPR Điều 20
+## 4. Scope of the Right Using GDPR Article 20 as an Example
 
-GDPR là ví dụ hữu ích vì diễn đạt rõ quyền nhận dữ liệu cá nhân đã cung cấp cho controller ở định dạng **có cấu trúc, thông dụng, máy đọc được**, và quyền truyền dữ liệu đó đến controller khác **không bị cản trở** trong các điều kiện áp dụng.
+GDPR is a helpful example because it clearly articulates the right to receive personal data provided to a controller in a **structured, commonly used, and machine-readable** format, and the right to transmit that data to another controller **without hindrance** under applicable conditions.
 
-### 4.1. Những điều kiện cần xem xét
+### 4.1. Conditions to Evaluate
 
-Trong cách diễn đạt tại Điều 20 GDPR, các điều kiện cốt lõi bao gồm:
+In GDPR Article 20's wording, core conditions include:
 
-1. Dữ liệu cá nhân **liên quan đến người yêu cầu**.
-2. Dữ liệu **người yêu cầu đã cung cấp cho controller**, được giải thích trong thực hành hướng dẫn với những sắc thái về dữ liệu chủ động cung cấp và dữ liệu quan sát.
-3. Hoạt động xử lý dựa vào **sự đồng ý hoặc hợp đồng** theo các điều khoản được chỉ định trong GDPR.
-4. Việc xử lý được thực hiện bằng **phương tiện tự động**.
-5. Các giới hạn, quyền và lợi ích của người khác cũng phải được xem xét.
+1. Personal data **concerning the requester**.
+2. Data **the requester has provided to a controller**, interpreted in practice with nuances around actively provided and observed data.
+3. Processing is based on **consent or a contract** pursuant to specified GDPR provisions.
+4. Processing is carried out by **automated means**.
+5. Limits and the rights and freedoms of others must also be respected.
 
-Điều 20 còn nêu việc chuyển trực tiếp giữa controller khi **khả thi về kỹ thuật**, không làm ảnh hưởng quyền và tự do của người khác; và không áp dụng theo cùng cách cho một số hoạt động cần thiết để thực hiện nhiệm vụ vì lợi ích công hoặc quyền lực công theo điều kiện luật định.
+Article 20 also mentions direct transmission between controllers where **technically feasible**, without adversely affecting the rights and freedoms of others; and does not apply similarly to processing necessary for tasks carried out in the public interest or official authority under statutory conditions.
 
-Đây **không phải phép kiểm tra chung cho mọi luật**. Cũng không nên tự đưa ra quyết định pháp lý cuối cùng chỉ bằng một bộ điều kiện kỹ thuật.
+This **is not a universal checklist for every law**. Nor should final legal determinations be delegated solely to a set of technical flags.
 
-### 4.2. Không phải toàn bộ dữ liệu về một cá nhân đều thuộc phạm vi
+### 4.2. Not All Data About an Individual Falls in Scope
 
-Ví dụ một nền tảng học tập có:
+Suppose a learning platform holds:
 
-- Tên tài khoản, email và thông tin người học trực tiếp khai.
-- Lịch sử người học bấm mở bài, thời điểm hoàn thành.
-- Điểm dự đoán khả năng hoàn thành khóa do mô hình nội bộ tạo ra.
-- Ghi chú đánh giá của nhân viên, trong đó có thông tin riêng của người khác.
-- Hồ sơ chống gian lận hoặc tài liệu nội bộ phục vụ mục đích khác.
+- Account name, email, and details directly entered by the learner.
+- History of lessons opened and completion timestamps.
+- Course completion likelihood scores generated by an internal model.
+- Staff evaluation notes containing private info about others.
+- Anti-fraud records or internal docs serving other purposes.
 
-Không thể kết luận **cả năm nhóm đều tự động phải được xuất theo quyền chuyển dữ liệu**, kể cả khi chúng đều liên quan đến người học. Cần phân loại nguồn gốc, hoạt động xử lý, căn cứ, phạm vi quyền và tác động đến người khác.
+One cannot conclude **all five groups must automatically be exported under portability**, even though all relate to the learner. Classify origin, processing activity, legal basis, right scope, and impact on others.
 
-### 4.3. Phạm vi yêu cầu và phạm vi tự nguyện
+### 4.3. Requested Scope vs. Voluntary Scope
 
-Người dùng có thể chỉ muốn dữ liệu tập luyện trong một năm hoặc toàn bộ các bản ghi đủ điều kiện. Tổ chức cần tiếp nhận **phạm vi yêu cầu hợp lý**, không tự thu hẹp quyền bằng một giao diện xuất chỉ cho phép tải 20 bản ghi mới nhất.
+A user might want only one year of workout logs or all eligible records. Organizations should accommodate **reasonable requested scope**, rather than narrowing the right through an export UI capped at the 20 latest records.
 
-Ngược lại, người dùng không nhất thiết yêu cầu toàn bộ dữ liệu nhạy cảm hay tất cả hoạt động của một tài khoản. **Giới hạn đúng phạm vi được yêu cầu** cũng là một biện pháp giảm rủi ro khi xuất tệp.
+Conversely, users do not necessarily want every sensitive field or all account activities. **Scoping cleanly to what was requested** also reduces export exposure risk.
 
-## 5. Người dùng cung cấp, dữ liệu quan sát và dữ liệu suy luận
+## 5. User-Provided, Observed, and Inferred Data
 
-Đây là một trong những phần khó nhất của việc thực thi quyền chuyển dữ liệu.
+This is one of the trickiest distinctions in implementing data portability.
 
-### 5.1. Dữ liệu chủ động cung cấp
+### 5.1. Actively Provided Data
 
-Đây là thông tin người dùng trực tiếp nhập hoặc gửi cho controller:
+Information directly entered or submitted by the user to the controller:
 
-- Tên hiển thị, email hoặc thông tin liên hệ.
-- Thông số thiết lập tài khoản do họ chọn.
-- Bản ghi tập luyện do họ nhập bằng tay.
-- Các đơn đặt hàng, yêu cầu hỗ trợ hoặc thông tin biểu mẫu do họ cung cấp.
+- Display name, email, or contact details.
+- User-chosen account configuration settings.
+- Workout logs manually typed in.
+- Orders, support requests, or form submissions provided by them.
 
-Nhưng việc cá nhân từng điền một trường **không tự giải quyết hết điều kiện pháp lý**: phải tiếp tục xem hoạt động xử lý có thỏa cơ sở, phương thức và giới hạn tương ứng không.
+Yet the mere fact an individual typed a field **does not settle every legal condition**: still verify whether the processing meets corresponding legal basis, automated-means, and limit criteria.
 
-### 5.2. Dữ liệu quan sát từ hoạt động
+### 5.2. Observed Data from Activity
 
-Dữ liệu có thể được tạo trong quá trình người dùng sử dụng dịch vụ:
+Data generated while the user interacts with the service:
 
-- Thời điểm tập luyện được thiết bị ghi theo hoạt động.
-- Lịch sử bài học đã mở và hoàn thành.
-- Các giao dịch đã thực hiện hoặc lịch sử sử dụng dịch vụ.
-- Dữ liệu thiết bị thu được qua hoạt động trong những điều kiện tương ứng.
+- Workout timestamps recorded by a device during activity.
+- History of opened and completed lessons.
+- Executed transactions or service usage history.
+- Device telemetry gathered through activity under corresponding conditions.
 
-Trong hướng dẫn thực hành quyền chuyển dữ liệu dưới GDPR, dữ liệu **quan sát từ hoạt động của cá nhân** có thể được xem là nằm trong nhóm “đã cung cấp”, nhưng cần phân biệt với thông tin **được suy luận hoặc tạo ra bằng phân tích riêng**.
+In GDPR data portability guidance, data **observed from an individual's activity** may be viewed as falling within "provided" data, yet must be distinguished from information **inferred or derived through separate analysis**.
 
-Không thể kết luận một trường quan sát luôn thuộc diện cung cấp chỉ từ tên trường. Cần biết **nguồn, cách hình thành, mục đích và cơ sở xử lý** của hoạt động.
+One cannot conclude an observed field always qualifies solely from its column name. Know **the source, generation mechanism, purpose, and legal basis** of the activity.
 
-### 5.3. Dữ liệu suy luận hoặc dẫn xuất
+### 5.3. Inferred or Derived Data
 
-Ví dụ:
+Examples:
 
-- Điểm dự đoán mức quan tâm đến một chủ đề.
-- Xếp hạng rủi ro gian lận do mô hình tạo.
-- Phân nhóm khách hàng do hệ thống thống kê.
-- Điểm dự báo khả năng hoàn thành khóa học.
+- Predicted topic interest score.
+- Model-generated fraud risk rating.
+- System-computed customer segment.
+- Predicted course completion score.
 
-Các dữ liệu này có thể là dữ liệu cá nhân theo luật áp dụng, và có thể liên quan đến **quyền khác**, nhưng **không tự thuộc phạm vi chuyển dữ liệu** theo cách giải thích phổ biến về “dữ liệu do người dùng cung cấp” của Điều 20 GDPR. Phải phân tích riêng trước khi kết luận.
+These may constitute personal data under applicable law and relate to **other rights**, yet **do not automatically fall within portability scope** under prevailing interpretations of "user-provided data" in GDPR Article 20. Analyze separately before concluding.
 
-### 5.4. Bảng phân loại tham khảo
+### 5.4. Reference Classification Table
 
-| Bản ghi | Nguồn gốc | Hướng phân tích quyền chuyển dữ liệu |
+| Record | Origin | Portability analysis direction |
 | --- | --- | --- |
-| Email người dùng tự nhập | Chủ động cung cấp | Ứng viên rõ ràng nếu các điều kiện khác được đáp ứng |
-| Chiều cao người dùng nhập trong ứng dụng | Chủ động cung cấp | Xem mục đích, cơ sở, cách xử lý và phạm vi |
-| Sự kiện hoàn thành bài học | Quan sát từ hành vi | Có thể thuộc dữ liệu quan sát, cần rà soát theo luật |
-| Số bước chân từ cảm biến khi dùng dịch vụ | Quan sát | Cần xem nguồn, hoạt động và quyền liên quan |
-| Điểm dự đoán sức khỏe từ thuật toán | Suy luận/dẫn xuất | Không tự thuộc diện chuyển như dữ liệu cung cấp; có thể có quyền khác |
-| Ghi chú điều tra nội bộ chứa dữ liệu người khác | Nội bộ/hỗn hợp | Đánh giá phạm vi và quyền bên thứ ba |
-| Số đơn đặt hàng tổng hợp của tất cả khách | Tổng hợp nhiều người | Không tự là dữ liệu cá nhân riêng của người yêu cầu |
-| Nhật ký truy cập chứa định danh và dữ liệu an ninh | Dữ liệu quan sát, mục đích khác nhau | Xem điều kiện riêng, phạm vi quyền và dữ liệu của bên khác |
+| User-entered email | Actively provided | Clear candidate if other conditions met |
+| Height entered by user in app | Actively provided | Check purpose, basis, processing method, and scope |
+| Lesson completion event | Observed from behavior | May qualify as observed data; verify under law |
+| Step counts from sensor during use | Observed | Check source, activity, and related rights |
+| Algorithmic health prediction score | Inferred / derived | Not automatically portable as provided data; other rights may apply |
+| Internal investigation note with others' data | Internal / mixed | Assess scope and third-party rights |
+| Aggregated order counts across all customers | Multi-user aggregate | Not individual-specific personal data of requester |
+| Access logs with identifiers & security data | Observed data, differing purpose | Check separate conditions, scope of right, and others' data |
 
-**Điểm cần nhớ:** Một hệ thống có thể phân loại cùng một trường khác nhau theo cách nó được tạo và sử dụng. Tài liệu data lineage giúp giải thích nguồn và biến đổi, thay vì suy từ vị trí của trường trong database.
+**Key point:** A system may classify the same field differently depending on how it is created and used. Data lineage documentation explains origins and transformations better than guessing from database table placement.
 
-## 6. Dữ liệu “thuộc về người dùng” và dữ liệu của người khác
+## 6. "User's Data" vs. Others' Data
 
-Một cuộc hội thoại, đơn hàng hoặc ảnh nhóm có thể liên quan đến **nhiều người**. Khi cá nhân yêu cầu chuyển dữ liệu, tổ chức phải xem tác động lên quyền và tự do của những người khác theo luật áp dụng.
+A conversation, order, or group photo may involve **multiple people**. When an individual requests data portability, the organization must assess impact on the rights and freedoms of others under applicable law.
 
-### 6.1. Các tình huống hỗn hợp
+### 6.1. Mixed-Data Scenarios
 
-- Lịch sử nhắn tin có nội dung và định danh của hai hoặc nhiều người.
-- Một đơn hàng có người mua và người nhận khác nhau.
-- Nhật ký làm việc có thông tin của đồng nghiệp hoặc khách khác.
-- Album ảnh chứa hình người khác.
-- Ghi chú hỗ trợ do nhân viên viết có thông tin riêng tư của bên thứ ba.
+- Chat histories containing content and identifiers of two or more people.
+- An order with different buyer and delivery recipient.
+- Work logs containing details of colleagues or other customers.
+- Photo albums featuring other people.
+- Staff-written support notes holding private third-party info.
 
-Không dùng hai kết luận cực đoan: **“có người khác nên từ chối mọi dữ liệu”** hoặc **“đó là tài khoản của tôi nên có thể xuất toàn bộ thông tin của mọi người”**.
+Avoid two extremes: **"someone else is present so deny all data"** or **"it's my account so export everyone's info"**.
 
-### 6.2. Biện pháp giảm ảnh hưởng
+### 6.2. Impact-Mitigation Measures
 
-Tùy mục đích, loại dữ liệu và luật áp dụng, có thể cân nhắc:
+Depending on purpose, data type, and applicable law, consider:
 
-1. Tách bản ghi liên quan trực tiếp đến người yêu cầu khỏi thông tin không thuộc phạm vi.
-2. Giới hạn trường có thể nhận diện người khác khi không cần cho quyền tương ứng.
-3. Ẩn hoặc thay thế một số định danh trong phạm vi luật cho phép, có đánh giá về mất ngữ nghĩa.
-4. Xử lý an toàn nội dung hỗn hợp như hội thoại, ảnh hoặc giao dịch nhiều người.
-5. Cân nhắc hạn chế sử dụng bởi bên nhận trong hoạt động chuyển trực tiếp.
-6. Ghi lý do các trường bị loại trừ, đồng thời bảo đảm quyền của người yêu cầu được đáp ứng trong phạm vi hợp lệ.
+1. Separating records directly relating to the requester from out-of-scope info.
+2. Restricting fields identifying others when unnecessary for the corresponding right.
+3. Masking or pseudonymizing certain identifiers where legally permitted, weighing semantic loss.
+4. Handling mixed content like chats, photos, or multi-party transactions safely.
+5. Considering usage restrictions by recipients in direct transfers.
+6. Logging reasons for excluded fields while ensuring the requester's right is fulfilled within valid scope.
 
-**Ẩn danh hóa không phải thao tác băm đơn giản.** Một mã ổn định hoặc nội dung đủ đặc trưng vẫn có thể xác định cá nhân. Việc ẩn trường cũng phải tính đến khả năng gói xuất còn dùng lại được.
+**Anonymization is not simple hashing.** A stable identifier or distinctive content can still identify an individual. Field masking must also weigh whether the export remains reusable.
 
-### 6.3. Bí mật thương mại và thông tin nội bộ
+### 6.3. Trade Secrets and Internal Information
 
-Hệ thống có thể chứa quy tắc, mô hình, hồ sơ nội bộ hoặc thông tin thương mại đặc thù. Cần phân biệt **dữ liệu cá nhân thuộc phạm vi quyền** với **cấu trúc thuật toán hoặc đánh giá nội bộ**. Không dùng lý do bí mật thương mại để từ chối mù quáng toàn bộ yêu cầu; cũng không tự cung cấp tất cả nội dung nội bộ nếu điều đó vượt phạm vi luật hoặc ảnh hưởng quyền người khác.
+Systems may hold rules, models, internal records, or proprietary commercial info. Distinguish **personal data within right scope** from **algorithmic structures or internal evaluations**. Do not invoke trade secrets to blindly deny the entire request; nor hand over all internal content if doing so exceeds statutory scope or harms others' rights.
 
-## 7. Chọn định dạng: CSV, JSON, XML và những vấn đề tương thích
+## 7. Choosing Formats: CSV, JSON, XML, and Interoperability Issues
 
-Không có một loại tệp tối ưu cho mọi dữ liệu. Người phụ trách phải chọn định dạng phù hợp với loại bản ghi, khả năng tương tác và điều kiện luật áp dụng.
+No single file type is optimal for all data. Accountable teams must select formats suited to record types, interoperability, and applicable legal conditions.
 
-| Định dạng | Phù hợp | Ưu điểm | Thách thức |
+| Format | Best suited for | Strengths | Challenges |
 | --- | --- | --- | --- |
-| **CSV** | Bản ghi dạng bảng: đơn hàng, giao dịch, sự kiện đơn giản | Phổ biến, dễ nhập vào bảng tính và công cụ dữ liệu | Quan hệ lồng nhau, kiểu dữ liệu, dấu phân cách, lỗi ký tự và mã dạng công thức |
-| **JSON** | Hồ sơ có đối tượng lồng nhau, nhiều nhóm dữ liệu và mối quan hệ | Thông dụng cho API, hỗ trợ cấu trúc phân cấp | Cần schema và cách biểu diễn giá trị null/thiếu nhất quán |
-| **XML** | Một số hệ thống trao đổi dữ liệu có schema XML | Có công cụ và tiêu chuẩn xác thực | Có thể dài, phức tạp, cần kiểm soát parser an toàn |
-| **Định dạng chuyên ngành mở** | Dữ liệu y tế, tài chính hoặc bản ghi chuyên biệt | Có thể giữ ngữ nghĩa và tăng tương tác khi có chuẩn được chấp nhận | Yêu cầu hiểu đúng tiêu chuẩn, phiên bản và khả năng tương thích |
-| **PDF/ảnh** | Bản trình bày để người dùng đọc, chứng từ | Dễ xem bằng mắt | Thường không thay thế gói cấu trúc cho mục đích chuyển dữ liệu |
+| **CSV** | Tabular records: orders, transactions, simple events | Ubiquitous, easy import into spreadsheets and data tools | Nested relations, data types, delimiters, encoding bugs, formula injection |
+| **JSON** | Profiles with nested objects, multiple groups and relations | Common for APIs, supports hierarchical structures | Needs schema and consistent null/missing conventions |
+| **XML** | Certain exchange systems with XML schemas | Mature tooling and validation standards | Verbose, complex, requires safe parser configuration |
+| **Open domain formats** | Healthcare, finance, or specialized records | Preserves semantics and boosts interop when standards exist | Requires mastering specs, versions, and compatibility |
+| **PDF / images** | Human-readable presentations, documents | Easy visual inspection | Usually cannot substitute for structured packages in portability |
 
-Một gói xuất có thể có **nhiều tệp**: JSON cho hồ sơ, CSV cho sự kiện lớn, README/dictionary cho trường và tệp riêng cho tài liệu đính kèm khi phù hợp. Việc có thêm PDF giải thích không làm sai mục đích, nhưng **không nên coi PDF đơn lẻ là đủ** nếu quyền được thực hiện yêu cầu định dạng có cấu trúc, thông dụng và máy đọc được.
+An export package may contain **multiple files**: JSON for profiles, CSV for large event logs, README/dictionary for fields, and separate files for attachments where appropriate. Including an explanatory PDF does no harm, yet **a standalone PDF should not be treated as sufficient** when the exercised right demands structured, commonly used, machine-readable formats.
 
-### 7.1. Mã hóa ký tự
+### 7.1. Character Encoding
 
-Nên dùng mã hóa ký tự rõ ràng, chẳng hạn **UTF-8**, để tên tiếng Việt và nội dung đa ngôn ngữ không bị biến dạng. Gói xuất cần có khai báo định dạng và công cụ giải nén phù hợp nếu được nén.
+Use explicit character encoding such as **UTF-8**, ensuring Vietnamese names and multilingual content are not corrupted. Export packages need format declarations and standard decompression tools if archived.
 
-### 7.2. Ngày giờ và múi giờ
+### 7.2. Dates, Times, and Timezones
 
-Thời gian cần có định dạng nhất quán, ví dụ chuẩn ISO 8601 với múi giờ hoặc quy ước UTC. Nếu chỉ xuất “06/07/2026”, hệ thống nhận có thể hiểu ngày và tháng khác nhau tùy quốc gia.
+Timestamps need consistent formats, such as ISO 8601 with timezone offsets or UTC conventions. Exporting `"06/07/2026"` leaves receiving systems ambiguous about day vs. month depending on locale.
 
-### 7.3. Đơn vị và tiền tệ
+### 7.3. Units and Currencies
 
-Một trường số “distance=10” chưa đủ nếu không biết **km hay m**. “amount=125000” cần biết **đơn vị tiền tệ**, thuế hoặc tính chất của số liệu. Dữ liệu có cấu trúc vẫn khó nhập lại nếu thiếu ngữ nghĩa.
+A numeric field `"distance=10"` is inadequate without knowing **km or m**. `"amount=125000"` needs **currency**, tax inclusion, or metric nature. Structured data remains hard to re-import without semantics.
 
-### 7.4. Giá trị thiếu và null
+### 7.4. Missing Values and Nulls
 
-Phải phân biệt:
+Distinguish:
 
-- Trường **không tồn tại** trong bản ghi.
-- Trường tồn tại nhưng giá trị **null**.
-- Chuỗi rỗng do người dùng để trống.
-- Dữ liệu đã bị xóa hoặc không còn được lưu.
-- Trường bị loại khỏi gói vì **không thuộc phạm vi quyền** hoặc nhằm bảo vệ người khác.
+- Field **does not exist** in record.
+- Field exists with value **`null`**.
+- Empty string intentionally left blank by user.
+- Data deleted or no longer stored.
+- Field omitted from package because **out of scope** or to protect others.
 
-Không nên đổi tất cả thành chuỗi rỗng khiến người nhận không biết dữ liệu chưa được thu hay đã bị loại.
+Do not convert everything into empty strings, leaving recipients unable to tell uncollected data from excluded data.
 
-### 7.5. Mã tham chiếu và quan hệ
+### 7.5. Reference Codes and Relationships
 
-Trong dữ liệu nhiều bảng, cần giữ mối liên hệ theo mã tham chiếu phù hợp (đơn – chi tiết đơn – trạng thái giao). Mã xuất phải tránh lộ khóa bí mật hoặc cho phép truy cập tài nguyên của người khác. Tránh xuất session token, API key, mật khẩu hoặc mã khôi phục dưới danh nghĩa “dữ liệu tài khoản”.
+In multi-table data, preserve relationships via suitable reference keys (order – line items – status). Exported keys must never expose secret keys or grant access to others' resources. Never export session tokens, API keys, passwords, or recovery codes under the label "account data".
 
-### 7.6. CSV và nguy cơ công thức khi mở bằng bảng tính
+### 7.6. CSV and Spreadsheet Formula Risks
 
-Nếu dữ liệu do người dùng nhập bắt đầu bằng ký tự khiến phần mềm bảng tính diễn giải thành công thức, việc mở CSV không an toàn có thể dẫn đến rủi ro **CSV/formula injection**. Khi thiết kế gói:
+If user-entered values start with characters interpreted by spreadsheet software as formulas, opening CSVs unsafely can cause **CSV/formula injection**. When designing packages:
 
-- Áp dụng escaping và quy tắc bảo vệ khi xuất cho ứng dụng bảng tính nếu cần.
-- Ghi rõ loại dữ liệu, mã hóa và khuyến cáo nhập **dưới dạng dữ liệu**, không thực thi.
-- Không phá hỏng khả năng tái sử dụng bằng cách sửa nội dung gốc không có kiểm soát.
-- Kiểm thử bằng những giá trị bắt đầu bằng ký tự đặc biệt và có dấu phân cách hoặc xuống dòng.
+- Apply escaping and protection rules for spreadsheet consumers where needed.
+- Clearly state data types, encoding, and advise importing **as data**, not executing.
+- Avoid corrupting reusability via uncontrolled alterations to original content.
+- Test with values starting with special characters, delimiters, or newlines.
 
-Kỹ thuật cụ thể phụ thuộc phần mềm đích và định dạng; không có một tiền tố escape giải quyết mọi công cụ.
+Specific mitigations depend on target software and format; no single escape prefix solves every tool.
 
-## 8. Mẫu gói dữ liệu có cấu trúc
+## 8. Structured Data Package Templates
 
-Giả sử một ứng dụng học tập có tính năng xuất **hồ sơ do người học cung cấp và hoạt động học được quan sát**, trong những điều kiện quyền/căn cứ phù hợp. Ví dụ dưới dùng dữ liệu giả.
+Suppose a learning app offers an export of **learner-provided profiles and observed learning activity**, under appropriate rights/bases. Examples below use synthetic data.
 
-### 8.1. JSON minh họa
+### 8.1. Illustrative JSON
 
 ~~~json
 {
@@ -321,9 +321,9 @@ Giả sử một ứng dụng học tập có tính năng xuất **hồ sơ do n
 }
 ~~~
 
-**Không nên tự đặt trường dataSubject chứa toàn bộ hồ sơ** rồi để hệ thống export tất cả. Những trường ở gói thực phải được xác định theo phạm vi quyền, loại dữ liệu liên quan, cơ sở xử lý và quyền của người khác. Thời gian trong mẫu chỉ để minh họa định dạng, không phải dữ liệu thật của cá nhân.
+**Do not blindly dump an entire profile into `dataSubject`** and export everything. Real package fields must be determined by scope of right, data categories, legal basis, and others' rights. Timestamps in the sample illustrate formatting only, not real personal data.
 
-### 8.2. CSV minh họa
+### 8.2. Illustrative CSV
 
 ~~~csv
 eventReference,courseReference,eventType,occurredAt
@@ -331,176 +331,176 @@ EVT-001,COURSE-101,lesson_completed,2026-02-01T14:10:00Z
 EVT-002,COURSE-101,lesson_started,2026-02-02T08:20:00Z
 ~~~
 
-Tệp CSV phải được tạo với escaping đúng cho dấu phẩy, dấu nháy kép và xuống dòng. Nếu mã tham chiếu có số 0 đầu, cần giữ nó **dưới dạng chuỗi**, không ép thành số làm thay đổi định danh.
+CSV files must escape commas, double quotes, and newlines properly. If reference codes have leading zeros, keep them **as strings**, never coercing to numbers that corrupt identifiers.
 
-### 8.3. Data dictionary đi kèm
+### 8.3. Accompanying Data Dictionary
 
-| Trường | Kiểu | Ý nghĩa | Nguồn |
+| Field | Type | Meaning | Origin |
 | --- | --- | --- | --- |
-| formatVersion | String | Phiên bản cấu trúc gói | Hệ thống xuất |
-| exportedAt | Timestamp ISO 8601 | Mốc tạo gói theo UTC | Hệ thống xuất |
-| displayName | String | Tên hiển thị người học khai | Chủ động cung cấp |
-| contactEmail | String | Email người học khai | Chủ động cung cấp |
-| courseReference | String | Mã tham chiếu khóa, không chứa khóa bí mật | Hệ thống nghiệp vụ |
-| enrolledAt | Timestamp hoặc null | Thời điểm đăng ký | Giao dịch người học thực hiện |
-| eventType | Enum | Loại sự kiện; định nghĩa trong danh mục mã | Hoạt động quan sát |
-| occurredAt | Timestamp | Thời điểm sự kiện phát sinh | Hoạt động quan sát |
+| formatVersion | String | Package structure version | Export system |
+| exportedAt | ISO 8601 Timestamp | Package creation time in UTC | Export system |
+| displayName | String | Learner-declared display name | Actively provided |
+| contactEmail | String | Learner-declared email | Actively provided |
+| courseReference | String | Course ref code, contains no secret keys | Business system |
+| enrolledAt | Timestamp or null | Enrollment timestamp | Learner-initiated transaction |
+| eventType | Enum | Event type; defined in code catalog | Observed activity |
+| occurredAt | Timestamp | Event occurrence timestamp | Observed activity |
 
-Dictionary giúp người nhận không phải đoán tên trường. Có thể bổ sung bảng enum, quy tắc làm tròn, trạng thái bị loại khỏi gói và tham chiếu thông tin schema.
+A dictionary prevents recipients from guessing field meanings. Enum tables, rounding rules, excluded states, and schema references can be added.
 
-### 8.4. Không đặt dữ liệu bí mật trong tài liệu mô tả
+### 8.4. Keep Secrets Out of Descriptive Files
 
-README hoặc manifest không nên chứa token truy cập, mật khẩu, khóa riêng, liên kết vĩnh viễn tới dữ liệu hoặc thông tin của người thứ ba. Gói xuất cần có **mục đích rõ, cấu trúc đủ dùng và mức thông tin cá nhân tối thiểu**.
+READMEs or manifests must not contain access tokens, passwords, private keys, permanent links to data, or third-party info. Exports need **clear purpose, sufficient structure, and minimal personal exposure**.
 
-## 9. Quy trình xử lý yêu cầu từ đầu đến cuối
+## 9. End-to-End Request Handling Workflow
 
-Việc xuất dữ liệu không bắt đầu ở nút “Tải xuống”. Nó bắt đầu từ **yêu cầu và việc xác định quyền phù hợp**.
+Data export does not start at a "Download" button. It starts with **the request and determining the applicable right**.
 
-### Bước 1 — Tiếp nhận yêu cầu
+### Step 1 — Intake Request
 
-Nhận yêu cầu qua kênh đã công bố hoặc kênh hợp lệ khác. Ghi nhận cá nhân muốn **nhận bản sao, chuyển dữ liệu, hoặc cả hai**, phạm vi dữ liệu, định dạng mong muốn nếu phù hợp và có yêu cầu chuyển trực tiếp không.
+Accept requests via published or other valid channels. Record whether the individual wants **a copy, data transfer, or both**, data scope, preferred format if applicable, and whether direct transfer is requested.
 
-Không nên buộc người dùng biết chính xác tên điều luật hoặc ID hệ thống mới được phục vụ. Nếu yêu cầu mơ hồ, có thể hướng dẫn làm rõ phạm vi nhưng không dùng việc hỏi lại để trì hoãn không hợp lý.
+Do not force users to know exact legal article names or system IDs to be served. If a request is ambiguous, guide scope clarification without using follow-up questions to cause unreasonable delay.
 
-### Bước 2 — Xác minh danh tính ở mức tương xứng
+### Step 2 — Proportionate Identity Verification
 
-Kiểm tra người yêu cầu có quyền đối với dữ liệu và tài khoản không. Xác minh phải **đủ an toàn để tránh lộ gói dữ liệu cho kẻ mạo danh**, nhưng không nên thu thêm giấy tờ nhạy cảm khi có phương án xác thực phù hợp ít xâm lấn hơn.
+Verify the requester holds rights to the data and account. Verification must be **secure enough to prevent leaking export packages to impersonators**, without collecting excessive sensitive documents when less intrusive authentication suffices.
 
-Đối với dữ liệu nhạy cảm hoặc gói có phạm vi lớn, mức bảo đảm danh tính có thể cần cao hơn. Không dùng liên kết email đã bị thay đổi hoặc số điện thoại không được xác minh như bằng chứng chắc chắn trong mọi trường hợp.
+For sensitive data or large packages, higher identity assurance may be needed. Never treat a recently changed email link or unverified phone number as definitive proof in every case.
 
-### Bước 3 — Xác định quyền và căn cứ pháp lý
+### Step 3 — Determine Applicable Right and Legal Basis
 
-Đầu mối phụ trách phân tích:
+Accountable owners analyze:
 
-- Cá nhân và dịch vụ liên quan.
-- Quyền nào đang được thực hiện, điều kiện và ngoại lệ.
-- Nhóm dữ liệu phù hợp theo nguồn gốc và cách xử lý.
-- Các hoạt động có dữ liệu của người khác.
-- Thời hạn xử lý và những yêu cầu phản hồi theo luật áp dụng.
+- Concerned individual and services.
+- Which right is exercised, conditions, and exceptions.
+- Qualifying data categories by origin and processing method.
+- Activities involving others' data.
+- Deadlines and response requirements under applicable law.
 
-Nếu một phần yêu cầu không thuộc quyền chuyển dữ liệu nhưng có thể thuộc quyền truy cập hoặc tính năng xuất khác, cần phân loại và phản hồi chính xác. **Không dùng một danh mục kỹ thuật để thay thế quyết định phạm vi quyền.**
+If part of a request falls outside portability yet fits access or another export feature, classify and respond accurately. **Do not let a technical field list replace legal scope decisions.**
 
-### Bước 4 — Khám phá nguồn và bản sao
+### Step 4 — Discover Sources and Copies
 
-Lập danh sách nguồn dữ liệu liên quan: database, hồ sơ tài khoản, event store, ứng dụng di động, kho phân tích, nhà cung cấp theo chỉ dẫn, hàng đợi và bản sao thích hợp. Phân biệt **nguồn dữ liệu chính**, **dữ liệu quan sát**, **dữ liệu suy luận** và **bản sao**.
+List relevant data sources: databases, account records, event stores, mobile apps, analytics warehouses, instructed vendors, queues, and relevant copies. Distinguish **primary data sources**, **observed data**, **inferred data**, and **copies**.
 
-Tránh thiếu những dữ liệu đủ điều kiện chỉ vì chúng ở dịch vụ khác; cũng tránh xuất bản sao trùng lặp không tạo giá trị. Data lineage là đầu vào quan trọng.
+Avoid missing eligible data merely because it resides in another service; avoid exporting duplicate copies that add no value. Data lineage is a crucial input.
 
-### Bước 5 — Lọc, kiểm tra quyền người khác và tối thiểu hóa gói
+### Step 5 — Filter, Check Others' Rights, and Minimize Package
 
-Lọc theo đúng người, dữ liệu và phạm vi được xác định. Kiểm tra dữ liệu hỗn hợp có thông tin người khác hoặc thông tin không thuộc phạm vi. Loại trừ bí mật xác thực, khóa hệ thống và những nội dung không được phép hoặc không cần cung cấp.
+Filter to the exact person, data, and determined scope. Check mixed records for others' info or out-of-scope details. Strip authentication secrets, system keys, and unpermitted/unnecessary content.
 
-**Tối thiểu hóa ở đây không có nghĩa tự ý cắt bỏ dữ liệu thuộc phạm vi quyền.** Nó nghĩa là tránh đưa vào gói dữ liệu ngoài phạm vi hoặc không cần để thực thi đúng quyền.
+**Minimization here does not mean arbitrarily cutting data within right scope.** It means avoiding packing out-of-scope or unneeded data into the export.
 
-### Bước 6 — Chuyển đổi thành cấu trúc dùng được
+### Step 6 — Transform into Usable Structure
 
-Xuất theo schema đã được kiểm soát, dùng định dạng thông dụng và máy đọc được. Kiểm tra UTF-8, mốc thời gian, mã tham chiếu, đơn vị và liên kết giữa các bản ghi. Tạo data dictionary khi cần.
+Export under controlled schemas using commonly used, machine-readable formats. Check UTF-8, timestamps, reference codes, units, and inter-record links. Generate a data dictionary when needed.
 
-### Bước 7 — Xác minh chất lượng và bảo mật
+### Step 7 — Verify Quality and Security
 
-Đối chiếu số bản ghi, khoảng thời gian, nguồn dữ liệu, tính nhất quán, nguy cơ lộ dữ liệu người khác và khả năng mở bằng công cụ thông dụng. Đảm bảo tệp không chứa token, mật khẩu hoặc thông tin nội bộ không thuộc phạm vi.
+Reconcile record counts, time ranges, data sources, consistency, third-party leakage risks, and openability in standard tools. Ensure files contain no tokens, passwords, or out-of-scope internal details.
 
-### Bước 8 — Giao gói hoặc chuyển trực tiếp
+### Step 8 — Deliver Package or Transfer Directly
 
-Cung cấp qua kênh được bảo vệ, chỉ cho người đã xác minh hoặc controller đích được xác định đúng khi điều kiện cho phép. Với chuyển trực tiếp, phải kiểm tra khả năng kỹ thuật và phạm vi được yêu cầu trước khi tạo kết nối.
+Deliver via protected channels solely to the verified requester or properly verified target controller where conditions allow. For direct transfers, verify technical feasibility and requested scope before establishing connections.
 
-### Bước 9 — Hoàn tất, phản hồi và xóa tệp tạm
+### Step 9 — Complete, Respond, and Clean Up Temporary Files
 
-Ghi nhận yêu cầu được xử lý ra sao, những phần không được cung cấp và lý do phù hợp nếu luật yêu cầu. Xóa hoặc giới hạn lưu gói xuất tạm, bản sao trong queue/cache và token tải. **Không tự xóa dữ liệu gốc** nếu không có yêu cầu và căn cứ xóa tương ứng.
+Log how the request was handled, omitted portions, and appropriate reasons if law requires. Delete or bound retention of temporary exports, queue/cache copies, and download tokens. **Never auto-delete source data** without a corresponding erasure request and valid ground.
 
-### Bước 10 — Cải tiến
+### Step 10 — Improve
 
-Ghi các nguồn bị thiếu, trường khó hiểu, dữ liệu trùng hoặc lỗi xuất và cập nhật data catalog, schema và kiểm thử cho yêu cầu sau. Hồ sơ vận hành phải được bảo vệ và có thời hạn lưu riêng.
+Log missing sources, confusing fields, duplicates, or export bugs, updating the data catalog, schemas, and tests for future requests. Operational records must be protected under a dedicated retention schedule.
 
-## 10. Sơ đồ hành trình và điểm kiểm soát
+## 10. Journey Diagram and Checkpoints
 
 ~~~mermaid
 flowchart TD
-    A[Tiếp nhận yêu cầu nhận hoặc chuyển dữ liệu] --> B[Xác minh người yêu cầu ở mức phù hợp]
-    B --> C[Xác định quyền, điều kiện và phạm vi]
-    C --> D{Yêu cầu đủ điều kiện cho dữ liệu nào?}
-    D -- Chưa rõ --> E[Đánh giá pháp lý hoặc làm rõ phạm vi]
+    A[Receive request to receive or transfer data] --> B[Verify requester proportionately]
+    B --> C[Identify right, conditions, and scope]
+    C --> D{Which data qualifies for the request?}
+    D -- Unclear --> E[Legal review or clarify scope]
     E --> C
-    D -- Có phần đủ điều kiện --> F[Truy xuất nguồn và data lineage]
-    F --> G[Lọc dữ liệu thuộc phạm vi, xem quyền người khác]
-    G --> H[Tạo gói có cấu trúc và data dictionary]
-    H --> I[Kiểm tra toàn vẹn, bảo mật và khả năng đọc]
-    I --> J{Nhận gói hay chuyển trực tiếp?}
-    J -- Nhận --> K[Giao gói an toàn cho người yêu cầu]
-    J -- Chuyển trực tiếp --> L[Xác minh controller đích và tính khả thi]
-    L --> M[Chuyển an toàn đúng phạm vi]
-    K --> N[Phản hồi, ghi bằng chứng và xóa bản tạm]
+    D -- Qualifying parts exist --> F[Query sources and data lineage]
+    F --> G[Filter in-scope data, check others' rights]
+    G --> H[Build structured package and data dictionary]
+    H --> I[Verify integrity, security, and readability]
+    I --> J{Receive package or direct transfer?}
+    J -- Receive --> K[Deliver package securely to requester]
+    J -- Direct transfer --> L[Verify target controller and feasibility]
+    L --> M[Transfer securely within exact scope]
+    K --> N[Respond, log evidence, and delete temp copies]
     M --> N
 ~~~
 
-Sơ đồ là **mẫu workflow**, không kết luận điều kiện quyền hoặc thời hạn theo mọi quốc gia. Tại mỗi điểm điều kiện chưa được xác minh, quy trình phải có người phụ trách đánh giá thay vì tự động cung cấp hoặc từ chối toàn bộ.
+The diagram is a **workflow template**, not a conclusion on rights conditions or deadlines in every country. At each unverified decision point, workflows must route to an accountable reviewer rather than auto-approving or denying everything.
 
-## 11. Xác minh danh tính và tránh xuất nhầm dữ liệu
+## 11. Identity Verification and Preventing Wrong Exports
 
-Quyền nhận dữ liệu có cấu trúc có thể tạo ra **gói dữ liệu tập trung**, chứa thông tin vốn đang phân tán trong nhiều hệ thống. Một sai sót xác minh hoặc đường dẫn tải có thể gây lộ toàn bộ lịch sử cá nhân.
+The right to structured data can create a **centralized data package** consolidating details normally spread across systems. A verification or download-link mistake can expose an entire personal history.
 
-### 11.1. Các rủi ro cụ thể
+### 11.1. Specific Risks
 
-1. Người tấn công chiếm được phiên người dùng và yêu cầu export.
-2. API bỏ qua phân quyền tenant và lấy cả hồ sơ của khách khác.
-3. Nhân viên hỗ trợ gửi gói đến email khác với địa chỉ đã được xác minh.
-4. Liên kết tải có thể được đoán, được lưu trong log hoặc không hết hạn.
-5. Tệp tạm nằm trong bucket cho phép truy cập công khai.
-6. Mã job của người dùng A được người dùng B truy cập do kiểm tra ID không đầy đủ.
-7. Gói xuất có dữ liệu nhạy cảm được gửi trực tiếp trong email không có bảo vệ thích hợp.
+1. An attacker hijacks a user session and triggers an export.
+2. An API bypasses tenant isolation and pulls another customer's records.
+3. Support staff sends the package to an unverified email address.
+4. Download links are guessable, logged in plaintext, or never expire.
+5. Temporary files sit in a publicly readable storage bucket.
+6. User A's job ID is accessed by User B due to incomplete ID authorization checks.
+7. Sensitive export packages sent directly in unprotected emails.
 
-### 11.2. Biện pháp cần xem xét
+### 11.2. Measures to Consider
 
-- Kiểm tra **xác thực và phân quyền theo đúng chủ thể** tại điểm tiếp nhận, tạo gói và tải gói.
-- Dùng cơ chế xác minh bổ sung theo rủi ro trong trường hợp phù hợp.
-- Áp dụng nguyên tắc ít quyền cho export worker và kho tạm.
-- Tạo mã gói khó đoán, token truy cập có phạm vi và thời hạn ngắn theo chính sách; không đưa token vào log.
-- Bảo vệ kết nối và dữ liệu lưu tạm bằng biện pháp tương xứng, có thể gồm mã hóa phù hợp.
-- Giới hạn truy cập và số lần tải khi cần, chống lạm dụng và phát hiện bất thường.
-- Định kỳ dọn gói tạm, queue và metadata theo lịch lưu.
-- Có kênh phản hồi an toàn khi không thể cung cấp qua phương thức được yêu cầu.
+- Enforce **authentication and subject-scoped authorization** at intake, package creation, and download.
+- Apply risk-based step-up verification where appropriate.
+- Apply least privilege to export workers and temporary storage.
+- Generate unguessable package IDs and short-lived, scope-limited download tokens; never log tokens.
+- Protect transport and temporary storage proportionately, potentially including appropriate encryption.
+- Limit access and download counts when needed; mitigate abuse and detect anomalies.
+- Periodically purge temporary packages, queues, and metadata per retention schedule.
+- Provide secure fallback delivery channels when requested methods are unavailable.
 
-Những biện pháp này cần được chọn **theo mô hình rủi ro thực tế**, không tạo thêm bước xác minh quá mức gây cản trở việc thực hiện quyền hợp lệ.
+Choose measures **according to real threat models**, without adding excessive friction blocking valid rights.
 
-### 11.3. Không đưa toàn bộ dữ liệu vào audit log
+### 11.3. Do Not Dump Full Data into Audit Logs
 
-Audit nên ghi những dữ kiện như: mã yêu cầu, trạng thái, mốc thao tác, thành phần thực thi, mã gói và kết quả giao ở mức cần thiết. **Không log toàn bộ tệp xuất, token tải, mã xác thực hoặc nội dung nhạy cảm** chỉ để phục vụ điều tra về sau.
+Audits should record facts such as request ID, status, action timestamps, executing components, package ID, and delivery outcomes at needed levels. **Never log entire export files, download tokens, verification codes, or sensitive contents** just for potential future debugging.
 
-## 12. Chuyển dữ liệu trực tiếp sang controller khác
+## 12. Direct Transfer to Another Controller
 
-### 12.1. Ý nghĩa của chuyển trực tiếp
+### 12.1. Meaning of Direct Transfer
 
-Trong khung như Điều 20 GDPR, người liên quan có thể yêu cầu dữ liệu được chuyển **trực tiếp từ controller này sang controller khác**, khi khả thi về mặt kỹ thuật. Mục tiêu là giảm việc người dùng phải tải một gói rồi tự chuyển bằng tay.
+In frameworks like GDPR Article 20, the data subject may request data be transmitted **directly from one controller to another**, where technically feasible. The goal is sparing users manual download-and-upload steps.
 
-Tuy nhiên, “khả thi” không có nghĩa **mọi dịch vụ bắt buộc phải có API tương thích với mọi đối thủ cạnh tranh**, và không nên bị dùng như lý do mặc định để từ chối nếu có cách chuyển thực tế phù hợp.
+However, "feasible" does not mean **every service must maintain APIs compatible with every competitor**, nor should it serve as a default excuse to refuse when practical transfer mechanisms exist.
 
-### 12.2. Các câu hỏi trước khi thực hiện
+### 12.2. Pre-Transfer Questions
 
-- Người dùng đã yêu cầu chuyển cho **đúng tổ chức đích** nào?
-- Có đủ cách xác thực/ủy quyền hợp lệ để tránh chuyển nhầm hoặc mạo danh?
-- Controller đích có kênh nhận dữ liệu được xác minh không?
-- Định dạng và phạm vi chuyển có được thống nhất mà không mở rộng dữ liệu không?
-- Có thông tin của người khác cần bảo vệ không?
-- Trách nhiệm sau khi nhận và thông báo liên quan được xác định ra sao?
-- Có cách phản hồi lỗi, tiếp tục, hủy hoặc retry mà không tạo bản sao vô hạn không?
+- Which **exact target organization** did the user request transfer to?
+- Are valid authentication/authorization controls sufficient to prevent misrouting or impersonation?
+- Does the target controller provide a verified receiving channel?
+- Are transfer format and scope agreed without expanding data exposure?
+- Is there others' info requiring protection?
+- How are post-receipt responsibilities and relevant notices defined?
+- Are error handling, resumption, cancellation, or retries handled without creating infinite copies?
 
-Một kết nối API có thể đáp ứng kỹ thuật truyền nhưng vẫn thiếu kiểm soát mục đích, quyền, dữ liệu của bên thứ ba hoặc xác minh đích. Phải xử lý cả hai khía cạnh **khả thi về kỹ thuật** và **điều kiện pháp lý**.
+An API connection may solve transport technically while still lacking purpose controls, permissions, third-party checks, or target verification. Address both **technical feasibility** and **legal conditions**.
 
-### 12.3. Ba mô hình trao đổi
+### 12.3. Three Exchange Models
 
-| Mô hình | Cách thực hiện | Điểm mạnh | Điều cần chú ý |
+| Model | How it works | Strengths | What to watch |
 | --- | --- | --- | --- |
-| **Người dùng tải xuống rồi tự nhập** | Cung cấp CSV/JSON và hướng dẫn nhập | Dễ áp dụng khi không có kết nối trực tiếp | Người dùng tự quản lý tệp nhạy cảm; nguy cơ gửi nhầm |
-| **Chuyển trực tiếp qua API** | Controller gửi đúng phạm vi đến endpoint đã xác minh | Giảm thao tác thủ công | Xác minh đích, ủy quyền, giới hạn dữ liệu, lỗi/retry |
-| **Trao đổi qua cơ chế liên thông được thống nhất** | Hai hệ thống dùng chuẩn mở hoặc bộ schema đã thỏa thuận | Giữ ngữ nghĩa và tương thích tốt | Phiên bản, quản trị schema, trách nhiệm và điều kiện xử lý |
+| **User downloads then imports** | Provide CSV/JSON and import guide | Easy when no direct link exists | User handles sensitive file; risk of mis-sending |
+| **Direct transfer via API** | Controller sends exact scope to verified endpoint | Eliminates manual steps | Target verification, authorization, data bounds, errors/retries |
+| **Agreed interoperability exchange** | Both systems use open standards or agreed schemas | Preserves semantics and strong compatibility | Versioning, schema governance, liability, processing conditions |
 
-### 12.4. Việc chuyển không làm nhà cung cấp cũ “mất” mọi nghĩa vụ
+### 12.4. Transfer Does Not Erase All Obligations of the Old Provider
 
-Sau khi chuyển, bên cũ có thể còn nghĩa vụ lưu chứng từ, hỗ trợ yêu cầu quyền hoặc xóa bản tạm; bên mới có trách nhiệm xử lý dữ liệu nhận theo vai trò và mục đích của mình. **Không coi hành động chuyển dữ liệu là sự đồng ý cho mọi mục đích mà bên mới có thể nghĩ đến**.
+Post-transfer, the old party may retain duties to store transaction records, assist with rights requests, or delete temp files; the new party is responsible for processing received data per its own role and purposes. **Never treat data transfer as blanket consent for whatever purposes the new party imagines.**
 
-## 13. Ví dụ TypeScript: thiết kế export an toàn
+## 13. TypeScript Example: Designing Safe Exports
 
-Đoạn mã minh họa **tách dữ liệu cho gói xuất bằng allowlist và phạm vi tài khoản**. Nó không phải một endpoint production, không tự kiểm tra toàn bộ điều kiện pháp lý và không nên sử dụng nguyên bản làm cơ chế cung cấp dữ liệu nhạy cảm.
+The snippet illustrates **isolating export data via an allowlist and account scope**. It is not a production endpoint, does not evaluate full legal conditions, and should not be used verbatim for sensitive data delivery.
 
 ~~~ts
 type LearningRecord = {
@@ -538,8 +538,8 @@ function preparePortableEvents(
     return null;
   }
 
-  // Bảo vệ theo chủ thể; áp dụng filter ngay tại tầng truy vấn
-  // trong hệ thống thật để tránh nạp dữ liệu người khác vào RAM.
+  // Enforce subject isolation; filter at the query layer
+  // in real systems to avoid loading others' data into RAM.
   const subjectRecords = records.filter(
     record => record.ownerAccountId === context.requestedAccountId
   );
@@ -551,17 +551,17 @@ function preparePortableEvents(
   }));
 }
 
-// Gói minh họa KHÔNG chứa internalRiskScore, sessionToken, staffNote.
-// Trước khi xuất thật còn phải đánh giá:
-// - Dữ liệu thuộc phạm vi quyền hay không.
-// - Quyền và tự do của những người khác.
-// - Tính toàn vẹn, lưu tạm, xác thực tải và hết hạn truy cập.
-// - Nơi lưu gói, nhật ký và quy trình xóa gói tạm.
+// Illustrative package EXCLUDES internalRiskScore, sessionToken, staffNote.
+// Before real export, also evaluate:
+// - Whether data falls within right scope.
+// - Rights and freedoms of others.
+// - Integrity, temp storage, download auth, and access expiry.
+// - Package storage location, logs, and temp package deletion flow.
 ~~~
 
-**Giới hạn quan trọng:** Hai cờ boolean trong ví dụ **không phải bằng chứng pháp lý**. Hệ thống thật cần một quy trình phê duyệt đáng tin cậy, xác thực người yêu cầu, đánh giá theo đúng hoạt động xử lý và quyền, chống truy cập chéo tài khoản, giới hạn kích thước, bảo vệ dữ liệu tạm và cơ chế kiểm toán. Việc loại trường staffNote ở ví dụ không kết luận mọi ghi chú nhân viên luôn nằm ngoài mọi quyền.
+**Important limitations:** Two boolean flags in the example **are not legal proof**. Production systems need trusted approval workflows, requester authentication, activity- and right-specific assessment, cross-account protection, size limits, temp data protection, and auditing. Excluding `staffNote` in this example does not imply every staff note falls outside all rights.
 
-### 13.1. API contract minh họa
+### 13.1. Illustrative API Contract
 
 ~~~yaml
 operation: "request_portable_export"
@@ -570,7 +570,7 @@ export_scope:
   data_categories:
     - "profile_fields_provided_by_subject"
     - "eligible_observed_learning_events"
-  selected_date_range: "Có thể chọn theo phạm vi yêu cầu"
+  selected_date_range: "Selectable per request scope"
 format_options:
   - "application/json"
   - "text/csv"
@@ -588,292 +588,292 @@ verification:
   - "no_other_subject_records"
   - "no_credentials_in_export"
   - "temporary_files_expire"
-retention: "Theo lịch đã phê duyệt cho gói tạm và audit"
+retention: "Per approved schedule for temp packages and audits"
 ~~~
 
-Mẫu này diễn đạt **thiết kế quản trị và kiểm soát**, không phải đặc tả giao thức hoặc lời khẳng định các điều kiện pháp lý đã tự động đạt.
+This template expresses **governance and control design**, not a protocol spec or assertion that legal conditions are automatically met.
 
-## 14. Kiểm tra tính toàn vẹn và khả năng dùng lại
+## 14. Verifying Integrity and Reusability
 
-### 14.1. Gói đúng định dạng nhưng thiếu bản ghi
+### 14.1. Valid Format Yet Missing Records
 
-Một hệ thống có thể xuất JSON hợp lệ nhưng chỉ lấy 1000 bản ghi đầu tiên. Nếu phạm vi yêu cầu có 20.000 bản ghi đủ điều kiện, vấn đề nằm ở **tính đầy đủ**, không phải định dạng.
+A system may output valid JSON containing only the first 1,000 records. If the requested scope holds 20,000 eligible records, the failure lies in **completeness**, not format.
 
-Đối với dữ liệu lớn, cần xác định cách phân trang, đồng bộ snapshot, xử lý bản ghi được cập nhật trong lúc xuất, kiểm soát lỗi và đối chiếu số lượng. Không tạo gói trùng lặp hoặc thiếu dữ liệu do job retry.
+For large datasets, design pagination, snapshot consistency, handling updates mid-export, error controls, and count reconciliation. Prevent duplicate or incomplete packages from job retries.
 
-### 14.2. Quan hệ và thứ tự thời gian
+### 14.2. Relationships and Chronological Order
 
-Gói sự kiện cần giữ mốc thời gian và mã liên kết ổn định đủ để người dùng dựng lại lịch sử. Nếu xuất thông tin đơn và mặt hàng ở hai tệp, mã tham chiếu cần cho phép đối chiếu. Nếu dùng nhiều múi giờ, phải mô tả cách chuyển đổi.
+Event packages must keep timestamps and stable link IDs sufficient to reconstruct history. If orders and line items export into two files, reference keys must join cleanly. If multiple timezones are used, document conversion rules.
 
-### 14.3. Tự động kiểm thử schema
+### 14.3. Automated Schema Testing
 
-Một bộ kiểm thử có thể gồm:
+A test suite may include:
 
-| Phép thử | Lỗi cần phát hiện |
+| Test | Failure to catch |
 | --- | --- |
-| Parse JSON/CSV | Tệp lỗi cú pháp, encoding không đúng |
-| Kiểm tra schema | Thiếu trường bắt buộc, sai kiểu dữ liệu |
-| Kiểm tra ngày giờ | Mốc thời gian không có múi giờ, định dạng mơ hồ |
-| Kiểm tra quan hệ | Mã khóa học/đơn không khớp bản ghi liên quan |
-| So khớp phạm vi | Thiếu trang, sai kỳ dữ liệu, dư tenant khác |
-| Kiểm tra dữ liệu nhạy cảm ngoài phạm vi | Token, mật khẩu, thông tin người khác |
-| Kiểm tra khả năng nhập lại | Hệ thống thử nghiệm đọc được trường, danh mục mã và mối quan hệ |
-| Kiểm tra quyền tải | Người không được phép không thể tải gói |
-| Kiểm tra vòng đời gói | Tệp, link và queue tạm hết hạn/xóa theo thiết kế |
+| Parse JSON/CSV | Syntax errors, wrong character encoding |
+| Schema check | Missing mandatory fields, wrong data types |
+| Datetime check | Timestamps lacking timezone, ambiguous formats |
+| Relation check | Course/order IDs mismatching related records |
+| Scope matching | Missing pages, wrong date window, leaked other tenants |
+| Out-of-scope sensitive data | Tokens, passwords, others' details |
+| Re-import check | Test system parses fields, code catalogs, and relations |
+| Download auth check | Unauthorized users unable to download package |
+| Package lifecycle check | Temp files, links, queues expire/delete per design |
 
-Không dùng dữ liệu cá nhân thật trong bộ test không được bảo vệ. Có thể dùng dữ liệu giả, các chuỗi Unicode tiếng Việt, ID có số 0 đầu, ký tự đặc biệt và bản ghi nhiều trang.
+Never use real personal data in unprotected test suites. Use synthetic data, Vietnamese Unicode strings, leading-zero IDs, special characters, and multi-page datasets.
 
-### 14.4. Không bảo đảm “nhập vào mọi đối thủ” nhưng phải giảm cản trở không cần thiết
+### 14.4. No Guarantee of "Import into Every Competitor", Yet Remove Unneeded Barriers
 
-Quyền nhận dữ liệu theo định dạng máy đọc được không đồng nghĩa bất kỳ ứng dụng nào cũng phải nhập được ngay mà không cần ánh xạ. Tuy nhiên, việc xuất một định dạng kỳ dị, thiếu tài liệu và không có công cụ nào đọc được có thể đi ngược mục tiêu hữu ích của khả năng chuyển dữ liệu.
+The right to machine-readable data does not mean any app must import it instantly with zero mapping. Yet exporting an obscure, undocumented format unreadable by standard tools undermines portability's purpose.
 
-Tổ chức nên **ưu tiên định dạng mở, thông dụng, có phiên bản và data dictionary**, nhất là khi dữ liệu gồm nhiều bản ghi.
+Organizations should **prefer open, common, versioned formats with a data dictionary**, especially for multi-record datasets.
 
-## 15. Phối hợp nhà cung cấp và nguồn dữ liệu phân tán
+## 15. Coordinating Vendors and Distributed Data Sources
 
-Một ứng dụng có thể lưu profile trong database chính, sự kiện trong data warehouse, thanh toán ở nhà cung cấp ngoài và hỗ trợ khách ở SaaS khác. Việc thực hiện quyền không nên chỉ phụ thuộc vào một nút SQL trên bảng users.
+An application may store profiles in a primary database, events in a data warehouse, payments at an external processor, and customer support in another SaaS. Fulfilling rights must not rely solely on a SQL button on the `users` table.
 
-### 15.1. Bản đồ hệ thống theo quyền
+### 15.1. Rights-Based System Map
 
-| Nguồn | Dữ liệu có thể liên quan | Việc cần xem xét |
+| Source | Potentially relevant data | What to examine |
 | --- | --- | --- |
-| Hệ thống tài khoản | Trường người dùng khai và cấu hình | Phạm vi trường, kiểu dữ liệu và quyền truy cập |
-| Hệ thống giao dịch | Đơn, thanh toán, dịch vụ người dùng thực hiện | Dữ liệu đủ điều kiện, thông tin người khác, nghĩa vụ lưu chứng từ |
-| Event store | Dữ liệu quan sát theo thời gian | Phân trang, retention và căn cứ xử lý |
-| Kho phân tích | Bản sao, dữ liệu dẫn xuất/suy luận | Phân biệt dữ liệu quan sát và kết quả phân tích |
-| Nhà cung cấp SaaS | Thông tin được xử lý thay mặt hoặc vì mục đích riêng | Vai trò, hợp đồng, hỗ trợ quyền và phạm vi trả dữ liệu |
-| Kho tệp/đính kèm | Dữ liệu người dùng tải lên | Định dạng gốc, nội dung hỗn hợp, an toàn tệp |
-| Log/backup | Bản sao phục vụ vận hành/phục hồi | Điều kiện quyền, bảo mật, dữ liệu người khác, khả năng truy xuất |
+| Account system | User-declared fields and settings | Field scope, data types, access permissions |
+| Transaction system | Orders, payments, user-executed services | Qualifying data, others' info, document retention duties |
+| Event store | Time-series observed data | Pagination, retention, legal basis |
+| Analytics warehouse | Copies, derived/inferred data | Separate observed data from analytics outputs |
+| SaaS vendors | Info processed on behalf or own purposes | Roles, contracts, rights assistance, return scope |
+| File / attachment store | User-uploaded files | Original format, mixed content, file safety |
+| Logs / backups | Operational/recovery copies | Right conditions, security, others' data, retrievability |
 
-Không tự coi **mọi bản sao** là một tập dữ liệu mới phải xuất trùng lặp. Cần truy vết nguồn chính, lọc dữ liệu phù hợp và giải thích những phạm vi luật cho phép hoặc không yêu cầu.
+Do not treat **every copy** as a new dataset requiring duplicate export. Trace canonical sources, filter appropriately, and explain scopes legally permitted or excluded.
 
-### 15.2. Hợp đồng với processor
+### 15.2. Processor Contracts
 
-Nếu một bên xử lý dữ liệu thay mặt controller, quan hệ giữa các bên có thể cần quy định hỗ trợ thực hiện quyền của chủ thể dữ liệu theo pháp luật tương ứng. Khi thiết kế hệ thống, cần xác định:
+If a party processes data on the controller's behalf, inter-party agreements may need clauses supporting data subject rights under applicable law. When designing systems, clarify:
 
-- Ai tiếp nhận yêu cầu và ai có quyền quyết định phạm vi?
-- Nhà cung cấp có thể tìm và trả đúng dữ liệu trong hệ thống của họ không?
-- Có cấu trúc và phương thức xuất phù hợp không?
-- Có kiểm soát truy cập, hạn lưu và xóa tệp tạm không?
-- Làm thế nào tránh chồng chéo hoặc chuyển thẳng cho một bên chưa được xác minh?
+- Who receives requests and who decides scope?
+- Can the vendor locate and return exact data in their systems?
+- Are export structures and methods suitable?
+- Are access controls, retention limits, and temp file deletions enforced?
+- How to prevent overlaps or forwarding straight to unverified recipients?
 
-Không giao toàn bộ quyết định pháp lý cho một API của vendor chỉ vì vendor cung cấp chức năng “Export all”.
+Never outsource legal decisions to a vendor API simply because the vendor offers an "Export all" button.
 
-### 15.3. Mục đích xử lý khác nhau dẫn đến phạm vi khác nhau
+### 15.3. Different Processing Purposes Lead to Different Scopes
 
-Một dữ liệu như email có thể được dùng cho đăng nhập, gửi giao dịch và quảng cáo, với điều kiện xử lý khác nhau. Việc xác định phạm vi quyền chuyển dữ liệu cần dựa vào **hoạt động xử lý và các điều kiện pháp lý**, không chỉ tên cột email.
+Data like an email may serve login, transactional messaging, and advertising under different processing conditions. Determining portability scope must rest on **processing activities and legal conditions**, not just the `email` column name.
 
-## 16. Lưu giữ, xóa và quyền sau khi chuyển dữ liệu
+## 16. Retention, Deletion, and Rights After Data Transfer
 
-### 16.1. Gói tạm là dữ liệu cá nhân cần bảo vệ
+### 16.1. Temporary Packages Are Personal Data Requiring Protection
 
-Khi xuất, hệ thống tạo ra **bản sao tập trung mới**. Cần quyết định:
+Exporting creates a **new centralized copy**. Decide:
 
-- Gói lưu ở đâu, có mã hóa hoặc biện pháp bảo vệ phù hợp không?
-- Ai có thể tải và được phép tải trong bao lâu?
-- Có bản sao ở CDN, cache, hàng đợi, hệ thống sao lưu hoặc log không?
-- Khi kết thúc, gói và token tải được vô hiệu hóa hoặc xóa thế nào?
-- Dữ liệu kiểm toán còn được giữ bao lâu và vì sao?
+- Where is the package stored, and is encryption or proportionate protection applied?
+- Who can download it and for how long?
+- Do copies sit in CDNs, caches, queues, backups, or logs?
+- Upon completion, how are packages and download tokens invalidated or deleted?
+- How long is audit metadata kept and why?
 
-Không lưu gói export vĩnh viễn chỉ để tránh tạo lại khi người dùng muốn tải sau này. Nếu tổ chức cần lưu theo nghĩa vụ hoặc mục đích phù hợp, phải đánh giá và hạn chế tương ứng.
+Never retain export packages indefinitely just to avoid regenerating them if users download later. If retention is needed for valid duties or purposes, assess and restrict accordingly.
 
-### 16.2. Dữ liệu nguồn không tự xóa sau export
+### 16.2. Source Data Is Not Auto-Deleted Post-Export
 
-Việc nhận gói chuyển dữ liệu là **một hoạt động khác** với yêu cầu xóa. Đối với dữ liệu gốc, có thể còn:
+Receiving a portable package is **a separate operation** from requesting erasure. For original data, there may still be:
 
-- Hoạt động dịch vụ đang diễn ra.
-- Giao dịch và nghĩa vụ lưu chứng từ.
-- Yêu cầu hoặc tranh chấp chưa hoàn tất.
-- Lựa chọn/xử lý cá nhân muốn chấm dứt theo quyền và điều kiện luật định.
+- Ongoing active services.
+- Transactions and statutory document retention duties.
+- Open requests or disputes.
+- Choices/processing the individual wishes to end under statutory rights and conditions.
 
-Không nên dùng một công tắc “Export & Delete” mà không giải thích riêng hai hệ quả. Cần làm rõ quyền xóa, ngoại lệ và phạm vi của từng yêu cầu theo luật áp dụng.
+Do not use a single "Export & Delete" switch without separately explaining both consequences. Clarify erasure rights, exceptions, and scope of each request under applicable law.
 
-### 16.3. Sau khi chuyển cho bên mới
+### 16.3. After Transfer to a New Party
 
-Bên nhận mới có thể chịu trách nhiệm và nghĩa vụ riêng đối với dữ liệu được tiếp nhận. Người dùng cần biết họ đang chuyển dữ liệu cho bên nào, loại gì và mục đích dự kiến trong phạm vi thông tin phải cung cấp.
+The new recipient may bear separate responsibilities and obligations for received data. Users must know which party receives their data, what types, and expected purposes within required disclosure scope.
 
-Không nên hứa controller cũ có thể tự động kiểm soát mọi cách bên mới dùng dữ liệu sau khi chuyển; phạm vi trách nhiệm và điều kiện xử lý phải được xác định theo vai trò và pháp luật liên quan.
+Do not promise the old controller can automatically control how the new party uses data post-transfer; liability and processing conditions are governed by roles and relevant laws.
 
-## 17. Liên hệ với Privacy by Design và quyền riêng tư toàn vòng đời
+## 17. Connection to Privacy by Design and Full Lifecycle Privacy
 
-Một thiết kế tốt không chờ tới khi có yêu cầu đầu tiên mới nghĩ đến khả năng xuất dữ liệu. Ngay khi xây cơ sở dữ liệu, API hoặc tính năng theo dõi, cần cân nhắc:
+Good design does not wait for the first request to think about exportability. When designing databases, APIs, or tracking features, consider:
 
-1. **Nguồn gốc dữ liệu:** Biết dữ liệu nào người dùng nhập, dữ liệu nào được quan sát, suy luận hoặc nhận từ người khác.
-2. **Mục đích/cơ sở xử lý:** Gắn hoạt động xử lý với mục đích và căn cứ phù hợp, vì phạm vi quyền có thể phụ thuộc các yếu tố đó.
-3. **Định danh an toàn:** Có khóa liên kết dữ liệu đúng cá nhân mà không lộ thông tin của tenant hoặc người khác.
-4. **Schema có phiên bản:** Trường được định nghĩa rõ, có kiểu dữ liệu, đơn vị, thời gian và danh mục mã.
-5. **Lưu trữ có thể truy xuất:** Không để dữ liệu đủ điều kiện chỉ còn trong log vô cấu trúc hoặc hệ thống vendor không hỗ trợ truy xuất trong thời hạn yêu cầu.
-6. **Tối thiểu hóa:** Không thu dữ liệu không cần thiết và không xuất dữ liệu ngoài phạm vi.
-7. **Quyền người khác:** Ghi nhận dữ liệu hỗn hợp và cơ chế xem xét phù hợp.
-8. **Bảo mật và phân quyền:** Tránh biến công cụ thực hiện quyền thành cổng trích xuất dữ liệu hàng loạt cho kẻ tấn công.
-9. **Retirement và xóa:** Có quy trình với dữ liệu tạm, dữ liệu đã hết mục đích và các bản sao.
-10. **Kiểm thử:** Duy trì bài kiểm tra định dạng, quyền truy cập, phạm vi và khả năng dùng lại qua các lần thay đổi sản phẩm.
+1. **Data provenance:** know which data users entered, which was observed, inferred, or received from others.
+2. **Purpose / legal basis:** tag processing activities with purposes and bases, as right scope may depend on them.
+3. **Safe identifiers:** keys linking data to exact individuals without leaking tenant or others' info.
+4. **Versioned schemas:** well-defined fields with types, units, timestamps, and code catalogs.
+5. **Retrievable storage:** never trap eligible data solely inside unstructured logs or vendors unable to retrieve within deadlines.
+6. **Minimization:** neither collect unneeded data nor export out-of-scope data.
+7. **Others' rights:** track mixed data and proper review mechanisms.
+8. **Security & authorization:** prevent turning rights tools into bulk exfiltration portals for attackers.
+9. **Retirement & deletion:** workflows for temp data, expired-purpose data, and copies.
+10. **Testing:** maintain tests for format, access rights, scope, and reusability across product changes.
 
-### 17.1. Gắn với quyền được thông tin
+### 17.1. Link to the Right to Be Informed
 
-Thông báo quyền riêng tư và phần trợ giúp nên giúp người dùng biết **có thể yêu cầu loại dữ liệu nào, kênh liên hệ, cách xác minh, định dạng được hỗ trợ và giới hạn/ngoại lệ theo luật áp dụng**. Không mô tả sai quyền hoặc quảng bá tính năng xuất tự nguyện như nghĩa vụ pháp lý áp dụng cho mọi dữ liệu.
+Privacy notices and help pages should inform users **what data types can be requested, contact channels, verification methods, supported formats, and limits/exceptions under applicable law**. Never misrepresent rights or advertise voluntary exports as universal legal mandates for all data.
 
-### 17.2. Gắn với tối thiểu hóa dữ liệu
+### 17.2. Link to Data Minimization
 
-Tối thiểu hóa không chỉ là giới hạn dữ liệu thu. Gói chuyển dữ liệu cũng phải:
+Minimization is not only about limiting collection. Portable packages must also:
 
-- Có đủ dữ liệu đúng phạm vi được yêu cầu.
-- Không chứa dữ liệu của người khác ngoài phạm vi phù hợp.
-- Không mang theo token, khóa hệ thống hoặc thông tin không cần.
-- Không giữ bản sao tạm quá mục đích vận hành.
+- Contain sufficient data matching requested scope.
+- Exclude others' data outside valid scope.
+- Carry no tokens, system keys, or unneeded details.
+- Retain no temporary copies beyond operational need.
 
-### 17.3. Gắn với chia sẻ và kiểm soát bên nhận
+### 17.3. Link to Sharing and Recipient Controls
 
-Với yêu cầu chuyển trực tiếp, danh tính và kênh nhận của controller đích phải được xác minh. Nếu gói được tải về để người dùng tự gửi, cần hướng dẫn bảo vệ tệp và nhận diện rủi ro. Trong cả hai trường hợp, phải hạn chế các bên nội bộ có thể xem gói dữ liệu tập trung.
+For direct transfers, verify the identity and receiving channel of the target controller. If users download to forward themselves, provide file protection guidance and risk awareness. In both cases, restrict internal parties able to view centralized packages.
 
-### 17.4. Gắn với đánh giá tác động quyền riêng tư
+### 17.4. Link to Privacy Impact Assessments
 
-Một hệ thống tự động xuất dữ liệu quy mô lớn có thể tạo rủi ro cao nếu xử lý dữ liệu sức khỏe, tài chính, sinh trắc, trẻ em hoặc dữ liệu hỗn hợp nhiều người. **PIA/DPIA**, khi cần theo luật và bối cảnh, có thể đánh giá nguy cơ mạo danh, chia sẻ nhầm, tái nhận diện, trích xuất hàng loạt, lỗi phân quyền và việc lưu gói tạm.
+Large-scale automated export systems can pose high risks when handling health, financial, biometric, children's, or multi-person mixed data. **PIA/DPIA**, when required by law and context, assesses risks of impersonation, mis-sharing, re-identification, bulk extraction, authorization flaws, and temp package retention.
 
-Điều kiện bắt buộc thực hiện đánh giá tác động khác nhau theo luật; không dùng một ngưỡng tự đặt làm kết luận pháp lý chung.
+Mandatory triggers for impact assessments vary by law; never treat one self-chosen threshold as a universal legal rule.
 
-## 18. Các tình huống thực hành
+## 18. Practice Scenarios
 
-### Tình huống A — Ứng dụng sức khỏe chỉ cung cấp ảnh chụp màn hình
+### Scenario A — Health App Offers Only Screenshots
 
-Người dùng ghi lại hoạt động và các chỉ số trong nhiều năm, muốn chuyển sang ứng dụng khác. Hệ thống chỉ cho tải ảnh hoặc PDF trang tổng quan, không có bản ghi theo ngày giờ.
+A user logs activities and metrics for years and wants to switch apps. The system only offers image or PDF dashboard downloads without timestamped records.
 
-**Phân tích:** Dữ liệu trình bày để đọc có thể không đủ phục vụ mục tiêu máy đọc được. Cần xác định người dùng yêu cầu quyền nào, loại dữ liệu nào đủ điều kiện, có nguồn tự nhập hoặc quan sát nào và các giới hạn do dữ liệu sức khỏe áp dụng.
+**Analysis:** Visual display formats may not satisfy machine-readable goals. Determine which right the user exercised, eligible data types, user-entered vs. observed sources, and limits applying to health data.
 
-**Hướng xử lý:** Đánh giá quyền và nguồn; thiết kế CSV/JSON hoặc tiêu chuẩn phù hợp có schema, múi giờ, đơn vị và mã tham chiếu; bảo vệ tệp và kênh giao; kiểm thử khả năng nhập lại bằng dữ liệu giả.
+**Approach:** Assess right and sources; design CSV/JSON or suitable standards with schemas, timezones, units, and reference IDs; secure files and delivery channels; test re-import using synthetic data.
 
-**Bài học:** **Đọc được bằng mắt** và **xử lý lại bằng máy** là hai nhu cầu khác nhau.
+**Lesson:** **Human-readable** and **machine-processable** are two distinct requirements.
 
-### Tình huống B — Tải toàn bộ cơ sở dữ liệu người dùng
+### Scenario B — Downloading the Entire User Database
 
-Một kỹ sư tạo nút “Tải dữ liệu của tôi” bằng truy vấn tất cả bản ghi gắn với user ID. Gói gồm profile, lịch sử bài học, điểm rủi ro nội bộ, token phiên và một số cuộc hội thoại có dữ liệu của người khác.
+An engineer builds "Download my data" by querying every row tied to `user_id`. The package includes profile, lesson history, internal risk scores, session tokens, and chats holding others' data.
 
-**Phân tích:** Chỉ lọc bằng user ID chưa đủ để quyết định phạm vi quyền. Có dữ liệu suy luận, bí mật xác thực và thông tin hỗn hợp. Rủi ro lớn cả về quyền riêng tư lẫn an ninh.
+**Analysis:** Filtering by `user_id` alone does not define right scope. The dump mixes inferred data, auth secrets, and mixed info—severe privacy and security risks.
 
-**Hướng xử lý:** Xây data catalog theo nguồn, mục đích và phạm vi; dùng allowlist; kiểm tra dữ liệu hỗn hợp; bỏ bí mật xác thực; phân biệt các quyền khác nhau; có review trước khi cung cấp.
+**Approach:** Build a data catalog by source, purpose, and scope; use allowlists; inspect mixed data; strip auth secrets; separate distinct rights; review before release.
 
-**Bài học:** **Export all** không đồng nghĩa thực hiện đúng quyền chuyển dữ liệu.
+**Lesson:** **Export all** does not equal properly executing the right to data portability.
 
-### Tình huống C — Người dùng muốn chuyển lịch sử học sang nền tảng mới
+### Scenario C — User Wants Learning History Moved to a New Platform
 
-Một người có dữ liệu khóa học, thời điểm hoàn thành và sở thích đã tự chọn. Nền tảng mới hỗ trợ CSV, nhưng nền tảng cũ xuất file có một cột duy nhất chứa chuỗi JSON không có hướng dẫn, thời gian thiếu múi giờ và mã trạng thái bằng số.
+Someone has course data, completion timestamps, and self-selected preferences. The new platform supports CSV, yet the old platform exports a single-column file containing undocumented JSON strings, timezone-less timestamps, and numeric status codes.
 
-**Phân tích:** Dữ liệu có thể máy đọc được về mặt cú pháp nhưng khó dùng lại vì thiếu cấu trúc ở mức phù hợp và thiếu ngữ nghĩa.
+**Analysis:** Data may be syntactically machine-readable yet practically unusable due to poor structural granularity and missing semantics.
 
-**Hướng xử lý:** Xuất các bảng CSV tách theo thực thể hoặc JSON có schema; ghi tài liệu enum, thời gian, quan hệ, kiểu trường; kiểm thử import thực tế; không đưa trường không thuộc phạm vi vào chỉ để “đủ schema”.
+**Approach:** Export normalized entity CSV tables or schema-backed JSON; document enums, timestamps, relations, and field types; test real imports; never pad out-of-scope fields just to "fill the schema".
 
-**Bài học:** Một gói **có thể dùng lại** cần định dạng và mô tả nhất quán, không chỉ tên đuôi tệp.
+**Lesson:** A **reusable** package requires consistent formatting and documentation, not just a file extension.
 
-### Tình huống D — Bên mới yêu cầu nhận trực tiếp qua API
+### Scenario D — New Provider Requests Direct API Transfer
 
-Người dùng yêu cầu dịch vụ A chuyển dữ liệu sang dịch vụ B. B đưa một endpoint, nhưng địa chỉ do một tài khoản không xác minh gửi qua email và không có bằng chứng controller đích thực sự kiểm soát endpoint đó.
+A user asks Service A to transfer data to Service B. B supplies an endpoint, yet the URL arrived from an unverified email account with no proof the target controller genuinely controls that endpoint.
 
-**Phân tích:** Có khả năng chuyển về mặt kỹ thuật nhưng chưa rõ **đích nhận có đúng không**. Nếu gửi gói dữ liệu tập trung tới endpoint giả, hậu quả có thể nghiêm trọng.
+**Analysis:** Transfer is technically possible yet **target authenticity is unverified**. Sending a concentrated dossier to a spoofed endpoint risks severe harm.
 
-**Hướng xử lý:** Xác thực yêu cầu và đích, phân quyền theo phạm vi, thỏa thuận format, bảo vệ kênh, kiểm tra khả năng kỹ thuật và chỉ gửi sau khi đáp ứng điều kiện; có phương án người dùng tự nhận gói an toàn khi chuyển trực tiếp chưa khả thi.
+**Approach:** Authenticate request and target, enforce scoped authorization, agree format, secure channel, test technical capability, and send only after conditions pass; provide safe user-download fallback when direct transfer is infeasible.
 
-**Bài học:** **Khả thi kỹ thuật** không thay thế yêu cầu **đúng bên nhận và đúng phạm vi**.
+**Lesson:** **Technical feasibility** never replaces verifying **the right recipient and right scope**.
 
-### Tình huống E — Một cuộc hội thoại có dữ liệu của người thứ ba
+### Scenario E — A Conversation Contains Third-Party Data
 
-Người dùng yêu cầu chuyển toàn bộ lịch sử trao đổi trong ứng dụng. Một số bản ghi có số điện thoại, thông tin sức khỏe hoặc địa chỉ do người khác gửi.
+A user requests porting their entire in-app messaging history. Some messages contain phone numbers, health info, or addresses sent by other people.
 
-**Phân tích:** Dữ liệu có thể liên quan đến nhiều chủ thể. Phải cân bằng quyền và tự do của người khác với phạm vi quyền đang thực hiện, theo luật áp dụng.
+**Analysis:** Data involves multiple data subjects. Balance others' rights and freedoms against the scope of the exercised right under applicable law.
 
-**Hướng xử lý:** Rà soát từng loại dữ liệu hỗn hợp, xác định phần cần cung cấp, biện pháp bảo vệ phù hợp và cách giải thích giới hạn nếu có; không xóa mù quáng mọi hội thoại hoặc xuất toàn bộ không kiểm soát.
+**Approach:** Review each mixed-data type, identify deliverable portions, suitable safeguards, and how to explain limits if any; neither wipe all chats blindly nor export everything unredacted.
 
-**Bài học:** Quyền nhận dữ liệu có cấu trúc cần thực thi **mà không gây ảnh hưởng không phù hợp đến người khác**.
+**Lesson:** The right to structured data must be executed **without adversely affecting others inappropriately**.
 
-### Tình huống F — Liên kết tải dữ liệu xuất hiện trong log
+### Scenario F — Data Download Link Appears in Logs
 
-Ứng dụng tạo file JSON và gửi link tải cho người dùng. Link chứa token dài hạn trong URL; hệ thống log request và công cụ phân tích bên thứ ba tự thu toàn bộ URL.
+An app generates a JSON file and emails a download link. The link embeds a long-lived token in the URL; request logs and third-party analytics automatically capture full URLs.
 
-**Phân tích:** Dù nội dung gói đã đúng, **kênh tải** có thể làm lộ dữ liệu nếu token bị thu bởi bên không được phép. Mỗi bản ghi export tập trung nhiều dữ liệu nên hậu quả có thể lớn.
+**Analysis:** Even with right package content, **the download channel** leaks data if unauthorized parties capture tokens. Concentrated exports amplify breach impact.
 
-**Hướng xử lý:** Dùng cơ chế tải đã xác thực và phạm vi chặt; token ngắn hạn hoặc phương thức bảo vệ tương ứng; tránh log URL chứa bí mật, không gửi token tới analytics; giám sát truy cập, xóa tệp tạm và thử nghiệm mạo danh.
+**Approach:** Use authenticated, tightly scoped download mechanisms; short-lived tokens or equivalent safeguards; avoid logging secret-bearing URLs or sending tokens to analytics; monitor access, purge temp files, and test impersonation.
 
-**Bài học:** **Bảo mật khâu giao gói** là một phần của việc thực thi quyền, không chỉ bước phụ kỹ thuật.
+**Lesson:** **Delivery security** is part of rights execution, not merely an engineering afterthought.
 
-### Tình huống G — Người dùng muốn chuyển rồi xóa tài khoản
+### Scenario G — User Wants to Port Data and Then Delete Account
 
-Một người yêu cầu gửi dữ liệu học tập đủ điều kiện sang ứng dụng mới, đồng thời muốn xóa tài khoản cũ. Bộ phận hỗ trợ trả lời rằng đã xuất là phải xóa ngay toàn bộ giao dịch và chứng từ.
+Someone asks to send eligible learning data to a new app while deleting their old account. Support replies that exporting requires immediately deleting all transactions and invoices.
 
-**Phân tích:** Chuyển dữ liệu và xóa là hai quyền/quy trình riêng. Có thể còn nghĩa vụ lưu giữ hợp lệ hoặc dữ liệu không còn cần phải được xử lý theo mục đích riêng.
+**Analysis:** Data portability and erasure are two separate rights/workflows. Valid retention obligations or unneeded data may each require independent purpose handling.
 
-**Hướng xử lý:** Ghi nhận hai yêu cầu và phạm vi, thực hiện xuất an toàn trước khi thay đổi khả năng truy cập nếu phù hợp, đánh giá quyền xóa và ngoại lệ theo luật, xử lý bản sao/nhà cung cấp và phản hồi minh bạch.
+**Approach:** Log both requests and scopes, execute safe export before altering account access if appropriate, assess erasure rights and statutory exceptions, handle copies/vendors, and respond transparently.
 
-**Bài học:** Không gộp các quyền thành một hành động kỹ thuật duy nhất khiến người dùng mất dữ liệu hoặc tổ chức bỏ qua nghĩa vụ.
+**Lesson:** Never merge separate rights into one technical action that loses user data or violates retention duties.
 
-## 19. Bảng kiểm cho sản phẩm, kỹ thuật và vận hành
+## 19. Checklist for Product, Engineering, and Operations
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Người dùng đang yêu cầu **truy cập, bản sao, chuyển hay xóa**? | Hồ sơ yêu cầu và phạm vi được xác nhận |
-| Đã đánh giá **điều kiện pháp lý** của quyền chuyển dữ liệu chưa? | Căn cứ theo luật áp dụng, loại xử lý và người phụ trách |
-| Có thể phân biệt dữ liệu cung cấp, quan sát, suy luận và của người khác không? | Data catalog, lineage và quy tắc phân loại |
-| Có nguồn dữ liệu đủ điều kiện nằm ở hệ thống khác hoặc nhà cung cấp không? | Bản đồ hệ thống và đầu mối hỗ trợ quyền |
-| Có kiểm tra dữ liệu hỗn hợp và quyền người khác chưa? | Phân tích phạm vi, cách tách/giới hạn có lý do |
-| Định dạng có cấu trúc, thông dụng và máy đọc được không? | JSON/CSV/XML hợp lệ và tài liệu định dạng |
-| Có schema, đơn vị, múi giờ và danh mục mã rõ không? | Data dictionary, version và sample import |
-| Có đủ bản ghi, đúng thời kỳ, không thiếu trang/trùng lặp không? | Đối chiếu nguồn, số bản ghi và kiểm thử pagination |
-| Gói có chứa token, bí mật hệ thống hoặc trường ngoài phạm vi không? | Allowlist, kiểm thử dữ liệu nhạy cảm |
-| Người yêu cầu được xác minh tương xứng với mức rủi ro không? | Hồ sơ xác thực/ủy quyền theo chính sách |
-| Có chống truy cập chéo tenant và đoán ID gói không? | Test phân quyền và kiểm tra tải xuống |
-| Tệp tạm và token tải được bảo vệ, hết hạn theo lịch không? | Cấu hình lưu trữ, xóa và test vòng đời |
-| Có phản hồi rõ những phần không thể cung cấp và lý do phù hợp không? | Mẫu phản hồi, trạng thái yêu cầu và review |
-| Nếu chuyển trực tiếp, có xác minh đúng controller đích không? | Quy trình xác thực đích, kênh và phạm vi |
-| Có giảm thiểu ảnh hưởng đến quyền người khác khi chuyển trực tiếp không? | Kiểm tra dữ liệu hỗn hợp và biện pháp bảo vệ |
-| Có tách yêu cầu xóa khỏi yêu cầu chuyển không? | Quy trình hai quyền với điều kiện độc lập |
-| Bản ghi audit có đủ chứng minh nhưng không chứa quá nhiều dữ liệu không? | Mẫu audit, quyền và retention |
-| Có thử dữ liệu tiếng Việt, timestamp, null, dấu phẩy và số 0 đầu không? | Bộ test dữ liệu biên và import thử |
-| Có cơ chế kiểm tra lại sau thay đổi schema hoặc vendor không? | Change control, test và owner |
-| Có sàng lọc PIA/DPIA hoặc rủi ro bảo mật khi export dữ liệu nhạy cảm không? | Hồ sơ đánh giá khi phù hợp |
+| Is the user requesting **access, copy, transfer, or deletion**? | Request record and confirmed scope |
+| Have **legal conditions** for portability been assessed? | Basis under applicable law, processing type, accountable owner |
+| Can provided, observed, inferred, and others' data be separated? | Data catalog, lineage, and classification rules |
+| Does eligible data reside in other systems or vendors? | System map and rights-support contacts |
+| Checked mixed data and others' rights? | Scope analysis and grounded separation/limitation methods |
+| Is format structured, commonly used, and machine-readable? | Valid JSON/CSV/XML and format documentation |
+| Are schema, units, timezones, and code catalogs clear? | Data dictionary, versions, and sample imports |
+| Complete records, right timeframe, no missing pages/duplicates? | Source reconciliation, counts, pagination tests |
+| Free of tokens, system secrets, or out-of-scope fields? | Allowlists and sensitive-data tests |
+| Requester verified proportionately to risk? | Policy-aligned auth/authorization records |
+| Protected against cross-tenant access and ID guessing? | Authorization and download tests |
+| Temp files and download tokens protected and expired on schedule? | Storage config, deletion, lifecycle tests |
+| Clear explanation of excluded portions and valid reasons? | Response templates, request states, reviews |
+| If direct transfer, is target controller properly verified? | Target auth workflow, channel, and scope |
+| Minimized impact on others' rights during direct transfer? | Mixed-data checks and safeguards |
+| Separated erasure requests from portability requests? | Two-right workflow with independent conditions |
+| Audit logs sufficient without storing excessive personal data? | Audit template, permissions, retention |
+| Tested Vietnamese Unicode, timestamps, nulls, commas, leading zeros? | Edge-case test suite and import trials |
+| Re-verification mechanism after schema or vendor changes? | Change control, tests, and owners |
+| Screened for PIA/DPIA or security risks when exporting sensitive data? | Assessment records where appropriate |
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-**“Quyền nhận dữ liệu có cấu trúc đồng nghĩa công ty phải gửi mọi dữ liệu trong tài khoản.”** Không đúng. Phạm vi phụ thuộc quyền, nguồn gốc, cơ sở/cách xử lý, dữ liệu của người khác và luật áp dụng.
+**"The right to structured data means the company must send all account data."** False. Scope depends on the right, origin, processing basis/method, others' data, and applicable law.
 
-**“PDF là định dạng máy đọc được vì máy tính mở được.”** Mở được trên máy khác với khả năng chương trình trích xuất và tái sử dụng dữ liệu theo cấu trúc.
+**"PDF is machine-readable because computers can open it."** Opening on a computer differs from software reliably extracting and reusing structured records.
 
-**“CSV hoặc JSON tự động bảo đảm chuyển dữ liệu thành công.”** Không. Còn cần schema, kiểu dữ liệu, đơn vị, mốc thời gian, quan hệ, độ đầy đủ và khả năng tương tác.
+**"CSV or JSON automatically guarantees successful portability."** No. Schemas, data types, units, timestamps, relationships, completeness, and interoperability are still needed.
 
-**“Dữ liệu suy luận cũng như dữ liệu người dùng cung cấp.”** Cần phân biệt nguồn gốc và phạm vi quyền; trong khung như GDPR, việc chuyển dữ liệu có những điều kiện riêng đối với dữ liệu đã cung cấp.
+**"Inferred data counts the same as user-provided data."** Distinguish origin and right scope; under frameworks like GDPR, portability has specific conditions regarding provided data.
 
-**“Đã xuất dữ liệu thì phải xóa dữ liệu gốc.”** Chuyển dữ liệu và xóa là quy trình khác nhau, có điều kiện và ngoại lệ riêng.
+**"Once exported, source data must be deleted."** Portability and erasure are distinct workflows with separate conditions and exceptions.
 
-**“Chỉ cần kiểm tra user ID trong câu lệnh SQL là đủ an toàn.”** Không. Cần xác minh người yêu cầu, phân quyền, phạm vi và bảo mật kênh giao, chống truy cập chéo tài khoản.
+**"Checking `user_id` in SQL alone is secure enough."** No. Verify requester identity, authorization, scope, delivery channel security, and cross-account isolation.
 
-**“Có tên người khác trong một bản ghi thì luôn phải từ chối toàn bộ.”** Cần đánh giá quyền và tự do của những người liên quan theo luật áp dụng, xem biện pháp cân bằng phù hợp.
+**"Any third-party name in a record requires denying everything."** Assess others' rights and freedoms under applicable law and apply proportionate balancing measures.
 
-**“Không có API bên nhận thì phải từ chối luôn quyền nhận tệp.”** Điều kiện chuyển trực tiếp và quyền nhận dữ liệu có thể khác nhau; khi chuyển trực tiếp không khả thi, vẫn cần xem nghĩa vụ cung cấp tệp theo phạm vi quyền.
+**"No recipient API means denying the right to receive a file."** Direct transfer conditions and file-receipt rights may differ; when direct transfer is infeasible, still assess file delivery duties within scope.
 
-**“Đã gửi link tải là hoàn thành an toàn.”** Nếu link lộ, không có phân quyền hoặc không hết hạn, gói dữ liệu có thể bị truy cập trái phép.
+**"Sending a download link completes everything safely."** Leaked, unauthenticated, or non-expiring links expose packages to unauthorized access.
 
-**“Lưu mã hóa dữ liệu ở bên thứ ba thì không cần quản lý nhà cung cấp.”** Phải xem vai trò, quyền truy cập thực tế, cách xuất, giữ và xóa, cũng như điều kiện hỗ trợ quyền.
+**"Encrypting data at a third party removes the need to govern the vendor."** Assess roles, actual access, export/retention/deletion capabilities, and rights-support terms.
 
-**“Có thể xuất tất cả nhật ký, token, khóa và ghi chú nội bộ vì tài khoản là của người dùng.”** Điều này vừa có nguy cơ bảo mật vừa có thể vượt phạm vi quyền.
+**"All logs, tokens, keys, and internal notes can be exported since it's the user's account."** That creates security hazards and likely exceeds right scope.
 
-**“Đã chuyển dữ liệu cho ứng dụng mới thì ứng dụng cũ không còn trách nhiệm nào.”** Bên cũ vẫn phải xem nghĩa vụ đối với dữ liệu còn giữ, gói xuất và phản hồi quyền theo luật áp dụng.
+**"Once transferred to a new app, the old app has zero obligations."** The old party still holds obligations over retained data, exports, and rights responses under applicable law.
 
-**“Mọi quốc gia đều có cùng tiêu chí chuyển dữ liệu như GDPR.”** Không. Cần đối chiếu khung pháp luật và điều kiện thực tế thay vì áp nguyên một mẫu toàn cầu.
+**"Every country shares GDPR's portability criteria."** No. Cross-check effective legal frameworks and real conditions instead of applying one global template.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Một ứng dụng giao dịch chỉ cho tải PDF danh sách đơn. Bạn cần kiểm tra những gì để đánh giá có đáp ứng yêu cầu nhận dữ liệu có cấu trúc không?
-2. Hãy phân biệt dữ liệu do người dùng nhập, dữ liệu quan sát và điểm dự đoán do mô hình tạo ra. Nhóm nào cần xem xét riêng khi áp dụng quyền theo khung như GDPR?
-3. Một người yêu cầu toàn bộ lịch sử trò chuyện có dữ liệu nhạy cảm của người khác. Tổ chức nên tránh hai kết luận cực đoan nào?
-4. Vì sao CSV có các cột không mô tả và thời gian không có múi giờ có thể khiến dữ liệu khó dùng lại?
-5. Tại sao gói export cần được xem như một đối tượng dữ liệu cá nhân mới có thời hạn lưu và bảo vệ?
-6. Người dùng muốn chuyển trực tiếp qua API nhưng endpoint nhận không được xác minh. Những điều kiện nào cần kiểm tra trước khi gửi?
-7. Vì sao chức năng xuất nội bộ không tự xác định phạm vi quyền luật định?
-8. Một lần export chứa thiếu 40% sự kiện do giới hạn phân trang. Lỗi nằm ở định dạng, tính đầy đủ hay cả hai?
-9. Người dùng vừa muốn nhận dữ liệu vừa muốn xóa tài khoản. Làm thế nào phân biệt hai quy trình và các ngoại lệ có thể có?
-10. Sau khi đổi nhà cung cấp event store, nhóm cần cập nhật những bản đồ, data contract và bài kiểm thử nào để vẫn phục vụ yêu cầu hợp lệ?
+1. A transaction app only offers PDF downloads of order lists. What must you check to evaluate whether it satisfies structured data portability?
+2. Distinguish user-entered data, observed data, and model-generated predictive scores. Which group requires separate examination under GDPR-like portability rights?
+3. Someone requests full chat history containing others' sensitive data. Which two extreme conclusions must the organization avoid?
+4. Why can undocumented CSV columns and timezone-less timestamps hinder data reuse?
+5. Why must an export package be treated as a new personal data object with retention limits and protections?
+6. A user wants direct API transfer yet the receiving endpoint is unverified. What conditions must be checked before sending?
+7. Why doesn't an internal export feature define statutory right scope?
+8. An export misses 40% of events due to pagination limits. Is the bug in format, completeness, or both?
+9. A user wants both to receive their data and delete their account. How do you separate the two workflows and possible exceptions?
+10. After switching event store providers, which maps, data contracts, and tests must the team update to keep serving valid requests?
 
-**Khung phân tích:** Đi theo chuỗi **yêu cầu → quyền và điều kiện → xác minh danh tính → nguồn gốc/phạm vi dữ liệu → quyền người khác → định dạng và ngữ nghĩa → kiểm tra đầy đủ/bảo mật → giao hoặc chuyển đúng đích → xóa tệp tạm → phản hồi và bằng chứng**. Nếu một bước còn chưa rõ, ghi trạng thái cần rà soát thay vì suy đoán kết luận pháp lý.
+**Analysis framework:** Follow the chain **request → right & conditions → identity verification → data provenance/scope → others' rights → format & semantics → completeness/security checks → deliver or transfer to verified target → delete temp files → respond & log evidence**. If any step remains unclear, mark for review instead of guessing legal conclusions.
 
-## Kết luận
+## Conclusion
 
-**Quyền nhận dữ liệu có cấu trúc** hướng đến khả năng cá nhân nhận và sử dụng lại dữ liệu của mình theo định dạng **có cấu trúc, thông dụng và máy đọc được**, trong phạm vi và điều kiện pháp luật áp dụng. Quyền này khác với việc chỉ xem hồ sơ, khác với quyền xóa và không tự bao trùm mọi dữ liệu suy luận hoặc thông tin của người khác.
+**The right to receive structured data** aims at enabling individuals to receive and reuse their data in a **structured, commonly used, and machine-readable** format within the scope and conditions of applicable law. It differs from simply viewing profiles, differs from erasure, and does not automatically cover all inferred data or others' information.
 
-Muốn thực thi quyền có ý nghĩa thực tế, tổ chức cần **hiểu nguồn gốc và cơ sở xử lý của dữ liệu, phân loại phạm vi, bảo vệ quyền của người khác, lựa chọn schema có thể dùng lại, kiểm tra đầy đủ và tính toàn vẹn, xác minh đúng người và đúng bên nhận, bảo vệ gói xuất, xử lý các bản sao tạm và lưu bằng chứng thích hợp**. Khi các bước đó được thiết kế sẵn trong kiến trúc, danh mục dữ liệu, API và quy trình xử lý yêu cầu, **Privacy by Design** giúp người liên quan thực sự kiểm soát và di chuyển dữ liệu cá nhân của họ mà không tạo thêm rủi ro trong toàn bộ vòng đời dữ liệu.
+To implement this right meaningfully, organizations must **understand data provenance and processing bases, classify scope, protect others' rights, choose reusable schemas, verify completeness and integrity, authenticate the right person and recipient, secure export packages, dispose of temporary copies, and keep appropriate evidence**. When those steps are built into architectures, data catalogs, APIs, and request workflows upfront, **Privacy by Design** empowers individuals to truly control and move their personal data without introducing new risks across the data lifecycle.

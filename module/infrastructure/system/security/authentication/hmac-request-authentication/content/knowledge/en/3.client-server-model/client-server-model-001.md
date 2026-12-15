@@ -1,48 +1,48 @@
-# Client identity trong mô hình client–server sử dụng HMAC
+# Client Identity in the Client–Server Model Using HMAC
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Mô hình client server**, bài **Client identity** giải thích cách nhận diện một ứng dụng hoặc dịch vụ đang gọi HTTP API bằng **HMAC request authentication**. Đây là một phần của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: client và server dùng **shared secret** để ký/xác minh một **canonical request** chứa phương thức, URI, các header và/hoặc body theo hợp đồng ký. Để nhận diện client đáng tin cậy, hệ thống còn phải chống replay bằng timestamp/nonce, hỗ trợ key rotation, kiểm tra proxy/gateway và tách biệt xác thực với phân quyền.
+In the **Client–Server Model** chapter, the **Client Identity** lesson explains how to identify an application or service calling an HTTP API using **HMAC request authentication**. This is part of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: the client and server use a **shared secret** to sign/verify a **canonical request** containing the method, URI, headers, and/or body according to the signing contract. To reliably identify the client, the system must also prevent replay using timestamps/nonces, support key rotation, verify proxy/gateway behavior, and separate authentication from authorization.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích `clientId`, `keyId`, shared secret và **authenticated client principal** khác nhau ở đâu.
-- Thiết kế quy trình đăng ký, nhận diện, xác minh và thu hồi một client trong hệ thống nhiều client.
-- Tạo danh tính xác thực **chỉ sau khi** chữ ký HMAC và kiểm soát replay hợp lệ.
-- Gắn danh tính client đã xác thực với quyền, tenant và API đích mà không tin vào các trường tự khai của request.
-- Kiểm thử các trường hợp giả mạo client ID, replay, xoay khóa và gateway thay đổi request.
+- Explain the differences between `clientId`, `keyId`, shared secret, and **authenticated client principal**.
+- Design the registration, identification, verification, and revocation workflow for a client in a multi-client system.
+- Create an authenticated identity **only after** the HMAC signature and replay checks succeed.
+- Bind the authenticated client identity to permissions, tenants, and target APIs without trusting self-asserted request fields.
+- Test scenarios involving client ID spoofing, replay, key rotation, and gateway request modification.
 
-## 1. Client identity là danh tính của ai?
+## 1. Whose Identity Is Client Identity?
 
-Trong tích hợp **machine-to-machine (M2M)**, một *client* thường là ứng dụng, service, job hoặc hệ thống đối tác gọi API, chứ không nhất thiết là người dùng cuối. Chẳng hạn, dịch vụ `checkout-service` gửi yêu cầu tạo thanh toán đến `billing-api`.
+In **machine-to-machine (M2M)** integrations, a *client* is typically an application, service, job, or partner system calling an API, rather than necessarily an end user. For example, `checkout-service` sends a payment creation request to `billing-api`.
 
-Hai tầng danh tính thường tồn tại đồng thời:
+Two identity layers often exist simultaneously:
 
-1. **Danh tính ứng dụng gọi API (client identity):** `checkout-service-prod`, đại diện cho một workload hoặc đối tác đã đăng ký với hệ thống tiếp nhận.
-2. **Danh tính người dùng cuối (end-user identity, nếu có):** tài khoản đang thao tác trên ứng dụng checkout. Người dùng này có thể được xác thực bằng session, OAuth/OIDC hoặc một cơ chế khác.
+1. **API-calling application identity (client identity):** `checkout-service-prod`, representing a workload or partner registered with the receiving system.
+2. **End-user identity (if present):** the account operating on the checkout application. This user may be authenticated via session, OAuth/OIDC, or another mechanism.
 
-**HMAC request authentication có thể xác thực client đang nắm giữ shared secret đã đăng ký**. Nó không tự chứng minh người dùng cuối nào đã thực hiện hành động, cũng không cấp quyền truy cập mọi tài nguyên.
+**HMAC request authentication can authenticate the client that holds the registered shared secret**. It does not by itself prove which end user performed the action, nor does it grant access to all resources.
 
-Ví dụ: `checkout-service-prod` ký đúng yêu cầu `POST /v1/payments`. Server có thể xác nhận request phù hợp với khóa của client này. Nhưng nếu request khai `userId=alice`, giá trị đó vẫn cần một nguồn tin cậy riêng để xác minh rằng Alice thật sự là người khởi tạo thao tác, nếu nghiệp vụ yêu cầu. Tương tự, một chữ ký hợp lệ không cho phép client thao tác trên tenant của đối tác khác.
+For example: `checkout-service-prod` properly signs a `POST /v1/payments` request. The server can confirm the request matches this client's key. However, if the request claims `userId=alice`, that value still requires a separate trusted source to verify that Alice actually initiated the operation, if business logic requires it. Similarly, a valid signature does not allow the client to operate on another partner's tenant.
 
-### 1.1. Các khái niệm không được đánh đồng
+### 1.1. Concepts That Must Not Be Conflated
 
-| Khái niệm | Ví dụ | Ý nghĩa và giới hạn |
+| Concept | Example | Meaning and Limitations |
 | --- | --- | --- |
-| **Client ID** (`clientId`) | `checkout-service-prod` | Định danh công khai, ổn định của ứng dụng đã đăng ký. Có thể gửi qua header để server tìm bản ghi client. Bản thân nó **không phải chứng cứ xác thực**. |
-| **Key ID** (`keyId`) | `hmac-key-2026-11` | Chỉ định phiên bản credential để server chọn khóa phù hợp; có thể thay đổi khi rotation. Không phải danh tính client và không phải secret. |
-| **Shared secret** | 32 byte ngẫu nhiên | Vật liệu bí mật client và server cùng nắm giữ, dùng để tính HMAC. **Không gửi secret** cùng HTTP request. |
-| **Signature/MAC** | Base64URL của HMAC-SHA256 | Bằng chứng request được ký bởi một bên biết secret và các trường đã ký không bị thay đổi theo hợp đồng. Chỉ đáng tin sau xác minh bằng khóa server đã đăng ký. |
-| **Authenticated client principal** | `ClientPrincipal(clientId, scopes, tenants)` | Danh tính server **tạo ra sau khi** kiểm tra chữ ký, hiệu lực khóa và chống replay. Được dùng làm đầu vào cho phân quyền. |
-| **Tenant/organization** | `merchant-42` | Phạm vi tổ chức hoặc dữ liệu. Một client có thể được cấp một hoặc nhiều tenant, nhưng không được tự nâng quyền bằng cách gửi tenant ID tùy ý. |
-| **Audience/API đích** | `billing-api-prod` | Dịch vụ nơi credential có hiệu lực. Giúp tránh sử dụng chữ ký ở nhầm dịch vụ hoặc môi trường. |
-| **End-user identity** | `user-123` | Người dùng cuối có thể được truyền trong payload/context; cần bằng chứng và cơ chế xác thực/ủy quyền tương ứng nếu ứng dụng sử dụng. |
+| **Client ID** (`clientId`) | `checkout-service-prod` | Public, stable identifier of a registered application. Can be sent in a header so the server can look up the client record. By itself, it is **not authentication proof**. |
+| **Key ID** (`keyId`) | `hmac-key-2026-11` | Specifies the credential version so the server selects the appropriate key; may change during rotation. Neither the client identity nor the secret. |
+| **Shared secret** | 32 random bytes | Secret material held by both client and server, used to compute the HMAC. **Do not send the secret** with the HTTP request. |
+| **Signature/MAC** | Base64URL of HMAC-SHA256 | Proof that the request was signed by a party knowing the secret and that signed fields were not altered according to the contract. Trusted only after verification using the server-registered key. |
+| **Authenticated client principal** | `ClientPrincipal(clientId, scopes, tenants)` | Identity **created by the server after** verifying the signature, key validity, and replay protection. Used as input for authorization. |
+| **Tenant/organization** | `merchant-42` | Organizational or data scope. A client may be granted one or more tenants, but must not escalate privileges by sending an arbitrary tenant ID. |
+| **Target audience/API** | `billing-api-prod` | The service where the credential is valid. Helps prevent using a signature against the wrong service or environment. |
+| **End-user identity** | `user-123` | The end user may be passed in the payload/context; requires corresponding proof and authentication/authorization mechanisms if used by the application. |
 
-Quy tắc cốt lõi: **client ID là một lời khai để tra cứu; client principal là kết quả đã được server xác thực**. Không tạo principal trực tiếp từ một header do client gửi.
+Core rule: **the client ID is a claim used for lookup; the client principal is the server-verified result**. Never construct a principal directly from a header sent by the client.
 
-## 2. Danh tính gắn với đăng ký client và credential
+## 2. Identity Bound to Client Registration and Credentials
 
-Server cần **registry** quản lý client đã đăng ký. Một mô hình đơn giản:
+The server needs a **registry** to manage registered clients. A simple model:
 
 ```text
 ClientRegistration
@@ -62,88 +62,88 @@ ClientRegistration
       secretRef: secrets/checkout/hmac-2026-11
 ```
 
-Đây là **mô hình minh họa**, không phải định dạng file cấu hình bắt buộc. `secretRef` chỉ là tham chiếu đến kho secret; secret thật cần được lưu và đọc bằng một cơ chế quản lý bí mật an toàn.
+This is an **illustrative model**, not a mandatory configuration file format. `secretRef` is only a reference to the secret store; the actual secret must be stored and retrieved using a secure secrets management mechanism.
 
-Server sử dụng **cặp** `(clientId, keyId)` để tìm đúng credential. Tên key ID chỉ cần duy nhất trong phạm vi client nếu registry định nghĩa như vậy; trong mô hình khác, key ID có thể duy nhất toàn hệ thống. Trong cả hai trường hợp, server **phải kiểm tra key ID thuộc chính client ID đang khai**.
+The server uses the **pair** `(clientId, keyId)` to locate the right credential. The key ID name only needs to be unique within the client scope if the registry defines it that way; in another model, the key ID may be globally unique. In both cases, the server **must verify that the key ID belongs to the claimed client ID**.
 
-### 2.1. Vì sao tách client ID và key ID?
+### 2.1. Why Separate Client ID and Key ID?
 
-Một client có danh tính ổn định trong khi secret thay đổi định kỳ hoặc cần thu hồi. Nếu dùng key ID làm danh tính và tạo một principal mới sau mỗi lần rotation, quyền, audit và chính sách tenant sẽ bị rối.
+A client has a stable identity while secrets change periodically or need revocation. If the key ID were used as the identity and a new principal were created after every rotation, permissions, auditing, and tenant policies would break down.
 
-Ví dụ:
+For example:
 
-| Thời điểm | Client ID | Key ID dùng ký | Kết quả mong muốn |
+| Time | Client ID | Key ID Used to Sign | Expected Outcome |
 | --- | --- | --- | --- |
-| Trước rotation | `checkout-service-prod` | `hmac-key-2026-09` | Client vẫn có một danh tính ổn định. |
-| Trong thời gian chuyển đổi | `checkout-service-prod` | Khóa cũ **hoặc** khóa mới còn hiệu lực | Server xác minh theo key ID được khai, sau đó tạo **cùng client principal**. |
-| Sau thời gian chuyển đổi | `checkout-service-prod` | `hmac-key-2026-11` | Khóa cũ bị thu hồi; danh tính, scopes và tenant được giữ theo chính sách hiện tại. |
+| Before rotation | `checkout-service-prod` | `hmac-key-2026-09` | The client still has one stable identity. |
+| During transition | `checkout-service-prod` | Old key **or** new active key | Server verifies using the declared key ID, then produces the **same client principal**. |
+| After transition | `checkout-service-prod` | `hmac-key-2026-11` | Old key is revoked; identity, scopes, and tenants are preserved under current policy. |
 
-Không nên dùng chung một shared secret giữa nhiều client hoặc nhiều môi trường prod/staging. Khi một khóa chung bị lộ, server khó xác định client nào đã gửi và không thể thu hồi riêng một client mà không ảnh hưởng các client khác.
+Do not share a single shared secret across multiple clients or across prod/staging environments. If a shared key is compromised, the server cannot easily determine which client sent a request and cannot revoke one client without affecting others.
 
-### 2.2. Những thuộc tính phải thuộc quyền quản lý của server
+### 2.2. Attributes That Must Be Server-Managed
 
-Các thuộc tính như `ACTIVE/SUSPENDED/REVOKED`, `allowedAudiences`, `allowedTenants`, `scopes`, thời hạn khóa và chính sách rate limit **do server hoặc hệ thống quản lý danh tính quyết định**. Không suy ra chúng từ header tự khai.
+Attributes such as `ACTIVE/SUSPENDED/REVOKED`, `allowedAudiences`, `allowedTenants`, `scopes`, key expiration, and rate-limit policies **are determined by the server or identity management system**. Do not infer them from self-declared headers.
 
-Client có thể gửi một `X-Tenant-Id` nhằm *chọn* tenant cho request, nhưng server phải kiểm tra giá trị này nằm trong tập tenant được cấp cho **authenticated principal**. Tương tự, `X-Scope: admin` do client tự gửi không tạo thêm bất kỳ quyền nào.
+A client may send `X-Tenant-Id` to *select* a tenant for the request, but the server must check that this value is within the set of tenants granted to the **authenticated principal**. Similarly, a client-sent `X-Scope: admin` does not grant any additional permissions.
 
-## 3. Luồng nhận diện client từ request tới principal
+## 3. Flow of Identifying a Client from Request to Principal
 
-Sơ đồ sau phân biệt **định danh được khai**, **bằng chứng HMAC** và **danh tính xác thực được xây dựng**:
+The following diagram distinguishes between the **declared identifier**, **HMAC proof**, and **constructed authenticated identity**:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Client (giữ secret)
-    participant G as Gateway / điểm tiếp nhận
+    participant C as Client (holds secret)
+    participant G as Gateway / ingress point
     participant A as Authentication service
     participant R as Client + Key Registry
     participant N as Shared nonce store
     participant Z as Authorization
     C->>G: HTTP request + clientId, keyId, timestamp, nonce, signature
-    G->>A: Forward các byte/trường ký không bị biến đổi
-    A->>A: Kiểm tra cú pháp, thời gian, canonical request
-    A->>R: Lookup (clientId, keyId), audience, trạng thái
-    R-->>A: Credential đã đăng ký + policies
-    A->>A: Tính lại HMAC và so sánh MAC
-    alt MAC sai hoặc credential không hợp lệ
+    G->>A: Forward signed bytes/fields unmodified
+    A->>A: Validate syntax, timestamp, canonical request
+    A->>R: Lookup (clientId, keyId), audience, status
+    R-->>A: Registered credential + policies
+    A->>A: Recompute HMAC and compare MAC
+    alt Invalid MAC or invalid credential
         A-->>C: 401 Unauthorized
-    else MAC hợp lệ
-        A->>N: Claim nonce nguyên tử theo client/key
-        alt Nonce đã dùng
-            N-->>A: Từ chối replay
+    else Valid MAC
+        A->>N: Atomically claim nonce per client/key
+        alt Nonce already used
+            N-->>A: Reject replay
             A-->>C: 401 Unauthorized
-        else Nonce mới
-            N-->>A: Đã ghi nhận
-            A->>A: Tạo AuthenticatedClientPrincipal
-            A->>Z: Principal + tài nguyên + hành động + tenant
-            alt Có quyền
-                Z-->>C: Xử lý và trả response
-            else Không có quyền
+        else Fresh nonce
+            N-->>A: Recorded
+            A->>A: Create AuthenticatedClientPrincipal
+            A->>Z: Principal + resource + action + tenant
+            alt Authorized
+                Z-->>C: Process and return response
+            else Not authorized
                 Z-->>C: 403 Forbidden
             end
         end
     end
 ```
 
-**Điểm chuyển đổi trạng thái tin cậy** nằm sau bước kiểm tra MAC và chống replay: từ những giá trị **chưa xác thực** (`X-Client-Id`, `X-Key-Id`) server mới tạo được principal.
+The **trust transition point** occurs after MAC verification and replay protection: only from **unauthenticated** values (`X-Client-Id`, `X-Key-Id`) does the server produce a principal.
 
-Thứ tự thực thi hữu ích:
+A useful execution order:
 
-1. **Nhận request và đọc trường ở biên HTTP.** Kiểm tra phương thức, URI, header, body size và trường trùng/không hợp lệ. Thu thập đúng raw target và byte body theo hợp đồng ký. Giữ HTTPS đến trust boundary thích hợp.
-2. **Kiểm tra timestamp và cú pháp nonce.** Timestamp quá cũ hoặc quá xa trong tương lai được từ chối; chưa thể xem nó là bằng chứng thời gian cho tới khi MAC hợp lệ.
-3. **Tra credential.** Tìm khóa theo `(clientId, keyId)`; kiểm tra client/key còn hiệu lực và được phép sử dụng tại audience/API hiện tại. Hạn chế việc trả lỗi chi tiết giúp tránh lộ thông tin client/key tồn tại hay không.
-4. **Xác minh chữ ký.** Tái tạo canonical request **từ request thực nhận** và các quy tắc đã công bố, tính HMAC bằng secret tìm từ registry, đối chiếu với MAC nhận được theo byte.
-5. **Chống replay.** Sau MAC hợp lệ, thực hiện thao tác *claim nonce* nguyên tử trên kho dùng chung. Nonce đã được dùng trong cửa sổ cho phép phải bị từ chối.
-6. **Tạo principal** từ bản ghi đã đăng ký: `clientId`, audiences/scopes/tenant được phép và thông tin key phục vụ audit. Không copy header `X-Scope`, `X-Role` vào principal như quyền được xác thực.
-7. **Kiểm tra quyền ở API.** Quyết định client có được gọi thao tác trên resource, tenant và đối tượng nghiệp vụ cụ thể hay không.
+1. **Receive the request and parse fields at the HTTP boundary.** Validate method, URI, headers, body size, and duplicate/invalid fields. Capture the exact raw target and body bytes according to the signing contract. Maintain HTTPS up to the appropriate trust boundary.
+2. **Validate timestamp and nonce syntax.** Timestamps that are too old or too far in the future are rejected; it cannot yet be treated as trusted time proof until the MAC is valid.
+3. **Look up the credential.** Look up the key by `(clientId, keyId)`; verify that the client/key is active and permitted for the current audience/API. Limit detailed error responses to avoid leaking whether a client/key exists.
+4. **Verify the signature.** Reconstruct the canonical request **from the actually received request** and published rules, compute the HMAC using the secret retrieved from the registry, and compare against the received MAC byte-for-byte.
+5. **Prevent replay.** After a valid MAC, perform an atomic *nonce claim* on the shared store. A nonce already used within the allowed window must be rejected.
+6. **Build the principal** from the registered record: `clientId`, allowed audiences/scopes/tenants, and key metadata for auditing. Do not copy `X-Scope` or `X-Role` headers into the principal as verified permissions.
+7. **Check permissions at the API.** Decide whether the client is permitted to invoke the operation on the specific resource, tenant, and business object.
 
-Server không được lấy `X-Client-Id` và tra trực tiếp permissions trước khi đã xác minh bằng chứng HMAC. Nếu chữ ký sai nhưng header hợp lệ về mặt văn bản, request vẫn chưa được xác thực.
+The server must never take `X-Client-Id` and look up permissions directly before verifying the HMAC proof. If the signature is invalid even though headers are syntactically valid, the request remains unauthenticated.
 
-## 4. Ví dụ hợp đồng ký có ràng buộc client identity
+## 4. Example Signing Contract Bound to Client Identity
 
-**Không có một định dạng canonical request phổ quát cho mọi hệ thống HMAC.** Hai bên phải thống nhất thuật toán, phiên bản, thứ tự trường, cách xử lý URI/header/body và encoding. Hợp đồng `v1` sau đây chỉ để học và kiểm thử, không phải tiêu chuẩn dùng được với mọi API.
+**There is no universal canonical request format for all HMAC systems.** Both parties must agree on the algorithm, version, field order, URI/header/body handling, and encoding. The following `v1` contract is for learning and testing only, not a standard compatible with every API.
 
-Ví dụ client gọi:
+Example client call:
 
 ```http
 POST /v1/payments?merchant=merchant-42 HTTP/1.1
@@ -159,14 +159,14 @@ X-Signature: <base64url-hmac>
 {"amount":120000,"currency":"VND"}
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `X-Client-Id` và `X-Key-Id` chỉ là **khóa tra cứu registry** trước xác minh, và đều được đưa vào dữ liệu ký để chống thay đổi.
-- `Host` không được đưa vào canonical request; server và client thay vào đó thống nhất **audience cố định** `billing-api-prod` được ký. Server lấy expected audience từ cấu hình dịch vụ, không tin một `X-Audience` bất kỳ.
-- `X-Content-SHA256` là SHA-256 trên **toàn bộ byte body**, mã hóa Base64URL không padding; `X-Signature` là HMAC-SHA256 bằng secret tương ứng `hmac-key-2026-11`, cùng quy tắc Base64URL.
-- Các chuỗi trong ngoặc `<...>` là chỗ giữ chỗ, cần tính đúng trước khi gửi request. Timestamp là ví dụ cố định; request thực tế phải dùng thời gian hiện tại.
+- `X-Client-Id` and `X-Key-Id` serve only as **registry lookup keys** before verification, and both are included in the signed data to prevent tampering.
+- `Host` is not included in the canonical request; instead, server and client agree on a signed **fixed audience** `billing-api-prod`. The server takes the expected audience from service configuration and does not trust an arbitrary `X-Audience`.
+- `X-Content-SHA256` is the SHA-256 over **all body bytes**, encoded as unpadded Base64URL; `X-Signature` is the HMAC-SHA256 using the secret corresponding to `hmac-key-2026-11`, with the same Base64URL rule.
+- Strings in `<...>` brackets are placeholders that must be properly computed before sending the request. The timestamp is a fixed example; real requests must use the current time.
 
-Canonical request có **11 dòng**, UTF-8, ngăn cách đúng bằng LF (`\n`), không có LF cuối:
+The canonical request has **11 lines**, UTF-8 encoded, separated strictly by LF (`\n`), with no trailing LF:
 
 ```text
 HMAC-SHA256
@@ -182,17 +182,17 @@ application/json
 WtKLd7FxTEYYGl8u6w-AaQ
 ```
 
-Định dạng gồm chính xác 11 trường theo thứ tự: thuật toán, phiên bản, audience, client ID, key ID, method, raw target, Content-Type, body hash, timestamp, nonce. Hai bên phải dùng cùng thứ tự và cùng quy tắc biểu diễn byte.
+The format consists of exactly 11 fields in order: algorithm, version, audience, client ID, key ID, method, raw target, Content-Type, body hash, timestamp, nonce. Both sides must use the same order and the same byte representation rules.
 
-Quy ước canonicalization của hợp đồng mẫu:
+Canonicalization conventions of the sample contract:
 
-- Method viết hoa ASCII (`POST`). Raw target là path kèm query **như được tiếp nhận tại ranh giới xác minh**, bắt đầu bằng `/`; giữ nguyên thứ tự tham số, percent-encoding và phân biệt `%2F` với `/` hay `+` với `%20`.
-- `Content-Type` chỉ bỏ ASCII space/tab ở hai đầu; nếu không có thì dùng chuỗi rỗng. Không cho phép các header liên quan đến chữ ký xuất hiện nhiều lần với cách diễn giải mơ hồ.
-- Body hash dùng byte payload gốc trước JSON parser hoặc re-serialization; với hợp đồng này không nhận `Content-Encoding` khác `identity`, tránh proxy giải nén làm sai byte đã ký.
-- Các trường dạng văn bản phải có cú pháp và giới hạn chiều dài, cấm ký tự CR/LF. Nonce dùng ít nhất 128 bit ngẫu nhiên; timestamp là Unix epoch **giây** dạng số thập phân. `X-Signature` không được tự ký trong canonical request.
-- Client chỉ gửi request qua HTTPS; endpoint đã ký cần được giữ nguyên qua proxy/gateway, hoặc việc xác minh phải thực hiện **trước** khi gateway rewrite nội dung liên quan đến chữ ký.
+- Method in uppercase ASCII (`POST`). Raw target is the path with query **as received at the verification boundary**, starting with `/`; preserve parameter order, percent-encoding, and distinguish `%2F` from `/` or `+` from `%20`.
+- `Content-Type` only trims ASCII spaces/tabs at both ends; if absent, use the empty string. Do not allow signature-related headers to appear multiple times with ambiguous interpretation.
+- Body hash uses the raw payload bytes before JSON parsing or re-serialization; this contract rejects `Content-Encoding` other than `identity`, preventing proxies from decompressing and altering signed bytes.
+- Textual fields must have syntax and length limits, forbidding CR/LF characters. Nonce uses at least 128 random bits; timestamp is Unix epoch **seconds** in decimal digits. `X-Signature` must not sign itself in the canonical request.
+- Clients must only send requests over HTTPS; the signed endpoint must be preserved through proxies/gateways, or verification must occur **before** the gateway rewrites signature-related content.
 
-Khi hiện thực, hãy định nghĩa canonical request như sau:
+When implementing, define the canonical request as follows:
 
 ```text
 join("\n", [
@@ -203,11 +203,11 @@ join("\n", [
 ])
 ```
 
-Nếu kẻ tấn công chỉ thay `X-Client-Id` thành `another-client` mà giữ chữ ký cũ, HMAC sẽ không khớp vì client ID nằm trong canonical request. Nếu họ chuyển toàn bộ request đã ký đến một dịch vụ có audience khác, chữ ký cũng không khớp với canonical request do dịch vụ mới xây dựng. Cả hai bảo đảm này còn phụ thuộc việc server dùng **khóa ràng buộc đúng client/audience** và giữ secret an toàn.
+If an attacker only changes `X-Client-Id` to `another-client` while keeping the old signature, the HMAC will not match because the client ID is part of the canonical request. If they forward the entire signed request to a service with a different audience, the signature will also fail to match the canonical request built by the new service. Both guarantees also depend on the server using a **key bound to the right client/audience** and keeping the secret secure.
 
-## 5. Mô hình Java: tạo principal từ dữ liệu đã kiểm chứng
+## 5. Java Model: Creating a Principal from Verified Data
 
-Một hệ thống Java có thể tách `ClientRegistry`, `HmacVerifier`, `ReplayStore` và `AuthorizationService`. Ví dụ sau là **giả mã Java về luồng xác thực**, nơi các interface phụ thuộc vào HTTP framework, secret manager và kho nonce của ứng dụng:
+A Java system can separate `ClientRegistry`, `HmacVerifier`, `ReplayStore`, and `AuthorizationService`. The following example is **Java pseudocode for the authentication flow**, where interfaces depend on the application's HTTP framework, secret manager, and nonce store:
 
 ```java
 record ClientRegistration(
@@ -234,11 +234,11 @@ record AuthenticatedClient(
     Set<String> allowedTenants
 ) {}
 
-// Các lớp phụ thuộc là abstraction do ứng dụng cung cấp.
+// Dependent classes are abstractions provided by the application.
 AuthenticatedClient authenticate(HttpRequest request) {
     HmacHeaders h = parseAndValidateUniqueHeaders(request);
-    // HmacHeaders có clientId, keyId, timestamp, nonce,
-    // contentSha256 và signature; chưa trường nào được tin cậy.
+    // HmacHeaders has clientId, keyId, timestamp, nonce,
+    // contentSha256, and signature; none are trusted yet.
 
     long now = clock.instant().getEpochSecond();
     long timestamp = parseEpochSeconds(h.timestamp());
@@ -267,15 +267,15 @@ AuthenticatedClient authenticate(HttpRequest request) {
         throw new UnauthorizedException();
     }
 
-    // verify phải kiểm tra body hash rồi tính HMAC trên
+    // verify must check body hash and compute HMAC over
     // method, raw target, audience, clientId, keyId, timestamp,
-    // nonce, Content-Type, body hash; so sánh MAC theo byte.
+    // nonce, Content-Type, body hash; compare MAC byte-for-byte.
     if (!hmacVerifier.verify(request, h, EXPECTED_AUDIENCE, key.secret())) {
         throw new UnauthorizedException();
     }
 
-    // Atomically claim (clientId, keyId, nonce) trong kho dùng chung.
-    // TTL phải bao phủ toàn bộ khoảng thời gian request còn hợp lệ.
+    // Atomically claim (clientId, keyId, nonce) in the shared store.
+    // TTL must cover the entire window during which the request remains valid.
     if (!replayStore.claimOnce(
             client.clientId(), key.keyId(), h.nonce(), 610)) {
         throw new UnauthorizedException();
@@ -289,27 +289,27 @@ AuthenticatedClient authenticate(HttpRequest request) {
 }
 ```
 
-Đoạn mã minh họa các **quyết định tin cậy**, không phải lớp có thể copy, compile và triển khai ngay: các interface, type, dependency và xử lý giới hạn tài nguyên chưa được định nghĩa. Trong code production cần xử lý rõ các vấn đề sau:
+This snippet illustrates **trust decisions**, not a class you can immediately copy, compile, and deploy: interfaces, types, dependencies, and resource limit handling are not defined. Production code must explicitly address the following:
 
-- **Verify HMAC đúng cách:** dùng `Mac.getInstance("HmacSHA256")` và `SecretKeySpec` từ shared secret đã được server quản lý; dùng `MessageDigest.isEqual(expectedMac, suppliedMac)` để so sánh **byte MAC** thay cho so sánh chuỗi sớm thoát. Kiểm tra format, độ dài và Base64URL của chữ ký trước giải mã.
-- **Không tin dữ liệu chưa xác thực:** `clientId` và `keyId` ban đầu chỉ phục vụ lookup; principal lấy scopes/tenant từ registry đã được server quản lý sau khi verify.
-- **Trạng thái key tại thời điểm xác minh:** khóa thuộc đúng client, đúng audience theo chính sách, còn hiệu lực. Việc sử dụng một key bị thu hồi phải bị từ chối, dù chữ ký HMAC về mặt mật mã vẫn khớp.
-- **Nonce và timestamp:** timestamp được **ký cùng** request; nonce phải mới, đủ ngẫu nhiên và lưu qua thao tác nguyên tử. Với chính sách cho phép chênh lệch `±300` giây, thời gian sống một bản ghi nonce tính từ lúc nhận nên bao phủ tối đa khoảng 600 giây; ví dụ TTL 610 giây có biên dự phòng. Không dùng cache nonce riêng từng node.
-- **Giảm rò rỉ qua lỗi:** response cho credential không tồn tại, MAC sai hoặc key bị thu hồi thường đều là `401` không nêu chi tiết nội bộ; log có kiểm soát giúp người vận hành chẩn đoán. Giới hạn tốc độ những request không hợp lệ.
+- **Proper HMAC verification:** use `Mac.getInstance("HmacSHA256")` and `SecretKeySpec` from the server-managed shared secret; use `MessageDigest.isEqual(expectedMac, suppliedMac)` to compare **MAC bytes** instead of early-exit string comparison. Validate signature format, length, and Base64URL encoding before decoding.
+- **Never trust unverified data:** `clientId` and `keyId` initially serve only for lookup; the principal derives scopes/tenants from the server-managed registry after verification.
+- **Key state at verification time:** the key belongs to the right client, matches the allowed audience per policy, and is within its validity period. Usage of a revoked key must be rejected, even if the HMAC signature cryptographically matches.
+- **Nonce and timestamp:** the timestamp is **signed with** the request; the nonce must be fresh, sufficiently random, and stored atomically. With a policy allowing `±300` seconds skew, the lifetime of a nonce record from receipt should cover up to roughly 600 seconds; for example, a 610-second TTL provides a safety margin. Do not use a per-node local nonce cache.
+- **Minimize error leakage:** responses for nonexistent credentials, bad MAC, or revoked keys are usually uniform `401` responses without internal details; controlled logs help operators diagnose issues. Rate-limit invalid requests.
 
-### 5.1. Authentication context dùng ở đâu?
+### 5.1. Where Is the Authentication Context Used?
 
-Trong Java Spring Security, sau khi xác minh thành công, bộ lọc xác thực có thể xây dựng `Authentication` với `principal` là bản ghi immutable từ registry và các `GrantedAuthority` tương ứng. Bộ lọc cần đặt principal vào đúng `SecurityContext` **chỉ khi xác minh đã thành công**. Nếu dùng gateway để xác minh tập trung, backend chỉ được tin một context nội bộ do gateway tạo trên kênh đã bảo vệ; phải xóa hoặc từ chối mọi header principal do client ngoài internet tự gửi.
+In Java Spring Security, after successful verification, the authentication filter can construct an `Authentication` with `principal` set to the immutable record from the registry and the corresponding `GrantedAuthority` instances. The filter must place the principal into the appropriate `SecurityContext` **only when verification has succeeded**. If a gateway is used for centralized verification, the backend must only trust an internal context created by the gateway over a protected channel; all principal headers sent by external internet clients must be stripped or rejected.
 
-Đừng nhầm việc `Authentication.isAuthenticated() == true` trong framework với việc thư viện HTTP tự động bảo vệ request: ứng dụng vẫn phải thực sự kiểm tra HMAC, trạng thái credential, audience và replay trước khi tạo authentication context.
+Do not confuse `Authentication.isAuthenticated() == true` in the framework with the HTTP library automatically protecting requests: the application must still actually verify the HMAC, credential state, audience, and replay before creating the authentication context.
 
-## 6. Client identity và authorization: hai câu hỏi khác nhau
+## 6. Client Identity and Authorization: Two Different Questions
 
-**Authentication:** “Request này có bằng chứng hợp lệ cho danh tính client `checkout-service-prod` không?”
+**Authentication:** “Does this request carry valid proof for the client identity `checkout-service-prod`?”
 
-**Authorization:** “Client đã xác thực này có quyền thực hiện `payments:create` cho `merchant-42` trong môi trường billing hiện tại không?”
+**Authorization:** “Is this authenticated client permitted to perform `payments:create` for `merchant-42` in the current billing environment?”
 
-Giả sử registry có:
+Suppose the registry has:
 
 ```text
 clientId       = checkout-service-prod
@@ -317,95 +317,95 @@ allowedTenants = {merchant-42}
 scopes         = {payments:create, payments:read}
 ```
 
-Các request sau dẫn đến quyết định khác nhau:
+The following requests lead to different decisions:
 
-| Request | Chữ ký HMAC | Quyền theo registry | Kết quả |
+| Request | HMAC Signature | Registry Permissions | Outcome |
 | --- | --- | --- | --- |
-| Tạo thanh toán của `merchant-42` | Hợp lệ | Có `payments:create`, đúng tenant | Cho phép nếu quy tắc nghiệp vụ khác cũng đạt. |
-| Tạo thanh toán của `merchant-99` | Hợp lệ | Không được cấp tenant này | `403 Forbidden`. |
-| Xóa toàn bộ giao dịch của `merchant-42` | Hợp lệ | Không có `payments:delete` | `403 Forbidden`. |
-| Tạo thanh toán của `merchant-42` với HMAC sai | Không hợp lệ | Chưa đánh giá | `401 Unauthorized`. |
-| Gửi lại y nguyên request đã ký và nonce đã dùng | Bằng chứng MAC vẫn khớp | Chặn ở bước replay | `401 Unauthorized` theo chính sách mẫu. |
+| Create payment for `merchant-42` | Valid | Has `payments:create`, correct tenant | Allowed if other business rules also pass. |
+| Create payment for `merchant-99` | Valid | Not granted this tenant | `403 Forbidden`. |
+| Delete all transactions of `merchant-42` | Valid | Does not have `payments:delete` | `403 Forbidden`. |
+| Create payment for `merchant-42` with wrong HMAC | Invalid | Not evaluated | `401 Unauthorized`. |
+| Replay identical signed request and already-used nonce | MAC proof still matches | Blocked at replay check | `401 Unauthorized` per sample policy. |
 
-Một client có thể được cấp scopes ở cấp registry và tiếp tục bị hạn chế bởi dữ liệu thực tế: chủ sở hữu resource, trạng thái đơn hàng, hạn mức, chính sách chống gian lận hoặc quyền của người dùng cuối. HMAC chỉ là một lớp xác thực trong chuỗi quyết định.
+A client may be granted scopes at the registry level and still be further restricted by runtime data: resource owner, order status, quotas, anti-fraud policies, or end-user permissions. HMAC is only one authentication layer in the decision chain.
 
-Lưu ý với mô hình **on-behalf-of**: nếu `checkout-service` gọi `billing-api` thay cho người dùng, MAC chỉ xác thực `checkout-service`. Muốn billing xác thực hoặc tin cậy một user cụ thể, cần thiết kế cách chuyển tiếp và kiểm tra user context riêng (ví dụ token ủy quyền hợp lệ), tránh xem trường `userId` trong JSON đã được ký bằng key của client là bằng chứng người dùng đó đăng nhập.
+Note on the **on-behalf-of** model: if `checkout-service` calls `billing-api` on behalf of a user, the MAC only authenticates `checkout-service`. For billing to authenticate or trust a specific user, a separate mechanism to forward and verify user context must be designed (for example, a valid delegation token), avoiding treating a `userId` field inside JSON signed with the client's key as proof that the user logged in.
 
-## 7. Phòng tránh các kiểu nhầm lẫn danh tính
+## 7. Preventing Identity Confusion Attacks
 
-| Rủi ro | Biểu hiện | Biện pháp |
+| Risk | Manifestation | Mitigation |
 | --- | --- | --- |
-| **Giả mạo client ID** | Gửi `X-Client-Id: admin-service` để lấy quyền cao hơn. | Chỉ lấy principal từ kết quả xác minh HMAC với key thuộc đúng client ID. |
-| **Tráo key ID giữa client** | Dùng key ID của B cùng client ID của A. | Registry tra cặp `(clientId, keyId)`; HMAC ký cả hai định danh. |
-| **Confused deputy/cross-tenant** | Client hợp lệ yêu cầu tài nguyên tenant khác. | Phân quyền theo principal, resource, scope và tenant đã đăng ký. |
-| **Cross-service replay** | Đưa request của API A sang API B. | Ký audience; khóa và policy ràng buộc đúng dịch vụ/môi trường. |
-| **Replay trong cửa sổ timestamp** | Gửi lại request cũ khi timestamp chưa hết hạn. | Nonce ngẫu nhiên, lưu nguyên tử, kiểm tra timestamp có chữ ký. |
-| **Lộ shared secret** | Attacker có thể ký request mới thành client hợp lệ. | Secret manager, truy cập tối thiểu, rotate/thu hồi; không log secret. |
-| **Dùng chung secret** | Nhiều client hoặc môi trường có cùng key, không quy trách nhiệm riêng được. | Secret riêng từng client/môi trường, key ID và quyền riêng. |
-| **Header principal giả do client gửi** | Client ngoài internet gửi `X-Authenticated-Client`. | Edge xóa header nội bộ, backend chỉ tin gateway trên kênh có bảo vệ danh tính. |
-| **Thay đổi request qua gateway** | Gateway đổi URI hoặc body sau khi ký. | Xác minh ở trust boundary đúng hợp đồng; kiểm thử raw target/body end-to-end. |
-| **Lệch thời gian nhiều node** | Request hợp lệ có thể bị reject hoặc cửa sổ replay kéo dài. | Đồng bộ đồng hồ, cửa sổ thời gian rõ ràng và nonce store chung. |
+| **Client ID spoofing** | Sending `X-Client-Id: admin-service` to gain higher privileges. | Only derive the principal from HMAC verification using the key belonging to that exact client ID. |
+| **Swapping key IDs across clients** | Using B's key ID with A's client ID. | Registry looks up the `(clientId, keyId)` pair; HMAC signs both identifiers. |
+| **Confused deputy / cross-tenant** | A valid client requests another tenant's resources. | Authorize against registered principal, resource, scope, and tenant. |
+| **Cross-service replay** | Reusing a request meant for API A against API B. | Sign the audience; keys and policies bind strictly to the intended service/environment. |
+| **Replay within timestamp window** | Resending an old request while the timestamp has not expired. | Random nonce, atomic storage, signed timestamp check. |
+| **Shared secret compromise** | Attacker can sign new requests as a valid client. | Secret manager, least privilege, rotate/revoke; never log secrets. |
+| **Shared secret reuse** | Multiple clients or environments share one key, preventing individual attribution. | Dedicated secrets per client/environment, separate key IDs and permissions. |
+| **Spoofed principal headers from client** | Internet client sends `X-Authenticated-Client`. | Edge strips internal headers; backend trusts only the gateway over an identity-protected channel. |
+| **Request modification via gateway** | Gateway alters URI or body after signing. | Verify at the trust boundary matching the contract; test raw target/body end-to-end. |
+| **Multi-node clock skew** | Valid requests may be rejected or the replay window extended. | Clock synchronization, clear time window, and shared nonce store. |
 
-Một chi tiết về mô hình tin cậy: vì HMAC dùng **khóa đối xứng**, cả client và server cùng biết secret. Bằng chứng HMAC cho biết “một bên nắm giữ khóa này đã tạo chữ ký” dưới giả định khóa an toàn; nó không cung cấp khả năng chứng minh chống chối bỏ (*non-repudiation*) như một chữ ký số bất đối xứng được quản lý tốt. Việc quy kết hành động đến từng con người cần dữ liệu và cơ chế xác thực khác.
+A note on the trust model: because HMAC uses a **symmetric key**, both client and server know the secret. HMAC proof tells us “a party holding this key generated the signature” assuming the key is secure; it does not provide *non-repudiation* like a properly managed asymmetric digital signature. Attributing actions to individual humans requires other data and authentication mechanisms.
 
-### 7.1. Proxy/gateway được phép làm gì?
+### 7.1. What Are Proxies/Gateways Allowed to Do?
 
-Giả sử client ký:
+Suppose the client signs:
 
 ```text
 POST /public/v1/payments?merchant=merchant-42
 ```
 
-Gateway rewrite thành:
+The gateway rewrites it to:
 
 ```text
 POST /internal/payments?merchant=merchant-42
 ```
 
-Nếu backend dựng canonical request từ đường dẫn **sau** rewrite, chữ ký sẽ sai. Có hai cách hợp lệ nếu được thiết kế đồng bộ:
+If the backend builds the canonical request from the path **after** the rewrite, the signature will fail. There are two valid approaches if designed consistently:
 
-1. **Xác minh HMAC tại gateway trước khi rewrite.** Gateway truyền client principal đã xác thực đến backend qua kênh có danh tính và tính toàn vẹn được bảo vệ. Backend không tin header principal do client ngoài gửi.
-2. **Xác minh tại backend dựa trên dữ liệu gốc được gateway đáng tin cậy bảo toàn.** Hợp đồng phải mô tả cách lưu raw request-target gốc, ngăn client tự giả mạo header nội bộ, cùng xử lý byte body chưa biến đổi.
+1. **Verify HMAC at the gateway before rewriting.** The gateway passes the authenticated client principal to the backend over a channel with protected identity and integrity. The backend must not trust principal headers sent by external clients.
+2. **Verify at the backend using original data preserved by a trusted gateway.** The contract must specify how to preserve the original raw request-target, prevent clients from spoofing internal headers, and handle unmodified body bytes.
 
-Dùng `X-Forwarded-For` hay IP nguồn làm client identity là sai mục tiêu: IP có thể thay đổi do NAT/proxy, và header forwarded có thể bị giả mạo nếu không có trust boundary rõ ràng. Dùng mTLS giữa gateway và backend có thể xác thực **gateway**, nhưng không tự chứng minh danh tính client bên ngoài nếu gateway chưa xác minh và chuyển tiếp context an toàn.
+Using `X-Forwarded-For` or source IP as client identity is the wrong goal: IPs can change due to NAT/proxies, and forwarded headers can be spoofed without a clear trust boundary. Using mTLS between the gateway and backend authenticates the **gateway**, but does not by itself prove external client identity if the gateway has not verified and securely forwarded the context.
 
-## 8. Vòng đời client identity và key rotation
+## 8. Client Identity Lifecycle and Key Rotation
 
-Một quy trình vận hành điển hình:
+A typical operational lifecycle:
 
-1. **Đăng ký:** xác định hệ thống sở hữu client, môi trường `dev/staging/prod`, audience, scopes, tenant và đầu mối liên hệ. Sinh client ID duy nhất và **secret ngẫu nhiên có entropy cao**, chẳng hạn 256 bit cho HMAC-SHA256.
-2. **Cấp phát an toàn:** trao secret qua kênh cấp phát bảo mật; client lưu trong secret manager hoặc cơ chế quản lý bí mật tương ứng. Không ghi secret vào repo, log, ticket hoặc tài liệu chia sẻ rộng.
-3. **Hoạt động:** client chọn credential còn hiệu lực, ký request đúng hợp đồng; server xác minh rồi tạo principal. Theo dõi lỗi chữ ký, replay, credential hết hạn và tỷ lệ lỗi theo client ID/key ID ở mức không lộ bí mật.
-4. **Rotation:** cấp `keyId` mới cho **cùng client ID**; server tạm cho phép cả hai key theo thời hạn kiểm soát, client chuyển ký sang key mới; kiểm tra lưu lượng còn dùng key cũ rồi vô hiệu key cũ.
-5. **Đình chỉ/thu hồi:** nếu client bị xâm nhập hoặc không còn được phép gọi API, chuyển trạng thái client sang `SUSPENDED` hoặc thu hồi credential. Chữ ký bằng khóa bị thu hồi phải bị từ chối dù HMAC đúng về mặt kỹ thuật.
-6. **Gỡ đăng ký:** kết thúc tích hợp, xóa quyền và key khi hết thời hạn lưu giữ cần thiết; giữ audit theo chính sách nhưng không giữ secret không cần thiết.
+1. **Registration:** identify the system owning the client, the `dev/staging/prod` environment, audience, scopes, tenants, and point of contact. Generate a unique client ID and a **high-entropy random secret**, such as 256 bits for HMAC-SHA256.
+2. **Secure provisioning:** deliver the secret over a secure provisioning channel; the client stores it in a secret manager or equivalent secrets management system. Never record secrets in repos, logs, tickets, or widely shared documents.
+3. **Operation:** the client selects an active credential and signs requests per contract; the server verifies and builds the principal. Monitor signature errors, replays, expired credentials, and error rates by client ID/key ID without exposing secrets.
+4. **Rotation:** issue a new `keyId` for the **same client ID**; the server temporarily allows both keys for a controlled period, the client switches signing to the new key; monitor remaining traffic on the old key and then disable the old key.
+5. **Suspension/revocation:** if a client is compromised or no longer permitted to call the API, transition the client status to `SUSPENDED` or revoke credentials. Signatures using a revoked key must be rejected even if the HMAC is technically valid.
+6. **Deregistration:** end the integration, remove permissions and keys once required retention periods expire; retain audit logs per policy without keeping unnecessary secrets.
 
-Điểm mấu chốt: **rotation đổi credential, không đổi client identity**. Quyền của client có thể được thay đổi độc lập với quá trình rotation. Nếu một ứng dụng có hai vai trò bảo mật tách biệt, ví dụ service đối soát và service chi tiền, nên xem xét tạo hai client identity/credential khác nhau thay vì cho một ID quá rộng quyền.
+Key takeaway: **rotation changes the credential, not the client identity**. Client permissions can be changed independently of rotation. If an application has two distinct security roles, such as a reconciliation service and a payout service, consider creating two separate client identities/credentials rather than giving one ID overly broad permissions.
 
-## 9. Kiểm thử client identity trên nhiều tầng
+## 9. Multi-Layer Testing of Client Identity
 
-Mỗi trường hợp cần ghi nhận **principal cuối cùng** hoặc xác nhận không có principal; chỉ kiểm tra mã HTTP là chưa đủ.
+Each test case should record the **final principal** or confirm no principal was created; checking HTTP status codes alone is not enough.
 
-| Ca thử | Tác động | Kỳ vọng |
+| Test Case | Action | Expected Result |
 | --- | --- | --- |
-| Client hợp lệ, key hợp lệ, request nguyên vẹn, nonce mới | Ký đúng `clientId` và `keyId`. | Server tạo principal đúng `clientId` và quyền lấy từ registry. |
-| Thay `X-Client-Id` sau ký | Tráo `checkout-service-prod` thành `admin-service`. | Từ chối; không tạo principal của admin-service. |
-| Dùng key của client A với ID client B | Tra cứu sai quan hệ khóa–client. | Từ chối; không fallback sang secret bất kỳ. |
-| Đổi `X-Key-Id` sau ký | Thay metadata xác định key. | Từ chối vì key ID được ký. |
-| Chuyển request từ `billing-api-prod` sang audience khác | Đổi server nhận nhưng giữ nguyên chữ ký. | Từ chối vì audience trong canonical khác. |
-| Đổi body hoặc URI sau ký | Sửa `merchant`, path, JSON body. | Từ chối vì MAC không khớp. |
-| Cùng timestamp, nonce và chữ ký gửi đồng thời hai lần | Replay race giữa hai instance. | Chỉ một request claim nonce thành công. |
-| Thực hiện rotation | Dùng key cũ và key mới trong khoảng chồng lấn. | Cả hai cùng ánh xạ **một client ID** khi còn hiệu lực. |
-| Thu hồi key cũ | Dùng lại key đã revoked. | Từ chối trước khi tạo principal. |
-| Chữ ký đúng, tenant không được cấp | Yêu cầu dữ liệu tenant khác. | Principal đúng nhưng authorization trả `403`. |
-| Header giả `X-Authenticated-Client` gửi từ internet | Bỏ qua HMAC hoặc nâng quyền qua gateway. | Header bị xóa/từ chối, không thay thế xác minh HMAC. |
-| Proxy chuẩn hóa URI hay body | Ký `%2F`, request đến dưới dạng `/`. | Phát hiện sai chữ ký hoặc xác minh ở điểm bảo toàn dữ liệu gốc. |
+| Valid client, valid key, intact request, fresh nonce | Sign properly with `clientId` and `keyId`. | Server builds principal with the right `clientId` and permissions from the registry. |
+| Swap `X-Client-Id` after signing | Replace `checkout-service-prod` with `admin-service`. | Rejected; no `admin-service` principal is created. |
+| Use client A's key with client B's ID | Wrong key–client relationship lookup. | Rejected; never fall back to any arbitrary secret. |
+| Change `X-Key-Id` after signing | Alter key-identifying metadata. | Rejected because key ID is signed. |
+| Replay request from `billing-api-prod` to another audience | Change target server while keeping the signature. | Rejected because audience in canonical request differs. |
+| Modify body or URI after signing | Alter `merchant`, path, or JSON body. | Rejected because MAC does not match. |
+| Send same timestamp, nonce, and signature concurrently twice | Replay race across two instances. | Only one request successfully claims the nonce. |
+| Perform rotation | Use old and new keys during overlap window. | Both map to the **same client ID** while valid. |
+| Revoke old key | Reuse revoked key. | Rejected before creating a principal. |
+| Valid signature, ungranted tenant | Request another tenant's data. | Principal is correct, but authorization returns `403`. |
+| Spoofed `X-Authenticated-Client` header from the internet | Bypass HMAC or escalate privileges through gateway. | Header stripped/rejected; never replaces HMAC verification. |
+| Proxy normalizes URI or body | Sign `%2F`, request arrives as `/`. | Signature mismatch detected or verification runs where original data is preserved. |
 
-Ngoài ra nên thử `Content-Type` trùng lặp, header chữ ký thiếu, Base64URL sai cú pháp, nonce quá ngắn, timestamp không phải số, timestamp lệch thời gian, request body lớn bất thường, cache nonce lỗi và trạng thái client bị khóa giữa hai request.
+Also test duplicate `Content-Type` headers, missing signature headers, malformed Base64URL, overly short nonces, non-numeric timestamps, clock-skewed timestamps, abnormally large request bodies, nonce cache failures, and client lockouts between two requests.
 
-## 10. Bài thực hành: hai client và một API thanh toán
+## 10. Hands-on Exercise: Two Clients and One Payment API
 
-Xây dựng API `POST /v1/payments` với hai client đăng ký sẵn:
+Build a `POST /v1/payments` API with two pre-registered clients:
 
 ```text
 checkout-service-prod
@@ -421,16 +421,15 @@ reporting-service-prod
   keys:      [key-report-01]
 ```
 
-Yêu cầu thực hiện:
+Implementation requirements:
 
-1. Cấp **hai shared secret khác nhau**, lưu trong kho bí mật hoặc cấu hình bảo mật cho môi trường thực hành. Tạo request có `clientId`, `keyId`, timestamp, nonce và chữ ký HMAC từ canonical request đã thống nhất.
-2. Viết lớp `ClientIdentityAuthenticator` tra registry bằng `(clientId, keyId)`; chỉ trả về `AuthenticatedClient` khi key, audience, MAC và nonce đều hợp lệ.
-3. Gửi request tạo thanh toán bằng `checkout-service-prod` và xác nhận có quyền `payments:create`. Dùng `reporting-service-prod` ký request tương tự rồi kiểm tra nó bị từ chối **403**, dù chữ ký chính xác.
-4. Thử tráo header `X-Client-Id` của reporting thành checkout mà **không ký lại** và xác nhận server từ chối **401**, không được suy diễn danh tính từ header.
-5. Thêm `key-checkout-02` và xoay khóa. Quan sát `clientId` trên authentication context không đổi; sau khi revoke `key-checkout-01`, tất cả request ký bằng key đó bị từ chối.
-6. Đặt gateway rewrite `/public/v1/payments` thành `/v1/payments`; xác định vị trí xác minh request sao cho raw target và byte body được dùng nhất quán; thử cả nonce gửi song song trên hai instance.
+1. Provision **two distinct shared secrets**, stored in a secret store or secure configuration for the lab environment. Build requests with `clientId`, `keyId`, timestamp, nonce, and HMAC signature from the agreed canonical request.
+2. Implement `ClientIdentityAuthenticator` that queries the registry by `(clientId, keyId)`; return `AuthenticatedClient` only when key, audience, MAC, and nonce are all valid.
+3. Send a payment creation request using `checkout-service-prod` and confirm it has `payments:create`. Use `reporting-service-prod` to sign a similar request and verify it is rejected with **403**, even though the signature is valid.
+4. Try swapping reporting's `X-Client-Id` header to checkout **without re-signing** and confirm the server rejects with **401**, never inferring identity from the header.
+5. Add `key-checkout-02` and perform key rotation. Observe that `clientId` on the authentication context remains unchanged; after revoking `key-checkout-01`, all requests signed with that key are rejected.
+6. Configure a gateway to rewrite `/public/v1/payments` to `/v1/payments`; determine where request verification should happen so raw target and body bytes are used consistently; also test sending the same nonce concurrently across two instances.
 
-**Câu hỏi tự đánh giá:** Nếu HMAC đúng nhưng registry đánh dấu client `SUSPENDED`, có nên tạo principal không? Nếu hai client dùng chung secret, làm sao thu hồi riêng một client? Vì sao cần ký client ID và key ID trong canonical request? Nếu `X-User-Id` xuất hiện trong body đã ký, HMAC có đủ để xác thực người dùng đó không? Nếu key mới được cấp cho cùng ứng dụng, identity và scopes nên thay đổi thế nào?
+**Self-assessment questions:** If the HMAC is valid but the registry marks the client `SUSPENDED`, should a principal be created? If two clients share one secret, how can you revoke just one client? Why should client ID and key ID be signed in the canonical request? If `X-User-Id` appears in a signed body, is HMAC sufficient to authenticate that user? When a new key is issued for the same application, how should identity and scopes change?
 
-Tư duy triển khai cần giữ nhất quán: **request khai danh tính → server chọn credential đã đăng ký → kiểm tra HMAC và chống replay → tạo principal đáng tin → phân quyền theo tài nguyên và tenant**. Thiết kế đúng ranh giới này giúp mô hình client–server dùng HMAC vừa nhận diện được bên gọi API, vừa vận hành an toàn khi có nhiều client, nhiều khóa và các lớp proxy/gateway.
-
+Implementation mindset must stay consistent: **request claims identity → server selects registered credential → verify HMAC and prevent replay → build trusted principal → authorize by resource and tenant**. Designing this boundary cleanly allows an HMAC-based client–server model to both identify API callers and operate safely with multiple clients, multiple keys, and proxy/gateway layers.

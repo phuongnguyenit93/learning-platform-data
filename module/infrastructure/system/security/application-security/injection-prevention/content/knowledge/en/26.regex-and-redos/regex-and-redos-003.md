@@ -1,242 +1,242 @@
-# Regex allowlist: mô tả giá trị được phép, không chỉ chặn chuỗi nguy hiểm
+# Regex allowlist: describing allowed values, not just blocking dangerous strings
 
-## 1. Regex allowlist là gì và giải quyết vấn đề nào?
+## 1. What is a regex allowlist and what problem does it solve?
 
-**Regex allowlist** là cách dùng biểu thức chính quy (*regular expression*) để định nghĩa **tập ký tự, cấu trúc và độ dài mà một trường dữ liệu được phép nhận**. Thay vì liệt kê một số mẫu “trông nguy hiểm” để cấm, ứng dụng xác định trước **dạng dữ liệu hợp lệ theo hợp đồng nghiệp vụ** rồi từ chối giá trị không thuộc tập đó.
+A **regex allowlist** is the practice of using a regular expression to define **the character set, structure, and length that a data field is permitted to accept**. Rather than listing a few "dangerous-looking" patterns to ban, the application specifies in advance **the valid data format according to the business contract** and rejects values outside that set.
 
-Ví dụ, một mã đối soát nội bộ chỉ cho phép 1–32 ký tự ASCII gồm chữ, số, gạch dưới và gạch ngang:
+For example, an internal reconciliation code only allows 1–32 ASCII characters consisting of letters, digits, underscores, and hyphens:
 
 ```text
 Grammar:     [A-Za-z0-9_-]{1,32}
-Hợp lệ:      ORDER_2026-17
-Hợp lệ:      req_7
-Không hợp lệ: "ORDER 2026"
-Không hợp lệ: "ORDER/2026"
-Không hợp lệ: một giá trị chứa newline thực
+Valid:       ORDER_2026-17
+Valid:       req_7
+Invalid:     "ORDER 2026"
+Invalid:     "ORDER/2026"
+Invalid:     a value containing an actual newline
 ```
 
-Allowlist này phù hợp cho **opaque identifier** được thiết kế theo grammar đơn giản. Nó **không phải** bộ lọc áp cho tên người dùng ở mọi quốc gia, mật khẩu, bình luận, địa chỉ email hoặc URL.
+This allowlist is suitable for an **opaque identifier** designed with a simple grammar. It is **not** a filter to apply to usernames across all countries, passwords, comments, email addresses, or URLs.
 
-Đặt trong module *Injection Prevention*, regex allowlist có hai lợi ích chính:
+Within the *Injection Prevention* module, a regex allowlist provides two primary benefits:
 
-1. **Giới hạn đầu vào theo contract**: độ dài, kiểu ký tự, cấu trúc của ID, slug, mã trạng thái hoặc một business key.
-2. **Giảm những tình huống dữ liệu bất thường** đi tới các hệ thống phụ thuộc, đặc biệt với input có grammar được định nghĩa hẹp.
+1. **Restricting input per contract**: the length, character type, and structure of an ID, slug, status code, or business key.
+2. **Reducing anomalous data cases** reaching dependent systems, especially for inputs with a narrowly defined grammar.
 
-Nhưng **regex validation không thay thế việc bảo vệ sink**: dữ liệu được chấp nhận vẫn phải là **SQL parameter**, **argument có cấu trúc**, **context value của template** hoặc **text được output-encode** tùy nơi sử dụng. Regex “trông sạch” không tự biến chuỗi thành lệnh, truy vấn, HTML, URL hoặc tên tài nguyên có quyền hợp lệ.
+However, **regex validation does not replace sink protection**: accepted data must still remain a **SQL parameter**, **structured argument**, **template context value**, or **output-encoded text** depending on where it is used. A "clean-looking" regex does not automatically turn a string into a valid command, query, HTML, URL, or authorized resource name.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Xây grammar allowlist có mục đích rõ ràng cho từng field, thay vì blacklist các ký tự “nguy hiểm”.
-- Dùng **full-string matching** đúng trong JavaScript, Python, Java và Go.
-- Tránh những bẫy của `^`, `$`, multiline mode, global regex state và substring matching.
-- Phân biệt ASCII, Unicode code points, normalization, byte length và business semantics.
-- Nhận diện **regex injection** khi pattern do người dùng điều khiển và **ReDoS** khi pattern bị backtracking quá mức.
-- Viết test hợp lệ/không hợp lệ, kiểm tra tính nhất quán client–server và giữ đúng ranh giới giữa validation, encoding và authorization.
+- Build purposeful grammar allowlists per field instead of blacklisting "dangerous" characters.
+- Use **full-string matching** properly in JavaScript, Python, Java, and Go.
+- Avoid pitfalls of `^`, `$`, multiline mode, global regex state, and substring matching.
+- Distinguish ASCII, Unicode code points, normalization, byte length, and business semantics.
+- Recognize **regex injection** when patterns are user-controlled and **ReDoS** when patterns undergo excessive backtracking.
+- Write valid/invalid tests, verify client–server consistency, and maintain boundaries between validation, encoding, and authorization.
 
-## 2. Trust boundary: input đi từ nguồn chưa tin cậy đến đâu?
+## 2. Trust boundary: where does input travel from an untrusted source?
 
-Một request có thể mang `username`, `fileKey`, `sortBy` hoặc `couponCode`. Bản thân field chưa có quyền thay đổi truy vấn, chọn tài nguyên, ghi log hay xuất HTML chỉ vì regex trả `true`.
+A request may carry `username`, `fileKey`, `sortBy`, or `couponCode`. The field itself does not gain the right to alter queries, select resources, write logs, or render HTML merely because a regex returned `true`.
 
 ```mermaid
 flowchart TD
-    U["HTTP / webhook / queue / DB / AI output"] --> P["Parse + giới hạn size/type"]
-    P --> N["Canonicalization có chủ đích"]
-    N --> V["Regex allowlist cho field có grammar hẹp"]
-    V --> D{"Hợp lệ?"}
-    D -->|"Không"| R["Reject trước side effects"]
-    D -->|"Có"| A["Business validation + authorization"]
-    A --> S["API an toàn cho SQL/shell/template/DOM"]
-    S --> O["Dữ liệu / kết quả trả về"]
-    V -.-> W["Không biến regex thành security boundary duy nhất"]
+    U["HTTP / webhook / queue / DB / AI output"] --> P["Parse + limit size/type"]
+    P --> N["Intentional canonicalization"]
+    N --> V["Regex allowlist for narrow-grammar field"]
+    V --> D{"Valid?"}
+    D -->|"No"| R["Reject before side effects"]
+    D -->|"Yes"| A["Business validation + authorization"]
+    A --> S["Safe APIs for SQL/shell/template/DOM"]
+    S --> O["Data / returned result"]
+    V -.-> W["Do not turn regex into the sole security boundary"]
 ```
 
-Các câu hỏi cần tách riêng:
+Questions that must be separated:
 
-| Lớp | Câu hỏi phải trả lời |
+| Layer | Question to answer |
 | --- | --- |
-| **Parse/schema** | Giá trị có đúng kiểu (string/number/object), độ dài và cấu trúc không? |
-| **Regex allowlist** | Nếu đây là chuỗi có grammar hẹp, nó có **khớp toàn bộ grammar** không? |
-| **Business rule** | Mã có tồn tại, còn hiệu lực, có được đặt trong hệ thống không? |
-| **Authentication** | Ai thực hiện request? Danh tính đã được kiểm tra bằng cơ chế tin cậy chưa? |
-| **Authorization** | Principal này có quyền đọc/sửa object/tenant cụ thể không? |
-| **Interpreter boundary** | Dữ liệu có được truyền vào API giữ nguyên vai trò **value** thay vì code/query/markup không? |
-| **Output context** | Chuỗi được encode/sanitize phù hợp cho HTML, URL, JSON, CSS hoặc CSV chưa? |
+| **Parse/schema** | Does the value have the right type (string/number/object), length, and structure? |
+| **Regex allowlist** | If this is a narrow-grammar string, does it **match the entire grammar**? |
+| **Business rule** | Does the code exist, is it still active, and is it defined in the system? |
+| **Authentication** | Who is making the request? Has identity been verified via a trusted mechanism? |
+| **Authorization** | Does this principal have permission to read/modify the specific object/tenant? |
+| **Interpreter boundary** | Is the data passed into the API strictly as a **value** rather than code/query/markup? |
+| **Output context** | Has the string been appropriately encoded/sanitized for HTML, URL, JSON, CSS, or CSV? |
 
-Một slug `report-2026` có thể khớp allowlist nhưng vẫn tham chiếu report của tenant khác. Regex không thể biết quyền sở hữu. Một bình luận `Hello` cũng khớp pattern ASCII đơn giản, nhưng nếu được nối vào một shell command thì **cách dùng sink** vẫn là điểm cần xem lại.
+A slug `report-2026` may match the allowlist yet still reference another tenant's report. Regex cannot know ownership. A comment `Hello` also matches a simple ASCII pattern, yet if concatenated into a shell command, **how the sink is used** remains the critical issue to inspect.
 
-## 3. Allowlist khác blacklist ở đâu?
+## 3. How does an allowlist differ from a blacklist?
 
-### Cách blacklist dễ thất bại
+### How blacklists easily fail
 
-Ví dụ mã ứng dụng cố cấm một số ký tự:
+Example of application code attempting to ban certain characters:
 
 ```js
-// Không nên dùng như kiểm soát chính cho một identifier.
+// Do not use as the primary control for an identifier.
 function badIdentifierFilter(input) {
   return !/[;'"<>]/.test(input);
 }
 ```
 
-Đoạn này không nói **identifier phải có hình dạng gì**. Nó có thể nhận dấu cách, dấu xuống dòng, dấu slash, Unicode ngoài contract, chuỗi dài hoặc rỗng tùy input. Ngoài ra, việc liệt kê “kí tự injection” không bao trùm mọi parser: SQL, shell, HTML, regex và filesystem có cú pháp khác nhau.
+This snippet does not state **what shape the identifier must have**. It can accept spaces, newlines, slashes, out-of-contract Unicode, overlong strings, or empty strings depending on input. Moreover, listing "injection characters" does not cover every parser: SQL, shell, HTML, regex, and filesystems each have different syntax.
 
-### Cách allowlist xuất phát từ contract
+### How an allowlist stems from a contract
 
 ```text
-Tên field:  orderReference
-Kiểu:      string
-Độ dài:    1–32 ASCII characters
-Ký tự:     A–Z, a–z, 0–9, "_" và "-"
-Normalize: không tự lower-case vì mã có thể phân biệt hoa/thường
-Giá trị rỗng: không cho
-Nguồn:     request body
-Sink:      tham số truy vấn database, không tạo SQL syntax
+Field name:  orderReference
+Type:        string
+Length:      1–32 ASCII characters
+Characters:  A–Z, a–z, 0–9, "_" and "-"
+Normalize:   do not auto-lowercase because codes may be case-sensitive
+Empty value: disallowed
+Source:      request body
+Sink:        database query parameter, not constructing SQL syntax
 ```
 
-Một regex mô tả **tập hợp ký tự và độ dài** của contract; các mục còn lại thuộc chính sách xử lý của API.
+A regex describes the **character set and length** of the contract; the remaining items belong to the API's processing policy.
 
-### So sánh nhanh
+### Quick comparison
 
-| Cách viết | Ý nghĩa | Vấn đề |
+| Approach | Meaning | Problem |
 | --- | --- | --- |
-| “Cấm `<` và `>`” | Đuổi theo một số dấu hiệu HTML | Không xác định grammar, không ngăn mọi ngữ cảnh injection |
-| “Cấm chữ `select`” | Đuổi theo từ khóa SQL | Có thể từ chối dữ liệu hợp lệ và không thay parameterization |
-| `[A-Za-z0-9_-]{1,32}` + full match | Chỉ nhận ID theo grammar đã định | Phù hợp khi **nghiệp vụ** thực sự cần grammar này |
-| Parser URL + scheme/host policy | Phân tích cấu trúc URL và kiểm tra đích | Phù hợp hơn regex tự viết cho full URL |
-| Enum/mapping từ key sang identifier | Chọn trong tập literal do code quản lý | Phù hợp với tên cột, operator, template ID hoặc route |
+| "Ban `<` and `>`" | Chasing a few HTML indicators | Does not define a grammar, does not prevent all injection contexts |
+| "Ban the word `select`" | Chasing SQL keywords | Can reject valid data and does not replace parameterization |
+| `[A-Za-z0-9_-]{1,32}` + full match | Accepts only IDs matching the defined grammar | Suitable when **business logic** genuinely needs this grammar |
+| URL parser + scheme/host policy | Parses URL structure and checks destination | Better than hand-written regex for full URLs |
+| Enum/mapping from key to identifier | Selects from code-managed literals | Suitable for column names, operators, template IDs, or routes |
 
-**Allowlist không nhất thiết phải là regex.** Với một tập ít giá trị như `sortBy ∈ {newest, name, price}`, một **enum/Set/mapping** thường dễ hiểu và an toàn hơn regex dài. Regex có ích nhất khi muốn định nghĩa **mẫu ký tự ngắn, đơn giản và có giới hạn**.
+**An allowlist does not have to be a regex.** For a small set of values such as `sortBy ∈ {newest, name, price}`, an **enum/Set/mapping** is usually clearer and safer than a long regex. Regex is most useful for defining **short, simple, bounded character patterns**.
 
-## 4. Viết contract trước khi viết biểu thức
+## 4. Write the contract before writing the expression
 
-Trước khi soạn regex, xác định:
+Before authoring a regex, determine:
 
-1. Field này thực sự biểu diễn **điều gì**: identifier, mã giao dịch, slug, tên file hiển thị, email, URL, văn bản tự do hay một cú pháp có cấu trúc?
-2. Cho **giá trị rỗng** không? `null`, thiếu field và `""` có cùng nghĩa không?
-3. Cho bao nhiêu ký tự hoặc **UTF-8 bytes**? Giới hạn nằm ở giao diện, API gateway, database hay downstream library?
-4. Có phân biệt **hoa/thường**, dấu tiếng Việt, Unicode normalization hoặc whitespace không?
-5. Có cần giữ **chuỗi gốc** cho audit? Bất kỳ phép normalize nào có thể thay identity không?
-6. Có giá trị nào **dành riêng** như `admin`, `root` hoặc prefix đặc biệt do hệ thống quản lý không?
-7. User có quyền quyết định giá trị này không, hay giá trị nên được **server tạo**?
-8. Sau validation, giá trị sẽ đi qua những parser/interpreters nào?
+1. **What** does this field actually represent: identifier, transaction code, slug, display filename, email, URL, free-form text, or structured syntax?
+2. Are **empty values** allowed? Do `null`, missing field, and `""` mean the same thing?
+3. How many characters or **UTF-8 bytes** are allowed? Does the limit sit at the UI, API gateway, database, or downstream library?
+4. Are **case sensitivity**, Vietnamese diacritics, Unicode normalization, or whitespace significant?
+5. Must the **original string** be preserved for auditing? Could any normalization alter identity?
+6. Are there **reserved values** such as `admin`, `root`, or special system-managed prefixes?
+7. Should the user decide this value, or should it be **server-generated**?
+8. After validation, which parsers/interpreters will the value pass through?
 
-### Ví dụ một bảng chính sách
+### Example policy table
 
-| Field | Grammar/policy hợp lý | Không nên dùng regex làm việc gì? |
+| Field | Reasonable grammar/policy | What should regex NOT be used for? |
 | --- | --- | --- |
-| `correlationId` do gateway tạo | UUID/opaque ASCII token, độ dài hẹp | Không cho ID trở thành bằng chứng danh tính |
-| `couponCode` | Chữ-số viết hoa và dấu gạch ngang nếu nghiệp vụ yêu cầu | Không tự quyết định coupon còn hiệu lực |
-| `slug` | ASCII lowercase, chữ/số, dấu `-` ở giữa, giới hạn dài | Không thay kiểm tra quyền trên bài viết |
-| `sortKey` | Enum `newest/name/price` | Không nhận tên SQL column từ request |
-| `displayName` | Unicode text, policy độ dài; có thể hạn chế control chars | Không ép người dùng chỉ được ASCII nếu không có yêu cầu |
-| `email` | Email parser/verification theo sản phẩm | Không tự viết “regex email chuẩn toàn cầu” rồi tin đã xác minh địa chỉ |
-| `websiteUrl` | URL parser và scheme/host policy | Không cho regex đơn giản kiểm tra host bằng prefix |
-| `price` | Numeric/decimal schema và business rules | Không coi string khớp `[0-9]+` là đã hợp lệ để thanh toán |
-| `articleHtml` | Rich HTML sanitizer + output policy | Không dùng regex xóa `<script>` thay HTML parser |
-| `password` | Chính sách bảo mật phù hợp, xử lý bí mật | Không ép ASCII alphanumeric chỉ để “tránh injection” |
+| Server/gateway-generated `correlationId` | UUID/opaque ASCII token, narrow length | Do not treat an ID as proof of identity |
+| `couponCode` | Uppercase alphanumeric and hyphens if required by business | Do not decide whether the coupon is still valid |
+| `slug` | ASCII lowercase, alphanumeric, `-` in between, length limit | Do not replace permission checks on the article |
+| `sortKey` | Enum `newest/name/price` | Do not accept SQL column names from requests |
+| `displayName` | Unicode text, length policy; optionally restrict control chars | Do not force users into ASCII-only without requirement |
+| `email` | Product-appropriate email parser/verification | Do not write a "universal RFC email regex" and assume the address is verified |
+| `websiteUrl` | URL parser and scheme/host policy | Do not let a simple regex check host by prefix |
+| `price` | Numeric/decimal schema and business rules | Do not treat a string matching `[0-9]+` as valid for payment |
+| `articleHtml` | Rich HTML sanitizer + output policy | Do not use regex to strip `<script>` instead of an HTML parser |
+| `password` | Appropriate security policy, secret handling | Do not enforce ASCII alphanumeric just to "prevent injection" |
 
-**Nguyên tắc:** Regex allowlist đúng khi **tập dữ liệu cần được phép** thực sự nhỏ và có grammar kiểm soát được. Nếu dữ liệu là ngôn ngữ phức tạp hoặc có cú pháp lồng nhau, hãy dùng **parser chuyên dụng**.
+**Principle:** A regex allowlist is right when **the permitted data set** is genuinely small and has a controllable grammar. If the data is a complex language or has nested syntax, use a **dedicated parser**.
 
-## 5. Full match: phải kiểm tra cả chuỗi, không phải một đoạn con
+## 5. Full match: validate the whole string, not a substring
 
-Lỗi phổ biến nhất là viết regex đúng về tập ký tự nhưng dùng API tìm **substring**:
+The most common mistake is writing a regex with the right character set but calling a **substring** search API:
 
 ```text
 Pattern: [A-Za-z0-9_-]{1,32}
 Input:   "  abc  "
 ```
 
-Một API tìm kiếm có thể thấy đoạn `abc` và trả rằng regex **có match**, dù toàn bộ string có khoảng trắng ngoài contract. Nếu backend dùng nguyên chuỗi sau đó, validation đã không áp dụng đúng yêu cầu.
+A search API can spot `abc` and report that the regex **matched**, even though the entire string has out-of-contract whitespace. If the backend uses the original string afterward, validation was not enforced as intended.
 
-### Sự khác nhau giữa các API
+### Differences across APIs
 
-| Nền tảng | API | Ý nghĩa |
+| Platform | API | Meaning |
 | --- | --- | --- |
-| Python | `re.search(pattern, text)` | Tìm vị trí có một substring khớp |
-| Python | `re.match(pattern, text)` | Khớp ở đầu chuỗi, không cần tới cuối |
-| Python | `re.fullmatch(pattern, text)` | Yêu cầu **toàn chuỗi** khớp |
-| Java | `matcher.find()` | Tìm substring |
-| Java | `matcher.lookingAt()` | Khớp từ đầu, có thể còn dư |
-| Java | `matcher.matches()` | Yêu cầu toàn input khớp |
-| JavaScript | `regex.test(text)` | Thử match theo semantics của regex; không tự là full match |
-| Go | `regexp.MatchString(pattern, text)` | Tìm match, **không mặc định full string** |
+| Python | `re.search(pattern, text)` | Finds a position where a substring matches |
+| Python | `re.match(pattern, text)` | Matches at the start of the string, not necessarily to the end |
+| Python | `re.fullmatch(pattern, text)` | Requires **the entire string** to match |
+| Java | `matcher.find()` | Searches for a substring |
+| Java | `matcher.lookingAt()` | Matches from the start; trailing characters may remain |
+| Java | `matcher.matches()` | Requires the entire input to match |
+| JavaScript | `regex.test(text)` | Attempts a match per the regex's semantics; not inherently a full match |
+| Go | `regexp.MatchString(pattern, text)` | Searches for a match, **not full-string by default** |
 
-Regex dùng trong validation thường cần **full match**. Chọn API có ngữ nghĩa này hoặc kết hợp anchor và kiểm tra phạm vi match thực tế.
+Regexes used for validation usually require a **full match**. Pick an API with those semantics or combine anchors with checking the actual matched span.
 
-### Bẫy của `^` và `$`
+### Pitfalls of `^` and `$`
 
-Trong nhiều regex engines, `^` là bắt đầu dòng/chuỗi và `$` là cuối dòng/chuỗi, nhưng nghĩa của `$` **không luôn tương đương kết thúc tuyệt đối**. Ví dụ trong JavaScript, `$` có thể match **ngay trước một ký tự kết thúc dòng ở cuối input**. Với chế độ multiline, `^` và `$` có thể match biên của **từng dòng**, khiến một biểu thức có anchor vẫn chấp nhận đoạn nằm trong input nhiều dòng.
+In many regex engines, `^` denotes start of line/string and `$` denotes end of line/string, yet the meaning of `$` is **not always equivalent to the absolute end**. For example, in JavaScript, `$` can match **right before a trailing line terminator at the end of input**. In multiline mode, `^` and `$` can match **individual line** boundaries, allowing an anchored expression to accept a segment inside a multiline input.
 
-Do đó, đối với dữ liệu security-sensitive:
+Therefore, for security-sensitive data:
 
-- Python: ưu tiên `re.fullmatch`; không chỉ `re.match` hay `re.search`.
-- Java: ưu tiên `Matcher.matches()` trên toàn input.
-- JavaScript: không dùng flag `m`; sau khi match, xác nhận **đoạn khớp dài bằng toàn bộ input**, hoặc dùng parser/logic full-match tương ứng.
-- Go: dùng anchors tuyệt đối `\A` và `\z` trong regexp RE2, hoặc kiểm tra match indexes bao phủ toàn byte string.
+- Python: prefer `re.fullmatch`; not just `re.match` or `re.search`.
+- Java: prefer `Matcher.matches()` on the entire input.
+- JavaScript: do not use the `m` flag; after matching, verify **the matched span length equals the entire input length**, or use equivalent full-match parser/logic.
+- Go: use absolute anchors `\A` and `\z` in RE2 regexp, or check that match indexes cover the entire byte string.
 
-Đừng ghi nhớ một cặp anchor rồi mặc định mọi ngôn ngữ xử lý giống nhau. **Phải test ký tự LF ở cuối string**, CRLF và input nhiều dòng, vì đây là nơi nhiều validation bugs lộ ra.
+Do not memorize one anchor pair and assume every language handles it identically. **Always test a trailing LF character**, CRLF, and multiline input, as many validation bugs surface there.
 
-## 6. Character class và quantifier: ít hơn nhưng chặt chẽ
+## 6. Character classes and quantifiers: less, but stricter
 
-### Dùng character class rõ ràng
+### Use explicit character classes
 
 ```regex
 [A-Za-z0-9_-]{1,32}
 ```
 
-Biểu thức trên có nghĩa: một chuỗi dài từ 1 đến 32, mỗi ký tự thuộc nhóm chữ ASCII, chữ số, gạch dưới hoặc gạch ngang. Nó **chưa có ngữ nghĩa full match** nếu API tìm substring. Nó cũng không quy định case-folding, uniqueness hoặc quyền.
+This expression means: a string of length 1 to 32 where each character is an ASCII letter, digit, underscore, or hyphen. It **does not yet carry full-match semantics** if called with a substring search API. Nor does it specify case-folding, uniqueness, or permissions.
 
-Với mã chỉ gồm chữ số ASCII:
+For codes consisting solely of ASCII digits:
 
 ```regex
 [0-9]{6}
 ```
 
-Không mặc định `\d` luôn đồng nghĩa `[0-9]` ở mọi engine/chế độ Unicode. Một số ngôn ngữ hoặc flags có thể xem nhiều loại Unicode decimal digits là `\d`. Nếu contract là **sáu byte chữ số ASCII**, viết `[0-9]{6}` và full match, cùng kiểm tra kiểu/giới hạn tại server.
+Do not assume `\d` always means `[0-9]` in every engine/Unicode mode. Some languages or flags treat various Unicode decimal digits as `\d`. If the contract is **six ASCII digit bytes**, write `[0-9]{6}` with full match, alongside server-side type/limit checks.
 
-### Tránh lớp ký tự quá rộng
+### Avoid overly broad character classes
 
 ```regex
 .*
 ```
 
-Ký hiệu này có thể cho phép bất cứ chuỗi nào trong phạm vi mà dấu `.` match, với `*` còn cho chuỗi rỗng. “Chấp nhận mọi thứ rồi tìm ký tự xấu” không phải allowlist có ý nghĩa nếu field cần grammar hẹp.
+This notation can allow any string within whatever `.` matches, and `*` also allows an empty string. "Accept everything and look for bad characters" is not a meaningful allowlist when a field needs a narrow grammar.
 
-### Cẩn thận `\w` và `\s`
+### Be careful with `\w` and `\s`
 
-`\w` và `\s` có semantics phụ thuộc engine và chế độ Unicode; `\s` đặc biệt có thể match newline, tab và các ký tự khoảng trắng khác. Nếu business key chỉ cho phép một tập ASCII, hãy liệt kê nó. Nếu cần **Unicode letters**, dùng Unicode property classes hoặc library Unicode-aware theo đúng yêu cầu, nhưng phải test normalization, locale và khả năng tương thích giữa các ngôn ngữ.
+`\w` and `\s` have semantics dependent on engine and Unicode mode; `\s` in particular can match newlines, tabs, and other whitespace characters. If a business key allows only an ASCII set, enumerate it explicitly. If **Unicode letters** are needed, use Unicode property classes or a Unicode-aware library as required, while testing normalization, locale, and cross-language consistency.
 
-### Tránh giá trị rỗng vô ý
+### Avoid unintended empty values
 
 ```regex
 [A-Za-z0-9_-]*
 ```
 
-Dấu `*` cho phép **0 lần xuất hiện**. Nếu ID không được rỗng, dùng `+` hoặc quantifier độ dài cụ thể như `{1,32}`. Tuy vậy, không nên dựa vào regex để phân biệt thiếu field (`undefined`/`null`) với empty string: validation/schema cần xử lý **type và presence** trước.
+The `*` allows **0 occurrences**. If an ID cannot be empty, use `+` or an explicit length quantifier like `{1,32}`. Still, do not rely on regex to distinguish a missing field (`undefined`/`null`) from an empty string: validation/schema should handle **type and presence** first.
 
-## 7. Độ dài: byte, code point và ký tự người dùng nhìn thấy không giống nhau
+## 7. Length: bytes, code points, and user-perceived characters are not the same
 
-Trong các hệ thống dùng Unicode, khái niệm “độ dài” dễ gây nhầm lẫn:
+In Unicode-enabled systems, "length" is easily misunderstood:
 
-| Đơn vị | Ý nghĩa | Ví dụ nơi cần xét |
+| Unit | Meaning | Example where it matters |
 | --- | --- | --- |
-| Bytes UTF-8 | Số byte khi encode thành UTF-8 | HTTP body, storage, network quotas |
-| UTF-16 code units | `string.length` của JavaScript | Một số frontend/backends dùng JS |
-| Unicode code points | Các scalar values; có thể đếm qua `Array.from(text)` trong JS | Chính sách ký tự Unicode |
-| Grapheme clusters | Ký tự người dùng cảm nhận, có thể gồm nhiều code points | Giới hạn độ dài tên hiển thị UX |
+| UTF-8 bytes | Byte count when encoded as UTF-8 | HTTP bodies, storage, network quotas |
+| UTF-16 code units | JavaScript `string.length` | Frontends/backends written in JS |
+| Unicode code points | Scalar values; countable via `Array.from(text)` in JS | Unicode character policies |
+| Grapheme clusters | User-perceived characters, which may consist of multiple code points | UX display-name length limits |
 
-Ví dụ emoji có thể tốn nhiều UTF-16 code units và UTF-8 bytes; một ký tự nhìn như một chữ có dấu cũng có thể là **nhiều code points**. Không tuyên bố `.length` của JavaScript là số “ký tự hiển thị”.
+For instance, an emoji can take multiple UTF-16 code units and UTF-8 bytes; a character looking like a single accented letter can also be **multiple code points**. Do not claim JavaScript's `.length` equals the number of "visible characters".
 
-Nếu ID chỉ ASCII, các đơn vị này có thể trùng nhau trên tập giá trị hợp lệ, giúp contract đơn giản. Với tên hiển thị Unicode, chọn cơ chế đếm phù hợp (có thể cần grapheme segmentation), đồng thời vẫn áp **byte limits ở gateway/storage** để chống input quá lớn.
+If an ID is ASCII-only, these units coincide on valid values, keeping the contract simple. For Unicode display names, pick the right counting method (possibly grapheme segmentation), while still enforcing **byte limits at gateway/storage** to prevent oversized inputs.
 
-### Kiểm tra kích thước trước khi chạy regex phức tạp
+### Check size before running complex regexes
 
-Một attacker có thể gửi chuỗi rất dài nhằm tăng CPU/memory tiêu thụ. Phải đặt request-size limit, field-length limit và kiểm tra type trước khi chạy những regex có khả năng backtracking. **Một regex đã được thiết kế tốt không tự thay thế quota** cho toàn request hoặc downstream operation.
+An attacker can send a very long string to spike CPU/memory consumption. Enforce request-size limits, field-length limits, and type checks before executing potentially backtracking regexes. **A well-designed regex does not automatically replace quotas** for the overall request or downstream operations.
 
-## 8. JavaScript/TypeScript: full match và tránh trạng thái `g`/`y`
+## 8. JavaScript/TypeScript: full match and avoiding `g`/`y` state
 
-### Ví dụ kiểm tra mã ASCII với JavaScript
+### Example checking an ASCII code in JavaScript
 
 ```js
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/u;
@@ -247,7 +247,7 @@ function isValidOpaqueId(value) {
   }
 
   const match = ID_PATTERN.exec(value);
-  // Phòng bẫy của "$" match trước final line terminator.
+  // Guard against the "$" trap matching before a final line terminator.
   return match !== null && match[0].length === value.length;
 }
 
@@ -259,34 +259,34 @@ console.assert(!isValidOpaqueId(""));
 console.assert(!isValidOpaqueId(null));
 ```
 
-Trong biểu thức này:
+In this expression:
 
-- `^` và `$` thể hiện ý định full match.
-- Không có cờ `m` (multiline); cờ `u` đặt regex trong chế độ Unicode-aware.
-- Sau `exec`, code **so sánh độ dài đoạn match với độ dài toàn input**, nên trường hợp `$` chấp nhận trước final newline vẫn bị từ chối.
-- Input chỉ chứa ASCII theo policy; `value.length` và số ký tự ASCII trùng nhau trên những input hợp lệ.
+- `^` and `$` express full-match intent.
+- No `m` (multiline) flag is present; the `u` flag places the regex in Unicode-aware mode.
+- After `exec`, the code **compares the matched segment length against the full input length**, so cases where `$` accepts before a trailing newline are still rejected.
+- Input contains only ASCII per policy; `value.length` and the ASCII character count coincide on valid inputs.
 
-**Không thể chỉ dùng regex `.test(value)` rồi khẳng định đã full match** nếu engine/flags có edge case khác. Test cụ thể với newline cuối chuỗi là một regression test quan trọng.
+**Never call `.test(value)` alone and claim full-match coverage** when the engine/flags have edge cases. Testing specifically with trailing newlines is a crucial regression test.
 
-### Cẩn thận cờ `g` và `y` trên RegExp dùng lại
+### Beware `g` and `y` flags on reused RegExps
 
-JavaScript RegExp có cờ `g` (*global*) hoặc `y` (*sticky*) có thuộc tính `lastIndex` có thể thay đổi qua `test`/`exec`. Nếu cùng một object regex được tái sử dụng, kết quả kiểm tra có thể phụ thuộc vào lần gọi trước.
+A JavaScript RegExp with the `g` (*global*) or `y` (*sticky*) flag has a `lastIndex` property that mutates during `test`/`exec`. If the same regex object is reused, check results can depend on the previous call.
 
 ```js
 const stateful = /[A-Za-z0-9_-]+/g;
 
-console.log(stateful.test("alpha")); // true; lastIndex thay đổi.
-console.log(stateful.test("alpha")); // có thể false ở lần kế tiếp.
+console.log(stateful.test("alpha")); // true; lastIndex changes.
+console.log(stateful.test("alpha")); // may be false on the next call.
 ```
 
-**Không dùng cờ `g` hoặc `y`** trên regex validation dùng chung trừ khi bạn quản lý vị trí match một cách có chủ đích. Với allowlist thông thường, regex literal không có cờ trạng thái sẽ đơn giản và dễ kiểm thử hơn.
+**Do not use `g` or `y` flags** on shared validation regexes unless you deliberately manage match position. For ordinary allowlists, regex literals without stateful flags are simpler and easier to test.
 
-### TypeScript type không phải runtime validator
+### TypeScript types are not runtime validators
 
 ```ts
 type UserProfile = { userId: string };
 
-// Type assertion không kiểm tra dữ liệu JSON thực tế.
+// Type assertions do not inspect actual JSON data.
 const raw: unknown = JSON.parse('{"userId":"abc\\n"}');
 const profile = raw as UserProfile;
 
@@ -295,9 +295,9 @@ if (!isValidOpaqueId(profile.userId)) {
 }
 ```
 
-`as UserProfile` chỉ phục vụ compile-time. Khi nhận JSON từ HTTP, queue hoặc file, phải chạy **schema validation tại runtime**. Nếu dùng Zod, Valibot, Joi hoặc thư viện tương đương, phải xác định regex API, ràng buộc length và cách schema xử lý unknown fields, null và coercion.
+`as UserProfile` exists only at compile time. When receiving JSON from HTTP, queues, or files, run **runtime schema validation**. If using Zod, Valibot, Joi, or an equivalent library, check its regex API, length constraints, and how the schema handles unknown fields, null, and coercion.
 
-### Dùng enum cho giá trị cấu hình thay vì regex quá rộng
+### Use enums for configuration values instead of overly broad regexes
 
 ```ts
 const SORT_COLUMNS = {
@@ -315,11 +315,11 @@ function selectSortColumn(key: unknown): string {
 }
 ```
 
-Regex `[a-z]+` có thể chấp nhận `internal` hoặc `password` nếu field thật sự đòi **một trong ba business keys**. Mapping từ key sang literal do code quản lý tốt hơn: user không được tạo SQL identifier động chỉ vì tên cột gồm chữ thường.
+A regex `[a-z]+` would accept `internal` or `password` when the field actually requires **one of three business keys**. Mapping from a key to a code-managed literal is better: users cannot fabricate dynamic SQL identifiers merely because column names are lowercase letters.
 
-## 9. Python: dùng `re.fullmatch` và kiểm tra type rõ ràng
+## 9. Python: using `re.fullmatch` and explicit type checks
 
-Python cung cấp `re.fullmatch`, giúp tránh phải suy luận riêng về `^`, `$` và newline cuối:
+Python provides `re.fullmatch`, avoiding separate reasoning about `^`, `$`, and trailing newlines:
 
 ```python
 import re
@@ -339,9 +339,9 @@ assert not is_valid_id("")
 assert not is_valid_id(None)
 ```
 
-`re.fullmatch` yêu cầu regex tiêu thụ **toàn bộ string**, và `re.compile` giúp biên dịch pattern một lần khi dùng lại. Với ID ASCII có giới hạn 32, việc match thường không phải vấn đề hiệu năng đáng kể; song không vì thế mà có thể bỏ giới hạn HTTP body hoặc quota.
+`re.fullmatch` requires the regex to consume **the entire string**, and `re.compile` compiles the pattern once for reuse. For an ASCII ID capped at 32 characters, matching is rarely a major performance concern; still, that is no reason to omit HTTP body limits or quotas.
 
-### Đừng dùng `re.match` làm full-match check
+### Do not use `re.match` as a full-match check
 
 ```python
 import re
@@ -352,13 +352,13 @@ assert re.match(pattern, "alice\nforged") is not None
 assert re.fullmatch(pattern, "alice\nforged") is None
 ```
 
-Đây là khác biệt **API semantics**, không phải một bypass phức tạp. Khi review Python code, tìm các call sites `re.search`, `re.match` hoặc biểu thức có `^`/`$` được viết với giả định chúng bảo vệ toàn chuỗi.
+This is a difference in **API semantics**, not a complex bypass. When reviewing Python code, look for `re.search`, `re.match`, or expressions with `^`/`$` written under the assumption they guard the whole string.
 
-### Sử dụng ASCII class khi contract yêu cầu
+### Use ASCII classes when the contract requires it
 
-Trong Python mặc định Unicode, `\w` có thể match nhiều loại ký tự chữ/số Unicode. Còn `[A-Za-z0-9_]` là tập ASCII được liệt kê rõ. Nếu business muốn tên người dùng quốc tế, không nên tự giảm về ASCII để “an toàn”; hãy thiết kế policy Unicode có chủ đích như phần sau.
+In Python's default Unicode mode, `\w` can match many Unicode letter/digit characters. By contrast, `[A-Za-z0-9_]` is an explicitly enumerated ASCII set. If the business wants international usernames, do not arbitrarily downgrade to ASCII to be "safe"; design an intentional Unicode policy as covered below.
 
-### Kiểm tra canonicalization riêng
+### Check canonicalization separately
 
 ```python
 import unicodedata
@@ -370,9 +370,9 @@ assert raw != normalized
 assert len(raw) != len(normalized)
 ```
 
-Hai string có thể nhìn giống nhau với người dùng nhưng là các chuỗi code points khác nhau. Cần quyết định **normalize ở đâu** và liệu normalized value mới có phải đối tượng được lưu/so sánh/authorize hay không; **không normalize một lần cho validation nhưng lại dùng raw string cho identity lookup**.
+Two strings can look identical to users while being different code-point sequences. Decide **where to normalize** and whether the normalized value is what gets stored/compared/authorized; **do not normalize once for validation while using the raw string for identity lookup**.
 
-## 10. Java: dùng `Matcher.matches()` cho toàn input
+## 10. Java: using `Matcher.matches()` for the entire input
 
 ```java
 import java.util.regex.Pattern;
@@ -395,27 +395,27 @@ public final class IdentifierPolicy {
 }
 ```
 
-`Matcher.matches()` yêu cầu toàn vùng input được match, khác `find()` (tìm đoạn con) và `lookingAt()` (match từ đầu). Dùng `Pattern` đã compile thường phù hợp hơn việc compile lại regex mỗi request.
+`Matcher.matches()` requires the entire input region to match, unlike `find()` (finds a substring) and `lookingAt()` (matches from the start). Reusing a compiled `Pattern` is generally preferable to recompiling the regex on every request.
 
-### Unicode và độ dài trong Java
+### Unicode and length in Java
 
-`String.length()` đếm **UTF-16 code units**, không phải Unicode grapheme clusters. Với field ASCII, vấn đề ít phức tạp hơn; với tên Unicode, hãy chọn phương pháp đếm và normalization cụ thể. `Pattern.UNICODE_CHARACTER_CLASS` và một số shorthand classes có thể ảnh hưởng semantics; đừng thay đổi flags mà không cập nhật test.
+`String.length()` counts **UTF-16 code units**, not Unicode grapheme clusters. For ASCII fields, this is less complicated; for Unicode names, choose a specific counting method and normalization policy. `Pattern.UNICODE_CHARACTER_CLASS` and certain shorthand classes can affect semantics; do not change flags without updating tests.
 
-### Không đặt regex vào code phân quyền
+### Do not put authorization logic inside regex
 
 ```java
-// Một tài nguyên có ID đúng format vẫn có thể thuộc tenant khác.
+// A resource with a validly formatted ID may still belong to another tenant.
 if (!IdentifierPolicy.isValid(requestId)) {
     throw new IllegalArgumentException("INVALID_ID");
 }
-// Sau bước này vẫn cần authorization trên object thực tế.
+// After this step, authorization on the actual object is still required.
 ```
 
-Validation ở đây chỉ xác nhận **dạng ID**. Không được suy từ đó người dùng có quyền đọc, xóa hoặc sửa tài nguyên.
+Validation here only confirms **ID format**. It must never be inferred from this that the user has permission to read, delete, or modify the resource.
 
-## 11. Go: RE2 và việc match substring
+## 11. Go: RE2 and substring matching
 
-Thư viện chuẩn `regexp` của Go dùng một engine theo họ **RE2**, được thiết kế với bảo đảm về thời gian tuyến tính đối với kích thước input trong mô hình regex được hỗ trợ. Tuy nhiên, API `MatchString` mặc định **tìm match ở đâu đó trong chuỗi**, không phải full match.
+Go's standard `regexp` library uses an **RE2**-family engine, designed with linear-time guarantees relative to input size within its supported regex model. However, `MatchString` by default **looks for a match anywhere in the string**, not a full match.
 
 ```go
 package main
@@ -440,71 +440,71 @@ func main() {
 }
 ```
 
-`FindStringIndex` trả **byte offsets**. Vì tập hợp hợp lệ chỉ gồm ASCII, độ dài bytes tương đương số ký tự được phép. Với Unicode, hãy xác định rõ điều kiện length và có thể sử dụng `\A...\z` với một regex RE2 phù hợp hoặc kiểm tra match range theo bytes.
+`FindStringIndex` returns **byte offsets**. Because the valid set is ASCII-only, byte length equals the permitted character count. For Unicode, define the length condition explicitly and consider `\A...\z` with an appropriate RE2 regex or verify that the match range spans the entire byte string.
 
-### Chú ý khác biệt engine
+### Mind engine differences
 
-Go `regexp` **không hỗ trợ mọi tính năng** thường có ở các regex engines backtracking, như backreferences/lookaround. Không copy một regex dùng trên Java/PCRE/JavaScript sang Go rồi mặc định syntax, khả năng match hoặc chi phí xử lý giống nhau.
+Go `regexp` **does not support all features** common in backtracking regex engines, such as backreferences/lookarounds. Do not copy a regex used in Java/PCRE/JavaScript into Go and assume identical syntax, matching capability, or execution cost.
 
-### RE2 không thay input policy
+### RE2 does not replace input policy
 
-Bảo đảm về thuật toán matching không có nghĩa:
+Algorithmic matching guarantees do not mean:
 
-- Có thể cho untrusted input dài vô hạn vào server.
-- Regex tự xác định business authorization.
-- Một field kiểu URL/SQL identifier/HTML template có thể được kiểm tra bằng bất kỳ regex nào.
-- Toàn bộ pipeline sau match không thể gây injection.
+- Unbounded untrusted input can be fed to the server.
+- Regex determines business authorization.
+- Any URL/SQL identifier/HTML template field can be validated by an arbitrary regex.
+- The post-match pipeline cannot suffer injection.
 
-Một pattern nhanh nhưng **quá rộng hoặc sai ngữ nghĩa** vẫn là lỗi validation; một parser/regex có hiệu năng tốt không giúp ngăn quyền truy cập trái phép.
+A fast pattern that is **too permissive or semantically wrong** is still a validation bug; a high-performing parser/regex does not stop unauthorized access.
 
-## 12. Unicode, normalization, case folding và tên hiển thị
+## 12. Unicode, normalization, case folding, and display names
 
-### ASCII là lựa chọn hợp lệ cho mã máy, không phải mọi dữ liệu của con người
+### ASCII is a valid choice for machine codes, not all human data
 
-Mã kỹ thuật như `correlationId` hoặc `couponCode` thường có thể dùng ASCII grammar đơn giản. Ngược lại, tên người dùng, tên người, thành phố và nội dung học tập bằng tiếng Việt có thể hợp lệ với **dấu và nhiều hệ chữ viết**.
+Technical codes such as `correlationId` or `couponCode` can often use simple ASCII grammars. Conversely, usernames, personal names, cities, and Vietnamese educational content can legitimately contain **diacritics and diverse scripts**.
 
-Ép tất cả giá trị text qua regex `[A-Za-z]+` để “chống injection” sẽ **làm mất dữ liệu hợp lệ**, không sửa gốc XSS/SQL/shell injection. Phải tách **chính sách dữ liệu** khỏi **ngữ cảnh interpreter**.
+Forcing all text values through `[A-Za-z]+` to "prevent injection" will **corrupt valid data** without fixing root XSS/SQL/shell injection. Separate **data policy** from **interpreter context**.
 
-### NFC, NFKC và identity
+### NFC, NFKC, and identity
 
-- **NFC** thường kết hợp các dạng Unicode có quan hệ chuẩn tắc (*canonical equivalence*) khi có thể.
-- **NFKC** còn thực hiện tương đương tương thích (*compatibility*), có thể thay đổi hình thức hoặc hợp nhất những ký tự mà người dùng nhìn nhận là khác nhau.
-- **Case folding** không đơn giản luôn tương đương `toLowerCase` theo locale.
+- **NFC** generally combines canonically equivalent Unicode forms (*canonical equivalence*) where possible.
+- **NFKC** additionally performs compatibility equivalence (*compatibility*), which can alter appearance or merge characters that users perceive as distinct.
+- **Case folding** is not always identical to locale-based `toLowerCase`.
 
-Nếu business cần canonicalized usernames, cần quyết định rõ:
+If the business requires canonicalized usernames, decide explicitly:
 
-1. Có normalize trước validation hay không?
-2. Normalize theo dạng nào và ảnh hưởng tới display/identity ra sao?
-3. Validation được thực hiện trên **giá trị cuối cùng sẽ lưu và truy vấn** hay không?
-4. Unique index và case-insensitive search trong database có cùng semantics với app không?
-5. Migration từ usernames cũ có cần xử lý collisions không?
+1. Normalize before validation or not?
+2. Which normalization form, and how does it affect display/identity?
+3. Is validation performed on **the final value that will be stored and queried**?
+4. Do database unique indexes and case-insensitive searches share the app's semantics?
+5. Does migration from legacy usernames need collision handling?
 
-**Không tự áp NFKC cho mọi loại dữ liệu.** Một tên hiển thị có thể được giữ nguyên để phản ánh đúng tên người dùng; còn mã kỹ thuật có thể chọn policy canonicalization riêng. Sau khi normalize, phải kiểm tra lại grammar/length và dùng **cùng canonical representation** ở nơi so sánh/authorization.
+**Do not blindly apply NFKC to all data types.** A display name may be preserved verbatim to reflect the user's actual name, whereas a technical code may choose its own canonicalization policy. After normalizing, re-check grammar/length and use the **same canonical representation** for comparison/authorization.
 
-### Confusables: regex khớp vẫn có thể gây nhầm lẫn
+### Confusables: a matching regex can still mislead
 
-Một username Unicode có thể chứa những ký tự nhìn giống chữ Latin nhưng thuộc hệ chữ khác (*homoglyphs/confusables*). Regex cho phép Unicode letters không tự giải quyết **name spoofing**. Các sản phẩm yêu cầu unique identity có thể cần thêm chính sách về scripts, confusables, reserved names và hiển thị phân biệt, theo chuẩn và nhu cầu thực tế.
+A Unicode username can contain characters resembling Latin letters from other scripts (*homoglyphs/confusables*). A regex permitting Unicode letters does not by itself solve **name spoofing**. Products requiring unique identities may need additional policies on scripts, confusables, reserved names, and distinct display, tailored to real standards and needs.
 
-**Không coi mọi Unicode là nguy hiểm.** Mục tiêu là xây identity policy có thể giải thích và ít loại nhầm, chứ không dùng ASCII-only như một biện pháp bảo mật chung.
+**Do not treat all Unicode as dangerous.** The goal is building an explainable identity policy that minimizes ambiguity, rather than using ASCII-only as a blanket security measure.
 
-## 13. Regex injection: khi dữ liệu được ghép thành chính biểu thức
+## 13. Regex injection: when data is concatenated into the expression itself
 
-Đến đây, regex được dùng để **kiểm tra dữ liệu**. Một rủi ro khác xuất hiện khi ứng dụng cho dữ liệu chưa tin cậy trở thành **regex pattern source**. Nếu input được nối vào pattern, người dùng có thể thay đổi **cú pháp và ý nghĩa của phép match**.
+So far, regex has been used to **validate data**. Another risk arises when an application lets untrusted data become **regex pattern source**. If input is concatenated into the pattern, users can alter **the syntax and meaning of the match**.
 
-Ví dụ tìm mã bắt đầu bằng một prefix:
+Example checking whether a code starts with a prefix:
 
 ```js
-// KHÔNG AN TOÀN nếu prefix do user kiểm soát:
+// UNSAFE if prefix is user-controlled:
 function makeFilterUnsafe(prefix) {
   return new RegExp("^" + prefix + "[A-Za-z0-9_-]*$");
 }
 ```
 
-Nếu `prefix` chứa các ký hiệu regex như `.`, `*`, `|`, `(`, `)` hoặc `[`, ứng dụng không còn kiểm tra một **prefix literal** như dự kiến. Có thể xuất hiện regex injection, parsing errors hoặc ReDoS khi pattern động quá phức tạp.
+If `prefix` contains regex symbols like `.`, `*`, `|`, `(`, `)`, or `[`, the application no longer checks a **literal prefix** as intended. Regex injection, parse errors, or ReDoS can occur if the dynamic pattern becomes overly complex.
 
-### Giải pháp ưu tiên: không dựng pattern từ input
+### Preferred solution: do not construct patterns from input
 
-Nếu chức năng chỉ kiểm tra **một mã hợp lệ thuộc grammar cố định**, dùng regex cố định rồi thao tác với dữ liệu bằng string APIs:
+If the feature only checks **a valid code belonging to a fixed grammar**, use a fixed regex and then operate on the data with string APIs:
 
 ```js
 function hasApprovedPrefix(id, prefix) {
@@ -515,15 +515,15 @@ function hasApprovedPrefix(id, prefix) {
 }
 ```
 
-Cách này không cần tạo regex runtime. Nếu nghiệp vụ thật sự yêu cầu một công cụ search pattern cho user, cần thiết kế **DSL/engine, quota và quyền** tương ứng; không trao toàn bộ quyền biên dịch pattern backtracking tùy ý.
+This avoids creating regexes at runtime. If business logic genuinely requires a user-facing pattern search tool, design the corresponding **DSL/engine, quotas, and permissions**; never hand out unrestricted arbitrary backtracking pattern compilation.
 
-### Khi bắt buộc xây regex từ literal input
+### When building a regex from literal input is unavoidable
 
-Cần **escape ký tự meta của regex** bằng API phù hợp với engine. Ví dụ chức năng tìm **một đoạn literal** trong văn bản:
+You must **escape regex metacharacters** using an engine-appropriate API. Example of searching for **a literal segment** in text:
 
 ```js
 function escapeRegexLiteral(value) {
-  // Escape các ký tự có vai trò cú pháp khi đặt vào pattern JS.
+  // Escape characters that hold syntactic roles inside a JS pattern.
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
@@ -539,85 +539,85 @@ console.assert(pattern.test("find a.b here"));
 console.assert(!pattern.test("find axb here"));
 ```
 
-Đây là ví dụ **escape literal pattern input trong JavaScript**; escaping không phải giải pháp tổng quát cho mọi regex dialect, character-class context hoặc flags khác. Runtime JS hiện đại còn có `RegExp.escape` trong những môi trường hỗ trợ; nếu dùng API đó, cần kiểm tra runtime/version và fallback. **Không dùng hàm escape regex literal như HTML/SQL/shell escaping.**
+This is an example of **escaping literal pattern input in JavaScript**; escaping is not a universal solution across every regex dialect, character-class context, or other flags. Modern JS runtimes also provide `RegExp.escape` in supporting environments; if using that API, check runtime/version support and fallbacks. **Do not use a regex literal escaping function as HTML/SQL/shell escaping.**
 
-### Phân biệt ba trường hợp
+### Distinguishing three cases
 
-| Trường hợp | Chính sách nên dùng |
+| Case | Policy to apply |
 | --- | --- |
-| Client gửi **giá trị cần kiểm tra** | Regex allowlist do code sở hữu + full match |
-| Client gửi **literal cần tìm** | String operation hoặc regex-escape literal rồi giới hạn length |
-| Client được phép gửi **regex pattern** | Quyền/tính năng rõ ràng, engine phù hợp, resource quotas, kiểm soát complexity |
+| Client sends **a value to validate** | Code-owned regex allowlist + full match |
+| Client sends **a literal to search** | String operation or regex-escaped literal plus length limits |
+| Client is allowed to send **a regex pattern** | Explicit permissions/feature, suitable engine, resource quotas, complexity controls |
 
-Một field có tên `pattern` hoặc `filter` không tự chứng minh nó là code; cần xem hợp đồng API và các lệnh gọi `new RegExp(...)`, `Pattern.compile(...)`, `re.compile(...)`, `regexp.Compile(...)`, rule engines hoặc framework validation DSL.
+A field named `pattern` or `filter` does not prove it is code; inspect the API contract and calls to `new RegExp(...)`, `Pattern.compile(...)`, `re.compile(...)`, `regexp.Compile(...)`, rule engines, or framework validation DSLs.
 
-## 14. ReDoS: regex validation có thể trở thành điểm tiêu tốn CPU
+## 14. ReDoS: regex validation can become a CPU bottleneck
 
-**Regular Expression Denial of Service (ReDoS)** là tình huống regex engine phải thử quá nhiều khả năng match đối với một input nhất định, khiến thời gian xử lý tăng mạnh. Nó thường liên quan đến **backtracking regex engines** và các pattern có nhiều cách chia cùng một đoạn dữ liệu, đặc biệt khi cuối chuỗi khiến match thất bại.
+**Regular Expression Denial of Service (ReDoS)** occurs when a regex engine must try far too many matching possibilities for a given input, causing processing time to spike. It is commonly linked to **backtracking regex engines** and patterns with multiple ways to partition the same data segment, especially when the end of the string causes the match to fail.
 
-Ví dụ pattern dùng cho mục đích học thuật:
+Academic example pattern:
 
 ```regex
 ^(a+)+$
 ```
 
-Biểu thức có **quantifier lồng nhau**: một hoặc nhiều chữ `a`, rồi lặp lại nhóm đó một hoặc nhiều lần. Với một số backtracking engines, chuỗi gồm nhiều `a` theo sau bởi một ký tự không khớp có thể kích hoạt nhiều cách phân chia trước khi xác định thất bại.
+The expression has **nested quantifiers**: one or more `a`s, then repeating that group one or more times. In certain backtracking engines, a string of many `a`s followed by a non-matching character can trigger numerous partitioning attempts before failing.
 
-**Không dùng chuỗi dài để “thử xem server có treo không”**. Chỉ cần phân tích pattern, dùng test ngắn trong môi trường cô lập và kiểm tra thuật toán/engine. Không chạy benchmark tấn công trên production hoặc CI dùng chung mà không có resource budget.
+**Do not use long strings to "test whether the server hangs"**. Simply analyze the pattern, run short tests in an isolated environment, and verify the algorithm/engine. Do not run offensive benchmarks on production or shared CI without resource budgets.
 
-### So sánh một pattern có ambiguity với grammar hẹp
+### Comparing an ambiguous pattern with a narrow grammar
 
 ```regex
-# Minh họa rủi ro trên một số backtracking engines:
+# Illustrating risk on certain backtracking engines:
 ^(a+)+$
 
-# Mã chỉ có chữ a, độ dài tối đa 32:
+# Code containing only letter a, max length 32:
 ^a{1,32}$
 ```
 
-Pattern thứ hai có giới hạn chặt và không có sự lồng ghép quantifier tương tự. Nhưng `^...$` vẫn cần hiểu semantics của engine/full match. **Không nhầm “ít backtracking hơn” với “đã validate toàn chuỗi đúng”**.
+The second pattern has a tight bound and lacks equivalent nested quantifiers. Still, `^...$` requires understanding engine/full-match semantics. **Do not confuse "less backtracking" with "properly validated the whole string"**.
 
-### Những dấu hiệu dễ tạo ReDoS
+### Warning signs prone to ReDoS
 
-- Quantifier lồng: `(x+)+`, `(x*)*` hoặc các biến thể tương tự.
-- Nhiều lựa chọn chồng lấp, ví dụ các nhánh có thể match cùng tiền tố rồi bị lặp.
-- Wildcard và lookaround/backreference phức tạp, nhất là khi đầu vào dài.
-- Regex pattern **do user điều khiển** được compile trên server.
-- Áp regex lên raw request body rất lớn hoặc dữ liệu chưa giới hạn.
-- Chạy hàng trăm regex patterns cho mỗi request, ngay cả khi mỗi pattern riêng không nghiêm trọng.
+- Nested quantifiers: `(x+)+`, `(x*)*`, or similar variants.
+- Multiple overlapping choices, e.g., branches matching the same prefix and then repeated.
+- Wildcards and complex lookarounds/backreferences, especially with long inputs.
+- **User-controlled** regex patterns compiled on the server.
+- Applying regex to very large raw request bodies or unbounded data.
+- Running hundreds of regex patterns per request, even when each individual pattern is modest.
 
-Không phải mọi regex có `+`, `*` hay alternative đều gây ReDoS; rủi ro phụ thuộc **cấu trúc pattern, engine, input và độ dài**. Đừng áp quy tắc máy móc “thấy quantifier là xấu”.
+Not every regex with `+`, `*`, or alternation causes ReDoS; risk depends on **pattern structure, engine, input, and length**. Do not apply a mechanical rule of "every quantifier is bad".
 
-## 15. Thiết kế allowlist giảm cả lỗi cú pháp lẫn nguy cơ ReDoS
+## 15. Designing allowlists that reduce both syntax bugs and ReDoS risk
 
-Một allowlist cho opaque ID thường có đặc tính:
+An allowlist for an opaque ID typically has these traits:
 
-1. **Character class đơn giản**, chẳng hạn `[A-Za-z0-9_-]`.
-2. **Quantifier có giới hạn**, chẳng hạn `{1,32}`.
-3. **Full match**, không phải substring.
-4. **Không có backreference, nested quantifier hoặc alternative chồng lấp** khi không cần thiết.
-5. **Input type/length limits** trước regex.
-6. **Không biên dịch pattern từ raw user data**.
-7. **Regression tests** cho newline, Unicode, độ dài và input không hợp lệ.
+1. **Simple character class**, such as `[A-Za-z0-9_-]`.
+2. **Bounded quantifier**, such as `{1,32}`.
+3. **Full match**, not substring.
+4. **No unnecessary backreferences, nested quantifiers, or overlapping alternatives**.
+5. **Input type/length limits** prior to regex.
+6. **Never compile patterns from raw user data**.
+7. **Regression tests** for newlines, Unicode, length, and invalid inputs.
 
-### Ví dụ slug có cấu trúc rõ hơn
+### Example of a better-structured slug
 
-Một slug ASCII lowercase với dấu gạch ngang **chỉ nằm giữa các nhóm chữ/số**:
+A lowercase ASCII slug with hyphens **only between alphanumeric groups**:
 
 ```regex
 [a-z0-9]+(?:-[a-z0-9]+)*
 ```
 
-Pattern này thể hiện grammar:
+This pattern expresses the grammar:
 
 ```text
 slug := group ("-" group)*
 group := one-or-more lowercase ASCII letters or digits
 ```
 
-Nó chấp nhận `report-2026` nhưng không chấp nhận `-report`, `report-` hoặc `report--2026`. Tuy nhiên nếu không giới hạn tổng chiều dài, giá trị rất dài vẫn có thể tiêu thụ tài nguyên. Không nên chỉ thêm `{1,64}` cho nhóm con rồi nghĩ tổng string đã được giới hạn.
+It accepts `report-2026` while rejecting `-report`, `report-`, or `report--2026`. However, without capping total length, very long values can still consume resources. Do not merely add `{1,64}` to a subgroup and assume the total string is bounded.
 
-Trong code, nên **kiểm tra total length riêng** và dùng full match:
+In code, **check total length separately** and use full match:
 
 ```python
 import re
@@ -638,57 +638,57 @@ assert not valid_slug("report-")
 assert not valid_slug("r" * 65)
 ```
 
-Trong JavaScript, `$` có bẫy newline cuối đã nêu; với Python `fullmatch` ở trên tránh vấn đề đó.
+In JavaScript, `$` has the trailing-newline pitfall noted earlier; in Python, `fullmatch` above avoids that issue.
 
-### Phân biệt giới hạn thuật toán và timeout
+### Distinguishing algorithmic limits from timeouts
 
-Một engine kiểu RE2 kiểm soát complexity theo model hỗ trợ; một regex backtracking có thể cần **review pattern và giới hạn input**. Timeout có thể là lớp defense in depth, nhưng một timeout ở request handler **không nhất thiết dừng được regex engine đang chạy đồng bộ**, đặc biệt với runtime event-loop. Với untrusted patterns, cân nhắc engine tuyến tính, process isolation, input/pattern limits, CPU quotas và cancellation được kiểm chứng.
+An RE2-style engine bounds complexity within its supported model; a backtracking regex may need **pattern review and input limits**. Timeouts can act as a defense-in-depth layer, yet a request-handler timeout **does not necessarily stop a synchronous regex engine**, especially in event-loop runtimes. For untrusted patterns, consider linear-time engines, process isolation, input/pattern limits, CPU quotas, and verified cancellation.
 
-**Không giải quyết ReDoS chỉ bằng “giảm timeout từ 10 giây còn 1 giây”** nếu một regex đồng bộ vẫn giữ CPU trong cùng process. Hãy sửa grammar/pattern và kiểm soát engine trước.
+**Do not solve ReDoS merely by "lowering timeout from 10 seconds to 1 second"** if a synchronous regex still holds the CPU in the same process. Fix the grammar/pattern and control the engine first.
 
-## 16. Allowlists theo từng sink: regex không bao giờ thay cơ chế tách code/data
+## 16. Allowlists per sink: regex never replaces code/data separation
 
-| Sink | Regex có thể giúp | Biện pháp bắt buộc theo ngữ cảnh |
+| Sink | How regex can help | Mandatory context-specific defense |
 | --- | --- | --- |
-| SQL value | Kiểu/độ dài của search term hoặc ID | Prepared statement/bind parameter |
-| SQL identifier | Chọn key thuộc grammar | Map **enum sang identifier literal**, không bind identifier như value |
-| NoSQL filter | Kiểu dữ liệu của search field | Query builder và kiểm soát operator/field, không truyền raw filter object |
-| Shell/process | Giới hạn một opaque filename/key | Tránh shell string; fixed executable + argv; kiểm tra option injection |
-| HTML text | Độ dài/kiểu của tên hiển thị | Contextual output encoding/text node |
-| Rich HTML | Validation size/contract | HTML sanitizer có parser + allowlist tag/attribute/URL |
-| URL | Có thể giới hạn route key | URL parser + scheme/host/port/path policy |
-| Template/expression | Giới hạn business key | Trusted source + context values, hoặc DSL sandbox được duyệt |
-| Regex pattern | Giới hạn literal hoặc pattern size | Không cho arbitrary pattern khi không cần; escape literal/giới hạn engine |
-| CSV spreadsheet | Giới hạn loại field | CSV writer và text-cell/formula policy riêng |
-| Log | Opaque ID schema | Structured logger/escaping và bảo vệ event metadata |
+| SQL value | Type/length of search term or ID | Prepared statement/bind parameter |
+| SQL identifier | Select a grammar-conforming key | Map **enum to literal identifier**; do not bind identifiers as values |
+| NoSQL filter | Data type of search field | Query builder and operator/field controls; never pass raw filter objects |
+| Shell/process | Restrict an opaque filename/key | Avoid shell strings; fixed executable + argv; check option injection |
+| HTML text | Length/type of display name | Contextual output encoding/text nodes |
+| Rich HTML | Size/contract validation | Parser-backed HTML sanitizer + tag/attribute/URL allowlist |
+| URL | Can restrict route keys | URL parser + scheme/host/port/path policy |
+| Template/expression | Restrict business keys | Trusted source + context values, or approved DSL sandbox |
+| Regex pattern | Restrict literal or pattern size | Disallow arbitrary patterns when unnecessary; escape literals/limit engine |
+| CSV spreadsheet | Restrict field type | CSV writer and dedicated text-cell/formula policy |
+| Log | Opaque ID schema | Structured logger/escaping and event metadata protection |
 
-Ví dụ: một bình luận `hello` vượt qua pattern `[a-z]+`. Điều đó **không chứng minh** an toàn nếu server ghép nó thành shell command. Tương tự, một đoạn HTML chứa dấu `<` có thể **hợp lệ theo nghiệp vụ**; cố dùng regex cấm mọi dấu ngoặc nhọn không thay HTML sanitizer/output encoding.
+For example: a comment `hello` passes `[a-z]+`. That **does not prove** safety if the server concatenates it into a shell command. Similarly, an HTML snippet containing `<` may be **valid by business requirements**; trying to use a regex to ban angle brackets does not replace an HTML sanitizer/output encoding.
 
-### Cách ưu tiên khi sửa một lỗ hổng
+### Preferred order when fixing a vulnerability
 
-Nếu phát hiện input bị ghép vào interpreter source, ưu tiên **đổi cách xây source**:
+If input is found concatenated into interpreter source, prioritize **changing how source is built**:
 
 ```js
-// KHÔNG AN TOÀN: một giá trị đã qua allowlist vẫn không nên
-// được nội suy vào SQL literal bằng nối chuỗi.
+// UNSAFE: even an allowlist-validated value should not
+// be interpolated into a SQL literal via string concatenation.
 const sqlUnsafe = "SELECT * FROM orders WHERE reference='" + ref + "'";
 
-// An toàn hơn: dữ liệu được truyền qua parameter, không thành SQL syntax.
+// Safer: data is passed as a parameter, not becoming SQL syntax.
 const rows = await db.query(
   "SELECT id, status FROM orders WHERE reference = $1",
   [ref]
 );
 ```
 
-Regex allowlist cho `ref` có thể được giữ lại **nếu contract cần**. Nhưng bản sửa chống SQL injection là **parameterization**, không phải một regex được coi như hàng rào duy nhất.
+The regex allowlist for `ref` can be retained **if the contract requires it**. Yet the fix preventing SQL injection is **parameterization**, not a regex treated as the sole barrier.
 
-## 17. Trường dữ liệu có cấu trúc: hãy dùng parser và schema chuyên dụng
+## 17. Structured data fields: use dedicated parsers and schemas
 
-Một biểu thức chính quy có thể là công cụ tốt cho một field ngắn, nhưng không phải parser thích hợp cho mọi cú pháp:
+A regular expression can be a good tool for a short field, but it is not an appropriate parser for every syntax:
 
 ### URL
 
-URL có scheme, authority, username/password, hostname, port, path, query, fragment, percent encoding, Unicode và redirect behavior. Thay vì `url.startsWith("https://docs.example.org")` hay một regex tự tách URL:
+URLs have schemes, authorities, username/password, hostnames, ports, paths, queries, fragments, percent-encoding, Unicode, and redirect behavior. Instead of `url.startsWith("https://docs.example.org")` or a hand-rolled URL-splitting regex:
 
 ```js
 function approvedDocsUrl(raw) {
@@ -707,66 +707,66 @@ function approvedDocsUrl(raw) {
 }
 ```
 
-URL parser làm rõ **hostname thật**; regex ký tự đơn giản không giải quyết open redirects, DNS/IP policy nếu server fetch URL hoặc object authorization ở endpoint đích.
+A URL parser clarifies the **actual hostname**; simple character regexes do not solve open redirects, DNS/IP policies when the server fetches URLs, or object authorization at the target endpoint.
 
 ### Email
 
-Email addresses có cú pháp, Unicode/IDN và hành vi delivery phức tạp. Regex email tự viết thường **quá hẹp hoặc quá rộng**. Dùng validator/parser được duy trì phù hợp contract, giới hạn length và kiểm chứng ownership bằng một luồng xác nhận nếu business yêu cầu. “Khớp regex email” không có nghĩa mailbox tồn tại hoặc người gọi sở hữu địa chỉ.
+Email addresses have complex syntax, Unicode/IDN, and delivery semantics. Hand-written email regexes are usually **too narrow or too broad**. Use a maintained validator/parser suited to the contract, enforce length limits, and verify ownership via a confirmation flow when required by business logic. "Matches an email regex" does not mean the mailbox exists or the caller owns the address.
 
 ### Date/time
 
-Một regex `[0-9]{4}-[0-9]{2}-[0-9]{2}` có thể match `2026-99-99`. Chỉ sau khi parse date và kiểm tra calendar/zone logic mới biết ngày có hợp lệ. Nếu API cần ISO date, có thể dùng regex để giới hạn shape trước parser, nhưng **parser và business policy** quyết định ý nghĩa.
+A regex `[0-9]{4}-[0-9]{2}-[0-9]{2}` can match `2026-99-99`. Only after parsing the date and checking calendar/timezone logic do you know whether the date is valid. If an API expects an ISO date, regex may restrict the shape before parsing, yet **the parser and business policy** determine validity.
 
-### IP address, host và file paths
+### IP addresses, hosts, and file paths
 
-IP có IPv4/IPv6, vùng đặc biệt, biểu diễn canonical và subnet policy. File path có separators, symlinks, case rules, traversal và filesystem semantics. Hãy sử dụng **thư viện parser/resolver + authorization** phù hợp; một regex cho “chỉ chữ-số và slash” không thay việc kiểm tra đường dẫn có nằm trong root và người gọi có quyền.
+IPs involve IPv4/IPv6, special ranges, canonical forms, and subnet policies. File paths involve separators, symlinks, case rules, traversal, and filesystem semantics. Use appropriate **parser/resolver libraries + authorization**; a regex for "only alphanumeric and slashes" does not replace checking whether the path stays within the root and whether the caller is authorized.
 
-### Dữ liệu text tự do
+### Free-form text data
 
-Tên người, thông tin hỗ trợ, tiếng Việt và bình luận thường không phù hợp regex ASCII-only. Nếu chỉ cần ngăn control characters hoặc bảo vệ output, hãy dùng **validation theo data contract và output encoding tại sink**, không triệt tiêu ký tự hợp lệ.
+Personal names, support details, Vietnamese text, and comments rarely fit ASCII-only regexes. If you only need to prevent control characters or protect output, use **data-contract validation and sink output encoding** rather than stripping valid characters.
 
-## 18. Canonicalization: validate và dùng cùng một biểu diễn
+## 18. Canonicalization: validate and use the exact same representation
 
-Một input có thể đi qua nhiều bước:
+An input can pass through multiple steps:
 
 ```text
 Raw bytes → HTTP parsing → decoding → normalization → validation
     → storage/lookup → authorization → output serialization
 ```
 
-Nếu ứng dụng validate **trước khi decode** rồi dùng chuỗi đã decode, có thể phát sinh ký tự mà allowlist chưa kiểm tra. Nhưng “decode liên tục cho đến khi không còn `%`” cũng nguy hiểm: một tầng sau có thể đổi nghĩa dữ liệu không theo contract.
+If an application validates **before decoding** and then uses the decoded string, characters unchecked by the allowlist can emerge. Yet "loop-decoding until no `%` remains" is also dangerous: a downstream layer can reinterpret data outside the contract.
 
-**Chính sách đúng**:
+**Proper policy**:
 
-1. Quy định nguồn input là query, path, JSON string, form field hay file metadata.
-2. Xác định parser nào chịu trách nhiệm percent decoding, Unicode normalization hoặc case folding.
-3. Áp schema/regex lên **giá trị canonical được chọn để sử dụng**.
-4. Nếu service khác nhận dữ liệu đã transform, không giả định validation cũ thay validation tại sink mới.
-5. Đảm bảo lookup, unique constraints và authorization dùng cùng representation đã được quyết định.
+1. Specify whether the input source is query, path, JSON string, form field, or file metadata.
+2. Determine which parser is responsible for percent-decoding, Unicode normalization, or case folding.
+3. Apply schemas/regexes to **the canonical value selected for use**.
+4. If another service receives transformed data, do not assume prior validation replaces validation at the new sink.
+5. Ensure lookup, unique constraints, and authorization use the same decided representation.
 
-### Không “sửa” input bằng phép xóa ký tự vô điều kiện
+### Do not "repair" input by unconditionally stripping characters
 
 ```js
-// Anti-pattern nếu dùng làm giải pháp bảo mật chung:
+// Anti-pattern if used as a general security fix:
 const cleaned = untrusted.replace(/[^a-z0-9]/gi, "");
 ```
 
-Đây là **biến đổi dữ liệu**, không phải xác minh input có hợp lệ theo contract. Nó có thể biến hai giá trị khác nhau thành cùng một mã, che giấu dấu hiệu input bất thường hoặc tạo collision trong identity. Với ID/slug, thường tốt hơn là **reject** nếu sai grammar; với dữ liệu text, chỉ normalize theo yêu cầu nghiệp vụ rõ ràng và vẫn bảo vệ sink.
+This is **data transformation**, not verifying that input conforms to the contract. It can collapse two distinct values into the same code, mask indicators of anomalous input, or create identity collisions. For IDs/slugs, it is usually better to **reject** grammar violations; for text data, normalize only per explicit business requirements while still protecting sinks.
 
-### Những điểm cần test
+### Items to test
 
-- Chuỗi có URL percent-encoding và dạng sau khi API framework decode.
-- Unicode composed/decomposed; case folding và kết quả database comparison.
-- Newline cuối, CRLF, tab, NUL và dấu cách vô hình.
-- Giá trị có dạng hợp lệ sau normalization nhưng ban đầu không hợp lệ: policy có cho không?
-- Dữ liệu đã canonicalize được chuyển tới queue/worker và được parse lần nữa.
+- Strings with URL percent-encoding and their form after API framework decoding.
+- Composed/decomposed Unicode; case folding and database comparison behavior.
+- Trailing newlines, CRLF, tabs, NUL, and invisible spaces.
+- Values that look valid after normalization yet were initially invalid: does policy permit them?
+- Canonicalized data sent to a queue/worker and parsed a second time.
 
-## 19. Client-side allowlist không thay validation trên server
+## 19. Client-side allowlists do not replace server-side validation
 
-Một HTML form có `pattern` hoặc JavaScript code dùng cùng regex với backend giúp **phản hồi sớm**:
+An HTML form with `pattern` or JavaScript sharing the backend's regex provides **early feedback**:
 
 ```html
-<label for="reference">Mã đơn hàng</label>
+<label for="reference">Order reference</label>
 <input
   id="reference"
   name="reference"
@@ -776,21 +776,21 @@ Một HTML form có `pattern` hoặc JavaScript code dùng cùng regex với bac
 />
 ```
 
-Đó là **UX validation**. Client HTTP khác, automation, mobile app, webhook hoặc request được sửa vẫn có thể gửi dữ liệu không qua form. Server cần **tự thực thi schema + regex/full-match**.
+That is **UX validation**. Other HTTP clients, automation, mobile apps, webhooks, or modified requests can still submit data bypassing the form. The server must **independently enforce schema + regex/full-match**.
 
-Đồng thời, HTML pattern và regex ở một số backend có thể khác nhau về syntax, Unicode hoặc anchoring. Chia sẻ một schema có thể cải thiện consistency nhưng không được suy rằng **hai regex engines có cùng semantics**. Regression tests nên có các case chung chạy qua cả frontend và server, đặc biệt về newline, Unicode và giá trị rỗng.
+At the same time, HTML `pattern` and some backend regexes can differ in syntax, Unicode, or anchoring. Sharing a schema can improve consistency, yet one must never assume **two regex engines share identical semantics**. Regression tests should run shared cases across both frontend and server, especially for newlines, Unicode, and empty values.
 
-### Không dùng disabled button làm kiểm soát
+### Do not use a disabled button as a control
 
-Một nút “Submit” chỉ được bật khi regex match không thay quyền gọi API. Server cũng cần authentication, rate limiting, field size limits và object authorization nếu thao tác ảnh hưởng tài nguyên.
+A "Submit" button enabled only when a regex matches does not replace API authorization. The server also needs authentication, rate limiting, field size limits, and object authorization if the operation affects resources.
 
-### Validator trả `true` chỉ xác nhận một điều kiện
+### A validator returning `true` confirms only one condition
 
-`true` từ regex allowlist nghĩa là: **string thuộc một tập ký tự/shape** theo engine/config đang chạy. Nó **không có nghĩa** tên chưa trùng, object tồn tại, user có quyền, mã chưa hết hạn hay dữ liệu sẽ được sử dụng an toàn trong một interpreter.
+`true` from a regex allowlist means: **the string belongs to a character set/shape** under the running engine/config. It **does not mean** the name is unique, the object exists, the user is authorized, the code is unexpired, or the data will be safe inside an interpreter.
 
-## 20. Fail closed, lỗi validation và những giá trị “trông hợp lệ” nhưng vẫn nguy hiểm
+## 20. Fail closed, validation errors, and "valid-looking" yet dangerous values
 
-Với một field như opaque ID, nên từ chối rõ ràng input sai kiểu, quá dài hoặc không khớp toàn bộ grammar:
+For a field like an opaque ID, explicitly reject wrong types, overlong inputs, or values failing to match the entire grammar:
 
 ```ts
 type ParseResult =
@@ -810,95 +810,95 @@ function parseOrderRef(input: unknown): ParseResult {
 }
 ```
 
-### Sau validation không được mặc định “đã an toàn”
+### Never assume data is "already safe" after validation
 
-| Giá trị qua regex | Vì sao vẫn cần kiểm tra khác? |
+| Value passing regex | Why are further checks still needed? |
 | --- | --- |
-| `admin` | Có thể là tên dành riêng hoặc quyền do hệ thống quản lý |
-| `another-tenant-id` | Đúng grammar nhưng không thuộc quyền principal |
-| `-version` | Hợp lệ trong `[A-Za-z0-9_-]+` nhưng có thể bị parser dòng lệnh hiểu là **option** |
-| `report_2026` | Trong SQL `LIKE`, dấu `_` có ngữ nghĩa wildcard nếu được dùng như pattern |
-| `docs-example-org` | Không phải URL hợp lệ; không được dùng regex identifier thay URL parser |
-| `safe` | Vẫn có thể bị ghép vào template/expression source thay vì context |
-| `01` | Có thể được chấp nhận về shape nhưng khác canonical ID `1` khi parse số |
-| `20269999` | Trông như chuỗi chữ số nhưng không phải một ngày hợp lệ |
+| `admin` | May be a reserved name or system-managed role |
+| `another-tenant-id` | Valid grammar, yet unauthorized for the principal |
+| `-version` | Valid in `[A-Za-z0-9_-]+`, yet can be interpreted as a command-line **option** |
+| `report_2026` | In SQL `LIKE`, `_` carries wildcard semantics if used as a pattern |
+| `docs-example-org` | Not a valid URL; never substitute an identifier regex for a URL parser |
+| `safe` | Can still be concatenated into template/expression source instead of context |
+| `01` | May pass shape checks yet differ from canonical ID `1` when parsed as a number |
+| `20269999` | Looks like a digit string, yet is not a valid date |
 
-**Một trường hợp đặc biệt:** khi dùng SQL `LIKE`, ngay cả prepared statement cũng không “vô hiệu” ý nghĩa của wildcard `%` và `_` trong **giá trị pattern**. Đó không phải SQL syntax injection khi parameter binding đúng, nhưng có thể làm truy vấn rộng hơn ý định. Nếu tính năng cần *literal substring search*, hãy escape wildcard theo đúng SQL dialect/API hoặc dùng tìm kiếm cấu trúc phù hợp, không dùng regex allowlist làm lời giải mặc định.
+**A special case:** when using SQL `LIKE`, even a prepared statement does not "neutralize" the meaning of `%` and `_` wildcards in **the pattern value**. That is not SQL syntax injection when parameter binding is used properly, yet it can broaden the query beyond intent. When a feature needs *literal substring search*, escape wildcards per the SQL dialect/API or use appropriate structured search rather than relying on a regex allowlist as a default fix.
 
-### Quy tắc lỗi
+### Error rules
 
-- **Sai kiểu/độ dài/grammar**: trả lỗi `400`/`422` theo API contract; không thực hiện side effect.
-- **Đúng grammar, sai quyền**: trả `403`/`404` theo chính sách bảo vệ tài nguyên, không coi đó là lỗi regex.
-- **Đúng grammar, giá trị không tồn tại/hết hạn**: phản hồi nghiệp vụ phù hợp.
-- **Regex engine lỗi hoặc timeout**: không chuyển thành `ALLOW`; đối với action bảo mật, phải xử lý theo fail-closed policy.
-- **Input quá lớn**: chặn từ gateway/streaming parser nếu cần, trước khi cấp phát và chạy regex trên toàn bộ payload.
+- **Wrong type/length/grammar**: return `400`/`422` per API contract; perform no side effects.
+- **Valid grammar, unauthorized**: return `403`/`404` per resource protection policy; do not treat as a regex error.
+- **Valid grammar, nonexistent/expired value**: return appropriate business error.
+- **Regex engine error or timeout**: never convert to `ALLOW`; for security actions, handle under fail-closed policy.
+- **Oversized input**: block at gateway/streaming parser if needed, before allocating and running regex across the entire payload.
 
-Không nên **log raw input nhạy cảm** trong thông báo lỗi chỉ vì regex không khớp. Một attacker có thể đưa newline/secret vào field sai grammar. Lỗi công khai nên dùng mã ổn định; log dùng structured fields đã giới hạn và encode đúng.
+Do not **log sensitive raw input** in error messages merely because a regex failed to match. An attacker can send newlines/secrets in a grammar-invalid field. Public errors should use stable codes; logs should use bounded, properly encoded structured fields.
 
-## 21. Ma trận kiểm thử regex allowlist
+## 21. Regex allowlist test matrix
 
-Một regex phải được kiểm tra **đúng với mọi biến thể input mà một client có thể gửi**, không chỉ vài mẫu ngắn do developer tự gõ.
+A regex must be tested **against every input variant a client could send**, not just a few short samples typed by the developer.
 
-### Ma trận cho opaque ID `[A-Za-z0-9_-]{1,32}`
+### Matrix for opaque ID `[A-Za-z0-9_-]{1,32}`
 
-| Test case | Input | Kỳ vọng |
+| Test case | Input | Expectation |
 | --- | --- | --- |
-| Chuỗi chữ thường | `order_17` | Chấp nhận |
-| Chữ hoa và số | `ORDER-2026` | Chấp nhận |
-| Độ dài nhỏ nhất | `A` | Chấp nhận |
-| Độ dài tối đa | 32 ký tự thuộc allowlist | Chấp nhận |
-| Rỗng | `""` | Từ chối |
-| Thiếu field | `undefined`/không có key | Từ chối nếu required |
-| Null | `null` | Từ chối |
-| Object/array | `{}` / `[]` | Từ chối, không ép chuỗi ngầm |
-| Số thay string | `123` | Từ chối nếu contract chỉ cho JSON string |
-| Quá dài | 33 ký tự hợp lệ | Từ chối |
-| Khoảng trắng đầu/cuối | `" a"`, `"a "` | Từ chối, không tự trim nếu contract không cho |
-| Dấu slash/backslash | `a/b` hoặc `a\b` | Từ chối |
-| Dấu nháy | `a"b` hoặc `a'b` | Từ chối cho ID contract này |
-| LF cuối | `"abc\n"` | Từ chối; kiểm tra bẫy `$` |
-| CRLF giữa chuỗi | `"abc\r\nDEF"` | Từ chối |
-| Tab/NUL | `"a\tb"`, `"a\0b"` | Từ chối |
-| Emoji | `"a🙂b"` | Từ chối cho ASCII ID |
-| Unicode chữ có dấu | `"đơn_hàng"` | Từ chối cho ASCII ID, **không áp cho mọi tên hiển thị** |
-| Fullwidth character | Ký tự Unicode nhìn giống ASCII | Theo normalization policy, không bypass grammar |
-| Multiline flag | Pattern nhầm bật `m` | Không chấp nhận một dòng con hợp lệ |
-| JavaScript global flag | Regex dùng `g` lặp nhiều lần | Test cho tính ổn định, tránh lastIndex state |
-| Pattern injection | User literal `a.b` | Không được biến thành wildcard nếu chỉ tìm literal |
-| Giá trị hợp lệ nhưng trái quyền | ID của tenant khác | Authorization deny |
-| Giá trị hợp lệ tới SQL/shell | ID nằm trong allowlist | SQL parameter / fixed argv vẫn bắt buộc |
+| Lowercase string | `order_17` | Accept |
+| Uppercase and digits | `ORDER-2026` | Accept |
+| Minimum length | `A` | Accept |
+| Maximum length | 32 allowlist characters | Accept |
+| Empty | `""` | Reject |
+| Missing field | `undefined`/absent key | Reject if required |
+| Null | `null` | Reject |
+| Object/array | `{}` / `[]` | Reject, do not implicitly coerce to string |
+| Number instead of string | `123` | Reject if contract allows only JSON strings |
+| Too long | 33 valid characters | Reject |
+| Leading/trailing spaces | `" a"`, `"a "` | Reject, do not auto-trim unless contract specifies |
+| Slash/backslash | `a/b` or `a\b` | Reject |
+| Quotes | `a"b` or `a'b` | Reject for this ID contract |
+| Trailing LF | `"abc\n"` | Reject; verifies `$` trap |
+| Mid-string CRLF | `"abc\r\nDEF"` | Reject |
+| Tab/NUL | `"a\tb"`, `"a\0b"` | Reject |
+| Emoji | `"a🙂b"` | Reject for ASCII ID |
+| Accented Unicode letters | `"đơn_hàng"` | Reject for ASCII ID; **do not apply to all display names** |
+| Fullwidth characters | Unicode chars resembling ASCII | Per normalization policy; must not bypass grammar |
+| Multiline flag | Pattern accidentally enables `m` | Must not accept a single valid sub-line |
+| JavaScript global flag | Regex using `g` repeatedly | Test for stability; avoid `lastIndex` state |
+| Pattern injection | User literal `a.b` | Must not turn into wildcard when literal search is intended |
+| Valid yet unauthorized value | Another tenant's ID | Authorization deny |
+| Valid value reaching SQL/shell | ID within allowlist | SQL parameters / fixed argv remain mandatory |
 
-### Ma trận cho slug có dấu gạch ngang ở giữa
+### Matrix for hyphen-separated slug
 
-| Input | Kỳ vọng | Lý do |
+| Input | Expectation | Reason |
 | --- | --- | --- |
-| `report` | Chấp nhận | Một nhóm chữ hợp lệ |
-| `report-2026` | Chấp nhận | Hai nhóm phân cách bằng một dấu `-` |
-| `a1-b2-c3` | Chấp nhận | Nhiều nhóm hợp lệ |
-| `-report` | Từ chối | Dấu `-` ở đầu |
-| `report-` | Từ chối | Dấu `-` ở cuối |
-| `report--2026` | Từ chối | Nhóm rỗng giữa hai dấu `-` |
-| `Report` | Từ chối nếu policy lowercase | Chữ hoa ngoài contract |
-| `report_2026` | Từ chối nếu policy slug không cho `_` | Không được lẫn ID grammar với slug grammar |
-| `r` lặp quá giới hạn | Từ chối | Tổng độ dài vượt quota |
+| `report` | Accept | One valid alphanumeric group |
+| `report-2026` | Accept | Two groups separated by one `-` |
+| `a1-b2-c3` | Accept | Multiple valid groups |
+| `-report` | Reject | Leading `-` |
+| `report-` | Reject | Trailing `-` |
+| `report--2026` | Reject | Empty group between two `-`s |
+| `Report` | Reject if policy is lowercase | Uppercase outside contract |
+| `report_2026` | Reject if slug policy disallows `_` | Do not mix ID grammar with slug grammar |
+| `r` repeated over limit | Reject | Total length exceeds quota |
 
-### Ma trận cho Regex pattern/engine
+### Matrix for regex pattern/engine
 
-| Kiểu thử | Kỳ vọng |
+| Test type | Expectation |
 | --- | --- |
-| Đầu vào không có metacharacters | Kết quả theo business contract |
-| Literal chứa `.`/`*`/`[` | Không vô tình thay ý nghĩa pattern |
-| Pattern có nested quantifiers | Không đưa vào runtime critical path mà chưa review |
-| Pattern có optional/overlapping branches | Review ambiguity và chi phí trên input thất bại |
-| Input rất dài | Bị chặn theo size trước regex |
-| Engine/version đổi | Test lại syntax, Unicode, anchors và performance |
-| Pattern từ user | Chỉ chạy qua tính năng được phân quyền, engine và quota phù hợp |
+| Input without metacharacters | Result matches business contract |
+| Literal containing `.`/`*`/`[` | Does not unintentionally alter pattern meaning |
+| Pattern with nested quantifiers | Not deployed to runtime critical path unreviewed |
+| Pattern with optional/overlapping branches | Review ambiguity and cost on failing inputs |
+| Very long input | Blocked by size check before regex |
+| Engine/version change | Re-test syntax, Unicode, anchors, and performance |
+| User-supplied pattern | Runs only through authorized feature, suitable engine, and quotas |
 
-**Không chỉ đo thời gian:** một regex sai semantics nhưng chạy rất nhanh vẫn có thể cho phép giá trị ngoài hợp đồng. Bộ test nên ưu tiên **đúng tập giá trị** và **không làm input trở thành source**, sau đó mới đánh giá độ phức tạp.
+**Do not measure only speed:** a regex with wrong semantics that runs fast can still admit out-of-contract values. The test suite should prioritize **exact accepted value sets** and **preventing input from becoming source**, then evaluate complexity.
 
-## 22. Node.js unit tests: bắt lỗi full-match và stateful regex
+## 22. Node.js unit tests: catching full-match and stateful regex bugs
 
-Ví dụ sử dụng `node:test` và `node:assert/strict`, không cần network:
+Example using `node:test` and `node:assert/strict`, no network required:
 
 ```js
 import assert from "node:assert/strict";
@@ -912,13 +912,13 @@ function validId(value) {
   return match !== null && match[0].length === value.length;
 }
 
-test("chấp nhận các giá trị biên hợp lệ", () => {
+test("accepts valid boundary values", () => {
   assert.equal(validId("A"), true);
   assert.equal(validId("A".repeat(32)), true);
   assert.equal(validId("Order_2026-17"), true);
 });
 
-test("từ chối chuỗi rỗng, quá dài, sai kiểu", () => {
+test("rejects empty, overlong, and wrong-type inputs", () => {
   assert.equal(validId(""), false);
   assert.equal(validId("A".repeat(33)), false);
   assert.equal(validId(null), false);
@@ -926,7 +926,7 @@ test("từ chối chuỗi rỗng, quá dài, sai kiểu", () => {
   assert.equal(validId({ id: "A" }), false);
 });
 
-test("từ chối whitespace, CR/LF và Unicode ngoài contract", () => {
+test("rejects whitespace, CR/LF, and out-of-contract Unicode", () => {
   for (const value of [
     " A", "A ", "A\n", "A\r\n", "A\tB",
     "A/B", "đơn", "A🙂", "A\u0000B",
@@ -935,7 +935,7 @@ test("từ chối whitespace, CR/LF và Unicode ngoài contract", () => {
   }
 });
 
-test("cùng một input, mỗi lần validation phải cho cùng kết quả", () => {
+test("same input yields identical validation result every time", () => {
   for (let i = 0; i < 20; i++) {
     assert.equal(validId("A_B-9"), true);
     assert.equal(validId("bad value"), false);
@@ -943,9 +943,9 @@ test("cùng một input, mỗi lần validation phải cho cùng kết quả", (
 });
 ```
 
-Test `"A\n"` đặc biệt hữu ích để phát hiện trường hợp `$` được hiểu “ngay trước final line terminator”. Test lặp giúp phát hiện nếu ai đó thêm cờ `g`/`y` cho regex dùng chung mà không xử lý `lastIndex`.
+The `"A\n"` test is especially useful for catching cases where `$` matches "right before a final line terminator". Repeated tests help catch cases where someone adds a `g`/`y` flag to a shared regex without managing `lastIndex`.
 
-### Test cho literal search, không cho syntax injection
+### Testing literal search without syntax injection
 
 ```js
 function escapeRegexLiteral(value) {
@@ -956,11 +956,11 @@ function literalContains(haystack, needle) {
   if (typeof needle !== "string" || needle.length > 100) {
     throw new Error("INVALID_NEEDLE");
   }
-  // Nếu chỉ cần literal, String.includes đơn giản hơn regex.
+  // When only literal matching is needed, String.includes is simpler than regex.
   return haystack.includes(needle);
 }
 
-test("dấu chấm trong literal không phải wildcard", () => {
+test("dot in literal is not a wildcard", () => {
   assert.equal(literalContains("a.b", "a.b"), true);
   assert.equal(literalContains("axb", "a.b"), false);
   const re = new RegExp(escapeRegexLiteral("a.b"), "u");
@@ -968,9 +968,9 @@ test("dấu chấm trong literal không phải wildcard", () => {
 });
 ```
 
-**Ưu tiên `String.includes` cho literal search**. Việc giữ `escapeRegexLiteral` trong test chỉ để chứng minh nếu phải dùng regex thì các metacharacters không được giữ vai trò cú pháp. Test nên bổ sung nguồn input kiểu object/null nếu function public nhận dữ liệu trực tiếp.
+**Prefer `String.includes` for literal search**. Keeping `escapeRegexLiteral` in the test merely proves that if regex must be used, metacharacters must not retain syntactic roles. Tests should also cover object/null inputs if the public function accepts untrusted data directly.
 
-## 23. Python unit tests: phân biệt search, match và fullmatch
+## 23. Python unit tests: distinguishing search, match, and fullmatch
 
 ```python
 import re
@@ -1018,56 +1018,56 @@ def test_normalization_policy_is_explicit() -> None:
     normalized = unicodedata.normalize("NFC", raw)
     assert raw != normalized
     assert not valid_id(raw)
-    assert not valid_id(normalized)  # ASCII-only field này không cho é.
+    assert not valid_id(normalized)  # This ASCII-only field rejects é.
 ```
 
-Các hàm `test_*` có thể được chạy bằng pytest trong project sử dụng pytest. Ví dụ intentionally minh họa một **ID ASCII-only**: không suy rằng `é` phải bị loại khỏi tên người, slug quốc tế hay địa danh. Với các contract khác, test phải thay đổi.
+The `test_*` functions can be run with pytest in a pytest-enabled project. The example intentionally illustrates an **ASCII-only ID**: do not conclude that `é` should be barred from personal names, international slugs, or place names. For other contracts, tests must adapt.
 
-### Tại sao test boundary quan trọng hơn danh sách payload tấn công?
+### Why are boundary tests more important than attack payload lists?
 
-Nếu regex validation có lỗi ở **full-match**, chỉ cần test `"a\n"` hoặc `" a "` đã chứng minh bug — không cần payload khai thác SQL/shell/XSS. Nếu dữ liệu sau khi khớp bị ghép vào interpreter source, sửa **parser boundary** và thêm integration test tại sink; không đẩy toàn bộ trách nhiệm sang regex.
+If regex validation has a **full-match** bug, simply testing `"a\n"` or `" a "` suffices to prove the bug—no SQL/shell/XSS exploit payload is needed. If data after matching is concatenated into interpreter source, fix **the parser boundary** and add integration tests at the sink; do not offload that responsibility onto regex.
 
-## 24. Integration tests và property-based testing: chứng minh invariant
+## 24. Integration tests and property-based testing: proving invariants
 
-Một regex allowlist thường nằm giữa **HTTP parser**, schema validator, business service, database và output formatter. Unit test kiểm tra pattern đúng là cần thiết, nhưng chưa chứng minh toàn bộ endpoint có bảo vệ đúng.
+A regex allowlist often sits between **the HTTP parser**, schema validator, business service, database, and output formatter. Unit tests verifying the pattern are necessary, yet insufficient to prove the entire endpoint protects properly.
 
-### Các bước integration test cho một API nhận order reference
+### Integration test steps for an API accepting an order reference
 
-1. Gửi request hợp lệ từ HTTP client trực tiếp, **không đi qua frontend validation**.
-2. Gửi input sai kiểu như `null`, number, object/array; kiểm tra API reject, không ép kiểu âm thầm.
-3. Gửi chuỗi rỗng, 33 ký tự, khoảng trắng, newline cuối, CRLF và Unicode ngoài contract.
-4. Kiểm tra server **không ghi database, không publish queue, không gọi shell/renderer** khi request bị reject.
-5. Gửi ID đúng grammar nhưng không thuộc user/tenant; kiểm tra authorization deny.
-6. Gửi ID đúng grammar nhưng không tồn tại; xác minh lỗi nghiệp vụ chứ không phải “regex đã bảo đảm ID tồn tại”.
-7. Nếu field được dùng trong SQL, xác minh prepared statement/query API nhận ID như **value**, không là SQL source.
-8. Nếu field được chuyển tới worker khác, kiểm tra worker vẫn hiểu **field contract** và dùng ID đúng quyền/đúng ngữ cảnh.
-9. Kiểm tra response/log không phản chiếu raw invalid input thành HTML hoặc tạo log forging.
+1. Send requests directly from an HTTP client, **bypassing frontend validation**.
+2. Send wrong-type inputs like `null`, numbers, objects/arrays; verify the API rejects without silent coercion.
+3. Send empty string, 33 characters, whitespace, trailing newline, CRLF, and out-of-contract Unicode.
+4. Verify the server **does not write to the database, publish to a queue, or invoke shell/renderers** when rejected.
+5. Send a syntactically valid ID belonging to another user/tenant; verify authorization denial.
+6. Send a syntactically valid but nonexistent ID; verify a business error rather than assuming "regex guaranteed the ID exists".
+7. If the field is used in SQL, verify prepared statement/query API receives the ID as a **value**, not SQL source.
+8. If the field is passed to another worker, verify the worker still respects **the field contract** and uses the ID with proper permissions and context.
+9. Verify responses/logs do not reflect raw invalid input as HTML or cause log forging.
 
-### Sơ đồ test toàn tuyến
+### End-to-end test diagram
 
 ```mermaid
 flowchart LR
-    A["Test HTTP client"] --> B["API parse và schema"]
+    A["Test HTTP client"] --> B["API parse and schema"]
     B --> C["Regex fullmatch / enum"]
     C --> D["Authorization"]
-    D --> E["DB/service với API an toàn"]
-    E --> F["Response/log có encoding"]
-    A -.-> N["Các ca null, CRLF, Unicode, quá dài"]
+    D --> E["DB/service with safe APIs"]
+    E --> F["Encoded response/log"]
+    A -.-> N["Cases: null, CRLF, Unicode, overlong"]
     N --> B
     E -.-> S["Spy side effects / tenant fixtures"]
 ```
 
 ### Property-based testing
 
-Thay vì chỉ chọn một số input bằng tay, có thể sinh **nhiều chuỗi ngắn và có giới hạn**:
+Instead of hand-picking only a few inputs, generate **many short, bounded strings**:
 
-- Mọi string được tạo bằng ký tự trong allowlist, độ dài 1–32, phải được chấp nhận.
-- Mọi string có ít nhất một ký tự **ngoài allowlist** phải bị từ chối, khi không có normalization policy thay đổi ngữ nghĩa.
-- Empty/over-limit strings phải bị từ chối.
-- Kết quả phải ổn định khi chạy cùng input nhiều lần.
-- Nếu JSON input khác kiểu string thì validator không được ném lỗi xử lý không kiểm soát hoặc tự ép kiểu sai contract.
+- Every string formed from allowlist characters of length 1–32 must be accepted.
+- Every string containing at least one character **outside the allowlist** must be rejected when no normalization policy alters meaning.
+- Empty/over-limit strings must be rejected.
+- Results must remain stable across repeated runs on the same input.
+- If JSON input is not a string, the validator must not throw unhandled errors or implicitly coerce types outside the contract.
 
-Ví dụ minh họa **kiểm tra invariant** bằng JavaScript (không phải thư viện fuzzing đầy đủ):
+Illustrative **invariant test** in JavaScript (not a full fuzzing library):
 
 ```js
 import assert from "node:assert/strict";
@@ -1089,148 +1089,148 @@ for (let length = 1; length <= 32; length++) {
 assert.equal(isValidOpaqueId("A".repeat(33)), false);
 ```
 
-Ví dụ này dùng một bảng ký tự hữu hạn và số lần thử nhỏ; test production có thể sử dụng một property-based testing library được duy trì và thêm Unicode, normalization, byte limits và trường hợp boundary. Không tạo input lớn không giới hạn để “fuzz hiệu năng” trên service dùng chung.
+This example uses a finite character table and small trial count; production tests can use a maintained property-based testing library and add Unicode, normalization, byte limits, and boundary cases. Do not generate unbounded large inputs to "performance-fuzz" a shared service.
 
-### Rà soát hai bất biến khác nhau
+### Reviewing two distinct invariants
 
-**Invariant của regex:** dữ liệu chấp nhận chính xác tập giá trị/grammar đã định.
+**Regex invariant:** accepted data matches the exact defined set of values/grammar.
 
-**Invariant của injection prevention:** dữ liệu đó không thể đổi cú pháp interpreter, vượt quyền, tạo side effect ngoài contract, hoặc trở thành HTML/regex/template source tùy ý. Hai điều kiện này phải có test **riêng biệt**.
+**Injection prevention invariant:** that data cannot alter interpreter syntax, bypass permissions, trigger out-of-contract side effects, or become arbitrary HTML/regex/template source. These two conditions must have **separate** tests.
 
-## 25. Kiểm tra hiệu năng regex an toàn và phòng ReDoS trong CI
+## 25. Safe regex performance testing and ReDoS prevention in CI
 
-Khi một regex được sửa, cần đánh giá nguy cơ ReDoS nhưng không gây treo pipeline:
+When a regex is modified, ReDoS risk must be evaluated without hanging the pipeline:
 
-1. **Static review:** tìm nested quantifiers, alternatives chồng lấp, backreferences, unbounded wildcards và lookaround phức tạp.
-2. **Giới hạn input/pattern:** chặn trường quá dài trước regex, và có quota cho các pattern được phép tự định nghĩa.
-3. **Xác định engine:** Python `re`/Java/JavaScript có nhiều đặc tính backtracking; Go `regexp` theo RE2 khác về tính năng và complexity.
-4. **Test có bounded inputs:** bắt đầu bằng các chuỗi rất ngắn, kiểm tra cả input khớp và gần khớp nhưng thất bại; không tự chạy “worst-case” dài để tìm ngưỡng treo trên shared runner.
-5. **Isolation/timeout thực:** nếu cho user viết regex, cân nhắc process riêng và giới hạn CPU/memory, không chỉ `Promise.race` trong cùng event loop.
-6. **Theo dõi production metrics:** timeout, latency tail, field sizes và số evaluations, nhưng không log raw payload nhạy cảm làm metric labels.
-7. **Regression khi nâng cấp dependencies:** regex semantics và hiệu năng có thể đổi theo engine/version.
+1. **Static review:** look for nested quantifiers, overlapping alternatives, backreferences, unbounded wildcards, and complex lookarounds.
+2. **Input/pattern limits:** block oversized fields before regex, and enforce quotas for user-definable patterns.
+3. **Identify the engine:** Python `re`/Java/JavaScript exhibit backtracking traits; Go `regexp` (RE2-based) differs in features and complexity.
+4. **Test with bounded inputs:** start with very short strings, testing both matching and near-miss failing inputs; do not run long "worst-case" tests to find hang thresholds on shared runners.
+5. **Real isolation/timeout:** if users can write regexes, consider separate processes and CPU/memory caps, not just `Promise.race` on the same event loop.
+6. **Track production metrics:** timeouts, tail latency, field sizes, and evaluation counts, without logging sensitive raw payloads as metric labels.
+7. **Regression on dependency upgrades:** regex semantics and performance can change across engine/version updates.
 
-### Vì sao `Promise.race` không dừng được regex đồng bộ?
+### Why `Promise.race` cannot stop a synchronous regex
 
-Trong Node.js, `RegExp.test` có thể chạy **đồng bộ trong JavaScript thread**. Nếu quá trình match chiếm CPU và không trả quyền điều khiển về event loop, một promise timeout lập lịch trong cùng thread **không thể can thiệp tức thời**. Đây là lý do một thiết kế hỗ trợ **pattern tùy ý từ user** cần xem xét engine giới hạn complexity hoặc cô lập công việc ở process/worker có cơ chế hủy thực sự.
+In Node.js, `RegExp.test` can execute **synchronously on the JavaScript thread**. If matching occupies CPU and does not yield control back to the event loop, a timeout promise scheduled on the same thread **cannot intervene immediately**. This is why a design supporting **arbitrary user patterns** should consider complexity-bounded engines or isolating work in a process/worker with real cancellation.
 
-### Không benchmark bằng input tấn công dài trên sản phẩm thật
+### Do not benchmark with long attack inputs on real products
 
-Một biểu thức mang rủi ro như `^(a+)+$` chỉ cần được **nhận diện về mặt cấu trúc** và đánh giá trong môi trường nghiên cứu cô lập, dùng chuỗi ngắn có quota. Không dùng script tạo hàng trăm nghìn ký tự hoặc loops vô hạn để kiểm chứng ReDoS trên production. Mục tiêu của Step 4 là **hiểu và phòng vệ**, không phải làm nghẽn hệ thống.
+A risky expression like `^(a+)+$` only needs to be **structurally identified** and evaluated in an isolated research environment using short, quota-limited strings. Do not use scripts generating hundreds of thousands of characters or infinite loops to prove ReDoS on production. The goal of Step 4 is **understanding and defending**, not saturating systems.
 
-## 26. Các tình huống thực tế và cách phân tích
+## 26. Real-world scenarios and how to analyze them
 
-### Tình huống A — Regex có `^` và `$` nhưng vẫn nhận LF ở cuối
+### Scenario A — Regex with `^` and `$` still accepts trailing LF
 
-Một backend JavaScript dùng `/^[A-Za-z0-9_-]{1,32}$/u.test(input)` và cho rằng đã kiểm tra toàn chuỗi.
+A JavaScript backend uses `/^[A-Za-z0-9_-]{1,32}$/u.test(input)` and assumes it validated the whole string.
 
-**Phân tích:** `$` có thể match ngay trước line terminator cuối. Cần regression test `"abc\n"` và thực hiện **full-match đúng ngữ nghĩa** (kiểm tra span/length hoặc API tương đương), không bật multiline mode. Bảo vệ này độc lập với SQL/HTML context ở bước sau.
+**Analysis:** `$` can match right before a trailing line terminator. Add a regression test for `"abc\n"` and perform semantically accurate **full-match** (checking span/length or equivalent API), without multiline mode. This defense is independent of downstream SQL/HTML contexts.
 
-### Tình huống B — Regex cho phép tên cột bất kỳ miễn là chỉ có chữ
+### Scenario B — Regex permits any column name as long as it is letters only
 
-API lấy `sortBy` từ request, kiểm tra `^[a-z]+$` rồi nối vào `ORDER BY`.
+An API takes `sortBy` from the request, checks `^[a-z]+$`, and interpolates it into `ORDER BY`.
 
-**Phân tích:** Regex có thể loại dấu chấm phẩy nhưng vẫn cho user chọn **một cột nội bộ** hoặc một key không thuộc chức năng. Phải dùng **enum key → SQL identifier literal**, và nếu có cột hạn chế theo role, kiểm tra authorization. Regex ký tự không thay business allowlist.
+**Analysis:** The regex excludes semicolons yet still allows users to choose **an internal column** or an out-of-scope key. Use an **enum key → SQL identifier literal** mapping, and if columns are role-restricted, enforce authorization. Character regexes do not replace a business allowlist.
 
-### Tình huống C — Tên đơn hàng được dùng làm argument shell
+### Scenario C — Order code passed as a shell argument
 
-Một mã `-help` khớp allowlist `[A-Za-z0-9_-]+` rồi được đưa như argument đầu tiên vào một tool có command-line options.
+A code `-help` matches the allowlist `[A-Za-z0-9_-]+` and is passed as the first argument to a CLI tool accepting options.
 
-**Phân tích:** Dù không có shell metacharacters, dấu `-` ở đầu có thể được chương trình hiểu là option. Dùng executable/argv cố định, kiểm tra argument semantics, dùng `--` khi chương trình hỗ trợ đúng ngữ cảnh hoặc ánh xạ mã sang file/ID server-generated; tránh để dữ liệu chọn flags.
+**Analysis:** Even without shell metacharacters, a leading `-` can be interpreted by the program as an option flag. Use fixed executable/argv, validate argument semantics, pass `--` where the tool supports it in context, or map codes to server-generated files/IDs; prevent data from choosing flags.
 
-### Tình huống D — Regex email tự viết từ chối địa chỉ hợp lệ
+### Scenario D — Hand-written email regex rejects valid addresses
 
-Một hệ thống chỉ cho email gồm `[a-z]+@[a-z]+.com` và kết luận đây là “regex bảo mật”.
+A system restricts emails to `[a-z]+@[a-z]+.com` and considers it a "security regex".
 
-**Phân tích:** Policy có thể từ chối nhiều địa chỉ hợp lệ, không chứng minh mailbox có thật hoặc người dùng sở hữu nó. Dùng parser/validator phù hợp sản phẩm, domain/length rules và email verification khi cần. Bảo vệ injection ở SQL/mail header phải xử lý tại sink riêng.
+**Analysis:** The policy rejects many valid addresses and neither proves the mailbox exists nor proves user ownership. Use a product-appropriate parser/validator, domain/length rules, and email verification when needed. SQL/mail-header injection defenses must be handled at their respective sinks.
 
-### Tình huống E — User được chọn regex lọc log
+### Scenario E — Users can select a regex to filter logs
 
-Một dashboard nhận raw `pattern` từ browser và chạy regex backtracking trên hàng triệu log messages.
+A dashboard accepts a raw `pattern` from the browser and runs a backtracking regex over millions of log messages.
 
-**Phân tích:** Đây là tính năng **chấp nhận regex source** và có thể có ReDoS. Không giải quyết bằng regex allowlist trên dữ liệu message. Nên xem xét literal search, DSL nhỏ, engine tuyến tính, pattern size/complexity limits, quota và isolation. Dashboard cũng phải có authorization và data scoping trước khi search.
+**Analysis:** This is a **regex-source-accepting** feature carrying ReDoS risk. It cannot be solved by a regex allowlist on message data. Consider literal search, a small DSL, a linear-time engine, pattern size/complexity limits, quotas, and isolation. The dashboard also needs authorization and data scoping before searching.
 
-### Tình huống F — Tên tiếng Việt bị loại bởi allowlist ASCII
+### Scenario F — Vietnamese names rejected by an ASCII allowlist
 
-Form nhập tên người dùng yêu cầu `[A-Za-z ]+`, nên từ chối `Nguyễn` và nhiều tên hợp lệ khác.
+A username/name form requires `[A-Za-z ]+`, rejecting `Nguyễn` and many other valid names.
 
-**Phân tích:** Đây có thể là lỗi **thiết kế contract**, không phải phòng vệ injection thành công. Sử dụng Unicode policy phù hợp, giới hạn size và control characters theo nhu cầu; khi hiển thị, dùng HTML escaping/text node, khi truy vấn DB dùng parameters. Không hi sinh dữ liệu hợp lệ để tránh sửa interpreter boundary.
+**Analysis:** This can be a **contract design flaw**, not an injection defense success. Use an appropriate Unicode policy, size limits, and control-character constraints as needed; when rendering, use HTML escaping/text nodes, and when querying DB, use parameters. Do not sacrifice valid data to avoid fixing interpreter boundaries.
 
-### Tình huống G — Validation chạy trước khi URL decode lần hai
+### Scenario G — Validation runs before a second URL decode
 
-Một service kiểm tra chuỗi raw chỉ gồm ký tự được phép; downstream helper lại decode thêm một lớp rồi dùng kết quả khác.
+A service checks that a raw string contains only allowed characters; a downstream helper decodes another layer and uses a different result.
 
-**Phân tích:** Validation không còn gắn với giá trị thực sự sử dụng. Cần xác định parse/normalization contract, **validate canonical value** và tránh double decoding ngoài ý định. Với URL hoặc file paths, dùng parser/resolver chuyên dụng thay regex identifier.
+**Analysis:** Validation no longer applies to the value actually used. Define a parse/normalization contract, **validate the canonical value**, and avoid unintended double decoding. For URLs or file paths, use dedicated parsers/resolvers instead of identifier regexes.
 
-### Tình huống H — Regex nhanh nhưng tài nguyên khác vẫn bị lộ
+### Scenario H — Fast regex, yet another resource is leaked
 
-User A gửi ID của document thuộc tenant B; ID có định dạng hoàn toàn hợp lệ và regex chỉ mất rất ít CPU.
+User A submits a document ID belonging to Tenant B; the ID is validly formatted and the regex takes minimal CPU.
 
-**Phân tích:** Vấn đề là **object-level authorization**, không phải ReDoS hay allowlist. Phải xác minh principal/action/resource/tenant trước khi trả dữ liệu. Regex không thể xác minh quyền sở hữu.
+**Analysis:** The issue is **object-level authorization**, not ReDoS or allowlisting. Verify principal/action/resource/tenant before returning data. Regex cannot verify ownership.
 
-### Tình huống I — Một dấu chấm trong từ khóa tìm kiếm bị hiểu là wildcard
+### Scenario I — A dot in a search term is treated as a wildcard
 
-API hỗ trợ tìm chuỗi literal `a.b` nhưng dựng `new RegExp(userQuery)`.
+An API supports searching for the literal string `a.b` but constructs `new RegExp(userQuery)`.
 
-**Phân tích:** User input đã trở thành **regex syntax**; dấu chấm được hiểu theo ngữ nghĩa regex chứ không còn là ký tự literal. Dùng `String.includes` hoặc escape metacharacters với API phù hợp. Nếu search có khả năng regex chủ đích, cần policy/quota riêng.
+**Analysis:** User input has become **regex syntax**; the dot is interpreted with regex semantics rather than as a literal character. Use `String.includes` or escape metacharacters with an appropriate API. If search intentionally supports regex, enforce dedicated policies/quotas.
 
-### Tình huống J — Dùng regex trên client, backend tin request
+### Scenario J — Regex on the client, backend trusts the request
 
-React form chặn username có khoảng trắng, nhưng endpoint backend lấy username trực tiếp vào DB và chỉ dựa vào code frontend.
+A React form blocks usernames with spaces, yet the backend endpoint inserts the username straight into the DB relying solely on frontend code.
 
-**Phân tích:** Client không phải security boundary. Backend phải thực hiện runtime schema/full-match, kiểm tra uniqueness/authorization và parameterization. Test HTTP request trực tiếp không qua UI để xác minh.
+**Analysis:** The client is not a security boundary. The backend must execute runtime schema/full-match validation, uniqueness/authorization checks, and parameterization. Test HTTP requests directly without going through the UI to verify.
 
-## 27. Checklist review regex allowlist
+## 27. Regex allowlist review checklist
 
-### Đúng contract
+### Contract correctness
 
-1. Trường dữ liệu có **grammar thật sự rõ ràng** không, hay cần parser/enum thay regex?
-2. Regex xuất phát từ yêu cầu về kiểu/độ dài/ký tự, không phải blacklist payload cụ thể?
-3. Có định nghĩa rõ empty/missing/null và type coercion?
-4. Có kiểm tra **full-string match** đúng API/engine, gồm newline cuối chuỗi?
-5. Có loại bỏ cờ `m` không phù hợp và tránh `g`/`y` stateful cho validation?
-6. Có kiểm tra toàn bộ **độ dài** theo đúng đơn vị cần thiết (bytes, code points, graphemes)?
-7. Có tránh `*` vô ý chấp nhận chuỗi rỗng hoặc `\w`/`\d`/`\s` mở rộng ngoài policy?
-8. Pattern có đơn giản, có giới hạn và giải thích được cho người review?
-9. Unicode normalization, case folding, confusables và uniqueness có chính sách rõ nếu business cần?
-10. Sau normalization, dữ liệu được validate/lưu/so sánh/authorize theo **cùng representation**?
+1. Does the field have a **genuinely clear grammar**, or is a parser/enum better than regex?
+2. Does the regex derive from type/length/character requirements rather than a blacklist of specific payloads?
+3. Are empty/missing/null values and type coercion clearly defined?
+4. Is **full-string match** checked via the proper API/engine, including trailing newlines?
+5. Is an inappropriate `m` flag omitted, and are stateful `g`/`y` flags avoided in validation?
+6. Is total **length** checked in the required unit (bytes, code points, graphemes)?
+7. Does it avoid `*` accidentally accepting empty strings or `\w`/`\d`/`\s` expanding beyond policy?
+8. Is the pattern simple, bounded, and explainable to reviewers?
+9. Are Unicode normalization, case folding, confusables, and uniqueness policies clear if required by business logic?
+10. After normalization, is data validated/stored/compared/authorized under the **exact same representation**?
 
-### Chống injection và ReDoS
+### Injection and ReDoS prevention
 
-11. Regex pattern có **do code sở hữu**, không ghép raw data thành regex source?
-12. Nếu user gửi literal search, có dùng string operation hoặc regex-escape literal theo engine không?
-13. Nếu user được viết regex tùy ý, có identity/authorization, engine choice, pattern/input quotas và isolation?
-14. Pattern có tránh nested quantifiers, ambiguous alternatives và những cấu trúc backtracking đáng ngờ khi không cần?
-15. Có giới hạn kích thước request/field trước khi chạy regex và trước các xử lý tốn tài nguyên?
-16. Timeout/cancellation có **thực sự dừng** regex engine trong runtime đang chạy không?
-17. Giá trị đã qua regex có vẫn được dùng như **data** trong SQL, NoSQL, shell argv, template và output DOM?
-18. Field `sortBy`/`operator`/`templateKey` có dùng enum/mapping sang literal của code thay vì cho raw string quyết định cấu trúc?
-19. Authorization có kiểm tra principal, action, object và tenant **sau khi xác minh format** không?
+11. Is the regex pattern **code-owned**, never concatenating raw data into regex source?
+12. When users submit literal searches, are string operations or engine-specific literal escaping used?
+13. If users may author arbitrary regexes, are identity/authorization, engine choice, pattern/input quotas, and isolation enforced?
+14. Does the pattern avoid nested quantifiers, ambiguous alternatives, and suspicious backtracking constructs when unneeded?
+15. Are request/field sizes bounded before running regexes or resource-intensive processing?
+16. Do timeouts/cancellations **genuinely stop** the regex engine in the active runtime?
+17. Are regex-validated values still treated strictly as **data** in SQL, NoSQL, shell argv, templates, and output DOM?
+18. Do `sortBy`/`operator`/`templateKey` fields use enums/mappings to code-owned literals instead of letting raw strings choose structure?
+19. Does authorization check principal, action, object, and tenant **after format verification**?
 
-### Test và vận hành
+### Testing and operations
 
-20. Unit tests có đủ valid/invalid/boundary/type/newline/Unicode cases?
-21. Regression tests có bắt được khác biệt giữa `search`, `match` và `fullmatch` trong ngôn ngữ đang dùng?
-22. Có test input có dấu regex metacharacters khi tính năng chỉ cần literal search?
-23. Có test repeated calls để phát hiện stateful regex và concurrency issues?
-24. Integration tests có gửi request **không qua frontend**, kiểm tra không có side effects khi reject?
-25. Có test authorization khi ID đúng format nhưng sai tenant hoặc không được phép?
-26. Có kiểm thử sự nhất quán frontend/backend khi dùng regex engines khác nhau?
-27. Có bảo vệ logging/error response khỏi raw secrets, newline injection và payload quá dài không?
-28. Khi update runtime/regex engine/schema, có chạy regression tests và review lại performance?
-29. Báo cáo QA có ghi rõ engine, version, regex flags, input bounds và phạm vi test thay vì chỉ nói “regex pass”?
+20. Do unit tests cover valid/invalid/boundary/type/newline/Unicode cases?
+21. Do regression tests catch differences among `search`, `match`, and `fullmatch` in the language used?
+22. Are inputs with regex metacharacters tested when the feature only needs literal search?
+23. Are repeated calls tested to uncover stateful regexes and concurrency bugs?
+24. Do integration tests send requests **bypassing the frontend**, verifying zero side effects on rejection?
+25. Are authorization tests present for validly formatted IDs belonging to wrong tenants or unauthorized resources?
+26. Is frontend/backend consistency tested when different regex engines are involved?
+27. Are logs/error responses protected against raw secrets, newline injection, and oversized payloads?
+28. When updating runtimes/regex engines/schemas, are regression tests re-run and performance re-reviewed?
+29. Do QA reports record the engine, version, regex flags, input bounds, and test scope rather than merely saying "regex passed"?
 
-## 28. Tổng kết
+## 28. Summary
 
-**Regex allowlist là công cụ mô tả dữ liệu hợp lệ theo grammar**, hiệu quả nhất khi field ngắn, đơn giản, được định nghĩa rõ như opaque ID, slug hoặc mã nghiệp vụ. Nó không phải một bộ lọc “mọi ký tự nguy hiểm” cho mọi ngôn ngữ và mọi interpreter.
+A **regex allowlist is a tool for describing grammar-valid data**, most effective when fields are short, simple, and well-defined like opaque IDs, slugs, or business codes. It is not a universal filter for "all dangerous characters" across every language and interpreter.
 
-Một thiết kế đúng nên kết hợp:
+A sound design combines:
 
-- **Hợp đồng rõ:** kiểu, tập ký tự, độ dài, Unicode/normalization và chính sách giá trị rỗng.
-- **Full match đúng engine:** Python `re.fullmatch`, Java `Matcher.matches()`, JavaScript kiểm tra toàn span hoặc API tương đương, Go regexp với full-span/anchors.
-- **Regex an toàn về hiệu năng:** pattern đơn giản, bounded input, tránh backtracking mơ hồ, không nhận arbitrary regex pattern nếu không cần.
-- **Phân biệt literal và pattern source:** khi user chỉ cung cấp từ khóa tìm kiếm, không cho họ điều khiển regex syntax.
-- **Parser chuyên dụng khi cần:** URL, email, file path, date, HTML và structured formats không nên bị ép vào một regex đơn giản.
-- **Phòng vệ tại sink:** SQL parameterization, fixed executable + argv, trusted template source, contextual output encoding và authorization.
-- **Test nhiều tầng:** valid/invalid edge cases, multiline/newline, Unicode, client bypass, ReDoS review và side effects.
+- **Clear contracts:** types, character sets, lengths, Unicode/normalization, and empty-value rules.
+- **Engine-accurate full matching:** Python `re.fullmatch`, Java `Matcher.matches()`, JavaScript full-span checks or equivalent APIs, Go regexp with full-span/anchors.
+- **Performance-safe regex:** simple patterns, bounded inputs, avoiding ambiguous backtracking, and refusing arbitrary regex patterns unless necessary.
+- **Distinguishing literals from pattern source:** when users only provide search keywords, prevent them from controlling regex syntax.
+- **Dedicated parsers when appropriate:** URLs, emails, file paths, dates, HTML, and structured formats must not be crammed into a simple regex.
+- **Defense at every sink:** SQL parameterization, fixed executable + argv, trusted template sources, contextual output encoding, and authorization.
+- **Multi-layered testing:** valid/invalid edge cases, multiline/newlines, Unicode, client bypasses, ReDoS review, and side-effect checks.
 
-**Ghi nhớ:** *Regex allowlist trả lời câu hỏi “chuỗi này có đúng hình dạng được phép không?” — không trả lời “chuỗi này có quyền gì và liệu parser tiếp theo sẽ hiểu nó như dữ liệu hay lệnh?”.* Một regex tốt phải được đặt trong một thiết kế dữ liệu có hợp đồng, parser boundary an toàn và kiểm thử hồi quy theo ngữ cảnh.
+**Remember:** *A regex allowlist answers "does this string have the permitted shape?"—it does not answer "what permissions does this string carry, and will the next parser treat it as data or as a command?"* A good regex must live inside a data design with explicit contracts, safe parser boundaries, and context-aware regression testing.

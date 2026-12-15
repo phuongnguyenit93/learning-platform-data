@@ -1,77 +1,77 @@
-# Decrypt permission: cấp quyền giải mã đúng người, đúng dữ liệu và đúng mục đích
+# Decrypt Permission: Granting Decryption Rights to the Right Actor, Data, and Purpose
 
-## 1. Decrypt permission là gì và vì sao cần quản trị riêng?
+## 1. What Is Decrypt Permission and Why Govern It Separately?
 
-**Decrypt permission** (quyền giải mã) là quyền được **sử dụng một khả năng mật mã để khôi phục plaintext từ ciphertext** trong một phạm vi đã định. Trong hệ thống thực tế, quyền này thường gồm **nhiều tầng**: quyền gọi thao tác giải mã tại KMS/HSM hoặc dùng khóa dữ liệu; quyền ứng dụng đối với một **tenant, bản ghi, trường, phiên bản**; và điều kiện **mục đích sử dụng, người nhận, hành động, thời gian, kênh, ngữ cảnh**.
+**Decrypt permission** is the authority to **exercise a cryptographic capability to recover plaintext from ciphertext** within a defined scope. In real systems, this permission spans **multiple layers**: permission to invoke decryption in KMS/HSM or use data keys; application-level permission over a **tenant, record, field, and version**; and constraints on **purpose, recipient, action, timeframe, channel, and context**.
 
-Ví dụ, một hệ thống bán hàng có trường **recipient_phone** được mã hóa trước khi lưu. **Delivery Service** có thể cần dùng số liên lạc khi giao hàng, nhưng chỉ với **đơn đang được phân công**, khi quy trình có nhu cầu liên hệ hợp lệ. **Analytics Service** chỉ cần thống kê theo tỉnh; dù có thể đọc ciphertext trong database, nó **không nên có khả năng giải mã phone**. Một nhân viên hỗ trợ chỉ xem trạng thái đơn cũng không nên có quyền giải mã toàn bộ hồ sơ liên hệ.
+For example, a commerce platform encrypts **recipient_phone** prior to storage. **Delivery Service** may need that number during delivery, strictly for **assigned orders** when valid contact is required. **Analytics Service** needs only provincial totals; even if able to read ciphertext in the DB, it **must hold no capability to decrypt phone numbers**. A support agent viewing only order status should also lack permission to decrypt entire contact histories.
 
-Điểm quan trọng: **mã hóa dữ liệu không tự tạo phân quyền chi tiết**. Khi một workload được cấp quyền KMS để unwrap data key, ứng dụng vẫn phải kiểm tra **người gọi cuối, quan hệ với bản ghi, purpose và tập field**. Nếu backend chỉ kiểm tra “tài khoản service có thể gọi KMS”, nó có thể trở thành **dịch vụ giải mã hộ** cho người không đủ quyền.
+Crucially: **encrypting data does not automatically create fine-grained authorization**. Once a workload holds KMS permission to unwrap data keys, the application must still verify the **end caller, record relationship, purpose, and field subset**. If a backend checks only "can this service account call KMS?", it becomes a **decryption proxy** for unauthorized callers.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, quản trị decrypt permission kết nối với **kiểm kê, phân loại nhạy cảm, mapping mục đích, data minimization, masking, giới hạn chia sẻ, retention, xóa dữ liệu và bảo vệ log/backup/test**. Quyền giải mã cần gắn với nhu cầu thực, thay vì cấp quyền cho mọi thành phần chỉ vì chúng đang cùng sử dụng một database.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, decrypt-permission governance ties to **inventories, sensitivity classification, purpose mapping, data minimization, masking, sharing limits, retention, deletion, and log/backup/test safeguards**. Decryption rights must match real necessity rather than granting access to every component sharing a database.
 
-> **Nguyên tắc trọng tâm:** **Có khóa hoặc quyền gọi KMS không đồng nghĩa có quyền xem mọi plaintext.** Chỉ giải mã khi **actor/workload được xác thực**, **field và record được cấp quyền**, **purpose được phép**, **key scope đúng**, và **đầu ra tiếp tục được giới hạn theo dữ liệu tối thiểu**.
+> **Core principle:** **Holding a key or KMS access does not grant rights to view all plaintext.** Decrypt only when the **actor/workload is authenticated**, **fields and records are authorized**, **purpose is approved**, **key scope aligns**, and **outputs remain minimized**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **Decrypt permission ở KMS**, **authorization theo ứng dụng**, và **quyền export/share plaintext**.
-2. Thiết kế ma trận **actor × workload × tenant × record × field × purpose × action × thời gian**.
-3. Xây luồng quyết định **deny by default**, kiểm tra quyền trước khi gọi KMS và kiểm tra lại tại điểm chia sẻ.
-4. Hiểu mối quan hệ giữa **DEK, KEK, envelope encryption, encryption context/AAD, key grants** và phạm vi quyền.
-5. Phòng tránh **confused deputy, IDOR/BOLA, cross-tenant decrypt, decrypt oracle** và cấp quyền quá rộng.
-6. Quản trị **JIT/temporary access, break-glass, service identity, rotation, revocation, outage** và key compromise.
-7. Thiết kế code Java/Spring, policy YAML, SQL projection, audit và kiểm thử có thể đánh giá trên hệ thống thật.
-8. Liên kết quyền giải mã với **retention/deletion, cache, log, export, backup và quyền của bên nhận**.
+1. Distinguish **KMS decrypt permissions**, **application authorization**, and **plaintext export/sharing rights**.
+2. Design a matrix across **actor × workload × tenant × record × field × purpose × action × timeframe**.
+3. Build a **deny-by-default** decision flow checking permissions prior to KMS calls and re-checking at sharing points.
+4. Explain relationships among **DEKs, KEKs, envelope encryption, encryption context/AAD, key grants**, and permission scopes.
+5. Prevent **confused deputy, IDOR/BOLA, cross-tenant decryption, decrypt oracles**, and overly broad grants.
+6. Govern **JIT/temporary access, break-glass, service identities, rotation, revocation, outages**, and key compromises.
+7. Design Java/Spring code, YAML policies, SQL projections, audits, and tests verifiable on live systems.
+8. Connect decryption permissions with **retention/deletion, caches, logs, exports, backups, and recipient rights**.
 
-## 2. Ba tầng quyết định: cryptographic capability, data authorization, data use
+## 2. Three Decision Layers: Cryptographic Capability, Data Authorization, Data Use
 
-Từ “được giải mã” rất dễ bị hiểu nhầm. Cần phân biệt:
+Saying someone is "allowed to decrypt" is easily misunderstood. Distinguish:
 
-| Tầng | Câu hỏi | Ví dụ | Nếu chỉ có tầng này |
+| Layer | Question | Example | If Only This Layer Exists |
 | --- | --- | --- | --- |
-| **1. Cryptographic capability** | Workload có thể gọi **Decrypt/Unwrap** hoặc sử dụng đúng khóa không? | KMS IAM cho delivery-service gọi decrypt trên key A. | Service có thể giải mã ciphertext dùng key A, nhưng chưa biết **record/field nào hợp lệ cho người gọi**. |
-| **2. Data authorization** | Actor/workload có quyền **đọc nội dung của đối tượng, trường và tenant đó** không? | Agent được phân công ticket X, role đủ đọc contact đã duyệt. | Có thể biết actor được đọc, nhưng nếu không có khóa hoặc grant KMS thì không thể giải mã. |
-| **3. Purpose/use/egress restriction** | Plaintext được dùng **để làm gì, đưa tới đâu, bao lâu, có cần đầy đủ không**? | Phone chỉ dùng trong luồng giao hàng được duyệt, không gửi tới BI. | Quyền xem nội bộ không mặc nhiên cho xuất danh sách ra đối tác. |
+| **1. Cryptographic capability** | Can the workload call **Decrypt/Unwrap** or use the right key? | KMS IAM allows delivery-service to decrypt key A. | Service can decrypt key A's ciphertexts, lacking awareness of **which record/field is valid for the caller**. |
+| **2. Data authorization** | Is the actor/workload permitted to **read content of that object, field, and tenant**? | Agent is assigned ticket X with role allowing approved contact reads. | We know the actor is allowed, yet without keys or KMS grants decryption fails. |
+| **3. Purpose/use/egress restriction** | **For what purpose, where, how long, and in what detail** may plaintext be used? | Phone used strictly inside approved delivery flow, withheld from BI. | Internal view rights never imply exporting lists to partners. |
 
-**Quyền thực tế phải thỏa cả ba tầng.** Tính đúng đắn còn phụ thuộc trạng thái hiện tại (assignment, phiên bản nội dung, key/grant bị thu hồi, hạn cho phép).
+**True authorization must satisfy all three layers.** Validity also depends on live state (active assignments, content versions, revoked keys/grants, expirations).
 
-### Ví dụ bốn yêu cầu
+### Four Request Examples
 
-| Yêu cầu | Key capability | Data permission | Use permission | Quyết định |
+| Request | Key Capability | Data Permission | Use Permission | Decision |
 | --- | --- | --- | --- | --- |
-| Delivery Service lấy phone của đơn đang được carrier phân công. | Có, đúng key scope. | Có, đúng tenant/order/field. | Có, cần liên hệ theo luồng được phép. | Có thể **ALLOW scoped decrypt**. |
-| Analytics job lấy plaintext mọi phone “để đếm số khách”. | Không cần. | Không có field permission. | Mục đích có thể đạt bằng dữ liệu tổng hợp. | **DENY**, dùng projection/aggregate. |
-| Support agent đang xử lý ticket hợp lệ nhưng xin toàn bộ purchase_history. | Service có thể có khả năng gọi key. | Ticket không tự cấp quyền mọi field. | Use case không chứng minh nhu cầu. | **DENY hoặc yêu cầu review**. |
-| Người dùng không thuộc tenant nhưng biết record_ref. | Bất kể key của backend. | Không có quyền object. | Không hợp lệ. | **DENY trước decrypt**. |
+| Delivery Service reads phone for an actively assigned shipment. | Yes, matching key scope. | Yes, matching tenant/order/field. | Yes, needed for approved contact flow. | May **ALLOW scoped decrypt**. |
+| Analytics job pulls plaintext phones "to count customers." | Unneeded. | No field permission. | Purpose met by aggregated metrics. | **DENY**; use projections/aggregates. |
+| Support agent on a valid ticket requests full `purchase_history`. | Service might hold key capability. | Ticket does not grant all fields. | Use case lacks justification. | **DENY or require review**. |
+| Out-of-tenant user knows `record_ref`. | Regardless of backend keys. | No object permission. | Invalid. | **DENY before decrypting**. |
 
-### Quyền đọc ciphertext có phải quyền giải mã không?
+### Is Reading Ciphertext the Same as Decrypt Permission?
 
-**Không.** Một job có thể được phép copy ciphertext phục vụ backup, replication hoặc migration mà không có quyền KMS decrypt. Ngược lại, service có decrypt capability nhưng không được phép đọc dữ liệu của khách ở tenant khác. Nếu ứng dụng cho caller gửi ciphertext tùy ý đến một endpoint có key lớn và trả plaintext, hai tầng đã bị trộn nguy hiểm.
+**No.** A job may copy ciphertext for backups, replication, or migrations without KMS decrypt rights. Conversely, a service holding decrypt capability may be barred from viewing another tenant's records. If an API lets callers submit arbitrary ciphertexts to an over-privileged key service and returns plaintext, both layers are dangerously conflated.
 
-## 3. Decrypt permission không đồng nghĩa encrypt, sign hay key admin
+## 3. Decrypt Permission Differs from Encrypt, Sign, or Key Admin
 
-Các thao tác khóa có ý nghĩa và rủi ro khác nhau. Khi thiết kế IAM/key policy, phân quyền theo **đúng operation cần dùng**, không cấp nhóm “all cryptographic operations” cho mọi service.
+Different key operations carry distinct purposes and risks. In IAM/key policies, grant **strictly required operations**, never bundling "all cryptographic operations" across services.
 
-| Operation | Mục tiêu | Có nhất thiết cần decrypt permission? |
+| Operation | Goal | Does It Require Decrypt Permission? |
 | --- | --- | --- |
-| **Encrypt** | Biến plaintext thành ciphertext bằng key hoặc DEK hợp lệ. | Không; có thể tạo service chỉ được mã hóa. |
-| **Generate data key** | Tạo DEK, có thể nhận DEK plaintext và phiên bản đã wrap tùy API. | Không phải cùng quyền Decrypt, nhưng **DEK plaintext** là khả năng nhạy cảm và phải giới hạn. |
-| **Decrypt / UnwrapKey** | Khôi phục plaintext hoặc DEK từ ciphertext/wrapped DEK. | **Có**, theo key policy/identity/context. |
-| **ReEncrypt / Rewrap** | Chuyển lớp khóa hoặc ciphertext sang phạm vi key khác theo API. | Có thể tránh đưa plaintext cho caller trong một số cơ chế, nhưng vẫn là **khả năng chuyển dữ liệu nhạy cảm** cần quyền chặt. |
-| **Sign / Verify** | Ký hoặc xác minh chữ ký. | Là loại thao tác khác; ký không tự cho quyền giải mã. |
-| **Describe / List** | Xem metadata key. | Không tự cho decrypt, nhưng metadata có thể nhạy cảm. |
-| **Rotate / Disable / Schedule deletion** | Quản trị vòng đời key. | Không đồng nghĩa quyền xem plaintext; có thể gây mất khả năng đọc dữ liệu. |
-| **Manage grants / key policy** | Cấp quyền cho những chủ thể khác. | Có thể làm tăng quyền gián tiếp nên phải quản trị nghiêm ngặt. |
+| **Encrypt** | Converts plaintext to ciphertext using valid keys/DEKs. | No; write-only services can encrypt without decrypting. |
+| **Generate data key** | Mints DEKs, optionally returning plaintext DEKs alongside wrapped versions per API. | Not identical to Decrypt, yet **plaintext DEKs** are sensitive capabilities requiring limits. |
+| **Decrypt / UnwrapKey** | Recovers plaintext or DEKs from ciphertexts/wrapped DEKs. | **Yes**, per key policy/identity/context. |
+| **ReEncrypt / Rewrap** | Moves key wrapping or ciphertext to another key scope via API. | May keep plaintext out of callers in some models, yet remains a **sensitive data-transition capability** needing tight control. |
+| **Sign / Verify** | Signs or verifies signatures. | Distinct operation category; signing never grants decryption. |
+| **Describe / List** | Reads key metadata. | Does not grant decrypt, yet metadata can still be sensitive. |
+| **Rotate / Disable / Schedule deletion** | Governs key lifecycles. | Does not equal plaintext viewing rights; can disrupt data readability. |
+| **Manage grants / key policy** | Grants permissions to other principals. | Indirectly escalates access and demands strict governance. |
 
-**Không cấp quyền quản trị key chỉ vì workload cần encrypt hoặc decrypt.** Một đội vận hành KMS có thể cần quyền thay đổi policy nhưng không nên mặc định có quyền xuất plaintext nghiệp vụ. Ngược lại, một API đủ quyền trả masked phone không cần được cấp ManageGrants hoặc quyền destroy key.
+**Never grant key administration rights just because a workload needs encrypt or decrypt.** KMS operators managing policies should not default to exporting business plaintext. Conversely, an API returning masked phones needs neither `ManageGrants` nor key-destruction rights.
 
-**Chú ý phạm vi nền tảng:** tên API, IAM condition và cách KMS sử dụng encryption context khác nhau theo nhà cung cấp/HSM. Bài trình bày nguyên tắc, không giả định mọi KMS có cùng chính sách ở cấp field hoặc record.
+**Platform scope note:** API names, IAM conditions, and how KMS evaluates encryption contexts vary across providers/HSMs. This lesson presents core principles without assuming every KMS enforces field- or record-level policies natively.
 
-## 4. Mô hình quyết định quyền giải mã
+## 4. Decryption Permission Decision Model
 
-Một authorization engine có thể xem:
+An authorization engine can evaluate:
 
 ~~~text
 decryptDecision = evaluate(
@@ -90,23 +90,23 @@ decryptDecision = evaluate(
 )
 ~~~
 
-### Các chiều bắt buộc xác định
+### Mandatory Evaluation Dimensions
 
-| Chiều | Câu hỏi kiểm tra | Nguồn tin cậy |
+| Dimension | Verification Question | Trusted Source |
 | --- | --- | --- |
-| **Actor** | Ai khởi xướng yêu cầu, đã xác thực chưa? | Identity provider/session/định danh đã xác minh. |
-| **Workload** | Service nào thực thi decrypt, đang chạy ở môi trường nào? | Workload identity, mTLS/service account và attestation khi phù hợp. |
-| **Action** | View masked, view full, decrypt for process, export hay bulk decrypt? | Chính sách action và endpoint contract. |
-| **Tenant** | Bản ghi thuộc tenant nào, actor có nằm đúng tenant không? | Tenant membership/object registry do server xác minh. |
-| **Object/record** | Actor có quan hệ hợp lệ với record cụ thể không? | Owner, assignment, ReBAC, row-level policy. |
-| **Field** | Có cần plaintext của phone, address, note hoặc secret? | Field registry và purpose-to-field mapping. |
-| **Purpose** | Nhiệm vụ được duyệt là gì; còn hiệu lực không? | Workflow/purpose registry và điều kiện xử lý áp dụng. |
-| **Recipient/egress** | Plaintext đến UI, nội bộ hay đối tác nào? | Recipient registry, export/sharing contract. |
-| **Context** | Thời hạn, trạng thái phiên, rủi ro thiết bị, số lượng? | Policy engine và nguồn sự kiện hiện hành. |
-| **Key scope** | KeyRef/DEK thuộc loại dữ liệu và tenant nào? | Key registry/KMS, metadata tin cậy. |
-| **Hold/deletion state** | Dữ liệu đã hết mục đích, bị hạn chế hay đã xóa? | Retention/deletion ledger và asset lifecycle. |
+| **Actor** | Who initiated the request, and are they authenticated? | Identity provider/session/verified principal. |
+| **Workload** | Which service executes decryption, in which environment? | Workload identity, mTLS/service accounts, and attestation where fitting. |
+| **Action** | Masked view, full view, decrypt-for-process, export, or bulk decrypt? | Action policies and endpoint contracts. |
+| **Tenant** | Which tenant owns the record, and does actor belong there? | Server-verified tenant membership/object registry. |
+| **Object/record** | Does actor hold a valid relationship to this exact record? | Owner, assignment, ReBAC, row-level policies. |
+| **Field** | Is plaintext of phone, address, notes, or secrets truly needed? | Field registry and purpose-to-field mappings. |
+| **Purpose** | What is the approved task, and is it still active? | Workflow/purpose registry and applicable processing conditions. |
+| **Recipient/egress** | Does plaintext reach UI, internal services, or specific partners? | Recipient registry, export/sharing contracts. |
+| **Context** | Expiry, session state, device risk, volume limits? | Policy engine and live event sources. |
+| **Key scope** | Which data class and tenant own `KeyRef`/DEK? | Key registry/KMS, trusted metadata. |
+| **Hold/deletion state** | Is data past purpose, restricted, or deleted? | Retention/deletion ledgers and asset lifecycles. |
 
-### Pseudocode nguyên tắc
+### Principle Pseudocode
 
 ~~~text
 ALLOW_DECRYPT only if:
@@ -124,17 +124,17 @@ OTHERWISE:
     DENY / HOLD without decrypting or returning protected data
 ~~~
 
-**“HOLD” là trạng thái chờ đánh giá nghiệp vụ**; tại điểm giải mã/chia sẻ nó phải hành xử như **chưa được phép lấy plaintext**, không phải trả dữ liệu trước rồi review sau.
+**"HOLD" means awaiting business review**; at decryption/sharing boundaries it must behave as **not yet permitted to retrieve plaintext**, never disclosing data first and reviewing later.
 
-## 5. Kiến trúc: policy decision khác decryption enforcement
+## 5. Architecture: Policy Decisions vs. Decryption Enforcement
 
-Một thiết kế có trách nhiệm nên tách:
+A responsible design separates:
 
-- **PDP (Policy Decision Point):** đánh giá quyền actor, mục đích, field, row, tenant, phiên bản và hành động.
-- **PEP (Policy Enforcement Point):** thực thi ở API, worker, decrypt broker hoặc adapter trước khi có plaintext/egress.
-- **Key access boundary:** IAM/KMS/HSM quyết định workload có thể dùng key hay không, ghi sự kiện phù hợp.
-- **Data access boundary:** query/repository giới hạn record và lấy đúng encrypted fields.
-- **Output boundary:** serialize/transfer DTO đã duyệt, không tự đổ full entity và token vào response.
+- **PDP (Policy Decision Point):** evaluates actor, purpose, field, row, tenant, version, and action permissions.
+- **PEP (Policy Enforcement Point):** enforces decisions at APIs, workers, decrypt brokers, or adapters prior to plaintext/egress.
+- **Key access boundary:** IAM/KMS/HSM decides whether the workload may invoke keys and records matching events.
+- **Data access boundary:** queries/repositories restrict records and fetch strictly required encrypted fields.
+- **Output boundary:** serializes/transfers approved DTOs without dumping full entities or tokens.
 
 ~~~mermaid
 flowchart TD
@@ -156,45 +156,45 @@ flowchart TD
     OUT -. "Outcome, not raw payload" .-> AUDIT
 ~~~
 
-**Không xem PDP Allow là bằng chứng plaintext đã được bảo vệ end-to-end.** Một adapter có thể bỏ qua field set, gửi đến nhầm recipient hoặc log object sau decrypt. Cần test **điểm phát dữ liệu thật**.
+**Do not treat PDP Allow as proof plaintext is protected end-to-end.** An adapter may ignore field subsets, misdeliver to wrong recipients, or log objects post-decryption. Test **exact data-emission points**.
 
-### Đặt check ở đâu?
+### Where Should Checks Sit?
 
-Nếu **authorization xảy ra sau khi decrypt**, service có thể đã đưa plaintext vào memory, debug, metrics hoặc exception dù cuối cùng trả HTTP 403. Nên **kiểm tra actor/record/field/purpose trước khi lấy hoặc unwrap key**, và kiểm tra lại khi data/assignment đổi hoặc trước khi chuyển qua boundary khác.
+If **authorization runs after decryption**, services may already have leaked plaintext into memory, debug output, metrics, or exceptions before returning HTTP 403. Enforce **actor/record/field/purpose checks prior to fetching or unwrapping keys**, and recheck if assignments change or before crossing another boundary.
 
-## 6. Chia quyền theo vai trò, thuộc tính và quan hệ
+## 6. Combining Role-, Attribute-, and Relationship-Based Permissions
 
-**RBAC** mô tả vai trò; **ABAC** mô tả thuộc tính; **ReBAC** mô tả quan hệ. Với decrypt permission của dữ liệu nghiệp vụ, thường cần kết hợp, vì một vai trò chung ít khi xác định đủ phạm vi.
+**RBAC** models roles; **ABAC** models attributes; **ReBAC** models relationships. For business-data decryption permissions, combining them is usually necessary since broad roles rarely capture exact scope.
 
-| Mô hình | Ví dụ điều kiện | Điểm thiếu nếu dùng một mình |
+| Model | Example Condition | Gap If Used Alone |
 | --- | --- | --- |
-| **RBAC** | DELIVERY_OPERATOR có thể xử lý liên hệ giao hàng. | Operator được giao **những đơn nào**? |
-| **ABAC** | Tenant của actor và record giống nhau, asset label cho phép action. | Có thể thiếu assignment/case và điều kiện mục đích. |
-| **ReBAC** | Actor được phân công shipment hoặc ticket cụ thể. | Chưa giới hạn field/key/purpose/egress. |
-| **Field policy** | contact_phone chỉ dùng cho nhiệm vụ cần liên hệ. | Phải ghép với row/tenant và actor đáng tin. |
-| **KMS IAM/key grants** | Delivery workload có quyền unwrap trên một nhóm key. | KMS thường không tự biết nhân viên đang được phân công đơn X hay không. |
+| **RBAC** | `DELIVERY_OPERATOR` may handle delivery contacts. | **Which specific orders** is the operator assigned? |
+| **ABAC** | Actor and record tenants match; asset label allows action. | May miss active assignments/cases and purpose limits. |
+| **ReBAC** | Actor is assigned to a specific shipment or ticket. | Does not restrict fields/keys/purposes/egress alone. |
+| **Field policy** | `contact_phone` used strictly for contact-needed tasks. | Must combine with row/tenant and trusted actor checks. |
+| **KMS IAM/key grants** | Delivery workload can unwrap a key group. | KMS does not know whether staff is assigned order X. |
 
-**Kết luận:** “Support staff” không nên tự có quyền decrypt toàn bộ customer data. Tương tự, “Service Account có Decrypt” không nên được hiểu là “mọi caller của service đều được decrypt”.
+**Conclusion:** "Support staff" must never automatically decrypt all customer data. Likewise, "Service account holds Decrypt" never means "any service caller may decrypt."
 
-### Đối chiếu scope từ nguồn tin cậy
+### Cross-Check Scopes Against Trusted Sources
 
-Client có thể gửi **record_ref, requested_field** và purpose_ref như **yêu cầu**. Server phải xác nhận với identity, registry, current assignment và policy hiện hành. Không tin các thuộc tính như **tenant=other-company**, **approved=true** hay **role=admin** do caller tự khai.
+Clients submit `record_ref`, `requested_field`, and `purpose_ref` as **requests**. Servers verify them against identities, registries, active assignments, and live policies. Never trust caller-supplied `tenant=other-company`, `approved=true`, or `role=admin`.
 
-## 7. KMS IAM/key policy chỉ bảo vệ một phần của bài toán
+## 7. KMS IAM/Key Policies Solve Only Part of the Problem
 
-Một KMS có thể xác thực **workload identity**, quản lý key policy/grant, áp điều kiện trên key và một số **encryption context** tùy nền tảng. Nhưng nó thường không biết đầy đủ **object permission trong ứng dụng**.
+A KMS authenticates **workload identities**, governs key policies/grants, and enforces key conditions or **encryption contexts** where supported. However, KMS typically lacks visibility into **application-level object permissions**.
 
-### Những câu hỏi dành cho KMS
+### Questions for Your KMS Setup
 
-1. **Ai được gọi Encrypt và ai được gọi Decrypt/Unwrap?** Cấp tối thiểu theo service role.
-2. **Key nào thuộc tenant/asset class nào?** Không để service một tenant tùy ý dùng key tenant khác.
-3. **Ai tạo/sửa policy hoặc grants?** Người có khả năng cấp quyền gián tiếp cần kiểm soát cao.
-4. **Có ràng buộc context/nguồn gọi không?** Nếu nền tảng hỗ trợ, dùng condition trên nguồn tin cậy thay vì tin string caller cung cấp.
-5. **Mỗi decrypt operation có log metadata không?** Audit không nên lưu raw ciphertext/plaintext hay key.
-6. **Có kế hoạch rotate/revoke và xử lý quyền còn cache không?** IAM change không tự giải quyết khóa đã unwrap trước đó.
-7. **Key scope có phù hợp với data minimization không?** Một key toàn công ty có blast radius lớn.
+1. **Who may call Encrypt and who may call Decrypt/Unwrap?** Grant minimally per service role.
+2. **Which keys belong to which tenants/asset classes?** Never let one tenant's service invoke another tenant's keys.
+3. **Who creates/edits policies or grants?** Indirect grant-issuance powers require high control.
+4. **Are context/caller constraints bound?** Where supported, bind conditions to trusted sources rather than arbitrary caller strings.
+5. **Do decrypt operations log metadata?** Audits must exclude raw ciphertext/plaintext and keys.
+6. **How do rotations/revocations handle cached keys?** IAM edits do not invalidate previously unwrapped DEKs in memory.
+7. **Does key scope match data minimization?** A company-wide key carries a massive blast radius.
 
-### Chênh lệch giữa key policy và application policy
+### Gap Between Key Policy and Application Policy
 
 ~~~text
 KMS view:
@@ -212,43 +212,43 @@ Application view:
   result = DENY
 ~~~
 
-KMS **có thể cho phép cryptographic operation**, nhưng ứng dụng phải từ chối yêu cầu trước khi gọi KMS trong tình huống này. Đây không phải KMS bị lỗi; nó được thiết kế để quản lý khả năng mật mã theo scope của nó.
+KMS **would permit the cryptographic call**, so the application must deny before invoking KMS here. This is not a KMS bug; KMS enforces cryptographic capabilities within its scope.
 
-### Không lạm dụng wildcard
+### Avoid Wildcards
 
-Grant kiểu **decrypt tất cả keys cho mọi role của một môi trường** làm cho việc chia theo tenant hoặc nhãn kém ý nghĩa. Cần **key selection and grant evaluation theo asset/tenant/workload**, cùng quy trình loại bỏ quyền không còn cần. Trong các hệ có key alias, phải xem alias và key version có thể đổi đích, không cho client tự đặt alias của tenant khác.
+Grants allowing **every role in an environment to decrypt all keys** defeat tenant or label separation. Apply **asset/tenant/workload-aware key selection and grant evaluation**, pruning unneeded permissions. Where key aliases exist, recognize aliases and key versions can shift—never let clients pick another tenant's alias.
 
-## 8. Envelope encryption: ai thật sự được thấy DEK?
+## 8. Envelope Encryption: Who Actually Sees the DEK?
 
-Với **envelope encryption**, một **DEK** mã hóa dữ liệu thực; DEK được **wrap** bằng **KEK** trong KMS/HSM hoặc cơ chế đã duyệt. Ứng dụng có thể lưu **ciphertext + wrapped DEK + key_ref + nonce/tag/AAD metadata**.
+Under **envelope encryption**, a **DEK** encrypts actual data; the DEK is **wrapped** under a **KEK** in KMS/HSM or an approved service. Apps may store **ciphertext + wrapped DEK + key_ref + nonce/tag/AAD metadata**.
 
-### Các mức khả năng
+### Capability Tiers
 
-| Thành phần | Có thể thấy | Quyền cần |
+| Component | What It Sees | Permissions Needed |
 | --- | --- | --- |
-| Database reader | Ciphertext, wrapped DEK và metadata. | Quyền truy cập DB theo scope; không tự có plaintext. |
-| Backup service | Bản lưu ciphertext/wrapped DEK. | Quyền sao lưu đúng tài sản; không nhất thiết có Decrypt. |
-| Application decrypt worker | Có thể nhận **plaintext DEK** từ KMS rồi giải mã local, tùy mô hình. | Workload decrypt grant **và** authorization nghiệp vụ trước xử lý. |
-| HSM-bound service | Có thể yêu cầu thao tác bên trong vùng bảo vệ mà không xuất key theo thiết kế. | Operation grant và policy; vẫn cần quyền dữ liệu ứng dụng. |
-| Export service | Có thể tạo DTO chứa plaintext nếu use case yêu cầu. | Quyền **đọc/giải mã và export cho recipient**; đây là các hành động tách biệt. |
+| Database reader | Ciphertext, wrapped DEK, and metadata. | Scoped DB access; zero automatic plaintext. |
+| Backup service | Stored ciphertext/wrapped DEKs. | Asset backup permissions; no Decrypt required. |
+| Application decrypt worker | May receive **plaintext DEKs** from KMS for local decryption, per design. | Workload decrypt grant **plus** business authz before processing. |
+| HSM-bound service | Requests operations inside protected boundaries without exporting keys per design. | Operation grants and policies; app data authz still required. |
+| Export service | Builds plaintext DTOs when use cases demand. | Separate **read/decrypt** and **export-to-recipient** permissions. |
 
-**KMS Decrypt trên wrapped DEK có thể trả DEK plaintext**, sau đó ứng dụng tự giải mã nhiều field. Audit KMS thường chỉ thấy **unwrap operation**, không thấy chính xác bao nhiêu record được giải mã local bằng DEK đó. Điều này rất quan trọng với **key scope, TTL/cache và audit ứng dụng**.
+**KMS Decrypt on a wrapped DEK can return a plaintext DEK**, allowing the app to decrypt numerous fields locally. KMS audits often record only the **unwrap call**, missing exactly how many local records were decrypted with that DEK. This matters deeply for **key scoping, TTLs/caching, and application auditing**.
 
-### Blast radius của một DEK
+### Blast Radius of a Single DEK
 
-Nếu toàn bộ customer table dùng một DEK, service unwrap một lần có thể giải mã một lượng lớn dữ liệu mà không gọi KMS thêm. Cần xem xét **phân chia DEK theo tenant/asset/object**, giới hạn quyền data reads và kết quả truy cập plaintext. Một DEK cho mỗi object có chi phí metadata/recovery cao hơn, không phải lúc nào cũng cần; chọn theo threat model, quy mô và khả năng vận hành.
+If an entire customer table shares one DEK, unwrapping it once unlocks vast data without further KMS calls. Consider **partitioning DEKs by tenant/asset/object**, restricting data reads, and auditing plaintext access. Per-object DEKs carry higher metadata/recovery cost and aren't always needed—choose based on threat models, scale, and operations.
 
-### Không nhầm quyền cấp data key
+### Do Not Overlook Data-Key Generation Permissions
 
-Một API có thể **GenerateDataKey** và trả DEK plaintext cho app để encrypt. Dù thao tác đó không tên “Decrypt”, nó vẫn đưa **key material** vào memory và cần kiểm soát. Cấp quyền này cho caller không đáng tin hoặc đưa plaintext DEK vào log là một rủi ro độc lập.
+APIs like `GenerateDataKey` may return plaintext DEKs to apps for encryption. Though not named "Decrypt," it introduces **key material** into memory and needs tight control. Exposing this permission or logging plaintext DEKs creates an independent risk.
 
-## 9. AAD và encryption context: ràng buộc mật mã không thay authorization
+## 9. AAD and Encryption Context: Cryptographic Binding Does Not Replace Authorization
 
-**AEAD Additional Authenticated Data (AAD)** là dữ liệu **không được mã hóa nhưng được xác thực cùng ciphertext**. Nó có thể ràng buộc ciphertext với **tenant_ref, record_ref, field_id, format_version**. Nếu dùng AAD sai khi decrypt, xác minh tag phải thất bại.
+**AEAD Additional Authenticated Data (AAD)** is **unencrypted data authenticated alongside ciphertext**. It binds ciphertext to **tenant_ref, record_ref, field_id, format_version**. Mismatched AAD at decryption must fail tag checks.
 
-Một số KMS có **encryption context** được xác thực, có thể dùng làm điều kiện key policy/grant tùy nhà cung cấp. **AAD ở tầng ứng dụng và encryption context ở KMS là hai lớp**, có thể trùng ý nghĩa nhưng không tự liên thông. Việc ghi một chuỗi **tenant=A** trong context **không chứng minh** caller thuộc tenant A.
+Some KMSs support authenticated **encryption contexts** enforceable in key policies/grants per provider. **App-layer AAD and KMS encryption contexts sit at two separate layers**—they may match conceptually yet don't automatically enforce each other. Recording `tenant=A` in context **never proves** the caller belongs to Tenant A.
 
-### Ví dụ context đúng hướng
+### Well-Formed Context Example
 
 ~~~json
 {
@@ -259,7 +259,7 @@ Một số KMS có **encryption context** được xác thực, có thể dùng 
 }
 ~~~
 
-Context cần được lấy từ **bản ghi đã được xác minh, owner registry và key mapping tin cậy**. Không chấp nhận API:
+Build contexts from **verified records, owner registries, and trusted key mappings**. Never accept APIs like:
 
 ~~~json
 {
@@ -270,19 +270,19 @@ Context cần được lấy từ **bản ghi đã được xác minh, owner reg
 }
 ~~~
 
-rồi mặc định gọi KMS bằng các trường đó. Mẫu request thứ hai chỉ là **dữ liệu caller tự khai** và không đủ bằng chứng quyền.
+and pass those fields straight to KMS. That second request holds **untrusted self-declared caller claims**, never sufficient proof of authorization.
 
-### Tránh nhầm lẫn khi chuyển record
+### Avoid Pitfalls When Moving Records
 
-Nếu field đã được mã hóa với **AAD chứa record_ref/tenant**, việc di chuyển sang tenant khác hoặc đổi ID có thể yêu cầu **giải mã có quyền theo context cũ và mã hóa lại có quyền theo context mới**. Không tự sửa metadata để làm ciphertext “thuộc” một tenant mới. Cần cân nhắc concurrency, audit và current consent/processing condition.
+When fields are encrypted with **AAD binding `record_ref`/tenant**, moving them across tenants or changing IDs requires **authorized decryption under old context and authorized re-encryption under new context**. Never edit metadata alone to "reassign" ciphertext to a new tenant. Account for concurrency, audits, and active consent/processing rules.
 
-### AAD có thể lộ metadata
+### AAD Can Leak Metadata
 
-AAD hoặc encryption context có thể xuất hiện trong envelope/log của KMS và **không được mã hóa** theo AEAD. Tránh đưa **số điện thoại, email, bí mật, lý do sức khỏe** hoặc dữ liệu không cần vào context. Dùng **định danh tối thiểu, ổn định**; đánh giá khả năng liên kết/retention của chúng.
+AAD and encryption contexts appear in envelopes/KMS logs and **are not encrypted** by AEAD. Keep **phone numbers, emails, secrets, health notes**, or excess info out of contexts. Use **minimal, stable identifiers**, assessing linkability and retention.
 
-## 10. Ma trận quyền giải mã theo chức năng
+## 10. Functional Decryption Permission Matrix
 
-Giả sử một tenant có:
+Suppose a tenant stores:
 
 ~~~text
 order_ref, delivery_status, province_code,
@@ -290,43 +290,43 @@ recipient_phone, delivery_address, free_text_support_note,
 payment_reference, api_integration_secret
 ~~~
 
-| Chức năng | Phải đọc gì? | Có cần decrypt? | Quyền không nên có |
+| Function | What Must Be Read? | Is Decryption Needed? | Permissions That Should Not Exist |
 | --- | --- | --- | --- |
-| **Customer status screen** | order_ref, status của đơn người dùng được phép xem. | Không cần decrypt phone/address. | KMS grants cho contact, payment, secret. |
-| **Carrier delivery service** | Đơn đang phân công và dữ liệu giao thực sự cần. | Có thể cần phone/address tùy phương thức và điều kiện. | Mọi tenant, purchase history hoặc payment details. |
-| **Support ticket worker** | Trường phục vụ case/ticket được phân công. | Có điều kiện theo field/row và purpose. | Bulk decrypt toàn bộ hồ sơ hoặc secret tích hợp. |
-| **Analytics job** | province_code, kỳ, trạng thái hoặc tổng hợp. | Thường không cần decrypt raw address. | Quyền contact decrypt vì “có thể hữu ích”. |
-| **Partner notification adapter** | Kênh liên hệ được chọn và nội dung tối thiểu. | Có điều kiện với email **hoặc** phone theo kênh. | Cả email lẫn phone nếu chỉ dùng một kênh. |
-| **Database operator** | Schema, backup metadata, health. | Không tự cần plaintext nghiệp vụ. | KMS decrypt mọi keys chỉ vì có quyền vận hành DB. |
-| **Key administrator** | Key state, grant policy, usage metadata. | Không tự cần quyền xem hồ sơ khách. | Tự truy vấn và xuất bản ghi plaintext. |
-| **External recipient** | Field thuộc contract được duyệt. | Có thể nhận plaintext đã được chuyển theo luồng hợp lệ hoặc ciphertext mã hóa cho recipient. | Trực tiếp gọi KMS nội bộ theo grant rộng. |
+| **Customer status screen** | `order_ref`, status for caller's authorized orders. | No contact/address decryption needed. | KMS grants for contacts, payments, or secrets. |
+| **Carrier delivery service** | Assigned orders and strictly needed delivery data. | Phone/address conditionally per method and rules. | All tenants, purchase history, or payment details. |
+| **Support ticket worker** | Fields serving assigned cases/tickets. | Conditionally by field/row and purpose. | Bulk decrypt of entire profiles or integration secrets. |
+| **Analytics job** | `province_code`, period, status, or aggregates. | Normally no raw address decryption needed. | Contact decrypt permissions "just in case." |
+| **Partner notification adapter** | Selected channel and minimal message content. | Conditionally email **or** phone matching channel. | Both email and phone when only one channel is used. |
+| **Database operator** | Schemas, backup metadata, health. | No automatic need for business plaintext. | KMS decrypt across all keys solely from DB ops role. |
+| **Key administrator** | Key states, grant policies, usage metadata. | No automatic right to view customer records. | Querying and exporting plaintext business records. |
+| **External recipient** | Approved contract fields. | Plaintext delivered via valid flows or recipient-encrypted ciphertext. | Broad direct KMS decrypt calls into source systems. |
 
-**Quyền khác nhau theo field và use case**: role SUPPORT không tự mở Decrypt recipient_phone; cần relation với ticket, một purpose đã được duyệt, key scope và giới hạn thời gian khi thích hợp.
+**Permissions vary by field and use case**: a `SUPPORT` role does not automatically unlock `Decrypt recipient_phone`; require ticket relationships, approved purposes, key scopes, and time bounds where suitable.
 
-## 11. Purpose-to-field mapping trước khi cấp quyền khóa
+## 11. Purpose-to-Field Mapping Before Granting Key Permissions
 
-Một sai lầm kiến trúc là thấy nhu cầu hiển thị số điện thoại ở một màn hình rồi **cấp KMS decrypt toàn bộ customer records cho frontend API**. Đầu tiên xác định **mục đích**, sau đó field tối thiểu và cách biểu diễn:
+An architectural mistake is seeing a phone number displayed on one screen and **granting KMS decrypt across all customer records to the frontend API**. First identify **purpose**, then minimal fields and representations:
 
-| Purpose | Dữ liệu thật sự cần | Phương án ưu tiên | Cần giải mã đầy đủ? |
+| Purpose | Truly Needed Data | Preferred Approach | Full Decryption Needed? |
 | --- | --- | --- | --- |
-| Xem tiến độ giao. | delivery_status, time. | SQL/DTO projection không có contact. | **Không**. |
-| Tính số đơn theo tỉnh. | province_code và trạng thái. | Tính toán ở nguồn; đánh giá nhóm nhỏ. | **Không** cần raw address nếu mã tỉnh đã có nguồn đúng. |
-| Xác minh kênh liên hệ tồn tại. | has_contact hoặc dạng masked hợp lệ. | Server tạo flag/giá trị rút gọn. | Có thể cần service xử lý nhưng **recipient không nhận raw**. |
-| Gọi người nhận khi giao. | Phone cho đơn đang giao, khi phương thức này được duyệt. | Restricted decrypt trong delivery service, không log, không bulk export. | **Có điều kiện**. |
-| Gửi email nhắc lịch. | Email theo kênh đã chọn. | Adapter chỉ decrypt contact_email cho appointment được phép. | **Có điều kiện**. |
-| Xử lý báo cáo thanh toán. | Tham chiếu thanh toán được duyệt. | Chỉ contract của payment provider. | Không cần decrypt địa chỉ hoặc phone nếu payment flow không đòi. |
+| View delivery progress. | `delivery_status`, timestamp. | SQL/DTO projection omitting contacts. | **No**. |
+| Count orders by province. | `province_code` and status. | Source computation; small-group checks. | **No** raw address needed if province codes exist cleanly. |
+| Verify contact channel exists. | `has_contact` or valid masked format. | Server builds flag/abbreviated value. | Service may process internally, yet **recipient gets no raw**. |
+| Call recipient during delivery. | Phone for active delivery when method approved. | Restricted delivery-service decrypt; zero logging/bulk export. | **Conditional**. |
+| Send reminder email. | Email for chosen channel. | Adapter decrypts `contact_email` strictly for authorized appointments. | **Conditional**. |
+| Process payment reports. | Approved payment references. | Payment provider contract only. | No address/phone decrypt if payment flow needs none. |
 
-**Nếu không cần raw field, không cấp decrypt.** Thậm chí khi caller được phép xem **masked phone**, service có thể trả giá trị masked trong vùng tin cậy, nhưng không cần trao **quyền decrypt** cho cả frontend, analytics hay đối tác. Quan trọng là ai thực sự có khả năng giải mã và ở đâu.
+**If raw fields aren't needed, grant no decrypt.** Even when callers view **masked phones**, trusted services may compute masks internally while withholding **decryption privileges** from frontends, analytics, and partners. What matters is who can actually decrypt and where.
 
-### Decrypt permission không mở rộng từ nhãn
+### Decrypt Permissions Do Not Inherit From Labels
 
-Nhãn **Confidential** chỉ định yêu cầu bảo vệ, **không tạo grant** cho người mang vai trò “confidential-reader”. Nhãn **Internal** cũng không cho mọi nhân viên decrypt một cách mặc định; quyền vẫn phải theo nhiệm vụ, record và purpose.
+A **Confidential** label mandates safeguards; it **creates no grant** for a `"confidential-reader"` role. Likewise, **Internal** never grants all staff default decrypt rights; permissions stay bound to tasks, records, and purposes.
 
-## 12. BOLA/IDOR và quyền theo hàng trước khi giải mã
+## 12. BOLA/IDOR and Row-Level Checks Prior to Decryption
 
-**Broken Object Level Authorization (BOLA)** hoặc **Insecure Direct Object Reference (IDOR)** xảy ra khi caller có thể đưa ID object và hệ thống trả dữ liệu mà không kiểm tra quyền với **chính object đó**.
+**Broken Object Level Authorization (BOLA)** or **Insecure Direct Object Reference (IDOR)** occurs when callers submit object IDs and receive data without verifying permissions on **that specific object**.
 
-### Anti-pattern
+### Anti-Pattern
 
 ~~~text
 GET /api/contact/shipments/SHIP-009
@@ -337,9 +337,9 @@ backend:
   return plaintext
 ~~~
 
-Một người biết hoặc đoán được mã shipment có thể lấy số liên hệ, ngay cả khi backend/service account chỉ được cấp KMS Decrypt để phục vụ nghiệp vụ. **KMS hoạt động đúng nhưng authorization nghiệp vụ thất bại**.
+Anyone guessing or knowing a shipment ID grabs contact numbers even when the backend service account holds KMS Decrypt strictly for business use. **KMS worked as designed, yet business authorization failed.**
 
-### Quy trình phù hợp hơn
+### Better Workflow
 
 ~~~text
 1. Verify caller identity and server-derived tenant.
@@ -354,17 +354,17 @@ Một người biết hoặc đoán được mã shipment có thể lấy số l
 10. Audit decision and outcome without raw sensitive values.
 ~~~
 
-**Không “check quyền bằng cách thử decrypt”.** Tag AEAD xác minh ciphertext/context, không xác minh actor có quyền nghiệp vụ. Nếu database projection không tìm thấy record, ứng dụng nên trả lỗi an toàn, tránh phân biệt quá chi tiết giữa **record không tồn tại** và **record có tồn tại nhưng caller không có quyền**.
+**Never "check permissions by attempting decryption."** AEAD tags validate ciphertexts/contexts, not actor authorization. When projections return no authorized record, return safe errors avoiding sharp distinctions between **missing records** and **existing unauthorized records**.
 
-### Multi-tenant joins phải có tenant scope
+### Multi-Tenant Joins Require Tenant Scoping
 
-Một carrier được phân công shipment có thể chỉ được xem dữ liệu của **những đơn trong tenant được phép**, không phải tất cả shipment có cùng shipment_ref. **Join thiếu tenant key** hoặc kiểm tra tenant sau khi đọc payload là lỗi thường gặp. Quyền decrypt phải đi cùng **row-level scoping** ngay tại nguồn.
+A carrier assigned shipments must read data strictly for **shipments in authorized tenants**, not colliding `shipment_ref`s across tenants. **Joins missing tenant keys** or checking tenants after reading payloads are classic bugs. Decrypt permissions require **row-level scoping** right at the source.
 
-## 13. Confused deputy và decrypt oracle
+## 13. Confused Deputy and Decrypt Oracles
 
-**Confused deputy** là tình huống một thành phần có quyền cao bị người gọi ít quyền điều khiển để thực hiện hành động mà người gọi không được phép. Trong bài này, một **Decryption Service** có quyền KMS rộng có thể trở thành deputy.
+A **confused deputy** arises when a privileged component is tricked by a lower-privileged caller into performing unauthorized actions. Here, a **Decryption Service** holding broad KMS rights can become that deputy.
 
-### Một API decrypt nguy hiểm
+### A Dangerous Decrypt API
 
 ~~~json
 {
@@ -376,9 +376,9 @@ Một carrier được phân công shipment có thể chỉ được xem dữ li
 }
 ~~~
 
-Nếu service nhận nguyên **key_ref, tenant, ciphertext, approved** từ request, gọi KMS và trả plaintext cho caller, nó đã cho người gọi sử dụng **key permission của service**. Dù KMS được cấu hình chỉ cho decryption-service hoạt động, người không có quyền nghiệp vụ vẫn có thể hưởng kết quả.
+If the service feeds caller-provided `key_ref`, `tenant`, `ciphertext`, and `approved` straight to KMS and returns plaintext, it lends its **key permissions** to unauthorized callers. Even if KMS locks access to `decryption-service`, business authorization is bypassed.
 
-### Mẫu API đúng hướng
+### Better API Pattern
 
 ~~~json
 {
@@ -387,28 +387,28 @@ Nếu service nhận nguyên **key_ref, tenant, ciphertext, approved** từ requ
 }
 ~~~
 
-Backend **không nhận key_ref từ caller**; nó dùng danh tính đã xác thực, purpose từ workflow đáng tin, metadata current shipment và key registry để chọn envelope/key. Nếu chỉ cần gửi thông báo, backend có thể **sử dụng plaintext nội bộ để gọi kênh liên hệ** rồi trả **operation receipt**, không trả phone nguyên vẹn cho caller.
+The backend **never accepts `key_ref` from callers**; it uses authenticated identities, trusted workflow purposes, live shipment metadata, and key registries to locate envelopes/keys. For notifications, the backend can **consume plaintext internally to invoke the contact channel** and return an **operation receipt** rather than handing raw phones to callers.
 
-### Các biện pháp chống decrypt oracle
+### Defenses Against Decrypt Oracles
 
-1. **Chỉ hỗ trợ business operations đã định nghĩa** thay vì endpoint giải mã ciphertext bất kỳ.
-2. **Caller/tenant/object/field/purpose được xác minh trước** khi gọi KMS hoặc unwrap DEK.
-3. **KeyRef và encryption context lấy từ registry tin cậy**, không lấy trực tiếp từ payload caller.
-4. **Quyền key của service giới hạn theo key set**; không dùng wildcard toàn tổ chức.
-5. **Rate/bulk limits** cho thao tác có nguy cơ trích xuất nhiều record; không chỉ dựa vào số request.
-6. **Response tối thiểu**: trả trạng thái tác vụ nếu caller không cần raw field; chỉ trả masked hoặc full theo đúng action.
-7. **Không khác biệt lỗi quá chi tiết** làm lộ sự tồn tại record, key hoặc nội dung.
-8. **Audit cả authorized actor và workload**, vì chỉ log service identity sẽ che ai yêu cầu hành động.
+1. **Expose defined business operations** instead of arbitrary ciphertext-decryption endpoints.
+2. **Verify caller/tenant/object/field/purpose before** invoking KMS or unwrapping DEKs.
+3. **Resolve `KeyRef` and encryption contexts from trusted registries**, never caller payloads.
+4. **Scope service key permissions to narrow key sets**; avoid org-wide wildcards.
+5. **Rate/bulk limits** curbing mass record extraction; don't rely on request counts alone.
+6. **Minimal responses**: return task receipts if callers need no raw fields; return masked or full only per exact action.
+7. **Uniform error responses** avoiding leaks of record existence, keys, or contents.
+8. **Audit both authorized actors and workloads**, since service-only logs hide who triggered requests.
 
-### Tránh token/claim đại diện sai
+### Prevent Token/Claim Spoofing
 
-Một service-to-service call có thể dùng **workload identity của service** và **end-user context**. Không nên tin header như **X-User-Role: Admin** tự client đặt. Dùng token/claims do nguồn xác thực tin cậy ký, audience/scope phù hợp, và kiểm tra policy theo **actor thực + operation hiện tại**. Không coi service token có phạm vi rộng là quyền thay mặt bất kỳ người dùng nào.
+Service-to-service calls carry **workload identity** alongside **end-user context**. Never trust client-supplied headers like `X-User-Role: Admin`. Use cryptographically signed tokens/claims from trusted authorities with verified audiences/scopes, evaluating policy for the **true actor + current operation**. Never treat broad service tokens as blank checks to impersonate any user.
 
-## 14. Java/Spring Boot: kiểm tra quyền trước decrypt
+## 14. Java/Spring Boot: Pre-Decryption Authorization Checks
 
-Ví dụ sau minh họa **service nghiệp vụ thực hiện liên hệ cho shipment đã phân công**, thay vì tạo endpoint trả phone. Các type **TrustedActor, AuthorizedContactScope, ShipmentAuthorization, EncryptedContactRepository, AuthorizedKeyGateway, CarrierContactGateway, ContactReceipt** là abstraction giả định cần triển khai bằng identity, repository, KMS và adapter thực tế.
+This example illustrates a **business service executing contact actions for assigned shipments** rather than exposing raw-phone endpoints. Types **TrustedActor, AuthorizedContactScope, ShipmentAuthorization, EncryptedContactRepository, AuthorizedKeyGateway, CarrierContactGateway, and ContactReceipt** are hypothetical abstractions needing concrete identity, repository, KMS, and adapter implementations.
 
-### 14.1. Service phân lớp quyền
+### 14.1. Layered Permission Service
 
 ~~~java
 package com.example.delivery;
@@ -482,9 +482,9 @@ public class DeliveryContactService {
 }
 ~~~
 
-**Giới hạn quan trọng:** đoạn code thể hiện trình tự chính sách, **không biên dịch độc lập** vì các abstraction chưa được triển khai. **@Transactional(readOnly = true)** không bảo đảm một giao dịch phân tán cùng KMS và partner API, và giữ transaction DB mở trong lúc gọi mạng có thể không phù hợp production. Trong hệ thống thật nên tách transaction/bước gửi, quản lý **assignment change/TOCTOU**, key version, retry, idempotency và tránh giữ plaintext lâu. Kiểm tra quyền phải có hiệu lực **tại thời điểm thực sự sử dụng/chuyển dữ liệu**.
+**Critical limitations:** this illustrates policy sequencing and **does not compile standalone** because abstractions are unimplemented. **`@Transactional(readOnly = true)`** does not create distributed transactions across KMS and partner APIs, and holding DB transactions open across network calls may hurt production. Real systems split transactions/dispatch steps, handle **assignment changes/TOCTOU**, key versions, retries, idempotency, and avoid retaining plaintext long. Authorization must remain valid **at the moment data is actually used/transmitted**.
 
-### 14.2. Tách “view masked” khỏi “decrypt full”
+### 14.2. Separating "View Masked" from "Decrypt Full"
 
 ~~~text
 view_status:
@@ -504,11 +504,11 @@ contact_assigned_recipient:
   bulk_export: false
 ~~~
 
-**Trả masked phone** vẫn có thể cần backend giải mã; khác biệt là **người nhận không được raw phone** và service nào phải decrypt được kiểm soát. Nếu có thể trả **contact_available=true** từ một thuộc tính dẫn xuất đáng tin, tránh decrypt phone chỉ để hiển thị một flag.
+**Returning masked phones** may still require backend decryption; the difference is **recipients receive no raw numbers** and which services decrypt stays tightly governed. Whenever `contact_available=true` from a trusted derived flag suffices, avoid decrypting phones just to compute a boolean.
 
-### 14.3. Không để annotation authorization làm lớp duy nhất
+### 14.3. Never Rely Solely on Authorization Annotations
 
-Một endpoint có thể dùng Spring Security để kiểm tra vai trò sơ bộ:
+An endpoint may apply preliminary Spring Security role checks:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -535,37 +535,37 @@ public class DeliveryContactControllerExample {
 }
 ~~~
 
-**DeliveryContactApplicationFacade và ContactReceipt** là thành phần giả định. **@PreAuthorize** chỉ có hiệu lực khi method security được bật và cấu hình đúng. Quyền **DELIVERY_CONTACT_REQUEST** là quyền được gọi thao tác, **không phải quyền đọc mọi shipment**; facade và domain service vẫn phải check **tenant, object, field, purpose, actor và current assignment**. Cần test cả endpoint trực tiếp, call nội bộ, batch job và phương thức không đi qua controller.
+**DeliveryContactApplicationFacade and ContactReceipt** are hypothetical. **`@PreAuthorize`** works only when method security is enabled and properly configured. `DELIVERY_CONTACT_REQUEST` authorizes calling the endpoint, **not reading every shipment**; facades and domain services must still check **tenant, object, field, purpose, actor, and active assignment**. Test direct endpoints, internal calls, batch jobs, and non-controller paths.
 
-### 14.4. Ngăn log plaintext từ lỗi
+### 14.4. Prevent Plaintext Leaks in Error Logs
 
-Tránh:
+Avoid:
 
 ~~~java
-// Không nên:
+// Avoid:
 // log.error("Could not contact {}: {}", phone, exception.getMessage());
 // throw new RuntimeException("Phone " + phone + " invalid", exception);
 ~~~
 
-Thay bằng **error_code, correlation_ref, field_id, tenant-scoped record_ref** đã cân nhắc privacy, và chỉ những metadata cần cho điều tra. Không ghi **DEK, ciphertext có thể gắn với dữ liệu, token phiên hoặc raw phone** như một cách debug mặc định.
+Log privacy-reviewed **`error_code`, `correlation_ref`, `field_id`, and tenant-scoped `record_ref`**, strictly capturing investigation metadata. Never log **DEKs, linkable ciphertexts, session tokens, or raw phones** as routine debugging.
 
-## 15. SQL/JPA: giới hạn hàng và trường trước khi unwrap
+## 15. SQL/JPA: Restrict Rows and Fields Before Unwrapping
 
-**Không load full entity rồi mới xác minh quyền**. Với dữ liệu Confidential, query tối thiểu giúp hạn chế phạm vi ciphertext và metadata đi vào service không cần.
+**Never load full entities before checking permissions.** For Confidential data, minimal queries limit unnecessary ciphertexts and metadata entering services.
 
-### 15.1. Anti-pattern
+### 15.1. Anti-Pattern
 
 ~~~sql
--- KHÔNG NÊN: không giới hạn tenant, assignment hoặc field.
+-- AVOID: lacks tenant, assignment, or field restrictions.
 SELECT *
 FROM shipments
 WHERE shipment_ref = :requested_shipment;
 ~~~
 
-### 15.2. Projection theo assignment
+### 15.2. Assignment-Scoped Projection
 
 ~~~sql
--- SQL minh họa bảng giả định. Tenant/carrier được lấy từ identity đáng tin.
+-- Illustrative SQL on hypothetical tables. Tenant/carrier derive from trusted identity.
 SELECT
     s.tenant_ref,
     s.shipment_ref,
@@ -590,9 +590,9 @@ WHERE s.tenant_ref = :authorized_tenant
   AND s.asset_version = :authorized_asset_version;
 ~~~
 
-**Lưu ý:** SQL chỉ giúp ràng buộc **đối tượng được phân công và trường ciphertext**. Cần check **thời điểm assignment, field action, purpose, KMS key scope, classification và grant** ở tầng chính sách phù hợp. Nếu assignment đổi giữa query và giao tiếp đối tác, phải xử lý **TOCTOU**. Không để client tự quyết :authorized_tenant hay :authenticated_carrier.
+**Note:** SQL binds **assigned objects and ciphertext fields** only. Still enforce **assignment timing, field actions, purposes, KMS key scopes, classifications, and grants** in policy layers. Guard against **TOCTOU** if assignments change between query and partner dispatch. Never let clients supply `:authorized_tenant` or `:authenticated_carrier`.
 
-### 15.3. Khi chỉ xem status
+### 15.3. Status-Only Reads
 
 ~~~sql
 SELECT
@@ -604,45 +604,45 @@ WHERE s.tenant_ref = :authorized_tenant
   AND s.shipment_ref = :requested_shipment;
 ~~~
 
-Query trên **không chứa ciphertext contact**, nên service này không cần decrypt capability. Tuy nhiên vẫn cần **object authorization** bảo đảm caller được xem shipment tương ứng; không suy chỉ có tenant là đủ nếu trong tenant còn scope theo người dùng/role.
+This query **fetches no contact ciphertext**, so this service needs zero decrypt capability. Still enforce **object authorization** ensuring callers may view that shipment; tenant membership alone is insufficient if per-user/role scopes exist inside a tenant.
 
-### Dữ liệu vừa xóa hoặc đã bị hạn chế
+### Recently Deleted or Restricted Data
 
-Nếu một field đã hết retention hoặc một mục đích bị thu hồi, cache/projection cũ có thể còn. Policy phải xét **lifecycle state/current version**, tránh decrypt hoặc xuất dữ liệu chỉ vì ciphertext vẫn vật lý tồn tại.
+When fields pass retention or purposes are revoked, stale caches/projections may persist. Policies must check **lifecycle states/current versions**, avoiding decryption or exposure solely because ciphertext still physically exists.
 
-## 16. Key broker và phạm vi giải mã có thể xác minh
+## 16. Key Brokers and Verifiable Decryption Scopes
 
-Một **decrypt/key broker** có thể tập trung điều phối KMS, xử lý key references và kiểm tra quyền. Tuy nhiên, broker cũng trở thành **điểm tập trung rủi ro**, nên phải bảo vệ hơn một service thường.
+A **decrypt/key broker** centralizes KMS calls, key-reference resolution, and permission checks. However, brokers become **high-risk targets** requiring stronger hardening than standard services.
 
-### Trách nhiệm rõ ràng
+### Clear Responsibilities
 
-1. Nhận **TrustedRequestContext** đã xác minh từ ứng dụng nghiệp vụ, không nhận raw plaintext/key tùy ý từ client.
-2. Kiểm tra quyền **actor và workload**, purpose, field, tenant, object, version, recipient/action và current policy.
-3. Tra **key mapping** từ registry được quản trị; không chọn key dựa vào alias do caller kiểm soát.
-4. Gọi **KMS theo operation được phép** và chỉ cho đúng wrapped DEK/envelope.
-5. Xác thực **AAD/encryption context**, nonce, tag và format version; không bỏ qua lỗi.
-6. Hạn chế trả plaintext; nếu được, broker thực hiện **một phép xử lý nghiệp vụ hẹp** và chỉ trả kết quả cần thiết.
-7. Ghi audit với **actorRef/workloadRef/ruleRef/keyScopeRef/operation outcome** và correlation, không raw data.
-8. Giới hạn **bulk operations, rate, concurrency và truy vấn từ identity có biểu hiện bất thường**.
+1. Accept verified **TrustedRequestContext** from business apps, never arbitrary raw plaintext/keys from clients.
+2. Verify **actor and workload** permissions, purpose, field, tenant, object, version, recipient/action, and live policy.
+3. Look up **key mappings** in governed registries; never select keys via caller-controlled aliases.
+4. Call **KMS for permitted operations** strictly on matching wrapped DEKs/envelopes.
+5. Verify **AAD/encryption contexts**, nonces, tags, and format versions; never ignore errors.
+6. Avoid returning plaintext; where possible, execute **a narrow business operation** inside the broker and return receipts only.
+7. Audit **actorRef/workloadRef/ruleRef/keyScopeRef/operation outcome** and correlations without raw data.
+8. Enforce **bulk limits, rate caps, concurrency limits, and anomaly throttling**.
 
-### Cần hiểu quyền ở mức nào
+### Granularity of Permissions to Enforce
 
-| Kiểm soát | Ví dụ |
+| Control | Example |
 | --- | --- |
-| **Workload identity** | Broker chỉ nhận yêu cầu từ service có danh tính xác thực và được phép. |
-| **End-user context** | Nếu service thay mặt người dùng, broker kiểm tra token/delegation đáng tin phù hợp. |
-| **Object action** | Chỉ shipment được phân công, không phải mọi object cùng tenant. |
-| **Field** | Chỉ recipient_phone, không dùng quyền này để lấy support_note. |
-| **Key scope** | Key hoặc DEK thuộc tenant/dataset được duyệt. |
-| **Use restriction** | Chỉ gọi người nhận hoặc masked output; không tự xuất hàng loạt raw values. |
-| **Expiry** | Quyền tạm hết hiệu lực khi task/assignment kết thúc. |
-| **Audit** | Có thể biết *ai yêu cầu* và *service nào đã thực hiện*, không cần biết số phone. |
+| **Workload identity** | Broker accepts requests strictly from authenticated, permitted services. |
+| **End-user context** | When acting for users, broker validates trusted tokens/delegations. |
+| **Object action** | Strictly assigned shipments, never all tenant objects. |
+| **Field** | Strictly `recipient_phone`, never exposing `support_note` under the same grant. |
+| **Key scope** | Keys or DEKs belonging to approved tenants/datasets. |
+| **Use restriction** | Contact recipient or emit masked output; block bulk raw extraction. |
+| **Expiry** | Temporary grants expire upon task/assignment closure. |
+| **Auditing** | Records *who requested* and *which service acted*, without recording phone numbers. |
 
-Nếu broker không thể xác minh một điều kiện quan trọng, nó phải **deny hoặc hold theo policy**, không suy allow từ việc caller có service credential.
+If the broker cannot verify a critical condition, it must **deny or hold per policy**, never inferring approval from service credentials alone.
 
-## 17. Policy-as-data: quyền giải mã theo nhãn, mục đích và field
+## 17. Policy-as-Data: Decryption Permissions by Label, Purpose, and Field
 
-Policy dưới đây là **ví dụ tài liệu quản trị**, không phải cấu hình trực tiếp của Spring Security, một IAM provider hoặc KMS cụ thể.
+The policy below is a **governance documentation example**, not live config for Spring Security, an IAM provider, or a specific KMS.
 
 ~~~yaml
 policy_id: decrypt_permission_governance
@@ -736,15 +736,15 @@ review_triggers:
   - incident_or_detected_overdecrypt
 ~~~
 
-**YAML không tự tạo hiệu lực.** Mỗi điều kiện phải được triển khai vào **identity, policy engine, DB/repository, decrypt gateway, KMS IAM và điểm phát dữ liệu**, có test và owner. Ví dụ **approved_delivery_contact_keys** là tên nhóm logic cần mapping được quản trị; một KMS thực tế có thể dùng resource ARN, alias, key identifier hoặc operation khác.
+**YAML does not enforce itself.** Wire every condition into **identities, policy engines, DBs/repositories, decrypt gateways, KMS IAM, and output boundaries**, backed by tests and owners. Logical names like `approved_delivery_contact_keys` must map to governed resource ARNs, aliases, key IDs, or operations in live KMSs.
 
-### Không coi policy hiệu lực chỉ vì có trong repository
+### Never Assume Policies Are Active Merely Because They Sit in a Repo
 
-Một bản policy mới có thể chưa được gateway/KMS/worker nhận; một service cũ có thể vẫn dùng grant rộng. Cần **version rollout, compatibility plan, negative tests, audit effective permissions và rollback không mở quyền quá mức**.
+A fresh policy may not yet have rolled out to gateways/KMS/workers; legacy services may retain broad grants. Manage **versioned rollouts, compatibility plans, negative tests, effective-permission audits, and rollbacks that never widen permissions**.
 
-## 18. Permission lifecycle: xin quyền, cấp, dùng, hết hạn và thu hồi
+## 18. Permission Lifecycle: Request, Grant, Use, Expire, and Revoke
 
-Decrypt permission không nên tồn tại vĩnh viễn vì một use case phát sinh một lần.
+Decryption rights should not linger forever because of a one-off use case.
 
 ~~~mermaid
 stateDiagram-v2
@@ -767,119 +767,119 @@ stateDiagram-v2
     Denied --> [*]
 ~~~
 
-Đây là **mô hình nghiệp vụ**, không tuyên bố một API KMS có đúng các trạng thái này. **Grant ở tầng ứng dụng** và **KMS resource grant** cần được đồng bộ/đối soát phù hợp; thu hồi một grant business không nhất thiết lập tức xóa dữ liệu key cache.
+This is a **business lifecycle model**, not claiming KMS APIs expose identical states. **Application grants** and **KMS resource grants** must be synced/reconciled; revoking a business grant does not instantaneously purge key caches.
 
-### Just-in-time permission
+### Just-in-Time Permissions
 
-Trong các use case nhạy cảm, có thể cấp khả năng decrypt **cho tác vụ hẹp trong thời gian giới hạn**, có owner và approval theo chính sách. Nhưng **JIT không có nghĩa cấp raw key thẳng vào browser**, cũng không có nghĩa mọi nền tảng hỗ trợ token một lần ở mức record. Có thể thiết kế **short-lived application grant** kết hợp workload IAM và kiểm tra object/field tại service.
+For high-sensitivity flows, grant time-bounded task-scoped decryption with owners and policy approvals. **JIT never means sending raw keys to browsers**, nor do all platforms support per-record one-time tokens. Pair **short-lived application grants** with workload IAM and service-side object/field checks.
 
-### Tách cấp quyền và sử dụng quyền
+### Separate Granting Permissions from Using Permissions
 
-Người có quyền **approve a grant** không tự có quyền **decrypt**; người có quyền **use decrypt key** không tự có quyền **sửa policy để cấp cho mọi người**. Những yêu cầu độc lập như **manage grants, decrypt/unwrap, export plaintext, bulk operations** nên có quy trình riêng và audit phù hợp.
+Approvers who **grant access** should not automatically **decrypt**; workloads that **use decrypt keys** must not **edit policies to grant broader access**. Actions like **manage grants, decrypt/unwrap, export plaintext, and bulk operations** need distinct workflows and audits.
 
-### Gỡ quyền phải xét cả session/key cache
+### Revocation Must Account for Sessions and Key Caches
 
-Sau revoke:
+Post-revocation:
 
-- Chặn **request mới** tại authorization gateway.
-- Cập nhật policy/grants KMS trong mức độ cần thiết và theo đặc tính propagation của nền tảng.
-- Xử lý **DEK đã unwrap đang cache**, session, worker job, batch và token đang tồn tại.
-- Revalidate những tác vụ **async/retry** trước khi giải mã/gửi.
-- Không hứa xóa được plaintext đã tải xuống bởi một recipient trước đó.
+- Block **new requests** at authorization gateways.
+- Update KMS policies/grants as required, respecting platform propagation delays.
+- Clear/invalidate **cached unwrapped DEKs**, active sessions, worker jobs, batches, and live tokens.
+- Revalidate **async/retry tasks** prior to decrypting/sending.
+- Never promise revocation erases plaintext already downloaded by recipients.
 
-**Thời điểm revoke decision và thời điểm tất cả bản cache/quyền tạm hết hiệu lực có thể khác nhau**. Phải định nghĩa SLA và phát hiện khoảng hở, không báo “revoked everywhere” khi mới thay một ACL.
+**Revocation timestamp and when all caches/ephemeral grants actually expire can differ.** Define SLAs and monitor gaps rather than claiming "revoked everywhere" after flipping one ACL.
 
-## 19. TOCTOU: quyền có thể đổi giữa kiểm tra và giải mã
+## 19. TOCTOU: Permissions Can Change Between Check and Decryption
 
-**Time-of-check to time-of-use** là rủi ro khi một request được cho phép rồi **assignment, label, record owner hoặc recipient thay đổi** trước khi sử dụng plaintext.
+**Time-of-check to time-of-use** risk occurs when an allowed request loses **assignment, label validity, record ownership, or recipient authorization** before plaintext is used.
 
-### Dòng thời gian minh họa
+### Illustrative Timeline
 
 ~~~text
-09:00 - Carrier A được phân công shipment X; quyền liên hệ hợp lệ.
-09:01 - Service đánh giá và đưa công việc vào queue.
-09:02 - Shipment X được chuyển sang Carrier B; quyền A bị thu hồi.
-09:03 - Worker xử lý job cũ; nếu chỉ tin quyết định lúc 09:01,
-        nó có thể decrypt và gửi phone cho Carrier A sai phạm vi.
+09:00 - Carrier A is assigned shipment X; contact permission valid.
+09:01 - Service evaluates policy and enqueues contact job.
+09:02 - Shipment X is reassigned to Carrier B; A's access revoked.
+09:03 - Worker processes queued job; if trusting 09:01 decision alone,
+        it decrypts and sends phone to Carrier A out of scope.
 ~~~
 
-### Cách giảm rủi ro
+### Mitigations
 
-1. **Decision có gắn version:** asset_version, assignment_version, key/policy version, target recipient.
-2. **Kiểm tra lại trước sử dụng/chuyển** với quy tắc current authority.
-3. **Giới hạn thời gian sống** của task grant và job payload.
-4. **Query chỉ theo current row scope**; có optimistic version/transaction khi thích hợp.
-5. **Không lưu plaintext trong queue** để chờ gửi; queue chỉ chứa reference/approved scope đủ dùng.
-6. **Retry và replay** không tự tái dùng quyền đã hết hạn.
-7. Nếu hệ thống không thể đạt atomicity xuyên KMS/DB/partner, có **reconciliation và incident workflow** cho trường hợp phát hiện sau chuyển.
+1. **Version-bound decisions:** `asset_version`, `assignment_version`, key/policy versions, target recipient.
+2. **Re-check prior to use/transfer** against live authoritative sources.
+3. **Short lifetimes** on task grants and queued payloads.
+4. **Queries bounded strictly to current rows**, using optimistic versions/transactions where fitting.
+5. **Keep plaintext out of queues**; enqueue references/approved scopes only.
+6. **Retries and replays** must never reuse expired grants.
+7. Where atomicity across KMS/DB/partners is impossible, maintain **reconciliation and incident workflows** for late detections.
 
-**Một decrypt thành công không chứng minh egress hợp lệ.** Khi plaintext rời service tới recipient, policy phải tiếp tục kiểm tra người nhận và mục đích, nhất là đối tác có thể thay đổi trong khi job chạy.
+**Successful decryption never guarantees valid egress.** As plaintext leaves services for recipients, re-verify recipients and purposes—especially when partners can change mid-job.
 
-## 20. Key rotation và phân biệt rewrap với re-encrypt
+## 20. Key Rotation and Distinguishing Rewrap from Re-Encrypt
 
-Đổi khóa có thể ảnh hưởng đến quyền giải mã, nhưng bản chất phụ thuộc thiết kế:
+Key changes affect decryption rights depending on design:
 
-- **KEK rotation / rewrap:** DEK vẫn dùng cho ciphertext, thay lớp bảo vệ DEK. Nếu **DEK bị lộ**, rewrap **không làm DEK cũ vô hại**.
-- **DEK rotation / re-encrypt:** tạo DEK khác, mã hóa lại dữ liệu hợp lệ; cần quản lý nonce, AAD, version, hiệu năng và khả năng rollback.
-- **Key disable/revoke:** ngăn sử dụng qua cơ chế key management theo trạng thái hiện hành; không chứng minh key đã biến mất khỏi mọi memory/cache/backup.
-- **Key destroy:** có thể khiến dữ liệu không còn giải mã được; phải đánh giá dữ liệu còn retention, legal hold và DEK/key scope trước.
+- **KEK rotation / rewrap:** same DEK stays on ciphertexts; wrapping layer changes. If the **DEK leaked**, rewrapping **does not neutralize the exposed DEK**.
+- **DEK rotation / re-encrypt:** mints a new DEK and re-encrypts valid data; manage nonces, AAD, versions, performance, and rollbacks.
+- **Key disable/revoke:** blocks operations via key management per live state; does not prove keys vanished from memory/caches/backups.
+- **Key destroy:** can render data undecryptable; inspect retained data, legal holds, and DEK/key scopes first.
 
-### Quyền trong giai đoạn migration
+### Permissions During Migrations
 
-Một migration service có thể tạm cần **Decrypt theo key cũ và Encrypt theo key mới**, là quyền nhạy cảm hơn quyền encrypt thông thường. Cần **scope, owner, expiry, rate limit, audit, test dữ liệu giả, tính nhất quán và xử lý lỗi**. Không trao quyền toàn bộ tenant/production vĩnh viễn chỉ để chạy migration một lần.
+Migration services may temporarily need **Decrypt under old keys and Encrypt under new keys**, far more sensitive than routine writes. Enforce **scopes, owners, expirations, rate limits, audits, synthetic testing, consistency, and error handling**. Never grant permanent all-tenant production rights for a one-off migration.
 
-### Đổi key không thay object authorization
+### Rotating Keys Does Not Fix Wrong Object Authorization
 
-Nếu Analytics Service vô tình được cấp decrypt toàn bộ customer contact, rotate key rồi cấp cùng grant rộng cho key mới **không sửa được lỗi quyền**. Cần xem lại **tại sao service có quyền, trường nào và purpose nào** trước khi triển khai vòng đời key.
+If Analytics Service mistakenly held decrypt rights over all customer contacts, rotating keys and copying those same broad grants onto the new key **leaves the flaw intact**. Audit **why the service held permissions, for which fields, and for what purpose** prior to executing key lifecycles.
 
-## 21. Cache khóa và plaintext: giới hạn thời gian sống
+## 21. Key and Plaintext Caches: Bounding Lifetimes
 
-Decrypt permission có hiệu lực **trong một hệ phân tán**, không chỉ tại KMS. Những thứ đã được tạo ra trước revoke có thể tiếp tục tồn tại:
+Decrypt permissions operate across a **distributed system**, not only KMS. Artifacts created prior to revocation can linger in:
 
-| Nơi | Có thể chứa | Rủi ro |
+| Location | Potential Contents | Risk |
 | --- | --- | --- |
-| **Application heap** | DEK plaintext, phone/address và DTO. | Debugger, heap dump, instrumentation hoặc service compromise. |
-| **DEK cache** | Key đã unwrap cho nhiều lần decrypt. | Revoke KMS có thể không ngay lập tức ngăn decrypt local. |
-| **Result cache** | Plaintext hoặc masked/full response. | Cache hit có thể bypass authorization mới. |
-| **Message queue** | Full payload đưa chờ xử lý. | Caller/recipient đổi nhưng queue vẫn giữ plaintext cũ. |
-| **Retry/DLQ** | Event/exception với raw fields. | Dữ liệu tồn tại lâu ngoài retention nghiệp vụ. |
-| **Search/index** | Snippet hoặc token từ field được giải mã. | Người dùng thiếu quyền vẫn suy ra nội dung. |
-| **Audit/log/trace** | Raw input/exception/decrypt context. | Tạo bản sao dữ liệu nhạy cảm và khó xóa. |
-| **Browser/export** | Plaintext đã chuyển cho recipient. | Không thể thu hồi mọi bản đã tải chỉ bằng revoke KMS. |
+| **Application heap** | Plaintext DEKs, phones/addresses, DTOs. | Debuggers, heap dumps, instrumentation, service compromise. |
+| **DEK cache** | Unwrapped keys reused across decrypt calls. | KMS revocation does not immediately halt local decrypts. |
+| **Result cache** | Plaintext or masked/full responses. | Cache hits may bypass updated authorization. |
+| **Message queues** | Full payloads queued for workers. | Callers/recipients change while queues hold stale plaintext. |
+| **Retries/DLQs** | Events/exceptions with raw fields. | Data lingers past business retention. |
+| **Search/indexes** | Snippets or tokens from decrypted fields. | Unauthorized users infer contents. |
+| **Audits/logs/traces** | Raw inputs/exceptions/decrypt contexts. | Creates sticky, hard-to-purge sensitive copies. |
+| **Browsers/exports** | Plaintext delivered to recipients. | Revoking KMS cannot recall downloaded copies. |
 
-### Thực hành giảm thiểu
+### Mitigation Practices
 
-- **Không cache raw field nếu không cần**. Nếu cần, phải có scope theo tenant/actor/purpose, TTL, chính sách invalidation và storage protection.
-- Không đặt DEK plaintext vào distributed cache thông thường.
-- Không nhúng raw phone/address hoặc secret vào job payload nếu reference đủ để worker đọc có quyền ở thời điểm thực hiện.
-- Tránh debug dump chứa key hoặc plaintext; giới hạn APM/trace body capture.
-- Thực hiện **revalidation trên cache hit** nếu dữ liệu phụ thuộc quyền có thể thay đổi.
-- Hiểu rằng trong môi trường managed runtime như Java, **không thể bảo đảm zeroization toàn bộ plaintext đã đi qua String/heap** chỉ bằng một lệnh; hạn chế lifetime, số bản copy và đường debug.
+- **Avoid caching raw fields unnecessarily**. Where required, scope by tenant/actor/purpose with TTLs, invalidation, and encrypted storage.
+- Never store plaintext DEKs in shared distributed caches.
+- Never embed raw phones/addresses or secrets in job payloads when references allow authorized workers to fetch on execution.
+- Block debug dumps holding keys or plaintext; strip bodies from APM/traces.
+- **Revalidate on cache hits** when underlying authorization can shift.
+- Recognize that in managed runtimes like Java, **one fill call cannot guarantee wiping every plaintext copy from Strings/heaps**; curb lifetimes, copy counts, and debug access.
 
-### Không lạm dụng cache để vượt KMS outage
+### Never Abuse Caches to Bypass KMS Outages
 
-Nếu hệ thống định dùng cached DEK trong thời gian KMS lỗi, đó là **quyết định security/availability** cần phê duyệt, giới hạn TTL và kiểm soát revocation. Không tự xem dữ liệu có sẵn trong cache là một **quyền giải mã mặc định** của mọi workload.
+Using cached DEKs during KMS outages is a **security/availability trade-off** requiring approval, bounded TTLs, and revocation governance. Never treat cached keys as **default decryption permissions** for any workload.
 
-## 22. Break-glass và ngoại lệ giải mã khẩn cấp
+## 22. Break-Glass and Emergency Decryption Exceptions
 
-Một số tình huống khẩn cấp có thể cần **quyền tạm thời ngoài workflow thông thường**, chẳng hạn hỗ trợ khôi phục vận hành hoặc xử lý sự cố bảo mật. Đó là bài toán **break-glass**, không phải lý do cấp sẵn quyền KMS wildcard cho mọi nhân viên.
+Emergencies may require **temporary out-of-band permissions** for operational recovery or security incident response. This is **break-glass** governance, never an excuse to grant wildcard KMS rights to all staff.
 
-### Cấu trúc một ngoại lệ có kiểm soát
+### Anatomy of a Controlled Exception
 
-| Thành phần | Cần xác định |
+| Element | Must Define |
 | --- | --- |
-| **Incident/case ref** | Trường hợp nào cần ngoại lệ, ai chịu trách nhiệm. |
-| **Requester và approver** | Danh tính, vai trò và thẩm quyền; tách người đề nghị/người duyệt khi chính sách yêu cầu. |
-| **Business justification** | Vì sao không dùng phương án ít dữ liệu hoặc workflow chuẩn. |
-| **Asset/tenant/object/field** | Phạm vi giải mã chính xác, không cấp toàn bộ DB. |
-| **Operation** | View, decrypt for task, re-encrypt, export, bulk migration; không dùng một quyền chung. |
-| **Allowed recipient** | Plaintext tới đâu sau decrypt, có cấm xuất hay không. |
-| **Valid time/window** | Mốc bắt đầu, expiry và cơ chế tự ngừng. |
-| **Key grants** | Những key/operation cần thiết, không mặc định quyền manage key. |
-| **Controls** | Theo dõi, review độc lập, rate limit, xác minh danh tính bổ sung khi phù hợp. |
-| **Evidence** | Rule, approval, timestamp, actor/workload, outcome, không raw key/data. |
+| **Incident/case ref** | Exact incident requiring exception and accountable owner. |
+| **Requester and approver** | Identities, roles, and authority; separate requester from approver when policy demands. |
+| **Business justification** | Why standard workflows or reduced data cannot work. |
+| **Asset/tenant/object/field** | Exact decryption scope, never the entire DB. |
+| **Operation** | View, decrypt-for-task, re-encrypt, export, bulk migration—never one blanket privilege. |
+| **Allowed recipient** | Where plaintext travels post-decrypt; whether exports are barred. |
+| **Valid window** | Start time, expiry, and automatic termination. |
+| **Key grants** | Strictly needed keys/operations, never default key-management rights. |
+| **Controls** | Monitoring, independent reviews, rate caps, step-up auth where fitting. |
+| **Evidence** | Rules, approvals, timestamps, actors/workloads, outcomes; zero raw keys/data. |
 
-### Ngoại lệ minh họa
+### Illustrative Exception
 
 ~~~yaml
 exception_ref: decrypt-breakglass-demo-018
@@ -901,48 +901,48 @@ independent_post_use_review: required
 audit_ref: decrypt-audit-demo-018
 ~~~
 
-Các ID, thời điểm, phạm vi chỉ là **giả định học tập**; không tự cấp bất kỳ quyền nào. Ngoại lệ phải được đánh giá với **quy định/chính sách áp dụng**, và có những trường hợp **không được phép override** dù là khẩn cấp.
+IDs, timestamps, and scopes are **educational placeholders** granting no real access. Exceptions must align with **applicable laws/policies**, and certain **non-overridable prohibitions** stand even during emergencies.
 
-### Không để break-glass biến thành default access
+### Never Let Break-Glass Become Routine Access
 
-Nếu quyền khẩn cấp được dùng hằng ngày, đó là dấu hiệu workflow thông thường chưa đáp ứng nhu cầu hoặc kiểm soát đang bị vượt. Cần điều tra **tại sao ngoại lệ thường xuyên, ai đã duyệt, field nào được giải mã, có downstream export không**. Sau khi kết thúc sự cố, revoke/reconcile permission và kiểm tra bản sao.
+Daily break-glass usage signals broken standard workflows or bypassed controls. Investigate **why exceptions recur, who approves them, which fields get decrypted, and whether downstream exports occur**. After incidents close, revoke/reconcile rights and audit generated copies.
 
-## 23. KMS outage, lỗi giải mã và fail-safe behavior
+## 23. KMS Outages, Decryption Errors, and Fail-Safe Behavior
 
-Một API cần decrypt có thể gặp **key service unavailable**, **permission denied**, **wrong key**, **invalid authentication tag**, **stale metadata** hoặc **asset hết hạn**. Không nên trộn tất cả thành “thử key khác cho tới khi được”.
+Decryption APIs face **key service unavailability, permission denials, wrong keys, invalid auth tags, stale metadata, and expired assets**. Never lump them into "keep trying keys until one works."
 
-| Tình huống | Phản ứng bảo vệ đúng hướng |
+| Condition | Protective Response |
 | --- | --- |
-| **Actor không được phép** | Deny trước decrypt; lý do an toàn cho caller, metadata đủ cho audit có quyền. |
-| **Workload thiếu KMS grant** | Fail, không tự bật role admin hay dùng key hardcoded. |
-| **KMS timeout/throttling** | Retry có giới hạn hoặc hold/degrade theo policy; tránh thác lũ retry. |
-| **Wrapped DEK sai key** | Không brute-force danh sách key; kiểm tra key registry, version và migration. |
-| **AEAD tag fail** | Không trả plaintext, không bỏ qua verification; ghi security event phù hợp. |
-| **AAD sai tenant/record/field** | Deny, xử lý như sai context hoặc dữ liệu bị sửa/corrupt; không fallback “không AAD”. |
-| **Asset version thay đổi** | Reauthorize và chọn envelope đúng version, không tái dùng scope cũ. |
-| **Grant vừa bị thu hồi** | Không cho request mới; kiểm soát session/cache và retry. |
-| **Decryption thành công, partner transfer thất bại** | Không coi là delivered; xử lý retry theo quyền hiện hành, tránh lưu plaintext trong DLQ. |
+| **Unauthorized actor** | Deny prior to decrypt; safe error to caller, detailed metadata to authorized audit. |
+| **Workload lacks KMS grant** | Fail; never self-elevate to admin or use hardcoded keys. |
+| **KMS timeout/throttling** | Bounded retries or policy-driven hold/degradation; prevent retry storms. |
+| **Wrapped DEK key mismatch** | Never brute-force key lists; inspect key registries, versions, migrations. |
+| **AEAD tag failure** | Return zero plaintext, never skip checks; emit security events. |
+| **Wrong tenant/record/field AAD** | Deny, handle as context mismatch or corruption/tampering; never fall back to "no AAD." |
+| **Asset version changed** | Reauthorize and pick matching envelope version rather than reusing stale scope. |
+| **Grant recently revoked** | Block new requests; inspect sessions/caches and retries. |
+| **Decrypt succeeded, partner send failed** | Do not mark delivered; retry under current permissions without storing plaintext in DLQs. |
 
-### Không trả lỗi làm lộ dữ liệu
+### Never Leak Data via Error Messages
 
-Nếu caller không có quyền, việc trả **“key tenant B không tồn tại”** khác với **“bạn không được xem shipment X”** có thể tiết lộ metadata. Dùng response an toàn ở biên user-facing và một **reason code chi tiết hơn trong audit có quyền**, không để public API thành công cụ dò object/key.
+Returning **"Tenant B key does not exist"** vs. **"You cannot view shipment X"** leaks metadata to unauthorized callers. Keep user-facing errors generic while recording detailed **reason codes in authorized audits**, blocking enumeration.
 
-### Tránh “availability bằng mọi giá”
+### Avoid "Availability at Any Cost"
 
-Một hệ thống cần khôi phục nhanh nhưng **không nên giải mã bằng khóa dự phòng hardcoded, bỏ TLS verification, bỏ tag AEAD hoặc bỏ access check** khi KMS lỗi. Thiết kế giảm chức năng an toàn: hiển thị status không cần contact, nhận yêu cầu rồi xử lý sau, dùng kênh thay thế đã duyệt hoặc kích hoạt runbook khẩn cấp có kiểm soát.
+Systems need fast recovery, yet **never decrypt with hardcoded fallback keys, disable TLS validation, skip AEAD tags, or drop access checks** on KMS failures. Degrade gracefully: display contact-free statuses, queue requests for delayed processing, use approved alternate channels, or run controlled emergency procedures.
 
-## 24. Audit: chứng minh ai được giải mã mà không giữ plaintext
+## 24. Auditing: Proving Who Decrypted Without Storing Plaintext
 
-KMS audit thường nhận diện **workload/service identity, key operation và thời điểm**; nó không nhất thiết biết **end-user, purpose, record, field, recipient**, nhất là khi ứng dụng unwrap DEK một lần rồi decrypt local nhiều giá trị.
+KMS audits identify **workload/service identities, key operations, and timestamps**; they rarely capture **end users, purposes, records, fields, or recipients**, especially when apps unwrap a DEK once and decrypt locally.
 
-### Hai nguồn sự kiện cần tương quan
+### Two Event Streams to Correlate
 
-1. **Business access audit**: actor, service, object/tenant/field, purpose, decision và kết quả tác vụ.
-2. **Key operation audit**: workload, key scope/reference, operation, thời điểm và outcome.
+1. **Business access audit**: actor, service, object/tenant/field, purpose, decision, and task outcome.
+2. **Key operation audit**: workload, key scope/reference, operation, timestamp, and outcome.
 
-Không nhất thiết lưu **mọi field nhạy cảm hoặc ciphertext** trong audit để kết nối chúng. Dùng **correlation_ref/approved asset ref**, lưu vừa đủ và hạn chế quyền.
+You do not need **sensitive fields or ciphertexts** in audits to link them. Correlate via **`correlation_ref`/approved asset refs**, keeping logs minimal and access-controlled.
 
-### Event minh họa
+### Illustrative Event
 
 ~~~json
 {
@@ -966,139 +966,139 @@ Không nhất thiết lưu **mọi field nhạy cảm hoặc ciphertext** trong 
 }
 ~~~
 
-**Dữ liệu trên là giả**. Những mã tham chiếu có thể liên kết với người, giao dịch hoặc hoạt động nhạy cảm, vì vậy audit cần **classification, IAM, retention, chống sửa trái phép và quy định export**. Không ghi raw **phone, address, DEK, KEK, token, ciphertext đầy đủ, request body hoặc exception stack có payload** nếu không cần.
+**Mock data.** References remain linkable to individuals, transactions, or sensitive tasks, so govern audits via **classification, IAM, retention, tamper resistance, and export controls**. Never log raw **phones, addresses, DEKs, KEKs, tokens, full ciphertexts, request bodies, or payload-carrying stack traces** unnecessarily.
 
-### Phân biệt quyết định và kết quả thực thi
+### Distinguishing Decisions from Execution Outcomes
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **DENY_DECIDED** | Policy đánh giá không được phép. |
-| **BLOCKED_BEFORE_DECRYPT** | Enforcement chứng minh chưa đưa plaintext ra theo scope. |
-| **ALLOW_SCOPED** | Policy cho phép một hành động xác định, chưa chứng minh decrypt/egress hoàn tất. |
-| **KMS_UNWRAP_SUCCEEDED** | Một thao tác KMS thành công, **không tự chứng minh tất cả local decrypt hợp lệ**. |
-| **PLAINTEXT_USED_FOR_APPROVED_ACTION** | Backend có bằng chứng xử lý field theo action được phép. |
-| **TRANSFER_ATTEMPTED/CONFIRMED** | Adapter gửi dữ liệu; phải xác định recipient và kết quả theo nguồn. |
-| **DETECTED_AFTER_TRANSFER** | Phát hiện sai sau khi đã chuyển; cần incident workflow, không báo đã block. |
+| **DENY_DECIDED** | Policy evaluated denial. |
+| **BLOCKED_BEFORE_DECRYPT** | Enforcement proved zero plaintext exited scope. |
+| **ALLOW_SCOPED** | Policy permitted a defined action, without proving decrypt/egress completed. |
+| **KMS_UNWRAP_SUCCEEDED** | One KMS call succeeded; **does not prove all local decrypts were valid**. |
+| **PLAINTEXT_USED_FOR_APPROVED_ACTION** | Backend holds evidence field served an approved action. |
+| **TRANSFER_ATTEMPTED/CONFIRMED** | Adapter dispatched data; verify recipient and outcome at source. |
+| **DETECTED_AFTER_TRANSFER** | Misdelivery caught post-egress; trigger incident response rather than claiming blocked. |
 
-### Chỉ số có ích
+### Useful Metrics
 
-Theo dõi **KMS decrypt/unwrap volume, unusual key use by workload, denial rate, cross-tenant attempts, decrypt-to-business-action ratio, number of services with decrypt grants, bulk plaintext export attempts, cached-key TTL compliance và exception aging**. Mọi metric nên chứa **metadata tối thiểu**, không đưa plaintext vào observability chỉ để đo lường.
+Track **KMS decrypt/unwrap volumes, unusual key use by workload, denial rates, cross-tenant attempts, decrypt-to-business-action ratios, services holding decrypt grants, bulk plaintext export attempts, cached-key TTL compliance, and exception aging**. Metrics must hold **minimal metadata**, keeping plaintext out of observability.
 
-## 25. Decrypt permission ở API, export, email và đối tác
+## 25. Decrypt Permissions Across APIs, Exports, Emails, and Partners
 
-**Được decrypt trong service** không đồng nghĩa **được xuất bản nguyên giá trị cho người nhận**. Điểm phát dữ liệu cần kiểm tra quyền lần nữa.
+**Permission to decrypt inside a service** does not mean **permission to output raw values to recipients**. Re-verify permissions at emission boundaries.
 
-### API
+### APIs
 
-Một endpoint trả status không nên decrypt phone. Một endpoint chỉ được phép trả **masked phone** phải bảo đảm response/schema không chứa raw phone qua serializer, error handler, cache hoặc tracing.
+Status endpoints must never decrypt phones. Endpoints returning **masked phones** must prevent raw phones leaking through serializers, error handlers, caches, or traces.
 
-### Batch export
+### Batch Exports
 
-Việc caller có quyền xem một record **không tự tạo quyền bulk export**. Cần đánh giá **tập bản ghi, số lượng, purpose, người nhận, field allowlist, thời hạn, storage/copy và tốc độ**. Không dùng quyền KMS của worker để mở toàn bộ bảng và xuất khi user chỉ có quyền một số case.
+Rights to view one record **never imply bulk export rights**. Govern **record sets, counts, purposes, recipients, field allowlists, expiry, storage/copies, and rates**. Never use a worker's KMS rights to dump entire tables for users limited to specific cases.
 
-### Email và file
+### Emails and Files
 
-Khi đã decrypt để tạo CSV, PDF hoặc file thông báo, **file đó là một bản plaintext** cần được phân loại, bảo vệ kênh, recipient và retention. Mã hóa đĩa của DB không bảo vệ file đã được đưa lên một thư mục chia sẻ rộng. Ẩn cột spreadsheet hoặc che chữ trong PDF không thay việc **loại thật dữ liệu khỏi output**.
+Decrypting to generate CSVs, PDFs, or notification files **creates plaintext files** needing classification, transit protection, recipient checks, and retention. DB disk encryption never protects files dropped onto broad file shares. Hiding spreadsheet columns or overlaying PDF boxes never replaces **stripping data from outputs**.
 
-### Partner integration
+### Partner Integrations
 
-Một đối tác có thể nhận ciphertext mã hóa **riêng cho khóa recipient được xác minh**, hoặc plaintext qua kênh an toàn khi use case yêu cầu. Cả hai đều cần **data contract, minimal fields, row scope, điều kiện sử dụng và hạn giữ**. Không tự cấp **KMS decrypt của hệ thống nguồn** cho tất cả đối tác.
+Partners may receive ciphertext encrypted **exclusively for verified recipient keys**, or plaintext over secure channels when required. Both demand **data contracts, minimal fields, row scopes, usage limits, and retention**. Never hand **source-system KMS decrypt rights** to all partners.
 
-### Event broker
+### Event Brokers
 
-Không publish full entity đã decrypt chỉ vì broker bật TLS/at-rest encryption. **Retry, DLQ, replay, consumer không cùng purpose và analytics sink** có thể lưu bản plaintext. Hãy thiết kế event tối thiểu hoặc dùng tham chiếu để consumer xin dữ liệu theo authorization hiện hành.
+Never publish decrypted full entities merely because brokers run TLS/at-rest encryption. **Retries, DLQs, replays, unrelated consumers, and analytics sinks** retain plaintext. Publish minimal events or references so consumers fetch data under live authorization.
 
-## 26. Retention, xóa, revocation và crypto-erasure
+## 26. Retention, Deletion, Revocation, and Crypto-Erasure
 
-**Quyền giải mã là một phần của vòng đời**, không thay deletion rule:
+**Decryption permissions follow data lifecycles**, never replacing deletion rules:
 
-- **Stop use:** Khi mục đích không còn hiệu lực, không cho decrypt cho purpose đó nữa.
-- **Revoke grant:** Thu hồi quyền actor/workload/key operation theo policy; xử lý cache/session còn hiệu lực.
-- **Delete data:** Xóa ciphertext/envelope/metadata và bản sao khi đạt điều kiện theo retention/deletion rule.
-- **Handle downstream:** Quản lý bản export/recipient đã nhận plaintext theo thỏa thuận và khả năng kỹ thuật.
-- **Crypto-erasure:** Chỉ đánh giá khi scope khóa và các bản sao đáp ứng điều kiện, không tự đồng nhất revoke với key destruction.
+- **Stop use:** halt decryption once purposes expire.
+- **Revoke grants:** strip actor/workload/key permissions per policy; address live caches/sessions.
+- **Delete data:** purge ciphertexts/envelopes/metadata and copies once eligible under retention/deletion rules.
+- **Handle downstream:** govern partner exports/files per contracts and technical reach.
+- **Crypto-erasure:** evaluate strictly when key scopes and copies satisfy conditions; never equate revocation with key destruction.
 
-### Vì sao revoke không phải delete?
+### Why Revocation Is Not Deletion
 
-Khi service mất quyền Decrypt, DB vẫn có ciphertext và một service khác có thể giữ DEK đã unwrap. Người nhận có thể giữ file tải về. Vì vậy:
+When a service loses Decrypt rights, ciphertext persists in DBs, another service may hold unwrapped DEKs, and recipients may hold downloaded files. Thus:
 
-| Hành động | Đạt được gì? | Chưa chứng minh gì? |
+| Action | Achieves | Does Not Prove |
 | --- | --- | --- |
-| **Deny application permission** | Chặn yêu cầu mới theo business policy nếu PEP thực thi. | Raw data trong cache/export đã bị xóa. |
-| **Revoke KMS grant** | Hạn chế KMS operation mới theo chính sách và thời gian hiệu lực. | DEK đã unwrap trong memory không còn dùng được ngay. |
-| **Disable key** | Có thể ngăn sử dụng key qua một đường quản lý. | Key đã bị hủy khỏi mọi hệ hoặc không thể bật lại. |
-| **Delete ciphertext** | Loại dữ liệu khỏi target được thao tác. | Backup/replica/search/partner cũng đã xóa. |
-| **Destroy isolated DEK** | Có thể làm ciphertext liên quan không giải mã được khi mọi điều kiện crypto-erasure thỏa. | Không có plaintext copy hoặc shared-key impact. |
+| **Deny app permission** | Blocks new requests per business policy if PEP enforces. | Cached/exported raw data was erased. |
+| **Revoke KMS grant** | Curbs new KMS calls per policy and propagation timing. | Memory-cached unwrapped DEKs stopped working immediately. |
+| **Disable key** | Blocks key usage via one management path. | Key material vanished everywhere or cannot be re-enabled. |
+| **Delete ciphertext** | Removes data from targeted storage. | Backups/replicas/search/partners were also purged. |
+| **Destroy isolated DEK** | Renders linked ciphertext undecryptable when all crypto-erasure conditions hold. | Zero plaintext copies or shared-key impacts remain. |
 
-**Một key dùng chung cho 10.000 hồ sơ không được hủy chỉ để xử lý yêu cầu xóa của một hồ sơ** nếu 9.999 hồ sơ khác vẫn có mục đích giữ hợp lệ. Deletion rule cần hiểu **key hierarchy, DEK scope, copy inventory, legal hold và restore**.
+**Never destroy a key shared across 10,000 records to delete one record** while 9,999 retain valid purposes. Deletion engineering requires **key hierarchies, DEK scoping, copy inventories, legal holds, and restore safeguards**.
 
-### Lưu giữ bằng chứng quyền
+### Retaining Proof of Authorization
 
-Audit decrypt và deletion ledger có thể vẫn chứa metadata liên kết cá nhân. Cần lịch retention riêng; không giữ raw dữ liệu lâu hơn chỉ vì “phòng trường hợp cần chứng minh”.
+Decrypt audits and deletion ledgers may hold linkable metadata. Assign separate retention schedules; never retain raw data longer "just in case proof is needed."
 
-## 27. Backup/restore và quyền sử dụng khóa cũ
+## 27. Backup/Restore and Legacy Key Usage Rights
 
-Một backup đã mã hóa có thể chứa **wrapped DEK và ciphertext dùng key phiên bản cũ**. Khôi phục an toàn đòi hỏi:
+Encrypted backups contain **wrapped DEKs and ciphertexts under legacy key versions**. Safe recovery requires:
 
-1. **Key còn khả năng giải mã** cho dữ liệu có nghĩa vụ giữ và restore hợp lệ.
-2. **Restore workload** có quyền vừa đủ, không tự có grant hàng loạt cho mọi key/tenant.
-3. **Không phục hồi ACL/grants cũ** làm mở lại quyền đã thu hồi.
-4. **Reconcile deletion ledger** trước khi đưa dữ liệu phục hồi vào hoạt động; tránh resurrect record đã hết purpose hoặc đã được xóa hợp lệ.
-5. **Tách test/staging khỏi production keys**; không copy credential/key prod sang môi trường thấp hơn.
-6. **Kiểm thử khôi phục trong môi trường cô lập** với fixture, key version cũ và policy mới.
+1. **Keys remain decryptable** for validly retained data and authorized restores.
+2. **Restore workloads** hold strictly scoped permissions without blanket access across all keys/tenants.
+3. **Never restore stale ACLs/grants** reviving revoked permissions.
+4. **Reconcile deletion ledgers** before exposing recovered data; prevent resurrecting expired or deleted records.
+5. **Keep test/staging separate from production keys**; never copy prod credentials/keys downward.
+6. **Test restores in isolated environments** with fixtures, legacy key versions, and current policies.
 
-### Restore không thể “bỏ qua authorization để cứu dữ liệu”
+### Restores Must Not "Bypass Authorization to Rescue Data"
 
-Một operator có thể cần quyền chạy restore nhưng không nhất thiết được quyền **xem toàn bộ plaintext**. Phân tách **restore encrypted bytes** với **decrypt for validation** khi khả thi. Nếu cần xử lý khẩn cấp, dùng quyền có hạn, reviewer phù hợp và audit.
+Operators executing restores do not automatically need to **view all plaintext**. Separate **restoring encrypted bytes** from **decrypting for validation** where feasible. Emergency inspections require bounded rights, reviewers, and audits.
 
-### Xung đột giữa key destruction và backup retention
+### Conflict Between Key Destruction and Backup Retention
 
-Nếu hủy key trước khi backup hết retention hợp lệ, dữ liệu còn nghĩa vụ giữ có thể không khôi phục được. Ngược lại, giữ key vô hạn “đề phòng” sẽ mở rộng khả năng decrypt dữ liệu cũ. Cần **key retention map** gắn với dữ liệu/version, schedule, backup lifecycle và mục đích xử lý.
+Destroying keys before backups pass valid retention renders obligated data unrecoverable. Keeping keys forever "just in case" expands legacy decryption surfaces. Maintain **key retention maps** aligned with data/versions, schedules, backup lifecycles, and purposes.
 
-## 28. Threat scenario và kiểm thử end-to-end
+## 28. Threat Scenarios and End-to-End Testing
 
-Không chỉ test AES-GCM decrypt thành công. Decrypt permission cần **negative tests**, gồm quyền actor, workload, object, key, purpose, field, recipient và vòng đời.
+Test beyond successful AES-GCM decrypts. Decrypt permission suites require **negative tests** covering actors, workloads, objects, keys, purposes, fields, recipients, and lifecycles.
 
-| Ca kiểm thử | Fixture/điều kiện | Kết quả mong đợi |
+| Test Case | Fixture/Condition | Expected Result |
 | --- | --- | --- |
-| **Authorized contact** | Actor, service, active shipment, purpose và key grant đúng. | Chỉ decrypt field cần, tiếp tục action được phép; không trả data dư. |
-| **Unauthenticated user** | Không có identity. | Deny trước query/key operation. |
-| **Role insufficient** | Có thể xem status nhưng không có contact action. | Không decrypt phone, dù service có KMS capability. |
-| **Object not assigned** | Actor có role delivery nhưng không được giao shipment X. | Deny trước decrypt, không lộ phone. |
-| **Cross-tenant** | Shipment_ref giống nhau ở tenant A và B. | Không decrypt tenant B bằng actor A. |
-| **Unknown field** | Client yêu cầu payment_details ngoài contract. | Deny hoặc yêu cầu review, không chọn key tự do. |
-| **Purpose mismatch** | Reporting use case yêu cầu raw phone. | Deny; dùng province/aggregate khi phù hợp. |
-| **Unknown keyRef** | Client gửi alias khác hoặc metadata không khớp asset. | Không dùng key caller chọn; kiểm tra registry, reject. |
-| **Workload missing KMS grant** | Service không có quyền unwrap. | Không fallback admin/raw key, audit reason. |
-| **Wrong AAD** | Envelope đúng nhưng tenant/field/record context sai. | AEAD tag fail, không trả plaintext. |
-| **Tampered ciphertext/tag** | Sửa byte test trong envelope. | Fail authenticated decrypt, không dùng dữ liệu đầu ra. |
-| **Malformed envelope** | Sai format/base64/nonce/tag. | Reject an toàn, không log raw payload. |
-| **KMS timeout** | Key service không trả lời. | Hold/retry/degrade đã duyệt, không fail-open. |
-| **Key grant revoked** | Access grant vừa bị thu hồi. | Request mới bị chặn; có kiểm tra cached DEK behavior. |
-| **Cached response stale** | Result cache còn phone sau revoke. | Không trả raw field cho actor đã mất quyền. |
-| **Assignment TOCTOU** | Đối tác được chuyển ngay sau policy check. | Revalidate trước chuyển, không gửi tới recipient cũ. |
-| **Async retry** | Job cũ được chạy lại sau hết mục đích. | Không tự decrypt hoặc dùng cached permission cũ. |
-| **Bulk enumeration** | Caller gọi hàng nghìn record nhỏ liên tiếp. | Row scope và giới hạn tổng/giám sát chặn overexposure. |
-| **Rotation** | KeyRef/version cũ vẫn phục vụ dữ liệu còn retention. | Giải mã theo migration policy và quyền hợp lệ; không downgrade. |
-| **Break-glass expired** | Exception quá hạn. | Không còn decrypt cho ngoại lệ cũ. |
-| **DB operator separation** | Operator SELECT ciphertext nhưng không có key grant. | Không có plaintext qua đường kiểm tra. |
-| **Malicious internal caller** | Service khác dùng service token rộng gọi decrypt broker. | Broker áp business authorization + actor context, deny. |
-| **Plaintext log leak** | Fixture chứa chuỗi giả phân biệt. | Chuỗi không xuất hiện trong log/trace/ticket. |
-| **Export recipient mismatch** | Đúng KMS grant nhưng external recipient chưa duyệt. | Không chuyển payload dù decrypt có thể thành công. |
-| **Backup restore** | Snapshot cũ có ciphertext và grant trước revoke. | Key/asset/deletion policy hiện hành được reconcile. |
-| **Crypto-erasure claim** | Key dùng chung nhiều object/backup có plaintext. | Không tuyên bố erasure thành công nếu điều kiện thiếu. |
-| **Schema change** | Thêm field encrypted mới vào entity. | Không mặc định cho role/service cũ decrypt field mới. |
-| **Monitoring coverage** | Chỉ có KMS unwrap audit, thiếu local decrypt log. | Báo coverage chưa đủ; không tuyên bố đã đếm mọi bản ghi giải mã. |
+| **Authorized contact** | Valid actor, service, active shipment, purpose, and key grant. | Decrypts solely needed field, executes allowed action, leaks zero excess data. |
+| **Unauthenticated user** | No identity. | Denied prior to queries/key calls. |
+| **Insufficient role** | Can view status yet lacks contact action. | Never decrypts phone, even if service holds KMS rights. |
+| **Unassigned object** | Delivery role yet unassigned to shipment X. | Denied prior to decryption; phone hidden. |
+| **Cross-tenant** | Identical `shipment_ref` across tenants A and B. | Actor A never decrypts tenant B. |
+| **Unknown field** | Client asks for out-of-contract `payment_details`. | Denied or queued for review; never picks arbitrary keys. |
+| **Purpose mismatch** | Reporting workflow asks for raw phone. | Denied; uses province/aggregates where suitable. |
+| **Unknown `keyRef`** | Client passes alternate alias or mismatched metadata. | Ignores caller key choice; validates registry, rejects. |
+| **Workload lacks KMS grant** | Service lacks unwrap permission. | Never falls back to admin/raw keys; audits reason. |
+| **Wrong AAD** | Valid envelope with wrong tenant/field/record context. | AEAD tag fails; zero plaintext emitted. |
+| **Tampered ciphertext/tag** | Flip test byte in envelope. | Authenticated decryption fails; outputs unusable. |
+| **Malformed envelope** | Bad format/base64/nonce/tag. | Safely rejected; zero raw payload logging. |
+| **KMS timeout** | Key service unresponsive. | Approved hold/retry/degradation; zero fail-open. |
+| **Key grant revoked** | Access grant recently removed. | New calls blocked; cached DEK behavior verified. |
+| **Stale cached response** | Result cache still holds phone post-revoke. | Never returns raw field to revoked actor. |
+| **Assignment TOCTOU** | Carrier reassigned immediately after policy check. | Revalidates pre-transfer; withholds from prior recipient. |
+| **Async retry** | Stale job retries after purpose ends. | Never decrypts or trusts stale permissions. |
+| **Bulk enumeration** | Caller queries thousands of tiny records sequentially. | Row scoping and bulk limits/monitoring block overexposure. |
+| **Rotation** | Old `KeyRef`/version serves data still within retention. | Decrypts per migration policy and live rights; zero downgrades. |
+| **Expired break-glass** | Exception past expiry. | No longer decrypts under old exception. |
+| **DB operator isolation** | Operator SELECTs ciphertext lacking key grants. | Zero plaintext extracted via tested paths. |
+| **Malicious internal caller** | Peer service calls decrypt broker with broad service token. | Broker enforces business authz + actor context; denies. |
+| **Plaintext log leak** | Fixture holds distinct synthetic marker. | Marker absent from logs/traces/tickets. |
+| **Export recipient mismatch** | Valid KMS grant yet unapproved external recipient. | Transfer blocked despite decryptability. |
+| **Backup restore** | Legacy snapshot holds ciphertext and pre-revoke grants. | Current key/asset/deletion policies reconciled. |
+| **Crypto-erasure claim** | Key shared across objects or backups holding plaintext. | Refuses claiming erasure complete when conditions fail. |
+| **Schema change** | New encrypted field added to entity. | Legacy roles/services do not auto-inherit decrypt rights. |
+| **Monitoring coverage** | KMS unwrap audited yet local decrypts unlogged. | Reports incomplete coverage rather than claiming full counts. |
 
-### Cần test với những tầng nào?
+### Which Layers Need Testing?
 
-**Unit tests** cho policy logic, AAD/format, mapping field; **integration tests** cho SQL projection, authorization, KMS adapter/mock, cache, serialization; **system tests** cho role/tenant, async job, partner transfer, audit và restore. Với KMS thật, dùng **key/tenant fixture được phê duyệt**, không gọi decrypt trên dữ liệu khách thật hoặc dump key vào CI logs.
+**Unit tests** for policy logic, AAD/formats, field mappings; **integration tests** for SQL projections, authorization, KMS adapters/mocks, caches, serialization; **system tests** for roles/tenants, async jobs, partner transfers, audits, and restores. Against live KMSs, use **approved key/tenant fixtures**, never decrypting real customer data or dumping keys into CI logs.
 
-### Không nhầm “key operation success” với “authorized business use”
+### Never Confuse "Key Operation Succeeded" with "Authorized Business Use"
 
-Một test chỉ assert **KMS Decrypt trả 200** không bảo đảm actor được phép xem giá trị. Ngược lại, một policy decision ALLOW không bảo đảm PEP chặn được việc gọi key từ một đường khác. Cần kiểm tra **kết quả tại ranh giới có plaintext và nơi dữ liệu được gửi**.
+Asserting **KMS Decrypt returned 200** never proves the actor may view the value. Conversely, a PDP `ALLOW` never guarantees PEPs stop alternate key paths. Verify **both plaintext boundaries and actual egress destinations**.
 
-## 29. Gherkin: các tiêu chí nghiệm thu
+## 29. Gherkin Acceptance Criteria
 
 ~~~gherkin
 Feature: Least-privilege decrypt permission
@@ -1156,64 +1156,64 @@ Feature: Least-privilege decrypt permission
     And the field cannot be served solely using a previous key grant
 ~~~
 
-Đây là **acceptance criteria mẫu**, không phải bằng chứng đã chạy trong hệ thống thực. Khi sử dụng, phải xác định observable signals: **DB query không chứa field cấm, KMS adapter không được gọi khi deny, broker không gửi raw DTO, cache không bypass quyền và audit không lưu dữ liệu cá nhân**.
+These are **sample acceptance criteria**, not proof executed on a live system. When implementing, define observable signals: **DB queries omit prohibited fields, KMS adapters aren't called on denials, brokers emit no raw DTOs, caches respect auth updates, and audits exclude personal data**.
 
-## 30. Tình huống xuyên suốt: quyền giải mã trong nền tảng giao vận đa tenant
+## 30. End-to-End Scenario: Decryption Rights in a Multi-Tenant Delivery Platform
 
-### 30.1. Bối cảnh
+### 30.1. Context
 
-Một nền tảng có các thành phần:
+Components:
 
-- **Orders DB**: order_ref, tenant_ref, status, province_code và encrypted delivery contacts.
-- **Delivery API**: hỗ trợ carrier đang được phân công liên hệ người nhận.
-- **Customer API**: trả trạng thái đơn cho khách đã xác thực.
-- **Support**: agent theo ticket được giao, đôi khi cần thông tin liên hệ.
-- **Analytics**: báo cáo số đơn theo tỉnh/tháng.
-- **Object Export**: tạo file giao hàng đã được duyệt.
-- **KMS**: quản lý key per tenant/dataset theo thiết kế.
-- **Redis, queue, log, backup**: bản sao/tác vụ có vòng đời riêng.
+- **Orders DB**: `order_ref`, `tenant_ref`, `status`, `province_code`, and encrypted delivery contacts.
+- **Delivery API**: helps assigned carriers contact recipients.
+- **Customer API**: returns order statuses to authenticated customers.
+- **Support**: agents handling assigned tickets occasionally needing contact details.
+- **Analytics**: provincial/monthly order counts.
+- **Object Export**: creates approved delivery files.
+- **KMS**: manages per-tenant/dataset keys per design.
+- **Redis, queues, logs, backups**: copies/tasks with separate lifecycles.
 
-**Thiết kế ban đầu:** đội kỹ thuật cấp toàn bộ service accounts quyền KMS Decrypt cho một nhóm key chung. Mỗi service dùng phương thức **getOrderFull(orderRef)** rồi tự ẩn field khi serialize. Decrypt broker nhận **keyRef** và **purpose** do caller truyền. Audit chỉ lưu **workload**, không biết nhân viên hoặc actor thật.
+**Initial design:** engineers grant all service accounts KMS Decrypt on a shared key group. Every service invokes `getOrderFull(orderRef)` and hides fields on serialization. The decrypt broker accepts caller-provided `keyRef` and `purpose`. Audits record only `workload`, hiding the real user or actor.
 
-### 30.2. Những lỗ hổng
+### 30.2. Vulnerabilities
 
-| Vấn đề | Vì sao nguy hiểm | Đề xuất |
+| Issue | Why Dangerous | Recommendation |
 | --- | --- | --- |
-| **Một grant KMS chung** | Analytics/status có thể giải mã field ngoài nhiệm vụ. | Key scope/workload grants tối thiểu. |
-| **getOrderFull** | Load mọi encrypted field dù use case không cần. | Projection theo field và row scope. |
-| **Caller-supplied keyRef** | Có nguy cơ decrypt oracle/confused deputy. | Resolve key theo asset registry tin cậy. |
-| **Purpose do caller khai** | Dễ đánh tráo mục đích. | Workflow/purpose registry và processing conditions. |
-| **Audit chỉ có workload** | Khó phân biệt actor nào gây tác vụ. | Correlate actor/workload/purpose/field/outcome. |
-| **Không kiểm tra assignment** | Carrier có thể lấy contact của đơn khác. | ReBAC/row authorization theo current assignment. |
-| **Cache full plaintext** | Phạm vi rò rỉ kéo dài sau revoke. | Không cache khi không cần, scope/TTL/revalidation. |
-| **Export mọi row** | Có key permission nhưng không có quyền chia sẻ mọi bản ghi. | Export contract/recipient/field/row/expiry riêng. |
+| **Single shared KMS grant** | Analytics/status services can decrypt out-of-task fields. | Minimal per-workload key scopes/grants. |
+| **`getOrderFull`** | Loads all encrypted fields needlessly. | Field- and row-scoped projections. |
+| **Caller-supplied `keyRef`** | Risk of decrypt oracle / confused deputy. | Resolve keys via trusted asset registries. |
+| **Caller-declared `purpose`** | Easy purpose spoofing. | Trusted workflow/purpose registries and conditions. |
+| **Workload-only audits** | Cannot trace which human/actor triggered decryption. | Correlate actor/workload/purpose/field/outcome. |
+| **Missing assignment check** | Carriers can grab contacts for unassigned orders. | ReBAC/row authorization on active assignments. |
+| **Full plaintext caching** | Exposure persists past revocation. | Avoid caching unnecessarily; enforce scope/TTL/revalidation. |
+| **Exporting all rows** | Holding key capability doesn't authorize bulk sharing. | Dedicated export contracts/recipients/fields/rows/expiry. |
 
-### 30.3. Phương án mục tiêu
+### 30.3. Target Design
 
-| Workload | KMS capability | Business permission |
+| Workload | KMS Capability | Business Permission |
 | --- | --- | --- |
-| **Customer status API** | Không có contact decrypt grant. | Xem status của order thuộc quyền. |
-| **Delivery Service** | Có unwrap/decrypt trên approved delivery contact keys. | Contact cho active assignment, đúng method/purpose, từng record. |
-| **Support Service** | Hẹp theo field/dataset cho ticket workflow. | Decrypt khi ticket và actor được phân công, không bulk. |
-| **Analytics** | Không có raw contact decrypt. | Projection/aggregate theo scope tenant. |
-| **Data backup worker** | Copy encrypted envelopes không cần decrypt. | Backup theo retention và quyền khôi phục riêng. |
-| **Security key admin** | Quản lý key policy theo thẩm quyền. | Không tự có quyền xuất customer plaintext. |
+| **Customer status API** | Zero contact decrypt grants. | View status for authorized orders only. |
+| **Delivery Service** | Unwrap/decrypt on approved delivery contact keys. | Contacts for active assignments, matching method/purpose, record by record. |
+| **Support Service** | Field/dataset-scoped for ticket workflows. | Decrypt only when ticket and actor are assigned; zero bulk. |
+| **Analytics** | Zero raw contact decryption. | Projections/aggregates within tenant scope. |
+| **Data backup worker** | Copies encrypted envelopes without decrypting. | Backups per retention and separate restore rights. |
+| **Security key admin** | Governs key policies per authority. | Never granted automatic export of customer plaintext. |
 
-**Điều kiện tối thiểu:** job đồng bộ và partner adapter phải xem current assignment/recipient khi sử dụng dữ liệu. Nếu trạng thái đổi, không gửi plaintext dựa vào quyết định cũ. **Dữ liệu không cần decrypt phải được loại khỏi luồng ngay từ nguồn**.
+**Minimum requirement:** sync jobs and partner adapters must verify active assignments/recipients at data use. If states change, never send plaintext from stale decisions. **Fields needing no decryption should be dropped from flows at the source.**
 
-### 30.4. Một sự cố giả định
+### 30.4. A Hypothetical Incident
 
-Sau khi một carrier A bị gỡ phân công, một **event retry** gửi lại payload liên hệ đã decrypt trước đó. Delivery API mới đã deny nhưng worker retry vẫn sử dụng **plaintext từ queue**.
+After Carrier A is unassigned, an **event retry** re-dispatches an already-decrypted contact payload. The Delivery API denies new calls, yet the retry worker consumes **plaintext from the queue**.
 
-**Phân tích:** KMS key grants và API authorization có thể đúng ở thời điểm request mới, nhưng **đường worker/queue bỏ qua revalidation**. Đây là lỗi ở **data flow và egress**, không giải quyết chỉ bằng rotate key.
+**Analysis:** KMS key grants and API authorization worked on fresh requests, yet **the worker/queue path skipped revalidation**. This is a **data-flow and egress** bug that rotating keys alone will not cure.
 
-**Hướng khắc phục:** giới hạn quyền ở queue, ngừng gửi, xác định payload/recipient đã nhận, bảo vệ evidence tối thiểu, xử lý sự cố theo quy trình; thay message chứa plaintext bằng **record_ref + scope/expiry**, reauthorize tại lúc thực thi, thêm integration test retry/assignment change, theo dõi bản copy bên nhận.
+**Remediation:** restrict queue access, halt dispatch, identify leaked payloads/recipients, preserve minimal evidence, and execute incident procedures; replace plaintext queue messages with **`record_ref` + scope/expiry**, reauthorize on execution, add retry/assignment-change integration tests, and govern recipient copies.
 
-## 31. Bài tập thực hành: thiết kế Decrypt permission cho nền tảng đặt lịch
+## 31. Practical Exercise: Designing Decrypt Permissions for a Booking Platform
 
-### 31.1. Đề bài
+### 31.1. Prompt
 
-Một hệ thống đặt lịch đa tenant có dữ liệu:
+A multi-tenant booking system stores:
 
 ~~~text
 appointment_ref, tenant_ref, customer_ref, service_type,
@@ -1223,116 +1223,116 @@ free_text_note_ciphertext, payment_reference,
 auth_secret_ref, asset_version, updated_at
 ~~~
 
-Thành phần gồm **Booking API, Notification Service, Support, Analytics, Payment Adapter, KMS, DB, Redis, queue, object export, backup và staging**.
+Components: **Booking API, Notification Service, Support, Analytics, Payment Adapter, KMS, DB, Redis, queues, object exports, backups, and staging**.
 
-Các yêu cầu nghiệp vụ:
+Business needs:
 
-- Khách xem lịch và trạng thái của mình.
-- Notification Service nhắc qua **email hoặc SMS** tùy kênh đã chọn, đúng điều kiện xử lý.
-- Support chỉ hỗ trợ các ticket/case được phân công.
-- Analytics chỉ cần tổng lượt hẹn theo cơ sở/tuần.
-- Payment Adapter cần dữ liệu theo hợp đồng xử lý thanh toán đã duyệt.
-- Một số yêu cầu hỗ trợ khẩn cấp có thể cần ngoại lệ có hạn.
+- Customers view their own appointments and statuses.
+- Notification Service sends reminders via **email or SMS** per selected channel under valid processing rules.
+- Support handles only assigned tickets/cases.
+- Analytics needs only appointment totals by location/week.
+- Payment Adapter requires data per approved payment processing contract.
+- Rare emergency support cases may need bounded exceptions.
 
-Thiết kế hiện tại **cấp Decrypt cho mọi service trong production**, cho phép caller gửi tùy ý **tenant_ref, purpose, key_ref**, dùng một DEK chung cho tất cả tenant, cache plaintext contact trong Redis và lưu body request ở APM khi lỗi. Khi một user bị mất quyền, hệ thống chỉ ẩn nút xem contact trên UI.
+Current design **grants Decrypt to every production service**, lets callers supply arbitrary `tenant_ref`, `purpose`, `key_ref`, shares one DEK across all tenants, caches plaintext contacts in Redis, and captures request bodies in APM on errors. When users lose permissions, the app merely hides the contact button in the UI.
 
-### 31.2. Yêu cầu
+### 31.2. Requirements
 
-1. Viết **ma trận actor × workload × action × tenant/object × field × purpose**; nêu ít nhất bốn tình huống DENY.
-2. Lập bảng **ai cần KMS Encrypt, Decrypt/Unwrap, GenerateDataKey, ManageGrants, Rotate**, với lý do và người duyệt.
-3. Chỉ ra vì sao **KMS IAM grant** không tự chứng minh một Support Agent được phép xem phone của Appointment X.
-4. Đề xuất **DTO/SQL projection** cho Booking API status không load encrypted contact.
-5. Thiết kế **Notification Service** chỉ decrypt email khi gửi email hoặc phone khi gửi SMS; không cấp quyền cả hai cho mọi job nếu không cần.
-6. Định nghĩa **TrustedRequestContext** và cách resolve tenant/keyRef, chống confused deputy.
-7. Xác định **AAD/encryption context** gồm những thành phần ổn định, và giải thích tại sao AAD không phải authorization.
-8. Chọn **key hierarchy** theo môi trường/tenant/dataset hoặc object, giải thích trade-off chi phí, blast radius và restore.
-9. Vẽ flow **PDP → PEP → row projection → KMS/AEAD → business action → egress**, với các điểm audit.
-10. Xử lý khi **ticket đổi assignee** trong lúc notification hoặc support job đang chờ queue.
-11. Thiết kế **JIT/break-glass grant** với requester, reviewer, field, record scope, purpose, expiry và post-use review.
-12. Đề xuất kế hoạch khi **KMS unavailable** mà không hardcode backup key hoặc bỏ access check.
-13. Mô tả **key rotation/revoke** và ảnh hưởng của DEK cache; không coi rewrap là biện pháp xử lý DEK compromise.
-14. Lập **ma trận test ít nhất mười hai ca** gồm cross-tenant, wrong AAD, actor denied, KMS allowed but business denied, bulk export, cache/retry stale, key rotation, fail-safe, log leakage và restore.
-15. Thiết kế audit event chỉ chứa **actorRef, workloadRef, keyScopeRef, tenant/object/field ID, purpose, rule/version, outcome, correlation ID** và retention phù hợp.
-16. Giải thích tại sao **đã mã hóa contact** không cho phép giữ file export, plaintext logs hoặc dữ liệu thử nghiệm thật vô thời hạn.
+1. Build an **actor × workload × action × tenant/object × field × purpose** matrix, listing at least four DENY cases.
+2. Tabulate **who needs KMS Encrypt, Decrypt/Unwrap, GenerateDataKey, ManageGrants, and Rotate**, with rationale and approvers.
+3. Explain why a **KMS IAM grant** never proves a Support Agent may view Appointment X's phone.
+4. Propose **DTO/SQL projections** for Booking API status omitting encrypted contacts.
+5. Design **Notification Service** to decrypt email only for email reminders and phone only for SMS reminders rather than granting both to every job.
+6. Define **TrustedRequestContext** and trusted resolution of tenant/`keyRef` to block confused deputies.
+7. Define **AAD/encryption context** with stable components, explaining why AAD is not authorization.
+8. Select a **key hierarchy** across environments/tenants/datasets or objects, detailing cost, blast radius, and restore trade-offs.
+9. Diagram **PDP → PEP → row projection → KMS/AEAD → business action → egress** with audit points.
+10. Handle **ticket assignee changes** while notifications or support jobs wait in queues.
+11. Design **JIT/break-glass grants** covering requester, reviewer, fields, record scope, purpose, expiry, and post-use reviews.
+12. Plan for **KMS unavailability** without hardcoded backup keys or skipping access checks.
+13. Describe **key rotation/revocation** and DEK cache effects without treating rewrapping as fixing DEK compromise.
+14. Build a **test matrix of at least twelve cases** covering cross-tenant, wrong AAD, denied actors, KMS-allowed yet business-denied, bulk exports, stale caches/retries, key rotation, fail-safe behavior, log leaks, and restores.
+15. Design audit events logging solely **`actorRef`, `workloadRef`, `keyScopeRef`, tenant/object/field IDs, purpose, rule/version, outcome, correlation ID** and proper retention.
+16. Explain why **encrypted contacts** do not permit keeping exports, plaintext logs, or real test data forever.
 
-### 31.3. Hướng giải tham khảo
+### 31.3. Guided Solutions
 
-| Chức năng | KMS decrypt cho contact? | Phạm vi ứng dụng |
+| Function | KMS Decrypt for Contacts? | Application Scope |
 | --- | --- | --- |
-| **Booking status** | Không. | Chỉ appointment_ref, status và time của lịch được quyền. |
-| **Email reminder** | Có điều kiện: email. | Appointment đến hạn, kênh email hợp lệ, tenant/record và purpose đúng. |
-| **SMS reminder** | Có điều kiện: phone. | Tương tự, nhưng không tự cần email. |
-| **Support** | Có điều kiện theo ticket. | Active assignment, field được phép, không bulk export. |
-| **Analytics** | Không. | Tổng hợp theo location_code và tuần. |
-| **Payment** | Không tự có decrypt contact. | Chỉ data contract thanh toán. |
-| **Backup** | Thường không cần decrypt. | Chỉ backup ciphertext/wrapped DEK và quản trị restore. |
+| **Booking status** | No. | `appointment_ref`, status, and time for authorized bookings only. |
+| **Email reminder** | Conditional: email. | Due appointment, valid email channel, matching tenant/record and purpose. |
+| **SMS reminder** | Conditional: phone. | Similar, without requiring email. |
+| **Support** | Conditional per ticket. | Active assignment, permitted fields, zero bulk exports. |
+| **Analytics** | No. | Aggregates by `location_code` and week. |
+| **Payment** | No default contact decrypt. | Strictly payment contract fields. |
+| **Backup** | Usually no decryption needed. | Back up ciphertexts/wrapped DEKs and govern restores. |
 
-**Một lời giải đạt** phải có **default deny ở cả tầng KMS và tầng ứng dụng**, current authorization theo tenant/record/field/purpose, thiết kế không truyền plaintext vào queue, cùng cách kiểm chứng **người nhận cuối không thấy dữ liệu ngoài nhu cầu**.
+**Passing solutions** enforce **default deny at both KMS and application layers**, live authorization by tenant/record/field/purpose, plaintext-free queues, and verification that **end recipients receive zero unneeded data**.
 
-## 32. Những anti-pattern cần tránh
+## 32. Anti-Patterns to Avoid
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| “Service có KMS Decrypt là mọi user của service được xem”. | Confused deputy; service trở thành decrypt oracle. | Kiểm tra actor/record/field/purpose trước decrypt. |
-| Cấp Decrypt wildcard tất cả keys. | Blast radius lớn, khó cô lập tenant. | Least-privilege grants theo workload/key scope. |
-| Đưa keyRef/tenant từ client thẳng vào KMS. | Cross-tenant và metadata injection. | Trusted asset/key registry + verified identity. |
-| Dùng AAD như bằng chứng caller có quyền. | Context xác thực ciphertext, không xác thực actor nghiệp vụ. | Authorization độc lập. |
-| Chỉ dùng role employee/support. | Đọc dữ liệu ngoài case/tenant. | ReBAC/ABAC và field-level authorization. |
-| Chỉ ẩn nút Decrypt trên UI. | API/SDK/batch vẫn truy cập. | PEP ở backend, worker và decrypt broker. |
-| Check quyền sau khi đã decrypt. | Plaintext rơi vào heap, log, trace trước deny. | Check trước key operation và trước egress. |
-| Lấy full entity rồi ẩn field. | Overprocessing và có thể lộ qua cache/serializer. | SQL/DTO projection. |
-| KMS audit được coi là log mọi record đã decrypt. | Một DEK có thể decrypt nhiều record local ngoài log KMS. | App/business audit + key-operation audit. |
-| Trả raw phone từ mọi API cần kiểm tra contact. | Over-sharing cho recipient. | Flag/masked result hoặc action receipt. |
-| Cache DEK/plaintext không thời hạn. | Revoke trễ, phạm vi exposure lớn. | Không cache nếu không cần, TTL/scope/revalidation. |
-| Queue giữ plaintext để retry. | Job cũ gửi cho recipient sai quyền. | Queue chỉ chứa ref, current reauthorization. |
-| “Grant đã thu hồi là dữ liệu được xóa”. | Ciphertext, key cache và export vẫn tồn tại. | Retention/deletion và downstream controls. |
-| Rewrap KEK để xử lý DEK đã lộ. | DEK cũ vẫn giải mã được ciphertext. | Xem xét re-encrypt/incident response. |
-| KMS lỗi thì dùng khóa hardcode. | Backdoor và mất kiểm soát IAM. | Safe fallback được duyệt. |
-| Bỏ kiểm tra AEAD tag khi decrypt lỗi. | Dùng dữ liệu bị sửa hoặc sai context. | Reject authenticated decrypt failure. |
-| Key admin có mặc định quyền xuất raw customer data. | Phá separation of duties. | Key management khác business data access. |
-| Break-glass không có hạn. | Quyền nhạy cảm tồn tại lâu. | Scope, expiry, approver và review độc lập. |
-| Restore backup rồi phục hồi cả grant cũ. | Tái mở quyền đã thu hồi, resurrection. | Reconcile current IAM/policy/deletion ledger. |
-| Đánh dấu key disabled = cryptographic erasure. | Có thể bật lại hoặc còn bản key khác. | Đánh giá destruction, key copies và plaintext copies. |
-| Dùng encrypted export như lý do bỏ permission. | Recipient có key vẫn có thể đọc mọi field. | Recipient/purpose/field/row controls. |
-| Ghi ciphertext/keyRef + actor metadata vào log không hạn. | Tích lũy metadata liên kết cá nhân. | Audit minimization và retention. |
-| Dùng production key để test staging. | Mở đường decrypt dữ liệu thật ở môi trường yếu hơn. | Tách key/môi trường và fixture giả. |
-| Thêm field mới tự kế thừa Decrypt permission. | Scope quyền mở rộng ngầm. | Default deny unknown field và review schema. |
+| "Service has KMS Decrypt, so all service users can view." | Confused deputy; service becomes a decrypt oracle. | Check actor/record/field/purpose before decrypting. |
+| Granting wildcard Decrypt on all keys. | Huge blast radius, hard tenant isolation. | Least-privilege grants per workload/key scope. |
+| Passing client `keyRef`/tenant straight to KMS. | Cross-tenant access and metadata injection. | Trusted asset/key registries + verified identity. |
+| Treating AAD as proof the caller is authorized. | Authenticates ciphertext, not business actors. | Independent authorization checks. |
+| Checking only generic employee/support roles. | Reads out-of-case/cross-tenant records. | ReBAC/ABAC and field-level authorization. |
+| Hiding Decrypt buttons only in the UI. | APIs/SDKs/batches remain exposed. | PEPs in backends, workers, and decrypt brokers. |
+| Checking permissions after decryption. | Plaintext hits heaps, logs, traces prior to deny. | Check prior to key operations and prior to egress. |
+| Fetching full entities then stripping fields. | Overprocessing and leaks via caches/serializers. | SQL/DTO projections. |
+| Treating KMS audits as counting all decrypted records. | One DEK decrypts many records locally unlogged by KMS. | App/business audits + key-operation audits. |
+| Returning raw phones from every contact-checking API. | Over-sharing to recipients. | Flags/masked outputs or action receipts. |
+| Unbounded DEK/plaintext caches. | Delayed revocation, large exposure surface. | Skip caching where unneeded; TTLs/scopes/revalidation. |
+| Storing plaintext in queues for retries. | Stale jobs deliver to wrong recipients. | Queue references only; live reauthorization. |
+| "Revoked grant means data is deleted." | Ciphertexts, key caches, and exports persist. | Retention/deletion and downstream governance. |
+| Rewrapping KEKs to fix exposed DEKs. | Old DEK still decrypts ciphertexts. | Re-encryption/incident response. |
+| Using hardcoded keys on KMS errors. | Backdoors bypassing IAM controls. | Approved safe fallbacks. |
+| Skipping AEAD tags on decrypt errors. | Accepts tampered or wrong-context data. | Reject authenticated decryption failures. |
+| Key admins default to exporting raw customer data. | Breaks separation of duties. | Separate key management from business data reads. |
+| Unexpired break-glass grants. | Sensitive permissions persist permanently. | Scopes, expirations, approvers, independent reviews. |
+| Backup restores reviving old grants. | Reopens revoked access and deleted records. | Reconcile live IAM/policies/deletion ledgers. |
+| Treating disabled keys as cryptographic erasure. | Re-enableable or alternate keys remain. | Assess destruction, key copies, and plaintext copies. |
+| Treating encrypted exports as waiving permissions. | Keyed recipients can read every field. | Recipient/purpose/field/row controls. |
+| Logging ciphertext/`keyRef` + actor metadata forever. | Accumulates linkable personal metadata. | Audit minimization and retention. |
+| Testing staging with production keys. | Opens production decryption in weaker envs. | Separate keys/environments and synthetic fixtures. |
+| New schema fields auto-inheriting Decrypt rights. | Silent permission creep. | Default-deny unknown fields and schema reviews. |
 
-## 33. Checklist triển khai Decrypt permission
+## 33. Decrypt Permission Implementation Checklist
 
-1. **Đã tách cryptographic capability khỏi data authorization chưa?** KMS allow không tự thành business allow?
-2. **Có xác thực cả actor và workload không?** Không tin header/claim caller tự tạo?
-3. **Tenant và record được xác minh ở nguồn tin cậy chưa?** Không chỉ nhận object ID rồi decrypt?
-4. **Field/purpose mapping đã cụ thể chưa?** Service có thực sự cần full plaintext?
-5. **Có phân biệt view, masked view, decrypt-for-task và export không?** Mỗi action có phạm vi riêng?
-6. **KeyRef/DEK mapping có tin cậy không?** Không để caller tự chọn arbitrary key?
-7. **Đã dùng least privilege tại KMS chưa?** Không cấp Decrypt/ManageGrants/Rotate rộng ngoài nhu cầu?
-8. **Có quyền hẹp theo tenant/dataset hoặc object khi cần không?** Key hierarchy giảm blast radius thực?
-9. **AAD/encryption context đúng ngữ nghĩa chưa?** Context không chứa bí mật và không được xem là authentication của actor?
-10. **Có bảo vệ decrypt broker khỏi confused deputy không?** Caller không yêu cầu giải mã ciphertext tùy ý?
-11. **Authorization có xảy ra trước key operation không?** Không log/cache raw field trước deny?
-12. **SQL/DTO projection đủ hẹp chưa?** Không load full entity để ẩn field ở cuối?
-13. **Có tách người quản trị key và người dùng dữ liệu không?** Không để một role làm tất cả mà không review?
-14. **JIT/break-glass grants có hạn và owner không?** Có independent review, không vượt hard prohibition?
-15. **Có revalidate với async/retry/TOCTOU không?** Assignment và recipient đổi không mở quyền cũ?
-16. **DEK/plaintext cache được quản lý chưa?** TTL, quyền, revocation lag, heap dump và distributed cache?
-17. **Có safe fallback khi KMS lỗi không?** Không hardcoded key, bypass policy hoặc bỏ tag AEAD?
-18. **Audit có cả actor và workload không?** Kết hợp key operation và business action mà không ghi raw data?
-19. **Có phát hiện bulk decrypt/abnormal key use không?** Rate, số record, tenant, field và exception?
-20. **Có review output recipient không?** Decrypt trong service không đồng nghĩa cho egress/partner export?
-21. **Có bảo vệ event, log, search, cache và file không?** Ciphertext/DEK/PII không nhân bản vô hạn?
-22. **Rotation/re-encrypt được kiểm thử chưa?** Không nhầm rewrap KEK với thay DEK hoặc sửa key compromise?
-23. **Revoke có xét key cache/session không?** Không hứa hiệu lực tức thì ở mọi đường khi chưa có bằng chứng?
-24. **Retention/deletion liên kết key scope chưa?** Không hủy shared key đang giữ dữ liệu hợp lệ?
-25. **Backup/restore có reconcile current permissions không?** Không tái sinh dữ liệu đã xóa hay quyền stale?
-26. **Test negative đã đầy đủ chưa?** Cross-tenant, wrong AAD, expired grant, KMS denied, malformed envelope và actor denied?
-27. **Test môi trường dùng dữ liệu giả và key riêng chưa?** Không đưa production ciphertext/key vào CI logs?
-28. **Có review khi thêm service, tenant, field, partner hoặc mục đích mới không?** Không tự kế thừa grants?
+1. **Have cryptographic capabilities been separated from data authorization?** KMS allow does not become business allow?
+2. **Are both actors and workloads authenticated?** Client headers/claims never trusted blindly?
+3. **Are tenants and records verified against trusted sources?** Never trust object IDs without checking permissions?
+4. **Are field/purpose mappings concrete?** Does the service truly need full plaintext?
+5. **Are view, masked view, decrypt-for-task, and export separated?** Each action scoped distinctly?
+6. **Are `KeyRef`/DEK mappings trusted?** Callers barred from picking arbitrary keys?
+7. **Is KMS least privilege enforced?** No broad Decrypt/ManageGrants/Rotate grants beyond need?
+8. **Are permissions narrowed per tenant/dataset or object where needed?** Does key hierarchy truly shrink blast radius?
+9. **Are AAD/encryption contexts properly bounded?** Contexts secret-free and never treated as actor auth?
+10. **Are decrypt brokers defended against confused deputies?** Callers barred from decrypting arbitrary ciphertexts?
+11. **Does authorization run prior to key operations?** Zero raw logging/caching before denial?
+12. **Are SQL/DTO projections narrow?** Never loading full entities only to drop fields later?
+13. **Are key admins separated from data users?** No unreviewed all-in-one roles?
+14. **Do JIT/break-glass grants expire with owners?** Independent reviews and hard prohibitions preserved?
+15. **Do async/retry/TOCTOU paths revalidate?** Assignment and recipient shifts never reopen old permissions?
+16. **Are DEK/plaintext caches governed?** TTLs, permissions, revocation lag, heap dumps, and distributed caches?
+17. **Do KMS outages trigger safe fallbacks?** Zero hardcoded keys, policy bypasses, or skipped AEAD tags?
+18. **Do audits record both actors and workloads?** Linking key ops and business actions without raw data?
+19. **Are bulk decrypts/abnormal key usage detected?** Tracking rates, record counts, tenants, fields, and exceptions?
+20. **Are output recipients reviewed?** Service decryption never implies unrestricted partner egress?
+21. **Are events, logs, search, caches, and files protected?** Preventing uncontrolled ciphertext/DEK/PII duplication?
+22. **Are rotation/re-encryption tested?** Never confusing KEK rewrapping with rotating DEKs or fixing compromised keys?
+23. **Does revocation cover key caches/sessions?** Never promising instant global effect lacking proof?
+24. **Are retention/deletion tied to key scopes?** Never destroying shared keys holding valid data?
+25. **Do backup/restores reconcile current permissions?** Preventing deleted records or stale permissions from resurfacing?
+26. **Are negative tests complete?** Cross-tenant, wrong AAD, expired grants, KMS denials, malformed envelopes, denied actors?
+27. **Do test environments use synthetic data and separate keys?** Keeping production ciphertexts/keys out of CI logs?
+28. **Are reviews triggered when adding services, tenants, fields, partners, or purposes?** No implicit grant inheritance?
 
-## 34. Tổng kết
+## 34. Summary
 
-**Decrypt permission là quyền sử dụng một khả năng mật mã trong bối cảnh đã được phép, không phải giấy phép chung để đọc mọi dữ liệu mã hóa.** Một hệ thống có thể cấu hình KMS an toàn nhưng vẫn làm lộ plaintext nếu service có quyền Decrypt trở thành **confused deputy**, bỏ qua object authorization, dùng một DEK quá rộng, trả dữ liệu không cần hoặc lưu plaintext trong queue/log.
+**Decrypt permission is the authority to exercise a cryptographic capability within an approved context—not a blanket license to read all encrypted data.** A system can configure KMS cleanly yet expose plaintext if decrypting services become **confused deputies**, skip object authorization, share overly broad DEKs, return unneeded fields, or spill plaintext into queues and logs.
 
-Thiết kế vững cần kết hợp **workload/key IAM**, **actor/tenant/record/field/purpose authorization**, **current version/assignment**, **AEAD context validation**, **data minimization ở query/DTO**, **đúng quyền người nhận sau decrypt** và **audit tối thiểu**. Decrypt nên chỉ xảy ra **ngay trước hành động được phê duyệt**, trong phạm vi service tin cậy và không mở rộng quyền vì một yêu cầu do client tự khai.
+Solid designs unite **workload/key IAM**, **actor/tenant/record/field/purpose authorization**, **live versions/assignments**, **AEAD context validation**, **query/DTO data minimization**, **post-decrypt recipient verification**, and **minimal auditing**. Decryption should execute **immediately prior to approved actions**, inside trusted services, never broadening scope from self-declared client claims.
 
-Trong module phân loại và tối thiểu hóa dữ liệu, mục tiêu cuối cùng không phải “càng nhiều service decrypt được càng tiện”, mà là **dữ liệu chỉ được thu thập, giải mã, sử dụng, chia sẻ và giữ lại khi thực sự cần, theo đúng chính sách và bằng chứng có thể kiểm chứng**. Quyền này còn phải được **thu hồi, kiểm tra lại khi workflow thay đổi, quản lý bản sao, key cache, backup, retention và xóa** để bảo vệ dữ liệu xuyên suốt vòng đời.
+Within the classification and minimization module, the goal is never "more decrypting services make things convenient," but ensuring **data is collected, decrypted, used, shared, and retained strictly when genuinely required, under clear policies and verifiable evidence**. Permissions must also be **revoked, rechecked on workflow shifts, and governed across copies, key caches, backups, retention, and deletion** throughout the lifecycle.

@@ -1,114 +1,114 @@
-# Thời gian hoàn tất xóa dữ liệu: đo đúng, xác minh đủ và cải tiến liên tục
+# Data Deletion Completion Time: Measure Accurately, Verify Thoroughly, and Improve Continuously
 
-> **Chương:** Đo lường và cải tiến  
-> **Học phần:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập, thông báo minh bạch và quyền của chủ thể dữ liệu đến Privacy by Design, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Measurement and Improvement  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose specification, data minimization, transparent notice, and data subject rights to Privacy by Design, sharing governance, retention, data deletion, and privacy impact assessment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Định nghĩa **thời gian hoàn tất xóa dữ liệu** theo một phạm vi được xác nhận, có thời điểm bắt đầu/kết thúc và bằng chứng rõ ràng.
-2. Phân biệt **thời hạn pháp lý để đáp ứng yêu cầu**, **cam kết vận hành (SLA/SLO)**, thời điểm dữ liệu ngừng được xử lý và thời điểm dữ liệu bị xóa khỏi các bản sao.
-3. Lập bản đồ nơi dữ liệu tồn tại: database chính, replica, cache, tìm kiếm, kho phân tích, file xuất, backup, thiết bị và nhà cung cấp.
-4. Thiết kế workflow xóa **có thể theo dõi và kiểm chứng**, xử lý hàng đợi, tác vụ lỗi, retry, cơ chế lưu giữ bắt buộc và dữ liệu phát sinh sau khi yêu cầu.
-5. Đo các chỉ số **median/p50, p95, p99, tỷ lệ đúng hạn, tồn đọng, quá hạn và tỷ lệ xác minh**, không che giấu những yêu cầu vẫn đang mở.
-6. Tạo báo cáo, cảnh báo và kế hoạch cải tiến mà không làm phát sinh kho dữ liệu cá nhân nhạy cảm mới.
+1. Define **data deletion completion time** over a confirmed scope, with clear start/end timestamps and evidence.
+2. Distinguish **legal deadlines for responding to requests**, **operational commitments (SLA/SLO)**, when data stops being processed, and when data is deleted from copies.
+3. Map where data resides: primary databases, replicas, caches, search indices, analytics warehouses, export files, backups, devices, and vendors.
+4. Design a **trackable, verifiable** deletion workflow handling queues, failed tasks, retries, mandatory retention mechanisms, and data generated post-request.
+5. Measure **median/p50, p95, p99, on-time rate, open backlog, overdue count, and verification rate** without hiding still-open requests.
+6. Build reports, alerts, and improvement plans without creating a new sensitive personal data store.
 
-## 2. Thời gian hoàn tất xóa dữ liệu đo điều gì?
+## 2. What Does Data Deletion Completion Time Measure?
 
-**Thời gian hoàn tất xóa dữ liệu (deletion completion time)** là khoảng thời gian giữa **một mốc bắt đầu đã định nghĩa trước** và **thời điểm đạt đủ các tiêu chí hoàn tất cho một phạm vi dữ liệu cụ thể**.
+**Data deletion completion time** is the elapsed duration between a **predefined start trigger** and **the moment all completion criteria for a specific data scope are met**.
 
-Cách diễn đạt tưởng đơn giản nhưng có ít nhất bốn câu hỏi cần thống nhất:
+The phrasing sounds simple, yet requires aligning at least four questions:
 
-- **Bắt đầu từ khi nào?** Lúc hệ thống nhận yêu cầu, lúc xác minh danh tính, lúc chấp nhận phạm vi hay lúc job xóa bắt đầu?
-- **Cần xóa những gì?** Một bản ghi của người dùng, toàn bộ dữ liệu thuộc một mục đích, dữ liệu hết hạn theo chính sách hay tất cả dữ liệu mà một quyền xóa hợp lệ yêu cầu?
-- **Xóa ở đâu?** Chỉ trên bảng chính, mọi bản sao hoạt động, kho bên thứ ba, file tạm, log, backup và hàng đợi?
-- **Kết thúc lúc nào?** Khi phát lệnh xóa, API trả `200`, job báo thành công, hay khi từng nơi trong phạm vi đã được xác minh xử lý đúng?
+- **When does the clock start?** When the system receives a request, when identity is verified, when scope is accepted, or when the purge job begins?
+- **What must be deleted?** One user record, all data tied to one purpose, policy-expired data, or all data covered by a valid erasure request?
+- **Where must it be deleted?** Only the primary table, all active copies, third-party stores, temp files, logs, backups, and queues?
+- **When does it end?** When a delete command fires, API returns `200`, job reports success, or when every in-scope location is verified properly handled?
 
-Nếu chưa trả lời bốn câu trên, hai nhóm có thể báo “xóa mất 5 phút” và “xóa mất 7 ngày” về cùng một quy trình, nhưng đang đo hai việc khác nhau.
+Without answering these four questions, two teams may report "deletion takes 5 minutes" and "deletion takes 7 days" for the same workflow while measuring two different things.
 
-### 2.1. Ví dụ về một lời khẳng định gây hiểu nhầm
+### 2.1. Example of a Misleading Claim
 
-Một sản phẩm xóa hồ sơ trên database chính trong 300 ms, sau đó:
+A product deletes a profile from the primary database in 300 ms, after which:
 
-- Cache còn giữ đối tượng thêm 30 phút.
-- Search index được đồng bộ lại sau 2 giờ.
-- Hàng đợi email có bản copy trong 1 ngày.
-- Nhà cung cấp analytics phản hồi sau 3 ngày.
-- Backup được quản lý theo chu kỳ riêng và vẫn còn dữ liệu cũ trong thời gian kiểm soát lưu giữ.
+- Caches retain the object for another 30 minutes.
+- The search index re-syncs after 2 hours.
+- The email queue holds a copy for 1 day.
+- An analytics vendor responds after 3 days.
+- Backups follow a separate cycle and retain legacy data during controlled retention.
 
-Kết luận “đã xóa mọi dữ liệu sau 300 ms” không được chứng minh. **Thao tác xóa ở nguồn** chỉ là một chặng, không phải đương nhiên là kết quả xóa đầy đủ.
+Concluding "all data deleted in 300 ms" is unsubstantiated. **Deleting at the source** is only one leg, not automatic proof of complete deletion.
 
-## 3. Xóa theo yêu cầu khác với xóa theo chính sách lưu giữ
+## 3. On-Request Deletion Differs from Retention-Policy Deletion
 
-Hai loại công việc thường xuất hiện trong dashboard nhưng có cơ chế kích hoạt và quy tắc khác nhau:
+Both activities often appear on dashboards, yet carry distinct triggers and rules:
 
-| Loại | Điểm khởi đầu | Phạm vi và bằng chứng |
-|---|---|---|
-| **Yêu cầu của chủ thể dữ liệu** | Người có thẩm quyền đưa ra yêu cầu; tổ chức ghi nhận và xác thực theo quy định | Xác định quyền được áp dụng, phạm vi dữ liệu, ngoại lệ, thời hạn phản hồi/xử lý và danh sách hệ thống |
-| **Xóa theo thời hạn lưu (retention purge)** | Một mục dữ liệu chạm hạn đã xác định trong chính sách lưu giữ | Dữ liệu đến hạn thực sự ngừng tồn tại/không còn được dùng trái chính sách tại các nơi liên quan |
-| **Xóa khi kết thúc mục đích** | Tác vụ/quan hệ đã kết thúc và không còn lý do lưu theo mục đích đó | Xóa dữ liệu không còn cần, trừ những phần có căn cứ giữ lại riêng |
-| **Xóa theo thay đổi tài khoản** | Tài khoản đóng, ngừng đồng bộ, hoặc thay lựa chọn tùy chọn | Phân biệt xóa dữ liệu gắn với mục đích và dữ liệu cần giữ theo nghĩa vụ khác |
-| **Dọn dữ liệu tạm** | Job, phiên xử lý, export hoặc bản ghi cache hết hiệu lực | Xóa tệp tạm, bản nháp, bản sao và các dẫn xuất được tạo ra trong xử lý |
+| Type | Starting Point | Scope and Evidence |
+| --- | --- | --- |
+| **Data subject request** | Authorized individual submits request; organization logs and verifies per rules | Determine applicable right, data scope, exceptions, response/fulfillment deadlines, and system list |
+| **Retention-limit purge** | Data item hits its defined limit in retention policy | Expired data actually ceases to exist / cannot be used against policy across relevant locations |
+| **End-of-purpose deletion** | Task/relationship ends with no remaining basis for that purpose | Delete unneeded data, excluding parts with separate retention grounds |
+| **Account-change deletion** | Account closes, sync stops, or optional choice changes | Separate purpose-bound deletion from data kept under other duties |
+| **Temporary data cleanup** | Job, session, export, or cache entry expires | Remove temp files, drafts, copies, and processing derivatives |
 
-**Không gộp mọi loại thành một “SLA xóa”** nếu thời điểm khởi đầu, nghĩa vụ và phạm vi khác nhau. Có thể tổng hợp ở cấp chương trình nhưng phải phân đoạn theo loại yêu cầu và mức rủi ro.
+**Do not merge all types into one "deletion SLA"** when starting points, obligations, and scopes differ. Program-level summaries may aggregate, provided they segment by request type and risk level.
 
-### 3.1. Không phải mọi yêu cầu xóa đều dẫn đến xóa toàn bộ dữ liệu
+### 3.1. Not Every Deletion Request Leads to Deleting All Data
 
-Một yêu cầu hợp lệ có thể bị **giới hạn** vì phải giữ một phần dữ liệu để thực hiện nghĩa vụ pháp lý, bảo vệ yêu cầu pháp lý, phát hiện gian lận trong phạm vi phù hợp hoặc vì có ngoại lệ khác được luật áp dụng cho phép. Khi đó cần:
+A valid request may be **limited** where partial data must be kept to fulfill legal obligations, defend legal claims, prevent fraud within appropriate scope, or under other exceptions permitted by applicable law. In that event:
 
-1. Xác định cơ sở giữ lại, tập dữ liệu được giữ và thời hạn/tiêu chí xem lại.
-2. Phân tách dữ liệu **phải xóa**, **phải hạn chế xử lý** và **được phép tiếp tục lưu theo căn cứ riêng**.
-3. Ghi quyết định có người chịu trách nhiệm và thông báo phù hợp cho người yêu cầu.
-4. Không đánh dấu “xóa toàn bộ hoàn tất” nếu còn dữ liệu trong phạm vi được yêu cầu mà chưa xử lý hoặc chưa giải trình.
+1. Identify retention grounds, retained dataset, and review deadline/criteria.
+2. Separate data **to be deleted**, **to be restricted from processing**, and **permitted to keep on separate grounds**.
+3. Log accountable decisions and notify the requester appropriately.
+4. Never mark "full deletion complete" while in-scope requested data remains unhandled or unaccounted for.
 
-Quyền xóa và các ngoại lệ phụ thuộc vào quy định áp dụng; không có một mẫu “xóa mọi dữ liệu ngay lập tức” thích hợp cho tất cả trường hợp.
+Erasure rights and exceptions depend on applicable rules; no single "delete all data immediately" template fits every situation.
 
-## 4. Phân biệt thời hạn pháp lý, SLA, SLO và số đo thực tế
+## 4. Distinguishing Legal Deadlines, SLAs, SLOs, and Observed Times
 
-| Thuật ngữ | Ý nghĩa | Sai lầm thường gặp |
-|---|---|---|
-| **Thời hạn theo luật** | Yêu cầu bắt buộc áp dụng trong bối cảnh cụ thể, có thể liên quan phản hồi, xử lý yêu cầu hoặc nghĩa vụ khác | Tự xem một SLO nội bộ như thời hạn pháp luật |
-| **SLA** (*Service Level Agreement*) | Cam kết dịch vụ được xác định với khách hàng hoặc đối tác | Hứa thời hạn không có kiểm chứng ở hệ thống bên thứ ba |
-| **SLO** (*Service Level Objective*) | Mục tiêu độ tin cậy/vận hành nội bộ, như 95% tác vụ trong 24 giờ | Báo đạt SLO nhưng bỏ qua vài yêu cầu dữ liệu nhạy cảm quá hạn |
-| **SLI** (*Service Level Indicator*) | Phép đo được định nghĩa chính xác như “tỷ lệ hoàn tất có chứng cứ trước hạn” | Chỉ đếm job trả trạng thái success |
-| **Deadline của một yêu cầu** | Mốc phải hoàn thành một nghĩa vụ hoặc công việc cụ thể | Đổi deadline khi task trễ mà không lưu lịch sử |
-| **Thời gian đo được** | Hiệu giữa hai mốc sự kiện theo định nghĩa của chỉ số | Trừ thời gian chờ hoặc reset đồng hồ để làm chỉ số đẹp |
+| Term | Meaning | Common Mistake |
+| --- | --- | --- |
+| **Legal deadline** | Mandatory requirement in a specific context, potentially governing response, fulfillment, or other duties | Treating an internal SLO as a legal deadline |
+| **SLA** (*Service Level Agreement*) | Service commitment defined with customers or partners | Promising deadlines without verification across third-party systems |
+| **SLO** (*Service Level Objective*) | Internal reliability/operational target, e.g., 95% of tasks in 24 hours | Reporting SLO met while ignoring a few overdue sensitive-data requests |
+| **SLI** (*Service Level Indicator*) | Precisely defined measurement such as "evidenced on-time completion rate" | Counting only jobs returning status `success` |
+| **Request deadline** | Timestamp by which a specific obligation or task must finish | Editing deadlines when tasks slip without audit history |
+| **Observed duration** | Difference between two event timestamps per metric definition | Subtracting wait time or resetting clocks to polish numbers |
 
-**Ví dụ trong phạm vi GDPR:** Điều 12(3) đặt ra yêu cầu cung cấp thông tin về hành động đối với yêu cầu của chủ thể dữ liệu *không chậm trễ không cần thiết* và trong điều kiện thông thường trong vòng **một tháng kể từ khi nhận được yêu cầu**, có thể kéo dài trong các điều kiện quy định và phải thông báo lý do. Điều này **không có nghĩa mọi bản backup, mọi hệ thống và mọi loại dữ liệu đều có thời hạn xóa kỹ thuật chính xác bằng một tháng**, cũng không miễn tổ chức khỏi xử lý kịp thời.
+**Example within GDPR scope:** Article 12(3) requires providing information on action taken on a data subject request *without undue delay* and in standard cases within **one month of receipt**, extendable under prescribed conditions with notice of reasons. That **does not mean every backup, system, and data type has an exact one-month technical deletion limit**, nor does it excuse untimely handling.
 
-Các nước và lĩnh vực có quy tắc khác; cần pháp chế xác định mốc bắt đầu, yêu cầu xác minh, tạm dừng/gia hạn hợp lệ, nội dung phản hồi và cách tính ngày. Không tự áp dụng thời hạn GDPR làm quy tắc toàn cầu hoặc đo một tháng thành 30×24 giờ trong mọi trường hợp.
+Jurisdictions and sectors have varying rules; legal teams must determine start triggers, verification rules, valid pauses/extensions, response content, and day-counting methods. Never apply GDPR timelines globally by default or treat "one month" as 30×24 hours in every case.
 
-## 5. Định nghĩa thời điểm bắt đầu và kết thúc trước khi xây dashboard
+## 5. Define Start and End Timestamps Before Building Dashboards
 
-### 5.1. Các mốc nên ghi nhận
+### 5.1. Timestamps Worth Recording
 
-| Mốc sự kiện | Ý nghĩa | Dùng để đo điều gì? |
-|---|---|---|
-| `received_at` | Hệ thống nhận yêu cầu qua kênh hợp lệ hoặc dữ liệu đến hạn xóa | Tổng thời gian từ điểm kích hoạt đã xác định |
-| `identity_verified_at` | Đã hoàn tất xác minh danh tính/thẩm quyền nếu cần | Thời gian chờ xác minh, không thay thế `received_at` |
-| `scope_decided_at` | Đã kết luận phần dữ liệu phải xóa, phần ngoại lệ, bên nhận | Thời gian phân loại và quyết định |
-| `work_queued_at` | Đã tạo lệnh xóa với phạm vi cụ thể | Độ trễ xếp hàng |
-| `first_delete_started_at` | Tác vụ đầu tiên bắt đầu thực thi | Thời gian chờ xử lý |
-| `primary_deleted_at` | Nguồn dữ liệu chính đã xóa và có chứng cứ | Độ trễ của nguồn chính |
-| `replicas_verified_at` | Bản sao hoạt động thuộc phạm vi đã xử lý và xác minh | Độ trễ đồng bộ |
-| `vendor_ack_at` | Bên xử lý dữ liệu xác nhận việc họ thực hiện | Độ trễ bên thứ ba, cần đánh giá chất lượng chứng cứ |
-| `completed_verified_at` | Tất cả điều kiện hoàn tất **được định nghĩa trong phạm vi** đều đạt và được kiểm tra | Thời gian hoàn tất có thể báo cáo |
-| `subject_response_at` | Đã phản hồi người yêu cầu | Thời gian phản hồi quyền của chủ thể |
+| Event Timestamp | Meaning | What It Measures |
+| --- | --- | --- |
+| `received_at` | System receives request via valid channel, or data reaches deletion due date | Total elapsed time from defined trigger |
+| `identity_verified_at` | Identity/authority verification finished where needed | Verification wait time; never replaces `received_at` |
+| `scope_decided_at` | Concluded which data to delete, exceptions, and recipients | Triage and scoping time |
+| `work_queued_at` | Deletion jobs created for specific scope | Queueing latency |
+| `first_delete_started_at` | First task begins execution | Wait-in-queue time |
+| `primary_deleted_at` | Primary source deleted with evidence | Primary source latency |
+| `replicas_verified_at` | Active in-scope copies processed and verified | Sync latency |
+| `vendor_ack_at` | Data processor confirms execution | Third-party latency; requires evidence quality review |
+| `completed_verified_at` | All **in-scope defined completion criteria** met and checked | Reportable completion time |
+| `subject_response_at` | Requester notified | Subject-right response time |
 
-Một hồ sơ có thể đồng thời có **mốc hoàn tất xóa trong các hệ thống hoạt động**, **mốc purge backup** và **mốc phản hồi người dùng**. Không nên cố gắng ép chúng thành cùng một timestamp nếu thực tế xử lý khác nhau.
+One case can simultaneously carry an **active-systems deletion timestamp**, a **backup purge timestamp**, and a **user response timestamp**. Never force distinct operational events into one timestamp.
 
-### 5.2. Phép đo cơ bản
+### 5.2. Basic Measurements
 
-Giả sử quy trình đã chốt thời điểm bắt đầu là lúc **nhận yêu cầu** và kết thúc là lúc hoàn tất xác minh xóa trong phạm vi:
+Suppose the workflow sets start at **request receipt** and end at verified in-scope deletion completion:
 
 \[
 T_{\text{complete}} = t_{\text{completed\_verified}} - t_{\text{received}}
 \]
 
-Nếu yêu cầu tới lúc 09:00 ngày 1/11 và hoàn tất lúc 15:00 ngày 4/11 (cùng múi giờ), thời gian là **3 ngày 6 giờ**, tức **78 giờ**.
+If a request arrives at 09:00 on Nov 1 and completes at 15:00 on Nov 4 (same timezone), elapsed time is **3 days 6 hours**, or **78 hours**.
 
-Để hiểu phần nào gây chậm, có thể đo thêm:
+To diagnose bottlenecks, also measure:
 
 \[
 T_{\text{triage}} = t_{\text{scope\_decided}} - t_{\text{received}}
@@ -118,138 +118,138 @@ T_{\text{triage}} = t_{\text{scope\_decided}} - t_{\text{received}}
 T_{\text{execution}} = t_{\text{completed\_verified}} - t_{\text{work\_queued}}
 \]
 
-Các chỉ số giai đoạn là phép đo bổ sung, **không thay thế tổng thời gian thực tế mà người yêu cầu chờ**. Nếu tổ chức tách thời gian chờ xác minh vì yêu cầu pháp lý hoặc vận hành, cần công bố rõ quy tắc và giữ cả timestamp gốc để tránh thao túng phép đo.
+Stage metrics are supplementary, **never replacing total wall-clock time the requester waited**. If legal or operational rules separate identity-verification wait time, publish the rule explicitly and retain original timestamps to prevent metric manipulation.
 
-### 5.3. Nguyên tắc về đồng hồ
+### 5.3. Clock Principles
 
-- Ghi mốc thời gian dưới dạng UTC có timezone rõ ràng; hiển thị theo múi giờ người xem khi cần.
-- Đồng bộ đồng hồ các dịch vụ, theo dõi độ lệch; không tự so sánh timestamp từ thiết bị người dùng chưa đáng tin.
-- Dùng **event time** khi biết chính xác thời điểm xảy ra, phân biệt với thời điểm hệ thống nhận log (*ingestion time*).
-- Duy trì mốc nhận ban đầu qua retry, chuyển hàng đợi, tạo job mới và thay đổi owner.
-- Nếu bắt buộc tính theo “ngày làm việc”, “tháng” hoặc ngoại lệ hợp lệ, dùng quy tắc lịch của hệ thống tuân thủ; không đổi tùy tiện thành số giờ.
+- Store timestamps in UTC with explicit timezone awareness; render in viewer timezone where appropriate.
+- Synchronize clocks across services and monitor drift; never compare untrusted client device timestamps.
+- Use **event time** when actual occurrence is known, distinguishing it from log **ingestion time**.
+- Preserve original receipt timestamps across retries, queue hops, spawned jobs, and owner changes.
+- When "business days," "months," or valid exceptions apply, use compliance calendar rules rather than converting arbitrarily into hours.
 
-## 6. Định nghĩa “xóa hoàn tất” theo lớp dữ liệu
+## 6. Defining "Deletion Complete" by Data Layer
 
-Một hoạt động xóa có thể có nhiều phần. Cần xác định những nơi **bắt buộc** phải hoàn tất và nơi có chính sách riêng, kèm chứng cứ cho từng nơi.
+A deletion operation spans multiple layers. Define which locations are **mandatory** to complete and which carry separate policies, with evidence for each.
 
-| Lớp | Ví dụ | Điều kiện cần kiểm tra |
-|---|---|---|
-| **Nguồn nghiệp vụ** | Bảng tài khoản, hồ sơ, đơn hàng | Dữ liệu trong phạm vi được xóa/hạn chế theo quyết định; không còn đọc được trái mục đích |
-| **Replica/read model** | Database replica, CQRS read model | Không còn dữ liệu cũ sau khi đồng bộ; phép đọc qua API phụ đã kiểm chứng |
-| **Cache** | Redis, CDN cache, cache ứng dụng | Key/entry đã vô hiệu hóa hoặc hết hiệu lực đúng giới hạn, không bị tái tạo từ dữ liệu cũ |
-| **Tìm kiếm và phân tích** | Search index, feature store, warehouse | Bản index/dataset dẫn xuất được xử lý theo phạm vi |
-| **Hàng đợi và job trễ** | Message queue, scheduled email, retry backlog | Không còn tác vụ có thể tái xuất hoặc gửi dữ liệu đã yêu cầu xóa trái chính sách |
-| **File và bản xuất** | PDF, CSV, object storage, thumbnail, ảnh xử lý tạm | Các tệp, bản xuất do tổ chức quản lý được xử lý và có chứng cứ |
-| **Log và telemetry** | Log truy cập, error trace, analytics event | Xem xét dữ liệu liên quan, chính sách lưu, khả năng khử liên kết/hạn chế và nghĩa vụ giữ riêng |
-| **Nhà cung cấp** | CRM, gửi email, hỗ trợ khách hàng, analytics, OCR | Có yêu cầu/cơ chế xóa được theo dõi; trạng thái nhà cung cấp và phạm vi được xác minh |
-| **Backup/DR** | Snapshot bất biến, kho phục hồi thảm họa | Theo quy trình lưu giữ và purge phù hợp; có kiểm soát không phục hồi dữ liệu đã xóa vào hệ thống hoạt động |
-| **Thiết bị và phiên** | Dữ liệu đồng bộ offline, mobile local cache | Có cơ chế đồng bộ, hết hạn và không “hồi sinh” dữ liệu khi kết nối lại |
+| Layer | Example | Conditions to Verify |
+| --- | --- | --- |
+| **Business source** | Account, profile, order tables | In-scope data deleted/restricted per decision; no longer readable outside purpose |
+| **Replicas / read models** | DB replicas, CQRS read models | No stale data after sync; secondary API reads verified |
+| **Caches** | Redis, CDN caches, app caches | Keys/entries invalidated or expired within limit; not repopulated from stale data |
+| **Search & analytics** | Search indices, feature stores, warehouses | Derived indices/datasets processed per scope |
+| **Queues & delayed jobs** | Message queues, scheduled emails, retry backlogs | No pending tasks can re-export or send deleted data against policy |
+| **Files & exports** | PDFs, CSVs, object storage, thumbnails, temp images | Organization-managed files/exports handled with evidence |
+| **Logs & telemetry** | Access logs, error traces, analytics events | Evaluate related data, retention policy, unlinkability/restriction, and keeping duties |
+| **Vendors** | CRM, email, support, analytics, OCR | Trackable deletion mechanism/request; vendor status and scope verified |
+| **Backups / DR** | Immutable snapshots, disaster recovery stores | Follow appropriate retention/purge workflows; controls block restoring deleted data live |
+| **Devices & sessions** | Offline synced data, mobile local caches | Sync state, expiry, and anti-resurrection controls on reconnect within manageable scope |
 
-**Quan trọng:** Không phải lớp nào cũng có thể được xóa tức thì theo cùng một cơ chế. Phải minh bạch về phạm vi và tình trạng kỹ thuật/pháp lý của từng lớp. Từ “hoàn tất” chỉ được dùng khi đạt những điều kiện đã công bố và được phê duyệt.
+**Important:** Not every layer can be wiped instantaneously by the same mechanism. Be transparent about each layer's scope and technical/legal status. Use "completed" only when published, approved conditions are met.
 
-### 6.1. Xóa logic, xóa vật lý, vô hiệu hóa và ẩn danh hóa
+### 6.1. Soft Delete, Hard Delete, Deactivation, and Anonymization
 
-- **Xóa logic (soft delete):** Đánh dấu không còn hiện trên ứng dụng nhưng bản ghi vẫn tồn tại. Đây không mặc nhiên là xóa dữ liệu cá nhân trong nghĩa cần đánh giá.
-- **Xóa vật lý:** Loại dữ liệu khỏi hệ thống/lớp lưu trữ theo phương pháp phù hợp; vẫn cần xét replica, version, backup và dẫn xuất.
-- **Hạn chế xử lý:** Dữ liệu còn tồn tại nhưng được cô lập hoặc chỉ dùng trong mục đích được phép; không nên báo là đã xóa.
-- **Ẩn danh hóa thực sự:** Dữ liệu được biến đổi không còn liên quan tới cá nhân có thể được nhận diện theo đánh giá thực tế; cần xem khả năng tái nhận diện.
-- **Giả danh hóa/token hóa:** Dữ liệu vẫn có thể liên kết lại với cá nhân; không mặc nhiên được coi là đã xóa.
-- **Cryptographic erasure:** Vô hiệu hóa/hủy khóa trong những điều kiện thích hợp có thể khiến dữ liệu không còn giải mã được, nhưng phải chứng minh phạm vi khóa, bản sao khóa, cơ chế mã hóa và quy định áp dụng.
+- **Soft delete:** flags records hidden in the application while data persists. Not automatically personal data erasure where erasure is required.
+- **Hard/physical delete:** removes data from systems/storage layers by suitable methods; still check replicas, versions, backups, and derivatives.
+- **Restriction of processing:** data remains but is isolated or limited to permitted purposes; never report as deleted.
+- **True anonymization:** data transformed so it no longer relates to an identifiable individual in realistic assessment; examine re-identification risk.
+- **Pseudonymization / tokenization:** data remains linkable to individuals; never treat as deleted by default.
+- **Cryptographic erasure:** destroying/invalidating keys under suitable conditions can render data undecryptable, yet requires proving key scope, key copies, encryption strength, and regulatory acceptability.
 
-Định nghĩa kết thúc khác nhau theo kỹ thuật xử lý. Không chọn tên trạng thái chỉ để biến báo cáo chậm thành báo cáo nhanh.
+Completion definitions differ by technique. Never pick status labels just to make slow reports look fast.
 
-## 7. Bản đồ phụ thuộc: xóa dữ liệu không chỉ một bảng
+## 7. Dependency Mapping: Deletion Is Never Just One Table
 
-Một lệnh xóa trên bảng `users` không nhất thiết xóa:
+Running `DELETE` on a `users` table does not automatically remove:
 
-- Mọi sự kiện analytics mang `user_id` hoặc mã thiết bị.
-- Tệp đính kèm, ảnh, bản chép lời, metadata và kết quả OCR.
-- Đơn hàng và người nhận hàng khác có thông tin liên quan.
-- Bản sao trong data warehouse, chỉ mục tìm kiếm, feature store.
-- Backup, log, tệp xuất phục vụ hỗ trợ khách hàng.
-- Dữ liệu bên thứ ba đã nhận qua API.
-- Hàng đợi gửi notification hoặc tác vụ tạo lại hồ sơ.
+- Analytics events carrying `user_id` or device IDs.
+- Attachments, photos, transcripts, metadata, and OCR outputs.
+- Orders and recipients containing shared contact details.
+- Copies in data warehouses, search indices, or feature stores.
+- Backups, logs, and customer-support export files.
+- Third-party copies sent via APIs.
+- Queued notification jobs or profile-rebuilding workers.
 
-Vì vậy, trước khi đo hiệu quả xóa, cần có **data inventory, lineage và bản đồ owner** theo từng lớp. Nếu phát hiện một nơi lưu mới, việc hoàn tất theo phạm vi cũ có thể phải được xem xét lại.
+Therefore, before measuring deletion effectiveness, establish **data inventories, lineage, and layer owners**. Discovering a new store may require revisiting prior scope completions.
 
-### 7.1. Cần xác định đúng chủ thể và mục đích
+### 7.1. Identify the Exact Subject and Scope
 
-Một người có thể có nhiều tài khoản; một tài khoản gia đình có dữ liệu nhiều người; một đơn hàng có cả người mua và người nhận. Quy trình xóa phải tránh:
+One person may hold multiple accounts; a family account may contain multiple individuals; an order involves both buyer and recipient. Deletion workflows must prevent:
 
-- **Thiếu xóa:** Bỏ sót bản ghi liên quan vì hệ thống chỉ tìm theo một account ID.
-- **Xóa thừa:** Xóa dữ liệu của người khác hoặc dữ liệu cần giữ vì nghĩa vụ hợp lệ.
-- **Nhầm tenant:** Xóa dữ liệu của khách hàng/đơn vị khác.
-- **Nhầm phạm vi mục đích:** Người dùng rút lại marketing không đồng nghĩa mọi dữ liệu giao dịch cần bị xóa.
+- **Under-deletion:** missing linked records because lookup used only one account ID.
+- **Over-deletion:** deleting another person's data or records required for valid obligations.
+- **Cross-tenant errors:** deleting data belonging to another customer/unit.
+- **Purpose-scope errors:** withdrawing marketing consent does not automatically require wiping all transactional records.
 
-Phép đo thời gian chỉ có nghĩa khi **định danh mục tiêu và phạm vi dữ liệu** đã đúng. Một workflow nhanh nhưng xóa sai đối tượng là thất bại nghiêm trọng.
+Timing metrics mean something only when **target identity and data scope** are right. A fast workflow deleting the wrong target is a severe failure.
 
-## 8. Kiến trúc tham chiếu cho quy trình xóa có thể đo và kiểm toán
+## 8. Reference Architecture for Measurable, Auditable Deletion
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu / dữ liệu tới hạn lưu"] --> B["Ghi nhận timestamp bất biến và mã công việc"]
-    B --> C["Xác thực, phân loại phạm vi và ngoại lệ"]
-    C --> D["Lập manifest các đích dữ liệu phải xử lý"]
-    D --> E["Tạo tác vụ xóa theo đích, phân quyền"]
-    E --> F["Database, replica, index, cache, object store"]
-    E --> G["Queue, job nền và dẫn xuất"]
-    E --> H["Đối tác/nhà cung cấp xử lý"]
-    F --> I["Bằng chứng thực thi và kiểm tra độc lập"]
+    A["Request / retention due trigger"] --> B["Record immutable timestamp and job ID"]
+    B --> C["Verify authority, scope, and exceptions"]
+    C --> D["Generate manifest of in-scope data destinations"]
+    D --> E["Dispatch scoped deletion tasks with access control"]
+    E --> F["DBs, replicas, indices, caches, object stores"]
+    E --> G["Queues, background jobs, derivatives"]
+    E --> H["Partners / vendors"]
+    F --> I["Execution evidence and independent checks"]
     G --> I
     H --> I
-    I --> J{"Mọi điều kiện hoàn tất đã đạt?"}
-    J -->|Không| K["Retry an toàn, chuyển cấp, ghi tồn đọng"]
+    I --> J{"All completion criteria met?"}
+    J -->|No| K["Safe retry, escalate, track backlog"]
     K --> I
-    J -->|Có| L["Ghi completed_verified_at và khóa phiên bản kết luận"]
-    L --> M["Phản hồi, dashboard, phân tích nguyên nhân chậm"]
-    M --> N["Cải tiến kiểm soát, SLO và kiểm thử"]
+    J -->|Yes| L["Set completed_verified_at and lock conclusion version"]
+    L --> M["Respond, update dashboard, analyze bottlenecks"]
+    M --> N["Improve controls, SLOs, and tests"]
 ~~~
 
-**Manifest xóa** là danh sách có kiểm soát về những nơi cần xử lý trong phạm vi đã xác định, không phải một bản sao toàn bộ dữ liệu cá nhân. Mỗi tác vụ con gắn trạng thái, owner, retry, kết quả xác minh và nguyên nhân nếu không thể xử lý.
+A **deletion manifest** is a controlled checklist of in-scope destinations—not a copy of all personal data. Each subtask tracks status, owner, retries, verification outcome, and blocker reasons.
 
-### 8.1. Trạng thái tác vụ nên đủ rõ
+### 8.1. Task Statuses Should Be Explicit
 
-| Trạng thái | Ý nghĩa |
-|---|---|
-| `discovered` | Đã xác định dữ liệu/đích thuộc phạm vi |
-| `queued` | Chờ thực thi |
-| `in_progress` | Đang xử lý |
-| `action_reported` | Thành phần báo đã thực hiện, chưa xác minh đầy đủ |
-| `verified_deleted` | Điều kiện xóa tại đích đã được kiểm chứng |
-| `verified_not_applicable` | Có bằng chứng đích không có dữ liệu thuộc phạm vi tại mốc liên quan |
-| `blocked` | Lỗi, thiếu quyền hoặc phụ thuộc chưa giải quyết |
-| `retained_with_basis` | Phần dữ liệu được giữ theo căn cứ đã xác định; **không gọi là đã xóa** |
-| `pending_backup_purge` | Bản sao dự phòng còn chờ quy trình purge có kiểm soát; cần theo dõi riêng |
+| Status | Meaning |
+| --- | --- |
+| `discovered` | In-scope data/destination identified |
+| `queued` | Awaiting execution |
+| `in_progress` | Actively processing |
+| `action_reported` | Component reported execution; not yet fully verified |
+| `verified_deleted` | Deletion verified at destination |
+| `verified_not_applicable` | Evidence confirms destination held no in-scope data at relevant time |
+| `blocked` | Error, missing permission, or unresolved dependency |
+| `retained_with_basis` | Portion kept under verified grounds; **never labeled deleted** |
+| `pending_backup_purge` | Backup copy awaiting controlled purge cycle; tracked separately |
 
-**Không** cho một job đang ở `action_reported` tự động trở thành `verified_deleted` chỉ vì HTTP response thành công. Thành phần có thể xử lý bất đồng bộ, không hoàn thành ở replica hoặc gửi thông báo chưa đảm bảo kết quả.
+**Never** let an `action_reported` task auto-flip to `verified_deleted` solely on an HTTP success code. Components may process asynchronously, lag on replicas, or emit acknowledgments without guaranteed outcomes.
 
-## 9. Khi nào được đặt mốc completed_verified_at?
+## 9. When May `completed_verified_at` Be Set?
 
-Một tiêu chí kết thúc cần được định nghĩa theo **phạm vi đã phê duyệt và luật áp dụng**. Ví dụ vận hành:
+Completion criteria must align with **approved scope and applicable law**. Operational example:
 
-1. Tất cả các đích **bắt buộc xóa trong phạm vi** đều có kết quả `verified_deleted` hoặc `verified_not_applicable` với chứng cứ phù hợp.
-2. Hàng đợi và tác vụ retry không còn khả năng **tái đưa dữ liệu đã xóa trở lại** các đích đang hoạt động.
-3. Các phần được giữ lại có **căn cứ, giới hạn mục đích, thời hạn và quyền truy cập** được phê duyệt và được ghi riêng.
-4. Các bản backup chưa purge theo chu kỳ được **ghi nhận minh bạch** cùng kiểm soát chống restore dữ liệu đã xóa, thời hạn dự kiến và bằng chứng purge theo chính sách.
-5. Bên thứ ba đã đáp ứng tiêu chí xác minh theo hợp đồng và quy trình; phần chưa được xác minh không được tự đánh dấu thành công.
-6. Tất cả trạng thái có thể được truy xuất bằng **bằng chứng tối thiểu, có phân quyền**, tránh ghi nội dung PII thô vào job history.
+1. All **mandatory in-scope deletion destinations** reach `verified_deleted` or `verified_not_applicable` with suitable evidence.
+2. Queues and retry workers can no longer **reintroduce deleted data** into active destinations.
+3. Retained portions carry approved **grounds, purpose limits, duration, and access controls**, tracked separately.
+4. Unpurged cyclical backups are **transparently logged** with anti-restore controls, expected expiration, and policy purge evidence.
+5. Third parties meet contractual/procedural verification criteria; unverified vendors are never auto-marked succeeded.
+6. All statuses trace via **minimal, access-controlled evidence**, avoiding raw PII in job histories.
 
-### 9.1. Hai mốc cần tách khi backup không thể xóa từng bản ghi ngay
+### 9.1. Separate Two Milestones When Backups Cannot Delete Individual Records Immediately
 
-Với backup bất biến hoặc snapshot được giữ theo nghĩa vụ riêng, có thể theo dõi:
+For immutable backups or snapshots kept on separate grounds, track separately:
 
-- **Active-systems deletion verified:** Dữ liệu không còn được dùng/truy xuất trong hệ thống đang hoạt động; những phần được giữ hợp lệ được cô lập.
-- **Backup purge verified:** Dữ liệu trong bản sao dự phòng đã được loại theo chu kỳ/quy trình được phê duyệt hoặc có biện pháp kỹ thuật đáp ứng tiêu chí đã xác định.
+- **Active-systems deletion verified:** data is no longer used or accessible in live systems; validly kept parts are isolated.
+- **Backup purge verified:** backup copies are removed per approved cycle/process or protected by technical measures meeting defined criteria.
 
-Nếu backup chưa purge, không nên phát biểu **“đã xóa khỏi mọi bản sao”**. Khi phản hồi người dùng, mô tả chính xác cách xử lý backup và ngoại lệ theo nghĩa vụ áp dụng, không tự tuyên bố nghĩa vụ pháp lý đã hoàn tất chỉ dựa trên việc backup chờ hết hạn.
+While backups remain unpurged, never state **"deleted from every copy."** When replying to users, accurately describe backup handling and exceptions per applicable duties without claiming legal fulfillment solely based on backup expiration queues.
 
-### 9.2. Phát hiện xóa thừa và xóa nhầm
+### 9.2. Catching Over-Deletion and Mis-Targeted Deletion
 
-Một lệnh xóa có thể hoàn thành nhanh nhưng sai đối tượng. Cổng xác minh cần kiểm tra mục tiêu thuộc đúng chủ thể/tenant và phạm vi, có sử dụng dữ liệu giả hoặc kiểm soát phù hợp. KPI tốc độ phải luôn được xem cùng **độ chính xác của đối tượng và tính đầy đủ**.
+A deletion job can finish fast yet hit the wrong target. Verification gates must check subject/tenant and scope alignment using synthetic data or proper safeguards. Speed KPIs must always pair with **target accuracy and completeness**.
 
-## 10. Ví dụ mẫu trạng thái và điều kiện hoàn tất bằng TypeScript
+## 10. TypeScript Example: Target States and Completion Criteria
 
-Đoạn mã sau **minh họa quy tắc đánh giá trạng thái**, không phải hệ thống xóa thực tế. Nó giả định danh sách đích đã được xác lập, bao gồm những nơi cần xử lý. Trạng thái ngoại lệ được xử lý bằng workflow riêng.
+This snippet **illustrates status evaluation rules**, not a production deletion engine. It assumes the destination manifest is already established for required targets, with retention exceptions handled by a separate workflow.
 
 ~~~ts
 type TargetState =
@@ -260,10 +260,10 @@ type TargetState =
   | "blocked";
 
 type DeletionTarget = {
-  targetId: string;               // Mã đích, không chứa PII
+  targetId: string;               // Destination code, contains no PII
   state: TargetState;
   verifiedAt?: string;            // ISO timestamp
-  evidenceRef?: string;           // Vị trí bằng chứng có kiểm soát
+  evidenceRef?: string;           // Access-controlled evidence pointer
 };
 
 type CompletionAssessment =
@@ -284,7 +284,7 @@ function assessCompletion(targets: DeletionTarget[]): CompletionAssessment {
       target.state === "verified_not_applicable";
 
     if (!terminal) {
-      reasons.push(`target-not-verified:\${target.targetId}`);
+      reasons.push(`target-not-verified:${target.targetId}`);
       continue;
     }
 
@@ -293,7 +293,7 @@ function assessCompletion(targets: DeletionTarget[]): CompletionAssessment {
       : Number.NaN;
 
     if (!Number.isFinite(verifiedMillis) || !target.evidenceRef) {
-      reasons.push(`missing-evidence:\${target.targetId}`);
+      reasons.push(`missing-evidence:${target.targetId}`);
       continue;
     }
 
@@ -309,133 +309,133 @@ function assessCompletion(targets: DeletionTarget[]): CompletionAssessment {
 }
 ~~~
 
-**Cần hiểu giới hạn:** Hàm chỉ xem trạng thái các đích đã liệt kê; nó không tự chứng minh manifest đầy đủ, bằng chứng xác thực, không còn retry, không có dữ liệu tạo mới sau xóa, không có backup chưa xử lý hay rằng ngoại lệ giữ dữ liệu hợp pháp. Những điều kiện này phải được bảo đảm ở orchestration, chính sách và kiểm toán. Trong triển khai thật, timestamp kết thúc phải là sự kiện được tạo từ **bộ điều phối tin cậy sau tất cả kiểm tra**, không lấy ngẫu nhiên từ client.
+**Understand the limits:** this function inspects only listed target states; it does not prove the manifest is complete, evidence is authentic, retries are exhausted, no post-deletion data was created, backups are handled, or retention exceptions are lawful. Those guarantees belong in orchestration, policy, and audits. In production, completion timestamps must come from a **trusted orchestrator after all checks**, never arbitrarily from clients.
 
-Một bài kiểm thử tốt sẽ cố ý bỏ một đích bắt buộc khỏi manifest và xác nhận hệ thống **không chốt hoàn tất** nếu danh mục hệ thống nguồn nói rằng đích đó phải tồn tại.
+A good test intentionally omits one mandatory target from the manifest and verifies the system **refuses completion** if the authoritative system catalog says that target must exist.
 
-## 11. Độ trễ xóa: dùng đúng percentile và mẫu số
+## 11. Deletion Latency: Using Percentiles and Denominators Properly
 
-Mức trung bình (*mean*) dễ bị kéo lệch bởi vài yêu cầu rất chậm; median (*p50*) phản ánh giá trị ở giữa; p95/p99 giúp nhìn đuôi phân phối.
+Means are skewed by extreme outliers; medians (*p50*) show the midpoint; *p95/p99* expose the slow tail.
 
-| Chỉ số | Trả lời câu hỏi nào? | Lưu ý |
-|---|---|---|
-| **p50** | Một nửa số yêu cầu đã hoàn tất trong bao lâu? | Có thể che những trường hợp cực kỳ chậm |
-| **p95** | Khoảng 95% yêu cầu đã hoàn tất có thời gian không vượt quá mức nào? | Phụ thuộc cách tính percentile và kích thước mẫu |
-| **p99** | Đuôi chậm nhất của các yêu cầu hoàn tất ra sao? | Rất nhiễu khi mẫu nhỏ |
-| **Trung bình** | Tổng thời lượng chia số yêu cầu hoàn tất | Bị ảnh hưởng mạnh bởi trường hợp ngoại lệ |
-| **Tỷ lệ đúng hạn** | Bao nhiêu yêu cầu đạt deadline theo định nghĩa? | Phải tính cả yêu cầu đã hoàn tất muộn, không chỉ chưa xong |
-| **Backlog đang mở** | Có bao nhiêu yêu cầu chưa đạt tiêu chí hoàn tất? | Không được ẩn khỏi dashboard thời gian |
-| **Tuổi yêu cầu đang mở** | Những yêu cầu đang chờ đã tồn tại bao lâu? | Phát hiện nhóm sắp quá hạn hoặc kẹt |
-| **Tỷ lệ có chứng cứ** | Bao nhiêu kết quả tuyên bố xong có đủ xác minh? | Tránh biến trạng thái job thành chứng nhận |
+| Metric | Question Answered | Note |
+| --- | --- | --- |
+| **p50** | Within what time did half of completed requests finish? | Can hide extreme outliers |
+| **p95** | Roughly 95% of completed requests finished within what time? | Depends on quantile method and sample size |
+| **p99** | How slow is the slowest tail of completed requests? | Very noisy on small samples |
+| **Mean** | Total duration divided by completed requests | Heavily distorted by outliers |
+| **On-time rate** | How many requests met the defined deadline? | Must include late completions and open overdue items |
+| **Open backlog** | How many requests still fail completion criteria? | Must never be hidden from timing dashboards |
+| **Age of open requests** | How long have pending requests been waiting? | Spots stalled or near-due clusters |
+| **Evidenced rate** | How many claimed completions have full verification? | Prevents treating job status as proof |
 
-### 11.1. Ví dụ p50 và p95
+### 11.1. p50 and p95 Example
 
-Giả sử 10 yêu cầu **đã hoàn tất và được kiểm chứng** có thời gian tính theo giờ:
+Suppose 10 **verified completed** requests have durations in hours:
 
 ~~~text
 2, 4, 6, 9, 12, 20, 24, 48, 60, 72
 ~~~
 
-Theo cách tính percentile nội suy liên tục thường gặp:
+Under common continuous linear interpolation:
 
-- `p50 = (12 + 20) / 2 = 16 giờ`.
-- `p95 ≈ 66,6 giờ` (nội suy giữa 60 và 72 giờ).
+- `p50 = (12 + 20) / 2 = 16 hours`.
+- `p95 ≈ 66.6 hours` (interpolated between 60 and 72 hours).
 
-Nhưng **10 mẫu quá ít để diễn giải p99 đáng tin**. Và nếu còn ba yêu cầu mở đã chờ 100 giờ, chỉ báo p95 của 10 yêu cầu hoàn tất sẽ **không phản ánh ba trường hợp đó**. Vì vậy luôn xem percentile cùng backlog, tuổi yêu cầu mở và số lượng mẫu.
+However, **10 samples are too few for a reliable p99**. And if three open requests have waited 100 hours, the p95 of the 10 completed ones **misses those three entirely**. Always view quantiles alongside open backlog, open request age, and sample size.
 
-### 11.2. Không so sánh percentile khác định nghĩa
+### 11.2. Never Compare Percentiles Across Different Definitions
 
-Một dashboard đo từ `first_delete_started_at` tới `primary_deleted_at` không thể so trực tiếp với dashboard đo từ `received_at` tới `completed_verified_at`. Nếu thay định nghĩa hoặc phạm vi, phải ghi phiên bản metric và chú thích sự thay đổi.
+A dashboard measuring `first_delete_started_at` to `primary_deleted_at` cannot be compared directly to one measuring `received_at` to `completed_verified_at`. Whenever definitions or scopes change, version the metric and annotate the change.
 
-## 12. Công thức các chỉ số vận hành
+## 12. Operational Metric Formulas
 
-### 12.1. Tỷ lệ hoàn tất có xác minh
+### 12.1. Verified Completion Rate
 
-Trong một tập yêu cầu đủ điều kiện đã được định nghĩa:
+Within a defined set of eligible requests:
 
 \[
 \text{Verified completion rate}
 =
-\frac{\text{Số yêu cầu đã đạt đủ tiêu chí xác minh}}
-{\text{Tổng yêu cầu thuộc tập đang xét}}
+\frac{\text{Requests meeting all verification criteria}}
+{\text{Total requests in evaluated set}}
 \times 100\%
 \]
 
-Không tự loại yêu cầu lỗi, treo hoặc quá hạn ra khỏi mẫu số chỉ vì chúng chưa có timestamp hoàn tất. Tuy nhiên cần phân biệt yêu cầu **bị từ chối hợp lệ**, yêu cầu trùng hoặc không thuộc phạm vi nghĩa vụ, và giữ thống kê riêng có lý do để tránh làm sai mẫu số.
+Never drop failed, stalled, or overdue requests from the denominator just because they lack a completion timestamp. Distinguish **validly refused**, duplicate, or out-of-scope requests, tracking counts separately with rationale to avoid distorting the denominator.
 
-### 12.2. Tỷ lệ đúng hạn
+### 12.2. On-Time Rate
 
-Với một cohort yêu cầu có deadline đã xác định và đã đến thời điểm đánh giá:
+For a cohort with defined deadlines that have reached evaluation time:
 
 \[
 \text{On-time rate}
 =
-\frac{\text{Số yêu cầu được xác minh hoàn tất trước hoặc đúng hạn}}
-{\text{Tổng yêu cầu thuộc cohort đủ điều kiện đã đến hạn}}
+\frac{\text{Requests verified complete on or before deadline}}
+{\text{Total eligible due requests in cohort}}
 \times 100\%
 \]
 
-Đừng cho một yêu cầu chưa hoàn tất nhưng còn thời gian tới hạn vào nhóm “đúng hạn” như thể đã hoàn thành. Có thể báo tỷ lệ **đã hoàn tất đúng hạn**, **chưa đến hạn**, **quá hạn đang mở** và **hoàn tất muộn** riêng.
+Never classify an unfinished request that still has time before its deadline as "on time" as if completed. Report **completed on time**, **not yet due**, **overdue open**, and **completed late** separately.
 
-### 12.3. Tỷ lệ tồn đọng quá hạn
+### 12.3. Overdue Open Backlog Rate
 
 \[
 \text{Overdue open rate}
 =
-\frac{\text{Yêu cầu đang mở và đã qua deadline}}
-{\text{Tổng yêu cầu đang mở}}
+\frac{\text{Open requests past deadline}}
+{\text{Total open requests}}
 \times 100\%
 \]
 
-Chỉ số này nên xem cùng **số lượng tuyệt đối** để không bị tỷ lệ phần trăm che khuất khi mẫu số nhỏ. Không bao gồm yêu cầu đã hoàn tất muộn vào tử số *đang mở*, nhưng phải ghi riêng trong chỉ số **late completion**.
+Review alongside **absolute counts** so percentages do not mislead on small denominators. Exclude late-completed requests from the *open* numerator, tracking them separately under **late completion**.
 
-### 12.4. Tỷ lệ xác minh tại từng đích
+### 12.4. Per-Target Verification Rate
 
-Ví dụ:
+Example:
 
 \[
 \text{Target verification rate}
 =
-\frac{\text{Đích phải xử lý đã xác minh xong}}
-{\text{Tổng đích phải xử lý theo manifest}}
+\frac{\text{Required targets verified complete}}
+{\text{Total required targets in manifest}}
 \times 100\%
 \]
 
-Đây chỉ là **tỷ lệ các đích**, không phải tỷ lệ **các yêu cầu** được hoàn tất. Một yêu cầu có ba đích, hai đích xong và một đích lỗi vẫn là **chưa hoàn tất**, dù tỷ lệ đích đã xác minh là 66,7%.
+This is a **target rate**, not a **request completion rate**. One request with three targets—two finished and one failed—is still **incomplete**, even though target verification sits at 66.7%.
 
-## 13. Tránh bẫy thống kê: những yêu cầu chưa hoàn tất cũng phải được thấy
+## 13. Avoiding Statistical Traps: Unfinished Requests Must Stay Visible
 
-### 13.1. Survivorship bias
+### 13.1. Survivorship Bias
 
-Nếu truy vấn percentile chỉ lấy bản ghi có `completed_at IS NOT NULL`, hệ thống có thể trông càng nhanh khi các yêu cầu khó **không bao giờ kết thúc**. Đây là thiên lệch khi chỉ đo các mẫu đã hoàn thành.
+If percentile queries filter `completed_at IS NOT NULL`, the system appears faster whenever hard requests **never finish**. This is survivorship bias from measuring only completed items.
 
-Biện pháp:
+Mitigations:
 
-- Hiển thị **backlog hiện tại** theo tuổi, loại dữ liệu, owner và điểm nghẽn.
-- Duy trì **cohort theo ngày/tuần nhận yêu cầu**, không chỉ theo ngày hoàn tất.
-- Báo số đã hoàn tất, số đang mở, số quá hạn và số có ngoại lệ cho mỗi cohort.
-- Với phân tích thời gian đến sự kiện nâng cao, cân nhắc phương pháp xử lý mẫu **chưa có thời điểm kết thúc (right-censored)**; không trình bày percentile hoàn tất như toàn bộ phân phối nếu chưa xử lý kiểm duyệt.
-- Theo dõi sự thay đổi phạm vi và cách phân loại khi quy trình cải tiến.
+- Display **current backlog** by age, data category, owner, and bottleneck.
+- Track **cohorts by receipt day/week**, not solely by completion date.
+- Report completed, open, overdue, and exception counts per cohort.
+- For advanced time-to-event analysis, consider methods handling **right-censored** observations; never present completed-only quantiles as the full distribution without accounting for censoring.
+- Monitor scope and classification shifts as workflows improve.
 
-### 13.2. Không reset đồng hồ qua retry
+### 13.2. Never Reset Clocks Across Retries
 
-Nếu một yêu cầu tới ngày 1, job thất bại ngày 2 và được tạo lại ngày 3, hệ thống không được báo thời gian xử lý từ ngày 3 như thể đó là yêu cầu mới. Có thể đo **thời gian lần retry** riêng, nhưng tổng thời gian vẫn bắt đầu từ sự kiện kích hoạt ban đầu theo định nghĩa.
+If a request arrives on day 1, a job fails on day 2, and a job is recreated on day 3, never measure duration from day 3 as if it were a fresh request. Track **retry duration** separately, while total duration stays anchored to the defined original trigger.
 
-### 13.3. Chia nhỏ một yêu cầu không được làm nhỏ giả tạo thời gian
+### 13.3. Splitting One Request Must Not Artificially Shrink Time
 
-Một yêu cầu xóa tài khoản có thể sinh 25 tác vụ con. Trung bình thời gian 25 task không tương đương thời gian hoàn tất **một yêu cầu của cá nhân**. Cần có ít nhất hai tầng số liệu: **request-level** và **target/task-level**.
+One account deletion may spawn 25 subtasks. The average duration of 25 tasks does not equal the completion time of **one individual's request**. Maintain at least two tiers: **request-level** and **target/task-level**.
 
-## 14. Ví dụ SQL: đo p50/p95 và quá hạn có tính yêu cầu mở
+## 14. SQL Example: Measuring p50/p95 and Overdue Including Open Requests
 
-Ví dụ PostgreSQL giả định bảng:
+PostgreSQL example assuming table:
 
 - `deletion_requests(request_id, request_kind, received_at, due_at, completed_verified_at, disposition)`.
-- `disposition = 'in_scope'` là tập yêu cầu được xác định cần xử lý theo phạm vi đánh giá.
-- Mốc `:as_of`, `:start_at`, `:end_at` là tham số có kiểu thời gian phù hợp, được cung cấp bởi ứng dụng báo cáo.
+- `disposition = 'in_scope'` identifies requests requiring processing within evaluation scope.
+- `:as_of`, `:start_at`, `:end_at` are appropriately typed parameters supplied by the reporting application.
 
 ~~~sql
--- Ví dụ thống kê theo cohort ngày nhận yêu cầu.
--- Không dùng truy vấn này để tự quyết định nghĩa vụ pháp lý.
+-- Example summary by request-receipt cohort.
+-- Do not use this query to determine legal obligations by itself.
 WITH cohort AS (
   SELECT
     request_id,
@@ -488,336 +488,336 @@ SELECT
 FROM durations;
 ~~~
 
-**Giới hạn bắt buộc ghi cạnh báo cáo:**
+**Mandatory limits to display beside reports:**
 
-1. `completed_only_p95_hours` chỉ tính **các yêu cầu đã hoàn tất**, không bao gồm yêu cầu còn mở.
-2. Truy vấn giả định `completed_verified_at` không chứa thời gian tương lai và `disposition` đã được quản trị đúng; nếu có trạng thái hoàn tất lỗi/cần mở lại, phải làm rõ quy tắc.
-3. Nếu đã hoàn thành **sau** mốc `:as_of`, truy vấn không được dùng bản ghi cập nhật sau thời điểm đó để mô phỏng dashboard lịch sử. Cần snapshot trạng thái theo thời gian hoặc event log đáng tin cậy; nếu không, phép đếm `still_open` lịch sử có thể sai.
-4. `due_at` phải được tính từ quy tắc áp dụng cho từng yêu cầu, không tự suy từ một con số cố định.
-5. Nếu có nhiều loại xóa, quốc gia và mức rủi ro khác nhau, nên tách cohort để tránh một tập dễ hoàn thành che khuất tập khó.
+1. `completed_only_p95_hours` covers **completed requests only**, excluding open requests.
+2. The query assumes `completed_verified_at` holds no future timestamps and `disposition` is properly governed; define rules clearly if completions can fail/reopen.
+3. If completed **after** `:as_of`, the query must not reuse post-cutoff updates to simulate historical dashboards. Use point-in-time snapshots or reliable event logs; otherwise historical `still_open` counts will be wrong.
+4. `due_at` must come from applicable per-request rules, never a hardcoded constant.
+5. Across varied deletion types, countries, and risk tiers, split cohorts so easy cases do not mask hard ones.
 
-Một thiết kế báo cáo tốt có thể tính các mốc trên từ **event ledger bất biến theo phiên bản**, để truy xuất được dashboard tại một ngày quá khứ mà không nhầm với dữ liệu đã được cập nhật sau đó.
+A strong reporting design computes these milestones from a **versioned immutable event ledger**, letting you reconstruct past dashboards accurately without leakage from later updates.
 
-## 15. Chỉ tiêu SLO và “error budget” cho quy trình xóa
+## 15. SLO Targets and "Error Budgets" for Deletion Workflows
 
-Ví dụ giả định tổ chức chọn mục tiêu nội bộ:
+Hypothetical internal organizational target:
 
-> “Ít nhất 95% yêu cầu xóa dữ liệu theo chính sách lưu giữ trong nhóm A phải được **xác minh hoàn tất ở các hệ thống hoạt động liên quan** trong 24 giờ kể từ khi đến hạn; không có yêu cầu nào thuộc nhóm có deadline pháp lý bị bỏ qua để đạt mục tiêu đó.”
+> "At least 95% of Group A retention-policy deletions must be **verified complete across relevant active systems** within 24 hours of coming due; zero requests carrying legal deadlines may be skipped to meet that target."
 
-Đây là **mục tiêu nội bộ minh họa**, không phải thời hạn luật định.
+This is an **illustrative internal target**, not a statutory deadline.
 
-Muốn dùng chỉ tiêu, cần ghi:
+To adopt a target, specify:
 
-- Nhóm yêu cầu nào thuộc mẫu số; có bao gồm dữ liệu nhạy cảm và yêu cầu bên thứ ba không?
-- Mốc bắt đầu là `retention_due_at` hay `received_at`?
-- Mốc hoàn tất có bao gồm backup hoặc được theo dõi bằng một cam kết riêng?
-- Trường hợp giữ lại hợp lệ được phân loại và báo ra sao?
-- Khoảng trễ do nhà cung cấp và job lỗi có được tính hay không?
-- Nhóm owner nào nhận cảnh báo khi tiến sát hạn?
+- Which requests belong in the denominator; are sensitive data and third parties included?
+- Does the clock start at `retention_due_at` or `received_at`?
+- Does completion include backups or track them under a separate commitment?
+- How are valid retention exceptions classified and reported?
+- Are vendor delays and job failures counted?
+- Which owners receive alerts as deadlines approach?
 
-**Error budget** là phần không đạt mục tiêu SLO mà tổ chức theo dõi để ưu tiên cải tiến, **không phải giấy phép xử lý quá hạn pháp luật hay để tồn tại rủi ro không được phép**. Một ngoại lệ chứa dữ liệu trẻ em hoặc dữ liệu sức khỏe có thể cần chuyển cấp ngay dù tổng tỷ lệ SLO vẫn rất đẹp.
+An **error budget** tracks the allowable miss margin to prioritize engineering improvements—**not permission to miss legal deadlines or tolerate prohibited risk**. One exception involving children's or health data may need immediate escalation even when aggregate SLO percentages look green.
 
-### 15.1. Ưu tiên theo tác động
+### 15.1. Prioritize by Impact
 
-Không nên chỉ xếp hàng theo thứ tự nhận (*FIFO*) nếu có yêu cầu gần deadline pháp lý, dữ liệu nhạy cảm, dấu hiệu lộ thông tin hoặc một nhà cung cấp không phản hồi. Có thể dùng hàng đợi ưu tiên có kiểm soát, ghi lý do và tránh bỏ đói những yêu cầu bình thường.
+Do not process strictly first-in, first-out (*FIFO*) when some requests approach legal deadlines, involve sensitive data, show exposure risk, or hit unresponsive vendors. Use controlled priority queues with documented rationale while avoiding starving standard requests.
 
-### 15.2. Không cải thiện chỉ số bằng cách thay định nghĩa
+### 15.2. Do Not "Improve" Metrics by Redefining Them
 
-Các cách “cải thiện” sai:
+Wrongful "improvements":
 
-- Đổi `received_at` thành `work_queued_at`.
-- Đưa yêu cầu khó sang trạng thái `excluded` không có căn cứ.
-- Đánh dấu hoàn tất ngay khi gửi lệnh tới vendor.
-- Xóa tạm bản ghi khỏi UI nhưng giữ mọi bản sao.
-- Gộp thời hạn backup chưa purge vào lời khẳng định xóa hoàn tất.
-- Chỉ công bố p50 hoặc số job thành công và giấu backlog.
+- Swapping `received_at` for `work_queued_at`.
+- Moving hard requests to `excluded` without grounds.
+- Marking complete upon sending a request to a vendor.
+- Soft-deleting from UI while retaining all copies.
+- Wrapping unpurged backup windows into claims of full deletion.
+- Publishing only p50 or successful job counts while hiding backlog.
 
-Chỉ số phải giúp **phát hiện sự thật để cải tiến**, không trở thành mục tiêu để chỉnh số liệu.
+Metrics exist to **surface truth for improvement**, not become targets for number-massaging.
 
-## 16. Nhà cung cấp và hệ thống ngoài phạm vi quản trị trực tiếp
+## 16. Vendors and Systems Outside Direct Control
 
-Xóa dữ liệu trong CRM, công cụ marketing, hỗ trợ khách hàng hoặc hệ thống phân tích bên thứ ba thường có các bước bổ sung:
+Deleting data in CRMs, marketing tools, customer support, or third-party analytics involves extra steps:
 
-1. Xác định nhà cung cấp **đã nhận chính xác loại dữ liệu nào**, từ thời điểm nào, theo mục đích nào.
-2. Phân biệt dữ liệu nhà cung cấp xử lý **theo chỉ dẫn của tổ chức** với dữ liệu có thể được xử lý theo vai trò/căn cứ khác.
-3. Gửi yêu cầu qua kênh được phê duyệt, có mã tham chiếu, phạm vi và thời hạn áp dụng.
-4. Ghi `vendor_request_sent_at`, `vendor_action_reported_at` và `vendor_verified_at` riêng.
-5. Xác nhận kết quả bằng API hoặc bằng chứng có kiểm soát; một email trả lời “đã nhận” chưa chắc là bằng chứng xóa.
-6. Theo dõi ngoại lệ, bản sao, backup và giới hạn mà nhà cung cấp đã công bố; chuyển cấp nếu không có chứng cứ đúng hạn.
-7. Cập nhật hợp đồng và yêu cầu kỹ thuật khi phát hiện điểm nghẽn lặp lại.
+1. Identify **exactly which data types** the vendor received, since when, and for which purpose.
+2. Separate data processed **on the organization's instructions** from data handled under other roles/grounds.
+3. Submit requests through approved channels with reference IDs, scope, and applicable deadlines.
+4. Record `vendor_request_sent_at`, `vendor_action_reported_at`, and `vendor_verified_at` separately.
+5. Confirm outcomes via API or controlled evidence; a "received" email reply is not deletion proof.
+6. Track exceptions, copies, backups, and limits disclosed by the vendor; escalate if evidence misses deadlines.
+7. Update contracts and technical requirements when recurring bottlenecks emerge.
 
-Nếu đối tác không cung cấp khả năng xóa hoặc xác minh phù hợp mục đích và nghĩa vụ, **rủi ro cần được giải quyết từ lựa chọn nhà cung cấp và kiến trúc**, không chỉ thêm một dòng “vendor pending” vào dashboard vô thời hạn.
+If a partner cannot delete or verify consistently with purpose and duties, **solve the risk via vendor selection and architecture**, rather than leaving "vendor pending" on a dashboard forever.
 
-## 17. Backup, restore và nguy cơ dữ liệu “hồi sinh”
+## 17. Backups, Restores, and Data "Resurrection" Risk
 
-Backup là phần dễ gây nhầm giữa khả năng phục hồi hệ thống và quyền riêng tư. Một snapshot bất biến có thể không hỗ trợ xóa từng bản ghi mà không phá hỏng khả năng khôi phục hoặc vi phạm một nghĩa vụ giữ lại hợp lệ.
+Backups often confuse system resilience with privacy. An immutable snapshot may not support per-record deletion without breaking recovery or violating valid retention duties.
 
-### 17.1. Kiểm soát thường cần xem xét
+### 17.1. Controls Typically Worth Reviewing
 
-- Lập danh mục loại backup, nơi lưu, quyền đọc, thời hạn và điều kiện hết hạn.
-- Giới hạn truy cập backup; mã hóa và quản lý khóa phù hợp.
-- Ngăn việc dùng backup cho mục đích phân tích hoặc truy cập thường ngày ngoài phạm vi.
-- Ghi trạng thái xóa/hạn chế theo yêu cầu để **áp lại các quyết định khi phục hồi**, trước khi hệ thống được đưa vào phục vụ hoặc xử lý dữ liệu bình thường.
-- Xóa bản sao dự phòng khi đến hạn theo chính sách, có bằng chứng ở mức khả thi.
-- Diễn tập **restore rồi tái áp dụng deletion tombstone**, không chỉ diễn tập phục hồi dữ liệu.
+- Inventory backup types, storage locations, read permissions, retention limits, and expiration rules.
+- Restrict backup access; apply appropriate encryption and key management.
+- Prevent using backups for analytics or routine non-recovery access.
+- Record deletion/restriction states to **re-apply decisions upon restore** before returning systems to normal service or processing.
+- Purge backups on schedule per policy, with feasible evidence.
+- Run **restore-then-reapply deletion tombstone** drills, not just data recovery drills.
 
-### 17.2. Ví dụ rủi ro hồi sinh
+### 17.2. Resurrection Risk Example
 
 ~~~text
-Ngày 01: Người dùng yêu cầu xóa; dữ liệu được xóa khỏi database chính.
-Ngày 03: Replica và index đã được xử lý.
-Ngày 10: Hệ thống restore snapshot cũ có hồ sơ người dùng.
-Ngày 10: Nếu không tái áp dụng quyết định xóa, hồ sơ có thể xuất hiện lại.
+Day 01: User requests deletion; data deleted from primary DB.
+Day 03: Replicas and search indices processed.
+Day 10: System restores an older snapshot containing the user profile.
+Day 10: Without re-applying deletion decisions, the profile reappears.
 ~~~
 
-Không coi “đã xóa ở ngày 03” là bền vững nếu kiến trúc cho phép phục hồi dữ liệu sai mà không có cổng kiểm tra. Cần kiểm tra luồng restore và kiểm soát các job có thể ghi lại dữ liệu.
+Never treat "deleted on Day 03" as durable if architecture allows restoring deleted data without a verification gate. Test restore pipelines and control jobs capable of rewriting stale records.
 
-### 17.3. Báo cáo trung thực về backup
+### 17.3. Honest Reporting on Backups
 
-Một mô hình đo lường có thể tách:
+A measurement model can separate:
 
-- **Thời gian loại khỏi hệ thống hoạt động và chặn xử lý tiếp**.
-- **Thời gian đảm bảo backup không thể làm dữ liệu tái xuất** theo kiểm soát khôi phục.
-- **Thời gian purge bản sao dự phòng** theo chu kỳ.
+- **Time to remove from active systems and block further processing.**
+- **Time ensuring backups cannot resurrect data** via recovery controls.
+- **Time to purge backup copies** per cycle.
 
-Cách giải thích cuối cùng trong thông báo đối với cá nhân phải được đánh giá theo luật áp dụng và khả năng kỹ thuật thực tế; không tự xem việc “còn trong backup” luôn được phép hoặc luôn là vi phạm.
+Final wording in notices to individuals must be evaluated under applicable law and actual technical capability; never assume "still in backups" is always allowed or always a violation.
 
-## 18. Hàng đợi, retry, hệ thống offline và dữ liệu được tạo lại
+## 18. Queues, Retries, Offline Devices, and Regenerated Data
 
-### 18.1. Xóa phải idempotent
+### 18.1. Deletion Must Be Idempotent
 
-Một yêu cầu xóa có thể được gửi lặp lại do timeout. Thao tác nên **idempotent**: lặp lại không tạo lại dữ liệu hoặc phá hỏng trạng thái của chủ thể khác. Khi một đích báo “không còn dữ liệu”, vẫn cần xác minh đó đúng phạm vi và không phải lỗi truy vấn.
+A deletion request may be retried after timeouts. Operations must be **idempotent**: repeating them must not recreate data or corrupt another subject's state. When a destination reports "no data left," verify scope accuracy rather than a query bug.
 
-### 18.2. Chống xử lý thông điệp cũ sau xóa
+### 18.2. Prevent Replaying Stale Messages Post-Deletion
 
-Nếu một message `profile-updated` được tạo trước yêu cầu xóa nhưng xử lý sau đó, nó có thể tạo lại hồ sơ. Cần quy tắc thứ tự sự kiện, version hoặc tombstone để chặn việc phục hồi dữ liệu ngoài ý muốn. Dữ liệu tombstone cũng là dữ liệu có thể liên quan tới cá nhân và phải được tối thiểu hóa, quản lý thời hạn và mục đích.
+If a `profile-updated` message emitted before deletion arrives afterward, it can recreate the profile. Use event ordering, versioning, or tombstones to block accidental resurrection. Tombstones themselves can link to individuals, so minimize them and govern their retention and purpose.
 
-### 18.3. Thiết bị offline
+### 18.3. Offline Devices
 
-Ứng dụng di động có thể giữ cache hoặc dữ liệu offline. Khi nhận lựa chọn xóa, hệ thống cần quy định việc đồng bộ trạng thái, cơ chế hết hạn và xử lý dữ liệu trên thiết bị mà tổ chức thực sự có thể quản lý. Không hứa “đã xóa trên mọi thiết bị” nếu không thể kiểm chứng một thiết bị không kết nối.
+Mobile apps may hold caches or offline data. Upon receiving deletion choices, define state synchronization, expiry mechanisms, and data handling on devices the organization can actually manage. Never promise "deleted on every device" if disconnected devices cannot be verified.
 
-### 18.4. Thao tác thất bại
+### 18.4. Failed Operations
 
-Khi một đích lỗi, hệ thống nên:
+When a destination fails, the system should:
 
-- Ghi mã lỗi kỹ thuật không chứa PII thô.
-- Duy trì mốc `received_at` gốc và deadline.
-- Retry với backoff và giới hạn hợp lý, tránh liên tục làm tăng tác động.
-- Có owner và tuyến chuyển cấp khi lỗi kéo dài.
-- Giữ trạng thái yêu cầu là **chưa hoàn tất** trong phạm vi điều kiện còn thiếu.
-- Kiểm tra lại sau khi sửa, thay vì chỉ đóng ticket vì retry trả HTTP 202.
+- Log technical error codes free of raw PII.
+- Preserve original `received_at` and deadline.
+- Retry with bounded backoff to avoid compounding impact.
+- Maintain clear owners and escalation paths for persistent failures.
+- Keep request status **incomplete** where required criteria remain unmet.
+- Retest after fixes instead of closing tickets just because a retry returned HTTP 202.
 
-## 19. Đo lỗi và kiểm tra tính đúng của thao tác xóa
+## 19. Measuring Errors and Testing Deletion Accuracy
 
-Tốc độ không được lấn át tính đầy đủ và tính chính xác. Hãy xây ma trận kiểm thử gồm cả happy path và tình huống cạnh tranh.
+Speed must never override completeness and accuracy. Build a test matrix covering both happy paths and race conditions.
 
-| Test ID | Tình huống | Kỳ vọng |
-|---|---|---|
-| DEL-01 | Một người dùng có dữ liệu ở DB chính và replica | Chỉ hoàn tất khi cả hai đích trong phạm vi được xác minh |
-| DEL-02 | Cache giữ bản sao sau khi DB đã xóa | Không thể đọc dữ liệu cũ qua API/cache; nếu còn thì trạng thái chưa hoàn tất |
-| DEL-03 | Search index cập nhật chậm | Không báo hoàn tất sớm; theo dõi độ trễ |
-| DEL-04 | Vendor trả “đã nhận”, chưa có kết quả xóa | Trạng thái đang chờ; có thời hạn và chuyển cấp |
-| DEL-05 | Job lỗi rồi retry | Dùng timestamp gốc; không tạo yêu cầu mới làm nhỏ thời gian |
-| DEL-06 | Worker xử lý sự kiện cũ sau khi xóa | Không tái tạo dữ liệu đã xóa trái chính sách |
-| DEL-07 | Restore backup cũ | Có cổng tái áp dụng quyết định xóa và xác minh trước khi phục vụ |
-| DEL-08 | Người dùng có hai tài khoản | Ánh xạ và phạm vi đúng theo quyền, không xóa thiếu hoặc quá phạm vi |
-| DEL-09 | Tài khoản gia đình có nhiều chủ thể | Không xóa nhầm dữ liệu của người không thuộc yêu cầu |
-| DEL-10 | Dữ liệu cần giữ theo căn cứ pháp lý riêng | Có quyết định, hạn chế xử lý và phản hồi đúng; không báo xóa toàn bộ |
-| DEL-11 | Hai yêu cầu xóa trùng | Idempotent; không nhân đôi bộ đếm hoàn tất |
-| DEL-12 | Thiết bị offline gửi đồng bộ cũ | Không làm hồ sơ bị xóa xuất hiện lại trong hệ thống hoạt động |
-| DEL-13 | Đến kỳ purge retention hàng loạt | Tính đúng cohort và không bỏ sót object/file dẫn xuất |
-| DEL-14 | Yêu cầu hoàn tất sau deadline | Vẫn ghi là hoàn tất muộn trong thống kê, không reset due_at |
-| DEL-15 | Truy vấn dashboard chỉ tính các bản ghi đã đóng | Báo cáo vẫn hiện backlog, tuổi yêu cầu đang mở |
-| DEL-16 | Bản export/HAR chứa dữ liệu nhạy cảm | Bằng chứng kiểm thử không làm rò dữ liệu thật |
+| Test ID | Scenario | Expectation |
+| --- | --- | --- |
+| `DEL-01` | User has data in primary DB and replica | Complete only when both in-scope targets verify |
+| `DEL-02` | Cache holds copy after DB deletion | Old data unreadable via API/cache; if readable, status incomplete |
+| `DEL-03` | Search index updates slowly | Do not mark complete early; track sync lag |
+| `DEL-04` | Vendor replies "received," no deletion result | Status stays pending with deadline and escalation |
+| `DEL-05` | Job fails and retries | Keep original timestamp; never spawn fresh request shrinking duration |
+| `DEL-06` | Worker processes stale pre-deletion event | Does not recreate deleted data against policy |
+| `DEL-07` | Old backup restored | Gate re-applies deletion decisions and verifies before serving |
+| `DEL-08` | User holds two accounts | Accurate identity mapping and scoped deletion; no under/over-deletion |
+| `DEL-09` | Family account with multiple subjects | Does not mistakenly delete unrequested person's data |
+| `DEL-10` | Data retained on separate legal grounds | Grounded decision, restricted processing, accurate reply; never claim full deletion |
+| `DEL-11` | Duplicate deletion requests | Idempotent; does not double-count completions |
+| `DEL-12` | Offline device sends stale sync | Does not resurrect deleted profile in live systems |
+| `DEL-13` | Bulk retention purge cycle | Accurate cohort counting; no missed objects/derived files |
+| `DEL-14` | Request completes past deadline | Recorded as late completion in metrics; never reset `due_at` |
+| `DEL-15` | Dashboard query covers only closed records | Report still surfaces open backlog and open request age |
+| `DEL-16` | Export/HAR captures contain sensitive data | Test evidence leaks no real data |
 
-### 19.1. Kiểm thử âm tính quan trọng thế nào?
+### 19.1. Why Negative Testing Matters
 
-Một câu lệnh `DELETE` trả “1 row affected” chỉ chứng minh có một hàng bị tác động trong một giao dịch, không chứng minh mọi bản sao/đường truy cập đều đã xử lý. Kiểm thử âm tính nên dùng dữ liệu giả và xác nhận không còn truy xuất được dữ liệu tại các đường đã được liệt kê, trong thời điểm phù hợp với chính sách. Chỉ dựa vào một truy vấn ở DB chính là thiếu.
+A `DELETE` statement returning "1 row affected" proves only one row changed in one transaction—not that all copies and access paths are clean. Negative tests using synthetic data should confirm data is no longer retrievable across listed paths within policy timeframes. Checking only the primary DB is insufficient.
 
-### 19.2. Đo tính đúng trước khi tối ưu thời gian
+### 19.2. Measure Accuracy Before Optimizing Speed
 
-Nếu 99% job xong trong 5 phút nhưng 10% người dùng vẫn tìm được dữ liệu ở search index vì manifest thiếu, thì công việc ưu tiên là **sửa độ bao phủ và điều kiện hoàn tất**, không phải tăng số worker để đạt 3 phút.
+If 99% of jobs finish in 5 minutes yet 10% of users remain searchable because the manifest missed an index, priority belongs on **fixing coverage and completion criteria**, not adding workers to hit 3 minutes.
 
-## 20. Dashboard hiệu quả: trả lời được cả tốc độ lẫn sự thật
+## 20. Effective Dashboards: Answering Both Speed and Truth
 
-Một dashboard vận hành có thể có bốn lớp:
+An operational dashboard can span four layers:
 
-### 20.1. Lớp tổng quan
+### 20.1. Overview Layer
 
-- Số yêu cầu nhận theo ngày/tuần, tách DSAR và retention.
-- Số đã xác minh hoàn tất; số chưa hoàn tất; số từ chối/hạn chế hợp lệ.
-- Tỷ lệ đúng hạn, tỷ lệ quá hạn hiện tại và số yêu cầu cần chuyển cấp.
-- p50/p95 của **những yêu cầu đã hoàn tất**, kèm kích thước mẫu.
+- Requests received per day/week, separating DSAR and retention.
+- Verified completed, incomplete, and validly refused/restricted counts.
+- On-time rate, current overdue rate, and requests needing escalation.
+- p50/p95 of **completed requests**, paired with sample size.
 
-### 20.2. Lớp phân rã
+### 20.2. Breakdown Layer
 
-- Thời gian triage, queue, thao tác ở nguồn, đồng bộ replica/index/cache và xác minh vendor.
-- Nhóm dữ liệu: hồ sơ, vị trí, sức khỏe, log, hình ảnh và dữ liệu trẻ em.
-- Owner/hệ thống: tìm điểm nghẽn theo nhóm chịu trách nhiệm mà không cần tiết lộ danh tính cá nhân.
-- Yêu cầu có backup chưa purge và ngày dự kiến xử lý theo chính sách.
+- Latency across triage, queue, source operations, replica/index/cache sync, and vendor verification.
+- Data groups: profile, location, health, logs, images, and children's data.
+- Owner/system: locate bottlenecks by responsible team without exposing personal identities.
+- Requests with unpurged backups and scheduled policy purge dates.
 
-### 20.3. Lớp độ tin cậy
+### 20.3. Reliability Layer
 
-- Tỷ lệ tác vụ có bằng chứng, tỷ lệ manifest đầy đủ, kết quả đối soát.
-- Tỷ lệ quyền trả về trạng thái `blocked`, retry lặp lại và chờ xác nhận đối tác.
-- Số sự cố dữ liệu hồi sinh sau restore hoặc event cũ.
-- Phần hệ thống chưa kiểm kê và thay đổi nguồn dữ liệu chưa cập nhật workflow.
+- Task evidence coverage, manifest completeness, reconciliation outcomes.
+- Rate of `blocked` tasks, repeated retries, and pending partner confirmations.
+- Resurrection incidents after restores or stale events.
+- Uninventoried system portions and source schema changes missing workflow updates.
 
-### 20.4. Lớp hành động
+### 20.4. Action Layer
 
-- Danh sách ticket cần xử lý theo ID nội bộ, tuổi, độ ưu tiên, owner và deadline.
-- Cảnh báo sắp đến hạn, quá hạn và vendor không phản hồi.
-- Hạng mục cải tiến, biện pháp kiểm chứng và ngày xác nhận hiệu quả.
+- Actionable tickets by internal ID, age, priority, owner, and deadline.
+- Near-due, overdue, and unresponsive-vendor alerts.
+- Improvement items, verification measures, and effectiveness sign-off dates.
 
-**Không đưa email, tên, số giấy tờ, tọa độ hoặc nội dung hồ sơ vào bảng tổng quan rộng.** Người điều tra cần chi tiết cá nhân phải tra cứu theo kênh được phân quyền, có audit và chỉ hiện dữ liệu cần thiết.
+**Never put emails, names, ID numbers, coordinates, or profile contents on broad overview tables.** Investigators needing personal details query through role-scoped, audited channels showing only necessary data.
 
-## 21. Phân tích nguyên nhân gốc và vòng lặp cải tiến
+## 21. Root Cause Analysis and Improvement Loop
 
-Khi p95 tăng hoặc backlog kéo dài, không nên chỉ tăng cấu hình timeout hoặc số worker rồi coi là xong. Cần phân tích **đích nào làm chậm, lý do nào lặp lại và tác động đến người dùng ra sao**.
+When p95 climbs or backlog lingers, never just bump timeouts or worker counts and call it done. Analyze **which targets lag, which causes repeat, and how users are affected**.
 
-Một quy trình cải tiến:
+An improvement workflow:
 
-1. **Phát hiện:** Cảnh báo p95 vượt ngưỡng nội bộ, tỷ lệ quá hạn tăng hoặc một vendor còn pending lâu.
-2. **Khoanh vùng:** Tách theo loại yêu cầu, cohort nhận, đích, độ nhạy và phiên bản hệ thống.
-3. **Đo nguyên nhân:** Chờ xác minh danh tính, thiếu inventory, job bị nghẽn, quyền xóa chưa cấp, API vendor chậm, backup hoặc retry loop?
-4. **Tìm thay đổi thiết kế:** Xóa ngay tại nguồn thay vì đợi batch, giảm số bản sao cần tạo, chuẩn hóa API xóa, TTL hợp lý, tách kênh ưu tiên.
-5. **Đánh giá rủi ro:** Thay đổi nào có thể xóa nhầm hoặc làm mất bằng chứng phải được rà soát; không đánh đổi tính đúng lấy tốc độ.
-6. **Triển khai thử:** Dùng tài khoản và dữ liệu giả, đo trước/sau cùng định nghĩa metric.
-7. **Theo dõi:** Kiểm tra cohort mới, backlog cũ, retry và tần suất lỗi.
-8. **Tài liệu hóa:** Cập nhật inventory, DPIA/PIA khi cần, chính sách retention, quy trình quyền chủ thể và runbook.
+1. **Detect:** alerts on p95 exceeding internal thresholds, rising overdue rates, or stalled vendors.
+2. **Isolate:** slice by request type, receipt cohort, destination, sensitivity, and system version.
+3. **Measure cause:** identity verification wait, missing inventory, stalled jobs, missing delete permissions, slow vendor APIs, backups, or retry loops?
+4. **Find design fixes:** delete immediately at source instead of waiting on batches, reduce copies created, standardize deletion APIs, tune TTLs, create priority lanes.
+5. **Assess risk:** review any change that could over-delete or destroy evidence; never trade accuracy for speed.
+6. **Pilot safely:** test with synthetic accounts and data; measure before/after with identical metric definitions.
+7. **Monitor:** track new cohorts, old backlog, retries, and error rates.
+8. **Document:** update inventory, DPIA/PIA if needed, retention policies, rights workflows, and runbooks.
 
-### 21.1. Phân biệt cải tiến thực và “cải tiến trên dashboard”
+### 21.1. Separating Real Improvement from "Dashboard Improvement"
 
-Nếu tốc độ tốt hơn vì loại yêu cầu chậm khỏi dữ liệu đo, đó không phải cải tiến. Một thay đổi đáng tin phải đồng thời tăng **tỷ lệ hoàn tất đúng, có bằng chứng**, giảm backlog/độ trễ và không tăng các lỗi xóa nhầm, xóa thiếu hoặc dữ liệu hồi sinh.
+If speed improves by dropping slow requests from measurement data, that is not improvement. A credible fix simultaneously raises **evidenced, accurate completion rates**, cuts backlog/latency, and avoids increasing over-deletion, under-deletion, or data resurrection.
 
-### 21.2. Kiểm soát thay đổi dữ liệu
+### 21.2. Controlling Data Changes
 
-Bất cứ khi nào thêm dịch vụ, bảng mới, đối tác hay mô hình AI có thể lưu hoặc suy luận dữ liệu cá nhân, checklist phát hành cần hỏi: **“Đường xóa của dữ liệu mới nằm ở đâu, ai sở hữu, làm thế nào để kiểm chứng và phép đo có bao gồm nó chưa?”** Nếu câu trả lời chưa có, tiêu chí hoàn tất xóa cũ không còn đầy đủ.
+Whenever adding a service, table, partner, or AI model that stores or infers personal data, release checklists must ask: **"Where is the deletion path for this new data, who owns it, how is it verified, and does measurement include it?"** Until answered, old completion criteria are incomplete.
 
-## 22. Tình huống thực hành: xóa tài khoản học tập và dữ liệu liên quan
+## 22. Practical Scenario: Deleting a Learning Account and Linked Data
 
-**Bối cảnh giả định:** Một nền tảng học tập hỗ trợ tài khoản người lớn và trẻ em theo phạm vi dịch vụ. Khi có yêu cầu xóa hợp lệ, hệ thống cần đánh giá dữ liệu hồ sơ, lịch sử bài học, event analytics, file bài nộp, email marketing, backup và một nhà cung cấp xử lý file.
+**Hypothetical context:** a learning platform supports adult and minor accounts within service scope. Upon a valid deletion request, the system must evaluate profile data, lesson history, analytics events, assignment files, marketing emails, backups, and a file-processing vendor.
 
-### 22.1. Trước khi cải tiến
+### 22.1. Before Improvement
 
-Nhóm kỹ thuật báo cáo:
+Engineering reported:
 
-> “Thời gian xóa trung bình chỉ 0,8 giây.”
+> "Average deletion time is only 0.8 seconds."
 
-Nhưng phép đo được lấy từ thời gian `DELETE FROM users`. Những điều sau chưa được kiểm tra:
+Yet that figure timed only `DELETE FROM users`. The following went unchecked:
 
-- Search index hiển thị hồ sơ cũ trong vài giờ.
-- File bài nộp có thể còn trong object storage.
-- Một job marketing đã được xếp lịch tiếp tục gửi thư.
-- Nhà cung cấp OCR giữ file và bản trích dữ liệu.
-- Backup có khả năng phục hồi hồ sơ đã xóa.
-- Một yêu cầu có thể liên quan hồ sơ của trẻ, yêu cầu thẩm quyền và lưu giữ khác.
+- Search index still displayed old profiles for hours.
+- Assignment files remained in object storage.
+- Scheduled marketing jobs kept sending emails.
+- OCR vendor retained files and extracted text.
+- Backups could restore deleted profiles.
+- Some requests involved children's profiles with distinct authority and retention needs.
 
-### 22.2. Thiết kế đo lường mới
+### 22.2. New Measurement Design
 
-Nhóm thống nhất:
+The team agreed to:
 
-- Ghi `received_at` ngay khi nhận yêu cầu, kèm mã công việc không chứa PII.
-- Xác thực thẩm quyền và phân loại dữ liệu được yêu cầu, dữ liệu giữ lại hợp lệ.
-- Tạo manifest đích: profile DB, learning DB, search, object storage, marketing provider, OCR provider, queue và kiểm soát backup.
-- Đo từng `target_verified_at`, lập timeout, retry và chuyển cấp rõ.
-- Chỉ chốt `completed_verified_at` cho **phạm vi xóa đã được xác minh**.
-- Theo dõi **backup purge** riêng, ghi giới hạn trong phản hồi theo quy định và không hứa “mọi bản sao đã bị xóa” khi chưa có bằng chứng.
-- Bảo vệ dữ liệu nhận diện trẻ/người đại diện trong hồ sơ điều tra.
+- Record `received_at` immediately upon receipt with a PII-free job ID.
+- Verify authority and classify requested data vs. valid retained data.
+- Generate target manifest: profile DB, learning DB, search, object storage, marketing provider, OCR provider, queues, and backup controls.
+- Track per-target `target_verified_at` with clear timeouts, retries, and escalations.
+- Set `completed_verified_at` only for **verified deletion scope**.
+- Track **backup purge** separately, stating limits in user replies per rules and never promising "every copy deleted" without proof.
+- Protect child/guardian identities in investigation records.
 
-### 22.3. Kết quả minh họa
+### 22.3. Illustrative Results
 
-| Hạng mục | Trước cải tiến | Sau cải tiến |
-|---|---|---|
-| Thời gian báo cáo | 0,8 giây chỉ tại DB chính | Thời gian end-to-end theo yêu cầu và phạm vi |
-| Đích được bao phủ | Một bảng | DB, index, file, queue, vendor và backup workflow |
-| Yêu cầu chưa xong | Không xuất hiện trong báo cáo | Hiển thị theo tuổi, owner và deadline |
-| Xác nhận vendor | Không có | Có trạng thái chờ, xác nhận và bằng chứng |
-| Ngăn dữ liệu hồi sinh | Chưa kiểm tra | Diễn tập restore và replay queue |
-| Rủi ro xóa nhầm | Không đo | Kiểm tra tenant, chủ thể và loại dữ liệu |
-| Báo cáo quyền riêng tư | “Đã xóa mọi nơi” | Trình bày đúng phạm vi, ngoại lệ và những bản sao còn theo quy trình |
+| Item | Before Improvement | After Improvement |
+| --- | --- | --- |
+| Reported time | 0.8 seconds at primary DB only | End-to-end time by request and scope |
+| Covered targets | One table | DB, index, files, queues, vendors, and backup workflow |
+| Unfinished requests | Invisible in reports | Surfaced by age, owner, and deadline |
+| Vendor confirmation | None | Pending, confirmed, and evidenced statuses |
+| Anti-resurrection | Untested | Restore and queue-replay drills |
+| Over-deletion risk | Unmeasured | Tenant, subject, and data-type checks |
+| Privacy reporting | "Deleted everywhere" | Accurately states scope, exceptions, and process-bound copies |
 
-### 22.4. Kết luận tình huống
+### 22.4. Scenario Conclusion
 
-“0,8 giây” là một chỉ số kỹ thuật hữu ích cho **một thao tác**, nhưng không phải **thời gian hoàn tất xóa dữ liệu**. Sau cải tiến, thời gian công bố có thể tăng lên vì **đo đúng hơn**, đồng thời rủi ro thực tế được kiểm soát tốt hơn. Đây là cải tiến về tính trung thực và trách nhiệm giải trình, không phải suy giảm năng lực.
+"0.8 seconds" is a useful technical metric for **one operation**, not **data deletion completion time**. After improvement, reported times may rise because **measurement became honest**, while actual risk drops under better control. That is progress in integrity and accountability, not a regression.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài tập A — Chọn thời điểm kết thúc
+### Exercise A — Choosing the End Timestamp
 
-Một yêu cầu đến lúc 09:00; DB xóa lúc 09:02; search index cập nhật lúc 10:30; nhà cung cấp xác nhận lúc 17:00; backup chờ purge theo lịch.
+A request arrives at 09:00; DB deletes at 09:02; search index updates at 10:30; vendor confirms at 17:00; backups await scheduled purge.
 
-**Câu hỏi:** Có thể báo “hoàn tất sau 2 phút” không? Những mốc nào cần công bố và giám sát?
+**Question:** Can you report "completed in 2 minutes"? Which milestones should be published and monitored?
 
-**Gợi ý:** 2 phút chỉ là latency DB chính. Xác minh từng đích, kiểm tra nghĩa vụ và phạm vi, xác định trạng thái backup riêng; chỉ tuyên bố hoàn tất phần được chứng minh, không gộp ngầm các bản sao chưa xử lý.
+**Hint:** 2 minutes is only primary DB latency. Verify each destination, check duties and scope, track backup state separately; claim completion only for proven scope without quietly hiding unhandled copies.
 
-### Bài tập B — Chỉ số p95 đánh lừa
+### Exercise B — Misleading p95
 
-Có 95 yêu cầu hoàn tất trong 4 giờ; 5 yêu cầu chưa hoàn tất đã quá hạn 10 ngày. Dashboard chỉ báo p95 của yêu cầu hoàn tất là 4 giờ.
+Ninety-five requests completed in 4 hours; 5 open requests are 10 days overdue. The dashboard reports only completed-request p95 of 4 hours.
 
-**Câu hỏi:** Chỉ số này nói được và không nói được điều gì? Nên thêm chỉ số nào?
+**Question:** What does this metric tell and fail to tell? What metrics should be added?
 
-**Gợi ý:** Nó phản ánh thời gian của nhóm đã hoàn tất, không phản ánh nhóm mở. Thêm cohort theo ngày nhận, số đang mở, số quá hạn, tuổi yêu cầu mở, trạng thái đích lỗi và tỷ lệ hoàn tất có xác minh.
+**Hint:** It describes finished items only, ignoring open ones. Add receipt-date cohorts, open count, overdue count, open request age, failing target statuses, and verified completion rate.
 
-### Bài tập C — Dữ liệu hồi sinh
+### Exercise C — Resurrected Data
 
-Một hệ thống restore backup từ tháng trước và dữ liệu của người đã yêu cầu xóa xuất hiện lại.
+A system restores last month's backup and previously deleted user data reappears.
 
-**Câu hỏi:** Điểm kiểm soát nào đã thiếu? Điều này ảnh hưởng thế nào đến đánh giá hoàn tất xóa?
+**Question:** Which control was missing? How does this affect deletion completion claims?
 
-**Gợi ý:** Cần quy trình tái áp dụng deletion tombstone và xác minh sau restore trước khi phục vụ; điều tra tác động, sửa runbook, kiểm thử hồi quy và đánh giá lại độ tin cậy của kết luận trước đây.
+**Hint:** Needs a post-restore deletion-tombstone reapplication and verification gate before serving; investigate impact, update runbooks, regression-test, and reassess confidence in past completion claims.
 
-### Bài tập D — Nhà cung cấp trả email xác nhận
+### Exercise D — Vendor Replies with Receipt Email
 
-Vendor trả “đã nhận yêu cầu” trong vòng 2 giờ, nhưng không cung cấp thông tin tác vụ xóa hoặc kết quả kiểm tra.
+A vendor replies "request received" within 2 hours but provides no deletion job details or check results.
 
-**Câu hỏi:** Có thể dùng timestamp email làm `vendor_verified_at` không? Làm thế nào giảm điểm nghẽn?
+**Question:** Can the email timestamp serve as `vendor_verified_at`? How do you reduce this bottleneck?
 
-**Gợi ý:** Không nên nhầm thời điểm tiếp nhận với bằng chứng hoàn tất; cần định nghĩa acknowledgement đủ mạnh, API kiểm tra, hợp đồng, hạn phản hồi và tuyến chuyển cấp; xem xét thiết kế giảm dữ liệu gửi cho vendor.
+**Hint:** Do not confuse receipt with completion proof; define strong acknowledgments, verification APIs, contracts, response deadlines, and escalation paths; review minimizing data sent to vendors.
 
-### Bài tập E — Yêu cầu có ngoại lệ giữ lại
+### Exercise E — Request with Retention Exception
 
-Một khách hàng yêu cầu xóa toàn bộ dữ liệu, nhưng một phần thông tin giao dịch phải được giữ theo nghĩa vụ phù hợp.
+A customer requests full deletion, yet part of their transaction data must be kept under applicable obligations.
 
-**Câu hỏi:** Ghi kết quả và thời gian ra sao để không nhầm lẫn?
+**Question:** How should outcome and timing be recorded without confusion?
 
-**Gợi ý:** Tách phần được xóa, phần giữ lại có căn cứ và hạn chế xử lý, phản hồi người dùng, lưu bằng chứng quyết định và không dùng trạng thái “đã xóa tất cả”.
+**Hint:** Separate deleted parts from grounded retained/restricted parts, inform the user, retain decision evidence, and avoid labeling "all deleted."
 
-## 24. Checklist vận hành và đo lường
+## 24. Operational and Measurement Checklist
 
-- [ ] Đã định nghĩa chính xác yêu cầu nào tính vào metric và mốc thời gian bắt đầu/kết thúc.
-- [ ] Tách thời hạn pháp luật, hạn phản hồi, SLA/SLO nội bộ và tuổi tác vụ kỹ thuật.
-- [ ] Có inventory, lineage và owner cho database, replica, index, cache, log, file, job, vendor và backup.
-- [ ] Mỗi yêu cầu có phạm vi, chủ thể/tenant, mục đích và phần giữ lại hợp lệ được quyết định đúng thẩm quyền.
-- [ ] Manifest đầy đủ các đích cần xử lý và có mã đích riêng, không chứa PII thô.
-- [ ] `completed_verified_at` chỉ được tạo khi đạt các tiêu chí có chứng cứ cho phạm vi đó.
-- [ ] Không coi HTTP 200, xóa khỏi UI hoặc xóa DB chính là bằng chứng xóa mọi nơi.
-- [ ] Có kiểm soát retry/idempotency, chống dữ liệu tái xuất qua queue, sync và restore.
-- [ ] Backup và các phần được phép giữ lại có trạng thái, kiểm soát, hạn lưu và báo cáo rõ.
-- [ ] Có cơ chế xác minh nhà cung cấp, không nhầm nhận yêu cầu với kết quả xóa.
-- [ ] Dashboard có p50/p95, số mẫu, số đang mở, tuổi yêu cầu mở, đúng hạn và quá hạn.
-- [ ] Dashboard theo cohort nhận yêu cầu, không chỉ theo ngày job hoàn tất.
-- [ ] Không reset timestamp gốc hoặc loại yêu cầu khó khỏi mẫu số để đạt SLO.
-- [ ] Có cảnh báo gần hạn, quá hạn, tác vụ bị chặn, vendor không phản hồi và dữ liệu hồi sinh.
-- [ ] Có kiểm thử xóa nhầm, sai tenant, dữ liệu nhiều tài khoản, ngoại lệ giữ lại và backup restore.
-- [ ] Có bảo vệ bằng chứng điều tra; chỉ ghi mã tham chiếu và dữ liệu cần thiết.
-- [ ] Có quy trình báo cáo, xử lý và đánh giá lại khi hệ thống thêm nguồn dữ liệu mới.
-- [ ] Chủ sở hữu rủi ro, SLA nội bộ và quy trình chuyển cấp đã được xác định.
-- [ ] Chỉ báo cáo “đã hoàn tất” trong phạm vi thực sự xác minh, tránh phát biểu vượt bằng chứng.
-- [ ] Các cải tiến được đo trước/sau bằng cùng định nghĩa và không làm tăng lỗi xóa thiếu hoặc xóa thừa.
+- [ ] Exactly defined which requests count in metrics and start/end timestamps.
+- [ ] Separated legal deadlines, response limits, internal SLAs/SLOs, and technical task ages.
+- [ ] Maintained inventory, lineage, and owners across DBs, replicas, indices, caches, logs, files, jobs, vendors, and backups.
+- [ ] Every request has scope, subject/tenant, purpose, and valid retention determined by proper authority.
+- [ ] Manifest covers all required targets with distinct target codes, free of raw PII.
+- [ ] `completed_verified_at` is set only when evidenced criteria pass for that scope.
+- [ ] Never equate HTTP 200, UI deletion, or primary DB deletion with universal deletion.
+- [ ] Controls cover retries/idempotency and prevent resurrection via queues, syncs, and restores.
+- [ ] Backups and permitted retained portions have explicit statuses, controls, retention limits, and reporting.
+- [ ] Vendor verification exists, never confusing request receipt with deletion proof.
+- [ ] Dashboard displays p50/p95, sample counts, open counts, open age, on-time, and overdue metrics.
+- [ ] Dashboard tracks receipt-date cohorts, not just job-completion dates.
+- [ ] Never reset original timestamps or drop hard requests from denominators to hit SLOs.
+- [ ] Alerts exist for near-due, overdue, blocked tasks, unresponsive vendors, and data resurrection.
+- [ ] Tests cover mis-deletion, cross-tenant, multi-account, retention exceptions, and backup restores.
+- [ ] Investigation evidence is protected, recording only reference IDs and necessary data.
+- [ ] Processes exist to report, handle, and re-evaluate when systems add new data sources.
+- [ ] Risk owners, internal SLAs, and escalation paths are defined.
+- [ ] Report "completed" only within verified scope, avoiding claims beyond evidence.
+- [ ] Improvements are measured before/after with identical definitions without raising under/over-deletion errors.
 
-## 25. Ghi nhớ
+## 25. Takeaways
 
-**Thời gian hoàn tất xóa dữ liệu không phải thời gian chạy một câu lệnh `DELETE`**. Nó là thời gian từ sự kiện kích hoạt phù hợp đến khi hoạt động xử lý và các bản sao **trong phạm vi nghĩa vụ đã xác định** đạt tiêu chí xử lý/xác minh được phê duyệt. Mọi ngoại lệ, bản backup còn chờ purge hoặc nhà cung cấp chưa xác minh phải được ghi riêng và mô tả trung thực.
+**Data deletion completion time is not the runtime of a `DELETE` statement.** It spans from the appropriate trigger until processing activities and copies **within defined obligation scope** meet approved handling/verification criteria. Exceptions, pending backup purges, and unverified vendors must be tracked separately and described honestly.
 
-Đo lường tốt đòi hỏi **đúng định nghĩa, đúng mẫu số, đúng bằng chứng và đúng phạm vi**. Hãy xem p50/p95 cùng backlog, tuổi yêu cầu đang mở, tỷ lệ quá hạn và chất lượng xóa; sau đó dùng các điểm nghẽn để cải thiện kiến trúc, data minimization, quản lý chia sẻ, lưu giữ và thực hiện quyền của chủ thể dữ liệu. Đây là phần thực hành của Privacy by Design và trách nhiệm giải trình trong học phần SECURITY_DATA_PROTECTION_PRIVACY.
+Sound measurement demands **accurate definitions, accurate denominators, accurate evidence, and accurate scope**. Read p50/p95 alongside open backlog, open age, overdue rates, and deletion quality; then use bottlenecks to improve architecture, data minimization, sharing governance, retention, and data subject rights execution. This puts Privacy by Design and accountability into practice within the `SECURITY_DATA_PROTECTION_PRIVACY` module.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- **GDPR — Quy định (EU) 2016/679:** Điều 5 (nguyên tắc giới hạn lưu giữ và trách nhiệm giải trình), Điều 12 (minh bạch và thời hạn phản hồi yêu cầu), Điều 17 (quyền xóa và các ngoại lệ), Điều 19 (thông báo cho bên nhận trong trường hợp áp dụng), Điều 25 (theo thiết kế), Điều 28 (bên xử lý dữ liệu). https://eur-lex.europa.eu/eli/reg/2016/679/oj
-- **NIST Privacy Framework:** quản trị rủi ro quyền riêng tư theo vòng đời dữ liệu. https://www.nist.gov/privacy-framework
-- **NIST SP 800-88 — Guidelines for Media Sanitization:** tham khảo phương pháp loại bỏ dữ liệu theo loại phương tiện và bối cảnh; đối chiếu phiên bản đang áp dụng. https://csrc.nist.gov/pubs/sp/800/88/r1/final
-- **NIST SP 800-53 — Security and Privacy Controls:** các nhóm kiểm soát quản lý dữ liệu, quyền truy cập, kiểm toán và bảo vệ thông tin. https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final
-- **Google SRE — Service Level Objectives:** khái niệm SLI/SLO và cách đọc độ tin cậy dịch vụ. https://sre.google/sre-book/service-level-objectives/
+- **GDPR — Regulation (EU) 2016/679:** Article 5 (storage limitation and accountability), Article 12 (transparency and request timelines), Article 17 (right to erasure and exceptions), Article 19 (recipient notification where applicable), Article 25 (by design), Article 28 (processors). https://eur-lex.europa.eu/eli/reg/2016/679/oj
+- **NIST Privacy Framework:** lifecycle-based privacy risk management. https://www.nist.gov/privacy-framework
+- **NIST SP 800-88 — Guidelines for Media Sanitization:** reference for data sanitization methods by media type and context; consult applicable revision. https://csrc.nist.gov/pubs/sp/800/88/r1/final
+- **NIST SP 800-53 — Security and Privacy Controls:** control families for data management, access control, audit, and information protection. https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final
+- **Google SRE — Service Level Objectives:** SLI/SLO concepts and interpreting service reliability. https://sre.google/sre-book/service-level-objectives/
 
-Đây là bài học về đo lường, thiết kế và trách nhiệm giải trình, không thay thế tư vấn pháp lý. Điều kiện xóa, lưu giữ, thời hạn thực hiện quyền, các ngoại lệ và cách xử lý backup/bên thứ ba cần được đối chiếu với pháp luật, hợp đồng, chính sách và năng lực kỹ thuật thực tế tại thời điểm triển khai.
+This lesson covers measurement, engineering design, and accountability, and does not substitute for legal advice. Deletion conditions, retention, rights timelines, exceptions, and backup/third-party handling must be verified against applicable laws, contracts, policies, and actual technical capabilities at implementation time.

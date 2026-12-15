@@ -1,249 +1,249 @@
 # SYN flood
 
-**SYN flood** là một dạng tấn công từ chối dịch vụ nhắm vào quá trình **thiết lập kết nối TCP**. Đối tượng tấn công gửi hoặc khiến hệ thống nhận một lượng lớn yêu cầu bắt đầu kết nối (**TCP SYN**) nhưng nhiều yêu cầu không hoàn tất quá trình bắt tay. Tùy cấu hình và điểm bị nhắm tới, điều này có thể làm đầy hàng đợi kết nối chưa hoàn tất, tiêu hao trạng thái mà firewall/load balancer phải lưu, làm tăng tải xử lý hoặc gây nghẽn đường truyền. Hậu quả là người dùng hợp lệ khó thiết lập phiên mới, dù ứng dụng phía sau chưa chắc đã hết CPU hay bộ nhớ.
+A **SYN flood** is a denial-of-service attack targeting the **TCP connection establishment process**. An attacker sends—or causes a system to receive—a large volume of connection initiation requests (**TCP SYN**), many of which never complete the handshake. Depending on configuration and the targeted point, this can fill incomplete-connection queues, exhaust state tracked by firewalls or load balancers, increase processing load, or congest network links. Consequently, legitimate users struggle to establish new sessions even when backend applications have not run out of CPU or memory.
 
-**DDoS** (*Distributed Denial of Service*) là tấn công từ chối dịch vụ có nguồn phát phân tán. SYN flood có thể được thực hiện từ một nguồn hoặc nhiều nguồn; chỉ khi có tính phân tán mới nên gọi cụ thể là **DDoS SYN flood**. Trong module **SECURITY_NETWORK_SECURITY**, hiểu cơ chế và biện pháp giảm thiểu SYN flood giúp thiết kế firewall, phân đoạn mạng, IDS/IPS, VPN, bảo vệ DNS, mạng không dây, cloud, giám sát lưu lượng và kiến trúc mạng có khả năng chịu sự cố.
+**DDoS** (*Distributed Denial of Service*) refers to denial-of-service attacks originating from distributed sources. A SYN flood can come from a single source or many sources; only when distributed should it specifically be called a **DDoS SYN flood**. Within the **SECURITY_NETWORK_SECURITY** module, understanding SYN flood mechanics and mitigations informs firewall design, network segmentation, IDS/IPS, VPNs, DNS protection, wireless networks, cloud deployments, traffic monitoring, and resilient network architecture.
 
-> Trọng tâm của bài là **phát hiện, giảm thiểu và vận hành phòng vệ**. Các ví dụ sử dụng số liệu và nhật ký giả lập; không hướng dẫn tạo lưu lượng flood đối với hệ thống thực tế.
+> This lesson focuses on **detection, mitigation, and defensive operations**. Examples use simulated metrics and logs; no instructions are provided for generating flood traffic against live systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Mô tả chính xác TCP three-way handshake và vị trí phát sinh các kết nối ở trạng thái chưa hoàn tất.
-2. Giải thích tại sao SYN flood có thể ảnh hưởng tới backlog, tài nguyên kết nối và khả năng phục vụ người dùng.
-3. Phân biệt SYN flood với tăng tải hợp lệ, quét dịch vụ, lỗi mạng và các kiểu DDoS khác.
-4. Nhận diện tín hiệu qua TCP flags, tỷ lệ SYN/ACK, queue, retransmission, firewall/IPS và log hệ thống.
-5. So sánh SYN cookies, SYN proxy, rate limiting, lọc nguồn, bảo vệ upstream và tuning máy chủ.
-6. Thiết kế phòng vệ nhiều lớp có xem xét tải mạng, tải thiết bị và tính sẵn sàng.
-7. Lập quy trình phản ứng sự cố và kế hoạch kiểm thử không làm gián đoạn sản xuất.
+1. Accurately describe the TCP three-way handshake and where incomplete-connection states arise.
+2. Explain why SYN floods affect backlogs, connection resources, and user availability.
+3. Distinguish SYN floods from legitimate load spikes, service scans, network faults, and other DDoS types.
+4. Recognize signals across TCP flags, SYN/ACK ratios, queues, retransmissions, firewalls/IPS, and system logs.
+5. Compare SYN cookies, SYN proxies, rate limiting, source filtering, upstream protection, and host tuning.
+6. Design defense-in-depth accounting for link load, appliance load, and service availability.
+7. Build an incident response runbook and a non-disruptive testing plan for production safety.
 
-## 2. TCP three-way handshake: nền tảng cần nắm
+## 2. TCP three-way handshake: essential foundations
 
-TCP là giao thức hướng kết nối. Trước khi trao đổi dữ liệu ứng dụng thông thường, hai đầu cần thiết lập phiên bằng **ba bước**:
+TCP is a connection-oriented protocol. Before exchanging normal application data, two endpoints establish a session in **three steps**:
 
-1. **SYN:** client gửi yêu cầu bắt đầu kết nối đến server, kèm thông số khởi tạo của TCP.
-2. **SYN-ACK:** server trả lời xác nhận SYN và đề xuất thông số kết nối phía server.
-3. **ACK:** client xác nhận phản hồi của server; sau đó kết nối có thể chuyển sang trạng thái đã thiết lập.
+1. **SYN:** the client sends a connection initiation request to the server carrying initial TCP sequence parameters.
+2. **SYN-ACK:** the server acknowledges the SYN and proposes its own server-side connection parameters.
+3. **ACK:** the client acknowledges the server's response; the connection then transitions to an established state.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client hợp lệ
+    participant C as Legitimate Client
     participant S as TCP Server
     C->>S: SYN
-    Note over S: Xử lý yêu cầu mở kết nối
+    Note over S: Processes connection request
     S-->>C: SYN-ACK
     C->>S: ACK
-    Note over C,S: Kết nối được thiết lập
-    C->>S: Dữ liệu ứng dụng
+    Note over C,S: Connection established
+    C->>S: Application data
 ~~~
 
-Trong nhiều TCP stack, server tạm theo dõi yêu cầu chưa hoàn tất để chờ ACK cuối. Trên Linux, có thể quan sát một số kết nối ở trạng thái **SYN-RECV** khi hệ thống đang đợi hoàn tất bắt tay. Tuy nhiên, các tối ưu như SYN cookies hoặc SYN proxy có thể thay đổi lượng trạng thái cần lưu, vì vậy **không thể suy số kết nối đang bị tấn công chỉ từ một loại trạng thái**.
+In many TCP stacks, the server temporarily tracks incomplete requests while awaiting the final ACK. On Linux, connections waiting for handshake completion can appear in the **SYN-RECV** state. However, optimizations like SYN cookies or SYN proxies alter how much state is stored, so **you cannot deduce attack volume solely from one socket state count**.
 
-### 2.1. Hai hàng đợi không nên đánh đồng
+### 2.1. Two queues that must not be conflated
 
-Ở nhiều triển khai TCP server, có thể phân biệt:
+In many TCP server implementations, two distinct queues exist:
 
-- **Hàng đợi yêu cầu chưa hoàn tất** (*SYN backlog*, request queue): giữ thông tin cho các kết nối chưa hoàn thành handshake, theo cách thức của TCP stack.
-- **Hàng đợi kết nối đã hoàn tất chờ ứng dụng nhận** (*accept queue*): giữ các kết nối đã hoàn tất bắt tay nhưng ứng dụng chưa nhận qua cơ chế accept.
+- **Incomplete-request queue** (*SYN backlog*, request queue): holds state for connections still mid-handshake, managed by the TCP stack.
+- **Completed-connection queue awaiting application pickup** (*accept queue*): holds connections that finished the handshake but have not yet been accepted by the application via `accept()`.
 
-SYN flood điển hình tạo áp lực lên giai đoạn **chưa hoàn tất**, nhưng quá tải ở accept queue, tải CPU, giới hạn file descriptor, bảng trạng thái firewall, load balancer hay băng thông cũng có thể làm kết nối thất bại. Không nên nói mọi trường hợp “SYN nhiều” đều chỉ do SYN backlog đầy.
+A classic SYN flood pressures the **incomplete** stage, yet a full accept queue, high CPU, file descriptor limits, firewall state tables, load balancers, or saturated bandwidth can also break connections. Never assume every "high SYN" event is simply a full SYN backlog.
 
-### 2.2. Thông số và cờ TCP
+### 2.2. TCP parameters and flags
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| SYN | Yêu cầu đồng bộ số thứ tự và khởi tạo kết nối |
-| SYN-ACK | Phản hồi khởi tạo từ server |
-| ACK | Xác nhận một phần của trao đổi TCP; ACK cuối hoàn tất handshake trong trường hợp chuẩn |
-| SYN-RECV | Trạng thái liên quan yêu cầu đến đang chờ hoàn tất trên nhiều hệ thống |
-| ESTABLISHED | Trạng thái kết nối TCP đã được thiết lập |
-| Retransmission | Việc gửi lại khi chưa nhận xác nhận phù hợp; có thể tăng khi mạng mất gói hoặc server quá tải |
-| Connection tracking | Bảng trạng thái luồng tại firewall/NAT, có thể bị tiêu thụ tài nguyên riêng với TCP server |
+| SYN | Requests sequence synchronization and connection setup |
+| SYN-ACK | Initialization acknowledgment from the server |
+| ACK | Acknowledges received TCP segments; the final ACK completes a standard handshake |
+| SYN-RECV | State representing an incoming request awaiting completion on many stacks |
+| ESTABLISHED | State indicating the TCP connection is established |
+| Retransmission | Resending segments when expected acknowledgment does not arrive; rises on loss or server overload |
+| Connection tracking | Flow-state table on firewalls/NATs, consuming resources independently of the TCP server |
 
-**TCP SYN** không phải HTTP request và cũng không phải đăng nhập vào ứng dụng. Một kết nối TCP chưa hoàn tất thường chưa đến bước xử lý nội dung HTTP. Vì vậy WAF L7 chỉ quan sát HTTP request có thể **không phải lớp bảo vệ chính** trước một SYN flood thuần túy ở lớp TCP.
+**A TCP SYN is neither an HTTP request nor an application login.** Incomplete TCP connections generally never reach HTTP parsing. Consequently, an L7 WAF inspecting only HTTP requests is **not the primary line of defense** against a pure TCP-layer SYN flood.
 
-## 3. SYN flood gây quá tải như thế nào?
+## 3. How a SYN flood causes overload
 
-Một server hoặc thành phần trung gian có ngân sách tài nguyên hữu hạn để xử lý yêu cầu TCP. Nếu nhiều SYN được nhận mà một tỷ lệ lớn không hoàn tất handshake, các bản ghi trạng thái, bộ đếm thời gian, lần truyền lại SYN-ACK hoặc cơ chế bảo vệ tại điểm vào có thể chịu áp lực. Khi tài nguyên cần thiết bị thiếu, **kết nối mới của người dùng hợp lệ có thể chậm, timeout hoặc bị từ chối**.
+A server or middlebox has a finite resource budget for handling TCP setup requests. When many SYNs arrive and a large share never complete the handshake, state entries, timers, SYN-ACK retransmissions, or ingress protections come under pressure. Once required resources run low, **new connections from legitimate users become slow, time out, or get rejected**.
 
 ~~~mermaid
 flowchart TD
-    A["Lượng lớn yêu cầu TCP SYN"] --> B["Server / firewall / LB xử lý kết nối mới"]
-    B --> C{"Có nhiều phiên không hoàn tất?"}
-    C -->|Có| D["Áp lực lên queue, trạng thái, CPU hoặc link"]
-    C -->|Không| E["Kết nối hợp lệ được thiết lập bình thường"]
-    D --> F["SYN-ACK retransmission / timeout / drop tăng"]
-    F --> G["Người dùng hợp lệ khó thiết lập TCP"]
-    D --> H["Bật/điều chỉnh phòng vệ tại edge, upstream hoặc server"]
-    H --> I["Theo dõi thành công và tác động phụ"]
+    A["High volume of TCP SYN requests"] --> B["Server / firewall / LB processes new connections"]
+    B --> C{"Many incomplete sessions?"}
+    C -->|Yes| D["Pressure on queues, state, CPU, or links"]
+    C -->|No| E["Legitimate connections establish normally"]
+    D --> F["SYN-ACK retransmissions / timeouts / drops increase"]
+    F --> G["Legitimate users struggle to establish TCP"]
+    D --> H["Enable/tune edge, upstream, or server defenses"]
+    H --> I["Monitor success rate and side effects"]
 ~~~
 
-Không phải mọi SYN đều gây tốn cùng lượng tài nguyên. Các implementation có thể quản lý trạng thái, hạn ngạch và timeout khác nhau; cơ chế **SYN cookies** được thiết kế để giảm phụ thuộc vào lưu trạng thái cho những kết nối chưa được xác nhận. Mức độ ảnh hưởng còn phụ thuộc băng thông đầu vào, hiệu năng thiết bị trung gian và tải ứng dụng.
+Not every SYN consumes equal resources. Different stacks manage state, quotas, and timeouts differently; **SYN cookies** specifically reduce reliance on storing state for unverified connections. Actual impact also depends on ingress bandwidth, middlebox performance, and application load.
 
-### 3.1. SYN flood phân tán và nguồn IP
+### 3.1. Distributed SYN floods and source IPs
 
-Trong các cuộc tấn công DDoS, lưu lượng có thể đến từ nhiều nguồn. Một số tình huống sử dụng địa chỉ nguồn bị giả mạo (*source IP spoofing*); ở trường hợp khác, nhiều thiết bị thực tạo kết nối tới đích. Vì vậy:
+In DDoS attacks, traffic arrives from many sources. Some attacks use spoofed source addresses (*source IP spoofing*); others use real devices completing or attempting connections. Therefore:
 
-- Một địa chỉ nguồn đơn lẻ **không phải căn cứ đủ** để xác định người thực hiện.
-- Chặn từng IP có thể kém hiệu quả khi lưu lượng đến từ nhiều IP hoặc qua mạng dùng chung.
-- Giới hạn theo IP có thể chặn nhầm nhiều người dùng hợp lệ sau cùng một NAT hoặc proxy.
-- Việc xác nhận được đường nhận phản hồi SYN-ACK giúp phân biệt một số yêu cầu giả mạo, nhưng không chứng minh ý định của client là hợp lệ.
+- A single source address is **insufficient grounds** to identify the orchestrator.
+- Blocking individual IPs performs poorly when traffic spans thousands of IPs or shared networks.
+- Per-IP limits can falsely block legitimate users sharing a NAT or proxy.
+- Confirming a client can receive a SYN-ACK helps filter spoofed requests, yet does not prove client intent is benign.
 
-### 3.2. Những điểm có thể trở thành nút nghẽn
+### 3.2. Potential bottleneck points
 
-| Điểm trên đường mạng | Tài nguyên có thể chịu áp lực | Dấu hiệu quan sát |
+| Point along the path | Resources under pressure | Observable signs |
 | --- | --- | --- |
-| Đường Internet vào | Băng thông, tốc độ gói trên interface | Link utilization, packet drops tăng |
-| Router/firewall | CPU/ASIC, session table, conntrack, queue | New flows/sec, state usage, drop counters |
-| Load balancer / TCP proxy | Số kết nối mới, trạng thái, CPU và bộ nhớ | Frontend TCP errors, latency, queue |
-| TCP server | SYN backlog, xử lý handshake, retransmission | SYN-RECV, syncookies, ListenDrops/overflows khi có |
-| Ứng dụng | Accept queue hoặc khả năng xử lý kết nối đã hoàn tất | TCP established nhưng ứng dụng timeout/chậm |
+| Internet ingress link | Bandwidth, interface packet rate | Link utilization and packet drops rising |
+| Router/firewall | CPU/ASIC, session tables, conntrack, queues | New flows/sec, state usage, drop counters |
+| Load balancer / TCP proxy | New connection rates, state, CPU, and memory | Frontend TCP errors, latency, queues |
+| TCP server | SYN backlog, handshake handling, retransmissions | SYN-RECV, syncookies, ListenDrops/overflows where exposed |
+| Application | Accept queue or post-handshake processing capacity | TCP established yet application times out or slows down |
 
-**Đường vào nghẽn trước khi gói đến firewall nội bộ** thì tăng cấu hình máy chủ có thể không giải quyết được. Đây là lý do kiến trúc chống DDoS cần xem cả upstream provider và khả năng bảo vệ trước điểm nghẽn.
+**If the ingress link saturates before packets reach the internal firewall**, tuning server parameters will not solve the outage. This is why DDoS architecture must include upstream providers and protections ahead of the bottleneck.
 
-## 4. Phân biệt SYN flood với các sự cố tương tự
+## 4. Distinguishing SYN floods from similar incidents
 
-SYN flood thuộc nhóm tấn công **lớp giao vận/trạng thái kết nối**. Nó khác với:
+A SYN flood is a **transport/connection-state attack**. It differs from:
 
-| Hiện tượng | Bản chất | Điểm khác với SYN flood |
+| Phenomenon | Nature | Difference from SYN flood |
 | --- | --- | --- |
-| HTTP request flood | Lượng lớn yêu cầu ứng dụng đã đủ điều kiện đến HTTP endpoint | Nhắm vào năng lực xử lý L7, không chỉ handshake TCP |
-| UDP flood | Lượng lớn datagram UDP | UDP không có TCP three-way handshake |
-| Tấn công làm nghẽn băng thông | Đẩy lưu lượng làm đầy link | Có thể thuộc nhiều giao thức; SYN flood đôi khi gây nghẽn link nhưng không bắt buộc |
-| Quét cổng | Khảo sát nhiều đích/cổng để xác định dịch vụ | Có thể phát sinh SYN nhưng pattern/mục tiêu và bối cảnh khác |
-| Tăng truy cập hợp lệ | Nhiều client thật truy cập sau chiến dịch, giờ cao điểm | Phần lớn client có thể hoàn tất handshake và yêu cầu nghiệp vụ |
-| Lỗi đường truyền | Mất gói, định tuyến bất đối xứng, firewall cấu hình sai | SYN-ACK hoặc ACK có thể thất lạc mà không có tác nhân cố ý |
-| Server/LB quá tải vì ứng dụng | Luồng TCP đã thiết lập nhưng request được xử lý chậm | Nguyên nhân chính có thể nằm ở DB, thread pool hoặc logic nghiệp vụ |
+| HTTP request flood | Large volume of application requests reaching HTTP endpoints | Targets L7 processing capacity, not just TCP handshakes |
+| UDP flood | Large volume of UDP datagrams | UDP has no TCP three-way handshake |
+| Bandwidth saturation attack | Floods designed to fill link capacity | Can use any protocol; SYN floods may saturate links, though not necessarily |
+| Port scanning | Probing multiple targets/ports to map services | Generates SYNs, but with distinct patterns, goals, and context |
+| Legitimate traffic surge | Many real clients connecting during campaigns or peak hours | Most clients complete handshakes and issue valid app requests |
+| Path/link faults | Packet loss, asymmetric routing, misconfigured firewalls | SYN-ACK or ACK packets may be lost without malicious actors |
+| App-overloaded server/LB | TCP establishes cleanly, yet requests process slowly | Primary cause sits in DBs, thread pools, or business logic |
 
-**Một đồ thị SYN tăng không tự chứng minh tấn công**. SOC phải xem thêm tỷ lệ handshake hoàn tất, số máy nguồn, phân bố đích, tình trạng đường truyền, lịch thay đổi và dữ liệu ứng dụng.
+**A rising SYN chart alone never proves an attack.** The SOC must examine handshake completion ratios, source counts, destination spread, link health, change calendars, and application telemetry.
 
-## 5. Những tín hiệu quan sát quan trọng
+## 5. Key observable signals
 
-Để nhận diện một đợt SYN flood hoặc áp lực handshake, có thể phối hợp:
+To detect a SYN flood or handshake pressure, correlate:
 
-- **SYN packets per second:** số gói SYN tới một dịch vụ trong đơn vị thời gian.
-- **New connection attempts/sec:** tốc độ yêu cầu mở phiên, đo đúng tại điểm ingress.
-- **Handshake completion ratio:** tỷ lệ kết nối hoàn tất ba bước trong một khoảng đo, với cách tính nhất quán.
-- **SYN-ACK retransmissions:** số lần server hoặc thiết bị trung gian phải gửi lại phản hồi.
-- **SYN backlog / request queue:** mức sử dụng hoặc số sự kiện tràn hàng đợi, nếu được stack hỗ trợ đo.
-- **TCP listen drops/overflows:** sự kiện liên quan quá tải ở đường nhận kết nối, cần diễn giải theo hệ điều hành.
-- **Firewall connection tracking:** mức sử dụng state table, số luồng mới, số drop và loại timeout.
-- **Độ thành công của kết nối thật:** TCP connect success, TLS handshake success, HTTP availability và độ trễ từ bên ngoài.
-- **Tải hạ tầng:** CPU, bộ nhớ, pps, bps, lưu lượng bị bỏ gói trên NIC, router, LB và provider.
+- **SYN packets per second:** rate of SYN packets targeting a service.
+- **New connection attempts/sec:** rate of connection initiation measured accurately at ingress.
+- **Handshake completion ratio:** share of connections completing all three steps over a consistently defined window.
+- **SYN-ACK retransmissions:** how often the server or middlebox resends replies.
+- **SYN backlog / request queue:** utilization or queue-overflow events, where exposed by the stack.
+- **TCP listen drops/overflows:** events tied to listener queue exhaustion, interpreted per OS semantics.
+- **Firewall connection tracking:** state-table utilization, new flow rate, drops, and timeout breakdowns.
+- **Real client connection health:** TCP connect success, TLS handshake success, HTTP availability, and external latency.
+- **Infrastructure load:** CPU, memory, pps, bps, and NIC/router/LB/provider packet drops.
 
-### 5.1. Lưu ý về tỷ lệ SYN/ACK
+### 5.1. Caution regarding SYN/ACK ratios
 
-Tỷ lệ SYN nhiều hơn ACK có thể là dấu hiệu hữu ích nhưng không tự quyết định có tấn công. TCP có retransmission, gói ACK có thể đi qua một đường khác, cảm biến có thể bỏ mất bản sao gói hoặc chỉ quan sát một chiều. Nếu hệ thống sử dụng SYN cookies/SYN proxy, số trạng thái tại server cũng không phản ánh trực tiếp số yêu cầu ban đầu.
+Seeing more SYNs than ACKs is a useful clue, not conclusive proof of an attack. TCP performs retransmissions, ACKs may traverse an asymmetric return path, sensors may drop mirrored packets, or sensors may only observe one direction. Furthermore, when SYN cookies or SYN proxies operate, server state counts no longer reflect raw initial requests.
 
-**Khi phân tích phải xác định điểm nhìn**: tại phía Internet, phía sau load balancer hay ngay trên host? Một luồng đã được proxy kiểm tra sẽ có dấu hiệu khác luồng đi trực tiếp đến server.
+**Always clarify the vantage point:** Internet perimeter, behind the load balancer, or on the origin host? Traffic already vetted by a proxy shows very different characteristics than raw Internet traffic hitting a server directly.
 
-### 5.2. Bảng chỉ báo: không kết luận từ một chỉ số
+### 5.2. Indicator matrix: never conclude from one metric
 
-| Dấu hiệu | Giả thuyết cần xem xét | Kiểm tra bổ sung |
+| Signal | Hypothesis to examine | Additional checks |
 | --- | --- | --- |
-| SYN/sec tăng đột biến, established/sec gần như không tăng | Nhiều yêu cầu chưa hoàn tất | SYN-ACK/ACK, lỗi đường truyền, tải link và LB |
-| SYN-ACK retransmission tăng | Server thiếu ACK phản hồi | Packet loss, routing, timeout, lưu lượng nguồn |
-| Syncookies được sử dụng thường xuyên | Hệ thống có áp lực lên cơ chế xử lý SYN hoặc chính sách kích hoạt | Counter backlog, queue, thời điểm tải, kernel settings |
-| SYN-RECV tăng | Nhiều kết nối chờ hoàn tất trên stack có theo dõi trạng thái | Thời gian tồn tại, nguồn, phần trăm hoàn tất; lưu ý syncookies |
-| Connection tracking gần cạn | Firewall/NAT đang giữ nhiều trạng thái | Loại state, timeout, rule và khả năng thiết bị |
-| HTTP request vẫn thấp nhưng TCP connect timeout tăng | Vấn đề có thể nằm trước tầng ứng dụng | Chẩn đoán edge/L4 trước khi chỉ tối ưu WAF |
-| Bps cao nhưng pps không đặc biệt cao | Link có thể nghẽn bởi gói lớn hoặc tải khác | Phân tích phân bố giao thức và utilization |
+| SYN/sec spikes while established/sec stays flat | Many requests failing to complete | SYN-ACK/ACK flows, link faults, link and LB load |
+| SYN-ACK retransmissions rise | Server missing client ACKs | Packet loss, routing, timeouts, source traffic |
+| Syncookies triggering frequently | Pressure on SYN handling or activation policy | Backlog/queue counters, load timing, kernel settings |
+| SYN-RECV counts rise | Many connections waiting to finish on stateful stack | Age, sources, completion percentage; note syncookies |
+| Connection tracking near exhaustion | Firewall/NAT holding excessive state | State types, timeouts, rules, device capacity |
+| HTTP requests stay low while TCP connect timeouts jump | Issue likely sits below the application layer | Diagnose edge/L4 before tuning WAF rules |
+| High bps without unusually high pps | Link congested by large packets or other traffic | Protocol breakdown and link utilization |
 
-## 6. Kiến trúc phòng vệ nhiều lớp
+## 6. Multi-layered defense architecture
 
-Một mô hình bảo vệ dịch vụ TCP có thể gồm lớp upstream, edge, TCP protection và bảo vệ ứng dụng:
+A TCP service defense model spans upstream, edge, TCP protection, and application safeguards:
 
 ~~~mermaid
 flowchart LR
-    U["Internet / người dùng"] --> P["ISP / DDoS mitigation upstream"]
+    U["Internet / users"] --> P["ISP / upstream DDoS mitigation"]
     P --> E["Edge router + firewall"]
-    E --> S["SYN proxy hoặc TCP protection khi phù hợp"]
+    E --> S["SYN proxy or TCP protection where suited"]
     S --> L["Load balancer"]
-    L --> A["Web / API server"]
+    L --> A["Web / API servers"]
     A --> D[("Database")]
-    P -. "Flow / attack telemetry" .-> M["SOC / quan sát"]
+    P -. "Flow / attack telemetry" .-> M["SOC / observability"]
     E -. "Counters / deny logs" .-> M
     S -. "Handshake metrics" .-> M
     L -. "Availability / error logs" .-> M
     A -. "Application logs" .-> M
 ~~~
 
-Không bắt buộc hệ thống nào cũng có đủ từng hộp vật lý. CDN, cloud load balancer hoặc dịch vụ DDoS managed có thể gom nhiều vai trò. **Điểm thiết kế là chọn chỗ ngăn chặn trước tài nguyên dễ bị cạn**, và bảo đảm người dùng hợp lệ vẫn kết nối được.
+Not every architecture requires separate physical boxes for each stage. CDNs, cloud load balancers, or managed DDoS services often combine multiple roles. **The design goal is intercepting pressure ahead of the most easily exhausted resource** while keeping legitimate connections flowing.
 
-### 6.1. Phân vai các lớp
+### 6.1. Layer responsibilities
 
-| Lớp | Vai trò chính | Giới hạn |
+| Layer | Primary role | Limitations |
 | --- | --- | --- |
-| Upstream/ISP/scrubbing | Hấp thụ hoặc lọc lưu lượng trước khi vào đường truyền thuê bao | Phụ thuộc dịch vụ, vị trí, tuyến và cơ chế kích hoạt |
-| Router và firewall biên | Chỉ công bố dịch vụ cần thiết, lọc nguồn và chính sách | Nếu link đã nghẽn trước thiết bị, firewall nội bộ khó xử lý |
-| SYN cookies/SYN proxy | Giảm áp lực tài nguyên handshake hoặc kiểm tra khả năng hoàn tất bắt tay | Không thay thế bảo vệ băng thông hoặc quyền ứng dụng |
-| Load balancer | Phân phối kết nối và điều khiển tải backend | Bản thân load balancer cũng có giới hạn tài nguyên |
-| IDS/IPS | Phát hiện hoặc ngăn một số pattern phù hợp, tạo log | Cần đứng đúng tuyến, điều chỉnh để tránh báo động giả |
-| WAF | Kiểm soát rủi ro HTTP sau khi kết nối đủ để xử lý L7 | Không phải biện pháp chính với SYN chưa hoàn thành |
-| Server & application | Cấu hình TCP, timeout, giới hạn, hiệu năng, ứng dụng | Không xử lý được link upstream đã bị bão hòa |
+| Upstream/ISP/scrubbing | Absorbs or filters traffic before it hits subscriber links | Depends on service tier, placement, routing, and activation |
+| Edge routers and firewalls | Exposes only necessary services; enforces source/policy filters | Internal firewalls struggle once upstream links saturate |
+| SYN cookies/SYN proxy | Offloads handshake state or validates handshake completion | Does not substitute for bandwidth or app-layer authorization |
+| Load balancer | Distributes connections and manages backend load | Load balancers themselves have finite resource limits |
+| IDS/IPS | Detects or blocks matching patterns and emits logs | Must sit inline at high capacity and be tuned against false positives |
+| WAF | Controls HTTP risk once connections reach L7 parsing | Not the primary control for incomplete TCP SYN floods |
+| Server & application | TCP tuning, timeouts, quotas, performance, app safeguards | Cannot unblock a saturated upstream link |
 
-## 7. Các biện pháp giảm thiểu trọng yếu
+## 7. Core mitigation controls
 
 ### 7.1. SYN cookies
 
-**SYN cookies** là kỹ thuật cho phép TCP server **giảm nhu cầu lưu trạng thái cho một số kết nối chưa hoàn tất**, bằng cách mã hóa thông tin cần thiết vào giá trị được gửi trong phản hồi SYN-ACK và kiểm tra lại khi nhận ACK cuối.
+**SYN cookies** let a TCP server **avoid allocating state for uncompleted connections** by encoding essential parameters into the initial sequence number returned in the SYN-ACK and validating it if the final ACK arrives.
 
-Khái niệm:
+Conceptually:
 
-1. Server nhận SYN.
-2. Khi chính sách hoặc điều kiện hệ thống yêu cầu, server tạo SYN-ACK theo cơ chế cookie mà không cần lưu trạng thái chờ theo cách thông thường cho từng SYN.
-3. Nếu client phản hồi ACK hợp lệ, server xác thực cookie và có thể tạo kết nối.
+1. Server receives SYN.
+2. When triggered by policy or queue thresholds, the server generates a cookie-encoded SYN-ACK without storing per-SYN pending state normally.
+3. If the client sends a valid final ACK, the server verifies the cookie and instantiates the connection.
 
-**Lợi ích:** hạn chế cạn tài nguyên gắn với những yêu cầu chỉ gửi SYN mà không hoàn tất. **Giới hạn:** không giảm tổng số gói đến đường truyền và vẫn cần tài nguyên xử lý; cách mã hóa thông tin, tùy chọn TCP hỗ trợ và thời điểm kích hoạt phụ thuộc hệ điều hành/implementation. Không mặc định luôn bật hoặc tăng backlog là đủ để bảo vệ mọi tình huống.
+**Strengths:** prevents state exhaustion from SYN-only traffic that never completes handshakes. **Limitations:** does not reduce total packets hitting the link and still consumes processing CPU; exact encoding, supported TCP options, and trigger thresholds vary by OS/stack. Never assume leaving SYN cookies on or enlarging backlogs solves every situation.
 
 ### 7.2. SYN proxy
 
-**SYN proxy** là cơ chế đặt tại một điểm trung gian để xử lý bước bắt tay ban đầu với phía client. Chỉ khi client thể hiện được khả năng hoàn tất handshake theo chính sách, proxy mới tạo hoặc cho đi tiếp kết nối tới server phía sau.
+A **SYN proxy** terminates initial client handshakes on an intermediate appliance. Only after the client demonstrates handshake completion per policy does the proxy establish or forward a connection to the backend server.
 
-**Lợi ích:** giảm lượng yêu cầu chưa xác nhận mà backend phải xử lý, đặc biệt khi dùng cùng lọc tại biên. **Đánh đổi:** thiết bị proxy trở thành điểm tiêu thụ tài nguyên và cần xử lý trạng thái, hiệu năng, failover, NAT và tính tương thích giao thức. Khả năng hoàn tất handshake không tự chứng minh client là người dùng hợp lệ, và SYN proxy không thay thế kiểm soát L7.
+**Strengths:** shields backends from unverified connection attempts, especially alongside perimeter filtering. **Tradeoffs:** the proxy itself consumes resources and must handle state, throughput, failover, NAT, and protocol compatibility. Completing a TCP handshake does not prove a client is legitimate, and a SYN proxy never replaces L7 controls.
 
-### 7.3. Rate limiting và connection limiting
+### 7.3. Rate limiting and connection limiting
 
-Cơ chế giới hạn có thể được áp dụng với **tốc độ SYN**, số phiên mới, số phiên đồng thời hoặc mức tải theo dịch vụ/đích, tùy tính năng nền tảng. Đây là công cụ phòng vệ hữu ích nhưng cần baseline đúng.
+Limits can target **SYN rate**, new session rate, concurrent sessions, or per-service/destination load depending on platform features. These are effective controls when grounded in accurate baselines.
 
-**Không dùng một ngưỡng tùy ý cho mọi dịch vụ.** Các trường hợp sau dễ gây chặn nhầm:
+**Never enforce one arbitrary threshold across all services.** False-positive triggers frequently include:
 
-- Nhiều người dùng qua NAT chung, ví dụ khu ký túc xá hoặc mạng di động.
-- Đợt khuyến mại khiến yêu cầu đăng nhập/kết nối tăng đột biến.
-- Kiểm tra sức khỏe của load balancer và hoạt động deploy.
-- Client hoặc mạng mất gói khiến SYN được gửi lại.
+- Many users sharing a NAT, such as university dorms or mobile carrier gateways.
+- Promotional surges creating legitimate bursts of logins/connections.
+- Load balancer health checks and deployment waves.
+- Packet loss on client or carrier links triggering SYN retransmissions.
 
-Nên theo dõi tỷ lệ hoàn tất handshake và trạng thái kết nối, ưu tiên chính sách phù hợp đích và cân nhắc hành vi drop/challenge/proxy thực tế. Chặn theo IP nguồn chỉ là một tín hiệu, không phải bảo đảm xác minh danh tính.
+Track handshake completion ratios and connection states, favor destination-focused policies, and evaluate real drop/challenge/proxy behavior. Source IP alone is a weak signal, not reliable identity proof.
 
-### 7.4. Bảo vệ tại upstream và định tuyến phân tán
+### 7.4. Upstream protection and distributed routing
 
-Khi lưu lượng tấn công vượt băng thông đường truyền Internet, **bảo vệ bên trong datacenter không thể làm thông đường vào đã bão hòa**. Các phương án có thể gồm dịch vụ chống DDoS ở ISP/cloud, scrubbing center hoặc kiến trúc phân phối lưu lượng như anycast khi phù hợp.
+Once flood volume exceeds Internet link bandwidth, **inside-the-datacenter controls cannot clear an already saturated pipe**. Options include ISP/cloud DDoS protection, scrubbing centers, or distributed routing like Anycast where appropriate.
 
-**Anycast** có thể giúp phân phối truy cập giữa nhiều điểm hiện diện theo định tuyến mạng, nhưng không tự phân biệt request hợp lệ và tấn công. Nó cần kết hợp năng lực lọc, capacity planning và điều phối lưu lượng.
+**Anycast** disperses traffic across multiple points of presence via network routing, yet does not distinguish good from bad requests on its own. It must pair with filtering, capacity planning, and traffic engineering.
 
-Blackholing hoặc chuyển hướng lưu lượng có thể được nhà mạng dùng trong tình huống khẩn cấp, nhưng **chặn toàn bộ đích cũng làm người dùng hợp lệ mất dịch vụ**. Chỉ áp dụng theo runbook và thỏa thuận vận hành khi rủi ro được cân nhắc.
+Emergency blackholing or diversion may be used by carriers, yet **blackholing a target also drops legitimate users**. Invoke only per runbooks and operational agreements after weighing business risk.
 
-### 7.5. Source address validation và anti-spoofing
+### 7.5. Source address validation and anti-spoofing
 
-Kiểm soát nguồn theo hướng dẫn thực hành mạng như **source address validation/ingress filtering** giúp hạn chế một số dạng giả mạo IP nguồn. Các cơ chế như uRPF có thể hữu ích trong kiến trúc phù hợp, nhưng cần chú ý định tuyến bất đối xứng và ngoại lệ hợp lệ.
+Source validation practices like **source address validation / ingress filtering** curb IP source spoofing. Mechanisms such as uRPF work well in suitable topologies, provided asymmetric routing and valid exceptions are accounted for.
 
-**Đội sở hữu dịch vụ bị tấn công không thể tự chặn hoàn toàn spoofing ở Internet**; hiệu quả phụ thuộc việc các mạng trung gian và mạng xuất phát thực thi kiểm soát nguồn. Đây là biện pháp cải thiện hệ sinh thái cùng với lọc, chống DDoS và xác thực kết nối.
+**The victim organization cannot eliminate spoofing across the Internet alone**; effectiveness depends on intermediate and originating networks enforcing source validation. It complements filtering, DDoS scrubbing, and connection authentication.
 
-### 7.6. Tuning TCP backlog và tài nguyên
+### 7.6. Tuning TCP backlogs and resources
 
-Điều chỉnh backlog, timeout và năng lực xử lý kết nối có thể giúp **tăng khả năng chịu tải** trong giới hạn hệ thống. Tuy nhiên:
+Tuning backlogs, timeouts, and listener capacity provides **headroom** within host limits. However:
 
-- Có thể làm tăng tiêu thụ bộ nhớ/trạng thái nếu chỉ mở rộng queue mà không xử lý nguồn tải.
-- Giá trị tối ưu phụ thuộc hệ điều hành, application listener, load balancer, NIC, phiên bản kernel và traffic profile.
-- Việc cạn backlog chưa chắc là nút nghẽn duy nhất.
-- Cần thay đổi có kiểm thử, theo dõi counters và phương án rollback.
+- Enlarging queues without curbing traffic pressure increases memory/state consumption.
+- Optimal values vary across OSes, app listeners, load balancers, NICs, kernels, and traffic profiles.
+- Backlog exhaustion may not be the only bottleneck.
+- Always test changes, monitor counters, and prepare rollback steps.
 
-**Không xem tăng backlog hoặc bật SYN cookies là cách chữa duy nhất** cho một DDoS có thể làm nghẽn uplink, firewall hoặc load balancer.
+**Never treat raising backlogs or enabling SYN cookies as a silver bullet** for DDoS capable of saturating uplinks, firewalls, or load balancers.
 
-## 8. Mẫu chính sách phòng vệ trung lập với sản phẩm
+## 8. Vendor-neutral defensive policy template
 
-Đoạn YAML sau là **mô tả nguyên tắc**, không phải cấu hình nạp trực tiếp vào router, firewall, Linux kernel hoặc cloud provider:
+The following YAML is a **conceptual policy specification**, not ready-to-load configuration for a router, firewall, Linux kernel, or cloud provider:
 
 ~~~yaml
 synFloodDefense:
@@ -281,51 +281,51 @@ synFloodDefense:
     verifyLegitimateClientSuccess: true
 ~~~
 
-Điều kiện **based-on-baseline-and-capacity** có nghĩa số ngưỡng phải lấy từ đo đạc thực tế và tài liệu sản phẩm. Chính sách mô tả không tự triển khai giải pháp; cần chuyển thành cấu hình được kiểm thử trên từng nền tảng và bảo đảm không mở quá rộng các đường quản trị.
+**`based-on-baseline-and-capacity`** means thresholds must come from real measurements and product documentation. Policy descriptions do not enforce themselves; translate them into tested platform configs while ensuring management interfaces remain tightly protected.
 
-## 9. Phát hiện trên firewall, IDS/IPS và máy chủ
+## 9. Detection on firewalls, IDS/IPS, and servers
 
-### 9.1. Tại firewall và network sensor
+### 9.1. On firewalls and network sensors
 
-Thu thập lưu lượng theo **đích và dịch vụ**: tốc độ SYN, số luồng mới, số gói drop theo rule, mức sử dụng bảng trạng thái, kết quả lọc của ISP và sự kiện IPS. Một cảnh báo “SYN flood suspected” nên kèm số liệu và điểm quan sát rõ ràng.
+Collect traffic metrics by **destination and service**: SYN rate, new flow rate, rule drops, state-table utilization, ISP filtering telemetry, and IPS events. Any "SYN flood suspected" alert should cite exact metrics and observation points.
 
-Khi sensor chỉ nhìn một chiều của luồng, không thể tính chính xác tỷ lệ handshake hoàn tất. Nếu NAT hoặc load balancer thay đổi nguồn/đích, phải ghép các log tương ứng để tránh đếm trùng hoặc gán nhầm dịch vụ.
+Sensors seeing only one direction of flow cannot accurately compute handshake completion ratios. Where NAT or load balancers rewrite sources/destinations, correlate matching logs to avoid double-counting or misattribution.
 
-### 9.2. Tại server TCP
+### 9.2. On TCP servers
 
-Trên những hệ điều hành có hỗ trợ, có thể dùng các counters về:
+On supporting operating systems, monitor counters covering:
 
-- Số socket chờ hoàn tất bắt tay và biến động theo thời gian.
-- Sự kiện listen overflow/drop liên quan backlog.
-- SYN cookies sent/received/failed theo định nghĩa của implementation.
-- TCP retransmission, timeout và connection establishment failure.
-- Mức dùng CPU, IRQ, bộ nhớ, NIC drops và trạng thái listener.
+- Sockets awaiting handshake completion and trends over time.
+- Listen overflow/drop events tied to backlogs.
+- SYN cookies sent/received/failed as defined by the implementation.
+- TCP retransmissions, timeouts, and connection setup failures.
+- CPU, IRQ load, memory, NIC drops, and listener health.
 
-Tên counter, thời điểm cập nhật và cách diễn giải khác nhau theo hệ điều hành. **Một số SYN cookie được phát ra không tự chứng minh có tấn công**: có thể do tải đột biến hoặc cấu hình backlog khác với nhu cầu thực tế.
+Exact counter names, update timing, and semantics vary across OSes. **Emitting SYN cookies does not automatically prove an attack**: legitimate bursts or under-sized backlogs can trigger them too.
 
-### 9.3. Tại load balancer và ứng dụng
+### 9.3. On load balancers and applications
 
-Đo tỷ lệ kết nối thành công, thời gian thiết lập TLS và số lỗi ở phía frontend/backend. Nếu người dùng không hoàn tất được TCP handshake, log HTTP có thể **không tăng tương ứng** vì request chưa tới ứng dụng.
+Track connection success rates, TLS setup times, and frontend/backend errors. When users cannot complete TCP handshakes, HTTP logs may **not climb noticeably** because requests never reach the application layer.
 
-Đối chiếu sức khỏe dịch vụ từ nhiều vị trí mạng giúp phân biệt lỗi cục bộ, ảnh hưởng đến một tuyến ISP và sự cố diện rộng.
+Probing service health from multiple external networks helps isolate local outages, single-ISP issues, and global incidents.
 
-## 10. Dữ liệu giả lập: đọc đồ thị sự cố
+## 10. Simulated data: reading an incident timeline
 
-Giả sử một dịch vụ TCP có số liệu ở cùng điểm ingress, được tổng hợp theo từng cửa sổ một phút. Dữ liệu dưới đây **hoàn toàn giả lập để học cách phân tích**, không phải phép đo của một hệ thống hay ngưỡng nhận diện chuẩn:
+Suppose a TCP service logs metrics at the same ingress point over one-minute windows. The figures below are **strictly synthetic for learning analysis**, not real system measurements or universal detection thresholds:
 
-| Mốc đo | SYN mới/giây (ước tính) | Handshake hoàn tất/giây | Hoàn tất / SYN (ước tính) | Kết nối người dùng thành công |
+| Timestamp | New SYN/s (est.) | Completed handshakes/s | Completed / SYN (est.) | Legitimate client connect success |
 | --- | ---: | ---: | ---: | ---: |
-| 09:00 (bình thường) | 400 | 380 | 95% | 99,9% |
-| 09:05 (tăng tải) | 620 | 570 | 91,9% | 99,7% |
-| 09:10 (bất thường) | 5.000 | 420 | 8,4% | 73% |
-| 09:15 (chưa xử lý đủ) | 7.200 | 390 | 5,4% | 48% |
-| 09:20 (sau phòng vệ giả lập) | 4.800 | 410 | 8,5% | 96% |
+| 09:00 (normal) | 400 | 380 | 95% | 99.9% |
+| 09:05 (higher load) | 620 | 570 | 91.9% | 99.7% |
+| 09:10 (anomalous) | 5,000 | 420 | 8.4% | 73% |
+| 09:15 (under-mitigated) | 7,200 | 390 | 5.4% | 48% |
+| 09:20 (post simulated defense) | 4,800 | 410 | 8.5% | 96% |
 
-**Cách đọc:** từ 09:10, số yêu cầu SYN tăng mạnh nhưng tốc độ handshake hoàn tất không tăng tương ứng, đồng thời kết nối hợp lệ thất bại nhiều. Đây là dấu hiệu cần điều tra áp lực kết nối hoặc sự cố mạng; **chưa đủ kết luận nguồn tấn công hoặc cơ chế chính xác**.
+**Interpretation:** from 09:10 onward, SYN arrivals jump sharply without a matching rise in completed handshakes, while legitimate connections fail heavily. This signals connection pressure or network impairment requiring investigation; **it does not yet pinpoint attack sources or exact mechanisms**.
 
-Ở 09:20, tỷ lệ hoàn tất tính trên **toàn bộ SYN tại điểm đo** vẫn thấp, nhưng kết nối của người dùng hợp lệ được cải thiện. Kịch bản này có thể xảy ra khi một lớp lọc trung gian loại bỏ phần lớn yêu cầu không hợp lệ trước backend. Cần làm rõ **điểm đo trước/sau lọc**: không so sánh trực tiếp các bộ đếm ở hai điểm khác nhau hoặc coi tỷ lệ thô là KPI duy nhất.
+At 09:20, the completion ratio measured against **total pre-filter SYNs** stays low, yet legitimate client connectivity rebounds. This happens when an intermediate filter drops unwanted SYNs before they reach the backend. Always clarify **pre- vs. post-filter measurement points**: never compare counters from different points directly or rely on raw ratios as the sole KPI.
 
-### 10.1. Ví dụ nhật ký tổng hợp
+### 10.1. Example summary log
 
 ~~~json
 {
@@ -344,123 +344,123 @@ Giả sử một dịch vụ TCP có số liệu ở cùng điểm ingress, đư
 }
 ~~~
 
-Log minh họa chỉ nêu số đo và **giả thuyết điều tra**. Đừng gắn nhãn “confirmed attacker” hay “blocked attack” khi chưa đối chiếu nguồn, điểm quan sát, hiệu quả của biện pháp phòng vệ và tình trạng dịch vụ.
+This sample log expresses measurements and an **investigative hypothesis**. Never label an event "confirmed attacker" or "blocked attack" without reconciling sources, observation points, defense impact, and service status.
 
-## 11. Quy trình ứng phó sự cố SYN flood
+## 11. SYN flood incident response procedure
 
-Một runbook thực tế cần rõ người phụ trách, điều kiện kích hoạt, cách chuyển hướng lưu lượng, tiêu chí thành công và phương án quay lại trạng thái bình thường.
+An actionable runbook specifies owners, activation triggers, traffic diversion steps, success criteria, and return-to-normal paths.
 
-### Giai đoạn 1 – Xác minh và đánh giá ảnh hưởng
+### Phase 1 – Verification and impact assessment
 
-1. Ghi thời điểm, dịch vụ, public endpoint, zone, IP/VIP và những nơi người dùng bị ảnh hưởng.
-2. Kiểm tra báo động từ firewall/IPS/ISP cùng số SYN, handshake, retransmission, link utilization và tình trạng API.
-3. Loại trừ các thay đổi vừa triển khai, sự cố mạng, lỗi DNS hoặc tăng truy cập hợp lệ.
-4. Xác định nút nghẽn chính: đường truyền, firewall conntrack, LB, TCP server hay ứng dụng.
+1. Record timestamp, affected service, public endpoints, zones, IPs/VIPs, and impacted user regions.
+2. Inspect firewall/IPS/ISP alerts alongside SYN rates, handshakes, retransmissions, link utilization, and API health.
+3. Rule out recent deployments, network faults, DNS errors, or legitimate traffic surges.
+4. Locate the primary bottleneck: link, firewall conntrack, LB, TCP server, or application.
 
-### Giai đoạn 2 – Bảo vệ đường vào và dịch vụ
+### Phase 2 – Protecting ingress and services
 
-1. Nếu uplink có nguy cơ nghẽn, phối hợp ISP/cloud DDoS protection để xử lý ở upstream.
-2. Áp dụng/chỉnh biện pháp SYN cookies, SYN proxy hoặc connection limiting **theo cấu hình đã thử nghiệm và hỗ trợ**.
-3. Tăng mức quan sát các rule drop, tình trạng queue, lỗi kết nối hợp lệ và tài nguyên bảo vệ.
-4. Hạn chế thay đổi nhiều chính sách cùng lúc; mỗi thay đổi cần có thời điểm, người duyệt và phương án rollback.
-5. Nếu phải chuyển tuyến hoặc giới hạn mạnh, ưu tiên những dịch vụ thiết yếu theo kế hoạch duy trì hoạt động.
+1. If uplinks risk saturation, engage ISP/cloud DDoS protection upstream.
+2. Enable or adjust SYN cookies, SYN proxy, or connection limits **using tested, supported configurations**.
+3. Increase visibility into rule drops, queue status, legitimate connection errors, and protective appliance load.
+4. Avoid changing too many policies at once; record timestamps, approvers, and rollback plans for each change.
+5. If traffic must be diverted or heavily throttled, prioritize essential services per business continuity plans.
 
-### Giai đoạn 3 – Xác minh người dùng hợp lệ
+### Phase 3 – Verifying legitimate users
 
-1. Kiểm tra TCP connect success và độ trễ từ những vị trí mạng ngoài hệ thống.
-2. Kiểm tra tỷ lệ TLS handshake, yêu cầu API hợp lệ và lỗi người dùng trên ứng dụng.
-3. Đối chiếu kết quả với log IPS, firewall và các thay đổi vừa áp dụng.
-4. Giám sát trường hợp NAT/proxy chia sẻ IP bị giới hạn nhầm.
+1. Test TCP connect success and latency from external network vantage points.
+2. Monitor TLS handshake rates, legitimate API requests, and application user errors.
+3. Correlate findings with IPS/firewall logs and recent policy changes.
+4. Watch for shared NAT/proxy user groups hitting false-positive rate limits.
 
-### Giai đoạn 4 – Khôi phục và rút kinh nghiệm
+### Phase 4 – Recovery and lessons learned
 
-1. Hạ dần những kiểm soát khẩn cấp khi rủi ro đã giảm, theo quy trình được duyệt.
-2. Xác nhận trạng thái routing, policy, HA và các ngoại lệ trở về mức mong muốn.
-3. Lưu bằng chứng, số đo ảnh hưởng, thời điểm ứng phó và kết quả dịch vụ.
-4. Cập nhật baseline, năng lực tải, hợp đồng hỗ trợ DDoS, kịch bản diễn tập và backlog cải thiện.
+1. Step down emergency controls gradually once risk subsides, following change approval.
+2. Verify routing, policies, HA state, and temporary exceptions return to target baselines.
+3. Archive evidence, impact metrics, response timestamps, and service outcomes.
+4. Update baselines, capacity plans, DDoS support contracts, drill scenarios, and hardening backlogs.
 
-**Không tự động tắt logging hoặc mở allow-all** để “tăng hiệu năng” trong lúc chưa rõ nguyên nhân. Việc giảm quan sát hoặc nới rộng quyền mạng có thể làm mất dấu vết và tăng rủi ro khác.
+**Never disable logging or open allow-all rules** to "boost performance" while root cause remains unclear. Cutting visibility or relaxing network boundaries erases evidence and introduces new risks.
 
-## 12. False positive, false negative và tác động nghiệp vụ
+## 12. False positives, false negatives, and business impact
 
-Một hệ thống chống SYN flood hiệu quả không chỉ giảm SYN đến backend; nó phải **duy trì kết nối của người dùng hợp lệ**.
+Effective SYN flood defense does not just trim SYNs reaching the backend; it must **keep legitimate users connected**.
 
-| Rủi ro | Ví dụ | Hậu quả | Cách giảm |
+| Risk | Example | Consequence | Mitigation |
 | --- | --- | --- | --- |
-| False positive | Người dùng di động từ cùng carrier NAT bị giới hạn theo IP | Đăng nhập/kết nối hợp lệ thất bại | Đánh giá nhiều tín hiệu, ngưỡng theo đích/tải và tỷ lệ handshake |
-| False positive | Đợt phát hành sản phẩm tạo kết nối mới đột ngột | Hệ thống tự chặn khách thật | Baseline theo mùa/sự kiện, thông báo thay đổi |
-| False negative | Lưu lượng từ nhiều nguồn dưới ngưỡng từng IP | Áp lực tổng hợp vẫn vượt năng lực đích | Theo dõi aggregate theo dịch vụ và upstream |
-| False negative | Đường phụ không qua điểm bảo vệ | Backend vẫn nhận SYN không mong muốn | Kiểm kê mọi public endpoint/tunnel/IPv6 |
-| Mất sẵn sàng của biện pháp | SYN proxy hoặc LB quá tải | Biện pháp bảo vệ thành nút nghẽn mới | Capacity, HA, cảnh báo, thử nghiệm |
-| Không đồng bộ dữ liệu | So sánh counter trước và sau filtering như cùng một mẫu | Chẩn đoán sai | Gắn nhãn measurement point và thời gian |
+| False positive | Mobile users behind shared carrier NAT hit per-IP limits | Legitimate logins/connections fail | Combine signals; use destination/load-aware thresholds and handshake ratios |
+| False positive | Product launch triggers sudden new connections | System blocks real customers | Seasonal/event baselines; release notifications |
+| False negative | Distributed sources stay below per-IP thresholds | Aggregate pressure still exceeds target capacity | Track per-service aggregates and upstream telemetry |
+| False negative | Alternate path bypasses protective point | Backend still receives unwanted SYNs | Inventory all public endpoints, tunnels, and IPv6 paths |
+| Defense outage | SYN proxy or LB overloads | Protective tier becomes the new bottleneck | Capacity sizing, HA, alerts, testing |
+| Data mismatch | Comparing pre- and post-filter counters as identical | Faulty diagnosis | Label measurement points and timestamps explicitly |
 
-**Không có “ngưỡng SYN flood” cố định cho mọi mạng.** 1.000 SYN/giây có thể là bình thường ở dịch vụ lớn nhưng quá tải ở thiết bị nhỏ; kết luận phải dựa trên năng lực, baseline và tác động thực tế.
+**There is no universal "SYN flood threshold" for all networks.** 1,000 SYN/sec is routine on a major service yet overwhelming for a small appliance; judge using capacity, baselines, and real impact.
 
-## 13. Lưu ý khi triển khai IPv6, VPN, Wi-Fi và cloud
+## 13. Deployment notes for IPv6, VPN, Wi-Fi, and cloud
 
-### 13.1. IPv6 và mạng dual stack
+### 13.1. IPv6 and dual-stack networks
 
-SYN flood có thể nhắm vào TCP chạy trên **IPv4 hoặc IPv6**. Nếu firewall và chống DDoS chỉ áp dụng trên IPv4, endpoint IPv6 có thể trở thành đường nhận traffic khác. Cần kiểm kê bản ghi AAAA, route IPv6, chính sách tại edge, các VIP và hỗ trợ tính năng SYN protection cho cả hai họ địa chỉ.
+SYN floods can target TCP over **IPv4 or IPv6**. If firewalls and DDoS protections only cover IPv4, IPv6 endpoints become an unguarded path. Audit AAAA records, IPv6 routes, edge policies, VIPs, and SYN protection parity across both address families.
 
 ### 13.2. VPN
 
-Đường VPN có thể mang TCP bên trong tunnel. Bên ngoài tunnel, thiết bị chỉ nhìn thấy giao thức/vận chuyển VPN tùy công nghệ, không nhất thiết thấy SYN của dịch vụ bên trong. Việc phân tích và giới hạn SYN nội bộ phải thực hiện **tại điểm sau giải mã hoặc tại endpoint** phù hợp.
+VPN tunnels can carry TCP traffic inside encrypted encapsulations. Outside the tunnel, perimeter devices only see the outer VPN transport protocol, not inner service SYNs. Inspecting and limiting inner SYN traffic must happen **after decryption or at the inner endpoint**.
 
-VPN cũng có thể chịu ảnh hưởng nếu cổng TCP của một dịch vụ VPN dựa trên TCP bị áp lực kết nối; cần phân biệt rủi ro ở đầu vào VPN và rủi ro của các ứng dụng đi trong tunnel.
+VPN gateways themselves can also suffer TCP connection pressure if running TCP-based VPN ports; distinguish outer VPN ingress risks from inner tunneled application risks.
 
-### 13.3. Mạng không dây và IoT
+### 13.3. Wireless and IoT networks
 
-Thiết bị IoT hoặc guest Wi-Fi có thể tạo nhiều kết nối, có khi do lỗi phần mềm hoặc bị xâm nhập. Phân đoạn Wi-Fi/IoT, chặn đường tới management zone và giới hạn theo gateway giúp giảm phạm vi ảnh hưởng. Tuy nhiên, IPS ở cổng Internet không nhìn thấy mọi lưu lượng giữa client trong cùng phân đoạn.
+IoT devices or guest Wi-Fi clients can generate heavy connection bursts due to software bugs or compromise. Segmenting Wi-Fi/IoT, blocking routes to management zones, and enforcing gateway limits shrink blast radius. However, an Internet-perimeter IPS misses east-west traffic inside the same local segment.
 
-Đối với nguồn lưu lượng bất thường nội bộ, cần xem cả DHCP/NAC, danh tính thiết bị, switch port hoặc access point logs trước khi quy kết IP.
+For internal traffic anomalies, examine DHCP/NAC records, device identities, switch ports, or access point logs before blaming external IPs.
 
-### 13.4. Cloud và CDN
+### 13.4. Cloud and CDN
 
-Cloud load balancer, CDN, anycast và managed DDoS protection có thể giải quyết một phần áp lực trước khi traffic tới máy chủ. Cần hiểu **nơi kết thúc TCP**: metric SYN của origin sau proxy có thể không phản ánh tổng số yêu cầu SYN ngoài Internet.
+Cloud load balancers, CDNs, Anycast, and managed DDoS services absorb much pressure before traffic hits origin servers. Know **where TCP terminates**: SYN metrics on an origin behind a proxy do not reflect raw Internet SYN arrival rates.
 
-Đừng dùng một subnet hoặc security group làm bằng chứng hệ thống đã chống được DDoS. Security group thường lọc quyền kết nối; chống DDoS quy mô lớn đòi hỏi capacity, observability và hỗ trợ hạ tầng bên ngoài. Quyền quản trị cloud và việc bật/tắt dịch vụ bảo vệ cũng phải được kiểm soát bằng IAM và audit log.
+Never treat a subnet or security group as proof of DDoS immunity. Security groups regulate reachability; large-scale DDoS defense demands capacity, observability, and upstream infrastructure support. Protect cloud administrative access and mitigation toggles with strict IAM and audit logging.
 
-## 14. Mối quan hệ với IDS/IPS, firewall, WAF và phân đoạn mạng
+## 14. Relationship with IDS/IPS, firewalls, WAFs, and segmentation
 
-- **Firewall/ACL:** chỉ công bố cổng TCP cần thiết và giới hạn nguồn–đích theo nghiệp vụ. Tuy nhiên, dịch vụ công khai vẫn phải tiếp nhận kết nối mới của khách, nên rule allow cổng không tự chống được SYN flood.
-- **IDS:** cảnh báo tốc độ SYN tăng, nhiều kết nối chưa hoàn tất hoặc pattern tương quan. Sensor chỉ nhận SPAN có thể không thấy đủ hai chiều và không trực tiếp chặn.
-- **IPS:** có thể chặn hoặc giới hạn traffic khi đặt đúng tuyến và có năng lực; phải tránh false positive gây ngắt người dùng hợp lệ.
-- **WAF:** có giá trị với các lớp tấn công HTTP sau bước kết nối; không thể mặc nhiên xem là nơi xử lý chính cho một flood chưa hoàn tất TCP handshake.
-- **Phân đoạn mạng:** ngăn thiết bị khách/IoT đi thẳng vào data/management zone, giảm đường tấn công nội bộ.
-- **Xác thực ứng dụng:** vẫn cần thiết cho những kết nối đã hoàn tất; SYN cookie/proxy không biết người dùng có quyền xem dữ liệu nào.
-- **Quan sát tập trung:** ghép flow log, firewall/IPS counters, metrics máy chủ, TLS và HTTP monitoring để đánh giá đúng tác động.
+- **Firewalls/ACLs:** expose only necessary TCP ports and restrict sources/destinations by business need. Because public services must accept new client connections, open port rules alone do not stop SYN floods.
+- **IDS:** alerts on rising SYN rates, incomplete connections, or correlated patterns. Passive SPAN-fed sensors may miss bidirectional state and cannot actively block.
+- **IPS:** can block or throttle traffic when placed inline with adequate capacity; requires careful tuning to prevent dropping legitimate users.
+- **WAF:** valuable for HTTP threats post-connection; not the main tool for floods that never finish TCP handshakes.
+- **Network segmentation:** stops guest/IoT devices from reaching data or management zones directly, shrinking internal attack paths.
+- **Application authentication:** still essential once connections finish; SYN cookies/proxies do not enforce data authorization.
+- **Centralized observability:** fuse flow logs, firewall/IPS counters, host metrics, TLS, and HTTP monitoring to gauge true impact.
 
-SYN flood được giải quyết hiệu quả bằng **năng lực phòng vệ ở nơi phù hợp với nút nghẽn**, không phải chỉ thêm một chữ ký IDS hoặc nâng cấp máy chủ.
+SYN floods are mitigated effectively by **placing defensive capacity at the right bottleneck**, not merely adding an IDS signature or upgrading server hardware.
 
-## 15. Kiểm thử và diễn tập phòng vệ an toàn
+## 15. Safe defensive testing and drills
 
-Để đánh giá khả năng chịu tải, doanh nghiệp nên dùng môi trường thử nghiệm, dữ liệu tổng hợp hoặc phương án diễn tập được chủ hạ tầng và nhà cung cấp chấp thuận. **Không tự thực hiện flood trên Internet hoặc sản xuất** chỉ để đo giới hạn; hành vi đó có thể ảnh hưởng dịch vụ và các bên dùng chung hạ tầng.
+To validate resilience, use isolated test environments, synthetic data, or drills authorized by infrastructure owners and providers. **Never self-inflict floods across the Internet or production**, as doing so disrupts services and shared provider infrastructure.
 
-### 15.1. Bộ kiểm thử không tạo lưu lượng tấn công
+### 15.1. Non-flood test suite
 
-| Mã | Phương pháp an toàn | Mục tiêu |
+| ID | Safe method | Goal |
 | --- | --- | --- |
-| T-01 | Phân tích log TCP giả lập chứa giai đoạn bình thường và bất thường | Xác định chỉ số có thể gợi ý SYN flood |
-| T-02 | Kiểm tra cấu hình, tài liệu và counter read-only | Xác nhận SYN cookies/proxy hoặc chính sách bảo vệ đã được đánh giá |
-| T-03 | Kiểm tra người dùng hợp lệ bằng số lượng kết nối thấp theo kế hoạch | Xác minh dịch vụ vẫn khả dụng sau thay đổi policy |
-| T-04 | Mô phỏng bước kích hoạt DDoS response trong tabletop exercise | Đánh giá liên hệ giữa NOC, SOC, ISP/cloud |
-| T-05 | Rà soát tuyến IPv4/IPv6, public VIP, CDN và VPN | Phát hiện đường bypass chính sách |
-| T-06 | Diễn tập failover trên môi trường đại diện đã được cấp quyền | Kiểm tra HA và khả năng rollback |
-| T-07 | Đối chiếu log ở trước/sau load balancer bằng dữ liệu có sẵn | Tránh kết luận sai từ các điểm đo khác nhau |
+| T-01 | Analyze synthetic TCP logs spanning normal and anomalous periods | Practice spotting indicators suggesting a SYN flood |
+| T-02 | Audit configs, docs, and read-only counters | Verify SYN cookies/proxy or defense policies are evaluated |
+| T-03 | Run low-rate planned legitimate client checks | Confirm availability remains intact after policy changes |
+| T-04 | Simulate DDoS escalation steps in a tabletop exercise | Validate NOC, SOC, and ISP/cloud handoffs |
+| T-05 | Audit IPv4/IPv6 routes, public VIPs, CDNs, and VPNs | Uncover policy bypass paths |
+| T-06 | Rehearse HA failover in an authorized representative environment | Validate redundancy and rollback steps |
+| T-07 | Compare pre- and post-load-balancer logs from existing telemetry | Avoid misreading mismatched vantage points |
 
-### 15.2. Checklist trước và sau thay đổi
+### 15.2. Pre- and post-change checklist
 
-Trước khi bật hoặc điều chỉnh một cơ chế giảm SYN flood:
+Before enabling or tuning any SYN-flood control:
 
-1. Xác định chủ dịch vụ, vùng, các public VIP và tài nguyên có thể bị ảnh hưởng.
-2. Lưu baseline TCP connect success, latency, request success, pps, bps và counters queue.
-3. Ghi rõ chế độ hiện hành, đề xuất thay đổi, ticket phê duyệt và phương án rollback.
-4. Xác nhận ISP/cloud provider hoặc load balancer không có chính sách mâu thuẫn.
-5. Xác định ai theo dõi người dùng thật và ai có quyền thực hiện thay đổi.
+1. Identify service owners, zones, public VIPs, and potentially impacted assets.
+2. Snapshot baseline TCP connect success, latency, request success, pps, bps, and queue counters.
+3. Document current mode, proposed change, approval ticket, and rollback plan.
+4. Confirm ISP/cloud provider or load balancer policies do not conflict.
+5. Assign who monitors real user health and who executes changes.
 
-Sau thay đổi, kiểm tra kết nối hợp lệ, tỷ lệ lỗi, log chặn, tài nguyên của edge/LB/server và ảnh hưởng lên các nhóm người dùng sau NAT. Nếu giảm SYN tới server nhưng khách thật không kết nối được, biện pháp chưa đạt mục tiêu availability.
+After the change, check legitimate connections, error rates, block logs, edge/LB/server utilization, and impact on shared-NAT user groups. Dropping SYNs to the server while breaking real customers does not fulfill availability goals.
 
-### 15.3. Mẫu ghi nhận kết quả diễn tập
+### 15.3. Drill record template
 
 ~~~yaml
 exercise:
@@ -486,67 +486,67 @@ exercise:
     - decisions-and-approvals
 ~~~
 
-## 16. Tình huống tổng hợp: API khó thiết lập kết nối
+## 16. Integrated scenario: API struggling to establish connections
 
-Một nền tảng bán hàng có public API thông qua CDN/load balancer. Trong một khoảng thời gian, đội vận hành thấy tỷ lệ thành công của khách giảm đáng kể. Firewall báo lượng SYN tới VIP tăng; application logs không tăng tương ứng.
+An e-commerce platform serves a public API behind a CDN/load balancer. Operators observe a sharp drop in client success rates. Firewalls report rising SYN counts toward the VIP; application logs show no corresponding spike.
 
-### 16.1. Những giả thuyết đầu tiên
+### 16.1. Initial hypotheses
 
-- Có áp lực SYN khiến nhiều kết nối không hoàn tất.
-- Có packet loss hoặc vấn đề định tuyến khiến gói SYN-ACK/ACK thất lạc.
-- Load balancer hoặc firewall state table đang đầy.
-- Có sự kiện truy cập hợp lệ khiến số kết nối mới tăng, nhưng backend bị quá tải.
-- Có thay đổi firewall, TLS hoặc routing vừa làm giảm tỷ lệ kết nối thành công.
+- SYN pressure is preventing connections from completing.
+- Packet loss or routing issues are dropping SYN-ACK/ACK packets.
+- Load balancer or firewall state tables are exhausting.
+- A legitimate traffic surge increased new connections, overloading the backend.
+- A recent firewall, TLS, or routing change degraded connection success.
 
-Không kết luận ngay “bị DDoS” chỉ từ số SYN cao.
+Do not jump straight to "under DDoS" from high SYN counts alone.
 
-### 16.2. Bằng chứng cần đối chiếu
+### 16.2. Evidence to correlate
 
-NOC đối chiếu link utilization và interface drops ở upstream. Đội mạng kiểm tra SYN/sec, state usage và policy drops tại edge. Đội nền tảng đo frontend/backend connection success và các sự kiện SYN cookies. Đội ứng dụng kiểm tra TLS/HTTP error, latency và những thay đổi phát hành gần nhất.
+The NOC checks upstream link utilization and interface drops. Network teams inspect SYN/sec, state usage, and edge policy drops. Platform engineers check frontend/backend connection success and SYN cookie events. App teams examine TLS/HTTP errors, latency, and recent releases.
 
-Nếu uplink đã bão hòa, ưu tiên phối hợp upstream. Nếu link vẫn còn dư nhưng server đang gặp áp lực với yêu cầu chưa hoàn tất, xem xét những biện pháp bảo vệ tại TCP layer theo runbook đã duyệt. Nếu phần lớn handshake hoàn tất nhưng API vẫn lỗi, cần điều tra backend và lớp ứng dụng thay vì chỉ tinh chỉnh SYN protection.
+If uplinks are saturated, escalate upstream first. If links have headroom while servers struggle with incomplete connections, apply TCP-layer mitigations per approved runbooks. If most handshakes complete yet API calls still fail, investigate backend and application tiers rather than tweaking SYN protections.
 
-### 16.3. Xác nhận khôi phục
+### 16.3. Confirming recovery
 
-Sau các thay đổi có kiểm soát, đừng chỉ đo số gói bị drop. Hãy xác minh **người dùng từ nhiều mạng thực sự kết nối được**, độ trễ và lỗi giảm, log an ninh còn đầy đủ và không xuất hiện hiện tượng chặn nhầm các client chia sẻ NAT.
+After controlled mitigations, do not stop at counting dropped packets. Verify **real users across multiple networks connect cleanly**, latency and errors fall, security logs stay intact, and shared-NAT clients are not falsely blocked.
 
-**Bài học:** chỉ số hạ tầng giúp phát hiện nút nghẽn; trải nghiệm kết nối hợp lệ mới phản ánh mục tiêu phòng vệ có đạt hay không.
+**Lesson:** infrastructure counters locate bottlenecks; legitimate user connectivity confirms whether defense actually succeeded.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Ba bước TCP handshake là gì? Server thường chờ điều gì sau khi gửi SYN-ACK?
-2. Vì sao SYN flood có thể gây gián đoạn ngay cả khi số lượng HTTP request không tăng mạnh?
-3. SYN backlog và accept queue khác nhau thế nào? SYN cookies có làm biến mất mọi điểm nghẽn TCP không?
-4. SYN proxy khác SYN cookies ở đâu về vị trí và cách giảm áp lực lên backend?
-5. Nếu uplink bị nghẽn trước khi tới firewall nội bộ, nên ưu tiên xem xét biện pháp ở đâu?
-6. Vì sao rate limit chỉ dựa trên một IP có thể gây ảnh hưởng tới các người dùng hợp lệ sau NAT?
-7. Vì sao không nên kết luận có tấn công khi chỉ thấy SYN-ACK retransmission tăng?
-8. Một dịch vụ có IPv4 và IPv6: tại sao policy chống SYN flood chỉ bật trên IPv4 là thiếu?
-9. IDS/IPS, firewall và WAF đóng vai trò khác nhau thế nào trong phòng vệ SYN flood?
-10. Vì sao log trước CDN/load balancer và log trên origin có thể ghi số SYN rất khác nhau?
+1. What are the three steps of a TCP handshake? What does a server wait for after sending SYN-ACK?
+2. Why can a SYN flood disrupt service even when HTTP request volume stays low?
+3. How do the SYN backlog and accept queue differ? Do SYN cookies eliminate every TCP bottleneck?
+4. How does a SYN proxy differ from SYN cookies in placement and how it offloads backends?
+5. If an uplink saturates ahead of the internal firewall, where should mitigations focus first?
+6. Why can per-IP rate limiting hurt legitimate users behind NAT?
+7. Why shouldn't you declare an attack solely from rising SYN-ACK retransmissions?
+8. Why is enabling SYN-flood policies only on IPv4 insufficient for a dual-stack service?
+9. How do IDS/IPS, firewalls, and WAFs play distinct roles in SYN flood defense?
+10. Why can SYN logs ahead of a CDN/load balancer differ drastically from SYN logs on an origin host?
 
-**Gợi ý:** (1) SYN, SYN-ACK, ACK; (2) phiên chưa tới HTTP; (3) queue chờ ACK và queue chờ ứng dụng nhận, cookies chỉ giảm một lớp trạng thái; (4) proxy xử lý handshake ở trung gian, cookies giảm trạng thái tại server; (5) upstream/ISP/cloud mitigation; (6) nhiều khách chia một địa chỉ; (7) lỗi mạng cũng gây mất ACK; (8) đường IPv6 vẫn có thể chịu áp lực; (9) lọc kết nối, phát hiện/ngăn lưu lượng và bảo vệ HTTP; (10) TCP được kết thúc/lọc ở nhiều điểm khác nhau.
+**Hints:** (1) SYN, SYN-ACK, ACK; (2) connections never reach HTTP; (3) queue awaiting ACK vs. queue awaiting app accept(), cookies only alleviate one state tier; (4) proxy terminates handshakes mid-path, cookies reduce state on the server; (5) upstream/ISP/cloud mitigation; (6) many users share one IP; (7) network loss also drops ACKs; (8) IPv6 paths remain exposed; (9) connection filtering, traffic detection/prevention, and HTTP protection; (10) TCP terminates/filters at different points.
 
-### Bài tập thiết kế
+### Design exercise
 
-Hãy xây dựng kế hoạch phòng vệ cho một API công khai có **firewall, load balancer, hai máy ứng dụng, kết nối cloud và VPN quản trị**:
+Draft a defense plan for a public API fronted by a **firewall, load balancer, two application hosts, cloud connectivity, and an administrative VPN**:
 
-1. Vẽ đường đi TCP từ người dùng tới điểm kết thúc kết nối, ghi rõ nơi NAT hoặc proxy có thể thay đổi nguồn/đích.
-2. Liệt kê tối thiểu **năm chỉ số** để phân biệt flood với tải hợp lệ, nêu điểm đo của từng chỉ số.
-3. Xác định trường hợp chọn upstream mitigation, SYN cookies, SYN proxy hoặc giới hạn kết nối và những rủi ro tương ứng.
-4. Đề xuất hai phép kiểm thử không gây flood và hai điều kiện dừng nếu tổ chức thực hiện diễn tập tải được cấp quyền.
-5. Viết runbook ngắn gồm phát hiện, xác minh, phân công, giảm thiểu, kiểm tra người dùng và hoàn nguyên.
-6. Nêu cách bảo vệ IPv6, mạng quản trị và đường VPN khỏi việc trở thành đường bỏ qua điểm kiểm soát dự kiến.
+1. Diagram the TCP path from users to connection termination, marking where NAT or proxies rewrite source/destination addresses.
+2. List at least **five metrics** distinguishing floods from legitimate load, stating the measurement point for each.
+3. Specify when to choose upstream mitigation, SYN cookies, SYN proxies, or connection limits, along with their tradeoffs.
+4. Propose two non-flood validation checks and two stop conditions for an authorized load drill.
+5. Outline a brief runbook covering detection, verification, role assignment, mitigation, user validation, and rollback.
+6. Describe how to prevent IPv6, management networks, and VPN paths from bypassing intended controls.
 
-Bài đạt yêu cầu khi **mỗi biện pháp gắn với một nút nghẽn cụ thể, có bằng chứng đo lường và không đánh đổi hoàn toàn kết nối của người dùng hợp lệ**.
+A strong plan **ties every control to a specific bottleneck, cites measurable evidence, and avoids breaking legitimate user connectivity**.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- **SYN flood tạo áp lực lên giai đoạn thiết lập TCP** bằng nhiều yêu cầu SYN không hoàn tất handshake; nó có thể là DoS hoặc DDoS tùy nguồn phát.
-- **Không chỉ SYN backlog có thể quá tải.** Link, firewall connection tracking, load balancer, CPU, accept queue và ứng dụng có những điểm nghẽn riêng.
-- **Một đột biến SYN không đủ kết luận tấn công.** Phải kết hợp tỷ lệ hoàn tất, retransmission, tài nguyên, đường đi và kết nối người dùng hợp lệ.
-- **SYN cookies và SYN proxy xử lý áp lực handshake theo cơ chế khác nhau**, nhưng không thay thế bảo vệ băng thông upstream hay xác thực/phân quyền.
-- **Rate limiting và rule chặn cần hiệu chỉnh theo dịch vụ, baseline và tác động người dùng**, tránh chặn nhầm những client chung NAT.
-- **Phòng vệ hiệu quả cần nhiều lớp:** ISP/cloud mitigation, edge firewall, TCP protection, IDS/IPS, giám sát và ứng dụng có năng lực phù hợp.
-- **Đừng bỏ quên IPv6, VPN, Wi-Fi/IoT, cloud/CDN và đường thay thế**, vì các điểm quan sát và điểm lọc có thể khác nhau.
-- **Chỉ số thành công là duy trì được dịch vụ cho người dùng hợp lệ** với bằng chứng log/metrics đáng tin cậy, không phải chỉ số lượng gói bị chặn.
+- **SYN floods pressure TCP setup** via large volumes of SYNs that never finish the handshake; they may be single-source DoS or distributed DDoS.
+- **SYN backlog is not the only point that can overload.** Links, firewall conntrack, load balancers, CPU, accept queues, and applications each have distinct limits.
+- **One SYN spike does not prove an attack.** Correlate completion ratios, retransmissions, resource usage, paths, and real client health.
+- **SYN cookies and SYN proxies address handshake pressure differently**, and neither substitutes for upstream bandwidth defense or app authz.
+- **Rate limits and block rules must fit each service, baseline, and user impact**, avoiding collateral damage to shared NAT users.
+- **Effective defense requires layers:** ISP/cloud mitigation, edge firewalls, TCP protections, IDS/IPS, observability, and resilient applications.
+- **Never overlook IPv6, VPNs, Wi-Fi/IoT, cloud/CDN, and alternate paths**, as visibility and filtering points differ across them.
+- **Success means keeping legitimate users served** backed by trustworthy logs and metrics, not merely maximizing dropped packets.

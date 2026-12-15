@@ -1,59 +1,59 @@
-# Gán quyền ban đầu trong Joiner lifecycle
+# Initial Access Assignment in the Joiner Lifecycle
 
-**Gán quyền ban đầu** (*initial access assignment*) là bước xác định và cấp tập quyền truy cập phù hợp cho một chủ thể mới gia nhập tổ chức. Trong **Identity and Access Management (IAM)**, đây là hoạt động quan trọng của giai đoạn **Joiner** thuộc mô hình **Joiner–Mover–Leaver (JML)**: sau khi xác minh và đăng ký danh tính, tổ chức phải bảo đảm nhân viên có đủ quyền để bắt đầu công việc nhưng không được nhận những quyền vượt quá nhu cầu thực tế.
+**Initial access assignment** is the step of determining and granting an appropriate set of permissions for a new subject joining an organization. In **Identity and Access Management (IAM)**, this is a core activity of the **Joiner** phase within the **Joiner–Mover–Leaver (JML)** model: after verifying and registering the identity, the organization must ensure the employee has enough access to begin work without receiving permissions exceeding actual need.
 
-Ví dụ, một nhân viên mới ở bộ phận chăm sóc khách hàng cần đăng nhập cổng nội bộ, xem tài liệu hướng dẫn và xử lý ticket được phân công. Họ không tự động cần quyền xuất toàn bộ dữ liệu khách hàng, quản trị hệ thống hay phê duyệt hóa đơn. Tập quyền khởi đầu phải dựa trên **trạng thái quan hệ, nhiệm vụ, phạm vi công việc, ngày có hiệu lực và chính sách phê duyệt**, thay vì cấp giống mọi quyền của một đồng nghiệp cùng chức danh.
+For example, a new customer support employee needs to log in to the internal portal, read guidelines, and handle assigned tickets. They do not automatically need permissions to export all customer data, administer systems, or approve invoices. The initial permission set must be grounded in **relationship status, duties, work scope, effective date, and approval policies**, rather than copying every permission held by a colleague with the same job title.
 
-## 1. Đầu vào cần thiết trước khi cấp quyền
+## 1. Inputs Required Before Granting Permissions
 
-| Đầu vào | Nguồn hoặc chủ sở hữu | Vai trò trong quyết định |
-| --- | --- | --- |
-| Mã danh tính ổn định | HRIS/HCM hoặc nguồn danh tính có thẩm quyền | Liên kết đúng người với tài khoản và quyền |
-| Trạng thái làm việc và ngày bắt đầu | HR hoặc hệ thống quản lý hợp đồng | Xác định thời điểm được phép sử dụng quyền |
-| Job code, vị trí và bộ phận | Nguồn nhân sự có thẩm quyền | Đề xuất bộ quyền cơ bản |
-| Nhóm, dự án, khu vực dữ liệu | Người quản lý hoặc hệ thống phân công | Giới hạn tài nguyên có thể truy cập |
-| Loại chủ thể | HR, quản lý đối tác hoặc chủ sở hữu workload | Phân biệt nhân viên, nhà thầu và tài khoản dịch vụ |
-| Mức nhạy cảm của quyền | Chủ sở hữu ứng dụng/dữ liệu và bộ phận bảo mật | Quy định phê duyệt, xác thực và rà soát bổ sung |
-| Người phê duyệt và thời hạn | Chính sách IAM, quản lý và data owner | Cung cấp căn cứ kiểm toán, giới hạn quyền tạm thời |
+| Input | Source or Owner | Role in Decision |
+|---|---|---|
+| Stable identity ID | HRIS/HCM or authoritative identity source | Links the right person to accounts and permissions |
+| Employment status and start date | HR or contract management system | Determines when permissions are permitted to take effect |
+| Job code, position, and department | Authoritative HR source | Proposes baseline permission set |
+| Team, project, data region | Manager or assignment system | Bounds accessible resources |
+| Subject type | HR, partner manager, or workload owner | Distinguishes employees, contractors, and service accounts |
+| Permission sensitivity level | App/data owner and security team | Defines approvals, authentication, and extra reviews |
+| Approver and duration | IAM policy, manager, and data owner | Provides audit basis, bounds temporary access |
 
-**Chức danh không đồng nghĩa với quyền.** Hai nhân viên cùng job title có thể thuộc dự án hoặc chi nhánh khác nhau; một người còn có thêm nhiệm vụ đặc biệt đã được phê duyệt. IAM cần phân biệt bộ quyền chuẩn với quyền bổ sung, đồng thời ghi lại lý do của từng ngoại lệ.
+**Job title does not equal permissions.** Two employees with the same job title may belong to different projects or branches; one may also hold approved special duties. IAM must separate standard permission sets from supplemental permissions and log the rationale for each exception.
 
-## 2. Nguyên tắc gán quyền ban đầu
+## 2. Principles of Initial Access Assignment
 
-### Đặc quyền tối thiểu
+### Least Privilege
 
-**Least privilege** yêu cầu chỉ cấp hành động và phạm vi tài nguyên cần cho công việc. Quyền đọc dữ liệu không nên mặc nhiên bao gồm chỉnh sửa, xuất hàng loạt hoặc xóa dữ liệu. Quyền quản trị sản xuất phải được đánh giá độc lập với quyền sử dụng ứng dụng thông thường.
+**Least privilege** requires granting only the actions and resource scope needed for the job. Read permissions should not implicitly include editing, bulk export, or deletion. Production administration privileges must be evaluated independently from regular application usage.
 
-### Cấp đúng thời điểm
+### Timely Granting
 
-Hệ thống có thể **chuẩn bị tài khoản** trước ngày bắt đầu nhưng cần tách việc tạo tài khoản khỏi **kích hoạt khả năng truy cập**. Ngày sự kiện được nhập vào HRIS không nhất thiết là ngày quyền có hiệu lực. Quy trình phải xử lý cả việc hoãn ngày bắt đầu hoặc hủy tuyển dụng.
+The system can **stage accounts** before the start date, but must separate account creation from **activating access capabilities**. The date an event is entered into the HRIS is not necessarily the date permissions take effect. The workflow must also handle start-date delays or hire cancellations.
 
-### Phân tách nhiệm vụ
+### Segregation of Duties
 
-**Segregation of Duties (SoD)** ngăn một người giữ các quyền xung đột, chẳng hạn vừa lập vừa tự phê duyệt một khoản thanh toán. Việc một quyền thuộc bộ quyền mặc định cũng không miễn trừ kiểm tra xung đột khi gán cho người mới.
+**Segregation of Duties (SoD)** prevents one person from holding conflicting permissions, such as both creating and self-approving a payment. Belonging to a default permission set does not exempt an entitlement from conflict checks when assigned to a newcomer.
 
-### Có chủ sở hữu và truy vết
+### Ownership and Traceability
 
-Quyền cần liên kết được đến danh tính, tài khoản, vai trò, ứng dụng đích, căn cứ nghiệp vụ và người chịu trách nhiệm. Quyền ngoại lệ hoặc quyền tạm thời nên có ngày hết hạn, nguồn phê duyệt và quy trình thu hồi.
+Permissions must link back to an identity, account, role, target application, business basis, and accountable owner. Exception or temporary permissions should have an expiration date, approval source, and revocation process.
 
-### Kiểm chứng tại hệ thống đích
+### Target System Verification
 
-Một yêu cầu provisioning thành công về mặt giao thức không tự chứng minh ứng dụng đã cấp **đúng entitlement**. Cần đối soát kết quả tại hệ thống đích, kiểm tra cả quyền thiếu và quyền thừa, rồi xử lý lỗi hoặc trạng thái chờ một cách rõ ràng.
+A protocol-level successful provisioning request does not prove the application granted the **right entitlements**. Reconcile outcomes at the target system, checking for both missing and excessive permissions, and handle errors or pending states explicitly.
 
-## 3. RBAC và ABAC trong cấp quyền khởi tạo
+## 3. RBAC and ABAC in Initial Access Provisioning
 
-**RBAC (Role-Based Access Control)** ánh xạ vai trò nghiệp vụ thành một tập quyền có quản trị. **ABAC (Attribute-Based Access Control)** dùng các thuộc tính của chủ thể, tài nguyên, hành động và môi trường để giới hạn việc sử dụng quyền. Hai mô hình có thể kết hợp:
+**RBAC (Role-Based Access Control)** maps business roles into governed permission sets. **ABAC (Attribute-Based Access Control)** uses attributes of the subject, resource, action, and environment to constrain permission usage. Both models can be combined:
 
-| Bối cảnh Joiner | RBAC: vai trò cơ bản | ABAC hoặc giới hạn bổ sung |
-| --- | --- | --- |
-| Nhân viên hỗ trợ khách hàng | `ticket-reader`, `ticket-editor` | Chỉ ticket thuộc nhóm được phân công |
-| Kế toán mới | `invoice-preparer` | Chỉ pháp nhân được giao; không tự phê duyệt |
-| Kỹ sư vận hành mới | `monitoring-reader` | Chỉ môi trường được quản lý |
-| Nhà thầu dự án | `project-contributor` | Chỉ dự án được bảo trợ; hết hạn theo hợp đồng |
+| Joiner Context | RBAC: Base Roles | ABAC or Additional Constraints |
+|---|---|---|
+| Customer support agent | `ticket-reader`, `ticket-editor` | Only tickets belonging to assigned team |
+| New accountant | `invoice-preparer` | Only assigned legal entity; cannot self-approve |
+| New operations engineer | `monitoring-reader` | Only managed environments |
+| Project contractor | `project-contributor` | Only sponsored project; expires with contract |
 
-Đây là các vai trò minh họa, không phải chính sách mặc định cho mọi doanh nghiệp. Quyền thực tế phụ thuộc ứng dụng, mô hình tổ chức, phân loại dữ liệu và yêu cầu nghiệp vụ.
+These are illustrative roles, not default policies for every enterprise. Actual permissions depend on the application, organizational model, data classification, and business requirements.
 
-Ví dụ giả mã để đánh giá việc đọc ticket:
+Illustrative pseudocode for evaluating ticket reading:
 
 ```text
 ALLOW read_ticket IF
@@ -65,111 +65,111 @@ ALLOW read_ticket IF
 ELSE DENY
 ```
 
-Quy tắc này biểu diễn **quyết định sử dụng quyền tại thời điểm yêu cầu**, không phải cú pháp chuẩn của một sản phẩm IAM. Việc cấp role ban đầu vẫn phải được quản lý riêng; ứng dụng phải thực thi chính sách trên tài nguyên thực tế, kể cả khi người dùng đã đăng nhập SSO.
+This rule expresses an **at-request access decision**, not the standard syntax of a specific IAM product. Initial role assignment must still be managed separately; the application must enforce policies on actual resources, even when the user logged in via SSO.
 
-## 4. Quy trình thực hiện từ Joiner đến quyền sẵn sàng
+## 4. Workflow from Joiner to Ready Access
 
 ```mermaid
 flowchart TD
-    A[HR xác nhận Joiner và ngày hiệu lực] --> B[Identity proofing và enrollment theo chính sách]
-    B --> C[Đọc job code, đơn vị, dự án và loại chủ thể]
-    C --> D[Tính bộ quyền cơ bản từ RBAC/ABAC]
-    D --> E{Có quyền nhạy cảm hoặc xung đột SoD?}
-    E -->|Có| F[Chờ phê duyệt hoặc điều chỉnh quyền]
-    E -->|Không| G[Cấp quyền theo thời điểm có hiệu lực]
+    A[HR confirms Joiner and effective date] --> B[Identity proofing and enrollment per policy]
+    B --> C[Read job code, unit, project, and subject type]
+    C --> D[Compute baseline permission set via RBAC/ABAC]
+    D --> E{Sensitive access or SoD conflict?}
+    E -->|Yes| F[Wait for approval or adjust access]
+    E -->|No| G[Grant permissions at effective time]
     F --> G
-    G --> H[Provision IdP và ứng dụng qua SCIM/connector]
-    H --> I[Đối soát account, nhóm và entitlement]
-    I --> J{Kết quả khớp chính sách?}
-    J -->|Không| K[Xử lý lỗi và rà soát]
+    G --> H[Provision IdP and apps via SCIM/connector]
+    H --> I[Reconcile accounts, groups, and entitlements]
+    I --> J{Result matches policy?}
+    J -->|No| K[Handle errors and review]
     K --> I
-    J -->|Có| L[Ghi audit và xác nhận quyền sẵn sàng]
+    J -->|Yes| L[Log audit and confirm access ready]
 ```
 
-### Bước 1 — Xác minh căn cứ
+### Step 1 — Verify Basis
 
-Sự kiện Joiner phải thuộc nguồn có thẩm quyền; danh tính và quan hệ được kiểm tra theo quy trình identity proofing/enrollment cần thiết. Không cho phép một yêu cầu tự khai chức danh hoặc email chưa xác minh quyết định việc cấp quyền đặc biệt.
+The Joiner event must originate from an authoritative source; identity and relationship are verified through required identity proofing/enrollment flows. Never let a self-declared title or unverified email drive special permission grants.
 
-### Bước 2 — Xác định bộ quyền cơ bản
+### Step 2 — Determine Baseline Permission Set
 
-IAM đối chiếu job code, department, vị trí, nhóm và dự án với danh mục role đã được quản trị. Quyền có thể được chia thành:
+IAM cross-references job code, department, position, team, and project against a governed role catalog. Permissions can be divided into:
 
-- **Birthright access:** quyền nền tảng có thể cấp tự động theo quan hệ hợp lệ, ví dụ cổng thông tin nội bộ và ứng dụng công việc phổ biến.
-- **Role-based access:** quyền theo công việc, đơn vị hoặc nhóm; phải tuân thủ phạm vi và điều kiện có hiệu lực.
-- **Request-based access:** quyền ngoài bộ mặc định, cần yêu cầu và phê duyệt riêng.
-- **Privileged/temporary access:** quyền nhạy cảm hoặc tạm thời, có kiểm soát bổ sung như MFA mạnh, giới hạn thời gian, giám sát.
+- **Birthright access:** foundational permissions that can be auto-granted based on a valid relationship, e.g., internal portal and common work apps.
+- **Role-based access:** permissions tied to job, unit, or team; must comply with scope and effective conditions.
+- **Request-based access:** permissions outside the default set, requiring separate request and approval.
+- **Privileged/temporary access:** sensitive or temporary permissions with extra controls such as strong MFA, time limits, and monitoring.
 
-Không phải tổ chức nào cũng gọi quyền cơ bản là *birthright*; khái niệm này chỉ nên bao gồm các quyền thật sự an toàn và cần thiết cho nhóm chủ thể tương ứng.
+Not every organization calls baseline access *birthright*; this concept should cover only permissions genuinely safe and necessary for the corresponding subject group.
 
-### Bước 3 — Kiểm tra xung đột và phê duyệt
+### Step 3 — Check Conflicts and Approvals
 
-Trước khi cấp, kiểm tra SoD, quyền đặc quyền và phạm vi dữ liệu. Ví dụ nhân viên kế toán được tạo hóa đơn có thể cần một quy trình phê duyệt khác để được duyệt chính hóa đơn đó. Các quyền ngoại lệ phải có người chịu trách nhiệm, lý do và thời hạn; không nên biến yêu cầu cấp quyền một lần thành bộ quyền mặc định mới.
+Before granting, check SoD, privileges, and data scope. For example, an accounting staff member allowed to draft invoices may need a separate approval workflow to approve those invoices. Exception permissions must have an accountable owner, rationale, and duration; never turn a one-off request into a new default set.
 
-### Bước 4 — Tạo nhóm, role và entitlement
+### Step 4 — Create Groups, Roles, and Entitlements
 
-**IdP** quản lý tài khoản/xác thực và có thể cung cấp nhóm hoặc thuộc tính. **SSO** cho phép đăng nhập ứng dụng tin cậy, còn **SCIM** hoặc connector đồng bộ tài khoản và nhóm tới hệ thống đích khi được hỗ trợ. Một ứng dụng có thể hỗ trợ SSO nhưng không hỗ trợ SCIM; role đặc thù vẫn có thể yêu cầu API riêng hoặc workflow thủ công có đối soát.
+The **IdP** manages accounts/authentication and can supply groups or attributes. **SSO** enables login to trusting apps, while **SCIM** or connectors sync accounts and groups to target systems when supported. An application may support SSO without supporting SCIM; app-specific roles may still require dedicated APIs or audited manual workflows.
 
-### Bước 5 — Kích hoạt và xác nhận hiệu lực
+### Step 5 — Activate and Confirm Effectiveness
 
-Quyền chỉ có hiệu lực đúng ngày/giờ theo chính sách. Hệ thống cần kiểm chứng người mới có thể thực hiện các tác vụ đã duyệt và **không** truy cập vượt phạm vi. Nếu một phần provisioning thất bại, ghi rõ ứng dụng nào chưa sẵn sàng; không đánh dấu toàn bộ quy trình hoàn tất khi quyền quan trọng vẫn thiếu hoặc sai.
+Permissions only take effect on the exact policy-defined date/time. The system must verify the newcomer can perform approved tasks and **cannot** access out-of-scope resources. If part of provisioning fails, record specifically which app is not ready; do not mark the whole process complete while critical permissions are missing or wrong.
 
-### Bước 6 — Lưu bằng chứng và chuyển sang quản trị thường xuyên
+### Step 6 — Retain Evidence and Transition to Ongoing Governance
 
-Audit nên cho biết ai yêu cầu, ai phê duyệt, nguồn dữ liệu, phiên bản chính sách, tài khoản/nhóm/entitlement đã cấp, thời điểm hiệu lực và kết quả tại đích. Tránh ghi token, mật khẩu, khóa API hoặc thông tin cá nhân không cần thiết.
+Audit logs should show who requested, who approved, data source, policy version, granted accounts/groups/entitlements, effective timestamp, and target outcomes. Avoid logging tokens, passwords, API keys, or unnecessary personal info.
 
-## 5. Ví dụ: cấp quyền cho nhân viên hỗ trợ mới
+## 5. Example: Granting Access for a New Support Agent
 
-Giả sử Lan gia nhập nhóm hỗ trợ khu vực Hà Nội vào ngày 1/12:
+Suppose Lan joins the Hanoi regional support team on 1/12:
 
-1. HRIS phát sự kiện Joiner với mã nhân viên, job code `CS_AGENT_L1`, phòng ban, người quản lý, địa bàn và ngày bắt đầu.
-2. IAM liên kết đúng identity, tạo tài khoản IdP và yêu cầu đăng ký phương thức xác thực phù hợp.
-3. RBAC gán `ticket-reader` và `ticket-editor` theo bộ quyền cơ bản được phê duyệt.
-4. ABAC giới hạn truy cập vào ticket thuộc nhóm Hà Nội; quyền xuất toàn bộ khách hàng không được cấp.
-5. SCIM/connector provision tài khoản đến ứng dụng hỗ trợ, đồng bộ nhóm hoặc các thuộc tính được hỗ trợ.
-6. IAM xác minh tài khoản chỉ hoạt động từ ngày bắt đầu và các entitlement tại ứng dụng đúng phạm vi.
-7. Khi Lan chuyển sang nhóm phân tích, quy trình **Mover** thu hồi quyền ticket không còn phù hợp; khi nghỉ việc, **Leaver** vô hiệu hóa tài khoản, thu hồi quyền và xử lý phiên/token liên quan.
+1. HRIS emits a Joiner event with worker ID, job code `CS_AGENT_L1`, department, manager, region, and start date.
+2. IAM links the right identity, creates the IdP account, and requires enrolling an appropriate authentication method.
+3. RBAC assigns `ticket-reader` and `ticket-editor` per the approved baseline permission set.
+4. ABAC restricts access to tickets belonging to the Hanoi team; bulk customer export permissions are not granted.
+5. SCIM/connector provisions the account to the support app, syncing supported groups or attributes.
+6. IAM verifies the account only operates from the start date and in-app entitlements match scope.
+7. When Lan transfers to the analytics team, the **Mover** workflow revokes no-longer-needed ticket permissions; upon departure, **Leaver** disables the account, revokes permissions, and handles related sessions/tokens.
 
-Nếu Lan cần tạm thời hỗ trợ nhóm miền Nam, thay vì mở quyền vĩnh viễn, tổ chức có thể cấp phạm vi tạm thời với căn cứ, người phê duyệt và hạn kết thúc.
+If Lan needs to temporarily assist the Southern team, rather than opening permanent access, the organization can grant temporary scope with a basis, approver, and end date.
 
-## 6. Gán quyền ban đầu cho chủ thể phi nhân sự
+## 6. Initial Access Assignment for Non-Human Subjects
 
-**Service account/workload identity** cũng trải qua quy trình đăng ký và cấp quyền, nhưng quyết định không dựa vào job title của con người. Chủ thể kỹ thuật cần chủ sở hữu đang hoạt động, mục đích nghiệp vụ, môi trường chạy, phạm vi API và chính sách credential.
+**Service accounts/workload identities** also go through registration and access assignment, though decisions do not rely on a human job title. Technical subjects need an active owner, business purpose, runtime environment, API scope, and credential policy.
 
-Ví dụ một dịch vụ tạo báo cáo hằng đêm chỉ cần đọc bảng dữ liệu đã duyệt. Không cấp `database-admin` hoặc dùng tài khoản cá nhân của nhân viên lập dịch vụ. Ưu tiên định danh workload riêng, credential ngắn hạn hoặc federation khi khả thi, cùng việc rà soát và thu hồi khi dịch vụ đổi chủ hoặc ngừng hoạt động.
+For example, a nightly reporting service only needs read access to approved data tables. Do not grant `database-admin` or use an engineer's personal account to run the service. Prefer dedicated workload identities, short-lived credentials, or federation where feasible, alongside reviews and revocation when the service changes owners or is decommissioned.
 
-Đối với nhà thầu và partner, quyền ban đầu cần gắn với sponsor nội bộ, hợp đồng, dự án và ngày hết hạn. Không suy ra quyền nhân viên nội bộ chỉ vì đối tác đăng nhập thành công bằng IdP liên kết.
+For contractors and partners, initial access must bind to an internal sponsor, contract, project, and expiration date. Do not infer internal employee permissions simply because a partner logged in successfully via a federated IdP.
 
-## 7. Rủi ro thường gặp và biện pháp khắc phục
+## 7. Common Risks and Remediations
 
-| Rủi ro | Hậu quả | Kiểm soát |
-| --- | --- | --- |
-| Sao chép quyền của người tiền nhiệm | Mang theo quyền đặc biệt và quyền tồn dư | Dùng bộ role chuẩn, xét nhu cầu từng quyền |
-| Mapping job title sai | Cấp nhầm hoặc thiếu quyền | Dùng job code/danh mục có quản trị và xác nhận phạm vi |
-| Kích hoạt quá sớm | Người chưa bắt đầu được truy cập | Phân biệt tạo account với ngày hiệu lực |
-| Bỏ qua kiểm tra SoD | Một người được thực hiện thao tác xung đột | Kiểm tra trước cấp và quy trình phê duyệt ngoại lệ |
-| Chỉ kiểm tra nhóm IdP | Ứng dụng đích thiếu quyền hoặc có quyền cục bộ thừa | Đối soát entitlement tại ứng dụng |
-| Provisioning lỗi một phần | Nhân viên không làm việc được hoặc còn đường truy cập ngoài ý muốn | Retry an toàn, cảnh báo và kiểm chứng |
-| Không đặt hạn cho quyền tạm thời | Quyền đặc biệt tồn tại quá nhu cầu | TTL, phê duyệt, tự hết hạn và kiểm chứng thu hồi |
-| Không quản lý quyền sau Joiner | Quyền tích lũy theo thời gian | Rà soát định kỳ, xử lý Mover và Leaver theo sự kiện |
+| Risk | Consequence | Control |
+|---|---|---|
+| Copying predecessor's permissions | Carries over special and residual access | Use standard role sets, evaluate need per permission |
+| Wrong job title mapping | Grants wrong or missing access | Use governed job codes/catalogs and confirm scope |
+| Premature activation | People who haven't started gain access | Separate account creation from effective date |
+| Skipping SoD checks | One person can execute conflicting actions | Pre-grant checks and exception approval workflow |
+| Checking only IdP groups | Target app lacks permissions or holds extra local permissions | Reconcile entitlements inside the app |
+| Partial provisioning failure | Employee cannot work or unintended access paths remain | Safe retries, alerts, and verification |
+| No expiry on temporary access | Special access outlasts actual need | TTL, approval, auto-expiration, and revocation verification |
+| Not managing access post-Joiner | Permissions accumulate over time | Periodic reviews, event-driven Mover and Leaver handling |
 
-## 8. Chỉ số và kiểm toán chất lượng cấp quyền
+## 8. Metrics and Access Assignment Quality Auditing
 
-Các chỉ số hữu ích gồm thời gian từ ngày Joiner đến khi **quyền cần thiết sẵn sàng**, tỷ lệ cấp quyền thành công ở từng ứng dụng, số yêu cầu thiếu phê duyệt, số vi phạm SoD, số entitlement ngoài danh mục và tỷ lệ tài khoản được kích hoạt sai ngày.
+Useful metrics include time from Joiner date to **required permissions ready**, provisioning success rate per application, count of requests lacking approval, SoD violation count, out-of-catalog entitlements, and rate of accounts activated on the wrong date.
 
-Rà soát sau khi cấp nên so sánh **quyền đã duyệt** với **quyền hiệu lực thực tế**. Đối với quyền nhạy cảm, có thể yêu cầu kiểm tra độc lập hoặc xác nhận của chủ sở hữu tài nguyên. Việc ghi “đã gửi lệnh cấp quyền” không phải bằng chứng cuối cùng rằng IAM đang thực thi đúng chính sách.
+Post-grant reviews should compare **approved permissions** against **actual effective permissions**. For sensitive permissions, independent checks or resource owner confirmation may be required. Logging "provisioning command sent" is not final proof that IAM is enforcing policy accurately.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Tình huống A:** Nhân viên mới cùng job title với người tiền nhiệm. Có nên sao chép tất cả nhóm và quyền của người cũ? **Không.** Chỉ cấp bộ quyền phù hợp vị trí hiện tại và yêu cầu bổ sung được duyệt.
+**Scenario A:** A new employee has the same job title as their predecessor. Should all of the old person's groups and permissions be copied? **No.** Only grant the permission set fitting the current position and approved additional requests.
 
-**Tình huống B:** IAM tạo tài khoản IdP hôm nay nhưng hợp đồng có hiệu lực tuần sau. Có được bật tất cả quyền từ hôm nay? **Không mặc nhiên.** Cần quản lý ngày hiệu lực, có thể chuẩn bị kỹ thuật trước và chỉ cho truy cập theo chính sách.
+**Scenario B:** IAM creates the IdP account today, but the contract takes effect next week. Can all permissions be turned on starting today? **Not by default.** Effective dates must be managed; technical staging can happen ahead of time while permitting access only per policy.
 
-**Tình huống C:** SCIM trả thành công nhưng ứng dụng đích chưa có role đọc ticket. Đã hoàn tất cấp quyền ban đầu chưa? **Chưa.** Phải đối soát entitlement thực tế và xử lý phần chưa thành công.
+**Scenario C:** SCIM returns success, yet the target app lacks the ticket-reading role. Is initial access assignment complete? **No.** Reconcile actual entitlements and remediate the unsuccessful portion.
 
-**Tình huống D:** Nhân viên được cấp role hỗ trợ khách hàng nhưng cố xem hồ sơ thuộc vùng khác. Chỉ kiểm tra role có đủ không? **Không.** Cần kiểm tra thêm thuộc tính tài nguyên và phạm vi được giao, ví dụ qua ABAC.
+**Scenario D:** An employee is granted the customer support role and tries to view records from another region. Is checking only the role sufficient? **No.** Resource attributes and assigned scope must also be evaluated, e.g., via ABAC.
 
-**Tình huống E:** Kỹ sư mới cần quyền sản xuất để xử lý sự cố trong hai giờ. Có nên cấp quyền quản trị vĩnh viễn? **Không.** Cần phê duyệt, giới hạn tài nguyên, thời hạn, xác thực và audit phù hợp.
+**Scenario E:** A new engineer needs production permissions for two hours to resolve an incident. Should permanent admin access be granted? **No.** Appropriate approval, resource bounds, duration, authentication, and audits are required.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Gán quyền ban đầu** là điểm khởi đầu của quản trị truy cập theo vòng đời: kết nối dữ liệu nhân sự đáng tin cậy và **identity proofing/enrollment** với role **RBAC**, điều kiện **ABAC**, việc cấp phát qua **IdP/SCIM**, xác thực qua **SSO** và kiểm toán tại hệ thống đích. Quyền phải **đúng người, đúng công việc, đúng phạm vi, đúng thời điểm**; đồng thời phải dễ rà soát, điều chỉnh ở **Mover** và thu hồi đầy đủ ở **Leaver** để hạn chế quyền truy cập tồn dư.
+**Initial access assignment** is the starting point of lifecycle access governance: connecting trustworthy HR data and **identity proofing/enrollment** with **RBAC** roles, **ABAC** conditions, provisioning via **IdP/SCIM**, authentication via **SSO**, and target-system auditing. Permissions must be **right person, right job, right scope, right time**, while remaining easy to review, adjust during **Mover**, and fully revoke during **Leaver** to curb residual access.

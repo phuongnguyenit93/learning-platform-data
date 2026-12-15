@@ -1,202 +1,202 @@
-# Key owner và key custodian
+# Key Owner and Key Custodian
 
-## 1. Vì sao cần phân định người chịu trách nhiệm và người giữ khóa?
+## 1. Why Separate Accountability from Key Custody?
 
-Trong hệ thống bảo mật, **khóa mật mã** có thể dùng để mã hóa dữ liệu (AES), bảo vệ khóa dữ liệu khác, tạo chữ ký số (RSA, ECDSA, EdDSA) hoặc xác thực giữa các dịch vụ. Nếu khóa bị lộ, bị dùng sai mục đích, bị xóa quá sớm hoặc không thể khôi phục, hệ quả có thể là mất bí mật dữ liệu, giả mạo chữ ký hoặc không thể đọc dữ liệu hợp lệ.
+In a security system, **cryptographic keys** can be used to encrypt data (AES), protect other data keys, generate digital signatures (RSA, ECDSA, EdDSA), or authenticate between services. If a key leaks, is misused, is deleted prematurely, or cannot be recovered, consequences can include loss of data confidentiality, forged signatures, or inability to read legitimate data.
 
-Quản lý khóa vì thế không chỉ là lựa chọn thuật toán và nơi lưu khóa. Một câu hỏi quan trọng hơn là: **ai có quyền quyết định khóa được dùng để làm gì, và ai có nhiệm vụ vận hành, bảo vệ khóa?** Hai vai trò thường dùng để trả lời là **key owner** và **key custodian**.
+Key management is therefore not only about selecting algorithms and storage locations. A more important question is: **who has the authority to decide what a key is used for, and who is responsible for operating and protecting the key?** Two roles commonly used to answer this are **key owner** and **key custodian**.
 
-Ví dụ, hệ thống thanh toán dùng một khóa trong KMS để bảo vệ thông tin nhạy cảm. Trưởng nhóm chịu trách nhiệm về dữ liệu thanh toán cần quyết định mục đích sử dụng, các ứng dụng được phép giải mã và thời hạn lưu dữ liệu. Nhóm an ninh nền tảng có thể chịu trách nhiệm tạo khóa, cấu hình KMS, vận hành xoay vòng, kiểm soát truy cập và ghi nhật ký. Nếu hai nhóm không có ranh giới rõ ràng, một thay đổi quyền hoặc một thao tác xóa khóa có thể vượt qua cả kiểm soát nghiệp vụ lẫn kiểm soát kỹ thuật.
+For example, a payment system uses a key in KMS to protect sensitive information. The lead responsible for payment data must decide the intended purpose, which applications are permitted to decrypt, and data retention durations. The platform security team may be responsible for generating keys, configuring KMS, executing rotations, enforcing access controls, and recording audit logs. Without a clear boundary between these two groups, a permission change or key deletion operation can bypass both business controls and technical controls.
 
-> **Nguyên tắc cốt lõi:** Key owner chịu trách nhiệm về **quyết định và rủi ro gắn với khóa**; key custodian chịu trách nhiệm về **việc quản trị, gìn giữ và vận hành khóa theo chính sách đã được phê duyệt**. Tên chức danh cụ thể có thể khác nhau giữa các tổ chức; điều quan trọng là trách nhiệm và quyền hạn được xác định bằng văn bản.
+> **Core principle:** The key owner is accountable for **decisions and risks tied to the key**; the key custodian is responsible for **governing, safeguarding, and operating the key according to approved policy**. Specific job titles may vary across organizations; what matters is that responsibilities and authorities are documented in writing.
 
-## 2. Key owner là ai?
+## 2. Who Is the Key Owner?
 
-**Key owner (chủ sở hữu khóa theo nghĩa trách nhiệm)** là cá nhân, nhóm hoặc đơn vị được giao trách nhiệm cuối cùng đối với một khóa hoặc một tập khóa. Trong doanh nghiệp, đó có thể là chủ hệ thống, chủ dữ liệu, chủ sản phẩm hoặc bộ phận được ủy quyền. *Owner* không nhất thiết là người đã tạo khóa, đang giữ vật liệu khóa (key material) hoặc có quyền xem khóa ở dạng rõ.
+The **key owner (accountable key owner)** is the individual, team, or unit assigned ultimate accountability for a key or group of keys. In an enterprise, this may be a system owner, data owner, product owner, or delegated unit. The *owner* is not necessarily the person who generated the key, holds the key material, or has permission to view the key in plaintext.
 
-Các quyết định điển hình của key owner gồm:
+Typical decisions made by a key owner include:
 
-- **Mục đích và phạm vi sử dụng:** Khóa dùng để mã hóa dữ liệu gì, ký loại thông điệp nào, cho môi trường production hay test; không tái sử dụng tùy tiện cho mục đích khác.
-- **Phân loại và yêu cầu bảo vệ:** Dữ liệu/khóa có mức nhạy cảm nào; cần KMS, HSM, khóa không xuất được, xác thực bổ sung hay kiểm soát nhiều người hay không.
-- **Ai được phép sử dụng:** Xác nhận dịch vụ, hệ thống hoặc nhóm nào có nhu cầu nghiệp vụ hợp lệ để mã hóa, giải mã hoặc ký; yêu cầu phê duyệt khi cấp quyền nhạy cảm.
-- **Vòng đời:** Chấp thuận kích hoạt, lịch xoay vòng, thời gian giữ phiên bản cũ, kế hoạch thay thế, thu hồi, ngừng sử dụng và tiêu hủy khi không còn phụ thuộc dữ liệu.
-- **Rủi ro và ngoại lệ:** Quyết định phương án ứng phó khi nghi lộ khóa; phê duyệt hoặc chuyển cấp phê duyệt các ngoại lệ theo quy định; bảo đảm đáp ứng yêu cầu lưu giữ, kiểm toán và liên tục kinh doanh.
+- **Purpose and usage scope:** What data the key encrypts, what message types it signs, and whether it is for production or testing; no arbitrary reuse for other purposes.
+- **Classification and protection requirements:** The sensitivity tier of the data/key; whether KMS, HSM, non-exportable keys, additional authentication, or multi-party control are required.
+- **Who is authorized to use it:** Confirming which services, systems, or groups have a legitimate business need to encrypt, decrypt, or sign; requiring approval for sensitive permission grants.
+- **Lifecycle:** Approving activation, rotation schedule, retention time for legacy versions, replacement plans, revocation, retirement, and destruction once no data dependencies remain.
+- **Risk and exceptions:** Deciding incident response actions upon suspected compromise; approving or escalating exceptions per policy; ensuring retention, audit, and business continuity obligations are met.
 
-Owner phải có **trách nhiệm giải trình**: nếu được hỏi vì sao một dịch vụ có quyền giải mã, dữ liệu nào phụ thuộc vào khóa hoặc tại sao khóa vẫn còn hoạt động, phải xác định được ai chịu trách nhiệm đưa ra quyết định và bằng chứng phê duyệt tương ứng.
+The owner must carry **accountability**: if asked why a service holds decryption permission, which data depends on a key, or why a key remains active, it must be clear who made the decision and where the corresponding approval evidence resides.
 
-## 3. Key custodian là ai?
+## 3. Who Is the Key Custodian?
 
-**Key custodian (người/bộ phận quản giữ khóa)** là vai trò được giao **thực thi việc bảo vệ và vận hành** khóa trong suốt vòng đời. Custodian có thể là quản trị viên KMS/HSM, nhóm bảo mật hạ tầng, nhóm vận hành PKI hoặc một tập hợp người được chỉ định trong một quy trình kiểm soát vật lý. Một dịch vụ KMS tự động hóa nhiều thao tác lưu giữ, nhưng tổ chức vẫn cần người hoặc nhóm chịu trách nhiệm vận hành dịch vụ và cấu hình chính sách.
+The **key custodian (key safeguard/operator)** is the role tasked with **executing the protection and operation** of keys across their lifecycle. A custodian may be a KMS/HSM administrator, infrastructure security team, PKI operations team, or a designated set of individuals in a physical control procedure. A KMS service automates many storage operations, yet the organization still needs people or teams responsible for operating the service and configuring policies.
 
-Những công việc điển hình của key custodian:
+Typical responsibilities of a key custodian:
 
-- Tạo hoặc nhập khóa theo quy trình đã duyệt; ưu tiên tạo bên trong KMS/HSM khi cần tránh xuất vật liệu khóa.
-- Quản trị kho khóa, phân vùng môi trường, phiên bản, chính sách truy cập, bản sao lưu và kế hoạch khôi phục phù hợp.
-- Cấp, cập nhật hoặc gỡ quyền **theo yêu cầu được phê duyệt**; triển khai nguyên tắc đặc quyền tối thiểu và tách quyền quản trị khóa khỏi quyền dùng khóa.
-- Thực hiện xoay vòng, chuyển đổi phiên bản, vô hiệu hóa, thu hồi hoặc hủy khóa theo runbook đã được thẩm định.
-- Theo dõi sự kiện sử dụng khóa, thao tác quản trị, cảnh báo bất thường và bằng chứng kiểm toán.
-- Tham gia xử lý sự cố, diễn tập khôi phục và bàn giao trách nhiệm khi thay đổi nhân sự.
+- Generating or importing keys per approved procedures; preferring creation inside KMS/HSM when avoiding key material export.
+- Administering key stores, environment partitioning, versions, access policies, backups, and appropriate recovery plans.
+- Granting, updating, or removing permissions **according to approved requests**; implementing least privilege and separating key administration rights from key usage rights.
+- Executing rotation, version transitions, disabling, revocation, or key destruction following vetted runbooks.
+- Monitoring key usage events, administrative actions, anomaly alerts, and audit evidence.
+- Participating in incident response, recovery drills, and responsibility handovers during staff changes.
 
-**Custodian không mặc nhiên có quyền đọc khóa ở dạng rõ hoặc giải mã dữ liệu nghiệp vụ.** Với khóa không xuất được trong HSM/KMS, custodian có thể quản lý chính sách và trạng thái khóa mà không bao giờ nhận private key/plaintext key. Ngược lại, quyền quản trị sai thiết kế vẫn có thể cho phép custodian tự cấp quyền giải mã; vì vậy cần kiểm soát cả khả năng sửa chính sách lẫn quyền dùng khóa.
+**Custodians do not automatically hold permission to read plaintext keys or decrypt business data.** For non-exportable keys in HSM/KMS, custodians can manage key policies and states without ever receiving the private key/plaintext key. Conversely, poorly designed administrative permissions can still allow a custodian to grant themselves decryption rights; therefore, both policy-modification rights and key-usage rights must be controlled.
 
-## 4. Phân biệt hai vai trò và những vai trò liên quan
+## 4. Distinguishing the Two Roles and Related Roles
 
-| Khía cạnh | Key owner | Key custodian |
+| Dimension | Key Owner | Key Custodian |
 | --- | --- | --- |
-| Trọng tâm | Chính sách, mục đích sử dụng, chấp nhận rủi ro | Bảo vệ, thao tác kỹ thuật, vận hành và lưu dấu |
-| Câu hỏi phải trả lời | **Vì sao và ai được phép dùng khóa?** | **Làm cách nào giữ và vận hành khóa an toàn?** |
-| Quyền điển hình | Phê duyệt yêu cầu, phạm vi truy cập, thay đổi vòng đời | Triển khai cấu hình KMS/HSM, vòng đời và giám sát theo phê duyệt |
-| Quyền truy cập vật liệu khóa | Không bắt buộc | Không bắt buộc; ưu tiên không xuất khóa |
-| Khi có sự cố | Quyết định ưu tiên nghiệp vụ và phạm vi thay thế, phối hợp xử lý rủi ro | Cô lập khóa, khóa quyền, thu thập nhật ký, thực hiện kế hoạch xử lý |
-| Bằng chứng cần có | Quyết định/phê duyệt và tài liệu phân loại, thời hạn sử dụng | Nhật ký thay đổi, sự kiện KMS/HSM, kiểm thử khôi phục |
+| Focus | Policy, intended purpose, risk acceptance | Protection, technical operations, administration, and trail preservation |
+| Question to answer | **Why and who is permitted to use the key?** | **How is the key safely held and operated?** |
+| Typical authority | Approves requests, access scope, lifecycle changes | Implements KMS/HSM configs, lifecycle, and monitoring per approval |
+| Access to key material | Not required | Not required; prefer non-exportable keys |
+| During incidents | Prioritizes business needs and replacement scope, coordinates risk handling | Isolates keys, locks permissions, collects logs, executes remediation plan |
+| Required evidence | Decisions/approvals, classification docs, usage lifetime | Change logs, KMS/HSM events, recovery test results |
 
-Ngoài hai vai trò này, một hệ thống thường có:
+Beyond these two roles, a system commonly includes:
 
-| Vai trò | Trách nhiệm chính | Ví dụ quyền |
+| Role | Primary Responsibility | Example Permissions |
 | --- | --- | --- |
-| **Key user / cryptographic user** | Dùng khóa cho chức năng ứng dụng được cấp phép | `Encrypt`, `Decrypt`, `Sign`, `Verify` trong phạm vi cần thiết |
-| **Key administrator** | Thực hiện cấu hình kỹ thuật, thường thuộc nhóm custodian | Quản trị vòng đời và cấu hình, không tự động có quyền giải mã |
-| **Security approver / reviewer** | Phê duyệt kiểm soát nhạy cảm, xem xét ngoại lệ, kiểm tra phân tách nhiệm vụ | Xem yêu cầu, phê duyệt, kiểm tra tuân thủ |
-| **Auditor** | Kiểm tra tính hợp lệ của quyết định và lịch sử thao tác | Quyền đọc metadata và log, không sửa khóa hay chính sách |
+| **Key user / cryptographic user** | Uses the key for authorized application functions | `Encrypt`, `Decrypt`, `Sign`, `Verify` within required scope |
+| **Key administrator** | Executes technical configuration, typically within the custodian group | Lifecycle and configuration admin, without automatic decryption rights |
+| **Security approver / reviewer** | Approves sensitive controls, reviews exceptions, verifies separation of duties | View requests, approve, check compliance |
+| **Auditor** | Verifies validity of decisions and operation history | Read-only access to metadata and logs, cannot modify keys or policies |
 
-Một người có thể kiêm nhiều vai trò ở hệ thống nhỏ, nhưng **không nên tự mình vừa yêu cầu, tự phê duyệt, cấp quyền và sử dụng khóa nhạy cảm**. Với hệ thống có yêu cầu cao, cần phân tách trách nhiệm (*separation of duties*) cùng phê duyệt độc lập.
+One person may wear multiple hats in small systems, yet **should not simultaneously request, self-approve, grant permissions, and use a sensitive key**. High-assurance systems require separation of duties alongside independent approval.
 
-### Tách nhiệm vụ, dual control và split knowledge
+### Separation of Duties, Dual Control, and Split Knowledge
 
-- **Separation of duties:** Một cá nhân không kiểm soát trọn chuỗi ra quyết định và thực thi thao tác nhạy cảm.
-- **Dual control:** Một thao tác trọng yếu cần có sự tham gia hoặc xác nhận của ít nhất hai người được ủy quyền, chẳng hạn thay đổi quyền quản trị hoặc nghi thức nhập khóa vào HSM.
-- **Split knowledge:** Chia bí mật thành nhiều phần theo sơ đồ được thiết kế an toàn; không một người riêng lẻ nắm đủ thông tin để tái tạo bí mật. Cách này thường xuất hiện trong nghi thức quản lý khóa đặc biệt, không phải yêu cầu mặc định cho mọi khóa KMS.
+- **Separation of duties:** No single individual controls the entire chain of deciding and executing a sensitive operation.
+- **Dual control:** A critical operation requires participation or confirmation from at least two authorized individuals, such as modifying root administrative permissions or key-import ceremonies into an HSM.
+- **Split knowledge:** Splitting a secret into multiple shares using a securely designed scheme; no single individual holds enough information to reconstruct the secret. This typically appears in specialized key ceremonies, not as a default requirement for every KMS key.
 
-**Dual control không đồng nghĩa split knowledge.** Hai người cùng xác nhận một lệnh hủy khóa là dual control, nhưng không có nghĩa khóa đã được chia thành các mảnh bí mật. Nếu áp dụng chia mảnh, phải dùng cơ chế mật mã thích hợp, không tự chia chuỗi khóa thành các đoạn rồi gọi là an toàn.
+**Dual control is not synonymous with split knowledge.** Two people confirming a key destruction command is dual control, yet it does not mean the key itself was split into secret shares. If splitting shares, use an appropriate cryptographic scheme—do not naively chop a key string into segments and call it secure.
 
-## 5. Áp dụng vào từng giai đoạn vòng đời khóa
+## 5. Applying Across Each Stage of the Key Lifecycle
 
-Một cách thiết kế là coi key owner là người chịu trách nhiệm về nhu cầu và quyết định, còn custodian là người triển khai có kiểm chứng. Bảng dưới chỉ là **mẫu phân công**; tổ chức cần điều chỉnh theo quyền và quy trình thật.
+One design approach treats the key owner as accountable for requirements and decisions, and the custodian as the verifiable implementer. The table below is an **example assignment**; organizations must adapt it to real permissions and processes.
 
-| Giai đoạn | Key owner | Key custodian | Kiểm soát/bằng chứng |
+| Stage | Key Owner | Key Custodian | Control / Evidence |
 | --- | --- | --- | --- |
-| **Đề xuất** | Xác định dữ liệu, mục đích, mức nhạy cảm, thời hạn | Tư vấn loại khóa, KMS/HSM, ràng buộc kỹ thuật | Hồ sơ khóa và phê duyệt |
-| **Tạo/nhập** | Phê duyệt chính sách và phạm vi | Tạo/nhập bằng nguồn ngẫu nhiên an toàn, trong vùng bảo vệ phù hợp | Audit sự kiện tạo khóa, cấu hình không xuất khóa |
-| **Cấp phát/kích hoạt** | Xác nhận dịch vụ và hành động được phép | Gắn quyền cụ thể cho danh tính dịch vụ, đặt ràng buộc | Quyết định cấp quyền, IAM/key policy, log thay đổi |
-| **Lưu trữ/sử dụng** | Theo dõi nhu cầu nghiệp vụ và sự phụ thuộc | Duy trì KMS/HSM, bảo vệ metadata, giám sát sự kiện | Log thao tác; cảnh báo bất thường; kiểm tra quyền định kỳ |
-| **Xoay vòng** | Chọn thời điểm, chấp thuận kế hoạch tương thích dữ liệu | Tạo phiên bản/khóa mới, chuyển ứng dụng, kiểm thử đọc dữ liệu cũ | Kế hoạch chuyển đổi, kết quả kiểm thử và rollback |
-| **Nghi lộ/thu hồi** | Quyết định mức ưu tiên thay thế theo ảnh hưởng dữ liệu | Hạn chế quyền, tắt sử dụng, tạo khóa thay thế, lưu chứng cứ | Biên bản sự cố, thời gian phát hiện và xử lý |
-| **Ngừng dùng/hủy** | Xác nhận hết phụ thuộc, hết thời hạn lưu, không vướng pháp lý | Vô hiệu hóa, chờ thời gian an toàn, hủy theo quy trình | Phê duyệt hủy, kiểm tra backup, log hủy |
+| **Proposal** | Defines data, purpose, sensitivity, lifetime | Advises on key type, KMS/HSM, technical constraints | Key record and approval |
+| **Creation / import** | Approves policy and scope | Creates/imports via secure randomness inside appropriate protection boundary | Key creation audit event, non-exportable config |
+| **Provisioning / activation** | Confirms permitted services and actions | Assigns specific permissions to service identities, sets constraints | Access grant decision, IAM/key policy, change log |
+| **Storage / usage** | Monitors business needs and dependencies | Maintains KMS/HSM, protects metadata, monitors events | Operation logs; anomaly alerts; periodic permission reviews |
+| **Rotation** | Selects timing, approves data compatibility plan | Creates new version/key, transitions apps, tests reading legacy data | Migration plan, test and rollback results |
+| **Suspected compromise / revocation** | Decides replacement priority based on data impact | Restricts permissions, disables usage, creates replacement key, preserves evidence | Incident record, detection and remediation timestamps |
+| **Retirement / destruction** | Confirms no dependencies, retention expired, no legal holds | Disables, waits safety period, destroys per procedure | Destruction approval, backup check, destruction log |
 
-Không nên dùng một từ “thu hồi” để thay thế mọi thao tác. **Vô hiệu hóa** thường ngăn sử dụng khóa trong lúc vẫn còn metadata và khả năng phục hồi. **Thu hồi** quyền dùng khóa hoặc chứng thư có ý nghĩa khác tùy hệ thống (ví dụ CRL/OCSP với chứng thư số). **Hủy khóa** có thể là hành động không thể đảo ngược, dẫn đến mất khả năng giải mã vĩnh viễn; phải được xử lý theo quy trình riêng.
+Do not use the single word "revocation" as a catch-all for every action. **Disabling** typically prevents key usage while preserving metadata and recoverability. **Revoking** key usage permissions or certificates has distinct meanings depending on the system (e.g., CRL/OCSP for digital certificates). **Key destruction** can be irreversible, leading to permanent loss of decryption capability; it must follow its own dedicated procedure.
 
-### Lưu ý theo loại khóa
+### Notes by Key Type
 
-- **Khóa đối xứng:** Ai có quyền giải mã bằng khóa có thể tiếp cận dữ liệu đã mã hóa tương ứng. Cần hạn chế cả quyền gọi giải mã trong KMS, quyền truy cập bản mã và quyền truy cập dữ liệu rõ của ứng dụng.
-- **Cặp khóa bất đối xứng:** Public key có thể phân phối rộng theo mục đích; private key cần được bảo vệ. Với khóa ký, quyền `Sign` thường nhạy cảm hơn `Verify`; cần giới hạn loại dữ liệu được ký và ghi nhật ký sử dụng.
-- **Khóa ký/chứng thư:** Xoay private key và thay chứng thư phải xét đến xác thực của chữ ký cũ, chuỗi chứng thực, phân phối public key và quy tắc xác minh chữ ký lịch sử. Hủy private key quá sớm có thể ảnh hưởng nghiệp vụ hoặc yêu cầu lưu trữ.
-- **Khóa bọc khóa (KEK) và khóa dữ liệu (DEK):** Chủ sở hữu phải biết dữ liệu nào phụ thuộc vào KEK và cách phục hồi DEK. Custodian phải bảo đảm phiên bản cũ còn sử dụng được trong quá trình chuyển đổi.
+- **Symmetric keys:** Anyone holding permission to decrypt with the key can access the corresponding encrypted data. Restrict KMS decryption call permissions, ciphertext access rights, and application plaintext access rights alike.
+- **Asymmetric key pairs:** Public keys may be distributed widely per purpose; private keys must be protected. For signing keys, `Sign` permission is normally more sensitive than `Verify`; restrict the types of data signed and log usage.
+- **Signing keys / certificates:** Rotating private keys and replacing certificates must consider validation of old signatures, trust chains, public key distribution, and historical signature verification rules. Destroying a private key too early can disrupt business operations or retention rules.
+- **Key Encryption Keys (KEKs) and Data Encryption Keys (DEKs):** Owners must know which data depends on a KEK and how DEKs are recovered. Custodians must ensure old versions remain usable during transitions.
 
-## 6. Ví dụ thực tế: mã hóa dữ liệu bằng KMS và envelope encryption
+## 6. Practical Example: Encrypting Data with KMS and Envelope Encryption
 
-Giả sử dịch vụ `payment-api` lưu hồ sơ giao dịch trong cơ sở dữ liệu. Tổ chức sử dụng **envelope encryption**: dữ liệu được mã hóa bằng **DEK** (Data Encryption Key); DEK được bọc bằng một **KEK** (Key Encryption Key) do KMS/HSM quản lý. Ứng dụng lưu bản mã dữ liệu và DEK đã được bọc, không lưu DEK dạng rõ lâu dài.
+Suppose `payment-api` stores transaction records in a database. The organization uses **envelope encryption**: data is encrypted with a **DEK** (Data Encryption Key); the DEK is wrapped with a **KEK** (Key Encryption Key) managed by KMS/HSM. The application stores data ciphertext and the wrapped DEK, without persisting plaintext DEKs long-term.
 
 ```mermaid
 flowchart TD
-    O[Key owner: chủ hệ thống thanh toán] -->|Phê duyệt mục đích, quyền, vòng đời| P[Chính sách sử dụng khóa]
-    C[Key custodian: nhóm bảo mật nền tảng] -->|Triển khai và kiểm soát| P
-    P --> K[KMS/HSM giữ KEK]
-    A[payment-api: key user] -->|Danh tính dịch vụ được cấp quyền| K
-    K -->|Cấp hoặc giải bọc DEK qua API được phép| A
-    A -->|Mã hóa hoặc giải mã trong môi trường ứng dụng| D[(Dữ liệu mã hóa + DEK đã bọc)]
-    K --> L[(Nhật ký sử dụng và quản trị khóa)]
-    C -->|Giám sát| L
+    O[Key owner: payment system owner] -->|Approves purpose, permissions, lifecycle| P[Key usage policy]
+    C[Key custodian: platform security team] -->|Implements and enforces controls| P
+    P --> K[KMS/HSM holding KEK]
+    A[payment-api: key user] -->|Authorized service identity| K
+    K -->|Issues or unwraps DEK via permitted API| A
+    A -->|Encrypts or decrypts inside app environment| D[(Encrypted data + wrapped DEK)]
+    K --> L[(Key usage and admin logs)]
+    C -->|Monitors| L
 ```
 
-**Luồng ghi dữ liệu**, ở mức khái niệm:
+**Data write flow**, conceptually:
 
-1. `payment-api` xác thực bằng danh tính dịch vụ và yêu cầu KMS cấp một DEK; KMS trả về DEK dạng rõ cho phiên làm việc được cấp quyền và bản DEK đã bọc bằng KEK.
-2. Ứng dụng dùng DEK để mã hóa dữ liệu bằng thuật toán được xác thực, chẳng hạn AES-GCM với nonce duy nhất theo khóa và kiểm soát dữ liệu xác thực bổ sung (AAD) khi phù hợp.
-3. Ứng dụng lưu `ciphertext`, thông tin cần cho giải mã (ví dụ nonce, tag, key ID/version hoặc encryption context), và **DEK đã bọc**. Không ghi DEK dạng rõ vào log, cơ sở dữ liệu hoặc file cấu hình.
-4. Ứng dụng giảm thời gian DEK ở trong bộ nhớ và xóa bản sao có thể kiểm soát được sau khi dùng; việc xóa khỏi bộ nhớ không phải lúc nào cũng được bảo đảm tuyệt đối bởi runtime.
+1. `payment-api` authenticates via its service identity and asks the KMS to issue a DEK; the KMS returns a plaintext DEK for the authorized session alongside a KEK-wrapped DEK.
+2. The application uses the DEK to encrypt data with an authenticated algorithm, such as AES-GCM with a per-key unique nonce and appropriate Additional Authenticated Data (AAD) controls.
+3. The application stores `ciphertext`, decryption details (e.g., nonce, tag, key ID/version, or encryption context), and the **wrapped DEK**. Never write plaintext DEKs to logs, databases, or config files.
+4. The application minimizes how long the DEK stays in memory and clears controllable copies after use; memory clearing is not always strictly guaranteed by the runtime.
 
-**Luồng đọc**: ứng dụng đọc bản mã và DEK đã bọc, gọi KMS để giải bọc DEK nếu được phép, rồi giải mã dữ liệu trong tiến trình. Quyền `Decrypt` ở KMS là quyền nhạy cảm: nó có thể cho phép lấy DEK dạng rõ để đọc dữ liệu tương ứng. Do đó không thể chỉ dựa vào việc “khóa nằm trong KMS” để kết luận mọi ứng dụng đều an toàn.
+**Read flow**: the application reads ciphertext and wrapped DEK, calls KMS to unwrap the DEK if permitted, and decrypts data inside the process. `Decrypt` permission in KMS is sensitive: it can yield plaintext DEKs to read corresponding data. Thus you cannot rely solely on "the key sits in KMS" to conclude every application is safe.
 
-Phân công trách nhiệm trong ví dụ:
+Division of responsibilities in the example:
 
-| Chủ thể | Được phép làm | Không nên tự làm |
+| Principal | Permitted To Do | Should Not Unilaterally Do |
 | --- | --- | --- |
-| **Owner của hệ thống thanh toán** | Quy định dữ liệu cần bảo vệ, xác nhận `payment-api` cần `GenerateDataKey`/`Decrypt`, phê duyệt thay đổi | Lấy KEK dạng rõ hoặc tự cấp quyền KMS cho chính mình |
-| **Custodian KMS** | Tạo KEK không xuất được, cấu hình policy, rotation, giám sát, bảo vệ bản sao lưu theo quy trình | Tự cấp `Decrypt` để đọc hồ sơ thanh toán hoặc bỏ qua phê duyệt |
-| **Danh tính `payment-api`** | Gọi API mật mã cần thiết với đúng khóa và ngữ cảnh đã cho phép | Tạo/xóa khóa, sửa policy, cấp quyền cho dịch vụ khác |
-| **Auditor** | Đọc lịch sử thay đổi và sự kiện sử dụng phù hợp | Giải mã dữ liệu nghiệp vụ, sửa chính sách |
+| **Payment system owner** | Specify data needing protection, confirm `payment-api` needs `GenerateDataKey`/`Decrypt`, approve changes | Extract plaintext KEK or grant themselves KMS permissions |
+| **KMS custodian** | Create non-exportable KEK, configure policies, rotation, monitoring, protect backups per procedure | Grant themselves `Decrypt` to read payment records or bypass approvals |
+| **`payment-api` identity** | Call required cryptographic APIs with the exact authorized key and context | Create/delete keys, edit policies, grant permissions to other services |
+| **Auditor** | Read change history and relevant usage events | Decrypt business data, modify policies |
 
-Nếu KMS hỗ trợ **encryption context** hoặc ràng buộc tương đương, có thể dùng thuộc tính như mã môi trường, tenant hoặc loại dữ liệu để thu hẹp phép toán được cấp. Context phải được xác minh phù hợp với dữ liệu và chính sách; giá trị do client tự khai báo không tự biến thành một cơ chế xác thực người dùng.
+If KMS supports **encryption context** or equivalent constraints, attributes such as environment code, tenant, or data type can narrow permitted operations. Context must be verified against data and policies; client-declared values do not by themselves turn into user authentication.
 
-### Khi xoay vòng KEK, dữ liệu cũ có đọc được không?
+### When Rotating a KEK, Can Legacy Data Still Be Read?
 
-Điều này phụ thuộc cách hệ thống quản lý **phiên bản khóa**. Nhiều KMS giữ phiên bản cũ để giải mã DEK đã bọc trước đó; vì vậy xoay vật liệu KEK có thể không yêu cầu mã hóa lại toàn bộ dữ liệu ngay lập tức. Tuy nhiên, đổi sang **một khóa KMS hoàn toàn mới**, thay hệ thống hoặc hủy phiên bản cũ có thể cần **rewrap DEK** hoặc mã hóa lại dữ liệu. Owner phải chấp thuận yêu cầu tương thích và thời hạn lưu phiên bản; custodian phải kiểm thử dữ liệu cũ trước khi loại bỏ khóa cũ.
+This depends on how the system manages **key versions**. Many KMS platforms retain old versions to decrypt previously wrapped DEKs; thus rotating KEK material may not require immediately re-encrypting all data. However, switching to a **brand-new KMS key**, changing systems, or destroying old versions may require **rewrapping DEKs** or re-encrypting data. The owner must approve compatibility requirements and version retention periods; the custodian must test reading legacy data before retiring old keys.
 
-## 7. Thiết kế phân quyền để vai trò không vượt ranh giới
+## 7. Designing Permissions So Roles Do Not Cross Boundaries
 
-Một sai lầm phổ biến là gắn nhãn “owner” và “custodian” trong tài liệu nhưng trao cho cả hai quyền quản trị KMS toàn phần. Khi đó sự phân tách chỉ tồn tại trên giấy. Cần hiện thực hóa ranh giới bằng danh tính riêng, chính sách KMS và chính sách IAM/ABAC, quy trình phê duyệt và nhật ký không dễ bị sửa.
+A common mistake is labeling "owner" and "custodian" in documentation while giving both full KMS administrative privileges. Separation then exists only on paper. Boundaries must be enforced through distinct identities, KMS policies, IAM/ABAC policies, approval workflows, and tamper-resistant logs.
 
-**Ma trận quyền tối thiểu tham khảo** (tên API thay đổi theo nền tảng):
+**Reference least-privilege matrix** (API names vary by platform):
 
-| Khả năng | Owner | Custodian | Ứng dụng | Auditor |
+| Capability | Owner | Custodian | Application | Auditor |
 | --- | :---: | :---: | :---: | :---: |
-| Xem metadata, phân loại và mục đích | Có | Có | Khi cần | Có |
-| Phê duyệt cấp quyền/hủy khóa | Có | Theo quy trình riêng | Không | Kiểm tra bằng chứng |
-| Tạo khóa, xoay vòng, vô hiệu hóa | Không cần | Có, theo phê duyệt | Không | Không |
-| Sửa chính sách/quyền KMS | Không cần | Có giới hạn và có kiểm soát độc lập | Không | Không |
-| Gọi `Encrypt`/`GenerateDataKey` | Theo nhu cầu cụ thể | Không mặc định | Có, theo phạm vi | Không |
-| Gọi `Decrypt`/`Sign` | Không mặc định | Không mặc định | Chỉ khi nghiệp vụ cần | Không |
-| Xem audit log | Có liên quan | Có | Giới hạn | Có, chỉ đọc |
+| View metadata, classification, and purpose | Yes | Yes | When needed | Yes |
+| Approve permission grants / key destruction | Yes | Per separate workflow | No | Verify evidence |
+| Create keys, rotate, disable | Not needed | Yes, per approval | No | No |
+| Edit KMS policies / permissions | Not needed | Limited and independently controlled | No | No |
+| Call `Encrypt` / `GenerateDataKey` | Per specific need | Not by default | Yes, within scope | No |
+| Call `Decrypt` / `Sign` | Not by default | Not by default | Only when business requires | No |
+| View audit logs | Relevant ones | Yes | Restricted | Yes, read-only |
 
-Trong một số nền tảng, **quản trị viên có thể sửa policy rồi cấp cho mình quyền sử dụng khóa**. Vì vậy, phải xem xét quyền sửa policy, tạo grant, sửa IAM, giả mạo danh tính dịch vụ và tắt ghi log như các đường **leo thang đặc quyền**. Các biện pháp thường dùng là phê duyệt độc lập, hạn chế quyền cấp lại, phân tách tài khoản/quyền quản trị, giám sát thay đổi nhạy cảm và cơ chế tạm cấp quyền có thời hạn.
+On some platforms, **an administrator can edit a policy and then grant themselves key usage permissions**. Therefore, treat policy editing, grant creation, IAM modification, service identity impersonation, and log disabling as **privilege escalation** paths. Common countermeasures include independent approvals, restricting delegation/grant rights, separating admin accounts/roles, alerting on sensitive changes, and time-bounded temporary elevation mechanisms.
 
-**Dual control** phù hợp cho những thao tác tác động rộng hoặc không đảo ngược như xuất/nhập vật liệu khóa đặc biệt, thay đổi chính sách quản trị gốc, hoặc lên lịch hủy KEK đang bảo vệ dữ liệu quan trọng. Không phải thao tác mã hóa thông thường nào cũng cần hai người phê duyệt; điều đó sẽ khiến hệ thống khó vận hành và tạo động cơ vượt quy trình.
+**Dual control** fits high-impact or irreversible operations such as specialized key material export/import, root governance policy changes, or scheduling destruction of a KEK protecting critical data. Not every routine cryptographic operation needs two approvers; that would hinder operations and create incentives to bypass the process.
 
-## 8. Quy trình phối hợp giữa owner và custodian
+## 8. Coordination Workflow Between Owner and Custodian
 
-Một quy trình vận hành đơn giản nhưng có thể kiểm toán:
+A simple yet auditable operational workflow:
 
-1. **Đăng ký khóa:** Owner tạo yêu cầu nêu dữ liệu, mục đích, phân loại, môi trường, chủ thể được dùng, thời hạn và yêu cầu khôi phục.
-2. **Thẩm định:** Custodian hoặc nhóm bảo mật kiểm tra thuật toán, vị trí lưu, yêu cầu KMS/HSM, khả năng sao lưu/khôi phục và tác động đến khóa liên quan.
-3. **Phê duyệt độc lập:** Người được ủy quyền xác nhận phạm vi; thao tác đặc biệt có thêm người phê duyệt theo chính sách.
-4. **Triển khai:** Custodian tạo khóa, gắn metadata, cấp quyền tối thiểu, cấu hình log và cảnh báo. Khóa thử nghiệm và production tách biệt.
-5. **Kiểm chứng:** Ứng dụng thử đúng chức năng cần thiết; thử từ chối với danh tính không có quyền; xác nhận lịch sử thao tác được ghi.
-6. **Rà soát định kỳ:** Owner xác nhận dịch vụ còn cần khóa và quyền nào; custodian rà soát sự kiện, quyền dư thừa, trạng thái phiên bản và kế hoạch xoay vòng.
-7. **Chấm dứt:** Owner xác nhận hết nhu cầu và không còn bản mã hoặc yêu cầu lưu giữ phụ thuộc; custodian thực hiện vô hiệu hóa, thời gian chờ và tiêu hủy theo quy trình, lưu lại chứng cứ.
+1. **Key registration:** Owner submits a request specifying data, purpose, classification, environment, authorized principals, lifetime, and recovery requirements.
+2. **Assessment:** Custodian or security team checks algorithm, storage location, KMS/HSM requirements, backup/recovery capability, and impact on related keys.
+3. **Independent approval:** Authorized party confirms scope; specialized operations include additional approvers per policy.
+4. **Provisioning:** Custodian creates the key, attaches metadata, grants least-privilege access, configures logging and alerts. Test and production keys remain separate.
+5. **Verification:** Application tests required functions; tests denial for unauthorized identities; confirms operation history is logged.
+6. **Periodic review:** Owner confirms which services still need which keys and permissions; custodian reviews events, excess grants, version states, and rotation plans.
+7. **Decommissioning:** Owner confirms no remaining need and no dependent ciphertexts or retention mandates; custodian executes disabling, waiting period, and destruction per procedure, archiving evidence.
 
-Mỗi khóa quan trọng nên có một **sổ đăng ký (key inventory)** tối thiểu gồm: định danh khóa và phiên bản, hệ thống/môi trường, mục đích và loại thuật toán, phân loại dữ liệu, owner và custodian hiện tại, ứng dụng có quyền, nơi lưu, ngày tạo/kích hoạt, chu kỳ xoay vòng, kế hoạch thu hồi/hủy, dữ liệu phụ thuộc, trạng thái backup/DR và liên kết các phê duyệt. Sổ này không chứa private key, secret hay DEK dạng rõ.
+Every important key should have a **key inventory** minimally containing: key identifier and version, system/environment, purpose and algorithm type, data classification, current owner and custodian, authorized applications, storage location, creation/activation date, rotation cycle, revocation/destruction plan, dependent data, backup/DR status, and links to approvals. This registry never contains private keys, secrets, or plaintext DEKs.
 
-### Quy trình khẩn cấp khi nghi khóa bị lộ
+### Emergency Procedure When Key Compromise Is Suspected
 
-Giả sử log cho thấy một danh tính lạ liên tục gọi giải mã. Custodian cần kịp thời giới hạn/quarantine quyền liên quan, bảo toàn log và báo nhóm ứng cứu sự cố; owner xác định dữ liệu và dịch vụ có thể bị ảnh hưởng, ưu tiên liên tục kinh doanh và phê duyệt thay khóa. Các bước kỹ thuật có thể bao gồm vô hiệu hóa grant, đổi thông tin xác thực bị chiếm, tạo khóa mới, chuyển ứng dụng, rewrap/re-encrypt dữ liệu nếu cần và đánh giá việc dữ liệu đã bị giải mã trái phép.
+Suppose logs show an unfamiliar identity repeatedly calling decryption. The custodian must promptly restrict/quarantine related permissions, preserve logs, and alert incident response; the owner identifies potentially affected data and services, prioritizes business continuity, and approves key replacement. Technical steps may include disabling grants, rotating compromised credentials, creating a new key, migrating applications, rewrapping/re-encrypting data if needed, and assessing unauthorized data decryption.
 
-Không nên **xóa vĩnh viễn khóa ngay khi phát hiện bất thường**: nếu chưa biết dữ liệu nào còn phụ thuộc, hành động này có thể làm mất dữ liệu hợp lệ và bằng chứng điều tra. Nhưng cũng không nên trì hoãn khóa quyền đang bị lạm dụng chỉ vì chờ một cuộc họp. Quy trình cần quy định trước quyền **cô lập khẩn cấp** cho custodian/incident responder, thời điểm thông báo owner và yêu cầu phê duyệt sau sự kiện.
+Never **permanently delete a key immediately upon noticing an anomaly**: before knowing which data still depends on it, that action can destroy legitimate data and forensic evidence. Nor should you delay locking down abused permissions waiting for a meeting. Procedures should pre-authorize **emergency isolation** rights for custodians/incident responders, specify when to notify the owner, and require post-incident review.
 
-## 9. Các lỗi thường gặp và hậu quả
+## 9. Common Mistakes and Consequences
 
-| Tình huống | Rủi ro | Hướng xử lý |
+| Scenario | Risk | Remediation |
 | --- | --- | --- |
-| Không chỉ định owner hoặc owner đã chuyển bộ phận | Không ai quyết định có tiếp tục giữ, xoay hoặc hủy khóa hay không | Gắn owner bắt buộc vào inventory; có quy trình bàn giao và rà soát |
-| Custodian tự duyệt, tự cấp quyền giải mã | Đọc dữ liệu trái phép dù khóa nằm trong KMS | Phân tách phê duyệt, quản trị và sử dụng; giám sát thay đổi policy/grant |
-| Chia sẻ tài khoản quản trị KMS | Không xác định được cá nhân thực hiện thay đổi | Danh tính riêng, MFA, quyền tạm thời và audit trail |
-| Nhúng private key/DEK vào source code hoặc log | Rò rỉ qua repository, CI, bản sao lưu | Sinh/lưu khóa bằng cơ chế phù hợp; ngăn xuất và quét phát hiện rò rỉ |
-| Xoay khóa nhưng bỏ qua dữ liệu cũ | Không giải mã được giao dịch, bản sao lưu hoặc dữ liệu lưu trữ | Lập bản đồ phụ thuộc, kiểm thử rewrap/restore và giữ phiên bản cần thiết |
-| Giữ khóa vĩnh viễn “phòng khi cần” | Tăng thời gian phơi nhiễm và phạm vi ảnh hưởng khi lộ | Xác định cryptoperiod, thời hạn lưu và lịch review/hủy |
-| Hủy khóa khi còn bản backup phụ thuộc | Backup không thể phục hồi; có thể mất dữ liệu vĩnh viễn | Kiểm thử phục hồi, kiểm tra retention/legal hold trước khi hủy |
-| Chỉ giám sát lệnh dùng khóa, bỏ qua lệnh sửa policy | Kẻ tấn công tự cấp quyền rồi giải mã mà không bị phát hiện sớm | Cảnh báo cả thao tác quản trị, grant, disable log và hoạt động bất thường |
+| No owner assigned or owner changed departments | No one decides whether to retain, rotate, or destroy the key | Mandate owner in inventory; maintain handover and review processes |
+| Custodian self-approves and grants themselves decryption rights | Unauthorized data access even though key sits in KMS | Separate approval, administration, and usage; monitor policy/grant changes |
+| Sharing KMS administrative accounts | Cannot attribute changes to an individual | Individual identities, MFA, temporary elevation, and audit trails |
+| Embedding private keys/DEKs in source code or logs | Leakage through repos, CI, backups | Generate/store keys via proper mechanisms; block export and scan for leaks |
+| Rotating keys while ignoring legacy data | Unable to decrypt transactions, backups, or archived data | Map dependencies, test rewrap/restore, and retain needed versions |
+| Keeping keys forever "just in case" | Increases exposure time and blast radius on compromise | Define cryptoperiods, retention durations, and review/destruction schedules |
+| Destroying keys while dependent backups exist | Backups cannot be restored; risk of permanent data loss | Test recovery, check retention/legal holds before destruction |
+| Monitoring only key-usage calls while ignoring policy edits | Attackers grant themselves rights and decrypt undetected | Alert on admin operations, grants, log disabling, and anomalous activity |
 
-## 10. Checklist tự đánh giá khi thiết kế hệ thống
+## 10. System Design Self-Assessment Checklist
 
-Trước khi đưa một khóa quan trọng vào production, đội ngũ nên trả lời được:
+Before placing a critical key into production, the team should be able to answer:
 
-1. Ai là **key owner**, ai là **key custodian** và ai thay thế khi họ vắng mặt?
-2. Owner đã phê duyệt **mục đích**, **ứng dụng sử dụng**, **thao tác mật mã** và **thời hạn** chưa?
-3. Custodian có thể tự cấp cho mình `Decrypt` hoặc `Sign`, sửa IAM/grant hay tắt log không? Nếu có, kiểm soát độc lập nào ngăn lạm dụng?
-4. Vật liệu khóa được tạo và lưu ở đâu? Khóa nào có thể xuất; khóa nào phải nằm trong KMS/HSM?
-5. Có audit cho **cả sử dụng khóa lẫn thay đổi quyền/trạng thái** không? Ai xem cảnh báo và ai có quyền xử lý khẩn cấp?
-6. Khi xoay hoặc hủy khóa, **bản mã cũ, bản sao lưu, chữ ký lịch sử** và dịch vụ phụ thuộc sẽ được xử lý ra sao?
-7. Có bằng chứng của phê duyệt, kiểm thử phục hồi, rà soát định kỳ và bàn giao vai trò không?
+1. Who is the **key owner**, who is the **key custodian**, and who covers when they are unavailable?
+2. Has the owner approved the **purpose**, **consuming applications**, **cryptographic operations**, and **lifetime**?
+3. Can the custodian grant themselves `Decrypt` or `Sign`, edit IAM/grants, or disable logs? If so, what independent control prevents abuse?
+4. Where is key material generated and stored? Which keys are exportable; which must stay inside KMS/HSM?
+5. Is auditing enabled for **both key usage and permission/state changes**? Who monitors alerts and who holds emergency response authority?
+6. When rotating or destroying a key, how will **legacy ciphertexts, backups, historical signatures**, and dependent services be handled?
+7. Is there evidence of approvals, recovery testing, periodic reviews, and role handovers?
 
-### Ghi nhớ
+### Key Takeaway
 
-**Key owner** chịu trách nhiệm giải trình về nhu cầu sử dụng, chính sách và rủi ro của khóa. **Key custodian** bảo vệ, quản trị và vận hành khóa theo những quyết định được phép, với quyền tối thiểu và thao tác có thể kiểm toán. Mô hình này chỉ phát huy tác dụng khi ranh giới trách nhiệm được phản ánh trong **quyền thực tế ở KMS/HSM, quy trình phê duyệt, kiểm soát độc lập và kế hoạch vòng đời khóa**.
+The **key owner** is accountable for usage needs, policies, and risks of a key. The **key custodian** protects, administers, and operates the key in line with authorized decisions, using least privilege and auditable actions. This model works only when role boundaries are reflected in **actual KMS/HSM permissions, approval workflows, independent controls, and key lifecycle planning**.

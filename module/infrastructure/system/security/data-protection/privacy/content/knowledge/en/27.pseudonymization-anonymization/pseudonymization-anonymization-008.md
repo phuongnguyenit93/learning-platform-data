@@ -1,55 +1,55 @@
-# Dữ liệu tổng hợp và mất thông tin
+# Synthetic Data and Information Loss
 
-> **Chương:** Pseudonymization và anonymization  
-> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ xác định mục đích, giảm thu thập đến thông báo minh bạch, quyền của chủ thể dữ liệu, chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Pseudonymization and Anonymization  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy throughout the entire personal data lifecycle, from purpose specification and collection minimization to transparent notice, data subject rights, sharing, retention, deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **dữ liệu tổng hợp nhân tạo** (*synthetic data*), **số liệu tổng hợp theo nhóm** (*aggregated data*), **giả danh hóa** (*pseudonymization*) và **ẩn danh hóa** (*anonymization*).
-2. Giải thích vì sao giảm độ chi tiết có thể tăng bảo vệ riêng tư nhưng làm mất khả năng trả lời một số câu hỏi phân tích.
-3. Nhận diện rủi ro tái nhận dạng qua nhóm nhỏ, truy vấn chênh lệch, liên kết dữ liệu và mô hình sinh dữ liệu ghi nhớ bản ghi gốc.
-4. Chọn phép biến đổi phù hợp với mục đích sử dụng và đánh giá **cả giá trị sử dụng lẫn rủi ro tiết lộ** trước khi chia sẻ dữ liệu.
-5. Đưa ra quyết định về giới hạn truy cập, minh bạch, lưu giữ, xóa và đánh giá tác động quyền riêng tư trong một quy trình Privacy by Design.
+1. Distinguish between **synthetic data**, **aggregated data**, **pseudonymization**, and **anonymization**.
+2. Explain why reducing granularity can strengthen privacy protection while losing the ability to answer certain analytical questions.
+3. Recognize re-identification risks via small groups, differencing queries, data linkage, and generative models memorizing source records.
+4. Select transformations aligned with the purpose of use and evaluate **both utility and disclosure risk** before sharing data.
+5. Make decisions on access restrictions, transparency, retention, deletion, and privacy impact assessments within a Privacy by Design workflow.
 
-## 2. “Dữ liệu tổng hợp” đang nói đến loại nào?
+## 2. Which Kind of "Synthetic/Aggregated Data" Is Meant?
 
-Trong tiếng Việt, “dữ liệu tổng hợp” có thể được dùng cho **hai khái niệm khác nhau**. Phải làm rõ nghĩa này ngay từ đầu để không đánh giá sai rủi ro:
+In Vietnamese, the phrase "dữ liệu tổng hợp" can refer to **two different concepts**. This distinction must be clarified from the start to avoid misjudging risk:
 
-- **Dữ liệu tổng hợp nhân tạo (*synthetic data*):** các bản ghi được tạo mới bằng quy tắc, mô phỏng hoặc mô hình học từ dữ liệu thật. Chúng có thể mang cấu trúc và phân phối giống dữ liệu gốc, nhưng không nên được hiểu là bản ghi của những người thật.
-- **Số liệu tổng hợp theo nhóm (*aggregated data*):** kết quả tính toán trên nhiều bản ghi thật, chẳng hạn số đơn hàng mỗi tuần, mức chi tiêu trung bình theo nhóm tuổi hoặc số bệnh nhân theo quận. Đầu ra thường là các chỉ số cho từng nhóm, thay vì các dòng dữ liệu của từng người.
+- **Synthetic data (artificial generated data):** newly created records generated via rules, simulation, or models trained on real data. They may share the structure and distribution of the source data, but should not be treated as records of real people.
+- **Aggregated data (group-level summary metrics):** results computed across multiple real records, such as weekly order counts, average spending by age band, or patient counts by district. Outputs are typically group metrics rather than individual-level rows.
 
-Hai kỹ thuật này đều có thể hỗ trợ giảm lộ thông tin, nhưng **không mặc nhiên tạo ra dữ liệu đã ẩn danh**. Dữ liệu giả danh hóa, ẩn danh hóa và tổng hợp khác nhau ở cơ chế và mức rủi ro còn lại.
+Both techniques can help reduce information disclosure, but **neither inherently produces anonymized data**. Pseudonymized, anonymized, aggregated, and synthetic data differ in mechanism and residual risk.
 
-| Khái niệm | Cách tạo | Giá trị sử dụng điển hình | Rủi ro còn lại |
+| Concept | How It Is Created | Typical Utility | Residual Risk |
 |---|---|---|---|
-| **Giả danh hóa** (*pseudonymization*) | Thay tên/ID trực tiếp bằng mã, tách bảng ánh xạ hoặc khóa | Theo dõi cùng một cá nhân qua nhiều thời điểm khi có quyền phù hợp | Có thể khôi phục danh tính bằng bảng ánh xạ, thông tin phụ hoặc liên kết dữ liệu |
-| **Tổng hợp theo nhóm** (*aggregation*) | Tính tổng, đếm, trung bình, phân vị... theo nhóm | Dashboard, báo cáo xu hướng và thống kê vận hành | Nhóm ít người, truy vấn chênh lệch hoặc nhiều bảng công bố có thể tiết lộ cá nhân |
-| **Tổng hợp nhân tạo** (*synthetic data*) | Sinh bản ghi mới theo ràng buộc hoặc mô hình học từ dữ liệu | Kiểm thử, trình diễn, mô phỏng, thử nghiệm mô hình | Mô hình có thể ghi nhớ, lặp lại hoặc để lộ thuộc tính của dữ liệu huấn luyện |
-| **Ẩn danh hóa** (*anonymization*) | Áp dụng các biện pháp khiến việc xác định lại cá nhân trở nên không khả thi một cách hợp lý trong bối cảnh sử dụng | Phân tích hoặc chia sẻ dữ liệu với rủi ro nhận dạng đã được kiểm soát | Rủi ro thay đổi theo dữ liệu bổ trợ, công nghệ, người nhận và thời gian; phải đánh giá lại |
+| **Pseudonymization** | Replace names/direct IDs with codes, separate mapping table or keys | Tracking the same individual over time under proper authorization | Identity can be recovered via mapping tables, auxiliary info, or data linkage |
+| **Aggregation** | Compute sums, counts, averages, percentiles, etc. by group | Dashboards, trend reports, operational statistics | Small groups, differencing queries, or multiple published tables can disclose individuals |
+| **Synthetic data** | Generate new records based on constraints or models learned from data | Testing, demos, simulation, model experimentation | Models may memorize, repeat, or leak attributes of training data |
+| **Anonymization** | Apply measures making re-identification not reasonably feasible in the context of use | Data analysis or sharing with controlled identification risk | Risk shifts with auxiliary data, technology, recipients, and time; must be re-evaluated |
 
-**Điểm then chốt:** “Đã xóa tên” chỉ là một thao tác. “Đã sinh dữ liệu giả” cũng chỉ mô tả nguồn gốc bản ghi. Để kết luận mức độ bảo vệ, phải xem **kẻ có thể tiếp cận dữ liệu biết gì, có thể kết hợp nguồn nào và có thể suy ra điều gì**. Việc một bộ dữ liệu được xem là ẩn danh về mặt pháp lý còn phụ thuộc vào pháp luật và bối cảnh áp dụng.
+**Key point:** "Names were removed" is only a single action. "Fake data was generated" likewise only describes record origin. To conclude the level of protection, you must examine **what anyone with access knows, which sources they can combine, and what they can infer**. Whether a dataset qualifies as legally anonymous also depends on applicable laws and context.
 
-## 3. Mất thông tin là gì và vì sao xảy ra?
+## 3. What Is Information Loss and Why Does It Happen?
 
-Gọi `D` là tập dữ liệu gốc và `T(D)` là kết quả biến đổi. **Mất thông tin** xảy ra khi từ `T(D)` không còn suy ra được một số đặc điểm mà `D` có thể trả lời. Phần thông tin mất đi phụ thuộc vào **câu hỏi cần giải quyết**, không chỉ vào dung lượng tệp hay số cột bị xóa.
+Let `D` be the original dataset and `T(D)` the transformed result. **Information loss** occurs when `T(D)` can no longer answer certain characteristics that `D` could answer. What is lost depends on **the question to be solved**, not just file size or the number of columns dropped.
 
-Các dạng thường gặp:
+Common forms include:
 
-- **Khái quát hóa (*generalization*):** tuổi 27 thành nhóm 20–29; vị trí GPS thành quận; thời gian chính xác thành ngày. Mất độ chính xác chi tiết.
-- **Loại bỏ hoặc che ô (*suppression*):** bỏ một cột, xóa bản ghi hiếm hoặc ẩn ô nhóm nhỏ. Mất khả năng tra cứu phần bị che.
-- **Gộp nhóm (*aggregation*):** giữ số lượng, trung bình hay tổng thay cho từng bản ghi. Mất phân phối nội bộ, trình tự, tương quan ở cấp cá nhân hoặc khả năng truy vết.
-- **Xáo trộn hoặc thêm nhiễu (*perturbation*):** thay đổi giá trị có kiểm soát. Có thể giảm độ chính xác thống kê và tác động không đều lên nhóm nhỏ.
-- **Sinh dữ liệu nhân tạo:** giữ một số quy luật thống kê nhưng có thể mất ngoại lệ, quan hệ hiếm hoặc tương quan nhiều chiều; ngược lại, mô hình sinh quá sát dữ liệu gốc có thể làm tăng rủi ro riêng tư.
+- **Generalization:** age 27 becomes band 20–29; GPS coordinates become district; exact timestamp becomes date. Loses fine-grained precision.
+- **Suppression:** dropping a column, deleting rare records, or hiding small-group cells. Loses the ability to look up suppressed portions.
+- **Aggregation:** keeping counts, averages, or totals instead of individual records. Loses internal distribution, ordering, individual-level correlations, or traceability.
+- **Perturbation:** controlled alteration of values. Can reduce statistical accuracy and disproportionately affect small groups.
+- **Synthetic generation:** preserves certain statistical patterns but may lose outliers, rare relationships, or high-dimensional correlations; conversely, a generator fitting too closely to source data can increase privacy risk.
 
-Không phải mọi mức mất thông tin đều gây hại. Nếu mục tiêu chỉ là ước lượng **tổng số đơn hàng theo tháng**, việc bỏ tên khách hàng và thời gian đến từng giây có thể gần như không làm giảm giá trị sử dụng. Nhưng nếu mục tiêu là phát hiện giao dịch bất thường theo giây, phép biến đổi đó có thể khiến kết quả vô dụng.
+Not all information loss is harmful. If the goal is merely estimating **total monthly orders**, dropping customer names and per-second timestamps may cause virtually zero loss of utility. However, if the goal is detecting per-second anomalous transactions, that same transformation can render the output useless.
 
-### 3.1. Ví dụ: giữ trung bình nhưng mất đặc điểm cá nhân
+### 3.1. Example: Preserving Averages While Losing Individual Characteristics
 
-Dữ liệu minh họa hoàn toàn giả định:
+Completely fictional illustrative data:
 
-| Mã người | Tuổi | Khu vực | Chi tiêu/tháng (triệu đồng) |
+| Person ID | Age | Region | Monthly Spend (million VND) |
 |---|---:|---|---:|
 | P01 | 23 | A | 9 |
 | P02 | 27 | A | 11 |
@@ -58,120 +58,120 @@ Dữ liệu minh họa hoàn toàn giả định:
 | P05 | 43 | B | 22 |
 | P06 | 45 | B | 24 |
 
-Sau khi gộp theo nhóm tuổi và khu vực:
+After aggregating by age band and region:
 
-| Nhóm tuổi | Khu vực | Số người | Chi tiêu trung bình (triệu đồng) |
+| Age Band | Region | Person Count | Average Spend (million VND) |
 |---|---|---:|---:|
 | 20–29 | A | 3 | 11 |
 | 40–49 | B | 3 | 22 |
 
-Bảng gộp **giữ chính xác** số lượng và trung bình của từng nhóm. Tuy nhiên, nó không cho biết ai chi 9 hay 13 triệu, một người có tăng chi tiêu theo thời gian không, hoặc những yếu tố nào cùng xuất hiện ở cấp cá nhân. Nếu thay mọi giá trị trong nhóm A bằng 11, độ phân tán thực tế 9–11–13 cũng biến mất.
+The aggregated table **preserves exact** counts and averages for each group. However, it does not show who spent 9 or 13 million, whether a person increased spending over time, or which factors co-occur at the individual level. If every value in group A were replaced with 11, the actual spread 9–11–13 would also disappear.
 
-Đây là **mất thông tin có chủ đích**: phù hợp nếu chỉ cần báo cáo trung bình; không đủ cho phân tích hành vi từng cá nhân. Tuy nhiên, nhóm chỉ có ba người vẫn quá nhỏ để coi là an toàn trong nhiều bối cảnh.
+This is **intentional information loss**: suitable when only average reports are needed; insufficient for individual-level behavioral analysis. Nevertheless, a group of only three people remains too small to be considered safe in many contexts.
 
-### 3.2. Không thể đảo ngược phép gộp không đồng nghĩa với không thể suy ra cá nhân
+### 3.2. Irreversibility of Aggregation Does Not Mean Individuals Cannot Be Inferred
 
-Giả sử có đúng **hai** người trong một nhóm, mức chi tiêu trung bình là **17 triệu**. Nếu người xem đã biết một người chi **13 triệu**, họ suy ra người còn lại chi **21 triệu**:
+Suppose there are exactly **two** people in a group, with an average spend of **17 million**. If a viewer already knows one person spent **13 million**, they deduce the other spent **21 million**:
 
 `(13 + x) / 2 = 17 ⇒ x = 21.`
 
-Tương tự, nếu một báo cáo công bố tổng cho tất cả người và một báo cáo khác công bố tổng của chính nhóm đó **trừ một người**, phép trừ hai kết quả có thể tiết lộ giá trị của người bị loại. Đây là **tấn công truy vấn chênh lệch (*differencing attack*)**. Nó có thể xảy ra ngay cả khi mỗi bảng riêng lẻ có vẻ đã được gộp đủ rộng.
+Similarly, if one report publishes the total for everyone and another publishes the total for that same group **minus one person**, subtracting the two results can reveal the excluded person's value. This is a **differencing attack**. It can occur even when each individual table appears broadly aggregated.
 
-Vì thế, cần đánh giá **tập hợp các kết quả được công bố**, quyền truy vấn, dữ liệu công khai sẵn có và cách các nhóm giao nhau; không chỉ xem một bảng ở thời điểm xuất dữ liệu.
+Therefore, you must evaluate the **entire set of published results**, query permissions, available public data, and how groups intersect—not just a single table at export time.
 
-## 4. Các đánh đổi giữa riêng tư và giá trị sử dụng
+## 4. Trade-offs Between Privacy and Utility
 
-Mục tiêu của thiết kế riêng tư không phải làm mất nhiều thông tin nhất. Mục tiêu là **giữ đủ thông tin cần cho mục đích hợp lệ, đồng thời giảm rủi ro nhận dạng hoặc tiết lộ thuộc tính xuống mức chấp nhận được**.
+The goal of privacy design is not maximizing information loss. The goal is **retaining enough information needed for a legitimate purpose while reducing identification or attribute-disclosure risk to an acceptable level**.
 
-| Phép biến đổi | Thông tin thường giữ được | Thông tin thường mất hoặc biến dạng | Câu hỏi cần kiểm tra |
+| Transformation | Information Typically Retained | Information Typically Lost or Distorted | Question to Verify |
 |---|---|---|---|
-| Tuổi chính xác → khoảng tuổi | Xu hướng theo thế hệ/nhóm tuổi | Chênh lệch giữa các tuổi trong cùng khoảng | Quyết định có cần chính xác theo từng tuổi không? |
-| Vị trí cụ thể → khu vực rộng | Phân bố theo vùng | Phân tích ở cấp tuyến phố, tọa độ | Khu vực đó còn bao nhiêu người? |
-| Hàng giao dịch → tổng theo tháng | Tổng doanh thu và mùa vụ theo tháng | Chuỗi sự kiện, đột biến trong ngày, liên kết từng người | Có cần phát hiện bất thường ngắn hạn không? |
-| Loại bỏ nhóm hiếm | Xu hướng nhóm phổ biến | Ngoại lệ, sự kiện hiếm, dữ liệu về nhóm thiểu số | Việc che có gây thiên lệch hoặc bỏ sót rủi ro không? |
-| Sinh dữ liệu nhân tạo | Lược đồ, quy luật đã học, một số tương quan | Quan hệ hiếm, bản ghi đặc biệt, thống kê chính xác | Mô hình sinh có ghi nhớ dữ liệu huấn luyện không? |
-| Thống kê có nhiễu được thiết kế cho differential privacy | Ước lượng tổng thể có sai số đo được | Một phần độ chính xác; đặc biệt rõ ở nhóm nhỏ | Ngân sách riêng tư và độ sai lệch có phù hợp không? |
+| Exact age → age band | Trends by generation / age group | Differences between ages within the same band | Does the decision require exact year-of-age precision? |
+| Specific location → broad region | Regional distribution | Street-level or coordinate-level analysis | How many people remain in that region? |
+| Transaction rows → monthly totals | Total revenue and monthly seasonality | Event sequences, intra-day spikes, per-person linkage | Is short-term anomaly detection required? |
+| Suppressing rare groups | Trends of common groups | Outliers, rare events, data on minority groups | Does suppression create bias or hide risks? |
+| Synthetic generation | Schema, learned patterns, some correlations | Rare relationships, special records, exact statistics | Did the generator memorize training data? |
+| Statistics with DP-designed noise | Population estimates with measurable error | Some accuracy; especially noticeable in small groups | Are privacy budget and bias acceptable? |
 
-Một phép biến đổi có thể mang lại **giá trị sử dụng cao ở báo cáo tổng thể** nhưng **giá trị thấp cho điều tra trường hợp hiếm**. Do đó, không thể gán một nhãn chung “mất 10% thông tin” mà không nêu mục tiêu và cách đo.
+One transformation may deliver **high utility for overall reporting** yet **low utility for investigating rare cases**. Consequently, a generic label like "10% information loss" cannot be assigned without stating the goal and measurement method.
 
-### 4.1. Đánh đổi trên một đường biên, không phải một ngưỡng cố định
+### 4.1. Trade-off Along a Frontier, Not a Fixed Threshold
 
-Có thể hình dung nhiều cấu hình biến đổi: nhóm tuổi 5 năm/10 năm/20 năm; thống kê theo ngày/tuần/tháng; mức nhiễu thấp/cao. Với mỗi cấu hình, đo:
+Consider multiple transformation configurations: 5-year / 10-year / 20-year age bands; daily / weekly / monthly statistics; low / high noise levels. For each configuration, measure:
 
-- **Utility:** độ đúng của các thống kê hoặc tác vụ cần thực hiện.
-- **Privacy risk:** khả năng một đối tượng có kiến thức phụ suy ra danh tính, thuộc tính hoặc việc một người có nằm trong dữ liệu gốc hay không.
+- **Utility:** accuracy of required statistics or target tasks.
+- **Privacy risk:** ability of a party with auxiliary knowledge to infer identity, attributes, or whether someone is present in the source data.
 
-Một cấu hình đáng chọn khi tăng độ chi tiết không còn mang lại lợi ích đủ lớn so với rủi ro phát sinh. Điểm đánh đổi phụ thuộc vào mục đích, người nhận và tính nhạy cảm của dữ liệu; không có một cấu hình tốt nhất cho mọi tình huống.
+A configuration is worth selecting when further granularity no longer yields benefits commensurate with added risk. The trade-off point depends on purpose, recipients, and data sensitivity; no single configuration fits all situations.
 
-## 5. Dữ liệu tổng hợp nhân tạo: cơ chế, lợi ích và giới hạn
+## 5. Synthetic Data: Mechanisms, Benefits, and Limitations
 
-Dữ liệu tổng hợp nhân tạo có thể được tạo bằng nhiều cách:
+Synthetic data can be generated in several ways:
 
-1. **Theo quy tắc hoặc kịch bản:** tạo khách hàng/đơn hàng giả với giá trị và quan hệ được thiết kế trước. Rất thích hợp cho demo, unit test và kiểm tra dữ liệu đầu vào; có thể không phản ánh phân phối ngoài thực tế.
-2. **Theo mô hình thống kê:** lấy mẫu từ phân phối ước lượng của dữ liệu thật. Có thể giữ xu hướng biên nhưng dễ làm mất tương quan phức tạp.
-3. **Theo mô hình học máy:** học quan hệ nhiều chiều rồi sinh các bản ghi mới. Có thể giữ nhiều đặc điểm phục vụ huấn luyện/kiểm thử, nhưng cần đặc biệt kiểm tra hiện tượng ghi nhớ và lộ thông tin.
+1. **Rule- or scenario-based:** creating fake customers/orders with pre-designed values and relationships. Ideal for demos, unit tests, and input validation; may not reflect real-world distributions.
+2. **Statistical model-based:** sampling from estimated distributions of real data. Preserves marginal trends but can easily lose complex correlations.
+3. **Machine learning model-based:** learning high-dimensional relationships to generate new records. Can preserve many traits for training/testing, but requires dedicated checks for memorization and information leakage.
 
-Ví dụ, một bảng dữ liệu nhân tạo phục vụ thử nghiệm ứng dụng thương mại có thể có các cột `customer_id`, `age_bucket`, `region`, `order_value`; bản ghi được sinh để thể hiện các mức chi tiêu và tần suất đơn hàng hợp lý. Việc có các cột giống hệ thống thật **không bắt buộc** phải sử dụng dữ liệu cá nhân thật: nếu chỉ kiểm tra giao diện và ràng buộc nghiệp vụ, tạo dữ liệu theo quy tắc thường đủ.
+For instance, a synthetic table for testing a commerce app may contain `customer_id`, `age_bucket`, `region`, `order_value`; records are generated to represent realistic spend tiers and order frequencies. Having columns similar to production **does not require** using real personal data: if only testing UI and business constraints, rule-based synthetic data is usually sufficient.
 
-### 5.1. Vì sao dữ liệu nhân tạo vẫn có thể tiết lộ thông tin thật?
+### 5.1. Why Can Synthetic Data Still Leak Real Information?
 
-Một mô hình được huấn luyện trên ít bản ghi, đặc biệt có giá trị hiếm, có thể **nhớ gần như nguyên vẹn** một dòng dữ liệu thật. Những hình thức rủi ro điển hình gồm:
+A model trained on few records, especially those with rare values, may **memorize nearly verbatim** a real data row. Typical risk forms include:
 
-- **Memorization/replication:** bản ghi sinh ra trùng hoặc cực kỳ giống bản ghi huấn luyện; dữ liệu văn bản còn có thể lặp lại email, số điện thoại, chuỗi tự do.
-- **Membership inference:** từ mô hình hoặc đầu ra, kẻ tấn công suy đoán một người có góp mặt trong tập huấn luyện hay không.
-- **Attribute inference:** biết một số thuộc tính công khai rồi suy ra một thuộc tính nhạy cảm.
-- **Linkage:** kết hợp bản ghi nhân tạo hoặc thống kê với nguồn bên ngoài để làm nổi bật trường hợp hiếm.
+- **Memorization / replication:** generated records match or closely resemble training records; text data may even repeat emails, phone numbers, or free-form strings.
+- **Membership inference:** from the model or its outputs, an attacker infers whether a person was in the training set.
+- **Attribute inference:** knowing some public attributes and inferring a sensitive attribute.
+- **Linkage:** combining synthetic or statistical records with external sources to highlight rare cases.
 
-Giữ khoảng cách với từng bản ghi huấn luyện là một tín hiệu kiểm tra hữu ích, nhưng **không đủ để chứng minh an toàn**: khoảng cách lớn vẫn có thể đi kèm rò rỉ thuộc tính hoặc khả năng suy ra thành viên. Ngược lại, những bản ghi hợp lệ có thể tự nhiên giống nhau mà không chứa dữ liệu riêng của ai.
+Maintaining distance from individual training records is a useful check signal, but **is not sufficient to prove safety**: large distances can still accompany attribute leakage or membership inference. Conversely, valid synthetic records may naturally resemble real ones without containing anyone's private data.
 
-### 5.2. Differential privacy hỗ trợ như thế nào?
+### 5.2. How Does Differential Privacy Help?
 
-**Differential privacy (DP)** là một bảo đảm toán học cho **cơ chế ngẫu nhiên**: đầu ra của cơ chế không thay đổi quá nhiều khi thêm hoặc bỏ đóng góp của một cá nhân, theo định nghĩa và tham số đã chọn. DP có thể được áp dụng khi công bố thống kê hoặc khi huấn luyện bộ sinh dữ liệu nhân tạo.
+**Differential privacy (DP)** is a mathematical guarantee for a **randomized mechanism**: the mechanism's output does not change excessively when one individual's contribution is added or removed, under defined settings and parameters. DP can be applied when releasing statistics or training a synthetic data generator.
 
-Cần phân biệt rõ:
+Clear distinctions must be drawn:
 
-- **Thêm nhiễu tùy ý không tự động là DP.** Cần cơ chế, giới hạn đóng góp/độ nhạy, tham số riêng tư và cách hạch toán phù hợp.
-- Các tham số `ε` (epsilon) và, với một số cơ chế, `δ` (delta) mô tả bảo đảm riêng tư của thiết kế. Không tồn tại một giá trị `ε` duy nhất phù hợp với mọi trường hợp.
-- Việc huấn luyện, truy vấn hoặc công bố nhiều lần có thể **tiêu hao ngân sách riêng tư cộng dồn**; không nên đánh giá riêng từng lần xuất dữ liệu.
-- DP giúp định lượng giới hạn ảnh hưởng của một cá nhân lên đầu ra, nhưng **không bảo đảm dữ liệu có đủ chất lượng**, cũng không tự động quyết định bộ dữ liệu có phải dữ liệu ẩn danh theo pháp luật hay không.
+- **Adding arbitrary noise is not automatically DP.** It requires a mechanism, contribution bounding / sensitivity, privacy parameters, and proper accounting.
+- Parameters `ε` (epsilon) and, for certain mechanisms, `δ` (delta) characterize the design's privacy guarantee. No single `ε` value fits every case.
+- Repeated training, querying, or releasing **cumulatively consumes privacy budget**; each export must not be evaluated in isolation.
+- DP helps quantify limits on an individual's influence over outputs, yet **does not guarantee sufficient data quality**, nor does it automatically determine whether a dataset is legally anonymous.
 
-Chọn DP cho thống kê hoặc bộ sinh là một quyết định kiến trúc cần đi kèm **đo sai số, đánh giá nguy cơ và quản lý lần công bố**.
+Choosing DP for statistics or generators is an architectural decision requiring **error measurement, threat assessment, and release management**.
 
-## 6. Đo mất thông tin và rủi ro tiết lộ
+## 6. Measuring Information Loss and Disclosure Risk
 
-Không thể kết luận “dữ liệu an toàn và hữu ích” chỉ bằng nhìn vài dòng mẫu. Nên có hai bộ kiểm tra độc lập nhưng được đánh giá chung.
+One cannot conclude "data is safe and useful" by glancing at a few sample rows. Two independent check suites should be run and evaluated together.
 
-### 6.1. Đo giá trị sử dụng (*utility*)
+### 6.1. Measuring Utility
 
-| Nhóm kiểm tra | Gợi ý chỉ số | Cách đọc kết quả |
+| Check Group | Suggested Metrics | How to Interpret |
 |---|---|---|
-| Thống kê nền | Sai số đếm, tổng, trung bình, trung vị, các phân vị | Có trả lời đúng báo cáo nghiệp vụ đã định không? |
-| Phân phối | Chênh lệch tỷ lệ giữa các nhóm, sai khác phân phối | Có bỏ mất đuôi phân phối hoặc nhóm hiếm không? |
-| Quan hệ nhiều chiều | Ma trận tương quan, bảng chéo, xu hướng theo thời gian | Các quan hệ quan trọng có bị tạo giả hoặc xóa đi không? |
-| Hiệu quả tác vụ | Chỉ số của mô hình/thuật toán trên tập đánh giá thật được bảo vệ | Dữ liệu sau biến đổi có dùng được cho tác vụ không? |
-| Công bằng và độ bao phủ | Sai số phân theo nhóm, mức hiện diện của nhóm thiểu số | Nhóm nào mất nhiều giá trị sử dụng hơn nhóm khác? |
+| Baseline statistics | Error in counts, sums, means, medians, percentiles | Does it accurately answer the intended business report? |
+| Distributions | Group proportion differences, distribution divergence | Were distribution tails or rare groups dropped? |
+| Multi-dimensional relationships | Correlation matrices, cross-tabs, time trends | Were key relationships fabricated or erased? |
+| Task effectiveness | Model/algorithm metrics on a protected real evaluation set | Is transformed data usable for the downstream task? |
+| Fairness and coverage | Error broken down by group, representation of minority groups | Which groups lose more utility than others? |
 
-Nếu dùng dữ liệu nhân tạo để huấn luyện mô hình, có thể thử **Train on Synthetic, Test on Real (TSTR)**: huấn luyện trên dữ liệu nhân tạo, đánh giá trên một tập dữ liệu thật giữ riêng và được bảo vệ. Tập đánh giá không được để rò rỉ vào quá trình huấn luyện bộ sinh. TSTR chỉ đo chất lượng mô hình cho tác vụ đó; không chứng minh riêng tư.
+If synthetic data is used to train models, **Train on Synthetic, Test on Real (TSTR)** can be evaluated: train on synthetic data, test on a held-out, protected real dataset. The evaluation set must never leak into generator training. TSTR measures model quality only for that task; it does not prove privacy.
 
-Với số liệu công bố theo nhóm, có thể đo sai số tuyệt đối của trung bình: `|giá trị công bố − giá trị gốc|`. Nếu dùng sai số phần trăm, phải xử lý riêng trường hợp mẫu số bằng 0 hoặc quá nhỏ.
+For group-published metrics, absolute error of means can be measured: `|published value − original value|`. If using percentage error, handle zero or very small denominators separately.
 
-### 6.2. Đo nguy cơ riêng tư (*privacy*)
+### 6.2. Measuring Privacy Risk
 
-Đặt mình vào góc nhìn của **người nhận dữ liệu** hoặc người có khả năng truy vấn, với cả nguồn thông tin họ có thể tìm từ bên ngoài:
+Adopt the perspective of the **data recipient** or anyone able to query, including external sources they could find:
 
-- **Nhóm nhỏ và tính duy nhất:** người có bộ thuộc tính gần như duy nhất; ô thống kê có rất ít người.
-- **Liên kết/tái nhận dạng:** thử ghép trường dữ liệu còn lại với nguồn bổ trợ hợp lý.
-- **Chênh lệch giữa các kết quả:** liệu nhiều bộ lọc, phiên bản báo cáo hoặc tổng theo vùng có cho phép suy ra cá nhân?
-- **Dữ liệu nhân tạo:** tìm bản ghi trùng/lân cận, thử membership inference và attribute inference theo mô hình đe dọa cụ thể.
-- **Rủi ro theo vòng đời:** bản xuất tạm, log, tệp cache, bản sao, mô hình huấn luyện, quyền truy cập và thời gian lưu giữ.
+- **Small groups and uniqueness:** individuals with nearly unique attribute combinations; statistical cells with very few people.
+- **Linkage / re-identification:** attempt joining remaining fields with reasonably accessible auxiliary sources.
+- **Cross-output differencing:** could multiple filters, report versions, or regional totals allow inferring an individual?
+- **Synthetic data:** search for duplicate/near-neighbor records, run membership inference and attribute inference under a defined threat model.
+- **Lifecycle risks:** temporary exports, logs, cache files, copies, trained models, access permissions, and retention periods.
 
-Các kỹ thuật như **k-anonymity** (mỗi tổ hợp thuộc tính gần nhận dạng xuất hiện ít nhất `k` lần), **l-diversity** và **t-closeness** giúp kiểm tra những dạng rủi ro cụ thể. Nhưng đạt một giá trị `k` nào đó không đồng nghĩa an toàn tuyệt đối: một nhóm có thể đồng nhất về thuộc tính nhạy cảm, bị liên kết với nguồn khác hoặc chịu tấn công qua nhiều truy vấn. Ngưỡng như `k = 5` hay `n ≥ 10` chỉ nên xem là **ví dụ minh họa**, không phải tiêu chuẩn áp dụng chung.
+Techniques such as **k-anonymity** (each quasi-identifier combination appears at least `k` times), **l-diversity**, and **t-closeness** help examine specific risk forms. However, achieving some value of `k` does not mean absolute safety: a group can be homogeneous in sensitive attributes, linked to external sources, or attacked via repeated queries. Thresholds like `k = 5` or `n ≥ 10` should be viewed solely as **illustrative examples**, not universal standards.
 
-**Tiêu chí ra quyết định:** công bố khi các chỉ số giá trị sử dụng đạt yêu cầu đã xác định, các kịch bản tấn công quan trọng được kiểm tra và rủi ro còn lại được người có thẩm quyền chấp nhận trong đúng bối cảnh người nhận, mục đích và thời gian lưu trữ.
+**Decision criteria:** release when defined utility metrics are met, major attack scenarios are tested, and residual risk is accepted by an authorized owner in the exact context of recipient, purpose, and retention duration.
 
-## 7. Ví dụ kỹ thuật: công bố thống kê theo nhóm
+## 7. Technical Example: Publishing Group Statistics
 
-Giả sử nhóm phân tích cần báo cáo **chi phí dịch vụ trung bình theo nhóm tuổi và khu vực**, không cần dữ liệu từng khách hàng. Đây là ví dụ SQL minh họa cho việc làm thô độ tuổi và **ẩn nhóm nhỏ**:
+Suppose an analytics team needs to report **average service cost by age group and region**, without individual customer records. Below is an illustrative SQL example coarsening age and **suppressing small groups**:
 
 ```sql
 WITH prepared AS (
@@ -204,98 +204,98 @@ FROM summarized
 WHERE person_count >= 10;
 ```
 
-**Điều ví dụ làm được:** loại bỏ ID và dòng dữ liệu cá nhân khỏi kết quả; chỉ trả chỉ số của các nhóm đạt ngưỡng minh họa 10 bản ghi.
+**What the example accomplishes:** removes IDs and individual rows from output; returns metrics only for groups meeting the illustrative threshold of 10 records.
 
-**Điều ví dụ chưa bảo đảm:** nếu một người có nhiều bản ghi, `COUNT(*)` là số dòng **không phải số người**; cần đếm theo định danh nội bộ được kiểm soát trước khi xuất. Truy vấn còn cần xử lý giới hạn đóng góp, nhóm giao nhau, kết quả từ lần công bố trước và **che bổ sung (*complementary suppression*)** để không suy ra ô bị ẩn bằng cách trừ tổng. Nếu có nhiều bộ lọc tùy ý, nên cân nhắc truy vấn được kiểm soát hoặc cơ chế DP được thiết kế đúng. Ngưỡng 10 là con số học tập, không phải chứng nhận ẩn danh.
+**What the example does not guarantee:** if one person has multiple records, `COUNT(*)` counts rows **not people**; distinct counting on a controlled internal identifier is required prior to export. The query also needs contribution bounding, overlapping group checks, prior release comparison, and **complementary suppression** so hidden cells cannot be deduced by subtracting from totals. If arbitrary filters are permitted, consider controlled queries or a properly designed DP mechanism. The threshold 10 is a teaching figure, not an anonymity certification.
 
-Đối với kết quả thống kê nhạy cảm, cũng cần rà soát các cột phân nhóm tự do. Một `region` chứa mã địa điểm rất nhỏ có thể làm hỏng mục đích khái quát hóa dù cột tuổi đã gộp.
+For sensitive statistical outputs, arbitrary grouping columns must also be reviewed. A `region` containing very small location codes can undermine generalization even when age is bucketed.
 
-## 8. Quy trình tạo dữ liệu nhân tạo có kiểm soát
+## 8. Controlled Synthetic Data Generation Workflow
 
-Một quy trình tham khảo cho việc dùng dữ liệu thật để tạo bộ dữ liệu phục vụ phân tích hoặc kiểm thử:
+A reference workflow for using real data to generate datasets for analytics or testing:
 
 ```mermaid
 flowchart TD
-    A["Xác định mục đích và dữ liệu tối thiểu"] --> B["Phân loại dữ liệu, xác định người nhận và nguy cơ"]
-    B --> C{"Cần quy luật của dữ liệu thật?"}
-    C -- "Không" --> D["Sinh dữ liệu giả theo quy tắc"]
-    C -- "Có" --> E["Chuẩn bị, giới hạn đóng góp và tách tập đánh giá"]
-    E --> F["Huấn luyện bộ sinh có kiểm soát; cân nhắc DP"]
-    D --> G["Đánh giá utility và rò rỉ riêng tư"]
+    A["Define purpose and minimal data"] --> B["Classify data, identify recipients and threats"]
+    B --> C{"Are real data patterns required?"}
+    C -- "No" --> D["Generate rule-based fake data"]
+    C -- "Yes" --> E["Prepare, bound contributions, and split evaluation set"]
+    E --> F["Train controlled generator; consider DP"]
+    D --> G["Evaluate utility and privacy leakage"]
     F --> G
-    G --> H{"Đạt tiêu chí?"}
-    H -- "Chưa" --> I["Điều chỉnh biến đổi, mục tiêu hoặc phạm vi chia sẻ"]
+    G --> H{"Meets criteria?"}
+    H -- "No" --> I["Adjust transformations, objective, or sharing scope"]
     I --> G
-    H -- "Đạt" --> J["Phê duyệt, gắn điều kiện sử dụng và công bố"]
-    J --> K["Giám sát, lưu giữ, xóa và đánh giá lại"]
+    H -- "Yes" --> J["Approve, attach usage conditions, and publish"]
+    J --> K["Monitor, retain, delete, and re-assess"]
 ```
 
-Các bước triển khai:
+Implementation steps:
 
-1. **Chốt mục đích và mức tối thiểu:** nếu chỉ cần kiểm tra bộ lọc giao diện, tự tạo dữ liệu giả theo quy tắc thay vì đưa dữ liệu khách hàng vào mô hình sinh.
-2. **Xác định phạm vi tin cậy:** người vận hành, nhóm phân tích nội bộ, đối tác nhận dữ liệu và người ngoài có quyền khác nhau; tài nguyên, tập dữ liệu và đầu ra cần được phân quyền theo đó.
-3. **Chuẩn bị và huấn luyện:** loại bỏ trường không cần thiết, kiểm soát bản sao và chuỗi tự do; tách tập đánh giá, tránh rò rỉ giữa các tập; giới hạn đóng góp cá nhân nếu cần DP.
-4. **Đánh giá utility và tấn công:** đo thống kê theo mục đích, kiểm tra nhóm hiếm và các kịch bản ghi nhớ/liên kết/suy ra thành viên. Đừng đánh đồng việc “không có dòng nào trùng hệt” với riêng tư an toàn.
-5. **Quyết định chia sẻ:** ghi rõ phiên bản, tập thuộc tính, mục đích được phép, thời hạn lưu giữ, yêu cầu không liên kết dữ liệu ngoài, kênh trao đổi và quyền truy cập.
-6. **Theo dõi vòng đời:** lưu quyết định và kết quả đánh giá; quản lý mô hình sinh, dữ liệu gốc, bản xuất thử, log và bản sao; xóa khi hết mục đích hoặc theo lịch/chính sách hiện hành; đánh giá lại nếu có thêm dữ liệu bổ trợ hoặc người nhận mới.
+1. **Lock purpose and minimum scope:** if only testing UI filters, generate rule-based fake data instead of feeding customer data into a generative model.
+2. **Define trust boundaries:** operators, internal analysts, partner recipients, and outsiders have different permissions; resources, datasets, and outputs must be permissioned accordingly.
+3. **Prepare and train:** drop unneeded fields, control copies and free-text strings; split evaluation sets without leakage between splits; bound individual contributions if DP is needed.
+4. **Evaluate utility and attacks:** measure purpose-aligned statistics, inspect rare groups, and test memorization/linkage/membership inference scenarios. Never equate "no exact row duplicates" with safe privacy.
+5. **Sharing decision:** specify version, attribute set, permitted purpose, retention duration, prohibition on external linkage, transfer channel, and access permissions.
+6. **Track lifecycle:** store decisions and evaluation results; manage the generator, source data, test exports, logs, and copies; delete when purpose ends or per active schedule/policy; re-assess if auxiliary data or new recipients are added.
 
-Một bộ sinh đã kiểm tra tốt hôm nay vẫn cần được kiểm tra lại khi **tập huấn luyện, mô hình, mục đích, người nhận hoặc hình thức công bố thay đổi**.
+A generator verified as sound today still requires re-checking whenever **training data, model, purpose, recipients, or release format change**.
 
-## 9. Tình huống thực hành: chia sẻ dữ liệu hỗ trợ khách hàng
+## 9. Practical Scenario: Sharing Customer Support Data
 
-**Bối cảnh:** một nhóm sản phẩm muốn gửi dữ liệu các yêu cầu hỗ trợ cho nhà cung cấp bên ngoài để kiểm thử tính năng phân loại chủ đề. Bản ghi gốc có nội dung tự do, thời gian gửi, mã tài khoản và các thông tin có thể xác định khách hàng.
+**Context:** a product team wants to send customer support requests to an external vendor to test topic classification. Source records contain free-form text, submission timestamps, account IDs, and details that can identify customers.
 
-**Lựa chọn A — bỏ tên, giữ nguyên nội dung:** thay mã tài khoản bằng `USER_001` nhưng giữ nguyên câu “Tôi vừa thanh toán đơn ... theo số điện thoại ...”. Đây vẫn có thể là **dữ liệu cá nhân giả danh hóa**, vì nội dung và thông tin phụ có thể xác định người gửi. Tách bảng ánh xạ là cần thiết khi có nhu cầu liên kết trong nội bộ, nhưng chưa giải quyết rủi ro xuất dữ liệu ra ngoài.
+**Option A — drop names, keep content as-is:** replace account IDs with `USER_001` while keeping sentences like "I just paid order ... using phone number ...". This may still be **pseudonymized personal data**, since the text and auxiliary metadata can identify the sender. Separating the mapping table is necessary for internal linking needs, yet does not solve the risk of exporting text externally.
 
-**Lựa chọn B — chỉ chia sẻ báo cáo theo chủ đề:** bảng “chủ đề × tuần × số lượng” giúp đo xu hướng hỗ trợ, nhưng **không chứa câu văn chi tiết** để kiểm thử bộ phân loại. Ô có một yêu cầu hiếm cần được xem xét trước khi công bố, kể cả khi tổng các tuần rất lớn.
+**Option B — share topic reports only:** a "topic × week × count" table measures support trends, but **lacks detailed sentences** to test the classifier. Any cell with a single rare request must be reviewed prior to publication, even if weekly totals are large.
 
-**Lựa chọn C — sinh yêu cầu nhân tạo:** tạo câu văn giả và gắn nhãn chủ đề theo kịch bản để kiểm tra pipeline. Khi cần giữ ngôn ngữ tự nhiên giống thực tế, có thể huấn luyện hoặc hiệu chỉnh bộ sinh trong vùng dữ liệu được kiểm soát, sau đó kiểm tra khả năng lặp lại dữ liệu nhạy cảm. Nếu chỉ kiểm thử luồng kỹ thuật, dùng mẫu do người viết hoặc dữ liệu sinh theo quy tắc thường phù hợp hơn.
+**Option C — generate synthetic requests:** craft fake sentences labeled with topics by scenario to test the pipeline. When realistic natural language is required, train or fine-tune a generator inside a controlled data zone, then test for sensitive data repetition. If only testing technical flow, human-written samples or rule-generated data are usually preferable.
 
-Một quyết định hợp lý có thể là **dùng dữ liệu nhân tạo để kiểm thử**, báo cáo tổng hợp để theo dõi tần suất và giữ dữ liệu gốc trong môi trường hạn chế cho phần đánh giá độ chính xác nội bộ. Không có lý do nghiệp vụ để đưa toàn bộ nội dung gốc cho đối tác chỉ vì dữ liệu đã được thay ID.
+A sound decision may be **using synthetic data for testing**, aggregated reports for frequency monitoring, and keeping source data inside a restricted environment for internal accuracy evaluation. There is no business justification to hand full original content to a partner simply because IDs were replaced.
 
-Trước khi chia sẻ, chủ dữ liệu và tổ chức còn cần được xử lý theo cơ sở pháp lý, thông báo minh bạch, chính sách lưu giữ/xóa, hợp đồng hoặc điều kiện xử lý dữ liệu áp dụng. Với hoạt động có rủi ro cao, thực hiện **đánh giá tác động quyền riêng tư** theo quy trình và yêu cầu pháp lý phù hợp; đây là một phần của **Privacy by Design**, không chỉ là bước xử lý kỹ thuật cuối cùng.
+Before sharing, data subjects and the organization must still be handled under appropriate lawful bases, transparent notices, retention/deletion policies, contracts, or data processing terms. For high-risk activities, conduct a **privacy impact assessment** following applicable procedures and legal requirements; this is part of **Privacy by Design**, not merely a final technical step.
 
-## 10. Những ngộ nhận dễ gặp
+## 10. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Bỏ tên là ẩn danh.” | Tuổi, địa điểm, nghề nghiệp, thời gian và dữ liệu ngoài vẫn có thể xác định một người. |
-| “Dữ liệu nhân tạo không liên quan ai thật nên luôn an toàn.” | Dữ liệu huấn luyện có thể bị ghi nhớ hoặc suy ra qua đầu ra của bộ sinh. |
-| “Gộp thành trung bình là không thể lộ ai.” | Nhóm nhỏ, tổng công khai và truy vấn chênh lệch có thể tiết lộ giá trị cá nhân. |
-| “Chỉ cần đặt `k` đủ lớn là xong.” | `k` không bao phủ mọi kiểu tấn công, thuộc tính nhạy cảm hay nguồn bổ trợ. |
-| “Càng mất nhiều thông tin càng tốt.” | Mục tiêu là giảm dữ liệu không cần thiết và quản lý rủi ro mà vẫn giữ đủ giá trị sử dụng cho mục đích đã xác định. |
-| “Dùng differential privacy thì không cần kiểm soát gì khác.” | Vẫn phải bảo vệ dữ liệu đầu vào, khóa, mô hình, truy cập, ngân sách công bố và vòng đời dữ liệu. |
-| “Đã ẩn danh một lần thì mãi mãi ẩn danh.” | Nguồn dữ liệu bên ngoài, khả năng phân tích và hoàn cảnh chia sẻ có thể thay đổi. |
+| "Removing names makes data anonymous." | Age, location, occupation, time, and external data can still identify an individual. |
+| "Synthetic data relates to no real person so it is always safe." | Training data can be memorized or inferred via generator outputs. |
+| "Aggregating into averages prevents exposing anyone." | Small groups, published totals, and differencing queries can disclose individual values. |
+| "Just set `k` high enough and you are done." | `k` does not cover all attack types, sensitive attributes, or auxiliary sources. |
+| "More information loss is always better." | The goal is removing unnecessary data and managing risk while preserving enough utility for the stated purpose. |
+| "Using differential privacy removes the need for other controls." | You must still protect input data, keys, models, access, publication budget, and data lifecycle. |
+| "Once anonymized, always anonymized." | External data sources, analytical capabilities, and sharing contexts can change. |
 
-## 11. Checklist quyết định trước khi xuất bản hoặc chia sẻ
+## 11. Pre-publication or Pre-sharing Decision Checklist
 
-- [ ] Đã xác định mục đích và ai thực sự cần dữ liệu; có lựa chọn dùng ít dữ liệu hơn không?
-- [ ] Đã làm rõ đầu ra là **aggregated**, **synthetic**, **pseudonymized** hay đang có căn cứ để đánh giá **anonymized**?
-- [ ] Đã xác định trường trực tiếp, trường gần nhận dạng, thuộc tính nhạy cảm và nguồn dữ liệu ngoài có thể liên kết?
-- [ ] Đã đo các chỉ số utility quan trọng, bao gồm sai số và ảnh hưởng đến nhóm ít đại diện?
-- [ ] Đã kiểm tra nhóm nhỏ, chênh lệch giữa nhiều báo cáo và tấn công phù hợp với mô hình đe dọa?
-- [ ] Nếu dùng bộ sinh, đã kiểm tra ghi nhớ, suy ra thành viên, trùng lặp và quyền truy cập vào mô hình/đầu ra?
-- [ ] Đã kiểm soát người nhận, phạm vi sử dụng, tần suất xuất, thời hạn lưu giữ, xóa dữ liệu và khả năng đánh giá lại?
-- [ ] Đã ghi nhận quyết định, phê duyệt phù hợp và thực hiện thông báo/đánh giá tác động khi cần?
+- [ ] Purpose and who genuinely needs the data are defined; is there an option using less data?
+- [ ] Is it clear whether the output is **aggregated**, **synthetic**, **pseudonymized**, or backed by grounds to evaluate **anonymized** status?
+- [ ] Direct fields, quasi-identifiers, sensitive attributes, and potentially linkable external sources have been identified?
+- [ ] Key utility metrics, including error and impact on underrepresented groups, have been measured?
+- [ ] Small groups, cross-report differencing, and threat-model-appropriate attacks have been checked?
+- [ ] If using a generator, memorization, membership inference, duplication, and access to the model/outputs have been checked?
+- [ ] Recipients, usage scope, export frequency, retention period, deletion, and re-assessment triggers are governed?
+- [ ] Decision, appropriate approvals, and notice/impact assessment requirements have been documented?
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-**Câu 1.** Một phòng ban chia sẻ bảng doanh thu theo quận, trong đó có quận chỉ có một khách hàng. Bảng đã xóa tên và số điện thoại. Có thể khẳng định đã ẩn danh chưa?
+**Question 1.** A department shares a revenue table by district, where one district has only a single customer. The table removed names and phone numbers. Can it be declared anonymous?
 
-**Gợi ý:** Chưa. Trong quận chỉ có một khách hàng, số liệu có thể là chính giao dịch của người đó; người nhận có thể có thêm dữ liệu về khách hàng hoặc đối chiếu các báo cáo khác.
+**Hint:** No. In a district with a single customer, the metric may be that exact person's transaction; recipients may hold additional customer information or cross-reference other reports.
 
-**Câu 2.** Để kiểm thử tính hợp lệ của biểu mẫu đăng ký gồm tuổi, mã vùng và trường lựa chọn, có cần huấn luyện một bộ sinh trên dữ liệu khách hàng thật không?
+**Question 2.** To test validation on a registration form with age, area code, and selection fields, is it necessary to train a generator on real customer data?
 
-**Gợi ý:** Thường không. Tạo bản ghi giả theo ràng buộc đầu vào đã xác định có thể đủ mục đích, tránh tiếp xúc không cần thiết với dữ liệu cá nhân.
+**Hint:** Usually no. Generating fake records matching defined input constraints suffices for the purpose, avoiding unnecessary exposure of personal data.
 
-**Câu 3.** Một bộ dữ liệu nhân tạo tái tạo rất đúng các trung bình và tương quan, nhưng có vài bản ghi trùng hệt hồ sơ hiếm trong tập huấn luyện. Nên phát hành ngay không?
+**Question 3.** A synthetic dataset reproduces averages and correlations very accurately, yet contains several records identical to rare profiles in the training set. Should it be released immediately?
 
-**Gợi ý:** Không. Utility tốt không thay thế đánh giá riêng tư. Phải kiểm tra nguy cơ ghi nhớ, liên kết, suy ra thành viên, điều chỉnh bộ sinh hoặc giới hạn phát hành theo rủi ro.
+**Hint:** No. High utility does not replace privacy evaluation. You must test memorization, linkage, and membership inference risks, adjust the generator, or restrict release based on risk.
 
-**Câu 4.** Vì sao hai báo cáo tổng hợp riêng lẻ đều có thể đáp ứng ngưỡng số lượng tối thiểu mà khi kết hợp lại vẫn lộ thông tin?
+**Question 4.** Why can two individual aggregated reports each satisfy a minimum count threshold yet still leak information when combined?
 
-**Gợi ý:** Hai tập kết quả có thể khác nhau đúng một cá nhân; lấy hiệu tổng, số lượng hoặc trung bình có thể suy ra đóng góp của người đó.
+**Hint:** Two result sets may differ by exactly one individual; taking the difference of totals, counts, or averages can deduce that person's contribution.
 
-### Ghi nhớ cốt lõi
+### Core Takeaway
 
-**Pseudonymization** quản lý liên kết với danh tính; **aggregation** rút gọn dữ liệu thành thống kê; **synthetic data** tạo bản ghi mới; **anonymization** là kết quả giảm khả năng nhận dạng cần được đánh giá trong hoàn cảnh cụ thể. **Mất thông tin** là một cái giá có chủ đích và cần đo theo tác vụ. Một sản phẩm dữ liệu chỉ sẵn sàng chia sẻ khi đồng thời đạt mục tiêu sử dụng, kiểm soát rủi ro riêng tư và tuân thủ trách nhiệm trong toàn bộ vòng đời dữ liệu.
+**Pseudonymization** manages identity linkage; **aggregation** condenses data into statistics; **synthetic data** creates new records; **anonymization** is an outcome of reduced identifiability requiring context-specific assessment. **Information loss** is an intentional cost that must be measured against the task. A data product is ready for sharing only when it simultaneously meets utility goals, controls privacy risks, and maintains accountability across the entire data lifecycle.

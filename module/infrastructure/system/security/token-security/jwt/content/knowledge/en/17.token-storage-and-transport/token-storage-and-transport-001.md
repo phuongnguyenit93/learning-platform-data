@@ -1,14 +1,14 @@
-# Bearer token qua Authorization header trên kết nối HTTPS
+# Bearer Tokens via the Authorization Header over HTTPS Connections
 
-Bearer access token là credential: bất kỳ bên nào sở hữu token hợp lệ đều có thể sử dụng nó trong phạm vi quyền và thời hạn được cấp, trừ khi token được ràng buộc thêm với người gửi. Vì vậy, cách truyền token ảnh hưởng trực tiếp đến an toàn của API. Với OAuth 2.0 Bearer Token Usage, cách khuyến nghị là gửi token trong HTTP request header **Authorization** với scheme **Bearer**, trên kết nối **HTTPS/TLS** đã được xác thực đúng.
+A bearer access token is a credential: any party possessing a valid token can use it within the scope of permissions and lifetime granted, unless the token is additionally bound to the sender. Therefore, how a token is transmitted directly affects API security. Under OAuth 2.0 Bearer Token Usage, the recommended method is to send the token in the HTTP **Authorization** request header with the **Bearer** scheme over a properly authenticated **HTTPS/TLS** connection.
 
-Bài học thuộc chương **Lưu trữ và truyền** của module **Security – JSON Web Token (JWT)**. Nội dung tập trung vào cách gửi bearer token an toàn giữa client và resource server, các ranh giới TLS/proxy, nguy cơ rò rỉ header, cách xử lý lỗi và kiểm thử; áp dụng cho browser, mobile, backend và API ở mọi nền tảng.
+This lesson belongs to the **Storage and Transport** chapter of the **Security – JSON Web Token (JWT)** module. It focuses on how to transmit bearer tokens securely between a client and a resource server, TLS/proxy boundaries, header leakage risks, error handling, and testing; it applies to browsers, mobile apps, backends, and APIs across all platforms.
 
-## 1. Bearer token là credential mang quyền truy cập
+## 1. A Bearer Token Is an Access-Granting Credential
 
-Bearer token có nghĩa là bên trình token có thể được chấp nhận như bên được cấp quyền nếu token hợp lệ và request đáp ứng chính sách. Resource server thường không yêu cầu client chứng minh quyền sở hữu một khóa riêng cho mỗi request trong mô hình bearer.
+A bearer token means that the party presenting the token may be accepted as the authorized party if the token is valid and the request satisfies policy. In the bearer model, the resource server typically does not require the client to prove possession of a private key on every request.
 
-Một request điển hình:
+A typical request:
 
 ~~~http
 GET /v1/invoices/42 HTTP/1.1
@@ -17,38 +17,38 @@ Authorization: Bearer eyJ...example-token
 Accept: application/json
 ~~~
 
-Resource server đọc header Authorization, trích xuất token và xác minh theo profile đã cấu hình. Với JWT, việc xác minh thường bao gồm chữ ký, issuer, audience, thời hạn, loại token và các claims bắt buộc; sau đó API tiếp tục kiểm tra scope và quyền trên tài nguyên.
+The resource server reads the Authorization header, extracts the token, and verifies it according to the configured profile. For JWTs, verification typically includes the signature, issuer, audience, expiration, token type, and required claims; the API then continues to check scopes and permissions on the resource.
 
-**Ai lấy được bearer token có thể thử dùng token đó.** Chữ ký JWT hợp lệ không chứng minh người gửi request là chủ thể hợp pháp. Nếu token bị sao chép, kẻ tấn công có thể phát lại token trong thời gian token còn được chấp nhận.
+**Anyone who obtains a bearer token can attempt to use it.** A valid JWT signature does not prove that the request sender is the legitimate principal. If a token is copied, an attacker can replay it for as long as the token remains accepted.
 
-### 1.1. Những thuộc tính cần có khi truyền bearer token
+### 1.1. Required Properties When Transmitting Bearer Tokens
 
-- **Confidentiality in transit:** người nghe lén trên đường truyền không đọc được token.
-- **Server authentication:** client xác minh đang kết nối đúng máy chủ dự kiến, không gửi token tới endpoint giả mạo.
-- **Integrity in transit:** dữ liệu request và response không bị sửa trái phép trên kết nối.
-- **Audience restriction:** token chỉ được chấp nhận bởi resource server dự kiến.
-- **Leakage prevention:** token không xuất hiện trong URL, log, trace, analytics hoặc thông báo lỗi.
-- **Limited exposure:** giảm thời gian sống, scope và số nơi có thể truy cập token.
+- **Confidentiality in transit:** eavesdroppers on the network path cannot read the token.
+- **Server authentication:** the client verifies it is connecting to the expected server and does not send the token to a spoofed endpoint.
+- **Integrity in transit:** request and response data cannot be unauthorizedly modified on the connection.
+- **Audience restriction:** the token is only accepted by the intended resource server.
+- **Leakage prevention:** the token does not appear in URLs, logs, traces, analytics, or error messages.
+- **Limited exposure:** minimize lifetime, scope, and the number of places where the token can be accessed.
 
-HTTPS/TLS bảo vệ kênh truyền giữa hai đầu TLS. Nó không tự bảo vệ token tại browser, thiết bị, process, proxy sau khi giải mã TLS, log hoặc hệ thống quan sát.
+HTTPS/TLS protects the transport channel between the two TLS endpoints. It does not automatically protect the token in the browser, on the device, in a process, at a proxy after TLS decryption, in logs, or in observability systems.
 
-## 2. Dùng Authorization header với scheme Bearer
+## 2. Using the Authorization Header with the Bearer Scheme
 
-RFC 6750 định nghĩa cách sử dụng bearer access token trong OAuth 2.0. Phương pháp khuyến nghị là gửi token trong request header:
+RFC 6750 defines how bearer access tokens are used in OAuth 2.0. The recommended method is to send the token in the request header:
 
 ~~~http
 Authorization: Bearer <access-token>
 ~~~
 
-Trong đó:
+Where:
 
-- **Authorization** là HTTP request field mang thông tin xác thực/ủy quyền.
-- **Bearer** là authentication scheme chỉ ra cách trình credential.
-- **access-token** là giá trị token được cấp cho client.
+- **Authorization** is the HTTP request field carrying authentication/authorization information.
+- **Bearer** is the authentication scheme indicating how the credential is presented.
+- **access-token** is the token value issued to the client.
 
-Tên header và scheme cần được viết đúng theo giao thức. HTTP field names không phân biệt hoa thường theo HTTP, nhưng client nên dùng dạng chuẩn để dễ quan sát và tương thích.
+The header name and scheme must be written accurately according to the protocol. HTTP field names are case-insensitive under HTTP, but clients should use the canonical form for observability and compatibility.
 
-### 2.1. Ví dụ request đầy đủ
+### 2.1. Full Request Example
 
 ~~~http
 GET /api/orders?limit=20 HTTP/1.1
@@ -58,7 +58,7 @@ Accept: application/json
 User-Agent: ExampleClient/1.0
 ~~~
 
-Ví dụ response thành công:
+Example success response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -75,9 +75,9 @@ Cache-Control: no-store
 }
 ~~~
 
-Header Authorization không phải dữ liệu nghiệp vụ. Không đưa token vào query parameter, path hoặc JSON body chỉ để thuận tiện cho một thành phần trung gian.
+The Authorization header is not business data. Do not place the token in a query parameter, path, or JSON body merely for the convenience of an intermediate component.
 
-### 2.2. Ví dụ với curl
+### 2.2. Example with curl
 
 ~~~bash
 curl --fail-with-body \
@@ -86,118 +86,118 @@ curl --fail-with-body \
   https://api.example.org/v1/profile
 ~~~
 
-Đây là ví dụ shell minh họa. ACCESS_TOKEN phải được lấy từ một nguồn bí mật phù hợp trong môi trường thực tế; không ghi token trực tiếp vào script, lịch sử lệnh, tài liệu chia sẻ hoặc log CI/CD. Tránh bật chế độ verbose/trace khi request có credential nếu đầu ra có thể lưu hoặc chia sẻ.
+This is an illustrative shell example. `ACCESS_TOKEN` must be obtained from an appropriate secret source in real environments; do not hardcode tokens in scripts, command history, shared documents, or CI/CD logs. Avoid enabling verbose/trace mode when a request contains credentials if the output might be stored or shared.
 
-### 2.3. Client phải gửi token tới đúng origin
+### 2.3. Clients Must Send Tokens to the Correct Origin
 
-Trước khi gắn token vào request, client cần biết endpoint đích là gì và endpoint đó có được phép nhận token hay không. Không gửi cùng một bearer token tới mọi host chỉ vì request được chuyển hướng hoặc URL được lấy từ dữ liệu bên ngoài.
+Before attaching a token to a request, the client needs to know what the target endpoint is and whether that endpoint is permitted to receive the token. Do not send the same bearer token to every host simply because a request was redirected or a URL was taken from external data.
 
-Các nguyên tắc:
+Principles:
 
-1. Dùng API origin đã cấu hình hoặc được xác minh theo quy trình đáng tin cậy.
-2. Chỉ gửi token tới resource server phù hợp với audience của token.
-3. Không tự động chuyển tiếp Authorization header tới host khác sau redirect.
-4. Không gắn token vào URL do người dùng hoặc nội dung response tùy ý cung cấp.
-5. Nếu API có nhiều origin, quản lý allowlist origin và audience rõ ràng.
+1. Use an API origin that is configured or verified through a trusted process.
+2. Only send the token to a resource server that matches the token's audience.
+3. Do not automatically forward the Authorization header to another host after a redirect.
+4. Do not attach the token to URLs supplied by users or arbitrary response content.
+5. If an API spans multiple origins, manage an explicit origin and audience allowlist.
 
-## 3. HTTPS/TLS là bắt buộc với bearer token
+## 3. HTTPS/TLS Is Mandatory for Bearer Tokens
 
-Bearer token có thể bị sử dụng bởi bất kỳ bên nào sở hữu nó. Nếu truyền token qua HTTP thuần, người có khả năng quan sát đường truyền có thể đọc và sao chép token. RFC 6750 yêu cầu sử dụng TLS để bảo vệ bearer token khi truyền.
+A bearer token can be used by any party that possesses it. If a token is transmitted over plain HTTP, anyone able to observe the network path can read and copy the token. RFC 6750 requires the use of TLS to protect bearer tokens in transit.
 
-### 3.1. Điều gì xảy ra nếu dùng HTTP?
+### 3.1. What Happens if HTTP Is Used?
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
-    participant N as Mạng trung gian
+    participant N as Intermediate Network
     participant API as Resource Server
     C->>N: HTTP request + Authorization: Bearer token
-    Note over N: Có thể đọc và sao chép token
-    N->>API: Chuyển tiếp request
-    N-->>N: Lưu bản sao token
-    N->>API: Có thể phát lại request khác
+    Note over N: Can read and copy the token
+    N->>API: Forward request
+    N-->>N: Store copy of token
+    N->>API: Can replay another request
 ~~~
 
-Khi dùng HTTP thuần, header Authorization không được mã hóa ở tầng truyền tải. Chỉ cần một điểm quan sát mạng không đáng tin, token có thể bị lấy cắp.
+When plain HTTP is used, the Authorization header is not encrypted at the transport layer. A single untrusted network observation point is enough for the token to be stolen.
 
-Với HTTPS, TLS mã hóa dữ liệu trên đường truyền và xác thực server bằng chứng chỉ. Người nghe lén trên mạng không thể đọc header nếu TLS được thiết lập và xác minh đúng. Tuy nhiên, TLS không bảo vệ khỏi endpoint bị xâm nhập hoặc proxy có quyền giải mã.
+With HTTPS, TLS encrypts data in transit and authenticates the server via certificates. Network eavesdroppers cannot read the header if TLS is properly established and verified. However, TLS does not protect against a compromised endpoint or a proxy authorized to decrypt traffic.
 
-### 3.2. Client phải xác minh chứng chỉ máy chủ
+### 3.2. Clients Must Verify the Server Certificate
 
-Một client an toàn cần:
+A secure client must:
 
-- Xác minh chuỗi chứng chỉ tới trust anchor được chấp nhận.
-- Kiểm tra hostname của URL khớp với Subject Alternative Name phù hợp trên chứng chỉ.
-- Kiểm tra thời hạn chứng chỉ và trạng thái tin cậy theo chính sách của nền tảng.
-- Dùng bộ trust store được quản lý đúng; không tắt xác minh chứng chỉ để “sửa lỗi kết nối”.
-- Cập nhật hệ điều hành, runtime và trust store để theo kịp thay đổi chứng chỉ/CA.
+- Verify the certificate chain up to an accepted trust anchor.
+- Check that the URL hostname matches an appropriate Subject Alternative Name on the certificate.
+- Check certificate validity period and trust status according to platform policy.
+- Use a properly managed trust store; do not disable certificate verification to "fix connection errors."
+- Keep the operating system, runtime, and trust store updated to stay current with certificate/CA changes.
 
-Không bỏ qua cảnh báo certificate, không chấp nhận mọi chứng chỉ, không dùng callback xác minh luôn trả về thành công và không hạ xuống HTTP khi TLS thất bại. Các cách làm đó có thể khiến token bị gửi tới máy chủ giả mạo.
+Do not ignore certificate warnings, do not accept all certificates, do not use a verification callback that always returns success, and do not downgrade to HTTP when TLS fails. Such practices can cause tokens to be sent to a spoofed server.
 
-### 3.3. Phiên bản TLS và cấu hình
+### 3.3. TLS Versions and Configuration
 
-Trong triển khai hiện đại, ưu tiên TLS 1.3; TLS 1.2 vẫn có thể được chấp nhận khi cấu hình cipher suite và thuật toán an toàn. Không dùng SSL hoặc các phiên bản TLS đã lỗi thời. Tắt giao thức và thuật toán yếu theo chính sách bảo mật hiện hành.
+In modern deployments, prefer TLS 1.3; TLS 1.2 remains acceptable when configured with secure cipher suites and algorithms. Do not use SSL or deprecated TLS versions. Disable weak protocols and algorithms in accordance with current security policy.
 
-TLS cần được cấu hình ở tất cả đoạn kết nối mang token. Nếu client gọi gateway qua HTTPS nhưng gateway gọi service nội bộ qua HTTP, token hoặc security context có thể bị lộ trên đoạn mạng nội bộ đó.
+TLS must be configured across every connection leg carrying the token. If a client calls the gateway over HTTPS, but the gateway calls an internal service over HTTP, the token or security context may be exposed on that internal network segment.
 
-### 3.4. HSTS trong ứng dụng web
+### 3.4. HSTS in Web Applications
 
-HTTP Strict Transport Security (HSTS) cho phép website yêu cầu browser chỉ truy cập domain qua HTTPS trong thời gian chính sách còn hiệu lực. HSTS giúp giảm nguy cơ browser bị điều hướng xuống HTTP sau khi đã nhận chính sách.
+HTTP Strict Transport Security (HSTS) allows a website to instruct the browser to access the domain only over HTTPS for the duration of the active policy. HSTS helps reduce the risk of browsers being downgraded to HTTP after receiving the policy.
 
 HSTS:
 
-- Có ích cho website và domain do tổ chức kiểm soát.
-- Cần được gửi qua HTTPS; browser không tin HSTS nhận qua kết nối HTTP không an toàn.
-- Không thay thế TLS certificate validation.
-- Không tự bảo vệ mobile app, backend client hoặc mọi kết nối service-to-service.
-- Không làm an toàn một endpoint HTTPS giả mạo hoặc token đã bị lấy từ storage/log.
+- Is useful for websites and domains controlled by the organization.
+- Must be sent over HTTPS; browsers do not trust HSTS received over an insecure HTTP connection.
+- Does not replace TLS certificate validation.
+- Does not automatically protect mobile apps, backend clients, or all service-to-service connections.
+- Does not make a spoofed HTTPS endpoint safe or protect a token already extracted from storage/logs.
 
-## 4. Vì sao không truyền token trong URL?
+## 4. Why Not Transmit Tokens in the URL?
 
-Không đặt bearer token trong query string hoặc path. Ví dụ sau là cách truyền không an toàn:
+Do not place bearer tokens in the query string or path. The following is an insecure transmission method:
 
 ~~~http
 GET /v1/profile?access_token=<access-token> HTTP/1.1
 Host: api.example.org
 ~~~
 
-URL thường được ghi nhận ở nhiều nơi hơn header Authorization:
+URLs are typically recorded in many more places than the Authorization header:
 
-- Browser history, bookmark và đồng bộ lịch sử.
-- Web server, reverse proxy, CDN, load balancer và WAF logs.
-- Analytics, monitoring, request tracing và crash reports.
-- Header Referer khi browser điều hướng sang trang khác, tùy chính sách.
-- Link được gửi qua email, chat, ticket hoặc copy vào clipboard.
-- Hệ thống cache và công cụ hỗ trợ vận hành.
+- Browser history, bookmarks, and history sync.
+- Web server, reverse proxy, CDN, load balancer, and WAF logs.
+- Analytics, monitoring, request tracing, and crash reports.
+- The `Referer` header when the browser navigates to another page, depending on policy.
+- Links sent via email, chat, tickets, or copied to the clipboard.
+- Caching systems and operational support tools.
 
-HTTPS mã hóa URL trên đường truyền nhưng không ngăn các endpoint ghi URL vào log hoặc lưu trong browser history. Vì vậy, gửi token qua query string vẫn có rủi ro kể cả khi URL bắt đầu bằng HTTPS.
+HTTPS encrypts the URL in transit, but it does not prevent endpoints from logging the URL or storing it in browser history. Therefore, sending a token in the query string remains risky even when the URL begins with HTTPS.
 
-### 4.1. Fragment cũng không phải nơi lưu token để gọi API
+### 4.1. Fragments Are Not a Place to Store Tokens for API Calls Either
 
-Phần fragment sau dấu # thường không được gửi trong HTTP request tới server, nhưng có thể được đọc bởi script trong trang, lưu trong lịch sử hoặc xuất hiện khi liên kết bị chia sẻ. Không dùng fragment làm kênh truyền access token tới resource server.
+The fragment portion after `#` is typically not sent in HTTP requests to the server, but it can be read by scripts on the page, stored in history, or exposed when a link is shared. Do not use the fragment as a channel to transmit access tokens to a resource server.
 
-Trong một số luồng OAuth cũ, fragment từng được sử dụng trong implicit flow. Với ứng dụng mới, áp dụng Authorization Code Flow với PKCE theo best current practice; token được xử lý theo hướng dẫn của client và không đưa vào URL.
+In some legacy OAuth flows, fragments were used in the implicit flow. For new applications, apply the Authorization Code Flow with PKCE per best current practice; tokens are handled according to client guidance and not placed in the URL.
 
-### 4.2. Dùng header thay cho query string
+### 4.2. Using Headers Instead of Query Strings
 
-| Cách truyền | Đánh giá | Lý do |
+| Transmission Method | Assessment | Reason |
 | --- | --- | --- |
-| Authorization: Bearer trong HTTPS request | Khuyến nghị | Cách chuẩn của RFC 6750; dễ cấu hình redaction ở proxy/log |
-| access_token trong query string | Tránh sử dụng | Dễ xuất hiện trong history, URL log, Referer và hệ thống quan sát |
-| Token trong path | Tránh sử dụng | Path thường được ghi log, cache key và hiển thị trong URL |
-| Token trong fragment | Không dùng để gọi API | Không được gửi trong HTTP request thông thường và vẫn có thể lộ phía client |
-| Token trong body | Không phải cách truyền bearer chuẩn cho resource request | Có thể gây mơ hồ, bị lưu trong body logs và không tương thích middleware chuẩn |
+| Authorization: Bearer in an HTTPS request | Recommended | Standard RFC 6750 method; easy to configure redaction at proxies/logs |
+| access_token in query string | Avoid using | Easily appears in history, URL logs, Referer, and observability systems |
+| Token in path | Avoid using | Path is routinely logged, used in cache keys, and visible in URLs |
+| Token in fragment | Do not use for API calls | Not sent in normal HTTP requests and can still leak on the client side |
+| Token in body | Not standard bearer transport for resource requests | Can cause ambiguity, get stored in body logs, and lacks standard middleware compatibility |
 
-RFC 6750 có mô tả các phương thức truyền khác trong điều kiện hạn chế, nhưng client nên dùng Authorization header và resource server nên tránh hỗ trợ query token. Nếu phải tương thích một hệ thống cũ, cần giới hạn rõ, đánh giá rủi ro và có kế hoạch loại bỏ.
+RFC 6750 describes alternative transport methods under restricted conditions, but clients should use the Authorization header and resource servers should avoid supporting query tokens. If compatibility with a legacy system is required, strictly scope it, assess the risk, and plan deprecation.
 
-## 5. Các ranh giới TLS: gateway, proxy và service nội bộ
+## 5. TLS Boundaries: Gateways, Proxies, and Internal Services
 
-Trong kiến trúc thực tế, TLS có thể kết thúc ở CDN, WAF, load balancer hoặc API gateway. Tại điểm kết thúc TLS, request được giải mã để xử lý. Vì vậy, thành phần này có thể nhìn thấy Authorization header.
+In real-world architectures, TLS may terminate at a CDN, WAF, load balancer, or API gateway. At the TLS termination point, the request is decrypted for processing. Consequently, that component can see the Authorization header.
 
 ~~~mermaid
 flowchart LR
     C["Client"] -->|"HTTPS / TLS"| E["Edge / WAF / Load balancer"]
-    E -->|"HTTPS nội bộ hoặc mTLS"| G["API Gateway"]
+    E -->|"Internal HTTPS or mTLS"| G["API Gateway"]
     G -->|"TLS / mTLS"| A["Resource API"]
     A --> D["Database"]
     E --> L["Logs / telemetry"]
@@ -205,73 +205,73 @@ flowchart LR
     A --> L
 ~~~
 
-### 5.1. TLS termination không phải ranh giới vô hình
+### 5.1. TLS Termination Is Not an Invisible Boundary
 
-Khi TLS kết thúc tại edge:
+When TLS terminates at the edge:
 
-- Edge có thể đọc token và toàn bộ header request.
-- Nếu edge chuyển tiếp request qua HTTP, token có thể bị lộ trên mạng nội bộ.
-- Nếu edge ghi toàn bộ header vào log, token có thể bị lộ dù kết nối client-edge dùng HTTPS.
-- Nếu edge thêm header nhận diện người dùng, service phía sau phải biết header đó đến từ edge đáng tin và không cho client giả mạo.
+- The edge can read the token and all request headers.
+- If the edge forwards the request over HTTP, the token can be exposed on the internal network.
+- If the edge logs all headers, the token can leak even though the client-edge connection uses HTTPS.
+- If the edge adds user-identification headers, downstream services must know those headers came from a trusted edge and prevent clients from spoofing them.
 
-Các biện pháp:
+Countermeasures:
 
-1. Dùng TLS trên mọi đoạn mạng có credential hoặc dữ liệu nhạy cảm; cân nhắc mTLS giữa workload.
-2. Chỉ cho phép gateway kết nối tới service nội bộ qua mạng và danh tính workload được kiểm soát.
-3. Xóa header xác thực do client tự gửi mà gateway không tin cậy trước khi thêm header nội bộ.
-4. Không để service tin header user/role từ Internet nếu chưa được gateway xác thực và bảo vệ đường truyền.
-5. Redact Authorization và cookie tại mọi lớp log, bao gồm edge, gateway, service và tracing agent.
-6. Giới hạn quyền truy cập cấu hình gateway, secret, log và dữ liệu capture.
+1. Use TLS on every network segment carrying credentials or sensitive data; consider mTLS between workloads.
+2. Only allow the gateway to connect to internal services over controlled networks and workload identities.
+3. Strip untrusted client-supplied authentication headers before adding internal headers.
+4. Do not allow services to trust user/role headers from the Internet unless authenticated by the gateway and transported over a protected channel.
+5. Redact Authorization and cookies at every logging layer, including edge, gateway, service, and tracing agents.
+6. Restrict access to gateway configuration, secrets, logs, and capture data.
 
-### 5.2. Không chuyển tiếp token sang service không nằm trong audience
+### 5.2. Do Not Forward Tokens to Services Outside the Audience
 
-Một gateway nhận access token dành cho Billing API không nên tự động gửi nguyên token đó tới Payment API hoặc một dịch vụ bên thứ ba. Audience là ranh giới người nhận; token không dành cho service đích phải bị từ chối.
+A gateway receiving an access token intended for the Billing API should not automatically forward that same token to the Payment API or a third-party service. Audience is a recipient boundary; a token not intended for the target service must be rejected.
 
-Nếu service cần gọi service khác thay mặt người dùng, hãy thiết kế delegation hoặc OAuth Token Exchange để lấy token phù hợp với audience và scope của service đích. Không chuyển tiếp token gốc chỉ vì các service nằm trong cùng mạng nội bộ.
+If a service needs to call another service on behalf of a user, design delegation or OAuth Token Exchange to obtain a token matching the target service's audience and scope. Do not forward the original token simply because the services reside on the same internal network.
 
-### 5.3. Header forwarding và trust proxy
+### 5.3. Header Forwarding and Trusted Proxies
 
-Các header như X-Forwarded-For, Forwarded hoặc header định danh nội bộ có thể được dùng để truyền ngữ cảnh qua proxy. Chúng không tự đáng tin chỉ vì tên header có vẻ nội bộ.
+Headers such as `X-Forwarded-For`, `Forwarded`, or internal identity headers may be used to pass context through proxies. They are not inherently trustworthy just because a header name looks internal.
 
-- Chỉ chấp nhận giá trị được thêm bởi proxy/gateway nằm trong chuỗi tin cậy.
-- Proxy biên phải xóa các bản do client tự gửi nếu chúng có thể gây nhầm lẫn.
-- Service chỉ tin proxy đã xác thực bằng cấu hình mạng/danh tính phù hợp.
-- Không dùng forwarded header làm bằng chứng thay thế cho JWT validation.
-- Không chuyển tiếp Authorization tới host hoặc upstream không được phép.
+- Only accept values added by proxies/gateways within the trust chain.
+- Edge proxies must strip client-supplied versions if they could cause confusion.
+- Services should only trust proxies authenticated via appropriate network/identity configuration.
+- Do not use forwarded headers as a substitute for JWT validation.
+- Do not forward Authorization to unauthorized hosts or upstreams.
 
-## 6. Redirect có thể làm lộ Authorization header
+## 6. Redirects Can Leak the Authorization Header
 
-Một endpoint có thể trả response redirect với Location trỏ tới URL khác. Client cần xử lý redirect cẩn thận vì request ban đầu có bearer token.
+An endpoint may return a redirect response with a `Location` pointing to another URL. Clients must handle redirects carefully because the initial request carries a bearer token.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: https://other.example.net/collect
 ~~~
 
-Nếu client tự động theo redirect và gửi lại Authorization header tới origin khác, token có thể bị lộ cho host không đáng tin. Nhiều HTTP client có chính sách loại bỏ Authorization khi đổi origin, nhưng hành vi phụ thuộc thư viện và cấu hình.
+If a client automatically follows redirects and resends the Authorization header to another origin, the token can leak to an untrusted host. Many HTTP clients have policies that strip Authorization on origin changes, but behavior depends on the library and configuration.
 
-Nguyên tắc:
+Principles:
 
-- Không mặc định rằng mọi client đều xử lý redirect an toàn.
-- Tắt tự động chuyển tiếp Authorization qua redirect cross-origin nếu không có yêu cầu rõ ràng.
-- Nếu cần redirect, chỉ cho phép đích đã cấu hình và kiểm tra scheme, host, port theo chính sách.
-- Không theo redirect từ HTTPS xuống HTTP.
-- Không gửi token tới domain rút gọn, domain do người dùng nhập hoặc URL trong response chưa được tin cậy.
-- Kiểm thử redirect 301, 302, 303, 307 và 308 vì hành vi method/header có thể khác theo client.
+- Do not assume every client handles redirects safely.
+- Disable automatic forwarding of Authorization across cross-origin redirects unless explicitly required.
+- If redirects are needed, only allow configured targets and validate scheme, host, and port per policy.
+- Do not follow redirects from HTTPS down to HTTP.
+- Do not send tokens to shortened domains, user-entered domains, or untrusted URLs in responses.
+- Test 301, 302, 303, 307, and 308 redirects, as method/header behavior can vary by client.
 
-## 7. CORS, CSRF và Authorization header
+## 7. CORS, CSRF, and the Authorization Header
 
-CORS và CSRF thường bị nhầm lẫn khi browser gửi bearer token.
+CORS and CSRF are frequently confused when browsers send bearer tokens.
 
-### 7.1. CORS kiểm soát việc browser cho phép JavaScript đọc response
+### 7.1. CORS Controls Whether the Browser Allows JavaScript to Read Responses
 
-Cross-Origin Resource Sharing (CORS) là cơ chế browser áp dụng để kiểm soát JavaScript từ origin này có được phép đọc response từ origin khác hay không. CORS không phải cơ chế xác thực người dùng và không bảo vệ bearer token khỏi XSS trong cùng origin.
+Cross-Origin Resource Sharing (CORS) is a mechanism enforced by browsers to control whether JavaScript from one origin is permitted to read responses from another origin. CORS is not a user authentication mechanism and does not protect bearer tokens from XSS within the same origin.
 
-Một request có Authorization header thường kích hoạt CORS preflight vì đây không phải safelisted request header. Browser có thể gửi OPTIONS trước để hỏi server có cho phép origin, method và header tương ứng không.
+A request containing an Authorization header typically triggers a CORS preflight because it is not a safelisted request header. The browser may send an OPTIONS request first to ask the server whether the corresponding origin, method, and headers are allowed.
 
-Ví dụ response preflight:
+Example preflight response:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -281,49 +281,49 @@ Access-Control-Allow-Headers: Authorization, Content-Type
 Vary: Origin
 ~~~
 
-Chỉ cho phép origin cụ thể cần thiết. Tránh phản chiếu tùy ý giá trị Origin vào Access-Control-Allow-Origin. Không dùng wildcard cho cấu hình có credentials theo quy tắc CORS của browser.
+Only allow the specific origins needed. Avoid arbitrarily reflecting the `Origin` value into `Access-Control-Allow-Origin`. Do not use a wildcard for configurations with credentials per browser CORS rules.
 
-### 7.2. Authorization header không tự giải quyết mọi CSRF
+### 7.2. The Authorization Header Does Not Automatically Solve All CSRF
 
-Nếu browser chỉ gửi access token trong Authorization header do JavaScript chủ động gắn vào request, trình duyệt thường không tự động đính kèm header này cho mọi request cross-site như cookie. Điều này giảm một số dạng CSRF truyền thống.
+If the browser only sends the access token in an Authorization header explicitly attached by JavaScript to the request, browsers generally do not automatically attach this header to cross-site requests the way they do cookies. This reduces some traditional forms of CSRF.
 
-Tuy nhiên:
+However:
 
-- Nếu access token được lưu trong browser và XSS xảy ra, mã độc cùng origin có thể đọc token hoặc dùng token để gọi API.
-- Nếu hệ thống dùng cookie phiên hoặc cookie chứa token, browser tự gửi cookie theo quy tắc cookie; cần biện pháp CSRF.
-- Một số ứng dụng có endpoint chấp nhận nhiều phương thức credential; phải đánh giá toàn bộ.
-- CORS không phải biện pháp chống XSS và không thay thế kiểm tra quyền ở API.
+- If an access token is stored in the browser and XSS occurs, malicious code in the same origin can read the token or use it to call the API.
+- If the system uses session cookies or cookies containing tokens, the browser sends cookies automatically under cookie rules; CSRF defenses are required.
+- Some applications have endpoints accepting multiple credential methods; the entire surface must be evaluated.
+- CORS is not an XSS mitigation and does not replace authorization checks on the API.
 
-### 7.3. Khi dùng cookie
+### 7.3. When Using Cookies
 
-Nếu kiến trúc dùng cookie phiên hoặc BFF:
+If the architecture uses session cookies or a BFF:
 
-- Đặt Secure để chỉ gửi cookie qua HTTPS.
-- Đặt HttpOnly để JavaScript không đọc trực tiếp cookie.
-- Chọn SameSite phù hợp với luồng ứng dụng.
-- Dùng CSRF token hoặc biện pháp tương đương khi cần.
-- Xác minh Origin/Referer theo chính sách ở các thao tác thay đổi trạng thái.
+- Set `Secure` so cookies are sent only over HTTPS.
+- Set `HttpOnly` so JavaScript cannot directly read the cookie.
+- Choose `SameSite` appropriate to the application flow.
+- Use a CSRF token or equivalent mitigation when needed.
+- Verify `Origin`/`Referer` per policy on state-changing operations.
 
-HttpOnly không ngăn XSS thực hiện request thay người dùng trong trang đã bị chiếm quyền. Secure không bảo vệ cookie sau khi endpoint hợp lệ nhận được nó.
+`HttpOnly` does not prevent XSS from making requests on behalf of the user within a compromised page. `Secure` does not protect a cookie after a legitimate endpoint receives it.
 
-## 8. Không để Authorization header xuất hiện trong log
+## 8. Keep the Authorization Header Out of Logs
 
-Header Authorization chứa credential. Nếu log nguyên header, mọi người hoặc hệ thống có quyền đọc log có thể sao chép token và sử dụng nó.
+The Authorization header contains a credential. If the raw header is logged, anyone or any system with log read access can copy the token and use it.
 
-### 8.1. Những nơi cần redaction
+### 8.1. Places Requiring Redaction
 
-- CDN, WAF, reverse proxy và load balancer.
-- API gateway và service mesh.
-- Web server access log và application log.
-- Error report, exception trace và request dump.
-- Distributed tracing, APM, telemetry và analytics.
-- Công cụ debug, support portal, ticket và bản ghi test.
+- CDN, WAF, reverse proxy, and load balancer.
+- API gateway and service mesh.
+- Web server access logs and application logs.
+- Error reports, exception traces, and request dumps.
+- Distributed tracing, APM, telemetry, and analytics.
+- Debugging tools, support portals, tickets, and test records.
 
-Redact cả các trường có thể chứa credential khác như Cookie, Set-Cookie, refresh token, authorization code và client secret.
+Also redact other fields that may contain credentials such as `Cookie`, `Set-Cookie`, refresh tokens, authorization codes, and client secrets.
 
-### 8.2. Ghi sự kiện bảo mật mà không ghi token
+### 8.2. Logging Security Events Without Logging Tokens
 
-Thay vì log token nguyên vẹn, ghi các thông tin cần thiết:
+Instead of logging the raw token, log the necessary metadata:
 
 ~~~json
 {
@@ -338,24 +338,24 @@ Thay vì log token nguyên vẹn, ghi các thông tin cần thiết:
 }
 ~~~
 
-Đây là log minh họa; chỉ ghi subject hoặc định danh khi chính sách quyền riêng tư cho phép. Không ghi raw token, refresh token hoặc giá trị bí mật. Nếu cần liên kết token trong điều tra, có thể dùng fingerprint HMAC với khóa log riêng và kiểm soát truy cập thay vì lưu token gốc.
+This is an illustrative log entry; only log subjects or identifiers when privacy policy permits. Do not log raw tokens, refresh tokens, or secret values. If token correlation is needed during investigations, an HMAC fingerprint with a dedicated, access-controlled log key can be used instead of storing the original token.
 
-### 8.3. Hạn chế debug trong môi trường production
+### 8.3. Restricting Debugging in Production
 
-- Không bật HTTP wire logging có thể ghi Authorization header trên production.
-- Không đưa token vào exception message hoặc response lỗi.
-- Không dùng ảnh chụp màn hình có token thật trong tài liệu.
-- Không chia sẻ request dump chưa được scrub.
-- Đặt quyền truy cập và retention cho log theo độ nhạy dữ liệu.
-- Khi token đã lọt vào log, xem đó là credential có khả năng bị lộ và đánh giá việc thu hồi.
+- Do not enable HTTP wire logging that could record the Authorization header in production.
+- Do not include tokens in exception messages or error responses.
+- Do not include screenshots containing real tokens in documentation.
+- Do not share unscrubbed request dumps.
+- Set log access controls and retention according to data sensitivity.
+- When a token has leaked into logs, treat it as a potentially compromised credential and evaluate revocation.
 
-## 9. Resource server xử lý bearer token và trả lỗi
+## 9. How Resource Servers Handle Bearer Tokens and Return Errors
 
-Resource server nên phân biệt lỗi xác thực token và lỗi quyền truy cập.
+Resource servers should distinguish between token authentication errors and authorization errors.
 
-### 9.1. Token thiếu hoặc không hợp lệ
+### 9.1. Missing or Invalid Token
 
-Nếu request không có credential hoặc token không hợp lệ, API thường trả 401 Unauthorized và có thể dùng WWW-Authenticate để mô tả scheme:
+If a request lacks credentials or has an invalid token, the API typically returns `401 Unauthorized` and may use `WWW-Authenticate` to describe the scheme:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -363,11 +363,11 @@ WWW-Authenticate: Bearer realm="billing-api", error="invalid_token"
 Cache-Control: no-store
 ~~~
 
-Không phản hồi token đã nhận, chữ ký, khóa, claims nhạy cảm hoặc chi tiết nội bộ làm lộ cơ chế xác minh.
+Do not echo back the received token, signature, keys, sensitive claims, or internal details that expose verification mechanics.
 
-### 9.2. Token hợp lệ nhưng thiếu quyền
+### 9.2. Valid Token with Insufficient Permissions
 
-Nếu token hợp lệ nhưng không đủ scope để thực hiện thao tác, API thường trả 403 Forbidden và có thể chỉ ra scope cần thiết theo RFC 6750:
+If the token is valid but lacks the required scope to perform the operation, the API typically returns `403 Forbidden` and may indicate the required scope per RFC 6750:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -375,177 +375,177 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="invoice:write"
 Cache-Control: no-store
 ~~~
 
-401 cho biết request chưa có credential hợp lệ theo yêu cầu; 403 cho biết credential được chấp nhận nhưng quyền không đủ theo chính sách. Cần tránh tiết lộ quá nhiều thông tin về tài nguyên hoặc tài khoản cho người không có quyền.
+`401` indicates the request lacks valid required credentials; `403` indicates the credentials were accepted but permissions are insufficient under policy. Avoid disclosing excessive information about resources or accounts to unauthorized callers.
 
-### 9.3. Không yêu cầu client gửi token qua nhiều vị trí
+### 9.3. Do Not Accept Tokens Across Multiple Locations
 
-Một resource server nên có chính sách rõ ràng về phương thức truyền credential. Nếu nhận cùng lúc Authorization header và query token, hoặc nhiều Authorization header, server có thể không biết giá trị nào có thẩm quyền.
+A resource server should have a clear policy on credential transport. If it receives both an Authorization header and a query token, or multiple Authorization headers, the server may not know which value is authoritative.
 
-Nên:
+Recommendations:
 
-- Chỉ chấp nhận bearer token trong Authorization header.
-- Từ chối request có nhiều giá trị Authorization mâu thuẫn.
-- Không fallback sang query token khi header sai hoặc thiếu.
-- Không ghép các giá trị header lặp lại để tạo token mới.
-- Không ghi token vào response hoặc redirect.
+- Only accept bearer tokens in the Authorization header.
+- Reject requests with multiple conflicting Authorization values.
+- Do not fall back to query tokens when the header is malformed or missing.
+- Do not concatenate repeated header values to construct a new token.
+- Do not include tokens in responses or redirects.
 
-## 10. Browser, mobile và backend có những lưu ý khác nhau
+## 10. Different Considerations for Browsers, Mobile, and Backends
 
-### 10.1. Browser SPA
+### 10.1. Browser SPAs
 
-Browser là môi trường có thể chạy script của bên thứ ba và chịu ảnh hưởng của XSS. Nếu SPA giữ bearer token, mọi mã độc chạy trong origin có thể có khả năng sử dụng token.
+The browser is an environment that may run third-party scripts and is exposed to XSS. If an SPA holds a bearer token, any malicious code running in the origin may be able to use the token.
 
-- Cân nhắc Backend-for-Frontend (BFF): browser giữ session cookie, access/refresh token được giữ ở backend.
-- Nếu SPA trực tiếp gửi token, giữ token trong bộ nhớ khi phù hợp và giảm thời gian tồn tại.
-- Tránh lưu token lâu dài trong localStorage nếu có phương án phù hợp.
-- Áp dụng CSP, output encoding, API DOM an toàn, kiểm soát dependency và script bên thứ ba.
-- Không gửi token tới origin không được phép.
-- Không đưa token vào URL hoặc log phía browser.
+- Consider a Backend-for-Frontend (BFF): the browser holds a session cookie, while access/refresh tokens are kept on the backend.
+- If the SPA sends tokens directly, keep tokens in memory where appropriate and minimize their lifetime.
+- Avoid storing long-lived tokens in `localStorage` if a better alternative exists.
+- Apply CSP, output encoding, safe DOM APIs, and control dependencies and third-party scripts.
+- Do not send tokens to unauthorized origins.
+- Do not place tokens in URLs or browser-side logs.
 
-### 10.2. Ứng dụng native/mobile
+### 10.2. Native/Mobile Applications
 
-- Dùng Authorization Code Flow với PKCE qua system browser/external user-agent theo hướng dẫn OAuth cho native app.
-- Không nhúng client secret hoặc khóa phát hành token dùng chung trong gói cài đặt.
-- Dùng HTTPS và xác minh chứng chỉ theo nền tảng.
-- Bảo vệ token khi lưu bằng vùng lưu trữ an toàn của hệ điều hành khi phù hợp.
-- Không ghi token vào log, clipboard, file cấu hình hoặc bản sao lưu không cần thiết.
-- Kiểm tra redirect về ứng dụng và không chuyển tiếp token qua deep link không an toàn.
+- Use the Authorization Code Flow with PKCE via the system browser/external user-agent per OAuth guidance for native apps.
+- Do not embed client secrets or shared token-issuing keys inside the application package.
+- Use HTTPS and enforce certificate validation according to the platform.
+- Protect stored tokens using the operating system's secure storage where appropriate.
+- Do not write tokens to logs, clipboards, configuration files, or unnecessary backups.
+- Validate redirects back to the app and do not pass tokens via insecure deep links.
 
-### 10.3. Backend và service-to-service
+### 10.3. Backends and Service-to-Service
 
-- Lưu client credential và token trong secret manager hoặc kho bí mật được kiểm soát.
-- Dùng TLS cho kết nối tới authorization server và resource server.
-- Cân nhắc mTLS hoặc workload identity giữa service.
-- Không dùng token của user cho mọi service nếu cần delegation/token exchange.
-- Chỉ gửi token tới đúng audience và upstream được phép.
-- Redact header tại proxy, service mesh, log và tracing.
-- Không đưa token vào biến môi trường tồn tại lâu nếu có lựa chọn secret management tốt hơn.
+- Store client credentials and tokens in a secret manager or controlled secret store.
+- Use TLS for connections to authorization servers and resource servers.
+- Consider mTLS or workload identity between services.
+- Do not pass a user's token across every service if delegation/token exchange is needed.
+- Only send tokens to the correct audience and authorized upstreams.
+- Redact headers at proxies, service meshes, logs, and tracing.
+- Do not place tokens in long-lived environment variables if better secret management options exist.
 
-## 11. Ví dụ thực tế
+## 11. Practical Scenarios
 
-### Tình huống A — Gửi token qua HTTPS header
+### Scenario A — Sending Tokens via HTTPS Header
 
-Client gọi Billing API bằng Authorization Bearer trên HTTPS. API xác minh token và audience, sau đó kiểm tra scope invoice:read và quyền trên hóa đơn.
+The client calls the Billing API using `Authorization: Bearer` over HTTPS. The API verifies the token and audience, then checks the `invoice:read` scope and permissions on the invoice.
 
-**Bài học:** đây là mô hình truyền chuẩn; HTTPS bảo vệ kênh, còn resource server vẫn phải xác minh token và phân quyền.
+**Takeaway:** this is the standard transport model; HTTPS protects the channel, while the resource server must still verify the token and enforce authorization.
 
-### Tình huống B — Token bị lộ trong query string
+### Scenario B — Token Leaked in Query String
 
-Ứng dụng đặt access token trong URL để một service trung gian dễ đọc. URL được lưu trong browser history, CDN log và analytics.
+An application places the access token in the URL so an intermediate service can read it easily. The URL is saved in browser history, CDN logs, and analytics.
 
-**Bài học:** không truyền token trong URL kể cả qua HTTPS. Dùng Authorization header và redaction.
+**Takeaway:** do not transmit tokens in URLs even over HTTPS. Use the Authorization header and redaction.
 
-### Tình huống C — Gateway giải mã TLS rồi gửi HTTP nội bộ
+### Scenario C — Gateway Decrypts TLS and Sends Internal HTTP
 
-Client gọi gateway qua HTTPS. Gateway kết thúc TLS nhưng gửi nguyên Authorization header tới service qua HTTP trên mạng dùng chung.
+The client calls the gateway over HTTPS. The gateway terminates TLS but sends the raw Authorization header to a service over HTTP on a shared network.
 
-**Bài học:** TLS phải bao phủ mọi đoạn mạng mang credential; dùng HTTPS nội bộ hoặc mTLS theo mô hình triển khai.
+**Takeaway:** TLS must cover every network leg carrying credentials; use internal HTTPS or mTLS depending on the deployment model.
 
-### Tình huống D — Redirect sang host khác
+### Scenario D — Redirect to Another Host
 
-API trả 302 tới một host bên ngoài. HTTP client tự động chuyển tiếp Authorization header và token bị gửi tới host đó.
+The API returns a 302 to an external host. The HTTP client automatically forwards the Authorization header, and the token is sent to that host.
 
-**Bài học:** kiểm soát redirect cross-origin, không chuyển tiếp token tới origin không được phép và không downgrade HTTPS xuống HTTP.
+**Takeaway:** control cross-origin redirects, do not forward tokens to unauthorized origins, and do not downgrade HTTPS to HTTP.
 
-### Tình huống E — Token bị ghi vào APM
+### Scenario E — Token Recorded in APM
 
-Ứng dụng bật request tracing để chẩn đoán lỗi. APM thu thập tất cả header, bao gồm Authorization, rồi nhiều người có quyền truy cập trace.
+An application enables request tracing to diagnose errors. The APM collects all headers, including Authorization, making the trace accessible to many users.
 
-**Bài học:** redaction phải được cấu hình ở mọi lớp observability; nếu token đã bị ghi, đánh giá và thu hồi credential.
+**Takeaway:** redaction must be configured at every observability layer; if a token has been logged, evaluate and revoke the credential.
 
-### Tình huống F — CORS được cấu hình quá rộng
+### Scenario F — Overly Permissive CORS Configuration
 
-API phản chiếu mọi Origin và cho phép Authorization header. Một trang không đáng tin có thể thực hiện các request cross-origin theo điều kiện browser cho phép và đọc response.
+An API reflects any `Origin` and allows the Authorization header. An untrusted site can make cross-origin requests under browser-permitted conditions and read responses.
 
-**Bài học:** allowlist origin cụ thể, giới hạn method/header, không coi CORS là xác thực hoặc chống XSS; API vẫn kiểm tra token và quyền.
+**Takeaway:** allowlist specific origins, restrict methods/headers, and do not treat CORS as authentication or XSS protection; the API must still validate tokens and permissions.
 
-## 12. Checklist triển khai bearer token
+## 12. Bearer Token Implementation Checklist
 
-### Client và request
+### Client and Requests
 
-- [ ] Gửi token bằng Authorization: Bearer trên HTTPS.
-- [ ] Chỉ gửi token tới origin và audience được phép.
-- [ ] Không truyền token trong query string, path hoặc fragment.
-- [ ] Không tự động chuyển tiếp Authorization qua redirect cross-origin.
-- [ ] Không downgrade kết nối từ HTTPS xuống HTTP.
-- [ ] Không bật debug/trace có thể ghi token trong môi trường production.
+- [ ] Send tokens using `Authorization: Bearer` over HTTPS.
+- [ ] Send tokens only to authorized origins and audiences.
+- [ ] Do not transmit tokens in query strings, paths, or fragments.
+- [ ] Do not automatically forward Authorization across cross-origin redirects.
+- [ ] Do not downgrade connections from HTTPS to HTTP.
+- [ ] Do not enable debug/trace logging that could record tokens in production.
 
-### TLS và mạng
+### TLS and Networking
 
-- [ ] Xác minh certificate chain và hostname.
-- [ ] Không tắt certificate validation hoặc chấp nhận mọi certificate.
-- [ ] Dùng phiên bản TLS và cấu hình mật mã còn được chấp nhận.
-- [ ] Bảo vệ mọi đoạn mạng từ client tới edge, gateway và service.
-- [ ] Dùng mTLS khi cần xác thực workload hai chiều.
-- [ ] Quản lý trust proxy và header forwarding.
+- [ ] Verify the certificate chain and hostname.
+- [ ] Do not disable certificate validation or accept all certificates.
+- [ ] Use accepted TLS versions and cryptographic configurations.
+- [ ] Protect all network segments from client to edge, gateway, and services.
+- [ ] Use mTLS when mutual workload authentication is needed.
+- [ ] Manage proxy trust and header forwarding.
 
-### Gateway, API và logging
+### Gateway, API, and Logging
 
-- [ ] Resource server chỉ chấp nhận phương thức credential đã quy định.
-- [ ] Từ chối Authorization header lặp hoặc mâu thuẫn.
-- [ ] Xác minh chữ ký, issuer, audience, thời hạn, loại token và claims.
-- [ ] Kiểm tra scope và quyền trên tài nguyên.
-- [ ] Không chuyển token tới service không nằm trong audience.
-- [ ] Redact Authorization, Cookie, Set-Cookie và token khỏi log/trace.
-- [ ] Dùng 401 cho credential không hợp lệ và 403 cho quyền không đủ theo chính sách.
+- [ ] Resource server accepts only the designated credential transport method.
+- [ ] Reject duplicate or conflicting Authorization headers.
+- [ ] Verify signature, issuer, audience, expiration, token type, and claims.
+- [ ] Enforce scopes and resource permissions.
+- [ ] Do not forward tokens to services outside the audience.
+- [ ] Redact Authorization, Cookie, Set-Cookie, and tokens from logs/traces.
+- [ ] Return 401 for invalid credentials and 403 for insufficient permissions per policy.
 
-### Browser và ứng dụng
+### Browsers and Applications
 
-- [ ] Đánh giá XSS và nơi lưu token trong browser.
-- [ ] Cân nhắc BFF cho ứng dụng browser.
-- [ ] Cấu hình CORS với origin, method và header cụ thể.
-- [ ] Nếu dùng cookie, có Secure, HttpOnly, SameSite và CSRF protection phù hợp.
-- [ ] Native app dùng PKCE và system browser theo hướng dẫn OAuth.
-- [ ] Bảo vệ token trong secure storage của thiết bị khi cần.
+- [ ] Assess XSS risks and where tokens are stored in the browser.
+- [ ] Consider BFF for browser applications.
+- [ ] Configure CORS with specific origins, methods, and headers.
+- [ ] If using cookies, apply `Secure`, `HttpOnly`, `SameSite`, and appropriate CSRF protection.
+- [ ] Native apps use PKCE and the system browser per OAuth guidance.
+- [ ] Protect tokens in device secure storage when needed.
 
-## 13. Kiểm thử bảo mật đường truyền
+## 13. Transport Security Testing
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Client gọi endpoint HTTP | Bị chặn hoặc chuyển hướng an toàn trước khi token được gửi; không gửi bearer token qua HTTP |
-| Certificate không hợp lệ hoặc hostname không khớp | Client từ chối kết nối |
-| Request HTTPS tới đúng API với token hợp lệ | API xác minh và xử lý theo quyền |
-| Token đặt trong query string | API từ chối phương thức truyền không được hỗ trợ; không ghi token vào log |
-| Authorization header bị lặp | Request bị từ chối hoặc xử lý theo chính sách rõ ràng, không chọn giá trị mơ hồ |
-| Redirect cross-origin | Token không được chuyển tiếp tới origin mới |
-| Redirect HTTPS xuống HTTP | Client không gửi lại token |
-| Gateway chuyển request nội bộ | Đoạn mạng mang token vẫn được bảo vệ |
-| Log/tracing thu thập request | Authorization và cookie được redacted |
-| Token sai audience | Resource server từ chối |
-| Token hợp lệ nhưng thiếu scope | API từ chối quyền theo chính sách |
-| CORS từ origin không được phép | Browser không được cấp quyền đọc response; API vẫn xác minh request |
-| Token bị lộ trong log thử nghiệm | Có thể thu hồi token và xác định phạm vi log đã lưu |
+| Client calls HTTP endpoint | Blocked or safely redirected before the token is sent; bearer token is never sent over HTTP |
+| Invalid certificate or hostname mismatch | Client rejects the connection |
+| HTTPS request to the right API with a valid token | API verifies and processes according to permissions |
+| Token placed in query string | API rejects the unsupported transport method; token is not logged |
+| Duplicate Authorization header | Request is rejected or handled by a clear policy without ambiguous selection |
+| Cross-origin redirect | Token is not forwarded to the new origin |
+| HTTPS-to-HTTP redirect | Client does not resend the token |
+| Gateway forwards request internally | Network segment carrying the token remains protected |
+| Logs/tracing collect requests | Authorization and cookies are redacted |
+| Token with wrong audience | Resource server rejects |
+| Valid token lacking scope | API denies access per policy |
+| CORS from unauthorized origin | Browser is not granted permission to read response; API still verifies requests |
+| Token leaked in test logs | Token can be revoked and the scope of stored logs identified |
 
-Kiểm thử cần bao gồm cấu hình client, gateway, CDN, service mesh, API và hệ thống quan sát. Chỉ kiểm tra request browser tới API là chưa đủ nếu token còn đi qua nhiều hop.
+Testing must cover client, gateway, CDN, service mesh, API, and observability system configurations. Testing only browser-to-API requests is insufficient if the token traverses multiple hops.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-| Câu hỏi | Đáp án |
+| Question | Answer |
 | --- | --- |
-| Cách chuẩn để gửi OAuth bearer access token tới resource server là gì? | Authorization request header với scheme Bearer trên HTTPS/TLS. |
-| HTTPS có làm token an toàn sau khi tới gateway không? | Không. Gateway kết thúc TLS có thể đọc token; log và kết nối nội bộ vẫn cần bảo vệ. |
-| Có nên truyền access token trong query string nếu URL dùng HTTPS không? | Không. URL vẫn có thể bị lưu trong history, log, analytics hoặc Referer. |
-| Chữ ký JWT có ngăn người khác phát lại bearer token bị sao chép không? | Không. Token nguyên vẹn vẫn có thể được dùng lại trong thời gian được chấp nhận. |
-| CORS có phải cơ chế xác thực token không? | Không. CORS là chính sách browser về việc JavaScript đọc response cross-origin. |
-| Authorization header có tự động được browser gửi như cookie không? | Không theo cách cookie tự động được đính kèm; JavaScript/client thường phải chủ động thiết lập header. |
-| Có thể tắt xác minh chứng chỉ khi gặp lỗi TLS không? | Không. Điều đó có thể khiến token bị gửi tới endpoint giả mạo. |
-| Gateway có thể chuyển nguyên token tới bất kỳ service nội bộ nào không? | Không. Phải tôn trọng audience và ranh giới tin cậy; dùng delegation/token exchange khi cần. |
-| Có nên ghi Authorization header vào log để debug không? | Không. Redact token và ghi metadata an toàn phục vụ điều tra. |
-| Khi token hợp lệ nhưng thiếu scope, API thường trả lỗi nào? | 403 Forbidden; 401 dành cho credential không hợp lệ hoặc thiếu theo yêu cầu xác thực. |
+| What is the standard way to send an OAuth bearer access token to a resource server? | The `Authorization` request header with the `Bearer` scheme over HTTPS/TLS. |
+| Does HTTPS keep a token safe after it reaches the gateway? | No. A gateway terminating TLS can read the token; logs and internal connections still need protection. |
+| Should an access token be passed in the query string if the URL uses HTTPS? | No. URLs can still be stored in history, logs, analytics, or `Referer`. |
+| Does a JWT signature prevent someone else from replaying a copied bearer token? | No. An intact token can still be reused while it remains accepted. |
+| Is CORS a token authentication mechanism? | No. CORS is a browser policy governing cross-origin response reading by JavaScript. |
+| Is the Authorization header sent automatically by browsers like cookies? | Not in the way cookies are automatically attached; JavaScript/clients typically must explicitly set the header. |
+| Can certificate verification be disabled when encountering TLS errors? | No. Doing so can cause tokens to be sent to a spoofed endpoint. |
+| Can a gateway forward the raw token to any internal service? | No. Audience and trust boundaries must be respected; use delegation/token exchange when needed. |
+| Should the Authorization header be logged for debugging? | No. Redact tokens and log safe metadata for investigation. |
+| When a token is valid but lacks scope, which error does an API typically return? | `403 Forbidden`; `401` is for missing or invalid credentials under authentication requirements. |
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Bearer token là credential: ai sở hữu token hợp lệ có thể thử sử dụng nó.
-- Gửi token bằng **Authorization: Bearer** trên **HTTPS/TLS** đã xác minh đúng.
-- Không truyền token trong URL, query string, path hoặc fragment.
-- TLS bảo vệ dữ liệu trên từng kết nối; endpoint, TLS termination, proxy, log và telemetry vẫn có thể nhìn thấy token.
-- Xác minh certificate chain và hostname; không tắt kiểm tra chứng chỉ để bỏ qua lỗi.
-- Kiểm soát redirect, header forwarding và audience; không chuyển tiếp token tới origin/service không được phép.
-- CORS không phải cơ chế xác thực và không thay thế bảo vệ XSS hoặc phân quyền.
-- Redact Authorization và cookie ở mọi lớp logging/observability.
-- Resource server phải xác minh token và quyền; bearer token bị sao chép vẫn có thể bị replay.
+- A bearer token is a credential: anyone possessing a valid token can attempt to use it.
+- Send tokens via **Authorization: Bearer** over properly verified **HTTPS/TLS**.
+- Do not transmit tokens in URLs, query strings, paths, or fragments.
+- TLS protects data per connection; endpoints, TLS termination, proxies, logs, and telemetry can still see the token.
+- Verify the certificate chain and hostname; do not disable certificate checks to bypass errors.
+- Control redirects, header forwarding, and audience; do not forward tokens to unauthorized origins/services.
+- CORS is not an authentication mechanism and does not replace XSS protection or authorization.
+- Redact Authorization and cookies at every logging/observability layer.
+- Resource servers must verify tokens and permissions; a copied bearer token can still be replayed.
 
-### Tiêu chuẩn và tài liệu tham khảo
+### Standards and References
 
 - [RFC 6750 – The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750)
 - [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110)

@@ -1,54 +1,54 @@
-# Đúng thời điểm trong IAM: cấp và thu hồi truy cập khi còn hiệu lực
+# Right Time in IAM: Granting and Revoking Access Only While Valid
 
-Trong quản lý định danh và truy cập (**Identity and Access Management – IAM**), mục tiêu **“đúng thời điểm”** là bảo đảm một chủ thể chỉ được sử dụng tài khoản và quyền truy cập **khi quan hệ, nhiệm vụ và điều kiện cấp quyền vẫn đang có hiệu lực**. Cùng một người, một hành động và một tài nguyên có thể được cho phép lúc 09:00 nhưng phải bị từ chối lúc 17:00 vì ca làm kết thúc, quyền hỗ trợ tạm thời hết hạn hoặc quan hệ lao động đã chấm dứt.
+In Identity and Access Management (**IAM**), the **"right time"** goal ensures a subject may use accounts and access rights **only while the relationship, assignment, and grant conditions remain valid**. The same person, action, and resource might be permitted at 09:00 yet must be denied at 17:00 because a shift ended, temporary support access expired, or employment terminated.
 
-Mục tiêu này xuyên suốt **quản lý vòng đời danh tính (Identity Lifecycle)** theo mô hình **Joiner–Mover–Leaver (JML)**: kích hoạt vào đúng thời điểm gia nhập; cập nhật quyền khi chuyển vai trò; đình chỉ hoặc thu hồi khi hết hiệu lực. Các thành phần như hệ thống nguồn nhân sự, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, tài khoản dịch vụ và hệ thống kiểm toán phải phối hợp để giảm **cửa sổ truy cập tồn dư**.
+This goal spans **Identity Lifecycle Management** under the **Joiner–Mover–Leaver (JML)** model: activating at the right start time upon joining, updating permissions upon role change, and suspending or revoking upon expiration. Components such as the HR source system, **IdP**, **SSO**, **SCIM**, **RBAC/ABAC**, service accounts, and auditing must work together to minimize **residual access windows**.
 
-> **Ý tưởng trọng tâm:** Một quyền được cấp hợp lệ tại thời điểm ban đầu không mặc nhiên hợp lệ mãi mãi. Mỗi quyết định truy cập phải xét thời gian và trạng thái đủ mới của danh tính, quyền, tài nguyên và phiên truy cập.
+> **Core Idea:** Access validly granted at one point is not automatically valid forever. Every access decision must consider time and sufficiently fresh state across identity, permissions, resources, and active sessions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Giải thích “đúng thời điểm” và phân biệt với “đúng người”, “đúng quyền”, “đúng tài nguyên”.
-2. Nhận biết các mốc **ngày bắt đầu**, **thời điểm hiệu lực**, **hết hạn**, **đình chỉ**, **thu hồi** và **khôi phục** quyền.
-3. Thiết kế quy trình **Joiner–Mover–Leaver** có kiểm soát thời gian, sự kiện trễ và sự kiện đến sai thứ tự.
-4. Hiểu sự khác nhau giữa **hết hạn entitlement**, **khóa tài khoản**, **hết hạn access token**, **thu hồi phiên** và **thu hồi credential độc lập**.
-5. Áp dụng quyền truy cập **Just-in-Time (JIT)**, quyền có thời hạn và cơ chế phê duyệt cho thao tác đặc quyền.
-6. Xác định các điểm cần kiểm tra lại quyền trong API, job nền và giao dịch kéo dài.
-7. Đo thời gian thu hồi, phát hiện quyền tồn dư và lập bằng chứng kiểm toán.
+1. Explain "right time" and distinguish it from "right person", "right access", and "right resource".
+2. Recognize **start date**, **effective time**, **expiration**, **suspension**, **revocation**, and **reinstatement** milestones.
+3. Design **Joiner–Mover–Leaver** workflows that handle timing, late events, and out-of-order events.
+4. Understand the difference between **entitlement expiration**, **account lock**, **access token expiration**, **session revocation**, and **standalone credential revocation**.
+5. Apply **Just-in-Time (JIT)** access, time-bounded permissions, and approvals for privileged operations.
+6. Identify where permissions must be re-checked in APIs, background jobs, and long-running transactions.
+7. Measure revocation latency, detect residual access, and produce audit evidence.
 
-## 2. “Đúng thời điểm” nghĩa là gì?
+## 2. What Does "Right Time" Mean?
 
-Giả sử một nhà thầu được giao hỗ trợ hệ thống sản xuất từ 09:00 ngày 5/12 đến 17:00 ngày 7/12. Nhà thầu đã xác minh danh tính, có MFA và được phê duyệt quyền vận hành. Trong khoảng được phép, một số hành động có thể hợp lệ; sau 17:00 ngày 7/12, việc tiếp tục mở phiên quản trị có thể vi phạm chính sách ngay cả khi tài khoản còn tồn tại trong IdP.
+Suppose a contractor is assigned to support a production system from 09:00 on December 5 to 17:00 on December 7. The contractor has verified identity, MFA, and approved operational permissions. Within the allowed window, specified actions are valid; after 17:00 on December 7, continuing to open administrative sessions violates policy even if the account still exists in the IdP.
 
-| Mục tiêu | Câu hỏi | Lỗi minh họa |
+| Goal | Question | Failure Example |
 | --- | --- | --- |
-| **Đúng người** | Đây có phải chủ thể đã được xác minh không? | Dùng tài khoản của người khác. |
-| **Đúng quyền** | Chủ thể được thực hiện thao tác nào? | Có quyền xóa thay vì chỉ đọc log. |
-| **Đúng tài nguyên** | Chủ thể được dùng tài nguyên nào? | Truy cập production B thay vì production A. |
-| **Đúng thời điểm** | Quyền có hiệu lực **ngay lúc yêu cầu** và còn được phép kéo dài không? | Tiếp tục dùng quyền sau thời hạn hợp đồng hoặc ca trực. |
+| **Right person** | Is this the verified subject? | Using someone else's account. |
+| **Right access** | What action may the subject perform? | Having delete permission instead of read-only logs. |
+| **Right resource** | Which resource may the subject use? | Accessing production B instead of production A. |
+| **Right time** | Is access valid **at request time** and still permitted to continue? | Continuing access after contract or shift end. |
 
-“Đúng thời điểm” không chỉ đồng nghĩa với đặt trường `expiresAt`. Nó gồm **quy tắc thời gian**, **tín hiệu thay đổi từ nguồn có thẩm quyền**, **độ trễ đồng bộ**, **các phiên đã tạo trước đó**, và **bằng chứng rằng quyền thực sự không còn sử dụng được**.
+"Right time" is not merely setting an `expiresAt` field. It encompasses **timing rules**, **authoritative change signals**, **synchronization latency**, **previously issued sessions**, and **evidence that access can no longer be used**.
 
-### 2.1. Một số thời điểm khác nhau không được đánh đồng
+### 2.1. Distinct Timestamps Not to Conflate
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 | --- | --- | --- |
-| **Event time** | Sự kiện nghiệp vụ xảy ra ở nguồn. | HR xác nhận nhân sự nghỉ việc. |
-| **Effective time** | Thay đổi bắt đầu có hiệu lực theo chính sách. | Khóa quyền từ 18:00 hôm nay. |
-| **Received/processing time** | IAM nhận và xử lý sự kiện. | Hệ thống nhận thông báo lúc 18:02. |
-| **Provisioned time** | Lệnh cấp/thu hồi gửi đến ứng dụng đích. | SCIM gửi yêu cầu lúc 18:03. |
-| **Confirmed time** | Ứng dụng đích xác nhận trạng thái mong muốn. | Ứng dụng xác nhận vô hiệu hóa lúc 18:04. |
-| **Last successful access** | Lần truy cập thành công cuối quan sát được. | Phiên cũ thực hiện API lúc 18:05. |
+| **Event time** | Business event occurs at source. | HR confirms employee departure. |
+| **Effective time** | Change takes effect per policy. | Lock access starting at 18:00 today. |
+| **Received / processing time** | IAM receives and processes the event. | System receives notification at 18:02. |
+| **Provisioned time** | Grant/revoke command sent to target app. | SCIM sends request at 18:03. |
+| **Confirmed time** | Target app confirms desired state. | App confirms deactivation at 18:04. |
+| **Last successful access** | Latest observed successful access. | Old session executes an API call at 18:05. |
 
-Đây là các **mốc đo khác nhau**. Một thao tác thu hồi có thể được gửi đúng giờ nhưng phiên cũ vẫn còn hiệu lực. Khi kiểm toán, phải nói rõ đang đo thời gian gửi lệnh, thời gian ứng dụng ghi nhận hay thời gian **chặn được truy cập thực tế**.
+These are **different measurements**. A revocation command may be dispatched on time while an old session remains active. When auditing, explicitly state whether you measure dispatch time, application acknowledgment time, or the time **actual access was blocked**.
 
-## 3. Các loại giới hạn thời gian trong IAM
+## 3. Types of Time Boundaries in IAM
 
-### 3.1. Thời gian của quan hệ làm việc
+### 3.1. Work-Relationship Duration
 
-Quyền của nhân viên hoặc đối tác thường dựa vào hợp đồng và trạng thái nhân sự. Các trường tham khảo:
+Employee or partner access typically relies on contracts and HR status. Reference fields:
 
 ```yaml
 personId: P-2048
@@ -60,11 +60,11 @@ sourceSystem: CONTRACTOR_MANAGEMENT
 sourceRecordId: CONTRACT-839
 ```
 
-Các mốc ở trên biểu diễn **09:00 ngày 5/12 và 17:00 ngày 7/12 tại Việt Nam (UTC+7)**. Khi cần lưu trữ và so sánh, nên ưu tiên thời điểm có múi giờ rõ ràng hoặc dạng instant UTC. Trường `validUntil` là một ranh giới chính sách; cách diễn giải bao gồm/không bao gồm phải được thống nhất.
+These timestamps represent **09:00 on Dec 5 and 17:00 on Dec 7 in Vietnam (UTC+7)**. For storage and comparison, prefer timezone-explicit instants or UTC instants. `validUntil` is a policy boundary; inclusive/exclusive interpretation must be consistent.
 
-### 3.2. Thời gian của một role hoặc entitlement
+### 3.2. Role or Entitlement Duration
 
-Một người có thể đang làm việc nhưng chỉ được giữ một quyền đặc biệt trong hai giờ:
+Someone actively employed may hold a special permission for only two hours:
 
 ```text
 subject: P-2048
@@ -75,35 +75,35 @@ validUntil: 2026-12-05T04:00:00Z
 approvalId: CHG-920
 ```
 
-Trong trường hợp này, quan hệ nhân sự và tài khoản chưa hết hạn, nhưng **entitlement cụ thể** phải hết hiệu lực ở thời điểm `validUntil`.
+Here, the employment relationship and account have not expired, yet the **specific entitlement** must lose effect at `validUntil`.
 
-### 3.3. Thời gian của phiên đăng nhập và token
+### 3.3. Login Session and Token Lifetimes
 
-Một phiên SSO hoặc access token có tuổi thọ riêng. Ví dụ access token có claim `exp` hết hạn sau 15 phút. Điều này giúp giới hạn thời gian sử dụng token, nhưng **không mặc nhiên bảo đảm thu hồi tức thì** khi người dùng nghỉ việc trong 15 phút đó.
+An SSO session or access token has its own lifetime. For instance, an access token with `exp` expires after 15 minutes. This bounds token longevity but **does not guarantee immediate revocation** if the user leaves within those 15 minutes.
 
-Ngoài access token còn có:
+Beyond access tokens, consider:
 
-- Refresh token, có thể dùng để xin access token mới nếu chưa bị vô hiệu hóa.
-- Phiên đăng nhập tại IdP và phiên cục bộ tại ứng dụng.
-- Cookie session hoặc credential cho API riêng.
-- Personal Access Token (PAT), SSH key, API key và secret không nhất thiết được quản lý qua phiên SSO.
+- Refresh tokens, which can mint new access tokens unless revoked.
+- Login sessions at the IdP and local sessions in applications.
+- Session cookies or application-specific API credentials.
+- Personal Access Tokens (PATs), SSH keys, API keys, and secrets not necessarily governed by SSO sessions.
 
-Mỗi loại có vòng đời và cơ chế vô hiệu hóa riêng; tổ chức cần biết **quyền nào vẫn có thể sử dụng** sau khi account hoặc entitlement đã đổi trạng thái.
+Each has its own lifecycle and revocation mechanism; the organization must know **which access remains usable** after an account or entitlement changes state.
 
-### 3.4. Thời gian của tài nguyên và điều kiện nghiệp vụ
+### 3.4. Resource Lifetimes and Business Timing Conditions
 
-Một tài nguyên cũng có thể hết hiệu lực: hợp đồng đóng, dự án lưu trữ, máy chủ ngừng vận hành, cửa sổ bảo trì kết thúc. Quyền thao tác từng hợp lệ vẫn có thể bị từ chối vì **trạng thái của tài nguyên** thay đổi.
+Resources also expire or close: closed contracts, archived projects, decommissioned servers, ended maintenance windows. Previously valid actions can be denied because **resource state** changed.
 
-Ví dụ, người dùng có role phê duyệt hóa đơn nhưng không được phê duyệt hóa đơn sau khi kỳ kế toán đã khóa. Đây là điều kiện thời gian nghiệp vụ, được ứng dụng kiểm tra cùng chính sách IAM.
+For example, an invoice approver may not approve invoices after the accounting period closes. This is a business timing condition enforced alongside IAM policies.
 
-## 4. Diễn đạt chính sách thời gian rõ ràng
+## 4. Expressing Clear Time Policies
 
-Một quyết định ủy quyền có thể mô hình hóa bằng bốn thành phần: **subject, action, resource, context**. Thời gian là một phần của context, nhưng thông tin thời gian còn có thể nằm ở chính danh tính, entitlement và tài nguyên.
+An authorization decision can be modeled across four components: **subject, action, resource, context**. Time belongs to context, yet timing data may also reside on identities, entitlements, and resources.
 
-Ví dụ chính sách truy cập tài liệu nhạy cảm:
+Example policy for accessing sensitive documents:
 
 ```text
-ALLOW khi và chỉ khi:
+ALLOW if and only if:
     subject.status == ACTIVE
     AND relationship.validFrom <= trustedNow
     AND trustedNow < relationship.validUntil
@@ -113,163 +113,163 @@ ALLOW khi và chỉ khi:
     AND subject.tenantId == document.tenantId
     AND action == "read"
     AND document.status == ACTIVE
-    AND session.assurance đáp ứng chính sách
+    AND session.assurance meets policy
 OTHERWISE DENY
 ```
 
-Mô tả trên có chủ đích dùng **khoảng thời gian nửa mở**:
+This intentionally uses a **half-open interval**:
 
 ```text
 [validFrom, validUntil)
 ```
 
-Nghĩa là bắt đầu **bao gồm** mốc `validFrom` và kết thúc **không bao gồm** `validUntil`. Nhờ vậy, tại đúng thời điểm hết hạn, quyền đã không còn hiệu lực. Đây là một lựa chọn thiết kế phổ biến, không phải quy tắc tự động của mọi sản phẩm IAM.
+Meaning start is **inclusive** of `validFrom` and end is **exclusive** of `validUntil`. Consequently, at the exact expiration instant, the permission is no longer valid. This is a common design choice, not an automatic rule across all IAM products.
 
-Cần thống nhất:
+Establish conventions for:
 
-1. **Nguồn đồng hồ:** server tin cậy; không lấy thời gian trực tiếp từ thiết bị client để quyết định quyền.
-2. **Múi giờ:** lưu và truyền các instant rõ timezone; chuyển sang giờ địa phương ở giao diện khi cần.
-3. **Độ chính xác:** giây, mili giây hoặc độ phân giải khác; xử lý ranh giới hết hạn nhất quán.
-4. **Giá trị thiếu:** nếu không có `validUntil` thì đó là quyền dài hạn được cho phép rõ ràng hay dữ liệu lỗi phải từ chối?
-5. **Ưu tiên trạng thái:** `TERMINATED` hoặc yêu cầu khóa khẩn cấp không được bị ghi đè bởi một sự kiện `ACTIVE` cũ đến muộn.
-6. **Độ tươi của dữ liệu:** cache quyền tồn tại bao lâu và được vô hiệu hóa theo sự kiện nào?
+1. **Clock source:** trusted server clock; never use client device clocks to decide access.
+2. **Timezones:** store and transmit explicit instants; convert to local time in UIs as needed.
+3. **Precision:** seconds, milliseconds, or another resolution; handle expiration boundaries consistently.
+4. **Missing values:** if `validUntil` is absent, is it explicitly approved long-lived access or malformed data that must deny?
+5. **State precedence:** `TERMINATED` or emergency lock requests must not be overwritten by delayed `ACTIVE` events.
+6. **Data freshness:** how long do permission caches live, and which events invalidate them?
 
-## 5. Joiner: kích hoạt đúng ngày bắt đầu
+## 5. Joiner: Activating on the Right Start Date
 
-### 5.1. Chuẩn bị trước không đồng nghĩa được truy cập trước
+### 5.1. Preparing Ahead Does Not Mean Early Access
 
-Khi nhân sự mới đã hoàn tất tuyển dụng nhưng chưa tới ngày làm việc, tổ chức có thể cần **pre-provision** tài khoản, thiết bị hoặc nhóm ứng dụng trước để tránh chậm trễ. Tuy nhiên, việc tạo tài khoản sẵn cần được phân biệt với **cho phép sử dụng**.
+When a new hire has completed onboarding paperwork before their start date, the organization may **pre-provision** accounts, devices, or app groups to prevent delays. However, pre-creating accounts must be separated from **permitting usage**.
 
-Một quy trình Joiner có thể gồm:
+A Joiner workflow may include:
 
-1. HRIS phát sự kiện nhân sự được phê duyệt, kèm `effectiveStartAt`.
-2. Bộ điều phối xác minh thông tin nguồn, định danh chủ thể và ngày hiệu lực.
-3. IdP tạo bản ghi tài khoản ở trạng thái phù hợp; các ứng dụng được chuẩn bị nếu chính sách cho phép.
-4. Quyền nền được lập lịch kích hoạt tại hoặc sau mốc bắt đầu.
-5. Quy trình cấp phát đọc lại trạng thái tài khoản/nhóm ở hệ thống đích.
-6. Ghi nhận thời điểm kích hoạt thực, lỗi hoặc độ trễ so với thời điểm mong muốn.
+1. HRIS emits an approved worker event with `effectiveStartAt`.
+2. Orchestrator verifies source data, subject ID, and effective date.
+3. IdP creates the account record in an appropriate state; apps are prepared if policy allows.
+4. Baseline permissions are scheduled to activate at or after the start time.
+5. Provisioning reads back account/group state in target systems.
+6. Record actual activation time, errors, or lag relative to desired time.
 
-**Ví dụ:** nhân viên bắt đầu lúc 08:00 thứ Hai. Tài khoản có thể được tạo vào thứ Sáu tuần trước nhưng quyền truy cập hệ thống sản xuất chỉ được kích hoạt khi có sự kiện và điều kiện hợp lệ. Chính sách cụ thể phải định nghĩa liệu tài khoản chỉ được đăng ký MFA trước ngày đầu hay có thể vào cổng onboarding giới hạn.
+**Example:** an employee starts Monday at 08:00. The account may be created the prior Friday, yet production access activates only once valid events and conditions hold. Policy must define whether the account may enroll MFA beforehand or access a limited onboarding portal.
 
-### 5.2. Nếu ngày bắt đầu bị hoãn?
+### 5.2. What If the Start Date Is Postponed?
 
-Giả sử HRIS thay đổi `effectiveStartAt` từ ngày 5/12 sang 12/12, sau khi lệnh cấp quyền đã xếp lịch. Nếu bộ điều phối không hủy hoặc điều chỉnh lịch cũ, quyền có thể được mở sớm bảy ngày.
+Suppose HRIS pushes `effectiveStartAt` from Dec 5 to Dec 12 after provisioning jobs were already scheduled. If the orchestrator fails to cancel or reschedule the old job, access may open seven days early.
 
-Cách xử lý:
+Mitigations:
 
-- Sự kiện mới mang **phiên bản hoặc thứ tự đáng tin** để phân biệt dữ liệu mới hơn.
-- Cập nhật kế hoạch kích hoạt và vô hiệu hóa công việc đã xếp lịch cũ.
-- Khi tới giờ kích hoạt, **đọc lại trạng thái hiện tại** từ kho trạng thái đáng tin trước khi mở quyền.
-- Nếu thiếu nguồn xác thực hoặc trạng thái mâu thuẫn, không tự kích hoạt quyền nhạy cảm.
+- New events carry a **version or trustworthy sequence** to identify newer data.
+- Update the activation plan and cancel/invalidate previously scheduled jobs.
+- At activation time, **re-read current state** from the authoritative store before enabling access.
+- If authoritative verification is missing or state conflicts, do not auto-activate sensitive access.
 
-## 6. Mover: thay đổi quyền đúng mốc chuyển vai trò
+## 6. Mover: Changing Permissions at the Role-Transition Boundary
 
-**Mover** không chỉ có nghĩa là “thêm nhóm mới”. Khi chuyển phòng ban, thay dự án, đổi cấp bậc hoặc chuyển nhân sự thành nhà thầu, phải xác định **quyền nào cần được gỡ, quyền nào cần cấp và từ thời điểm nào**.
+**Mover** does not merely mean "add new groups." When changing departments, projects, seniority, or employment type (e.g., employee to contractor), determine **which permissions to remove, which to grant, and from what exact time**.
 
-Ví dụ: một kỹ sư vận hành chuyển sang đội sản phẩm, hiệu lực từ 00:00 ngày 1/1. Hệ thống phải tính cả:
+Example: an operations engineer transfers to the product team effective 00:00 on Jan 1. The system must account for:
 
-- Thời điểm role mới bắt đầu có hiệu lực.
-- Thời điểm role cũ không còn hợp lệ.
-- Cửa sổ bàn giao nếu cần và đã được phê duyệt.
-- Quyền kế thừa, quyền gán trực tiếp, quyền cục bộ và token có thể tồn tại.
-- Sự khác biệt giữa trạng thái mong muốn của IAM và trạng thái đang có ở ứng dụng.
+- When the new role takes effect.
+- When the old role becomes invalid.
+- An approved handover window if genuinely needed.
+- Inherited permissions, direct grants, local permissions, and existing tokens.
+- Drift between IAM's desired state and application observed state.
 
-### 6.1. Nguy cơ quyền chồng lấp quá lâu
+### 6.1. Risk of Overlapping Access Lasting Too Long
 
-Nếu quyền cũ vẫn hoạt động sau khi quyền mới đã được cấp, người dùng có thể có tổ hợp đặc quyền vượt nhu cầu công việc (**privilege creep**).
+If old access stays active after new access is granted, the user gains a privilege combination exceeding job needs (**privilege creep**).
 
-Bảng minh họa:
+Illustrative table:
 
-| Giai đoạn | Quyền cần có | Kiểm soát thời gian |
+| Phase | Required Permissions | Timing Control |
 | --- | --- | --- |
-| Trước chuyển vai trò | Hỗ trợ khách hàng theo dự án A | Giữ quyền cũ tới mốc hiệu lực. |
-| Đúng lúc chuyển | Truy cập tài nguyên đội sản phẩm | Cấp role mới và bắt đầu thu hồi quyền cũ. |
-| Bàn giao được duyệt | Có thể cần xem một số ticket cũ | Quyền ngoại lệ có phạm vi hẹp và hết hạn tự động. |
-| Sau bàn giao | Chỉ quyền của vai trò mới | Đối soát, gỡ quyền ngoài tập mục tiêu. |
+| Before transfer | Customer support for project A | Retain old permissions until effective time. |
+| At transition | Product team resources | Grant new role and begin revoking old permissions. |
+| Approved handover | Viewing specific legacy tickets if needed | Narrowly scoped exception with automatic expiration. |
+| Post-handover | Only new role permissions | Reconcile, remove anything outside target set. |
 
-Không phải hệ thống nào cũng hỗ trợ chuyển đổi quyền một cách **nguyên tử** xuyên nhiều ứng dụng. Vì vậy, quy trình phải định nghĩa rõ thứ tự thao tác, ngưỡng trễ chấp nhận và cách xử lý nếu chỉ một phần thao tác thành công. Với quyền nhạy cảm, có thể ưu tiên **gỡ quyền cũ trước khi mở quyền xung đột mới** theo chính sách.
+Not all systems support **atomic** permission transitions across multiple apps. Workflows must define operation order, acceptable lag thresholds, and partial-failure handling. For sensitive privileges, policy may prioritize **revoking old access before opening conflicting new access**.
 
-### 6.2. Rehire và khôi phục quyền
+### 6.2. Rehire and Access Restoration
 
-Một nhân viên cũ được tuyển lại không có nghĩa nên khôi phục **toàn bộ quyền từng có**. Danh tính có thể được liên kết trở lại cùng chủ thể sau xác minh, nhưng tập quyền mới phải được đánh giá theo quan hệ công việc **hiện tại**. Các entitlement cũ, quyền admin, khóa và phiên đã bị thu hồi không nên tự hồi sinh chỉ vì trạng thái nhân sự chuyển lại `ACTIVE`.
+Rehiring a former employee does not mean restoring **every historical permission**. The identity may re-link to the same subject after verification, but the new permission set must be evaluated for the **current** work relationship. Legacy entitlements, admin rights, keys, and revoked sessions must not resurrect simply because HR status returns to `ACTIVE`.
 
-## 7. Leaver: thu hồi đúng thời điểm, kể cả trường hợp khẩn cấp
+## 7. Leaver: Revoking on Time, Including Emergencies
 
-Khi quan hệ lao động hoặc hợp đồng chấm dứt, quyền cần hết hiệu lực theo thời điểm được xác định bởi nguồn có thẩm quyền và chính sách tổ chức.
+When employment or contracts end, permissions must expire at the time dictated by the authoritative source and organizational policy.
 
-Phân biệt các tình huống:
+Distinguish these scenarios:
 
-| Tình huống | Đặc điểm thời gian | Hành động chính |
+| Scenario | Timing Characteristic | Primary Action |
 | --- | --- | --- |
-| Nghỉ việc có kế hoạch | Biết trước mốc kết thúc | Lập lịch và chuẩn bị deprovisioning, xác nhận đúng mốc. |
-| Hết hợp đồng nhà thầu | Có `validUntil` | Hết hạn tự động, rà soát gia hạn có phê duyệt. |
-| Tạm đình chỉ | Có thể phải khóa ngay và cho khôi phục sau | Tạm ngừng quyền, theo dõi lý do và người phê duyệt mở lại. |
-| Sa thải/biến cố an ninh | Yêu cầu vô hiệu hóa khẩn cấp | Thực thi chặn truy cập, thu hồi phiên/credential theo khả năng. |
-| Tài khoản không còn owner | Không có quan hệ hợp lệ | Cách ly, rà soát, thu hồi hoặc chuyển ownership theo chính sách. |
+| Planned departure | End date known in advance | Schedule and prepare deprovisioning; confirm at cutoff. |
+| Contractor expiration | Has `validUntil` | Expire automatically; review approved extensions. |
+| Suspension | May require immediate lock with later reinstatement | Suspend access, track reason and reinstatement approver. |
+| Termination / security incident | Requires emergency deactivation | Enforce access block, revoke sessions/credentials per capability. |
+| Ownerless account | No valid relationship | Quarantine, review, revoke, or transfer ownership per policy. |
 
-### 7.1. Chuỗi thu hồi không dừng ở IdP
+### 7.1. Revocation Chain Does Not Stop at the IdP
 
-Một quy trình Leaver có thể gồm:
+A Leaver workflow may include:
 
-1. **Nhận mốc hiệu lực:** HRIS/hệ thống nhà thầu gửi sự kiện chấm dứt.
-2. **Đặt trạng thái danh tính:** vô hiệu hóa đăng nhập ở IdP theo chính sách.
-3. **Xử lý phiên:** hủy phiên/refresh token và yêu cầu xác thực lại ở ứng dụng khi nền tảng hỗ trợ.
-4. **Deprovisioning:** dùng SCIM hoặc API đích để vô hiệu hóa tài khoản, gỡ nhóm hoặc entitlement.
-5. **Thu hồi đường truy cập khác:** API key cá nhân, PAT, SSH key, VPN, tài khoản cục bộ, quyền chia sẻ trực tiếp.
-6. **Đối soát:** đọc lại trạng thái từng ứng dụng và phát hiện hệ thống chưa xác nhận thu hồi.
-7. **Lưu bằng chứng:** ai yêu cầu, mốc hiệu lực, thời điểm xử lý, kết quả và các ngoại lệ còn mở.
+1. **Receive effective cutoff:** HRIS/contractor system emits termination event.
+2. **Update identity state:** disable login in the IdP per policy.
+3. **Handle sessions:** revoke sessions/refresh tokens and force re-authentication where supported.
+4. **Deprovision:** use SCIM or target APIs to disable accounts and remove groups/entitlements.
+5. **Revoke other paths:** personal API keys, PATs, SSH keys, VPN, local accounts, direct shares.
+6. **Reconcile:** read back each app's state and flag unconfirmed revocations.
+7. **Store evidence:** requester, effective time, processing time, outcomes, and open exceptions.
 
-**Điểm dễ nhầm:** SCIM có thể cập nhật `active: false` ở ứng dụng đích, nhưng điều đó không đồng nghĩa mọi session, access token, share link hoặc credential độc lập đã bị vô hiệu hóa lập tức. Kết quả thực tế tùy cơ chế của từng ứng dụng.
+**Common pitfall:** SCIM may set `active: false` in a target app, yet that does not mean every session, access token, share link, or standalone credential is invalidated instantly. Actual behavior depends on each app.
 
-### 7.2. Sự kiện đến muộn không được kéo dài truy cập
+### 7.2. Late Events Must Not Extend Access
 
-Nếu người dùng phải bị khóa từ 18:00 nhưng bộ điều phối mới nhận thông báo lúc 18:08, đó là **khoảng trễ thu hồi** cần được ghi nhận và xử lý theo mức rủi ro. Không được “điều chỉnh lại” mốc hiệu lực thành 18:08 để báo cáo đẹp hơn.
+If a user had to be locked at 18:00 but the orchestrator receives the notice at 18:08, that 8-minute **revocation lag** must be recorded and addressed by risk level. Never "adjust" the effective timestamp to 18:08 to make reports look cleaner.
 
-Trong trường hợp khẩn cấp, có thể dùng thêm đường thông báo ưu tiên, webhook, thao tác trực tiếp tại IdP/PAM hoặc chính sách chặn ở proxy/API. Mục tiêu là giảm thời gian cho đến khi **người dùng thực sự không thể tiếp tục truy cập**.
+In emergencies, use priority notification paths, webhooks, direct IdP/PAM actions, or proxy/API blocks. The goal is minimizing elapsed time until **the user genuinely cannot continue accessing systems**.
 
-## 8. Trạng thái danh tính và nguyên tắc chuyển trạng thái
+## 8. Identity States and State Transition Rules
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> ACTIVE: Tới ngày bắt đầu + đủ điều kiện
-    PENDING --> CANCELLED: Tuyển dụng/hợp đồng bị hủy
-    ACTIVE --> SUSPENDED: Tạm đình chỉ / rủi ro
-    SUSPENDED --> ACTIVE: Khôi phục được phê duyệt
+    PENDING --> ACTIVE: Start date reached + conditions met
+    PENDING --> CANCELLED: Hiring/contract cancelled
+    ACTIVE --> SUSPENDED: Suspension / risk
+    SUSPENDED --> ACTIVE: Approved reinstatement
     ACTIVE --> TERMINATED: Leaver
     SUSPENDED --> TERMINATED: Leaver
     TERMINATED --> [*]
     CANCELLED --> [*]
 ```
 
-Mô hình này mang tính **khái niệm**: một số hệ thống có thêm trạng thái `DISABLED`, `EXPIRED`, `LOCKED`, `ARCHIVED` hoặc chính sách tái tuyển dụng khác. Điều quan trọng là **định nghĩa rõ quyền truy cập tương ứng với từng trạng thái**.
+This model is **conceptual**: some systems include `DISABLED`, `EXPIRED`, `LOCKED`, `ARCHIVED`, or different rehire rules. What matters is **explicitly defining what access corresponds to each state**.
 
-Các nguyên tắc thường hữu ích:
+Useful rules:
 
-- `PENDING` không mở truy cập sản xuất trước hiệu lực.
-- `SUSPENDED` từ chối truy cập cho tới khi có quyết định khôi phục hợp lệ.
-- `TERMINATED` không bị sự kiện cập nhật thuộc tính cũ chuyển ngược thành `ACTIVE`.
-- Một sự kiện **rehire** là quy trình có thẩm quyền và phê duyệt riêng; có thể sử dụng liên kết danh tính cũ nhưng phải đánh giá lại quyền từ đầu.
-- Phải phân biệt **khóa tài khoản do sai mật khẩu** với **đình chỉ quan hệ công việc**, vì điều kiện mở lại rất khác nhau.
+- `PENDING` opens no production access prior to effective time.
+- `SUSPENDED` denies access until a valid reinstatement decision arrives.
+- `TERMINATED` cannot be reverted to `ACTIVE` by stale attribute-update events.
+- A **rehire** is a distinct authorized workflow with its own approval; it may reuse the old identity link while re-evaluating permissions from scratch.
+- Distinguish **account lockout from failed passwords** from **employment suspension**, as unlocking conditions differ greatly.
 
-Trạng thái danh tính là một đầu vào, còn hiệu lực **entitlement, resource và phiên** phải được kiểm tra riêng theo chính sách tương ứng.
+Identity state is one input; **entitlement, resource, and session validity** must still be checked independently per policy.
 
-## 9. JIT, quyền đặc quyền tạm thời và quyền theo ca
+## 9. JIT, Temporary Privileges, and Shift-Based Access
 
 ### 9.1. Just-in-Time (JIT)
 
-**JIT access** cấp quyền khi có nhu cầu công việc thực, trong thời gian ngắn, thay vì giữ đặc quyền mạnh liên tục.
+**JIT access** grants elevated access only when a real business need arises, for a short window, instead of holding standing high privileges.
 
-Một quy trình mẫu:
+Sample workflow:
 
-1. Kỹ sư yêu cầu quyền `production:restart-service` cho dịch vụ X trong 30 phút.
-2. Hệ thống xác minh danh tính, trạng thái làm việc, phạm vi tài nguyên và điều kiện rủi ro.
-3. Người có thẩm quyền hoặc chính sách tự động phê duyệt.
-4. PAM/IAM kích hoạt role/entitlement và ghi `validUntil`.
-5. API/hạ tầng thực thi đúng quyền trong khoảng hiệu lực.
-6. Hết hạn hoặc bị hủy yêu cầu, hệ thống gỡ quyền, xử lý phiên/credential còn hoạt động và xác nhận hậu điều kiện.
+1. An engineer requests `production:restart-service` on service X for 30 minutes.
+2. The system verifies identity, active employment, resource scope, and risk conditions.
+3. An authorized approver or automated policy approves.
+4. PAM/IAM activates the role/entitlement and records `validUntil`.
+5. API/infrastructure enforces exact scope during the valid window.
+6. Upon expiration or early revocation, the system removes the permission, handles active sessions/credentials, and verifies post-conditions.
 
 ```mermaid
 flowchart LR
@@ -282,25 +282,25 @@ flowchart LR
     F --> G[Verify & audit]
 ```
 
-**JIT khác MFA:** MFA giúp tăng độ tin cậy khi xác thực chủ thể; JIT giới hạn **thời điểm và khoảng thời gian của đặc quyền**. Hệ thống nhạy cảm thường cần cả hai.
+**JIT differs from MFA:** MFA raises assurance of the subject's authentication; JIT bounds **when and for how long a privilege exists**. Sensitive systems often require both.
 
-### 9.2. Quyền theo ca, theo sự cố và truy cập khẩn cấp
+### 9.2. Shift-Based, Incident, and Emergency Access
 
-Một số quyền chỉ hợp lệ trong ca trực hoặc cửa sổ xử lý sự cố. Cần định nghĩa:
+Some permissions are valid only during on-call shifts or incident windows. Define:
 
-- Ca làm là thời điểm **theo múi giờ nào**?
-- Người được đổi ca có được cập nhật trạng thái trước giờ bắt đầu không?
-- Có yêu cầu phê duyệt hoặc xác thực tăng cường khi vào ca?
-- Khi hết ca, token/phiên còn giữ quyền bao lâu?
-- Khi người trực chính vắng mặt, cơ chế chuyển quyền dự phòng hoạt động ra sao?
+- Which **timezone** governs the shift schedule?
+- Are shift swaps updated prior to shift start?
+- Is approval or step-up authentication required when entering a shift?
+- When a shift ends, how long do existing tokens/sessions retain privileges?
+- If the primary on-call is unavailable, how does backup handoff work?
 
-Quyền **break-glass** cho tình huống khẩn cấp cần có thời hạn, cảnh báo, log, người chịu trách nhiệm và hậu kiểm. Tính khẩn cấp không có nghĩa quyền được giữ vĩnh viễn.
+**Break-glass** emergency access requires time bounds, alerting, logging, an accountable custodian, and post-incident review. Urgency does not mean permanent retention.
 
-### 9.3. Lease thay vì quyền không hạn định
+### 9.3. Leases Instead of Indefinite Grants
 
-Có thể coi entitlement tạm thời như một **lease** với mốc hết hạn rõ ràng. Việc gia hạn phải là **hành động có căn cứ mới**, thay vì tự kéo dài vô hạn sau mỗi lần đăng nhập.
+Temporary entitlements can be treated like a **lease** with a hard expiration. Renewal must be an **explicitly justified new action**, not an automatic extension upon every login.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -315,38 +315,38 @@ Ví dụ:
 }
 ```
 
-Không nên giả định rằng chỉ lưu trường `validUntil` là đủ. **Hệ thống ra quyết định và hệ thống đích phải thực sự áp dụng mốc đó**.
+Never assume storing `validUntil` suffices on its own. **Both decision and target systems must actually enforce that boundary.**
 
-## 10. Phiên SSO, access token và giới hạn của thu hồi tức thời
+## 10. SSO Sessions, Access Tokens, and Limits of Instant Revocation
 
-Khi IdP xác thực người dùng qua SSO, ứng dụng có thể giữ phiên riêng hoặc tin vào access token. Sự thay đổi trạng thái tại IdP không nhất thiết cập nhật ngay mọi quyền đang dùng.
+When an IdP authenticates users via SSO, apps may hold local sessions or trust access tokens. State changes at the IdP do not automatically update every active grant.
 
-### 10.1. Token hết hạn và tài khoản bị thu hồi là hai sự kiện khác nhau
+### 10.1. Token Expiration and Account Revocation Are Distinct Events
 
-Giả sử access token được cấp lúc 17:50, hết hạn 18:05; nhân viên nghỉ việc lúc 18:00.
+Suppose an access token is issued at 17:50, expiring at 18:05; the employee leaves at 18:00.
 
-Nếu API chỉ xác minh chữ ký và `exp` của token, API có thể tiếp tục chấp nhận token tới 18:05 dù tài khoản IdP đã bị khóa lúc 18:00. Việc giới hạn lifetime của token làm **ngắn cửa sổ rủi ro**, nhưng không bảo đảm thu hồi ngay tức thì.
+If an API verifies only token signature and `exp`, it will keep accepting the token until 18:05 despite the IdP lock at 18:00. Short token lifetimes **shrink the risk window**, yet do not guarantee instant revocation.
 
-Các cách giảm rủi ro tùy kiến trúc:
+Risk mitigations depend on architecture:
 
-| Cơ chế | Ưu điểm | Hạn chế cần hiểu |
+| Mechanism | Benefit | Limitation to Understand |
 | --- | --- | --- |
-| Access token thời hạn ngắn | Giới hạn thời gian sử dụng token đã phát hành. | Vẫn có cửa sổ tới lúc hết hạn. |
-| Kiểm tra trạng thái subject/entitlement tại API | Có thể từ chối sớm khi trạng thái đã đổi. | Thêm độ trễ/phụ thuộc; cache có thể giữ trạng thái cũ. |
-| Token introspection (khi phù hợp) | Có thể kiểm tra token còn active theo authorization server. | Không tự bảo đảm ứng dụng đã cập nhật trạng thái quyền chi tiết. |
-| Thu hồi refresh token/phiên | Hạn chế cấp access token mới và phiên mới. | Access token hiện hữu có thể còn hiệu lực theo cơ chế ứng dụng. |
-| Back-channel logout hoặc cơ chế hủy phiên riêng | Có thể yêu cầu ứng dụng đóng phiên khi hỗ trợ. | Chỉ hiệu quả ở ứng dụng tích hợp và xử lý tín hiệu đúng. |
-| Rút quyền tại hệ thống đích | Chặn thao tác theo quyền hiện hành. | Cần cơ chế deprovision và hậu kiểm từng hệ thống. |
+| Short-lived access tokens | Bounds usage lifetime of issued tokens. | Exposure window remains until expiry. |
+| API subject/entitlement status check | Denies early when state changes. | Adds latency/dependency; caches may serve stale state. |
+| Token introspection (where suitable) | Checks active status with authorization server. | Does not automatically reflect fine-grained app permission changes. |
+| Revoking refresh tokens/sessions | Blocks minting new access tokens/sessions. | Existing access tokens may stay valid depending on app checks. |
+| Back-channel logout or custom session kill | Tells apps to close sessions where supported. | Effective only in integrated apps handling signals properly. |
+| Target-system permission removal | Blocks actions under current permissions. | Requires per-system deprovisioning and verification. |
 
-**Nguyên tắc:** không đưa ra cam kết “khóa IdP nghĩa là chặn ngay mọi API” nếu chưa kiểm chứng token, phiên, cache và credential thực tế của các ứng dụng liên quan.
+**Rule:** do not claim "locking the IdP immediately blocks every API" without verifying tokens, sessions, caches, and credentials in each application.
 
-### 10.2. Clock skew
+### 10.2. Clock Skew
 
-Các máy chủ có thể lệch đồng hồ. Một số cơ chế xác thực token cho phép khoảng sai lệch (*clock skew tolerance*) để tránh từ chối yêu cầu hợp lệ do chênh lệch nhỏ. Tuy nhiên, chính sách phải **xác định rõ giới hạn**, nhất là với thao tác cần hết hạn chính xác. Cần đồng bộ giờ hệ thống và kiểm tra các ranh giới `nbf`, `iat`, `exp` đúng thiết kế của nền tảng.
+Servers can drift out of sync. Some token validators permit a *clock skew tolerance* to avoid rejecting legitimate requests over minor drift. However, policy must **bound this tolerance**, especially for tightly timed expirations. Synchronize system clocks and verify `nbf`, `iat`, `exp` boundaries per platform design.
 
-## 11. Đồng bộ thời gian qua HRIS, IdP, SCIM và ứng dụng
+## 11. Time Synchronization Across HRIS, IdP, SCIM, and Apps
 
-Hệ thống IAM phân tán hiếm khi cập nhật mọi đích cùng một thời điểm. Ví dụ:
+Distributed IAM systems rarely update all targets simultaneously. Example:
 
 ```mermaid
 sequenceDiagram
@@ -356,47 +356,47 @@ sequenceDiagram
     participant S as SaaS / SCIM
     participant A as Application API
     HR->>OR: Leaver event (effectiveAt = 18:00)
-    OR->>OR: Kiểm tra phiên bản, trạng thái, thời điểm
+    OR->>OR: Check version, status, timestamp
     OR->>I: Disable subject / revoke credentials
-    I-->>OR: Trạng thái xử lý
+    I-->>OR: Processing status
     OR->>S: Deprovision / active=false
-    S-->>OR: Phản hồi cập nhật
+    S-->>OR: Update response
     OR->>A: Invalidate authz cache / revoke local access
-    A-->>OR: Xác nhận chặn truy cập
-    OR->>OR: Đối soát tất cả đích và ghi bằng chứng
+    A-->>OR: Confirm access blocked
+    OR->>OR: Reconcile all targets and record evidence
 ```
 
-Trong thực tế, một bước có thể thất bại hoặc timeout. Bộ điều phối cần phân biệt:
+In practice, any step may fail or time out. The orchestrator must distinguish:
 
-- **Desired state:** trạng thái mong muốn do nguồn có thẩm quyền và chính sách xác định.
-- **Observed state:** trạng thái thực tế xác nhận được tại IdP hoặc ứng dụng.
-- **Pending/failed state:** hệ thống chưa chứng minh đã đạt trạng thái mong muốn.
+- **Desired state:** target state defined by authoritative source and policy.
+- **Observed state:** actual state confirmed at the IdP or application.
+- **Pending/failed state:** target has not yet proven it reached desired state.
 
-Một lệnh ghi thành công không thay thế **readback hoặc hậu kiểm** nếu hệ thống cần xác nhận thu hồi thực tế.
+A successful write call does not replace **readback or post-verification** when actual revocation confirmation is required.
 
-### 11.1. Sự kiện trùng và đến sai thứ tự
+### 11.1. Duplicate and Out-of-Order Events
 
-Webhook, queue và kết nối mạng có thể dẫn tới:
+Webhooks, queues, and network retries can cause:
 
-- Một sự kiện được gửi lại nhiều lần.
-- Sự kiện `MOVER` đến sau `LEAVER` dù xảy ra trước đó.
-- Một lần gia hạn hợp đồng và một lần hủy hợp đồng được nhận không đúng thứ tự.
-- Tác vụ kích hoạt đã xếp lịch chạy sau khi ngày bắt đầu bị lùi.
+- The same event delivered multiple times.
+- A `MOVER` event arriving after `LEAVER` despite occurring earlier.
+- A contract extension and a cancellation arriving out of order.
+- A scheduled activation running after a start date was postponed.
 
-Phương án xử lý nên có:
+Handling strategies should include:
 
-1. **Idempotency:** nhận lại cùng `eventId` không tạo thao tác cấp quyền trùng.
-2. **Thứ tự/phiên bản nguồn:** dùng `sourceVersion` hoặc cơ chế thứ tự đáng tin do nguồn cung cấp; không đơn thuần dựa vào thời điểm server nhận.
-3. **Đối soát trạng thái hiện tại:** trước thao tác nhạy cảm, đọc lại trạng thái mới nhất có thẩm quyền.
-4. **Job có điều kiện:** một lịch mở quyền cũ không được thực thi nếu mốc hiệu lực hoặc trạng thái đã đổi.
-5. **Quy tắc ưu tiên khẩn cấp:** yêu cầu đình chỉ/thu hồi được xử lý theo chính sách và không bị bản cập nhật cũ ghi đè.
-6. **Hàng chờ lỗi và cảnh báo:** thất bại nhiều lần phải được quan sát, phân công xử lý và kiểm tra hậu điều kiện.
+1. **Idempotency:** duplicate `eventId` deliveries must not repeat provisioning mutations.
+2. **Source ordering/versioning:** use `sourceVersion` or reliable source sequencing rather than server receipt time alone.
+3. **Current-state reconciliation:** before sensitive operations, re-read the latest authoritative state.
+4. **Conditional jobs:** a previously scheduled activation must not run if effective date or status changed.
+5. **Emergency precedence:** suspensions/revocations follow priority policy and cannot be overwritten by stale updates.
+6. **Dead-letter queues and alerting:** repeated failures must be visible, assigned, and post-verified.
 
-Thứ tự sự kiện chỉ có ý nghĩa khi nguồn cung cấp **định danh và phiên bản trong phạm vi thích hợp**; không nên so sánh các số phiên bản không cùng dòng dữ liệu.
+Event ordering only makes sense when the source supplies **identifiers and versions within a consistent scope**; never compare version numbers across unrelated records.
 
-## 12. Ví dụ thiết kế: bộ điều phối vòng đời xét thời gian
+## 12. Design Example: Time-Aware Lifecycle Orchestrator
 
-Giả sử hệ thống nhận sự kiện chấm dứt quan hệ:
+Suppose the system receives a termination event:
 
 ```json
 {
@@ -410,9 +410,9 @@ Giả sử hệ thống nhận sự kiện chấm dứt quan hệ:
 }
 ```
 
-Hai mốc thời gian khác nhau: nguồn quyết định nghỉ việc lúc **16:30 giờ Việt Nam**, nhưng **hiệu lực từ 17:00**. Nếu chính sách yêu cầu khóa khẩn cấp ngay, không được suy ra có thể đợi tới `effectiveAt` mà phải theo **chỉ thị và mức ưu tiên của sự kiện**.
+Two distinct timestamps: the source recorded termination at **16:30 Vietnam time**, yet **effective at 17:00**. If policy requires immediate emergency lock, never assume it can wait until `effectiveAt`—follow the **event's directive and priority**.
 
-### 12.1. Logic minh họa
+### 12.1. Illustrative Logic
 
 ```text
 onLifecycleEvent(event):
@@ -454,29 +454,29 @@ executeTransition(expected):
         reconcileUntilPolicyRequirementSatisfied(latest.personId)
 ```
 
-Đây là **pseudocode về ý tưởng**, không phải một thuật toán production hoàn chỉnh. Khi triển khai cần xử lý transaction, crash recovery, đồng thời, retry, timeout, phiên bản và lịch trình an toàn; xác định kết quả nào bắt buộc thành công trước khi cho phép quyền mới.
+This is **conceptual pseudocode**, not a complete production algorithm. Real implementations must handle transactions, crash recovery, concurrency, retries, timeouts, versioning, and safe scheduling—defining which outcomes must succeed before allowing new access.
 
-### 12.2. Phân biệt hành động và chứng cứ
+### 12.2. Separating Actions from Evidence
 
-Trong bảng công việc của bộ điều phối, nên lưu riêng:
+In the orchestrator's tracking table, record separately:
 
-| Hệ thống | Hành động | Trạng thái | Bằng chứng |
+| System | Action | Status | Evidence |
 | --- | --- | --- | --- |
-| IdP | Khóa tài khoản | `SUCCEEDED` | Trạng thái readback và thời điểm. |
-| SaaS A | Deprovision SCIM | `SUCCEEDED` | Tài khoản đích không còn active. |
-| SaaS B | Thu hồi role cục bộ | `PENDING_MANUAL` | Ticket đang mở, owner xử lý. |
-| Git | Thu hồi PAT cá nhân | `FAILED` | API lỗi, cần retry/điều tra. |
-| VPN | Kết thúc phiên | `SUCCEEDED` | Phiên không còn active theo hệ thống. |
+| IdP | Lock account | `SUCCEEDED` | Readback state and timestamp. |
+| SaaS A | SCIM deprovision | `SUCCEEDED` | Target account no longer active. |
+| SaaS B | Revoke local role | `PENDING_MANUAL` | Ticket open, owner assigned. |
+| Git | Revoke personal PAT | `FAILED` | API error, retry/investigation needed. |
+| VPN | Terminate session | `SUCCEEDED` | Session no longer active per system. |
 
-Không thể báo “Leaver hoàn tất toàn bộ” khi Git còn token hoạt động hoặc SaaS B chưa xác nhận thu hồi. Trong vận hành, có thể phân cấp kết quả và cảnh báo theo mức độ nguy hiểm của từng hệ thống.
+Do not report "Leaver fully complete" while Git retains an active token or SaaS B has not confirmed removal. Operationally, tier outcomes and alerts by target system criticality.
 
-## 13. Thời điểm kiểm tra quyền trong API và công việc kéo dài
+## 13. When to Check Permissions in APIs and Long-Running Work
 
-### 13.1. Kiểm tra tại thời điểm thao tác
+### 13.1. Check-at-Operation-Time
 
-Giả sử một người đã đăng nhập lúc 08:00, nhưng bị đình chỉ lúc 10:00. Khi người đó gọi API lúc 10:01, API cần xác định **trạng thái có hiệu lực lúc gọi**, trong giới hạn nhất quán của hệ thống.
+Suppose a user logs in at 08:00, then is suspended at 10:00. When they call an API at 10:01, the API must evaluate **effective state at call time**, within system consistency bounds.
 
-Với hành động nhạy cảm, có thể cần kiểm tra đồng thời:
+Sensitive actions may require checking simultaneously:
 
 ```text
 permit(subject, action, resource, trustedNow) =
@@ -487,196 +487,196 @@ permit(subject, action, resource, trustedNow) =
     AND policy.allows(subject, action, resource)
 ```
 
-Nếu trạng thái danh tính/quyền không thể truy xuất trong thời gian quy định, hệ thống phải có chính sách **fail closed hoặc chế độ suy giảm an toàn** phù hợp. Với thao tác quản trị nhạy cảm, không nên tự chuyển lỗi tra cứu quyền thành mặc định ALLOW.
+If identity/permission state cannot be retrieved within acceptable bounds, the system must enforce **fail-closed or safe-degraded behavior**. For sensitive admin operations, never default failed permission lookups to ALLOW.
 
-### 13.2. TOCTOU: quyền thay đổi giữa lúc kiểm tra và lúc làm
+### 13.2. TOCTOU: Permissions Changing Between Check and Execution
 
-**Time-of-check/time-of-use (TOCTOU)** xuất hiện khi quyền hợp lệ lúc kiểm tra nhưng bị thu hồi trước khi hành động thật sự được thực hiện.
+**Time-of-check/time-of-use (TOCTOU)** arises when access is valid at check time yet revoked before execution completes.
 
-Ví dụ: hệ thống kiểm tra quyền duyệt chuyển khoản ở bước gửi yêu cầu, nhưng job xử lý chờ trong hàng đợi 30 phút. Trong lúc đó người dùng đã bị thu hồi quyền phê duyệt.
+Example: transfer approval permission is checked on submission, yet the processing job sits queued for 30 minutes while the user's approval rights are revoked.
 
-Các phương án cần cân nhắc:
+Options to consider:
 
-- **Kiểm tra lại quyền khi job thực thi** nếu chính sách yêu cầu quyền còn hiệu lực lúc thực hiện.
-- **Lưu snapshot được phê duyệt** nếu nghiệp vụ quy định một ủy quyền giao dịch có hiệu lực độc lập với phiên người dùng; snapshot phải được bảo vệ và có thời hạn.
-- **Ràng buộc job với chủ thể và phạm vi tài nguyên** để worker không chạy với quyền admin rộng.
-- **Dùng transaction/version** để tránh dữ liệu mục tiêu đổi trạng thái giữa kiểm tra và cập nhật.
-- **Xác định hành vi khi bị thu hồi giữa chừng:** hủy, hoàn tác khi an toàn, chặn bước tiếp theo hay cho phép hoàn tất tác vụ đã được cam kết theo chính sách.
+- **Re-check permissions at job execution** if policy requires access to remain valid at execution time.
+- **Store an approved snapshot** if business rules treat a transaction authorization as valid independently of user session; snapshots must be protected and time-bounded.
+- **Bind jobs to subject and resource scope** so workers do not execute with broad admin rights.
+- **Use transactions/versioning** so target data cannot change state between check and update.
+- **Define mid-flight revocation behavior:** cancel, safely roll back, block next step, or complete committed tasks per policy.
 
-Không có quy tắc chung rằng mọi tác vụ dài phải tự động hủy ngay. Điều cần thiết là **định nghĩa và thực thi rõ thời điểm hiệu lực của phê duyệt**, đặc biệt với tác vụ có tác động không thể đảo ngược.
+There is no universal rule that every long job must cancel immediately. What is essential is **explicitly defining and enforcing approval validity timing**, especially for irreversible actions.
 
-### 13.3. Quyền trong cache
+### 13.3. Cached Permissions
 
-Bộ nhớ đệm giúp hệ thống hoạt động nhanh nhưng có thể giữ lại trạng thái `ALLOW` đã cũ. Với dữ liệu nhạy cảm, nên xác định:
+Caching speeds up systems yet can retain stale `ALLOW` results. For sensitive data, define:
 
-- TTL tối đa của kết quả kiểm tra quyền.
-- Sự kiện invalidate cache (Leaver, Mover, revoke, resource ownership change).
-- Có dùng phiên bản chính sách, nhóm hoặc quan hệ để ngăn dữ liệu cũ không.
-- Thời gian tối đa cho phép từ yêu cầu thu hồi đến lúc toàn bộ điểm thực thi từ chối.
+- Maximum TTL for authorization results.
+- Cache invalidation triggers (Leaver, Mover, revoke, resource ownership change).
+- Whether policy, group, or relationship version numbers guard against stale entries.
+- Maximum allowed time from revocation request until all enforcement points reject calls.
 
-## 14. Tài khoản dịch vụ và quyền của workload cũng có vòng đời
+## 14. Service Accounts and Workload Permissions Also Have Lifecycles
 
-Không chỉ người dùng có thời điểm hiệu lực. **Service account**, workload identity, API key và secret cần được gắn với **mục đích và thời gian sử dụng**.
+Humans are not the only identities with effective windows. **Service accounts**, workload identities, API keys, and secrets must tie to a **purpose and usage period**.
 
-Ví dụ:
+Examples:
 
-| Danh tính phi con người | Quyền hợp lệ | Điều kiện thời gian |
+| Non-Human Identity | Valid Access | Timing Condition |
 | --- | --- | --- |
-| Job backup hằng đêm | Đọc nguồn, ghi đúng bucket lưu trữ | Credential chỉ dùng trong khoảng cần thiết nếu cơ chế hỗ trợ. |
-| Pipeline triển khai | Deploy vào môi trường staging | Quyền theo phiên pipeline hoặc lần triển khai đã phê duyệt. |
-| Tác vụ migration | Ghi schema trong cửa sổ bảo trì | Quyền tạm hết hạn khi migration xong. |
-| Tích hợp nhà thầu | Gọi API trong hợp đồng dịch vụ | Hết hạn cùng hợp đồng và được thu hồi khi chấm dứt. |
-| Job bảo trì đặc quyền | Thay đổi cấu hình sản xuất | JIT, giới hạn tài nguyên và thời hạn. |
+| Nightly backup job | Read sources, write to designated backup bucket | Credentials usable only during required window if supported. |
+| Deployment pipeline | Deploy to staging | Access scoped to pipeline session or approved deployment run. |
+| Migration task | Write schema during maintenance window | Temporary rights expire when migration finishes. |
+| Contractor integration | Call API under service agreement | Expires with contract and revoked upon termination. |
+| Privileged maintenance job | Alter production config | JIT, resource-scoped, and time-bounded. |
 
-Các thực hành hữu ích:
+Useful practices:
 
-- Ưu tiên **credential ngắn hạn, tự cấp theo workload identity/federation** nếu hạ tầng hỗ trợ.
-- Theo dõi owner và ngày rà soát của từng tài khoản dịch vụ.
-- Thu hồi secret/API key khi workload ngừng hoạt động hoặc chuyển owner.
-- Không dùng chung tài khoản dịch vụ quyền cao cho nhiều job với vòng đời khác nhau.
-- Tách điều kiện hết hạn của **credential** khỏi thời hạn của **permission**: secret còn sử dụng được không có nghĩa policy phải cho phép mọi tài nguyên.
+- Prefer **short-lived, auto-issued credentials via workload identity/federation** where infrastructure supports it.
+- Track owner and review dates for every service account.
+- Revoke secrets/API keys when workloads retire or owners change.
+- Do not share high-privilege service accounts across jobs with differing lifecycles.
+- Separate **credential** expiration from **permission** validity: a non-expired secret does not mean policy should permit every resource.
 
-Đối với token hoặc secret đã lộ, việc đợi tới thời điểm hết hạn định kỳ có thể không đủ. Quy trình phải hỗ trợ thu hồi/rotation khẩn cấp và kiểm tra các dịch vụ phụ thuộc.
+For exposed tokens or secrets, waiting for scheduled expiration is insufficient. Workflows must support emergency revocation/rotation and checks on dependent services.
 
-## 15. Các biên thời gian cần thử nghiệm
+## 15. Time Boundaries to Test
 
-### 15.1. Thời điểm bằng mốc hết hạn
+### 15.1. Exact Expiration Boundary
 
-Với quy ước khoảng nửa mở `[from, until)`, yêu cầu ở:
+Under the half-open `[from, until)` convention, requests at:
 
 - `from - 1 ms` → **DENY**.
-- `from` → **ALLOW** nếu mọi điều kiện khác hợp lệ.
-- `until - 1 ms` → **ALLOW** nếu mọi điều kiện khác hợp lệ.
+- `from` → **ALLOW** if all other conditions hold.
+- `until - 1 ms` → **ALLOW** if all other conditions hold.
 - `until` → **DENY**.
 
-Hệ thống phải thống nhất độ phân giải thời gian; không nên trộn so sánh theo ngày (date) với instant UTC rồi vô tình gia hạn quyền thêm một ngày.
+Systems must standardize time resolution; never mix date-only comparisons with UTC instants and accidentally extend access by a day.
 
-### 15.2. Múi giờ và lịch địa phương
+### 15.2. Timezones and Local Schedules
 
-Ví dụ, một quyền “hết hạn cuối ngày 31/12 tại Việt Nam” cần được chuyển đúng sang UTC theo quy ước của tổ chức. Không nên lưu chuỗi `2026-12-31 23:59:59` thiếu thông tin múi giờ rồi để mỗi dịch vụ tự diễn giải.
+For example, access "expiring end-of-day Dec 31 in Vietnam" must be accurately converted to UTC per organizational convention. Avoid storing naive `2026-12-31 23:59:59` strings without timezone metadata and letting each service guess.
 
-Với địa điểm có **giờ mùa hè (DST)**, giờ địa phương có thể bị lặp hoặc không tồn tại vào ngày đổi giờ. Khi lập lịch ở nhiều quốc gia, cần dùng múi giờ IANA phù hợp, chuyển thành instant cụ thể theo quy tắc đã thống nhất, và kiểm thử ngày chuyển DST.
+In regions observing **Daylight Saving Time (DST)**, local wall-clock times can repeat or be skipped on transition days. When scheduling internationally, use proper IANA timezones, resolve to exact instants consistently, and test DST transitions.
 
-### 15.3. Đồng hồ lệch và downtime
+### 15.3. Clock Skew and Downtime
 
-Kiểm thử thêm:
+Additional test cases:
 
-1. IdP và ứng dụng lệch đồng hồ gần ngưỡng cho phép.
-2. Sự kiện thu hồi tới muộn sau mốc hiệu lực.
-3. Webhook gửi trùng ba lần.
-4. Sự kiện Mover cũ đến sau Leaver mới.
-5. Công việc đã xếp lịch kích hoạt chạy khi ngày bắt đầu đã bị hoãn.
-6. Hệ thống đích tạm không khả dụng rồi khôi phục.
-7. Phiên/token được tạo trước mốc thu hồi vẫn chưa hết hạn.
-8. Một job nền đang chạy khi quyền bị thu hồi.
-9. Hai yêu cầu gia hạn và hủy quyền xảy ra sát nhau.
-10. Một tài khoản được tuyển lại sau khi đã deprovision hoàn toàn.
+1. IdP and app clocks skewed near tolerance limits.
+2. Revocation event arriving late after effective cutoff.
+3. Webhook delivered three times.
+4. Old Mover event arriving after newer Leaver event.
+5. Scheduled activation job firing after start date was postponed.
+6. Target system temporarily unavailable, then recovering.
+7. Pre-revocation sessions/tokens not yet expired.
+8. Background job running when permission is revoked.
+9. Renewal and revocation requests arriving nearly simultaneously.
+10. Account rehired after full deprovisioning.
 
-Trong kiểm thử tự động, nên sử dụng **đồng hồ có thể điều khiển (injected clock/fake clock)** để kiểm tra ranh giới thời gian một cách xác định, không phụ thuộc việc chờ thời gian thực.
+In automated tests, use a **controllable clock (injected/fake clock)** to test time boundaries deterministically without sleeping for real wall-clock time.
 
-## 16. Đo lường khả năng thu hồi đúng thời điểm
+## 16. Measuring Timely Revocation
 
-### 16.1. Các chỉ số vận hành
+### 16.1. Operational Metrics
 
-| Chỉ số | Định nghĩa thực dụng | Ý nghĩa |
+| Metric | Practical Definition | Meaning |
 | --- | --- | --- |
-| **Thời gian từ hiệu lực Leaver tới chặn truy cập** | `confirmedBlockAt - effectiveAt` theo từng hệ thống trong phạm vi. | Đo cửa sổ truy cập tồn dư thực tế. |
-| **Tỷ lệ thu hồi đúng hạn** | Sự kiện được xác nhận thu hồi trước hạn chính sách / tổng sự kiện cần thu hồi. | Đánh giá năng lực đáp ứng mốc thời gian. |
-| **Số quyền tạm đã quá hạn nhưng còn hoạt động** | Entitlement `validUntil < now` vẫn có thể sử dụng. | Phát hiện lỗi JIT và cleanup. |
-| **Tỷ lệ hệ thống đích xác nhận deprovision** | Hệ thống đã xác minh trạng thái mới / tổng hệ thống phải xử lý. | Đánh giá mức bao phủ của Leaver. |
-| **Số phiên/token còn hiệu lực sau thu hồi** | Các đường truy cập được quan sát sau mốc chấm dứt. | Phát hiện điểm yếu của logout/revocation. |
-| **Độ trễ đồng bộ sự kiện JML** | Khoảng giữa event time và processing/confirmation time. | Tìm điểm nghẽn HRIS, queue, SCIM hoặc ứng dụng. |
-| **Tỷ lệ quyền ngoại lệ được gia hạn hợp lệ** | Quyền được gia hạn với phê duyệt mới / tổng quyền kéo dài qua hạn. | Ngăn gia hạn âm thầm. |
+| **Leaver effective-to-block latency** | `confirmedBlockAt - effectiveAt` per in-scope system. | Measures actual residual access window. |
+| **On-time revocation rate** | Events confirmed revoked within policy SLA / total revocation events. | Evaluates timeliness capability. |
+| **Expired temporary grants still active** | Entitlements with `validUntil < now` still usable. | Surfaces JIT and cleanup failures. |
+| **Target deprovision confirmation rate** | Systems with verified new state / total systems to process. | Evaluates Leaver coverage. |
+| **Post-revocation active sessions/tokens** | Access paths observed after termination cutoff. | Exposes logout/revocation gaps. |
+| **JML event sync latency** | Gap between event time and processing/confirmation time. | Pinpoints HRIS, queue, SCIM, or app bottlenecks. |
+| **Properly renewed exception rate** | Exceptions extended with fresh approval / total extended past initial end. | Prevents silent extensions. |
 
-Khi tính toán, phải quy định cách xử lý **mốc âm** (thu hồi trước khi chính thức hết hiệu lực), **dữ liệu chưa xác nhận** và khác biệt giữa “API báo thành công” với “truy cập thực tế bị chặn”. Các quyền nhạy cảm có thể cần ngưỡng đáp ứng chặt hơn quyền thông thường theo chính sách nội bộ.
+Calculations must specify how **negative durations** (revocation ahead of formal cutoff), **unconfirmed data**, and the gap between "API returned success" and "actual access blocked" are handled. Sensitive privileges may require stricter SLAs than standard access per internal policy.
 
-### 16.2. Nhật ký và bằng chứng kiểm toán
+### 16.2. Logs and Audit Evidence
 
-Một sự kiện quản lý vòng đời nên lưu ít nhất:
+A lifecycle event should store at minimum:
 
-- Subject ID, nguồn có thẩm quyền, event ID, event type và source version.
-- `occurredAt`, `effectiveAt`, `receivedAt`, `processedAt` và `confirmedAt` khi có.
-- Trạng thái trước/sau, entitlement/resource scope, hệ thống đích.
-- Người hoặc dịch vụ yêu cầu, người phê duyệt, lý do và ticket liên quan.
-- Kết quả từng thao tác, mã lỗi, trạng thái retry và hậu kiểm.
-- Correlation ID nối xuyên HRIS, IdP, provisioning và ứng dụng.
+- Subject ID, authoritative source, event ID, event type, and source version.
+- `occurredAt`, `effectiveAt`, `receivedAt`, `processedAt`, and `confirmedAt` when available.
+- Before/after states, entitlement/resource scope, target system.
+- Requesting actor or service, approver, reason, and related ticket.
+- Per-step outcome, error codes, retry status, and post-verification.
+- Correlation ID spanning HRIS, IdP, provisioning, and applications.
 
-Không đưa mật khẩu, access token, khóa bí mật hoặc hồ sơ cá nhân nhạy cảm vào log. Giữ và bảo vệ bản ghi theo chính sách pháp lý và yêu cầu kiểm toán áp dụng.
+Never log passwords, access tokens, secret keys, or sensitive personal records. Retain and protect logs per applicable legal and audit requirements.
 
-## 17. Anti-pattern và hướng cải thiện
+## 17. Anti-Patterns and Improvements
 
-| Sai lầm | Hệ quả | Cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Tạo tài khoản sớm và tự cho phép dùng ngay | Người chưa bắt đầu làm việc đã truy cập dữ liệu. | Tách pre-provisioning khỏi thời điểm kích hoạt. |
-| Chỉ lưu ngày mà không có múi giờ | Quyền hết hạn sai giờ, đặc biệt hệ thống toàn cầu. | Chuẩn hóa instant và quy ước timezone rõ ràng. |
-| Giữ role cũ sau Mover vô thời hạn | Tích lũy quyền truy cập tồn dư. | Tính lại quyền mục tiêu, gỡ quyền cũ, ngoại lệ có hạn. |
-| Gia hạn JIT tự động khi người dùng đăng nhập | Quyền tạm thành quyền thường xuyên. | Bắt buộc yêu cầu và phê duyệt gia hạn mới. |
-| Coi khóa IdP là thu hồi toàn bộ | Token, phiên và tài khoản local vẫn dùng được. | Thu hồi đa kênh, readback từ ứng dụng đích. |
-| Coi phản hồi SCIM thành công là đã chặn được mọi thao tác | Chưa tính đến phiên cũ, token và sự chậm cập nhật. | Định nghĩa hậu điều kiện và xác minh theo từng ứng dụng. |
-| Không kiểm soát thứ tự sự kiện | Sự kiện cũ vô tình khôi phục tài khoản vừa khóa. | Version, idempotency, kiểm tra trạng thái trước thao tác. |
-| Chỉ kiểm tra quyền lúc tạo job | Job có thể thực thi sau khi quyền đã hết. | Xác định chính sách kiểm tra lại lúc thực thi. |
-| Cache ALLOW kéo dài không có invalidation | Quyền đã thu hồi vẫn được chấp nhận. | TTL theo rủi ro, invalidation và kiểm tra đủ mới. |
-| Tài khoản dịch vụ không có ngày rà soát | Credential và quyền tồn tại sau khi workload ngừng. | Owner, lifecycle, credential ngắn hạn và cleanup. |
+| Pre-creating accounts and enabling immediate use | Workers access data before starting. | Separate pre-provisioning from activation time. |
+| Storing dates without timezones | Access expires at wrong hours, especially globally. | Standardize on instants and clear timezone rules. |
+| Keeping old roles indefinitely after Mover | Privilege creep. | Recompute desired access, remove old roles, use time-bounded exceptions. |
+| Auto-extending JIT on every user login | Temporary rights become permanent. | Require fresh renewal requests and approvals. |
+| Treating IdP lock as full revocation | Tokens, sessions, and local accounts stay active. | Multi-channel revocation, readback from target apps. |
+| Treating SCIM success as blocking all operations | Ignores existing sessions, tokens, and sync lag. | Define post-conditions and verify per application. |
+| Not controlling event order | Stale events inadvertently re-enable locked accounts. | Versioning, idempotency, state checks prior to action. |
+| Checking permissions only at job creation | Jobs execute after access expired. | Define re-verification policy at execution time. |
+| Long ALLOW caches without invalidation | Revoked access remains accepted. | Risk-based TTLs, invalidation, freshness checks. |
+| Service accounts lacking review dates | Credentials and access outlive retired workloads. | Owners, lifecycles, short-lived credentials, cleanup. |
 
-## 18. Tình huống thực hành
+## 18. Practical Scenarios
 
-### Tình huống A – Nhân viên bắt đầu làm việc muộn hơn dự kiến
+### Scenario A – Employee Starts Later Than Planned
 
-HRIS ban đầu ghi ngày bắt đầu 01/12, sau đó đổi sang 08/12. Job cấp quyền được tạo từ lịch cũ và vẫn chạy lúc 08:00 ngày 01/12.
+HRIS initially sets start date to Dec 1, then changes it to Dec 8. A provisioning job scheduled from the old event still runs at 08:00 on Dec 1.
 
-**Câu hỏi:** Những kiểm soát nào cần bổ sung?
+**Question:** What controls are missing?
 
-**Gợi ý:** Lịch kích hoạt phải ràng buộc với phiên bản trạng thái có thẩm quyền và xác minh lại `effectiveStartAt` ngay trước khi mở quyền. Khi ngày bắt đầu đổi, phải cập nhật hoặc vô hiệu hóa lịch cũ.
+**Hint:** Activation schedules must bind to authoritative state versions and re-verify `effectiveStartAt` right before enabling access. When the start date shifts, update or cancel the old schedule.
 
-### Tình huống B – Leaver nhưng JWT vẫn còn hiệu lực
+### Scenario B – Leaver Yet JWT Remains Valid
 
-Một nhân viên nghỉ lúc 18:00. IdP bị khóa lúc 18:00:03 nhưng một API vẫn cho phép yêu cầu mang access token đã phát lúc 17:55 và hết hạn 18:10.
+An employee leaves at 18:00. The IdP locks at 18:00:03, yet an API still accepts requests carrying an access token issued at 17:55 expiring at 18:10.
 
-**Câu hỏi:** Lỗi nằm ở đâu, và có thể giảm cửa sổ rủi ro như thế nào?
+**Question:** Where is the gap, and how can the exposure window be reduced?
 
-**Gợi ý:** Token còn hợp lệ về chữ ký và thời gian nhưng thông tin trạng thái danh tính/quyền tại API đã cũ. Cân nhắc token ngắn hạn, kiểm tra trạng thái hoặc introspection phù hợp, thu hồi phiên/token, chặn tại hệ thống đích và xử lý cache. Kiểm tra hành vi thực tế của từng ứng dụng.
+**Hint:** The token remains valid in signature and expiry, while identity/permission state at the API is stale. Consider shorter token lifetimes, status checks or appropriate introspection, session/token revocation, target-system blocks, and cache handling. Test actual per-application behavior.
 
-### Tình huống C – Quyền đặc quyền 30 phút
+### Scenario C – 30-Minute Privileged Access
 
-Một kỹ sư được duyệt role quản trị sản xuất từ 10:00 đến 10:30. Lúc 10:29 kỹ sư mở phiên shell kéo dài đến 11:15. Từ 10:30, giao diện IAM đã hiển thị role hết hạn.
+An engineer is approved for a production admin role from 10:00 to 10:30. At 10:29 the engineer opens a shell session that stays active until 11:15. From 10:30 onward, the IAM UI shows the role as expired.
 
-**Câu hỏi:** Đã đạt mục tiêu đúng thời điểm chưa?
+**Question:** Has the right-time goal been met?
 
-**Gợi ý:** Chưa thể kết luận. Phải xác minh quyền hiệu lực trong phiên shell, hành động sau 10:30, cách PAM/hệ điều hành xử lý phiên/credential và bằng chứng thực thi mốc hết hạn.
+**Hint:** Cannot conclude yet. Verify effective privileges inside the shell session, actions taken after 10:30, how PAM/the OS handles active sessions/credentials, and enforcement evidence at expiration.
 
-### Tình huống D – Sự kiện đến sai thứ tự
+### Scenario D – Out-of-Order Events
 
-Sự kiện `TERMINATED(version=51)` đã xử lý xong, sau đó queue trả lại `MOVED(version=50)` chứa trạng thái `ACTIVE`.
+`TERMINATED(version=51)` was processed, then the queue redelivers `MOVED(version=50)` carrying status `ACTIVE`.
 
-**Câu hỏi:** Làm gì để không mở lại quyền?
+**Question:** How do we prevent re-opening access?
 
-**Gợi ý:** Kiểm tra source version trên cùng chủ thể, bỏ qua hoặc ghi nhận sự kiện cũ, đồng thời không cho job đã xếp lịch cũ khôi phục trạng thái. Các lần rehire cần sự kiện và quy trình hợp lệ riêng.
+**Hint:** Check source version per subject, ignore or log stale events, and prevent old scheduled jobs from restoring state. Rehires require their own valid event and approval flow.
 
-### Tình huống E – Job nền sau khi bị thu hồi
+### Scenario E – Background Job After Revocation
 
-Người dùng yêu cầu xuất báo cáo lúc 14:00, có quyền hợp lệ. Job tới 14:25 mới chạy; quyền xuất dữ liệu bị thu hồi lúc 14:10.
+A user requests a report export at 14:00 while holding valid access. The job runs at 14:25; export rights were revoked at 14:10.
 
-**Câu hỏi:** Nên từ chối hay thực hiện?
+**Question:** Should it deny or execute?
 
-**Gợi ý:** Quyết định tùy chính sách nghiệp vụ: nếu yêu cầu quyền phải còn hiệu lực lúc thực thi, job phải kiểm tra lại và từ chối; nếu nghiệp vụ sử dụng một ủy quyền tác vụ đã phê duyệt độc lập, cần snapshot giới hạn, thời hạn, phạm vi và bằng chứng. Không để job tự chạy bằng quyền admin rộng.
+**Hint:** Depends on business policy: if access must remain valid at execution time, the job must re-check and deny; if the business treats an approved task as an independent authorization, capture a bounded, time-limited, scoped snapshot with evidence. Never run jobs under broad admin privileges.
 
-## 19. Checklist thiết kế thực tế
+## 19. Practical Design Checklist
 
-Trước khi triển khai một luồng truy cập có giới hạn thời gian, nhóm thiết kế nên xác nhận:
+Before deploying a time-bounded access flow, the design team should confirm:
 
-- [ ] Biết rõ **nguồn dữ liệu có thẩm quyền** và mốc hiệu lực của Joiner/Mover/Leaver.
-- [ ] Tách thời điểm tạo tài khoản khỏi thời điểm mở quyền.
-- [ ] Có quy tắc cho entitlement, role, resource và phiên, kể cả quyền tạm/JIT.
-- [ ] Mốc `validFrom`, `validUntil` có timezone và quy ước ranh giới nhất quán.
-- [ ] Xác định cơ chế xử lý sự kiện đến trễ, trùng, sai thứ tự và job đã xếp lịch.
-- [ ] Biết các đường truy cập không phụ thuộc IdP: session cục bộ, PAT, key, SSH, VPN, share link.
-- [ ] Có hậu kiểm trạng thái ứng dụng đích sau mỗi lệnh thu hồi quan trọng.
-- [ ] Xác định cách xử lý quyền giữa lúc API/job đang thực thi.
-- [ ] Có ngưỡng thời gian thu hồi, cảnh báo sự cố và owner chịu trách nhiệm.
-- [ ] Lưu đủ dấu thời gian và bằng chứng để đo **trễ thu hồi thực tế**.
+- [ ] **Authoritative data sources** and effective timestamps for Joiner/Mover/Leaver are clearly known.
+- [ ] Account creation time is separated from access activation time.
+- [ ] Time rules exist for entitlements, roles, resources, and sessions, including temporary/JIT grants.
+- [ ] `validFrom` and `validUntil` have explicit timezones and consistent boundary semantics.
+- [ ] Mechanisms handle late, duplicate, out-of-order events, and stale scheduled jobs.
+- [ ] Non-IdP access paths are cataloged: local sessions, PATs, keys, SSH, VPN, share links.
+- [ ] Post-verification of target application state runs after every critical revocation.
+- [ ] Behavior is defined when access changes mid-execution for APIs/jobs.
+- [ ] Revocation SLAs, incident alerts, and accountable owners exist.
+- [ ] Sufficient timestamps and evidence are stored to measure **actual revocation latency**.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-“**Đúng thời điểm**” là tính hợp lệ theo thời gian của **danh tính, quan hệ công việc, quyền truy cập, tài nguyên và phiên đang sử dụng**. Trong vòng đời JML, Joiner không được kích hoạt quá sớm, Mover không được giữ quyền cũ quá lâu, và Leaver phải được thu hồi theo mốc hiệu lực cùng bằng chứng xác nhận từ hệ thống đích.
+"**Right time**" is the temporal validity of **identity, work relationship, access rights, resources, and active sessions**. Across the JML lifecycle, Joiner must not activate too early, Mover must not retain old permissions too long, and Leaver must revoke at the effective cutoff with confirmation evidence from target systems.
 
-IdP và SSO giúp quản lý danh tính và phiên, SCIM giúp đồng bộ tài khoản, RBAC/ABAC xác định điều kiện truy cập, JIT giới hạn đặc quyền, còn kiểm toán giúp đo được độ trễ và phần truy cập tồn dư. Một thiết kế đúng cần trả lời: **“Quyền có hiệu lực từ khi nào, hết hiệu lực khi nào, ai quyết định, hệ thống nào thực thi, và tại thời điểm nào chúng ta đã xác nhận không thể tiếp tục sử dụng?”**
+IdP and SSO manage identities and sessions, SCIM syncs accounts, RBAC/ABAC define access rules, JIT constrains privileges, and auditing measures latency and residual access. A sound design must answer: **When does access take effect, when does it expire, who decides, which system enforces it, and at what exact time did we verify it can no longer be used?**

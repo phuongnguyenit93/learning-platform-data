@@ -1,67 +1,67 @@
-# Changed path test: kiểm thử HMAC khi đường dẫn HTTP bị thay đổi
+# Changed path test: testing HMAC when the HTTP path is modified
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client xác thực HTTP request bằng **HMAC với shared secret**. Hai phía phải thống nhất cách xây dựng **canonical request** từ phương thức HTTP, URI, header hoặc body theo hợp đồng ký. Server xác minh chữ ký, kiểm tra timestamp/nonce chống replay, chọn key version đang hợp lệ khi rotation, sau đó mới xét quyền truy cập.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, the client authenticates HTTP requests using **HMAC with a shared secret**. Both sides must agree on how to construct the **canonical request** from the HTTP method, URI, headers, or body according to the signing contract. The server verifies the signature, checks timestamp/nonce against replay, selects a valid key version during rotation, and only then evaluates access permissions.
 
-**Changed path test** là phép kiểm thử bảo đảm rằng chữ ký được tạo cho một đường dẫn HTTP **không thể bị tái sử dụng để xác thực request đến đường dẫn khác**, nếu path nằm trong hợp đồng ký.
+The **Changed path test** ensures that a signature generated for one HTTP path **cannot be reused to authenticate a request to a different path**, whenever the path is part of the signing contract.
 
-Ví dụ client có quyền gửi:
+For example, a client is authorized to send:
 
 ```http
 GET /api/orders/42 HTTP/1.1
 X-Key-Id: client-test-v1
 X-Request-Timestamp: 2026-11-28T03:00:00Z
 X-Request-Nonce: nonce-unique-42
-X-Signature: <HMAC_cho_GET_/api/orders/42>
+X-Signature: <HMAC_for_GET_/api/orders/42>
 ```
 
-Sau khi chữ ký được tạo, một bên trung gian thay request target thành:
+After the signature is generated, an intermediary changes the request target to:
 
 ```http
 GET /api/orders/43 HTTP/1.1
 X-Key-Id: client-test-v1
 X-Request-Timestamp: 2026-11-28T03:00:00Z
 X-Request-Nonce: nonce-unique-42
-X-Signature: <VAN_GIU_HMAC_cho_GET_/api/orders/42>
+X-Signature: <KEEP_HMAC_for_GET_/api/orders/42>
 ```
 
-Nếu hợp đồng ký bảo vệ path, server phải dựng canonical request cho path **thực sự được yêu cầu** và phát hiện chữ ký không khớp. Request bị từ chối **trước khi controller/service thực hiện nghiệp vụ**. Đối với API HMAC stateless, phản hồi thường là `401 Unauthorized` theo error contract.
+If the signing contract protects the path, the server must build the canonical request for the **actually requested path** and detect the signature mismatch. The request is rejected **before the controller/service executes any business logic**. For stateless HMAC APIs, the response is typically `401 Unauthorized` per the error contract.
 
-Bài này giúp người học:
+This lesson enables learners to:
 
-1. Xác định chính xác phần path nằm trong canonical request.
-2. Thiết kế **positive control, negative test và mutation test** để chứng minh path được bảo vệ bằng HMAC.
-3. Tránh test “đỗ giả” vì nonce bị replay, route không tồn tại hoặc filter chưa được gọi.
-4. Phân biệt thay path với thay query, host, context path, percent encoding và gateway rewrite.
-5. Viết test trên Java/Spring Security Servlet hoặc Spring WebFlux, sau đó chạy end-to-end qua proxy/gateway.
-6. Giữ đúng ranh giới **authentication ≠ authorization**, chống replay và key rotation trong bài test.
+1. Identify the exact path portion included in the canonical request.
+2. Design **positive controls, negative tests, and mutation tests** proving the path is protected by HMAC.
+3. Avoid "false-passing" tests caused by nonce replay, missing routes, or bypassed filters.
+4. Distinguish path changes from changes to query, host, context path, percent encoding, and gateway rewrites.
+5. Write tests in Java/Spring Security Servlet or Spring WebFlux, then run them end-to-end through a proxy/gateway.
+6. Maintain the proper boundary of **authentication ≠ authorization**, anti-replay, and key rotation in tests.
 
-## 2. Threat model: tại sao thay một path có thể gây nguy hiểm?
+## 2. Threat model: why can changing a path be dangerous?
 
-Một HTTP request có thể mang cùng body, cùng key ID và cùng signature nhưng lại đi đến **tài nguyên khác** chỉ vì path được thay:
+An HTTP request can carry the exact same body, key ID, and signature yet reach a **different resource** simply because the path was altered:
 
-| Request đã ký | Request bị sửa | Nguy cơ nếu HMAC không bảo vệ path |
+| Signed request | Modified request | Risk if HMAC does not protect the path |
 | --- | --- | --- |
-| `GET /api/orders/42` | `GET /api/orders/43` | Đọc đơn hàng khác |
-| `POST /api/payments/preview` | `POST /api/payments/execute` | Từ thao tác xem trước sang thao tác có side effect |
+| `GET /api/orders/42` | `GET /api/orders/43` | Reading another order |
+| `POST /api/payments/preview` | `POST /api/payments/execute` | Escalating from preview to an action with side effects |
 | `POST /api/tenant-a/orders` | `POST /api/tenant-b/orders` | Cross-tenant target confusion |
-| `PUT /api/users/101` | `PUT /api/users/102` | Cập nhật sai tài khoản |
-| `POST /v1/transfer` | `POST /v2/transfer` | Chuyển sang API version có semantics khác |
-| `GET /api/data/export-summary` | `GET /api/data/export-full` | Đổi phạm vi dữ liệu được yêu cầu |
+| `PUT /api/users/101` | `PUT /api/users/102` | Updating the wrong account |
+| `POST /v1/transfer` | `POST /v2/transfer` | Switching to an API version with different semantics |
+| `GET /api/data/export-summary` | `GET /api/data/export-full` | Expanding the scope of requested data |
 
-HMAC không chỉ xác minh “client biết shared secret”. Nó cần liên kết chứng cứ mật mã với **request target cụ thể**. Nếu server chỉ ký method + body mà bỏ path, một chữ ký có thể được áp cho những route khác có cùng method và payload. Khi đó việc phân quyền vẫn có thể ngăn nhiều hành vi, nhưng hệ thống đã đánh mất một bảo đảm toàn vẹn quan trọng.
+HMAC does not merely verify "the client knows the shared secret." It must bind the cryptographic proof to the **specific request target**. If the server signs only method + body while omitting path, a single signature can be applied to other routes sharing the same method and payload. Authorization might still prevent many actions, yet the system loses a vital integrity guarantee.
 
-**Không nhầm lẫn hai lớp:**
+**Do not confuse the two layers:**
 
-- **Authentication/message integrity:** path hiện tại có khớp path được client ký không?
-- **Authorization:** một client đã được xác thực có quyền đọc/sửa tài nguyên ở path đó không?
+- **Authentication/message integrity:** does the current path match the path signed by the client?
+- **Authorization:** does an authenticated client have permission to read/modify the resource at that path?
 
-Ngay cả khi chữ ký được tạo đúng cho `/api/orders/43`, client vẫn có thể bị trả `403` nếu không được phép truy cập order 43. Ngược lại, quyền đọc order 43 không khiến một chữ ký cũ dành cho order 42 trở thành hợp lệ.
+Even if a signature is validly computed for `/api/orders/43`, the client can still receive `403` if unauthorized to access order 43. Conversely, permission to read order 43 never makes an old signature generated for order 42 valid.
 
-## 3. Hợp đồng ký quyết định path nào được bảo vệ
+## 3. The signing contract determines which path is protected
 
-Không tồn tại một canonical request HMAC phổ quát áp dụng cho mọi API. Trong bài này, ta chọn **một hợp đồng minh họa**:
+There is no universal HMAC canonical request that applies to every API. In this lesson, we choose **an illustrative contract**:
 
 ```text
 HMAC-v1
@@ -73,9 +73,9 @@ TIMESTAMP
 NONCE
 ```
 
-Trong thực tế, mỗi dòng được ghép bằng một byte LF (`\n`); chữ `HMAC-v1` là contract/version marker. `CANONICAL_REQUEST_TARGET` bao gồm **path + query** theo quy tắc hợp đồng; không phải tên controller hay pattern `/api/orders/{id}`.
+In practice, each line is joined by a single LF byte (`\n`); `HMAC-v1` is the contract/version marker. `CANONICAL_REQUEST_TARGET` includes **path + query** per contract rules—never a controller name or route pattern like `/api/orders/{id}`.
 
-Với `GET /api/orders/42`, body rỗng, không có `Content-Type`, ví dụ chuỗi được ký có dạng:
+For `GET /api/orders/42` with an empty body and no `Content-Type`, the signed string looks like:
 
 ```text
 HMAC-v1
@@ -87,44 +87,44 @@ content-type:
 nonce-unique-42
 ```
 
-`<BASE64_SHA256_OF_ZERO_BYTES>` chỉ là placeholder giải thích; test fixture phải tính digest thật từ byte array rỗng. Trong request có body, server phải hash **đúng bytes nhận được**, không deserialize JSON rồi serialize lại nếu hợp đồng ký raw body.
+`<BASE64_SHA256_OF_ZERO_BYTES>` is only an explanatory placeholder; test fixtures must compute the real digest over an empty byte array. For requests with a body, the server must hash the **exact received bytes**, without deserializing JSON and re-serializing it if the contract signs the raw body.
 
-### 3.1. Raw path, decoded path và route pattern khác nhau
+### 3.1. Raw path, decoded path, and route pattern differ
 
-Trong Spring MVC và gateway, các API sau có thể biểu diễn path khác nhau:
+In Spring MVC and gateways, these APIs can represent the path differently:
 
-- `request.getRequestURI()` là URI path như container cung cấp, có thể bao gồm context path.
-- `request.getServletPath()` là phần servlet mapping; không mặc nhiên bằng request target công khai.
-- `request.getQueryString()` giữ phần query theo representation container quan sát được.
-- `@PathVariable String id` chứa giá trị đã được mapping/conversion xử lý.
-- `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE` có thể cho `/api/orders/{id}`, **không được dùng làm path ký** thay vì path request.
-- Trong WebFlux, `exchange.getRequest().getURI().getRawPath()` và `getRawQuery()` cho biểu diễn URI tại thời điểm WebFlux nhìn thấy request, có thể đã được proxy/framework biến đổi.
+- `request.getRequestURI()` is the URI path provided by the container, which may include the context path.
+- `request.getServletPath()` is the servlet mapping portion; not automatically equal to the public request target.
+- `request.getQueryString()` preserves the query in the representation observed by the container.
+- `@PathVariable String id` holds the value after mapping/conversion.
+- `HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE` may yield `/api/orders/{id}`, which **must never be used as the signed path** instead of the request path.
+- In WebFlux, `exchange.getRequest().getURI().getRawPath()` and `getRawQuery()` return the URI representation at the moment WebFlux sees the request, which proxies or frameworks may have already altered.
 
-Nếu client ký `/api/orders/42` nhưng service thay bằng pattern `/api/orders/{id}`, hai target 42 và 43 sẽ có cùng chuỗi pattern. Đây là lỗi canonicalization nghiêm trọng.
+If the client signs `/api/orders/42` while the service substitutes pattern `/api/orders/{id}`, targets 42 and 43 collapse to the same pattern string. That is a severe canonicalization defect.
 
-### 3.2. Test cần giữ nguyên những thành phần khác
+### 3.2. Tests must hold all other components fixed
 
-Trong **changed path test thuần túy**, chỉ biến đổi path **sau khi tạo chữ ký**:
+In a **pure changed path test**, modify only the path **after generating the signature**:
 
-| Thành phần | Request A (được ký) | Request B (được gửi) |
+| Component | Request A (signed) | Request B (sent) |
 | --- | --- | --- |
 | Method | `GET` | `GET` |
 | Path | `/api/orders/42` | `/api/orders/43` |
-| Query | Rỗng | Rỗng |
-| Content-Type | Rỗng | Rỗng |
-| Body bytes | Rỗng | Rỗng |
-| Key ID | `client-test-v1` | Giữ nguyên |
-| Timestamp | Còn hiệu lực | Giữ nguyên |
-| Nonce | Mới, chưa được gửi | Giữ nguyên |
-| Signature | HMAC cho `/api/orders/42` | **Giữ nguyên chữ ký này** |
+| Query | Empty | Empty |
+| Content-Type | Empty | Empty |
+| Body bytes | Empty | Empty |
+| Key ID | `client-test-v1` | Unchanged |
+| Timestamp | Valid | Unchanged |
+| Nonce | Fresh, not yet sent | Unchanged |
+| Signature | HMAC for `/api/orders/42` | **Keep this exact signature** |
 
-Không “sửa giúp” signature theo path mới ở negative case; nếu làm vậy, phép thử không còn chứng minh server phát hiện thay path.
+Do not "helpfully" recompute the signature for the new path in the negative case; doing so invalidates the test of path-change detection.
 
-## 4. Bộ ba kiểm thử tối thiểu: baseline, mutation và positive control
+## 4. Minimum test triad: baseline, mutation, and positive control
 
-Một test tốt có ba trường hợp độc lập:
+A strong test has three independent cases:
 
-### Case A — Baseline: ký và gửi cùng path
+### Case A — Baseline: sign and send the same path
 
 ```text
 signed_target = /api/orders/42
@@ -134,9 +134,9 @@ signature     = HMAC(signed_target, ...)
 expected      = authentication accepted
 ```
 
-Nếu fixture đủ authority và tài nguyên tồn tại, endpoint có thể trả `200`. Nếu không, test phải có cách quan sát rằng authentication đã thành công, phân biệt với authorization/404.
+If the fixture has sufficient authorities and the resource exists, the endpoint may return `200`. Otherwise, the test must have a way to observe that authentication succeeded, distinct from authorization/404.
 
-### Case B — Changed path: chữ ký cũ, target mới
+### Case B — Changed path: old signature, new target
 
 ```text
 signed_target = /api/orders/42
@@ -147,9 +147,9 @@ expected      = signature mismatch / 401
 side effect   = none
 ```
 
-**Fresh-B chưa từng được dùng trước đó.** Đây là chi tiết quan trọng: nếu dùng lại nonce từ Case A, verifier có thể chặn vì replay và test vẫn thấy `401` dù server bỏ path khỏi canonical request. Một assertion chỉ nhìn mã HTTP sẽ tạo **false positive**.
+**`fresh-B` has never been used before.** This detail is crucial: reusing the nonce from Case A lets the verifier block for replay, still producing `401` even if the server omits path from the canonical request. An assertion checking only HTTP status yields a **false positive**.
 
-### Case C — Positive control trên chính path mới
+### Case C — Positive control on the new path itself
 
 ```text
 signed_target = /api/orders/43
@@ -159,20 +159,20 @@ signature     = HMAC(signed_target, ...)
 expected      = authentication accepted
 ```
 
-Case C kiểm tra rằng `/api/orders/43` thật sự có handler, security matcher và credential hợp lệ. Nếu path mới không tồn tại hoặc bị deny bởi một policy độc lập, Case B trả `404`/`403` không thể chứng minh HMAC đã bảo vệ path.
+Case C verifies that `/api/orders/43` actually has a valid handler, security matcher, and credentials. If the new path does not exist or is denied by an independent policy, Case B returning `404`/`403` cannot prove HMAC protected the path.
 
-**Mỗi case cần một nonce độc lập và timestamp trong cửa sổ.** Đối với trường hợp B, không gửi baseline sử dụng nonce B trước rồi mới gửi mutated request. Nếu cần assert reason, dùng verifier spy/structured security event trong môi trường test để phân biệt `signature_mismatch` với `replay_detected` mà không lộ secret ra response.
+**Each case needs an independent nonce and an in-window timestamp.** For Case B, do not send a baseline using nonce B before sending the mutated request. To assert the failure reason, use a verifier spy or structured security event in the test environment to distinguish `signature_mismatch` from `replay_detected` without leaking secrets in responses.
 
-## 5. Thiết kế test oracle: thế nào là PASS?
+## 5. Designing the test oracle: what counts as PASS?
 
-Một negative test không nên coi “bất kỳ status không phải `200`” là PASS. Nên chứng minh bốn tầng:
+A negative test should not treat "any status other than `200`" as PASS. Prove four layers:
 
-1. **Đúng dữ liệu đầu vào:** signature thực sự được tạo cho path A nhưng HTTP request gửi đến path B; body/header/method/nonce giữ nguyên.
-2. **Đúng security chain:** request đến verifier HMAC thuộc security chain đã định, không bị 404 ở gateway hoặc firewall chặn trước khi verify theo cách che lỗi.
-3. **Đúng quyết định:** server phát hiện signature mismatch theo hợp đồng ký; trả `401` hoặc mã auth failure đã được API quy định.
-4. **Không có side effect:** controller/service/repository cho tài nguyên B không chạy, nonce không bị đánh dấu “accepted” trước khi signature được xác minh nếu thiết kế yêu cầu verify trước reserve.
+1. **Exact inputs:** the signature was genuinely produced for path A while the HTTP request targets path B; body/headers/method/nonce remain unchanged.
+2. **Correct security chain:** the request reaches the designated HMAC verifier in the security chain, rather than hitting a 404 at the gateway or a firewall rejection that masks bugs.
+3. **Correct decision:** the server detects a signature mismatch per the signing contract and returns `401` or the API-specified auth failure code.
+4. **Zero side effects:** controller/service/repository for resource B never run, and the nonce is not marked "accepted" prior to signature verification if the design verifies before reserving.
 
-Một test mạnh có thể quan sát test-only security outcome:
+A strong test can observe a test-only security outcome:
 
 ```text
 HTTP status                 = 401
@@ -182,11 +182,11 @@ orderService.invocations    = 0
 nonce_store.reserve_calls   = 0
 ```
 
-`nonce_store.reserve_calls = 0` chỉ là kỳ vọng đối với **pipeline có verify HMAC trước reserve nonce**, không phải một quy tắc bắt buộc cho mọi kiến trúc. Nếu implementation dùng thứ tự khác nhưng vẫn chống replay an toàn, test cần thay assertion phù hợp; không vì mục tiêu test mà tự áp một thứ tự sai hợp đồng.
+`nonce_store.reserve_calls = 0` applies specifically to a **pipeline that verifies HMAC before reserving the nonce**, not a universal mandate for all architectures. If an implementation uses another safe anti-replay ordering, adjust the assertion accordingly; never force an off-contract ordering purely for testing convenience.
 
-### 5.1. Không biến thông tin nội bộ thành response công khai
+### 5.1. Do not expose internal details in public responses
 
-Để tránh oracle cung cấp thông tin về key ID và tình trạng signature, phản hồi public thường chỉ có:
+To avoid creating an oracle revealing key IDs and signature states, public responses typically return only:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -196,13 +196,13 @@ WWW-Authenticate: HMAC realm="signed-api"
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-`HMAC` ở `WWW-Authenticate` là **scheme minh họa theo hợp đồng riêng**. Không mặc định có một chuẩn challenge HMAC chung cho tất cả dịch vụ. Lý do cụ thể `signature_mismatch` có thể được log/test trong môi trường tin cậy, không cần công bố cho người gửi.
+`HMAC` in `WWW-Authenticate` is an **illustrative scheme under a custom contract**. There is no universal default HMAC challenge across all services. The specific `signature_mismatch` reason can be logged/inspected in trusted environments without disclosing it to callers.
 
-## 6. Test signer Java: kiểm soát chính xác canonical bytes
+## 6. Java test signer: exact control over canonical bytes
 
-Để kiểm thử đáng tin, cần một bộ ký trong test fixture độc lập về dữ liệu đầu vào nhưng tuân theo **cùng đặc tả wire contract**. Không gọi trực tiếp method nội bộ của verifier để “xin” chữ ký mong đợi; cách làm đó có thể khiến cùng một bug canonicalization tồn tại ở cả signer và verifier mà test không phát hiện.
+Reliable testing requires a fixture signer independent in input control while following the **exact same wire contract specification**. Do not call internal verifier methods directly to "ask" for expected signatures; doing so allows a shared canonicalization bug in both signer and verifier to pass undetected.
 
-Ví dụ fixture Java 17 cho hợp đồng HMAC-v1 minh họa:
+Example Java 17 fixture for the illustrative HMAC-v1 contract:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -233,8 +233,8 @@ public final class HmacTestSigner {
         String bodyHash = Base64.getEncoder().encodeToString(
                 MessageDigest.getInstance("SHA-256").digest(rawBody));
 
-        // Đây là ví dụ hợp đồng: tên field, newline,
-        // query/header rules phải khớp tài liệu API.
+        // Contract example: field names, newlines, and
+        // query/header rules must match the API specification.
         String canonical = String.join("\n",
                 "HMAC-v1",
                 method.toUpperCase(java.util.Locale.ROOT),
@@ -262,28 +262,28 @@ public final class HmacTestSigner {
 }
 ```
 
-Ở đây `rawTarget` là path cộng query đúng như contract, ví dụ `/api/orders/42` hoặc `/api/orders/42?view=short`. `contentType` là `""` nếu header không có mặt và contract cho phép; nếu là JSON thì cần dùng đúng giá trị header đã được ký. `rawBody` chính là byte array gửi qua HTTP.
+Here `rawTarget` is path plus query strictly per contract, e.g., `/api/orders/42` or `/api/orders/42?view=short`. `contentType` is `""` if the header is absent and the contract permits; for JSON, use the exact header value signed. `rawBody` is the exact byte array transmitted over HTTP.
 
-Đừng hard-code secret production trong fixture. Test secret phải được cấp từ configuration dành riêng cho test, không log hoặc đưa vào screenshot/ticket. **Độc lập không có nghĩa cố ý dùng canonical format khác:** fixture và server phải tuân theo cùng đặc tả đã công bố, tốt nhất có golden vectors được kiểm tra qua client ở ngôn ngữ khác.
+Do not hardcode production secrets in fixtures. Test secrets must come from test-only configuration and never be logged or pasted into screenshots/tickets. **Independence does not mean inventing a different canonical format:** fixture and server must follow the same published specification, ideally backed by golden vectors cross-checked across clients in other languages.
 
-### 6.1. Đặt timestamp và nonce có kiểm soát
+### 6.1. Controlled timestamps and nonces
 
-Có thể dùng `Clock.fixed(...)` trong unit test để đánh giá cửa sổ thời gian một cách xác định; integration test có thể dùng thời gian hiện tại và nonce độc lập:
+Use `Clock.fixed(...)` in unit tests to evaluate time windows deterministically; integration tests can use current time and independent nonces:
 
 ```java
 String timestamp = Instant.now().toString();
 String nonce = "changed-path-" + UUID.randomUUID();
 ```
 
-Dạng timestamp và nonce phải khớp hợp đồng thật. Nếu server yêu cầu Unix epoch seconds, không dùng ISO-8601 chỉ vì `Instant.toString()` thuận tiện. Với unit test, fake `Clock` và fake nonce store giúp test tái lập được, không phải `Thread.sleep()` rồi mong hết TTL.
+Timestamp and nonce formats must match the real contract. If the server expects Unix epoch seconds, do not pass ISO-8601 simply because `Instant.toString()` is convenient. In unit tests, fake `Clock` and fake nonce stores make tests reproducible without `Thread.sleep()` waiting for TTL expiry.
 
-Không dùng cùng nonce giữa các case khi muốn chứng minh lỗi do path mutation.
+Never share the same nonce across cases when proving failure from path mutation.
 
-## 7. Test lõi bằng Spring MVC và MockMvc
+## 7. Core tests with Spring MVC and MockMvc
 
-Trong Spring Boot 3/Spring Security 6 Servlet stack, `MockMvc` có thể chạy request qua `SecurityFilterChain` cùng HMAC filter và controller. Dùng `@SpringBootTest` và `@AutoConfigureMockMvc` để kiểm thử integration; không tắt filters.
+In Spring Boot 3/Spring Security 6 Servlet stacks, `MockMvc` routes requests through `SecurityFilterChain`, the HMAC filter, and the controller. Use `@SpringBootTest` and `@AutoConfigureMockMvc` for integration tests; never disable filters.
 
-Ví dụ giả định có fixture `HmacTestSigner signer`, key test đã được đăng ký trong key store, route `GET /api/orders/{id}` cần HMAC và có service mock/spy để kiểm tra không có side effect. Các import và cấu hình fixture được lược:
+This example assumes an `HmacTestSigner signer` fixture, a test key registered in the key store, a route `GET /api/orders/{id}` requiring HMAC, and a mock/spy service verifying zero side effects. Imports and fixture setup are omitted:
 
 ```java
 @SpringBootTest
@@ -300,13 +300,13 @@ class ChangedPathHmacMvcIT {
 
         HmacTestSigner.SignedRequest signed = signer.sign(
                 "GET",
-                "/api/orders/42",  // Path được ký.
+                "/api/orders/42",  // Signed path.
                 "",
                 new byte[0],
                 timestamp,
                 nonce);
 
-        mvc.perform(get("/api/orders/43")  // Path gửi thật.
+        mvc.perform(get("/api/orders/43")  // Actual sent path.
                 .header("X-Key-Id", signed.keyId())
                 .header("X-Request-Timestamp", signed.timestamp())
                 .header("X-Request-Nonce", signed.nonce())
@@ -316,16 +316,16 @@ class ChangedPathHmacMvcIT {
 }
 ```
 
-Ví dụ minh họa cấu trúc integration test; `HmacTestSigner` phải được đăng ký làm bean dành riêng cho test hoặc được khởi tạo trong fixture. Endpoint, security matcher, header names và time format phải khớp hợp đồng ứng dụng.
+This illustrates integration test structure; `HmacTestSigner` must be registered as a test-only bean or instantiated in the fixture. Endpoints, security matchers, header names, and time format must match the application's contract.
 
-**Kiểm tra thêm:** gắn test-double cho order service/repository, assert nó không được gọi. Nếu dùng Mockito, có thể dùng `verifyNoInteractions(orderService)` sau negative request, nhưng nhớ reset fixture giữa các tests để invocation ở test khác không gây nhiễu.
+**Additional verification:** attach a test double for the order service/repository and assert it was never called. With Mockito, `verifyNoInteractions(orderService)` can follow the negative request, remembering to reset fixtures between tests so invocations from earlier tests do not interfere.
 
-### 7.1. Baseline và positive control
+### 7.1. Baseline and positive control
 
-Với cùng route, hai test bổ sung:
+On the same route, add two tests:
 
 ```java
-// Case A: ký /42 và gửi /42.
+// Case A: sign /42 and send /42.
 var a = signer.sign("GET", "/api/orders/42", "",
         new byte[0], freshTimestamp(), freshNonce());
 var resultA = mvc.perform(get("/api/orders/42")
@@ -333,9 +333,9 @@ var resultA = mvc.perform(get("/api/orders/42")
         .header("X-Request-Timestamp", a.timestamp())
         .header("X-Request-Nonce", a.nonce())
         .header("X-Signature", a.signature()));
-// Với fixture có dữ liệu + quyền đọc, kỳ vọng 200.
+// With seeded data + read permission, expect 200.
 
-// Case C: ký /43 và gửi /43.
+// Case C: sign /43 and send /43.
 var c = signer.sign("GET", "/api/orders/43", "",
         new byte[0], freshTimestamp(), freshNonce());
 var resultC = mvc.perform(get("/api/orders/43")
@@ -343,23 +343,23 @@ var resultC = mvc.perform(get("/api/orders/43")
         .header("X-Request-Timestamp", c.timestamp())
         .header("X-Request-Nonce", c.nonce())
         .header("X-Signature", c.signature()));
-// Với fixture có dữ liệu + quyền đọc, kỳ vọng 200.
+// With seeded data + read permission, expect 200.
 ```
 
-Đây là pseudocode Java có cú pháp gần thực tế; `freshTimestamp()` và `freshNonce()` là helper test chưa triển khai. Thực hành thật cần thêm `andExpect(status().isOk())` và verify service được gọi đúng tài nguyên. Nếu route được cố ý ẩn bằng `404` khi không có quyền, cần seed dữ liệu để positive control chứng minh **authentication đã thành công** một cách không mơ hồ.
+This is near-real Java pseudocode; `freshTimestamp()` and `freshNonce()` are unimplemented test helpers. Real tests should add `andExpect(status().isOk())` and verify the service is invoked for the right resource. If a route intentionally masks missing access as `404`, seed the data so positive controls unambiguously prove **authentication succeeded**.
 
-### 7.2. Không dùng path sai không khớp matcher
+### 7.2. Do not use a wrong path outside the security matcher
 
-Nếu route gốc là `/api/orders/42` nhưng route mutated thành `/public`, request có thể đi vào security chain khác hoặc route `permitAll`. Test đó hữu ích để tìm bug route bypass, nhưng **không thay thế** changed path test thuần túy giữa hai giá trị `/{id}` trong cùng phạm vi HMAC.
+If the original route is `/api/orders/42` while the mutated route is `/public`, the request might hit a different security chain or a `permitAll` route. That test is useful for finding route-bypass bugs, yet **does not replace** a pure changed-path test between two `/{id}` values within the same HMAC scope.
 
-Nên có hai nhóm test riêng:
+Maintain two separate test groups:
 
-- **Same protected route family:** `/api/orders/42` → `/api/orders/43` nhằm chứng minh path đã ký.
-- **Security boundary mutation:** `/api/orders/42` → `/admin/orders/42`, `/health` hoặc route context khác nhằm chứng minh chain/matcher không bị bypass theo policy.
+- **Same protected route family:** `/api/orders/42` → `/api/orders/43` to prove the path is signed.
+- **Security boundary mutation:** `/api/orders/42` → `/admin/orders/42`, `/health`, or another context path to prove chains/matchers cannot be bypassed by policy.
 
-## 8. Kiểm thử đơn vị canonicalizer: path có thực sự vào MAC input?
+## 8. Unit testing the canonicalizer: does path really enter MAC input?
 
-Trước integration test, test unit có thể kiểm tra rằng canonicalizer tạo dữ liệu khác khi chỉ thay path.
+Before integration tests, unit tests can check that the canonicalizer produces distinct bytes when only the path changes.
 
 ```java
 @Test
@@ -376,9 +376,9 @@ void canonicalBytesChangeWhenOnlyPathChanges() {
 }
 ```
 
-`CanonicalRequest` và `canonicalizer` là API ứng dụng giả định, không thuộc JDK. Đây là **test cần thiết nhưng chưa đủ**: hai chuỗi canonical khác nhau không đảm bảo verifier thật sự dùng đúng path khi tính HMAC. Integration test phải thử signature cũ trên path mới.
+`CanonicalRequest` and `canonicalizer` are hypothetical application APIs, not JDK types. This test is **necessary but insufficient**: two differing canonical byte arrays do not guarantee the real verifier extracts the right path when computing HMAC. Integration tests must submit the old signature against the new path.
 
-Một kiểm tra cryptographic độc lập:
+An independent cryptographic check:
 
 ```java
 byte[] key = testSecret();
@@ -388,53 +388,53 @@ String sig43 = signCanonical("GET", "/api/orders/43", key);
 assertNotEquals(sig42, sig43);
 ```
 
-Đoạn này minh họa helper test; không phải API sẵn có. Signature khác nhau là kỳ vọng từ HMAC trên hai thông điệp khác nhau; không cần in chữ ký ra log để quan sát.
+This snippet illustrates a test helper, not a built-in API. Distinct signatures are expected from HMAC over two distinct messages; there is no need to print signatures to logs to observe this.
 
-## 9. Mutation matrix: thay path theo nhiều cách
+## 9. Mutation matrix: changing the path in multiple ways
 
-Changed path không chỉ là đổi `42` thành `43`. Một số biến thể có thể được framework/proxy chuẩn hóa khác nhau; phải phân loại theo chính sách canonicalization:
+Changed path is not limited to swapping `42` for `43`. Some variants may be normalized differently by frameworks or proxies; classify them according to the canonicalization policy:
 
-| Biến thể | Request gốc | Request mutated | Cần chứng minh |
+| Variant | Original request | Mutated request | What must be proven |
 | --- | --- | --- | --- |
-| Thay path variable | `/api/orders/42` | `/api/orders/43` | Chữ ký cũ phải bị từ chối |
-| Thay segment cố định | `/api/orders/42` | `/api/users/42` | Không dùng signature của tài nguyên khác |
-| Thêm segment | `/api/orders/42` | `/api/orders/42/items` | Request target mới không được dùng signature cũ |
-| Bỏ segment | `/api/orders/42/items` | `/api/orders/42` | Không rút gọn path ngoài contract |
-| Trailing slash | `/api/orders/42` | `/api/orders/42/` | Chấp nhận hay từ chối phải theo canonical rule |
-| Case khác nhau | `/api/Orders/42` | `/api/orders/42` | Không tự lowercase path trừ khi contract nói vậy |
-| Duplicate slash | `/api/orders/42` | `/api//orders/42` | Framework/proxy normalization có kiểm soát |
-| Percent encoding | `/api/orders/%34%32` | `/api/orders/42` | Raw vs decoded policy phải nhất quán |
-| Encoded slash | `/api/files/a%2Fb` | `/api/files/a/b` | Không bypass path segment sau decode |
-| Dot segments | `/api/x/../orders/42` | `/api/orders/42` | Canonical normalization hoặc reject từ edge |
-| Matrix parameter | `/api/orders/42` | `/api/orders/42;v=2` | Contract/router có thống nhất không |
-| API version | `/v1/orders/42` | `/v2/orders/42` | Version path phải được bảo vệ |
-| Context path/prefix | `/public/api/orders/42` | `/api/orders/42` | Ký public hay internal target rõ ràng |
-| Unicode/UTF-8 | Path đã encode theo policy | Path codepoint/encoding khác | Không suy diễn normalization từ framework |
-| Path rỗng/root | `/api/orders/42` | `/` | Không bị chuyển vào anonymous policy ngoài ý muốn |
+| Change path variable | `/api/orders/42` | `/api/orders/43` | Old signature must be rejected |
+| Change fixed segment | `/api/orders/42` | `/api/users/42` | Cannot reuse signature of another resource type |
+| Add segment | `/api/orders/42` | `/api/orders/42/items` | New request target must reject old signature |
+| Remove segment | `/api/orders/42/items` | `/api/orders/42` | Path must not collapse outside contract |
+| Trailing slash | `/api/orders/42` | `/api/orders/42/` | Accept/reject must follow canonical rule |
+| Different casing | `/api/Orders/42` | `/api/orders/42` | Never auto-lowercase path unless contract specifies |
+| Duplicate slash | `/api/orders/42` | `/api//orders/42` | Controlled framework/proxy normalization |
+| Percent encoding | `/api/orders/%34%32` | `/api/orders/42` | Raw vs. decoded policy must be consistent |
+| Encoded slash | `/api/files/a%2Fb` | `/api/files/a/b` | No path-segment bypass after decoding |
+| Dot segments | `/api/x/../orders/42` | `/api/orders/42` | Canonical normalization or rejection at the edge |
+| Matrix parameter | `/api/orders/42` | `/api/orders/42;v=2` | Contract and router must agree |
+| API version | `/v1/orders/42` | `/v2/orders/42` | Versioned paths must be protected |
+| Context path/prefix | `/public/api/orders/42` | `/api/orders/42` | Clear contract on public vs. internal target |
+| Unicode/UTF-8 | Encoded path per policy | Different codepoint/encoding | Do not rely on implicit framework normalization |
+| Empty/root path | `/api/orders/42` | `/` | Never unintentionally fall into an anonymous policy |
 
-**Không ép mọi biến thể phải trả đúng `401`.** Servlet container, Spring Security HTTP firewall hoặc gateway có thể từ chối một raw path không hợp lệ bằng `400` trước khi HMAC verifier chạy. Trong trường hợp ấy, test thuộc nhóm **input normalization / routing boundary** và phải ghi rõ stage từ chối. Nếu yêu cầu chứng minh path nằm trong HMAC, chọn hai path hợp lệ cùng security route để verifier chắc chắn nhận request.
+**Do not force every variant to return `401`.** The servlet container, Spring Security HTTP firewall, or gateway may reject an invalid raw path with `400` before the HMAC verifier runs. In that case, the test belongs to **input normalization / routing boundary** and should record the rejection stage. When proving HMAC path binding specifically, choose two valid paths on the same security route so the verifier definitely processes the request.
 
-### 9.1. Percent encoding có thể tạo false positive/false negative
+### 9.1. Percent encoding can cause false positives/false negatives
 
-Ví dụ:
+Example:
 
 ```text
 /api/orders/%34%32
 /api/orders/42
 ```
 
-Hai biểu diễn này có thể dẫn đến cùng logical path variable sau URL decoding, nhưng **raw bytes khác nhau**. Có hai cách hợp đồng có thể chọn:
+These two forms may resolve to the same logical path variable after URL decoding, yet their **raw bytes differ**. A contract can choose one of two approaches:
 
-1. **Raw request target signing:** hai chuỗi khác nhau → HMAC khác; reusing signature phải fail.
-2. **Canonical decoded-and-reencoded target:** chúng có thể canonicalize thành một chuỗi giống nhau **nếu** contract và firewall cho phép; test phải kiểm tra chính xác quy tắc đó.
+1. **Raw request target signing:** the two strings differ → different HMACs; reusing the signature must fail.
+2. **Canonical decoded-and-reencoded target:** they may canonicalize to the same string **if** the contract and firewall allow it; tests must verify that exact rule.
 
-Không mặc định trường hợp thứ hai “kém an toàn” hoặc “đúng”; yêu cầu là một hợp đồng canonicalization duy nhất, không mơ hồ, không tạo đường dẫn đến tài nguyên khác ngoài điều đã ký. Nếu server chấp nhận các dạng tương đương, cần kiểm chứng **route thực thi vẫn là cùng tài nguyên** và không xảy ra traversal/bypass.
+Do not assume the second approach is inherently "insecure" or "right"; the requirement is a single unambiguous canonicalization contract that never resolves to a different resource than what was signed. If the server accepts equivalent forms, verify the **executed route still maps to the exact same resource** with no traversal/bypass.
 
-## 10. Changed path và changed query là hai bài test có liên quan
+## 10. Changed path and changed query are related tests
 
-Path và query đều thuộc request target ở nhiều giao thức HMAC, nhưng nên có test tách biệt.
+Both path and query belong to the request target in many HMAC protocols, yet they warrant separate tests.
 
-Ví dụ:
+Example:
 
 ```text
 A: /api/orders/42?view=short
@@ -443,33 +443,33 @@ C: /api/orders/42?view=full    (changed query)
 D: /api/orders/42?view=short&admin=true (extra query)
 ```
 
-Trong changed path test, giữ nguyên query để cô lập tác động. Trong changed query test, giữ nguyên path và đổi một hoặc nhiều parameter. Hợp đồng phải định nghĩa xử lý:
+In changed path tests, keep the query fixed to isolate path effects. In changed query tests, keep the path fixed and alter one or more parameters. The contract must specify handling of:
 
-- Thứ tự query parameters, ví dụ `a=1&b=2` và `b=2&a=1`.
-- Duplicate keys, ví dụ `role=user&role=admin`.
-- Query trống hoặc giá trị rỗng, dấu `?` cuối và dấu `=`.
-- Percent encoding, dấu `+` và `%20`.
-- Unicode và ký tự chưa encode hợp lệ/không hợp lệ.
-- Các query parameter mà gateway thêm hoặc loại bỏ.
+- Query parameter order, e.g., `a=1&b=2` vs. `b=2&a=1`.
+- Duplicate keys, e.g., `role=user&role=admin`.
+- Empty query or empty values, trailing `?` and `=`.
+- Percent encoding, `+` vs. `%20`.
+- Unicode and valid/invalid unencoded characters.
+- Query parameters added or stripped by a gateway.
 
-Nếu query không được ký theo contract, thay query có thể không gây signature mismatch nhưng vẫn thay hành vi nghiệp vụ. Đó là quyết định thiết kế cần được xem xét trong threat model; không gán kỳ vọng của changed-path test sang changed-query test một cách mù quáng.
+If query is unsigned under the contract, modifying the query will not trigger a signature mismatch yet can still alter business behavior. That is a design decision to examine in the threat model; do not blindly transfer changed-path test expectations onto changed-query tests.
 
-## 11. Gateway/proxy rewrite: chữ ký đúng tại client nhưng path khác tại service
+## 11. Gateway/proxy rewrites: signature valid at client yet path differs at service
 
-Một tình huống triển khai thường gặp:
+A common deployment pattern:
 
 ```text
-Client ký:          POST /public/v1/orders/42
-Edge gateway nhận:  POST /public/v1/orders/42
-Gateway rewrite:    POST /internal/orders/42
-Spring Boot nhận:   POST /internal/orders/42
+Client signs:       POST /public/v1/orders/42
+Edge gateway gets:  POST /public/v1/orders/42
+Gateway rewrites:   POST /internal/orders/42
+Spring Boot gets:   POST /internal/orders/42
 ```
 
-Nếu hợp đồng quy định ký **public request target**, verifier tại service cần có cách tin cậy để khôi phục `/public/v1/orders/42` hoặc phải xác minh HMAC ngay tại edge **trước** khi rewrite.
+If the contract specifies signing the **public request target**, the service's verifier needs a trustworthy way to recover `/public/v1/orders/42`, or HMAC must be verified at the edge **before** rewriting.
 
-`Forwarded` theo RFC 7239 thường truyền `for`, `by`, `host`, `proto`; **nó không định nghĩa original path/query**. Một số gateway dùng `X-Original-URI` hoặc `X-Forwarded-Prefix` theo quy ước riêng, nhưng các header này có thể bị client giả mạo nếu ingress không làm sạch.
+`Forwarded` per RFC 7239 carries `for`, `by`, `host`, `proto`; **it does not define original path/query**. Some gateways use `X-Original-URI` or `X-Forwarded-Prefix` by convention, yet those headers can be spoofed by clients if ingress does not sanitize them.
 
-### 11.1. Positive test qua gateway
+### 11.1. Positive test through gateway
 
 ```text
 signed_public_target = /public/v1/orders/42
@@ -478,48 +478,48 @@ gateway_upstream     = /internal/orders/42
 expected             = HMAC accepted
 ```
 
-Test bảo đảm proxy rewrite không làm hỏng phép xác minh, khi canonical policy là public URI.
+This test confirms proxy rewrites do not break verification when the canonical policy uses the public URI.
 
-### 11.2. Negative test thay public path
+### 11.2. Negative test changing public path
 
 ```text
 signed_public_target = /public/v1/orders/42
 sent_public_target   = /public/v1/orders/43
 gateway_upstream     = /internal/orders/43
-signature            = giữ nguyên signature của /42
-nonce                = mới, chưa từng dùng
+signature            = keep signature of /42
+nonce                = fresh, never used
 expected             = HMAC rejected before handler
 ```
 
-Nếu service khôi phục original URI từ ingress, test phải xác nhận **giá trị sau khi ingress sanitize** được dùng. Không cho client tự đặt `X-Original-URI: /public/v1/orders/42` để khiến request gửi đến `/43` được xác thực như `/42`.
+If the service recovers the original URI from ingress, the test must confirm the **ingress-sanitized value** is used. Never allow a client to inject `X-Original-URI: /public/v1/orders/42` so a request routed to `/43` authenticates as `/42`.
 
-### 11.3. Thử giả mạo forwarded/original path
+### 11.3. Attempting to spoof forwarded/original path
 
-Một ca tấn công quan trọng:
+An important attack case:
 
 ```http
 GET /public/v1/orders/43 HTTP/1.1
 X-Original-URI: /public/v1/orders/42
 X-Forwarded-Host: trusted.example.test
-X-Signature: <signature_cho_/public/v1/orders/42>
+X-Signature: <signature_for_/public/v1/orders/42>
 ```
 
-Kết quả an toàn đòi hỏi gateway **loại bỏ hoặc ghi đè** forwarded metadata do client gửi, service chỉ tin metadata từ proxy được cho phép và canonical target trùng **tài nguyên thực sự được route**. Nếu test đi thẳng vào service và tự gắn header trusted, nó chỉ thử logic parse header, **không chứng minh trust boundary**.
+A secure outcome requires the gateway to **strip or overwrite** client-supplied forwarded metadata, the service to trust metadata only from authorized proxies, and the canonical target to match the **actually routed resource**. A test calling the service directly with self-injected trusted headers tests only header-parsing logic, **not the trust boundary**.
 
-### 11.4. Hai mô hình xác minh được phép
+### 11.4. Two permitted verification models
 
-| Mô hình | Path ký | Điểm kiểm tra | Yêu cầu test |
+| Model | Signed path | Verification point | Test requirements |
 | --- | --- | --- | --- |
-| **Verify at edge** | Public path client gửi | Gateway trước rewrite | Edge phải reject changed path trước forwarding; identity gửi downstream có trust contract |
-| **Verify at service** | Public path hoặc internal target đã công bố | Spring Security ở service | Metadata/path phải được bảo toàn và xác thực nguồn; rewrite không làm thay logical target |
+| **Verify at edge** | Client-sent public path | Gateway before rewrite | Edge rejects changed path before forwarding; downstream identity has a trust contract |
+| **Verify at service** | Published public path or internal target | Spring Security in service | Metadata/path preserved and origin-authenticated; rewrite does not alter logical target |
 
-Không “thử lần lượt public path và internal path cho tới khi signature khớp”. Cách đó mở rộng tập thông điệp được chấp nhận và khiến test không thể chứng minh một target duy nhất được bảo vệ.
+Never "try public path and then internal path until a signature matches." That expands the set of accepted messages and prevents tests from proving a single target is protected.
 
-## 12. Spring MVC: Servlet path, context path và firewall
+## 12. Spring MVC: Servlet path, context path, and firewall
 
-Trong Spring MVC, `HttpServletRequest` có nhiều getter cùng mang tính chất path. Cần thiết kế verifier và test sao cho chúng dùng đúng contract.
+In Spring MVC, `HttpServletRequest` exposes several path-related getters. Design the verifier and tests so they match the contract.
 
-Ví dụ minh họa:
+Illustrative snippet:
 
 ```java
 String requestUri = request.getRequestURI();
@@ -527,15 +527,15 @@ String servletPath = request.getServletPath();
 String query = request.getQueryString();
 String contextPath = request.getContextPath();
 
-// Chỉ minh họa dữ liệu container cung cấp.
-// Không tự lấy servletPath làm canonical public target.
+// Illustrates container-provided values only.
+// Do not blindly treat servletPath as the canonical public target.
 ```
 
-Nếu app chạy dưới context path `/app`, `getRequestURI()` có thể là `/app/api/orders/42`, trong khi `getServletPath()` khác. Nếu reverse proxy tách prefix, path phía client càng khác. Test cần chỉ rõ path nào ký, chứ không tùy tiện thêm hoặc bỏ context path để “làm signature hợp lệ”.
+If the app runs under context path `/app`, `getRequestURI()` may be `/app/api/orders/42`, while `getServletPath()` differs. If a reverse proxy strips a prefix, the client-side path differs further. Tests must specify exactly which path is signed rather than arbitrarily adding or stripping context paths to "make the signature pass."
 
-### 12.1. Filter phải chạy trước controller
+### 12.1. Filter must execute before the controller
 
-Ví dụ logic:
+Example logic:
 
 ```java
 final HmacVerification verified;
@@ -544,33 +544,33 @@ try {
 } catch (AuthenticationException ex) {
     SecurityContextHolder.clearContext();
     authenticationEntryPoint.commence(request, response, ex);
-    return; // Không cho controller nhìn thấy path bị thay.
+    return; // Prevent controller from seeing the altered path.
 }
 
-// Nếu verifier đọc body, chuyển request wrapper phát lại.
+// If verifier read the body, pass a replaying request wrapper.
 SecurityContextHolder.setContext(
         buildContextFromVerifiedIdentity(verified));
 chain.doFilter(verified.requestForChain(), response);
 ```
 
-Các kiểu `HmacVerification` và helper là thành phần do ứng dụng định nghĩa. Phần filter dùng `OncePerRequestFilter` và phải được nối vào `SecurityFilterChain` đúng scope. `@RestControllerAdvice` không thay thế xử lý lỗi HMAC phát sinh trước `DispatcherServlet`.
+`HmacVerification` and helpers are application-defined types. The filter extends `OncePerRequestFilter` and must be wired into `SecurityFilterChain` with the right scope. `@RestControllerAdvice` does not substitute for handling HMAC errors raised before `DispatcherServlet`.
 
-### 12.2. Filter firewall có thể từ chối trước HMAC
+### 12.2. Firewall filters may reject before HMAC
 
-Spring Security có `StrictHttpFirewall` và servlet container có giới hạn với encoded slash, semicolon, newline, path traversal hoặc URL không hợp lệ. Nếu request bị từ chối ở đây, trạng thái có thể là `400` trước khi HMAC được tính.
+Spring Security includes `StrictHttpFirewall`, and servlet containers restrict encoded slashes, semicolons, newlines, path traversal, and invalid URLs. When rejected here, the status may be `400` before HMAC is computed.
 
-Khi chạy mutation matrix:
+When running the mutation matrix:
 
-- Test path hợp lệ `/api/orders/42` → `/api/orders/43` để chứng minh HMAC path binding.
-- Test encoded/traversal variants riêng để chứng minh ingress/firewall không nhận target mơ hồ.
-- Không nới lỏng firewall chỉ để test nhận được `401`. Nếu một dạng path bị firewall cấm, **từ chối sớm vẫn là kết quả an toàn**.
-- Đừng tắt security filters trong `MockMvc`; cấu hình `addFilters=false` có thể làm bài test vô nghĩa.
+- Test valid paths `/api/orders/42` → `/api/orders/43` to prove HMAC path binding.
+- Test encoded/traversal variants separately to verify ingress/firewall rejects ambiguous targets.
+- Do not relax the firewall merely to make tests return `401`. If a path form is forbidden by the firewall, **early rejection is still a safe outcome**.
+- Never disable security filters in `MockMvc`; `addFilters=false` can render the test meaningless.
 
-## 13. Spring WebFlux: WebTestClient và URI thực được gửi
+## 13. Spring WebFlux: WebTestClient and the actual transmitted URI
 
-Trong WebFlux, request dùng `ServerWebExchange` và `ServerHttpRequest`. HMAC filter thường được xây bằng `AuthenticationWebFilter`, `ReactiveAuthenticationManager` hoặc custom `WebFilter`.
+In WebFlux, requests use `ServerWebExchange` and `ServerHttpRequest`. The HMAC filter is commonly built with `AuthenticationWebFilter`, `ReactiveAuthenticationManager`, or a custom `WebFilter`.
 
-Ví dụ test minh họa:
+Illustrative test:
 
 ```java
 @SpringBootTest(
@@ -603,72 +603,72 @@ class ChangedPathHmacWebFluxIT {
 }
 ```
 
-`HmacTestSigner` là test fixture, không phải API của Spring. Chạy trên `RANDOM_PORT` để kiểm tra cả HTTP codec/router nếu mục tiêu là integration ở mức transport. Với ký raw path chứa percent encoding, nên dùng `URI` và/hoặc raw HTTP client có kiểm soát để tránh test client tự encode lại URI.
+`HmacTestSigner` is a test fixture, not a Spring API. Running on `RANDOM_PORT` tests the HTTP codec/router as well when transport-level integration is desired. When signing raw paths containing percent encoding, pass a `URI` and/or use a controlled raw HTTP client to prevent the test client from re-encoding the URI.
 
-### 13.1. Trường hợp WebFlux ký body
+### 13.1. When WebFlux signs the body
 
-Nếu HMAC ký body, test changed path vẫn phải giữ **body bytes** giống hệt:
+If HMAC signs the body, changed path tests must keep **identical body bytes**:
 
-1. Chuẩn bị `byte[] body` một lần.
-2. Ký `method + signedTarget + bodyHash` với body đó.
-3. Gửi **cùng byte[] body** tới mutated path.
-4. Verifier đọc body có giới hạn từ `Flux<DataBuffer>`, tính hash, xác minh chữ ký và chỉ phát lại body cho handler sau khi thành công.
-5. Kiểm tra request bị từ chối không chạy handler và pooled buffer được release.
+1. Prepare `byte[] body` once.
+2. Sign `method + signedTarget + bodyHash` with that body.
+3. Send the **exact same `byte[]` body** to the mutated path.
+4. Verifier reads the bounded body from `Flux<DataBuffer>`, computes the hash, verifies the signature, and replays the body to the handler only on success.
+5. Verify rejected requests never execute the handler and pooled buffers are released.
 
-Không dùng `block()` trong reactive filter và không log raw body, shared secret hay signature. Test thiếu memory limit có thể làm attacker tạo request khổng lồ với path bất kỳ để tốn tài nguyên, ngay cả khi HMAC bị từ chối.
+Never use `block()` in a reactive filter and never log raw bodies, shared secrets, or signatures. Tests lacking memory bounds can allow attackers to send huge bodies to any path to exhaust resources even when HMAC rejects them.
 
-### 13.2. Đường đi reactive không được tạo side effect trước xác thực
+### 13.2. Reactive pipelines must produce zero side effects before authentication
 
-Một lỗi có thể xảy ra nếu publisher nghiệp vụ được subscribe trước hoặc ngoài chuỗi authentication. Test changed path nên dùng service spy/đếm invocation, bảo đảm `Mono`/`Flux` downstream không được subscribe khi signature mismatch.
+A bug can occur if a business publisher is subscribed before or outside the authentication chain. Changed path tests should use service spies/invocation counters to guarantee downstream `Mono`/`Flux` publishers are never subscribed when the signature mismatches.
 
-Với WebFlux, kiểm thử bằng `WebTestClient` không tự chứng minh gateway đã giữ raw request target; vẫn cần một bài test qua edge thực.
+With WebFlux, `WebTestClient` alone does not prove the gateway preserved the raw request target; a test across the real edge is still necessary.
 
-## 14. Kết hợp changed path với key rotation và chống replay
+## 14. Combining changed path with key rotation and anti-replay
 
-### 14.1. Fresh nonce là điều kiện của bài test
+### 14.1. A fresh nonce is a prerequisite of the test
 
-**Sai:**
-
-```text
-1. Gửi /42 với nonce=N, HMAC hợp lệ -> accepted.
-2. Gửi /43 với nonce=N, HMAC của /42 -> 401.
-3. Kết luận path được ký.
-```
-
-Bước 2 có thể bị nonce store chặn vì `N` đã dùng, dù verifier bỏ qua path. Kết luận không được chứng minh.
-
-**Đúng:**
+**Wrong:**
 
 ```text
-1. Case A: ký /42, gửi /42, nonce=N1 -> accepted.
-2. Case B: ký /42, gửi /43, nonce=N2 chưa dùng -> signature mismatch.
-3. Case C: ký /43, gửi /43, nonce=N3 chưa dùng -> accepted.
-4. Test riêng: replay một request hợp lệ bằng chính nonce của nó
-   để chứng minh anti-replay.
+1. Send /42 with nonce=N, valid HMAC -> accepted.
+2. Send /43 with nonce=N, /42's HMAC -> 401.
+3. Conclude path is signed.
 ```
 
-Nếu HMAC verifier reserve nonce **trước** khi xác thực chữ ký, cân nhắc rủi ro attacker chiếm nonce người dùng hợp lệ bằng request giả. Thiết kế phổ biến là kiểm tra chữ ký và timestamp hợp lệ trước khi atomic reserve; dù triển khai thứ tự nào, test phải cô lập nguyên nhân failure.
+Step 2 may be blocked by the nonce store because `N` was already used, even if the verifier ignores the path. The conclusion is unproven.
 
-### 14.2. Key rotation không được làm mất path binding
+**Right:**
 
-Trong giai đoạn rotation, service có thể chấp nhận key v1 và v2 theo policy. Với **mỗi key version còn hợp lệ**, lặp lại:
+```text
+1. Case A: sign /42, send /42, nonce=N1 -> accepted.
+2. Case B: sign /42, send /43, unused nonce=N2 -> signature mismatch.
+3. Case C: sign /43, send /43, unused nonce=N3 -> accepted.
+4. Separate test: replay a valid request with its own nonce
+   to prove anti-replay.
+```
 
-- Ký `/api/orders/42` bằng v1 rồi gửi đến `/43` → reject.
-- Ký `/api/orders/42` bằng v2 rồi gửi đến `/43` → reject.
-- Re-sign path `/43` với v1/v2 và nonce mới → authentication có thể được chấp nhận khi version tương ứng còn được phép.
-- Key bị revoke → từ chối kể cả khi path và signature đúng.
+If an HMAC verifier reserves the nonce **before** validating the signature, weigh the risk of attackers consuming legitimate users' nonces with forged requests. A common design checks signature and timestamp validity prior to atomic reservation; regardless of ordering, tests must isolate the failure cause.
 
-Không cho verifier “thử mọi key” hoặc “thử nhiều canonical path” không có giới hạn để đạt kết quả khớp. `keyId` chọn credential/version theo chính sách server; HMAC phải liên kết cả client identity và request target phù hợp.
+### 14.2. Key rotation must not break path binding
 
-### 14.3. Thay path rồi được xác thực không phải lúc nào cũng là lỗi HMAC
+During rotation, the service may accept keys v1 and v2 per policy. For **each still-valid key version**, repeat:
 
-Nếu hệ thống **cố ý không ký path** trong contract, một chữ ký có thể vẫn hợp lệ sau khi path đổi. Khi ấy changed path test nên phát hiện **khoảng trống của hợp đồng ký**, và team phải quyết định tăng trường ký hoặc bổ sung biện pháp an toàn theo threat model. Không gắn nhãn “verifier bug” nếu implementation đúng theo một hợp đồng thiếu path; bug có thể nằm ở thiết kế contract.
+- Sign `/api/orders/42` with v1, send to `/43` → reject.
+- Sign `/api/orders/42` with v2, send to `/43` → reject.
+- Re-sign `/43` with v1/v2 and a fresh nonce → authentication may succeed while that version remains permitted.
+- Revoked key → reject even when path and signature match.
 
-Ngược lại, nếu server đã từ chối vì **authorization** của path B, test vẫn chưa chứng minh integrity của path. Cần kiểm tra authn stage độc lập.
+Never let the verifier "try every key" or "try multiple canonical paths" unboundedly until something matches. `keyId` selects the credential/version per server policy; HMAC must bind both client identity and the right request target.
 
-## 15. Property-based testing và fuzzing path
+### 14.3. Passing after a path change is not always an HMAC bug
 
-Ngoài các path cố định, có thể tự động sinh mutation:
+If a system **intentionally omits path** in the contract, a signature can remain valid when the path changes. In that case, a changed path test reveals a **gap in the signing contract**, and the team must decide whether to add signed fields or compensating controls per the threat model. Do not label it a "verifier bug" if the implementation faithfully follows a pathless contract; the defect may reside in contract design.
+
+Conversely, if the server rejected due to **authorization** on path B, the test still has not proven path integrity. Inspect the authn stage independently.
+
+## 15. Property-based testing and path fuzzing
+
+Beyond fixed paths, mutations can be generated automatically:
 
 ```text
 given: valid signing input for canonicalTarget A
@@ -678,32 +678,32 @@ then:  if canonical(B) != canonical(A), verification must reject
        unless request is rejected earlier by transport/firewall
 ```
 
-Đây là một **property có điều kiện**. Nếu canonicalizer quy định hai raw path khác nhau là tương đương, không được kỳ vọng HMAC khác chỉ vì byte trên wire khác. Quan trọng nhất là **không có hai logical target khác nhau cùng được một chữ ký chấp nhận**.
+This is a **conditional property**. If the canonicalizer specifies two different raw paths as equivalent, do not expect distinct HMACs solely because wire bytes differ. Most importantly, **no two distinct logical targets may ever be accepted by the same signature**.
 
-Các mutation hữu ích:
+Useful mutations:
 
-- Đổi một chữ số trong ID hoặc một segment cố định.
-- Thêm/bỏ segment, thêm slash cuối, biến thể chữ hoa/thường.
-- Percent encoding và double encoding của dấu `/`, dấu `.`.
-- Dot segments `.`/`..`, duplicate slashes và semicolon parameters.
-- Unicode với biểu diễn normalization khác nhau.
-- Context path, gateway prefix và version prefix.
-- Query mutation khi hợp đồng ký toàn request target.
-- Path rất dài và số segment nhiều để kiểm tra resource limits.
+- Flipping one digit in an ID or fixed segment.
+- Adding/removing segments, trailing slashes, uppercase/lowercase variations.
+- Percent encoding and double encoding of `/` and `.`.
+- Dot segments `.`/`..`, duplicate slashes, and semicolon parameters.
+- Unicode with differing normalization forms.
+- Context paths, gateway prefixes, and version prefixes.
+- Query mutations when the contract signs the full request target.
+- Very long paths and high segment counts to test resource limits.
 
-### 15.1. Tách generator, oracle và transport
+### 15.1. Separating generator, oracle, and transport
 
-Một bộ fuzz test có ba phần:
+A fuzz suite has three parts:
 
-1. **Generator:** sinh path A hợp lệ và path B mutated.
-2. **Oracle:** tính canonical bytes của hai path theo hợp đồng; quyết định chúng khác nhau hay tương đương.
-3. **Transport runner:** gửi request ký A đến B qua Servlet/WebFlux/gateway.
+1. **Generator:** produces valid path A and mutated path B.
+2. **Oracle:** computes canonical bytes for both paths per contract; determines whether they differ or are equivalent.
+3. **Transport runner:** sends the A-signed request to B through Servlet/WebFlux/gateway.
 
-Khi một test fail, lưu seed và **dữ liệu giả đã làm sạch** để tái lập. Không lưu shared secret production, raw credential hoặc body chứa dữ liệu cá nhân. Với path bị container reject trước verifier, ghi phân loại “rejected by firewall” thay vì gọi “HMAC signature mismatch”.
+When a test fails, save the seed and **sanitized synthetic inputs** for reproduction. Never save production shared secrets, raw credentials, or bodies containing personal data. For paths rejected by the container before the verifier, record the classification "rejected by firewall" instead of calling it "HMAC signature mismatch."
 
-## 16. Dữ liệu quan sát và kiểm thử không tạo oracle bảo mật
+## 16. Telemetry and testing without creating a security oracle
 
-Để chẩn đoán, có thể ghi audit nội bộ:
+For diagnostics, internal audits may record:
 
 ```json
 {
@@ -716,64 +716,64 @@ Khi một test fail, lưu seed và **dữ liệu giả đã làm sạch** để 
 }
 ```
 
-Không ghi:
+Never log:
 
-- Shared secret hoặc key bytes, kể cả key version cũ.
-- Supplied signature hoặc expected HMAC do server tính.
-- Canonical string chứa toàn bộ raw URI/query, header và body nhạy cảm.
-- Raw `Authorization`, nonce hoặc dữ liệu cá nhân trong `/api/orders/{id}`.
-- Raw key ID do client tự gửi như thể đó là verified principal.
+- Shared secrets or key bytes, including retired key versions.
+- Supplied signatures or server-computed expected HMACs.
+- Canonical strings containing sensitive raw URI/query, headers, or bodies.
+- Raw `Authorization`, nonces, or personal data inside `/api/orders/{id}`.
+- Client-supplied raw key IDs as if they were verified principals.
 
-Có thể dùng counter `hmac.requests.rejected` với nhãn hữu hạn `stage="authentication"`, `reason="invalid_signature"`, `route="orders_read"`, không dùng raw path hoặc order ID làm metric tag.
+Use counter `hmac.requests.rejected` with bounded labels `stage="authentication"`, `reason="invalid_signature"`, `route="orders_read"`, avoiding raw paths or order IDs as metric tags.
 
-**Phân biệt metric và kết luận test:** counter `invalid_signature` tăng là tín hiệu hữu ích, nhưng test phải còn chứng minh request thật đi vào verifier và không chạy service, vì có thể có retry hoặc nhiều filter cùng tăng counter. Trong môi trường production, không công khai reason chi tiết có thể giúp kẻ tấn công phân biệt key lookup từ signature mismatch.
+**Distinguish metrics from test conclusions:** an incremented `invalid_signature` counter is a helpful signal, yet tests must still prove the request genuinely entered the verifier and bypassed the service, because retries or multiple filters might also increment counters. In production, never publicly disclose detailed reasons that help attackers distinguish key lookup from signature mismatch.
 
-## 17. Sai lầm phổ biến và cách tránh
+## 17. Common pitfalls and how to avoid them
 
-| Sai lầm | Vì sao test không đáng tin | Cách sửa |
+| Pitfall | Why the test is untrustworthy | Fix |
 | --- | --- | --- |
-| Ký path A, gửi A thành công, rồi dùng lại nonce trên B | B có thể fail vì replay, không vì path | Dùng nonce mới cho case B |
-| Gửi path B chưa đăng ký controller | `404` có thể che lỗi HMAC | Dùng hai path cùng route family và positive control |
-| Chỉ assert `status != 200` | `403`/`404`/`500` đều có thể bị nhầm | Assert authn outcome và side effects |
-| Re-sign path sau khi mutate ở negative test | Không còn kiểm thử integrity | Giữ nguyên signature của path A |
-| Dùng `@PathVariable` làm canonical input | Path pattern/decoded value có thể mất raw representation | Dùng request target theo contract |
-| Bỏ query khỏi signing contract nhưng tưởng đã bảo vệ query | Query mutation có thể thay nghiệp vụ | Kiểm thử query riêng, điều chỉnh contract |
-| Nới lỏng firewall để buộc encoded path trả `401` | Mở thêm bề mặt request smuggling/traversal | Chấp nhận firewall reject sớm, test binding với path hợp lệ |
-| Bỏ qua proxy rewrite trong integration test | Chạy local đúng nhưng public API sai | Test edge/service theo trust boundary |
-| Tin `X-Original-URI` do client tự khai | Client có thể giả mạo signed target | Ingress sanitize/overwrite, service chỉ tin proxy hợp lệ |
-| Chỉ test một phiên bản key | Rotation có thể làm bỏ qua path binding ở fallback | Lặp test v1/v2/revoked |
-| Tắt HMAC filter trong `MockMvc` | Request có thể vào handler không cần signature | Bật full security chain |
-| So sánh chữ ký bằng `String.equals` và log cả hai | Có thể rò timing/thông tin nhạy cảm | Decode bytes, dùng comparison an toàn và log reason code |
-| Kiểm thử path với body JSON bị serialize lại | Hai biến khác nhau khiến nguyên nhân mơ hồ | Giữ đúng raw body bytes khi đổi path |
-| Controller có side effect trước verifier | Một request bị reject vẫn có thể thay đổi dữ liệu | Chặn trong security layer trước handler |
-| Dùng secret thật và log header khi test | Rủi ro lộ key | Test credential riêng, audit log đã làm sạch |
+| Sign path A, send A successfully, then reuse nonce on B | B may fail on replay, not on path | Use a fresh nonce for Case B |
+| Send path B without a registered controller | `404` can mask an HMAC bug | Use two paths in the same route family plus positive control |
+| Assert only `status != 200` | `403`/`404`/`500` can be mistaken for pass | Assert authn outcome and side effects |
+| Re-sign path after mutating in negative test | No longer tests integrity | Keep path A's signature |
+| Use `@PathVariable` as canonical input | Route pattern/decoded value may lose raw form | Use request target per contract |
+| Omit query from signing contract while assuming query is protected | Query mutation can alter business behavior | Test query separately, revise contract |
+| Relax firewall to force encoded paths to return `401` | Opens request smuggling/traversal surface | Accept early firewall rejection, test binding with valid paths |
+| Skip proxy rewrites in integration tests | Passes locally yet fails on public API | Test edge/service along trust boundary |
+| Trust client-sent `X-Original-URI` | Client can spoof signed target | Ingress sanitizes/overwrites, service trusts only authorized proxies |
+| Test only one key version | Rotation may drop path binding during fallback | Repeat tests across v1/v2/revoked |
+| Disable HMAC filter in `MockMvc` | Requests reach handlers without signatures | Enable the full security chain |
+| Compare signatures with `String.equals` and log both | May leak timing or sensitive info | Decode bytes, use constant-time comparison, log reason code |
+| Test path with re-serialized JSON body | Two changing variables obscure root cause | Keep exact raw body bytes when swapping path |
+| Controller causes side effects before verifier | A rejected request could still mutate state | Block in security layer before handler |
+| Use real secrets and log headers in tests | Key exposure risk | Dedicated test credentials, sanitized audit logs |
 
-## 18. Bài thực hành: viết changed path test hoàn chỉnh
+## 18. Practice exercise: writing a complete changed path test
 
-Giả sử API `GET /api/orders/{id}` yêu cầu HMAC-SHA256, body rỗng, path/query nằm trong canonical request; các header gồm key ID, timestamp, nonce và signature. Client có quyền `orders:read` cho tài nguyên test 42 và 43. Server chạy sau một gateway có thể đổi prefix `/public/v1` thành `/api`.
+Assume `GET /api/orders/{id}` requires HMAC-SHA256, an empty body, and path/query in the canonical request; headers include key ID, timestamp, nonce, and signature. The client holds `orders:read` for test resources 42 and 43. The server sits behind a gateway that rewrites prefix `/public/v1` to `/api`.
 
-Thực hiện:
+Execute:
 
-1. **Viết tài liệu canonical contract:** nêu rõ raw/canonical path, query, method, signed headers, SHA-256 body và timestamp/nonce encoding. Dùng golden vectors với secret giả.
-2. **Tạo signer fixture:** trả header HMAC đúng cho một `signedTarget` được truyền vào; không gọi trực tiếp verifier nội bộ để nhận expected signature.
-3. **Baseline:** ký `/api/orders/42`, gửi `/api/orders/42`, nonce mới, assert authentication thành công và trả dữ liệu order 42.
-4. **Changed path:** ký `/api/orders/42`, gửi `/api/orders/43` với chữ ký và header không đổi, **nonce khác baseline và chưa dùng**. Assert `401`, internal reason signature mismatch trong test-only instrumentation và service không được gọi.
-5. **Positive control:** ký lại chính `/api/orders/43` với nonce mới, gửi `/43` và assert được xác thực; nếu fixture có quyền, nhận đúng order 43.
-6. **Authorization control:** dùng HMAC hợp lệ cho path 43 nhưng principal thiếu `orders:read`, assert `403` và không nhầm với `401`.
-7. **Mutation matrix:** đổi segment, trailing slash, case, percent encoding, duplicate slash và context path; phân loại chính xác signature mismatch hoặc early HTTP/firewall rejection.
-8. **Gateway end-to-end:** ký public path, qua proxy rewrite và assert success; giữ chữ ký path A nhưng gửi public path B và assert reject; thử client tự gắn `X-Original-URI` giả.
-9. **Key rotation và replay:** lặp changed path với key version còn active trong overlap, reject revoked key, test duplicate nonce tách biệt; kiểm tra nonce store atomic ở nhiều instance.
-10. **Quan sát an toàn:** ghi request ID, route template, contract version, reason code; không log secret, raw signature, expected digest, raw nonce hay body.
+1. **Document the canonical contract:** specify raw/canonical path, query, method, signed headers, body SHA-256, and timestamp/nonce encoding. Include golden vectors with dummy secrets.
+2. **Build a signer fixture:** emit valid HMAC headers for a supplied `signedTarget`; never call the internal verifier directly to obtain expected signatures.
+3. **Baseline:** sign `/api/orders/42`, send `/api/orders/42` with a fresh nonce, assert authentication succeeds and returns order 42.
+4. **Changed path:** sign `/api/orders/42`, send `/api/orders/43` with unchanged signature and headers, and a **fresh unused nonce distinct from baseline**. Assert `401`, internal reason signature mismatch in test-only instrumentation, and zero service invocations.
+5. **Positive control:** re-sign `/api/orders/43` with a fresh nonce, send `/43`, and assert authentication succeeds; if the fixture is authorized, receive order 43.
+6. **Authorization control:** use valid HMAC for path 43 on a principal lacking `orders:read`, assert `403` without conflating with `401`.
+7. **Mutation matrix:** test segment swaps, trailing slashes, casing, percent encoding, duplicate slashes, and context paths; accurately classify signature mismatch vs. early HTTP/firewall rejection.
+8. **Gateway end-to-end:** sign public path, pass through proxy rewrite, and assert success; keep path A's signature while sending public path B and assert rejection; attempt spoofing `X-Original-URI`.
+9. **Key rotation and replay:** repeat changed path with overlap-active key versions, reject revoked keys, test duplicate nonces separately; verify atomic nonce store across multiple instances.
+10. **Safe observability:** log request ID, route template, contract version, reason code; never log secrets, raw signatures, expected digests, raw nonces, or bodies.
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-Một changed path test đạt yêu cầu khi chứng minh được rằng:
+A changed path test meets requirements when it proves that:
 
-- Signature của **target A** không thể xác thực **target B** nếu canonical target khác theo hợp đồng.
-- Cả A và B đều là path hợp lệ trong security policy; B có positive control riêng.
-- Negative case dùng nonce mới, không dựa vào replay/404/403 làm bằng chứng thay path.
-- Verifier từ chối trước controller hoặc business side effect.
-- Percent encoding, context path và gateway rewrite được xử lý theo **một hợp đồng canonicalization duy nhất**, với metadata proxy đã được thiết lập tin cậy.
-- Chữ ký hợp lệ vẫn phải qua authorization; key rotation và anti-replay không bị bỏ qua để làm test xanh.
+- A signature for **target A** cannot authenticate **target B** when canonical targets differ per contract.
+- Both A and B are valid paths under security policy; B has its own positive control.
+- Negative cases use fresh nonces rather than relying on replay/404/403 as a proxy for path verification.
+- The verifier rejects before any controller or business side effects run.
+- Percent encoding, context paths, and gateway rewrites follow **a single canonicalization contract**, with proxy metadata authenticated through an established trust boundary.
+- Valid signatures still undergo authorization; key rotation and anti-replay are never bypassed to turn tests green.
 
-**Kết luận:** Changed path test không chỉ là việc sửa một chuỗi URL và chờ `401`. Nó là phép chứng minh rằng HMAC ràng buộc credential với **đúng HTTP resource target mà hệ thống xử lý**, qua cả client signer, gateway/proxy, Spring Security và controller — đồng thời phân biệt rõ lỗi chữ ký, replay, routing và phân quyền.
+**Conclusion:** A Changed path test is more than altering a URL string and awaiting `401`. It proves that HMAC binds credentials to the **exact HTTP resource target processed by the system**, across client signer, gateway/proxy, Spring Security, and controller — while cleanly separating signature failures, replay, routing, and authorization.

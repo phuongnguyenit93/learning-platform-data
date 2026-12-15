@@ -1,261 +1,261 @@
-# Kịch bản rủi ro: mô tả điều có thể xảy ra để đánh giá và chứng minh bảo mật
+# Risk Scenarios: Describing What Can Happen to Assess and Prove Security
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **kịch bản rủi ro (risk scenario)** là gì và phân biệt với mối đe dọa, lỗ hổng, sự cố, phát hiện kiểm thử và mô tả rủi ro chung chung.
-2. Viết kịch bản rõ **mục tiêu cần bảo vệ, tài sản, nguyên nhân/điều kiện, sự kiện, hậu quả, phạm vi, thời hạn và giả định**.
-3. Sử dụng sơ đồ luồng dữ liệu, ranh giới tin cậy, threat modeling, sự kiện lỗi vận hành và kiến thức nghiệp vụ để tìm các kịch bản có ý nghĩa.
-4. Phân tích đường dẫn từ nguồn rủi ro tới sự kiện và hậu quả; xác định kiểm soát phòng ngừa, phát hiện, khôi phục và những khoảng trống còn lại.
-5. Liên kết kịch bản với **likelihood, impact, mức rủi ro, người chịu trách nhiệm, yêu cầu bảo mật, kiểm thử, audit và bằng chứng**.
-6. Viết tiêu chí kiểm tra có thể xác minh, cập nhật kịch bản sau phát hiện/sự cố và sử dụng kết quả trong chương trình security assurance liên tục.
+1. Explain what a **risk scenario** is and distinguish it from threats, vulnerabilities, incidents, test findings, and vague risk statements.
+2. Write scenarios specifying **protected objectives, assets, causes/conditions, events, consequences, scope, timeframe, and assumptions**.
+3. Use data-flow diagrams, trust boundaries, threat modeling, operational failure events, and business knowledge to discover meaningful scenarios.
+4. Trace paths from risk sources to events and consequences; identify preventive, detective, and recovery controls along with remaining gaps.
+5. Link scenarios to **likelihood, impact, risk level, accountable owners, security requirements, tests, audits, and evidence**.
+6. Write verifiable test criteria, update scenarios after findings/incidents, and apply results in a continuous security assurance program.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, đánh giá rủi ro không kết thúc ở bảng xếp hạng *Cao/Trung bình/Thấp*. Tổ chức cần **bằng chứng** cho thấy các mục tiêu bảo mật được chuyển thành yêu cầu, **security controls**, kiểm thử, audit và hành động khắc phục. Kịch bản rủi ro là cầu nối: nó mô tả **điều gì có thể đi sai trong hệ thống và vì sao điều đó đáng quan tâm**, để nhóm phát triển và vận hành biết cần bảo vệ và kiểm chứng điều gì.
+In the **SECURITY_SECURITY_ASSURANCE** module, risk assessment does not end at a *High/Medium/Low* table. Organizations need **evidence** showing security objectives translate into requirements, **security controls**, testing, auditing, and remediation. A risk scenario is the bridge: it describes **what can go wrong in the system and why it matters**, so development and operations know what to protect and verify.
 
-## 1. Kịch bản rủi ro là gì?
+## 1. What is a risk scenario?
 
-**Kịch bản rủi ro** là mô tả có cấu trúc về một **sự kiện hoặc chuỗi sự kiện có thể xảy ra**, các điều kiện cho phép nó xảy ra và **hệ quả đối với mục tiêu** của tổ chức. Một kịch bản tốt đủ cụ thể để các bên thống nhất đang đánh giá **cùng một sự kiện**, nhưng không nhất thiết phải dự đoán chính xác từng câu lệnh của kẻ tấn công.
+A **risk scenario** is a structured description of a **plausible event or chain of events**, the conditions enabling it, and its **consequences for organizational objectives**. A good scenario is concrete enough that stakeholders agree they are assessing **the same event**, without having to predict an attacker's exact commands.
 
-Ví dụ cho hệ thống hoàn tiền:
+Example for a refund system:
 
-> Trong 12 tháng tới, nếu API cho phép chỉnh sửa tài khoản nhận tiền sau khi lệnh đã được duyệt mà không buộc duyệt lại, một người có quyền chỉnh sửa có thể thay người thụ hưởng và khiến hệ thống thực hiện hoàn tiền tới tài khoản khác, gây tổn thất tài chính, khiếu nại và khó đối soát.
+> Over the next 12 months, if the API permits editing the recipient bank account after an order is approved without requiring re-approval, an editor could change the beneficiary and cause the system to pay out a refund to another account, causing financial loss, complaints, and reconciliation issues.
 
-Kịch bản này cung cấp những thành phần mà nhận xét “API có lỗi” còn thiếu:
+This scenario supplies elements that "the API has a bug" lacks:
 
-- **Mục tiêu:** Chỉ hoàn tiền cho người đã được phê duyệt.
-- **Tài sản/quy trình:** Hồ sơ hoàn tiền, dữ liệu người nhận, trạng thái phê duyệt, luồng chi trả.
-- **Điều kiện/điểm yếu:** Quyết định duyệt không gắn với phiên bản dữ liệu người thụ hưởng.
-- **Sự kiện cần xét:** Một lệnh được thực thi với người nhận khác người được duyệt.
-- **Hậu quả:** Chi sai, tổn thất, tranh chấp và chi phí điều tra.
-- **Bối cảnh:** API sản xuất, quyền chỉnh sửa nhất định, thời hạn đánh giá 12 tháng.
+- **Objective:** Refund only the approved recipient.
+- **Assets/process:** Refund records, recipient data, approval state, payout flow.
+- **Conditions/weakness:** Approval decision is not bound to the version of beneficiary data.
+- **Event under assessment:** An order executes with a recipient different from the approved one.
+- **Consequences:** Misdirected payout, loss, disputes, and investigation costs.
+- **Context:** Production API, specific edit permissions, 12-month assessment horizon.
 
-Trong đánh giá thực tế, cần xác minh liệu điều kiện trên **đang tồn tại** hay chỉ là giả định. Kịch bản mô tả rủi ro có khả năng xảy ra; nó **không tự khẳng định đã có hành vi sai trái hay sự cố thực tế**.
+In real assessments, verify whether those conditions **actually exist** or remain an assumption. A scenario describes plausible risk; it **does not by itself assert wrongdoing or an actual incident**.
 
-### 1.1. Phân biệt những thuật ngữ thường bị trộn lẫn
+### 1.1. Distinguishing commonly confused terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Mục tiêu bảo mật** | Điều hệ thống phải bảo đảm | Nội dung chi trả khớp với nội dung đã duyệt |
-| **Threat / nguồn đe dọa** | Tác nhân, hoạt động hoặc điều kiện có thể gây hại | Người lạm dụng quyền, mã độc, lỗi cấu hình, sự cố bên thứ ba |
-| **Vulnerability / điểm yếu** | Thiếu sót có thể bị khai thác hoặc gây sự cố | Không kiểm tra phiên bản hồ sơ khi chi tiền |
-| **Threat event / sự kiện đe dọa** | Hành động hoặc hiện tượng có thể dẫn đến kết quả không mong muốn | Gửi yêu cầu thay tài khoản nhận sau khi duyệt |
-| **Risk event / sự kiện rủi ro** | Sự kiện được chọn làm mốc để đánh giá likelihood | Lệnh hoàn tiền được thực thi với người nhận sai |
-| **Risk scenario / kịch bản rủi ro** | Điều kiện, diễn biến và hệ quả liên quan một sự kiện rủi ro | Người có quyền sửa trường nhận tiền, chi sai và gây tổn thất |
-| **Impact / hậu quả** | Ảnh hưởng nếu sự kiện xảy ra | Tổn thất tài chính và nghĩa vụ xử lý khiếu nại |
-| **Control / biện pháp kiểm soát** | Cơ chế ngăn, phát hiện, hạn chế hoặc phục hồi | Kiểm tra lại bản đã duyệt trước thực thi, đối soát và cảnh báo |
-| **Finding / phát hiện đánh giá** | Kết luận về một thiếu sót được hỗ trợ bằng chứng | Pentest tái hiện được việc sửa thông tin nhận sau phê duyệt |
-| **Incident / sự cố** | Sự kiện thực tế cần xử lý theo chính sách | Đã phát sinh một lệnh chi sai cho tài khoản khác |
+| **Security objective** | What the system must guarantee | Payout details match approved details |
+| **Threat / threat source** | Actor, activity, or condition capable of causing harm | Privilege abuser, malware, misconfiguration, third-party outage |
+| **Vulnerability / weakness** | Flaw that can be exploited or cause an incident | Not checking record version when disbursing funds |
+| **Threat event** | Action or phenomenon that can lead to an unwanted outcome | Submitting a request to change recipient account post-approval |
+| **Risk event** | Event chosen as the anchor for assessing likelihood | Refund order executes with the wrong recipient |
+| **Risk scenario** | Conditions, progression, and consequences around a risk event | Privileged user alters recipient field, misdirects payout, causes loss |
+| **Impact / consequence** | Effect if the event occurs | Financial loss and complaint-handling obligations |
+| **Control** | Mechanism to prevent, detect, limit, or recover | Re-verify approved snapshot before execution, reconciliation, and alerts |
+| **Finding** | Conclusion about a deficiency backed by evidence | Pentest reproduced editing recipient details after approval |
+| **Incident** | Actual event requiring response per policy | A misdirected payout to another account actually occurred |
 
-**Lưu ý về phạm vi:** Một điểm yếu có thể tạo ra **nhiều kịch bản rủi ro** và một kịch bản có thể xuất phát từ **nhiều điểm yếu**. Chẳng hạn, dữ liệu hóa đơn bị truy cập trái phép có thể xuất phát từ lỗi IDOR, quyền quản trị quá rộng hoặc cấu hình object storage công khai. Mỗi đường có kiểm soát và likelihood khác nhau, nên cần xác định cách nhóm/tách để tránh đánh giá nhập nhằng.
+**Scope note:** One weakness can yield **multiple risk scenarios**, and one scenario can stem from **multiple weaknesses**. For example, unauthorized invoice access can arise from an IDOR bug, overly broad admin rights, or public object storage. Each path has different controls and likelihood, so decide how to group or split them to avoid ambiguous assessments.
 
-### 1.2. Kịch bản rủi ro không chỉ dành cho tấn công có chủ đích
+### 1.2. Risk scenarios are not only for intentional attacks
 
-Các kịch bản liên quan tới bảo mật có thể đến từ:
+Security-relevant scenarios can arise from:
 
-- **Tác nhân có chủ đích:** Khai thác lỗi phân quyền, chiếm quyền tài khoản, tấn công chuỗi cung ứng, lạm dụng đặc quyền.
-- **Sai sót con người:** Triển khai sai cấu hình, cấp nhầm quyền, xóa sai dữ liệu, gửi secret lên nơi công khai.
-- **Lỗi kỹ thuật/quy trình:** Xử lý message trùng, race condition, khôi phục thiếu giao dịch, khóa mã hóa hết hiệu lực.
-- **Phụ thuộc bên thứ ba:** Identity provider ngừng hoạt động, nhà cung cấp chậm thông báo sự cố, thay đổi API không tương thích.
-- **Biến cố vật lý/môi trường:** Mất điện, cháy, mất đường truyền, hư hỏng thiết bị tại điểm vận hành quan trọng.
+- **Intentional actors:** Exploiting authorization bugs, account takeover, supply-chain attacks, privilege abuse.
+- **Human error:** Misconfiguration deployment, granting wrong permissions, accidental deletion, posting secrets publicly.
+- **Technical/process failures:** Duplicate message processing, race conditions, incomplete transaction recovery, expired encryption keys.
+- **Third-party dependencies:** Identity provider outage, delayed vendor breach notice, breaking API change.
+- **Physical/environmental events:** Power outage, fire, link loss, hardware failure at critical operations sites.
 
-Khi đánh giá, phải phân biệt **nguyên nhân**, **sự kiện** và **hậu quả**. Một nguyên nhân như “phân quyền yếu” chưa đủ để quyết định cần đầu tư gì; sự kiện “đọc trái phép hồ sơ” sẽ đưa tới yêu cầu và bằng chứng kiểm thử cụ thể hơn.
+When assessing, distinguish **causes**, **events**, and **consequences**. A cause like "weak authorization" is too vague to guide investments; the event "unauthorized record read" leads directly to specific requirements and test evidence.
 
-## 2. Một kịch bản chất lượng cần những thành phần nào?
+## 2. What components does a quality scenario need?
 
-Có thể dùng mẫu:
+Template:
 
-> **Trong [thời hạn/bối cảnh]**, do **[tác nhân hoặc nguồn rủi ro]** gặp **[điều kiện/điểm yếu]**, **[sự kiện mô tả rõ]** có thể xảy ra ở **[hệ thống, dữ liệu, luồng nghiệp vụ]**, dẫn tới **[hậu quả đối với mục tiêu]**, trong khi **[kiểm soát hoặc giới hạn đáng chú ý]** đang áp dụng.
+> **Within [timeframe/context]**, due to **[actor or risk source]** encountering **[condition/weakness]**, **[clearly described event]** can occur in **[system, data, business flow]**, leading to **[consequences to objectives]**, while **[notable existing controls or limits]** apply.
 
-Đừng cố nhồi mọi chi tiết vào một câu; nên lưu các thành phần ở những trường riêng trong risk register để dễ cập nhật và kiểm chứng.
+Do not cram every detail into one sentence; store components in distinct fields inside the risk register for easy updates and verification.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| **Risk ID và tên ngắn** | Làm sao tìm, liên kết và theo dõi? | `RSK-REFUND-017` – Hoàn tiền sai người thụ hưởng |
-| **Mục tiêu nghiệp vụ/bảo mật** | Điều gì phải luôn đúng? | Chỉ thực thi số tiền và người nhận đã được duyệt |
-| **Tài sản và phạm vi** | Thành phần/dữ liệu/môi trường nào chịu rủi ro? | Refund API, DB, worker chi trả, production |
-| **Tác nhân/nguồn rủi ro** | Ai hoặc điều gì có thể khởi phát? | Nhân viên lạm dụng quyền hoặc ứng dụng gửi yêu cầu sai |
-| **Điểm yếu/điều kiện** | Vì sao đường gây hại có thể tồn tại? | Không ràng buộc bản phê duyệt với bản được thực thi |
-| **Sự kiện cần đánh giá** | Sự kiện thành công nào được tính? | Chuyển tiền đến người thụ hưởng không được duyệt |
-| **Chuỗi diễn biến** | Các bước hoặc ranh giới tin cậy nào bị vượt qua? | Sửa dữ liệu → lệnh vẫn được coi là duyệt → worker thực thi |
-| **Hậu quả** | Mục tiêu nào bị tác động và mức độ theo điều kiện nào? | Tổn thất, khiếu nại, vi phạm nghĩa vụ đối soát |
-| **Thời hạn** | Đánh giá trong khoảng nào? | 12 tháng từ ngày đánh giá |
-| **Kiểm soát hiện tại** | Biện pháp nào đang hoạt động, hạn chế ở đâu? | RBAC, log; chưa có kiểm tra phiên bản |
-| **Giả định/bất định** | Điều gì chưa xác minh hoặc có thể thay đổi? | Chưa kiểm thử tuyến xử lý batch cũ |
-| **Chủ sở hữu và bằng chứng** | Ai giải trình và căn cứ ở đâu? | Risk owner, test report, threat model, deployment ID |
+| **Risk ID and short name** | How to find, link, and track? | `RSK-REFUND-017` – Refund paid to unapproved beneficiary |
+| **Business/security objective** | What must always remain true? | Only disburse the approved amount and recipient |
+| **Assets and scope** | Which components/data/environments are at risk? | Refund API, DB, payout worker, production |
+| **Actor/risk source** | Who or what can initiate it? | Employee abusing privileges or app sending bad request |
+| **Weakness/condition** | Why can the harmful path exist? | Approval not bound to executed version |
+| **Event to assess** | Which successful event is counted? | Transferring funds to an unapproved beneficiary |
+| **Sequence of events** | Which steps or trust boundaries are crossed? | Edit data → order still treated as approved → worker executes |
+| **Consequences** | Which objectives are affected and to what extent? | Financial loss, complaints, reconciliation breach |
+| **Timeframe** | Over what period is it assessed? | 12 months from assessment date |
+| **Current controls** | What measures operate, and where are their limits? | RBAC, logs; no version check yet |
+| **Assumptions/uncertainty** | What is unverified or may change? | Legacy batch processing path not yet tested |
+| **Owner and evidence** | Who is accountable and where is the basis? | Risk owner, test report, threat model, deployment ID |
 
-### 2.1. Viết sự kiện đủ rõ để đánh giá likelihood
+### 2.1. Writing events clearly enough to assess likelihood
 
-So sánh:
+Compare:
 
-| Mô tả mơ hồ | Mô tả có thể đánh giá |
+| Vague description | Assessable description |
 |---|---|
-| “Hệ thống có nguy cơ rò rỉ dữ liệu” | “Một tài khoản đối tác đã xác thực đọc được ít nhất một hóa đơn của đối tác khác qua API xuất báo cáo trong 12 tháng tới” |
-| “Có thể bị tấn công DDoS” | “Ứng dụng thanh toán không đáp ứng mục tiêu sẵn sàng trong giờ cao điểm do lưu lượng yêu cầu vượt năng lực xử lý và cơ chế giới hạn không đủ hiệu quả” |
-| “Hệ thống lỗi sao lưu” | “Khi cần phục hồi DB sau hỏng lưu trữ, bản sao lưu không đáp ứng điểm phục hồi tối đa đã cam kết, dẫn đến mất dữ liệu giao dịch chưa được tái tạo” |
-| “CI/CD không an toàn” | “Một tài khoản có quyền ghi vào pipeline đưa artifact chưa được phê duyệt vào production, làm thay đổi hành vi kiểm tra quyền của dịch vụ” |
+| "System risks data leakage" | "An authenticated partner account reads at least one invoice of another partner via the export report API within the next 12 months" |
+| "Could suffer DDoS attack" | "Payment app fails availability targets during peak hours because request traffic exceeds capacity and rate limiting is insufficiently effective" |
+| "Backup system fails" | "When restoring the DB after storage failure, backups fail to meet the committed recovery point objective, losing unrecreatable transaction data" |
+| "Insecure CI/CD" | "An account with pipeline write access deploys an unapproved artifact to production, altering the service's authorization checks" |
 
-**Sự kiện cần đánh giá** phải khác với tín hiệu quan sát nếu chúng không cùng ý nghĩa. “Có một cảnh báo WAF” là một lần phát hiện; “dữ liệu đã bị đọc trái phép” là một sự kiện bảo mật khác. Không dùng tần suất cảnh báo thay trực tiếp cho tần suất sự kiện thành công.
+**The event being assessed** must be separated from monitoring signals if their meanings differ. "A WAF alert fired" is one detection event; "unauthorized data was read" is a different security event. Never substitute alert frequency directly for successful-event frequency.
 
-### 2.2. Chọn độ chi tiết vừa đủ
+### 2.2. Choosing the right granularity
 
-Một kịch bản quá rộng như “kẻ xấu tấn công cloud” không đưa ra kiểm soát kiểm chứng được. Một kịch bản quá hẹp như “HTTP GET tại giây 10:05 với ID 1234 trả 200” có thể là một **test case**, không bao quát rủi ro cần quản lý.
+A scenario as broad as "hackers attack cloud" yields no verifiable controls. A scenario as narrow as "HTTP GET at 10:05 with ID 1234 returns 200" is a **test case**, not a manageable risk.
 
-Hãy chọn độ chi tiết mà:
+Choose granularity where:
 
-1. Sự kiện và hậu quả **có thể được các bên hiểu thống nhất**.
-2. Các đường gây ra sự kiện có **cơ sở nguy cơ và kiểm soát tương đối đồng nhất**.
-3. Có **risk owner** phù hợp chịu trách nhiệm về hậu quả.
-4. Có thể gắn **yêu cầu, kiểm thử, bằng chứng, quyết định xử lý** mà không che giấu phần ngoại lệ.
+1. Event and consequences **are understood consistently across stakeholders**.
+2. Paths causing the event share **relatively uniform risk drivers and controls**.
+3. An appropriate **risk owner** can be held accountable for consequences.
+4. **Requirements, tests, evidence, and treatment decisions** attach cleanly without hiding exceptions.
 
-Nếu hai đường gây hại có likelihood hoặc biện pháp khác xa nhau, nên cân nhắc tách hai kịch bản liên kết. Nếu một đường ảnh hưởng nhiều tài sản, cần ghi rõ **phạm vi lan truyền** để tránh trùng lặp ước lượng thiệt hại.
+If two harmful paths have vastly different likelihoods or controls, consider splitting them into linked scenarios. If one path impacts multiple assets, document **propagation scope** to avoid double-counting loss estimates.
 
-## 3. Tìm kịch bản từ hệ thống và mục tiêu thực tế
+## 3. Finding scenarios from real systems and objectives
 
-Không nên chỉ dựa vào danh sách lỗ hổng có sẵn. Kịch bản phải bắt nguồn từ **điều tổ chức cần bảo vệ**, rồi tìm cách điều đó có thể thất bại.
+Do not rely solely on generic vulnerability checklists. Scenarios must originate from **what the organization needs to protect**, then explore how that can fail.
 
-### 3.1. Khảo sát mục tiêu và dữ liệu
+### 3.1. Examining objectives and data
 
-Đầu tiên hãy xác định:
+First identify:
 
-- **Business objectives:** Chuyển tiền đúng, giao hàng đúng, bảo toàn sổ cái, duy trì dịch vụ, giữ cam kết khách hàng.
-- **Security objectives:** Bí mật, toàn vẹn, sẵn sàng, xác thực nguồn, khả năng truy vết và khôi phục theo yêu cầu.
-- **Tài sản quan trọng:** Hồ sơ khách hàng, khóa, token, cơ sở dữ liệu, artifact triển khai, audit log, quyền quản trị.
-- **Ràng buộc:** Nghĩa vụ hợp đồng, phân loại dữ liệu, yêu cầu quản lý, thời hạn lưu trữ, mục tiêu RTO/RPO do tổ chức xác lập.
-- **Thước đo thất bại:** Khi nào coi điều cần bảo vệ đã bị phá vỡ? Ai nhận biết và xác minh được?
+- **Business objectives:** Accurate transfers, accurate fulfillment, ledger integrity, service continuity, customer commitments.
+- **Security objectives:** Confidentiality, integrity, availability, origin authentication, traceability, and recovery per requirements.
+- **Critical assets:** Customer records, keys, tokens, databases, deployment artifacts, audit logs, admin privileges.
+- **Constraints:** Contractual duties, data classification, regulatory demands, retention periods, organization-set RTO/RPO targets.
+- **Failure metrics:** When is the protected goal considered broken? Who detects and verifies it?
 
-Ví dụ: “Mọi lệnh hoàn tiền phải khớp với nội dung đã duyệt” tạo ra câu hỏi cụ thể hơn “Bảo vệ API”: có thể thay người nhận trước/sau duyệt không, có xử lý trùng không, hai yêu cầu đồng thời có làm ghi đè trạng thái không?
+For example, "Every refund order must match approved contents" yields sharper questions than "Protect the API": can the recipient change before/after approval, can duplicate processing occur, can two concurrent requests overwrite state?
 
-### 3.2. Khảo sát ranh giới tin cậy và luồng dữ liệu
+### 3.2. Examining trust boundaries and data flows
 
-Xét dịch vụ hoàn tiền:
+Consider a refund service:
 
 ```mermaid
 flowchart LR
-    U["Người yêu cầu<br/>hoàn tiền"] --> A["Refund API"]
-    M["Người phê duyệt"] --> A
+    U["Refund<br/>requester"] --> A["Refund API"]
+    M["Approver"] --> A
     A --> D[("Refund DB")]
     A --> O["Outbox / event queue"]
     O --> W["Payment worker"]
-    W --> P["Đối tác thanh toán"]
-    W --> R["Đối soát"]
+    W --> P["Payment partner"]
+    W --> R["Reconciliation"]
     A --> L["Audit log"]
     W --> L
 ```
 
-Mỗi điểm nối và mỗi lần **chuyển giao quyền kiểm soát** có thể tạo ra kịch bản riêng:
+Every connection and every **handoff of control** can generate distinct scenarios:
 
-| Ranh giới/điểm xử lý | Câu hỏi khám phá kịch bản |
+| Boundary/processing point | Scenario-discovery questions |
 |---|---|
-| Client → API | Client có thể sửa trường chỉ server được quyết định, giả mạo quyền hoặc đổi ID tài nguyên không? |
-| Người duyệt → dữ liệu giao dịch | Nội dung sau khi duyệt có thể bị thay đổi mà không duyệt lại không? |
-| API → DB | Có transaction, ràng buộc, kiểm soát đồng thời, phân quyền truy cập DB phù hợp không? |
-| DB → queue → worker | Message trùng, đến sai thứ tự hoặc phát lại có dẫn đến chi hai lần không? |
-| Worker → đối tác | Mismatch định danh, timeout/retry hoặc lỗi xác minh phản hồi có khiến ghi nhận sai không? |
-| API/worker → audit log | Có thể xóa, sửa hoặc ngừng ghi log mà không được phát hiện không? |
-| CI/CD → production | Artifact hoặc cấu hình không được phê duyệt có được triển khai không? |
+| Client → API | Can the client modify server-only fields, forge roles, or swap resource IDs? |
+| Approver → transaction data | Can post-approval data change without re-approval? |
+| API → DB | Are transactions, constraints, concurrency controls, and DB access permissions sound? |
+| DB → queue → worker | Do duplicate, out-of-order, or replayed messages cause double payouts? |
+| Worker → partner | Do ID mismatches, timeouts/retries, or response-verification errors record wrong states? |
+| API/worker → audit log | Can logs be deleted, altered, or silently stopped undetected? |
+| CI/CD → production | Can unapproved artifacts or configurations be deployed? |
 
-Chỉ cần một hệ thống là đã có nhiều kịch bản. Không nên gộp tất cả vào “rủi ro hoàn tiền”, vì kịch bản **đổi người nhận**, **trả tiền hai lần**, **mất chứng cứ**, **không thể khôi phục** có nguyên nhân, kiểm soát và hậu quả khác nhau.
+Just one system already yields multiple scenarios. Avoid merging all of them into "refund risk," because **changing recipient**, **paying twice**, **losing evidence**, and **inability to recover** have distinct causes, controls, and consequences.
 
-### 3.3. Nguồn thu thập kịch bản
+### 3.3. Sources for collecting scenarios
 
-| Nguồn | Khai thác như thế nào? | Hạn chế cần nhớ |
+| Source | How to leverage? | Limitations to remember |
 |---|---|---|
-| **Threat modeling** | Xác định tác nhân, trust boundaries, threat events và đường tấn công | Không đảm bảo liệt kê hết lỗi thực tế |
-| **Business process mapping** | Tìm bước phải đúng, phê duyệt và chuyển trạng thái | Cần kiểm tra cách hệ thống thực sự thực hiện |
-| **Asset/data-flow inventory** | Tìm dữ liệu nhạy cảm, đường tích hợp, phụ thuộc và nơi lưu | Có thể đã lỗi thời sau thay đổi |
-| **Vulnerability assessment/pentest** | Cung cấp bằng chứng một điểm yếu có thể bị khai thác | Finding không tự xác định toàn bộ mức rủi ro nghiệp vụ |
-| **Incident/postmortem** | Dùng sự cố đã xảy ra để phát hiện đường thất bại và kiểm soát yếu | Không bảo đảm tần suất tương lai |
-| **Change/architecture review** | Phát hiện luồng mới, quyền mới, vendor hoặc cấu hình mới | Chỉ hiệu quả nếu thay đổi được ghi nhận |
-| **Audit và control testing** | Xác định control gap, ngoại lệ, lỗi quy trình | Kết quả phụ thuộc phạm vi và thời điểm audit |
-| **Operations/monitoring** | Phát hiện retry bất thường, truy cập trái phép, sai lệch và lỗi phục hồi | Log/alert thiếu có thể khiến bỏ sót sự kiện |
-| **Thông tin đe dọa và ngành** | Gợi ý đường tấn công mới phù hợp tài sản | Chỉ áp dụng khi tổ chức có exposure tương ứng |
+| **Threat modeling** | Identify actors, trust boundaries, threat events, and attack paths | Does not guarantee listing every implementation bug |
+| **Business process mapping** | Find mandatory steps, approvals, and state transitions | Must verify how the system actually enforces them |
+| **Asset/data-flow inventory** | Find sensitive data, integrations, dependencies, and storage | Can be stale after changes |
+| **Vulnerability assessment/pentest** | Provides evidence a weakness is exploitable | A finding alone doesn't determine full business risk |
+| **Incident/postmortem** | Uses past incidents to uncover failure paths and weak controls | Does not guarantee future frequency |
+| **Change/architecture review** | Detects new flows, roles, vendors, or configs | Effective only if changes are captured |
+| **Audit and control testing** | Identifies control gaps, exceptions, process failures | Results depend on audit scope and timing |
+| **Operations/monitoring** | Spots anomalous retries, unauthorized access, drift, recovery errors | Missing logs/alerts can hide events |
+| **Threat and industry intelligence** | Suggests new attack paths relevant to assets | Applies only if the organization has matching exposure |
 
-Có thể sử dụng khung tư duy như **STRIDE** (spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege), attack tree, failure mode analysis hoặc mô hình luồng nghiệp vụ; chúng hỗ trợ tìm kịch bản nhưng **không thay thế** việc xác định hệ quả, khả năng xảy ra và biện pháp cụ thể của hệ thống.
+Thinking frameworks like **STRIDE** (spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege), attack trees, failure mode analysis, or business-flow modeling help uncover scenarios, yet **never replace** defining concrete consequences, likelihood, and system-specific controls.
 
-## 4. Từ điều kiện đến sự kiện và hậu quả
+## 4. From conditions to events and consequences
 
-Phân tích một kịch bản có thể theo chuỗi:
+Scenario analysis can follow a chain:
 
 ```mermaid
 flowchart TD
-    A["Mục tiêu: chi tiền đúng<br/>người đã được duyệt"] --> B["Điều kiện: quyền sửa người nhận<br/>tồn tại sau phê duyệt"]
-    B --> C["Hành động: sửa người nhận"]
-    C --> D{"Kiểm tra bản đã duyệt<br/>trước khi thực thi?"}
-    D -- "Có, chặn" --> E["Lệnh bị từ chối<br/>hoặc yêu cầu duyệt lại"]
-    D -- "Không" --> F["Sự kiện rủi ro:<br/>chi tới người nhận sai"]
-    F --> G["Hậu quả: tổn thất,<br/>khiếu nại, đối soát"]
-    F --> H["Phát hiện/ứng phó:<br/>đối soát, log, khóa luồng"]
+    A["Objective: pay the exact<br/>approved recipient"] --> B["Condition: recipient edit access<br/>exists post-approval"]
+    B --> C["Action: alter recipient"]
+    C --> D{"Verify approved snapshot<br/>before execution?"}
+    D -- "Yes, block" --> E["Order rejected<br/>or re-approval required"]
+    D -- "No" --> F["Risk event:<br/>payout to wrong recipient"]
+    F --> G["Consequences: loss,<br/>complaints, reconciliation"]
+    F --> H["Detection/response:<br/>reconciliation, logs, freeze flow"]
 ```
 
-Phân tích phải làm rõ **sự kiện nào được xem là xảy ra**, không chỉ liệt kê những bước có thể dẫn đến nó.
+Analysis must clarify **which event counts as having occurred**, not merely list steps that might lead to it.
 
-### 4.1. Điều kiện cần, điểm lỗi và giả định
+### 4.1. Preconditions, failure points, and assumptions
 
-Đối với ví dụ trên:
+For the example above:
 
-- **Điều kiện về quyền:** Có tài khoản được phép sửa thông tin người nhận sau khi duyệt.
-- **Điều kiện kỹ thuật:** Quyết định phê duyệt không được gắn với snapshot/phiên bản bất biến.
-- **Điều kiện quy trình:** Worker chi trả đọc thông tin hiện tại, không đối chiếu nội dung đã duyệt.
-- **Sự kiện cần đánh giá:** Lệnh được thực thi tới tài khoản khác.
-- **Điều kiện liên quan hậu quả:** Giao dịch có thể thu hồi hay không, số tiền, khả năng phát hiện, thời điểm xử lý.
+- **Permission condition:** An account is allowed to edit recipient details after approval.
+- **Technical condition:** Approval decision is not tied to an immutable snapshot/version.
+- **Process condition:** Payout worker reads current data without checking approved contents.
+- **Event to assess:** Order executes to a different account.
+- **Consequence conditions:** Whether transaction is reversible, amount, detection speed, resolution timing.
 
-Không nên coi điều kiện là các biến độc lập nếu chúng liên quan nhân quả. Ví dụ, lỗi phê duyệt và lỗi worker có thể xuất phát từ **cùng một quyết định kiến trúc**; nhân hai xác suất độc lập thiếu căn cứ sẽ làm sai likelihood.
+Do not treat conditions as independent variables if they are causally linked. For instance, the approval flaw and worker flaw might trace to the **same architectural decision**; multiplying two unsupported independent probabilities skews likelihood.
 
-### 4.2. Phân biệt nguyên nhân gốc và kiểm soát bị thiếu
+### 4.2. Distinguishing root causes from missing controls
 
-Khi viết kịch bản, một nguyên nhân có thể nằm ở:
+When writing scenarios, a cause may sit in:
 
-- **Thiết kế:** Không định nghĩa bất biến phê duyệt, không có policy cấp đối tượng.
-- **Triển khai:** Kiểm tra quyền bị bỏ qua ở endpoint hoặc background job.
-- **Cấu hình:** Feature flag bật tuyến cũ, tài khoản quá quyền, public bucket.
-- **Quy trình:** Không review thay đổi, không kiểm thử hồi quy, ngoại lệ không hết hạn.
-- **Vận hành:** Không giám sát, không kiểm thử restore, không phát hiện queue bị xử lý trùng.
+- **Design:** Approval immutability never defined; no object-level policy.
+- **Implementation:** Authorization check skipped on an endpoint or background job.
+- **Configuration:** Feature flag enables legacy path, over-privileged account, public bucket.
+- **Process:** Changes unreviewed, missing regression tests, non-expiring exceptions.
+- **Operations:** Missing monitoring, untested restores, duplicate queue processing undetected.
 
-Lưu ý: **thiếu một kiểm soát cụ thể không tự đồng nghĩa với có rủi ro cao**. Cần xem liệu có kiểm soát khác giảm được đường gây hại, rủi ro thực sự ảnh hưởng mục tiêu nào và mức phơi bày ra sao.
+Note: **missing a specific control does not automatically mean high risk.** Evaluate whether other controls block the harmful path, which objective is truly impacted, and the level of exposure.
 
-### 4.3. Phân nhánh kịch bản thay vì gộp mọi hệ quả
+### 4.3. Branching scenarios instead of lumping all effects together
 
-Giả sử một tài khoản quản trị bị chiếm quyền. Các nhánh có thể dẫn đến:
+Suppose an admin account is compromised. Branches can lead to:
 
-1. **Rò rỉ dữ liệu:** Người lạ xuất cơ sở dữ liệu khách hàng.
-2. **Sửa dữ liệu:** Người lạ thay thông tin thanh toán.
-3. **Mất sẵn sàng:** Người lạ xóa hoặc khóa tài nguyên thiết yếu.
-4. **Mất khả năng phát hiện:** Người lạ tắt log/alert để che giấu hoạt động.
+1. **Data leak:** Attacker exports the customer database.
+2. **Data tampering:** Attacker alters payment details.
+3. **Loss of availability:** Attacker deletes or locks critical resources.
+4. **Loss of detection:** Attacker disables logs/alerts to hide activity.
 
-Các nhánh **chia sẻ một điều kiện khởi đầu** nên cần xem quan hệ liên kết. Tuy nhiên, tác động và kiểm soát cho từng nhánh khác nhau; có thể tạo **một kịch bản cha** kèm các kịch bản con hoặc các mục rủi ro liên kết. Tránh cộng dồn thiệt hại khi các nhánh thực chất mô tả cùng một biến cố dưới những góc độ trùng lặp.
+Branches **share an initial condition**, so track their relationship. However, impacts and controls differ per branch; create a **parent scenario** with child scenarios or linked risk items. Avoid summing losses when branches actually describe overlapping views of the same event.
 
-## 5. Đưa kịch bản thành yêu cầu và bằng chứng security assurance
+## 5. Turning scenarios into security assurance requirements and evidence
 
-Kịch bản có giá trị khi dẫn tới **yêu cầu bảo mật có thể kiểm thử** và biện pháp kiểm soát có người chịu trách nhiệm.
+Scenarios add value when they drive **testable security requirements** and accountable controls.
 
-### 5.1. Ví dụ ma trận kịch bản → kiểm soát → kiểm chứng
+### 5.1. Example scenario → control → verification matrix
 
-| Kịch bản | Yêu cầu cần duy trì | Security controls | Bằng chứng cần có |
+| Scenario | Requirement to uphold | Security controls | Required evidence |
 |---|---|---|---|
-| Thay người nhận sau duyệt | Nội dung chi trả phải trùng bản đã duyệt | Phiên bản/snapshot bất biến, server-side state check, phân quyền | Test sửa người nhận, trạng thái DB, log phê duyệt và bản phát hành |
-| Xử lý lại message hoàn tiền | Một lệnh nghiệp vụ không làm chi tiền hai lần | Idempotency key, unique constraint, transaction/outbox phù hợp | Test retry/replay, đối soát giao dịch, log deduplication |
-| Người dùng đọc hóa đơn ngoài quyền | Mỗi lần đọc phải được kiểm tra quyền theo đối tượng | Object-level authorization, policy test, review quyền | Test IDOR, policy, kết quả test trên đúng phiên bản |
-| Artifact CI bị thay trước triển khai | Chỉ deploy artifact đã được build/phê duyệt | Kiểm soát pipeline, quyền ghi, kiểm tra provenance/digest, chính sách release | Commit, build record, artifact digest, deployment record |
-| Hỏng DB không thể khôi phục | Phục hồi đạt mục tiêu đã ban hành | Backup, phân tách quyền, restore testing, runbook | Kết quả restore, RPO/RTO đo được, lịch sử test |
-| Không phát hiện sửa/xóa audit log | Hành động nhạy cảm có dấu vết đáng tin | Log tách quyền, lưu chống sửa/xóa phù hợp, cảnh báo thiếu log | Access review, cấu hình retention, thử sửa log, alert test |
+| Recipient altered after approval | Payout details must match approved version | Immutable version/snapshot, server-side state check, authorization | Recipient-edit tests, DB states, approval logs, and release build |
+| Refund message reprocessed | One business order never pays twice | Idempotency key, unique constraint, appropriate transaction/outbox | Retry/replay tests, transaction reconciliation, deduplication logs |
+| User reads unauthorized invoice | Every read enforces object-level authorization | Object-level authorization, policy tests, permission review | IDOR tests, policy, test results on matching version |
+| CI artifact tampered pre-deploy | Only built/approved artifacts deploy | Pipeline controls, write restrictions, provenance/digest checks, release policy | Commits, build records, artifact digests, deployment records |
+| DB failure unrecoverable | Recovery meets published targets | Backups, separation of duties, restore testing, runbooks | Restore results, measured RPO/RTO, test history |
+| Audit log tampering undetected | Sensitive actions leave trustworthy trails | Segregated log permissions, tamper-resistant storage, missing-log alerts | Access reviews, retention config, log-edit tests, alert tests |
 
-**Phân biệt các loại kiểm soát:**
+**Distinguishing control types:**
 
-- **Phòng ngừa (preventive):** Chặn thay đổi trái phép, replay, deploy sai, lộ dữ liệu.
-- **Phát hiện (detective):** Ghi nhận hành vi bất thường, sai lệch đối soát, drift, mất log.
-- **Ứng phó/khắc phục (corrective):** Cô lập tài khoản, khôi phục, đảo giao dịch theo quy trình, sửa lỗi và retest.
-- **Giảm thiểu tác động (mitigating):** Giới hạn hạn mức, phân đoạn, giảm phạm vi dữ liệu, chuyển sang quy trình thủ công.
+- **Preventive:** Blocks unauthorized edits, replays, bad deployments, data leaks.
+- **Detective:** Captures anomalies, reconciliation mismatches, drift, missing logs.
+- **Corrective:** Isolates accounts, restores systems, reverses transactions per policy, patches and retests.
+- **Mitigating:** Enforces caps, segmentation, data minimization, fallback to manual workflows.
 
-Một kiểm soát có thể tác động cả likelihood lẫn impact, nhưng phải nêu rõ **mắt xích nào**. Ví dụ, cảnh báo sau khi tiền đã chi sai không làm sự kiện chi sai ban đầu “chưa xảy ra”; nó có thể giúp giới hạn số lần tiếp theo hoặc cải thiện khả năng thu hồi.
+A control can influence both likelihood and impact, so specify **which link in the chain**. For example, an alert after funds are misdirected does not undo the initial misdirected payout; it can curb follow-on payouts or improve recovery.
 
-### 5.2. Chuyển kịch bản thành tiêu chí kiểm thử
+### 5.2. Turning scenarios into test criteria
 
-Đối với kịch bản hoàn tiền sai người, có thể viết yêu cầu:
+For the wrong-recipient refund scenario, write a requirement:
 
-> **SEC-REFUND-01:** Khi trường người nhận hoặc số tiền thay đổi sau khi phê duyệt, hệ thống phải hủy hiệu lực phê duyệt trước đó hoặc từ chối thực thi lệnh cho tới khi phiên bản mới được duyệt.
+> **SEC-REFUND-01:** Whenever the recipient or amount changes after approval, the system must invalidate the prior approval or reject execution until the new version is approved.
 
-Ví dụ kiểm thử theo cách diễn đạt *Given–When–Then*:
+Example test written in *Given–When–Then* style:
 
 ```gherkin
 Feature: Integrity of approved refund
@@ -276,69 +276,69 @@ Feature: Integrity of approved refund
     And the repeated delivery can be traced
 ```
 
-Kiểm thử này phải xác định **môi trường, phiên bản, đường xử lý và phương thức xác minh hậu quả**. Một unit test chỉ chứng minh hàm validation hoạt động trong một số trường hợp; muốn kết luận cho luồng chi trả cần kiểm thử tích hợp với giao dịch, hàng đợi và các đường worker liên quan.
+Testing must specify **environment, version, processing paths, and outcome verification methods**. A unit test only proves a validation function works in isolated cases; concluding on the payout flow requires integration testing across transactions, queues, and related worker paths.
 
-### 5.3. Chất lượng của bằng chứng
+### 5.3. Quality of evidence
 
-Bằng chứng hỗ trợ một kết luận assurance khi trả lời được:
+Evidence supports an assurance conclusion when it answers:
 
-1. **Kịch bản nào?** Có Risk ID, event và control/requirement ID rõ.
-2. **Kiểm soát gì?** Điều kiện bảo vệ và tiêu chí đạt nào được kiểm tra?
-3. **Áp dụng ở đâu?** Hệ thống, endpoint, nhóm người dùng, dữ liệu, môi trường và phiên bản.
-4. **Kết quả gì?** Đầu vào kiểm thử, quan sát, kết quả mong đợi, kết quả thực tế, sai lệch.
-5. **Ai và khi nào?** Người chạy/đánh giá, thời điểm, bản build/cấu hình; có mức độc lập thích hợp không?
-6. **Phạm vi kết luận đến đâu?** Điều gì chưa được kiểm tra, những giả định nào còn mở?
-7. **Có thể tin cậy không?** Bằng chứng được lưu, bảo vệ khỏi sửa/xóa ngoài quyền và đủ để tái kiểm tra?
+1. **Which scenario?** Explicit Risk ID, event, and control/requirement ID.
+2. **Which control?** Which protective conditions and pass criteria were tested?
+3. **Where applied?** System, endpoints, user groups, data, environment, and version.
+4. **What outcome?** Test inputs, observations, expected outcomes, actual outcomes, deviations.
+5. **Who and when?** Executor/reviewer, timestamp, build/config; appropriate independence?
+6. **How far does the conclusion reach?** What went untested, which assumptions remain open?
+7. **Is it trustworthy?** Stored securely, protected from unauthorized modification/deletion, and reproducible?
 
-Không nên kết luận “rủi ro đã được kiểm soát” chỉ vì thấy một ticket *Done*, báo cáo “All tests passed” thiếu scope hoặc màn hình cấu hình không có xác nhận vận hành.
+Never conclude "risk is controlled" merely from a ticket marked *Done*, an unscoped "All tests passed" report, or a config screenshot without operational confirmation.
 
-## 6. Đánh giá likelihood, impact và rủi ro còn lại theo kịch bản
+## 6. Assessing likelihood, impact, and residual risk by scenario
 
-Một kịch bản tốt giúp hai thành phần rủi ro được đánh giá **đúng đối tượng**:
+A sound scenario ensures both risk components evaluate **the right target**:
 
-- **Likelihood:** Khả năng **sự kiện đã định nghĩa** xảy ra trong thời hạn xét, dưới điều kiện phơi bày, nguồn đe dọa và kiểm soát hiện tại.
-- **Impact:** Mức hậu quả nếu sự kiện xảy ra, xét dữ liệu, tiền, khách hàng, hoạt động, yêu cầu pháp lý và khả năng phục hồi.
+- **Likelihood:** Probability the **defined event** occurs within the horizon, given exposure, threat sources, and current controls.
+- **Impact:** Consequence magnitude if the event occurs, considering data, money, customers, operations, legal duties, and recoverability.
 
-Hãy ghi rõ **thời hạn**, phương pháp và độ tin cậy của đánh giá. Thang 1–5 hoặc nhãn *Thấp/Trung bình/Cao* chỉ có ý nghĩa khi tổ chức đã định nghĩa tiêu chí. Không nên gán xác suất phần trăm chính xác từ nhận định chủ quan hoặc coi điểm CVSS là likelihood của toàn kịch bản.
+Record **timeframe**, method, and assessment confidence. A 1–5 scale or *Low/Medium/High* labels carry meaning only once the organization defines criteria. Avoid assigning exact percentage probabilities from subjective judgment or equating CVSS scores with scenario-wide likelihood.
 
-### 6.1. Ví dụ đánh giá minh họa
+### 6.1. Illustrative assessment example
 
-| Thành phần | Nhận định cho kịch bản hoàn tiền sai người | Căn cứ/giới hạn |
+| Component | Assessment for wrong-recipient refund scenario | Basis/limitations |
 |---|---|---|
-| **Likelihood trước khi xét hiệu quả kiểm soát** | Cao theo thang giả định của tổ chức | Có đường sửa sau duyệt; chưa có ràng buộc phê duyệt vào snapshot |
-| **Impact** | Cao | Có thể chi sai và gây tổn thất, tranh chấp với người dùng |
-| **Kiểm soát hiện tại** | RBAC và audit log | Giúp hạn chế quyền và truy vết nhưng chưa chặn đường sửa sau duyệt |
-| **Likelihood còn lại hiện tại** | Vẫn có thể cao | Chưa có bằng chứng server-side check trước thực thi |
-| **Mức mục tiêu sau sửa** | Có thể giảm nếu kiểm thử đạt | Đây là kỳ vọng, chưa phải đánh giá thực tế trước retest |
-| **Bất định** | Chưa xác minh đường batch cũ | Cần giới hạn kết luận hoặc bổ sung kiểm thử |
+| **Pre-control-effectiveness likelihood** | High on organization's hypothetical scale | Post-approval edit path exists; approval not bound to snapshot |
+| **Impact** | High | Can misdirect funds causing loss and user disputes |
+| **Current controls** | RBAC and audit logs | Restrict permissions and aid tracing, yet do not block post-approval edits |
+| **Current residual likelihood** | May still be high | No evidence of server-side check before execution |
+| **Target post-fix level** | Expected to drop if tests pass | Forecast only, not an actual evaluation before retest |
+| **Uncertainty** | Legacy batch path unverified | Must bound conclusions or add tests |
 
-*Các mức là giả định để học phương pháp, không phải kết quả đánh giá một dịch vụ có thật.*
+*Ratings are hypothetical for learning methodology, not results from an actual service.*
 
-### 6.2. Không nhầm lẫn “đã khắc phục code” với “rủi ro đã giảm”
+### 6.2. Do not confuse "code fixed" with "risk reduced"
 
-Nên phân biệt các mốc:
+Distinguish these milestones:
 
-1. **Kế hoạch được duyệt:** Chưa có tác dụng bảo vệ.
-2. **Code đã sửa/merge:** Có thay đổi trong source, chưa chứng minh đúng bản production.
-3. **Kiểm soát đã triển khai:** Có xác nhận bản build/cấu hình và phạm vi.
-4. **Kiểm soát đã được kiểm chứng:** Có test hoặc giám sát đủ sức cho thấy nó ngăn/phát hiện đường gây hại.
-5. **Rủi ro được đánh giá lại:** Risk owner sử dụng bằng chứng về kiểm soát thực tế, đưa ra mức rủi ro còn lại và quyết định xử lý.
+1. **Plan approved:** Zero protective effect yet.
+2. **Code fixed/merged:** Source changed; not yet proven in production.
+3. **Control deployed:** Confirmed build/configuration and scope.
+4. **Control verified:** Tests or monitoring sufficiently show it blocks/detects the harmful path.
+5. **Risk reassessed:** Risk owner uses actual control evidence to update residual risk and treatment decisions.
 
-Nếu vẫn còn một tuyến API cũ, một tenant, một vùng triển khai hoặc một job nền ngoài phạm vi, không được dùng kết quả kiểm thử của phần đã sửa để kết luận cho toàn bộ kịch bản.
+If a legacy API route, tenant, deployment region, or background job stays out of scope, never extrapolate test passes on the fixed portion to the whole scenario.
 
-### 6.3. Confidence và giả định
+### 6.3. Confidence and assumptions
 
-Ví dụ về **likelihood cao nhưng confidence thấp**: Có mô tả đường tấn công khả thi ở hệ thống lớn, nhưng chưa xác định production có bật đường đó không và log hoạt động chưa đầy đủ. Không nên tự hạ likelihood chỉ vì thiếu dữ liệu; cần ghi sự bất định và đặt hành động thu thập bằng chứng.
+Example of **high likelihood yet low confidence**: A plausible attack path is described for a large system, yet nobody verified whether production enables that path and activity logs are incomplete. Never lower likelihood just due to missing data; record the uncertainty and assign evidence-gathering actions.
 
-Đối với rủi ro hiếm nhưng có tác động nghiêm trọng, có thể cần cách tiếp cận thận trọng hoặc phân tích nhiều kịch bản *tốt–cơ sở–xấu*. Không nhân các xác suất theo chuỗi tấn công nếu không có cơ sở về phụ thuộc và nguồn dữ liệu.
+For rare, severe-impact risks, apply cautious judgment or analyze *best–base–worst* scenarios. Never multiply attack-chain probabilities without valid dependency models and data.
 
-## 7. Lưu trữ kịch bản trong risk register và quản lý trách nhiệm
+## 7. Storing scenarios in the risk register and managing accountability
 
-Kịch bản cần có **định danh ổn định** để liên kết với threat model, yêu cầu, security controls, bài kiểm thử, finding, incident, quyết định xử lý và bằng chứng audit.
+Scenarios need **stable identifiers** linking threat models, requirements, security controls, tests, findings, incidents, treatment decisions, and audit evidence.
 
-### 7.1. Ví dụ bản ghi có cấu trúc
+### 7.1. Structured record example
 
-Mẫu YAML dưới đây là **dữ liệu giả lập để giảng dạy**, không phải định dạng bắt buộc của một công cụ quản trị:
+The YAML below is **simulated instructional data**, not a mandatory format for any governance tool:
 
 ```yaml
 riskId: RSK-REFUND-017
@@ -390,167 +390,167 @@ treatment:
   findingId: FIND-REFUND-014
 ```
 
-Một hồ sơ thực tế nên có **người cụ thể đang đảm nhiệm vai trò**, phiên bản tài liệu, ngày đánh giá lại và liên kết đến bằng chứng được kiểm soát quyền. Trường *decision: mitigate* là **lựa chọn xử lý**, không phải bằng chứng biện pháp đã hoàn tất.
+Real records should list **named role holders**, document versions, next review dates, and links to access-controlled evidence. A *decision: mitigate* field is a **treatment choice**, not proof the measure is complete.
 
-### 7.2. Phân định vai trò
+### 7.2. Role assignments
 
-| Vai trò | Đóng góp vào kịch bản |
+| Role | Contribution to scenario |
 |---|---|
-| **Business owner / data owner** | Xác định điều quan trọng, dữ liệu nhạy cảm và hậu quả nghiệp vụ |
-| **System owner** | Xác định hệ thống, phạm vi, phụ thuộc, phiên bản và người chịu trách nhiệm các thành phần |
-| **Risk owner** | Chịu trách nhiệm giải trình về rủi ro, phương án xử lý, quyết định hoặc chuyển cấp đúng thẩm quyền |
-| **Security architect / threat modeler** | Xác định nguồn đe dọa, đường tấn công, ranh giới tin cậy và thiết kế kiểm soát |
-| **Control owner / engineering** | Triển khai và vận hành kiểm soát, cung cấp bằng chứng thiết kế và thực thi |
-| **Security assurance / QA** | Thiết kế/tiến hành kiểm thử và đánh giá hiệu quả, nêu giới hạn kết luận |
-| **Internal audit** | Đánh giá độc lập theo phạm vi được giao và theo dõi phát hiện của kiểm toán |
-| **Người phê duyệt ngoại lệ** | Chấp nhận rủi ro còn lại trong phạm vi ủy quyền, có thời hạn và điều kiện rõ ràng |
+| **Business owner / data owner** | Identifies critical goals, sensitive data, and business consequences |
+| **System owner** | Defines system, scope, dependencies, versions, and component owners |
+| **Risk owner** | Accountable for risk, treatment plans, decisions, or proper escalation |
+| **Security architect / threat modeler** | Identifies threat sources, attack paths, trust boundaries, and control design |
+| **Control owner / engineering** | Implements and operates controls; provides design and execution evidence |
+| **Security assurance / QA** | Designs/runs tests and evaluates effectiveness; states conclusion limits |
+| **Internal audit** | Performs independent assessment per assigned scope and tracks audit findings |
+| **Exception approver** | Accepts residual risk within delegated authority, with clear expiry and conditions |
 
-Người phát hiện một lỗ hổng **không mặc nhiên là risk owner**, và người đang sửa lỗi cũng **không tự có quyền chấp nhận** rủi ro phát sinh. Nếu rủi ro vượt ngưỡng, risk owner phải trình cấp có thẩm quyền; một chữ ký nội bộ không làm mất hiệu lực nghĩa vụ bắt buộc theo pháp luật/hợp đồng.
+Whoever discovers a vulnerability **is not automatically the risk owner**, and whoever fixes a bug **does not hold authority to accept** resulting risk. When risk exceeds thresholds, the risk owner escalates to proper authority; an internal sign-off never overrides mandatory legal/contractual obligations.
 
-## 8. Quy trình đánh giá kịch bản từ đầu đến cuối
+## 8. End-to-end scenario assessment workflow
 
 ```mermaid
 flowchart TD
-    A["Xác định mục tiêu, tài sản,<br/>phạm vi hệ thống"] --> B["Nhận diện nguồn rủi ro,<br/>điểm yếu và đường sự kiện"]
-    B --> C["Viết kịch bản: điều kiện<br/>→ sự kiện → hậu quả"]
-    C --> D["Kiểm tra giả định, ranh giới,<br/>thời hạn và bằng chứng"]
-    D --> E["Ước lượng likelihood,<br/>impact, confidence"]
-    E --> F["Đánh giá kiểm soát hiện tại<br/>và rủi ro còn lại"]
-    F --> G{"Cần xử lý hoặc<br/>bổ sung bằng chứng?"}
-    G -- "Có" --> H["Giao hành động, triển khai<br/>kiểm thử, audit, retest"]
+    A["Define objectives, assets,<br/>and system scope"] --> B["Identify risk sources,<br/>weaknesses, and event paths"]
+    B --> C["Write scenario: conditions<br/>→ event → consequences"]
+    C --> D["Check assumptions, boundaries,<br/>timeframe, and evidence"]
+    D --> E["Estimate likelihood,<br/>impact, confidence"]
+    E --> F["Evaluate current controls<br/>and residual risk"]
+    F --> G{"Need treatment or<br/>more evidence?"}
+    G -- "Yes" --> H["Assign actions, implement,<br/>test, audit, retest"]
     H --> D
-    G -- "Đủ căn cứ" --> I["Risk owner quyết định<br/>hoặc chuyển cấp"]
-    I --> J["Theo dõi, phát hiện thay đổi<br/>và tái đánh giá"]
+    G -- "Sufficient basis" --> I["Risk owner decides<br/>or escalates"]
+    I --> J["Monitor, detect changes,<br/>and reassess"]
     J --> B
 ```
 
-### 8.1. Bước 1 — Xác định mục tiêu và bất biến
+### 8.1. Step 1 — Define objectives and invariants
 
-Hỏi “điều gì phải luôn đúng?” trước khi hỏi “hacker có thể làm gì?”. Ví dụ, **một mã giao dịch chỉ được chi tiền một lần** là bất biến nghiệp vụ. Từ đây có thể tìm kịch bản message bị giao lại, idempotency key không được lưu nguyên tử, race condition hoặc gọi đối tác bị timeout.
+Ask "what must always hold true?" before asking "what could a hacker do?" For instance, **a transaction ID must pay out at most once** is a business invariant. From this, uncover duplicate-message delivery, non-atomic idempotency keys, race conditions, or partner timeouts.
 
-### 8.2. Bước 2 — Xây dựng điều kiện và đường sự kiện
+### 8.2. Step 2 — Build conditions and event paths
 
-Liệt kê **actor/nguồn gây lỗi, quyền, điểm yếu, tài sản, ranh giới tin cậy**. Dùng sơ đồ kiến trúc và luồng xử lý thực tế. Tránh chỉ liệt kê tên công nghệ hoặc một CVE mà không nối được tới hành vi gây hại.
+List **actors/failure sources, permissions, weaknesses, assets, trust boundaries**. Use real architecture and processing flows. Avoid listing a technology name or CVE without connecting it to harmful behavior.
 
-### 8.3. Bước 3 — Định nghĩa mốc sự kiện và hậu quả
+### 8.3. Step 3 — Define the event milestone and consequences
 
-Chọn mốc đo likelihood: **một lần chi sai** hay **một lần request sửa trái phép được chấp nhận**? Hai mốc khác nhau và tác động của kiểm soát cũng khác. Sau đó đánh giá hậu quả theo phân loại tài sản, dữ liệu và khả năng phục hồi.
+Pick the likelihood counting point: **one misdirected payout** or **one accepted unauthorized edit request**? Those two milestones differ, and control effects differ too. Then rate consequences by asset classification, data, and recoverability.
 
-### 8.4. Bước 4 — Kiểm tra tính khả thi và chất lượng bằng chứng
+### 8.4. Step 4 — Verify feasibility and evidence quality
 
-Thu thập threat model, review quyền, test âm, log, incident record, báo cáo vendor hoặc kiểm thử khôi phục. Ghi rõ **trường hợp có bằng chứng trực tiếp** và **phần chỉ là giả định**.
+Collect threat models, permission reviews, negative tests, logs, incident records, vendor reports, or recovery tests. Distinguish **cases with direct evidence** from **assumptions**.
 
-### 8.5. Bước 5 — Đánh giá và ưu tiên
+### 8.5. Step 5 — Evaluate and prioritize
 
-Sử dụng phương pháp đã thống nhất của tổ chức để đánh giá likelihood, impact và phần rủi ro còn lại. Tập trung vào **mức độ ưu tiên hành động**, thay vì tạo số liệu rất chính xác khi đầu vào không đủ.
+Use the organization's agreed method to evaluate likelihood, impact, and remaining risk. Focus on **action priority** rather than fabricating high-precision figures when inputs are weak.
 
-### 8.6. Bước 6 — Chọn xử lý và thu chứng cứ
+### 8.6. Step 6 — Choose treatment and collect evidence
 
-Có thể **tránh, giảm, chia sẻ/chuyển giao một phần hệ quả hoặc chấp nhận** rủi ro trong phạm vi chính sách. Nếu giảm, phải giao action owner, hạn và tiêu chí xác minh. Nếu chấp nhận, phải có **người đủ thẩm quyền, phạm vi, căn cứ, điều kiện và hạn xem lại**.
+You can **avoid, mitigate, partially share/transfer consequences, or accept** risk within policy. When mitigating, assign an action owner, due date, and verification criteria. When accepting, record **authorized approver, scope, rationale, conditions, and review deadline**.
 
-### 8.7. Bước 7 — Vận hành và cập nhật liên tục
+### 8.7. Step 7 — Operate and continuously update
 
-Kịch bản cần được xem xét lại sau **sự cố, lỗ hổng mới, phát hành lớn, thay đổi cấu hình/IAM, tích hợp vendor, phát hiện audit, mất khả năng logging, gia hạn ngoại lệ hoặc thay đổi dữ liệu/quy mô**. Giữ lịch sử để người kiểm toán hiểu vì sao đánh giá thay đổi.
+Revisit scenarios after **incidents, new vulnerabilities, major releases, config/IAM changes, vendor integrations, audit findings, logging loss, exception renewals, or data/scale shifts**. Retain history so auditors understand why assessments changed.
 
-## 9. Tình huống tổng hợp: một hệ thống, ba kịch bản khác nhau
+## 9. Integrated example: one system, three distinct scenarios
 
-Một nền tảng thương mại điện tử nhận đơn, thu tiền, gửi sự kiện tới kho và đối soát cuối ngày. Nhóm phát triển đưa ra nhận xét “Hệ thống có rủi ro bảo mật cao”. Để có quyết định hữu ích, nhóm đánh giá tách thành ba kịch bản:
+An e-commerce platform accepts orders, collects payments, sends events to a warehouse, and reconciles daily. Engineering wrote: "The system has high security risk." To enable actionable decisions, the assessment team splits it into three scenarios:
 
-| Kịch bản | Sự kiện và hậu quả | Điều kiện/đường xảy ra | Kiểm soát và bằng chứng ưu tiên |
+| Scenario | Event and consequence | Conditions/paths | Priority controls and evidence |
 |---|---|---|---|
-| **SC-01: Xem đơn ngoài quyền** | Một tài khoản đọc dữ liệu đơn của người khác → mất bí mật | API chỉ xác thực nhưng chưa kiểm tra quyền theo đối tượng | Test IDOR đa vai trò, policy code review, triển khai đúng build |
-| **SC-02: Tạo giao dịch thanh toán trùng** | Retry làm ghi nợ hai lần → sai sổ và khiếu nại | Timeout, giao lại message, không có khóa nghiệp vụ duy nhất | Idempotency, transaction, test replay/concurrent, đối soát |
-| **SC-03: Không thể phục hồi sổ giao dịch** | Mất DB khiến dữ liệu không thể phục hồi trong mục tiêu đã quy định → gián đoạn và sai lệch | Sao lưu chưa được thử restore, phụ thuộc sai khu vực lưu trữ | Backup policy, restore test, RPO/RTO đo thực tế, runbook |
+| **SC-01: Unauthorized order viewing** | An account reads another person's order → confidentiality loss | API authenticates without object-level authorization | Multi-role IDOR tests, policy code review, verified build deployment |
+| **SC-02: Duplicate payment transaction** | Retries double-charge → ledger mismatch and disputes | Timeouts, message redelivery, missing unique business key | Idempotency, transactions, replay/concurrency tests, reconciliation |
+| **SC-03: Inability to recover ledger** | DB loss prevents recovery within target → outage and inconsistency | Backups never restore-tested; wrong storage region dependency | Backup policy, restore tests, measured RPO/RTO, runbooks |
 
-**Vì sao không gộp?** Cả ba cùng ảnh hưởng nền tảng nhưng khác **sự kiện, mục tiêu bảo mật, mô hình likelihood, impact và loại kiểm soát**. Nếu chỉ ghi một mức “Cao”, tổ chức có thể bỏ sót yêu cầu **thử khôi phục** dù đã hoàn tất kiểm thử API, hoặc coi phát hiện IDOR là bằng chứng mọi rủi ro đã được quản lý.
+**Why not merge them?** All three affect the platform, yet differ in **event, security objective, likelihood model, impact, and control type**. Recording a single "High" could cause the team to overlook **recovery drills** after finishing API testing, or mistake an IDOR fix for proof that all risks are managed.
 
-### 9.1. Phân tích sâu SC-02: giao dịch trùng
+### 9.1. Deep dive into SC-02: duplicate transaction
 
-**Mục tiêu:** Mỗi yêu cầu thanh toán đã chấp thuận chỉ tạo một hiệu ứng ghi nợ hợp lệ.
+**Objective:** Each approved payment request creates at most one valid debit effect.
 
-**Kịch bản:** Trong kỳ vận hành 12 tháng, một worker có thể nhận lại cùng sự kiện thanh toán sau timeout. Nếu thiếu idempotency key được kiểm tra nguyên tử, worker có thể tạo hai giao dịch trên hệ thống đối tác, gây ghi nợ hai lần và sai lệch đối soát.
+**Scenario:** Within a 12-month operating period, a worker can re-receive the same payment event after a timeout. Without an atomically checked idempotency key, the worker may submit two transactions to the partner system, causing double-charging and reconciliation mismatches.
 
-**Các câu hỏi cần trả lời:**
+**Questions to answer:**
 
-1. Broker bảo đảm *at-least-once* hay có hành vi giao lại trong những điều kiện nào?
-2. Request ID có ổn định khi retry không, có bị tạo ID mới ở gateway/service khác không?
-3. Có unique constraint và transaction bao quanh việc đánh dấu “đã xử lý” không?
-4. Nếu đối tác đã xử lý nhưng response bị timeout, retry có thể gây hiệu ứng mới không?
-5. Đường thủ công, batch, DLQ replay và khôi phục sau sự cố có dùng cùng cơ chế chống trùng không?
-6. Nếu vẫn có sai lệch, đối soát phát hiện và khắc phục trong thời hạn nào?
+1. Does the broker guarantee *at-least-once* delivery, and under what conditions does it redeliver?
+2. Does the request ID stay stable on retries, or do gateways/services mint new IDs?
+3. Are unique constraints and transactions wrapped around marking a request "processed"?
+4. If the partner processed it yet the response timed out, can retries trigger a new effect?
+5. Do manual paths, batch jobs, DLQ replays, and disaster recovery share the same deduplication mechanism?
+6. If mismatches still occur, how fast does reconciliation detect and fix them?
 
-**Thiết kế kiểm chứng:**
+**Verification design:**
 
-- Gửi một yêu cầu rồi mô phỏng mất phản hồi ở nhiều điểm, buộc worker nhận lại event.
-- Cho hai worker xử lý cùng khóa nghiệp vụ đồng thời.
-- Kiểm tra **số giao dịch thành công tại hệ thống đối tác**, không chỉ số log “processed” nội bộ.
-- Đối chiếu transaction trong DB, outbox, trạng thái payment và kết quả đối tác.
-- Xác minh alert/đối soát khi chủ động cấy sai lệch trong môi trường được phép.
+- Submit one request and simulate dropped responses at multiple hops, forcing worker redelivery.
+- Run two workers processing the same business key concurrently.
+- Check **successful transaction counts at the partner system**, not just internal "processed" logs.
+- Cross-check DB transactions, outbox, payment states, and partner outcomes.
+- Verify alerts/reconciliation by intentionally injecting controlled mismatches in an authorized environment.
 
-**Kết luận assurance hợp lệ** phải nói rõ *những đường retry nào được thử, bản build nào, phiên bản API đối tác nào và những giới hạn còn lại*. Kiểm thử một hàm Java chống lặp không đủ chứng minh mọi đường chi tiền đều đúng.
+A **valid assurance conclusion** states *which retry paths were tested, which build, which partner API version, and remaining limitations*. Testing one Java deduplication helper cannot prove every payout path is safe.
 
-### 9.2. Cách quyết định ưu tiên
+### 9.2. How to prioritize
 
-Đội phụ trách không nên áp dụng một quy tắc “số finding nhiều nhất thì sửa trước”. Cần kết hợp **mức ảnh hưởng với likelihood, mức độ bất định, tính trọng yếu, nghĩa vụ và hiệu quả của kiểm soát hiện có**. Một kịch bản hiếm nhưng gây mất sổ kế toán không thể bị bỏ qua chỉ vì hệ thống chưa từng gặp sự cố tương tự.
+Owners should not apply a naive "fix whichever has the most findings first" rule. Combine **impact with likelihood, uncertainty, criticality, obligations, and current control effectiveness**. A rare scenario that destroys the accounting ledger cannot be ignored just because the system has never experienced it.
 
-## 10. Những sai lầm thường gặp khi viết kịch bản
+## 10. Common pitfalls when writing scenarios
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Pitfall | Consequence | How to improve |
 |---|---|---|
-| “Bị hack”, “rò rỉ dữ liệu”, “cloud nguy hiểm” | Không xác định sự kiện, ranh giới và khả năng cần đánh giá | Viết rõ tác nhân/điều kiện, sự kiện, tài sản và hậu quả |
-| Chỉ chép finding từ công cụ quét | Không gắn điểm yếu với mục tiêu nghiệp vụ | Chuyển finding thành một hay nhiều đường dẫn đến sự kiện/hậu quả |
-| Coi mọi kịch bản là tấn công của hacker | Bỏ sót lỗi vô tình, sự cố vận hành và bên thứ ba | Xem cả sai cấu hình, concurrency, backup, vendor và con người |
-| Không định nghĩa thời hạn | Khó diễn giải likelihood và so sánh các đánh giá | Ghi thời hạn cùng điều kiện áp dụng |
-| Nhầm sự kiện thử tấn công với sự kiện thành công | Dùng alert count để tính sai likelihood | Xác định rõ mốc sự kiện cần đếm |
-| Dồn nhiều mục tiêu vào một kịch bản | Chấm một điểm chung che giấu kiểm soát khác nhau | Tách hoặc liên kết kịch bản theo mục tiêu, đường và người chịu trách nhiệm |
-| Không ghi giả định, phiên bản và tuyến còn bỏ sót | Bằng chứng nhanh chóng mất giá trị | Ghi scope, environment, deployment ID và giới hạn kết luận |
-| Gộp impact của các nhánh có tương quan | Đếm trùng một tổn thất từ cùng biến cố | Phân tích dependency và cách tổng hợp hậu quả |
-| Hạ rủi ro ngay khi ticket “fixed” | Chưa biết kiểm soát đã chạy hay có hiệu quả | Thu deploy record, test hồi quy và bằng chứng vận hành |
-| Không ai sở hữu rủi ro, chỉ có người sửa bug | Không có đầu mối quyết định/ưu tiên/chuyển cấp | Gán risk owner rõ, control owner và action owner riêng |
-| Chấp nhận rủi ro không có thời hạn | Ngoại lệ bị giữ vô hạn, không ai xem lại | Có phê duyệt đúng quyền, điều kiện và trigger tái đánh giá |
+| "Gets hacked," "data leak," "cloud is risky" | Fails to specify event, boundaries, and assessable likelihood | State actor/conditions, event, asset, and consequences |
+| Copying raw scanner findings | Disconnects weaknesses from business objectives | Translate findings into one or more paths to events/consequences |
+| Treating every scenario as a hacker attack | Misses accidental errors, operational outages, and third parties | Include misconfiguration, concurrency, backups, vendors, and people |
+| Omitting timeframe | Hard to interpret likelihood or compare assessments | Record timeframe alongside applicability conditions |
+| Confusing attack attempts with successful events | Uses alert counts to skew likelihood | Define the exact milestone event to count |
+| Cramming multiple objectives into one scenario | Single score hides distinct controls | Split or link scenarios by objective, path, and owner |
+| Omitting assumptions, versions, and untested routes | Evidence quickly loses validity | Record scope, environment, deployment ID, and conclusion limits |
+| Summing impacts of correlated branches | Double-counts one loss from the same event | Analyze dependencies and consequence aggregation rules |
+| Lowering risk when ticket turns "fixed" | Unverified whether control runs or works | Gather deploy records, regression tests, and operational evidence |
+| No risk owner—only bug assignees | Nobody owns decisions, priority, or escalation | Assign distinct risk owner, control owner, and action owner |
+| Accepting risk indefinitely | Exceptions linger forever unreviewed | Require proper authority, conditions, expiry, and reassessment triggers |
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-### Bài tập 1 — Viết lại mô tả rủi ro mơ hồ
+### Exercise 1 — Rewriting vague risk statements
 
-Đội phát triển ghi trong risk register: **“Database có thể bị lỗi, ảnh hưởng bảo mật”**.
+Engineering wrote in the risk register: **"Database might fail, affecting security."**
 
-**Yêu cầu:** Viết hai kịch bản khác nhau: (a) một tài khoản ứng dụng có quyền DB quá rộng xóa dữ liệu giao dịch; (b) quy trình restore không đáp ứng mục tiêu phục hồi sau hỏng storage. Với mỗi kịch bản, ghi **nguyên nhân, sự kiện cần tính, hậu quả, thời hạn, kiểm soát hiện có cần kiểm tra, bằng chứng cần thu và người chịu trách nhiệm**.
+**Task:** Write two distinct scenarios: (a) an application account with excessive DB permissions deletes transaction data; (b) restore procedures fail recovery targets after storage loss. For each, list **cause, event to count, consequences, timeframe, current controls to inspect, evidence to collect, and accountable roles**.
 
-**Gợi ý:** Kịch bản (a) chủ yếu liên quan tới giới hạn quyền, bất biến dữ liệu và khả năng ngăn xóa; kịch bản (b) liên quan tới khả năng khôi phục và RPO/RTO. Chúng có thể cùng ảnh hưởng dữ liệu nhưng đường xảy ra khác nhau.
+**Hint:** Scenario (a) centers on least privilege, data immutability, and delete prevention; scenario (b) centers on recoverability and RPO/RTO. Both impact data, yet via different paths.
 
-### Bài tập 2 — Từ sơ đồ đến kịch bản
+### Exercise 2 — From diagram to scenarios
 
-Một API nhận yêu cầu chuyển tiền, ghi DB, phát sự kiện vào queue và gửi sang đối tác. Request từ phía client có thể retry khi timeout.
+An API receives transfer requests, writes to DB, emits queue events, and calls a partner. Clients can retry on timeout.
 
-**Yêu cầu:** Xác định ít nhất **ba ranh giới**, viết **ba kịch bản khác nhau** (thay đổi số tiền sau duyệt, xử lý trùng, thiếu log), chỉ rõ đâu là *risk event*, đâu là *consequence*. Chọn hai trường hợp kiểm thử âm cho mỗi kịch bản.
+**Task:** Identify at least **three boundaries**, write **three distinct scenarios** (post-approval amount modification, duplicate processing, missing logs), distinguishing *risk event* from *consequence*. Pick two negative test cases per scenario.
 
-**Gợi ý:** Để tránh gộp quá rộng, nên phân biệt event “lệnh chi sai”, “hai lần ghi nợ” và “không truy vết được thao tác nhạy cảm”; mỗi event có biện pháp kiểm soát và bằng chứng riêng.
+**Hint:** To avoid lumping together, distinguish "wrong payout amount," "double debit," and "untraceable sensitive action"; each has distinct controls and evidence.
 
-### Bài tập 3 — Đánh giá đủ bằng chứng hay chưa
+### Exercise 3 — Assessing evidence sufficiency
 
-Sau một đợt pentest, nhóm kỹ thuật thông báo lỗi truy cập hóa đơn ngoài quyền đã được sửa. Có unit test trong staging, nhưng production vẫn bật một route cũ và chưa kiểm tra log.
+After a pentest, engineering reports the unauthorized-invoice bug is fixed. Staging unit tests pass, yet production still enables a legacy route and logs remain unchecked.
 
-**Yêu cầu:** Viết giới hạn của kết luận assurance hiện có, đề xuất thêm bài kiểm thử và bằng chứng; xác định risk owner, control owner, điều kiện để đánh giá lại rủi ro còn lại và sự kiện cần kích hoạt tái đánh giá.
+**Task:** Write the limitations of the current assurance conclusion, propose further tests and evidence; identify risk owner, control owner, conditions to reassess residual risk, and events triggering reassessment.
 
-**Gợi ý:** Cần liên kết kịch bản với **đúng phiên bản và những tuyến đang hoạt động**. Đừng suy từ một test pass rằng mọi đường khai thác đã được ngăn.
+**Hint:** Tie scenarios to the **exact version and active routes**. Never infer from one passing test that all attack paths are closed.
 
-### Bài tập 4 — Xây bảng theo dõi kịch bản
+### Exercise 4 — Building a scenario tracking table
 
-Từ ba kịch bản ở Mục 9, hãy lập bảng gồm: *Risk ID, system owner, risk owner, event, impact, likelihood, confidence, control owner, bằng chứng hiện có, khoảng trống, action owner, hạn xử lý, lần xem lại*. Giải thích vì sao không thể dùng một giá trị likelihood hoặc một bản ghi “test passed” cho cả ba.
+Using the three scenarios from Section 9, build a table with: *Risk ID, system owner, risk owner, event, impact, likelihood, confidence, control owner, current evidence, gaps, action owner, due date, next review*. Explain why one likelihood rating or one "test passed" record cannot cover all three.
 
-## 12. Checklist trước khi phê duyệt một kịch bản rủi ro
+## 12. Pre-approval checklist for a risk scenario
 
-- **Mục tiêu:** Tôi biết điều gì phải được bảo vệ và tại sao nó quan trọng với nghiệp vụ chưa?
-- **Phạm vi:** Đã chỉ rõ hệ thống, dữ liệu, phiên bản, môi trường và ranh giới tin cậy chưa?
-- **Sự kiện:** Tôi có thể nói chính xác điều gì phải xảy ra để coi kịch bản thành hiện thực không?
-- **Nguyên nhân:** Đã phân biệt threat source, điểm yếu, điều kiện và đường gây hại chưa?
-- **Hậu quả:** Đã liên kết tới bí mật, toàn vẹn, sẵn sàng hoặc mục tiêu nghiệp vụ cụ thể chưa?
-- **Thời hạn:** Likelihood đang nói về bao lâu và dưới giả định nào?
-- **Kiểm soát:** Đã biết kiểm soát hiện tại, owner, hiệu quả, giới hạn và khoảng trống chưa?
-- **Bằng chứng:** Có thể truy từ kịch bản tới test, audit, log, finding, bản build và lần đánh giá không?
-- **Bất định:** Có ghi rõ điều chưa biết và phần chưa được thử không?
-- **Quản trị:** Risk owner và người ra quyết định có thẩm quyền đã được xác định chưa?
-- **Vòng đời:** Đã có hành động, hạn, điều kiện retest và trigger tái đánh giá chưa?
+- **Objective:** Do I know what must be protected and why it matters to the business?
+- **Scope:** Are systems, data, versions, environments, and trust boundaries specified?
+- **Event:** Can I state precisely what must happen for the scenario to materialize?
+- **Cause:** Are threat source, weakness, conditions, and harmful path distinguished?
+- **Consequence:** Linked to specific confidentiality, integrity, availability, or business goals?
+- **Timeframe:** What period and assumptions does likelihood refer to?
+- **Controls:** Are current controls, owners, effectiveness, limits, and gaps known?
+- **Evidence:** Can the scenario trace to tests, audits, logs, findings, builds, and assessments?
+- **Uncertainty:** Are unknowns and untested areas explicitly noted?
+- **Governance:** Are risk owner and authorized decision-maker identified?
+- **Lifecycle:** Are actions, due dates, retest conditions, and reassessment triggers set?
 
-**Ghi nhớ:** Kịch bản rủi ro tốt phải khiến các bên có thể trả lời cùng một bộ câu hỏi: **điều gì có thể xảy ra, vì sao, ở đâu, hậu quả gì, kiểm soát nào giảm rủi ro, và bằng chứng nào chứng minh điều đó**. Đây là nền tảng để đánh giá rủi ro có thể giải thích và để vận hành một chương trình **security assurance liên tục** thay vì chỉ lưu danh sách lỗ hổng hoặc điểm rủi ro.
+**Key takeaway:** A good risk scenario ensures all parties answer the same set of questions: **what can happen, why, where, with what consequences, which controls reduce the risk, and what evidence proves it**. This is the foundation for explainable risk assessment and operating a **continuous security assurance** program rather than merely maintaining lists of bugs or risk scores.

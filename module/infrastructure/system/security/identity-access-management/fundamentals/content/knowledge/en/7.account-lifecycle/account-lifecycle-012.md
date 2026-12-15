@@ -1,264 +1,264 @@
-# Account review: Rà soát tài khoản trong vòng đời danh tính
+# Account review: Reviewing accounts in the identity lifecycle
 
-Một tài khoản được tạo đúng quy trình vẫn có thể trở thành rủi ro sau vài tháng: nhân viên đổi vị trí nhưng giữ quyền cũ, nhà thầu đã hết hợp đồng, tài khoản quản trị không còn người chịu trách nhiệm, hoặc danh tính chạy tác vụ vẫn sử dụng quyền cao hơn nhu cầu hiện tại. Account review là hoạt động kiểm tra lại sự phù hợp của tài khoản và các quyền gắn với nó tại một thời điểm cụ thể.
+An account created under proper procedures can still become a risk months later: an employee switches roles yet keeps old rights, a contractor's contract ends, an admin account loses its accountable owner, or a task-running identity keeps higher privileges than currently needed. Account review is the activity of re-checking the appropriateness of an account and its associated permissions at a specific point in time.
 
-Trong quản lý danh tính và quyền truy cập (IAM), hoạt động này nối các bước cấp phát, thay đổi và thu hồi thành một vòng đời có kiểm chứng. Mục tiêu không phải chỉ làm danh sách tài khoản ngắn hơn, mà là xác nhận rằng mỗi danh tính vẫn có lý do tồn tại, có người chịu trách nhiệm và chỉ giữ mức truy cập cần thiết.
+In identity and access management (IAM), this activity connects provisioning, changes, and revocation into a verifiable lifecycle. The goal is not merely making the account list shorter, but confirming that every identity still has a reason to exist, an accountable owner, and only the necessary level of access.
 
-## 1. Kết quả cần đạt sau bài học
+## 1. Outcomes to achieve after this lesson
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt rà soát sự tồn tại của tài khoản với rà soát quyền truy cập hiệu lực.
-- Xác định nguồn dữ liệu, phạm vi và người có thẩm quyền duyệt.
-- Nhận diện tài khoản mồ côi, tài khoản không còn nhu cầu và quyền tích lũy sau thay đổi công việc.
-- Thiết kế quyết định giữ, giảm quyền, đình chỉ hoặc thu hồi kèm bằng chứng và thời hạn.
-- Xử lý riêng danh tính con người, tài khoản đặc quyền và danh tính workload.
-- Xác minh thay đổi đã có hiệu lực tại hệ thống đích, đồng thời lưu được dấu vết phục vụ kiểm toán.
+- Distinguish reviewing account existence from reviewing effective access permissions.
+- Identify data sources, scope, and authorized approvers.
+- Spot orphan accounts, accounts no longer needed, and accumulated permissions after job changes.
+- Design decisions to retain, reduce, suspend, or revoke with evidence and deadlines.
+- Handle human identities, privileged accounts, and workload identities distinctly.
+- Verify changes took effect on target systems while retaining an audit trail.
 
-## 2. Account review trả lời những câu hỏi nào?
+## 2. Which questions does account review answer?
 
-Một đợt rà soát tốt trả lời ít nhất năm câu hỏi cho từng tài khoản trong phạm vi:
+A good review cycle answers at least five questions for each account in scope:
 
-1. **Tài khoản thuộc về ai hoặc workload nào?** Có ánh xạ đáng tin cậy tới nhân sự, nhà thầu, ứng dụng hay dịch vụ không?
-2. **Tài khoản còn cần tồn tại không?** Quan hệ làm việc, hợp đồng hoặc dịch vụ liên quan còn hiệu lực không?
-3. **Ai chịu trách nhiệm?** Có người sở hữu nghiệp vụ và người có thể triển khai xử lý không?
-4. **Quyền hiện tại có phù hợp không?** Những quyền nào còn cần, quyền nào dư thừa, có quyền xung đột hay đặc quyền không cần thiết không?
-5. **Quyết định đã được thực thi chưa?** Hệ thống đích, phiên, token và thông tin xác thực liên quan đã được xử lý phù hợp chưa?
+1. **Whom or which workload does the account belong to?** Is there a reliable mapping to an employee, contractor, app, or service?
+2. **Does the account still need to exist?** Is the related employment, contract, or service still active?
+3. **Who is accountable?** Is there a business owner and someone able to execute remediation?
+4. **Are current permissions appropriate?** Which rights are still needed, which are redundant, and are there conflicting rights or unneeded privileges?
+5. **Have decisions been executed?** Have target systems, sessions, tokens, and related credentials been properly handled?
 
-Không nên gộp tất cả thành một ô “Approve”. Có thể cần giữ tài khoản để nhân viên tiếp tục làm việc, nhưng đồng thời gỡ vai trò quản trị hoặc thu hẹp phạm vi dữ liệu mà tài khoản được phép truy cập.
+Do not collapse everything into a single "Approve" checkbox. You may need to keep an employee's account so they can keep working, while simultaneously removing an admin role or narrowing permitted data scope.
 
-### 2.1. Rà soát tài khoản và rà soát quyền
+### 2.1. Account review vs. access review
 
-| Khía cạnh | Rà soát tài khoản | Rà soát quyền truy cập |
+| Aspect | Account review | Access review |
 | --- | --- | --- |
-| Đối tượng chính | Bản ghi tài khoản và quan hệ với chủ thể | Vai trò, nhóm, thuộc tính, chính sách và quyền hiệu lực |
-| Câu hỏi điển hình | Tài khoản của người đã nghỉ còn hoạt động không? | Người chuyển bộ phận có còn quyền xuất dữ liệu cũ không? |
-| Quyết định có thể có | Giữ, cập nhật chủ sở hữu, đình chỉ, thu hồi tài khoản | Giữ quyền, giảm quyền, bỏ nhóm, đổi vai trò, giới hạn thời gian |
-| Bằng chứng trọng tâm | Trạng thái nhân sự, hợp đồng, chủ sở hữu, mục đích | Nhiệm vụ hiện tại, tài nguyên được phép truy cập, đường cấp quyền |
+| Primary object | Account record and principal relationship | Roles, groups, attributes, policies, and effective permissions |
+| Typical question | Is a departed person's account still active? | Does a transferred person still hold old data-export rights? |
+| Possible decisions | Retain, update owner, suspend, revoke account | Retain, reduce, remove group, change role, time-bound access |
+| Key evidence | HR status, contracts, owner, purpose | Current duties, accessible resources, grant path |
 
-Trong thực tế, hai hoạt động nên liên kết với nhau. Xác nhận “nhân viên còn làm việc” chưa đủ để xác nhận tất cả quyền của nhân viên đó đều hợp lý.
+In practice, the two activities should connect. Confirming "the employee still works here" is insufficient to confirm all of that employee's permissions are reasonable.
 
-## 3. Xác định phạm vi trước khi yêu cầu phê duyệt
+## 3. Define scope before requesting approvals
 
-Phạm vi phải mô tả được hệ thống, loại danh tính, mốc chốt dữ liệu và loại quyền cần xem xét. Ví dụ:
+Scope must describe systems, identity types, data cutoff time, and permission types to review. Example:
 
-> Rà soát tài khoản và quyền truy cập hệ thống hỗ trợ khách hàng cùng kho dữ liệu vận hành tại thời điểm 09:00 ngày 12/10/2026; bao gồm nhân viên, nhà thầu, tài khoản quản trị riêng và danh tính dịch vụ có thể đọc dữ liệu khách hàng.
+> Review accounts and access permissions for the customer support system and operational data warehouse as of 09:00 on 2026-10-12; including employees, contractors, separate admin accounts, and service identities able to read customer data.
 
-Cần nêu cả phần chưa bao phủ. Nếu đợt này chỉ kiểm tra nhóm trong nhà cung cấp danh tính (IdP), chưa có dữ liệu quyền cấp trực tiếp trong ứng dụng, kết quả không được mô tả là đã rà soát toàn bộ quyền hiệu lực của ứng dụng.
+Also state what is excluded. If this cycle only checks groups in the identity provider (IdP) without data on permissions granted directly inside apps, results must not be described as having reviewed all effective app permissions.
 
-### 3.1. Những loại danh tính dễ bị bỏ sót
+### 3.1. Identity types easily overlooked
 
-- **Tài khoản nhân viên và nhà thầu:** kiểm tra tình trạng làm việc, vai trò hiện tại, ngày kết thúc và đơn vị bảo trợ.
-- **Tài khoản quản trị riêng:** liên kết với danh tính cá nhân chịu trách nhiệm, kiểm tra nhu cầu đặc quyền và cơ chế quản lý đặc quyền nếu có.
-- **Tài khoản dịch vụ:** xác định ứng dụng sử dụng, chủ sở hữu và phụ thuộc vận hành trước khi thay đổi.
-- **Danh tính workload liên kết:** kiểm tra workload nào được phép nhận token, đối tượng tin cậy, điều kiện liên kết và phạm vi quyền; có thể không tồn tại tài khoản người dùng truyền thống để liệt kê.
-- **Tài khoản khẩn cấp:** kiểm tra người giám hộ, cách kiểm soát sử dụng, việc kiểm thử và dấu vết truy cập theo quy trình khẩn cấp.
-- **Tài khoản dùng chung còn tồn tại:** cần chủ sở hữu, lý do và cơ chế truy vết; thiếu khả năng quy trách nhiệm là một phát hiện cần xử lý.
-- **Tài khoản cục bộ tại ứng dụng:** có thể tồn tại độc lập với SSO và không xuất hiện đầy đủ trong danh sách người dùng của IdP.
+- **Employee and contractor accounts:** check employment status, current role, end date, and sponsoring unit.
+- **Separate admin accounts:** link to the accountable personal identity, inspect privilege need and privileged-management mechanisms if any.
+- **Service accounts:** identify using apps, owner, and operational dependencies before making changes.
+- **Federated workload identities:** inspect which workloads may obtain tokens, trust subjects, federation conditions, and permission scopes; there may be no traditional user account to list.
+- **Emergency accounts:** verify custodians, usage controls, testing, and access trails per emergency procedures.
+- **Remaining shared accounts:** require owners, justification, and traceability mechanisms; lacking attribution is a finding requiring remediation.
+- **Local app accounts:** may exist independently of SSO and not appear fully in IdP user lists.
 
-Một người có nhiều tài khoản không đương nhiên là sai. Tài khoản làm việc thường ngày và tài khoản quản trị có thể được tách để hạn chế sử dụng đặc quyền. Điều cần kiểm tra là mục đích và mối liên kết giữa chúng.
+One person holding multiple accounts is not automatically wrong. Daily work accounts and admin accounts may be separated to curb privilege usage. What must be checked is their purpose and the link between them.
 
-### 3.2. Tần suất dựa trên rủi ro
+### 3.2. Risk-based cadence
 
-Có thể kết hợp rà soát định kỳ với rà soát theo sự kiện. Ví dụ nội bộ: tài khoản đặc quyền được rà soát hằng tháng, quyền thông thường hằng quý, còn tài khoản nhà thầu được kiểm tra khi gia hạn hợp đồng. Đây là lựa chọn minh họa, không phải chu kỳ bắt buộc áp dụng cho mọi tổ chức.
+Periodic reviews can be combined with event-driven reviews. Internal example: privileged accounts reviewed monthly, standard permissions quarterly, and contractor accounts checked at contract renewal. These are illustrative choices, not mandatory cycles for every organization.
 
-Các sự kiện nên kích hoạt kiểm tra sớm gồm chuyển bộ phận, thay người quản lý, kết thúc hợp đồng, thay chủ sở hữu dịch vụ, ngừng một ứng dụng hoặc phát hiện truy cập bất thường. Việc thu hồi khi nghỉ việc phải đi theo quy trình xử lý sự kiện kịp thời; không chờ đến đợt review kế tiếp.
+Events that should trigger early checks include department transfers, manager changes, contract termination, service owner changes, app retirement, or anomalous access detection. Offboarding revocation must follow timely event-driven workflows; never wait until the next review cycle.
 
-## 4. Thu thập dữ liệu đủ để ra quyết định
+## 4. Collecting sufficient data for decisions
 
-Mỗi nguồn phản ánh một phần sự thật. Hệ thống nhân sự cho biết quan hệ làm việc; IdP cho biết trạng thái danh tính và xác thực; ứng dụng đích cho biết tài khoản cục bộ cùng quyền thực tế. Dữ liệu phải được đối chiếu thay vì giả định một nguồn có đầy đủ mọi thông tin.
+Each source reflects part of the truth. HR shows employment relationships; the IdP shows identity status and authentication; target apps show local accounts and actual permissions. Data must be reconciled rather than assuming one source holds complete information.
 
-| Nhóm dữ liệu | Nội dung nên có | Dùng để kiểm tra |
+| Data group | Suggested content | Used to check |
 | --- | --- | --- |
-| Danh tính | Mã chủ thể ổn định, loại danh tính, mã tài khoản, hệ thống | Ghép đúng tài khoản với người hoặc workload |
-| Vòng đời | Ngày bắt đầu, ngày kết thúc, trạng thái, đơn vị, người quản lý | Quan hệ làm việc và nhu cầu còn hiệu lực |
-| Chủ sở hữu | Người bảo trợ, chủ ứng dụng, chủ workload | Trách nhiệm quyết định và xử lý |
-| Quyền | Vai trò, nhóm trực tiếp và lồng nhau, quyền trực tiếp, thuộc tính liên quan | Quyền hiệu lực và nguồn cấp quyền |
-| Hoạt động | Lần xác thực, sử dụng API hoặc thực hiện tác vụ gần nhất, phạm vi bao phủ log | Tín hiệu sử dụng và mức tin cậy của tín hiệu |
-| Kiểm soát | Phương thức xác thực phù hợp, trạng thái MFA theo chính sách, đặc quyền, thời hạn quyền | Mức phù hợp với yêu cầu bảo vệ tài khoản |
-| Kết quả trước | Ngoại lệ, ngày hết hạn, quyết định và bằng chứng thực thi | Quyền đã hết hạn hoặc vấn đề tái diễn |
+| Identity | Stable principal ID, identity type, account ID, system | Match the right account to person or workload |
+| Lifecycle | Start date, end date, status, unit, manager | Employment relationship and active need |
+| Ownership | Sponsor, app owner, workload owner | Accountability to decide and remediate |
+| Permissions | Roles, direct and nested groups, direct grants, relevant attributes | Effective permissions and grant sources |
+| Activity | Latest authentication, API call, or job run, log coverage | Usage signals and signal confidence |
+| Controls | Suitable auth methods, MFA compliance status, privileges, permission expiry | Alignment with account protection requirements |
+| Prior outcomes | Exceptions, expiration dates, decisions, execution evidence | Expired rights or recurring issues |
 
-Nên lưu thời điểm lấy dữ liệu và nguồn cho từng nhóm thông tin. Một bản xuất quyền từ tuần trước và một bản xuất nhân sự hôm nay có thể tạo ra sai lệch do thời gian, chưa chắc là lỗi cấp phát.
+Save data collection timestamps and sources per information group. A permission export from last week and an HR export today can create time-skew discrepancies rather than true provisioning errors.
 
-### 4.1. Liên kết danh tính bằng mã ổn định
+### 4.1. Correlate identities using stable IDs
 
-Tên hiển thị và email có thể đổi hoặc được tái sử dụng. Ưu tiên liên kết bằng mã nhân sự, mã nhà thầu hoặc mã chủ thể bất biến mà các hệ thống đã thống nhất. Nếu không ghép được, ghi nhận trạng thái “chưa xác định chủ thể” để điều tra, thay vì tự gán cho người có tên gần giống.
+Display names and emails can change or be recycled. Prefer correlating by HR ID, contractor ID, or an agreed immutable principal ID across systems. When unmatchable, mark "unidentified principal" for investigation instead of auto-assigning to someone with a similar name.
 
-Không ghép được tài khoản với nhân sự cũng chưa đủ để kết luận phải xóa: đó có thể là tài khoản dịch vụ. Tuy nhiên, tài khoản không có chủ thể hoặc chủ sở hữu xác nhận phải được đưa vào luồng xử lý có thời hạn.
+Failing to match an account to HR is also insufficient to conclude deletion: it could be a service account. However, accounts without an identified principal or confirmed owner must enter a time-bounded handling workflow.
 
-### 4.2. Đọc tín hiệu không hoạt động đúng cách
+### 4.2. Reading inactivity signals properly
 
-“Không đăng nhập 90 ngày” là một tín hiệu cần kiểm tra, không phải bằng chứng duy nhất rằng tài khoản không còn cần thiết:
+"No login in 90 days" is a signal to check, not sole proof an account is no longer needed:
 
-- Công việc có thể diễn ra theo quý, theo mùa hoặc khi có sự cố.
-- Tài khoản dịch vụ có thể dùng API mà không có đăng nhập tương tác.
-- Một nguồn log có thể không bao phủ mọi vùng, ứng dụng hoặc phương thức xác thực.
-- Phiên hoặc token còn hiệu lực có thể tiếp tục được dùng mà không tạo sự kiện đăng nhập mới theo cách bạn đang thống kê.
+- Work may occur quarterly, seasonally, or during incidents.
+- Service accounts may use APIs without interactive sign-ins.
+- A log source may omit certain regions, apps, or auth methods.
+- Active sessions or tokens may keep working without generating new login events under your counting method.
 
-Ngược lại, đăng nhập gần đây chỉ chứng minh có hoạt động được ghi nhận; nó không chứng minh hoạt động được phép hoặc quyền hiện tại là cần thiết. Tài khoản của người đã nghỉ vẫn cần được xử lý ngay cả khi vừa có đăng nhập.
+Conversely, recent logins only prove recorded activity occurred; they do not prove the activity was permitted or current rights remain needed. A departed person's account still needs processing even if it saw a recent login.
 
-## 5. Phân công đúng người duyệt
+## 5. Assigning the right approvers
 
-Người duyệt phải hiểu nhu cầu mà mình xác nhận. Bộ phận IAM có thể vận hành chiến dịch, nhưng không tự biết mọi nhu cầu nghiệp vụ của tất cả tài khoản.
+Approvers must understand the needs they certify. The IAM team can run campaigns, yet does not inherently know every business need for every account.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 | --- | --- |
-| Người quản lý hoặc đơn vị bảo trợ | Xác nhận người dùng còn quan hệ làm việc và nhu cầu công việc |
-| Chủ ứng dụng hoặc chủ dữ liệu | Xác nhận phạm vi quyền phù hợp với chức năng và dữ liệu |
-| Chủ workload | Xác nhận mục đích, phụ thuộc và nhu cầu truy cập của dịch vụ |
-| Nhóm IAM hoặc quản trị hệ thống | Thu thập dữ liệu, tổ chức review, triển khai và đối chiếu thay đổi |
-| Nhóm an ninh hoặc kiểm soát độc lập | Xử lý ngoại lệ rủi ro cao, xung đột quyền và kiểm tra bằng chứng khi cần |
+| Manager or sponsoring unit | Confirm user retains an organizational relationship and job need |
+| App owner or data owner | Confirm permission scope fits functions and data |
+| Workload owner | Confirm service purpose, dependencies, and access need |
+| IAM team or system admins | Collect data, organize reviews, implement and reconcile changes |
+| Security or independent control team | Handle high-risk exceptions, SoD conflicts, and evidence checks when needed |
 
-Các nguyên tắc thực hành:
+Practical principles:
 
-- Người dùng có thể cung cấp giải trình nhưng không tự phê duyệt đặc quyền của mình.
-- Tài khoản nhạy cảm có thể cần cả người quản lý và chủ tài nguyên xác nhận.
-- Người duyệt vắng mặt phải có cơ chế ủy quyền rõ ràng; không chuyển sang một người bất kỳ chỉ để hoàn tất tỷ lệ.
-- Không phản hồi là một trạng thái quá hạn cần nhắc và chuyển cấp, không mặc nhiên có nghĩa là đồng ý.
-- Nếu tổ chức có chính sách đình chỉ khi quá hạn, việc thực hiện phải đi theo chính sách đã công bố cùng quy trình bảo đảm vận hành liên quan.
+- Users may provide justification, yet never self-approve their own privileges.
+- Sensitive accounts may require confirmation from both manager and resource owner.
+- Absent approvers need clear delegation mechanisms; never reassign to an arbitrary person just to boost completion rates.
+- Non-response is an overdue state needing reminders and escalation, never implicit approval.
+- If organizational policy suspends access when overdue, execution must follow published policies and operational safety workflows.
 
-Để giảm việc duyệt hàng loạt theo thói quen, màn hình hoặc biểu mẫu review nên thể hiện quyền thực tế bằng ngôn ngữ nghiệp vụ. “Có thể xuất toàn bộ hồ sơ khách hàng” giúp đánh giá tốt hơn một mã nhóm như `grp_ops_27` không có mô tả.
+To curb rubber-stamp bulk approvals, review screens or forms should present actual permissions in business terms. "Can export full customer records" supports better judgment than an undescribed group code like `grp_ops_27`.
 
-## 6. Quy trình rà soát từ dữ liệu đến bằng chứng hoàn tất
+## 6. Review workflow from data to completion evidence
 
 ```mermaid
 flowchart TD
-    A[Chốt phạm vi và thời điểm dữ liệu] --> B[Đối chiếu danh tính và quyền hiệu lực]
-    B --> C[Phân loại rủi ro và giao người duyệt]
-    C --> D[Ra quyết định có lý do và thời hạn]
-    D --> E{Cần thay đổi?}
-    E -->|Có| F[Thực thi tại nguồn cấp và hệ thống đích]
-    E -->|Không| G[Lưu xác nhận cùng bằng chứng]
-    F --> H[Đọc lại trạng thái và kiểm tra hiệu lực]
-    H --> I{Đã đạt trạng thái mong muốn?}
-    I -->|Chưa| F
-    I -->|Rồi| J[Đóng mục review và lưu dấu vết]
+    A[Lock scope and data cutoff] --> B[Reconcile identities and effective permissions]
+    B --> C[Classify risk and assign reviewers]
+    C --> D[Make decisions with rationale and deadlines]
+    D --> E{Changes needed?}
+    E -->|Yes| F[Execute at grant source and target systems]
+    E -->|No| G[Save confirmation with evidence]
+    F --> H[Read back state and verify effectiveness]
+    H --> I{Desired state reached?}
+    I -->|No| F
+    I -->|Yes| J[Close review item and save audit trail]
     G --> J
 ```
 
-### Bước 1: Chốt phạm vi và ảnh chụp dữ liệu
+### Step 1: Lock scope and data snapshot
 
-Ghi mã chiến dịch, hệ thống, loại tài khoản, mốc chốt dữ liệu, thời hạn phản hồi, người phụ trách và tiêu chí chuyển cấp. Đánh dấu nguồn nào thiếu hoặc chưa đủ độ tin cậy.
+Record campaign ID, systems, account types, data cutoff timestamp, response deadline, owner, and escalation criteria. Flag sources that are missing or insufficiently reliable.
 
-Ảnh chụp dữ liệu giúp người duyệt và người kiểm toán hiểu quyết định dựa trên trạng thái nào. Tuy vậy, nếu xuất hiện sự kiện mới như nghỉ việc trong lúc review, quy trình vòng đời phải xử lý sự kiện đó ngay và cập nhật bằng chứng liên quan.
+Snapshots help reviewers and auditors see which state decisions relied upon. Even so, if new events like offboarding arrive during a review, lifecycle workflows must process them immediately and update related evidence.
 
-### Bước 2: Đối chiếu tài khoản, chủ thể và quyền
+### Step 2: Reconcile accounts, principals, and permissions
 
-Liên kết tài khoản ở ứng dụng với danh tính gốc; tìm tài khoản không có chủ sở hữu, quan hệ làm việc hết hạn hoặc trạng thái lệch giữa các hệ thống. Xác định đầy đủ các đường cấp quyền quan trọng trước khi yêu cầu duyệt.
+Link app accounts to source identities; locate ownerless accounts, expired employment relationships, or cross-system state drift. Identify all significant permission-granting paths before requesting review.
 
-Với tài khoản có nhiều ứng dụng, có thể dùng một hồ sơ danh tính tổng hợp nhưng vẫn cần quyết định và bằng chứng theo từng hệ thống. Thu hồi thành công ở một ứng dụng không chứng minh các ứng dụng còn lại đã được xử lý.
+For accounts spanning multiple apps, a unified identity profile can help, yet decisions and evidence are still needed per system. Successful revocation in one app does not prove remaining apps were handled.
 
-### Bước 3: Phân loại và ưu tiên
+### Step 3: Classify and prioritize
 
-Ưu tiên các trường hợp như người đã nghỉ còn tài khoản hoạt động, tài khoản không rõ chủ sở hữu có đặc quyền, ngoại lệ đã hết hạn, tài khoản có thể truy cập dữ liệu nhạy cảm hoặc quyền có xung đột nhiệm vụ.
+Prioritize cases like departed employees holding active accounts, ownerless accounts with privileges, expired exceptions, accounts reaching sensitive data, or SoD-conflicting permissions.
 
-Lỗi dữ liệu phải được phân biệt với kết luận nghiệp vụ. Nếu thiếu dữ liệu HR hoặc log chưa đầy đủ, quyết định phù hợp có thể là “cần điều tra”, kèm người xử lý và hạn cuối. Không dùng việc thiếu dữ liệu làm lý do xác nhận giữ quyền vô thời hạn.
+Distinguish data errors from business conclusions. If HR data is missing or logs are incomplete, the appropriate decision may be "needs investigation," with an owner and deadline. Never use missing data as an excuse to certify keeping permissions indefinitely.
 
-### Bước 4: Ghi quyết định có thể thực thi
+### Step 4: Record actionable decisions
 
-Một quyết định phải chỉ ra đối tượng, hành động, lý do, người chịu trách nhiệm và thời hạn. Những trạng thái hữu ích gồm:
+A decision must specify object, action, rationale, accountable party, and deadline. Useful states include:
 
-| Quyết định | Khi áp dụng | Nội dung cần ghi |
+| Decision | When applied | Required details |
 | --- | --- | --- |
-| Giữ | Chủ thể hợp lệ, nhu cầu được xác nhận, quyền phù hợp | Người xác nhận, lý do, mốc review tiếp theo |
-| Giảm hoặc thay đổi quyền | Tài khoản vẫn cần nhưng quyền đang dư hoặc sai | Quyền cần gỡ, quyền cần giữ, nguồn cấp quyền |
-| Đình chỉ | Cần ngăn truy cập trong lúc xác minh hoặc chờ bước thu hồi | Phạm vi đình chỉ, tác động, điều kiện mở lại |
-| Thu hồi tài khoản | Nhu cầu chấm dứt và đã xác định cách xử lý | Hệ thống, phiên, thông tin xác thực và tài sản liên quan |
-| Ngoại lệ có hạn | Có nhu cầu tạm thời được người có thẩm quyền chấp thuận | Hạn cuối, kiểm soát bù đắp, người chấp nhận rủi ro |
-| Cần điều tra | Chưa đủ bằng chứng để kết luận | Dữ liệu thiếu, người bổ sung, hạn phản hồi, bước chuyển cấp |
+| Retain | Valid principal, confirmed need, appropriate rights | Confirmer, rationale, next review milestone |
+| Reduce or modify rights | Account still needed, yet permissions are excessive or wrong | Rights to remove, rights to keep, grant source |
+| Suspend | Need to block access while verifying or awaiting revocation | Suspension scope, impact, reopen conditions |
+| Revoke account | Need ended and disposition defined | Systems, sessions, credentials, related assets |
+| Time-bound exception | Temporary need accepted by authorized party | Deadline, compensating controls, risk acceptor |
+| Needs investigation | Insufficient evidence to conclude | Missing data, data provider, response due, escalation step |
 
-“Giữ vì vẫn đang dùng” thường chưa đủ. Người duyệt cần giải thích nhu cầu công việc hoặc phụ thuộc dịch vụ, đặc biệt đối với quyền nhạy cảm.
+"Keep because still in use" is usually insufficient. Reviewers must explain the job need or service dependency, especially for sensitive rights.
 
-### Bước 5: Thực thi thay đổi
+### Step 5: Execute changes
 
-Cần xác định nguồn quản lý quyền để tránh thay đổi bị cấp lại. Nếu nhóm ở IdP là nguồn đồng bộ xuống ứng dụng, việc gỡ quyền cục bộ nhưng giữ nguyên thành viên nhóm có thể dẫn đến cấp lại ở lần đồng bộ tiếp theo.
+Identify the authoritative source managing permissions to prevent re-provisioning. If IdP groups sync down to apps, removing app-local permissions while leaving group membership intact can cause the next sync to restore them.
 
-Tùy hệ thống và quyết định, xử lý có thể bao gồm:
+Depending on the system and decision, actions may include:
 
-- Gỡ vai trò, nhóm, quyền trực tiếp hoặc điều chỉnh thuộc tính dùng cho ABAC.
-- Vô hiệu hóa hoặc thu hồi tài khoản ở đúng nguồn quản lý và các hệ thống đích liên quan.
-- Thu hồi phiên, refresh token, API key, mật khẩu ứng dụng hoặc phương thức truy cập độc lập khi thuộc phạm vi cần chặn.
-- Xử lý consent hoặc grant của ứng dụng OAuth nếu đó là đường truy cập dư thừa hoặc không còn được phép.
-- Chuyển chủ sở hữu tài nguyên, lịch tác vụ và dữ liệu công việc theo quy trình trước khi xóa tài khoản.
-- Cập nhật chính sách cấp quyền để thay đổi có thể duy trì sau lần đồng bộ hoặc cấp phát tiếp theo.
+- Removing roles, groups, direct grants, or adjusting ABAC attributes.
+- Disabling or revoking accounts at the right management source and target systems.
+- Revoking sessions, refresh tokens, API keys, app passwords, or standalone access methods when within scope.
+- Handling OAuth app consents or grants if they constitute excess or disallowed paths.
+- Transferring resource ownership, scheduled jobs, and work data per workflow before deleting accounts.
+- Updating provisioning policies so changes persist across subsequent syncs or provisioning runs.
 
-Đình chỉ không đồng nghĩa với xóa. Việc xóa tài khoản, chuyển giao tài sản và lưu giữ bằng chứng cần tuân theo quy trình vòng đời dữ liệu của tổ chức; không xóa hàng loạt chỉ để đạt chỉ số hoàn thành review.
+Suspension does not equal deletion. Account deletion, asset handoff, and evidence retention must follow organizational data lifecycle workflows; never bulk-delete merely to hit review completion metrics.
 
-### Bước 6: Xác minh và đóng mục review
+### Step 6: Verify and close the review item
 
-Lệnh thay đổi được gửi thành công hoặc ticket được đánh dấu hoàn tất chưa chứng minh quyền đã mất hiệu lực. Cần đọc lại trạng thái từ hệ thống đích, xem kết quả đồng bộ, kiểm tra đường cấp quyền còn lại và kiểm thử truy cập theo cách được phép khi cần.
+Successfully dispatched change commands or closed tickets do not prove permissions lost effect. Read back state from target systems, inspect sync outcomes, check remaining grant paths, and run authorized access tests where needed.
 
-Nếu hệ thống có độ trễ đồng bộ hoặc cache quyền, ghi lại thời điểm thay đổi và thời điểm xác minh. Trong khoảng chờ, quyết định vẫn ở trạng thái đang thực thi hoặc chờ xác minh. Nếu cần chặn khẩn cấp, dùng biện pháp chặn thích hợp với hệ thống thay vì giả định đồng bộ sẽ hoàn tất ngay.
+If systems have sync lag or permission caches, log change time and verification time. While waiting, decisions remain in progress or pending verification. When urgent blocking is required, use system-appropriate blocking measures rather than assuming sync finishes immediately.
 
-## 7. Rà soát quyền hiệu lực thay vì chỉ nhìn danh sách role
+## 7. Reviewing effective permissions instead of just role lists
 
-Một quyền có thể đến từ nhiều nguồn. Việc gỡ một đường cấp không chắc loại bỏ khả năng truy cập nếu còn đường khác.
+A permission can originate from multiple sources. Removing one grant path may not eliminate access if another path remains.
 
-### 7.1. RBAC và nhóm lồng nhau
+### 7.1. RBAC and nested groups
 
-Giả sử tài khoản `u-1042` đọc được báo cáo qua hai đường:
+Suppose account `u-1042` reads reports via two paths:
 
 ```text
-u-1042 -> nhóm support-tier2 -> vai trò report-reader
-u-1042 -> nhóm incident-response -> nhóm report-operators -> vai trò report-reader
+u-1042 -> group support-tier2 -> role report-reader
+u-1042 -> group incident-response -> group report-operators -> role report-reader
 ```
 
-Gỡ `support-tier2` vẫn có thể để lại quyền đọc báo cáo qua `incident-response`. Bản review cần cho biết vai trò hiệu lực và các đường dẫn cấp quyền quan trọng, không chỉ nhóm được gán trực tiếp.
+Removing `support-tier2` still leaves report reading via `incident-response`. Reviews must display effective roles and critical grant paths, not merely directly assigned groups.
 
-Đồng thời cần cân nhắc tác động: gỡ một nhóm dùng chung có thể làm mất các quyền hợp lệ khác. Quyết định nên chỉ rõ khả năng nào cần thu hồi và người triển khai phải chọn thay đổi phù hợp.
+Also weigh side effects: removing a shared group can strip other valid permissions. Decisions should specify which capability to revoke, and implementers must select the right change.
 
-### 7.2. ABAC và thuộc tính quyết định quyền
+### 7.2. ABAC and authorization attributes
 
-Với ABAC, quyền có thể phụ thuộc bộ phận, dự án, trạng thái nhân sự, phân loại dữ liệu hoặc ngữ cảnh truy cập. Chỉ rà soát role có thể bỏ sót thuộc tính cũ vẫn cho phép truy cập.
+With ABAC, permissions may depend on department, project, HR status, data classification, or access context. Reviewing roles alone can miss stale attributes still permitting access.
 
-Ví dụ, người chuyển khỏi dự án A vẫn mang thuộc tính `project=A`, khiến chính sách tiếp tục cho đọc tài liệu dự án. Cần kiểm tra nguồn cập nhật thuộc tính và quyết định truy cập hiệu lực, không chỉ xác nhận tài khoản còn hoạt động.
+For example, someone leaving Project A still carries `project=A`, letting policies keep granting project document reads. Check attribute update sources and effective access decisions, not merely whether the account is active.
 
-### 7.3. SSO, OAuth/OIDC và phiên ứng dụng
+### 7.3. SSO, OAuth/OIDC, and app sessions
 
-IdP có thể kiểm soát lần xác thực tiếp theo qua SSO, nhưng ứng dụng còn phiên riêng, tài khoản cục bộ hoặc thông tin xác thực độc lập. Khóa người dùng ở IdP không phải bằng chứng rằng mọi đường truy cập đã bị thu hồi.
+The IdP may control subsequent SSO authentications, yet apps hold separate sessions, local accounts, or independent credentials. Locking a user at the IdP is not proof every access path was revoked.
 
-Với OAuth/OIDC, cần phân biệt tài khoản người dùng, phiên đăng nhập, grant, access token và refresh token. OIDC bổ sung lớp nhận diện danh tính trên OAuth; ID token không thay cho việc kiểm tra quyền ở tài nguyên. Thu hồi refresh token có thể ngăn cấp access token mới theo cơ chế hỗ trợ, trong khi access token đã phát hành có thể còn được chấp nhận đến khi hết hạn nếu tài nguyên không kiểm tra trạng thái thu hồi phù hợp.
+With OAuth/OIDC, distinguish user accounts, login sessions, grants, access tokens, and refresh tokens. OIDC adds an identity layer atop OAuth; ID tokens do not replace resource-side permission checks. Revoking refresh tokens can block minting new access tokens per supported mechanisms, while issued access tokens may stay accepted until expiry if resources do not check revocation state.
 
-Trong bài toán account review, điều cần chứng minh là quyết định truy cập đã có hiệu lực ở tài nguyên. Cách đạt được phụ thuộc vào cơ chế phiên, token, thu hồi và chính sách của từng hệ thống.
+In account reviews, what must be proved is that access decisions took effect at the resource. How that is achieved depends on each system's session, token, revocation, and policy mechanisms.
 
-## 8. Xử lý riêng tài khoản dịch vụ và đặc quyền
+## 8. Dedicated handling for service and privileged accounts
 
-### 8.1. Danh tính workload cần bằng chứng vận hành
+### 8.1. Workload identities need operational evidence
 
-Không dùng trường “last interactive login” để kết luận một tài khoản dịch vụ không hoạt động. Bằng chứng phù hợp có thể là log gọi API, lần chạy tác vụ, lần nhận token hoặc xác nhận của chủ workload.
+Do not use "last interactive login" to conclude a service account is inactive. Appropriate evidence includes API call logs, job runs, token issuances, or workload owner confirmation.
 
-Trước khi thu hồi, cần biết:
+Before revoking, know:
 
-- Ứng dụng, tác vụ hoặc môi trường nào đang phụ thuộc danh tính đó.
-- Tài nguyên nào được truy cập và quyền tối thiểu để thực hiện nhiệm vụ.
-- Chủ sở hữu hiện tại và người tiếp nhận khi chủ sở hữu rời tổ chức.
-- Thông tin xác thực được quản lý ở đâu; không đưa giá trị bí mật vào hồ sơ review.
-- Cách chuyển sang danh tính khác, thu hẹp quyền hoặc ngừng dịch vụ mà vẫn kiểm soát được tác động.
+- Which apps, jobs, or environments depend on that identity.
+- Which resources are accessed and minimum rights for the mission.
+- Current owner and successor if the owner leaves.
+- Where credentials are managed; never put secrets into review records.
+- How to migrate identities, narrow rights, or retire services with controlled impact.
 
-Nếu workload dùng liên kết danh tính để nhận thông tin xác thực ngắn hạn, cần rà soát điều kiện tin cậy và quyền được nhận. Không nên bỏ qua chỉ vì không có mật khẩu dài hạn.
+If a workload uses identity federation to obtain short-lived credentials, review trust conditions and granted scopes. Never skip it simply because no long-lived password exists.
 
-### 8.2. Đặc quyền thường trực và quyền đủ điều kiện kích hoạt
+### 8.2. Standing privileges vs. eligible-to-activate rights
 
-Nếu dùng cơ chế cấp đặc quyền tạm thời, review phải xem cả quyền đang hoạt động lẫn quyền đủ điều kiện kích hoạt. Một người hiện không có phiên quản trị vẫn có thể tự kích hoạt vai trò có tác động lớn nếu quyền đủ điều kiện còn tồn tại.
+When temporary elevation mechanisms exist, reviews must examine both active privileges and eligible-to-activate rights. Someone without a current admin session can still self-activate a high-impact role if eligibility remains.
 
-Cần kiểm tra người phê duyệt kích hoạt, thời hạn, điều kiện xác thực và dấu vết sử dụng theo chính sách của tổ chức. Với tài khoản khẩn cấp, không thu hồi chỉ vì ít sử dụng; cần đánh giá mục đích dự phòng, người chịu trách nhiệm, cách bảo vệ và kết quả kiểm thử có kiểm soát.
+Verify activation approvers, durations, auth conditions, and usage trails per organizational policy. For emergency accounts, do not revoke merely for rare usage; assess backup purpose, accountability, protection, and controlled test results.
 
-## 9. Ví dụ: Một đợt review có bốn tình huống khác nhau
+## 9. Example: a review cycle with four distinct scenarios
 
-Công ty Minh An chốt dữ liệu review ngày 12/10/2026 cho hệ thống hỗ trợ khách hàng và kho báo cáo. Các tên, tài khoản và mốc thời gian dưới đây là giả định.
+Minh An Company cuts off review data on 2026-10-12 for its customer support system and reporting warehouse. Names, accounts, and dates below are synthetic.
 
-| Tài khoản | Bằng chứng | Quyết định | Cách xác minh |
+| Account | Evidence | Decision | Verification method |
 | --- | --- | --- | --- |
-| `lan.work` | Lan đã chuyển từ hỗ trợ sang đào tạo; vẫn cần tài liệu nhưng còn quyền xuất toàn bộ khách hàng | Giữ tài khoản, gỡ khả năng xuất dữ liệu không còn cần | Đối chiếu nhóm, quyền trực tiếp và thử thao tác xuất bằng quy trình kiểm thử được phép |
-| `vendor.07` | Hợp đồng kết thúc ngày 30/09; ứng dụng vẫn bật tài khoản cục bộ và có phiên còn hạn | Thu hồi các đường truy cập theo quy trình kết thúc hợp đồng | Kiểm tra IdP, tài khoản đích, phiên và thông tin xác thực độc lập liên quan |
-| `svc-monthly-report` | Không có đăng nhập tương tác; log cho thấy tác vụ chạy ngày 01/10; có chủ sở hữu | Giữ danh tính, giảm từ quyền sửa sang chỉ đọc nếu nhiệm vụ chỉ cần đọc | Xác nhận truy vấn hợp lệ chạy được và khả năng ghi đã bị chặn |
-| `admin-legacy` | Không ghép được chủ thể; chủ hệ thống chưa xác định nhu cầu; có quyền quản trị | Ưu tiên điều tra, áp dụng biện pháp hạn chế theo quy trình rủi ro và phụ thuộc thực tế | Xác định chủ sở hữu, kiểm tra tác vụ phụ thuộc và ghi bằng chứng hiệu lực của biện pháp đã chọn |
+| `lan.work` | Lan moved from support to training; still needs docs yet retains full customer export rights | Retain account, remove unneeded data-export capability | Cross-check groups, direct rights, and test export via authorized test workflow |
+| `vendor.07` | Contract ended 09/30; app still enables local account with unexpired session | Revoke access paths per contract-end workflow | Inspect IdP, target account, sessions, and related standalone credentials |
+| `svc-monthly-report` | No interactive logins; logs show job ran 10/01; has owner | Retain identity, reduce from modify to read-only if task needs only reads | Confirm valid queries succeed and writes are blocked |
+| `admin-legacy` | Unmatched principal; system owner unconfirmed on need; holds admin rights | Prioritize investigation, apply restrictions per risk and actual dependencies | Identify owner, inspect dependent jobs, document control effectiveness evidence |
 
-Điểm quan trọng là cùng một tín hiệu có thể dẫn đến hành động khác nhau. Ít hoạt động ở tài khoản khẩn cấp có thể phù hợp; hoạt động gần đây ở tài khoản đã hết hợp đồng lại là dấu hiệu cần xử lý sớm.
+The key point is that identical signals can lead to different actions. Low activity on an emergency account may be fitting; recent activity on an expired contractor account signals urgent action.
 
-### 9.1. Ví dụ một hồ sơ quyết định
+### 9.1. Example decision record
 
-Bản ghi minh họa dưới đây mô tả việc giảm quyền của `lan.work`. Đây là cấu trúc dữ liệu tham khảo, không phải cấu hình cho một sản phẩm cụ thể.
+The illustrative record below describes reducing rights for `lan.work`. This is a reference data structure, not configuration for a specific product.
 
 ```json
 {
@@ -271,7 +271,7 @@ Bản ghi minh họa dưới đây mô tả việc giảm quyền của `lan.wor
   "accessDecision": "REDUCE",
   "removeCapabilities": ["customer.bulk-export"],
   "keepCapabilities": ["training.read"],
-  "reason": "Chuyen sang bo phan dao tao; khong con nhiem vu xuat du lieu",
+  "reason": "Transferred to training department; no longer tasked with data export",
   "reviewers": ["manager-training", "owner-customer-data"],
   "remediationOwner": "iam-operations",
   "dueAt": "2026-10-14T17:00:00+07:00",
@@ -280,74 +280,74 @@ Bản ghi minh họa dưới đây mô tả việc giảm quyền của `lan.wor
 }
 ```
 
-Quyết định đã được duyệt nhưng `executionState` vẫn là `PENDING`, nên mục này chưa hoàn tất. Sau khi xử lý cần bổ sung thời điểm thực thi, thay đổi cụ thể, người xác minh, trạng thái thực tế và tham chiếu bằng chứng. Tránh đưa mật khẩu, token hoặc dữ liệu khách hàng vào hồ sơ chỉ để chứng minh quyền.
+The decision is approved yet `executionState` remains `PENDING`, so this item is not done. After execution, append execution time, concrete changes, verifier, actual state, and evidence references. Avoid placing passwords, tokens, or customer data in records merely to prove permissions.
 
-## 10. Dùng tự động hóa để hỗ trợ, có ranh giới rõ ràng
+## 10. Using automation to assist, with clear boundaries
 
-Tự động hóa phù hợp với việc tổng hợp dữ liệu, tìm ứng viên cần kiểm tra, nhắc quá hạn và đối chiếu trạng thái sau thay đổi. Quy tắc phát hiện cần trả về cả lý do và dữ liệu còn thiếu để người duyệt hiểu vì sao tài khoản được đưa vào danh sách.
+Automation fits data aggregation, finding review candidates, overdue reminders, and post-change state reconciliation. Detection rules should return both reasons and missing data so reviewers understand why an account was listed.
 
 ```text
-Với mỗi tài khoản trong ảnh chụp:
-    nếu tài khoản đang bật và quan hệ làm việc được xác nhận đã kết thúc:
-        tạo phát hiện ưu tiên cao cho quy trình thu hồi
+For each account in snapshot:
+    if account is enabled and employment relationship is confirmed ended:
+        create high-priority finding for revocation workflow
 
-    nếu chưa xác định được chủ thể hoặc chủ sở hữu:
-        tạo yêu cầu xác minh chủ sở hữu, kèm hạn xử lý
+    if principal or owner is unidentified:
+        create owner-verification request with deadline
 
-    nếu ngoại lệ đã hết hạn:
-        yêu cầu thu hồi hoặc phê duyệt mới trước khi tiếp tục ngoại lệ
+    if exception has expired:
+        require revocation or new approval before continuing exception
 
-    nếu có quyền nhạy cảm và nhiệm vụ hiện tại chưa giải thích được nhu cầu:
-        yêu cầu chủ tài nguyên đánh giá quyền
+    if holds sensitive privileges unexplained by current duties:
+        require resource owner to evaluate rights
 
-    nếu không ghi nhận hoạt động:
-        kiểm tra loại tài khoản và độ bao phủ của log
-        chỉ ghi nhận ứng viên cần kiểm tra, chưa kết luận phải xóa
+    if no activity recorded:
+        check account type and log coverage
+        flag candidate for inspection only, do not conclude deletion
 ```
 
-Đây là logic tạo phát hiện cho review. Các hành động tự động như đình chỉ hoặc thu hồi cần tiêu chí đủ tin cậy, chính sách được xác định, xử lý lỗi và kiểm chứng kết quả. Không nên biến sự vắng mặt của dữ liệu thành kết luận chắc chắn về việc tài khoản không còn được dùng.
+This is detection logic for review. Automated actions like suspension or revocation require sufficiently reliable criteria, defined policies, error handling, and outcome verification. Never turn missing data into a definite conclusion that an account is no longer used.
 
-## 11. Đo hiệu quả mà không nhầm phê duyệt với hoàn tất
+## 11. Measuring effectiveness without confusing approval with completion
 
-Một đợt review có thể đạt 100% phản hồi nhưng vẫn còn nhiều quyền chưa được gỡ. Nên tách các chỉ số theo trạng thái và mức rủi ro.
+A review cycle can hit 100% responses while leaving many permissions unremoved. Separate metrics by status and risk level.
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 | --- | --- |
-| Bao phủ dữ liệu | Bao nhiêu hệ thống, loại tài khoản và nguồn quyền trong phạm vi đã có dữ liệu đủ dùng |
-| Tỷ lệ có quyết định | Số mục có quyết định cuối cùng hợp lệ chia cho tổng mục trong phạm vi |
-| Tỷ lệ xác minh xử lý | Số mục cần thay đổi đã được xác minh thành công chia cho tổng mục cần thay đổi |
-| Thời gian thu hồi | Khoảng thời gian từ mốc kích hoạt xử lý được quy định đến khi thu hồi được xác minh |
-| Ngoại lệ quá hạn | Số ngoại lệ còn quyền nhưng đã qua hạn được phê duyệt |
-| Tái xuất hiện quyền | Số quyền đã thu hồi nhưng được cấp lại ngoài chủ đích sau đó |
-| Phát hiện thiếu chủ sở hữu | Số tài khoản hoặc workload chưa có người chịu trách nhiệm xác nhận |
+| Data coverage | How many in-scope systems, account types, and permission sources had usable data |
+| Decision rate | Items with valid final decisions divided by total in-scope items |
+| Remediation verification rate | Items needing changes verified complete divided by total items needing changes |
+| Revocation time | Time from defined trigger milestone until verified revocation |
+| Overdue exceptions | Exceptions still retaining access past approved deadlines |
+| Permission reappearance | Revoked permissions unintentionally re-granted afterward |
+| Missing-owner findings | Accounts or workloads lacking confirmed accountable owners |
 
-Ví dụ: chiến dịch có 100 mục và cả 100 mục đã được quyết định; 20 mục cần giảm quyền, mới 12 mục xác minh xong. Tỷ lệ có quyết định là 100%, còn tỷ lệ xác minh xử lý là 60%. Tám mục còn lại vẫn cần tiếp tục theo dõi và không nên được che khuất bằng tỷ lệ phản hồi.
+Example: a campaign has 100 items and all 100 are decided; 20 require reduction, only 12 are verified done. Decision rate is 100%, while remediation verification rate is 60%. The remaining 8 items still require tracking and must not be masked by response rates.
 
-Nếu mẫu số bằng không, hiển thị “không áp dụng” cùng số lượng thay vì mặc nhiên ghi 100%. Cũng cần nêu rõ các hệ thống bị loại khỏi phạm vi và khoảng trống dữ liệu để người đọc không hiểu sai mức bao phủ.
+If the denominator is zero, display "not applicable" alongside counts rather than defaulting to 100%. Also state excluded systems and data gaps so readers do not misread coverage.
 
-## 12. Những lỗi thường gặp và cách sửa
+## 12. Common mistakes and fixes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Duyệt toàn bộ theo danh sách tên | Không biết người duyệt đã xem quyền nào | Hiển thị khả năng truy cập, nguồn cấp và lý do nghiệp vụ |
-| Chỉ xác nhận nhân viên còn làm việc | Bỏ sót quyền cũ sau chuyển vị trí | Đối chiếu nhiệm vụ hiện tại với quyền hiệu lực |
-| Chỉ rà soát tài khoản tại IdP | Bỏ sót tài khoản cục bộ và đường truy cập độc lập | Đối chiếu dữ liệu hệ thống đích và cơ chế xác thực thực tế |
-| Gỡ một nhóm rồi đóng ticket | Quyền vẫn tồn tại qua nhóm khác hoặc quyền trực tiếp | Kiểm tra các đường cấp quyền và kết quả tại tài nguyên |
-| Dùng một ngưỡng không hoạt động cho mọi tài khoản | Gián đoạn tác vụ định kỳ hoặc bỏ sót truy cập API | Chọn bằng chứng theo loại danh tính và đặc điểm vận hành |
-| Không có chủ sở hữu thì giữ nguyên vô thời hạn | Tích lũy danh tính không ai chịu trách nhiệm | Đặt hạn xác minh, chuyển cấp và quyết định xử lý |
-| Ngoại lệ không có ngày kết thúc | Quyền tạm thời trở thành thường trực | Ghi hạn, người chịu trách nhiệm và điều kiện thu hồi |
-| Đóng review ngay sau khi gửi lệnh | Không phát hiện lỗi đồng bộ hoặc cache quyền | Đọc lại trạng thái, kiểm tra hiệu lực và lưu bằng chứng |
+| Bulk-approving by name list | Unclear which rights reviewers actually inspected | Display access capabilities, grant sources, and business reasons |
+| Confirming only that employee still works | Misses old rights after job transfers | Compare current duties against effective permissions |
+| Reviewing accounts only at the IdP | Misses local accounts and standalone access paths | Reconcile target system data and actual auth mechanisms |
+| Removing one group and closing ticket | Rights persist via other groups or direct grants | Verify grant paths and resource-level outcomes |
+| One inactivity threshold for all accounts | Breaks periodic jobs or misses API usage | Choose evidence by identity type and operational traits |
+| Leaving ownerless accounts untouched indefinitely | Accumulates unaccountable identities | Set verification deadlines, escalations, and disposition decisions |
+| Non-expiring exceptions | Temporary rights become permanent | Record deadline, owner, and revocation conditions |
+| Closing review right on command dispatch | Misses sync errors or permission caches | Read back state, verify effectiveness, store evidence |
 
-## 13. Bằng chứng tối thiểu để bàn giao kết quả
+## 13. Minimum evidence for handing off outcomes
 
-Mỗi chiến dịch cần có phạm vi, mốc dữ liệu, nguồn đã sử dụng, giới hạn bao phủ và người chịu trách nhiệm. Với từng mục review, nên lưu được:
+Every campaign needs scope, data cutoff, used sources, coverage limits, and accountable owners. Per review item, retain:
 
-- Tài khoản, chủ thể, hệ thống và quyền tại thời điểm xem xét.
-- Người duyệt, thẩm quyền duyệt, quyết định, lý do và thời điểm quyết định.
-- Ngoại lệ được chấp thuận cùng thời hạn và kiểm soát bù đắp nếu có.
-- Hành động phải làm, người thực thi, hạn xử lý và kết quả thay đổi.
-- Bằng chứng xác minh ở hệ thống đích, thời điểm xác minh và vấn đề còn mở.
+- Account, principal, system, and permissions at review time.
+- Reviewer, approval authority, decision, rationale, and decision timestamp.
+- Approved exceptions with deadlines and compensating controls if any.
+- Required actions, implementer, deadline, and change outcomes.
+- Target verification evidence, verification time, and open issues.
 
-Hồ sơ review chứa thông tin về nhân sự và khả năng truy cập nên cần giới hạn người xem, bảo vệ khỏi sửa đổi trái phép và lưu theo chính sách của tổ chức. Không biến báo cáo review thành nơi tập trung bí mật xác thực.
+Review records hold personnel and access capability details, so restrict viewers, protect against tampering, and retain per organizational policy. Never turn review reports into a central store of authentication secrets.
 
-Một kết quả có thể bàn giao là kết quả chỉ rõ điều gì đã được xác nhận, điều gì đã thay đổi và điều gì còn phải xử lý. Từ đó, account review trở thành cơ chế duy trì quyền phù hợp trong suốt vòng đời danh tính, thay vì một lần ký xác nhận danh sách tài khoản.
+A deliverable outcome clearly states what was confirmed, what changed, and what still requires action. Thus, account review becomes a mechanism maintaining appropriate access throughout the identity lifecycle, rather than a one-time list sign-off.

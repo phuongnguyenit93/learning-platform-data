@@ -1,70 +1,70 @@
-# Không tin client-side check — Phân quyền phải được thực thi tại server
+# Do Not Trust Client-Side Checks — Authorization Must Be Enforced on the Server
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **ẩn nút, vô hiệu hóa form, chặn navigation hoặc kiểm role bằng JavaScript ở client không phải là authorization đáng tin**.
-2. Xác định **trust boundary** giữa browser/mobile client, mạng, API, service, database và worker; phân biệt **authentication** (ai đang gọi) với **authorization** (được làm gì trên đối tượng nào).
-3. Thiết kế **PEP server-side** để kiểm **subject – action – resource – context**, bao gồm RBAC, ABAC, ownership, tenant, field và trạng thái nghiệp vụ.
-4. Ngăn **Broken Function Level Authorization (BFLA)**, **Broken Object Level Authorization (BOLA/IDOR)**, mass assignment, request giả mạo, bypass qua GraphQL/bulk/worker và lỗi TOCTOU.
-5. Viết policy, handler, SQL conditional update và kiểm thử bảo mật với nguyên tắc **deny by default / fail closed**, không coi UI hoặc một response HTTP là bằng chứng đủ về tính đúng đắn.
+1. Explain why **hiding buttons, disabling forms, blocking navigation, or checking roles with JavaScript on the client is not trustworthy authorization**.
+2. Identify the **trust boundary** between browser/mobile client, network, API, service, database, and worker; distinguish **authentication** (who is calling) from **authorization** (what actions are allowed on which object).
+3. Design a **server-side PEP** to check **subject – action – resource – context**, including RBAC, ABAC, ownership, tenant, field, and business state.
+4. Prevent **Broken Function Level Authorization (BFLA)**, **Broken Object Level Authorization (BOLA/IDOR)**, mass assignment, forged requests, bypasses via GraphQL/bulk/worker, and TOCTOU bugs.
+5. Write policies, handlers, SQL conditional updates, and security tests following the **deny by default / fail closed** principle, without treating the UI or an HTTP response as sufficient proof of correctness.
 
-## 1. Câu cốt lõi: client có thể bị điều khiển bởi người gọi
+## 1. Core Rule: The Client Can Be Controlled by the Caller
 
-Trong hệ thống web/mobile, giao diện chạy trên thiết bị của người dùng. Người dùng có thể xem, sửa hoặc tự tạo request gửi tới server mà **không cần bấm đúng nút trên giao diện**.
+In web/mobile systems, the UI runs on the user's device. Users can inspect, modify, or craft requests to send to the server **without clicking the intended button on the UI**.
 
-Vì vậy:
+Therefore:
 
-> **Client-side authorization check chỉ có giá trị hỗ trợ trải nghiệm người dùng; quyền thực thi action phải được server quyết định và enforce.**
+> **Client-side authorization checks only support user experience; permission to execute an action must be decided and enforced by the server.**
 
-Một trình duyệt có thể không hiển thị nút **Xóa tài liệu**, nhưng nếu endpoint `DELETE /documents/D-101` chấp nhận request của người không có quyền thì hệ thống vẫn có lỗ hổng.
+A browser may not display the **Delete document** button, but if the `DELETE /documents/D-101` endpoint accepts a request from an unauthorized user, the system still has a vulnerability.
 
-### Ví dụ dễ hình dung
+### An Illustrative Example
 
-Giả sử:
+Suppose:
 
-- Minh là `viewer` tại tenant `T-A`, có quyền xem tài liệu `D-A1`.
-- Lan là `editor` và là owner của `D-A1`.
-- Tài liệu `D-B9` thuộc tenant `T-B`.
-- UI chỉ hiện nút **Chỉnh sửa** cho Lan.
+- Minh is a `viewer` in tenant `T-A`, with permission to view document `D-A1`.
+- Lan is an `editor` and the owner of `D-A1`.
+- Document `D-B9` belongs to tenant `T-B`.
+- The UI only shows the **Edit** button to Lan.
 
-Nếu Minh gửi trực tiếp request:
+If Minh directly sends the request:
 
 ~~~http
 PATCH /api/documents/D-A1 HTTP/1.1
 Content-Type: application/json
 Cookie: session=<valid-session-cookie>
 
-{"title":"Đã sửa trái quyền"}
+{"title":"Unauthorized edit"}
 ~~~
 
-Server phải kiểm role, resource, tenant, owner và trạng thái, rồi **không thực hiện PATCH** khi Minh không có Permit. Ẩn nút trong UI không can thiệp được vào request tự tạo này.
+The server must check role, resource, tenant, owner, and status, and **must not execute the PATCH** when Minh does not have a Permit. Hiding a button in the UI cannot intercept this crafted request.
 
-Tương tự, nếu Minh biết ID `D-B9` và thử:
+Similarly, if Minh knows the ID `D-B9` and tries:
 
 ~~~http
 GET /api/documents/D-B9 HTTP/1.1
 Cookie: session=<valid-session-cookie>
 ~~~
 
-server phải giới hạn truy xuất theo **tenant và object-level policy**, không chỉ xác nhận session hợp lệ.
+the server must restrict retrieval according to **tenant and object-level policy**, rather than only verifying that the session is valid.
 
-## 2. Authentication không đồng nghĩa authorization
+## 2. Authentication Is Not Authorization
 
-| Kiểm soát | Trả lời câu hỏi | Ví dụ | Vì sao chưa đủ? |
+| Control | Question Answered | Example | Why Is It Not Enough? |
 | --- | --- | --- | --- |
-| **Authentication** | Ai gọi? | Session chứng minh actor là Minh | Minh chưa chắc được sửa tài liệu |
-| **Function-level authorization** | Có thể yêu cầu action này? | Role `editor` có `document.update` | Editor không nhất thiết được sửa mọi document |
-| **Object-level authorization** | Có quyền với đúng object không? | Owner hoặc project grant hợp lệ | Không tự cho sửa mọi field/status |
-| **Tenant isolation** | Resource thuộc tổ chức nào? | Document thuộc `T-A` | Role ở `T-B` không chuyển sang `T-A` |
-| **Field-level authorization** | Đọc/sửa field nào? | `title` được đọc, `riskNote` bị giới hạn | Permit đọc document không mở mọi cột |
-| **Context/ABAC** | Điều kiện hiện tại có đạt? | Draft, step-up, purpose, case | Một Permit trước đó có thể đã hết hạn |
-| **Enforcement** | Server thực sự làm gì? | Không chạy UPDATE nếu không Permit | UI không có khả năng bảo vệ database |
+| **Authentication** | Who is calling? | Session proves the actor is Minh | Minh may not be allowed to edit the document |
+| **Function-level authorization** | Can they invoke this action? | Role `editor` has `document.update` | An editor is not necessarily allowed to edit every document |
+| **Object-level authorization** | Do they have permission on this exact object? | Owner or valid project grant | Does not automatically allow editing every field/status |
+| **Tenant isolation** | Which organization owns the resource? | Document belongs to `T-A` | A role in `T-B` does not transfer to `T-A` |
+| **Field-level authorization** | Which fields can be read/edited? | `title` is readable, `riskNote` is restricted | A Permit to read a document does not open every column |
+| **Context/ABAC** | Are current conditions met? | Draft, step-up, purpose, case | A prior Permit may have already expired |
+| **Enforcement** | What does the server actually do? | Does not run UPDATE without Permit | The UI cannot protect the database |
 
-Mã định danh user trong token hợp lệ không có nghĩa user là chủ sở hữu mọi tài nguyên có ID được đưa vào URL.
+A user identifier in a valid token does not mean the user owns every resource whose ID is placed in the URL.
 
-### Một phép kiểm đầy đủ hơn
+### A More Complete Check
 
 ~~~text
 PERMIT document.update IF
@@ -76,48 +76,48 @@ PERMIT document.update IF
   AND document.status == draft
   AND mandatoryObligationsSatisfied
 
-ELSE: không thực thi.
+ELSE: do not execute.
 ~~~
 
-Đây là **policy minh họa** để học. Một sản phẩm khác có thể cho phép editor sửa theo project relation thay vì owner, hoặc yêu cầu phê duyệt riêng; điều bắt buộc là server phải thực hiện **policy thực tế**, không dùng quyết định do client cung cấp.
+This is an **illustrative policy** for learning. Another product might allow editors to edit via a project relation instead of ownership, or require separate approval; what is mandatory is that the server enforces the **actual policy**, not a decision supplied by the client.
 
-## 3. Trust boundary: dữ liệu nào không đáng tin?
+## 3. Trust Boundary: Which Data Is Untrusted?
 
-**Client → network → edge/API → service → database/queue** là chuỗi xử lý có nhiều ranh giới tin cậy. Client có thể là:
+**Client → network → edge/API → service → database/queue** is a processing chain with multiple trust boundaries. A client can be:
 
-- Browser SPA hoặc server-rendered UI có JavaScript.
-- Ứng dụng mobile, desktop, extension hoặc command-line client.
-- Tích hợp đối tác gọi HTTP/gRPC.
-- Script phát request trực tiếp bằng công cụ HTTP.
-- Thiết bị bị mất, máy bị nhiễm mã độc hoặc phiên làm việc bị chiếm đoạt.
+- A browser SPA or server-rendered UI with JavaScript.
+- A mobile, desktop, extension, or command-line client application.
+- A partner integration calling HTTP/gRPC.
+- A script issuing requests directly with an HTTP tool.
+- A lost device, a malware-infected machine, or a hijacked session.
 
-**Mọi giá trị điều khiển được từ client là dữ liệu đầu vào để xác minh, không tự là chứng cứ cấp quyền.**
+**Every client-controlled value is input to be verified, never authorization evidence on its own.**
 
-| Giá trị | Có thể đến từ đâu? | Cách server nên xử lý |
+| Value | Where Can It Come From? | How the Server Should Handle It |
 | --- | --- | --- |
-| `userId` | JSON body, query, header | Lấy actor thật từ session/token đã xác minh |
-| `role` / `isAdmin` | UI state, localStorage, form | Nạp effective role/permission từ nguồn IAM đáng tin |
-| `tenantId` | Path, subdomain, header | Coi là candidate; xác minh membership và tenant resource thật |
-| `resourceId` | URL, GraphQL argument | Resolve resource đã scope và đánh giá object-level |
-| `ownerId` | Hidden form field | Lấy từ bản ghi resource đáng tin |
-| `status` | Body/điều khiển trạng thái | Kiểm workflow hiện hành; chặn đổi trạng thái trái permission |
-| `allowedFields` | UI schema, body | Server tự xây dựng allowlist theo policy |
-| `purpose` / `caseId` | Browser gửi | Kiểm case/purpose thực, đúng actor, resource, tenant và TTL |
-| `approved` / `stepUpVerified` | Toggle hoặc header tùy ý | Chỉ tin workflow/identity service đã xác thực |
-| `permissionDecision` | Claim từ request body | Server/PDP đánh giá; không tin `{"allow":true}` |
+| `userId` | JSON body, query, header | Derive the real actor from verified session/token |
+| `role` / `isAdmin` | UI state, localStorage, form | Load effective roles/permissions from a trusted IAM source |
+| `tenantId` | Path, subdomain, header | Treat as candidate; verify membership and actual resource tenant |
+| `resourceId` | URL, GraphQL argument | Resolve scoped resource and evaluate object-level policy |
+| `ownerId` | Hidden form field | Read from the authoritative resource record |
+| `status` | Body/state control | Check active workflow; block unauthorized state transitions |
+| `allowedFields` | UI schema, body | Server builds allowlist from policy itself |
+| `purpose` / `caseId` | Sent by browser | Verify real case/purpose, matching actor, resource, tenant, and TTL |
+| `approved` / `stepUpVerified` | Arbitrary toggle or header | Trust only verified workflow/identity service |
+| `permissionDecision` | Claim from request body | Server/PDP evaluates; do not trust `{"allow":true}` |
 
-**Ngoại lệ có kiểm soát:** Một token/claim đã được xác thực chữ ký và audience có thể là **đầu vào đáng tin theo hợp đồng** ở mức nhất định. Tuy vậy, một claim `role=editor` cũ vẫn có thể không phản ánh membership hiện tại hoặc quyền object; phải thiết kế freshness/revocation và không cho claim tự mở mọi tài nguyên.
+**Controlled exception:** A token/claim whose signature and audience have been verified can serve as a **contractually trusted input** up to a point. However, an old `role=editor` claim may still fail to reflect current membership or object permissions; freshness/revocation must be designed and claims must never automatically open all resources.
 
-### Đừng tự tin sai vào “client nội bộ”
+### Do Not Misplace Trust in an "Internal Client"
 
-Frontend do đội kỹ thuật công ty xây dựng không có nghĩa request luôn đi qua đúng flow UI. Kể cả mobile app đã ký, source code có thể bị phân tích; người dùng có thể dùng proxy, script riêng hoặc thiết bị đã được sửa đổi. **App attestation, TLS, CORS hoặc checksum JavaScript không thay thế kiểm quyền đối tượng tại server.**
+A frontend built by the company's engineering team does not guarantee requests always follow the UI flow. Even for a signed mobile app, source code can be analyzed; users can use proxies, custom scripts, or modified devices. **App attestation, TLS, CORS, or JavaScript checksums do not replace server-side object authorization.**
 
-## 4. Những client-side check hữu ích nhưng không đủ
+## 4. Client-Side Checks That Are Useful but Insufficient
 
-### 4.1. Ẩn nút theo role
+### 4.1. Hiding Buttons by Role
 
 ~~~tsx
-// Hữu ích cho UX, KHÔNG phải enforcement.
+// Useful for UX, NOT enforcement.
 function DocumentToolbar({ canUpdate }: { canUpdate: boolean }) {
   return (
     <div>
@@ -127,104 +127,104 @@ function DocumentToolbar({ canUpdate }: { canUpdate: boolean }) {
 }
 ~~~
 
-Nếu user tự gửi `PATCH /documents/:id`, component không chạy. Backend vẫn phải kiểm `document.update`.
+If a user directly sends `PATCH /documents/:id`, this component does not run. The backend must still check `document.update`.
 
-### 4.2. Route guard trong SPA
+### 4.2. Route Guards in an SPA
 
 ~~~ts
-// UX guard: chặn điều hướng giao diện, không chặn API.
+// UX guard: blocks UI navigation, does not block the API.
 if (!uiState.permissions.includes("admin.settings.update")) {
   navigate("/forbidden");
 }
 ~~~
 
-User vẫn có thể gọi endpoint quản trị qua request khác. Route guard hữu ích để tổ chức navigation và giảm lỗi sử dụng, nhưng **không bảo vệ command handler hoặc database**.
+A user can still call the admin endpoint via another request. Route guards are useful for organizing navigation and reducing user mistakes, but they **do not protect command handlers or the database**.
 
-### 4.3. Disabled input và hidden field
+### 4.3. Disabled Inputs and Hidden Fields
 
 ~~~html
 <input name="ownerId" value="user-minh" disabled>
 <input type="hidden" name="tenantId" value="T-A">
 ~~~
 
-Một request HTTP có thể chứa `ownerId` và `tenantId` tùy ý, dù form không cho sửa. Server phải dùng **schema allowlist** và từ chối field điều khiển quyền nếu không đúng action. `disabled` và `hidden` chỉ quyết định cách trình duyệt hiển thị/gửi form thông thường.
+An HTTP request can contain arbitrary `ownerId` and `tenantId`, even if the form does not allow editing them. The server must use a **schema allowlist** and reject permission-controlling fields if they do not match the action. `disabled` and `hidden` only govern how a standard browser displays or submits the form.
 
-### 4.4. Kiểm validation trên browser
+### 4.4. Validation Checks in the Browser
 
 ~~~ts
-// Hữu ích để báo lỗi sớm cho người dùng.
+// Useful for early error feedback to users.
 if (amount <= 1_000_000) {
   enableSubmitButton();
 }
 ~~~
 
-Giới hạn tiền, permission phê duyệt và separation of duties phải được tính tại server từ **amount, currency, approver và resource thật**. Không chấp nhận một số tiền hay một cờ “đã kiểm giới hạn” do client cung cấp làm quyết định.
+Monetary limits, approval permissions, and separation of duties must be computed on the server from the **actual amount, currency, approver, and resource**. Never accept a client-supplied amount or a "limit checked" flag as the decision.
 
-### 4.5. Lấy quyền từ `localStorage`
+### 4.5. Reading Permissions from `localStorage`
 
 ~~~ts
 const isAdmin = localStorage.getItem("role") === "admin";
 ~~~
 
-Người dùng có thể chỉnh localStorage. Giá trị này có thể giúp quyết định UI được trình bày thế nào **sau khi dữ liệu quyền đã được fetch từ server**, nhưng không được gửi lên như authority cấp quyền.
+Users can modify `localStorage`. This value may help decide how to present the UI **after permission data has been fetched from the server**, but it must never be sent to the server as authorization authority.
 
-## 5. Các dạng bypass điển hình
+## 5. Typical Bypass Patterns
 
-| Lỗ hổng | Kịch bản | Server phải kiểm |
+| Vulnerability | Scenario | What the Server Must Check |
 | --- | --- | --- |
-| **BFLA** | Viewer gọi trực tiếp endpoint admin bị ẩn | Permission cho action/function |
-| **BOLA/IDOR** | User thay `D-A1` bằng `D-B1` | Object ownership/relation + tenant |
-| **Mass assignment** | Body thêm `ownerId`, `role`, `status` | Allowlist field và action riêng |
-| **Horizontal privilege escalation** | Editor đọc tài liệu cùng tenant nhưng ngoài project/owner | Object-level scope |
-| **Vertical privilege escalation** | Viewer gọi chức năng admin | Role/permission + SoD |
-| **Cross-tenant access** | Token `T-A` gọi resource `T-B` | Tenant của resource và membership thật |
-| **Field exposure** | API trả toàn bộ ORM entity dù UI ẩn salary | Field projection server-side |
-| **Workflow bypass** | Gọi `approve` không qua màn hình review | Status/approval/SoD tại server |
-| **Bulk bypass** | Một item hợp lệ khiến cả batch được xử lý | Policy từng item |
-| **Worker bypass** | Export job chạy với service account toàn quyền | Propagate actor scope và revalidate |
-| **Cache bypass** | Dùng lại response admin cho viewer | Cache theo authz context, invalidation |
-| **CSRF** | Browser tự gửi request có cookie trong ngữ cảnh xấu | CSRF protections và authorization cùng tồn tại |
+| **BFLA** | Viewer directly calls a hidden admin endpoint | Permission for the action/function |
+| **BOLA/IDOR** | User replaces `D-A1` with `D-B1` | Object ownership/relation + tenant |
+| **Mass assignment** | Body adds `ownerId`, `role`, `status` | Field allowlist and separate actions |
+| **Horizontal privilege escalation** | Editor reads same-tenant document outside project/owner | Object-level scope |
+| **Vertical privilege escalation** | Viewer invokes an admin function | Role/permission + SoD |
+| **Cross-tenant access** | `T-A` token requests `T-B` resource | Resource's tenant and actual membership |
+| **Field exposure** | API returns full ORM entity even though UI hides salary | Server-side field projection |
+| **Workflow bypass** | Calls `approve` without going through review screen | Server-side status/approval/SoD |
+| **Bulk bypass** | One valid item causes the entire batch to be processed | Per-item policy |
+| **Worker bypass** | Export job runs with a full-privilege service account | Propagate actor scope and revalidate |
+| **Cache bypass** | Reuses admin response for viewer | Cache keyed by authz context, invalidation |
+| **CSRF** | Browser automatically sends cookie-bearing request in malicious context | CSRF protections and authorization coexist |
 
-Đặc biệt, **CORS không phải authorization**. CORS quy định trình duyệt nào được JavaScript đọc phản hồi xuyên origin trong điều kiện nhất định; nó không chặn mọi client hoặc tự xác minh role, owner, tenant. **CSRF protection** bảo vệ một lớp giả mạo request dựa trên cookie/session, nhưng không cho phép bỏ kiểm quyền với request đã vượt qua CSRF.
+Specifically, **CORS is not authorization**. CORS governs which browsers allow JavaScript from another origin to read cross-origin responses under certain conditions; it does not block non-browser clients or verify roles, owners, or tenants. **CSRF protection** mitigates a class of cookie/session-based request forgery, but passing a CSRF check does not allow skipping authorization checks.
 
-## 6. Sơ đồ kiến trúc server-side enforcement
+## 6. Server-Side Enforcement Architecture Diagram
 
 ~~~mermaid
 flowchart TD
     C["Browser / Mobile / Script"] -->|"Request: id, action, payload"| G["Gateway / API"]
     G --> A["Authentication: verify caller"]
-    A --> E["PEP: xác định canonical action"]
-    E --> R["Resolve resource từ DB"]
+    A --> E["PEP: determine canonical action"]
+    E --> R["Resolve resource from DB"]
     E --> I["PIP: roles/membership/relations/context"]
     R --> D["PDP: evaluate policy"]
     I --> D
-    D --> Q{"Final Permit đúng scope?"}
-    Q -->|"Không"| X["Deny; không side effect"]
-    Q -->|"Có"| O["Enforce obligations + payload allowlist"]
+    D --> Q{"Final Permit in scope?"}
+    Q -->|"No"| X["Deny; no side effect"]
+    Q -->|"Yes"| O["Enforce obligations + payload allowlist"]
     O --> W["Business service / conditional transaction"]
     W --> S["Authorized response DTO + audit"]
 ~~~
 
-**PEP (Policy Enforcement Point)** phải có trên các đường thực thi action; PDP (Policy Decision Point) tính quyết định; PIP (Policy Information Point) cung cấp dữ liệu cần để tính quyền; PAP (Policy Administration Point) quản lý policy và version.
+A **PEP (Policy Enforcement Point)** must sit on action execution paths; the PDP (Policy Decision Point) computes the decision; the PIP (Policy Information Point) supplies data needed to compute permissions; the PAP (Policy Administration Point) manages policies and versions.
 
-Không nên chỉ đặt PEP ở một route giao diện, vì một method service có thể được gọi trực tiếp từ worker, GraphQL, cron hoặc endpoint khác.
+Do not place a PEP only on a UI-facing route, because a service method may be called directly from a worker, GraphQL, cron, or another endpoint.
 
-### Các vị trí PEP thường gặp
+### Common PEP Locations
 
-| Vị trí | Có ích | Giới hạn |
+| Location | Useful For | Limitations |
 | --- | --- | --- |
-| API gateway | Authentication, rate limit, permission thô theo route | Thường không biết owner/resource/status chi tiết |
-| HTTP route middleware | Xác thực, tenant context, action mapping | Dễ bỏ qua khi có handler khác hoặc gọi service trực tiếp |
-| Business service | Hiểu domain command và object constraints | Phải có cách nhận principal/context đáng tin |
-| Database conditional DML/RLS | Phòng vệ theo row/tenant/state tại điểm lưu | Không tự hiểu tất cả rule nghiệp vụ, step-up, case |
-| Worker/job handler | Bảo vệ action không qua HTTP | Phải nạp/revalidate subject và policy, không mượn service privilege |
-| Frontend UI | UX, navigation, che nút không phù hợp | **Không phải ranh giới bảo mật** |
+| API gateway | Authentication, rate limit, coarse route permissions | Often lacks detailed owner/resource/status |
+| HTTP route middleware | Auth verification, tenant context, action mapping | Easy to bypass via other handlers or direct service calls |
+| Business service | Understands domain commands and object constraints | Must receive principal/context from a trusted source |
+| Database conditional DML/RLS | Row/tenant/state defense at the point of persistence | Does not understand all business rules, step-up, cases |
+| Worker/job handler | Protects non-HTTP actions | Must load/revalidate subject and policy, not borrow service privilege |
+| Frontend UI | UX, navigation, hiding inapplicable buttons | **Not a security boundary** |
 
-Khuyến nghị kiến trúc: **kiểm permission ở ranh giới API lẫn business operation nhạy cảm**, bảo vệ điều kiện có thể thay đổi ở điểm ghi và dùng tầng DB để giảm thiểu lỗi. Không biến việc lặp check vô tổ chức thành nguồn bất nhất; cần một policy/canonical action mapping dùng chung.
+Architectural recommendation: **enforce permissions at both API boundaries and sensitive business operations**, protect mutable conditions at the write point, and use the DB layer to mitigate mistakes. Do not turn disorganized duplicate checks into a source of inconsistency; share a unified policy and canonical action mapping.
 
-## 7. Chọn canonical action ở server
+## 7. Selecting the Canonical Action on the Server
 
-Client nên yêu cầu một endpoint/command cụ thể; server quyết định action tương ứng.
+The client should request a specific endpoint/command; the server determines the corresponding action.
 
 ~~~text
 GET    /documents/:id             -> document.read
@@ -234,23 +234,23 @@ POST   /documents/:id/export      -> document.export
 POST   /documents/:id/transfer    -> document.transferOwnership
 ~~~
 
-Đừng cho client gửi `{"action":"document.read"}` vào endpoint có hiệu ứng approve và để PDP đánh giá theo action tự khai. Action phải được ánh xạ **từ route/operation/domain command tại server**.
+Do not let the client send `{"action":"document.read"}` to an endpoint with an approve side effect and have the PDP evaluate the self-declared action. Actions must be mapped **from the route/operation/domain command on the server**.
 
-### Function và object không thay thế nhau
+### Function and Object Are Not Interchangeable
 
-Ví dụ role `approver` có permission `document.approve`. Nhưng một tài liệu có thể:
+For example, the `approver` role has the `document.approve` permission. Yet a document might:
 
-- Không cùng tenant.
-- Do chính approver tạo, vi phạm SoD.
-- Chưa ở trạng thái `pending`.
-- Thuộc project ngoài phạm vi approver.
-- Có approval case hết hạn hoặc policy mới.
+- Not belong to the same tenant.
+- Have been created by the approver themselves, violating SoD.
+- Not yet be in `pending` status.
+- Belong to a project outside the approver's scope.
+- Have an expired approval case or a newer policy.
 
-**Permit cho chức năng không phải Permit cho mọi đối tượng.** Khi PEP kiểm action, phải xác định **resource cụ thể** và context, không dùng `if (isApprover) approve(id)`.
+**A Permit for a function is not a Permit for every object.** When the PEP checks an action, it must identify the **specific resource** and context, rather than using `if (isApprover) approve(id)`.
 
-## 8. Server phải lấy dữ kiện quyền từ nguồn tin cậy
+## 8. The Server Must Obtain Authorization Facts from Trusted Sources
 
-Ví dụ một handler nhận:
+Suppose a handler receives:
 
 ~~~json
 {
@@ -259,34 +259,34 @@ Ví dụ một handler nhận:
   "ownerId": "user-minh",
   "role": "editor",
   "approved": true,
-  "title": "Bản cập nhật"
+  "title": "Updated copy"
 }
 ~~~
 
-Thay vì tin mọi field:
+Instead of trusting every field:
 
-1. Actor ID lấy từ session/token đã kiểm chữ ký, audience, issuer, expiry và bảo vệ CSRF/session phù hợp.
-2. Document được nạp từ database bằng ID cùng tenant scope đã xác minh.
-3. `ownerId`, `createdBy`, `status`, `tenantId` và version lấy từ record thật.
-4. Membership và role/permission lấy từ IAM/DB/PIP đúng tenant.
-5. Approval/case/step-up lấy từ workflow/identity service, không lấy `approved=true`.
-6. `title` là input nội dung **cần validate**, không phải authority.
-7. PDP đánh giá chính sách dựa trên các facts đã được xác minh.
-8. PEP chỉ ghi những field đã allowlist và được Permit.
+1. Actor ID comes from a session/token verified for signature, audience, issuer, expiry, and appropriate CSRF/session protections.
+2. The document is loaded from the database by ID within the verified tenant scope.
+3. `ownerId`, `createdBy`, `status`, `tenantId`, and version come from the actual record.
+4. Membership and roles/permissions come from the IAM/DB/PIP for the right tenant.
+5. Approval/case/step-up comes from the workflow/identity service, not from `approved=true`.
+6. `title` is content input **to be validated**, not authority.
+7. The PDP evaluates the policy based on verified facts.
+8. The PEP writes only allowlisted fields that are Permitted.
 
-### Selected tenant có thể do client yêu cầu — nhưng phải xác minh
+### Selected Tenant Can Be Requested by the Client — but Must Be Verified
 
-User có thể là thành viên của nhiều tenant. UI cho phép chọn `T-A` hay `T-B`, nhưng lựa chọn tenant là **candidate**. Server phải xác minh user có membership active trong tenant được chọn và **tenant của target resource** cũng khớp, trừ khi có policy cross-tenant grant riêng.
+A user may be a member of multiple tenants. The UI lets them pick `T-A` or `T-B`, but the tenant choice is a **candidate**. The server must verify that the user has active membership in the selected tenant and that the **target resource's tenant** also matches, unless a dedicated cross-tenant grant policy applies.
 
-### Dữ liệu từ token là snapshot
+### Token Data Is a Snapshot
 
-Token có thể chứa role đã được ký tại T1 nhưng bị thu hồi lúc T2. Chính sách độ mới phải quy định cách kiểm phiên bản, TTL, introspection hay session revocation. Với action nguy hiểm (role grant, fund transfer, approval), thường cần kiểm current authority sát thời điểm thực thi.
+A token may carry roles signed at T1 that were revoked at T2. Freshness policies must specify how versions, TTL, introspection, or session revocation are checked. For high-risk actions (role grants, fund transfers, approvals), checking current authority close to execution time is usually necessary.
 
-## 9. Thiết kế một policy quyết định thuần bằng TypeScript
+## 9. Designing a Pure Policy Decision Function in TypeScript
 
-Sau đây là **ví dụ học tập không phụ thuộc framework**. Giả định đối tượng đầu vào đã được nạp/validate bởi thành phần server đáng tin.
+Below is a **framework-agnostic learning example**. It assumes the input objects have been loaded/validated by a trusted server component.
 
-### Model actor, membership, document và context
+### Modeling Actor, Membership, Document, and Context
 
 ~~~ts
 type Action =
@@ -318,7 +318,7 @@ type DocumentRecord = {
   status: "draft" | "pending" | "approved";
   classification: "normal" | "restricted";
   version: number;
-  // Field nội bộ không xuất trực tiếp ra view.
+  // Internal field not exposed directly to views.
   riskNote: string | null;
 };
 
@@ -339,7 +339,7 @@ const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Action[]>> = {
 };
 ~~~
 
-### Policy deny-by-default
+### Deny-by-Default Policy
 
 ~~~ts
 function decideDocumentAccess(input: {
@@ -367,7 +367,7 @@ function decideDocumentAccess(input: {
   if (action !== "document.read" &&
       action !== "document.updateContent" &&
       action !== "document.approve") {
-    // Export và mọi action chưa có explicit Allow đều bị chặn.
+    // Export and any action without an explicit Allow are blocked.
     return deny("NO_EXPLICIT_ALLOW_FOR_ACTION");
   }
 
@@ -404,47 +404,47 @@ function decideDocumentAccess(input: {
 }
 ~~~
 
-**Giới hạn của code mẫu:**
+**Limitations of the sample code:**
 
-- `context.tenantId` phải là **tenant context đã xác minh ở server**, không phải header client chưa kiểm.
-- `membership.roles` phải là role active có scope và version đáng tin, không phải localStorage.
-- `document` phải được nạp từ repository, không dựng từ body.
-- Role permission ở đây là mapping tĩnh để giải thích; hệ thống thực có thể dùng catalog/PAP với version.
-- Rule đọc restricted của ví dụ đơn giản chỉ xét owner + step-up; sản phẩm thực phải bổ sung purpose/case/field policy phù hợp.
-- `mandatoryAuditAvailable` chỉ thể hiện một điều kiện quyết định; **PEP còn phải thực hiện nghĩa vụ audit**, không đủ khi flag là true nhưng audit không ghi được.
-- Một Permit tại thời điểm kiểm **không thay thế điều kiện tại transaction/commit** nếu resource hoặc quyền có thể đổi.
+- `context.tenantId` must be a **server-verified tenant context**, not an unverified client header.
+- `membership.roles` must be active roles with trusted scope and version, not `localStorage`.
+- `document` must be loaded from the repository, not constructed from the request body.
+- Role permissions here are a static mapping for explanation; real systems may use a versioned catalog/PAP.
+- The restricted read rule in this simple example only checks owner + step-up; real products must add appropriate purpose/case/field policies.
+- `mandatoryAuditAvailable` only represents a decision condition; **the PEP must still fulfill the audit obligation**—a `true` flag is insufficient if the audit write fails.
+- A Permit at evaluation time **does not replace transaction/commit-time conditions** if the resource or permissions can change.
 
-### Policy là một hàm điều kiện, không phải một boolean client có thể sửa
+### Policy Is a Conditional Function, Not a Client-Editable Boolean
 
-Đừng thiết kế backend như sau:
+Do not design a backend like this:
 
 ~~~ts
-// KHÔNG AN TOÀN: caller tự khai kết quả kiểm quyền.
+// UNSAFE: the caller declares the authorization check result.
 if (request.body.canEdit === true) {
   await repository.updateDocument(request.params.id, request.body);
 }
 ~~~
 
-Thay vào đó, lấy actor và resource từ nguồn tin cậy, gọi `decideDocumentAccess` hoặc PDP đáng tin, rồi thực thi **chỉ những thay đổi được phép**.
+Instead, obtain the actor and resource from trusted sources, call `decideDocumentAccess` or a trusted PDP, and execute **only the permitted changes**.
 
-## 10. PEP tại HTTP handler
+## 10. PEP in an HTTP Handler
 
-Một handler nên:
+A handler should:
 
-1. Xác thực actor.
-2. Resolve tenant context đã xác minh.
-3. Tìm resource đúng tenant/ID từ repository.
-4. Nạp membership, role, quan hệ/owner và context đáng tin.
-5. Gọi PDP/policy với **canonical action**.
-6. Nếu Permit, validate payload và enforce obligations.
-7. Ghi bằng transaction/conditional update; trả DTO được phép.
-8. Audit quyết định và kết quả thực thi, xử lý lỗi không fail-open.
+1. Authenticate the actor.
+2. Resolve the verified tenant context.
+3. Look up the resource by tenant/ID from the repository.
+4. Load membership, roles, relations/owner, and trusted context.
+5. Call the PDP/policy with the **canonical action**.
+6. If Permit, validate the payload and enforce obligations.
+7. Write using a transaction/conditional update; return an authorized DTO.
+8. Audit the decision and execution outcome, handling errors without failing open.
 
-### Ví dụ đọc document
+### Document Read Example
 
 ~~~ts
 async function getDocument(request: Request, documentId: string) {
-  // Các thành phần auth/db/pip/response ở đây là API minh họa.
+  // The auth/db/pip/response components here are illustrative APIs.
   const actor = await requireAuthenticatedActor(request);
   const tenantId = await resolveVerifiedTenantContext(actor, request);
 
@@ -455,7 +455,7 @@ async function getDocument(request: Request, documentId: string) {
     if (!document) return notFound();
     membership = await pip.loadMembership(actor.id, tenantId);
   } catch {
-    return serviceUnavailable(); // Không có Permit nếu thiếu dữ kiện.
+    return serviceUnavailable(); // No Permit when facts are missing.
   }
 
   const decision = decideDocumentAccess({
@@ -493,41 +493,41 @@ function toAuthorizedDocumentView(document: DocumentRecord) {
 }
 ~~~
 
-Với danh sách field nhạy cảm, cần projection/DTO theo field-level policy chứ không mặc định chỉ một DTO chung là đủ. `riskNote` được cố ý **không đưa vào response** để minh họa allowlist. Trong sản phẩm thật, policy có thể trả thêm obligation mask/audit cho từng field.
+With sensitive field lists, projection/DTOs must follow field-level policy rather than assuming a single generic DTO suffices. `riskNote` is intentionally **excluded from the response** to illustrate an allowlist. In a real product, the policy may return additional per-field masking/audit obligations.
 
-### Vì sao nên tìm document theo tenant?
+### Why Look Up Documents by Tenant?
 
-`db.findDocumentInTenant(id, tenantId)` phải thực sự query **cả ID và tenant** (không chỉ lấy ID rồi serialize object trước khi xét quyền). Điều này giảm rủi ro xem nhầm dữ liệu tenant khác và giúp hạn chế lộ sự tồn tại object.
+`db.findDocumentInTenant(id, tenantId)` must actually query **both ID and tenant** (rather than fetching by ID and serializing the object before evaluating permissions). This reduces the risk of inadvertently viewing another tenant's data and helps limit object existence disclosure.
 
-**Không trả raw exception hoặc metadata bí mật** cho caller khi object không tồn tại/không được phép. Có thể chọn `403` hoặc `404` theo hợp đồng API, miễn không tiết lộ ngoài quyền.
+**Do not return raw exceptions or secret metadata** to the caller when an object does not exist or is unauthorized. Choose `403` or `404` per the API contract, as long as nothing outside permitted scope is disclosed.
 
-## 11. Payload validation và chống mass assignment
+## 11. Payload Validation and Preventing Mass Assignment
 
-Ngay cả khi actor có permission `document.updateContent`, họ **không tự có quyền** thay `ownerId`, `tenantId`, `status` hoặc `riskNote`.
+Even when an actor has the `document.updateContent` permission, they **do not automatically have the right** to change `ownerId`, `tenantId`, `status`, or `riskNote`.
 
-### Input độc hại minh họa
+### Illustrative Malicious Input
 
 ~~~json
 {
-  "title": "Tiêu đề mới",
+  "title": "New title",
   "ownerId": "user-attacker",
   "tenantId": "T-B",
   "status": "approved",
-  "riskNote": "xóa cảnh báo nội bộ"
+  "riskNote": "delete internal warning"
 }
 ~~~
 
-**Không an toàn:**
+**Unsafe:**
 
 ~~~ts
-// ORM update bằng mọi key trong body tạo lỗ hổng mass assignment.
+// ORM update with every body key creates a mass assignment vulnerability.
 await db.document.update({
   where: { id: params.id },
   data: request.body
 });
 ~~~
 
-### Cho phép chỉ trường nội dung được sửa
+### Allow Only Editable Content Fields
 
 ~~~ts
 type EditableDocumentPatch = {
@@ -554,13 +554,13 @@ function parseEditableDocumentPatch(body: unknown): EditableDocumentPatch {
 }
 ~~~
 
-**Validation kiểu và permission là hai việc khác nhau.** Hàm này loại bỏ field không hỗ trợ, nhưng **không chứng minh** actor được sửa title. Chỉ gọi repository sau khi server đánh giá policy cho actor và resource thật.
+**Type validation and permission checking are two different things.** This function rejects unsupported fields, but **does not prove** the actor is allowed to edit the title. Call the repository only after the server evaluates the policy for the real actor and resource.
 
-Một endpoint `document.approve` nên nhận payload riêng (ví dụ reason có giới hạn) và thực hiện state transition có SoD; không dùng PATCH nội dung chung để nhận `{"status":"approved"}`.
+A `document.approve` endpoint should accept a dedicated payload (e.g., a bounded reason) and execute a state transition with SoD; do not use a generic content PATCH to accept `{"status":"approved"}`.
 
-## 12. SQL: ràng buộc tenant và role tại điểm ghi
+## 12. SQL: Constraining Tenant and Role at the Point of Write
 
-Một mẫu lược đồ PostgreSQL tối giản:
+A minimal PostgreSQL schema example:
 
 ~~~sql
 CREATE TABLE tenant_memberships (
@@ -599,15 +599,15 @@ CREATE TABLE role_permissions (
 );
 ~~~
 
-### Không dùng ID-only update
+### Do Not Use an ID-Only Update
 
 ~~~sql
--- SAI: không giới hạn tenant, owner, role, status, version.
+-- WRONG: does not constrain tenant, owner, role, status, or version.
 UPDATE documents SET title = :title
 WHERE id = :document_id;
 ~~~
 
-Một conditional update tốt hơn:
+A better conditional update:
 
 ~~~sql
 UPDATE documents AS d
@@ -635,19 +635,19 @@ WHERE d.tenant_id = :verified_tenant_id
 RETURNING d.tenant_id, d.id, d.version;
 ~~~
 
-Tất cả tham số phải được truyền bằng **parameterized query**, không nối chuỗi SQL từ body. `:verified_tenant_id` đến từ context đã xác minh, `:authenticated_actor_id` từ principal đã xác thực, `:validated_title` từ schema validation.
+All parameters must be passed via **parameterized queries**, never by concatenating SQL strings from the request body. `:verified_tenant_id` comes from the verified context, `:authenticated_actor_id` from the authenticated principal, and `:validated_title` from schema validation.
 
-**Nếu UPDATE trả 0 row, không được báo thành công.** Có thể resource không tồn tại, không thuộc tenant, quyền đã bị thu hồi, owner/status/version không còn khớp; cách biểu diễn `403`/`404`/`409` phải theo chính sách tránh lộ thông tin.
+**If UPDATE returns 0 rows, do not report success.** The resource may not exist, may not belong to the tenant, permissions may have been revoked, or owner/status/version may no longer match; how `403`/`404`/`409` is represented must follow an anti-information-disclosure policy.
 
-### Không phải mọi race đều được giải quyết bởi một WHERE
+### Not Every Race Is Solved by a Single WHERE Clause
 
-Conditional DML hạn chế TOCTOU, nhưng khi membership hoặc role thay đổi trong **transaction đồng thời**, mức cô lập, locking hoặc version policy vẫn quyết định quyền có thể bị stale bao lâu. Nếu yêu cầu revoke quyền có hiệu lực trước commit, cần thiết kế cách serialize thay đổi quyền với action tương ứng.
+Conditional DML mitigates TOCTOU, but when membership or roles change in a **concurrent transaction**, the isolation level, locking, or version policy still determines how long permissions can be stale. If revoking a permission must take effect before commit, you must design how permission changes are serialized with the corresponding action.
 
-Đặc biệt, điều kiện role trong SQL **không tự thực thi** các ràng buộc ngoài database như step-up, case, device trust hoặc external approval; chúng phải được kiểm bằng transaction/protocol đủ nhất quán theo rủi ro.
+In particular, role conditions in SQL **do not automatically enforce** off-database constraints such as step-up, case, device trust, or external approvals; these must be verified using transactions/protocols consistent with the risk.
 
-## 13. Approval là action riêng, không phải update field tự do
+## 13. Approval Is a Separate Action, Not Free-Form Field Editing
 
-Giả sử role `approver` được phép duyệt document `pending` nhưng không phải người tạo.
+Suppose the `approver` role is permitted to approve a `pending` document as long as they are not its creator.
 
 ~~~sql
 UPDATE documents AS d
@@ -675,11 +675,11 @@ WHERE d.tenant_id = :verified_tenant_id
 RETURNING d.id, d.status, d.version;
 ~~~
 
-Câu lệnh cho thấy **SoD, trạng thái, role và tenant** cần ràng buộc ở điểm ghi. Nó **chưa thay thế** kiểm step-up, project relationship, document classification, approval case hoặc nghĩa vụ audit của chính sách thực tế.
+This statement shows that **SoD, status, role, and tenant** must be constrained at the write point. It **does not replace** checks for step-up, project relationship, document classification, approval case, or the real policy's audit obligations.
 
-Không dùng `document.updateContent` để sửa trực tiếp trạng thái `approved`; đó là **Broken Function Level Authorization** nếu action yêu cầu permission riêng.
+Do not use `document.updateContent` to directly edit the status to `approved`; that is **Broken Function Level Authorization** if the action requires a separate permission.
 
-## 14. PEP cho command ghi: decision và execution phải gắn nhau
+## 14. PEP for Write Commands: Decision and Execution Must Be Bound Together
 
 ~~~ts
 async function patchDocumentTitle(request: Request, documentId: string) {
@@ -723,19 +723,19 @@ async function patchDocumentTitle(request: Request, documentId: string) {
 }
 ~~~
 
-Đây là **pseudocode minh họa**, không phải mã có thể chạy độc lập: các hàm auth, DB, PIP, response phải được cài đặt trong project. `updateDocumentTitleConditionally` phải enforce đúng các điều kiện trong SQL hoặc tương đương và bảo đảm không có đường code khác viết vượt quyền.
+This is **illustrative pseudocode**, not standalone runnable code: auth, DB, PIP, and response helpers must be implemented in the project. `updateDocumentTitleConditionally` must enforce the right conditions in SQL or equivalent and ensure no other code path writes bypassing authorization.
 
-**Điều quan trọng:** Một `Permit` là kết quả quyền tại một thời điểm; `updated` là kết quả commit. Audit không được ghi “đã sửa thành công” nếu conditional update trả 0 row hoặc transaction rollback.
+**Important:** A `Permit` is an authorization result at a point in time; `updated` is the commit result. Audit must not record "updated successfully" if the conditional update returned 0 rows or the transaction rolled back.
 
-## 15. Trả response theo allowlist, không serialize ORM entity
+## 15. Return Responses via an Allowlist, Do Not Serialize ORM Entities
 
-Ngay cả khi PEP đã cho đọc document, response vẫn phải tuân thủ **field-level authorization**.
+Even after the PEP permits reading a document, the response must still obey **field-level authorization**.
 
 ~~~ts
-// KHÔNG AN TOÀN nếu entity có dữ liệu nhạy cảm.
+// UNSAFE if the entity contains sensitive data.
 return res.json({ ...documentFromDatabase });
 
-// TỐT HƠN: DTO server xây theo policy.
+// BETTER: server constructs DTO per policy.
 return res.json({
   id: documentFromDatabase.id,
   title: documentFromDatabase.title,
@@ -743,22 +743,22 @@ return res.json({
 });
 ~~~
 
-Ví dụ database có trường `riskNote`, `bankAccount` hoặc `privateMetadata`. Một UI không hiển thị chúng **không có nghĩa** các trường ấy an toàn khi được gửi xuống browser. Người dùng có thể mở Network tab, đọc JSON, bộ nhớ client hoặc cache.
+For example, the database has `riskNote`, `bankAccount`, or `privateMetadata`. Just because a UI does not display them **does not mean** those fields are safe to send to the browser. Users can open the Network tab, read the JSON, client memory, or cache.
 
-### Khi thêm field mới
+### When Adding a New Field
 
-Nếu developer thêm `secretKeyReference` vào entity, một handler trả `{...entity}` có thể vô tình làm lộ field đó ngay ngày deploy. **Default-deny projection** tránh lộ field mới: DTO phải được sửa và policy phải được review trước khi field mới xuất hiện.
+If a developer adds `secretKeyReference` to the entity, a handler returning `{...entity}` can accidentally leak that field on deployment day. **Default-deny projection** prevents leaking new fields: the DTO must be updated and the policy reviewed before the new field appears.
 
-### Mask không phải read toàn bộ
+### Masking Is Not Full Reading
 
-Nếu UI chỉ hiển thị bốn ký tự cuối của tài khoản, server phải tạo projection/masking trước khi trả. Không gửi full account cho client và dùng CSS/JavaScript đặt dấu `*`. Mọi masking và field selection có thể là **obligations** cần thực hiện ở PEP.
+If the UI only displays the last four digits of an account, the server must perform projection/masking before returning the response. Do not send the full account to the client and use CSS/JavaScript to render `*` characters. Any masking and field selection can be **obligations** to enforce at the PEP.
 
-## 16. Không được “fail open” khi kiểm quyền lỗi
+## 16. Do Not "Fail Open" When Authorization Checks Fail
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~ts
-// KHÔNG AN TOÀN: PDP lỗi thì cho qua.
+// UNSAFE: if PDP errors, let it pass.
 let allowed = true;
 try {
   allowed = await authorizationService.canUpdate(actor, document);
@@ -768,9 +768,9 @@ try {
 if (allowed) await updateDocument();
 ~~~
 
-Khi PDP timeout, biến `allowed` vẫn là `true`. Đây là **fail-open**.
+When the PDP times out, `allowed` remains `true`. This is **fail-open**.
 
-### Dùng kết quả Permit tường minh
+### Use an Explicit Permit Result
 
 ~~~ts
 type RemoteDecision =
@@ -802,42 +802,42 @@ async function requirePermitForOperation(
 }
 ~~~
 
-`TrustedRequestContext` và các exception ở đây là interface minh họa, không phải SDK thực có sẵn. Trong hệ thống thực, PEP còn phải xác minh **binding của quyết định**: Permit được ký/xác thực hoặc nhận qua kênh tin cậy, đúng actor, action, resource, tenant, context, policy version và thời hạn, không phải một object `{"effect":"Permit"}` do client tự gửi.
+`TrustedRequestContext` and the exceptions here are illustrative interfaces, not a ready-made SDK. In a real system, the PEP must also verify **decision binding**: the Permit is signed/authenticated or received over a trusted channel, matches the exact actor, action, resource, tenant, context, policy version, and validity window—not an object `{"effect":"Permit"}` sent by the client.
 
-### Ma trận lỗi và hành vi
+### Error and Behavior Matrix
 
-| Trường hợp | Quyết định an toàn | Lưu ý |
+| Case | Safe Decision | Notes |
 | --- | --- | --- |
-| Không đăng nhập | Không thực thi, thường `401` | Không suy actor từ body |
-| Role thiếu permission | Không thực thi, thường `403` | Có thể dùng `404` để hạn chế lộ object |
-| Object ngoài tenant | Không thực thi | Không tiết lộ owner/tenant khác |
-| PDP trả `Deny` | Không thực thi | Có thể audit reasonCode nội bộ |
-| PDP trả `NotApplicable` | Không thực thi | Không có rule Allow |
-| PDP trả `Indeterminate` | Không thực thi | Không có quyết định đáng tin |
-| PDP/PIP timeout | Không thực thi, có thể `503` | Không dùng default Permit |
-| Audit/masking obligation thất bại | Không thực thi phần phụ thuộc obligation | Permit chưa đủ điều kiện |
-| Permit nhưng UPDATE 0 row | Không báo thành công | Có thể conflict/không còn quyền |
-| Commit xong nhưng response bị mất | Cần idempotency/reconciliation | Không suy từ HTTP timeout rằng DB rollback |
+| Not logged in | Do not execute, usually `401` | Do not infer actor from body |
+| Role lacks permission | Do not execute, usually `403` | May use `404` to limit object disclosure |
+| Object outside tenant | Do not execute | Do not disclose other owner/tenant |
+| PDP returns `Deny` | Do not execute | May audit internal reasonCode |
+| PDP returns `NotApplicable` | Do not execute | No Allow rule exists |
+| PDP returns `Indeterminate` | Do not execute | No trustworthy decision |
+| PDP/PIP timeout | Do not execute, possibly `503` | Never default to Permit |
+| Audit/masking obligation fails | Do not execute obligation-dependent part | Permit conditions unmet |
+| Permit but UPDATE affects 0 rows | Do not report success | Possible conflict/revoked permission |
+| Commit succeeded but response lost | Needs idempotency/reconciliation | Do not infer DB rollback from HTTP timeout |
 
-**Fail closed không đồng nghĩa cứ trả HTTP 403 cho mọi lỗi.** Mã phản hồi có thể phân biệt sự cố hệ thống và việc không có quyền, nhưng tuyệt đối **không được thực thi action khi chưa có Permit đáng tin**.
+**Fail closed does not mean always returning HTTP 403 for every error.** Response codes may distinguish system outages from lack of permission, but **never execute an action without a trustworthy Permit**.
 
-## 17. CORS, CSRF, TLS và token: hỗ trợ, không thay thế authorization
+## 17. CORS, CSRF, TLS, and Tokens: Supporting Controls, Not Replacements for Authorization
 
 ### CORS
 
-**Cross-Origin Resource Sharing** chủ yếu là cơ chế của browser để kiểm soát việc JavaScript trên một origin truy cập response từ origin khác. Một script CLI, service hay client tùy biến không bắt buộc cư xử như browser. CORS được cấu hình đúng **không chặn** viewer gọi API chính chủ bằng credential hợp lệ nhưng thiếu permission.
+**Cross-Origin Resource Sharing** is primarily a browser mechanism controlling whether JavaScript on one origin can access responses from another origin. A CLI script, service, or custom client is not required to behave like a browser. Properly configured CORS **does not stop** a viewer from calling the legitimate API with valid credentials while lacking permission.
 
 ### CSRF
 
-Khi API dựa vào cookie/session tự động được browser gửi, CSRF có thể khiến một trang không đáng tin kích hoạt request thay mặt user. Các kiểm soát như `SameSite`, CSRF token, kiểm tra `Origin`, thiết kế method và session phù hợp có thể quan trọng. **Một request vượt qua CSRF check vẫn cần object/function authorization**; ngược lại, kiểm role không giải quyết tất cả nguy cơ CSRF.
+When APIs rely on cookies/sessions automatically sent by browsers, CSRF can cause an untrusted page to trigger requests on a user's behalf. Controls such as `SameSite`, CSRF tokens, `Origin` checks, proper method design, and session handling can be critical. **A request that passes a CSRF check still needs object/function authorization**; conversely, checking roles does not solve all CSRF risks.
 
 ### TLS/mTLS
 
-TLS bảo vệ tính bí mật và toàn vẹn trên đường truyền khi được cấu hình đúng. mTLS có thể xác thực service gọi service khác. Nhưng **xác thực service A không tự cho service A sửa mọi resource**; phải xét quyền nghiệp vụ hoặc delegation scope của actor mà service đại diện.
+TLS protects confidentiality and integrity in transit when properly configured. mTLS can authenticate one service calling another. However, **authenticating service A does not automatically allow service A to edit every resource**; business permissions or the delegation scope of the actor the service represents must still be evaluated.
 
-### JWT hoặc access token
+### JWT or Access Token
 
-Một token được ký hợp lệ có thể mang:
+A validly signed token may contain:
 
 ~~~json
 {
@@ -848,36 +848,36 @@ Một token được ký hợp lệ có thể mang:
 }
 ~~~
 
-Server phải xác minh chữ ký, issuer, audience, thuật toán, hạn dùng và các ràng buộc theo thiết kế. Sau đó vẫn cần policy:
+The server must verify signature, issuer, audience, algorithm, expiration, and constraints per design. Afterward, policy is still required:
 
 ~~~text
 Token authenticated("user-minh") = true
-       KHÔNG SUY RA
+       DOES NOT IMPLY
 Permit(document.update, D-A1) = true
 ~~~
 
-Token role có thể là snapshot. Việc cấp role ở tenant khác, membership bị suspended hoặc status tài liệu thay đổi phải được phản ánh qua cơ chế policy freshness/revocation phù hợp.
+Token roles can be a snapshot. Role grants in another tenant, suspended memberships, or document status changes must be reflected through appropriate policy freshness/revocation mechanisms.
 
-### Rate limiting
+### Rate Limiting
 
-Rate limit làm giảm lạm dụng, brute force và chi phí, nhưng không phải authorization. **Một request trái quyền duy nhất** vẫn có thể gây lộ dữ liệu nghiêm trọng nếu endpoint thiếu PEP.
+Rate limiting reduces abuse, brute force, and cost, but it is not authorization. **A single unauthorized request** can still cause severe data exposure if an endpoint lacks a PEP.
 
-## 18. Frontend và server phối hợp như thế nào?
+## 18. How Do Frontend and Server Cooperate?
 
-Không phải vì client-side check không đáng tin mà cần bỏ hết kiểm tra ở UI. **Hai lớp có mục đích khác nhau**:
+Just because client-side checks are untrusted does not mean all UI checks should be removed. **The two layers serve different purposes**:
 
 | Client/UI | Server/API |
 | --- | --- |
-| Ẩn nút, giải thích vì sao user không thể thao tác | Quyết định cuối cùng cho chính request |
-| Disable form khi thiếu dữ liệu | Validate request body độc lập |
-| Tính preview quyền để hiển thị | Nạp role/membership/resource từ nguồn tin cậy |
-| Hiển thị thông báo khi role thay đổi | Tái đánh giá quyền ở mỗi operation cần thiết |
-| Điều hướng đến trang phù hợp | Bảo vệ mọi endpoint và service action |
-| Báo lỗi trước khi gửi request | Không ghi DB hoặc side effect khi Deny |
+| Hide buttons, explain why the user cannot perform an action | Final decision for the actual request |
+| Disable form when input data is missing | Independently validate the request body |
+| Compute permission previews for display | Load roles/membership/resource from trusted sources |
+| Show notification when roles change | Re-evaluate permissions on every required operation |
+| Navigate to the appropriate page | Protect every endpoint and service action |
+| Report errors before sending request | Do not write to DB or cause side effects on Deny |
 
-### Endpoint “capabilities” dành cho UI
+### A "Capabilities" Endpoint for the UI
 
-Một server có thể trả:
+A server might return:
 
 ~~~json
 {
@@ -890,39 +890,39 @@ Một server có thể trả:
 }
 ~~~
 
-UI dùng dữ liệu này để quyết định nút nào nên hiển thị. Nhưng response **có thể cũ ngay sau khi được fetch**: role bị thu hồi, document đổi owner hoặc status thay đổi. Khi user thực sự bấm action, server **phải đánh giá lại quyền**.
+The UI uses this data to decide which buttons to display. However, the response **can become stale immediately after being fetched**: roles are revoked, the document changes owner, or status changes. When the user actually clicks the action, the server **must re-evaluate permissions**.
 
-### UX khi role thay đổi
+### UX When Roles Change
 
-Không nên hứa rằng UI sẽ luôn đồng bộ tức thì với policy. Hãy xử lý response Deny/Conflict:
+Do not promise that the UI will always be instantaneously synchronized with policy. Handle Deny/Conflict responses cleanly:
 
-- Hiển thị lý do an toàn, không lộ dữ liệu tenant khác.
-- Làm mới capabilities/resource nếu cần.
-- Không tự retry vô hạn một action bị Deny.
-- Không giả định hidden button chứng minh không còn endpoint.
+- Display a safe reason without leaking data from other tenants.
+- Refresh capabilities/resources if needed.
+- Do not infinitely auto-retry a Denied action.
+- Do not assume a hidden button proves no endpoint exists.
 
-## 19. API Gateway đủ để bảo vệ đến mức nào?
+## 19. How Much Can an API Gateway Protect?
 
-Gateway thường biết:
+A gateway usually knows:
 
-- Caller đã xác thực chưa.
-- Token/scope nào được trình.
-- Route/method nào được yêu cầu.
-- Tenant/path ở mức định tuyến, đôi khi từ verified token context.
+- Whether the caller is authenticated.
+- Which token/scopes were presented.
+- Which route/method was requested.
+- Routing-level tenant/path, sometimes from verified token context.
 
-Nhưng gateway có thể **không biết**:
+However, the gateway may **not know**:
 
-- `D-A1.ownerId` thực sự là ai.
-- Document đã chuyển tenant hoặc trạng thái chưa.
-- Case phê duyệt còn hợp lệ không.
-- Folder cha có break inheritance không.
-- Field `salary` có bị hạn chế theo purpose không.
+- Who `D-A1.ownerId` actually is.
+- Whether the document has changed tenant or status.
+- Whether the approval case is still valid.
+- Whether a parent folder has broken inheritance.
+- Whether the `salary` field is restricted by purpose.
 
-Vì vậy, gateway có thể là **PEP lớp đầu**, nhưng domain service hoặc data-access layer vẫn cần enforcement phù hợp với object/context.
+Therefore, the gateway can act as a **first-layer PEP**, but domain services or the data-access layer still need object/context-aware enforcement.
 
-### Quy tắc chống bypass gateway
+### Anti-Gateway-Bypass Rule
 
-Không chỉ bảo vệ route công khai nếu service vẫn có endpoint nội bộ gọi trực tiếp:
+Do not protect only public routes if the service still exposes internal endpoints called directly:
 
 ~~~text
 Client -> API Gateway (authn + coarse authz) -> Document Service
@@ -930,11 +930,11 @@ Internal Worker ------------------------------> Document Service
 Admin Job -------------------------------------> Document Service
 ~~~
 
-Nếu worker và admin job bỏ qua gateway, document service phải có **trusted service identity + effective actor/context + domain authorization** tương ứng. Đừng dựa vào danh xưng “internal” để biến service thành superuser cho mọi tenant.
+If workers and admin jobs bypass the gateway, the document service must enforce **trusted service identity + effective actor/context + domain authorization** accordingly. Do not rely on an "internal" label to turn a service into a superuser across all tenants.
 
-## 20. GraphQL và nested field resolver
+## 20. GraphQL and Nested Field Resolvers
 
-GraphQL giúp client chọn trường cần lấy. Một root resolver có thể Permit cho object nhưng nested field vẫn cần kiểm riêng:
+GraphQL lets clients choose which fields to retrieve. A root resolver may Permit an object while nested fields still need separate checks:
 
 ~~~graphql
 query {
@@ -949,9 +949,9 @@ query {
 }
 ~~~
 
-Nếu `document` resolver chỉ kiểm `document.read` rồi trả entity ORM, `riskNote` hoặc `owner.personalEmail` có thể lộ dù UI mặc định không chọn field đó.
+If the `document` resolver only checks `document.read` and returns an ORM entity, `riskNote` or `owner.personalEmail` may leak even if the default UI does not select those fields.
 
-### Kiểm ở đúng resolver/domain layer
+### Check at the Right Resolver/Domain Layer
 
 ~~~ts
 const resolvers = {
@@ -970,59 +970,59 @@ const resolvers = {
 };
 ~~~
 
-`ApiContext` là kiểu minh họa và cần được tạo ở **server** sau authentication. Trả `null` cho field bị Deny chỉ phù hợp khi GraphQL schema và chính sách rò rỉ thông tin cho phép; một hệ thống có thể chọn lỗi field-level hoặc không expose field nhạy cảm trong query chung. Không coi `null` luôn tương đương “bị Deny”.
+`ApiContext` is an illustrative type and must be constructed on the **server** after authentication. Returning `null` for a Denied field is only appropriate when the GraphQL schema and information-leakage policy permit it; a system may choose field-level errors or omit sensitive fields from general queries. Do not treat `null` as always equivalent to "Denied."
 
-### Những đường GraphQL thường bị bỏ sót
+### Commonly Missed GraphQL Vectors
 
-- Aliases và fragments có thể yêu cầu cùng field theo nhiều tên.
-- Nested resolver có thể trả dữ liệu từ tenant khác.
-- Batching/DataLoader có thể cache object của actor quyền cao và dùng lại cho quyền thấp.
-- Mutation gọi command tương tự REST vẫn cần `document.approve`.
-- Introspection/schema visibility không thay thế kiểm giá trị.
-- GraphQL subscription cũng có luồng delivery dài hạn, phải xét revoke.
+- Aliases and fragments can request the same field under multiple names.
+- Nested resolvers can return data from another tenant.
+- Batching/DataLoader can cache an object fetched for a high-privilege actor and reuse it for a lower-privilege actor.
+- Mutations invoking commands similar to REST still require `document.approve`.
+- Introspection/schema visibility does not replace value-level checks.
+- GraphQL subscriptions also have long-lived delivery streams and must handle revocation.
 
-**Đừng chỉ kiểm role ở root query hoặc chỉ chặn tên operation trên UI.** Phải kiểm domain action và field trên đối tượng thực.
+**Do not check roles only on the root query or block operation names only in the UI.** Check domain actions and fields on the actual object.
 
-## 21. REST, gRPC, WebSocket và các entry point khác
+## 21. REST, gRPC, WebSocket, and Other Entry Points
 
-| Kênh | Đường bypass có thể gặp | Cách enforce |
+| Channel | Potential Bypass Path | How to Enforce |
 | --- | --- | --- |
-| REST | Gọi route admin trực tiếp, đổi ID, thay method | Authn + canonical action + object/tenant |
-| GraphQL | Mutation, nested resolver, fragments | Policy tại resolver/domain |
-| gRPC | Method được gọi bởi service khác | Service principal + effective actor + action |
-| WebSocket | Handshake thành công rồi gửi command trái quyền | Kiểm từng message/command có side effect |
-| Server-Sent Events | Subscribe ban đầu hợp lệ, role bị revoke | Scope và tái kiểm permission/freshness |
-| Background job | Worker dùng service credential mạnh | Scope actor/resource từ nguồn tin cậy, revalidate |
-| CLI/batch import | Không qua browser UI | Dùng cùng canonical policy |
-| Admin console | UI admin ẩn cho viewer nhưng API hở | Admin action PEP + tenant/SoD |
-| Object storage | URL file được đoán/được phát rộng | File authorization trước khi cấp URL, TTL |
-| Internal event consumer | Nhận event “approve” giả hoặc lỗi integrity | Authenticate producer, validate event, enforce command |
+| REST | Calling admin routes directly, changing ID, changing method | Authn + canonical action + object/tenant |
+| GraphQL | Mutations, nested resolvers, fragments | Policy at resolver/domain layer |
+| gRPC | Methods called by other services | Service principal + effective actor + action |
+| WebSocket | Successful handshake followed by unauthorized commands | Check every message/command with side effects |
+| Server-Sent Events | Initial subscription valid, role later revoked | Scope and re-check permissions/freshness |
+| Background job | Worker uses strong service credential | Actor/resource scope from trusted source, revalidate |
+| CLI/batch import | Bypasses browser UI | Use the same canonical policy |
+| Admin console | Admin UI hidden from viewer but API left open | Admin action PEP + tenant/SoD |
+| Object storage | File URLs guessable or overly broad | File authorization before issuing URL, TTL |
+| Internal event consumer | Receives forged "approve" event or integrity error | Authenticate producer, validate event, enforce command |
 
-### WebSocket không chỉ kiểm tại handshake
+### WebSockets Must Not Check Only at Handshake
 
-Một user kết nối khi còn quyền `chat.room.write`, sau đó bị thu hồi role. Nếu server cho socket tồn tại mãi và tin cờ `authorized=true` từ handshake, user có thể tiếp tục gửi message. Với side-effect command hoặc dữ liệu nhạy cảm, cần chính sách revalidation/expiry/subscription invalidation, nhất là khi membership và tenant đổi.
+A user connects while holding `chat.room.write`, and later has the role revoked. If the server keeps the socket open indefinitely and trusts an `authorized=true` flag from the handshake, the user can keep sending messages. For side-effecting commands or sensitive data, revalidation/expiry/subscription invalidation policies are needed, especially when membership and tenant change.
 
 ~~~text
-WebSocket connection authenticated -> đủ để biết actor ban đầu.
-Message: updateDocument(D-A1)      -> cần document.updateContent authorization.
-Message: approveDocument(D-A1)     -> cần document.approve + SoD.
-Message: joinTenant(T-B)           -> cần tenant membership/scope.
+WebSocket connection authenticated -> enough to know initial actor.
+Message: updateDocument(D-A1)      -> requires document.updateContent authorization.
+Message: approveDocument(D-A1)     -> requires document.approve + SoD.
+Message: joinTenant(T-B)           -> requires tenant membership/scope.
 ~~~
 
-### Server-rendered UI và BFF
+### Server-Rendered UI and BFF
 
-Server-Side Rendering hoặc Backend-for-Frontend có thể **ẩn thông tin khỏi client** nếu áp chính sách đúng trước khi render. Nhưng nếu domain API có route khác không kiểm quyền, SSR **không bảo vệ được route đó**. Quyết định phải ở từng backend operation có hiệu lực.
+Server-Side Rendering or a Backend-for-Frontend can **withhold information from the client** if policies are applied properly before rendering. However, if the domain API has another unguarded route, SSR **cannot protect that route**. Decisions must live on every effective backend operation.
 
-## 22. List/search/count/bulk: kiểm trên **từng tập dữ liệu**
+## 22. List/Search/Count/Bulk: Check **Per Data Set**
 
-### Danh sách
+### Lists
 
 ~~~sql
--- RỦI RO: trả tất cả document trong DB để client tự lọc.
+-- RISK: returning all documents in the DB for the client to filter.
 SELECT * FROM documents;
 ~~~
 
-Client không được nhận tập dữ liệu toàn hệ thống rồi tự chọn tenant hợp lệ. Đúng hơn là query theo verified tenant và object scope **trước khi trả response**.
+The client must not receive the system-wide dataset and pick valid tenants itself. Instead, query by verified tenant and object scope **before returning the response**.
 
 ~~~sql
 SELECT d.tenant_id, d.id, d.title, d.status
@@ -1037,13 +1037,13 @@ ORDER BY d.id
 LIMIT :page_size OFFSET :offset;
 ~~~
 
-Query này mới thể hiện tenant/membership/classification, **chưa đủ cho các policy object-level** phức tạp (owner, project relation, explicit deny). Cần ghép đầy đủ điều kiện hoặc có cơ chế filter theo quyền tương đương trước khi count, paginate và expose metadata.
+This query only expresses tenant/membership/classification, which is **not sufficient for complex object-level policies** (owner, project relation, explicit deny). All conditions must be combined, or an equivalent permission-filtering mechanism applied before counting, paginating, and exposing metadata.
 
-### Count, filter, autocomplete, sort
+### Count, Filter, Autocomplete, Sort
 
-API có thể không trả tài liệu `T-B` nhưng `/search?owner=...`, count hoặc facets lại tiết lộ số lượng document của `T-B`. **Suy luận qua kết quả tổng hợp cũng có thể là rò rỉ**. Các điều kiện quyền cần áp lên cả tập row dùng để count/sort/filter/snippets.
+An API may withhold `T-B` documents, yet `/search?owner=...`, counts, or facets can still disclose the number of documents in `T-B`. **Inference through aggregate results can also be a leak.** Permission conditions must apply to the full row set used for counts, sorting, filtering, and snippets.
 
-### Bulk operation
+### Bulk Operations
 
 ~~~json
 {
@@ -1052,32 +1052,32 @@ API có thể không trả tài liệu `T-B` nhưng `/search?owner=...`, count h
 }
 ~~~
 
-Nếu `D-A1` hợp lệ, không được dùng một Permit của D-A1 để xử lý cả `D-A2` và `D-B9`.
+If `D-A1` is valid, do not use a single Permit for `D-A1` to process both `D-A2` and `D-B9`.
 
-Có hai hợp đồng phổ biến:
+Two common contracts exist:
 
-- **All-or-nothing:** kiểm tất cả phần tử, nếu có một Deny thì rollback/không thực thi cả batch.
-- **Partial result:** chỉ thực thi item có Permit riêng và trả trạng thái từng item, nhưng response cũng không được lộ chi tiết resource ngoài quyền.
+- **All-or-nothing:** check every element; if any is Denied, roll back or execute none of the batch.
+- **Partial result:** execute only items with individual Permits and return per-item statuses, without leaking details of out-of-scope resources in the response.
 
-Hãy định nghĩa rõ hợp đồng; cả hai vẫn yêu cầu check **từng object/action**, chống time-of-check/time-of-use và kiểm side effect.
+Define the contract explicitly; both still require **per-object/action** checks, TOCTOU protection, and side-effect checks.
 
-## 23. Worker, queue và scheduled task
+## 23. Workers, Queues, and Scheduled Tasks
 
-Background worker thường có quyền kỹ thuật lớn hơn một user bình thường. Đây là nguy cơ **confused deputy**.
+Background workers typically hold broader technical privileges than an ordinary user. This creates a **confused deputy** risk.
 
-### Kịch bản lỗi
+### Failure Scenario
 
 ~~~text
-1. Lan chỉ được đọc D-A1 trong tenant T-A.
-2. Lan bấm Export trên UI (UI có thể sai/hỏng).
-3. API enqueue job { tenantId: "T-A", all: true }.
-4. Worker dùng service account có quyền SELECT toàn database.
-5. File CSV chứa dữ liệu của tenant T-A và T-B.
+1. Lan can only read D-A1 in tenant T-A.
+2. Lan clicks Export in the UI (UI may be buggy/tampered).
+3. API enqueues job { tenantId: "T-A", all: true }.
+4. Worker uses a service account with SELECT across the entire database.
+5. CSV file contains data from tenants T-A and T-B.
 ~~~
 
-Kiểm nút Export ở browser là vô nghĩa nếu API và worker không đánh giá `document.export` và scope.
+Checking the Export button in the browser is pointless if the API and worker do not evaluate `document.export` and its scope.
 
-### Thiết kế job an toàn
+### Secure Job Design
 
 ~~~json
 {
@@ -1092,42 +1092,42 @@ Kiểm nút Export ở browser là vô nghĩa nếu API và worker không đánh
 }
 ~~~
 
-Đây là **job metadata đã được server tạo/ghi qua queue đáng tin**, không phải thứ browser tự gắn nhãn `verified`. Worker phải:
+This is **server-created job metadata written via a trusted queue**, not something the browser self-labeled `verified`. The worker must:
 
-1. Xác thực nguồn event/job và kiểm tính toàn vẹn.
-2. Nạp actor/effective subject và tenant scope từ nguồn tin cậy.
-3. Xác minh permission export và tập resource/field theo chính sách thời điểm thực thi.
-4. Không dùng service credential làm quyền nghiệp vụ của Lan.
-5. Không tạo/tải file vượt tenant/field; file được lưu với ACL và TTL thích hợp.
-6. Audit cả enqueue, execution, download và lỗi.
+1. Authenticate the event/job source and verify integrity.
+2. Load the actor/effective subject and tenant scope from a trusted source.
+3. Verify export permission and the resource/field set under execution-time policy.
+4. Never treat service credentials as Lan's business permission.
+5. Never create/upload files exceeding tenant/field scope; store files with appropriate ACLs and TTL.
+6. Audit enqueue, execution, download, and failures.
 
-Nếu role bị thu hồi sau khi job được tạo, phải có quy tắc **authorization freshness**: tái đánh giá khi chạy, chốt quyền tại thời điểm tạo với phạm vi/TTL cụ thể, hoặc hủy. Với dữ liệu nhạy cảm, không nên mặc định permission tồn tại vĩnh viễn sau enqueue.
+If roles are revoked after job creation, there must be an **authorization freshness** rule: re-evaluate at run time, lock permissions at creation time with a specific scope/TTL, or cancel. For sensitive data, never assume permissions persist indefinitely after enqueueing.
 
-### Scheduled task không có user trực tiếp
+### Scheduled Tasks Without a Direct User
 
-Một cron job có thể hoạt động với **service principal** và policy độc lập, ví dụ `service:retention-cleanup` chỉ xóa tài nguyên hết hạn đúng tenant/retention scope. Không nên giả là admin người dùng bằng cách đặt `actorId="system"` và bỏ mọi kiểm soát.
+A cron job may run under a **service principal** and independent policy—for example, `service:retention-cleanup` deleting only expired resources within the right tenant/retention scope. Never impersonate a human admin by setting `actorId="system"` and skipping all checks.
 
-## 24. File download, signed URL và object storage
+## 24. File Downloads, Signed URLs, and Object Storage
 
-UI ẩn nút Download không bảo vệ file nếu URL trực tiếp vẫn truy cập được.
+Hiding the Download button in the UI does not protect a file if the direct URL remains accessible.
 
 ~~~text
 GET /api/documents/D-A1/attachments/F-8/download
 ~~~
 
-Server phải:
+The server must:
 
-- Xác thực actor và canonical action `attachment.download`.
-- Resolve attachment `F-8`, parent document và tenant thật.
-- Kiểm actor có quyền với cả attachment/document theo policy.
-- Kiểm classification/field/retention và obligations.
-- Chỉ sau Permit mới trả nội dung hoặc phát signed URL ngắn hạn.
+- Authenticate the actor and canonical action `attachment.download`.
+- Resolve attachment `F-8`, its parent document, and the real tenant.
+- Check whether the actor has permission on both attachment and document per policy.
+- Check classification/field/retention and obligations.
+- Only after Permit return the content or issue a short-lived signed URL.
 
-**Storage key hoặc đường dẫn có tiền tố tenant không tự là policy.** Nếu bucket public hoặc signed URL bị phát quá rộng, người dùng có thể bypass API ở lần tải tiếp theo. URL đã phát có thể tiếp tục dùng tới expiry nếu storage không hỗ trợ revoke tức thời; phải chọn TTL, scope và revoke strategy phù hợp.
+**A storage key or tenant-prefixed path is not a policy by itself.** If the bucket is public or the signed URL is overly broad, users can bypass the API on subsequent downloads. Issued URLs may remain usable until expiry if storage does not support instant revocation; choose TTL, scope, and revocation strategy appropriately.
 
-### Tránh sai ranh giới parent–child
+### Avoiding Parent–Child Boundary Mistakes
 
-Đừng tin:
+Do not trust:
 
 ~~~json
 {
@@ -1137,81 +1137,81 @@ Server phải:
 }
 ~~~
 
-Server cần xác minh `F-B9` thực sự thuộc `D-A1` và cùng tenant; nếu không, một attachment của `T-B` có thể bị tải qua URL document `T-A`.
+The server must verify that `F-B9` actually belongs to `D-A1` and the same tenant; otherwise, an attachment from `T-B` could be downloaded via a `T-A` document URL.
 
-## 25. Cache và authorization freshness
+## 25. Caching and Authorization Freshness
 
-Một cache key chỉ theo path:
+A cache key based only on path:
 
 ~~~text
 cache key: /api/documents/D-A1
-value: response gồm field restricted do auditor nhìn thấy
+value: response containing restricted fields seen by an auditor
 ~~~
 
-nếu dùng lại cho viewer có thể tạo **field-level disclosure**. Một cache khác có thể giữ `Permit` cũ sau khi role bị thu hồi hoặc document chuyển owner/tenant.
+can cause **field-level disclosure** if reused for a viewer. Another cache could hold an old `Permit` after a role is revoked or a document changes owner/tenant.
 
-### Những yếu tố thường ảnh hưởng quyết định
+### Factors That Commonly Affect Decisions
 
 ~~~text
 actor / effective subject
 action
 tenant
 resource ID / owner / status / ancestry
-membership và role assignment version
+membership and role assignment version
 field visibility
 policy version
 context: step-up, case, purpose, device
-grant/delegation status và expiry
+grant/delegation status and expiry
 ~~~
 
-Không nhất thiết nhét mọi trường vào một cache key. Có thể dùng **version stamps, invalidation, TTL ngắn hoặc không cache** decision nhạy cảm. Điều quan trọng là policy phải xác định khi nào cache được tin và cách thu hồi.
+You do not necessarily pack every field into one cache key. You can use **version stamps, invalidation, short TTLs, or avoid caching** sensitive decisions. What matters is that policy defines when a cache is trusted and how it is invalidated.
 
-### Cache response và cache quyết định khác nhau
+### Response Cache vs. Decision Cache
 
-| Cache | Nội dung | Rủi ro |
+| Cache | Contents | Risk |
 | --- | --- | --- |
-| **Response cache** | JSON/file thực tế | Lộ plaintext giữa user/tenant/role |
-| **Decision cache** | Permit/Deny cho actor+resource+action | Permit stale sau revoke/move/status |
-| **PIP cache** | Role, membership, ownership, graph | Policy tính từ thuộc tính cũ |
-| **Frontend capabilities cache** | Nút được phép hiển thị | UI sai thời điểm; không nên tạo quyền server |
+| **Response cache** | Actual JSON/file | Plaintext leak across users/tenants/roles |
+| **Decision cache** | Permit/Deny for actor+resource+action | Stale Permit after revoke/move/status |
+| **PIP cache** | Roles, membership, ownership, graph | Policy evaluated on stale attributes |
+| **Frontend capabilities cache** | Buttons allowed to render | Outdated UI; must not grant server authority |
 
-Cache frontend có thể dẫn tới UX cũ, nhưng **không được ảnh hưởng tính đúng đắn của PEP ở server**.
+Frontend caches may cause stale UX, but **must never affect the correctness of the server PEP**.
 
-## 26. TOCTOU: quyền có thể đổi từ check tới commit
+## 26. TOCTOU: Permissions Can Change Between Check and Commit
 
-**Time-of-check/time-of-use** là chênh lệch thời điểm giữa **xác minh quyền** và **thực hiện action**.
+**Time-of-check/time-of-use** is the gap between **verifying permissions** and **executing the action**.
 
 ~~~text
-T1: Lan là editor active, owner D-A1, status=draft.
-T2: Lan gửi PATCH D-A1; PDP trả Permit.
-T3: Admin chuyển owner D-A1 sang Minh hoặc revoke role editor.
-T4: PATCH của Lan vẫn UPDATE không điều kiện.
+T1: Lan is an active editor, owner of D-A1, status=draft.
+T2: Lan sends PATCH D-A1; PDP returns Permit.
+T3: Admin transfers D-A1 owner to Minh or revokes editor role.
+T4: Lan's PATCH still performs an unconditional UPDATE.
 
-=> Nếu chỉ check tại T2, có thể ghi trái quyền tại T4.
+=> Checking only at T2 can result in an unauthorized write at T4.
 ~~~
 
-### Phòng vệ phù hợp
+### Appropriate Defenses
 
-- **Conditional update:** WHERE tenant, owner, status, version, membership/permission nếu nằm trong DB.
-- **Optimistic locking:** so resource version, trả conflict khi version thay đổi.
-- **Transaction/row lock:** đọc/ghi các dữ kiện liên quan trong phạm vi cô lập được thiết kế.
-- **Permission/grant version:** kiểm dữ liệu quyền không bị thu hồi giữa check và use.
-- **Atomic business transition:** không tách approve thành “kiểm rồi UPDATE status bằng ID-only” ở hai nơi.
-- **Idempotency key:** bảo vệ retry action gây side effect nhiều lần khi response thất lạc.
+- **Conditional update:** WHERE tenant, owner, status, version, and membership/permission if stored in the DB.
+- **Optimistic locking:** compare resource version, return conflict if version changed.
+- **Transaction/row lock:** read/write related facts within a designed isolation scope.
+- **Permission/grant version:** check that permission data was not revoked between check and use.
+- **Atomic business transition:** do not split approval into "check, then ID-only UPDATE status" in two places.
+- **Idempotency key:** prevent retrying side-effecting actions multiple times when responses are lost.
 
-**Không có một câu SQL nào bảo đảm mọi race trong mọi kiến trúc.** Nếu role nằm ở IAM external, cần quyết định consistency giữa permission service và DB, có thể dùng version, TTL, distributed protocol hoặc chấp nhận mô hình thu hồi có độ trễ được đánh giá rủi ro.
+**No single SQL statement guarantees against all races in all architectures.** If roles reside in an external IAM, consistency between the permission service and DB must be decided—using versions, TTLs, distributed protocols, or accepting a risk-assessed revocation window.
 
-### Read cũng cần độ mới
+### Reads Also Need Freshness
 
-Khi một document rời project mà Lan được phép đọc giữa lúc request đang chạy, policy có thể yêu cầu tái kiểm hoặc snapshot nhất quán trước khi phục vụ dữ liệu. Không cần bảo đảm “mọi read phải serializable” cho mọi hệ thống, nhưng phải **định nghĩa consistency** theo độ nhạy, không im lặng dùng Permit stale vô hạn.
+When a document leaves a project that Lan was allowed to read mid-request, policy may require re-checking or a consistent snapshot before serving data. Not every read in every system must be serializable, but **consistency must be defined** according to sensitivity rather than silently using indefinitely stale Permits.
 
-### Event sau commit
+### Events After Commit
 
-Đừng phát webhook/email/report export “Approved” trước khi transaction thật sự commit. **Transactional outbox** hoặc cơ chế tương đương giúp liên kết thay đổi DB và event, nhưng vẫn cần consumer idempotent/retry và audit execution outcome chính xác.
+Do not emit an "Approved" webhook/email/report export before the transaction actually commits. A **transactional outbox** or equivalent links DB changes and events, though idempotent/retry-safe consumers and accurate execution-outcome auditing are still needed.
 
-## 27. Audit: quyết định quyền và kết quả thực thi
+## 27. Audit: Authorization Decisions and Execution Outcomes
 
-Một event chuẩn hóa có thể chứa:
+A standardized event may contain:
 
 ~~~json
 {
@@ -1230,36 +1230,36 @@ Một event chuẩn hóa có thể chứa:
 }
 ~~~
 
-Audit nên ghi **actor thật**, tenant, canonical action, resource, source/phiên bản policy, effect, obligation và outcome thực thi. Nếu có delegation/impersonation, ghi issuer/delegator và effective subject đúng nghĩa.
+Audits should record the **real actor**, tenant, canonical action, resource, policy source/version, effect, obligations, and execution outcome. If delegation/impersonation occurred, record the issuer/delegator and effective subject accurately.
 
-### Không ghi bí mật vào log
+### Do Not Log Secrets
 
-Tránh ghi:
+Avoid logging:
 
-- Full access token, session cookie, API key, password.
-- `riskNote`, số tài khoản ngân hàng, payload restricted.
-- Toàn bộ request/response body khi có field nhạy cảm.
-- SQL parameter chứa dữ liệu cá nhân không cần thiết.
+- Full access tokens, session cookies, API keys, passwords.
+- `riskNote`, bank account numbers, restricted payloads.
+- Full request/response bodies containing sensitive fields.
+- SQL parameters containing unnecessary personal data.
 
-Thay vào đó dùng structured event và **redaction/data minimization**. Lý do Deny chi tiết có thể chỉ nên ghi trong log nội bộ; client không nhất thiết được biết tenant/owner/resource của object bị Deny.
+Instead, use structured events with **redaction/data minimization**. Detailed Deny reasons may belong only in internal logs; the client does not necessarily need to learn the tenant/owner/resource of a Denied object.
 
-### Audit bắt buộc là obligation
+### Mandatory Audit as an Obligation
 
-Với action nhạy cảm như cấp role, chuyển tiền hoặc xóa dữ liệu, có thể yêu cầu **ghi audit đáng tin** trước hoặc cùng commit, theo kiến trúc. Một cờ frontend `auditEnabled=true` không đáp ứng nghĩa vụ. Nếu audit sink không thể đáp ứng mức bảo đảm bắt buộc, PEP không được tiếp tục action theo chính sách.
+For sensitive actions like granting roles, transferring funds, or deleting data, architecture may require **reliable audit recording** before or atomically with commit. A frontend flag `auditEnabled=true` does not satisfy this obligation. If the audit sink cannot meet the required guarantee, the PEP must not proceed per policy.
 
-### Quan sát vận hành
+### Operational Observability
 
-- Số Deny theo action, rule, tenant ở mức tổng hợp an toàn.
-- Số lỗi PDP/PIP timeout và request bị fail closed.
-- Số HTTP 2xx khi conditional UPDATE trả 0 row — mục tiêu **0**.
-- Số exception bị middleware “swallow” rồi tiếp tục command — mục tiêu **0**.
-- Số endpoint/consumer không gọi PEP theo instrumentation/coverage.
-- Số cross-tenant access hoặc field leak được phát hiện qua test.
-- **Không có side effect khi thiếu Permit cuối cùng**.
+- Deny counts by action, rule, and tenant at safe aggregation levels.
+- PDP/PIP timeout errors and fail-closed request counts.
+- HTTP 2xx responses when conditional UPDATE affected 0 rows — target **0**.
+- Exceptions swallowed by middleware where the command still continued — target **0**.
+- Endpoints/consumers missing PEP per instrumentation/coverage.
+- Cross-tenant accesses or field leaks detected by tests.
+- **Zero side effects without a final Permit**.
 
-## 28. Unit test policy bằng `node:test`
+## 28. Unit Testing Policy with `node:test`
 
-Giả định import `Actor`, `Membership`, `DocumentRecord`, `VerifiedContext`, `decideDocumentAccess` và `parseEditableDocumentPatch` từ module policy tương ứng:
+Assume `Actor`, `Membership`, `DocumentRecord`, `VerifiedContext`, `decideDocumentAccess`, and `parseEditableDocumentPatch` are imported from the corresponding policy module:
 
 ~~~ts
 import test from "node:test";
@@ -1314,36 +1314,36 @@ function decide(overrides: {
   });
 }
 
-test("viewer không được update dù UI có hiện nút", () => {
+test("viewer cannot update even if UI shows button", () => {
   assert.equal(decide().effect, "Deny");
 });
 
-test("editor owner được update khi draft", () => {
+test("editor owner can update when draft", () => {
   assert.equal(decide({ membership: editorA }).effect, "Permit");
 });
 
-test("editor cùng tenant nhưng không owner thì Deny", () => {
+test("same-tenant editor who is not owner is Denied", () => {
   assert.equal(decide({
     membership: editorA,
-    document: { ...draftOwned, ownerId: "nguoi-khac" }
+    document: { ...draftOwned, ownerId: "someone-else" }
   }).effect, "Deny");
 });
 
-test("editor owner nhưng document đã approved thì Deny", () => {
+test("editor owner when document is already approved is Denied", () => {
   assert.equal(decide({
     membership: editorA,
     document: { ...draftOwned, status: "approved" }
   }).effect, "Deny");
 });
 
-test("resource khác tenant không được áp role ở T-A", () => {
+test("resource in another tenant cannot use T-A role", () => {
   assert.equal(decide({
     membership: editorA,
     document: { ...draftOwned, tenantId: "T-B" }
   }).effect, "Deny");
 });
 
-test("membership suspended hoặc subject không khớp thì Deny", () => {
+test("suspended membership or mismatched subject is Denied", () => {
   assert.equal(decide({
     membership: { ...editorA, status: "suspended" }
   }).effect, "Deny");
@@ -1352,7 +1352,7 @@ test("membership suspended hoặc subject không khớp thì Deny", () => {
   }).effect, "Deny");
 });
 
-test("không xác thực hoặc membership null không có Permit", () => {
+test("unauthenticated or null membership has no Permit", () => {
   assert.equal(decide({
     actor: { ...minh, authenticated: false },
     membership: editorA
@@ -1360,7 +1360,7 @@ test("không xác thực hoặc membership null không có Permit", () => {
   assert.equal(decide({ membership: null }).effect, "Deny");
 });
 
-test("read restricted yêu cầu direct owner và step-up", () => {
+test("read restricted requires direct owner and step-up", () => {
   const restricted = {
     ...draftOwned, classification: "restricted" as const
   };
@@ -1375,7 +1375,7 @@ test("read restricted yêu cầu direct owner và step-up", () => {
   }).effect, "Permit");
 });
 
-test("approver chỉ được approve pending không phải creator", () => {
+test("approver can only approve pending non-self-created document", () => {
   const pending = {
     ...draftOwned, status: "pending" as const
   };
@@ -1394,7 +1394,7 @@ test("approver chỉ được approve pending không phải creator", () => {
   }).effect, "Deny");
 });
 
-test("approve khi audit obligation thiếu thì Deny", () => {
+test("approve when audit obligation is unavailable is Denied", () => {
   assert.equal(decide({
     action: "document.approve",
     membership: approverA,
@@ -1407,7 +1407,7 @@ test("approve khi audit obligation thiếu thì Deny", () => {
   }).effect, "Deny");
 });
 
-test("export và action chưa có Allow bị chặn", () => {
+test("export and actions without Allow are blocked", () => {
   assert.equal(decide({
     action: "document.export",
     membership: editorA
@@ -1418,67 +1418,67 @@ test("export và action chưa có Allow bị chặn", () => {
   }).effect, "Deny");
 });
 
-test("PATCH từ chối owner, tenant, status và secret field", () => {
+test("PATCH rejects owner, tenant, status, and secret field", () => {
   for (const key of ["ownerId", "tenantId", "status", "riskNote"]) {
     assert.throws(() =>
       parseEditableDocumentPatch({
-        title: "Hợp lệ",
+        title: "Valid",
         [key]: "attacker-value"
       })
     );
   }
 });
 
-test("PATCH chấp nhận title hợp lệ, bỏ khoảng trắng", () => {
+test("PATCH accepts valid title and trims whitespace", () => {
   assert.deepEqual(
-    parseEditableDocumentPatch({ title: "  Mới  " }),
-    { title: "Mới" }
+    parseEditableDocumentPatch({ title: "  New  " }),
+    { title: "New" }
   );
 });
 ~~~
 
-Các unit test này chứng minh một số **nhánh logic của policy**, chưa chứng minh mọi entry point server đều gọi nó. Trong code thật, cần xây dựng fixture và mock PIP đáng tin, kiểm cả decision binding, lỗi ngoại lệ và thời điểm side effect.
+These unit tests verify some **logic branches of the policy**, not that every server entry point invokes it. In real code, build fixtures and trusted PIP mocks, and also test decision binding, exception handling, and side-effect timing.
 
-## 29. Integration test: chứng minh server không tin client
+## 29. Integration Tests: Proving the Server Does Not Trust the Client
 
-Một bộ kiểm thử tốt phải **gửi request thật đến API**, không chỉ render UI hoặc kiểm thuộc tính `disabled`.
+A good test suite must **send real requests to the API**, not only render the UI or check `disabled` attributes.
 
-### Ma trận request
+### Request Matrix
 
-Giả sử:
+Suppose:
 
-- Minh là viewer active `T-A`.
-- Lan là editor active `T-A`, owner `D-A1`.
-- Hà là approver active `T-A`.
-- Hoa là editor active `T-B`.
+- Minh is an active viewer in `T-A`.
+- Lan is an active editor in `T-A`, owner of `D-A1`.
+- Ha is an active approver in `T-A`.
+- Hoa is an active editor in `T-B`.
 - `D-A1`: tenant `T-A`, owner Lan, draft.
 - `D-A2`: tenant `T-A`, owner Minh, restricted.
 - `D-B1`: tenant `T-B`, owner Hoa.
 
-| Request | Kỳ vọng | Điều cần kiểm |
+| Request | Expected | What to Verify |
 | --- | --- | --- |
-| Minh gọi PATCH `D-A1` dù UI ẩn Edit | **Deny** | Không đổi DB |
-| Minh sửa localStorage thành admin rồi PATCH | **Deny** | Role đến từ PIP, không từ storage client |
-| Minh thêm `"role":"editor"` vào body | **Deny** | Không tin role client |
-| Minh GET `D-B1` bằng ID thật | **Deny/404** | Không trả dữ liệu tenant `T-B` |
-| Minh PATCH `ownerId` trên `D-A2` | **Deny field** | Không đổi ownership |
-| Lan PATCH `title` của `D-A1` | **Permit** nếu role/owner/draft đúng | Chỉ cập nhật title/version |
-| Lan PATCH `status=approved` bằng endpoint content | **Reject** | Không bypass approve workflow |
-| Hoa dùng role editor `T-B` sửa `D-A1` | **Deny** | Role scope không xuyên tenant |
-| Hà approve document do chính Hà tạo | **Deny** | SoD cấm tự approve |
-| Hà approve document pending có quyền và step-up | **Có thể Permit** | Còn kiểm object/case/obligation |
-| Hà approve khi audit bắt buộc lỗi | **Không commit** | Không có “Succeeded” giả |
-| Viewer gọi GraphQL nested `riskNote` | **Deny field** | Không leak trong JSON |
-| Viewer gọi export thay vì read | **Deny** | Action export riêng |
-| Bulk gồm ID `T-A` và `T-B` | **Không cập nhật item ngoài tenant** | Test từng phần tử |
-| Service worker thực thi job giả scope | **Deny/không xuất** | Không tin metadata client |
-| Cache response editor dùng lại cho viewer | **Không rò** | Key/context và invalidation |
-| PDP/PIP timeout/malformed decision | **Không thực thi** | Fail closed |
-| Role/owner đổi giữa check và commit | **Không commit trái quyền** | TOCTOU |
+| Minh calls PATCH `D-A1` even though UI hides Edit | **Deny** | No DB change |
+| Minh edits localStorage to admin and sends PATCH | **Deny** | Role comes from PIP, not client storage |
+| Minh adds `"role":"editor"` to body | **Deny** | Do not trust client role |
+| Minh sends GET `D-B1` with real ID | **Deny/404** | Do not return `T-B` tenant data |
+| Minh PATCHes `ownerId` on `D-A2` | **Deny field** | Ownership unchanged |
+| Lan PATCHes `title` of `D-A1` | **Permit** if role/owner/draft match | Only title/version updated |
+| Lan PATCHes `status=approved` via content endpoint | **Reject** | Do not bypass approve workflow |
+| Hoa uses `T-B` editor role to edit `D-A1` | **Deny** | Role scope does not cross tenants |
+| Ha approves a document Ha created | **Deny** | SoD forbids self-approval |
+| Ha approves pending document with permission and step-up | **May Permit** | Still verify object/case/obligations |
+| Ha approves when mandatory audit fails | **No commit** | No false "Succeeded" |
+| Viewer queries GraphQL nested `riskNote` | **Deny field** | No JSON leak |
+| Viewer calls export instead of read | **Deny** | Separate export action |
+| Bulk containing IDs from `T-A` and `T-B` | **Do not update cross-tenant items** | Test per element |
+| Service worker runs job with forged scope | **Deny/do not export** | Do not trust client metadata |
+| Editor cached response reused for viewer | **No leak** | Key/context and invalidation |
+| PDP/PIP timeout or malformed decision | **Do not execute** | Fail closed |
+| Role/owner changes between check and commit | **No unauthorized commit** | TOCTOU |
 
-### Test bypass bằng HTTP request trực tiếp
+### Bypass Test via Direct HTTP Request
 
-Một bài lab an toàn có thể dùng môi trường local/test được phép:
+A safe lab test in an authorized local/test environment:
 
 ~~~http
 PATCH /api/documents/D-A1/content HTTP/1.1
@@ -1492,86 +1492,86 @@ Content-Type: application/json
 }
 ~~~
 
-Kỳ vọng là server **không update** (thiếu permission và payload chứa field trái phép), dù test đã bỏ qua toàn bộ giao diện. Không dùng thông tin người dùng thật hoặc tấn công hệ thống không được ủy quyền; mục đích là kiểm API do mình quản lý.
+The expectation is that the server **does not update** (lacks permission and payload contains disallowed fields), even though the test bypassed the entire UI. Do not use real user credentials or attack unauthorized systems; the purpose is testing APIs under your own control.
 
-### Assertions cần thiết
+### Necessary Assertions
 
 ~~~text
 HTTP:
-  không có 2xx thành công sai;
-  không trả body/metadata resource ngoài quyền.
+  no erroneous 2xx success;
+  no out-of-scope resource body/metadata returned.
 
 Database:
-  title/status/ownerId/tenantId/version không đổi khi Deny.
+  title/status/ownerId/tenantId/version unchanged on Deny.
 
 Audit:
-  ghi đúng actor/action/resource/decision/outcome;
-  không ghi secret.
+  accurately records actor/action/resource/decision/outcome;
+  logs no secrets.
 
 Queue/Side effects:
-  không phát event, email, webhook, file trái quyền.
+  no unauthorized events, emails, webhooks, or files emitted.
 
 Cache:
-  không ghi/đọc lại response nhạy cảm qua user/tenant khác.
+  no sensitive responses written/read across different users/tenants.
 ~~~
 
-**Một endpoint trả 403 nhưng đã UPDATE rồi rollback không thành công** hoặc đã gửi email/event trước khi trả lỗi vẫn là lỗi authorization.
+**An endpoint returning 403 after an UPDATE that failed to roll back** or after sending an email/event before returning the error is still an authorization vulnerability.
 
-## 30. Kiểm thử lỗi, concurrency và revocation
+## 30. Testing Failures, Concurrency, and Revocation
 
-### Fault injection
+### Fault Injection
 
-Cố ý mô phỏng:
+Intentionally simulate:
 
-1. PIP membership trả timeout.
-2. PDP unavailable hoặc trả cấu trúc thiếu `effect`.
-3. Decision có Permit nhưng action/resource/tenant binding sai.
-4. Audit sink không đáp ứng obligation bắt buộc.
-5. Database transaction deadlock hoặc conditional UPDATE 0 row.
-6. Session/role bị thu hồi ngay trước request.
-7. Resource chuyển owner/tenant ngay trước commit.
-8. Queue nhận job thiếu actor scope hoặc có tenant giả.
-9. Redis cache còn Permit của policy version cũ.
-10. GraphQL subscription giữ quyền sau khi member bị suspended.
+1. PIP membership returning timeout.
+2. PDP unavailable or returning a structure missing `effect`.
+3. Decision with Permit but wrong action/resource/tenant binding.
+4. Audit sink failing to meet a mandatory obligation.
+5. Database transaction deadlock or conditional UPDATE affecting 0 rows.
+6. Session/role revoked immediately before request.
+7. Resource ownership/tenant transferred immediately before commit.
+8. Queue receiving a job missing actor scope or with forged tenant.
+9. Redis cache holding a Permit from an older policy version.
+10. GraphQL subscription retaining access after member suspension.
 
-**Kỳ vọng:** không có data/side effect trái quyền. Response có thể là 401/403/404/409/503 theo tình huống, nhưng không tự tạo Permit.
+**Expected:** zero unauthorized data or side effects. Responses may be 401/403/404/409/503 depending on the case, but never synthesize a Permit.
 
-### Test TOCTOU bằng barrier
+### Testing TOCTOU with a Barrier
 
 ~~~text
-1. Tạo D-A1, owner Lan, status draft, version 7.
-2. R1 của Lan đánh giá document.updateContent -> Permit.
-3. Tạm dừng R1 trước UPDATE.
-4. R2 chuyển owner D-A1 sang Minh hoặc revoke role Lan.
-5. Tiếp tục R1.
-6. Kiểm transaction/policy của hệ thống:
-   R1 không commit trái quyền nếu yêu cầu current authority.
-7. Kiểm audit tách Permit-at-check và execution=Conflict.
+1. Create D-A1, owner Lan, status draft, version 7.
+2. Lan's R1 evaluates document.updateContent -> Permit.
+3. Pause R1 before UPDATE.
+4. R2 transfers D-A1 owner to Minh or revokes Lan's role.
+5. Resume R1.
+6. Check system transaction/policy:
+   R1 does not commit unauthorized write if current authority is required.
+7. Verify audit separates Permit-at-check and execution=Conflict.
 ~~~
 
-Không nhất thiết dùng `setTimeout` để đoán thứ tự request. Barrier trong integration test giúp tái hiện race có kiểm soát.
+You do not need to guess request ordering with `setTimeout`. A barrier in an integration test reproduces the race deterministically.
 
-### Regression test khi thêm API mới
+### Regression Tests When Adding New APIs
 
-Mỗi khi developer thêm route như `/documents/:id/duplicate`, `/transfer` hoặc `/export`:
+Whenever a developer adds a route such as `/documents/:id/duplicate`, `/transfer`, or `/export`:
 
-- Action có trong permission catalog chưa?
-- PEP có bao phủ route này không?
-- Tài nguyên nguồn/đích được resolve đúng tenant chưa?
-- Field/object-level and SoD có yêu cầu gì?
-- Test Deny cho viewer, khác tenant, khác owner và PDP lỗi đã có chưa?
+- Is the action in the permission catalog?
+- Does a PEP cover this route?
+- Are source/target resources resolved within the right tenant?
+- What field/object-level and SoD requirements apply?
+- Are Deny tests in place for viewer, cross-tenant, non-owner, and PDP failure?
 
-Một route mới không được mặc định accessible chỉ vì UI không có nút dẫn tới nó.
+A new route must never be accessible by default merely because the UI has no button linking to it.
 
-## 31. Bài tập tình huống: bảng quản lý tài liệu nhiều tenant
+## 31. Case Study: Multi-Tenant Document Management Board
 
-Ứng dụng `SECURITY_AUTHORIZATION_FUNDAMENTALS` giả định có:
+The `SECURITY_AUTHORIZATION_FUNDAMENTALS` application assumes:
 
 ~~~text
 Tenant T-A:
   Minh: viewer
   Lan: editor
-  Hà: approver
+  Ha: approver
 
 Tenant T-B:
   Hoa: editor
@@ -1582,7 +1582,7 @@ Documents:
   D-B1 — T-B, owner Hoa, draft, normal
 ~~~
 
-Frontend sử dụng:
+The frontend uses:
 
 ~~~ts
 const canEdit =
@@ -1590,10 +1590,10 @@ const canEdit =
   currentDocument.ownerId === currentUser.id;
 ~~~
 
-Nút Edit chỉ được hiển thị khi `canEdit` là true. Nhưng backend có handler:
+The Edit button is shown only when `canEdit` is true. However, the backend has this handler:
 
 ~~~ts
-// Có lỗ hổng:
+// Vulnerable:
 async function insecurePatch(req: any, res: any) {
   const doc = await database.findById(req.params.id);
   const updated = await database.update(doc.id, req.body);
@@ -1601,77 +1601,76 @@ async function insecurePatch(req: any, res: any) {
 }
 ~~~
 
-### Câu hỏi
+### Questions
 
-1. Vì sao việc ẩn nút Edit không bảo vệ endpoint `insecurePatch`?
-2. Minh có thể làm gì nếu biết ID `D-A1` và endpoint PATCH?
-3. Hoa có thể dùng editor role `T-B` để sửa `D-A1` của `T-A` không? Vì sao?
-4. Input nào có thể dẫn tới mass assignment nếu handler ghi toàn bộ body?
-5. Nếu Lan có editor role và là owner `D-A1`, có được tự approve document chỉ bằng PATCH status không?
-6. Những dữ kiện nào server phải lấy từ session/DB/PIP thay vì JSON request?
-7. Hãy vẽ luồng PEP/PDP/PIP và viết policy cho `document.updateContent`.
-8. Viết SQL UPDATE ràng buộc tenant, owner, role, draft, version.
-9. Nếu role Lan bị revoke ngay trước commit, làm sao tránh update trái quyền?
-10. Một worker export chạy service account toàn DB phải dùng scope nào?
-11. Vì sao CORS và JWT signature không thay thế object-level authorization?
-12. Viết ít nhất 10 test âm chứng minh UI bypass không dẫn tới side effect.
+1. Why does hiding the Edit button not protect the `insecurePatch` endpoint?
+2. What can Minh do if he knows ID `D-A1` and the PATCH endpoint?
+3. Can Hoa use her `T-B` editor role to edit `D-A1` in `T-A`? Why or why not?
+4. Which inputs could lead to mass assignment if the handler writes the entire body?
+5. If Lan has the editor role and owns `D-A1`, can she self-approve the document simply by PATCHing `status`?
+6. Which facts must the server obtain from session/DB/PIP instead of the JSON request?
+7. Draw the PEP/PDP/PIP flow and write the policy for `document.updateContent`.
+8. Write a SQL UPDATE constraining tenant, owner, role, draft, and version.
+9. If Lan's role is revoked right before commit, how do you prevent an unauthorized update?
+10. What scope must an export worker running with a DB-wide service account use?
+11. Why do CORS and a JWT signature not replace object-level authorization?
+12. Write at least 10 negative tests proving UI bypass never leads to side effects.
 
-### Gợi ý giải
+### Solution Hints
 
-**1–3.** UI check chỉ quyết định hiển thị. Minh không có `document.updateContent`; Hoa không có membership/quyền ở `T-A`. Server phải Deny dù request được gửi bằng trình duyệt, CLI hay script.
+**1–3.** UI checks only govern display. Minh lacks `document.updateContent`; Hoa has no membership/permissions in `T-A`. The server must Deny whether the request comes from a browser, CLI, or script.
 
-**4.** Các trường `tenantId`, `ownerId`, `status`, `riskNote`, `roles`, `isAdmin` trong body không được đưa thẳng vào ORM update. API nội dung chỉ nhận allowlist như `title`.
+**4.** Fields like `tenantId`, `ownerId`, `status`, `riskNote`, `roles`, `isAdmin` in the body must never pass straight into an ORM update. A content API should only accept an allowlist such as `title`.
 
-**5.** Không. `document.approve` là action riêng với permission, status và SoD; edit title không đồng nghĩa approve.
+**5.** No. `document.approve` is a separate action with its own permission, status, and SoD; editing title does not equate to approval.
 
-**6–8.** Server xác thực actor, resolve resource thật, nạp role theo tenant, kiểm owner/status, chọn canonical action `document.updateContent` và thực thi conditional write như mục 12.
+**6–8.** The server authenticates the actor, resolves the real resource, loads tenant-scoped roles, checks owner/status, picks the canonical action `document.updateContent`, and executes a conditional write as in Section 12.
 
-**9.** Cần mức nhất quán/revocation rõ; tái kiểm quyền trong transaction, version/lock hoặc cơ chế phù hợp. Không dùng một Permit đã cache không thời hạn.
+**9.** Clear consistency/revocation requirements are needed; re-check permissions inside the transaction, use versions/locks, or an equivalent mechanism. Never use an unexpiring cached Permit.
 
-**10.** Worker phải dùng effective actor, tenant, resource/action/field scope đã xác minh và revalidate theo policy; không dùng superuser privilege thay quyền user.
+**10.** The worker must use verified effective actor, tenant, resource/action/field scope and revalidate against policy; never use superuser privilege in place of user permissions.
 
-**11.** CORS là cơ chế browser; chữ ký JWT chứng minh nguồn/giá trị claim sau xác minh, không tự quyết định permission trên object cụ thể.
+**11.** CORS is a browser mechanism; a JWT signature proves claim provenance/values after verification, not permission on a specific object.
 
-**12.** Kiểm false role từ body/localStorage, IDOR, cross-tenant, mass assignment, role revoked, owner khác, status approved, action approve qua PATCH, PDP lỗi, cache leak, GraphQL nested, worker/bulk và TOCTOU.
+**12.** Test forged roles from body/localStorage, IDOR, cross-tenant, mass assignment, revoked role, different owner, approved status, approve action via PATCH, PDP failure, cache leak, GraphQL nested fields, worker/bulk, and TOCTOU.
 
-### Bài thực hành
+### Practical Exercise
 
-Hãy refactor `insecurePatch` thành **hai lớp**:
+Refactor `insecurePatch` into **two layers**:
 
-1. API PEP nhận request, xác thực principal, lấy verified tenant, gọi policy cho `document.updateContent`.
-2. Service/repository dùng conditional UPDATE và allowlist payload, audit decision + execution outcome.
+1. An API PEP that receives the request, authenticates the principal, obtains the verified tenant, and evaluates the policy for `document.updateContent`.
+2. A service/repository using conditional UPDATE and payload allowlisting, auditing decision + execution outcome.
 
-Tạo bộ integration test gửi PATCH **không thông qua UI**, gồm cả request có `{"isAdmin":true}`, document ID thuộc tenant khác và simultaneous owner change. **Tiêu chí đạt** là không có database update/queue event/file khi thiếu Permit.
+Create an integration test suite sending PATCH requests **bypassing the UI**, including requests with `{"isAdmin":true}`, a document ID from another tenant, and simultaneous owner change. **Acceptance criterion**: zero database updates/queue events/files when a Permit is absent.
 
-## 32. Checklist code review cho server-side enforcement
+## 32. Code Review Checklist for Server-Side Enforcement
 
-- [ ] UI guard được xem là UX, không phải bằng chứng authorization.
-- [ ] Mọi operation có side effect và đọc dữ liệu nhạy cảm đều có PEP server-side.
-- [ ] Server xác thực principal/session/token; không tin `userId` hoặc role từ client.
-- [ ] Canonical action lấy từ route/domain command, không lấy từ field `action` tùy ý của caller.
-- [ ] Object/resource/tenant/owner/status/version được resolve từ nguồn có thẩm quyền.
-- [ ] Membership và permission được kiểm **theo tenant của resource**, không theo role toàn cục.
-- [ ] Function-level Permit không tự mở mọi object; owner/relation/ABAC vẫn được xét.
-- [ ] Đọc object không mở mọi field; response DTO allowlist/masking tại server.
-- [ ] PATCH/PUT/mutation dùng schema allowlist, không spread request body vào ORM.
-- [ ] Approval, transferOwnership, grantRole, delete, export là action riêng nếu nghiệp vụ cần.
-- [ ] PEP nhận kết quả PDP đã được binding đúng actor/action/resource/tenant/context và còn hạn.
-- [ ] `Deny`, `NotApplicable`, `Indeterminate` hoặc PDP/PIP lỗi đều không thực thi.
-- [ ] Obligations (audit, masking, step-up, approval) được enforce, không chỉ hiển thị cờ.
-- [ ] Database query có tenant/object scope; không dùng ID-only update.
-- [ ] Conditional DML/transaction kiểm lại những điều kiện thay đổi tại điểm commit.
-- [ ] Role/ownership/policy/grant cache có freshness, revocation và version phù hợp.
-- [ ] Gateway không phải PEP duy nhất khi service/worker có thể được gọi trực tiếp.
-- [ ] REST, GraphQL, gRPC, WebSocket, list/search, bulk, export và background job được kiểm.
-- [ ] Object storage/file download kiểm parent/tenant và permission trước khi phát URL.
-- [ ] CORS/CSRF/TLS/token/rate limit được triển khai đúng mục đích, không thay authorization.
-- [ ] Audit phân biệt decision và execution; không ghi token/secret vào telemetry.
-- [ ] Negative tests gửi request trực tiếp không qua UI, kiểm cả database, queue, cache, file.
-- [ ] Tests bao gồm khác role/tenant/owner, field bị cấm, session revoked và PDP/PIP failure.
-- [ ] Các endpoint mới được thêm policy/test trước khi deploy; default-deny cho action không biết.
-- [ ] Không có response hoặc side effect trái quyền khi thiếu Permit cuối cùng đáng tin.
+- [ ] UI guards are treated as UX, not authorization evidence.
+- [ ] Every operation with side effects or sensitive data reads has a server-side PEP.
+- [ ] The server authenticates principal/session/token; never trusts client-supplied `userId` or roles.
+- [ ] Canonical action is derived from route/domain command, not an arbitrary `action` field from the caller.
+- [ ] Object/resource/tenant/owner/status/version are resolved from authoritative sources.
+- [ ] Membership and permissions are checked **for the resource's tenant**, not via global roles.
+- [ ] A function-level Permit does not automatically open every object; owner/relation/ABAC are still evaluated.
+- [ ] Reading an object does not expose all fields; response DTO allowlisting/masking occurs on the server.
+- [ ] PATCH/PUT/mutations use a schema allowlist rather than spreading request body into the ORM.
+- [ ] Approval, transferOwnership, grantRole, delete, and export are separate actions where business rules require.
+- [ ] The PEP accepts PDP results properly bound to actor/action/resource/tenant/context and still valid.
+- [ ] `Deny`, `NotApplicable`, `Indeterminate`, or PDP/PIP errors do not execute.
+- [ ] Obligations (audit, masking, step-up, approval) are enforced, not merely flagged.
+- [ ] Database queries have tenant/object scope; no ID-only updates.
+- [ ] Conditional DML/transactions re-verify mutable conditions at commit time.
+- [ ] Role/ownership/policy/grant caches have appropriate freshness, revocation, and versioning.
+- [ ] The gateway is not the sole PEP when services/workers can be called directly.
+- [ ] REST, GraphQL, gRPC, WebSockets, list/search, bulk, export, and background jobs are all checked.
+- [ ] Object storage/file downloads check parent/tenant and permissions before issuing URLs.
+- [ ] CORS/CSRF/TLS/tokens/rate limits are deployed for their intended roles, not in place of authorization.
+- [ ] Audits distinguish decisions from executions; no tokens/secrets logged to telemetry.
+- [ ] Negative tests send direct requests bypassing the UI, checking database, queue, cache, and files.
+- [ ] Tests cover different roles/tenants/owners, forbidden fields, revoked sessions, and PDP/PIP failures.
+- [ ] New endpoints get policies/tests before deployment; unknown actions default-deny.
+- [ ] No unauthorized responses or side effects occur without a final trustworthy Permit.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-**Không tin client-side check** nghĩa là mọi quyền an ninh phải được quyết định và thực thi tại **server**, bất kể giao diện có ẩn nút, khóa input, chặn route hay hiển thị quyền từ token/localStorage. Client có thể bỏ qua UI, sửa request và gọi trực tiếp API; vì vậy authentication chỉ là bước đầu, còn authorization phải xét **subject – action – resource – context**, role/RBAC, tenant, owner/ReBAC, field, ABAC và các nghĩa vụ. **PEP** cần bảo vệ tất cả entry point, **PDP/PIP** phải dùng dữ kiện có nguồn tin cậy; payload chỉ được ghi theo allowlist, resource được lọc theo tenant/object và giao dịch ghi phải chống TOCTOU. CORS, CSRF protection, TLS, frontend guards và JWT đều có vai trò riêng nhưng **không thay object/function authorization**. Khi không có Permit cuối cùng đúng scope hoặc việc đánh giá bị lỗi, server phải **deny by default / fail closed**, đồng thời bảo đảm **không có dữ liệu hoặc side effect nào vượt quyền**.
-
+**Do not trust client-side checks** means all security permissions must be decided and enforced on the **server**, regardless of whether the UI hides buttons, locks inputs, blocks routes, or displays permissions from tokens/`localStorage`. Clients can bypass the UI, alter requests, and call APIs directly; hence authentication is only the first step, while authorization must evaluate **subject – action – resource – context**, roles/RBAC, tenant, owner/ReBAC, fields, ABAC, and obligations. **PEPs** must guard all entry points, **PDP/PIP** must rely on authoritative facts; payloads must be written only via allowlists, resources filtered by tenant/object, and write transactions protected against TOCTOU. CORS, CSRF protection, TLS, frontend guards, and JWTs each play their own role but **never replace object/function authorization**. Without a properly scoped final Permit or when evaluation fails, the server must **deny by default / fail closed**, ensuring **no unauthorized data or side effects ever occur**.

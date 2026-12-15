@@ -1,121 +1,121 @@
-# Nguồn thu thập trong data map
+# Collection Sources in the Data Map
 
-Khi kiểm kê dữ liệu, câu hỏi “dữ liệu này đang nằm ở đâu?” mới chỉ giải quyết một phần vấn đề. Để phân loại, giảm thiểu thu thập, hạn chế chia sẻ và thực hiện xóa đúng phạm vi, tổ chức còn cần biết **dữ liệu bắt đầu đi vào hệ thống từ đâu, bằng cách nào, do ai cung cấp, nhằm mục đích gì và có đi qua những điểm trung gian nào**. Đó là lý do phải xác định **nguồn thu thập** (*collection source*) trong bản đồ dữ liệu (*data map*).
+When inventorying data, the question "where is this data currently located?" solves only part of the problem. To classify, minimize collection, restrict sharing, and perform properly scoped deletion, an organization also needs to know **where data first enters the system, how, who provides it, for what purpose, and which intermediate points it passes through**. That is why **collection sources** must be identified in the **data map**.
 
-Bài học thuộc chương **Data map** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung thiết kế chính sách phân loại và tối thiểu hóa dữ liệu: kiểm kê và gắn nhãn nhạy cảm, xác định mục đích sử dụng, phạm vi chia sẻ, áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Data map** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing data classification and minimization policies: inventorying and sensitivity labeling, defining usage purposes, sharing scope, applying masking, collection limits, retention, data deletion, and protecting logs, copies, and test data throughout the entire lifecycle.
 
-Sau bài học, người học có thể:
+After the lesson, learners can:
 
-- Giải thích nguồn thu thập, điểm tiếp nhận dữ liệu và nguồn gốc dữ liệu (*provenance*) trong một data map.
-- Nhận diện các nguồn trực tiếp, tự động, bên thứ ba, nhập từ hệ thống cũ và dữ liệu được suy ra hoặc tạo mới.
-- Lập hồ sơ nguồn thu thập với trường dữ liệu, mục đích, vai trò chịu trách nhiệm, thời điểm, nơi nhận và biện pháp bảo vệ.
-- Truy vết dữ liệu qua API, form, SDK, message broker, ETL, log, kho phân tích và bản sao lưu.
-- Tìm những nguồn hoặc trường dữ liệu có thể loại bỏ, giới hạn, che hoặc đặt retention ngắn hơn.
-- Kiểm tra tính đầy đủ và cập nhật của data map khi ứng dụng thay đổi.
+- Explain collection sources, data ingress points, and **data provenance** in a data map.
+- Recognize direct, automated, third-party, legacy-imported, and inferred or newly generated sources.
+- Profile collection sources with data fields, purposes, responsible roles, timing, recipients, and safeguards.
+- Trace data across APIs, forms, SDKs, message brokers, ETL, logs, analytics warehouses, and backups.
+- Find sources or data fields that can be eliminated, restricted, masked, or given shorter retention.
+- Check completeness and currency of the data map when the application changes.
 
-## 1. Nguồn thu thập là gì?
+## 1. What Is a Collection Source?
 
-**Nguồn thu thập** là nơi, chủ thể, kênh hoặc cơ chế mà qua đó một tập dữ liệu **lần đầu được cung cấp, quan sát, nhập hoặc tạo ra trong phạm vi xử lý đang xem xét**. Nguồn có thể là người dùng nhập biểu mẫu, thiết bị gửi sự kiện, đối tác cung cấp tệp, hoặc chính ứng dụng tạo ra thông tin mới.
+A **collection source** is the place, actor, channel, or mechanism through which a dataset is **first provided, observed, entered, or created within the processing scope under consideration**. A source can be a user filling out a form, a device sending events, a partner supplying files, or the application itself generating new information.
 
-Một bản đồ dữ liệu có giá trị cần trả lời được các câu hỏi:
+A valuable data map must answer these questions:
 
-1. **Ai hoặc cái gì tạo ra/cung cấp dữ liệu?** Người dùng, nhân viên, thiết bị, nhà cung cấp, hệ thống nội bộ hay thuật toán?
-2. **Dữ liệu đi vào qua đâu?** Form, API, SDK, webhook, upload, message broker, batch import, log collector?
-3. **Thu thập trường nào?** Email, định danh đơn hàng, vị trí, nội dung tự do, mã thiết bị, dữ liệu tổng hợp?
-4. **Mục đích thực sự là gì?** Xử lý đơn hàng, xác thực, thông báo, chống gian lận, giám sát vận hành?
-5. **Dữ liệu được chuyển tới đâu và trong bao lâu?** Database, queue, analytics, log, cache, backup, dịch vụ bên ngoài?
-6. **Ai quyết định và chịu trách nhiệm?** Chủ sở hữu nghiệp vụ, nhóm vận hành, bên cung cấp dữ liệu, bên nhận?
+1. **Who or what creates/provides the data?** User, employee, device, vendor, internal system, or algorithm?
+2. **Where does data enter?** Form, API, SDK, webhook, upload, message broker, batch import, log collector?
+3. **Which fields are collected?** Email, order ID, location, free-text content, device ID, aggregated data?
+4. **What is the actual purpose?** Order processing, authentication, notifications, fraud prevention, operational monitoring?
+5. **Where is data sent and for how long?** Database, queue, analytics, logs, cache, backup, external services?
+6. **Who decides and bears responsibility?** Business owner, operations team, data provider, recipient?
 
-Cụm từ “lần đầu” có tính **tương đối với phạm vi bản đồ**. Một hệ thống CRM nhận thông tin từ API nội bộ có *điểm tiếp nhận* là API đó, nhưng nguồn gốc ban đầu có thể là biểu mẫu do khách hàng điền. Bản đồ cần thể hiện cả hai mức để không nhầm một điểm sao chép với nguồn thu thập thật.
+The phrase "first" is **relative to the map's scope**. A CRM system receiving information from an internal API has that API as its *ingress point*, but the original origin may be a form filled out by a customer. The map needs to represent both levels so a copying point is not mistaken for a true collection source.
 
-### 1.1. Phân biệt các thuật ngữ liên quan
+### 1.1. Distinguishing Related Terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Nguồn gốc ban đầu** (*origin*) | Bên/cơ chế đầu tiên tạo hoặc cung cấp thông tin | Khách hàng nhập email |
-| **Kênh thu thập** (*collection channel*) | Giao diện hoặc phương thức dùng để nhận dữ liệu | Form đăng ký trên web |
-| **Điểm tiếp nhận** (*ingress point*) | Thành phần kỹ thuật nhận payload | `POST /api/accounts` |
-| **Hệ thống nguồn** (*source system*) | Hệ thống quản lý dữ liệu gốc theo phạm vi nghiệp vụ | Customer service |
-| **Kho lưu trữ** (*data store*) | Nơi dữ liệu được ghi và giữ | PostgreSQL |
-| **Đích nhận** (*recipient/consumer*) | Thành phần dùng hoặc được chia sẻ dữ liệu | Notification service |
-| **Dòng dữ liệu** (*data flow*) | Quan hệ chuyển dữ liệu giữa các điểm | API → DB → event → warehouse |
-| **Nguồn gốc có thể truy vết** (*provenance*) | Chứng cứ về xuất xứ, cách tạo và quá trình biến đổi | Form phiên bản 3, trường `email`, sự kiện nhập |
+| **Origin** | First party/mechanism that creates or provides information | Customer enters email |
+| **Collection channel** | Interface or method used to receive data | Registration form on web |
+| **Ingress point** | Technical component receiving the payload | `POST /api/accounts` |
+| **Source system** | System managing authoritative source data for the business scope | Customer service |
+| **Data store** | Place where data is written and kept | PostgreSQL |
+| **Recipient/consumer** | Component using or shared data | Notification service |
+| **Data flow** | Data transfer relationship between points | API → DB → event → warehouse |
+| **Traceable provenance** | Evidence of origin, creation method, and transformation process | Form version 3, field `email`, entry event |
 
-Một API có thể vừa là điểm tiếp nhận đối với dịch vụ hiện tại, vừa là nguồn đối với pipeline downstream. Vì vậy, mỗi bản ghi mapping cần nói rõ nó mô tả **nguồn gốc ban đầu** hay **nguồn trực tiếp của chặng xử lý**.
+An API can be both an ingress point for the current service and a source for downstream pipelines. Therefore, each mapping record should state clearly whether it describes the **original origin** or the **direct source of a processing stage**.
 
-## 2. Những nhóm nguồn thu thập thường gặp
+## 2. Common Collection Source Groups
 
-Có thể nhóm nguồn theo cách dữ liệu được cung cấp và rủi ro cần kiểm soát.
+Sources can be grouped by how data is provided and the risks to control.
 
-| Nhóm | Ví dụ | Điểm cần kiểm tra |
+| Group | Examples | Points to Inspect |
 |---|---|---|
-| **Trực tiếp từ người dùng** | Biểu mẫu tài khoản, trang thanh toán, chat hỗ trợ | Trường nào thực sự cần; thông tin cung cấp cho người dùng; trường tự do |
-| **Do nhân viên nhập** | Nhân viên tổng đài ghi chú CRM | Có quyền nhập không; nguồn xác nhận ở đâu; dữ liệu dư trong ghi chú |
-| **Tự động qua ứng dụng/thiết bị** | IP trong access log, sự kiện SDK, định danh thiết bị | Thu thập mặc định, tần suất, độ chính xác, mục đích, khả năng liên kết |
-| **Từ bên thứ ba/đối tác** | API thanh toán, webhook vận chuyển, tệp khách hàng đối tác | Căn cứ nhận/chia sẻ, provenance, độ tin cậy, hợp đồng và retention |
-| **Từ hệ thống nội bộ khác** | CRM → kho phân tích, order service → message broker | Là nguồn trực tiếp hay chỉ là bản sao? Có mang nhãn và mục đích không? |
-| **Nhập từ dữ liệu lịch sử** | Migration từ phần mềm cũ, nhập CSV | Chưa rõ mục đích ban đầu, độ mới, nhãn, quyền sử dụng, dữ liệu thừa |
-| **Sinh ra từ xử lý/suy luận** | Điểm rủi ro, phân nhóm hành vi, dự đoán khả năng rời bỏ | Dữ liệu đầu vào nào; độ nhạy cảm và mục đích mới; khả năng suy ra thông tin cá nhân |
-| **Dữ liệu thử nghiệm/giả lập** | Generator tạo bản ghi test | Có thực sự là dữ liệu giả lập không; có sao chép từ production hay không? |
+| **Directly from users** | Account forms, checkout pages, support chat | Which fields are truly needed; information provided to users; free-text fields |
+| **Entered by employees** | Call center agents writing CRM notes | Permission to enter; where confirmation comes from; excess data in notes |
+| **Automatically via app/device** | IP in access logs, SDK events, device identifiers | Default collection, frequency, accuracy, purpose, linkability |
+| **From third parties/partners** | Payment APIs, shipping webhooks, partner customer files | Basis for receiving/sharing, provenance, reliability, contracts and retention |
+| **From other internal systems** | CRM → analytics warehouse, order service → message broker | Is it a direct source or just a copy? Does it carry labels and purposes? |
+| **Imported from historical data** | Legacy software migrations, CSV imports | Unclear initial purpose, freshness, labels, usage rights, excess data |
+| **Generated from processing/inference** | Risk scores, behavioral segments, churn predictions | Which input data; new sensitivity and purpose; ability to infer personal info |
+| **Test/synthetic data** | Generators creating test records | Is it truly synthetic; is it copied from production? |
 
-Một dữ liệu có thể có **nhiều nguồn**. Chẳng hạn email tài khoản được khách hàng nhập khi đăng ký rồi được nhân viên cập nhật qua CRM. Data map phải biểu diễn được nguồn của từng lần cập nhật quan trọng, tránh gắn một nguồn cố định cho mọi phiên bản giá trị.
+A piece of data can have **multiple sources**. For example, an account email is entered by a customer during registration and later updated by an employee via CRM. The data map must represent the source of each significant update, avoiding attaching one fixed source to every version of a value.
 
-### 2.1. Thu thập chủ động và thu thập ngầm định
+### 2.1. Active Collection and Implicit Collection
 
-Thu thập chủ động thường có trường rõ trên form. Thu thập ngầm định hoặc tự động dễ bị bỏ sót: địa chỉ IP, user-agent, vị trí suy ra từ mạng, thời gian tương tác, đường dẫn truy cập, request body được ghi trong log, sự kiện do SDK gửi mặc định.
+Active collection usually has explicit fields on forms. Implicit or automatic collection is easily missed: IP addresses, user-agents, network-inferred locations, interaction timestamps, access paths, request bodies recorded in logs, events sent by default by SDKs.
 
-Ví dụ một trang đăng ký chỉ hiện trường `email`, nhưng hệ thống có thể còn ghi `ip_address`, `device_id`, `referrer` và payload lỗi. Kiểm kê chỉ dựa trên giao diện sẽ không phản ánh đủ các điểm thu thập thực tế.
+For example, a registration page only displays the `email` field, yet the system may also log `ip_address`, `device_id`, `referrer`, and error payloads. Inventorying based only on the UI will not adequately reflect actual collection points.
 
-**Nguyên tắc:** xem cả những dữ liệu **ứng dụng nhận được** lẫn những dữ liệu **được ghi, truyền tiếp, lưu hoặc dùng để tạo ra dữ liệu khác**. Không phải mọi byte đi qua mạng đều cần lưu hoặc phân loại thành asset riêng, nhưng dữ liệu được giữ hay sử dụng phải có chủ đích và kiểm soát.
+**Principle:** examine both data **received by the application** and data **recorded, forwarded, stored, or used to generate other data**. Not every byte traversing the network needs to be stored or classified as a separate asset, but data that is kept or used must have intent and control.
 
-## 3. Mối quan hệ giữa nguồn thu thập và data asset
+## 3. Relationship Between Collection Sources and Data Assets
 
-Bản đồ thu thập nên liên kết các nguồn vào **data asset** có định danh và trách nhiệm rõ ràng. Một nguồn có thể nuôi nhiều asset; một asset có thể tổng hợp từ nhiều nguồn.
+The collection map should link sources to **data assets** with clear identifiers and responsibilities. One source can feed multiple assets; one asset can aggregate from multiple sources.
 
-Ví dụ:
+Examples:
 
-- Form đăng ký → asset `customer-profiles`.
-- Webhook thanh toán → asset `payment-status-events`.
-- Event của ứng dụng → asset `behavioral-events`.
-- Dataset đã join từ `customer-profiles` và `payment-status-events` → asset `fraud-features`.
+- Registration form → asset `customer-profiles`.
+- Payment webhook → asset `payment-status-events`.
+- App events → asset `behavioral-events`.
+- Dataset joined from `customer-profiles` and `payment-status-events` → asset `fraud-features`.
 
-Nếu một bảng có cột `email` từ form và cột `payment_status` từ đối tác, mức bảo vệ và retention có thể khác nhau. Khi đó, chỉ ghi “nguồn: customer service” ở cấp bảng là quá thô; nên có **mapping đến cấp trường hoặc nhóm trường**.
+If a table has an `email` column from a form and a `payment_status` column from a partner, protection levels and retention may differ. In that case, recording only "source: customer service" at the table level is too coarse; **mapping down to field or field-group level** is advisable.
 
-Ba mối quan hệ cần lưu:
+Three relationships to record:
 
-1. `COLLECTS_FROM`: điểm tiếp nhận nhận trường nào từ nguồn nào?
-2. `WRITES_TO`: dữ liệu được ghi vào asset hoặc vị trí lưu nào?
-3. `DERIVES_FROM` / `SHARES_WITH`: dữ liệu nào được tạo ra hoặc gửi đi từ asset nguồn?
+1. `COLLECTS_FROM`: which fields does the ingress point receive from which source?
+2. `WRITES_TO`: into which asset or storage location is data written?
+3. `DERIVES_FROM` / `SHARES_WITH`: what data is generated or sent out from the source asset?
 
-Những quan hệ này giúp trả lời: “Nếu phải ngừng thu thập số điện thoại, cần thay đổi form, API, event, bảng nào và các bên nhận nào?”.
+These relationships help answer: "If we must stop collecting phone numbers, which forms, APIs, events, tables, and recipients need to change?".
 
-## 4. Metadata cần ghi cho một nguồn thu thập
+## 4. Metadata to Record for a Collection Source
 
-Một bản ghi nguồn thu thập nên đủ cụ thể để kiểm kê, đánh giá nhu cầu và tái kiểm chứng sau thay đổi.
+A collection source record should be specific enough to inventory, assess necessity, and re-verify after changes.
 
-| Nhóm metadata | Trường gợi ý | Câu hỏi kiểm soát |
+| Metadata Group | Suggested Fields | Control Question |
 |---|---|---|
-| Định danh | `source_id`, tên, mô tả | Có phân biệt được nguồn này với nguồn khác? |
-| Chủ thể/cơ chế phát sinh | `origin_type`, `producer` | Ai/cái gì cung cấp hoặc tạo ra dữ liệu? |
-| Kênh và điểm tiếp nhận | `channel`, API/topic/form ID | Nhận dữ liệu bằng cách nào và tại điểm nào? |
-| Phạm vi thu thập | `fields`, schema, phiên bản | Thu thập chính xác những trường nào, có trường tự do không? |
-| Mục đích | `purposes`, tác vụ nghiệp vụ | Mỗi trường được thu để làm gì? |
-| Căn cứ/điều kiện xử lý | Policy/điều kiện áp dụng, cơ chế phê duyệt | Có đủ căn cứ nhận và sử dụng từ nguồn này? |
-| Phân loại | Nhãn dữ liệu và cấp trường | Có trường nhạy cảm hoặc dữ liệu cá nhân không? |
-| Trách nhiệm | Business owner, steward, technical owner | Ai duyệt mục đích, ai triển khai, ai rà soát? |
-| Nơi ghi và bên nhận | `target_assets`, consumers, vendor | Những nơi dữ liệu có thể xuất hiện là gì? |
-| Thời gian | Thời điểm/sự kiện thu thập; retention rule | Khi nào bắt đầu tính thời hạn lưu giữ? |
-| Provenance | Nguồn gốc ban đầu, phiên bản, batch/event ID | Có thể truy về nguồn khi cần giải trình hoặc sửa dữ liệu? |
-| Kiểm soát | Validation, masking, phân quyền, hạn chế ghi log | Thu thập ít nhất và bảo vệ dữ liệu ở đâu? |
-| Kiểm chứng | Lần rà soát, người xác nhận, chứng cứ | Thông tin có còn đúng với hệ thống thực tế? |
+| Identification | `source_id`, name, description | Can this source be distinguished from other sources? |
+| Origin actor/mechanism | `origin_type`, `producer` | Who/what provides or creates the data? |
+| Channel and ingress point | `channel`, API/topic/form ID | How and at which point is data received? |
+| Collection scope | `fields`, schema, version | Which exact fields are collected, are there free-text fields? |
+| Purpose | `purposes`, business tasks | What is each field collected for? |
+| Processing basis/conditions | Applicable policy/conditions, approval mechanism | Is there sufficient basis to receive and use from this source? |
+| Classification | Data labels and field level | Are there sensitive fields or personal data? |
+| Accountability | Business owner, steward, technical owner | Who approves purpose, who implements, who reviews? |
+| Storage targets & recipients | `target_assets`, consumers, vendors | Where can the data appear? |
+| Timing | Collection timing/event; retention rule | When does the retention period start counting? |
+| Provenance | Original origin, version, batch/event ID | Can it be traced back to the source when explaining or correcting data? |
+| Controls | Validation, masking, access control, log limits | Where is minimal collection and data protection enforced? |
+| Verification | Last review, confirmer, evidence | Is the information still accurate against the live system? |
 
-Thông tin **mục đích** và **căn cứ xử lý** nên ghi tách biệt: một mục đích có thể hợp lý về mặt kỹ thuật nhưng vẫn cần xác nhận quyền hoặc điều kiện áp dụng trong bối cảnh pháp lý/tổ chức. Không thể mặc định mọi việc thu thập đều dựa trên sự đồng ý; cũng không thể dùng một mục đích chung để hợp thức hóa mọi trường.
+**Purpose** and **processing basis** should be recorded separately: a purpose may be technically reasonable yet still require permission verification or applicable conditions in legal/organizational context. Do not assume all collection relies on consent; nor can one generic purpose legitimize all fields.
 
-Provenance thường gồm metadata về sự kiện hoặc phiên bản thay vì bản sao toàn bộ nội dung nguồn. Không đưa mật khẩu, access token, giá trị định danh cá nhân hoặc payload gốc vào catalog để “làm bằng chứng”; bản đồ dữ liệu bản thân cũng phải được kiểm soát quyền truy cập.
+Provenance usually includes event or version metadata rather than a full copy of source content. Do not place passwords, access tokens, personal identifier values, or raw payloads into the catalog as "evidence"; the data map itself must also have access control.
 
-## 5. Ví dụ mapping nguồn thu thập
+## 5. Collection Source Mapping Example
 
-Giả sử dịch vụ thương mại điện tử có biểu mẫu checkout chỉ cần email để gửi xác nhận đơn hàng. Một bản ghi mô tả nguồn thu thập có thể như sau:
+Suppose an e-commerce service has a checkout form needing only email to send an order confirmation. A record describing the collection source might look like this:
 
 ```yaml
 source_id: storefront/checkout-contact-form
@@ -172,114 +172,114 @@ review:
   last_reviewed_on: "2026-11-30"
 ```
 
-Đây là **mẫu metadata minh họa**, không phải một định dạng chuẩn hoặc thông số chính sách dùng được ngay. Các trường như `classification`, `policy_id` và tên asset cần khớp định nghĩa và dữ liệu thực tế của tổ chức.
+This is an **illustrative metadata sample**, not a standard format or ready-to-use policy parameters. Fields such as `classification`, `policy_id`, and asset names must match the organization's actual definitions and data.
 
-Chú ý rằng `entry_point` là điểm nhận, `producer` là ứng dụng gửi request, còn `origin_type` cho biết dữ liệu gốc được cung cấp trực tiếp từ người sử dụng. Ba giá trị này có ý nghĩa khác nhau.
+Notice that `entry_point` is the receiving point, `producer` is the application sending the request, while `origin_type` indicates the original data is provided directly by the user. These three values have different meanings.
 
-Một source khác có thể là webhook vận chuyển cho cùng đơn hàng. Khi đó `origin_type` là bên thứ ba, `channel` là webhook và cần bổ sung thông tin về bên gửi, xác thực thông điệp, dữ liệu được phép nhận, cơ chế chống gửi trùng và nguồn đối chiếu.
+Another source could be a shipping webhook for the same order. In that case, `origin_type` is third-party, `channel` is webhook, and details about the sender, message authentication, permitted data, deduplication mechanism, and reconciliation source should be added.
 
-## 6. Vẽ luồng từ nguồn đến nơi sử dụng
+## 6. Drawing Flows from Source to Usage
 
-Một data map nên thể hiện được đường dữ liệu đi qua các **ranh giới hệ thống hoặc trách nhiệm**. Ví dụ:
+A data map should show the path data takes across **system or responsibility boundaries**. Example:
 
 ```mermaid
 flowchart LR
-    U["Khách hàng điền checkout"] --> F["Biểu mẫu web"]
+    U["Customer fills checkout"] --> F["Web form"]
     F --> A["Checkout API"]
     A --> D["Orders database"]
     A --> Q["Order confirmation event"]
     Q --> N["Notification service"]
     D --> W["Analytics pipeline"]
-    W --> R["Báo cáo tổng hợp"]
+    W --> R["Aggregated reports"]
     D --> B["Backup"]
-    A -. "Telemetry tối thiểu" .-> L["Log và monitoring"]
+    A -. "Minimal telemetry" .-> L["Logs and monitoring"]
 ```
 
-Sơ đồ chưa tự chứng minh rằng mọi luồng đều an toàn. Với **mỗi cạnh**, data map cần ghi rõ ít nhất:
+The diagram alone does not prove all flows are safe. For **each edge**, the data map must state at least:
 
-- Trường dữ liệu hoặc nhóm trường nào thực sự di chuyển.
-- Ai tạo và ai nhận; hệ thống có thuộc cùng miền tin cậy hay không.
-- Mục đích và phạm vi xử lý được phép.
-- Cách xác thực, bảo vệ truyền tải, phân quyền và masking nếu cần.
-- Dữ liệu có được lưu ở phía nhận hay chỉ dùng tạm; retention và xóa ở đâu.
-- Metadata về phân loại/provenance có được giữ lại hay cần tái lập.
+- Which fields or field groups actually move.
+- Who creates and who receives; whether systems belong to the same trust domain.
+- Permitted purpose and processing scope.
+- Authentication, transport protection, access control, and masking if needed.
+- Whether data is stored at the receiving side or used transiently; where retention and deletion occur.
+- Whether classification/provenance metadata is preserved or needs re-establishing.
 
-Ví dụ, `Analytics pipeline` có thể chỉ cần trạng thái và tổng số đơn, không cần địa chỉ email. Nếu pipeline được gửi nguyên bản mọi cột “để tiện sử dụng”, data map đã bộc lộ một cơ hội tối thiểu hóa.
+For example, `Analytics pipeline` may need only order statuses and counts, not email addresses. If the pipeline is sent every column verbatim "for convenience," the data map has uncovered a minimization opportunity.
 
-### 6.1. Nguồn trực tiếp khác nguồn gốc ban đầu
+### 6.1. Direct Source vs. Original Origin
 
-Xét luồng `checkout form → checkout API → orders database → analytics ETL → warehouse`. Đối với warehouse:
+Consider the flow `checkout form → checkout API → orders database → analytics ETL → warehouse`. For the warehouse:
 
-- **Upstream source trực tiếp**: bảng hoặc stream mà ETL đọc.
-- **Nguồn gốc ban đầu của email**: form checkout do khách hàng cung cấp.
-- **Producer của dataset warehouse**: job ETL.
-- **Asset lưu mới**: bảng hoặc file tại warehouse.
+- **Direct upstream source:** the table or stream read by ETL.
+- **Original origin of email:** checkout form provided by the customer.
+- **Producer of warehouse dataset:** ETL job.
+- **Newly stored asset:** table or file in the warehouse.
 
-Nếu chỉ ghi “source = ETL”, đội phân tích khó xác định email được phép sử dụng cho mục đích nào. Nếu chỉ ghi “source = khách hàng”, đội kỹ thuật khó tìm điểm ingest để thay đổi schema hay vô hiệu hóa một pipeline. Vì vậy cần cả quan hệ kỹ thuật lẫn provenance nghiệp vụ.
+If you only record "source = ETL", the analytics team struggles to determine which purposes email is allowed for. If you only record "source = customer", the engineering team struggles to find the ingest point to alter the schema or disable a pipeline. Therefore, both technical relationships and business provenance are needed.
 
-## 7. Tìm nguồn thu thập trong hệ thống đang vận hành
+## 7. Finding Collection Sources in a Running System
 
-Kiểm kê nguồn thu thập nên bắt đầu từ các **điểm vào và luồng tự động**, sau đó đối chiếu với dữ liệu đang được lưu.
+Inventorying collection sources should start from **entry points and automated flows**, then reconcile against currently stored data.
 
-### Bước 1: Xác định phạm vi
+### Step 1: Define Scope
 
-Chọn sản phẩm, quy trình nghiệp vụ, môi trường hoặc tập asset được kiểm kê. Ví dụ: “dữ liệu liên quan đến tạo đơn hàng trên web và mobile, kể cả log, sự kiện phân tích và dữ liệu sao lưu”.
+Select the product, business process, environment, or asset set to inventory. Example: "data related to order placement on web and mobile, including logs, analytics events, and backup data."
 
-Nếu phạm vi chỉ gồm database chính nhưng hệ thống còn SDK phân tích và nhà cung cấp gửi email, kết quả sẽ thiếu những nguồn và đích quan trọng.
+If the scope covers only the primary database while the system also has an analytics SDK and email provider, results will miss important sources and destinations.
 
-### Bước 2: Liệt kê các điểm tiếp nhận
+### Step 2: List Ingress Points
 
-Có thể tìm ở:
+They can be found in:
 
-- Form web, mobile, giao diện nhân viên và chức năng upload.
-- REST/GraphQL API, webhook, cổng batch import, SFTP.
-- Topic/subscription trên message broker, stream processing.
-- SDK giám sát, analytics, crash reporting và hệ thống logging.
-- Tác vụ đồng bộ định kỳ với CRM, ERP, bên thanh toán hoặc nhà cung cấp.
-- Dữ liệu lịch sử từ migration và hệ thống cũ.
-- Pipeline suy diễn, mô hình phân tích hoặc AI tạo ra thuộc tính mới.
+- Web forms, mobile apps, employee interfaces, and upload features.
+- REST/GraphQL APIs, webhooks, batch import portals, SFTP.
+- Topics/subscriptions on message brokers, stream processing.
+- Monitoring SDKs, analytics, crash reporting, and logging systems.
+- Periodic sync tasks with CRM, ERP, payment providers, or vendors.
+- Historical data from migrations and legacy systems.
+- Inference pipelines, analytical models, or AI generating new attributes.
 
-Để kiểm chứng, đối chiếu **hợp đồng API/schema**, cấu hình pipeline, mô tả sản phẩm, đường đi sự kiện và log vận hành ở mức metadata. Không cần thu thập thêm dữ liệu thật chỉ để hoàn thiện bản đồ khi metadata đã đủ.
+To verify, cross-check **API/schema contracts**, pipeline configs, product specs, event paths, and operational logs at the metadata level. There is no need to collect more real data just to complete the map when metadata suffices.
 
-### Bước 3: Đối chiếu trường dữ liệu với mục đích
+### Step 3: Reconcile Data Fields Against Purpose
 
-Đối với từng field, hỏi: “Tính năng nào sẽ không hoạt động nếu bỏ trường này? Có thể dùng thông tin ít chi tiết hơn không? Có phải giữ toàn bộ giá trị không?”
+For each field, ask: "Which feature would stop working if this field were removed? Can less detailed information be used? Must the full value be kept?"
 
-Ví dụ, một báo cáo chỉ cần biết số đơn hàng theo thành phố có thể không cần lưu vị trí GPS chính xác của từng người dùng. Nếu một nguồn đã thu dữ liệu vị trí quá chi tiết, cả bước **thu thập tại nguồn**, **pipeline** và **retention của các bản sao cũ** đều phải được rà soát.
+For instance, a report needing only order counts by city may not need to store exact GPS locations of every user. If a source has collected overly granular location data, **collection at source**, **pipelines**, and **retention of old copies** must all be reviewed.
 
-### Bước 4: Xác định provenance và trách nhiệm
+### Step 4: Determine Provenance and Accountability
 
-Gắn owner cho nguồn và điểm tiếp nhận. Với dữ liệu từ bên thứ ba, cần biết bên cung cấp, kênh, điều kiện được phép tiếp nhận, giới hạn dùng lại và cách sửa/xóa hoặc phản hồi dữ liệu sai.
+Assign owners to sources and ingress points. For third-party data, know the provider, channel, permitted reception conditions, reuse limits, and how to correct/delete or report erroneous data.
 
-Với dữ liệu suy ra từ nhiều nguồn, ghi các asset đầu vào và phép biến đổi. Dữ liệu đầu ra không mặc nhiên có độ nhạy cảm thấp hơn dữ liệu gốc; ngược lại, nhiều nguồn kết hợp có thể cho phép suy ra thông tin nhạy cảm hơn.
+For data inferred from multiple sources, record input assets and transformations. Output data does not inherently have lower sensitivity than source data; conversely, combining multiple sources may allow inferring more sensitive information.
 
-### Bước 5: Truy đến các đích và bản sao
+### Step 5: Trace to Destinations and Copies
 
-Đi tiếp theo cả luồng chính và luồng phụ: database, event, cache, search index, log, data lake, report, export CSV, snapshot, backup, dev/test. Nếu có đơn vị nhận bên ngoài, cần thể hiện giao diện chia sẻ và trách nhiệm.
+Follow both primary and secondary flows: databases, events, caches, search indices, logs, data lakes, reports, CSV exports, snapshots, backups, dev/test. If there are external recipients, represent the sharing interface and responsibilities.
 
-### Bước 6: Xác minh và cập nhật
+### Step 6: Verify and Update
 
-Người phụ trách kỹ thuật xác minh điểm tiếp nhận và đích lưu; owner xác nhận mục đích, phạm vi và chính sách. Ghi phiên bản, thời điểm rà soát và các điểm chưa biết để không đánh đồng “chưa được xác minh” với “không có”.
+Technical leads verify ingress points and storage destinations; owners confirm purpose, scope, and policy. Record version, review timestamp, and unknown points so "not yet verified" is not equated with "does not exist."
 
-## 8. Tối thiểu hóa ngay tại nguồn thu thập
+## 8. Minimizing Right at the Collection Source
 
-Nguyên tắc ưu tiên là **không thu thập dữ liệu không cần thiết ngay từ đầu**. Việc xóa hoặc masking sau khi dữ liệu đã đi qua nhiều hệ thống phức tạp hơn và có thể bỏ sót log hoặc bản sao.
+The priority principle is **do not collect unnecessary data in the first place**. Deleting or masking after data has traversed multiple systems is more complex and risks missing logs or copies.
 
-| Tình huống | Cách tiếp cận giảm thu thập | Điều cần kiểm chứng |
+| Situation | Collection Reduction Approach | What to Verify |
 |---|---|---|
-| Form yêu cầu ngày sinh cho chức năng không cần tuổi | Bỏ trường ngày sinh | Không còn gửi field trong request hoặc telemetry |
-| Chỉ cần xác định người dùng đã đủ tuổi | Có thể xử lý điều kiện đủ tuổi tại nguồn, nếu phù hợp mục đích và cơ chế xác minh | Có còn giữ ngày sinh gốc hoặc định danh không? |
-| SDK mặc định ghi mọi tương tác | Chỉ bật các sự kiện/thuộc tính cần thiết và được phép | Đã tắt cả cơ chế auto-capture và bản sao downstream? |
-| Ghi nguyên request vào log | Log trạng thái, mã lỗi, correlation ID đã kiểm soát | Không còn email, token hoặc nội dung tự do |
-| Nhận file import chứa nhiều cột | Chỉ chấp nhận các cột đúng schema và mục đích | File gốc đã được xử lý hoặc xóa an toàn? |
-| Thu vị trí quá chính xác cho phân tích vùng | Giảm độ chi tiết ngay ở nguồn nếu nhu cầu cho phép | Dữ liệu chính xác có bị gửi tới analytics hoặc log? |
-| Lưu văn bản tự do trong form | Bỏ trường nếu không cần; hạn chế nội dung và bảo vệ dữ liệu nhạy cảm không dự đoán trước | Có thể phát sinh thông tin nhạy cảm ngoài dự kiến? |
+| Form asks for birth date for a feature not needing age | Remove birth date field | Field is no longer sent in requests or telemetry |
+| Only need to verify user meets minimum age | Process age eligibility condition at source if fitting purpose and verification mechanism | Are original birth date or identifiers still kept? |
+| SDK records all interactions by default | Enable only necessary and permitted events/attributes | Are auto-capture mechanisms and downstream copies turned off? |
+| Logging raw requests | Log status, error code, controlled correlation ID | No more emails, tokens, or free-text contents |
+| Receiving import file with many columns | Accept only columns matching schema and purpose | Is the original file processed or securely deleted? |
+| Collecting overly precise location for regional analysis | Reduce granularity at source if requirements allow | Is precise data sent to analytics or logs? |
+| Storing free-form text in forms | Drop field if unnecessary; constrain content and protect unexpected sensitive data | Could unexpected sensitive info arise? |
 
-Chặn dữ liệu thừa cần được thực hiện tại cả giao diện và điểm tin cậy phía server. Không thể chỉ ẩn một ô nhập, vì client hoặc đối tác vẫn có thể gửi thêm field trực tiếp đến API.
+Blocking excess data must happen at both the UI and server-side trust boundaries. Simply hiding an input box is insufficient, as clients or partners can still send extra fields directly to the API.
 
-### 8.1. Ví dụ kiểm tra payload tại ingress
+### 8.1. Example Payload Check at Ingress
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ```text
 acceptCheckout(request, authenticatedContext):
@@ -310,84 +310,84 @@ acceptCheckout(request, authenticatedContext):
     return order.reference
 ```
 
-Ví dụ nhấn mạnh bốn việc: xác minh nguồn và mục đích, chặn trường không được phép, chuyển tiếp tập dữ liệu tối thiểu và không đưa payload nhạy cảm vào audit. Trong ứng dụng thật còn cần bảo vệ chống giả mạo, kiểm tra quyền truy cập và kiểm soát lỗi.
+The example highlights four actions: verifying source and purpose, blocking unpermitted fields, forwarding a minimal dataset, and keeping sensitive payloads out of audits. A real application also needs anti-forgery protection, access control checks, and error handling.
 
-### 8.2. Thu thập gián tiếp và mục đích mới
+### 8.2. Indirect Collection and New Purposes
 
-Dữ liệu đi vào từ đối tác hoặc một hệ thống nội bộ khác không đồng nghĩa với việc bên nhận được tự do dùng dữ liệu cho mọi mục đích. Bản đồ phải thể hiện mục đích của bên gửi, mục đích của bên nhận và phạm vi chia sẻ được xác nhận.
+Data entering from a partner or another internal system does not imply the recipient may freely use the data for any purpose. The map must show the sender's purpose, the recipient's purpose, and the confirmed sharing scope.
 
-Nếu nhóm phân tích muốn dùng email của khách hàng để tạo một tính năng dự đoán mới, cần đánh giá mục đích mới, loại dữ liệu và nghĩa vụ liên quan; nếu không cần email gốc thì nên loại bỏ hoặc chuyển đổi phù hợp trước khi cấp dữ liệu.
+If the analytics team wants to use customer emails to build a new predictive feature, assess the new purpose, data types, and related obligations; if raw email is unnecessary, remove or transform it appropriately before granting data access.
 
-## 9. Liên kết nguồn thu thập với phân loại, retention và xóa
+## 9. Linking Collection Sources to Classification, Retention, and Deletion
 
-Nguồn thu thập là điểm đầu của vòng đời dữ liệu, vì vậy mapping cần nối được tới các quyết định về bảo vệ sau này.
+Collection sources are the start of the data lifecycle, so mapping must connect to subsequent protection decisions.
 
-**Phân loại:** nguồn có thể cung cấp nhóm dữ liệu đặc biệt nhạy cảm, bao gồm văn bản tự do chứa thông tin ngoài dự kiến. Nhãn có thể xuất phát từ chính sách của trường dữ liệu và được đánh giá lại ở chặng biến đổi; cần bảo toàn liên kết đến asset khi truyền.
+**Classification:** a source may provide especially sensitive data categories, including free-form text containing unexpected information. Labels can derive from field policies and be re-evaluated at transformation stages; links to assets must be preserved during transmission.
 
-**Mục đích và chia sẻ:** bản đồ phải ghi các consumer và trường họ thật sự cần. Khi thu thập đã giới hạn mục đích, pipeline không nên tự mở rộng sử dụng chỉ vì có quyền truy cập kỹ thuật.
+**Purpose and sharing:** the map must record consumers and the fields they actually need. When collection is purpose-limited, pipelines should not expand usage merely due to technical access rights.
 
-**Retention:** mốc lưu giữ có thể là thời điểm nhập, kết thúc một giao dịch, hết phiên hoặc kết thúc hợp đồng. Một field từ form có thể được giữ trong khoảng khác với bản ghi giao dịch hoặc log chống gian lận; không nên áp dụng một thời hạn cho mọi dữ liệu từ cùng nguồn.
+**Retention:** retention anchors can be entry time, transaction completion, session expiration, or contract termination. One field from a form may be kept for a different duration than transaction records or anti-fraud logs; do not apply one timeframe to all data from the same source.
 
-**Xóa:** khi cần xóa, provenance và lineage giúp truy ra bản ghi nguồn, các bản sao và dữ liệu dẫn xuất còn thuộc phạm vi. Nếu một bên nhận không thể liên kết dữ liệu với nguồn hoặc đối tượng cần xử lý, khả năng hoàn tất yêu cầu xóa có thể bị hạn chế.
+**Deletion:** when deletion is needed, provenance and lineage help trace source records, copies, and derived data still in scope. If a recipient cannot link data back to its source or target subject, completing deletion requests may be limited.
 
-**Log, backup và test:** nguồn thu thập có thể bị nhân bản bởi cơ chế vận hành mà đội nghiệp vụ không nhìn thấy. Cần quy định masking tại ingress/logging, retention cho backup và quy trình tránh dùng dữ liệu thật trong test nếu không cần.
+**Logs, backups, and test:** collection sources can be duplicated by operational mechanisms invisible to business teams. Specify masking at ingress/logging, retention for backups, and processes to avoid using real data in tests when unnecessary.
 
-Ví dụ với email từ checkout: sau khi mục đích gửi xác nhận hoàn tất, hệ thống không mặc nhiên được giữ thêm mọi bản sao email trong pipeline phân tích. Những dữ liệu cần lưu vì nghĩa vụ giao dịch phải có quy tắc riêng, rõ phạm vi và được hạn chế sử dụng.
+For example, with email from checkout: after the order confirmation purpose finishes, the system is not automatically allowed to keep all email copies in the analytics pipeline. Data needed for transaction obligations must have separate rules, clear scope, and restricted usage.
 
-## 10. Kiểm tra độ tin cậy của thông tin nguồn
+## 10. Verifying Reliability of Source Information
 
-Một data map tốt phải có khả năng **được kiểm chứng**, không chỉ là sơ đồ được vẽ bằng tay. Những kỹ thuật thường dùng:
+A good data map must be **verifiable**, not just a hand-drawn diagram. Common techniques:
 
-- **Đối chiếu schema:** field trong OpenAPI, event schema hoặc table schema có khớp với `collected_fields`?
-- **Kiểm tra cấu hình thu thập:** SDK, log middleware, auto-instrumentation, import job có bổ sung dữ liệu không nằm trong mapping?
-- **Quan sát luồng ở mức metadata:** kiểm chứng producer, consumer, topic, trường được ánh xạ mà không sao chép nội dung nhạy cảm.
-- **Kiểm tra bản sao:** một nguồn có được ghi vào warehouse, object storage, cache, log hoặc backup ngoài danh sách đã khai báo?
-- **Rà soát trách nhiệm:** có owner xác nhận, mục đích còn đúng và điều kiện chia sẻ còn hiệu lực?
-- **Kiểm thử thay đổi:** thêm field, tạo endpoint hoặc kết nối vendor mới có khiến mapping yêu cầu cập nhật và phê duyệt lại?
+- **Schema reconciliation:** do fields in OpenAPI, event schemas, or table schemas match `collected_fields`?
+- **Collection config inspection:** do SDKs, log middleware, auto-instrumentation, or import jobs add data outside the mapping?
+- **Flow observation at metadata level:** verify producers, consumers, topics, and mapped fields without copying sensitive content.
+- **Copy checking:** is a source written to warehouses, object storage, caches, logs, or backups outside the declared list?
+- **Accountability review:** has an owner confirmed, is the purpose still valid, and are sharing conditions still in force?
+- **Change testing:** does adding a field, creating an endpoint, or connecting a new vendor cause the mapping to require updating and re-approval?
 
-### Một số tình huống kiểm thử cụ thể
+### Specific Test Scenarios
 
-| Kiểm thử | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected Result |
 |---|---|---|
-| Thêm trường dư | Gửi `date_of_birth` đến API checkout chỉ cho phép email | Server từ chối hoặc bỏ trường theo policy đã phê duyệt; không lưu/log giá trị |
-| Nguồn không xác định | Webhook đến từ sender không xác thực | Bị từ chối trước khi dữ liệu vào các nơi lưu chính |
-| Nguồn có nhiều phiên bản | Client cũ gửi schema trước đó | Hành vi tương thích được định nghĩa; không thu thêm field không được phép |
-| Ghi log khi lỗi | Kích hoạt validation error chứa email | Log không in request body hay giá trị nhạy cảm |
-| Truy lineage | Chọn trường email trong warehouse | Truy được điểm nguồn ban đầu và các bước biến đổi chính |
-| Dừng nguồn thu thập | Ngừng sự kiện SDK không còn mục đích | Sự kiện ngừng đi vào cả broker, warehouse và kênh xuất |
-| Xóa dữ liệu | Kích hoạt xóa hợp lệ theo đối tượng | Tìm được các đích và bản sao có nghĩa vụ xử lý |
-| Thêm dịch vụ nhận | Pipeline xuất dữ liệu sang vendor mới | Mapping và phê duyệt được cập nhật trước khi chia sẻ |
+| Adding extra field | Send `date_of_birth` to checkout API allowing only email | Server rejects or drops field per approved policy; value not stored/logged |
+| Unknown source | Webhook arrives from unauthenticated sender | Rejected before data enters primary stores |
+| Multi-version source | Legacy client sends previous schema | Compatibility behavior defined; no unauthorized extra fields collected |
+| Logging on error | Trigger validation error containing email | Logs do not print request body or sensitive values |
+| Tracing lineage | Select email field in warehouse | Can trace back to initial source point and main transformations |
+| Stopping collection source | Stop SDK event that no longer has a purpose | Event stops entering broker, warehouse, and export channels |
+| Data deletion | Trigger valid deletion for a subject | Destinations and copies with processing obligations are found |
+| Adding receiving service | Pipeline exports data to new vendor | Mapping and approval updated before sharing |
 
-Các chỉ số hữu ích gồm: tỷ lệ ingress point đã có mapping nguồn, tỷ lệ field có mục đích và phân loại, số nguồn không có owner, số trường phát hiện ngoài schema, số luồng dữ liệu chưa xác định người nhận, tỷ lệ bản ghi mapping quá hạn rà soát và thời gian phát hiện nguồn thu thập mới.
+Useful metrics include: percentage of ingress points with source mappings, percentage of fields with purpose and classification, number of sources without owners, number of fields detected outside schema, number of data flows with unidentified recipients, percentage of mapping records overdue for review, and time to detect new collection sources.
 
-Những chỉ số này phải dựa trên việc **khám phá thực tế**. “100% nguồn đã được kiểm kê” chỉ đáng tin khi có cơ chế phát hiện cả nguồn mới, nguồn ngầm định và dữ liệu phụ trợ.
+These metrics must rely on **actual discovery**. "100% of sources inventoried" is trustworthy only with mechanisms to detect new sources, implicit sources, and auxiliary data.
 
-## 11. Sai lầm thường gặp
+## 11. Common Mistakes
 
-1. **Nhầm nơi lưu với nguồn thu thập.** Ghi “PostgreSQL” trong cột source không giải thích email được người dùng nhập hay do đối tác gửi.
-2. **Chỉ xem form hiển thị.** Bỏ qua SDK, request header, telemetry, log, ghi chú tự do và metadata hệ thống.
-3. **Không phân biệt source trực tiếp với origin.** Chỉ biết dữ liệu từ ETL nhưng không biết mục đích thu thập ban đầu.
-4. **Ghi một nguồn cho mọi trường trong bảng.** Bỏ sót các cột được bổ sung từ đối tác, nhân viên hoặc nguồn suy diễn.
-5. **Giữ mọi field do đối tác gửi.** Không kiểm tra mục đích, phạm vi chia sẻ và nhu cầu tối thiểu của ứng dụng nhận.
-6. **Tự tin dữ liệu đã “ẩn danh”.** Giá trị suy diễn, token hoặc tổng hợp có thể vẫn làm tái nhận diện trong một số ngữ cảnh.
-7. **Dùng bản sao payload làm metadata.** Data map trở thành nơi tập trung dữ liệu nhạy cảm ngoài mục đích.
-8. **Không cập nhật khi schema thay đổi.** API thêm một field nhạy cảm nhưng inventory và quy tắc retention vẫn dùng phiên bản cũ.
-9. **Chỉ sơ đồ hóa luồng chính.** Dữ liệu tiếp tục xuất hiện trong cache, backup, log, dead-letter queue và môi trường test.
-10. **Thiếu người chịu trách nhiệm.** Không ai xác nhận lý do thu thập và xử lý những nguồn đang tồn tại mà không rõ mục đích.
+1. **Confusing storage location with collection source.** Putting "PostgreSQL" in the source column does not explain whether email was entered by the user or sent by a partner.
+2. **Looking only at visible forms.** Missing SDKs, request headers, telemetry, logs, free-text notes, and system metadata.
+3. **Failing to distinguish direct source from origin.** Knowing data comes from ETL without knowing the original collection purpose.
+4. **Recording one source for all fields in a table.** Missing columns enriched by partners, employees, or inferred sources.
+5. **Keeping every field sent by partners.** Failing to check purpose, sharing scope, and minimal needs of the receiving app.
+6. **Assuming data is "anonymous."** Inferred values, tokens, or aggregates may still allow re-identification in some contexts.
+7. **Using payload copies as metadata.** The data map becomes an unintended concentration point for sensitive data.
+8. **Not updating when schemas change.** An API adds a sensitive field while inventory and retention rules still use the old version.
+9. **Diagramming only the main flow.** Data continues appearing in caches, backups, logs, dead-letter queues, and test environments.
+10. **Lacking accountable people.** No one confirms why data is collected or addresses existing sources of unclear purpose.
 
-## 12. Bài tập áp dụng: xây dựng bản đồ nguồn thu thập
+## 12. Applied Exercise: Building a Collection Source Map
 
-**Bối cảnh:** Một ứng dụng đặt lịch cung cấp biểu mẫu gồm tên, email, ghi chú và thời gian hẹn. Ứng dụng dùng SDK analytics, API từ đối tác gửi cập nhật lịch, database chính, hệ thống gửi thông báo, kho phân tích, log và backup. Nhóm phát triển nói rằng “nguồn dữ liệu là database lịch hẹn”.
+**Context:** A booking app provides a form with name, email, notes, and appointment time. The app uses an analytics SDK, an API from a partner sending schedule updates, a primary database, a notification system, an analytics warehouse, logs, and backups. The development team says "the data source is the appointments database."
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Liệt kê ít nhất bốn nguồn thu thập hoặc tạo dữ liệu khác nhau, phân biệt origin và ingress point.
-2. Với từng nguồn, ghi những field chính, mục đích, chủ sở hữu, phân loại sơ bộ và nơi nhận dữ liệu.
-3. Vẽ data flow từ từng nguồn đến database, message/event, analytics, log và backup; chỉ rõ các ranh giới hệ thống.
-4. Đề xuất dữ liệu có thể bỏ khỏi biểu mẫu, SDK hoặc log nếu không cần cho mục đích xác định.
-5. Chỉ ra trường nào có thể có retention khác nhau và cách tìm các bản sao khi nhận yêu cầu xóa.
-6. Chọn ba kiểm thử có thể chứng minh mapping phản ánh hành vi thu thập thực tế.
+1. List at least four different collection or generation sources, distinguishing origin and ingress point.
+2. For each source, record main fields, purpose, owner, preliminary classification, and data destinations.
+3. Draw data flows from each source to database, messages/events, analytics, logs, and backups; clearly show system boundaries.
+4. Propose data that can be removed from the form, SDK, or logs if unneeded for defined purposes.
+5. Indicate which fields may have different retention and how to find copies when receiving a deletion request.
+6. Choose three tests that can prove the mapping reflects actual collection behavior.
 
-**Gợi ý hướng giải:** Nguồn trực tiếp là người đặt lịch qua form; nguồn tự động có thể là SDK và server telemetry; nguồn gián tiếp là API đối tác; nguồn tạo mới là trạng thái hẹn hoặc chỉ số phân tích. Không coi database là nguồn gốc ban đầu. Trường ghi chú tự do có nguy cơ chứa dữ liệu nhạy cảm ngoài dự đoán nên cần xem xét có thực sự cần không, kiểm soát nơi ghi và người xem. SDK nên giới hạn thuộc tính, log không chứa payload cá nhân, và các bản sao phải có mapping nguồn, mục đích cùng retention thích hợp.
+**Solution guidance:** The direct source is the booker via the form; automated sources may include SDK and server telemetry; indirect source is the partner API; generated sources are appointment status or analytics metrics. Do not treat the database as the original origin. The free-text notes field risks containing unexpected sensitive data, so review whether it is truly needed and control where it is written and who views it. The SDK should restrict attributes, logs must not contain personal payloads, and copies must have appropriate source mapping, purpose, and retention.
 
-**Ghi nhớ:** Xác định **nguồn thu thập** là bước mô tả *dữ liệu đến từ đâu và tại sao được nhận*, bên cạnh nơi đang lưu và đường đi tiếp theo. Khi liên kết origin, ingress point, asset, trường dữ liệu, owner, mục đích, phân loại và lineage, data map trở thành cơ sở để thu thập ít hơn, chia sẻ đúng phạm vi, che dữ liệu khi cần và xử lý retention/xóa dữ liệu xuyên suốt vòng đời.
+**Remember:** Identifying **collection sources** is the step describing *where data comes from and why it is received*, alongside where it is stored and where it goes next. Linking origin, ingress point, asset, data fields, owner, purpose, classification, and lineage turns the data map into the foundation for collecting less, sharing within scope, masking data when needed, and handling retention/deletion across the entire lifecycle.

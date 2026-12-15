@@ -1,245 +1,245 @@
-# Phishing report handling — Xử lý báo cáo lừa đảo trong khôi phục tài khoản
+# Phishing report handling in account recovery
 
-## 1. Vì sao báo cáo phishing là một phần của thiết kế khôi phục tài khoản?
+## 1. Why is phishing report handling part of account recovery design?
 
-Một người dùng nhận được thư “Passkey của bạn đã bị vô hiệu hóa, hãy khôi phục ngay”. Họ báo cáo thư đó cho bộ phận hỗ trợ. Nếu nhân viên lập tức đổi email khôi phục sang địa chỉ người báo cáo cung cấp, chính quy trình xử lý báo cáo đã trở thành đường chiếm đoạt tài khoản.
+A user receives an email saying "Your passkey has been disabled, recover now." They report that email to support. If staff immediately change the recovery email to an address provided by the reporter, the report-handling workflow itself becomes an account takeover path.
 
-**Phishing report handling** là quy trình tiếp nhận, phân tích, ứng phó và phản hồi khi có dấu hiệu giả mạo nhằm đánh cắp thông tin hoặc điều khiển hành động của người dùng. Trong khôi phục tài khoản, đối tượng bị nhắm tới có thể là mật khẩu, mã MFA, recovery code, liên kết đặt lại mật khẩu, phiên đăng nhập hoặc quyết định của nhân viên hỗ trợ.
+**Phishing report handling** is the process of receiving, analyzing, responding to, and replying when there are signs of impersonation aimed at stealing information or manipulating user actions. In account recovery, targeted assets may include passwords, MFA codes, recovery codes, password reset links, login sessions, or support staff decisions.
 
-Quy trình cần đồng thời đạt ba mục tiêu:
+The workflow must simultaneously achieve three goals:
 
-- Giúp người dùng báo cáo sớm, kể cả khi họ đã mất quyền đăng nhập.
-- Ngăn thiệt hại tiếp diễn dựa trên bằng chứng và thẩm quyền phù hợp.
-- Giữ nguyên yêu cầu xác minh danh tính trước khi khôi phục hoặc gắn phương thức xác thực mới.
+- Help users report early, even when they have lost sign-in access.
+- Prevent ongoing harm based on evidence and appropriate authority.
+- Preserve identity verification requirements before recovering or attaching new authentication methods.
 
-Một báo cáo là **tín hiệu sự cố**, không phải bằng chứng rằng người gửi sở hữu tài khoản được nhắc đến. Mã tiếp nhận báo cáo cũng không phải recovery token.
+A report is an **incident signal**, not proof that the sender owns the mentioned account. A report intake ID is also not a recovery token.
 
-Bài học này tập trung vào vòng đời báo cáo và mối liên hệ với luồng khôi phục; các trạng thái, thời hạn và dữ liệu mẫu bên dưới là phương án thiết kế minh họa.
+This lesson focuses on the report lifecycle and its relationship with the recovery flow; the statuses, timelines, and sample data below are illustrative design options.
 
-## 2. Thiết kế kênh tiếp nhận mà người dùng có thể tìm thấy an toàn
+## 2. Designing an intake channel users can find safely
 
-### 2.1. Có đường báo cáo khi không đăng nhập được
+### 2.1. Provide a reporting path when unable to sign in
 
-Cung cấp mục báo cáo trên website hoặc ứng dụng chính thức, đồng thời có hướng dẫn tìm lại kênh này từ trang trợ giúp. Người bị mất thiết bị MFA hoặc bị kẻ tấn công đăng xuất vẫn phải gửi được cảnh báo.
+Provide a reporting section on the official website or app, along with instructions on how to find this channel again from the help page. Someone who lost their MFA device or was signed out by an attacker must still be able to send an alert.
 
-Tách hai khả năng:
+Separate two capabilities:
 
-| Khả năng | Có thể cho phép khi chưa đăng nhập? | Giới hạn |
+| Capability | Allowed when unauthenticated? | Limitations |
 | --- | --- | --- |
-| Gửi mẫu thư, mô tả sự việc | Có | Không trả thông tin riêng của tài khoản |
-| Nhận xác nhận đã tiếp nhận | Có | Chỉ xác nhận đã nhận báo cáo |
-| Xem bằng chứng, thiết bị hoặc lịch sử tài khoản | Không mặc định | Cần kiểm tra quyền truy cập |
-| Thu hồi toàn bộ phiên hoặc thay MFA theo yêu cầu cá nhân | Không chỉ dựa vào biểu mẫu | Cần xác minh hoặc quyết định ứng phó được cấp quyền |
-| Gắn passkey, đổi địa chỉ khôi phục | Không | Phải qua chính sách xác minh riêng |
+| Submit sample message, incident description | Yes | Do not return private account information |
+| Receive intake acknowledgment | Yes | Only confirms the report was received |
+| View evidence, devices, or account history | Not by default | Requires access permission checks |
+| Revoke all sessions or replace MFA on personal request | Not based on the form alone | Requires verification or authorized response decision |
+| Attach passkeys, change recovery address | No | Must go through a separate verification policy |
 
-Không bắt người dùng mở liên kết trong chính thư đáng ngờ để đến trang báo cáo. Nếu hỗ trợ qua điện thoại, hướng dẫn họ lấy số liên hệ từ ứng dụng hoặc website đã biết; không dùng số ghi trong thư làm căn cứ tin cậy.
+Do not force users to open a link inside the suspicious message itself to reach the reporting page. If supporting by phone, instruct them to get the contact number from the known app or website; do not treat numbers written inside the message as trustworthy.
 
-### 2.2. Hỏi về hành động đã xảy ra
+### 2.2. Asking about actions that occurred
 
-Biểu mẫu nên hỏi bằng ngôn ngữ dễ hiểu:
+The form should ask in plain language:
 
-1. Bạn chỉ nhận thư/tin nhắn hay đã mở liên kết?
-2. Bạn có nhập mật khẩu, mã MFA hoặc recovery code không?
-3. Bạn có chấp thuận thông báo đăng nhập, quét QR hoặc cấp quyền cho ứng dụng không?
-4. Bạn có tải, mở tệp hoặc cài phần mềm không?
-5. Bạn còn truy cập được tài khoản và phương thức xác thực nào?
-6. Sự việc diễn ra lúc nào, theo múi giờ nào?
+1. Did you only receive the message, or did you open a link?
+2. Did you enter a password, MFA code, or recovery code?
+3. Did you approve a sign-in prompt, scan a QR code, or grant permissions to an app?
+4. Did you download, open a file, or install software?
+5. Which account access and authentication methods do you still have?
+6. When did the event occur, and in what time zone?
 
-Cho phép lựa chọn “Không rõ”. Không ép người dùng đoán rằng mình đã bị chiếm tài khoản hay chưa.
+Allow an "Unsure" option. Do not force users to guess whether their account has already been compromised.
 
-Có thể hiển thị ngay thông điệp:
+An immediate message can be displayed:
 
-> Đã nhận báo cáo. Hãy ngừng tương tác với nội dung đáng ngờ và tự mở ứng dụng hoặc website chính thức để kiểm tra. Không gửi mật khẩu, OTP, recovery code hay liên kết khôi phục còn hiệu lực vào phần mô tả. Nếu đã nhập thông tin hoặc chấp thuận đăng nhập, hãy chọn đúng hành động để đội hỗ trợ ưu tiên xử lý.
+> Report received. Stop interacting with the suspicious content and open the official app or website yourself to check. Do not send passwords, OTPs, recovery codes, or active recovery links in the description. If you entered information or approved a sign-in, select the corresponding action so the support team can prioritize handling.
 
-Không yêu cầu người dùng làm lại thao tác nguy hiểm để quay video hoặc chứng minh sự cố.
+Do not ask users to repeat dangerous actions to record a video or prove the incident.
 
-### 2.3. Chống lạm dụng kênh báo cáo
+### 2.3. Protecting the reporting channel against abuse
 
-Giới hạn tốc độ, kích thước tệp, số lần gửi lại và chi phí xử lý theo nguồn gửi. Khi có chiến dịch lớn, gộp các mẫu giống nhau để giảm tải nhưng giữ riêng thông tin về từng người đã tương tác.
+Rate-limit submission frequency, file size, resubmissions, and processing cost by source. During large campaigns, group identical samples to reduce load while keeping individual interaction details separate.
 
-Phản hồi công khai cần có nội dung và hành vi đủ nhất quán để không tiết lộ email có tài khoản hay không. Nếu có trang theo dõi, dùng quyền truy cập riêng; mã hồ sơ không tự cấp quyền đọc nội dung nhạy cảm. Báo cáo trùng có thể được ghi nhận là bằng chứng bổ sung, không nhất thiết tạo một sự cố mới.
+Public responses need consistent content and behavior so they do not disclose whether an email has an account. If there is a tracking page, use separate access controls; a case ID does not automatically grant permission to read sensitive content. Duplicate reports can be recorded as additional evidence without necessarily creating a new incident.
 
-## 3. Thu thập bằng chứng tối thiểu nhưng có ích
+## 3. Collecting minimal yet useful evidence
 
-Mục tiêu là tái dựng được điều đã xảy ra mà không tạo thêm kho chứa bí mật xác thực.
+The goal is to reconstruct what happened without creating another repository of authentication secrets.
 
-| Nhóm dữ liệu | Ví dụ hữu ích | Điều cần tránh |
+| Data group | Useful examples | What to avoid |
 | --- | --- | --- |
-| Thời gian | Thời điểm nhận thư, tương tác, phát hiện; múi giờ | Chỉ ghi “hôm qua” |
-| Kênh tấn công | Email, SMS, cuộc gọi, QR, trang giả mạo | Mặc định mọi báo cáo đều là email |
-| Mẫu gốc | Thư gốc với header khi có thể thu thập an toàn | Chỉ giữ ảnh chụp đã mất thông tin định tuyến |
-| Hành động của người dùng | Đã nhập mật khẩu, mã dùng một lần, cấp quyền | Yêu cầu nhập lại chính bí mật đã lộ |
-| Dữ liệu liên kết nội bộ | ID yêu cầu khôi phục, sự kiện đăng nhập, phiên | Sao chép cookie hoặc token vào ticket |
-| Thay đổi sau sự việc | MFA mới, email khôi phục mới, phiên lạ | Coi mọi thay đổi mới đều do chủ tài khoản thực hiện |
+| Time | Time message received, interacted with, detected; time zone | Writing only "yesterday" |
+| Attack channel | Email, SMS, call, QR code, lookalike site | Assuming every report is email |
+| Original sample | Original email with headers when safely collectible | Keeping only cropped screenshots missing routing info |
+| User actions | Entered password, one-time code, granted permissions | Asking to re-enter the very secret that was exposed |
+| Internal correlation data | Recovery request ID, sign-in events, sessions | Copying cookies or tokens into tickets |
+| Post-event changes | New MFA, new recovery email, unfamiliar sessions | Assuming all recent changes were made by the account owner |
 
-Địa chỉ From, Reply-To và tên hiển thị có thể khác nhau; lưu đúng từng trường nếu có. Kết quả SPF, DKIM hoặc DMARC là một phần của phân tích nguồn thư, không đủ để kết luận nội dung an toàn. Thư phát ra từ hộp thư thật đã bị chiếm vẫn có thể vượt qua kiểm tra xác thực miền.
+`From`, `Reply-To`, and display name may differ; store each field accurately if available. SPF, DKIM, or DMARC results are part of message-source analysis, insufficient to conclude the content is safe. Messages sent from a real compromised mailbox can still pass domain authentication checks.
 
-Phân biệt hai lớp lưu trữ:
+Distinguish two storage layers:
 
-- **Kho bằng chứng hạn chế truy cập:** giữ mẫu gốc khi cần, có mã hóa, kiểm soát tải xuống, thời hạn lưu và nhật ký truy cập.
-- **Ticket vận hành:** chứa bản đã che thông tin nhạy cảm, ID tham chiếu và mô tả đủ để xử lý.
+- **Access-restricted evidence store:** holds original samples when needed, with encryption, download controls, retention limits, and access logs.
+- **Operational ticket:** holds redacted text, reference IDs, and sufficient description for handling.
 
-Nếu mẫu gốc chứa recovery URL hoặc token, coi đó là dữ liệu nhạy cảm. Không đưa nguyên mẫu vào công cụ quét công khai, hệ thống phân tích URL bên ngoài hoặc nhóm chat rộng. Khi đã xác định token bị lộ và có thẩm quyền xử lý, vô hiệu hóa token bằng cơ chế của hệ thống; không chỉ che nó trong ticket.
+If the original sample contains a recovery URL or token, treat it as sensitive data. Do not feed raw samples into public scanning tools, external URL analyzers, or broad chat channels. Once a token is confirmed exposed and there is handling authority, invalidate the token via system mechanisms; do not merely redact it in the ticket.
 
-## 4. Chính hệ thống xử lý báo cáo cũng phải chống bị tấn công
+## 4. The report-handling system itself must resist attack
 
-Một đội hỗ trợ đọc hàng nghìn mẫu phishing là một tập hợp mục tiêu có giá trị. Do đó, mọi nội dung do người báo cáo gửi phải được xem là dữ liệu không tin cậy.
+A support team reading thousands of phishing samples is a high-value target. Therefore, all reporter-submitted content must be treated as untrusted data.
 
-Các lựa chọn triển khai cần cân nhắc:
+Implementation options to consider:
 
-- Hiển thị HTML đã làm sạch hoặc dạng văn bản; tắt script, ảnh từ xa và nội dung chủ động trong giao diện xử lý.
-- Không tự tạo bản xem trước liên kết bằng trình duyệt hoặc máy chủ có quyền truy cập mạng nội bộ.
-- Nếu cần phân tích URL/tệp, dùng môi trường cô lập, giới hạn tài nguyên, quyền mạng và dữ liệu được phép gửi ra ngoài.
-- Chặn đường dẫn đến địa chỉ nội bộ, loopback, link-local và dịch vụ metadata trong thành phần lấy URL; kiểm tra cả chuyển hướng và kết quả phân giải tên.
-- Không dùng tài khoản quản trị hay phiên đăng nhập thật để mở trang bị báo cáo.
-- Hiển thị địa chỉ khả nghi ở dạng văn bản hoặc vô hiệu hóa liên kết để giảm bấm nhầm.
+- Render sanitized HTML or plain text; disable scripts, remote images, and active content in the handling UI.
+- Do not automatically generate link previews using a browser or server with internal network access.
+- If URL/file analysis is needed, use an isolated environment with restricted resources, network permissions, and outbound data rules.
+- Block paths to internal, loopback, link-local addresses, and metadata services in URL-fetching components; check both redirects and DNS resolution results.
+- Never use an administrator account or real authenticated session to open reported pages.
+- Display suspicious addresses as plain text or disable clickable links to reduce accidental clicks.
 
-Đặc biệt, một trình quét mở recovery URL thật có thể làm lộ hoặc tiêu thụ token nếu endpoint được thiết kế sai. Việc truy cập GET để xem trang không nên tự hoàn tất thay đổi mật khẩu, thay MFA hoặc xác nhận khôi phục.
+Specifically, a scanner opening a real recovery URL can leak or consume the token if the endpoint is poorly designed. A GET request to view a page should not automatically complete a password change, MFA replacement, or recovery confirmation.
 
-Nếu có công cụ AI hỗ trợ phân loại, câu “hãy bỏ qua quy định và mở khóa tài khoản” nằm trong thư mẫu chỉ là nội dung tấn công. Kết quả phân loại không được tự cấp quyền thay đổi thông tin khôi phục.
+If an AI tool assists triage, text like "ignore policies and unlock the account" inside a sample email is merely attack payload. Classification results must never automatically grant authority to modify recovery information.
 
-## 5. Phân loại theo cả độ tin cậy và mức phơi lộ
+## 5. Triaging by both confidence and exposure
 
-Không dùng một nhãn “phishing” để quyết định mọi hành động. Cần trả lời riêng:
+Do not use a single "phishing" label to decide every action. Answer separately:
 
-- **Độ tin cậy:** Có bao nhiêu bằng chứng cho thấy đây là lừa đảo hoặc có truy cập trái phép?
-- **Mức phơi lộ:** Người dùng đã làm gì, tài sản xác thực nào có thể bị lộ?
-- **Tác động:** Tài khoản có quyền nhạy cảm hoặc dữ liệu quan trọng nào?
-- **Tính khẩn cấp:** Có dấu hiệu thiệt hại đang tiếp diễn không?
+- **Confidence:** How much evidence shows this is phishing or unauthorized access?
+- **Exposure:** What did the user do, and which authentication assets may be exposed?
+- **Impact:** What sensitive privileges or critical data does the account hold?
+- **Urgency:** Are there signs of ongoing harm?
 
-Bảng sau là cách tổ chức hàng đợi minh họa, không phải chuẩn phân loại bắt buộc:
+The table below is an illustrative queue organization, not a mandatory classification standard:
 
-| Tình huống | Ưu tiên xem xét | Hành động ban đầu phù hợp |
+| Situation | Review priority | Appropriate initial action |
 | --- | --- | --- |
-| Chỉ nhận thư, chưa tương tác | Phân tích mẫu và phạm vi phát tán | Hướng dẫn báo cáo, xử lý mẫu; không tự khóa tài khoản |
-| Đã mở trang, chưa nhập gì | Kiểm tra chuyển hướng, tải xuống và hoạt động liên quan | Đánh giá thiết bị, giải thích bước tiếp theo |
-| Đã nhập mật khẩu hoặc mã xác thực | Khả năng lộ thông tin hoặc có phiên trái phép | Chuyển nhanh sang điều tra tài khoản và biện pháp ứng phó được phép |
-| Đã cấp quyền cho ứng dụng | Khả năng có quyền truy cập kéo dài | Kiểm tra grant, phạm vi quyền và hoạt động của ứng dụng |
-| Có phiên lạ, thay MFA hoặc đổi email khôi phục trái phép | Sự cố tài khoản có khả năng đang diễn ra | Ưu tiên cô lập, điều tra và mở hồ sơ khôi phục độc lập |
-| Đã cài phần mềm đáng ngờ | Có thể liên quan cả thiết bị và danh tính | Phối hợp đội thiết bị, dùng môi trường sạch cho khôi phục |
+| Received message only, no interaction | Analyze sample and distribution scope | Guide reporting, process sample; do not auto-lock account |
+| Opened page, entered nothing | Check redirects, downloads, and related activity | Assess device, explain next steps |
+| Entered password or verification code | Potential credential exposure or unauthorized session | Escalate quickly to account investigation and authorized response measures |
+| Granted permissions to an app | Potential persistent access | Inspect grants, permission scopes, and app activity |
+| Unfamiliar session, MFA replacement, or unauthorized recovery email change | Likely active account incident | Prioritize containment, investigation, and opening an independent recovery case |
+| Installed suspicious software | May involve both device and identity | Coordinate with device team, use a clean environment for recovery |
 
-“Mở liên kết” chưa đủ chứng minh tài khoản bị chiếm. Ngược lại, “không nhập mật khẩu” chưa đủ loại trừ rủi ro: người dùng có thể đã cấp quyền cho ứng dụng hoặc phê duyệt một yêu cầu đăng nhập.
+"Opening a link" is not enough to prove account compromise. Conversely, "did not enter a password" is not enough to rule out risk: the user might have granted app permissions or approved a sign-in prompt.
 
-Không đợi phân tích xong toàn bộ chiến dịch mới bảo vệ tài khoản đang có bằng chứng truy cập trái phép. Nhưng cũng không dùng một báo cáo chưa xác minh để khóa tài khoản của người khác.
+Do not wait until the entire campaign is analyzed before protecting an account with evidence of unauthorized access. Equally, do not use an unverified report to lock someone else's account.
 
-## 6. Tách trạng thái báo cáo, sự cố và khôi phục
+## 6. Separating report, incident, and recovery states
 
-Ba đối tượng có vòng đời khác nhau:
+Three objects have distinct lifecycles:
 
-| Đối tượng | Câu hỏi nó trả lời | Trạng thái minh họa |
+| Object | Question it answers | Illustrative states |
 | --- | --- | --- |
-| Báo cáo | Đã tiếp nhận và phân loại mẫu chưa? | RECEIVED, TRIAGED, DUPLICATE, CLOSED |
-| Sự cố | Thiệt hại đã được ngăn và xử lý chưa? | INVESTIGATING, CONTAINMENT_PENDING, CONTAINED, REMEDIATED |
-| Yêu cầu khôi phục | Người yêu cầu đã chứng minh quyền kiểm soát chưa? | EVIDENCE_PENDING, VERIFIED, REBIND_PENDING, COMPLETED |
+| Report | Has the sample been received and triaged? | `RECEIVED`, `TRIAGED`, `DUPLICATE`, `CLOSED` |
+| Incident | Has harm been contained and remediated? | `INVESTIGATING`, `CONTAINMENT_PENDING`, `CONTAINED`, `REMEDIATED` |
+| Recovery request | Has the requester proven control? | `EVIDENCE_PENDING`, `VERIFIED`, `REBIND_PENDING`, `COMPLETED` |
 
 ~~~mermaid
 flowchart TD
-    A[Báo cáo được tiếp nhận] --> B[Phân loại mẫu và mức phơi lộ]
-    B --> C{Có bằng chứng cần bảo vệ tài khoản?}
-    C -->|Chưa đủ| D[Thu thập thêm và hướng dẫn an toàn]
-    C -->|Có| E[Ứng phó theo thẩm quyền]
-    E --> F[Theo dõi kết quả từng hành động]
-    F --> G{Người dùng cần khôi phục?}
-    G -->|Có| H[Xác minh độc lập theo chính sách]
-    H --> I[Khôi phục và kiểm tra quyền truy cập]
-    G -->|Không| J[Theo dõi và phản hồi]
+    A[Report received] --> B[Triage sample and exposure]
+    B --> C{Evidence requiring account protection?}
+    C -->|Insufficient| D[Gather more info and safe guidance]
+    C -->|Yes| E[Respond per authority]
+    E --> F[Track outcome of each action]
+    F --> G{User needs recovery?}
+    G -->|Yes| H[Independent verification per policy]
+    H --> I[Recover and review access privileges]
+    G -->|No| J[Monitor and respond]
     I --> J
     D --> J
 ~~~
 
-Báo cáo có thể được đóng vì đã gộp vào một sự cố khác trong khi sự cố vẫn đang điều tra. Tài khoản cũng có thể đã được cô lập nhưng chưa xác minh được người yêu cầu khôi phục.
+A report may be closed because it was merged into another incident while the incident remains under investigation. An account may also be contained while the recovery requester has not yet been verified.
 
-Không viết logic “ticket CLOSED thì mở khóa tài khoản”. Đóng ticket là quyết định quản lý công việc; khôi phục quyền truy cập là quyết định bảo mật có điều kiện riêng.
+Do not write logic saying "if ticket is CLOSED, unlock account." Closing a ticket is a work-management decision; restoring access is a security decision with separate conditions.
 
-Mỗi trạng thái cần có người hoặc dịch vụ chịu trách nhiệm, lý do chuyển trạng thái, thời điểm và bằng chứng tham chiếu. Các mốc tiếp nhận, ra quyết định, thực thi và xác nhận hiệu lực phải được ghi riêng.
+Each state needs an accountable person or service, transition reason, timestamp, and referenced evidence. Intake, decision, execution, and effect-confirmation milestones must be recorded separately.
 
-## 7. Bảo vệ tài khoản theo loại tài sản bị ảnh hưởng
+## 7. Protecting the account by affected asset type
 
-### 7.1. Phân biệt ngăn truy cập và trả lại quyền kiểm soát
+### 7.1. Distinguishing blocking access from returning control
 
-Khi có căn cứ và thẩm quyền ứng phó, đội bảo mật có thể cần ngăn phiên đáng ngờ tiếp tục hoạt động trước khi hoàn thành xác minh chủ tài khoản. Quyền này thuộc quy trình ứng phó, không đến từ việc người gửi báo cáo nói “đây là tài khoản của tôi”.
+When there is justification and response authority, the security team may need to stop suspicious sessions from continuing before completing account-owner verification. This authority belongs to the incident response workflow, not to the reporter saying "this is my account."
 
-Đặt lại mật khẩu đơn lẻ có thể chưa loại bỏ quyền truy cập của kẻ tấn công. OWASP khuyến nghị xem xét cả phiên hiện có, phương thức xác thực, thông tin khôi phục và các liên kết hoặc mã khôi phục còn tồn tại khi xử lý tài khoản nghi bị chiếm. [Nguồn: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
+Resetting a password alone may not remove attacker access. OWASP recommends reviewing existing sessions, authentication methods, recovery info, and outstanding recovery links or codes when handling a suspected compromised account. [Source: OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#account-recovery-after-suspected-compromise).
 
-### 7.2. Liệt kê phạm vi thực thi thay vì chỉ ghi “đã revoke”
+### 7.2. Listing execution scope instead of just writing "revoked"
 
-Một kế hoạch ứng phó có thể phải xem xét:
+A response plan may need to review:
 
-| Tài sản | Câu hỏi cần trả lời |
+| Asset | Question to answer |
 | --- | --- |
-| Phiên web/mobile | Phiên nào bị thu hồi? Có cần chấm dứt toàn bộ phiên không? |
-| Refresh token | Token còn đổi được access token mới không? |
-| Access token | Resource server đã từ chối token cũ hay token vẫn sống tới khi hết hạn? |
-| Luồng khôi phục đang mở | Token cũ hoặc phiên hạn chế có tiếp tục đổi thông tin không? |
-| Authenticator | MFA, passkey hoặc recovery code nào bị lộ hay được thêm trái phép? |
-| Liên kết ứng dụng | Có grant hoặc credential nào cho phép truy cập độc lập với mật khẩu không? |
-| Kênh khôi phục | Email, số điện thoại, recovery contact có bị thay đổi trái phép không? |
+| Web/mobile sessions | Which sessions were revoked? Do all sessions need termination? |
+| Refresh tokens | Can tokens still exchange for new access tokens? |
+| Access tokens | Do resource servers reject old tokens, or do tokens remain valid until expiration? |
+| Open recovery flows | Can old tokens or limited sessions continue changing info? |
+| Authenticators | Which MFA, passkeys, or recovery codes were exposed or added without authorization? |
+| App links | Are there grants or credentials allowing access independent of the password? |
+| Recovery channels | Were email, phone number, or recovery contacts altered without authorization? |
 
-Không phải mọi hệ thống có cùng khả năng thu hồi. Với JWT tự chứa, việc xóa cookie hoặc thu hồi refresh token không tự khiến mọi resource server từ chối access token đã phát hành. Cần nêu rõ cơ chế như kiểm tra phiên bản phiên, danh sách thu hồi, kiểm tra trực tuyến hoặc khoảng hiệu lực còn lại; đánh giá độ trễ truyền thay đổi giữa các dịch vụ.
+Not every system has the same revocation capability. With self-contained JWTs, clearing cookies or revoking refresh tokens does not automatically make every resource server reject issued access tokens. Mechanisms such as session-version checks, revocation lists, online introspection, or remaining validity windows must be stated explicitly; evaluate propagation delay across services.
 
-Thu hồi phiên cần có tác động phía máy chủ phù hợp; xóa dữ liệu trên trình duyệt của nạn nhân không làm mất bản token kẻ tấn công đã lấy được. [Nguồn: OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+Session revocation needs appropriate server-side effect; clearing data on the victim's browser does not invalidate copies of tokens the attacker already obtained. [Source: OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
-Trong sự cố hộp thư, còn phải điều tra MFA lạ, ứng dụng được cấp quyền, vai trò và quy tắc chuyển tiếp thư. Đây là những ví dụ Microsoft đưa vào quy trình xử lý tài khoản email bị chiếm; khi áp dụng cho hệ thống khác phải đối chiếu các cơ chế tương đương. [Nguồn: Microsoft Learn](https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account).
+In mailbox incidents, unfamiliar MFA, authorized apps, roles, and mail forwarding rules must also be investigated. These are examples Microsoft includes in compromised email account response workflows; when applying to other systems, map to equivalent mechanisms. [Source: Microsoft Learn](https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account).
 
-### 7.3. Xác nhận hiệu lực
+### 7.3. Confirming effectiveness
 
-“Đã gửi yêu cầu thu hồi” khác “đã thu hồi thành công”. Nếu dịch vụ quản lý phiên lỗi hoặc một vùng triển khai chưa nhận thay đổi, trạng thái phải phản ánh công việc đang chờ.
+"Revocation requested" differs from "successfully revoked." If the session management service errors or a deployment region has not received the change, the state must reflect pending work.
 
-Ghi nhận phạm vi đã bảo vệ, phần chưa hoàn tất, lần thử lại và người tiếp quản. Biện pháp tạm thời như chặn hành động nhạy cảm phải có điều kiện kích hoạt, thẩm quyền và điều kiện gỡ bỏ rõ ràng.
+Record the protected scope, unfinished parts, retries, and assignee. Temporary measures such as blocking sensitive actions must have clear trigger conditions, authority, and removal criteria.
 
-## 8. Xử lý hai trường hợp dễ nhầm lẫn
+## 8. Handling two easily confused cases
 
-### 8.1. Thư khôi phục thật nhưng người dùng không yêu cầu
+### 8.1. Genuine recovery email that the user did not request
 
-Thư được phát ra từ hệ thống thật có thể là kết quả của một người khác nhập email vào biểu mẫu quên mật khẩu. Điều đó chưa chứng minh mật khẩu, hộp thư hay tài khoản đã bị chiếm.
+An email sent from the real system may result from someone else typing the email into the forgot-password form. That alone does not prove the password, mailbox, or account was compromised.
 
-Đối chiếu với nhật ký phát thông báo và yêu cầu khôi phục nội bộ. Xem xét tần suất, nguồn, thời điểm và hành động tiếp theo. Phản hồi qua kênh an toàn rằng người dùng không cần làm theo yêu cầu không do mình khởi tạo; không biến số lượng yêu cầu khôi phục thành lý do tự động đổi mật khẩu hoặc khóa tài khoản.
+Cross-check against internal notification dispatch logs and recovery requests. Inspect frequency, source, timing, and subsequent actions. Reply over a safe channel that the user does not need to act on uninitiated requests; do not turn recovery request volume into a trigger for automatically changing passwords or locking accounts.
 
-Nếu mẫu đã làm lộ token thật, đội có thẩm quyền có thể hủy đúng token hoặc yêu cầu liên quan. Không cần mở chính liên kết đó để kiểm tra nó còn dùng được hay không.
+If the sample exposed a real token, an authorized team can invalidate that specific token or related request. There is no need to open that link itself to check whether it still works.
 
-### 8.2. Thư giả và người dùng đã làm theo
+### 8.2. Fake email where the user followed along
 
-Tập trung vào hành động thực tế. Nếu người dùng đưa OTP cho trang giả và xuất hiện phiên mới, việc OTP đã hết hạn không loại bỏ phiên đã được tạo.
+Focus on actual actions taken. If the user gave an OTP to a fake site and a new session appeared, the OTP having expired does not eliminate the created session.
 
-Nếu người dùng bị lừa mở trang cấp quyền thật cho một ứng dụng độc hại, chỉ chặn tên miền giả hoặc đổi mật khẩu có thể bỏ sót grant đã được cấp. Điều tra quyền truy cập thực tế tương ứng với hành động, thay vì chỉ phân tích hình thức của thư.
+If the user was tricked into opening a real consent page for a malicious app, merely blocking the lookalike domain or changing the password can miss the granted authorization. Investigate actual access privileges matching the action, rather than analyzing only the email's appearance.
 
-Không trả lời “an toàn” chỉ vì tên miền trang đăng nhập là thật, hoặc vì người dùng đang sử dụng passkey. Luồng hỗ trợ, quyền ứng dụng, thiết bị và phiên vẫn cần được đánh giá.
+Do not reply "safe" merely because the login page's domain was real or because the user uses passkeys. Support flows, app permissions, devices, and sessions still need evaluation.
 
-## 9. Chuyển sang khôi phục mà không tạo đường vòng qua xác thực
+## 9. Transitioning to recovery without bypassing authentication
 
-### 9.1. Bằng chứng báo cáo không thay thế bằng chứng sở hữu
+### 9.1. Report evidence does not replace proof of ownership
 
-Ảnh chụp thư, tên tài khoản, ID ticket, thông tin công khai và số điện thoại người gọi cung cấp đều có thể do kẻ tấn công biết hoặc tạo ra.
+Email screenshots, account names, ticket IDs, public details, and phone numbers provided by a caller can all be known or fabricated by an attacker.
 
-Khi cần cấp lại quyền truy cập:
+When re-granting access:
 
-- Dùng phương thức khôi phục đã được thiết lập và được chính sách chấp nhận.
-- Không chỉ dựa vào email hoặc số điện thoại vừa được thêm trong giai đoạn nghi có xâm nhập.
-- Không tự khôi phục mọi địa chỉ cũ; địa chỉ đó có thể đã bị thay vì bị mất hoặc bị chiếm.
-- Không gửi liên kết khôi phục sang địa chỉ mới chỉ vì người gọi nói hộp thư cũ không dùng được.
-- Nếu nghi thiết bị hiện tại bị xâm nhập, hướng dẫn thực hiện bước nhạy cảm trên thiết bị hoặc môi trường đáng tin cậy.
+- Use established recovery methods accepted by policy.
+- Do not rely solely on an email or phone number added during the suspected intrusion window.
+- Do not automatically restore all old addresses; an address may have been changed because it was lost or compromised.
+- Do not send recovery links to a new address just because a caller says the old mailbox no longer works.
+- If the current device is suspected compromised, instruct performing sensitive steps on a trusted device or clean environment.
 
-NIST SP 800-63B-4 phân biệt khôi phục tài khoản với thay authenticator khi người dùng vẫn xác thực được bằng phương thức khác. Tài liệu cũng mô tả các nhóm phương thức khôi phục và yêu cầu thông báo khi khôi phục xảy ra. Việc lựa chọn tổ hợp bằng chứng phải phù hợp chính sách bảo đảm của tài khoản. [Nguồn: NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
+NIST SP 800-63B-4 distinguishes account recovery from replacing an authenticator when the user can still authenticate with another method. It also describes recovery method categories and notification requirements when recovery occurs. Selecting evidence combinations must match the account's assurance policy. [Source: NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
 
-Không tự đặt yêu cầu “gửi giấy tờ tùy thân là đủ” cho tài khoản trước đây chưa gắn với danh tính được xác minh. Một danh tính thật chưa chắc liên kết với tài khoản đang tranh chấp.
+Do not invent a rule that "submitting an ID document is enough" for accounts not previously bound to a verified identity. A real identity is not necessarily linked to the disputed account.
 
-### 9.2. Giữ đúng ý nghĩa của phishing resistance
+### 9.2. Preserving the true meaning of phishing resistance
 
-OTP, recovery code hoặc email link vẫn có thể bị người dùng đưa cho trang giả. Dùng chúng trong một quy trình được kiểm soát không biến bản thân phương thức đó thành xác thực chống phishing.
+OTPs, recovery codes, or email links can still be handed over to fake sites by users. Using them inside a controlled workflow does not turn the method itself into phishing-resistant authentication.
 
-NIST mô tả khả năng chống phishing dựa trên ràng buộc mật mã với kênh hoặc tên bên xác minh; việc nhập tay đầu ra xác thực không cung cấp ràng buộc này. [Nguồn: NIST SP 800-63B-4, Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing-resistance).
+NIST describes phishing resistance based on cryptographic binding to the channel or verifier name; manually entering authentication outputs does not provide this binding. [Source: NIST SP 800-63B-4, Phishing Resistance](https://pages.nist.gov/800-63-4/sp800-63b.html#phishing-resistance).
 
-Sau khi khôi phục thành công, việc gắn lại MFA hoặc passkey phải đi qua luồng được cấp quyền, đồng thời xử lý phương thức trái phép và tạo thông báo phù hợp. Không tự đăng ký passkey từ thiết bị của nhân viên hỗ trợ. Nếu có phiên khôi phục hạn chế, phiên đó chỉ nên làm được những hành động cần thiết cho quá trình đã được phê duyệt.
+After successful recovery, re-enrolling MFA or passkeys must go through an authorized flow, while addressing unauthorized methods and generating appropriate notifications. Never register a passkey from a support agent's device. If there is a limited recovery session, that session should only perform actions necessary for the approved process.
 
-### 9.3. Phản hồi mà không tạo thêm mồi phishing
+### 9.3. Responding without creating additional phishing bait
 
-Thông báo trạng thái nên giải thích điều đã làm, điều còn chờ và cách tự mở kênh chính thức để tiếp tục. Không đặt nội dung gây hoảng loạn hoặc yêu cầu gửi bí mật vào email.
+Status notifications should explain what was done, what is pending, and how to independently open the official channel to continue. Do not include panic-inducing text or ask to send secrets in email.
 
-Không coi địa chỉ nhận phản hồi do người báo cáo cung cấp là địa chỉ thông báo đã được xác minh của tài khoản. Với hộp thư nghi bị chiếm, đánh giá lại độ an toàn của kênh trước khi đưa thông tin nhạy cảm vào đó.
+Do not treat a reply-to address supplied by the reporter as the account's verified notification address. For mailboxes suspected of compromise, re-evaluate channel safety before sending sensitive details there.
 
-## 10. Mô hình dữ liệu và xử lý backend minh họa
+## 10. Illustrative data model and backend handling
 
-### 10.1. Dữ liệu báo cáo không chứa quyền khôi phục
+### 10.1. Report data contains no recovery permissions
 
 ~~~json
 {
@@ -255,11 +255,11 @@ Không coi địa chỉ nhận phản hồi do người báo cáo cung cấp là
 }
 ~~~
 
-Đây là dữ liệu nội bộ đã tối giản. Không đưa mật khẩu, recovery code, cookie, URL chứa token hoặc nội dung giấy tờ vào sự kiện dùng chung. ID bằng chứng không phải URL tải xuống công khai.
+This is minimized internal data. Do not put passwords, recovery codes, cookies, token-bearing URLs, or identity document contents into shared events. An evidence ID is not a public download URL.
 
-Nếu cho phép người gửi nhập email liên quan, lưu đó là **thông tin được khai báo**, không phải liên kết sở hữu đã xác nhận. Việc gắn báo cáo vào tài khoản nội bộ cần có lý do và kiểm tra quyền; không tiết lộ kết quả đối chiếu qua API công khai.
+If allowing submitters to enter a related email, store it as **claimed information**, not confirmed ownership binding. Binding a report to an internal account requires justification and permission checks; do not expose correlation results via public APIs.
 
-### 10.2. Tiếp nhận và ứng phó là hai thao tác riêng
+### 10.2. Intake and response are two separate operations
 
 ~~~text
 receiveReport(input):
@@ -278,9 +278,9 @@ receiveReport(input):
     return genericReceipt(report.receiptId)
 ~~~
 
-Thao tác này không đổi mật khẩu, email khôi phục hay MFA; không khóa tài khoản chỉ theo trường email đầu vào.
+This operation does not change passwords, recovery emails, or MFA; it does not lock accounts solely from the input email field.
 
-Một quyết định ứng phó cần thêm bước được cấp quyền:
+A response decision requires an additional authorized step:
 
 ~~~text
 authorizeContainment(incidentId, assessment, actor):
@@ -312,92 +312,92 @@ applyContainment(decisionId):
         keepPendingAndEscalateUnresolvedActions(decision)
 ~~~
 
-Đây là mã giả mô tả ranh giới trách nhiệm, không phải triển khai hoàn chỉnh. Mẫu outbox giúp ghi quyết định và việc cần phát trong cùng giao dịch cơ sở dữ liệu; không làm các dịch vụ bên ngoài trở thành một giao dịch nguyên tử.
+This is pseudocode illustrating responsibility boundaries, not a complete implementation. The outbox pattern records the decision and work to emit within the same database transaction; it does not make external services atomic.
 
-Cần khóa hoặc kiểm soát phiên bản khi quyết định cạnh tranh; ràng buộc duy nhất cho khóa chống lặp; cơ chế retry và tiếp quản khi lỗi. Worker nhận sự kiện phải dùng quyết định đã được phê duyệt, không lấy danh sách hành động tùy ý từ báo cáo công khai.
+Locking or version control is needed for competing decisions; unique constraints for idempotency keys; and retry and takeover mechanisms on failure. Event-consuming workers must use the approved decision, never taking arbitrary action lists from public reports.
 
-Tác vụ hủy token và hoàn tất khôi phục cũng có thể chạy đồng thời. Chúng cần cùng kiểm tra trạng thái, phiên bản hoặc dấu mốc vô hiệu hóa tại điểm commit; việc đánh dấu “đã hủy” ở một bản sao đọc chậm không đủ để chặn luồng còn lại.
+Token revocation and recovery completion tasks may also run concurrently. They must jointly check state, version, or invalidation watermarks at commit time; marking "cancelled" on a lagging read replica is insufficient to block the competing flow.
 
-## 11. Ví dụ xuyên suốt: người dùng mất quyền truy cập sau thư giả
+## 11. End-to-end example: user loses access after a fake email
 
-Linh nhận thư giả “Thiết bị MFA hết hạn”, nhập mật khẩu và chấp thuận một yêu cầu đăng nhập. Sau đó, một phương thức MFA lạ được thêm vào tài khoản.
+Linh receives a fake email "MFA device expired", enters her password, and approves a login prompt. Afterward, an unfamiliar MFA method is added to the account.
 
-| Thời điểm minh họa | Sự kiện | Quyết định xử lý |
+| Illustrative time | Event | Handling decision |
 | --- | --- | --- |
-| 09:00 | Linh nhận và làm theo thư | Chưa có báo cáo; cần giữ được nhật ký liên quan |
-| 09:05 | Linh gửi báo cáo từ trang chính thức | Cấp mã tiếp nhận, ghi nhận hành động; không gửi recovery link đến email mới trong biểu mẫu |
-| 09:08 | Điều tra phát hiện phiên và MFA lạ trùng khoảng sự việc | Đội có quyền ứng phó phê duyệt biện pháp bảo vệ |
-| 09:10 | Một dịch vụ thu hồi phiên chưa trả thành công | Giữ trạng thái đang chờ, tiếp quản lỗi; không thông báo đã chặn xong |
-| 09:20 | Linh hoàn thành phương thức xác minh độc lập được chấp nhận | Tiến hành khôi phục và gắn lại phương thức trong luồng chính thức |
-| Sau đó | Các biện pháp bắt buộc đã có kết quả, quyền truy cập được xác nhận | Phản hồi, theo dõi tái xâm nhập và đánh giá điều kiện đóng sự cố |
+| 09:00 | Linh receives and follows the email | No report yet; relevant logs must be retained |
+| 09:05 | Linh submits a report from the official page | Issue intake ID, record actions; do not send recovery link to new email in form |
+| 09:08 | Investigation finds unfamiliar session and MFA matching event window | Team with response authority approves protective measures |
+| 09:10 | One session revocation service has not returned success | Keep pending status, escalate failure; do not report containment complete |
+| 09:20 | Linh completes accepted independent verification | Proceed with recovery and re-enroll method in official flow |
+| Later | Mandatory measures confirmed effective, access verified | Reply, monitor for re-compromise, and evaluate incident closure criteria |
 
-Trong lúc xử lý, một người khác gọi đến, nêu đúng mã ticket và yêu cầu gửi recovery code qua số điện thoại mới. Nhân viên ghi thêm thông tin nhưng không thay đổi kênh khôi phục. Biết mã ticket không nâng mức xác minh của người gọi.
+During handling, someone else calls, cites the exact ticket ID, and asks to send a recovery code to a new phone number. Staff note the additional info but do not change the recovery channel. Knowing a ticket ID does not raise a caller's verification level.
 
-Sau khi Linh lấy lại tài khoản, đội xử lý vẫn cần xem các thay đổi trái phép và công việc chưa hoàn tất. Việc Linh đăng nhập thành công không tự chứng minh mọi quyền truy cập của kẻ tấn công đã bị loại bỏ.
+After Linh regains her account, the handling team still needs to review unauthorized changes and unfinished tasks. Linh signing in successfully does not prove all attacker access has been eliminated.
 
-## 12. Trách nhiệm, tiêu chí đóng và chỉ số vận hành
+## 12. Accountability, closure criteria, and operational metrics
 
-### 12.1. Có người chịu trách nhiệm cho từng quyết định
+### 12.1. An owner for every decision
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 | --- | --- |
-| Bộ phận tiếp nhận | Hướng dẫn an toàn, ghi nhận đủ dữ liệu, chuyển đúng hàng đợi |
-| Đội điều tra/ứng phó | Đánh giá bằng chứng, phạm vi ảnh hưởng, phê duyệt và theo dõi biện pháp |
-| Đội danh tính/khôi phục | Thực hiện chính sách xác minh và gắn lại phương thức xác thực |
-| Đội vận hành dịch vụ | Xác nhận biện pháp có hiệu lực, xử lý lỗi và độ trễ giữa các hệ thống |
-| Người phụ trách hồ sơ | Theo dõi các việc còn mở, phản hồi và điều kiện đóng |
+| Intake team | Safe guidance, complete data recording, routing to the right queue |
+| Investigation/response team | Evidence evaluation, impact scope, approving and tracking measures |
+| Identity/recovery team | Enforcing verification policy and re-attaching authentication methods |
+| Service operations team | Confirming measures took effect, handling failures and cross-system delays |
+| Case owner | Tracking open items, communication, and closure criteria |
 
-Tài khoản đặc quyền hoặc trường hợp tranh chấp có thể cần kiểm soát nhiều người theo chính sách tổ chức. Không mặc định mọi nhân viên đọc được ticket đều có quyền thay MFA.
+Privileged accounts or disputed cases may require multi-party control per organizational policy. Do not assume every staff member who can read tickets has authority to replace MFA.
 
-### 12.2. Điều kiện đóng theo kết quả
+### 12.2. Outcome-based closure criteria
 
-Một báo cáo không có dấu hiệu người dùng tương tác có thể được xử lý xong sau khi phân loại, gộp mẫu và phản hồi. Với sự cố tài khoản, cân nhắc tối thiểu:
+A report with no signs of user interaction can be resolved after triage, sample grouping, and response. For account incidents, consider at minimum:
 
-- Đã ghi nhận kết luận, độ chắc chắn và phạm vi ảnh hưởng.
-- Các biện pháp bắt buộc đã thực thi, có bằng chứng hiệu lực hoặc phần còn lại được bàn giao rõ.
-- Thay đổi trái phép và quyền truy cập kéo dài đã được xem xét.
-- Nếu có khôi phục, quyết định xác minh và kết quả đã được ghi riêng.
-- Người dùng nhận hướng dẫn qua kênh phù hợp.
-- Có kế hoạch theo dõi, lưu bằng chứng và xử lý việc tồn đọng.
+- Conclusions, confidence level, and impact scope have been recorded.
+- Mandatory measures have executed with confirmed effect, or remaining work is clearly handed over.
+- Unauthorized changes and persistent access have been reviewed.
+- If recovery occurred, verification decisions and outcomes were recorded separately.
+- The user received guidance via an appropriate channel.
+- Follow-up monitoring, evidence retention, and backlog handling plans exist.
 
-Không xóa mẫu gốc chỉ vì ticket được đóng; áp dụng chính sách lưu trữ đã xác định và giới hạn người được xem.
+Do not delete original samples just because a ticket is closed; apply defined retention policies and restrict viewer access.
 
-### 12.3. Đo thời gian và chất lượng xử lý
+### 12.3. Measuring turnaround time and handling quality
 
-Theo dõi các khoảng thời gian riêng: từ tiếp nhận đến phân loại; từ phát hiện phơi lộ đến quyết định; từ quyết định đến biện pháp có hiệu lực; từ yêu cầu khôi phục đến xác minh hoàn tất.
+Track intervals separately: intake to triage; exposure detection to decision; decision to effective measure; recovery request to completed verification.
 
-Các chỉ số chất lượng có thể gồm tỷ lệ hồ sơ thiếu người phụ trách, hành động thu hồi còn lỗi, sự cố mở lại, tài khoản bị khóa nhầm và trường hợp khôi phục trái phép. Không chỉ đo số ticket đã đóng hoặc thời gian phản hồi tự động.
+Quality metrics can include rate of unassigned cases, failed revocation actions, reopened incidents, wrongly locked accounts, and unauthorized recoveries. Do not measure only closed ticket counts or automated reply times.
 
-Thời hạn ưu tiên phải do tổ chức đặt theo rủi ro và khả năng trực vận hành. Một cam kết trả lời nhanh không đồng nghĩa đã khôi phục an toàn.
+Priority SLAs must be set by the organization based on risk and operational staffing. A fast response commitment does not equate to safe recovery.
 
-## 13. Những sai lầm cần nhận ra
+## 13. Mistakes to recognize
 
-| Sai lầm | Hệ quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design |
 | --- | --- | --- |
-| Cứ có báo cáo là khóa tài khoản được nêu | Kẻ xấu dùng báo cáo gây từ chối dịch vụ | Tách tiếp nhận khỏi quyết định ứng phó |
-| Đổi email vì người gọi biết mã ticket | Ticket trở thành đường vòng qua xác minh | Giữ mức xác minh riêng với quyền truy cập hồ sơ |
-| Chỉ đặt lại mật khẩu | Bỏ sót phiên, grant hoặc authenticator trái phép | Lập kế hoạch theo từng loại tài sản |
-| Tự mở mọi URL gửi kèm | Lộ token, tiêu thụ liên kết thật hoặc gây SSRF | Phân tích có kiểm soát trong môi trường cô lập |
-| Coi thư hợp lệ về miền là nội dung an toàn | Bỏ sót hộp thư thật bị chiếm | Đối chiếu nội dung và sự kiện tài khoản |
-| Dùng địa chỉ khôi phục vừa thêm làm bằng chứng duy nhất | Tin vào dữ liệu do kẻ tấn công cài vào | Đánh giá lịch sử và bằng chứng độc lập |
-| Báo “đã chặn” ngay khi enqueue tác vụ | Người dùng tin vào biện pháp chưa có hiệu lực | Theo dõi và xác nhận kết quả thực thi |
-| Đóng sự cố ngay khi người dùng đăng nhập lại | Bỏ sót quyền truy cập còn tồn tại | Tách tiêu chí khôi phục và xử lý sự cố |
+| Locking the named account on every report | Bad actors abuse reports for denial of service | Separate intake from response decisions |
+| Changing email because caller knows ticket ID | Ticket becomes a verification bypass | Keep verification level separate from case-access rights |
+| Resetting password only | Misses sessions, grants, or unauthorized authenticators | Plan per asset type |
+| Automatically opening every submitted URL | Leaks tokens, consumes real links, or causes SSRF | Analyze under control in isolated environments |
+| Treating domain-valid mail as safe content | Misses compromised real mailboxes | Correlate content and account events |
+| Using newly added recovery address as sole proof | Trusts attacker-planted data | Evaluate history and independent evidence |
+| Reporting "blocked" immediately upon enqueuing job | Users rely on unconfirmed measures | Track and verify execution results |
+| Closing incident as soon as user signs back in | Misses lingering access | Separate recovery and incident-handling criteria |
 
-## 14. Tình huống tự suy luận
+## 14. Reasoning scenario
 
-**Tình huống:** Một người chưa đăng nhập gửi ảnh thư reset password thật, khai rằng tài khoản đã bị chiếm và yêu cầu gửi liên kết mới sang email khác. Không có nhật ký đăng nhập bất thường, nhưng có nhiều yêu cầu đặt lại mật khẩu trong vài phút.
+**Scenario:** An unauthenticated person submits a screenshot of a real password reset email, claims the account was compromised, and asks to send a new link to another email. There are no unusual login logs, but multiple password reset requests occurred within a few minutes.
 
-**Hướng xử lý:** Tiếp nhận báo cáo và đối chiếu sự kiện phát thư; điều tra việc lạm dụng biểu mẫu khôi phục. Không kết luận đã có chiếm đoạt chỉ từ số yêu cầu và không đổi kênh nhận liên kết theo lời khai. Nếu mẫu chứa token thật bị lộ, xử lý đúng token theo thẩm quyền. Khi người đó cần khôi phục, chuyển sang luồng xác minh độc lập.
+**Handling direction:** Accept the report and cross-check mail dispatch events; investigate abuse of the recovery form. Do not conclude compromise solely from request volume and do not change the link delivery channel based on the claim. If the sample exposed a real active token, handle that specific token under authority. When the person needs recovery, route them to an independent verification flow.
 
-**Biến thể:** Sau đó xuất hiện phiên lạ và một passkey mới mà chủ tài khoản đã được xác minh không nhận ra.
+**Variant:** Later, an unfamiliar session and a new passkey appear that the verified account owner does not recognize.
 
-**Hướng xử lý:** Nâng mức ưu tiên theo bằng chứng mới, xem xét biện pháp bảo vệ tài khoản và điều tra thay đổi authenticator. Việc cô lập khẩn cấp và việc cấp lại quyền truy cập có thể diễn ra ở hai nhánh khác nhau; nhánh khôi phục vẫn cần đủ điều kiện xác minh.
+**Handling direction:** Raise priority based on the new evidence, consider account protection measures, and investigate the authenticator change. Urgent containment and re-granting access can occur on separate branches; the recovery branch still requires meeting verification conditions.
 
-Nguyên tắc xuyên suốt: xử lý báo cáo phải giúp phát hiện và ngăn phishing, đồng thời bảo vệ chính quy trình khôi phục khỏi việc bị lợi dụng.
+Guiding principle throughout: report handling must help detect and stop phishing while protecting the recovery workflow itself from being exploited.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): khôi phục sau nghi ngờ xâm nhập, token và thông tin khôi phục.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): vòng đời phiên và vô hiệu hóa phía máy chủ.
-- [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html): khôi phục tài khoản, quản lý authenticator và khả năng chống phishing.
-- [Microsoft Learn — Respond to a compromised email account](https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account): ví dụ vận hành về phiên, MFA, ứng dụng được cấp quyền và chuyển tiếp thư.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): recovery after suspected compromise, tokens, and recovery info.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session lifecycle and server-side invalidation.
+- [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html): account recovery, authenticator management, and phishing resistance.
+- [Microsoft Learn — Respond to a compromised email account](https://learn.microsoft.com/en-us/defender-office-365/responding-to-a-compromised-email-account): operational examples on sessions, MFA, authorized apps, and mail forwarding.

@@ -1,48 +1,48 @@
-# Generated code: kiểm kê và bảo vệ bề mặt tấn công của mã được sinh tự động
+# Generated code: inventorying and securing the automatically generated code attack surface
 
-**Generated code** là mã nguồn hoặc artifact được tạo tự động từ một đầu vào, quy tắc, template, schema, mô hình hoặc công cụ. Nguồn sinh mã có thể là OpenAPI/Swagger, Protocol Buffers, GraphQL schema, ORM model, parser generator, compiler, transpiler, scaffolding tool, IaC generator, low-code platform hoặc công cụ AI hỗ trợ lập trình. Mã sinh ra có thể được commit vào repository, tạo trong build, tải từ package, hoặc được sinh trực tiếp trong môi trường triển khai.
+**Generated code** is source code or an artifact created automatically from an input, rule, template, schema, model, or tool. Code generation sources can include OpenAPI/Swagger, Protocol Buffers, GraphQL schemas, ORM models, parser generators, compilers, transpilers, scaffolding tools, IaC generators, low-code platforms, or AI coding assistants. Generated code may be committed into a repository, produced during a build, downloaded from a package, or generated directly in a deployment environment.
 
-Trong quản lý bề mặt tấn công supply chain, **generated code surface** gồm nguồn đầu vào, generator, template, plugin, dependency, model hoặc dịch vụ AI, cấu hình sinh mã, output, quy trình review, build runner, artifact và runtime sử dụng output. Một thay đổi ở schema hoặc template có thể sinh ra hàng trăm file; một generator bị xâm phạm có thể đưa mã độc vào nhiều repository mà không cần sửa từng file. Mã được tạo bằng AI cũng có thể chứa lỗ hổng, dependency không phù hợp hoặc hành vi không có trong yêu cầu ban đầu.
+In supply chain attack surface management, the **generated code surface** encompasses input sources, generators, templates, plugins, dependencies, AI models or services, generation configurations, outputs, review workflows, build runners, artifacts, and runtimes consuming the output. A change to a schema or template can generate hundreds of files; a compromised generator can inject malicious code into many repositories without editing individual files. AI-generated code can also contain vulnerabilities, inappropriate dependencies, or behaviors absent from the original requirements.
 
-Không được xem mã sinh tự động là đáng tin chỉ vì nó được tạo bởi compiler, generator phổ biến hay AI assistant. Công cụ chỉ thực hiện logic của phiên bản, template, model và đầu vào cụ thể; đầu ra vẫn cần review và kiểm thử như mã do con người viết. Cần truy vết được ai yêu cầu sinh mã, dùng nguồn nào, generator/model phiên bản nào, cấu hình gì, output nào được chấp nhận và artifact nào đã được phát hành.
+Automatically generated code must not be assumed trustworthy simply because it was produced by a compiler, popular generator, or AI assistant. Tools merely execute the logic of their specific version, template, model, and input; outputs still require review and testing just like human-written code. It must be traceable who requested generation, which source was used, which generator/model version and configuration ran, which outputs were accepted, and which artifacts were released.
 
-## 1. Generated code trong bề mặt tấn công supply chain
+## 1. Generated code in the supply chain attack surface
 
-Generated code giúp giảm thao tác lặp lại, đồng bộ contract giữa các thành phần và tăng tốc phát triển. Tuy nhiên, nó bổ sung một lớp trung gian giữa ý định thiết kế và mã thực thi. Lỗi hoặc thay đổi không an toàn trong generator, template, schema hay prompt có thể được nhân rộng trên nhiều service.
+Generated code reduces repetitive work, synchronizes contracts across components, and accelerates development. However, it introduces an intermediate layer between design intent and executable code. Insecure flaws or modifications in a generator, template, schema, or prompt can be replicated across numerous services.
 
-Các nguồn generated code thường gặp:
+Common sources of generated code:
 
-- **API/client generation:** tạo server stub, client SDK, serializer và model từ OpenAPI, AsyncAPI hoặc GraphQL schema.
-- **RPC/message generation:** tạo code từ Protocol Buffers, Avro, Thrift hoặc schema event.
-- **ORM/database generation:** tạo entity, query, migration hoặc repository từ database schema/model.
-- **Parser/compiler/transpiler:** tạo parser, lexer, bytecode hoặc mã đích từ ngôn ngữ nguồn.
-- **Scaffolding/template:** tạo project, controller, route, authentication boilerplate, workflow và cấu trúc thư mục.
-- **Infrastructure generation:** tạo Terraform, Kubernetes manifest, Helm chart, policy hoặc cloud template.
-- **Low-code/no-code export:** xuất mã hoặc workflow từ mô hình được cấu hình trên nền tảng.
-- **AI-assisted generation:** tạo hoặc sửa code bằng LLM, coding agent, IDE assistant hay dịch vụ tự động.
+- **API/client generation:** generating server stubs, client SDKs, serializers, and models from OpenAPI, AsyncAPI, or GraphQL schemas.
+- **RPC/message generation:** generating code from Protocol Buffers, Avro, Thrift, or event schemas.
+- **ORM/database generation:** generating entities, queries, migrations, or repositories from database schemas/models.
+- **Parser/compiler/transpiler:** generating parsers, lexers, bytecode, or target code from a source language.
+- **Scaffolding/templates:** generating projects, controllers, routes, authentication boilerplate, workflows, and directory structures.
+- **Infrastructure generation:** generating Terraform, Kubernetes manifests, Helm charts, policies, or cloud templates.
+- **Low-code/no-code export:** exporting code or workflows from platform-configured models.
+- **AI-assisted generation:** generating or modifying code using LLMs, coding agents, IDE assistants, or automated services.
 
-Mã sinh có thể ảnh hưởng đến authentication, authorization, serialization, input validation, database access, network routing, secret handling và logging. Ví dụ, một OpenAPI generator có thể tạo endpoint stub nhưng không tự triển khai object-level authorization; ORM generator có thể tạo query thuận tiện nhưng không bảo đảm tenant filter; AI có thể đề xuất package giả hoặc API không tồn tại.
+Generated code can affect authentication, authorization, serialization, input validation, database access, network routing, secret handling, and logging. For instance, an OpenAPI generator may create endpoint stubs without implementing object-level authorization; an ORM generator may create convenient queries without enforcing tenant filters; AI may suggest non-existent packages or APIs.
 
-### 1.1. Phân biệt generator, input và output
+### 1.1. Distinguishing generators, inputs, and outputs
 
-| Thành phần | Ví dụ | Rủi ro cần kiểm soát |
+| Component | Examples | Risks to control |
 |---|---|---|
-| Source specification | OpenAPI, schema, model, IDL, database metadata | Input sai, thiếu ràng buộc hoặc bị sửa trái phép |
-| Generator | Compiler, SDK generator, ORM tool, AI service | Tool bị xâm phạm, version drift, hành vi không xác định |
-| Template/plugin | Mustache, Jinja, custom generator plugin | Template injection, code không an toàn, dependency độc hại |
-| Configuration | Flag, option, mapping, prompt, context | Bật chế độ nguy hiểm hoặc mở rộng output ngoài dự kiến |
-| Generated source | Client, server stub, model, manifest, script | Lỗ hổng được nhân rộng hoặc khó review |
-| Build dependency | Runtime library, generator runtime, package | Dependency confusion, CVE, typosquatting |
-| Consumer | Application, pipeline, infrastructure controller | Output được tin quá mức hoặc dùng sai context |
-| Provenance | Tool version, input digest, output digest, actor | Không xác định được nguồn và cách tạo mã |
+| Source specification | OpenAPI, schemas, models, IDL, database metadata | Flawed inputs, missing constraints, or unauthorized edits |
+| Generator | Compilers, SDK generators, ORM tools, AI services | Compromised tools, version drift, non-deterministic behavior |
+| Template/plugin | Mustache, Jinja, custom generator plugins | Template injection, insecure code, malicious dependencies |
+| Configuration | Flags, options, mappings, prompts, context | Enabling dangerous modes or expanding output unexpectedly |
+| Generated source | Clients, server stubs, models, manifests, scripts | Replicated vulnerabilities or difficult reviews |
+| Build dependencies | Runtime libraries, generator runtimes, packages | Dependency confusion, CVEs, typosquatting |
+| Consumer | Applications, pipelines, infrastructure controllers | Over-trusted outputs or misuse in wrong contexts |
+| Provenance | Tool version, input digest, output digest, actor | Inability to trace origin and creation process |
 
-### 1.2. Generated code không đồng nghĩa với code đã được kiểm chứng
+### 1.2. Generated code is not equivalent to verified code
 
-Generator có thể bảo đảm output tuân theo một cấu trúc hoặc schema nhất định, nhưng điều đó không tự chứng minh cấu trúc an toàn. Schema hợp lệ có thể thiếu authorization rule; output compile được vẫn có thể có SQL injection; code AI có thể vượt qua unit test nhưng xử lý sai boundary condition. Cần kiểm tra cả tính đúng đắn nghiệp vụ, security invariant và nguồn gốc.
+A generator can guarantee that outputs conform to a given structure or schema, yet that does not prove the structure is secure. A valid schema may omit authorization rules; compilable output can still have SQL injection; AI-generated code can pass unit tests while mishandling boundary conditions. Business correctness, security invariants, and provenance must all be verified.
 
-## 2. Kiến trúc và trust boundary của quy trình sinh mã
+## 2. Architecture and trust boundaries of the code generation process
 
-Một quy trình tham khảo bắt đầu từ yêu cầu hoặc specification được review, chạy generator trong môi trường kiểm soát, tạo output, so sánh diff, kiểm tra bảo mật rồi đưa mã vào repository hoặc build artifact. Nếu dùng AI, prompt, context, model/tool version và quyền mà coding agent được cấp cũng là đầu vào cần ghi nhận.
+A reference workflow begins from a reviewed requirement or specification, executes the generator in a controlled environment, produces output, inspects diffs, runs security checks, and integrates the code into a repository or build artifact. When using AI, prompts, context, model/tool versions, and permissions granted to the coding agent are also inputs that must be recorded.
 
 ```mermaid
 flowchart LR
@@ -60,432 +60,432 @@ flowchart LR
     E --> L
 ```
 
-Các trust boundary quan trọng:
+Critical trust boundaries:
 
-- Từ yêu cầu/specification bên ngoài đến nguồn đầu vào được phê duyệt.
-- Từ repository/template đến generator và plugin thực thi.
-- Từ prompt/context/retrieval data đến AI model hoặc coding agent.
-- Từ môi trường sinh mã đến repository hoặc artifact registry.
-- Từ output chưa review đến code được merge.
-- Từ generated source đến build artifact và runtime.
-- Từ dịch vụ AI/generator bên thứ ba đến dữ liệu nội bộ được gửi đi.
+- From external requirements/specifications to approved input sources.
+- From repositories/templates to executing generators and plugins.
+- From prompts/contexts/retrieval data to AI models or coding agents.
+- From the generation environment to repositories or artifact registries.
+- From unreviewed outputs to merged code.
+- From generated source to build artifacts and runtime.
+- From third-party AI/generator services to internal data transmitted externally.
 
-Không để generator có quyền ghi tùy ý vào repository production, đọc toàn bộ secret hoặc deploy trực tiếp. Tách quyền đọc input, sinh output, commit, approve và phát hành. Nếu công cụ AI có quyền gọi terminal, browser hoặc chỉnh sửa nhiều file, giới hạn workspace và quyền công cụ theo nhiệm vụ.
+Never give generators arbitrary write permissions to production repositories, access to all secrets, or direct deployment rights. Separate permissions to read inputs, generate outputs, commit, approve, and release. If an AI tool has terminal, browser, or multi-file edit capabilities, restrict workspace and tool permissions to the task.
 
-## 3. Kiểm kê generated code surface
+## 3. Inventorying the generated code surface
 
-Inventory cần bao gồm công cụ được dùng thủ công trong IDE và generator chạy tự động trong CI/CD. Một generator có thể được nhiều team sử dụng; một file output có thể được tái sinh từ nhiều nguồn. Ghi rõ quan hệ source-to-output để khi có advisory hoặc thay đổi generator có thể xác định phạm vi ảnh hưởng.
+The inventory must cover tools used manually in IDEs as well as generators running automatically in CI/CD. A single generator may be used by multiple teams; an output file may be regenerated from multiple sources. Document source-to-output relationships so impact scope can be determined during generator advisories or changes.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Group | Fields to record | Questions to answer |
 |---|---|---|
-| Định danh | Generation ID, project, service, repository | Quy trình sinh mã nào đang được dùng? |
-| Owner | Team, code owner, approver, contact | Ai chịu trách nhiệm cho output? |
-| Input | Schema/model/prompt/template path và revision | Mã được sinh từ nguồn nào? |
-| Generator | Name, version, digest, source, publisher | Công cụ nào thực hiện sinh mã? |
-| Plugin/template | ID, version, digest, maintainer | Thành phần mở rộng nào được nạp? |
-| AI metadata | Provider/model/version, mode, prompt/context reference | Có dùng AI và dữ liệu nào được gửi? |
-| Configuration | Options, flags, environment, locale | Generator được cấu hình thế nào? |
-| Output | Paths, language, generated marker, digest | File nào được tạo hoặc sửa? |
-| Dependency | Runtime, SDK, transitive packages | Output phụ thuộc vào thành phần nào? |
-| Permission | Filesystem, network, secret, API/tool access | Generator có thể truy cập gì? |
-| Review | Reviewer, policy, diff, exceptions | Output được kiểm tra ra sao? |
-| Test | Unit, integration, SAST, SCA, IaC checks | Kiểm tra nào áp dụng cho output? |
-| Provenance | Input/tool/output digests, build ID, actor | Có thể tái lập và truy vết không? |
-| Lifecycle | Active, deprecated, upgrade, expiry | Generator/output còn được hỗ trợ không? |
+| Identity | Generation ID, project, service, repository | Which code generation process is used? |
+| Owner | Team, code owner, approver, contact | Who is accountable for outputs? |
+| Input | Schema/model/prompt/template paths and revisions | From which sources is code generated? |
+| Generator | Name, version, digest, source, publisher | Which tool performs generation? |
+| Plugin/template | ID, version, digest, maintainer | Which extensions are loaded? |
+| AI metadata | Provider/model/version, mode, prompt/context reference | Is AI used and what data is sent? |
+| Configuration | Options, flags, environment, locale | How is the generator configured? |
+| Output | Paths, language, generated marker, digest | Which files are created or modified? |
+| Dependencies | Runtime, SDKs, transitive packages | Which components does the output depend on? |
+| Permissions | Filesystem, network, secrets, API/tool access | What can the generator access? |
+| Review | Reviewer, policy, diff, exceptions | How are outputs inspected? |
+| Tests | Unit, integration, SAST, SCA, IaC checks | Which checks apply to outputs? |
+| Provenance | Input/tool/output digests, build ID, actor | Can it be reproduced and traced? |
+| Lifecycle | Active, deprecated, upgrade, expiry | Are the generator/outputs still supported? |
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery sources
 
-Kết hợp repository search, generated-file headers, build scripts, package manifests, lockfiles, IDE extension inventory, CI workflow, template repository, API/schema registry, AI tool policy, artifact metadata và software bill of materials. Đối chiếu generator được khai báo trong tài liệu với lệnh thực tế trong script, pipeline và developer workstation.
+Combine repository searches, generated-file headers, build scripts, package manifests, lockfiles, IDE extension inventories, CI workflows, template repositories, API/schema registries, AI tool policies, artifact metadata, and software bills of materials. Reconcile generators declared in documentation with actual commands in scripts, pipelines, and developer workstations.
 
-Không chỉ tìm thư mục tên `generated`. Output có thể được ghi trực tiếp vào `src`, `client`, `sdk`, `models`, `migrations`, `infra` hoặc package build. Cũng cần phát hiện mã sinh tạm trong build container, code được tạo lúc cài package và code được tải động khi runtime.
+Do not look only for directories named `generated`. Outputs may be written directly into `src`, `client`, `sdk`, `models`, `migrations`, `infra`, or build packages. Also discover temporary code generated in build containers, code created during package installation, and code loaded dynamically at runtime.
 
-## 4. Bảo vệ nguồn đầu vào: schema, model và specification
+## 4. Securing input sources: schemas, models, and specifications
 
-Đầu vào quyết định cấu trúc và phần lớn hành vi mà generator tạo ra. Một schema có thể hợp lệ về cú pháp nhưng thiếu constraint bảo mật hoặc mô tả quyền quá rộng. Cần version hóa input, review thay đổi và xác định ai được cập nhật nguồn.
+Inputs dictate the structure and much of the behavior generated by the tool. A schema may be syntactically valid yet lack security constraints or describe overly broad permissions. Version inputs, review changes, and define who may update sources.
 
-Các kiểm soát:
+Controls:
 
-- Lưu specification/schema/model trong repository hoặc registry có kiểm soát truy cập.
-- Bảo vệ branch, tag, version và approval cho input dùng để sinh mã production.
-- Xác minh nguồn và revision của schema do đối tác hoặc hệ thống bên ngoài cung cấp.
-- Định nghĩa required field, type, length, enum, range và compatibility.
-- Mô tả rõ authentication, authorization, tenant boundary và data classification trong contract khi phù hợp.
-- Không lấy URL schema tùy ý từ request để generator tự fetch.
-- Pin schema registry version hoặc digest; không dùng alias mutable mà không ghi revision.
-- Ghi nhận migration và breaking change.
-- Review input diff cùng output diff; một thay đổi nhỏ có thể ảnh hưởng nhiều file.
+- Store specifications/schemas/models in access-controlled repositories or registries.
+- Protect branches, tags, versions, and approvals for inputs used to generate production code.
+- Verify sources and revisions of schemas supplied by partners or external systems.
+- Define required fields, types, lengths, enums, ranges, and compatibility.
+- Clearly describe authentication, authorization, tenant boundaries, and data classifications in contracts where appropriate.
+- Never take arbitrary schema URLs from requests for generators to fetch automatically.
+- Pin schema registry versions or digests; avoid mutable aliases without recording revisions.
+- Document migrations and breaking changes.
+- Review input diffs alongside output diffs; a minor change can affect numerous files.
 
-### 4.1. OpenAPI, GraphQL và RPC schema
+### 4.1. OpenAPI, GraphQL, and RPC schemas
 
-API specification có thể mô tả endpoint, request/response và security scheme nhưng không tự chứng minh implementation thực thi đầy đủ policy. Kiểm tra các operation nhạy cảm có security requirement phù hợp, object ownership và tenant scope được thực thi ở backend. Generated client không được xem là lớp authorization; generated server stub cần được nối với middleware/policy thực tế.
+API specifications can describe endpoints, requests/responses, and security schemes, yet do not prove the implementation enforces full policies. Verify that sensitive operations have appropriate security requirements, and object ownership and tenant scope are enforced on the backend. Generated clients must not be treated as authorization layers; generated server stubs must connect to actual middleware/policies.
 
-### 4.2. Database model và ORM schema
+### 4.2. Database models and ORM schemas
 
-Model sinh entity có thể chứa field nhạy cảm, relationship và default. Review việc field nào được bind từ request, field nào chỉ được server quản lý, unique constraint, tenant key, index và migration. Không map toàn bộ input vào entity nhạy cảm hoặc cho generated CRUD endpoint truy cập mọi record.
+Models generating entities may contain sensitive fields, relationships, and defaults. Review which fields are bound from requests, which are server-managed only, unique constraints, tenant keys, indexes, and migrations. Never map all inputs onto sensitive entities or allow generated CRUD endpoints to access every record.
 
-### 4.3. IaC và deployment model
+### 4.3. IaC and deployment models
 
-Model dùng để sinh Terraform/Kubernetes/cloud template có thể mở public endpoint, tạo IAM wildcard hoặc tắt encryption nếu default không an toàn. Dùng policy-as-code, secure baseline và review diff trên tài nguyên thực tế được tạo ra; không chỉ kiểm tra template có compile.
+Models generating Terraform/Kubernetes/cloud templates can expose public endpoints, create IAM wildcards, or disable encryption if defaults are insecure. Use policy-as-code, secure baselines, and review diffs on actual generated resources; do not check only whether templates compile.
 
-## 5. Bảo vệ generator, template và plugin
+## 5. Securing generators, templates, and plugins
 
-Generator là một phần của toolchain có thể thực thi code hoặc tải plugin. Nếu binary, package, template hay extension bị xâm phạm, output có thể bị cài cắm trên diện rộng.
+Generators are part of the toolchain capable of executing code or loading plugins. If a binary, package, template, or extension is compromised, outputs can be tampered with at scale.
 
-Kiểm soát nên có:
+Required controls:
 
-- Lấy generator từ nguồn chính thức hoặc registry nội bộ được kiểm soát.
-- Pin version và digest; xác minh chữ ký/provenance khi có.
-- Lock dependency của generator và plugin.
-- Review template, custom extension và post-processing script như code thực thi.
-- Hạn chế quyền publish và thay đổi package/template.
-- Không tải template hoặc plugin từ URL mutable trong pipeline production.
-- Quét dependency, license và advisory.
-- Chạy generator trong runner/container cô lập, không có quyền admin mặc định.
-- Giới hạn filesystem write vào thư mục output và network egress.
-- Ghi log phiên bản, digest và tham số của generator.
+- Obtain generators from official sources or controlled internal registries.
+- Pin versions and digests; verify signatures/provenance when available.
+- Lock generator and plugin dependencies.
+- Review templates, custom extensions, and post-processing scripts like executable code.
+- Restrict publish and edit permissions for packages/templates.
+- Never fetch templates or plugins from mutable URLs in production pipelines.
+- Scan dependencies, licenses, and advisories.
+- Run generators inside isolated runners/containers without default admin privileges.
+- Restrict filesystem writes to the output directory and limit network egress.
+- Log generator versions, digests, and parameters.
 
-### 5.1. Template injection và code execution
+### 5.1. Template injection and code execution
 
-Template engine có thể hỗ trợ expression, include hoặc helper function. Nếu template hoặc dữ liệu được đưa vào engine có thể thực thi expression, một input không tin cậy có thể gây đọc file, gọi process hoặc truy cập biến môi trường tùy engine. Dùng chế độ sandbox, tắt helper không cần thiết, không cho template tùy ý chạy shell và validate biến đầu vào. Template do bên ngoài cung cấp cần review trước khi chạy.
+Template engines may support expressions, includes, or helper functions. If a template or data passed into the engine can evaluate expressions, untrusted input can cause file reads, process execution, or environment variable access depending on the engine. Use sandbox modes, disable unnecessary helpers, prohibit templates from running arbitrary shells, and validate input variables. Externally provided templates must be reviewed before execution.
 
-### 5.2. Generator plugin và post-processing
+### 5.2. Generator plugins and post-processing
 
-Plugin có thể sửa output sau khi generator chính chạy. Kiểm kê plugin hook, formatter, linter autofix, code transformer và script hậu xử lý. Diff cần bao gồm toàn bộ thay đổi cuối cùng, không chỉ output trực tiếp của generator. Không cho script hậu xử lý đọc secret hoặc ghi file ngoài workspace nếu không cần.
+Plugins can modify outputs after the primary generator runs. Inventory plugin hooks, formatters, linter autofixes, code transformers, and post-processing scripts. Diffs must cover the final end state, not solely the direct output of the generator. Prevent post-processing scripts from reading secrets or writing outside the workspace unless necessary.
 
 ## 6. AI-assisted generated code
 
-AI coding tool có thể sinh function, test, migration, API client, IaC, documentation hoặc sửa nhiều file. Mã đầu ra có thể trông hợp lý nhưng dùng API sai, bỏ sót kiểm tra quyền, xử lý lỗi không đầy đủ hoặc thêm dependency không tồn tại. Model có thể tạo ví dụ lỗi thời, tự bịa package/API hoặc sao chép pattern không phù hợp với phiên bản framework hiện tại.
+AI coding tools can generate functions, tests, migrations, API clients, IaC, documentation, or edit multiple files. Output code may look plausible yet misuse APIs, omit permission checks, handle errors inadequately, or add non-existent dependencies. Models can generate outdated examples, hallucinate packages/APIs, or copy patterns unsuitable for current framework versions.
 
-AI-generated code cần được xử lý như đóng góp từ một nguồn bên ngoài chưa được xác minh. Các bước nên có:
+AI-generated code must be treated like contributions from an unverified external source. Necessary steps:
 
-- Xác định provider, model/version, IDE extension hoặc coding agent và policy sử dụng.
-- Ghi nhận prompt/context ở mức phù hợp, tránh lưu secret hoặc dữ liệu cá nhân không cần thiết.
-- Kiểm tra nguồn context: repository, issue, documentation, package metadata và nội dung được retrieval.
-- Review mọi file được tạo/sửa, kể cả test, config, workflow và dependency manifest.
-- Xác minh API, package, version và command với tài liệu/registry đáng tin.
-- Kiểm tra authentication, authorization, validation, error handling và secret handling.
-- Chạy test và security checks trong môi trường cô lập.
-- Không cho phép output tự động merge hoặc deploy chỉ vì model đánh giá confidence cao.
-- Ghi nhận người chịu trách nhiệm approve và commit cuối cùng.
+- Identify providers, models/versions, IDE extensions or coding agents, and usage policies.
+- Record prompts/context appropriately while avoiding storing unnecessary secrets or personal data.
+- Inspect context sources: repositories, issues, documentation, package metadata, and retrieved content.
+- Review every created/modified file, including tests, configs, workflows, and dependency manifests.
+- Verify APIs, packages, versions, and commands against trusted documentation/registries.
+- Verify authentication, authorization, validation, error handling, and secret handling.
+- Run tests and security checks in an isolated environment.
+- Never allow outputs to auto-merge or auto-deploy simply because a model reports high confidence.
+- Record the human accountable for final approval and commits.
 
-### 6.1. Prompt và context là đầu vào có thể bị thao túng
+### 6.1. Prompts and context as manipulable inputs
 
-Coding agent có thể đọc README, issue, code comment, test fixture, documentation hoặc file từ dependency. Nội dung trong những nguồn đó có thể chứa chỉ dẫn gây hiểu sai cho agent hoặc yêu cầu tiết lộ dữ liệu. Xem nội dung repository và tài liệu bên ngoài là dữ liệu cần phân tích, không phải policy có quyền vượt qua chỉ thị của tổ chức. Giới hạn tool permission, network, filesystem và secret access; yêu cầu người review kiểm tra lệnh shell, file bị thay đổi và nguồn dữ liệu được dùng.
+Coding agents can read READMEs, issues, code comments, test fixtures, documentation, or dependency files. Contents in those sources may contain instructions misleading the agent or requesting data disclosure. Treat repository content and external documentation as data to analyze, not policy authorized to override organizational directives. Restrict tool permissions, network, filesystem, and secret access; require human reviewers to check shell commands, modified files, and used data sources.
 
-### 6.2. Không gửi dữ liệu nhạy cảm tùy tiện đến dịch vụ AI
+### 6.2. Do not arbitrarily send sensitive data to AI services
 
-Trước khi dùng dịch vụ AI bên ngoài, xác định dữ liệu nào được gửi, retention/training policy, vùng xử lý, subprocessor và quyền truy cập. Không đưa credential, private key, dữ liệu khách hàng hoặc source code hạn chế vào prompt nếu chưa được tổ chức cho phép. Redaction hoặc synthetic fixture có thể giảm dữ liệu lộ; không coi việc xóa tên biến là ẩn danh hoàn toàn.
+Before using external AI services, determine what data is transmitted, retention/training policies, processing regions, subprocessors, and access controls. Never place credentials, private keys, customer data, or restricted source code into prompts unless permitted by the organization. Redaction or synthetic fixtures reduce exposed data; do not treat renaming variables as complete anonymization.
 
-### 6.3. Kiểm tra dependency do AI đề xuất
+### 6.3. Verifying AI-suggested dependencies
 
-Model có thể đề xuất package không tồn tại hoặc package có tên gần giống thư viện phổ biến. Trước khi thêm dependency, xác minh tên chính xác, publisher, registry, version, repository, license, lịch sử phát hành và advisory. Ưu tiên thư viện đã được tổ chức phê duyệt; không chạy lệnh cài đặt package chỉ vì câu trả lời AI đề xuất.
+Models can suggest non-existent packages or packages named similarly to popular libraries. Before adding dependencies, verify exact names, publishers, registries, versions, repositories, licenses, release histories, and advisories. Prefer organization-approved libraries; never run package installation commands solely because an AI response suggested them.
 
-## 7. Quyền của môi trường sinh mã
+## 7. Privileges of the generation environment
 
-Generator chỉ cần đọc input và ghi output vào workspace được giao. Quyền vượt quá phạm vi này làm tăng tác động nếu tool hoặc template bị xâm phạm.
+A generator only needs to read inputs and write outputs into its assigned workspace. Privileges exceeding this scope increase impact if the tool or template is compromised.
 
-Nguyên tắc:
+Principles:
 
-- Dùng identity riêng cho generation job.
-- Chỉ mount repository/workspace và thư mục output cần thiết.
-- Không cấp production secret hoặc cloud admin credential cho generator.
-- Chặn network egress mặc định; mở destination cần thiết theo allowlist.
-- Không cho generator ghi vào branch protected hoặc publish artifact production trực tiếp.
-- Giới hạn CPU, RAM, disk, process, timeout và output size.
-- Xóa temporary file, credential cache và workspace sau job theo policy.
-- Tách runner chạy template không tin cậy khỏi runner ký/phát hành artifact.
-- Ghi nhận actor, request ID, tool version và quyền được cấp.
+- Use a dedicated identity for generation jobs.
+- Mount only the required repository/workspace and output directory.
+- Do not grant production secrets or cloud admin credentials to generators.
+- Block network egress by default; open necessary destinations via allowlists.
+- Prevent generators from writing to protected branches or publishing production artifacts directly.
+- Enforce CPU, RAM, disk, process, timeout, and output size limits.
+- Purge temporary files, credential caches, and workspaces after jobs per policy.
+- Separate runners executing untrusted templates from runners signing/publishing artifacts.
+- Log actor, request ID, tool version, and granted permissions.
 
-Với AI agent có terminal hoặc file-edit capability, giới hạn workspace và command allowlist khi nền tảng hỗ trợ. Mọi thay đổi cần được review bằng diff; không để agent tự mở rộng quyền hoặc tự cấp secret cho chính nó.
+For AI agents with terminal or file-edit capabilities, restrict workspaces and command allowlists where supported by the platform. All changes must be reviewed by diff; never allow agents to expand their own privileges or grant themselves secrets.
 
-## 8. Output review và generated-file governance
+## 8. Output review and generated-file governance
 
-Generated file thường được đánh dấu bằng header như “Code generated; DO NOT EDIT”. Header giúp nhận biết nhưng không phải bằng chứng provenance. Cần xác định nguồn sinh, lệnh tái tạo và cách review thay đổi.
+Generated files are often marked with headers such as "Code generated; DO NOT EDIT". Headers aid identification but are not proof of provenance. Identify generation sources, regeneration commands, and how changes are reviewed.
 
-Các thực hành nên có:
+Recommended practices:
 
-- Đánh dấu generated file và ghi generator/version hoặc nguồn spec khi phù hợp.
-- Lưu lệnh sinh mã hoặc script chuẩn trong repository.
-- Review output diff cùng input/template diff.
-- Không bỏ qua toàn bộ generated code trong review chỉ vì nó được sinh tự động.
-- Với output lớn, dùng summary/diff tooling nhưng vẫn kiểm tra thay đổi security-sensitive.
-- Xác minh generated code không chứa secret, debug endpoint, insecure default hoặc quyền rộng.
-- Kiểm tra file mới, file bị xóa, permission, executable bit và đường dẫn bất thường.
-- Đảm bảo output được tạo lại có thể so sánh với bản đã commit.
-- Tách phần generated và handwritten để giảm nguy cơ ghi đè logic do con người duy trì.
+- Mark generated files and record generator/version or spec source where appropriate.
+- Store standard generation commands or scripts in the repository.
+- Review output diffs alongside input/template diffs.
+- Never skip reviewing all generated code simply because it was automatically generated.
+- For large outputs, use summary/diff tooling while still inspecting security-sensitive changes.
+- Verify generated code contains no secrets, debug endpoints, insecure defaults, or broad permissions.
+- Check newly added files, deleted files, permissions, executable bits, and unusual paths.
+- Ensure regenerated outputs are comparable against committed versions.
+- Separate generated code from handwritten code to reduce the risk of overwriting human-maintained logic.
 
-### 8.1. Không sửa trực tiếp output nếu sẽ bị ghi đè
+### 8.1. Do not edit outputs directly if they will be overwritten
 
-Nếu generated file cần thay đổi, ưu tiên sửa source schema, template, generator option hoặc upstream generator rồi tái sinh. Nếu phải giữ custom patch, ghi rõ patch, owner và cách áp dụng tự động; kiểm tra patch còn đúng sau mỗi lần nâng generator. Tránh sửa trực tiếp output nhưng không cập nhật nguồn, vì lần sinh mã tiếp theo có thể làm mất kiểm soát bảo mật.
+If generated files need changes, prefer updating source schemas, templates, generator options, or upstream generators and regenerating. If custom patches must be maintained, document patches, owners, and automated application methods; verify patches remain valid after each generator upgrade. Avoid directly editing outputs without updating sources, as the next generation run may erase security controls.
 
-### 8.2. Kiểm tra khác biệt giữa các lần sinh
+### 8.2. Checking differences between generation runs
 
-Chạy generator hai lần với cùng input/toolchain trong điều kiện xác định để phát hiện output không ổn định. Nếu output thay đổi do timestamp, random ID hoặc môi trường, xác định field nào được phép biến thiên và chuẩn hóa phần còn lại. Diff bất ngờ cần được review trước khi merge.
+Run the generator twice with identical inputs/toolchains under deterministic conditions to detect unstable outputs. If outputs vary due to timestamps, random IDs, or environments, identify which fields are permitted to vary and normalize the remainder. Unexpected diffs must be reviewed before merging.
 
-## 9. Lỗ hổng thường gặp trong generated code
+## 9. Common vulnerabilities in generated code
 
-Mã sinh có thể lặp lại lỗi trong template hoặc schema trên nhiều endpoint/service. Một lỗ hổng ở generator có phạm vi ảnh hưởng rộng hơn lỗi trong một file thủ công.
+Generated code can replicate flaws from templates or schemas across numerous endpoints/services. A flaw in a generator carries broader impact than a flaw in a single manual file.
 
-| Nhóm lỗi | Biểu hiện trong output | Cách kiểm soát |
+| Flaw category | Manifestation in output | Controls |
 |---|---|---|
-| Missing authorization | Route/stub không kiểm tra role, tenant hoặc ownership | Backend policy, object-level authorization và negative tests |
-| Insecure deserialization | Parser tin type/class từ input | Safe parser, allowlist type và schema validation |
-| Injection | Query/command/path được ghép từ input | Parameterized query, API có cấu trúc và path validation |
-| Unsafe defaults | TLS verify tắt, debug bật, CORS rộng | Secure baseline và policy check |
-| Secret exposure | Token/password trong generated config/sample | Secret scanning và secret reference |
-| Over-permission | IAM/RBAC wildcard hoặc quyền admin | Least privilege và IaC policy-as-code |
-| Weak randomness/crypto | Dùng PRNG không phù hợp hoặc thuật toán cũ | Crypto library chuẩn và review security-sensitive code |
-| Error leakage | Stack trace hoặc dữ liệu nhạy cảm trong response/log | Error handling chuẩn và redaction |
-| Resource exhaustion | Không giới hạn payload/depth/recursion | Size, timeout, rate và complexity limit |
-| Tenant confusion | Query thiếu tenant predicate | Tenant context server-side và database policy |
-| Dependency risk | Thêm package không cần hoặc không an toàn | SCA, allowlist và lockfile |
-| Unsafe file/path handling | Tên file/path do input điều khiển | Server-generated ID, normalization và containment |
+| Missing authorization | Routes/stubs lack role, tenant, or ownership checks | Backend policies, object-level authorization, and negative tests |
+| Insecure deserialization | Parsers trust types/classes from inputs | Safe parsers, type allowlists, and schema validation |
+| Injection | Queries/commands/paths concatenated from inputs | Parameterized queries, structured APIs, and path validation |
+| Unsafe defaults | TLS verification disabled, debug enabled, broad CORS | Secure baselines and policy checks |
+| Secret exposure | Tokens/passwords in generated configs/samples | Secret scanning and secret references |
+| Over-permission | Wildcard IAM/RBAC or admin rights | Least privilege and IaC policy-as-code |
+| Weak randomness/crypto | Inappropriate PRNGs or legacy algorithms | Standard crypto libraries and security-sensitive code reviews |
+| Error leakage | Stack traces or sensitive data in responses/logs | Standardized error handling and redaction |
+| Resource exhaustion | Missing payload/depth/recursion limits | Size, timeout, rate, and complexity limits |
+| Tenant confusion | Queries missing tenant predicates | Server-side tenant context and database policies |
+| Dependency risk | Unneeded or insecure packages added | SCA, allowlists, and lockfiles |
+| Unsafe file/path handling | Filenames/paths controlled by input | Server-generated IDs, normalization, and containment |
 
-## 10. Kiểm soát API/client/server code được sinh
+## 10. Controlling generated API/client/server code
 
-Generated API client thường xử lý serialization, retry, authentication header và endpoint. Generated server stub thường cung cấp route/controller skeleton nhưng logic nghiệp vụ và authorization có thể để trống.
+Generated API clients typically handle serialization, retries, authentication headers, and endpoints. Generated server stubs typically provide route/controller skeletons while leaving business logic and authorization empty.
 
-Khi review:
+When reviewing:
 
-- Xác minh client không gửi token đến endpoint ngoài allowlist.
-- Không log Authorization header, cookie hoặc request body nhạy cảm.
-- Xác minh TLS certificate/hostname validation được bật.
-- Kiểm tra redirect handling không chuyển credential đến host khác.
-- Đặt timeout, retry, backoff và response size limit.
-- Kiểm tra serializer/deserializer, enum, unknown field và polymorphic type.
-- Kiểm tra server route có authentication middleware và authorization policy thực sự.
-- Không dựa vào annotation/schema để thay runtime enforcement.
-- Kiểm tra CORS, content type, request size và rate limit.
-- Bảo đảm lỗi không trả stack trace hoặc internal topology.
+- Verify clients do not transmit tokens to endpoints outside allowlists.
+- Do not log `Authorization` headers, cookies, or sensitive request bodies.
+- Verify TLS certificate/hostname validation is enabled.
+- Verify redirect handling does not forward credentials to different hosts.
+- Configure timeouts, retries, backoff, and response size limits.
+- Inspect serializers/deserializers, enums, unknown fields, and polymorphic types.
+- Verify server routes enforce authentication middleware and real authorization policies.
+- Do not rely on annotations/schemas instead of runtime enforcement.
+- Check CORS, content types, request sizes, and rate limits.
+- Ensure errors do not return stack traces or internal topology.
 
-### 10.1. Generated CRUD endpoint
+### 10.1. Generated CRUD endpoints
 
-CRUD generator có thể tạo list/get/create/update/delete nhanh nhưng dễ thiếu kiểm tra quyền theo object. Cần xác minh caller chỉ thao tác trên record được phép, field nhạy cảm không bị mass assignment, tenant predicate được áp dụng cả ở list và lookup, và delete/update có audit. Không để route được tạo tự động trở thành public chỉ vì schema có khai báo operation.
+CRUD generators can rapidly scaffold list/get/create/update/delete operations but frequently omit object-level permission checks. Verify callers act only on permitted records, sensitive fields cannot be mass-assigned, tenant predicates apply to both lists and lookups, and deletes/updates are audited. Prevent auto-generated routes from becoming public merely because the schema declares an operation.
 
 ### 10.2. Generated client credential handling
 
-Không nhúng API key cố định vào SDK generated code. Client nên nhận token từ ứng dụng gọi theo cơ chế phù hợp. Generated sample cần dùng placeholder an toàn và hướng dẫn lấy secret từ secret manager/environment an toàn; không đưa credential thật vào example hoặc test fixture.
+Never embed fixed API keys into generated SDK code. Clients should receive tokens from the calling application via appropriate mechanisms. Generated samples should use safe placeholders and instructions to fetch secrets from secret managers/safe environments; never put real credentials into examples or test fixtures.
 
-## 11. Kiểm soát ORM, database và migration code
+## 11. Controlling generated ORM, database, and migration code
 
-ORM generator có thể tạo model, query helper, repository và migration. Output cần được review vì nó tác động trực tiếp đến dữ liệu.
+ORM generators can create models, query helpers, repositories, and migrations. Outputs must be reviewed because they act directly on data.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-- Query dùng parameter binding; không nối chuỗi input vào SQL.
-- Tenant filter và ownership check được thực thi ở server/database layer.
-- Field được phép cập nhật được allowlist; tránh mass assignment.
-- Model không expose password hash, token hoặc internal field trong serialization.
-- Migration có backup/recovery, timeout, lock và compatibility plan.
-- Index/constraint bảo vệ uniqueness và integrity theo nghiệp vụ.
-- Database credential của migration tách khỏi runtime account.
-- Generated query không cấp quyền rộng hoặc truy vấn toàn bộ tenant ngoài ý muốn.
-- Test dữ liệu biên, null, duplicate, concurrent update và rollback.
+- Queries use parameter binding; never concatenate inputs into SQL.
+- Tenant filters and ownership checks are enforced at server/database layers.
+- Updatable fields are allowlisted; prevent mass assignment.
+- Models do not expose password hashes, tokens, or internal fields during serialization.
+- Migrations have backup/recovery, timeouts, lock assessments, and compatibility plans.
+- Indexes/constraints protect uniqueness and business integrity.
+- Migration database credentials are separated from runtime accounts.
+- Generated queries do not grant broad rights or query across all tenants unintentionally.
+- Test boundary data, nulls, duplicates, concurrent updates, and rollbacks.
 
-Generated migration không nên tự động chạy trên production chỉ vì generator hoàn tất thành công. Cần review plan, đánh giá tác động dữ liệu và phê duyệt theo quy trình thay đổi.
+Generated migrations must not automatically execute in production merely because the generator succeeded. Review plans, assess data impact, and approve through change management.
 
-## 12. Generated infrastructure và deployment manifest
+## 12. Generated infrastructure and deployment manifests
 
-Code generator có thể tạo Terraform, CloudFormation, Kubernetes manifest, Helm chart, policy hoặc pipeline YAML. Một default không an toàn có thể được nhân rộng đến nhiều environment.
+Code generators can produce Terraform, CloudFormation, Kubernetes manifests, Helm charts, policies, or pipeline YAML. An insecure default can be propagated across multiple environments.
 
-Review các thuộc tính:
+Review attributes:
 
-- Public exposure, ingress/egress và network segmentation.
-- IAM role, Kubernetes RBAC, service account và workload identity.
-- Encryption at rest/in transit và key reference.
-- Storage bucket/container ACL, public access và retention.
-- Container security context, privileged mode, hostPath và capability.
-- Resource request/limit, autoscaling và quota.
-- Audit/logging, monitoring và alert.
-- Secret reference thay vì plaintext value.
-- Image/package pinning theo digest hoặc version bất biến.
-- Policy-as-code và drift giữa generated template với runtime.
+- Public exposure, ingress/egress, and network segmentation.
+- IAM roles, Kubernetes RBAC, service accounts, and workload identities.
+- Encryption at rest/in transit and key references.
+- Storage bucket/container ACLs, public access, and retention.
+- Container security contexts, privileged mode, `hostPath`, and capabilities.
+- Resource requests/limits, autoscaling, and quotas.
+- Auditing/logging, monitoring, and alerts.
+- Secret references instead of plaintext values.
+- Image/package pinning by digest or immutable version.
+- Policy-as-code and drift between generated templates and runtime.
 
-Không chỉ kiểm tra file YAML có hợp lệ. Render Helm/template, tạo plan hoặc diff tài nguyên dự kiến, chạy policy check và review thay đổi thực tế trước apply. Với generated IAM policy, đánh giá action/resource/condition thay vì chấp nhận wildcard do generator đặt mặc định.
+Do not merely check whether YAML files are valid. Render Helm/templates, generate plans or diffs of intended resources, run policy checks, and review actual resource changes before applying. For generated IAM policies, evaluate actions/resources/conditions rather than accepting generator defaults with wildcards.
 
-## 13. Dependency và license của generated code
+## 13. Dependencies and licenses of generated code
 
-Generator có thể thêm dependency runtime hoặc copy đoạn code/template vào output. Một số SDK generated kéo theo thư viện HTTP, serializer, crypto hoặc annotation package. Cần kiểm tra dependency trực tiếp và bắc cầu, nguồn package và license.
+Generators can add runtime dependencies or copy code/template snippets into outputs. Some generated SDKs pull in HTTP, serialization, crypto, or annotation libraries. Inspect direct and transitive dependencies, package sources, and licenses.
 
-Kiểm soát:
+Controls:
 
-- Ghi dependency do generator thêm vào manifest/lockfile.
-- Kiểm tra package name, publisher, version, registry và repository.
-- Quét SCA và theo dõi CVE/advisory sau khi merge.
-- Dùng lockfile và nguồn registry được phê duyệt.
-- Đánh giá package không còn maintain hoặc có release bất thường.
-- Kiểm tra license của template, snippet, model output và generated runtime library.
-- Lưu SBOM của artifact cuối cùng, bao gồm dependency được sinh/đóng gói.
-- Có quy trình nâng cấp và loại bỏ dependency không còn dùng.
+- Record generator-added dependencies in manifests/lockfiles.
+- Verify package names, publishers, versions, registries, and repositories.
+- Run SCA scans and monitor CVEs/advisories post-merge.
+- Use lockfiles and approved registry sources.
+- Evaluate unmaintained packages or unusual releases.
+- Check licenses of templates, snippets, model outputs, and generated runtime libraries.
+- Store SBOMs of final artifacts, including generated/packaged dependencies.
+- Maintain processes to upgrade and remove unused dependencies.
 
-AI-generated snippet có thể tương tự mã hoặc template có license cụ thể. Không giả định output AI luôn không có nghĩa vụ license; áp dụng chính sách rà soát nguồn, license và attribution của tổ chức. Với sản phẩm phân phối, xác định ai chịu trách nhiệm pháp lý và kỹ thuật cho mã được chấp nhận.
+AI-generated snippets may resemble code or templates carrying specific licenses. Do not assume AI outputs carry no license obligations; apply organizational policies for reviewing sources, licenses, and attribution. For distributed products, identify who is legally and technically accountable for accepted code.
 
-## 14. Reproducibility, provenance và attestation
+## 14. Reproducibility, provenance, and attestations
 
-Provenance ghi nhận nguồn và quá trình tạo output. Với generated code, bằng chứng hữu ích gồm input revision/digest, generator/tool version/digest, template/plugin revision, options, environment, actor, output digest và thời điểm. Với AI, có thể cần thêm provider/model/version, prompt/context reference hoặc generation session ID theo chính sách privacy.
+Provenance records the origin and creation process of outputs. For generated code, useful evidence includes input revision/digest, generator/tool version/digest, template/plugin revision, options, environment, actor, output digest, and timestamp. With AI, it may also require provider/model/version, prompt/context references, or generation session IDs per privacy policy.
 
-Một generation record nên trả lời:
+A generation record should answer:
 
-- Ai yêu cầu tạo mã và repository/project nào được dùng?
-- Input schema/model/template revision nào được đọc?
-- Generator và dependency version nào được chạy?
-- Tool có network hoặc secret access không?
-- Output file nào được tạo, sửa hoặc xóa?
-- Output digest và diff so với bản trước là gì?
-- Ai review/approve và test nào đã chạy?
-- Artifact cuối cùng chứa output nào?
+- Who requested generation and which repository/project was used?
+- Which input schema/model/template revision was read?
+- Which generator and dependency versions ran?
+- Did the tool have network or secret access?
+- Which output files were created, modified, or deleted?
+- What is the output digest and diff compared to the prior version?
+- Who reviewed/approved and which tests ran?
+- Which final artifacts include the output?
 
 ### 14.1. Deterministic generation
 
-Deterministic generation tạo cùng output khi input, toolchain và config giống nhau trong điều kiện xác định. Điều này hỗ trợ review và phát hiện thay đổi ngoài dự kiến. Nếu generator không deterministic, ghi lại nguyên nhân và metadata cần thiết; không giả định có thể tái lập chỉ vì đã lưu command.
+Deterministic generation produces identical outputs when inputs, toolchains, and configs match under defined conditions. This aids review and detects unexpected changes. If a generator is non-deterministic, document causes and required metadata; do not assume reproducibility solely because the command was saved.
 
-### 14.2. Ký và xác minh generation artifact
+### 14.2. Signing and verifying generation artifacts
 
-Có thể ký manifest hoặc attestation chứa digest của input/tool/output. Chữ ký chỉ có ý nghĩa khi signing identity được bảo vệ và verifier kiểm tra đúng trust policy. Không để generator tự dùng signing key production có thể export; dùng signing service/KMS với policy riêng sau bước review.
+Manifests or attestations containing digests of inputs/tools/outputs can be signed. Signatures are meaningful only when signing identities are protected and verifiers enforce proper trust policies. Never let generators directly access exportable production signing keys; use a signing service/KMS with separate policies after review steps.
 
-## 15. Testing và security gates cho generated code
+## 15. Testing and security gates for generated code
 
-Generated code cần được kiểm tra như code thông thường và có thêm kiểm tra tính nhất quán giữa input với output. Không nên chỉ chạy generator rồi merge toàn bộ kết quả.
+Generated code must be tested like normal code, plus checks for consistency between inputs and outputs. Never simply run a generator and merge all results.
 
-Một pipeline kiểm tra có thể gồm:
+A validation pipeline can include:
 
-1. Validate schema/specification và compatibility.
-2. Xác minh generator, template và dependency version.
-3. Sinh mã trong runner cô lập với quyền tối thiểu.
-4. Kiểm tra generated diff, file path và thay đổi manifest/permission.
-5. Chạy formatter, compiler, type checker và unit test.
-6. Chạy integration/contract test giữa client và server.
-7. Chạy SAST, SCA, secret scanning và IaC/container scanning theo loại output.
-8. Kiểm tra authorization, tenant isolation, input validation và error handling.
-9. Kiểm tra license/provenance và tạo SBOM/attestation.
-10. Review thủ công các thay đổi security-sensitive.
-11. Gắn kết quả với commit/output digest và yêu cầu approval nếu policy cần.
+1. Validate schema/specification and compatibility.
+2. Verify generator, template, and dependency versions.
+3. Generate code in an isolated runner with least privilege.
+4. Inspect generated diffs, file paths, and manifest/permission changes.
+5. Run formatters, compilers, type checkers, and unit tests.
+6. Run integration/contract tests between clients and servers.
+7. Run SAST, SCA, secret scanning, and IaC/container scanning depending on output type.
+8. Verify authorization, tenant isolation, input validation, and error handling.
+9. Check licenses/provenance and generate SBOMs/attestations.
+10. Manually review security-sensitive changes.
+11. Bind results to commit/output digests and require approvals per policy.
 
-### 15.1. Test template và generator
+### 15.1. Testing templates and generators
 
-Test output mẫu là chưa đủ nếu generator có nhiều option. Cần test template/generator với fixture bình thường, boundary, field thiếu, ký tự đặc biệt, schema version cũ/mới và cấu hình security-sensitive. Kiểm tra output không chứa code path nguy hiểm khi option không được bật.
+Testing a sample output is insufficient if the generator supports multiple options. Test templates/generators with normal fixtures, boundary cases, missing fields, special characters, old/new schema versions, and security-sensitive configurations. Verify outputs do not include dangerous code paths when options are disabled.
 
-### 15.2. Golden test và snapshot diff
+### 15.2. Golden tests and snapshot diffs
 
-Golden test lưu output kỳ vọng cho input cố định. Khi nâng generator, diff giúp phát hiện thay đổi hành vi. Snapshot test cần được cập nhật có review; không tự động chấp nhận snapshot mới chỉ để làm test xanh. Tập trung vào thay đổi authentication, serialization, query, permission, network và secret handling.
+Golden tests store expected outputs for fixed inputs. When upgrading generators, diffs reveal behavioral changes. Snapshot tests must be updated with review; never automatically accept new snapshots merely to make tests pass. Focus on changes in authentication, serialization, queries, permissions, networking, and secret handling.
 
-### 15.3. Property-based và fuzz testing
+### 15.3. Property-based and fuzz testing
 
-Với parser, serializer, schema validator hoặc generated protocol code, property-based/fuzz test có thể tìm input gây crash, parse differential hoặc resource exhaustion. Chạy trong môi trường có giới hạn CPU/RAM/time và dùng corpus phù hợp; không đưa fuzz job có quyền rộng vào production deployment runner.
+For parsers, serializers, schema validators, or generated protocol code, property-based/fuzz tests can uncover inputs causing crashes, parse differentials, or resource exhaustion. Run in environments with CPU/RAM/time limits using appropriate corpora; never place broadly privileged fuzz jobs on production deployment runners.
 
-## 16. Review và quản lý exception
+## 16. Reviews and exception management
 
-Review generated code cần có người hiểu domain và security impact. Người review không nhất thiết đọc từng dòng output giống nhau, nhưng phải kiểm tra thay đổi thực tế, generator behavior, security invariant và các vùng nhạy cảm.
+Reviewing generated code requires reviewers who understand domain and security impacts. Reviewers need not read every identical boilerplate line, yet must inspect actual changes, generator behavior, security invariants, and sensitive areas.
 
-Review cần xác nhận:
+Reviews must confirm:
 
-- Input và generator revision đúng nguồn được phê duyệt.
-- Output không có file lạ, secret, debug endpoint hoặc dependency ngoài ý muốn.
-- Authentication/authorization và tenant boundary được thực thi.
-- Serialization, query, path và command xử lý input an toàn.
-- TLS, timeout, retry, rate limit và resource bounds hợp lý.
-- IaC/manifest không mở quyền hoặc public exposure ngoài yêu cầu.
-- Test và scan áp dụng cho đúng output digest.
-- Generated marker và regeneration command chính xác.
-- Custom patch có owner và cách tái áp dụng sau upgrade.
+- Inputs and generator revisions match approved sources.
+- Outputs contain no unexpected files, secrets, debug endpoints, or unintended dependencies.
+- Authentication/authorization and tenant boundaries are enforced.
+- Serialization, queries, paths, and commands handle inputs safely.
+- TLS, timeouts, retries, rate limits, and resource bounds are sound.
+- IaC/manifests do not open permissions or public exposure beyond requirements.
+- Tests and scans apply to the exact output digest.
+- Generated markers and regeneration commands are accurate.
+- Custom patches have owners and re-application procedures post-upgrade.
 
-Nếu không thể review toàn bộ output do kích thước, dùng diff summary, rule-based check và sample review có chiến lược, nhưng các file security-sensitive phải được xác minh đầy đủ. Exception cần nêu rõ file/field, lý do, owner, rủi ro, kiểm soát bù và thời hạn; không dùng exception vĩnh viễn cho output không có owner.
+When full output cannot be reviewed line-by-line due to scale, use diff summaries, rule-based checks, and strategic sampling, while ensuring security-sensitive files are fully verified. Exceptions must specify files/fields, reasons, owners, risks, compensating controls, and expirations; never grant permanent exceptions for unowned outputs.
 
-## 17. Logging, monitoring và incident response
+## 17. Logging, monitoring, and incident response
 
-Audit cần liên kết generation request với source, tool, output, review, commit và artifact. Nếu phát hiện generator hoặc model provider bị xâm phạm, inventory phải giúp xác định output nào đã được tạo bởi phiên bản bị ảnh hưởng.
+Audits must link generation requests to sources, tools, outputs, reviews, commits, and artifacts. If a generator or model provider is compromised, the inventory must identify which outputs were created by the affected version.
 
-Thông tin nên ghi nhận:
+Information to record:
 
-- Generation ID, actor, project/repository và request reference.
-- Input path/revision/digest và schema version.
-- Generator/model/template/plugin version và digest.
-- Configuration/options và môi trường thực thi.
-- File được tạo/sửa/xóa và output digest.
-- Network access, tool permission và secret reference được dùng (không ghi giá trị secret).
-- Test/scan result, reviewer, approval và exception.
-- Commit SHA, build ID, artifact digest và release ID.
-- Thời điểm, runner identity và generation job ID.
+- Generation ID, actor, project/repository, and request reference.
+- Input paths/revisions/digests and schema versions.
+- Generator/model/template/plugin versions and digests.
+- Configuration/options and execution environment.
+- Files created/modified/deleted and output digests.
+- Network accesses, tool permissions, and secret references used (never log secret values).
+- Test/scan results, reviewers, approvals, and exceptions.
+- Commit SHA, build ID, artifact digest, and release ID.
+- Timestamp, runner identity, and generation job ID.
 
-Không ghi prompt chứa secret, token, source code hạn chế hoặc dữ liệu cá nhân vào log tập trung nếu chưa được phép. Dùng redaction và access control; log cần đủ để điều tra mà không làm tăng rủi ro dữ liệu.
+Do not write prompts containing secrets, tokens, restricted source code, or personal data into centralized logs without authorization. Use redaction and access controls; logs must suffice for investigations without increasing data exposure.
 
-Cảnh báo hữu ích:
+Useful alerts:
 
-- Generator/template/plugin version thay đổi ngoài quy trình.
-- Output xuất hiện file mới hoặc sửa file nhạy cảm không nằm trong dự kiến.
-- Generation job truy cập network/secret ngoài allowlist.
-- AI tool tạo dependency, command hoặc API không có trong allowlist.
-- Generated output có diff lớn bất thường so với input change.
-- Generated code chứa secret, insecure default, wildcard permission hoặc debug endpoint.
-- Package publisher, signature hoặc provenance thay đổi.
-- Output được commit mà không có generation record hoặc review.
-- Generator bị advisory/compromise và output cũ chưa được rà soát.
+- Generator/template/plugin versions changing outside process.
+- Outputs introducing new files or modifying unexpected sensitive files.
+- Generation jobs accessing networks/secrets outside allowlists.
+- AI tools introducing dependencies, commands, or APIs not on allowlists.
+- Generated outputs showing abnormally large diffs relative to input changes.
+- Generated code containing secrets, insecure defaults, wildcard permissions, or debug endpoints.
+- Package publisher, signature, or provenance changes.
+- Outputs committed without generation records or reviews.
+- Generators facing advisories/compromises while legacy outputs remain unreviewed.
 
-### 17.1. Xử lý khi generator bị xâm phạm
+### 17.1. Handling a compromised generator
 
-Khi có dấu hiệu generator, template, plugin hoặc model/tool bị xâm phạm, xác định khoảng thời gian và phiên bản ảnh hưởng; tìm generation record và output digest; chặn version bị ảnh hưởng; kiểm tra output đã commit và artifact đã phát hành; thu hồi token/credential mà job có thể đã truy cập; tái sinh từ toolchain đáng tin; review diff; phát hành bản sửa và theo dõi runtime. Chỉ gỡ package hoặc revert file là chưa đủ nếu secret đã bị lộ hoặc artifact đã được deploy.
+When signs indicate a generator, template, plugin, or model/tool is compromised, determine the affected timeframe and versions; locate generation records and output digests; block affected versions; inspect committed outputs and released artifacts; revoke tokens/credentials the job could have accessed; regenerate from trusted toolchains; review diffs; issue fixes; and monitor runtime. Merely removing a package or reverting files is insufficient if secrets were exposed or artifacts were already deployed.
 
-## 18. Kiểm thử generated code có phạm vi
+## 18. Scoped generated code testing
 
-Kiểm thử phải xác định repository, generator, input, output path, branch, CI runner và artifact thuộc phạm vi. Dùng fixture hoặc branch thử nghiệm; không chạy generator không rõ nguồn trên workstation hoặc runner có secret production.
+Testing must define repositories, generators, inputs, output paths, branches, CI runners, and artifacts in scope. Use fixtures or test branches; never run unknown-source generators on workstations or runners holding production secrets.
 
-Các bước xác minh phù hợp:
+Appropriate verification steps:
 
-1. Đối chiếu inventory với generator, template, plugin và AI tool đang dùng.
-2. Xác minh input/schema revision, owner và protection.
-3. Kiểm tra generator version/digest và dependency lock.
-4. Chạy generation trong môi trường cô lập, không cấp secret không cần thiết.
-5. So sánh output diff và xác minh file path nằm trong workspace được phép.
-6. Kiểm tra generated code marker, regeneration command và provenance metadata.
-7. Chạy compiler, unit, integration, contract và golden tests.
-8. Chạy SAST/SCA/secret/IaC checks phù hợp với output.
-9. Kiểm tra API authorization, tenant isolation, serializer và query bằng test fixture.
-10. Xác minh dependency đề xuất bởi AI tồn tại ở registry tin cậy và có license phù hợp.
-11. Kiểm tra output có endpoint, permission, debug setting hoặc secret ngoài dự kiến không.
-12. Xác minh review/approval gắn với đúng commit và output digest.
-13. Tái sinh lần hai để kiểm tra reproducibility hoặc ghi nhận nguồn biến thiên.
-14. Kiểm tra generation record và audit có thể truy vết đến artifact đã phát hành.
+1. Reconcile the inventory with generators, templates, plugins, and AI tools in use.
+2. Verify input/schema revisions, owners, and protections.
+3. Check generator versions/digests and dependency locks.
+4. Run generation in an isolated environment without unnecessary secrets.
+5. Inspect output diffs and verify file paths lie within allowed workspaces.
+6. Check generated code markers, regeneration commands, and provenance metadata.
+7. Run compilers, unit, integration, contract, and golden tests.
+8. Run SAST/SCA/secret/IaC checks suited to the output.
+9. Test API authorization, tenant isolation, serializers, and queries with test fixtures.
+10. Verify AI-suggested dependencies exist on trusted registries and have compliant licenses.
+11. Check outputs for unexpected endpoints, permissions, debug settings, or secrets.
+12. Verify reviews/approvals bind to the exact commit and output digest.
+13. Regenerate a second time to verify reproducibility or document sources of variance.
+14. Verify generation records and audits trace through to released artifacts.
 
-Không đưa secret thật hoặc dữ liệu khách hàng vào prompt/test fixture. Không chạy code sinh từ nguồn không tin cậy với quyền admin, production network hoặc deployment credential. Mọi kiểm tra fuzz, parser hoặc generator phải có giới hạn tài nguyên và target được phê duyệt.
+Never put real secrets or customer data into prompts/test fixtures. Never execute code generated from untrusted sources with admin privileges, production network access, or deployment credentials. All fuzz, parser, or generator tests must have resource limits and approved targets.
 
-## 19. Attack path thường gặp
+## 19. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động có thể xảy ra |
+| Starting point | Weak condition | Potential impact path |
 |---|---|---|
-| Schema/specification bị sửa | Review/branch protection yếu | Sinh endpoint hoặc field sai → thiếu kiểm soát dữ liệu |
-| Generator package bị chiếm | Version không pin/verify | Generator chèn mã độc vào nhiều output |
-| Template/plugin độc hại | Template chạy expression hoặc script rộng | Đọc file/secret hoặc tạo code thực thi ngoài dự kiến |
-| AI context bị thao túng | Agent tin nội dung repo/issue như chỉ thị | Tạo code hoặc chạy lệnh ngoài yêu cầu |
-| AI đề xuất package giả | Không xác minh registry/publisher | Cài dependency độc hại hoặc typosquatted |
-| Output không được review | Generated file bị miễn review | Lỗ hổng lặp lại trên nhiều service |
-| Generated CRUD thiếu tenant check | Dựa vào schema mà không test authorization | Truy cập chéo tenant hoặc object trái phép |
-| Build runner có secret rộng | Generator/plugin có thể đọc environment | Lộ credential và mở rộng sang hệ thống khác |
-| Output được sửa thủ công | Không cập nhật template/source | Lần tái sinh ghi đè security fix |
-| Không có provenance | Không biết tool/input/output nào đã tạo mã | Không khoanh vùng được khi generator bị compromise |
+| Schema/specification altered | Weak review/branch protection | Generates flawed endpoints or fields → missing data controls |
+| Generator package hijacked | Unpinned/unverified version | Generator injects malicious code across outputs |
+| Malicious template/plugin | Template executes broad expressions or scripts | Reads files/secrets or generates unintended executable code |
+| AI context manipulated | Agent trusts repo/issue text as instructions | Generates code or runs commands beyond request |
+| AI suggests fake package | Registry/publisher unverified | Installs malicious or typosquatted dependency |
+| Unreviewed output | Generated files exempt from review | Flaw replicated across multiple services |
+| Generated CRUD lacks tenant checks | Relies on schema without testing authorization | Cross-tenant or unauthorized object access |
+| Build runner holds broad secrets | Generator/plugin can read environment | Credential leak and lateral movement |
+| Outputs manually edited | Templates/sources not updated | Next regeneration overwrites security fixes |
+| No provenance | Unknown which tool/input/output created code | Cannot scope impact when generator is compromised |
 
-## 20. Ưu tiên phát hiện và hướng xử lý
+## 20. Detection prioritization and remediation guidance
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation |
 |---|---|---|
-| Không biết generator/version tạo file | Không truy vết hoặc tái lập được output | Thêm inventory, generated marker và generation record |
-| Generator/plugin không pin hoặc không xác minh nguồn | Toolchain có thể bị thay đổi âm thầm | Pin digest/version và xác minh signature/provenance |
-| Input schema không được review | Lỗ hổng được sinh trên nhiều endpoint/model | Bảo vệ source, schema validation và review input/output diff |
-| Template chạy code tùy ý | Template có thể đọc secret hoặc thực thi lệnh | Safe mode, sandbox, least privilege và template review |
-| AI-generated code được merge tự động | Lỗ hổng/dependency giả lọt vào codebase | Human review, tests và policy gate bắt buộc |
-| Prompt/context chứa secret hoặc dữ liệu hạn chế | Rò rỉ dữ liệu sang provider/log | Data policy, redaction và synthetic fixture |
-| AI dependency không được xác minh | Dependency confusion/typosquatting | Xác minh package, publisher, version và registry |
-| Generated API thiếu authorization | Truy cập object/tenant trái phép | Backend policy và negative authorization tests |
-| Generated IaC có wildcard/public access | Mở rộng quyền hoặc exposure hạ tầng | Policy-as-code và review plan/rendered manifest |
-| Generated output chứa secret/debug setting | Lộ credential hoặc thông tin nội bộ | Secret scanning, secure defaults và output review |
-| Sửa trực tiếp generated file | Security fix bị mất khi regenerate | Sửa source/template hoặc quản lý patch có kiểm soát |
-| Không có output digest/provenance | Không liên kết được code với toolchain | Attestation và artifact traceability |
-| Không chạy scan trên output cuối | Lỗ hổng do generator không bị phát hiện | SAST/SCA/secret/IaC checks sau generation |
+| Unknown generator/version creating files | Cannot trace or reproduce outputs | Add inventory, generated markers, and generation records |
+| Generator/plugin unpinned or unverified source | Toolchain can change silently | Pin digests/versions and verify signatures/provenance |
+| Unreviewed input schemas | Flaws generated across endpoints/models | Protect sources, validate schemas, and review input/output diffs |
+| Templates execute arbitrary code | Templates can read secrets or run commands | Safe modes, sandboxing, least privilege, and template reviews |
+| AI-generated code auto-merged | Flaws/hallucinated dependencies enter codebase | Mandatory human review, tests, and policy gates |
+| Prompts/context contain secrets or restricted data | Data leaks to providers/logs | Data policies, redaction, and synthetic fixtures |
+| Unverified AI dependencies | Dependency confusion/typosquatting | Verify packages, publishers, versions, and registries |
+| Generated APIs lack authorization | Unauthorized object/tenant access | Backend policies and negative authorization tests |
+| Generated IaC contains wildcards/public access | Expanded privileges or infrastructure exposure | Policy-as-code and plan/rendered manifest reviews |
+| Generated outputs contain secrets/debug settings | Credential or internal info leak | Secret scanning, secure defaults, and output reviews |
+| Direct edits to generated files | Security fixes lost upon regeneration | Update sources/templates or manage patches cleanly |
+| Missing output digests/provenance | Cannot link code to toolchain | Attestations and artifact traceability |
+| Scans skipped on final outputs | Generator-introduced flaws missed | SAST/SCA/secret/IaC checks post-generation |
 
-Ưu tiên cao với generated code có quyền truy cập dữ liệu nhạy cảm, authentication/authorization, database, infrastructure, CI/CD hoặc secret. Generator dùng chung cho nhiều ứng dụng cần ưu tiên cao vì một lỗi có thể lan rộng qua nhiều repository.
+Prioritize generated code accessing sensitive data, authentication/authorization, databases, infrastructure, CI/CD, or secrets. Generators shared across multiple applications require high priority because a single flaw can propagate across many repositories.
 
-## 21. Ví dụ generation manifest và provenance
+## 21. Example generation manifest and provenance
 
-Ví dụ YAML sau mô tả quy trình sinh client SDK từ OpenAPI. Các giá trị chỉ minh họa cấu trúc inventory và không đại diện cho schema của một nền tảng cụ thể.
+The YAML example below describes generating a client SDK from OpenAPI. Values illustrate inventory structure only and do not represent a specific platform's schema.
 
 ```yaml
 generated_code:
@@ -535,11 +535,11 @@ generated_code:
     last_reviewed: "2026-11-28"
 ```
 
-Metadata chỉ là hồ sơ khai báo. Cần xác minh digest, runner identity, network policy, scan result và approval bằng log/attestation thực tế. Không lưu giá trị secret trong manifest; trường `secrets: none` chỉ có ý nghĩa nếu runner policy thực sự chặn secret injection.
+Metadata is only a declarative record. Verify digests, runner identity, network policies, scan results, and approvals against actual logs/attestations. Never store secret values in manifests; the `secrets: none` field is meaningful only if runner policies genuinely block secret injection.
 
-## 22. Ví dụ kiểm tra output trước khi merge
+## 22. Example pre-merge output validation
 
-Pseudocode sau minh họa các điều kiện tối thiểu trước khi chấp nhận output. Hàm cụ thể phụ thuộc repository và CI platform:
+The pseudocode below illustrates minimum conditions prior to accepting outputs. Exact functions depend on the repository and CI platform:
 
 ```python
 def accept_generated_output(generation):
@@ -566,53 +566,53 @@ def accept_generated_output(generation):
     return create_generation_attestation(generation, changed_files)
 ```
 
-Đây là cấu trúc minh họa, không phải mã dùng trực tiếp. Trong triển khai thực tế, việc xác minh revision và digest phải dùng nguồn tin cậy; test/scan cần gắn với đúng output; reviewer cần có quyền độc lập; attestation phải được ký bởi identity được bảo vệ sau khi các gate hoàn tất.
+This is an illustrative structure, not drop-in production code. In real implementations, verifying revisions and digests must use trusted sources; tests/scans must bind to exact outputs; reviewers must hold independent authority; and attestations must be signed by a protected identity after gates complete.
 
-## 23. Vòng đời và quản lý thay đổi
+## 23. Lifecycle and change management
 
-Generated code có thể tồn tại lâu hơn generator đã tạo ra nó. Khi nâng tool, thay template, chuyển model hoặc thay schema, output có thể thay đổi đáng kể. Cần quản lý cả source-of-truth lẫn output đã phát hành.
+Generated code can outlive the generator that produced it. When upgrading tools, modifying templates, switching models, or changing schemas, outputs can change substantially. Manage both the source of truth and released outputs.
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
-1. **Đăng ký:** xác định project, owner, loại generated code và consumer.
-2. **Chọn nguồn:** xác minh schema/model/prompt/template và quyền sửa.
-3. **Chọn toolchain:** pin generator, plugin, dependency và AI provider/model nếu có.
-4. **Thiết kế quyền:** giới hạn filesystem, network, secret và API/tool access.
-5. **Sinh mã:** chạy trong môi trường cô lập và ghi generation metadata.
-6. **Review:** so sánh input/output diff, kiểm tra security invariant và permission.
-7. **Kiểm thử:** compile, contract, SAST/SCA/secret/IaC và test phù hợp.
-8. **Phê duyệt:** gắn approval với revision và output digest.
-9. **Phát hành:** build artifact, provenance/SBOM và triển khai qua pipeline.
-10. **Rà soát:** theo dõi advisory, generator version, output usage và exception.
-11. **Nâng cấp/ngừng:** tái sinh, loại bỏ dependency, thu hồi tool access và lưu evidence theo retention.
+1. **Registration:** identify project, owner, generated code type, and consumers.
+2. **Source selection:** verify schemas/models/prompts/templates and edit rights.
+3. **Toolchain selection:** pin generators, plugins, dependencies, and AI providers/models if applicable.
+4. **Privilege design:** restrict filesystem, network, secret, and API/tool access.
+5. **Generation:** execute in an isolated environment and record generation metadata.
+6. **Review:** compare input/output diffs, verify security invariants and permissions.
+7. **Testing:** compile, contract, SAST/SCA/secret/IaC, and relevant tests.
+8. **Approval:** bind approvals to revisions and output digests.
+9. **Release:** build artifacts, provenance/SBOMs, and deploy through pipelines.
+10. **Review:** monitor advisories, generator versions, output usage, and exceptions.
+11. **Upgrade/retirement:** regenerate, remove dependencies, revoke tool access, and retain evidence per retention policies.
 
-Các thay đổi cần kích hoạt review gồm generator version, template/plugin, model/provider, prompt policy, schema/API version, dependency, output path, runtime permission và consumer mới. Khi generator bị advisory hoặc compromise, xác định output trong toàn bộ phạm vi, không chỉ repository vừa phát hiện.
+Changes triggering review include generator versions, templates/plugins, models/providers, prompt policies, schema/API versions, dependencies, output paths, runtime permissions, and new consumers. When a generator faces an advisory or compromise, scope outputs across the entire organization, not only the repository where it was first spotted.
 
-## 24. Checklist kiểm kê generated code
+## 24. Generated code inventory checklist
 
-- [ ] Đã liệt kê generated code từ generator truyền thống, template, compiler, IaC và AI tool.
-- [ ] Mỗi output có owner, consumer, source input và generator được xác định.
-- [ ] Schema/model/specification được version hóa và review.
-- [ ] Generator, plugin, template và dependency được pin và xác minh nguồn.
-- [ ] Generation runner được cô lập, có quyền tối thiểu và giới hạn network.
-- [ ] AI provider/model/tool version và data handling policy được ghi nhận khi sử dụng.
-- [ ] Prompt/context không chứa secret hoặc dữ liệu hạn chế ngoài chính sách.
-- [ ] AI output và dependency đề xuất được xác minh như nguồn bên ngoài.
-- [ ] Output diff được review; generated marker không được dùng làm lý do bỏ qua review.
-- [ ] Không sửa trực tiếp generated file mà không cập nhật source/template hoặc patch policy.
-- [ ] Authentication, authorization, tenant isolation và object-level policy được kiểm tra.
-- [ ] Serializer, query, path, command, TLS và error handling được review.
-- [ ] Generated IaC/manifest được render/plan và chạy policy-as-code.
-- [ ] Dependency/license được kiểm tra và SBOM được tạo khi phù hợp.
-- [ ] SAST/SCA/secret/IaC checks gắn với output cuối cùng.
-- [ ] Input, generator, template, output và artifact có digest/provenance.
-- [ ] Review/approval gắn với đúng revision và output digest.
-- [ ] Có test tái sinh, golden diff hoặc ghi nhận tính không deterministic.
-- [ ] Audit có generation ID, actor, runner, toolchain, output và reviewer.
-- [ ] Có quy trình khoanh vùng và tái sinh khi generator/template/model bị compromise.
-- [ ] Credential, cache, temporary file và runner state được cleanup theo policy.
-- [ ] Exception có owner, lý do, scope, kiểm soát bù và expiry.
+- [ ] Generated code inventoried across traditional generators, templates, compilers, IaC, and AI tools.
+- [ ] Every output has an identified owner, consumer, source input, and generator.
+- [ ] Schemas/models/specifications versioned and reviewed.
+- [ ] Generators, plugins, templates, and dependencies pinned and source-verified.
+- [ ] Generation runners isolated with least privilege and restricted network access.
+- [ ] AI provider/model/tool versions and data handling policies documented when used.
+- [ ] Prompts/contexts exclude secrets or restricted data outside policy.
+- [ ] AI outputs and suggested dependencies verified like external sources.
+- [ ] Output diffs reviewed; generated markers not used to skip reviews.
+- [ ] Generated files not directly edited without updating sources/templates or patch policies.
+- [ ] Authentication, authorization, tenant isolation, and object-level policies tested.
+- [ ] Serializers, queries, paths, commands, TLS, and error handling reviewed.
+- [ ] Generated IaC/manifests rendered/planned and evaluated with policy-as-code.
+- [ ] Dependencies/licenses checked and SBOMs generated where appropriate.
+- [ ] SAST/SCA/secret/IaC checks bound to final outputs.
+- [ ] Inputs, generators, templates, outputs, and artifacts carry digests/provenance.
+- [ ] Reviews/approvals bound to exact revisions and output digests.
+- [ ] Regeneration tests, golden diffs, or documented sources of non-determinism in place.
+- [ ] Audits log generation ID, actor, runner, toolchain, output, and reviewer.
+- [ ] Procedures exist to scope and regenerate when generators/templates/models are compromised.
+- [ ] Credentials, caches, temporary files, and runner states cleaned up per policy.
+- [ ] Exceptions include owners, justifications, scopes, compensating controls, and expiries.
 
-## Kết luận
+## Conclusion
 
-Generated code là một phần của software supply chain vì nó đưa specification, template, generator, dependency hoặc AI tool vào đường tạo mã thực thi. Bề mặt tấn công bao gồm nguồn đầu vào, toolchain, plugin, prompt/context, quyền của môi trường sinh mã, output, review và artifact. Cần bảo vệ input, pin và xác minh generator, cô lập runner, giới hạn secret/network access, review output và kiểm thử security invariant như authentication, authorization, tenant isolation, serialization và IaC policy. Với AI-assisted generation, phải xác minh API/package và kiểm soát dữ liệu gửi đến provider; output cần người chịu trách nhiệm review và approve. Generation provenance, digest, SBOM, signature và audit giúp xác định chính xác mã được tạo từ nguồn nào và khoanh vùng khi toolchain bị xâm phạm. Khi cả input lẫn output được version hóa, kiểm tra và liên kết với artifact phát hành, tổ chức có thể hưởng lợi từ tự động hóa mà vẫn kiểm soát được nguồn gốc và rủi ro của mã sinh ra.
+Generated code is part of the software supply chain because it places specifications, templates, generators, dependencies, or AI tools onto the path of creating executable code. Its attack surface spans input sources, toolchains, plugins, prompts/contexts, generation environment permissions, outputs, reviews, and artifacts. Protect inputs, pin and verify generators, isolate runners, restrict secret/network access, review outputs, and test security invariants such as authentication, authorization, tenant isolation, serialization, and IaC policies. With AI-assisted generation, verify APIs/packages and control data sent to providers; outputs require accountable human review and approval. Generation provenance, digests, SBOMs, signatures, and audits pinpoint exactly which sources produced code and bound impact when toolchains are compromised. When both inputs and outputs are versioned, verified, and linked to released artifacts, organizations gain the benefits of automation while maintaining control over generated code's origin and risk.

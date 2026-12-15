@@ -1,251 +1,251 @@
 # Request size limit
 
-## 1. Vì sao kích thước request là một yêu cầu bảo mật?
+## 1. Why is request size a security requirement?
 
-Một API có thể xác thực và phân quyền đúng nhưng vẫn bị làm cạn tài nguyên khi tiếp nhận nội dung quá lớn. Trước khi tới logic nghiệp vụ, request có thể đã chiếm buffer tại proxy, dung lượng tệp tạm, bộ nhớ để giải nén và bộ nhớ của parser. Sau đó, dữ liệu tiếp tục được chuyển thành chuỗi, cây JSON hoặc tập đối tượng Java.
+An API can authenticate and authorize properly yet still suffer resource exhaustion when ingesting oversized payloads. Before reaching business logic, a request may already consume proxy buffers, temporary file space, decompression memory, and parser memory. Afterward, data continues converting into strings, JSON trees, or Java object graphs.
 
-**Request size limit** là giới hạn có thể thực thi đối với kích thước và cấu trúc dữ liệu mà một thao tác API tiếp nhận. Mục tiêu là giữ chi phí tiếp nhận trong ngân sách đã thiết kế, từ chối dữ liệu vượt hợp đồng và tránh tác dụng phụ do xử lý một phần.
+**Request size limit** is an enforceable boundary on the size and structure of data an API operation accepts. The goal is keeping ingestion costs within the designed budget, rejecting out-of-contract data, and preventing side effects from partial processing.
 
-Ví dụ chưa đủ rõ:
+An unclear example:
 
-> API phải giới hạn request ở 1 MB.
+> The API must limit requests to 1 MB.
 
-Yêu cầu này còn thiếu nhiều quyết định: MB được hiểu là bao nhiêu byte, giới hạn tính cả header hay chỉ body, áp dụng trước hay sau giải nén, xử lý multipart ra sao và hệ thống phải làm gì khi vượt ngưỡng.
+This requirement lacks many decisions: how many bytes MB represents, whether the limit includes headers or body only, whether it applies before or after decompression, how multipart is handled, and what the system must do when exceeding the threshold.
 
-Một yêu cầu cụ thể hơn:
+A more concrete requirement:
 
-> Với thao tác nhập báo cáo v1, tổng body sau loại bỏ framing HTTP và trước giải mã `Content-Encoding` không vượt 1.048.576 byte; body sau giải mã cũng không vượt 1.048.576 byte. Dịch vụ phải kiểm tra số byte thực tế khi đọc, kể cả khi không có `Content-Length`. Request vượt một trong hai giới hạn phải không tạo bản ghi báo cáo hoặc job nhập thành công.
+> For the report import v1 operation, total body size after removing HTTP framing and before `Content-Encoding` decoding must not exceed 1,048,576 bytes; post-decoding body size must also not exceed 1,048,576 bytes. The service must verify actual byte counts while reading, even when `Content-Length` is absent. Requests exceeding either limit must create neither report records nor successful import jobs.
 
-Giới hạn kích thước là một phần của bảo vệ tính sẵn sàng, không phải toàn bộ giải pháp chống DoS. Giới hạn tổng request, tránh cấp phát theo đầu vào và kiểm soát thời gian đọc là các biện pháp được thảo luận trong [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html).
+Size limits are part of availability protection, not the complete anti-DoS solution. Limiting total requests, avoiding input-driven allocations, and controlling read durations are measures discussed in the [OWASP Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html).
 
-## 2. Phải xác định đang đo lớp dữ liệu nào
+## 2. Specify which data layer is being measured
 
-### 2.1. Byte trên từng ranh giới không giống nhau
+### 2.1. Bytes at each boundary are not the same
 
-Một request có thể đi qua các bước:
+A request can pass through these stages:
 
 ```text
 Client
-  -> HTTP server xử lý framing / DATA frame
-  -> body còn Content-Encoding, nếu có
-  -> bộ giải mã Content-Encoding
-  -> byte nội dung được đưa vào parser
-  -> cấu trúc JSON / multipart / đối tượng nghiệp vụ
+  -> HTTP server handles framing / DATA frames
+  -> body still with Content-Encoding, if present
+  -> Content-Encoding decoder
+  -> content bytes fed into parser
+  -> JSON / multipart / business object structure
 ```
 
-Đối với bài học này, dùng các đại lượng:
+For this lesson, use these quantities:
 
-- `B_encoded`: số byte body sau khi lớp HTTP xử lý framing, nhưng trước giải mã `Content-Encoding`.
-- `B_decoded`: số byte nội dung sau giải mã `Content-Encoding`, trước khi parse JSON hoặc định dạng ứng dụng khác.
-- `S_parsed`: kích thước và độ phức tạp của cấu trúc sau parse, được kiểm soát bằng các giới hạn riêng.
+- `B_encoded`: body byte count after HTTP framing handling, before `Content-Encoding` decoding.
+- `B_decoded`: content byte count after `Content-Encoding` decoding, before parsing JSON or another application format.
+- `S_parsed`: size and complexity of the post-parse structure, controlled by separate limits.
 
-Hai điều kiện độc lập là:
+Two independent conditions are:
 
 ```text
 B_encoded <= L_encoded
 B_decoded <= L_decoded
 ```
 
-Nếu request không nén, hai số byte có thể bằng nhau ở các ranh giới này. Nếu dùng gzip, một body nhỏ có thể giải nén thành nội dung lớn hơn nhiều. Dù đặt hai giới hạn cùng giá trị, vẫn cần kiểm tra tại cả hai vị trí nếu hệ thống hỗ trợ nén.
+If the request is uncompressed, the two byte counts may match across these boundaries. If gzip is used, a small body can decompress into far larger content. Even when setting both limits to the same value, checks are still required at both locations if compression is supported.
 
-Giới hạn body không bao gồm mọi chi phí giao thức. Request target, query string, header, trailer và số lượng frame hoặc chunk có các ngân sách riêng phù hợp với HTTP server và giao thức đang dùng. Không gọi một giới hạn body là “tổng request” nếu các phần khác chưa nằm trong phép đo.
+Body limits do not encompass all protocol costs. Request targets, query strings, headers, trailers, and frame or chunk counts have separate budgets suited to the HTTP server and protocol in use. Do not call a body limit a "total request" limit if those other parts are excluded from measurement.
 
-### 2.2. Byte không đồng nghĩa ký tự
+### 2.2. Bytes do not equal characters
 
-Với UTF-8 và chuỗi Java, có thể gặp:
+With UTF-8 and Java strings, you may encounter:
 
-| Giá trị | Số Unicode code point | Số UTF-16 code unit trong Java | Số byte UTF-8 |
+| Value | Unicode code points | UTF-16 code units in Java | UTF-8 bytes |
 | --- | --- | --- | --- |
 | `A` | 1 | 1 | 1 |
-| `ế` dạng dựng sẵn | 1 | 1 | 3 |
+| `ế` precomposed | 1 | 1 | 3 |
 | `🙂` | 1 | 2 | 4 |
 
-Ngoài nội dung trường, JSON còn có dấu nháy, tên trường, dấu phân cách và khoảng trắng. Một giá trị cũng có thể được biểu diễn bằng escape trong tài liệu nguồn. Vì vậy, `String.length()` của một trường không phải số byte của request body.
+Beyond field values, JSON also includes quotes, field names, delimiters, and whitespace. A value can also be represented with escapes in the source document. Thus, `String.length()` of a field is not the byte size of the request body.
 
-Yêu cầu nên ghi số byte tuyệt đối hoặc đơn vị không mơ hồ:
+Requirements should state exact byte counts or unambiguous units:
 
 ```text
-1 KiB = 1.024 byte
-1 MiB = 1.048.576 byte
+1 KiB = 1,024 bytes
+1 MiB = 1,048,576 bytes
 ```
 
-Nếu tổ chức dùng MB theo hệ thập phân, hãy ghi rõ số byte tương ứng. Không để proxy dùng một cách hiểu, tài liệu client dùng cách khác và kiểm thử so sánh theo số ký tự.
+If an organization uses decimal MB, explicitly state the corresponding byte count. Do not let the proxy use one interpretation, client documentation another, and tests compare by character count.
 
-## 3. Chuyển rủi ro thành một profile giới hạn
+## 3. Turn risks into a limit profile
 
-### 3.1. Tình huống minh họa
+### 3.1. Illustrative scenario
 
-Giả sử nền tảng có API nhập báo cáo dạng JSON:
+Suppose the platform has a JSON report import API:
 
 ```http
 POST /v1/report-imports
 Content-Type: application/json
 ```
 
-Hệ thống có thể nhận request không nén hoặc gzip theo hợp đồng. Người gọi phải có quyền nhập dữ liệu, nhưng quyền đó không cho phép vượt ngân sách tài nguyên. Mọi con số dưới đây là lựa chọn minh họa, chưa phải cấu hình sản xuất.
+The system may accept uncompressed or gzipped requests per contract. Callers must hold import permission, yet that permission does not allow exceeding the resource budget. All figures below are illustrative choices, not production configuration.
 
-| Đại lượng | Giới hạn minh họa | Ranh giới áp dụng |
+| Quantity | Illustrative limit | Enforcement boundary |
 | --- | --- | --- |
-| Body trước giải mã content coding | 1.048.576 byte | Khi tiếp nhận body ở ingress và đường vào dịch vụ phù hợp |
-| Body sau giải mã | 1.048.576 byte | Đầu ra của bộ giải mã, trước parser |
-| Content coding | Không nén hoặc đúng một lớp gzip | Kiểm tra metadata và đường giải mã |
-| Số báo cáo trong một request | 1.000 | Parser hoặc validation trước xử lý nghiệp vụ |
-| Độ sâu JSON | 32 mức theo quy ước của parser đã chọn | Trong quá trình parse |
-| Thời gian nhận body | Tối đa 15 giây tổng cộng | Đồng hồ tính từ khi bắt đầu giai đoạn nhận body |
-| Khoảng chờ không có tiến triển | Tối đa 3 giây theo hợp đồng vận hành | Lớp đọc hoặc HTTP server có cơ chế phù hợp |
+| Body before content coding decoding | 1,048,576 bytes | Upon body ingestion at ingress and applicable service entry paths |
+| Body after decoding | 1,048,576 bytes | Decoder output, prior to parser |
+| Content coding | Uncompressed or exactly one gzip layer | Metadata inspection and decoding path |
+| Reports in a single request | 1,000 | Parser or validation before business processing |
+| JSON depth | 32 levels per chosen parser's convention | During parsing |
+| Body reception duration | Max 15 seconds total | Clock starting from beginning of body reception phase |
+| Idle stall interval | Max 3 seconds per operational contract | Reader layer or HTTP server with suitable mechanism |
 
-Giới hạn độ sâu cần đối chiếu với cách parser đếm mức gốc, object và array; không chỉ ghi một số rồi kỳ vọng mọi implementation hiểu giống nhau. Hạn thời gian cũng phải xác định mốc bắt đầu và bước nào nằm trong thời hạn.
+Depth limits must align with how the parser counts root, object, and array nesting; do not state a number expecting every implementation to interpret it identically. Timeouts must also define their start milestone and which steps fall within the deadline.
 
-Một request dưới giới hạn byte chưa chắc hợp lệ về schema hoặc quyền. Một request chứa 1.001 báo cáo vẫn có thể bị từ chối dù chỉ vài trăm KiB. Các điều kiện cùng tạo thành hợp đồng tiếp nhận, không thay thế nhau.
+A request under the byte limit is not necessarily valid in schema or permissions. A request containing 1,001 reports can still be rejected even at only a few hundred KiB. These conditions combine to form the ingestion contract rather than replacing one another.
 
-### 3.2. Các yêu cầu có thể giao cho nhóm triển khai
+### 3.2. Requirements assignable to implementation teams
 
-| Mã | Yêu cầu | Bằng chứng nghiệm thu dự kiến |
+| ID | Requirement | Expected acceptance evidence |
 | --- | --- | --- |
-| SIZE-01 | Phải kiểm tra `B_encoded` bằng số byte thực tế, không chỉ số khai báo | Body có và không có độ dài được biết trước |
-| SIZE-02 | Phải dừng xử lý khi `B_decoded` vượt giới hạn | Nội dung nén nhỏ nhưng đầu ra giải nén quá lớn |
-| SIZE-03 | Phải áp dụng profile theo thao tác, không cho client tự chọn giới hạn | Thay header, method hoặc đường dẫn tương đương |
-| SIZE-04 | Request bị từ chối do kích thước không được commit nghiệp vụ | Kiểm tra dữ liệu, job và tác dụng phụ |
-| SIZE-05 | Mọi đường vào được phép tới chức năng phải có kiểm soát phù hợp | Qua gateway và đường gọi dịch vụ thực sự tồn tại |
-| SIZE-06 | Buffer, tệp tạm và tác vụ đọc phải được giải phóng sau từ chối | Ngắt kết nối, lỗi parse và nhiều request đồng thời |
-| SIZE-07 | Phải có giới hạn cấu trúc, thời gian và tổng tải liên quan | JSON sâu, nhiều phần tử, đọc chậm và tải đồng thời |
-| SIZE-08 | Phản hồi và telemetry phải xác định được loại giới hạn bị vượt | Mã lỗi, tầng từ chối và tên profile |
+| SIZE-01 | Must enforce `B_encoded` by actual byte count, not solely declared length | Bodies with and without known length |
+| SIZE-02 | Must halt processing when `B_decoded` exceeds the limit | Small compressed payload whose decompressed output is oversized |
+| SIZE-03 | Must apply profile per operation; disallow client-chosen limits | Modifying headers, methods, or equivalent paths |
+| SIZE-04 | Requests rejected for size must not commit business changes | Inspect data, jobs, and side effects |
+| SIZE-05 | Every permitted entry path to the function must have appropriate controls | Via gateway and actual existing service call paths |
+| SIZE-06 | Buffers, temporary files, and read tasks must be released upon rejection | Connection drops, parse errors, and concurrent requests |
+| SIZE-07 | Must enforce related structural, timing, and aggregate load limits | Deep JSON, many elements, slow reads, and concurrent load |
+| SIZE-08 | Responses and telemetry must identify which limit type was exceeded | Error code, rejection layer, and profile name |
 
-Mỗi yêu cầu nên có chủ sở hữu. Ví dụ, nhóm nền tảng sở hữu giới hạn ingress; nhóm dịch vụ sở hữu số byte sau giải mã và giới hạn nghiệp vụ; nhóm vận hành sở hữu quota dung lượng tạm và cảnh báo. Việc nhiều nhóm cùng tham gia không có nghĩa một yêu cầu có thể không có ai chịu trách nhiệm cuối cùng.
+Each requirement needs an owner. For instance, the platform team owns ingress limits; the service team owns post-decoding byte counts and business limits; operations owns temporary storage quotas and alerts. Shared involvement does not mean a requirement can lack a final accountable owner.
 
-## 4. `Content-Length` chỉ hỗ trợ kiểm tra sớm
+## 4. `Content-Length` supports early rejection only
 
-### 4.1. Có thể từ chối sớm, nhưng vẫn phải đếm khi đọc
+### 4.1. Reject early if possible, yet still count while reading
 
-Nếu metadata hợp lệ cho biết body chắc chắn vượt profile, tầng tiếp nhận có thể từ chối trước khi đọc toàn bộ. Điều này tiết kiệm tài nguyên. Tuy nhiên, không dùng giá trị do client khai báo để bỏ qua kiểm tra byte thực tế hoặc cấp phát một mảng có kích thước tùy ý.
+If valid metadata shows the body definitely exceeds the profile, the ingestion layer can reject before reading everything. This saves resources. However, never use client-declared length to skip actual byte counting or allocate an arbitrarily sized buffer.
 
-Các trường hợp cần phân biệt:
+Cases to distinguish:
 
-| Trường hợp | Cách xử lý theo hợp đồng |
+| Case | Contract handling |
 | --- | --- |
-| Độ dài khai báo hợp lệ và lớn hơn giới hạn | Từ chối sớm nếu tầng tiếp nhận có đủ thông tin |
-| Độ dài khai báo trong giới hạn | Vẫn thực thi giới hạn khi tiếp nhận và giải mã |
-| Không có độ dài biết trước nhưng framing hợp lệ | Đếm số byte qua stream |
-| Metadata độ dài hoặc framing không hợp lệ | Lớp HTTP xử lý như lỗi giao thức; không đưa tới nghiệp vụ như body hợp lệ |
-| Body nhỏ trước giải nén nhưng quá lớn sau giải nén | Từ chối tại giới hạn sau giải mã |
+| Valid declared length exceeding limit | Reject early if ingestion layer has sufficient info |
+| Declared length within limit | Still enforce limit during ingestion and decoding |
+| Unknown length with valid framing | Count bytes through the stream |
+| Invalid length metadata or framing | HTTP layer handles as protocol error; do not pass to business logic as valid body |
+| Small pre-decompression body exceeding limit after decompression | Reject at post-decoding limit |
 
-Request HTTP/1.1 có thể dùng chunked framing; HTTP/2 có cách vận chuyển body khác. Giới hạn phải bao phủ các đường giao thức được hỗ trợ. Không buộc ứng dụng tự parse chunk chỉ để đếm byte nếu HTTP server đã chịu trách nhiệm tách framing.
+HTTP/1.1 requests may use chunked framing; HTTP/2 transports bodies differently. Limits must cover all supported protocol paths. Do not force applications to manually parse chunks just to count bytes when the HTTP server already handles de-framing.
 
-### 4.2. Sai framing khác với vượt kích thước
+### 4.2. Framing errors differ from size exceedance
 
-Nếu proxy và backend diễn giải ranh giới request khác nhau, đó là vấn đề giao thức có thể liên quan tới request smuggling. Không sửa bằng cách bỏ qua một header bất tiện hoặc tin giá trị nhỏ hơn để request lọt qua. Quy tắc về message body length và các trường hợp mâu thuẫn trong HTTP/1.1 được quy định tại [RFC 9112, mục 6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3).
+If proxy and backend interpret request boundaries differently, that is a protocol issue potentially involving request smuggling. Do not fix it by ignoring an inconvenient header or trusting the smaller value to let requests pass. Rules on message body length and conflicting cases in HTTP/1.1 are specified in [RFC 9112, Section 6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3).
 
-Một chính sách triển khai có thể chọn từ chối request có metadata framing mơ hồ tại tầng HTTP. Chính sách đó phải thống nhất qua các hop và dùng implementation giao thức phù hợp. Đây không phải trách nhiệm của một hàm đọc JSON trong controller.
+An implementation policy may reject requests with ambiguous framing metadata at the HTTP layer. That policy must be consistent across hops and use compliant protocol implementations. This is not the responsibility of a JSON reader inside a controller.
 
-Ca kiểm thử vượt kích thước nên dùng body được đóng khung hợp lệ. Ca thử sai `Content-Length` hoặc metadata xung đột cần được tách thành ca giao thức, để không kết luận sai rằng mọi lỗi tiếp nhận đều phải trả 413.
+Size-exceedance test cases should use validly framed bodies. Tests with malformed `Content-Length` or conflicting metadata should be separated into protocol tests, so teams do not falsely conclude every ingestion error must return 413.
 
-## 5. Đặt kiểm soát trước bước tiêu thụ tài nguyên lớn
+## 5. Place controls before heavy resource consumption
 
-### 5.1. Nhiều tầng bảo vệ, mỗi tầng có điểm đo
+### 5.1. Multiple defense layers, each with measurement points
 
 ```text
 Ingress / reverse proxy
-  - giới hạn body tại điểm tiếp nhận
-  - giới hạn header, thời gian đọc và kết nối
+  - body limit at ingestion edge
+  - header, read-timeout, and connection limits
              |
              v
 HTTP server / container
-  - framing, giới hạn transport và multipart phù hợp
+  - framing, transport limits, and appropriate multipart limits
              |
              v
-Bộ giải mã content coding
-  - ngân sách byte đầu ra và thời gian xử lý
+Content-coding decoder
+  - output byte budget and processing time budget
              |
              v
 Parser
-  - độ sâu, số token / phần tử / trường theo profile
+  - depth, token / element / field counts per profile
              |
              v
-Validation và nghiệp vụ
-  - số bản ghi, độ dài trường, quyền, tính nguyên tử
+Validation and business logic
+  - record count, field lengths, permissions, atomicity
 ```
 
-Nếu một filter kiểm tra độ dài sau khi framework đã đọc toàn bộ body, filter đó không bảo vệ được bước buffer trước nó. Tương tự, bắt exception trong controller không chứng minh parser multipart chưa ghi một lượng lớn dữ liệu vào đĩa.
+If a filter checks length after the framework has already buffered the entire body, it fails to protect the buffering step before it. Similarly, catching an exception in a controller does not prove the multipart parser did not already write huge volumes to disk.
 
-Yêu cầu phải chỉ ra vị trí kiểm soát so với bước tiêu thụ tài nguyên. Câu “kiểm tra càng sớm càng tốt” nên được cụ thể hóa bằng đường xử lý và bằng chứng của stack đang dùng.
+Requirements must state control placement relative to resource-consuming steps. "Check as early as possible" should be made concrete using the stack's actual execution path and evidence.
 
-### 5.2. Chỉ lấy giá trị nhỏ nhất khi các giới hạn cùng lớp biểu diễn
+### 5.2. Take the minimum only when limits measure the same representation layer
 
-Nếu ba tầng cùng đếm một loại byte body với cùng quy ước, giới hạn hiệu lực trên đường đó có thể là giá trị nhỏ nhất. Tuy nhiên, không so trực tiếp giới hạn trước nén của tầng này với giới hạn sau giải nén của tầng khác để suy ra hệ thống đã được bảo vệ đầy đủ.
+If three layers count the same body byte type under the same convention, the effective limit along that path can be the minimum. However, do not compare one layer's pre-compression limit against another layer's post-decompression limit to infer the system is fully protected.
 
-Ví dụ, proxy giới hạn body gzip ở 1 MiB còn ứng dụng không giới hạn đầu ra giải nén. Việc ứng dụng có giới hạn trường chuỗi sau parse không tự bảo vệ bộ giải nén hoặc parser trước đó.
+For example, the proxy limits gzip bodies to 1 MiB while the application leaves decompressed output unbounded. Having string-length checks after parsing does not protect the decompressor or parser upstream.
 
-Khi một tầng giải nén rồi chuyển nội dung cho tầng sau, cần xác định tầng sau nhận biểu diễn nào và metadata đã được cập nhật ra sao. Không để backend giải nén lần nữa vì header vẫn mô tả biểu diễn cũ.
+When one layer decompresses and forwards content downstream, specify which representation the next layer receives and how metadata is updated. Never let the backend decompress a second time because headers still describe the old representation.
 
-### 5.3. Giữ hợp đồng giữa đường công khai và đường nội bộ
+### 5.3. Keep contracts aligned between public and internal paths
 
-Nếu chỉ gateway có giới hạn nhưng backend còn được gọi trực tiếp, đường nội bộ có thể trở thành đường bỏ qua. Có thể giới hạn kết nối để backend chỉ nhận từ nguồn được phép, hoặc duy trì kiểm soát tương ứng ở backend theo kiến trúc.
+If only the gateway enforces limits while the backend remains directly callable, internal paths can become bypasses. Restrict connections so the backend accepts traffic only from authorized sources, or maintain corresponding backend controls per architecture.
 
-Các tác vụ replay, import từ hàng đợi hoặc công cụ quản trị cũng cần profile dữ liệu của riêng chúng nếu đưa nội dung tới cùng parser. Không mặc định bản tin trong hàng đợi hoặc tệp do nhân viên tải lên là nhỏ và đáng tin.
+Replay tasks, queue imports, or admin tools also need their own data profiles if feeding content into the same parser. Do not assume queued messages or staff-uploaded files are small and trustworthy.
 
-## 6. Giải nén: giới hạn đầu ra quan trọng hơn một header nhỏ
+## 6. Decompression: output bounds matter more than a small header
 
-### 6.1. Nén HTTP tạo thêm một ranh giới
+### 6.1. HTTP compression introduces another boundary
 
-Một body gzip 20 KiB có thể giải nén thành hơn 1 MiB. Nếu ứng dụng giải nén toàn bộ vào bộ nhớ rồi mới kiểm tra, giới hạn sau giải nén đã được thực hiện quá muộn đối với phần cấp phát đó.
+A 20 KiB gzip body can decompress to over 1 MiB. If the application decompresses everything into memory before checking, the post-decompression limit arrived too late for that allocation.
 
-Yêu cầu nên quy định bộ giải mã hoặc lớp đọc đầu ra phải có ngân sách tăng dần. Khi vượt ngân sách, dừng đường xử lý, hủy công việc liên quan và không chuyển dữ liệu bị cắt sang nghiệp vụ.
+Requirements should mandate that decoders or output readers enforce an incremental budget. Upon exceeding the budget, halt the pipeline, cancel related work, and never pass truncated data to business logic.
 
-Một pipeline khái niệm:
+A conceptual pipeline:
 
 ```text
-body có content coding
-    -> bộ đếm byte encoded
-    -> bộ giải mã đã chọn
-    -> bộ đếm / bộ đọc có giới hạn byte decoded
-    -> parser có giới hạn cấu trúc
+body with content coding
+    -> encoded byte counter
+    -> selected decoder
+    -> bounded decoded byte counter / reader
+    -> parser with structural limits
 ```
 
-Đếm đầu ra không tự bảo đảm CPU giải nén luôn nhỏ. Cần bổ sung ngân sách thời gian và khả năng hủy phù hợp. Cũng cần xem bộ giải mã có buffer hoặc read-ahead riêng không; giới hạn ở lớp đọc không chứng minh toàn bộ hệ thống chỉ chạm tới đúng một số byte tuyệt đối.
+Counting output does not by itself guarantee decompression CPU stays small. Add time budgets and proper cancellation support. Also inspect whether the decoder maintains its own internal buffer or read-ahead; a limit at the reading layer does not prove the entire stack touches only an exact byte count.
 
-### 6.2. Tỷ lệ nén chỉ là kiểm soát bổ sung
+### 6.2. Compression ratio is only a supplementary control
 
-Có thể theo dõi tỷ lệ `B_decoded / B_encoded`, nhưng không dùng nó thay giới hạn tuyệt đối. Một dữ liệu có tỷ lệ nén thấp vẫn quá lớn nếu kích thước đầu vào đủ lớn. Ngược lại, văn bản hợp lệ có thể nén rất tốt.
+You can monitor the `B_decoded / B_encoded` ratio, but do not use it to replace absolute limits. Low-ratio data can still be huge if input size is large enough. Conversely, legitimate text can compress extremely well.
 
-Nếu áp dụng giới hạn tỷ lệ, cần nêu rõ cách tính khi số byte encoded ban đầu còn rất nhỏ, thời điểm đánh giá và hành vi với dữ liệu nhiều member hoặc nhiều lớp coding. Không triển khai một phép chia tùy ý rồi coi mọi trường hợp bị từ chối là tấn công.
+If applying a ratio limit, specify how to compute it when initial encoded bytes are tiny, when evaluation occurs, and how multi-member or multi-coding streams behave. Do not deploy an arbitrary division check and treat every rejection as an attack.
 
-Profile minh họa chỉ cho phép không nén hoặc một lớp gzip. Chuỗi coding khác hoặc nhiều lớp bị từ chối theo hợp đồng định dạng. Tắt hỗ trợ nén request cũng là lựa chọn hợp lệ nếu nghiệp vụ không cần, nhưng đó phải là quyết định được công bố cho client.
+The illustrative profile permits only uncompressed payloads or one gzip layer. Other codings or stacked codings are rejected per format contract. Disabling request compression is also a valid choice if business needs do not require it, provided that decision is published to clients.
 
-### 6.3. Tệp ZIP bên trong body là một vấn đề khác
+### 6.3. ZIP files inside the body are a separate problem
 
-`Content-Encoding: gzip` mô tả cách biểu diễn nội dung HTTP. Một tệp ZIP được upload qua multipart là dữ liệu ứng dụng. Giới hạn body sau giải mã HTTP không giới hạn tổng dung lượng sau khi ứng dụng giải nén ZIP.
+`Content-Encoding: gzip` describes HTTP content representation. A ZIP file uploaded via multipart is application data. HTTP post-decoding body limits do not bound total storage after the application unpacks a ZIP archive.
 
-Nếu chức năng xử lý archive, cần có ngân sách riêng cho tổng byte giải nén, số entry, độ sâu lồng, thời gian và vùng lưu trữ. Hướng dẫn giới hạn kích thước file và xem xét kích thước sau giải nén được nêu trong [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+If a feature processes archives, establish separate budgets for total unpacked bytes, entry count, nesting depth, duration, and storage area. Guidance on file size limits and post-extraction checks is given in the [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
 
-## 7. Multipart phải có nhiều giới hạn đồng thời
+## 7. Multipart requires multiple simultaneous limits
 
-Giả sử một API riêng cho phép gửi tối đa hai tệp đính kèm. Một profile minh họa có thể là:
+Suppose a dedicated API allows uploading up to two attachments. An illustrative profile might be:
 
-| Thành phần | Giới hạn minh họa |
+| Component | Illustrative limit |
 | --- | --- |
-| Tổng body multipart | 12 MiB, tính cả boundary, header phần và trường văn bản |
-| Mỗi tệp | 5 MiB dữ liệu tệp |
-| Số tệp | 2 |
-| Tổng số part | 8 |
-| Mỗi trường metadata dạng văn bản | 16 KiB theo biểu diễn đã đặc tả |
+| Total multipart body | 12 MiB, including boundaries, part headers, and text fields |
+| Per file | 5 MiB of file data |
+| File count | 2 |
+| Total part count | 8 |
+| Per text metadata field | 16 KiB per specified representation |
 
-Giới hạn mỗi tệp không thay giới hạn toàn request. Nhiều tệp nhỏ hoặc nhiều trường văn bản vẫn có thể vượt ngân sách. Ngược lại, giới hạn tổng body không thay chính sách mỗi tệp hoặc số part.
+Per-file limits do not replace total request limits. Many small files or many text fields can still exhaust the budget. Conversely, total body limits do not replace per-file or part-count policies.
 
-Tên tệp, header của part và các trường không phải file cũng tiêu thụ tài nguyên. Nếu parser cho phép hàng chục nghìn part nhỏ, body có thể chưa quá lớn nhưng chi phí tạo đối tượng đã cao. Cần đối chiếu khả năng cấu hình của container và bổ sung kiểm soát tại nơi cần thiết.
+Filenames, part headers, and non-file fields also consume resources. If a parser allows tens of thousands of tiny parts, total bytes might stay modest while object allocation overhead spikes. Check container configurability and add controls where needed.
 
-Khi multipart dùng tệp tạm, yêu cầu nên xác định:
+When multipart uses temporary files, requirements should specify:
 
-- Thư mục hoặc storage được phép dùng và quyền truy cập tương ứng.
-- Ngân sách tổng dung lượng tạm và số upload đồng thời.
-- Cách thu hồi phần dữ liệu đã ghi khi vượt giới hạn hoặc client ngắt kết nối.
-- Thời hạn dọn phần dữ liệu còn lại sau sự cố tiến trình.
-- Điều kiện chỉ công bố tệp hoặc chuyển trạng thái nghiệp vụ khi upload hoàn tất.
+- Allowed directory or storage target and corresponding access permissions.
+- Total temporary storage budget and concurrent upload limits.
+- How already-written data is reclaimed upon limit exceedance or client disconnect.
+- Cleanup deadline for leftover data after process crashes.
+- Condition to publish files or advance business state only after upload completes.
 
-Không lấy dung lượng do client khai báo làm bằng chứng rằng quota đĩa còn đủ. Cần đếm dữ liệu thực tế và kiểm soát tổng tài nguyên đang sử dụng. Tệp tạm đã bị từ chối cũng không được trở thành một URL tải xuống hợp lệ.
+Do not take client-declared sizes as proof that disk quota suffices. Count actual data and control total active resource consumption. Temporary files from rejected uploads must also never become valid download URLs.
 
-## 8. Ví dụ Java: đọc body decoded có giới hạn
+## 8. Java example: bounded decoded body reading
 
-Đoạn mã dưới đây minh họa việc đọc một stream nội dung đã được chọn đúng ranh giới. Nó phù hợp với body nhỏ có hợp đồng giữ trong bộ nhớ, không phải giải pháp tổng quát cho upload lớn.
+The code below illustrates reading a content stream selected at the right boundary. It suits small bodies contracted for in-memory holding, not a general solution for large uploads.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -272,8 +272,8 @@ public final class LimitedBodyReader {
         long accepted = 0;
 
         while (true) {
-            // Đọc thêm tối đa một byte ngoài phần ngân sách còn lại
-            // để phân biệt body đúng giới hạn với body vượt giới hạn.
+            // Read at most one byte beyond remaining budget
+            // to distinguish exact-limit bodies from oversized bodies.
             int wanted = (int) Math.min(
                     buffer.length, (long) limit - accepted + 1L);
             int count = decoded.read(buffer, 0, wanted);
@@ -308,27 +308,27 @@ public final class LimitedBodyReader {
 }
 ```
 
-Các tính chất cần hiểu đúng:
+Properties to understand accurately:
 
-- Hàm không tin `Content-Length`; nó kiểm tra byte đọc được từ stream đã truyền vào.
-- Body đúng bằng `limit` vẫn cần xác định đã kết thúc. Hàm thực hiện một lần đọc thăm dò cho phần còn lại thay vì cắt stream và coi là thành công.
-- Byte làm vượt giới hạn không được ghi vào kết quả trả về. Hàm ném exception thay vì trả một body bị cắt.
-- Hàm không đóng stream; vòng đời stream thuộc lớp gọi hoặc HTTP container theo hợp đồng tích hợp.
-- Phép tính ngân sách dùng `long` để không cộng trực tiếp `limit + 1` trong kiểu `int`.
+- The method distrusts `Content-Length`; it counts bytes actually read from the passed stream.
+- A body exactly equal to `limit` still requires confirming EOF. The method performs a probe read for the remainder rather than truncating the stream and declaring success.
+- Excess bytes pushing past the limit are never written into the returned result. It throws an exception instead of returning a truncated body.
+- The method does not close the stream; stream lifecycle belongs to the caller or HTTP container per integration contract.
+- Budget arithmetic uses `long` to avoid overflowing `limit + 1` in `int`.
 
-Hàm không tự thực hiện giới hạn encoded, giải nén, timeout, kiểm tra schema hoặc giải phóng tài nguyên của HTTP container. Nếu truyền stream gzip chưa giải mã vào hàm, nó đếm byte gzip chứ không đếm nội dung decoded. Tên hàm không thay đổi vị trí thực tế của stream.
+This method does not by itself enforce encoded limits, decompression, timeouts, schema validation, or HTTP container resource cleanup. Passing an undecoded gzip stream into it counts gzip bytes, not decoded content. A method name does not alter the stream's actual pipeline position.
 
-Việc đọc thăm dò có thể chờ nếu client chưa gửi phần tiếp theo hoặc chưa kết thúc body; do đó cần deadline và cơ chế hủy ở lớp tích hợp. Khi dùng stream của decoder, decoder còn có thể đọc trước hoặc cấp phát buffer riêng. Mã này chỉ giới hạn dữ liệu mà hàm chấp nhận vào buffer kết quả, không tuyên bố giới hạn tuyệt đối mọi byte đã đi qua toàn bộ stack.
+The probe read may block if the client has not sent the next chunk or closed the body; hence integration layers need deadlines and cancellation. When wrapping a decoder stream, the decoder may also read ahead or allocate its own buffers. This code bounds only what it accepts into the result buffer, rather than claiming an absolute cap on every byte touching the entire stack.
 
-Không dùng `InputStream.available()` để quyết định tổng kích thước request: API đó mô tả lượng byte có thể đọc mà không chặn theo implementation, không phải độ dài toàn nội dung. Cũng không dùng `readAllBytes()` trên stream chưa được bảo vệ rồi kiểm tra độ dài sau. Xem hợp đồng trong [Java SE 21 InputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/InputStream.html).
+Do not use `InputStream.available()` to decide total request size: that API reports bytes readable without blocking per implementation, not total content length. Also avoid calling `readAllBytes()` on an unprotected stream and checking length afterward. See the contract in [Java SE 21 InputStream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/io/InputStream.html).
 
-Đối với body lớn, cần thiết kế streaming tới storage có quota hoặc parser có giới hạn, đồng thời giữ quy tắc không commit dữ liệu bị cắt. Chỉ đổi từ mảng byte sang tệp mà không giới hạn dung lượng sẽ chuyển rủi ro từ heap sang đĩa.
+For large bodies, design streaming to quota-controlled storage or bounded parsers while keeping the rule never to commit truncated data. Merely switching from a byte array to a disk file without size limits moves the risk from heap to disk.
 
-## 9. Ví dụ cấu hình và phạm vi thực sự của chúng
+## 9. Configuration examples and their real scope
 
-### 9.1. Reverse proxy NGINX
+### 9.1. NGINX reverse proxy
 
-Ví dụ cho đường nhập báo cáo:
+Example for the report import path:
 
 ```nginx
 location = /v1/report-imports {
@@ -338,15 +338,15 @@ location = /v1/report-imports {
 }
 ```
 
-`client_max_body_size` giới hạn body tại lớp NGINX và có thể trả 413 khi vượt ngưỡng. Giá trị `0` tắt kiểm tra kích thước, không mang nghĩa cấm mọi body. `client_body_timeout` là khoảng thời gian giữa các lần đọc liên tiếp, không phải thời hạn tổng nhận request. Các hành vi này được mô tả trong [tài liệu ngx_http_core_module](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size).
+`client_max_body_size` bounds the body at the NGINX layer and can return 413 upon exceedance. A value of `0` disables size checking, rather than forbidding all bodies. `client_body_timeout` sets the interval between consecutive reads, not the total request reception deadline. These behaviors are documented in the [ngx_http_core_module documentation](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size).
 
-Hai directive trên không chứng minh giới hạn byte sau giải nén, deadline tổng 15 giây hoặc độ sâu JSON đã được thực thi. Cần đối chiếu pipeline thực tế, module có tham gia biến đổi body hay không và cấu hình tại các lớp khác.
+These two directives do not prove that post-decompression byte limits, the 15-second total deadline, or JSON depth limits are enforced. Check the actual pipeline, whether modules transform the body, and configs at other layers.
 
-Đường dẫn phải được quản lý theo route thực tế. Một location khác, alias API hoặc phiên bản cũ có thể có profile khác. Không kiểm tra một route rồi kết luận toàn bộ chức năng nhập đã được bao phủ.
+Paths must be managed per actual route. Another location, API alias, or old version may carry a different profile. Do not test one route and conclude the entire import feature is covered.
 
 ### 9.2. Spring Boot Servlet multipart
 
-Ví dụ thể hiện giới hạn mỗi tệp và tổng multipart bằng số byte rõ ràng:
+Example expressing per-file and total multipart limits in explicit byte counts:
 
 ```yaml
 spring:
@@ -357,173 +357,173 @@ spring:
       file-size-threshold: 0B
 ```
 
-Các thuộc tính này thuộc cấu hình multipart Servlet; chúng không tự tạo giới hạn body JSON cho mọi request. `file-size-threshold` quyết định ngưỡng chuyển dữ liệu tệp sang đĩa, không phải hạn mức tổng storage. Ý nghĩa các thuộc tính được mô tả trong [Spring Boot Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html#appendix.application-properties.web).
+These properties belong to Servlet multipart configuration; they do not automatically cap JSON bodies for every request. `file-size-threshold` governs when file data spills to disk, not total storage quota. Property meanings are described in [Spring Boot Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html#appendix.application-properties.web).
 
-Khi áp dụng, phải đối chiếu phiên bản Spring Boot, container và kiểu ứng dụng thật sự. Không suy từ một giới hạn dành cho form POST của container rằng mọi JSON body hoặc reactive stream đều đã được bảo vệ. Ví dụ cấu hình trong bài chưa bao gồm giới hạn số part, số tệp, quota storage hoặc chính sách cleanup.
+When applying them, check the Spring Boot version, container, and actual application stack. Do not infer from a container's form POST limit that all JSON bodies or reactive streams are protected. This snippet also excludes part counts, file counts, storage quotas, and cleanup policies.
 
-Các đoạn cấu hình trên chỉ minh họa cách ánh xạ một phần yêu cầu vào công nghệ. Chúng không phải bằng chứng nghiệm thu cho một dự án chưa được kiểm tra đường xử lý thực tế.
+These snippets only illustrate mapping part of a requirement into technology. They are not acceptance evidence for a project whose actual processing path has not been tested.
 
-## 10. Hành vi từ chối phải an toàn và có thể vận hành
+## 10. Rejection behavior must be safe and operable
 
-### 10.1. Trả lỗi phù hợp với nguyên nhân
+### 10.1. Return errors matching the cause
 
-Khi server từ chối vì nội dung quá lớn, mã phù hợp là `413 Content Too Large`. Nếu tình trạng chỉ tạm thời, chuẩn HTTP khuyến nghị có `Retry-After` để mô tả lúc có thể thử lại. Xem [RFC 9110, mục 15.5.14](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.14).
+When the server rejects because content is too large, the appropriate code is `413 Content Too Large`. If the condition is temporary, the HTTP standard recommends `Retry-After` to indicate when to retry. See [RFC 9110, Section 15.5.14](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.14).
 
-Với giới hạn cố định theo hợp đồng, chỉ đợi rồi gửi nguyên body cũ thường không giải quyết vấn đề; client cần giảm nội dung hoặc dùng luồng upload được hỗ trợ. Không gắn `Retry-After` tùy ý khi hệ thống không có điều kiện phục hồi theo thời gian.
+With fixed contract limits, merely waiting and resending the same body usually fails; clients must shrink the payload or use a supported upload flow. Do not attach `Retry-After` arbitrarily when the system has no time-based recovery condition.
 
-Một phản hồi ứng dụng có thể là:
+An application response might look like:
 
 ```json
 {
   "code": "REQUEST_BODY_TOO_LARGE",
-  "message": "Nội dung yêu cầu vượt giới hạn của thao tác.",
+  "message": "Request content exceeds the operation's limit.",
   "requestId": "req-size-example-001"
 }
 ```
 
-Nếu proxy từ chối trước ứng dụng, cấu trúc lỗi có thể do proxy tạo. Hợp đồng cần quyết định có chuẩn hóa phản hồi tại biên hay công bố các dạng lỗi được hỗ trợ. Không yêu cầu ứng dụng sửa một response mà nó chưa từng nhận request tương ứng.
+If a proxy rejects before the application, the error structure may come from the proxy. Contracts need to decide whether to normalize edge responses or publish supported error formats. Do not require the application to alter a response for a request it never received.
 
-Phân biệt 413 với 429 do tần suất hoặc quota request, 415 do định dạng không được hỗ trợ và lỗi giao thức do framing. Mã lỗi giúp client phản ứng đúng; không map mọi exception đọc stream sang “body quá lớn”.
+Distinguish 413 from 429 caused by rate or request quotas, 415 from unsupported media types, and protocol errors from bad framing. Status codes help clients react properly; do not map every stream read exception to "body too large."
 
-### 10.2. Không cắt body rồi xử lý như request thành công
+### 10.2. Never truncate a body and process it as a valid request
 
-Một cách chống tràn sai là chỉ đọc N byte đầu rồi chuyển cho parser mà không phát hiện phần dư. Nếu N byte đó tạo thành dữ liệu có vẻ hợp lệ hoặc parser chấp nhận phần đầu, nghiệp vụ có thể xử lý dữ liệu khác điều client gửi.
+A flawed overflow guard reads only the first N bytes and passes them to the parser without detecting trailing data. If those N bytes happen to look valid or the parser accepts the prefix, business logic may process something different from what the client sent.
 
-Yêu cầu phải phân biệt “đã đọc đủ body hợp lệ trong giới hạn” với “đã ngừng đọc vì hết ngân sách”. Trường hợp thứ hai là từ chối, không phải import thành công một phần, trừ khi sản phẩm có một giao thức streaming với semantics từng bản ghi được đặc tả riêng.
+Requirements must distinguish "read the entire valid body within limit" from "stopped reading because budget ran out." The latter is a rejection, not a partial successful import, unless the product specifies a streaming protocol with per-record semantics.
 
-Đối với API nhập báo cáo minh họa, chỉ tạo job hoặc commit dữ liệu sau khi body đã hoàn tất, nằm trong giới hạn và qua validation cần thiết. Không gửi thông báo, ghi dữ liệu chính thức hoặc giữ trạng thái thành công từ một body bị từ chối.
+For the illustrative report import API, create jobs or commit data only after the body completes within limits and passes required validation. Never send notifications, persist official data, or keep success state from a rejected body.
 
-### 10.3. Dừng đọc và quản lý kết nối
+### 10.3. Halt reading and manage connections
 
-Sau khi phát hiện vượt ngưỡng, không đọc bỏ vô hạn phần còn lại chỉ để cố giữ kết nối. Cần để HTTP server hoặc framework xử lý đóng kết nối, drain có giới hạn hoặc reset stream phù hợp giao thức.
+Once exceedance is detected, do not drain an unbounded remainder solely to keep the connection open. Let the HTTP server or framework close the connection, perform a bounded drain, or reset the stream per protocol.
 
-Với kết nối dùng lại, phần body chưa xử lý không được trở thành request kế tiếp do xử lý framing sai. Trong môi trường multiplexing, chính sách hủy nên phù hợp với phạm vi stream và khả năng của implementation. Đây là lý do cần kiểm thử qua server và proxy thực tế, thay vì chỉ thử hàm đọc với một `ByteArrayInputStream`.
+On reused connections, unprocessed body bytes must not bleed into the next request due to flawed framing handling. In multiplexed environments, cancellation policy should match stream scope and implementation capabilities. That is why testing through real servers and proxies is needed, rather than testing a reader function solely with a `ByteArrayInputStream`.
 
-`Expect: 100-continue` có thể hỗ trợ từ chối sớm trong một số luồng, nhưng không thay giới hạn thực tế. Client có thể không dùng cơ chế đó, và một tầng trung gian có thể đã xử lý nó trước khi request tới ứng dụng.
+`Expect: 100-continue` can assist early rejection in certain flows, yet does not replace actual limits. Clients may omit it, and an intermediary may already handle it before requests reach the application.
 
-## 11. Giới hạn mỗi request phải đi cùng ngân sách tổng
+## 11. Per-request limits must pair with aggregate budgets
 
-### 11.1. Nhiều request hợp lệ vẫn có thể làm cạn bộ nhớ
+### 11.1. Many valid requests can still exhaust memory
 
-Nếu mỗi body decoded được phép 1 MiB và có 200 request đang giữ toàn bộ body trong bộ nhớ, riêng dữ liệu body có thể đã chiếm khoảng 200 MiB. Chưa tính các bản sao khi chuyển buffer, chuỗi, cây parse, đối tượng nghiệp vụ và chi phí của framework.
+If each decoded body is allowed 1 MiB and 200 requests hold entire bodies in memory simultaneously, raw body data alone occupies roughly 200 MiB—before counting buffer copies, strings, parse trees, domain objects, and framework overhead.
 
-Một mô hình ngân sách đơn giản:
+A simple budget model:
 
 ```text
-Bộ nhớ đỉnh ước tính
-  = số request đồng thời
-      * (buffer body + phần lưu decoded + cấu trúc parse + bản sao)
-    + ngân sách nền của dịch vụ
+Estimated peak memory
+  = concurrent requests
+      * (body buffer + decoded storage + parse tree + copies)
+    + service baseline budget
 ```
 
-Các thành phần phải được đo hoặc ước lượng có căn cứ trên stack thật. `ByteArrayOutputStream.toByteArray()` trong ví dụ tạo thêm một mảng kết quả; do đó không được coi giới hạn body 1 MiB là trần heap 1 MiB cho mỗi request.
+Components must be measured or grounded in estimates on the real stack. `ByteArrayOutputStream.toByteArray()` in the example allocates an additional result array; hence a 1 MiB body limit must not be treated as a 1 MiB per-request heap ceiling.
 
-Cần phối hợp giới hạn kích thước với số request đang đọc, số request đang parse, quota tenant, hàng đợi và admission control. Việc autoscale thêm instance cũng không tự bảo vệ một storage tạm dùng chung hoặc một dịch vụ phụ thuộc có quota toàn cục.
+Coordinate size limits with active read counts, active parse counts, tenant quotas, queues, and admission control. Autoscaling more instances also does not protect shared temporary storage or a dependent service with a global quota.
 
-### 11.2. Body nhỏ nhưng gửi chậm vẫn chiếm tài nguyên
+### 11.2. Small bodies sent slowly still consume resources
 
-Một client có thể gửi vài byte định kỳ để giữ kết nối. Idle timeout giữa hai lần đọc không đồng nghĩa deadline cho toàn bộ body. Nếu chỉ cấu hình idle timeout, client gửi đủ thường xuyên có thể kéo dài việc tiếp nhận.
+A client can trickle a few bytes periodically to keep a connection alive. An idle timeout between two reads is not a deadline for the entire body. If only an idle timeout is configured, a client sending often enough can drag out ingestion.
 
-Yêu cầu thời gian nên phân biệt:
+Timing requirements should separate:
 
-- Thời gian nhận header.
-- Khoảng chờ không có tiến triển khi nhận body.
-- Thời hạn tổng cho giai đoạn nhận body.
-- Thời gian giải mã và parse.
-- Khả năng hủy và giải phóng tài nguyên khi hết ngân sách.
+- Header reception duration.
+- Stall interval without progress while receiving body.
+- Total deadline for the body reception phase.
+- Decoding and parsing duration.
+- Cancellation and resource reclamation when budget expires.
 
-Các giá trị cần phù hợp đường truyền của người dùng hợp lệ. Nếu chức năng thực sự cần upload lớn qua mạng chậm, nên thiết kế một luồng riêng có quota, xác thực và cơ chế tiếp tục phù hợp; không tăng vô hạn giới hạn cho tất cả API JSON.
+Values must suit legitimate user network conditions. If a feature truly requires large uploads over slow links, design a dedicated flow with quotas, authentication, and resumable mechanics rather than raising limits unboundedly across all JSON APIs.
 
-## 12. Kế hoạch nghiệm thu tại biên và qua toàn đường xử lý
+## 12. Acceptance plan at boundaries and across the full pipeline
 
-Các ca sau là kế hoạch kiểm chứng cho profile minh họa, không phải tuyên bố đã chạy thử trên một hệ thống sản xuất.
+The cases below form a verification plan for the illustrative profile, not claims of tests run on a production system.
 
-| Ca | Dữ liệu hoặc điều kiện | Kết quả cần quan sát |
+| Case | Data or condition | Outcome to observe |
 | --- | --- | --- |
-| Nhỏ hơn giới hạn | Body hợp lệ có kích thước `L - 1` | Đi tiếp tới các kiểm tra còn lại |
-| Đúng giới hạn | Body hợp lệ có kích thước `L` và kết thúc đúng | Không bị từ chối chỉ vì phép so sánh sai ở biên |
-| Vượt một byte | Body hợp lệ có kích thước `L + 1` | Từ chối, không commit nghiệp vụ |
-| Khai báo lớn | Metadata hợp lệ cho biết vượt ngưỡng | Từ chối sớm theo khả năng tầng tiếp nhận |
-| Không biết trước độ dài | Stream có framing hợp lệ, không có độ dài biết trước | Vẫn thực thi giới hạn bằng số byte thực tế |
-| Nhiều chunk nhỏ | Tổng body vượt ngưỡng qua nhiều chunk | Không reset bộ đếm theo từng chunk |
-| HTTP/2 | Body vượt ngưỡng trên đường HTTP/2 được hỗ trợ | Giới hạn vẫn có hiệu lực |
-| Nén nhỏ, decoded lớn | Gzip nằm dưới `L_encoded`, đầu ra vượt `L_decoded` | Dừng ở giới hạn decoded, không parse toàn bộ |
-| Unicode nhiều byte | JSON có tiếng Việt hoặc ký tự ngoài BMP | So theo byte tại ranh giới, không theo `String.length()` |
-| Cấu trúc quá phức tạp | Body dưới ngưỡng byte nhưng JSON quá sâu hoặc nhiều bản ghi | Từ chối theo giới hạn cấu trúc phù hợp |
-| Multipart nhiều tệp | Mỗi tệp dưới giới hạn nhưng tổng request vượt | Từ chối tổng request và thu hồi dữ liệu tạm |
-| Nhiều part nhỏ | Tổng byte chưa vượt nhưng số part vượt profile | Không để chi phí đối tượng tăng không kiểm soát |
-| Đọc chậm | Có tiến triển nhỏ nhưng vượt deadline tổng | Kết thúc theo chính sách thời gian |
-| Ngắt giữa chừng | Client ngắt khi đã có buffer hoặc tệp tạm | Không tạo job thành công; giải phóng tài nguyên |
-| Đồng thời | Nhiều body trong giới hạn đến cùng lúc | Ngân sách tổng và dịch vụ khác vẫn được bảo vệ |
-| Đường gọi khác | Route cũ, backend nội bộ được phép, tác vụ replay | Không có đường bỏ qua kiểm soát bắt buộc |
+| Below limit | Valid body of size `L - 1` | Proceeds to remaining checks |
+| At limit | Valid body of size `L` with proper EOF | Not rejected due to off-by-one boundary comparison |
+| One byte over | Valid body of size `L + 1` | Rejected, no business commit |
+| Large declared length | Valid metadata showing exceedance | Rejected early per ingestion layer capability |
+| Unknown length | Validly framed stream without known length | Limit still enforced by actual byte count |
+| Many small chunks | Total body exceeds limit across multiple chunks | Counter never resets per chunk |
+| HTTP/2 | Oversized body over supported HTTP/2 path | Limit remains effective |
+| Small compressed, large decoded | Gzip under `L_encoded`, output exceeds `L_decoded` | Halts at decoded limit without full parse |
+| Multi-byte Unicode | JSON with Vietnamese or non-BMP characters | Compared by bytes at boundary, not `String.length()` |
+| Overly complex structure | Body under byte threshold yet too deep or too many records | Rejected per appropriate structural limit |
+| Multipart multiple files | Each file under limit, total request exceeds | Total request rejected and temp data reclaimed |
+| Many small parts | Total bytes under limit, part count exceeds profile | Object allocation overhead remains bounded |
+| Slow read | Trickles progress yet exceeds total deadline | Terminated per timing policy |
+| Mid-stream disconnect | Client drops after buffers or temp files exist | No successful job created; resources released |
+| Concurrency | Multiple in-limit bodies arrive simultaneously | Total budget and other services remain protected |
+| Alternate paths | Legacy routes, permitted internal backends, replay tasks | No path bypasses mandatory controls |
 
-### 12.1. Tạo dữ liệu kiểm thử theo đúng đơn vị
+### 12.1. Craft test data in exact units
 
-Để kiểm tra biên byte, nên tạo tài liệu hợp lệ rồi tính byte của biểu diễn thực sự gửi. Không suy từ số ký tự hoặc từ độ dài một object đã parse. Với gzip, cần ghi nhận riêng kích thước encoded và decoded; với multipart, tính cả overhead của body.
+To test byte boundaries, generate valid documents and measure the byte size of the actually transmitted representation. Do not infer from character count or parsed object size. For gzip, record both encoded and decoded sizes separately; for multipart, include body overhead.
 
-Ca `L` chỉ chứng minh giới hạn kích thước nếu tài liệu cũng đúng định dạng. Nếu cắt một JSON ngẫu nhiên đúng L byte rồi nhận lỗi parse, chưa thể kết luận hệ thống chấp nhận hoặc từ chối chính xác tại biên dung lượng.
+The `L` case proves the size limit only if the document is also well-formed. Slicing random JSON at exactly L bytes and receiving a parse error does not prove the system accepts or rejects accurately at the size boundary.
 
-Ca framing sai phải kiểm tra hành vi giao thức riêng. Không dùng một request mâu thuẫn metadata để thay thế ca stream hợp lệ thiếu độ dài biết trước.
+Malformed framing tests must verify protocol behavior separately. Never use a request with conflicting metadata as a substitute for a valid unknown-length stream test.
 
-### 12.2. Quan sát nhiều hơn status code
+### 12.2. Observe more than status codes
 
-Một response 413 không đủ chứng minh tài nguyên được bảo vệ nếu proxy đã ghi hàng GiB xuống đĩa trước khi trả lỗi. Bằng chứng nghiệm thu nên gồm:
+A 413 response does not prove resources are protected if the proxy already wrote GiB to disk before returning the error. Acceptance evidence should cover:
 
-- Tầng phát hiện và giá trị giới hạn đã áp dụng.
-- Số byte quan sát tại điểm đo, ghi rõ có phải số dừng tại ngưỡng phát hiện không.
-- Bộ nhớ, dung lượng tạm và công việc nền trong ca kiểm thử liên quan.
-- Dữ liệu nghiệp vụ và hàng đợi không có hiệu ứng ngoài hợp đồng.
-- Tài nguyên được thu hồi sau lỗi, timeout hoặc ngắt kết nối.
-- Request hợp lệ tiếp theo vẫn được xử lý trong điều kiện tải được thiết kế.
+- Detection layer and applied limit value.
+- Byte count observed at the measurement point, noting whether it stopped at the detection threshold.
+- Memory, temporary storage, and background work during relevant test cases.
+- Business data and queues showing zero out-of-contract side effects.
+- Resource reclamation after errors, timeouts, or disconnects.
+- Subsequent valid requests still succeed under designed load.
 
-Không yêu cầu mọi số đo đều bằng chính xác L. Buffer, đọc thăm dò và read-ahead có thể tạo phần vượt có giới hạn; cần xác định ngân sách overhead chấp nhận được và chứng minh nó không tăng theo toàn bộ body không giới hạn.
+Not every measurement must equal L to the exact byte. Buffering, probe reads, and read-ahead can cause bounded overshoot; define an acceptable overhead budget and prove it does not grow with arbitrary unbounded bodies.
 
-## 13. Telemetry, thay đổi cấu hình và ngoại lệ
+## 13. Telemetry, configuration changes, and exceptions
 
-Sự kiện từ chối nên ghi được route chuẩn hóa, tên profile, loại giới hạn, tầng phát hiện và request ID nếu đã có. Chỉ ghi số byte đã quan sát được, không gán một kích thước toàn request mà hệ thống chưa đọc hết.
+Rejection events should capture normalized route, profile name, limit type, detection layer, and request ID if available. Record only bytes actually observed; do not attribute a total request size the system never finished reading.
 
-Không log nguyên body bị từ chối: nó có thể lớn, nhạy cảm hoặc được tạo để làm cạn log storage. Tên metric nên dùng nhãn có tập giá trị hữu hạn, chẳng hạn route template và loại lỗi; tránh đưa từng URL hoặc tenant tùy ý vào nhãn gây tăng cardinality không kiểm soát.
+Do not log raw rejected bodies: they may be huge, sensitive, or crafted to exhaust log storage. Metric names should use labels with finite cardinality, such as route template and error type; avoid placing arbitrary URLs or tenants in labels that cause unbounded cardinality growth.
 
-Khi tăng đột biến lỗi kích thước, cần phân biệt client dùng sai hợp đồng, thay đổi profile chưa được thông báo và hoạt động lạm dụng. Có thể đối chiếu tỷ lệ từ chối, dung lượng tạm, lỗi giải nén và thời gian đọc. Giới hạn bảo vệ tốt nhưng không có khả năng chẩn đoán vẫn có thể gây gián đoạn kéo dài cho client hợp lệ.
+During spikes in size errors, distinguish clients violating the contract, unannounced profile changes, and abusive activity. Correlate rejection rates, temp storage usage, decompression errors, and read durations. Strong protective limits without diagnostic capability can still cause prolonged outages for legitimate clients.
 
-Thay đổi giới hạn phải được đánh giá qua toàn đường xử lý. Tăng ứng dụng lên 4 MiB nhưng proxy vẫn 1 MiB có thể làm tính năng không hoạt động như tài liệu; tăng proxy mà parser hoặc storage chưa có ngân sách phù hợp có thể mở rủi ro mới.
+Limit changes must be evaluated across the entire pipeline. Raising the application to 4 MiB while the proxy remains 1 MiB breaks documented functionality; raising the proxy before parser or storage budgets are adjusted opens new risks.
 
-Ngoại lệ cho một chức năng import lớn cần có route, danh tính được phép, thời hạn, quota và bằng chứng năng lực riêng. Không dùng giá trị “unlimited” toàn cục để giải quyết một trường hợp hiếm, và không để một ngoại lệ tạm trở thành mặc định không được quản lý.
+Exceptions for a large import feature require explicit route, allowed identity, duration, quota, and separate capacity evidence. Never use a global "unlimited" setting to solve a rare case, and never let a temporary exception become an unmanaged default.
 
-## 14. Một yêu cầu hoàn chỉnh để đưa vào thiết kế
+## 14. A complete requirement ready for design
 
-Ví dụ hồ sơ ngắn cho chức năng nhập báo cáo:
+Example concise profile for the report import feature:
 
 ```text
 ID: SIZE-IMPORT-001
-Phạm vi: POST /v1/report-imports và mọi đường vào được phép
-         đưa nội dung tương đương tới chức năng nhập v1.
+Scope: POST /v1/report-imports and all permitted entry paths
+       delivering equivalent content to the v1 import function.
 
-Giới hạn:
-  - Body encoded tối đa 1.048.576 byte.
-  - Body decoded tối đa 1.048.576 byte.
-  - Chỉ nhận không nén hoặc một lớp gzip theo hợp đồng.
-  - Cấu trúc JSON và số bản ghi theo profile đã công bố.
+Limits:
+  - Encoded body max 1,048,576 bytes.
+  - Decoded body max 1,048,576 bytes.
+  - Accept only uncompressed or one gzip layer per contract.
+  - JSON structure and record count per published profile.
 
-Thực thi:
-  - Có thể dùng metadata hợp lệ để từ chối sớm.
-  - Phải đếm byte thực tế khi đọc, kể cả không biết trước độ dài.
-  - Giới hạn decoded được áp dụng trước khi giữ toàn bộ nội dung
-    hoặc parse không giới hạn.
+Enforcement:
+  - Valid metadata may trigger early rejection.
+  - Must count actual bytes while reading, even without known length.
+  - Decoded limit enforced before buffering full content
+    or unbounded parsing.
 
-Khi vượt:
-  - Từ chối theo lỗi kích thước, không xử lý body bị cắt.
-  - Không tạo dữ liệu hoặc job nghiệp vụ thành công.
-  - Dừng công việc liên quan và thu hồi tài nguyên tạm.
+On exceedance:
+  - Reject with size error; never process truncated bodies.
+  - Create no business data or successful jobs.
+  - Halt related work and reclaim temporary resources.
 
-Kiểm chứng:
-  - L-1, L, L+1; stream nhiều đoạn; gzip; multipart liên quan;
-    timeout; ngắt kết nối; đồng thời; đường vào thay thế.
+Verification:
+  - L-1, L, L+1; multi-chunk streams; gzip; applicable multipart;
+    timeouts; disconnects; concurrency; alternate entry paths.
 
-Trách nhiệm:
-  - Nền tảng: ingress và khả năng tiếp nhận.
-  - Dịch vụ: decoded, parser, validation và hiệu ứng nghiệp vụ.
-  - Vận hành: quota tổng, cleanup và cảnh báo.
+Accountability:
+  - Platform: ingress and reception capacity.
+  - Service: decoding, parser, validation, and business effects.
+  - Operations: aggregate quotas, cleanup, and alerting.
 ```
 
-Giá trị của request size limit nằm ở việc xác định rõ đại lượng được đo, điểm dừng xử lý và kết quả sau từ chối. Khi những điều đó được liên kết với ngân sách tổng và bằng chứng nghiệm thu, giới hạn kích thước trở thành một yêu cầu bảo mật có thể thực thi, thay vì một con số cấu hình không rõ bảo vệ lớp nào.
+The value of a request size limit lies in specifying the exact measured quantity, processing halt point, and post-rejection outcome. When linked to aggregate budgets and acceptance evidence, size limits become enforceable security requirements rather than vague configuration numbers protecting unclear layers.

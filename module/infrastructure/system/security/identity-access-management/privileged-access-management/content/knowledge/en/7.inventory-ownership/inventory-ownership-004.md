@@ -1,155 +1,155 @@
-# Associated asset
+# Associated Asset
 
-Trong inventory của hệ thống quản lý truy cập đặc quyền (Privileged Access Management — PAM), **associated asset** là tài sản được liên kết với một tài khoản hoặc danh tính đặc quyền theo một quan hệ có ý nghĩa xác định. Liên kết này giúp trả lời tài khoản thuộc miền quản lý nào, quyền tác động ở đâu, workload nào phụ thuộc vào credential và bên nào chịu trách nhiệm đối với tài nguyên liên quan.
+In a Privileged Access Management (PAM) inventory, an **associated asset** is an asset linked to a privileged account or identity through a relationship with a defined meaning. This linkage helps answer which management domain an account belongs to, where its privileges take effect, which workloads depend on its credentials, and who is accountable for the related resources.
 
-Một ô hostname điền trong hồ sơ tài khoản thường chưa đủ. Tài khoản có thể được định nghĩa trong một thư mục tập trung, được dùng bởi một pipeline và có quyền trên nhiều máy chủ hoặc dịch vụ cloud. Nếu những quan hệ này bị gộp vào cùng một trường, inventory dễ mô tả sai phạm vi đặc quyền và tác động khi luân chuyển, thu hồi hoặc ứng phó sự cố.
+A single hostname field filled into an account record is usually not enough. An account may be defined in a central directory, used by a pipeline, and hold privileges across multiple servers or cloud services. If those relationships are collapsed into a single field, the inventory easily misrepresents privilege scope and impact during rotation, revocation, or incident response.
 
-Bài học thuộc chương **Inventory và ownership**, tập trung vào liên kết tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm. Mục tiêu là xây dựng dữ liệu đủ rõ để phục vụ least privilege, JIT/JEA, quản lý vault, luân chuyển credential, giám sát phiên và lưu bằng chứng kiểm toán.
+This lesson belongs to the **Inventory and ownership** chapter, focusing on linking administrative accounts, service accounts, and sensitive infrastructure. The goal is to build data clear enough to support least privilege, JIT/JEA, vault management, credential rotation, session monitoring, and audit evidence retention.
 
-Tên trường và cách biểu diễn associated asset có thể khác nhau giữa các sản phẩm PAM. Các mô hình bên dưới dùng để học thiết kế inventory, không giả định mọi sản phẩm có cùng cấu trúc hoặc cùng ý nghĩa cho một trường.
+Field names and representations for associated assets may vary across PAM products. The models below are for learning inventory design and do not assume all products share the same structure or meaning for a given field.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện những tài sản cần liên kết với một tài khoản đặc quyền.
-- Phân biệt nơi định nghĩa principal, tài nguyên chịu tác động quyền và workload sử dụng tài khoản.
-- Chọn định danh tài sản và principal tránh nhầm lẫn do trùng tên, đổi IP hoặc tái tạo tài nguyên.
-- Xác nhận liên kết bằng bằng chứng phù hợp và giữ được trạng thái chưa xác định.
-- Sử dụng liên kết để đánh giá phạm vi tác động và hỗ trợ quyết định PAM mà không suy diễn quyền từ một nhãn inventory.
+- Identify which assets must be linked to a privileged account.
+- Distinguish where a principal is defined, resources subject to privilege impact, and workloads using the account.
+- Choose asset and principal identifiers that avoid confusion from duplicate names, IP changes, or recreated resources.
+- Confirm links with appropriate evidence and preserve undetermined states.
+- Use links to assess blast radius and support PAM decisions without inferring privileges from an inventory label.
 
-## 2. Asset trong phạm vi PAM là gì?
+## 2. What Is an Asset in PAM Scope?
 
-Asset là đối tượng có giá trị hoặc cần được bảo vệ trong phạm vi quản lý. Nó không chỉ là máy vật lý.
+An asset is an object of value or requiring protection within governance scope. It is not limited to physical servers.
 
-| Nhóm tài sản | Ví dụ | Đặc điểm liên quan tới PAM |
+| Asset Category | Examples | PAM-Relevant Characteristics |
 | --- | --- | --- |
-| Máy chủ và hệ điều hành | Máy vật lý, VM, máy quản trị | Có tài khoản cục bộ, đường đăng nhập và cơ chế nâng quyền |
-| Thiết bị hạ tầng | Thiết bị mạng, thiết bị lưu trữ | Có tài khoản quản trị thiết bị hoặc miền quản lý tập trung |
-| Nền tảng dữ liệu | Cụm cơ sở dữ liệu, instance, kho dữ liệu | Quyền ứng dụng, dữ liệu và quản trị có thể khác nhau |
-| Tài nguyên cloud | Miền tài khoản, project, nhóm tài nguyên, workload | Quyền có thể kế thừa hoặc áp dụng theo điều kiện |
-| Nền tảng container | Cluster, namespace, tài nguyên quản trị | Danh tính workload và tài nguyên có vòng đời nhanh |
-| Ứng dụng và dịch vụ | Dịch vụ nghiệp vụ, cổng quản trị, ứng dụng SaaS | Có thể dùng tài khoản quản trị ứng dụng riêng |
-| Công cụ tự động hóa | Pipeline, runner, job định kỳ | Là nơi sử dụng credential và có thể làm thay đổi tài nguyên khác |
-| Hệ thống quản lý quyền và bí mật | Thư mục danh tính, vault, cổng PAM | Bị xâm phạm có thể ảnh hưởng nhiều tài sản phía sau |
+| Servers and operating systems | Physical servers, VMs, admin workstations | Have local accounts, login paths, and privilege escalation mechanisms |
+| Infrastructure devices | Network devices, storage appliances | Have device admin accounts or centralized management domains |
+| Data platforms | Database clusters, instances, data warehouses | Application, data, and administrative privileges may differ |
+| Cloud resources | Account domains, projects, resource groups, workloads | Privileges may be inherited or conditionally applied |
+| Container platforms | Clusters, namespaces, administrative resources | Workload identities and resources have short lifecycles |
+| Applications and services | Business services, admin portals, SaaS apps | May use dedicated application admin accounts |
+| Automation tools | Pipelines, runners, scheduled jobs | Places where credentials are consumed and other resources can be altered |
+| Privilege and secret systems | Identity directories, vaults, PAM portals | Compromise can impact many downstream assets |
 
-Cần phân biệt **tài sản logic** với **thành phần triển khai**. Một dịch vụ cơ sở dữ liệu có thể có nhiều node và endpoint; một hostname có thể trỏ qua bộ cân bằng tải tới nhiều node. Việc tài khoản quản trị một database không tự chứng minh nó có quyền quản trị hệ điều hành của các node đó.
+Distinguish between **logical assets** and **deployment components**. A database service may have multiple nodes and endpoints; a hostname may point through a load balancer to multiple nodes. That an account administers a database does not prove it holds operating system administrative rights on those nodes.
 
-Không phải mọi quan hệ phụ thuộc đều là quyền đặc biệt. Liên kết một job với tài khoản nó sử dụng giúp phân tích luân chuyển credential, nhưng không có nghĩa tài khoản đó quản trị máy chạy job.
+Not every dependency relationship is a privileged entitlement. Linking a job to the account it uses aids credential rotation analysis, but does not mean that account administers the machine running the job.
 
-## 3. Ba câu hỏi không nên gộp chung
+## 3. Three Questions That Should Not Be Merged
 
-### 3.1. Principal được định nghĩa ở đâu?
+### 3.1. Where Is the Principal Defined?
 
-Đây là hệ thống hoặc miền danh tính tạo ra và nhận diện tài khoản: máy chủ cục bộ, thư mục tổ chức, tenant, cơ sở dữ liệu hoặc ứng dụng.
+This is the system or identity domain that creates and recognizes the account: a local server, organizational directory, tenant, database, or application.
 
-Hai tài khoản cùng tên `admin` trên hai máy chủ có thể là hai principal hoàn toàn khác nhau. Một tài khoản trong thư mục tập trung có thể là cùng một principal được dùng trên nhiều tài nguyên.
+Two accounts named `admin` on two servers can be completely different principals. One account in a central directory can be the exact same principal used across multiple resources.
 
-Quan hệ này giúp xác định đúng đối tượng cần thay đổi khi khóa tài khoản, cập nhật xác thực hoặc xử lý vòng đời principal. Nó không tự liệt kê tất cả tài nguyên mà principal được phép truy cập.
+This relationship helps identify the right object to modify when locking accounts, updating authentication, or handling principal lifecycles. It does not by itself list every resource the principal is permitted to access.
 
-### 3.2. Quyền của principal có hiệu lực trên tài nguyên nào?
+### 3.2. On Which Resources Are the Principal's Privileges Effective?
 
-Đây là phạm vi quyền thực tế, xét chính sách, nhóm, vai trò, kế thừa và điều kiện của nền tảng. Có thể là một dịch vụ, nhiều máy chủ, một namespace hoặc cả miền tài nguyên.
+This is the actual privilege scope, considering platform policies, groups, roles, inheritance, and conditions. It may be a single service, multiple servers, a namespace, or an entire resource domain.
 
-Cần lưu cả **khả năng được phép** và **điều kiện áp dụng**. Quyền đọc trạng thái dịch vụ và quyền tạo tài khoản quản trị trên cùng asset là hai khả năng rất khác nhau.
+Both **allowed capabilities** and **applicable conditions** must be stored. Permission to read service status and permission to create admin accounts on the same asset are vastly different capabilities.
 
-Liên kết tài khoản với một tài sản không chứng minh quyền đang có hiệu lực. Muốn dùng dữ liệu cho quyết định truy cập, phải đối chiếu với nguồn quyền tin cậy và độ mới phù hợp.
+Linking an account to an asset does not prove privileges are currently active. To use data for access decisions, it must be reconciled with authoritative privilege sources and appropriate freshness.
 
-### 3.3. Ai hoặc workload nào đang sử dụng tài khoản?
+### 3.3. Who or Which Workload Is Using the Account?
 
-Đây là quan hệ sử dụng hoặc phụ thuộc. Ví dụ, job đối soát dùng credential để gọi cơ sở dữ liệu, hoặc nhóm vận hành yêu cầu phiên qua PAM.
+This is a usage or dependency relationship. For example, a reconciliation job uses credentials to call a database, or an operations team requests sessions via PAM.
 
-Quan hệ này giúp biết ai sẽ bị ảnh hưởng khi đổi credential, ngừng cấp quyền hoặc vô hiệu hóa tài khoản. Một tài khoản có thể được nhiều workload sử dụng; một workload cũng có thể dùng nhiều danh tính với mục đích khác nhau.
+This relationship reveals who will be disrupted when rotating credentials, stopping grants, or disabling the account. One account may be used by multiple workloads; one workload may also use multiple identities for different purposes.
 
 ```text
-Nơi định nghĩa principal  -> nhận diện và vòng đời danh tính
-Tài nguyên chịu quyền     -> phạm vi khả năng và tác động
-Workload/người sử dụng    -> phụ thuộc và quy trách nhiệm sử dụng
+Where principal is defined  -> identity recognition and lifecycle
+Resources under privileges  -> capability and impact scope
+Consuming workload / user   -> dependencies and usage attribution
 ```
 
-Địa chỉ máy chủ mà connector PAM kết nối tới còn là một thông tin khác. Máy trung gian, gateway hoặc endpoint quản trị có thể chỉ nằm trên đường truy cập, không phải toàn bộ tài nguyên mà quyền tác động.
+The server address a PAM connector connects to is yet another piece of information. Jump hosts, gateways, or management endpoints may merely sit along the access path rather than representing all resources the privileges impact.
 
-## 4. Mô hình hóa quan hệ thay vì chỉ gắn nhãn
+## 4. Modeling Relationships Instead of Just Tagging
 
-Một mô hình liên kết nên có loại quan hệ rõ ràng. Bảng dưới đây sử dụng tên tự định nghĩa để minh họa.
+An association model should have explicit relationship types. The table below uses custom-defined names for illustration.
 
-| Loại quan hệ | Diễn giải | Không nên suy ra |
+| Relationship Type | Interpretation | Must Not Be Inferred |
 | --- | --- | --- |
-| `defined_in` | Principal được định nghĩa trong hệ thống hoặc realm này | Có toàn quyền trên mọi tài nguyên thuộc realm |
-| `authorized_on` | Có quyền đã đối chiếu trên tài nguyên, kèm capability và điều kiện | Đã sử dụng quyền hoặc được phép mọi thao tác |
-| `used_by` | Tài khoản được người/workload này sử dụng theo hồ sơ hoặc bằng chứng | Tài khoản quản trị chính workload đó |
-| `observed_access_to` | Có sự kiện sử dụng được quan sát tới đích này | Đó là toàn bộ quyền hoặc truy cập đã được phê duyệt |
-| `managed_via` | Tài khoản/phiên được quản lý qua vault, connector hoặc cổng này | Không còn đường truy cập trực tiếp khác |
-| `member_of_scope` | Asset nằm trong một phạm vi tài nguyên hoặc tập tài sản | Thành viên trong phạm vi đồng nghĩa được cấp quyền |
+| `defined_in` | Principal is defined within this system or realm | Holds full privileges across all resources in the realm |
+| `authorized_on` | Has reconciled privileges on the resource, with capabilities and conditions | Has already used privileges or is allowed all operations |
+| `used_by` | Account is used by this user/workload per records or evidence | Account administers that workload itself |
+| `observed_access_to` | Usage events were observed targeting this destination | That this represents all privileges or approved access |
+| `managed_via` | Account/session is managed via this vault, connector, or gateway | No other direct access paths remain |
+| `member_of_scope` | Asset sits within a resource scope or asset group | Scope membership equals granted access |
 
-### 4.1. Quan hệ nhiều-nhiều
+### 4.1. Many-to-Many Relationships
 
-Một tài khoản đặc quyền tập trung có thể có quyền trên nhiều tài sản. Một tài sản có thể có tài khoản quản trị cá nhân, tài khoản dịch vụ và tài khoản break-glass cùng liên quan.
+A central privileged account can hold privileges across multiple assets. A single asset can have human admin accounts, service accounts, and break-glass accounts all associated with it.
 
 ```mermaid
 flowchart LR
-    D[Miền danh tính] -->|định nghĩa| A[Tài khoản dịch vụ]
-    W[Job đối soát] -->|sử dụng danh tính| A
-    A -->|quyền thực thi tác vụ| B[Cơ sở dữ liệu quyết toán]
-    A -->|được quản lý qua| V[Vault và PAM]
-    B -->|thuộc dịch vụ| S[Dịch vụ thanh toán]
-    O[Resource owner] -->|chịu trách nhiệm tài nguyên| B
+    D[Identity domain] -->|defines| A[Service account]
+    W[Reconciliation job] -->|uses identity| A
+    A -->|task execution privileges| B[Settlement database]
+    A -->|managed via| V[Vault and PAM]
+    B -->|belongs to service| S[Payment service]
+    O[Resource owner] -->|accountable for resource| B
 ```
 
-Trong sơ đồ, job, cơ sở dữ liệu, dịch vụ và vault đều liên quan nhưng giữ vai trò khác nhau. Không gộp tất cả thành một hostname rồi dùng nó để đại diện cho quyền.
+In the diagram, the job, database, service, and vault are all related yet hold distinct roles. Do not collapse everything into a single hostname and use it to represent privileges.
 
-### 4.2. Mỗi quan hệ cần có vòng đời
+### 4.2. Every Relationship Needs a Lifecycle
 
-Liên kết nên ghi nguồn phát hiện, thời điểm quan sát, thời gian hiệu lực nếu biết, trạng thái xác minh và bằng chứng. Khi thay đổi triển khai, không xóa lịch sử liên kết chỉ vì trạng thái hiện tại đã khác.
+Associations should record discovery source, observation timestamp, effective timeframe if known, verification state, and evidence. When deployments change, do not delete association history simply because the current state differs.
 
-Ví dụ, tài khoản từng truy cập `database:settlement-old` trước khi di chuyển sang `database:settlement-new`. Điều tra một sự kiện trong quá khứ cần dùng liên kết có hiệu lực tại thời điểm đó, không chỉ danh sách asset hiện tại.
+For example, an account previously accessed `database:settlement-old` before migrating to `database:settlement-new`. Investigating a past event requires using associations valid at that point in time, not only the current asset list.
 
-## 5. Định danh tài sản và tài khoản chính xác
+## 5. Accurate Asset and Account Identification
 
-### 5.1. Không dùng IP hoặc tên hiển thị làm khóa duy nhất
+### 5.1. Do Not Use IP or Display Name as a Unique Key
 
-IP có thể thay đổi, được tái sử dụng hoặc dùng chung qua proxy/NAT. Hostname có thể là alias, endpoint logic hoặc được tái tạo. Tên tài nguyên cloud có thể trùng giữa các tenant, vùng hoặc project.
+IPs can change, be reused, or be shared via proxies/NAT. Hostnames can be aliases, logical endpoints, or recreated. Cloud resource names can collide across tenants, regions, or projects.
 
-Nên sử dụng định danh bền vững do nguồn tin cậy cung cấp, kèm miền chứa nó. Với tài nguyên không có ID ổn định toàn cục, cần khóa tổ hợp và dấu vết vòng đời đủ để tránh gộp nhầm.
+Use durable identifiers provided by authoritative sources along with their containing domain. For resources lacking a globally stable ID, composite keys and lifecycle traces sufficient to prevent erroneous merges are needed.
 
 ```text
-Định danh principal:
-  (hệ thống nguồn, realm/tenant, principal_id, thông tin vòng đời nếu cần)
+Principal identifier:
+  (source system, realm/tenant, principal_id, lifecycle info if needed)
 
-Định danh asset:
-  (nguồn quản lý, miền tài nguyên, asset_id, thông tin vòng đời nếu cần)
+Asset identifier:
+  (management source, resource domain, asset_id, lifecycle info if needed)
 ```
 
-ID chỉ có ý nghĩa trong namespace của nó. Một ID cục bộ giống nhau trong hai hệ thống không chứng minh đó là cùng đối tượng.
+An ID only has meaning within its namespace. Identical local IDs in two systems do not prove they are the same object.
 
-### 5.2. Tài nguyên bị xóa rồi tạo lại
+### 5.2. Deleted and Recreated Resources
 
-Nếu một VM mới nhận lại hostname và IP của VM cũ, không tự mang toàn bộ liên kết quyền của VM cũ sang VM mới. Cần đối chiếu ID tài nguyên, dấu vết provisioning và chính sách dự định áp dụng.
+If a new VM receives the hostname and IP of an old VM, do not automatically transfer all privilege links from the old VM to the new VM. Cross-check resource IDs, provisioning traces, and intended policies.
 
-Tương tự, một tài khoản bị xóa rồi tạo lại cùng tên có thể có ID principal mới. Inventory phải phân biệt vòng đời cũ và mới, giữ lịch sử thay vì nối chúng thành một tài khoản liên tục.
+Similarly, an account deleted and recreated with the same name may have a new principal ID. The inventory must distinguish the old and new lifecycles, preserving history rather than stitching them into one continuous account.
 
-### 5.3. Nhãn môi trường và độ nhạy cảm
+### 5.3. Environment Tags and Sensitivity
 
-Nhãn `production`, mức nhạy cảm và owner của asset hỗ trợ chính sách, nhưng cần nguồn quản lý và kiểm soát sửa đổi. Nếu người yêu cầu tự đổi nhãn tài sản để được quyền mạnh hơn, chính nhãn trở thành đường vượt chính sách.
+`production` tags, sensitivity levels, and asset owners support policy, but require authoritative sources and change controls. If requesters can freely alter asset tags to gain stronger privileges, tags themselves become a policy bypass path.
 
-Khi nhãn ảnh hưởng tới phê duyệt JIT/JEA, điểm quyết định phải lấy dữ liệu từ nguồn tin cậy và phát hiện xung đột hoặc dữ liệu quá cũ. Inventory hỗ trợ quyết định; nó không thay thế cơ chế thực thi quyền trên hệ thống đích.
+When tags affect JIT/JEA approvals, decision points must pull data from authoritative sources and detect conflicts or stale data. Inventory supports decisions; it does not replace privilege enforcement mechanisms on target systems.
 
-## 6. Bộ dữ liệu liên kết tối thiểu
+## 6. Minimum Association Dataset
 
-Tách bản ghi tài khoản, bản ghi asset và quan hệ giữa chúng giúp cập nhật từng đối tượng mà vẫn giữ được ngữ nghĩa.
+Separating account records, asset records, and relationships between them allows updating individual objects while preserving semantics.
 
-| Nhóm dữ liệu | Nội dung cần có |
+| Data Category | Required Content |
 | --- | --- |
-| Principal | ID inventory, ID nguồn, realm, loại tài khoản, trạng thái vòng đời |
-| Asset | ID ổn định, loại tài sản, môi trường, miền quản lý và trạng thái vòng đời |
-| Quan hệ | Loại quan hệ, chiều liên kết, phạm vi và điều kiện áp dụng |
-| Quyền | Capability hoặc tham chiếu chính sách quyền; tách quyền cấu hình khỏi sử dụng quan sát được |
-| Ownership | Account owner và resource owner hoặc tham chiếu tới nguồn ownership tin cậy |
-| Nguồn | Hệ thống cung cấp dữ liệu, thời điểm quan sát và bằng chứng |
-| Xác minh | Trạng thái, người/quy trình xác minh, thời điểm đối soát và hạn xem xét |
-| Lịch sử | Bắt đầu/kết thúc liên kết nếu biết, thay đổi và lý do |
+| Principal | Inventory ID, source ID, realm, account type, lifecycle state |
+| Asset | Stable ID, asset type, environment, management domain, and lifecycle state |
+| Relationship | Relationship type, link direction, scope, and applicable conditions |
+| Privileges | Capabilities or privilege policy references; separate configured privileges from observed usage |
+| Ownership | Account owner and resource owner, or reference to authoritative ownership source |
+| Source | Data-providing system, observation timestamp, and evidence |
+| Verification | State, verifying person/process, reconciliation timestamp, and review due date |
+| History | Link start/end if known, changes, and rationale |
 
-Ví dụ JSON sau là mô hình tự định nghĩa, dùng định danh giả định và không chứa secret:
+The JSON example below is a custom-defined model using hypothetical identifiers and containing no secrets:
 
 ```json
 {
@@ -193,268 +193,268 @@ Ví dụ JSON sau là mô hình tự định nghĩa, dùng định danh giả đ
 }
 ```
 
-Trạng thái `verified` có nghĩa liên kết đã được xác minh theo phương pháp được ghi nhận; không có nghĩa mọi đường cấp quyền khác đều đã được loại bỏ. `assessed_at` là thời điểm đối soát, không nhất thiết là thời điểm quyền bắt đầu tồn tại.
+The `verified` status means the link was verified by the recorded method; it does not mean all other privilege paths have been eliminated. `assessed_at` is the reconciliation timestamp, not necessarily when the privileges first existed.
 
-Một tham chiếu chính sách phải dẫn được tới nội dung và phiên bản có hiệu lực tại thời điểm cần xem xét. Nếu chỉ lưu tên chính sách rồi nội dung bị đổi, việc giải thích quyền tại một thời điểm trong quá khứ sẽ khó chính xác.
+A policy reference must point to the content and version in effect at the time under review. Storing only a policy name whose content later changes makes explaining past privileges difficult to do accurately.
 
-## 7. Quy trình phát hiện và đối soát
+## 7. Discovery and Reconciliation Process
 
-### Bước 1: Lập danh sách nguồn theo từng loại quan hệ
+### Step 1: List Sources by Relationship Type
 
-Nguồn phù hợp phụ thuộc điều đang cần chứng minh:
+The right source depends on what needs to be proven:
 
-- Hệ thống danh tính hoặc nền tảng đích cung cấp principal và realm.
-- Chính sách IAM, nhóm, vai trò và phân quyền tài nguyên cung cấp dữ liệu để tính quyền.
-- CMDB, danh mục cloud hoặc nguồn provisioning cung cấp asset và vòng đời.
-- Cấu hình ứng dụng, pipeline, job và cơ chế gắn danh tính workload cung cấp quan hệ sử dụng.
-- PAM/vault cung cấp liên kết quản lý credential, connector và phiên.
-- Log tại điểm thực thi cung cấp sự kiện sử dụng đã quan sát.
+- Identity systems or target platforms provide principals and realms.
+- IAM policies, groups, roles, and resource permissions provide data to compute privileges.
+- CMDB, cloud catalogs, or provisioning sources provide assets and lifecycles.
+- Application, pipeline, job configurations, and workload identity bindings provide usage relationships.
+- PAM/vault provides credential management, connector, and session links.
+- Enforcement-point logs provide observed usage events.
 
-Không có một nguồn luôn đúng cho mọi thuộc tính. CMDB có thể xác định asset owner nhưng chưa phản ánh quyền cục bộ; PAM biết phiên đi qua nó nhưng có thể không biết tài khoản còn được dùng trực tiếp.
+No single source is always accurate for all attributes. A CMDB may identify an asset owner without reflecting local privileges; PAM knows sessions passing through it but might miss direct account usage.
 
-Thu thập bằng quyền đọc tối thiểu trong phạm vi được phép. Không sao chép mật khẩu, private key hoặc token vào inventory chỉ để chứng minh workload sử dụng tài khoản.
+Collect using least-privilege read access within authorized scope. Do not copy passwords, private keys, or tokens into inventory just to prove a workload uses an account.
 
-### Bước 2: Chuẩn hóa ID trước khi ghép dữ liệu
+### Step 2: Normalize IDs Before Joining Data
 
-Dùng ID nguồn, tenant/realm và loại đối tượng để ghép chính xác. Giữ tên hiển thị, DNS và IP như thuộc tính hoặc alias có thời gian hiệu lực.
+Use source IDs, tenants/realms, and object types for exact matching. Keep display names, DNS, and IPs as attributes or aliases with validity periods.
 
-Nếu chỉ có hostname, cần thêm bằng chứng từ nguồn tài sản hoặc provisioning trước khi xác nhận. Khi không đủ dữ liệu, giữ liên kết đề xuất để điều tra; không tự biến suy đoán thành quan hệ đã xác minh.
+If only a hostname is available, gather additional evidence from asset or provisioning sources before confirming. When data is insufficient, keep the proposed link for investigation; do not turn guesses into verified relationships.
 
-### Bước 3: Phân loại quan hệ và kiểm tra ngữ nghĩa
+### Step 3: Classify Relationships and Check Semantics
 
-Xác định dữ liệu đang chứng minh nơi định nghĩa tài khoản, quyền cấu hình, phụ thuộc credential hay hành vi sử dụng. Một lần đăng nhập thành công không đủ để suy ra tài khoản quản trị mọi tài nguyên trên máy đó.
+Determine whether data proves where an account is defined, configured privileges, credential dependencies, or usage behavior. One successful login is not enough to infer the account administers every resource on that server.
 
-Một chính sách chứa wildcard hoặc phạm vi động cần được giữ lại cả biểu thức gốc và cách phân giải. Danh sách các tài sản đã thấy hôm nay không chứng minh quyền chỉ giới hạn ở danh sách đó.
+Policies containing wildcards or dynamic scopes must preserve both the original expression and resolved results. The list of assets observed today does not prove privileges are restricted solely to that list.
 
-### Bước 4: Đối chiếu quyền hiệu lực và điều kiện
+### Step 4: Reconcile Effective Privileges and Conditions
 
-Khi xác nhận `authorized_on`, phải xét các quan hệ và điều kiện ảnh hưởng tới quyền theo ngữ nghĩa của nền tảng: gán trực tiếp, nhóm, vai trò, kế thừa, hạn chế và cơ chế ủy quyền liên quan.
+When confirming `authorized_on`, examine relationships and conditions affecting privileges per platform semantics: direct assignments, groups, roles, inheritance, restrictions, and related delegation mechanisms.
 
-Nếu chưa thể phân giải đầy đủ, ghi rõ quyền mới được quan sát ở mức cấu hình, phần chưa đánh giá và phạm vi kết luận. Không dùng một phép nối tên tài khoản với tên role để khẳng định đã tính đủ quyền hiệu lực.
+If full resolution is not yet possible, clearly state that privileges are only observed at the configuration level, along with unevaluated parts and conclusion limits. Do not rely on joining account names with role names to claim effective privileges are fully calculated.
 
-### Bước 5: Xử lý xung đột với owner liên quan
+### Step 5: Resolve Conflicts with Relevant Owners
 
-Account owner xác nhận mục đích và vòng đời tài khoản; resource owner xác nhận tài nguyên và phạm vi quyền theo thẩm quyền. Technical owner giải thích workload và phụ thuộc triển khai.
+The account owner confirms account purpose and lifecycle; the resource owner confirms resources and privilege scopes within their authority. The technical owner explains workloads and deployment dependencies.
 
-Nếu hai nguồn mâu thuẫn, ghi lại giá trị từng nguồn, độ mới và phương án xác minh. Không chọn giá trị có lợi nhất cho báo cáo hoặc sửa owner tài sản chỉ để hoàn tất liên kết.
+If two sources conflict, record values from each source, freshness, and verification plan. Do not pick the most flattering value for reporting or edit an asset owner just to finish linking.
 
-### Bước 6: Lưu bằng chứng, trạng thái và lịch sử
+### Step 6: Store Evidence, States, and History
 
-Có thể dùng các trạng thái liên kết:
+Association states can include:
 
-| Trạng thái | Cách hiểu |
+| State | Meaning |
 | --- | --- |
-| Đề xuất | Có manh mối nhưng chưa đủ bằng chứng xác nhận |
-| Đã xác minh | Đạt tiêu chí xác minh cho loại quan hệ và thời điểm đã ghi |
-| Xung đột | Nguồn hoặc bên chịu trách nhiệm đang có kết luận không khớp |
-| Quá cũ | Chưa được đối soát trong thời hạn yêu cầu |
-| Chưa xác định | Không đủ dữ liệu để kết luận |
-| Đã kết thúc | Có bằng chứng liên kết không còn hiệu lực từ thời điểm xác định |
+| Proposed | Clues exist, but insufficient confirmation evidence |
+| Verified | Meets verification criteria for the recorded relationship type and timestamp |
+| Conflicting | Sources or accountable parties hold mismatched conclusions |
+| Stale | Not reconciled within the required timeframe |
+| Undetermined | Insufficient data to conclude |
+| Ended | Evidence exists that the relationship ceased to be valid from a specific time |
 
-Không có dữ liệu không đồng nghĩa không có liên kết. Việc một asset biến mất khỏi kết quả thu thập có thể do lỗi connector hoặc thiếu quyền đọc, chưa đủ để kết luận tài nguyên đã bị xóa.
+No data does not mean no relationship. An asset disappearing from collection results could stem from a connector error or missing read permissions, which is insufficient to conclude the resource was deleted.
 
-## 8. Ví dụ xuyên suốt: tài khoản dịch vụ đối soát
+## 8. End-to-End Example: Reconciliation Service Account
 
-### 8.1. Hiện trạng
+### 8.1. Current State
 
-Inventory ghi tài khoản `svc_settlement` với một associated asset là `runner-finance-01`. Vault đã quản lý credential và log cho thấy job trên runner từng sử dụng tài khoản.
+Inventory records account `svc_settlement` with one associated asset, `runner-finance-01`. The vault manages credentials, and logs show a job on the runner previously used the account.
 
-Nếu chỉ nhìn bản ghi này, người vận hành có thể nhầm rằng tài khoản thuộc hệ điều hành của runner hoặc quyền chỉ ảnh hưởng tới runner. Thực tế cần xác minh ba điều riêng:
+Looking only at this record, operators might mistakenly think the account belongs to the runner's operating system or that privileges only impact the runner. In reality, three separate things must be verified:
 
-1. Principal được tạo trong instance cơ sở dữ liệu nào.
-2. Quyền được cấp trên database và những đối tượng nào.
-3. Job hoặc workload nào đang lấy và sử dụng credential.
+1. Which database instance the principal was created in.
+2. What privileges are granted on the database and which objects.
+3. Which jobs or workloads fetch and use the credential.
 
-### 8.2. Kết quả đối soát giả định
+### 8.2. Hypothetical Reconciliation Results
 
-Qua dữ liệu principal, quyền trên đích và cấu hình job, nhóm quản lý xác nhận:
+Through principal data, target permissions, and job configurations, the management team confirms:
 
-| Đối tượng | Vai trò trong quan hệ |
+| Object | Role in Relationship |
 | --- | --- |
-| `db-instance:finance-prod-01` | Nơi định nghĩa principal |
-| `database:settlement-prod` | Tài nguyên nơi quyền đối soát áp dụng |
-| `job:settlement-reconcile` | Workload sử dụng tài khoản |
-| `runner-finance-01` | Thành phần triển khai từng chạy workload |
-| `vault-item:pa-0214` | Nơi quản lý credential theo cấu hình PAM |
+| `db-instance:finance-prod-01` | Where principal is defined |
+| `database:settlement-prod` | Resource where reconciliation privileges apply |
+| `job:settlement-reconcile` | Workload using the account |
+| `runner-finance-01` | Deployment component that ran the workload |
+| `vault-item:pa-0214` | Where credential is managed per PAM config |
 
-Nhóm giữ liên kết job ổn định và cập nhật lịch sử runner khi triển khai thay đổi. Nếu job chuyển sang runner mới, quan hệ sử dụng của job với tài khoản có thể vẫn tồn tại; quan hệ với máy cũ cần được xác minh và kết thúc theo bằng chứng.
+The team keeps the stable job link and updates runner history as deployments change. If the job moves to a new runner, the job's usage relationship with the account may persist; the relationship with the old machine must be verified and ended based on evidence.
 
-### 8.3. Áp dụng vào luân chuyển credential
+### 8.3. Applying to Credential Rotation
 
-Trước khi luân chuyển, technical owner đối chiếu toàn bộ consumer đã biết, cơ chế nhận secret, cache, kết nối dài hạn và kế hoạch cập nhật. Một lần sử dụng được quan sát từ runner không chứng minh đó là consumer duy nhất.
+Before rotation, the technical owner cross-checks all known consumers, secret retrieval mechanisms, caches, long-lived connections, and update plans. Observed usage from one runner does not prove it is the sole consumer.
 
-Nếu có consumer chưa rõ, cần ghi nhận rủi ro, tìm thêm dữ liệu và quyết định theo quy trình thay đổi. Không tự luân chuyển trên production để xem ứng dụng nào hỏng rồi bổ sung inventory.
+If unknown consumers exist, document the risk, gather more data, and decide via change management. Do not rotate unilaterally in production just to see what breaks and fill in the inventory afterward.
 
-### 8.4. Áp dụng vào least privilege và JIT/JEA
+### 8.4. Applying to Least Privilege and JIT/JEA
 
-Resource owner của database xem xét capability thực sự cần cho job. Nếu tài khoản còn quyền quản trị instance, đó là một phạm vi khác cần được phát hiện và xử lý, không được che khuất bởi nhãn “job đối soát”.
+The database resource owner reviews capabilities genuinely needed for the job. If the account still holds instance-level admin privileges, that is a distinct scope needing detection and remediation, not hidden under a "reconciliation job" label.
 
-Có thể đánh giá JEA để chỉ cho phép tác vụ đã định nghĩa, hoặc JIT để quyền chỉ tồn tại trong thời gian cần thiết nếu nền tảng và workload hỗ trợ. Chỉ cập nhật associated asset không tự thu hẹp hay hết hạn quyền; cần thay đổi chính sách và xác minh kết quả trên đích.
+JEA can be evaluated to permit only defined tasks, or JIT so privileges exist only when needed if platform and workload support it. Simply updating the associated asset does not narrow or expire privileges; policy changes and target-side verification are required.
 
-## 9. Cập nhật theo vòng đời tài sản
+## 9. Updating Across Asset Lifecycles
 
-### 9.1. Đổi tên hoặc địa chỉ
+### 9.1. Renaming or Address Changes
 
-Khi ID tài sản giữ nguyên nhưng hostname/IP đổi, cập nhật thuộc tính và alias, giữ lịch sử liên kết. Kiểm tra các cấu hình kết nối còn dùng địa chỉ cũ để tránh truy cập nhầm tài nguyên sau khi IP được tái sử dụng.
+When asset ID stays constant while hostname/IP changes, update attributes and aliases while keeping association history. Check connection configs still using the old address to avoid accessing the wrong resource after IP reuse.
 
-### 9.2. Di chuyển hoặc thay thế tài nguyên
+### 9.2. Migrating or Replacing Resources
 
-Khi đổi sang tài nguyên có ID mới, tạo quan hệ mới và xác nhận quyền cùng phụ thuộc. Không tự sao chép liên kết đã xác minh nếu nguồn dữ liệu mới chưa chứng minh principal và quyền vẫn đúng.
+When switching to a resource with a new ID, create a new relationship and confirm privileges and dependencies. Do not automatically copy verified links if new data sources have not proven the principal and privileges remain accurate.
 
-Trong giai đoạn chuyển đổi, một tài khoản có thể tác động cả tài nguyên cũ lẫn mới. Inventory cần thể hiện hai phạm vi đang tồn tại, kèm mốc kết thúc dự kiến và xác nhận thu hồi thực tế.
+During transition phases, an account may affect both old and new resources. Inventory should reflect both active scopes, along with expected end milestones and actual revocation confirmations.
 
-### 9.3. Xóa hoặc ngừng sử dụng asset
+### 9.3. Deleting or Retiring Assets
 
-Xóa asset không tự chứng minh tài khoản và credential đã hết tác dụng. Tài khoản tập trung có thể còn quyền trên tài sản khác; credential có thể được tái sử dụng; cấu hình tự động hóa có thể tiếp tục giữ tham chiếu cũ.
+Deleting an asset does not automatically prove accounts and credentials are inactive. Centralized accounts may hold privileges on other assets; credentials might be reused; automation configs may retain stale references.
 
-Cần đối chiếu quan hệ còn lại, thu hồi quyền và credential trong phạm vi đã duyệt, cập nhật consumer, rồi ghi bằng chứng. Không xóa bản ghi inventory lịch sử để làm biến mất liên kết cần cho kiểm toán.
+Reconcile remaining relationships, revoke privileges and credentials within approved scope, update consumers, and record evidence. Do not delete historical inventory records to erase links needed for auditing.
 
-### 9.4. Tài nguyên tạm thời và phạm vi động
+### 9.4. Ephemeral Resources and Dynamic Scopes
 
-Với VM, container hoặc workload tồn tại ngắn, chỉ kiểm kê thủ công từng instance có thể nhanh lỗi thời. Có thể liên kết tài khoản với workload logic hoặc phạm vi tài nguyên theo policy, đồng thời lưu membership và tài nguyên thực tế tại thời điểm thực thi.
+For short-lived VMs, containers, or workloads, manual per-instance inventory quickly turns stale. Accounts can be linked to logical workloads or policy-based resource scopes, while storing actual membership and resources at execution time.
 
-Cần giữ ranh giới của phạm vi: tenant, môi trường, selector, namespace và điều kiện liên quan. Nhãn hoặc selector thay đổi có thể mở rộng tập đích, vì vậy thay đổi đó phải được kiểm soát và đánh giá như một thay đổi có thể ảnh hưởng quyền.
+Preserve scope boundaries: tenant, environment, selector, namespace, and related conditions. Changing tags or selectors can expand target sets, so those changes must be controlled and evaluated as changes capable of impacting privileges.
 
-## 10. Sử dụng associated asset trong các quyết định PAM
+## 10. Using Associated Assets in PAM Decisions
 
-### 10.1. Xác định owner và bên phê duyệt
+### 10.1. Identifying Owners and Approvers
 
-Liên kết tài sản giúp tìm resource owner có thẩm quyền đối với từng phạm vi truy cập. Account owner quản lý sự cần thiết và vòng đời tài khoản; asset/resource owner quyết định quyền tác động lên tài nguyên theo chính sách tổ chức.
+Asset links help locate resource owners with authority over each access scope. The account owner manages account necessity and lifecycle; the asset/resource owner decides privileges acting on the resource per organizational policy.
 
-Không tự sao chép owner của một asset thành owner của tài khoản dùng trên nhiều asset. Nếu các phạm vi thuộc nhiều đội, cần mô hình phê duyệt rõ ràng, kiểm tra điều kiện từng phạm vi hoặc xem xét tách danh tính theo nhiệm vụ.
+Do not copy one asset's owner to become the owner of an account used across many assets. If scopes belong to multiple teams, establish clear approval models, verify per-scope conditions, or consider splitting identities by task.
 
-Một liên kết asset chưa xác minh chỉ là đầu mối tìm người liên quan. Nó không phải bằng chứng đủ để chuyển thẩm quyền phê duyệt sang người được ghi trên asset đó.
+An unverified asset link is merely a lead for finding stakeholders. It is insufficient evidence to transfer approval authority to the person listed on that asset.
 
-### 10.2. Giới hạn JIT/JEA đúng tập đích
+### 10.2. Constraining JIT/JEA to Exact Targets
 
-Yêu cầu truy cập nên được ràng buộc với định danh tài nguyên hoặc phạm vi có kiểm soát, capability và khoảng thời gian. Máy chủ phải phân giải đích từ nguồn tin cậy, không tin một hostname hoặc asset ID do phía khách tự khai mà chưa kiểm tra.
+Access requests should be bound to controlled resource identifiers or scopes, capabilities, and timeframes. Servers must resolve targets from authoritative sources rather than trusting an unverified client-supplied hostname or asset ID.
 
-Trước khi bắt đầu thao tác nhạy cảm, cần kiểm tra điều kiện còn hiệu lực. Nếu tài nguyên được chuyển môi trường hoặc phạm vi động đã đổi thành viên, chính sách phải xử lý thay đổi đó theo quy tắc đã định nghĩa.
+Before initiating sensitive operations, verify conditions remain valid. If a resource moved environments or a dynamic scope changed members, policies must handle those changes per defined rules.
 
-Một tài khoản được giới hạn tốt ở giao diện PAM nhưng còn đăng nhập trực tiếp tới tài nguyên khác vẫn có đường quyền ngoài phạm vi đó. Associated asset cần giúp phát hiện khoảng trống này, không chỉ liệt kê các đích đã onboard.
+An account tightly constrained in the PAM UI yet still permitting direct login to other resources retains out-of-scope privilege paths. Associated assets should help uncover this gap rather than only listing onboarded targets.
 
-### 10.3. Giám sát phiên và đối chiếu đích thực tế
+### 10.3. Session Monitoring and Target Verification
 
-Bằng chứng phiên nên liên kết được người/workload yêu cầu, principal được dùng, tài nguyên đích, capability hoặc hành động, thời gian và chính sách áp dụng.
+Session evidence should link the requesting user/workload, principal used, target resource, capability or action, timestamp, and applicable policy.
 
-Nếu endpoint quản trị là gateway hoặc cụm logic, cần giữ được đích thực tế ở mức cần thiết cho điều tra. Tên hiển thị trong yêu cầu không luôn đủ để chứng minh kết nối đã tới đúng tài nguyên, đặc biệt khi DNS, alias hoặc định tuyến thay đổi.
+If the management endpoint is a gateway or logical cluster, retain the actual target at the level needed for investigation. The display name in a request is not always enough to prove where a connection landed, especially when DNS, aliases, or routing change.
 
-Một phiên có đích ngoài tập dự kiến là tín hiệu cần xem xét. Có thể do inventory cũ, cấu hình connector sai hoặc hành vi không được phép; cần đối chiếu bằng chứng trước khi kết luận nguyên nhân.
+A session targeting a destination outside expected sets is a signal requiring review. It may stem from stale inventory, misconfigured connectors, or unauthorized behavior; verify evidence before concluding the root cause.
 
-### 10.4. Phân tích phạm vi tác động khi có sự cố
+### 10.4. Blast Radius Analysis During Incidents
 
-Nếu credential bị lộ, liên kết có ngữ nghĩa rõ giúp xác định:
+If a credential is compromised, semantically clear associations help identify:
 
-- Principal nào bị ảnh hưởng và được định nghĩa trong miền nào.
-- Tài nguyên nào có quyền đã xác nhận, quyền gì và với điều kiện nào.
-- Những đích nào đã có hoạt động được quan sát trong giai đoạn điều tra.
-- Workload nào có thể gián đoạn khi luân chuyển hoặc thu hồi.
-- Owner nào cần tham gia quyết định và khôi phục.
+- Which principal is affected and in which domain it is defined.
+- Which resources have confirmed privileges, what privileges, and under which conditions.
+- Which destinations had observed activity during the investigation window.
+- Which workloads might be disrupted upon rotation or revocation.
+- Which owners must participate in decisions and recovery.
 
-Không coi mọi node nối trong đồ thị là tài nguyên đã bị quản trị hoặc xâm phạm. Một đường `used_by` hoặc quan hệ phụ thuộc ứng dụng không tương đương một đường cấp quyền. Khi đánh giá phạm vi tác động tiềm năng, phải dùng đúng ngữ nghĩa từng quan hệ, tách phần đã xác nhận và phần cần điều tra thêm.
+Do not assume every connected node in a graph is a managed or compromised resource. A `used_by` path or application dependency relationship is not equivalent to a privilege grant path. When assessing potential blast radius, apply each relationship's exact semantics, separating confirmed findings from items requiring further investigation.
 
-## 11. Lỗi mô hình hóa thường gặp
+## 11. Common Modeling Mistakes
 
-| Cách làm | Vấn đề | Cách cải thiện |
+| Practice | Problem | Improvement |
 | --- | --- | --- |
-| Mỗi tài khoản chỉ có một ô hostname | Không biểu diễn được nhiều đích và vai trò khác nhau | Tách asset và các quan hệ có loại rõ ràng |
-| Dùng IP làm định danh duy nhất | IP thay đổi hoặc bị tái sử dụng | Dùng ID nguồn và lịch sử địa chỉ |
-| Gộp tài khoản trùng tên | Có thể nhập hai principal khác realm thành một | Ghép theo ID principal và miền nguồn |
-| Xem mọi đích trong log là quyền đã được duyệt | Hành vi quan sát không đồng nghĩa ủy quyền hợp lệ | Giữ riêng quan hệ quan sát và quyền đối chiếu |
-| Cho rằng không có log nghĩa là không có quyền | Quyền chưa sử dụng hoặc thiếu giám sát vẫn tồn tại | Đối chiếu nguồn phân quyền và độ bao phủ log |
-| Chỉ ghi máy chạy ứng dụng | Bỏ sót tài nguyên nơi quyền tác động | Ghi workload sử dụng và đích chịu quyền riêng |
-| Chỉ ghi connector PAM | Nhầm đường truy cập với tài nguyên đích | Giữ cả endpoint quản lý và đích thực tế |
-| Sao chép liên kết cũ sang asset được tạo lại | Có thể cấp nhầm quyền cho vòng đời mới | Xác minh ID và policy provisioning |
-| Dùng nhãn inventory để thay thế kiểm tra quyền | Nhãn không tự tạo ranh giới thực thi | Xác minh quyền và điều kiện tại điểm quyết định/đích |
-| Xóa liên kết khi nguồn thu thập lỗi | Thiếu dữ liệu bị coi là quyền đã mất | Giữ trạng thái chưa xác định và xử lý lỗi nguồn |
+| Only one hostname field per account | Cannot represent multiple targets and distinct roles | Separate assets and explicitly typed relationships |
+| Using IP as unique identifier | IPs change or get reused | Use source IDs and address history |
+| Merging identically named accounts | Can merge two principals from different realms into one | Match by principal ID and source domain |
+| Treating every logged target as approved privilege | Observed behavior does not equal valid authorization | Keep observed relationships separate from reconciled privileges |
+| Assuming no logs means no privileges | Unused or unmonitored privileges still exist | Cross-check authorization sources and log coverage |
+| Recording only the app-hosting server | Misses the resources where privileges take effect | Record consuming workloads and privileged targets separately |
+| Recording only the PAM connector | Confuses access path with target resource | Store both management endpoints and actual targets |
+| Copying old links to recreated assets | Can mistakenly grant privileges to a new lifecycle | Verify IDs and provisioning policies |
+| Using inventory tags to replace privilege checks | Tags do not create enforcement boundaries | Verify privileges and conditions at decision/target points |
+| Deleting links when collection sources fail | Missing data treated as lost privileges | Retain undetermined state and fix source errors |
 
-Nếu phát hiện cùng credential được dùng ở nhiều principal hoặc nhiều tài sản, đó là vấn đề cần đánh giá riêng về tái sử dụng bí mật và phạm vi tác động. Không gộp các principal thành một chỉ vì credential giống nhau, và không lưu secret vào inventory để làm khóa ghép.
+If the same credential is discovered across multiple principals or assets, treat that as a distinct secret-reuse and blast-radius issue to evaluate. Do not merge principals into one solely because their credentials match, and never store secrets in inventory as join keys.
 
-Với tài khoản break-glass, việc ít có log sử dụng không làm liên kết asset trở nên không cần thiết. Cần biết đúng tập tài nguyên có thể khôi phục, điều kiện sử dụng và cách xác minh liên kết mà không gây thay đổi ngoài quy trình.
+For break-glass accounts, sparse usage logs do not make asset links unnecessary. It is necessary to know the exact recoverable resource set, usage conditions, and how to verify links without making out-of-process changes.
 
-## 12. Bằng chứng và chất lượng dữ liệu
+## 12. Evidence and Data Quality
 
-### 12.1. Tiêu chí của một liên kết có thể kiểm chứng
+### 12.1. Criteria for a Verifiable Association
 
-Một liên kết nên đủ các thông tin sau để có thể xem xét:
+An association should contain the following to be reviewable:
 
-1. Đúng principal, realm và vòng đời tài khoản.
-2. Đúng asset, miền tài nguyên và vòng đời tài sản.
-3. Loại quan hệ rõ, không nhầm quyền với sử dụng hoặc phụ thuộc.
-4. Capability, phạm vi và điều kiện nếu quan hệ liên quan tới quyền.
-5. Nguồn dữ liệu, thời điểm, bằng chứng và phương pháp xác minh.
-6. Owner hoặc đầu mối xử lý xung đột theo từng đối tượng.
-7. Lịch sử thay đổi và trạng thái chưa xác định nếu thiếu dữ liệu.
+1. Exact principal, realm, and account lifecycle.
+2. Exact asset, resource domain, and asset lifecycle.
+3. Explicit relationship type, never confusing privileges with usage or dependencies.
+4. Capabilities, scope, and conditions if the relationship involves privileges.
+5. Data source, timestamp, evidence, and verification method.
+6. Owners or conflict-resolution contacts per object.
+7. Change history and undetermined state if data is missing.
 
-Bằng chứng có thể là ảnh chụp quyền đã kiểm soát truy cập, hồ sơ provisioning, cấu hình gắn danh tính workload, sự kiện phiên hoặc quyết định xác nhận của người có thẩm quyền. Mỗi loại chỉ chứng minh những điều phù hợp với nó; quyết định phê duyệt không thay thế trạng thái quyền thực tế trên đích.
+Evidence may include access-controlled permission snapshots, provisioning records, workload identity bindings, session events, or decisions confirmed by authorized parties. Each type proves only what fits its scope; an approval decision does not replace actual target-side permission state.
 
-Kho bằng chứng cần bảo vệ khỏi sửa/xóa trái phép, có mã tương quan và mốc thời gian nhất quán. Không công bố rộng danh sách tài khoản quản trị, topology, đường truy cập hoặc tham chiếu vault chỉ vì đó là metadata.
+Evidence repositories must be protected against unauthorized modification or deletion, with consistent correlation IDs and timestamps. Do not broadly publish admin account lists, topologies, access paths, or vault references merely because they are metadata.
 
-### 12.2. Chỉ số nên theo dõi
+### 12.2. Metrics to Track
 
-| Chỉ số | Ý nghĩa và giới hạn |
+| Metric | Meaning and Limitations |
 | --- | --- |
-| Tài khoản có ít nhất một liên kết đích đã xác minh | Cho biết mức bao phủ ban đầu; không chứng minh toàn bộ tập đích đã được xác định |
-| Liên kết chưa xác định hoặc xung đột | Khối lượng cần điều tra và khả năng ảnh hưởng tới quyết định |
-| Liên kết quá cũ | Dữ liệu chưa được đối soát theo thời hạn yêu cầu |
-| Tài khoản liên quan asset đã kết thúc vòng đời | Cần kiểm tra quyền và phụ thuộc còn tồn tại |
-| Truy cập quan sát ngoài tập đích dự kiến | Cần xem xét sai lệch giữa thực tế và inventory |
-| Tài khoản có phạm vi rộng chưa phân giải | Cần ghi rõ wildcard, điều kiện và giới hạn của phân tích |
+| Accounts with at least one verified target link | Indicates initial coverage; does not prove the entire target set is identified |
+| Undetermined or conflicting links | Investigation backlog and potential impact on decisions |
+| Stale links | Data not reconciled within required timeframes |
+| Accounts linked to end-of-life assets | Requires checking remaining privileges and dependencies |
+| Observed access outside expected target set | Requires reviewing drift between reality and inventory |
+| Accounts with broad unresolved scope | Must note wildcards, conditions, and analysis limits |
 
-Ví dụ, 80 trong 100 tài khoản có ít nhất một đích đã xác minh chỉ cho phép báo tỷ lệ bao phủ ban đầu là 80%. Không thể kết luận 80% mọi quan hệ quyền đã được kiểm kê, vì một tài khoản trong nhóm đó có thể còn nhiều đích chưa biết.
+For example, 80 out of 100 accounts having at least one verified target only supports reporting an initial coverage rate of 80%. You cannot conclude 80% of all privilege relationships are inventoried, since an account in that group may still have multiple unknown targets.
 
-Công bố mẫu số, phạm vi tài sản và độ mới của từng nguồn. Nếu mẫu số bằng không, báo không áp dụng. Nếu dữ liệu nguồn thiếu, giữ phần chưa xác định thay vì tự giảm mẫu số để làm đẹp tỷ lệ.
+Disclose the denominator, asset scope, and freshness of each source. If the denominator is zero, report not applicable. If source data is missing, preserve undetermined items rather than shrinking the denominator to inflate rates.
 
-Khi so sánh các kỳ, phân biệt quyền thật sự đã bị thu hồi với liên kết bị loại do thay đổi cách phân loại. Nếu tiêu chí chuẩn hóa thay đổi, ghi phiên bản và ảnh hưởng tới kết quả.
+When comparing periods, distinguish truly revoked privileges from links dropped due to classification changes. If normalization criteria change, record the version and impact on results.
 
-## 13. Bài thực hành thiết kế liên kết
+## 13. Association Design Exercise
 
-Bạn nhận được hồ sơ sau trong môi trường thực hành:
+You receive the following record in a lab environment:
 
 ```text
-Tên tài khoản: svc_report
-Associated asset hiện tại: 10.20.30.40
-Credential: được quản lý trong vault
-Log sử dụng: có một phiên từ runner-report-01
-Ghi chú: dùng cho báo cáo production
+Account name: svc_report
+Current associated asset: 10.20.30.40
+Credential: managed in vault
+Usage log: one session from runner-report-01
+Notes: used for production reporting
 ```
 
-Chưa có ID principal, realm, ID asset hoặc bằng chứng phân quyền. Không được giả định địa chỉ IP là nơi định nghĩa tài khoản, là đích duy nhất hoặc vẫn thuộc cùng tài sản tại thời điểm hiện tại.
+There is no principal ID, realm, asset ID, or authorization evidence yet. Do not assume the IP address is where the account is defined, is the sole target, or still belongs to the same asset today.
 
-### Nhiệm vụ
+### Tasks
 
-- Lập danh sách thông tin cần bổ sung để nhận diện principal và tài sản.
-- Chia các liên kết dự kiến thành nơi định nghĩa, đích chịu quyền, workload sử dụng và đường quản lý PAM.
-- Xác định nguồn và bằng chứng cho từng liên kết.
-- Đánh dấu điều đã biết, điều chỉ là manh mối và điều chưa thể kết luận.
-- Nêu những owner cần tham gia trước khi đổi quyền hoặc luân chuyển credential.
+- List information needed to identify the principal and assets.
+- Categorize expected links into definition location, privileged targets, consuming workloads, and PAM management path.
+- Identify sources and evidence for each link.
+- Flag what is known, what is merely a clue, and what cannot yet be concluded.
+- Identify which owners must participate before changing privileges or rotating credentials.
 
-### Một hướng xử lý
+### One Approach
 
-Trước hết đối chiếu ID principal và realm từ nền tảng nguồn. Tra nguồn tài sản và lịch sử địa chỉ để xác định IP thuộc đối tượng nào tại thời điểm liên quan. Xem cấu hình job và gắn danh tính workload để xác nhận consumer; đối chiếu quyền trên hệ thống đích để xác định capability cùng phạm vi.
+First, cross-check principal ID and realm from the source platform. Query asset sources and address history to determine which object the IP belonged to at the relevant time. Inspect job configurations and workload identity bindings to confirm consumers; check permissions on the target system to determine capabilities and scope.
 
-Giữ sự kiện phiên như quan hệ `observed_access_to` khi có đủ thông tin đích. Nếu chưa xác nhận được job sử dụng credential theo cách nào, giữ quan hệ sử dụng ở trạng thái đề xuất. Đối chiếu riêng cấu hình vault/PAM, không suy rằng mọi lần sử dụng đều đi qua PAM.
+Preserve the session event as an `observed_access_to` relationship when target details suffice. If how the job uses credentials is unconfirmed, keep the usage relationship in a proposed state. Cross-check vault/PAM configs separately without assuming every use passes through PAM.
 
-Kết quả cần là hồ sơ có quan hệ rõ, nguồn bằng chứng và phần còn chưa xác định. Nếu chỉ thay địa chỉ IP bằng một hostname dễ đọc hơn mà không xác minh những yếu tố trên, bài toán associated asset chưa được giải quyết.
+The output must be a record with clear relationships, evidence sources, and remaining unknowns. Simply replacing the IP address with a more readable hostname without verifying those factors does not solve the associated asset problem.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-**1. Một associated asset có luôn là máy chủ nơi tài khoản được tạo không?**  
-Không. Tùy mô hình, liên kết có thể nói về nơi định nghĩa principal, tài nguyên chịu quyền, consumer hoặc đường quản lý. Cần ghi loại quan hệ để không nhầm ý nghĩa.
+**1. Is an associated asset always the server where the account was created?**  
+No. Depending on the model, the link may describe where the principal is defined, a resource holding privileges, a consumer, or a management path. Specify the relationship type to avoid misinterpretation.
 
-**2. Vì sao hostname hoặc IP chưa đủ làm định danh duy nhất?**  
-Chúng có thể đổi, trùng, là alias hoặc được tái sử dụng. Cần ID nguồn, miền chứa đối tượng và thông tin vòng đời phù hợp.
+**2. Why are hostnames or IPs insufficient as unique identifiers?**  
+They can change, collide, act as aliases, or be reused. Source IDs, containing domains, and appropriate lifecycle info are required.
 
-**3. Tài khoản có quyền trên database thì có được coi là quản trị hệ điều hành của máy chạy database không?**  
-Không. Đó là hai phạm vi quyền khác nhau. Muốn khẳng định quyền trên hệ điều hành cần bằng chứng riêng.
+**3. If an account holds privileges on a database, is it considered an OS administrator of the server hosting that database?**  
+No. Those are two separate privilege scopes. Claiming OS privileges requires separate evidence.
 
-**4. Log cho thấy chỉ một runner sử dụng tài khoản có chứng minh chỉ có một consumer không?**  
-Không. Có thể còn consumer chưa hoạt động trong cửa sổ quan sát hoặc chưa được giám sát. Cần đối chiếu cấu hình và các nguồn khác.
+**4. Do logs showing only one runner using an account prove there is only one consumer?**  
+No. Other consumers may not have run during the observation window or may lack monitoring. Configurations and other sources must be cross-checked.
 
-**5. Xóa asset có tự làm credential mất tác dụng không?**  
-Không. Principal có thể còn tồn tại và còn quyền ở nơi khác. Cần xem xét quyền, credential, phiên và phụ thuộc còn lại theo phạm vi đã duyệt.
+**5. Does deleting an asset automatically render credentials ineffective?**  
+No. The principal may still exist and hold privileges elsewhere. Remaining privileges, credentials, sessions, and dependencies must be reviewed per approved scope.
 
-**6. Chỉ cập nhật liên kết trong inventory có thu hẹp quyền không?**  
-Không. Đó là thay đổi dữ liệu quản lý. Giảm quyền cần thay đổi chính sách thực thi và xác minh hiệu lực trên hệ thống đích.
+**6. Does merely updating a link in inventory narrow privileges?**  
+No. That is a governance metadata change. Reducing privileges requires changing enforcement policies and verifying effectiveness on the target system.
 
-Associated asset hữu ích khi mỗi liên kết mô tả đúng một quan hệ có bằng chứng, thời gian và phạm vi rõ ràng. Từ đó PAM mới có cơ sở để chọn đúng đích, mời đúng bên chịu trách nhiệm và đánh giá tác động của quyền trên hạ tầng nhạy cảm.
+Associated assets are useful when each link describes a single relationship with clear evidence, timeframes, and scope. Only then does PAM have the foundation to choose the right targets, involve the right accountable parties, and assess privilege impact across sensitive infrastructure.

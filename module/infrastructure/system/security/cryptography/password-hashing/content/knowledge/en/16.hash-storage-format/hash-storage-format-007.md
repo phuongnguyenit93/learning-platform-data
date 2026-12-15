@@ -1,153 +1,153 @@
-# Độ dài field database khi lưu password hash
+# Database field length when storing password hashes
 
-## 1. Vì sao độ dài cột là một quyết định bảo mật?
+## 1. Why is column length a security decision?
 
-Trong hệ thống đăng nhập, trường `password_hash` trong cơ sở dữ liệu **không nên chứa mật khẩu gốc**. Nó chứa một *password verifier* — dữ liệu để thư viện kiểm tra mật khẩu người dùng nhập. Với các thuật toán như **Argon2id, bcrypt, scrypt và PBKDF2**, một verifier thường cần kèm **thuật toán, salt ngẫu nhiên, tham số chi phí và kết quả dẫn xuất**.
+In a login system, the `password_hash` field in the database **must not contain the original password**. It contains a *password verifier* — data used by the library to check a user-entered password. With algorithms such as **Argon2id, bcrypt, scrypt, and PBKDF2**, a verifier typically must include the **algorithm, random salt, cost parameters, and derived output**.
 
-Vì vậy, việc chọn kiểu và độ dài cột lưu trữ **không thể chỉ dựa trên** độ dài mật khẩu được phép nhập, số bit đầu ra của hàm băm hoặc tên thuật toán hiện dùng.
+Consequently, choosing the storage column type and length **cannot be based solely on** the maximum permitted password length, the hash output bit length, or the currently used algorithm name.
 
-Một số lỗi thường xảy ra:
+Common mistakes include:
 
-- Cột `CHAR(60)` đủ cho bcrypt nhưng **không đủ** khi chuyển sang một chuỗi Argon2id kiểu PHC.
-- Cột `VARCHAR(64)` được thiết kế cho SHA-256 dạng hex, dẫn đến lỗi khi hệ thống thay bằng password KDF an toàn.
-- Thư viện hoặc driver **cắt chuỗi hash** vì giới hạn độ dài, khiến người dùng không thể đăng nhập dù mật khẩu đúng.
-- Định dạng lưu trữ **bỏ salt hoặc tham số cost**, buộc ứng dụng đoán cấu hình cũ và có nguy cơ xác minh sai.
-- Cơ sở dữ liệu/ORM dùng kiểu, collation hoặc thao tác chuẩn hóa làm **thay đổi chuỗi verifier** vốn phải được bảo toàn nguyên vẹn.
+- A `CHAR(60)` column suffices for bcrypt, yet **is too small** when migrating to a PHC-style Argon2id string.
+- A `VARCHAR(64)` column designed for hex-encoded SHA-256 fails when the system switches to a secure password KDF.
+- A library or driver **truncates the hash string** due to length limits, preventing users from logging in even with the right password.
+- A storage format **drops the salt or cost parameters**, forcing the application to guess legacy configurations and risking incorrect verification.
+- The database/ORM uses a type, collation, or normalization operation that **alters the verifier string**, which must be preserved verbatim.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, chủ đề này kết nối **lưu hash an toàn**, **nâng cấp thuật toán/chi phí**, và **bảo vệ luồng đăng nhập**. Một password KDF mạnh vẫn trở nên khó vận hành nếu schema không lưu được đúng kết quả và metadata của nó.
+Within the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, this topic connects **secure hash storage**, **algorithm/cost upgrades**, and **login flow protection**. Even a strong password KDF becomes fragile to operate if the schema cannot store its output and metadata intact.
 
-> **Nguyên tắc:** Lưu **nguyên vẹn dữ liệu xác minh và tham số cần thiết**, chọn kích thước cột có dư địa nâng cấp, từ chối dữ liệu vượt giới hạn rõ ràng và kiểm tra đọc lại. **Không bao giờ cắt âm thầm** chuỗi password hash.
+> **Principle:** Store **intact verification data and required parameters**, choose column sizes with room for upgrades, reject data exceeding explicit limits, and verify readback. **Never silently truncate** a password hash string.
 
-## 2. Phân biệt bốn loại độ dài dễ bị nhầm
+## 2. Distinguishing four easily confused lengths
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Độ dài mật khẩu người dùng** | 15 ký tự Unicode, 80 byte UTF-8 | Đầu vào bí mật trước khi băm; chịu chính sách mật khẩu và giới hạn thư viện |
-| **Độ dài salt** | 16 byte = 128 bit | Salt ngẫu nhiên riêng mỗi lần tạo hash, thường được mã hóa để lưu |
-| **Độ dài kết quả KDF** | 32 byte = 256 bit | Kết quả dẫn xuất nhị phân trước khi biểu diễn bằng hex/Base64 |
-| **Độ dài trường DB** | 60, 97, 255, 512 hoặc 1024 ký tự | Dung lượng để lưu **toàn bộ định dạng verifier**, gồm tiền tố, cost, salt và hash nếu được đóng gói |
+| **User password length** | 15 Unicode characters, 80 UTF-8 bytes | Secret input prior to hashing; governed by password policy and library limits |
+| **Salt length** | 16 bytes = 128 bits | Random salt unique to each hash creation, usually encoded for storage |
+| **KDF output length** | 32 bytes = 256 bits | Binary derived output before hex/Base64 representation |
+| **DB field length** | 60, 97, 255, 512, or 1024 characters | Capacity to hold the **complete verifier format**, including prefix, cost, salt, and hash when packaged |
 
-Hai ví dụ giúp thấy khác biệt:
+Two examples show the difference:
 
-1. bcrypt thông dụng xuất ra một chuỗi **60 ký tự ASCII**, dù mật khẩu người dùng có thể chỉ dài 12 ký tự.
-2. Argon2id có thể xuất kết quả thô dài **32 byte**, nhưng chuỗi định dạng PHC chứa cả thuật toán, tham số, salt và kết quả nên có thể dài **khoảng 97 ký tự** với một cấu hình ví dụ.
+1. Common bcrypt outputs a **60-character ASCII** string, even when the user's password is only 12 characters long.
+2. Argon2id may output a **32-byte** raw result, yet its PHC-formatted string includes the algorithm, parameters, salt, and output and can be **about 97 characters** long for an example configuration.
 
-Nói cách khác, **32 byte đầu ra không có nghĩa cột `VARCHAR(32)` là đủ**, và **digest SHA-256 64 ký tự hex không phải lý do để đặt cột password hash dài 64**.
+In other words, **32 bytes of output does not mean `VARCHAR(32)` is enough**, and **a 64-character hex SHA-256 digest is no reason to size a password hash column at 64**.
 
-### Byte, ký tự và bộ nhớ
+### Bytes, characters, and storage
 
-Một hash được biểu diễn bằng chuỗi ASCII như `$argon2id$...` thường có **mỗi ký tự đúng một byte khi mã hóa UTF-8**. Tuy nhiên:
+An ASCII-encoded hash such as `$argon2id$...` typically uses **one byte per character in UTF-8**. However:
 
-- `VARCHAR(n)` trong nhiều hệ quản trị tính giới hạn theo **số ký tự**, còn giới hạn theo byte có thể do encoding, kiểu dữ liệu hoặc engine quyết định.
-- `CHAR(n)` có thể gây **đệm khoảng trắng** và hành vi so sánh đặc thù, không thuận tiện cho chuỗi hash độ dài biến đổi.
-- Password Unicode có thể dài hơn khi tính theo byte UTF-8, nhưng đây là **vấn đề đầu vào trước KDF**; không nên lấy giới hạn byte của password làm độ dài cột verifier.
-- Khi lưu dạng binary, phải dùng kiểu phù hợp như `BYTEA`/`VARBINARY` và biết chắc **metadata đặt ở đâu**; không tự thay chuỗi PHC bằng 32 byte digest rồi làm mất salt/cost.
+- `VARCHAR(n)` in many database engines counts limits in **characters**, while byte limits may be dictated by encoding, data type, or storage engine.
+- `CHAR(n)` can introduce **space padding** and specific comparison behavior, making it awkward for variable-length hash strings.
+- Unicode passwords can be longer in UTF-8 bytes, yet that is a **pre-KDF input concern**; never use the password byte limit as the verifier column length.
+- When storing binary forms, use appropriate types like `BYTEA`/`VARBINARY` and know exactly **where metadata lives**; never replace a PHC string with a raw 32-byte digest and discard the salt/cost.
 
-## 3. Các định dạng có độ dài khác nhau thế nào?
+## 3. How do different formats vary in length?
 
-### 3.1. bcrypt: thường cố định 60 ký tự
+### 3.1. bcrypt: typically fixed at 60 characters
 
-Chuỗi bcrypt theo định dạng phổ biến có cấu trúc:
+A bcrypt string in common format has the layout:
 
 ~~~text
-$2b$12$<22 ký tự mã hóa salt><31 ký tự mã hóa hash>
+$2b$12$<22-char encoded salt><31-char encoded hash>
 ~~~
 
-Đây là mẫu giải thích, **không phải hash hợp lệ**. Chuỗi thực của bcrypt truyền thống thường dài đúng **60 ký tự ASCII**. Phần `$2b$` cho biết biến thể, `12` là tham số cost, phần còn lại chứa salt và dữ liệu xác minh theo bảng mã riêng.
+This is an explanatory template, **not a valid hash**. A real traditional bcrypt string is typically exactly **60 ASCII characters** long. `$2b$` indicates the variant, `12` is the cost parameter, and the rest holds the salt and verification data in bcrypt's custom encoding.
 
-**Hệ quả:** cột `CHAR(60)` hoặc `VARCHAR(60)` có thể từng hoạt động cho các bản ghi bcrypt, nhưng không nên xem 60 là chuẩn chung cho toàn bộ đời sống của hệ thống.
+**Implication:** a `CHAR(60)` or `VARCHAR(60)` column may have worked for bcrypt records, yet 60 must not be treated as a permanent standard for the entire lifecycle of the system.
 
-### 3.2. Argon2id: chuỗi PHC có độ dài biến thiên
+### 3.2. Argon2id: PHC strings have variable length
 
-Một kết quả theo kiểu **PHC string format** trông như:
+A **PHC string format** output looks like:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-base64>$<hash-base64>
 ~~~
 
-Các dấu `<...>` chỉ là vị trí thay thế trong ví dụ; khi tạo thật, thư viện sinh giá trị mã hóa tương ứng. Thông thường chuỗi gồm:
+`<...>` markers are only placeholders in the example; real generation produces the corresponding encoded values. The string typically contains:
 
-| Phần | Nội dung |
+| Part | Content |
 | --- | --- |
-| `$argon2id` | Định danh biến thể thuật toán |
-| `$v=19` | Phiên bản thuật toán trong cách biểu diễn |
-| `$m=65536,t=3,p=1` | Tham số bộ nhớ, số lượt, song song |
-| `$salt-base64` | Salt mã hóa dạng Base64 không padding theo định dạng được thư viện sử dụng |
-| `$hash-base64` | Đầu ra dẫn xuất được mã hóa |
+| `$argon2id` | Algorithm variant identifier |
+| `$v=19` | Algorithm version in the representation |
+| `$m=65536,t=3,p=1` | Memory, pass count, and parallelism parameters |
+| `$salt-base64` | Salt encoded as unpadded Base64 per the library's format |
+| `$hash-base64` | Encoded derived output |
 
-Với **salt 16 byte** và **hash thô 32 byte**:
+With a **16-byte salt** and a **32-byte raw hash**:
 
-- Salt Base64 **không padding** dài **22 ký tự**.
-- Hash Base64 **không padding** dài **43 ký tự**.
-- Nếu chuỗi tham số đúng như ví dụ `m=65536,t=3,p=1`, tổng độ dài chuỗi hoàn chỉnh sẽ là **97 ký tự ASCII**.
+- Unpadded Base64 salt is **22 characters** long.
+- Unpadded Base64 hash is **43 characters** long.
+- With the exact parameter string `m=65536,t=3,p=1`, the complete string totals **97 ASCII characters**.
 
-Con số 97 là **kết quả tính cho một cấu hình**, không phải độ dài cố định của Argon2id. Nếu độ dài salt/hash thay đổi, tham số có nhiều chữ số hơn, thư viện dùng biến thể biểu diễn khác, hoặc thêm metadata, kích thước sẽ khác.
+The number 97 is a **calculation for one specific configuration**, not a fixed length for Argon2id. If salt/hash lengths change, parameters gain more digits, a library uses a different encoding variant, or metadata is added, the size changes.
 
-Một công thức để ước lượng chiều dài khi dùng Base64 không padding cho chuỗi byte dài `n` là:
+A formula to estimate unpadded Base64 length for an `n`-byte sequence is:
 
 \[
 L_{\text{b64-no-padding}}(n)=\left\lceil\frac{4n}{3}\right\rceil.
 \]
 
-Với cấu trúc Argon2id trên:
+For the Argon2id structure above:
 
 \[
 L_{\text{stored}}=L_{\text{prefix-and-parameters}}
 +L_{\text{salt-base64}}+L_{\text{hash-base64}}.
 \]
 
-Trong bài toán này, **phải đếm cả dấu phân cách và các trường tham số**, không chỉ số byte KDF trả về.
+In this calculation, **you must count delimiters and parameter fields**, not only the bytes returned by the KDF.
 
-### 3.3. scrypt và PBKDF2: phụ thuộc định dạng mà ứng dụng chọn
+### 3.3. scrypt and PBKDF2: depends on the application's chosen format
 
-Không có cơ sở để mặc định **mọi** thư viện scrypt hoặc PBKDF2 đều xuất ra cùng một chuỗi thống nhất dài cố định. Ví dụ:
+There is no basis for assuming **every** scrypt or PBKDF2 library emits the same fixed-length string. For example:
 
 ~~~text
-scrypt:   thuật toán/phiên bản + N,r,p + salt + output
-PBKDF2:   PRF + số vòng lặp + salt + output
+scrypt:   algorithm/version + N,r,p + salt + output
+PBKDF2:   PRF + iterations + salt + output
 ~~~
 
-Một thư viện có thể dùng chuỗi dạng modular với các dấu `$`, thư viện khác có thể lưu dạng JSON hoặc nhiều cột nhị phân. Hex và Base64 làm độ dài khác nhau:
+One library may use a modular `$`-delimited string, while another stores JSON or separate binary columns. Hex and Base64 produce different lengths:
 
-| Dữ liệu gốc | Hex | Base64 có padding | Base64 không padding |
+| Raw data | Hex | Padded Base64 | Unpadded Base64 |
 | --- | ---: | ---: | ---: |
-| Salt 16 byte | 32 ký tự | 24 ký tự | 22 ký tự |
-| Hash 32 byte | 64 ký tự | 44 ký tự | 43 ký tự |
-| Hash 64 byte | 128 ký tự | 88 ký tự | 86 ký tự |
+| 16-byte salt | 32 chars | 24 chars | 22 chars |
+| 32-byte hash | 64 chars | 44 chars | 43 chars |
+| 64-byte hash | 128 chars | 88 chars | 86 chars |
 
-Các con số chỉ là **độ dài mã hóa dữ liệu nhị phân**, chưa gồm tiền tố, tham số hoặc metadata. Trước khi định nghĩa schema, cần xác nhận thư viện mục tiêu trả về **định dạng thực tế** gì.
+These numbers reflect only **binary data encoding length**, excluding prefixes, parameters, or metadata. Before defining a schema, confirm what **actual format** the target library returns.
 
-## 4. Nên chọn kiểu cột và độ dài bao nhiêu?
+## 4. Which column type and length should you choose?
 
-Không có một ngưỡng chiều dài bắt buộc chung cho tất cả thuật toán. Phương pháp đúng là **liệt kê các định dạng mà hệ thống hỗ trợ**, tính độ dài lớn nhất hợp lệ, thêm dư địa cho nâng cấp và đặt giới hạn phòng thủ có kiểm chứng.
+There is no single mandatory length threshold across all algorithms. The right approach is to **list the formats the system supports**, compute the maximum valid length, add headroom for upgrades, and set a verifiable defensive cap.
 
-Với ứng dụng dùng chuỗi ASCII tự mô tả (bcrypt, PHC Argon2id, định dạng scrypt/PBKDF2 có version), lựa chọn thực dụng có thể là:
+For applications storing self-describing ASCII strings (bcrypt, Argon2id PHC, versioned scrypt/PBKDF2 formats), practical choices include:
 
-- **`VARCHAR(512)` hoặc `VARCHAR(1024)`**: dễ đặt giới hạn rõ ràng khi một cột chứa toàn bộ chuỗi verifier. Đây là **ví dụ thiết kế**, không phải kích thước bắt buộc.
-- **`TEXT` kèm ràng buộc độ dài hợp lý** trong hệ quản trị có kiểu TEXT và CHECK phù hợp: linh hoạt hơn khi cần mở rộng nhưng vẫn ngăn chuỗi bất thường quá lớn.
-- **Tách metadata thành các cột riêng** nếu nhu cầu dữ liệu phức tạp; lúc đó cột hash nhị phân có thể dùng `BYTEA` hoặc `VARBINARY` và salt/thuật toán/cost được lưu riêng. Phải lưu đủ thông tin để verify.
+- **`VARCHAR(512)` or `VARCHAR(1024)`**: sets a clear explicit limit when one column holds the entire verifier string. These are **design examples**, not mandatory sizes.
+- **`TEXT` with a reasonable length constraint** in databases supporting `TEXT` and `CHECK` constraints: more flexible for future expansion while still blocking abnormally huge strings.
+- **Splitting metadata into separate columns** for complex data needs; in that case, the binary hash column can use `BYTEA` or `VARBINARY`, storing salt/algorithm/cost separately. All verification data must be preserved.
 
-| Hệ quản trị | Phương án minh họa | Điều cần lưu ý |
+| Database engine | Illustrative approach | Things to watch |
 | --- | --- | --- |
-| **PostgreSQL** | `TEXT` + `CHECK (octet_length(password_hash) <= 1024)` | Đảm bảo chuỗi không rỗng, lưu nguyên vẹn; kiểm tra byte riêng khi cần |
-| **MySQL** | `VARCHAR(512)`/`VARCHAR(1024)`, cấu hình strict SQL mode | Tránh truncation trong non-strict mode; lưu ASCII hash nguyên dạng |
-| **SQL Server** | `VARCHAR(512)`/`VARCHAR(1024)` | Không dùng `VARCHAR(60)` cố định nếu cần chuyển thuật toán; cân nhắc collation và kiểm tra DATALENGTH |
-| **SQLite** | `TEXT` + `CHECK` kiểm tra độ dài | SQLite không thực thi giới hạn `VARCHAR(n)` như nhiều DB khác; phải kiểm tra ở ứng dụng/constraint |
+| **PostgreSQL** | `TEXT` + `CHECK (octet_length(password_hash) <= 1024)` | Ensure non-empty strings, store verbatim; check byte length explicitly when needed |
+| **MySQL** | `VARCHAR(512)`/`VARCHAR(1024)` with strict SQL mode enabled | Avoid truncation in non-strict mode; store ASCII hashes intact |
+| **SQL Server** | `VARCHAR(512)`/`VARCHAR(1024)` | Avoid fixed `VARCHAR(60)` if algorithm migration is needed; check collation and `DATALENGTH` |
+| **SQLite** | `TEXT` + `CHECK` length constraint | SQLite does not enforce `VARCHAR(n)` limits like many DBs; enforce in application/constraints |
 
-**Lưu ý:** Không phải mọi cơ sở dữ liệu hỗ trợ cùng kiểu, cùng cú pháp hay cùng cách đếm. Các lựa chọn ở bảng là **mẫu thiết kế**, cần điều chỉnh theo phiên bản DB và chính sách tổ chức. Đừng thay đồng loạt cột thành TEXT vô hạn mà không có kiểm soát đầu vào hoặc kế hoạch xử lý dữ liệu bất thường.
+**Note:** Not every database supports the same types, syntax, or counting semantics. The table options are **design patterns** to adapt to your DB version and organizational policy. Do not blindly change columns to unbounded `TEXT` without input validation or a plan for handling anomalous data.
 
-### Vì sao không chỉ dùng `VARCHAR(255)`?
+### Why not just use `VARCHAR(255)`?
 
-`VARCHAR(255)` có thể đủ cho **nhiều** định dạng bcrypt và Argon2id phổ biến, nhưng không phải lời bảo đảm dài hạn. Một định dạng verifier mới, salt/hash lớn hơn, thông số có thêm trường, hoặc cách đóng gói khác có thể vượt 255.
+`VARCHAR(255)` may suffice for **many** common bcrypt and Argon2id formats, yet it is no long-term guarantee. A new verifier format, larger salt/hash, extra parameter fields, or different packaging can exceed 255 characters.
 
-Hãy tính **max trên các thuật toán được hỗ trợ**, thay vì dựa vào “hash hôm nay chỉ khoảng 100 ký tự”. Ngược lại, không cần phân bổ hàng MB cho mỗi cột nếu ứng dụng chỉ chấp nhận verifier dài tối đa vài trăm byte. **Dư địa có giới hạn** là hợp lý.
+Calculate the **maximum across supported algorithms** rather than relying on “today's hash is only ~100 characters”. Conversely, there is no need to allocate megabytes per column if the application accepts verifiers of at most a few hundred bytes. **Bounded headroom** is sensible.
 
-## 5. Một mô hình lưu trữ: chuỗi tự mô tả
+## 5. One storage model: self-describing strings
 
-Phương án thường thuận tiện là một cột `password_hash` chứa **chuỗi được thư viện trả về**, cùng các cột quản lý trạng thái tài khoản ở bên ngoài.
+A convenient option is a single `password_hash` column holding the **exact string returned by the library**, paired with separate columns managing account state.
 
 ~~~sql
--- Ví dụ dành cho PostgreSQL.
+-- Example for PostgreSQL.
 CREATE TABLE user_password_credentials (
     user_id BIGINT PRIMARY KEY,
     password_hash TEXT NOT NULL,
@@ -158,25 +158,25 @@ CREATE TABLE user_password_credentials (
 );
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `password_hash` chứa nguyên vẹn chuỗi Argon2id PHC hoặc chuỗi bcrypt nếu ứng dụng đang ở giai đoạn di chuyển.
-- `credential_version` giúp cập nhật có điều kiện khi nâng cấp hash hoặc đổi mật khẩu cùng lúc.
-- `password_state` là trạng thái nghiệp vụ; không nên để hash tự quyết định credential có bị vô hiệu hóa hay không.
-- Kiểm tra `octet_length` đặt ngưỡng **byte**, tránh lưu verifier sai định dạng dài bất thường. Mốc 1024 là **ví dụ ngân sách dữ liệu**.
+- `password_hash` holds the intact Argon2id PHC string, or a bcrypt string while migrating.
+- `credential_version` enables conditional updates during concurrent hash upgrades or password changes.
+- `password_state` tracks business status; the hash itself should not determine whether a credential is disabled.
+- The `octet_length` check sets a **byte** threshold, preventing malformed oversized verifiers from being saved. The 1024 cap is an **example data budget**.
 
-Đây chỉ là phần schema. Phía máy chủ vẫn phải **xác định thuật toán từ định dạng được cho phép**, kiểm tra độ hợp lệ và giới hạn cost trước khi chạy KDF; DB CHECK về độ dài **không chứng minh** hash hợp lệ hay đủ mạnh.
+This is only the schema layer. The server must still **identify the algorithm from permitted formats**, validate syntax, and cap costs before running the KDF; a DB length `CHECK` **does not prove** a hash is valid or sufficiently strong.
 
-### Vì sao không đặt `CHAR(60)`?
+### Why avoid `CHAR(60)`?
 
-`CHAR(60)` thường có ngữ nghĩa **chuỗi độ dài cố định**, có thể đệm khoảng trắng. Khi chuyển từ bcrypt sang Argon2id, cột có thể quá ngắn. Việc vô tình lưu chuỗi hash bị đệm/cắt hoặc cắt bỏ khoảng trắng “cho đẹp” là những sai lầm về bảo toàn dữ liệu. Với chuỗi hash có độ dài biến đổi, nên dùng kiểu biến độ dài và lưu đúng byte do thư viện xuất.
+`CHAR(60)` implies **fixed-length** semantics and may pad with spaces. When moving from bcrypt to Argon2id, the column becomes too short. Accidentally storing padded/truncated strings or stripping whitespace “for cleanliness” corrupts data integrity. For variable-length hash strings, use variable-length types and store the exact bytes emitted by the library.
 
-## 6. Mô hình khác: tách thuật toán, salt, cost và hash
+## 6. Another model: separating algorithm, salt, cost, and hash
 
-Một ứng dụng cũng có thể dùng nhiều cột:
+An application can also use multiple columns:
 
 ~~~sql
--- Ví dụ thiết kế PostgreSQL cho KDF có định dạng riêng.
+-- Illustrative PostgreSQL design for a KDF with a custom format.
 CREATE TABLE password_verifier_parts (
     user_id BIGINT PRIMARY KEY,
     algorithm_id TEXT NOT NULL,
@@ -192,38 +192,38 @@ CREATE TABLE password_verifier_parts (
 );
 ~~~
 
-**Đây là schema minh họa, không phải tiêu chuẩn chung cho mọi KDF.** Các giới hạn dữ liệu nhị phân phụ thuộc thuật toán và định dạng mà ứng dụng thực sự hỗ trợ.
+**This is an illustrative schema, not a universal standard for all KDFs.** Binary length limits depend on the algorithms and formats your application actually supports.
 
-Ưu điểm của lưu tách: có thể quản lý thuật toán/phiên bản và một số truy vấn vận hành trên metadata mà không cần phân tích chuỗi. Nhược điểm:
+Advantage of split storage: you can manage algorithms/versions and run certain operational metadata queries without parsing strings. Drawbacks:
 
-- Dễ quên một tham số hoặc dùng lại cost hiện hành thay vì cost của bản ghi.
-- Cần ánh xạ chính xác giữa thư viện và schema khi nâng cấp định dạng.
-- Trường `parameters_json` không được sử dụng trực tiếp để yêu cầu cấp phát bộ nhớ không giới hạn: phải kiểm tra **allowlist và ngưỡng cost**.
-- Việc tự chuẩn hóa định dạng/ghép chuỗi làm tăng trách nhiệm bảo trì so với lưu nguyên vẹn định dạng thư viện hỗ trợ.
+- Easy to omit a parameter or accidentally apply current costs instead of the record's stored cost.
+- Requires exact mapping between library and schema during format upgrades.
+- `parameters_json` must never be passed straight through to request unbounded memory allocations: enforce an **allowlist and cost thresholds**.
+- Custom format normalization/serialization increases maintenance burden compared to storing library-supported formats verbatim.
 
-Nếu dùng `pepper`, giá trị **pepper bí mật phải ở ngoài DB** (ví dụ secret manager/HSM); DB có thể lưu **pepper ID/phiên bản** để ứng dụng chọn khóa thích hợp. Không lưu thêm dữ liệu trung gian chưa được bảo vệ bằng pepper nếu điều đó cho phép attacker kiểm tra ứng viên mà không cần khóa.
+If using a `pepper`, the **secret pepper value must live outside the DB** (e.g., secret manager/HSM); the DB may store a **pepper ID/version** so the application selects the right key. Never store unpeppered intermediate outputs if doing so allows an attacker to test candidate passwords without the key.
 
-## 7. Minh họa thực hành Python: tạo, lưu và đọc lại hash
+## 7. Practical Python illustration: creating, storing, and reading back hashes
 
-Ví dụ dùng `argon2-cffi` và cơ sở dữ liệu SQLite **trong bộ nhớ**, không ghi file nào. Nó minh họa một quy tắc quan trọng: kiểm tra **độ dài chuỗi thực tế**, lưu nguyên văn và gọi `verify()` trên đúng giá trị đã đọc lại.
+This example uses `argon2-cffi` and an **in-memory** SQLite database, writing no files. It demonstrates a vital rule: validate **actual string length**, store verbatim, and call `verify()` on the exact value read back.
 
 ~~~python
-# Cài đặt: python -m pip install argon2-cffi
+# Install: python -m pip install argon2-cffi
 import sqlite3
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
-MAX_VERIFIER_BYTES = 1024  # Chính sách minh họa.
+MAX_VERIFIER_BYTES = 1024  # Illustrative policy.
 hasher = PasswordHasher()
 
 
 def validate_storable_hash(encoded_hash: str) -> None:
-    # Các định dạng PHC/bcrypt thông dụng được mã hóa bằng ASCII.
+    # Common PHC/bcrypt formats are ASCII-encoded.
     encoded = encoded_hash.encode("ascii")
     if not (1 <= len(encoded) <= MAX_VERIFIER_BYTES):
-        raise ValueError("Verifier không vừa giới hạn lưu trữ")
+        raise ValueError("Verifier does not fit storage bounds")
     if "\x00" in encoded_hash:
-        raise ValueError("Verifier chứa ký tự NUL bất thường")
+        raise ValueError("Verifier contains unexpected NUL character")
 
 
 connection = sqlite3.connect(":memory:")
@@ -235,7 +235,7 @@ connection.execute("""
     )
 """)
 
-# Mật khẩu chỉ phục vụ minh họa; không log bí mật trong sản phẩm.
+# Password for illustration only; never log secrets in production.
 demo_password = "day-la-passphrase-chi-dung-de-minh-hoa"
 encoded_hash = hasher.hash(demo_password)
 validate_storable_hash(encoded_hash)
@@ -249,58 +249,58 @@ stored_hash = connection.execute(
     (101,),
 ).fetchone()[0]
 
-# Kiểm tra lưu/đọc nguyên vẹn rồi xác minh bằng API thư viện.
+# Verify intact storage/readback, then verify with the library API.
 assert stored_hash == encoded_hash
 assert len(stored_hash.encode("ascii")) <= MAX_VERIFIER_BYTES
 try:
     assert hasher.verify(stored_hash, demo_password)
 except (VerificationError, InvalidHashError) as exc:
-    raise AssertionError("Hash đọc từ DB không xác minh được") from exc
+    raise AssertionError("Hash read from DB failed verification") from exc
 
 print("roundtrip_ok=True")
 print("verifier_length_bytes=", len(stored_hash.encode("ascii")))
 connection.close()
 ~~~
 
-**Lưu ý về SQLite:** Điều kiện `length(password_hash)` đếm độ dài chuỗi văn bản; trong ví dụ, dữ liệu được kiểm tra là **ASCII**, nên số ký tự trùng số byte. Nếu DB hoặc định dạng lưu không bảo đảm ASCII, phải chọn cách kiểm tra byte tương ứng thay vì suy `length` là số byte.
+**Note on SQLite:** `length(password_hash)` counts text string length; in this example, the validated data is **ASCII**, so character count equals byte count. If the DB or storage format does not guarantee ASCII, use an explicit byte-length check instead of assuming `length` measures bytes.
 
-Đây là ví dụ lưu trữ, chưa phải API đăng nhập hoàn chỉnh. Khi triển khai thực cần TLS, giới hạn tốc độ, kiểm soát kích thước input, kiểm tra trạng thái credential, xử lý MFA, quản lý phiên và cập nhật hash an toàn.
+This is a storage example, not a complete login API. Production deployments require TLS, rate limiting, input size controls, credential status checks, MFA handling, session management, and safe hash updates.
 
-### Không nhầm độ dài password với độ dài hash
+### Never confuse password length with hash length
 
-Một mật khẩu tiếng Việt có thể dài hơn 72 **byte UTF-8** dù chưa tới 72 ký tự; đây là giới hạn lịch sử quan trọng của nhiều triển khai **bcrypt**. Nó **khác hoàn toàn** với việc chuỗi hash bcrypt lưu trong DB thường dài 60 **ký tự ASCII**. Không dùng số 72 để định nghĩa độ dài cột password hash; cũng không dùng số 60 làm giới hạn mật khẩu người dùng.
+A Vietnamese password can exceed 72 **UTF-8 bytes** even when under 72 characters; that is a crucial historical limit in many **bcrypt** implementations. It is **completely unrelated** to the fact that bcrypt hash strings stored in the DB are typically 60 **ASCII characters** long. Never use 72 to define the password hash column length, and never use 60 as the user's password length limit.
 
-## 8. Vì sao cắt hoặc thay đổi hash có thể gây sự cố xác minh?
+## 8. Why can truncating or altering a hash break verification?
 
-Password verifier là dữ liệu có cấu trúc. Một ký tự bị thay đổi trong salt, cost, tên thuật toán hoặc kết quả băm có thể làm thư viện báo **định dạng không hợp lệ** hoặc **mật khẩu sai**.
+A password verifier is structured data. A single altered character in the salt, cost, algorithm name, or hash output can make the library report **invalid format** or **wrong password**.
 
-| Lỗi lưu trữ | Ví dụ | Hệ quả thường gặp |
+| Storage bug | Example | Common consequence |
 | --- | --- | --- |
-| **Truncation** | Argon2id dài ~97 ký tự ghi vào `VARCHAR(60)` | Bản ghi bị từ chối hoặc cắt, không verify được |
-| **Đệm khoảng trắng** | Dùng `CHAR(n)` và driver xử lý padding không nhất quán | Kết quả đọc có thể khác chuỗi do thư viện trả về |
-| **Đổi chữ hoa/chữ thường** | Tự `lower()` cả hash, hoặc so sánh trong collation không phân biệt chữ hoa | Làm thay đổi dữ liệu Base64 và ý nghĩa verifier |
-| **Xóa dấu phân cách** | Bỏ `$` hoặc ký tự `=` khi sanitize | Mất cấu trúc thuật toán/metadata |
-| **Sai encoding** | Đổi bytes thành Unicode bằng codec không phù hợp | Lưu và đọc ra không khớp |
-| **Thiếu cost/salt** | Chỉ lưu 32 byte hash Argon2id thô | Không đủ metadata để verify đúng và nâng cấp |
-| **Nhầm định dạng** | Cố xác minh chuỗi bcrypt bằng hàm Argon2id | Lỗi xác minh hoặc fallback không an toàn |
+| **Truncation** | ~97-char Argon2id written into `VARCHAR(60)` | Record rejected or cut off, failing verification |
+| **Space padding** | Using `CHAR(n)` with inconsistent driver padding behavior | Read value may differ from the library-returned string |
+| **Case folding** | Calling `lower()` on the hash, or comparing in a case-insensitive collation | Corrupts Base64 data and verifier meaning |
+| **Stripping delimiters** | Removing `$` or `=` during sanitization | Destroys algorithm/metadata structure |
+| **Wrong encoding** | Converting bytes to Unicode with the wrong codec | Stored and read values fail to match |
+| **Missing cost/salt** | Saving only 32 raw Argon2id hash bytes | Insufficient metadata for proper verification and upgrades |
+| **Format mismatch** | Trying to verify a bcrypt string with Argon2id | Verification failure or unsafe fallback |
 
-Với MySQL ở cấu hình **không strict**, một số thao tác có thể đưa ra cảnh báo thay vì lỗi cho dữ liệu quá dài, dẫn tới cắt giá trị. Với các hệ quản trị khác, có thể trả lỗi ngay. **Không dựa vào một hành vi mặc định chưa kiểm tra**: bật kiểm tra nghiêm ngặt phù hợp, giám sát lỗi ghi và kiểm tra readback.
+In **non-strict** MySQL configurations, some writes may emit only a warning rather than an error for oversized values, silently truncating data. Other engines may error immediately. **Never rely on untested default behavior**: enable strict checks, monitor write errors, and test readback.
 
-### Collation có liên quan không?
+### Does collation matter?
 
-Có, vì Base64 và các định dạng password hash có thể **phân biệt chữ hoa/chữ thường**. Nếu dùng một truy vấn SQL để so chuỗi theo collation không phân biệt hoa/thường, kết quả có thể không phản ánh việc **hai chuỗi byte có giống hệt nhau** hay không.
+Yes, because Base64 and password hash formats can be **case-sensitive**. If an SQL query compares strings under a case-insensitive collation, the result may fail to reflect whether **two byte sequences are truly identical**.
 
-Thông thường **không xác minh mật khẩu bằng SQL `WHERE password_hash = ...`**. Hãy lấy bản ghi theo ID tài khoản, rồi dùng **API `verify()` của thư viện** ở máy chủ. Nếu cần kiểm tra chính xác chuỗi lưu/đọc, nên dùng so sánh byte hoặc collation phù hợp; tránh chuẩn hóa, trim, sửa chữ hoặc format lại hash.
+Normally, **never verify passwords using SQL `WHERE password_hash = ...`**. Fetch the record by account ID, then invoke the **library's `verify()` API** on the server. When exact string equality is needed (e.g., readback tests), use byte-level comparison or an appropriate collation; avoid normalizing, trimming, altering case, or reformatting hashes.
 
-**Không tạo unique index trên `password_hash`** như thể hai tài khoản không được phép có cùng verifier. Salt riêng làm hash thường khác nhau ngay cả với cùng mật khẩu; chỉ mục này không đóng vai trò bảo mật và có thể gây hiểu nhầm về chính sách mật khẩu.
+**Do not create a unique index on `password_hash`** as if two accounts could never share a verifier. Unique salts make hashes differ even for identical passwords; such an index provides no security benefit and can cause misunderstandings about password policies.
 
-## 9. Chiến lược migration từ cột quá ngắn
+## 9. Strategy for migrating away from a too-short column
 
-Giả sử hệ thống trước đây chỉ lưu bcrypt trong `VARCHAR(60)`. Đội phát triển muốn dùng Argon2id. **Không thể chỉ đổi thuật toán trong code rồi hy vọng DB tự mở rộng**.
+Suppose a system previously stored only bcrypt in `VARCHAR(60)` and the team wants to adopt Argon2id. **You cannot simply change the algorithm in code and hope the DB expands automatically.**
 
-### Bước 1: Khảo sát metadata và độ dài, không đọc mật khẩu gốc
+### Step 1: Survey metadata and lengths without reading plaintext passwords
 
-Cần xác định schema thực, kiểu cột, dữ liệu legacy và độ dài hiện có. Ví dụ truy vấn thống kê PostgreSQL:
+Inspect the actual schema, column types, legacy data, and current lengths. Example PostgreSQL summary query:
 
 ~~~sql
 SELECT
@@ -310,11 +310,11 @@ SELECT
 FROM user_password_credentials;
 ~~~
 
-Truy vấn này chỉ xuất **thống kê tổng hợp**. Không xuất password hash thật ra báo cáo hoặc log phân tích. Kiểm tra thêm thuật toán/phiên bản thông qua metadata đáng tin cậy ở ứng dụng để phân biệt bcrypt, Argon2id hoặc record cần sửa.
+This query outputs only **aggregate statistics**. Never export real password hashes into reports or analytics logs. Also inspect algorithms/versions via trusted application metadata to distinguish bcrypt, Argon2id, or records needing repair.
 
-### Bước 2: Mở rộng schema trước khi ghi hash mới
+### Step 2: Widen the schema before writing new hashes
 
-Ví dụ minh họa PostgreSQL, khi đã phân tích loại cột và phương án migration:
+Illustrative PostgreSQL example once column types and the migration plan are reviewed:
 
 ~~~sql
 ALTER TABLE user_password_credentials
@@ -325,24 +325,24 @@ ALTER TABLE user_password_credentials
     CHECK (octet_length(password_hash) BETWEEN 1 AND 1024);
 ~~~
 
-Đây là ví dụ cú pháp; trên hệ thống đang hoạt động phải xem **khóa bảng, transaction, backfill, rollback và tác động migration theo phiên bản DB**. Nếu đã có constraint cùng tên hoặc bản ghi vượt giới hạn, cần xử lý trước. Với `CHAR(60)` có thể có giá trị đệm khoảng trắng: **không tự trim tất cả dữ liệu** mà phải hiểu cách cột/driver lưu và xác minh bản ghi cũ.
+This is syntax illustration; on live systems, evaluate **table locks, transactions, backfills, rollbacks, and DB-version-specific migration impact**. If a constraint with the same name exists or records exceed limits, resolve those first. With `CHAR(60)` columns that may have trailing space padding, **never blindly trim all rows**—understand how the column/driver stores and verifies legacy records.
 
-Trong hệ thống tải lớn có thể cần kỹ thuật **expand-and-contract**: thêm cột mới đủ dài, cập nhật ứng dụng có khả năng đọc hai dạng, ghi vào cột mới và di chuyển dữ liệu dần, rồi loại bỏ cột cũ sau khi hoàn tất. Chọn cách nào phụ thuộc yêu cầu uptime và hệ quản trị.
+High-load systems may use an **expand-and-contract** pattern: add a new wide column, update the application to read both, write to the new column while gradually backfilling, then drop the old column once complete. The choice depends on uptime requirements and the database engine.
 
-### Bước 3: Deploy theo thứ tự tương thích
+### Step 3: Deploy in compatibility order
 
-1. **Expand schema**, thử lưu/đọc verifier dài bằng ứng dụng và driver thực tế.
-2. Triển khai code có thể **verify cả định dạng legacy và định dạng mới**, được phân biệt rõ ràng theo scheme.
-3. Chuyển tạo mật khẩu mới sang Argon2id (hoặc KDF đã chọn) với salt/cost phù hợp.
-4. Với bản ghi cũ, **verify bằng thuật toán cũ**; sau khi xác minh thành công, tạo hash mới từ **mật khẩu người dùng vừa nhập**.
-5. **Cập nhật có điều kiện** theo phiên bản để tránh ghi đè một lần đổi mật khẩu khác đang diễn ra.
-6. Theo dõi số tài khoản còn legacy, lỗi xác minh/ghi DB và p95/p99 đăng nhập; có kế hoạch xử lý tài khoản không hoạt động.
-7. Chỉ bỏ đường legacy và thu hẹp schema khi mọi dữ liệu và phiên bản ứng dụng đã sẵn sàng.
+1. **Expand the schema**, testing long-verifier writes/reads with the real application and DB driver.
+2. Deploy code capable of **verifying both legacy and new formats**, clearly dispatched by scheme.
+3. Switch new password creation to Argon2id (or the chosen KDF) with appropriate salt/cost.
+4. For legacy records, **verify with the legacy algorithm**; upon success, compute a new hash from the **newly entered password**.
+5. Perform **conditional updates** keyed on version to avoid overwriting a concurrent password change.
+6. Monitor remaining legacy account counts, verification/DB write errors, and p95/p99 login latency; plan for inactive accounts.
+7. Remove legacy code paths and contract the schema only after all data and application versions are ready.
 
-### Bước 4: Đề phòng cập nhật đua trạng thái
+### Step 4: Guard against race-condition updates
 
 ~~~sql
--- Minh họa cập nhật có điều kiện; tên cột phụ thuộc ứng dụng.
+-- Conditional update illustration; column names depend on the application.
 UPDATE user_password_credentials
 SET password_hash = :new_hash,
     credential_version = credential_version + 1
@@ -352,92 +352,92 @@ WHERE user_id = :user_id
   AND password_state = 'ACTIVE';
 ~~~
 
-Ứng dụng phải kiểm tra **số dòng được cập nhật**. Nếu cập nhật 0 dòng, bản ghi có thể đã bị đổi/thu hồi: không được ghi đè hoặc cấp phiên dựa vào trạng thái cũ. Việc kiểm tra `password_hash = :observed_hash` ở DB phụ thuộc collation; ưu tiên dùng **version có tính nguyên tử**, và khi cần so hash trong SQL thì phải bảo đảm phép so đúng ngữ nghĩa exact/binary của hệ quản trị.
+The application must check **affected row count**. If 0 rows were updated, the record may have changed or been revoked: never force-overwrite or issue a session based on stale state. Checking `password_hash = :observed_hash` in the DB depends on collation; prefer an **atomic version column**, and whenever comparing hashes in SQL, ensure exact/binary comparison semantics for that DB engine.
 
-**Không nên lấy hash cũ rồi băm lại chuỗi hash đó** và coi là đã chuyển sang password hash mới của cùng mật khẩu. Với user có mật khẩu legacy, chỉ tạo verifier mới từ **mật khẩu đúng được cung cấp lại** hoặc dùng quy trình đặt lại an toàn.
+**Never take an old hash string and hash it again** to pretend you migrated to a new password hash of the same password. For users with legacy passwords, generate a new verifier only from a **re-supplied valid password** or via a secure reset workflow.
 
-## 10. Liên hệ độ dài field với work factor và tuổi thọ schema
+## 10. Relating field length to work factor and schema longevity
 
-Một định dạng password hash tự mô tả cho phép lưu **cost của mỗi bản ghi**. Khi nâng tham số, hash mới có thể hơi dài hơn do có thêm chữ số hoặc metadata. Tuy nhiên, tăng cost **không đồng nghĩa** hash tự tăng thành hàng nghìn ký tự.
+A self-describing password hash format stores **per-record cost**. Raising parameters may make new hashes slightly longer due to extra digits or metadata. However, increasing cost **does not mean** hashes suddenly grow to thousands of characters.
 
-| Yếu tố thay đổi | Có thể làm độ dài thay đổi? | Hướng xử lý |
+| Changing factor | Can it alter length? | How to handle |
 | --- | --- | --- |
-| bcrypt cost tăng từ 11 lên 12 | Định dạng truyền thống vẫn khoảng **60 ASCII** | Verify theo cost cũ; rehash khi thích hợp |
-| Argon2id tăng `m` hoặc `t` | Số chữ số trong tham số có thể thay đổi | Đảm bảo cột chứa đủ tiền tố/metadata |
-| Argon2id thay salt/hash output length | **Có** | Tính từ định dạng và độ dài byte rồi benchmark/thử lưu |
-| Đổi sang định dạng PBKDF2/scrypt khác | **Có** | Lập ngân sách theo format của thư viện thực |
-| Bổ sung thông tin `pepper_id`/scheme | Có nếu đóng gói vào verifier | Chừa headroom và quản lý version |
-| Tăng độ dài mật khẩu người dùng | **Không trực tiếp quyết định** độ dài verifier | Xử lý chính sách input/giới hạn KDF riêng |
+| bcrypt cost raised from 11 to 12 | Traditional format stays ~**60 ASCII** | Verify with old cost; rehash when appropriate |
+| Argon2id raises `m` or `t` | Digit count in parameters can change | Ensure column fits prefixes/metadata |
+| Argon2id changes salt/hash output length | **Yes** | Calculate from format and byte lengths, then benchmark/test saving |
+| Switching to another PBKDF2/scrypt format | **Yes** | Budget based on the actual library's format |
+| Adding `pepper_id`/scheme info | Yes if packed into the verifier | Leave headroom and manage versions |
+| Increasing user password length | **Does not directly dictate** verifier length | Handle input policy/KDF limits separately |
 
-**Thiết kế bền vững** không đặt độ dài field theo một ví dụ hash duy nhất, cũng không tự cho phép một chuỗi dài không giới hạn được đẩy vào bộ xác minh. Cần hai kiểm soát độc lập: **ngân sách lưu trữ có dư địa** và **allowlist thuật toán/cost khi verify** để tránh dữ liệu lỗi hoặc độc hại làm cạn RAM/CPU.
+A **sustainable design** neither sizes the field around a single hash example nor lets unbounded strings into the verifier. Maintain two independent controls: a **storage budget with headroom** and an **algorithm/cost allowlist during verification** to prevent corrupted or malicious data from exhausting RAM/CPU.
 
-## 11. Kiểm thử schema trước khi phát hành
+## 11. Testing the schema before release
 
-Một bộ kiểm thử cần tạo password verifier thật bằng **đúng thư viện và cấu hình dự kiến**, ghi vào DB rồi đọc lại, so sánh **chính xác byte** và gọi `verify()`. Nên kiểm tra:
+A test suite should generate real password verifiers using the **exact target library and configuration**, write them to the DB, read them back, assert **exact byte equality**, and call `verify()`. Test cases should cover:
 
-| Trường hợp thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 | --- | --- |
-| bcrypt 60 ký tự | Ghi/đọc nguyên vẹn; xác minh đúng |
-| Argon2id với salt 16 byte, hash 32 byte, nhiều bộ cost | Chuỗi PHC được lưu đầy đủ; xác minh theo metadata bản ghi |
-| scrypt/PBKDF2 định dạng có version được hệ thống hỗ trợ | Salt và tham số không bị thiếu; verifier đúng sau readback |
-| Chuỗi tại biên kích thước cột | Dữ liệu đúng giới hạn được xử lý theo policy; vượt giới hạn **bị từ chối rõ ràng** |
-| Migration từ `VARCHAR(60)` | Không mất hash cũ; cột mới lưu được verifier dài |
-| Thư viện/driver/ORM serialize và deserialize | Không lowercase, trim, escape hoặc thay Base64 ngoài ý muốn |
-| Cơ sở dữ liệu collation không phân biệt hoa/thường | Việc so sánh verifier trong ứng dụng vẫn exact, không dùng SQL equality làm password verify |
-| Dữ liệu chứa algorithm/cost ngoài allowlist | Không cấp phát tài nguyên KDF không giới hạn; xử lý lỗi có giám sát |
-| Đăng nhập đúng rồi rehash đồng thời với đổi mật khẩu | Không ghi đè credential mới, không cấp phiên từ bản ghi đã bị thu hồi |
-| Dữ liệu Unicode đầu vào | Chuẩn hóa nhất quán ở các bước tạo và xác minh; không nhầm byte password với độ dài cột hash |
-| Lỗi ghi DB do field quá ngắn | Giao dịch thất bại rõ ràng, không để bản ghi bị cắt ở trạng thái xác thực được một phần |
+| 60-character bcrypt | Written/read intact; verifies properly |
+| Argon2id with 16-byte salt, 32-byte hash, multiple cost sets | Full PHC string preserved; verifies via record metadata |
+| Supported versioned scrypt/PBKDF2 formats | Salt and parameters intact; verifier passes after readback |
+| Strings at the column size boundary | Values within limit handled per policy; oversized values **explicitly rejected** |
+| Migration from `VARCHAR(60)` | No loss of legacy hashes; new column stores longer verifiers |
+| Library/driver/ORM serialization and deserialization | No unintended lowercasing, trimming, escaping, or Base64 alteration |
+| Case-insensitive DB collation | Application-level verifier handling stays exact; no SQL equality used as password verify |
+| Data containing out-of-allowlist algorithm/cost | No unbounded KDF allocation; errors handled and monitored |
+| Valid login triggering rehash concurrently with password change | Newer credential not overwritten; no session issued from revoked state |
+| Unicode password inputs | Consistent normalization across creation and verification; password bytes not confused with hash column length |
+| DB write error from too-short field | Transaction fails cleanly without leaving truncated records in a half-authenticated state |
 
-**Không log các hash thật** chỉ để chứng minh readback. Trong test tự động, dùng tài khoản giả và báo độ dài, trạng thái xác minh, schema version; với production, báo thống kê tổng hợp và mã lỗi không chứa bí mật.
+**Never log real hashes** just to prove readback. In automated tests, use dummy accounts and report lengths, verification status, and schema versions; in production, report aggregate metrics and secret-free error codes.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-**“SHA-256 có 256 bit nên cột `VARCHAR(32)` là đủ.”** Sai. 32 là số byte digest nhị phân; dạng hex có 64 ký tự, còn password verifier chuyên dụng thường dài hơn vì chứa salt và cost. SHA-256 trực tiếp cũng không phù hợp để lưu mật khẩu.
+**“SHA-256 is 256 bits, so `VARCHAR(32)` is enough.”** False. 32 is the binary digest byte count; hex requires 64 characters, and dedicated password verifiers are typically longer because they hold salt and cost. Raw SHA-256 is also unsuitable for password storage.
 
-**“bcrypt trả 60 ký tự thì mọi thuật toán khác cũng vậy.”** Sai. Argon2id PHC, scrypt và PBKDF2 có định dạng/metadata khác nhau.
+**“bcrypt returns 60 characters, so every other algorithm does too.”** False. Argon2id PHC, scrypt, and PBKDF2 have different formats and metadata.
 
-**“Argon2id trả 32 byte, chỉ cần cột 32 byte.”** Sai nếu cột chứa cả chuỗi PHC. Nếu muốn lưu 32 byte raw, phải lưu salt, cost, version và thuật toán riêng và biết cách xác minh.
+**“Argon2id returns 32 bytes, so a 32-byte column suffices.”** False if the column stores the full PHC string. If storing 32 raw bytes, you must store salt, cost, version, and algorithm separately and know how to verify.
 
-**“Nên chọn `CHAR(60)` vì nó tiết kiệm hơn.”** Không phù hợp nếu muốn đổi thuật toán; kiểu cố định còn có thể gây padding. Lựa chọn kiểu cột phải theo vòng đời của verifier.
+**“Choose `CHAR(60)` because it saves space.”** Unsuitable if you plan to change algorithms; fixed-width types can also introduce padding. Choose column types for the verifier's full lifecycle.
 
-**“`VARCHAR(255)` chắc chắn đủ cho mọi password hash.”** Không có đảm bảo đó. Nó đủ cho nhiều cấu hình thông dụng, nhưng schema nên dựa trên định dạng thực sự hỗ trợ và mức mở rộng dự kiến.
+**“`VARCHAR(255)` is guaranteed to fit every password hash.”** There is no such guarantee. It fits many common configurations, yet schemas should be sized from actually supported formats and planned expansion.
 
-**“Cắt hash dài về 60 ký tự vẫn có thể xác minh bằng bcrypt.”** Sai. Một hash Argon2id bị cắt không trở thành hash bcrypt hợp lệ; mất metadata hoặc kết quả sẽ làm xác minh thất bại.
+**“Truncating a longer hash to 60 characters can still verify with bcrypt.”** False. A truncated Argon2id hash does not become a valid bcrypt hash; losing metadata or output breaks verification.
 
-**“Muốn giảm dung lượng, có thể bỏ salt khỏi PHC string vì salt không bí mật.”** Sai. Salt công khai nhưng **cần thiết để tái tính và xác minh**; không có salt đã dùng thì thường không thể xác minh hash cũ.
+**“To save space, omit the salt from the PHC string since salt is not secret.”** False. Salts are public yet **essential for recomputation and verification**; without the salt originally used, old hashes normally cannot be verified.
 
-**“DB đã có cột TEXT thì có thể chấp nhận mọi chuỗi verifier.”** Sai. Phải kiểm tra định dạng, phiên bản, giới hạn kích thước và cost để tránh lỗi/DoS.
+**“With a TEXT column, the DB can accept any verifier string.”** False. You must validate format, version, size limits, and cost to prevent bugs and DoS.
 
-**“Cột DB dài 1024 nghĩa là mật khẩu người dùng được nhập tối đa 1024 ký tự.”** Sai. Hai giới hạn độc lập: mật khẩu là dữ liệu đầu vào, verifier là kết quả xử lý KDF.
+**“A 1024-character DB column means users can enter at most 1024-character passwords.”** False. The two limits are independent: password is KDF input; verifier is KDF output plus metadata.
 
-**“Chỉ cần chỉnh schema là hash legacy tự nâng cấp.”** Sai. Phải verify bằng thuật toán cũ rồi rehash từ mật khẩu đúng hoặc yêu cầu đặt lại.
+**“Simply altering the schema upgrades legacy hashes automatically.”** False. You must verify using the old algorithm and rehash from a valid password or require a reset.
 
-## 13. Checklist thiết kế field password hash
+## 13. Password hash field design checklist
 
-- [ ] Liệt kê tất cả thuật toán và phiên bản hiện tại/dự kiến: Argon2id, bcrypt, scrypt, PBKDF2 và legacy.
-- [ ] Xác nhận định dạng chuỗi hoặc nhị phân thực tế thư viện tạo ra; không ước đoán từ số bit digest.
-- [ ] Tính độ dài gồm tiền tố, salt, cost, hash và metadata; phân biệt ASCII/UTF-8, hex và Base64.
-- [ ] Chọn kiểu biến độ dài có **headroom** hợp lý, ví dụ `VARCHAR(512)`, `VARCHAR(1024)` hoặc `TEXT` có giới hạn.
-- [ ] Không để DB, driver hoặc ORM cắt/lowercase/trim/format lại hash.
-- [ ] Lưu đủ salt, thuật toán, phiên bản, tham số; xác minh bằng API mật mã của thư viện.
-- [ ] Trên DB có collation đặc biệt, bảo đảm readback exact và không dùng SQL equality thay password verify.
-- [ ] Chỉ chấp nhận algorithm/cost trong chính sách; giới hạn tài nguyên verify, nhất là Argon2id/scrypt.
-- [ ] Test INSERT/SELECT round-trip và verify theo nhiều thuật toán và cấu hình, kể cả kích thước biên.
-- [ ] Expand schema **trước** khi bắt đầu ghi verifier dài hơn; có migration tương thích với hash cũ.
-- [ ] Rehash sau xác minh thành công và cập nhật có điều kiện để tránh ghi đè một lần đổi mật khẩu.
-- [ ] Không ghi mật khẩu hoặc password hash vào log; bảo vệ DB/backup theo nguyên tắc quyền tối thiểu.
-- [ ] Khi có sự cố rò hash, đánh giá thu hồi/đặt lại mật khẩu và phiên, không chỉ tăng độ dài cột.
+- [ ] Inventory all current and planned algorithms and versions: Argon2id, bcrypt, scrypt, PBKDF2, and legacy.
+- [ ] Confirm the exact string or binary format produced by the library; never guess from digest bit width.
+- [ ] Calculate total length including prefix, salt, cost, hash, and metadata; distinguish ASCII/UTF-8, hex, and Base64.
+- [ ] Pick a variable-length type with sensible **headroom**, such as `VARCHAR(512)`, `VARCHAR(1024)`, or bounded `TEXT`.
+- [ ] Prevent the DB, driver, or ORM from truncating/lowercasing/trimming/reformatting hashes.
+- [ ] Store full salt, algorithm, version, and parameters; verify with the library's cryptographic API.
+- [ ] On DBs with special collations, guarantee exact readback and never use SQL equality as password verification.
+- [ ] Allow only in-policy algorithms/costs; bound verification resources, especially for Argon2id/scrypt.
+- [ ] Test INSERT/SELECT round-trips and verification across multiple algorithms and configs, including boundary sizes.
+- [ ] Expand the schema **before** writing longer verifiers; ensure migration compatibility with legacy hashes.
+- [ ] Rehash after successful verification and update conditionally to avoid overwriting password changes.
+- [ ] Never write passwords or password hashes to logs; protect DBs and backups under least privilege.
+- [ ] Following a hash leak incident, evaluate password/session revocation and resets—do not just widen the column.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. **Vì sao `VARCHAR(60)` không phù hợp cho hệ thống sẽ dùng Argon2id?** Vì bcrypt thường có chuỗi 60 ký tự, còn Argon2id PHC chứa nhiều trường và thường dài hơn.
-2. **Với salt 16 byte và hash 32 byte, Base64 không padding dài bao nhiêu ký tự?** Lần lượt 22 và 43, chưa kể metadata.
-3. **Vì sao Argon2id có thể dài khoảng 97 ký tự dù đầu ra là 32 byte?** Vì phải lưu thêm tên thuật toán, phiên bản, tham số, salt mã hóa và các dấu phân cách.
-4. **`CHAR(60)` và `VARCHAR(1024)` khác nhau về mục đích thiết kế như thế nào?** Loại đầu là cột độ dài cố định hợp với một format rất cụ thể; loại sau là cột biến độ dài có dư địa cho nhiều verifier.
-5. **Salt có thể bỏ đi vì không bí mật không?** Không. Salt cần để xác minh cùng mật khẩu và phân biệt các bản ghi.
-6. **Khi lưu raw scrypt hash 32 byte vào VARBINARY, còn cần lưu gì?** Ít nhất thuật toán, phiên bản, salt, N/r/p và các metadata xác minh cần thiết.
-7. **Vì sao kiểm tra byte chính xác quan trọng hơn truy vấn SQL theo collation không phân biệt chữ hoa?** Vì các ký tự mã hóa trong hash có phân biệt hoa/thường; đối chiếu phải bảo toàn chuỗi thật và dùng API verify.
-8. **Khi đổi bcrypt sang Argon2id, chỉ mở rộng DB schema đã đủ chưa?** Chưa. Phải có đường xác minh legacy, tạo hash mới từ mật khẩu đúng, cập nhật có điều kiện và bảo vệ đăng nhập.
+1. **Why is `VARCHAR(60)` unsuitable for a system adopting Argon2id?** Because bcrypt typically produces 60-character strings, whereas Argon2id PHC strings embed multiple fields and are usually longer.
+2. **With a 16-byte salt and 32-byte hash, how long is unpadded Base64?** 22 and 43 characters respectively, excluding metadata.
+3. **Why can Argon2id be ~97 characters long despite a 32-byte output?** Because it must also store the algorithm name, version, parameters, encoded salt, and delimiters.
+4. **How do `CHAR(60)` and `VARCHAR(1024)` differ in design intent?** The former is a fixed-length column tailored to one specific format; the latter is a variable-length column with headroom for multiple verifiers.
+5. **Can the salt be omitted because it is not secret?** No. The salt is required to verify the same password and differentiate records.
+6. **When storing a 32-byte raw scrypt hash in `VARBINARY`, what else must be stored?** At minimum the algorithm, version, salt, `N/r/p`, and any required verification metadata.
+7. **Why does exact byte checking matter more than case-insensitive SQL collation queries?** Because encoded hash characters are case-sensitive; matching must preserve the real string and rely on the verify API.
+8. **When migrating from bcrypt to Argon2id, is widening the DB schema alone enough?** No. You also need legacy verification paths, rehash creation from verified passwords, conditional updates, and login protections.
 
-**Ghi nhớ:** Độ dài field database phải phù hợp với **toàn bộ định dạng password verifier**, không phải độ dài mật khẩu hay số byte digest thô. bcrypt thường dùng 60 ký tự; Argon2id PHC và các định dạng scrypt/PBKDF2 có kích thước phụ thuộc tham số và cách mã hóa. Chọn schema có dư địa hợp lý, lưu nguyên vẹn salt/cost/version, kiểm tra readback và chuẩn bị migration trước khi nâng cấp thuật toán.
+**Key takeaway:** Database field length must fit the **entire password verifier format**, not the password length or raw digest byte count. bcrypt typically uses 60 characters; Argon2id PHC strings and scrypt/PBKDF2 formats vary in size with parameters and encoding. Choose a schema with reasonable headroom, preserve salt/cost/version intact, test readback, and prepare migrations before upgrading algorithms.

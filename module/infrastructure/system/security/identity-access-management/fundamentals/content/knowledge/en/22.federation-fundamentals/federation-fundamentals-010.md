@@ -1,350 +1,350 @@
 # Single Logout
 
-## 1. Single Logout giải quyết vấn đề gì?
+## 1. What Problem Does Single Logout Solve?
 
-**Single Logout (SLO)** là cơ chế phối hợp kết thúc các phiên đăng nhập liên quan trong một môi trường federation. Thay vì chỉ đăng xuất khỏi ứng dụng đang mở, một bên khởi tạo quy trình để các bên tham gia khác cũng xử lý phiên thuộc phạm vi cần kết thúc.
+**Single Logout (SLO)** is a mechanism coordinating the termination of related sign-in sessions in a federation environment. Instead of signing out only from the currently open application, one party initiates a workflow so other participating parties also process the sessions within the scope to be terminated.
 
-Ví dụ, nhân viên đăng nhập qua IdP công ty rồi sử dụng cổng nhân sự, ứng dụng chi phí và hệ thống báo cáo. Mỗi ứng dụng có thể giữ một phiên riêng. Khi nhân viên bấm “đăng xuất” ở cổng nhân sự, việc xóa phiên cổng đó không tự làm phiên ở hai ứng dụng còn lại biến mất.
+For example, an employee signs in via the corporate IdP and then uses the HR portal, expense application, and reporting system. Each application may maintain its own session. When the employee clicks "sign out" in the HR portal, deleting that portal's session does not automatically make sessions at the other two applications disappear.
 
-SLO cố gắng nối các hành động này thành một quy trình phối hợp. Tuy nhiên, “single” không có nghĩa mọi phiên trên mọi thiết bị đều chắc chắn bị xóa tức thì. Kết quả phụ thuộc phạm vi giao thức, những bên có tham gia, khả năng tìm đúng phiên và kết quả xử lý tại từng bên.
+SLO attempts to connect these actions into a coordinated workflow. However, "single" does not mean every session across every device is guaranteed to be deleted instantaneously. The outcome depends on protocol scope, which parties participate, ability to locate the right session, and processing outcomes at each party.
 
-Cần phân biệt ba khẳng định:
+Three statements must be distinguished:
 
-- Người dùng đã đăng xuất khỏi ứng dụng hiện tại.
-- Phiên SSO tại IdP và các phiên liên quan đã được xử lý trong phạm vi phối hợp.
-- Mọi phương thức truy cập, token và tài khoản của người dùng đã bị thu hồi.
+- The user has signed out of the current application.
+- The SSO session at the IdP and related sessions have been processed within the coordination scope.
+- All user access methods, tokens, and accounts have been revoked.
 
-Ba khẳng định này không tương đương nhau.
+These three statements are not equivalent.
 
-## 2. Những trạng thái cần được phân biệt
+## 2. States That Must Be Distinguished
 
-Trong một hệ thống liên kết danh tính, người dùng có thể đồng thời có nhiều loại trạng thái.
+In a federated identity system, a user can simultaneously hold multiple types of state.
 
-| Loại trạng thái | Nơi quản lý | Việc kết thúc một phiên web có tự xử lý không? |
+| State Type | Where Managed | Does Ending One Web Session Automatically Handle It? |
 |---|---|---|
-| Phiên IdP/OP | Hệ thống cung cấp danh tính | Chỉ khi luồng có xử lý phiên đó |
-| Phiên SP/RP | Từng ứng dụng | Cần ứng dụng vô hiệu hóa đúng phiên |
-| Cookie trên trình duyệt | Theo miền và phạm vi cookie | Một ứng dụng không thể tùy ý xóa cookie của mọi miền |
-| Access token | Client và cơ chế bảo vệ API | Phụ thuộc cơ chế hiệu lực, thu hồi và kiểm tra token |
-| Refresh token | Client và authorization server | Cần chính sách cùng cơ chế xử lý riêng hoặc phối hợp |
-| Khóa API và tài khoản cục bộ | Ứng dụng hoặc hệ thống quản trị | Thường nằm ngoài việc kết thúc phiên SSO |
-| Kết nối đang mở | Ứng dụng, gateway hoặc dịch vụ | Cần xử lý nếu trạng thái xác thực đã được giữ trên kết nối |
-| Tài khoản và quyền được cấp | Nguồn IAM và ứng dụng | Cần quy trình vòng đời hoặc thay đổi quyền |
+| IdP/OP session | Identity-providing system | Only if the flow processes that session |
+| SP/RP session | Each application | Requires the application to invalidate the right session |
+| Browser cookies | By domain and cookie scope | One application cannot arbitrarily delete cookies of all domains |
+| Access tokens | Client and API protection mechanisms | Depends on token validity, revocation, and verification mechanisms |
+| Refresh tokens | Client and authorization server | Requires separate or coordinated policy and handling mechanisms |
+| API keys and local accounts | Application or governance system | Typically outside SSO session termination |
+| Open connections | Application, gateway, or service | Needs handling if authentication state was held on the connection |
+| Provisioned accounts and permissions | IAM source and application | Requires lifecycle workflows or permission changes |
 
-Cookie thường chỉ là vật mang định danh hoặc dữ liệu phiên. Xóa cookie trong một trình duyệt không luôn chứng minh phiên phía máy chủ đã bị vô hiệu hóa. Ngược lại, vô hiệu hóa phiên phía máy chủ có thể khiến cookie còn tồn tại nhưng không còn sử dụng được.
+Cookies are usually just carriers of session identifiers or session data. Deleting a cookie in one browser does not always prove the server-side session has been invalidated. Conversely, invalidating the server-side session can leave a cookie present yet unusable.
 
-Với cookie tự chứa được ký và không có kiểm tra trạng thái thu hồi, ứng dụng cần hiểu cách kết thúc hiệu lực trước hạn. Chỉ hiển thị trang “đã đăng xuất” không làm một bản cookie đã bị sao chép tự mất giá trị.
+For signed self-contained cookies without revocation-state checks, the application needs to understand how to end validity early. Merely showing a "signed out" page does not strip value from an already-copied cookie.
 
-### Phiên hiện tại và mọi thiết bị
+### Current Session vs. All Devices
 
-Một người có thể có phiên trên máy tính, điện thoại và một trình duyệt khác. Một thao tác logout có thể chỉ nhắm vào phiên SSO hiện tại, hoặc theo chính sách có thể yêu cầu phạm vi rộng hơn.
+A person may hold sessions on a computer, phone, and another browser. A logout action may target only the current SSO session, or per policy may request a broader scope.
 
-“Đăng xuất khỏi phiên này” và “đăng xuất mọi thiết bị” cần được thiết kế, ghi nhận và giải thích riêng. Không suy ra phạm vi toàn bộ thiết bị từ tên nút “Single Logout”.
+"Sign out of this session" and "sign out of all devices" must be designed, recorded, and explained separately. Do not infer all-device scope from the button name "Single Logout."
 
-## 3. Ai khởi tạo và ai truyền thông báo?
+## 3. Who Initiates and Who Delivers Notifications?
 
-Có hai trục cần phân biệt.
+Two axes must be distinguished.
 
-**Trục khởi tạo** trả lời: người dùng hoặc hệ thống bắt đầu từ đâu? Có thể là ứng dụng, cổng IdP, hết hạn phiên hoặc một hành động quản trị được hỗ trợ.
+The **initiation axis** answers: where does the user or system start from? It may be an application, the IdP portal, session expiration, or a supported administrative action.
 
-**Trục truyền thông báo** trả lời: những bên khác được yêu cầu kết thúc phiên qua kênh nào? Có thể qua trình duyệt hoặc qua kết nối trực tiếp giữa các máy chủ.
+The **notification delivery axis** answers: through what channel are other parties asked to terminate sessions? It may be through the browser or via direct server-to-server connections.
 
-| Góc nhìn | Ví dụ | Điều chưa tự xác định |
+| Perspective | Example | What Is Not Automatically Determined |
 |---|---|---|
-| SP/RP khởi tạo | Người dùng bấm logout ở ứng dụng | Thông báo đến các ứng dụng khác bằng kênh nào |
-| IdP/OP khởi tạo | Đăng xuất tại cổng danh tính | Mọi ứng dụng có hỗ trợ nhận và xử lý thông báo hay không |
-| Front-channel | Trình duyệt mang yêu cầu đến bên nhận | Máy chủ đã vô hiệu hóa đúng phiên hay chưa |
-| Back-channel | Bên điều phối gọi trực tiếp endpoint bên nhận | Bên nhận tìm phiên bằng cách nào và xử lý ra sao |
+| SP/RP-initiated | User clicks logout in the application | Via which channel other applications are notified |
+| IdP/OP-initiated | Sign out at the identity portal | Whether all applications support receiving and processing notifications |
+| Front-channel | Browser carries requests to receiving parties | Whether servers have invalidated the right sessions yet |
+| Back-channel | Coordinator directly calls receiving party's endpoint | How the receiving party locates sessions and handles them |
 
-Một luồng do RP khởi tạo có thể kết hợp cơ chế truyền thông báo khác. Không nên coi “RP-initiated”, “front-channel” và “back-channel” là ba lựa chọn luôn loại trừ nhau.
+An RP-initiated flow can combine different notification delivery mechanisms. "RP-initiated," "front-channel," and "back-channel" should not be treated as three mutually exclusive options.
 
-## 4. Single Logout trong SAML
+## 4. Single Logout in SAML
 
-SAML có cơ chế trao đổi `LogoutRequest` và `LogoutResponse`. Trong một luồng điển hình, SP khởi tạo yêu cầu; IdP phối hợp với các SP khác thuộc phiên liên quan rồi trả kết quả. Định danh chủ thể và thông tin phiên giúp bên nhận xác định phạm vi xử lý. [OASIS — SAML Technical Overview, Single Logout](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html).
+SAML has a mechanism exchanging `LogoutRequest` and `LogoutResponse`. In a typical flow, an SP initiates the request; the IdP coordinates with other SPs belonging to the related session and then returns the result. Subject identifiers and session information help receiving parties determine processing scope. [OASIS — SAML Technical Overview, Single Logout](https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html).
 
 ```text
-Người dùng → SP A: yêu cầu đăng xuất
+User → SP A: logout request
 SP A → IdP: LogoutRequest
-IdP → SP B, SP C: yêu cầu kết thúc phiên liên quan
-SP B, SP C → IdP: kết quả
-IdP → SP A: kết quả phối hợp
+IdP → SP B, SP C: request termination of related sessions
+SP B, SP C → IdP: results
+IdP → SP A: coordination result
 ```
 
-Đây là sơ đồ khái niệm. Binding và cách trao đổi có thể khác giữa các chặng. Luồng phụ thuộc trình duyệt có thể bị gián đoạn; không nên coi việc bắt đầu SLO là bảo đảm hoàn tất ở mọi bên.
+This is a conceptual diagram. Bindings and exchange methods may differ across hops. Browser-dependent flows can be interrupted; starting SLO should not be treated as a guarantee of completion at every party.
 
-Khi triển khai, cần theo profile, binding và quy tắc xác minh tương ứng, thay vì tự xử lý XML bằng cách chỉ đọc tên tài khoản.
+When implementing, follow the corresponding profile, binding, and verification rules, rather than processing XML by reading only the username.
 
-## 5. Các cơ chế logout trong OpenID Connect
+## 5. Logout Mechanisms in OpenID Connect
 
-Phía cung cấp danh tính trong OIDC là OpenID Provider (OP), còn ứng dụng là Relying Party (RP). Các cơ chế dưới đây bổ sung những phần khác nhau của quá trình logout.
+The identity-providing side in OIDC is the OpenID Provider (OP), and the application is the Relying Party (RP). The mechanisms below cover different parts of the logout process.
 
 ### RP-Initiated Logout
 
-RP yêu cầu OP đăng xuất người dùng thông qua logout endpoint. Luồng có thể dùng `id_token_hint` để cung cấp ngữ cảnh. Nếu dùng `post_logout_redirect_uri`, địa chỉ quay lại phải thuộc cấu hình đã đăng ký phù hợp; không chấp nhận một URL tùy ý từ đầu vào. [OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
+The RP asks the OP to sign the user out via the logout endpoint. The flow may use `id_token_hint` to supply context. If `post_logout_redirect_uri` is used, the return address must belong to an appropriate registered configuration; never accept an arbitrary URL from input. [OpenID Connect RP-Initiated Logout](https://openid.net/specs/openid-connect-rpinitiated-1_0.html).
 
-Cơ chế này xác định cách yêu cầu OP logout; nó không tự chứng minh mọi RP đã kết thúc phiên. Trang quay lại cũng không nên tự động khởi tạo đăng nhập ngay, khiến người dùng vừa logout đã có phiên mới.
+This mechanism defines how to ask the OP to log out; it does not automatically prove all RPs have ended their sessions. The return page should also not immediately trigger sign-in automatically, causing a user who just logged out to immediately get a new session.
 
 ### Front-Channel Logout
 
-OP dùng trình duyệt để thông báo đến endpoint logout của RP. Khả năng truy cập nội dung hoặc trạng thái của bên thứ ba có thể ảnh hưởng việc xử lý, đặc biệt khi luồng sử dụng iframe. [OpenID Connect Front-Channel Logout](https://openid.net/specs/openid-connect-frontchannel-1_0.html).
+The OP uses the browser to notify the RP's logout endpoint. Ability to access third-party content or state can affect processing, especially when the flow uses iframes. [OpenID Connect Front-Channel Logout](https://openid.net/specs/openid-connect-frontchannel-1_0.html).
 
-Vì trình duyệt tham gia, cần kiểm chứng trên môi trường thực tế. Đóng tab, điều hướng hoặc mất mạng có thể khiến chuỗi chưa hoàn tất.
+Because the browser participates, testing in real environments is essential. Closing tabs, navigating away, or losing network connectivity can leave the sequence incomplete.
 
 ### Back-Channel Logout
 
-OP gửi thông báo trực tiếp đến RP bằng Logout Token được ký. RP xác minh token theo quy tắc chuyên biệt rồi tìm và kết thúc phiên liên quan. Cơ chế không dựa vào việc đọc cookie trình duyệt, nên cần lưu liên kết phiên phù hợp ở phía ứng dụng. [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html).
+The OP sends notifications directly to the RP using a signed Logout Token. The RP validates the token per dedicated rules and then locates and terminates related sessions. Because the mechanism does not rely on reading browser cookies, appropriate session correlation must be stored on the application side. [OpenID Connect Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html).
 
-Logout Token không phải ID Token để đăng nhập. Các token có mục đích khác nhau cần được phân biệt khi xác minh.
+A Logout Token is not an ID Token for signing in. Tokens with different purposes must be distinguished during verification.
 
-Back-channel giảm phụ thuộc trình duyệt, nhưng vẫn chịu lỗi mạng, endpoint và lưu trữ phiên. Nó không tạo ra bảo đảm thành công nếu ứng dụng chỉ nhận thông báo mà chưa xử lý trạng thái của mình.
+Back-channel reduces browser dependency, yet remains subject to network, endpoint, and session-storage failures. It creates no guarantee of success if the application merely receives the notification without updating its own state.
 
-## 6. Tìm đúng phiên trước khi kết thúc phiên
+## 6. Locating the Right Session Before Terminating It
 
-Phần khó của SLO thường là liên kết giữa phiên bên cung cấp danh tính và phiên cục bộ.
+The hardest part of SLO is often correlating the session at the identity provider with local sessions.
 
-Một ứng dụng có thể cần lưu quan hệ khái niệm:
-
-```text
-Quan hệ tin cậy/issuer
-    + tài khoản ngoài ứng dụng
-    + định danh phiên liên kết nếu có
-    + tenant hoặc phạm vi ứng dụng
-        → một hoặc nhiều phiên cục bộ
-```
-
-Các định danh phiên phải được diễn giải đúng ngữ cảnh bên phát hành. Không lấy một chuỗi session ID rời khỏi issuer rồi tìm trên toàn bộ dữ liệu của mọi tổ chức.
-
-### Không dùng email làm cơ sở duy nhất
-
-Email có thể thay đổi hoặc tái sử dụng. Dùng email để vô hiệu hóa phiên có thể xử lý sai tài khoản hoặc không tìm được những phiên đã tạo trước khi email thay đổi.
-
-Nên dựa trên liên kết danh tính được quản lý và các định danh mà giao thức cùng ứng dụng đã thống nhất.
-
-### Phiên cụ thể và phạm vi theo chủ thể
-
-Một thông báo có thể xác định phiên cụ thể hoặc phạm vi theo chủ thể, tùy cơ chế được sử dụng. Ứng dụng cần xử lý đúng ý nghĩa đó; không tự biến một yêu cầu hẹp thành xóa mọi phiên của mọi tài khoản có cùng tên.
-
-Cũng không nên chỉ xóa phiên mà worker xử lý hiện đang nhìn thấy. Nếu người dùng có nhiều phiên cục bộ thuộc đúng phạm vi yêu cầu, cần tìm và xử lý đủ các phiên ấy.
-
-### Nhiều instance và bộ nhớ đệm
-
-Nếu ứng dụng chạy nhiều instance nhưng chỉ xóa phiên trong bộ nhớ của một instance, instance khác có thể vẫn chấp nhận truy cập.
-
-Cần có nguồn trạng thái phiên có thẩm quyền hoặc cơ chế truyền trạng thái vô hiệu hóa nhất quán. Nếu các lớp cache có độ trễ, phải biết khoảng trễ đó và tác động của nó đến quyền truy cập.
-
-Với kết nối dài hạn như WebSocket, việc chỉ kiểm tra phiên khi mở kết nối có thể không đáp ứng yêu cầu kết thúc truy cập đang tồn tại. Ứng dụng cần cơ chế kiểm tra lại hoặc ngắt kết nối khi chính sách yêu cầu.
-
-### Cookie còn trong trình duyệt
-
-Back-channel có thể vô hiệu hóa phiên tại máy chủ mà không trực tiếp xóa cookie đang nằm ở trình duyệt người dùng.
-
-Điều quan trọng là lần dùng cookie tiếp theo không được phục hồi phiên đã bị vô hiệu hóa. Ứng dụng có thể dọn cookie khi người dùng tương tác lại, nhưng việc bảo vệ truy cập không được phụ thuộc hoàn toàn vào bước dọn đó.
-
-## 7. Trình tự logout tại ứng dụng
-
-Một thiết kế thường cần bảo đảm ứng dụng hiện tại có thể kết thúc phiên của mình ngay cả khi việc phối hợp bên ngoài gặp lỗi.
-
-Luồng khái niệm:
+An application may need to store a conceptual relationship:
 
 ```text
-1. Xác định yêu cầu logout và phạm vi hợp lệ.
-2. Ghi nhận những liên kết cần cho quy trình phối hợp.
-3. Vô hiệu hóa phiên cục bộ theo chính sách.
-4. Dọn trạng thái phía client trong phạm vi ứng dụng kiểm soát.
-5. Khởi tạo hoặc tiếp tục logout liên kết nếu được hỗ trợ.
-6. Theo dõi kết quả từng bên và giới hạn thời gian chờ.
-7. Hiển thị kết quả đúng với mức đã xác nhận.
+Trust relationship/issuer
+    + external application account
+    + federated session identifier if present
+    + tenant or application scope
+        → one or more local sessions
 ```
 
-Đây là cách tổ chức trách nhiệm, không phải thứ tự bắt buộc cho mọi giao thức. Thư viện và nền tảng có thể cần giữ một số thông tin giao dịch đến khi xử lý phản hồi hoàn tất.
+Session identifiers must be interpreted in the exact issuer context. Do not take a session ID string detached from the issuer and search across all data of all organizations.
 
-### Không phục hồi phiên vì bên khác lỗi
+### Do Not Use Email as the Sole Basis
 
-Nếu SP A đã kết thúc phiên nhưng không liên hệ được IdP, không nên khôi phục phiên SP A chỉ để trở lại trạng thái “đồng bộ”.
+Emails can change or be reused. Using email to invalidate sessions can target the wrong account or miss sessions created before the email changed.
 
-Kết quả cần thể hiện: phiên A đã đóng, phần logout liên kết chưa hoàn tất. Điều này khác với việc báo toàn bộ quá trình thất bại rồi để người dùng không biết phiên nào còn tồn tại.
+Rely on managed identity links and identifiers agreed upon by the protocol and application.
 
-### Không tự đăng nhập lại từ trang kết quả
+### Specific Session vs. Subject-Wide Scope
 
-Một vòng lặp thường gặp là logout xong điều hướng đến trang yêu cầu xác thực, trang đó tự chuyển sang IdP; nếu một phiên xác thực phù hợp còn tồn tại, người dùng lại được đăng nhập.
+A notification may specify a particular session or a subject-wide scope, depending on the mechanism used. The application must handle that exact meaning; do not turn a narrow request into deleting every session of every account with the same name.
 
-Cần thiết kế trang sau logout phù hợp mục đích: hiển thị trạng thái và cho người dùng chủ động đăng nhập lại. Tránh tạo cảm giác nút logout không hoạt động hoặc hiểu nhầm rằng phiên cũ vẫn còn trong khi thực tế hệ thống vừa tạo phiên mới.
+Nor should one delete only the session the handling worker currently sees. If a user holds multiple local sessions within the exact requested scope, all of those sessions must be located and handled.
 
-### Trang đã tải không phải trạng thái xác thực
+### Multiple Instances and Caches
 
-Sau logout, trình duyệt có thể vẫn hiển thị dữ liệu đã tải hoặc trang trong lịch sử. Logout không thể thu hồi thông tin người dùng đã nhìn thấy hay sao chép.
+If an application runs multiple instances yet deletes a session only in one instance's memory, other instances may keep accepting access.
 
-Ứng dụng cần bảo vệ các yêu cầu mới, quản lý cache phù hợp với độ nhạy cảm và dọn giao diện trong khả năng của mình. Chỉ việc màn hình cũ còn hiển thị chưa đủ chứng minh phiên còn hiệu lực; cần kiểm tra truy cập thực tế có được tiếp tục chấp nhận hay không.
+An authoritative session state source or consistent invalidation propagation mechanism is needed. If cache layers introduce latency, know that delay window and its impact on access rights.
 
-## 8. Single Logout không đồng nghĩa thu hồi mọi token
+For long-lived connections like WebSockets, checking the session only when opening the connection may fail to meet requirements to terminate existing access. The application needs mechanisms to re-check or disconnect when policy requires.
 
-Đây là một trong những nhầm lẫn quan trọng nhất.
+### Cookies Remaining in the Browser
 
-Một access token có thể được API xác minh theo cơ chế riêng. Nếu token còn hiệu lực và API không nhận biết trạng thái thu hồi, việc kết thúc phiên web không tự làm API từ chối token đó.
+Back-channel logout can invalidate sessions on the server without directly deleting cookies sitting in the user's browser.
 
-Tương tự, refresh token có vòng đời và điều kiện sử dụng riêng. Chính sách cần xác định loại token nào gắn với phiên cần kết thúc và loại quyền truy cập nào được phép tiếp tục ngoài phiên tương tác.
+What matters is that the next use of the cookie must not resurrect an invalidated session. The application may clear the cookie when the user interacts again, but access protection must not depend entirely on that cleanup step.
 
-| Mục tiêu | Các phần cần được xem xét |
+## 7. Logout Sequence at the Application
+
+A design typically needs to ensure the current application can end its own session even when external coordination fails.
+
+Conceptual flow:
+
+```text
+1. Verify logout request and valid scope.
+2. Record links needed for the coordination workflow.
+3. Invalidate the local session per policy.
+4. Clean up client-side state within the application's control.
+5. Initiate or continue federated logout if supported.
+6. Track per-party outcomes and timeout bounds.
+7. Display results accurate to the confirmed level.
+```
+
+This is a way to organize responsibilities, not a mandatory sequence for every protocol. Libraries and platforms may need to retain some transaction info until response handling finishes.
+
+### Do Not Restore a Session Because Another Party Failed
+
+If SP A ended its session but failed to reach the IdP, do not restore SP A's session just to return to a "synchronized" state.
+
+The outcome should reflect: session A is closed, federated logout is incomplete. This differs from reporting the entire process failed and leaving the user unsure which sessions remain alive.
+
+### Do Not Auto-Sign Back In from the Result Page
+
+A common loop occurs when logout redirects to a page requiring authentication, which automatically redirects to the IdP; if a suitable authentication session still exists, the user gets signed right back in.
+
+Design the post-logout page to fit its purpose: show status and let the user actively choose to sign back in. Avoid giving the impression that the logout button is broken or misleading people into thinking the old session remained while the system actually just created a new one.
+
+### Already-Loaded Pages Are Not Authentication State
+
+After logout, the browser may still display already-loaded data or pages in history. Logout cannot recall information the user has already seen or copied.
+
+The application needs to protect new requests, manage caching appropriately for sensitivity, and clear UI state within its capability. Merely having an old screen visible does not prove the session remains valid; verify whether actual access requests continue to be accepted.
+
+## 8. Single Logout Does Not Mean Revoking All Tokens
+
+This is one of the most important misconceptions.
+
+An access token may be verified by an API using its own mechanism. If the token remains valid and the API is unaware of revocation state, ending a web session does not automatically make the API reject that token.
+
+Similarly, refresh tokens have their own lifecycles and usage conditions. Policy must define which token types are bound to the session being terminated and which access rights are permitted to continue outside interactive sessions.
+
+| Goal | Parts That Must Be Considered |
 |---|---|
-| Đăng xuất khỏi một ứng dụng | Phiên ứng dụng và trạng thái client liên quan |
-| Kết thúc phiên SSO liên kết | Phiên IdP cùng các phiên SP/RP thuộc phạm vi |
-| Dừng truy cập API đã cấp | Access token, refresh token và cơ chế thực thi tại API |
-| Xử lý tài khoản bị xâm phạm | Phiên, token, khóa, phương thức xác thực và hành vi liên quan theo phạm vi sự cố |
-| Thu hồi người nghỉ việc | Trạng thái tài khoản, quyền, các đường đăng nhập và phương thức truy cập còn tồn tại |
+| Sign out of one application | Application session and related client state |
+| End federated SSO session | IdP session along with in-scope SP/RP sessions |
+| Stop already-issued API access | Access tokens, refresh tokens, and enforcement mechanisms at the API |
+| Handle a compromised account | Sessions, tokens, keys, authentication methods, and related actions per incident scope |
+| Revoke departing personnel | Account status, permissions, sign-in paths, and remaining access methods |
 
-Một ID Token đã hết hạn cũng không tự chứng minh phiên ứng dụng đã kết thúc. Token dùng làm kết quả xác thực và phiên được ứng dụng tạo sau đó là hai đối tượng có vòng đời khác nhau.
+An expired ID Token also does not automatically prove the application session has ended. The token used as authentication evidence and the session created afterward by the application are two objects with different lifecycles.
 
-Không nên dùng một nút SLO làm toàn bộ quy trình thu hồi khẩn cấp hoặc deprovisioning. Các quy trình đó có thể sử dụng logout như một bước, nhưng còn cần xử lý quyền và phương thức truy cập khác theo kiến trúc thực tế.
+An SLO button should not serve as the entire emergency revocation or deprovisioning process. Those workflows can use logout as one step, yet still must handle permissions and other access methods in the actual architecture.
 
-## 9. Logout một phần là trạng thái vận hành cần quản lý
+## 9. Partial Logout Is an Operational State to Manage
 
-SLO đi qua nhiều hệ thống độc lập, nên có thể xuất hiện các kết quả khác nhau.
-
-```text
-Phiên ứng dụng A: đã vô hiệu hóa
-Phiên IdP: đã kết thúc
-Phiên ứng dụng B: bên nhận xác nhận xử lý
-Phiên ứng dụng C: chưa nhận được kết quả
-Token API ngoài phạm vi SLO: chưa đánh giá
-```
-
-Đây là kết quả rõ hơn một cờ `logoutSuccess=true`.
-
-### Phân biệt bằng chứng
-
-Cần tách các mức:
-
-1. Đã tạo yêu cầu logout.
-2. Đã gửi thông báo.
-3. Đã nhận phản hồi từ bên nhận.
-4. Trạng thái phiên tại bên nhận đã được xử lý theo hợp đồng giao thức.
-5. Khả năng truy cập trong phạm vi cần kiểm tra đã được xác minh.
-
-Một phản hồi thành công là bằng chứng mà bên nhận cung cấp theo giao thức. Nó không tự chứng minh những lớp ngoài phạm vi đó, chẳng hạn khóa API độc lập hoặc một ứng dụng không tham gia federation.
-
-Nếu bên nhận chỉ ghi nhận yêu cầu vào hàng đợi, cần tránh mô tả kết quả trung gian là “mọi phiên đã bị vô hiệu hóa”. Hành vi phản hồi phải phù hợp với giao thức và mô hình xử lý được triển khai.
-
-### Retry và tính lặp an toàn
-
-Lỗi mạng có thể khiến một thông báo được xử lý nhưng phản hồi bị mất. Thử lại cần theo quy tắc giao thức và kiểm soát tải.
-
-Thao tác kết thúc một phiên đã kết thúc nên không tạo thêm tác dụng phụ không mong muốn. Tuy nhiên, tính lặp an toàn không có nghĩa bỏ xác minh nguồn hoặc chấp nhận token không hợp lệ.
-
-Một yêu cầu cũ không nên tùy tiện ảnh hưởng đến một phiên xác thực mới ngoài phạm vi của nó. Cần phân biệt định danh phiên, phiên bản trạng thái và ý nghĩa của yêu cầu theo chủ thể khi áp dụng.
-
-### Giới hạn thời gian và chuyển cấp
-
-Không để trình duyệt chờ vô hạn vì một bên không phản hồi. Cần có thời hạn, thông tin lỗi phù hợp và hành động tiếp theo.
-
-Với ứng dụng nhạy cảm, phần chưa được xác nhận có thể cần chủ ứng dụng hoặc đội IAM xử lý. Với sự cố bảo mật, có thể cần các biện pháp vô hiệu hóa bổ sung được cho phép. Mức xử lý phải gắn với rủi ro và thẩm quyền, không tự mở rộng logout thành xóa tài khoản.
-
-## 10. Bảo vệ endpoint và luồng logout
-
-Logout làm thay đổi trạng thái bảo mật, nên cần được bảo vệ như một phần của giao thức.
-
-### Xác minh bên phát và mục đích thông điệp
-
-Đối với thông điệp đã được bảo vệ theo giao thức, bên nhận phải xác minh nguồn tin cậy, tính hợp lệ và đối tượng nhận theo cơ chế áp dụng.
-
-Không chấp nhận một yêu cầu chỉ vì nó chứa subject hoặc session ID có vẻ đúng. Không dùng bộ xử lý ID Token làm bộ xử lý mọi JWT khác mà không kiểm tra mục đích.
-
-Logout Token, phản hồi đăng nhập và access token có thể cùng có một số trường tương tự nhưng không được dùng thay thế nhau.
-
-### Tương quan yêu cầu và điều hướng
-
-Những bước cần tương quan phải gắn phản hồi với đúng giao dịch đang chờ. Địa chỉ quay lại cần được kiểm tra theo quy tắc đăng ký và cấu hình tin cậy.
-
-Không sử dụng một tham số URL tự do làm lệnh điều hướng sau logout. Việc người dùng muốn rời ứng dụng không phải lý do cho phép chuyển hướng đến một địa chỉ không được kiểm soát.
-
-### CSRF và endpoint giao thức
-
-Luồng logout cục bộ cần bảo vệ khỏi những yêu cầu thay đổi trạng thái không mong muốn theo thiết kế ứng dụng.
-
-Endpoint nhận thông điệp liên kết có thể dùng cách xác minh khác endpoint tương tác thông thường, đặc biệt khi bên gọi là máy chủ IdP chứ không phải trình duyệt có phiên. Không áp máy móc một cơ chế rồi vô hiệu hóa toàn bộ bảo vệ khi giao thức không hoạt động.
-
-Mỗi endpoint cần biết ai được gọi, bằng chứng gì chứng minh lời gọi hợp lệ và phạm vi nào có thể bị ảnh hưởng.
-
-### Tránh rò rỉ dữ liệu
-
-Không ghi cookie, token hay toàn bộ assertion vào log. Nếu giao thức truyền một giá trị nhạy cảm qua trình duyệt, cần xét logging tại ứng dụng, proxy, công cụ theo dõi và trang đích để tránh sao chép giá trị đó ngoài mục đích cần thiết.
-
-Báo lỗi cho người dùng cũng không nên tiết lộ danh sách tài khoản hoặc phiên của người khác.
-
-## 11. Ví dụ: một IdP, ba ứng dụng
-
-Mai đang sử dụng:
+SLO traverses multiple independent systems, so mixed outcomes can occur.
 
 ```text
-IdP công ty
-    ├── Ứng dụng A: chi phí
-    ├── Ứng dụng B: nhân sự
-    └── Ứng dụng C: báo cáo
+Application A session: invalidated
+IdP session: terminated
+Application B session: recipient confirmed processing
+Application C session: no result received yet
+API tokens outside SLO scope: not evaluated
 ```
 
-Mai bấm đăng xuất liên kết tại A.
+This is a clearer result than a `logoutSuccess=true` flag.
 
-| Bước | Kết quả | Cách diễn giải |
+### Distinguishing Evidence
+
+Levels must be separated:
+
+1. Logout request created.
+2. Notification sent.
+3. Response received from the receiving party.
+4. Session state at the receiving party processed per protocol contract.
+5. Access capability within the scope needing verification confirmed.
+
+A successful response is evidence provided by the receiving party per protocol. It does not prove layers outside that scope, such as standalone API keys or an application not participating in federation.
+
+If a receiving party merely enqueues the request, avoid describing the intermediate result as "all sessions have been invalidated." Response behavior must match the deployed protocol and processing model.
+
+### Retries and Safe Idempotency
+
+Network errors can cause a notification to be processed while the response is lost. Retries must follow protocol rules and load controls.
+
+Terminating an already-terminated session should not create unwanted side effects. However, safe idempotency does not mean skipping source verification or accepting invalid tokens.
+
+An old request should not arbitrarily affect a new authentication session outside its scope. Session identifiers, state versions, and subject-level request meanings must be distinguished when applied.
+
+### Timeouts and Escalation
+
+Do not leave the browser waiting indefinitely because one party fails to respond. Timeouts, appropriate error messaging, and next actions are required.
+
+For sensitive applications, unconfirmed parts may need follow-up by the application owner or IAM team. For security incidents, additional authorized invalidation measures may be needed. Response depth must tie to risk and authority, rather than turning logout into account deletion.
+
+## 10. Protecting Logout Endpoints and Flows
+
+Logout changes security state and must therefore be protected as part of the protocol.
+
+### Verify Issuer and Message Purpose
+
+For protocol-protected messages, the receiving party must verify the trusted origin, validity, and intended recipient per the applicable mechanism.
+
+Do not accept a request merely because it contains a seemingly valid subject or session ID. Do not use an ID Token handler as a generic handler for all other JWTs without checking purpose.
+
+Logout Tokens, sign-in responses, and access tokens may share some similar fields yet must never be used interchangeably.
+
+### Request Correlation and Redirects
+
+Steps requiring correlation must bind responses to the exact pending transaction. Return addresses must be checked against registration rules and trust configuration.
+
+Do not use a free-form URL parameter as a post-logout redirect target. A user wanting to leave an application is not a reason to allow redirecting to an uncontrolled address.
+
+### CSRF and Protocol Endpoints
+
+Local logout flows need protection against unwanted state-changing requests per application design.
+
+Endpoints receiving federated messages may use different verification than typical interactive endpoints, especially when the caller is an IdP server rather than a browser with a session. Do not apply one mechanism mechanically and then disable all protections when the protocol breaks.
+
+Each endpoint must know who is allowed to call it, what evidence proves a valid call, and what scope can be affected.
+
+### Avoid Data Leaks
+
+Do not log cookies, tokens, or full assertions. If a protocol transmits a sensitive value through the browser, inspect logging at the application, proxies, monitoring tools, and landing pages to avoid copying that value beyond necessary purposes.
+
+Error messages shown to users should also not disclose other people's accounts or sessions.
+
+## 11. Example: One IdP, Three Applications
+
+Mai is using:
+
+```text
+Corporate IdP
+    ├── Application A: expenses
+    ├── Application B: HR
+    └── Application C: reporting
+```
+
+Mai clicks federated sign-out at A.
+
+| Step | Result | Interpretation |
 |---|---|---|
-| A vô hiệu hóa phiên cục bộ | Thành công | Không tiếp tục truy cập A bằng phiên đó |
-| IdP xử lý phiên liên quan | Thành công | Phiên IdP trong phạm vi đã kết thúc |
-| B nhận thông báo và kết thúc phiên | Thành công | B báo xử lý xong phiên tương ứng |
-| C không truy cập được do lỗi mạng | Chưa xác định | Chưa có bằng chứng C đã kết thúc phiên |
-| Mai mở trang kết quả tại A | Hiển thị trạng thái | Không tự khởi tạo lại luồng đăng nhập |
+| A invalidates local session | Succeeded | Cannot continue accessing A with that session |
+| IdP processes related session | Succeeded | In-scope IdP session terminated |
+| B receives notification and ends session | Succeeded | B reports finishing processing the corresponding session |
+| C unreachable due to network error | Unknown | No evidence yet that C has ended its session |
+| Mai opens the result page at A | Displays status | Does not automatically re-initiate sign-in flow |
 
-Thông báo phù hợp có thể là:
+An appropriate message can be:
 
-> Bạn đã đăng xuất khỏi ứng dụng này. Việc đăng xuất liên kết chưa được xác nhận đầy đủ ở một số dịch vụ.
+> You have signed out of this application. Federated sign-out has not been fully confirmed at some services.
 
-Nếu phạm vi nghiệp vụ yêu cầu xử lý C, hệ thống tiếp tục theo dõi và chuyển chủ sở hữu. Không khẳng định “đã đăng xuất tất cả dịch vụ” chỉ vì A và IdP thành công.
+If business scope requires handling C, the system continues tracking and escalates to the owner. Do not claim "signed out of all services" merely because A and the IdP succeeded.
 
-Nếu Mai đồng thời đăng nhập trên điện thoại với một phiên khác, cần kiểm tra hành động vừa rồi có bao gồm phiên đó hay không. Nếu không, giao diện và báo cáo cần giữ đúng phạm vi.
+If Mai is simultaneously signed in on a phone with a different session, verify whether the action just performed includes that session. If not, the UI and reports must preserve exact scope.
 
-Nếu đây là sự cố mất thiết bị, SLO có thể chưa đủ. Cần quy trình xử lý thiết bị, phiên, token và các phương thức truy cập liên quan theo chính sách.
+If this is a lost-device incident, SLO alone may be insufficient. Procedures to handle the device, sessions, tokens, and related access methods per policy are required.
 
-## 12. Kiểm chứng thiết kế và theo dõi vận hành
+## 12. Verifying Design and Operational Monitoring
 
-Một ca logout thành công trên một trình duyệt chỉ chứng minh được một phần nhỏ.
+A single successful logout on one browser proves only a small piece.
 
-Các tình huống cần được đưa vào kế hoạch kiểm chứng của hệ thống gồm:
+Scenarios to include in the system's verification plan:
 
-| Tình huống | Câu hỏi cần trả lời |
+| Scenario | Question to Answer |
 |---|---|
-| Đăng xuất cục bộ | Phiên máy chủ có bị vô hiệu hóa hay chỉ xóa cookie? |
-| IdP không phản hồi | Phiên ứng dụng hiện tại có được đóng và kết quả có rõ không? |
-| Một RP không nhận được thông báo | Có ghi nhận phần chưa hoàn tất và hành động tiếp theo không? |
-| Trình duyệt gián đoạn luồng | Phần nào đã thực hiện, phần nào chưa được biết? |
-| Thông báo sai issuer hoặc sai bên nhận | Có bị từ chối mà không ảnh hưởng nhầm phiên không? |
-| Thông báo lặp | Có xử lý an toàn theo quy tắc giao thức không? |
-| Nhiều instance ứng dụng | Phiên có bị từ chối trên mọi nơi cần thực thi không? |
-| Nhiều tenant hoặc IdP | Có giữ đúng phạm vi danh tính và phiên không? |
-| Nhiều thiết bị | Phạm vi kết thúc phiên có đúng với yêu cầu không? |
-| Access token còn hạn | API xử lý ra sao, có nằm trong mục tiêu logout không? |
-| Phiên mới sau logout | Có phân biệt phiên mới hợp lệ với trạng thái cũ không? |
+| Local sign-out | Is the server session invalidated, or is only the cookie deleted? |
+| IdP unresponsive | Is the current application session closed and is the result clear? |
+| One RP misses the notification | Is the incomplete portion recorded with follow-up action? |
+| Browser interrupts the flow | Which parts are confirmed executed and which remain unknown? |
+| Notification with wrong issuer or wrong recipient | Is it rejected without wrongly affecting sessions? |
+| Duplicate notification | Is it handled safely per protocol rules? |
+| Multiple application instances | Is the session rejected everywhere enforcement is required? |
+| Multiple tenants or IdPs | Are identity and session scopes preserved? |
+| Multiple devices | Does session termination scope match the request? |
+| Unexpired access tokens | How does the API handle them; are they within logout goals? |
+| New session after logout | Is a valid new session distinguished from stale state? |
 
-Bằng chứng vận hành nên có định danh giao dịch, quan hệ tin cậy, phạm vi phiên, thời gian, bên nhận, kết quả và phần chưa xác minh. Các định danh nhạy cảm cần được bảo vệ; chỉ lưu mức chi tiết phục vụ điều tra.
+Operational evidence should include transaction ID, trust relationship, session scope, timestamp, recipients, results, and unverified portions. Sensitive identifiers must be protected; store only the detail level needed for investigation.
 
-Chỉ số hữu ích gồm thời gian xử lý, số bên không phản hồi, số lỗi ánh xạ phiên, độ trễ truyền trạng thái vô hiệu hóa và số trường hợp báo thành công nhưng truy cập bằng phiên cũ vẫn được chấp nhận.
+Useful metrics include processing time, count of unresponsive parties, session-mapping error count, invalidation propagation delay, and cases reported successful where access with the old session is still accepted.
 
-Không gộp mọi kết quả vào một tỷ lệ thành công mà không biết mẫu số: một ứng dụng, một phiên liên kết, mọi bên tham gia hay toàn bộ thiết bị.
+Do not lump all outcomes into a single success rate without knowing the denominator: one application, one federated session, all participating parties, or all devices.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Pitfalls to Avoid
 
-**Đóng tab là logout:** tab đóng không tự xóa phiên IdP hoặc phiên ứng dụng.
+**Closing a tab is logout:** closing a tab does not automatically delete IdP or application sessions.
 
-**Xóa cookie là hủy phiên máy chủ:** một bản định danh phiên khác có thể vẫn còn được chấp nhận nếu trạng thái máy chủ chưa bị vô hiệu hóa.
+**Deleting a cookie destroys the server session:** another copy of a session identifier may still be accepted if server-side state has not been invalidated.
 
-**Đăng xuất IdP là hết mọi phiên ứng dụng:** mỗi ứng dụng có trạng thái riêng và cần cơ chế phối hợp phù hợp.
+**IdP sign-out ends all application sessions:** each application holds its own state and requires appropriate coordination mechanisms.
 
-**Back-channel luôn thành công:** nó giảm phụ thuộc trình duyệt nhưng vẫn phụ thuộc mạng, endpoint và quản lý trạng thái tại bên nhận.
+**Back-channel always succeeds:** it reduces browser dependency, yet still depends on network, endpoints, and state management at the receiving party.
 
-**Một JWT hợp lệ có thể dùng cho mọi mục đích:** thông điệp logout phải được xác minh đúng loại, nguồn và phạm vi.
+**A valid JWT works for any purpose:** logout messages must be verified for the right type, origin, and scope.
 
-**SLO là deprovisioning:** logout không tự xóa tài khoản, thu hồi vai trò hoặc vô hiệu hóa khóa API.
+**SLO is deprovisioning:** logout does not automatically delete accounts, revoke roles, or disable API keys.
 
-**Một lần logout bao phủ mọi thiết bị:** phạm vi phải được xác định theo phiên và chính sách thực tế.
+**One logout covers all devices:** scope must be determined by actual sessions and policies.
 
-**Một bên lỗi thì mở lại phiên đã đóng:** hành động này làm mất tác dụng đã đạt được. Cần giữ phiên cục bộ đã kết thúc và theo dõi phần chưa hoàn tất.
+**If one party fails, reopen closed sessions:** that undoes progress already achieved. Keep local sessions closed and track the incomplete parts.
 
-**Hiển thị thành công là đủ:** kết luận phải gắn với trạng thái đã được xử lý và bằng chứng, không chỉ với trang giao diện.
+**Displaying success is enough:** conclusions must tie to processed state and evidence, not merely the UI page.
 
-Single Logout là một quy trình phối hợp kết thúc phiên trong phạm vi đã xác định. Để vận hành an toàn, cần tìm đúng phiên, kiểm tra thông điệp, xử lý trạng thái ở từng bên và phản ánh trung thực phần đã hoàn tất cùng phần còn chưa biết.
+Single Logout is a coordinated session-termination workflow within a defined scope. To operate safely, one must locate the right sessions, verify messages, process state at each party, and faithfully reflect both completed parts and remaining unknowns.

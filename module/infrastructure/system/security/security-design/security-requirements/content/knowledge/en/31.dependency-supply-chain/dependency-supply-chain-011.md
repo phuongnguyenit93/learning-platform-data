@@ -1,275 +1,275 @@
-# Container image security — Đặc tả yêu cầu bảo mật cho image container
+# Container image security — Specifying Security Requirements for Container Images
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Container image đóng gói mã ứng dụng, thư viện, môi trường chạy và metadata cần thiết để tạo container. Khi triển khai image, hệ thống tiếp nhận cả phần mềm do nhóm phát triển tạo ra lẫn các thành phần từ base image, package repository và quy trình build.
+Container images package application code, libraries, runtimes, and metadata required to instantiate containers. When deploying an image, systems ingest both developer-written software and components from base images, package repositories, and build processes.
 
-Một image có thể khởi động đúng chức năng nhưng vẫn chứa credential, dependency không được chấp thuận, công cụ không cần thiết hoặc mã khác với mã đã qua kiểm tra. Quyền kiểm soát image vì thế có thể trở thành quyền đưa mã vào môi trường production.
+An image can boot functionally yet still contain credentials, unapproved dependencies, unnecessary tools, or code differing from what passed checks. Control over images can therefore become the power to introduce code into production environments.
 
-Trong chương **Dependency và supply chain**, bài học này chuyển các rủi ro đó thành yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng. Trọng tâm là liên kết yêu cầu với mô hình đe dọa, kiến trúc build, registry, xác thực nguồn, phân quyền phát hành, dữ liệu nhạy cảm, logging, kiểm thử và phục hồi.
+In the **Dependency and supply chain** chapter, this lesson translates those risks into concrete, measurable, and verifiable security requirements. The focus is linking requirements to threat models, build architectures, registries, origin authentication, release permissions, sensitive data, logging, testing, and recovery.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định image cùng digest và nền tảng cụ thể cần được bảo vệ.
-- Đặc tả yêu cầu cho base image, build, scanning, chữ ký và bằng chứng nguồn gốc.
-- Thiết kế kiểm soát registry, promotion và quyết định cho phép triển khai.
-- Phân biệt thuộc tính của image với chính sách thực thi tại runtime.
-- Truy vết image có rủi ro tới các workload đang sử dụng và xác định bằng chứng phục hồi.
+- Identify exact images alongside digests and platforms needing protection.
+- Specify requirements for base images, builds, scanning, signatures, and origin evidence.
+- Design registry controls, promotions, and deployment-authorization decisions.
+- Distinguish image properties from runtime execution policies.
+- Trace risky images to running workloads and specify recovery evidence.
 
-Tên hệ thống, policy và ngưỡng trong bài là ví dụ học tập. Dự án cần điều chỉnh theo dữ liệu, mức rủi ro và khả năng của công cụ thực tế.
+System names, policies, and thresholds in this lesson are learning examples. Projects must tailor them to real data, risk levels, and tool capabilities.
 
-## 2. Xác định đúng đối tượng cần kiểm chứng
+## 2. Identifying the exact object needing verification
 
-### 2.1. Image không chỉ là một tên và tag
+### 2.1. An image is not just a name and tag
 
-Một image thường liên quan tới manifest, cấu hình và các layer. Với image nhiều nền tảng, một index hoặc manifest list tham chiếu các manifest con cho những nền tảng khác nhau.
+An image typically involves a manifest, configuration, and layers. For multi-platform images, an index or manifest list references child manifests for different platforms.
 
-Các dạng định danh cần được phân biệt:
+Identifier types to distinguish:
 
-| Định danh hoặc thành phần | Ý nghĩa | Giới hạn cần lưu ý |
+| Identifier or component | Meaning | Limits to note |
 | --- | --- | --- |
-| Repository và tag | Tên dễ dùng để tìm hoặc phát hành image | Tag có thể trỏ sang nội dung khác nếu không bị kiểm soát |
-| Digest manifest | Nhận diện nội dung manifest theo thuật toán tương ứng | Không tự xác thực ai tạo image hoặc image có an toàn không |
-| Digest index nhiều nền tảng | Ràng buộc nội dung index và các tham chiếu manifest con | Không chứng minh mọi nền tảng đã được quét hoặc được kiểm thử |
-| Cấu hình image | Metadata như user mặc định, lệnh chạy và môi trường | Nhiều thuộc tính có thể bị ghi đè lúc triển khai |
-| Các layer | Các thay đổi filesystem được đóng gói | File đã xóa ở layer sau vẫn có thể nằm trong layer trước |
+| Repository and tag | Human-friendly name to locate or release images | Tags can point to different contents unless controlled |
+| Manifest digest | Identifies manifest content per algorithm | Does not by itself prove who built the image or whether it is safe |
+| Multi-platform index digest | Binds index contents and child manifest references | Does not prove every platform was scanned or tested |
+| Image configuration | Metadata such as default user, entrypoint command, and env | Many attributes can be overridden at deployment |
+| Layers | Packaged filesystem changes | Files deleted in later layers can still reside in earlier layers |
 
-Yêu cầu phải nói rõ digest thuộc loại đối tượng nào. Không so sánh một digest cấu hình với digest manifest rồi kết luận image đã bị thay chỉ vì chuỗi khác nhau.
+Requirements must specify which object type a digest belongs to. Do not compare a config digest to a manifest digest and conclude an image was altered solely because strings differ.
 
-### 2.2. Tag cố định và nội dung cố định khác nhau
+### 2.2. Fixed tags and fixed content differ
 
-Tag như `payment:release-42` có thể hữu ích cho con người, nhưng tên đó chưa đủ làm bằng chứng nội dung. Nếu tag bị ghi đè giữa lúc quét và lúc pull, image thực tế có thể khác image đã được chấp thuận.
+A tag like `payment:release-42` helps humans, yet that name is insufficient content evidence. If a tag is overwritten between scanning and pulling, actual images can differ from approved images.
 
-> **IMG-ID-01:** Quyết định phát hành và triển khai phải ràng buộc với định danh nội dung của image. Workload phải sử dụng đúng nội dung đã được đánh giá, không chỉ cùng một tag.
+> **IMG-ID-01:** Release and deployment decisions must bind to content identifiers of images. Workloads must run the exact evaluated contents, not merely the same tag.
 
-Nếu cho phép tag tại một bước nhập liệu, hệ thống cần phân giải sang digest theo quy trình kiểm soát và bảo đảm chính digest đó được đưa tới điểm thực thi. Chỉ kiểm tra tag tại thời điểm phê duyệt chưa loại được khoảng hở thay đổi sau đó.
+If permitting tags at an input step, systems must resolve them to digests via controlled processes and ensure those exact digests reach execution points. Checking a tag only at approval time leaves an alteration gap afterward.
 
-### 2.3. Image đa nền tảng cần bằng chứng bao phủ đúng
+### 2.3. Multi-platform images need matching coverage evidence
 
-Một index đã được ký có thể ràng buộc các digest con, nhưng bằng chứng quét cho một manifest con không tự bao phủ manifest khác. Hai nền tảng có thể chứa các package hoặc phiên bản khác nhau.
+A signed index can bind child digests, yet scan evidence for one child manifest does not cover another manifest. Two platforms can hold different packages or versions.
 
-Yêu cầu cần xác định:
+Requirements must define:
 
-- Những nền tảng nào được phép.
-- Manifest con tương ứng với từng nền tảng.
-- Bằng chứng quét và kiểm thử áp dụng cho đối tượng nào.
-- Cách ngăn node chọn biến thể chưa được chấp thuận.
-- Cách liên kết quan sát runtime với manifest đã được quyết định.
+- Which platforms are permitted.
+- Corresponding child manifests per platform.
+- Which objects scan and test evidence apply to.
+- How to prevent nodes from selecting unapproved variants.
+- How to link runtime observations to decided manifests.
 
-Không dùng báo cáo của một nền tảng làm kết luận cho toàn bộ image đa nền tảng khi chưa có bằng chứng tương ứng.
+Do not use one platform's report to conclude for an entire multi-platform image lacking corresponding evidence.
 
-## 3. Mô hình đe dọa xuyên suốt vòng đời
+## 3. End-to-end lifecycle threat model
 
-Giả sử dịch vụ thanh toán Java được build trong CI, lấy base image từ nguồn được phê duyệt, đẩy image vào registry nội bộ và triển khai qua hệ thống điều phối.
+Suppose a Java payment service builds in CI, pulls base images from approved sources, pushes images to an internal registry, and deploys via an orchestration platform.
 
-Các tài sản quan trọng gồm mã được chạy, credential build và registry, dữ liệu khách hàng, tính toàn vẹn của release cùng khả năng xác định instance nào đang dùng image nào.
+Critical assets include executed code, build and registry credentials, customer data, release integrity, and the ability to determine which instance runs which image.
 
-| Giai đoạn | Đe dọa | Tác động |
+| Stage | Threat | Impact |
 | --- | --- | --- |
-| Chọn đầu vào | Base image hoặc package bị thay | Mã không được chấp thuận đi vào sản phẩm |
-| Build | Pipeline bị sửa hoặc mã không đáng tin đọc secret | Lộ credential, tạo image bị cài mã |
-| Đóng gói | Secret, file nội bộ hoặc công cụ dư bị đưa vào layer | Rò rỉ và tăng khả năng khai thác |
-| Lưu trữ | Tài khoản registry bị lấy hoặc tag bị ghi đè | Người triển khai lấy nội dung khác |
-| Kiểm tra | Báo cáo quét gắn với tag cũ hoặc sai nền tảng | Chấp thuận nhầm image |
-| Promotion | Image được build lại hoặc thay nội dung sau phê duyệt | Mất liên kết giữa bằng chứng và sản phẩm |
-| Triển khai | Có đường bỏ qua policy hoặc dùng image chưa duyệt | Mã không đủ điều kiện chạy trong production |
-| Runtime | Image được chạy với quyền lớn hoặc mount nhạy cảm | Tăng tác động khi ứng dụng bị xâm nhập |
-| Phục hồi | Rollback sang image cũ đã bị thu hồi | Tái đưa rủi ro vào hệ thống |
+| Input selection | Base image or packages altered | Unapproved code enters product |
+| Build | Pipeline altered or untrusted code reads secrets | Credential leaks, Trojanized images built |
+| Packaging | Secrets, internal files, or excess tools enter layers | Leaks and expanded attack surface |
+| Storage | Registry account stolen or tag overwritten | Deployers pull different content |
+| Verification | Scan report bound to stale tag or wrong platform | Misapproving wrong image |
+| Promotion | Image rebuilt or contents altered post-approval | Broken link between evidence and product |
+| Deployment | Policy-bypassing paths or unapproved images used | Ineligible code runs in production |
+| Runtime | Image runs with high privileges or sensitive mounts | Amplified blast radius on app compromise |
+| Recovery | Rollback to old revoked image | Reintroducing risks into system |
 
-Mô hình không chỉ xét tấn công bên ngoài. Sai Dockerfile, cấu hình pipeline hoặc thao tác ghi đè nhầm cũng có thể phá vỡ các giả định bảo mật.
+Models consider more than external attacks. Faulty Dockerfiles, pipeline misconfigurations, or accidental overwrites can also break security assumptions.
 
-### 3.1. Phân biệt bốn mức đảm bảo
+### 3.1. Distinguishing four assurance levels
 
-- **Toàn vẹn:** nội dung khớp đối tượng mong đợi.
-- **Nguồn gốc:** bằng chứng về ai tạo hoặc phát hành và trong bối cảnh nào.
-- **Được chấp thuận:** nội dung thỏa policy hiện hành cho môi trường dự định.
-- **Được chạy an toàn:** workload thực thi với quyền, mạng và dữ liệu đúng giới hạn.
+- **Integrity:** contents match expected objects.
+- **Provenance:** evidence of who built or published and in what context.
+- **Approved:** contents satisfy active policy for intended environments.
+- **Run securely:** workloads execute with properly bounded privileges, networks, and data.
 
-Digest, chữ ký, scanning và runtime policy hỗ trợ các phần khác nhau. Không có một tín hiệu đơn lẻ thay thế toàn bộ bốn mức.
+Digests, signatures, scanning, and runtime policies support different layers. No single signal replaces all four levels.
 
-## 4. Yêu cầu cho base image và quy trình build
+## 4. Requirements for base images and build processes
 
-### 4.1. Chọn và quản lý base image
+### 4.1. Selecting and managing base images
 
-> **IMG-BASE-01:** Base image phải thuộc nguồn được phê duyệt, được nhận diện bằng nội dung và có chủ sở hữu theo dõi vòng đời. Thay đổi base image phải tạo bằng chứng đánh giá cho image ứng dụng mới.
+> **IMG-BASE-01:** Base images must come from approved sources, be content-identified, and have lifecycle-tracking owners. Base image changes must produce evaluation evidence for new application images.
 
-Cần ghi nhận:
+Record:
 
-- Nguồn, digest và nền tảng.
-- Những thành phần môi trường chạy cần thiết.
-- Chính sách cập nhật và điều kiện không còn được hỗ trợ theo đánh giá của dự án.
-- Chủ sở hữu và đường xử lý khi có thông báo rủi ro.
-- Những image ứng dụng kế thừa base image đó.
+- Source, digest, and platform.
+- Needed runtime components.
+- Update policies and end-of-support criteria per project assessment.
+- Owners and handling paths for risk notices.
+- Application images inheriting that base image.
 
-Pin digest giúp cố định đầu vào nhưng cũng có thể giữ lại một base image cũ nếu không có quy trình cập nhật. Yêu cầu cần cả tính bất biến cho một lần build và vòng đời cập nhật có kiểm soát.
+Digest pinning locks inputs yet can preserve stale base images without update processes. Requirements need both single-build immutability and controlled update lifecycles.
 
-Image nhỏ hơn thường giúp giảm thành phần không cần thiết, nhưng kích thước nhỏ không tự chứng minh an toàn. Image không có shell vẫn có thể chứa ứng dụng lỗi hoặc dependency bị thay.
+Smaller images typically reduce unnecessary components, yet small size does not prove safety. Shell-less images can still hold flawed apps or swapped dependencies.
 
-### 4.2. Bảo vệ môi trường build và danh tính pipeline
+### 4.2. Protecting build environments and pipeline identities
 
-> **IMG-BUILD-01:** Chỉ pipeline và danh tính build được phê duyệt mới được phát hành image vào phạm vi production. Mã không đáng tin không được dùng credential ký, push hoặc truy cập dữ liệu production.
+> **IMG-BUILD-01:** Only approved pipelines and build identities may publish images into production scope. Untrusted code must not use signing/push credentials or access production data.
 
-Cần phân biệt các ngữ cảnh như pull request chưa tin cậy, build nhánh đã được duyệt và phát hành chính thức. Một danh tính pipeline hợp lệ không có nghĩa mọi mã mà pipeline chạy đều đã được chấp thuận.
+Distinguish contexts such as untrusted pull requests, approved branch builds, and official releases. A valid pipeline identity does not mean all code that pipeline runs is approved.
 
-Yêu cầu nên bao gồm:
+Requirements should cover:
 
-- Quyền tối thiểu cho builder và credential có vòng đời phù hợp.
-- Giới hạn đích mạng cần thiết cho build.
-- Kiểm soát thay đổi định nghĩa pipeline và cấu hình ký.
-- Cô lập job hoặc miền tin cậy khi dùng cache và worker dùng chung.
-- Xác minh dependency, plugin và công cụ build trước khi thực thi theo chính sách.
-- Ghi nhận nguồn mã, đầu vào và phiên bản công cụ cần truy vết.
+- Least privilege for builders and appropriately scoped credential lifetimes.
+- Network target restrictions needed for builds.
+- Change controls on pipeline definitions and signing configs.
+- Job or trust-domain isolation when sharing caches and workers.
+- Pre-execution verification of dependencies, plugins, and build tools per policy.
+- Recording code sources, inputs, and tool versions needed for traceability.
 
-Không coi môi trường build là an toàn chỉ vì diễn ra trước production. Builder có thể nắm quyền đưa mã vào production và tiếp cận credential có giá trị.
+Do not treat build environments as safe merely because they precede production. Builders can hold power to push code to production and reach valuable credentials.
 
-### 4.3. Không đưa secret vào image hoặc lịch sử build
+### 4.3. Keeping secrets out of images or build history
 
-Các cách dễ gây lộ dữ liệu gồm copy toàn bộ repository, dùng secret qua tham số build không phù hợp hoặc ghi token trong lệnh có thể xuất hiện ở log và metadata.
+Common leak paths include copying whole repositories, passing secrets via unsuitable build args, or printing tokens inside commands appearing in logs and metadata.
 
-Ví dụ thiết kế sai:
+Faulty design example:
 
 ```dockerfile
 COPY . /workspace
 RUN rm -f /workspace/.env
 ```
 
-Nếu file secret đã được đưa vào layer trước, xóa ở layer sau không bảo đảm nội dung biến mất khỏi image được phân phối.
+Once a secret file enters an earlier layer, deleting it in a later layer does not remove those bytes from distributed images.
 
-> **IMG-SECRET-01:** Credential, khóa riêng và dữ liệu production không được tồn tại trong layer, cấu hình, history, label, artifact build hoặc log thuộc phạm vi phát hành. Cơ chế cấp secret cho build phải hạn chế việc lưu giữ và rò rỉ qua lệnh thực thi.
+> **IMG-SECRET-01:** Credentials, private keys, and production data must not exist in layers, configs, history, labels, build artifacts, or logs in release scope. Secret-provisioning mechanisms for builds must limit retention and leaks via executed commands.
 
-Cần kiểm soát build context bằng danh sách loại trừ phù hợp và tốt hơn là chỉ đưa những đầu vào cần thiết. Tuy vậy, một file ignore không thay thế kiểm tra sản phẩm cuối.
+Control build contexts via suitable ignore lists and preferably pass only needed inputs. Still, ignore files do not replace checking final outputs.
 
-Cơ chế secret tạm thời của công cụ build có thể giảm nguy cơ lưu vào layer. Nó không ngăn một script không đáng tin in secret hoặc gửi ra mạng; quyền, mã chạy và mạng vẫn cần kiểm soát.
+Ephemeral secret mounts in build tools reduce layer storage risks. They do not stop untrusted scripts from printing secrets or sending them over networks; privileges, executed code, and networks still need controls.
 
-Multi-stage build giúp tách công cụ build khỏi runtime, nhưng secret còn có thể nằm trong cache, artifact trung gian hoặc log của builder. Chính sách cần bao phủ những nơi đó.
+Multi-stage builds separate build tools from runtime, yet secrets can linger in caches, intermediate artifacts, or builder logs. Policies must cover those places too.
 
-### 4.4. Giảm thành phần và quyền mặc định
+### 4.4. Minimizing components and default privileges
 
-Image runtime chỉ nên chứa thành phần phục vụ mục đích đã được phê duyệt. Các công cụ debug, package manager hoặc file mã nguồn không cần thiết cần được xem xét theo rủi ro và nhu cầu vận hành.
+Runtime images should hold only components serving approved purposes. Debug tools, package managers, or unnecessary source files need review per risk and operational need.
 
-Yêu cầu có thể quy định:
+Requirements may specify:
 
-- User mặc định không có đặc quyền không cần thiết.
-- File thực thi và cấu hình quan trọng không cho người chạy ứng dụng sửa trái phép.
-- Thư mục cần ghi được xác định rõ.
-- Entrypoint và lệnh chạy không mở thêm dịch vụ ngoài dự kiến.
-- Metadata không chứa dữ liệu nhạy cảm hoặc giá trị mặc định yếu.
+- Default non-privileged user without unnecessary rights.
+- Critical executables and configs non-writable by app-running users.
+- Writable directories explicitly identified.
+- Entrypoints and run commands spawn no unexpected services.
+- Metadata holds no sensitive data or weak defaults.
 
-Chạy non-root là một lớp giảm quyền; nó không tự giải quyết capability, namespace, mount hoặc quyền truy cập dịch vụ bên ngoài. Container root và host root cũng không thể được đánh đồng mà bỏ qua cấu hình runtime.
+Running non-root is one privilege-reduction layer; it does not solve capabilities, namespaces, mounts, or external service access rights. Container root and host root also cannot be equated while ignoring runtime settings.
 
-Nếu nền tảng dùng UID được cấp động, cần thiết kế quyền filesystem tương thích thay vì yêu cầu một UID cố định không phù hợp. Điều cần chứng minh là quyền thực tế đủ dùng và không vượt nhu cầu.
+If platforms assign dynamic UIDs, design compatible filesystem permissions rather than demanding an incompatible fixed UID. What needs proving is that effective permissions suffice without exceeding needs.
 
-## 5. Kiểm kê và đánh giá image
+## 5. Inventorying and evaluating images
 
-### 5.1. Kiểm tra sản phẩm cuối cùng
+### 5.1. Checking the final product
 
-> **IMG-SCAN-01:** Image phát hành phải có kết quả đánh giá gắn với đúng digest và nền tảng thuộc phạm vi. Kết quả phải đáp ứng chính sách về độ mới, mức rủi ro và ngoại lệ trước khi được phép triển khai.
+> **IMG-SCAN-01:** Released images must have evaluation results bound to exact digests and in-scope platforms. Results must satisfy freshness, risk-level, and exception policies before deployment is permitted.
 
-Phạm vi đánh giá có thể gồm:
+Evaluation scope may include:
 
-- Package hệ điều hành.
-- Thư viện ứng dụng và thành phần đóng gói bên trong.
-- Thành phần môi trường chạy.
-- Dấu hiệu secret hoặc file ngoài danh mục.
-- Cấu hình image và quyền mặc định.
-- Bằng chứng mã hoặc nội dung không được chấp thuận theo khả năng công cụ.
+- OS packages.
+- Application libraries and internally bundled components.
+- Runtime environment components.
+- Signs of secrets or unlisted files.
+- Image configurations and default permissions.
+- Evidence of unapproved code or contents per tool capability.
 
-Quét một thư mục mã nguồn không thay thế kiểm tra image đã đóng gói. Image cuối có thể thêm package, bỏ thành phần hoặc chứa artifact khác với dự kiến.
+Scanning a source directory does not replace inspecting packaged images. Final images can add packages, drop components, or hold artifacts differing from expectations.
 
-Với ứng dụng Java, cần xác định công cụ có nhận diện thư viện đóng gói, dependency lồng nhau và môi trường chạy trong phạm vi thực tế hay không. Không suy rộng khả năng quét từ một loại package sang mọi kiểu đóng gói.
+For Java apps, verify whether tools detect packaged libraries, nested dependencies, and runtimes within actual scope. Do not generalize scan capability from one package type to all packaging styles.
 
-### 5.2. Kết quả quét phải có ngữ cảnh
+### 5.2. Scan results require context
 
-Một chính sách chỉ ghi “không có lỗi nghiêm trọng” còn thiếu nhiều thông tin:
+A policy stating merely “no critical flaws” lacks vital details:
 
-- Công cụ và phiên bản dữ liệu dùng để đánh giá.
-- Thời điểm quét và tuổi tối đa được chấp nhận.
-- Phạm vi thành phần có thể nhận diện.
-- Mức độ, khả năng ảnh hưởng và điều kiện áp dụng.
-- Bản sửa có sẵn hay cần biện pháp thay thế.
-- Ngoại lệ có chủ sở hữu và hạn kết thúc.
+- Tool and data version used for assessment.
+- Scan timestamp and maximum accepted age.
+- Scope of identifiable components.
+- Severity, impact likelihood, and applicability conditions.
+- Available fixes or needed alternative measures.
+- Owned exceptions with end dates.
 
-Không nhận diện được package hoặc scanner lỗi không được tự coi là không có vấn đề. Kết quả không có phát hiện chỉ phản ánh phạm vi và thông tin mà công cụ có tại thời điểm đó.
+Unidentified packages or scanner errors must never count as issue-free. Zero-finding results reflect only the scope and intelligence available to tools at that moment.
 
-Một ví dụ yêu cầu dự án có thể quy định báo cáo không quá 24 giờ trước quyết định phát hành cho nhóm dịch vụ nhạy cảm. Con số cần được lựa chọn theo rủi ro và khả năng cập nhật thông tin, không phải ngưỡng chung cho mọi image.
+For instance, a project requirement may mandate reports no older than 24 hours prior to release decisions for sensitive services. Numbers must match risk and intelligence-refresh cadence rather than universal thresholds for all images.
 
-### 5.3. SBOM và provenance có vai trò khác nhau
+### 5.3. SBOMs and provenance serve distinct roles
 
-SBOM giúp kiểm kê thành phần; provenance cung cấp tuyên bố về nguồn và quá trình tạo sản phẩm. Cả hai cần gắn với đúng đối tượng image được xét.
+SBOMs inventory components; provenance supplies claims on origin and creation processes. Both must bind to the exact image object under review.
 
-Không coi SBOM là bằng chứng mọi thành phần đã được xác minh hoặc mọi lỗ hổng đã được phát hiện. Cũng không mặc định provenance ghi đủ mọi đầu vào hoặc rằng builder có danh tính hợp lệ thì không thể bị xâm nhập.
+Do not treat SBOMs as proof every component passed verification or every vulnerability was detected. Also do not assume provenance logs every input or that a validly identified builder cannot be compromised.
 
-Nếu policy cần những trường cụ thể như nguồn mã, builder hoặc base image, phải kiểm tra chúng theo hợp đồng. Bằng chứng có chữ ký nhưng nói về digest khác không đáp ứng yêu cầu.
+If policies require specific fields like code source, builder, or base image, check them per contract. Signed evidence describing a different digest fails requirements.
 
-## 6. Xác thực nguồn phát hành và bảo vệ registry
+## 6. Authenticating publishers and protecting registries
 
-### 6.1. Chữ ký phải gắn với chính sách danh tính
+### 6.1. Signatures must bind to identity policies
 
-> **IMG-SIGN-01:** Image thuộc phạm vi bắt buộc phải có bằng chứng xác thực nội dung từ danh tính được phép phát hành. Bộ xác minh phải kiểm tra digest, danh tính, phạm vi và trạng thái tin cậy theo policy hiện hành.
+> **IMG-SIGN-01:** Mandatory-scope images must carry content authenticity evidence from identities authorized to release. Verifiers must check digests, identities, scopes, and trust states per current policy.
 
-Yêu cầu cần nêu:
+Requirements must state:
 
-- Đối tượng được ký là manifest, index hay một tuyên bố có subject cụ thể.
-- Khóa, issuer hoặc danh tính nào được tin cậy.
-- Danh tính được phát hành cho repository, môi trường và ngữ cảnh nào.
-- Chính sách thuật toán, thời gian và thu hồi.
-- Cách xoay vòng trust root.
-- Hành vi khi bằng chứng thiếu, sai, quá hạn hoặc không kiểm tra được.
+- Whether signed objects are manifests, indexes, or subject-specific statements.
+- Which keys, issuers, or identities are trusted.
+- Which repositories, environments, and contexts identities may publish for.
+- Algorithm, time, and revocation policies.
+- Trust root rotation procedures.
+- Behavior when evidence is missing, invalid, stale, or unverifiable.
 
-“Có chữ ký hợp lệ” chưa đủ nếu signer không được phép phát hành dịch vụ đó. Tương tự, một label ghi “official” hoặc “scanned” chỉ là metadata tự khai nếu chưa có bằng chứng được xác minh.
+“Valid signature” is insufficient if the signer lacks rights to release that service. Similarly, labels saying “official” or “scanned” are merely self-declared metadata lacking verified evidence.
 
-Chữ ký không chứng minh image không có mã độc. Nếu tài khoản phát hành hoặc builder được tin cậy bị chiếm, image nguy hiểm vẫn có thể được ký đúng quy trình kỹ thuật.
+Signatures do not prove images lack malware. If trusted publishing accounts or builders are compromised, dangerous images can still be validly signed technically.
 
-### 6.2. Phân quyền repository và vòng đời credential
+### 6.2. Registry access control and credential lifecycles
 
-> **IMG-REG-01:** Registry phải giới hạn quyền theo chức năng và phạm vi. Danh tính pull của workload không được tự có quyền push, sửa policy hoặc xóa artifact.
+> **IMG-REG-01:** Registries must scope permissions by function and scope. Workload pull identities must not implicitly hold push, policy-edit, or artifact-delete rights.
 
-Cần phân biệt quyền:
+Separate permissions:
 
-- Đọc hoặc pull.
-- Push vào khu vực build.
-- Promotion sang phạm vi production.
-- Ghi hoặc sửa tag.
-- Xóa image và bằng chứng.
-- Quản trị repository, retention và quyền truy cập.
+- Read or pull.
+- Push to build areas.
+- Promotion to production scope.
+- Tag creation or mutation.
+- Image and evidence deletion.
+- Repository administration, retention, and access rights.
 
-Credential cần được bảo vệ, xoay vòng và thu hồi theo mô hình danh tính phù hợp. Không nhúng credential registry vào image, source code hoặc manifest có thể bị đọc ngoài phạm vi.
+Credentials must be protected, rotated, and revoked per suitable identity models. Never embed registry credentials in images, source code, or manifests readable out of scope.
 
-Kết nối registry cần xác thực peer và bảo vệ đường truyền theo chính sách. Không bỏ xác minh TLS khi gặp lỗi chứng thư để tiếp tục pull.
+Registry connections need peer authentication and channel protection per policy. Never skip TLS certificate verification on errors just to keep pulling.
 
-Registry nội bộ không tự tạo ra sự tin cậy cho mọi nội dung trong đó. Quyền publish, kiểm chứng nội dung và chính sách sử dụng vẫn phải tồn tại.
+Internal registries do not automatically make all stored content trustworthy. Publishing controls, content verification, and usage policies remain required.
 
-### 6.3. Promotion giữ liên kết nội dung và bằng chứng
+### 6.3. Promotion preserves content and evidence links
 
-> **IMG-PROMOTE-01:** Image được kiểm tra, được chấp thuận và được promotion phải liên kết bằng nội dung xác định. Thay đổi nội dung hoặc cấu trúc manifest trong quá trình chuyển phải được phát hiện và đánh giá lại.
+> **IMG-PROMOTE-01:** Verified, approved, and promoted images must link via defined content identifiers. Changes to contents or manifest structures during transfers must be detected and re-evaluated.
 
-Không mặc định thao tác sao chép giữa hai registry luôn bảo toàn mọi digest hoặc mọi bằng chứng. Cần kiểm chứng hành vi của công cụ và registry thực tế.
+Do not assume copying between two registries always preserves all digests or all evidence. Verify behavior of real tools and registries.
 
-Nếu build lại để phát hành, phải coi đó là sản phẩm mới cần bằng chứng phù hợp. Cùng commit không bảo đảm cùng image khi đầu vào, công cụ hoặc môi trường build đã khác.
+Rebuilding to release must be treated as a new product needing matching evidence. Identical commits do not guarantee identical images when inputs, tools, or build environments changed.
 
-Bằng chứng quét, SBOM, provenance và chữ ký cần được quản lý cùng vòng đời sản phẩm. Chính sách retention phải xét khả năng điều tra và rollback, không chỉ tiết kiệm dung lượng.
+Scan evidence, SBOMs, provenance, and signatures need management alongside product lifecycles. Retention policies must consider investigations and rollbacks, not merely saving disk space.
 
-## 7. Quyết định cho phép triển khai
+## 7. Deployment authorization decisions
 
-### 7.1. Policy phải được thực thi ở mọi đường tạo workload
+### 7.1. Policies must enforce across every workload creation path
 
-> **IMG-ADMIT-01:** Trước khi cho phép workload trong môi trường được bảo vệ chạy image, hệ thống phải kiểm tra nguồn, định danh nội dung và bằng chứng bắt buộc theo policy. Thiếu hoặc không xác minh được điều kiện bắt buộc phải được xử lý theo chính sách chặn đã định.
+> **IMG-ADMIT-01:** Before allowing workloads in protected environments to run images, systems must check sources, content identifiers, and mandatory evidence per policy. Missing or unverifiable mandatory conditions must trigger defined blocking policies.
 
-Phạm vi phải xét:
+Scope must cover:
 
-- Container ứng dụng.
-- Init container và sidecar.
-- Job, tác vụ định kỳ và công cụ vận hành.
-- Container chẩn đoán hoặc đường cập nhật workload nếu nền tảng hỗ trợ.
-- Pipeline triển khai khác hoặc thao tác trực tiếp có thể bỏ qua đường chuẩn.
+- Application containers.
+- Init containers and sidecars.
+- Jobs, cron tasks, and operational tools.
+- Diagnostic containers or workload update paths if platform-supported.
+- Alternate deployment pipelines or direct operations able to bypass standard paths.
 
-Một bước kiểm tra trong CI chưa chứng minh mọi workload production đều đi qua nó. Người có quyền tạo workload trực tiếp có thể cần bị ràng buộc bằng kiểm soát tại nền tảng.
+A CI check alone does not prove all production workloads passed through it. Users with rights to create workloads directly may need platform-level controls constraining them.
 
-Cũng cần nêu giới hạn: chủ thể có quyền sửa hoặc vô hiệu hóa chính sách nền tảng nằm trong một ranh giới tin cậy khác. Không tuyên bố policy ngăn được mọi quản trị viên nếu họ có thể thay chính cơ chế thực thi.
+Also state limits: actors holding rights to edit or disable platform policies sit in a different trust boundary. Never claim policies stop all administrators if they can alter the enforcement mechanism itself.
 
-### 7.2. Policy là hợp đồng, không phải nhãn trạng thái
+### 7.2. Policies are contracts, not status labels
 
-Schema học tập:
+Learning schema:
 
 ```yaml
 policyId: PROD-PAYMENT-IMAGE-01
@@ -294,11 +294,11 @@ exceptions:
   requireOwnerAndExpiry: true
 ```
 
-Đây là schema minh họa, không phải cấu hình dùng trực tiếp cho một sản phẩm. Các giới hạn mức rủi ro, thuật toán và chi tiết xác minh phải được điền vào policy triển khai.
+This is an illustrative schema, not a drop-in configuration for a real product. Risk thresholds, algorithms, and verification details must be populated in deployed policies.
 
-Một báo cáo có trường “passed” không tự được tin. Cần xác minh ai tạo báo cáo, nó nói về digest nào, policy nào và bằng chứng còn hợp lệ không.
+A report containing a “passed” field is not self-trustworthy. Verify who generated the report, which digest it covers, which policy, and whether evidence remains valid.
 
-### 7.3. Mã giả cho bước đánh giá
+### 7.3. Pseudocode for evaluation step
 
 ```text
 evaluateWorkloadImage(request, trustedEnvironmentContext):
@@ -319,181 +319,181 @@ evaluateWorkloadImage(request, trustedEnvironmentContext):
     return ALLOW
 ```
 
-Khi chưa biết node hoặc nền tảng lúc đánh giá, policy phải quy định cách xử lý: chỉ cho phép một tập nền tảng đã đủ bằng chứng, hoặc có bước xác minh tiếp theo trước khi chạy. Không bỏ kiểm tra manifest con chỉ vì chưa biết sẽ chọn biến thể nào.
+When nodes or platforms are unknown at evaluation time, policies must define handling: allow only a platform set holding full evidence, or enforce subsequent checks before running. Never skip child manifest checks just because variant selection is deferred.
 
-### 7.4. Tránh khoảng hở giữa kiểm tra và sử dụng
+### 7.4. Avoiding gaps between verification and use
 
-Nếu kiểm tra một tag rồi workload vẫn pull bằng tag đó, nội dung có thể đổi. Quyết định nên gắn với đối tượng bất biến hoặc có cơ chế tương đương bảo đảm nội dung.
+If checking a tag while workloads still pull by that tag, contents can shift. Bind decisions to immutable objects or equivalent content-guaranteeing mechanisms.
 
-Ngoài image, cần liên kết đúng môi trường và workload. Một ngoại lệ cho môi trường thử nghiệm không được dùng để vượt policy production.
+Beyond images, bind exact environments and workloads. A test-environment exception must never bypass production policies.
 
-Khi quan sát runtime, cần hiểu hệ thống đang báo manifest digest, config digest hay dạng định danh khác. Đối chiếu bằng ánh xạ đã được xác minh thay vì so chuỗi không cùng loại.
+When observing runtimes, understand whether systems report manifest digests, config digests, or other identifiers. Reconcile via verified mappings rather than comparing mismatched string types.
 
-## 8. Yêu cầu runtime liên quan nhưng không thuộc riêng image
+## 8. Related runtime requirements outside the image alone
 
-Image có user mặc định phù hợp vẫn có thể bị chạy với quyền khác. Vì vậy, cần tách yêu cầu xây dựng image và yêu cầu cấu hình workload.
+Images with proper default users can still run under different privileges. Hence separate image-building requirements from workload-configuration requirements.
 
-| Thuộc tính | Điều image có thể hỗ trợ | Điều runtime phải thực thi |
+| Property | What images can support | What runtimes must enforce |
 | --- | --- | --- |
-| User | Định nghĩa user và quyền filesystem phù hợp | Ngăn override sang quyền không được phép |
-| Filesystem | Bố trí file và thư mục cần ghi | Root filesystem chỉ đọc nếu áp dụng; vùng ghi được cấp rõ ràng |
-| Quyền hệ thống | Không yêu cầu đặc quyền không cần thiết | Giới hạn capability, đặc quyền và cơ chế tăng quyền |
-| Tài nguyên host | Không phụ thuộc mount nhạy cảm ngoài thiết kế | Kiểm soát host path, namespace và socket quản trị |
-| Mạng | Chỉ đóng gói chức năng mạng cần thiết | Chính sách kết nối, phân đoạn và danh tính dịch vụ |
-| Secret | Không chứa secret trong image | Cấp secret theo workload, quyền và vòng đời |
-| Công cụ chẩn đoán | Giảm thành phần không cần thiết | Quy trình debug có danh tính, phạm vi và audit |
+| User | Define user and suitable filesystem permissions | Prevent overrides to unpermitted privileges |
+| Filesystem | Organize files and writable directories | Read-only root filesystem if applicable; writable mounts explicitly granted |
+| System privileges | Require no unneeded privileges | Restrict capabilities, privileged flags, and escalation paths |
+| Host resources | Rely on no sensitive mounts outside design | Control host paths, namespaces, and admin sockets |
+| Network | Package only needed networking capabilities | Connection policies, segmentation, and service identities |
+| Secrets | Keep secrets out of images | Provision secrets by workload, privilege, and lifecycle |
+| Diagnostic tools | Minimize unneeded components | Authenticated, scoped, audited debug workflows |
 
-> **IMG-RUN-01:** Workload phải tuân theo baseline quyền runtime được phê duyệt. Thuộc tính mặc định của image không được dùng làm bằng chứng thay thế cho cấu hình và quyền có hiệu lực của container.
+> **IMG-RUN-01:** Workloads must comply with approved runtime privilege baselines. Default image attributes must not serve as substitute evidence for effective container configurations and privileges.
 
-Không mount socket quản trị container hoặc tài nguyên host nhạy cảm chỉ để tiện vận hành nếu chưa có nhu cầu và kiểm soát được phê duyệt.
+Never mount container admin sockets or sensitive host resources merely for operational convenience without approved needs and controls.
 
-Không có shell không làm ứng dụng miễn nhiễm với thực thi mã trái phép. Mã ứng dụng và runtime vẫn có khả năng đọc dữ liệu hoặc gọi mạng theo quyền được cấp.
+Lacking a shell does not immunize apps against arbitrary code execution. App and runtime code can still read data or call networks within granted privileges.
 
-Nếu cần debug, dùng quy trình được kiểm soát thay vì đưa công cụ quyền cao và credential vào mọi image production. Công cụ debug cũng thuộc phạm vi chính sách image và quyền runtime.
+If debugging is needed, use controlled workflows rather than baking high-privilege tools and credentials into every production image. Debug tools also fall under image policies and runtime privilege controls.
 
-Các file được mount hoặc thành phần tải động sau khởi động có thể thay đổi nội dung thực thi ngoài image ban đầu. Nếu hệ thống cho phép, phải có yêu cầu kiểm soát riêng; digest của image không tự bao phủ chúng.
+Mounted files or post-start dynamically loaded components can alter executed contents outside the initial image. If allowed, separate control requirements are needed; image digests do not automatically cover them.
 
-## 9. Logging, cảnh báo và ứng phó
+## 9. Logging, alerting, and response
 
-### 9.1. Lưu bằng chứng theo đối tượng nội dung
+### 9.1. Storing evidence by content object
 
-Mỗi quyết định phát hành hoặc triển khai quan trọng nên ghi:
+Every key release or deployment decision should log:
 
-- Dịch vụ, môi trường, workload và danh tính thực hiện.
-- Registry, digest, loại đối tượng và nền tảng liên quan.
-- Revision policy và nguồn bằng chứng.
-- Kết quả xác minh nguồn, đánh giá rủi ro và ngoại lệ.
-- Lý do cho phép hoặc từ chối.
-- Thời điểm và mã tương quan của build, promotion hoặc triển khai.
+- Service, environment, workload, and acting identity.
+- Registry, digest, object type, and relevant platform.
+- Policy revision and evidence sources.
+- Source verification, risk evaluation, and exception results.
+- Rationale for allowance or denial.
+- Timestamp and correlation IDs for build, promotion, or deployment.
 
-Không ghi registry token, khóa ký, credential build hoặc nguyên dữ liệu nhạy cảm phát hiện trong layer. Khi scanner phát hiện secret, log và ticket chỉ nên chứa thông tin đủ xử lý với quyền đọc phù hợp, không sao chép giá trị secret.
+Never log registry tokens, signing keys, build credentials, or raw sensitive data found in layers. When scanners detect secrets, logs and tickets should carry only enough handling details under proper read controls without copying secret values.
 
-Audit cần được bảo vệ khỏi sửa hoặc xóa trái phép theo chính sách. Quyền push image không nên mặc nhiên kèm khả năng sửa policy và xóa mọi bằng chứng về image đó.
+Audits must be protected against unauthorized edits or deletion per policy. Image push rights should not implicitly enable policy edits and erasing all evidence about that image.
 
-### 9.2. Đo độ bao phủ và trạng thái chưa xác định
+### 9.2. Measuring coverage and unknown states
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số image và manifest thuộc phạm vi đã có bằng chứng hợp lệ.
-- Số workload đang dùng image không xác định được trạng thái.
-- Số quyết định bị từ chối theo nhóm nguyên nhân.
-- Tuổi bằng chứng và thời gian từ phát hiện tới xử lý.
-- Số ngoại lệ còn hiệu lực hoặc quá hạn.
-- Tỷ lệ workload quan sát được khớp với quyết định chấp thuận.
-- Thời gian truyền quyết định thu hồi tới các điểm thực thi.
+- Count of in-scope images and manifests with valid evidence.
+- Count of workloads running images with undetermined status.
+- Count of rejected decisions by cause category.
+- Evidence age and time from detection to remediation.
+- Count of active or overdue exceptions.
+- Ratio of observed workloads matching approved decisions.
+- Propagation time of revocation decisions to enforcement points.
 
-Mẫu số cần rõ: thống kê chỉ các image đã quét có thể bỏ qua image được triển khai ngoài đường chuẩn. Cần đối soát danh mục registry, quyết định triển khai và trạng thái workload thực tế.
+Denominators must be clear: statistics covering only scanned images can miss images deployed outside standard paths. Reconcile registry catalogs, deployment decisions, and actual workload states.
 
-Scanner lỗi, không nhận diện được thành phần hoặc hệ thống bằng chứng ngừng cập nhật phải được báo là thiếu dữ liệu theo chính sách, không phải “không phát hiện rủi ro”.
+Scanner errors, unidentified components, or stalled evidence systems must report missing data per policy rather than “no risks detected”.
 
-### 9.3. Xử lý image không còn được phép
+### 9.3. Handling images no longer permitted
 
-> **IMG-REVOKE-01:** Khi image hoặc danh tính phát hành không còn được tin cậy trong phạm vi xác định, hệ thống phải chặn triển khai mới theo thời hạn đã quy định và xác định các workload đang dùng nội dung liên quan để xử lý.
+> **IMG-REVOKE-01:** When an image or publishing identity loses trust within a defined scope, systems must block new deployments within specified deadlines and locate workloads running affected contents for action.
 
-Các bước phản ứng có thể gồm:
+Response steps may include:
 
-1. Chặn promotion hoặc triển khai image bị ảnh hưởng.
-2. Thu hồi credential registry, builder hoặc signer khi cần.
-3. Xác định digest, nền tảng và khoảng thời gian liên quan.
-4. Truy vết workload, phiên bản sản phẩm và dữ liệu có thể bị ảnh hưởng.
-5. Đánh giá cách ly, thay image hoặc rollback theo tác động nghiệp vụ.
-6. Kiểm chứng image thay thế và trạng thái runtime sau khôi phục.
-7. Giữ bằng chứng điều tra trong kho được kiểm soát.
+1. Block promotion or deployment of affected images.
+2. Revoke registry, builder, or signer credentials as needed.
+3. Identify affected digests, platforms, and timeframes.
+4. Trace potentially affected workloads, product versions, and data.
+5. Evaluate isolation, image replacement, or rollback per business impact.
+6. Verify replacement images and post-recovery runtime state.
+7. Retain investigative evidence in controlled stores.
 
-Xóa tag không bảo đảm nội dung đã bị chặn: node có thể còn cache, workload có thể dùng digest và artifact có thể tồn tại ở registry khác.
+Deleting tags does not ensure contents are blocked: nodes may retain caches, workloads may reference digests, and artifacts may exist in other registries.
 
-Chặn triển khai mới cũng không tự dừng workload đang chạy. Phản ứng với workload hiện hữu cần chính sách riêng, xét mức rủi ro và khả năng gây gián đoạn.
+Blocking new deployments also does not stop already-running workloads. Handling existing workloads needs separate policies balancing risk against disruption.
 
-### 9.4. Rebuild và rollback cần kiểm chứng lại
+### 9.4. Rebuilds and rollbacks require re-verification
 
-Một image từng được chấp thuận không tự là lựa chọn rollback an toàn. Nó có thể đã bị thu hồi, chứa thành phần không còn được phép hoặc không tương thích với dữ liệu hiện tại.
+A previously approved image is not automatically a safe rollback choice. It may be revoked, hold disallowed components, or be incompatible with current data.
 
-Nếu phát hiện secret trong image, xóa layer ở bản mới chưa thu hồi secret đã lộ. Cần đánh giá và xoay vòng credential tương ứng.
+If secrets are discovered in an image, deleting the layer in a new build does not revoke exposed secrets. Evaluate and rotate corresponding credentials.
 
-Rebuild từ base image đã sửa cũng chưa đủ nếu ứng dụng vẫn kéo dependency cũ hoặc pipeline bị xâm nhập. Sản phẩm mới cần đi qua đầy đủ yêu cầu có liên quan.
+Rebuilding from a fixed base image also fails if apps still pull old dependencies or pipelines are compromised. New products must traverse all relevant requirements.
 
-## 10. Ma trận truy vết yêu cầu và bằng chứng
+## 10. Requirement and evidence traceability matrix
 
-| ID | Rủi ro chính | Điểm thực thi | Tiêu chí chấp nhận tiêu biểu |
+| ID | Primary risk | Enforcement point | Typical acceptance criteria |
 | --- | --- | --- | --- |
-| IMG-ID-01 | Dùng nội dung khác image đã duyệt | Tham chiếu phát hành và workload | Đổi tag sau kiểm tra không làm workload chạy nội dung khác |
-| IMG-BASE-01 | Đầu vào không được quản lý | Danh mục base image và build | Nguồn hoặc digest ngoài chính sách bị từ chối |
-| IMG-BUILD-01 | Build không tin cậy có quyền phát hành | CI, danh tính và registry | Job không tin cậy không lấy được credential ký hoặc push production |
-| IMG-SECRET-01 | Secret tồn tại trong image hoặc log | Build context, layer và pipeline | Secret thử nghiệm bị phát hiện; xóa ở layer sau không làm kiểm tra bỏ sót |
-| IMG-SCAN-01 | Bằng chứng cũ hoặc sai đối tượng | Đánh giá sản phẩm cuối | Báo cáo sai digest, sai nền tảng hoặc quá hạn không được dùng |
-| IMG-SIGN-01 | Image giả hoặc signer không đúng quyền | Bộ xác minh và trust policy | Chữ ký hợp lệ bởi danh tính không được phép vẫn bị từ chối |
-| IMG-REG-01 | Ghi đè hoặc xóa ngoài quyền | Registry và quản lý credential | Danh tính pull không push, sửa tag hoặc xóa được |
-| IMG-PROMOTE-01 | Mất liên kết sau promotion | Quy trình phát hành | Image thay đổi nội dung phải bị phát hiện và đánh giá lại |
-| IMG-ADMIT-01 | Bỏ qua policy khi tạo workload | Nền tảng triển khai | API trực tiếp, job, init container và đường chẩn đoán không vượt kiểm tra |
-| IMG-RUN-01 | Image tốt nhưng chạy quá quyền | Runtime policy | Override user, mount hoặc đặc quyền trái baseline bị chặn |
-| IMG-REVOKE-01 | Tiếp tục dùng image bị thu hồi | Phân phối policy và inventory | Chặn triển khai mới và tìm được workload liên quan trong thời hạn mục tiêu |
+| IMG-ID-01 | Running content differing from approved image | Release and workload references | Changing tags post-check does not run different contents |
+| IMG-BASE-01 | Unmanaged inputs | Base image catalog and builds | Out-of-policy sources or digests rejected |
+| IMG-BUILD-01 | Untrusted builds holding release rights | CI, identities, and registries | Untrusted jobs get zero signing or production push credentials |
+| IMG-SECRET-01 | Secrets persisting in images or logs | Build contexts, layers, and pipelines | Test secrets caught; deleting in later layers does not evade checks |
+| IMG-SCAN-01 | Stale or mismatched-target evidence | Final product assessment | Wrong-digest, wrong-platform, or stale reports rejected |
+| IMG-SIGN-01 | Forged images or out-of-scope signers | Verifiers and trust policies | Valid signatures from unauthorized identities still rejected |
+| IMG-REG-01 | Unauthorized overwrites or deletions | Registries and credential management | Pull identities cannot push, edit tags, or delete |
+| IMG-PROMOTE-01 | Lost links post-promotion | Release workflows | Content-altered images detected and re-evaluated |
+| IMG-ADMIT-01 | Bypassing policies when creating workloads | Deployment platforms | Direct APIs, jobs, init containers, and debug paths cannot skip checks |
+| IMG-RUN-01 | Good images running over-privileged | Runtime policies | User overrides, mounts, or baseline-violating privileges blocked |
+| IMG-REVOKE-01 | Continued use of revoked images | Policy distribution and inventories | New deployments blocked and related workloads located within target deadlines |
 
-Mỗi yêu cầu cần bổ sung chủ sở hữu, phạm vi áp dụng, mức ưu tiên, thời hạn và nơi lưu bằng chứng. Không đánh dấu đạt chỉ vì có một sản phẩm ký image hoặc một scanner đã được cài đặt.
+Each requirement needs added owners, applicability scopes, priorities, deadlines, and evidence storage locations. Never mark passing solely because an image-signing product or scanner is installed.
 
-## 11. Kiểm chứng trong vòng đời phát triển
+## 11. Verification across the development lifecycle
 
-### 11.1. Trước khi xây dựng và phát hành
+### 11.1. Before building and releasing
 
-Từ mô hình đe dọa, chọn các điều kiện bắt buộc cho từng môi trường. Một môi trường thử nghiệm có thể có policy khác production nhưng vẫn cần ranh giới và dữ liệu phù hợp.
+From threat models, select mandatory conditions per environment. Test environments can carry different policies than production yet still require boundaries and suitable data.
 
-Thiết kế phải xác định nơi tạo bằng chứng, nơi kiểm tra và chủ thể có thể thay đổi chúng. Nếu cùng một tài khoản có thể build, tự phê duyệt policy và xóa audit, cần đánh giá rủi ro của sự tập trung quyền đó.
+Designs must define where evidence is created, where verified, and who can modify it. If a single account can build, self-approve policies, and delete audits, assess the risk of concentrated privileges.
 
-Khi thêm nền tảng hoặc đổi base image, mở rộng phạm vi kiểm thử tương ứng. Không suy luận kết quả của một kiến trúc áp dụng cho mọi kiến trúc còn lại.
+When adding platforms or changing base images, expand test scopes accordingly. Never extrapolate one architecture's results to all remaining architectures.
 
-### 11.2. Các tình huống kiểm thử cần ưu tiên
+### 11.2. Test scenarios to prioritize
 
-| Tình huống | Bằng chứng cần quan sát |
+| Scenario | Evidence to observe |
 | --- | --- |
-| Tag bị chuyển sau khi quét | Workload vẫn dùng nội dung đã chấp thuận hoặc quyết định bị từ chối |
-| Nội dung manifest hoặc layer bị thay | Sai lệch integrity được phát hiện ở điểm liên quan |
-| Image có chữ ký đúng nhưng sai danh tính phát hành | Policy từ chối theo phạm vi signer |
-| Báo cáo quét nói về digest khác | Không được dùng để cấp phép |
-| Index có một nền tảng chưa đủ bằng chứng | Không được chọn biến thể đó ngoài chính sách |
-| Secret được copy rồi xóa ở layer sau | Kiểm tra vẫn nhận diện rủi ro theo phạm vi thiết kế |
-| Pull credential thử push hoặc xóa | Quyền bị từ chối và có audit phù hợp |
-| Job không tin cậy thử lấy credential phát hành | Không nhận được credential hoặc quyền tương ứng |
-| Tạo workload qua đường trực tiếp hoặc container phụ | Chính sách image vẫn được thực thi |
-| Image mặc định non-root nhưng workload yêu cầu đặc quyền | Runtime policy xử lý theo baseline |
-| Bằng chứng quá hạn hoặc dịch vụ xác minh lỗi | Áp dụng phản ứng đã đặc tả, không ngầm coi là đạt |
-| Image đã thu hồi còn trong cache của node | Không được triển khai mới trái policy; workload hiện hữu được theo dõi riêng |
-| Promotion làm thay định danh nội dung | Bằng chứng cũ không tự chấp thuận nội dung mới |
-| Log scanner gặp secret thử nghiệm | Cảnh báo không làm lộ chính giá trị secret |
+| Tag moved post-scan | Workloads still use approved content or decision rejects |
+| Manifest or layer content altered | Integrity mismatch caught at relevant points |
+| Image validly signed yet wrong publishing identity | Policy rejects per signer scope |
+| Scan report covers another digest | Rejected for authorization |
+| Index has one platform lacking sufficient evidence | Variant disallowed out of policy |
+| Secret copied then deleted in later layer | Checks still identify risk per design scope |
+| Pull credential tries pushing or deleting | Permission denied and properly audited |
+| Untrusted job tries obtaining release credential | Receives zero credentials or equivalent rights |
+| Workload created via direct path or auxiliary container | Image policy still enforced |
+| Image defaults non-root yet workload requests privileged | Runtime policy enforces baseline |
+| Evidence stale or verification service errors | Specified failure response applied, never implicitly passed |
+| Revoked image remains cached on nodes | New out-of-policy deployments blocked; existing workloads tracked separately |
+| Promotion alters content identifiers | Old evidence does not auto-approve new contents |
+| Scanner log encounters test secret | Alert never leaks actual secret value |
 
-Các phép thử cần dùng image, credential và hạ tầng thử nghiệm được phép. Không đặt credential production vào image chỉ để chứng minh công cụ có thể tìm ra.
+Tests must use authorized test images, credentials, and infrastructure. Never embed production credentials in images just to prove tools find them.
 
-Quét image không đáng tin cũng cần môi trường xử lý an toàn: parser và thao tác giải nén có thể gặp nội dung độc hại hoặc tiêu tốn tài nguyên. Không chạy image nghi ngờ trên máy người vận hành để xem nó làm gì.
+Scanning untrusted images also needs safe processing environments: parsers and extractions can hit malicious payloads or exhaust resources. Never run suspect images on operator machines to see what they do.
 
-### 11.3. Phân biệt bằng chứng theo lớp
+### 11.3. Separating evidence by layer
 
-- Kiểm thử logic cho ánh xạ digest, signer, policy và ngoại lệ.
-- Kiểm thử tích hợp cho build, registry, promotion và đánh giá triển khai.
-- Kiểm tra môi trường cho quyền, mạng và các đường bỏ qua.
-- Quan sát runtime để xác nhận workload thực sự dùng nội dung và quyền dự định.
-- Diễn tập cho thu hồi, truy vết, rebuild và phục hồi.
+- Logic tests for digest mappings, signers, policies, and exceptions.
+- Integration tests for builds, registries, promotions, and deployment evaluations.
+- Environment checks for permissions, networks, and bypass paths.
+- Runtime observations confirming workloads run intended contents and privileges.
+- Drills for revocation, tracing, rebuilds, and recovery.
 
-Một lần triển khai thành công chỉ chứng minh đường cho phép đã chạy. Cần kiểm thử cả trường hợp phải bị chặn.
+A single successful deployment proves only the happy path ran. Cases expected to be blocked must also be tested.
 
-### 11.4. Duy trì sau phát hành
+### 11.4. Post-release maintenance
 
-Thông tin rủi ro có thể thay đổi dù image không đổi. Cần đánh giá lại các image đang dùng theo chính sách, theo dõi thông báo từ nguồn liên quan và duy trì khả năng rebuild.
+Risk information can shift even when images stay static. Re-evaluate active images per policy, monitor notices from relevant sources, and preserve rebuild capability.
 
-Thời hạn khắc phục cần dựa trên tác động, khả năng khai thác, dữ liệu và biện pháp giảm thiểu. Nếu chưa có bản sửa, phải có quyết định rủi ro và kế hoạch phù hợp thay vì chỉ ghi “chờ upstream”.
+Remediation deadlines should rest on impact, exploitability, data, and mitigations. If fixes are unavailable, record risk decisions and plans rather than merely writing “waiting on upstream”.
 
-Khi ngừng dùng image, cập nhật registry, retention, quyền và inventory. Giữ bằng chứng cần thiết cho các sản phẩm còn hỗ trợ hoặc phục vụ điều tra theo thời hạn đã phê duyệt.
+When retiring images, update registries, retention, permissions, and inventories. Keep evidence needed for supported products or investigations per approved durations.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Một nhóm Java đề xuất dùng tag `latest`, quét image trước phát hành, ký mọi image từ cùng một tài khoản CI và chạy container với quyền cao để tránh lỗi filesystem.
+A Java team proposes using `latest` tags, scanning images pre-release, signing every image from the same CI account, and running containers with elevated privileges to avoid filesystem errors.
 
-Hãy xây dựng đặc tả thay thế gồm:
+Build a replacement specification containing:
 
-1. Cách nhận diện image và biến thể nền tảng được phép.
-2. Mô hình đe dọa cho base image, CI, registry, promotion và runtime.
-3. Tám yêu cầu có ID, chủ sở hữu, điểm thực thi và tiêu chí chấp nhận.
-4. Chính sách bằng chứng quét, chữ ký, SBOM và provenance.
-5. Phân quyền pull, push, promotion, quản trị và xóa.
-6. Bộ kiểm thử cho tag bị thay, signer sai phạm vi và biến thể chưa được kiểm tra.
-7. Yêu cầu runtime để giới hạn quyền mà vẫn đáp ứng nhu cầu ghi dữ liệu.
-8. Runbook khi phát hiện secret trong image và khi phải thu hồi một digest đã triển khai.
+1. How to identify images and permitted platform variants.
+2. Threat model covering base images, CI, registries, promotion, and runtime.
+3. Eight requirements with IDs, owners, enforcement points, and acceptance criteria.
+4. Policies for scan evidence, signatures, SBOMs, and provenance.
+5. Role separation for pull, push, promotion, admin, and deletion.
+6. Test suite for swapped tags, out-of-scope signers, and untested variants.
+7. Runtime requirements limiting privileges while still meeting data-write needs.
+8. Runbooks for secrets found inside images and revoking deployed digests.
 
-Đặc tả cần trả lời được image nào thực sự được chạy, vì sao bằng chứng áp dụng cho đúng nội dung đó và điều gì giới hạn tác động nếu mã trong image bị xâm nhập. Khi câu trả lời gắn với rủi ro, điểm thực thi và phép kiểm chứng cụ thể, container image security trở thành một tập yêu cầu có thể sử dụng xuyên suốt vòng đời phát triển và vận hành.
+Specifications must answer which image actually runs, why evidence applies to that exact content, and what limits blast radius if code inside images is compromised. When answers tie to risks, enforcement points, and concrete checks, container image security becomes an actionable requirement set across development and operations.

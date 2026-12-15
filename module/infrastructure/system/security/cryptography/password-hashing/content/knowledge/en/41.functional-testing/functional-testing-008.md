@@ -1,279 +1,279 @@
-# Test lỗi database: kiểm thử an toàn luồng password authentication khi database gặp sự cố
+# Testing Database Failures: Safely Testing Password Authentication Flows Under Database Outages
 
-## 1. Vì sao lỗi database là một phần của kiểm thử password hashing?
+## 1. Why Are Database Failures Part of Password Hashing Testing?
 
-Một người học gửi yêu cầu đăng nhập với mật khẩu đúng. Ứng dụng tra cứu credential thành công, xác minh bằng Argon2id thành công, nhưng database mất kết nối ngay trước khi ứng dụng kiểm tra phiên bản credential mới nhất. Nếu hệ thống vẫn cấp session dựa trên dữ liệu vừa đọc, password đã bị reset hoặc thu hồi có thể tiếp tục được chấp nhận.
+A user submits a login request with the right password. The application looks up the credential successfully, verifies it via Argon2id successfully, yet the database drops its connection right before the application checks the latest credential version. If the system still issues a session from the just-read snapshot, a recently reset or revoked password could still be accepted.
 
-Một tình huống khác xảy ra khi người dùng đặt lại mật khẩu. Server xác minh reset token, ghi password hash mới, nhưng kết nối bị ngắt khi commit. Client nhận lỗi và thử lại. Nếu server không biết transaction đã commit hay chưa, có thể tiêu thụ token hai lần, gửi thông báo lặp hoặc ghi đè một credential khác.
+Another scenario happens during a password reset. The server validates the reset token, writes the new password hash, and loses connection during commit. The client gets an error and retries. If the server does not know whether the transaction committed, it could consume a token twice, emit duplicate notifications, or overwrite another credential.
 
-Database failure trong hệ thống password authentication có thể làm sai **tính toàn vẹn credential**, **tính nhất quán của trạng thái xác thực**, **khả năng thu hồi session** và **tính bí mật của password** nếu exception hoặc SQL parameters bị ghi log. Vì vậy, functional testing phải kiểm tra hành vi ở từng điểm lỗi, không chỉ xác nhận API trả HTTP 500.
+Database failures in password authentication systems can compromise **credential integrity**, **authentication state consistency**, **session revocation**, and **password confidentiality** if exceptions or SQL parameters get logged. Functional testing must therefore check behavior at every failure point, rather than merely checking that the API returns HTTP 500.
 
-Bài **“Test lỗi database”** thuộc chương **Kiểm thử chức năng** của mô-đun **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mô-đun tập trung vào lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt và PBKDF2; thực hành salt, điều chỉnh work factor, nâng cấp hash và bảo vệ luồng đăng nhập.
+The **"Testing Database Failures"** lesson belongs to the **Functional Testing** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module focuses on storing and verifying passwords safely against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; practicing salting, tuning work factors, upgrading hashes, and protecting the login flow.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại lỗi kết nối, timeout, deadlock, serialization, constraint, replica lag và kết quả commit không rõ ràng.
-2. Xác định transaction boundary hợp lý khi KDF tốn CPU/RAM.
-3. Kiểm tra registration, login, password change/reset, rehash-on-login và session khi database lỗi.
-4. Chứng minh hệ thống không cấp quyền khi không thể xác minh trạng thái credential hiện hành.
-5. Kiểm thử race giữa rehash và password reset bằng compare-and-swap (CAS).
-6. Thiết kế retry có giới hạn, idempotency và transactional outbox.
-7. Kiểm tra log/telemetry không làm lộ password, verifier, token hoặc SQL bind values.
+1. Classify connection failures, timeouts, deadlocks, serialization errors, constraint violations, replica lag, and ambiguous commit outcomes.
+2. Choose sound transaction boundaries when KDFs consume significant CPU/RAM.
+3. Test registration, login, password change/reset, rehash-on-login, and sessions under database failures.
+4. Prove the system denies access when it cannot verify current credential state.
+5. Test races between rehashing and password resets using compare-and-swap (CAS).
+6. Design bounded retries, idempotency, and transactional outboxes.
+7. Verify logs/telemetry never expose passwords, verifiers, tokens, or SQL bind values.
 
-**Nguyên tắc chính:** khi database không cung cấp đủ bằng chứng để xác minh credential hoặc trạng thái thu hồi, hệ thống phải từ chối xác thực một cách có kiểm soát. Không dùng cache stale, bỏ pepper, bỏ MFA hoặc chấp nhận password chưa được verify để giữ availability.
+**Core principle:** When the database cannot supply sufficient proof to verify a credential or revocation state, the system must deny authentication in a controlled manner. Never use stale caches, drop peppers, skip MFA, or accept unverified passwords just to preserve availability.
 
-## 2. Phạm vi lỗi database trong một luồng xác thực
+## 2. Scope of Database Failures in an Authentication Flow
 
-Một request login thường thực hiện nhiều thao tác:
+A login request typically executes multiple steps:
 
-1. Tra cứu định danh account.
-2. Đọc password verifier, scheme, input policy và credential version.
-3. Verify password bằng KDF.
-4. Có thể cập nhật verifier mới nếu cần rehash.
-5. Kiểm tra trạng thái account, secret version, MFA và risk.
-6. Tạo session/refresh token hoặc ghi trạng thái đăng nhập.
-7. Ghi audit event.
+1. Look up account identity.
+2. Read password verifier, scheme, input policy, and credential version.
+3. Verify password via KDF.
+4. Optionally update the verifier if rehashing is needed.
+5. Check account state, secret version, MFA, and risk.
+6. Create session/refresh tokens or record login state.
+7. Write audit event.
 
-Database có thể lỗi ở bất kỳ bước nào. Một lần verify KDF thành công **không đồng nghĩa** toàn bộ luồng đăng nhập đã hoàn tất. Tương tự, lỗi ghi rehash không tự động có nghĩa password sai; đó là một lỗi bảo trì credential cần được xử lý riêng.
+The database can fail at any step. A successful KDF verification **does not mean** the entire login flow is complete. Likewise, a failed rehash write does not automatically mean the password was wrong; it is a credential-maintenance failure requiring separate handling.
 
-| Thao tác | Dữ liệu quan trọng | Rủi ro nếu DB lỗi |
+| Operation | Critical Data | Risk on DB Failure |
 | --- | --- | --- |
-| Account lookup | account ID, account state | Không biết account hoặc trạng thái hiện tại |
-| Read verifier | PHC/MCF, salt, cost, input policy | Không thể verify đúng format lịch sử |
-| Login version check | secret version, hash revision | Có thể chấp nhận password vừa bị thu hồi |
-| Rehash update | verifier mới, revision, pepper key ID | Ghi đè password reset hoặc mất cập nhật |
-| Registration | account identity, verifier | Tạo account trùng hoặc ghi dở |
-| Password change | verifier mới, secret version | Hash mới và trạng thái đổi password không nhất quán |
-| Password reset | token state, verifier, reset event | Token dùng hai lần hoặc password update không nguyên tử |
-| Session/revocation | session, credential epoch | Session cũ sống lại hoặc cấp session stale |
-| Audit/outbox | security event, delivery state | Mất dấu sự kiện hoặc phát event lặp |
+| Account lookup | account ID, account state | Unknown account or current status |
+| Read verifier | PHC/MCF, salt, cost, input policy | Cannot verify historical format accurately |
+| Login version check | secret version, hash revision | Could accept a recently revoked password |
+| Rehash update | new verifier, revision, pepper key ID | Overwrites password reset or drops updates |
+| Registration | account identity, verifier | Duplicate accounts or partial writes |
+| Password change | new verifier, secret version | New hash and password-change state out of sync |
+| Password reset | token state, verifier, reset event | Double-used token or non-atomic password update |
+| Session/revocation | session, credential epoch | Old session revived or stale session issued |
+| Audit/outbox | security event, delivery state | Lost audit trail or duplicate event emissions |
 
-## 3. Phân loại database failures
+## 3. Classifying Database Failures
 
-Kiểm thử cần nhận diện **loại lỗi và điểm phát sinh**, vì retry policy và trạng thái dữ liệu khác nhau.
+Tests must distinguish **failure classes and failure points**, because retry policies and data states differ.
 
-| Loại lỗi | Ví dụ | Hành vi mong muốn |
+| Failure Type | Example | Desired Behavior |
 | --- | --- | --- |
-| Connection refused/unavailable | Database restart, network route lỗi | Không xác thực nếu không đọc được credential hiện hành |
-| Connection pool exhausted | Tất cả connection đang bận | Admission/timeout có giới hạn; không tạo thêm hàng đợi vô hạn |
-| Query timeout | Index thiếu, DB quá tải, lock chờ lâu | Hủy/đóng transaction phù hợp, trả lỗi tạm thời |
-| Statement error | SQL sai, column thiếu sau migration | Không retry mù; alert lỗi triển khai |
-| Deadlock | Hai transaction khóa row theo thứ tự khác nhau | Rollback transaction bị chọn; retry bounded nếu thao tác an toàn |
-| Serialization failure | Snapshot isolation không thể serialize | Retry toàn transaction với giới hạn |
-| Constraint violation | Unique account, foreign key, check constraint | Phân loại theo constraint; không lộ account tồn tại |
-| Disk full/read-only | Không thể ghi credential hoặc audit | Không giả vờ update thành công |
-| Failover/role change | Primary chuyển sang standby | Reconnect có kiểm soát; xác minh consistency trước khi cấp session |
-| Replica lag | Replica chưa thấy password reset mới | Không dùng stale credential để cấp quyền |
-| Connection dropped during commit | Client không biết transaction đã commit chưa | Xử lý kết quả ambiguous, không retry mù |
-| Data corruption/malformed verifier | Hash bị cắt hoặc metadata sai | Fail closed, audit và recovery |
-| Migration/schema mismatch | App ghi field chưa tồn tại | Rollout compatibility; không hạ bảo mật để fallback |
+| Connection refused/unavailable | Database restart, broken network route | Do not authenticate if current credential cannot be read |
+| Connection pool exhausted | All connections busy | Bounded admission/timeout; no unbounded queueing |
+| Query timeout | Missing index, overloaded DB, long lock wait | Cancel/close transaction properly, return temporary error |
+| Statement error | Bad SQL, missing column post-migration | Never retry blindly; alert deployment error |
+| Deadlock | Two transactions lock rows in opposite order | Roll back victim transaction; bounded retry if operation is safe |
+| Serialization failure | Snapshot isolation cannot serialize | Retry entire transaction with bounds |
+| Constraint violation | Unique account, foreign key, check constraint | Classify by constraint; never leak account existence |
+| Disk full/read-only | Cannot write credentials or audits | Never pretend update succeeded |
+| Failover/role change | Primary switches to standby | Controlled reconnect; verify consistency before issuing sessions |
+| Replica lag | Replica has not seen new password reset | Never use stale credentials to grant access |
+| Connection dropped during commit | Client cannot tell whether transaction committed | Handle ambiguous outcome, never blindly retry |
+| Data corruption/malformed verifier | Truncated hash or bad metadata | Fail closed, audit, and recover |
+| Migration/schema mismatch | App writes non-existent field | Rollout compatibility; never downgrade security as fallback |
 
-### 3.1. Lỗi có thể retry và lỗi không nên retry mù
+### 3.1. Retryable Errors vs. Errors Never to Retry Blindly
 
-| Lỗi | Retry? | Điều kiện |
+| Error | Retry? | Condition |
 | --- | --- | --- |
-| Connection acquisition timeout | Có thể | Có retry budget, jitter, request deadline |
-| Deadlock victim | Có thể | Transaction đã rollback; retry toàn transaction có giới hạn |
-| Serialization failure | Có thể | Transaction rollback và toàn bộ logic có thể chạy lại an toàn |
-| Unique constraint violation | Không retry nguyên xi | Xử lý theo business rule/idempotency |
-| Invalid SQL/schema | Không | Cần sửa migration/code |
-| Authentication/permission denied ở DB | Không retry liên tục | Cần sửa quyền hoặc secret cấu hình |
-| Commit acknowledgment mất | Không retry mù | Kết quả có thể đã commit; cần xác minh operation state |
-| Malformed verifier | Không | Không biến thành fallback thuật toán yếu |
-| Pepper/KMS unavailable | Không bypass | Khôi phục dependency; không bỏ pepper |
+| Connection acquisition timeout | Possibly | Within retry budget, jitter, and request deadline |
+| Deadlock victim | Possibly | Transaction rolled back; bounded retry of full transaction |
+| Serialization failure | Possibly | Transaction rolled back and entire logic safe to re-run |
+| Unique constraint violation | Never retry as-is | Handle per business rule/idempotency |
+| Invalid SQL/schema | No | Fix migration/code |
+| DB authentication/permission denied | Never retry continuously | Fix permissions or config secrets |
+| Lost commit acknowledgment | Never retry blindly | Operation may have committed; verify operation state |
+| Malformed verifier | No | Never fall back to weaker algorithm |
+| Pepper/KMS unavailable | Never bypass | Restore dependency; never omit pepper |
 
-Retry có thể làm sự cố nặng hơn. Một timeout thường không chứng minh database chưa thực hiện câu lệnh. Với thao tác thay đổi credential, cần phân biệt **transaction chắc chắn rollback** và **commit outcome không rõ**.
+Retries can worsen outages. A timeout rarely proves the database did not execute a statement. For credential-mutating operations, distinguish **guaranteed-rolled-back transactions** from **ambiguous commit outcomes**.
 
-## 4. Transaction boundary: không giữ transaction trong lúc chạy KDF
+## 4. Transaction Boundaries: Never Hold Transactions Open During KDF
 
-Argon2id/scrypt có thể cần nhiều RAM và CPU; bcrypt/PBKDF2 cũng có thể mất đáng kể thời gian. Giữ database transaction hoặc connection trong toàn bộ KDF làm tăng connection occupancy, lock duration và nguy cơ pool exhaustion.
+Argon2id/scrypt can consume significant RAM and CPU; bcrypt/PBKDF2 can also take appreciable time. Holding a database transaction or connection throughout KDF execution increases connection occupancy, lock duration, and pool exhaustion risks.
 
-### 4.1. Login flow gợi ý
+### 4.1. Recommended Login Flow
 
-1. Đọc credential record bằng query ngắn.
-2. Lấy verifier và version cần thiết; giải phóng DB connection.
-3. Kiểm tra scheme/cost bounds từ registry server.
-4. Chạy KDF verify ngoài transaction DB.
-5. Nếu password đúng, kiểm tra trạng thái/version hiện hành bằng một thao tác DB ngắn hoặc cơ chế consistency tương đương.
-6. Rehash nếu cần bằng CAS transaction ngắn.
-7. Chỉ cấp session khi secret version và account state vẫn hợp lệ.
+1. Read the credential record via a short query.
+2. Extract verifier and required versions; release DB connection.
+3. Validate scheme/cost bounds against server registry.
+4. Run KDF verification outside the DB transaction.
+5. If password matches, check active state/version via a short DB operation or equivalent consistency check.
+6. Rehash if needed using a short CAS transaction.
+7. Issue a session only if secret version and account state remain valid.
 
-Không giữ row lock trong lúc KDF chạy chỉ để ngăn password reset. Một request có thể mất hàng trăm mili giây hoặc lâu hơn; lock kéo dài làm các thao tác reset/change khác bị chặn và tạo deadlock.
+Never hold row locks across KDF execution merely to block password resets. A request can take hundreds of milliseconds or longer; prolonged locks block resets/changes and cause deadlocks.
 
-### 4.2. Sơ đồ luồng login và database failure
+### 4.2. Flow Diagram: Login and Database Failures
 
 ~~~mermaid
 flowchart TD
-    A["POST /login"] --> B["Validate input và rate limit"]
-    B --> C["Read credential bằng query ngắn"]
-    C --> D{"DB read thành công?"}
-    D -->|Không| E["Public service error; audit DB failure"]
-    D -->|Có| F["Validate profile/cost bounds"]
-    F --> G["KDF verify ngoài transaction"]
-    G --> H{"Password đúng?"}
-    H -->|Không| I["INVALID_CREDENTIALS"]
-    H -->|Có| J["Kiểm tra account state và secret version"]
-    J --> K{"DB/current version hợp lệ?"}
-    K -->|Không hoặc không rõ| E
-    K -->|Có| L["Rehash nếu cần, CAS transaction ngắn"]
-    L --> M{"CAS/state hợp lệ?"}
-    M -->|Không| N["Đọc lại state; không ghi đè reset"]
-    M -->|Có hoặc không cần rehash| O["MFA/step-up và session policy"]
-    O --> P["Cấp session"]
+    A["POST /login"] --> B["Validate input and rate limit"]
+    B --> C["Read credential via short query"]
+    C --> D{"DB read succeeded?"}
+    D -->|No| E["Public service error; audit DB failure"]
+    D -->|Yes| F["Validate profile/cost bounds"]
+    F --> G["Run KDF verify outside transaction"]
+    G --> H{"Password right?"}
+    H -->|No| I["INVALID_CREDENTIALS"]
+    H -->|Yes| J["Check account state and secret version"]
+    J --> K{"DB/current version valid?"}
+    K -->|No or unknown| E
+    K -->|Yes| L["Rehash if needed, short CAS transaction"]
+    L --> M{"CAS/state valid?"}
+    M -->|No| N["Re-read state; never overwrite reset"]
+    M -->|Yes or rehash unnecessary| O["MFA/step-up and session policy"]
+    O --> P["Issue session"]
 ~~~
 
-Sơ đồ là một mẫu kiến trúc. Một hệ thống có thể gắn session với credential epoch để kiểm tra ở middleware; bất biến cần giữ là **bằng chứng verify từ record cũ không được cấp quyền sau khi secret đã đổi hoặc bị thu hồi**.
+This diagram shows an architectural pattern. Systems may bind sessions to credential epochs checked in middleware; the invariant to preserve is that **verification evidence from an old record must never grant access after the secret changed or was revoked**.
 
-### 4.3. Không dùng cache stale làm fallback đăng nhập
+### 4.3. Never Use Stale Caches as a Login Fallback
 
-Nếu DB unavailable, cache có thể vẫn có verifier gần đây nhưng không biết password vừa được reset, account bị khóa hay credential bị compromise. Chỉ dùng cache nếu kiến trúc có **consistency/revocation guarantee** rõ ràng, chẳng hạn epoch đơn điệu ngoài DB và kiểm tra bắt buộc ở authorization path. Cache TTL ngắn tự nó không chứng minh an toàn.
+When the DB is unavailable, a cache may still hold a recent verifier without knowing the password was just reset, the account was locked, or the credential was compromised. Use a cache only if the architecture provides explicit **consistency/revocation guarantees**, such as an out-of-DB monotonic epoch enforced on the authorization path. A short cache TTL alone does not prove safety.
 
-Nếu không thể chứng minh credential và account state còn hiện hành, trả lỗi tạm thời. Không cấp session dựa trên bản ghi cache stale.
+If you cannot prove the credential and account state remain current, return a temporary error. Never issue sessions from stale cached records.
 
-## 5. Test connection failures và connection pool exhaustion
+## 5. Testing Connection Failures and Connection Pool Exhaustion
 
-### 5.1. Những điểm cần fault-inject
+### 5.1. Fault-Injection Points
 
-- Database không thể kết nối ngay từ đầu request.
-- Connection pool đã đạt giới hạn.
-- Connection bị reset sau khi query bắt đầu.
-- Connection bị mất giữa read credential và version check.
-- Primary failover trong lúc login.
-- Database khôi phục nhưng connection pool vẫn giữ connection hỏng.
+- Database unreachable at request start.
+- Connection pool at capacity.
+- Connection reset after query starts.
+- Connection lost between credential read and version check.
+- Primary failover mid-login.
+- Database recovers while the pool still holds broken connections.
 
-### 5.2. Kết quả chức năng cần xác nhận
+### 5.2. Functional Outcomes to Verify
 
-- Không có session/refresh token được phát hành nếu credential hoặc state không thể xác minh.
-- Không chuyển sang xác minh bằng hash cũ trong cache không có revocation guarantee.
-- Không biến DB outage thành lỗi mật khẩu sai trong audit nội bộ.
-- Public response không chứa hostname, database name, SQL, stack trace hoặc credentials.
-- Retry có giới hạn và tuân theo request deadline.
-- KDF không chạy trước khi admission/rate limit đã được áp dụng; khi DB read thất bại, không chạy KDF vô ích.
-- Connection được trả về pool hoặc loại bỏ nếu đã hỏng; không giữ transaction mở.
+- No session/refresh token is issued when credentials or state cannot be verified.
+- Never fall back to verifying against stale caches lacking revocation guarantees.
+- Never misclassify DB outages as wrong passwords in internal audits.
+- Public responses never include hostnames, database names, SQL, stack traces, or credentials.
+- Retries are bounded and obey request deadlines.
+- KDF never runs before admission/rate limits apply; when DB reads fail, skip wasted KDF work.
+- Connections return to the pool or are discarded if broken; no transactions left dangling.
 
-### 5.3. Connection pool là tài nguyên có giới hạn
+### 5.3. Connection Pools Are Finite Resources
 
-Giả sử mỗi instance có pool 20 connections và autoscaler tạo 30 instances. Database có thể nhận tối đa khoảng 600 connections từ application tier, chưa tính admin, migration, background jobs và monitoring. Tăng replicas mà không điều chỉnh pool có thể khiến DB sập trước KDF tier.
+Suppose each instance has a 20-connection pool and the autoscaler spins up 30 instances. The database may receive up to roughly 600 application connections—excluding admin, migrations, background jobs, and monitoring. Scaling replicas without sizing pools can topple the DB before the KDF tier saturates.
 
-Test cần mô phỏng:
+Tests must simulate:
 
-1. Pool hết connection.
-2. Một nhóm query chậm giữ connection.
-3. Request login bị timeout khi chờ pool.
-4. Connection được thu hồi sau khi request bị hủy.
-5. Sau khi DB phục hồi, pool tái kết nối và service trở lại trạng thái bình thường.
+1. Pool exhaustion.
+2. Slow queries holding connections.
+3. Login requests timing out waiting for the pool.
+4. Connections reclaimed after request cancellation.
+5. Pool reconnecting and service recovering cleanly once DB returns.
 
-Không tăng pool size để che query chậm mà không đo giới hạn database.
+Never enlarge pool sizes to mask slow queries without measuring database capacity.
 
-## 6. Test query timeout, statement timeout và lock wait
+## 6. Testing Query Timeouts, Statement Timeouts, and Lock Waits
 
-Timeout có thể xảy ra khi đọc credential, kiểm tra version, ghi rehash hoặc tiêu thụ reset token.
+Timeouts can hit while reading credentials, checking versions, writing rehashes, or consuming reset tokens.
 
-### 6.1. Phân biệt các loại timeout
+### 6.1. Distinguishing Timeout Types
 
-| Timeout | Ý nghĩa | Kiểm tra |
+| Timeout | Meaning | Check |
 | --- | --- | --- |
-| Pool acquisition | Không lấy được connection trong thời gian cho phép | Request bị từ chối/timeout trước khi query |
-| Connect timeout | Không thiết lập được kết nối DB | Không chạy query hoặc KDF |
-| Statement timeout | Query vượt thời gian thực thi | Transaction ở trạng thái lỗi/rollback theo DB |
-| Lock timeout | Chờ row/table lock quá lâu | Không tiếp tục update credential khi lock chưa có |
-| Idle-in-transaction timeout | Transaction bị bỏ mở | Cleanup và không giữ session/lock |
-| Request deadline | Toàn request hết thời gian | Không cấp session sau deadline nếu state chưa xác nhận |
+| Pool acquisition | Could not obtain connection within budget | Request rejected/timed out before querying |
+| Connect timeout | Could not establish DB connection | No query or KDF executed |
+| Statement timeout | Query exceeded execution limit | Transaction enters error/rollback state per DB |
+| Lock timeout | Waited too long for row/table lock | Never proceed updating credential without lock |
+| Idle-in-transaction timeout | Transaction left open idle | Clean up and hold no sessions/locks |
+| Request deadline | Overall request budget expired | Never issue session past deadline if state unconfirmed |
 
-### 6.2. Kiểm thử trạng thái transaction sau timeout
+### 6.2. Checking Transaction State After Timeout
 
-Sau khi statement timeout:
+After a statement timeout:
 
-- Kiểm tra transaction đã rollback hoặc được rollback rõ ràng trước khi tái sử dụng connection.
-- Không chạy câu lệnh tiếp theo trên transaction đã aborted.
-- Không giả định câu lệnh update đã thành công chỉ vì ứng dụng đã gửi query.
-- Kiểm tra không còn row lock hoặc connection bị giữ bất thường.
-- Xác nhận password verifier không bị ghi một phần.
+- Confirm the transaction rolled back or was explicitly rolled back before reusing the connection.
+- Never execute further statements on an aborted transaction.
+- Never assume an update succeeded merely because the app sent the query.
+- Confirm no lingering row locks or held connections remain.
+- Confirm password verifiers were not partially written.
 
-Mỗi DB driver có hành vi khác nhau; test phải dùng driver/version production dự kiến, không chỉ mock exception.
+Every DB driver behaves differently; tests must use the intended production driver/version rather than just mocking exceptions.
 
-## 7. Deadlock và serialization failure
+## 7. Deadlocks and Serialization Failures
 
-### 7.1. Deadlock có thể xuất hiện ở đâu?
+### 7.1. Where Can Deadlocks Occur?
 
-Một transaction reset password có thể khóa row reset token rồi khóa credential; một transaction khác khóa credential trước rồi cập nhật reset token. Nếu thứ tự lock khác nhau, hai transaction có thể chờ nhau.
+One password-reset transaction might lock the reset-token row then the credential row; another transaction locks the credential first then updates the reset token. Differing lock orders can make two transactions wait on each other.
 
-Giảm rủi ro:
+Reduce risk:
 
-- Chuẩn hóa thứ tự truy cập/khóa các bảng.
-- Giữ transaction ngắn.
-- Không gọi KDF, KMS hoặc email provider bên trong transaction.
-- Dùng index để tránh lock phạm vi lớn ngoài dự kiến.
-- Có retry bounded cho deadlock victim sau khi transaction đã rollback.
+- Standardize table access/locking order.
+- Keep transactions short.
+- Never invoke KDF, KMS, or email providers inside transactions.
+- Use indexes to avoid unexpected broad range locks.
+- Apply bounded retries for deadlock victims after transaction rollback.
 
-### 7.2. Retry toàn transaction, không retry riêng câu lệnh
+### 7.2. Retry the Full Transaction, Not a Single Statement
 
-Serialization failure có nghĩa transaction không thể được xem như đã chạy thành công theo isolation level. Retry thường phải chạy lại **toàn bộ transaction logic** với dữ liệu mới. Không chỉ chạy lại câu lệnh cuối vì quyết định trước đó có thể đã dựa trên snapshot không còn hợp lệ.
+A serialization failure means the transaction could not logically complete under its isolation level. Retries must normally re-run **the entire transaction logic** on fresh data. Never re-run only the final statement, since earlier decisions may have relied on a now-invalid snapshot.
 
-Với password reset, token validity, account version và update verifier phải được đánh giá lại trong transaction retry. Không dùng kết quả cũ để bỏ qua kiểm tra one-time token.
+For password resets, token validity, account version, and verifier updates must all be re-evaluated in the retry transaction. Never reuse old decisions to skip one-time token checks.
 
-### 7.3. Retry budget
+### 7.3. Retry Budgets
 
 ~~~text
-max_attempts = 2 hoặc 3
+max_attempts = 2 or 3
 backoff = exponential + jitter
-deadline = request deadline còn lại
-retryable = deadlock victim / serialization failure / một số lỗi kết nối đã biết
-non_retryable = invalid SQL / permission / constraint không được xử lý
-ambiguous_commit = reconcile operation state, không retry mù
+deadline = remaining request deadline
+retryable = deadlock victim / serialization failure / known transient connection errors
+non_retryable = invalid SQL / permissions / unhandled constraints
+ambiguous_commit = reconcile operation state, never blindly retry
 ~~~
 
-Các con số là ví dụ, phải benchmark và đặt theo SLO. Retry budget của một request phải tính cả retry ở driver, ORM, proxy và service layer; nhiều tầng cùng retry có thể nhân số lần truy vấn.
+These numbers are examples and must be benchmarked against SLOs. A request's retry budget must account for retries across drivers, ORMs, proxies, and service layers; multi-layer retries multiply query volume.
 
-## 8. Constraint violations và race conditions
+## 8. Constraint Violations and Race Conditions
 
-Database constraints là lớp bảo vệ tính toàn vẹn cuối cùng. Ứng dụng có thể kiểm tra trước nhưng vẫn phải xử lý race khi hai request đồng thời ghi cùng dữ liệu.
+Database constraints are the final integrity barrier. Applications may pre-check yet still must handle races when two concurrent requests write identical keys.
 
-### 8.1. Registration trùng định danh
+### 8.1. Duplicate Identifier Registration
 
-Hai request đăng ký cùng email có thể cùng vượt qua pre-check rồi cùng insert. Unique constraint chỉ cho một request thành công.
+Two concurrent signup requests for the same email may both pass pre-checks and attempt inserts. A unique constraint lets only one succeed.
 
-Kiểm thử cần xác nhận:
+Tests must confirm:
 
-- Chỉ có một account được tạo.
-- Request còn lại không tạo credential orphan.
-- Password hash không bị ghi vào account khác.
-- Public response tuân theo policy chống account enumeration.
-- Audit ghi reason code nội bộ, không ghi password hoặc verifier.
+- Only one account is created.
+- The losing request creates no orphaned credential.
+- No password hash is written onto another account.
+- Public responses obey anti-enumeration policies.
+- Audits log internal reason codes without passwords or verifiers.
 
-Không dựa riêng vào SELECT trước INSERT để đảm bảo uniqueness.
+Never rely solely on `SELECT` before `INSERT` to enforce uniqueness.
 
-### 8.2. Constraint failure không phải lỗi hệ thống chung
+### 8.2. Constraint Failures Are Not One Generic System Error
 
-| Constraint | Ý nghĩa có thể gặp | Cách xử lý |
+| Constraint | Possible Meaning | Handling |
 | --- | --- | --- |
-| Unique login identifier | Account/identifier đã được dùng | Business response theo policy |
-| Foreign key | Account/credential/reset token không còn hợp lệ | Rollback và kiểm tra race |
-| Check constraint | Version/cost/field không hợp lệ | Đây thường là bug hoặc dữ liệu bất thường; alert |
-| Not-null | Thiếu field bắt buộc | Lỗi code/schema; không retry |
-| Unique idempotency key | Operation đã được xử lý hoặc đang xử lý | Tra cứu operation state |
+| Unique login identifier | Account/identifier already taken | Business response per policy |
+| Foreign key | Account/credential/reset token no longer valid | Roll back and check race |
+| Check constraint | Invalid version/cost/field | Usually a bug or anomalous data; alert |
+| Not-null | Missing mandatory field | Code/schema bug; do not retry |
+| Unique idempotency key | Operation already processed or in flight | Look up operation state |
 
-Không bắt mọi IntegrityError rồi trả “email đã tồn tại”; làm vậy có thể che corruption hoặc lỗi constraint khác.
+Never catch every `IntegrityError` and return "email already exists"; doing so masks corruption or other constraint bugs.
 
-### 8.3. SQLSTATE/vendor code
+### 8.3. SQLSTATE/Vendor Codes
 
-Ứng dụng nên map lỗi theo mã SQLSTATE hoặc error code của driver/DB vendor, không phân tích chuỗi message tự do. Tên exception và code cụ thể thay đổi theo driver. Log chỉ ghi category/code đã allowlist; không ghi full SQL statement có bind values.
+Applications should map errors using SQLSTATE or DB vendor/driver error codes, not fragile substring matches on free-form messages. Exact exception names and codes vary by driver. Logs should emit only allowlisted categories/codes; never log full SQL statements containing bind values.
 
-## 9. CAS: bảo vệ rehash khỏi password reset đồng thời
+## 9. CAS: Protecting Rehashes Against Concurrent Password Resets
 
-Một request login đọc verifier cũ và xác minh thành công. Trong lúc đó, request reset đổi password và tăng secret version. Nếu login request sau đó update chỉ theo account ID, hash cũ có thể ghi đè hash mới.
+A login request reads an old verifier and verifies successfully. Meanwhile, a reset request changes the password and increments the secret version. If the login request later updates strictly by `account_id`, the old hash could overwrite the new one.
 
-### 9.1. Race minh họa
+### 9.1. Illustrative Race
 
 ~~~text
-T1: Login A đọc verifier V1, secret_version=7, hash_revision=20.
-T2: Login A verify password cũ thành công.
-T3: Reset B ghi verifier V2, secret_version=8, hash_revision=21.
-T4: Login A rehash password cũ và UPDATE theo account_id.
-T5: Verifier V1-derived có thể ghi đè V2 nếu không có CAS.
+T1: Login A reads verifier V1, secret_version=7, hash_revision=20.
+T2: Login A verifies old password successfully.
+T3: Reset B writes verifier V2, secret_version=8, hash_revision=21.
+T4: Login A rehashes old password and executes UPDATE by account_id.
+T5: V1-derived verifier could overwrite V2 without CAS.
 ~~~
 
-### 9.2. Update có điều kiện
+### 9.2. Conditional Update
 
 ~~~sql
 UPDATE password_credentials
@@ -291,39 +291,39 @@ WHERE account_id = :account_id
 RETURNING hash_revision, password_secret_version;
 ~~~
 
-Nếu không có hàng được cập nhật, không retry bằng câu lệnh không điều kiện. Đọc lại trạng thái từ nguồn có consistency phù hợp; nếu password secret đã thay, kết quả verify trước đó không còn đủ để cấp session.
+If zero rows are updated, never retry with an unconditional update. Re-read state from a consistent source; if the password secret changed, the prior verification is no longer valid for issuing a session.
 
-### 9.3. DB failure trong CAS
+### 9.3. DB Failures During CAS
 
-| Kết quả CAS | Diễn giải | Hành vi |
+| CAS Outcome | Interpretation | Behavior |
 | --- | --- | --- |
-| Một hàng cập nhật | Rehash đã ghi thành công | Tiếp tục kiểm tra account/MFA/session policy |
-| Không hàng nào | Có concurrent update hoặc điều kiện không còn đúng | Đọc lại state; không ghi đè |
-| Deadlock/serialization | Transaction bị rollback | Retry bounded nếu request deadline cho phép |
-| Connection lost trước commit | Có thể rollback hoặc chưa rõ | Xác minh operation state |
-| Commit acknowledgment mất | Có thể đã commit | Không lặp update mù; đọc revision/operation state |
-| DB unavailable khi kiểm tra version | Không biết credential hiện hành | Không cấp session dựa trên snapshot cũ |
+| One row updated | Rehash committed cleanly | Continue account/MFA/session checks |
+| Zero rows | Concurrent update or condition unmet | Re-read state; never overwrite |
+| Deadlock/serialization | Transaction rolled back | Bounded retry if request deadline permits |
+| Connection lost before commit | Likely rolled back or unknown | Verify operation state |
+| Lost commit acknowledgment | May have committed | Never blindly repeat update; read revision/operation state |
+| DB unavailable during version check | Current credential unknown | Issue no session from stale snapshot |
 
-Rehash chỉ thay verifier, salt/cost và hash revision; không đổi password_changed_at hoặc password_secret_version nếu người dùng không đổi secret.
+Rehashing changes only the verifier, salt/cost, and hash revision; it must not alter `password_changed_at` or `password_secret_version` when the user did not change secrets.
 
-## 10. Password change/reset: cập nhật nguyên tử
+## 10. Password Change/Reset: Atomic Updates
 
-Password change/reset phải cập nhật các trạng thái liên quan theo một transaction hoặc cơ chế nhất quán tương đương:
+Password changes/resets must update all related states in a single transaction or equivalent consistency mechanism:
 
-- Verifier mới với salt mới.
-- Scheme/input policy/pepper key ID mới.
-- password_secret_version tăng.
-- hash_revision tăng.
-- password_changed_at và hash_updated_at.
-- Reset token được đánh dấu đã dùng hoặc bị thu hồi.
-- Sự kiện bảo mật/outbox tương ứng.
+- New verifier with fresh salt.
+- New scheme/input policy/pepper key ID.
+- Increment `password_secret_version`.
+- Increment `hash_revision`.
+- Update `password_changed_at` and `hash_updated_at`.
+- Mark reset token used or revoked.
+- Write corresponding security/outbox event.
 
-### 10.1. Transaction mẫu
+### 10.1. Sample Transaction
 
 ~~~sql
 BEGIN;
 
--- Token phải còn hạn, đúng purpose và chưa được tiêu thụ.
+-- Token must be unexpired, match purpose, and be unconsumed.
 UPDATE password_reset_tokens
 SET used_at = :now
 WHERE token_id = :token_id
@@ -334,7 +334,7 @@ WHERE token_id = :token_id
   AND expires_at > :now
 RETURNING token_id;
 
--- Chỉ tiếp tục nếu đúng một token được tiêu thụ.
+-- Proceed only if exactly one token was consumed.
 UPDATE password_credentials
 SET verifier = :new_verifier,
     scheme_id = :scheme_id,
@@ -349,46 +349,46 @@ WHERE account_id = :account_id
   AND password_secret_version = :expected_secret_version
 RETURNING password_secret_version;
 
--- Ghi outbox event trong cùng transaction.
+-- Write outbox event in the same transaction.
 INSERT INTO auth_outbox (event_id, event_type, account_id, created_at)
 VALUES (:event_id, 'password.reset.completed', :account_id, :now);
 
 COMMIT;
 ~~~
 
-Đây là SQL minh họa; ứng dụng phải kiểm tra số hàng trả về ở **mọi bước**. Nếu token update hoặc credential update không trả đúng một hàng, rollback toàn transaction. Cần xác thực quyền sử dụng token và ràng buộc account/purpose trước khi commit.
+This SQL is illustrative; the application must verify affected row counts at **every step**. If either the token update or credential update fails to return exactly one row, roll back the entire transaction. Validate token authorization and account/purpose bindings before committing.
 
-### 10.2. KDF ở ngoài transaction
+### 10.2. Running KDF Outside the Transaction
 
-Hash password mới bằng KDF trước khi mở transaction, sau khi request đã vượt qua kiểm tra quyền và policy cần thiết. Việc này tránh giữ lock trong lúc KDF chạy. Tuy nhiên, transaction phải kiểm tra lại token và expected secret version; nếu trạng thái thay đổi trong lúc hash, rollback và bỏ verifier vừa tạo.
+Hash the new password via KDF before opening the transaction, once authorization and policy checks pass. This avoids holding locks during KDF execution. However, the transaction must recheck the token and expected secret version; if state changed while hashing, roll back and discard the generated verifier.
 
-Không lưu plaintext password vào DB hoặc outbox. Nếu transaction rollback, verifier mới chưa được sử dụng và có thể bỏ; không cần queue password để thử lại sau.
+Never store plaintext passwords in the DB or outbox. On rollback, discard the unused new verifier; never queue passwords to retry later.
 
-### 10.3. Reset token đồng thời
+### 10.3. Concurrent Reset Tokens
 
-Hai request cùng dùng một token phải không thể cùng tiêu thụ thành công. Conditional update với điều kiện used_at IS NULL và transaction giúp chỉ một request thắng. Request còn lại thấy 0 row hoặc conflict và trả public error trung lập.
+Two requests presenting the same token must never both succeed. Conditional updates requiring `used_at IS NULL` inside a transaction ensure only one wins. The losing request sees zero rows or a conflict and returns a neutral public error.
 
-Không dựa vào kiểm tra token ở cache rồi mới update DB không điều kiện. Cache có thể stale và hai request có thể cùng thấy token chưa dùng.
+Never check a token in cache and then issue an unconditional DB update. Caches can be stale, letting two requests both observe an unused token.
 
-## 11. Ambiguous commit và idempotency
+## 11. Ambiguous Commits and Idempotency
 
-Đây là lỗi đặc biệt quan trọng: ứng dụng gửi COMMIT, database commit thành công, nhưng kết nối bị đứt trước khi client nhận được acknowledgment. Ứng dụng không thể kết luận transaction đã rollback.
+This failure mode is particularly critical: the application sends `COMMIT`, the database commits successfully, yet the connection drops before the client receives the acknowledgment. The application cannot assume the transaction rolled back.
 
-### 11.1. Vì sao retry mù nguy hiểm?
+### 11.1. Why Blind Retries Are Dangerous
 
-Nếu client gửi lại password reset:
+If the client resends a password reset:
 
-- Reset token có thể đã được dùng.
-- Verifier mới có thể đã được lưu.
-- password_secret_version có thể đã tăng.
-- Outbox event có thể đã được tạo.
-- Notification có thể đã được gửi hoặc đang chờ worker.
+- The reset token may already be marked used.
+- The new verifier may already be stored.
+- `password_secret_version` may already have incremented.
+- The outbox event may already exist.
+- Notifications may already be sent or queued for workers.
 
-Retry mù có thể tạo event trùng, trả lỗi dù thao tác đã thành công hoặc ghi đè một lần đổi password mới hơn.
+Blind retries can generate duplicate events, return errors even though the operation succeeded, or overwrite a newer password change.
 
-### 11.2. Operation ID/idempotency key
+### 11.2. Operation IDs / Idempotency Keys
 
-Với thao tác nhạy cảm, có thể dùng operation ID ngẫu nhiên, duy nhất và được ràng buộc với account/action. Lưu operation state trong cùng transaction:
+For sensitive mutations, use a unique random operation ID bound to the account/action. Save operation state inside the same transaction:
 
 ~~~sql
 CREATE TABLE auth_operations (
@@ -401,180 +401,180 @@ CREATE TABLE auth_operations (
 );
 ~~~
 
-Schema chỉ minh họa. Không lưu password hoặc reset token rõ trong operation record. Nếu operation ID do client cung cấp, cần xác thực định dạng/entropy và ràng buộc nó với đúng account, action và request context.
+Schema is illustrative. Never store plaintext passwords or reset tokens in operation records. If clients supply operation IDs, validate format/entropy and bind them strictly to the right account, action, and request context.
 
-Sau commit acknowledgment bị mất, server có thể đọc operation state bằng ID để biết thao tác đã hoàn tất hay chưa. Nếu không thể xác minh kết quả vì DB vẫn unavailable, trả trạng thái chưa xác định/tạm thời và không tự thực hiện lại mutation.
+After a lost commit acknowledgment, the server can query operation state by ID to determine whether the mutation finished. If the DB remains unreachable and the outcome cannot be verified, return an indeterminate/temporary state rather than re-running the mutation.
 
-### 11.3. Không nhầm idempotency với cho phép dùng token nhiều lần
+### 11.3. Do Not Confuse Idempotency with Multi-Use Tokens
 
-Idempotency cho phép cùng một operation được nhận diện và trả lại kết quả đã ghi; nó không có nghĩa reset token được tiêu thụ nhiều lần hoặc password change được áp dụng lại. One-time token vẫn chỉ có một lần chuyển trạng thái hợp lệ.
+Idempotency lets the server recognize the exact same operation and return its recorded result; it does not mean a reset token can be consumed multiple times or a password change re-applied. One-time tokens still allow strictly one valid state transition.
 
-## 12. Transactional outbox và side effects
+## 12. Transactional Outbox and Side Effects
 
-Password reset thường cần phát sự kiện để:
+Password resets often emit events to:
 
-- Thu hồi session/refresh token.
-- Gửi email thông báo đổi mật khẩu.
-- Ghi audit.
-- Cập nhật cache/authorization epoch.
+- Revoke sessions/refresh tokens.
+- Send password-changed notification emails.
+- Record audits.
+- Update caches/authorization epochs.
 
-Nếu DB commit thành công nhưng publish message thất bại, các dịch vụ khác có thể không biết password đã đổi. Nếu publish trước commit rồi transaction rollback, event có thể báo một thay đổi chưa từng xảy ra.
+If the DB commits yet message publishing fails, downstream services may remain unaware the password changed. If messages publish before commit and the transaction rolls back, events announce changes that never happened.
 
-Transactional outbox ghi event metadata trong cùng transaction với credential update; worker gửi sau commit. Consumer cần idempotent theo event ID vì message có thể được gửi lại.
+A transactional outbox writes event metadata in the same transaction as the credential update; workers publish post-commit. Consumers must be idempotent by event ID because messages may be redelivered.
 
-**Không đưa password, verifier, reset token, OTP hoặc pepper vào payload outbox.** Chỉ đưa account reference, event ID, event type, version và timestamp cần thiết.
+**Never include passwords, verifiers, reset tokens, OTPs, or peppers in outbox payloads.** Include only account reference, event ID, event type, version, and needed timestamps.
 
-### 12.1. Outbox worker gặp database failure
+### 12.1. Outbox Worker Facing Database Failures
 
-- Nếu đọc outbox thất bại, không tự tạo event thay thế bằng dữ liệu phỏng đoán.
-- Nếu publish thành công nhưng đánh dấu delivered thất bại, event có thể được gửi lại; consumer phải deduplicate.
-- Nếu transaction đánh dấu delivered commit nhưng acknowledgment mất, đọc lại state theo event ID.
-- Không xóa event ngay khi gửi nếu retention/audit policy cần giữ.
+- If reading the outbox fails, never synthesize replacement events from guesswork.
+- If publishing succeeds yet marking delivered fails, events may redeliver; consumers must deduplicate.
+- If the commit marking delivery loses its acknowledgment, re-read state by event ID.
+- Do not immediately purge delivered events if retention/audit policies require keeping them.
 
-## 13. Database errors và public error messages
+## 13. Database Errors and Public Error Messages
 
-Client không nên nhận hostname, tên schema, SQL, stack trace, tên bảng credential hoặc raw driver exception.
+Clients must never receive hostnames, schema names, SQL, stack traces, credential table names, or raw driver exceptions.
 
-| Internal reason | Public behavior thường phù hợp |
+| Internal Reason | Typically Appropriate Public Behavior |
 | --- | --- |
-| Connection unavailable | HTTP 503 SERVICE_TEMPORARILY_UNAVAILABLE |
-| Pool/queue capacity exhausted | HTTP 429 hoặc 503 theo API policy |
-| Query timeout | Lỗi tạm thời, không nói password sai |
-| Deadlock/serialization retry exhausted | Lỗi tạm thời |
-| Malformed verifier | Response không tiết lộ account/format; audit nội bộ và recovery |
-| Unique registration conflict | Response theo chính sách đăng ký chống enumeration |
-| Reset token invalid/used/expired | Thông điệp chung “liên kết không hợp lệ hoặc đã hết hạn” |
-| Ambiguous commit | Không khẳng định thất bại/thành công nếu chưa xác minh |
+| Connection unavailable | HTTP 503 `SERVICE_TEMPORARILY_UNAVAILABLE` |
+| Pool/queue capacity exhausted | HTTP 429 or 503 per API policy |
+| Query timeout | Temporary error, never claim wrong password |
+| Deadlock/serialization retries exhausted | Temporary error |
+| Malformed verifier | Response revealing no account/format; internal audit and recovery |
+| Unique registration conflict | Response per anti-enumeration signup policy |
+| Invalid/used/expired reset token | Generic message "link is invalid or has expired" |
+| Ambiguous commit | Neither confirm failure nor success until verified |
 
-### 13.1. Không gộp mọi DB error thành wrong password
+### 13.1. Never Collapse All DB Errors into Wrong Password
 
-Nếu DB unavailable mà API trả lỗi INVALID_CREDENTIALS, người dùng có thể đổi password không cần thiết và support khó phân biệt outage. Audit nội bộ phải phân biệt db_unavailable, query_timeout, deadlock_retry_exhausted, ambiguous_commit và password_mismatch.
+If the DB is unavailable and the API returns `INVALID_CREDENTIALS`, users may needlessly change passwords and support cannot distinguish outages. Internal audits must separate `db_unavailable`, `query_timeout`, `deadlock_retry_exhausted`, `ambiguous_commit`, and `password_mismatch`.
 
-Ở pha chưa xác thực, không tiết lộ account tồn tại hoặc trạng thái credential. Public message có thể trung lập nhưng trạng thái tạm thời phải phản ánh khả năng dịch vụ xử lý request.
+In unauthenticated phases, never disclose account existence or credential status. Public messages stay neutral, yet temporary failures must reflect service availability.
 
-### 13.2. Không log dữ liệu xác thực
+### 13.2. Never Log Authentication Data
 
-Không ghi:
+Never log:
 
-- Password ứng viên, password mới, password confirmation.
-- PHC/MCF verifier, salt+digest bundle hoặc hash lịch sử đầy đủ.
-- Reset token, OTP/TOTP, recovery code, session cookie, Authorization header.
-- Pepper, KMS credentials hoặc secret path chứa thông tin nhạy cảm.
-- SQL bind values hoặc toàn bộ request body.
+- Candidate passwords, new passwords, password confirmations.
+- PHC/MCF verifiers, salt+digest bundles, or full historical hashes.
+- Reset tokens, OTP/TOTPs, recovery codes, session cookies, `Authorization` headers.
+- Peppers, KMS credentials, or secret paths leaking sensitive details.
+- SQL bind values or full request bodies.
 
-Log theo allowlist: request ID do server tạo, operation ID, event type, SQLSTATE/category, query name đã định danh, duration bucket, retry count, app version và kết quả transaction. Không dùng email hoặc account ID làm metrics label.
+Log only allowlisted fields: server-generated request ID, operation ID, event type, SQLSTATE/category, named query identifier, duration bucket, retry count, app version, and transaction outcome. Never use emails or account IDs as metric labels.
 
-## 14. Retry policy và circuit breaker
+## 14. Retry Policies and Circuit Breakers
 
-### 14.1. Retry có giới hạn
+### 14.1. Bounded Retries
 
-Một retry policy cần:
+A retry policy must:
 
-- Chỉ retry các lỗi đã phân loại là transient.
-- Giới hạn số lần và tổng thời gian.
-- Exponential backoff có jitter.
-- Tôn trọng request deadline.
-- Không retry đồng thời ở mọi tầng mà không có budget chung.
-- Không retry KDF chỉ vì DB query thất bại sau KDF.
-- Không retry mutation khi commit outcome chưa rõ.
+- Retry only classified transient failures.
+- Cap attempt counts and total elapsed duration.
+- Use exponential backoff with jitter.
+- Respect request deadlines.
+- Avoid simultaneous uncoordinated retries across every layer without a shared budget.
+- Never re-run the KDF merely because a post-KDF DB query failed.
+- Never retry mutations on ambiguous commit outcomes.
 
-### 14.2. Circuit breaker
+### 14.2. Circuit Breakers
 
-Khi DB liên tục lỗi, circuit breaker có thể tạm ngăn request mới gọi dependency để tránh tạo thêm connection storm. Trong trạng thái open/half-open:
+When the DB fails persistently, a circuit breaker can temporarily shed new requests to prevent connection storms. In open/half-open states:
 
-- Login không được bypass database nếu cần kiểm tra credential/current version.
-- Không xác minh bằng stale cache trừ khi consistency contract cho phép rõ ràng.
-- Chỉ một lượng nhỏ probe được đi qua ở half-open.
-- Circuit breaker không thay health monitoring hoặc database recovery.
+- Logins must never bypass the database when current credential/version checks are required.
+- Never authenticate from stale caches unless an explicit consistency contract allows it.
+- Permit only small probes in half-open state.
+- Circuit breakers do not replace health monitoring or database recovery.
 
-### 14.3. Retry KDF và retry DB là hai việc khác nhau
+### 14.3. KDF Retries vs. DB Retries
 
-Nếu password verify thành công nhưng rehash DB update deadlock, có thể retry **transaction CAS** sau rollback mà không cần chạy lại KDF. Giữ verifier mới trong memory của request trong thời gian retry có giới hạn; không ghi password vào queue. Nếu request deadline hết hoặc trạng thái credential không còn xác minh được, dừng và không cấp session stale.
+If password verification succeeds yet the rehash DB update deadlocks, you may retry **the CAS transaction** post-rollback without re-running the KDF. Keep the new verifier in request memory during the bounded retry window; never persist passwords to queues. If the request deadline expires or credential state can no longer be verified, stop and issue no stale session.
 
-## 15. Test database failures theo từng luồng nghiệp vụ
+## 15. Testing Database Failures by Business Flow
 
 ### 15.1. Login
 
-- DB unavailable trước account lookup: không chạy KDF, không cấp session.
-- DB timeout khi đọc credential: không dùng verifier cache stale.
-- DB unavailable sau KDF verify nhưng trước current-version check: không cấp session nếu không có nguồn consistency khác đã được chứng minh.
-- DB lỗi khi rehash: không ghi đè hash; quyết định cấp session chỉ sau khi trạng thái credential hiện hành được xác minh.
-- Replica lag sau password reset: password cũ không được chấp nhận.
+- DB unavailable before account lookup: no KDF run, no session issued.
+- DB timeout reading credential: never use stale verifier cache.
+- DB unavailable after KDF verify but before current-version check: issue no session without another proven consistency source.
+- DB failure during rehash: never overwrite hash; issue session only after confirming current credential state.
+- Replica lag after password reset: old password must not be accepted.
 
 ### 15.2. Registration
 
-- DB unavailable trước insert: không tạo account/credential một phần.
-- Unique conflict: chỉ một account được tạo; response tuân policy enumeration.
-- Commit acknowledgment mất: reconcile bằng operation ID/unique identity; không tạo account thứ hai.
-- Hash đã tạo nhưng transaction rollback: verifier không bị lưu vào account khác; không log password.
+- DB unavailable before insert: no partial account/credential created.
+- Unique conflict: at most one account created; response obeys enumeration policy.
+- Lost commit acknowledgment: reconcile via operation ID/unique identity; never create a second account.
+- Hash computed yet transaction rolled back: verifier never attached to another account; password never logged.
 
-### 15.3. Password change/reset
+### 15.3. Password Change/Reset
 
-- DB lỗi trước token consume: token vẫn chưa bị dùng.
-- DB lỗi sau token update nhưng trước credential update: transaction rollback cả hai.
-- DB lỗi sau credential update nhưng trước outbox insert: transaction rollback cả ba.
-- Commit acknowledgment mất: kiểm tra operation state; không consume token lần nữa.
-- Hai request reset cùng token: chỉ một request thành công.
-- Password change cạnh tranh với rehash: rehash CAS không ghi đè password mới.
+- DB failure before token consumption: token remains unused.
+- DB failure after token update before credential update: transaction rolls back both.
+- DB failure after credential update before outbox insert: transaction rolls back all three.
+- Lost commit acknowledgment: inspect operation state; never consume token twice.
+- Two reset requests with same token: at most one succeeds.
+- Password change racing with rehash: rehash CAS never overwrites new password.
 
-### 15.4. Session/revocation
+### 15.4. Sessions/Revocation
 
-- DB lỗi khi ghi session: không trả success nếu session không được tạo theo contract.
-- DB lỗi khi revoke session sau password reset: không mở lại session cũ; dùng epoch/revocation mechanism đáng tin.
-- Outbox publish lặp: consumer deduplicate theo event ID.
-- Session store unavailable: không fallback sang session không được xác minh.
+- DB failure writing session: never return success without a persisted session per contract.
+- DB failure revoking sessions after password reset: never reopen old sessions; enforce reliable epoch/revocation mechanisms.
+- Duplicate outbox publishes: consumers deduplicate by event ID.
+- Session store unavailable: never fall back to unverified sessions.
 
-## 16. Fault injection và test harness
+## 16. Fault Injection and Test Harnesses
 
-Functional tests cần chạy với database engine/driver gần production. Mock có thể xác minh mapping exception, nhưng không tái tạo đầy đủ lock, isolation, commit ambiguity, failover hoặc pool behavior.
+Functional tests should run against a production-like database engine/driver. Mocks can verify exception mapping, yet fail to reproduce real locking, isolation, commit ambiguity, failover, or pool behavior.
 
-### 16.1. Các điểm tiêm lỗi
+### 16.1. Fault-Injection Points
 
-| Điểm | Cách mô phỏng | Điều cần quan sát |
+| Point | Simulation Method | What to Observe |
 | --- | --- | --- |
-| Trước connect | Chặn route/port hoặc tắt DB test | Không có query/KDF/session |
-| Pool acquisition | Chiếm hết connection test | Timeout có giới hạn, pool không rò |
-| Trước query | Proxy trả lỗi kết nối | Transaction cleanup |
-| Trong query | Statement delay/kill connection | Timeout/rollback |
-| Sau read trước KDF | Ngắt DB rồi chạy test flow | Không dùng stale state để cấp session |
-| Sau verify trước CAS | Inject DB unavailable | Không ghi hash và không cấp session stale |
-| Sau UPDATE trước COMMIT | Kill connection/rollback transaction | Mutation không tồn tại nếu rollback được xác nhận |
-| Trong COMMIT acknowledgment | Proxy drop response | Kết quả ambiguous được reconcile |
-| Trong outbox publish | Broker unavailable | Outbox còn pending, không mất event |
-| Sau publish trước mark delivered | Worker crash | Duplicate event được consumer xử lý idempotent |
-| Replica lag | Delay replication | Stale credential bị phát hiện |
-| Failover | Promote standby trong test | Reconnect và consistency được xác minh |
+| Before connect | Block route/port or stop test DB | No query/KDF/session |
+| Pool acquisition | Exhaust all test connections | Bounded timeout, no pool leak |
+| Before query | Proxy returns connection error | Transaction cleanup |
+| Mid-query | Statement delay/kill connection | Timeout/rollback |
+| After read before KDF | Drop DB then run flow | Never use stale state to issue session |
+| After verify before CAS | Inject DB unavailable | Neither writes hash nor issues stale session |
+| After UPDATE before COMMIT | Kill connection/roll back tx | Mutation absent once rollback confirmed |
+| During COMMIT acknowledgment | Proxy drops response | Ambiguous outcome reconciled |
+| During outbox publish | Broker unavailable | Outbox stays pending, no dropped event |
+| After publish before mark delivered | Crash worker | Duplicate event handled idempotently |
+| Replica lag | Delay replication | Stale credential detected |
+| Failover | Promote standby in test | Reconnect and consistency verified |
 
-Không dùng fault injection trên production khi chưa có kế hoạch, phạm vi và quyền phù hợp. Dùng database riêng, account synthetic và giới hạn tải.
+Never run fault injection in production without an approved plan, scope, and authorization. Use isolated databases, synthetic accounts, and capped load.
 
-### 16.2. Kiểm tra transaction rollback
+### 16.2. Verifying Transaction Rollbacks
 
-Với test password reset, tạo fixture account và token synthetic. Tiêm lỗi sau từng câu lệnh trong transaction rồi kiểm tra:
+For password-reset tests, create synthetic accounts and tokens. Inject failures after each statement inside the transaction and verify:
 
-1. Verifier cũ vẫn nguyên nếu transaction rollback.
-2. Secret version không tăng một phần.
-3. Reset token không bị đánh dấu dùng nếu password update không commit.
-4. Outbox event không tồn tại nếu credential transaction rollback.
-5. Không có email/webhook thật được gửi.
+1. Old verifier remains intact when transaction rolls back.
+2. Secret version does not partially increment.
+3. Reset token is not marked used if password update did not commit.
+4. No outbox event exists if credential transaction rolled back.
+5. No real email/webhook was dispatched.
 
-### 16.3. Kiểm tra log và response
+### 16.3. Checking Logs and Responses
 
-Đưa các marker giả vào password, token và test verifier, sau đó xác nhận marker không xuất hiện trong:
+Inject synthetic markers into passwords, tokens, and test verifiers, then confirm markers never appear in:
 
-- HTTP body/header.
-- Application log.
-- Database query log.
-- APM/tracing span.
-- Metrics label.
-- Error reporting và dead-letter queue.
+- HTTP bodies/headers.
+- Application logs.
+- Database query logs.
+- APM/tracing spans.
+- Metric labels.
+- Error reports and dead-letter queues.
 
-Chỉ dùng secret giả. Không dùng password người dùng hoặc hash production làm marker.
+Use synthetic secrets strictly. Never use real user passwords or production hashes as markers.
 
-## 17. Ví dụ Python: transaction và error mapping
+## 17. Python Example: Transactions and Error Mapping
 
-Ví dụ dưới đây là pseudocode theo phong cách DB-API. Tên exception cụ thể cần map theo driver (psycopg, asyncpg, SQLAlchemy hoặc driver khác). Không nên copy nguyên class names giữa các thư viện.
+The following is DB-API-style pseudocode. Specific exception classes must be mapped for your exact driver (`psycopg`, `asyncpg`, SQLAlchemy, etc.). Never copy class names blindly across libraries.
 
-### 17.1. Map DB errors sang category nội bộ
+### 17.1. Mapping DB Errors to Internal Categories
 
 ~~~python
 from enum import Enum
@@ -593,8 +593,8 @@ class DbFailure(Enum):
 
 
 def classify_db_error(exc) -> DbFailure:
-    # Pseudocode: production phải dùng SQLSTATE/vendor code
-    # và loại exception đã được driver xác định.
+    # Pseudocode: production must use SQLSTATE/vendor codes
+    # and driver-specific exception types.
     sqlstate = getattr(exc, "sqlstate", None)
     if sqlstate in {"40001"}:
         return DbFailure.SERIALIZATION
@@ -609,16 +609,16 @@ def classify_db_error(exc) -> DbFailure:
     return DbFailure.UNKNOWN
 ~~~
 
-Đây là mapping minh họa cho một họ SQLSTATE phổ biến; cần kiểm tra tài liệu DB vendor/driver thực tế. Không phân loại bằng cách tìm từ “timeout” trong chuỗi exception vì message có thể thay đổi theo locale/version.
+This illustrates mapping for a common SQLSTATE family; check your actual DB vendor/driver docs. Never classify by searching for `"timeout"` inside exception strings, as messages change across locales and versions.
 
-### 17.2. Transaction ngắn cho CAS rehash
+### 17.2. Short Transaction for CAS Rehash
 
 ~~~python
 def persist_rehash(conn, *, account_id, previous_hash,
                    observed_revision, observed_secret_version,
                    new_hash, new_scheme, now):
-    # KDF đã chạy xong trước khi gọi hàm này.
-    # Transaction chỉ giữ trong thời gian update ngắn.
+    # KDF already finished before calling this function.
+    # Transaction is held only for the brief update.
     try:
         with conn.transaction():
             row = conn.execute(
@@ -647,14 +647,14 @@ def persist_rehash(conn, *, account_id, previous_hash,
             ).fetchone()
             return row
     except Exception:
-        # Caller phân loại exception theo driver.
-        # Không log SQL parameters, previous_hash hoặc new_hash.
+        # Caller classifies exception per driver.
+        # Never log SQL parameters, previous_hash, or new_hash.
         raise
 ~~~
 
-Ví dụ minh họa transaction context manager; API thật của connection/driver có thể khác. previous_hash và new_hash là dữ liệu nhạy cảm: chỉ dùng trong process có quyền, không đưa vào log hoặc exception. Nếu row là None, CAS không thành công; caller phải đọc lại trạng thái và không cấp session dựa trên credential cũ.
+This illustrates a transaction context manager; real connection/driver APIs may differ. `previous_hash` and `new_hash` are sensitive: handle only in authorized processes and never expose in logs or exceptions. If `row` is `None`, CAS failed; the caller must re-read state and issue no session off stale credentials.
 
-### 17.3. Public error mapping
+### 17.3. Public Error Mapping
 
 ~~~python
 from dataclasses import dataclass
@@ -670,169 +670,169 @@ class PublicError:
 DB_TEMPORARY = PublicError(
     503,
     "SERVICE_TEMPORARILY_UNAVAILABLE",
-    "Dịch vụ tạm thời không thể xử lý yêu cầu. Vui lòng thử lại sau.",
+    "The service is temporarily unable to process the request. Please try again later.",
 )
 
 
 def public_error_for_db_failure(reason: DbFailure) -> PublicError:
-    # Không trả SQLSTATE, table, host, driver message hoặc stack trace.
+    # Never return SQLSTATE, table, host, driver message, or stack trace.
     return DB_TEMPORARY
 ~~~
 
-Trong thực tế, có thể dùng 429 cho admission/rate limit và 503 cho dependency outage. Không dùng cùng một public error để làm mất thông tin nội bộ: audit phải ghi category DB đã phân loại.
+In practice, 429 may be used for admission/rate limits and 503 for dependency outages. Never let a shared public error hide internal diagnostics: audits must log the classified DB category.
 
-## 18. Bộ kiểm thử chức năng database failure
+## 18. Database Failure Functional Test Suite
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| DBF-01 | Database unavailable trước account lookup | Không chạy KDF, không cấp session |
-| DBF-02 | Connection pool exhausted | Timeout bounded, không tạo queue vô hạn |
-| DBF-03 | Connection reset khi query credential | Không dùng record thiếu/partial |
-| DBF-04 | Query credential timeout | Không xác thực bằng cache stale |
-| DBF-05 | DB unavailable sau verify trước version check | Không cấp session nếu chưa chứng minh state hiện hành |
-| DBF-06 | Password mismatch khi DB hoạt động | Public invalid credentials, audit mismatch |
-| DBF-07 | Verifier malformed | Fail closed, audit corruption, không fallback yếu |
-| DBF-08 | KDF cost metadata ngoài allowlist | Không chạy KDF |
-| DBF-09 | Deadlock trong CAS rehash | Rollback và retry bounded nếu còn deadline |
-| DBF-10 | Serialization failure trong reset | Retry toàn transaction, token semantics giữ nguyên |
-| DBF-11 | Unique conflict khi registration đồng thời | Chỉ một account/credential được tạo |
-| DBF-12 | Foreign key conflict khi account bị xóa đồng thời | Không tạo credential orphan |
-| DBF-13 | Check constraint failure | Không retry mù; alert nội bộ |
-| DBF-14 | Password reset token update thành công nhưng credential update lỗi | Toàn transaction rollback |
-| DBF-15 | Credential update thành công nhưng outbox insert lỗi | Toàn transaction rollback |
-| DBF-16 | Connection mất trước COMMIT | Transaction outcome được xác minh |
-| DBF-17 | Commit thành công nhưng acknowledgment mất | Không retry mutation mù; reconcile operation ID |
-| DBF-18 | Hai request tiêu thụ cùng reset token | Chỉ một request thành công |
-| DBF-19 | Reset token hết hạn trong lúc transaction chờ lock | Token không được tiêu thụ |
-| DBF-20 | Rehash chạy đồng thời password reset | CAS không ghi đè verifier mới |
-| DBF-21 | CAS update trả 0 row | Đọc lại state; không cấp session stale |
-| DBF-22 | DB unavailable khi kiểm tra secret version | Fail closed theo consistency policy |
-| DBF-23 | Replica lag sau password change | Password cũ không được chấp nhận |
-| DBF-24 | Primary failover trong login | Reconnect và kiểm tra credential hiện hành |
-| DBF-25 | Pool tái sử dụng connection đã aborted | Connection được rollback/loại khỏi pool |
-| DBF-26 | DB disk full/read-only khi ghi password | Không báo thành công, không tạo session sai |
-| DBF-27 | Outbox publish lỗi sau credential commit | Event vẫn pending để xử lý lại |
-| DBF-28 | Outbox publish thành công nhưng mark delivered lỗi | Duplicate event được consumer deduplicate |
-| DBF-29 | DB lỗi khi ghi session | Không trả session token không có state tương ứng |
-| DBF-30 | DB lỗi khi revoke session | Không làm session cũ sống lại; epoch/revocation path được áp dụng |
-| DBF-31 | Driver exception chứa SQL bind values | Không rò trong log/response |
-| DBF-32 | SQL injection payload ở định danh | Parameterized query, không đổi cấu trúc SQL |
-| DBF-33 | Database unavailable trong password reset request | Không khẳng định email đã gửi hoặc token đã tạo |
-| DBF-34 | Retry nhiều tầng cùng lúc | Tổng retry nằm trong budget |
-| DBF-35 | Request timeout khi đang chờ KDF slot | KDF không bắt đầu hoặc slot được giữ đến khi native work kết thúc |
-| DBF-36 | KMS/pepper lỗi đồng thời DB recovery | Không bỏ pepper hoặc cấp login |
-| DBF-37 | MFA chưa hoàn tất khi DB session write lỗi | Không cấp full session |
-| DBF-38 | Log/trace/metrics trong mọi fault case | Không có password, verifier, pepper, OTP hoặc token |
-| DBF-39 | Restore DB snapshot cũ | Credential/session/reset revocation sau backup được replay |
-| DBF-40 | DB phục hồi sau outage | Pool, circuit breaker và login flow phục hồi không cần downgrade KDF |
+| DBF-01 | Database unavailable before account lookup | No KDF run, no session issued |
+| DBF-02 | Connection pool exhausted | Bounded timeout, no unbounded queue |
+| DBF-03 | Connection reset during credential query | Never use partial/incomplete record |
+| DBF-04 | Credential query timeout | Never authenticate via stale cache |
+| DBF-05 | DB unavailable post-verify before version check | No session unless current state proven |
+| DBF-06 | Password mismatch while DB healthy | Public invalid credentials, audit mismatch |
+| DBF-07 | Malformed verifier | Fail closed, audit corruption, no weak fallback |
+| DBF-08 | KDF cost metadata out of allowlist | Never run KDF |
+| DBF-09 | Deadlock during CAS rehash | Roll back and bounded retry within deadline |
+| DBF-10 | Serialization failure during reset | Retry entire transaction, token semantics preserved |
+| DBF-11 | Unique conflict on concurrent registration | Only one account/credential created |
+| DBF-12 | Foreign key conflict on concurrent account deletion | No orphan credential created |
+| DBF-13 | Check constraint failure | Never retry blindly; internal alert |
+| DBF-14 | Reset token update succeeds yet credential update errors | Entire transaction rolled back |
+| DBF-15 | Credential update succeeds yet outbox insert errors | Entire transaction rolled back |
+| DBF-16 | Connection lost before COMMIT | Transaction outcome verified |
+| DBF-17 | Commit succeeds yet acknowledgment lost | Never retry mutation blindly; reconcile operation ID |
+| DBF-18 | Two requests consume same reset token | At most one succeeds |
+| DBF-19 | Reset token expires while transaction waits for lock | Token not consumed |
+| DBF-20 | Rehash races with password reset | CAS never overwrites new verifier |
+| DBF-21 | CAS update returns 0 rows | Re-read state; no stale session issued |
+| DBF-22 | DB unavailable during secret version check | Fail closed per consistency policy |
+| DBF-23 | Replica lag after password change | Old password never accepted |
+| DBF-24 | Primary failover during login | Reconnect and verify current credential |
+| DBF-25 | Pool reuses aborted connection | Connection rolled back/evicted from pool |
+| DBF-26 | DB disk full/read-only during password write | Never report success, never issue bad session |
+| DBF-27 | Outbox publish fails after credential commit | Event remains pending for retry |
+| DBF-28 | Outbox publish succeeds yet mark delivered fails | Duplicate event deduplicated by consumer |
+| DBF-29 | DB error writing session | Never return session token without persisted state |
+| DBF-30 | DB error revoking sessions | Never revive old sessions; epoch/revocation path enforced |
+| DBF-31 | Driver exception containing SQL bind values | Never leaked in logs/responses |
+| DBF-32 | SQL injection payload in identifier | Parameterized queries, SQL structure unchanged |
+| DBF-33 | Database unavailable during password reset request | Never claim email sent or token created |
+| DBF-34 | Multi-layer retries active simultaneously | Total retries stay within budget |
+| DBF-35 | Request timeout while waiting for KDF slot | KDF does not start or slot held until native work ends |
+| DBF-36 | KMS/pepper error coinciding with DB recovery | Never omit pepper or grant login |
+| DBF-37 | Incomplete MFA when DB session write errors | Never issue full session |
+| DBF-38 | Logs/traces/metrics across all fault cases | Free of passwords, verifiers, peppers, OTPs, or tokens |
+| DBF-39 | Restoring old DB snapshot | Post-backup credential/session/reset revocations replayed |
+| DBF-40 | DB recovers after outage | Pool, circuit breaker, and login recover without KDF downgrade |
 
-### 18.1. Kiểm tra bất biến dữ liệu
+### 18.1. Data Invariant Checks
 
-Sau mỗi fault injection, kiểm tra các bất biến:
+After every fault injection, assert these invariants:
 
-- Một account không có hai password credential hiện hành trái mô hình.
-- Reset token đã dùng không thể dùng lại.
-- Password secret version chỉ tăng khi secret thật sự thay đổi.
-- Hash revision tăng khi verifier được cập nhật.
-- Rehash không sửa password changed timestamp.
-- Password reset và credential update cùng commit hoặc cùng rollback.
-- Không có session được tạo từ credential version cũ.
-- Không có outbox event giả cho transaction đã rollback.
-- Không có plaintext password/verifier/token trong log hoặc test artifacts.
+- No account holds two active password credentials violating the model.
+- Consumed reset tokens cannot be reused.
+- Password secret version increments strictly when the secret actually changes.
+- Hash revision increments when the verifier updates.
+- Rehashes never alter password changed timestamps.
+- Password reset and credential update commit together or roll back together.
+- No session is created from a stale credential version.
+- No phantom outbox event exists for rolled-back transactions.
+- No plaintext passwords/verifiers/tokens exist in logs or test artifacts.
 
-## 19. Case study: database rớt kết nối ngay sau khi verify password
+## 19. Case Study: Database Drops Connection Immediately After Password Verification
 
-Một hệ thống đang dùng Argon2id. Người dùng nhập password đúng. Auth service đọc verifier từ primary, giải phóng connection và chạy verify thành công. Ngay sau đó, database failover; request không thể kiểm tra password secret version hiện tại.
+A system uses Argon2id. A user enters the right password. The auth service reads the verifier from primary, releases the connection, and completes verification. Immediately afterward, the database fails over; the request cannot check the current password secret version.
 
-### 19.1. Cách xử lý sai
+### 19.1. Wrong Handling
 
 ~~~python
-# PHẢN VÍ DỤ — không dùng.
+# ANTI-PATTERN — do not use.
 if hasher.verify(stored_hash, candidate_password):
     try:
         check_current_secret_version(account_id)
     except DatabaseError:
-        pass  # DB đang lỗi, cứ cho đăng nhập
+        pass  # DB is down, allow login anyway
     return create_session(account_id)
 ~~~
 
-Cách này cho phép kết quả verify trên một snapshot cũ trở thành bằng chứng đủ để cấp session. Nếu password vừa bị reset/thu hồi, password cũ có thể được chấp nhận.
+This treats verification against a stale snapshot as sufficient proof to issue a session. If the password was just reset/revoked, the old password could be accepted.
 
-### 19.2. Hành vi đúng
+### 19.2. Correct Behavior
 
-1. Ghi nhận password verification đã thành công trong memory của request, không ghi password vào log.
-2. Thử kiểm tra state/version bằng nguồn consistency đã được thiết kế.
-3. Nếu DB không thể cung cấp state và không có epoch/revocation service độc lập đủ tin cậy, dừng login.
-4. Trả thông báo tạm thời, không nói “password sai”.
-5. Audit credential_state_unavailable hoặc category tương ứng.
-6. Không tạo session, refresh token hoặc pre-auth grant có quyền vượt policy.
-7. Khi DB phục hồi, người dùng có thể thử lại; request cũ không được tiếp tục tự động cấp session.
+1. Hold the successful password verification result in request memory without logging the password.
+2. Attempt to check state/version using the designed consistency source.
+3. If the DB cannot supply state and no trustworthy independent epoch/revocation service exists, halt the login.
+4. Return a temporary error message, never claiming "wrong password".
+5. Audit `credential_state_unavailable` or the matching category.
+6. Create no sessions, refresh tokens, or pre-auth grants exceeding policy.
+7. Once the DB recovers, the user can retry; the old stalled request must never automatically resume issuing a session.
 
-### 19.3. Câu hỏi phân tích
+### 19.3. Analysis Questions
 
-1. Vì sao password verify thành công không đủ để cấp session nếu database lỗi trước version check?
-2. Vì sao KDF nên chạy ngoài DB transaction?
-3. Khác biệt giữa deadlock victim và ambiguous commit là gì?
-4. Tại sao serialization failure cần retry toàn transaction?
-5. Vì sao unique constraint vẫn cần dù đã có pre-check account?
-6. CAS bảo vệ rehash khỏi password reset như thế nào?
-7. Reset token consume và verifier update phải có quan hệ transaction ra sao?
-8. Vì sao không nên retry password reset mù sau khi mất commit acknowledgment?
-9. Transactional outbox giải quyết lỗi publish event nào?
-10. Khi DB unavailable, điều kiện nào cho phép dùng credential cache một cách an toàn?
+1. Why is successful password verification insufficient to issue a session if the DB fails before the version check?
+2. Why should the KDF run outside DB transactions?
+3. What distinguishes a deadlock victim from an ambiguous commit?
+4. Why do serialization failures require retrying the full transaction?
+5. Why are unique constraints still needed despite pre-check queries?
+6. How does CAS protect rehashes from concurrent password resets?
+7. What transactional relationship must reset token consumption and verifier updates share?
+8. Why never blindly retry password resets after losing a commit acknowledgment?
+9. Which event-publishing failures does a transactional outbox solve?
+10. During a DB outage, under what conditions is using a credential cache safe?
 
-## 20. Runbook và checklist phát hành
+## 20. Runbook and Release Checklist
 
-### 20.1. Runbook ngắn khi DB lỗi trong auth
+### 20.1. Short Runbook for DB Failures in Auth
 
-1. Xác định phạm vi: login, registration, reset, rehash, session hay outbox.
-2. Phân loại lỗi bằng SQLSTATE/vendor code, pool/connection/query/commit stage; không đọc raw secret.
-3. Dừng retry không giới hạn và bảo vệ DB bằng pool cap, deadline, circuit breaker.
-4. Không dùng stale cache hoặc bỏ pepper/MFA để giữ login availability.
-5. Kiểm tra transaction outcome; với ambiguous commit, tra operation ID/state trước khi retry.
-6. Kiểm tra credential version, CAS conflict và reset token state.
-7. Đối chiếu session/revocation/epoch và outbox delivery.
-8. Kiểm tra log/trace/query logs không chứa password, verifier hoặc token.
-9. Chạy synthetic smoke tests sau khi DB phục hồi.
-10. Mở lại luồng theo từng bước, theo dõi retry, pool wait, login latency và auth errors.
+1. Identify scope: login, registration, reset, rehash, session, or outbox.
+2. Classify errors via SQLSTATE/vendor code and pool/connection/query/commit stage; never inspect raw secrets.
+3. Halt unbounded retries and shield the DB using pool caps, deadlines, and circuit breakers.
+4. Never fall back to stale caches or drop peppers/MFA to keep logins alive.
+5. Inspect transaction outcomes; on ambiguous commits, check operation IDs/states before retrying.
+6. Check credential versions, CAS conflicts, and reset token states.
+7. Reconcile sessions/revocations/epochs and outbox delivery.
+8. Verify logs/traces/query logs contain no passwords, verifiers, or tokens.
+9. Run synthetic smoke tests once the DB recovers.
+10. Reopen traffic gradually while monitoring retries, pool waits, login latency, and auth errors.
 
 ### 20.2. Checklist
 
-- [ ] Có test connection unavailable, pool exhaustion, query timeout và failover.
-- [ ] KDF chạy ngoài DB transaction; không giữ connection trong thời gian verify.
-- [ ] Không cấp session khi không thể xác minh credential/current secret version theo consistency policy.
-- [ ] Không fallback sang cache stale không có revocation guarantee.
-- [ ] DB errors được phân loại nội bộ; public response không lộ SQL/host/schema/stack trace.
-- [ ] Retry chỉ áp dụng cho lỗi transient đã xác định, có budget, jitter và deadline.
-- [ ] Deadlock/serialization retry chạy lại toàn transaction sau rollback.
-- [ ] Ambiguous commit được reconcile bằng operation state/idempotency; không retry mutation mù.
-- [ ] Registration uniqueness được bảo vệ bằng DB constraint và race tests.
-- [ ] Rehash update dùng CAS theo verifier/revision/secret version.
-- [ ] Password reset token consume và verifier update có transaction atomic.
-- [ ] Password secret version chỉ tăng khi secret thay đổi; hash revision tăng khi verifier thay đổi.
-- [ ] Outbox event được ghi cùng transaction; consumer xử lý duplicate idempotently.
-- [ ] Không gửi password/token/pepper vào queue, outbox, SQL logs hoặc telemetry.
-- [ ] Session/revocation và credential epoch không bị rollback hoặc stale read.
-- [ ] DB recovery không làm sống lại reset token, recovery code hoặc session đã thu hồi.
-- [ ] Test chạy trên DB engine/driver gần production, có fault injection ở từng transaction boundary.
-- [ ] Dùng account/password/hash synthetic; không xuất credential người dùng thật.
-- [ ] Metrics/logs không dùng email, password, verifier, token hoặc request ID làm label.
-- [ ] Có runbook, SLO, alert và smoke test sau khi dependency phục hồi.
+- [ ] Tests cover connection unavailable, pool exhaustion, query timeouts, and failovers.
+- [ ] KDF runs outside DB transactions; no connections held during verification.
+- [ ] No sessions issued when current credentials/secret versions cannot be verified per consistency policy.
+- [ ] No fallback to stale caches lacking revocation guarantees.
+- [ ] DB errors are classified internally; public responses hide SQL/hosts/schemas/stack traces.
+- [ ] Retries apply strictly to classified transient errors, with budgets, jitter, and deadlines.
+- [ ] Deadlock/serialization retries re-run entire transactions post-rollback.
+- [ ] Ambiguous commits reconcile via operation state/idempotency; never blindly retry mutations.
+- [ ] Registration uniqueness enforced via DB constraints and race tests.
+- [ ] Rehash updates use CAS on verifier/revision/secret version.
+- [ ] Password reset token consumption and verifier updates run in atomic transactions.
+- [ ] Password secret version increments strictly on secret change; hash revision increments on verifier updates.
+- [ ] Outbox events commit in the same transaction; consumers handle duplicates idempotently.
+- [ ] Passwords/tokens/peppers are never sent to queues, outboxes, SQL logs, or telemetry.
+- [ ] Sessions/revocations and credential epochs never roll back or rely on stale reads.
+- [ ] DB recovery never resurrects consumed reset tokens, recovery codes, or revoked sessions.
+- [ ] Tests run on production-like DB engines/drivers with fault injection at every transaction boundary.
+- [ ] Uses synthetic accounts/passwords/hashes; never exports real user credentials.
+- [ ] Metrics/logs never use emails, passwords, verifiers, tokens, or request IDs as labels.
+- [ ] Runbooks, SLOs, alerts, and post-recovery smoke tests are in place.
 
-**Điểm cần nhớ:** kiểm thử lỗi database trong password authentication phải chứng minh hệ thống giữ được **tính toàn vẹn credential và tính nhất quán của bằng chứng đăng nhập** qua mọi lỗi kết nối, timeout, deadlock, constraint và commit ambiguity. Chạy KDF ngoài transaction; dùng CAS cho rehash; đổi/reset password và tiêu thụ token nguyên tử; retry có giới hạn; reconcile operation khi kết quả commit chưa rõ. Khi không thể xác minh credential hiện hành, fail closed và trả lỗi tạm thời. Không dùng cache stale, không bỏ pepper/MFA, không log secret và không để database recovery hồi sinh password, reset token hoặc session đã bị thu hồi.
+**Key takeaway:** Testing database failures in password authentication must prove the system preserves **credential integrity and login-proof consistency** across connection drops, timeouts, deadlocks, constraint violations, and commit ambiguity. Run KDFs outside transactions; use CAS for rehashes; consume tokens and update/reset passwords atomically; bound retries; and reconcile operations when commit outcomes are indeterminate. When current credentials cannot be verified, fail closed with a temporary error. Never use stale caches, never drop peppers/MFA, never log secrets, and never let database recovery resurrect revoked passwords, reset tokens, or sessions.
 
-### Tài liệu tham khảo
+### References
 
-- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — KDF, salt, work factor, pepper và rehash.
-- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — xác thực, session, rate limiting và reauthentication.
-- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset token, one-time use và password recovery.
-- OWASP, [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) — xác minh quyền và trạng thái giao dịch nhạy cảm.
-- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — dữ liệu không được log, event logging và log protection.
-- PostgreSQL, [Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html) — row/table locks và deadlocks.
-- PostgreSQL, [Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) — serialization failures và isolation levels.
-- PostgreSQL, [Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html) — SQLSTATE và phân loại lỗi.
-- PostgreSQL, [Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html) — commit, rollback và transaction boundaries.
-- PostgreSQL, [INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) — unique conflict và thao tác nguyên tử.
-- Python, [PEP 249 — Python Database API Specification](https://peps.python.org/pep-0249/) — DB-API exceptions và transaction behavior.
-- Google SRE, [Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/) — retry storm, overload và dependency failure.
-- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — bảo vệ credential và xác thực.
+- OWASP, [Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — KDFs, salts, work factors, peppers, and rehashing.
+- OWASP, [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — authentication, sessions, rate limiting, and re-authentication.
+- OWASP, [Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset tokens, one-time use, and password recovery.
+- OWASP, [Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html) — verifying privileges and sensitive transaction states.
+- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — data not to log, event logging, and log protection.
+- PostgreSQL, [Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html) — row/table locks and deadlocks.
+- PostgreSQL, [Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) — serialization failures and isolation levels.
+- PostgreSQL, [Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html) — SQLSTATE and error classification.
+- PostgreSQL, [Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html) — commits, rollbacks, and transaction boundaries.
+- PostgreSQL, [INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html) — unique conflicts and atomic operations.
+- Python, [PEP 249 — Python Database API Specification](https://peps.python.org/pep-0249/) — DB-API exceptions and transaction behavior.
+- Google SRE, [Addressing Cascading Failures](https://sre.google/sre-book/addressing-cascading-failures/) — retry storms, overload, and dependency failures.
+- NIST, [SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — credential protection and authentication.

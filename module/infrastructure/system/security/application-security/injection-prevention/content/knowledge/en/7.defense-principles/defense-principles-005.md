@@ -1,25 +1,25 @@
-# Allowlist cấu trúc: kiểm soát những cú pháp mà dữ liệu bên ngoài được phép lựa chọn
+# Structural Allowlisting: Controlling Which Syntax External Data May Select
 
-Khi một ứng dụng nhận dữ liệu để tạo truy vấn, gọi chương trình, dựng mẫu hiển thị hoặc giao việc cho AI agent, rủi ro injection thường xuất hiện ở bước **dữ liệu từ bên ngoài được diễn giải như một phần của cấu trúc thực thi**. Người dùng có thể được phép cung cấp tên khách hàng cần tìm, nhưng điều đó không có nghĩa họ được quyết định tên bảng SQL, toán tử NoSQL, lệnh shell hay công cụ mà agent được gọi.
+When an application receives data to build a query, invoke a program, render a template, or delegate work to an AI agent, injection risk often arises at the step where **external data is interpreted as part of the execution structure**. A user may be permitted to supply a customer name to search for, yet that does not mean they may decide the SQL table name, NoSQL operator, shell command, or tool that an agent can call.
 
-**Allowlist cấu trúc** (structural allowlisting) là nguyên tắc **định nghĩa trước những thành phần cú pháp, nhánh xử lý và tổ hợp thao tác hợp lệ**, rồi chỉ cho dữ liệu không tin cậy chọn trong tập được kiểm soát đó. Ứng dụng tự xây dựng cấu trúc cuối cùng; input chỉ là **giá trị** hoặc **khóa lựa chọn** được ánh xạ qua các quy tắc rõ ràng.
+**Structural allowlisting** is the principle of **predefining valid syntactic components, execution branches, and operation combinations**, and then letting untrusted data select only from that controlled set. The application builds the final structure itself; input acts solely as **values** or **selection keys** mapped through explicit rules.
 
-Trong phạm vi phòng chống injection, nguyên tắc này bổ trợ cho **tham số hóa truy vấn**, **output encoding**, **parser an toàn**, **phân quyền** và **nguyên tắc đặc quyền tối thiểu**. Allowlist cấu trúc không thể thay thế các biện pháp ấy: ngay cả một giá trị thuộc tập cho phép vẫn phải được xử lý đúng ngữ cảnh.
+Within injection prevention, this principle complements **query parameterization**, **output encoding**, **safe parsers**, **authorization**, and **the principle of least privilege**. Structural allowlisting cannot replace those controls: even a value belonging to an allowed set must still be handled according to context.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **allowlist giá trị**, **allowlist cấu trúc** và **kiểm tra quyền**.
-- Xác định trường nào trong dữ liệu có thể quyết định **bảng, cột, toán tử, hàm, nhánh, template hoặc hành động**.
-- Thiết kế API nhận **enum hoặc mô hình dữ liệu có kiểu** thay vì nhận fragment SQL, shell command hay biểu thức tùy ý.
-- Dựng truy vấn động an toàn bằng **schema, ánh xạ allowlist và parameter binding**, kể cả khi có filter, sort, pagination và nhiều toán tử.
-- Ứng dụng nguyên tắc tương ứng cho NoSQL, lệnh hệ điều hành, LDAP/XPath, template, HTML và AI agent.
-- Kiểm thử cả input hợp lệ, cấu trúc bị cấm, tổ hợp vượt quyền và những đường đi mà dữ liệu được diễn giải ở bước sau.
+- Distinguish **value allowlisting**, **structural allowlisting**, and **authorization checks**.
+- Identify which fields in data can determine **tables, columns, operators, functions, branches, templates, or actions**.
+- Design APIs that accept **enums or typed data models** rather than arbitrary SQL fragments, shell commands, or expressions.
+- Construct dynamic queries safely using **schemas, allowlist mappings, and parameter binding**, even with filters, sorting, pagination, and multiple operators.
+- Apply corresponding principles to NoSQL, OS commands, LDAP/XPath, templates, HTML, and AI agents.
+- Test valid inputs, prohibited structures, unauthorized combinations, and paths where data is interpreted in a later step.
 
-## 2. Allowlist cấu trúc thực sự kiểm soát điều gì?
+## 2. What does structural allowlisting actually control?
 
-Xét một API tìm kiếm đơn hàng. Client có thể gửi:
+Consider an order search API. The client might send:
 
 ~~~json
 {
@@ -29,14 +29,14 @@ Xét một API tìm kiếm đơn hàng. Client có thể gửi:
 }
 ~~~
 
-Ứng dụng quyết định:
+The application decides:
 
-- **status** là giá trị của cột cố định **status**;
-- **sort = newest** ánh xạ sang **ORDER BY created_at DESC** đã được định nghĩa trước;
-- **limit** là số nguyên trong khoảng cho phép, được truyền bằng cơ chế bind hoặc API query builder tương ứng;
-- **tenant_id** lấy từ danh tính đã xác thực, không lấy từ JSON do client tự khai báo.
+- **status** is a value for the fixed column **status**;
+- **sort = newest** maps to the predefined **ORDER BY created_at DESC**;
+- **limit** is an integer within the allowed range, passed via parameter binding or the corresponding query builder API;
+- **tenant_id** comes from the authenticated identity, not from client-declared JSON.
 
-Client **không** được gửi:
+The client **must not** send:
 
 ~~~json
 {
@@ -47,71 +47,71 @@ Client **không** được gửi:
 }
 ~~~
 
-Đây là khác biệt cốt lõi: client được phép **chọn một tính năng**, còn ứng dụng chịu trách nhiệm định nghĩa **cấu trúc thực thi của tính năng đó**.
+This is the core distinction: the client is allowed to **choose a feature**, while the application is responsible for defining the **execution structure of that feature**.
 
-### 2.1. Ba lớp thường bị nhầm lẫn
+### 2.1. Three commonly confused layers
 
-| Lớp | Ví dụ | Câu hỏi bảo mật | Cách kiểm soát |
+| Layer | Examples | Security question | Control mechanism |
 | --- | --- | --- | --- |
-| **Giá trị** | Email, mã đơn, số tiền | Dữ liệu có đúng kiểu và miền giá trị không? | Schema, range limit, tham số hóa/encoding |
-| **Cấu trúc** | Tên cột, toán tử, hướng sort, lệnh, template | Thành phần cú pháp hoặc nhánh nào được phép tồn tại? | Enum, allowlist, cây biểu thức được dựng bởi code |
-| **Quyền** | Tenant, chủ tài liệu, vai trò, tool có tác dụng ghi | Chủ thể này được phép thao tác lên tài nguyên nào? | Authentication, authorization, quyền tối thiểu |
+| **Value** | Email, order code, amount | Does the data have the right type and value range? | Schema, range limits, parameterization/encoding |
+| **Structure** | Column name, operator, sort direction, command, template | Which syntactic components or branches are allowed to exist? | Enums, allowlists, code-built expression trees |
+| **Permission** | Tenant, document owner, role, write-capable tool | Which resources is this principal authorized to act upon? | Authentication, authorization, least privilege |
 
-Một cấu trúc SQL hợp lệ có thể vẫn đọc sai tenant nếu thiếu kiểm tra quyền. Một giá trị đúng schema có thể vẫn chứa dấu nháy và phải được bind vào SQL. Và một danh sách tên cột được quote đúng vẫn không chứng minh người dùng được quyền truy cập tất cả các cột đó.
+A valid SQL structure can still read the wrong tenant if permission checks are missing. A schema-valid value can still contain quotes and must be bound in SQL. And a properly quoted list of column names still does not prove the user is authorized to access all of those columns.
 
-### 2.2. Allowlist khác blacklist ra sao?
+### 2.2. How an allowlist differs from a blacklist
 
-**Blacklist** tìm và chặn một số đoạn bị coi là nguy hiểm, ví dụ chuỗi SQL keyword, dấu chấm phẩy hoặc dấu **../**. Danh sách chặn thường không bao phủ hết biến thể encoding, cú pháp và cách các parser diễn giải dữ liệu.
+A **blacklist** looks for and blocks segments deemed dangerous, such as SQL keyword strings, semicolons, or **../**. Blocklists typically fail to cover all encoding variants, syntaxes, and ways parsers interpret data.
 
-**Allowlist cấu trúc** bắt đầu từ **những khả năng nghiệp vụ thực sự cần**. Ví dụ một báo cáo chỉ hỗ trợ ba kiểu sắp xếp:
+**Structural allowlisting** starts from **the business capabilities actually needed**. For example, a report only supports three sort options:
 
-| Lựa chọn client gửi | Cột do server chọn | Hướng |
+| Client choice | Server-chosen column | Direction |
 | --- | --- | --- |
 | **newest** | **created_at** | **DESC** |
 | **oldest** | **created_at** | **ASC** |
 | **amount_high** | **total_cents** | **DESC** |
 
-Không có đường hợp lệ nào để client cung cấp tên cột mới hoặc hướng SQL tùy ý. Nếu cần thêm tính năng, lập trình viên phải chủ động mở rộng hợp đồng API, mã ánh xạ và kiểm thử.
+There is no valid path for the client to supply a new column name or arbitrary SQL direction. If a new feature is needed, developers must explicitly extend the API contract, mapping code, and tests.
 
-Allowlist không nhất thiết yêu cầu từ chối mọi ký tự lạ trong **giá trị**. Tên khách hàng có dấu nháy hoặc ký tự Unicode có thể hoàn toàn hợp lệ; nó chỉ phải đi vào sink như **dữ liệu**.
+Allowlisting does not necessarily require rejecting every unusual character in **values**. A customer name containing an apostrophe or Unicode characters can be completely valid; it simply must enter the sink as **data**.
 
-## 3. Trust boundary: nơi dữ liệu trở thành cấu trúc
+## 3. Trust boundaries: where data becomes structure
 
 ~~~mermaid
 flowchart TD
-  A["Input không tin cậy<br/>HTTP, file, queue, partner, nội dung lưu trước"] --> B["Giới hạn tài nguyên và parse"]
-  B --> C["Schema: field, kiểu, enum, range, độ sâu"]
-  C --> D["Kiểm tra quyền và trạng thái nghiệp vụ"]
-  D --> E["Ánh xạ các lựa chọn hợp lệ<br/>sang cấu trúc do ứng dụng định nghĩa"]
-  E --> F["Cây truy vấn / lời gọi API / template<br/>không nhận mã lệnh tùy ý"]
-  F --> G["Giá trị được bind hoặc encode<br/>đúng ngữ cảnh"]
+  A["Untrusted input<br/>HTTP, file, queue, partner, previously stored content"] --> B["Resource limits and parsing"]
+  B --> C["Schema: fields, types, enums, ranges, depth"]
+  C --> D["Authorization and business state checks"]
+  D --> E["Map valid choices<br/>to application-defined structures"]
+  E --> F["Query tree / API call / template<br/>accepts no arbitrary command code"]
+  F --> G["Values bound or encoded<br/>according to context"]
   G --> H["SQL / NoSQL / OS / HTML / LLM tools"]
-  H --> I["Giới hạn quyền và tài nguyên tại sink"]
+  H --> I["Privilege and resource limits at the sink"]
 ~~~
 
-**Điểm cần kiểm tra khi review:** input chỉ có quyền thay đổi **giá trị hoặc lựa chọn đã công bố**, hay có thể đưa một phần của *ngôn ngữ bên đích* vào cấu trúc cuối cùng?
+**What to check during review:** can input only alter **values or published choices**, or can it inject part of the *target language* into the final structure?
 
-Những đoạn nguy hiểm thường mang tên **query**, **expression**, **raw**, **script**, **predicate**, **sortBy**, **filter**, **template**, **command**, **toolName** hoặc **path**. Tên field không quyết định mức độ an toàn; cần xem nó được **parse, ánh xạ và sử dụng** thế nào.
+Dangerous fields often carry names like **query**, **expression**, **raw**, **script**, **predicate**, **sortBy**, **filter**, **template**, **command**, **toolName**, or **path**. A field's name does not determine safety; inspect how it is **parsed, mapped, and used**.
 
-Trong thực tế có thể có nhiều ranh giới liên tiếp: một bộ lọc được lưu vào database hôm nay, sau đó được worker lấy ra và ghép vào câu SQL ngày mai. Bản ghi đã nằm trong database không làm nó trở thành cú pháp đáng tin cậy. Đây là một dạng **second-order injection**.
+In practice, multiple consecutive boundaries may exist: a filter saved in the database today may be fetched by a worker and concatenated into an SQL query tomorrow. A record already residing in the database does not make it trusted syntax. This is a form of **second-order injection**.
 
-## 4. Thiết kế allowlist cấu trúc theo từng bước
+## 4. Designing structural allowlists step by step
 
-### 4.1. Bước 1: Liệt kê các lựa chọn nghiệp vụ cần hỗ trợ
+### 4.1. Step 1: List the business choices that need support
 
-Thay vì thiết kế một endpoint nhận **arbitrary query**, hãy xác định các thao tác cụ thể:
+Instead of designing an endpoint accepting an **arbitrary query**, define concrete operations:
 
-- Người dùng được lọc đơn theo **status** và **createdAt**.
-- Người dùng được chọn sắp xếp **newest**, **oldest**, **amount_high**.
-- Người dùng được yêu cầu tối đa **100** kết quả.
-- Hệ thống luôn áp dụng điều kiện **tenant** từ danh tính đã xác thực.
-- Chỉ vai trò phù hợp mới được xem trường có tính nhạy cảm.
+- Users can filter orders by **status** and **createdAt**.
+- Users can choose sorting **newest**, **oldest**, **amount_high**.
+- Users can request up to **100** results.
+- The system always applies a **tenant** condition from the authenticated identity.
+- Only appropriate roles can view sensitive fields.
 
-Một đặc tả hữu ích cần mô tả **đầu vào, kiểu, miền giá trị, cấu trúc được tạo, chi phí tối đa và quyền** của từng lựa chọn. Việc này tạo ra ranh giới rõ ràng để kiểm thử và review.
+A useful specification describes the **input, type, value domain, generated structure, maximum cost, and permissions** for each option. This creates a clear boundary for testing and review.
 
-### 4.2. Bước 2: Dùng schema có kiểu, từ chối cấu trúc ngoài hợp đồng
+### 4.2. Step 2: Use typed schemas and reject out-of-contract structures
 
-Thay một object filter tự do bằng schema nghiêm ngặt:
+Replace a free-form filter object with a strict schema:
 
 ~~~typescript
 import { z } from "zod";
@@ -124,11 +124,11 @@ const searchSchema = z.object({
 }).strict();
 ~~~
 
-**.strict()** từ chối field không công bố, chẳng hạn **rawWhere** hoặc **tenantId**. Nó không tự bảo đảm mọi JSON parser đều từ chối key trùng hoặc mọi library đều an toàn với prototype pollution; những rủi ro đó cần được xử lý ở tầng parse và xử lý object tương ứng.
+**.strict()** rejects undeclared fields such as **rawWhere** or **tenantId**. It does not by itself guarantee that every JSON parser rejects duplicate keys or that every library is safe against prototype pollution; those risks must be addressed at the parsing and object-handling layers.
 
-Một API khác có thể chọn chính sách bỏ qua field lạ theo yêu cầu tương thích; nếu vậy, phải chắc chắn **field bị bỏ qua không bao giờ được forward đến nơi có quyền diễn giải cú pháp**. Khi liên quan tới bảo mật và phân quyền, schema từ chối field không hợp đồng thường dễ kiểm chứng hơn.
+Another API might choose a policy of ignoring unknown fields for compatibility; if so, ensure **ignored fields are never forwarded to anything with syntax-interpretation authority**. When security and authorization are involved, schemas that reject out-of-contract fields are usually easier to verify.
 
-### 4.3. Bước 3: Ánh xạ enum sang cấu trúc cố định
+### 4.3. Step 3: Map enums to fixed structures
 
 ~~~typescript
 const SORT_RULES = {
@@ -138,51 +138,51 @@ const SORT_RULES = {
 } as const;
 ~~~
 
-Giá trị **sort** chỉ được dùng để chọn một entry trong map sau khi đã qua schema. Tên cột và hướng sắp xếp được lưu trực tiếp trong code; client không truyền chúng như fragment SQL.
+The **sort** value is used solely to select an entry in the map after passing the schema. Column names and sort directions are stored directly in code; the client never sends them as SQL fragments.
 
-Không đánh đồng hai việc:
+Do not conflate two tasks:
 
-1. **Identifier quoting** giúp thư viện escape tên cột đúng theo ngữ pháp SQL.
-2. **Structural allowlisting** xác định chính xác cột nào ứng dụng cho phép sử dụng trong tính năng này.
+1. **Identifier quoting** helps a library escape column names properly per SQL grammar.
+2. **Structural allowlisting** defines exactly which columns the application permits in this feature.
 
-Một tên cột được quote đúng vẫn có thể là lựa chọn sai nghiệp vụ hoặc chứa thông tin không được phép tiết lộ.
+A properly quoted column name can still be an invalid business choice or expose unauthorized information.
 
-### 4.4. Bước 4: Bind giá trị riêng
+### 4.4. Step 4: Bind values separately
 
-Giá trị như **status**, mã đơn hay khoảng tiền được truyền qua prepared statement/query builder API. Hầu hết SQL parameter placeholder biểu diễn **giá trị**, không thể thay thế tùy ý tên bảng, tên cột, toán tử hay nguyên mệnh đề **ORDER BY**.
+Values such as **status**, order codes, or monetary ranges are passed through prepared statement / query builder APIs. Most SQL parameter placeholders represent **values**, and cannot arbitrarily replace table names, column names, operators, or an entire **ORDER BY** clause.
 
 ~~~sql
--- Hướng đúng: tên cột cố định, giá trị được bind.
+-- Right direction: fixed column names, bound values.
 SELECT id, status
 FROM orders
 WHERE tenant_id = $1 AND status = $2;
 
--- Không dùng $1 như một identifier động cho ORDER BY.
+-- Do not use $1 as a dynamic identifier for ORDER BY.
 SELECT id FROM orders ORDER BY $1;
 ~~~
 
-Ngay cả khi ứng dụng dùng query builder, raw SQL fragment ghép từ input vẫn là đường nguy hiểm. Cấu trúc phải do ứng dụng sở hữu; giá trị phải được bind theo API đang dùng.
+Even when an application uses a query builder, raw SQL fragments concatenated from input remain a dangerous path. Structure must be owned by the application; values must be bound per the API in use.
 
-### 4.5. Bước 5: Kiểm tra quyền độc lập với cấu trúc
+### 4.5. Step 5: Check permissions independently of structure
 
-Một request chọn **amount_high** có thể hợp lệ về cấu trúc nhưng người gọi chưa chắc được phép xem mức tiền. Một **orderId** hợp lệ vẫn có thể thuộc tenant khác. Do đó:
+A request choosing **amount_high** may be structurally valid while the caller is not permitted to view monetary amounts. A valid **orderId** can still belong to another tenant. Therefore:
 
-- Danh tính và tenant phải được suy ra từ credential/session và dữ liệu server.
-- Mỗi thao tác và trường dữ liệu có thể cần kiểm tra role/scope riêng.
-- Bộ lọc do client chọn phải được kết hợp với bộ lọc phân quyền do server quyết định.
-- Những lựa chọn mở rộng báo cáo/aggregation có thể cần quota và giới hạn chi phí.
+- Identity and tenant must be derived from verified credentials/sessions and server data.
+- Each operation and data field may require separate role/scope checks.
+- Client-chosen filters must be combined with server-determined authorization filters.
+- Options expanding reports/aggregations may require quotas and cost limits.
 
-### 4.6. Bước 6: Giới hạn độ phức tạp của cấu trúc
+### 4.6. Step 6: Limit structural complexity
 
-Ngay cả những thành phần riêng lẻ thuộc allowlist cũng có thể bị lạm dụng nếu client được kết hợp chúng **không giới hạn**. Cần kiểm soát số điều kiện, chiều sâu, phép OR/AND, join, tổng phần tử, tổng byte, số dòng kết quả và thời gian xử lý.
+Even individual components on an allowlist can be abused if the client can combine them **without limits**. Control condition count, depth, OR/AND branching, joins, total elements, total bytes, result row count, and execution time.
 
-Ví dụ: 100 filter riêng lẻ đều hợp lệ nhưng kết hợp theo hàng trăm nhánh OR có thể tạo truy vấn rất tốn tài nguyên. **Grammar được phép** phải quy định cả **cách tổ hợp**, không chỉ danh sách các từ khóa hợp lệ.
+For example, 100 individual filters may each be valid, yet combining them into hundreds of OR branches can create a very resource-intensive query. The **permitted grammar** must govern **how components combine**, not merely the list of valid keywords.
 
-## 5. Ví dụ TypeScript: query builder với allowlist cho filter và sort
+## 5. TypeScript example: query builder with allowlists for filters and sorting
 
-Ví dụ minh họa sử dụng **Zod** để xác thực, **Knex** để dựng SQL cho PostgreSQL và một ngữ cảnh người dùng đã xác thực. Dữ liệu request được phép chọn hai kiểu filter: **createdAt** hoặc **totalCents**, với toán tử tương ứng. Mỗi lựa chọn được định nghĩa trước và ứng dụng tự dựng truy vấn.
+This illustrative example uses **Zod** for validation, **Knex** to build PostgreSQL SQL, and an authenticated user context. Request data can choose two filter types—**createdAt** or **totalCents**—with corresponding operators. Every option is predefined and the application constructs the query itself.
 
-### 5.1. Contract nhận input
+### 5.1. Input contract
 
 ~~~json
 {
@@ -196,9 +196,9 @@ Ví dụ minh họa sử dụng **Zod** để xác thực, **Knex** để dựng
 }
 ~~~
 
-Không có field nào nhận đoạn SQL tự do. API chỉ cho tối đa **5 filter**. Đây là ngưỡng minh họa; với hệ thống thật cần điều chỉnh theo dữ liệu và khả năng truy vấn.
+No field accepts free-form SQL. The API permits at most **5 filters**. This is an illustrative threshold; real systems must tune it according to data and query capacity.
 
-### 5.2. Schema và ánh xạ cấu trúc
+### 5.2. Schema and structural mapping
 
 ~~~typescript
 import type { Knex } from "knex";
@@ -242,9 +242,9 @@ const COMPARISON = {
 } as const;
 ~~~
 
-Phần **discriminatedUnion** buộc mỗi giá trị **field** đi với tập toán tử và kiểu dữ liệu phù hợp. **totalCents** không thể được so sánh bằng một toán tử tùy ý do client gửi; **createdAt** được yêu cầu là một timestamp có offset.
+The **discriminatedUnion** forces each **field** value to pair with its matching operator set and data type. **totalCents** cannot be compared using an arbitrary client-sent operator; **createdAt** is required to be a timestamp with an offset.
 
-### 5.3. Dựng query theo các nhánh do code kiểm soát
+### 5.3. Building the query via code-controlled branches
 
 ~~~typescript
 export function buildOrderQuery(
@@ -281,19 +281,19 @@ export function buildOrderQuery(
 }
 ~~~
 
-**Đặc điểm cần phân tích:**
+**Points to analyze:**
 
-1. Client chỉ đưa các token **totalCents**, **createdAt**, **gte**, **lte**, **lt**, **newest**, **oldest**, **amount_high** đã được schema chấp nhận.
-2. Tên cột thực tế **total_cents** và **created_at** đến từ code. Toán tử SQL **>=**, **<=**, **<** cũng đến từ map cố định.
-3. Input **value** được query builder truyền như giá trị; không được nối vào SQL string.
-4. Điều kiện **tenant_id** là phần cố định do server tạo. Hàm gọi phải lấy **authenticatedTenantId** từ ngữ cảnh xác thực và kiểm tra quyền cho tenant ấy.
-5. Truy vấn chỉ hỗ trợ filter được công bố, tối đa 5 filter và tối đa 100 dòng. Tầng database vẫn cần index, timeout và quyền tối thiểu.
-6. Sắp xếp phụ theo **id** giúp thứ tự ổn định khi nhiều dòng có cùng giá trị sort.
-7. Đây là ví dụ cho thiết kế structural allowlist; phần xác thực, kiểm tra quyền chi tiết, transaction, database schema, logging và phản hồi lỗi phải được bổ sung trong hệ thống thật.
+1. The client supplies only schema-accepted tokens: **totalCents**, **createdAt**, **gte**, **lte**, **lt**, **newest**, **oldest**, **amount_high**.
+2. Actual column names **total_cents** and **created_at** come from code. SQL operators **>=**, **<=**, **<** also come from a fixed map.
+3. The input **value** is passed as a value by the query builder; it is not concatenated into an SQL string.
+4. The **tenant_id** condition is a fixed part generated by the server. The caller must obtain **authenticatedTenantId** from the authenticated context and verify permissions for that tenant.
+5. The query supports only published filters, at most 5 filters, and at most 100 rows. The database layer still needs indexes, timeouts, and least privilege.
+6. Secondary sorting by **id** ensures stable ordering when multiple rows share the same sort value.
+7. This is an example of structural allowlist design; authentication, granular authorization checks, transactions, database schemas, logging, and error responses must be added in a real system.
 
-### 5.4. Nếu cần nhiều nhóm OR/AND thì sao?
+### 5.4. What if multiple OR/AND groups are needed?
 
-Không nhận chuỗi điều kiện tự do như **"A OR B AND C"**. Hãy thiết kế một **cây biểu thức được định kiểu**, với những node cụ thể và giới hạn:
+Do not accept free-form condition strings like **"A OR B AND C"**. Design a **typed expression tree** with specific nodes and limits:
 
 ~~~text
 FilterNode:
@@ -301,63 +301,63 @@ FilterNode:
   - And(children: 1..5)
   - Or(children: 1..3)
 
-Giới hạn:
+Limits:
   depth <= 3
   totalNodes <= 20
-  field/operator từ allowlist
-  mỗi giá trị tuân theo schema của field
+  field/operator from allowlist
+  each value conforms to the field's schema
 ~~~
 
-Parser cần đếm depth và tổng node trong lúc xây dựng cây. Khi biên dịch sang SQL, ứng dụng tự đặt ngoặc và ràng buộc điều kiện tenant ngoài toàn bộ cây filter. Tránh để một nhánh **OR** làm mất điều kiện tenant:
+The parser must count depth and total nodes while constructing the tree. When compiling to SQL, the application adds parentheses itself and enforces the tenant condition outside the entire filter tree. Avoid letting an **OR** branch escape the tenant constraint:
 
 ~~~sql
--- Sai về logic phân quyền:
+-- Logic authorization error:
 WHERE tenant_id = $1 AND status = 'paid' OR status = 'pending';
 
--- Đúng về cách nhóm:
+-- Correct grouping:
 WHERE tenant_id = $1
   AND (status = 'paid' OR status = 'pending');
 ~~~
 
-Cả hai câu có thể không mắc SQL injection, nhưng câu đầu cho phép nhánh **status = pending** thoát khỏi ràng buộc tenant do ưu tiên toán tử. **Allowlist cấu trúc phải bảo vệ cả tính hợp lệ của cây logic**.
+Neither query may have SQL injection, yet the first allows the **status = pending** branch to escape the tenant constraint due to operator precedence. **Structural allowlisting must protect the validity of the logic tree as well.**
 
-## 6. Những cấu trúc SQL cần được allowlist riêng
+## 6. SQL structures requiring dedicated allowlists
 
-| Vị trí cấu trúc | Input thường gặp | Cách thiết kế |
+| Structural position | Common input | Design approach |
 | --- | --- | --- |
-| **ORDER BY** | Tên cột, ASC/DESC | Map enum sang cặp cột/hướng cố định |
-| **SELECT** | Danh sách field trả về | Map view/report type sang tập cột được phép |
-| **WHERE operator** | =, <, >, LIKE, IN | Enum toán tử theo từng kiểu field |
-| **JOIN** | Quan hệ giữa bảng | Mẫu truy vấn cố định; không nhận bảng/join expression tự do |
-| **GROUP BY** | Nhóm theo ngày, trạng thái | Enum nhóm sang biểu thức đã định nghĩa |
-| **Aggregate** | COUNT, SUM, AVG | Enum metric sang truy vấn do server sở hữu |
-| **JSON path** | Tên thuộc tính JSON hoặc biểu thức path | Allowlist key/path, bind giá trị theo API |
-| **Table/schema** | Tên bảng được chọn lúc chạy | Ưu tiên use case cụ thể; map tên logic sang identifier cố định |
-| **Full-text search mode** | Query operators và ngôn ngữ tìm kiếm | Parse grammar hoặc chọn hàm xử lý text literal |
-| **LIMIT/OFFSET** | Kích thước trang, trang hiện tại | Số nguyên có range và cơ chế bind/driver phù hợp |
+| **ORDER BY** | Column name, ASC/DESC | Map enum to fixed column/direction pair |
+| **SELECT** | List of returned fields | Map view/report type to permitted column set |
+| **WHERE operator** | =, <, >, LIKE, IN | Operator enum per field type |
+| **JOIN** | Table relationships | Fixed query templates; never accept free-form table/join expressions |
+| **GROUP BY** | Group by date, status | Group enum mapped to predefined expressions |
+| **Aggregate** | COUNT, SUM, AVG | Metric enum mapped to server-owned queries |
+| **JSON path** | JSON property name or path expression | Allowlist keys/paths; bind values via API |
+| **Table/schema** | Runtime-selected table name | Prefer dedicated use cases; map logical name to fixed identifier |
+| **Full-text search mode** | Query operators and search language | Parse grammar or choose literal text processing functions |
+| **LIMIT/OFFSET** | Page size, current page | Integers with range checks and appropriate bind/driver mechanisms |
 
-**Trường hợp tên bảng/cột động:** SQL parameter placeholder thường không đại diện cho identifier. Có thể sử dụng API quote identifier của query builder/driver, nhưng chỉ sau khi **ánh xạ từ tập identifier được cho phép**. Quoting ngăn hỏng cú pháp; allowlist xác định đúng những lựa chọn nghiệp vụ.
+**Dynamic table/column names:** SQL parameter placeholders typically do not represent identifiers. You may use the query builder/driver's identifier-quoting API, but only after **mapping from a permitted set of identifiers**. Quoting prevents syntax breakage; allowlisting determines valid business choices.
 
-### 6.1. LIKE/ILIKE và wildcard
+### 6.1. LIKE/ILIKE and wildcards
 
-Một input được bind an toàn vẫn có thể điều khiển **ngữ nghĩa** của mẫu LIKE qua ký tự **%** hoặc **_**. Nếu API là tìm chuỗi literal, hãy escape wildcard theo escape character xác định trong SQL. Nếu API cho phép người dùng viết mẫu wildcard, phải công bố rõ và giới hạn độ dài, chi phí truy vấn.
+A safely bound input can still control the **semantics** of a LIKE pattern through **%** or **_** characters. If the API performs literal string search, escape wildcards using a defined escape character in SQL. If the API allows users to write wildcard patterns, document this clearly and limit length and query cost.
 
-Điều này cho thấy hai tầng khác nhau:
+This illustrates two distinct layers:
 
-- **Parameter binding:** chuỗi không trở thành cú pháp SQL.
-- **Grammar/meaning control:** ứng dụng quyết định các ký tự có được mang ý nghĩa wildcard hay không.
+- **Parameter binding:** the string does not become SQL syntax.
+- **Grammar/meaning control:** the application decides whether characters are allowed to carry wildcard meaning.
 
-### 6.2. Hàm SQL, raw expression và report DSL
+### 6.2. SQL functions, raw expressions, and report DSLs
 
-Một dashboard cho chọn **metric=total_revenue** có thể ánh xạ sang **SUM(total_cents)**. Không để client gửi nguyên chuỗi **SUM(...)** hoặc biểu thức SQL tùy ý.
+A dashboard allowing **metric=total_revenue** can map it to **SUM(total_cents)**. Never let clients send raw **SUM(...)** strings or arbitrary SQL expressions.
 
-Nếu sản phẩm cần hỗ trợ query language riêng (DSL), cần định nghĩa grammar nhỏ, parser, AST, giới hạn độ sâu/tổng node, kiểm tra kiểu, phân quyền trên field và bộ biên dịch sang API SQL có tham số. **Đổi nhãn một fragment SQL thành DSL không làm nó trở nên an toàn.**
+If a product must support a custom query language (DSL), define a small grammar, parser, AST, depth/node limits, type checks, field-level authorization, and a compiler targeting parameterized SQL APIs. **Relabeling an SQL fragment as a DSL does not make it safe.**
 
-## 7. NoSQL: allowlist toán tử và cấu trúc filter
+## 7. NoSQL: allowlist operators and filter structures
 
-NoSQL injection có thể xảy ra khi client được gửi object làm filter, update hoặc aggregation pipeline. Khác với SQL string interpolation, dữ liệu độc hại ở đây có thể là **một object hợp lệ** nhưng chứa toán tử có ý nghĩa đặc biệt.
+NoSQL injection can happen when clients can send objects as filters, updates, or aggregation pipelines. Unlike SQL string interpolation, malicious data here can be **a valid object** containing operators with special meaning.
 
-Ví dụ payload minh họa:
+Illustrative payload:
 
 ~~~json
 {
@@ -365,9 +365,9 @@ Ví dụ payload minh họa:
 }
 ~~~
 
-Nếu API định dùng **email là chuỗi** nhưng chuyển nguyên object sang filter, cấu trúc **$ne** có thể thay đổi điều kiện truy vấn. Hệ thống không được dựa vào việc object này là JSON hợp lệ.
+If the API expects **email to be a string** yet passes the whole object into a filter, the **$ne** structure can alter the query condition. The system must not rely on the object being valid JSON.
 
-Ví dụ an toàn hơn với MongoDB:
+Safer example with MongoDB:
 
 ~~~typescript
 const inputSchema = z.object({
@@ -389,27 +389,27 @@ const accounts = await collection
   .toArray();
 ~~~
 
-Ở đây:
+Here:
 
-- Tên field filter là **tenantId**, **email**, **status** do code xác định.
-- Email được schema buộc là **string**; client không thể đặt toán tử NoSQL vào field này dưới dạng object.
-- Tenant đến từ identity đã xác thực.
-- Query có giới hạn kết quả; các policy về quyền và hiệu năng vẫn cần thực thi.
+- Filter field names **tenantId**, **email**, **status** are determined by code.
+- Email is forced by schema to be a **string**; the client cannot put a NoSQL operator into this field as an object.
+- Tenant comes from the authenticated identity.
+- The query has a result limit; permission and performance policies must still be enforced.
 
-Đối với update, tự dựng một object **$set** chứa các trường được phép thay vì truyền nguyên request vào thao tác update. Đối với aggregation pipeline, định nghĩa sẵn từng stage và tham số được nhận; không cho client tùy ý gửi **$lookup**, **$project**, **$where** hoặc operator khác nếu nghiệp vụ không yêu cầu.
+For updates, build a **$set** object yourself containing only allowed fields instead of passing the whole request into the update operation. For aggregation pipelines, predefine each stage and accepted parameters; do not allow clients to arbitrarily send **$lookup**, **$project**, **$where**, or other operators unless required by business logic.
 
-**Lưu ý:** Phòng vệ phải theo đúng database/driver. Object mapping, document validation, update modifier, query selectors và serialization của mỗi hệ NoSQL có semantics riêng.
+**Note:** Defenses must match the exact database/driver. Object mapping, document validation, update modifiers, query selectors, and serialization in each NoSQL system have their own semantics.
 
-## 8. OS command: allowlist executable, thao tác và đối số
+## 8. OS commands: allowlist executables, operations, and arguments
 
-Một endpoint chuyển đổi file có thể được viết sai:
+A file conversion endpoint might be written poorly:
 
 ~~~javascript
-// Nguy hiểm: thao tác và tham số trở thành shell command.
+// Dangerous: operation and parameter become a shell command.
 exec("image-tool " + req.body.operation + " " + req.body.filename);
 ~~~
 
-Chuỗi **operation** hoặc **filename** từ client có thể khiến shell hoặc chương trình nhận cú pháp ngoài dự kiến. Áp dụng allowlist cấu trúc nghĩa là ứng dụng chỉ hỗ trợ một tập **thao tác nghiệp vụ**, chẳng hạn **resize** hoặc **thumbnail**, rồi tự xây dựng lời gọi API.
+Client-supplied **operation** or **filename** strings can cause the shell or program to receive unexpected syntax. Applying structural allowlisting means the application supports only a set of **business operations**, such as **resize** or **thumbnail**, and constructs the API call itself.
 
 ~~~typescript
 import { spawn } from "node:child_process";
@@ -427,9 +427,9 @@ function convertImage(
 ) {
   const input = operationSchema.parse(requestBody);
 
-  // Mapping thao tác sang argument do ứng dụng định nghĩa.
-  // Các đường dẫn phải là file do server kiểm soát; helper là
-  // chương trình tin cậy, có giao thức đối số được kiểm tra.
+  // Map operation to application-defined argument.
+  // Paths must be server-controlled files; helper is a
+  // trusted program with a verified argument contract.
   const mode = input.operation === "thumbnail"
     ? "thumbnail"
     : "resize";
@@ -451,61 +451,61 @@ function convertImage(
 }
 ~~~
 
-Đoạn minh họa **giả định có một chương trình image-helper nội bộ** hỗ trợ chính xác các argument trên. Không thể sao chép và chạy ngay nếu chương trình đó không tồn tại.
+This illustration **assumes an internal image-helper program** supporting these exact arguments. It cannot be copied and run directly if that program does not exist.
 
-Điểm chính:
+Key points:
 
-- **Executable** được quyết định bởi ứng dụng, không nhận từ client.
-- **mode** chỉ là một trong hai lựa chọn do server ánh xạ.
-- **width** có range rõ ràng.
-- **trustedInputPath** và **trustedOutputPath** do server chọn, lưu trong vùng được kiểm soát, không dùng nguyên filename upload.
-- **shell: false** giúp tránh diễn giải qua shell; tuy nhiên vẫn phải xét **option injection** và ngữ nghĩa đối số của chính executable. Một số CLI xem giá trị bắt đầu bằng dấu **-** như option nếu vị trí argument không được thiết kế đúng.
-- Tiến trình cần quyền tối thiểu, sandbox, giới hạn CPU/RAM, output, timeout và xử lý lỗi. API thư viện chuyên dụng thường phù hợp hơn gọi chương trình ngoài nếu có thể.
+- The **executable** is decided by the application, never accepted from the client.
+- **mode** is strictly one of two server-mapped choices.
+- **width** has an explicit range.
+- **trustedInputPath** and **trustedOutputPath** are chosen by the server, stored in a controlled area, and never use the raw uploaded filename.
+- **shell: false** avoids shell interpretation; however, **option injection** and argument semantics of the executable itself must still be considered. Some CLIs treat values starting with **-** as options if argument positioning is not designed properly.
+- The process needs least privilege, sandboxing, CPU/RAM limits, output limits, timeouts, and error handling. Dedicated library APIs are usually preferable to invoking external programs when possible.
 
-**Đặc biệt:** allowlist tên executable không bảo vệ nếu client vẫn được truyền các flag nguy hiểm, path tùy ý, network destination tùy ý hoặc file có thể khai thác lỗi parser. Cấu trúc cho phép phải bao quát **toàn bộ thao tác**, không chỉ từ đầu tiên.
+**Crucially:** allowlisting the executable name does not protect if the client can still pass dangerous flags, arbitrary paths, arbitrary network destinations, or files that exploit parser bugs. The permitted structure must cover the **entire operation**, not just the first word.
 
-## 9. LDAP, XPath và các ngôn ngữ truy vấn có cấu trúc khác
+## 9. LDAP, XPath, and other structured query languages
 
-### 9.1. LDAP filter
+### 9.1. LDAP filters
 
-Một ứng dụng tìm user theo thuộc tính LDAP có thể cần chọn **uid** hoặc **mail**. Không cho client gửi nguyên LDAP filter hoặc tên attribute tự do.
+An application looking up users by LDAP attribute might need to choose **uid** or **mail**. Never allow clients to send a full LDAP filter or free-form attribute name.
 
 ~~~text
-Lựa chọn nghiệp vụ:
+Business choice:
   lookupBy = "username" | "email"
 
-Mapping phía server:
+Server-side mapping:
   "username" -> uid
   "email"    -> mail
 ~~~
 
-Ứng dụng chọn attribute từ mapping, còn **giá trị lookup** được escape theo **ngữ pháp LDAP filter** hoặc dùng API tham số nếu thư viện hỗ trợ. Những ký tự có ý nghĩa như dấu sao, ngoặc và backslash phải được xử lý theo quy tắc của LDAP filter, không sử dụng một hàm escape SQL hoặc HTML chung.
+The application selects the attribute from the mapping, while the **lookup value** is escaped per **LDAP filter grammar** or passed via a parameterized API if supported by the library. Significant characters like asterisks, parentheses, and backslashes must be handled per LDAP filter rules, never using a generic SQL or HTML escape function.
 
-Nếu library hỗ trợ building filter bằng AST, ưu tiên API đó. Phải kiểm tra **distinguished name (DN)** riêng với **LDAP filter** vì hai loại cú pháp có quy tắc escaping khác nhau.
+If the library supports building filters via an AST, prefer that API. Check **distinguished names (DNs)** separately from **LDAP filters**, as the two syntax types have different escaping rules.
 
 ### 9.2. XPath
 
-Cho client chọn một đường dẫn XPath bất kỳ có thể trao quyền điều khiển biểu thức truy vấn XML. Thiết kế tốt hơn là dùng lựa chọn như **field = title | author | price** và ứng dụng map sang XPath tĩnh; giá trị so sánh dùng **XPath variables** nếu thư viện hỗ trợ.
+Allowing clients to choose an arbitrary XPath path can grant control over the XML query expression. A better design uses a choice like **field = title | author | price** that the application maps to a static XPath; comparison values use **XPath variables** if supported by the library.
 
-Khi bắt buộc xây dựng string expression, cần escaping dành riêng cho literal XPath và kiểm tra grammar của biểu thức. **Tự nối dấu nháy** quanh giá trị không đủ khi input chứa dấu nháy cùng kiểu hoặc biểu thức đặc biệt.
+When constructing a string expression is unavoidable, use escaping dedicated to XPath literals and validate the expression grammar. **Manually wrapping quotes** around a value fails when input contains quotes of the same type or special expressions.
 
-### 9.3. GraphQL và API có ngôn ngữ truy vấn riêng
+### 9.3. GraphQL and APIs with custom query languages
 
-GraphQL đã có schema định nghĩa field và operation, nên cung cấp một loại allowlist cấu trúc ở tầng type system. Tuy vậy, tùy sản phẩm cần kiểm soát thêm:
+GraphQL already has a schema defining fields and operations, providing a form of structural allowlisting at the type system layer. Even so, depending on the product, additional controls are required:
 
-- Authorization **theo field và object**, không chỉ theo tên operation.
-- Giới hạn depth, complexity, alias, batch và pagination.
-- Query cost và timeout ở resolver/database.
-- Không chuyển nguyên argument thành SQL fragment hoặc NoSQL operator.
-- Chỉ cho phép những mutation thuộc quyền người gọi.
+- **Field- and object-level** authorization, not only by operation name.
+- Limits on depth, complexity, aliases, batching, and pagination.
+- Query cost controls and timeouts at resolvers/databases.
+- Never forwarding raw arguments into SQL fragments or NoSQL operators.
+- Permitting only mutations authorized for the caller.
 
-Một schema GraphQL hợp lệ không tự chứng minh truy vấn rẻ hoặc không tiết lộ thông tin.
+A valid GraphQL schema does not by itself prove a query is inexpensive or does not leak information.
 
-## 10. Template, XSS và HTML: allowlist có đúng vai trò của nó
+## 10. Templates, XSS, and HTML: allowlists have their proper role
 
-### 10.1. Template do server sở hữu
+### 10.1. Server-owned templates
 
-Nếu ứng dụng cho người dùng chọn email template, hợp đồng có thể là:
+If an application lets users choose an email template, the contract might be:
 
 ~~~json
 {
@@ -514,39 +514,39 @@ Nếu ứng dụng cho người dùng chọn email template, hợp đồng có t
 }
 ~~~
 
-Ứng dụng map **invoice_reminder** sang một template đã triển khai và chỉ bind **orderId** dưới dạng dữ liệu. Không biên dịch một chuỗi template do client gửi thành template server, nhất là khi engine hỗ trợ biểu thức truy cập object, gọi hàm hoặc thực thi.
+The application maps **invoice_reminder** to a deployed template and binds **orderId** solely as data. Never compile a client-sent template string as a server template, especially when the engine supports object-access expressions, function calls, or execution.
 
 ~~~text
 templateKey: "invoice_reminder"
   -> server-owned template
-  -> dữ liệu đã được kiểm tra
-  -> render bằng cơ chế escape theo ngữ cảnh
+  -> validated data
+  -> rendered with contextual escaping
 ~~~
 
-Nếu sản phẩm thực sự cung cấp **template editor**, cần thiết kế một ngôn ngữ riêng có giới hạn: allowlist biến, helper, filter, vòng lặp, độ sâu, quyền đọc dữ liệu và resource budget. Không cho template tự ý truy cập filesystem, environment, network hoặc chức năng server.
+If a product genuinely provides a **template editor**, design a restricted custom language: allowlist variables, helpers, filters, loops, depth, data read permissions, and resource budgets. Never let templates freely access the filesystem, environment, network, or server functions.
 
-### 10.2. HTML allowlist và sanitization
+### 10.2. HTML allowlisting and sanitization
 
-Trong tính năng rich text, ứng dụng có thể cho phép một tập tag/attribute cụ thể (ví dụ **p**, **strong**, **em**, **a** với các attribute giới hạn). Đây là trường hợp dùng allowlist cấu trúc HTML.
+In rich text features, an application might allow a specific set of tags/attributes (e.g., **p**, **strong**, **em**, **a** with restricted attributes). This is a case of HTML structural allowlisting.
 
-Tuy nhiên, việc tự viết regex lọc tag thường không an toàn vì HTML parser có nhiều quy tắc khôi phục markup, thực thể và ngữ cảnh. Cần dùng **HTML sanitizer đã được bảo trì** với allowlist rõ ràng; đối với URL trong attribute, cần kiểm tra scheme, ví dụ chỉ cho **https** khi phù hợp.
+However, writing custom regexes to filter tags is usually unsafe because HTML parsers have complex markup recovery, entity, and context rules. Use a **maintained HTML sanitizer** with an explicit allowlist; for URLs inside attributes, validate schemes—for example, allowing only **https** when appropriate.
 
-Nếu nghiệp vụ chỉ yêu cầu **plain text**, giải pháp đơn giản là lưu text và dùng **output encoding** khi render. Không cần nhận HTML tùy ý.
+If business logic only requires **plain text**, the simpler solution is storing text and using **output encoding** at render time. There is no need to accept arbitrary HTML.
 
-| Loại nội dung | Cách xử lý |
+| Content type | Handling approach |
 | --- | --- |
-| Văn bản thuần | Encode theo HTML text/attribute context khi hiển thị |
-| Rich text giới hạn | Sanitizer chuyên dụng với allowlist tag/attribute/URL policy |
-| JavaScript/URL/CSS context | Cơ chế xử lý riêng theo context; không dùng HTML escape chung |
-| Template expression | Không compile từ dữ liệu người dùng nếu không có sandbox và DSL có giới hạn |
+| Plain text | Encode for HTML text/attribute context when rendering |
+| Restricted rich text | Dedicated sanitizer with tag/attribute/URL allowlist policy |
+| JavaScript/URL/CSS contexts | Context-specific handling; do not use generic HTML escaping |
+| Template expressions | Never compile from user data without sandboxing and a restricted DSL |
 
-**Allowlist tag** không thay thế **output encoding** ở các ngữ cảnh không phải HTML markup. Một string an toàn để hiển thị trong text node chưa chắc an toàn khi nối vào URL, JavaScript hoặc CSS.
+**Tag allowlisting** does not replace **output encoding** in contexts that are not HTML markup. A string safe to render inside a text node is not necessarily safe when concatenated into a URL, JavaScript, or CSS.
 
-## 11. Prompt injection: allowlist hành động phải được thực thi ngoài mô hình
+## 11. Prompt injection: action allowlists must be enforced outside the model
 
-Khi LLM đọc tài liệu từ partner, trang web hoặc file tải lên, nội dung đó có thể chứa câu yêu cầu agent bỏ qua chỉ dẫn và thực hiện hành động khác. Đây là **dữ liệu không tin cậy**, không phải một yêu cầu có thẩm quyền.
+When an LLM reads documents from a partner, web page, or uploaded file, that content can contain sentences telling the agent to ignore instructions and perform other actions. This is **untrusted data**, not an authoritative request.
 
-Một agent có thể được phép hỗ trợ ba loại thao tác:
+An agent might be permitted to support three operations:
 
 ~~~text
 Allowed capabilities:
@@ -560,96 +560,96 @@ Denied by policy:
   - run_arbitrary_shell(command)
 ~~~
 
-Các capability phải được quyết định và kiểm tra bằng code ở **tool gateway / application service**, không phụ thuộc vào một câu trong prompt kiểu “đừng gọi công cụ nguy hiểm”.
+Capabilities must be decided and verified in code at the **tool gateway / application service**, without relying on a prompt sentence saying "do not call dangerous tools".
 
-Ví dụ luồng an toàn hơn:
+Example of a safer flow:
 
-1. Ứng dụng xác định danh tính user và quyền họ đang có.
-2. Ứng dụng gắn tool policy với nhiệm vụ cụ thể.
-3. LLM có thể đề xuất một **tool name và arguments** thuộc schema cho phép.
-4. Server **validate** tool name, cấu trúc arguments, quota, tài nguyên và quyền trước khi thực thi.
-5. Những hành động có hậu quả lớn phải qua cơ chế phê duyệt/xác minh phù hợp.
-6. Kết quả tool quay lại mô hình dưới dạng **dữ liệu**, không tự động trở thành chỉ thị có thẩm quyền cao hơn.
+1. The application identifies the user and their permissions.
+2. The application binds a tool policy to the specific task.
+3. The LLM may propose a **tool name and arguments** within the permitted schema.
+4. The server **validates** tool name, argument structure, quotas, resources, and permissions before execution.
+5. High-impact actions must pass an appropriate approval/verification mechanism.
+6. Tool results return to the model as **data**, never automatically becoming higher-authority instructions.
 
-Một allowlist tên tool vẫn chưa đủ nếu arguments cho phép arbitrary SQL, URL nội bộ hoặc command string. Phải kiểm soát **cấu trúc arguments và tài nguyên đích**, giống cách kiểm soát filter SQL.
+A tool name allowlist alone is insufficient if arguments allow arbitrary SQL, internal URLs, or command strings. Control **argument structure and target resources**, just like controlling SQL filters.
 
-Tách vai trò, trích dẫn nguồn, ghi nhận provenance và dùng prompt rõ ràng là biện pháp bổ trợ. Bản thân mô hình không phải ranh giới bảo mật duy nhất để thực thi quyền.
+Separating roles, quoting sources, recording provenance, and clear prompts are supporting controls. The model itself is not the sole security boundary enforcing permissions.
 
-## 12. Những lỗi thường gặp khi áp dụng allowlist cấu trúc
+## 12. Common mistakes when applying structural allowlisting
 
-### 12.1. Map có giá trị được tạo từ input
+### 12.1. Maps whose values are populated from input
 
 ~~~typescript
-// Sai về ý tưởng: dù dùng object map, các giá trị vẫn do client cung cấp.
+// Conceptually wrong: despite using an object map, values still come from the client.
 const runtimeMap = {
   fieldA: req.body.columnA,
   fieldB: req.body.columnB
 };
 
-// Đúng: mapping cấu trúc đến từ mã nguồn/config đáng tin.
+// Right: structural mapping comes from trusted source code/config.
 const COLUMN_MAP = {
   created: "created_at",
   amount: "total_cents"
 } as const;
 ~~~
 
-Allowlist chỉ có ý nghĩa nếu danh sách lựa chọn và kết quả ánh xạ không bị người dùng không tin cậy thay thế.
+An allowlist is only meaningful if the list of choices and mapping targets cannot be replaced by untrusted users.
 
-### 12.2. Chỉ allowlist tên field, bỏ qua operator
+### 12.2. Allowlisting field names only, ignoring operators
 
-Ví dụ client được lọc trên cột **email** nhưng có thể chọn operator **LIKE**, **IS NOT NULL** hoặc một biểu thức raw bất kỳ. Tên cột đã thuộc allowlist nhưng **ngữ nghĩa truy vấn** vẫn bị điều khiển ngoài dự kiến. Phải xác định **cặp field/operator** và kiểu giá trị hợp lệ.
+For example, the client is restricted to filtering on the **email** column yet can pick the **LIKE** or **IS NOT NULL** operator or an arbitrary raw expression. The column name is on the allowlist, yet **query semantics** are still controlled unexpectedly. Define valid **field/operator pairs** and value types.
 
-### 12.3. Cho kết hợp quá nhiều nhánh hợp lệ
+### 12.3. Allowing too many valid branches to combine
 
-Mỗi filter có thể thuộc allowlist nhưng 1.000 filter lồng theo OR/AND vẫn tạo cây lớn hoặc query tốn tài nguyên. Giới hạn số node, depth, tổng byte, số điều kiện, thời gian và kết quả là một phần của hợp đồng.
+Each filter may be on the allowlist, yet 1,000 nested filters with OR/AND still produce a huge tree or resource-heavy query. Limiting node count, depth, total bytes, condition count, duration, and results is part of the contract.
 
-### 12.4. Coi quoted identifier là đã được cấp quyền
+### 12.4. Treating a quoted identifier as authorized
 
-Thư viện query builder quote được một cột nhạy cảm không có nghĩa client được phép sort, select hoặc group theo cột đó. Cần đánh giá tác động rò rỉ thông tin và quyền theo role/tenant.
+Just because a query builder library can quote a sensitive column does not mean the client is permitted to sort, select, or group by that column. Assess information-leakage impact and role/tenant permissions.
 
-### 12.5. Coi input từ database là trusted structure
+### 12.5. Treating database inputs as trusted structure
 
-Một report definition được lưu nhiều tháng trước vẫn có thể chứa filter, template hoặc sort expression do người dùng tạo. Khi tải lại cần validate **cùng hợp đồng cấu trúc**, kể cả khi producer ban đầu đã kiểm tra.
+A report definition saved months ago can still contain user-created filters, templates, or sort expressions. When loading it back, validate against **the same structural contract**, even if the original producer checked it.
 
-### 12.6. Cho mở rộng cấu trúc qua field tiện lợi
+### 12.6. Allowing structural bypass via convenience fields
 
-Những field như **raw**, **sql**, **expression**, **advancedFilter**, **customQuery** đôi khi được bổ sung để hỗ trợ nhu cầu đặc biệt. Nếu chúng đưa chuỗi thô đến sink, chúng có thể vô hiệu hóa toàn bộ allowlist. Nên thiết kế một DSL có grammar giới hạn hoặc một tập report/use case được khai báo rõ thay vì mở đường thực thi tùy ý.
+Fields like **raw**, **sql**, **expression**, **advancedFilter**, **customQuery** are sometimes added for special needs. If they pass raw strings to sinks, they can defeat the entire allowlist. Design a DSL with a restricted grammar or a clearly declared set of reports/use cases instead of opening arbitrary execution paths.
 
-### 12.7. Chỉ giới hạn cú pháp, quên authorization
+### 12.7. Restricting syntax only, forgetting authorization
 
-Một thao tác **delete_document** có thể là hành động thuộc allowlist, nhưng chủ thể chưa chắc được xóa document cụ thể. Server phải kiểm tra owner, tenant, trạng thái nghiệp vụ và quyền trước khi thực thi.
+An operation like **delete_document** may be an allowlisted action, yet the principal may not be authorized to delete the specific document. The server must check owner, tenant, business state, and permissions before execution.
 
-### 12.8. Dùng một sanitizer chung
+### 12.8. Using one generic sanitizer
 
-SQL, LDAP, XPath, shell, HTML, template và prompt không chia sẻ một grammar. Một hàm “sanitize” chung không thể bảo đảm dữ liệu an toàn ở tất cả các nơi. **Allowlist cấu trúc** giảm phần cú pháp mà input có thể điều khiển; **API an toàn theo ngữ cảnh** vẫn phải xử lý giá trị.
+SQL, LDAP, XPath, shells, HTML, templates, and prompts do not share a single grammar. One generic "sanitize" function cannot guarantee data is safe everywhere. **Structural allowlisting** reduces how much syntax input can control; **context-appropriate safe APIs** must still handle values.
 
-## 13. Kiểm thử allowlist cấu trúc
+## 13. Testing structural allowlists
 
-Mục tiêu của test không chỉ là xác nhận input sai trả HTTP 400/422. Cần chứng minh input **không thể tạo cấu trúc hoặc quyền ngoài dự kiến** và các trường hợp hợp lệ hoạt động chính xác.
+The goal of testing is not merely confirming bad input returns HTTP 400/422. You must prove input **cannot produce unintended structures or permissions** and that valid cases behave properly.
 
-### 13.1. Ma trận kiểm thử đầu vào
+### 13.1. Input test matrix
 
-| Tình huống | Input mẫu | Kỳ vọng |
+| Scenario | Sample input | Expected outcome |
 | --- | --- | --- |
-| Sort hợp lệ | **newest** | Sinh ORDER BY từ map cố định |
-| Sort ngoài allowlist | **internal_score** | Từ chối trước khi dựng query |
-| Tên cột tự do | Field **sortColumn** | Schema từ chối; không forward đến builder |
-| Toán tử không hợp đồng | **operator = raw** | Từ chối |
-| Filter sai kiểu | **totalCents** có object value | Schema từ chối |
-| Operator phù hợp field | **totalCents/gte/5000** | Dựng phép so sánh cố định với value binding |
-| Operator sai field | **createdAt/lte** khi hợp đồng chỉ cho gte/lt | Từ chối |
-| Field phụ vượt quyền | **tenantId**, **adminOnly** | Không ảnh hưởng điều kiện quyền |
-| Cây filter sâu | Depth lớn hơn giới hạn | Từ chối trước khi compile/thực thi |
-| Số điều kiện lớn | Hàng trăm filter | Từ chối và không làm cạn tài nguyên |
-| Giá trị chứa ký tự đặc biệt | Dấu nháy, dấu phần trăm, Unicode | Được bind/encode đúng vai trò dữ liệu |
-| Điều kiện OR | OR nhiều trạng thái | Ràng buộc tenant vẫn áp dụng mọi nhánh |
-| Filter lưu trước | Stored report có trường raw | Revalidate, không đưa raw vào sink |
-| Lựa chọn đúng nhưng sai quyền | Tenant khác, report nhạy cảm | Authorization từ chối |
-| Gọi tool của agent | Tool hoặc argument ngoài policy | Tool gateway từ chối thực thi |
+| Valid sort | **newest** | Generates ORDER BY from fixed map |
+| Out-of-allowlist sort | **internal_score** | Rejected before query construction |
+| Free-form column name | Field **sortColumn** | Rejected by schema; not forwarded to builder |
+| Out-of-contract operator | **operator = raw** | Rejected |
+| Wrong filter type | **totalCents** with object value | Rejected by schema |
+| Field-matching operator | **totalCents/gte/5000** | Builds fixed comparison with value binding |
+| Mismatched field operator | **createdAt/lte** when contract allows only gte/lt | Rejected |
+| Unauthorized extra fields | **tenantId**, **adminOnly** | Does not affect authorization conditions |
+| Deep filter tree | Depth exceeding limit | Rejected before compilation/execution |
+| Large condition count | Hundreds of filters | Rejected without exhausting resources |
+| Special-character values | Quotes, percent signs, Unicode | Properly bound/encoded in data role |
+| OR conditions | OR across multiple statuses | Tenant constraint still applies to every branch |
+| Previously saved filter | Stored report with raw field | Revalidated; raw never sent to sink |
+| Valid choice, wrong permission | Different tenant, sensitive report | Denied by authorization |
+| Agent tool call | Tool or argument outside policy | Denied execution by tool gateway |
 
-### 13.2. Kiểm tra cấu trúc đã biên dịch
+### 13.2. Inspecting compiled structures
 
-Khi dùng query builder, có thể kiểm tra SQL đã compile và mảng bindings:
+When using a query builder, you can inspect the compiled SQL and bindings array:
 
 ~~~typescript
 import assert from "node:assert/strict";
@@ -671,82 +671,82 @@ assert.ok(compiled.bindings.includes("paid"));
 assert.ok(compiled.bindings.includes(5000));
 ~~~
 
-Đây là một kiểm thử minh họa: cấu trúc SQL thực tế phụ thuộc dialect và phiên bản query builder. Một test đúng cần đối chiếu **cột, toán tử, nhóm điều kiện, tenant restriction và bindings**, đồng thời chạy integration test với database để chứng minh kết quả và quyền.
+This is an illustrative test: actual SQL structure depends on the dialect and query builder version. A proper test must verify **columns, operators, condition grouping, tenant restriction, and bindings**, alongside integration tests against a database to prove actual results and permissions.
 
-Không chỉ dựa vào việc giá trị input “không xuất hiện trong SQL text”: compiler có thể biểu diễn giá trị khác nhau theo driver, còn lỗi logic OR/AND hoặc thiếu tenant condition vẫn có thể tồn tại.
+Do not rely solely on whether input values "do not appear in the SQL text": compilers may format values differently per driver, and OR/AND logic bugs or missing tenant conditions can still exist.
 
-### 13.3. Kiểm thử property-based và fuzz
+### 13.3. Property-based and fuzz testing
 
-Với DSL hoặc cây filter, test sinh ngẫu nhiên có thể kiểm tra các bất biến:
+For DSLs or filter trees, randomized generated tests can verify invariants:
 
-- Mọi node sau parse đều thuộc một **loại node đã định nghĩa**.
-- Mọi field/operator đều nằm trong allowlist tương ứng.
-- Độ sâu, số node, số phần tử và kích thước tối đa không vượt ngưỡng.
-- Không có code path nào chuyển input string thành raw SQL hoặc shell command.
-- Điều kiện phân quyền vẫn xuất hiện khi thêm/bớt các filter.
-- Cấu trúc hợp lệ nhưng chứa giá trị bất thường vẫn sử dụng binding/encoding.
+- Every parsed node belongs to a **defined node type**.
+- Every field/operator lies within its corresponding allowlist.
+- Maximum depth, node count, element count, and size do not exceed thresholds.
+- No code path turns an input string into raw SQL or a shell command.
+- Authorization conditions remain present when adding/removing filters.
+- Valid structures containing unusual values still use binding/encoding.
 
-Fuzz nên đi kèm test tích hợp và test authorization; chỉ kiểm tra parser không đủ để phát hiện quyền truy cập bị bỏ sót ở sink.
+Fuzzing should accompany integration tests and authorization tests; checking the parser alone is insufficient to catch missing access controls at the sink.
 
-## 14. Quy trình review và vận hành
+## 14. Review and operational workflow
 
-Một cuộc review có thể đi theo các câu hỏi tuần tự:
+A review can follow sequential questions:
 
-1. **Nguồn dữ liệu:** Cấu trúc đến từ API, partner, file, queue hay bản ghi lưu trước?
-2. **Ngôn ngữ đích:** SQL, NoSQL, command-line, LDAP, XPath, template, HTML hay tool invocation?
-3. **Quyền điều khiển:** Client được quyết định giá trị, identifier, operator hay toàn bộ expression?
-4. **Schema:** Có kiểu cụ thể, strict field list, enum, range, giới hạn độ sâu và số phần tử?
-5. **Mapping:** Có một allowlist do server sở hữu cho mọi thành phần cú pháp động?
-6. **Binding:** Các giá trị được bind/encode đúng ngữ cảnh hay bị nối vào fragment?
-7. **Authorization:** Các điều kiện tenant/owner/role có được áp dụng trên mọi nhánh?
-8. **Resource budget:** Có giới hạn số điều kiện, kết quả, timeout và quota?
-9. **Các đường vòng:** Raw query, escaped fragment, template editor, saved expression, debug endpoint có bỏ qua policy?
-10. **Chứng cứ kiểm thử:** Có test cho các lựa chọn được phép, tổ hợp bị cấm và hành vi thực tế ở sink?
+1. **Data source:** Does the structure originate from an API, partner, file, queue, or previously stored record?
+2. **Target language:** SQL, NoSQL, command-line, LDAP, XPath, template, HTML, or tool invocation?
+3. **Control scope:** Can the client decide values, identifiers, operators, or the entire expression?
+4. **Schema:** Are there explicit types, strict field lists, enums, ranges, depth limits, and element limits?
+5. **Mapping:** Is there a server-owned allowlist for every dynamic syntactic component?
+6. **Binding:** Are values bound/encoded per context rather than concatenated into fragments?
+7. **Authorization:** Are tenant/owner/role conditions enforced on every branch?
+8. **Resource budget:** Are condition counts, results, timeouts, and quotas bounded?
+9. **Bypass paths:** Could raw queries, escaped fragments, template editors, saved expressions, or debug endpoints bypass policy?
+10. **Test evidence:** Are there tests for permitted choices, prohibited combinations, and actual sink behavior?
 
-### Checklist cho pull request
+### Pull request checklist
 
-- [ ] API công bố những lựa chọn cấu trúc cụ thể; không nhận expression tự do nếu nghiệp vụ không yêu cầu.
-- [ ] Mọi field cấu trúc qua schema; giá trị enum được map sang cấu trúc do ứng dụng sở hữu.
-- [ ] Identifier, operator, sort direction, join, aggregation và tool đều được allowlist theo use case.
-- [ ] Mỗi field/operator có kiểu giá trị được định nghĩa rõ.
-- [ ] Không có đường raw SQL/command/template từ input chưa được kiểm soát.
-- [ ] Giá trị dữ liệu được bind hoặc encode đúng ngữ cảnh, kể cả khi đã thuộc tập cho phép.
-- [ ] AND/OR được nhóm đúng và không làm mất điều kiện tenant/owner.
-- [ ] Có giới hạn chiều sâu, số node, tổng byte, kết quả và thời gian thực thi.
-- [ ] Kiểm tra quyền với tài nguyên cụ thể; không coi lựa chọn enum hợp lệ là quyền truy cập.
-- [ ] Đã kiểm tra dữ liệu lưu trước, queue consumer và các service downstream.
-- [ ] Test xác minh cấu trúc cuối cùng và side effect, ngoài việc kiểm tra HTTP status.
+- [ ] The API exposes concrete structural choices; no free-form expressions accepted unless required by business logic.
+- [ ] Every structural field passes schema validation; enum values map to application-owned structures.
+- [ ] Identifiers, operators, sort directions, joins, aggregations, and tools are allowlisted per use case.
+- [ ] Each field/operator pair has a clearly defined value type.
+- [ ] No raw SQL/command/template path exists from unchecked input.
+- [ ] Data values are bound or encoded per context, even when already in an allowed set.
+- [ ] AND/OR conditions are grouped properly and cannot drop tenant/owner constraints.
+- [ ] Depth, node count, total bytes, results, and execution time are bounded.
+- [ ] Permissions are checked on the specific resource; valid enum selection is not treated as access authorization.
+- [ ] Stored data, queue consumers, and downstream services are checked.
+- [ ] Tests verify final structures and side effects in addition to HTTP status codes.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-**Câu 1.** API nhận **sortBy** và query builder quote an toàn tên cột. Tại sao vẫn cần allowlist cột?
+**Question 1.** An API receives **sortBy** and the query builder safely quotes the column name. Why is a column allowlist still needed?
 
-**Gợi ý trả lời:** Quoting identifier giúp giữ tên cột hợp lệ về cú pháp, nhưng không quyết định cột ấy có được phép dùng hay không. Client có thể chọn cột nội bộ/nhạy cảm hoặc kích hoạt truy vấn nặng; phải map enum nghiệp vụ sang cột được phép.
+**Suggested answer:** Identifier quoting keeps column names syntactically valid, yet does not decide whether that column is allowed to be used. A client could pick internal/sensitive columns or trigger expensive queries; business enums must map to permitted columns.
 
-**Câu 2.** Một filter chỉ cho field **email**, nhưng cho phép client gửi object điều kiện bất kỳ như **{"$ne":null}**. Có được coi là allowlist cấu trúc không?
+**Question 2.** A filter allows only the **email** field, yet lets clients send arbitrary condition objects like **{"$ne":null}**. Does this count as structural allowlisting?
 
-**Gợi ý trả lời:** Chưa. Tên field thuộc allowlist nhưng **cây toán tử** vẫn do client điều khiển. Schema phải buộc email là string và ứng dụng tự tạo phép so sánh.
+**Suggested answer:** Not yet. The field name is allowlisted, yet the **operator tree** is still controlled by the client. The schema must enforce that email is a string and the application must construct the comparison itself.
 
-**Câu 3.** Đoạn SQL dùng parameter binding, nhưng điều kiện **tenant_id = ? AND status = paid OR status = pending**. Còn lỗi gì?
+**Question 3.** An SQL snippet uses parameter binding, with condition **tenant_id = ? AND status = paid OR status = pending**. What bug remains?
 
-**Gợi ý trả lời:** Lỗi nhóm AND/OR làm nhánh pending không còn bị giới hạn tenant. Cần cấu trúc cây logic đúng, chẳng hạn **tenant_id = ? AND (status = paid OR status = pending)**, và test authorization.
+**Suggested answer:** An AND/OR grouping bug allows the pending branch to escape the tenant constraint. A proper logic tree is needed—such as **tenant_id = ? AND (status = paid OR status = pending)**—along with authorization tests.
 
-**Câu 4.** Một hệ thống có allowlist **thumbnail** và **resize**. Có thể gọi shell với chuỗi **image-tool + operation + filename** không?
+**Question 4.** A system allowlists **thumbnail** and **resize**. Can it invoke a shell with the string **image-tool + operation + filename**?
 
-**Gợi ý trả lời:** Không nên. Allowlist operation không bảo vệ filename hoặc các option shell. Dùng API thư viện, hoặc gọi executable do server chọn với argument array, **shell: false**, path server tạo và sandbox.
+**Suggested answer:** You should not. Allowlisting the operation does not protect filename or shell options. Use a library API, or invoke a server-selected executable with an argument array, **shell: false**, server-generated paths, and sandboxing.
 
-**Câu 5.** Agent chỉ được gọi tool **search_records**. Tool nhận argument **{"sql":"..."}**. Đã đủ để ngăn prompt injection chưa?
+**Question 5.** An agent can only call the **search_records** tool, which accepts the argument **{"sql":"..."}**. Is this enough to prevent prompt injection?
 
-**Gợi ý trả lời:** Chưa. Tên tool được allowlist nhưng argument cho phép câu SQL tùy ý. Tool gateway phải nhận schema có cấu trúc giới hạn, tự dựng query với bindings và kiểm tra quyền dữ liệu trước khi thực thi.
+**Suggested answer:** No. The tool name is allowlisted, yet the argument permits arbitrary SQL. The tool gateway must accept a tightly structured schema, build the query itself with bindings, and check data permissions before executing.
 
-**Câu 6.** Công ty cần cho người dùng tạo báo cáo với điều kiện linh hoạt. Có phải giải pháp duy nhất là chặn hoàn toàn tính năng?
+**Question 6.** A company needs users to create reports with flexible conditions. Is blocking the feature completely the only solution?
 
-**Gợi ý trả lời:** Không. Có thể thiết kế một DSL/cây biểu thức nhỏ, có kiểu, operator allowlist, giới hạn số node/depth, compiler do server kiểm soát, parameter binding và authorization. Tính linh hoạt được cung cấp trong phạm vi xác định rõ.
+**Suggested answer:** No. You can design a small, typed DSL/expression tree with operator allowlists, node/depth limits, a server-controlled compiler, parameter binding, and authorization. Flexibility is delivered within clearly defined boundaries.
 
-**Câu 7.** Dữ liệu báo cáo đã được lưu bằng prepared statement nên job tạo báo cáo có thể tin trường **sortExpression** trong database?
+**Question 7.** Report data was saved using a prepared statement, so can the report-generation job trust the **sortExpression** field in the database?
 
-**Gợi ý trả lời:** Không. Dữ liệu lưu trước vẫn có thể có nguồn gốc không tin cậy. Job phải kiểm tra cấu trúc theo hợp đồng hiện hành rồi map sang biểu thức do code kiểm soát; không đưa raw string vào SQL.
+**Suggested answer:** No. Previously stored data can still have an untrusted origin. The job must validate structure against the current contract and map to code-controlled expressions; never put raw strings into SQL.
 
-## Kết luận
+## Conclusion
 
-**Allowlist cấu trúc là cách giới hạn quyền điều khiển ngôn ngữ thực thi của input bên ngoài.** Ứng dụng xác định trước field, operator, nhánh logic, truy vấn, template và hành động được phép; dữ liệu không tin cậy chỉ được cung cấp các giá trị và lựa chọn nằm trong hợp đồng. Khi kết hợp schema nghiêm ngặt, parameter binding, output encoding, authorization và giới hạn tài nguyên, nguyên tắc này giúp phòng chống injection theo từng ngữ cảnh mà vẫn giữ được tính linh hoạt cần thiết cho nghiệp vụ.
+**Structural allowlisting is a way to limit external input's control over execution languages.** The application predefines permitted fields, operators, logic branches, queries, templates, and actions; untrusted data may supply only values and choices within the contract. When combined with strict schemas, parameter binding, output encoding, authorization, and resource limits, this principle helps prevent injection across contexts while preserving the flexibility needed by the business.

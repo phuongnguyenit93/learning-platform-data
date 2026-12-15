@@ -1,318 +1,318 @@
 # Attack path impact
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể đánh giá tác động khi một attack path được khai thác thành công; xác định asset và business capability bị ảnh hưởng; phân tích confidentiality, integrity, availability, safety, privacy và nghĩa vụ pháp lý; ước lượng blast radius theo tenant, khách hàng, region và dependency; phân biệt impact với likelihood và exploitability; xây dựng scenario có điều kiện và bằng chứng; đồng thời ưu tiên remediation theo rủi ro thực tế. Bạn cũng sẽ biết cách ghi nhận tác động trực tiếp, gián tiếp và dây chuyền; kiểm tra giả định về quyền, dữ liệu và khả năng khôi phục; và xác minh rằng remediation đã giảm tác động của đường tấn công.
+After this lesson, you will be able to assess impact when an attack path is successfully exploited; identify affected assets and business capabilities; analyze confidentiality, integrity, availability, safety, privacy, and legal obligations; estimate blast radius across tenants, customers, regions, and dependencies; distinguish impact from likelihood and exploitability; build conditional, evidence-backed scenarios; and prioritize remediation based on actual risk. You will also know how to document direct, indirect, and cascading impacts; validate assumptions about privileges, data, and recoverability; and verify that remediation reduced the attack path's impact.
 
-## 1. Attack path impact là gì?
+## 1. What is attack path impact?
 
-**Attack path impact** là hậu quả có thể xảy ra khi một actor khai thác thành công một chuỗi bước từ starting point qua các component/trust boundary đến asset hoặc business capability. Đánh giá impact trả lời câu hỏi: nếu đường đi này thành công, điều gì có thể bị đọc, thay đổi, ngừng hoạt động, mất kiểm soát hoặc lan sang hệ thống khác?
+**Attack path impact** is the consequence that can occur when an actor successfully exploits a chain of steps from a starting point across components/trust boundaries to an asset or business capability. Impact assessment answers: if this path succeeds, what can be read, modified, disrupted, taken over, or propagated to other systems?
 
-Một attack path thường có:
+An attack path typically includes:
 
-- Starting position và entry point.
-- Các bước khai thác hoặc trust assumption.
-- Component trung gian và identity/permission.
-- Asset đích hoặc hành động có thể thực hiện.
-- Điều kiện để đạt được tác động.
-- Control có thể ngăn, giới hạn hoặc phát hiện.
+- Starting position and entry point.
+- Exploitation steps or trust assumptions.
+- Intermediate components and identities/permissions.
+- Target asset or executable actions.
+- Conditions required to achieve impact.
+- Controls that can prevent, limit, or detect.
 
-Impact không chỉ là giá trị của node cuối. Một service bị chiếm có thể cho phép đọc secret, giả mạo identity, thay đổi dữ liệu, phát hành artifact hoặc gọi các service downstream. Tác động có thể xuất hiện ở nhiều asset và tiếp tục lan qua dependency.
+Impact is not just the value of the final node. A compromised service may allow reading secrets, spoofing identities, altering data, publishing artifacts, or calling downstream services. Impact can materialize across multiple assets and continue propagating through dependencies.
 
-Ví dụ, một endpoint import file bị khai thác có thể dẫn đến worker execution. Worker có quyền đọc object storage và gửi event sang billing service. Impact có thể gồm lộ file, giả mạo event, thay đổi trạng thái hóa đơn và ảnh hưởng khách hàng ở nhiều tenant. Đánh giá chỉ ghi “remote code execution trên worker” sẽ chưa phản ánh đầy đủ hậu quả.
+For example, an exploited file-import endpoint can lead to worker code execution. The worker has permission to read object storage and send events to the billing service. Impact could include file disclosure, event spoofing, invoice state manipulation, and multi-tenant customer effects. An assessment stating only "remote code execution on worker" fails to reflect the full consequences.
 
-## 2. Vì sao cần đánh giá impact theo đường đi?
+## 2. Why assess impact per attack path?
 
-Một vulnerability hoặc entry point không thể hiện đầy đủ tác động nếu không biết attacker có thể tiếp cận asset nào và với quyền gì.
+A single vulnerability or entry point does not show full impact without knowing which assets an attacker can reach and with what permissions.
 
-Đánh giá theo attack path giúp:
+Assessing by attack path helps:
 
-- Nối lỗi kỹ thuật với dữ liệu và hoạt động kinh doanh bị ảnh hưởng.
-- Nhận diện quyền của component trung gian và khả năng pivot.
-- Xác định số tenant, khách hàng, region hoặc service có thể bị tác động.
-- Phân biệt một lỗi cô lập với một đường dẫn đến shared control plane.
-- Ưu tiên remediation dựa trên hậu quả thực tế thay vì chỉ đếm CVE.
-- Xác định control nào giảm impact ngay cả khi entry point chưa thể loại bỏ.
-- Lập kế hoạch incident response, containment và recovery.
-- Giải thích rủi ro cho owner và người phê duyệt exception.
+- Connect technical flaws to affected data and business operations.
+- Identify intermediate component privileges and pivot capabilities.
+- Determine how many tenants, customers, regions, or services could be affected.
+- Distinguish an isolated flaw from a path leading to a shared control plane.
+- Prioritize remediation based on real consequences instead of merely counting CVEs.
+- Identify controls that reduce impact even when entry points cannot yet be eliminated.
+- Plan incident response, containment, and recovery.
+- Explain risk to owners and exception approvers.
 
-Một lỗi có exploitability cao nhưng chỉ tác động dữ liệu thử nghiệm có thể có impact thấp hơn đường khó khai thác nhưng dẫn tới signing key, identity provider hoặc production control plane. Ngược lại, asset có tên “critical” không tự chứng minh rằng mọi path đến nó đều có impact tối đa; cần xác định quyền và hành động thực tế.
+A high-exploitability flaw affecting only test data may carry lower impact than a harder-to-exploit path leading to signing keys, an identity provider, or a production control plane. Conversely, an asset labeled "critical" does not prove every path to it carries maximum impact; verify actual permissions and actionable operations.
 
-## 3. Phân biệt impact, likelihood, exploitability và risk
+## 3. Distinguishing impact, likelihood, exploitability, and risk
 
-Các yếu tố liên quan nhưng không đồng nghĩa:
+These factors are related but not synonymous:
 
-- **Impact:** hậu quả nếu attack path thành công.
-- **Likelihood:** khả năng scenario xảy ra trong khoảng thời gian hoặc điều kiện đã xác định.
-- **Exploitability:** mức độ dễ thực hiện các bước khai thác, xét yêu cầu kỹ năng, quyền, điều kiện và độ tin cậy.
-- **Exposure:** mức độ entry point có thể được tiếp cận từ Internet, partner, internal network hoặc privileged channel.
-- **Risk:** đánh giá kết hợp khả năng xảy ra và hậu quả, theo phương pháp của tổ chức.
+- **Impact:** consequence if the attack path succeeds.
+- **Likelihood:** probability or plausibility of the scenario occurring within a defined timeframe or condition set.
+- **Exploitability:** ease of executing the exploitation steps, considering required skill, privileges, conditions, and reliability.
+- **Exposure:** degree to which an entry point is reachable from the Internet, partners, internal networks, or privileged channels.
+- **Risk:** combined evaluation of likelihood and consequence according to organizational methodology.
 
-Không nên gộp mọi yếu tố thành một điểm duy nhất mà không giữ lại giải thích. Một risk score có thể hỗ trợ sắp xếp công việc nhưng reviewer cần biết impact, likelihood và confidence riêng.
+Do not collapse all factors into a single score without preserving explanations. A risk score can aid task ordering, yet reviewers need impact, likelihood, and confidence separately.
 
-Một biểu thức khái quát:
+A general conceptual expression:
 
 \[
 Risk \approx Likelihood \times Impact
 \]
 
-Đây là mô hình khái niệm, không phải công thức định lượng bắt buộc. Tổ chức có thể dùng ma trận định tính, scoring rubric hoặc phương pháp định lượng; cần công bố cách chấm, trọng số và giới hạn.
+This is a conceptual model, not a mandatory quantitative formula. Organizations may use qualitative matrices, scoring rubrics, or quantitative methods; publish scoring criteria, weights, and limitations.
 
-## 4. Xác định asset và business capability bị ảnh hưởng
+## 4. Identifying affected assets and business capabilities
 
-Trước khi chấm impact, liệt kê asset mà path có thể tiếp cận và chức năng nghiệp vụ phụ thuộc vào chúng.
+Before scoring impact, list assets reachable by the path and the business functions depending on them.
 
-Nhóm asset cần xem xét:
+Asset groups to consider:
 
-- **Data:** PII, hồ sơ khách hàng, dữ liệu thanh toán, hợp đồng, source code, audit log, backup.
-- **Identity:** user account, service account, workload identity, signing key, session và federation trust.
-- **Application:** API, web service, worker, admin console, serverless function.
-- **Infrastructure:** VM, container, cluster, network, DNS, load balancer và control plane.
-- **Storage:** database, object bucket, cache, file share, search index và data warehouse.
-- **Supply chain:** source repository, CI runner, artifact, package registry và signing service.
-- **Business capability:** payment, order processing, identity lifecycle, tenant provisioning, production release.
-- **Recovery capability:** backup, restore credential, key management, DR environment và incident tooling.
+- **Data:** PII, customer records, payment data, contracts, source code, audit logs, backups.
+- **Identity:** user accounts, service accounts, workload identities, signing keys, sessions, and federation trusts.
+- **Application:** APIs, web services, workers, admin consoles, serverless functions.
+- **Infrastructure:** VMs, containers, clusters, networks, DNS, load balancers, and control planes.
+- **Storage:** databases, object buckets, caches, file shares, search indexes, and data warehouses.
+- **Supply chain:** source repositories, CI runners, artifacts, package registries, and signing services.
+- **Business capability:** payments, order processing, identity lifecycle, tenant provisioning, production releases.
+- **Recovery capability:** backups, restore credentials, key management, DR environments, and incident tooling.
 
-Một asset record cho impact assessment nên ghi:
+An asset record for impact assessment should capture:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Questions to answer |
 |---|---|
-| Asset identity | Chính xác tài sản hoặc capability nào bị tác động? |
-| Owner | Ai chịu trách nhiệm nghiệp vụ/kỹ thuật? |
-| Classification | Dữ liệu có mức nhạy cảm nào? |
-| Criticality | Mất C/I/A ảnh hưởng đến dịch vụ ra sao? |
-| Tenant/customer scope | Có bao nhiêu tenant hoặc khách hàng liên quan? |
-| Dependency | Service nào phụ thuộc asset? |
-| Privilege | Attacker có thể đọc, ghi, xóa, ký, cấp quyền hay triển khai? |
-| Recovery | Có backup, restore và alternate path không? |
-| Evidence | Nguồn nào chứng minh quyền và dependency? |
+| Asset identity | Which exact asset or capability is impacted? |
+| Owner | Who is business/technically accountable? |
+| Classification | What sensitivity level applies to the data? |
+| Criticality | How does loss of C/I/A affect the service? |
+| Tenant/customer scope | How many tenants or customers are involved? |
+| Dependencies | Which services depend on the asset? |
+| Privileges | Can the attacker read, write, delete, sign, grant privileges, or deploy? |
+| Recovery | Are backups, restores, and alternate paths available? |
+| Evidence | Which sources prove permissions and dependencies? |
 
-Không đánh giá impact dựa trên tên asset hoặc CMDB criticality duy nhất. Xác minh dữ liệu thực tế, quyền truy cập, dependency và business owner.
+Do not assess impact based solely on asset names or CMDB criticality. Verify actual data, access permissions, dependencies, and business owners.
 
-## 5. Các chiều tác động: CIA và hơn thế nữa
+## 5. Impact dimensions: CIA and beyond
 
 ### 5.1. Confidentiality
 
-Confidentiality impact xảy ra khi dữ liệu hoặc thông tin bị tiết lộ cho actor không được phép.
+Confidentiality impact occurs when data or information is disclosed to an unauthorized actor.
 
-Đánh giá:
+Evaluate:
 
-- Loại dữ liệu: public, internal, confidential, restricted hoặc regulated.
-- Số record, user, tenant và thời gian dữ liệu bị truy cập.
-- Dữ liệu có thể được export hàng loạt hay chỉ xem từng record?
-- Secret/key có thể dùng để tiếp cận asset khác không?
-- Log, metadata, aggregate hoặc backup có tiết lộ thông tin nhạy cảm không?
-- Dữ liệu có được mã hóa và key có nằm trong cùng attack path không?
+- Data type: public, internal, confidential, restricted, or regulated.
+- Record, user, and tenant counts, plus duration of access.
+- Can data be bulk-exported or only viewed one record at a time?
+- Can secrets/keys enable reaching other assets?
+- Do logs, metadata, aggregates, or backups disclose sensitive information?
+- Is data encrypted, and are decryption keys reachable along the same path?
 
-Một endpoint chỉ trả metadata có thể làm lộ tenant existence hoặc relationship; một secret có thể không chứa dữ liệu khách hàng nhưng cho phép truy cập database hoặc giả mạo service.
+An endpoint returning only metadata can expose tenant existence or relationships; a secret might not hold customer data directly yet unlock database access or service impersonation.
 
 ### 5.2. Integrity
 
-Integrity impact xảy ra khi attacker có thể thay đổi dữ liệu, cấu hình, policy, artifact hoặc quyết định nghiệp vụ.
+Integrity impact occurs when an attacker can alter data, configurations, policies, artifacts, or business decisions.
 
-Đánh giá:
+Evaluate:
 
-- Có thể tạo, sửa, xóa hoặc approve record nào?
-- Có thể thay đổi owner, tenant, role, permission hoặc billing state không?
-- Có thể sửa artifact, package, image, deployment manifest hoặc signing metadata không?
-- Có thể làm sai lệch audit, log, metric hoặc evidence không?
-- Có thể thay đổi kết quả thanh toán, hoàn tiền, đơn hàng hoặc entitlement không?
-- Có cơ chế transaction, versioning, approval và reconciliation không?
+- Which records can be created, updated, deleted, or approved?
+- Can owner, tenant, role, permission, or billing state be altered?
+- Can artifacts, packages, images, deployment manifests, or signing metadata be tampered with?
+- Can audits, logs, metrics, or evidence be falsified?
+- Can payment, refund, order, or entitlement outcomes be altered?
+- Are transactions, versioning, approvals, and reconciliation enforced?
 
-Integrity impact có thể tồn tại dù attacker không đọc được dữ liệu. Ví dụ, sửa routing hoặc DNS có thể chuyển traffic sang endpoint giả; thay đổi IAM policy có thể mở quyền lâu dài.
+Integrity impact can exist even if the attacker cannot read data. For instance, modifying routing or DNS can divert traffic to spoofed endpoints; altering IAM policies can establish persistent access.
 
 ### 5.3. Availability
 
-Availability impact là khả năng làm gián đoạn hoặc giảm chất lượng dịch vụ, dữ liệu hoặc quy trình khôi phục.
+Availability impact is the ability to disrupt or degrade services, data, or recovery workflows.
 
-Đánh giá:
+Evaluate:
 
-- Service hoặc business process nào có thể bị ngừng?
-- Số người dùng/tenant/region bị ảnh hưởng?
-- Có thể gây DoS, queue backlog, cache stampede hoặc resource exhaustion không?
-- Có thể xóa dữ liệu, khóa account, phá backup hoặc làm hỏng control plane không?
-- RTO/RPO và phương án failover có đáp ứng được không?
-- Phục hồi cần thao tác thủ công, vendor hoặc key nào?
+- Which services or business processes can be halted?
+- How many users/tenants/regions are affected?
+- Can DoS, queue backlogs, cache stampedes, or resource exhaustion be triggered?
+- Can data be deleted, accounts locked, backups destroyed, or the control plane broken?
+- Can RTO/RPO and failover plans still be met?
+- Does recovery require manual intervention, vendors, or specific keys?
 
-Không chỉ đo availability bằng thời gian downtime. Queue delay, dữ liệu stale, chức năng degraded hoặc không thể phát hành bản vá cũng có thể gây impact đáng kể.
+Do not measure availability solely by downtime duration. Queue delays, stale data, degraded features, or inability to ship patches can also cause substantial impact.
 
-### 5.4. Safety và physical impact
+### 5.4. Safety and physical impact
 
-Với hệ thống điều khiển thiết bị, OT, IoT, healthcare hoặc vận hành vật lý, xem xét nguy cơ ảnh hưởng đến con người, thiết bị và môi trường. Chỉ thực hiện đánh giá trong phạm vi domain phù hợp; không suy luận safety impact nếu hệ thống không điều khiển chức năng vật lý.
+For systems controlling devices, OT, IoT, healthcare, or physical operations, assess potential harm to people, equipment, and the environment. Perform assessments only within applicable domains; do not infer safety impact if a system controls no physical functions.
 
-## 6. Privacy, pháp lý và nghĩa vụ hợp đồng
+## 6. Privacy, legal, and contractual obligations
 
-Một attack path có thể làm lộ hoặc thay đổi dữ liệu cá nhân, dữ liệu tài chính hoặc thông tin được bảo vệ theo hợp đồng.
+An attack path can expose or alter personal data, financial data, or contractually protected information.
 
-Đánh giá:
+Evaluate:
 
-- Data subject và loại dữ liệu liên quan.
-- Vị trí lưu trữ, truyền và xử lý dữ liệu.
-- Nghĩa vụ thông báo, thời hạn và bên nhận thông báo.
-- Hợp đồng với khách hàng, processor, vendor và partner.
-- Yêu cầu retention, deletion, residency và audit.
-- Khả năng chứng minh phạm vi dữ liệu bị ảnh hưởng.
-- Chi phí điều tra, thông báo, hỗ trợ và khắc phục.
+- Data subjects and involved data categories.
+- Locations where data is stored, transmitted, and processed.
+- Notification obligations, deadlines, and recipients.
+- Contracts with customers, processors, vendors, and partners.
+- Retention, deletion, residency, and audit requirements.
+- Ability to prove the scope of affected data.
+- Costs of investigation, notification, support, and remediation.
 
-Không tự đưa ra kết luận pháp lý chỉ từ sơ đồ kỹ thuật. Ghi lại dữ kiện về loại dữ liệu, số lượng, thời gian và phạm vi; chuyển owner pháp lý/privacy đánh giá nghĩa vụ áp dụng.
+Do not draw legal conclusions solely from technical diagrams. Document facts regarding data types, volumes, timeframes, and scope; hand off to legal/privacy owners to assess applicable obligations.
 
-## 7. Business impact và quy trình nghiệp vụ
+## 7. Business impact and operational processes
 
-Asset kỹ thuật cần được liên kết với business capability. Một database có thể hỗ trợ thanh toán, định danh, quản lý đơn hàng hoặc vận hành nội bộ; mức impact phụ thuộc vai trò của nó.
+Technical assets must be tied to business capabilities. A database might support payments, identity, order management, or internal operations; impact depends on that role.
 
-Các câu hỏi:
+Questions:
 
-- Quy trình nào dừng hoặc cho kết quả sai nếu asset bị tác động?
-- Khách hàng có thể tiếp tục dùng chức năng cốt lõi không?
-- Có quy trình manual fallback không và duy trì được bao lâu?
-- Sự cố ảnh hưởng doanh thu, fulfillment, customer support hoặc partner settlement ra sao?
-- Có thể mất deadline, SLA hoặc nghĩa vụ hợp đồng nào?
-- Có ảnh hưởng đến khả năng phát hành, rollback hoặc khôi phục không?
+- Which processes stop or produce wrong outcomes if the asset is affected?
+- Can customers continue using core functions?
+- Are manual fallback procedures available, and for how long can they sustain operations?
+- How does an incident affect revenue, fulfillment, customer support, or partner settlement?
+- Could deadlines, SLAs, or contractual commitments be breached?
+- Is the ability to release, roll back, or recover affected?
 
-Phân biệt impact kỹ thuật với impact kinh doanh. Ví dụ, một worker có thể bị dừng trong vài phút nhưng nếu nó xử lý hàng đợi giao dịch duy nhất, backlog có thể kéo dài nhiều giờ và ảnh hưởng settlement.
+Distinguish technical impact from business impact. For example, a worker might be down for only a few minutes, yet if it drains the sole transaction queue, the resulting backlog could last hours and disrupt settlement.
 
-## 8. Direct impact, indirect impact và cascading impact
+## 8. Direct, indirect, and cascading impacts
 
-- **Direct impact:** kết quả trực tiếp tại asset bị khai thác, như đọc bảng customer hoặc xóa object.
-- **Indirect impact:** hậu quả thông qua dependency, như service mất khả năng xử lý do credential bị revoke.
-- **Cascading impact:** sự cố lan qua nhiều service/region/tenant do shared dependency hoặc retry behavior.
-- **Second-order impact:** hậu quả phát sinh sau phản ứng, như rotate nhầm key làm gián đoạn dịch vụ hoặc restore backup chứa dữ liệu cũ.
+- **Direct impact:** immediate result at the exploited asset, such as reading a customer table or deleting objects.
+- **Indirect impact:** consequences via dependencies, such as a service losing processing capability because a credential was revoked.
+- **Cascading impact:** incident spreading across services/regions/tenants due to shared dependencies or retry behaviors.
+- **Second-order impact:** consequences triggered by response actions, such as mistakenly rotating a key causing outages or restoring backups holding stale data.
 
-Ví dụ một shared identity provider bị xâm nhập:
+Example of a compromised shared identity provider:
 
-1. Attacker truy cập signing key hoặc cấu hình federation.
-2. Token giả được chấp nhận bởi nhiều resource server.
-3. Nhiều service tin identity sai.
-4. Customer data và admin function bị ảnh hưởng.
-5. Incident response phải revoke session, rotate key và xác minh log trên nhiều hệ thống.
-6. Việc revoke có thể gây gián đoạn đăng nhập trong lúc khôi phục trust.
+1. Attacker accesses signing keys or federation configurations.
+2. Forged tokens are accepted by multiple resource servers.
+3. Multiple services trust false identities.
+4. Customer data and admin functions are affected.
+5. Incident response must revoke sessions, rotate keys, and verify logs across many systems.
+6. Revocation can interrupt logins while trust is rebuilt.
 
-Khi mô hình hóa cascade, không mặc định mọi dependency đều bị compromise. Ghi từng điều kiện lan truyền, control và điểm dừng có thể có.
+When modeling cascades, do not assume every dependency is compromised. Document each propagation condition, control, and potential stopping point.
 
 ## 9. Blast radius
 
-**Blast radius** là phạm vi tối đa có thể bị ảnh hưởng nếu một node hoặc attack path bị khai thác thành công, theo điều kiện đã xác định.
+**Blast radius** is the maximum scope that can be affected if a node or attack path is successfully exploited under established conditions.
 
-Đánh giá theo nhiều chiều:
+Assess across multiple dimensions:
 
-- Số user, tenant và customer.
-- Số service, workload và environment.
-- Số account, subscription, project và region.
-- Số record, file, secret hoặc artifact.
-- Số credential/role có thể bị lạm dụng.
-- Số downstream system và partner.
-- Thời gian attacker có thể duy trì access.
-- Khả năng lan sang backup, DR hoặc control plane.
+- Number of users, tenants, and customers.
+- Number of services, workloads, and environments.
+- Number of accounts, subscriptions, projects, and regions.
+- Number of records, files, secrets, or artifacts.
+- Number of credentials/roles abusable.
+- Number of downstream systems and partners.
+- Duration an attacker can maintain access.
+- Potential to spread to backups, DR, or control planes.
 
-Blast radius không nhất thiết bằng toàn bộ hệ thống có kết nối. Cần tính theo quyền, segmentation, tenant scope và data policy thực tế.
+Blast radius does not automatically equal every connected system. Calculate it based on actual permissions, segmentation, tenant scopes, and data policies.
 
-### 9.1. Shared service và tập trung rủi ro
+### 9.1. Shared services and risk concentration
 
-Identity provider, DNS, KMS, secret manager, package registry, CI/CD platform và central logging thường phục vụ nhiều workload. Một sự cố tại shared service có thể ảnh hưởng nhiều attack path. Ghi rõ dependency fan-out, quyền mà service có thể cấp và phương án thay thế.
+Identity providers, DNS, KMS, secret managers, package registries, CI/CD platforms, and central logging commonly serve many workloads. An incident at a shared service can affect many attack paths. Record dependency fan-out, privileges the service can grant, and fallback options.
 
 ### 9.2. Cross-tenant impact
 
-Nếu một service có quyền đọc dữ liệu nhiều tenant, xác định liệu attacker có thể chọn tenant tùy ý hay chỉ tenant được cấp trong context. Xem xét shared database, cache, queue, search index và export. Không mặc định một lỗi ở một tenant chỉ ảnh hưởng tenant đó nếu service identity hoặc query scope có quyền rộng.
+If a service has permission to read multi-tenant data, determine whether an attacker can pick arbitrary tenants or only the tenant bound in context. Inspect shared databases, caches, queues, search indexes, and exports. Never assume a flaw in one tenant affects only that tenant if service identities or query scopes are overly broad.
 
-## 10. Impact theo identity và privilege
+## 10. Impact by identity and privilege
 
-Quyền của component trung gian thường quyết định impact lớn hơn quyền của actor ban đầu.
+Intermediate component privileges frequently determine greater impact than the initial actor's privileges.
 
-Ghi lại:
+Record:
 
-- Principal và credential tại từng chặng.
-- Permission cụ thể và resource scope.
-- Có quyền assume role, impersonate hoặc delegate không?
-- Có thể đọc secret, signing key hoặc token khác không?
-- Có thể tạo identity, cấp role hoặc thay đổi trust policy không?
-- Có thể deploy code, image hoặc configuration không?
-- Có quyền truy cập backup, audit hoặc recovery system không?
-- Quyền có giới hạn theo tenant, environment hoặc thời gian không?
+- Principals and credentials at each hop.
+- Specific permissions and resource scopes.
+- Permissions to assume roles, impersonate, or delegate.
+- Ability to read secrets, signing keys, or other tokens.
+- Ability to create identities, grant roles, or alter trust policies.
+- Ability to deploy code, images, or configurations.
+- Permissions to access backups, audits, or recovery systems.
+- Whether permissions are scoped by tenant, environment, or time.
 
-Một workload chỉ cần đọc một bucket có thể gây impact lớn nếu bucket chứa backup của toàn bộ khách hàng. Một service account có quyền `*` trên cloud project có thể mở đường tới nhiều asset khác dù entry point ban đầu chỉ là một API nghiệp vụ.
+A workload needing read access to one bucket can cause major impact if that bucket holds backups for all customers. A service account with `*` permissions on a cloud project can open paths to many assets even if the initial entry point is merely a business API.
 
-## 11. Data impact và phạm vi dữ liệu
+## 11. Data impact and data scope
 
-Khi attack path dẫn đến data store, cần xác định chính xác khả năng truy cập:
+When an attack path reaches a data store, determine exact access capabilities:
 
-- Đọc một object, một row, một tenant hay toàn bộ dataset?
-- Ghi field nào, thay đổi trạng thái nào hoặc xóa được gì?
-- Có thể export/stream dữ liệu hàng loạt không?
-- Có thể truy cập index, replica, cache hoặc backup không?
-- Có thể sửa audit trail hoặc xóa evidence không?
-- Dữ liệu có được tokenization, masking hoặc encryption không?
-- Key decryption có reachable qua cùng path không?
+- Read one object, one row, one tenant, or the entire dataset?
+- Write which fields, alter which states, or delete what?
+- Can data be bulk-exported/streamed?
+- Can indexes, replicas, caches, or backups be accessed?
+- Can audit trails be altered or evidence deleted?
+- Is data tokenized, masked, or encrypted?
+- Are decryption keys reachable along the same path?
 
-Ước lượng số record nên dựa trên query scope, permission và data inventory. Nếu chưa biết chính xác, ghi khoảng ước lượng, giả định và confidence; không đưa ra con số chính xác giả tạo.
+Record-count estimates should rest on query scope, permissions, and data inventories. If exact numbers are unknown, state an estimated range, assumptions, and confidence; never fabricate false precision.
 
-## 12. Integrity impact đối với software supply chain
+## 12. Integrity impact on the software supply chain
 
-Attack path qua repository, runner, registry hoặc deployment có thể tác động đến nhiều consumer.
+Attack paths via repositories, runners, registries, or deployments can impact numerous consumers.
 
-Đánh giá:
+Evaluate:
 
-- Có thể sửa source code hoặc workflow không?
-- Có thể lấy token/secret của build runner không?
-- Có thể phát hành package/image giả hoặc thay digest không?
-- Có thể giả mạo provenance/signature không?
-- Có thể bypass review, approval hoặc deployment gate không?
-- Artifact có được dùng bởi bao nhiêu service/tenant?
-- Có thể duy trì persistence qua release mới hoặc cache không?
+- Can source code or workflows be modified?
+- Can build runner tokens/secrets be extracted?
+- Can forged packages/images be published or digests swapped?
+- Can provenance/signatures be forged?
+- Can reviews, approvals, or deployment gates be bypassed?
+- How many services/tenants consume the artifact?
+- Can persistence survive across new releases or caches?
 
-Một package bị compromise có thể ảnh hưởng downstream consumers vượt xa repository gốc. Cần liên kết artifact lineage, provenance và deployment inventory để ước lượng blast radius.
+A compromised package can impact downstream consumers far beyond the original repository. Link artifact lineage, provenance, and deployment inventories to estimate blast radius.
 
-## 13. Availability impact và recovery capability
+## 13. Availability impact and recovery capability
 
-Đánh giá availability phải bao gồm cách khôi phục, không chỉ cách service fail.
+Availability assessment must include recovery mechanics, not just how services fail.
 
-Ghi nhận:
+Record:
 
-- Service criticality và dependency chain.
-- RTO/RPO theo business owner.
-- Backup frequency, integrity và isolation.
-- Restore test gần nhất.
-- Dependency vào KMS, identity provider, DNS hoặc vendor.
-- Capacity và failover region.
-- Queue retention, retry và DLQ.
-- Khả năng rollback hoặc redeploy artifact tin cậy.
-- Quyền truy cập recovery account và break-glass process.
+- Service criticality and dependency chains.
+- RTO/RPO per business owners.
+- Backup frequency, integrity, and isolation.
+- Most recent restore test.
+- Dependencies on KMS, identity providers, DNS, or vendors.
+- Capacity and failover regions.
+- Queue retention, retries, and DLQs.
+- Ability to roll back or redeploy trusted artifacts.
+- Access controls on recovery accounts and break-glass processes.
 
-Backup không có giá trị phục hồi nếu attacker cũng có thể xóa backup hoặc chiếm credential restore. Một attack path tới backup control plane có thể làm impact availability tăng mạnh.
+Backups have no recovery value if an attacker can also delete backups or compromise restore credentials. An attack path to the backup control plane can sharply amplify availability impact.
 
-## 14. Thời gian, persistence và detection window
+## 14. Time, persistence, and detection window
 
-Impact có thể tăng theo thời gian attacker duy trì quyền truy cập.
+Impact can grow the longer an attacker retains access.
 
-Đánh giá:
+Evaluate:
 
-- Credential/token tồn tại bao lâu?
-- Có thể tạo persistence như account, key, webhook hoặc scheduled task không?
-- Log/audit có thể bị sửa hoặc tắt không?
-- Alert phát hiện trong bao lâu?
-- Có thể exfiltrate dữ liệu theo batch nhỏ để tránh threshold không?
-- Revocation có propagate đến mọi region/service không?
-- Có cơ chế xác minh attacker đã bị loại bỏ hoàn toàn không?
+- How long do credentials/tokens remain valid?
+- Can persistence be established via accounts, keys, webhooks, or scheduled tasks?
+- Can logs/audits be altered or disabled?
+- How quickly do alerts detect activity?
+- Can data be exfiltrated in small batches to evade thresholds?
+- Does revocation propagate to every region/service?
+- Is there a mechanism to verify the attacker has been completely evicted?
 
-Phân biệt thời gian access tối đa theo cấu hình với thời gian access thực tế đã quan sát. Nếu không có bằng chứng về persistence, không khẳng định attacker đã duy trì lâu dài; mô tả khả năng và điều kiện.
+Distinguish maximum configured access duration from observed actual access duration. Without evidence of persistence, do not assert the attacker maintained long-term access; describe the capability and conditions.
 
 ## 15. Scenario analysis
 
-Một scenario tốt mô tả điều kiện, hành động và hậu quả cụ thể.
+A strong scenario states concrete conditions, actions, and consequences.
 
-Khung mô tả:
+Descriptive framework:
 
 1. Starting actor/position.
-2. Entry point và exposure.
+2. Entry point and exposure.
 3. Vulnerability/misconfiguration/trust assumption.
-4. Component và identity trung gian.
-5. Permission và asset có thể tiếp cận.
-6. Hành động attacker có thể thực hiện.
+4. Intermediate components and identities.
+5. Reachable permissions and assets.
+6. Actions the attacker can execute.
 7. Direct impact.
 8. Indirect/cascading impact.
-9. Control hiện có và điểm dừng.
-10. Evidence, confidence và giả định còn thiếu.
+9. Existing controls and stopping points.
+10. Evidence, confidence, and missing assumptions.
 
-Ví dụ ngắn:
+Short example:
 
 ```text
 Starting point: unauthenticated Internet client
@@ -327,357 +327,357 @@ Impact boundary: depends on bucket scope and metadata restrictions
 Evidence needed: parser version, worker IAM, bucket policy, runtime logs
 ```
 
-Scenario cần nêu rõ “có thể” khi còn giả định. Chỉ dùng “đã xảy ra” khi có evidence incident hoặc test được phê duyệt xác nhận.
+Scenarios must explicitly say "could" when assumptions remain. Use "occurred" only when confirmed by incident evidence or authorized testing.
 
 ## 16. Attack path impact matrix
 
-Có thể đánh giá từng chiều theo thang định tính, ví dụ Low/Moderate/High/Critical. Mô tả tiêu chí cho từng mức để các team chấm nhất quán.
+Each dimension can be assessed on a qualitative scale, such as Low/Moderate/High/Critical. Define criteria for each level so teams score consistently.
 
-| Chiều | Low | Moderate | High | Critical |
+| Dimension | Low | Moderate | High | Critical |
 |---|---|---|---|---|
-| Confidentiality | Nội dung public/ít nhạy cảm | Dữ liệu nội bộ giới hạn | Dữ liệu khách hàng/nhạy cảm đáng kể | Khối lượng lớn dữ liệu restricted hoặc secret nền tảng |
-| Integrity | Thay đổi không quan trọng, dễ khôi phục | Thay đổi một nhóm record có kiểm soát | Giao dịch/quyền/cấu hình quan trọng | Trust root, signing key, IAM/control plane hoặc ledger cốt lõi |
-| Availability | Chức năng phụ bị gián đoạn ngắn | Một service/nhóm user bị ảnh hưởng | Business-critical service hoặc nhiều tenant | Nền tảng cốt lõi/đa region hoặc recovery bị phá vỡ |
-| Privacy/legal | Không có dữ liệu cá nhân đáng kể | Phạm vi hạn chế, nghĩa vụ thấp | Nhiều data subject hoặc nghĩa vụ thông báo | Quy mô lớn, dữ liệu đặc biệt hoặc nghĩa vụ nghiêm trọng |
-| Blast radius | Một component cô lập | Một service/tenant | Nhiều service/tenant | Shared control plane hoặc nhiều account/region |
-| Recovery | Khôi phục tự động nhanh | Cần thao tác có kế hoạch | Khôi phục kéo dài hoặc phụ thuộc vendor | Không có restore tin cậy hoặc trust root bị mất |
+| Confidentiality | Public/low-sensitivity content | Limited internal data | Significant customer/sensitive data | Large volumes of restricted data or platform secrets |
+| Integrity | Trivial changes, easily restored | Controlled modification of a small record set | Critical transactions/permissions/configs | Trust roots, signing keys, IAM/control planes, or core ledgers |
+| Availability | Brief disruption of secondary features | One service/user group affected | Business-critical service or multiple tenants | Core platform/multi-region or recovery broken |
+| Privacy/legal | No significant personal data | Limited scope, low obligations | Many data subjects or notification obligations | Large scale, special data categories, or severe obligations |
+| Blast radius | One isolated component | One service/tenant | Multiple services/tenants | Shared control plane or multiple accounts/regions |
+| Recovery | Rapid automated recovery | Requires planned manual steps | Prolonged recovery or vendor dependency | No reliable restore or trust root lost |
 
-Bảng này là ví dụ để xây dựng rubric. Tổ chức cần điều chỉnh theo ngành, dữ liệu, nghĩa vụ và tolerance. Không dùng nhãn Critical nếu không có tiêu chí và evidence phù hợp.
+This table is an example for building a rubric. Organizations must tailor it to their industry, data, obligations, and risk tolerance. Never apply the Critical label without matching criteria and evidence.
 
-## 17. Tổng hợp impact mà không che mất chi tiết
+## 17. Aggregating impact without hiding details
 
-Có thể tổng hợp một mức impact tổng thể sau khi chấm từng chiều. Một số phương pháp:
+An overall impact level can be summarized after scoring individual dimensions. Common approaches:
 
-- Lấy mức cao nhất khi một chiều có hậu quả không thể chấp nhận.
-- Dùng trọng số theo business criticality và regulatory obligation.
-- Dùng scenario-based scoring để xem các điều kiện có thể xảy ra cùng lúc.
-- Dùng quantitative estimate khi có dữ liệu đáng tin về downtime, record count hoặc financial exposure.
+- Take the highest level when one dimension entails unacceptable consequences.
+- Apply weights based on business criticality and regulatory obligations.
+- Use scenario-based scoring to evaluate conditions occurring together.
+- Use quantitative estimates when reliable data exists on downtime, record counts, or financial exposure.
 
-Không lấy trung bình đơn giản nếu nó làm giảm một chiều cực kỳ nghiêm trọng. Ví dụ, availability thấp không bù được confidentiality critical trong một sự cố rò rỉ dữ liệu lớn.
+Do not take a simple average if it masks a severe dimension. For instance, low availability impact does not offset critical confidentiality impact in a major data breach.
 
-Ghi cả mức tổng hợp và từng chiều. Nếu reviewer thay đổi mức impact, cần ghi lý do, evidence và owner phê duyệt.
+Record both the aggregate level and every individual dimension. If a reviewer overrides an impact level, record the rationale, evidence, and owner approval.
 
-## 18. Ước lượng định lượng và giới hạn
+## 18. Quantitative estimates and limits
 
-Khi dữ liệu đủ tin cậy, có thể ước lượng:
+When data is sufficiently reliable, estimate:
 
-- Số tenant/customer bị ảnh hưởng.
-- Số record/file có thể truy cập.
-- Số service/region bị gián đoạn.
-- Downtime hoặc backlog duration.
-- Chi phí phục hồi, hỗ trợ và vận hành.
-- Financial transaction value có thể bị thay đổi.
-- Thời gian cần để rotate credential và rebuild trust.
+- Number of affected tenants/customers.
+- Number of accessible records/files.
+- Number of disrupted services/regions.
+- Downtime or backlog duration.
+- Recovery, support, and operational costs.
+- Financial transaction value subject to tampering.
+- Time required to rotate credentials and rebuild trust.
 
-Ghi nguồn, khoảng thời gian, giả định và khoảng bất định. Ví dụ, “tối đa 12 tenant theo IAM scope đã quan sát” có ý nghĩa hơn một con số không có nguồn. Không nhân một giá trị tài chính giả định với toàn bộ khách hàng khi chưa chứng minh đường đi tới dữ liệu hoặc giao dịch đó.
+Document sources, timeframes, assumptions, and uncertainty bounds. For example, "up to 12 tenants based on observed IAM scope" is far more meaningful than an unsourced figure. Never multiply an assumed financial figure across all customers without proving a path to that data or those transactions.
 
-## 19. Likelihood và exploitability của path
+## 19. Path likelihood and exploitability
 
-Impact cần được xem cùng khả năng path được khai thác.
+Impact must be considered alongside the likelihood that the path is exploited.
 
-Yếu tố likelihood/exploitability:
+Likelihood/exploitability factors:
 
-- Entry point public hay cần account/partner identity?
-- Attacker cần quyền hoặc tương tác trước đó nào?
-- Lỗ hổng có exploit công khai hoặc khai thác thực tế không?
-- Điều kiện kỹ thuật có ổn định và lặp lại được không?
-- Có cần vượt nhiều control độc lập không?
-- Có phụ thuộc race condition, timing hoặc cấu hình hiếm không?
-- Có detection, rate limit hoặc approval làm giảm khả năng thành công không?
-- Attacker có thể đạt được credential/starting position với chi phí nào?
+- Is the entry point public or does it require an account/partner identity?
+- Which prior permissions or interactions does the attacker need?
+- Does the vulnerability have a public exploit or active exploitation?
+- Are technical conditions stable and repeatable?
+- Must multiple independent controls be bypassed?
+- Does it depend on race conditions, timing, or rare configurations?
+- Do detection, rate limits, or approvals reduce success probability?
+- At what cost can an attacker acquire the credential/starting position?
 
-Không nhầm “impact Critical” với “risk Critical”. Một path có impact lớn nhưng likelihood thấp vẫn cần quản lý; một path có likelihood cao và impact vừa phải cũng có thể cần ưu tiên sớm.
+Never confuse "Critical impact" with "Critical risk." A high-impact, low-likelihood path still requires management; a high-likelihood, moderate-impact path may also warrant early prioritization.
 
-## 20. Confidence và evidence
+## 20. Confidence and evidence
 
-Mỗi kết luận impact cần có mức confidence và evidence.
+Every impact conclusion requires a confidence level and evidence.
 
-Nguồn evidence:
+Evidence sources:
 
-- IAM policy, role trust và effective permission.
-- Database query scope, RLS, bucket policy và cache key.
-- Network route, firewall, security group và flow log.
-- API route, middleware, code path và test report.
-- Queue producer/consumer configuration.
-- Data classification, owner record và dependency inventory.
-- Backup/restore test, RTO/RPO và business impact analysis.
-- Incident record hoặc threat intelligence đã được xác minh.
+- IAM policies, role trusts, and effective permissions.
+- Database query scopes, RLS, bucket policies, and cache keys.
+- Network routes, firewalls, security groups, and flow logs.
+- API routes, middleware, code paths, and test reports.
+- Queue producer/consumer configurations.
+- Data classifications, owner records, and dependency inventories.
+- Backup/restore tests, RTO/RPO, and business impact analyses.
+- Incident records or verified threat intelligence.
 
-Phân loại confidence:
+Confidence classifications:
 
-- **Confirmed:** quyền, data path hoặc impact được chứng minh trong scope.
-- **Strongly supported:** nhiều nguồn độc lập hỗ trợ nhưng còn một số điều kiện chưa test.
-- **Hypothesis:** scenario hợp lý nhưng cần xác minh quyền hoặc dependency.
-- **Disproved:** bằng chứng cho thấy một điều kiện quan trọng không tồn tại trong scope hiện tại.
+- **Confirmed:** permissions, data paths, or impacts proven within scope.
+- **Strongly supported:** supported by multiple independent sources with some conditions untested.
+- **Hypothesis:** plausible scenario needing verification of permissions or dependencies.
+- **Disproved:** evidence shows a key condition does not exist in the current scope.
 
-Confidence không thay thế severity. Impact cao, confidence thấp nên tạo hành động xác minh; không tự động hạ xuống Low chỉ vì chưa có test exploit.
+Confidence does not replace severity. High impact with low confidence should prompt rapid verification; never automatically downgrade to Low solely because an exploit test has not been run.
 
-## 21. Controls có thể giảm impact
+## 21. Controls that reduce impact
 
-Không phải lúc nào cũng có thể đóng entry point ngay. Có thể giảm impact bằng cách giới hạn quyền và phạm vi asset mà path có thể tiếp cận.
+Entry points cannot always be closed immediately. Impact can be reduced by narrowing permissions and asset scopes reachable by the path.
 
 ### 21.1. Least privilege
 
-- Giới hạn service identity theo đúng resource và action.
-- Tách read, write, delete, export, admin và deploy permission.
-- Dùng credential ngắn hạn, audience và scope hẹp.
-- Giảm quyền wildcard và cross-account trust.
-- Tách runtime identity khỏi build/deploy identity.
+- Scope service identities to exact resources and actions.
+- Separate read, write, delete, export, admin, and deploy permissions.
+- Use short-lived credentials with narrow audiences and scopes.
+- Reduce wildcard permissions and cross-account trusts.
+- Separate runtime identities from build/deploy identities.
 
-### 21.2. Segmentation và isolation
+### 21.2. Segmentation and isolation
 
-- Tách management plane, data plane và build plane.
-- Giới hạn east-west traffic theo dependency.
-- Tách tenant data/cache/storage theo policy.
-- Hạn chế egress và metadata/control-plane access.
-- Giới hạn blast radius theo account, namespace và region.
+- Separate management plane, data plane, and build plane.
+- Restrict east-west traffic according to dependencies.
+- Isolate tenant data/caches/storage via policies.
+- Restrict egress and metadata/control-plane access.
+- Bound blast radius by account, namespace, and region.
 
 ### 21.3. Data minimization
 
-- Chỉ cấp data field cần thiết cho service.
-- Mask/tokenize dữ liệu khi phù hợp.
-- Giới hạn bulk export và query volume.
-- Tách secret khỏi application data.
-- Giảm retention và xóa dữ liệu không còn cần.
+- Supply only data fields needed by the service.
+- Mask/tokenize data where appropriate.
+- Limit bulk exports and query volumes.
+- Separate secrets from application data.
+- Shorten retention and delete unneeded data.
 
-### 21.4. Resilience và recovery
+### 21.4. Resilience and recovery
 
-- Backup bất biến hoặc tách quyền xóa.
-- Restore test và recovery account riêng.
-- Rate limit, circuit breaker và queue quota.
-- Redundant service và failover có kiểm soát.
-- Runbook revoke credential, isolate workload và rebuild trust.
+- Immutable backups or separated delete permissions.
+- Restore tests and dedicated recovery accounts.
+- Rate limits, circuit breakers, and queue quotas.
+- Redundant services and controlled failover.
+- Runbooks to revoke credentials, isolate workloads, and rebuild trust.
 
-### 21.5. Detection và response
+### 21.5. Detection and response
 
-- Audit data access và privilege change.
-- Alert cho bulk export, unusual tenant access và role escalation.
-- Theo dõi key/credential use và deployment provenance.
-- Giữ log ở hệ thống tách biệt quyền sửa.
-- Diễn tập containment và recovery cho shared asset.
+- Audit data access and privilege changes.
+- Alert on bulk exports, anomalous tenant access, and role escalation.
+- Monitor key/credential usage and deployment provenance.
+- Store logs in systems with separated modification rights.
+- Drill containment and recovery for shared assets.
 
-Control giảm impact cần được kiểm tra trên đường đi thực tế. Ví dụ, giới hạn quyền của worker chỉ có tác dụng nếu worker không thể lấy credential khác hoặc gọi một service có quyền rộng thay mặt nó.
+Impact-reducing controls must be tested on the real path. For example, restricting a worker's permissions only helps if the worker cannot obtain another credential or call a broader-privileged service on its behalf.
 
-## 22. Attack path và control failure
+## 22. Attack paths and control failure
 
-Khi đánh giá impact, xem xét các control có thể bị vượt qua hoặc cùng phụ thuộc vào một root of trust.
+When assessing impact, consider controls that can be bypassed or share a common root of trust.
 
-Ví dụ:
+Examples:
 
-- WAF và gateway cùng dựa trên một route config bị thay đổi.
-- Nhiều service dùng chung một signing key.
-- Backup và production dùng chung admin identity.
-- Logging và application cùng dùng một credential có thể xóa audit.
-- Tenant filter ở API nhưng cache/data export không có tenant scope.
-- Approval pipeline bị bypass bởi service account có quyền deploy trực tiếp.
+- WAF and gateway rely on the same altered route config.
+- Multiple services share a single signing key.
+- Backups and production share an admin identity.
+- Logging and application share a credential able to delete audits.
+- Tenant filter exists at the API, yet cache/data export lacks tenant scope.
+- Approval pipeline is bypassed by a service account authorized to deploy directly.
 
-Nếu nhiều control cùng phụ thuộc một identity hoặc control plane, không nên tính chúng là lớp bảo vệ độc lập. Ghi shared dependency và phân tích failure scenario.
+If multiple controls depend on the same identity or control plane, do not count them as independent defensive layers. Record shared dependencies and analyze failure scenarios.
 
-## 23. Ví dụ: attack path từ file import đến dữ liệu khách hàng
+## 23. Example: attack path from file import to customer data
 
-Một SaaS nhận file import qua public API. API lưu file vào object storage và gửi event cho worker. Worker parse file, đọc mapping từ database và ghi kết quả vào tenant data store. Worker identity có quyền đọc bucket dùng chung và truy cập một secret để gọi database.
+A SaaS app accepts file imports via a public API. The API saves files to object storage and emits events to a worker. The worker parses files, reads mappings from a database, and writes results to a tenant data store. The worker identity can read a shared bucket and access a secret to call the database.
 
-Scenario impact:
+Impact scenario:
 
-1. Attacker gửi archive được chế tạo qua entry point upload.
-2. Parser có thể bị khai thác nếu validation/decompression không an toàn.
-3. Worker execution context bị kiểm soát.
-4. Attacker có thể sử dụng quyền của worker để đọc file trong bucket hoặc gọi downstream service.
-5. Nếu worker role không giới hạn tenant, dữ liệu nhiều tenant có thể bị ảnh hưởng.
-6. Nếu secret có quyền database rộng, attacker có thể đọc hoặc sửa nhiều record.
+1. Attacker submits a crafted archive through the upload entry point.
+2. Parser can be exploited if validation/decompression is unsafe.
+3. Worker execution context is compromised.
+4. Attacker exercises worker permissions to read files in the bucket or call downstream services.
+5. If the worker role is not tenant-scoped, multiple tenants' data could be affected.
+6. If the secret grants broad database privileges, the attacker could read or alter many records.
 
-Phân tích impact:
+Impact analysis:
 
-- **Confidentiality:** file import và customer record có thể bị đọc.
-- **Integrity:** dữ liệu import hoặc trạng thái record có thể bị sửa.
-- **Availability:** worker/queue có thể bị làm quá tải hoặc làm backlog tăng.
-- **Privacy/legal:** có thể liên quan dữ liệu cá nhân của nhiều tenant.
-- **Blast radius:** phụ thuộc bucket policy, worker role, tenant filter và database credential.
-- **Recovery:** cần revoke worker credential, isolate queue, xác minh data integrity và reprocess job an toàn.
+- **Confidentiality:** imported files and customer records could be read.
+- **Integrity:** imported data or record states could be modified.
+- **Availability:** workers/queues could be overloaded or backlogged.
+- **Privacy/legal:** could involve personal data across multiple tenants.
+- **Blast radius:** depends on bucket policies, worker roles, tenant filters, and database credentials.
+- **Recovery:** requires revoking worker credentials, isolating queues, verifying data integrity, and safely reprocessing jobs.
 
-Các giả định cần xác minh: parser có vulnerability thực tế không; worker chạy với quyền gì; secret scope ra sao; database có tenant isolation không; audit có thể chứng minh record nào đã bị đọc/sửa không. Không kết luận toàn bộ customer database đã bị lộ nếu chưa có evidence.
+Assumptions to verify: does the parser have an actual vulnerability; under which permissions does the worker run; what is the secret's scope; does the database enforce tenant isolation; can audits prove which records were read/modified? Never conclude the entire customer database was breached without evidence.
 
-Remediation có thể gồm sandbox parser, giới hạn file size/decompression, tách worker theo tenant hoặc job scope, giảm quyền bucket/database, short-lived identity, kiểm tra event provenance và alert cho truy cập bất thường.
+Remediation may include sandboxing the parser, limiting file sizes/decompression, scoping workers by tenant or job, narrowing bucket/database permissions, short-lived identities, verifying event provenance, and alerting on anomalous access.
 
-## 24. Ví dụ: CI/CD path đến production signing key
+## 24. Example: CI/CD path to production signing key
 
-Một workflow chạy cho pull request và dùng runner có thể truy cập secret để ký artifact. Nếu untrusted contribution có thể thực thi code trong job có secret, attacker có thể lấy signing key hoặc tạo artifact giả. Artifact được deployment pipeline tin cậy có thể lan đến nhiều production service.
+A workflow runs for pull requests and uses runners able to access an artifact signing secret. If an untrusted contribution can run code in a job holding that secret, an attacker could steal the signing key or produce forged artifacts. Artifacts trusted by the deployment pipeline could propagate to many production services.
 
-Impact cần đánh giá:
+Impact to evaluate:
 
-- Signing key có ký mọi artifact hay chỉ một project?
-- Có thể phát hành artifact cho bao nhiêu consumer?
-- Deployment có kiểm tra provenance, digest và signer identity không?
-- Có thể thu hồi key và xác định artifact đã ký bởi key đó không?
-- Có thể rebuild/re-sign và redeploy trong thời gian nào?
-- Audit có liên kết commit, build run, artifact và deployment không?
+- Does the signing key sign all artifacts or only one project?
+- How many consumers could receive published artifacts?
+- Does deployment check provenance, digests, and signer identity?
+- Can the key be revoked and artifacts signed by it identified?
+- How quickly can rebuild/re-sign and redeploy occur?
+- Do audits link commits, build runs, artifacts, and deployments?
 
-Tác động có thể là integrity compromise diện rộng, persistence qua release và chi phí khôi phục trust. Nếu key chỉ có scope cho test artifact và deployment gate độc lập xác minh provenance, blast radius có thể thấp hơn. Cần chứng minh scope thực tế.
+Consequences can include widespread integrity compromise, persistence across releases, and high trust-recovery costs. If the key is scoped only to test artifacts and independent deploy gates verify provenance, blast radius may be lower. Prove actual scope.
 
-## 25. Ví dụ: attack path qua shared identity provider
+## 25. Example: attack path through a shared identity provider
 
-Một identity provider cấp token cho nhiều API. Nếu attacker có thể thay đổi application registration hoặc signing configuration, nhiều resource server có thể tin token không phù hợp.
+An identity provider issues tokens for multiple APIs. If an attacker can alter application registrations or signing configurations, multiple resource servers may trust invalid tokens.
 
-Impact có thể gồm:
+Potential impacts include:
 
-- Giả mạo user hoặc workload principal.
-- Truy cập dữ liệu nhiều tenant theo permission của identity.
-- Thay đổi role/claim mapping.
-- Bypass audit attribution nếu subject bị giả mạo.
-- Gián đoạn đăng nhập khi phải revoke key hoặc disable federation.
-- Khó khôi phục trust nếu nhiều service cache JWKS/token state.
+- Spoofing user or workload principals.
+- Accessing multi-tenant data per identity permissions.
+- Altering role/claim mappings.
+- Bypassing audit attribution if subjects are spoofed.
+- Login disruption when revoking keys or disabling federation.
+- Difficulty restoring trust if many services cache JWKS/token state.
 
-Các control cần xem xét gồm admin MFA, privileged role separation, approval cho signing key/config change, key rotation, issuer/audience validation, token lifetime, audit độc lập và recovery procedure. Đánh giá riêng quyền quản trị IdP với quyền sử dụng token tại resource server.
+Controls to examine include admin MFA, privileged role separation, approvals for signing key/config changes, key rotation, issuer/audience validation, token lifetimes, independent auditing, and recovery procedures. Assess IdP admin privileges separately from token consumption permissions at resource servers.
 
-## 26. Ưu tiên attack path theo impact
+## 26. Prioritizing attack paths by impact
 
-Một bảng ưu tiên có thể gồm:
+A prioritization table can include:
 
-| Path | Impact chính | Likelihood/exploitability | Confidence | Ưu tiên gợi ý |
+| Path | Primary impact | Likelihood/exploitability | Confidence | Suggested priority |
 |---|---|---|---|---|
-| Public API → worker → shared secret → customer DB | Confidentiality cao, cross-tenant | Tùy parser và worker role | Cần xác minh quyền DB | Cao nếu quyền rộng được xác nhận |
-| PR workflow → runner → signing key → production artifact | Integrity và supply chain | Tùy trigger/secret exposure | Dựa trên workflow/IAM evidence | Cao nếu untrusted code thấy key |
-| Internal admin route → tenant export | Privacy và data exposure | Cần privileged identity | Có thể xác minh qua policy | Cao theo dữ liệu/export scope |
-| Public static page → isolated content bucket | Impact thấp nếu thật sự tách biệt | Dễ tiếp cận nhưng ít quyền | Cần xác minh bucket policy | Thấp đến vừa |
+| Public API → worker → shared secret → customer DB | High confidentiality, cross-tenant | Depends on parser and worker role | Needs DB permission verification | High if broad rights confirmed |
+| PR workflow → runner → signing key → production artifact | Integrity and supply chain | Depends on trigger/secret exposure | Based on workflow/IAM evidence | High if untrusted code sees key |
+| Internal admin route → tenant export | Privacy and data exposure | Requires privileged identity | Verifiable via policy | High depending on data/export scope |
+| Public static page → isolated content bucket | Low impact if truly isolated | Easily reachable but minimal rights | Needs bucket policy verification | Low to moderate |
 
-Bảng chỉ minh họa cách suy luận, không phải đánh giá một hệ thống cụ thể. Ưu tiên cuối cùng cần theo rubric của tổ chức và owner review.
+This table illustrates reasoning, not an assessment of a specific system. Final prioritization must follow organizational rubrics and owner reviews.
 
-## 27. Ghi nhận finding impact
+## 27. Recording impact findings
 
-Một finding nên ghi:
+A finding should record:
 
-- Path ID và starting position.
-- Entry point, exposure và vulnerability/trust assumption.
-- Component, identity và permission tại mỗi chặng.
-- Asset đích, business capability và owner.
-- CIA/privacy/safety/business impact.
-- Direct, indirect và cascading impact.
+- Path ID and starting position.
+- Entry point, exposure, and vulnerability/trust assumption.
+- Components, identities, and permissions at each hop.
+- Target asset, business capability, and owner.
+- CIA/privacy/safety/business impacts.
+- Direct, indirect, and cascading impacts.
 - Tenant/customer/region blast radius.
-- Recovery dependency, RTO/RPO và persistence window.
-- Likelihood, exploitability và confidence tách riêng.
-- Evidence, giả định và điều kiện chưa xác minh.
-- Existing control, control gap và remediation option.
-- Priority, owner, due date và retest result.
+- Recovery dependencies, RTO/RPO, and persistence window.
+- Likelihood, exploitability, and confidence separately.
+- Evidence, assumptions, and unverified conditions.
+- Existing controls, control gaps, and remediation options.
+- Priority, owner, due date, and retest result.
 
-| Finding pattern | Impact cần làm rõ | Bằng chứng quan trọng |
+| Finding pattern | Impact to clarify | Key evidence |
 |---|---|---|
 | Public route → shared database | Data scope, tenant count, read/write | IAM/query policy, route auth, DB scope |
-| Workload → cloud control plane | Permission, account/region, secret access | Workload identity, role trust, audit |
+| Workload → cloud control plane | Permissions, accounts/regions, secret access | Workload identity, role trust, audits |
 | CI runner → signing key | Artifact consumers, trust root, recovery | Workflow trigger, secret scope, signer policy |
-| Queue → privileged worker | Business side effect, replay, cross-tenant | Producer auth, worker role, event schema |
-| Backup control path | Restore capability, data loss, recovery | Backup IAM, immutability, restore test |
+| Queue → privileged worker | Business side effects, replay, cross-tenant | Producer auth, worker role, event schema |
+| Backup control path | Restore capability, data loss, recovery | Backup IAM, immutability, restore tests |
 
-Không ghi “toàn hệ thống bị compromise” nếu evidence chỉ chứng minh một service hoặc một tenant. Ghi phạm vi xác nhận và phần còn là giả thuyết.
+Never write "entire system compromised" if evidence only proves one service or one tenant. Record the confirmed scope and the parts that remain hypotheses.
 
-## 28. Kiểm thử impact có kiểm soát
+## 28. Controlled impact testing
 
-Kiểm thử cần xác định path, asset, data class, test identity và side effect được phép. Ưu tiên config review, synthetic data và sandbox; tránh gây tác động thật để chứng minh một scenario có thể xảy ra.
+Testing must define paths, assets, data classes, test identities, and allowed side effects. Prefer config review, synthetic data, and sandboxes; avoid causing real harm merely to prove a scenario is possible.
 
-Quy trình tham khảo:
+Reference workflow:
 
-1. Xác nhận scope, owner và starting position.
-2. Lập danh sách asset và business capability có thể bị ảnh hưởng.
-3. Xác minh quyền của từng component bằng policy/config review.
-4. Dùng test tenant/resource để kiểm tra data scope và cross-tenant boundary.
-5. Dùng canary secret hoặc marker không có quyền thực tế để kiểm tra secret access path.
-6. Kiểm tra giới hạn read/write/delete/export trong môi trường test.
-7. Đo queue backlog, rate limit hoặc failover bằng tải được phê duyệt.
-8. Kiểm tra backup/restore trong môi trường recovery test.
-9. Kiểm tra detection, audit và containment signal.
-10. Ghi bằng chứng, thời điểm và điều kiện test.
-11. Dọn artifact, revoke test credential và khôi phục môi trường.
-12. Cập nhật impact, confidence và remediation theo kết quả.
+1. Confirm scope, owner, and starting position.
+2. List potentially impacted assets and business capabilities.
+3. Verify each component's permissions via policy/config review.
+4. Use test tenants/resources to verify data scope and cross-tenant boundaries.
+5. Use canary secrets or harmless markers to test secret access paths.
+6. Test read/write/delete/export limits in test environments.
+7. Measure queue backlogs, rate limits, or failover using approved load.
+8. Test backup/restore in a recovery test environment.
+9. Verify detection, audits, and containment signals.
+10. Document evidence, timestamps, and test conditions.
+11. Clean up artifacts, revoke test credentials, and restore environment state.
+12. Update impact, confidence, and remediation based on results.
 
-Không thực hiện data exfiltration thật, thay đổi ledger production, xóa backup hoặc phát hành artifact giả trên production. Có thể xác minh khả năng bằng quyền cấu hình, test fixture và canary control.
+Never perform real data exfiltration, alter production ledgers, delete backups, or publish forged artifacts in production. Capabilities can be verified via configuration permissions, test fixtures, and canary controls.
 
-## 29. Remediation và xác minh impact reduction
+## 29. Remediation and verifying impact reduction
 
-Sau remediation, không chỉ kiểm tra vulnerability đã được vá. Cần đánh giá lại toàn bộ path và asset impact.
+After remediation, do not only verify that the vulnerability was patched. Re-evaluate the entire path and asset impact.
 
-Các câu hỏi retest:
+Retest questions:
 
-- Entry point còn tồn tại và có cùng exposure không?
-- Attacker còn đạt được starting position tương tự không?
-- Trust boundary có enforce đúng không?
-- Component trung gian còn giữ privilege rộng không?
-- Asset đích còn reachable qua path thay thế không?
-- Tenant/data scope có được giới hạn không?
-- Detection và containment có hoạt động không?
-- Blast radius đã giảm hay chỉ đổi sang dependency khác?
-- Recovery có thể thực hiện độc lập với compromised identity không?
+- Does the entry point still exist with the same exposure?
+- Can the attacker still achieve a similar starting position?
+- Are trust boundaries enforced properly?
+- Do intermediate components still retain broad privileges?
+- Is the target asset still reachable via an alternative path?
+- Are tenant/data scopes constrained?
+- Are detection and containment functioning?
+- Did blast radius shrink, or merely shift to another dependency?
+- Can recovery execute independently of the compromised identity?
 
-Một remediation tốt có thể giảm impact dù không loại bỏ hoàn toàn path, ví dụ tách worker theo tenant, giới hạn quyền bucket và loại secret dùng chung. Ghi rõ mức impact trước/sau, evidence và risk còn lại.
+Good remediation can reduce impact even without eliminating the entire path—such as isolating workers by tenant, narrowing bucket permissions, and removing shared secrets. Record before/after impact levels, evidence, and residual risk.
 
-## 30. Theo dõi thay đổi có thể làm impact tăng
+## 30. Tracking changes that can increase impact
 
-Impact có thể thay đổi dù vulnerability không đổi, vì asset, quyền hoặc dependency thay đổi.
+Impact can shift even when a vulnerability is unchanged, because assets, permissions, or dependencies change.
 
-Theo dõi:
+Monitor:
 
-- Dữ liệu mới được đưa vào asset hoặc thay đổi classification.
-- Service identity được cấp thêm permission.
-- Một service chuyển từ single-tenant sang shared multi-tenant.
-- API/worker mới có quyền gọi asset cũ.
-- Shared secret hoặc signing key được dùng bởi nhiều consumer hơn.
-- CI/CD pipeline thêm production deployment capability.
-- Backup, logging hoặc recovery control bị thay đổi.
-- Thêm region, account, partner hoặc third-party dependency.
-- RTO/RPO, SLA và business criticality thay đổi.
-- Detection coverage hoặc response capability suy giảm.
+- New data introduced into assets or classification changes.
+- Service identities granted extra permissions.
+- Services transitioning from single-tenant to shared multi-tenant.
+- New APIs/workers authorized to call existing assets.
+- Shared secrets or signing keys adopted by more consumers.
+- CI/CD pipelines gaining production deployment capabilities.
+- Changes to backups, logging, or recovery controls.
+- Added regions, accounts, partners, or third-party dependencies.
+- Changes to RTO/RPO, SLAs, and business criticality.
+- Degradation in detection coverage or response capabilities.
 
-Khi một shared asset tăng số consumer, cần xem lại blast radius của mọi attack path liên quan. Khi quyền được thu hẹp hoặc segmentation tốt hơn, có thể cập nhật impact nhưng phải giữ lịch sử và bằng chứng.
+When a shared asset adds consumers, re-check the blast radius of all related attack paths. When privileges narrow or segmentation improves, impact may be updated, preserving history and evidence.
 
-## 31. Metrics và governance
+## 31. Metrics and governance
 
-Metrics hữu ích:
+Useful metrics:
 
-- Số attack path confirmed đến asset critical.
-- Tỷ lệ path có impact theo CIA/privacy/business được ghi đủ.
-- Tỷ lệ path có blast radius và recovery assessment.
-- Số path có shared identity hoặc control-plane dependency.
-- Thời gian từ path discovery đến impact review.
-- Thời gian remediation và retest.
-- Tỷ lệ impact assessment có evidence/owner review.
-- Số giả định impact chưa được xác minh quá hạn.
-- Số exception có impact cao và ngày hết hạn.
-- Mức giảm tenant/service/account scope sau remediation.
+- Number of confirmed attack paths to critical assets.
+- Percentage of paths with documented CIA/privacy/business impacts.
+- Percentage of paths with blast radius and recovery assessments.
+- Number of paths with shared identities or control-plane dependencies.
+- Time from path discovery to impact review.
+- Time to remediation and retest.
+- Percentage of impact assessments with evidence/owner reviews.
+- Number of overdue unverified impact assumptions.
+- Number of high-impact exceptions and expiration dates.
+- Reduction in tenant/service/account scope post-remediation.
 
-Governance nên quy định ai phê duyệt impact, ai chấp nhận risk, thời điểm review lại và cách xử lý khi asset critical không có owner. Với impact liên quan privacy, safety hoặc nghĩa vụ pháp lý, cần owner chuyên môn tham gia.
+Governance should define who approves impact ratings, who accepts risk, re-review schedules, and how to handle ownerless critical assets. For impacts involving privacy, safety, or legal obligations, involve domain specialists.
 
-## 32. Những hiểu lầm thường gặp
+## 32. Common misconceptions
 
-- **“Impact là CVSS score.”** CVSS là một nguồn đánh giá vulnerability; impact còn phụ thuộc asset, quyền, tenant và business process.
-- **“Impact Critical nghĩa risk chắc chắn Critical.”** Likelihood, exploitability và confidence cần được xem riêng.
-- **“Asset cuối cùng quyết định toàn bộ impact.”** Component trung gian, shared dependency và cascade cũng quan trọng.
-- **“Không đọc được dữ liệu thì không có impact.”** Attacker có thể sửa, xóa, ký, cấp quyền hoặc làm gián đoạn dịch vụ.
-- **“Một tenant bị ảnh hưởng nghĩa chỉ một tenant.”** Service identity hoặc shared cache có thể mở rộng phạm vi.
-- **“Backup có nghĩa khôi phục được.”** Backup có thể bị xóa, bị sửa hoặc phụ thuộc credential đã compromise.
-- **“Không có log nghĩa không có exfiltration.”** Logging có thể thiếu, bị tắt hoặc không ghi loại hoạt động đó.
-- **“Shared service chỉ là dependency vận hành.”** Nó có thể là trust root và điểm tập trung blast radius.
-- **“Remediation ở node đầu tiên xóa mọi path.”** Có thể còn alternative entry point hoặc downstream route.
-- **“Một con số chính xác tốt hơn một khoảng.”** Ước lượng không có evidence tạo độ chính xác giả.
-- **“Impact không đổi khi hệ thống mở rộng.”** Thêm tenant, quyền hoặc consumer có thể làm blast radius tăng.
+- **"Impact is the CVSS score."** CVSS is one input for scoring vulnerabilities; impact also depends on assets, privileges, tenants, and business processes.
+- **"Critical impact means risk is definitely Critical."** Likelihood, exploitability, and confidence must be considered separately.
+- **"Only the final asset determines total impact."** Intermediate components, shared dependencies, and cascades matter too.
+- **"Cannot read data means no impact."** Attackers can modify, delete, sign, grant privileges, or disrupt services.
+- **"One tenant affected means only one tenant."** Service identities or shared caches can broaden scope.
+- **"Backups guarantee recoverability."** Backups can be deleted, altered, or depend on compromised credentials.
+- **"No logs means no exfiltration."** Logging may be missing, disabled, or fail to record that activity.
+- **"Shared services are just operational dependencies."** They can be trust roots and blast-radius concentration points.
+- **"Fixing the first node removes all paths."** Alternative entry points or downstream routes may remain.
+- **"An exact number is better than a range."** Unsourced estimates create false precision.
+- **"Impact stays fixed as the system grows."** Adding tenants, permissions, or consumers expands blast radius.
 
-## 33. Checklist attack path impact review
+## 33. Attack path impact review checklist
 
-- [ ] Starting position, entry point và toàn bộ các bước của path đã rõ chưa?
-- [ ] Asset đích và business capability liên quan đã được xác định chưa?
-- [ ] Owner và data classification của asset đã được xác minh chưa?
-- [ ] Confidentiality, integrity và availability đã được đánh giá riêng chưa?
-- [ ] Privacy, legal, contract hoặc safety impact có liên quan không?
-- [ ] Direct, indirect, cascading và second-order impact đã được xem xét chưa?
-- [ ] Blast radius theo tenant, customer, service, account và region đã rõ chưa?
-- [ ] Quyền của identity/component trung gian đã được xác minh chưa?
-- [ ] Data scope, read/write/delete/export và secret access có evidence không?
-- [ ] Recovery dependency, backup integrity, RTO/RPO và restore capability đã được đánh giá chưa?
-- [ ] Likelihood, exploitability, exposure, impact và confidence được tách riêng chưa?
-- [ ] Giả định và điều kiện chưa xác minh được ghi rõ chưa?
-- [ ] Shared dependency và control failure đã được xem xét chưa?
-- [ ] Remediation có giảm impact hoặc blast radius trên path thực tế không?
-- [ ] Retest có kiểm tra alternative path và control enforcement không?
-- [ ] Impact assessment có owner review, evidence và thời điểm cập nhật không?
-- [ ] Metrics và change monitoring có phát hiện impact drift không?
+- [ ] Are starting position, entry point, and all path steps clear?
+- [ ] Are target assets and related business capabilities identified?
+- [ ] Are asset owners and data classifications verified?
+- [ ] Are confidentiality, integrity, and availability evaluated separately?
+- [ ] Are privacy, legal, contractual, or safety impacts relevant?
+- [ ] Have direct, indirect, cascading, and second-order impacts been considered?
+- [ ] Is blast radius clear across tenants, customers, services, accounts, and regions?
+- [ ] Are privileges of intermediate identities/components verified?
+- [ ] Are data scope, read/write/delete/export, and secret access backed by evidence?
+- [ ] Have recovery dependencies, backup integrity, RTO/RPO, and restore capabilities been assessed?
+- [ ] Are likelihood, exploitability, exposure, impact, and confidence kept distinct?
+- [ ] Are assumptions and unverified conditions explicitly documented?
+- [ ] Have shared dependencies and control failures been examined?
+- [ ] Does remediation reduce impact or blast radius on the real path?
+- [ ] Did retesting check alternative paths and control enforcement?
+- [ ] Does the impact assessment have owner review, evidence, and update timestamps?
+- [ ] Do metrics and change monitoring detect impact drift?
 
-## Kết luận
+## Conclusion
 
-Đánh giá attack path impact cần đi từ starting position qua từng component, identity và trust boundary đến asset và business capability bị ảnh hưởng. Hãy xem xét riêng confidentiality, integrity, availability, privacy, safety, business continuity và recovery; đồng thời tính đến direct, cascading impact và blast radius theo tenant, service, account và region. Khi tách impact khỏi likelihood, exploitability và confidence, gắn kết luận với evidence và đánh giá lại sau remediation, tổ chức có thể ưu tiên đúng đường tấn công và chứng minh mức rủi ro đã giảm.
+Assessing attack path impact requires tracing from the starting position through each component, identity, and trust boundary to affected assets and business capabilities. Evaluate confidentiality, integrity, availability, privacy, safety, business continuity, and recovery separately, while accounting for direct and cascading impacts as well as blast radius across tenants, services, accounts, and regions. By separating impact from likelihood, exploitability, and confidence, tying conclusions to evidence, and re-evaluating after remediation, organizations can prioritize the right attack paths and demonstrate measurable risk reduction.

@@ -1,233 +1,233 @@
-# Confidentiality impact: đánh giá tác động khi mất tính bí mật của dữ liệu
+# Confidentiality impact: assessing the consequences of losing data confidentiality
 
-## 1. Confidentiality impact là gì?
+## 1. What is confidentiality impact?
 
-Trong chương **Tác động bảo mật**, **confidentiality impact** là mức độ hậu quả có thể phát sinh nếu thông tin bị **tiết lộ, quan sát, truy cập hoặc sử dụng bởi người/hệ thống không được phép**. Đối tượng bị ảnh hưởng có thể là cá nhân có dữ liệu liên quan, tổ chức quản lý dữ liệu, khách hàng, đối tác hoặc cả những bên bị ảnh hưởng gián tiếp.
+In the **Security Impact** chapter, **confidentiality impact** is the severity of consequences that may arise if information is **disclosed to, observed, accessed, or used by an unauthorized person or system**. Affected parties may include the individuals to whom the data relates, the organization managing the data, customers, partners, or even indirectly affected third parties.
 
-Ví dụ, việc công khai một bài hướng dẫn sản phẩm đã được phê duyệt thường không tạo tác động đáng kể về **tính bí mật**. Ngược lại, việc lộ địa chỉ giao nhận cùng số điện thoại có thể ảnh hưởng quyền riêng tư và an toàn của người nhận; lộ token còn hiệu lực có thể tạo điều kiện cho bên không được phép truy cập các hệ thống hoặc dữ liệu khác.
+For example, publicly releasing an approved product guide typically does not create a significant **confidentiality** impact. Conversely, exposing delivery addresses together with phone numbers can affect the privacy and safety of recipients; exposing an active token can enable an unauthorized party to access other systems or data.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, đánh giá confidentiality impact giúp xác định mức phân loại phù hợp, ưu tiên bảo vệ dữ liệu quan trọng, giới hạn thu thập và chia sẻ, áp dụng masking, xây retention, xóa và kiểm soát log, bản sao, backup, dữ liệu kiểm thử trong toàn bộ vòng đời.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, assessing confidentiality impact helps determine the appropriate classification level, prioritize protection for important data, limit collection and sharing, apply masking, establish retention and deletion policies, and control logs, copies, backups, and test data throughout the entire lifecycle.
 
-> **Trọng tâm:** câu hỏi đánh giá không phải “Dữ liệu đã được mã hóa chưa?” mà là **“Nếu nội dung này đến được người không có quyền, tác động sẽ như thế nào, với ai và vì sao?”**. Mã hóa và phân quyền là biện pháp giảm rủi ro; mức tác động cần được đánh giá trên kịch bản tiết lộ đã xác định.
+> **Key focus:** The assessment question is not “Is the data encrypted yet?” but **“If this content reaches an unauthorized party, what will the impact be, on whom, and why?”** Encryption and access control are risk-reduction controls; the impact level must be assessed against a defined disclosure scenario.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt tính bí mật với tính toàn vẹn, tính sẵn sàng, xác suất sự cố và rủi ro tổng thể.
-2. Xây kịch bản lộ lọt dữ liệu có ranh giới, bên nhận và hậu quả cụ thể.
-3. Đánh giá các yếu tố làm tăng/giảm confidentiality impact, nhất là định danh, quy mô, tổ hợp, ngữ cảnh và khả năng khai thác.
-4. Chuyển kết quả đánh giá thành nhãn phân loại, quy tắc tối thiểu hóa và các control tại điểm xử lý.
-5. Tạo hồ sơ đánh giá có căn cứ, người chịu trách nhiệm và bằng chứng kiểm tra.
+1. Distinguish confidentiality from integrity, availability, incident likelihood, and overall risk.
+2. Construct data exposure scenarios with specific boundaries, recipients, and consequences.
+3. Evaluate factors that increase or decrease confidentiality impact, especially identifiability, scale, combination, context, and exploitability.
+4. Translate assessment results into classification labels, minimization rules, and controls at processing points.
+5. Produce an assessment record with rationale, accountable owners, and verification evidence.
 
-## 2. Confidentiality trong bộ ba CIA và sự khác biệt với risk
+## 2. Confidentiality in the CIA triad and how it differs from risk
 
-Trong mô hình **CIA**, ba thuộc tính bảo vệ thông tin có ý nghĩa khác nhau:
+In the **CIA** model, the three information security properties have distinct meanings:
 
-| Thuộc tính | Điều gì bị ảnh hưởng? | Ví dụ |
+| Property | What is affected? | Example |
 | --- | --- | --- |
-| **Confidentiality – tính bí mật** | Thông tin bị xem hoặc tiết lộ cho bên không được phép. | Tệp CSV có danh sách khách hàng được gửi nhầm ra ngoài. |
-| **Integrity – tính toàn vẹn** | Thông tin bị sửa, làm sai hoặc mất tính đáng tin cậy. | Địa chỉ giao hàng bị sửa trái phép, gây giao sai. |
-| **Availability – tính sẵn sàng** | Người/hệ thống hợp lệ không truy cập được khi cần. | Dịch vụ tra cứu đơn hàng ngừng hoạt động. |
+| **Confidentiality** | Information is viewed by or disclosed to an unauthorized party. | A CSV file containing a customer list is mistakenly sent externally. |
+| **Integrity** | Information is altered, falsified, or loses trustworthiness. | A delivery address is modified without authorization, causing misdelivery. |
+| **Availability** | Authorized users or systems cannot access data when needed. | The order lookup service goes down. |
 
-Một sự cố có thể ảnh hưởng đồng thời nhiều thuộc tính. Chẳng hạn token bị lộ trước tiên là vấn đề tính bí mật, nhưng bên nhận trái phép có thể dùng token để sửa dữ liệu, ảnh hưởng tính toàn vẹn. Khi chấm điểm confidentiality impact, cần **tách rõ hậu quả của việc tiết lộ và các hệ quả phát sinh hợp lý từ sự tiết lộ**, tránh trộn tùy tiện mọi dạng thiệt hại.
+A single incident can affect multiple properties simultaneously. For instance, an exposed token is first a confidentiality issue, but an unauthorized recipient could use the token to modify data, impacting integrity. When scoring confidentiality impact, **clearly separate the consequences of disclosure from downstream consequences reasonably arising from that disclosure**, avoiding arbitrarily mixing all forms of harm.
 
-### Impact không phải likelihood
+### Impact is not likelihood
 
-- **Impact (tác động):** hậu quả **nếu** kịch bản tiết lộ xảy ra.
-- **Likelihood (khả năng xảy ra):** kịch bản đó có thể xảy ra đến mức nào trong điều kiện đang xét.
-- **Risk (rủi ro):** cách tổ chức kết hợp hậu quả, khả năng xảy ra và các yếu tố khác theo phương pháp quản trị rủi ro được lựa chọn.
-- **Control effectiveness (hiệu quả kiểm soát):** mức độ biện pháp hiện có làm giảm xác suất, phạm vi tiếp cận hoặc hậu quả của sự cố.
+- **Impact:** The consequences **if** the disclosure scenario occurs.
+- **Likelihood:** How probable the scenario is to occur under the conditions being examined.
+- **Risk:** How the organization combines consequences, likelihood, and other factors according to its chosen risk management methodology.
+- **Control effectiveness:** The degree to which existing measures reduce the probability, exposure scope, or consequences of an incident.
 
-Ví dụ, một kho chứa secret sản xuất có thể có **confidentiality impact rất cao** dù việc truy cập bị kiểm soát tốt làm likelihood thấp. Không nên hạ nhãn chỉ vì hiện tại đã có mã hóa; nếu sau này cấu hình sai hoặc khóa bị lộ thì hậu quả tiềm tàng vẫn cần được hiểu.
+For example, a production secret store may have **very high confidentiality impact** even though strict access controls keep likelihood low. You should not downgrade a label merely because encryption is currently in place; if a misconfiguration or key exposure happens later, the potential consequences must still be understood.
 
-Một cách diễn đạt định tính trong bài:
+A qualitative way to express this in the lesson:
 
 ~~~text
-Kịch bản: 5.000 bản ghi giao nhận có tên, điện thoại và địa chỉ
-          bị người ngoài tổ chức đọc được.
+Scenario:   5,000 delivery records containing names, phone numbers, and addresses
+            become readable by someone outside the organization.
 
-Impact:     Cao (giả định theo thang nội bộ), do ảnh hưởng riêng tư
-            của nhiều người và có khả năng liên kết/khai thác.
-Likelihood: Phải đánh giá riêng từ quyền, cấu hình, điểm xuất và đe dọa.
-Risk:       Xác định theo phương pháp của tổ chức; không suy ra chỉ
-            từ impact, và không tự động bằng nhãn phân loại.
+Impact:     High (assumed under an internal scale), due to privacy impact
+            on many people and potential for linkage/exploitation.
+Likelihood: Must be assessed separately based on permissions, configuration, egress points, and threats.
+Risk:       Determined using the organization's methodology; not inferred solely
+            from impact, and not automatically equal to the classification label.
 ~~~
 
-## 3. Xác định kịch bản tiết lộ trước khi chấm tác động
+## 3. Defining the disclosure scenario before scoring impact
 
-Một đánh giá kiểu “bảng khách hàng: mức cao” thiếu thông tin về **điều gì đã bị lộ**. Cần mô tả tình huống đủ cụ thể:
+An assessment like “customer table: high” lacks information about **what was exposed**. The situation needs to be described with sufficient specificity:
 
-1. **Tài sản nào?** Bảng, cột, tệp, bản sao lưu, log, message, dashboard hay dữ liệu dẫn xuất?
-2. **Nội dung nào?** Các trường riêng lẻ, tổ hợp, định danh, secret, dữ liệu lịch sử hay số liệu tổng hợp?
-3. **Độ rộng nào?** Một bản ghi, một nhóm, cả tập dữ liệu hay một cửa sổ thời gian?
-4. **Người nhận là ai?** Người nội bộ không có nhiệm vụ, đối tác ngoài phạm vi, khách vãng lai hay công chúng?
-5. **Điểm và kênh lộ nào?** API, liên kết công khai, file xuất, thiết bị, log, backup, test hoặc sai cấu hình?
-6. **Khả năng liên kết thế nào?** Có nguồn khác giúp nhận diện, tái nhận diện hoặc khai thác dữ liệu không?
-7. **Hậu quả cho bên nào?** Cá nhân, khách hàng, đối tác, tổ chức, hệ thống phụ thuộc?
+1. **Which asset?** A table, column, file, backup, log, message, dashboard, or derived dataset?
+2. **Which content?** Individual fields, combinations, identifiers, secrets, historical data, or aggregated figures?
+3. **What extent?** One record, a subset, the entire dataset, or a specific time window?
+4. **Who is the recipient?** An internal employee without a need-to-know, an out-of-scope partner, a casual visitor, or the general public?
+5. **Which exposure point and channel?** An API, public link, export file, device, log, backup, test environment, or misconfiguration?
+6. **What is the linkability?** Are there other sources enabling identification, re-identification, or exploitation of the data?
+7. **Who suffers the consequences?** Individuals, customers, partners, the organization, or dependent systems?
 
-**Phải ghi rõ giả định.** Việc một trường email được đọc bởi nhân viên hỗ trợ có nhiệm vụ khác với việc hàng triệu email bị tải về từ internet. Đánh giá cần xét đối tượng nhận và quy mô tiếp xúc, đồng thời giữ sự nhất quán với chính sách phân loại của tổ chức.
+**Assumptions must be explicitly recorded.** An email field read by an assigned support agent differs from millions of emails downloaded from the internet. The assessment must consider the recipient and exposure scale while remaining consistent with the organization's classification policy.
 
-### Ví dụ hai kịch bản với cùng loại trường
+### Example of two scenarios with the same field type
 
-| Kịch bản | Hậu quả cần đánh giá | Điểm khác nhau |
+| Scenario | Consequences to assess | Key difference |
 | --- | --- | --- |
-| Một nhân viên hỗ trợ được phân công xem email của một đơn để trả lời yêu cầu hợp lệ. | Không phải sự cố mất tính bí mật **nếu** quyền và mục đích được đáp ứng. | Quyền truy cập hợp lệ, phạm vi rất hẹp. |
-| Liên kết tải file CSV gồm email, điện thoại và địa chỉ của mọi khách hàng bị đặt công khai. | Có thể gây ảnh hưởng riêng tư, lạm dụng thông tin, chi phí xử lý sự cố và ảnh hưởng uy tín. | Người nhận không giới hạn, nhiều trường có thể liên kết, quy mô lớn. |
+| An assigned support agent views the email of a single order to answer a valid request. | Not a confidentiality incident **if** permissions and purpose are satisfied. | Legitimate access rights, very narrow scope. |
+| A download link for a CSV file containing emails, phone numbers, and addresses of all customers is made public. | Can cause privacy harm, information misuse, incident response costs, and reputational impact. | Unrestricted recipients, multiple linkable fields, large scale. |
 
-Việc dữ liệu “không phải mật khẩu” không tự chứng minh tác động thấp. Khả năng nhận diện lại và bối cảnh sử dụng có thể khiến các thông tin thông thường khi đứng riêng trở nên nhạy cảm khi kết hợp.
+The fact that data is “not a password” does not by itself prove low impact. Re-identifiability and usage context can make ordinary pieces of information sensitive when combined.
 
-## 4. Nhóm hậu quả cần xem xét
+## 4. Consequence categories to consider
 
-Confidentiality impact không chỉ là thiệt hại tài chính trực tiếp. Một kịch bản tiết lộ có thể ảnh hưởng nhiều bên và nhiều dạng lợi ích.
+Confidentiality impact is not limited to direct financial loss. A disclosure scenario can affect multiple parties and multiple types of interests.
 
-| Bên/nhóm ảnh hưởng | Dạng tác động có thể xảy ra | Câu hỏi kiểm tra |
+| Affected party/group | Potential impact types | Assessment question |
 | --- | --- | --- |
-| **Cá nhân** | Mất quyền riêng tư; bị nhắm mục tiêu lừa đảo, quấy rối, phân biệt đối xử, rủi ro an toàn cá nhân hoặc tổn thương danh tiếng. | Có thể nhận diện ai, suy ra thói quen, địa điểm, mối quan hệ hoặc thông tin riêng tư gì? |
-| **Khách hàng/đối tác** | Lộ điều khoản, dữ liệu giao dịch, phương án kinh doanh hoặc thông tin được giao bảo mật. | Có nghĩa vụ bảo mật hoặc kỳ vọng chia sẻ giới hạn nào? |
-| **Tổ chức** | Mất lợi thế cạnh tranh, gián đoạn khắc phục, chi phí điều tra/thông báo, mất uy tín và ảnh hưởng quan hệ kinh doanh. | Tài sản có giá trị chiến lược? Việc tiết lộ có làm lộ phương án hoặc bí mật kỹ thuật? |
-| **Hệ thống liên quan** | Secret bị dùng để truy cập trái phép, dẫn tới khả năng lộ thêm tài sản. | Token có quyền gì, còn hiệu lực bao lâu, có khả năng leo thang phạm vi không? |
-| **Nghĩa vụ và trách nhiệm** | Nguy cơ không đáp ứng nghĩa vụ hợp đồng, pháp luật hoặc yêu cầu quản trị; cần xử lý, rà soát, thông báo theo điều kiện áp dụng. | Có yêu cầu riêng về bảo mật và xử lý sự cố cho loại dữ liệu này không? |
+| **Individuals** | Loss of privacy; targeted phishing, harassment, discrimination, personal safety risks, or reputational harm. | Who can be identified, and what habits, locations, relationships, or private details can be inferred? |
+| **Customers/partners** | Exposure of commercial terms, transaction data, business plans, or information entrusted in confidence. | What confidentiality obligations or restricted sharing expectations apply? |
+| **Organization** | Loss of competitive advantage, remediation disruption, investigation/notification costs, reputational damage, and strained business relationships. | Does the asset have strategic value? Does disclosure reveal plans or technical secrets? |
+| **Related systems** | An exposed secret is used for unauthorized access, leading to potential exposure of additional assets. | What permissions does the token have, how long is it valid, and can scope be escalated? |
+| **Obligations and accountability** | Risk of failing to meet contractual, legal, or governance obligations; need for remediation, review, or notification under applicable conditions. | Are there specific security and incident handling requirements for this type of data? |
 
-Không phải mọi sự cố đều gây ra tất cả hậu quả trong bảng. Cần xác định **cơ chế tác động có lý do**, không gán tùy tiện thiệt hại nghiêm trọng cho một tập dữ liệu chỉ để nâng mức phân loại.
+Not every incident causes all consequences in the table. You must identify a **reasoned causal mechanism**, rather than arbitrarily assigning severe harm to a dataset just to raise its classification level.
 
-### Hậu quả trực tiếp và gián tiếp
+### Direct and indirect consequences
 
-Một địa chỉ bị lộ có thể tạo rủi ro riêng tư trực tiếp; nếu địa chỉ đi cùng lịch sử giao hàng và ghi chú có tính riêng tư, việc suy ra thói quen sinh hoạt có thể làm tăng hậu quả. Một token bị lộ có thể cho phép đọc dữ liệu rộng hơn; quyền được cấp và thời hạn hiệu lực phải được ghi rõ khi đánh giá.
+An exposed address can create a direct privacy risk; if the address is accompanied by delivery history and private notes, inferring daily routines can increase the consequences. An exposed token can enable broader data reads; granted permissions and validity periods must be documented during assessment.
 
-Với các chuỗi hậu quả gián tiếp, nên mô tả **điều kiện cần thiết**: “Nếu token có quyền đọc toàn bộ dữ liệu X và chưa bị thu hồi, bên giữ token có thể truy cập X”. Không mặc định mọi secret bị lộ đều dẫn tới chiếm quyền quản trị hệ thống.
+For indirect consequence chains, describe the **necessary conditions**: “If the token has read access to all of dataset X and has not been revoked, the holder of the token can access X.” Do not assume every exposed secret automatically leads to full system administrator takeover.
 
-## 5. Các yếu tố quyết định mức độ tác động
+## 5. Factors determining impact severity
 
-### 5.1. Loại dữ liệu và mức nhạy cảm
+### 5.1. Data type and sensitivity
 
-Thông tin công khai đã được phép phân phối có đặc tính khác hồ sơ định danh, dữ liệu về sức khỏe hoặc bí mật thương mại. Tuy nhiên, **không phân loại chỉ dựa vào tên cột**. Tên người trong một danh sách tham dự sự kiện công khai có thể khác cùng tên gắn với ghi chú cá nhân, lịch sử hoạt động hoặc địa chỉ riêng.
+Public information approved for distribution has different characteristics from identity records, health data, or trade secrets. However, **do not classify based solely on column names**. A person's name on a public event attendance list differs from the same name linked to personal notes, activity history, or a home address.
 
-### 5.2. Khả năng nhận diện và liên kết
+### 5.2. Identifiability and linkability
 
-Các trường được bút danh hóa hoặc băm vẫn có thể liên kết với cá nhân khi có bảng ánh xạ, dữ liệu phụ trợ hoặc phương pháp suy đoán thích hợp. Một báo cáo tổng hợp theo nhóm quá nhỏ đôi khi cũng làm lộ thông tin về từng người. Đánh giá mức tác động phải xét **khả năng nhận diện lại trong bối cảnh tiếp cận dữ liệu**.
+Pseudonymized or hashed fields can still be linked to individuals when mapping tables, auxiliary datasets, or suitable inference methods exist. An aggregated report over very small groups can also expose information about individuals. Impact assessment must evaluate **re-identifiability in the context of data access**.
 
-### 5.3. Quy mô và độ tập trung
+### 5.3. Scale and concentration
 
-Việc lộ một bản ghi và toàn bộ dữ liệu của nhiều năm có thể khác nhau về phạm vi ảnh hưởng. Nhưng **quy mô không phải yếu tố duy nhất**: một hồ sơ đơn lẻ chứa thông tin đặc biệt nhạy cảm hoặc một secret có quyền cao vẫn có thể có tác động lớn.
+Exposing a single record versus years of full data can differ in impact scope. Yet **scale is not the only factor**: a single record containing highly sensitive information or a high-privilege secret can still have severe impact.
 
-### 5.4. Độ mới, thời hạn hiệu lực và khả năng sử dụng
+### 5.4. Freshness, validity window, and usability
 
-Dữ liệu càng mới có thể càng có ích cho một số loại lạm dụng, nhưng thông tin cũ vẫn có thể gây hại. Với secret, cần kiểm tra **còn hiệu lực hay không**; với dữ liệu vị trí hoặc thói quen, cần xét mức chi tiết và khả năng suy ra thông tin hiện tại.
+More recent data can be more useful for certain forms of abuse, though older information can still cause harm. For secrets, check **whether they are still valid**; for location or behavioral data, consider the level of granularity and whether current information can be inferred.
 
-### 5.5. Bối cảnh người nhận
+### 5.5. Recipient context
 
-Chia sẻ trong nhóm có chức năng hợp lệ khác việc công khai ra internet hoặc đưa sang bên thứ ba không có quyền. Đánh giá cần xác định **ranh giới tin cậy** và khả năng kiểm soát việc sao chép, tái phân phối sau khi tiết lộ.
+Sharing within a group with a legitimate function differs from publishing on the internet or sending to an unauthorized third party. The assessment must define **trust boundaries** and the ability to control copying and redistribution after disclosure.
 
-### 5.6. Nghĩa vụ bảo mật và tác động kinh doanh
+### 5.6. Confidentiality obligations and business impact
 
-Hợp đồng, chính sách tổ chức và yêu cầu pháp luật có thể khiến sự cố tiết lộ một tập dữ liệu phát sinh nghĩa vụ cụ thể. Cần tham vấn người có thẩm quyền thay vì mặc định mọi dữ liệu cá nhân đều có cùng mức phạt hoặc cùng thủ tục ứng cứu.
+Contracts, organizational policies, and legal requirements can trigger specific obligations when a dataset is disclosed. Consult qualified authorities rather than assuming all personal data carries the same penalty or requires the same response procedure.
 
-## 6. Đặt mức confidentiality impact trong một thang minh họa
+## 6. Assigning confidentiality impact on an illustrative scale
 
-Tổ chức có thể dùng thang định tính để đánh giá. Bảng dưới đây là **mẫu bốn mức**, không đại diện cho một tiêu chuẩn pháp lý hoặc hệ phân loại phổ quát.
+An organization can use a qualitative scale for assessment. The table below is an **illustrative four-level model**, not a legal standard or universal classification system.
 
-| Mức impact minh họa | Diễn giải hậu quả nếu tiết lộ | Ví dụ để thảo luận |
+| Illustrative impact level | Interpretation of consequences if disclosed | Discussion examples |
 | --- | --- | --- |
-| **Low (thấp)** | Tác động đến tính bí mật không đáng kể hoặc có phạm vi nhỏ, dễ kiểm soát, không có cơ sở rõ về thiệt hại đáng kể. | Thông tin đã được phê duyệt công bố; một bản ghi vận hành không nhạy cảm và không liên kết được theo kịch bản. |
-| **Moderate (trung bình)** | Có ảnh hưởng hữu hình nhưng giới hạn; cần khắc phục và có thể làm gián đoạn một phần hoạt động hoặc lộ thông tin nội bộ. | Quy trình nội bộ thông thường bị gửi nhầm cho người ngoài; bộ tài liệu dự án chưa công bố nhưng không có bí mật tác động cao. |
-| **High (cao)** | Hậu quả đáng kể tới cá nhân, khách hàng, hoạt động kinh doanh hoặc nghĩa vụ bảo mật; có khả năng phát sinh lạm dụng hoặc chi phí khắc phục lớn. | Tập dữ liệu định danh kèm liên hệ/địa chỉ ở quy mô đáng kể; điều khoản thương mại nhạy cảm bị tiết lộ. |
-| **Critical (rất cao)** | Hậu quả nghiêm trọng hoặc lan rộng, khó đảo ngược; có thể mở đường truy cập tài sản đặc biệt nhạy cảm hoặc ảnh hưởng nhiều đối tượng. | Secret có đặc quyền cao còn hiệu lực hoặc tập dữ liệu cực kỳ nhạy cảm, quy mô và khả năng khai thác lớn. |
+| **Low** | Negligible confidentiality impact or small, easily contained scope with no clear basis for significant harm. | Information approved for public release; a non-sensitive operational record that cannot be linked under the scenario. |
+| **Moderate** | Tangible but limited impact; requires remediation and may partially disrupt operations or expose internal information. | Routine internal procedure mistakenly sent externally; unpublished project documentation containing no high-impact secrets. |
+| **High** | Significant consequences for individuals, customers, business operations, or confidentiality obligations; potential for misuse or substantial remediation cost. | Identifiable dataset with contact/address details at significant scale; sensitive commercial terms disclosed. |
+| **Critical** | Severe or widespread consequences, difficult to reverse; may open access to highly sensitive assets or affect many parties. | Active high-privilege secret or extremely sensitive dataset with large scale and high exploitability. |
 
-**Không gán mức chỉ từ ví dụ.** Một “email” trong trường hợp riêng và một bảng có email kết hợp lịch sử mua/địa chỉ có thể khác nhau. Tổ chức cần định nghĩa **ngưỡng, người duyệt và ví dụ chuẩn** phù hợp với phạm vi hoạt động của mình.
+**Do not assign levels from examples alone.** A standalone “email” in an isolated case differs from a table combining emails with purchase history and addresses. The organization must define **thresholds, approvers, and reference examples** tailored to its operational scope.
 
-### Cách chấm nhất quán
+### How to score consistently
 
-1. Ghi kịch bản tiết lộ cụ thể, đối tượng bị ảnh hưởng và giả định.
-2. Đánh giá từng nhóm hậu quả với lý do và chứng cứ.
-3. Xác định mức tác động tổng hợp theo phương pháp tổ chức (ví dụ lấy mức hậu quả nghiêm trọng nhất có cơ sở, thay vì trung bình hóa tùy ý).
-4. Lưu lý do quyết định, độ tin cậy và những thông tin còn thiếu.
-5. Nhờ owner và các chuyên gia liên quan rà soát với tài sản có tác động cao.
-6. Xem lại khi phạm vi, mục đích, dữ liệu ghép, người nhận hoặc secret thay đổi.
+1. Record the specific disclosure scenario, affected parties, and assumptions.
+2. Evaluate each consequence category with rationale and evidence.
+3. Determine the overall impact level using the organization's methodology (for example, taking the highest well-founded consequence level rather than averaging arbitrarily).
+4. Record the rationale, confidence level, and missing information.
+5. Have the owner and relevant specialists review high-impact assets.
+6. Reassess when scope, purpose, joined data, recipients, or secrets change.
 
-Khi thang phân loại dữ liệu dùng các tên như Public/Internal/Confidential/Restricted, không nên **đồng nhất tự động** các tên đó với Low/Moderate/High/Critical. Impact là **một đầu vào**; quy tắc ánh xạ impact sang nhãn phải được xây và phê duyệt riêng.
+When a data classification scheme uses labels such as Public/Internal/Confidential/Restricted, do not **automatically equate** those labels with Low/Moderate/High/Critical. Impact is **one input**; rules mapping impact to labels must be established and approved separately.
 
-## 7. Confidentiality impact dẫn đến phân loại và control ra sao?
+## 7. How confidentiality impact leads to classification and controls
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê tài sản và luồng dữ liệu"] --> B["Mô tả kịch bản tiết lộ"]
-    B --> C["Đánh giá tác động tới cá nhân, tổ chức, đối tác"]
-    C --> D["Xác định impact và lý do"]
-    D --> E["Áp chính sách để đề xuất nhãn phân loại"]
-    E --> F["Xác định mục đích, trường, bản ghi và bên nhận"]
-    F --> G["Chọn kiểm soát theo rủi ro tại từng điểm xử lý"]
-    G --> H["Kiểm tra quyền, payload, log, bản sao, retention"]
-    H --> I{"Dữ liệu hoặc ngữ cảnh đổi?"}
-    I -- "Có" --> B
-    I -- "Không" --> J["Rà soát và quản lý bằng chứng"]
+    A["Inventory assets and data flows"] --> B["Describe disclosure scenario"]
+    B --> C["Assess impact on individuals, organization, partners"]
+    C --> D["Determine impact level and rationale"]
+    D --> E["Apply policy to propose classification label"]
+    E --> F["Define purpose, fields, records, and recipients"]
+    F --> G["Select risk-based controls at each processing point"]
+    G --> H["Verify permissions, payloads, logs, copies, retention"]
+    H --> I{"Data or context changed?"}
+    I -- "Yes" --> B
+    I -- "No" --> J["Review and manage evidence"]
     J --> I
 ~~~
 
-Đánh giá impact **không phải mục tiêu cuối**. Nó giúp trả lời dữ liệu có cần phạm vi bảo vệ chặt hơn không, sau đó owner cùng đội bảo mật/kỹ thuật chuyển kết quả thành yêu cầu thực thi.
+Impact assessment **is not the final goal**. It helps answer whether data needs tighter protection boundaries, after which the owner and security/engineering teams translate the results into implementation requirements.
 
-| Yếu tố gây tác động | Control có thể cân nhắc | Cách giảm phạm vi mất tính bí mật |
+| Impact driver | Controls to consider | How it reduces confidentiality loss scope |
 | --- | --- | --- |
-| Dữ liệu có thể nhận diện cá nhân. | Giới hạn trường/bản ghi; phân quyền theo nhiệm vụ; masking khi hiển thị. | Ít người đọc và ít dữ liệu được trả hơn. |
-| Khối lượng dữ liệu tập trung lớn. | Phân đoạn quyền, giới hạn export, giảm bản sao hoặc tổng hợp sớm. | Một lỗi ít có cơ hội làm lộ cả tập dữ liệu. |
-| Liên kết nhiều nguồn làm tăng nhạy cảm. | Xem lại phân loại đầu ra, giới hạn phép join và quyền vào bảng ánh xạ. | Giảm khả năng tái nhận diện hoặc suy luận. |
-| Dữ liệu đi qua đối tác. | Hợp đồng dữ liệu tối thiểu, xác thực đúng bên nhận, kiểm soát mục đích và chia sẻ tiếp. | Hạn chế trường và bên có thể giữ dữ liệu. |
-| Secret hoặc token còn hiệu lực. | Kho quản lý secret, quyền tối thiểu, kiểm soát truy cập, thu hồi/luân chuyển khi cần. | Giảm khả năng sử dụng secret để truy cập các tài sản khác. |
-| Log, trace, backup và test có bản sao. | Lọc payload log, bảo vệ bản sao, dữ liệu test nhân tạo, retention và quản lý restore. | Giảm số điểm chứa dữ liệu có thể bị tiết lộ. |
-| Dữ liệu hết mục đích nhưng còn lưu. | Lịch retention và xóa/ẩn danh phù hợp, xử lý cache/index/bản xuất. | Thu hẹp “cửa sổ thời gian” dữ liệu tồn tại và có thể bị lộ. |
+| Data can identify individuals. | Limit fields/records; role-based access; masking on display. | Fewer readers and less data returned. |
+| Large centralized data volume. | Segmented permissions, export limits, fewer copies, or early aggregation. | A single error is less likely to expose the entire dataset. |
+| Joining multiple sources increases sensitivity. | Re-evaluate output classification, restrict joins, and lock down mapping tables. | Reduces re-identifiability or inference potential. |
+| Data flows through partners. | Minimum data contracts, proper recipient authentication, purpose and onward-sharing controls. | Limits which fields and parties can hold the data. |
+| Active secrets or tokens. | Secret manager, least privilege, access control, revocation/rotation when needed. | Reduces the chance secrets can be used to access other assets. |
+| Copies in logs, traces, backups, and tests. | Filter log payloads, protect backups, use synthetic test data, manage retention and restores. | Reduces the number of locations holding exposable data. |
+| Data retained after purpose ends. | Retention schedules and appropriate deletion/anonymization, handling caches/indexes/exports. | Narrows the time window during which data exists and can be exposed. |
 
-**Lưu ý:** nhãn cao không tự động đòi hỏi mọi control trong bảng; cần chọn theo dữ liệu, luồng, mô hình đe dọa và nghĩa vụ. Ngược lại, nhãn thấp không cho phép bỏ phân quyền sửa hoặc cơ chế bảo vệ tính toàn vẹn và sẵn sàng.
+**Note:** A high label does not automatically require every control in the table; select controls based on the data, flow, threat model, and obligations. Conversely, a low label does not allow omitting write authorization or integrity and availability protections.
 
-## 8. Data minimization giúp giảm tác động như thế nào?
+## 8. How data minimization reduces impact
 
-Mối liên hệ giữa tối thiểu hóa và confidentiality impact có hai mặt:
+The relationship between minimization and confidentiality impact has two sides:
 
-- **Giảm dữ liệu trước khi thu thập:** trường không thu thập không thể bị lộ từ chính hệ thống đó.
-- **Giảm phạm vi ở các điểm xử lý:** API, message, báo cáo và file xuất chỉ chứa trường/bản ghi cần thiết, nên một sự cố tại điểm đó thường ảnh hưởng ít dữ liệu hơn.
+- **Reducing data before collection:** Fields that are never collected cannot be exposed from that system.
+- **Reducing scope at processing points:** APIs, messages, reports, and exports contain only necessary fields/records, so an incident at that point usually affects less data.
 
-Ví dụ, tác vụ phân tích tỷ lệ giao đúng hạn chỉ cần **tỉnh, thời điểm và trạng thái**. Nếu hệ thống đưa cả tên, số điện thoại và địa chỉ chi tiết sang kho phân tích, tác động khi lộ kho sẽ lớn hơn vì dữ liệu có khả năng nhận diện nhiều người. Việc lọc trường và tổng hợp sớm không thay thế mọi biện pháp bảo vệ, nhưng làm giảm phần dữ liệu nhạy cảm có thể lộ ở đích.
+For example, a task analyzing on-time delivery rates only needs **province, timestamp, and status**. If the system copies full names, phone numbers, and street addresses into the analytics warehouse, the impact of warehouse exposure is greater because the data can identify many people. Field filtering and early aggregation do not replace all protections, but they reduce the sensitive data exposed at the destination.
 
-### Sáu giới hạn cần thiết kế
+### Six limits to design
 
-| Giới hạn | Câu hỏi | Hành động điển hình |
+| Limit | Question | Typical action |
 | --- | --- | --- |
-| **Trường** | Có thật cần tên, điện thoại, địa chỉ hoặc secret? | Bỏ trường không phục vụ mục đích trước khi chuyển. |
-| **Bản ghi** | Có cần toàn bộ khách hàng không? | Lọc đúng đơn, tài khoản, nhóm hoặc khoảng thời gian. |
-| **Độ chi tiết** | Có thể dùng trạng thái, nhóm hoặc tổng hợp không? | Chỉ gửi số đơn theo tỉnh nếu nhu cầu là thống kê. |
-| **Người nhận** | Ai thực sự cần đọc? | Chỉ cấp quyền cho dịch vụ và nhân sự có nhiệm vụ. |
-| **Bản sao** | Có cần log payload, bản CSV, cache hoặc dump test? | Giới hạn và quản lý bản sao theo mục đích. |
-| **Thời gian** | Dữ liệu cần tồn tại đến khi nào? | Xử lý theo retention đã phê duyệt; không giữ vô thời hạn. |
+| **Fields** | Are name, phone, address, or secrets really needed? | Strip non-essential fields before transfer. |
+| **Records** | Is the entire customer base needed? | Filter to the exact orders, accounts, groups, or time range. |
+| **Granularity** | Can status, bucket, or aggregate values be used? | Send only order counts per province if the need is statistical. |
+| **Recipients** | Who actually needs read access? | Grant permissions only to services and staff with a defined duty. |
+| **Copies** | Are payload logs, CSV exports, caches, or test dumps needed? | Limit and govern copies according to purpose. |
+| **Duration** | Until when does the data need to exist? | Handle according to approved retention; do not retain indefinitely. |
 
-**Đừng đánh đồng masking với minimization:** việc chỉ hiển thị một phần số điện thoại giúp giảm thông tin phơi lộ trên UI nhưng database hoặc API có thể vẫn giữ toàn bộ số. Phải đánh giá từng điểm xử lý để biết dữ liệu nào thực sự tồn tại ở đó.
+**Do not equate masking with minimization:** showing only part of a phone number reduces exposure on the UI, but the database or API may still hold the full number. Each processing point must be evaluated to know what data actually exists there.
 
-## 9. Tình huống hoàn chỉnh: đánh giá tác động cho hệ thống giao hàng
+## 9. End-to-end scenario: assessing impact for a delivery system
 
-Một hệ thống bán hàng có các tài sản sau:
+A commerce system has the following assets:
 
-| Tài sản | Nội dung | Tình huống tiết lộ cần xét |
+| Asset | Contents | Disclosure scenario to evaluate |
 | --- | --- | --- |
-| **A – Danh mục sản phẩm đã công bố** | Mã, tên, mô tả và giá công khai. | File được đọc bởi người ngoài. |
-| **B – Hướng dẫn phối hợp nội bộ** | Quy trình xử lý đơn, không chứa secret hoặc dữ liệu riêng tư. | Tài liệu được chia sẻ nhầm cho một đối tác. |
-| **C – Bảng giao nhận** | Tên, điện thoại, địa chỉ, mã đơn, lịch sử giao. | File chứa nhiều bản ghi được tải bởi tài khoản trái phép. |
-| **D – Token tích hợp giao vận** | Secret của một dịch vụ để gọi API đối tác. | Token còn hiệu lực bị đưa vào log có quyền đọc quá rộng. |
-| **E – Báo cáo tổng hợp** | Số đơn thành công theo tỉnh và ngày. | Dashboard bị mở công khai. |
+| **A – Published product catalog** | Public code, name, description, and price. | File is read by an external party. |
+| **B – Internal coordination guide** | Order handling procedures containing no secrets or private data. | Document is mistakenly shared with a partner. |
+| **C – Delivery table** | Name, phone, address, order ID, delivery history. | File containing many records is downloaded by an unauthorized account. |
+| **D – Shipping integration token** | Service secret used to call a partner API. | Active token is written into logs with overly broad read access. |
+| **E – Summary report** | Successful orders by province and date. | Dashboard is made publicly accessible. |
 
-### 9.1. Phân tích từng tài sản
+### 9.1. Analyzing each asset
 
-**A – Danh mục công khai.** Nếu đúng là nội dung đã được phê duyệt công bố, việc người ngoài đọc không phải mất tính bí mật. Tuy nhiên quyền sửa giá hoặc mô tả vẫn phải bảo vệ vì liên quan **integrity**.
+**A – Public catalog.** If the content is genuinely approved for public release, external reading is not a loss of confidentiality. However, edit permissions for prices or descriptions must still be protected because they relate to **integrity**.
 
-**B – Hướng dẫn nội bộ.** Có thể gây ảnh hưởng vận hành hoặc uy tín khi lộ. Mức độ phụ thuộc chi tiết thực tế: thông tin quy trình thông thường khác sơ đồ triển khai nhạy cảm. Cần kiểm tra nội dung thay vì phân loại chỉ vì tệp nằm trong thư mục nội bộ.
+**B – Internal guide.** Exposure may cause operational or reputational impact. Severity depends on actual details: routine procedure notes differ from sensitive deployment diagrams. Inspect the content rather than classifying solely because the file lives in an internal folder.
 
-**C – Bảng giao nhận.** Tổ hợp định danh, liên hệ và lịch sử giao có thể gây tác động riêng tư và bị lạm dụng. Đánh giá phải xem **số bản ghi, người nhận trái phép, khả năng liên kết và nội dung lịch sử**. Nếu chỉ một đơn được xem hợp lệ bởi nhân viên giao đúng đơn thì không phải cùng một kịch bản tiết lộ.
+**C – Delivery table.** Combining identifiers, contact details, and delivery history can cause privacy harm and misuse. The assessment must examine **record count, unauthorized recipient, linkability, and history contents**. If only a single order is legitimately viewed by the courier assigned to that order, it is not the same disclosure scenario.
 
-**D – Token.** Rủi ro phụ thuộc quyền và trạng thái còn hiệu lực. Token chỉ cho phép một thao tác ít tác động khác token có quyền truy cập toàn bộ hồ sơ. Cần mô tả phạm vi quyền, khả năng thu hồi và những tài sản mà kẻ nhận token có thể tiếp cận. Nếu lộ, có thể cần thu hồi/luân chuyển và điều tra hoạt động liên quan.
+**D – Token.** Risk depends on permissions and active validity. A token permitting one low-impact action differs from a token with access to all records. Describe the permission scope, revocability, and assets reachable by whoever obtains the token. If exposed, revocation/rotation and activity investigation may be required.
 
-**E – Báo cáo tổng hợp.** Có thể ít nhạy cảm hơn C nếu không nhận diện cá nhân. Nhưng cần đánh giá nhóm nhỏ, các chiều phân tổ và khả năng kết hợp với thông tin khác trước khi hạ nhãn hoặc chia sẻ rộng.
+**E – Summary report.** May be less sensitive than C if it does not identify individuals. Still, evaluate small groups, breakdown dimensions, and combinability with other information before lowering the label or sharing broadly.
 
-### 9.2. Mẫu ghi nhận impact assessment
+### 9.2. Sample impact assessment record
 
 ~~~yaml
-# Bản ghi minh họa để thảo luận, không phải tiêu chuẩn hoặc policy chạy tự động.
+# Illustrative record for discussion, not a standard or automated policy.
 assessment_id: example-shipping-confidentiality-01
 asset_id: order.shipping_contacts
 owner: order_operations
@@ -274,138 +274,138 @@ review_triggers:
   - new_joinable_data_source
 ~~~
 
-**Giải thích:** mức High và nhãn Confidential ở đây chỉ là **đề xuất minh họa dựa trên giả định**. Để sử dụng thật, phải đối chiếu thang đánh giá và chính sách phân loại đã được phê duyệt. YAML là hồ sơ quyết định, không tự ngăn việc export CSV.
+**Explanation:** The High rating and Confidential label here are **illustrative proposals based on assumptions**. For real use, compare against an approved assessment scale and classification policy. YAML is a decision record, not something that automatically blocks CSV exports.
 
-## 10. Đánh giá tác động phải theo toàn bộ đường đi dữ liệu
+## 10. Impact assessment must follow the entire data path
 
-Nếu chỉ đánh giá database chính, sẽ bỏ qua các điểm làm phát sinh confidentiality impact khi bị lộ:
+Evaluating only the primary database misses points where confidentiality impact can arise upon exposure:
 
 ~~~mermaid
 flowchart LR
-    F["Biểu mẫu / API"] --> P["Dịch vụ đơn hàng"]
+    F["Form / API"] --> P["Order Service"]
     P --> D[("Order DB")]
     D --> Q["Queue / event"]
-    Q --> X["Đối tác giao vận"]
-    D --> A["Kho phân tích"]
+    Q --> X["Shipping Partner"]
+    D --> A["Analytics Warehouse"]
     P -. "Log/trace" .-> L[("Observability")]
     D -. "Snapshot" .-> B[("Backup")]
-    D -. "Trích xuất" .-> T[("Test / staging")]
-    A --> R["Báo cáo / export"]
+    D -. "Extract" .-> T[("Test / staging")]
+    A --> R["Reports / exports"]
 ~~~
 
-Tại mỗi điểm hoặc đường truyền, cần hỏi:
+At each point or transfer path, ask:
 
-1. Đang chứa **những trường, bản ghi và mức chi tiết** nào?
-2. Có tạo **bản sao bền vững hoặc tạm thời** không?
-3. Những người/hệ thống nào có thể truy cập, và theo mục đích nào?
-4. Nếu điểm đó bị lộ, phạm vi tác động có lớn hơn dữ liệu nguồn đã đánh giá không?
-5. Dữ liệu có được kết hợp, tổng hợp, bút danh hóa hoặc làm giàu từ nguồn khác không?
-6. Có **thời hạn lưu/xóa** và quy trình xử lý khi khôi phục backup không?
-7. Có **bằng chứng** về quyền, nội dung payload, log và bản sao không?
+1. Which **fields, records, and granularity levels** are present?
+2. Are **persistent or temporary copies** created?
+3. Which people or systems can access them, and for what purpose?
+4. If that point is exposed, is the impact scope larger than at the evaluated source?
+5. Is the data combined, aggregated, pseudonymized, or enriched from other sources?
+6. Are there **retention/deletion periods** and procedures for handling backup restores?
+7. Is there **evidence** covering permissions, payload contents, logs, and copies?
 
-Đặc biệt, các đường qua **logging, dead-letter queue, cache, bản xuất CSV, backup và môi trường test** có thể giữ nội dung nhạy cảm ngay cả khi giao diện chính không hiển thị chúng. Data map phải phản ánh các điểm thật sự tồn tại, không khẳng định mọi thành phần đều có cùng một loại bản sao.
+In particular, paths through **logging, dead-letter queues, caches, CSV exports, backups, and test environments** can retain sensitive contents even when the main UI hides them. The data map must reflect points that actually exist rather than claiming all components hold the same type of copy.
 
-## 11. Dùng confidentiality impact để ưu tiên kiểm soát và ứng cứu
+## 11. Using confidentiality impact to prioritize controls and response
 
-### 11.1. Ưu tiên trước khi có sự cố
+### 11.1. Prioritizing before an incident
 
-Với tài sản có hậu quả tiết lộ lớn, cần quan tâm trước đến các điểm dễ làm lộ nhiều dữ liệu:
+For assets with severe disclosure consequences, prioritize points that can easily expose large amounts of data:
 
-- API có quyền xuất hàng loạt hoặc thiếu giới hạn theo đối tượng.
-- Tài khoản dịch vụ được cấp quyền rộng hơn nhu cầu.
-- Kho log ghi request body, token hoặc dữ liệu định danh.
-- Dữ liệu sản xuất được nhân bản nguyên dạng sang test/staging.
-- Tệp export có liên kết công khai hoặc không có lịch xóa.
-- Backup hoặc kho phân tích có quyền đọc rộng hơn nguồn.
+- APIs with bulk export privileges or missing object-level authorization.
+- Service accounts granted broader permissions than needed.
+- Log stores recording request bodies, tokens, or identifying data.
+- Production data cloned verbatim into test/staging environments.
+- Export files with public links or no deletion schedule.
+- Backups or analytics warehouses with broader read access than the source.
 
-Không suy rằng “impact cao” nghĩa là sự cố chắc chắn xảy ra. Ưu tiên cuối cùng cần đánh giá thêm khả năng xảy ra, hiệu quả control và rủi ro còn lại theo phương pháp tổ chức.
+Do not infer that “high impact” means an incident is certain to happen. Final prioritization must also factor in likelihood, control effectiveness, and residual risk per the organization's methodology.
 
-### 11.2. Khi phát hiện sự cố lộ lọt
+### 11.2. When a disclosure incident is detected
 
-Đánh giá confidentiality impact giúp **phân loại mức khẩn cấp và phạm vi điều tra**, nhưng không thay thế quy trình ứng cứu. Một trình tự tổng quát:
+Confidentiality impact assessment helps **triage urgency and investigation scope**, though it does not replace the incident response process. A general sequence:
 
-1. **Xác định và khoanh vùng:** tệp/tài sản nào, kênh nào, thời điểm nào và quyền nào có thể đã bị sử dụng sai?
-2. **Bảo vệ chứng cứ phù hợp:** thu thập dấu vết cần thiết theo quy trình, tránh tạo thêm bản sao nhạy cảm không được bảo vệ.
-3. **Đánh giá dữ liệu và phạm vi:** trường, số bản ghi, người bị ảnh hưởng, thời hạn dữ liệu và khả năng liên kết.
-4. **Đánh giá người nhận/khả năng khai thác:** chỉ một tài khoản nội bộ, đối tác ngoài phạm vi hay công khai trên internet? Có secret cần thu hồi?
-5. **Kiểm soát kênh gây lộ:** xử lý quyền chia sẻ, API, khóa bí mật, bản xuất hoặc cấu hình; không kết luận đã xóa được dữ liệu người khác sao chép nếu chưa có bằng chứng.
-6. **Chuyển cấp và đáp ứng nghĩa vụ:** làm việc với đội ứng cứu, data owner, security, privacy/legal và các bên cần tham gia theo quy trình.
-7. **Ghi nhận, cải tiến:** cập nhật data map, phân loại, control, retention, kiểm thử và bài học vận hành.
+1. **Identify and contain:** Which file/asset, channel, timeframe, and permissions may have been misused?
+2. **Preserve appropriate evidence:** Collect necessary traces per procedure without creating additional unprotected sensitive copies.
+3. **Assess data and scope:** Fields, record count, affected individuals, data age, and linkability.
+4. **Assess recipients/exploitability:** Only a single internal account, an out-of-scope partner, or public on the internet? Are there secrets requiring revocation?
+5. **Close exposure channels:** Fix sharing permissions, APIs, secret keys, exports, or configurations; do not conclude data copied by others has been deleted without evidence.
+6. **Escalate and fulfill obligations:** Work with incident response, data owner, security, privacy/legal, and required parties per procedure.
+7. **Document and improve:** Update data maps, classifications, controls, retention, testing, and operational lessons learned.
 
-**Không tự đặt thời hạn thông báo hoặc mức phạt theo một quy định giả định.** Nghĩa vụ và thời gian xử lý phụ thuộc khu vực pháp lý, quan hệ hợp đồng, loại dữ liệu và hoàn cảnh thật; phải được người có thẩm quyền đánh giá.
+**Do not invent notification deadlines or penalty amounts from an assumed regulation.** Obligations and response timelines depend on jurisdiction, contractual terms, data type, and actual circumstances; they must be evaluated by qualified authorities.
 
-## 12. Kiểm chứng biện pháp giảm phạm vi tiết lộ
+## 12. Verifying exposure-reduction measures
 
-| Giả định/control | Phép kiểm tra đại diện | Bằng chứng mong đợi |
+| Assumption/control | Representative test | Expected evidence |
 | --- | --- | --- |
-| Chỉ nhân viên được phân công đọc chi tiết giao nhận. | Tài khoản ngoài phạm vi gọi API lấy đơn không liên quan. | Bị từ chối; không trả dữ liệu nhạy cảm. |
-| Xuất dữ liệu chỉ gồm trường được phê duyệt. | Tạo export theo một use case thử và kiểm tra schema/rows. | Không có trường thừa hoặc bản ghi ngoài phạm vi. |
-| Báo cáo phân tích không đưa định danh sang kho đích. | Kiểm tra dataset đầu ra và dữ liệu trung gian bằng thông tin giả. | Không chứa tên, số điện thoại/địa chỉ không cần thiết. |
-| Log không chứa secret và thông tin liên hệ. | Gửi request thử với chuỗi đánh dấu đặc trưng rồi rà log/trace. | Giá trị bị cấm không xuất hiện ngoài phạm vi được duyệt. |
-| Backup và test không tạo cửa ngõ ít bảo vệ hơn. | Kiểm tra quyền, nguồn seed, lịch lưu, cấu hình restore. | Không có bản sao trái chính sách, có quy trình xử lý dữ liệu sau khôi phục. |
-| Dữ liệu hết hạn được xử lý. | Kiểm tra kết quả job retention và các trường hợp lỗi. | Bản ghi/bản sao quá hạn đã xử lý hoặc có ngoại lệ hợp lệ có dấu vết. |
-| Chuyển nhãn khi tăng độ nhạy cảm. | Mô phỏng bổ sung trường nhạy cảm/nguồn join. | Có trigger đánh giá lại và cập nhật quyền trước khi mở rộng chia sẻ. |
+| Only assigned staff read delivery details. | An out-of-scope account calls the API for an unrelated order. | Access denied; no sensitive data returned. |
+| Data exports contain only approved fields. | Generate an export for a test use case and inspect schema/rows. | No extra fields or out-of-scope records. |
+| Analytics reports do not send identifiers to the destination warehouse. | Inspect output datasets and intermediate data using synthetic inputs. | No unnecessary names, phone numbers, or addresses. |
+| Logs do not contain secrets or contact details. | Send a test request containing distinct marker strings, then search logs/traces. | Prohibited values do not appear outside approved scope. |
+| Backups and tests do not create weaker entry points. | Check permissions, seed sources, retention schedules, and restore configs. | No policy-violating copies; post-restore data handling procedure exists. |
+| Expired data is processed. | Check retention job results and failure handling. | Expired records/copies processed or covered by tracked valid exceptions. |
+| Reclassification when sensitivity increases. | Simulate adding sensitive fields or joinable sources. | Reassessment trigger fires and permissions are updated before expanding sharing. |
 
-**Ghi chú:** bài kiểm tra thành công cho thấy control đang hoạt động ở điều kiện thử cụ thể; không chứng minh tác động tiềm tàng đã biến mất. Mức impact có thể giữ nguyên, trong khi khả năng xảy ra hoặc phạm vi phơi lộ trong thực tế giảm nhờ control.
+**Note:** A passing test shows the control works under specific test conditions; it does not prove potential impact has disappeared. The impact level may remain unchanged while actual likelihood or exposure scope drops due to the control.
 
-## 13. Sai lầm thường gặp khi đánh giá confidentiality impact
+## 13. Common mistakes when assessing confidentiality impact
 
-| Sai lầm | Vì sao không đúng | Cách sửa |
+| Mistake | Why it is wrong | How to fix it |
 | --- | --- | --- |
-| Đánh giá “đã mã hóa nên tác động thấp”. | Mã hóa là control; kịch bản giải mã/truy cập trái phép vẫn có thể gây hậu quả lớn. | Đánh giá tác động khi tiết lộ rồi ghi hiệu quả mã hóa riêng. |
-| Coi impact và likelihood là một. | Hiếm xảy ra không có nghĩa hậu quả nhẹ. | Chấm và ghi lý do riêng; tính risk theo phương pháp tổ chức. |
-| Dựa vào tên file hoặc tên cột. | Nội dung và tổ hợp dữ liệu mới quyết định khả năng tiết lộ thông tin. | Kiểm tra schema, mẫu dữ liệu an toàn và bối cảnh. |
-| Chỉ đếm số bản ghi. | Một token hoặc hồ sơ cực nhạy cảm vẫn có thể gây tác động cao. | Cân nhắc độ nhạy cảm, quyền của secret và hậu quả tới cá nhân. |
-| Mặc định dữ liệu băm đã ẩn danh. | Có thể bị dò, liên kết hoặc tái nhận diện. | Đánh giá khả năng liên kết trong bối cảnh nhận dữ liệu. |
-| Chấm mọi tổn thất trong CIA là confidentiality. | Sửa sai và gián đoạn cần đánh giá riêng, dù có thể bắt đầu từ lộ secret. | Phân biệt thuộc tính và giải thích chuỗi hậu quả. |
-| Nhãn phân loại chính là thang impact. | Chính sách nhãn có thể xét thêm nghĩa vụ, loại dữ liệu và các yếu tố khác. | Định nghĩa quy tắc ánh xạ rõ, có owner và phê duyệt. |
-| Không tính log, test, backup và bản xuất. | Một bản sao ít bảo vệ có thể lộ dữ liệu như nguồn. | Theo data map để tìm tất cả điểm xử lý và nơi lưu. |
-| Đánh giá một lần và không cập nhật. | Thêm trường, join, đối tác hoặc công khai có thể thay đổi tác động. | Gắn trigger rà soát vào thay đổi sản phẩm/schema/luồng. |
-| Gán hậu quả pháp lý cụ thể khi chưa xác minh. | Yêu cầu khác nhau theo bối cảnh và có thể thay đổi. | Ghi nghĩa vụ cần thẩm định, chuyển bộ phận chuyên trách. |
+| Assessing “already encrypted, so low impact.” | Encryption is a control; unauthorized decryption/access scenarios can still cause major harm. | Assess impact upon disclosure, then record encryption effectiveness separately. |
+| Treating impact and likelihood as the same. | Rare occurrence does not mean mild consequences. | Score and document rationale separately; compute risk via organizational methodology. |
+| Relying on file names or column names. | Actual content and data combinations determine what information is disclosed. | Inspect schemas, safe data samples, and context. |
+| Counting records only. | A single token or highly sensitive profile can still cause high impact. | Consider sensitivity, secret privileges, and consequences to individuals. |
+| Assuming hashed data is anonymized. | Can be guessed, linked, or re-identified. | Evaluate linkability in the recipient's access context. |
+| Scoring every CIA loss as confidentiality. | Falsification and disruption require separate assessment, even if triggered by secret exposure. | Separate properties and explain the consequence chain. |
+| Equating classification labels with the impact scale. | Labeling policy may factor in obligations, data types, and other criteria. | Define clear mapping rules with owners and approvals. |
+| Ignoring logs, tests, backups, and exports. | A weakly protected copy can expose data just like the source. | Follow the data map to find all processing points and storage locations. |
+| Assessing once and never updating. | New fields, joins, partners, or public exposure can alter impact. | Attach review triggers to product/schema/flow changes. |
+| Assigning specific legal consequences without verification. | Requirements vary by context and can change. | Flag obligations for verification and escalate to responsible teams. |
 
-## 14. Bài tập: đánh giá tác động cho dữ liệu đặt lịch hẹn
+## 14. Exercise: assessing impact for appointment booking data
 
-**Bối cảnh.** Một ứng dụng đặt lịch hẹn lưu các trường:
+**Context.** An appointment booking application stores the following fields:
 
-- Mã lịch hẹn, ngày giờ, cơ sở/phòng cung cấp dịch vụ.
-- Tên, email, số điện thoại người đặt.
-- Ghi chú tự do do người dùng nhập.
-- Trạng thái, lịch sử thay đổi, thông tin nhắc lịch.
+- Appointment ID, date/time, service facility/room.
+- Booker's name, email, and phone number.
+- Free-text notes entered by the user.
+- Status, change history, and reminder details.
 
-Hệ thống gửi nhắc qua đối tác, xuất báo cáo số lịch hẹn theo ngày, ghi log lỗi và sao lưu định kỳ. Một kỹ sư đề xuất dùng bản sao dữ liệu thật để kiểm thử và tạo liên kết tạm để nhân viên tải toàn bộ dữ liệu phục vụ debug.
+The system sends reminders via a partner, exports daily appointment count reports, logs errors, and performs periodic backups. An engineer proposes using a real data copy for testing and creating a temporary link for staff to download all data for debugging.
 
-**Yêu cầu thực hành:**
+**Practical requirements:**
 
-1. Xây **ba kịch bản tiết lộ** khác nhau: (a) một lịch hẹn bị xem sai quyền; (b) cả file export bị công khai; (c) log lỗi chứa ghi chú tự do và liên hệ.
-2. Với mỗi kịch bản, xác định tài sản, trường, quy mô, người nhận trái phép, khả năng liên kết và hậu quả có cơ sở.
-3. Chấm impact bằng thang Low/Moderate/High/Critical **minh họa**, ghi rõ giả định và các yếu tố còn thiếu; không suy chỉ từ số bản ghi.
-4. Đề xuất nhãn phân loại theo **chính sách giả định có ghi rõ**, rồi chỉ ra vì sao nhãn và impact không hoàn toàn đồng nhất.
-5. Thiết kế control ở API, export, log, đối tác nhắc lịch, test, backup và retention để giảm phạm vi dữ liệu có thể bị lộ.
-6. Nêu ít nhất bốn phép kiểm tra và tiêu chí đánh giá lại nếu ghi chú bắt đầu chứa loại thông tin đặc biệt nhạy cảm.
+1. Construct **three distinct disclosure scenarios**: (a) one appointment viewed with wrong permissions; (b) the entire export file made public; (c) error logs containing free-text notes and contact info.
+2. For each scenario, identify the asset, fields, scale, unauthorized recipient, linkability, and well-founded consequences.
+3. Score impact using the **illustrative** Low/Moderate/High/Critical scale, explicitly noting assumptions and missing factors; do not infer solely from record count.
+4. Propose classification labels under an **explicitly stated hypothetical policy**, then explain why labels and impact are not strictly identical.
+5. Design controls across API, exports, logs, reminder partner, tests, backups, and retention to narrow the scope of exposable data.
+6. State at least four verification tests and re-evaluation criteria if notes begin containing particularly sensitive information.
 
-### Gợi ý giải
+### Solution hints
 
-Một file export chứa tên, liên hệ, lịch hẹn và ghi chú tự do của nhiều người thường có phạm vi ảnh hưởng rộng hơn một yêu cầu API được giới hạn một bản ghi. Nhưng nội dung ghi chú có thể làm tăng độ nhạy cảm **ngay cả với một bản ghi**. Nếu lịch hẹn liên quan hoạt động có tính riêng tư cao, việc suy ra thông tin từ tên cơ sở, thời điểm và người đặt cũng cần được xem xét.
+An export file containing names, contacts, appointments, and free-text notes for many people typically has broader impact scope than an API request restricted to a single record. However, note contents can raise sensitivity **even for a single record**. If appointments relate to highly private activities, inferring information from facility name, timestamp, and booker must also be considered.
 
-Đối với luồng nhắc lịch, chỉ gửi thông tin cần thiết để gửi thông báo tới bên được duyệt; không mặc định chuyển ghi chú tự do hoặc toàn bộ lịch sử. Với báo cáo số lượt theo ngày, có thể tổng hợp trước khi chuyển và xem xét nhóm quá nhỏ. Log chỉ giữ metadata chẩn đoán cần thiết; test ưu tiên dữ liệu nhân tạo hoặc được khử định danh và đánh giá phù hợp. Export phải giới hạn người, phạm vi trường/bản ghi và lịch xử lý; backup cần có quyền và chu kỳ giữ riêng.
+For the reminder flow, send only the information needed to deliver the notification to an approved recipient; do not pass free-text notes or full history by default. For daily count reports, aggregate before transfer and examine overly small groups. Logs should keep only necessary diagnostic metadata; tests should prefer synthetic or appropriately de-identified and assessed data. Exports must restrict recipients, field/record scope, and handling schedules; backups need separate permissions and retention cycles.
 
-Kiểm tra khả thi: dùng tài khoản không có quyền truy vấn lịch hẹn; thử export bằng vai trò thường; đưa chuỗi đánh dấu vào ghi chú giả và tìm trong log/trace; kiểm tra payload gửi đối tác; kiểm tra nguồn seed test và dữ liệu sau khôi phục backup.
+Feasible tests: use an unprivileged account to query appointments; attempt an export using a regular role; put a marker string into a fake note and search logs/traces; inspect partner outbound payloads; verify test seed sources and data after backup restore.
 
-**Câu hỏi tự kiểm tra:** nếu một bảng chỉ chứa năm trường nhưng một trong số đó đủ để nhận diện và gây ảnh hưởng lớn cho một người khi bị lộ, vì sao “chỉ có năm trường” không thể là lý do chấm impact thấp?
+**Self-check question:** If a table has only five fields, yet one of them suffices to identify and severely affect a person if exposed, why can “only five fields” not justify a low impact rating?
 
-## 15. Checklist đánh giá confidentiality impact
+## 15. Confidentiality impact assessment checklist
 
-Trước khi phê duyệt phân loại hoặc cho phép luồng dữ liệu mới, hãy tự trả lời:
+Before approving a classification or permitting a new data flow, ask yourself:
 
-1. **Kịch bản lộ lọt đã rõ chưa?** Có biết tài sản, trường, đối tượng nhận, kênh và phạm vi?
-2. **Ai có thể bị ảnh hưởng?** Có xem hậu quả tới cá nhân, tổ chức, đối tác và hệ thống phụ thuộc?
-3. **Có khả năng liên kết hoặc tái nhận diện không?** Dữ liệu dẫn xuất/nhóm nhỏ có cần đánh giá riêng?
-4. **Impact được chấm độc lập với likelihood chưa?** Có ghi giả định, lý do và độ tin cậy?
-5. **Đã áp đúng chính sách phân loại chưa?** Có người chịu trách nhiệm phê duyệt và cơ chế chuyển mức?
-6. **Có thể giảm dữ liệu trước không?** Có trường, bản ghi, độ chi tiết, bên nhận hoặc bản sao không cần thiết?
-7. **Control có đi theo data map không?** Đã kiểm tra API, queue, đối tác, log, export, backup và test?
-8. **Retention và xóa có cơ sở rõ chưa?** Có lịch duyệt, cách xử lý bản sao và ngoại lệ?
-9. **Có bằng chứng hiệu lực không?** Đã thử quyền sai, payload dư, log chứa thông tin cấm và dữ liệu sau restore?
-10. **Khi thay ngữ cảnh, ai rà soát lại?** Có trigger cho thêm trường, tăng quy mô, đối tác/nguồn join mới hoặc secret đổi quyền?
+1. **Is the disclosure scenario clear?** Are the asset, fields, recipients, channel, and scope known?
+2. **Who could be affected?** Have consequences to individuals, the organization, partners, and dependent systems been considered?
+3. **Is there linkability or re-identifiability?** Do derived data or small groups require separate assessment?
+4. **Was impact scored independently of likelihood?** Are assumptions, rationale, and confidence documented?
+5. **Has the classification policy been applied properly?** Is there an accountable approver and a reclassification mechanism?
+6. **Can data be reduced upfront?** Are there unnecessary fields, records, granularity levels, recipients, or copies?
+7. **Do controls follow the data map?** Have APIs, queues, partners, logs, exports, backups, and tests been checked?
+8. **Are retention and deletion well-founded?** Is there a review schedule, copy handling, and exception tracking?
+9. **Is there evidence of effectiveness?** Have wrong-role access, excess payloads, prohibited log entries, and post-restore data been tested?
+10. **Who reassesses when context changes?** Are there triggers for added fields, scale growth, new partners/join sources, or changed secret permissions?
 
-**Confidentiality impact là đánh giá hậu quả khi thông tin đến tay bên không được phép, không phải một nhãn bảo mật hay phép đo xác suất.** Khi đánh giá dựa trên kịch bản rõ ràng, tổ chức có thể chọn mức phân loại có căn cứ, giảm dữ liệu thừa, giới hạn người nhận, bảo vệ mọi điểm xử lý và ghi bằng chứng cho các quyết định. Điều đó giúp biến chính sách phân loại và tối thiểu hóa thành biện pháp thực tế nhằm giảm phạm vi và hậu quả có thể phát sinh khi tính bí mật bị xâm phạm.
+**Confidentiality impact is an assessment of consequences when information reaches an unauthorized party, not a security label or probability measure.** When assessed against clear scenarios, organizations can select well-founded classification levels, cut unnecessary data, restrict recipients, protect every processing point, and record evidence for decisions. This turns classification and minimization policies into practical safeguards that reduce the scope and consequences that can arise when confidentiality is breached.

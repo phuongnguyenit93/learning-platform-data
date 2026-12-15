@@ -1,218 +1,218 @@
-# Asymmetric cryptography: Mật mã bất đối xứng và quản lý cặp khóa
+# Asymmetric Cryptography and Key Pair Management
 
-Khi một dịch vụ gửi dữ liệu cho đối tác chưa từng chia sẻ khóa bí mật, hoặc khi bên nhận cần xác minh một tài liệu thực sự được ký bởi hệ thống phát hành, mật mã đối xứng đơn thuần chưa giải quyết trọn vẹn vấn đề phân phối khóa và xác thực nguồn. **Asymmetric cryptography (mật mã bất đối xứng)** dùng hai thành phần liên hệ về toán học, thường gọi là **public key (khóa công khai)** và **private key (khóa riêng)**. Tùy thuật toán, cặp khóa phục vụ **mã hóa khóa công khai**, **chữ ký số** hoặc **thỏa thuận khóa**.
+When a service sends data to a partner with whom it has never shared a secret key, or when a recipient needs to verify that a document was actually signed by the issuing system, symmetric cryptography alone does not completely solve the problems of key distribution and source authentication. **Asymmetric cryptography** uses two mathematically related components, commonly called a **public key** and a **private key**. Depending on the algorithm, the key pair serves **public-key encryption**, **digital signatures**, or **key agreement**.
 
-Trong phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, học mật mã bất đối xứng không chỉ là nhớ tên RSA, ECC hay Ed25519. Hệ thống còn cần biết **khóa nào được phép dùng cho thao tác nào**, cách phân phối public key đáng tin cậy, cách giữ private key an toàn trong KMS/HSM, cách ghi audit và xử lý vòng đời khóa từ **tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy**. Sai lầm ở bất kỳ bước nào cũng có thể dẫn đến giả mạo chữ ký, giải mã trái phép hoặc mất khả năng khôi phục dữ liệu.
+Within the scope of **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, learning asymmetric cryptography is not just about memorizing the names RSA, ECC, or Ed25519. A system must also know **which key is permitted for which operation**, how to distribute public keys reliably, how to keep private keys secure inside a KMS/HSM, how to record audit logs, and how to handle the key lifecycle from **generation, provisioning, storage, usage, and rotation to revocation and destruction**. A mistake at any step can lead to forged signatures, unauthorized decryption, or inability to recover data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cặp public/private key và phân biệt cơ chế bất đối xứng với mã hóa đối xứng.
-2. Phân biệt chính xác **public-key encryption**, **digital signature** và **key agreement**; chọn thuật toán phù hợp với mục tiêu.
-3. Thiết kế mã hóa lai (*hybrid encryption*) bằng cơ chế bảo vệ DEK và mã hóa dữ liệu bằng AES-GCM.
-4. Hiểu ý nghĩa của xác thực public key, chứng thư X.509, PKI, JWKS và các rủi ro khi khóa công khai bị tráo.
-5. Minh họa ký số Ed25519 và bảo vệ khóa AES bằng RSA-OAEP với Java 17.
-6. Lập kế hoạch quản lý khóa trên KMS/HSM, phân quyền, xoay vòng, thu hồi và hủy an toàn.
+1. Explain public/private key pairs and distinguish asymmetric mechanisms from symmetric encryption.
+2. Accurately distinguish **public-key encryption**, **digital signatures**, and **key agreement**; choose algorithms suited to the goal.
+3. Design *hybrid encryption* using a DEK protection mechanism and data encryption with AES-GCM.
+4. Understand the significance of public key authentication, X.509 certificates, PKI, JWKS, and the risks when a public key is substituted.
+5. Demonstrate Ed25519 digital signing and AES key protection with RSA-OAEP in Java 17.
+6. Plan key management on a KMS/HSM, access control, rotation, revocation, and secure destruction.
 
-## 2. Nguyên lý của mật mã bất đối xứng
+## 2. Principles of Asymmetric Cryptography
 
-Một thuật toán bất đối xứng tạo ra hoặc sử dụng một **cặp khóa** có quan hệ toán học:
+An asymmetric algorithm generates or uses a mathematically related **key pair**:
 
 ~~~text
-                 Sinh cặp khóa an toàn
+                 Secure key pair generation
                          |
                 +--------+--------+
                 |                 |
            Private key        Public key
-          giữ bí mật          có thể chia sẻ
+          kept secret        can be shared
                 |                 |
-        Ký / giải mã /      Xác minh chữ ký /
-        thỏa thuận khóa     mã hóa / thỏa thuận khóa
-                 (tùy thuật toán và mục đích)
+        Sign / decrypt /      Verify signature /
+        key agreement         encrypt / key agreement
+              (depending on algorithm and purpose)
 ~~~
 
-Public key được thiết kế để có thể công bố. Với thuật toán, tham số và triển khai an toàn, việc có public key **không đủ để tính ra private key trong khả năng tính toán của mô hình tấn công được xét**. Tuy vậy, tính chất này không bảo vệ trước việc private key bị lộ từ Git, log, backup, heap dump, quyền API quá rộng hoặc thiết bị bị tấn công.
+The public key is designed to be publishable. With a secure algorithm, parameters, and implementation, possessing the public key **is not sufficient to compute the private key within the computational capability of the considered attack model**. However, this property does not protect against a private key being leaked from Git, logs, backups, heap dumps, overly broad API permissions, or a compromised device.
 
-**Cặp khóa không có nghĩa mọi private key đều có thể giải mã và ký.** Ed25519 dùng ký/xác minh; X25519 dùng thỏa thuận khóa; RSA có các sơ đồ mã hóa và ký riêng. Thiết kế phải gắn mỗi khóa với thuật toán và **purpose** cụ thể.
+**A key pair does not mean every private key can both decrypt and sign.** Ed25519 is used for signing/verifying; X25519 is used for key agreement; RSA has separate encryption and signing schemes. The design must bind each key to a specific algorithm and **purpose**.
 
-### 2.1. So sánh với mật mã đối xứng
+### 2.1. Comparison with Symmetric Cryptography
 
-| Tiêu chí | Mật mã đối xứng | Mật mã bất đối xứng |
+| Criterion | Symmetric Cryptography | Asymmetric Cryptography |
 |---|---|---|
-| Vật liệu khóa | Một khóa bí mật chung cho các bên được phép | Một cặp public key và private key |
-| Tác vụ điển hình | Mã hóa dữ liệu khối lượng lớn, AEAD, MAC, key wrapping | Mã hóa/bảo vệ khóa nhỏ, chữ ký số, thỏa thuận khóa |
-| Ví dụ | AES-GCM, AES-KW, HMAC-SHA-256 | RSA-OAEP, RSA-PSS, ECDSA, Ed25519, X25519 |
-| Tốc độ | Thường nhanh hơn cho dữ liệu lớn | Thường tốn tài nguyên hơn trên mỗi phép toán |
-| Phân phối khóa | Cần cấp phát bí mật chung an toàn | Public key có thể công bố nhưng phải được **xác thực** |
-| Tác động khi khóa lộ | Người biết khóa đối xứng có thể thao tác theo khả năng của nó | Private key lộ có thể cho phép ký giả hoặc giải mã/thỏa thuận khóa theo mục đích |
-| Sai lầm thường gặp | Tái sử dụng nonce AES-GCM, để lộ DEK, quyền giải mã quá rộng | Tin public key giả, chọn sai thuật toán, lộ hoặc lạm dụng private key |
+| Key material | One shared secret key for authorized parties | A pair of public key and private key |
+| Typical tasks | Bulk data encryption, AEAD, MAC, key wrapping | Encrypting/protecting small keys, digital signatures, key agreement |
+| Examples | AES-GCM, AES-KW, HMAC-SHA-256 | RSA-OAEP, RSA-PSS, ECDSA, Ed25519, X25519 |
+| Speed | Typically faster for large data | Typically more resource-intensive per operation |
+| Key distribution | Requires secure distribution of the shared secret | Public key can be published but must be **authenticated** |
+| Impact of key compromise | Anyone who knows the symmetric key can perform operations within its capability | A leaked private key may allow forged signatures or decryption/key agreement depending on purpose |
+| Common mistakes | Reusing AES-GCM nonces, exposing DEKs, overly broad decryption permissions | Trusting a fake public key, choosing the wrong algorithm, leaking or misusing the private key |
 
-Trong thực tế hai loại mật mã thường **phối hợp**: bất đối xứng để xác thực hoặc thiết lập/bảo vệ khóa, đối xứng để mã hóa dữ liệu lớn với hiệu năng tốt.
+In practice, the two types of cryptography often **work together**: asymmetric cryptography to authenticate or establish/protect keys, and symmetric cryptography to encrypt bulk data with good performance.
 
-## 3. Ba nhóm thao tác bất đối xứng cần phân biệt
+## 3. Three Groups of Asymmetric Operations to Distinguish
 
-### 3.1. Public-key encryption: mã hóa cho bên nhận
+### 3.1. Public-Key Encryption: Encrypting for a Recipient
 
-Ở một sơ đồ **public-key encryption** như **RSA-OAEP**, người gửi dùng **public key đã xác thực của bên nhận** để mã hóa một giá trị nhỏ; bên nhận dùng **private key tương ứng** để giải mã.
+In a **public-key encryption** scheme such as **RSA-OAEP**, the sender uses the **recipient's authenticated public key** to encrypt a small value; the recipient uses the **corresponding private key** to decrypt.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Người gửi
-    participant B as Người nhận
-    A->>A: Lấy và xác thực public key của B
-    A->>A: Encrypt(public_B, secret nhỏ)
-    A->>B: Encrypted secret + metadata thuật toán
+    participant A as Sender
+    participant B as Recipient
+    A->>A: Fetch and authenticate B's public key
+    A->>A: Encrypt(public_B, small secret)
+    A->>B: Encrypted secret + algorithm metadata
     B->>B: Decrypt(private_B, encrypted secret)
-    Note over B: Chỉ cung cấp plaintext khi quyền và thuật toán hợp lệ
+    Note over B: Only provide plaintext when permissions and algorithm are valid
 ~~~
 
-**Điểm quan trọng:** mã hóa bằng public key **không tự xác thực người gửi**, vì bất kỳ ai biết public key của B đều có thể mã hóa cho B. Nếu cần biết “ai gửi?”, phải dùng chữ ký số hoặc giao thức xác thực thích hợp. Đồng thời RSA-OAEP có giới hạn kích thước plaintext theo RSA modulus và tham số OAEP; không nên dùng nó để mã hóa trực tiếp file lớn.
+**Key point:** encrypting with a public key **does not authenticate the sender**, because anyone who knows B's public key can encrypt for B. If you need to know "who sent it?", you must use a digital signature or an appropriate authentication protocol. At the same time, RSA-OAEP has plaintext size limits based on the RSA modulus and OAEP parameters; it should not be used to encrypt large files directly.
 
-Trong hệ thống lớn, public-key encryption thường dùng để bảo vệ một **DEK** ngắn, còn nội dung lớn được mã hóa đối xứng bằng **AES-GCM**.
+In large systems, public-key encryption is commonly used to protect a short **DEK**, while large payloads are encrypted symmetrically with **AES-GCM**.
 
-### 3.2. Digital signature: ký bằng private key, xác minh bằng public key
+### 3.2. Digital Signature: Signing with the Private Key, Verifying with the Public Key
 
-**Chữ ký số** tạo ra bằng **private key của bên ký** trên một thông điệp/biểu diễn thông điệp đã xác định. Bên kiểm tra dùng **public key đáng tin cậy** kiểm tra chữ ký.
+A **digital signature** is created using the **signer's private key** over a specified message/message representation. The verifier uses a **trusted public key** to check the signature.
 
 ~~~mermaid
 sequenceDiagram
-    participant S as Dịch vụ phát hành
-    participant K as KMS/HSM giữ private key
-    participant V as Bên xác minh
-    S->>K: Sign(keyRef, bytes cần ký)
+    participant S as Issuing service
+    participant K as KMS/HSM holding private key
+    participant V as Verifier
+    S->>K: Sign(keyRef, bytes to sign)
     K-->>S: Signature
     S->>V: Message + signature + key identifier
-    V->>V: Resolve trusted public key và thuật toán
+    V->>V: Resolve trusted public key and algorithm
     V->>V: Verify(public key, message, signature)
-    V-->>S: Kết quả hợp lệ / không hợp lệ
+    V-->>S: Valid / invalid result
 ~~~
 
-Ví dụ, **Ed25519** là thuật toán ký số dựa trên đường cong elliptic. Nó không được dùng như một cơ chế giải mã ciphertext AES hoặc RSA. **RSA-PSS** cũng là sơ đồ chữ ký số, còn **RSA-OAEP** là sơ đồ mã hóa: hai tên này không nên hoán đổi.
+For example, **Ed25519** is a digital signature algorithm based on an elliptic curve. It is not used as a mechanism to decrypt AES or RSA ciphertexts. **RSA-PSS** is also a digital signature scheme, whereas **RSA-OAEP** is an encryption scheme: these two names must not be swapped.
 
-Chữ ký hợp lệ cho biết chữ ký khớp với thông điệp và public key theo thuật toán. Nó **không tự chứng minh danh tính** nếu chưa có cách tin cậy rằng public key thuộc về người/dịch vụ được nhận dạng. Khi private key bị lạm dụng, chữ ký vẫn có thể hợp lệ về mật mã; cần kiểm soát quyền **Sign**, giám sát và phản ứng sự cố.
+A valid signature indicates that the signature matches the message and public key under the algorithm. It **does not prove identity by itself** without a reliable way to establish that the public key belongs to the identified person/service. When a private key is misused, signatures can still be cryptographically valid; **Sign** permissions must be controlled, monitored, and subject to incident response.
 
-**Không giải thích chữ ký số là “mã hóa thông điệp bằng private key”.** Mô tả đó sai với Ed25519, ECDSA và bỏ qua các chi tiết bắt buộc trong RSA-PSS. Hãy dùng đúng API **Sign/Verify**.
+**Do not explain digital signatures as "encrypting the message with the private key."** That description is false for Ed25519 and ECDSA and omits mandatory details in RSA-PSS. Use the proper **Sign/Verify** APIs.
 
-### 3.3. Key agreement: các bên cùng tạo bí mật chung
+### 3.3. Key Agreement: Parties Jointly Derive a Shared Secret
 
-Với **ECDH/X25519**, mỗi bên có private key riêng và public key tương ứng. Hai bên trao đổi **public key**, sau đó mỗi bên dùng private key của mình kết hợp với public key của phía kia để tạo **shared secret**. Một **KDF** theo giao thức sẽ dẫn xuất keying material hoặc khóa phiên từ shared secret.
+With **ECDH/X25519**, each party has its own private key and corresponding public key. The two parties exchange **public keys**, and each side combines its own private key with the other side's public key to compute a **shared secret**. A protocol-defined **KDF** then derives keying material or session keys from the shared secret.
 
 ~~~mermaid
 flowchart LR
-    A["A: private_A + public_B"] --> S1["Tính shared secret phía A"]
-    B["B: private_B + public_A"] --> S2["Tính shared secret phía B"]
-    S1 --> K["Hai kết quả toán học tương đương"]
+    A["A: private_A + public_B"] --> S1["Compute shared secret on A's side"]
+    B["B: private_B + public_A"] --> S2["Compute shared secret on B's side"]
+    S1 --> K["Two mathematically equivalent results"]
     S2 --> K
     K --> D["KDF + transcript/context"]
-    D --> E["Khóa phiên cho AES-GCM / AEAD"]
+    D --> E["Session keys for AES-GCM / AEAD"]
 ~~~
 
-Hai phía tính toán **độc lập**, không gửi private key hay shared secret qua mạng. **ECDH/X25519 thuần túy không xác thực public key đối tác**: nếu kẻ tấn công tráo public key, có thể thực hiện tấn công *man-in-the-middle*. Một giao thức đầy đủ phải xác thực các bên, liên kết transcript và kiểm tra những điều kiện cần thiết của public-key input.
+Both sides compute **independently**, without sending private keys or the shared secret over the network. **Plain ECDH/X25519 does not authenticate the peer's public key**: if an attacker substitutes the public key, they can perform a *man-in-the-middle* attack. A complete protocol must authenticate the parties, bind the transcript, and validate necessary conditions on public-key inputs.
 
-Khi dùng **ephemeral ECDH** và xóa đúng các bí mật tạm thời, một giao thức được xác thực có thể cung cấp **forward secrecy**: việc private key xác thực dài hạn bị lộ về sau không đủ để giải mã những phiên cũ đã được thiết lập an toàn. Điều này phụ thuộc toàn bộ giao thức, không chỉ việc chọn tên thuật toán ECDH.
+When using **ephemeral ECDH** and properly erasing ephemeral secrets, an authenticated protocol can provide **forward secrecy**: a later compromise of long-term authentication private keys is not enough to decrypt past sessions that were securely established. This depends on the entire protocol, not merely choosing the ECDH algorithm name.
 
-### 3.4. Key transport, KEM và key agreement
+### 3.4. Key Transport, KEM, and Key Agreement
 
-Các thuật ngữ hay bị nhầm:
+Terms that are frequently confused:
 
-| Cơ chế | Cách tạo bí mật dùng chung | Ví dụ |
+| Mechanism | How the shared secret is established | Examples |
 |---|---|---|
-| **Key transport** | Một bên chọn/tạo khóa rồi vận chuyển an toàn cho bên kia | Wrap DEK bằng KEK; mã hóa DEK bằng RSA-OAEP |
-| **Key agreement** | Các bên đóng góp để tính cùng bí mật | ECDH/X25519 theo giao thức |
-| **KEM (Key Encapsulation Mechanism)** | Bên encapsulate tạo ciphertext đóng gói và shared secret; bên decapsulate dùng private key khôi phục shared secret | KEM được hỗ trợ bởi giao thức và thư viện phù hợp |
+| **Key transport** | One party selects/generates a key and securely transports it to the other party | Wrapping a DEK with a KEK; encrypting a DEK with RSA-OAEP |
+| **Key agreement** | Both parties contribute to compute the same secret | ECDH/X25519 within a protocol |
+| **KEM (Key Encapsulation Mechanism)** | The encapsulating party produces an encapsulated ciphertext and a shared secret; the decapsulating party uses its private key to recover the shared secret | A KEM supported by an appropriate protocol and library |
 
-Một **KEM không nhất thiết cho phép người gửi tự chọn bất kỳ DEK rồi encrypt trực tiếp DEK đó**. Thay vào đó, hai phía có chung một bí mật sau encapsulation/decapsulation và có thể dùng KDF để dẫn xuất khóa phù hợp. Luôn đọc ngữ nghĩa API và giao thức cụ thể.
+A **KEM does not necessarily allow the sender to pick an arbitrary DEK and encrypt that DEK directly**. Instead, both sides obtain a shared secret after encapsulation/decapsulation and can use a KDF to derive appropriate keys. Always read the semantics of the specific API and protocol.
 
-## 4. Các thuật toán và tham số thường gặp
+## 4. Common Algorithms and Parameters
 
-| Thuật toán/sơ đồ | Mục đích | Ví dụ lựa chọn triển khai | Ràng buộc cần nhớ |
+| Algorithm/Scheme | Purpose | Example Implementation Choice | Constraints to Remember |
 |---|---|---|---|
-| **RSA-OAEP** | Mã hóa hoặc bảo vệ khóa nhỏ | RSA 3072 bit, OAEP với SHA-256 và MGF1 phù hợp | Hạn chế kích thước plaintext; tham số OAEP phải khớp hai phía |
-| **RSA-PSS** | Chữ ký số | RSA với SHA-256, MGF1 và salt theo chính sách | Không thay bằng mã hóa RSA raw |
-| **ECDSA** | Chữ ký số trên đường cong EC | NIST P-256 với SHA-256 | Nonce ký sai hoặc trùng có thể làm lộ private key; dùng thư viện chuẩn |
-| **Ed25519** | Chữ ký số EdDSA | JCA Ed25519 trên JDK hỗ trợ | Không dùng cho encrypt/decrypt |
-| **X25519** | Thỏa thuận khóa dựa trên đường cong Montgomery | Dùng với KDF và xác thực peer | Không phải chữ ký số, không tự tạo niềm tin vào đối tác |
-| **AES-GCM** | Mã hóa dữ liệu sau khi có DEK | AES-256-GCM, nonce 96 bit, tag 128 bit | Là **mật mã đối xứng**, được phối hợp trong mã hóa lai |
+| **RSA-OAEP** | Encrypting or protecting small keys | 3072-bit RSA, OAEP with SHA-256 and matching MGF1 | Plaintext size limit; OAEP parameters must match on both sides |
+| **RSA-PSS** | Digital signature | RSA with SHA-256, MGF1, and policy-defined salt | Do not replace with raw RSA encryption |
+| **ECDSA** | Digital signature over EC curves | NIST P-256 with SHA-256 | Faulty or repeated signing nonce can leak private key; use standard libraries |
+| **Ed25519** | EdDSA digital signature | JCA Ed25519 on a supported JDK | Do not use for encrypt/decrypt |
+| **X25519** | Key agreement based on a Montgomery curve | Used with a KDF and peer authentication | Not a digital signature; does not establish peer trust by itself |
+| **AES-GCM** | Data encryption after obtaining a DEK | AES-256-GCM, 96-bit nonce, 128-bit tag | **Symmetric cryptography**, combined in hybrid encryption |
 
-Độ dài khóa, đường cong và thuật toán phải tuân theo chính sách an ninh, khả năng tương thích, vòng đời dữ liệu và yêu cầu pháp lý của hệ thống. Không so sánh trực tiếp “256 bit EC = 256 bit RSA” vì cấu trúc toán học và mức độ an toàn không tương đương chỉ qua độ dài biểu diễn. Cũng không thể coi một sơ đồ cổ điển là **kháng lượng tử** chỉ vì khóa dài hơn; việc chuyển sang mật mã hậu lượng tử cần lựa chọn chuẩn/giao thức riêng.
+Key lengths, curves, and algorithms must follow the system's security policy, compatibility requirements, data lifecycle, and regulatory requirements. Do not directly compare "256-bit EC = 256-bit RSA" because their mathematical structures and security levels are not equivalent by representation length alone. Nor can a classical scheme be considered **quantum-resistant** simply by using a longer key; transitioning to post-quantum cryptography requires selecting dedicated standards/protocols.
 
-### 4.1. Hash, padding và encoding không thể bỏ qua
+### 4.1. Hash, Padding, and Encoding Cannot Be Ignored
 
-- Với **RSA-OAEP**, cần biết digest, MGF và tham số label của OAEP. Hai đầu cấu hình không nhất quán có thể không giải mã được, hoặc khiến triển khai dùng mặc định khác dự kiến.
-- Với **RSA-PSS**, cần thống nhất digest, MGF, salt length và cách biểu diễn thông điệp/digest theo API.
-- Với **ECDSA**, chữ ký có nhiều dạng mã hóa (chẳng hạn ASN.1 DER hoặc định dạng raw r||s trong một số giao thức). Dùng đúng encoding của hợp đồng API.
-- Với **Ed25519**, dùng đúng biến thể được giao thức quy định và byte thông điệp chính xác; không tự thêm một lần băm theo giả định “mọi API ký đều nhận hash”.
-- Với **JSON/JWS**, các bên phải ký và xác minh đúng bytes theo chuẩn của định dạng, bao gồm encoding và canonicalization khi quy trình cần. Không tái tạo tùy ý một JSON “có nghĩa giống nhau” rồi hy vọng signature vẫn đúng.
+- For **RSA-OAEP**, you must know the OAEP digest, MGF, and label parameter. Inconsistent configuration between two ends can cause decryption failures or cause implementations to use unintended defaults.
+- For **RSA-PSS**, both sides must agree on the digest, MGF, salt length, and message/digest representation per the API.
+- For **ECDSA**, signatures have multiple encodings (such as ASN.1 DER or raw r||s format in some protocols). Use the exact encoding specified by the API contract.
+- For **Ed25519**, use the exact variant specified by the protocol and the exact message bytes; do not add a pre-hash step under the assumption that "all signing APIs take a hash."
+- For **JSON/JWS**, parties must sign and verify the exact bytes specified by the format standard, including encoding and canonicalization when required by the workflow. Do not arbitrarily re-serialize a JSON object with "the same meaning" and expect the signature to remain valid.
 
-## 5. Xác thực public key quan trọng ngang với giữ kín private key
+## 5. Public Key Authentication Is Just as Important as Protecting the Private Key
 
-Public key **không cần bí mật**, nhưng phải được liên kết tin cậy với danh tính, ứng dụng hoặc miền bảo mật đúng. Nếu kẻ tấn công thay public key khi một dịch vụ tải khóa đối tác, dịch vụ có thể mã hóa bí mật cho kẻ tấn công hoặc xác minh nhầm chữ ký của kẻ tấn công.
+A public key **does not need to be secret**, but it must be reliably bound to the right identity, application, or security domain. If an attacker replaces a public key when a service fetches a partner key, the service could encrypt secrets for the attacker or mistakenly verify the attacker's signatures.
 
-### 5.1. PKI và chứng thư X.509
+### 5.1. PKI and X.509 Certificates
 
-**Public Key Infrastructure (PKI)** cung cấp mô hình phát hành, phân phối, kiểm tra và thu hồi chứng thư. Một **chứng thư X.509** thường chứa public key, thông tin chủ thể, bên phát hành, thời hạn hiệu lực, mục đích sử dụng cùng chữ ký của CA. Chứng thư **không chứa private key** tương ứng.
+**Public Key Infrastructure (PKI)** provides a model for issuing, distributing, verifying, and revoking certificates. An **X.509 certificate** typically contains the public key, subject information, issuer, validity period, intended key usage, and the CA's signature. A certificate **does not contain the corresponding private key**.
 
-Khi một client xác minh chứng thư TLS, nó cần xét đường tin cậy đến trust anchor đã cấu hình, tên máy chủ, thời hạn, mục đích sử dụng, thuật toán phù hợp và chính sách thu hồi nếu được yêu cầu. Chỉ nhìn thấy public key hoặc một chứng thư có chữ ký số **chưa đủ để tin** nếu chưa kiểm tra chain và các điều kiện sử dụng.
+When a client verifies a TLS certificate, it must check the trust path to a configured trust anchor, hostname, validity period, intended usage, permitted algorithms, and revocation policy if required. Simply seeing a public key or a digitally signed certificate **is not enough to trust it** without checking the chain and usage constraints.
 
-### 5.2. JWKS và trường kid
+### 5.2. JWKS and the `kid` Field
 
-Một dịch vụ phát hành JWT có thể công bố tập public key qua **JWKS (JSON Web Key Set)**. Header **kid** của JWS/JWT chỉ là **gợi ý chọn khóa** trong danh sách khóa **đã được tin cậy**. Bên xác minh không được coi kid, một URL hoặc tên thuật toán do token tùy ý cung cấp là nguồn cấp public key đáng tin cậy.
+A JWT-issuing service may publish its set of public keys via a **JWKS (JSON Web Key Set)**. The **kid** header of a JWS/JWT is only a **hint for selecting a key** from a list of **already trusted** keys. The verifier must never treat `kid`, a URL, or an algorithm name arbitrarily supplied by the token as a trusted source of public keys.
 
-Ví dụ quy trình kiểm tra token:
+Example token verification flow:
 
-1. Xác định **issuer** và điểm lấy JWKS từ cấu hình đáng tin cậy.
-2. Chỉ cho phép những thuật toán ký được hệ thống hỗ trợ theo chính sách; kiểm tra thuật toán tương thích với khóa.
-3. Dùng **kid** chọn khóa trong tập public key được chấp thuận.
-4. Kiểm tra chữ ký và các claim quan trọng như **iss**, **aud**, **exp**, **nbf** theo ngữ cảnh.
-5. Quản lý cache và thời gian chồng lấn khóa khi rotation; xử lý khẩn cấp nếu khóa ký lộ.
+1. Determine the **issuer** and JWKS endpoint from trusted configuration.
+2. Allow only signing algorithms permitted by system policy; verify algorithm compatibility with the key.
+3. Use **kid** to select the key within the approved public key set.
+4. Verify the signature and critical claims such as **iss**, **aud**, **exp**, and **nbf** according to context.
+5. Manage caching and key overlap windows during rotation; handle emergencies if a signing key is compromised.
 
-Chữ ký trên token không mã hóa payload JWT. Nếu cần **giữ bí mật**, cần dùng JWE hoặc mã hóa nội dung bằng một giải pháp thích hợp; không gọi một token chỉ có JWS là “đã được mã hóa”.
+Signing a token does not encrypt the JWT payload. If **confidentiality** is required, use JWE or encrypt the content with an appropriate solution; do not call a JWS-only token "encrypted."
 
-## 6. Mã hóa lai và envelope encryption
+## 6. Hybrid Encryption and Envelope Encryption
 
-Mật mã bất đối xứng không nên gánh toàn bộ thao tác mã hóa file hoặc database lớn. Thiết kế phổ biến:
+Asymmetric cryptography should not bear the entire load of encrypting large files or databases. A common design:
 
-1. Tạo một **DEK (Data Encryption Key)** đối xứng ngẫu nhiên.
-2. Mã hóa payload bằng **AES-GCM** cùng nonce không trùng theo DEK và AAD được xác định.
-3. Bảo vệ DEK bằng **RSA-OAEP với public key đúng của bên nhận**, một KEM và KDF phù hợp hoặc KEK trong KMS/HSM.
-4. Lưu/gửi **ciphertext + tag + nonce + encrypted/wrapped DEK + metadata** cần thiết để giải mã.
-5. Bên nhận dùng private key hoặc quyền unwrap của KMS/HSM để khôi phục DEK, rồi xác minh tag GCM và giải mã dữ liệu.
+1. Generate a random symmetric **DEK (Data Encryption Key)**.
+2. Encrypt the payload with **AES-GCM** using a unique nonce for that DEK and a defined AAD.
+3. Protect the DEK using **RSA-OAEP with the recipient's valid public key**, an appropriate KEM and KDF, or a KEK inside a KMS/HSM.
+4. Store/send **ciphertext + tag + nonce + encrypted/wrapped DEK + metadata** needed for decryption.
+5. The recipient uses its private key or KMS/HSM unwrap permission to recover the DEK, then verifies the GCM tag and decrypts the data.
 
 ~~~mermaid
 flowchart TD
-    P["Payload cần bảo vệ"] --> G["AES-GCM Encrypt với DEK + nonce + AAD"]
-    D["DEK bí mật ngẫu nhiên"] --> G
-    D --> W["Bảo vệ DEK bằng RSA-OAEP / KEK / KEM+KDF"]
-    PK["Public key người nhận hoặc wrapping KEK"] --> W
+    P["Payload to protect"] --> G["AES-GCM Encrypt with DEK + nonce + AAD"]
+    D["Random secret DEK"] --> G
+    D --> W["Protect DEK with RSA-OAEP / KEK / KEM+KDF"]
+    PK["Recipient public key or wrapping KEK"] --> W
     G --> C["Ciphertext + authentication tag"]
     W --> ED["Encrypted/wrapped DEK"]
-    C --> O["Gói bản mã hoàn chỉnh"]
+    C --> O["Complete ciphertext package"]
     ED --> O
     N["Nonce, key reference, algorithm, AAD context"] --> O
-    O --> R["Bên nhận xác thực nguồn và quyền, lấy DEK, verify tag, decrypt"]
+    O --> R["Recipient authenticates source and permissions, obtains DEK, verifies tag, decrypts"]
 ~~~
 
-**Một biến thể:** hệ thống KMS có thể dùng **KEK đối xứng** và API **GenerateDataKey/Decrypt/ReEncrypt** để wrap DEK, không sử dụng khóa RSA. KEK đối xứng **không phải** private key bất đối xứng. Điểm chung của các mô hình là bảo vệ DEK và giới hạn việc sử dụng khóa theo quyền.
+**A variant:** a KMS system can use a **symmetric KEK** and **GenerateDataKey/Decrypt/ReEncrypt** APIs to wrap the DEK without using an RSA key. A symmetric KEK is **not** an asymmetric private key. What the models have in common is protecting the DEK and restricting key usage by permissions.
 
-### 6.1. Material và metadata trong gói mã hóa
+### 6.1. Material and Metadata in an Encryption Package
 
-| Thành phần | Phân loại | Quy tắc bảo vệ |
+| Component | Classification | Protection Rule |
 |---|---|---|
-| **Private key bên nhận** | Key material bí mật | Giữ trong kho được bảo vệ, không xuất plaintext khi không cần thiết |
-| **Public key bên nhận** | Key material công khai | Xác thực đúng chủ thể và nguồn phát hành |
-| **DEK bản rõ** | Key material bí mật | Tồn tại ngắn hạn trong nơi xử lý được tin cậy |
-| **Encrypted/wrapped DEK** | Key material đã mã hóa | Bảo vệ quyền truy cập, tính toàn vẹn và khả năng unwrap |
-| **Ciphertext + GCM tag** | Dữ liệu mã hóa và bằng chứng xác thực AEAD | Không được bỏ qua tag hoặc dùng dữ liệu trước khi verify |
-| **Nonce/IV** | Tham số mỗi lần mã hóa | Không bí mật; phải không trùng trong phạm vi cùng DEK |
-| **keyId, keyVersion, algorithm, formatVersion** | Key/ciphertext metadata | Phải được kiểm tra, ràng buộc với dữ liệu và đúng context |
-| **Tenant ID, record ID, AAD** | Context nghiệp vụ và metadata được xác thực | Không dùng AAD để chứa secret; kiểm tra quyền tenant độc lập |
+| **Recipient private key** | Secret key material | Keep in a protected store; do not export plaintext unnecessarily |
+| **Recipient public key** | Public key material | Authenticate the subject and issuing source |
+| **Plaintext DEK** | Secret key material | Short-lived inside a trusted processing boundary |
+| **Encrypted/wrapped DEK** | Encrypted key material | Protect access rights, integrity, and unwrap capability |
+| **Ciphertext + GCM tag** | Encrypted data and AEAD authentication proof | Never ignore the tag or use data before verification |
+| **Nonce/IV** | Per-encryption parameter | Not secret; must never repeat within the scope of the same DEK |
+| **keyId, keyVersion, algorithm, formatVersion** | Key/ciphertext metadata | Must be validated and bound to the data and correct context |
+| **Tenant ID, record ID, AAD** | Business context and authenticated metadata | Do not store secrets in AAD; verify tenant permissions independently |
 
-**Mã hóa cho public key B không tự bảo đảm người gửi là A.** Nếu cần nguồn gốc có thể xác minh độc lập, hệ thống nên dùng một chữ ký số của A hoặc giao thức đã xác thực, với ngữ nghĩa chính xác về dữ liệu nào được ký và kiểm tra.
+**Encrypting for B's public key does not ensure the sender is A.** If an independently verifiable origin is needed, the system should use a digital signature from A or an authenticated protocol, with exact semantics about which data is signed and verified.
 
-## 7. Ví dụ Java 17: ký và xác minh bằng Ed25519
+## 7. Java 17 Example: Signing and Verifying with Ed25519
 
-Java Cryptography Architecture (JCA) hỗ trợ sử dụng private/public key qua các interface chuẩn. Ví dụ tạo cặp khóa tạm trong bộ nhớ, ký một chuỗi byte rồi thử thay đổi thông điệp:
+Java Cryptography Architecture (JCA) supports using private/public keys through standard interfaces. The example generates an ephemeral key pair in memory, signs a byte array, and then attempts to modify the message:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -229,12 +229,12 @@ public final class Ed25519SignatureDemo {
                 .getBytes(StandardCharsets.UTF_8);
 
         Signature signer = Signature.getInstance("Ed25519");
-        signer.initSign(pair.getPrivate());  // Chỉ phía ký có private key
+        signer.initSign(pair.getPrivate());  // Only the signer has the private key
         signer.update(invoice);
         byte[] signature = signer.sign();
 
         Signature verifier = Signature.getInstance("Ed25519");
-        verifier.initVerify(pair.getPublic()); // Phía nhận dùng public key
+        verifier.initVerify(pair.getPublic()); // The recipient uses the public key
         verifier.update(invoice);
         System.out.println("Original valid: " + verifier.verify(signature));
 
@@ -244,25 +244,25 @@ public final class Ed25519SignatureDemo {
         verifier.update(changed);
         System.out.println("Changed valid: " + verifier.verify(signature));
 
-        // Không ghi private key, raw seed hoặc thông tin bí mật vào log.
+        // Do not log private keys, raw seeds, or secret information.
     }
 }
 ~~~
 
-Lưu vào **Ed25519SignatureDemo.java**, sau đó chạy với JDK 17+:
+Save as **Ed25519SignatureDemo.java**, then run with JDK 17+:
 
 ~~~bash
 javac Ed25519SignatureDemo.java
 java Ed25519SignatureDemo
 ~~~
 
-Kết quả mong đợi là **Original valid: true** và **Changed valid: false**. Trong demo, public key được lấy từ cặp khóa vừa sinh nên việc xác minh diễn ra trong cùng chương trình. Ở môi trường thật, bên kiểm tra cần **lấy public key từ nguồn được xác thực** và kiểm tra đúng issuer/purpose/version, không chỉ nhận một public key tùy ý trong request.
+The expected output is **Original valid: true** and **Changed valid: false**. In the demo, the public key is taken from the newly generated key pair so verification runs in the same program. In a real environment, the verifier must **obtain the public key from an authenticated source** and verify the correct issuer/purpose/version, rather than blindly accepting an arbitrary public key in a request.
 
-**Lưu ý:** chương trình không xuất private key ra file. Việc gọi phương thức xuất khóa như **getEncoded()** có thể trả về material với provider phần mềm; với khóa trong KMS/HSM, private key có thể chỉ được đại diện bằng handle và không xuất được. Việc khóa không xuất được không thay thế kiểm soát quyền **Sign**.
+**Note:** the program does not export the private key to a file. Calling a key export method such as **getEncoded()** may return key material with a software provider; with keys in a KMS/HSM, the private key may only be represented by a handle and cannot be exported. Non-exportability does not replace **Sign** access control.
 
-## 8. Ví dụ Java 17: RSA-OAEP bảo vệ DEK, AES-GCM mã hóa payload
+## 8. Java 17 Example: RSA-OAEP Protecting a DEK, AES-GCM Encrypting the Payload
 
-Ví dụ thứ hai cho thấy rõ sự phân công: **RSA public key bảo vệ DEK**, **RSA private key khôi phục DEK**, còn **AES-GCM dùng DEK mã hóa/giải mã nội dung**. Mã minh họa chạy trong một tiến trình để đơn giản hóa việc kiểm tra; hệ thống phân tán cần cơ chế phân phối public key và phân quyền private key tương ứng.
+The second example clearly demonstrates the division of labor: **the RSA public key protects the DEK**, **the RSA private key recovers the DEK**, and **AES-GCM uses the DEK to encrypt/decrypt the payload**. The demo code runs in a single process to simplify testing; distributed systems need corresponding public-key distribution mechanisms and private-key access controls.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -295,7 +295,7 @@ public final class HybridEncryptionDemo {
         keyGenerator.init(256);
         SecretKey dek = keyGenerator.generateKey();
 
-        // RSA-OAEP được cấu hình rõ cả digest và MGF1 digest.
+        // RSA-OAEP explicitly configures both the digest and MGF1 digest.
         Cipher wrap = Cipher.getInstance("RSA/ECB/OAEPPadding");
         wrap.init(Cipher.WRAP_MODE, recipient, OAEP_SHA256);
         byte[] wrappedDek = wrap.wrap(dek);
@@ -325,7 +325,7 @@ public final class HybridEncryptionDemo {
         aes.init(Cipher.DECRYPT_MODE, dek,
                 new GCMParameterSpec(128, envelope.nonce()));
         aes.updateAAD(aad);
-        return aes.doFinal(envelope.ciphertextWithTag()); // Xác minh tag
+        return aes.doFinal(envelope.ciphertextWithTag()); // Verify tag
     }
 
     public static void main(String[] args) throws Exception {
@@ -336,7 +336,7 @@ public final class HybridEncryptionDemo {
         byte[] aad = "tenant=tenant-42;format=v1"
                 .getBytes(StandardCharsets.UTF_8);
         Envelope envelope = encrypt(
-                "Dữ liệu cần bảo vệ".getBytes(StandardCharsets.UTF_8),
+                "Data to protect".getBytes(StandardCharsets.UTF_8),
                 aad, recipient.getPublic());
 
         byte[] plaintext = decrypt(envelope, aad, recipient.getPrivate());
@@ -350,102 +350,102 @@ public final class HybridEncryptionDemo {
             System.out.println("Wrong AAD rejected");
         }
 
-        // Trong ứng dụng thực tế: không ghi DEK hoặc plaintext nhạy cảm ra log.
+        // In real applications: do not log DEKs or sensitive plaintext.
     }
 }
 ~~~
 
-Lưu thành **HybridEncryptionDemo.java**, rồi chạy với JDK 17+:
+Save as **HybridEncryptionDemo.java**, then run with JDK 17+:
 
 ~~~bash
 javac HybridEncryptionDemo.java
 java HybridEncryptionDemo
 ~~~
 
-Kết quả mong đợi là dữ liệu được khôi phục đúng và dòng **Wrong AAD rejected**. Ví dụ dùng **nonce ngẫu nhiên 96 bit** cho một lần mã hóa; nếu dùng cùng DEK cho nhiều lần, phải bảo đảm nonce **không trùng trong phạm vi DEK đó**, kể cả retry, nhiều instance hoặc khôi phục sau sự cố. Ví dụ sinh DEK mới mỗi lần nhằm thu nhỏ phạm vi sử dụng khóa.
+The expected output is the properly recovered data and the line **Wrong AAD rejected**. The example uses a **random 96-bit nonce** for a single encryption; if reusing the same DEK across multiple encryptions, you must guarantee the nonce **never repeats within that DEK's scope**, including retries, multiple instances, or recovery after an incident. The example generates a new DEK each time to minimize key usage scope.
 
-### 8.1. Những giới hạn của đoạn mã demo
+### 8.1. Limitations of the Demo Code
 
-1. **Không có hệ thống PKI:** public key được lấy trực tiếp từ cặp vừa sinh; production phải xác thực public key của recipient qua chứng thư hoặc trust store phù hợp.
-2. **DEK nằm trong bộ nhớ Java:** với KMS/HSM, API wrap/unwrap có thể thực thi trong ranh giới phần cứng hoặc dịch vụ, phụ thuộc loại khóa và khả năng nhà cung cấp. Không dùng demo để kết luận mọi KMS đều cho phép xuất DEK.
-3. **Chưa có quản lý metadata:** phải lưu đúng wrapping key ID/version, thuật toán OAEP, nonce, ciphertext/tag, định dạng AAD và quyền tenant để khôi phục dữ liệu lịch sử.
-4. **AAD ví dụ là chuỗi đơn giản:** khi có nhiều trường do người dùng nhập, cần định dạng byte **có cấu trúc, không nhập nhằng và có version**. Không tự tin tenant do request khai báo; tenant phải được xác thực bằng quyền truy cập.
-5. **Không có xác thực người gửi:** RSA-OAEP mã hóa cho bên nhận; để kiểm tra tác giả/gói tin cần thêm chữ ký số, MAC thích hợp hoặc giao thức truyền thông đã xác thực.
-6. **AES-GCM phải xác minh tag:** không chấp nhận plaintext khi giải mã thất bại, không bỏ qua lỗi và không tự động fallback sang chế độ không xác thực.
-7. **Đây là demo trong một JVM:** production cần quản lý bộ nhớ, xử lý khóa hủy, retry, giới hạn request, kiểm toán, backup và truy vết theo chính sách.
+1. **No PKI system:** the public key is taken directly from the newly generated pair; production must authenticate the recipient's public key via certificates or an appropriate trust store.
+2. **DEK resides in Java memory:** with a KMS/HSM, wrap/unwrap APIs can execute inside a hardware or service boundary, depending on key type and provider capabilities. Do not use the demo to conclude that every KMS allows DEK export.
+3. **No metadata management:** must store the exact wrapping key ID/version, OAEP algorithm, nonce, ciphertext/tag, AAD format, and tenant permissions to recover historical data.
+4. **Example AAD is a simple string:** when multiple user-supplied fields exist, a **structured, unambiguous, versioned** byte format is required. Never trust a tenant claimed by the request; tenant identity must be verified via access authorization.
+5. **No sender authentication:** RSA-OAEP encrypts for the recipient; to verify the author/package, add a digital signature, appropriate MAC, or authenticated communication protocol.
+6. **AES-GCM must verify the tag:** never accept plaintext when decryption fails, never ignore errors, and never automatically fall back to an unauthenticated mode.
+7. **This is a single-JVM demo:** production requires memory management, handling revoked/destroyed keys, retries, rate limiting, auditing, backups, and traceability per policy.
 
-## 9. KMS/HSM trong quản lý khóa bất đối xứng
+## 9. KMS/HSM in Asymmetric Key Management
 
-**KMS (Key Management Service)** cung cấp các chức năng quản lý vòng đời, metadata, quyền và thao tác mật mã theo API. **HSM (Hardware Security Module)** là môi trường phần cứng chuyên dụng để bảo vệ key material và thực hiện thao tác mật mã theo thiết kế thiết bị. Một KMS có thể sử dụng HSM làm tầng bảo vệ, nhưng hai khái niệm không đồng nghĩa.
+A **KMS (Key Management Service)** provides API-driven lifecycle, metadata, permission, and cryptographic operation management. An **HSM (Hardware Security Module)** is a dedicated hardware environment for protecting key material and performing cryptographic operations per device design. A KMS may use an HSM as its underlying protection layer, but the two concepts are not synonymous.
 
 ~~~mermaid
 flowchart LR
-    App["Workload đã được xác thực"] -->|"Sign / Decrypt theo quyền"| K["KMS API + policy"]
-    K -->|"Thực thi với private key"| H["HSM hoặc kho khóa được bảo vệ"]
-    H -->|"Chữ ký / kết quả được phép"| K
+    App["Authenticated workload"] -->|"Authorized Sign / Decrypt"| K["KMS API + policy"]
+    K -->|"Execute with private key"| H["HSM or protected key store"]
+    H -->|"Permitted signature / result"| K
     K --> App
     K -->|"Actor, keyId, operation, result"| L[("Audit logs")]
-    Pub["Kho public key đáng tin"] -->|"Public key để Verify/Encrypt"| App
+    Pub["Trusted public key store"] -->|"Public key for Verify/Encrypt"| App
 ~~~
 
-Trong một mô hình **private key non-exportable**, ứng dụng chỉ có **key reference/handle**. Nó gửi yêu cầu ký hoặc giải mã đã được cấp quyền rồi nhận kết quả mà không cần lấy byte private key. Nhưng kẻ tấn công chiếm một workload có quyền **Sign** có thể tạo chữ ký ngay trong HSM. Vì vậy bảo mật phải xét **hai bề mặt tấn công riêng**: ai có thể **đọc material**, và ai có thể **khiến khóa thực hiện thao tác**.
+In a **non-exportable private key** model, the application only holds a **key reference/handle**. It sends an authorized signing or decryption request and receives the result without ever retrieving the private key bytes. However, an attacker who compromises a workload with **Sign** permission can still generate signatures directly inside the HSM. Therefore, security must address **two separate attack surfaces**: who can **read the material**, and who can **cause the key to perform an operation**.
 
-### 9.1. Key material, metadata và phân quyền
+### 9.1. Key Material, Metadata, and Access Control
 
-| Thành phần | Ví dụ | Đòi hỏi an ninh |
+| Component | Examples | Security Requirement |
 |---|---|---|
-| **Private key material** | RSA private exponent, EC private scalar, Ed25519 seed | Giữ bí mật, hạn chế export, bảo vệ bộ nhớ/backup |
-| **Public key material** | SPKI public key, public JWK | Xác thực chủ thể và tính toàn vẹn |
-| **Key reference** | Key ID, version, alias, HSM handle | Được kiểm tra theo tenant/purpose; alias có thể thay đổi đích |
-| **Key policy** | Chỉ workload A có quyền Sign | Phân quyền tối thiểu, không cho sửa trái phép |
-| **Lifecycle metadata** | Created, Active, Disabled, PendingDeletion | Thực thi trạng thái và xử lý dữ liệu cũ |
-| **Audit metadata** | Principal, operation, key version, thời điểm, kết quả | Không ghi raw key, passphrase hoặc plaintext nhạy cảm |
+| **Private key material** | RSA private exponent, EC private scalar, Ed25519 seed | Keep secret, restrict export, protect memory/backups |
+| **Public key material** | SPKI public key, public JWK | Authenticate subject and integrity |
+| **Key reference** | Key ID, version, alias, HSM handle | Validated per tenant/purpose; aliases can change targets |
+| **Key policy** | Only workload A has Sign permission | Least privilege; prevent unauthorized modification |
+| **Lifecycle metadata** | Created, Active, Disabled, PendingDeletion | Enforce state and handle legacy data |
+| **Audit metadata** | Principal, operation, key version, timestamp, result | Do not log raw keys, passphrases, or sensitive plaintext |
 
-**Không phải mọi khóa KMS/HSM đều non-exportable**. Khả năng export, import, wrap và thuật toán phụ thuộc loại khóa và dịch vụ. Không nên cấp quyền quản trị policy đồng thời với quyền Sign/Decrypt nếu không cần thiết; phân tách nhiệm vụ giúp giảm nguy cơ lạm dụng.
+**Not all KMS/HSM keys are non-exportable.** Export, import, wrap, and algorithm capabilities depend on the key type and service. Policy administration permissions should not be granted alongside Sign/Decrypt permissions unnecessarily; separation of duties reduces the risk of abuse.
 
-## 10. Vòng đời cặp khóa bất đối xứng
+## 10. Asymmetric Key Pair Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Tạo cặp khóa bằng thư viện/CSPRNG an toàn"] --> B["Gắn keyId, version, algorithm, purpose và owner"]
-    B --> C["Giữ private key an toàn; phân phối public key đã xác thực"]
-    C --> D["Kích hoạt quyền Sign/Decrypt/Agreement"]
-    D --> E["Sử dụng theo policy và ghi audit"]
-    E --> F["Xoay vòng: sinh cặp mới, công bố public key mới"]
-    F --> G["Ngừng thao tác mới bằng private key cũ"]
-    G --> H["Duy trì verify/decrypt dữ liệu lịch sử khi được phép"]
-    H --> I["Thu hồi/vô hiệu hóa, hủy khi hết phụ thuộc"]
+    A["Generate key pair with secure library/CSPRNG"] --> B["Assign keyId, version, algorithm, purpose, and owner"]
+    B --> C["Keep private key secure; distribute authenticated public key"]
+    C --> D["Enable Sign/Decrypt/Agreement permissions"]
+    D --> E["Use per policy and record audit logs"]
+    E --> F["Rotate: generate new pair, publish new public key"]
+    F --> G["Stop new operations with old private key"]
+    G --> H["Maintain verify/decrypt for historical data when permitted"]
+    H --> I["Revoke/disable, destroy when dependencies end"]
 ~~~
 
-| Giai đoạn | Quyết định cần thực hiện | Sai sót thường gặp |
+| Stage | Decisions to Make | Common Mistakes |
 |---|---|---|
-| **Tạo khóa** | Dùng CSPRNG, thuật toán/curve/key size đúng chính sách | Tự tạo khóa từ timestamp hoặc số ngẫu nhiên không đủ mạnh |
-| **Cấp phát/đăng ký** | Gắn ID, version, purpose, owner, tenant và môi trường | Dùng một cặp khóa ký/giải mã cho nhiều mục đích không liên quan |
-| **Lưu trữ** | Private key trong KMS/HSM hoặc kho được bảo vệ; backup kiểm soát | Commit PEM vào Git, đặt private key trong image hoặc log |
-| **Sử dụng** | Kiểm tra quyền, key state, thuật toán, ngữ cảnh và audit | API nhận tùy ý key ID, algorithm hay tenant từ client |
-| **Xoay vòng** | Tạo cặp mới, chuyển request mới, xử lý public key cũ | Nghĩ đổi alias sẽ tự mã hóa lại ciphertext/chữ ký |
-| **Vô hiệu hóa/thu hồi** | Chặn các thao tác rủi ro, cập nhật hệ thống tin cậy | Chỉ xóa alias, không chặn quyền dùng private key đã lộ |
-| **Hủy** | Kiểm tra bản mã, chữ ký lịch sử, backup và khả năng khôi phục | Hủy private key giải mã khi dữ liệu cũ vẫn phụ thuộc |
+| **Key generation** | Use CSPRNG, policy-compliant algorithm/curve/key size | Generating keys from timestamps or weak random numbers |
+| **Provisioning/registration** | Assign ID, version, purpose, owner, tenant, and environment | Reusing one signing/decryption key pair across unrelated purposes |
+| **Storage** | Private key in KMS/HSM or protected store; controlled backups | Committing PEM to Git, embedding private keys in images or logs |
+| **Usage** | Check permissions, key state, algorithm, context, and audit | API accepting arbitrary key ID, algorithm, or tenant from client |
+| **Rotation** | Create new pair, route new requests, handle old public keys | Assuming changing an alias automatically re-encrypts ciphertexts/signatures |
+| **Disable/revoke** | Block risky operations, update trust systems | Only deleting an alias without blocking use of a compromised private key |
+| **Destruction** | Check historical ciphertexts, signatures, backups, and recoverability | Destroying a decryption private key while old data still depends on it |
 
-### 10.1. Rotation của khóa ký khác khóa giải mã
+### 10.1. Rotation of Signing Keys Differs from Decryption Keys
 
-- **Khóa ký:** chuyển **sign-v2 → sign-v3** nghĩa là chữ ký mới được tạo bởi private key v3. Tài liệu cũ vẫn có thể cần **public key v2** để xác minh; giữ public key v2 không có nghĩa phải giữ quyền ký bằng private key v2. Nếu v2 bị lộ, chính sách xác minh lịch sử còn phụ thuộc thời điểm ký, chứng thư và bằng chứng tin cậy.
-- **Khóa giải mã:** chuyển người gửi sang public key **decrypt-v3** chỉ ảnh hưởng dữ liệu mới. Ciphertext được mã hóa bằng public key v2 vẫn cần private key v2 tương ứng (hoặc đã được chuyển đổi bằng một quy trình an toàn). Hủy private key v2 quá sớm có thể làm mất dữ liệu.
-- **Khóa thỏa thuận tạm thời:** sử dụng và xóa ephemeral private key theo giao thức; không giữ bản sao bí mật tạm thời lâu hơn nhu cầu. Khả năng khôi phục phiên và forward secrecy có những yêu cầu riêng, không giống backup khóa giải mã dữ liệu lưu trữ.
+- **Signing key:** rotating **sign-v2 → sign-v3** means new signatures are created by private key v3. Older documents may still require **public key v2** for verification; keeping public key v2 does not require keeping signing permission on private key v2. If v2 was compromised, historical verification policy also depends on signing timestamps, certificates, and trust evidence.
+- **Decryption key:** switching senders to public key **decrypt-v3** only affects new data. Ciphertexts encrypted under public key v2 still require the corresponding private key v2 (or must be migrated via a secure rewrap/re-encryption workflow). Destroying private key v2 too early can cause data loss.
+- **Ephemeral key-agreement keys:** use and erase ephemeral private keys per protocol; do not retain copies of ephemeral secrets longer than needed. Session recovery and forward secrecy have distinct requirements unlike archival data-decryption key backups.
 
-### 10.2. Disable key, revoke certificate và remove public key khác nhau
+### 10.2. Disabling a Key, Revoking a Certificate, and Removing a Public Key Are Different
 
-**Disable key tại KMS/HSM** hạn chế thao tác qua hệ thống đó. **Certificate revocation** thay đổi trạng thái tin cậy của chứng thư theo PKI, qua CRL/OCSP hoặc chính sách tương ứng. **Loại public key khỏi JWKS** có thể làm verifier không còn tìm được khóa, nhưng public key đã cache có thể vẫn được sử dụng đến khi hết hạn cache. Chúng là các thao tác khác nhau và phải được phối hợp khi ứng phó private key bị lộ.
+**Disabling a key in KMS/HSM** restricts operations through that system. **Certificate revocation** changes the certificate's trust status under PKI, via CRL/OCSP or equivalent policy. **Removing a public key from JWKS** may prevent verifiers from finding the key, though cached public keys may still be used until cache expiration. These are distinct actions that must be coordinated when responding to a private key compromise.
 
-### 10.3. Các định dạng và phần cần bảo vệ
+### 10.3. Formats and Components Requiring Protection
 
-- **PKCS#8** biểu diễn thông tin private key; có thể ở dạng không mã hóa hoặc container đã mã hóa.
-- **SubjectPublicKeyInfo (SPKI)** là cấu trúc thường dùng cho public key.
-- **DER** là biểu diễn nhị phân; **PEM** là biểu diễn text có header/footer và nội dung Base64. **PEM/Base64 không tự mã hóa để bảo mật**.
-- **X.509 certificate** chứa public key và thuộc tính xác thực; private key không nằm trong chứng thư.
-- **JWK/JWKS** thường chứa thông tin public key phục vụ web token; phải kiểm tra key type, algorithm, use, issuer và nguồn tin cậy. Không công bố các trường private key của JWK.
+- **PKCS#8** represents private key information; it can be an unencrypted or encrypted container.
+- **SubjectPublicKeyInfo (SPKI)** is the common structure for public keys.
+- **DER** is a binary representation; **PEM** is a text representation with headers/footers and Base64 content. **PEM/Base64 does not encrypt for confidentiality by itself.**
+- **X.509 certificate** contains a public key and authentication attributes; the private key is not inside the certificate.
+- **JWK/JWKS** commonly holds public key information for web tokens; must validate key type, algorithm, `use`, issuer, and trusted source. Never publish private key fields of a JWK.
 
-Ví dụ một header PEM chỉ minh họa định dạng, **không phải khóa thật**:
+Example of a PEM header illustrating the format only, **not a real key**:
 
 ~~~text
 -----BEGIN PRIVATE KEY-----
@@ -453,74 +453,74 @@ Ví dụ một header PEM chỉ minh họa định dạng, **không phải khóa
 -----END PRIVATE KEY-----
 ~~~
 
-Nếu file có **BEGIN PRIVATE KEY**, thông thường container private key không được mã hóa ở lớp PKCS#8. Dạng **BEGIN ENCRYPTED PRIVATE KEY** chứa private key trong container có mã hóa, nhưng an toàn còn phụ thuộc thuật toán, KDF, mật khẩu và quyền truy cập. Đừng kết luận “file .pem an toàn” chỉ vì nó được Base64.
+If a file has **BEGIN PRIVATE KEY**, the private key container is typically unencrypted at the PKCS#8 layer. **BEGIN ENCRYPTED PRIVATE KEY** contains the private key in an encrypted container, though security still depends on the algorithm, KDF, password, and access permissions. Never conclude "a .pem file is safe" just because it is Base64-encoded.
 
-## 11. Tình huống triển khai: ký JWT và giải mã hồ sơ giữa hai dịch vụ
+## 11. Deployment Scenario: Signing JWTs and Decrypting Records Between Two Services
 
-Một hệ thống gồm **Auth Service**, **API Gateway**, **Document Service** và **KMS**:
+A system consists of an **Auth Service**, **API Gateway**, **Document Service**, and **KMS**:
 
-1. **Auth Service** được cấp quyền **Sign** với private key phiên bản **auth-sign-v4** trong KMS. API Gateway nhận public key từ một JWKS/nguồn tin cậy và xác minh chữ ký, issuer, audience, thời hạn token.
-2. **Document Service** nhận public key **doc-encrypt-v2** của đối tác từ kênh đã xác thực, tạo DEK AES-256 ngẫu nhiên, mã hóa file bằng **AES-GCM**, rồi bảo vệ DEK theo cơ chế public-key encryption phù hợp.
-3. Đối tác giữ private key **doc-encrypt-v2** trong KMS/HSM và chỉ cấp quyền giải mã/unwrap cho workload xử lý tài liệu đúng tenant.
-4. Bản ghi lưu **key ID/version, thuật toán, encrypted DEK, nonce, ciphertext, tag và ngữ cảnh AAD**. Metadata an ninh phải được xác thực/ràng buộc theo định dạng, không được tin một request tùy ý.
-5. Khi rotate **auth-sign-v4 → v5**, Gateway cần khoảng chồng lấn public key theo chính sách để xác minh token còn hiệu lực. Khi rotate **doc-encrypt-v2 → v3**, dữ liệu cũ phải được khôi phục bằng private key v2 hoặc được chuyển đổi trước khi hủy.
-6. KMS ghi audit **actor, action, resource ID/version, timestamp, result**. Không ghi private key, plaintext DEK hoặc nội dung tài liệu vào log.
+1. **Auth Service** is granted **Sign** permission on private key version **auth-sign-v4** in KMS. API Gateway retrieves the public key from a trusted JWKS/source and verifies the signature, issuer, audience, and token expiration.
+2. **Document Service** obtains the partner's public key **doc-encrypt-v2** over an authenticated channel, generates a random AES-256 DEK, encrypts the file with **AES-GCM**, and protects the DEK using an appropriate public-key encryption mechanism.
+3. The partner keeps private key **doc-encrypt-v2** inside KMS/HSM and grants decrypt/unwrap permissions only to the workload processing documents for the right tenant.
+4. The record stores **key ID/version, algorithm, encrypted DEK, nonce, ciphertext, tag, and AAD context**. Security metadata must be authenticated/bound by format, never trusted from an arbitrary request.
+5. When rotating **auth-sign-v4 → v5**, the Gateway needs a policy-defined public-key overlap window to verify still-valid tokens. When rotating **doc-encrypt-v2 → v3**, older data must remain recoverable via private key v2 or be migrated before destruction.
+6. KMS logs audit events for **actor, action, resource ID/version, timestamp, result**. Do not log private keys, plaintext DEKs, or document contents.
 
-Ví dụ cho thấy cùng là mật mã bất đối xứng nhưng **khóa ký** và **khóa giải mã** có quyền, vòng đời và tác động khi hủy hoàn toàn khác nhau. Không đặt một policy duy nhất cho mọi private key chỉ vì chúng có cùng định dạng PKCS#8.
+This example shows that although both use asymmetric cryptography, **signing keys** and **decryption keys** have completely different permissions, lifecycles, and destruction impacts. Do not apply a single policy to all private keys just because they share the PKCS#8 format.
 
-## 12. Các nguy cơ thường gặp và cách phòng vệ
+## 12. Common Threats and Defenses
 
-| Nguy cơ | Hậu quả có thể xảy ra | Biện pháp |
+| Threat | Potential Consequence | Countermeasure |
 |---|---|---|
-| Private key trong source code, cấu hình, CI log hoặc backup mở | Có thể tạo chữ ký giả hoặc giải mã dữ liệu tùy mục đích | KMS/HSM hoặc kho bảo vệ phù hợp; secret scanning; rotate khi lộ |
-| Workload có quyền Sign/Decrypt quá rộng | Kẻ chiếm workload dùng khóa mà không cần xuất material | IAM tối thiểu; phân tách tenant/purpose; audit và giám sát bất thường |
-| Public key bị tráo, JWKS lấy từ URL không tin cậy | Mã hóa cho kẻ tấn công hoặc chấp nhận chữ ký giả | PKI/trust store, pin issuer và endpoint, kiểm tra metadata |
-| Cho request tự chọn alg/kid mà không kiểm tra | Algorithm confusion hoặc chọn nhầm khóa | Allowlist thuật toán, kiểm tra loại khóa và mục đích, nguồn key cố định |
-| Dùng RSA raw/PKCS#1 v1.5 sai ngữ cảnh | Rủi ro padding oracle/triển khai không an toàn | Dùng cơ chế hiện đại theo giao thức, như RSA-OAEP cho mã hóa mới khi phù hợp |
-| ECDSA nonce lỗi hoặc CSPRNG yếu | Có thể làm lộ private key | Thư viện mật mã đáng tin, kiểm tra nguồn ngẫu nhiên |
-| ECDH không xác thực đối tác | Man-in-the-middle | Xác thực public key/peer và ràng buộc transcript trong giao thức |
-| Chỉ RSA mã hóa DEK nhưng bỏ xác thực nội dung | Ciphertext/metadata bị sửa hoặc thiếu xác thực | AEAD cho payload; xác thực metadata và người gửi theo nhu cầu |
-| Xóa khóa giải mã cũ ngay sau rotation | Không thể đọc bản mã/backup cũ | Re-encrypt/re-wrap theo thiết kế, thử khôi phục trước khi hủy |
-| Nghĩ chữ ký số bảo vệ tính bí mật | Payload vẫn bị đọc được | Dùng mã hóa nếu dữ liệu cần bí mật; signature giải quyết bài toán khác |
-| Tin rằng khóa nằm trong HSM là đủ | Có thể bị lạm dụng API ký/giải mã | IAM, phân tách quyền, hạn mức và theo dõi |
+| Private key in source code, config, CI logs, or open backups | Can forge signatures or decrypt data depending on purpose | KMS/HSM or proper secret store; secret scanning; rotate on leak |
+| Workload with overly broad Sign/Decrypt permissions | Attacker compromising workload uses key without exporting material | Least-privilege IAM; tenant/purpose isolation; audit and anomaly monitoring |
+| Substituted public key, JWKS fetched from untrusted URL | Encrypting for attacker or accepting forged signatures | PKI/trust store, pin issuer and endpoint, validate metadata |
+| Allowing requests to freely choose `alg`/`kid` without validation | Algorithm confusion or selecting wrong key | Algorithm allowlist, check key type and purpose, fixed key source |
+| Misusing raw RSA / PKCS#1 v1.5 | Padding oracle / insecure implementation risks | Use modern protocol-compliant schemes such as RSA-OAEP for new encryption where appropriate |
+| Faulty ECDSA nonce or weak CSPRNG | Can expose the private key | Trusted cryptographic libraries, verify randomness source |
+| Unauthenticated ECDH peer | Man-in-the-middle | Authenticate public key/peer and bind transcript in the protocol |
+| Using RSA to encrypt DEK only while omitting content authentication | Ciphertext/metadata tampered or lacking authenticity | AEAD for payload; authenticate metadata and sender as needed |
+| Deleting old decryption key immediately after rotation | Unable to read legacy ciphertexts/backups | Re-encrypt/re-wrap per design, test recovery before destruction |
+| Assuming digital signatures protect confidentiality | Payload remains readable | Use encryption if data needs secrecy; signatures solve a different problem |
+| Assuming keeping a key in an HSM is sufficient | Signing/decryption APIs can still be abused | IAM, separation of duties, quotas, and monitoring |
 
-## 13. Checklist trước khi đưa mật mã bất đối xứng vào production
+## 13. Pre-Production Checklist for Asymmetric Cryptography
 
-1. **Xác định mục tiêu:** cần bảo mật dữ liệu, xác thực người ký hay thỏa thuận khóa? Chọn đúng primitive.
-2. **Chọn tham số:** thuật toán, curve/kích thước khóa, hash, OAEP/PSS, encoding và định dạng theo policy.
-3. **Tin cậy public key:** có xác thực issuer/recipient, chứng thư hoặc nguồn phân phối đáng tin không?
-4. **Bảo vệ private key:** khóa được tạo thế nào, giữ ở đâu, có export không, ai có quyền đọc material?
-5. **Giới hạn thao tác:** ai được Sign/Decrypt/DeriveKey? Có tách policy theo purpose, tenant và môi trường không?
-6. **Bảo vệ dữ liệu:** nếu mã hóa payload, dùng hybrid/envelope encryption và AEAD phù hợp; bảo đảm nonce, tag, AAD đúng.
-7. **Lưu metadata:** key ID/version, thuật toán, format, public-key trust, wrapped DEK và thông tin cần cho recovery có đầy đủ?
-8. **Xoay vòng:** tài liệu, JWT và ciphertext cũ có tiếp tục verify/decrypt đúng sau khi khóa mới hoạt động không?
-9. **Thu hồi và hủy:** đã đánh giá certificate revocation, cache, quyền API, backup và khả năng khôi phục chưa?
-10. **Kiểm toán và ứng phó:** có theo dõi ai dùng khóa, hành động và kết quả mà không tiết lộ dữ liệu nhạy cảm?
+1. **Define the goal:** do you need data confidentiality, signer authentication, or key agreement? Choose the right primitive.
+2. **Choose parameters:** algorithm, curve/key size, hash, OAEP/PSS, encoding, and format per policy.
+3. **Trust public keys:** are issuer/recipient, certificates, or trusted distribution sources authenticated?
+4. **Protect private keys:** how is the key generated, where is it stored, is it exportable, who can read the material?
+5. **Restrict operations:** who can Sign/Decrypt/DeriveKey? Are policies separated by purpose, tenant, and environment?
+6. **Protect data:** if encrypting payloads, use hybrid/envelope encryption and appropriate AEAD; ensure correct nonce, tag, and AAD.
+7. **Store metadata:** are key ID/version, algorithm, format, public-key trust, wrapped DEK, and recovery info complete?
+8. **Rotation:** will existing documents, JWTs, and ciphertexts continue verifying/decrypting properly after the new key activates?
+9. **Revocation and destruction:** have certificate revocation, caches, API permissions, backups, and recoverability been evaluated?
+10. **Audit and response:** are key usage actors, actions, and results tracked without exposing sensitive data?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Bên nhận chỉ cần kiểm tra một chữ ký Ed25519. Có cần nhận private key không?
+**Q1.** A recipient only needs to verify an Ed25519 signature. Does it need to receive the private key?
 
-**Trả lời:** **Không.** Cần public key đáng tin cậy và đúng bytes thông điệp/chữ ký theo giao thức.
+**Answer:** **No.** It needs a trusted public key and the exact message/signature bytes per the protocol.
 
-**Câu 2.** Vì sao public key của đối tác phải được xác thực dù nó được gọi là “khóa công khai”?
+**Q2.** Why must a partner's public key be authenticated even though it is called a "public key"?
 
-**Trả lời:** Vì public key giả có thể khiến dữ liệu được mã hóa cho kẻ tấn công hoặc khiến một chữ ký của kẻ tấn công bị hiểu nhầm là chữ ký của đối tác.
+**Answer:** Because a forged public key can cause data to be encrypted for an attacker or cause an attacker's signature to be mistaken for the partner's signature.
 
-**Câu 3.** RSA-OAEP có thích hợp để mã hóa trực tiếp một file 500 MB không?
+**Q3.** Is RSA-OAEP suitable for directly encrypting a 500 MB file?
 
-**Trả lời:** **Không.** RSA-OAEP chỉ xử lý plaintext nhỏ; thiết kế đúng thường mã hóa file bằng DEK/AES-GCM rồi bảo vệ DEK bằng RSA-OAEP hoặc cơ chế KMS phù hợp.
+**Answer:** **No.** RSA-OAEP only handles small plaintexts; a proper design encrypts the file with a DEK/AES-GCM and protects the DEK with RSA-OAEP or an appropriate KMS mechanism.
 
-**Câu 4.** Nếu các bên trao đổi public key X25519 và tính ra shared secret, danh tính của đối tác đã được xác thực chưa?
+**Q4.** If two parties exchange X25519 public keys and compute a shared secret, has the partner's identity been authenticated?
 
-**Trả lời:** **Chưa chắc.** ECDH/X25519 bản thân không xác thực peer; cần giao thức xác thực và cơ chế ràng buộc key exchange.
+**Answer:** **Not necessarily.** ECDH/X25519 itself does not authenticate the peer; an authentication protocol and key-exchange binding mechanism are required.
 
-**Câu 5.** Sau khi tạo khóa ký v2, có thể xóa ngay public key v1 mà không ảnh hưởng dữ liệu cũ?
+**Q5.** After generating signing key v2, can public key v1 be deleted immediately without affecting existing data?
 
-**Trả lời:** **Không thể mặc định.** Chữ ký/tokens v1 có thể vẫn cần xác minh. Khoảng chuyển tiếp phải dựa trên thời hạn dữ liệu, chính sách tin cậy và đánh giá sự cố nếu khóa cũ bị lộ.
+**Answer:** **Not by default.** v1 signatures/tokens may still need verification. The transition window must be based on data lifetimes, trust policies, and incident assessment if the old key was compromised.
 
-**Câu 6.** HSM không cho xuất private key. Vậy một tài khoản có quyền Sign bị chiếm có tạo được chữ ký giả không?
+**Q6.** An HSM prevents exporting the private key. Can a compromised account with Sign permission still create forged signatures?
 
-**Trả lời:** **Có thể.** HSM bảo vệ material nhưng tài khoản có quyền thao tác vẫn có thể lạm dụng. Cần IAM, phân tách quyền, kiểm toán và cảnh báo.
+**Answer:** **Yes.** The HSM protects the key material, but an account with operational permissions can still abuse it. IAM, separation of duties, auditing, and alerting are required.
 
-**Điểm cốt lõi:** Mật mã bất đối xứng cung cấp **mã hóa khóa công khai, chữ ký số và thỏa thuận khóa** thông qua những cơ chế khác nhau. Hệ thống an toàn phải **xác thực public key, giữ kín private key, dùng đúng thuật toán và mục đích**, rồi kết hợp mã hóa đối xứng, KMS/HSM, phân quyền, audit và vòng đời khóa cho từng nhu cầu thực tế.
+**Core takeaway:** Asymmetric cryptography provides **public-key encryption, digital signatures, and key agreement** through distinct mechanisms. A secure system must **authenticate public keys, keep private keys secret, use the right algorithm and purpose**, and then combine symmetric encryption, KMS/HSM, access control, auditing, and key lifecycle management for each real-world requirement.

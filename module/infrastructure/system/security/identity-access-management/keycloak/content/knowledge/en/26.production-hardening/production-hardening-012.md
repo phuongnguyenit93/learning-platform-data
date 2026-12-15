@@ -1,370 +1,370 @@
-# Quản lý cập nhật bảo mật cùng phụ thuộc hạ tầng
+# Managing Security Updates and Infrastructure Dependencies
 
-Keycloak là một thành phần trung tâm của hệ thống danh tính, nhưng mức an toàn của nó không chỉ phụ thuộc vào phiên bản máy chủ. Reverse proxy, hệ điều hành, container image, database, cache, certificate, kho bí mật và các tích hợp bên ngoài cùng tạo nên đường đăng nhập và cấp quyền. Một bản vá chỉ đạt mục tiêu khi đã đến đúng nơi đang chạy, vẫn giữ các luồng cần thiết hoạt động và không để lại node cũ ngoài kiểm soát.
+Keycloak is a central component of an identity system, yet its security does not depend solely on the server version. Reverse proxies, operating systems, container images, databases, caches, certificates, secret stores, and external integrations together form the login and authorization path. A patch achieves its goal only when it reaches every running instance, keeps required flows working, and leaves no legacy nodes out of control.
 
-Trong chương **Bảo vệ sản xuất**, bài này xây dựng quy trình quản lý cập nhật bảo mật cho Keycloak và các phụ thuộc hạ tầng. Phạm vi là quản trị nền tảng danh tính tập trung nói chung, không đi vào lập trình Java, Spring hoặc tự thay từng thư viện của một framework.
+In the **Production Hardening** chapter, this lesson establishes a process for managing security updates across Keycloak and infrastructure dependencies. The scope is centralized identity platform administration generally, without diving into Java/Spring coding or manually swapping individual framework libraries.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định thành phần nào nằm trong phạm vi cập nhật của một deployment Keycloak.
-- Đánh giá advisory theo artifact thực tế, điều kiện ảnh hưởng và mức phơi bày.
-- Chọn đường nâng cấp và chiến lược triển khai được hỗ trợ.
-- Chuẩn bị kiểm thử OIDC/SAML, MFA, phiên và tích hợp bên ngoài.
-- Lập kế hoạch backup/restore phù hợp khi database schema thay đổi.
-- Xác nhận toàn bộ môi trường đã chạy artifact được duyệt và theo dõi kết quả sau cập nhật.
+- Identify which components belong within the update scope of a Keycloak deployment.
+- Evaluate advisories against actual artifacts, impact conditions, and exposure.
+- Select supported upgrade paths and deployment strategies.
+- Prepare test suites covering OIDC/SAML, MFA, sessions, and external integrations.
+- Plan appropriate backup/restore procedures when database schemas change.
+- Verify that the entire environment runs the approved artifact and monitor post-update results.
 
-Đây là quy trình có thể lặp lại cho nhiều bản cập nhật, không phải danh sách “phiên bản mới nhất” cố định. Phiên bản được hỗ trợ, ma trận tương thích và nội dung bản vá phải được kiểm tra tại thời điểm thực hiện.
+This is a repeatable process across many update cycles, not a static list of "latest versions." Supported versions, compatibility matrices, and patch contents must be verified at execution time.
 
-## 2. Phạm vi cập nhật rộng hơn máy chủ Keycloak
+## 2. Update Scope Is Broader Than the Keycloak Server
 
-| Nhóm thành phần | Ví dụ | Rủi ro nếu bỏ sót |
+| Component group | Examples | Risk if overlooked |
 |---|---|---|
-| Keycloak distribution | Bản phát hành, provider tích hợp, tính năng đã bật | Giữ lại lỗi ở luồng danh tính hoặc xử lý request |
-| Artifact tùy chỉnh | Theme, provider, entrypoint, cấu hình build | Bản vá không tương thích hoặc dependency cũ vẫn tồn tại |
-| Container/OS/runtime | Base image, package được thêm, node/VM | Lỗ hổng ở lớp nền và khác biệt giữa build với runtime |
-| Biên mạng | Ingress, reverse proxy, load balancer, WAF | Sai TLS, header, routing hoặc kiểm soát truy cập |
-| Lưu trữ trạng thái | Database, cache ngoài nếu có, driver được hỗ trợ | Lỗi tương thích, migration hoặc mất khả năng phục vụ |
-| Niềm tin và bí mật | CA bundle, certificate, kho secret, cơ chế cấp credential | Kết nối TLS lỗi hoặc dùng credential không còn được quản trị |
-| Hạ tầng điều phối | Kubernetes/Operator, service discovery, DNS, time sync | Rollout sai, probe sai hoặc lệch thời gian xác thực |
-| Hệ thống liên kết | LDAP, SMTP, IdP ngoài, ứng dụng OIDC/SAML | Luồng phụ thuộc bị gián đoạn dù Keycloak đã khởi động |
-| Công cụ quản trị | Automation dùng Admin API, thư viện client, pipeline triển khai | Quyền hoặc API thay đổi làm tác vụ quản trị thất bại |
+| Keycloak distribution | Release build, bundled providers, enabled features | Retains bugs in identity flows or request handling |
+| Custom artifacts | Themes, providers, entrypoints, build configs | Incompatible patches or stale dependencies remain |
+| Container / OS / runtime | Base image, added packages, nodes/VMs | Base-layer vulnerabilities and build-vs-runtime drift |
+| Network edge | Ingress, reverse proxy, load balancer, WAF | Misconfigured TLS, headers, routing, or access controls |
+| State storage | Database, external cache if any, supported drivers | Compatibility errors, migration failures, or outages |
+| Trust & secrets | CA bundles, certificates, secret stores, credential issuers | Broken TLS connections or unmanaged credentials |
+| Orchestration infrastructure | Kubernetes/Operator, service discovery, DNS, time sync | Bad rollouts, failing probes, or auth clock skew |
+| Federated systems | LDAP, SMTP, external IdPs, OIDC/SAML apps | Dependent flows break even though Keycloak started |
+| Admin tooling | Automation calling Admin API, client libraries, deploy pipelines | Permission or API changes break admin tasks |
 
-Không nhất thiết cập nhật mọi thành phần trong cùng một cửa sổ. Cần biết quan hệ phụ thuộc và thứ tự tương thích, sau đó chia thay đổi thành những đơn vị có thể kiểm chứng và phục hồi.
+Not every component must be updated inside the exact same window. Understand dependency relationships and compatibility ordering, then break changes into verifiable, recoverable units.
 
-Với dịch vụ do nhà cung cấp vận hành, nhóm nội bộ vẫn cần theo dõi lịch bảo trì, giao thức hỗ trợ, thay đổi certificate và trách nhiệm phối hợp. Không có quyền vá trực tiếp không có nghĩa phụ thuộc đó nằm ngoài inventory.
+For vendor-operated services, internal teams still must track maintenance schedules, supported protocols, certificate changes, and coordination responsibilities. Lacking direct patch access does not place a dependency outside inventory.
 
-## 3. Bắt đầu bằng inventory có thể đối chiếu với thực tế
+## 3. Start with an Inventory Verifiable Against Reality
 
-Một bản ghi inventory nên gắn deployment với:
+An inventory record should link a deployment to:
 
-- Phiên bản và bản phân phối Keycloak.
-- Tag và digest của image, hoặc checksum của gói cài đặt.
-- Build recipe, revision cấu hình và danh sách artifact tùy chỉnh.
-- Tính năng, build options và provider đang dùng.
-- Phiên bản Operator và cơ chế cập nhật nếu có.
-- Database engine/version và kiến trúc cache.
-- Proxy, TLS termination mode, CA và certificate liên quan.
-- Realm/tenant, luồng tích hợp và ứng dụng quan trọng.
-- Chủ sở hữu, môi trường, thời hạn hỗ trợ và quy trình phục hồi.
+- Keycloak version and distribution.
+- Image tag and digest, or installer package checksum.
+- Build recipe, config revision, and list of custom artifacts.
+- Active features, build options, and providers.
+- Operator version and update mechanism if used.
+- Database engine/version and cache architecture.
+- Proxies, TLS termination modes, CAs, and related certificates.
+- Realms/tenants, integration flows, and critical applications.
+- Owners, environment, support lifecycle, and recovery procedures.
 
-Không đưa secret hoặc khóa riêng vào inventory. Dùng định danh secret, đường tham chiếu hoặc phiên bản được quản trị theo mức cho phép.
+Never put secrets or private keys into the inventory. Use secret identifiers, reference paths, or managed versions per permitted access levels.
 
-### Phân biệt phiên bản mong muốn và phiên bản đang chạy
+### Distinguish Desired Version from Running Version
 
-Một manifest đã đổi image không chứng minh mọi Pod đã được thay. Một tag có thể trỏ đến nội dung khác theo thời gian; một VM có thể vẫn chạy tiến trình từ thư mục cũ.
+A manifest updated with a new image does not prove every Pod has been replaced. A tag can shift to different contents over time; a VM might still run a process from an old directory.
 
-Theo dõi ít nhất hai trạng thái:
+Track at least two states:
 
 ```text
-Trạng thái mong muốn:
-    release được duyệt + digest + cấu hình
+Desired state:
+    approved release + digest + configuration
 
-Trạng thái thực tế:
-    từng instance đang chạy artifact nào,
-    được khởi động khi nào,
-    có còn node ngoài tập phục vụ hoặc node dự phòng cũ không
+Actual state:
+    which artifact each instance is running,
+    when it was started,
+    whether old out-of-pool or standby nodes remain
 ```
 
-Với image, có thể khóa version cùng digest đã xác minh:
+For images, pin version alongside a verified digest:
 
 ```text
 quay.io/keycloak/keycloak:<approved-version>@sha256:<verified-digest>
 ```
 
-Đây là mẫu định danh, không phải một image reference có thể chạy nguyên văn. Khóa digest giúp tái lập artifact; vẫn cần quy trình cập nhật digest khi bản vá được duyệt. Đóng băng artifact mãi mãi không phải quản lý cập nhật.
+This is an identifier template, not a verbatim runnable image reference. Pinning digests makes artifacts reproducible; a workflow is still required to advance digests as patches are approved. Freezing artifacts forever is not update management.
 
-## 4. Thu nhận thông tin từ nguồn có thẩm quyền
+## 4. Gather Information from Authoritative Sources
 
-Các nguồn cần theo dõi gồm advisory của dự án hoặc nhà cung cấp bản phân phối, release notes, hướng dẫn nâng cấp và thông báo của nhà cung cấp hạ tầng. Với Keycloak upstream, dùng security advisories và release policy chính thức để xác định phạm vi bản vá và nhánh phát hành. [Keycloak Security Advisories](https://github.com/keycloak/keycloak/security/advisories), [Keycloak Release Policy](https://github.com/keycloak/keycloak/blob/main/RELEASES.md).
+Sources to track include project or distribution-vendor advisories, release notes, upgrade guides, and infrastructure vendor bulletins. For upstream Keycloak, use official security advisories and release policies to determine patch scope and release branches. [Keycloak Security Advisories](https://github.com/keycloak/keycloak/security/advisories), [Keycloak Release Policy](https://github.com/keycloak/keycloak/blob/main/RELEASES.md).
 
-Một CVE có thể liên quan trực tiếp Keycloak hoặc một thành phần bên trong image. Scanner hữu ích để phát hiện, nhưng kết luận cần gắn với đúng artifact, package và bản phân phối.
+A CVE may directly concern Keycloak or an underlying component inside the image. Scanners are useful for discovery, yet conclusions must tie to the exact artifact, package, and distribution.
 
-Các tình huống cần phân biệt:
+Scenarios to distinguish:
 
-| Kết quả phát hiện | Cách xem xét |
+| Finding | How to evaluate |
 |---|---|
-| Advisory nêu đúng phiên bản và thành phần đang dùng | Xác định điều kiện ảnh hưởng, bản vá và phạm vi triển khai |
-| Scanner nhận diện package bằng tên/version | Đối chiếu package thực tế, nguồn cung cấp và bản vá đã backport nếu có |
-| Tên phiên bản giống upstream nhưng là bản phân phối khác | Dùng advisory của nhà cung cấp tương ứng |
-| Thành phần không nằm trong artifact runtime | Ghi bằng chứng thay vì kết luận từ một tên dependency đơn lẻ |
-| Chức năng bị ảnh hưởng chưa bật | Xác minh điều kiện thực tế và khả năng bật hoặc đi đến đường xử lý đó |
-| Nhánh đã hết hỗ trợ | Lập đường chuyển sang nhánh được hỗ trợ; không chờ bản vá sẽ không được cung cấp |
+| Advisory names exact version and component in use | Determine exposure conditions, patch, and deployment scope |
+| Scanner identifies package by name/version | Cross-check actual package, provenance, and backported patches if any |
+| Version resembles upstream yet is a vendor distribution | Consult that vendor's corresponding advisory |
+| Component absent from runtime artifact | Document evidence rather than concluding from one dependency name alone |
+| Affected feature is disabled | Verify actual runtime conditions and whether that code path can be reached or enabled |
+| End-of-life branch | Plan migration to a supported branch; do not wait for patches that will not arrive |
 
-Không tự đánh dấu “không ảnh hưởng” chỉ vì chưa thấy lỗi khi thử một request. Cũng không lấy số lượng finding của scanner làm thước đo duy nhất cho mức rủi ro.
+Never mark something "not affected" simply because a single test request showed no error. Nor should scanner finding counts serve as the sole measure of risk.
 
-### SBOM gắn với artifact
+### Artifact-Bound SBOMs
 
-Nếu có SBOM, lưu cùng digest hoặc checksum của artifact được build. Một SBOM của source branch khác hoặc image trước đó không mô tả chính xác bản đang chạy.
+If an SBOM exists, store it alongside the built artifact's digest or checksum. An SBOM from another source branch or an earlier image does not accurately describe what is running.
 
-Khi thêm package, provider hoặc công cụ debug vào image, cập nhật inventory và quét artifact cuối cùng. Bản Keycloak chính thức đã vá không bảo đảm phần tùy chỉnh do tổ chức thêm cũng đã vá.
+When adding packages, providers, or debug tools into an image, update the inventory and scan the final artifact. A patched official Keycloak base does not guarantee organization-added customizations are patched.
 
-## 5. Đánh giá ưu tiên theo tác động và khả năng tiếp cận
+## 5. Prioritize by Impact and Reachability
 
-Một đánh giá cần trả lời:
+An assessment must answer:
 
-1. Artifact nào trong môi trường đang bị ảnh hưởng?
-2. Thành phần hoặc tính năng liên quan có được dùng không?
-3. Ai tiếp cận được đường khai thác: Internet, client đã đăng ký, realm admin hay mạng nội bộ?
-4. Tác động có thể là gì: vượt xác thực, cấp quyền sai, lộ secret, SSRF, DoS hoặc ảnh hưởng dữ liệu?
-5. Có dấu hiệu khai thác hoặc advisory yêu cầu hành động khẩn không?
-6. Biện pháp giảm thiểu nào thực sự áp dụng được trong kiến trúc hiện tại?
-7. Bản sửa nằm ở phiên bản nào và có điều kiện tương thích gì?
+1. Which artifacts in the environment are affected?
+2. Is the related component or feature used?
+3. Who can reach the exploit path: Internet, registered clients, realm admins, or internal networks?
+4. What is the potential impact: auth bypass, privilege escalation, secret disclosure, SSRF, DoS, or data impact?
+5. Are there signs of exploitation or advisories demanding urgent action?
+6. Which mitigations truly apply within the current architecture?
+7. Which version holds the fix and what compatibility requirements apply?
 
-Mức ưu tiên nội bộ có thể kết hợp độ nghiêm trọng của nhà cung cấp với mức phơi bày và mức quan trọng của hệ thống. Thời hạn xử lý phải là chính sách đã thống nhất của tổ chức, không suy ra từ một con số phổ quát cho mọi CVE.
+Internal prioritization can combine vendor severity with exposure and system criticality. Remediation SLAs must follow agreed organizational policy rather than one universal number across all CVEs.
 
-| Tình huống minh họa | Hướng xử lý |
+| Illustrative scenario | Handling direction |
 |---|---|
-| Đường ảnh hưởng công khai, tác động cao, có bản vá | Chuẩn bị cập nhật khẩn với tập kiểm thử tập trung và biện pháp bảo vệ tạm thời |
-| Chỉ ảnh hưởng chức năng có thể tắt an toàn | Áp dụng giảm thiểu đã kiểm chứng, lên lịch vá và đặt hạn kết thúc ngoại lệ |
-| Chưa xác định được khả năng ảnh hưởng | Giao người điều tra, ghi thời hạn; chưa đóng finding |
-| Cần nâng database hoặc provider trước | Lập chuỗi nâng cấp và giảm phơi bày trong lúc chờ |
-| Có bằng chứng không ảnh hưởng với artifact cụ thể | Ghi căn cứ, phạm vi và điều kiện xem xét lại |
+| Publicly reachable, high impact, patch available | Prepare urgent update with focused tests and temporary mitigations |
+| Affects only a safely disableable feature | Apply verified mitigation, schedule patch, set exception expiry |
+| Applicability still undetermined | Assign investigator and deadline; do not close finding yet |
+| Requires upgrading database or provider first | Plan upgrade sequence and shrink exposure meanwhile |
+| Evidence confirms specific artifact unaffected | Record rationale, scope, and review triggers |
 
-Một biện pháp tạm thời có chủ sở hữu, thời hạn và bằng chứng hiệu quả. Không để nhãn “đã giảm thiểu” biến thành lý do trì hoãn bản vá vô thời hạn.
+Temporary mitigations must have an owner, expiration date, and verification evidence. Never let a "mitigated" label become an excuse to postpone patching indefinitely.
 
-## 6. Chọn release mục tiêu và đường nâng cấp
+## 6. Choose the Target Release and Upgrade Path
 
-Đọc release notes và hướng dẫn nâng cấp của toàn bộ khoảng phiên bản đi qua. Một thay đổi bảo mật có thể siết validation, quyền quản trị hoặc hành vi giao thức và làm cấu hình vốn sai trước đó bị từ chối. Keycloak nêu trong release policy rằng một số bản sửa lỗi/bảo mật quan trọng có thể ảnh hưởng tương thích. [Keycloak — Release versioning](https://github.com/keycloak/keycloak/blob/main/RELEASES.md).
+Read release notes and upgrade guides across the entire version span traversed. A security change may tighten validation, admin permissions, or protocol behavior, causing previously invalid configs to be rejected. Keycloak notes in its release policy that critical bug/security fixes may affect compatibility. [Keycloak — Release versioning](https://github.com/keycloak/keycloak/blob/main/RELEASES.md).
 
-Không mặc định chỉ cần đổi patch number là mọi hành vi giữ nguyên. Cũng không mặc định phải nâng mọi thành phần lên bản mới nhất cùng lúc. Release mục tiêu cần có bản sửa cần thiết, còn được hỗ trợ và nằm trong đường nâng cấp đã được đánh giá.
+Never assume bumping only a patch number leaves every behavior unchanged. Nor assume every component must jump to the newest release simultaneously. The target release must contain the needed fix, remain supported, and sit on an evaluated upgrade path.
 
-### Ma trận tương thích tối thiểu
+### Minimum Compatibility Matrix
 
-| Cặp thành phần | Cần xác nhận |
+| Component pair | What to confirm |
 |---|---|
-| Keycloak ↔ database | Engine và phiên bản nằm trong ma trận hỗ trợ, migration và đặc tính kết nối phù hợp |
-| Keycloak ↔ cache ngoài | Phiên bản và mô hình cluster được hỗ trợ nếu kiến trúc dùng cache ngoài |
-| Keycloak ↔ provider/theme tùy chỉnh | Tương thích cấu hình, runtime và hành vi sau nâng cấp |
-| Keycloak ↔ Operator | Phiên bản, CRD, chiến lược cập nhật và quyền của Operator |
-| Keycloak ↔ ứng dụng | OIDC/SAML, logout, token exchange hoặc tính năng đang dùng |
-| Hệ điều hành/image ↔ TLS/DNS | CA, thuật toán, resolver và policy kết nối còn phù hợp |
-| Proxy ↔ Keycloak | Forwarded headers, trusted proxies, hostname, path và giới hạn request |
+| Keycloak ↔ database | Supported engine/version matrix, migrations, and connection behavior |
+| Keycloak ↔ external cache | Supported version and cluster model if using external caching |
+| Keycloak ↔ custom providers/themes | Config, runtime, and post-upgrade behavior compatibility |
+| Keycloak ↔ Operator | Version, CRDs, update strategy, and Operator permissions |
+| Keycloak ↔ applications | Active OIDC/SAML, logout, token exchange, or used features |
+| OS/image ↔ TLS/DNS | CAs, algorithms, resolvers, and connection policies remain valid |
+| Proxy ↔ Keycloak | Forwarded headers, trusted proxies, hostname, paths, and request limits |
 
-Keycloak công bố database được hỗ trợ và các giới hạn đối với việc thay driver tích hợp. Không tự thay dependency bên trong bản phân phối chỉ để làm scanner hết cảnh báo nếu cách đó nằm ngoài cấu hình được hỗ trợ. [Keycloak — Supported databases and drivers](https://www.keycloak.org/server/db).
+Keycloak publishes supported databases and restrictions on swapping bundled drivers. Never manually replace internal distribution dependencies just to quiet scanner alerts if doing so falls outside supported configurations. [Keycloak — Supported databases and drivers](https://www.keycloak.org/server/db).
 
-Với provider của bên thứ ba, xác định ai cung cấp bản cập nhật và bằng chứng kiểm thử của phiên bản mục tiêu. Nếu chưa có bản tương thích, đó là một phụ thuộc cần quản lý, không phải chi tiết có thể bỏ qua khi rollout.
+For third-party providers, identify who supplies updates and test evidence for the target version. If no compatible version exists yet, treat it as a managed dependency rather than an ignorable rollout detail.
 
-## 7. Xây artifact một lần và đưa đúng artifact qua các môi trường
+## 7. Build Artifacts Once and Promote the Exact Artifact Across Environments
 
-Một quy trình artifact có thể là:
+An artifact pipeline can look like:
 
 ```text
-Nguồn Keycloak được duyệt + cấu hình build + provider/theme
-    → build có kiểm soát
-    → kiểm tra provenance/checksum và quét artifact cuối
-    → gắn digest, SBOM và kết quả kiểm thử
-    → môi trường thử
+Approved Keycloak source + build config + providers/themes
+    → controlled build
+    → verify provenance/checksums and scan final artifact
+    → attach digest, SBOM, and test results
+    → test environment
     → staging
-    → production bằng cùng artifact
+    → production using the exact same artifact
 ```
 
-Keycloak hỗ trợ tạo image tùy chỉnh và thực hiện bước build tối ưu hóa trong quá trình tạo image. Các provider cần được đưa vào đúng thời điểm của quy trình build. [Keycloak — Running in a container](https://www.keycloak.org/server/containers).
+Keycloak supports building custom images and running the optimized build step during image creation. Providers must be added at the right stage of the build pipeline. [Keycloak — Running in a container](https://www.keycloak.org/server/containers).
 
-Không build lại một artifact khác ở production rồi suy ra nó giống bản đã thử chỉ vì dùng cùng tag source. Base image, dependency tải từ mạng hoặc build options có thể đã thay đổi.
+Never rebuild a separate artifact for production and assume it matches what was tested just because the same source tag was used. Base images, fetched dependencies, or build options may have shifted.
 
-Các kiểm tra cần thiết gồm:
+Essential checks include:
 
-- Nguồn artifact đúng dự án hoặc nhà cung cấp đã chọn.
-- Checksum/digest khớp bản được duyệt; chữ ký/provenance được kiểm tra nếu có trong quy trình cung cấp.
-- Không có secret môi trường trong layer, log hoặc metadata build.
-- Build options, tính năng và provider đúng với deployment.
-- Image chạy bằng cơ chế entrypoint chuyển tín hiệu dừng đúng tới Keycloak.
-- Artifact cũ vẫn được lưu theo chính sách phục hồi và quyền truy cập phù hợp.
+- Artifact source matches the selected project or vendor.
+- Checksums/digests match approved builds; signatures/provenance verified if provided by the pipeline.
+- No environment secrets embedded in layers, build logs, or metadata.
+- Build options, features, and providers match the deployment.
+- Container entrypoint forwards stop signals cleanly to Keycloak.
+- Previous artifacts remain archived per recovery policy with proper access control.
 
-Không sửa nóng từng container đang chạy như phương án vá lâu dài. Việc đó tạo drift, khó tái lập và có thể bị mất ngay khi Pod được tạo lại.
+Never hot-patch running containers as a long-term patching strategy. That creates drift, hinders reproducibility, and disappears the moment a Pod recreates.
 
-## 8. Chuẩn bị dữ liệu phục hồi trước thay đổi schema
+## 8. Prepare Recovery Data Before Schema Changes
 
-Nâng Keycloak có thể thay đổi database schema khi phiên bản mới khởi động. Keycloak không hỗ trợ tự rollback các thay đổi database; khi cần quay lại bản trước trong tình huống schema đã thay đổi, phải có kế hoạch phục hồi installation và database tương ứng. [Keycloak — Preparing for an upgrade](https://www.keycloak.org/docs/latest/upgrading/).
+Upgrading Keycloak can modify the database schema when the new version starts. Keycloak does not support rolling back database changes automatically; returning to a prior version after schema migration requires a corresponding installation and database recovery plan. [Keycloak — Preparing for an upgrade](https://www.keycloak.org/docs/latest/upgrading/).
 
-Trước cửa sổ cập nhật, xác định:
+Before the update window, verify:
 
-| Hạng mục | Câu hỏi cần trả lời |
+| Item | Question to answer |
 |---|---|
-| Database backup | Có nhất quán, đầy đủ và khôi phục được bằng công cụ của database không? |
-| Artifact cũ | Có chính xác image/package, provider và theme đang chạy không? |
-| Cấu hình | Có revision và tham chiếu secret phù hợp thời điểm phục hồi không? |
-| Khóa/certificate/secret | Có nguồn cấp và quyền truy cập cần thiết khi phục hồi không? |
-| Thời gian phục hồi | Đã đo trong diễn tập thay vì chỉ ước lượng chưa? |
-| Dữ liệu phát sinh sau backup | Có chấp nhận mất dữ liệu trong khoảng đó và xử lý tiếp thế nào? |
+| Database backup | Is it consistent, complete, and restorable with database tools? |
+| Old artifact | Are the exact running image/package, providers, and themes preserved? |
+| Configuration | Are config revisions and secret references matched to restore time? |
+| Keys/certs/secrets | Are provisioning sources and access rights intact during restore? |
+| Recovery time | Measured in drills rather than merely estimated? |
+| Post-backup data | Is data loss in that window acceptable and how will it be reconciled? |
 
-Realm export có thể hữu ích cho một số mục đích, nhưng không nên thay cho backup database và kế hoạch phục hồi toàn hệ thống. Cần kiểm tra phạm vi dữ liệu được export, tính nhất quán và những trạng thái không được giữ lại.
+Realm exports can be useful for certain purposes, yet should not replace database backups and full-system recovery plans. Check exported data scope, consistency, and states not preserved.
 
-### Đổi lại image chưa chắc là rollback hợp lệ
+### Reverting the Image Alone Is Not Guaranteed Valid Rollback
 
-Nếu node mới đã migrate database, khởi động image cũ trên cùng database không phải thao tác an toàn mặc định. Kịch bản phục hồi cần khôi phục trạng thái tương thích, kiểm soát các node còn chạy và xác nhận không có hai nhóm instance ghi vào dữ liệu ngoài mô hình được hỗ trợ.
+If new nodes already migrated the database, starting the old image against the same database is not safe by default. Recovery scenarios must restore compatible state, control remaining running nodes, and confirm two version groups are not concurrently writing outside supported models.
 
-Phục hồi database về thời điểm cũ cũng có thể làm mất người dùng mới, đổi mật khẩu, cấu hình client hoặc thay đổi quyền sau thời điểm backup. Phải xác định RPO, quyết định dừng ghi nếu cần và cách xử lý dữ liệu phát sinh; không coi backup như một nút hoàn tác không có hệ quả.
+Restoring a database to an earlier point can also lose new users, password changes, client configs, or permission edits made after the backup. Define RPO, decide whether writes must pause, and plan reconciliation; never treat backups as consequence-free undo buttons.
 
-## 9. Chọn rolling hay recreate bằng bằng chứng tương thích
+## 9. Choose Rolling or Recreate Based on Compatibility Evidence
 
-Không phải mọi cập nhật Keycloak đều được chạy xen kẽ node cũ và mới. Khả năng rolling phụ thuộc phiên bản, cấu hình, provider, tính năng và đường nâng cấp.
+Not every Keycloak update supports mixing old and new nodes concurrently. Rolling capability depends on version, configuration, providers, features, and upgrade path.
 
-Tài liệu hiện hành có công cụ `update-compatibility` để sinh metadata ở deployment cũ và kiểm tra với deployment mới. Các phiên bản hỗ trợ rolling patch update vẫn có điều kiện riêng; cần dùng kết quả công cụ và tài liệu của đúng bản. [Keycloak — Checking update compatibility](https://www.keycloak.org/server/update-compatibility).
+Current documentation provides the `update-compatibility` tool to generate metadata from the old deployment and check it against the new deployment. Even versions supporting rolling patch updates have specific conditions; rely on tool output and documentation for the exact release. [Keycloak — Checking update compatibility](https://www.keycloak.org/server/update-compatibility).
 
-Ví dụ các lệnh ở hai artifact tương ứng:
+Example commands on the respective artifacts:
 
 ```bash
-# Chạy bằng phiên bản cũ với đủ cấu hình của deployment cũ.
+# Run on old version with full old deployment configuration.
 bin/kc.sh update-compatibility metadata --file=/secure/update/previous.json
 
-# Chạy bằng phiên bản mới với đủ cấu hình dự kiến của deployment mới.
+# Run on new version with full intended new deployment configuration.
 bin/kc.sh update-compatibility check --file=/secure/update/previous.json
 ```
 
-Lệnh cần đúng nguồn cấu hình, biến môi trường và build/runtime options liên quan. Thiếu cấu hình có thể làm kết quả không phản ánh deployment thực tế. Tùy artifact, lệnh cũng có thể tác động quy trình build nếu không dùng đúng chế độ tối ưu hóa; thực hiện trong môi trường công cụ được chuẩn bị cho việc kiểm tra.
+Commands require accurate config sources, environment variables, and build/runtime options. Missing settings can yield results not reflecting the real deployment. Depending on artifact, the command may also interact with build steps if not run in the right optimized mode; execute inside tooling environments prepared for verification.
 
-Không tự phân tích cấu trúc metadata nội bộ như một API ổn định. Dùng hợp đồng kết quả và exit code của công cụ theo tài liệu phiên bản; bảo vệ file metadata theo nội dung cấu hình mà nó có thể tiết lộ.
+Do not parse internal metadata structures as a stable API. Rely on the tool's output contract and exit codes per version docs; protect the metadata file appropriately as it may reveal configuration details.
 
-| Chiến lược | Khi nào cân nhắc? | Điều kiện cốt lõi |
+| Strategy | When to consider | Core conditions |
 |---|---|---|
-| Rolling | Thay đổi được hỗ trợ chạy xen kẽ | Đủ replica/dung lượng, readiness, drain và tương thích thực sự |
-| Recreate | Thay đổi không tương thích giữa node cũ/mới | Dừng toàn bộ node cũ trước khi khởi tạo deployment mới theo hướng dẫn |
-| Blue/green hoặc canary | Khi kiến trúc dữ liệu và giao thức cho phép | Không được suy ra an toàn chỉ từ việc tách Deployment hoặc hostname |
+| Rolling | Changes support mixed-version coexistence | Sufficient replicas/capacity, readiness, draining, and genuine compatibility |
+| Recreate | Incompatible changes between old/new nodes | Stop all old nodes before starting the new deployment per guide |
+| Blue/green or canary | When data architecture and protocols permit | Never infer safety solely from separate Deployments or hostnames |
 
-Một canary dùng chung database với bản cũ vẫn có thể migrate database hoặc thay trạng thái chung. Hai nhóm node ở hai Deployment không tự tách được rủi ro dữ liệu. Canary an toàn cần nằm trong mô hình được hỗ trợ, hoặc thử ở môi trường có dữ liệu biệt lập phù hợp.
+A canary sharing a database with the old version can still migrate the database or alter shared state. Two Deployment objects do not isolate data risk automatically. Safe canaries require supported models or isolated test data.
 
-### Khi dùng Operator
+### When Using the Operator
 
-Keycloak Operator có các chiến lược cập nhật và cơ chế kiểm tra tự động trong những phiên bản hỗ trợ. `Auto` có thể chọn rolling hoặc recreate dựa trên kết quả tương thích; ép chiến lược thủ công chuyển trách nhiệm quyết định sang người vận hành. Readiness của load balancer và graceful shutdown vẫn cần hoạt động đúng. [Keycloak Operator — Rolling updates](https://www.keycloak.org/operator/rolling-updates).
+The Keycloak Operator supports update strategies and automated compatibility checks in supported versions. `Auto` can choose rolling or recreate based on compatibility checks; forcing a strategy manually shifts that decision responsibility to operators. Load balancer readiness and graceful shutdown still must function properly. [Keycloak Operator — Rolling updates](https://www.keycloak.org/operator/rolling-updates).
 
-Không ép rolling chỉ để tránh cửa sổ downtime nếu bản nâng cấp không hỗ trợ chạy xen kẽ. Mục tiêu là giữ tính đúng của xác thực và dữ liệu, đồng thời giảm gián đoạn trong phạm vi kiến trúc cho phép.
+Never force rolling updates solely to avoid downtime if the upgrade does not support mixed nodes. The goal is preserving authentication and data correctness while minimizing disruption within architectural bounds.
 
-## 10. Bộ kiểm thử cần bám theo luồng danh tính đang dùng
+## 10. Test Suites Must Track Active Identity Flows
 
-Môi trường thử nên giống production ở những đặc điểm ảnh hưởng tương thích: database engine, proxy/TLS, feature, provider, cấu trúc realm và topology cần thiết. Dữ liệu thử phải được bảo vệ hoặc tổng hợp phù hợp; không sao chép secret và dữ liệu người dùng production một cách tùy tiện.
+Test environments should mirror production in compatibility-relevant traits: database engine, proxy/TLS, features, providers, realm structure, and needed topology. Test data must be protected or synthesized appropriately; never copy production secrets and user data casually.
 
-| Nhóm kiểm thử | Ví dụ cần kiểm tra |
+| Test group | Examples to verify |
 |---|---|
-| Đăng nhập OIDC | Authorization Code với cơ chế bảo vệ đang dùng, callback và trao đổi code |
-| Token | Issuer, audience, thuật toán, claim/role và validation ở API |
-| Phiên | Phiên đang tồn tại, refresh token, logout, timeout và offline access nếu dùng |
-| MFA/passwordless | OTP, WebAuthn/passkey hoặc luồng xác thực tăng cường đang triển khai |
-| Liên kết danh tính | Đăng nhập broker, token endpoint, UserInfo/JWKS và liên kết tài khoản |
-| SAML | Đăng nhập, chữ ký, metadata, logout và binding đang sử dụng |
-| User federation | LDAP bind, tìm kiếm, đồng bộ và quy tắc thuộc tính cần thiết |
-| Phân quyền | Realm/client role, group, composite và policy nghiệp vụ quan trọng |
-| Quản trị tự động | Tạo/cập nhật client hoặc user bằng các công cụ thực tế |
-| Vận hành | Health, metrics, log, backup, graceful shutdown và routing |
+| OIDC login | Authorization Code with active protections, callbacks, and code exchange |
+| Tokens | Issuer, audience, algorithms, claims/roles, and API validation |
+| Sessions | Existing sessions, refresh tokens, logout, timeouts, and offline access if used |
+| MFA / passwordless | OTP, WebAuthn/passkeys, or deployed step-up flows |
+| Identity brokering | Broker login, token endpoint, UserInfo/JWKS, and account linking |
+| SAML | Login, signatures, metadata, logout, and active bindings |
+| User federation | LDAP binds, searches, syncs, and required attribute rules |
+| Authorization | Realm/client roles, groups, composites, and critical business policies |
+| Admin automation | Creating/updating clients or users via real tooling |
+| Operations | Health, metrics, logs, backups, graceful shutdown, and routing |
 
-Không chỉ kiểm tra trang đăng nhập hoặc token mới. Bản cập nhật có thể tác động các phiên đã có, thao tác refresh, tài khoản đặc quyền hoặc một luồng SAML ít được dùng nhưng quan trọng.
+Do not test only the login page or newly minted tokens. Updates can affect existing sessions, refresh calls, privileged accounts, or rarely used yet critical SAML flows.
 
-### Kiểm thử thay đổi bảo mật có chủ đích
+### Test Intentional Security Behavior Changes
 
-Nếu advisory nói một giá trị đầu vào nay bị từ chối, kiểm tra cả giá trị bị từ chối và luồng hợp lệ. Khi một automation thiếu quyền theo chính sách mới, sửa mô hình quyền có chủ đích; không cấp quyền quản trị rộng để làm test xanh nhanh.
+If an advisory notes certain inputs are now rejected, test both rejected inputs and valid flows. If an automation job lacks permissions under tightened policies, fix the permission model intentionally rather than granting broad admin rights just to turn tests green.
 
-Không chạy mã khai thác từ nguồn không xác định trên production để “xác nhận đã vá”. Dùng phép thử phòng thủ hoặc tái hiện an toàn trong môi trường kiểm thử được quản trị và phù hợp advisory.
+Never run exploits from unverified sources against production to "confirm the patch." Use defensive checks or safe reproduction inside controlled test environments matching the advisory.
 
-### Kiểm thử dung lượng và thời gian
+### Capacity and Timing Tests
 
-Đo thời gian startup/migration, sử dụng tài nguyên, độ trễ cấp token, tỷ lệ lỗi và kết nối database. Với rolling, xác nhận cụm còn đủ dung lượng khi mất một node và thời gian ổn định giữa các bước.
+Measure startup/migration times, resource usage, token issuance latency, error rates, and database connections. For rolling updates, confirm the cluster retains enough capacity while one node is out and stabilizes between steps.
 
-Một thay đổi thuật toán, validation hoặc cache có thể làm chi phí xử lý khác trước. Dùng số liệu baseline để phân biệt thay đổi có chủ đích với suy giảm ngoài dự kiến.
+Changes in hashing, validation, or caching can shift processing costs. Use baseline metrics to distinguish intentional changes from unexpected regressions.
 
-## 11. Runbook triển khai cần có điểm dừng rõ
+## 11. Deployment Runbooks Need Clear Stop Conditions
 
-Một runbook có thể tổ chức theo các chặng:
+A runbook can be structured in stages:
 
-1. Xác nhận artifact, advisory, ma trận tương thích và kết quả kiểm thử.
-2. Kiểm tra baseline production, dung lượng và tình trạng các phụ thuộc.
-3. Hoàn thành backup và xác nhận điều kiện phục hồi.
-4. Kiểm soát các thay đổi đồng thời và thông báo phạm vi ảnh hưởng cần thiết.
-5. Áp dụng chiến lược rolling/recreate đã được xác định.
-6. Chờ readiness, kiểm tra luồng và theo dõi trước bước tiếp theo.
-7. Xác nhận toàn bộ instance đã chuyển phiên bản.
-8. Theo dõi sau cập nhật và đóng thay đổi bằng bằng chứng.
+1. Confirm artifact, advisories, compatibility matrix, and test results.
+2. Check production baseline, capacity, and dependency health.
+3. Complete backups and verify recovery readiness.
+4. Freeze concurrent changes and communicate expected impact scope.
+5. Execute the determined rolling/recreate strategy.
+6. Wait for readiness, verify flows, and monitor before proceeding.
+7. Confirm all instances moved to the target version.
+8. Monitor post-update and close the change with evidence.
 
-Các điểm dừng cần quy định trước, ví dụ:
+Define stop triggers upfront, for example:
 
-| Dấu hiệu | Quyết định có thể cần |
+| Signal | Potential decision needed |
 |---|---|
-| Migration lỗi hoặc vượt cửa sổ cho phép | Ngừng tiến trình triển khai tiếp, đánh giá trạng thái dữ liệu và phương án phục hồi |
-| Node mới chưa ready hoặc không vào cluster | Không tiếp tục thay node còn lại |
-| Luồng quan trọng thất bại | Dừng mở rộng rollout và điều tra theo bằng chứng |
-| Tỷ lệ lỗi/độ trễ vượt ngưỡng đã định | Giữ trạng thái hiện tại, giảm tải hoặc phục hồi theo runbook |
-| Không xác minh được backup cần thiết | Chưa bắt đầu bước có thể thay đổi dữ liệu không đảo ngược |
+| Migration error or exceeding time window | Halt further rollout; assess data state and recovery options |
+| New node fails readiness or fails to join cluster | Do not replace remaining nodes |
+| Critical flow fails | Stop rollout expansion and investigate with evidence |
+| Error rate / latency exceeds threshold | Hold current state, shed load, or restore per runbook |
+| Cannot verify required backup | Do not begin steps that can irreversibly alter data |
 
-Startup probe thành công chưa đủ để đưa traffic. Cần readiness và kiểm tra chức năng phù hợp. Khi rút node, load balancer phải ngừng gửi request mới và cho phép drain/graceful shutdown theo khả năng triển khai.
+A passing startup probe is insufficient for receiving traffic. Readiness and functional checks are required. When draining a node, load balancers must stop sending new requests and allow drain/graceful shutdown per deployment support.
 
-Không đồng thời thay schema database, topology mạng và chính sách token nếu không có lý do và phép thử cho tổ hợp đó. Giảm số thay đổi độc lập trong một đợt giúp xác định nguyên nhân và phạm vi phục hồi rõ hơn.
+Avoid changing database schemas, network topology, and token policies simultaneously unless justified and tested together. Reducing independent variables per rollout clarifies root causes and recovery scope.
 
-## 12. Quản lý cập nhật các phụ thuộc hạ tầng
+## 12. Managing Updates for Infrastructure Dependencies
 
-### Database và cache
+### Database and Cache
 
-Kiểm tra ma trận được hỗ trợ ở cả trước và sau thay đổi. Xác định liệu phải cập nhật một phụ thuộc trước Keycloak hay giữ phiên bản giao nhau để thực hiện từng bước.
+Verify supported matrices before and after changes. Determine whether a dependency must upgrade before Keycloak or holds an overlap window allowing stepped updates.
 
-Patch database có thể cần failover hoặc restart. Kiểm thử lại kết nối TLS, giới hạn pool và thời gian reconnect. Với cache/cluster, kiểm tra khả năng kết nối giữa các node, discovery và ảnh hưởng việc thay phiên bản hoặc policy mạng.
+Database patches may involve failovers or restarts. Re-test TLS connections, pool limits, and reconnect times. For caches/clusters, verify inter-node connectivity, discovery, and effects of version or network policy changes.
 
-### Proxy, DNS và certificate
+### Proxies, DNS, and Certificates
 
-Một bản cập nhật ingress có thể đổi cách xử lý forwarded headers, source IP, timeout hoặc rewrite. CA bundle mới có thể loại một CA cũ; certificate mới có thể thiếu SAN mà collector hoặc backend đang dùng.
+An ingress update can alter forwarded-header handling, source IPs, timeouts, or rewrites. A new CA bundle might drop an old CA; a new certificate might omit SANs used by collectors or backends.
 
-Kiểm thử lại discovery URL, issuer, callback, origin, backend TLS và đường management. Với DNS, xem xét cache, TTL, failover và các allowlist egress phụ thuộc hostname.
+Re-test discovery URLs, issuer, callbacks, origins, backend TLS, and management paths. For DNS, review caching, TTLs, failover, and hostname-based egress allowlists.
 
-### Hệ điều hành và node
+### OS and Nodes
 
-Thay node có thể làm mất instance, thay địa chỉ nguồn hoặc tạo thời gian ngừng Pod. Kế hoạch bảo trì cần giữ dung lượng và phân bố phù hợp, cùng chính sách disruption và drain của nền tảng.
+Node maintenance can evict instances, shift source IPs, or cause Pod downtime. Maintenance plans need sufficient capacity and distribution alongside platform disruption budgets and drain policies.
 
-Không coi update node hoàn thành là update mọi container, hoặc ngược lại. Hai lớp có inventory và bằng chứng riêng.
+Never assume a completed node update means every container updated, or vice versa. The two layers have separate inventories and evidence.
 
-### Certificate, secret và hệ thống liên kết
+### Certificates, Secrets, and Federated Systems
 
-Gia hạn certificate hoặc xoay secret là thay đổi có thể ảnh hưởng kết nối dù không đổi binary. Ghi thời điểm có hiệu lực, thời gian chồng lấn, cách đọc lại và nguồn cấp cho từng instance.
+Certificate renewals or secret rotations can affect connectivity even without changing binaries. Record effective times, overlap windows, reload mechanisms, and provisioning sources for each instance.
 
-Phối hợp lịch cập nhật với LDAP, SMTP và IdP ngoài. Kiểm tra yêu cầu TLS/giao thức mới của nhà cung cấp bằng môi trường thử hoặc phương án xác minh đã thống nhất, không chờ đến lần đăng nhập lỗi đầu tiên.
+Coordinate update schedules with LDAP, SMTP, and external IdPs. Test new vendor TLS/protocol requirements in staging or via agreed verification methods instead of waiting for the first failed user login.
 
-## 13. Khi cần vá khẩn nhưng còn phụ thuộc chưa sẵn sàng
+## 13. When Urgent Patching Meets Unready Dependencies
 
-Một cập nhật khẩn vẫn cần artifact cụ thể, người chịu trách nhiệm, tập kiểm thử tập trung và phương án phục hồi. Có thể rút ngắn đường đi, nhưng không bỏ qua việc xác định trạng thái database hoặc khả năng chạy xen kẽ.
+An emergency update still needs an exact artifact, an accountable owner, focused tests, and a recovery plan. Steps may be streamlined, yet never skip checking database state or mixed-version compatibility.
 
-Biện pháp giảm thiểu tạm thời có thể gồm giới hạn đường truy cập, tắt chức năng không thiết yếu được advisory xác định, hạn chế người được sửa cấu hình hoặc thu hẹp egress. Hiệu quả phải gắn với đường ảnh hưởng thực tế.
+Temporary mitigations can include restricting access paths, disabling non-essential features named in the advisory, limiting configuration editors, or tightening egress. Effectiveness must match the real exploit path.
 
-Không giảm bảo vệ nền tảng để bù lỗi tương thích: tắt xác minh TLS, bỏ kiểm tra audience/chữ ký, mở toàn bộ proxy trust hoặc cấp quyền admin rộng có thể tạo rủi ro mới lớn hơn.
+Never lower baseline defenses to mask compatibility bugs: disabling TLS verification, skipping audience/signature checks, opening proxy trust globally, or granting broad admin privileges can introduce worse risks.
 
-Nếu phải chấp nhận trì hoãn, ghi rõ:
+If deferring an update is unavoidable, document:
 
-- Lý do chưa thể cập nhật và phụ thuộc đang chặn.
-- Phạm vi ảnh hưởng cùng đánh giá mức phơi bày.
-- Biện pháp tạm thời và bằng chứng kiểm chứng.
-- Chủ sở hữu, thời hạn và điều kiện kết thúc ngoại lệ.
-- Cách giám sát khi điều kiện ảnh hưởng thay đổi.
+- Why the update cannot proceed yet and which dependency blocks it.
+- Impact scope and exposure assessment.
+- Temporary mitigations and verification evidence.
+- Owner, expiration date, and criteria to end the exception.
+- Monitoring for shifts in exposure conditions.
 
-Ngoại lệ cần được xem xét lại khi mở thêm endpoint, bật feature hoặc thay quyền quản trị. Điều từng làm giảm rủi ro có thể không còn đúng sau một thay đổi khác.
+Exceptions must be re-evaluated whenever opening endpoints, enabling features, or changing admin rights. What previously mitigated risk may fail after another change.
 
-## 14. Xác nhận hoàn thành bằng trạng thái đang chạy
+## 14. Confirm Completion Using Running State
 
-Sau rollout, đối chiếu inventory thực tế với artifact mục tiêu trên mọi instance, replica dự phòng và môi trường có liên quan. Kiểm tra registry, manifest và tiến trình để tránh việc một node cũ được scheduler tạo lại từ cấu hình chưa cập nhật.
+Post-rollout, reconcile actual inventory against the target artifact across all instances, standby replicas, and relevant environments. Inspect registries, manifests, and running processes to ensure schedulers do not recreate an old node from stale configs.
 
-Bằng chứng hoàn thành nên gồm:
+Completion evidence should include:
 
-| Bằng chứng | Mục đích |
+| Evidence | Purpose |
 |---|---|
-| Digest/checksum và revision triển khai | Biết chính xác artifact đã chạy |
-| Danh sách instance/phiên bản thực tế | Xác nhận không còn node cũ ngoài dự kiến |
-| Kết quả kiểm thử sau rollout | Xác nhận luồng quan trọng còn hoạt động |
-| Baseline và số liệu sau thay đổi | Phát hiện suy giảm hoặc lỗi tăng |
-| Kết quả quét artifact mới | Xác nhận bản vá hoặc trạng thái finding được cập nhật |
-| Log migration/rollout và quyết định ngoại lệ | Có căn cứ điều tra và audit |
-| Thời hạn giữ backup/artifact cũ | Phục hồi trong phạm vi cần thiết và quản lý dữ liệu |
+| Digest/checksum and deployment revision | Know the exact running artifact |
+| Actual instance/version list | Confirm no unexpected legacy nodes remain |
+| Post-rollout test results | Confirm critical flows stay operational |
+| Baseline vs. post-change telemetry | Spot regressions or rising errors |
+| Scan results on new artifact | Confirm patch or updated finding status |
+| Migration/rollout logs and exception decisions | Grounds for investigation and auditing |
+| Retention window for old backups/artifacts | Scoped recovery and data governance |
 
-Không chỉ nhìn finding biến mất khỏi dashboard. Có thể scanner chưa chạy lại, target không còn được thu thập hoặc finding bị suppress. Cần biết thay đổi nào đã sửa lỗi và artifact nào chứa thay đổi đó.
+Do not rely solely on a finding vanishing from a dashboard. The scanner might not have re-run, the target might no longer be collected, or the finding might have been suppressed. Know which change fixed the flaw and which artifact contains it.
 
-Thời gian theo dõi phải bao phủ những luồng có chu kỳ khác nhau: refresh token, phiên dài, tác vụ đồng bộ, rotation hoặc tích hợp ít dùng. Chọn khoảng theo dõi dựa trên chức năng thực tế thay vì kết luận ngay sau một lần đăng nhập thành công.
+Monitoring windows must span different cycle lengths: refresh tokens, long sessions, sync jobs, rotations, or infrequent integrations. Base observation windows on actual functionality rather than concluding immediately after one successful login.
 
-## 15. Duy trì quy trình cập nhật lâu dài
+## 15. Sustaining Long-Term Update Operations
 
-Một chương trình cập nhật có thể quản lý bằng các chỉ số như:
+An update program can be managed using metrics such as:
 
-- Thời gian từ khi nhận advisory đến khi xác định phạm vi ảnh hưởng.
-- Thời gian triển khai bản sửa theo từng mức ưu tiên nội bộ.
-- Số deployment/instance còn artifact ngoài baseline.
-- Số ngoại lệ quá hạn và thành phần sắp hết hỗ trợ.
-- Tỷ lệ triển khai thành công và thời gian phục hồi đã diễn tập.
-- Tỷ lệ artifact có inventory, nguồn cung cấp và bằng chứng kiểm thử đầy đủ.
+- Time from receiving an advisory to determining impact scope.
+- Time to deploy fixes by internal priority tier.
+- Number of deployments/instances still running non-baseline artifacts.
+- Number of overdue exceptions and components nearing end-of-support.
+- Deployment success rate and drill-verified recovery times.
+- Percentage of artifacts with complete inventories, provenance, and test evidence.
 
-Các chỉ số cần hỗ trợ xử lý tồn đọng, không khuyến khích đóng finding thiếu bằng chứng. Định kỳ diễn tập nâng cấp và phục hồi trên môi trường đại diện để quy trình không chỉ tồn tại trên tài liệu.
+Metrics should drive backlog burn-down, not encourage closing findings without proof. Periodically rehearse upgrades and restores in representative environments so procedures do not exist only on paper.
 
-Quản lý cập nhật bảo mật hiệu quả là một vòng lặp: biết mình đang chạy gì, xác định cần thay gì, thử tổ hợp tương thích, triển khai bằng runbook và xác nhận kết quả trên từng instance. Khi Keycloak và các phụ thuộc được quản lý trong cùng bức tranh, nền tảng danh tính có thể nhận bản vá đều đặn mà vẫn giữ tính đúng của đăng nhập, phân quyền và dữ liệu.
+Effective security update management is a loop: know what you run, determine what must change, test compatible combinations, deploy via runbooks, and verify across every instance. When Keycloak and its dependencies are managed as one picture, the identity platform can absorb patches steadily while preserving correctness across logins, authorization, and data.

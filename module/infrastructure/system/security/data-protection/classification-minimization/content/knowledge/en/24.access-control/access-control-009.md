@@ -1,40 +1,40 @@
-# Access revoke: Thu hồi quyền truy cập dữ liệu theo mục đích, nhãn và vòng đời
+# Access revoke: Revoking data access permissions by purpose, label, and lifecycle
 
-> **Chương:** Access control  
-> **Chủ đề:** Access revoke  
-> **Phạm vi học tập:** Trong mô-đun SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION, thu hồi quyền truy cập phải đi cùng kiểm kê dữ liệu, phân loại nhạy cảm, giới hạn thu thập và chia sẻ, masking, retention, xóa và bảo vệ các bản sao trong log, backup, file export và môi trường kiểm thử.
+> **Chapter:** Access control  
+> **Topic:** Access revoke  
+> **Learning scope:** Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, access revocation must operate alongside data inventory, sensitivity classification, collection and sharing limits, masking, retention, deletion, and protecting copies in logs, backups, file exports, and test environments.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **access revoke** và phân biệt **thu hồi grant, role, quan hệ nghiệp vụ, session, token, API key, quyền tải file**, với **xóa dữ liệu, ngừng xử lý cho một mục đích hoặc hết retention**.
-2. Xác định **ai bị thu hồi quyền gì, đối với tài sản nào, từ thời điểm nào, qua những đường truy cập nào**; tránh dùng một cờ disabled chung cho mọi tình huống.
-3. Kết hợp **RBAC, ABAC, ReBAC**, phân loại dữ liệu và purpose/recipient để quyết định quyền hiệu lực, bao gồm quyền theo nhiệm vụ, tenant và thời gian.
-4. Thiết kế **PDP/PEP**, nguồn sự thật cho grant, versioning, cache invalidation và cơ chế reauthorization nhằm ngăn quyền cũ được dùng lại.
-5. Phân tích giới hạn của **JWT tự chứa, refresh token, cookie session, API key, signed URL, OAuth token**, cũng như khả năng thu hồi đối với file/đường tải đã phát hành.
-6. Thực hiện revoke nhất quán trên **API, database, hàng đợi, job bất đồng bộ, event, stream, search, object storage, BI, provider bên ngoài và thiết bị offline**.
-7. Thiết kế **truy vết/audit tối thiểu, xử lý sự cố, quyền khẩn cấp có kiểm soát, SLA hiệu lực thu hồi và xác minh theo từng đường truy cập**.
-8. Áp dụng pseudo policy-as-code, SQL, Java/Spring Security minh họa, bộ kiểm thử và tình huống thực hành trong hệ thống xử lý dữ liệu nhạy cảm.
+1. Explain **access revoke** and distinguish **revoking grants, roles, business relationships, sessions, tokens, API keys, and file download rights** from **deleting data, stopping processing for a purpose, or retention expiration**.
+2. Determine **whose permissions are revoked, for which actions, on which assets, effective from when, and across which access paths**, avoiding a single generic `disabled` flag for every situation.
+3. Combine **RBAC, ABAC, ReBAC**, data classification, and purpose/recipient checks to resolve effective permissions, including task-, tenant-, and time-scoped rights.
+4. Design **PDP/PEP**, authoritative grant sources, versioning, cache invalidation, and reauthorization mechanisms to block reuse of stale permissions.
+5. Analyze limitations of **self-contained JWTs, refresh tokens, session cookies, API keys, signed URLs, and OAuth tokens**, as well as revocation feasibility for already-issued files/download links.
+6. Execute consistent revocations across **APIs, databases, queues, async jobs, events, streams, search, object storage, BI, external providers, and offline devices**.
+7. Design **minimal auditing, incident response, controlled emergency access, revocation SLAs, and per-path verification**.
+8. Apply illustrative policy-as-code pseudocode, SQL, Java/Spring Security snippets, test suites, and hands-on scenarios in sensitive-data systems.
 
-## 1. Access revoke là gì?
+## 1. What is access revoke?
 
-**Access revoke** là hành động **chấm dứt hoặc thu hẹp khả năng một chủ thể thực hiện một thao tác trên tài nguyên** khi quyền, điều kiện hoặc mục đích không còn hợp lệ. Chủ thể có thể là **người dùng, nhóm, service account, ứng dụng, nhà cung cấp hoặc bên nhận dữ liệu**. Tài nguyên có thể là **bản ghi, field, API, file, thư mục, bucket object, báo cáo, dataset, tài liệu, khóa truy cập hoặc một workflow**.
+**Access revoke** is the action of **terminating or narrowing a subject’s ability to perform an operation on a resource** when permissions, conditions, or purposes are no longer valid. Subjects can be **users, groups, service accounts, applications, providers, or data recipients**. Resources can be **records, fields, APIs, files, folders, storage objects, reports, datasets, documents, access keys, or workflows**.
 
-Ví dụ:
+Examples:
 
-- Nhân viên chăm sóc khách hàng không còn được phân công case: thu hồi quyền đọc hồ sơ case và các trường liên quan.
-- Đối tác giao hàng đã hoàn tất chuyến: ngừng quyền tra cứu raw địa chỉ và số liên hệ của chuyến đó.
-- Nhân viên nghỉ việc: vô hiệu hóa các phiên tương ứng và quyền nghiệp vụ còn hiệu lực theo quy trình.
-- Một API key bị lộ: vô hiệu hóa key và ngăn cấp các phiên hoặc yêu cầu mới dựa vào key cũ.
-- Một file xuất chỉ dành cho nhóm đã duyệt: thu hồi quyền tải qua ứng dụng hoặc đường phân phối được kiểm soát.
-- Một quyền **break-glass** hết hiệu lực: quay về scope thông thường và review các truy cập đã thực hiện.
+- A customer support agent is unassigned from a case: revoke read permissions on the case record and associated fields.
+- A delivery partner completes a trip: stop lookups of raw delivery addresses and contact numbers for that trip.
+- An employee leaves the company: disable corresponding sessions and active business permissions per workflow.
+- An API key leaks: invalidate the key and block issuing new sessions or requests based on the old key.
+- An exported file meant only for an approved group: revoke download rights via the app or controlled distribution path.
+- A **break-glass** permission expires: return to normal scope and review actions taken.
 
-**Revoke phải được hiểu tại điểm thực thi**, không chỉ là sửa một dòng trong bảng user_role. Nếu quyền cũ vẫn được cache, token còn được chấp nhận, worker đang chạy hoặc object đã công khai, kết quả thực tế có thể chưa đáp ứng mong đợi.
+**Revocation must be understood at enforcement points**, not merely editing a row in a `user_role` table. If stale permissions remain cached, tokens stay accepted, workers stay running, or objects remain public, actual behavior may fall short of expectations.
 
-### 1.1. Từ quyền cấu hình đến quyền hiệu lực
+### 1.1. From configured permissions to effective permissions
 
-Một actor có thể được quyền nhờ nhiều nguồn:
+An actor can obtain rights from multiple sources:
 
 ~~~text
 Direct grant
@@ -50,108 +50,108 @@ Direct grant
        -> Effective permissions at enforcement points
 ~~~
 
-**Thu hồi một nguồn cấp quyền** không luôn đồng nghĩa hết quyền hiệu lực. Nếu user mất quyền trực tiếp nhưng vẫn thuộc nhóm có quyền tương đương, một đường truy cập có thể tiếp tục hợp lệ. Vì vậy cần đánh giá **toàn bộ các đường dẫn quyền (entitlement paths)** chứ không chỉ một bảng.
+**Revoking one permission source** does not always end effective permissions. If a user loses a direct grant yet remains in a group with equivalent rights, an access path may stay open. Evaluate **all entitlement paths**, not just one table.
 
-## 2. Revoke khác xóa, sửa, giữ và thu hồi mục đích như thế nào?
+## 2. How revocation differs from deletion, correction, retention, and purpose withdrawal
 
-| Hoạt động | Tác động chính | Điều chưa tự giải quyết |
+| Activity | Primary effect | What it does not resolve alone |
 | --- | --- | --- |
-| **Revoke permission** | Chặn thao tác mới của một actor/scope | Dữ liệu nguồn và bản sao vẫn có thể tồn tại |
-| **Disable account** | Ngăn danh tính đăng nhập hoặc thực hiện thao tác tùy hệ thống | Token, key, phiên, ứng dụng khác có thể còn |
-| **Terminate session** | Kết thúc một hoặc nhiều phiên | File đã tải, credential khác chưa bị ảnh hưởng |
-| **Revoke token** | Không còn chấp nhận token theo cơ chế triển khai | Token tại resource server offline có thể chưa bị kiểm tra |
-| **Revoke file share** | Chặn truy cập mới qua kênh chia sẻ được quản lý | Bản file đã tải/copy không tự biến mất |
-| **Restrict processing** | Giới hạn dùng dữ liệu cho mục đích hoặc thao tác cụ thể | Có thể vẫn cần giữ theo retention |
-| **Rectify inaccurate data** | Sửa thông tin sai, giữ tính chính xác | Quyền truy cập của actor không tự đổi |
-| **Delete data** | Xử lý loại dữ liệu khỏi phạm vi/kho được xác định | Không tự vô hiệu hóa mọi credential/quyền |
-| **Retention expiry** | Đến mốc disposition theo lịch | Phải xét exceptions và bản sao |
-| **Preservation hold** | Giữ đúng dữ liệu có nghĩa vụ bảo toàn | Không tự trao quyền dùng/chia sẻ dữ liệu |
+| **Revoke permission** | Blocks new operations by an actor/scope | Source data and copies can still exist |
+| **Disable account** | Prevents identity from logging in or acting depending on system | Tokens, keys, sessions, other apps may remain |
+| **Terminate session** | Ends one or more sessions | Downloaded files and other credentials unaffected |
+| **Revoke token** | Stops accepting token per implementation | Offline resource servers may not re-check |
+| **Revoke file share** | Blocks new access via managed sharing channel | Previously downloaded/copied files do not vanish |
+| **Restrict processing** | Limits using data for specific purposes or actions | Data may still require retention |
+| **Rectify inaccurate data** | Fixes wrong values, preserving accuracy | Actor’s access permissions do not automatically change |
+| **Delete data** | Removes data types from defined scope/stores | Does not automatically invalidate all credentials/rights |
+| **Retention expiry** | Reaches scheduled disposition milestone | Must evaluate exceptions and copies |
+| **Preservation hold** | Retains exact data under preservation duty | Does not grant permission to use/share the data |
 
-**Một tài liệu phải được lưu vì nghĩa vụ đã xác minh vẫn có thể bị thu hồi quyền xem của nhân viên vận hành.** Ngược lại, dữ liệu bị xóa khỏi một kho không tự ngăn actor dùng credential còn hiệu lực để lấy dữ liệu khác.
+**A document retained due to verified obligations can still have operational staff read permissions revoked.** Conversely, deleting data from one store does not prevent an actor from using an active credential to access other data.
 
-### 2.1. Quyền không thể thu hồi các dữ liệu đã biết
+### 2.1. Permissions cannot retract already-known data
 
-Revoke **không thể làm người đã nhìn thấy thông tin quên nội dung**, không tự thu hồi ảnh chụp màn hình, dữ liệu đã sao chép vào clipboard hoặc CSV đã tải. Cần tách hai loại kết quả:
+Revocation **cannot make someone who already saw information forget it**, nor retract screenshots, clipboard copies, or downloaded CSVs. Separate two outcomes:
 
-- **Control of future access:** ngăn truy cập hoặc phát hành mới qua những điểm hệ thống kiểm soát.
-- **Control of existing copies:** xử lý theo retention, hợp đồng, quản trị thiết bị, thông báo cho recipient và khả năng xóa/thay đổi bản sao thực tế.
+- **Control of future access:** preventing new accesses or releases across controlled system points.
+- **Control of existing copies:** handling via retention, contracts, device management, recipient notifications, and practical deletion/update of copies.
 
-Không tuyên bố “revoke thành công nghĩa là mọi bản sao đã xóa”.
+Never claim “revocation succeeded, meaning all copies are deleted.”
 
-## 3. Xác định chính xác đối tượng và scope của revoke
+## 3. Defining exact revocation targets and scope
 
-Một lệnh **revoke(userId)** thường quá mơ hồ. Nên mô tả:
+A bare `revoke(userId)` command is usually too vague. Specify:
 
-| Chiều | Câu hỏi cần trả lời | Ví dụ |
+| Dimension | Question to answer | Example |
 | --- | --- | --- |
-| Actor | Ai bị ảnh hưởng? | userRef, serviceRef, partnerRef |
-| Action | Thu hồi thao tác nào? | read_raw, export, download, share_external |
-| Resource | Tài sản/bản ghi nào? | Case A, file version 3, tenant X |
-| Field/precision | Mọi field hay chỉ raw data? | Chặn phone raw, vẫn được xem status |
-| Purpose | Mục đích nào hết hiệu lực? | active_delivery |
-| Relationship | Assignment/delegation nào kết thúc? | courier–shipment |
-| Validity | Bắt đầu hiệu lực từ lúc nào? | thời điểm case được đóng |
-| Grant path | Quyền có qua role, group hay grant khác không? | group Support, direct document share |
-| Credentials | Phiên/token/key nào có thể còn sử dụng? | access token, download URL |
-| Propagation | Những PEP/consumer nào cần áp quyết định? | API, worker, object store |
-| Risk | Dữ liệu và tác hại ở mức nào? | nhãn Restricted, file nhận dạng |
-| Evidence | Xác minh gì và giới hạn ra sao? | decisionRef, status per target |
+| Actor | Who is affected? | `userRef`, `serviceRef`, `partnerRef` |
+| Action | Which operations are revoked? | `read_raw`, `export`, `download`, `share_external` |
+| Resource | Which asset/record? | Case A, file version 3, tenant X |
+| Field/precision | All fields or raw data only? | Block raw phone, keep status readable |
+| Purpose | Which purpose ended? | `active_delivery` |
+| Relationship | Which assignment/delegation ended? | `courier–shipment` |
+| Validity | Effective from when? | Timestamp case closed |
+| Grant path | Via role, group, or another grant? | Support group, direct document share |
+| Credentials | Which sessions/tokens/keys remain usable? | Access tokens, download URLs |
+| Propagation | Which PEPs/consumers must apply it? | APIs, workers, object stores |
+| Risk | What data and harm level? | Restricted label, identity files |
+| Evidence | What is verified and what limits remain? | `decisionRef`, status per target |
 
-### 3.1. Thu hồi một action không nhất thiết thu hồi toàn bộ profile
+### 3.1. Revoking one action need not revoke the entire profile
 
-Một nhân viên có thể không còn **read_raw_phone**, nhưng vẫn được **read_order_status** cho case khác. Xóa cả tài khoản khi chỉ cần thu hồi một assignment có thể làm gián đoạn công việc hợp lệ; ngược lại, thu hồi đúng một field nhưng bỏ quên quyền **export_all** có thể không giải quyết rủi ro.
+An employee may lose `read_raw_phone` while retaining `read_order_status` for other cases. Deleting the whole account when only one assignment should end disrupts valid work; conversely, revoking a single field while overlooking `export_all` leaves the risk open.
 
-### 3.2. Scope phải lấy từ nguồn tin cậy
+### 3.2. Scope must come from trusted sources
 
-Không tin input kiểu **tenantId, role=ADMIN, revokeApproved=true, owner=true** do client tự khai. Server phải xác minh:
+Never trust client-supplied inputs like `tenantId`, `role=ADMIN`, `revokeApproved=true`, or `owner=true`. The server must verify:
 
-- actor khởi tạo lệnh có thẩm quyền;
-- target thực sự thuộc tenant/resource được phép quản lý;
-- quyền hiện tại tồn tại từ nguồn nào;
-- lệnh có xóa nhầm grant của người hoặc trường hợp khác không;
-- có yêu cầu bảo toàn hoặc tình huống khẩn cấp cần xử lý riêng không.
+- The initiating actor holds revocation authority.
+- The target genuinely belongs to the manageable tenant/resource.
+- Which sources currently grant the permission.
+- Whether the command accidentally removes another person’s or case’s grant.
+- Whether preservation holds or emergency situations require special handling.
 
-## 4. Tại sao thu hồi quyền thuộc data minimization?
+## 4. Why access revocation belongs to data minimization
 
-**Data minimization** không chỉ hạn chế số trường được thu mà còn giới hạn **số người, thời điểm và mục đích được tiếp cận dữ liệu**. Một field nhạy cảm vẫn tồn tại hợp lệ trong kho nguồn nhưng không phải mọi vai trò đều cần đọc suốt vòng đời.
+**Data minimization** limits not only which fields are collected, but also **how many people, for how long, and for what purposes data remains accessible**. A sensitive field may validly reside in the source store without every role needing to read it throughout its lifecycle.
 
-Ví dụ:
+Example:
 
-1. Khi giao hàng, shipper được giao cần vị trí giao phù hợp.
-2. Khi giao xong, quyền xem raw địa chỉ của shipper hết hiệu lực.
-3. Hồ sơ chứng từ có thể được giữ riêng nếu có căn cứ retention.
-4. Analytics chỉ cần số liệu vùng, không được giữ quyền truy cập raw contact.
-5. Nếu mở lại vụ việc, phải phát sinh **quyền mới theo đúng case**, không tự phục hồi mọi quyền cũ.
+1. During delivery, the assigned courier needs the appropriate delivery location.
+2. Once delivered, the courier’s permission to view the raw address ends.
+3. Delivery records may be retained separately if valid retention grounds exist.
+4. Analytics needs only regional counts, never retaining raw contact reads.
+5. If a case reopens, a **new case-scoped permission** must be issued rather than reviving all old rights automatically.
 
-**Thu hồi kịp thời** giúp giảm tổng số cơ hội dữ liệu bị sử dụng ngoài nhu cầu, dù storage vẫn lưu bản cần thiết.
+**Timely revocation** reduces total opportunities for out-of-need data use even while storage retains necessary records.
 
-### 4.1. Phân loại dữ liệu thay đổi mức kiểm soát
+### 4.1. Data classification adjusts control strength
 
-| Nhóm dữ liệu/luồng | Ví dụ kiểm soát revoke |
+| Data/flow group | Example revocation controls |
 | --- | --- |
-| Public đúng nghĩa đã đánh giá | Chủ yếu điều khiển tài sản/chức năng còn chịu giới hạn khác |
-| Internal | Revoke role/group khi đổi nhiệm vụ |
-| Confidential contact | Revoke theo assignment, purpose, recipient và thời gian |
-| Restricted identity/health document | Thu hồi quyền raw, phiên, đường tải và viewer; kiểm chứng sâu |
-| Credentials/secrets | Vô hiệu hóa/rotate và ngăn sử dụng trên mọi đường liên quan |
-| File phi cấu trúc | Thu hồi object/share/download; bảo vệ bản raw và metadata |
-| Dữ liệu chưa phân loại | Không mặc định Public hoặc cho truy cập rộng |
+| Truly assessed Public data | Primarily asset/functional controls subject to other limits |
+| Internal | Revoke roles/groups upon duty change |
+| Confidential contact | Revoke by assignment, purpose, recipient, and time |
+| Restricted identity/health documents | Revoke raw rights, sessions, download paths, and viewers; verify deeply |
+| Credentials/secrets | Disable/rotate and block usage across all related paths |
+| Unstructured files | Revoke object/share/download; protect raw data and metadata |
+| Unclassified data | Never default to Public or broad access |
 
-Taxonomy và chính sách cụ thể do tổ chức xác định; **classification không thay thế need-to-know, purpose và relationship**.
+Taxonomies and concrete policies are set by the organization; **classification does not replace need-to-know, purpose, and relationships**.
 
-## 5. Mô hình quyền: RBAC, ABAC và ReBAC
+## 5. Permission models: RBAC, ABAC, and ReBAC
 
 ### 5.1. RBAC — Role-based access control
 
-RBAC gắn permission với role. Khi nhân viên rời nhóm, có thể thu hồi role tương ứng. Nhưng actor có thể có cùng permission từ role khác, group cha hoặc một grant trực tiếp.
+RBAC binds permissions to roles. When an employee leaves a team, the corresponding role can be revoked. Yet the actor may hold the same permission via another role, parent group, or direct grant.
 
-**Lỗi thường gặp:** xóa membership ở UI nhưng ứng dụng vẫn dùng cache role không hết hạn hoặc resource server không kiểm tra lại effective permission.
+**Common mistake:** removing membership in the UI while the app keeps an unexpired role cache or resource servers skip re-checking effective permissions.
 
 ### 5.2. ABAC — Attribute-based access control
 
-ABAC xét thuộc tính actor, resource, môi trường và hoạt động: **tenant, nhãn, purpose, workflow_state, time, trusted_device**.
+ABAC evaluates actor, resource, environment, and activity attributes: **tenant, label, purpose, `workflow_state`, time, `trusted_device`**.
 
-Ví dụ rule tham khảo:
+Reference rule example:
 
 ~~~text
 ALLOW read_sensitive_contact
@@ -164,51 +164,51 @@ AND actor.assigned_shipment == resource.shipment_ref
 AND label/field policy permits raw access
 ~~~
 
-Khi shipment chuyển **COMPLETED**, điều kiện mất hiệu lực nên quyền truy cập mới bị từ chối, kể cả khi role Courier chưa đổi.
+When the shipment transitions to `COMPLETED`, the condition fails and new accesses are denied, even if the Courier role itself did not change.
 
 ### 5.3. ReBAC — Relationship-based access control
 
-ReBAC thể hiện quan hệ **user assigned_to case**, **partner handles shipment**, **delegate can_read document**. Thu hồi một cạnh quan hệ có thể thu hẹp đúng scope hơn thu hồi cả role.
+ReBAC models edges like **user `assigned_to` case**, **partner `handles` shipment**, **delegate `can_read` document**. Revoking one relationship edge narrows scope much more accurately than revoking an entire role.
 
-### 5.4. Kết hợp ba cách
+### 5.4. Combining all three
 
-| Nguồn điều kiện | Trả lời | Điều có thể phải revoke |
+| Condition source | Question answered | What may need revocation |
 | --- | --- | --- |
-| RBAC | Vai trò được phép thực hiện loại action nào? | role/group membership |
-| ABAC | Ngữ cảnh và điều kiện hiện còn đúng không? | validity, purpose, state, policy attribute |
-| ReBAC | Actor có quan hệ với record/case hiện tại không? | assignment, delegation, share edge |
-| Field policy | Có quyền đọc loại field/độ chính xác nào? | raw_sensitive_access |
-| Consent/processing policy | Mục đích sử dụng này còn được phép theo điều kiện áp dụng không? | purpose-specific entitlement |
-| Session/token policy | Danh tính đã xác thực có còn hiệu lực không? | session, refresh token, API key |
+| RBAC | Which action types may the role perform? | Role/group membership |
+| ABAC | Do current context and conditions still hold? | Validity, purpose, state, policy attributes |
+| ReBAC | Does the actor still relate to the current record/case? | Assignments, delegations, share edges |
+| Field policy | Which field types/precisions are readable? | `raw_sensitive_access` |
+| Consent/processing policy | Is this processing purpose still permitted under applicable conditions? | Purpose-specific entitlements |
+| Session/token policy | Is the authenticated identity still valid? | Sessions, refresh tokens, API keys |
 
-Một thiết kế đáng tin tính **effective access** sau khi tất cả điều kiện còn hiệu lực được xem xét, không coi một vai trò rộng là quyền vĩnh viễn.
+A reliable design computes **effective access** after evaluating all active conditions, never treating a broad role as eternal permission.
 
-## 6. Sự kiện nào thường phải kích hoạt revoke?
+## 6. Which events typically trigger revocation?
 
-- Nhân viên nghỉ việc, bị tạm ngừng hoặc chuyển bộ phận.
-- Người dùng bị xóa khỏi nhóm có quyền.
-- Case, chuyến giao, ticket hoặc dự án kết thúc.
-- Tài liệu bị chia sẻ nhầm cho recipient.
-- Một grant theo thời gian hết hạn.
-- Credential bị lộ hoặc có dấu hiệu bị sử dụng bất thường.
-- Tenant/subject relationship bị sửa do dữ liệu gắn nhầm.
-- Nhãn dữ liệu được nâng mức hoặc policy đổi.
-- Chuyển nhà cung cấp hoặc chấm dứt quan hệ đối tác.
-- Người liên quan thay đổi lựa chọn xử lý dữ liệu trong phạm vi có hiệu lực.
-- Phát hiện ứng dụng không còn cần raw field vì đã có projection/aggregate.
-- Đóng quyền break-glass sau tình huống khẩn cấp.
-- Thu hồi quyền download/export sau khi người nhận đã lấy bản cần thiết.
-- Hệ thống xác định một phiên hoặc thiết bị không còn đáng tin.
+- Employee leaves, is suspended, or transfers departments.
+- User removed from an authorized group.
+- Case, shipment, ticket, or project concludes.
+- Document shared with the wrong recipient.
+- Time-bound grant expires.
+- Credential leaks or shows anomalous usage.
+- Tenant/subject relationship corrected after misattribution.
+- Data label upgraded or policy changes.
+- Provider switch or partner relationship ends.
+- Individual updates data-processing preferences within valid scope.
+- Application found no longer needing raw fields because projections/aggregates suffice.
+- Break-glass rights closed post-emergency.
+- Download/export rights revoked once recipient retrieved the needed copy.
+- System detects a session or device is no longer trusted.
 
-### 6.1. Trigger không luôn là kết luận cuối cùng
+### 6.1. Triggers are not always final conclusions
 
-Ví dụ “case status = CLOSED” có thể có quy trình review lại theo thẩm quyền, nhưng không nên mặc định mở lại raw access từ phiên cũ. Cần **workflow và grant mới có phạm vi** khi mục đích tiếp tục.
+For example, `case status = CLOSED` may undergo authorized re-reviews, yet should not reopen raw access from an old session by default. Require a **new scoped workflow and grant** if the purpose resumes.
 
-Với thay đổi lựa chọn cá nhân, hành động kỹ thuật phụ thuộc loại mục đích và cơ sở xử lý đã được xác minh; **không tự suy mọi quyền đều phụ thuộc cùng một cơ chế đồng ý**.
+For changes in individual preferences, technical actions depend on the verified processing purpose and lawful basis; **never assume every operation relies on the same consent mechanism**. Never delete all records or halt critical functions from a single boolean flag.
 
-## 7. Vòng đời một quyền truy cập
+## 7. Lifecycle of an access permission
 
-Một grant có thể có các trạng thái:
+A grant can have states:
 
 ~~~text
 REQUESTED -> UNDER_REVIEW -> APPROVED -> ACTIVE
@@ -222,269 +222,269 @@ REQUESTED -> DENIED
 ACTIVE -> SUSPENDED -> REVIEW / REVOKED / ACTIVE_BY_NEW_APPROVAL
 ~~~
 
-**REVOKED trong source-of-truth** khác **VERIFIED ở mọi điểm thực thi**. Một số PEP chưa nhận thông báo, session có thể còn tồn tại, token tự chứa có thể còn trong thời hạn hoặc job đã tạo file.
+**`REVOKED` in the source of truth** differs from **`VERIFIED` at all enforcement points**. Some PEPs may not yet have received notifications, sessions may linger, self-contained tokens may remain within lifetime, or jobs may have already generated files.
 
-### 7.1. Bốn thời điểm cần ghi riêng
+### 7.1. Four distinct timestamps to record
 
-| Thời điểm | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| requested_at | Có yêu cầu thu hồi |
-| decided_at | Người/quy trình có thẩm quyền xác nhận |
-| effective_at | Quyền phải được coi là không còn hợp lệ tại policy source |
-| verified_at per target | Bằng chứng PEP/consumer đã ngăn truy cập ở scope cụ thể |
+| `requested_at` | Revocation requested |
+| `decided_at` | Authorized person/workflow confirmed |
+| `effective_at` | Permission considered invalid at policy source |
+| `verified_at` per target | Evidence the PEP/consumer blocked access at that specific scope |
 
-Đừng dùng **requested_at** làm bằng chứng mọi hệ thống đã ngừng phục vụ. Tương tự, **verified_at** của API không chứng minh đối tác đã xử lý file đã tải.
+Never use `requested_at` as proof all systems stopped serving. Likewise, API `verified_at` does not prove a partner handled already-downloaded files.
 
-### 7.2. Phân biệt soft revoke, hard revoke và giảm scope
+### 7.2. Distinguishing soft revoke, hard revoke, and scope reduction
 
-- **Suspend:** ngừng quyền tạm thời, chờ review, không tự mở lại.
-- **Revoke grant:** loại quyền một cách có chủ đích.
-- **Expire grant:** kết thúc theo điều kiện thời gian/workflow đã duyệt.
-- **Reduce scope:** vẫn có một số action hoặc record được phép.
-- **Disable credential:** vô hiệu hóa vật mang quyền, không nhất thiết xóa các grant nền.
-- **Purge data:** là hành động xóa dữ liệu riêng, không thay thế revoke.
+- **Suspend:** pause permission temporarily pending review; never auto-reopen.
+- **Revoke grant:** purposefully terminate a permission.
+- **Expire grant:** end upon an approved time or workflow trigger.
+- **Reduce scope:** retain permission for a subset of actions or records.
+- **Disable credential:** invalidate the token/key carrier without necessarily deleting underlying grants.
+- **Purge data:** separate data-deletion action; does not replace revocation.
 
-## 8. PDP/PEP: Chốt quyết định ở nơi truy cập thực sự xảy ra
+## 8. PDP/PEP: deciding at the point where access actually occurs
 
-Một kiến trúc thường phân tách:
+Architectures commonly separate:
 
-- **PAP:** nơi quản trị chính sách, version và phê duyệt.
-- **PDP:** quyết định ALLOW/DENY/REVIEW và nghĩa vụ áp dụng.
-- **PIP:** nguồn thuộc tính về actor, role, relationship, nhãn, trạng thái, purpose, revocation version.
-- **PEP:** điểm thực thi ở API, worker, DB adapter, download service, BI/query gateway.
-- **Audit/reconciliation:** kiểm tra quyết định được thực thi và phản ánh đúng.
+- **PAP:** manages policies, versions, and approvals.
+- **PDP:** renders ALLOW/DENY/REVIEW decisions and obligations.
+- **PIP:** supplies attributes on actors, roles, relationships, labels, states, purposes, and revocation versions.
+- **PEP:** enforces at APIs, workers, DB adapters, download services, and BI/query gateways.
+- **Audit/reconciliation:** checks decisions were enforced and accurately reflected.
 
 ~~~mermaid
 flowchart TD
-    A[Actor hoặc service request] --> B[PEP xác thực và xác định action]
-    B --> C[PDP tính effective permissions]
+    A[Actor or service request] --> B[PEP authenticates and identifies action]
+    B --> C[PDP computes effective permissions]
     D[Identity, role/group, relationship] --> C
     E[Label, purpose, resource state, policy version] --> C
     F[Revoke ledger/version] --> C
     C --> G{Decision}
-    G -->|DENY| H[Không phát dữ liệu, audit metadata]
-    G -->|REVIEW| I[Quy trình phê duyệt]
-    G -->|ALLOW + obligations| J[PEP lọc row/field, masking, quota]
-    J --> K[Đường truy cập API/DB/file/job]
+    G -->|DENY| H[Do not release data, audit metadata]
+    G -->|REVIEW| I[Approval workflow]
+    G -->|ALLOW + obligations| J[PEP filters rows/fields, masks, quotas]
+    J --> K[API/DB/file/job access path]
     L[Revoke event] --> F
     L --> M[Invalidate caches, sessions, jobs]
     M --> B
 ~~~
 
-### 8.1. PEP ở frontend là chưa đủ
+### 8.1. Frontend PEPs are insufficient
 
-Ẩn nút **Download**, che trường trên UI hoặc điều hướng ra màn hình login **không chặn client gọi trực tiếp API**. Enforcement phải ở server, database/query, worker hoặc điểm giao file tương ứng.
+Hiding the **Download** button, masking UI fields, or redirecting to login **does not block clients calling APIs directly**. Enforcement must sit at the server, database/query, worker, or file delivery point.
 
-### 8.2. Policy evaluation có trạng thái không chắc chắn
+### 8.2. Uncertain policy evaluation states
 
-Nếu PDP/PIP không thể xác minh assignment hoặc version mới nhất, không nên tự mở đường raw access. Tùy độ thiết yếu, hệ thống cần cơ chế **deny/review/fallback đã được duyệt**, có quan sát và xử lý sự cố. Không dùng một câu “fail-open cho hiệu năng” như mặc định với dữ liệu nhạy cảm.
+If the PDP/PIP cannot verify current assignments or versions, never open raw access automatically. Depending on criticality, use **approved deny/review/fallback mechanisms** with observability and incident handling. Never default to “fail-open for performance” on sensitive data.
 
-## 9. Thu hồi vai trò, nhóm và quan hệ nghiệp vụ
+## 9. Revoking roles, groups, and business relationships
 
-### 9.1. Group membership và role thừa kế
+### 9.1. Group memberships and inherited roles
 
-Các nhóm có thể nested hoặc đồng bộ từ hệ thống identity. Sau khi người dùng bị xóa khỏi nhóm A, họ vẫn có thể thuộc nhóm B có cùng quyền. Vì vậy nên:
+Groups may be nested or synced from identity systems. After removing a user from group A, they may still belong to group B with the same permission. Therefore:
 
-1. Gỡ đúng grant/edge theo quyết định.
-2. Tính lại **effective permissions** qua mọi nguồn.
-3. Vô hiệu hóa những cache phụ thuộc.
-4. Kiểm tra trực tiếp các action mục tiêu thay vì chỉ đếm membership.
-5. Review ứng dụng không có kết nối tự động với identity source.
+1. Remove the exact grant/edge per the decision.
+2. Recompute **effective permissions** across all sources.
+3. Invalidate dependent caches.
+4. Test target actions directly rather than merely counting memberships.
+5. Review applications lacking automated sync with the identity source.
 
-### 9.2. Revoke theo assignment
+### 9.2. Revocation by assignment
 
-Một edge **actor→case** nên gắn **tenant, action, thời điểm hiệu lực và purpose**. Khi case được chuyển cho người khác, worker phải kiểm tra actor còn quan hệ hợp lệ.
+An `actor → case` edge should carry **tenant, action, validity window, and purpose**. When a case transfers to someone else, workers must verify the actor still holds a valid relationship.
 
 ### 9.3. Delegation
 
-Quyền do người khác ủy quyền có thể tồn tại sau khi quyền gốc bị thu hồi nếu hệ thống không ghi quan hệ phụ thuộc. Hãy định nghĩa:
+Delegated permissions can outlive the delegator’s own revocation if dependencies are untracked. Define:
 
-- quyền ủy quyền có tự hết khi người cấp mất quyền không;
-- thẩm quyền của người cấp;
-- thời hạn và mức tối đa của quyền được ủy;
-- cơ chế revoke cascade theo policy;
-- ảnh hưởng tới các recipient đã nhận dữ liệu.
+- Whether delegated rights auto-expire when the delegator loses access.
+- The delegator’s authority.
+- Maximum duration and scope of delegated rights.
+- Policy-driven cascade revocation mechanisms.
+- Impact on recipients who already received data.
 
-Không tự cho phép delegation vô hạn chỉ nhờ một actor có quyền đọc.
+Never permit unbounded delegation solely because an actor holds read rights.
 
-## 10. Thu hồi session và cookie
+## 10. Revoking sessions and cookies
 
-Một phiên đăng nhập có thể lưu ở **server-side session store** hoặc dưới dạng **signed/encrypted cookie**. Revoke cần phụ thuộc cách hệ thống xác thực request.
+Login sessions may live in a **server-side session store** or as **signed/encrypted cookies**. Revocation depends on how requests are authenticated.
 
-### 10.1. Server-side session
+### 10.1. Server-side sessions
 
-Có thể invalidate session tại session store. Nhưng cần kiểm tra:
+Sessions can be invalidated in the session store, yet check:
 
-- các phiên trên nhiều thiết bị;
-- hệ thống phân tán có session replicas/cache;
-- kết nối WebSocket hoặc long-lived subscriptions;
-- ứng dụng phụ dùng SSO nhưng có session riêng;
-- worker dùng token nhân danh người dùng.
+- Sessions across multiple devices.
+- Distributed systems with session replicas/caches.
+- WebSockets or long-lived subscriptions.
+- Secondary apps using SSO yet maintaining their own sessions.
+- Workers holding tokens acting on behalf of users.
 
-Một lệnh **logout** trên một thiết bị không tự chứng minh các phiên khác đã kết thúc nếu workflow không yêu cầu.
+Logging out on one device does not automatically prove other sessions ended unless the workflow requires it.
 
 ### 10.2. Browser/session UX
 
-Khi phiên hết hiệu lực, server nên chặn request và trả lỗi an toàn, không gửi raw data thêm. Frontend có thể xóa state nhạy cảm đang giữ để giảm hiển thị, nhưng **không xem thao tác clear local UI là bằng chứng bảo đảm không còn mọi bản sao**.
+When a session expires, the server must block requests and return safe errors without sending more raw data. The frontend may clear local sensitive state to reduce display, yet **clearing local UI state is never proof all copies are gone**.
 
-### 10.3. Kết nối dài
+### 10.3. Long-lived connections
 
-Với WebSocket, SSE hoặc streaming request, cần định nghĩa **reauthorization** tại thời điểm phù hợp hoặc khi nhận sự kiện revoke; không chỉ kiểm tra một lần khi handshake rồi để feed dữ liệu nhạy cảm vô hạn.
+For WebSockets, SSE, or streaming requests, define **reauthorization** intervals or revocation-event handlers—never check once at handshake and feed sensitive data indefinitely.
 
-## 11. Token tự chứa, refresh token và OAuth
+## 11. Self-contained tokens, refresh tokens, and OAuth
 
-Một **JWT tự chứa** có thể được resource server chấp nhận sau khi chữ ký, issuer, audience và hạn dùng hợp lệ, **mà không tra trạng thái grant hiện tại**. Vì vậy thu hồi quyền tại database chưa chắc chặn token đã phát.
+A **self-contained JWT** may be accepted by resource servers once signature, issuer, audience, and expiration check out, **without querying current grant state**. Thus revoking permissions in a database does not necessarily block already-issued tokens.
 
-### 11.1. Các chiến lược và trade-off
+### 11.1. Strategies and trade-offs
 
-| Cơ chế | Hỗ trợ revoke thế nào | Giới hạn |
+| Mechanism | How it supports revocation | Limitations |
 | --- | --- | --- |
-| **Access token có hạn ngắn** | Cửa sổ token cũ tồn tại ngắn hơn | Không revoke ngay token đã phát nếu resource server chỉ xác thực offline |
-| **Token introspection** | Resource server hỏi trạng thái token tại authority | Độ trễ, availability, cache introspection |
-| **Revocation/deny list theo token ID** | Từ chối token cụ thể còn hiệu lực | Cần store/propagation, TTL và bộ nhớ |
-| **User/session permission version** | Chặn token/claim phiên bản cũ | Phải kiểm tra version ở PEP và đồng bộ |
-| **Refresh token revocation** | Ngừng cấp access token mới qua refresh grant cũ | Access token hiện hành có thể còn hiệu lực |
-| **Key rotation** | Giới hạn credential dựa khóa cũ trong scope tương ứng | Blast radius và khả năng phá các phiên hợp lệ |
-| **Token exchange scope hẹp** | Cấp token đúng mục đích/resource | Không thay cơ chế revoke và policy runtime |
+| **Short-lived access tokens** | Shrinks stale-token window | Does not revoke issued tokens immediately if validated offline |
+| **Token introspection** | Resource server checks token status with authority | Latency, availability, introspection caching |
+| **Token ID revocation/deny list** | Rejects specific still-valid tokens | Requires store/propagation, TTL, memory |
+| **User/session permission version** | Rejects tokens/claims from older versions | PEPs must check versions and synchronize |
+| **Refresh token revocation** | Stops minting new access tokens via old refresh grants | Current access tokens may stay valid |
+| **Key rotation** | Invalidates credentials under old keys within scope | Blast radius and risk of breaking valid sessions |
+| **Narrowly scoped token exchange** | Issues tokens for exact purpose/resource | Does not replace revocation and runtime policies |
 
-Không có một lựa chọn luôn tốt nhất. Một API nội bộ cần xử lý nhạy cảm ngay có thể yêu cầu kiểm tra trạng thái online; một tác vụ ít rủi ro có thể cân bằng độ trễ và TTL, nhưng phải ghi rõ **thời gian hiệu lực thu hồi kỳ vọng**.
+No single choice fits everywhere. Sensitive internal APIs may demand online state checks; lower-risk paths can balance latency and TTL, provided the **expected revocation effective window** is documented.
 
-### 11.2. JWT signature hợp lệ không chứng minh quyền hiện còn
+### 11.2. Valid JWT signatures do not prove current permission
 
-Một token có claim **role=Support** chỉ là thông tin tại thời điểm cấp. Nếu user vừa mất assignment, **resource server phải kiểm tra permission/relationship còn hiệu lực** hoặc có cơ chế nhận version revoke đủ tin cậy. Không thay policy bằng mỗi việc token chưa hết hạn.
+A token claim `role=Support` reflects state at issuance time only. If the user just lost an assignment, **resource servers must verify active permissions/relationships** or consume reliable revocation versions. Never treat an unexpired token as a substitute for policy.
 
-### 11.3. Tránh lộ token trong log
+### 11.3. Avoid logging tokens
 
-Không ghi **Authorization header, refresh token, signed URL có chữ ký, cookie/session ID** vào audit, trace, ticket hoặc metrics. Ghi tham chiếu/policy decision metadata tối thiểu đủ cho chẩn đoán.
+Never write **Authorization headers, refresh tokens, signed URLs, or cookies/session IDs** into audits, traces, tickets, or metrics. Log minimal reference/policy decision metadata sufficient for diagnostics.
 
-## 12. API key, service account và machine identities
+## 12. API keys, service accounts, and machine identities
 
-Service-to-service thường không có phiên người dùng trực tiếp. Khi revoke một đối tác, cần kiểm tra:
+Service-to-service flows lack interactive user sessions. When revoking a partner, inspect:
 
-- API keys đang active và alias/phiên bản cũ;
-- client credentials/grants và scope resource;
-- service account role ở database, storage, queue, BI;
-- secrets trong CI/CD và triển khai cũ;
-- mTLS certificate hoặc identity khác nếu kiến trúc dùng;
-- signed requests và credentials cho webhook;
-- backup/rotation của keys;
-- job đang chạy, queue pending, scheduled exports;
-- khả năng đối tác sử dụng **credential khác** để đạt cùng quyền.
+- Active API keys and old aliases/versions.
+- Client credentials/grants and resource scopes.
+- Service account roles across databases, storage, queues, and BI.
+- Secrets in CI/CD and older deployments.
+- mTLS certificates or other identities if used.
+- Signed request keys and webhook credentials.
+- Key backups/rotations.
+- Running jobs, pending queues, scheduled exports.
+- Whether the partner holds **another credential** reaching the same rights.
 
-### 12.1. Revoke và rotate khác nhau
+### 12.1. Revoke differs from rotate
 
-**Revoke** làm credential cũ không được chấp nhận; **rotate** cấp credential mới theo quy trình. Khi nghi lộ, thường phải đánh giá **cả việc chặn credential cũ và thay thế an toàn cho tác vụ hợp lệ**, không chỉ phát một khóa mới trong khi khóa cũ vẫn hoạt động.
+**Revoke** stops accepting old credentials; **rotate** issues new credentials per workflow. When compromise is suspected, evaluate **both blocking the old credential and safely replacing it for valid tasks**, never merely issuing a new key while the old key keeps working.
 
-### 12.2. Tránh tài khoản dùng chung
+### 12.2. Avoid shared accounts
 
-Một service key dùng cho nhiều partner sẽ khiến revoke một đối tác phải vô hiệu hóa tất cả. **Mỗi workload/partner có danh tính và scope riêng** giúp thu hồi chính xác hơn và giảm blast radius.
+A service key shared across partners forces revoking one partner to break all of them. **Separate identities and scopes per workload/partner** enable precise revocation and smaller blast radius.
 
-## 13. Object storage, signed URL và quyền tải file
+## 13. Object storage, signed URLs, and file download permissions
 
-Các file export, ảnh, PDF, ZIP và chứng từ có thể được phân phối qua **object storage** hoặc **signed URL**.
+Exports, images, PDFs, ZIPs, and verification files are often served via **object storage** or **signed URLs**.
 
-### 13.1. Quyền ở nơi phát hành và ở nơi tải
+### 13.1. Permissions at issuance and at download
 
-Một download flow phù hợp:
+A proper download flow:
 
 ~~~mermaid
 flowchart TD
-    A[Người nhận yêu cầu tải file] --> B[Authenticate recipient]
+    A[Recipient requests file download] --> B[Authenticate recipient]
     B --> C[Check actor + job + tenant + purpose]
     C --> D[Check revoke/version + expiry + field/label]
     D --> E{Access allowed?}
-    E -->|Không| F[DENY, audit metadata]
-    E -->|Có| G[Private object / controlled download]
+    E -->|No| F[DENY, audit metadata]
+    E -->|Yes| G[Private object / controlled download]
     G --> H[Log decision + download status]
     I[Revoke file grant] --> J[Invalidate download grants]
     J --> D
 ~~~
 
-**Object key khó đoán không thay authorization.** Nếu client có quyền tải object trực tiếp mà backend không kiểm soát ACL hoặc chữ ký, việc sửa bảng grants ở ứng dụng có thể không đủ.
+**Unguessable object keys do not replace authorization.** If clients can fetch objects directly without backend ACL or signature checks, updating an app grants table may be insufficient.
 
-### 13.2. Signed URL đã phát
+### 13.2. Already-issued signed URLs
 
-Một signed URL dạng bearer có thể được chuyển tiếp và thường dùng được đến khi điều kiện xác thực chữ ký, hạn và policy của backend/storage còn thỏa. Để thu hồi sớm cần **cơ chế được storage hỗ trợ** như thay đổi điều kiện truy cập, xóa/di chuyển object, vô hiệu hóa khả năng phát hành, đổi key có cân nhắc phạm vi, hoặc chuyển sang **download proxy kiểm tra tại mỗi lần tải**.
+A bearer signed URL can be forwarded and usually works as long as signature validation, expiry, and backend/storage policies hold. Revoking early requires **storage-supported mechanisms** like changing access conditions, moving/deleting objects, disabling issuers, carefully scoped key rotation, or moving to a **download proxy enforcing checks on every download**.
 
-Không hứa rằng **xóa hàng share_grant ở ứng dụng sẽ ngay lập tức làm mọi signed URL đã phát vô hiệu**, nếu đường object không hỏi lại ứng dụng.
+Never promise that **deleting a `share_grant` row in the app immediately invalidates all issued signed URLs** if the object path never consults the app.
 
-### 13.3. Xóa object không phải luôn phù hợp
+### 13.3. Deleting objects is not always appropriate
 
-Nếu file gốc cần giữ theo retention/hold, không được xóa nó chỉ để revoke người tải. Có thể đổi **ACL, object access layer hoặc quyền phát bản**, giữ tài sản đúng nơi bảo vệ. Tách **revoke file access** khỏi **delete file**.
+If a source file must stay under retention/hold, never delete it simply to revoke downloaders. Update **ACLs, object access layers, or variant release rights**, keeping the asset protected. Separate **revoking file access** from **deleting files**.
 
-### 13.4. Bản tải đã rời hệ thống
+### 13.4. Downloads that already left the system
 
-Sau download, người nhận có thể giữ file, in, chụp ảnh hoặc tải lại vào hệ thống khác. Cần phân biệt **đã ngăn lượt tải mới** với **đã quản trị bản sao tại recipient**, và có quy trình thông báo/xóa theo điều kiện xử lý bên nhận nếu phù hợp.
+After downloading, recipients can keep files, print, screenshot, or upload elsewhere. Distinguish **preventing new downloads** from **governing copies at recipients**, maintaining notification/deletion procedures under recipient terms where applicable.
 
-## 14. Cache permissions, CDN và eventual consistency
+## 14. Permission caches, CDNs, and eventual consistency
 
-Một ứng dụng có thể có nhiều cache:
+Applications often have multiple caches:
 
-| Lớp | Nội dung cache | Rủi ro sau revoke |
+| Layer | Cached item | Post-revocation risk |
 | --- | --- | --- |
-| Identity cache | Role/group memberships | Còn role cũ |
-| PDP decision cache | ALLOW cho actor/action/resource | Tiếp tục cấp quyền từ kết quả cũ |
-| Relationship cache | Actor assigned_to case | Không nhận thay đổi assignment |
-| Resource read cache | Giá trị record/field nhạy cảm | Dù bị deny mới, client có thể đọc từ cache |
-| CDN/object cache | File hoặc response đã phân phối | Có thể tiếp tục phục vụ |
-| Session cache | Authentication state, device | Phiên đã revoke vẫn có hiệu lực |
-| Consumer/offline cache | Bản dữ liệu ở ứng dụng khác | Nguồn không thể vô hiệu hóa mọi bản sao ngay |
-| Search/BI cache | Dataset hoặc kết quả query | Kết quả cũ có thể vẫn được xem |
+| Identity cache | Role/group memberships | Retains old roles |
+| PDP decision cache | ALLOW for actor/action/resource | Keeps granting from stale results |
+| Relationship cache | Actor `assigned_to` case | Misses assignment changes |
+| Resource read cache | Sensitive record/field values | Client reads from cache despite new deny |
+| CDN/object cache | Distributed files or responses | Continues serving |
+| Session cache | Authentication state, device | Revoked session stays active |
+| Consumer/offline cache | Copies in other apps | Source cannot disable all copies instantly |
+| Search/BI cache | Datasets or query results | Stale results remain viewable |
 
-### 14.1. Chiến lược kết hợp
+### 14.1. Combined strategies
 
-- **Versioned permissions**: mỗi thay đổi có version tăng theo actor/tenant/grant.
-- **Event invalidation**: truyền thay đổi tới các PEP và cache.
-- **TTL giới hạn**: hạn chế cửa sổ stale nếu event bị mất.
-- **Revalidation ở điểm nhạy cảm**: hành động read_raw, export, download, share_external cần tính mới cao hơn.
-- **Graceful degradation có chính sách**: khi không xác minh được quyền, không mở raw access.
-- **Target-level verification**: test cả endpoint qua load balancer, vùng/cluster và phiên còn tồn tại.
+- **Versioned permissions:** increment versions per actor/tenant/grant on every change.
+- **Event invalidation:** push updates to PEPs and caches.
+- **Bounded TTLs:** cap stale windows if events drop.
+- **Revalidation at sensitive points:** `read_raw`, `export`, `download`, `share_external` demand higher freshness.
+- **Policy-driven graceful degradation:** never open raw access when rights cannot be verified.
+- **Target-level verification:** test endpoints through load balancers, regions/clusters, and active sessions.
 
-### 14.2. TTL không phải thời điểm revoke được bảo đảm
+### 14.2. TTL is not a guaranteed revocation moment
 
-Nếu quyền vừa bị thu hồi nhưng PDP cache có TTL 5 phút, **có thể còn cửa sổ truy cập tới khi cache hết hoặc bị invalidate**, tùy cách triển khai. Công bố một **SLA thu hồi** phải dựa trên kiểm thử thực tế về propagation, cache và token, không lấy TTL nhỏ nhất làm cam kết.
+If a permission is revoked while the PDP cache has a 5-minute TTL, **an access window can persist until cache expiry or invalidation**, depending on implementation. Publish **revocation SLAs** based on real tests across propagation, caches, and tokens—not merely the shortest TTL.
 
-### 14.3. Version phải có nguồn tin cậy và nhất quán
+### 14.3. Versions need authoritative sources and ordering
 
-Nếu một cache nhận phiên bản mới nhưng một bản ghi grant cũ có version cao hơn do lỗi hoặc nguồn khác, version comparison đơn thuần chưa đủ. Định nghĩa **authoritative ordering** và cách xử lý conflict, duplicate, missing event.
+If a cache sees a newer version while a stale grant update arrives with a higher number due to bugs or multiple sources, simple version comparison fails. Define **authoritative ordering** and conflict, duplicate, and missing-event handling.
 
-## 15. Thu hồi quyền khi job bất đồng bộ đang chạy
+## 15. Revoking permissions while async jobs are running
 
-Một export job hoặc batch processing có thể được chấp thuận ở thời điểm tạo, nhưng actor mất quyền trước khi job hoàn tất.
+An export or batch job may be approved at creation time, yet the actor loses permission before completion.
 
 ~~~text
-T1: User được duyệt export case A
-T2: Job được QUEUED
-T3: User bị thu hồi assignment case A
-T4: Worker bắt đầu tạo CSV
+T1: User is approved to export case A
+T2: Job is QUEUED
+T3: User's assignment to case A is revoked
+T4: Worker starts generating CSV
 T5: File READY
-T6: User tải file
+T6: User downloads file
 ~~~
 
-Nếu worker chỉ tin ALLOW ở T1, file có thể được tạo và phát hành sau T3 dù nhu cầu đã mất.
+If the worker trusts the T1 ALLOW blindly, the file can be built and released after T3 even though the need ended.
 
-### 15.1. Revalidation đa điểm
+### 15.1. Multi-point revalidation
 
-- **Khi nhận yêu cầu:** quyền actor, purpose, recipient, volume, nhãn.
-- **Trước khi worker đọc dữ liệu:** kiểm tra assignment/grant version và contract.
-- **Trong job dài:** xử lý cancellation/revoke event, kiểm soát actual data volume.
-- **Trước publish READY:** quyền/phạm vi còn hợp lệ và đầu ra đúng schema.
-- **Khi download:** quyền tải hiện hành theo job, actor và recipient.
-- **Khi retry:** không dùng decision stale từ request đầu tiên như quyền bất biến.
+- **At intake:** actor rights, purpose, recipient, volume, labels.
+- **Before worker reads data:** check assignment/grant versions and contracts.
+- **During long jobs:** handle cancellation/revocation events; monitor actual data volumes.
+- **Before publishing READY:** rights/scope remain valid and output matches schema.
+- **At download:** active download rights per job, actor, and recipient.
+- **On retries:** never treat the initial request’s stale decision as immutable.
 
-### 15.2. Cửa sổ race và TOCTOU
+### 15.2. Race windows and TOCTOU
 
-**Time-of-check/time-of-use** xảy ra khi quyền thay đổi giữa kiểm tra và thao tác. Những hành động khó đảo ngược như **phát file, gửi webhook, stream dữ liệu** cần ranh giới kiểm tra phù hợp, version/precondition và cancellation. Không thể bảo đảm dừng mọi byte đã phát trước thời điểm revoke; phải ghi rõ phạm vi và giới hạn được kiểm chứng.
+**Time-of-check/time-of-use** arises when rights change between check and execution. Hard-to-reverse actions like **releasing files, sending webhooks, or streaming data** need matching check boundaries, version/precondition guards, and cancellation. You cannot guarantee halting bytes already sent before revocation; state verified scope and limits explicitly.
 
-### 15.3. Dọn artifact sau revoke
+### 15.3. Cleaning up artifacts post-revocation
 
-Nếu job đã tạo file tạm, worker cần cleanup hoặc quarantine theo policy, không để orphan object có quyền truy cập cũ. Với một số artifact đang thuộc nghĩa vụ giữ, xử lý quyền riêng; không xóa mù quáng.
+If a job built temporary files, workers must clean up or quarantine per policy, avoiding orphaned objects with old ACLs. For artifacts subject to retention obligations, manage permissions separately rather than deleting blindly.
 
-## 16. Revoke theo thời gian, JIT và quyền khẩn cấp
+## 16. Time-based revocation, JIT, and emergency privileges
 
-**Just-in-time access (JIT)** cấp quyền hẹp tại đúng thời điểm và có điều kiện hết hiệu lực. Nó giúp giảm nhu cầu thu hồi thủ công và hạn chế quyền tồn tại lâu ngoài nhiệm vụ.
+**Just-in-time access (JIT)** grants narrow rights at the moment needed with automatic expiration conditions, reducing manual revocations and lingering out-of-task privileges.
 
-Một grant JIT có thể gắn:
+A JIT grant can bind:
 
 ~~~yaml
 grant_ref: GRANT-DEMO-041
@@ -502,93 +502,93 @@ revoke_on:
   - identity_disabled
 ~~~
 
-Đây là biểu diễn minh họa, không phải một policy engine sẵn dùng. **Thời gian và trigger thật** phải được xác nhận qua workflow và chính sách tổ chức.
+This is an illustrative representation, not a ready-made policy engine. **Real timestamps and triggers** must be confirmed via organizational workflows and policies.
 
 ### 16.1. Break-glass
 
-Quyền khẩn cấp có thể cần trong các hoạt động thiết yếu. Nhưng nó nên có:
+Emergency access may be required for critical operations, yet should include:
 
-- danh tính thực và xác thực mạnh phù hợp;
-- mục đích và lý do sự kiện;
-- scope tối thiểu, thời hạn ngắn theo quy trình;
-- audit metadata đủ;
-- thông báo/review sau sử dụng;
-- revoke tự động theo điều kiện khi có thể;
-- kiểm tra không còn phiên/token/grant tạm sau khi kết thúc.
+- Real identity and commensurate strong authentication.
+- Purpose and incident justification.
+- Minimal scope and short procedural duration.
+- Sufficient audit metadata.
+- Notifications/post-use review.
+- Automatic condition-based revocation where possible.
+- Verification that no temporary sessions/tokens/grants linger afterward.
 
-**Break-glass không nên là một nút client tự bật để bỏ qua mọi policy**; nó là một quy trình riêng được duyệt.
+**Break-glass must not be a client toggle bypassing all policies**; it is a separate approved workflow.
 
-## 17. Revoke khi thay đổi purpose, nhãn và trạng thái dữ liệu
+## 17. Revoking when purpose, labels, or data states change
 
-Quyền có thể mất hiệu lực dù actor và role không đổi:
+Permissions can become invalid even when actors and roles remain unchanged:
 
-- Purpose ban đầu kết thúc.
-- Consent hoặc điều kiện xử lý liên quan thay đổi theo chính sách áp dụng.
-- Asset được gắn nhãn nhạy cảm hơn sau review.
-- Dữ liệu sai bị tạm hạn chế sử dụng.
-- Một case chuyển owner hoặc tenant.
-- Recipient không còn nhiệm vụ được giao.
-- Một khoản dữ liệu chỉ cần ở một trạng thái workflow đã qua.
+- Original purpose ends.
+- Related consent or processing conditions change under applicable policy.
+- Asset receives a more sensitive label after review.
+- Inaccurate data is temporarily restricted from use.
+- Case transfers owners or tenants.
+- Recipient loses its assigned task.
+- A data element was needed only during an earlier workflow stage.
 
-### 17.1. Nhãn không trực tiếp biểu thị quyền
+### 17.1. Labels do not directly express permissions
 
-**Confidential** là mức bảo vệ, không đồng nghĩa “mọi ai có clearance Confidential đều được đọc”. Quyền vẫn phải xét **purpose, action, need-to-know, row/field scope và phiên hiện tại**.
+**Confidential** is a protection level, not “everyone with Confidential clearance can read.” Permissions still evaluate **purpose, action, need-to-know, row/field scope, and current session**.
 
 ### 17.2. Missing/conflicting labels
 
-Nếu một field chưa phân loại hoặc catalog/scanner mâu thuẫn, không mặc định Public hay tiếp tục grant cũ một cách mù quáng. Có thể **tạm hạn chế raw access hoặc chuyển review** theo rủi ro, vẫn bảo đảm các nhiệm vụ thiết yếu được xử lý bằng cơ chế đã duyệt.
+If a field is unclassified or catalogs/scanners conflict, never default to Public or continue legacy grants blindly. **Temporarily restrict raw access or route for review** by risk while preserving approved paths for critical operations.
 
-### 17.3. Consent/choice không phải quyền truy cập toàn hệ thống
+### 17.3. Consent/choice is not a system-wide access toggle
 
-Nếu một luồng xử lý phụ thuộc lựa chọn có hiệu lực của người dùng, thay đổi lựa chọn có thể buộc dừng hoạt động tương ứng. Nhưng **không phải mọi hoạt động đều dựa cùng cơ chế đồng ý**; phải đánh giá căn cứ xử lý, loại dữ liệu và nghĩa vụ áp dụng. Không tự xóa mọi hồ sơ hay ngừng mọi hoạt động thiết yếu chỉ bằng một cờ.
+Where a processing flow relies on valid user choices, preference changes may require stopping that processing. Yet **not all activities rely on the same consent mechanism**; evaluate lawful basis, data types, and applicable obligations. Never wipe entire records or stop critical services from one flag alone.
 
-## 18. Retention, legal hold và deletion sau revoke
+## 18. Retention, legal holds, and deletion after revocation
 
-**Revoke** thường phải được thực thi ngay khi permission không còn, trong khi retention quyết định dữ liệu **có còn cần được giữ hay không**.
+**Revocation** generally executes immediately once permissions end, whereas retention governs whether data **must still be kept**.
 
-| Tình huống | Revoke | Disposition dữ liệu |
+| Situation | Revocation | Data disposition |
 | --- | --- | --- |
-| Nhân viên rời case | Thu hồi quyền case | Hồ sơ vẫn theo policy nguồn |
-| Chuyến giao kết thúc | Thu hồi raw contact access của shipper | Cache/file theo lifecycle, chứng từ theo rule riêng |
-| Tài liệu có preservation hold | Không mở quyền thường ngày | Giữ đúng chứng cứ trong scope có kiểm soát |
-| Xuất file đã hết hạn | Chặn lượt tải mới | Object có lifecycle, bản tải ngoài hệ thống xử lý riêng |
-| Người dùng yêu cầu xóa dữ liệu thuộc quyền phù hợp | Hạn chế xử lý nếu cần trong lúc review | Xem phạm vi xóa và ngoại lệ/nguồn nghĩa vụ |
-| API key bị lộ | Chặn credential và giảm khả năng truy cập | Không tự xóa toàn bộ dữ liệu nghiệp vụ |
-| Phát hiện dữ liệu sai | Hạn chế actor/consumer dùng giá trị sai | Sửa/unlink/delete theo quy trình chất lượng |
+| Employee leaves case | Revoke case access | Source records follow source policy |
+| Delivery ends | Revoke courier’s raw contact access | Caches/files per lifecycle; records per separate rules |
+| Document under preservation hold | Do not allow routine access | Keep exact evidence in controlled scope |
+| Export expired | Block new downloads | Objects follow lifecycle; external copies handled separately |
+| Valid individual deletion request | Restrict processing during review if needed | Check deletion scope and exceptions/obligations |
+| API key leaked | Block credential and narrow access | Do not automatically delete business data |
+| Inaccurate data detected | Restrict actors/consumers from using wrong values | Correct/unlink/delete per quality workflow |
 
-### 18.1. Access revoke không phải retention exception
+### 18.1. Access revocation is not a retention exception
 
-Một exception giữ chứng cứ có thể yêu cầu lưu bản gốc, nhưng không cho phép actor tiếp tục truy cập. Ngược lại, quyền bị revoke không làm các quy tắc giữ chứng từ hết hiệu lực. **Dữ liệu có thể phải giữ nhưng không được tiếp tục được sử dụng cho purpose cũ.**
+An evidence-preservation exception may require keeping originals while barring routine actors from reading them. Conversely, revoking permissions does not cancel record-retention duties. **Data may have to be kept while no longer usable for the old purpose.**
 
-### 18.2. Backup restore
+### 18.2. Backup restores
 
-Backup có thể phục hồi ACL hoặc grant/version cũ. Quy trình restore cần **đồng bộ identity, revocation ledger, policy version và quyết định mới nhất** trước khi mở các đường truy cập nhạy cảm. Không tự phục hồi quyền bị thu hồi chỉ vì phiên bản dữ liệu backup còn grant cũ.
+Backups can restore stale ACLs or old grants/versions. Restore procedures must **synchronize identities, revocation ledgers, policy versions, and latest decisions** before reopening sensitive paths. Never resurrect revoked permissions simply because a backup snapshot carries old grants.
 
-## 19. Revoke tại database và data warehouse
+## 19. Revocation in databases and data warehouses
 
-Nếu ứng dụng chặn actor nhưng tài khoản BI, notebook, SQL console hoặc object store vẫn cho query toàn bảng, việc thu hồi ở API chưa đầy đủ.
+Blocking an actor in the app while BI accounts, notebooks, SQL consoles, or object stores still allow full-table queries leaves API revocation incomplete.
 
-| Điểm truy cập | Kiểm soát cần đánh giá |
+| Access point | Controls to evaluate |
 | --- | --- |
-| Application API | AuthN, PDP/PEP, row/field authorization |
-| Database account/role | Privilege, views, row-level security khi phù hợp |
+| Application APIs | AuthN, PDP/PEP, row/field authorization |
+| Database accounts/roles | Privileges, views, row-level security where suitable |
 | Data warehouse/BI | Dataset grants, export permissions, service identities |
-| Search service | Quyền query index và lọc theo tenant/field |
-| Object storage | ACL, bucket policy, temporary credentials |
-| Notebook/ETL | Quyền dataset, job, secret, egress |
-| Admin console | Quyền đặc quyền, audit và JIT |
-| Backup console | Quyền truy cập/restore tách khỏi ứng dụng |
-| Monitoring logs | Role xem logs, raw captures và file artifact |
+| Search services | Index query rights and tenant/field filtering |
+| Object storage | ACLs, bucket policies, temporary credentials |
+| Notebooks/ETL | Dataset rights, jobs, secrets, egress |
+| Admin consoles | Privileged rights, audits, and JIT |
+| Backup consoles | Access/restore rights separated from apps |
+| Monitoring logs | Roles viewing logs, raw captures, and file artifacts |
 
-**Revoke ở identity provider không tự thu hồi quyền local database nếu application/warehouse không tích hợp đồng bộ**. Cần inventory và kiểm tra từng điểm thực thi.
+**Revoking in the identity provider does not revoke local database privileges if apps/warehouses lack synchronized integration.** Inventory and verify every enforcement point.
 
-### 19.1. Quyền DB độc lập với dữ liệu đang lưu
+### 19.1. DB privileges independent of stored user data
 
-REVOKE một database privilege có thể cần cho tài khoản ứng dụng, nhưng không thay **row/field/business authorization** cho người dùng đi qua cùng một service account. Thực thi ở cả **đường ứng dụng** và **đường truy cập trực tiếp** tùy kiến trúc.
+Running `REVOKE` on a database privilege can constrain an application account, yet does not replace **row/field/business authorization** for users sharing one service account. Enforce at both **application paths** and **direct access paths** per architecture.
 
-## 20. SQL minh họa: Thu hồi grant theo version
+## 20. Illustrative SQL: versioned grant revocation
 
-Một bảng tham khảo:
+Reference table:
 
 ~~~text
 access_grants(
@@ -599,11 +599,11 @@ access_grants(
 )
 ~~~
 
-Thao tác thay trạng thái:
+State transition query:
 
 ~~~sql
--- Minh họa cú pháp SQL phổ biến.
--- Actor thực thi phải được xác minh từ session/server.
+-- Illustrative standard SQL syntax.
+-- Executing actor must be verified from session/server.
 UPDATE access_grants
 SET state = 'REVOKED',
     revoked_at = CURRENT_TIMESTAMP,
@@ -615,33 +615,33 @@ WHERE grant_ref = :trusted_grant_ref
   AND state = 'ACTIVE';
 ~~~
 
-### 20.1. 0 rows updated không thể coi là thành công
+### 20.1. Zero updated rows cannot be treated as success
 
-Nếu câu lệnh không cập nhật dòng nào, có thể:
+If no rows update, it could mean:
 
-- grant đã được revoke trước đó (**idempotent replay**);
-- version thay đổi;
-- grant không thuộc tenant;
-- trạng thái không còn ACTIVE;
-- grantRef không tồn tại.
+- Grant was already revoked (**idempotent replay**).
+- Version changed.
+- Grant belongs to another tenant.
+- State is no longer `ACTIVE`.
+- `grantRef` does not exist.
 
-Phải phân biệt từ nguồn tin cậy mà không tiết lộ sự tồn tại của grant thuộc người khác. Không phát sự kiện **REVOKED thành công** dựa vào một update thất bại chưa xác minh.
+Distinguish causes from trusted sources without leaking the existence of others’ grants. Never emit **`REVOKED` succeeded** from an unverified failed update.
 
-### 20.2. Transaction và outbox
+### 20.2. Transactions and outbox
 
-Trong cùng transaction, có thể:
+Within the same transaction:
 
-1. Kiểm tra actor có thẩm quyền revoke và precondition.
-2. Cập nhật grant/assignment/version.
-3. Ghi quyết định metadata tối thiểu.
-4. Ghi **outbox event** cho các PEP/worker.
-5. Commit; dispatcher phát và retry event.
+1. Verify actor holds revocation authority and preconditions hold.
+2. Update grant/assignment/version.
+3. Record minimal decision metadata.
+4. Write an **outbox event** for PEPs/workers.
+5. Commit; dispatcher publishes and retries events.
 
-Outbox giảm khả năng **DB đã revoke nhưng event bị mất**, nhưng không chứng minh mọi điểm nhận đã áp. Cần consumer idempotent, retry và verification.
+An outbox reduces **DB-revoked yet event-lost** gaps, though it does not prove every receiver applied it. Consumers need idempotency, retries, and verification.
 
-## 21. Spring Boot: Thiết kế kiểm tra quyền hiện hành
+## 21. Spring Boot: designing current-permission checks
 
-Ví dụ Java dưới đây minh họa **kiểm tra grant và quan hệ tại thời điểm yêu cầu**, không phải ứng dụng hoàn chỉnh có thể chạy ngay.
+The Java snippet below illustrates **checking grants and relationships at request time**, not a complete runnable app.
 
 ~~~java
 public record AccessRequest(
@@ -678,8 +678,8 @@ public final class RestrictedDocumentService {
             String caseRef,
             String documentRef) {
 
-        // Actor identity và tenant đến từ authentication,
-        // không tin actorRef/tenantRef do client tự gửi.
+        // Actor identity and tenant come from authentication;
+        // never trust client-sent actorRef/tenantRef.
         var request = new AccessRequest(
             actor.ref(),
             actor.tenantRef(),
@@ -693,8 +693,8 @@ public final class RestrictedDocumentService {
             throw new AccessDeniedException("Access denied");
         }
 
-        // Truy vấn phải kiểm tra caseRef/documentRef và tenant,
-        // đồng thời chỉ trả field theo contract đã duyệt.
+        // Query must check caseRef/documentRef and tenant,
+        // and return only fields per approved contract.
         return documents.readAuthorizedSummary(
             actor.tenantRef(), caseRef, documentRef
         );
@@ -702,17 +702,17 @@ public final class RestrictedDocumentService {
 }
 ~~~
 
-**DocumentRepository, AuthenticatedActor, DocumentSummary** là kiểu minh họa. Bản thực tế phải xử lý join case–document, row-level authorization, version, cache, quyền sau đổi assignment, lỗi PDP và response không lộ dữ liệu.
+`DocumentRepository`, `AuthenticatedActor`, and `DocumentSummary` are illustrative types. Real implementations must handle case–document joins, row-level authorization, versioning, caching, reassignment updates, PDP failures, and leak-free error responses.
 
-### 21.1. Spring Security không tự thu hồi JWT đã phát
+### 21.1. Spring Security does not auto-revoke issued JWTs
 
-Việc khai báo route cần authentication hoặc method authorization không tự làm một JWT cũ hết hạn khi role bị thu hồi, nếu hệ thống chỉ tin claim trên token. Phải thiết kế **nguồn permission hiện hành, introspection/version/revocation check** phù hợp.
+Declaring authenticated routes or method security does not expire an old JWT when a role is revoked if the system trusts token claims alone. Design appropriate **current-permission sources, introspection/version/revocation checks**.
 
-### 21.2. Điểm thực thi cần gần dữ liệu
+### 21.2. Enforcement points belong close to data
 
-Method check ở controller là một lớp. Cần bảo vệ các đường khác: **background worker, export API, DB/query, download proxy và job scheduling**. Không xây một helper dùng ở UI rồi coi mọi truy cập đều đi qua nó.
+Controller method checks are one layer. Protect other paths too: **background workers, export APIs, DB/queries, download proxies, and job schedulers**. Never build a helper used only by the UI assuming all accesses pass through it.
 
-## 22. Giả mã luồng revoke toàn diện
+## 22. End-to-end revocation pseudocode
 
 ~~~text
 function requestAccessRevoke(operatorToken, targetRef, scope, reason):
@@ -755,22 +755,22 @@ function requestAccessRevoke(operatorToken, targetRef, scope, reason):
 
     return statusWithoutSecretsOrRawCustomerData(plan)
 
-# Thiết kế thực tế cần xử lý duplicate, race,
+# Real designs must handle duplicates, races,
 # stale tokens, offline copies, long-lived streams,
-# availability và các bước bù trừ khi lỗi.
+# availability, and compensating actions on failure.
 ~~~
 
-### 22.1. Revoke cần có scope bất biến
+### 22.1. Revocations need immutable scope
 
-Không dùng một request **revoke all** chỉ dựa vào danh sách actor/tenant gửi từ client. Sau phê duyệt, kế hoạch cần gắn **grantRefs, resource scope, reason, effective time và decision version**. Nếu scope bị mở rộng, phải review thay vì tự áp approval cũ.
+Never run a broad `revoke all` based solely on a client-sent list of actors/tenants. Once approved, plans should bind **`grantRefs`, resource scope, reason, effective time, and decision version**. If scope widens, re-review rather than reusing the old approval.
 
-### 22.2. Không coi verify ở một PEP là hoàn tất toàn hệ thống
+### 22.2. Verifying one PEP does not complete the whole system
 
-Một endpoint có thể trả 403 nhưng download URL đã phát còn dùng được. Trạng thái **VERIFIED** phải ghi **target nào, action nào, resource nào, thời điểm nào**; những giới hạn chưa kiểm tra phải được ghi rõ.
+One endpoint returning 403 does not stop an already-issued download URL from working. `VERIFIED` status must record **which target, which action, which resource, and when**; uninspected gaps must be stated explicitly.
 
-## 23. Revoke event, tombstone và thứ tự thay đổi
+## 23. Revoke events, tombstones, and ordering changes
 
-Một event revoke có thể dùng metadata:
+A revoke event can carry metadata:
 
 ~~~json
 {
@@ -785,117 +785,117 @@ Một event revoke có thể dùng metadata:
 }
 ~~~
 
-Không gửi raw phone, địa chỉ, tài liệu, token hoặc toàn bộ role graph trong event chỉ để báo revoke.
+Never include raw phones, addresses, documents, tokens, or full role graphs in events merely to announce revocation.
 
-### 23.1. Consumer phải chống replay stale
+### 23.1. Consumers must block stale replays
 
 ~~~text
 GrantApproved(v10)
 GrantRevoked(v12)
-GrantChanged(v11)  # tới trễ
+GrantChanged(v11)  # arrives late
 
-Consumer đã thấy v12 không được áp v11 và mở lại quyền.
+A consumer that already saw v12 must not apply v11 and reopen access.
 ~~~
 
-Một phép kiểm tra **event version** có thể giúp ngăn stale updates, nhưng phải đi cùng xác thực nguồn event, xử lý gaps và khả năng reconcile từ authority. Không chấp nhận event “GRANT” giả chỉ vì version cao.
+**Event version** checks help block stale updates, paired with event-source authentication, gap handling, and authoritative reconciliation. Never accept a spoofed `GRANT` event merely because its version number is high.
 
-### 23.2. Khi có sự kiện mở lại quyền
+### 23.2. When permissions are re-granted
 
-Nếu một assignment được duyệt lại sau revoke, nên tạo **quyết định mới có scope/version**, không xóa audit về quyết định cũ hoặc tái sử dụng token đã bị revoke. Review phải cho thấy purpose mới có thật và không vô tình cấp quyền raw rộng hơn trước.
+If an assignment is re-approved after revocation, create a **new decision with fresh scope/version**—never delete old audit records or reuse revoked tokens. Reviews must confirm the new purpose is genuine and does not accidentally grant broader raw rights than before.
 
-### 23.3. Lost event
+### 23.3. Lost events
 
-Nếu event revoke bị mất, TTL/periodic reconciliation hoặc xác thực policy online ở điểm nhạy cảm cần giới hạn thời gian stale. Với luồng có yêu cầu hiệu lực nhanh, phải thiết kế mức đồng bộ phù hợp thay vì chỉ dựa message broker eventual delivery.
+If a revoke event is lost, TTLs/periodic reconciliation or online policy checks at sensitive points must bound staleness. Latency-sensitive flows need commensurate synchronization rather than relying purely on eventual broker delivery.
 
-## 24. Bulk export, scheduled jobs và truy cập có khối lượng lớn
+## 24. Bulk exports, scheduled jobs, and high-volume access
 
-Quyền **read_one** khác với quyền **bulk_read, export_detail, export_raw_sensitive, share_external**. Revoke có thể cần chặn cả việc gom dữ liệu qua phân trang, GraphQL, BI hoặc job định kỳ.
+`read_one` differs from `bulk_read`, `export_detail`, `export_raw_sensitive`, and `share_external`. Revocation may require stopping harvesting via pagination, GraphQL, BI, or scheduled jobs.
 
-| Hoạt động | Điều cần thu hồi/kiểm soát |
+| Activity | What to revoke/control |
 | --- | --- |
-| API list có pagination | Effective row/field/purpose access ở từng request |
-| Bulk export đang QUEUED | Ngăn job chạy sau khi grant hết |
-| Worker đang GENERATING | Revalidate và cancel/cleanup khi phù hợp |
-| Export READY | Ngăn download ngoài quyền; xem object lifecycle |
-| Report scheduled | Tắt/revise lịch nếu owner/recipient không còn hợp lệ |
-| BI download underlying data | Dataset role và export scope |
-| GraphQL nested data | Field/row authorization và query budget |
-| Database dump | Tài khoản đặc quyền và mục đích đặc thù |
-| Service token dùng cho export | Ngăn token/key cũ và giới hạn đường truy cập khác |
+| Paginated list APIs | Effective row/field/purpose rights on every request |
+| `QUEUED` bulk exports | Prevent jobs from running after grant ends |
+| `GENERATING` workers | Revalidate and cancel/clean up where suitable |
+| `READY` exports | Block unauthorized downloads; check object lifecycle |
+| Scheduled reports | Disable/revise schedules when owners/recipients become invalid |
+| BI underlying-data downloads | Dataset roles and export scopes |
+| GraphQL nested data | Field/row authorization and query budgets |
+| Database dumps | Privileged accounts and specific purposes |
+| Export service tokens | Block old tokens/keys and bound alternate paths |
 
-### 24.1. Phân trang không thay quyền
+### 24.1. Pagination does not replace permissions
 
-Một actor bị revoke khỏi case không được tiếp tục gom từng trang thông qua cursor được tạo trước đó. Cursor cần gắn với **actor, scope, version và thời điểm**, hoặc backend phải kiểm tra quyền hiện hành trên mỗi lần dùng.
+An actor revoked from a case must not continue paging through results using a previously issued cursor. Bind cursors to **actor, scope, version, and timestamp**, or verify current permissions on every page request.
 
-### 24.2. Quyền download có thể hết trước retention file
+### 24.2. Download rights can expire before file retention
 
-File có thể cần được giữ để giải trình, nhưng người vừa chuyển đội không còn được tải. **TTL của file và hiệu lực grant** là hai chính sách độc lập.
+Files may require retention for accountability while a transferred employee loses download access. **File TTL and grant validity** are independent policies.
 
-## 25. Đối tác ngoài và onward sharing
+## 25. External partners and onward sharing
 
-Một bên nhận có thể đang dùng dữ liệu trong hệ thống riêng. Thu hồi quyền ở hệ thống nguồn có nhiều tầng:
+Recipients may hold data inside their own systems. Revocation at the source spans multiple tiers:
 
-1. Dừng cấp data/API response mới.
-2. Vô hiệu hóa key, delegated grant hoặc đường chia sẻ được quản lý.
-3. Ngăn các job định kỳ gửi file tiếp.
-4. Xác định bản sao **đã được bên nhận lưu** và điều kiện xử lý.
-5. Thông báo dừng dùng/xóa/hạn chế khi quy trình/hợp đồng áp dụng.
-6. Xác định subrecipient/subprocessor đã tiếp tục nhận dữ liệu.
-7. Theo dõi trạng thái ACK/APPLIED/VERIFIED theo bằng chứng.
+1. Stop issuing new data/API responses.
+2. Disable keys, delegated grants, or managed sharing paths.
+3. Halt scheduled jobs from sending more files.
+4. Identify copies **already stored by the recipient** and handling terms.
+5. Notify recipient to stop use/delete/restrict where workflows/contracts apply.
+6. Identify subrecipients/subprocessors that received onward data.
+7. Track `ACK`/`APPLIED`/`VERIFIED` states with evidence.
 
-### 25.1. ACK không đồng nghĩa dữ liệu đã bị xóa
+### 25.1. ACK does not mean data was deleted
 
-| Trạng thái | Nghĩa |
+| State | Meaning |
 | --- | --- |
-| NOTIFIED | Đã thông báo yêu cầu |
-| ACKNOWLEDGED | Bên nhận ghi nhận |
-| APPLIED | Bên nhận cho biết đã thực hiện |
-| VERIFIED | Có chứng cứ tương ứng trong phạm vi kiểm tra |
-| PENDING / UNREACHABLE | Chưa xác minh, cần theo dõi |
-| CONFLICT_REVIEW | Bên nhận có nghĩa vụ hoặc điều kiện xử lý khác cần review |
+| `NOTIFIED` | Request communicated |
+| `ACKNOWLEDGED` | Recipient acknowledged receipt |
+| `APPLIED` | Recipient stated action completed |
+| `VERIFIED` | Corresponding evidence within inspectable scope |
+| `PENDING / UNREACHABLE` | Unverified; requires follow-up |
+| `CONFLICT_REVIEW` | Recipient has conflicting obligations/conditions needing review |
 
-Một webhook HTTP 200 không chứng minh file đã bị xóa khỏi laptop, backup hoặc tất cả bên nhận phụ.
+An HTTP 200 webhook response does not prove files were deleted from laptops, backups, or all subrecipients.
 
-### 25.2. Không tự mở rộng revoke thành xóa mọi hồ sơ đối tác
+### 25.2. Do not blindly expand revocation into deleting all partner records
 
-Bên nhận có thể có nghĩa vụ giữ riêng đã xác minh. Cần phân biệt **ngừng nhận thêm, ngừng dùng cho purpose cũ, hạn chế truy cập và xóa theo lifecycle**, không tự áp một lệnh xóa chung khi điều kiện mâu thuẫn chưa được review.
+Recipients may have their own verified retention duties. Distinguish **stopping further intake, stopping use for the old purpose, restricting access, and deleting per lifecycle**, avoiding blanket deletion orders before resolving conflicting conditions.
 
-## 26. Thiết bị offline, ứng dụng di động và bản sao client
+## 26. Offline devices, mobile apps, and client copies
 
-Khi người giao hàng lưu dữ liệu cho nhiệm vụ offline, server có thể revoke assignment nhưng thiết bị chưa nhận được thay đổi.
+When couriers cache data for offline work, the server may revoke assignments before the device receives updates.
 
-Các biện pháp có thể cân nhắc:
+Controls to consider:
 
-- dữ liệu offline chỉ gồm **các chuyến đã được giao** và field thực sự cần;
-- hạn dùng theo nhiệm vụ, local encryption/OS protection khi phù hợp;
-- policy ngăn xuất/copy không cần thiết;
-- thiết bị đồng bộ quyền mới khi kết nối trở lại;
-- xóa local cache theo lifecycle và khi đổi ca/logout;
-- giới hạn phiên offline và khả năng tiếp tục đọc dữ liệu nhạy cảm;
-- xử lý mất thiết bị, mất kết nối dài và khẩn cấp theo threat model;
-- không ghi raw dữ liệu vào mobile crash logs/analytics SDK.
+- Cache offline **only currently assigned trips** and strictly needed fields.
+- Task-based expiration, local encryption/OS protections where suitable.
+- Policies curbing unnecessary exports/copying.
+- Syncing current permissions when devices reconnect.
+- Clearing local caches per lifecycle and on shift end/logout.
+- Bounding offline session lengths and sensitive data readability.
+- Handling lost devices, extended disconnections, and emergencies per threat model.
+- Never logging raw data to mobile crash logs/analytics SDKs.
 
-### 26.1. Không hứa remote wipe tức thời cho thiết bị mất mạng
+### 26.1. Never promise instant remote wipe for disconnected devices
 
-Nếu thiết bị không kết nối, nguồn có thể **không xóa hoặc vô hiệu hóa ngay bản sao offline**. SLA revoke phải nêu giới hạn này và các kiểm soát giảm rủi ro. Có thể cần giới hạn những field được lưu offline ban đầu thay vì dựa hoàn toàn vào remote revoke.
+While a device is offline, the source **cannot immediately delete or disable offline copies**. Revocation SLAs must state this limit alongside risk-reducing controls. Limit which fields can be cached offline initially instead of relying solely on remote revocation.
 
-### 26.2. Hoạt động thiết yếu cần đường dự phòng
+### 26.2. Critical operations need fallback paths
 
-Một người làm nhiệm vụ an toàn có thể cần dữ liệu trong tình huống mất mạng. Không nên áp mô hình “xóa ngay mọi cache” gây hại nếu nhiệm vụ còn hợp lệ. Thiết kế **scope, thời hạn, mức chi tiết và cơ chế khẩn cấp được phê duyệt** thay vì mở quyền vĩnh viễn.
+Staff performing safety-critical work may need data during network outages. Avoid destructive “wipe all caches immediately” models if valid tasks remain active. Design **approved scope, duration, granularity, and emergency mechanisms** rather than permanent open access.
 
-## 27. Audit revoke mà không tạo thêm bản sao nhạy cảm
+## 27. Auditing revocations without creating extra sensitive copies
 
-Audit hữu ích cần trả lời:
+Useful audits must answer:
 
-- Ai yêu cầu, ai phê duyệt, actor target là ai?
-- Grant, action, asset/case và purpose nào bị thay đổi?
-- Quyền có hiệu lực từ lúc nào và version nào?
-- Những điểm PEP/consumer nào đã được thông báo và kiểm thử?
-- Có token/session/download/job nào vẫn còn khả năng truy cập?
-- Có sai lệch, ngoại lệ, SLA và hướng xử lý nào?
-- Ai xác nhận kết quả và trong phạm vi nào?
+- Who requested, who approved, and who was the target actor?
+- Which grants, actions, assets/cases, and purposes changed?
+- When did revocation take effect and at which version?
+- Which PEPs/consumers were notified and tested?
+- Do any tokens/sessions/downloads/jobs remain active?
+- What discrepancies, exceptions, SLAs, and remediations exist?
+- Who verified outcomes and within what scope?
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -912,140 +912,140 @@ Ví dụ:
 }
 ~~~
 
-Không ghi token, password, raw phone, địa chỉ hoặc file vào audit. **ID case và actor cũng có thể liên kết tới người**, nên audit có quyền, retention và purpose riêng.
+Never log tokens, passwords, raw phones, addresses, or files into audits. **Case and actor IDs remain linkable to people**, so audits need their own permissions, retention, and purpose.
 
-### 27.1. Lỗi revoke không nên để lộ bí mật
+### 27.1. Revocation errors must not leak secrets
 
-Khi một grant không tồn tại hoặc thuộc tenant khác, error response phải được thiết kế tránh **IDOR và account/resource enumeration**. Không phản chiếu access token hay danh sách quyền của người khác trong log debugging.
+When a grant does not exist or belongs to another tenant, design error responses to prevent **IDOR and account/resource enumeration**. Never reflect access tokens or others’ permission lists into debug logs.
 
-## 28. Giám sát và xử lý revoke thất bại
+## 28. Monitoring and handling revocation failures
 
-Tín hiệu phát hiện:
+Detection signals:
 
-| Tín hiệu | Ý nghĩa có thể | Phản ứng |
+| Signal | Possible meaning | Response |
 | --- | --- | --- |
-| API còn trả 200 sau effective revoke | PEP/cache/token chưa áp | Tạm hạn chế, kiểm tra policy path |
-| Download URL vẫn hoạt động | Object/storage path không reauthorize | Thu hồi kênh phát hoặc object access phù hợp |
-| Worker tiếp tục tạo file sau revoke | Job chỉ kiểm tra ở request | Cancel/revalidate và dọn artifact |
-| Quyền nhóm vẫn còn | Có grant path khác | Tính effective permissions |
-| Token vẫn hợp lệ | Stateless validation hoặc introspection cache | Đánh giá chiến lược revoke token |
-| Event revoked bị DLQ | Propagation lỗi | Retry/reconcile, giới hạn quyền nhạy cảm |
-| Account disabled nhưng DB console vẫn truy cập | Local credential/role chưa xử lý | Thu hồi tại đúng hệ thống |
-| Offline app còn dữ liệu | Thiết bị chưa đồng bộ | Áp vòng đời, ghi giới hạn và kiểm soát bù |
-| Provider chỉ ACK | Chưa xác minh xử lý | Tiếp tục theo dõi qua owner phù hợp |
-| Restore backup làm sống lại grant | Registry/version cũ | Reconcile trước khi mở traffic |
+| API still returns 200 after effective revoke | PEP/cache/token not updated | Restrict temporarily; inspect policy path |
+| Download URL still works | Object/storage path skips reauthorization | Disable delivery channel or update object access |
+| Worker keeps generating files post-revoke | Job checked only at request time | Cancel/revalidate and clean up artifacts |
+| Group permission lingers | Another grant path exists | Recompute effective permissions |
+| Token stays valid | Stateless validation or introspection cache | Re-evaluate token revocation strategy |
+| Revoked event sits in DLQ | Propagation failed | Retry/reconcile; limit sensitive rights |
+| Account disabled while DB console still works | Local credentials/roles unhandled | Revoke in that exact system |
+| Offline app retains data | Device not yet synced | Apply lifecycle, record limits, compensating controls |
+| Provider only ACKed | Execution unverified | Follow up via appropriate owner |
+| Backup restore revives grants | Stale registry/version | Reconcile before opening traffic |
 
-### 28.1. Khi revoke liên quan credential bị lộ
+### 28.1. When revocation involves compromised credentials
 
-Có thể phải kích hoạt ứng phó sự cố: khóa credential cũ, kiểm tra access logs phù hợp, rotation thay thế, hạn quyền tải và kiểm tra phạm vi dữ liệu đã truy xuất. Không tự xóa log chứng cứ hoặc database nghiệp vụ trong quá trình khóa quyền.
+Activate incident response: disable old credentials, inspect relevant access logs, rotate replacements, limit download rights, and scope accessed data. Never delete evidence logs or business databases while locking down permissions.
 
-## 29. Chỉ số chất lượng của access revoke
+## 29. Quality metrics for access revocation
 
-| Metric | Câu hỏi | Giới hạn |
+| Metric | Question | Limitation |
 | --- | --- | --- |
-| Time to effective deny | Sau quyết định, bao lâu đường truy cập mục tiêu trả DENY? | Phải nêu target và method đo |
-| Percentage of revoke targets verified | Bao nhiêu PEP đã được kiểm chứng? | Không bao quát file ngoài hệ thống |
-| Stale ALLOW decisions after revoke | Cache nào còn quyền cũ? | Cần test/monitor trên đường thực |
-| Token lifetime exposure window | Credential cũ còn được chấp nhận bao lâu? | Tùy từng loại token/resource server |
-| Orphan grants | Actor không còn task nhưng còn grant? | Phải biết workflow hiện tại |
-| Privileged sessions not terminated | Break-glass/JIT còn tồn tại? | Không suy từ dashboard login |
-| Jobs started after revoke | Async pipeline có vi phạm? | Cần gắn theo decision version |
-| Downloads after revoke | Có phát thêm bản sao không? | Không đo bản sao đã tải trước |
-| Revoke events in DLQ | Propagation có bị kẹt? | Event ít không tự chứng minh đủ |
-| External recipients pending | Bên nhận nào chưa xác nhận? | ACK và VERIFIED khác nhau |
-| Restores with stale grants | Backup có làm sống lại permission không? | Cần diễn tập restore |
-| Excessive access retained after assignment end | Least privilege có được thực thi? | Đúng scope để tránh false positive |
+| Time to effective deny | Post-decision, how fast do target paths return DENY? | Must state targets and measurement method |
+| Percentage of revoke targets verified | How many PEPs were checked? | Excludes external files outside systems |
+| Stale ALLOW decisions post-revoke | Which caches retained old rights? | Requires live path testing/monitoring |
+| Token lifetime exposure window | How long are old credentials still accepted? | Varies by token/resource server type |
+| Orphan grants | Actors without tasks still holding grants? | Requires knowing live workflows |
+| Unterminated privileged sessions | Break-glass/JIT still alive? | Do not infer from dashboard logins |
+| Jobs started post-revoke | Async pipelines violating revocations? | Must bind to decision versions |
+| Downloads post-revoke | Were extra copies issued? | Does not measure pre-revoke copies |
+| Revoke events in DLQ | Is propagation stuck? | Low count does not prove completeness |
+| Pending external recipients | Which recipients lack confirmation? | ACK and VERIFIED differ |
+| Restores with stale grants | Did backups revive permissions? | Requires restore drills |
+| Excess access retained post-assignment | Is least privilege enforced? | Proper scoping needed to avoid false positives |
 
-**Đếm số revoke càng nhiều không phải thành tích tự thân**. Mục tiêu là **quyền không còn cần được chấm dứt đúng thời điểm, đúng phạm vi và có thể kiểm chứng**, trong khi nhiệm vụ chính đáng vẫn hoạt động.
+**Counting more revocations is not an achievement in itself.** The goal is **ending unnecessary or invalid access on time, within exact scope, and verifiably**, while preserving valid operations.
 
-### 29.1. Định nghĩa SLA theo đường truy cập
+### 29.1. Defining SLAs per access path
 
-Một SLA hợp lý phải phân biệt: cập nhật tại authority, token còn sống, cache PEP, background jobs, file URLs, offline app và đối tác. Không gộp vào một con số “revoke tức thì” nếu kiến trúc không thể thực hiện hoặc đo được.
+A sound SLA distinguishes authority updates, live tokens, PEP caches, background jobs, file URLs, offline apps, and partners. Never bundle them into a single “instant revocation” promise if the architecture cannot execute or measure it.
 
-## 30. Bộ kiểm thử end-to-end
+## 30. End-to-end test suite
 
-| Test case | Kết quả kỳ vọng |
+| Test case | Expected result |
 | --- | --- |
-| User rời case | API read_raw bị từ chối theo assignment |
-| User còn role Support nhưng case đã đóng | Không thể đọc hồ sơ case qua role chung |
-| Direct grant bị thu hồi nhưng group grant vẫn có | Effective permissions được đánh giá đúng, không báo thu hồi toàn bộ khi chưa đúng |
-| User được bỏ khỏi group nested | Không còn action phát sinh từ group |
-| Revoke role nhưng JWT cũ chưa hết hạn | Điểm nhạy cảm vẫn chặn theo version/introspection/đường đã thiết kế |
-| Refresh token revoked | Không được phát access token mới qua grant cũ |
-| Access token cũ tại resource server khác | Kết quả đúng phạm vi chiến lược revoke và SLA |
-| Session store invalidate | Các phiên trong scope không tiếp tục được phục vụ |
-| WebSocket còn kết nối | Không stream dữ liệu nhạy cảm sau điều kiện revoke |
-| API key partner bị thu hồi | Credential cũ không dùng được, không có key khác vượt scope |
-| Job queued trước revoke | Không bắt đầu xuất dữ liệu trái quyền |
-| Job đang chạy | Revalidate/cancel, không publish file sai |
-| File READY trước revoke | Không download mới qua điểm có kiểm soát |
-| Signed URL còn hạn | Kiểm thử cơ chế storage/proxy thực tế, không giả định app revoke đủ |
-| Object phải giữ theo hold | Ngừng download không xóa chứng từ cần giữ |
-| Cursor page cũ | Không tiếp tục gom dữ liệu sau revoke |
-| Search/BI console | Không có đường truy cập vòng tương đương |
-| Chuyển tenant hoặc case owner | Không đọc chéo scope |
-| Revoke event gửi trùng | Consumer idempotent |
-| Event cũ đến sau revoke mới | Không khôi phục grant stale |
-| Cache invalidation bị mất | TTL/reconciliation hạn chế stale theo policy |
-| PDP không phản hồi | Không mở rộng raw access mặc định |
-| Temporary break-glass hết hạn | Quyền và session tạm không còn hợp lệ |
-| Partner chỉ ACK | Không tự đánh dấu mọi bản sao VERIFIED |
-| Thiết bị offline chưa nhận revoke | Có giới hạn đã công bố và kiểm soát bù |
-| Backup restore | Không phục hồi quyền cũ trước khi kiểm tra policy |
-| Truy cập file log chứa PII | Role log reader cũng bị kiểm soát |
-| Audit revoke | Không chứa token hoặc dữ liệu khách hàng thô |
-| User không có quyền revoke gửi lệnh | Bị từ chối, không gây side effect |
-| Revoke actor khác tenant | Không làm lộ tồn tại hoặc thay đổi grant |
-| Grant đã revoked bị gửi lệnh lần hai | Idempotent, không tái tạo quyền |
+| User leaves case | `read_raw` API denied per assignment |
+| User holds Support role after case closes | Cannot read case record via generic role |
+| Direct grant revoked while group grant stays | Effective permissions accurately assessed; never report full revocation prematurely |
+| User removed from nested group | Loses group-derived actions |
+| Role revoked while old JWT unexpired | Sensitive points still block per version/introspection/designed path |
+| Refresh token revoked | Cannot mint new access tokens via old grant |
+| Old access token on another resource server | Outcome matches documented revocation strategy and SLA |
+| Session store invalidated | In-scope sessions stop serving |
+| Open WebSocket | Stops streaming sensitive data upon revocation condition |
+| Partner API key revoked | Old credential fails; no alternate key bypasses scope |
+| Job queued before revocation | Does not begin unauthorized data export |
+| Running job | Revalidates/cancels; never publishes wrong file |
+| File `READY` before revocation | No new downloads via controlled points |
+| Unexpired signed URL | Tests actual storage/proxy controls rather than assuming app revoke suffices |
+| Object under preservation hold | Stopping downloads does not delete preserved evidence |
+| Old pagination cursor | Cannot continue harvesting post-revocation |
+| Search/BI console | No equivalent bypass path remains |
+| Tenant or case owner changes | No cross-scope reads |
+| Duplicate revoke event | Idempotent consumer |
+| Stale event arrives after newer revoke | Never restores stale grant |
+| Cache invalidation dropped | TTL/reconciliation bounds staleness per policy |
+| PDP unresponsive | Never widens raw access by default |
+| Temporary break-glass expires | Temporary rights and sessions end |
+| Partner only ACKed | Never auto-marks all copies VERIFIED |
+| Offline device misses revoke | Documented limits and compensating controls apply |
+| Backup restore | Does not restore old permissions before policy checks |
+| Accessing PII-bearing logs | Log reader roles also controlled |
+| Revocation audit | Contains no raw tokens or customer data |
+| Unauthorized user sends revoke command | Denied with no side effects |
+| Revoking actor in another tenant | Does not disclose existence or alter grants |
+| Re-revoking already-revoked grant | Idempotent; never recreates permissions |
 
 ### 30.1. Given–When–Then
 
 ~~~text
 Given:
-  - nhân viên A được phân công CASE-DEMO-023
-  - chính sách cho read_case_document trong case đang mở
+  - employee A is assigned CASE-DEMO-023
+  - policy permits read_case_document while case is open
 When:
-  - assignment của A bị thu hồi và permission version tăng
+  - A's assignment is revoked and permission version increments
 Then:
-  - API document từ chối truy cập mới của A
-  - cursor và cached authorization của A không mở lại quyền
-  - job/file download liên quan được revalidate
-  - audit ghi scope, decisionVersion và target verification
+  - document API denies new access by A
+  - A's cursors and cached authorizations do not reopen access
+  - related jobs/file downloads revalidate
+  - audit records scope, decisionVersion and target verification
 
 Given:
-  - access token JWT được phát trước khi revoke
-  - quyền raw document của actor đã mất
+  - JWT access token issued before revocation
+  - actor lost raw document permission
 When:
-  - actor dùng lại JWT trên endpoint nhạy cảm
+  - actor reuses JWT at sensitive endpoint
 Then:
-  - hệ thống thực thi chiến lược kiểm tra quyền hiện hành
-  - không chỉ dựa vào claim role được nhúng từ trước
-  - không trả raw document qua body hoặc error
+  - system enforces current permission checking strategy
+  - does not rely solely on pre-embedded role claims
+  - returns no raw document in body or error
 
 Given:
-  - đối tác đã tải một PDF trước khi grant bị thu hồi
+  - partner downloaded a PDF before grant revocation
 When:
-  - owner thu hồi share và download URL
+  - owner revokes share and download URL
 Then:
-  - ngăn lượt tải mới trên kênh có kiểm soát
-  - không tuyên bố file đã tải tự biến mất
-  - xử lý bản đã nhận theo retention/recipient obligations
+  - blocks new downloads on controlled channels
+  - does not claim the already-downloaded file vanished
+  - handles received copies per retention/recipient obligations
 
 Given:
-  - backup chứa permission phiên bản cũ
+  - backup holds old permission versions
 When:
-  - hệ thống được restore
+  - system is restored
 Then:
-  - nạp decisions/revocations hiện hành trước khi mở quyền
-  - không tái hoạt hóa grant đã revoke
-  - lưu bằng chứng các điểm enforcement được kiểm tra
+  - loads current decisions/revocations before opening access
+  - does not reactivate revoked grants
+  - records evidence of checked enforcement points
 ~~~
 
-Test cần bao phủ **identity provider → grant source → PDP/PEP → API/database → async workers → object/download → provider/offline → backup restore**; chỉ test một API trả 403 chưa đủ.
+Tests must span **identity provider → grant source → PDP/PEP → API/database → async workers → objects/downloads → providers/offline → backup restores**; testing one API returning 403 is insufficient.
 
-## 31. Tình huống thực hành: Thu hồi quyền đối tác giao hàng
+## 31. Hands-on scenario: Revoking a delivery partner’s permissions
 
-Nền tảng có:
+Platform schema:
 
 ~~~text
 users(user_ref, tenant_ref, state, version)
@@ -1056,41 +1056,41 @@ export_jobs(job_ref, actor_ref, scope_ref, state, object_ref)
 document_objects(document_ref, order_ref, storage_ref, classification)
 ~~~
 
-Quy trình ban đầu:
+Initial workflow:
 
-1. Nhân viên giao hàng A được giao chuyến **SHIP-DEMO-021**.
-2. Ứng dụng cho A xem địa chỉ, số liên hệ và chứng từ liên quan đến chuyến.
-3. Mỗi ngày báo cáo CSV có thể xuất từ portal theo role Courier.
-4. Một signed URL được phát để xem PDF xác nhận giao.
-5. Mobile app cache các chuyến đang xử lý để làm việc offline.
-6. Một API token JWT có thời hạn độc lập với assignment.
-7. Job export đang QUEUED khi chuyến giao hoàn tất.
-8. Đối tác dùng một service key chung cho nhiều nhân viên.
-9. Warehouse và log có bản dữ liệu không phục vụ giao hàng.
-10. Backup lưu phiên bản assignments trước khi chuyến đóng.
+1. Courier A is assigned shipment `SHIP-DEMO-021`.
+2. The app lets A view addresses, contact numbers, and documents for the shipment.
+3. Daily CSV reports can be exported from the portal under the Courier role.
+4. A signed URL is issued to view the delivery confirmation PDF.
+5. The mobile app caches active shipments for offline work.
+6. A JWT API token expires independently of assignments.
+7. An export job is `QUEUED` when the shipment completes.
+8. Partners share one common service key across multiple staff.
+9. The warehouse and logs hold data unnecessary for delivery.
+10. Backups store assignment versions from before shipment completion.
 
-### 31.1. Sự kiện revoke
+### 31.1. Revocation event
 
-Tại thời điểm hệ thống xác minh **chuyến giao hoàn tất**, actor A **không còn nhu cầu xem raw contact và tài liệu cho nhiệm vụ này**. Tuy nhiên, một chứng từ giao nhận có thể cần giữ đúng theo retention/hold được xác minh, còn bộ phận thống kê chỉ cần aggregate.
+Once the system verifies **shipment completion**, actor A **no longer needs raw contacts and documents for that task**. However, a proof-of-delivery document may require retention under verified retention/holds, while analytics needs only aggregates.
 
-### 31.2. Những vấn đề đang tồn tại
+### 31.2. Existing flaws
 
-| Điểm | Lỗi hoặc nguy cơ | Cách xử lý |
+| Point | Flaw or risk | Remediation |
 | --- | --- | --- |
-| Assignment | Chỉ sửa UI trạng thái completed | Thu hồi edge trong source-of-truth |
-| JWT | Claim role Courier vẫn còn | Kiểm tra relationship/permission version |
-| API | Endpoint đọc document không kiểm tra shipment | Bổ sung row/action/purpose PEP |
-| Export job | Được duyệt trước revoke | Revalidate trước generate và publish |
-| Signed URL | Chưa hết hạn | Đánh giá storage enforcement/proxy hoặc revoke mechanism |
-| Mobile offline | Cache còn địa chỉ | Lifecycle theo chuyến, sync/revoke, rủi ro mất kết nối |
-| Service key chung | Không biết partner user nào | Per-workload identity, thu hồi scope chính xác |
-| Warehouse | Raw contact có thể được BI xem | Role/dataset minimization và revoke |
-| Logs | Có raw payload trong trace | Đóng logging path, giảm raw và áp access policy |
-| Backup | Grant cũ có thể hồi sinh | Reconcile decisions mới nhất sau restore |
-| PDF chứng từ | Có thể có nghĩa vụ giữ | Revoke quyền tải không xóa asset có hold |
-| Other cases | Actor A có thể vẫn được giao việc khác | Không tước quyền chính đáng ngoài scope |
+| Assignment | Only updates UI completed status | Revoke edge in source of truth |
+| JWT | Courier role claim persists | Check relationship/permission version |
+| API | Document read endpoint skips shipment check | Add row/action/purpose PEP |
+| Export job | Approved pre-revocation | Revalidate before generating and publishing |
+| Signed URL | Still unexpired | Evaluate storage enforcement/proxy or revocation mechanism |
+| Mobile offline | Cache retains addresses | Trip-based lifecycle, sync/revoke, offline risk limits |
+| Shared service key | Unknown which partner user acted | Per-workload identity, precise scope revocation |
+| Warehouse | Raw contacts readable by BI | Role/dataset minimization and revocation |
+| Logs | Raw payloads in traces | Close logging path, cut raw data, apply access policy |
+| Backups | Old grants can resurrect | Reconcile latest decisions post-restore |
+| Proof PDF | May carry retention duty | Revoking downloads does not delete held assets |
+| Other cases | Actor A may hold other valid assignments | Never strip legitimate out-of-scope access |
 
-### 31.3. Thiết kế grant theo chuyến
+### 31.3. Per-trip grant design
 
 ~~~yaml
 grant_ref: GRANT-DEMO-041
@@ -1113,88 +1113,87 @@ audit:
   payload: metadata_only
 ~~~
 
-Tham số là mô tả giả định; hệ thống thật phải ánh xạ workflow, phân quyền và cách thực thi. **Không tin shipment_state từ client** khi quyết định revoke hoặc mở lại quyền.
+Parameters are hypothetical; real systems must map workflows, authorization, and enforcement. **Never trust `shipment_state` from clients** when deciding revocation or reopening access.
 
-### 31.4. Phương án triển khai
+### 31.4. Implementation plan
 
-1. **Inventory** toàn bộ đường đọc: portal, mobile, API, PDF, export, BI, log và partner key.
-2. Xác định source-of-truth cho **assignment, shipment state và grant version**.
-3. Định nghĩa action **read_status, read_masked_contact, read_raw_contact, download_document, export_detail**.
-4. Tạo policy theo **tenant + active assignment + task state + classification + purpose**.
-5. Thu hồi đúng assignment của chuyến, không tự xóa mọi role của A.
-6. Phát sự kiện revoke versioned và invalidate authorization caches.
-7. Kiểm tra phiên/JWT ở endpoint nhạy cảm bằng cơ chế được thiết kế.
-8. Cancel/revalidate export job đang chờ, thu hồi download trong phạm vi có quyền.
-9. Ngăn file mới phát từ portal hoặc qua service key khác ngoài scope.
-10. Điều chỉnh cache offline: xóa khi hoàn tất/sync, có biện pháp cho thiết bị mất mạng.
-11. Giữ chứng từ gốc theo retention được xác minh trong kho bảo vệ, hạn chế người xem.
-12. Kiểm tra warehouse/BI, search, log, file exports và provider bên nhận.
-13. Dùng synthetic fixtures để test, không đính kèm raw customer data vào ticket.
-14. Sau restore, đối soát grant/version/assignment trước khi mở read path.
-15. Đo các đường DENY đã VERIFIED và công bố target còn PENDING.
+1. **Inventory** all read paths: portal, mobile, API, PDF, export, BI, logs, and partner keys.
+2. Identify the source of truth for **assignments, shipment states, and grant versions**.
+3. Define actions **`read_status`, `read_masked_contact`, `read_raw_contact`, `download_document`, `export_detail`**.
+4. Build policies combining **tenant + active assignment + task state + classification + purpose**.
+5. Revoke only the shipment’s assignment without deleting all of A’s roles.
+6. Emit versioned revoke events and invalidate authorization caches.
+7. Check sessions/JWTs at sensitive endpoints using the designed mechanism.
+8. Cancel/revalidate pending export jobs; revoke downloads within controllable boundaries.
+9. Block new file releases from the portal or via out-of-scope service keys.
+10. Govern offline caches: wipe on completion/sync, with controls for disconnected devices.
+11. Retain source documents per verified retention in protected storage with restricted readers.
+12. Inspect warehouse/BI, search, logs, file exports, and recipient providers.
+13. Test with synthetic fixtures; never attach raw customer data to tickets.
+14. Post-restore, reconcile grants/versions/assignments before opening read paths.
+15. Measure `VERIFIED` DENY paths and report `PENDING` targets honestly.
 
-### 31.5. Tiêu chí nghiệm thu
+### 31.5. Acceptance criteria
 
-- A không thể đọc raw contact/tài liệu chuyến đã hoàn thành từ API, portal hoặc download service sau khi revoke có hiệu lực theo policy.
-- Việc hoàn thành SHIP-DEMO-021 không tự cắt quyền A trên các chuyến khác còn được giao.
-- Token cũ không mở lại quyền raw do role claim stale.
-- Pending export không phát file chứa dữ liệu ngoài quyền sau revoke.
-- Shared URL được xử lý bằng cơ chế thực tế được hỗ trợ, không chỉ xóa grant app.
-- File đã tải từ trước được ghi nhận là giới hạn của revoke và có chính sách recipient.
-- Mobile offline được quản lý theo threat model và trạng thái thực tế.
-- Chứng từ cần giữ không bị xóa nhầm; chỉ quyền đọc mới bị hạn chế.
-- Không có raw phone/địa chỉ trong audit/trace được tạo bởi quy trình revoke.
-- Backup restore không làm sống lại assignment hoặc grant cũ.
-- Audit chỉ ghi actor/scope/version/reason/result cần thiết.
-- Mọi lời tuyên bố VERIFIED chỉ áp cho đường và tài sản đã được kiểm tra.
+- A cannot read raw contacts/documents for the completed shipment via API, portal, or download service once revocation takes effect per policy.
+- Completing `SHIP-DEMO-021` does not cut A’s access to other still-assigned shipments.
+- Old tokens do not reopen raw access via stale role claims.
+- Pending exports release no out-of-scope data after revocation.
+- Shared URLs are handled by real supported mechanisms, not merely deleting app grants.
+- Previously downloaded files are documented as a revocation limit with recipient policies.
+- Mobile offline caches are governed per threat model and actual device state.
+- Preserved records are not mistakenly deleted; only read permissions are restricted.
+- Audits/traces created by revocation contain no raw phones/addresses.
+- Backup restores never revive old assignments or grants.
+- Audits record only necessary actor/scope/version/reason/result metadata.
+- `VERIFIED` claims cover only tested paths and assets.
 
-### 31.6. Câu hỏi thực hành
+### 31.6. Practice questions
 
-1. Vì sao revoke role Courier không phải lúc nào cũng là cách tốt nhất?
-2. Nếu JWT vẫn hợp lệ chữ ký thì đã chứng minh A còn quyền chưa?
-3. Thu hồi assignment và thu hồi session là hai thao tác khác nhau thế nào?
-4. Vì sao một signed URL đã phát có thể còn tải được sau khi xóa share_grant?
-5. Làm sao xử lý export job được QUEUED trước khi quyền mất?
-6. Khi nào nên giữ PDF nhưng thu hồi quyền đọc của shipper?
-7. Vì sao offline cache không thể luôn bị remote wipe ngay?
-8. Những đường nào có thể bypass revoke ở API chính?
-9. Một event revoke tới trễ có thể gây lỗi gì?
-10. Điều kiện nào để gọi một target là VERIFIED?
-11. Làm sao kiểm tra A vẫn có quyền trên những case khác hợp lệ?
-12. Vì sao không nên log raw token trong audit?
+1. Why is revoking the Courier role not always the best approach?
+2. If a JWT signature is still valid, does that prove A still has permission?
+3. How does revoking an assignment differ from revoking a session?
+4. Why might an issued signed URL stay downloadable after deleting `share_grant`?
+5. How should an export job `QUEUED` before permission loss be handled?
+6. When should a PDF be retained while revoking the courier’s read permission?
+7. Why can offline caches not always be remote-wiped immediately?
+8. Which paths can bypass revocation on the main API?
+9. What bug can a late-arriving revoke event cause?
+10. What conditions qualify a target as `VERIFIED`?
+11. How do you verify A retains access to other valid cases?
+12. Why should raw tokens never be logged in audits?
 
-## 32. Checklist trước khi đóng một yêu cầu Access revoke
+## 32. Checklist before closing an Access revoke request
 
-- **Identity:** Đã xác minh actor và người yêu cầu có thẩm quyền.
-- **Purpose:** Biết mục đích hoặc mối quan hệ nào đã kết thúc.
-- **Grant paths:** Đã xét direct, role/group, ReBAC, delegation và service identity.
-- **Scope:** Có tenant, resource, action, field và thời điểm cụ thể.
-- **Labels:** Đã xét mức nhạy cảm và dữ liệu dẫn xuất liên quan.
-- **Policy:** PDP và PEP dùng cùng decision/version có thẩm quyền.
-- **Sessions:** Đã xử lý phiên trong scope theo kiến trúc thực tế.
-- **Tokens:** Đã xác định loại JWT/opaque/refresh/API key và giới hạn revoke.
-- **Cache:** Có invalidation/revalidation/TTL và test stale ALLOW.
-- **Streaming:** WebSocket/SSE/long-lived jobs được xử lý.
-- **Async:** Job queued/running/publish/download có reauthorization.
-- **DB/BI:** Không còn đường trực tiếp bypass qua role, service key hoặc warehouse.
-- **File:** Signed URL, object ACL và download endpoint được xem riêng.
-- **Copies:** Đã phân biệt quyền mới với file/screenshot đã được nhận.
-- **Recipients:** Đối tác/subrecipient có trạng thái NOTIFIED/APPLIED/VERIFIED phù hợp.
-- **Offline:** Có vòng đời thiết bị, giới hạn thực tế và biện pháp bù trừ.
-- **Retention:** Không tự xóa chứng từ phải giữ; không giữ raw thừa vì đã revoke.
-- **Logging:** Không ghi token, secrets, raw personal data vào audit.
-- **Emergency:** Grant break-glass hết hiệu lực, có review sau dùng.
-- **Race:** Có version/precondition và xử lý duplicate/stale events.
-- **Restore:** Đồng bộ revocation source trước khi mở hệ thống phục hồi.
-- **Tests:** Có negative tests cho API, worker, URL, role paths, cache, backup.
-- **Evidence:** Ghi rõ effective_at, target verified_at và giới hạn chưa kiểm chứng.
-- **Prevention:** Có cơ chế revoke tự động theo nhiệm vụ/JIT nếu phù hợp.
+- **Identity:** Target actor and authorized requester verified.
+- **Purpose:** Identified which purpose or relationship ended.
+- **Grant paths:** Direct, role/group, ReBAC, delegation, and service identities checked.
+- **Scope:** Specific tenant, resource, action, field, and timestamp defined.
+- **Labels:** Sensitivity tiers and derived data considered.
+- **Policy:** PDP and PEP share authoritative decision/version.
+- **Sessions:** In-scope sessions handled per real architecture.
+- **Tokens:** JWT/opaque/refresh/API key types and revocation limits identified.
+- **Caches:** Invalidation/revalidation/TTL and stale ALLOW tests in place.
+- **Streaming:** WebSockets/SSE/long-lived jobs handled.
+- **Async:** Queued/running/published/downloaded jobs reauthorized.
+- **DB/BI:** No direct bypass paths remain via roles, service keys, or warehouses.
+- **Files:** Signed URLs, object ACLs, and download endpoints evaluated separately.
+- **Copies:** Future access distinguished from already-received files/screenshots.
+- **Recipients:** Partners/subrecipients tracked as `NOTIFIED`/`APPLIED`/`VERIFIED` properly.
+- **Offline:** Device lifecycles, practical limits, and compensating controls defined.
+- **Retention:** Preserved records not deleted accidentally; excess raw data not kept because revoked.
+- **Logging:** Tokens, secrets, and raw personal data omitted from audits.
+- **Emergency:** Break-glass grants expired with post-use reviews.
+- **Races:** Version/precondition checks and duplicate/stale event handling in place.
+- **Restores:** Revocation sources synced before opening recovered systems.
+- **Tests:** Negative tests cover APIs, workers, URLs, role paths, caches, and backups.
+- **Evidence:** `effective_at`, target `verified_at`, and unverified limits recorded.
+- **Prevention:** Automated task-based/JIT revocation configured where suitable.
 
-## 33. Tổng kết
+## 33. Summary
 
-**Access revoke** là cơ chế chấm dứt **quyền truy cập hoặc chia sẻ không còn cần và không còn hợp lệ** theo actor, action, tài sản, mục đích, nhãn, relationship và thời điểm. Nó là một phần quan trọng của **tối thiểu hóa dữ liệu theo vòng đời**, nhưng không đồng nghĩa xóa dữ liệu hoặc xóa mọi bản sao đã phát.
+**Access revoke** terminates **access or sharing rights that are no longer needed or valid** by actor, action, asset, purpose, label, relationship, and time. It is a vital component of **lifecycle data minimization**, yet does not mean deleting source data or erasing all distributed copies.
 
-Quy trình đáng tin cậy là **xác định grant paths và scope → xác minh thẩm quyền → cập nhật source-of-truth có version → phát revoke/cập nhật PEP → vô hiệu hóa session/token/keys và cache liên quan → revalidate job/file/stream → đánh giá đường trực tiếp và recipient → đối soát restore, retention và bản sao → kiểm thử DENY theo từng target → ghi bằng chứng và giới hạn**.
+A reliable workflow is **identify grant paths and scope → verify authority → update versioned source of truth → emit revocation/update PEPs → invalidate related sessions/tokens/keys and caches → revalidate jobs/files/streams → inspect direct paths and recipients → reconcile restores, retention, and copies → test DENY per target → record evidence and limits**.
 
-Một hệ thống đạt yêu cầu khi **không còn cung cấp dữ liệu cho những quyền đã hết trong phạm vi được kiểm soát**, đồng thời **vẫn duy trì các nhiệm vụ hợp lệ, bảo vệ tài sản phải giữ, giảm bản sao thừa và trình bày trung thực những giới hạn của revoke đối với token, thiết bị offline và file đã tải**.
-
+A system meets requirements when **it no longer serves data to expired permissions within controlled boundaries**, while **preserving valid tasks, protecting retained assets, minimizing excess copies, and honestly stating revocation limits on tokens, offline devices, and downloaded files**.

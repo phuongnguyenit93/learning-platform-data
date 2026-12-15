@@ -1,26 +1,26 @@
-# Realm role, client role và group
+# Realm Role, Client Role, and Group
 
-Một hệ thống có thể có hàng nghìn người dùng nhưng chỉ vài chục loại quyền nghiệp vụ. Nếu gán mọi quyền trực tiếp cho từng người, việc chuyển bộ phận, nghỉ việc hoặc thay đổi chính sách sẽ khó kiểm soát. Keycloak cung cấp role và group để tổ chức bài toán này, nhưng chúng giải quyết các câu hỏi khác nhau.
+A system may have thousands of users but only a few dozen types of business permissions. If every permission is assigned directly to each individual, department transfers, offboarding, or policy changes become hard to control. Keycloak provides roles and groups to organize this problem, but they answer different questions.
 
-**Role biểu diễn một vai trò hoặc quyền có ý nghĩa đối với hệ thống; group tổ chức tập người dùng và các ánh xạ quyền áp dụng cho họ.** Realm role và client role khác nhau ở không gian định nghĩa. Ứng dụng và API cần biết chính xác role thuộc phạm vi nào trước khi sử dụng nó để quyết định truy cập.
+**A role represents a role or permission meaningful to the system; a group organizes a set of users and the permission mappings applied to them.** Realm roles and client roles differ in their definition namespace. Applications and APIs need to know precisely which scope a role belongs to before using it to make access decisions.
 
-## 1. So sánh ba khái niệm
+## 1. Comparing the three concepts
 
-| Khái niệm | Phạm vi | Ví dụ | Mục đích thường gặp |
+| Concept | Scope | Example | Typical purpose |
 | --- | --- | --- | --- |
-| Realm role | Được định nghĩa ở cấp realm | `employee`, `partner` | Vai trò có ý nghĩa chung trong miền danh tính |
-| Client role | Được định nghĩa trong một client của realm | `invoice-api:read`, `invoice-api:approve` | Vai trò thuộc hợp đồng quyền của một ứng dụng hoặc dịch vụ |
-| Group | Tập người dùng trong realm, có thể tổ chức phân cấp | `/employees/finance` | Quản lý người dùng theo tổ chức và gán role theo nhóm |
+| Realm role | Defined at the realm level | `employee`, `partner` | Roles with general meaning across the identity domain |
+| Client role | Defined within a client of the realm | `invoice-api:read`, `invoice-api:approve` | Roles belonging to the permission contract of a specific application or service |
+| Group | A set of users in the realm, optionally organized hierarchically | `/employees/finance` | Organizing users by structure and assigning roles by group |
 
-Cách viết `invoice-api:approve` trong bài nhằm hiển thị cả client và tên role. Đây là ký hiệu giải thích, không có nghĩa tên role lưu trong Keycloak bắt buộc chứa dấu `:`.
+The notation `invoice-api:approve` in this article shows both the client and the role name. This is an explanatory convention, not a requirement that role names stored in Keycloak contain `:`.
 
-Realm role không mặc định là quyền quản trị toàn server. Tên `admin` cũng không tự có sức mạnh đặc biệt đối với ứng dụng; ý nghĩa phụ thuộc role nào, nằm ở đâu và thành phần nào thực thi chính sách tương ứng.
+A realm role is not by default a server-wide administrative permission. The name `admin` also holds no special inherent power for applications; meaning depends on which role it is, where it is defined, and which component enforces the corresponding policy.
 
-Client role cũng không nhất thiết chỉ phục vụ một giao diện web. Một client có thể đại diện cho API; client giao diện đăng nhập cho người dùng có thể nhận access token chứa các role phù hợp của API theo cấu hình cấp token.
+Nor do client roles exist solely for web frontends. A client can represent an API; a login-facing client for users can receive access tokens containing the API's appropriate roles depending on token issuance configuration.
 
-## 2. Không gian tên là một phần của ý nghĩa quyền
+## 2. Namespace is part of a permission's meaning
 
-Giả sử có hai client:
+Suppose there are two clients:
 
 ```text
 Client invoice-api:
@@ -32,23 +32,23 @@ Client inventory-api:
     adjust-stock
 ```
 
-Hai role cùng tên `read` vẫn là hai quyền khác nhau. API hóa đơn cần kiểm tra role `read` trong phạm vi `invoice-api`; không tìm mọi chuỗi `read` trong token rồi coi là đủ quyền.
+Two roles sharing the name `read` are still two different permissions. The invoice API must check the `read` role within the `invoice-api` scope; do not search for any `read` string in the token and treat it as sufficient authorization.
 
-Tương tự, một realm role tên `read` và một client role tên `read` không phải cùng đối tượng. Contract tích hợp nên ghi đầy đủ:
+Likewise, a realm role named `read` and a client role named `read` are not the same object. An integration contract should specify everything explicitly:
 
 ```text
-Issuer tin cậy: realm workforce
-API nhận token: invoice-api
-Claim quyền: resource_access.invoice-api.roles
-Role yêu cầu để duyệt: approve
-Điều kiện bổ sung: đúng đơn vị và đúng hạn mức
+Trusted issuer: realm workforce
+Target API receiving token: invoice-api
+Permission claim: resource_access.invoice-api.roles
+Required role to approve: approve
+Additional conditions: matching unit and within approval limit
 ```
 
-Contract này còn phải bao gồm xác minh token và audience. Có một claim tên đúng chưa chứng minh token hợp lệ hoặc được phát hành cho API hiện tại.
+This contract must also include token and audience verification. Having a claim with the right name does not prove the token is valid or issued for the current API.
 
-## 3. Group giúp quản lý tập người dùng
+## 3. Groups help manage sets of users
 
-Thay vì gán quyền đọc hóa đơn cho từng nhân viên kế toán, có thể tạo group và gán role cho group:
+Instead of assigning invoice-reading permissions to each accounting employee individually, you can create a group and assign the roles to the group:
 
 ```mermaid
 flowchart LR
@@ -58,9 +58,9 @@ flowchart LR
     G --> R[Client invoice-api: read]
 ```
 
-Người dùng trở thành thành viên group sẽ nhận các role mapping từ group. Một người có thể thuộc nhiều group; quyền hiệu lực cần được xem xét từ tất cả nguồn liên quan.
+Users who become members of the group receive the group's role mappings. A person can belong to multiple groups; effective permissions must be evaluated across all relevant sources.
 
-Group có thể có group con. Ví dụ:
+Groups can have child groups. For example:
 
 ```text
 /employees
@@ -69,29 +69,29 @@ Group có thể có group con. Ví dụ:
     /sales
 ```
 
-Với group realm phân cấp, group con và người dùng thuộc group con có thể thừa hưởng role mapping từ group cha. Keycloak mô tả quan hệ kế thừa này trong [phần Groups của Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html#groups).
+With hierarchical realm groups, child groups and users belonging to child groups can inherit role mappings from parent groups. Keycloak describes this inheritance relationship in the [Groups section of the Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html#groups).
 
-Vì vậy, gán một role mạnh ở group cha ảnh hưởng nhiều người hơn so với chỉ gán ở một group lá. Chuyển một group sang nhánh khác cũng có thể đổi tập quyền hiệu lực; đây là thay đổi phân quyền, không chỉ chỉnh hình thức cây tổ chức.
+Therefore, assigning a powerful role at a parent group affects more people than assigning it only at a leaf group. Moving a group to another branch can also alter effective permissions; this is an authorization change, not merely a cosmetic org-tree adjustment.
 
-## 4. Gán trực tiếp và gán gián tiếp
+## 4. Direct assignment and indirect assignment
 
-Một người dùng có thể nhận cùng role từ nhiều đường:
+A user can receive the same role through multiple paths:
 
-| Nguồn | Ví dụ |
+| Source | Example |
 | --- | --- |
-| Gán trực tiếp | Lan được gán `invoice-api:read` |
-| Group đang tham gia | Lan thuộc `/employees/finance`, group có `invoice-api:read` |
-| Kế thừa group cha | Group `/employees` có realm role `employee` |
-| Composite role | Role `invoice-approver` bao gồm `invoice-api:read` và `invoice-api:approve` |
-| Quy trình provisioning hoặc liên kết danh tính | Một quy trình gán role/group theo nguồn danh tính được quản lý |
+| Direct assignment | Lan is assigned `invoice-api:read` |
+| Current group membership | Lan belongs to `/employees/finance`, which has `invoice-api:read` |
+| Parent group inheritance | Group `/employees` has realm role `employee` |
+| Composite role | Role `invoice-approver` includes `invoice-api:read` and `invoice-api:approve` |
+| Provisioning or identity linking workflow | A process assigns roles/groups based on a managed identity source |
 
-Nếu bỏ role gán trực tiếp mà group vẫn cấp role đó, người dùng vẫn có quyền hiệu lực. Nếu rời một group nhưng còn thuộc group khác cấp cùng role, quyền cũng có thể còn.
+If you remove a directly assigned role while a group still grants that role, the user retains the effective permission. If a user leaves one group but remains in another group granting the same role, the permission may also remain.
 
-Khi kiểm tra “đã thu hồi quyền chưa”, cần tìm tất cả đường cấp quyền. Chỉ nhìn danh sách gán trực tiếp là chưa đủ.
+When checking "has the permission been revoked?", you must trace every grant path. Looking only at direct assignments is not enough.
 
-## 5. Composite role gom các role liên quan
+## 5. Composite roles bundle related roles
 
-Composite role là một role có chứa các role khác. Nó giúp biểu diễn một gói năng lực dùng lại, chẳng hạn:
+A composite role is a role that contains other roles. It helps represent a reusable capability bundle, for example:
 
 ```text
 Realm role invoice-approver (composite)
@@ -99,53 +99,53 @@ Realm role invoice-approver (composite)
     └── Client role invoice-api:approve
 ```
 
-Khi cấp composite role này cho người dùng hoặc group, các role được bao gồm trở thành một phần của tập quyền hiệu lực theo cấu hình. Composite có thể kết hợp role cấp realm và role của client trong cùng miền quản lý phù hợp.
+When assigning this composite role to a user or group, the included roles become part of the effective permission set according to configuration. A composite can combine realm-level roles and client roles within the appropriate management domain.
 
-Group và composite đều có thể làm quyền được cấp gián tiếp, nhưng cách dùng có ý nghĩa khác nhau:
+Both groups and composites can grant permissions indirectly, but their purposes differ:
 
-| Nhu cầu | Công cụ phù hợp để cân nhắc |
+| Need | Appropriate tool to consider |
 | --- | --- |
-| Quản lý những người thuộc phòng kế toán | Group |
-| Định nghĩa gói năng lực “người duyệt hóa đơn” | Composite role |
-| Biểu diễn quyền cụ thể tại API hóa đơn | Client role |
-| Biểu diễn vai trò dùng chung toàn miền danh tính | Realm role |
+| Managing people who belong to the accounting department | Group |
+| Defining the "invoice approver" capability bundle | Composite role |
+| Representing a specific permission on the invoice API | Client role |
+| Representing a role shared across the entire identity domain | Realm role |
 
-Không nên lồng composite quá sâu đến mức không ai giải thích được quyền tới từ đâu. Thay một role con trong composite có thể thay quyền cho mọi người đang nhận composite đó, kể cả qua group.
+Do not nest composites so deeply that no one can explain where a permission comes from. Changing a child role inside a composite can change permissions for everyone receiving that composite, including via groups.
 
-## 6. Mô hình quyền hiệu lực: hợp nhiều đường cấp
+## 6. Effective permission model: union of multiple grant paths
 
-Một mô hình tư duy đơn giản:
-
-```text
-Role được gán cho người dùng
-    + role từ các group liên quan và kế thừa
-    + role được mở rộng từ composite
-    = tập role hiệu lực
-```
-
-Dấu `+` biểu diễn việc hợp tập quyền, không phải phép cộng số học. Không giả định rằng một group “hạn chế” sẽ tự phủ định role mà group khác đã cấp. Nếu cần chính sách từ chối, hạn mức hoặc điều kiện theo ngữ cảnh, phải thiết kế và thực thi trong cơ chế authorization phù hợp.
-
-Ví dụ Lan thuộc group `finance-readers` và `finance-approvers`. Nếu group thứ nhất cấp `read`, group thứ hai cấp `approve`, Lan có thể nhận cả hai. Đổi tên group thứ nhất thành `read-only` không làm role `approve` biến mất.
-
-Đây là lý do cần tách **membership của người dùng**, **định nghĩa gói role** và **chính sách quyền tại API** thành các phần có thể kiểm tra riêng.
-
-## 7. Role hiệu lực và role xuất hiện trong token
-
-Một người có role trong Keycloak chưa chắc mọi token được cấp cho họ đều chứa role đó. Kết quả còn phụ thuộc role scope mapping, client scope, protocol mapper và cấu hình của luồng cấp token.
-
-Có thể hình dung hai bước:
+A simple mental model:
 
 ```text
-Tập role hiệu lực của người dùng
-        ↓ giới hạn theo phạm vi cấp token
-Role được phép đưa vào kết quả cho client hiện tại
-        ↓ protocol mapper và loại token
-Claim thực tế trong token hoặc assertion
+Roles assigned directly to the user
+    + roles from associated groups and inheritance
+    + roles expanded from composites
+    = effective role set
 ```
 
-Role scope mapping giới hạn role được đưa vào token; mapper quyết định cách thông tin được biểu diễn. Tham khảo [Role Scope Mappings](https://www.keycloak.org/docs/latest/server_admin/index.html#role-scope-mappings).
+The `+` sign represents a set union of permissions, not arithmetic addition. Do not assume that a "restricted" group will automatically negate a role granted by another group. If deny policies, limits, or contextual conditions are needed, they must be designed and enforced in an appropriate authorization mechanism.
 
-Ví dụ access token đã lược bỏ dữ liệu không liên quan:
+For example, Lan belongs to both `finance-readers` and `finance-approvers`. If the first group grants `read` and the second grants `approve`, Lan can receive both. Renaming the first group to `read-only` does not make the `approve` role disappear.
+
+This is why **user membership**, **role bundle definitions**, and **API authorization policies** should be separated into independently auditable parts.
+
+## 7. Effective roles vs. roles appearing in a token
+
+Having a role in Keycloak does not guarantee every token issued to the user contains that role. The outcome also depends on role scope mappings, client scopes, protocol mappers, and token-issuance flow configuration.
+
+You can picture two steps:
+
+```text
+User's effective role set
+        ↓ filtered by token issuance scope
+Roles permitted to be included for the current client
+        ↓ protocol mappers and token type
+Actual claims in the token or assertion
+```
+
+Role scope mappings constrain which roles are included in tokens; mappers control how that information is represented. Refer to [Role Scope Mappings](https://www.keycloak.org/docs/latest/server_admin/index.html#role-scope-mappings).
+
+Example of an access token with unrelated fields omitted:
 
 ```json
 {
@@ -162,32 +162,32 @@ Ví dụ access token đã lược bỏ dữ liệu không liên quan:
 }
 ```
 
-Đây là payload minh họa cách biểu diễn thường gặp khi các mapper tương ứng được áp dụng. Nó không phải token để sử dụng và không bảo đảm mọi cấu hình Keycloak sẽ sinh đúng các claim này. Claim về group cũng không tự xuất hiện chỉ vì người dùng đã tham gia group; cần contract và mapping tương ứng nếu ứng dụng sử dụng group claim.
+This payload illustrates a common representation when the corresponding mappers are applied. It is not a usable token and does not guarantee every Keycloak configuration will generate these exact claims. Group claims also do not appear automatically just because a user joined a group; a contract and corresponding mapping are required if the application uses group claims.
 
-Không suy ra OAuth `scope` và role luôn là cùng một khái niệm. `scope` là một phần hợp đồng giao thức; role là mô hình quyền được cấu hình. Chúng có thể liên hệ qua cấu hình nhưng không hoán đổi tùy ý.
+Do not assume OAuth `scope` and roles are always the same concept. `scope` is part of the protocol contract; a role is part of the configured authorization model. They can be connected via configuration, but they are not arbitrarily interchangeable.
 
-## 8. Từ role tới quyết định truy cập tài nguyên
+## 8. From roles to resource access decisions
 
-API không nên chỉ kiểm tra `approve` rồi duyệt bất kỳ hóa đơn nào:
+An API should not merely check `approve` and approve any invoice:
 
 ```text
 canApprove(caller, invoice):
-    yêu cầu token hợp lệ cho invoice-api
-    yêu cầu caller có client role invoice-api:approve
-    yêu cầu caller được phép thao tác trên đơn vị sở hữu invoice
-    yêu cầu invoice đang chờ duyệt
-    yêu cầu số tiền không vượt hạn mức của caller
+    require valid token for invoice-api
+    require caller has client role invoice-api:approve
+    require caller is permitted to operate on the unit owning the invoice
+    require invoice is pending approval
+    require amount does not exceed caller's approval limit
 ```
 
-Mã giả thể hiện chính sách, không thay thế thư viện xác minh token. Trong một triển khai cụ thể, hạn mức và phạm vi đơn vị có thể lấy từ dữ liệu nghiệp vụ hoặc một nguồn chính sách được quản lý.
+This pseudocode expresses policy; it does not replace a token verification library. In a concrete deployment, limits and unit scopes may come from business data or a managed policy source.
 
-Role thích hợp cho năng lực tương đối ổn định như đọc, duyệt hoặc quản trị một loại tài nguyên. Tạo một role mới cho mọi hóa đơn có thể làm bùng nổ số role và khó quản lý vòng đời. Khi quyền phụ thuộc hàng triệu tài nguyên, cần mô hình phù hợp hơn cho quan hệ sở hữu, thuộc tính hoặc chính sách theo tài nguyên.
+Roles are suited for relatively stable capabilities such as reading, approving, or administering a resource type. Creating a new role for every single invoice can cause role explosion and make lifecycle management unmanageable. When permissions depend on millions of individual resources, a model better suited to ownership relationships, attributes, or per-resource policies is needed.
 
-Group cũng không tự tạo cách ly tenant. Người thuộc group của tenant A phải bị chặn khi truy cập tài nguyên tenant B tại server, dù đã có role đúng loại hành động.
+Groups also do not automatically enforce tenant isolation. A user belonging to a group for tenant A must be blocked at the server when accessing tenant B's resources, even if they already hold the right action role.
 
-## 9. Tình huống xuyên suốt: cấp và thu hồi quyền kế toán
+## 9. End-to-end scenario: granting and revoking accounting permissions
 
-Giả sử cấu hình:
+Suppose the configuration is:
 
 ```text
 /employees
@@ -202,52 +202,52 @@ Giả sử cấu hình:
         └── invoice-api:approve
 ```
 
-Lan chỉ thuộc group `approvers` ở cuối cây. Tập quyền cần đánh giá gồm role được cấp ở group đó, các role thừa hưởng theo cây và role được mở rộng từ composite.
+Lan belongs only to the `approvers` group at the bottom of the tree. The permission set to evaluate includes roles granted at that group, roles inherited up the tree, and roles expanded from the composite.
 
-| Thay đổi | Kết quả cần kiểm tra |
+| Change | Outcome to verify |
 | --- | --- |
-| Lan rời group `approvers` và vào `finance` | Mất nguồn cấp `approve`, vẫn nhận `read` nếu không có nguồn cấp khác |
-| Xóa role `approve` gán trực tiếp cho Lan | Chưa đủ thu hồi nếu composite hoặc group vẫn cấp |
-| Bỏ `approve` khỏi composite | Ảnh hưởng mọi người đang nhận composite qua bất kỳ đường nào |
-| Gán `approve` ở group `/employees` | Có thể mở rộng quyền tới nhiều nhánh ngoài dự kiến |
-| Bỏ role khỏi cấu hình hiện tại | Token đã phát hành cần được xử lý theo vòng đời và cơ chế kiểm tra thực tế |
+| Lan leaves `approvers` and joins `finance` | Loses the grant path for `approve`, still receives `read` if no other grant exists |
+| Remove `approve` directly assigned to Lan | Insufficient to revoke if a composite or group still grants it |
+| Remove `approve` from the composite | Affects everyone receiving that composite via any path |
+| Assign `approve` to `/employees` | May unexpectedly broaden permissions to many branches |
+| Remove role from current configuration | Already-issued tokens must be handled according to lifecycle and actual verification mechanisms |
 
-Khi người dùng đổi bộ phận, quy trình cần đồng bộ membership, gán trực tiếp còn sót và các nguồn tự động hóa. Nếu nguồn provisioning bên ngoài vẫn áp lại quyền cũ, một lần sửa thủ công trong Keycloak có thể không tồn tại lâu dài.
+When a user changes departments, the process must reconcile memberships, leftover direct assignments, and automated sources. If an external provisioning source keeps reapplying old permissions, a manual edit in Keycloak may not last.
 
-## 10. Default role và default group cần quyền tối thiểu
+## 10. Default roles and default groups need least privilege
 
-Các cấu hình mặc định có thể giúp onboarding nhất quán, nhưng đồng thời mở rộng phạm vi người nhận quyền. Trước khi đưa một role vào mặc định, cần trả lời:
+Default configurations can make onboarding consistent, while simultaneously broadening the set of recipients for permissions. Before placing a role into defaults, answer:
 
-- Những loại người dùng nào được quy trình tạo/import hiện tại áp dụng cấu hình đó?
-- Role có cho phép truy cập dữ liệu nhạy cảm hoặc quản trị không?
-- Group mặc định có kế thừa role từ group cha không?
-- Composite được gán mặc định có thể thay đổi nội dung về sau không?
-- Hệ thống có phát hiện được quyền mới được mở rộng tới người dùng cũ hoặc mới không?
+- Which user types does the current creation/import process apply this configuration to?
+- Does the role grant access to sensitive data or administration?
+- Does a default group inherit roles from parent groups?
+- Can a default-assigned composite change its contents later?
+- Can the system detect newly broadened permissions for existing or new users?
 
-Không dùng role nghiệp vụ mạnh như `invoice-api:approve` làm lựa chọn mặc định chỉ để tránh màn hình thiếu quyền trong lab. Cấu hình onboarding phải được thử với tài khoản mới và các đường tạo danh tính thực tế của môi trường.
+Do not use powerful business roles such as `invoice-api:approve` as defaults just to avoid an insufficient-permission screen in a lab. Onboarding configurations must be tested with new accounts and the environment's actual identity creation paths.
 
-## 11. Quy trình thực hành trong lab
+## 11. Hands-on lab procedure
 
-1. Tạo một realm lab và một client đại diện API, chẳng hạn `invoice-api`.
-2. Tạo client role `read` và `approve`; tạo realm role `employee`.
-3. Tạo group `finance`, gán `employee` và `invoice-api:read` cho group.
-4. Tạo composite role `invoice-approver` gồm `invoice-api:read` và `invoice-api:approve`.
-5. Tạo group con `approvers`, gán composite rồi đưa một người dùng giả vào group con.
-6. Quan sát quyền hiệu lực và giải thích từng đường cấp.
-7. Cấu hình phạm vi token/mapper phù hợp với client đăng nhập rồi kiểm tra claim thực tế.
-8. Với API lab, kiểm thử tài khoản thiếu role, sai tenant và token sai audience.
-9. Thu hồi quyền theo từng nguồn; lấy kết quả cấp token mới và kiểm tra riêng tác động của token cũ theo chính sách đã thiết kế.
+1. Create a lab realm and a client representing an API, such as `invoice-api`.
+2. Create client roles `read` and `approve`; create realm role `employee`.
+3. Create group `finance`, and assign `employee` and `invoice-api:read` to the group.
+4. Create composite role `invoice-approver` containing `invoice-api:read` and `invoice-api:approve`.
+5. Create child group `approvers`, assign the composite, and place a dummy user into the child group.
+6. Observe effective permissions and explain each grant path.
+7. Configure appropriate token scopes/mappers for the login client and inspect the resulting claims.
+8. With the lab API, test an account missing the role, a wrong tenant, and a token with the wrong audience.
+9. Revoke the permission one source at a time; obtain a new token result and separately examine the impact of old tokens under the designed policy.
 
-Không cần nhiều tài khoản để thấy vấn đề: một người có quyền từ hai nguồn đã đủ minh họa vì sao việc thu hồi cần truy nguyên đường cấp.
+You do not need many accounts to see the issue: one user receiving a permission from two sources is enough to illustrate why revocation must trace grant paths.
 
-## 12. Những nguyên tắc thiết kế có thể kiểm chứng
+## 12. Verifiable design principles
 
-- Ghi rõ realm và client chứa mỗi role quan trọng.
-- Dùng group để quản lý tập người dùng; dùng role để mô tả năng lực có ý nghĩa trong hợp đồng quyền.
-- Giữ composite đủ đơn giản để giải thích tác động của một thay đổi.
-- Đánh giá quyền hiệu lực từ mọi nguồn, kể cả kế thừa và tự động hóa.
-- Giới hạn thông tin quyền trong token theo nhu cầu của client và API.
-- Thực thi quyền ở phía server, đồng thời kiểm tra tài nguyên và tenant.
-- Khi thu hồi quyền, kiểm tra cả cấu hình hiện tại và vòng đời bằng chứng đã phát hành.
+- Explicitly specify the realm and client containing each important role.
+- Use groups to organize sets of users; use roles to describe meaningful capabilities in the permission contract.
+- Keep composites simple enough to explain the impact of any change.
+- Evaluate effective permissions across all sources, including inheritance and automation.
+- Constrain permission information in tokens to the needs of the client and API.
+- Enforce permissions on the server side while checking the resource and tenant.
+- When revoking permissions, check both the current configuration and the lifecycle of already-issued evidence.
 
-Một mô hình tốt giúp trả lời được ba câu hỏi cho mọi quyền: **ai nhận quyền, qua đường nào và thành phần nào dùng quyền đó để cho phép hành động cụ thể**. Nếu không truy ra được đường cấp, mô hình chưa đủ rõ để quản trị an toàn khi số người dùng và ứng dụng tăng lên.
+A solid model answers three questions for every permission: **who receives the permission, through which path, and which component uses that permission to authorize a specific action**. If you cannot trace the grant path, the model is not clear enough to administer safely as users and applications grow.

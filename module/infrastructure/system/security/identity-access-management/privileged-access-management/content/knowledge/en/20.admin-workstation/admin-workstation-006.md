@@ -1,482 +1,482 @@
-# Không duyệt email trên PAW
+# Do Not Browse Email on a PAW
 
-## Mục tiêu bài học
+## Lesson objectives
 
-**Privileged Access Workstation (PAW)** là máy trạm được thiết kế và quản trị để thực hiện công việc có quyền cao. Trong phạm vi Privileged Access Management (PAM), PAW là nơi người quản trị xác thực, yêu cầu quyền JIT, truy cập vault và điều khiển các phiên quản trị nhạy cảm.
+A **Privileged Access Workstation (PAW)** is a workstation designed and administered to perform high-privilege work. Within Privileged Access Management (PAM), the PAW is where administrators authenticate, request JIT privileges, access the vault, and control sensitive administrative sessions.
 
-Duyệt email đưa một luồng nội dung có nguồn gốc đa dạng vào chính môi trường đang có khả năng sử dụng quyền đặc biệt. Vì vậy, một nguyên tắc thiết kế quan trọng là giữ email và hoạt động làm việc hằng ngày ngoài PAW.
+Browsing email brings a stream of content of diverse origins directly into the environment capable of using special privileges. Therefore, a core design principle is keeping email and daily work activities off the PAW.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao email làm tăng rủi ro đối với môi trường quản trị.
-- Phân biệt tách tài khoản, tách trình duyệt và tách ranh giới thiết bị.
-- Thiết kế luồng tiếp nhận ticket, tài liệu và tệp hỗ trợ mà không mở hộp thư trên PAW.
-- Áp dụng kiểm soát kỹ thuật và quy trình vận hành để nguyên tắc có hiệu lực.
-- Xử lý sự cố hoặc ngoại lệ mà không mặc định PAW vẫn đáng tin sau một lần quét.
-- Liên kết rủi ro endpoint với grant, phiên PAM và credential cần thu hồi.
+- Explain why email increases risk to the administrative environment.
+- Distinguish account separation, browser separation, and device boundary separation.
+- Design workflows for intaking tickets, documents, and support files without opening a mailbox on the PAW.
+- Apply technical controls and operational processes so the principle takes effect.
+- Handle incidents or exceptions without assuming a PAW remains trustworthy after a single scan.
+- Link endpoint risk to grants, PAM sessions, and credentials needing revocation.
 
-Các ví dụ chính sách trong bài là mô tả thiết kế, không phải cấu hình sản phẩm có thể dùng nguyên trạng.
+Policy examples in this lesson are design descriptions, not product configurations usable as-is.
 
-## 1. PAW bảo vệ điều gì?
+## 1. What does a PAW protect?
 
-PAW không chỉ bảo vệ một chiếc máy tính. Nó bảo vệ **đường điều khiển** đi từ người quản trị tới hạ tầng nhạy cảm.
+A PAW does not protect merely a computer. It protects the **control path** leading from the administrator to sensitive infrastructure.
 
 ```text
-Người quản trị
+Administrator
     |
     v
-PAW được quản lý
+Managed PAW
     |
     v
-IdP / PAM / vault / cơ chế cấp quyền
+IdP / PAM / vault / authorization mechanism
     |
     v
-Phiên hoặc công cụ quản trị
+Administrative session or tool
     |
     v
-Hệ thống sản xuất và hạ tầng nhạy cảm
+Production systems and sensitive infrastructure
 ```
 
-Nếu máy ở đầu đường điều khiển bị xâm nhập, kẻ tấn công có thể lợi dụng phiên hoặc hành động mà người quản trị được phép thực hiện.
+If the machine at the head of the control path is compromised, an attacker can exploit sessions or actions the administrator is authorized to perform.
 
-Không nhất thiết phải lấy được mật khẩu để gây tác động. Một phiên đang mở, một token, một công cụ quản trị hoặc việc điều khiển thao tác của người dùng có thể đã đủ tạo ra rủi ro.
+It is not necessary to capture a password to cause impact. An open session, a token, an administrative tool, or manipulating the user's actions can already create risk.
 
-Giữ PAW tách khỏi email giúp giảm một nhóm đường tiếp xúc với nội dung không đáng tin. Việc này cần đi cùng cập nhật, quản trị thiết bị, xác thực mạnh, least privilege, JIT/JEA và kiểm soát phiên; nó không tự bảo đảm PAW không thể bị xâm nhập.
+Keeping the PAW separate from email reduces one category of exposure to untrusted content. This must be paired with patching, device management, strong authentication, least privilege, JIT/JEA, and session controls; it does not on its own guarantee the PAW cannot be compromised.
 
-## 2. Vì sao email không phù hợp với môi trường PAW?
+## 2. Why is email unsuitable for a PAW environment?
 
-### 2.1. Nội dung bên ngoài đi vào luồng quản trị
+### 2.1. External content enters the administrative flow
 
-Email phục vụ liên lạc với nhiều nguồn: đồng nghiệp, khách hàng, nhà cung cấp và các hệ thống tự động. Tên người gửi hoặc một chuỗi trao đổi quen thuộc không bảo đảm toàn bộ nội dung an toàn.
+Email serves communication with many sources: colleagues, customers, vendors, and automated systems. A familiar sender name or thread does not guarantee all content is safe.
 
-Một thư có thể dẫn người dùng tới:
+A message can lead a user to:
 
-- Trang đăng nhập hoặc trang chấp thuận ứng dụng giả mạo.
-- Tệp đính kèm, bản xem trước hoặc nội dung cần trình xử lý khác.
-- Đường dẫn tải công cụ hay script chưa được kiểm tra.
-- Yêu cầu thay đổi khẩn cấp tạo áp lực bỏ qua quy trình.
-- Một địa chỉ thật nhưng được dùng để hướng dẫn thao tác sai phạm vi.
+- Fraudulent sign-in or application-consent pages.
+- Attachments, previews, or content requiring other handlers.
+- Links to download unvetted tools or scripts.
+- Urgent change requests creating pressure to bypass process.
+- A legitimate address used to direct out-of-scope operations.
 
-Không phải mỗi lần mở thư đều gây xâm nhập. Vấn đề là email làm tăng bề mặt tiếp xúc và khả năng bị dẫn dắt trong một môi trường có hậu quả sự cố lớn.
+Not every opened email causes compromise. The issue is that email increases the exposure surface and susceptibility to social engineering inside an environment with severe incident consequences.
 
-### 2.2. Cùng endpoint với công cụ đặc quyền
+### 2.2. Same endpoint as privileged tools
 
-Nếu nội dung độc hại hoặc một lỗ hổng làm ảnh hưởng endpoint, các tài khoản tách biệt vẫn có thể cùng chịu rủi ro trên máy đó.
+If malicious content or a vulnerability affects the endpoint, separate accounts may still share risk on that machine.
 
-Ví dụ, quản trị viên đọc email bằng tài khoản thường rồi mở phiên PAM bằng tài khoản đặc quyền trên cùng hệ điều hành. Việc dùng hai tài khoản giúp tách một số quyền, nhưng không tự tạo hai môi trường thiết bị độc lập.
+For example, an administrator reads email with a standard account and then opens a PAM session with a privileged account on the same OS. Using two accounts separates some privileges, yet does not automatically create two independent device environments.
 
-Một tiến trình có khả năng theo dõi hoặc điều khiển môi trường người dùng có thể tác động tới phiên quản trị. Mức ảnh hưởng phụ thuộc hệ thống và quyền đã có, nhưng không nên giả định đổi tài khoản là đủ để loại trừ rủi ro.
+A process able to observe or control the user's environment can influence the administrative session. Impact depends on the system and acquired privileges, yet one should not assume switching accounts suffices to eliminate risk.
 
-### 2.3. Email làm phát sinh nhiều chức năng phụ
+### 2.3. Email brings many secondary functions
 
-Một ứng dụng thư có thể kéo theo lưu tệp tạm, đồng bộ nội dung, trình xem tài liệu, plugin, thông báo, cache hoặc trình duyệt nhúng.
+A mail application can bring temporary file storage, content sync, document viewers, plugins, notifications, caches, or embedded browsers.
 
-Gỡ một ứng dụng email không giải quyết toàn bộ nếu webmail, hộp thư trong công cụ cộng tác hoặc tệp thư đã xuất vẫn được mở trên PAW.
+Uninstalling an email client does not solve everything if webmail, mailboxes inside collaboration tools, or exported mail files are still opened on the PAW.
 
-Nguyên tắc cần bao phủ **hoạt động đọc và xử lý email**, không chỉ tên một phần mềm.
+The principle must cover **the activity of reading and processing email**, not merely the name of one piece of software.
 
-## 3. MFA và vault không thay thế ranh giới PAW
+## 3. MFA and the vault do not replace the PAW boundary
 
-### 3.1. MFA bảo vệ một phần đường xác thực
+### 3.1. MFA protects part of the authentication path
 
-MFA phù hợp giúp giảm rủi ro đăng nhập trái phép, nhưng không tự làm một endpoint bị điều khiển trở nên đáng tin.
+Appropriate MFA reduces unauthorized login risk, yet does not automatically make a controlled endpoint trustworthy.
 
-Nếu một phiên hợp lệ đã được mở, kẻ điều khiển endpoint có thể cố lợi dụng chính phiên đó. Một yêu cầu MFA mới cũng có thể bị người dùng chấp thuận trong ngữ cảnh bị dẫn dắt.
+If a valid session is already open, whoever controls the endpoint can attempt to exploit that very session. A new MFA prompt could also be approved by the user within a manipulated context.
 
-Vì vậy, “đã có MFA” không phải lý do để trộn hộp thư và công cụ quản trị trên PAW.
+Therefore, “already have MFA” is not a reason to mix mailboxes and administrative tools on a PAW.
 
-### 3.2. Vault giảm lộ bí mật nhưng không loại bỏ khả năng lạm dụng phiên
+### 3.2. Vault reduces secret exposure but does not eliminate session abuse
 
-PAM có thể thiết lập phiên mà không hiển thị credential cho người quản trị. Điều này giảm một số rủi ro sao chép mật khẩu.
+PAM can establish sessions without displaying credentials to the administrator. This reduces certain password-copying risks.
 
-Tuy nhiên, người điều khiển phiên vẫn có khả năng thực hiện những thao tác mà phiên cho phép. Nếu endpoint đầu vào bị kiểm soát, việc không biết mật khẩu chưa đủ ngăn tác động.
+However, whoever controls the session can still perform operations permitted by that session. If the input endpoint is compromised, not knowing the password is insufficient to prevent impact.
 
-Cần giữ quyền phiên đủ hẹp, giám sát, có khả năng kết thúc và bảo vệ thiết bị khởi tạo.
+Session privileges must remain narrow, monitored, terminable, and the initiating device protected.
 
-### 3.3. JIT giảm thời gian tồn tại quyền
+### 3.3. JIT reduces privilege lifetime
 
-Quyền chỉ tồn tại trong một cửa sổ ngắn làm giảm thời gian bị lạm dụng, nhưng khoảng thời gian đó vẫn có thể đủ để thực hiện một thay đổi có tác động lớn.
+Privileges existing only within a short window reduce abuse duration, yet that interval may still suffice to perform a high-impact change.
 
-Một thiết kế tốt kết hợp PAW sạch hơn về bề mặt tiếp xúc với quyền tối thiểu và quyền có thời hạn, thay vì trông chờ một cơ chế bù cho mọi cơ chế khác.
+A good design combines a PAW with a cleaner exposure surface alongside least privilege and time-bound access, rather than expecting one control to compensate for every other.
 
-## 4. Mô hình tách công việc hằng ngày và công việc quản trị
+## 4. Model separating daily work and administrative work
 
-Một mô hình tham khảo:
+A reference model:
 
 ```text
-Thiết bị làm việc hằng ngày
+Daily work device
   - email
-  - họp, trao đổi, tài liệu thông thường
-  - tiếp nhận yêu cầu và ticket
+  - meetings, chat, routine documents
+  - receiving requests and tickets
               |
-              | mã ticket / luồng tệp đã kiểm soát
+              | ticket ID / controlled file flow
               v
 PAW
-  - công cụ quản trị được phép
-  - truy cập IdP, PAM và tài nguyên quản trị cần thiết
-  - không hộp thư, không hoạt động email thường ngày
+  - permitted administrative tools
+  - access to IdP, PAM, and needed admin resources
+  - no mailbox, no routine email activity
               |
               v
-Phiên quản trị có phạm vi và thời hạn
+Scoped and time-bound administrative session
 ```
 
-Điều quan trọng là đường chuyển thông tin giữa hai môi trường được thiết kế rõ, không hình thành một kênh sao chép tùy ý.
+What matters is that the information transfer path between the two environments is clearly designed rather than forming an arbitrary copy channel.
 
-### 4.1. Tách tài khoản
+### 4.1. Account separation
 
-Tài khoản làm việc hằng ngày dùng cho email và công việc thông thường. Tài khoản đặc quyền dùng theo vai trò quản trị.
+Daily-work accounts serve email and routine tasks. Privileged accounts serve administrative roles.
 
-Không đăng nhập tài khoản đặc quyền vào hộp thư chỉ để nhận thông báo hoặc tải tệp. Cũng không dùng hộp thư hằng ngày làm một đường khôi phục yếu có thể tự đặt lại toàn bộ quyền đặc biệt mà thiếu kiểm soát tương xứng.
+Do not sign a privileged account into a mailbox merely to receive notifications or download files. Nor should a daily mailbox serve as a weak recovery path capable of resetting all special privileges without commensurate controls.
 
-Thiết kế thông báo và phục hồi cần được xem xét riêng: người quản trị vẫn phải nhận được cảnh báo và có cách khôi phục hợp lệ, nhưng các chức năng đó không yêu cầu mở hộp thư trên PAW.
+Notification and recovery design must be examined separately: administrators still need to receive alerts and have valid recovery means, yet those functions do not require opening a mailbox on the PAW.
 
-### 4.2. Tách profile trình duyệt chưa đủ
+### 4.2. Browser profile separation is not enough
 
-Hai profile hoặc hai trình duyệt trên cùng endpoint có thể tách cookie và một số dữ liệu ứng dụng. Chúng không tự tạo cùng ranh giới như hai môi trường thiết bị độc lập được quản trị.
+Two profiles or two browsers on the same endpoint can separate cookies and some application data. They do not automatically establish the same boundary as two independent managed device environments.
 
-Trình duyệt trên PAW vẫn có thể cần thiết cho cổng quản trị web, IdP hoặc PAM. Mục tiêu là giới hạn ứng dụng và nguồn truy cập theo chức năng quản trị, không mặc định cấm mọi trình duyệt.
+A browser on the PAW may still be needed for web admin portals, IdP, or PAM. The goal is limiting applications and access sources to administrative functions, not banning all browsers by default.
 
-### 4.3. Máy ảo, VDI và remote desktop
+### 4.3. Virtual machines, VDI, and remote desktops
 
-Một máy ảo quản trị hoặc VDI có thể là thành phần của thiết kế, nhưng cần đánh giá toàn bộ đường nhập liệu và điều khiển.
+An administrative VM or VDI can be part of the design, yet the entire input and control path must be evaluated.
 
-Nếu người dùng truy cập môi trường quản trị từ một máy hằng ngày đã bị xâm nhập, endpoint nguồn có thể theo dõi hoặc điều khiển tương tác. Việc đích là một desktop được quản lý không tự làm nguồn truy cập trở nên đáng tin.
+If the user accesses the administrative environment from an already compromised daily machine, the source endpoint can observe or control interaction. The destination being a managed desktop does not automatically make the access source trustworthy.
 
-Nếu dùng ảo hóa để tách môi trường trên cùng thiết bị, phải đánh giá host, công cụ quản lý, clipboard, chia sẻ tệp, chuyển tiếp thiết bị và đường điều khiển giữa các vùng. Không mặc định “có máy ảo” là đã đạt mục tiêu PAW.
+If virtualization is used to separate environments on the same device, one must evaluate the host, management tools, clipboard, file sharing, device redirection, and inter-zone control paths. Do not assume “having a VM” satisfies the PAW objective.
 
-Lựa chọn kiến trúc phụ thuộc mô hình đe dọa và mức bảo vệ cần thiết. Những giới hạn còn lại phải được biết và kiểm chứng.
+Architectural choice depends on the threat model and required protection level. Remaining limitations must be known and verified.
 
-## 5. Biến nguyên tắc thành kiểm soát có hiệu lực
+## 5. Turning the principle into effective controls
 
-Một dòng nội quy “không đọc email trên PAW” cần được hỗ trợ bằng cấu hình và quy trình đủ dùng.
+A policy line stating “do not read email on a PAW” must be backed by workable configurations and procedures.
 
-### 5.1. Giới hạn ứng dụng và chức năng
+### 5.1. Restricting applications and capabilities
 
-Baseline PAW có thể quy định:
+A PAW baseline may specify:
 
-- Chỉ cài công cụ cần cho nhiệm vụ quản trị.
-- Không cấu hình tài khoản thư hoặc ứng dụng đồng bộ hộp thư.
-- Không tự cài tiện ích trình duyệt hoặc plugin ngoài danh sách được quản trị.
-- Không dùng chức năng xem email trong ứng dụng khác như một đường thay thế.
-- Giới hạn ứng dụng xử lý tài liệu và nội dung không cần thiết.
-- Quản lý mở tệp từ bên ngoài, phương tiện lưu trữ và chia sẻ tệp theo chính sách.
+- Install only tools needed for administrative duties.
+- Do not configure mail accounts or mailbox sync apps.
+- Do not self-install browser extensions or plugins outside the managed list.
+- Do not use email-viewing features inside other applications as an alternative path.
+- Restrict document-processing applications and unnecessary content handlers.
+- Manage opening external files, storage media, and file shares per policy.
 
-Tên ứng dụng không phải ranh giới duy nhất. Một ứng dụng quản trị được phép có thể tích hợp webview hoặc mở liên kết ra ngoài, nên cần đánh giá hành vi thực tế.
+Application names are not the sole boundary. An allowed administrative application might embed a webview or open external links, so actual behavior must be evaluated.
 
-Cho phép phần mềm có chữ ký hoặc từ nguồn nội bộ không tự chứng minh mọi nội dung nó xử lý đều an toàn. Cần quản lý phiên bản, cập nhật và mục đích sử dụng.
+Allowing signed software or software from internal sources does not automatically prove all content it processes is safe. Versions, updates, and intended use must be managed.
 
-### 5.2. Giới hạn truy cập dịch vụ
+### 5.2. Restricting service access
 
-PAW nên truy cập những dịch vụ cần cho quản trị và vận hành thiết bị, với phạm vi được xác định. Các phụ thuộc có thể gồm IdP, PAM, kho công cụ, cập nhật, bảo mật endpoint, phân giải tên và thời gian.
+A PAW should reach services needed for administration and device operation, within a defined scope. Dependencies may include IdP, PAM, tool repositories, updates, endpoint security, name resolution, and time.
 
-Truy cập hộp thư hoặc webmail không thuộc hoạt động quản trị thông thường trên PAW.
+Accessing mailboxes or webmail does not belong to normal administrative activity on a PAW.
 
-Nếu một nền tảng dùng chung hạ tầng cho nhiều ứng dụng, chặn hoặc cho phép theo tên miền đơn thuần có thể quá rộng hoặc làm hỏng đăng nhập. Cần phối hợp kiểm soát ứng dụng, proxy, trình duyệt được quản lý hoặc cơ chế truy cập dịch vụ phù hợp.
+If a platform shares infrastructure across multiple apps, blocking or allowing purely by domain name can be overly broad or break sign-in. Combine application controls, proxies, managed browsers, or suitable service-access mechanisms.
 
-Không hạ kiểm tra bảo mật chỉ để một trang được mở. Cũng không chặn mù các phụ thuộc cần thiết khiến PAW mất cập nhật hoặc cơ chế xác thực.
+Do not downgrade security checks merely to let a page open. Nor blindly block essential dependencies and deprive the PAW of updates or authentication mechanisms.
 
-### 5.3. Không lưu trạng thái hộp thư cũ
+### 5.3. Do not retain old mailbox state
 
-Khi chuyển một máy sang PAW hoặc phát hiện cấu hình sai, cần biết có còn profile thư, dữ liệu cache, tệp đính kèm hoặc phiên đăng nhập liên quan hay không.
+When converting a machine to a PAW or discovering misconfiguration, determine whether mail profiles, cached data, attachments, or related login sessions remain.
 
-Việc chỉ gỡ shortcut không chứng minh trạng thái cũ đã được xử lý. Tùy mô hình và mức tin cậy, tổ chức có thể cần dựng lại từ baseline được quản lý thay vì tiếp tục dùng một máy làm việc hằng ngày vừa được đổi tên.
+Merely removing a shortcut does not prove old state was handled. Depending on the model and trust level, the organization may need to rebuild from a managed baseline rather than continuing to use a renamed daily-work machine.
 
-Không tự xóa dữ liệu nghi liên quan sự cố trước khi đội có trách nhiệm quyết định cách bảo toàn và xử lý bằng chứng.
+Do not delete data suspected of incident involvement before the accountable team decides how to preserve and handle evidence.
 
-### 5.4. Giám sát độ lệch
+### 5.4. Monitoring drift
 
-Có thể theo dõi việc cài ứng dụng thư, mở dịch vụ email không được phép hoặc thay đổi baseline liên quan. Cần biết cơ chế nào chỉ phát hiện và cơ chế nào thực sự chặn.
+One can monitor installation of mail apps, opening of unpermitted email services, or related baseline changes. Know which mechanisms only detect and which actually block.
 
-Tín hiệu nên đủ để phát hiện độ lệch, tránh thu thập nội dung thư không cần thiết. Có thể ghi định danh thiết bị, ứng dụng, đích dịch vụ, thời điểm và kết quả chính sách thay vì sao chép dữ liệu hộp thư.
+Signals should suffice to detect drift while avoiding unnecessary collection of mail content. One can record device identifier, application, target service, timestamp, and policy outcome rather than copying mailbox data.
 
-## 6. Quy trình tiếp nhận công việc mà không mở email trên PAW
+## 6. Workflow for intaking work without opening email on the PAW
 
-### 6.1. Nhận yêu cầu trên thiết bị hằng ngày
+### 6.1. Receiving requests on the daily device
 
-Người quản trị đọc email hoặc trao đổi ở môi trường làm việc hằng ngày. Nếu có yêu cầu thay đổi hạ tầng, chuyển nó thành công việc trong hệ thống được tổ chức quản trị.
+Administrators read email or chat in the daily work environment. When an infrastructure change request arrives, convert it into work inside the organization-managed system.
 
-Thông tin cần thiết có thể gồm mã ticket, người yêu cầu, chủ sở hữu, tài sản, mục đích, cửa sổ và phạm vi. Một email tự xưng “đã được duyệt” không thay thế việc kiểm tra hồ sơ phê duyệt.
+Needed details may include ticket ID, requester, owner, asset, purpose, window, and scope. An email claiming “already approved” does not replace checking the approval record.
 
-### 6.2. Truy cập nguồn công việc đã định trên PAW
+### 6.2. Accessing the defined work source on the PAW
 
-Từ PAW, mở cổng PAM hoặc hệ thống công việc được phép bằng địa chỉ đã được quản trị, chẳng hạn bookmark do tổ chức cung cấp. Dùng mã ticket để tìm đúng hồ sơ.
+From the PAW, open the PAM portal or permitted work system via a managed address, such as an organization-provided bookmark. Use the ticket ID to locate the exact record.
 
-Không đăng nhập hộp thư trên PAW để bấm liên kết. Không đưa token, đường dẫn chứa bí mật hoặc mã khôi phục từ email vào thanh địa chỉ.
+Do not sign into a mailbox on the PAW to click links. Do not paste tokens, secret-bearing URLs, or recovery codes from email into the address bar.
 
-Hệ thống ticket cũng có thể chứa liên kết, HTML hoặc tệp do nhiều người gửi. Nếu được phép truy cập trên PAW, cần cấu hình và quy trình xử lý nội dung phù hợp; nhãn “nội bộ” không tự làm mọi phần dữ liệu đáng tin.
+Ticketing systems can also contain links, HTML, or files submitted by many people. If access is permitted on the PAW, appropriate configuration and content-handling procedures are needed; an “internal” label does not automatically make all data segments trustworthy.
 
-### 6.3. Kiểm tra chỉ dẫn trước khi làm
+### 6.3. Verify instructions before acting
 
-Tách thiết bị giảm một số đường lây nhiễm kỹ thuật nhưng không ngăn mọi thao túng xã hội. Người quản trị vẫn có thể đọc một email giả trên máy khác rồi tự chạy lệnh nguy hiểm trên PAW.
+Separating devices reduces certain technical infection paths, yet does not stop all social engineering. An administrator could still read a spoofed email on another machine and manually run a dangerous command on the PAW.
 
-Cần xác minh công việc, người có thẩm quyền, tài sản và runbook. Nếu yêu cầu thay đổi ngoài phạm vi hoặc mâu thuẫn hồ sơ, làm rõ trước khi thực thi.
+Verify the work, authorized party, asset, and runbook. If a request changes scope or conflicts with records, clarify before executing.
 
-Gõ lại một lệnh từ email thay vì copy không biến lệnh đó thành an toàn.
+Retyping a command from an email instead of copying does not make that command safe.
 
-### 6.4. Xin và sử dụng quyền qua PAM
+### 6.4. Requesting and using privileges via PAM
 
-Sau khi công việc được xác nhận:
+Once the work is confirmed:
 
-1. Đăng nhập bằng tài khoản và phương thức phù hợp.
-2. Yêu cầu đúng resource, hành động và thời hạn.
-3. Chờ các phê duyệt cần thiết.
-4. Kích hoạt quyền JIT hoặc mở phiên theo profile.
-5. Thực hiện công việc trong phạm vi.
-6. Kết thúc, thu hồi và đối chiếu kết quả.
+1. Sign in with the appropriate account and method.
+2. Request the exact resource, action, and duration.
+3. Wait for required approvals.
+4. Activate JIT privileges or open a session per profile.
+5. Perform the task within scope.
+6. Terminate, revoke, and reconcile results.
 
-Email có thể thông báo có một công việc cần xử lý ở môi trường hằng ngày. Nó không phải phương tiện mang credential hoặc tự cấp quyền vào phiên quản trị.
+Email can notify that a task needs attention in the daily environment. It is not a carrier for credentials or an automatic authorization into an administrative session.
 
-## 7. Tệp đính kèm, script, bản vá và gói chẩn đoán
+## 7. Attachments, scripts, patches, and diagnostic packages
 
-Một nhu cầu phổ biến là “nhà cung cấp gửi bản vá qua email”. Giữ email ngoài PAW vẫn cần một đường đưa tệp cần thiết vào hệ thống.
+A common need is “the vendor emailed a patch”. Keeping email off the PAW still requires a path to bring necessary files into the system.
 
-### 7.1. Luồng tệp có kiểm soát
+### 7.1. Controlled file flow
 
 ```text
-Nguồn cung cấp tệp
+File provider
        |
        v
-Kênh tiếp nhận được phép ở vùng phù hợp
+Permitted intake channel in the appropriate zone
        |
        v
-Kiểm tra nguồn gốc, nội dung và điều kiện sử dụng
+Inspect origin, content, and usage conditions
        |
        v
-Kho tệp/công cụ được quản trị
+Managed file/tool repository
        |
        v
-PAW lấy đúng hiện vật đã được duyệt
+PAW pulls the exact approved artifact
        |
        v
-Thực hiện theo runbook và quyền tối thiểu
+Execute per runbook and least privilege
 ```
 
-Quy trình có thể bao gồm:
+The process may include:
 
-- Xác minh nguồn cung cấp qua kênh đã thống nhất.
-- Kiểm tra chữ ký khi có, mã băm và phiên bản.
-- Kiểm tra nội dung hoặc thử nghiệm trong môi trường phù hợp.
-- Gắn với ticket, người duyệt và tài sản đích.
-- Phân quyền tải, thực thi và lưu tệp.
-- Ghi lại hiện vật nào được dùng, ở đâu và khi nào.
+- Verifying the provider through an agreed channel.
+- Checking signatures where available, hashes, and versions.
+- Reviewing content or testing in an appropriate environment.
+- Linking to the ticket, approver, and target asset.
+- Assigning permissions to download, execute, and store the file.
+- Recording which artifact was used, where, and when.
 
-Mã băm giúp đối chiếu đúng tệp; nó không chứng minh tệp an toàn. Chữ ký hợp lệ cũng không thay kiểm tra mục đích, phiên bản và tác động. Kết quả quét không phải bảo đảm tuyệt đối.
+A hash helps match the exact file; it does not prove the file is safe. A valid signature also does not replace checking purpose, version, and impact. Scan results are not an absolute guarantee.
 
-### 7.2. Script không nên đi thẳng từ hộp thư tới shell quản trị
+### 7.2. Scripts should not go straight from mailbox to admin shell
 
-Script cần được xem xét như một hiện vật có quyền tác động hệ thống. Nguồn gửi quen thuộc không thay thế đánh giá nội dung và kiểm thử.
+Scripts must be treated as artifacts capable of impacting systems. A familiar sender does not replace content review and testing.
 
-Có thể dùng kho mã hoặc kho công cụ được kiểm soát để giữ phiên bản đã duyệt. PAW lấy hiện vật theo tham chiếu cụ thể, không kéo một nội dung thay đổi tùy ý từ đường dẫn trong thư.
+A controlled code or tool repository can hold approved versions. The PAW pulls the artifact by specific reference, rather than fetching arbitrarily changing content from a link inside a message.
 
-Nếu runbook có tham số, cần kiểm tra tài sản và phạm vi. Một script đã duyệt vẫn có thể gây tác động sai nếu chạy trên nhầm môi trường.
+If a runbook takes parameters, check the asset and scope. Even an approved script can cause wrong impact if run against the wrong environment.
 
-### 7.3. Clipboard, USB và đồng bộ đám mây
+### 7.3. Clipboard, USB, and cloud sync
 
-Không dùng một kênh thay thế không kiểm soát để vượt việc không mở email: sao chép toàn bộ tệp từ máy hằng ngày, đồng bộ thư mục cá nhân hoặc cắm thiết bị lưu trữ tùy ý vào PAW.
+Do not use an uncontrolled alternative channel to bypass not opening email: copying arbitrary files from the daily machine, syncing personal folders, or plugging arbitrary storage devices into the PAW.
 
-Nhu cầu chuyển dữ liệu phải có đường được thiết kế. Kênh đó cần giới hạn loại dữ liệu, nguồn, đích, quyền và bằng chứng theo rủi ro.
+Data-transfer needs must have a designed path. That channel must limit data types, source, destination, permissions, and evidence by risk.
 
-Cũng cần kiểm soát chiều đi ra: log, dump hoặc gói chẩn đoán có thể chứa token, cấu hình và dữ liệu nhạy cảm. Không gửi chúng qua email chỉ vì mục đích là hỗ trợ kỹ thuật.
+Outbound direction also needs control: logs, dumps, or diagnostic packages may contain tokens, configurations, and sensitive data. Do not email them out merely because the purpose is technical support.
 
-## 8. Thông báo, xác nhận và công việc khẩn cấp
+## 8. Notifications, confirmations, and urgent work
 
-### 8.1. Nhận thông báo mà không mang hộp thư vào PAW
+### 8.1. Receiving notifications without bringing a mailbox onto the PAW
 
-Có thể nhận nhắc việc ở thiết bị hằng ngày, sau đó mở hồ sơ tương ứng từ nguồn được phép trên PAW. Không nhất thiết phải tắt mọi thông báo của tổ chức; cần thiết kế đúng nơi nhận và cách chuyển sang công việc quản trị.
+Task notifications can be received on the daily device, after which the corresponding record is opened from an allowed source on the PAW. It is not always necessary to disable all organizational notifications; one must design the right receiving place and transition into administrative work.
 
-Thông báo MFA hoặc phê duyệt cần được kiểm tra đúng hành động. Không chấp thuận chỉ vì vừa nhận một email nói “sẽ có thông báo”.
+MFA or approval prompts must be checked against the exact action. Do not approve merely because an email just arrived saying “there will be a prompt”.
 
-### 8.2. Hỗ trợ từ xa của nhà cung cấp
+### 8.2. Vendor remote support
 
-Nhà cung cấp cần được tiếp nhận qua quy trình truy cập bên ngoài, định danh cá nhân, người bảo trợ và phạm vi quyền phù hợp.
+Vendors must be onboarded through an external-access process, personal identities, sponsors, and appropriate privilege scopes.
 
-Không cài công cụ điều khiển được gửi qua email lên PAW rồi coi đó là hỗ trợ bình thường. Công cụ hỗ trợ và đường truy cập phải được đánh giá, quản lý và cho phép theo kiến trúc.
+Do not install a control tool sent via email onto the PAW and treat it as normal support. Support tools and access paths must be evaluated, managed, and authorized per architecture.
 
-### 8.3. Sự cố cần xử lý ngay
+### 8.3. Incidents needing immediate action
 
-Một sự cố có thể khiến quy trình tiếp nhận khó hơn, nhưng không tự làm email trên PAW trở thành cần thiết.
+An incident can make intake procedures harder, yet does not automatically make email on a PAW necessary.
 
-Nên chuẩn bị trước thiết bị liên lạc, cổng công việc, runbook và đường khẩn cấp. Nếu một thành phần không sẵn sàng, sử dụng phương án đã xác định với người chịu trách nhiệm.
+Communication devices, work portals, runbooks, and emergency paths should be prepared beforehand. If a component is unavailable, use the predefined fallback with an accountable owner.
 
-Không dùng lý do “chỉ mở một phút” để biến PAW thành máy hằng ngày. Nếu cần một ngoại lệ thực sự, phải mô tả rủi ro, điều kiện và cách khôi phục mức tin cậy; không mặc định đóng tab là đủ.
+Do not use “just open for one minute” to turn the PAW into a daily machine. If a genuine exception is needed, document risks, conditions, and how trust is restored; do not assume closing the tab suffices.
 
-## 9. Khi email đã bị mở trên PAW
+## 9. When email has been opened on a PAW
 
-Mức độ sự cố phụ thuộc hành động đã xảy ra: chỉ cố mở dịch vụ bị chặn, đã đăng nhập hộp thư, mở tệp hay thực thi nội dung. Cần ghi đúng thực tế thay vì mặc định tất cả đều giống nhau.
+Incident severity depends on what actually occurred: merely attempting to open a blocked service, signing into a mailbox, opening a file, or executing content. Record actual facts rather than assuming all cases are identical.
 
-### 9.1. Dừng mở rộng rủi ro và thông báo
+### 9.1. Stop risk expansion and notify
 
-Người quản trị nên dừng các thao tác đặc quyền mới trên máy nghi bị ảnh hưởng và thông báo qua kênh tin cậy theo quy trình sự cố.
+Administrators should halt new privileged actions on the suspected affected machine and notify through a trusted channel per incident process.
 
-Không tiếp tục đăng nhập thêm tài khoản nhạy cảm để “kiểm tra máy có sao không”. Không tự xóa tệp, lịch sử hoặc cài công cụ không được phép nếu việc đó có thể làm mất bằng chứng.
+Do not keep signing into more sensitive accounts to “check if the machine is okay”. Do not delete files, history, or install unauthorized tools yourself if doing so might destroy evidence.
 
-Việc cô lập thiết bị, kết thúc phiên hoặc duy trì một kênh điều tra cần do vai trò có trách nhiệm thực hiện theo kế hoạch, có xét tác động tới dịch vụ và khả năng thu thập.
+Isolating the device, ending sessions, or keeping an investigative channel must be executed by accountable roles per plan, weighing service impact and collection capability.
 
-### 9.2. Xác định phạm vi liên quan
+### 9.2. Determine the affected scope
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Email hoặc tệp nào đã được mở và trong khoảng thời gian nào?
-- Có đăng nhập, chấp thuận ứng dụng, tải tệp hay chạy nội dung không?
-- Tài khoản nào đã đăng nhập trên PAW trong khoảng liên quan?
-- Có phiên PAM hoặc phiên quản trị tại đích đang hoạt động không?
-- Credential nào đã được hiển thị, tải hoặc có thể đã bị lộ?
-- Có grant, token hoặc thay đổi quyền nào cần xử lý?
-- Có dấu hiệu cài công cụ, tạo tác vụ hoặc thay đổi cấu hình không?
+- Which emails or files were opened and during what timeframe?
+- Was there sign-in, app consent, file download, or content execution?
+- Which accounts signed into the PAW during the relevant window?
+- Are PAM sessions or target-side administrative sessions active?
+- Which credentials were displayed, downloaded, or potentially exposed?
+- Are there grants, tokens, or privilege changes needing handling?
+- Are there signs of tool installation, task creation, or configuration changes?
 
-Không cần đưa giá trị bí mật vào báo cáo. Dùng định danh tài khoản, secret tham chiếu và mã phiên được bảo vệ.
+Secret values do not belong in reports. Use account identifiers, secret references, and protected session IDs.
 
-### 9.3. Thu hồi theo lớp
+### 9.3. Layered revocation
 
-Khóa thiết bị khỏi đường truy cập quản trị không tự kết thúc mọi trạng thái đã tạo trước đó.
+Blocking the device from administrative access paths does not automatically terminate all previously created state.
 
-Có thể cần xử lý phiên IdP, phiên PAM, grant JIT, kết nối đích và credential liên quan. Phạm vi phải dựa trên điều tra và chính sách, không tùy tiện luân chuyển mọi tài khoản dịch vụ mà bỏ qua phụ thuộc.
+It may be necessary to handle IdP sessions, PAM sessions, JIT grants, target connections, and related credentials. Scope must rest on investigation and policy, rather than arbitrarily rotating every service account while ignoring dependencies.
 
-Đổi mật khẩu không bảo đảm dừng phiên cũ. Ngắt kết nối cũng không tự dừng tác vụ nền hoặc hoàn tác một thay đổi đã thực hiện.
+Changing a password does not guarantee stopping old sessions. Disconnecting also does not automatically stop background tasks or undo a change already executed.
 
-Cần kiểm chứng kết quả và ghi rõ phần còn chưa thu hồi được cùng người xử lý.
+Results must be verified, explicitly documenting items not yet revoked along with owners.
 
-### 9.4. Khôi phục mức tin cậy
+### 9.4. Restoring trust
 
-Một lần quét không phát hiện không đủ để chứng minh máy chắc chắn sạch. Tùy sự kiện và tiêu chí của tổ chức, có thể cần điều tra, dựng lại từ baseline tin cậy, kiểm tra quản lý thiết bị và xử lý danh tính thiết bị liên quan.
+A clean scan without detections is insufficient to prove a machine is definitely clean. Depending on the event and organizational criteria, investigation, rebuilding from a trusted baseline, checking device management, and handling related device identities may be required.
 
-Trước khi cho máy trở lại đường quản trị, cần xác nhận những điều kiện đã xác lập như baseline, cập nhật, bảo mật endpoint, trạng thái đăng ký, chính sách truy cập và việc xử lý phiên hoặc credential cũ.
+Before returning the machine to administrative paths, confirm established conditions such as baseline, patches, endpoint security, enrollment status, access policy, and handling of old sessions or credentials.
 
-Không dùng một bản đánh giá thiết bị cũ để coi máy đã đạt điều kiện sau sự cố. Bằng chứng đưa trở lại sử dụng phải phản ánh trạng thái sau xử lý.
+Do not use an old device assessment to treat the machine as eligible after an incident. Return-to-service evidence must reflect post-remediation state.
 
-## 10. Tình huống thực hành: bản vá khẩn cấp gửi qua email
+## 10. Practice scenario: emergency patch sent via email
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Nhà cung cấp gửi thư cho Linh, quản trị viên nền tảng, yêu cầu chạy một script để sửa lỗi dịch vụ sản xuất. Linh đang dùng PAW để theo dõi một phiên bảo trì.
+A vendor emails Linh, a platform administrator, asking to run a script to fix a production service bug. Linh is using a PAW to monitor a maintenance session.
 
-Thư nói cần tải script từ liên kết và chạy ngay với quyền cao. Chữ ký email trông quen thuộc.
+The message says the script must be downloaded from a link and run immediately with high privileges. The email signature looks familiar.
 
-### 10.2. Cách xử lý phù hợp
+### 10.2. Appropriate handling
 
-1. Linh đọc và trao đổi email trên thiết bị hằng ngày.
-2. Linh xác minh yêu cầu qua kênh liên hệ đã thống nhất và kiểm tra ticket.
-3. Chủ sở hữu đánh giá phạm vi thay đổi, tác động và cửa sổ thực hiện.
-4. Hiện vật được tiếp nhận vào quy trình kiểm tra, xác định phiên bản và đưa vào kho được phép.
-5. Trên PAW, Linh mở ticket và runbook qua nguồn đã quản trị.
-6. Linh yêu cầu đúng quyền JIT cho đúng tài sản và profile.
-7. Linh dùng hiện vật đã được duyệt, thực hiện rồi kiểm tra kết quả.
-8. Kết thúc quyền, phiên và lưu bằng chứng.
+1. Linh reads and discusses email on the daily device.
+2. Linh verifies the request via an agreed contact channel and checks the ticket.
+3. The owner evaluates change scope, impact, and execution window.
+4. The artifact enters the inspection process, is versioned, and placed in an allowed repository.
+5. On the PAW, Linh opens the ticket and runbook through a managed source.
+6. Linh requests the exact JIT privileges for the exact asset and profile.
+7. Linh uses the approved artifact, executes it, and verifies the outcome.
+8. Close privileges, sessions, and save evidence.
 
-Nếu yêu cầu thực sự khẩn cấp, áp dụng quy trình khẩn cấp với trách nhiệm và giới hạn tương ứng. Không bỏ qua việc xác minh nguồn và quyền chỉ vì thư dùng từ “khẩn cấp”.
+If the request is genuinely urgent, apply the emergency process with corresponding accountability and limits. Do not skip source and privilege verification merely because the message uses the word “urgent”.
 
-### 10.3. Những lựa chọn làm mất ranh giới
+### 10.3. Choices that break the boundary
 
-| Lựa chọn | Vấn đề |
+| Choice | Problem |
 |---|---|
-| Mở webmail trên PAW nhưng không cài ứng dụng thư | Hoạt động email vẫn diễn ra trong môi trường quản trị |
-| Mở thư bằng profile trình duyệt khác | Không tạo ranh giới endpoint độc lập |
-| Tải script ở máy thường rồi copy thẳng sang PAW | Vượt đường tiếp nhận và kiểm tra hiện vật |
-| Gõ lại lệnh trong thư | Không xác minh tính đúng đắn của lệnh |
-| Chạy script vì nguồn có chữ ký | Chưa kiểm tra mục đích, phiên bản và tác động |
-| Đăng nhập mailbox bằng tài khoản đặc quyền | Đưa danh tính nhạy cảm vào một luồng không cần thiết |
-| Cho rằng MFA và vault đã bảo vệ mọi thứ | Bỏ qua rủi ro điều khiển endpoint và phiên |
-| Đóng tab email rồi tiếp tục như chưa có gì | Chưa đánh giá hành động và trạng thái liên quan |
+| Opening webmail on PAW without installing a mail app | Email activity still occurs inside the administrative environment |
+| Opening mail in another browser profile | Does not create an independent endpoint boundary |
+| Downloading script on standard machine and copying straight to PAW | Bypasses artifact intake and inspection path |
+| Retyping commands from the email | Does not verify correctness of the commands |
+| Running script because the source is signed | Purpose, version, and impact have not been checked |
+| Signing into mailbox with privileged account | Puts sensitive identity into an unnecessary flow |
+| Assuming MFA and vault protect everything | Ignores endpoint and session control risks |
+| Closing the email tab and continuing as if nothing happened | Related actions and state have not been assessed |
 
-### 10.4. Nếu Linh đã lỡ mở tệp
+### 10.4. If Linh accidentally opened the file
 
-Linh cần ghi nhận hành động và báo theo quy trình, dừng mở thêm quyền từ PAW đó. Đội có trách nhiệm đánh giá thiết bị, phiên và hiện vật; xử lý quyền đang tồn tại và quyết định cách phục hồi.
+Linh must record the action, report per procedure, and stop requesting further privileges from that PAW. Accountable teams assess the device, sessions, and artifact; handle active privileges; and decide recovery steps.
 
-Nếu cần tiếp tục khắc phục dịch vụ, sử dụng một đường quản trị và thiết bị còn đáp ứng điều kiện. Không mặc định chính PAW nghi bị ảnh hưởng là nơi an toàn để sửa cả sự cố hạ tầng lẫn sự cố của nó.
+If service remediation must continue, use another eligible administrative path and device. Do not assume the suspected affected PAW is a safe place to fix both the infrastructure incident and its own incident.
 
-## 11. Kiểm chứng nguyên tắc trong vận hành
+## 11. Verifying the principle in operations
 
-Thử bằng dữ liệu và tài khoản kiểm thử, không dùng tệp độc hại thật để chứng minh kiểm soát.
+Test with test data and test accounts, not live malicious files, to prove controls.
 
-| Phép thử | Điều cần xác nhận |
+| Test | What to confirm |
 |---|---|
-| Mở ứng dụng thư hoặc cấu hình mailbox trên PAW | Chính sách ứng dụng được thực thi và ghi nhận |
-| Truy cập webmail | Hành vi chặn hoặc giới hạn đúng thiết kế |
-| Thử đường email trong ứng dụng khác | Không tạo lối thay thế ngoài ý định |
-| Dùng profile trình duyệt khác | Không vượt kiểm soát hoạt động |
-| Mở tệp thư hoặc hiện vật chưa được duyệt | Xử lý theo chính sách ứng dụng và tệp |
-| Tải script từ liên kết trong nội dung hỗ trợ | Không bỏ qua luồng hiện vật được quản trị |
-| Chuyển tệp từ thiết bị hằng ngày | Chỉ đi qua kênh và kiểm tra được phép |
-| Mở cổng IdP, PAM và công cụ quản trị cần thiết | Vẫn đáp ứng công việc hợp lệ |
-| Kiểm tra cập nhật, DNS, thời gian và bảo mật endpoint | Giới hạn truy cập không làm mất phụ thuộc bảo vệ |
-| Truy cập desktop quản trị từ endpoint không đạt điều kiện | Không mặc định nguồn được tin chỉ vì đích được quản lý |
-| Mô phỏng PAW mất trạng thái đáp ứng | Có quyết định chặn hoặc xử lý tại điểm truy cập phù hợp |
-| Diễn tập sự cố email trên PAW | Liên lạc, thu hồi và phục hồi có người chịu trách nhiệm |
-| Đưa máy trở lại sử dụng | Có bằng chứng sau xử lý, không chỉ trạng thái cũ |
+| Open mail app or configure mailbox on PAW | Application policy is enforced and logged |
+| Access webmail | Blocking or restriction behavior matches design |
+| Try email path inside another app | No unintended alternative paths exist |
+| Use another browser profile | Does not bypass activity controls |
+| Open unapproved mail file or artifact | Handled per application and file policies |
+| Download script from link in support content | Does not bypass managed artifact flow |
+| Transfer file from daily device | Goes only through permitted channels and checks |
+| Open IdP, PAM portals, and required admin tools | Legitimate work remains supported |
+| Check updates, DNS, time, and endpoint security | Access limits do not break protective dependencies |
+| Access admin desktop from ineligible endpoint | Source not assumed trusted merely because destination is managed |
+| Simulate PAW losing compliant state | Block or handling decision at appropriate access point |
+| Tabletop/drill email incident on PAW | Communication, revocation, and recovery have owners |
+| Return machine to service | Post-remediation evidence exists, not just old status |
 
-Cần phân biệt chặn và phát hiện. Nếu một hành vi chỉ tạo cảnh báo, báo cáo không được mô tả rằng nó đã bị ngăn.
+Distinguish blocking from detection. If an action only raises an alert, reports must not describe it as prevented.
 
-Cũng cần kiểm tra lối đi hợp lệ. Một PAW không thực hiện được công việc cần thiết có thể khiến người dùng tạo đường thay thế không được thiết kế.
+Also verify valid paths. A PAW unable to perform necessary work can drive users to create undesigned workarounds.
 
-## 12. Bằng chứng và trách nhiệm
+## 12. Evidence and accountability
 
-### 12.1. Hồ sơ thiết kế
+### 12.1. Design records
 
-Nên xác định chủ sở hữu PAW, mục đích, tài khoản được phép dùng, baseline, ứng dụng, dịch vụ truy cập và đường chuyển hiện vật.
+Identify PAW owners, purpose, permitted accounts, baseline, applications, accessible services, and artifact transfer paths.
 
-Các phụ thuộc và ngoại lệ cần có người chịu trách nhiệm, thời hạn hoặc điều kiện rà soát. Một ngoại lệ không rõ vòng đời dễ trở thành hoạt động thường trực.
+Dependencies and exceptions need accountable persons, expiration dates, or review conditions. An exception without a clear lifecycle easily becomes permanent practice.
 
-### 12.2. Hồ sơ vận hành
+### 12.2. Operational records
 
-Thông tin hữu ích có thể gồm:
+Useful information may include:
 
-- Định danh thiết bị và người sử dụng.
-- Phiên bản baseline và trạng thái tuân thủ.
-- Ứng dụng hoặc truy cập bị chặn, với thời điểm và kết quả.
-- Ticket, hiện vật, phiên bản và nguồn được duyệt.
-- Yêu cầu PAM, grant, tài sản và mã phiên.
-- Sự kiện mất trạng thái, cô lập, thu hồi và phục hồi.
+- Device and user identifiers.
+- Baseline version and compliance status.
+- Blocked applications or access attempts, with timestamps and outcomes.
+- Ticket, artifact, version, and approved source.
+- PAM request, grant, asset, and session ID.
+- Loss-of-status, isolation, revocation, and recovery events.
 
-Không cần sao chép nội dung hộp thư để chứng minh một thiết bị đã cố truy cập dịch vụ email. Bằng chứng cần vừa đủ cho mục tiêu, được phân quyền và giữ theo vòng đời phù hợp.
+There is no need to copy mailbox contents to prove a device attempted to access an email service. Evidence must be proportional to the goal, access-controlled, and retained per lifecycle.
 
-### 12.3. Phối hợp giữa các đội
+### 12.3. Coordination across teams
 
-Đội endpoint quản trị baseline và tín hiệu thiết bị; đội định danh/PAM thực thi điều kiện truy cập; chủ sở hữu dịch vụ xác nhận công việc; đội ứng phó xử lý dấu hiệu sự cố.
+The endpoint team manages baselines and device signals; the identity/PAM team enforces access conditions; service owners confirm work; the response team handles incident indicators.
 
-Nếu dữ liệu endpoint không truyền được đến điểm cấp quyền, PAM có thể vẫn tiếp tục cho truy cập từ một máy không còn đáp ứng. Cần thử đường phối hợp và biết khoảng trễ thực tế.
+If endpoint data fails to reach the authorization point, PAM may continue granting access from a machine no longer compliant. Coordination paths must be tested and actual latency understood.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-**Chỉ cấm ứng dụng email nhưng cho webmail.** Cần kiểm soát hoạt động, không chỉ phần mềm.
+**Banning only the email app while allowing webmail.** Activity must be controlled, not just specific software.
 
-**Dùng hai tài khoản trên một endpoint rồi coi đã tách PAW.** Tài khoản và ranh giới thiết bị giải quyết những phần khác nhau.
+**Using two accounts on one endpoint and calling it PAW separation.** Accounts and device boundaries solve different problems.
 
-**Cho rằng mọi trình duyệt đều bị cấm trên PAW.** Cổng quản trị web có thể cần trình duyệt; mục tiêu là nguồn và chức năng được phép.
+**Assuming all browsers are banned on a PAW.** Web admin portals may require a browser; the goal is permitted sources and functions.
 
-**Tách email nhưng chạy nguyên lệnh từ thư.** Ranh giới kỹ thuật không thay việc xác minh công việc và nội dung.
+**Separating email yet running commands verbatim from messages.** Technical boundaries do not replace verifying work and content.
 
-**Tạo kênh copy tệp tùy ý để thuận tiện.** Nó có thể mang nội dung chưa kiểm tra vào PAW qua đường khác.
+**Creating arbitrary file-copy channels for convenience.** They can carry uninspected content onto the PAW via another route.
 
-**Coi desktop từ xa luôn sạch bất kể endpoint nguồn.** Nguồn điều khiển là một phần của đường quản trị.
+**Treating remote desktops as always clean regardless of source endpoint.** The controlling source is part of the administrative path.
 
-**Đóng email hoặc quét không phát hiện rồi kết luận an toàn.** Cần tiêu chí đánh giá và khôi phục theo hành động thực tế.
+**Closing email or scanning clean and concluding safety.** Evaluation and recovery criteria must match actual actions taken.
 
-**Thu hồi một phiên mà quên các trạng thái khác.** Grant, token, phiên đích và credential có thể cần xử lý riêng.
+**Revoking one session while forgetting other states.** Grants, tokens, target sessions, and credentials may require separate handling.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-1. Vì sao không cần lấy được mật khẩu thì một endpoint bị xâm nhập vẫn có thể gây hại?
-2. Dùng tài khoản thường để đọc thư trên cùng PAW có giải quyết toàn bộ rủi ro không?
-3. Vì sao profile trình duyệt khác không tương đương một ranh giới thiết bị độc lập?
-4. Làm thế nào nhận một ticket được báo qua email mà không mở mailbox trên PAW?
-5. Vì sao gõ lại lệnh từ email không chứng minh lệnh an toàn?
-6. Một bản vá cần đi qua những bước nào trước khi được dùng từ PAW?
-7. Nếu email đã được mở, cần xem các trạng thái PAM nào?
-8. Một lần quét không phát hiện có đủ để đưa PAW trở lại sử dụng không?
+1. Why can a compromised endpoint still cause harm without obtaining a password?
+2. Does using a standard account to read mail on the same PAW resolve all risks?
+3. Why is a separate browser profile not equivalent to an independent device boundary?
+4. How can a ticket reported by email be handled without opening a mailbox on the PAW?
+5. Why does retyping a command from email not prove the command is safe?
+6. What steps must a patch pass through before being used from a PAW?
+7. If email was opened, which PAM states need review?
+8. Is a clean scan without detections sufficient to return a PAW to service?
 
-### Gợi ý trả lời
+### Answer hints
 
-1. Kẻ điều khiển endpoint có thể lợi dụng phiên, token hoặc hành động đã được phép.
-2. Không. Cùng endpoint vẫn có những đường ảnh hưởng tới môi trường quản trị.
-3. Nó có thể tách dữ liệu ứng dụng nhưng không tự tách toàn bộ hệ điều hành và đường điều khiển.
-4. Dùng thiết bị hằng ngày để nhận thông báo, rồi mở nguồn công việc được phép trên PAW bằng mã tham chiếu.
-5. Nội dung và tác động vẫn chưa được xác minh; cách nhập không thay đổi điều đó.
-6. Xác minh nguồn, kiểm tra hiện vật, đánh giá và phê duyệt thay đổi, đưa vào kho được quản trị rồi thực hiện theo phạm vi.
-7. Phiên IdP/PAM, grant JIT, phiên đích và credential liên quan, theo phạm vi điều tra.
-8. Không tự đủ. Cần tiêu chí và bằng chứng sau xử lý phù hợp với sự kiện.
+1. Whoever controls the endpoint can abuse active sessions, tokens, or permitted actions.
+2. No. Sharing an endpoint still leaves paths impacting the administrative environment.
+3. It can separate app data, yet does not automatically isolate the entire OS and control path.
+4. Use the daily device to receive notifications, then open the permitted work source on the PAW by reference ID.
+5. Content and impact remain unverified; entry method does not change that.
+6. Verify source, inspect artifact, assess and approve change, place into managed repository, then execute within scope.
+7. IdP/PAM sessions, JIT grants, target sessions, and related credentials, per investigation scope.
+8. Not sufficient on its own. Post-remediation criteria and evidence matching the event are required.
 
-## Kết luận
+## Conclusion
 
-Giữ email ngoài PAW giúp giảm việc đưa nội dung không đáng tin vào đường điều khiển đặc quyền. Nguyên tắc cần được hỗ trợ bằng tách môi trường, kiểm soát ứng dụng và dịch vụ, đường tiếp nhận công việc đủ dùng cùng luồng hiện vật được quản trị.
+Keeping email off the PAW reduces the introduction of untrusted content into the privileged control path. The principle must be supported by environment separation, application and service controls, workable work-intake paths, and managed artifact flows.
 
-Trong PAM, PAW còn phải phối hợp với MFA, least privilege, JIT/JEA, vault, kiểm soát phiên và thu hồi có bằng chứng. Khi ranh giới bị vượt, cần đánh giá trạng thái thực tế và khôi phục mức tin cậy trước khi tiếp tục sử dụng quyền nhạy cảm.
+In PAM, a PAW must also coordinate with MFA, least privilege, JIT/JEA, vaults, session controls, and evidenced revocation. When a boundary is crossed, actual state must be assessed and trust restored before continuing to use sensitive privileges.

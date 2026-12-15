@@ -1,26 +1,26 @@
-# JSON encoder: tuần tự hóa dữ liệu an toàn và giữ đúng ranh giới giữa JSON, HTML và JavaScript
+# JSON Encoder: Safe Data Serialization and Preserving Boundaries Across JSON, HTML, and JavaScript
 
-> **Chương:** Output encoding  
-> **Bài học:** JSON encoder  
-> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải như câu lệnh, truy vấn hoặc cú pháp thực thi. Nội dung liên hệ SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; các kỹ thuật phòng vệ gồm tham số hóa, output encoding, kiểm thử và kiểm soát theo ngữ cảnh.
+> **Chapter:** Output encoding  
+> **Lesson:** JSON encoder  
+> **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` — examines injection when untrusted data is interpreted as statements, queries, or executable syntax. Topics connect SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; defensive techniques include parameterization, output encoding, testing, and context-aware controls.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích **JSON encoder/serializer** chuyển cấu trúc dữ liệu thành văn bản JSON theo cú pháp, khác với URL encoding, HTML escaping hay JavaScript source escaping.
-2. Nêu các ký tự cần escape trong JSON string: dấu nháy kép, dấu gạch chéo ngược, nhóm control characters và biểu diễn Unicode.
-3. Phân biệt **JSON được trả bằng HTTP với MIME `application/json`** và **JSON được nhúng vào HTML/script/attribute**, vốn đi qua nhiều parser khác nhau.
-4. Giải thích vì sao `JSON.stringify`/`json.dumps` **không tự ngăn `</script>` kết thúc thẻ script** khi dùng sai context; biết cách chuyển ký tự `<` thành escape JSON trước khi nhúng.
-5. Dùng API chuẩn của JavaScript/Node.js, Python/Flask/Jinja2, Java/Jackson, Go, .NET, PHP để serialize và phản hồi JSON.
-6. Tránh ghép JSON thủ công, double encoding, dùng `eval`/`Function` để parse, JSONP không kiểm soát và lạm dụng HTML/script sinks.
-7. Kiểm tra dữ liệu đầu vào bằng schema, chọn **response DTO/field allowlist**, giới hạn bytes/depth, kiểm soát quyền và không tưởng encoding là biện pháp thay thế authorization.
-8. Viết tests cho round-trip, dấu nháy, backslash, CR/LF, Unicode, nội dung trông giống HTML/script, MIME type và các tình huống lỗi.
-9. Đưa ra quyết định đúng theo **context matrix**: JSON API, HTML text, HTML attribute, inline JavaScript, JSON-LD và DOM.
+1. Explain how a **JSON encoder/serializer** converts data structures into syntactically valid JSON text, and how it differs from URL encoding, HTML escaping, or JavaScript source escaping.
+2. List the characters requiring escaping in JSON strings: double quotes, backslashes, control characters, and Unicode representations.
+3. Distinguish **JSON returned via HTTP with `application/json` MIME** from **JSON embedded inside HTML/scripts/attributes**, which crosses multiple parsers.
+4. Explain why `JSON.stringify`/`json.dumps` **do not prevent `</script>` from closing a script tag** when used in the wrong context; know how to convert `<` into a JSON escape before embedding.
+5. Use standard APIs in JavaScript/Node.js, Python/Flask/Jinja2, Java/Jackson, Go, .NET, and PHP to serialize and serve JSON.
+6. Avoid manual JSON concatenation, double encoding, `eval`/`Function` parsing, uncontrolled JSONP, and misuse of HTML/script sinks.
+7. Validate input with schemas, apply **response DTO/field allowlists**, enforce byte/depth limits and authorization, and never mistake encoding for access control.
+8. Write tests for round-trips, quotes, backslashes, CR/LF, Unicode, HTML/script-looking text, MIME types, and error paths.
+9. Make sound decisions across the **context matrix**: JSON API, HTML text, HTML attribute, inline JavaScript, JSON-LD, and DOM.
 
-## 1. JSON encoder giải quyết vấn đề nào?
+## 1. What Problem Does a JSON Encoder Solve?
 
-Một ứng dụng cần gửi dữ liệu từ server sang client:
+An application needs to send data from server to client:
 
 ```json
 {
@@ -30,67 +30,67 @@ Một ứng dụng cần gửi dữ liệu từ server sang client:
 }
 ```
 
-Một tên file hoặc lời nhắn do user cung cấp có thể chứa dấu `"`, gạch ngược, newline, ký tự Unicode, HTML-looking text và những ký tự có nghĩa với parser khác.
+A user-supplied filename or message can contain `"`, backslashes, newlines, Unicode characters, HTML-looking text, and characters meaningful to other parsers.
 
-Nếu tự tạo JSON bằng phép nối chuỗi:
+If you build JSON via string concatenation:
 
 ```javascript
-// Không an toàn về cú pháp/đúng ngữ nghĩa:
+// Unsafe syntactically and semantically:
 const responseText =
   '{"name":"' + userProvidedName + '"}';
 ```
 
-thì một giá trị có dấu `"` hoặc newline có thể làm hỏng cấu trúc JSON, thêm trường sai, khiến parser lỗi hoặc làm gateway/client giải thích khác nhau.
+a value containing `"` or a newline can break JSON structure, inject extra fields, crash parsers, or cause gateway/client discrepancies.
 
-**JSON encoder** nhận **giá trị dữ liệu** — string, number, boolean, array, object, null — và tạo **biểu diễn JSON hợp lệ**. Nó đặt dấu nháy, escape các ký tự JSON-special và đi qua collections một cách nhất quán.
+A **JSON encoder** accepts **data values**—strings, numbers, booleans, arrays, objects, null—and produces a **valid JSON representation**. It adds quotes, escapes JSON-special characters, and traverses collections consistently.
 
-Ở Node.js, bộ encoder quen thuộc là `JSON.stringify`; ở Python là `json.dumps`; ở Java là `ObjectMapper.writeValueAsString`; ở Go là `json.Marshal`; ở .NET là `JsonSerializer.Serialize`.
+In Node.js, the standard encoder is `JSON.stringify`; in Python, `json.dumps`; in Java, `ObjectMapper.writeValueAsString`; in Go, `json.Marshal`; in .NET, `JsonSerializer.Serialize`.
 
-**Mục tiêu chính:** dữ liệu vẫn được biểu diễn như **giá trị JSON**, không bị nâng thành cú pháp của JSON document.
+**Primary goal:** data remains represented as **JSON values**, never promoted into structural syntax of the JSON document.
 
-## 2. JSON là data format, không phải câu lệnh JavaScript
+## 2. JSON Is a Data Format, Not JavaScript Statements
 
-Dù tên là *JavaScript Object Notation*, JSON không phải nguồn JavaScript tùy ý.
+Despite the name *JavaScript Object Notation*, JSON is not arbitrary JavaScript source.
 
-JSON cho phép những loại cơ bản:
+JSON supports a core set of types:
 
-- Object có keys là strings.
-- Array.
-- String.
-- Number theo grammar JSON.
-- Boolean `true`/`false`.
+- Objects with string keys.
+- Arrays.
+- Strings.
+- Numbers per JSON grammar.
+- Booleans `true`/`false`.
 - `null`.
 
-JSON không hỗ trợ:
+JSON does not support:
 
-- Chú thích `// ...`.
-- Trailing comma.
-- Function definition/call.
+- Comments `// ...`.
+- Trailing commas.
+- Function definitions/calls.
 - `undefined`.
-- BigInt literal kiểu `42n`.
-- `NaN`, `Infinity` theo JSON chuẩn.
-- Object keys không được bao bằng dấu nháy kép.
-- Các biểu thức như `1 + 2`.
-- Regex literals hoặc class instances.
+- BigInt literals like `42n`.
+- `NaN`, `Infinity` in standard JSON.
+- Unquoted object keys.
+- Expressions like `1 + 2`.
+- Regex literals or class instances.
 
-Ví dụ:
+Example:
 
 ```json
 {"count": 2, "name": "An", "enabled": true}
 ```
 
-hợp lệ, trong khi:
+is valid, whereas:
 
 ```javascript
-// Không phải JSON:
+// Not JSON:
 {count: 1 + 1, name: "An", enabled: undefined}
 ```
 
-là cú pháp JavaScript object expression theo ngữ cảnh, không phải tài liệu JSON.
+is contextual JavaScript object expression syntax, not a JSON document.
 
-**Không dùng `eval(jsonText)` để giải mã JSON.** Hãy dùng parser JSON như `JSON.parse`, `json.loads`, `ObjectMapper.readValue` hoặc tương đương.
+**Never use `eval(jsonText)` to decode JSON.** Use a JSON parser such as `JSON.parse`, `json.loads`, `ObjectMapper.readValue`, or equivalent.
 
-## 3. Source → encoder → sink: sơ đồ ranh giới
+## 3. Source → Encoder → Sink: Boundary Diagram
 
 ```text
 Untrusted data
@@ -119,73 +119,73 @@ HTTP application/json   Embedded in HTML
                         embedding rules
 ```
 
-**Cùng một JSON string** có thể an toàn như body của một `application/json` response nhưng **không an toàn nếu nối trực tiếp vào HTML**.
+**The exact same JSON string** can be safe as the body of an `application/json` response yet **unsafe if concatenated directly into HTML**.
 
-Ranh giới quan trọng là **parser nào sẽ xử lý bytes tiếp theo**. Nếu bytes nằm trong HTML document, browser HTML tokenizer đọc chúng trước khi JavaScript/JSON parser có cơ hội.
+The critical boundary is **which parser processes the bytes next**. If bytes reside inside an HTML document, the browser's HTML tokenizer reads them before any JavaScript/JSON parser gets a chance.
 
-## 4. Encoding theo ngữ cảnh không phải một hàm dùng chung
+## 4. Context-Based Encoding Is Not One Generic Function
 
-| Sink | Ngôn ngữ/cú pháp | Phòng vệ đúng |
+| Sink | Language/Syntax | Proper Defense |
 |---|---|---|
-| HTTP JSON body | JSON | JSON serializer chuẩn, MIME/headers đúng |
+| HTTP JSON body | JSON | Standard JSON serializer, accurate MIME/headers |
 | HTML text node | HTML | HTML text escaping, template autoescape |
-| HTML attribute | HTML attribute grammar | Attribute escaping và quote thuộc tính |
-| Inline `<script>` JavaScript | HTML trước, JavaScript sau | Tránh inline; nếu buộc có, JS/JSON serialization **và** HTML script-boundary protection |
-| `<script type="application/json">` | HTML raw text trước, JSON sau | JSON serialize, escape `<` để vô hiệu kết thúc script |
-| `data-*` attribute chứa JSON | JSON sau HTML attribute | JSON serialize, sau đó HTML attribute escape |
-| JavaScript DOM update | DOM APIs | `textContent`/safe binding, không `innerHTML` |
+| HTML attribute | HTML attribute grammar | Attribute escaping and quoted attributes |
+| Inline `<script>` JavaScript | HTML first, JavaScript second | Avoid inline; if mandatory, JS/JSON serialization **and** HTML script-boundary protection |
+| `<script type="application/json">` | HTML raw text first, JSON second | JSON serialize, escape `<` to neutralize script closing |
+| `data-*` attribute containing JSON | JSON then HTML attribute | JSON serialize, then HTML attribute escape |
+| JavaScript DOM update | DOM APIs | `textContent`/safe binding, never `innerHTML` |
 | URL/query parameter | URL grammar | URL component encoding, URL scheme/origin policy |
-| CSS value | CSS grammar | Typed style API/allowlist, không raw CSS source |
-| SQL query value | SQL grammar | Parameterized query, không JSON escaping |
-| Shell/CLI operand | Shell/argv semantics | Không ghép shell; fixed executable và argv |
+| CSS value | CSS grammar | Typed style API/allowlist, no raw CSS source |
+| SQL query value | SQL grammar | Parameterized queries, not JSON escaping |
+| Shell/CLI operand | Shell/argv semantics | Avoid shell concatenation; fixed executable and `argv` |
 | HTTP header | Header grammar | Structured header API, field validation |
-| CSV cell | CSV + spreadsheet formula grammar | CSV serialization và formula-safe export policy |
+| CSV cell | CSV + spreadsheet formula grammar | CSV serialization and formula-safe export policy |
 
-**JSON escaping chỉ giải quyết JSON grammar.** Nó không làm dữ liệu đáng tin để đưa vào HTML, SQL, shell hoặc template source.
+**JSON escaping only solves JSON grammar.** It does not make data trustworthy for HTML, SQL, shells, or template source.
 
-## 5. Bộ ký tự bắt buộc escape trong JSON string
+## 5. Required Escapes Inside JSON Strings
 
-Theo grammar JSON, string được bao bằng dấu nháy kép. Những trường hợp tiêu biểu:
+Per JSON grammar, strings are wrapped in double quotes. Typical cases:
 
-| Ký tự/nhóm | Biểu diễn JSON | Ý nghĩa |
+| Character/Group | JSON Representation | Meaning |
 |---|---|---|
-| Dấu nháy kép `"` | `\"` | Không kết thúc string sớm |
-| Backslash `\` | `\\` | Không bắt đầu escape tùy ý |
-| Backspace U+0008 | `\b` | Escape control char |
-| Form feed U+000C | `\f` | Escape control char |
-| Newline U+000A | `\n` | Không chứa LF literal trong JSON string |
-| Carriage return U+000D | `\r` | Không chứa CR literal |
-| Tab U+0009 | `\t` | Escape control char |
-| Control U+0000–U+001F | `\u00XX` nếu không có short form | Bắt buộc escape |
-| Solidus `/` | `\/` *tùy chọn* | Không bắt buộc theo JSON grammar |
-| Chữ Unicode thông thường | Literal Unicode hoặc `\uXXXX` | Tùy serializer/options |
+| Double quote `"` | `\"` | Does not terminate the string early |
+| Backslash `\` | `\\` | Does not start an arbitrary escape |
+| Backspace U+0008 | `\b` | Control char escape |
+| Form feed U+000C | `\f` | Control char escape |
+| Newline U+000A | `\n` | No literal LF allowed in JSON strings |
+| Carriage return U+000D | `\r` | No literal CR allowed |
+| Tab U+0009 | `\t` | Control char escape |
+| Control U+0000–U+001F | `\u00XX` when no short form exists | Mandatory escape |
+| Solidus `/` | `\/` *optional* | Not required by JSON grammar |
+| Ordinary Unicode letters | Literal Unicode or `\uXXXX` | Depends on serializer/options |
 
-Ví dụ chuỗi trong bộ nhớ chứa:
+Example in-memory string:
 
 ```text
 Tên: "Tài liệu"
 Dòng hai\temp
 ```
 
-JSON representation có thể là:
+JSON representation may be:
 
 ```json
 {"description":"Tên: \"Tài liệu\"\nDòng hai\\temp"}
 ```
 
-**Lưu ý:** chuỗi nguồn ở ví dụ text có hai dòng thật; chuỗi trong JSON code block chỉ có các escape sequences. JSON string không được chứa literal unescaped U+000A.
+**Note:** the source string in the text example has two physical lines; the string in the JSON code block contains escape sequences only. JSON strings must never contain literal unescaped U+000A.
 
-## 6. Không phải mọi ký tự giống “payload” đều cần xóa
+## 6. Not Every Character Resembling a "Payload" Should Be Deleted
 
-Một người dùng có thể nhập nội dung hợp pháp:
+A user can enter legitimate content:
 
 ```text
 Nhóm nghiên cứu viết: <section> và dùng dấu "quote".
 ```
 
-JSON encoder phải **bảo toàn giá trị dữ liệu**, không tự ý xóa dấu `<`, `>`, quote hoặc slash.
+The JSON encoder must **preserve the data value**, rather than silently stripping `<`, `>`, quotes, or slashes.
 
-Ví dụ:
+Example:
 
 ```javascript
 const value = {
@@ -198,13 +198,13 @@ const decoded = JSON.parse(serialized);
 console.assert(decoded.note === value.note);
 ```
 
-Ở JSON response đúng MIME, chuỗi này vẫn là một string. Nếu client lấy `note` và gán vào `element.textContent`, nó vẫn được hiển thị như text.
+In a JSON response with the proper MIME type, this string remains a plain string. If the client assigns `note` to `element.textContent`, it renders safely as text.
 
-Ngược lại, nếu client dùng `element.innerHTML = note`, browser sẽ parse nó như HTML. Đó là **HTML/DOM sink** khác, không phải lỗi JSON encoder.
+Conversely, if the client runs `element.innerHTML = note`, the browser parses it as HTML. That is a different **HTML/DOM sink**, not a bug in the JSON encoder.
 
-**Đừng nhầm encoding với nội dung policy.** Business validation quyết định dữ liệu được phép nhận; output encoding quyết định parser ở điểm hiển thị hiểu nó như dữ liệu hay cú pháp.
+**Do not confuse encoding with content policy.** Business validation decides which data is accepted; output encoding decides whether the parser at the display point treats it as data or syntax.
 
-## 7. JavaScript: dùng JSON.stringify
+## 7. JavaScript: Using `JSON.stringify`
 
 ```javascript
 const payload = {
@@ -224,27 +224,27 @@ console.assert(restored.description === payload.description);
 console.assert(restored.tags[0] === "an toàn");
 ```
 
-`JSON.stringify` tự quản lý:
+`JSON.stringify` automatically handles:
 
-- Quotes và JSON punctuation.
-- Escape quote, backslash và control characters trong strings.
+- Quotes and JSON punctuation.
+- Escaping quotes, backslashes, and control characters in strings.
 - Nested arrays/objects.
-- `true`/`false`/`null` và numbers JSON.
-- Unicode representation theo JavaScript engine.
+- `true`/`false`/`null` and JSON numbers.
+- Unicode representation per the JavaScript engine.
 
-Điều nó **không** làm:
+What it **does not** do:
 
-- Xác thực người dùng hoặc schema.
-- Xóa trường bí mật khỏi object.
-- Giới hạn dữ liệu sau serialize theo business policy.
-- Biến string an toàn cho mọi HTML/JavaScript context.
-- Tự chặn browser thực thi HTML nếu string được gán vào `innerHTML`.
+- Authenticate users or validate schemas.
+- Strip secret fields from objects.
+- Bound serialized data per business policy.
+- Make strings safe for every HTML/JavaScript context.
+- Prevent browsers from executing HTML if the string is assigned to `innerHTML`.
 
-**Đừng viết một hàm `escapeJson` thủ công để thay `JSON.stringify`.**
+**Never write a manual `escapeJson` function to replace `JSON.stringify`.**
 
-## 8. Round-trip semantics: serialize rồi parse
+## 8. Round-Trip Semantics: Serialize Then Parse
 
-Một đặc tính cốt lõi:
+A core property:
 
 ```text
 value
@@ -262,23 +262,23 @@ JSON decoder
 semantically equivalent JSON value
 ```
 
-Đối với các giá trị nằm hoàn toàn trong JSON data model, kết quả nên tương đương về dữ liệu.
+For values wholly within the JSON data model, the decoded result should be data-equivalent.
 
-Tuy nhiên, round-trip có các giới hạn quan trọng:
+However, round-tripping has important limits:
 
-- JSON không giữ prototype/method của JavaScript class instance.
-- `Date` trong JavaScript thường được chuyển thành ISO string qua `toJSON()`.
-- `Map`/`Set` không tự chuyển thành cấu trúc JSON dự kiến nếu không có mapping riêng.
-- Số nguyên vượt `Number.MAX_SAFE_INTEGER` có thể không giữ chính xác khi đi qua JavaScript number.
-- `undefined`/functions/symbols không có representation JSON thông thường.
-- `NaN` và `Infinity` không thuộc JSON chuẩn.
-- Object property order không phải hợp đồng business trừ khi có quy tắc canonicalization riêng.
+- JSON does not preserve prototypes or methods of JavaScript class instances.
+- JavaScript `Date` is normally converted to an ISO string via `toJSON()`.
+- `Map`/`Set` do not serialize to expected JSON structures without explicit mapping.
+- Integers exceeding `Number.MAX_SAFE_INTEGER` may lose precision through JavaScript `Number`.
+- `undefined`/functions/symbols lack standard JSON representations.
+- `NaN` and `Infinity` are outside standard JSON.
+- Object property order is not a business contract unless governed by an explicit canonicalization rule.
 
-**Round-trip phải được kiểm thử trên response DTO thực**, không kỳ vọng serializer bảo toàn mọi đặc tính runtime object.
+**Round-trips must be tested on real response DTOs**, never expecting serializers to preserve all runtime object traits.
 
-## 9. JSON.stringify: undefined, function và symbol
+## 9. `JSON.stringify`: `undefined`, Functions, and Symbols
 
-Trong JavaScript:
+In JavaScript:
 
 ```javascript
 const obj = {
@@ -294,22 +294,22 @@ console.log(JSON.stringify([undefined])); // [null]
 console.log(JSON.stringify(undefined));   // undefined
 ```
 
-Một `undefined` top-level dẫn tới **giá trị trả về JavaScript `undefined`**, không phải JSON text `"undefined"`.
+A top-level `undefined` returns the **JavaScript value `undefined`**, not the JSON text `"undefined"`.
 
-Vì vậy:
+Therefore:
 
-- Không coi `JSON.stringify(value)` luôn trả string.
-- Định nghĩa response schema/DTO trước serialize.
-- Không gửi body tùy ý khi serialization result là undefined.
-- Không dựa vào omission của `undefined` như cơ chế field-level authorization.
-- Với optional fields, định nghĩa rõ missing/null semantics.
-- Test response parser/client behavior cho missing và explicit null.
+- Never assume `JSON.stringify(value)` always returns a string.
+- Define a response schema/DTO before serializing.
+- Never send an arbitrary body when the serialization result is `undefined`.
+- Never rely on omission of `undefined` as a field-level authorization mechanism.
+- For optional fields, define explicit missing vs. `null` semantics.
+- Test how response parsers/clients behave on missing fields and explicit `null`.
 
-Một API contract tốt tránh ép khách hàng suy ra quyền/hành động từ việc trường tình cờ bị bỏ do JavaScript runtime.
+A clean API contract avoids forcing clients to infer permissions or state from fields accidentally omitted by the JavaScript runtime.
 
-## 10. JSON.stringify: non-finite numbers, BigInt, cycles và hooks
+## 10. `JSON.stringify`: Non-Finite Numbers, `BigInt`, Cycles, and Hooks
 
-Một số trường hợp:
+Notable cases:
 
 ```javascript
 console.log(JSON.stringify({x: NaN, y: Infinity}));
@@ -318,24 +318,24 @@ console.log(JSON.stringify({x: NaN, y: Infinity}));
 console.log(JSON.stringify([NaN, -Infinity]));
 // [null,null]
 
-// JSON.stringify({id: 42n}) ném TypeError.
-// Object graph có cycle cũng ném TypeError.
+// JSON.stringify({id: 42n}) throws TypeError.
+// Object graphs with cycles also throw TypeError.
 ```
 
-Với object có `toJSON` hoặc getter, `JSON.stringify` có thể **gọi code** khi lấy giá trị. Điều này quan trọng nếu đang serialize một object runtime phức tạp thay vì plain validated DTO.
+For objects with `toJSON` or getters, `JSON.stringify` can **execute code** while reading values. This matters if serializing complex runtime objects instead of plain validated DTOs.
 
-Phòng vệ:
+Defenses:
 
-1. Dựng **response object gồm primitive JSON values** và các nested DTO có schema rõ.
-2. Không serialize trực tiếp model/entity có secrets và virtual getters phức tạp.
-3. Quy định cách biểu diễn BigInt/decimal/money dưới dạng string hoặc số trong safe range.
-4. Reject non-finite values khi business contract yêu cầu.
-5. Xử lý lỗi serialization như lỗi ứng dụng; đừng trả partial response gây hiểu nhầm.
-6. Không coi `JSON.stringify` là sandbox cho một object có methods/getters tùy ý.
+1. Construct a **response object of primitive JSON values** and schema-defined nested DTOs.
+2. Never serialize models/entities directly if they hold secrets or complex virtual getters.
+3. Specify how `BigInt`/decimal/money values are represented—as strings or numbers within safe integer bounds.
+4. Reject non-finite values when the business contract requires it.
+5. Handle serialization errors as application failures; never return misleading partial responses.
+6. Never treat `JSON.stringify` as a sandbox for arbitrary objects with custom methods/getters.
 
-## 11. Nguy cơ ghép JSON thủ công
+## 11. Risks of Manual JSON Concatenation
 
-Ví dụ API tự dựng response:
+Example of an API assembling responses manually:
 
 ```javascript
 // Anti-pattern:
@@ -344,9 +344,9 @@ function jsonResponseUnsafe(username) {
 }
 ```
 
-Với tên `An "Junior"`, kết quả không còn JSON hợp lệ. Với ký tự backslash/newline, parser có thể hiểu khác hoặc reject.
+With the name `An "Junior"`, the output is no longer valid JSON. With backslashes or newlines, parsers may misread it or reject it.
 
-Giải pháp:
+Solution:
 
 ```javascript
 function jsonResponseSafe(username) {
@@ -357,44 +357,44 @@ function jsonResponseSafe(username) {
 }
 ```
 
-**Bất kể input nào**, encoder đúng phải khiến username vẫn là value string trong JSON parse tree.
+**Regardless of input**, a proper encoder ensures `username` remains a string value in the JSON parse tree.
 
-Tránh những anti-pattern tương tự:
+Avoid similar anti-patterns:
 
 ```python
-# Sai:
+# Wrong:
 body = '{"username":"' + username + '"}'
 ```
 
 ```java
-// Sai:
+// Wrong:
 String body = "{\"username\":\"" + username + "\"}";
 ```
 
-Bằng cách xây **typed objects** và gọi serializer, ứng dụng cũng tránh phải tự quyết định escape quote, newline và Unicode.
+By constructing **typed objects** and calling a serializer, the application avoids manually deciding quote, newline, and Unicode escaping rules.
 
-## 12. JSON encoding và JSON parsing: hai hướng khác nhau
+## 12. JSON Encoding vs. JSON Parsing: Two Opposite Directions
 
 - **Encoding/serialization:** object → JSON text.
 - **Decoding/parsing:** JSON text → object.
 
-Quy tắc bảo vệ khác nhau:
+Different protections apply:
 
-| Hướng | Vấn đề chính | Kiểm soát |
+| Direction | Core Issue | Control |
 |---|---|---|
-| Encode | Data bị tự ghép thành JSON syntax sai | JSON serializer |
-| Decode | Input sai type/shape/depth hoặc quá lớn | Byte/parser/schema limits |
-| Encode vào HTML | HTML parser diễn giải text trước JSON parser | HTML-safe embedding |
-| Decode rồi update DB | Mass assignment/NoSQL operators | DTO + field allowlist + authorization |
-| Encode rồi client dùng `innerHTML` | DOM HTML injection/XSS | `textContent`/safe DOM APIs |
-| Encode vào URL | URL scheme/path confusion | URL encoding + allowed origin/route |
-| Encode log/CSV | CRLF/CSV formula injection | Structured log/CSV formula policy |
+| Encode | Data concatenated into invalid JSON syntax | JSON serializer |
+| Decode | Input wrong type/shape/depth or oversized | Byte/parser/schema limits |
+| Encode into HTML | HTML parser reads text before JSON parser | HTML-safe embedding |
+| Decode then update DB | Mass assignment/NoSQL operators | DTO + field allowlist + authorization |
+| Encode then client calls `innerHTML` | DOM HTML injection/XSS | `textContent`/safe DOM APIs |
+| Encode into URL | URL scheme/path confusion | URL encoding + allowed origin/route |
+| Encode to log/CSV | CRLF/CSV formula injection | Structured logging/CSV formula policy |
 
-Một API có thể serialize đúng nhưng vẫn truyền quá nhiều thông tin hoặc đưa dữ liệu vào sink nguy hiểm. **Đúng cú pháp JSON là điều kiện cần, không phải toàn bộ security contract.**
+An API can serialize validly yet still transmit excessive data or feed values into dangerous sinks. **Valid JSON syntax is a necessary condition, not the entire security contract.**
 
-## 13. JSON response qua HTTP là use case cơ bản
+## 13. JSON Responses Over HTTP Are the Baseline Use Case
 
-Một response JSON đúng:
+A proper JSON response:
 
 ```http
 HTTP/1.1 200 OK
@@ -404,23 +404,23 @@ X-Content-Type-Options: nosniff
 {"documentId":"DOC-42","filename":"Báo cáo \"A\".pdf"}
 ```
 
-Trong API hiện đại, framework thường xử lý content type và serialization.
+In modern APIs, frameworks typically manage the content type and serialization.
 
-Điểm cần kiểm tra:
+Points to check:
 
-- Header `Content-Type` phản ánh **JSON**, không trả `text/html` vì nhầm framework response API.
-- `X-Content-Type-Options: nosniff` là defense-in-depth cho MIME handling; không thay đúng MIME.
-- Không bật arbitrary JSONP/callback wrapping.
-- Có authentication/authorization trước khi trả fields nhạy cảm.
-- CORS chỉ cho origins theo policy, không cấp quyền đọc cross-origin tùy tiện.
-- Session cookies và CSRF policies phải phù hợp loại endpoint/method.
-- Set caching headers đúng độ nhạy cảm của response.
-- Đặt response byte/resource limits với dữ liệu có thể rất lớn.
-- Không chuyển serialized JSON sang HTML bằng cách nối vào template chưa kiểm soát.
+- `Content-Type` header specifies **JSON**, never returning `text/html` due to calling the wrong framework response API.
+- `X-Content-Type-Options: nosniff` provides defense in depth for MIME handling; it does not replace an accurate MIME type.
+- Disable arbitrary JSONP/callback wrapping.
+- Enforce authentication/authorization before returning sensitive fields.
+- Configure CORS strictly for allowed origins rather than granting arbitrary cross-origin reads.
+- Match session cookies and CSRF policies to the endpoint/method type.
+- Set caching headers appropriate to response sensitivity.
+- Enforce response byte/resource limits for potentially large datasets.
+- Never turn serialized JSON into HTML by concatenating it into an uncontrolled template.
 
-**JSON response qua HTTP không cần HTML escape toàn bộ body**. Điều đó có thể làm hỏng JSON hoặc thay nội dung nếu áp nhầm HTML escaping lên structure.
+**HTTP JSON responses do not need HTML escaping across the entire body.** Doing so corrupts JSON or alters content when HTML escaping is misapplied to structure.
 
-## 14. Node.js/Express: res.json thay vì tự nối body
+## 14. Node.js/Express: `res.json` Instead of Manual Body Concatenation
 
 ```javascript
 const express = require("express");
@@ -442,17 +442,17 @@ app.get("/api/documents/:id", async (req, res) => {
 });
 ```
 
-Giải thích:
+Explanation:
 
-- `loadAuthorizedDocument` là dependency minh họa; ứng dụng thật phải xác thực **actor/tenant/document access**.
-- `res.json(dto)` sử dụng JSON serialization và đặt MIME phù hợp theo framework.
-- DTO chỉ chứa fields đã được phép trả, **không truyền nguyên DB entity** nếu có secrets.
-- Không thêm JSONP option cho phép callback từ request.
-- Với dữ liệu dạng stream lớn, cần thiết kế pagination/bounded serialization.
+- `loadAuthorizedDocument` is an illustrative dependency; real apps must verify **actor/tenant/document access**.
+- `res.json(dto)` uses JSON serialization and sets the matching MIME type per framework.
+- The DTO includes only permitted fields—**never pass the raw DB entity** if it contains secrets.
+- Never add a JSONP option allowing request-supplied callbacks.
+- For large streaming data, design pagination/bounded serialization.
 
-Lưu ý một số frameworks có **JSON escaping settings** khác nhau. Đúng JSON response không đồng nghĩa một string do framework sinh ra có thể sao chép nguyên vào inline `<script>` mà vẫn an toàn.
+Note that frameworks vary in their **JSON escaping settings**. A valid JSON response does not automatically mean a framework-generated string can be copied verbatim into an inline `<script>` safely.
 
-## 15. Browser client: response.json() rồi dùng safe DOM sink
+## 15. Browser Client: `response.json()` Followed by Safe DOM Sinks
 
 ```javascript
 async function showFilename(documentId, labelElement) {
@@ -475,20 +475,20 @@ async function showFilename(documentId, labelElement) {
 }
 ```
 
-`response.json()` parse response như JSON, không thực thi response text như JavaScript source. `textContent` hiển thị filename như text, không parse HTML markup.
+`response.json()` parses the response as JSON without executing response text as JavaScript source. `textContent` renders `filename` as text without parsing HTML markup.
 
-Sai hướng:
+Wrong direction:
 
 ```javascript
-// Không dùng với text đến từ JSON response:
+// Do not use with text from a JSON response:
 labelElement.innerHTML = dto.filename;
 ```
 
-Nếu sản phẩm thực sự hỗ trợ rich HTML, phải có HTML sanitization và DOM policy riêng. **JSON decoder không phải sanitizer HTML**.
+If the product genuinely supports rich HTML, a dedicated HTML sanitization and DOM policy is required. **A JSON decoder is not an HTML sanitizer.**
 
-## 16. Nguy cơ đặc biệt: JSON được nhúng vào HTML
+## 16. Special Hazard: JSON Embedded in HTML
 
-Server-side rendering thường muốn đưa initial state vào trang:
+Server-side rendering often embeds initial state in the page:
 
 ```html
 <script>
@@ -496,23 +496,23 @@ Server-side rendering thường muốn đưa initial state vào trang:
 </script>
 ```
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```text
-Server serialize user data bằng JSON serializer chuẩn.
-Sau đó ghép JSON text vào nội dung <script>.
-Lập trình viên kết luận: "Đã JSON encode nên chắc chắn an toàn."
+Server serializes user data with a standard JSON serializer.
+Then concatenates the JSON text inside <script> content.
+Developer concludes: "It's JSON-encoded so it's definitely safe."
 ```
 
-Nhưng browser **HTML parser chạy trước JavaScript parser**. Nó không biết nội dung nằm trong `window.initialData` là string JSON hay expression; khi thấy **closing script tag** tương ứng, nó có thể kết thúc script element.
+However, the browser's **HTML parser runs before the JavaScript parser**. It does not track whether content inside `window.initialData` is a JSON string or expression; once it spots a matching **closing script tag**, it can terminate the script element.
 
-Một filename chứa text `</script>` (hoặc biểu diễn khác phù hợp với HTML parser) có thể phá ranh giới HTML dù string đó được JSON encode đúng.
+A filename containing `</script>` (or another sequence recognized by the HTML parser) can break the HTML boundary even when the string is validly JSON-encoded.
 
-**Đây là lỗi của context embedding, không phải lỗi vi phạm JSON syntax.**
+**This is a context-embedding bug, not a JSON syntax violation.**
 
-## 17. Vì sao JSON.stringify không tự escape dấu <?
+## 17. Why Does `JSON.stringify` Not Automatically Escape `<`?
 
-Ví dụ:
+Example:
 
 ```javascript
 const filename = "</script><p>Tên tệp</p>";
@@ -523,7 +523,7 @@ console.log(json);
 // {"filename":"</script><p>Tên tệp</p>"}
 ```
 
-Đây là **JSON hợp lệ**. Nhưng nếu chèn nguyên vào HTML raw text:
+This is **valid JSON**. Yet if inserted verbatim into HTML raw text:
 
 ```html
 <script>
@@ -531,17 +531,17 @@ console.log(json);
 </script>
 ```
 
-HTML parser có thể kết thúc `<script>` tại chuỗi `</script>` bên trong JSON string, rồi xử lý phần còn lại như HTML. Nếu phần còn lại có active markup hoặc script, đó là XSS sink.
+the HTML parser can terminate `<script>` at `</script>` inside the JSON string and process the remainder as HTML. If the remainder holds active markup or scripts, that becomes an XSS sink.
 
-Không cần mô phỏng lệnh độc hại để chứng minh bug: một đoạn text dạng `</script><p>...` đủ minh họa **parser boundary failure**.
+You do not need to simulate a malicious command to prove the bug: plain text like `</script><p>...` suffices to show the **parser boundary failure**.
 
-Điểm quan trọng: **backslash escaping của JSON quotes không có tác dụng với HTML end-tag recognition**. HTML parser không dùng JSON grammar khi phân định kết thúc thẻ script.
+Key insight: **backslash escaping of JSON quotes has no effect on HTML end-tag recognition**. The HTML parser does not apply JSON grammar when scanning for the end of a script tag.
 
-## 18. HTML-safe JSON embedding: escape < sau serialize
+## 18. HTML-Safe JSON Embedding: Escape `<` After Serialization
 
-Một cách thường dùng: **serialize JSON trước**, sau đó thay ký tự `<` trong **serialized JSON text** bằng escape JSON tương đương `\u003c`.
+A common technique: **serialize JSON first**, then replace `<` inside the **serialized JSON text** with its equivalent JSON escape `\u003c`.
 
-Ví dụ JavaScript:
+JavaScript example:
 
 ```javascript
 function htmlSafeJsonText(value) {
@@ -564,20 +564,20 @@ console.assert(!safe.includes("</script>"));
 console.assert(JSON.parse(safe).filename === state.filename);
 ```
 
-Tại sao đúng trong phạm vi này?
+Why is this valid within this scope?
 
-- Thay `<` bằng `\u003c` trong serialized JSON string không thay **giá trị sau khi JSON.parse**.
-- HTML parser không nhìn thấy literal `<` để nhận diện `</script>` tại vị trí đó.
-- `JSON.parse` giải mã `\u003c` trở lại ký tự `<` khi dữ liệu được dùng như data.
-- Hãy áp transformation lên **serialized JSON**, không thay ký tự trước khi JSON serialize khiến backslash bị encode lần nữa.
+- Replacing `<` with `\u003c` inside a serialized JSON string does not alter **the value after `JSON.parse`**.
+- The HTML parser never sees a literal `<` to match `</script>` at that spot.
+- `JSON.parse` decodes `\u003c` back to `<` when the data is consumed as data.
+- Always apply the transformation to the **serialized JSON**, not before JSON serialization (which would escape the backslash again).
 
-Có thể escape thêm `>`, `&`, U+2028/U+2029 và một số ký tự theo yêu cầu compatibility; cần bảo đảm tất cả thay thế **vẫn tạo JSON hợp lệ**.
+You can also escape `>`, `&`, U+2028/U+2029, and other characters for compatibility; verify every replacement **still yields valid JSON**.
 
-**Đừng HTML-encode JSON source bằng cách thay quotes thành `&quot;` trong raw `<script>`**; HTML entities không được diễn giải như ở HTML text/attribute trong script raw-text context.
+**Never HTML-encode JSON source by turning quotes into `&quot;` inside raw `<script>`**; HTML entities are not decoded like HTML text/attributes inside a script raw-text context.
 
-## 19. Script data block không tự loại bỏ HTML-parser boundary
+## 19. Script Data Blocks Do Not Remove the HTML-Parser Boundary
 
-Một lựa chọn khác để không chạy inline JavaScript:
+Another option to avoid executing inline JavaScript:
 
 ```html
 <script id="bootstrap-data" type="application/json">
@@ -585,26 +585,26 @@ Một lựa chọn khác để không chạy inline JavaScript:
 </script>
 ```
 
-Sau đó client đọc:
+Then the client reads:
 
 ```javascript
 const node = document.getElementById("bootstrap-data");
 const bootstrap = JSON.parse(node.textContent);
 ```
 
-Ưu điểm:
+Advantages:
 
-- Content không phải executable JavaScript trong thẻ `type="application/json"`.
-- Client dùng JSON parser rõ ràng.
-- Có thể giảm phụ thuộc inline script execution và phù hợp kiến trúc CSP.
+- Content inside `type="application/json"` is not executable JavaScript.
+- The client invokes an explicit JSON parser.
+- Reduces reliance on inline script execution and aligns better with CSP architectures.
 
-**Nhưng HTML parser vẫn nhận diện `</script>` trong mọi script element, kể cả `type="application/json"`.** Nếu dữ liệu có literal closing tag trong serialized JSON, nó vẫn có thể kết thúc element và phần tiếp theo thành HTML.
+**However, the HTML parser still recognizes `</script>` inside any script element, including `type="application/json"`.** If data contains a literal closing tag in serialized JSON, it can still end the element prematurely and expose the rest as HTML.
 
-Vì vậy server phải xuất **HTML-safe serialized JSON text** (chẳng hạn escape `<` thành `\u003c`) trước khi đặt vào data block.
+Therefore, the server must emit **HTML-safe serialized JSON text** (e.g., escaping `<` as `\u003c`) before placing it into the data block.
 
-## 20. Dùng API riêng thay vì nhúng JSON: lựa chọn dễ kiểm soát
+## 20. Using a Separate API Instead of Embedding JSON: Easier to Control
 
-Ở nhiều ứng dụng, cách đơn giản hơn là tải dữ liệu qua endpoint:
+In many applications, a simpler option is fetching data via an endpoint:
 
 ```text
 GET /page
@@ -616,33 +616,33 @@ GET /api/bootstrap
    -> safe DOM bindings
 ```
 
-Ưu điểm:
+Advantages:
 
-- Không tạo `</script>` embedding hazard.
-- Phân tách CSP, HTML và JSON responsibilities.
-- API có thể có cache/authorization riêng.
-- Tránh sinh inline script do dữ liệu người dùng.
-- Dễ dùng typed schema và kiểm thử response.
+- No `</script>` embedding hazard.
+- Cleanly separates CSP, HTML, and JSON responsibilities.
+- API can enforce its own caching/authorization.
+- Avoids generating inline scripts from user data.
+- Easy to apply typed schemas and test responses.
 
-Nhược điểm:
+Disadvantages:
 
-- Có thêm request hoặc điều phối client.
-- Có thể ảnh hưởng SSR hydration/time-to-interactive.
-- Cookie/CORS/CSRF/caching vẫn cần thiết kế.
+- Adds a request or client coordination step.
+- May affect SSR hydration/time-to-interactive.
+- Cookies/CORS/CSRF/caching still require design.
 
-Không có quy tắc phải luôn dùng fetch; **server-rendered state vẫn có thể an toàn** nếu dùng serializer HTML-safe, nhưng phải hiểu ranh giới parser rõ ràng.
+There is no rule forcing `fetch` everywhere; **server-rendered state can be safe** with an HTML-safe serializer, provided the parser boundary is clearly understood.
 
-## 21. JSON trong HTML attribute: cần hai lớp encoding
+## 21. JSON in an HTML Attribute: Requires Two Layers of Encoding
 
-Một template muốn chứa JSON trong `data-config`:
+A template wants to store JSON inside `data-config`:
 
 ```html
 <div id="card" data-config='{"name":"report.pdf"}'></div>
 ```
 
-JSON text có thể chứa dấu nháy đơn `'` (JSON không bắt buộc escape apostrophe). Nếu đặt trực tiếp vào **single-quoted HTML attribute**, dấu `'` có thể kết thúc attribute.
+JSON text can contain single quotes `'` (JSON does not require escaping apostrophes). Placed directly into a **single-quoted HTML attribute**, `'` can terminate the attribute early.
 
-Quy trình đúng:
+Correct pipeline:
 
 ```text
 Typed data object
@@ -651,7 +651,7 @@ Typed data object
 JSON serialize
    |
    v
-HTML ATTRIBUTE escape (quote + ampersand + angle brackets)
+HTML ATTRIBUTE escape (quotes + ampersand + angle brackets)
    |
    v
 Write into quoted attribute
@@ -663,7 +663,7 @@ Browser HTML parser -> attribute value
 JSON.parse(attribute value)
 ```
 
-Ví dụ Python:
+Python example:
 
 ```python
 import json
@@ -681,13 +681,13 @@ html_fragment = (
 )
 ```
 
-Ở đây `html.escape(..., quote=True)` dùng cho **attribute value**. Browser sẽ decode HTML character references khi tạo DOM attribute; client đọc bằng `getAttribute("data-config")` rồi `JSON.parse`.
+Here `html.escape(..., quote=True)` targets the **attribute value**. The browser decodes HTML character references when creating the DOM attribute; the client reads `getAttribute("data-config")` and calls `JSON.parse`.
 
-**Không dùng `html.escape` như bước thay thế JSON serialization**, và không dùng output attribute-escaped này nguyên trong `<script>` raw text.
+**Never use `html.escape` as a replacement for JSON serialization**, and never place this attribute-escaped output directly inside `<script>` raw text.
 
-## 22. HTML text context không phải JSON context
+## 22. HTML Text Context Is Not a JSON Context
 
-Một template có thể hiển thị JSON cho người dùng như text:
+A template might display JSON to the user as text:
 
 ```html
 <pre id="debug"></pre>
@@ -704,36 +704,36 @@ const jsonText = JSON.stringify({
 debugNode.textContent = jsonText;
 ```
 
-Cách này an toàn về HTML parsing vì `textContent` không tạo elements từ dấu `<`.
+This is safe from HTML parsing because `textContent` creates no elements from `<`.
 
-Ở server-side HTML template:
+In a server-side HTML template:
 
 ```jinja2
 <pre>{{ json_display_text }}</pre>
 ```
 
-Nếu autoescape đúng HTML text context, nội dung JSON được hiển thị thay vì được trình duyệt diễn giải thành markup.
+With proper HTML text autoescaping, the JSON content displays literally rather than being interpreted as browser markup.
 
-Tuy nhiên **JSON text hiển thị** khác với **JSON được nhúng để parse**. Nếu HTML escape để hiển thị, chuỗi trong HTML source sẽ không còn là JSON text nguyên dạng; client phải đọc từ DOM/textContent theo cách được thiết kế.
+However, **displayed JSON text** differs from **embedded JSON meant to be parsed**. If HTML-escaped for display, the HTML source string is no longer literal JSON text; the client must read from DOM/`textContent` as designed.
 
-## 23. Tránh inline event handler và javascript: URLs
+## 23. Avoid Inline Event Handlers and `javascript:` URLs
 
-Không dùng JSON encoder làm lý do để đặt dữ liệu vào:
+Never use a JSON encoder as an excuse to place data into:
 
 ```html
-<!-- Không đưa raw JSON/string vào inline handler: -->
+<!-- Do not put raw JSON/strings into inline handlers: -->
 <button onclick="handleData(/* user-controlled source */)">Mở</button>
 ```
 
-Hoặc:
+Or:
 
 ```text
 href="javascript:..."
 ```
 
-Đây là **JavaScript source / URL scheme sinks**, có quy tắc bảo vệ khác và dễ gây XSS.
+These are **JavaScript source / URL scheme sinks** with different protections that easily lead to XSS.
 
-Cách tốt hơn:
+Better approach:
 
 ```javascript
 const button = document.getElementById("open-button");
@@ -742,31 +742,31 @@ button.addEventListener("click", () => {
 });
 ```
 
-Và dùng safe DOM APIs để ghi text.
+And use safe DOM APIs to write text.
 
-**Inline handler không cần thiết trong ứng dụng hiện đại**; hạn chế nó giảm số ngữ cảnh phải escape thủ công và làm CSP hiệu quả hơn.
+**Inline handlers are unnecessary in modern applications**; avoiding them reduces the contexts requiring manual escaping and makes CSP more effective.
 
-## 24. U+2028/U+2029 và JavaScript embedding compatibility
+## 24. U+2028/U+2029 and JavaScript Embedding Compatibility
 
-Hai Unicode characters đáng biết:
+Two Unicode characters worth knowing:
 
 - U+2028 LINE SEPARATOR.
 - U+2029 PARAGRAPH SEPARATOR.
 
-Trong JSON strings, các ký tự Unicode hợp lệ có thể xuất hiện literal hoặc dạng `\u2028`/`\u2029`. Lịch sử JavaScript engines từng có khác biệt khi nhúng chúng vào **JavaScript source**; ECMAScript hiện đại hỗ trợ “JSON superset” hơn các bản cũ.
+In JSON strings, valid Unicode characters may appear literally or as `\u2028`/`\u2029`. Historically, JavaScript engines differed when embedding them directly into **JavaScript source**; modern ECMAScript supports the "JSON superset" better than older editions.
 
-Quy tắc thực dụng:
+Pragmatic rule:
 
-- Nếu truyền bằng `application/json` và client dùng JSON parser, không cần giả định JavaScript source grammar.
-- Nếu nhúng vào inline `<script>`, có thể escape U+2028/U+2029 như lớp compatibility để code hỗ trợ cả older engines/toolchains.
-- Tránh tự viết JSON encoder; dùng thư viện có options HTML-safe/JS-safe tương ứng.
-- Test **runtime/client targets thực**, không tuyên bố mọi JSON string literal đều tương đương JS literal ở mọi engine lịch sử.
+- If transmitted via `application/json` and parsed with a JSON parser, JavaScript source grammar does not apply.
+- If embedded into an inline `<script>`, escape U+2028/U+2029 as a compatibility layer for older engines/toolchains.
+- Avoid writing a custom JSON encoder; use a library offering appropriate HTML-safe/JS-safe options.
+- Test against **real target runtimes/clients** rather than claiming every JSON string literal equals a JS literal across all historical engines.
 
-**Escape `<` chống HTML script-boundary và escape U+2028/U+2029 cho compatibility giải quyết hai vấn đề khác nhau.**
+**Escaping `<` for the HTML script boundary and escaping U+2028/U+2029 for compatibility solve two distinct problems.**
 
-## 25. HTML-safe transformation phải giữ JSON parse được
+## 25. HTML-Safe Transformations Must Keep JSON Parseable
 
-Có thể viết một encoder cho việc nhúng vào `<script>` bằng **post-serialization transforms**. Ví dụ Node.js:
+You can write an encoder for `<script>` embedding using **post-serialization transforms**. Node.js example:
 
 ```javascript
 function jsonForScriptElement(value) {
@@ -797,19 +797,19 @@ console.assert(
 );
 ```
 
-Một số điểm:
+Key points:
 
-1. `JSON.stringify` được gọi **trước** các replacements.
-2. Replacement strings là dấu `\` + `u` + bốn chữ số hex **trong JSON text**, không phải các ký tự `<`, `>`, `&` thực.
-3. Khi parse, dữ liệu gốc được khôi phục.
-4. String `</script>` không còn literal trong HTML source.
-5. Không dùng kết quả làm HTML attribute **nếu chưa có attribute escaping**.
-6. Nếu render vào JavaScript source, vẫn cần CSP/script policy và kiểm soát loại data/root expression.
-7. Mỗi serializer có các options khác nhau; không nhất thiết phải tự viết transformation nếu framework cung cấp helper chuyên dụng đã kiểm thử.
+1. `JSON.stringify` runs **before** replacements.
+2. Replacement strings are `\` + `u` + four hex digits **inside JSON text**, not actual `<`, `>`, `&` characters.
+3. Upon parsing, the original data is restored.
+4. `</script>` no longer appears literally in HTML source.
+5. Never use the result as an HTML attribute **without attribute escaping**.
+6. If emitted into JavaScript source, CSP/script policy and control of data/root expressions remain necessary.
+7. Serializers vary in options; you do not need a hand-rolled transform if your framework supplies a tested dedicated helper.
 
-## 26. Đừng escape trước rồi lại serialize
+## 26. Do Not Escape First and Serialize Second
 
-Một anti-pattern là xử lý input:
+An anti-pattern is pre-processing input:
 
 ```javascript
 const name = "<report>";
@@ -818,11 +818,11 @@ const preEscaped = name.replace(/</g, "\\u003c");
 const json = JSON.stringify({ name: preEscaped });
 ```
 
-Ở đây `preEscaped` chứa các ký tự literal `\`, `u`, `0`... Thao tác `JSON.stringify` sẽ escape backslash thêm lần nữa.
+Here `preEscaped` holds literal `\`, `u`, `0`, ... characters. `JSON.stringify` will escape the backslash a second time.
 
-Khi `JSON.parse(json)`, kết quả có thể là literal text `\u003c`, **không phải dấu `<` gốc**. Đây là lỗi **double encoding / sai thứ tự pipeline**.
+When calling `JSON.parse(json)`, the result is the literal text `\u003c`, **not the original `<`**. This is a **double encoding / wrong pipeline order** bug.
 
-Thứ tự đúng:
+Correct order:
 
 ```text
 Untrusted original data
@@ -837,9 +837,9 @@ Apply embedding-context encoding to serialized JSON text
 Insert into target context
 ```
 
-Nên dùng các API cụ thể như framework `tojson` helper thay vì nhiều hàm `escape...` tự viết chồng lên nhau, vì lỗi thứ tự rất dễ xảy ra.
+Prefer dedicated APIs like a framework's `tojson` helper instead of stacking multiple hand-written `escape...` functions, where ordering bugs easily creep in.
 
-## 27. Python json.dumps: strict và Unicode
+## 27. Python `json.dumps`: Strictness and Unicode
 
 Python stdlib:
 
@@ -865,20 +865,20 @@ decoded = json.loads(encoded)
 assert decoded == data
 ```
 
-Lưu ý:
+Notes:
 
-- `ensure_ascii=False` cho phép Unicode không-ASCII xuất hiện ở dạng ký tự thực trong JSON text; cần đảm bảo output encoding, thường là UTF-8.
-- `ensure_ascii=True` (mặc định) sẽ dùng escape cho nhiều ký tự không-ASCII; **không có nghĩa nó tự escape `<` hoặc `</script>`**.
-- `allow_nan=False` yêu cầu reject NaN/Infinity thay vì xuất các token nonstandard.
-- `separators=(",", ":")` là tùy chọn giảm whitespace, không phải kiểm soát bảo mật.
-- Python `json.dumps` có thể ném `TypeError` với objects không JSON-serializable; nên quyết định DTO trước.
-- Với decimals/money, hãy chọn cách biểu diễn đúng precision; không tùy tiện chuyển sang float.
+- `ensure_ascii=False` lets non-ASCII Unicode appear as literal characters in JSON text; ensure output encoding (usually UTF-8) matches.
+- `ensure_ascii=True` (default) escapes many non-ASCII characters; **it does not automatically escape `<` or `</script>`**.
+- `allow_nan=False` rejects NaN/Infinity instead of emitting nonstandard tokens.
+- `separators=(",", ":")` reduces whitespace and is not a security control.
+- Python `json.dumps` throws `TypeError` on non-JSON-serializable objects; define DTOs upfront.
+- For decimals/money, choose an exact-precision representation rather than blindly converting to `float`.
 
-Không tự nối JSON string để “tránh thư viện nặng”; stdlib encoder xử lý escape và cấu trúc đáng tin cậy hơn.
+Never concatenate JSON strings manually to "avoid heavy libraries"; the stdlib encoder handles escaping and structure reliably.
 
-## 28. Python: HTML-safe JSON text cho data block
+## 28. Python: HTML-Safe JSON Text for Data Blocks
 
-Khi cần nhúng JSON server-side vào `<script type="application/json">` mà không dùng framework helper, ta có thể dùng `json.dumps` rồi thay ký tự `<` trong **serialized text**:
+When embedding JSON server-side into `<script type="application/json">` without a framework helper, call `json.dumps` and replace `<` in the **serialized text**:
 
 ```python
 import json
@@ -906,20 +906,20 @@ assert "</script>" not in safe
 assert json.loads(safe) == data
 ```
 
-Lưu ý:
+Notes:
 
-- `"\\u003c"` trong source Python đại diện chuỗi **backslash + u003c**, tức JSON escape sequence được giữ trong output.
-- `"\u2028"` trong source đại diện ký tự Unicode U+2028 thật, còn `"\\u2028"` là chuỗi escape JSON cần xuất.
-- Tránh HTML `&lt;`/`&quot;` transformations trên JSON source trong script raw text; HTML entity decoding ở đó không tương đương với HTML text context.
-- Function này **không dùng để tạo HTML attribute value** nếu không có attribute escaping.
-- Nội dung HTML wrapper và vị trí chèn JSON vẫn do server template tin cậy xác định.
-- Chỉ chèn đúng một serialized JSON value, không nối tùy tiện vào script language constructs khác.
+- `"\\u003c"` in Python source represents the string **backslash + `u003c`**, i.e., a JSON escape sequence preserved in output.
+- `"\u2028"` in source represents the real Unicode character U+2028, while `"\\u2028"` is the JSON escape sequence to emit.
+- Avoid HTML `&lt;`/`&quot;` transformations on JSON source in raw script text; HTML entity decoding there does not match HTML text context.
+- This function **is not for creating HTML attribute values** without attribute escaping.
+- The HTML wrapper and insertion slot remain controlled by a trusted server template.
+- Insert exactly one serialized JSON value; never concatenate arbitrarily into other script language constructs.
 
-**Đừng gọi `json_for_script_element(userProvidedJsonString)` rồi tưởng nó validate shape.** Nó sẽ serialize cả string thành JSON string value, không xác minh cấu trúc nghiệp vụ.
+**Never call `json_for_script_element(userProvidedJsonString)` expecting it to validate shape.** It will serialize the entire string as a single JSON string value rather than validating business structure.
 
-## 29. Flask: jsonify cho API
+## 29. Flask: `jsonify` for APIs
 
-Với Flask, nên trả object qua `jsonify` hoặc JSON provider do app cấu hình thay vì tự tạo chuỗi response.
+In Flask, return objects via `jsonify` or the app-configured JSON provider instead of building response strings manually.
 
 ```python
 from flask import Flask, jsonify, abort
@@ -928,8 +928,8 @@ app = Flask(__name__)
 
 @app.get("/api/documents/<document_id>")
 def get_document_api(document_id: str):
-    # Demo: load_authorized_document phải tồn tại và
-    # kiểm tra quyền đối với user/tenant thực tế.
+    # Demo: load_authorized_document must exist and verify
+    # permissions against the actual user/tenant.
     document = load_authorized_document(document_id)
 
     if document is None:
@@ -945,22 +945,22 @@ def get_document_api(document_id: str):
     return response
 ```
 
-Cần triển khai đúng:
+Implement properly:
 
-1. `load_authorized_document` phải dùng verified principal/tenant từ authentication context; đoạn code không phải chức năng authorization hoàn chỉnh.
-2. Dữ liệu trả về phải là **response DTO có field allowlist**, không phải raw ORM model.
-3. JSON provider của app được cấu hình nhất quán về custom types, Unicode và non-finite numbers.
-4. Không thêm `render_template_string` để “tối ưu” JSON response.
-5. Với dữ liệu nhạy cảm, cấu hình cache headers và CORS đúng policy.
-6. Với lỗi, dùng JSON error serializer, không nối raw tên file vào response text.
+1. `load_authorized_document` must use a verified principal/tenant from the authentication context; this snippet is not complete authorization.
+2. Returned data must be a **field-allowlisted response DTO**, not a raw ORM model.
+3. Configure the app's JSON provider consistently for custom types, Unicode, and non-finite numbers.
+4. Never use `render_template_string` to "optimize" JSON responses.
+5. For sensitive data, configure cache headers and CORS per policy.
+6. For errors, use a JSON error serializer; never concatenate raw filenames into response text.
 
-Flask version có thể thay đổi chi tiết JSON provider và cách định nghĩa custom serializers; kiểm thử trên runtime thật.
+Flask versions can vary in JSON provider details and custom serializer hooks; test on your actual runtime.
 
-## 30. Jinja2/Flask: dùng filter tojson khi nhúng vào script
+## 30. Jinja2/Flask: Use the `tojson` Filter When Embedding in Scripts
 
-Jinja2 cung cấp filter `tojson` chuyên để serialize giá trị sang JSON và làm output phù hợp cho **HTML document và `<script>` context**, với những hạn chế đặc thù cho HTML attributes.
+Jinja2 provides the `tojson` filter specifically to serialize values to JSON suitable for **HTML documents and `<script>` contexts**, subject to specific caveats for HTML attributes.
 
-Trong template do developer sở hữu:
+In a developer-owned template:
 
 ```jinja2
 <script id="bootstrap-data" type="application/json">
@@ -975,7 +975,7 @@ const dataNode = document.getElementById("bootstrap-data");
 const initialState = JSON.parse(dataNode.textContent);
 ```
 
-Hoặc khi cần một JavaScript object expression trong script đáng tin:
+Or when a JavaScript object expression is needed inside a trusted script:
 
 ```jinja2
 <script nonce="{{ csp_nonce }}">
@@ -983,41 +983,41 @@ Hoặc khi cần một JavaScript object expression trong script đáng tin:
 </script>
 ```
 
-Điểm bảo vệ:
+Protections:
 
-- `bootstrap_data` là object/DTO, không phải pre-serialized JSON string nếu filter đã đảm nhiệm serialization.
-- Filter `tojson` xử lý những HTML-sensitive characters theo chính sách của Jinja2, giúp tránh end-tag injection khi dùng đúng.
-- Nó không có nghĩa dữ liệu được phép đưa vào **raw HTML attribute double quotes**; Jinja2 hướng dẫn tránh hoặc xử lý đúng thuộc tính.
-- `nonce` trong ví dụ được server sinh và cấu hình CSP cho đúng request; placeholder này không tự tạo CSP an toàn.
-- Dùng data-block `type="application/json"` thường giảm nhu cầu inline code assignment.
-- `|safe` không phải thay thế cho `|tojson` trên untrusted data.
+- `bootstrap_data` is an object/DTO, not a pre-serialized JSON string if the filter handles serialization.
+- `tojson` escapes HTML-sensitive characters per Jinja2's policy, helping prevent end-tag injection when used properly.
+- It does not mean the output can be dropped into **double-quoted raw HTML attributes**; Jinja2 guidance warns to avoid or handle attributes properly.
+- `nonce` in the example is server-generated and configured in CSP per request; the placeholder alone does not create a safe CSP.
+- Using a `type="application/json"` data block generally reduces the need for inline code assignments.
+- `|safe` is not a substitute for `|tojson` on untrusted data.
 
-**Không áp `|tojson` rồi coi dữ liệu an toàn cho SQL, shell, URL scheme hoặc HTML innerHTML.**
+**Never apply `|tojson` and treat the output as safe for SQL, shells, URL schemes, or HTML `innerHTML`.**
 
-## 31. Jinja2: đừng dùng tojson ở ngữ cảnh HTML attribute tùy tiện
+## 31. Jinja2: Do Not Misuse `tojson` Inside HTML Attributes
 
-Ví dụ nguy hiểm nếu hiểu sai:
+Dangerous example if misunderstood:
 
 ```jinja2
-<!-- Không đặt JSON string chứa dấu " trực tiếp vào attribute double quotes: -->
+<!-- Do not place a JSON string containing " directly in a double-quoted attribute: -->
 <div data-json="{{ data|tojson }}"></div>
 ```
 
-JSON serializer thường tạo dấu nháy kép `"` để bao keys và string values. Nếu output được Jinja2 đánh dấu “safe” theo ngữ cảnh của filter, HTML attribute có thể bị kết thúc sai.
+JSON serializers emit double quotes `"` around keys and string values. If Jinja2 marks the filter's output as "safe" for script context, the HTML attribute can terminate prematurely.
 
-Các cách tốt hơn:
+Better approaches:
 
-- Dùng `<script type="application/json">` cùng `|tojson`.
-- Dùng một template engine/HTML attribute serializer chuyên dụng với **attribute escaping sau JSON serialization**.
-- Nếu dùng single-quoted attribute theo hướng dẫn framework, vẫn phải xác minh cách filter xử lý apostrophe, chính sách không cho raw/mixed source và regression tests.
-- Dùng resource ID trong `data-id` thay vì nhúng một object JSON lớn khi chỉ cần một ID.
-- Đặt JSON trong API endpoint và dùng `fetch` nếu hydration logic cho phép.
+- Use `<script type="application/json">` with `|tojson`.
+- Use a dedicated template/HTML attribute serializer applying **attribute escaping after JSON serialization**.
+- If using a single-quoted attribute per framework guidance, verify how the filter handles apostrophes, forbid raw/mixed source, and add regression tests.
+- Put just a resource ID in `data-id` instead of embedding a large JSON object when only an ID is needed.
+- Serve JSON via an API endpoint and `fetch` when hydration logic allows.
 
-Bản thân `autoescape` của Jinja2 có thể không chạy một lần nữa trên một value đã được filter đánh dấu safe. **Context vẫn quyết định cách output được chèn.**
+Jinja2's `autoescape` may not run a second time on a value already marked safe by a filter. **Context always dictates how output is inserted.**
 
-## 32. Java/Jackson: ObjectMapper để xây JSON đúng cú pháp
+## 32. Java/Jackson: `ObjectMapper` for Syntactically Valid JSON
 
-Trong Java, Jackson hỗ trợ chuyển DTO thành JSON text:
+In Java, Jackson converts DTOs into JSON text:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1055,18 +1055,18 @@ public final class JsonResponseDemo {
 }
 ```
 
-Điểm cần hiểu:
+Key points:
 
-- `ObjectMapper.writeValueAsString` xử lý quotes/strings/nested values theo JSON grammar.
-- `record` là DTO do code kiểm soát, không phải ORM entity có mọi trường.
-- Jackson annotations/custom serializers có thể đổi field names, formats và các giá trị được xuất.
-- Đừng bật default typing/polymorphic type metadata cho untrusted JSON một cách rộng rãi; nguy cơ deserialization là chuyện riêng.
-- Với HTTP API, framework Spring/JAX-RS có thể tự serialize response object, không cần tự tạo `String`.
-- `ObjectMapper` JSON output **không mặc định bảo đảm HTML-script-safe embedding**; API JSON và HTML inline script là hai sinks khác nhau.
+- `ObjectMapper.writeValueAsString` handles quotes/strings/nested values per JSON grammar.
+- `record` is a code-controlled DTO, not an ORM entity exposing every field.
+- Jackson annotations/custom serializers can alter field names, formats, and emitted values.
+- Never broadly enable default typing/polymorphic type metadata for untrusted JSON; deserialization hazards are a separate topic.
+- In HTTP APIs, Spring/JAX-RS frameworks serialize response objects automatically without manually creating `String`s.
+- `ObjectMapper` JSON output **does not guarantee HTML-script-safe embedding by default**; JSON APIs and HTML inline scripts are two distinct sinks.
 
-## 33. Java/Jackson: HTML-safe JSON sau serialize
+## 33. Java/Jackson: HTML-Safe JSON After Serialization
 
-Một phương án khi buộc nhúng JSON trong `<script>`:
+One approach when JSON must be embedded inside `<script>`:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -1090,15 +1090,15 @@ public final class HtmlSafeJson {
 }
 ```
 
-Lưu ý rằng một số Java source processors và Unicode escape preprocessing rules có thể tạo vấn đề khi **viết literal `\uXXXX` trực tiếp trong mã nguồn** theo cách không mong muốn. Cần xác minh output qua tests và compiler thực. Thực tế một **Jackson CharacterEscapes** tùy chỉnh hoặc helper/framework HTML-safe được kiểm thử là lựa chọn thích hợp khi ứng dụng nhúng JSON thường xuyên.
+Note that Java source processors and Unicode escape preprocessing rules can cause unexpected issues when **writing literal `\uXXXX` directly in source code**. Verify output through real tests and compilation. In practice, a custom **Jackson `CharacterEscapes`** or a tested framework HTML-safe helper is preferable when embedding JSON regularly.
 
-Nếu dùng `writeValueAsString` trên object có getters tùy ý, custom serializers có thể chạy code hoặc lộ trường không dự kiến. Chỉ serialize DTO đã thiết kế.
+If `writeValueAsString` runs on objects with arbitrary getters, custom serializers may execute code or leak unintended fields. Serialize purpose-built DTOs only.
 
-**Không bật “escape non-ASCII” rồi mặc định `<` đã được escape**: ký tự `<` là ASCII và có thể vẫn xuất hiện raw.
+**Never enable "escape non-ASCII" and assume `<` was escaped**: `<` is ASCII and may still appear raw.
 
-## 34. Spring MVC: trả DTO JSON thay vì String thủ công
+## 34. Spring MVC: Return JSON DTOs Instead of Manual Strings
 
-Ví dụ một REST controller:
+REST controller example:
 
 ```java
 import org.springframework.http.MediaType;
@@ -1135,22 +1135,22 @@ class FileController {
 }
 ```
 
-Giả định `FileService`/`FileRecord` được cung cấp trong ứng dụng thực. Đây là ví dụ **serialization boundary**, không phải hệ thống authentication/authorization hoàn chỉnh.
+Assumes `FileService`/`FileRecord` exist in the real application. This illustrates the **serialization boundary**, not a complete authentication/authorization system.
 
-- `@RestController`/HTTP message converters chịu trách nhiệm serialize DTO.
-- `produces` đặt contract response media type.
-- Chỉ trả những fields client được phép đọc.
-- Không trả `String` gồm JSON ghép thủ công, trừ khi có lý do và serializer riêng.
-- Không nhúng result như HTML raw text.
-- Đặt response headers, authorization và error handling theo policy của deployment.
+- `@RestController`/HTTP message converters serialize the DTO.
+- `produces` establishes the response media type contract.
+- Return only fields the client is authorized to read.
+- Never return a manually concatenated JSON `String` unless there is a clear reason and a dedicated serializer.
+- Never embed the result as HTML raw text.
+- Enforce response headers, authorization, and error handling per deployment policy.
 
-**Response DTO tách serialization policy khỏi internal entity schema**, giảm rủi ro vô tình lộ fields như role, token hoặc private metadata.
+**Response DTOs decouple serialization policy from internal entity schemas**, reducing the risk of accidentally leaking fields like `role`, `token`, or private metadata.
 
-## 35. Go encoding/json: Marshal và EscapeHTML mặc định
+## 35. Go `encoding/json`: `Marshal` and Default `EscapeHTML`
 
-Go `encoding/json` có behavior đáng chú ý: khi marshal strings, **mặc định escape một số ký tự có ý nghĩa với HTML** như `<`, `>` và `&`, cùng U+2028/U+2029 theo implementation documented.
+Go's `encoding/json` has notable default behavior: when marshaling strings, **it escapes certain HTML-significant characters by default** such as `<`, `>`, and `&`, along with U+2028/U+2029 as documented in the implementation.
 
-Ví dụ:
+Example:
 
 ```go
 package main
@@ -1177,21 +1177,21 @@ func main() {
     }
 
     fmt.Println(string(out))
-    // '<' và '>' được JSON-escaped thành \u003c và \u003e.
+    // '<' and '>' are JSON-escaped to \u003c and \u003e.
 }
 ```
 
-`json.Marshal` trả `[]byte` và error; ứng dụng phải xử lý error nếu có unsupported values hay custom marshaler.
+`json.Marshal` returns `[]byte` and an error; the application must handle errors from unsupported values or custom marshalers.
 
-Điểm bảo mật:
+Security points:
 
-- Default HTML escaping của Go giúp giảm `</script>` issue khi **JSON được nhúng đúng vào HTML script context**, nhưng không thay nội dung CSP/DOM controls.
-- `json.Encoder.SetEscapeHTML(false)` tắt escaping HTML-sensitive chars. Chỉ cân nhắc khi **output là JSON body thực**, không copy raw bytes sang HTML.
-- Vẫn cần `json.Marshal`/`json.Encoder` thay vì nối strings thủ công.
-- Với số lớn và field visibility, dùng DTO/types thích hợp.
-- Go struct tags chỉ quyết định tên field; chúng không kiểm tra quyền truy cập.
+- Go's default HTML escaping helps mitigate `</script>` issues when **JSON is properly embedded in an HTML script context**, yet does not replace CSP/DOM controls.
+- `json.Encoder.SetEscapeHTML(false)` disables escaping HTML-sensitive characters. Only consider it when **the output is a genuine JSON body**, never copying raw bytes into HTML.
+- Always use `json.Marshal`/`json.Encoder` instead of manual string concatenation.
+- Use DTOs/types for large numbers and field visibility.
+- Go struct tags only control field names; they do not enforce access control.
 
-## 36. Go net/http: dùng Encoder cho JSON response
+## 36. Go `net/http`: Use `Encoder` for JSON Responses
 
 ```go
 package api
@@ -1220,24 +1220,24 @@ func WriteDocument(w http.ResponseWriter, doc DocumentDto) {
 }
 ```
 
-Phần body được marshal **trước khi ghi HTTP status/headers**, để nếu serialization lỗi còn có thể xử lý response. Với stream lớn cần cơ chế khác và kiểm soát partial writes.
+The body is marshaled **before writing HTTP status/headers** so that serialization errors can still change the response cleanly. Large streams need a different mechanism with partial-write handling.
 
-Ứng dụng thực phải thêm:
+Real applications must add:
 
-- Authentication và authorization trước khi gọi `WriteDocument`.
-- Type/field allowlist của `DocumentDto`.
-- Error handling/observability cho write failures nếu cần.
+- Authentication and authorization before calling `WriteDocument`.
+- Type/field allowlist in `DocumentDto`.
+- Error handling/observability for write failures if needed.
 - Response-size/pagination limits.
-- Cache controls cho dữ liệu nhạy cảm.
-- Không dùng nội dung JSON làm HTML template source.
+- Cache controls for sensitive data.
+- Never using JSON content as HTML template source.
 
-Khi dùng `json.NewEncoder(w).Encode(dto)` trực tiếp cũng an toàn về JSON syntax, nhưng sau khi bắt đầu ghi response thì có thể khó đổi status nếu encoding fail giữa chừng. Chọn cách phù hợp với nhu cầu và kích thước dữ liệu.
+Using `json.NewEncoder(w).Encode(dto)` directly is also syntactically safe for JSON, though once response writing begins it is harder to change HTTP status if encoding fails mid-stream. Choose based on requirements and payload size.
 
-## 37. .NET System.Text.Json: encoder mặc định
+## 37. .NET `System.Text.Json`: Default Encoder
 
-`System.Text.Json.JsonSerializer` serialize DTO thành JSON. Encoder mặc định có chính sách escape để bảo vệ nhiều ký tự HTML-sensitive khi JSON text được nhúng vào các ngữ cảnh web, nhưng chi tiết configuration cần kiểm tra theo version.
+`System.Text.Json.JsonSerializer` serializes DTOs into JSON. Its default encoder applies an escaping policy covering many HTML-sensitive characters when JSON text is embedded in web contexts, though exact configuration details should be verified for your version.
 
-Ví dụ C#:
+C# example:
 
 ```csharp
 using System;
@@ -1268,13 +1268,13 @@ public static class Demo {
 }
 ```
 
-**Quan trọng:** `System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping` là option **giảm escaping**. Trong một số tình huống API JSON body, điều đó có thể được chấp nhận theo policy, nhưng **không dùng nó vô tư nếu JSON được đưa nguyên vào HTML/script**.
+**Important:** `System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping` **relaxes escaping**. In some JSON API body scenarios that may be acceptable per policy, yet **never use it carelessly if the JSON goes straight into HTML/scripts**.
 
-Dù encoder mặc định escape HTML-sensitive characters, vẫn nên dùng data-block/framework helper hoặc endpoint JSON riêng và kiểm thử với `</script>` trên runtime thật.
+Even though the default encoder escapes HTML-sensitive characters, still prefer data blocks/framework helpers or dedicated JSON endpoints and test `</script>` on the real runtime.
 
-## 38. ASP.NET Core: Results.Json và JSON DTO
+## 38. ASP.NET Core: `Results.Json` and JSON DTOs
 
-Ở ASP.NET Core Minimal APIs:
+In ASP.NET Core Minimal APIs:
 
 ```csharp
 app.MapGet("/api/documents/{id}", async (
@@ -1301,22 +1301,22 @@ app.MapGet("/api/documents/{id}", async (
 });
 ```
 
-Đoạn code là **ví dụ kiến trúc**; cần using directives, dependency registration và authentication middleware tương ứng. `ClaimsPrincipal user` phải được tạo bởi cơ chế auth đã cấu hình, không lấy từ request field.
+This snippet is an **architectural example**; add the required `using` directives, dependency registration, and authentication middleware. `ClaimsPrincipal user` must be populated by configured authentication, never from a request field.
 
-`Results.Json` dùng serializer/HTTP response handling của framework. Những điều API vẫn phải tự thiết kế:
+`Results.Json` uses the framework's serializer and HTTP response handling. The API must still design:
 
-- Principal và resource-level authorization.
+- Principal and resource-level authorization.
 - Response DTO/field filtering.
-- JSON serialization options và errors.
-- CORS, CSRF policy, cookies và caching.
-- Response sizes, pagination và rate limits.
-- Không tự biến result JSON thành executable JS source trong HTML.
+- JSON serialization options and errors.
+- CORS, CSRF policy, cookies, and caching.
+- Response sizes, pagination, and rate limits.
+- Never turning JSON results into executable JS source inside HTML.
 
-Không nhầm `JsonSerializerOptions.WriteIndented` (pretty-print) với cơ chế output encoding tăng security.
+Do not mistake `JsonSerializerOptions.WriteIndented` (pretty-printing) for a security-enhancing output encoding control.
 
-## 39. PHP json_encode với cờ HEX khi nhúng vào HTML
+## 39. PHP `json_encode` with HEX Flags When Embedding in HTML
 
-PHP có `json_encode` để serialize JSON. Khi output vào HTML script element, có thể dùng các cờ escape ký tự nguy hiểm cho HTML boundary:
+PHP provides `json_encode` for JSON serialization. When emitting into an HTML script element, use the flags that escape HTML-boundary-sensitive characters:
 
 ```php
 <?php
@@ -1341,21 +1341,21 @@ echo '</script>';
 ?>
 ```
 
-Các cờ:
+Flags:
 
-- `JSON_HEX_TAG` escape angle brackets (đặc biệt `<`) trong JSON text.
-- `JSON_HEX_AMP` escape ampersand.
-- `JSON_HEX_APOS` escape apostrophe.
-- `JSON_HEX_QUOT` escape double quotes nằm trong string values theo cách tương ứng.
-- `JSON_THROW_ON_ERROR` tránh xử lý im lặng các lỗi encoding.
+- `JSON_HEX_TAG` escapes angle brackets (especially `<`) in JSON text.
+- `JSON_HEX_AMP` escapes ampersands.
+- `JSON_HEX_APOS` escapes apostrophes.
+- `JSON_HEX_QUOT` escapes double quotes inside string values accordingly.
+- `JSON_THROW_ON_ERROR` avoids silently ignoring encoding failures.
 
-Đừng coi việc PHP `json_encode` có thể escape forward slash ở một số options là giải pháp toàn bộ: một lập trình viên khác có thể bật `JSON_UNESCAPED_SLASHES` và tái xuất hiện literal `</script>`. **Escape `<` trực tiếp theo HTML boundary an toàn hơn cách dựa vào slash escaping.**
+Never rely on PHP `json_encode` escaping forward slashes under certain options as a complete solution: another developer could enable `JSON_UNESCAPED_SLASHES` and reintroduce literal `</script>`. **Escaping `<` directly for the HTML boundary is far safer than relying on slash escaping.**
 
-Với API JSON body, dùng `header('Content-Type: application/json; charset=utf-8')` và `json_encode`, không cần nhúng script element.
+For JSON API bodies, use `header('Content-Type: application/json; charset=utf-8')` and `json_encode`, with no script element needed.
 
-## 40. JSON-LD và những script data types khác
+## 40. JSON-LD and Other Script Data Types
 
-Một trang có thể dùng structured data:
+A page may use structured data:
 
 ```html
 <script type="application/ld+json">
@@ -1367,75 +1367,75 @@ Một trang có thể dùng structured data:
 </script>
 ```
 
-Dù JavaScript engine không thực thi `application/ld+json` như code, **HTML parser vẫn có script end-tag boundary**. Nếu `headline` đến từ nguồn ngoài, cần JSON serialize rồi HTML-script-safe encode, giống `type="application/json"`.
+Although the JavaScript engine does not execute `application/ld+json` as code, **the HTML parser still enforces the script end-tag boundary**. If `headline` comes from an external source, serialize JSON and then HTML-script-safe encode it, just like `type="application/json"`.
 
-Đừng:
+Avoid:
 
-- Ghép JSON-LD thủ công bằng text concatenation.
-- Nhúng untrusted URL vào structured data mà không kiểm tra scheme/origin policy.
-- Suy rằng vì `type` không phải JavaScript nên `</script>` được browser bỏ qua.
-- Đưa JSON-LD đã encode cho HTML vào API JSON rồi tự giải mã sai.
-- Coi JSON-LD là công cụ kiểm soát XSS ở phần DOM/HTML khác trên trang.
+- Assembling JSON-LD manually via text concatenation.
+- Embedding untrusted URLs in structured data without checking scheme/origin policy.
+- Assuming that because `type` is not JavaScript, `</script>` is ignored by the browser.
+- Sending HTML-encoded JSON-LD into a JSON API and decoding it improperly.
+- Treating JSON-LD as an XSS control for other DOM/HTML parts of the page.
 
-Một document có thể chứa nhiều ngữ cảnh JSON khác nhau. **Cần áp đúng helper cho từng vị trí đưa dữ liệu vào**.
+A single document can host multiple JSON contexts. **Apply the right helper for each insertion slot.**
 
-## 41. JSONP là JavaScript source, không phải JSON
+## 41. JSONP Is JavaScript Source, Not JSON
 
-**JSONP** là cách cũ trả dữ liệu dưới dạng một lời gọi JavaScript:
+**JSONP** is a legacy pattern returning data wrapped as a JavaScript call:
 
 ```javascript
 callbackName({"id":"DOC-42"});
 ```
 
-Đây **không còn là JSON response thuần** mà là JavaScript code. Nếu callback name đến từ user mà không có allowlist/grammar, app có thể xây source nguy hiểm. Ngoài ra, endpoint JSONP có thể bị tải như script cross-origin và có mô hình bảo mật khác API JSON.
+This is **no longer a pure JSON response**, but JavaScript code. If `callbackName` comes from the user without a strict allowlist/grammar, the app can emit dangerous source. Moreover, a JSONP endpoint can be loaded cross-origin as a script and carries a different security model from a JSON API.
 
-Khuyến nghị:
+Recommendations:
 
-- Không hỗ trợ JSONP nếu sản phẩm không thật sự cần.
-- Dùng `application/json` với CORS chính sách chặt.
-- Với endpoint legacy, giữ **callback identifier** theo grammar hẹp/allowlist do server quyết định, không nhận arbitrary source string.
-- Đặt cache/cookie/session policy để không lộ dữ liệu nhạy cảm.
-- Có migration plan và tests để loại bỏ JSONP nếu có thể.
+- Do not support JSONP unless the product genuinely requires it.
+- Use `application/json` with a strict CORS policy.
+- For legacy endpoints, restrict **callback identifiers** to a narrow server-defined grammar/allowlist, never arbitrary source strings.
+- Enforce cache/cookie/session policies so sensitive data is not exposed.
+- Maintain a migration plan and tests to retire JSONP whenever possible.
 
-**Đừng cho rằng `JSON.stringify(data)` làm cả `callback + "(" + json + ")"` an toàn** khi callback được chọn tùy ý từ bên ngoài.
+**Never assume `JSON.stringify(data)` makes `callback + "(" + json + ")"` safe** when `callback` is arbitrarily chosen externally.
 
-## 42. JSON và XSSI / lịch sử script inclusion
+## 42. JSON and XSSI / Historical Script Inclusion
 
-Một số hệ thống cũ thêm prefix vào JSON response để giảm rủi ro **JSON hijacking/XSSI** trong các bối cảnh browser/script inclusion lịch sử.
+Some older systems prepend a prefix to JSON responses to mitigate **JSON hijacking/XSSI** in historical browser/script-inclusion scenarios.
 
-Điểm cần phân biệt:
+Distinctions to keep clear:
 
-- Một response có prefix như `)]}',` trước JSON body **không còn là JSON chuẩn** nếu đưa trực tiếp vào `JSON.parse`; client phải có protocol stripping được định nghĩa.
-- Điều đó không thay authentication, authorization, CORS/cookies và bảo vệ dữ liệu nhạy cảm.
-- Modern browsers và security models đã thay đổi nhiều so với thời JSON hijacking đầu tiên; lựa chọn prefix phải theo threat model/compatibility thực.
-- Không coi prefix là permission check hoặc CSRF protection.
-- Không trả JSON sensitive data với CORS wildcard credentials và mong prefix cứu được.
-- Không dùng JSONP cho dữ liệu cần bảo mật.
+- A response prefixed with `)]}',` before the JSON body **is no longer standard JSON** if fed directly to `JSON.parse`; clients need a defined protocol-stripping step.
+- It does not replace authentication, authorization, CORS/cookies, or sensitive data protection.
+- Modern browsers and security models differ greatly from early JSON hijacking eras; any prefix choice must match real threat models and compatibility.
+- Never treat a prefix as a permission check or CSRF defense.
+- Never return sensitive JSON with wildcard CORS + credentials assuming a prefix saves it.
+- Never use JSONP for data needing protection.
 
-Với API mới, thường ưu tiên **JSON MIME đúng, CORS cấu hình đúng, token/cookie security, authentication/authorization** và hạn chế cache.
+For new APIs, prefer **proper JSON MIME, properly configured CORS, token/cookie security, authentication/authorization**, and strict caching controls.
 
-## 43. CORS, CSRF và JSON encoder là các lớp khác nhau
+## 43. CORS, CSRF, and JSON Encoders Are Separate Layers
 
-Một ứng dụng có thể serialize JSON đúng nhưng lộ dữ liệu nếu:
+An application can serialize JSON validly yet leak data if:
 
-- Trả dữ liệu của tenant khác do BOLA/IDOR.
-- CORS cho phép origin ngoài ý định đọc response có credentials.
-- Cookie/session configuration thiếu SameSite/CSRF controls cho các thao tác thay đổi trạng thái.
-- CDN cache dùng key không tách tenant/user.
-- API cho phép truy vấn hàng loạt không quota.
-- Response chứa secrets dù JSON syntax hợp lệ.
+- It returns another tenant's data due to BOLA/IDOR.
+- CORS lets an unintended origin read credentialed responses.
+- Cookie/session settings lack SameSite/CSRF protections for state-changing operations.
+- CDN cache keys fail to partition by tenant/user.
+- The API permits bulk querying without quotas.
+- The response includes secrets despite valid JSON syntax.
 
-JSON encoder giúp **giữ cú pháp dữ liệu trong JSON**, không kiểm soát “ai được phép nhận dữ liệu”. CORS là **browser-enforced read-access policy giữa origins** theo cấu hình, không thay server authentication.
+A JSON encoder preserves **data syntax inside JSON**; it does not govern "who may receive the data." CORS is a configured **browser-enforced cross-origin read policy**, not a substitute for server authentication.
 
-CSRF là vấn đề **quyền thực hiện request có tác dụng phụ** khi browser tự gửi credentials; không được giải quyết bằng JSON escaping.
+CSRF concerns **unauthorized execution of side-effecting requests** via browser-attached credentials; it is not solved by JSON escaping.
 
-**Authorization, cookies, CORS, CSRF và caching phải được thiết kế độc lập với serializer.**
+**Authorization, cookies, CORS, CSRF, and caching must be designed independently of the serializer.**
 
-## 44. MIME sniffing và nội dung được diễn giải sai
+## 44. MIME Sniffing and Misinterpreted Content
 
-Nếu một service trả JSON nhưng thiếu `Content-Type` hoặc trả `text/html`, client/proxy/browser có thể xử lý bytes theo cách khác với dự kiến.
+If a service returns JSON without `Content-Type` or with `text/html`, clients/proxies/browsers may interpret the bytes differently than intended.
 
-Đề xuất:
+Recommended headers:
 
 ```http
 Content-Type: application/json; charset=utf-8
@@ -1443,20 +1443,20 @@ X-Content-Type-Options: nosniff
 Cache-Control: private, no-store
 ```
 
-Trong đó `Cache-Control: private, no-store` là **chính sách minh họa cho dữ liệu nhạy cảm**, không phải bắt buộc cho mọi JSON response công khai.
+Here `Cache-Control: private, no-store` is an **illustrative policy for sensitive data**, not mandatory for every public JSON response.
 
-Lưu ý:
+Notes:
 
-- `nosniff` bảo vệ MIME consistency ở những tình huống browser hỗ trợ; không biến JSON tùy ý thành safe HTML.
-- `application/json` không thay JSON schema validation ở consumer.
-- Một endpoint public có thể cache có kiểm soát nếu policy cho phép.
-- Content encoding như `gzip` phải có byte/decompression limits ở receiver.
-- JSON response với embedded HTML-looking text vẫn an toàn nếu client không đưa nó vào HTML parser bằng API không an toàn.
-- Nếu server gửi file download dạng JSON, `Content-Disposition` cần serializer/filename policy riêng.
+- `nosniff` enforces MIME consistency in supporting browsers; it does not turn arbitrary JSON into safe HTML.
+- `application/json` does not replace JSON schema validation on the consumer.
+- Public endpoints may allow controlled caching per policy.
+- Content encodings like `gzip` require byte/decompression limits on the receiver.
+- A JSON response containing embedded HTML-looking text remains safe unless the client feeds it to an HTML parser via an unsafe API.
+- If the server sends a JSON file download, `Content-Disposition` needs its own serializer/filename policy.
 
-## 45. JSON encoding không bảo đảm field-level authorization
+## 45. JSON Encoding Does Not Guarantee Field-Level Authorization
 
-Một ví dụ response object chứa các fields:
+Example response object containing fields:
 
 ```javascript
 const userEntity = {
@@ -1468,13 +1468,13 @@ const userEntity = {
   isAdmin: false
 };
 
-// Sai: serialize toàn bộ entity dù JSON syntax đúng.
+// Wrong: serializes the whole entity even though JSON syntax is valid.
 res.json(userEntity);
 ```
 
-Bộ encoder sẽ serialize cả `passwordHash`/`mfaSecret` nếu fields enumerable và chưa được loại khỏi object. **Không có lỗi escaping nào**, nhưng đó là lỗi tiết lộ dữ liệu.
+The encoder will serialize `passwordHash`/`mfaSecret` as well if those properties are enumerable and unstripped. **There is no escaping bug**, yet it is a data disclosure vulnerability.
 
-Dùng response DTO:
+Use a response DTO:
 
 ```javascript
 res.json({
@@ -1483,87 +1483,87 @@ res.json({
 });
 ```
 
-Có thể thêm email nếu principal có quyền nhận. Phòng vệ ở đây là **response schema và authorization**, không phải thay đổi encoding.
+Include `email` only if the principal is authorized to read it. The defense here is **response schema and authorization**, not changing the encoding.
 
-Cũng cẩn trọng với custom serialization hooks (`toJSON`, getters, Jackson annotations, Go exported fields, .NET property serializers) có thể phát tán dữ liệu ngoài ý định.
+Also watch out for custom serialization hooks (`toJSON`, getters, Jackson annotations, Go exported fields, .NET property serializers) that might emit unintended fields.
 
-## 46. Unicode, UTF-8 và escape sequences
+## 46. Unicode, UTF-8, and Escape Sequences
 
-JSON trao đổi giữa các hệ thống mở thường dùng UTF-8, và JSON grammar cho phép Unicode characters dưới dạng literal text hoặc escape `\uXXXX`.
+JSON exchanged across open systems typically uses UTF-8, and JSON grammar permits Unicode characters either as literal text or as `\uXXXX` escapes.
 
-Điểm cần kiểm tra:
+Points to check:
 
-- Transport, encoder và decoder dùng encoding nhất quán.
-- Invalid UTF-8 được xử lý rõ, không âm thầm chuyển dữ liệu kiểm tra quyền sang một chuỗi khác.
-- Surrogate pairs cần xử lý đúng khi chuyển code points ngoài BMP.
-- Một số serializer có chế độ `ensure_ascii` hoặc `EscapeNonAscii`; chúng không đồng nghĩa dữ liệu an toàn cho HTML script boundary.
-- Unicode normalization không tự làm dữ liệu an toàn khỏi injection; nó liên quan identity, comparisons, uniqueness và display policy.
-- JavaScript string length theo UTF-16 code units khác Python `len` và giới hạn JSON Schema.
-- JSON number precision có thể khác giữa engines.
+- Transport, encoder, and decoder use consistent encoding.
+- Invalid UTF-8 is handled explicitly without silently turning an access-checked string into another string.
+- Surrogate pairs are handled properly for code points outside the BMP.
+- Serializer modes like `ensure_ascii` or `EscapeNonAscii` do not automatically make data safe for the HTML script boundary.
+- Unicode normalization does not prevent injection; it governs identity, comparisons, uniqueness, and display policy.
+- JavaScript string length counts UTF-16 code units, which differs from Python `len` and JSON Schema character limits.
+- JSON number precision can differ across engines.
 
-Ví dụ JSON escape:
+JSON escape example:
 
 ```json
 {"label":"\u0110\u01a1n h\u00e0ng"}
 ```
 
-Sau `JSON.parse`, client đọc được text tương ứng; việc nó **hiển thị** trong DOM an toàn vẫn phụ thuộc `textContent`/framework escaping.
+After `JSON.parse`, the client gets the corresponding text; whether it **renders** safely in the DOM still depends on `textContent`/framework escaping.
 
-## 47. Duplicate JSON keys: encoder và decoder phải thống nhất policy
+## 47. Duplicate JSON Keys: Encoder and Decoder Must Agree on Policy
 
-Một JSON object chứa lặp tên trường:
+A JSON object with repeated field names:
 
 ```json
 {"role":"viewer","role":"admin"}
 ```
 
-Một số parsers nhận giá trị cuối, một số có policy reject hoặc có cách xử lý riêng. Nếu gateway validate giá trị đầu còn backend dùng giá trị cuối, có thể gây mismatch trong security decisions.
+Some parsers accept the last value, some reject duplicates, and others behave differently. If a gateway validates the first value while the backend uses the last, security decisions can diverge.
 
-Về encoding:
+Regarding encoding:
 
-- Khi xây một object/map/DTO bình thường, serializer không nên tự phát ra duplicate keys.
-- Custom serializers hoặc raw JSON merging có thể tạo duplicates nếu không kiểm soát.
-- Đừng nối hai JSON fragments với nhau rồi giả định keys “hợp nhất an toàn”.
-- Ở untrusted **input** boundary, chọn chính sách reject duplicates hoặc chuẩn hóa chắc chắn và nhất quán giữa các lớp.
-- Ở output boundary, kiểm thử consumer/gateway xử lý JSON structure như contract.
-- Không suy từ việc `JSON.parse` thành công rằng dữ liệu đã qua schema/business validation.
+- When building a normal object/map/DTO, serializers should not emit duplicate keys.
+- Custom serializers or raw JSON merging can produce duplicates if unguarded.
+- Never concatenate two JSON fragments expecting keys to "merge safely."
+- At untrusted **input** boundaries, adopt a consistent policy across layers—either reject duplicates or normalize deterministically.
+- At output boundaries, test how consumers/gateways handle the JSON structure per contract.
+- Never conclude from a successful `JSON.parse` that data passed schema/business validation.
 
-**JSON encoding không chữa parser discrepancy nếu bên gửi/nhận có assumptions khác nhau về keys và số học.**
+**JSON encoding does not fix parser discrepancies when sender and receiver make different assumptions about keys and numbers.**
 
-## 48. Number precision và BigInt qua API JSON
+## 48. Number Precision and `BigInt` Across JSON APIs
 
-JSON có grammar number, nhưng các runtime có numeric types khác nhau.
+JSON defines a number grammar, yet runtimes use different numeric types.
 
-Ví dụ một database có integer ID hoặc số tiền rất lớn vượt giới hạn chính xác của JavaScript `Number`:
+For instance, a database integer ID or monetary value may exceed JavaScript `Number`'s exact range:
 
 ```text
 Server integer: 9007199254740993
-JavaScript Number: không thể biểu diễn chính xác giá trị này
+JavaScript Number: cannot represent this value accurately
 ```
 
-Nếu API truyền number đó cho browser, `JSON.parse` có thể làm mất precision.
+If an API transmits that number to a browser, `JSON.parse` can lose precision.
 
-Giải pháp theo contract:
+Contract-driven solutions:
 
-- Identifier lớn truyền dạng **string**.
-- Tiền dùng **số đơn vị nhỏ nhất trong safe integer range**, decimal string hoặc schema decimal thống nhất.
-- Không tự chuyển BigInt sang Number chỉ để `JSON.stringify` không ném lỗi.
-- Xác thực numeric range ở cả producer/consumer.
-- Không dùng JSON number để lưu hash/signature canonical input nếu chưa có canonicalization và numeric semantics rõ.
+- Transmit large identifiers as **strings**.
+- Represent money as **integer minor units within safe integer range**, decimal strings, or a unified decimal schema.
+- Never cast `BigInt` to `Number` just to silence a `JSON.stringify` error.
+- Validate numeric ranges at both producer and consumer.
+- Never use JSON numbers for hash/signature canonical input without explicit canonicalization and numeric semantics.
 
-**Đây là vấn đề tính toàn vẹn dữ liệu**: encoder đúng syntax vẫn có thể gây mất thông tin do mapping number type.
+**This is a data integrity issue**: syntactically valid encoding can still corrupt data through number-type mapping.
 
-## 49. Date/time và custom serialization
+## 49. Date/Time and Custom Serialization
 
-Các runtime biểu diễn thời gian khác nhau:
+Runtimes represent time differently:
 
-- JS `Date.toJSON()` thường tạo ISO timestamp string.
-- Python `json.dumps` không mặc định serialize `datetime`, cần mapping rõ.
-- Java Jackson có modules/config riêng cho Java Time.
-- .NET System.Text.Json có converters cho các kiểu date/time theo runtime.
-- Go `time.Time` marshals theo format chuẩn của nó, có thể thay cách biểu diễn theo precision/timezone.
+- JS `Date.toJSON()` normally emits an ISO timestamp string.
+- Python `json.dumps` does not serialize `datetime` by default and requires explicit mapping.
+- Java Jackson uses dedicated modules/configs for Java Time.
+- .NET `System.Text.Json` provides converters for runtime date/time types.
+- Go `time.Time` marshals in its standard format, whose representation can vary with precision/timezone.
 
-Một API contract nên xác định:
+An API contract should specify:
 
 ```json
 {
@@ -1571,114 +1571,114 @@ Một API contract nên xác định:
 }
 ```
 
-Thời gian có timezone/UTC policy, format ổn định và tests giữa producer/consumer.
+Timestamps need a timezone/UTC policy, stable format, and producer/consumer tests.
 
-Không tự làm:
+Avoid manual construction:
 
 ```javascript
 res.send('{"createdAt":"' + dateObject + '"}');
 ```
 
-vì `Date.toString` có format/locale khác JSON timestamp contract. Dùng typed DTO và serializer đã cấu hình.
+because `Date.toString` uses a locale/format incompatible with the JSON timestamp contract. Use typed DTOs and a configured serializer.
 
-## 50. JSON canonicalization, signatures và hash
+## 50. JSON Canonicalization, Signatures, and Hashes
 
-JSON objects thường không được hiểu như một **byte representation duy nhất**: whitespace, member ordering, string escaping và numeric formatting có thể khác nhau mà vẫn mang cùng giá trị logic.
+JSON objects do not generally have a **single byte representation**: whitespace, member ordering, string escaping, and number formatting can differ while encoding the same logical value.
 
-Ví dụ:
+For example:
 
 ```json
 {"a":1,"b":"X"}
 ```
 
-và:
+and:
 
 ```json
 { "b": "\u0058", "a": 1 }
 ```
 
-có thể decode thành các giá trị tương đương, nhưng bytes khác nhau.
+decode to equivalent values yet have different bytes.
 
-Nếu ký số/hash message:
+When signing or hashing messages:
 
-- Không giả định `JSON.stringify` ở hai languages cho cùng bytes.
-- Dùng chuẩn canonicalization được quy định rõ (ví dụ JCS/RFC 8785 khi phù hợp và được triển khai đúng).
-- Kiểm soát duplicate keys, số học, Unicode handling và encoder options.
-- Ký **đúng bytes** đang được xác thực theo protocol.
-- Không parse rồi serialize lại trước signature verification nếu protocol ký raw bytes mà không có canonicalization được xác định.
-- Dùng signing keys/algorithms và anti-replay policy phù hợp.
+- Never assume `JSON.stringify` in two languages yields identical bytes.
+- Use a formally specified canonicalization standard (such as JCS/RFC 8785 when applicable and implemented faithfully).
+- Govern duplicate keys, numbers, Unicode handling, and encoder options.
+- Sign **the exact bytes** verified by the protocol.
+- Never parse and re-serialize before signature verification if the protocol signs raw bytes without defined canonicalization.
+- Use appropriate signing keys/algorithms and anti-replay controls.
 
-**JSON serializer dùng cho API thông thường không tự là canonical signature encoder.**
+**A JSON serializer used for ordinary APIs is not automatically a canonical signature encoder.**
 
-## 51. JSON output size và resource exhaustion
+## 51. JSON Output Size and Resource Exhaustion
 
-Một response có thể hoàn toàn đúng JSON nhưng khiến server/browser tốn tài nguyên vì:
+A response can be 100% valid JSON yet exhaust server or browser resources due to:
 
-- Object graph quá lớn.
-- Circular references hoặc serializers recursion.
-- Arrays hàng triệu phần tử.
-- Long strings hoặc many duplicated fields.
-- Custom getters/toJSON hooks tốn CPU.
-- JSON formatting thụt lề quá nhiều.
-- Response buffering/copies và network egress.
-- Logging nguyên toàn bộ JSON response.
-- Client `JSON.parse` trên main thread với payload rất lớn.
+- Oversized object graphs.
+- Circular references or recursive serializers.
+- Arrays with millions of elements.
+- Huge strings or heavily duplicated fields.
+- Expensive custom getters/`toJSON` hooks.
+- Excessive pretty-print indentation.
+- Response buffering/copying and network egress.
+- Logging entire massive JSON responses.
+- Client-side `JSON.parse` on the main thread for huge payloads.
 
-Giới hạn:
+Limits:
 
-1. Pagination, max page sizes, field selection allowlists.
-2. DTO construction không tạo graph vô hạn/cycles.
-3. Bounded serialization/output bytes khi khả thi.
-4. Streaming JSON/NDJSON khi use case thật sự yêu cầu và có backpressure.
-5. CPU/memory/time quotas cho worker.
-6. Limits cho numbers of records/export jobs per principal.
-7. Không dump full response trong log.
+1. Pagination, max page sizes, field-selection allowlists.
+2. DTO construction free of unbounded graphs or cycles.
+3. Bounded serialization/output bytes where feasible.
+4. Streaming JSON/NDJSON when genuinely needed, with backpressure.
+5. CPU/memory/time quotas for workers.
+6. Per-principal caps on record counts and export jobs.
+7. Never dump full responses into logs.
 8. Client performance budgets.
 
-**Security không kết thúc ở việc encoder không ném exception**. Một JSON response có thể là nguồn DoS dù không chứa injection syntax.
+**Security does not end when an encoder throws no exceptions.** A JSON response can cause DoS even with zero injection syntax.
 
-## 52. Streaming JSON và JSON Lines không phải một format
+## 52. Streaming JSON and JSON Lines Are Not the Same Format
 
-Trong hệ thống export lớn có thể gặp:
+Large export systems encounter:
 
-- Một JSON document chuẩn: `[{"id":1},{"id":2}]`.
-- **NDJSON/JSON Lines:** mỗi dòng là một JSON value, phân cách bằng newline.
-- JSON streaming fragments trong một protocol riêng.
+- A standard JSON document: `[{"id":1},{"id":2}]`.
+- **NDJSON/JSON Lines:** each line is one JSON value, separated by a newline.
+- Custom JSON streaming fragments in a dedicated protocol.
 
-Ví dụ NDJSON:
+NDJSON example:
 
 ```text
 {"id":1,"filename":"a.txt"}
 {"id":2,"filename":"b.txt"}
 ```
 
-Đây **không phải một JSON document duy nhất** để đưa nguyên vào `JSON.parse`. Client cần parser theo từng line/protocol.
+This is **not a single JSON document** you can pass directly to `JSON.parse`. The client needs a line-by-line/protocol parser.
 
-Khi stream:
+When streaming:
 
-1. Dùng JSON encoder cho **mỗi record**.
-2. Chỉ dùng newline **ngoài JSON value** làm delimiter; newline trong JSON string phải được escape.
-3. Giới hạn max line bytes, max records, total bytes và duration.
-4. Áp authentication/authorization trước khi phát từng record nhạy cảm.
-5. Có cancellation/backpressure và bounded memory.
-6. Đảm bảo error handling sau khi headers đã gửi không phát ra một JSON record giả gây hiểu nhầm.
-7. Dùng MIME type được API contract quy định, ví dụ `application/x-ndjson` nếu hai bên thống nhất.
-8. Không dùng HTML escaping như serializer thay cho JSON cho từng record.
+1. Run a JSON encoder for **each record**.
+2. Use newlines **only outside JSON values** as delimiters; newlines inside JSON strings must be escaped.
+3. Cap max line bytes, max records, total bytes, and duration.
+4. Enforce authentication/authorization before emitting sensitive records.
+5. Support cancellation/backpressure and bounded memory.
+6. Ensure error handling after headers are sent does not emit a deceptive partial JSON record.
+7. Set the MIME type defined by the API contract, e.g., `application/x-ndjson` if agreed.
+8. Never use HTML escaping as a substitute for per-record JSON serialization.
 
-**Không trộn NDJSON và JSON array formats**; serializer và parser phải có một protocol thống nhất.
+**Do not mix NDJSON and JSON array formats**; serializer and parser must share one protocol.
 
-## 53. Lỗi response cũng phải được JSON encode
+## 53. Error Responses Must Also Be JSON-Encoded
 
-Một API có thể serialize thành công response bình thường nhưng lại **nối chuỗi thủ công trong error handler**:
+An API might serialize normal responses safely yet **concatenate strings manually in its error handler**:
 
 ```javascript
-// Không an toàn về JSON syntax và dễ phản chiếu dữ liệu:
+// Unsafe for JSON syntax and prone to reflecting data:
 res.send('{"error":"' + err.message + '"}');
 ```
 
-Một message có quotes/newlines/control chars có thể làm JSON lỗi. Error text có thể chứa stack trace, SQL fragments, paths hoặc nội dung từ request.
+An error message containing quotes, newlines, or control characters breaks JSON. Error text may also expose stack traces, SQL fragments, paths, or request data.
 
-Cách tốt hơn:
+Better approach:
 
 ```javascript
 function sendApiError(res, code, status) {
@@ -1702,30 +1702,30 @@ function sendApiError(res, code, status) {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `status` phải do server lựa chọn theo error class/contract, không từ untrusted request.
-- Không echo raw exception message nếu nó có thể chứa secrets.
-- Trả structured error code/message có thể quốc tế hóa ở client.
-- Không log raw payload/response đầy đủ khi báo lỗi.
-- Không đổi lỗi `500` thành `200` chỉ vì body có JSON hợp lệ.
+- `status` must be chosen by the server per error class/contract, never from an untrusted request.
+- Never echo raw exception messages that could contain secrets.
+- Return structured error codes/messages suitable for client localization.
+- Never log full raw payloads/responses on error.
+- Never switch a `500` error to `200` merely because the body holds valid JSON.
 
-## 54. Double encoding: JSON string chứa JSON text
+## 54. Double Encoding: A JSON String Containing JSON Text
 
-Giả sử phía server có object:
+Suppose the server has an object:
 
 ```javascript
 const data = { id: "A1", count: 2 };
 ```
 
-Đúng:
+Correct:
 
 ```javascript
 const first = JSON.stringify(data);
 console.assert(JSON.parse(first).count === 2);
 ```
 
-Sai thường gặp:
+Common mistake:
 
 ```javascript
 const twice = JSON.stringify(JSON.stringify(data));
@@ -1734,21 +1734,21 @@ const decodedOnce = JSON.parse(twice);
 console.assert(typeof decodedOnce === "string");
 ```
 
-Sau parse một lần, consumer nhận một **string chứa JSON text**, chứ không phải object. Một số ứng dụng cố dùng `JSON.parse(JSON.parse(payload))` để chữa, làm contract khó hiểu và tăng bề mặt parsing.
+After parsing once, the consumer receives a **string containing JSON text**, not an object. Some apps try to patch this with `JSON.parse(JSON.parse(payload))`, obscuring the contract and expanding the parsing surface.
 
-Nguồn gốc:
+Common causes:
 
-- Server gọi `json.dumps` rồi đưa string vào `jsonify`.
+- Server calls `json.dumps` and passes the string to `jsonify`.
 - Express `res.json(JSON.stringify(object))`.
-- Gửi JSON text vào một template helper `tojson` lần nữa.
-- Queue producer/consumer bất đồng về message body type.
-- Một wrapper tự escape quotes thêm lần nữa.
+- Passing JSON text into a `tojson` template helper a second time.
+- Queue producer/consumer disagreeing on message body type.
+- A wrapper manually escaping quotes a second time.
 
-**Định nghĩa rõ mỗi bước nhận object hay serialized JSON text.** Nếu framework tự serialize object, truyền object chứ không pre-serialize.
+**Define clearly whether each step expects an object or serialized JSON text.** If a framework serializes objects automatically, pass objects rather than pre-serializing.
 
-## 55. Re-encoding dữ liệu đã nhận và validation
+## 55. Re-Encoding Received Data and Validation
 
-Một API có thể nhận JSON, sửa và trả lại:
+An API may accept JSON, transform it, and return it:
 
 ```text
 External JSON -> Parser -> DTO/schema -> Business logic
@@ -1763,7 +1763,7 @@ External JSON -> Parser -> DTO/schema -> Business logic
                            JSON response
 ```
 
-Không dùng mô hình:
+Avoid the pattern:
 
 ```text
 externalRawJsonFragment
@@ -1775,92 +1775,92 @@ string concatenation with trusted JSON fragments
 response body
 ```
 
-vì raw fragment có thể tạo duplicate keys, type confusion, JSON syntax lỗi hoặc policy mismatch.
+because raw fragments can introduce duplicate keys, type confusion, broken JSON syntax, or policy mismatches.
 
-Cần:
+Requirements:
 
-- Parse đúng một lớp theo contract.
-- Validate nested schema/allowed properties.
-- Chỉ giữ fields được phép.
-- Không để JSON object/filter từ user được đưa nguyên vào NoSQL query.
-- Không dùng JSON string như SQL raw expression.
-- Tạo response DTO/server-owned objects mới.
-- Serialize cuối pipeline bằng encoder chuẩn.
-- Áp HTML script/attribute encoding **chỉ khi sink thực sự là HTML**.
+- Parse strictly one layer per contract.
+- Validate nested schemas and allowed properties.
+- Keep only permitted fields.
+- Never feed user-supplied JSON objects/filters directly into NoSQL queries.
+- Never use JSON strings as raw SQL expressions.
+- Construct fresh response DTOs/server-owned objects.
+- Serialize at the end of the pipeline with a standard encoder.
+- Apply HTML script/attribute encoding **only when the sink is actually HTML**.
 
-## 56. Tại sao JSON encoder không ngăn SQL/NoSQL injection?
+## 56. Why Do JSON Encoders Not Prevent SQL/NoSQL Injection?
 
-Một input string:
+An input string:
 
 ```json
 {"sort":"created_newest","filter":{"status":"open"}}
 ```
 
-dù hợp lệ vẫn có thể gây lỗi nếu service lấy `sort` làm SQL syntax hoặc `filter` làm MongoDB query raw object.
+even when syntactically valid, causes bugs if a service feeds `sort` into SQL syntax or `filter` directly as a raw MongoDB query object.
 
-JSON encoder/decoder bảo đảm JSON structure được biểu diễn và parse đúng. Chúng **không biết**:
+JSON encoders/decoders ensure JSON structure is validly serialized and parsed. They **do not know**:
 
-- Tên cột SQL nào được phép dùng trong `ORDER BY`.
-- Toán tử NoSQL nào được code cho phép.
-- User có quyền xem records của tenant nào.
-- String nào có thể trở thành shell arguments.
-- Template nào được phép compile.
-- Một tên file/URL có được phép nạp không.
+- Which SQL column names are allowed in `ORDER BY`.
+- Which NoSQL operators are permitted by code.
+- Which tenant's records the user may access.
+- Which strings could become shell arguments.
+- Which templates may be compiled.
+- Whether a filename/URL may be loaded.
 
-Phòng vệ:
+Defenses:
 
-- Values SQL → bind parameters.
-- Dynamic identifiers → allowlist server-owned fragments.
-- NoSQL filters → typed DSL và server-owned operator keys.
-- File paths → resource IDs/allowlists và path policy.
-- Templates → source cố định, context data binding.
-- HTML output → encoding đúng context.
-- Prompt/tool workflows → instruction/data separation và tool authorization.
+- SQL values → bind parameters.
+- Dynamic identifiers → allowlist of server-owned fragments.
+- NoSQL filters → typed DSL and server-owned operator keys.
+- File paths → resource IDs/allowlists and path policies.
+- Templates → fixed source, contextual data binding.
+- HTML output → context-appropriate encoding.
+- Prompt/tool workflows → instruction/data separation and tool authorization.
 
-**“Đã JSON encode” không thể được dùng làm lý do bỏ qua các ranh giới interpreter khác.**
+**"Already JSON-encoded" is never a valid reason to skip other interpreter boundaries.**
 
-## 57. Khi nào escape dấu / (solidus) hữu ích?
+## 57. When Is Escaping `/` (Solidus) Helpful?
 
-JSON cho phép escaped solidus `\/` nhưng **không yêu cầu** nó. Một số serializers có lựa chọn escape slash.
+JSON allows escaped solidus `\/` without requiring it. Some serializers provide an option to escape slashes.
 
-Đối với end-tag `</script>`, biến `/` thành `\/` trong JSON text có thể ngăn literal `</script>` xuất hiện trong HTML source ở trường hợp tương ứng:
+For the `</script>` end tag, turning `/` into `\/` in JSON text can prevent literal `</script>` from appearing in HTML source in matching cases:
 
 ```text
 </script>  ->  <\/script>
 ```
 
-Tuy nhiên **không khuyến khích dựa vào slash escaping như chính sách duy nhất**:
+However, **relying on slash escaping as the sole policy is discouraged**:
 
-- Options như `JSON_UNESCAPED_SLASHES` có thể thay output về sau.
-- HTML script parser còn có những state transitions liên quan các sequences chứa `<`.
-- Một số serializers không escape slash mặc định.
-- Người review khó nhận ra đây là HTML boundary protection.
-- Cùng JSON text có thể đi qua nhiều tools/template transformations.
+- Options like `JSON_UNESCAPED_SLASHES` may later change the output.
+- The HTML script parser also has state transitions involving other sequences containing `<`.
+- Many serializers do not escape slashes by default.
+- Reviewers have a harder time recognizing this as HTML boundary protection.
+- The same JSON text may pass through multiple tools or template transformations.
 
-**Escape `<` thành `\u003c` trong JSON text** là chính sách rõ ràng hơn cho `<script>` context vì ngăn browser gặp token bắt đầu HTML tag.
+**Escaping `<` as `\u003c` in JSON text** is a clearer policy for the `<script>` context because it blocks the browser from seeing the start token of an HTML tag.
 
-## 58. CSP và Trusted Types: defense-in-depth
+## 58. CSP and Trusted Types: Defense in Depth
 
-Các header/policy phía browser có thể giúp giới hạn tác động XSS:
+Browser headers and policies help limit XSS impact:
 
-- Content Security Policy (CSP) hạn chế script sources và inline script execution theo cấu hình.
-- Nonces/hashes cho scripts do server được phép chạy.
-- Trusted Types (trên browsers hỗ trợ) giúp kiểm soát một số DOM injection sinks như `innerHTML`.
-- `X-Content-Type-Options: nosniff` hỗ trợ MIME handling nhất quán.
+- Content Security Policy (CSP) restricts script sources and inline script execution per configuration.
+- Nonces/hashes authorize server-permitted scripts.
+- Trusted Types (on supporting browsers) govern selected DOM injection sinks like `innerHTML`.
+- `X-Content-Type-Options: nosniff` supports consistent MIME handling.
 
-Nhưng:
+However:
 
-1. CSP **không biến `</script>` thành JSON string hợp lệ trong HTML parser**. Nó có thể chặn một số script execution, nhưng cấu trúc DOM vẫn bị thay đổi.
-2. Trusted Types không tự xử lý server-side HTML string concatenation.
-3. JSON output encoding không tự bảo vệ khỏi `innerHTML` khi code cố parse HTML.
-4. CSP cần kiểm tra chính sách thực (nonce, unsafe-inline, strict-dynamic...) thay vì chỉ nhìn thấy header tồn tại.
-5. Một extension/browser không hỗ trợ tất cả features; backend vẫn phải escape đúng.
+1. CSP **does not turn `</script>` into a valid JSON string inside the HTML parser**. It may block some script execution, yet DOM structure is still broken.
+2. Trusted Types does not address server-side HTML string concatenation.
+3. JSON output encoding does not protect against `innerHTML` when client code parses HTML.
+4. Inspect the actual CSP policy (`nonce`, `unsafe-inline`, `strict-dynamic`...), not just header presence.
+5. Extensions or browsers may lack support for some features; the backend must still escape properly.
 
-**Defense-in-depth không thay encode đúng parser context.**
+**Defense in depth does not replace context-accurate encoding.**
 
-## 59. Kiểm thử round-trip với quote, control characters và Unicode
+## 59. Round-Trip Testing with Quotes, Control Characters, and Unicode
 
-Ví dụ Node.js:
+Node.js example:
 
 ```javascript
 const test = require("node:test");
@@ -1886,13 +1886,13 @@ test("JSON.stringify round trips unusual text", () => {
 });
 ```
 
-Test chứng minh **giá trị JSON đúng round-trip**. Nó **chưa chứng minh HTML embedding an toàn**, vì `JSON.stringify` có thể giữ literal `</script>`.
+This test proves **JSON value round-tripping**. It **does not prove HTML embedding is safe**, because `JSON.stringify` can preserve literal `</script>`.
 
-Dùng một test riêng cho HTML-safe serializer như phần tiếp theo.
+Write a dedicated test for the HTML-safe serializer as shown next.
 
-## 60. Kiểm thử JSON nhúng script: không có literal end tag
+## 60. Testing Script-Embedded JSON: No Literal End Tags
 
-Với `jsonForScriptElement` từ phần 25:
+Using `jsonForScriptElement` from section 25:
 
 ```javascript
 const test = require("node:test");
@@ -1914,18 +1914,18 @@ test("HTML-safe JSON script text preserves data", () => {
 });
 ```
 
-Những assertions quan trọng:
+Key assertions:
 
-1. **Không còn literal `<`** trong text đưa vào script raw-text element.
-2. JSON decoder vẫn khôi phục giá trị gốc.
-3. Encode không làm đổi input value.
-4. Negative case có nội dung trông như HTML/script boundary vẫn chỉ là dữ liệu.
+1. **No literal `<`** remains in text going into the script raw-text element.
+2. The JSON decoder still restores the original value.
+3. Encoding does not mutate the input value.
+4. Negative cases containing HTML/script-boundary-looking text remain plain data.
 
-Đối với một SSR app thật, cần integration test parse **HTML response** và kiểm tra DOM tree để chứng minh script element không bị kết thúc sớm, không xuất hiện nodes ngoài dự kiến. Unit test encoder là cần, nhưng không thay kiểm thử full template/HTML output.
+For a real SSR app, write integration tests that parse the **HTML response** and inspect the DOM tree to prove the script element never closes early and no unexpected nodes appear. Unit-testing the encoder is necessary, yet does not replace testing full template/HTML output.
 
-## 61. Kiểm thử HTML attribute chứa JSON
+## 61. Testing HTML Attributes Containing JSON
 
-Với quy trình Python `json.dumps` + `html.escape(quote=True)`:
+With the Python `json.dumps` + `html.escape(quote=True)` workflow:
 
 ```python
 import json
@@ -1948,34 +1948,34 @@ assert "&lt;" in attribute_value
 assert "&#x27;" in attribute_value
 ```
 
-Thực tế integration test nên dùng **HTML parser/browser DOM** để kiểm tra attribute value, vì raw HTML source representation khác DOM attribute value.
+Real integration tests should use an **HTML parser/browser DOM** to inspect the attribute value, because raw HTML source representation differs from the DOM attribute value.
 
-Cần xác minh:
+Verify:
 
-- Attribute được bao bằng quote.
-- JSON được serialize **trước** attribute escaping.
-- Dấu quote/apostrophe/control chars không làm sinh attribute mới.
-- Browser `getAttribute("data-config")` trả JSON text có thể `JSON.parse`.
-- Không dùng kết quả này vào inline handler/CSS/URL một cách tùy tiện.
+- The attribute is wrapped in quotes.
+- JSON is serialized **before** attribute escaping.
+- Quotes/apostrophes/control characters do not spawn a new attribute.
+- Browser `getAttribute("data-config")` returns JSON text parseable by `JSON.parse`.
+- The result is never passed carelessly into inline handlers, CSS, or URLs.
 
-## 62. Kiểm thử HTTP response: MIME và dữ liệu đúng kiểu
+## 62. Testing HTTP Responses: MIME Type and Typed Data
 
-Một integration test nên gửi request qua handler/framework thật và xác nhận:
+An integration test should issue a request through the real handler/framework and confirm:
 
-1. `Content-Type` là `application/json` (có hoặc không charset tùy framework).
-2. `X-Content-Type-Options: nosniff` nếu policy yêu cầu.
-3. Response parse bằng JSON parser chuẩn.
-4. Các nested types được giữ đúng: number, boolean, array, null, string.
-5. Không có keys nội bộ như `passwordHash`/`mfaSecret`.
-6. User ngoài tenant không thể nhận resource.
-7. Error response cũng có JSON syntax đúng, HTTP status thích hợp.
-8. Không bật JSONP callback ngoài ý định.
-9. Caching không làm lộ response của người dùng khác.
-10. Bounded serialization và pagination hoạt động.
-11. Có test cho non-finite/BigInt/circular object theo serializer.
-12. Unicode và trường tên file có dấu quote/backslash/newline không phá response.
+1. `Content-Type` is `application/json` (with or without charset per framework).
+2. `X-Content-Type-Options: nosniff` if required by policy.
+3. The response parses via a standard JSON parser.
+4. Nested types are preserved: numbers, booleans, arrays, `null`, strings.
+5. Internal keys like `passwordHash`/`mfaSecret` are absent.
+6. Users outside the tenant cannot retrieve the resource.
+7. Error responses also carry valid JSON syntax and appropriate HTTP status codes.
+8. Unintended JSONP callbacks are disabled.
+9. Caching does not leak responses across users.
+10. Bounded serialization and pagination work.
+11. Non-finite/BigInt/circular object handling is tested per serializer.
+12. Unicode and filenames with quotes/backslashes/newlines do not break the response.
 
-Ví dụ Flask test client:
+Flask test client example:
 
 ```python
 def test_document_api_returns_json(client, authorized_session):
@@ -1991,25 +1991,25 @@ def test_document_api_returns_json(client, authorized_session):
     assert "passwordHash" not in body
 ```
 
-Đây là test **minh họa**: `client` và `authorized_session` phải là fixtures đã định nghĩa; test app authorization bằng fixture/mock thật, không tự giả định session hợp lệ.
+This is an **illustrative test**: `client` and `authorized_session` must be real defined fixtures; test authorization with real fixtures/mocks rather than assuming a valid session.
 
-## 63. Kiểm thử JSON parser khác nhau và duplicate keys
+## 63. Testing JSON Parser Differences and Duplicate Keys
 
-Một JSON fragment với duplicate keys:
+A JSON fragment with duplicate keys:
 
 ```json
 {"role":"user","role":"admin"}
 ```
 
-Không nên được tạo bằng manual output assembly. Với input từ ngoài, kiểm tra:
+should never be generated via manual output assembly. For external input, verify:
 
-- Gateway và backend có thống nhất reject/last-wins hay cách khác không?
-- Schema validator chạy trước hay sau khi keys bị gộp?
-- Đã có raw JSON duplicate-key policy chưa?
-- Trường nhạy cảm có thể bị parser discrepancy làm bypass logic không?
-- Output encoder có custom serializer tạo duplicate fields không?
+- Do the gateway and backend agree on reject vs. last-wins vs. other handling?
+- Does the schema validator run before or after keys are merged?
+- Is there a raw JSON duplicate-key policy?
+- Could a parser discrepancy on a sensitive field bypass logic?
+- Does any custom output serializer emit duplicate fields?
 
-Ví dụ Python hỗ trợ phát hiện duplicate keys khi **decode**, không phải encode:
+Python example detecting duplicate keys on **decode**, not encode:
 
 ```python
 import json
@@ -2030,15 +2030,15 @@ data = json.loads(
 )
 ```
 
-**Không dùng JSON encoder để sửa vấn đề decode policy.** Producer phải xuất DTO cấu trúc rõ, consumer phải xác nhận schema/duplicate keys/permissions.
+**Do not try to use a JSON encoder to fix decode policy.** Producers must emit well-structured DTOs, and consumers must verify schemas, duplicate keys, and permissions.
 
-## 64. Case study: trang xem trước tên file gây phá script block
+## 64. Case Study: File Preview Page Where Filenames Break the Script Block
 
-### 64.1. Bối cảnh
+### 64.1. Context
 
-Một web app có trang xem trước file và cần truyền metadata từ server đến client khi render HTML.
+A web app has a file preview page that passes metadata from server to client when rendering HTML.
 
-Server tạo object:
+The server creates an object:
 
 ```json
 {
@@ -2048,7 +2048,7 @@ Server tạo object:
 }
 ```
 
-Developer dùng `JSON.stringify`/`json.dumps` rồi nối vào:
+A developer calls `JSON.stringify`/`json.dumps` and concatenates it into:
 
 ```html
 <script>
@@ -2056,25 +2056,25 @@ window.initialData = /* JSON text */;
 </script>
 ```
 
-Tên file được lấy từ upload metadata, tức **nguồn ít tin cậy**.
+The filename comes from upload metadata—a **low-trust source**.
 
-### 64.2. Vấn đề
+### 64.2. Problem
 
-Khi filename chứa `</script>` và HTML-looking text, JSON encoder vẫn xuất ra JSON đúng grammar, nhưng **HTML parser có thể kết thúc script element sớm**. Ranh giới “data trong JSON string” không được HTML parser tôn trọng.
+When `filename` contains `</script>` and HTML-looking text, the JSON encoder still emits syntactically valid JSON, yet **the HTML parser can terminate the script element early**. The "data inside a JSON string" boundary is not respected by the HTML parser.
 
-Những cách vá sai:
+Wrong fixes:
 
-- Chỉ escape dấu nháy kép hoặc backslash lần nữa.
-- Tự thay HTML `&quot;` vào JSON text trong script raw-text.
-- Chặn chuỗi `</script>` bằng một regex blacklist tùy ý nhưng không kiểm tra HTML parser behavior.
-- Chỉ bật CSP và bỏ qua HTML escaping.
-- Chuyển sang `<script type="application/json">` nhưng vẫn nhúng literal `</script>`.
+- Escaping double quotes or backslashes a second time.
+- Substituting HTML `&quot;` into JSON text inside raw script content.
+- Blocking `</script>` with an arbitrary regex blacklist without checking HTML parser behavior.
+- Enabling CSP while skipping HTML escaping.
+- Switching to `<script type="application/json">` while still embedding literal `</script>`.
 
-### 64.3. Thiết kế mới
+### 64.3. Redesigned Architecture
 
-Phương án A: **Dùng API JSON riêng** và `fetch().json()`; client đưa filename vào `textContent`.
+Option A: **Use a dedicated JSON API** and `fetch().json()`; client sets `filename` via `textContent`.
 
-Phương án B: **Dùng HTML-safe serializer** như Jinja `tojson` hoặc `jsonForScriptElement`:
+Option B: **Use an HTML-safe serializer** such as Jinja `tojson` or `jsonForScriptElement`:
 
 ```jinja2
 <script id="bootstrap-data" type="application/json">
@@ -2092,213 +2092,211 @@ document.getElementById("filename").textContent =
   state.filename;
 ```
 
-Yêu cầu thêm:
+Additional requirements:
 
-- `bootstrap` là typed response DTO, không có secrets.
-- File/resource được authorize trước render.
-- JSON trong HTML script đã escape `<` đúng semantics.
-- Không dùng `innerHTML` để hiển thị filename.
-- Test deployment CSP và caching policy.
-- Không coi escape JSON là quyền đưa arbitrary HTML/script vào trang.
+- `bootstrap` is a typed response DTO with no secrets.
+- File/resource access is authorized before rendering.
+- JSON inside the HTML script escapes `<` with proper semantics.
+- Never use `innerHTML` to display `filename`.
+- Test deployment CSP and caching policies.
+- Never treat JSON escaping as authorization to insert arbitrary HTML/scripts into the page.
 
-### 64.4. Test hồi quy
+### 64.4. Regression Tests
 
-| Test | Kỳ vọng |
+| Test | Expected Outcome |
 |---|---|
-| Tên file thông thường | Hiển thị đúng |
-| Tên file có `"`, `'`, `\` | JSON round-trip đúng |
-| Tên file có CR/LF/tab | Vẫn là JSON string hợp lệ |
-| Tên file chứa `</script>` | HTML source không có literal trong vùng JSON |
-| Tên file chứa `<p>`, `&` | Hiển thị text, không tạo HTML nodes |
-| Unicode tiếng Việt và emoji | Không lỗi encoding |
-| U+2028/U+2029 | Pass theo target runtime/toolchain |
-| Document không thuộc tenant | Không render/không trả metadata |
-| DTO có trường secret | Không serialize trường secret |
-| JSON lỗi/circular/BigInt | Error có kiểm soát, không partial leak |
-| HTML CSP bật | Scripts/data blocks đúng policy |
-| API có `application/json` | Browser fetch/JSON.parse đúng |
-| Dữ liệu bị double encoded | Test phát hiện contract mismatch |
+| Normal filename | Displays accurately |
+| Filename with `"`, `'`, `\` | JSON round-trips accurately |
+| Filename with CR/LF/tab | Remains a valid JSON string |
+| Filename containing `</script>` | HTML source contains no literal end-tag inside JSON region |
+| Filename containing `<p>`, `&` | Displays as text, creates no HTML nodes |
+| Vietnamese Unicode and emoji | No encoding corruption |
+| U+2028/U+2029 | Passes across target runtimes/toolchains |
+| Document belonging to another tenant | Not rendered / metadata withheld |
+| DTO containing secret field | Secret field never serialized |
+| Invalid/circular/BigInt JSON | Controlled error, no partial leak |
+| HTML CSP enabled | Scripts/data blocks comply with policy |
+| API with `application/json` | Browser `fetch`/`JSON.parse` works cleanly |
+| Double-encoded data | Test catches contract mismatch |
 
-### 64.5. Kết luận case study
+### 64.5. Case Study Conclusion
 
-Lỗi xuất hiện không phải vì `JSON.stringify` “escape chưa đủ cho JSON”, mà vì **JSON text bị đưa vào HTML** nơi parser đầu tiên có grammar khác.
+The bug did not happen because `JSON.stringify` "failed to escape enough for JSON," but because **JSON text was placed into HTML**, where the outer parser follows a different grammar.
 
-**Chọn JSON encoder chuẩn cho JSON, rồi chọn encoder/serializer đúng với context tiếp theo** là cách ngăn dữ liệu vượt ranh giới cú pháp.
+**Choose a standard JSON encoder for JSON, then choose the encoder/serializer matching the enclosing context** to keep data from crossing syntactic boundaries.
 
-## 65. Những hiểu nhầm thường gặp
+## 65. Common Misconceptions
 
-### “JSON.stringify tự chống XSS ở mọi nơi”
+### "`JSON.stringify` prevents XSS everywhere automatically"
 
-Sai. Nó bảo vệ JSON grammar, không tự bảo vệ HTML script end-tags hoặc `innerHTML`.
+False. It protects JSON grammar, not HTML script end-tags or `innerHTML`.
 
-### “Đưa vào <script type=application/json> thì không cần escape”
+### "Putting it inside `<script type=application/json>` eliminates the need to escape"
 
-Sai. HTML parser vẫn nhận diện end-tag `</script>`.
+False. The HTML parser still recognizes the `</script>` end tag.
 
-### “Escaping dấu nháy là đủ để giữ JSON hợp lệ”
+### "Escaping quotes is enough to keep JSON valid"
 
-Sai. Backslash, control characters, cấu trúc nested, Unicode và number types cũng cần serializer chuẩn.
+False. Backslashes, control characters, nested structures, Unicode, and number types require a standard serializer.
 
-### “Tất cả JSON strings đều có thể đặt nguyên vào HTML attribute”
+### "Any JSON string can be dropped directly into an HTML attribute"
 
-Sai. JSON thường có quotes và apostrophes; attribute grammar cần escaping bổ sung.
+False. JSON commonly contains quotes and apostrophes; attribute grammar requires additional escaping.
 
-### “HTML.escape(jsonText) phù hợp với mọi chỗ nhúng JSON”
+### "`html.escape(jsonText)` works everywhere JSON is embedded"
 
-Sai. Trong script raw-text element, HTML entity decoding không giống HTML text/attribute.
+False. Inside a script raw-text element, HTML entity decoding does not match HTML text/attributes.
 
-### “JSON encode đầu vào trước khi đưa vào SQL thì an toàn”
+### "JSON-encoding input before putting it in SQL makes it safe"
 
-Sai. SQL cần parameter binding; JSON encoding không làm string thành SQL literal/identifier an toàn.
+False. SQL needs parameter binding; JSON encoding does not make strings safe SQL literals/identifiers.
 
-### “Nếu JSON.parse thành công thì dữ liệu đã được xác thực quyền”
+### "If `JSON.parse` succeeds, the data is authorized"
 
-Sai. Parser chỉ xác minh syntax, không biết actor/resource/tenant.
+False. Parsers check syntax only; they know nothing about actors, resources, or tenants.
 
-### “Go json.Marshal và JavaScript JSON.stringify cho cùng escaping”
+### "Go `json.Marshal` and JavaScript `JSON.stringify` apply the same escaping"
 
-Không mặc định. Go escape HTML-sensitive chars theo policy mặc định, còn JavaScript stringify có thể giữ `<`.
+Not by default. Go escapes HTML-sensitive characters by default, whereas JavaScript's `stringify` preserves `<`.
 
-### “Nhúng JSON-LD không có vấn đề end-tag vì type không phải JavaScript”
+### "Embedding JSON-LD has no end-tag hazard because its type isn't JavaScript"
 
-Sai. HTML parser vẫn xử lý script element boundary.
+False. The HTML parser still enforces the script element boundary.
 
-### “JSONP là JSON”
+### "JSONP is JSON"
 
-Sai. JSONP là JavaScript source bao một JSON-like value trong function call.
+False. JSONP is JavaScript source wrapping a JSON-like value in a function call.
 
-### “Double stringify giúp escape tốt hơn”
+### "Double-stringifying improves escaping"
 
-Sai. Nó đổi type/contract thành JSON string chứa JSON text, gây lỗi ở decoder.
+False. It changes the type/contract into a JSON string holding JSON text, breaking decoders.
 
-### “Encoder sẽ tự bỏ passwordHash nếu không nên gửi”
+### "The encoder will automatically omit `passwordHash` if it shouldn't be sent"
 
-Sai. Serializer không biết quyền; phải dựng response DTO đúng fields.
+False. Serializers do not know permissions; build a response DTO with exact fields.
 
-### “JSON pretty printing tạo thêm bảo mật”
+### "JSON pretty-printing adds security"
 
-Sai. Whitespace không thay trust boundary.
+False. Whitespace does not alter trust boundaries.
 
-### “MIME nosniff thay việc encode đúng HTML”
+### "MIME `nosniff` replaces proper HTML encoding"
 
-Sai. MIME handling và context-aware output encoding là các lớp khác nhau.
+False. MIME handling and context-aware output encoding are separate layers.
 
-### “Dùng JSON encoder là có thể bỏ input validation”
+### "Using a JSON encoder removes the need for input validation"
 
-Sai. JSON encoder không giới hạn nested object, role fields hoặc business policy.
+False. JSON encoders do not constrain nested objects, role fields, or business rules.
 
-## 66. Quy trình review codebase
+## 66. Codebase Review Procedure
 
-Khi review JSON API và SSR hydration:
+When reviewing JSON APIs and SSR hydration:
 
-1. **Tìm JSON producers:** `JSON.stringify`, `json.dumps`, `jsonify`, `res.json`, `ObjectMapper`, `json.Marshal`, `JsonSerializer`, `json_encode`.
-2. **Tìm raw concatenation:** `'{"field":"' + value`, template literal tạo JSON hoặc manual string builder.
-3. **Tìm HTML sinks:** `<script>`, `application/json` data blocks, JSON-LD, HTML attributes, inline handlers.
-4. **Tìm JavaScript DOM sinks:** `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval`, `Function`.
-5. **Xác định parser đầu tiên:** HTTP JSON parser, HTML parser, JS parser, URL parser hay template engine?
-6. **Xác định output contract:** API JSON, HTML, NDJSON, JSONP legacy, download.
-7. **Xác định encoder tương ứng:** JSON serialization + additional context escapes nếu HTML.
-8. **Kiểm tra JSON trong script:** `<` có được escape thành `\u003c` hoặc helper HTML-safe tương đương không?
-9. **Kiểm tra JSON trong attributes:** có quote, HTML attribute escaping, test apostrophe/quotes không?
-10. **Kiểm tra JSONP:** có còn arbitrary callback source không?
-11. **Kiểm tra JS types:** undefined, BigInt, non-finite numbers, dates, getters, cycles, custom `toJSON`.
-12. **Kiểm tra Unicode/numeric precision:** UTF-8, surrogate pairs, U+2028/U+2029, large IDs.
-13. **Kiểm tra response DTO:** có vô tình lộ secrets/internal fields không?
-14. **Kiểm tra authorization:** user/tenant/resource scope trước serialize.
-15. **Kiểm tra parser/schema ở consumer:** duplicate keys, nested objects, length/depth, field limits.
-16. **Kiểm tra headers:** MIME, nosniff, CORS, caching, credentials và CSRF policies.
-17. **Kiểm tra error path:** lỗi có được JSON encode đúng và redact secrets không?
-18. **Kiểm tra serialization budgets:** payload bytes, pagination, streaming và memory.
-19. **Kiểm tra framework helpers:** Jinja `tojson`, Go EscapeHTML, .NET encoder options theo version thực.
-20. **Viết regression tests:** JSON round-trip + HTML DOM/context + unauthorized data paths.
+1. **Locate JSON producers:** `JSON.stringify`, `json.dumps`, `jsonify`, `res.json`, `ObjectMapper`, `json.Marshal`, `JsonSerializer`, `json_encode`.
+2. **Locate raw concatenation:** `'{"field":"' + value`, template literals building JSON, or manual string builders.
+3. **Locate HTML sinks:** `<script>`, `application/json` data blocks, JSON-LD, HTML attributes, inline handlers.
+4. **Locate JavaScript DOM sinks:** `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval`, `Function`.
+5. **Identify the first parser:** HTTP JSON parser, HTML parser, JS parser, URL parser, or template engine?
+6. **Identify the output contract:** JSON API, HTML, NDJSON, legacy JSONP, file download.
+7. **Identify the matching encoder:** JSON serialization + additional context escapes if embedded in HTML.
+8. **Check JSON in scripts:** is `<` escaped as `\u003c` or handled by an equivalent HTML-safe helper?
+9. **Check JSON in attributes:** are quotes used, HTML attribute escaping applied, and apostrophes/quotes tested?
+10. **Check JSONP:** do any arbitrary callback sources remain?
+11. **Check JS types:** `undefined`, `BigInt`, non-finite numbers, dates, getters, cycles, custom `toJSON`.
+12. **Check Unicode/numeric precision:** UTF-8, surrogate pairs, U+2028/U+2029, large IDs.
+13. **Check response DTOs:** could secrets or internal fields leak?
+14. **Check authorization:** user/tenant/resource scope before serialization.
+15. **Check consumer parser/schema:** duplicate keys, nested objects, length/depth, field limits.
+16. **Check headers:** MIME, `nosniff`, CORS, caching, credentials, and CSRF policies.
+17. **Check error paths:** are errors validly JSON-encoded with secrets redacted?
+18. **Check serialization budgets:** payload bytes, pagination, streaming, and memory.
+19. **Check framework helpers:** Jinja `tojson`, Go `EscapeHTML`, .NET encoder options on real versions.
+20. **Write regression tests:** JSON round-trips + HTML DOM/context + unauthorized data paths.
 
-**Không tìm một tên hàm “escape” rồi kết luận an toàn**. Điều quyết định là **dữ liệu đi tới sink nào và parser tiếp theo là gì**.
+**Never look up an "escape" function name and declare safety.** What decides safety is **which sink the data reaches and which parser runs next**.
 
-## 67. Checklist triển khai JSON encoder
+## 67. JSON Encoder Implementation Checklist
 
-- [ ] Dùng JSON serializer chuẩn, không nối quotes/braces bằng tay.
-- [ ] Data được đưa vào serializer là response DTO có field allowlist.
-- [ ] Không serialize secrets, session tokens hoặc private internal fields ngoài quyền.
-- [ ] Input JSON đã qua body/parser/schema limits và authorization cần thiết.
-- [ ] JSON API có MIME `application/json` và UTF-8 policy.
-- [ ] `nosniff`/CORS/CSRF/caching được cấu hình phù hợp.
-- [ ] Client dùng `response.json()`/`JSON.parse`, không `eval`.
-- [ ] Client đưa text từ JSON vào `textContent`/safe framework binding.
-- [ ] Không gán raw JSON string fields vào `innerHTML` ngoài policy sanitization.
-- [ ] JSON nhúng trong `<script>` đã được HTML-script-safe encoded.
-- [ ] Chuỗi `</script>` không còn literal trong serialized script data.
-- [ ] Với Jinja2, `tojson` dùng đúng context, không đặt bừa vào double-quoted HTML attribute.
-- [ ] JSON trong `data-*` attribute có HTML attribute escaping **sau JSON serialization**.
-- [ ] Không dùng HTML entity escaping làm thay thế JSON escaping.
-- [ ] Không pre-escape data rồi `JSON.stringify` khiến double encoding.
-- [ ] Không double stringify khi framework đã tự serialize object.
-- [ ] Không tạo JSONP endpoint mới nếu không có yêu cầu/đánh giá bảo mật.
-- [ ] PHP script embedding dùng HEX flags hoặc helper tương đương.
-- [ ] Với Go, nhận biết default EscapeHTML và nguy cơ tắt nó khi nhúng HTML.
-- [ ] Với .NET, tránh dùng UnsafeRelaxedJsonEscaping cho HTML embedding ngoài policy.
-- [ ] Với Java/Jackson, biết JSON output mặc định không tương đương HTML-safe script serializer.
-- [ ] Với Python, biết `ensure_ascii=True` không tự escape `<`.
-- [ ] Unicode U+2028/U+2029 được xem xét khi nhúng JS source/toolchains cũ.
-- [ ] Cần giữ large integer/decimal precision theo API contract.
-- [ ] Non-finite numbers/BigInt/cycles/undefined có error/mapping policy rõ.
-- [ ] Date/time có timezone và serialization contract rõ.
-- [ ] Duplicate JSON keys có policy thống nhất ở parser/consumer.
-- [ ] JSON canonicalization/signatures dùng chuẩn riêng, không chỉ gọi encoder tùy ý.
-- [ ] JSON-LD/data blocks được kiểm thử HTML parser boundaries.
-- [ ] API error response cũng dùng structured JSON serializer.
-- [ ] Serialization error không gây partial output hoặc lộ stack/raw input.
-- [ ] Response size/pagination/streaming limits được áp theo nghiệp vụ.
-- [ ] Có unit tests round-trip quote/backslash/CR/LF/control chars/Unicode.
-- [ ] Có tests HTML-safe output giữ data và không chứa literal script end-tag.
-- [ ] Có DOM integration test cho SSR/data-block/HTML attribute.
-- [ ] Có tests unauthorized users/tenants không nhận dữ liệu.
-- [ ] Có tests JSON parsing và MIME headers trên framework production.
-- [ ] Có regression tests khi đổi runtime, template engine hoặc JSON serializer settings.
+- [ ] Use a standard JSON serializer; never concatenate quotes/braces by hand.
+- [ ] Pass a field-allowlisted response DTO to the serializer.
+- [ ] Never serialize secrets, session tokens, or unauthorized private internal fields.
+- [ ] Enforce body/parser/schema limits and authorization on JSON inputs.
+- [ ] JSON APIs return `application/json` MIME and UTF-8 encoding.
+- [ ] `nosniff`/CORS/CSRF/caching configured appropriately.
+- [ ] Clients use `response.json()`/`JSON.parse`, never `eval`.
+- [ ] Clients assign text from JSON to `textContent`/safe framework bindings.
+- [ ] Never assign raw JSON string fields to `innerHTML` outside a sanitization policy.
+- [ ] JSON embedded inside `<script>` is HTML-script-safe encoded.
+- [ ] Literal `</script>` cannot appear inside serialized script data.
+- [ ] With Jinja2, `tojson` is used in the right context, never carelessly inside double-quoted HTML attributes.
+- [ ] JSON inside `data-*` attributes receives HTML attribute escaping **after JSON serialization**.
+- [ ] Never use HTML entity escaping as a substitute for JSON escaping.
+- [ ] Never pre-escape data before `JSON.stringify` causing double encoding.
+- [ ] Never double-stringify when the framework already serializes objects.
+- [ ] Create no new JSONP endpoints without explicit security justification and review.
+- [ ] PHP script embedding uses HEX flags or an equivalent helper.
+- [ ] In Go, account for default `EscapeHTML` and the risks of disabling it when embedding in HTML.
+- [ ] In .NET, avoid `UnsafeRelaxedJsonEscaping` for HTML embedding outside policy.
+- [ ] In Java/Jackson, recognize default JSON output is not an HTML-safe script serializer.
+- [ ] In Python, recognize `ensure_ascii=True` does not automatically escape `<`.
+- [ ] Consider Unicode U+2028/U+2029 when embedding into JS source or older toolchains.
+- [ ] Preserve large integer/decimal precision per API contract.
+- [ ] Define clear error/mapping policies for non-finite numbers/`BigInt`/cycles/`undefined`.
+- [ ] Define clear timezone and serialization contracts for date/time fields.
+- [ ] Enforce consistent duplicate-key policies across parsers/consumers.
+- [ ] Use dedicated canonicalization standards for JSON signing rather than calling an ordinary encoder.
+- [ ] Test JSON-LD/data blocks against HTML parser boundaries.
+- [ ] Encode API error responses using the structured JSON serializer as well.
+- [ ] Ensure serialization errors never emit partial output or leak stack traces/raw inputs.
+- [ ] Enforce response size, pagination, and streaming limits per business rules.
+- [ ] Write unit tests round-tripping quotes, backslashes, CR/LF, control chars, and Unicode.
+- [ ] Write tests confirming HTML-safe output preserves data without literal script end-tags.
+- [ ] Write DOM integration tests for SSR/data blocks/HTML attributes.
+- [ ] Write tests verifying unauthorized users/tenants never receive protected data.
+- [ ] Test JSON parsing and MIME headers on the production framework.
+- [ ] Run regression tests whenever changing runtimes, template engines, or JSON serializer settings.
 
-## 68. Liên hệ với các nhóm injection khác
+## 68. Connections to Other Injection Categories
 
-JSON encoder là một kỹ thuật **output encoding theo grammar JSON**, nằm trong defense-in-depth của module Injection Prevention:
+A JSON encoder is an **output encoding technique tailored to JSON grammar**, sitting inside the defense-in-depth model of Injection Prevention:
 
-| Nhóm | Interpreter/sink | Phòng vệ trực tiếp |
+| Category | Interpreter/Sink | Direct Defense |
 |---|---|---|
-| **JSON structure injection** | JSON parser | Standard JSON serializer; không raw concatenation |
+| **JSON structure injection** | JSON parser | Standard JSON serializer; no raw concatenation |
 | **XSS/HTML injection** | Browser HTML/DOM parser | Contextual HTML/attribute/script escaping, safe DOM APIs |
-| **SSTI/template injection** | Template source interpreter | Template source tin cậy, truyền context data |
-| **SQL injection** | SQL parser | Parameterized queries, identifier allowlist |
+| **SSTI/template injection** | Template source interpreter | Trusted template source, pass context data |
+| **SQL injection** | SQL parser | Parameterized queries, identifier allowlists |
 | **NoSQL injection** | Query operator grammar | Typed DSL, server-owned operators |
-| **OS command injection** | Shell parser | Fixed executable và argv, không ghép shell |
-| **Argument injection** | CLI argument parser | Operand/flag grammar, `--` khi phù hợp |
-| **LDAP/XPath injection** | LDAP/XML query parsers | Variable binding/escaping theo grammar |
+| **OS command injection** | Shell parser | Fixed executable and `argv`, no shell concatenation |
+| **Argument injection** | CLI argument parser | Operand/flag grammar, `--` where appropriate |
+| **LDAP/XPath injection** | LDAP/XML query parsers | Grammar-specific variable binding/escaping |
 | **CSS/URL injection** | CSS/URL parsers | CSS style policy, URL scheme/origin allowlist |
 | **Headers/CRLF injection** | HTTP/email headers | Structured header serializers, control validation |
 | **CSV formula injection** | Spreadsheet formula interpreter | Formula-safe CSV export policy |
-| **Regex ReDoS** | Regex engine | Bounded regex/inputs, simple grammar |
-| **Deserialization DoS** | JSON/YAML/XML parsers | Bytes/depth/nodes/time/resource budgets |
-| **Prompt injection** | LLM/tool workflow | Untrusted data separation và tool authorization |
-| **BOLA/mass assignment** | Business persistence | Response/request DTO allowlist, per-resource permissions |
+| **Regex ReDoS** | Regex engine | Bounded regexes/inputs, simple grammars |
+| **Deserialization DoS** | JSON/YAML/XML parsers | Byte/depth/node/time/resource budgets |
+| **Prompt injection** | LLM/tool workflow | Untrusted data separation and tool authorization |
+| **BOLA/mass assignment** | Business persistence | Response/request DTO allowlists, per-resource permissions |
 
-Một giá trị bắt nguồn từ JSON có thể đi qua **nhiều parsers theo thứ tự**:
+A value originating from JSON can cross **multiple parsers in sequence**:
 
 ```text
 JSON API -> JSON parser -> template -> HTML parser -> DOM
 ```
 
-Tại mỗi bước, phải đảm bảo nó vẫn là **dữ liệu** trong grammar tương ứng. JSON encoding ở bước đầu không tạo “tấm vé miễn trừ injection” cho các bước sau.
+At every step, ensure it stays **data** within that grammar. JSON encoding at the first step does not grant an "injection immunity pass" for downstream steps.
 
-## 69. Tổng kết
+## 69. Summary
 
-**JSON encoder** là công cụ chuyển giá trị dữ liệu thành JSON text đúng grammar. Nó xử lý quotes, backslashes, control characters, Unicode và cấu trúc nested, thay vì để lập trình viên tự nối strings tạo JSON.
+A **JSON encoder** is the tool that converts data values into syntactically valid JSON text. It handles quotes, backslashes, control characters, Unicode, and nested structures so developers never assemble JSON by concatenating strings.
 
-Năm nguyên tắc quan trọng:
+Five essential principles:
 
-1. **Serialize JSON bằng thư viện chuẩn.** Dùng `JSON.stringify`, `json.dumps`, `res.json`, `jsonify`, Jackson, `encoding/json`, `System.Text.Json` hoặc `json_encode` theo môi trường.
-2. **Phân biệt JSON API với JSON trong HTML.** Body `application/json` đi trực tiếp đến JSON parser; JSON trong `<script>` đi qua HTML tokenizer trước. Escape `<` thành `\u003c` hoặc dùng helper HTML-safe đúng context.
-3. **Không dùng một encoder cho mọi sink.** HTML text, attribute, JavaScript, URL, CSS, SQL, shell và HTTP headers có grammar riêng.
-4. **Giữ dữ liệu đúng type và đúng quyền.** JSON serializer không bảo đảm authorization, schema validation, field allowlist, numeric precision hoặc resource limits.
-5. **Kiểm thử cả cú pháp và ranh giới parser.** JSON round-trip phải đúng; SSR HTML không được bị `</script>` kết thúc sớm; DOM không được parse data thành markup; API không làm lộ fields khác tenant.
+1. **Serialize JSON with standard libraries.** Use `JSON.stringify`, `json.dumps`, `res.json`, `jsonify`, Jackson, `encoding/json`, `System.Text.Json`, or `json_encode` per environment.
+2. **Distinguish JSON APIs from JSON in HTML.** An `application/json` body goes directly to a JSON parser; JSON inside `<script>` hits the HTML tokenizer first. Escape `<` as `\u003c` or use a context-accurate HTML-safe helper.
+3. **Never use one encoder for every sink.** HTML text, attributes, JavaScript, URLs, CSS, SQL, shells, and HTTP headers all have distinct grammars.
+4. **Preserve types and enforce permissions.** JSON serializers do not enforce authorization, schema validation, field allowlists, numeric precision, or resource limits.
+5. **Test both syntax and parser boundaries.** JSON round-trips must hold; SSR HTML must never be closed prematurely by `</script>`; the DOM must not parse data as markup; APIs must never leak cross-tenant fields.
 
-Một implementation tốt theo chuỗi: **validate schema và quyền → dựng response DTO → serialize JSON → encode theo sink tiếp theo (nếu có) → đưa dữ liệu vào safe parser/DOM API → regression tests**.
+A solid implementation follows the chain: **validate schema and permissions → build response DTO → serialize JSON → encode for the next sink (if any) → pass data into safe parser/DOM APIs → regression tests**.
 
-Mục tiêu là giữ **dữ liệu không tin cậy ở vai trò giá trị**, không để một chuỗi tên file, lời nhắn hay object field bất ngờ trở thành cú pháp JSON, HTML hoặc JavaScript. **JSON encoder làm tốt công việc của nó khi được đặt đúng ngữ cảnh; an toàn toàn hệ thống đến từ việc tôn trọng mọi ranh giới parser đi tiếp sau đó.**
-
-
+The goal is keeping **untrusted data in its role as a value**, never letting a filename, message, or object field unexpectedly turn into JSON, HTML, or JavaScript syntax. **A JSON encoder does its job when placed in the right context; system-wide safety comes from respecting every parser boundary that follows.**

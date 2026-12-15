@@ -1,99 +1,99 @@
-# Transaction confirmation — Xác nhận giao dịch nhạy cảm theo đúng nội dung
+# Transaction confirmation — Confirming sensitive transactions by exact content
 
-> **Chương:** Step-up  
-> **Chủ đề:** Transaction confirmation  
-> **Phạm vi:** Bài học thuộc module SECURITY_AUTHENTICATION_FUNDAMENTALS, tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào xác nhận giao dịch nhạy cảm sau đăng nhập: cách gắn bằng chứng xác thực với đúng nội dung giao dịch, giúp người dùng hiểu điều họ đang chấp thuận, ngăn thay đổi dữ liệu sau xác nhận và bảo vệ quy trình từ lúc tạo challenge đến lúc thực thi.
+> **Chapter:** Step-up  
+> **Topic:** Transaction confirmation  
+> **Scope:** This lesson belongs to the SECURITY_AUTHENTICATION_FUNDAMENTALS module, exploring identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. This article focuses on post-login sensitive transaction confirmation: how to bind authentication evidence to exact transaction contents, help users understand what they are approving, prevent post-confirmation data alteration, and protect the workflow from challenge creation through execution.
 
-## 1. Transaction confirmation là gì?
+## 1. What is transaction confirmation?
 
-**Transaction confirmation (xác nhận giao dịch)** là bước yêu cầu người dùng xem xét và chấp thuận một hành động cụ thể với các thuộc tính quan trọng đã được xác định, chẳng hạn người nhận, số tiền, loại tiền, tài khoản nguồn hoặc nội dung thay đổi. Hệ thống thu thập bằng chứng xác nhận theo policy và chỉ thực hiện đúng giao dịch đã được người dùng chấp thuận.
+**Transaction confirmation** is the step of requiring a user to review and approve a specific action with defined critical attributes, such as recipient, amount, currency, source account, or modification details. The system collects confirmation evidence per policy and executes only the exact transaction approved by the user.
 
-Ví dụ, Mai đã đăng nhập vào ứng dụng ngân hàng. Cô tạo lệnh chuyển 5.000.000 VND tới tài khoản của An. Trước khi chuyển tiền, ứng dụng hiển thị tên người nhận, số tài khoản đã che một phần, ngân hàng thụ hưởng, số tiền và phí. Mai xác nhận bằng passkey hoặc một phương thức step-up được policy chấp nhận. Server ràng buộc bằng chứng xác nhận với đúng nội dung lệnh chuyển. Nếu số tiền hoặc người nhận thay đổi sau đó, xác nhận cũ không còn hiệu lực.
+For example, Mai has logged into her banking app. She initiates a transfer of 5,000,000 VND to An's account. Before transferring, the app displays the recipient's name, partially masked account number, destination bank, amount, and fee. Mai confirms using a passkey or a policy-accepted step-up method. The server binds the confirmation evidence to the exact transfer contents. If the amount or recipient changes afterward, the old confirmation is no longer valid.
 
-Transaction confirmation thường được dùng cho thanh toán, chuyển tiền, thêm người thụ hưởng, thay đổi thông tin khôi phục, cấp quyền quản trị, ký hợp đồng hoặc hành động khó đảo ngược.
+Transaction confirmation is commonly used for payments, funds transfers, adding beneficiaries, changing recovery details, granting admin privileges, signing contracts, or irreversible actions.
 
-**Điểm cốt lõi:** bằng chứng xác thực phải gắn với đúng giao dịch mà người dùng đã xem và chấp thuận. Một lần đăng nhập thành công hoặc một OTP hợp lệ chung chung không tự chứng minh người dùng đã chấp thuận một khoản tiền, người nhận hay thay đổi cụ thể.
+**Core principle:** authentication evidence must bind to the exact transaction the user viewed and approved. A successful login or a generic valid OTP does not by itself prove the user approved a specific amount, recipient, or change.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt đăng nhập, step-up authentication, transaction confirmation và authorization.
-2. Xác định những thuộc tính giao dịch phải được hiển thị và ràng buộc với xác nhận.
-3. Thiết kế transaction snapshot bất biến và challenge gắn với giao dịch.
-4. Giải thích dynamic linking giữa số tiền, người nhận và bằng chứng xác nhận.
-5. Chọn phương thức xác nhận phù hợp và hiểu giới hạn của OTP, push approval, passkey và chữ ký giao dịch.
-6. Ngăn replay, sửa giao dịch, race condition, TOCTOU và thực thi trùng lặp.
-7. Thiết kế trạng thái giao dịch, expiry, cancellation, idempotency, audit và recovery.
-8. Kiểm thử end-to-end để bảo đảm chỉ giao dịch đã được chấp thuận mới được thực hiện.
+1. Distinguish login, step-up authentication, transaction confirmation, and authorization.
+2. Identify which transaction attributes must be displayed and bound to confirmation.
+3. Design immutable transaction snapshots and transaction-bound challenges.
+4. Explain dynamic linking between amount, recipient, and confirmation evidence.
+5. Select appropriate confirmation methods and understand limitations of OTPs, push approvals, passkeys, and transaction signing.
+6. Prevent replays, transaction tampering, race conditions, TOCTOU, and duplicate execution.
+7. Design transaction states, expiry, cancellation, idempotency, auditing, and recovery.
+8. Test end-to-end to guarantee only approved transactions execute.
 
-## 2. Transaction confirmation khác đăng nhập và step-up như thế nào?
+## 2. How does transaction confirmation differ from login and step-up?
 
-Các cơ chế này có quan hệ nhưng không thay thế nhau:
+These mechanisms are related but do not replace one another:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question answered | Example |
 | --- | --- | --- |
-| **Authentication** | Ai đang chứng minh quyền kiểm soát credential? | Người dùng đăng nhập bằng passkey. |
-| **Step-up authentication** | Phiên hiện tại có cần bằng chứng mạnh hơn hoặc mới hơn không? | Yêu cầu MFA trước khi đổi thông tin khôi phục. |
-| **Transaction confirmation** | Người dùng có chấp thuận đúng hành động và các thuộc tính giao dịch cụ thể không? | Xác nhận chuyển 5.000.000 VND tới người nhận đã hiển thị. |
-| **Authorization** | Principal có quyền thực hiện hành động trên tài nguyên này không? | Account có được phép chuyển tiền từ tài khoản nguồn đó không? |
-| **Execution** | Hệ thống có thực thi giao dịch đã được kiểm tra và chấp thuận không? | Ghi nợ, ghi có và lưu transaction result. |
+| **Authentication** | Who is proving control of a credential? | User logs in with a passkey. |
+| **Step-up authentication** | Does the current session need stronger or fresher evidence? | Requiring MFA before changing recovery info. |
+| **Transaction confirmation** | Did the user approve the exact action and specific transaction attributes? | Confirming transfer of 5,000,000 VND to the displayed recipient. |
+| **Authorization** | Does the principal have permission to perform the action on this resource? | Is the account permitted to transfer from that source account? |
+| **Execution** | Does the system execute the inspected and approved transaction? | Debiting, crediting, and saving the transaction result. |
 
-Một phiên có thể đã được xác thực mạnh nhưng vẫn cần transaction confirmation cho từng hành động. Ngược lại, người dùng bấm nút “Đồng ý” không có nghĩa họ đã được xác thực hoặc có quyền thực hiện hành động.
+A session may already be strongly authenticated yet still require transaction confirmation per action. Conversely, clicking an "Agree" button does not mean the user is authenticated or authorized to perform the action.
 
-Ví dụ, quản trị viên có passkey và session hợp lệ. Điều đó không có nghĩa mọi lệnh cấp quyền đều đã được người đó chấp thuận. Mỗi thao tác đặc quyền cần được kiểm tra authorization; một số thao tác còn cần step-up và xác nhận nội dung cụ thể.
+For instance, an administrator holds a passkey and a valid session. That does not mean every privilege grant command was approved by them. Every privileged operation requires authorization checks; some also require step-up and confirmation of specific details.
 
-## 3. Threat model: người dùng cần xác nhận điều gì?
+## 3. Threat model: what does the user need to confirm?
 
-Transaction confirmation nhằm giảm các rủi ro như:
+Transaction confirmation mitigates risks such as:
 
-- **Session hijacking:** attacker chiếm phiên hợp lệ và cố thực hiện giao dịch.
-- **Phishing/relay:** attacker lừa người dùng nhập OTP hoặc chấp thuận một yêu cầu khác.
-- **Push fatigue:** gửi nhiều yêu cầu push để người dùng vô tình bấm approve.
-- **Transaction substitution:** nội dung hiển thị khác với nội dung server thực hiện.
-- **Parameter tampering:** thay số tiền, người nhận, tài khoản nguồn hoặc loại tiền sau khi người dùng xem.
-- **Replay:** gửi lại bằng chứng xác nhận đã được sử dụng.
-- **Race condition:** giao dịch thay đổi giữa lúc kiểm tra và lúc thực thi.
-- **Compromised client:** malware hoặc script thay nội dung trên màn hình hay sửa request.
-- **Insider/API abuse:** dịch vụ trung gian hoặc nhân viên thay dữ liệu sau khi xác nhận.
-- **Confused deputy:** một service dùng bằng chứng của giao dịch này để thực hiện giao dịch khác.
+- **Session hijacking:** attacker steals a valid session and attempts to perform a transaction.
+- **Phishing/relay:** attacker tricks the user into entering an OTP or approving a different request.
+- **Push fatigue:** sending repeated push requests until the user accidentally taps approve.
+- **Transaction substitution:** displayed content differs from what the server executes.
+- **Parameter tampering:** changing amount, recipient, source account, or currency after the user views it.
+- **Replay:** resubmitting previously used confirmation evidence.
+- **Race conditions:** transaction changes between verification and execution.
+- **Compromised client:** malware or scripts altering on-screen contents or modifying requests.
+- **Insider/API abuse:** intermediary service or staff altering data post-confirmation.
+- **Confused deputy:** a service using evidence from one transaction to execute another.
 
-Cần xác định attacker có thể kiểm soát browser/app, mạng, session, API request, thiết bị phụ hoặc một service downstream đến mức nào. Biện pháp bảo vệ chỉ có ý nghĩa khi ranh giới tin cậy và giả định được nêu rõ.
+Determine to what extent an attacker might control the browser/app, network, session, API requests, secondary device, or downstream services. Protections are meaningful only when trust boundaries and assumptions are explicitly stated.
 
-## 4. Xác định dữ liệu giao dịch cần được xác nhận
+## 4. Identifying transaction data requiring confirmation
 
-Không nên yêu cầu người dùng xác nhận một nhãn mơ hồ như “Tiếp tục?” khi hành động có hậu quả đáng kể. Nội dung hiển thị phải nêu những thuộc tính giúp người dùng hiểu họ đang chấp thuận điều gì.
+Do not ask users to confirm vague labels like "Continue?" when actions carry substantial consequences. Displayed content must state the attributes that help users understand what they are approving.
 
-Với lệnh chuyển tiền, các thuộc tính có thể gồm:
+For a funds transfer, attributes may include:
 
-- tài khoản nguồn hoặc tên chủ tài khoản nguồn;
-- tên người thụ hưởng;
-- số tài khoản hoặc định danh người nhận đã che một phần;
-- ngân hàng/đơn vị nhận;
-- số tiền và mã tiền tệ;
-- phí và tổng số tiền bị ghi nợ nếu có;
-- thời điểm thực hiện hoặc lịch thanh toán;
-- nội dung chuyển khoản nếu ảnh hưởng quyết định;
-- mã giao dịch hoặc tham chiếu dễ đối chiếu.
+- source account or source account holder name;
+- beneficiary name;
+- partially masked recipient account number or identifier;
+- destination bank/institution;
+- amount and currency code;
+- fees and total debited amount if any;
+- execution timing or payment schedule;
+- transfer memo if it affects the decision;
+- transaction ID or easy-to-cross-check reference.
 
-Với hành động khác, chọn các thuộc tính tương ứng:
+For other actions, choose corresponding attributes:
 
-| Hành động | Thuộc tính quan trọng cần xác nhận |
+| Action | Critical attributes to confirm |
 | --- | --- |
-| Thêm người thụ hưởng | Tên, định danh tài khoản, ngân hàng và phạm vi sử dụng. |
-| Đổi email khôi phục | Email mới đã che một phần, account bị tác động và hệ quả bảo mật. |
-| Cấp quyền quản trị | Người nhận quyền, vai trò, tenant, tài nguyên và thời hạn. |
-| Ký hợp đồng | Tên tài liệu, phiên bản/hash, bên liên quan và ý nghĩa chấp thuận. |
-| Phát hành API key | Tên key, scope, audience, thời hạn và dịch vụ có thể dùng key. |
-| Xóa dữ liệu | Đối tượng, phạm vi, số lượng và khả năng khôi phục. |
+| Adding a beneficiary | Name, account identifier, bank, and usage scope. |
+| Changing recovery email | Partially masked new email, affected account, and security implications. |
+| Granting admin permissions | Grantee, role, tenant, resource, and duration. |
+| Signing a contract | Document name, version/hash, involved parties, and meaning of acceptance. |
+| Issuing an API key | Key name, scope, audience, expiry, and services allowed to use the key. |
+| Deleting data | Target object, scope, count, and recoverability. |
 
-Không cần hiển thị mọi trường kỹ thuật. Hãy hiển thị các thuộc tính quan trọng đối với quyết định của người dùng và bảo đảm chúng tương ứng với dữ liệu server sẽ thực thi.
+Not every technical field needs to be shown. Display the attributes critical to the user's decision and guarantee they match the data the server will execute.
 
-## 5. Transaction snapshot: đóng băng nội dung được xác nhận
+## 5. Transaction snapshot: freezing confirmed content
 
-Khi người dùng bắt đầu xác nhận, server cần tạo một **transaction snapshot** hoặc biểu diễn chuẩn của nội dung giao dịch. Snapshot ghi lại các thuộc tính quan trọng tại thời điểm xác nhận bắt đầu.
+When a user initiates confirmation, the server must create a **transaction snapshot** or canonical representation of the transaction contents. The snapshot captures critical attributes at the time confirmation begins.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ~~~json
 {
@@ -113,24 +113,24 @@ Ví dụ cấu trúc khái niệm:
 }
 ~~~
 
-Ví dụ dùng đơn vị tiền nhỏ nhất (minor unit) để tránh sai số số thực; cách biểu diễn cần theo quy tắc của từng currency. Đây là dữ liệu minh họa, không phải schema bắt buộc.
+The example uses the smallest currency unit (minor unit) to avoid floating-point errors; representation must follow each currency's rules. This is illustrative data, not a mandatory schema.
 
-Snapshot nên:
-- do server tạo từ dữ liệu đã được xác thực và kiểm tra;
-- có transaction ID và version;
-- chứa đầy đủ các trường ảnh hưởng đến quyết định;
-- không cho client tùy ý ghi đè sau khi phát hành challenge;
-- có thời hạn và trạng thái rõ ràng;
-- được lưu bền vững hoặc bảo vệ bằng cơ chế integrity phù hợp;
-- được dùng làm nguồn dữ liệu duy nhất khi thực thi.
+Snapshots should:
+- be created server-side from validated and checked data;
+- carry a transaction ID and version;
+- contain all fields affecting the decision;
+- disallow arbitrary client overwrites once the challenge is issued;
+- have explicit expiry and state;
+- be durably stored or protected with appropriate integrity mechanisms;
+- serve as the single source of truth at execution.
 
-Nếu người dùng sửa số tiền hoặc người nhận, server tạo version/snapshot mới và yêu cầu xác nhận lại. Không giữ bằng chứng xác nhận cũ rồi áp dụng lên nội dung mới.
+If the user edits the amount or recipient, the server creates a new version/snapshot and requires fresh confirmation. Never keep old confirmation evidence and apply it to new content.
 
-## 6. Dynamic linking: ràng buộc xác nhận với đúng giao dịch
+## 6. Dynamic linking: binding confirmation to the exact transaction
 
-**Dynamic linking** là nguyên tắc gắn bằng chứng xác nhận với các thuộc tính cụ thể của giao dịch, chẳng hạn số tiền và người nhận. Mục đích là nếu các thuộc tính đó thay đổi, bằng chứng cũ không còn xác nhận được giao dịch mới.
+**Dynamic linking** is the principle of tying confirmation evidence to specific transaction attributes, such as amount and recipient. The objective is that if those attributes change, old evidence can no longer confirm the new transaction.
 
-Một cách mô hình hóa là tạo canonical transaction payload rồi tính digest:
+One way to model this is creating a canonical transaction payload and computing a digest:
 
 ~~~text
 canonicalTransaction =
@@ -148,142 +148,142 @@ canonicalTransaction =
 transactionDigest = SHA-256(canonicalTransaction)
 ~~~
 
-Challenge xác nhận có thể ràng buộc với transaction ID, version, digest, account, purpose, nonce và expiry. Khi server nhận proof, nó xác minh rằng proof được tạo cho đúng digest đang lưu.
+The confirmation challenge can bind to transaction ID, version, digest, account, purpose, nonce, and expiry. When the server receives proof, it verifies the proof was produced for the exact stored digest.
 
-Các lưu ý:
-- Canonicalization phải được đặc tả theo byte, không dựa vào chuỗi JSON serialize tùy tiện.
-- Thứ tự trường, encoding, đơn vị tiền và giá trị rỗng phải nhất quán.
-- Không chỉ ký transaction ID nếu nội dung có thể thay đổi mà ID không đổi.
-- Không chỉ ký số tiền nếu người nhận hoặc tài khoản nguồn cũng quan trọng.
-- Nếu phí, tỷ giá, lịch thực hiện hoặc điều khoản thay đổi quyết định của người dùng, chúng cũng cần được ràng buộc.
-- Bất kỳ thay đổi nào tới trường thuộc snapshot đều phải làm proof cũ mất hiệu lực.
+Notes:
+- Canonicalization must be byte-level specified, not reliant on arbitrary JSON serialization formatting.
+- Field order, encoding, currency units, and null values must be deterministic.
+- Do not sign only the transaction ID if contents can change while ID stays unchanged.
+- Do not sign only the amount if recipient or source account also matter.
+- If fees, exchange rates, execution schedules, or terms alter the user's decision, they must also be bound.
+- Any modification to snapshot fields must invalidate prior proof.
 
 ~~~mermaid
 flowchart TD
-    A["Tạo giao dịch"] --> B["Server xác thực và kiểm tra dữ liệu"]
-    B --> C["Tạo snapshot + version"]
-    C --> D["Tính transaction digest"]
-    D --> E["Hiển thị chi tiết cho người dùng"]
-    E --> F["Tạo challenge gắn digest và expiry"]
-    F --> G["Người dùng xác nhận bằng phương thức được phép"]
-    G --> H["Server xác minh proof + transaction state"]
-    H --> I{"Snapshot/version còn đúng?"}
-    I -- "Không" --> X["Hủy proof, yêu cầu xác nhận lại"]
-    I -- "Có" --> J["Atomic transition sang APPROVED"]
-    J --> K["Thực thi đúng snapshot đã duyệt"]
+    A["Create transaction"] --> B["Server validates and checks data"]
+    B --> C["Create snapshot + version"]
+    C --> D["Compute transaction digest"]
+    D --> E["Display details to user"]
+    E --> F["Create challenge bound to digest and expiry"]
+    F --> G["User confirms via permitted method"]
+    G --> H["Server verifies proof + transaction state"]
+    H --> I{"Snapshot/version still matches?"}
+    I -- "No" --> X["Cancel proof, require re-confirmation"]
+    I -- "Yes" --> J["Atomic transition to APPROVED"]
+    J --> K["Execute exact approved snapshot"]
 ~~~
 
-## 7. Trải nghiệm xác nhận phải hiển thị đúng nội dung
+## 7. Confirmation UX must display exact contents
 
-Giao diện xác nhận là một phần của security boundary. Người dùng chỉ có thể đưa ra quyết định có ý nghĩa nếu họ nhìn thấy thông tin quan trọng trước khi chấp thuận.
+The confirmation interface is part of the security boundary. Users can only make meaningful decisions if they see critical information prior to approving.
 
-Một màn hình chuyển tiền nên trình bày rõ:
+A transfer screen should present clearly:
 
 ~~~text
-Bạn đang xác nhận giao dịch
+You are confirming a transaction
 
-Từ:       Tài khoản thanh toán ••••2184
-Đến:      An Nguyen
-Ngân hàng: Example Bank
-Tài khoản: ••••4821
-Số tiền:  5.000.000 VND
-Phí:      0 VND
-Thực hiện: Ngay sau khi xác nhận
+From:      Checking Account ••••2184
+To:        An Nguyen
+Bank:      Example Bank
+Account:   ••••4821
+Amount:    5,000,000 VND
+Fee:       0 VND
+Execution: Immediately upon confirmation
 
-[Quay lại chỉnh sửa]       [Xác nhận chuyển tiền]
+[Back to edit]             [Confirm transfer]
 ~~~
 
-Các nguyên tắc UX:
-- Dùng nhãn rõ ràng, tránh nút “OK” hoặc “Continue” cho hành động nhạy cảm.
-- Hiển thị tên người nhận và số tài khoản đủ để người dùng phân biệt.
-- Định dạng số tiền và currency không gây nhầm lẫn.
-- Hiển thị phí/tổng tiền nếu có.
-- Làm nổi bật các thay đổi so với lần trước.
-- Cho phép quay lại chỉnh sửa; chỉnh sửa phải tạo snapshot/challenge mới.
-- Không đặt nội dung quan trọng ngoài vùng người dùng nhìn thấy hoặc chỉ trong tooltip.
-- Hỗ trợ accessibility và thiết bị màn hình nhỏ.
-- Không gây áp lực bằng countdown giả hoặc thông điệp đe dọa.
+UX principles:
+- Use explicit labels; avoid "OK" or "Continue" buttons for sensitive actions.
+- Show recipient name and enough account digits for user distinction.
+- Format amounts and currencies unambiguously.
+- Show fees/totals if applicable.
+- Highlight changes compared to previous attempts.
+- Allow going back to edit; editing must generate a new snapshot/challenge.
+- Never place critical content outside the visible viewport or solely inside tooltips.
+- Support accessibility and small-screen devices.
+- Avoid pressuring users with fake countdowns or threatening messages.
 
-**Màn hình trên browser không tự động là trusted display.** Nếu malware kiểm soát browser hoặc hệ điều hành, nội dung có thể bị thay trước khi hiển thị. Với giao dịch rủi ro cao, cân nhắc thiết bị/ứng dụng xác nhận độc lập có khả năng hiển thị nội dung được ràng buộc bằng mật mã.
+**A browser screen is not automatically a trusted display.** If malware controls the browser or OS, content can be altered before rendering. For high-risk transactions, consider an independent confirmation device/app capable of rendering cryptographically bound details.
 
-## 8. Phương thức xác nhận giao dịch
+## 8. Transaction confirmation methods
 
-Phương thức được chọn phụ thuộc mức rủi ro, thiết bị, khả năng truy cập và yêu cầu assurance.
+Method selection depends on risk level, device, accessibility, and assurance requirements.
 
-| Phương thức | Điểm mạnh | Giới hạn |
+| Method | Strengths | Limitations |
 | --- | --- | --- |
-| Password/PIN step-up | Dễ triển khai và quen thuộc | Có thể bị phishing, keylogging hoặc tái sử dụng; không tự gắn với giao dịch. |
-| TOTP/SMS OTP | Có thể bổ sung yếu tố possession theo mô hình | Mã có thể bị relay/phishing; mã chung chung không tự ràng buộc amount/payee. |
-| Push approval | UX thuận tiện, có thể dùng thiết bị thứ hai | Push fatigue, approve nhầm, notification không hiển thị đủ nội dung. |
-| Number matching | Giảm một số kiểu approve mù bằng cách yêu cầu đối chiếu mã | Không tự bảo đảm mã được ràng buộc với mọi thuộc tính giao dịch. |
-| Passkey/WebAuthn | Chống phishing theo RP ID/origin và dùng public-key credential | Assertion mặc định không bảo đảm authenticator hiển thị amount/payee cho người dùng. |
-| Chữ ký giao dịch bằng khóa riêng | Có thể ký digest giao dịch cụ thể | Cần bảo vệ khóa, canonicalization và giao diện hiển thị đáng tin cậy. |
-| Device certificate/mTLS | Có thể chứng minh workload/thiết bị kiểm soát khóa | Không tự chứng minh người dùng đã đọc và chấp thuận giao dịch. |
+| Password/PIN step-up | Easy to deploy and familiar | Vulnerable to phishing, keylogging, or reuse; not inherently transaction-bound. |
+| TOTP/SMS OTP | Can add possession factor per model | Codes can be relayed/phished; generic codes do not automatically bind amount/payee. |
+| Push approval | Convenient UX, can use secondary device | Push fatigue, accidental approval, notifications may lack full details. |
+| Number matching | Reduces some blind approvals by requiring code matching | Does not automatically guarantee the code is bound to all transaction attributes. |
+| Passkey/WebAuthn | Phishing-resistant by RP ID/origin and uses public-key credentials | Default assertions do not guarantee the authenticator displays amount/payee to the user. |
+| Private-key transaction signing | Can sign a specific transaction digest | Requires key protection, canonicalization, and trustworthy display UI. |
+| Device certificate/mTLS | Can prove workload/device key control | Does not prove the user read and approved the transaction. |
 
-Không có phương thức nào tự động an toàn cho mọi trường hợp. Cần xem phương thức có độc lập với session đang dùng không, có chống phishing không, proof có gắn nội dung không và người dùng có hiểu điều họ ký hay không.
+No single method is automatically safe for all scenarios. Evaluate whether the method is independent of the active session, phishing-resistant, content-bound, and whether users understand what they are signing.
 
-## 9. Passkey/WebAuthn có xác nhận nội dung giao dịch không?
+## 9. Does Passkey/WebAuthn confirm transaction contents?
 
-Passkey/WebAuthn là phương thức xác thực chống phishing mạnh khi triển khai đúng. RP tạo challenge và xác minh assertion theo RP ID/origin. Tuy nhiên, WebAuthn thông thường xác minh quyền kiểm soát credential và user verification theo authenticator; nó **không mặc định hiển thị số tiền, người nhận hoặc nội dung giao dịch trên màn hình đáng tin cậy của authenticator**.
+Passkey/WebAuthn is a strong phishing-resistant authentication method when implemented properly. The RP generates a challenge and verifies the assertion against RP ID/origin. However, standard WebAuthn verifies credential control and user verification on the authenticator; it **does not by default display amount, recipient, or transaction details on a trusted authenticator screen**.
 
-RP có thể ràng buộc challenge với transaction digest và lưu quan hệ challenge → transaction ở server. Như vậy, assertion chỉ có thể hoàn tất giao dịch đang chờ tương ứng nếu server kiểm tra đúng binding. Nhưng điều đó chưa tự chứng minh người dùng đã nhìn thấy hoặc hiểu các chi tiết giao dịch nếu màn hình browser bị thay đổi.
+The RP can bind the challenge to a transaction digest and store the challenge → transaction relationship on the server. Thus, the assertion can only complete the matching pending transaction if the server checks binding properly. Yet that alone does not prove the user saw or understood transaction details if the browser screen was tampered with.
 
-Với giao dịch cần transaction signing mạnh:
-- dùng thiết bị/app xác nhận có trusted display hoặc kênh độc lập phù hợp;
-- hiển thị chính xác amount/payee/terms trên thiết bị xác nhận;
-- ký challenge/digest được tạo từ snapshot;
-- xác minh chữ ký và trạng thái transaction ở server;
-- không cho client thay dữ liệu sau khi proof được tạo.
+For transactions needing strong transaction signing:
+- use a confirmation device/app with a trusted display or suitable independent channel;
+- display exact amount/payee/terms on the confirmation device;
+- sign the challenge/digest generated from the snapshot;
+- verify signature and transaction state on the server;
+- prevent the client from altering data after proof creation.
 
-Không tự mô tả một WebAuthn assertion thông thường là “người dùng đã ký số số tiền và người nhận” nếu giao thức chỉ chứng minh assertion cho challenge và không có trusted display/transaction semantics tương ứng.
+Do not describe an ordinary WebAuthn assertion as "the user digitally signed the amount and recipient" if the protocol only proves an assertion over a challenge without corresponding trusted display/transaction semantics.
 
-## 10. OTP và push approval: chống phishing và approve mù
+## 10. OTP and push approvals: anti-phishing and blind approval
 
 ### OTP
 
-OTP thường chứng minh người dùng có thể truy cập một kênh hoặc authenticator tạo mã. Nếu OTP chỉ được nhập vào một trang web, attacker có thể relay mã theo thời gian thực. OTP không tự ràng buộc với giao dịch cụ thể trừ khi protocol thiết kế rõ binding đó.
+OTPs normally prove a user can access a channel or code-generating authenticator. If an OTP is merely typed into a web page, an attacker can relay the code in real time. OTPs are not inherently bound to a specific transaction unless the protocol explicitly designs that binding.
 
-Nếu dùng OTP cho transaction confirmation:
-- yêu cầu mã ngắn hạn, một lần và rate limit;
-- ràng buộc challenge với transaction ID/version/digest;
-- không chấp nhận cùng mã cho giao dịch khác;
-- không log OTP;
-- hiển thị nội dung giao dịch trước khi nhập;
-- cân nhắc rủi ro phishing và phương thức chống phishing mạnh hơn cho giao dịch giá trị cao.
+If using OTP for transaction confirmation:
+- require short-lived, single-use, rate-limited codes;
+- bind challenge to transaction ID/version/digest;
+- reject reusing the same code for another transaction;
+- never log OTPs;
+- display transaction contents before input;
+- weigh phishing risks and prefer stronger phishing-resistant methods for high-value transactions.
 
 ### Push approval
 
-Push notification nên hiển thị đủ thông tin để người dùng nhận biết yêu cầu. Không gửi push liên tục và hy vọng người dùng bấm đúng. Dùng rate limit, cooldown, hiển thị nguồn đăng nhập, amount/payee, number matching hoặc challenge rõ ràng nếu phù hợp. Từ chối nhiều request không rõ nguồn và cảnh báo khi có push ngoài ý muốn.
+Push notifications should display sufficient info for users to recognize the request. Never send repeated pushes hoping the user taps correctly. Enforce rate limits, cooldowns, display login source, amount/payee, number matching, or explicit challenges where appropriate. Reject unrecognized requests and alert on unsolicited pushes.
 
-Number matching giúp giảm approve mù nhưng vẫn cần ràng buộc server-side với đúng transaction snapshot. Một mã số chỉ giúp chọn đúng request trên màn hình; nếu transaction payload có thể đổi sau đó, vẫn có transaction substitution.
+Number matching reduces blind approvals yet still requires server-side binding to the exact transaction snapshot. Matching a number only helps select the right request on screen; if the transaction payload can change afterward, transaction substitution remains possible.
 
-## 11. Challenge phải ngẫu nhiên, ngắn hạn và dùng một lần
+## 11. Challenges must be random, short-lived, and single-use
 
-Challenge là một phần của bằng chứng xác nhận. Server cần tạo challenge mới cho từng giao dịch hoặc lần xác nhận, đủ ngẫu nhiên và gắn với transaction snapshot.
+Challenges are part of confirmation evidence. The server must generate a fresh challenge per transaction or confirmation attempt, sufficiently random and bound to the transaction snapshot.
 
-Challenge record có thể chứa:
-- challenge ID opaque;
-- transaction ID và version;
+Challenge records can store:
+- opaque challenge ID;
+- transaction ID and version;
 - transaction digest;
 - account/principal;
-- purpose cụ thể như `CONFIRM_TRANSFER`;
-- phương thức xác nhận được chấp nhận;
-- thời điểm tạo và expiry;
-- trạng thái pending/consumed/revoked.
+- specific purpose such as `CONFIRM_TRANSFER`;
+- accepted confirmation methods;
+- creation timestamp and expiry;
+- status: pending/consumed/revoked.
 
-Challenge không nên:
-- dùng chung cho nhiều giao dịch;
-- có thể đoán từ timestamp hoặc transaction ID;
-- sống vô hạn;
-- được chấp nhận sau khi transaction đã thay đổi;
-- được dùng lại sau khi xác nhận hoặc từ chối;
-- chỉ gắn với account mà không gắn transaction digest.
+Challenges must not:
+- be shared across multiple transactions;
+- be predictable from timestamps or transaction IDs;
+- live indefinitely;
+- remain accepted after the transaction changes;
+- be reusable after confirmation or rejection;
+- bind solely to the account without the transaction digest.
 
-Nếu challenge hết hạn, giao dịch cần được tạo challenge mới và người dùng phải xem lại nội dung hiện hành. Không gia hạn challenge cũ trong im lặng nếu nội dung hoặc trạng thái có thể đã thay đổi.
+If a challenge expires, the transaction requires a new challenge and the user must review current contents again. Never silently extend an old challenge if content or state may have changed.
 
-## 12. Trạng thái giao dịch và chuyển trạng thái nguyên tử
+## 12. Transaction states and atomic state transitions
 
-Transaction confirmation cần một state machine rõ ràng. Ví dụ:
+Transaction confirmation needs an explicit state machine. Example:
 
 ~~~mermaid
 stateDiagram-v2
@@ -306,58 +306,58 @@ stateDiagram-v2
     SUPERSEDED --> [*]
 ~~~
 
-Một proof hợp lệ không nên chuyển một giao dịch đã cancelled, expired, superseded hoặc executed sang approved. Server cần kiểm tra và chuyển trạng thái bằng thao tác nguyên tử, ví dụ compare-and-set hoặc transaction database.
+Valid proof must never transition a cancelled, expired, superseded, or executed transaction into approved. The server must check and transition state via atomic operations, such as compare-and-set or database transactions.
 
-Các quy tắc quan trọng:
-- Chỉ một request được chuyển PENDING_CONFIRMATION → APPROVED.
-- Challenge chỉ được consume một lần.
-- Transaction version/digest phải còn khớp.
-- Nếu giao dịch bị sửa, challenge và proof cũ bị vô hiệu.
-- Nếu hai xác nhận đồng thời tới, chỉ một xác nhận thắng.
-- Execution worker chỉ nhận giao dịch ở trạng thái phù hợp.
-- Kết quả thực thi phải được lưu để retry không gây side effect trùng.
+Key rules:
+- Only one request may transition PENDING_CONFIRMATION → APPROVED.
+- Challenges may only be consumed once.
+- Transaction version/digest must still match.
+- If the transaction is edited, old challenges and proofs become invalid.
+- If two confirmations arrive concurrently, only one wins.
+- Execution workers only pick up transactions in valid states.
+- Execution results must be saved so retries do not cause duplicate side effects.
 
-## 13. Ngăn TOCTOU và transaction substitution
+## 13. Preventing TOCTOU and transaction substitution
 
-**Time-of-check to time-of-use (TOCTOU)** xảy ra khi dữ liệu được kiểm tra ở một thời điểm nhưng thay đổi trước lúc dùng. Trong transaction confirmation, lỗi này có thể khiến người dùng xác nhận một nội dung nhưng server thực hiện nội dung khác.
+**Time-of-check to time-of-use (TOCTOU)** occurs when data is checked at one moment yet changes before use. In transaction confirmation, this bug can let a user confirm one set of contents while the server executes another.
 
-Ví dụ lỗi:
-1. Server hiển thị 5.000.000 VND tới An.
-2. Người dùng xác nhận.
-3. Một request khác đổi beneficiary sang Bình hoặc amount thành 50.000.000 VND.
-4. Execution service đọc dữ liệu mới nhất thay vì snapshot đã xác nhận.
-5. Giao dịch mới được thực hiện bằng proof cũ.
+Bug example:
+1. Server displays 5,000,000 VND to An.
+2. User confirms.
+3. Another request swaps beneficiary to Binh or amount to 50,000,000 VND.
+4. Execution service reads the latest mutable data instead of the confirmed snapshot.
+5. The new transaction executes using the old proof.
 
-Phòng vệ:
-- Snapshot và version được tạo ở server.
-- Challenge gắn digest của toàn bộ thuộc tính quan trọng.
-- Khi xác nhận, server kiểm tra version/digest còn khớp.
-- Approval lưu digest/version đã duyệt.
-- Execution chỉ đọc snapshot đã duyệt hoặc kiểm tra digest/version trước commit.
-- Không cho service downstream tự dựng lại giao dịch từ request mutable.
-- Thay đổi bất kỳ trường quan trọng nào phải tạo transaction version mới và yêu cầu xác nhận lại.
+Defenses:
+- Snapshots and versions are created server-side.
+- Challenges bind the digest of all critical attributes.
+- Upon confirmation, server checks version/digest still match.
+- Approval records the approved digest/version.
+- Execution reads only the approved snapshot or re-checks digest/version before commit.
+- Never allow downstream services to reconstruct transactions from mutable requests.
+- Changing any critical field must create a new transaction version and require fresh confirmation.
 
-## 14. Idempotency và xử lý retry
+## 14. Idempotency and retry handling
 
-Client có thể mất kết nối sau khi server đã nhận xác nhận hoặc đã thực hiện giao dịch. Nếu client retry, hệ thống không được tạo giao dịch hoặc side effect lần hai.
+Clients may lose connectivity after the server has received confirmation or executed the transaction. When the client retries, the system must not create a second transaction or side effect.
 
-Phân biệt:
-- **Challenge one-time use:** ngăn dùng lại bằng chứng xác nhận.
-- **Idempotency key:** nhận diện cùng một yêu cầu nghiệp vụ khi client retry.
-- **Transaction ID:** định danh giao dịch.
-- **Transaction version:** định danh phiên bản nội dung đã được xác nhận.
+Distinguish:
+- **Single-use challenge:** prevents reusing confirmation evidence.
+- **Idempotency key:** identifies the same business request when a client retries.
+- **Transaction ID:** identifies the transaction.
+- **Transaction version:** identifies the confirmed content version.
 
-Ví dụ:
-- Lần đầu: transaction T, version 3, proof C1 được xác minh; server chuyển sang APPROVED rồi thực hiện.
-- Response bị mất.
-- Client retry với cùng idempotency key hoặc transaction reference.
-- Server trả trạng thái/kết quả đã lưu, không thực hiện chuyển tiền lần nữa.
+Example:
+- First attempt: transaction T, version 3, proof C1 is verified; server transitions to APPROVED and executes.
+- Response is lost.
+- Client retries with the same idempotency key or transaction reference.
+- Server returns the stored status/result without transferring funds a second time.
 
-Không mở lại challenge đã consume chỉ để retry. Nếu người dùng phải xác nhận lại vì challenge hết hạn hoặc nội dung đổi, tạo challenge mới gắn snapshot/version mới. Cần xử lý trường hợp kết quả thực thi không rõ do downstream timeout bằng trạng thái reconciliation, không gửi side effect mù.
+Never reopen a consumed challenge just for a retry. If the user must re-confirm due to challenge expiry or changed contents, create a new challenge bound to the new snapshot/version. Handle ambiguous execution outcomes from downstream timeouts via reconciliation states, never sending blind retries of side effects.
 
-## 15. API và ranh giới giữa client với server
+## 15. API and client-server boundary
 
-Một API minh họa:
+Illustrative API:
 
 ~~~http
 POST /transactions
@@ -372,7 +372,7 @@ Content-Type: application/json
 }
 ~~~
 
-Server kiểm tra quyền và dữ liệu, sau đó trả về transaction ID và nội dung đã chuẩn hóa:
+Server verifies permissions and data, then returns transaction ID and canonicalized contents:
 
 ~~~json
 {
@@ -382,14 +382,14 @@ Server kiểm tra quyền và dữ liệu, sau đó trả về transaction ID v�
   "display": {
     "beneficiaryName": "An Nguyen",
     "destinationAccountMasked": "••••4821",
-    "amount": "5.000.000 VND",
+    "amount": "5,000,000 VND",
     "fee": "0 VND"
   },
   "confirmationRequired": true
 }
 ~~~
 
-Sau đó client yêu cầu challenge:
+Client then requests a challenge:
 
 ~~~http
 POST /transactions/txn-2026-00042/confirmation-challenge
@@ -402,9 +402,9 @@ Content-Type: application/json
 }
 ~~~
 
-Server tự lấy snapshot version 3 từ database, tạo challenge và lưu digest. Client không được gửi digest tùy ý để server ký hoặc tin.
+Server loads snapshot version 3 from the database itself, creates a challenge, and stores the digest. The client must never submit an arbitrary digest for the server to sign or trust.
 
-Sau khi người dùng xác nhận:
+After user confirmation:
 
 ~~~http
 POST /transactions/txn-2026-00042/confirm
@@ -417,21 +417,21 @@ Content-Type: application/json
 }
 ~~~
 
-Server kiểm tra:
-- session/principal còn active;
-- account sở hữu giao dịch;
-- transaction đang pending và version đúng;
-- challenge đúng transaction, purpose, digest, method và expiry;
-- proof hợp lệ theo protocol;
-- challenge chưa consume;
-- authorization vẫn hợp lệ;
-- transition sang approved được thực hiện nguyên tử.
+Server checks:
+- session/principal remains active;
+- account owns the transaction;
+- transaction is pending and version matches;
+- challenge matches transaction, purpose, digest, method, and expiry;
+- proof is valid per protocol;
+- challenge is unconsumed;
+- authorization remains valid;
+- transition to approved is performed atomically.
 
-Client không được tự gửi `approved=true`, `mfaPassed=true` hoặc transaction digest do nó tự tính rồi yêu cầu server thực thi.
+Clients must never submit `approved=true`, `mfaPassed=true`, or self-computed transaction digests asking the server to execute.
 
-## 16. Pseudocode xác nhận và thực thi
+## 16. Confirmation and execution pseudocode
 
-Ví dụ Java minh họa:
+Illustrative Java example:
 
 ~~~java
 ConfirmationResult confirm(
@@ -459,7 +459,7 @@ ConfirmationResult confirm(
         principal,
         snapshot);
 
-    // Atomic compare-and-set: chỉ một request có thể approve.
+    // Atomic compare-and-set: only one request can approve.
     boolean approved = transactionStore.approveAtomically(
         snapshot.id(),
         snapshot.version(),
@@ -477,7 +477,7 @@ ConfirmationResult confirm(
 }
 ~~~
 
-Đây là pseudocode để giải thích trách nhiệm. Trong production, việc consume challenge và đổi transaction state cần cùng một transaction hoặc một workflow có tính nhất quán rõ ràng. Nếu hai store khác nhau, phải thiết kế failure recovery để không có trạng thái “challenge đã consume nhưng transaction chưa approved” hoặc ngược lại mà không thể reconciliation.
+This pseudocode illustrates responsibilities. In production, consuming the challenge and updating transaction state must occur in a single transaction or a workflow with clear consistency guarantees. If using two separate stores, design failure recovery so there is no un-reconcilable state where "challenge is consumed yet transaction is not approved" or vice versa.
 
 Execution worker:
 
@@ -503,168 +503,168 @@ ExecutionResult executeApproved(String transactionId) {
 }
 ~~~
 
-Pseudocode không thay thế transaction boundary, outbox, reconciliation hoặc idempotency contract của payment rail. Với hệ thống phân tán, cần thiết kế rõ điều gì xảy ra khi downstream đã thực hiện nhưng response bị timeout.
+Pseudocode does not replace transaction boundaries, outboxes, reconciliation, or the payment rail's idempotency contracts. For distributed systems, explicitly design what happens when downstream has executed but the response times out.
 
-## 17. Thay đổi giao dịch sau khi xác nhận
+## 17. Transaction changes after confirmation
 
-Một giao dịch có thể thay đổi vì người dùng chỉnh sửa, phí thay đổi, tỷ giá thay đổi, người nhận bị cập nhật hoặc policy yêu cầu thêm thông tin.
+A transaction may change because the user edits it, fees change, exchange rates fluctuate, the recipient is updated, or policy requests additional info.
 
-Quy tắc:
-- Nếu thay đổi thuộc tính được xác nhận, tăng version.
-- Đánh dấu snapshot cũ là superseded.
-- Thu hồi challenge đang pending của version cũ.
-- Hiển thị lại toàn bộ thuộc tính liên quan.
-- Yêu cầu người dùng xác nhận lại.
-- Không mang proof cũ sang version mới.
+Rules:
+- If confirmed attributes change, increment version.
+- Mark the old snapshot as superseded.
+- Revoke pending challenges of the old version.
+- Re-display all relevant attributes.
+- Require the user to re-confirm.
+- Never carry old proof forward to a new version.
 
-Với giao dịch có phí/tỷ giá biến động, cần quy định rõ:
-- phí/tỷ giá được khóa ở thời điểm tạo hay có thể thay đổi;
-- ngưỡng thay đổi nào cần xác nhận lại;
-- tổng số tiền cuối cùng được hiển thị ra sao;
-- thời hạn quote;
-- cách xử lý khi quote hết hạn.
+For transactions with fluctuating fees/exchange rates, clearly specify:
+- whether fee/rate is locked at creation or may change;
+- what change threshold triggers re-confirmation;
+- how the final total amount is displayed;
+- quote expiration time;
+- how expired quotes are handled.
 
-Nếu hệ thống không thể bảo đảm nội dung đã xác nhận còn đúng tại lúc thực thi, cần hủy hoặc yêu cầu xác nhận lại.
+If the system cannot guarantee confirmed contents remain accurate at execution time, cancel or require re-confirmation.
 
-## 18. Hủy, từ chối, timeout và recovery
+## 18. Cancellation, decline, timeout, and recovery
 
-Người dùng phải có lựa chọn rõ ràng để từ chối hoặc hủy. Không coi việc không phản hồi là chấp thuận.
+Users must have a clear option to decline or cancel. Never treat non-response as approval.
 
-- **Decline:** người dùng chủ động từ chối; transaction chuyển sang REJECTED.
-- **Cancel:** người dùng hoặc hệ thống hủy trước khi thực thi; transaction chuyển sang CANCELLED nếu trạng thái cho phép.
-- **Expire:** hết thời hạn; challenge và giao dịch pending không còn được chấp nhận.
-- **Supersede:** nội dung thay đổi; version cũ không thể được xác nhận.
-- **Recovery:** người dùng mất authenticator; cần quy trình phục hồi danh tính/credential theo assurance phù hợp trước khi xác nhận giao dịch mới.
+- **Decline:** user actively refuses; transaction moves to REJECTED.
+- **Cancel:** user or system cancels prior to execution; transaction moves to CANCELLED if status permits.
+- **Expire:** deadline passed; pending challenge and transaction are no longer accepted.
+- **Supersede:** content changed; old version can no longer be confirmed.
+- **Recovery:** user lost authenticator; requires an identity/credential recovery workflow at appropriate assurance before confirming a new transaction.
 
-Không cho support staff đánh dấu giao dịch là approved chỉ vì người dùng gọi điện hoặc gửi email. Quy trình recovery phải xác minh account và cấp lại credential; nó không được biến thành đường vòng bỏ qua xác nhận giao dịch.
+Never allow support staff to mark a transaction approved just because a user called or emailed. Recovery workflows must verify the account and reissue credentials; they must never become a shortcut bypassing transaction confirmation.
 
-Với giao dịch đang ở trạng thái EXECUTING, cancel có thể không còn khả thi. UI cần phân biệt “đã gửi xử lý”, “đang đối soát” và “đã hoàn tất”, tránh hứa hủy khi side effect không thể đảo ngược.
+For transactions in EXECUTING state, cancellation may no longer be feasible. UI must distinguish "submitted for processing", "reconciling", and "completed", avoiding promising cancellation when side effects are irreversible.
 
-## 19. Audit và bằng chứng xác nhận
+## 19. Auditing and confirmation evidence
 
-Audit record nên cho phép trả lời:
-- Ai đã khởi tạo giao dịch?
-- Account/principal nào đã xác nhận?
-- Người dùng được hiển thị snapshot/version nào?
-- Các thuộc tính quan trọng và digest nào được xác nhận?
-- Phương thức xác nhận và assurance context là gì?
-- Challenge được tạo, hết hạn và consume lúc nào?
-- Ai hoặc service nào thực thi?
-- Kết quả cuối cùng và mã tham chiếu downstream là gì?
+Audit records should answer:
+- Who initiated the transaction?
+- Which account/principal confirmed it?
+- Which snapshot/version was displayed to the user?
+- Which critical attributes and digest were confirmed?
+- What were the confirmation method and assurance context?
+- When was the challenge created, expired, and consumed?
+- Who or which service executed it?
+- What were the final outcome and downstream reference ID?
 
-Có thể lưu:
+Can store:
 - transaction ID/version;
-- account ID và tenant đã xác minh;
-- snapshot reference hoặc canonical digest;
-- thời điểm hiển thị/confirm theo mức có thể tin cậy;
-- method và verifier result;
-- challenge ID opaque và trạng thái;
-- approval actor và execution service;
+- verified account ID and tenant;
+- snapshot reference or canonical digest;
+- display/confirm timestamps to a trustworthy degree;
+- method and verifier result;
+- opaque challenge ID and status;
+- approval actor and execution service;
 - idempotency key reference;
-- reason code, request/correlation ID và kết quả.
+- reason codes, request/correlation ID, and outcome.
 
-Không log password, OTP, private key, raw session cookie, raw access token hoặc toàn bộ dữ liệu nhạy cảm không cần thiết. Digest không thay thế việc bảo vệ snapshot; cần giữ snapshot hoặc dữ liệu đủ để điều tra theo retention policy.
+Never log passwords, OTPs, private keys, raw session cookies, raw access tokens, or unnecessary full sensitive payloads. A digest does not replace protecting the snapshot; retain snapshots or sufficient data for investigation per retention policy.
 
-## 20. Những lỗi triển khai thường gặp
+## 20. Common implementation mistakes
 
-| Lỗi | Hậu quả | Kiểm soát |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ yêu cầu đăng nhập lại, không hiển thị giao dịch | Người dùng không biết mình đang chấp thuận điều gì | Hiển thị transaction details rõ ràng. |
-| OTP chung cho mọi hành động | OTP có thể bị relay sang giao dịch khác | Ràng buộc challenge với transaction ID/version/digest. |
-| Chỉ ký transaction ID | Nội dung có thể đổi trong khi ID giữ nguyên | Ký/ràng buộc digest của các trường quan trọng. |
-| Hiển thị một người nhận nhưng thực thi người khác | Transaction substitution | Snapshot bất biến và execution dùng đúng snapshot. |
-| Thay amount sau confirmation | Proof cũ áp dụng cho dữ liệu mới | Version/digest check, yêu cầu xác nhận lại. |
-| Tin `approved=true` từ client | Client giả trạng thái chấp thuận | Server xác minh proof và transaction state. |
-| WebAuthn được mô tả là trusted transaction display | Người dùng có thể không thấy nội dung được ký | Phân biệt challenge binding với trusted display. |
-| Push approve không có ngữ cảnh | Push fatigue và approve nhầm | Hiển thị chi tiết, number matching, rate limit. |
-| Challenge không hết hạn hoặc dùng lại | Replay | Nonce ngẫu nhiên, expiry và one-time consume. |
-| Hai request approve đồng thời | Giao dịch được xử lý hai lần | Atomic state transition và idempotency. |
-| Execution đọc mutable request | TOCTOU | Chỉ thực thi immutable approved snapshot. |
-| Retry tạo side effect mới | Thanh toán/giao dịch trùng | Idempotency key và kết quả lưu bền vững. |
-| Phí/tỷ giá thay đổi không yêu cầu xác nhận lại | Người dùng chấp thuận số tiền khác | Snapshot quote, version và policy thay đổi. |
-| Recovery yếu | Attacker bỏ qua transaction confirmation | Recovery assurance tương xứng và audit. |
-| Log chứa OTP/proof/token | Lộ bằng chứng xác nhận | Redaction, secret handling và retention. |
+| Requiring only re-login without displaying transaction | User does not know what they are approving | Display transaction details clearly. |
+| Generic OTP across all actions | OTP can be relayed to another transaction | Bind challenge to transaction ID/version/digest. |
+| Signing only transaction ID | Content can change while ID stays fixed | Sign/bind digest of critical fields. |
+| Displaying one recipient while executing another | Transaction substitution | Immutable snapshot and execution uses exact snapshot. |
+| Altering amount post-confirmation | Old proof applies to new data | Version/digest check; require re-confirmation. |
+| Trusting `approved=true` from client | Client forges approval state | Server verifies proof and transaction state. |
+| Describing WebAuthn as trusted transaction display | User might not see signed contents | Distinguish challenge binding from trusted display. |
+| Contextless push approve | Push fatigue and blind approvals | Display details, number matching, rate limits. |
+| Non-expiring or reusable challenges | Replay | Random nonce, expiry, and one-time consume. |
+| Two concurrent approve requests | Transaction processed twice | Atomic state transition and idempotency. |
+| Execution reads mutable request | TOCTOU | Execute only immutable approved snapshot. |
+| Retry creates new side effect | Duplicate payment/transaction | Idempotency keys and durable result storage. |
+| Fee/rate changes without re-confirmation | User approved a different total | Quote snapshot, version, and change policy. |
+| Weak recovery | Attacker bypasses transaction confirmation | Commensurate recovery assurance and auditing. |
+| Logs contain OTP/proof/token | Confirmation evidence leaked | Redaction, secret handling, and retention. |
 
-## 21. Kiểm thử transaction confirmation
+## 21. Testing transaction confirmation
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Người dùng xác nhận snapshot hiện hành bằng proof hợp lệ | Chuyển APPROVED đúng một lần. |
-| Proof có chữ ký đúng nhưng transaction ID khác | Từ chối. |
-| Proof gắn version cũ | Từ chối và yêu cầu xác nhận lại. |
-| Amount thay đổi sau khi challenge tạo | Digest/version mismatch; từ chối. |
-| Beneficiary thay đổi sau khi người dùng xem | Proof cũ không còn hiệu lực. |
-| Currency hoặc source account thay đổi | Yêu cầu xác nhận mới. |
-| Phí/tỷ giá thay đổi vượt policy | Supersede snapshot và xác nhận lại. |
-| Challenge hết hạn | Từ chối. |
-| Challenge đã consume được gửi lại | Từ chối replay. |
-| Hai confirm request tới đồng thời | Chỉ một request approve thành công. |
-| Người dùng từ chối | Transaction thành REJECTED; không thực thi. |
-| Transaction đã cancelled | Không thể approve bằng proof cũ. |
-| Transaction đã succeeded | Retry trả kết quả đã lưu; không thực thi lần hai. |
-| Client gửi `approved=true` | Bị bỏ qua; server cần proof hợp lệ. |
-| WebAuthn assertion hợp lệ cho challenge khác | Từ chối do challenge/transaction binding. |
-| Push approval không khớp transaction | Từ chối. |
-| OTP đúng nhưng thuộc giao dịch khác | Từ chối. |
-| User session đã revoke | Từ chối xác nhận. |
-| Account hoặc beneficiary bị khóa trước commit | Áp dụng policy mới; không thực thi nếu không còn hợp lệ. |
-| Authorization bị thu hồi giữa confirm và execution | Execution kiểm tra lại điều kiện bắt buộc theo policy. |
-| Downstream timeout sau khi có thể đã thực hiện | Reconcile theo idempotency reference; không gửi side effect mù. |
-| Replay từ tenant khác | Từ chối do principal/tenant binding. |
-| Audit thiếu snapshot/version/digest | Test vận hành thất bại; không đủ bằng chứng điều tra. |
+| User confirms current snapshot with valid proof | Transitions to APPROVED exactly once. |
+| Proof has valid signature but different transaction ID | Reject. |
+| Proof bound to old version | Reject and require re-confirmation. |
+| Amount modified after challenge creation | Digest/version mismatch; reject. |
+| Beneficiary modified after user viewed | Old proof invalidated. |
+| Currency or source account modified | Require fresh confirmation. |
+| Fee/rate changes beyond policy | Supersede snapshot and re-confirm. |
+| Expired challenge | Reject. |
+| Consumed challenge resubmitted | Reject replay. |
+| Two confirm requests arrive concurrently | Only one request approves successfully. |
+| User declines | Transaction becomes REJECTED; no execution. |
+| Cancelled transaction | Cannot approve with old proof. |
+| Already succeeded transaction | Retry returns saved result; no second execution. |
+| Client sends `approved=true` | Ignored; server requires valid proof. |
+| WebAuthn assertion valid for another challenge | Reject due to challenge/transaction binding. |
+| Push approval mismatches transaction | Reject. |
+| Correct OTP belonging to another transaction | Reject. |
+| User session revoked | Reject confirmation. |
+| Account or beneficiary locked prior to commit | Apply updated policy; do not execute if invalid. |
+| Authorization revoked between confirm and execution | Execution re-checks mandatory conditions per policy. |
+| Downstream timeout after possible execution | Reconcile by idempotency reference; do not send blind side effects. |
+| Replay from another tenant | Reject due to principal/tenant binding. |
+| Audit missing snapshot/version/digest | Operational test fails; insufficient forensic evidence. |
 
-### Kiểm thử race và TOCTOU
+### Race and TOCTOU testing
 
-Chạy đồng thời:
-- hai request xác nhận cùng challenge;
-- một request xác nhận và một request chỉnh sửa transaction;
-- một request xác nhận và một request hủy;
-- logout/revoke session trong khi confirmation đang chờ;
-- worker thực thi cùng lúc với retry;
-- update beneficiary trong lúc transaction đang pending.
+Run concurrently:
+- two requests confirming the same challenge;
+- one confirm request and one transaction edit request;
+- one confirm request and one cancel request;
+- logout/session revocation while confirmation is pending;
+- execution worker running concurrently with retries;
+- updating beneficiary while transaction is pending.
 
-Kiểm tra database và downstream side effect, không chỉ HTTP status. Mỗi giao dịch chỉ được thực thi tối đa một lần và chỉ theo snapshot đã được chấp thuận.
+Inspect database and downstream side effects, not just HTTP status codes. Each transaction must execute at most once and strictly against the approved snapshot.
 
-## 22. Bài tập tình huống
+## 22. Case study exercise
 
-Một ứng dụng cho phép người dùng chuyển tiền. UI hiển thị 2.000.000 VND tới tài khoản của An. Người dùng nhập OTP nhận qua SMS. Backend chỉ xác minh OTP rồi lấy dữ liệu giao dịch mới nhất từ database để thực thi. Một request khác có thể thay beneficiary trước lúc worker xử lý. Khi người dùng không nhận được response, client gửi lại request confirm.
+An application lets users transfer money. The UI shows 2,000,000 VND to An's account. The user enters an SMS OTP. The backend merely verifies the OTP and then fetches the latest transaction data from the database to execute. Another request can swap the beneficiary before the worker processes it. When the user receives no response, the client retries the confirm request.
 
-**Yêu cầu phân tích:**
+**Analysis requirements:**
 
-1. Vì sao OTP đúng chưa chứng minh người dùng đã chấp thuận đúng người nhận và số tiền?
-2. Những trường nào phải nằm trong transaction snapshot?
-3. Làm sao ràng buộc challenge với amount, currency, source và beneficiary?
-4. Nếu beneficiary thay đổi sau khi hiển thị, điều gì phải xảy ra?
-5. Làm sao ngăn hai request confirm đồng thời?
-6. Retry sau timeout cần dùng idempotency như thế nào?
-7. Worker phải đọc dữ liệu nào để thực thi?
+1. Why does a valid OTP not prove the user approved the exact recipient and amount?
+2. Which fields must reside in the transaction snapshot?
+3. How do you bind the challenge to amount, currency, source, and beneficiary?
+4. If the beneficiary changes after display, what must happen?
+5. How do you prevent two concurrent confirm requests?
+6. How must retries after timeout use idempotency?
+7. Which data must the worker read to execute?
 
-**Hướng phân tích:** OTP cần gắn với transaction challenge và vẫn có giới hạn chống phishing/relay. Server tạo snapshot bất biến, version và digest của các trường quan trọng; challenge gắn digest và expiry. Thay đổi beneficiary tạo version mới và vô hiệu proof cũ. Atomic compare-and-set chỉ cho một request approve. Retry dùng transaction/idempotency reference và trả kết quả đã lưu. Worker thực thi immutable approved snapshot, không đọc request mutable mới nhất.
+**Analysis guide:** OTP must bind to the transaction challenge and still carries phishing/relay limits. Server creates an immutable snapshot, version, and digest of critical fields; challenge binds digest and expiry. Changing beneficiary creates a new version and invalidates old proof. Atomic compare-and-set allows only one request to approve. Retries use transaction/idempotency reference and return the stored outcome. Worker executes the immutable approved snapshot, never reading the latest mutable request.
 
-## 23. Checklist review
+## 23. Review checklist
 
-- [ ] Phân biệt authentication, step-up, transaction confirmation, authorization và execution.
-- [ ] Người dùng được hiển thị đầy đủ thuộc tính quan trọng trước khi xác nhận.
-- [ ] Transaction snapshot do server tạo, có ID/version và trạng thái rõ.
-- [ ] Challenge gắn với transaction ID, version, digest, principal, purpose và expiry.
-- [ ] Canonicalization và đơn vị tiền được định nghĩa chính xác.
-- [ ] Thay đổi thuộc tính quan trọng làm proof cũ mất hiệu lực.
-- [ ] Proof được xác minh theo phương thức và policy đã cấu hình.
-- [ ] Không tin boolean hoặc digest do client tự khai.
-- [ ] WebAuthn challenge binding không bị mô tả nhầm thành trusted transaction display.
-- [ ] OTP/push có chống replay, rate limit và giảm approve mù/phishing.
-- [ ] Challenge chỉ được consume một lần.
-- [ ] Transaction state transition được thực hiện nguyên tử.
-- [ ] Execution chỉ dùng snapshot/version/digest đã approved.
-- [ ] Idempotency ngăn side effect trùng khi retry.
-- [ ] Cancel, decline, expiry và supersede có semantics rõ.
-- [ ] Authorization và trạng thái account/beneficiary được kiểm tra theo policy.
-- [ ] Audit giữ đủ bằng chứng về nội dung đã xác nhận và kết quả thực thi.
-- [ ] Log không chứa OTP, secret, token hoặc raw proof.
-- [ ] Có test race, TOCTOU, replay, parameter tampering và downstream timeout.
+- [ ] Distinguish authentication, step-up, transaction confirmation, authorization, and execution.
+- [ ] User is shown complete critical attributes before confirming.
+- [ ] Transaction snapshot is server-created with explicit ID/version and state.
+- [ ] Challenge binds to transaction ID, version, digest, principal, purpose, and expiry.
+- [ ] Canonicalization and currency units are precisely defined.
+- [ ] Changing critical attributes invalidates prior proof.
+- [ ] Proof is verified according to configured method and policy.
+- [ ] Never trust client-asserted booleans or digests.
+- [ ] WebAuthn challenge binding is not mischaracterized as trusted transaction display.
+- [ ] OTP/push includes anti-replay, rate limits, and blind-approval/phishing mitigations.
+- [ ] Challenge is consumed only once.
+- [ ] Transaction state transitions are atomic.
+- [ ] Execution uses only the approved snapshot/version/digest.
+- [ ] Idempotency prevents duplicate side effects on retry.
+- [ ] Cancel, decline, expiry, and supersede have clear semantics.
+- [ ] Authorization and account/beneficiary status are checked per policy.
+- [ ] Audits retain sufficient evidence of confirmed contents and execution results.
+- [ ] Logs contain no OTPs, secrets, tokens, or raw proofs.
+- [ ] Tests cover races, TOCTOU, replay, parameter tampering, and downstream timeouts.
 
-## 24. Ghi nhớ
+## 24. Takeaways
 
-**Transaction confirmation phải chứng minh người dùng đã chấp thuận đúng nội dung giao dịch mà hệ thống sẽ thực hiện.** Để đạt điều đó, server tạo snapshot bất biến, hiển thị các thuộc tính quan trọng, ràng buộc challenge/proof với version và digest, kiểm tra trạng thái nguyên tử và thực thi đúng snapshot đã được duyệt. Đăng nhập mạnh hoặc OTP hợp lệ không tự bảo đảm nội dung giao dịch không bị thay đổi.
+**Transaction confirmation must prove the user approved the exact transaction contents the system will execute.** To achieve this, the server creates an immutable snapshot, displays critical attributes, binds challenges/proofs to version and digest, checks state atomically, and executes the exact approved snapshot. Strong login or a valid OTP alone does not guarantee transaction contents were not altered.
 
-Khi review, hãy hỏi: **Người dùng đã nhìn thấy chính xác điều gì? Bằng chứng được ràng buộc với amount, payee và các điều khoản nào? Nếu dữ liệu thay đổi sau xác nhận thì proof cũ có bị vô hiệu không? Hai request đồng thời có thể approve hoặc thực thi hai lần không? Retry sau timeout có an toàn không? Bằng chứng audit có cho biết giao dịch nào thực sự được chấp thuận không?**
+When reviewing, ask: **What exactly did the user see? Which amount, payee, and terms is the evidence bound to? If data changes post-confirmation, is old proof invalidated? Can two concurrent requests approve or execute twice? Are retries after timeouts safe? Does audit evidence show which exact transaction was actually approved?**

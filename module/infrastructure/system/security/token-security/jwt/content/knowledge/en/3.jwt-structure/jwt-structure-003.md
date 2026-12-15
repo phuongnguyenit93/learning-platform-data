@@ -1,44 +1,44 @@
-# JSON và mã hóa UTF-8 của header cùng tập claims
+# JSON and UTF-8 Encoding of the Header and Claims Set
 
-## 1. Vì sao JWT sử dụng JSON và UTF-8?
+## 1. Why Does JWT Use JSON and UTF-8?
 
-**JWT (JSON Web Token)** là định dạng biểu diễn một tập thông tin (*claims*) về chủ thể và ngữ cảnh sử dụng token. JSON cung cấp cấu trúc dữ liệu dễ trao đổi: mỗi claim có tên và giá trị, còn UTF-8 biến văn bản JSON thành chuỗi byte thống nhất để các hệ thống có thể ký, mã hóa và truyền tải.
+**JWT (JSON Web Token)** is a format representing a set of information (*claims*) about a subject and token usage context. JSON provides an easy-to-exchange data structure: each claim has a name and value, while UTF-8 turns JSON text into a uniform byte sequence so systems can sign, encrypt, and transmit it.
 
-Trong JWT, cần phân biệt ba lớp:
+In JWT, three layers must be distinguished:
 
-1. **JSON** mô tả cấu trúc và giá trị của header hoặc tập claims.
-2. **UTF-8** chuyển văn bản JSON thành byte.
-3. **Base64url** biểu diễn các byte thành chuỗi ký tự an toàn khi truyền trong token Compact.
+1. **JSON** describes the structure and values of the header or claims set.
+2. **UTF-8** converts JSON text into bytes.
+3. **Base64url** represents bytes as a character string safe for transmission in a Compact token.
 
-Base64url **không thay thế JSON hay UTF-8**, và cũng không phải mã hóa bí mật. Với JWS, signature được tính trên các phần đã Base64url theo quy tắc của JWS. Với JWE, nội dung JSON được chuyển thành byte UTF-8 rồi mã hóa bằng thuật toán mã hóa nội dung.
+Base64url **does not replace JSON or UTF-8**, nor is it secret encryption. With JWS, the signature is computed over the Base64url-encoded parts according to JWS rules. With JWE, the JSON content is converted to UTF-8 bytes and then encrypted using a content encryption algorithm.
 
-Một quy trình khái quát:
+A general workflow:
 
 ~~~text
 JSON object
     |
     v
-Serialize thành JSON text
+Serialize to JSON text
     |
     v
-Encode JSON text thành UTF-8 bytes
+Encode JSON text to UTF-8 bytes
     |
-    +---- JWS: Base64url(header bytes và payload bytes)
-    |          rồi ký signing input
+    +---- JWS: Base64url(header bytes and payload bytes)
+    |          then sign signing input
     |
     +---- JWE: Base64url(protected header bytes)
-               mã hóa plaintext bytes và tạo authentication tag
+               encrypt plaintext bytes and create authentication tag
 ~~~
 
-Đây là nền tảng để hiểu tại sao hai JSON có cùng ý nghĩa nhưng khác cách biểu diễn vẫn có thể tạo ra JWT có chữ ký khác nhau.
+This is the foundation for understanding why two JSONs with the same meaning but different representations can still produce JWTs with different signatures.
 
-## 2. Header và JWT Claims Set là hai đối tượng JSON khác nhau
+## 2. Header and JWT Claims Set Are Two Different JSON Objects
 
-JWT dạng JWS hoặc JWE thường có hai đối tượng JSON quan trọng, nhưng chúng mang nhiệm vụ khác nhau.
+A JWS or JWE JWT typically has two important JSON objects, serving different responsibilities.
 
 ### Header
 
-Header chứa metadata mô tả cách xử lý token, ví dụ:
+The header contains metadata describing how to process the token, for example:
 
 ~~~json
 {
@@ -48,17 +48,17 @@ Header chứa metadata mô tả cách xử lý token, ví dụ:
 }
 ~~~
 
-- **alg** chỉ thuật toán bảo vệ JWS hoặc thuật toán quản lý khóa trong JWE, tùy loại token.
-- **typ** gợi ý loại nội dung, thường là `JWT`.
-- **kid** giúp chọn khóa ứng viên trong tập khóa mà bên nhận đã tin cậy.
+- **alg** indicates the JWS protection algorithm or JWE key management algorithm, depending on the token type.
+- **typ** hints at the content type, typically `JWT`.
+- **kid** helps select a candidate key from a key set already trusted by the recipient.
 
-Với JWE, header thường có thêm **enc** để chỉ thuật toán mã hóa nội dung, chẳng hạn `A256GCM`. Header của JWS/JWE Compact được biểu diễn ở phần đầu tiên của chuỗi token bằng Base64url.
+For JWE, the header usually also includes **enc** to specify the content encryption algorithm, such as `A256GCM`. The JWS/JWE Compact header is represented in the first part of the token string via Base64url.
 
-Header là dữ liệu do bên phát hành đưa vào token. Trước khi xác minh chữ ký hoặc authentication tag, không được xem các giá trị header là đáng tin hay để chúng tự quyết định chính sách thuật toán và nguồn khóa.
+The header is data placed in the token by the issuer. Before verifying the signature or authentication tag, header values must not be treated as trustworthy or allowed to dictate algorithm policy and key sources.
 
 ### JWT Claims Set
 
-Payload của JWT thông thường là một **JWT Claims Set**: đối tượng JSON gồm các claim. Ví dụ:
+The payload of a typical JWT is a **JWT Claims Set**: a JSON object consisting of claims. Example:
 
 ~~~json
 {
@@ -72,38 +72,38 @@ Payload của JWT thông thường là một **JWT Claims Set**: đối tượng
 }
 ~~~
 
-Một số claim có tên được đăng ký trong chuẩn JWT:
+Some claims have names registered in the JWT standard:
 
-| Claim | Kiểu dữ liệu thường dùng theo đặc tả | Ý nghĩa |
+| Claim | Common data type per specification | Meaning |
 | --- | --- | --- |
-| **iss** | String | Nhà phát hành token |
-| **sub** | String | Chủ thể được mô tả |
-| **aud** | String hoặc mảng String | Đối tượng nhận token |
-| **exp** | Number (NumericDate) | Thời điểm hết hạn |
-| **nbf** | Number (NumericDate) | Thời điểm token bắt đầu có hiệu lực |
-| **iat** | Number (NumericDate) | Thời điểm phát hành |
-| **jti** | String | Định danh token |
+| **iss** | String | Token issuer |
+| **sub** | String | Subject being described |
+| **aud** | String or array of Strings | Target audience receiving the token |
+| **exp** | Number (NumericDate) | Expiration time |
+| **nbf** | Number (NumericDate) | Time when token becomes valid |
+| **iat** | Number (NumericDate) | Issuance time |
+| **jti** | String | Token identifier |
 
-Các claim như `name`, `scope`, `tenant_id` hoặc `permissions` có thể là claim do ứng dụng định nghĩa. Bên phát hành và bên nhận phải thống nhất ý nghĩa, kiểu dữ liệu và điều kiện kiểm tra của chúng.
+Claims such as `name`, `scope`, `tenant_id`, or `permissions` can be application-defined claims. The issuer and recipient must agree on their meaning, data type, and validation conditions.
 
-`exp`, `nbf`, `iat` sử dụng **NumericDate**, tức số giây kể từ Unix epoch; không mặc định là mili giây. `aud` có thể là một chuỗi hoặc mảng chuỗi, vì vậy bộ xử lý phải hỗ trợ đúng kiểu được chuẩn cho phép. Không nên tự động biến một chuỗi số thành Number hoặc ngược lại khi kiểm tra claim.
+`exp`, `nbf`, and `iat` use **NumericDate**, meaning seconds since the Unix epoch; do not assume milliseconds. `aud` can be a single string or an array of strings, so the processor must support the exact types allowed by the standard. Do not automatically convert a numeric string into a Number or vice versa when validating claims.
 
-**Header không phải nơi chứa claim nghiệp vụ**, còn payload không phải nơi khai báo chính sách mật mã. Tách biệt hai phần giúp hệ thống đọc đúng dữ liệu và áp dụng đúng quy trình bảo vệ.
+**The header is not the place for business claims**, and the payload is not the place to declare cryptographic policy. Separating the two parts helps systems read data accurately and apply the proper protection flow.
 
-## 3. JSON được biểu diễn như thế nào?
+## 3. How Is JSON Represented?
 
-JSON là định dạng văn bản có cú pháp xác định. Một JSON object gồm các cặp **tên thuộc tính – giá trị**; tên thuộc tính luôn là chuỗi đặt trong dấu ngoặc kép.
+JSON is a text format with well-defined syntax. A JSON object consists of **property name – value** pairs; property names are always strings enclosed in double quotes.
 
-Các kiểu giá trị JSON hợp lệ:
+Valid JSON value types:
 
 - **String:** `"customer-42"`
 - **Number:** `1893456300`
-- **Boolean:** `true` hoặc `false`
+- **Boolean:** `true` or `false`
 - **Null:** `null`
 - **Object:** `{ "region": "apac" }`
 - **Array:** `["orders-api", "profile-api"]`
 
-Ví dụ một JWT Claims Set hợp lệ:
+Example of a valid JWT Claims Set:
 
 ~~~json
 {
@@ -117,39 +117,39 @@ Ví dụ một JWT Claims Set hợp lệ:
 }
 ~~~
 
-JSON không cho phép comment, dấu phẩy thừa ở cuối danh sách, tên thuộc tính không có dấu ngoặc kép hoặc các giá trị như `NaN` và `Infinity`. Ví dụ sau **không phải JSON hợp lệ**:
+JSON does not allow comments, trailing commas at the end of lists, unquoted property names, or values like `NaN` and `Infinity`. The following example is **not valid JSON**:
 
 ~~~text
 {
-  sub: 'customer-42', // thiếu dấu ngoặc kép và có comment
+  sub: 'customer-42', // missing double quotes and has a comment
   "active": true,
 }
 ~~~
 
-Một số điểm cần chú ý khi dữ liệu JSON được dùng làm JWT:
+Important points when JSON data is used as a JWT:
 
-- Tên claim là chuỗi và cần được xử lý nhất quán; `sub`, `Sub` và `SUB` là ba tên khác nhau.
-- Giá trị claim có kiểu dữ liệu. `exp: 1893456300` là Number, còn `exp: "1893456300"` là String và không tương đương.
-- JSON cho phép khoảng trắng và xuống dòng ở những vị trí cú pháp cho phép. Chúng không làm thay đổi ý nghĩa JSON, nhưng có thể làm thay đổi byte được ký.
-- Không nên dùng Number cho mã định danh cần giữ chính xác tuyệt đối nếu giá trị có thể vượt giới hạn số nguyên an toàn của môi trường xử lý. Dùng String cho ID lớn thường rõ ràng và tương thích hơn.
+- Claim names are strings and must be processed consistently; `sub`, `Sub`, and `SUB` are three distinct names.
+- Claim values have data types. `exp: 1893456300` is a Number, whereas `exp: "1893456300"` is a String and is not equivalent.
+- JSON permits whitespace and newlines at syntactically allowed positions. They do not change JSON meaning, but they can change the signed bytes.
+- Avoid using Number for identifiers requiring exact precision if values may exceed the safe integer limit of the processing environment. Using String for large IDs is generally clearer and more compatible.
 
-Đặc tả JWT yêu cầu JWT Claims Set là một JSON object. Một mảng JSON ở cấp cao nhất không thay thế được Claims Set object theo quy tắc này.
+The JWT specification requires the JWT Claims Set to be a JSON object. A top-level JSON array cannot substitute for a Claims Set object under this rule.
 
-## 4. UTF-8 chuyển JSON text thành byte
+## 4. UTF-8 Converts JSON Text to Bytes
 
-Máy tính truyền và xử lý dữ liệu dưới dạng byte. Vì JSON là văn bản, hai bên phải thống nhất cách chuyển ký tự thành byte. JWT sử dụng **UTF-8** cho JSON header và JWT Claims Set.
+Computers transmit and process data as bytes. Because JSON is text, both parties must agree on how to convert characters into bytes. JWT uses **UTF-8** for JSON headers and JWT Claims Sets.
 
-UTF-8 mã hóa một điểm mã Unicode thành từ một đến bốn byte. Ký tự ASCII thông thường dùng một byte; nhiều ký tự tiếng Việt có dấu cần nhiều byte.
+UTF-8 encodes a Unicode code point into one to four bytes. Standard ASCII characters use one byte; many accented Vietnamese characters require multiple bytes.
 
-Ví dụ, ký tự `ế` có điểm mã Unicode **U+1EBF** và biểu diễn UTF-8 là:
+For example, the character `ế` has Unicode code point **U+1EBF** and UTF-8 representation:
 
 ~~~text
-Ký tự:       ế
+Character:   ế
 Code point:  U+1EBF
 UTF-8 bytes: E1 BA BF
 ~~~
 
-Một JSON text có thể chứa ký tự `ế` trực tiếp:
+A JSON text can contain the character `ế` directly:
 
 ~~~json
 {
@@ -157,7 +157,7 @@ Một JSON text có thể chứa ký tự `ế` trực tiếp:
 }
 ~~~
 
-Khi encode UTF-8, ký tự này được chuyển thành các byte tương ứng. Bộ xử lý JSON có thể biểu diễn cùng ký tự bằng escape Unicode:
+When UTF-8 encoded, this character is converted to the corresponding bytes. A JSON processor may also represent the same character using a Unicode escape:
 
 ~~~json
 {
@@ -165,35 +165,35 @@ Khi encode UTF-8, ký tự này được chuyển thành các byte tương ứng
 }
 ~~~
 
-Hai biểu diễn trên có thể tạo ra cùng một giá trị chuỗi sau khi parse JSON, nhưng **byte JSON ban đầu khác nhau**: cách thứ nhất chứa byte UTF-8 của ký tự `ế`, còn cách thứ hai chứa các ký tự ASCII của chuỗi escape `\u1ebf`.
+Both representations can produce the same string value after JSON parsing, but **the original JSON bytes differ**: the first contains the UTF-8 bytes of the character `ế`, while the second contains the ASCII characters of the escape sequence `\u1ebf`.
 
-Đây là khác biệt quan trọng trong JWT: chữ ký bảo vệ byte theo đúng cách chúng được đưa vào signing input. Hai JSON tương đương về ý nghĩa không tự động có cùng chữ ký.
+This is a critical distinction in JWT: the signature protects the bytes exactly as they are fed into the signing input. Two semantically equivalent JSONs do not automatically share the same signature.
 
-### Một số quy tắc về UTF-8 và Unicode
+### Rules Regarding UTF-8 and Unicode
 
-- Dùng UTF-8 để chuyển JSON text thành byte trước khi thực hiện bước Base64url hoặc mã hóa.
-- Không tự ý chuyển dữ liệu JSON sang UTF-16/UTF-32 trước khi tạo token.
-- Không thêm byte BOM vào JSON được tạo để trao đổi; BOM không phải thành phần cần thiết của JSON JWT.
-- Từ chối chuỗi byte UTF-8 không hợp lệ thay vì tự thay thế byte lỗi bằng ký tự khác rồi tiếp tục xác minh.
-- Ký tự ngoài BMP, chẳng hạn nhiều emoji, có thể xuất hiện trực tiếp dưới dạng UTF-8 bốn byte hoặc được biểu diễn bằng cặp escape surrogate trong JSON. Hai cách viết có thể cho cùng giá trị Unicode nhưng khác byte JSON.
-- Unicode có thể có nhiều chuỗi code point nhìn gần như giống nhau, ví dụ ký tự dựng sẵn và ký tự gốc kết hợp dấu. JWT không tự động chuẩn hóa NFC/NFD. Nếu ứng dụng cần chuẩn hóa định danh, phải quy định rõ tại biên dữ liệu của ứng dụng và không biến đổi byte token trước khi xác minh.
+- Use UTF-8 to convert JSON text to bytes prior to Base64url encoding or encryption.
+- Do not arbitrarily convert JSON data to UTF-16/UTF-32 before generating a token.
+- Do not add a BOM byte to JSON generated for exchange; BOM is not a required component of JWT JSON.
+- Reject invalid UTF-8 byte sequences rather than replacing malformed bytes with a replacement character and continuing verification.
+- Characters outside the BMP, such as many emojis, can appear directly as four-byte UTF-8 or be represented by a surrogate escape pair in JSON. Both writings can yield the same Unicode value but different JSON bytes.
+- Unicode can have multiple code point sequences that look nearly identical, such as precomposed characters versus base characters with combining marks. JWT does not automatically perform NFC/NFD normalization. If an application needs identifier normalization, it must define it clearly at the application data boundary and not transform token bytes prior to verification.
 
-**Độ dài ký tự không bằng độ dài byte.** Một chuỗi có 10 ký tự có thể chiếm hơn 10 byte UTF-8. Khi kiểm tra giới hạn kích thước token hoặc payload, cần tính trên byte thực tế và đặt giới hạn phù hợp.
+**Character length does not equal byte length.** A 10-character string can take more than 10 UTF-8 bytes. When checking token or payload size limits, calculate using actual bytes and set appropriate bounds.
 
-## 5. Escape trong JSON và ảnh hưởng đến byte
+## 5. JSON Escaping and Its Impact on Bytes
 
-JSON dùng dấu ngoặc kép để bao chuỗi. Những ký tự có ý nghĩa cú pháp hoặc ký tự điều khiển cần được escape.
+JSON uses double quotes to enclose strings. Characters with syntactic significance or control characters must be escaped.
 
-| Ký tự/nhóm ký tự | Cách biểu diễn trong JSON |
+| Character / group | Representation in JSON |
 | --- | --- |
-| Dấu ngoặc kép `"` | `\"` |
-| Dấu gạch chéo ngược `\` | `\\` |
-| Xuống dòng | `\n` |
+| Double quote `"` | `\"` |
+| Backslash `\` | `\\` |
+| Newline | `\n` |
 | Tab | `\t` |
-| Ký tự điều khiển | Có thể dùng dạng `\u00XX` |
-| Ký tự Unicode | Có thể viết trực tiếp bằng UTF-8 hoặc dùng `\uXXXX` phù hợp |
+| Control characters | Can use `\u00XX` form |
+| Unicode characters | Can be written directly in UTF-8 or using appropriate `\uXXXX` |
 
-Ví dụ hai chuỗi JSON sau có thể được parse thành cùng một giá trị:
+For example, the following two JSON strings can be parsed into the same value:
 
 ~~~json
 {"message":"Dòng một\nDòng hai"}
@@ -203,21 +203,21 @@ Ví dụ hai chuỗi JSON sau có thể được parse thành cùng một giá t
 {"message":"Dòng một\u000aDòng hai"}
 ~~~
 
-Trong JSON đầu, đoạn xuống dòng được biểu diễn bằng hai ký tự escape `\` và `n`; trong JSON sau, nó được biểu diễn bằng chuỗi escape Unicode. Sau khi parse, giá trị chuỗi có thể giống nhau, nhưng các byte JSON đầu vào khác nhau.
+In the first JSON, the newline is represented by two escape characters `\` and `n`; in the second JSON, it is represented by a Unicode escape sequence. After parsing, the string value may be identical, but the input JSON bytes differ.
 
-Các khác biệt khác cũng có thể làm thay đổi byte:
+Other differences can also change bytes:
 
-- Khoảng trắng sau dấu `:` hoặc `,`.
-- Thứ tự thuộc tính trong object.
-- Ký tự Unicode trực tiếp so với escape Unicode.
-- Cách viết escape chữ số hex hoa/thường.
-- Cách biểu diễn một giá trị số, ví dụ `1`, `1.0` hoặc `1e0`.
+- Whitespace after `:` or `,`.
+- Property order within the object.
+- Direct Unicode characters versus Unicode escapes.
+- Uppercase/lowercase hex digits in escapes.
+- Representation of a numeric value, such as `1`, `1.0`, or `1e0`.
 
-JSON object về mặt dữ liệu không phụ thuộc thứ tự thuộc tính. Tuy nhiên, quy trình ký JWS không ký một object trừu tượng; nó ký **chuỗi byte đã mã hóa** theo định dạng JWS. Vì vậy, thay đổi cách serialize có thể làm chữ ký thay đổi dù dữ liệu sau parse có cùng ý nghĩa.
+A JSON object in terms of data does not depend on property order. However, the JWS signing process does not sign an abstract object; it signs **the encoded byte sequence** per the JWS format. Therefore, changing how serialization is done can change the signature even if the parsed data has the same meaning.
 
-## 6. Từ JSON/UTF-8 đến Base64url trong JWS
+## 6. From JSON/UTF-8 to Base64url in JWS
 
-Với JWT được bảo vệ bằng **JWS Compact**, protected header và JWT Claims Set được chuyển thành UTF-8 bytes, sau đó Base64url riêng từng phần.
+For a JWT protected with **JWS Compact**, the protected header and JWT Claims Set are converted into UTF-8 bytes and then Base64url-encoded individually.
 
 ~~~text
 headerBytes  = UTF8(JSON(header))
@@ -232,7 +232,7 @@ signature    = SIGN(signingInput, signingKey, algorithm)
 token = headerPart + "." + payloadPart + "." + BASE64URL(signature)
 ~~~
 
-Ví dụ về nội dung trước khi encode:
+Example content before encoding:
 
 ~~~json
 Header:
@@ -251,39 +251,39 @@ Payload:
 }
 ~~~
 
-Quy trình tạo token:
+Token creation flow:
 
-1. Tạo JSON header và claims hợp lệ.
-2. Serialize mỗi object thành JSON text.
-3. Encode từng JSON text thành UTF-8 bytes.
-4. Base64url bytes của header và payload, bỏ padding `=` theo quy tắc Compact Serialization.
-5. Ghép `headerPart.payloadPart` để tạo **signing input**.
-6. Tạo signature trên đúng signing input bằng thuật toán và khóa được phép.
-7. Base64url signature bytes rồi ghép thành chuỗi ba phần.
+1. Construct valid header and claims JSON.
+2. Serialize each object to JSON text.
+3. Encode each JSON text into UTF-8 bytes.
+4. Base64url-encode header and payload bytes, omitting `=` padding per Compact Serialization rules.
+5. Join `headerPart.payloadPart` to form the **signing input**.
+6. Generate the signature over the exact signing input using an allowed algorithm and key.
+7. Base64url-encode the signature bytes and assemble the three-part string.
 
-### Vì sao phải giữ nguyên hai phần đầu?
+### Why Must the First Two Parts Be Preserved Verbatim?
 
-Khi xác minh JWS, bên nhận phải dùng nguyên văn `headerPart` và `payloadPart` nhận được để tái tạo signing input:
+When verifying a JWS, the recipient must use the exact received `headerPart` and `payloadPart` to reconstruct the signing input:
 
 ~~~text
 signingInput = ASCII(receivedHeaderPart + "." + receivedPayloadPart)
 ~~~
 
-Không được làm theo quy trình sau trước khi xác minh:
+Do not follow this flow before verifying:
 
 1. Decode Base64url.
 2. Parse JSON.
-3. Sắp xếp lại các thuộc tính hoặc đổi khoảng trắng.
-4. Serialize JSON thành chuỗi mới.
-5. Encode lại Base64url rồi xác minh chữ ký.
+3. Reorder properties or change whitespace.
+4. Re-serialize JSON into a new string.
+5. Re-encode Base64url and then verify the signature.
 
-Cách làm này thay đổi byte đầu vào. Dù JSON mới có thể mang cùng giá trị, signature ban đầu được tạo trên byte cũ và phép xác minh có thể thất bại. Một bên xác minh đúng phải kiểm tra chữ ký trên **chuỗi Compact nguyên bản**.
+That approach alters the input bytes. Although the new JSON may carry the same values, the original signature was generated over the old bytes and verification may fail. A proper verifier must check the signature over **the original Compact string**.
 
-**Base64url khác Base64 thông thường:** ký tự `+` được thay bằng `-`, `/` được thay bằng `_`, và phần đệm `=` được bỏ trong Compact Serialization. Base64url là biểu diễn byte, không phải một lớp bảo vệ bí mật.
+**Base64url differs from standard Base64:** `+` is replaced with `-`, `/` is replaced with `_`, and `=` padding is omitted in Compact Serialization. Base64url is a byte representation, not a confidentiality protection layer.
 
-## 7. JSON/UTF-8 trong JWT dạng JWE
+## 7. JSON/UTF-8 in a JWE JWT
 
-Với **JWE Compact**, protected header vẫn là JSON được encode UTF-8 rồi Base64url để tạo phần đầu tiên. Nội dung JWT Claims Set được serialize thành JSON text và chuyển thành UTF-8 bytes trước khi đưa vào thuật toán mã hóa nội dung.
+With **JWE Compact**, the protected header is still JSON UTF-8 encoded and then Base64url-encoded to form the first part. The JWT Claims Set content is serialized to JSON text and converted into UTF-8 bytes before being passed into the content encryption algorithm.
 
 ~~~text
 headerBytes = UTF8(JSON(protectedHeader))
@@ -305,38 +305,38 @@ token = headerPart
       + "." + BASE64URL(tag)
 ~~~
 
-Trong JWE, phần ciphertext là kết quả mã hóa của plaintext bytes. **Không thể lấy ciphertext, Base64url decode rồi đọc trực tiếp JSON**; cần khôi phục CEK và hoàn thành kiểm tra xác thực mật mã trước. Chỉ sau khi giải mã thành công mới decode plaintext bytes thành UTF-8 và parse JSON claims.
+In JWE, the ciphertext part is the encrypted result of `plaintextBytes`. **You cannot take the ciphertext, Base64url-decode it, and read JSON directly**; you must recover the CEK and complete the cryptographic authentication check first. Only after decryption succeeds should you UTF-8 decode the plaintext bytes and parse the JSON claims.
 
-Quy trình đọc payload JWE:
+Flow for reading a JWE payload:
 
-1. Kiểm tra cấu trúc và chính sách thuật toán của token.
-2. Khôi phục CEK bằng cơ chế quản lý khóa đã cấu hình.
-3. Xác thực và giải mã JWE bằng đúng IV, ciphertext, tag và AAD.
-4. Nếu xác thực thất bại, từ chối và không sử dụng plaintext.
-5. Nếu thành công, kiểm tra byte plaintext là UTF-8 hợp lệ.
-6. Parse JSON thành JWT Claims Set rồi kiểm tra claim và quyền theo chính sách.
+1. Check the token's structure and algorithm policy.
+2. Recover the CEK using the configured key management mechanism.
+3. Authenticate and decrypt the JWE using the exact IV, ciphertext, tag, and AAD.
+4. If authentication fails, reject and do not use the plaintext.
+5. If successful, verify the plaintext bytes are valid UTF-8.
+6. Parse the JSON into a JWT Claims Set and then check claims and permissions per policy.
 
-Protected Header của JWE vẫn đọc được sau khi Base64url decode. Vì thế, không đưa thông tin bí mật vào header. Dữ liệu claim cần giữ kín thuộc về plaintext được mã hóa.
+The JWE Protected Header remains readable after Base64url decoding. Therefore, do not put secrets into the header. Claim data needing confidentiality belongs in the encrypted plaintext.
 
-## 8. Những khác biệt JSON có thể làm thay đổi chữ ký
+## 8. JSON Differences That Can Alter the Signature
 
-Bảng dưới đây cho thấy các JSON có thể biểu diễn cùng dữ liệu nhưng không nhất thiết có cùng byte:
+The table below shows JSONs that can represent the same data but do not necessarily share the same bytes:
 
-| Trường hợp | JSON A | JSON B | Byte có thể khác? |
+| Case | JSON A | JSON B | Can bytes differ? |
 | --- | --- | --- | --- |
-| Khoảng trắng | `{"sub":"u1"}` | `{ "sub" : "u1" }` | Có |
-| Thứ tự thuộc tính | `{"sub":"u1","role":"reader"}` | `{"role":"reader","sub":"u1"}` | Có |
-| Escape Unicode | `{"name":"ế"}` | `{"name":"\u1ebf"}` | Có |
-| Cách viết số | `{"score":1}` | `{"score":1.0}` | Có |
-| Escape ký tự điều khiển | `{"v":"\n"}` | `{"v":"\u000a"}` | Có |
+| Whitespace | `{"sub":"u1"}` | `{ "sub" : "u1" }` | Yes |
+| Property order | `{"sub":"u1","role":"reader"}` | `{"role":"reader","sub":"u1"}` | Yes |
+| Unicode escape | `{"name":"ế"}` | `{"name":"\u1ebf"}` | Yes |
+| Number formatting | `{"score":1}` | `{"score":1.0}` | Yes |
+| Control character escape | `{"v":"\n"}` | `{"v":"\u000a"}` | Yes |
 
-Do đó, hai hệ thống không nên tự đặt giả định rằng serialize một JSON object sẽ luôn tạo cùng một chuỗi byte trên mọi thư viện hoặc nền tảng.
+Therefore, two systems must not assume that serializing a JSON object will always produce the exact same byte sequence across all libraries or platforms.
 
-JWT/JWS thông thường không yêu cầu **JSON Canonicalization Scheme (JCS)** trước khi ký. Nếu một giao thức riêng yêu cầu canonicalization, cả bên phát hành và bên xác minh phải tuân thủ chính xác cùng một quy tắc đã được thỏa thuận. Không tự ý canonicalize token nhận được rồi mới xác minh JWS.
+Standard JWT/JWS does not require **JSON Canonicalization Scheme (JCS)** prior to signing. If a specific protocol requires canonicalization, both the issuer and the verifier must follow the exact same agreed-upon rule. Do not arbitrarily canonicalize a received token before verifying JWS.
 
-### Tên thuộc tính trùng lặp
+### Duplicate Property Names
 
-JSON có thể được một số bộ phân tích xử lý khác nhau khi object chứa hai thuộc tính cùng tên. Ví dụ:
+JSON can be handled differently by various parsers when an object contains two properties with the same name. Example:
 
 ~~~json
 {
@@ -345,25 +345,25 @@ JSON có thể được một số bộ phân tích xử lý khác nhau khi obje
 }
 ~~~
 
-Điều này dễ tạo ra cách hiểu không thống nhất giữa các hệ thống. JWT quy định cách xử lý claim name trùng lặp, nhưng ứng dụng an toàn nên **từ chối JSON có tên claim trùng lặp** để tránh khác biệt giữa parser, log, bộ xác minh và logic phân quyền. Các tên tham số trong JOSE header cũng cần tuân thủ quy tắc duy nhất của đặc tả tương ứng.
+This easily causes inconsistent interpretations across systems. JWT specifies how to handle duplicate claim names, but a secure application should **reject JSON with duplicate claim names** to prevent discrepancies among parsers, logs, verifiers, and authorization logic. Parameter names in the JOSE header must also follow the uniqueness rules of the corresponding specification.
 
-## 9. Lỗi thường gặp khi xử lý JSON và UTF-8
+## 9. Common Mistakes When Handling JSON and UTF-8
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Encode UTF-16 thay vì UTF-8 | Byte không đúng định dạng JWT yêu cầu, token không tương thích | Encode JSON bằng UTF-8 |
-| Parse rồi serialize lại trước khi xác minh JWS | Thay đổi byte signing input, chữ ký có thể không khớp | Xác minh trên hai phần Compact nguyên bản |
-| Xem Base64url là mã hóa bí mật | Để lộ claim trong payload JWS | Không đặt bí mật vào JWS payload; dùng JWE khi cần tính bí mật |
-| Thay thế byte UTF-8 lỗi bằng ký tự thay thế | Nội dung được parse khác dữ liệu ban đầu | Từ chối dữ liệu UTF-8 không hợp lệ |
-| Dùng sai kiểu claim | Kiểm tra `exp`, `aud` hoặc quyền không chính xác | Kiểm tra kiểu và giá trị theo đặc tả |
-| Tin vào claim trước khi xác minh | Kẻ tấn công có thể sửa payload để tác động đến logic | Chỉ sử dụng claim sau khi hoàn tất xác minh và kiểm tra chính sách |
-| Không giới hạn kích thước hoặc độ sâu JSON | Có thể tiêu tốn CPU/bộ nhớ khi parse | Đặt giới hạn kích thước, độ sâu và số phần tử |
-| Chuẩn hóa Unicode hoặc đổi nội dung token trước khi xác minh | Thay đổi byte đã được ký hoặc tạo khác biệt định danh | Giữ nguyên token khi xác minh; quy định chuẩn hóa ở tầng ứng dụng |
-| Cho phép tên claim trùng lặp không nhất quán | Các thành phần có thể hiểu cùng token theo cách khác nhau | Từ chối tên trùng lặp hoặc áp dụng chính sách parser thống nhất |
+| Encoding as UTF-16 instead of UTF-8 | Bytes do not match the format required by JWT, causing incompatible tokens | Encode JSON using UTF-8 |
+| Parsing then re-serializing before JWS verification | Alters signing input bytes, causing signature mismatch | Verify against the original two Compact parts |
+| Treating Base64url as secret encryption | Exposes claims in JWS payloads | Do not put secrets in JWS payloads; use JWE when confidentiality is required |
+| Replacing invalid UTF-8 bytes with a replacement character | Parsed content differs from original data | Reject invalid UTF-8 data |
+| Using wrong claim data types | Checks on `exp`, `aud`, or permissions become inaccurate | Validate types and values per the specification |
+| Trusting claims prior to verification | Attackers can alter the payload to influence logic | Only use claims after completing verification and policy checks |
+| Not bounding JSON size or depth | Can exhaust CPU/memory during parsing | Enforce size, depth, and element-count limits |
+| Normalizing Unicode or modifying token content before verification | Alters signed bytes or introduces identifier discrepancies | Keep token intact during verification; define normalization at the application layer |
+| Inconsistently allowing duplicate claim names | Components may interpret the same token differently | Reject duplicate names or enforce a uniform parser policy |
 
-## 10. Ví dụ luồng xử lý end-to-end
+## 10. End-to-End Processing Flow Example
 
-Một dịch vụ phát hành token cho khách hàng tên **Trần Thị Ánh**. Dịch vụ tạo claims:
+A service issues a token for a customer named **Trần Thị Ánh**. The service constructs the claims:
 
 ~~~json
 {
@@ -377,52 +377,52 @@ Một dịch vụ phát hành token cho khách hàng tên **Trần Thị Ánh**.
 }
 ~~~
 
-Luồng phát hành và tiếp nhận:
+Issuance and receipt flow:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo Claims Set JSON"] --> B["Serialize thành JSON text"]
+    A["Construct Claims Set JSON"] --> B["Serialize to JSON text"]
     B --> C["Encode UTF-8 bytes"]
-    C --> D["Base64url payload (JWS) hoặc mã hóa plaintext (JWE)"]
-    H["Tạo Header JSON"] --> I["Serialize JSON"]
+    C --> D["Base64url payload (JWS) or encrypt plaintext (JWE)"]
+    H["Construct Header JSON"] --> I["Serialize JSON"]
     I --> J["Encode UTF-8 bytes"]
     J --> K["Base64url protected header"]
-    K --> L["Tạo signing input / AAD"]
-    D --> M["Tạo JWS signature hoặc JWE authentication tag"]
+    K --> L["Build signing input / AAD"]
+    D --> M["Create JWS signature or JWE authentication tag"]
     L --> M
-    M --> N["Ghép JWT Compact"]
-    N --> O["Bên nhận kiểm tra cấu trúc và xác minh mật mã"]
-    O --> P["Parse JSON/UTF-8 và kiểm tra claim"]
-    P --> Q["Áp dụng chính sách truy cập"]
+    M --> N["Assemble Compact JWT"]
+    N --> O["Recipient checks structure and performs cryptographic verification"]
+    O --> P["Parse JSON/UTF-8 and validate claims"]
+    P --> Q["Apply access policy"]
 ~~~
 
-Bên nhận cần tuân thủ thứ tự xử lý phù hợp với loại token:
+The recipient must follow the processing order appropriate for the token type:
 
-- Với **JWS**, xác minh signature trên chuỗi phần đầu và payload nguyên bản trước khi tin cậy claims. Sau đó parse payload JSON và kiểm tra `iss`, `aud`, `exp`, `nbf` cùng quyền.
-- Với **JWE**, xác thực và giải mã thành công trước; sau đó xác nhận plaintext là UTF-8 hợp lệ, parse claims và kiểm tra chính sách. Nếu payload là JWT lồng nhau, tiếp tục xác minh lớp JWT bên trong theo quy tắc của giao thức.
+- For **JWS**, verify the signature over the original header and payload strings before trusting claims. Then parse the payload JSON and check `iss`, `aud`, `exp`, `nbf`, and permissions.
+- For **JWE**, authenticate and decrypt successfully first; then confirm the plaintext is valid UTF-8, parse claims, and check policy. If the payload is a nested JWT, continue verifying the inner JWT layer according to protocol rules.
 
-Trong cả hai trường hợp, dữ liệu JSON đã parse vẫn là dữ liệu đầu vào cần kiểm tra: sự hiện diện của claim, kiểu dữ liệu, độ dài chuỗi, miền giá trị và quyền phải phù hợp với chính sách của ứng dụng.
+In both cases, the parsed JSON data remains input that must be validated: claim presence, data types, string lengths, value ranges, and permissions must conform to application policy.
 
-## 11. Checklist khi xây dựng và xử lý JWT
+## 11. Checklist for Building and Processing JWTs
 
-- Header và JWT Claims Set được biểu diễn thành JSON object hợp lệ.
-- JSON text được encode thành UTF-8 bytes đúng quy tắc.
-- Không thêm BOM hoặc tự thay đổi byte trước khi xác minh.
-- Dùng Base64url đúng quy tắc Compact Serialization; không nhầm với Base64 thông thường.
-- Giữ nguyên các phần token gốc để xác minh JWS.
-- Với JWE, chỉ parse plaintext sau khi xác thực và giải mã thành công.
-- Kiểm tra kiểu dữ liệu claim, đặc biệt là NumericDate, `aud` và các claim ứng dụng.
-- Từ chối JSON lỗi, UTF-8 lỗi, dữ liệu vượt giới hạn và các trường hợp tên thuộc tính trùng lặp không được chấp nhận.
-- Không tin claim, header hoặc metadata chỉ vì đã decode Base64url.
-- Không đưa bí mật vào JWS payload hoặc JOSE header; chọn JWE nếu cần mã hóa nội dung.
-- Định nghĩa cách xử lý Unicode/chuẩn hóa định danh ở tầng ứng dụng, không biến đổi token trước bước xác minh.
+- Header and JWT Claims Set are represented as valid JSON objects.
+- JSON text is properly encoded into UTF-8 bytes.
+- No BOM is added and no bytes are altered prior to verification.
+- Base64url follows Compact Serialization rules; do not confuse with standard Base64.
+- Preserve original token parts for JWS verification.
+- For JWE, only parse plaintext after successful authentication and decryption.
+- Validate claim data types, especially NumericDate, `aud`, and application claims.
+- Reject malformed JSON, invalid UTF-8, out-of-bounds data, and unacceptable duplicate property names.
+- Do not trust claims, headers, or metadata merely because Base64url decoding succeeded.
+- Do not place secrets in JWS payloads or JOSE headers; choose JWE when content encryption is required.
+- Define Unicode handling/identifier normalization at the application layer; do not transform the token prior to verification.
 
-**Ghi nhớ:** JSON xác định cấu trúc của header và claims; UTF-8 chuyển JSON text thành byte; Base64url tạo các phân đoạn Compact dễ truyền. JWS xác minh trên byte được biểu diễn trong signing input, còn JWE mã hóa byte plaintext và xác thực dữ liệu liên quan. Vì vậy, phải giữ nguyên token trong bước xác minh và chỉ sử dụng claims sau khi hoàn tất các kiểm tra mật mã, kiểu dữ liệu và chính sách.
+**Key takeaway:** JSON defines the structure of headers and claims; UTF-8 converts JSON text into bytes; Base64url creates Compact segments easy to transmit. JWS verifies over the bytes represented in the signing input, while JWE encrypts plaintext bytes and authenticates associated data. Therefore, the token must remain unaltered during verification, and claims should only be used after completing cryptographic, data-type, and policy checks.
 
-### Tài liệu chuẩn để tra cứu
+### Standard References for Further Reading
 
-- **RFC 7519 — JSON Web Token (JWT):** cấu trúc JWT Claims Set, registered claims và yêu cầu UTF-8.
-- **RFC 7515 — JSON Web Signature (JWS):** cách biểu diễn protected header, payload và signing input.
-- **RFC 7516 — JSON Web Encryption (JWE):** protected header, AAD và quy trình mã hóa/giải mã.
-- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** cú pháp JSON, Unicode và UTF-8.
-- **RFC 8725 — JSON Web Token Best Current Practices:** xử lý JWT an toàn, xác minh đúng ngữ cảnh và tránh cách hiểu không nhất quán.
+- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set structure, registered claims, and UTF-8 requirements.
+- **RFC 7515 — JSON Web Signature (JWS):** representation of protected header, payload, and signing input.
+- **RFC 7516 — JSON Web Encryption (JWE):** protected header, AAD, and encryption/decryption procedures.
+- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** JSON syntax, Unicode, and UTF-8.
+- **RFC 8725 — JSON Web Token Best Current Practices:** secure JWT handling, context-aware verification, and avoiding inconsistent interpretations.

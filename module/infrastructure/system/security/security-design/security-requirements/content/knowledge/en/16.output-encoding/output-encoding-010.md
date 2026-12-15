@@ -1,261 +1,261 @@
 # Reflected XSS
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Reflected Cross-Site Scripting, thường gọi là reflected XSS, xảy ra khi dữ liệu do một request cung cấp được đưa trở lại đầu ra mà trình duyệt diễn giải thành nội dung có khả năng thực thi trong ngữ cảnh của ứng dụng. Dữ liệu thường xuất hiện trong cùng một lượt xử lý request và response, thay vì cần được lưu thành nội dung bền vững trước khi người khác xem.
+Reflected Cross-Site Scripting, commonly called reflected XSS, occurs when data supplied by a request is returned in output that the browser interprets as executable content within the application's context. The data typically appears within the same request–response cycle rather than needing persistent storage before another user views it.
 
-Một ví dụ điển hình là trang tìm kiếm hiển thị lại từ khóa. Nếu ứng dụng ghép trực tiếp từ khóa vào HTML, người gửi có thể điều khiển không chỉ văn bản được hiển thị mà còn một phần cấu trúc hoặc mã của trang.
+A classic example is a search page displaying the search keyword back. If the application concatenates the keyword directly into HTML, the sender can control not only displayed text but also part of the page's structure or code.
 
-Trong module yêu cầu bảo mật, mục tiêu không dừng ở việc nhận biết một chuỗi đầu vào nguy hiểm. Cần chuyển rủi ro thành các yêu cầu cụ thể: nguồn dữ liệu nào có thể bị điều khiển, đầu ra nào tiếp nhận dữ liệu, ngữ cảnh phân tích là gì, thành phần nào chịu trách nhiệm bảo vệ và bằng chứng nào chứng minh yêu cầu đã được đáp ứng.
+In the security requirements module, the goal does not stop at recognizing a dangerous input string. The risk must be translated into concrete requirements: which data sources can be controlled, which outputs receive the data, what the parsing context is, which component is responsible for protection, and what evidence proves the requirement is met.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả đường đi của một đầu vào phản chiếu từ request đến trình duyệt của người xem.
-- Phân biệt reflected XSS với việc chỉ hiển thị lại dữ liệu hoặc chỉ tạo thêm markup.
-- Xác định các điểm phản chiếu thường bị bỏ sót như trang lỗi và màn hình quản trị.
-- Đặc tả yêu cầu encoding theo ngữ cảnh, lựa chọn text sink và kiểm soát đường render HTML.
-- Thiết kế tiêu chí nghiệm thu cho cả render phía máy chủ và cập nhật DOM phía trình duyệt.
+- Describe the path of a reflected input from request to the viewer's browser.
+- Distinguish reflected XSS from merely echoing data or merely creating extra markup.
+- Identify commonly overlooked reflection points such as error pages and admin screens.
+- Specify contextual encoding requirements, text sink selection, and HTML render path controls.
+- Design acceptance criteria for both server-side rendering and client-side DOM updates.
 
-Phạm vi bài là ứng dụng web có đầu ra được trình duyệt diễn giải. Các mẫu dữ liệu kiểm chứng trong bài chỉ dùng cho môi trường kiểm thử được phép; chúng sử dụng dấu đánh dấu cục bộ, không thu thập hoặc gửi dữ liệu của người dùng.
+The scope of this lesson is web applications with browser-interpreted outputs. Verification data samples in this lesson are strictly for authorized test environments; they use local markers and do not collect or exfiltrate user data.
 
-## 2. Từ một tính năng bình thường đến ranh giới bảo mật
+## 2. From an ordinary feature to a security boundary
 
-### 2.1. Chức năng tìm kiếm
+### 2.1. Search feature
 
-Giả sử một nền tảng quản lý yêu cầu bảo mật có đường dẫn:
-
-```text
-GET /requirements/search?q=phân quyền
-```
-
-Trang kết quả hiển thị:
+Suppose a security requirements management platform has the route:
 
 ```text
-Kết quả tìm kiếm cho: phân quyền
+GET /requirements/search?q=authorization
 ```
 
-Việc hiển thị lại từ khóa giúp người dùng hiểu kết quả đang xem. Đây là hành vi hợp lệ và không cần bị loại bỏ để phòng chống XSS.
+The results page displays:
 
-Rủi ro xuất hiện nếu mã dựng response như sau:
+```text
+Search results for: authorization
+```
+
+Echoing the keyword helps users understand the results they are viewing. This is valid behavior and does not need to be removed to prevent XSS.
+
+Risk arises if code builds the response like this:
 
 ```java
-String html = "<p>Kết quả tìm kiếm cho: " + query + "</p>";
+String html = "<p>Search results for: " + query + "</p>";
 ```
 
-Khi `query` là văn bản thông thường, lỗi khó nhận thấy. Nhưng nếu nó chứa cấu trúc HTML, trình duyệt không có thông tin để phân biệt cấu trúc do ứng dụng viết với cấu trúc đến từ request.
+When `query` is ordinary text, the bug is hard to notice. Yet if it contains HTML structure, the browser has no information to distinguish application-authored structure from request-supplied structure.
 
-### 2.2. Những điều kiện tạo thành reflected XSS
+### 2.2. Conditions forming reflected XSS
 
-Một luồng reflected XSS thường có các yếu tố:
+A reflected XSS flow typically has these elements:
 
-1. Một bên có thể điều khiển dữ liệu của request mà người xem sẽ gửi.
-2. Ứng dụng đưa dữ liệu đó vào đầu ra có thể được trình duyệt diễn giải.
-3. Cách đưa dữ liệu vào đầu ra không giữ được ranh giới giữa dữ liệu và cú pháp thực thi.
-4. Người xem mở hoặc kích hoạt luồng làm trình duyệt xử lý đầu ra đó.
+1. A party can control data in a request that the viewer will send.
+2. The application places that data into browser-interpretable output.
+3. The insertion method fails to preserve the boundary between data and executable syntax.
+4. The viewer opens or triggers the flow, causing the browser to process that output.
 
-Ứng dụng không cần lưu đầu vào vào cơ sở dữ liệu để các điều kiện này xuất hiện. Một trang tìm kiếm, trang lỗi hoặc màn hình xem trước có thể phản chiếu dữ liệu ngay trong response.
+The application does not need to save the input to a database for these conditions to appear. A search page, error page, or preview screen can reflect data immediately in the response.
 
-Một đường dẫn có sẵn dữ liệu đầu vào có thể khiến người xem gửi request chỉ bằng việc mở liên kết. Tuy nhiên, reflected XSS không chỉ giới hạn ở query parameter hoặc phương thức GET. Dữ liệu từ biểu mẫu POST và các nguồn request khác cũng cần được xét theo khả năng điều khiển và khả năng đưa request đến trình duyệt người xem.
+A URL pre-populated with input data can cause the viewer to send a request merely by opening a link. However, reflected XSS is not limited to query parameters or the GET method. Data from POST forms and other request sources must also be evaluated based on controllability and deliverability to the viewer's browser.
 
-### 2.3. Tài sản bị ảnh hưởng
+### 2.3. Affected assets
 
-Mã chạy trong ngữ cảnh của ứng dụng có thể tác động đến nội dung trang và những hành động mà phiên người dùng đang được phép thực hiện. Phạm vi thực tế phụ thuộc quyền của người xem, cấu hình trình duyệt, kiến trúc ứng dụng và các lớp bảo vệ khác.
+Code running in the application's context can affect page content and actions permitted in the user's current session. Actual scope depends on viewer privileges, browser configuration, application architecture, and other defense layers.
 
-Không nên mặc định tác động luôn là đọc cookie. Cookie có thể được cấu hình `HttpOnly`, nhưng mã trong trang vẫn có thể tương tác với DOM hoặc gửi các request cùng nguồn theo quyền của người dùng. Vì vậy, yêu cầu bảo mật cần bảo vệ ranh giới thực thi, thay vì chỉ bảo vệ một thuộc tính cookie.
+Do not assume impact is always reading cookies. Cookies may be configured `HttpOnly`, yet in-page code can still interact with the DOM or send same-origin requests under the user's privileges. Therefore, security requirements must protect the execution boundary rather than protecting only a single cookie attribute.
 
-## 3. Theo dõi nguồn, đường biến đổi và nơi sử dụng
+## 3. Tracing sources, transformations, and usage sites
 
-### 3.1. Nguồn dữ liệu có thể bị điều khiển
+### 3.1. Controllable data sources
 
-Các nguồn cần xem xét gồm:
+Sources to consider include:
 
-| Nguồn | Ví dụ phản chiếu hợp lệ | Điều cần xác định |
+| Source | Legitimate reflection example | What to determine |
 | --- | --- | --- |
-| Query parameter | Từ khóa tìm kiếm, mã thông báo lỗi | Ai có thể tạo giá trị và đưa liên kết tới người xem |
-| Trường biểu mẫu | Dữ liệu nhập lại sau khi validation thất bại | Giá trị có xuất hiện trong nội dung hoặc thuộc tính HTML không |
-| Thành phần đường dẫn | Mã tài nguyên không tồn tại trên trang 404 | Dữ liệu có được hiển thị trong template lỗi không |
-| Header hoặc cookie | Một giá trị được dùng trong trang chẩn đoán | Mức độ điều khiển thực tế và người nào sẽ xem response |
-| Dữ liệu trình duyệt đọc từ URL | Giao diện hiển thị lại bộ lọc hoặc thông báo | Giá trị đi vào text sink hay HTML sink |
+| Query parameters | Search keywords, error message codes | Who can craft the value and deliver the link to viewers |
+| Form fields | Re-populating input after validation failure | Does the value appear in HTML content or attributes |
+| Path components | Missing resource ID on a 404 page | Is the data displayed in the error template |
+| Headers or cookies | A value shown on a diagnostic page | Actual controllability and who views the response |
+| Data read from URL by browser | UI echoing filters or notices | Does the value enter a text sink or an HTML sink |
 
-Không phải mọi header đều có thể được một website khác tùy ý gán trong trình duyệt người xem. Việc đánh giá nguồn phải dựa trên khả năng điều khiển thực tế; không suy ra một kịch bản khai thác hoàn chỉnh chỉ vì giá trị đi qua đối tượng request.
+Not every header can be arbitrarily set by another website in a viewer's browser. Source evaluation must rely on actual controllability; do not infer a full exploit scenario just because a value traverses the request object.
 
-### 3.2. Dữ liệu có thể đi qua nhiều phép biến đổi
+### 3.2. Data may traverse multiple transformations
 
-Một luồng đơn giản có thể là:
+A simple flow might be:
 
 ```text
 Request parameter
-    → giải mã tham số theo giao thức
-    → kiểm tra nghiệp vụ
-    → model của trang
-    → template hoặc mã cập nhật DOM
-    → trình duyệt phân tích đầu ra
+    → decode parameter per protocol
+    → business validation
+    → page model
+    → template or DOM update code
+    → browser parses output
 ```
 
-Các phép xử lý như trim, đổi chữ hoa, giới hạn độ dài hoặc URL decoding không tự tạo bảo đảm an toàn cho HTML. Chúng có thể cần cho nghiệp vụ hoặc giao thức, nhưng chưa trả lời cách chuỗi được đưa vào ngữ cảnh đầu ra.
+Operations such as trimming, uppercasing, length limiting, or URL decoding do not create safety guarantees for HTML. They may be needed for business logic or protocol handling, but they do not address how the string enters the output context.
 
-Ví dụ, một query được giới hạn 200 ký tự vẫn có thể làm thay đổi cấu trúc HTML. Giới hạn độ dài giảm phạm vi đầu vào và chi phí xử lý; nó không phải HTML encoder.
+For instance, a query capped at 200 characters can still alter HTML structure. Length limits reduce input surface and processing cost; they are not an HTML encoder.
 
-### 3.3. Nơi sử dụng quyết định yêu cầu bảo vệ
+### 3.3. Usage site determines protection requirements
 
-Một giá trị `query` có thể xuất hiện nhiều lần trên cùng trang:
+A `query` value may appear multiple times on the same page:
 
 ```html
-<p>Kết quả cho: GIÁ_TRỊ</p>
-<input name="q" value="GIÁ_TRỊ">
-<a href="/requirements/search?q=GIÁ_TRỊ">Tìm lại</a>
+<p>Results for: VALUE</p>
+<input name="q" value="VALUE">
+<a href="/requirements/search?q=VALUE">Search again</a>
 ```
 
-Ba vị trí có yêu cầu khác nhau. Vị trí thứ nhất là văn bản HTML. Vị trí thứ hai là thuộc tính văn bản có dấu nháy. Vị trí thứ ba chứa tham số URL trong thuộc tính HTML.
+The three positions have different requirements. The first is HTML text. The second is a quoted text attribute. The third contains a URL parameter inside an HTML attribute.
 
-Yêu cầu “encode query” không cho biết vị trí nào đã được bảo vệ. Cần lập bản đồ từ mỗi nguồn dữ liệu tới từng nơi sử dụng cụ thể và quy định cơ chế theo ngữ cảnh đó.
+Saying "encode query" fails to specify which positions are protected. Map each data source to every concrete usage site and mandate the mechanism matching that context.
 
-## 4. Phân biệt các hiện tượng dễ nhầm
+## 4. Distinguishing easily confused phenomena
 
-### 4.1. Phản chiếu dữ liệu không đồng nghĩa có lỗ hổng
+### 4.1. Data reflection is not synonymous with vulnerability
 
-Một trang hiển thị nguyên văn:
+A page displaying literally:
 
 ```text
-Bạn đã tìm: <strong>phân quyền</strong>
+You searched for: <strong>authorization</strong>
 ```
 
-trong khi DOM không tạo phần tử `strong` từ giá trị tìm kiếm có thể đang hoạt động đúng. Dữ liệu được phản chiếu nhưng vẫn giữ vai trò văn bản.
+while the DOM creates no `strong` element from the search value may be functioning properly. Data is reflected yet preserves its role as text.
 
-Muốn đánh giá an toàn, phải xem trình duyệt diễn giải dữ liệu thế nào, không chỉ tìm xem response có chứa lại đầu vào hay không.
+To assess safety, inspect how the browser interprets the data, not just whether the response contains the input string again.
 
-### 4.2. HTML injection và XSS có liên quan nhưng không hoàn toàn đồng nhất
+### 4.2. HTML injection and XSS are related but not identical
 
-Nếu đầu vào `<em>kiểm tra</em>` làm xuất hiện một phần tử `em`, có bằng chứng dữ liệu đã trở thành markup ngoài hợp đồng văn bản thuần. Đây là lỗi đáng xử lý.
+If the input `<em>test</em>` spawns an `em` element, there is evidence data became markup outside the plain text contract. This is a bug worth fixing.
 
-Tuy nhiên, chỉ có thêm thẻ `em` chưa tự chứng minh mã JavaScript có thể chạy. Khi báo cáo, cần phân biệt bằng chứng thay đổi cấu trúc HTML với bằng chứng thực thi mã. Cách phân biệt này giúp tránh cả đánh giá quá mức lẫn bỏ sót lỗi hợp đồng đầu ra.
+However, merely adding an `em` tag does not automatically prove JavaScript code can execute. When reporting, distinguish evidence of HTML structural alteration from evidence of code execution. This distinction avoids both overstatement and missing output-contract flaws.
 
-### 4.3. Reflected, stored và DOM-based mô tả những khía cạnh khác nhau
+### 4.3. Reflected, stored, and DOM-based describe different facets
 
-| Khái niệm | Điểm nhận diện | Ví dụ |
+| Concept | Distinguishing point | Example |
 | --- | --- | --- |
-| Reflected XSS | Dữ liệu của request được đưa trở lại đầu ra, thường trong cùng lượt xử lý | Trang lỗi phản chiếu tham số của request |
-| Stored XSS | Dữ liệu được lưu rồi đi tới người xem qua một luồng hiển thị sau đó | Bình luận đã lưu được render không an toàn |
-| DOM-based XSS | Lỗi nằm trong luồng xử lý phía trình duyệt đưa dữ liệu tới nơi diễn giải nguy hiểm | Mã giao diện đọc URL rồi gán trực tiếp vào `innerHTML` |
+| Reflected XSS | Request data is returned in output, typically in the same cycle | Error page echoing request parameters |
+| Stored XSS | Data is saved and reaches viewers through a later display flow | Stored comment rendered unsafely |
+| DOM-based XSS | Bug lies in browser-side processing sending data to a dangerous interpretation point | UI code reads URL and assigns directly to `innerHTML` |
 
-Đây không phải các nhãn loại trừ nhau trong mọi cách phân tích. Một luồng có dữ liệu phản chiếu từ response vẫn có thể chỉ trở nên nguy hiểm khi mã phía trình duyệt đưa giá trị đó vào DOM sai cách.
+These are not mutually exclusive labels across all analyses. A flow with data reflected in a response can still become dangerous only when browser-side code inserts that value into the DOM improperly.
 
-Khi một giao diện tự đọc URL mà máy chủ không phản chiếu giá trị vào response, cần mô tả rõ đó là luồng phía trình duyệt. Không nên ép mọi lỗi liên quan URL vào cùng một cơ chế reflected phía máy chủ.
+When a UI reads the URL itself without the server echoing the value in the response, clearly describe it as a browser-side flow. Do not force every URL-related flaw into the same server-side reflected mechanism.
 
-## 5. Chiến lược phòng vệ theo ngữ cảnh
+## 5. Contextual defense strategies
 
-### 5.1. Với nội dung văn bản HTML
+### 5.1. For HTML text content
 
-Dữ liệu phải đi qua HTML text encoding hoặc được đưa vào một text node bằng API phù hợp. Ví dụ, nguồn HTML an toàn cho một query có markup có thể là:
-
-```html
-<p>Kết quả cho: &lt;em&gt;phân quyền&lt;/em&gt;</p>
-```
-
-Trình duyệt hiển thị các dấu `<` và `>` như ký tự, không tạo phần tử `em` từ đầu vào.
-
-Đội phát triển nên ưu tiên auto-escaping của template để bảo vệ được áp dụng mặc định, thay vì phụ thuộc từng người nhớ gọi một hàm trước mỗi phép nối chuỗi.
-
-### 5.2. Với thuộc tính văn bản
-
-Tên thuộc tính phải do ứng dụng quyết định, giá trị phải nằm trong dấu nháy và được encode phù hợp với ngữ cảnh thuộc tính.
+Data must pass through HTML text encoding or be placed into a text node via an appropriate API. For example, safe HTML source for a query containing markup can be:
 
 ```html
-<input name="q" value="GIÁ_TRỊ_ĐƯỢC_BIỂU_DIỄN_PHÙ_HỢP">
+<p>Results for: &lt;em&gt;authorization&lt;/em&gt;</p>
 ```
 
-Không áp dụng quy tắc thuộc tính văn bản cho `onclick`, `style`, `srcdoc` hoặc URL tùy ý. Các thuộc tính này có thêm ngữ nghĩa có thể dẫn tới xử lý mã, HTML hoặc điều hướng.
+The browser displays `<` and `>` as characters, creating no `em` element from the input.
 
-### 5.3. Với URL
+Development teams should prefer template auto-escaping so protection applies by default, rather than relying on individuals remembering to call a function before every string concatenation.
 
-Cần dựng tham số URL bằng cơ chế dành cho URL, kiểm tra chính sách đối với đích điều hướng khi có dữ liệu điều khiển URL, rồi bảo vệ vị trí chứa URL trong HTML.
+### 5.2. For text attributes
 
-URL encoding không phải HTML encoding. Một giá trị được URL-encode trên đường truyền có thể được máy chủ decode trước khi render; nếu ứng dụng ghép trực tiếp kết quả decode vào HTML, rủi ro đầu ra vẫn còn.
+Attribute names must be decided by the application, and values must be quoted and encoded appropriately for the attribute context.
 
-### 5.4. Với JavaScript và CSS
+```html
+<input name="q" value="PROPERLY_REPRESENTED_VALUE">
+```
 
-Tránh đưa trực tiếp đầu vào request vào chuỗi mã, thuộc tính sự kiện hoặc CSS. Có thể thay bằng dữ liệu có cấu trúc qua một kênh phù hợp và sử dụng nó bằng API dữ liệu.
+Do not apply plain text attribute rules to `onclick`, `style`, `srcdoc`, or arbitrary URLs. Those attributes carry additional semantics leading to code execution, HTML parsing, or navigation.
 
-Một JSON serializer tạo JSON hợp lệ không tự bảo đảm chuỗi đó an toàn khi được nhúng trực tiếp vào mọi vị trí trong tài liệu HTML. Nếu cần nhúng dữ liệu, phải xác định đồng thời các lớp phân tích liên quan và dùng cơ chế được framework hỗ trợ cho vị trí đó.
+### 5.3. For URLs
 
-Để giảm số giả định, nhiều luồng có thể trả dữ liệu qua API JSON riêng rồi để giao diện đưa trường văn bản vào text sink. Dù dùng cách nào, điểm đưa dữ liệu vào HTML vẫn cần được kiểm soát.
+Build URL parameters using URL-specific mechanisms, check navigation destination policy when data controls URLs, and then protect the HTML position holding the URL.
 
-### 5.5. Với thao tác cập nhật DOM
+URL encoding is not HTML encoding. A value URL-encoded on the wire can be decoded by the server prior to rendering; if the application concatenates the decoded result directly into HTML, output risk remains.
 
-Khi chỉ muốn hiển thị văn bản, dùng API nhận văn bản:
+### 5.4. For JavaScript and CSS
+
+Avoid placing request input directly into code strings, event attributes, or CSS. Replace with structured data passed through an appropriate channel and consumed via data APIs.
+
+A JSON serializer producing valid JSON does not guarantee that string is safe when embedded directly anywhere inside an HTML document. If embedding data is necessary, identify all involved parsing layers simultaneously and use mechanisms supported by the framework for that exact position.
+
+To reduce assumptions, many flows can return data via a separate JSON API and have the UI put text fields into text sinks. Regardless of approach, points placing data into HTML must remain controlled.
+
+### 5.5. For DOM update operations
+
+When intending only to display text, use text-accepting APIs:
 
 ```javascript
 const output = document.querySelector("#query-label");
 output.textContent = query;
 ```
 
-Không cần HTML-encode chuỗi trước khi gán vào `textContent`; làm vậy có thể khiến người dùng nhìn thấy entity thay vì văn bản gốc.
+Do not HTML-encode the string before assigning to `textContent`; doing so can cause users to see entities instead of original text.
 
-Ngược lại, ví dụ dưới đây yêu cầu trình duyệt phân tích chuỗi thành HTML:
+Conversely, the example below asks the browser to parse the string as HTML:
 
 ```javascript
 output.innerHTML = query;
 ```
 
-Đối với một nhãn hiển thị query dạng văn bản thuần, việc đổi sang text sink loại bỏ nhu cầu dựng HTML động ở vị trí đó. Nếu sản phẩm thực sự cho phép HTML, cần một hợp đồng khác với chính sách sanitization được xác định rõ.
+For a plain text query label, switching to a text sink eliminates the need to build dynamic HTML there. If the product genuinely allows HTML, a separate contract with a clearly defined sanitization policy is required.
 
-## 6. Đặc tả một bộ yêu cầu bảo mật cho luồng phản chiếu
+## 6. Specifying a security requirements set for reflected flows
 
-### 6.1. Bắt đầu từ tình huống đe dọa
-
-```text
-Tác nhân có thể tạo một request chứa giá trị tìm kiếm do họ chọn và đưa
-người dùng đã đăng nhập tới trang kết quả.
-
-Ứng dụng cần hiển thị lại giá trị tìm kiếm. Giá trị này không được mở rộng
-quyền của người tạo request thành quyền quyết định markup hoặc mã của trang
-trong phiên người xem.
-```
-
-Mô tả này chỉ ra ranh giới cần giữ: được cung cấp dữ liệu tìm kiếm không đồng nghĩa được cung cấp chương trình chạy trong trang kết quả.
-
-### 6.2. Yêu cầu nền tảng
+### 6.1. Start from the threat scenario
 
 ```text
-REQ-RXSS-01 — Bảo vệ dữ liệu phản chiếu tại đầu ra
+An actor can craft a request containing a chosen search value and direct
+an authenticated user to the results page.
 
-Mọi dữ liệu có nguồn gốc từ request được đưa vào đầu ra HTML phải được
-biểu diễn theo ngữ cảnh của từng vị trí sử dụng, hoặc được đưa qua API
-an toàn dành cho kiểu dữ liệu đó.
-
-Đối với trường được đặc tả là văn bản thuần, đầu vào không được tạo thêm
-phần tử, thuộc tính hoặc mã thực thi ngoài cấu trúc do ứng dụng xác định.
-
-Phạm vi bao gồm phản hồi thành công, validation thất bại, không tìm thấy
-tài nguyên và các trang lỗi thuộc quyền kiểm soát của ứng dụng.
+The application needs to display the search value back. That value must not
+escalate the request creator's capability into deciding page markup or code
+in the viewer's session.
 ```
 
-Một câu như “lọc các tham số XSS ở đầu request” không thay thế yêu cầu này. Cùng một giá trị có thể được dùng trong nhiều ngữ cảnh; thành phần nhận request thường không biết tất cả vị trí đầu ra về sau.
+This description highlights the boundary to preserve: permission to provide search data does not equate to permission to supply programs running on the results page.
 
-### 6.3. Các yêu cầu hỗ trợ theo kiến trúc
+### 6.2. Foundational requirement
 
-| Mã | Yêu cầu | Bằng chứng phù hợp |
+```text
+REQ-RXSS-01 — Protect reflected data at output
+
+All request-originating data placed into HTML output must be represented
+per the context of each usage site, or passed through a safe API
+dedicated to that data type.
+
+For fields specified as plain text, input must not create additional
+elements, attributes, or executable code outside application-defined structure.
+
+Scope includes success responses, validation failures, not-found responses,
+and error pages under application control.
+```
+
+A statement like "filter XSS parameters at request entry" does not replace this requirement. The same value can enter multiple contexts; the request-receiving component typically does not know every downstream output position.
+
+### 6.3. Architecturally supporting requirements
+
+| ID | Requirement | Appropriate evidence |
 | --- | --- | --- |
-| REQ-RXSS-02 | Template HTML phải dùng escaping mặc định cho dữ liệu động và liệt kê các điểm bỏ qua escaping | Cấu hình template, danh mục điểm render raw và quyết định thiết kế |
-| REQ-RXSS-03 | Nội dung văn bản phản chiếu được cập nhật bằng JavaScript phải dùng text sink hoặc cơ chế tương đương của framework | Vị trí cập nhật DOM và kết quả hiển thị |
-| REQ-RXSS-04 | Thuộc tính văn bản nhận dữ liệu request phải có tên cố định, giá trị được quote và encode đúng ngữ cảnh | Template và cấu trúc DOM sau render |
-| REQ-RXSS-05 | Luồng lỗi và middleware tạo response phải tuân thủ cùng hợp đồng đầu ra với luồng thành công | Các response lỗi đại diện và mã tạo response |
-| REQ-RXSS-06 | Không lưu hoặc truyền bản HTML-encoded như thể đó là dữ liệu nghiệp vụ gốc dùng chung cho mọi đầu ra | Hợp đồng dữ liệu và đường đi tới các đầu ra |
-| REQ-RXSS-07 | Mọi thay đổi tạo vị trí phản chiếu mới phải xác định nguồn, ngữ cảnh, thành phần bảo vệ và tiêu chí nghiệm thu | Hồ sơ thiết kế hoặc thay đổi của tính năng |
+| REQ-RXSS-02 | HTML templates must use default escaping for dynamic data and inventory escaping bypass points | Template configuration, inventory of raw render points, and design decisions |
+| REQ-RXSS-03 | Reflected text updated via JavaScript must use text sinks or equivalent framework mechanisms | DOM update sites and displayed output |
+| REQ-RXSS-04 | Text attributes receiving request data must have fixed names, quoted values, and context-appropriate encoding | Templates and post-render DOM structure |
+| REQ-RXSS-05 | Error flows and response-generating middleware must follow the same output contract as success flows | Representative error responses and response-generation code |
+| REQ-RXSS-06 | Do not store or transmit HTML-encoded copies as if they were canonical business data shared across all outputs | Data contracts and paths to outputs |
+| REQ-RXSS-07 | Every change introducing a new reflection point must identify source, context, protecting component, and acceptance criteria | Feature design or change records |
 
-Mỗi yêu cầu nên có đội chịu trách nhiệm và phạm vi kiểm chứng. Nếu chưa xác định được nơi thực hiện, yêu cầu có nguy cơ trở thành một câu khuyến cáo mà không ai triển khai đầy đủ.
+Each requirement should have an owning team and verification scope. Without identifying where enforcement happens, the requirement risks becoming an advisory note nobody fully implements.
 
-### 6.4. Các điều kiện không nên gộp vào một chỉ tiêu
+### 6.4. Conditions that should not be merged into one metric
 
-Không dùng một chỉ tiêu duy nhất như “100% input đã escape”. Không phải mọi input đều đi vào HTML và không phải mọi vị trí HTML dùng cùng encoder.
+Do not use a single metric like "100% of inputs escaped." Not every input enters HTML, and not every HTML position uses the same encoder.
 
-Một chỉ tiêu có ý nghĩa hơn là tất cả vị trí phản chiếu đã được kiểm kê trong phạm vi chức năng đều có cơ chế xử lý phù hợp và bằng chứng nghiệm thu. Danh mục này phải được cập nhật khi thêm trang, template, trang lỗi hoặc mã dựng DOM.
+A more meaningful metric is that every reflection point inventoried within feature scope has an appropriate handling mechanism and acceptance evidence. This inventory must be updated whenever adding pages, templates, error pages, or DOM-building code.
 
-## 7. Ví dụ Java với model và template
+## 7. Java example with model and template
 
-### 7.1. Tách dữ liệu khỏi quá trình tạo HTML
+### 7.1. Separate data from HTML generation
 
-Ví dụ dưới đây minh họa controller Spring MVC nhận query và đưa dữ liệu gốc vào model. Nó chỉ phục vụ minh họa luồng hiển thị, chưa thực hiện nghiệp vụ tìm kiếm:
+The example below shows a Spring MVC controller receiving `query` and placing raw data into the model. It illustrates the display flow only and omits search business logic:
 
 ```java
 import org.springframework.stereotype.Controller;
@@ -277,246 +277,246 @@ public class RequirementSearchController {
 }
 ```
 
-Controller không tự nối `query` vào một chuỗi HTML và không HTML-encode trước khi đưa vào model. Ngữ cảnh đầu ra được xác định ở template.
+The controller neither concatenates `query` into an HTML string nor pre-HTML-encodes it before adding to the model. Output context is resolved in the template.
 
-Với template HTML dùng Thymeleaf, phần hiển thị có thể là:
+With an HTML template using Thymeleaf, rendering can be:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8">
-  <title>Tìm yêu cầu bảo mật</title>
+  <title>Search security requirements</title>
 </head>
 <body>
   <form method="get" th:action="@{/requirements/search}">
-    <label for="q">Từ khóa</label>
+    <label for="q">Keyword</label>
     <input id="q" name="q" type="text" th:value="${query}">
-    <button type="submit">Tìm</button>
+    <button type="submit">Search</button>
   </form>
 
-  <p>Kết quả cho: <span id="query-label" th:text="${query}"></span></p>
+  <p>Results for: <span id="query-label" th:text="${query}"></span></p>
 </body>
 </html>
 ```
 
-`th:text` được dùng để hiển thị văn bản; giá trị thuộc tính được đưa qua cơ chế xử lý thuộc tính của template. Đội triển khai phải giữ đúng chế độ template HTML và hành vi escaping của engine đang dùng.
+`th:text` is used to display text; attribute values pass through the template's attribute-handling mechanism. The implementation team must preserve proper HTML template mode and escaping behavior of the engine in use.
 
-Đổi `th:text` thành một đường render không escape làm thay đổi bảo đảm của trường. Việc đó không phải một thao tác định dạng vô hại khi dữ liệu đến từ request.
+Changing `th:text` to an unescaped render path alters the field's guarantees. That is not a harmless formatting tweak when data originates from requests.
 
-### 7.2. Validation vẫn có vai trò riêng
+### 7.2. Validation still has its own role
 
-Một chức năng tìm kiếm có thể giới hạn độ dài query, chuẩn hóa khoảng trắng hoặc từ chối định dạng không đáp ứng nghiệp vụ. Các quy tắc này cần thiết cho tính đúng đắn và khả năng vận hành nhưng không thay escaping của template.
+A search feature may limit query length, normalize whitespace, or reject formats violating business rules. These rules are needed for correctness and availability, yet they do not replace template escaping.
 
-Nếu validation thất bại và trang nhập lại hiển thị chính giá trị bị từ chối, vị trí hiển thị đó vẫn phải được bảo vệ. Không được coi đầu vào là an toàn chỉ vì nó nằm trong trang thông báo lỗi.
+If validation fails and the re-entry page displays the exact rejected value, that display position must still be protected. Never treat input as safe merely because it sits on an error page.
 
-### 7.3. Không dùng cơ chế encode toàn bộ response
+### 7.3. Do not use a mechanism that encodes the entire response
 
-Một HTML response chứa cả markup cố định lẫn dữ liệu động. HTML-encode toàn bộ response sẽ làm markup của ứng dụng biến thành văn bản. Nếu chỉ áp dụng một bộ lọc chung cho mọi chuỗi trong API, ứng dụng lại thiếu thông tin để biết chuỗi nào sẽ đi vào HTML, URL hoặc JSON.
+An HTML response contains both fixed markup and dynamic data. HTML-encoding the entire response turns the application's own markup into text. Applying a generic filter to all API strings instead lacks the information to know which strings go to HTML, URLs, or JSON.
 
-Cách thiết kế phù hợp là gắn cơ chế bảo vệ với vị trí render hoặc API dựng đầu ra. Nhờ đó, mỗi thành phần chịu trách nhiệm cho ngữ cảnh mà nó thực sự biết.
+The proper design attaches protection mechanisms to render locations or output-building APIs. That way, each component is accountable for the exact context it actually knows.
 
-## 8. Những đường phản chiếu thường bị bỏ sót
+## 8. Commonly overlooked reflection paths
 
-### 8.1. Trang không tìm thấy tài nguyên
+### 8.1. Not-found pages
 
-Một trang 404 có thể hiển thị lại đường dẫn người dùng yêu cầu:
+A 404 page may display the requested path back:
 
 ```text
-Không tìm thấy tài nguyên: /requirements/giá-trị-từ-request
+Resource not found: /requirements/value-from-request
 ```
 
-Nếu middleware hoặc máy chủ dựng phần này bằng nối chuỗi HTML, trang lỗi trở thành một điểm phản chiếu. Template chính của ứng dụng đã escaping đúng không bảo vệ được một trang lỗi được tạo bởi cơ chế khác.
+If middleware or the web server builds this via HTML string concatenation, the error page becomes a reflection point. Main application templates escaping properly do not protect an error page generated by a different mechanism.
 
-### 8.2. Validation và thông báo lỗi
+### 8.2. Validation and error messages
 
-Các câu như “giá trị X không hợp lệ” thường chèn lại đầu vào. Một input bị từ chối ở lớp nghiệp vụ vẫn có thể gây rủi ro nếu thông báo lỗi render nó như HTML.
+Messages like "value X is invalid" frequently interpolate input back. An input rejected at the business layer can still pose a risk if the error message renders it as HTML.
 
-Yêu cầu phải bao gồm cả thông báo do ứng dụng tạo, thông báo được chuyển qua redirect và phần hiển thị lỗi ở giao diện. Cách chuyển thông báo không làm mất trách nhiệm xử lý ngữ cảnh cuối cùng.
+Requirements must cover application-generated messages, messages passed across redirects, and client-side error rendering. How a message is transported does not eliminate responsibility for handling the final context.
 
-### 8.3. Trang chẩn đoán hoặc quản trị
+### 8.3. Diagnostic or admin pages
 
-Việc người xem là nhân viên nội bộ không khiến dữ liệu request trở thành đáng tin. Những trang này có thể hiển thị đường dẫn, header hoặc tham số để hỗ trợ vận hành; từng giá trị vẫn cần được giữ dưới dạng dữ liệu.
+That viewers are internal staff does not make request data trustworthy. These pages may display paths, headers, or parameters to aid operations; each value must still be kept as data.
 
-Một màn hình quản trị có quyền cao còn có thể làm tăng tác động khi ranh giới thực thi bị phá vỡ. Phạm vi kiểm kê cần dựa vào nơi dữ liệu xuất hiện, không chỉ vào đối tượng người dùng được phép mở trang.
+A high-privilege admin screen can also magnify impact if execution boundaries break. Inventory scope must be based on where data appears, not solely on which user roles may open the page.
 
-### 8.4. Hai đường render của cùng một tính năng
+### 8.4. Two render paths for the same feature
 
-Trang tải lần đầu có thể được bảo vệ bởi template máy chủ, trong khi thao tác lọc sau đó gọi API và dựng DOM bằng JavaScript. Nếu chỉ nghiệm thu render lần đầu, đội phát triển có thể bỏ sót đường cập nhật phía trình duyệt.
+Initial page load may be protected by a server template, while subsequent filtering calls an API and builds the DOM via JavaScript. Accepting only initial render can leave browser-side update paths unchecked.
 
-Ngược lại, một giao diện dùng text sink đúng sau khi tải API chưa chứng minh template ban đầu đã xử lý đúng dữ liệu nhúng sẵn. Hai luồng cần được nhận diện theo kiến trúc thực tế.
+Conversely, a UI using a proper text sink after API calls does not prove the initial template handled pre-embedded data properly. Both flows must be identified per actual architecture.
 
-## 9. Thiết kế kiểm chứng có thể quan sát
+## 9. Designing observable verification
 
-### 9.1. Không chỉ tìm chuỗi trong response
+### 9.1. Do not merely search for strings in the response
 
-Một công cụ thấy tham số xuất hiện lại trong response mới chỉ phát hiện điểm phản chiếu. Cần biết chuỗi nằm trong văn bản HTML, thuộc tính, script, dữ liệu JSON hay nội dung được trả dưới một kiểu khác.
+A tool seeing a parameter reappear in a response has only detected a reflection point. You must determine whether the string sits in HTML text, an attribute, a script, JSON data, or content returned under another type.
 
-Một response JSON được serialize đúng và phân phối đúng loại nội dung không trở thành reflected XSS chỉ vì chứa ký tự `<`. Tuy nhiên, nếu giao diện lấy trường đó và đưa vào HTML sink, nguy cơ xuất hiện ở bước sử dụng tiếp theo.
+A properly serialized JSON response delivered with the right content type does not become reflected XSS merely for containing `<`. However, if the UI extracts that field and passes it into an HTML sink, risk arises at that subsequent usage step.
 
-Vì vậy, bộ tiêu chí phải quan sát cả response và kết quả trình duyệt khi luồng chức năng có xử lý phía client.
+Therefore, verification criteria must observe both responses and browser outcomes when functional flows include client-side processing.
 
-### 9.2. Các mức bằng chứng
+### 9.2. Levels of evidence
 
-| Mức quan sát | Chứng minh được | Chưa tự chứng minh được |
+| Observation level | What is proven | What is not automatically proven |
 | --- | --- | --- |
-| Response chứa đầu vào | Có điểm phản chiếu dữ liệu | Trình duyệt sẽ thực thi mã |
-| Đầu vào tạo thêm phần tử hoặc thuộc tính | Hợp đồng dữ liệu và cấu trúc đã bị phá vỡ | Mọi dạng mã sẽ thực thi trong mọi cấu hình |
-| Dấu đánh dấu kiểm thử được tạo bởi mã trong ngữ cảnh trang | Có thực thi trong điều kiện kiểm thử đã mô tả | Mọi tài khoản hoặc cấu hình triển khai có tác động giống nhau |
-| Kiểm thử đầu ra đúng trên các đường render đã liệt kê | Các yêu cầu tương ứng có bằng chứng đạt | Những đường render chưa kiểm kê cũng an toàn |
+| Response contains input | A data reflection point exists | Browser will execute code |
+| Input creates extra elements or attributes | Data and structural contract is broken | All forms of code will execute in all configurations |
+| Test marker is created by code in page context | Execution occurs under described test conditions | All accounts or deployment configurations share identical impact |
+| Output tested accurate across listed render paths | Corresponding requirements have passing evidence | Uninventoried render paths are also safe |
 
-Sự phân biệt này giúp báo cáo đúng phạm vi bằng chứng. Nó cũng giúp nghiệm thu phòng vệ mà không phụ thuộc vào một payload duy nhất.
+This distinction keeps evidence scope accurate in reports. It also supports verifying defense without depending on a single payload.
 
-### 9.3. Dữ liệu kiểm thử đại diện
+### 9.3. Representative test data
 
-| Dữ liệu | Kỳ vọng đối với trường văn bản thuần |
+| Data | Expectation for plain text field |
 | --- | --- |
-| `phân quyền` | Hiển thị đúng tiếng Việt |
-| `R&D <Ops>` | Giữ nguyên ý nghĩa ký tự; không tạo phần tử từ đầu vào |
-| `"kiểm tra" và 'vai trò'` | Không thoát khỏi giá trị thuộc tính được quote |
-| `<em>kiểm tra</em>` | Hiển thị nguyên văn thay vì tạo thẻ `em` |
-| `&lt;em&gt;` | Giữ đúng chuỗi literal do người dùng nhập; không tự decode thành một hợp đồng nội dung khác |
-| Chuỗi rỗng | Hiển thị hoặc bỏ phần nhãn theo thiết kế sản phẩm |
-| Chuỗi tại giới hạn độ dài hợp lệ | Không bị cắt sai hoặc làm hỏng output |
-| `Quyền truy cập 🔐` | Giữ Unicode hợp lệ theo hợp đồng dữ liệu |
+| `authorization` | Displays Vietnamese/Unicode text accurately |
+| `R&D <Ops>` | Preserves character meaning; creates no elements from input |
+| `"test" and 'role'` | Does not break out of quoted attribute values |
+| `<em>test</em>` | Displays literally instead of creating an `em` tag |
+| `&lt;em&gt;` | Preserves exact literal string entered by user; no auto-decoding into a different content contract |
+| Empty string | Displays or omits label per product design |
+| String at valid length limit | Not improperly truncated or corrupting output |
+| `Access control 🔐` | Preserves valid Unicode per data contract |
 
-Các giá trị trên kiểm tra đặc tính đầu ra và tính đúng đắn. Nếu cần chứng minh khả năng thực thi trong một môi trường kiểm thử cô lập, có thể dùng một dấu đánh dấu cục bộ thay cho hành vi đọc cookie hoặc gửi request ra bên ngoài:
+These values test output properties and correctness. If needing to demonstrate execution capability in an isolated test environment, use a local marker instead of reading cookies or sending external requests:
 
 ```html
 <script>window.__reflectedXssProbe = "rfx-01";</script>
 ```
 
-Đây là một giá trị thử nghiệm cho ngữ cảnh mà đầu vào có thể đi vào bộ phân tích tài liệu HTML. Nó không phải payload dùng chung cho mọi ngữ cảnh, và việc nó không chạy trong một luồng không chứng minh luồng đó đã an toàn.
+This is a test value for contexts where input can reach the HTML document parser. It is not a universal payload for all contexts, and its failure to run in one flow does not prove that flow is safe.
 
-Đối với trường văn bản thuần được bảo vệ đúng, chuỗi trên phải được giữ như dữ liệu: không tạo phần tử script từ đầu vào và không thiết lập dấu đánh dấu. Trước mỗi trường hợp cần làm sạch trạng thái kiểm thử để tránh nhầm dấu đánh dấu cũ với kết quả của request hiện tại.
+For properly protected plain text fields, this string must stay data: creating no script element from input and setting no marker. Reset test state before each case to avoid mistaking an old marker for the current request's result.
 
-### 9.4. Ví dụ tiêu chí nghiệm thu theo luồng
+### 9.4. Example flow-based acceptance criterion
 
 ```text
 Given:
-  Trang tìm kiếm nhận q từ request.
-  q được đặc tả là văn bản thuần và được hiển thị trong nhãn kết quả.
+  The search page accepts q from the request.
+  q is specified as plain text and displayed in the results label.
 
 When:
-  Người dùng mở trang bằng q chứa dấu ngoặc, nháy, dấu & và markup mẫu.
+  A user opens the page with q containing angle brackets, quotes, &, and sample markup.
 
 Then:
-  Nội dung văn bản của nhãn khớp q theo hợp đồng chuẩn hóa đã công bố.
-  Không có phần tử hoặc thuộc tính mới do q tạo ra.
-  Giá trị trong ô tìm kiếm vẫn đúng theo hợp đồng của trường.
-  Không có mã từ q được thực thi trong trang.
+  The label's text content matches q per the published normalization contract.
+  No new elements or attributes are created by q.
+  The value inside the search input remains accurate per field contract.
+  No code from q executes in the page.
 ```
 
-Nếu tính năng cập nhật không tải lại trang, cần bổ sung cùng điều kiện cho thao tác đó. Nếu validation thất bại và có trang nhập lại, trang đó cũng cần tiêu chí riêng.
+If the feature updates without reloading the page, add the same conditions for that operation. If validation fails and shows a re-entry page, that page needs its own criteria too.
 
-Không đặt kỳ vọng mọi chuỗi byte phải giữ nguyên qua mọi parser. Một số ký tự có quy tắc chuẩn hóa hoặc bị hợp đồng dữ liệu từ chối. Tiêu chí cần chỉ rõ giá trị hợp lệ và kết quả chuẩn hóa dự kiến, thay vì để hành vi này ngầm định.
+Do not expect every byte sequence to remain identical across every parser. Some characters undergo normalization rules or are rejected by data contracts. Criteria should specify valid values and expected normalization outcomes rather than leaving behavior implicit.
 
-## 10. Tại sao những biện pháp quen thuộc chưa đủ
+## 10. Why familiar measures are insufficient
 
-### 10.1. Chặn từ khóa nguy hiểm
+### 10.1. Blocking dangerous keywords
 
-Một blacklist tìm các từ như `script` không xác định được toàn bộ cấu trúc mà trình duyệt có thể diễn giải. Nó còn có thể chặn nội dung hợp lệ của tài liệu kỹ thuật mà vẫn không bảo vệ đúng ngữ cảnh thuộc tính hoặc các vị trí khác.
+A blocklist looking for words like `script` cannot identify every structure browsers can interpret. It can also block legitimate technical document content while failing to protect attribute contexts or other positions.
 
-Nếu nghiệp vụ yêu cầu một tập đầu vào hẹp, allowlist có thể là validation hữu ích. Nhưng dữ liệu đã vượt validation vẫn cần được đưa vào đầu ra đúng cách.
+When business rules require a narrow input set, allowlists can be useful validation. Yet data passing validation still must enter outputs properly.
 
-### 10.2. Dùng POST thay cho GET
+### 10.2. Using POST instead of GET
 
-Phương thức POST có thể thay đổi cách request được tạo và chia sẻ nhưng không làm HTML parser an toàn hơn. Nếu response phản chiếu dữ liệu không đúng ngữ cảnh, lỗi đầu ra vẫn tồn tại.
+The POST method changes how requests are constructed and shared, but does not make the HTML parser safer. If the response reflects data in the wrong context, the output bug remains.
 
-Yêu cầu cần bảo vệ nơi phản chiếu thay vì coi một HTTP method là cơ chế encoding.
+Requirements must protect the reflection site rather than treating an HTTP method as an encoding mechanism.
 
-### 10.3. Chỉ dùng HttpOnly hoặc SameSite
+### 10.3. Relying solely on HttpOnly or SameSite
 
-`HttpOnly` giúp hạn chế việc JavaScript đọc cookie được gắn thuộc tính này. `SameSite` liên quan việc trình duyệt gửi cookie trong các tình huống giữa site. Chúng không xác định một chuỗi có trở thành mã trong tài liệu HTML hay không.
+`HttpOnly` restricts JavaScript from reading cookies carrying that attribute. `SameSite` governs whether browsers send cookies in cross-site scenarios. Neither determines whether a string becomes code in an HTML document.
 
-Các thuộc tính cookie vẫn cần được thiết kế theo mục tiêu của chúng, nhưng không thay yêu cầu phòng vệ XSS tại đầu ra.
+Cookie attributes still require proper design for their own goals, yet they do not replace output XSS defenses.
 
-### 10.4. Dựa hoàn toàn vào CSP hoặc bộ lọc ở biên
+### 10.4. Relying entirely on CSP or edge filters
 
-Một Content Security Policy phù hợp có thể hạn chế một số đường thực thi và giảm tác động. Bộ lọc ở biên cũng có thể hỗ trợ phát hiện hoặc chặn một số mẫu request.
+A well-crafted Content Security Policy can restrict certain execution paths and reduce impact. Edge filters can also help detect or block certain request patterns.
 
-Các biện pháp này không làm cho phép nối chuỗi HTML sai ngữ cảnh trở nên đúng. Nếu một mẫu kiểm thử không chạy do CSP, cần ghi nhận lớp bảo vệ đó đồng thời xác định liệu dữ liệu vẫn có tạo markup ngoài hợp đồng hay không.
+These measures do not make context-mismatched HTML concatenation right. If a test sample fails to execute due to CSP, document that defense layer while still determining whether data created out-of-contract markup.
 
-Yêu cầu encoding và text sink phải có bằng chứng riêng. Một cấu hình chính sách có thể thay đổi giữa môi trường hoặc theo chức năng; không nên dùng nó làm bằng chứng duy nhất cho mọi vị trí phản chiếu.
+Encoding and text sink requirements must have independent evidence. Policy configurations can vary across environments or features; never rely on them as sole evidence for all reflection points.
 
-### 10.5. Coi URL encoding trên liên kết là đã xử lý xong
+### 10.5. Treating URL encoding in links as sufficient handling
 
-Một liên kết có thể mang dữ liệu dưới dạng percent-encoding hợp lệ. Sau khi framework đọc tham số, ứng dụng nhận lại chuỗi ký tự dùng trong nghiệp vụ. Chính chuỗi này mới đi tới template.
+A link may carry data in valid percent-encoding. After the framework parses parameters, the application receives the business character string. That string is what enters the template.
 
-Việc encode để truyền trên URL và việc biểu diễn khi render là hai ranh giới khác nhau. Không tự decode nhiều lần hoặc sửa dữ liệu tùy ý để đoán xem người gửi đã encode những gì; hãy xác định hợp đồng giao thức và ngữ cảnh sử dụng cuối cùng.
+Encoding for URL transport and representing during rendering are two separate boundaries. Do not repeatedly decode or arbitrarily alter data to guess what the sender encoded; define the protocol contract and final usage context.
 
-### 10.6. Đánh giá chỉ bằng một lần kiểm tra thủ công
+### 10.6. Evaluating via a single manual check
 
-Một trường hợp không tái hiện có thể do sai ngữ cảnh, trạng thái phiên, chính sách trình duyệt hoặc cách đưa dữ liệu vào trang. Nó chưa chứng minh mọi điểm phản chiếu đã được bảo vệ.
+Failure to reproduce a case can result from wrong context, session state, browser policies, or how data entered the page. It does not prove all reflection points are protected.
 
-Nghiệm thu nên kết hợp kiểm kê luồng, cơ chế triển khai và quan sát đầu ra. Khi một mẫu thử thất bại, cần hiểu nguyên nhân thay vì diễn giải mọi kết quả âm tính thành an toàn.
+Acceptance should combine flow inventory, implementation mechanism, and output observation. When a test probe fails, understand the cause rather than interpreting every negative result as safe.
 
-## 11. Quản lý yêu cầu trong vòng đời phát triển
+## 11. Managing requirements across the development lifecycle
 
-### 11.1. Gắn yêu cầu với tài sản và điểm phản chiếu
+### 11.1. Tying requirements to assets and reflection points
 
-Một bản ghi ngắn cho trang tìm kiếm có thể gồm:
+A brief record for the search page may include:
 
 ```text
-Tài sản: phiên làm việc và tính toàn vẹn của giao diện người xem.
-Nguồn dữ liệu: query parameter q.
-Người có thể điều khiển: người tạo request hoặc liên kết tới trang tìm kiếm.
-Điểm phản chiếu: nhãn kết quả và thuộc tính value của ô nhập.
-Ngữ cảnh: văn bản HTML và thuộc tính văn bản được quote.
-Biện pháp: escaping của template; text sink cho cập nhật phía trình duyệt.
-Bằng chứng: template, vị trí cập nhật DOM và kết quả nghiệm thu theo luồng.
+Asset: viewer session and UI integrity.
+Data source: query parameter q.
+Controllable by: anyone crafting requests or links to the search page.
+Reflection points: results label and value attribute of input box.
+Contexts: HTML text and quoted text attribute.
+Controls: template escaping; text sink for browser-side updates.
+Evidence: templates, DOM update sites, and flow-based acceptance results.
 ```
 
-Từ đây có thể truy vết yêu cầu tới thành phần thực hiện và trường hợp kiểm chứng. Khi bổ sung một liên kết “tìm lại”, bản ghi phải thêm vị trí chứa URL và cơ chế xử lý tương ứng.
+From here, requirements trace directly to implementing components and verification cases. Adding a "search again" link requires adding the URL-containing position and its handling mechanism to the record.
 
-### 11.2. Xác định chủ sở hữu của các response ngoài luồng chính
+### 11.2. Identifying owners of off-main-flow responses
 
-Trang lỗi có thể do nhóm nền tảng, middleware hoặc dịch vụ biên quản lý. Nếu không giao trách nhiệm rõ, đội giao diện có thể cho rằng lỗi thuộc backend, còn backend lại cho rằng mọi HTML đều thuộc frontend.
+Error pages may be managed by platform teams, middleware, or edge services. Without clear accountability, UI teams may assume errors belong to backend, while backend assumes all HTML belongs to frontend.
 
-Yêu cầu nên chỉ rõ thành phần nào tạo response và nhóm nào cung cấp bằng chứng. Các lớp khác nhau có thể dùng cơ chế triển khai khác nhau nhưng phải đáp ứng cùng hợp đồng giữ dữ liệu ở vị trí dữ liệu.
+Requirements should state which component generates the response and which team supplies evidence. Different layers may use different implementation mechanisms while meeting the same contract keeping data in the data position.
 
-### 11.3. Quản lý ngoại lệ render HTML có chủ ý
+### 11.3. Managing intentional HTML rendering exceptions
 
-Một tính năng xem trước HTML có thể cho phép markup theo thiết kế. Nó không nên được đánh giá bằng đúng hợp đồng văn bản thuần của query tìm kiếm.
+An HTML preview feature may allow markup by design. It should not be evaluated under the same plain text contract as a search query.
 
-Ngoại lệ cần mô tả nguồn nội dung, tập HTML được phép, cách sanitization hoặc cách cô lập được chọn và phạm vi quyền mà nội dung có thể tiếp cận. Một tên biến như `trustedHtml` hoặc một lời chú thích “đã kiểm tra” không đủ để cấp quyền render raw.
+Exceptions must describe content provenance, allowed HTML subset, chosen sanitization or isolation method, and privileges accessible to that content. A variable named `trustedHtml` or a comment saying "checked" does not grant raw rendering permission.
 
-Nếu chưa có hợp đồng nội dung được phê duyệt, lựa chọn mặc định cho dữ liệu phản chiếu là hiển thị như văn bản tại những vị trí phù hợp.
+Without an approved content contract, the default choice for reflected data is rendering as text in appropriate positions.
 
-### 11.4. Duy trì bằng chứng khi thay đổi kiến trúc
+### 11.4. Maintaining evidence during architectural changes
 
-Những thay đổi như chuyển template engine, thêm tìm kiếm tức thời, dùng một thành phần rich text hoặc thay bộ xử lý lỗi có thể tạo vị trí phân tích mới mà API nghiệp vụ không thay đổi.
+Changes such as switching template engines, adding live search, adopting a rich text component, or replacing error handlers can introduce new parsing locations without changing business APIs.
 
-Do đó, tiêu chí hoàn thành thay đổi cần bao gồm việc cập nhật bản đồ nguồn và nơi sử dụng. Bằng chứng cũ chỉ còn giá trị trong phạm vi cơ chế render và ngữ cảnh mà nó đã xác nhận.
+Consequently, the definition of done for changes must include updating the source-and-usage map. Old evidence remains valid only within the render mechanism and context it verified.
 
-## 12. Đặc tả hoàn chỉnh cho một tính năng mẫu
+## 12. Complete specification for a sample feature
 
-Một đặc tả gọn cho trang tìm yêu cầu bảo mật có thể viết:
+A concise specification for the security requirements search page could state:
 
 ```text
-Chức năng:
-  Người dùng tìm yêu cầu bằng từ khóa q và xem lại từ khóa đã nhập.
+Feature:
+  Users search requirements by keyword q and see the entered keyword back.
 
-Hợp đồng dữ liệu:
-  q là văn bản thuần. Quy tắc độ dài và chuẩn hóa được định nghĩa bởi
-  nghiệp vụ. Markup trong q không được hiểu là yêu cầu định dạng.
+Data contract:
+  q is plain text. Length and normalization rules are defined by
+  business rules. Markup inside q must not be interpreted as formatting requests.
 
-Phạm vi đầu ra:
-  - Nhãn hiển thị từ khóa của trang kết quả.
-  - Giá trị ô nhập trên trang kết quả và trang validation thất bại.
-  - Luồng cập nhật kết quả không tải lại trang, nếu có.
+Output scope:
+  - Keyword display label on the results page.
+  - Input field value on results and validation-failure pages.
+  - Non-reloading results update flow, if any.
 
-Yêu cầu bảo mật:
-  - Mỗi vị trí dùng cơ chế biểu diễn phù hợp với ngữ cảnh của nó.
-  - Không đưa q vào đường render raw HTML hoặc chuỗi mã thực thi.
-  - Cấu trúc phần tử và tên thuộc tính do ứng dụng quyết định.
-  - Dữ liệu hợp lệ phải hiển thị đúng theo hợp đồng, gồm tiếng Việt.
+Security requirements:
+  - Each position uses a representation mechanism matching its context.
+  - Never pass q into raw HTML render paths or executable code strings.
+  - Element structure and attribute names are determined by the application.
+  - Valid data must display accurately per contract, including Vietnamese text.
 
-Nghiệm thu:
-  - Các ký tự có ý nghĩa HTML và dấu nháy không phá vỡ cấu trúc DOM.
-  - Không có mã từ q được thực thi trong ngữ cảnh ứng dụng.
-  - Render ban đầu, validation thất bại và cập nhật giao diện đều đạt.
-  - Bằng chứng chỉ rõ template hoặc API DOM đang bảo vệ từng vị trí.
+Acceptance:
+  - HTML-significant characters and quotes do not break DOM structure.
+  - No code from q executes in application context.
+  - Initial render, validation failure, and UI updates all pass.
+  - Evidence identifies exact template or DOM API protecting each position.
 ```
 
-Reflected XSS được kiểm soát khi quyền cung cấp dữ liệu request không trở thành quyền cung cấp cấu trúc hay chương trình cho trang của người xem. Một yêu cầu bảo mật có thể kiểm chứng phải nối được nguồn dữ liệu, ngữ cảnh đầu ra, cơ chế bảo vệ và bằng chứng của từng luồng hiển thị.
+Reflected XSS is controlled when permission to supply request data does not become permission to supply page structure or programs to the viewer's page. A verifiable security requirement connects data source, output context, protection mechanism, and evidence across every display flow.

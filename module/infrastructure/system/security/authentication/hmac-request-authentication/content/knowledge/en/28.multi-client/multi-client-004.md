@@ -1,59 +1,59 @@
-# Chính sách theo client trong hệ thống Multi-client HMAC Request Authentication
+# Per-Client Policies in Multi-Client HMAC Request Authentication
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao **multi-client HMAC** không thể chỉ dùng một shared secret hoặc một tập rule chung không phân biệt khách hàng; định nghĩa chính sách theo từng **client identity đã xác thực** mà không tin những lời khai chưa kiểm chứng trên HTTP.
-- Thiết kế `ClientPolicy` có version và owner, được tra theo **`(environment, audience, clientId)`**, gắn với key records `(environment, audience, clientId, keyId)` và các giới hạn timestamp, body size, route, tenant, quota, nonce, key rotation.
-- Tách biệt **đặc tả mật mã/canonical request** áp dụng chung cho một protocol version với **chính sách nghiệp vụ và rủi ro thay đổi theo client**; không để khách hàng tự chọn bỏ ký header, bỏ nonce hoặc đổi thuật toán HMAC.
-- Phân biệt ba điểm quyết định: **lookup policy candidate từ claim chưa đáng tin**, **authentication bằng HMAC + anti-replay**, và **authorization/quota dựa trên authenticated principal**.
-- Dựng canonical request theo bytes thực nhận, có method, raw URI, Host, signed headers, body SHA-256, `clientId`, `keyId`, timestamp và nonce; so full tag HMAC-SHA256 bằng `MessageDigest.isEqual`.
-- Viết Java 17 minh họa **hai client dùng cùng chuỗi keyId nhưng secret, tenant, policy khác nhau**, gồm strict header parser, scoped key/policy registry, replay store và quota giả lập.
-- Chứng minh không có **cross-client impersonation**, client A không thể giảm policy bằng claim của B, quota của B không bị trừ cho A, nonce/Idempotency-Key được scope rõ và key rotation không phá retry.
-- Thiết kế kiểm thử unit/integration/E2E/chaos cho proxy/gateway, multi-replica, policy cache/revoke, fail-closed và monitoring phân tách lỗi authentication với authorization.
+- Explain why **multi-client HMAC** cannot rely on a single shared secret or a single undifferentiated rule set for all customers; define policies per **verified client identity** without trusting unverified claims on HTTP requests.
+- Design a versioned, owner-bound `ClientPolicy` looked up by **`(environment, audience, clientId)`**, paired with key records `(environment, audience, clientId, keyId)` and limits on timestamp, body size, routes, tenants, quotas, nonces, and key rotation.
+- Separate the **cryptographic/canonical request specification** shared across a protocol version from **business and risk policies that vary per client**; never let customers opt out of header signing, skip nonces, or switch HMAC algorithms.
+- Distinguish three decision points: **candidate policy lookup from untrusted claims**, **authentication via HMAC + anti-replay**, and **authorization/quotas based on the authenticated principal**.
+- Build canonical requests from actually received bytes—including method, raw URI, Host, signed headers, body SHA-256, `clientId`, `keyId`, timestamp, and nonce—and compare full HMAC-SHA256 tags with `MessageDigest.isEqual`.
+- Write Java 17 demonstrating **two clients with the same `keyId` string yet distinct secrets, tenants, and policies**, including a strict header parser, scoped key/policy registries, replay store, and simulated quota limiter.
+- Prove there is no **cross-client impersonation**, client A cannot relax its policy by claiming B, B's quota is never deducted by A, nonces/`Idempotency-Key` are properly scoped, and key rotation does not break retries.
+- Design unit/integration/E2E/chaos tests for proxies/gateways, multiple replicas, policy caching/revocation, fail-closed handling, and monitoring that separates authentication errors from authorization errors.
 
-**Ngữ cảnh:** Bài thuộc chương **Multi-client**, chủ đề **Chính sách theo client**, của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mục tiêu toàn module là thiết kế **xác thực HTTP request bằng HMAC với shared secret và canonical request bao gồm method, URI, signed header hoặc body theo hợp đồng ký**, thực hành xác minh tag, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt xác thực với phân quyền. Bài này đi sâu vào **cách áp dụng chính sách an ninh khác nhau cho nhiều client mà không làm yếu bảo đảm HMAC chung**.
+**Context:** This lesson belongs to the **Multi-client** chapter, topic **Per-client policy**, of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. The module's overarching goal is designing **HTTP request authentication using HMAC with a shared secret and a canonical request containing method, URI, signed headers, or body per signing contract**, practicing tag verification, timestamp/nonce replay protection, key rotation, proxy/gateway testing, and separating authentication from authorization. This lesson dives into **how to enforce different security policies per client without weakening shared HMAC guarantees**.
 
-> Trong bài, `HMAC-V1`, `hmac-multi-client-v1`, endpoints, giới hạn và HTTP response là **profile minh họa tự định nghĩa**, không phải một wire standard phổ quát. Các tham số và key material trong ví dụ là dữ liệu học tập; sản phẩm thật cần security review, vận hành secret manager/KMS và shared distributed stores.
+> In this lesson, `HMAC-V1`, `hmac-multi-client-v1`, endpoints, limits, and HTTP responses are **custom illustrative profiles**, not a universal wire standard. Example parameters and key material are educational data; real production systems require security reviews, Secret Manager/KMS operations, and shared distributed stores.
 
-## 1. Vấn đề: một API, nhiều client, nhiều rủi ro
+## 1. The problem: one API, many clients, many risk profiles
 
-Giả sử `orders-api` phục vụ hai đối tác:
+Suppose `orders-api` serves two partners:
 
-- `partner-17`: một hệ thống đặt hàng nội bộ, cần phản hồi nhanh, lưu lượng thấp, được phép tạo đơn **chỉ** cho `tenant-alpha`.
-- `partner-42`: hệ thống tích hợp đối tác lớn, có độ lệch đồng hồ dự kiến lớn hơn, body tối đa lớn hơn, traffic cao hơn, được phép thao tác với `tenant-beta` và một endpoint kiểm tra đơn.
-  
-Cả hai gọi HTTP qua cùng API gateway đến nhiều Java verifier replicas. Họ dùng **cùng thuật toán HMAC-SHA256 và cùng protocol version**, nhưng có **shared secret riêng** và chính sách khác nhau.
+- `partner-17`: an internal ordering system needing fast responses, low traffic, permitted to create orders **only** for `tenant-alpha`.
+- `partner-42`: a large partner integration with larger expected clock drift, larger max body size, higher traffic, permitted to operate on `tenant-beta` plus an order validation endpoint.
 
-| Tiêu chí minh họa | `partner-17` | `partner-42` |
+Both make HTTP calls through the same API gateway to multiple Java verifier replicas. They use **the same HMAC-SHA256 algorithm and the same protocol version**, yet have **independent shared secrets** and different policies.
+
+| Illustrative criterion | `partner-17` | `partner-42` |
 |---|---|---|
 | Environment / audience | `production / orders-api` | `production / orders-api` |
 | Client ID | `partner-17` | `partner-42` |
-| Key ID đang ký mới | `k2` | `k1` |
-| Key ID verify-only | `k1`, có hard deadline | Không có trong ví dụ |
-| Secret material | K17-k1, K17-k2 | K42-k1, **khác** K17-k1 |
-| Time window quanh server clock | `±30 s` | `±300 s` |
+| Key ID for new signing | `k2` | `k1` |
+| Verify-only Key ID | `k1`, with hard deadline | None in example |
+| Secret material | K17-k1, K17-k2 | K42-k1, **distinct from** K17-k1 |
+| Time window around server clock | `±30 s` | `±300 s` |
 | Max raw body bytes | `4096` | `16384` |
-| Quota request hợp lệ | `2/phút` | `4/phút` |
-| Raw target được phép | `POST /v1/orders` | `POST /v1/orders` và `POST /v1/orders/validate` |
-| Tenant scope sau xác thực | `tenant-alpha` | `tenant-beta` |
-| Timestamp/nonce và MAC | Bắt buộc | Bắt buộc |
-| Signed header set của `hmac-multi-client-v1` | **Giống nhau** | **Giống nhau** |
+| Valid request quota | `2/minute` | `4/minute` |
+| Allowed raw targets | `POST /v1/orders` | `POST /v1/orders` and `POST /v1/orders/validate` |
+| Post-auth tenant scope | `tenant-alpha` | `tenant-beta` |
+| Timestamp/nonce and MAC | Mandatory | Mandatory |
+| Signed header set of `hmac-multi-client-v1` | **Identical** | **Identical** |
 
-Các con số là **giới hạn minh họa cho lab**, không phải khuyến nghị áp dụng nguyên xi cho mọi API.
+These numbers are **illustrative lab limits**, not blanket recommendations for every API.
 
-### Ba câu hỏi độc lập
+### Three independent questions
 
-1. **Request có thực sự được ký bởi chủ sở hữu secret cho client đang khai không?** → HMAC authentication.
-2. **Request có còn hợp lệ theo freshness, nonce, key state và policy của client đã xác thực không?** → security policy/replay protection.
-3. **Principal ấy có quyền với tenant/resource/action cụ thể không?** → authorization ở API/backend.
+1. **Was the request truly signed by the secret owner for the claimed client?** → HMAC authentication.
+2. **Is the request still valid under freshness, nonce, key state, and the verified client's policy?** → security policy/replay protection.
+3. **Is that principal permitted for the specific tenant/resource/action?** → API/backend authorization.
 
-Một request có HMAC chính xác vẫn có thể bị **429** do quota, **403** do không có quyền, **409** do idempotency conflict hoặc bị từ chối vì timestamp hết hạn. **HMAC pass không đồng nghĩa business request được cho phép**.
+A request with a valid HMAC can still receive **429** for quota, **403** for missing permissions, **409** for an idempotency conflict, or be rejected for an expired timestamp. **Passing HMAC does not mean the business request is permitted.**
 
-## 2. Mô hình dữ liệu: client, key, policy, principal, tenant
+## 2. Data model: client, key, policy, principal, tenant
 
-Cần tách các namespace:
+Separate the namespaces:
 
 ```text
 ClientPolicyRef
@@ -63,16 +63,16 @@ KeyRef
   = (environment, audience, clientId, keyId)
 
 VerifiedIdentity
-  = (principal từ trusted key record, policyRef, tenant entitlement)
+  = (principal from trusted key record, policyRef, tenant entitlement)
 
 OperationId
   = (authenticated principal/tenant/operation, Idempotency-Key)
 ```
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
-# Chỉ là ví dụ schema mô tả; không phải manifest được dùng để deploy.
+# Descriptive schema example only; not a deployable manifest.
 environment: production
 audience: orders-api
 clientId: partner-17
@@ -90,29 +90,29 @@ keyIds:
   k2: ACTIVE
 ```
 
-**Không đưa shared secret vào policy JSON/YAML công khai.** Key records giữ `secretRef` hoặc key handle ở hệ thống bí mật riêng, với ACL và lifecycle. `policyRevision` dùng cho quản trị/kiểm toán; **không để HTTP client tự khai một revision cũ nhằm quay về rule yếu**.
+**Never place shared secrets into public policy JSON/YAML.** Key records hold a `secretRef` or key handle in a separate secret system with ACLs and lifecycles. `policyRevision` supports governance/auditing; **never allow an HTTP client to self-assert an older revision to revert to weaker rules**.
 
-### Từng loại dữ liệu đáng tin ở thời điểm nào?
+### When is each piece of data trusted?
 
-| Dữ liệu | Nguồn | Được tin trước MAC? | Sau MAC? |
+| Data | Source | Trusted before MAC? | After MAC? |
 |---|---|---|---|
-| HTTP `clientId` | `Authorization` do client khai | **Không**, chỉ lookup hint có giới hạn | So với `KeyRef` đã xác thực; tạo principal |
-| `keyId` | Auth-param do client khai | **Không**, chỉ chọn candidate key | Phải đúng key record và được ký |
-| `environment` | Deployment/ingress | **Có, nếu boundary đã bảo vệ** | Giữ nguyên |
-| `audience` | Service route/endpoint | **Có, nếu server xác lập** | Giữ nguyên |
-| `ClientPolicy` | Trusted policy registry | Có thể lấy **candidate** nhưng chưa nhận caller là chủ policy | Áp giới hạn cho authenticated client |
-| `principal` | Key record đã verify | **Chưa tồn tại** | Có thể dùng cho authorization |
-| `X-Tenant-Id` | HTTP header được ký | Có thể parse nhưng **không tự tạo quyền** | So với tenant entitlement và resource ownership |
-| `Idempotency-Key` | HTTP header được ký | Không tự tạo quyền | Dùng trong scoped business ledger |
-| Secret K | Secret manager/KMS/key registry | Chỉ thành phần tin cậy truy cập | Không đưa vào response/log |
+| HTTP `clientId` | Client-asserted `Authorization` | **No**, bounded lookup hint only | Verified against `KeyRef`; yields principal |
+| `keyId` | Client-asserted auth-param | **No**, selects candidate key | Must match exact key record and be signed |
+| `environment` | Deployment/ingress | **Yes, if boundary is protected** | Unchanged |
+| `audience` | Service route/endpoint | **Yes, if server-pinned** | Unchanged |
+| `ClientPolicy` | Trusted policy registry | Can fetch **candidate** without treating caller as owner | Enforces limits for authenticated client |
+| `principal` | Verified key record | **Does not exist yet** | Usable for authorization |
+| `X-Tenant-Id` | Signed HTTP header | Parseable, yet **grants no authority** | Checked against tenant entitlement and resource ownership |
+| `Idempotency-Key` | Signed HTTP header | Grants no authority | Used in scoped business ledger |
+| Secret K | Secret manager/KMS/key registry | Accessed only by trusted component | Never included in responses/logs |
 
-### Một client có nhiều keys không có nghĩa nhiều danh tính
+### Multiple keys per client does not mean multiple identities
 
-Trong rotation, `partner-17` có thể đồng thời có `keyId=k1` (verify-only) và `keyId=k2` (active). Cả hai map về **cùng principal `svc:partner-17`** nếu chính sách identity không thay đổi. Rate limits, nonce replay namespace và idempotency **không nên reset chỉ vì key version đổi**.
+During rotation, `partner-17` can simultaneously hold `keyId=k1` (verify-only) and `keyId=k2` (active). Both map to the **same principal `svc:partner-17`** if identity policy is unchanged. Rate limits, nonce replay namespaces, and idempotency **must not reset merely because the key version changed**.
 
-Ngược lại, **một chuỗi `keyId=k1` xuất hiện ở hai client** không có nghĩa hai client dùng chung secret; `KeyRef` bao gồm client ID, audience và environment để phân biệt.
+Conversely, **the same string `keyId=k1` appearing on two clients** does not mean those clients share a secret; `KeyRef` includes client ID, audience, and environment to separate them.
 
-## 3. Kiến trúc phân tầng chính sách
+## 3. Layered policy architecture
 
 ```mermaid
 flowchart TD
@@ -120,58 +120,58 @@ flowchart TD
     B --> C["Strict HMAC-V1 parser<br/>candidate ClientPolicyRef / KeyRef"]
     C --> D["Trusted policy/key registries<br/>scoped lookup + lifecycle"]
     D --> E["Server canonical request<br/>HMAC-SHA256 compare"]
-    E --> F{"MAC, timestamp, key state hợp lệ?"}
-    F -- Không --> X["Authentication reject"]
-    F -- Có --> G["Shared atomic nonce claim<br/>scope client, no keyId"]
+    E --> F{"MAC, timestamp, key state valid?"}
+    F -- No --> X["Authentication reject"]
+    F -- Yes --> G["Shared atomic nonce claim<br/>scope client, no keyId"]
     G --> H{"Nonce fresh?"}
-    H -- Không --> X
-    H -- Có --> I["Verified principal + ClientPolicy"]
+    H -- No --> X
+    H -- Yes --> I["Verified principal + ClientPolicy"]
     I --> J["Client route/tenant allowlist<br/>backend resource authorization"]
-    J --> K{"Đủ quyền?"}
-    K -- Không --> Y["Authorization reject"]
-    K -- Có --> L["Authenticated per-client quota"]
-    L --> M{"Quota còn?"}
-    M -- Không --> Z["429; không thực thi nghiệp vụ"]
-    M -- Có --> N["Idempotency + business transaction"]
+    J --> K{"Authorized?"}
+    K -- No --> Y["Authorization reject"]
+    K -- Yes --> L["Authenticated per-client quota"]
+    L --> M{"Quota remaining?"}
+    M -- No --> Z["429; no business execution"]
+    M -- Yes --> N["Idempotency + business transaction"]
 ```
 
-**Hai lớp policy cần phân biệt:**
+**Two policy layers to distinguish:**
 
-- **Authentication/security policy:** giao thức/thuật toán/key state, timestamp window, nonce, payload limit, required signed fields. Không có valid MAC thì không có principal.
-- **Authorization/business policy:** allowed tenants, allowed operations, resource ownership, scopes, định mức nghiệp vụ. Chỉ quyết định sau khi caller được xác thực.
+- **Authentication/security policy:** protocol/algorithm/key state, timestamp window, nonce, payload limit, required signed fields. Without a valid MAC, there is no principal.
+- **Authorization/business policy:** allowed tenants, allowed operations, resource ownership, scopes, business limits. Decided only after the caller is authenticated.
 
-Một số hệ thống chạy route allowlist hoặc size guard **trước** HMAC để giảm tải; điều đó hợp lệ nếu không có side effect và không trả thông tin nội bộ nhạy cảm. Nhưng đừng lấy **`clientId` chưa xác thực** để cấp quyền hoặc để trừ quota của một client đích (kẻ tấn công có thể giả ID và làm cạn budget của người khác).
+Some systems run route allowlists or size guards **before** HMAC to shed load; that is valid provided there are no side effects and no sensitive internal details leaked. However, never use an **unverified `clientId`** to grant privileges or deduct quota from a target client (an attacker could spoof the ID and exhaust someone else's budget).
 
-## 4. Giao thức mật mã chung, không downgrade theo client
+## 4. Shared cryptographic protocol, no per-client downgrade
 
-Một câu hỏi quan trọng: “Client A được ký ít headers hơn client B không?” Có thể xây nhiều profile, nhưng **đây là thay đổi protocol, không phải một trường tùy ý mà caller tự chọn**.
+An important question: “Can client A sign fewer headers than client B?” Multiple profiles can exist, yet **that is a protocol change, not an arbitrary toggle a caller chooses**.
 
-Trong bài này, **toàn bộ khách hàng** dùng:
+In this lesson, **all customers** use:
 
-- `HmacSHA256` cố định, 32-byte tag.
-- `hmac-multi-client-v1` cố định với domain separator và canonical field set.
-- `Authorization: HMAC-V1` có đúng năm tham số `client, keyid, ts, nonce, sig`.
-- Timestamp được ký, nonce được ký; raw body SHA-256 và target/authority/signed headers được ký.
-- TLS, key lookup đúng scope, atomic nonce claim là **bắt buộc**.
-- Không có option `alg=none`, `skipNonce=true`, `unsignedBody=true` hay “legacy auto fallback” từ HTTP request.
+- Fixed `HmacSHA256`, 32-byte tag.
+- Fixed `hmac-multi-client-v1` with domain separator and canonical field set.
+- `Authorization: HMAC-V1` with exact five parameters `client, keyid, ts, nonce, sig`.
+- Signed timestamp, signed nonce; signed raw body SHA-256 and target/authority/signed headers.
+- TLS, properly scoped key lookup, and atomic nonce claim are **mandatory**.
+- No `alg=none`, `skipNonce=true`, `unsignedBody=true`, or “legacy auto fallback” options from the HTTP request.
 
-**Chỉ các giới hạn/entitlements có kiểm soát mới khác theo client**, ví dụ skew window nhỏ hơn, body size, quota và route/tenant allowlist.
+**Only controlled limits and entitlements vary by client**, such as a tighter skew window, body size, quota, and route/tenant allowlists.
 
-### Nếu buộc phải có profile khác cho một client legacy
+### If a separate profile is unavoidable for a legacy client
 
-Cần profile version riêng (`hmac-legacy-v0`), được **server allowlist theo client và endpoint**, có lịch loại bỏ, giới hạn exposure; không tự động downgrade khi MAC mismatch. Không cho attacker thử một giao thức yếu chỉ bằng cách thêm header `X-Signature-Version: old`.
+It requires a distinct profile version (`hmac-legacy-v0`), **server-allowlisted per client and endpoint**, with a deprecation schedule and bounded exposure; never auto-downgrade on MAC mismatch. Never let an attacker probe a weak protocol merely by adding `X-Signature-Version: old`.
 
-Nếu server cho phép nhiều protocol versions, phải **ràng buộc version vào canonical message** và tách key/secret policy phù hợp. Chỉ sau khi HMAC khớp với một key record trong profile đang được phép mới coi caller thuộc client đó.
+If a server supports multiple protocol versions, it must **bind the version into the canonical message** and separate key/secret policies appropriately. Only after HMAC matches a key record permitted for that profile is the caller attributed to that client.
 
-### Tăng/giảm skew có thể ảnh hưởng replay TTL
+### Raising or lowering skew affects replay TTL
 
-Nếu client A có W=30 giây, B có W=300 giây và hệ thống dùng cùng nonce store, không nên lấy TTL bằng 2×W của client tại thời điểm claim rồi quên **policy có thể được mở rộng**. Một nonce được claim theo W=30 nhưng sau đó policy tăng thành W=300 có thể bị replay nếu record đã hết hạn trong khi signed timestamp lại được chấp nhận.
+If client A has W=30 seconds and B has W=300 seconds sharing a nonce store, do not set TTL to 2×W of the client at claim time and forget that **policies can be widened**. A nonce claimed under W=30 could be replayed if the policy is later raised to W=300 and the entry expired while the signed timestamp is newly accepted.
 
-**Thiết kế bảo thủ cho ví dụ:** nonce TTL cố định **`2×MAX_ALLOWED_SKEW + margin = 2×300 + 5 = 605 giây`** cho tất cả clients trong namespace, bao phủ trường hợp đổi policy window. Production còn phải tính clock skew giữa các nodes, TTL resolution, failure/replication và nhu cầu consistency.
+**Conservative design for the example:** fixed nonce TTL of **`2×MAX_ALLOWED_SKEW + margin = 2×300 + 5 = 605 seconds`** for all clients in the namespace, covering policy-window changes. Production must also account for inter-node clock skew, TTL resolution, failure/replication, and consistency needs.
 
-## 5. Hợp đồng HTTP và canonical request theo byte
+## 5. HTTP contract and byte-level canonical request
 
-Profile dùng:
+The profile uses:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -184,7 +184,7 @@ Authorization: HMAC-V1 client="partner-17", keyid="k2", ts="<epoch-seconds>", no
 {"orderId":"O-42","amountMinor":120000,"currency":"VND"}
 ```
 
-Những giá trị `<...>` là placeholder, không phải signature test vector hoàn chỉnh. Trong profile này **không cho query**, raw target là `/v1/orders` hoặc `/v1/orders/validate` và body là bytes UTF-8 chính xác **không có LF cuối**.
+Values in `<...>` are placeholders, not complete signature test vectors. In this profile **queries are disallowed**, raw target is `/v1/orders` or `/v1/orders/validate`, and the body is exact UTF-8 bytes **with no trailing LF**.
 
 ### Canonical string
 
@@ -206,18 +206,18 @@ nonce:<base64url-nonce>
 body-sha256:<base64url-sha256-of-exact-body>
 ```
 
-**Hợp đồng rõ từng byte:**
+**Byte-by-byte contract:**
 
-1. Thứ tự các dòng cố định. Chỉ dùng **LF 0x0A**, không có LF cuối, encode **UTF-8 không BOM**.
-2. Server dựng lại canonical **từ request thực nhận** qua trusted HTTP adapter, không nhận một canonical text do client cung cấp.
-3. `host` là public authority xác lập từ ingress tin cậy; `X-Forwarded-Host` của client Internet không đáng tin.
-4. `raw target` là target mà backend sẽ thực thi; nếu gateway rewrite, phải verify tại boundary đúng hoặc bảo vệ original target metadata.
-5. `Content-Type`, `X-Tenant-Id` và `Idempotency-Key` có **một occurrence**; reject duplicate/ambiguous values.
-6. Body SHA-256 lấy từ **exact raw body bytes** khi request đã được framing đúng, không parse JSON rồi serialize lại.
-7. `environment` và `audience` do server xác lập và client provision hợp đồng từ trước, **không cho HTTP header tùy ý đổi**.
-8. `client` và `keyid` từ Authorization được đưa vào canonical; **values phân biệt hoa/thường**, không lowercase ID.
-9. `nonce` 16 bytes CSPRNG encode Base64URL không padding 22 ký tự; tag HMAC-SHA256 32 bytes encode 43 ký tự; decode/re-encode canonical.
-10. `sig` không nằm trong canonical string để tránh tự tham chiếu.
+1. Fixed line order. Use **LF 0x0A** only, no trailing LF, **UTF-8 without BOM**.
+2. Server reconstructs the canonical string **from the actually received request** via a trusted HTTP adapter, never accepting a client-supplied canonical string.
+3. `host` is the public authority established by trusted ingress; Internet-supplied `X-Forwarded-Host` is untrusted.
+4. `raw target` is the target the backend executes; if a gateway rewrites, verify at the right boundary or protect original target metadata.
+5. `Content-Type`, `X-Tenant-Id`, and `Idempotency-Key` have **one occurrence**; reject duplicate/ambiguous values.
+6. Body SHA-256 is computed over **exact raw body bytes** once framed properly; do not parse JSON and re-serialize.
+7. `environment` and `audience` are server-pinned and pre-provisioned to the client contract, **never changeable by arbitrary HTTP headers**.
+8. `client` and `keyid` from Authorization go into the canonical string; **values are case-sensitive**, never lowercased.
+9. `nonce` is 16 CSPRNG bytes unpadded Base64URL (22 chars); HMAC-SHA256 tag is 32 bytes (43 chars); canonical decode/re-encode.
+10. `sig` is omitted from the canonical string to avoid self-reference.
 
 Cryptographic operation:
 
@@ -228,9 +228,9 @@ tagBytes = HMAC-SHA256(secretOfExactKeyRef, message)
 sig      = Base64URL_NoPadding(tagBytes)
 ```
 
-**Mỗi client có secret riêng, nhưng canonical contract giống nhau.** Client B không thể gửi `client="partner-17"` với HMAC tính bằng secret B rồi mong verifier chấp nhận, vì key lookup đúng `KeyRef` sẽ chọn secret A và canonical còn ký chính client ID.
+**Each client has its own secret, yet the canonical contract is identical.** Client B cannot send `client="partner-17"` with an HMAC computed using secret B and expect verification to pass, because exact `KeyRef` lookup selects secret A and the canonical string also signs the client ID itself.
 
-## 6. Thiết kế ClientPolicyRef và KeyRef chống nhầm khóa
+## 6. Designing ClientPolicyRef and KeyRef to prevent key confusion
 
 ```text
 ClientPolicyRef("production", "orders-api", "partner-17")
@@ -241,9 +241,9 @@ KeyRef("production", "orders-api", "partner-17", "k2")
 KeyRef("production", "orders-api", "partner-42", "k1")
 ```
 
-Có thể thấy **`k1` trùng chuỗi nhưng thuộc hai client khác nhau**. Registry đúng phải dùng full tuple. Không lookup key bằng `Map<String keyId, Secret>` nếu hệ thống cho phép reuse key IDs trong các client scopes.
+Notice that **`k1` shares the same string yet belongs to two different clients**. A proper registry must use the full tuple. Never look up keys with `Map<String keyId, Secret>` if the system permits reusing key IDs across client scopes.
 
-### Lookup và authenticate
+### Lookup and authenticate
 
 ```text
 Input untrusted:
@@ -267,25 +267,25 @@ verifiedPrincipal = candidateKey.principal
 then authorization + quotas by verified principal/client policy
 ```
 
-### Tránh policy-confusion giữa client
+### Preventing policy confusion across clients
 
-Một kẻ có quyền sửa request trên mạng có thể thay `client="partner-17"` thành `client="partner-42"`. Nếu server chọn policy B với skew lớn hơn dựa trên claim rồi **bỏ qua bước HMAC**, client A có thể bypass freshness. Nhưng nếu server **luôn** lookup secret B theo scope và ký cả client ID, tag từ secret A không pass.
+An on-path attacker could change `client="partner-17"` to `client="partner-42"`. If a server selected policy B with a wider skew based on the claim and **skipped HMAC verification**, client A could bypass freshness. Because the server **always** looks up B's scoped secret and signs the client ID, a tag from secret A fails.
 
-Tuy vậy, hệ thống vẫn phải bảo vệ các **prefilters trước HMAC**: không dùng claim để loại traffic khỏi global DoS budget của IP, ưu tiên quá mức trong queue hay mở endpoint đặc biệt. Những quyết định có tác dụng cấp quyền, quota hoặc side effect bắt buộc dựa trên **verified identity**.
+Even so, **pre-HMAC prefilters** must be hardened: never let claimed IDs exempt traffic from global IP DoS budgets, gain undue queue priority, or unlock special endpoints. Decisions that grant privileges, consume client quotas, or trigger side effects must rely strictly on **verified identity**.
 
-### Không trộn identity migration với key rotation
+### Do not conflate identity migration with key rotation
 
-Khi `partner-17` chuyển từ `k1` sang `k2`, principal và quyền của client này **không tự đổi**. Nếu đồng thời chuyển owner sang một service account khác, đó là **identity migration** cần kiểm toán riêng, không được âm thầm xảy ra chỉ vì key mới được phát hành.
+When `partner-17` rotates from `k1` to `k2`, its principal and permissions **do not automatically change**. Transferring ownership to another service account at the same time is an **identity migration** requiring separate auditing, never a silent side effect of issuing a new key.
 
-## 7. Chính sách freshness và chống replay theo client
+## 7. Per-client freshness and replay policy
 
-Với một key/policy đã tra, client A có cửa sổ W=30 giây, client B W=300 giây. Server kiểm tra timestamp `t` theo một `serverNow`:
+Given the resolved key/policy, client A has window W=30 seconds and client B has W=300 seconds. The server checks timestamp `t` against `serverNow`:
 
 \[
 now-W_{\text{client}} \le t \le now+W_{\text{client}}.
 \]
 
-`t` phải là **Unix epoch seconds** trong grammar và phải nằm trong canonical HMAC. Tại biên `t=now±W`, profile chấp nhận; ngoài biên 1 giây reject.
+`t` must be **Unix epoch seconds** matching the grammar and inside the canonical HMAC. At the boundary `t=now±W`, the profile accepts; 1 second outside, it rejects.
 
 ### Nonce scope
 
@@ -293,42 +293,42 @@ now-W_{\text{client}} \le t \le now+W_{\text{client}}.
 ReplayKey = (environment, audience, authenticatedClientId, canonicalNonce)
 ```
 
-- **Không** scope nonce theo `keyId` trong cùng client nếu chính sách là một nonce chỉ được dùng một lần qua key rotation.
-- **Có** scope theo client identity để hai client khác nhau vô tình sinh cùng 16 bytes nonce không chiếm nonce lẫn nhau.
-- Sau HMAC verify, lấy client identity từ **key record**, không đưa tùy tiện một header chưa được xác thực vào nonce namespace.
-- Claim phải **atomic, shared giữa replicas/regions có thể xử lý cùng scope**, có TTL đủ dài; không dùng `GET` rồi `SET`.
+- **Do not** scope nonces by `keyId` within the same client if policy requires a nonce to be single-use across key rotation.
+- **Do** scope by client identity so two different clients accidentally generating the same 16-byte nonce do not block each other.
+- After HMAC verification, read client identity from the **key record**, never plugging an unverified header into the nonce namespace.
+- Claims must be **atomic and shared across all replicas/regions that can serve that scope**, with sufficient TTL; never use `GET` followed by `SET`.
 
-Redis minh họa:
+Illustrative Redis command:
 
 ```redis
 SET replay:<scope-encoded>:<nonce> 1 NX EX 605
 ```
 
-`SET NX EX` ở một miền dữ liệu cung cấp atomic set-if-absent, nhưng **replication/failover bất đồng bộ có thể mất claim**; topology cần đánh giá consistency/durability, không hứa exactly-once chỉ nhờ Redis. Store timeout hoặc không rõ claim outcome → **fail closed** trước side effect.
+`SET NX EX` on a single data shard provides atomic set-if-absent, yet **asynchronous replication/failover can lose claims**; topology consistency/durability must be evaluated, without promising exactly-once from Redis alone. Store timeouts or uncertain claim outcomes → **fail closed** before side effects.
 
-### Thay đổi policy khi có request in-flight
+### Policy changes with in-flight requests
 
-Giả sử A đang được chấp nhận với W=30, policy mới có W=300. Khi reload, cần bảo đảm:
+Suppose A was accepted under W=30 and a new policy sets W=300. During reload, ensure:
 
-- Mỗi verify dùng **một policy snapshot nhất quán** cho timestamp, body limit, route và nonce TTL.
-- Các signed requests từng claim nonce theo policy cũ **chưa hết record** trước khi policy mới có thể nhận timestamp xa hơn.
-- Dùng TTL theo **global upper bound W** hoặc chiến lược versioned policy/nonce retention có chứng minh được độ phủ.
-- Nếu giảm W hoặc revoke key, không để cache stale của một replica tiếp tục áp policy yếu quá ngưỡng đã cam kết.
+- Each verification uses **one consistent policy snapshot** for timestamp, body limit, route, and nonce TTL.
+- Signed requests that claimed nonces under the old policy **have not expired** before the new policy accepts older/further timestamps.
+- Use a TTL based on the **global upper bound W** or a versioned policy/nonce-retention strategy with proven coverage.
+- When tightening W or revoking keys, never let stale replica caches keep enforcing a weaker policy beyond the committed bound.
 
-## 8. Rate limits, quotas và quyền: đặt đúng sau authentication
+## 8. Rate limits, quotas, and permissions: place them after authentication
 
-Một tình huống thường gặp: hệ thống có quota `partner-17: 2 requests/minute`. Attacker gửi một triệu request với header `client="partner-17"` và HMAC ngẫu nhiên. Nếu quota của `partner-17` bị trừ **trước khi HMAC được xác minh**, attacker có thể làm cạn budget của nạn nhân mà không biết secret.
+A common scenario: the system sets quota `partner-17: 2 requests/minute`. An attacker sends one million requests with header `client="partner-17"` and random HMACs. If `partner-17`'s quota is deducted **before HMAC verification**, the attacker can exhaust the victim's budget without knowing the secret.
 
-**Thiết kế nên có ít nhất hai tầng:**
+**The design should have at least two layers:**
 
-1. **Pre-auth infrastructure controls:** giới hạn connection, header/body sizes, parser effort, IP/source rate, concurrency và key lookup budget trên toàn API. Không tin client ID để được ưu tiên.
-2. **Post-auth client-specific quota:** sau HMAC hợp lệ và danh tính đã xác thực, trừ quota trong namespace `(environment,audience,authenticatedClientId,operation,window)`.
+1. **Pre-auth infrastructure controls:** connection caps, header/body sizes, parser effort, IP/source rates, concurrency, and global key-lookup budgets across the API. Never trust client IDs for priority.
+2. **Post-auth client-specific quotas:** after valid HMAC and verified identity, deduct quota in namespace `(environment,audience,authenticatedClientId,operation,window)`.
 
-Sau đó backend vẫn làm **resource-level authorization**. Ví dụ `X-Tenant-Id: tenant-alpha` được HMAC ký nhưng **không phải bằng chứng sở hữu một order cụ thể**; chỉ là input được bảo vệ. API phải đối chiếu tenant đã ký với principal entitlements và resource owner trong database.
+Afterward, the backend still performs **resource-level authorization**. For example, `X-Tenant-Id: tenant-alpha` is HMAC-signed yet **is not proof of owning a specific order**; it is merely protected input. The API must match the signed tenant against principal entitlements and the database resource owner.
 
-### Có nên trừ quota trước hay sau nonce claim?
+### Should quota be deducted before or after the nonce claim?
 
-Không có một thứ tự duy nhất cho mọi API. Profile bài này dùng:
+There is no single order for every API. This lesson's profile uses:
 
 ```text
 HMAC + key state + timestamp
@@ -338,24 +338,24 @@ HMAC + key state + timestamp
     → idempotency/transaction
 ```
 
-Theo thứ tự này, **request bị 429 đã tiêu thụ nonce** vì nó đã là một signed attempt được chấp nhận vào replay gate. Client muốn retry phải **re-sign với nonce mới**, giữ cùng `Idempotency-Key` nếu là cùng logical operation. Nếu hệ thống chọn quota trước claim, phải định nghĩa rõ retry/mutation semantics và tránh cho unauthenticated traffic tiêu thụ quota của một client thật.
+Under this order, **a request receiving 429 has already consumed its nonce** because it was a signed attempt admitted past the replay gate. A retrying client must **re-sign with a fresh nonce**, keeping the same `Idempotency-Key` for the same logical operation. If a system deducts quota before claiming the nonce, it must clearly define retry/mutation semantics and ensure unauthenticated traffic cannot drain a real client's quota.
 
-**Quota không thay thế replay store.** Một request nguyên HMAC có thể được phát lại nhiều lần ở mức dưới quota; anti-replay vẫn cần nonce atomic.
+**Quotas do not replace the replay store.** An identical HMAC request could be replayed repeatedly under the quota; anti-replay still requires an atomic nonce.
 
-## 9. Java 17 — hai client, chính sách khác nhau, một HMAC contract
+## 9. Java 17 — two clients, different policies, one HMAC contract
 
-Ví dụ xây dựng một verifier với:
+This example builds a verifier where:
 
-- `ClientPolicyRef(env,audience,clientId)` là khóa tra policy từ **trusted registry**.
-- `KeyRef(env,audience,clientId,keyId)` là khóa tra đúng secret.
-- Hai clients có **cùng chuỗi `keyId=k1` nhưng secret khác nhau**.
-- `partner-17` có k1 `VERIFY_ONLY` và k2 `ACTIVE`; `partner-42` có k1 `ACTIVE`.
-- Policy A: skew 30 s, body 4 KiB, 2 requests/minute, một target/tenant.
-- Policy B: skew 300 s, body 16 KiB, 4 requests/minute, hai targets, một tenant khác.
-- HMAC-SHA256/canonicalization **cố định**, không có tùy chọn thuật toán hoặc unsigned header theo client.
-- Store nonce và rate limiter in-memory **chỉ là test fixtures trong một JVM**.
+- `ClientPolicyRef(env,audience,clientId)` looks up policy from a **trusted registry**.
+- `KeyRef(env,audience,clientId,keyId)` looks up the exact secret.
+- Two clients share the **same `keyId=k1` string yet have distinct secrets**.
+- `partner-17` has k1 `VERIFY_ONLY` and k2 `ACTIVE`; `partner-42` has k1 `ACTIVE`.
+- Policy A: 30s skew, 4 KiB body, 2 requests/minute, one target/tenant.
+- Policy B: 300s skew, 16 KiB body, 4 requests/minute, two targets, a different tenant.
+- HMAC-SHA256 and canonicalization are **fixed**, with no per-client algorithm or unsigned-header toggles.
+- In-memory nonce store and rate limiter are **single-JVM test fixtures only**.
 
-### 9.1. Mã Java đầy đủ
+### 9.1. Complete Java source
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -928,36 +928,36 @@ public final class MultiClientHmacPolicyV1 {
 }
 ```
 
-### 9.2. Đọc kết quả demo đúng phạm vi
+### 9.2. Interpreting the demo results within scope
 
-- `partner-17` và `partner-42` đều có một `keyId="k1"`, nhưng `KeyDirectory` tra **full KeyRef**, giữ K17-k1 và K42-k1 riêng.
-- `ClientPolicy` lưu tối đa skew/body/quota/allowedTargets/allowedTenants từ server registry; không nhận policy từ header.
-- `parseAuthorization` kiểm tra đúng một serialization của profile; **HTTP adapter vẫn phải reject duplicate Authorization occurrences** trước khi đưa một String vào parser.
-- `canonicalBytes` dựng chung format cho tất cả clients, bao gồm signed tenant header và `clientId`/`keyId`/nonce/timestamp; body được SHA-256 theo bytes nhận.
-- `verify` dùng policy window 30/300 giây, kiểm tra key state, HMAC full 32 byte bằng `MessageDigest.isEqual`, rồi claim nonce.
-- `NonceStore` trong fixture scope theo **PolicyRef, không theo keyId**. Request k2 ký lại bằng nonce từng claim khi k1 vẫn là replay.
-- `RateLimiter` chỉ trừ quota **sau khi xác thực**, nên attacker có tag ngẫu nhiên không thể làm cạn quota của `partner-17` qua mã này.
-- `Decision.FORBIDDEN` biểu diễn route/tenant policy deny; **không phải bằng chứng** backend đã kiểm tra resource ownership trong DB.
-- Code kiểm tra input/nonce/tag format, tampering claim client ID, wrong tenant, disallowed route, per-client skew/quota, previous-key revoke, replay xuyên rotation.
-- `signFixture` cố tình mô phỏng một request đã ký từ trước bằng previous key; **không phải signer production**. SDK thật không được tạo request mới bằng VERIFY_ONLY key sau cutover.
+- `partner-17` and `partner-42` both have a `keyId="k1"`, yet `KeyDirectory` looks up by **full KeyRef**, keeping K17-k1 and K42-k1 separate.
+- `ClientPolicy` holds max skew/body/quota/allowedTargets/allowedTenants from the server registry; it never accepts policy from headers.
+- `parseAuthorization` validates one serialization of the profile; **the HTTP adapter must still reject duplicate Authorization occurrences** before passing a String into the parser.
+- `canonicalBytes` builds a uniform format for all clients, including the signed tenant header and `clientId`/`keyId`/nonce/timestamp; body SHA-256 uses received bytes.
+- `verify` applies the 30/300-second policy windows, checks key state, full 32-byte HMAC via `MessageDigest.isEqual`, and then claims the nonce.
+- `NonceStore` in the fixture scopes by **PolicyRef, not by keyId**. A k2 request re-signed with a nonce already claimed under k1 remains a replay.
+- `RateLimiter` deducts quota **only after authentication**, so an attacker with random tags cannot drain `partner-17`'s quota through this path.
+- `Decision.FORBIDDEN` represents route/tenant policy denial; it is **not proof** that the backend has verified DB resource ownership.
+- The code checks input/nonce/tag format, client ID claim tampering, wrong tenant, disallowed route, per-client skew/quota, previous-key revocation, and replay across rotation.
+- `signFixture` intentionally simulates a pre-signed request using the previous key; it is **not a production signer**. Real SDKs must not mint new requests using a VERIFY_ONLY key after cutover.
 
-### 9.3. Những giới hạn quan trọng của demo
+### 9.3. Important limitations of the demo
 
-Demo **không** thay thế production implementation:
+The demo **does not** replace a production implementation:
 
-1. `ConcurrentHashMap.newKeySet` không có TTL, persistence hoặc chia sẻ đa JVM/region; cần shared atomic nonce store thực.
-2. `LocalFixedWindowLimiter` là bộ đếm in-memory đơn giản, không có distributed quota, cleanup, burst control, retry semantics hoặc fairness chống DDoS.
-3. `Map.of` policy/key registry chỉ là **snapshot**, không hỗ trợ cập nhật policy/revocation toàn fleet hay consistency khi failover.
-4. `Request` chưa đến từ HTTP parser thật; gateway phải xác minh các trường raw target, public Host, header cardinality, content framing và trusted forwarded metadata.
-5. Code không có database authorization thực (row-level/tenant ownership), idempotency ledger, transaction hoặc outbox.
-6. Secret trong test sinh ngẫu nhiên bởi `SecureRandom`, không có credential production; KMS/secret injection/rotation/zeroization đầy đủ là phần phải xây riêng.
-7. HTTP status public không nên leak client existence, key state hay expected MAC chỉ vì `Decision` dùng cho lab.
+1. `ConcurrentHashMap.newKeySet` has no TTL, persistence, or multi-JVM/region sharing; a real shared atomic nonce store is required.
+2. `LocalFixedWindowLimiter` is a simple in-memory counter lacking distributed quotas, cleanup, burst control, retry semantics, or DDoS fairness.
+3. `Map.of` policy/key registries are **snapshots**, lacking fleet-wide policy/revocation updates or failover consistency.
+4. `Request` does not yet come from a real HTTP parser; the gateway must verify raw target, public Host, header cardinality, content framing, and trusted forwarded metadata.
+5. The code has no real database authorization (row-level/tenant ownership), idempotency ledger, transaction, or outbox.
+6. Test secrets are randomly generated with `SecureRandom`, not production credentials; full KMS/secret injection/rotation/zeroization must be built separately.
+7. Public HTTP statuses must not leak client existence, key state, or expected MAC merely because `Decision` exists in the lab.
 
-**Không** chuyển `Map.of`/`ConcurrentHashMap` thành cấu hình production bằng cách đổi tên class; điều cần chứng minh còn là **atomic distributed state**, key lifecycle, audit và E2E protocol agreement.
+**Do not** promote `Map.of`/`ConcurrentHashMap` into production configuration by renaming classes; what also needs proving is **atomic distributed state**, key lifecycle, auditing, and E2E protocol agreement.
 
-## 10. Key rotation và policy lifecycle của nhiều client
+## 10. Key rotation and multi-client policy lifecycle
 
-Một client có thể có hai key records trong một policy scope:
+One client can hold two key records within a single policy scope:
 
 ```text
 ClientPolicyRef(production, orders-api, partner-17)
@@ -970,28 +970,28 @@ ClientPolicyRef(production, orders-api, partner-42)
   KeyRef(..., k1): ACTIVE, independent material
 ```
 
-**Không để key rotation của A làm đổi key B**, dù cả hai dùng key ID `k1`. Mọi secret mới phải có **key ID mới trong client scope** và mapping `KeyRef→secret` bất biến.
+**Do not let A's key rotation alter B's key**, even though both use key ID `k1`. Every new secret must receive a **new key ID within the client scope** and an immutable `KeyRef→secret` mapping.
 
-### Chính sách theo client khi rotate
+### Per-client policy during rotation
 
-- Provision secret k2 cho **đúng owner/client**, đúng environment/audience.
-- Cho mọi verifier biết k2, state và policy tương ứng trước client cutover.
-- Chuyển client sang ký k2; k1 thành VERIFY_ONLY có **verifyUntil** hữu hạn.
-- Nonce namespace **không thêm keyId** để tránh reset replay domain khi đổi k1→k2.
-- Quota và idempotency theo authenticated client/principal/tenant **không reset** vì key ID đổi.
-- Khi k1 REVOKED/expired, từ chối bằng **server clock/policy state** ngay cả khi HMAC toán học vẫn đúng.
-- Nếu client A bị lộ K1, revoke **K1 của A**, không vô hiệu hóa oan credential của client B có `keyId=k1` khác.
-- Không tự fallback K2→K1 sau một lỗi 401; chỉ rollback theo quy trình phê duyệt nếu old key chưa compromise/revoke.
+- Provision secret k2 for the **exact owner/client**, environment, and audience.
+- Propagate k2, its state, and matching policy to all verifiers before client cutover.
+- Switch the client to sign with k2; move k1 to VERIFY_ONLY with a finite **verifyUntil**.
+- Do **not add keyId** to the nonce namespace so replay domains never reset on k1→k2.
+- Quotas and idempotency keyed by authenticated client/principal/tenant **do not reset** when key ID changes.
+- Once k1 is REVOKED/expired, reject via **server clock/policy state** even if the HMAC is mathematically valid.
+- If client A suffers a K1 leak, revoke **A's K1** without inadvertently disabling client B's distinct `keyId=k1` credential.
+- Never auto-fall back K2→K1 after a 401 error; roll back only through an approved workflow if the old key was never compromised/revoked.
 
-### Policy revision có nên ký trong canonical?
+### Should policy revision be signed in the canonical string?
 
-Bài chọn **protocol profile version** `hmac-multi-client-v1` được ký/dẫn xuất vào canonical, còn **runtime policy revision** `p17-r8` không đưa vào wire. Nhờ đó **thay quota, skew window hoặc tenant entitlement** không bắt buộc SDK client ký theo revision mới, nhưng hiệu lực policy phải được thông báo và giám sát.
+This lesson signs/embeds the **protocol profile version** `hmac-multi-client-v1` in the canonical string while keeping **runtime policy revision** `p17-r8` off the wire. As a result, **changing quotas, skew windows, or tenant entitlements** does not force client SDKs to re-sign against a new revision, though policy effective times must be communicated and monitored.
 
-Nếu business cần client ký một **contract version đặc thù** (ví dụ signed field set thay đổi), hãy thiết kế protocol version riêng, issuer-controlled allowlist và migration rõ ràng. Không đồng nhất “policy revision” với “cryptographic contract version” hoặc cho phép header `X-Policy-Revision: old` tắt những rule mới.
+If business requires clients to sign a **specific contract version** (e.g., the signed field set changes), design a separate protocol version, issuer-controlled allowlist, and clear migration path. Never conflate “policy revision” with “cryptographic contract version” or allow an `X-Policy-Revision: old` header to turn off new rules.
 
-## 11. Policy registry, cache, invalidation và multi-region
+## 11. Policy registry, caching, invalidation, and multi-region
 
-Một policy theo client chỉ đáng tin nếu các verifier thấy **cùng quyết định** hoặc mức nhất quán đủ an toàn.
+A per-client policy is trustworthy only if verifiers observe the **same decision** or an acceptably safe consistency level.
 
 ```mermaid
 sequenceDiagram
@@ -1021,55 +1021,55 @@ sequenceDiagram
     Note over A,B: Need version barrier, cache TTL, invalidation or quarantine
 ```
 
-### Những thay đổi cần consistency mạnh
+### Changes requiring strong consistency
 
-| Loại thay đổi | Nguy cơ nếu cache stale | Chính sách vận hành |
-|---|---|---|
-| Revoke client/credential | Replica vẫn authenticate request đã bị cấm | Push invalidation, revocation barrier, fail closed |
-| Thu hẹp allowed tenants/routes | Replica cho truy cập ngoài phạm vi | Versioned policy, readiness gating/quarantine |
-| Hạ maxBodyBytes/quota | Một node áp limits cũ cao hơn | Bounded cache age, central enforcement nếu cần |
-| Rút ngắn timestamp window | Node giữ W cũ rộng hơn | Đồng bộ rollout, TTL nonce không thấp hơn bound |
-| Mở rộng timestamp window | Replay record cũ có thể đã bị xóa | TTL theo global max window hoặc staged migration |
-| Provision key mới | Một replica thiếu key | Rollout verifier trước client signer |
-| Rotate key từ ACTIVE→VERIFY_ONLY | Một signer/verifier còn state cũ | Deadline cứng, metrics traffic theo key |
-| Restore backup policy | Rule từng revoke quay lại | Monotonic policy generation/tombstones |
+| Change type | Risk of stale cache | Operational policy |
+| --- | --- | --- |
+| Revoke client/credential | Replica still authenticates barred requests | Push invalidation, revocation barrier, fail closed |
+| Narrow allowed tenants/routes | Replica grants out-of-scope access | Versioned policy, readiness gating/quarantine |
+| Lower maxBodyBytes/quota | One node enforces older higher limits | Bounded cache age, central enforcement if needed |
+| Shorten timestamp window | Node retains wider old W | Synchronized rollout, nonce TTL no lower than bound |
+| Widen timestamp window | Old replay entries may already be evicted | TTL by global max window or staged migration |
+| Provision new key | A replica lacks the key | Roll out verifiers before client signers |
+| Rotate key ACTIVE→VERIFY_ONLY | A signer/verifier holds stale state | Hard deadline, per-key traffic metrics |
+| Restore policy backup | Previously revoked rules return | Monotonic policy generation/tombstones |
 
-### Không tin policy version từ client
+### Never trust policy version from the client
 
-Một endpoint như `?policyVersion=1` hoặc `X-Policy-Version: old` không được tự làm verifier chọn snapshot yếu hơn. Version có thể xuất hiện trong signed protocol như một **negotiation mechanism được server allowlist và anti-downgrade**, nhưng client không được chọn privilege bất kỳ.
+A parameter like `?policyVersion=1` or `X-Policy-Version: old` must never cause a verifier to choose a weaker snapshot. Versioning may appear in a signed protocol as a **server-allowlisted, anti-downgrade negotiation mechanism**, never letting a client pick arbitrary privileges.
 
 ### Unknown policy: fail closed
 
-Nếu key tồn tại nhưng `ClientPolicy` mất, không dùng “default allow all”; nếu registry timeout hoặc không xác nhận được revocation state, request nhạy cảm nên fail closed/quarantine theo threat model. **Một bộ policy default chặt** có thể dùng cho một vài denial prefilter, nhưng không được trở thành đường đi chấp nhận authenticated operation khi mapping owner/scope bị thiếu.
+If a key exists yet `ClientPolicy` is missing, never use “default allow all”; if the registry times out or revocation state cannot be confirmed, sensitive requests should fail closed/quarantine per threat model. **A tight default policy** might serve some prefilter denials, yet must never become a path accepting authenticated operations when owner/scope mappings are missing.
 
-## 12. Proxy/gateway và canonicalization: chính sách phải dựa trên cùng request
+## 12. Proxy/gateway and canonicalization: policy must evaluate the same request
 
-| Tình huống | Hậu quả ở multi-client | Biện pháp |
-|---|---|---|
-| Gateway strip Authorization | Mất client/key ID, tag | Reject, sửa forwarding hoặc verify tại edge |
-| Hai Authorization headers | Một tầng chọn client A, tầng khác chọn B | Reject duplicate ở ingress |
-| Duplicate `client`/`keyid` auth-param | Key lookup/policy lookup bất đồng | Strict parser, reject duplicate case-insensitive |
-| Two `X-Tenant-Id` headers | Verifier ký tenant A, backend dùng tenant B | Reject duplicate, dùng một trusted snapshot |
-| Client khai `X-Authenticated-Principal` | Bypass policy/identity | Strip/overwrite; trust only server-generated context |
-| Client khai `X-Environment` | Cross-env policy/key confusion | Env/audience từ server config |
-| Proxy Host public → Host internal | Canonical Host mismatch, audience confusion | Trusted public Host, verify trước rewrite |
-| HTTP/2 `:authority` ≠ Host | Gateway route khác verifier | Reject ambiguity theo ingress policy |
-| Path/query rewrite | Policy allowlist check A nhưng handler thực thi B | Bind raw target và route semantics |
-| JSON body reserialization | HMAC digest khác, fingerprint mismatch | Hash exact raw bytes; không transform sau ký |
-| Compression/content encoding | Signed raw representation khác request handler | Contract chốt signed bytes, reject unsupported encoding |
-| Client SDK retry với nonce cũ | Replay gate reject | Re-sign mỗi attempt, giữ Idempotency-Key |
-| Proxy retry POST tự động | Có thể gây duplicate business effect | Backend idempotency + nonce contract |
-| Cross-origin redirect | Credential client A bị chuyển sai host | Không forward Authorization tới origin khác |
-| Load balancer chọn replica stale | Policy/quota/credential cho phép khác nhau | Central controls, invalidation, readiness |
-| Local quota tại từng replica | Client được quota × số replicas | Shared quota store/consistent sharding |
+| Scenario | Multi-client consequence | Mitigation |
+| --- | --- | --- |
+| Gateway strips Authorization | Client/key ID and tag lost | Reject, fix forwarding, or verify at edge |
+| Two Authorization headers | One layer picks client A, another picks B | Reject duplicates at ingress |
+| Duplicate `client`/`keyid` auth-param | Key/policy lookup disagrees | Strict parser, reject case-insensitive duplicates |
+| Two `X-Tenant-Id` headers | Verifier signs tenant A, backend uses B | Reject duplicates, use one trusted snapshot |
+| Client sends `X-Authenticated-Principal` | Policy/identity bypass | Strip/overwrite; trust only server-generated context |
+| Client sends `X-Environment` | Cross-env policy/key confusion | Env/audience from server config |
+| Proxy public Host → internal Host | Canonical Host mismatch, audience confusion | Trusted public Host, verify before rewrite |
+| HTTP/2 `:authority` ≠ Host | Gateway routes differently from verifier | Reject ambiguity per ingress policy |
+| Path/query rewrite | Policy allowlist checks A while handler executes B | Bind raw target and route semantics |
+| JSON body re-serialization | HMAC digest differs, fingerprint mismatch | Hash exact raw bytes; never mutate after signing |
+| Compression/content encoding | Signed raw representation differs from handler view | Contract pins signed bytes, rejects unsupported encodings |
+| Client SDK retries with old nonce | Replay gate rejects | Re-sign every attempt, keep Idempotency-Key |
+| Proxy auto-retries POST | Can cause duplicate business effects | Backend idempotency + nonce contract |
+| Cross-origin redirect | Client A credential forwarded to wrong host | Never forward Authorization to another origin |
+| Load balancer picks stale replica | Allowed policy/quota/credential differs | Central controls, invalidation, readiness |
+| Local quota at each replica | Client gets quota × replica count | Shared quota store / consistent sharding |
 
-### Đừng chọn policy bằng Host chưa xác thực
+### Never pick policy from an unverified Host
 
-Một nguy cơ đặc biệt: service dùng `Host` hoặc `X-Forwarded-Host` do Internet gửi để chọn `audience` rồi chọn key/policy khác. HMAC canonical có thể đúng theo host giả nhưng traffic lại được backend route tới service khác. Cần định nghĩa **trust boundary của public authority và audience**, validate routing nhất quán, và không chia sẻ secret bừa bãi giữa services.
+A particular hazard: a service uses Internet-supplied `Host` or `X-Forwarded-Host` to select `audience` and then picks a different key/policy. The canonical HMAC might match the forged host while traffic is routed by the backend to another service. Define the **trust boundary of public authority and audience**, validate routing consistently, and never share secrets across services.
 
-## 13. Idempotency và quota của nhiều client
+## 13. Idempotency and quotas across multiple clients
 
-Idempotency khác replay prevention. Một request POST tạo đơn có thể thành công ở backend nhưng response thất lạc. Client thử lại bằng timestamp/nonce/HMAC mới:
+Idempotency differs from replay prevention. An order-creation POST may succeed on the backend while the response is lost. The client retries with a fresh timestamp, nonce, and HMAC:
 
 ```text
 partner-17, logical operation: create-order-A-1
@@ -1080,13 +1080,13 @@ Attempt 1: keyid=k1, nonce=N1, ts=T1, sig=HMAC(K1,M1)
 Attempt 2: keyid=k2, nonce=N2, ts=T2, sig=HMAC(K2,M2)
 ```
 
-Lần 2 có thể **hợp lệ về HMAC/nonce** nhưng **không được tạo order thứ hai**. Ledger phải scope theo authenticated principal/tenant/operation/Idempotency-Key và so fingerprint business fields. `keyId`, timestamp, nonce và signature **không** nên làm một logical retry thành operation mới.
+Attempt 2 may be **valid for HMAC/nonce** yet **must not create a second order**. The ledger must scope by authenticated principal/tenant/operation/`Idempotency-Key` and compare the business-field fingerprint. `keyId`, timestamp, nonce, and signature **must not** turn a logical retry into a new operation.
 
-### Client ID khác nhau dùng cùng Idempotency-Key?
+### Different client IDs using the same Idempotency-Key?
 
-`partner-17` và `partner-42` có thể đều gửi `Idempotency-Key: order-001`. Nếu ledger dùng **chỉ chuỗi key**, client A có thể làm client B bị conflict hoặc tệ hơn nhận kết quả của B.
+`partner-17` and `partner-42` might both send `Idempotency-Key: order-001`. If the ledger uses **only the key string**, client A could trigger a conflict for client B or, worse, receive B's result.
 
-Scope ví dụ:
+Example scope:
 
 ```text
 IdempotencyRef = (
@@ -1099,142 +1099,142 @@ IdempotencyRef = (
 )
 ```
 
-Fingerprint ràng buộc method, target, tenant, signed business parameters và raw body/semantic payload theo hợp đồng. Không để client chọn authenticated principal bằng header tùy ý.
+The fingerprint binds method, target, tenant, signed business parameters, and raw body/semantic payload per contract. Never let a client pick an authenticated principal via an arbitrary header.
 
-### Quota và idempotent retries
+### Quotas and idempotent retries
 
-Nếu một retry cùng operation được phục vụ từ idempotency cache, API có thể **tính quota trên HTTP attempts** hoặc **chỉ tính quota trên business executions**. Cả hai đều có thể hợp lệ nhưng phải công bố contract và áp dụng atomically; đừng vô tình trừ “phí tạo đơn” hai lần chỉ vì đã kiểm tra quota trước cache.
+If a retry of the same operation is served from an idempotency cache, the API may **charge quota per HTTP attempt** or **charge quota only on business executions**. Either is valid if the contract is published and applied atomically; never accidentally deduct an “order creation fee” twice merely because quota ran before the cache.
 
-Ví dụ Java đếm **signed HTTP attempts đã qua authn+replay+policy allowlist**, không phải số đơn thực sự được tạo. **Không** lấy mô hình demo đó làm chính sách billing.
+The Java example counts **signed HTTP attempts that passed authn+replay+policy allowlist**, not actual orders created. **Do not** adopt that demo model as a billing policy.
 
-## 14. Observability, an toàn dữ liệu và phản hồi lỗi
+## 14. Observability, data safety, and error responses
 
-Chính sách theo client có thể rất nhiều nhãn. Cần quan sát mà không làm lộ secret/key directory hoặc tạo metrics high cardinality không kiểm soát.
+Per-client policies can generate many labels. Observability must avoid leaking secrets/key directories or creating uncontrolled high-cardinality metrics.
 
-| Metric/log category | Vì sao hữu ích | Lưu ý |
+| Metric/log category | Why useful | Caution |
 |---|---|---|
-| `auth_header_malformed` | Parser/scheme mismatch | Không log full Authorization |
-| `policy_not_found` | Chưa provision client hoặc sai env/audience | Public response không lộ client existence |
-| `key_state_rejected` | Credential expired/revoked/not active | Kiểm tra rotation |
-| `hmac_mismatch` | Wrong secret/canonical/proxy tampering | Không log expected HMAC bytes/secret |
-| `timestamp_outside_client_window` | SDK lệch clock hoặc claim không phù hợp | Dùng policy version đáng tin |
-| `nonce_replay_rejected` | Replay/retry không re-sign | Shared nonce store health |
-| `rate_limited_by_verified_client` | Client quota vượt | Không cho unauth caller làm cạn quota |
-| `route_or_tenant_forbidden` | Authn pass, client policy deny | Cần backend authz audit |
-| `policy_cache_staleness` | Replica dùng revision cũ | Gating/routing/invalidation |
-| `key_rotation_old_key_traffic` | Client chưa chuyển ký | Theo dõi hard deadline |
-| `idempotency_duplicate` | Logical retry hợp lệ | Không đánh đồng với HMAC replay |
+| `auth_header_malformed` | Parser/scheme mismatch | Never log full Authorization |
+| `policy_not_found` | Client not provisioned or wrong env/audience | Public response must not reveal client existence |
+| `key_state_rejected` | Credential expired/revoked/inactive | Inspect rotation |
+| `hmac_mismatch` | Wrong secret/canonical/proxy tampering | Never log expected HMAC bytes/secret |
+| `timestamp_outside_client_window` | SDK clock drift or unsuitable claim | Use trusted policy version |
+| `nonce_replay_rejected` | Replay or retry without re-signing | Shared nonce store health |
+| `rate_limited_by_verified_client` | Client quota exceeded | Never let unauth callers drain quota |
+| `route_or_tenant_forbidden` | Authn passes, client policy denies | Needs backend authz audit |
+| `policy_cache_staleness` | Replica uses older revision | Gating/routing/invalidation |
+| `key_rotation_old_key_traffic` | Client has not switched signing | Track hard deadline |
+| `idempotency_duplicate` | Legitimate logical retry | Do not conflate with HMAC replay |
 
-### Error mapping gợi ý
+### Suggested error mapping
 
-| Kết quả | HTTP status tham khảo | Lưu ý |
+| Result | Reference HTTP status | Note |
 |---|---|---|
-| Missing/malformed credential, unknown client/key, bad HMAC, invalid timestamp/key state | `401 Unauthorized` | `WWW-Authenticate` phù hợp; công khai lỗi chung để tránh enumeration |
-| Authenticated nhưng không được dùng tenant/route/resource | `403 Forbidden` | Không leak sự tồn tại resource riêng tư |
-| Authenticated, nonce replay đã claim | `401` hoặc mã riêng theo hợp đồng | Có thể che chi tiết public; ngăn side effect |
-| Hợp lệ nhưng vượt quota | `429 Too Many Requests` | `Retry-After` có policy rõ; retry HTTP mới phải re-sign |
-| Same Idempotency-Key với fingerprint khác | `409 Conflict` | Không chạy lại nghiệp vụ |
-| Shared policy/nonce store unavailable | `503` hoặc mã lỗi phù hợp, **fail closed** | Không bỏ authentication để tăng availability |
+| Missing/malformed credential, unknown client/key, bad HMAC, invalid timestamp/key state | `401 Unauthorized` | Appropriate `WWW-Authenticate`; generic public error to avoid enumeration |
+| Authenticated yet barred from tenant/route/resource | `403 Forbidden` | Do not leak existence of private resources |
+| Authenticated, replay nonce already claimed | `401` or contract-specific code | May hide public details; prevent side effects |
+| Valid yet over quota | `429 Too Many Requests` | Clear `Retry-After` policy; new HTTP retry must re-sign |
+| Same Idempotency-Key with different fingerprint | `409 Conflict` | Do not re-run business logic |
+| Shared policy/nonce store unavailable | `503` or appropriate error, **fail closed** | Never skip authentication for availability |
 
-**Đừng hiển thị trực tiếp `Result.decision()` của demo làm thông điệp công khai**, vì phân biệt key tồn tại/revoked/hết hạn có thể trở thành oracle. Cần thống nhất error surface giữa các branches.
+**Never expose the demo's `Result.decision()` directly as a public message**, because distinguishing key existence/revocation/expiry can become an oracle. Unify the external error surface across branches.
 
-### Bảo vệ PII và credential
+### Protecting PII and credentials
 
-Không log shared secret, KMS tokens, full Authorization, raw body khách hàng hoặc expected signature. Key ID thường không bí mật nhưng có thể tiết lộ quan hệ đối tác/phiên bản khóa; dùng hashed labels hoặc pseudonymous identifiers và RBAC cho logs khi cần.
+Never log shared secrets, KMS tokens, full Authorization headers, raw customer bodies, or expected signatures. Key IDs are typically non-secret, yet can reveal partner relationships or key versions; use hashed labels or pseudonymous identifiers and RBAC on logs when needed.
 
-## 15. Ma trận kiểm thử chính sách theo client
+## 15. Per-client policy test matrix
 
-| Case | Input / thao tác | Kỳ vọng |
+| Case | Input / action | Expected |
 |---|---|---|
-| A valid | HMAC K17-k2, tenant-alpha, orders, nonce mới | Authn pass, có thể authorize |
-| B valid | HMAC K42-k1, tenant-beta, orders | Authn pass |
-| Same keyId across clients | A/B đều có `keyid=k1` nhưng secret khác | Lookup đúng owner, không nhầm key |
-| A changes client claim to B | Giữ tag K17, đổi `client` | HMAC mismatch |
-| A uses B's keyId | Khai client A/keyId chỉ tồn tại ở B | Reject scoped lookup |
-| Wrong environment | Sandbox credential dùng production | Reject |
-| Wrong audience | Orders credential dùng API khác | Reject |
-| Unknown policy | Key record có nhưng policy chưa có | Fail closed |
-| Unknown key | Policy có nhưng key không tồn tại | Reject, không fallback |
-| Policy downgrade header | Client thêm `skipNonce=true` | Reject syntax / không có tác dụng |
-| Algorithm downgrade | Client yêu cầu `alg=none` hoặc SHA-1 | Reject protocol |
-| A stale timestamp 60s | A W=30, tag toán học đúng | Reject |
-| B timestamp 60s old | B W=300, nonce mới | Có thể accept |
-| Timestamp off by one | `t=now±W±1` | Pass/fail chính xác biên theo profile |
-| Timestamp missing/millis | Không đúng epoch seconds grammar | Reject |
-| A 4097-byte body | A max 4096 | Reject dù global max lớn |
-| B 4097-byte body | B max 16384 | Có thể pass nếu các kiểm tra khác hợp lệ |
-| B oversize global | Body 16385+ bytes | Reject ingress/global |
-| A uses validation endpoint | A allowlist chỉ orders | 403 sau valid HMAC/nonce |
-| B uses validation endpoint | B allowlist có validate | Cho đi tiếp |
-| A requests tenant-beta | Signed tenant B nhưng principal A | 403 |
-| B requests tenant-alpha | Signed tenant A nhưng principal B | 403 |
-| Correct tenant, wrong resource owner | Body order thuộc tenant khác | Backend row-level authorization deny |
+| A valid | HMAC K17-k2, tenant-alpha, orders, fresh nonce | Authn passes, eligible for authz |
+| B valid | HMAC K42-k1, tenant-beta, orders | Authn passes |
+| Same keyId across clients | A/B both have `keyid=k1` with different secrets | Lookup matches exact owner, no key mix-up |
+| A changes client claim to B | Keep K17 tag, swap `client` | HMAC mismatch |
+| A uses B's keyId | Claim client A with keyId existing only on B | Scoped lookup rejects |
+| Wrong environment | Sandbox credential used in production | Reject |
+| Wrong audience | Orders credential used on another API | Reject |
+| Unknown policy | Key record exists yet policy missing | Fail closed |
+| Unknown key | Policy exists yet key missing | Reject, no fallback |
+| Policy downgrade header | Client adds `skipNonce=true` | Syntax reject / no effect |
+| Algorithm downgrade | Client requests `alg=none` or SHA-1 | Protocol reject |
+| A stale timestamp 60s | A W=30, mathematically valid tag | Reject |
+| B timestamp 60s old | B W=300, fresh nonce | Acceptable |
+| Timestamp off by one | `t=now±W±1` | Exact boundary pass/fail per profile |
+| Timestamp missing/millis | Violates epoch seconds grammar | Reject |
+| A 4097-byte body | A max 4096 | Reject even if global max is larger |
+| B 4097-byte body | B max 16384 | Passes if other checks valid |
+| B oversize global | Body 16385+ bytes | Ingress/global reject |
+| A uses validation endpoint | A allowlist covers orders only | 403 after valid HMAC/nonce |
+| B uses validation endpoint | B allowlist includes validate | Proceeds |
+| A requests tenant-beta | Signed tenant B yet principal A | 403 |
+| B requests tenant-alpha | Signed tenant A yet principal B | 403 |
+| Right tenant, wrong resource owner | Body order belongs to another tenant | Backend row-level authorization denies |
 | A quota 3rd valid attempt | A max 2/min | 429; B unaffected |
-| B quota under limit | A bị throttle nhưng B còn budget | B vẫn pass |
-| Spoof unverified client A | Tag ngẫu nhiên với `client=A` | Không trừ quota của A |
-| Two replicas quota | Một client gọi hai node | Shared limiter phải giữ global budget |
-| Replay same HTTP request | Cùng nonce/tag | Atomic nonce claim reject |
-| A/B identical random nonce | Cùng text nonce nhưng hai verified clients | Namespace tách client |
-| A k1 to k2 same nonce | Hai tag khác nhưng nonce giống | Reject cross-version replay |
-| Nonce TTL too short when W grows | W từ 30 thành 300 trong lifecycle | Test phát hiện replay; retention theo global bound |
-| Nonce store outage | Không biết claim outcome | Fail closed |
-| k1 verify-only | Ký cũ trong window/deadline | Có thể verify, không sign mới theo policy |
-| k1 expired/revoked | MAC đúng nhưng key state không cho | Reject |
-| Policy cache stale | Một replica còn tenant entitlement cũ | Quarantine/invalidation/consistency |
-| Signature key ID tampered | Đổi k1→k2 nhưng tag cũ | MAC mismatch, không try-all |
-| Duplicate Authorization | Hai occurrences | Reject ingress |
-| Duplicate tenant header | `X-Tenant-Id` twice | Reject parse |
+| B quota under limit | A throttled while B still has budget | B still passes |
+| Spoof unverified client A | Random tag with `client=A` | Does not deduct A's quota |
+| Two replicas quota | One client hits two nodes | Shared limiter preserves global budget |
+| Replay same HTTP request | Same nonce/tag | Atomic nonce claim rejects |
+| A/B identical random nonce | Same nonce text, two verified clients | Client-separated namespace |
+| A k1 to k2 same nonce | Different tags yet same nonce | Cross-version replay rejected |
+| Nonce TTL too short when W grows | W raised from 30 to 300 in lifecycle | Test catches replay; retention uses global bound |
+| Nonce store outage | Claim outcome unknown | Fail closed |
+| k1 verify-only | Old signing within window/deadline | Verifiable, no new signing per policy |
+| k1 expired/revoked | Valid MAC yet disallowed key state | Reject |
+| Stale policy cache | One replica retains old tenant entitlement | Quarantine/invalidation/consistency |
+| Signature key ID tampered | Swap k1→k2 keeping old tag | MAC mismatch, no try-all |
+| Duplicate Authorization | Two occurrences | Ingress reject |
+| Duplicate tenant header | `X-Tenant-Id` twice | Parse reject |
 | Host rewrite | Public/internal Host mismatch | Reject/canonical mismatch |
-| Path rewrite | Signed target khác executed route | Reject |
-| JSON body reserialize | Digest raw bytes thay đổi | Reject MAC |
-| Redirect cross-origin | Authorization forward sang host khác | Không forward credential |
-| Idempotent retry same client | Nonce mới, keyId mới, stable Idempotency-Key | Không tạo duplicate order |
-| Same Idempotency-Key across A/B | Chuỗi I giống, principal khác | Ledger không đụng nhau |
-| Authn valid, role revoked | Principal mất quyền resource | Deny dù HMAC vẫn đúng |
-| KMS outage | Không xác định key material/state đáng tin | Fail closed |
-| Multi-region split-brain | Quota/nonce/policy lệch giữa vùng | Kiểm thử consistency và stop serving an toàn |
+| Path rewrite | Signed target differs from executed route | Reject |
+| JSON body re-serialization | Raw bytes digest changes | MAC reject |
+| Cross-origin redirect | Authorization forwarded to another host | Never forward credential |
+| Idempotent retry same client | New nonce, new keyId, stable Idempotency-Key | No duplicate order created |
+| Same Idempotency-Key across A/B | Identical string I, different principals | Ledgers do not collide |
+| Valid authn, revoked role | Principal loses resource rights | Deny even while HMAC stays valid |
+| KMS outage | Trusted key material/state unavailable | Fail closed |
+| Multi-region split-brain | Quota/nonce/policy diverge across regions | Test consistency and fail-safe stop serving |
 
-### Những test cần cô lập đúng nguyên nhân
+### Tests requiring proper cause isolation
 
-Khi test **quota**, mỗi attempt phải có **nonce mới, HMAC hợp lệ, timestamp hợp lệ và route/tenant được phép**. Nếu dùng lại nonce, request sẽ bị chặn trước limiter; không chứng minh được quota.
+When testing **quotas**, each attempt must have a **fresh nonce, valid HMAC, valid timestamp, and permitted route/tenant**. Reusing a nonce causes rejection before the limiter and proves nothing about quotas.
 
-Khi test **client policy skew**, dùng cùng một server `Clock.fixed` và signed timestamp khác nhau; nếu client A thử W=30 với key đã revoked, kết quả AUTH_FAILED không chứng minh time-window policy.
+When testing **client skew policy**, keep the same server `Clock.fixed` and vary signed timestamps; if client A tests W=30 with a revoked key, `AUTH_FAILED` proves nothing about time-window policy.
 
-Khi test **tenant deny**, phải ký cả tenant đã khai và dùng một authenticated principal thật; nếu tag sai, không thể kết luận authorization hoạt động.
+When testing **tenant denial**, sign the claimed tenant with a real authenticated principal; with a bad tag, you cannot conclude authorization worked.
 
-Khi test **multi-replica quota/nonces**, hai thread trong cùng JVM không đủ: phải gửi qua ít nhất hai instances và cả failover/partition path.
+When testing **multi-replica quotas/nonces**, two threads in one JVM are insufficient: send traffic across at least two instances plus failover/partition paths.
 
-### Kiểm thử theo bốn tầng
+### Four testing layers
 
-1. **Unit:** parser, canonical bytes, `ClientPolicy` validation, scoped lookup, HMAC/tag, skew/quota boundary, key rotation.
-2. **Integration:** key/policy registry, secret manager, distributed nonce store, shared rate limiter, idempotency ledger, policy revision updates.
-3. **E2E:** client ký → proxy/gateway → verifier → backend; xác minh signed headers/target/body, client/tenant mapping và resource authorization.
-4. **Chaos:** policy store unavailable, clock drift, cache stale sau revoke, Redis/SQL failover, multi-region split-brain, request retry khi mất response.
+1. **Unit:** parser, canonical bytes, `ClientPolicy` validation, scoped lookup, HMAC/tags, skew/quota boundaries, key rotation.
+2. **Integration:** key/policy registries, secret manager, distributed nonce store, shared rate limiter, idempotency ledger, policy revision updates.
+3. **E2E:** client signs → proxy/gateway → verifier → backend; verifies signed headers/target/body, client/tenant mapping, and resource authorization.
+4. **Chaos:** policy store unavailable, clock drift, stale cache after revocation, Redis/SQL failover, multi-region split-brain, request retry on lost response.
 
-## 16. Bài tập thực hành: xây chính sách multi-client cho Orders API
+## 16. Hands-on assignment: building multi-client policies for Orders API
 
-Một API phục vụ `partner-17` và `partner-42`, đi qua gateway và ba Java verifier replicas. Các client dùng **shared secrets độc lập** để ký HMAC-SHA256. `partner-17` đang rotate k1→k2; `partner-42` vẫn dùng k1 (chỉ trùng chuỗi key ID). Hệ thống có timestamp/nonce anti-replay, database đa tenant, per-client rate limits và `POST /v1/orders`.
+An API serves `partner-17` and `partner-42` behind a gateway and three Java verifier replicas. Clients sign HMAC-SHA256 using **independent shared secrets**. `partner-17` is rotating k1→k2; `partner-42` still uses k1 (matching only the key ID string). The system includes timestamp/nonce anti-replay, a multi-tenant database, per-client rate limits, and `POST /v1/orders`.
 
-**Yêu cầu triển khai:**
+**Implementation requirements:**
 
-1. **Định nghĩa hai namespace:** `ClientPolicyRef(env,aud,clientId)` và `KeyRef(env,aud,clientId,keyId)`. Chứng minh trùng chuỗi key ID giữa hai clients không làm share secret.
-2. **Thiết kế policy:** A W=30s, body 4 KiB, 2/min, chỉ tenant-alpha/orders; B W=300s, body 16 KiB, 4/min, tenant-beta/orders/validate. Lưu policy từ trusted registry có revision.
-3. **Thiết kế common HMAC contract:** method, raw target, trusted Host, Content-Type, signed X-Tenant-Id, Idempotency-Key, env/audience, client/key ID, timestamp/nonce, SHA-256 raw body, LF/UTF-8, Base64URL.
-4. **Viết Java parser/verifier:** strict Authorization HMAC-V1, exact scoped lookup, HMAC-SHA256, `MessageDigest.isEqual`, key lifecycle, không fallback khi tag sai.
-5. **Kiểm tra freshness:** dùng server clock một snapshot và W lấy từ policy candidate **chỉ như một điều kiện trước MAC**, không xác thực caller bằng ID tự khai. Test A 60s old reject/B 60s old pass.
-6. **Nonce store:** claim sau HMAC, scope theo authenticated client không chứa keyId; global TTL ≥ 2×max W+margin và shared/atomic qua replicas.
-7. **Authorization:** kiểm tra tenant/route allowlist và backend resource owner; đổi signed X-Tenant-Id mà không đổi tag phải fail.
-8. **Quota:** trừ ngân sách của verified client, không của unverified claim; kiểm tra kẻ tấn công gửi tag ngẫu nhiên `client=A` không làm cạn quota A.
-9. **Key rotation:** K17-k1 verify-only, K17-k2 active, K42-k1 active độc lập; reject revoked/expired key và nonce reuse xuyên K17-k1/k2.
-10. **Policy hot reload:** tăng W của A, thu hẹp allowed tenant của B, revoke key A; test cache stale và version barrier giữa ba verifier nodes.
-11. **Proxy/gateway:** duplicate Authorization/tenant headers, Host/:authority, path/query rewrite, body reserialization, cross-origin redirect, unauthenticated identity header.
-12. **Idempotency:** client retry cùng operation bằng key mới và nonce mới, giữ Idempotency-Key; cùng key string ở client A/B không bị dùng chung ledger.
-13. **E2E & chaos:** chạy hai vùng có network partition, rate limiter store outage, nonce store failover, key/policy registry unavailable; **không commit business side effects khi authentication/replay chưa hoàn tất**.
+1. **Define two namespaces:** `ClientPolicyRef(env,aud,clientId)` and `KeyRef(env,aud,clientId,keyId)`. Prove matching key ID strings across two clients do not share secrets.
+2. **Design policies:** A W=30s, 4 KiB body, 2/min, tenant-alpha/orders only; B W=300s, 16 KiB body, 4/min, tenant-beta/orders/validate. Load policies from a versioned trusted registry.
+3. **Design a common HMAC contract:** method, raw target, trusted Host, Content-Type, signed X-Tenant-Id, Idempotency-Key, env/audience, client/key ID, timestamp/nonce, raw body SHA-256, LF/UTF-8, Base64URL.
+4. **Write Java parser/verifier:** strict HMAC-V1 Authorization, exact scoped lookup, HMAC-SHA256, `MessageDigest.isEqual`, key lifecycle, no fallback on tag mismatch.
+5. **Check freshness:** use one server-clock snapshot and W from the candidate policy **strictly as a pre-MAC check**, never authenticating the caller by claimed ID. Test A 60s old rejects / B 60s old passes.
+6. **Nonce store:** claim after HMAC, scoped by authenticated client without keyId; global TTL ≥ 2×max W+margin and shared/atomic across replicas.
+7. **Authorization:** check tenant/route allowlists and backend resource owner; mutating signed X-Tenant-Id without re-signing must fail.
+8. **Quota:** deduct budget from the verified client, not unverified claims; test that an attacker sending random tags with `client=A` never drains A's quota.
+9. **Key rotation:** K17-k1 verify-only, K17-k2 active, K42-k1 independently active; reject revoked/expired keys and nonce reuse across K17-k1/k2.
+10. **Policy hot reload:** raise A's W, narrow B's allowed tenants, revoke A's key; test stale caches and version barriers across three verifier nodes.
+11. **Proxy/gateway:** duplicate Authorization/tenant headers, Host/`:authority`, path/query rewrites, body re-serialization, cross-origin redirects, unauthenticated identity headers.
+12. **Idempotency:** client retries the same operation with a new key and fresh nonce while keeping Idempotency-Key; identical key strings across A/B never share ledger entries.
+13. **E2E & chaos:** run two regions with network partitions, rate-limiter store outages, nonce store failovers, and unavailable key/policy registries; **never commit business side effects when authentication/replay is incomplete**.
 
-**Tiêu chí hoàn thành:** chứng minh được một chuỗi thống nhất **trusted env/audience + scoped client/key policy lookup → signed server canonical request → HMAC verified → nonce claim → authenticated principal → per-client authorization/quota → scoped idempotency/business transaction**; không có đường nào client khai mình là B để nhận policy/quota/tenant entitlement của B mà không có secret B, và rotation A không làm gián đoạn hay đổi quyền của client B.
+**Completion criteria:** demonstrate an end-to-end chain **trusted env/audience + scoped client/key policy lookup → signed server canonical request → HMAC verified → nonce claim → authenticated principal → per-client authorization/quota → scoped idempotency/business transaction**; there must be no path where a client claims to be B to receive B's policy/quota/tenant entitlement without B's secret, and A's rotation never disrupts or alters B's permissions.
 
 ---
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong chương **Multi-client** của `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Chính sách theo client** nghĩa là dùng **trusted per-client policy** gắn với `(environment,audience,clientId)`, cùng **key registry có scope thêm keyId**, trong khi giữ **một hợp đồng HMAC/canonical request không thể tùy tiện downgrade**. `clientId` và `keyId` trong HTTP chỉ là **lookup claims chưa đáng tin**; phải so **đúng HMAC-SHA256 tag với secret của KeyRef** và atomic claim nonce trước khi tạo principal. Từ đó mới áp allowed routes/tenants, rate limits, idempotency và backend authorization. Với hệ thống nhiều replica, **cache revocation, policy revision, shared nonce/quota stores, proxy/gateway canonicalization và key rotation** quyết định liệu chính sách có thực sự được thực thi đồng nhất hay không.
+In the **Multi-client** chapter of `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, **Per-client policy** means applying a **trusted per-client policy** bound to `(environment,audience,clientId)`, alongside a **key registry additionally scoped by keyId**, while keeping **a single HMAC/canonical request contract that cannot be arbitrarily downgraded**. `clientId` and `keyId` in HTTP are merely **untrusted lookup claims**; you must compare the **exact HMAC-SHA256 tag using the KeyRef's secret** and atomically claim the nonce before establishing a principal. Only then can you apply allowed routes/tenants, rate limits, idempotency, and backend authorization. Across multi-replica deployments, **revocation caching, policy revisions, shared nonce/quota stores, proxy/gateway canonicalization, and key rotation** determine whether policies are truly enforced uniformly.

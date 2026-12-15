@@ -1,402 +1,402 @@
 # Runbook key compromise
 
-Runbook key compromise là tài liệu hướng dẫn đội vận hành và an ninh xử lý khi khóa mật mã có dấu hiệu bị lộ, bị truy cập trái phép hoặc bị sử dụng ngoài mục đích được phê duyệt. Runbook giúp đội ứng phó xác định khóa và dữ liệu chịu ảnh hưởng, giới hạn hoạt động của kẻ tấn công, thay thế hoặc thu hồi khóa, khôi phục dịch vụ và bảo toàn bằng chứng.
+A key compromise runbook is operational and security guidance for responding when a cryptographic key shows signs of exposure, unauthorized access, or use outside its approved purpose. The runbook helps responders identify impacted keys and data, constrain attacker activity, replace or revoke keys, restore services, and preserve evidence.
 
-Trong quản lý khóa mật mã, sự cố có thể liên quan đến nhiều loại tài sản: DEK dùng mã hóa dữ liệu, KEK dùng bọc DEK, khóa ký số, khóa riêng TLS, khóa HMAC, khóa gốc của hệ thống hoặc credential có quyền gọi KMS. Mỗi loại có tác động khác nhau. Một khóa mã hóa bị lộ có thể làm mất tính bí mật của dữ liệu; khóa ký bị lộ có thể cho phép tạo chữ ký giả; khóa xác thực bị lộ có thể mở đường cho truy cập vào dịch vụ quản lý khóa. Runbook cần phân biệt các trường hợp này để chọn biện pháp ứng phó đúng.
+In cryptographic key management, incidents can involve multiple asset classes: DEKs encrypting data, KEKs wrapping DEKs, digital signing keys, TLS private keys, HMAC keys, system root keys, or credentials authorized to call the KMS. Each has distinct impacts. An exposed encryption key compromises data confidentiality; an exposed signing key enables forged signatures; an exposed authentication key opens access to key management services. The runbook must distinguish these cases to select the right response controls.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Nhận diện dấu hiệu và phạm vi của sự cố key compromise.
-- Phân biệt lộ key material với lộ credential hoặc quyền truy cập KMS.
-- Đánh giá tác động theo loại khóa, mục đích sử dụng và cấu trúc envelope encryption.
-- Kích hoạt đội ứng phó, phân loại mức độ nghiêm trọng và bảo toàn bằng chứng.
-- Chọn biện pháp containment phù hợp như thu hồi credential, giới hạn quyền, disable key hoặc chặn thao tác.
-- Lập kế hoạch tạo khóa mới, rotation, rewrap, re-encrypt và certificate revocation.
-- Khôi phục dịch vụ có kiểm soát và xác minh khóa mới được sử dụng đúng.
-- Ghi nhận quyết định, thời gian, phạm vi ảnh hưởng và bài học sau sự cố.
+- Recognize indicators and scope of a key compromise incident.
+- Distinguish key material exposure from credential or KMS access privilege compromise.
+- Assess impact by key type, usage purpose, and envelope encryption structure.
+- Mobilize response teams, classify severity, and preserve evidence.
+- Select appropriate containment controls such as revoking credentials, restricting permissions, disabling keys, or blocking operations.
+- Plan new key generation, rotation, rewrapping, re-encryption, and certificate revocation.
+- Recover services in a controlled manner and verify proper adoption of new keys.
+- Document decisions, timelines, blast radius, and post-incident lessons.
 
-## 2. Key compromise là gì?
+## 2. What is key compromise?
 
-Key compromise là tình huống tính bí mật hoặc tính toàn vẹn của khóa mật mã không còn được bảo đảm. Khóa có thể đã bị sao chép, truy xuất trái phép, sử dụng bởi principal không được phép hoặc bị đặt vào môi trường không còn đáp ứng yêu cầu bảo vệ.
+Key compromise is a situation where the confidentiality or integrity of a cryptographic key is no longer assured. The key may have been copied, accessed without authorization, used by an unpermitted principal, or placed in an environment no longer meeting protection requirements.
 
-Không phải mọi sự cố truy cập KMS đều chứng minh key material đã bị lộ. Ví dụ, một workload có thể gọi Decrypt trái phép trong khi khóa vẫn không exportable và nằm trong HSM. Trường hợp đó là sự cố lạm dụng quyền sử dụng khóa; tác động vẫn có thể nghiêm trọng dù attacker chưa lấy được bản sao key material.
+Not every KMS access incident proves key material itself was exposed. For instance, a workload may invoke `Decrypt` unauthorized while the key stays non-exportable inside an HSM. That is an unauthorized key-usage incident; its impact can still be severe even though the attacker has not extracted a copy of the key material.
 
-Ngược lại, một private key bị sao chép từ file backup có thể bị compromise ngay cả khi chưa có event KMS bất thường. Việc điều tra phải xem xét cả khả năng lộ vật liệu khóa, khả năng sử dụng khóa từ xa và quyền quản trị hệ thống giữ khóa.
+Conversely, a private key copied from a backup file may be compromised even before anomalous KMS events appear. Investigations must evaluate raw key-material exposure, remote key usage, and administrative control over systems holding keys.
 
-## 3. Phân biệt các loại sự cố liên quan đến khóa
+## 3. Distinguishing key-related incident types
 
-| Loại sự cố | Ví dụ | Tác động chính |
+| Incident type | Examples | Primary impact |
 |---|---|---|
-| Key material exposure | Private key, AES key hoặc HMAC key bị sao chép ra ngoài | Attacker có thể tự thực hiện phép mật mã bằng khóa bị lộ |
-| Unauthorized key usage | Principal lạ gọi Decrypt hoặc Sign qua KMS | Dữ liệu có thể bị giải mã hoặc thông điệp giả mạo dù key material không bị export |
-| Credential compromise | KMS API token, service account key hoặc cloud credential bị lộ | Attacker có thể sử dụng quyền của danh tính bị chiếm đoạt |
-| Key administrator compromise | Tài khoản quản trị bị chiếm quyền, sửa policy hoặc tạo role mới | Phạm vi ảnh hưởng có thể mở rộng sang nhiều khóa và workload |
-| HSM boundary compromise | Thiết bị, partition hoặc quyền quản trị HSM bị xâm phạm | Mức bảo đảm về bảo vệ key material trong HSM có thể không còn đáng tin |
-| Signing key compromise | Private key ký số bị lộ hoặc bị dùng trái phép | Chữ ký giả có thể được bên nhận tin cậy |
-| Certificate compromise | Private key tương ứng với chứng thư TLS bị lộ | Có thể giả mạo endpoint hoặc client trong phạm vi trust |
+| Key material exposure | Private key, AES key, or HMAC key copied outside | Attacker can independently run cryptographic operations using the exposed key |
+| Unauthorized key usage | Unknown principal calls `Decrypt` or `Sign` via KMS | Data may be decrypted or messages forged even without key material export |
+| Credential compromise | KMS API token, service account key, or cloud credential exposed | Attacker can act under the permissions of the hijacked identity |
+| Key administrator compromise | Admin account compromised, modifies policies, or creates new roles | Blast radius can extend across many keys and workloads |
+| HSM boundary compromise | HSM device, partition, or admin control compromised | Assurances around HSM key-material protection may no longer be trusted |
+| Signing key compromise | Signing private key exposed or used without authorization | Forged signatures may be trusted by relying parties |
+| Certificate compromise | Private key matching a TLS certificate exposed | Endpoints or clients within trust scope may be impersonated |
 
-Runbook phải ghi rõ loại sự cố đang được nghi ngờ và bằng chứng hỗ trợ. Nếu chưa biết key material có bị lộ hay chưa, hãy xử lý theo mức rủi ro của khóa và giữ trạng thái là suspected compromise cho đến khi có kết luận.
+The runbook must specify the suspected incident type and supporting evidence. Until key-material exposure is ruled out, manage risk per the key's sensitivity and maintain `suspected compromise` status until conclusions are established.
 
-## 4. Những loại khóa và phạm vi ảnh hưởng
+## 4. Key types and blast radius
 
 ### 4.1. Data Encryption Key (DEK)
 
-DEK trực tiếp mã hóa dữ liệu. Nếu DEK bị lộ, attacker có thể giải mã ciphertext được bảo vệ bởi DEK đó nếu họ có bản ciphertext tương ứng. Phạm vi ảnh hưởng phụ thuộc số bản ghi, file, tenant hoặc backup dùng cùng DEK.
+DEKs directly encrypt data. If a DEK is exposed, an attacker possessing corresponding ciphertexts can decrypt data protected by that DEK. Impact depends on how many records, files, tenants, or backups share that DEK.
 
-Biện pháp khắc phục thường cần tạo DEK mới và mã hóa lại dữ liệu còn cần bảo vệ. Nếu DEK được dùng cho một tập dữ liệu nhỏ, phạm vi xử lý có thể giới hạn. Nếu một DEK được tái sử dụng rộng, cần đánh giá toàn bộ dữ liệu và bản sao liên quan.
+Remediation typically requires generating a new DEK and re-encrypting data still requiring protection. If the DEK covered a small dataset, scope may be limited. If a DEK was broadly reused, assess all associated data and copies.
 
 ### 4.2. Key Encryption Key (KEK)
 
-KEK bảo vệ DEK trong mô hình envelope encryption. Nếu KEK bị lộ, attacker có thể tìm các encrypted DEK và thử mở chúng bằng KEK đã lấy được. Cần xác định encrypted DEK nào được bảo vệ bởi KEK, các bản sao của chúng ở đâu và có bị truy cập hay không.
+KEKs protect DEKs in envelope encryption. If a KEK is exposed, an attacker can find encrypted DEKs and attempt to unwrap them with the stolen KEK. Identify which encrypted DEKs are wrapped by that KEK, where copies reside, and whether they were accessed.
 
-Nếu có bằng chứng KEK bị lộ nhưng DEK plaintext chưa bị lộ, có thể tạo KEK mới và rewrap các DEK còn tin cậy. Nếu không thể chứng minh DEK chưa bị lộ hoặc attacker đã có thể mở DEK, cần cân nhắc tạo DEK mới và re-encrypt dữ liệu.
+If evidence shows the KEK was exposed while plaintext DEKs remained unexposed, you can generate a new KEK and re-wrap trusted DEKs. If you cannot prove DEKs remained unexposed or the attacker could unwrap DEKs, consider generating new DEKs and re-encrypting data.
 
-### 4.3. Khóa ký số
+### 4.3. Digital signing keys
 
-Private key ký số bị lộ cho phép attacker tạo chữ ký mới có thể được xác minh bằng public key tương ứng. Cần xác định hệ thống nào tin cậy khóa, loại token hoặc artifact nào được ký và khoảng thời gian chữ ký có thể bị giả mạo.
+An exposed signing private key lets attackers produce new signatures verifiable by the corresponding public key. Identify which systems trust the key, which tokens or artifacts it signs, and the window during which signatures could have been forged.
 
-Biện pháp thường gồm ngừng ký bằng khóa cũ, tạo key pair mới, cập nhật trust store hoặc key registry, thu hồi chứng thư nếu khóa gắn với certificate và xác minh lại chữ ký phát sinh trong khoảng nghi ngờ.
+Measures typically include halting signing with the old key, generating a new key pair, updating trust stores or key registries, revoking certificates if bound to one, and re-verifying signatures produced during the suspect window.
 
-### 4.4. Khóa riêng TLS hoặc mTLS
+### 4.4. TLS or mTLS private keys
 
-Private key TLS bị lộ có thể hỗ trợ giả mạo endpoint hoặc client tùy vai trò chứng thư và điều kiện xác thực. Cần xác định SAN, issuer, serial number, client/server role, các endpoint dùng khóa và cơ chế kiểm tra thu hồi của client.
+An exposed TLS private key can enable impersonating endpoints or clients depending on certificate roles and authentication constraints. Identify SANs, issuer, serial number, client/server role, consuming endpoints, and client revocation-checking behavior.
 
-Tạo key pair mới, cấp chứng thư mới, triển khai trên mọi endpoint và thu hồi chứng thư cũ theo chính sách. Với mTLS, phối hợp cả client và server để tránh một phía vẫn tin cậy chứng thư đã bị compromise.
+Generate a new key pair, issue a new certificate, deploy across all endpoints, and revoke the old certificate per policy. For mTLS, coordinate both client and server sides so neither keeps trusting the compromised certificate.
 
-### 4.5. Khóa HMAC và khóa xác thực
+### 4.5. HMAC keys and authentication keys
 
-Khóa HMAC dùng chung bị lộ có thể cho phép tạo MAC hợp lệ. Credential dùng để gọi KMS có thể cho phép attacker thực hiện thao tác dưới danh tính của workload. Cần phân biệt hai trường hợp: lộ khóa HMAC yêu cầu thay khóa và cập nhật các bên xác minh; lộ credential KMS yêu cầu thu hồi credential, giới hạn principal và điều tra các thao tác đã thực hiện.
+An exposed shared HMAC key allows generating valid MACs. Credentials used to call KMS allow attackers to act under a workload's identity. Distinguish the two: an exposed HMAC key requires key replacement and updating all verifiers; an exposed KMS credential requires revoking credentials, restricting principals, and auditing executed operations.
 
-## 5. Mô hình envelope encryption và blast radius
+## 5. Envelope encryption model and blast radius
 
-Trong envelope encryption, DEK mã hóa dữ liệu; KEK bảo vệ DEK. Khi một KEK bị compromise, không mặc định toàn bộ dữ liệu đã bị giải mã. Cần lập bản đồ:
+In envelope encryption, DEKs encrypt data; KEKs protect DEKs. When a KEK is compromised, do not assume all data has automatically been decrypted. Map out:
 
-- KEK và các phiên bản KEK liên quan.
-- Các encrypted DEK được bọc bởi từng KEK version.
-- Dữ liệu hoặc object tham chiếu từng DEK.
-- Backup, replica, archive và export có chứa encrypted DEK.
-- Workload có quyền unwrap hoặc decrypt.
-- Thời điểm và phạm vi truy cập đáng ngờ.
+- Affected KEK and KEK versions.
+- Encrypted DEKs wrapped by each KEK version.
+- Data or objects referencing each DEK.
+- Backups, replicas, archives, and exports containing encrypted DEKs.
+- Workloads holding unwrap or decrypt permissions.
+- Suspect access timestamps and scope.
 
-Mục tiêu là xác định blast radius: tập tài nguyên có thể bị ảnh hưởng bởi một khóa hoặc một principal. Không chỉ dựa vào tên khóa; cần dùng metadata, inventory, encryption context và audit event có sẵn.
+The goal is bounding the blast radius: the set of assets impacted by a key or principal. Do not rely solely on key names; examine metadata, inventories, encryption contexts, and available audit events.
 
-Nếu attacker chỉ lấy được encrypted DEK mà không có KEK hoặc quyền gọi thao tác giải bọc, dữ liệu có thể vẫn được bảo vệ. Nếu attacker lấy được cả KEK và encrypted DEK, giả định an toàn đó không còn đúng.
+If an attacker only stole encrypted DEKs without the KEK or unwrap permissions, data may still be protected. If the attacker obtained both the KEK and encrypted DEKs, that safety assumption no longer holds.
 
-## 6. Dấu hiệu phát hiện key compromise
+## 6. Indicators of key compromise
 
-Các tín hiệu thường gặp:
+Common signals include:
 
-- Key material xuất hiện trong repository, artifact, ticket, log, crash dump hoặc nơi chia sẻ không được phép.
-- Có lệnh export hoặc download key material ngoài quy trình được duyệt.
-- Principal lạ hoặc workload không có owner gọi Decrypt, UnwrapKey hoặc Sign.
-- Số lượng thao tác mật mã tăng đột biến hoặc xuất hiện từ nguồn mạng bất thường.
-- KMS policy, role binding, HSM partition hoặc quyền export thay đổi ngoài lịch.
-- Secret manager ghi nhận truy cập secret từ danh tính hoặc môi trường mới.
-- Private key được sao chép, file permission thay đổi hoặc backup được truy cập trái phép.
-- Chứng thư bị dùng từ endpoint không được đăng ký hoặc có dấu hiệu giả mạo.
-- Một key version bị disable, enable hoặc schedule deletion ngoài yêu cầu thay đổi.
-- Hệ thống audit mất event, subscription bị tắt hoặc log có khoảng trống bất thường.
+- Key material appearing in repositories, artifacts, tickets, logs, crash dumps, or unauthorized shares.
+- Out-of-process export or key-material download commands.
+- Unknown principals or ownerless workloads calling `Decrypt`, `UnwrapKey`, or `Sign`.
+- Sudden spikes in cryptographic operations or traffic from anomalous network sources.
+- Unscheduled changes to KMS policies, role bindings, HSM partitions, or export rights.
+- Secret manager logs showing secret access from new identities or environments.
+- Private keys copied, file permissions altered, or unauthorized backup access.
+- Certificates used from unregistered endpoints or signs of impersonation.
+- A key version disabled, enabled, or scheduled for deletion without a change request.
+- Missing audit events, disabled subscriptions, or unexplained gaps in logs.
 
-Một cảnh báo đơn lẻ có thể do lỗi cấu hình hoặc batch job hợp lệ. Hãy đối chiếu với deployment, change ticket, owner, lịch vận hành và các nguồn log độc lập trước khi kết luận.
+A single alert may stem from misconfiguration or a legitimate batch job. Cross-check deployments, change tickets, owners, operational schedules, and independent log sources before concluding.
 
-## 7. Phân loại mức độ nghiêm trọng
+## 7. Severity classification
 
-Mức độ sự cố nên dựa trên độ nhạy cảm của khóa, khả năng attacker sử dụng khóa, phạm vi dữ liệu, trạng thái khai thác và tác động sẵn sàng.
+Incident severity should reflect key sensitivity, attacker usability of the key, data scope, active exploitation, and availability impact.
 
-| Mức | Tình huống tham khảo | Phản ứng |
+| Level | Reference scenario | Response |
 |---|---|---|
-| Critical | Có bằng chứng key material của khóa gốc, khóa ký production hoặc KEK diện rộng bị lộ; attacker đang sử dụng; dữ liệu hoặc danh tính quan trọng bị ảnh hưởng | Kích hoạt incident response khẩn cấp, containment ngay, chỉ huy sự cố và đánh giá tác động liên tục |
-| High | Credential có quyền Decrypt/Sign hoặc private key của một dịch vụ production bị lộ; phạm vi có thể xác định nhưng chưa thấy khai thác diện rộng | Thu hồi credential hoặc khóa liên quan, triển khai khóa thay thế và điều tra toàn bộ phạm vi |
-| Medium | Có truy cập bất thường hoặc secret bị đưa vào vị trí rủi ro nhưng chưa có bằng chứng sử dụng trái phép | Giới hạn quyền, bảo toàn bằng chứng, xác minh mức phơi lộ và thay khóa theo đánh giá |
-| Low / Informational | Phát hiện bản sao thử nghiệm đã hết hiệu lực hoặc cảnh báo sai được xác minh, không có đường truy cập tới tài nguyên nhạy cảm | Ghi nhận, khắc phục nguồn phát hiện và cập nhật inventory |
+| Critical | Evidence of exposed key material for root keys, production signing keys, or wide-scope KEKs; active attacker usage; critical data or identities impacted | Trigger emergency incident response, immediate containment, incident command, and continuous impact assessment |
+| High | Credentials with Decrypt/Sign rights or a production service's private key exposed; scope identifiable with no wide exploitation seen yet | Revoke affected credentials or keys, deploy replacements, and investigate full scope |
+| Medium | Anomalous access or secret placed in a risky location without evidence of unauthorized usage | Restrict permissions, preserve evidence, verify exposure level, and replace keys per assessment |
+| Low / Informational | Expired test copy found or verified false positive with no path to sensitive assets | Record, remediate detection source, and update inventory |
 
-Không hạ mức sự cố chỉ vì chưa thấy dữ liệu bị tải xuống. Việc attacker có khả năng giải mã, ký hoặc sử dụng khóa đã là một rủi ro cần xử lý.
+Do not downgrade severity simply because data exfiltration has not yet been observed. An attacker's capability to decrypt, sign, or use the key is already a risk requiring action.
 
-## 8. Vai trò trong quá trình ứng phó
+## 8. Roles during response
 
-Một sự cố khóa thường liên quan nhiều nhóm. Cần chỉ định người chịu trách nhiệm cho từng phần:
+A key incident often spans multiple teams. Assign accountable owners for each area:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Incident Commander | Điều phối, đặt mức độ ưu tiên, quyết định escalation và theo dõi tiến độ |
-| Key Owner | Xác định mục đích khóa, consumer, dữ liệu phụ thuộc và phương án thay thế |
-| KMS/HSM Operator | Thực hiện disable, policy change, rotation, rewrap hoặc thao tác HSM được phê duyệt |
-| Security Incident Responder | Phân tích dấu hiệu xâm nhập, thu thập bằng chứng và xác định phạm vi attacker |
-| Application Owner | Cập nhật workload, kiểm tra chức năng và xác minh dữ liệu sau khôi phục |
-| IAM/Platform Operator | Thu hồi credential, session, role binding và giới hạn danh tính bị ảnh hưởng |
-| Audit/Compliance Contact | Bảo toàn hồ sơ, đánh giá yêu cầu báo cáo và theo dõi bằng chứng |
+| Incident Commander | Coordinates, sets priorities, decides escalations, and tracks progress |
+| Key Owner | Identifies key purpose, consumers, dependent data, and replacement options |
+| KMS/HSM Operator | Executes approved disables, policy updates, rotations, rewraps, or HSM actions |
+| Security Incident Responder | Analyzes intrusion indicators, collects evidence, and bounds attacker scope |
+| Application Owner | Updates workloads, tests functionality, and verifies data post-recovery |
+| IAM/Platform Operator | Revokes credentials, sessions, role bindings, and restricts impacted identities |
+| Audit/Compliance Contact | Preserves records, assesses reporting obligations, and tracks evidence |
 
-Với sự cố nghiêm trọng, một người nên giữ vai trò chỉ huy để các nhóm không thực hiện các thay đổi mâu thuẫn. Các thao tác có thể làm mất khả năng giải mã hoặc phá hủy bằng chứng cần được điều phối rõ ràng.
+For severe incidents, one person should hold command so teams do not make conflicting changes. Actions risking loss of decryption capability or destruction of evidence must be explicitly coordinated.
 
-## 9. Nguyên tắc ứng phó
+## 9. Response principles
 
-Khi nghi ngờ key compromise, áp dụng các nguyên tắc:
+When key compromise is suspected, apply these principles:
 
-1. Ưu tiên bảo vệ con người, hệ thống và dữ liệu quan trọng.
-2. Hạn chế khả năng attacker tiếp tục sử dụng khóa hoặc credential.
-3. Bảo toàn audit log và bằng chứng trước khi chúng bị ghi đè hoặc xóa.
-4. Xác định phạm vi theo key ID, version, principal, resource và thời gian.
-5. Thay thế khóa theo đúng loại và mục đích sử dụng.
-6. Kiểm tra khả năng khôi phục dữ liệu trước khi hủy hoặc xóa khóa cũ.
-7. Xác minh hệ thống đã dùng khóa mới và quyền truy cập đã được giới hạn.
-8. Ghi lại mọi quyết định, người thực hiện, thời gian và kết quả.
+1. Prioritize protecting people, systems, and critical data.
+2. Limit the attacker's ability to keep using the key or credential.
+3. Preserve audit logs and evidence before they are overwritten or deleted.
+4. Scope impact by key ID, version, principal, resource, and timeframe.
+5. Replace keys appropriately for their type and purpose.
+6. Verify data recoverability before destroying or deleting old keys.
+7. Confirm systems use the new keys and access permissions are tightened.
+8. Record every decision, actor, timestamp, and outcome.
 
-Không gửi key material nghi bị lộ vào ticket, chat, email hoặc báo cáo sự cố. Dùng key ID, fingerprint đã được kiểm soát và vị trí lưu trữ để tham chiếu.
+Never send suspected exposed key material in tickets, chat, emails, or incident reports. Reference controlled key IDs, fingerprints, and storage locations instead.
 
-## 10. Checklist 15 phút đầu
+## 10. First 15-minute checklist
 
-Trong giai đoạn đầu, mục tiêu là xác nhận tín hiệu, thiết lập điều phối và ngăn tình hình xấu đi:
+Initially, the goal is confirming the signal, establishing coordination, and preventing escalation:
 
-- [ ] Mở incident record và ghi thời điểm phát hiện.
-- [ ] Chỉ định Incident Commander và Key Owner.
-- [ ] Ghi key ID, key version, loại khóa, purpose, environment và owner.
-- [ ] Xác định sự cố là suspected hay confirmed compromise.
-- [ ] Ghi nhận nguồn phát hiện: audit event, cảnh báo, repository scan, người báo cáo hoặc nhà cung cấp.
-- [ ] Bảo toàn log và snapshot cấu hình có liên quan.
-- [ ] Kiểm tra thao tác Decrypt, Sign, Export, UnwrapKey và thay đổi policy gần thời điểm phát hiện.
-- [ ] Xác định principal và workload có thể sử dụng khóa.
-- [ ] Đánh giá có hoạt động trái phép đang tiếp diễn hay không.
-- [ ] Quyết định biện pháp containment ban đầu và thông báo owner liên quan qua quy trình incident nội bộ.
+- [ ] Open an incident record and log the detection timestamp.
+- [ ] Appoint Incident Commander and Key Owner.
+- [ ] Record key ID, key version, key type, purpose, environment, and owner.
+- [ ] Classify as suspected or confirmed compromise.
+- [ ] Document the detection source: audit event, alert, repo scan, reporter, or vendor.
+- [ ] Preserve relevant logs and configuration snapshots.
+- [ ] Inspect `Decrypt`, `Sign`, `Export`, `UnwrapKey`, and policy changes near detection time.
+- [ ] Identify principals and workloads authorized to use the key.
+- [ ] Assess whether unauthorized activity is ongoing.
+- [ ] Decide initial containment controls and notify relevant owners via internal incident channels.
 
-Nếu có bằng chứng attacker đang khai thác khóa production, không trì hoãn containment chỉ để hoàn tất toàn bộ điều tra. Ghi lại bằng chứng sẵn có và tiếp tục điều tra song song với việc giới hạn truy cập.
+If evidence indicates an attacker is actively exploiting a production key, do not delay containment to finish the entire investigation. Capture available evidence and continue investigating in parallel while restricting access.
 
-## 11. Thu thập và bảo toàn bằng chứng
+## 11. Collecting and preserving evidence
 
-Trước khi thay đổi trạng thái khóa hoặc policy, thu thập các bằng chứng có thể lấy an toàn và nhanh chóng:
+Before changing key state or policies, gather fast, safe evidence:
 
-- KMS audit event và HSM audit log.
-- Key metadata, key version, purpose, protection level và trạng thái hiện tại.
-- IAM role binding, key policy, resource policy và lịch sử thay đổi.
-- Secret manager access log và lịch sử version của secret.
-- Cloud audit log, identity provider log, session và token issuance event.
-- Application log, API gateway log, trace ID và deployment history.
-- Repository, CI/CD, artifact registry hoặc file path nơi secret có thể bị lộ.
-- Backup/replica inventory và mapping giữa KEK, DEK và dữ liệu.
+- KMS audit events and HSM audit logs.
+- Key metadata, key versions, purpose, protection level, and current state.
+- IAM role bindings, key policies, resource policies, and change histories.
+- Secret manager access logs and secret version histories.
+- Cloud audit logs, identity provider logs, sessions, and token issuance events.
+- Application logs, API gateway logs, trace IDs, and deployment histories.
+- Repositories, CI/CD, artifact registries, or file paths where secrets may have leaked.
+- Backup/replica inventories and KEK–DEK–data mappings.
 
-Lưu bản sao theo cơ chế bảo vệ bằng chứng của tổ chức, ghi nguồn, thời gian thu thập, người thu thập và checksum nếu quy trình yêu cầu. Hạn chế quyền truy cập vào evidence store.
+Store copies under organizational evidence-protection procedures, logging source, collection time, collector, and checksums if required. Restrict access to the evidence store.
 
-Không tải key material nghi bị lộ về máy cá nhân để kiểm tra. Nếu cần xác minh file hoặc bản sao, dùng môi trường điều tra được kiểm soát và quy trình xử lý dữ liệu nhạy cảm.
+Never download suspected exposed key material onto personal machines to inspect. If files or copies must be verified, use a controlled investigative environment and sensitive-data handling workflows.
 
-## 12. Xác định phạm vi ảnh hưởng
+## 12. Scoping impact
 
-Phạm vi điều tra nên trả lời:
+The investigation must answer:
 
-1. Khóa nào bị nghi ngờ? Key ID và version cụ thể là gì?
-2. Loại khóa, thuật toán, purpose và protection level?
-3. Khóa được tạo, lưu hoặc sử dụng ở đâu?
-4. Những principal nào có quyền quản trị, export hoặc sử dụng?
-5. Những dữ liệu, tenant, certificate, token hoặc artifact nào phụ thuộc vào khóa?
-6. Có bản sao trong backup, cache, snapshot, repository hoặc môi trường thử nghiệm không?
-7. Thời điểm sớm nhất có thể bị lộ và thời điểm cuối cùng có thể bị sử dụng?
-8. Có bằng chứng truy cập, giải mã, ký hoặc export trái phép không?
-9. Khóa có được dùng chung giữa nhiều môi trường hoặc ứng dụng không?
-10. Có khóa con hoặc encrypted DEK nào được bảo vệ bởi khóa bị ảnh hưởng không?
+1. Which key is suspected? What are the exact key ID and version?
+2. Key type, algorithm, purpose, and protection level?
+3. Where is the key created, stored, or used?
+4. Which principals hold admin, export, or usage permissions?
+5. Which data, tenants, certificates, tokens, or artifacts depend on the key?
+6. Are there copies in backups, caches, snapshots, repositories, or test environments?
+7. What are the earliest possible exposure time and latest possible usage time?
+8. Is there evidence of unauthorized access, decryption, signing, or export?
+9. Is the key shared across multiple environments or applications?
+10. Are any child keys or encrypted DEKs protected by the affected key?
 
-Lập danh sách tài nguyên theo trạng thái: confirmed affected, potentially affected, investigated and cleared hoặc unknown. Không gộp mọi tài nguyên vào một nhóm nếu bằng chứng khác nhau.
+Categorize resources as: `confirmed affected`, `potentially affected`, `investigated and cleared`, or `unknown`. Do not lump all resources into one bucket when evidence differs.
 
-## 13. Containment: giới hạn quyền sử dụng khóa
+## 13. Containment: restricting key usage
 
-Containment là bước giảm khả năng attacker tiếp tục sử dụng khóa. Biện pháp phải phù hợp với loại sự cố và yêu cầu sẵn sàng của dịch vụ.
+Containment reduces the attacker's ability to keep using the key. Measures must suit the incident type and service availability needs.
 
-Các lựa chọn có thể gồm:
+Options may include:
 
-- Thu hồi access token, service account key hoặc credential bị lộ.
-- Vô hiệu hóa session hoặc workload identity bị chiếm đoạt.
-- Gỡ role binding hoặc thu hẹp permission của principal đáng ngờ.
-- Chặn nguồn gọi tại gateway hoặc network policy nếu nguồn đã được xác định.
-- Tạm dừng job hoặc workload đang tạo request bất thường.
-- Tắt quyền export hoặc thay policy để ngăn truy xuất key material.
-- Disable key hoặc key version nếu cần chặn thao tác mật mã ngay.
+- Revoking exposed access tokens, service account keys, or credentials.
+- Disabling hijacked sessions or workload identities.
+- Removing role bindings or narrowing permissions of suspect principals.
+- Blocking calling sources at gateways or network policies once identified.
+- Pausing jobs or workloads generating anomalous requests.
+- Disabling export permissions or updating policies to block key-material retrieval.
+- Disabling the key or key version if cryptographic operations must stop immediately.
 
-Disable key có thể làm gián đoạn các dịch vụ đang phụ thuộc vào nó, bao gồm giải mã dữ liệu lịch sử. Trước khi thực hiện, đánh giá tác động và chuẩn bị phương án khôi phục. Nếu attacker đang dùng khóa để gây thiệt hại, ưu tiên chặn hoạt động trái phép và phối hợp với owner để quản lý gián đoạn.
+Disabling a key can disrupt dependent services, including historical decryption. Before doing so, assess impact and prepare recovery options. If an attacker is actively causing damage with the key, prioritize stopping unauthorized activity and work with owners to manage outages.
 
-Không chỉ xoay vòng khóa mà bỏ qua credential bị lộ. Nếu attacker vẫn giữ quyền quản trị KMS, họ có thể cấp quyền lại, sử dụng khóa mới hoặc thay đổi policy lần nữa.
+Never merely rotate the key while ignoring exposed credentials. If the attacker retains KMS admin access, they can re-grant permissions, use the new key, or change policies again.
 
-## 14. Containment theo từng loại khóa
+## 14. Containment by key type
 
-| Loại bị ảnh hưởng | Containment ưu tiên | Lưu ý |
+| Affected asset | Priority containment | Notes |
 |---|---|---|
-| DEK | Dừng consumer hoặc thao tác giải mã đáng ngờ; giới hạn quyền đọc dữ liệu liên quan | Xác định chính xác tập ciphertext và bản sao dùng DEK |
-| KEK | Thu hẹp quyền unwrap/decrypt, chặn principal đáng ngờ, xem xét disable key | Cần inventory encrypted DEK và phụ thuộc dữ liệu |
-| Signing key | Dừng ký bằng khóa nghi bị lộ, chặn signer và thông báo bên xác minh theo quy trình | Chuẩn bị key pair và trust metadata mới |
-| TLS/mTLS private key | Thay key pair, triển khai certificate mới, chặn endpoint bị ảnh hưởng khi cần | Phối hợp server, client, load balancer và trust store |
-| HMAC key | Dừng xác thực dựa trên key cũ khi có thể, chuyển các bên sang key mới | Mọi bên ký và xác minh phải chuyển đổi nhất quán |
-| KMS credential | Thu hồi credential/session, disable principal hoặc giảm role | Xem lại mọi thao tác khóa do principal thực hiện |
-| HSM administrator credential | Thu hồi hoặc thay credential, kiểm tra audit và cấu hình partition | Có thể cần quy trình quản trị thiết bị và dual control |
+| DEK | Halt suspect consumers or decryption operations; restrict read access to affected data | Pinpoint exact ciphertext sets and copies using the DEK |
+| KEK | Narrow unwrap/decrypt rights, block suspect principals, consider disabling key | Requires encrypted DEK and data dependency inventory |
+| Signing key | Stop signing with suspected key, block signers, notify verifiers per workflow | Prepare new key pair and trust metadata |
+| TLS/mTLS private key | Replace key pair, deploy new certificate, block affected endpoints if needed | Coordinate servers, clients, load balancers, and trust stores |
+| HMAC key | Stop old-key verification where possible, transition parties to new key | Signers and verifiers must switch consistently |
+| KMS credential | Revoke credentials/sessions, disable principal, or reduce role | Review all key operations executed by that principal |
+| HSM administrator credential | Revoke or replace credentials, inspect audits and partition configs | May require device admin workflows and dual control |
 
-Containment không nhất thiết là hủy khóa. Trong nhiều trường hợp, giữ khóa cũ ở trạng thái bị giới hạn là cần thiết để giải mã dữ liệu lịch sử hoặc bảo toàn bằng chứng trong khi điều tra.
+Containment does not necessarily mean destroying the key. In many cases, retaining the old key in a restricted state is essential to decrypt historical data or preserve forensic evidence during investigation.
 
-## 15. Quyết định disable, revoke hay rotate
+## 15. Deciding between disable, revoke, and rotate
 
-Ba hành động này có ý nghĩa khác nhau:
+These three actions have distinct meanings:
 
-- **Disable:** tạm ngăn một khóa hoặc version thực hiện một số hoặc mọi thao tác theo khả năng nền tảng. Khóa vẫn tồn tại và có thể được enable lại nếu policy cho phép.
-- **Revoke:** thu hồi chứng thư hoặc credential được bên khác kiểm tra trạng thái; ví dụ certificate revocation qua OCSP/CRL.
-- **Rotate:** thay khóa hiện hành bằng key material mới, cập nhật consumer và quản lý version cũ.
+- **Disable:** temporarily prevents a key or version from performing some or all operations per platform capabilities. The key still exists and can be re-enabled if policy allows.
+- **Revoke:** revokes a certificate or credential whose status is checked by others—for example, certificate revocation via OCSP/CRL.
+- **Rotate:** replaces the current key with new key material, updates consumers, and manages the old version.
 
-Không dùng các thuật ngữ thay thế cho nhau. Với private key TLS bị lộ, thường cần tạo key pair mới và revoke certificate cũ. Với KEK bị lộ, có thể cần disable version cũ, tạo KEK mới và rewrap DEK. Với credential KMS bị lộ, phải revoke credential và rà soát permission; chỉ rotate key material không giải quyết được credential compromise.
+Do not use these terms interchangeably. For an exposed TLS private key, you typically generate a new key pair and revoke the old certificate. For an exposed KEK, you may need to disable the old version, create a new KEK, and re-wrap DEKs. For an exposed KMS credential, you must revoke the credential and review permissions; rotating key material alone does not resolve credential compromise.
 
-## 16. Rotation và thay thế khóa
+## 16. Rotation and key replacement
 
-Khi đã quyết định thay khóa:
+Once key replacement is decided:
 
-1. Tạo key mới trong KMS/HSM hoặc môi trường được phê duyệt.
-2. Xác định thuật toán, độ dài, purpose, protection level và policy.
-3. Cấp quyền cho đúng workload và người vận hành theo least privilege.
-4. Cập nhật key reference hoặc key version trong secret/config store.
-5. Triển khai consumer theo từng nhóm hoặc canary nếu phù hợp.
-6. Kiểm tra thao tác encrypt, decrypt, sign hoặc verify bằng khóa mới.
-7. Theo dõi audit event để xác nhận principal hợp lệ đã chuyển đổi.
-8. Thu hẹp hoặc vô hiệu hóa khóa cũ theo kế hoạch.
-9. Rà soát các consumer, backup và batch job còn dùng khóa cũ.
+1. Create a new key inside the KMS/HSM or an approved environment.
+2. Specify algorithm, length, purpose, protection level, and policy.
+3. Grant least-privilege permissions to the right workloads and operators.
+4. Update the key reference or key version in secret/config stores.
+5. Roll out consumers in groups or canary if appropriate.
+6. Verify encrypt, decrypt, sign, or verify operations using the new key.
+7. Monitor audit events to confirm legitimate principals have switched.
+8. Narrow or disable the old key as planned.
+9. Audit remaining consumers, backups, and batch jobs still using the old key.
 
-Với khóa ký, cần cập nhật public key, certificate, JWKS hoặc trust store ở các bên xác minh. Với HMAC, tất cả bên tạo và xác minh MAC phải chuyển sang cùng key version. Với khóa mã hóa, cần quyết định có phải re-encrypt dữ liệu đã tồn tại hay không.
+For signing keys, update public keys, certificates, JWKS, or trust stores at verifiers. For HMAC, all MAC producers and verifiers must switch to the same key version. For encryption keys, decide whether existing data must be re-encrypted.
 
-## 17. Rewrap và re-encrypt trong envelope encryption
+## 17. Rewrap and re-encrypt in envelope encryption
 
-Hai thao tác này giải quyết phạm vi khác nhau:
+These two operations address different scopes:
 
 ### 17.1. Rewrap DEK
 
-Rewrap dùng KEK mới để bảo vệ lại DEK hiện có. Dữ liệu được mã hóa bằng DEK có thể giữ nguyên ciphertext; chỉ encrypted DEK thay đổi. Phương án này phù hợp khi KEK bị lộ hoặc cần thay KEK, trong khi DEK được đánh giá vẫn an toàn.
+Rewrap uses a new KEK to re-protect existing DEKs. Data encrypted with the DEK can retain its ciphertext; only the encrypted DEK changes. This fits when the KEK is exposed or needs replacement while DEKs are still assessed as safe.
 
-Quy trình:
+Procedure:
 
-1. Tạo KEK mới và cấp quyền cần thiết.
-2. Lấy encrypted DEK từ metadata hoặc kho dữ liệu.
-3. Mở DEK bằng cơ chế được kiểm soát nếu còn an toàn để thực hiện.
-4. Bọc DEK bằng KEK mới.
-5. Ghi encrypted DEK mới cùng key reference/version mới theo thao tác nguyên tử.
-6. Xác minh ứng dụng đọc được dữ liệu bằng đường dẫn mới.
-7. Theo dõi số lượng DEK đã chuyển đổi và các object còn tham chiếu KEK cũ.
+1. Create a new KEK and grant necessary permissions.
+2. Retrieve encrypted DEKs from metadata or data stores.
+3. Unwrap DEKs in a controlled mechanism if still safe to do so.
+4. Wrap DEKs with the new KEK.
+5. Persist new encrypted DEKs alongside new key references/versions atomically.
+6. Verify applications read data via the new path.
+7. Track converted DEK counts and objects still referencing the old KEK.
 
-### 17.2. Re-encrypt dữ liệu
+### 17.2. Re-encrypt data
 
-Re-encrypt giải mã dữ liệu bằng khóa cũ rồi mã hóa lại bằng DEK mới. Cần cân nhắc khi DEK bị lộ hoặc có bằng chứng plaintext đã bị truy cập trái phép. Rewrap đơn thuần không làm thay đổi ciphertext đã mã hóa bằng DEK bị compromise.
+Re-encryption decrypts data with the old key and re-encrypts it with a new DEK. Consider this when the DEK itself is exposed or evidence shows plaintext was accessed unauthorized. Rewrapping alone does not alter ciphertexts encrypted under a compromised DEK.
 
-Quy trình re-encrypt phải xử lý batch, checkpoint, tính toàn vẹn dữ liệu, retry, concurrent write và khả năng rollback. Không xóa encrypted DEK hoặc khóa cũ cho đến khi dữ liệu mới đã được xác minh và backup cần thiết vẫn khôi phục được.
+Re-encryption workflows must handle batches, checkpoints, data integrity, retries, concurrent writes, and rollback capability. Never delete encrypted DEKs or old keys until new data is verified and required backups remain restorable.
 
-Nếu attacker đã đọc plaintext trong thời gian compromise, re-encrypt chỉ bảo vệ dữ liệu sau khi chuyển đổi; nó không thể làm cho bản plaintext đã bị sao chép trở nên bí mật trở lại.
+If an attacker already read plaintext during the compromise window, re-encryption only protects data going forward; it cannot restore confidentiality to plaintext copies already exfiltrated.
 
-## 18. Xử lý khóa ký và chứng thư bị compromise
+## 18. Handling compromised signing keys and certificates
 
-Với signing key:
+For signing keys:
 
-1. Dừng sử dụng private key nghi bị lộ để ký nội dung mới.
-2. Tạo key pair mới trong KMS/HSM.
-3. Cập nhật public key trong JWKS, key registry hoặc trust store.
-4. Nếu khóa gắn với chứng thư, yêu cầu CA revoke certificate cũ và cấp certificate mới.
-5. Xác định khoảng thời gian từ lúc có thể bị lộ đến lúc dừng ký.
-6. Kiểm tra token, artifact, firmware, package hoặc tài liệu được ký trong khoảng đó.
-7. Xác minh lại chữ ký bằng public key và trạng thái trust thích hợp; đánh dấu hoặc phát hành lại artifact khi cần.
-8. Thông báo cho consumer về key ID mới và thời điểm ngừng tin cậy key ID cũ.
+1. Stop using the suspected private key to sign new content.
+2. Generate a new key pair inside the KMS/HSM.
+3. Update the public key in JWKS, key registries, or trust stores.
+4. If tied to a certificate, request the CA to revoke the old certificate and issue a new one.
+5. Bound the timeframe from earliest possible exposure to when signing halted.
+6. Inspect tokens, artifacts, firmware, packages, or documents signed within that window.
+7. Re-verify signatures with appropriate public keys and trust states; flag or reissue artifacts as needed.
+8. Notify consumers of the new key ID and when trust in the old key ID ends.
 
-Với JWT hoặc token tự chứa, consumer có thể tiếp tục tin cậy chữ ký cũ nếu public key cũ vẫn nằm trong JWKS cache. Cần có kế hoạch loại bỏ key cũ, cập nhật cache và xử lý token đã phát hành trong khoảng nghi ngờ. Không chỉ thay private key phía signer mà quên các bên xác minh.
+With JWTs or self-contained tokens, consumers may continue trusting old signatures if the old public key remains in JWKS caches. Plan key removal, cache refreshes, and handling of tokens issued during the suspect window. Never replace the private key on the signer side while forgetting verifiers.
 
-## 19. Khôi phục dịch vụ
+## 19. Service recovery
 
-Khôi phục phải đưa hệ thống về trạng thái hoạt động với khóa mới và quyền đã được rà soát. Trước khi mở lại traffic:
+Recovery must bring the system back to operation with new keys and reviewed permissions. Before reopening traffic:
 
-- Xác nhận key mới đang active và có đúng purpose.
-- Xác nhận role binding, key policy và IAM chỉ cấp quyền cần thiết.
-- Kiểm tra các thao tác mật mã với dữ liệu thử nghiệm và dữ liệu được phép.
-- Xác minh mọi replica, vùng và consumer đã cập nhật.
-- Kiểm tra audit event mới ghi nhận đúng principal, key ID/version và operation.
-- Xác minh backup và quy trình restore hoạt động với thiết kế khóa mới.
-- Theo dõi lỗi, latency, quota và các cảnh báo sau cutover.
+- Confirm the new key is active with the right purpose.
+- Confirm role bindings, key policies, and IAM grant only required permissions.
+- Test cryptographic operations with test data and permitted data.
+- Verify all replicas, regions, and consumers have updated.
+- Check that new audit events record exact principals, key IDs/versions, and operations.
+- Confirm backups and restore procedures function under the new key design.
+- Monitor errors, latency, quotas, and alerts post-cutover.
 
-Mở lại dịch vụ theo từng bước nếu có thể. Giữ cơ chế rollback nhưng không rollback về một khóa đã xác nhận bị compromise. Nếu phải duy trì khóa cũ để giải mã dữ liệu lịch sử, giới hạn quyền sử dụng, giám sát chặt và ghi rõ thời hạn xử lý.
+Reopen services in phases where possible. Maintain rollback readiness, yet never roll back to a key confirmed compromised. If the old key must remain for decrypting historical data, restrict usage permissions, monitor closely, and record an explicit handling deadline.
 
-## 20. Kiểm tra tính toàn vẹn và phạm vi dữ liệu
+## 20. Verifying data integrity and coverage
 
-Sau rotation hoặc re-encrypt, cần xác minh dữ liệu vẫn đọc được và không bị thay đổi ngoài ý muốn:
+After rotation or re-encryption, verify data remains readable and unaltered unexpectedly:
 
-- So sánh số lượng object hoặc record trước và sau chuyển đổi.
-- Kiểm tra hash, checksum, authentication tag hoặc cơ chế integrity phù hợp.
-- Chạy kiểm tra giải mã trên mẫu dữ liệu và tập dữ liệu quan trọng.
-- Kiểm tra metadata, encryption context, tenant và key reference.
-- Xác nhận backup, replica và archive có thể khôi phục theo chính sách.
-- Ghi lại object chưa chuyển đổi, lỗi và lý do.
+- Compare object or record counts before and after conversion.
+- Verify hashes, checksums, authentication tags, or appropriate integrity checks.
+- Run decryption checks on data samples and critical datasets.
+- Verify metadata, encryption context, tenants, and key references.
+- Confirm backups, replicas, and archives restore per policy.
+- Log unconverted objects, errors, and reasons.
 
-Không coi việc thao tác KMS thành công là bằng chứng dữ liệu đã được khôi phục đầy đủ. Cần kiểm tra ở tầng ứng dụng và dữ liệu.
+Do not treat KMS operation success as proof data was fully recovered. Verify at the application and data layers.
 
-## 21. Bảo toàn khóa cũ và điều kiện hủy
+## 21. Retaining old keys and destruction criteria
 
-Sau sự cố, có thể cần giữ khóa cũ để:
+Post-incident, you may need to retain the old key to:
 
-- Giải mã dữ liệu lịch sử còn được phép truy cập.
-- Khôi phục backup hoặc archive.
-- Xác minh chữ ký hoặc điều tra artifact cũ.
-- Phục vụ điều tra pháp chứng và yêu cầu kiểm toán.
+- Decrypt authorized historical data.
+- Restore backups or archives.
+- Verify signatures or investigate legacy artifacts.
+- Support forensic investigations and audit mandates.
 
-Giữ khóa cũ không có nghĩa tiếp tục cho phép sử dụng tự do. Có thể disable các thao tác không cần thiết, giới hạn quyền decrypt cho workload phục hồi chuyên biệt, cô lập key version và tăng giám sát.
+Retaining the old key does not mean leaving unrestricted usage open. You can disable unnecessary operations, limit decrypt rights to dedicated recovery workloads, isolate the key version, and heighten monitoring.
 
-Chỉ hủy khóa khi đã xác nhận dữ liệu phụ thuộc được chuyển đổi hoặc không còn cần khôi phục, retention và legal hold đã được xem xét, backup không còn yêu cầu khóa đó và owner phê duyệt. Hủy khóa quá sớm có thể gây mất dữ liệu vĩnh viễn; giữ khóa compromise không kiểm soát lại kéo dài rủi ro. Quyết định phải được ghi nhận.
+Destroy the key only after confirming dependent data has migrated or no longer needs recovery, retention and legal holds are reviewed, backups no longer need it, and the owner approves. Destroying keys too early can cause permanent data loss; keeping compromised keys uncontrolled prolongs risk. Decisions must be documented.
 
-## 22. Kịch bản cụ thể: KEK production bị nghi lộ
+## 22. Concrete scenario: production KEK suspected exposed
 
-Giả sử hệ thống phát hiện một principal không rõ owner gọi UnwrapKey trên KEK dùng bảo vệ DEK của dịch vụ Customer Data.
+Suppose the system detects an unowned principal calling `UnwrapKey` on the KEK protecting DEKs for the Customer Data service.
 
-1. Incident Commander mở sự cố mức High hoặc Critical theo phạm vi dữ liệu và xác nhận principal, key ID/version, thời điểm và request ID.
-2. Security Responder bảo toàn KMS audit log, IAM log, key policy và metadata của encrypted DEK.
-3. IAM Operator thu hồi credential hoặc session của principal đáng ngờ, gỡ role binding không hợp lệ và ngăn cấp lại quyền.
-4. Key Owner lập danh sách encrypted DEK, tenant, object, backup và workload phụ thuộc KEK.
-5. KMS Operator đánh giá khả năng disable KEK cũ mà không gây mất khả năng đọc dữ liệu cần thiết.
-6. Tạo KEK mới, cấu hình policy và cấp quyền tối thiểu cho workload hợp lệ.
-7. Nếu DEK được đánh giá chưa bị lộ, rewrap DEK bằng KEK mới; nếu DEK có thể đã bị lộ, tạo DEK mới và re-encrypt dữ liệu theo mức độ rủi ro.
-8. Triển khai consumer và xác minh dữ liệu đọc được bằng key reference mới.
-9. Disable hoặc giới hạn KEK cũ, theo dõi mọi request còn sử dụng nó và xử lý các object chưa chuyển đổi.
-10. Hoàn tất điều tra, đánh giá dữ liệu có thể đã bị truy cập và ghi lại quyết định giữ hoặc hủy khóa cũ.
+1. Incident Commander opens a High or Critical incident based on data scope and confirms principal, key ID/version, timestamps, and request IDs.
+2. Security Responder preserves KMS audit logs, IAM logs, key policies, and encrypted DEK metadata.
+3. IAM Operator revokes credentials or sessions of the suspect principal, removes invalid role bindings, and blocks re-granting.
+4. Key Owner lists encrypted DEKs, tenants, objects, backups, and workloads depending on the KEK.
+5. KMS Operator assesses disabling the old KEK without breaking required data readability.
+6. Create a new KEK, configure policies, and grant least privilege to valid workloads.
+7. If DEKs are assessed unexposed, re-wrap DEKs with the new KEK; if DEKs may be exposed, generate new DEKs and re-encrypt data per risk level.
+8. Deploy consumers and verify data readability via the new key reference.
+9. Disable or restrict the old KEK, monitor any requests still targeting it, and resolve unconverted objects.
+10. Complete investigation, assess potentially accessed data, and document the decision to retain or destroy the old key.
 
-Kịch bản này minh họa cách phối hợp containment, điều tra và khôi phục. Trình tự thực tế cần điều chỉnh theo KMS, HSM, kiến trúc dữ liệu và mức độ hoạt động của attacker.
+This scenario illustrates coordinating containment, investigation, and recovery. Actual sequencing must adapt to the KMS, HSM, data architecture, and level of attacker activity.
 
-## 23. Runbook thao tác dạng checklist
+## 23. Checklist-style operations runbook
 
-### Phát hiện và điều phối
+### Detection and coordination
 
-- [ ] Ghi thời gian phát hiện, nguồn cảnh báo và người báo cáo.
-- [ ] Mở incident record và chỉ định Incident Commander.
-- [ ] Xác định key ID, version, owner, purpose và environment.
-- [ ] Phân loại suspected/confirmed và mức độ nghiêm trọng.
+- [ ] Record detection time, alert source, and reporter.
+- [ ] Open incident record and assign Incident Commander.
+- [ ] Identify key ID, version, owner, purpose, and environment.
+- [ ] Classify suspected vs. confirmed and severity level.
 
-### Bảo toàn bằng chứng và xác định phạm vi
+### Evidence preservation and scoping
 
-- [ ] Thu thập KMS/HSM audit log, IAM log và secret access log.
-- [ ] Lưu key metadata, policy và role binding.
-- [ ] Xác định principal, workload, resource và khoảng thời gian nghi ngờ.
-- [ ] Lập danh sách dữ liệu, DEK, certificate hoặc artifact phụ thuộc.
-- [ ] Ghi nhận backup, replica và các bản sao có thể chứa key material.
+- [ ] Collect KMS/HSM audit logs, IAM logs, and secret access logs.
+- [ ] Save key metadata, policies, and role bindings.
+- [ ] Identify suspect principals, workloads, resources, and timeframe.
+- [ ] List dependent data, DEKs, certificates, or artifacts.
+- [ ] Inventory backups, replicas, and copies that may hold key material.
 
 ### Containment
 
-- [ ] Thu hồi credential hoặc session bị lộ.
-- [ ] Giới hạn principal và permission không hợp lệ.
-- [ ] Dừng workload hoặc job đang tạo hoạt động bất thường.
-- [ ] Quyết định disable key/version theo tác động sẵn sàng và mức độ khai thác.
-- [ ] Theo dõi event để xác nhận attacker không còn sử dụng được quyền cũ.
+- [ ] Revoke exposed credentials or sessions.
+- [ ] Restrict invalid principals and permissions.
+- [ ] Stop workloads or jobs generating anomalous activity.
+- [ ] Decide key/version disablement based on availability impact and exploitation level.
+- [ ] Monitor events to verify the attacker can no longer use old privileges.
 
-### Thay thế và khôi phục
+### Replacement and recovery
 
-- [ ] Tạo key mới và kiểm tra purpose, algorithm, protection level.
-- [ ] Cấp quyền tối thiểu cho consumer hợp lệ.
-- [ ] Thực hiện rewrap hoặc re-encrypt theo loại compromise.
-- [ ] Cập nhật signer, certificate, JWKS hoặc trust store nếu liên quan.
-- [ ] Triển khai trên mọi consumer và xác minh endpoint.
-- [ ] Kiểm tra tính toàn vẹn dữ liệu và khả năng restore.
+- [ ] Create new key and verify purpose, algorithm, and protection level.
+- [ ] Grant least privilege to valid consumers.
+- [ ] Execute rewrap or re-encryption per compromise type.
+- [ ] Update signers, certificates, JWKS, or trust stores if applicable.
+- [ ] Deploy across all consumers and verify endpoints.
+- [ ] Verify data integrity and restorability.
 
-### Đóng sự cố
+### Incident closure
 
-- [ ] Xác minh hoạt động bất thường đã dừng.
-- [ ] Rà soát quyền, secret, backup và bản sao còn tồn tại.
-- [ ] Quyết định trạng thái khóa cũ và điều kiện hủy.
-- [ ] Hoàn tất báo cáo tác động, bằng chứng và quyết định.
-- [ ] Ghi nhận hành động phòng ngừa và owner thực hiện.
+- [ ] Verify anomalous activity has stopped.
+- [ ] Audit remaining permissions, secrets, backups, and copies.
+- [ ] Decide old-key status and destruction criteria.
+- [ ] Complete impact report, evidence archive, and decisions.
+- [ ] Record preventive action items and assigned owners.
 
-## 24. Ví dụ mẫu incident record
+## 24. Example incident record template
 
-Mẫu dưới đây là cấu trúc ghi nhận sự cố, không chứa key material:
+The template below shows an incident logging structure without key material:
 
 ~~~yaml
 incident:
@@ -434,69 +434,69 @@ evidence:
     - req-example-001
 ~~~
 
-Các giá trị là ví dụ. Incident record thực tế cần theo schema và hệ thống quản lý sự cố của tổ chức. Không lưu secret, private key hoặc plaintext trong record.
+Values are illustrative. Real incident records must match organizational schemas and incident management systems. Never store secrets, private keys, or plaintext in records.
 
-## 25. Giao tiếp và báo cáo trong sự cố
+## 25. Communication and reporting during an incident
 
-Thông tin cần được chia sẻ theo nhu cầu công việc và quy trình ứng phó:
+Information should be shared on a need-to-know basis following response procedures:
 
-- Incident Commander cần trạng thái, mức độ, quyết định và blocker.
-- Key Owner cần danh sách consumer, dữ liệu phụ thuộc và kế hoạch chuyển đổi.
-- Application Owner cần thời gian dự kiến, thay đổi key reference và bước xác minh.
-- Security và audit cần bằng chứng, phạm vi, timeline và quyết định xử lý.
-- Các bên bị ảnh hưởng cần thông tin chính xác theo quy trình thông báo của tổ chức.
+- Incident Commander needs status, severity, decisions, and blockers.
+- Key Owner needs consumer lists, dependent data, and transition plans.
+- Application Owners need ETAs, key reference changes, and verification steps.
+- Security and audit need evidence, scope, timeline, and handling decisions.
+- Affected stakeholders need accurate updates per organizational notification procedures.
 
-Không gửi key material hoặc credential qua kênh báo cáo. Khi cần chỉ rõ khóa, dùng key ID, version, certificate serial hoặc fingerprint phù hợp.
+Never send key material or credentials over reporting channels. To identify keys, use key IDs, versions, certificate serials, or appropriate fingerprints.
 
-Mỗi cập nhật nên ghi rõ điều đã xác minh, điều còn chưa biết, hành động tiếp theo, owner và thời điểm cập nhật. Tránh khẳng định dữ liệu đã an toàn khi chưa hoàn tất đánh giá phạm vi và khả năng truy cập.
+Each update should distinguish verified facts from unknowns, next actions, owners, and update timestamp. Avoid claiming data is safe before completing scope and access assessments.
 
-## 26. Sau sự cố: root cause và cải thiện
+## 26. Post-incident: root cause and improvements
 
-Sau khi khôi phục, thực hiện post-incident review:
+After recovery, hold a post-incident review:
 
-1. Xây dựng timeline từ dấu hiệu đầu tiên đến containment, rotation và recovery.
-2. Xác định nguyên nhân gốc: quyền quá rộng, secret lưu sai nơi, pipeline thiếu giám sát, lỗ hổng ứng dụng hoặc quy trình vận hành.
-3. Đánh giá vì sao cơ chế phòng ngừa và phát hiện hiện tại không ngăn được sự cố sớm hơn.
-4. Xác định dữ liệu, hệ thống và bên liên quan bị ảnh hưởng.
-5. Ghi nhận quyết định disable, revoke, rotate, rewrap, re-encrypt và giữ khóa cũ.
-6. Tạo action item có owner, deadline và tiêu chí hoàn thành.
-7. Cập nhật inventory, policy, runbook, alert rule và quy trình access review.
-8. Diễn tập lại kịch bản sau khi thay đổi để xác nhận biện pháp cải thiện có hiệu quả.
+1. Construct a timeline from initial indicator to containment, rotation, and recovery.
+2. Identify root causes: overly broad permissions, misplaced secrets, unmonitored pipelines, application bugs, or operational gaps.
+3. Evaluate why existing preventive and detective controls did not catch the incident sooner.
+4. Identify affected data, systems, and stakeholders.
+5. Document decisions to disable, revoke, rotate, rewrap, re-encrypt, and retain old keys.
+6. Create action items with owners, deadlines, and completion criteria.
+7. Update inventories, policies, runbooks, alert rules, and access review procedures.
+8. Re-drill the scenario after changes to verify improvements are effective.
 
-Không dùng post-incident review để tìm người chịu lỗi cá nhân. Mục tiêu là hiểu điều kiện kỹ thuật và quy trình đã cho phép sự cố xảy ra, sau đó giảm khả năng tái diễn.
+Never use post-incident reviews to assign personal blame. The objective is understanding the technical and procedural conditions that allowed the incident and reducing recurrence risk.
 
-## 27. Những sai lầm cần tránh
+## 27. Mistakes to avoid
 
-- Chỉ rotate khóa mà không thu hồi credential hoặc quyền quản trị đã bị lộ.
-- Disable khóa ngay lập tức mà không đánh giá ảnh hưởng đến giải mã và restore, trừ khi containment khẩn cấp yêu cầu.
-- Rewrap DEK rồi kết luận dữ liệu đã an toàn dù DEK có thể đã bị lộ.
-- Re-encrypt nhưng quên backup, replica, archive hoặc object chưa chuyển đổi.
-- Hủy khóa cũ trước khi xác minh dữ liệu phụ thuộc và khả năng khôi phục.
-- Thay private signing key nhưng không cập nhật public key hoặc trust store ở consumer.
-- Reissue certificate nhưng không revoke certificate cũ khi private key đã bị compromise.
-- Tin rằng key không exportable đồng nghĩa không thể bị lạm dụng qua API Decrypt hoặc Sign.
-- Chỉ xem KMS log mà bỏ qua IAM, secret manager, application và deployment log.
-- Ghi key material hoặc credential nghi bị lộ vào incident ticket.
-- Không kiểm tra quyền của principal có thể cấp lại quyền sau containment.
-- Đóng sự cố khi dashboard đã yên lặng nhưng chưa xác minh các consumer và dữ liệu phụ thuộc.
+- Rotating keys without revoking exposed credentials or administrative privileges.
+- Disabling a key immediately without assessing decryption and restore impact, unless urgent containment demands it.
+- Re-wrapping DEKs and concluding data is safe when DEKs themselves may be exposed.
+- Re-encrypting while forgetting backups, replicas, archives, or unconverted objects.
+- Destroying the old key before verifying dependent data and recoverability.
+- Replacing a private signing key without updating public keys or trust stores at consumers.
+- Reissuing a certificate without revoking the old certificate when the private key was compromised.
+- Assuming non-exportable keys cannot be abused via `Decrypt` or `Sign` APIs.
+- Inspecting only KMS logs while ignoring IAM, secret manager, application, and deployment logs.
+- Putting suspected exposed key material or credentials into incident tickets.
+- Failing to verify whether principals can re-grant permissions after containment.
+- Closing the incident once dashboards quiet down without verifying consumers and dependent data.
 
-## 28. Checklist sẵn sàng trước sự cố
+## 28. Pre-incident readiness checklist
 
-- [ ] Mỗi khóa production có owner, purpose, classification và inventory consumer.
-- [ ] Có mapping KEK-DEK-data object cho hệ thống envelope encryption.
-- [ ] Có quy trình khẩn cấp để thu hồi credential, giới hạn principal và disable key.
-- [ ] Có người được phân công vận hành KMS/HSM và người chỉ huy sự cố.
-- [ ] Audit log được gửi đến vùng riêng, bảo vệ toàn vẹn và có retention phù hợp.
-- [ ] Có thể truy vấn event theo key ID, version, principal, operation và request ID.
-- [ ] Có bản sao policy, metadata và cấu hình cần thiết để điều tra.
-- [ ] Có phương án tạo key mới và cấp quyền cho workload hợp lệ.
-- [ ] Có quy trình rewrap và re-encrypt đã được kiểm thử.
-- [ ] Có phương án cập nhật signing key, certificate, JWKS và trust store.
-- [ ] Backup và restore đã được kiểm thử với key version cần thiết.
-- [ ] Có tiêu chí quyết định giữ, disable hoặc hủy khóa cũ.
-- [ ] Có runbook liên hệ owner và escalation theo mức độ.
-- [ ] Đã diễn tập key compromise và ghi nhận thời gian containment/recovery.
+- [ ] Every production key has an owner, purpose, classification, and consumer inventory.
+- [ ] KEK–DEK–data object mappings exist for envelope encryption systems.
+- [ ] Emergency procedures exist to revoke credentials, restrict principals, and disable keys.
+- [ ] Designated KMS/HSM operators and incident commanders are assigned.
+- [ ] Audit logs ship to a separate domain with integrity protection and proper retention.
+- [ ] Events are queryable by key ID, version, principal, operation, and request ID.
+- [ ] Copies of policies, metadata, and configurations needed for investigation are retained.
+- [ ] Procedures exist to generate new keys and grant permissions to valid workloads.
+- [ ] Rewrap and re-encryption workflows have been tested.
+- [ ] Plans exist to update signing keys, certificates, JWKS, and trust stores.
+- [ ] Backups and restores have been tested with required key versions.
+- [ ] Criteria exist to decide keeping, disabling, or destroying old keys.
+- [ ] Runbooks include owner contacts and severity-based escalation.
+- [ ] Key compromise drills have been held and containment/recovery times recorded.
 
-## Kết luận
+## Conclusion
 
-Runbook key compromise biến phản ứng với sự cố lộ hoặc lạm dụng khóa thành một quy trình có thể điều phối, kiểm chứng và lặp lại. Đội ứng phó cần phân biệt key material exposure, unauthorized key usage và credential compromise; xác định loại khóa cùng dữ liệu phụ thuộc; bảo toàn audit evidence; rồi giới hạn quyền và hoạt động của attacker. Phương án thay thế phụ thuộc vai trò của khóa: DEK có thể cần re-encrypt dữ liệu, KEK có thể cần rewrap DEK, signing key cần thay trust metadata và certificate liên quan, còn credential KMS cần thu hồi danh tính và quyền. Khôi phục chỉ hoàn tất khi consumer dùng khóa mới, dữ liệu được xác minh, quyền đã được rà soát và khóa cũ có trạng thái được kiểm soát. Runbook cần được diễn tập định kỳ để đội vận hành có thể xử lý sự cố nhanh mà vẫn bảo toàn khả năng khôi phục và bằng chứng điều tra.
+A key compromise runbook turns responses to key exposure or abuse into a coordinated, verifiable, and repeatable workflow. Responders must distinguish key material exposure, unauthorized key usage, and credential compromise; identify key types and dependent data; preserve audit evidence; and restrict attacker privileges and activity. Replacement methods depend on the key's role: DEKs may require data re-encryption, KEKs may require DEK rewrapping, signing keys require updating trust metadata and related certificates, and KMS credentials require revoking identities and permissions. Recovery completes only when consumers use new keys, data is verified, permissions are reviewed, and old keys sit in controlled states. Runbooks must be drilled periodically so operations teams respond rapidly while preserving recoverability and forensic evidence.

@@ -1,194 +1,194 @@
-# Authentication incident — Quy trình ứng phó sự cố xác thực danh tính
+# Authentication incident — Identity authentication incident response process
 
-> **Chương:** Incident response  
-> **Chủ đề:** Authentication incident  
-> **Phạm vi:** Security Authentication Fundamentals — chuẩn bị, phát hiện, phân loại, điều tra, containment, eradication, recovery và rút kinh nghiệm khi xảy ra sự cố liên quan đến danh tính, credential, MFA, passkey, token, session, federation và service identity.
+> **Chapter:** Incident response  
+> **Topic:** Authentication incident  
+> **Scope:** Security Authentication Fundamentals — preparation, detection, triage, investigation, containment, eradication, recovery, and lessons learned when incidents involve identities, credentials, MFA, passkeys, tokens, sessions, federation, and service identities.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện và phân loại sự cố authentication, identity và account compromise.
-2. Kích hoạt incident response dựa trên evidence, impact, confidence và phạm vi ảnh hưởng.
-3. Phân công incident commander, technical lead, security analyst, communications lead và evidence owner.
-4. Thu thập, bảo toàn và tương quan bằng chứng mà không làm lộ thêm credential hoặc dữ liệu cá nhân.
-5. Điều tra password spraying, credential stuffing, account takeover, MFA fatigue, token/session abuse và service credential compromise.
-6. Chọn containment có phạm vi phù hợp: revoke session/token, disable credential, block source, step-up hoặc giới hạn chức năng.
-7. Xử lý compromise của signing key, identity provider, federation trust và recovery channel.
-8. Phục hồi dịch vụ theo thứ tự an toàn, xác minh lại trust và theo dõi dấu hiệu tái xâm nhập.
-9. Phân biệt incident bảo mật với outage hoặc lỗi cấu hình của identity dependency.
-10. Viết timeline, incident report, lessons learned và action item có owner.
+1. Identify and classify authentication, identity, and account compromise incidents.
+2. Trigger incident response based on evidence, impact, confidence, and blast radius.
+3. Assign the incident commander, technical lead, security analyst, communications lead, and evidence owner.
+4. Collect, preserve, and correlate evidence without exposing additional credentials or personal data.
+5. Investigate password spraying, credential stuffing, account takeover, MFA fatigue, token/session abuse, and service credential compromise.
+6. Choose appropriately scoped containment: revoke sessions/tokens, disable credentials, block sources, require step-up, or restrict functionality.
+7. Handle compromise of signing keys, identity providers, federation trust, and recovery channels.
+8. Recover services in a safe order, re-verify trust, and monitor for signs of re-compromise.
+9. Distinguish a security incident from an outage or configuration error of an identity dependency.
+10. Write a timeline, incident report, lessons learned, and action items with owners.
 
-## 1. Authentication incident là gì?
+## 1. What Is an Authentication Incident?
 
-**Authentication incident** là sự kiện hoặc chuỗi sự kiện cho thấy quá trình xác thực danh tính, credential, token, session hoặc trust relationship có thể đã bị xâm phạm, bị lạm dụng hoặc không còn hoạt động theo policy. Sự cố có thể ảnh hưởng một account, một service principal, nhiều tenant hoặc toàn bộ identity platform.
+An **authentication incident** is an event or sequence of events indicating that an identity authentication process, credential, token, session, or trust relationship may have been compromised, abused, or is no longer operating according to policy. The incident may affect a single account, a service principal, multiple tenants, or the entire identity platform.
 
-Ví dụ:
+Examples:
 
-- Attacker sử dụng password bị lộ để đăng nhập vào account;
-- Password spraying hoặc credential stuffing dẫn tới một hay nhiều login thành công;
-- Người dùng bị spam MFA push và vô tình approve;
-- Refresh token bị đánh cắp và tái sử dụng sau rotation;
-- Session cookie bị đánh cắp hoặc tiếp tục hoạt động sau revoke;
-- Private signing key bị lộ, cho phép tạo token giả;
-- OAuth client secret hoặc service API key bị công khai;
-- Federation trust bị thay đổi hoặc assertion được chấp nhận sai;
-- Recovery flow bị lạm dụng để chiếm account;
-- Identity provider hoặc MFA provider outage khiến hệ thống không thể xác minh credential;
-- Cấu hình sai khiến token không được kiểm tra audience, issuer hoặc chữ ký đúng cách.
+- An attacker uses a leaked password to sign in to an account;
+- Password spraying or credential stuffing results in one or more successful logins;
+- A user is spammed with MFA push notifications and accidentally approves one;
+- A refresh token is stolen and reused after rotation;
+- A session cookie is stolen or continues operating after revocation;
+- A private signing key is exposed, allowing forged tokens to be created;
+- An OAuth client secret or service API key is exposed publicly;
+- Federation trust is altered or an assertion is accepted improperly;
+- A recovery flow is abused to take over an account;
+- An identity provider or MFA provider outage prevents the system from verifying credentials;
+- Misconfiguration causes tokens not to have their audience, issuer, or signature validated properly.
 
-Không phải mọi login failure đều là incident. Một lần nhập sai password thường là hoạt động bình thường; một đợt failure có pattern, có login success bất thường hoặc thay đổi factor ngay sau đó có thể là dấu hiệu account takeover.
+Not every login failure is an incident. A single mistyped password is usually normal activity; a burst of failures with a pattern, an anomalous login success, or an immediate factor change may indicate account takeover.
 
-### Sự cố bảo mật và sự cố availability
+### Security Incidents vs. Availability Incidents
 
-| Loại | Mục tiêu ứng phó | Ví dụ |
+| Type | Response Objective | Examples |
 | --- | --- | --- |
-| Security incident | Ngăn truy cập trái phép, bảo toàn evidence, xác định impact | Credential theft, token replay, signing-key compromise |
-| Service incident | Khôi phục chức năng xác thực đúng policy | IdP outage, database unavailable, MFA provider timeout |
-| Mixed incident | Đồng thời xử lý compromise và availability | Attacker làm quá tải token endpoint, hoặc outage che giấu credential abuse |
+| Security incident | Prevent unauthorized access, preserve evidence, determine impact | Credential theft, token replay, signing-key compromise |
+| Service incident | Restore authentication functionality in compliance with policy | IdP outage, database unavailable, MFA provider timeout |
+| Mixed incident | Simultaneously address compromise and availability | Attacker overloads the token endpoint, or an outage masks credential abuse |
 
-Một outage có thể tạo ra nhiều login failure mà không phải tấn công. Ngược lại, attacker có thể lợi dụng outage để thực hiện hành động trong degraded mode. Phải điều tra cả hai chiều.
+An outage can generate many login failures without being an attack. Conversely, an attacker can exploit an outage to perform actions in degraded mode. Both directions must be investigated.
 
-## 2. Nguyên tắc ứng phó
+## 2. Response Principles
 
-Incident response authentication cần bảo vệ cả tính bảo mật và khả năng khôi phục của hệ thống.
+Authentication incident response must protect both the security and the recoverability of the system.
 
-### Nguyên tắc cốt lõi
+### Core Principles
 
-- **Xác minh trước khi kết luận:** phân biệt tín hiệu, giả thuyết và evidence đã xác nhận.
-- **Giới hạn phạm vi:** containment đúng account, credential, client, tenant hoặc service bị ảnh hưởng.
-- **Bảo toàn bằng chứng:** ghi timeline, request ID, token reference và log đã redaction trước khi thay đổi trạng thái nếu tình huống cho phép.
-- **Thu hồi trust khi cần:** credential bị compromise phải bị revoke; không giữ lại chỉ để tránh gián đoạn.
-- **Không hạ tiêu chuẩn xác thực:** outage không phải lý do bỏ qua signature, issuer, audience, MFA hoặc authorization.
-- **Ưu tiên hành động có thể đảo ngược:** dùng step-up, revoke session có phạm vi nhỏ hoặc tạm giới hạn action trước khi khóa rộng, nếu rủi ro cho phép.
-- **Một nguồn điều phối:** incident commander thống nhất ưu tiên và quyết định ảnh hưởng nhiều nhóm.
-- **Giao tiếp rõ:** thông báo sự kiện, tác động, hướng dẫn và cập nhật theo kênh được phê duyệt.
-- **Kiểm tra sau containment:** xác minh attacker không còn session, token, credential phụ hoặc persistence.
+- **Verify before concluding:** distinguish signals, hypotheses, and confirmed evidence.
+- **Limit scope:** contain the exact affected account, credential, client, tenant, or service.
+- **Preserve evidence:** record the timeline, request IDs, token references, and redacted logs before changing state when the situation permits.
+- **Revoke trust when needed:** compromised credentials must be revoked; do not keep them active merely to avoid disruption.
+- **Do not lower authentication standards:** an outage is not a reason to skip signature, issuer, audience, MFA, or authorization checks.
+- **Prefer reversible actions:** use step-up, narrowly scoped session revocation, or temporary action limits before broad lockouts, if risk permits.
+- **Single source of coordination:** the incident commander aligns priorities and decisions affecting multiple teams.
+- **Clear communication:** announce events, impact, guidance, and updates through approved channels.
+- **Verify after containment:** confirm the attacker no longer has sessions, tokens, secondary credentials, or persistence.
 
-### Không phá hủy evidence
+### Do Not Destroy Evidence
 
-Không xóa account, log, device record hoặc credential metadata một cách vội vàng nếu có thể bảo toàn evidence trước. Khi nguy cơ đang diễn ra, containment có thể cần ưu tiên hơn; ghi lại hành động, thời điểm và lý do để phục vụ điều tra sau đó.
+Do not hastily delete accounts, logs, device records, or credential metadata if evidence can be preserved first. When a threat is active, containment may take priority; record the action, timestamp, and rationale for subsequent investigation.
 
-### Không thu thập bí mật để điều tra
+### Do Not Collect Secrets for Investigation
 
-Incident responder không cần yêu cầu người dùng gửi password, OTP, recovery code hoặc token. Dùng event ID, session reference, credential reference, device context và log đã được bảo vệ.
+Incident responders do not need to ask users to send passwords, OTPs, recovery codes, or tokens. Use event IDs, session references, credential references, device context, and protected logs.
 
-## 3. Phạm vi và taxonomy sự cố
+## 3. Scope and Incident Taxonomy
 
-Phân loại theo loại credential, giai đoạn authentication và tài sản bị ảnh hưởng giúp chọn playbook chính xác.
+Classifying by credential type, authentication stage, and affected assets helps select the right playbook.
 
-| Nhóm sự cố | Dấu hiệu thường gặp | Tài sản có thể bị ảnh hưởng |
+| Incident Group | Common Indicators | Potentially Affected Assets |
 | --- | --- | --- |
-| Password compromise | Login lạ, credential stuffing, password spraying | User account, session, dữ liệu người dùng |
+| Password compromise | Unusual login, credential stuffing, password spraying | User account, session, user data |
 | MFA compromise | Push fatigue, OTP phishing, factor replacement | Account, recovery path, assurance |
-| Passkey/authenticator issue | Credential enrollment bất thường, authenticator bị mất | Public-key credential, account |
+| Passkey/authenticator issue | Unusual credential enrollment, lost authenticator | Public-key credential, account |
 | Token compromise | Access/refresh token theft, replay, wrong audience | API, resource server, delegated access |
 | Session compromise | Cookie theft, session fixation, session reuse | Web/mobile session, account actions |
-| Signing-key compromise | Ký token/assertion trái phép | Nhiều client/API/tenant |
-| Client/service credential | API key, client secret, private key bị lộ | Workload, database, SaaS integration |
+| Signing-key compromise | Unauthorized token/assertion signing | Multiple clients/APIs/tenants |
+| Client/service credential | Exposed API key, client secret, private key | Workload, database, SaaS integration |
 | Federation compromise | IdP/SP trust, redirect URI, SAML/OIDC validation | Federated accounts, enterprise apps |
-| Account recovery abuse | Recovery link/code bị lạm dụng | Account ownership, credential enrollment |
-| Identity platform outage | Login/token/introspection/session lỗi diện rộng | Availability, business operations |
-| Privileged identity abuse | Admin account hoặc break-glass bị dùng bất thường | IAM policy, tenant, signing configuration |
+| Account recovery abuse | Abused recovery link/code | Account ownership, credential enrollment |
+| Identity platform outage | Widespread login/token/introspection/session errors | Availability, business operations |
+| Privileged identity abuse | Abnormal use of admin account or break-glass | IAM policy, tenant, signing configuration |
 
-### Phân loại theo impact
+### Classification by Impact
 
-- **Identity:** một người dùng, một nhóm, service account hay privileged principal?
-- **Scope:** một application, một tenant, nhiều tenant hay toàn bộ issuer?
-- **Privilege:** quyền đọc thông thường, dữ liệu nhạy cảm, admin hay signing authority?
-- **Outcome:** chỉ có attempt, đã xác thực, đã tạo session, đã thực hiện sensitive action hay đã thay đổi trust?
-- **Duration:** đang diễn ra, đã chấm dứt hay chưa rõ?
-- **Confidence:** nghi ngờ, có bằng chứng mạnh hay đã xác nhận?
+- **Identity:** a single user, a group, a service account, or a privileged principal?
+- **Scope:** one application, one tenant, multiple tenants, or an entire issuer?
+- **Privilege:** standard read access, sensitive data, admin, or signing authority?
+- **Outcome:** attempt only, authenticated, session created, sensitive action executed, or trust modified?
+- **Duration:** ongoing, ended, or unknown?
+- **Confidence:** suspected, strong evidence, or confirmed?
 
-## 4. Severity và tiêu chí kích hoạt incident
+## 4. Severity and Incident Trigger Criteria
 
-Severity giúp xác định tốc độ phản ứng, nguồn lực và mức escalation. Severity cần xét impact và confidence; không nên chỉ dựa trên số lượng event.
+Severity determines response speed, staffing, and escalation level. Severity should consider impact and confidence; it should not be based solely on event volume.
 
-| Mức | Tiêu chí tham khảo | Ví dụ |
+| Level | Reference Criteria | Examples |
 | --- | --- | --- |
-| Critical | Compromise trust root hoặc nhiều principal đặc quyền; phạm vi rộng; attacker có thể phát hành credential/token trái phép | Signing key compromise, IdP admin takeover |
-| High | Account/service có quyền đáng kể bị chiếm hoặc token/session abuse có evidence | Refresh token reuse kèm sensitive action |
-| Medium | Hành vi đáng ngờ có phạm vi giới hạn, chưa thấy impact nghiêm trọng | MFA fatigue trên một số account |
-| Low | Tín hiệu đơn lẻ hoặc bất thường chưa xác nhận | Một login từ source mới, vài lần password failure |
-| Informational | Sự kiện thay đổi có phê duyệt hoặc trạng thái cần theo dõi | Rotation theo lịch, credential sắp hết hạn |
+| Critical | Compromise of a trust root or multiple privileged principals; broad scope; attacker can issue unauthorized credentials/tokens | Signing key compromise, IdP admin takeover |
+| High | Account/service with significant privileges compromised, or token/session abuse with evidence | Refresh token reuse accompanied by sensitive actions |
+| Medium | Suspicious behavior with limited scope, no severe impact observed yet | MFA fatigue on a few accounts |
+| Low | Isolated signal or unconfirmed anomaly | A single login from a new source, a few password failures |
+| Informational | Approved change event or status requiring monitoring | Scheduled rotation, expiring credential |
 
-### Kích hoạt incident khi
+### Trigger an Incident When
 
-- Có login thành công sau chuỗi credential attack và context bất thường;
-- Refresh token reuse hoặc session reuse được xác nhận;
-- MFA factor, email recovery hoặc passkey bị thay đổi trái phép;
-- Signing key, client secret hoặc service credential bị lộ;
-- Có bằng chứng token/assertion giả được chấp nhận;
-- Privileged identity thực hiện hành động không được phê duyệt;
-- Nhiều tenant hoặc service cùng bị ảnh hưởng;
-- Identity provider có dấu hiệu compromise, không chỉ outage;
-- Recovery flow tạo quyền truy cập cho người không đúng chủ thể.
+- A successful login occurs after a credential attack sequence with unusual context;
+- Refresh token reuse or session reuse is confirmed;
+- An MFA factor, recovery email, or passkey is modified without authorization;
+- A signing key, client secret, or service credential is exposed;
+- There is evidence that forged tokens/assertions were accepted;
+- A privileged identity performs an unapproved action;
+- Multiple tenants or services are affected simultaneously;
+- An identity provider shows signs of compromise, not merely an outage;
+- A recovery flow grants access to someone other than the rightful owner.
 
-### Phân biệt confidence với severity
+### Distinguishing Confidence from Severity
 
-Một tín hiệu có confidence thấp nhưng impact tiềm tàng lớn vẫn cần triage nhanh; không nhất thiết phải công bố Critical ngay. Ngược lại, một sự kiện có confidence cao nhưng impact thấp có thể được xử lý theo playbook phạm vi nhỏ.
+A signal with low confidence but high potential impact still requires rapid triage; it does not necessarily require declaring Critical immediately. Conversely, an event with high confidence but low impact can be handled under a narrowly scoped playbook.
 
-## 5. Vai trò và điều phối incident
+## 5. Incident Roles and Coordination
 
-Khi sự cố lớn, nhiều nhóm có thể cùng xử lý. Vai trò rõ ràng giúp tránh hành động mâu thuẫn hoặc bỏ sót quyết định.
+During a major incident, multiple teams may work together. Clear roles help prevent conflicting actions or missed decisions.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| Incident commander (IC) | Điều phối, đặt ưu tiên, phê duyệt quyết định containment lớn và theo dõi tiến độ |
-| Security incident lead | Dẫn dắt phân tích threat, phạm vi compromise và containment |
-| Identity/IAM technical lead | Hiểu issuer, credential, token, session, federation và policy |
-| Platform/SRE lead | Điều tra availability, dependency, capacity và phục hồi |
-| Application owner | Xác định business impact và xác minh chức năng sau phục hồi |
-| Evidence custodian | Thu thập, bảo toàn, kiểm soát truy cập và chain of custody |
-| Communications lead | Chuẩn bị thông báo nội bộ/khách hàng theo phê duyệt |
-| Legal/privacy/compliance | Đánh giá nghĩa vụ thông báo và xử lý dữ liệu |
-| Scribe | Ghi timeline, quyết định, owner, evidence và action item |
+| Incident commander (IC) | Coordinates, sets priorities, approves major containment decisions, and tracks progress |
+| Security incident lead | Leads threat analysis, compromise scoping, and containment |
+| Identity/IAM technical lead | Understands issuers, credentials, tokens, sessions, federation, and policies |
+| Platform/SRE lead | Investigates availability, dependencies, capacity, and recovery |
+| Application owner | Determines business impact and verifies functionality after recovery |
+| Evidence custodian | Collects, preserves, controls access to, and maintains chain of custody |
+| Communications lead | Prepares internal/customer notifications upon approval |
+| Legal/privacy/compliance | Assesses notification obligations and data handling |
+| Scribe | Records the timeline, decisions, owners, evidence, and action items |
 
-Một người có thể đảm nhiệm nhiều vai trò trong sự cố nhỏ. Với incident Critical/High, cần có IC và người ghi nhận quyết định rõ ràng.
+One person may fill multiple roles in a small incident. For Critical/High incidents, a clear IC and decision recorder are required.
 
-### Quy tắc điều phối
+### Coordination Rules
 
-- Mọi hành động ảnh hưởng nhiều tenant/service phải được ghi và điều phối qua IC;
-- Owner của hệ thống xác nhận tác động kỹ thuật trước khi thay đổi cấu hình lớn;
-- Security lead xác nhận threat scope và containment;
-- Communications không tự suy đoán nguyên nhân hoặc phạm vi;
-- Escalate khi chưa có owner, evidence bị mất hoặc containment thất bại.
+- All actions affecting multiple tenants/services must be recorded and coordinated through the IC;
+- System owners confirm technical impact before major configuration changes;
+- The security lead confirms threat scope and containment;
+- Communications does not speculate on root cause or scope;
+- Escalate when an owner is missing, evidence is lost, or containment fails.
 
-## 6. Chuẩn bị trước sự cố
+## 6. Pre-Incident Preparation
 
-Ứng phó hiệu quả bắt đầu từ trước khi incident xảy ra.
+Effective response begins before an incident occurs.
 
-### Những thứ cần chuẩn bị
+### Things to Prepare
 
-- Inventory issuer, client, resource server, credential và owner;
-- Sơ đồ trust boundary và dependency;
-- Runbook cho từng loại credential/token/session;
-- Cơ chế revoke session, refresh token, API key, certificate và signing key;
-- Break-glass account được bảo vệ và kiểm tra định kỳ;
-- Kênh liên lạc ngoài identity provider chính;
-- Quy trình truy cập log/evidence có audit;
-- Synthetic account/test tenant có quyền giới hạn;
-- Quy trình failover và degraded mode;
-- Danh sách bên thứ ba và escalation contact;
-- Mẫu incident timeline và report;
-- Diễn tập tabletop và technical exercise.
+- Inventory of issuers, clients, resource servers, credentials, and owners;
+- Trust boundary and dependency diagrams;
+- Runbooks for each credential/token/session type;
+- Mechanisms to revoke sessions, refresh tokens, API keys, certificates, and signing keys;
+- Protected and periodically tested break-glass accounts;
+- Communication channels outside the primary identity provider;
+- Audited log/evidence access procedures;
+- Synthetic accounts/test tenants with limited privileges;
+- Failover and degraded mode procedures;
+- Third-party and escalation contact lists;
+- Incident timeline and report templates;
+- Tabletop and technical exercises.
 
-### Readiness của containment
+### Containment Readiness
 
-Trước sự cố phải biết:
+Before an incident, you must know:
 
-- Có thể revoke token theo subject, session hoặc token family không?
-- Có thể disable client hoặc issuer mà không làm sập mọi ứng dụng không?
-- Có thể rotate signing key và cập nhật verifier/JWKS trong thời gian nào?
-- Có thể buộc reauthentication hoặc step-up cho nhóm bị ảnh hưởng không?
-- Có thể tạm dừng recovery hoặc enrollment không?
-- Có thể phân biệt outage của MFA provider với MFA abuse không?
+- Can tokens be revoked by subject, session, or token family?
+- Can a client or issuer be disabled without bringing down all applications?
+- Within what timeframe can a signing key be rotated and verifiers/JWKS updated?
+- Can reauthentication or step-up be forced for an affected group?
+- Can recovery or enrollment be paused temporarily?
+- Can an MFA provider outage be distinguished from MFA abuse?
 
-Không chờ đến lúc compromise mới tìm hiểu cách thu hồi credential.
+Do not wait until a compromise occurs to figure out how to revoke credentials.
 
-## 7. Vòng đời incident response
+## 7. Incident Response Lifecycle
 
-Một quy trình tổng quát có thể chia thành các giai đoạn: prepare, detect, analyze, contain, eradicate, recover và learn. Trong thực tế, các giai đoạn có thể lặp lại khi xuất hiện evidence mới.
+A general process can be divided into phases: prepare, detect, analyze, contain, eradicate, recover, and learn. In practice, phases may iterate as new evidence emerges.
 
 `````````mermaid
 flowchart TD
@@ -206,510 +206,510 @@ flowchart TD
 
 ### Detect
 
-Nhận alert, báo cáo user, threat intelligence hoặc tín hiệu từ bên thứ ba. Ghi thời điểm nhận, nguồn và incident ID.
+Receive alerts, user reports, threat intelligence, or third-party signals. Record the time received, source, and incident ID.
 
 ### Analyze
 
-Xác minh event, phân loại outcome, dựng timeline, xác định principal/resource, kiểm tra success sau failure và đánh giá mức độ compromise.
+Verify events, classify outcomes, build the timeline, identify principals/resources, check successes following failures, and assess the extent of compromise.
 
 ### Contain
 
-Ngăn attacker tiếp tục dùng credential/session/token hoặc thay đổi trust. Chọn containment có phạm vi nhỏ nhất đáp ứng rủi ro.
+Prevent the attacker from continuing to use credentials/sessions/tokens or modifying trust. Choose the smallest-scope containment that addresses the risk.
 
 ### Eradicate
 
-Loại bỏ credential bị lộ, persistence, malicious client, redirect URI, factor lạ, key trái phép hoặc cấu hình yếu.
+Remove exposed credentials, persistence, malicious clients, redirect URIs, unfamiliar factors, unauthorized keys, or weak configurations.
 
 ### Recover
 
-Khôi phục dịch vụ và cấp lại credential theo quy trình tin cậy; xác minh token, session, policy và monitoring.
+Restore services and reissue credentials through a trusted workflow; verify tokens, sessions, policies, and monitoring.
 
 ### Learn
 
-Rút kinh nghiệm về root cause, detection gap, response latency, communication và thay đổi kiểm soát.
+Draw lessons on root cause, detection gaps, response latency, communication, and control changes.
 
-## 8. Triage ban đầu và thu thập evidence
+## 8. Initial Triage and Evidence Collection
 
-Triage cần trả lời: điều gì xảy ra, chủ thể nào, tài sản nào, từ khi nào, còn diễn ra không và evidence nào xác nhận?
+Triage must answer: what happened, which principal, which assets, since when, is it still ongoing, and what evidence confirms it?
 
-### Thông tin cần ghi
+### Information to Record
 
-- Incident ID, alert ID và detection rule/version;
-- Event time và ingest time;
+- Incident ID, alert ID, and detection rule/version;
+- Event time and ingest time;
 - Subject/client/tenant reference;
-- Authentication method và credential type;
-- Source/device/network reference đã xử lý;
+- Authentication method and credential type;
+- Processed source/device/network references;
 - Login success/failure, MFA outcome, token issuance/use;
 - Session/token/credential reference;
 - Request/correlation ID;
-- Resource/action được truy cập;
-- Deployment, key rotation, policy change hoặc outage gần thời điểm đó;
-- Người thu thập, nguồn log và thời điểm export.
+- Accessed resource/action;
+- Deployments, key rotations, policy changes, or outages near that time;
+- Collector, log source, and export timestamp.
 
-### Nguồn evidence
+### Evidence Sources
 
-- Identity provider authentication/audit log;
-- API gateway và resource server log;
-- Token issuance/introspection event;
-- Session store audit;
-- MFA/passkey provider event;
+- Identity provider authentication/audit logs;
+- API gateway and resource server logs;
+- Token issuance/introspection events;
+- Session store audits;
+- MFA/passkey provider events;
 - Credential enrollment/revocation history;
-- KMS/HSM signing audit;
-- Secret manager access log;
-- Device/session risk signal;
+- KMS/HSM signing audits;
+- Secret manager access logs;
+- Device/session risk signals;
 - WAF/network/DNS telemetry;
-- Change management và deployment record.
+- Change management and deployment records.
 
-### Không thu thập
+### Do Not Collect
 
-- Password hoặc password hash để gửi qua chat;
-- OTP, TOTP seed, recovery code;
-- Raw access/refresh/ID token;
-- Session cookie hoặc Authorization header;
-- Private key/client secret;
-- Toàn bộ PII không liên quan.
+- Passwords or password hashes to send over chat;
+- OTPs, TOTP seeds, recovery codes;
+- Raw access/refresh/ID tokens;
+- Session cookies or Authorization headers;
+- Private keys/client secrets;
+- Bulk unrelated PII.
 
-Ưu tiên reference và evidence đã redaction. Nếu cần bảo toàn artifact nhạy cảm cho điều tra, lưu trong kho evidence có kiểm soát truy cập, mã hóa, audit và retention phù hợp.
+Prefer references and redacted evidence. If sensitive artifacts must be preserved for investigation, store them in an evidence repository with access control, encryption, auditing, and appropriate retention.
 
-## 9. Timeline và chain of custody
+## 9. Timeline and Chain of Custody
 
-Timeline giúp liên kết các sự kiện từ nhiều hệ thống; chain of custody giúp chứng minh evidence không bị thay đổi hoặc truy cập trái phép.
+A timeline links events across multiple systems; chain of custody proves evidence has not been altered or accessed without authorization.
 
 ### Timeline
 
-Ghi:
+Record:
 
-- Thời điểm phát hiện và kích hoạt incident;
-- Lần credential failure đầu tiên;
-- Login/token/session success đầu tiên đáng ngờ;
-- MFA/recovery/factor change;
-- Sensitive action hoặc dữ liệu bị truy cập;
-- Thời điểm containment;
-- Revoke/disable/rotation;
-- Thời điểm attacker activity dừng;
-- Recovery và xác minh.
+- Time of detection and incident activation;
+- First credential failure;
+- First suspicious login/token/session success;
+- MFA/recovery/factor changes;
+- Sensitive actions or accessed data;
+- Containment time;
+- Revocation/disablement/rotation;
+- Time attacker activity stopped;
+- Recovery and verification.
 
-Chuẩn hóa thời gian UTC và lưu cả event time lẫn ingest time. Ghi nhận clock skew nếu nguồn log không đồng bộ.
+Standardize timestamps to UTC and store both event time and ingest time. Note clock skew if log sources are unsynchronized.
 
-### Chain of custody
+### Chain of Custody
 
-Với evidence quan trọng:
+For critical evidence:
 
-1. Ghi nguồn và cách thu thập;
-2. Ghi người thu thập, thời điểm và incident ID;
-3. Giữ bản gốc ở nơi chỉ đọc nếu có thể;
-4. Tính hash integrity cho file export;
-5. Ghi mọi lần truy cập/chuyển giao;
-6. Giới hạn quyền xem và export;
-7. Ghi redaction hoặc transformation đã thực hiện;
-8. Áp dụng retention/legal hold theo policy.
+1. Record the source and collection method;
+2. Record the collector, timestamp, and incident ID;
+3. Keep originals in read-only storage if possible;
+4. Compute integrity hashes for exported files;
+5. Log every access/transfer;
+6. Restrict view and export permissions;
+7. Document redactions or transformations performed;
+8. Apply retention/legal hold per policy.
 
-Không chỉnh sửa trực tiếp bản evidence gốc để làm sạch PII. Tạo bản làm việc đã redaction và giữ liên kết tới artifact gốc trong kho được kiểm soát.
+Do not edit original evidence directly to scrub PII. Create a redacted working copy and maintain a link to the original artifact in a controlled repository.
 
-## 10. Đánh giá blast radius
+## 10. Blast Radius Assessment
 
-Blast radius là phạm vi account, credential, application, tenant, resource và dữ liệu có thể bị ảnh hưởng.
+Blast radius is the scope of accounts, credentials, applications, tenants, resources, and data that may be affected.
 
-### Câu hỏi
+### Questions
 
-- Credential bị compromise thuộc user, service, admin hay issuer?
-- Credential có được dùng chung giữa nhiều app/environment không?
-- Token có audience/scope nào?
-- Session hoặc token family nào được tạo từ login đó?
-- Có refresh token hoặc credential phụ nào được phát hành?
-- Account có thể thay email, MFA, recovery hoặc liên kết danh tính không?
-- Có sensitive action sau authentication không?
-- Có client/tenant khác dùng chung signing key hoặc trust configuration?
-- Có backup/replica/log chứa credential bị lộ?
+- Does the compromised credential belong to a user, service, admin, or issuer?
+- Is the credential shared across multiple apps/environments?
+- What audience/scope do the tokens have?
+- Which sessions or token families were created from that login?
+- Were any refresh tokens or secondary credentials issued?
+- Can the account change email, MFA, recovery, or identity links?
+- Were sensitive actions performed after authentication?
+- Do other clients/tenants share the same signing key or trust configuration?
+- Are there backups/replicas/logs containing the exposed credential?
 
-### Phân loại phạm vi
+### Scope Classification
 
-| Mức | Phạm vi | Hướng xử lý |
+| Level | Scope | Handling Direction |
 | --- | --- | --- |
-| Single principal | Một user/service identity | Revoke credential/session liên quan, kiểm tra action |
-| Client/application | Một OAuth client hoặc ứng dụng | Disable/rotate client credential, kiểm tra audience |
-| Tenant | Nhiều principal trong một tenant | Containment tenant, rà soát policy và admin |
-| Issuer/platform | Nhiều client/resource server | Incident cấp nền tảng, đánh giá key/trust |
-| Cross-organization | Federation/vendor/partner | Phối hợp bên liên quan và đánh giá trust boundary |
+| Single principal | One user/service identity | Revoke related credentials/sessions, inspect actions |
+| Client/application | One OAuth client or application | Disable/rotate client credentials, inspect audiences |
+| Tenant | Multiple principals in one tenant | Tenant containment, review policies and admins |
+| Issuer/platform | Multiple clients/resource servers | Platform-level incident, assess keys/trust |
+| Cross-organization | Federation/vendor/partner | Coordinate with stakeholders and assess trust boundaries |
 
-Không kết luận blast radius chỉ từ số alert. Một signing key có thể ảnh hưởng rất rộng dù chỉ có một event; một đợt brute force có thể tạo hàng nghìn failure nhưng chưa có account nào bị chiếm.
+Do not conclude blast radius solely from alert counts. A single signing key can have massive impact even from a single event; a brute-force burst can generate thousands of failures without a single compromised account.
 
-## 11. Containment: giới hạn quyền truy cập của attacker
+## 11. Containment: Limiting Attacker Access
 
-Containment nhằm ngăn attacker tiếp tục sử dụng credential, token, session hoặc trust relationship. Chọn biện pháp dựa trên evidence và blast radius.
+Containment aims to stop the attacker from continuing to use credentials, tokens, sessions, or trust relationships. Choose measures based on evidence and blast radius.
 
-### Các biện pháp containment
+### Containment Measures
 
-- Revoke session hoặc session family;
-- Revoke refresh token và authorization grant;
-- Disable hoặc rotate password/API key/client secret;
-- Revoke certificate hoặc workload credential;
-- Force reauthentication hoặc step-up cho nhóm principal bị ảnh hưởng;
-- Tạm dừng password reset, MFA enrollment hoặc account linking nếu flow bị lạm dụng;
-- Disable OAuth client hoặc federation connection bị compromise;
-- Block source/campaign ở gateway/WAF khi evidence đủ;
-- Giới hạn scope, audience hoặc sensitive operation;
-- Tạm dừng token issuance nếu signing trust không còn an toàn.
+- Revoke sessions or session families;
+- Revoke refresh tokens and authorization grants;
+- Disable or rotate passwords/API keys/client secrets;
+- Revoke certificates or workload credentials;
+- Force reauthentication or step-up for affected principals;
+- Temporarily pause password reset, MFA enrollment, or account linking if the flow is being abused;
+- Disable a compromised OAuth client or federation connection;
+- Block sources/campaigns at the gateway/WAF when evidence is sufficient;
+- Restrict scopes, audiences, or sensitive operations;
+- Pause token issuance if signing trust is no longer safe.
 
-### Chọn phạm vi nhỏ nhất có hiệu quả
+### Choose the Smallest Effective Scope
 
-Nếu một account bị compromise, revoke session và credential của account đó có thể đủ. Nếu signing key bị compromise, chỉ khóa một user là không đủ; cần xử lý toàn bộ token có thể được ký bởi key đó và mọi verifier tin issuer.
+If one account is compromised, revoking that account's sessions and credentials may suffice. If a signing key is compromised, locking one user is not enough; all tokens that could be signed by that key and every verifier trusting the issuer must be addressed.
 
-### Containment có thể gây tác động
+### Disruptive Containment
 
-Revoke session hàng loạt, disable IdP hoặc rotate signing key có thể làm nhiều người dùng mất quyền truy cập. Trước khi thực hiện, IC cần biết:
+Mass session revocation, disabling an IdP, or rotating a signing key can lock out many legitimate users. Before executing, the IC must know:
 
-- Phạm vi người dùng/service bị ảnh hưởng;
-- Có thể rollback an toàn không;
-- Credential cũ có còn an toàn không;
-- Các verifier có nhận được revoke/key update không;
-- Có break-glass path được phê duyệt không;
-- Có cần thông báo khách hàng hoặc owner ứng dụng không.
+- The scope of affected users/services;
+- Whether safe rollback is possible;
+- Whether old credentials are still safe;
+- Whether verifiers will receive the revocation/key update;
+- Whether an approved break-glass path exists;
+- Whether customers or application owners must be notified.
 
-Nếu credential đã bị compromise, không rollback về credential đó chỉ để giảm downtime.
+If a credential has been compromised, do not roll back to that credential merely to reduce downtime.
 
-## 12. Eradication: loại bỏ nguyên nhân và persistence
+## 12. Eradication: Removing Root Causes and Persistence
 
-Sau containment, cần loại bỏ nguyên nhân để attacker không thể quay lại bằng credential hoặc đường truy cập khác.
+After containment, root causes must be eliminated so the attacker cannot return via another credential or access path.
 
-### Kiểm tra persistence
+### Check for Persistence
 
-- Account phụ hoặc admin account mới;
-- Passkey/security key lạ;
-- MFA phone, authenticator hoặc recovery email mới;
-- OAuth client, refresh token hoặc grant mới;
-- Session chưa revoke;
-- API key, SSH key, certificate hoặc workload identity mới;
-- Redirect URI, federation trust hoặc IdP configuration bị thay;
-- Role/group/permission được thêm;
-- Email forwarding rule hoặc mailbox compromise liên quan recovery;
-- Automation secret hoặc CI/CD variable bị thay;
-- Logging/alert suppression bị tắt.
+- Secondary accounts or new admin accounts;
+- Unfamiliar passkeys/security keys;
+- New MFA phones, authenticators, or recovery emails;
+- New OAuth clients, refresh tokens, or grants;
+- Unrevoked sessions;
+- New API keys, SSH keys, certificates, or workload identities;
+- Modified redirect URIs, federation trust, or IdP configuration;
+- Added roles/groups/permissions;
+- Email forwarding rules or mailbox compromise related to recovery;
+- Modified automation secrets or CI/CD variables;
+- Disabled logging/alert suppression.
 
-### Loại bỏ
+### Removal
 
-- Xóa/revoke credential trái phép;
-- Thu hồi session, token family và grant;
-- Khôi phục policy, redirect URI, trust configuration;
-- Xoay secret bị lộ và cập nhật consumer;
-- Re-enroll factor bằng quy trình xác minh mạnh;
-- Patch root cause như XSS, phishing flow, secret exposure hoặc access policy yếu;
-- Kiểm tra mọi replica/cache đã nhận trạng thái mới;
-- Xác minh không còn token/credential cũ được chấp nhận.
+- Delete/revoke unauthorized credentials;
+- Revoke sessions, token families, and grants;
+- Restore policies, redirect URIs, and trust configurations;
+- Rotate exposed secrets and update consumers;
+- Re-enroll factors via a strong verification process;
+- Patch root causes such as XSS, phishing flows, secret exposure, or weak access policies;
+- Verify all replicas/caches have received the new state;
+- Verify old tokens/credentials are no longer accepted.
 
-Không chỉ xóa artifact nhìn thấy đầu tiên. Tìm nguyên nhân ban đầu và mọi credential có thể bị lộ cùng thời điểm.
+Do not remove only the first artifact seen. Find the initial cause and all credentials that may have been exposed at the same time.
 
-## 13. Recovery: khôi phục dịch vụ và danh tính đáng tin
+## 13. Recovery: Restoring Trusted Services and Identities
 
-Recovery không đơn thuần là bật lại endpoint. Hệ thống phải trở lại trạng thái có thể xác minh danh tính và quyền với trust material đã được kiểm tra.
+Recovery is not simply turning endpoints back on. The system must return to a state where identities and permissions can be verified with vetted trust material.
 
-### Recovery checklist
+### Recovery Checklist
 
-1. Root cause đã được xử lý hoặc đã có biện pháp giảm thiểu được phê duyệt;
-2. Credential/secret/key bị compromise đã được revoke/rotate;
-3. Issuer, audience, signing algorithm và JWKS được xác minh;
-4. Session/token/recovery state được đồng bộ;
-5. Resource server và client đã nhận cấu hình mới;
-6. MFA/passkey/recovery factor của principal bị ảnh hưởng đã được xác minh;
-7. Synthetic login/token/validation transaction thành công;
-8. Security control và alert pipeline hoạt động;
-9. Traffic được mở lại theo từng giai đoạn;
-10. Theo dõi recurrence và rollback trigger.
+1. Root cause is addressed or an approved mitigation is in place;
+2. Compromised credentials/secrets/keys have been revoked/rotated;
+3. Issuer, audience, signing algorithm, and JWKS are verified;
+4. Session/token/recovery state is synchronized;
+5. Resource servers and clients have received the new configuration;
+6. MFA/passkeys/recovery factors of affected principals are verified;
+7. Synthetic login/token/validation transactions succeed;
+8. Security controls and alert pipelines are operational;
+9. Traffic is reopened in phases;
+10. Monitor for recurrence and rollback triggers.
 
-### Phục hồi theo giai đoạn
+### Phased Recovery
 
-- Canary một client/tenant hoặc một nhóm user;
-- Xác minh login và token issuance;
-- Xác minh token validation tại resource server;
-- Xác minh revoke và session behavior;
-- Mở rộng theo batch;
-- Theo dõi failure rate, latency và security alert;
-- Chỉ kết thúc incident khi có bằng chứng ổn định.
+- Canary one client/tenant or a small user group;
+- Verify login and token issuance;
+- Verify token validation at resource servers;
+- Verify revocation and session behavior;
+- Expand in batches;
+- Monitor failure rates, latency, and security alerts;
+- Close the incident only when stability is evidenced.
 
-### Khôi phục account người dùng
+### Recovering User Accounts
 
-Khi account bị takeover:
+When an account is taken over:
 
-- Xác minh người yêu cầu bằng recovery policy độc lập;
-- Revoke session/token và factor attacker đã thêm;
-- Đặt lại credential qua kênh tin cậy;
-- Re-enroll MFA/passkey nếu cần;
-- Kiểm tra email/phone/recovery channel;
-- Thông báo hoạt động quan trọng và cung cấp hướng dẫn bảo vệ account;
-- Rà soát action/data access trong khoảng thời gian compromise.
+- Verify the requester under an independent recovery policy;
+- Revoke attacker-added sessions/tokens and factors;
+- Reset credentials through a trusted channel;
+- Re-enroll MFA/passkeys if needed;
+- Check email/phone/recovery channels;
+- Notify of critical activity and provide account protection guidance;
+- Review actions/data access during the compromise window.
 
-Không gửi password tạm, OTP hoặc recovery code qua kênh không an toàn. Không dùng chính email/phone đang bị nghi compromise làm bằng chứng duy nhất.
+Do not send temporary passwords, OTPs, or recovery codes over insecure channels. Do not use the suspected compromised email/phone itself as the sole proof.
 
-## 14. Playbook: password spraying và credential stuffing
+## 14. Playbook: Password Spraying and Credential Stuffing
 
-### Dấu hiệu
+### Indicators
 
-- Failure tăng trên nhiều subject;
-- Một source/campaign thử nhiều account;
-- Failure mỗi account thấp nhưng unique subject cao;
-- Traffic phân tán nhiều IP với pattern giống nhau;
-- Một số login success xuất hiện sau chuỗi failure;
-- Account vừa đăng nhập thành công có device/session mới.
+- Failures increase across many subjects;
+- One source/campaign tries many accounts;
+- Failures per account are low, but unique subjects are high;
+- Traffic is distributed across many IPs with a similar pattern;
+- Some login successes appear after a sequence of failures;
+- Recently logged-in accounts have new devices/sessions.
 
-### Điều tra
+### Investigation
 
-1. Kiểm tra reason code để tách invalid credential khỏi dependency error;
-2. Xác định unique subject, source, client, ASN và user-agent pattern;
-3. Tìm login success sau failure;
-4. Kiểm tra MFA completion và session creation;
-5. Xác định sensitive action sau login;
-6. So sánh với baseline, maintenance và provider health.
-
-### Containment
-
-- Rate limit theo account, source, client và campaign;
-- Chặn nguồn có confidence cao theo thời gian giới hạn;
-- Buộc step-up với account có risk;
-- Revoke session của account đã xác nhận bị takeover;
-- Reset credential hoặc force password change theo policy;
-- Không khóa hàng loạt account chỉ vì cùng IP/NAT;
-- Bảo vệ recovery endpoint để attacker không chuyển sang abuse reset flow.
-
-### Recovery và follow-up
-
-- Theo dõi success sau containment;
-- Kiểm tra password reuse và breach exposure;
-- Rà soát rate-limit thresholds và bot controls;
-- Cải thiện telemetry cho distributed source/campaign;
-- Thông báo người dùng bị ảnh hưởng theo policy.
-
-## 15. Playbook: account takeover và MFA fatigue
-
-### Dấu hiệu
-
-- Login success từ source/device bất thường;
-- Nhiều MFA challenge bị deny/timeout rồi một challenge được approve;
-- Factor, email hoặc phone vừa bị thay;
-- Recovery flow hoàn tất ngay trước login;
-- Session mới thực hiện thao tác nhạy cảm;
-- User báo không tự thực hiện login hoặc approve.
-
-### Điều tra
-
-- Xác định login transaction, method và assurance;
-- Kiểm tra challenge ID và thời điểm approve;
-- Xác định thiết bị/source gửi challenge;
-- Kiểm tra factor enrollment/recovery changes;
-- Liệt kê session, refresh token và token family;
-- Rà soát action, data access và account linking sau login;
-- Kiểm tra mailbox/device compromise có thể hỗ trợ attacker.
+1. Check reason codes to separate invalid credentials from dependency errors;
+2. Identify unique subjects, sources, clients, ASNs, and user-agent patterns;
+3. Find login successes following failures;
+4. Check MFA completion and session creation;
+5. Identify sensitive actions after login;
+6. Compare against baseline, maintenance, and provider health.
 
 ### Containment
 
-- Revoke tất cả session/token liên quan;
-- Tạm dừng factor/recovery change mới nếu đang bị abuse;
-- Buộc reauthentication qua factor tin cậy;
-- Xóa factor lạ sau khi xác minh chủ tài khoản;
-- Giới hạn sensitive action và yêu cầu step-up;
-- Cảnh báo người dùng qua kênh độc lập;
-- Escalate nếu account có quyền admin hoặc truy cập dữ liệu nhạy cảm.
+- Rate limit by account, source, client, and campaign;
+- Block high-confidence sources for a limited duration;
+- Force step-up on at-risk accounts;
+- Revoke sessions for confirmed takeover accounts;
+- Reset credentials or force password changes per policy;
+- Do not bulk-lock accounts merely for sharing an IP/NAT;
+- Protect recovery endpoints so attackers do not pivot to abusing the reset flow.
+
+### Recovery and Follow-Up
+
+- Monitor successes after containment;
+- Check password reuse and breach exposure;
+- Review rate-limit thresholds and bot controls;
+- Improve telemetry for distributed sources/campaigns;
+- Notify affected users per policy.
+
+## 15. Playbook: Account Takeover and MFA Fatigue
+
+### Indicators
+
+- Login success from an unusual source/device;
+- Multiple MFA challenges denied/timed out, followed by an approved challenge;
+- Factor, email, or phone recently changed;
+- Recovery flow completed right before login;
+- New session performs sensitive operations;
+- User reports they did not initiate the login or approval.
+
+### Investigation
+
+- Identify the login transaction, method, and assurance;
+- Check the challenge ID and approval timestamp;
+- Identify the device/source sending the challenge;
+- Check factor enrollment/recovery changes;
+- List sessions, refresh tokens, and token families;
+- Review actions, data access, and account linking after login;
+- Check mailbox/device compromise that may assist the attacker.
+
+### Containment
+
+- Revoke all related sessions/tokens;
+- Pause new factor/recovery changes if being abused;
+- Force reauthentication via a trusted factor;
+- Remove unfamiliar factors after verifying the account owner;
+- Restrict sensitive actions and require step-up;
+- Alert the user via an independent channel;
+- Escalate if the account has admin privileges or sensitive data access.
 
 ### Recovery
 
-- Xác minh account owner bằng quy trình độc lập;
-- Re-enroll passkey/MFA;
-- Kiểm tra recovery email/phone và thiết bị tin cậy;
-- Rotate password/credential khi có nguy cơ lộ;
-- Revoke session cũ và refresh token family;
-- Theo dõi account sau khôi phục.
+- Verify the account owner via an independent procedure;
+- Re-enroll passkeys/MFA;
+- Check recovery email/phone and trusted devices;
+- Rotate passwords/credentials when exposure is possible;
+- Revoke old sessions and refresh token families;
+- Monitor the account after recovery.
 
-Không yêu cầu người dùng approve thêm push để chứng minh danh tính trong lúc nghi MFA fatigue. Dùng quy trình xác minh thay thế đã được phê duyệt.
+Do not ask users to approve additional push notifications to prove their identity during suspected MFA fatigue. Use an approved alternative verification procedure.
 
-## 16. Playbook: token, session và signing-key compromise
+## 16. Playbook: Token, Session, and Signing-Key Compromise
 
-### Token/session theft
+### Token/Session Theft
 
-**Dấu hiệu:** token được dùng từ context bất thường, refresh token reuse, session tiếp tục hoạt động sau revoke hoặc sensitive action không phù hợp.
+**Indicators:** tokens used from unusual contexts, refresh token reuse, sessions remaining active after revocation, or inappropriate sensitive actions.
 
-**Hành động:**
+**Actions:**
 
-1. Xác định token type, issuer, audience, scope, subject và token family reference;
-2. Xác định resource server đã chấp nhận token nào;
-3. Revoke refresh token family, session và grant liên quan;
-4. Nếu access token JWT không thể revoke tức thời, dùng denylist/version hoặc giới hạn resource theo policy;
-5. Rotate credential nguồn nếu token bị lấy từ client secret/password;
-6. Kiểm tra endpoint/log/storage có thể làm lộ token;
-7. Xác minh token cũ bị từ chối hoặc hết hạn theo SLA.
+1. Identify token type, issuer, audience, scope, subject, and token family reference;
+2. Identify which resource servers accepted the token;
+3. Revoke related refresh token families, sessions, and grants;
+4. If JWT access tokens cannot be revoked immediately, use a denylist/version or restrict resources per policy;
+5. Rotate source credentials if the token was obtained from a client secret/password;
+6. Inspect endpoints/logs/storage that may have leaked the token;
+7. Verify old tokens are rejected or expire within SLA.
 
-### Signing-key compromise
+### Signing-Key Compromise
 
-Signing key compromise là sự cố trust cấp cao vì attacker có thể tạo token/assertion giả được verifier tin cậy.
+A signing-key compromise is a high-tier trust incident because the attacker can mint forged tokens/assertions trusted by verifiers.
 
-**Hành động khẩn cấp:**
+**Emergency Actions:**
 
-1. Kích hoạt Critical incident và xác định key ID, algorithm, issuer, verifier và token population;
-2. Dừng signing bằng key bị compromise;
-3. Tạo key pair mới trong KMS/HSM theo quy trình kiểm soát;
-4. Publish public key mới và cập nhật issuer/verifier;
-5. Block key cũ theo khả năng của verifier; không chỉ chờ token hết hạn nếu attacker có thể tiếp tục ký;
-6. Force refresh JWKS/trust cache và kiểm tra node/region còn stale;
-7. Revoke session/token có thể bị ảnh hưởng;
-8. Điều tra quyền truy cập KMS/HSM và nguồn export/key operation;
-9. Tìm token/assertion bất thường được phát hành trong thời gian compromise;
-10. Xác minh mọi verifier từ chối token mới ký bằng key cũ.
+1. Declare a Critical incident and identify the key ID, algorithm, issuer, verifiers, and token population;
+2. Stop signing with the compromised key;
+3. Generate a new key pair in KMS/HSM under controlled procedures;
+4. Publish the new public key and update issuers/verifiers;
+5. Block the old key to the extent supported by verifiers; do not merely wait for tokens to expire if the attacker can keep signing;
+6. Force refresh JWKS/trust caches and check for stale nodes/regions;
+7. Revoke potentially affected sessions/tokens;
+8. Investigate KMS/HSM access permissions and export/key operation sources;
+9. Search for anomalous tokens/assertions issued during the compromise window;
+10. Verify all verifiers reject new tokens signed with the old key.
 
-### Lưu ý
+### Notes
 
-- Public key cũ có thể cần giữ để verify token hợp lệ trong rotation bình thường; khi private key bị compromise, quyết định giữ/bỏ key phải theo incident policy.
-- Không export private key sang file hoặc kênh chat để xử lý khẩn cấp.
-- Không chỉ đổi key ở issuer; verifier, gateway, cache và regional replica đều phải cập nhật.
-- Theo dõi token được ký bằng key mới và sự kiện unknown kid sau rotation.
+- The old public key may need to be retained to verify valid tokens during normal rotation; when a private key is compromised, the decision to keep/drop the key must follow incident policy.
+- Do not export a private key to a file or chat channel for emergency handling.
+- Do not change the key only on the issuer; verifiers, gateways, caches, and regional replicas must all be updated.
+- Monitor tokens signed with the new key and unknown `kid` events after rotation.
 
-## 17. Playbook: OAuth client, federation và service credential compromise
+## 17. Playbook: OAuth Client, Federation, and Service Credential Compromise
 
-### OAuth client secret/API key
+### OAuth Client Secret / API Key
 
-- Xác định client ID, owner, audience, scope và consumer;
-- Kiểm tra credential đã lộ ở source, CI, log hoặc secret manager;
-- Tạo credential mới hoặc client registration thay thế;
-- Rollout tới mọi consumer;
-- Revoke secret cũ và kiểm tra provider từ chối;
-- Revoke grant/token/session liên quan nếu cần;
-- Giảm scope và tách credential theo environment.
+- Identify the client ID, owner, audience, scope, and consumers;
+- Check where the credential was exposed: source, CI, logs, or secret manager;
+- Create a new credential or replacement client registration;
+- Roll out to all consumers;
+- Revoke the old secret and verify the provider rejects it;
+- Revoke related grants/tokens/sessions if necessary;
+- Reduce scope and separate credentials by environment.
 
-### Federation trust compromise
+### Federation Trust Compromise
 
-- Xác định issuer, SP/client, metadata version và signing certificate;
-- Kiểm tra redirect URI, audience, recipient, state, nonce và assertion ID;
-- Disable trust relationship bị compromise nếu cần;
-- Thay signing certificate/key theo quy trình;
-- Xác minh metadata và trust bundle tại mọi consumer;
-- Kiểm tra account linking và provisioning phát sinh trong thời gian incident.
+- Identify the issuer, SP/client, metadata version, and signing certificate;
+- Check redirect URIs, audience, recipient, state, nonce, and assertion IDs;
+- Disable the compromised trust relationship if necessary;
+- Replace signing certificates/keys per procedure;
+- Verify metadata and trust bundles at all consumers;
+- Inspect account linking and provisioning occurring during the incident window.
 
-### Workload/service identity
+### Workload / Service Identity
 
-- Xác định workload, namespace, node, service account và trust policy;
-- Kiểm tra credential type: API key, client secret, mTLS certificate, workload token;
-- Revoke/rotate credential và cập nhật consumer;
-- Tạm dừng workload hoặc giới hạn network khi cần;
-- Kiểm tra secret manager read, KMS signing và service-to-service access;
-- Tìm lateral movement sang service khác;
-- Xác minh credential cũ không còn được chấp nhận.
+- Identify the workload, namespace, node, service account, and trust policy;
+- Check credential type: API key, client secret, mTLS certificate, workload token;
+- Revoke/rotate credentials and update consumers;
+- Pause the workload or restrict network access when necessary;
+- Check secret manager reads, KMS signing, and service-to-service access;
+- Search for lateral movement to other services;
+- Verify old credentials are no longer accepted.
 
-## 18. Playbook: identity provider outage hoặc cấu hình sai
+## 18. Playbook: Identity Provider Outage or Misconfiguration
 
-Không phải outage nào cũng là security incident, nhưng cần đánh giá liệu lỗi có làm suy yếu quyết định xác thực.
+Not every outage is a security incident, but you must evaluate whether the failure weakens authentication decisions.
 
-### Dấu hiệu outage
+### Outage Indicators
 
-- Token endpoint timeout hoặc 5xx tăng;
-- JWKS/discovery không truy cập được;
-- MFA provider chậm hoặc không gửi challenge;
+- Token endpoint timeouts or rising 5xx errors;
+- JWKS/discovery unreachable;
+- MFA provider slow or failing to send challenges;
 - Session store/database unavailable;
-- KMS/HSM signing failure;
-- Clock drift hoặc TLS/DNS lỗi;
-- Nhiều client/region cùng bị ảnh hưởng sau deployment.
+- KMS/HSM signing failures;
+- Clock drift or TLS/DNS errors;
+- Multiple clients/regions affected simultaneously after a deployment.
 
-### Phân biệt với compromise
+### Distinguishing from Compromise
 
-- Kiểm tra deployment/configuration gần nhất;
-- Đối chiếu provider health và network telemetry;
-- Xác định token/signature/issuer có bị chấp nhận sai không;
-- Kiểm tra admin change và signing operation bất thường;
-- Tìm login/token success từ principal không mong đợi;
-- Xem có trust policy bị nới lỏng hoặc fail-open ngoài dự kiến không.
+- Check recent deployments/configuration changes;
+- Correlate provider health and network telemetry;
+- Determine whether tokens/signatures/issuers are being accepted improperly;
+- Check for unusual admin changes and signing operations;
+- Search for login/token successes from unexpected principals;
+- Check whether any trust policy was relaxed or unexpectedly failed open.
 
-### Ứng phó
+### Response
 
-- Kích hoạt service incident hoặc mixed incident theo evidence;
-- Áp dụng degraded mode đã phê duyệt;
-- Local JWT validation chỉ tiếp tục nếu key cache còn tin cậy và token hợp lệ;
-- Opaque token introspection cache miss không được coi là active;
-- Không bỏ qua signature, issuer, audience hoặc MFA policy;
-- Giới hạn retry storm và load shedding;
-- Phục hồi dependency theo thứ tự;
-- Sau phục hồi, kiểm tra token/session được chấp nhận trong outage window.
+- Activate a service incident or mixed incident based on evidence;
+- Apply approved degraded mode;
+- Local JWT validation continues only if the key cache is still trusted and tokens are valid;
+- An opaque token introspection cache miss must not be treated as active;
+- Do not bypass signature, issuer, audience, or MFA policies;
+- Limit retry storms and apply load shedding;
+- Recover dependencies in order;
+- After recovery, inspect tokens/sessions accepted during the outage window.
 
-## 19. Giao tiếp, thông báo và phối hợp bên ngoài
+## 19. Communication, Notification, and External Coordination
 
-Incident authentication có thể ảnh hưởng quyền truy cập, dữ liệu cá nhân và hoạt động kinh doanh. Thông báo phải chính xác, có kiểm soát và không tiết lộ thông tin giúp attacker.
+Authentication incidents can affect access, personal data, and business operations. Communications must be accurate, controlled, and avoid disclosing information that helps the attacker.
 
-### Đối tượng
+### Audiences
 
-- Người dùng bị ảnh hưởng;
-- Application/service owner;
+- Affected users;
+- Application/service owners;
 - IAM/security/platform teams;
 - Customer support;
-- Ban lãnh đạo và incident management;
+- Leadership and incident management;
 - Legal/privacy/compliance;
-- Identity provider, cloud provider hoặc vendor liên quan;
-- Cơ quan/đối tác theo nghĩa vụ áp dụng.
+- Relevant identity providers, cloud providers, or vendors;
+- Authorities/partners under applicable obligations.
 
-### Nội dung thông báo
+### Notification Content
 
-- Điều gì đã biết và chưa biết;
-- Phạm vi ảnh hưởng đã xác nhận;
-- Thời điểm và trạng thái hiện tại;
-- Hành động người dùng cần thực hiện;
-- Kênh hỗ trợ chính thức;
-- Thời điểm cập nhật tiếp theo;
-- Hướng dẫn không chia sẻ password, OTP hoặc recovery code.
+- What is known and unknown;
+- Confirmed scope of impact;
+- Timing and current status;
+- Actions users need to take;
+- Official support channels;
+- Time of the next update;
+- Guidance not to share passwords, OTPs, or recovery codes.
 
-Không công bố IP, detection threshold, cách thức containment chi tiết hoặc evidence nhạy cảm ra kênh công khai. Mọi thông báo ra ngoài cần người có thẩm quyền phê duyệt.
+Do not publish IPs, detection thresholds, detailed containment methods, or sensitive evidence on public channels. All external communications require authorized approval.
 
-### Phối hợp vendor
+### Vendor Coordination
 
-Khi incident liên quan IdP/MFA/cloud vendor:
+When an incident involves an IdP/MFA/cloud vendor:
 
-- Dùng escalation contact đã chuẩn bị;
-- Cung cấp timestamp, request ID, tenant/client reference và symptom đã redaction;
-- Không gửi raw token, password hoặc private key;
-- Yêu cầu xác nhận phạm vi và timeline từ vendor;
-- Ghi lại response và quyết định phụ thuộc vendor.
+- Use prepared escalation contacts;
+- Provide redacted timestamps, request IDs, tenant/client references, and symptoms;
+- Do not send raw tokens, passwords, or private keys;
+- Request scope and timeline confirmation from the vendor;
+- Record vendor responses and vendor-dependent decisions.
 
-## 20. Kết thúc incident và post-incident review
+## 20. Incident Closure and Post-Incident Review
 
-Không đóng incident chỉ vì alert đã im lặng. Cần có evidence rằng attacker không còn truy cập và hệ thống đã trở lại trạng thái tin cậy.
+Do not close an incident simply because alerts have gone quiet. Evidence is required that the attacker no longer has access and the system has returned to a trusted state.
 
-### Tiêu chí đóng
+### Closure Criteria
 
-- Containment hoàn tất và được xác minh;
-- Credential/token/session/trust bị compromise đã được revoke hoặc thay thế;
-- Persistence đã được kiểm tra;
-- Recovery hoàn tất và service health ổn định;
-- Monitoring/alert pipeline hoạt động;
-- Các owner xác nhận ứng dụng phụ thuộc hoạt động;
-- Residual risk và exception được ghi nhận;
-- Communications và nghĩa vụ thông báo được xử lý;
-- Action item có owner và deadline.
+- Containment is complete and verified;
+- Compromised credentials/tokens/sessions/trust have been revoked or replaced;
+- Persistence has been checked;
+- Recovery is complete and service health is stable;
+- Monitoring/alert pipelines are operational;
+- Owners confirm dependent applications work;
+- Residual risks and exceptions are documented;
+- Communications and notification obligations are handled;
+- Action items have owners and deadlines.
 
-### Post-incident review
+### Post-Incident Review
 
-Đánh giá:
+Evaluate:
 
-- Root cause và contributing factors;
-- Detection nào phát hiện đầu tiên, detection nào bị thiếu;
-- Thời gian từ compromise tới detection/containment/recovery;
-- Evidence nào không có hoặc đến muộn;
-- Containment có quá rộng hoặc quá hẹp không;
-- Degraded mode có tạo rủi ro không;
-- Communication có chính xác và kịp thời không;
-- Credential lifecycle, access control hoặc policy nào cần thay;
-- Test/runbook nào cần bổ sung.
+- Root cause and contributing factors;
+- Which detection triggered first and which detections were missing;
+- Time from compromise to detection/containment/recovery;
+- Which evidence was missing or arrived late;
+- Whether containment was too broad or too narrow;
+- Whether degraded mode introduced risk;
+- Whether communication was accurate and timely;
+- Which credential lifecycles, access controls, or policies need changes;
+- Which tests/runbooks need to be added.
 
-### Action item tốt
+### Good Action Items
 
-Mỗi action item cần:
+Each action item needs:
 
-- Mô tả thay đổi cụ thể;
+- Description of the specific change;
 - Owner;
 - Priority;
 - Deadline;
-- Dependency;
-- Cách xác minh hoàn thành;
-- Liên kết tới incident/evidence;
-- Trạng thái theo dõi.
+- Dependencies;
+- How completion is verified;
+- Link to incident/evidence;
+- Tracking status.
 
-Tránh kết luận chung như “tăng cường bảo mật”. Hãy nêu kiểm soát cụ thể, ví dụ “bật refresh token reuse detection cho tất cả confidential clients và cảnh báo trong vòng một phút”.
+Avoid vague conclusions such as “improve security.” State concrete controls, e.g., “enable refresh token reuse detection for all confidential clients and alert within one minute.”
 
-## 21. Mẫu incident record
+## 21. Sample Incident Record
 
-Mẫu sau là khung tham khảo để ghi nhận incident. Chỉ lưu reference và evidence đã được phép; không điền password, token hoặc secret.
+The following template is a reference framework for documenting an incident. Store only approved references and evidence; do not enter passwords, tokens, or secrets.
 
 `````````yaml
 incident:
@@ -755,87 +755,87 @@ recovery:
   monitoring_window: 24h
 `````````
 
-Ví dụ là dữ liệu giả lập. Trong hệ thống thật, incident record cần access control, audit, retention và liên kết evidence được bảo vệ.
+This example uses simulated data. In a real system, the incident record requires access control, auditing, retention, and protected evidence links.
 
-## 22. Bộ kiểm thử và diễn tập chấp nhận
+## 22. Acceptance Test Suite and Exercises
 
-| Trường hợp | Cách diễn tập | Kết quả kỳ vọng |
+| Case | Exercise Method | Expected Result |
 | --- | --- | --- |
-| Alert intake | Phát một authentication alert test | Tạo incident record với ID và owner |
-| Severity triage | Cung cấp evidence ở nhiều mức impact | Severity/confidence được phân loại riêng |
-| Role assignment | Kích hoạt incident High | Có IC, security lead, technical owner và scribe |
-| Evidence collection | Thu thập event từ IdP/gateway/session store | Có nguồn, timestamp, request ID và access control |
-| Secret redaction | Gửi test token/password marker vào log path | Không xuất hiện trong ticket, chat hoặc alert |
-| Timeline | Gửi event từ nhiều service có clock offset | Timeline ghi UTC, event time và ingest time |
-| Chain of custody | Export evidence file | Có hash, collector, timestamp và access log |
-| Blast radius | Mô phỏng một user compromise | Chỉ principal/resource liên quan được xác định |
-| Password spraying | Phát event trên nhiều subject | Phát hiện campaign và không khóa nhầm toàn tenant |
-| Credential stuffing | Mô phỏng login success sau chuỗi failure | Kiểm tra session và action tiếp theo |
-| MFA fatigue | Nhiều deny/timeout rồi approve | Alert và playbook yêu cầu xác minh factor |
-| Passkey enrollment abuse | Thêm credential lạ sau login risk | Phát hiện enrollment và hỗ trợ revoke |
-| Account takeover | Login lạ rồi thay recovery factor | Revoke session/token và xác minh owner |
-| Refresh token reuse | Dùng token family đã rotate | Revoke family theo policy và audit |
-| Session theft | Dùng session từ context bất thường | Session bị giới hạn/revoke sau triage |
-| Signing key compromise | Mô phỏng key bị đánh dấu compromised | Dừng signing, rotate key, cập nhật verifier |
-| JWKS stale cache | Giữ verifier dùng key set cũ | Xác định node stale và xác minh key bị block |
-| OAuth client secret leak | Đánh dấu secret test bị lộ | Rotate client credential và kiểm tra consumer |
-| Service API key leak | Dùng key đã revoke | Provider/verifier từ chối credential cũ |
-| mTLS certificate revoke | Dùng certificate đã revoke | Handshake/identity bị từ chối theo policy |
-| Federation trust change | Thay metadata/redirect URI ngoài change | Alert và kiểm tra issuer/client trust |
-| Recovery abuse | Dùng recovery token đã consume | Từ chối replay, không thay credential |
-| IdP outage | Chặn token endpoint | Degraded mode đúng policy, không fail-open |
-| MFA provider outage | Làm provider timeout diện rộng | Service incident được phân biệt với MFA abuse |
-| Session store outage | Làm store unavailable | Không tạo session giả hoặc bỏ qua kiểm tra |
-| Break-glass | Dùng emergency account trong exercise | Có approval, MFA, audit và revoke/rotation sau dùng |
-| Containment scope | Revoke một subject trong tenant lớn | Không làm gián đoạn principal ngoài phạm vi |
-| Containment rollback | Thử khôi phục sau false positive | Có rollback được phê duyệt và audit |
-| Eradication | Tìm factor/client/session phụ | Persistence được phát hiện và xử lý |
-| Recovery canary | Khôi phục một client/tenant | Login, token, validation và revoke đều đúng |
-| Recovery monitoring | Theo dõi sau phục hồi | Không tái xuất hiện dấu hiệu compromise |
-| Communications | Soạn thông báo mô phỏng | Nội dung chính xác, được phê duyệt, không lộ secret |
-| Vendor escalation | Gửi evidence đã redaction | Vendor nhận đủ context mà không có credential thô |
-| Post-incident review | Kết thúc tabletop | Có root cause, owner và action item đo được |
-| RTO/RPO | Diễn tập failover/restore | Đạt mục tiêu và kiểm tra state revoke/one-time |
-| Alert pipeline loss | Dừng collector trong exercise | Telemetry gap được phát hiện |
-| Incident record | Hoàn tất mẫu record | Có timeline, evidence, decision và recovery state |
+| Alert intake | Fire a test authentication alert | Creates incident record with ID and owner |
+| Severity triage | Provide evidence at multiple impact levels | Severity/confidence are classified separately |
+| Role assignment | Trigger a High incident | Has IC, security lead, technical owner, and scribe |
+| Evidence collection | Collect events from IdP/gateway/session store | Has source, timestamp, request ID, and access control |
+| Secret redaction | Send test token/password markers into log paths | Does not appear in tickets, chat, or alerts |
+| Timeline | Send events from multiple services with clock offset | Timeline records UTC, event time, and ingest time |
+| Chain of custody | Export an evidence file | Has hash, collector, timestamp, and access log |
+| Blast radius | Simulate a single user compromise | Only related principals/resources are identified |
+| Password spraying | Emit events across many subjects | Detects campaign without accidentally locking entire tenant |
+| Credential stuffing | Simulate login success after failure sequence | Inspects session and subsequent actions |
+| MFA fatigue | Multiple denies/timeouts then approve | Alert and playbook require factor verification |
+| Passkey enrollment abuse | Add unfamiliar credential after risky login | Detects enrollment and supports revocation |
+| Account takeover | Unusual login then recovery factor change | Revokes sessions/tokens and verifies owner |
+| Refresh token reuse | Use an already-rotated token family | Revokes family per policy and audits |
+| Session theft | Use session from unusual context | Session is restricted/revoked after triage |
+| Signing key compromise | Simulate key marked compromised | Stops signing, rotates key, updates verifiers |
+| JWKS stale cache | Keep a verifier using an old key set | Identifies stale node and verifies old key blocked |
+| OAuth client secret leak | Mark a test secret exposed | Rotates client credential and checks consumers |
+| Service API key leak | Use a revoked key | Provider/verifier rejects old credential |
+| mTLS certificate revoke | Use a revoked certificate | Handshake/identity rejected per policy |
+| Federation trust change | Modify metadata/redirect URI outside change | Alerts and checks issuer/client trust |
+| Recovery abuse | Use a consumed recovery token | Rejects replay, does not change credential |
+| IdP outage | Block token endpoint | Policy-compliant degraded mode, no fail-open |
+| MFA provider outage | Cause widespread provider timeouts | Service incident distinguished from MFA abuse |
+| Session store outage | Make store unavailable | Does not forge sessions or skip checks |
+| Break-glass | Use emergency account in exercise | Has approval, MFA, audit, and post-use revoke/rotation |
+| Containment scope | Revoke one subject in a large tenant | Does not disrupt out-of-scope principals |
+| Containment rollback | Test recovery after false positive | Has approved rollback and audit |
+| Eradication | Search for secondary factors/clients/sessions | Persistence is detected and removed |
+| Recovery canary | Recover one client/tenant | Login, token, validation, and revocation all work |
+| Recovery monitoring | Monitor after recovery | No reappearance of compromise indicators |
+| Communications | Draft simulated notification | Accurate content, approved, no secret leakage |
+| Vendor escalation | Send redacted evidence | Vendor receives enough context without raw credentials |
+| Post-incident review | Conclude tabletop | Has root cause, owners, and measurable action items |
+| RTO/RPO | Drill failover/restore | Meets targets and verifies revoked/one-time state |
+| Alert pipeline loss | Stop collector during exercise | Telemetry gap is detected |
+| Incident record | Complete record template | Has timeline, evidence, decisions, and recovery state |
 
-Diễn tập cần có cả tình huống benign, attack và outage. Mục tiêu không phải chỉ chứng minh người trực biết chạy lệnh, mà còn xác nhận containment không làm mất evidence, không hạ tiêu chuẩn xác thực và không gây ảnh hưởng ngoài phạm vi.
+Exercises should include benign, attack, and outage scenarios. The goal is not only to prove responders know how to run commands, but also to confirm containment does not destroy evidence, lower authentication standards, or cause out-of-scope impact.
 
-## 23. Checklist ứng phó Authentication incident
+## 23. Authentication Incident Response Checklist
 
-- **Detection:** Alert hoặc báo cáo có nguồn, timestamp, event ID và owner?
-- **Classification:** Security incident, service incident hay mixed incident?
-- **Severity:** Impact, confidence, scope và privilege được đánh giá?
-- **Command:** Có incident commander, technical lead, evidence owner và scribe?
-- **Evidence:** Log, request ID, session/token reference được bảo toàn và có chain of custody?
-- **Privacy:** Không thu thập hoặc chia sẻ password, OTP, token, cookie, private key?
-- **Timeline:** Event time, ingest time, clock skew và quyết định được ghi?
-- **Blast radius:** User, service, client, tenant, issuer, audience và resource được xác định?
-- **Containment:** Session/token/credential/trust bị thu hồi đúng phạm vi?
-- **Persistence:** Factor, OAuth grant, client, role, redirect URI và recovery channel lạ đã được kiểm tra?
-- **Eradication:** Root cause và credential phụ đã được loại bỏ?
-- **Recovery:** Issuer, key, JWKS, session, policy và application được xác minh?
-- **Availability:** Degraded mode, retry và failover không bỏ qua authentication?
-- **Communications:** Người dùng, owner và vendor nhận thông tin đã được phê duyệt?
-- **Monitoring:** Có theo dõi recurrence sau containment/recovery?
-- **Closure:** Residual risk, notification và action item được ghi?
-- **Learning:** Runbook, alert, test và control được cập nhật?
+- **Detection:** Does the alert or report have a source, timestamp, event ID, and owner?
+- **Classification:** Security incident, service incident, or mixed incident?
+- **Severity:** Are impact, confidence, scope, and privilege evaluated?
+- **Command:** Are incident commander, technical lead, evidence owner, and scribe assigned?
+- **Evidence:** Are logs, request IDs, and session/token references preserved with chain of custody?
+- **Privacy:** Are passwords, OTPs, tokens, cookies, and private keys excluded from collection or sharing?
+- **Timeline:** Are event time, ingest time, clock skew, and decisions recorded?
+- **Blast radius:** Are affected users, services, clients, tenants, issuers, audiences, and resources identified?
+- **Containment:** Are sessions/tokens/credentials/trust revoked within the proper scope?
+- **Persistence:** Have unfamiliar factors, OAuth grants, clients, roles, redirect URIs, and recovery channels been checked?
+- **Eradication:** Have root causes and secondary credentials been removed?
+- **Recovery:** Are issuers, keys, JWKS, sessions, policies, and applications verified?
+- **Availability:** Do degraded mode, retries, and failover avoid bypassing authentication?
+- **Communications:** Have users, owners, and vendors received approved information?
+- **Monitoring:** Is recurrence monitoring active after containment/recovery?
+- **Closure:** Are residual risks, notifications, and action items recorded?
+- **Learning:** Are runbooks, alerts, tests, and controls updated?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao authentication incident không đồng nghĩa với login failure?
-2. Khi nào cần phân loại mixed incident thay vì chỉ security hoặc service incident?
-3. Severity khác confidence như thế nào?
-4. Vì sao incident commander và evidence custodian cần trách nhiệm riêng?
-5. Những trường nào cần có trong timeline và chain of custody?
-6. Làm thế nào xác định blast radius khi signing key bị compromise?
-7. Vì sao containment không nên chỉ xóa account đầu tiên bị phát hiện?
-8. Khi nào nên revoke session/token và khi nào cần rotate signing key?
-9. Tại sao không được rollback về credential đã bị compromise?
-10. Vì sao outage của identity provider không cho phép bỏ qua signature hoặc audience validation?
-11. Những persistence path nào cần kiểm tra sau account takeover?
-12. Tiêu chí nào chứng minh incident đã đủ điều kiện đóng?
+1. Why is an authentication incident not synonymous with a login failure?
+2. When should an incident be classified as a mixed incident rather than solely a security or service incident?
+3. How does severity differ from confidence?
+4. Why should the incident commander and evidence custodian have separate responsibilities?
+5. What fields are needed in a timeline and chain of custody?
+6. How do you determine blast radius when a signing key is compromised?
+7. Why should containment not merely delete the first discovered account?
+8. When should you revoke sessions/tokens versus rotate a signing key?
+9. Why must you not roll back to a compromised credential?
+10. Why does an identity provider outage not permit skipping signature or audience validation?
+11. Which persistence paths must be checked after an account takeover?
+12. What criteria prove an incident is ready for closure?
 
-## Kết luận
+## Conclusion
 
-**Authentication incident response là quy trình khôi phục trust: xác định điều gì bị xâm phạm, giới hạn quyền của attacker, loại bỏ persistence và xác minh lại danh tính trước khi khôi phục dịch vụ.** Đội ứng phó cần phân loại đúng security incident và outage, phân công vai trò, bảo toàn evidence, dựng timeline và đánh giá blast radius theo principal, credential, token, session, issuer và resource. Containment phải revoke đúng credential/session/grant; signing-key hoặc federation compromise cần xử lý ở phạm vi trust platform. Recovery cần xác minh key, policy, session, factor và mọi verifier trước khi mở lại traffic. Incident chỉ kết thúc khi persistence đã được kiểm tra, service ổn định, người bị ảnh hưởng được hướng dẫn phù hợp và action item có owner. Diễn tập, audit và post-incident review giúp rút ngắn thời gian phát hiện/phản ứng mà vẫn giữ nguyên tiêu chuẩn xác thực và bảo vệ dữ liệu cá nhân.
+**Authentication incident response is the process of restoring trust: determining what was compromised, limiting attacker access, removing persistence, and re-verifying identities before restoring service.** Responders must properly distinguish security incidents from outages, assign roles, preserve evidence, build a timeline, and assess blast radius across principals, credentials, tokens, sessions, issuers, and resources. Containment must revoke the right credentials/sessions/grants; signing-key or federation compromise must be handled at the trust platform scope. Recovery requires verifying keys, policies, sessions, factors, and all verifiers before reopening traffic. An incident only ends once persistence is checked, services are stable, affected parties receive appropriate guidance, and action items have owners. Exercises, audits, and post-incident reviews shorten detection and response time while maintaining authentication standards and protecting personal data.

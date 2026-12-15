@@ -1,52 +1,52 @@
-# Session consistency — Duy trì trạng thái phiên xác thực nhất quán trong hệ thống phân tán
+# Session Consistency — Maintaining Consistent Authentication Session State in Distributed Systems
 
-## 1. Session consistency là gì?
+## 1. What is Session Consistency?
 
-**Session consistency** (tính nhất quán của phiên) là khả năng các thành phần trong một hệ thống phân tán cùng đưa ra quyết định tương thích về trạng thái của một phiên xác thực. Khi người dùng đăng nhập, gia hạn token, đăng xuất, đổi mật khẩu hoặc bị thu hồi quyền, mọi node có trách nhiệm xác minh phiên phải nhìn thấy trạng thái phù hợp trong giới hạn thời gian và bảo đảm mà hệ thống đã cam kết.
+**Session consistency** is the ability of components within a distributed system to make compatible decisions about the state of an authentication session. When a user logs in, renews a token, logs out, changes their password, or has permissions revoked, every node responsible for verifying sessions must observe the appropriate state within the timeframes and guarantees promised by the system.
 
-Ví dụ: người dùng đăng nhập vào ứng dụng ở vùng A. Session được lưu trong kho dùng chung và một số node cache thông tin phiên. Sau đó người dùng nhấn Logout ở vùng B. Nếu vùng A vẫn chấp nhận session từ cache cũ, người dùng tưởng đã đăng xuất nhưng phiên vẫn có thể truy cập dữ liệu. Đây là lỗi nhất quán có tác động trực tiếp tới bảo mật.
+For example, a user logs into an application in region A. The session is stored in a shared store and several nodes cache session information. Later, the user clicks Logout in region B. If region A continues accepting the session from a stale cache, the user believes they have logged out while the session can still access data. This is a consistency failure with direct security impact.
 
-Trong chương **Authentication trong distributed system** của module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, session consistency kết nối credential, mật khẩu, MFA, passkey, chứng chỉ, token, session, liên kết danh tính và khôi phục tài khoản. Người học cần mô hình hóa ranh giới tin cậy giữa gateway, identity provider, session store, cache và resource server; hiểu độ trễ lan truyền trạng thái; và thiết kế logout, revocation, refresh, failover an toàn.
+In the **Authentication in Distributed Systems** chapter of the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, session consistency connects credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity linking, and account recovery. Learners must model trust boundaries across gateways, identity providers, session stores, caches, and resource servers; understand state propagation latency; and design secure logout, revocation, refresh, and failover.
 
-**Session consistency không chỉ là đồng bộ dữ liệu cho đúng.** Nó quyết định một node có tiếp tục tin một phiên đã hết hạn, bị thu hồi hoặc không còn đạt assurance hay không. Một hệ thống có thể chấp nhận độ trễ nhất quán nhỏ cho dữ liệu hiển thị, nhưng không thể tùy tiện chấp nhận cùng độ trễ cho quyết định bảo mật quan trọng.
+**Session consistency is not merely keeping display data in sync.** It determines whether a node continues to trust a session that has expired, been revoked, or no longer meets assurance requirements. A system may tolerate slight consistency delays for display data, but cannot arbitrarily tolerate the same delays for critical security decisions.
 
-## 2. Vì sao phiên xác thực khó nhất quán trong hệ thống phân tán?
+## 2. Why Is Authentication Session State Hard to Keep Consistent in Distributed Systems?
 
-Một ứng dụng đơn giản có thể lưu session trong bộ nhớ của một process. Khi mở rộng thành nhiều instance, nhiều vùng hoặc microservices, trạng thái phiên có thể tồn tại ở nhiều nơi:
+A simple application can store sessions in the memory of a single process. When scaling to multiple instances, regions, or microservices, session state may reside in many places:
 
-- Session store trung tâm hoặc database.
-- Cache cục bộ của từng application node.
-- API gateway hoặc reverse proxy.
-- Identity provider và hệ thống federation.
-- Resource server hoặc service nội bộ.
-- Browser cookie, mobile secure storage hoặc token client.
-- Refresh token family và access token đã phát hành.
+- Central session store or database.
+- Local caches on individual application nodes.
+- API gateways or reverse proxies.
+- Identity providers and federation systems.
+- Resource servers or internal services.
+- Browser cookies, mobile secure storage, or token clients.
+- Refresh token families and already-issued access tokens.
 
-Các thành phần này có thể nhận cập nhật vào những thời điểm khác nhau. Mạng có thể chậm, message có thể đến trễ hoặc lặp, cache có thể chưa hết TTL, một vùng có thể mất kết nối, và hai request có thể cập nhật cùng session đồng thời.
+These components may receive updates at different times. Networks may be slow, messages may be delayed or duplicated, caches may not yet have reached TTL, a region may lose connectivity, and two requests may update the same session concurrently.
 
-Ví dụ: session đang active ở hai region. Người dùng đổi mật khẩu tại region A. Region A tăng security version và thu hồi session cũ; region B vẫn đọc replica chưa nhận cập nhật. Nếu region B chấp nhận session cũ, hành động đổi mật khẩu chưa có hiệu lực bảo mật trên toàn hệ thống.
+For example, a session is active across two regions. The user changes their password in region A. Region A increments the security version and revokes old sessions; region B reads from a replica that has not yet received the update. If region B accepts the old session, the password change has not taken security effect system-wide.
 
-## 3. Những trạng thái nào cần nhất quán?
+## 3. Which States Need Consistency?
 
-Không phải mọi dữ liệu liên quan phiên đều có cùng mức quan trọng. Hãy xác định rõ trạng thái authoritative và nơi cần kiểm tra:
+Not all session-related data carries the same criticality. Clearly identify authoritative state and where checks are needed:
 
-| Trạng thái | Tác động nếu bị stale |
+| State | Impact if Stale |
 | --- | --- |
-| Session active/revoked/expired | Node có thể tiếp tục cho phép phiên đã bị thu hồi. |
-| Account active/suspended/disabled | Người dùng đã bị đình chỉ vẫn truy cập được. |
-| Credential status | Passkey, certificate hoặc API key đã revoke vẫn được chấp nhận. |
-| Authentication time và assurance | Thao tác nhạy cảm có thể dựa trên xác thực quá cũ hoặc yếu. |
-| Session version/security epoch | Session cũ có thể không bị vô hiệu hóa sau reset password hoặc incident response. |
-| Refresh token family status | Refresh token đã bị revoke vẫn cấp access token mới. |
-| Role, scope và tenant membership | Quyền đã thu hồi hoặc thay đổi chưa có hiệu lực ở resource server. |
-| Pending MFA/challenge state | Challenge đã dùng hoặc hết hạn có thể bị chấp nhận lại. |
-| Logout/revocation event | Một node chưa nhận sự kiện nên tiếp tục tin session. |
+| Session active/revoked/expired | Nodes may continue allowing a revoked session. |
+| Account active/suspended/disabled | Suspended users still retain access. |
+| Credential status | Revoked passkeys, certificates, or API keys remain accepted. |
+| Authentication time and assurance | Sensitive operations may rely on overly old or weak authentication. |
+| Session version/security epoch | Old sessions may fail to be invalidated after password reset or incident response. |
+| Refresh token family status | Revoked refresh tokens continue issuing new access tokens. |
+| Role, scope, and tenant membership | Revoked or changed permissions have not taken effect at resource servers. |
+| Pending MFA/challenge state | Used or expired challenges may be accepted again. |
+| Logout/revocation event | A node has not received the event and continues trusting the session. |
 
-Một số thuộc tính có thể cache lâu hơn, ví dụ tên hiển thị. Trạng thái revoke, account suspension, token family và quyền trên tài nguyên nhạy cảm thường cần độ mới cao hơn. Chính sách phải nói rõ trường nào được phép stale bao lâu.
+Some attributes can be cached longer, such as display names. Revocation status, account suspension, token families, and permissions on sensitive resources typically require higher freshness. Policies must specify which fields may be stale and for how long.
 
-## 4. Ranh giới tin cậy và kiến trúc session phân tán
+## 4. Trust Boundaries and Distributed Session Architecture
 
-Một kiến trúc điển hình có nhiều thành phần cùng tham gia xác minh:
+A typical architecture involves multiple components participating in verification:
 
 ~~~mermaid
 flowchart LR
@@ -75,92 +75,92 @@ flowchart LR
     A2 --> R1
 ~~~
 
-Session store hoặc hệ thống quản lý danh tính là nguồn authoritative cho trạng thái phiên. Cache giúp giảm độ trễ nhưng chỉ là bản sao có thời hạn. Event bus giúp lan truyền thay đổi, nhưng message delivery không tự bảo đảm mọi consumer đã xử lý thành công.
+The session store or identity management system is the authoritative source for session state. Caches reduce latency but are merely time-bounded copies. An event bus propagates changes, yet message delivery does not automatically guarantee every consumer has processed them successfully.
 
-Gateway có thể xác minh token hoặc session trước khi chuyển request. Resource service cũng cần hiểu trust boundary: nếu chỉ tin header user do gateway chuyển tiếp, phải xác thực gateway và bảo vệ kênh gateway-to-service; nếu service tự xác minh token, nó cần trust configuration và revocation policy tương ứng.
+The gateway may verify tokens or sessions before forwarding requests. Resource services must also understand the trust boundary: if they trust user headers forwarded by the gateway, they must authenticate the gateway and protect the gateway-to-service channel; if services verify tokens themselves, they need corresponding trust configurations and revocation policies.
 
-Không để browser tự khai session active hoặc security version. Cookie chỉ mang session identifier hoặc token; trạng thái và quyền phải được xác minh ở server.
+Never let browsers assert active session status or security version. Cookies carry only a session identifier or token; status and permissions must be verified server-side.
 
-## 5. Session consistency và các mô hình nhất quán dữ liệu
+## 5. Session Consistency and Data Consistency Models
 
-Các hệ thống phân tán có nhiều mô hình nhất quán. Chọn mô hình dựa trên tác động bảo mật, độ trễ và khả năng chịu lỗi:
+Distributed systems offer several consistency models. Choose models based on security impact, latency, and fault tolerance:
 
-| Mô hình | Đặc điểm | Cách cân nhắc cho session |
+| Model | Characteristics | Considerations for Sessions |
 | --- | --- | --- |
-| **Strong/linearizable consistency** | Mọi thao tác đọc/ghi quan sát được một thứ tự toàn cục hợp lệ tại một điểm tuyến tính hóa. | Phù hợp cho revoke, consume challenge hoặc cập nhật security version cần hiệu lực tức thời, nhưng có thể tăng latency và phụ thuộc quorum. |
-| **Sequential consistency** | Mọi node thấy cùng một thứ tự thao tác, nhưng thứ tự đó không nhất thiết phù hợp với thời gian thực. | Có thể phù hợp một số luồng tuần tự; cần xem liệu yêu cầu bảo mật có đòi hiệu lực ngay theo thời gian thực hay không. |
-| **Causal consistency** | Các thao tác có quan hệ nhân quả được quan sát theo đúng thứ tự. | Hữu ích khi logout/revoke và các thao tác phụ thuộc được truyền qua event, nhưng thao tác không có quan hệ nhân quả vẫn có thể khác thứ tự. |
-| **Eventual consistency** | Các bản sao sẽ hội tụ nếu không có cập nhật mới và hệ thống phục hồi. | Dùng cho metadata ít nhạy cảm; cần đánh giá cửa sổ mà session cũ vẫn có thể được chấp nhận. |
-| **Read-your-writes/session consistency** | Một client nhìn thấy cập nhật do chính nó thực hiện theo semantics hệ thống. | Hữu ích cho trải nghiệm sau logout hoặc thay đổi bảo mật, nhưng không tự bảo đảm các node khác đã thấy cập nhật. |
+| **Strong/linearizable consistency** | Every read/write observes a single valid global order at a linearization point. | Suitable for revoking, consuming challenges, or updating security versions requiring immediate effect, though it can increase latency and depend on quorum. |
+| **Sequential consistency** | Every node sees the same order of operations, though that order need not align with real time. | May suit some sequential flows; evaluate whether security requirements demand immediate real-time effect. |
+| **Causal consistency** | Causally related operations are observed in the right order. | Useful when logout/revocation and dependent operations propagate via events, though unrelated operations may still reorder. |
+| **Eventual consistency** | Replicas converge if no new updates occur and the system recovers. | Use for low-sensitivity metadata; evaluate the window during which old sessions remain accepted. |
+| **Read-your-writes/session consistency** | A client sees updates it performed itself per system semantics. | Helpful for UX after logout or security changes, though it does not guarantee other nodes see the update yet. |
 
-Không có yêu cầu phải dùng strong consistency cho mọi thuộc tính. Một cách thiết kế phổ biến là dùng nguồn authoritative có consistency cao cho thay đổi bảo mật, còn cache/replica phục vụ đọc với TTL và invalidation có giới hạn. Nếu dùng eventual consistency, phải định lượng và chấp nhận rõ cửa sổ stale.
+There is no requirement to use strong consistency for every attribute. A common pattern uses an authoritative source with high consistency for security changes, while caches/replicas serve reads with bounded TTLs and invalidation. If eventual consistency is used, the stale window must be quantified and explicitly accepted.
 
-## 6. Strong consistency, quorum và availability
+## 6. Strong Consistency, Quorum, and Availability
 
-Một thao tác revoke có thể yêu cầu ghi vào hệ thống có quorum hoặc transaction đảm bảo cập nhật được commit trước khi báo thành công. Khi một vùng mất kết nối, hệ thống có thể phải từ chối thao tác nhạy cảm thay vì ghi trạng thái cục bộ rồi để các vùng khác tiếp tục chấp nhận session cũ.
+A revocation operation may require writing to a quorum system or transaction ensuring the update is committed before reporting success. When a region loses connectivity, the system may need to reject sensitive operations rather than writing state locally and letting other regions continue accepting old sessions.
 
-Theo nguyên tắc CAP, khi có network partition, hệ thống phân tán phải lựa chọn giữa consistency và availability cho thao tác đang bị ảnh hưởng. Điều này không có nghĩa toàn bộ hệ thống phải ngừng hoạt động. Có thể phân loại request:
+Under CAP principles, during a network partition, a distributed system must choose between consistency and availability for the affected operations. This does not mean the entire system must stop operating. Requests can be classified:
 
-- Thao tác nhạy cảm cần trạng thái revoke mới nhất: fail closed hoặc yêu cầu xác minh qua nguồn authoritative.
-- Thao tác ít nhạy cảm có thể chấp nhận cache trong TTL đã định.
-- Request chỉ đọc dữ liệu công khai có thể tiếp tục theo availability policy.
-- Login mới có thể bị giới hạn nếu không thể kiểm tra account/credential status.
+- Sensitive operations needing the latest revocation state: fail closed or require verification via the authoritative source.
+- Low-sensitivity operations may accept cached state within a defined TTL.
+- Read-only requests for public data may continue per availability policy.
+- New logins may be restricted if account/credential status cannot be checked.
 
-Không dùng “fail open” chung cho mọi request khi session store lỗi. Cần policy theo resource/action và mức rủi ro.
+Do not use a blanket "fail open" for all requests when the session store fails. Policy must vary by resource/action and risk level.
 
-## 7. Sticky session không giải quyết session consistency
+## 7. Sticky Sessions Do Not Solve Session Consistency
 
-Sticky session hoặc session affinity cố gắng gửi request của một client tới cùng application node. Nó có thể giảm cache miss và giữ state cục bộ, nhưng không giải quyết:
+Sticky sessions or session affinity try to route a client's requests to the same application node. They may reduce cache misses and keep state local, but they do not solve:
 
-- Người dùng chuyển sang thiết bị hoặc mạng khác.
-- Node bị restart hoặc scale down.
-- Load balancer định tuyến sang node khác.
-- Session bị revoke từ admin console hoặc IdP.
-- Nhiều service cùng xác minh một session.
-- Failover sang region khác.
+- Users switching to another device or network.
+- Nodes restarting or scaling down.
+- Load balancers routing to another node.
+- Sessions being revoked from an admin console or IdP.
+- Multiple services verifying the same session.
+- Failing over to another region.
 
-Sticky session là tối ưu định tuyến, không phải nguồn sự thật cho trạng thái bảo mật. Nếu dùng local in-memory session, cần có chiến lược replication, failover và invalidation rõ ràng. Thông thường, session store dùng chung hoặc token validation có revocation mechanism sẽ dễ quản lý hơn.
+Sticky sessions are a routing optimization, not a source of truth for security state. If using local in-memory sessions, explicit replication, failover, and invalidation strategies are needed. Typically, a shared session store or token validation with revocation mechanisms is easier to manage.
 
-## 8. TTL, cache và cửa sổ stale
+## 8. TTL, Caching, and the Stale Window
 
-Cache session có thể giảm tải session store nhưng tạo ra một khoảng thời gian mà trạng thái cũ vẫn được tin:
+Session caching reduces load on the session store but creates a period during which stale state remains trusted:
 
-1. Session active được cache tại node A.
-2. Người dùng logout hoặc admin revoke session ở store.
-3. Revocation event chưa đến node A.
-4. Node A tiếp tục chấp nhận cache active cho tới khi cache hết hạn hoặc bị invalidated.
+1. An active session is cached on node A.
+2. The user logs out or an admin revokes the session in the store.
+3. The revocation event has not yet reached node A.
+4. Node A continues accepting the cached active state until the cache expires or is invalidated.
 
-Nếu TTL là 5 phút, cửa sổ stale có thể gần 5 phút trong trường hợp event bị mất và không có revalidation khác. TTL không tự bảo đảm propagation nếu cache có thể được làm mới từ replica stale.
+With a 5-minute TTL, the stale window can approach 5 minutes if an event is lost and no other revalidation occurs. TTLs do not guarantee propagation if caches can be refreshed from a stale replica.
 
-### Chọn TTL theo rủi ro
+### Choosing TTL by Risk
 
-| Loại thao tác | Hướng thiết kế |
+| Operation Type | Design Direction |
 | --- | --- |
-| Đọc nội dung ít nhạy cảm | Có thể chấp nhận cache ngắn nếu threat model cho phép. |
-| Xem dữ liệu cá nhân nhạy cảm | TTL ngắn hơn, kiểm tra account/session state theo policy. |
-| Đổi mật khẩu, MFA, recovery hoặc payout | Đọc trạng thái authoritative gần thời điểm commit. |
-| Quản trị role/tenant | Revalidate membership và authorization ngay trước hành động. |
-| Revoke session/token sau compromise | Cần propagation nhanh, status version hoặc denylist/introspection. |
+| Reading low-sensitivity content | Short caching may be acceptable if the threat model allows. |
+| Viewing sensitive personal data | Shorter TTL; check account/session state per policy. |
+| Changing passwords, MFA, recovery, or payouts | Read authoritative state close to commit time. |
+| Administering roles/tenants | Revalidate membership and authorization immediately before action. |
+| Revoking sessions/tokens after compromise | Requires fast propagation, status versioning, or denylists/introspection. |
 
-Không có con số TTL mặc định phù hợp. Hãy định nghĩa mục tiêu như maximum revocation propagation time, đo thực tế và cảnh báo khi vượt SLA.
+There is no single default TTL. Define targets such as maximum revocation propagation time, measure actual performance, and alert when SLAs are breached.
 
-## 9. Revocation event và cache invalidation
+## 9. Revocation Events and Cache Invalidation
 
-Khi session bị revoke, hệ thống có thể phát một event chứa:
+When a session is revoked, the system can emit an event containing:
 
-- Session ID hoặc reference đã pseudonymize.
+- Session ID or pseudonymized reference.
 - Principal/account reference.
-- Session version hoặc security epoch mới.
-- Thời điểm và reason code.
-- Event ID và sequence/version để consumer phát hiện trùng hoặc thiếu.
+- New session version or security epoch.
+- Timestamp and reason code.
+- Event ID and sequence/version so consumers can detect duplicates or gaps.
 
-Event không nên chứa cookie, access token, refresh token hoặc secret. Consumer cần idempotent: xử lý cùng một event nhiều lần không làm trạng thái sai.
+Events must not contain cookies, access tokens, refresh tokens, or secrets. Consumers must be idempotent: processing the same event multiple times must not corrupt state.
 
-### Transactional outbox
+### Transactional Outbox
 
-Nếu ứng dụng ghi session revoked vào database rồi publish message riêng, process có thể crash giữa hai thao tác. Database đã cập nhật nhưng event không được gửi; cache tiếp tục active.
+If an application writes `session revoked` to the database and then separately publishes a message, the process might crash between the two operations. The database is updated, but the event is never sent; caches remain active.
 
-Transactional outbox giải quyết bằng cách ghi trạng thái session và outbox event trong cùng database transaction. Worker đọc outbox và publish có retry. Consumer vẫn cần idempotency và có cơ chế reconciliation khi event bị mất hoặc consumer bị gián đoạn.
+The transactional outbox pattern solves this by writing session state and the outbox event within the same database transaction. A worker reads the outbox and publishes with retries. Consumers still need idempotency and reconciliation when events are lost or consumers experience downtime.
 
 ~~~mermaid
 sequenceDiagram
@@ -179,19 +179,19 @@ sequenceDiagram
     W->>DB: Mark published
 ~~~
 
-Outbox giúp không mất sự kiện giữa database commit và publish, nhưng không làm event bus trở thành strongly consistent. Cần retry, dead-letter handling, consumer lag monitoring và reconciliation.
+Outbox prevents losing events between database commit and publish, though it does not make the event bus strongly consistent. Retries, dead-letter handling, consumer lag monitoring, and reconciliation are still required.
 
-## 10. Session version và security epoch
+## 10. Session Version and Security Epoch
 
-Một cách hiệu quả để vô hiệu hóa nhiều session là gắn phiên với một version bảo mật của tài khoản:
+An effective way to invalidate multiple sessions is tying sessions to an account's security version:
 
-- Account có **security epoch** hoặc session version hiện tại.
-- Khi tạo session, server ghi version hiện tại vào session.
-- Khi reset password, xử lý compromise hoặc revoke toàn bộ phiên, server tăng version.
-- Mỗi lần xác minh session, server so sánh version trong session với version authoritative hoặc cache có TTL được kiểm soát.
-- Nếu version khác nhau, session cũ bị từ chối.
+- The account has a current **security epoch** or session version.
+- When creating a session, the server records the current version in the session.
+- Upon password reset, compromise handling, or revoking all sessions, the server increments the version.
+- Each time a session is verified, the server compares the session's version against the authoritative version or a cache with controlled TTL.
+- If the versions differ, the old session is rejected.
 
-Ví dụ:
+Example:
 
 ~~~text
 Account:
@@ -208,187 +208,187 @@ Validation:
     session.security_epoch == account.security_epoch
 ~~~
 
-Trong ví dụ, session mang epoch 17 bị từ chối vì account đã tăng lên 18.
+In this example, the session carrying epoch 17 is rejected because the account has incremented to 18.
 
-Security epoch giúp revoke nhiều phiên mà không cần cập nhật từng session record. Tuy nhiên, nó chỉ hiệu quả nếu verifier nhận được epoch mới trong giới hạn đã cam kết. Nếu epoch được cache quá lâu, session cũ vẫn có thể được chấp nhận trong cửa sổ stale.
+Security epochs allow revoking many sessions without updating every session record. However, they are effective only if verifiers receive the new epoch within the promised boundary. If the epoch is cached too long, old sessions remain accepted during the stale window.
 
-Có thể dùng version riêng theo credential hoặc tenant nếu cần thu hồi có phạm vi nhỏ hơn. Tránh một counter duy nhất làm vô hiệu hóa quá nhiều session ngoài ý muốn.
+Separate versions can be maintained per credential or tenant if finer-grained revocation is needed. Avoid a single counter that unintentionally invalidates too many sessions.
 
-## 11. Logout trong hệ thống nhiều node
+## 11. Logout in Multi-Node Systems
 
-Logout thường bao gồm nhiều hành động:
+Logout typically involves multiple actions:
 
-1. Xóa cookie hoặc token ở client.
-2. Đánh dấu server-side session revoked.
-3. Thu hồi refresh token family hoặc grant nếu policy yêu cầu.
-4. Phát revocation event để invalidation cache.
-5. Cập nhật security epoch nếu logout all sessions.
-6. Ghi audit và thông báo khi có dấu hiệu compromise.
+1. Clear client cookies or tokens.
+2. Mark the server-side session revoked.
+3. Revoke refresh token families or grants if policy requires.
+4. Emit a revocation event to invalidate caches.
+5. Update the security epoch if logging out all sessions.
+6. Record audit logs and notify if compromise is suspected.
 
-Xóa cookie ở browser không thu hồi session ở server. Nếu cookie bị sao chép trước đó, attacker vẫn có thể sử dụng cho tới khi server từ chối. Ngược lại, revoke server-side nhưng client vẫn giữ cookie không phải lỗi bảo mật nếu mọi verifier đều kiểm tra trạng thái; tuy nhiên giao diện nên xóa cookie để tránh gửi lại vô ích.
+Clearing browser cookies does not revoke the server-side session. If a cookie was copied earlier, an attacker can still use it until the server rejects it. Conversely, revoking server-side while the client keeps the cookie is not a vulnerability if every verifier checks state; however, the UI should clear cookies to avoid useless retries.
 
-### Logout current session và logout all sessions
+### Logout Current Session vs. Logout All Sessions
 
-Hai thao tác cần semantics khác nhau:
+These two operations require different semantics:
 
-- **Logout current session:** revoke một session ID cụ thể và các token liên quan theo policy.
-- **Logout all sessions:** tăng security epoch hoặc revoke toàn bộ session của principal.
-- **Logout from one device:** xác định binding/device và session thuộc thiết bị đó; không dựa chỉ vào tên thiết bị do client gửi.
+- **Logout current session:** revoke one specific session ID and associated tokens per policy.
+- **Logout all sessions:** increment the security epoch or revoke all sessions for the principal.
+- **Logout from one device:** identify the device binding and sessions belonging to that device; never rely solely on a client-supplied device name.
 
-Với SSO, logout ở RP không nhất thiết đăng xuất IdP hoặc các RP khác. Cần xác định front-channel/back-channel logout, token revocation và session federation semantics theo giao thức đang dùng.
+With SSO, logging out of an RP does not necessarily log out of the IdP or other RPs. Front-channel/back-channel logout, token revocation, and federated session semantics must be defined according to the protocol in use.
 
-## 12. Refresh token rotation và concurrent refresh
+## 12. Refresh Token Rotation and Concurrent Refresh
 
-Refresh token thường được dùng để cấp access token mới. Với rotation, mỗi lần refresh thành công token cũ bị vô hiệu hóa và token mới được cấp. Điều này giúp phát hiện token reuse, nhưng tạo thách thức khi nhiều request đồng thời.
+Refresh tokens are commonly used to issue new access tokens. With rotation, each successful refresh invalidates the old token and issues a new one. This helps detect token reuse, but creates challenges under concurrent requests.
 
-Ví dụ:
+Example:
 
-1. Mobile app gửi hai refresh request gần như cùng lúc với token R1.
-2. Request A thắng, R1 bị consume và R2 được cấp.
-3. Request B đến trễ với R1.
-4. Server có thể coi B là reuse và revoke cả token family.
-5. Người dùng hợp lệ bị đăng xuất dù chỉ do race trong app.
+1. A mobile app sends two refresh requests nearly simultaneously with token R1.
+2. Request A wins; R1 is consumed and R2 is issued.
+3. Request B arrives late with R1.
+4. The server might treat B as reuse and revoke the entire token family.
+5. A legitimate user is logged out simply due to a race in the app.
 
-### Thiết kế cần có
+### Required Design
 
-- Token family ID và trạng thái token rõ ràng.
-- Consume token cũ và tạo token mới trong transaction nguyên tử.
-- Client-side single-flight để tránh refresh song song khi có thể.
-- Grace/retry semantics được thiết kế cẩn thận, không mở cửa cho replay.
-- Phát hiện reuse theo token family và risk context.
-- Thu hồi family khi có bằng chứng token bị sao chép theo policy.
-- Đồng bộ kết quả refresh để nhiều app worker không phát hành hai nhánh token không nhất quán.
+- Explicit token family ID and token states.
+- Consume the old token and create the new token in an atomic transaction.
+- Client-side single-flight coordination to avoid parallel refreshes where possible.
+- Carefully designed grace/retry semantics that do not open the door to replay.
+- Reuse detection based on token family and risk context.
+- Family revocation when evidence indicates token cloning per policy.
+- Synchronize refresh results so multiple app workers do not spawn two inconsistent token branches.
 
-Không cho phép refresh token cũ được dùng lại vô hạn chỉ để tránh lỗi đồng thời. Nếu có grace window, phải giới hạn theo thời gian, client/session binding và semantics rõ; đồng thời đánh giá khả năng attacker tận dụng nó.
+Never allow old refresh tokens to be reused indefinitely just to avoid concurrency errors. If a grace window exists, bound it tightly by time, client/session binding, and clear semantics, and evaluate how attackers could exploit it.
 
-## 13. Access token tự chứa và revocation
+## 13. Self-Contained Access Tokens and Revocation
 
-JWT access token tự chứa có thể được resource server xác minh chữ ký, issuer, audience, expiry và scope mà không hỏi authorization server ở mỗi request. Cách này giảm latency và tăng availability, nhưng token đã phát hành có thể tiếp tục được chấp nhận tới khi hết hạn nếu resource server không có cơ chế revocation bổ sung.
+Self-contained JWT access tokens allow resource servers to verify signatures, issuer, audience, expiry, and scope without querying the authorization server on every request. This lowers latency and raises availability, though issued tokens may remain accepted until expiration if resource servers lack supplementary revocation mechanisms.
 
-Các chiến lược:
+Strategies:
 
-| Chiến lược | Ưu điểm | Đánh đổi |
+| Strategy | Advantages | Trade-offs |
 | --- | --- | --- |
-| Short-lived access token | Giới hạn thời gian token cũ còn hiệu lực. | Refresh nhiều hơn; không revoke tức thời. |
-| Token introspection | Resource server hỏi trạng thái token tại authorization server. | Thêm network dependency và latency; cần cache có TTL. |
-| Denylist/revocation list | Từ chối token cụ thể đã bị revoke. | Cần phân phối trạng thái và quản lý kích thước/retention. |
-| Security epoch/version claim | Có thể từ chối token có version cũ. | Cần đọc version mới hoặc cache với giới hạn stale. |
-| Sender-constrained token | Giảm khả năng token bị dùng bởi bên không giữ khóa. | Không thay thế revocation; cần proof validation ở resource server. |
+| Short-lived access tokens | Limits how long old tokens remain valid. | More frequent refreshes; not immediate revocation. |
+| Token introspection | Resource server queries token status at the authorization server. | Adds network dependency and latency; requires TTL caching. |
+| Denylist/revocation list | Rejects specific revoked tokens. | Requires state distribution and size/retention management. |
+| Security epoch/version claim | Rejects tokens carrying older versions. | Requires reading new versions or caching with stale bounds. |
+| Sender-constrained tokens | Reduces usability of tokens by parties not holding the key. | Does not replace revocation; requires proof validation at resource server. |
 
-Không nói rằng JWT không thể revoke. JWT có thể được kiểm soát bằng expiry ngắn, introspection, denylist hoặc version check; lựa chọn tùy latency, scale và yêu cầu hiệu lực thu hồi.
+Never claim JWTs cannot be revoked. JWTs can be controlled via short expiries, introspection, denylists, or version checks; the choice depends on latency, scale, and revocation immediacy requirements.
 
-## 14. Clock skew và thời gian hết hạn
+## 14. Clock Skew and Expiration Times
 
-Session và token thường có timestamp như issued-at, not-before, expiry, last-authenticated và idle timeout. Các node có thể lệch đồng hồ:
+Sessions and tokens typically carry timestamps such as issued-at, not-before, expiry, last-authenticated, and idle timeout. Nodes may have skewed clocks:
 
-- Node A nghĩ token chưa hết hạn.
-- Node B nghĩ token đã hết hạn.
-- Session store và application node tính idle timeout khác nhau.
-- Refresh token rotation dùng thời gian khác nhau giữa các region.
+- Node A thinks the token is not yet expired.
+- Node B thinks the token has expired.
+- Session store and application nodes compute idle timeouts differently.
+- Refresh token rotation applies different times across regions.
 
-Dùng đồng bộ thời gian đáng tin cậy và đặt clock-skew tolerance có giới hạn. Không mở rộng tolerance quá mức để che lỗi đồng hồ. Với thao tác nhạy cảm, dùng timestamp từ nguồn authoritative và semantics rõ; không tin thời gian client tự khai để kéo dài session.
+Use reliable time synchronization and set bounded clock-skew tolerances. Never widen tolerances excessively to hide clock failures. For sensitive operations, use authoritative timestamps and clear semantics; never trust client-asserted timestamps to extend sessions.
 
-### Absolute timeout và idle timeout
+### Absolute Timeout vs. Idle Timeout
 
-- **Absolute timeout:** giới hạn tổng thời gian sống của session, bất kể hoạt động.
-- **Idle timeout:** giới hạn thời gian không có hoạt động hợp lệ.
-- **Authentication freshness:** thời điểm người dùng thực sự xác thực gần nhất.
+- **Absolute timeout:** caps total session lifetime, regardless of activity.
+- **Idle timeout:** caps time without valid activity.
+- **Authentication freshness:** the most recent time the user genuinely authenticated.
 
-Ba khái niệm khác nhau. Request API liên tục không nhất thiết làm mới authentication freshness; token refresh không có nghĩa người dùng vừa nhập lại passkey. Policy nhạy cảm cần dựa trên authentication time, không chỉ session last-seen.
+These three concepts are distinct. Continuous API requests do not necessarily refresh authentication freshness; a token refresh does not mean the user just re-entered their passkey. Sensitive policies should rely on authentication time, not merely session last-seen.
 
-## 15. Concurrent session updates và lost update
+## 15. Concurrent Session Updates and Lost Updates
 
-Hai node có thể cùng cập nhật một session:
+Two nodes may update the same session concurrently:
 
-- Node A gia hạn idle expiry.
-- Node B đánh dấu session revoked.
-- Nếu A ghi toàn bộ object từ bản đọc cũ sau B, trạng thái revoked có thể bị ghi đè thành active.
+- Node A extends idle expiry.
+- Node B marks the session revoked.
+- If A writes the entire object from a stale read after B, the revoked status could be overwritten back to active.
 
-Đây là lost update và có thể trở thành lỗ hổng bảo mật.
+This is a lost update and can become a security vulnerability.
 
-Biện pháp:
+Mitigations:
 
-- Dùng compare-and-swap hoặc optimistic concurrency với version.
-- Dùng transaction/row lock cho transition nhạy cảm.
-- Cập nhật field có điều kiện thay vì ghi đè toàn bộ record cũ.
-- Định nghĩa transition hợp lệ; revoked không được chuyển ngược active qua thao tác refresh thông thường.
-- Dùng event ordering/version để bỏ qua update cũ đến trễ.
+- Use compare-and-swap or optimistic concurrency with versions.
+- Use transactions/row locks for sensitive transitions.
+- Conditionally update specific fields instead of overwriting entire stale records.
+- Define valid state transitions; `revoked` must never revert to `active` through normal refresh operations.
+- Use event ordering/versioning to ignore late-arriving stale updates.
 
-Ví dụ bất biến: một session đã revoked không thể được refresh hoặc gia hạn bằng một request được tạo trước thời điểm revoke. Nếu cần khôi phục, phải tạo session mới sau authentication phù hợp.
+Example invariant: a revoked session can never be refreshed or extended by a request created prior to revocation. If recovery is needed, a new session must be created after appropriate authentication.
 
-## 16. Multi-region, replication và failover
+## 16. Multi-Region, Replication, and Failover
 
-Triển khai đa vùng tăng khả năng chịu lỗi và giảm latency, nhưng session consistency cần thiết kế cụ thể:
+Multi-region deployments improve fault tolerance and reduce latency, but session consistency requires deliberate design:
 
-| Kiến trúc | Lợi ích | Rủi ro cần quản lý |
+| Architecture | Benefits | Risks to Manage |
 | --- | --- | --- |
-| Một primary region | Dễ xác định nguồn ghi authoritative. | Region lỗi có thể ảnh hưởng login/logout/refresh; latency từ vùng xa. |
-| Synchronous replication/quorum | Có thể giảm nguy cơ đọc trạng thái chưa commit. | Tăng latency và có thể từ chối ghi khi mất quorum. |
-| Asynchronous replication | Ghi nhanh và tăng availability. | Replica lag tạo cửa sổ chấp nhận session đã revoke. |
-| Active-active | Phục vụ gần người dùng và tăng khả năng phục hồi. | Conflict, ordering, duplicate event và split-brain phức tạp hơn. |
-| Regional cache + central authority | Đọc nhanh, kiểm soát trạng thái trung tâm. | Cần invalidation, TTL và fail-closed policy. |
+| Single primary region | Clear authoritative write source. | Region outage impacts login/logout/refresh; higher latency for distant regions. |
+| Synchronous replication/quorum | Can reduce risk of reading uncommitted state. | Higher latency and write rejections if quorum is lost. |
+| Asynchronous replication | Fast writes and higher availability. | Replica lag creates a window where revoked sessions remain accepted. |
+| Active-active | Serves close to users and improves resilience. | Conflicts, ordering, duplicate events, and split-brain are more complex. |
+| Regional cache + central authority | Fast reads, centralized state control. | Requires invalidation, TTLs, and fail-closed policies. |
 
-### Failover không được làm sống lại session cũ
+### Failover Must Not Resurrect Old Sessions
 
-Khi failover, replica có thể thiếu các revoke event gần nhất. Nếu hệ thống lập tức phục vụ xác thực từ replica đó, session vừa revoke có thể sống lại. Cần:
+During failover, a replica might lack the most recent revocation events. If the system immediately serves authentication from that replica, recently revoked sessions could come back to life. You must:
 
-- Xác định replication lag tối đa và đo nó.
-- Chỉ promote replica đạt consistency point cần thiết cho bảo mật.
-- Dùng durable revocation log hoặc security epoch.
-- Nếu không thể chứng minh trạng thái đủ mới, tạm từ chối thao tác nhạy cảm hoặc yêu cầu xác thực lại theo policy.
-- Sau disaster recovery, xem xét tăng security epoch/rekey hoặc thu hồi session không thể xác minh trạng thái.
+- Define maximum replication lag and measure it.
+- Promote only replicas reaching the consistency point required for security.
+- Use durable revocation logs or security epochs.
+- If sufficiently fresh state cannot be proven, temporarily reject sensitive operations or require re-authentication per policy.
+- After disaster recovery, consider incrementing security epochs/rekeying or revoking sessions whose state cannot be verified.
 
-Không chỉ kiểm thử node restart trong cùng region; cần diễn tập mất region, partition, delayed replication và khôi phục từ backup.
+Do not test only node restarts within a single region; run drills for region loss, partitions, delayed replication, and backup restoration.
 
-## 17. Session consistency trong microservices
+## 17. Session Consistency in Microservices
 
-Trong kiến trúc microservices, gateway có thể xác minh session rồi truyền identity context cho nhiều service. Cần xác định mỗi service tin điều gì:
+In microservice architectures, a gateway may verify a session and pass identity context to many services. Specify what each service trusts:
 
-- Service nhận JWT và tự xác minh signature/issuer/audience/scope.
-- Service tin gateway đã xác minh và nhận metadata qua kênh mTLS nội bộ.
-- Service gọi introspection hoặc session service để kiểm tra trạng thái mới.
-- Service dùng policy engine để kiểm tra quyền theo tenant/resource.
+- Services receive JWTs and independently verify signature/issuer/audience/scope.
+- Services trust the gateway's verification and receive metadata over an internal mTLS channel.
+- Services call introspection or a session service to check the latest state.
+- Services use a policy engine to check permissions by tenant/resource.
 
-Không để service tin header từ internet có thể giả mạo. Gateway phải loại bỏ header identity do client gửi trước khi gắn header đã xác minh. Kênh nội bộ cần xác thực service-to-service và giới hạn quyền.
+Never let services trust spoofable headers from the Internet. The gateway must strip client-supplied identity headers before attaching verified headers. Internal channels must authenticate service-to-service callers and limit privileges.
 
-### Context đã xác minh không thay thế authorization
+### Verified Context Does Not Replace Authorization
 
-Một service có thể biết principal đã xác thực nhưng vẫn phải kiểm tra quyền truy cập resource riêng. Role hoặc membership có thể đã bị thu hồi kể từ lúc session tạo. Với thao tác nhạy cảm, kiểm tra policy hiện tại hoặc version của quyền gần thời điểm commit.
+A service may know the authenticated principal yet must still check resource access permissions. Roles or memberships may have been revoked since session creation. For sensitive actions, check current policy or permission version close to commit time.
 
-## 18. Session consistency và authentication context
+## 18. Session Consistency and Authentication Context
 
-Session thường lưu authentication context như:
+Sessions typically store authentication context such as:
 
-- Principal, issuer và subject.
+- Principal, issuer, and subject.
 - Authentication time.
-- Phương thức đã dùng và assurance class.
-- Session creation time, idle expiry và absolute expiry.
-- Credential/key reference tạo phiên.
+- Method used and assurance class.
+- Session creation time, idle expiry, and absolute expiry.
+- Credential/key reference that created the session.
 - Tenant/client/audience.
-- Security epoch hoặc policy version.
+- Security epoch or policy version.
 
-Nếu người dùng hoàn tất step-up ở node A, node B cần nhìn thấy context mới trước khi cho phép hành động yêu cầu assurance cao. Nếu context chỉ được cập nhật trong local cache, người dùng có thể bị từ chối nhầm hoặc một node khác có thể tiếp tục dùng context cũ.
+If a user completes step-up on node A, node B must see the new context before permitting actions requiring higher assurance. If context is updated only in local cache, the user may be wrongly denied or another node may continue using stale context.
 
-Một cách làm là cập nhật session context trong authoritative store bằng version tăng dần, sau đó phát event invalidation. Resource server kiểm tra version/context theo policy. Không nhận claim step-up do mobile app tự gửi.
+One approach is updating session context in the authoritative store using an incrementing version, then emitting an invalidation event. Resource servers check version/context per policy. Never accept step-up claims asserted directly by a mobile app.
 
-## 19. Fail-open, fail-closed và degraded mode
+## 19. Fail-Open, Fail-Closed, and Degraded Mode
 
-Khi session store hoặc revocation service không sẵn sàng, hệ thống phải có degraded mode được thiết kế trước:
+When the session store or revocation service is unavailable, the system must have a pre-designed degraded mode:
 
-| Tình huống | Phản ứng tham khảo |
+| Scenario | Reference Response |
 | --- | --- |
-| Session store không truy cập được | Không tạo session mới nếu không thể kiểm tra account/credential; request đọc ít nhạy cảm có thể dùng cache trong giới hạn policy. |
-| Revocation event bus bị gián đoạn | Outbox giữ event; verifier dùng authoritative check hoặc giảm TTL cache. |
-| Introspection timeout | Không coi timeout là token active; retry có giới hạn hoặc từ chối request cần trạng thái mới. |
-| Cache unavailable | Có thể đọc authoritative store; nếu không được, áp dụng policy theo risk. |
-| Region partition | Chỉ tiếp tục thao tác có thể chứng minh trạng thái đủ mới; thao tác nhạy cảm có thể bị từ chối tạm thời. |
-| Clock synchronization lỗi | Không tự kéo dài token/session; giới hạn thao tác phụ thuộc thời gian và cảnh báo. |
+| Session store unreachable | Do not create new sessions if account/credential status cannot be checked; low-sensitivity reads may use bounded caches per policy. |
+| Revocation event bus disrupted | Outbox retains events; verifiers use authoritative checks or reduce cache TTLs. |
+| Introspection timeout | Do not treat timeout as active token; retry within limits or reject requests needing fresh state. |
+| Cache unavailable | Fall back to authoritative store; if unavailable, apply risk-based policy. |
+| Region partition | Continue only operations whose state freshness can be proven; sensitive operations may be temporarily denied. |
+| Clock synchronization failure | Do not automatically extend tokens/sessions; restrict time-dependent operations and alert. |
 
-Fail closed không nhất thiết nghĩa toàn bộ sản phẩm dừng. Có thể cho phép nội dung công khai hoặc thao tác không cần session, trong khi từ chối hành động thay đổi bảo mật. Degraded mode cần được ghi rõ, kiểm thử và thông báo phù hợp.
+Fail closed does not necessarily mean halting the entire product. Public content or sessionless operations may continue, while security-changing actions are denied. Degraded modes must be documented, tested, and appropriately communicated.
 
-## 20. Mã giả: xác minh session theo version
+## 20. Pseudocode: Versioned Session Verification
 
-Mã giả dưới đây minh họa logic khái niệm:
+The pseudocode below illustrates conceptual logic:
 
 ~~~text
 validateSession(sessionId, request):
@@ -419,7 +419,7 @@ validateSession(sessionId, request):
     return authenticatedContext(session)
 ~~~
 
-Đối với logout:
+For logout:
 
 ~~~text
 logoutCurrentSession(session):
@@ -432,122 +432,122 @@ logoutCurrentSession(session):
     return logoutAccepted()
 ~~~
 
-Đối với logout all sessions, tăng security epoch bằng thao tác nguyên tử và phát event để các cache/resource server cập nhật. Không chỉ xóa cookie ở client.
+For logout all sessions, increment the security epoch atomically and emit an event so caches/resource servers update. Never rely solely on clearing client cookies.
 
-## 21. Tình huống thực tế: logout nhưng một region vẫn chấp nhận session
+## 21. Real-World Scenario: Logout Yet Another Region Still Accepts the Session
 
-Một dịch vụ SaaS chạy ở hai region. Session được lưu ở database primary region A và replica region B. Application node ở mỗi region cache session active trong vài phút.
+A SaaS service runs across two regions. Sessions are stored in a primary database in region A and a replica in region B. Application nodes in each region cache active sessions for several minutes.
 
-Người dùng nhấn Logout tại region A:
+A user clicks Logout in region A:
 
-1. Primary ghi session revoked.
-2. Region A xóa cache và browser cookie.
-3. Revocation event tới region B bị chậm.
-4. Replica B chưa nhận thay đổi.
-5. Node B vẫn có cache active hoặc đọc replica cũ và chấp nhận cookie bị sao chép.
+1. Primary writes `session revoked`.
+2. Region A clears its cache and browser cookie.
+3. The revocation event to region B is delayed.
+4. Replica B has not yet received the change.
+5. Node B still has an active cache entry or reads the stale replica and accepts a copied cookie.
 
-### Tác động
+### Impact
 
-- Người dùng tin rằng đã đăng xuất nhưng session cũ vẫn dùng được.
-- Attacker có cookie trước đó tiếp tục truy cập.
-- Nếu token refresh còn active, attacker có thể kéo dài quyền truy cập.
-- Audit ở region A cho thấy logout thành công nhưng hành vi ở region B vẫn tiếp diễn.
+- The user believes they logged out, yet the old session still works.
+- An attacker holding a prior cookie retains access.
+- If refresh tokens remain active, the attacker can extend access.
+- Region A audits show successful logout while activity in region B continues.
 
-### Thiết kế phòng thủ
+### Defensive Design
 
-1. Ghi revoke và outbox event trong cùng transaction.
-2. Có event ID/version để consumer xử lý idempotent và phát hiện gap.
-3. Đặt TTL cache phù hợp với maximum revocation propagation time.
-4. Dùng security epoch hoặc session version để vô hiệu hóa phiên cũ.
-5. Với thao tác nhạy cảm, revalidate với nguồn authoritative.
-6. Thu hồi refresh token family nếu policy yêu cầu.
-7. Theo dõi consumer lag, replica lag và thời gian từ logout tới từ chối ở mọi region.
-8. Nếu region không thể xác minh trạng thái mới, chuyển sang degraded mode an toàn.
+1. Write revocation and outbox event in the same transaction.
+2. Include event ID/version so consumers process idempotently and detect gaps.
+3. Align cache TTL with maximum revocation propagation time.
+4. Use security epochs or session versions to invalidate old sessions.
+5. For sensitive operations, revalidate against the authoritative source.
+6. Revoke refresh token families if policy requires.
+7. Monitor consumer lag, replica lag, and time from logout to rejection across all regions.
+8. If a region cannot verify fresh state, switch to a safe degraded mode.
 
-## 22. Kiểm thử session consistency
+## 22. Testing Session Consistency
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Login ở node A, request tiếp theo tới node B | Cả hai node nhận cùng session state theo consistency contract. |
-| Logout current session | Mọi verifier từ chối session trong thời gian propagation đã cam kết. |
-| Logout all sessions | Security epoch/version tăng; session cũ bị từ chối. |
-| Account suspended | Node không tiếp tục chấp nhận session theo cache stale vượt policy. |
-| Password reset | Session/token cũ được xử lý theo revocation policy. |
-| Hai request refresh cùng token | Một transition hợp lệ; reuse được xử lý theo semantics đã định. |
-| Session revoke đồng thời với refresh | Revoke không bị ghi đè thành active; refresh không tạo nhánh token trái phép. |
-| Cache invalidation event bị lặp | Consumer idempotent; trạng thái cuối đúng. |
-| Event bị mất hoặc consumer offline | Outbox/reconciliation khôi phục cập nhật; có cảnh báo lag. |
-| Replica lag sau revoke | Không promote/đọc stale cho thao tác cần trạng thái mới nhất. |
-| Failover sang region khác | Session revoked không sống lại. |
-| Session version cũ | Verifier từ chối theo security epoch. |
-| Clock skew | Expiry/freshness xử lý trong tolerance có giới hạn. |
-| Session store unavailable | Degraded mode theo resource/action; không fail-open chung. |
-| Introspection timeout | Không mặc định token còn active. |
-| Sticky session node restart | Người dùng được xử lý qua shared state hoặc reauthentication an toàn. |
-| Role/tenant membership bị thu hồi | Resource server áp dụng quyền mới theo SLA. |
-| Context step-up cập nhật ở node A | Node B không dùng assurance cũ cho hành động yêu cầu mức cao hơn. |
+| Login on node A, next request to node B | Both nodes observe the same session state per consistency contract. |
+| Logout current session | Every verifier rejects the session within the committed propagation time. |
+| Logout all sessions | Security epoch/version increments; old sessions are rejected. |
+| Account suspended | Nodes stop accepting cached sessions beyond policy bounds. |
+| Password reset | Old sessions/tokens are handled per revocation policy. |
+| Two refresh requests with same token | One valid transition; reuse handled per defined semantics. |
+| Session revoked concurrently with refresh | Revocation is not overwritten back to active; refresh does not spawn unauthorized token branches. |
+| Duplicate cache invalidation event | Consumer is idempotent; final state is correct. |
+| Event lost or consumer offline | Outbox/reconciliation restores updates; lag alerts trigger. |
+| Replica lag after revocation | Do not promote/read stale state for operations requiring latest state. |
+| Failover to another region | Revoked sessions do not resurrect. |
+| Old session version | Verifier rejects per security epoch. |
+| Clock skew | Expiry/freshness handled within bounded tolerance. |
+| Session store unavailable | Degraded mode by resource/action; no blanket fail-open. |
+| Introspection timeout | Do not assume token remains active. |
+| Sticky session node restart | User is handled via shared state or secure re-authentication. |
+| Role/tenant membership revoked | Resource servers enforce new permissions within SLA. |
+| Step-up context updated on node A | Node B does not accept stale assurance for actions requiring higher level. |
 
-### Kiểm thử tải và diễn tập sự cố
+### Load Testing and Chaos Drills
 
-- Đo latency đọc/ghi session và refresh token.
-- Đo thời gian propagation revocation giữa mọi region.
-- Kiểm tra event backlog, consumer restart và duplicate delivery.
-- Diễn tập network partition, mất primary, promote replica và restore backup.
-- Kiểm tra concurrent update/lost update bằng nhiều request đồng thời.
-- Đo tỷ lệ false rejection do cache invalidation hoặc clock skew.
-- Kiểm tra log không chứa cookie, bearer token, refresh token hoặc credential secret.
+- Measure read/write latency for sessions and refresh tokens.
+- Measure revocation propagation time across all regions.
+- Test event backlogs, consumer restarts, and duplicate deliveries.
+- Drill network partitions, primary loss, replica promotion, and backup restoration.
+- Test concurrent updates/lost updates with parallel requests.
+- Measure false rejection rates caused by cache invalidation or clock skew.
+- Verify logs contain no cookies, bearer tokens, refresh tokens, or credential secrets.
 
-## 23. Checklist thiết kế session consistency
+## 23. Session Consistency Design Checklist
 
-- [ ] Xác định nguồn authoritative cho session, account, credential, token family và authorization state.
-- [ ] Phân loại dữ liệu theo mức nhạy cảm và freshness requirement.
-- [ ] Chọn consistency model riêng cho login, refresh, logout, revoke và metadata.
-- [ ] Định nghĩa maximum revocation propagation time và đo SLA thực tế.
-- [ ] Cache có TTL, invalidation, version và hành vi khi event bị mất.
-- [ ] Dùng transactional outbox hoặc cơ chế tương đương cho revoke event.
-- [ ] Consumer idempotent, phát hiện event gap và có reconciliation.
-- [ ] Session/security epoch ngăn session cũ sống lại sau password reset hoặc compromise.
-- [ ] Logout server-side revoke session/token; xóa cookie chỉ là bước phía client.
-- [ ] Refresh rotation xử lý concurrency, reuse detection và token family atomically.
-- [ ] Tránh lost update; dùng version/CAS/transaction cho state transition.
-- [ ] Failover chỉ dùng replica có trạng thái đủ mới cho quyết định nhạy cảm.
-- [ ] Clock skew có tolerance giới hạn; không tin timestamp client để kéo dài session.
-- [ ] Resource server kiểm tra issuer, audience, scope, session/account state và authorization theo trust model.
-- [ ] Sticky session không được coi là cơ chế bảo đảm trạng thái.
-- [ ] Degraded mode phân biệt theo resource/action; không fail-open chung.
-- [ ] Kiểm thử logout, revoke, refresh, race, event loss, partition, failover và backup restore.
-- [ ] Log đủ điều tra nhưng không ghi cookie/token/secret.
+- [ ] Identify authoritative sources for session, account, credential, token family, and authorization state.
+- [ ] Classify data by sensitivity and freshness requirements.
+- [ ] Select separate consistency models for login, refresh, logout, revocation, and metadata.
+- [ ] Define maximum revocation propagation time and measure actual SLA.
+- [ ] Caches have TTLs, invalidation, versioning, and defined behavior when events are lost.
+- [ ] Use transactional outbox or equivalent for revocation events.
+- [ ] Consumers are idempotent, detect event gaps, and have reconciliation.
+- [ ] Session/security epochs prevent old sessions from resurrecting after password reset or compromise.
+- [ ] Server-side logout revokes sessions/tokens; clearing cookies is only a client-side step.
+- [ ] Refresh rotation handles concurrency, reuse detection, and token families atomically.
+- [ ] Prevent lost updates; use versioning/CAS/transactions for state transitions.
+- [ ] Failover uses only replicas with sufficiently fresh state for sensitive decisions.
+- [ ] Clock skew has bounded tolerance; never trust client timestamps to extend sessions.
+- [ ] Resource servers verify issuer, audience, scope, session/account state, and authorization per trust model.
+- [ ] Sticky sessions are not treated as a state consistency guarantee.
+- [ ] Degraded mode differentiates by resource/action; no blanket fail-open.
+- [ ] Test logout, revocation, refresh, races, event loss, partitions, failover, and backup restores.
+- [ ] Logs suffice for investigation without recording cookies/tokens/secrets.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Vì sao logout ở một region chưa chắc làm session mất hiệu lực ở region khác?
+**Question 1.** Why might logging out in one region not immediately invalidate a session in another region?
 
-**Gợi ý:** Cache, replica và event bus có thể nhận cập nhật trễ; verifier ở region khác vẫn có thể dùng trạng thái active cũ.
+**Hint:** Caches, replicas, and event buses may receive updates late; verifiers in other regions might still use stale active state.
 
-**Câu 2.** Sticky session có giải quyết session consistency không?
+**Question 2.** Do sticky sessions solve session consistency?
 
-**Gợi ý:** Không. Nó chỉ ưu tiên định tuyến tới cùng node; node có thể restart, request có thể sang node khác và revoke vẫn cần lan truyền.
+**Hint:** No. They only bias routing to the same node; nodes can restart, requests can shift to other nodes, and revocations still need propagation.
 
-**Câu 3.** Vì sao revocation event nên được ghi qua transactional outbox?
+**Question 3.** Why should revocation events be recorded via a transactional outbox?
 
-**Gợi ý:** Tránh trường hợp database đã commit revoke nhưng process crash trước khi publish event, khiến cache tiếp tục active.
+**Hint:** Prevents cases where the database commits the revocation but the process crashes before publishing the event, leaving caches active.
 
-**Câu 4.** Security epoch giúp gì cho session?
+**Question 4.** How does a security epoch help sessions?
 
-**Gợi ý:** Tăng epoch ở account có thể làm mọi session mang epoch cũ bị từ chối mà không cần cập nhật từng record.
+**Hint:** Incrementing the account's epoch invalidates all sessions carrying older epochs without updating each individual record.
 
-**Câu 5.** Vì sao refresh token rotation có thể gây race?
+**Question 5.** Why can refresh token rotation cause race conditions?
 
-**Gợi ý:** Hai request cùng dùng token cũ; một request rotate trước, request còn lại có thể bị coi là reuse. Cần atomic transition và client coordination.
+**Hint:** Two requests use the same old token; one rotates first, and the other may be flagged as reuse. Atomic transitions and client coordination are needed.
 
-**Câu 6.** JWT có thể revoke không?
+**Question 6.** Can JWTs be revoked?
 
-**Gợi ý:** Có thể dùng expiry ngắn, introspection, denylist hoặc version check; token tự chứa chỉ khó revoke tức thời nếu resource server không tra trạng thái.
+**Hint:** Short expiries, introspection, denylists, or version checks can be used; self-contained tokens are simply harder to revoke instantaneously if resource servers do not look up state.
 
-**Câu 7.** Khi session store không sẵn sàng, vì sao không nên fail open cho mọi request?
+**Question 7.** When the session store is unavailable, why should we not fail open for all requests?
 
-**Gợi ý:** Node không thể biết session/account đã bị revoke hay chưa. Chỉ một số thao tác ít nhạy cảm mới có thể dùng cache trong giới hạn policy.
+**Hint:** Nodes cannot tell whether a session/account has been revoked. Only specific low-sensitivity actions may use cached data within policy limits.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Session consistency bảo đảm các node trong hệ thống phân tán không tiếp tục tin một phiên đã bị thu hồi, hết hạn hoặc không còn đạt policy quá thời gian cho phép.** Hệ thống cần xác định nguồn authoritative, chọn consistency model theo mức rủi ro, giới hạn cửa sổ stale của cache/replica và lan truyền revocation bằng event có khả năng retry, idempotency và reconciliation. Security epoch, transaction nguyên tử và kiểm soát refresh rotation giúp tránh session cũ sống lại, lost update và token family không nhất quán. Sticky session không thay thế shared state; xóa cookie không thay thế server-side logout; và khi không thể xác minh trạng thái mới nhất, degraded mode phải giới hạn theo hành động thay vì fail open chung.
+**Session consistency ensures nodes in a distributed system do not continue trusting a session that has been revoked, expired, or no longer meets policy beyond the allowed window.** Systems must identify authoritative sources, select risk-based consistency models, bound cache/replica stale windows, and propagate revocations using events with retry, idempotency, and reconciliation. Security epochs, atomic transactions, and controlled refresh rotation prevent old sessions from resurrecting, lost updates, and inconsistent token families. Sticky sessions do not replace shared state; clearing cookies does not replace server-side logout; and when latest state cannot be verified, degraded modes must restrict by action rather than failing open globally.

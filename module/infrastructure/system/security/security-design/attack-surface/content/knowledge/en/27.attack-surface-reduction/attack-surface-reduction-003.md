@@ -1,14 +1,14 @@
-# Remove unused dependency: loại bỏ thành phần không còn cần thiết
+# Remove unused dependency: eliminating unnecessary components
 
-**Remove unused dependency** là việc xác định và loại bỏ package, library, module, plugin, SDK hoặc build component không còn cần thiết đối với ứng dụng và quy trình phát hành. Mỗi dependency bổ sung mã nguồn, maintainer, release process, quyền cài đặt, transitive dependency và khả năng thực thi trong build hoặc runtime. Dependency không được sử dụng vẫn có thể làm tăng attack surface nếu được đóng gói, cài vào môi trường chạy, tải trong pipeline hoặc có lifecycle script được thực thi.
+**Remove unused dependency** is the practice of identifying and removing packages, libraries, modules, plugins, SDKs, or build components that are no longer necessary for an application and its release process. Each dependency adds source code, maintainers, release processes, installation privileges, transitive dependencies, and execution capability during build or runtime. An unused dependency can still expand the attack surface if it is packaged, installed into the runtime environment, fetched in the pipeline, or contains lifecycle scripts that execute.
 
-Loại bỏ dependency dư thừa giúp giảm số thành phần phải theo dõi lỗ hổng, giảm nguy cơ supply chain compromise, giảm kích thước artifact và đơn giản hóa việc nâng cấp. Tuy nhiên, một package không có import trực tiếp chưa chắc đã không được dùng. Framework có thể nạp plugin bằng reflection, service loader, entry point, annotation, configuration hoặc tên module; một dependency có thể chỉ được gọi trong một tính năng ít chạy hoặc một môi trường production đặc biệt.
+Eliminating redundant dependencies reduces the number of components requiring vulnerability tracking, lowers supply chain compromise risk, shrinks artifact size, and simplifies upgrades. However, a package without a direct import is not necessarily unused. Frameworks may load plugins via reflection, service loaders, entry points, annotations, configuration, or module names; a dependency may also be invoked only in a rarely executed feature or a specific production environment.
 
-Vì vậy, loại bỏ dependency cần dựa trên bằng chứng từ manifest, lockfile, source, build graph, runtime, configuration và owner. Quy trình an toàn là xác định chính xác dependency và phạm vi ảnh hưởng, kiểm tra cả dependency trực tiếp lẫn bắc cầu, loại bỏ bằng package manager, cập nhật lockfile và SBOM, sau đó xác minh build, test, runtime và release artifact.
+Therefore, dependency removal must be grounded in evidence from manifests, lockfiles, source code, build graphs, runtime telemetry, configuration, and owners. A safe process involves precisely identifying the dependency and its impact scope, checking both direct and transitive dependencies, removing via the package manager, updating lockfiles and SBOMs, and then verifying builds, tests, runtime behavior, and release artifacts.
 
-## Dependency làm tăng attack surface như thế nào?
+## How do dependencies increase the attack surface?
 
-Một ứng dụng thường phụ thuộc vào nhiều lớp package: thư viện trực tiếp, thư viện bắc cầu, framework plugin, compiler/build plugin, test tool, CLI, container base image và dependency được tải trong pipeline. Mỗi thành phần có thể mang theo mã thực thi, quyền truy cập file/network, lifecycle hook hoặc dependency khác.
+An application typically depends on multiple package layers: direct libraries, transitive libraries, framework plugins, compiler/build plugins, test tools, CLIs, container base images, and dependencies downloaded in pipelines. Each component can bring executable code, file/network access permissions, lifecycle hooks, or additional dependencies.
 
 ~~~mermaid
 flowchart TD
@@ -24,215 +24,215 @@ flowchart TD
     PIPE --> SURFACE
 ~~~
 
-Một dependency có thể tác động đến attack surface theo nhiều cách:
+A dependency can affect the attack surface in several ways:
 
-- Mã của package được nạp vào process và có thể thực thi trong quyền của ứng dụng.
-- Package mở thêm parser, protocol, endpoint, plugin hoặc handler không cần thiết.
-- Transitive dependency mang theo thư viện có lỗ hổng.
-- Lifecycle script hoặc build plugin chạy trong CI với quyền truy cập repository, token hoặc artifact.
-- Dependency không được dùng ở runtime nhưng vẫn có trong container image hoặc package phát hành.
-- Package bị chiếm quyền maintainer hoặc phát hành bản độc hại.
-- Package trùng tên hoặc namespace không rõ có thể tạo nguy cơ dependency confusion.
-- Một package cũ khiến ứng dụng giữ lại API hoặc code path không còn được kiểm soát.
+- Package code is loaded into the process and can execute with the application's privileges.
+- The package exposes additional unneeded parsers, protocols, endpoints, plugins, or handlers.
+- Transitive dependencies pull in vulnerable libraries.
+- Lifecycle scripts or build plugins execute in CI with access to repositories, tokens, or artifacts.
+- Dependencies unused at runtime remain inside container images or release packages.
+- A package suffers maintainer takeover or publishes a malicious release.
+- Ambiguous package names or namespaces create dependency confusion risks.
+- An outdated package causes the application to retain unmanaged APIs or code paths.
 
-Không phải dependency nào cũng có cùng rủi ro. Package chỉ dùng trong test có phạm vi khác package được bundle vào production; build plugin chạy với quyền CI có thể nguy hiểm dù không nằm trong runtime image. Cần phân loại theo nơi cài đặt, thời điểm thực thi và quyền mà package có.
+Not all dependencies carry the same risk. A test-only package has a different scope from one bundled into production; a build plugin running with CI privileges can be dangerous even if absent from the runtime image. Classify dependencies by installation location, execution timing, and granted permissions.
 
-## Phân biệt direct, transitive và dependency theo môi trường
+## Distinguishing direct, transitive, and environment-scoped dependencies
 
-| Loại dependency | Mô tả | Câu hỏi cần trả lời |
+| Dependency type | Description | Question to answer |
 |---|---|---|
-| Direct dependency | Được khai báo trực tiếp trong manifest | Mã hoặc cấu hình nào dùng package này? |
-| Transitive dependency | Được kéo vào bởi một package khác | Package cha nào cần nó và có thể thay thế không? |
-| Runtime dependency | Có mặt khi ứng dụng chạy | Có được nạp hoặc gọi trong production không? |
-| Development dependency | Dùng cho local development hoặc build | Có bị đóng gói hoặc cài vào production image không? |
-| Test dependency | Dùng trong unit/integration test | Có được tách khỏi runtime artifact không? |
-| Build plugin/tool | Tham gia compile, package, code generation hoặc release | Có quyền gì trong CI và có chạy script không? |
-| Optional/platform dependency | Chỉ dùng cho feature hoặc nền tảng cụ thể | Feature/OS nào còn cần package? |
-| Vendored dependency | Source hoặc binary được copy vào repository | Có owner, version và cách cập nhật không? |
-| Container/base image dependency | Package nằm trong image hoặc layer | Image production có thực sự cần package không? |
+| Direct dependency | Declared directly in the manifest | Which code or configuration uses this package? |
+| Transitive dependency | Pulled in by another package | Which parent package needs it, and can it be replaced? |
+| Runtime dependency | Present when the application runs | Is it loaded or called in production? |
+| Development dependency | Used for local development or builds | Is it accidentally packaged or installed into production images? |
+| Test dependency | Used in unit/integration tests | Is it isolated from runtime artifacts? |
+| Build plugin/tool | Participates in compilation, packaging, code generation, or release | What CI privileges does it have, and does it run scripts? |
+| Optional/platform dependency | Used only for specific features or platforms | Which features/OSes still need the package? |
+| Vendored dependency | Source or binary copied into the repository | Does it have an owner, version, and update mechanism? |
+| Container/base image dependency | Package inside an image or layer | Does the production image truly need the package? |
 
-Một package có thể thuộc nhiều nhóm tùy cách dùng. Không xóa chỉ vì tên package không xuất hiện trong source. Dependency có thể được nạp bằng reflection, annotation processing, plugin discovery, native binding, template, configuration hoặc service registration.
+A package can belong to multiple categories depending on usage. Do not delete a package solely because its name does not appear in source code. Dependencies can be loaded via reflection, annotation processing, plugin discovery, native bindings, templates, configuration, or service registration.
 
-## Vì sao dependency không sử dụng vẫn có rủi ro?
+## Why do unused dependencies still pose risks?
 
-### Mã có mặt trong artifact
+### Code present in the artifact
 
-Package có thể được bundle hoặc copy vào artifact dù tính năng sử dụng nó đã bị bỏ. Mã đó có thể vẫn được load khi ứng dụng khởi động, mở port, đăng ký handler hoặc khởi tạo background thread.
+A package may be bundled or copied into the artifact even though the feature using it was removed. That code may still load at startup, open ports, register handlers, or spawn background threads.
 
-### Lifecycle và build execution
+### Lifecycle and build execution
 
-Một số package chạy script khi cài đặt, build hoặc package. Build plugin có thể đọc source, environment variable, credential, signing material hoặc upload artifact. Package không được gọi trong runtime vẫn có thể có rủi ro ở supply chain.
+Some packages run scripts during installation, build, or packaging. Build plugins can read source code, environment variables, credentials, signing material, or upload artifacts. Packages never called at runtime can still pose supply chain risks.
 
 ### Transitive exposure
 
-Dependency trực tiếp có thể kéo vào nhiều package bắc cầu. Nếu package cha không còn cần thiết, toàn bộ nhánh transitive có thể được loại bỏ. Nếu package cha vẫn cần, phải xem có thể thay thế hoặc tắt feature để giảm nhánh phụ thuộc không.
+A direct dependency can pull in numerous transitive packages. If the parent package is no longer needed, the entire transitive branch can be removed. If the parent package is still required, evaluate whether it can be replaced or have features disabled to trim its dependency branch.
 
-### Vulnerability và maintenance burden
+### Vulnerability and maintenance burden
 
-Mỗi dependency cần theo dõi version, advisory, license, maintainer, release cadence và tương thích. Dependency không cần thiết làm tăng số finding, công sức patch và nguy cơ giữ lại phiên bản lỗi thời.
+Every dependency requires tracking versions, advisories, licenses, maintainers, release cadences, and compatibility. Unnecessary dependencies increase finding volume, patching effort, and the risk of retaining outdated versions.
 
-### Package namespace và source trust
+### Package namespace and source trust
 
-Package không dùng có thể vẫn được resolve từ registry, mirror hoặc source không được quản lý. Manifest và lockfile cần chỉ rõ source, version và integrity để tránh tải nhầm package.
+Unused packages may still be resolved from unmanaged registries, mirrors, or sources. Manifests and lockfiles must specify exact sources, versions, and integrity metadata to prevent unintended package downloads.
 
-## Xác định dependency thực sự không còn được sử dụng
+## Identifying dependencies that are truly no longer used
 
-Không nên kết luận package unused chỉ từ việc tìm kiếm tên trong source. Cần kết hợp nhiều phương pháp.
+Do not conclude a package is unused merely by searching for its name in source code. Combine multiple methods.
 
-### 1. Kiểm tra manifest và lockfile
+### 1. Inspect manifests and lockfiles
 
-Tìm package được khai báo trực tiếp, version constraint, optional flag, extras, feature và package manager source. Đối chiếu lockfile để biết version thực tế, transitive dependency và package có mặt trong từng platform.
+Find directly declared packages, version constraints, optional flags, extras, features, and package manager sources. Reconcile with the lockfile to determine exact resolved versions, transitive dependencies, and per-platform packages.
 
-### 2. Kiểm tra source và import
+### 2. Inspect source code and imports
 
-Tìm import, require, module reference, namespace, API call, type reference, annotation và resource. Kiểm tra cả generated source, test, script, migration, CLI và code chỉ chạy theo feature flag.
+Search for imports, requires, module references, namespaces, API calls, type references, annotations, and resources. Check generated source, tests, scripts, migrations, CLIs, and code gated behind feature flags.
 
-### 3. Kiểm tra cấu hình và plugin discovery
+### 3. Inspect configuration and plugin discovery
 
-Tìm package name trong:
+Search for package names in:
 
-- Framework configuration.
-- Plugin registry và entry point.
-- Dependency injection container.
-- Service loader hoặc module discovery.
-- Reflection và dynamic import.
-- Annotation processor và compiler plugin.
-- Serialization, codec, driver và provider registry.
-- Template, build script, migration và scheduled task.
+- Framework configurations.
+- Plugin registries and entry points.
+- Dependency injection containers.
+- Service loaders or module discovery.
+- Reflection and dynamic imports.
+- Annotation processors and compiler plugins.
+- Serialization, codecs, drivers, and provider registries.
+- Templates, build scripts, migrations, and scheduled tasks.
 
-### 4. Kiểm tra runtime evidence
+### 4. Inspect runtime evidence
 
-Quan sát package được load hoặc gọi trong các luồng nghiệp vụ đại diện. Có thể dùng application telemetry, class/module loading log, profiling, process map, tracing hoặc test coverage. Runtime evidence không chứng minh package sẽ không được dùng trong mọi tình huống nếu chưa bao phủ các feature, tenant, platform và lịch chạy.
+Observe packages loaded or invoked during representative business flows. Use application telemetry, class/module loading logs, profiling, process maps, tracing, or test coverage. Runtime evidence does not prove a package will never be used if observations have not covered all features, tenants, platforms, and schedules.
 
-### 5. Kiểm tra dependency graph
+### 5. Inspect the dependency graph
 
-Xác định package nào kéo package cần xem xét vào. Nếu package là transitive, không xóa file lock thủ công; xác định dependency cha và lý do nó cần package đó.
+Identify which package pulls in the package under review. If the package is transitive, do not manually edit the lockfile; identify the parent dependency and why it requires that package.
 
-### 6. Xác nhận với owner
+### 6. Confirm with the owner
 
-Hỏi owner của service, feature hoặc build pipeline về mục đích sử dụng, compatibility và kế hoạch thay thế. Một dependency có thể được dùng bởi một team khác, một tác vụ batch theo tháng hoặc một quy trình recovery hiếm khi chạy.
+Consult the owner of the service, feature, or build pipeline regarding usage purpose, compatibility, and replacement plans. A dependency may be used by another team, a monthly batch job, or a rarely executed recovery procedure.
 
-## False positive khi tìm dependency unused
+## False positives when finding unused dependencies
 
-Một số cách sử dụng không xuất hiện dưới dạng import tĩnh:
+Certain usages do not appear as static imports:
 
-- Reflection theo class name hoặc module string.
-- Plugin được phát hiện từ entry point hoặc metadata.
-- ServiceLoader, dependency injection hoặc framework auto-configuration.
-- Annotation processor và generated code.
-- Native library được load theo platform.
-- Driver được chọn từ cấu hình runtime.
-- Template hoặc script được tải động.
-- Feature flag bật ở một môi trường cụ thể.
-- Test, migration, admin CLI, scheduled job hoặc disaster recovery.
-- Package chỉ được dùng trong một tenant, region hoặc operating system.
+- Reflection by class name or module string.
+- Plugins discovered from entry points or metadata.
+- ServiceLoader, dependency injection, or framework auto-configuration.
+- Annotation processors and generated code.
+- Native libraries loaded per platform.
+- Drivers selected from runtime configuration.
+- Templates or scripts loaded dynamically.
+- Feature flags enabled in a specific environment.
+- Tests, migrations, admin CLIs, scheduled jobs, or disaster recovery.
+- Packages used only in a single tenant, region, or operating system.
 
-Vì vậy, kết quả static analysis là tín hiệu để điều tra, không phải bằng chứng cuối cùng. Cần xem cả cấu hình deployment và runtime context.
+Therefore, static analysis results are signals for investigation, not final proof. Review both deployment configurations and runtime contexts.
 
 ## Dependency inventory
 
-Một inventory giúp biết package nằm ở đâu, ai sở hữu và có được đưa vào production hay không.
+An inventory reveals where packages reside, who owns them, and whether they enter production.
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Package name | Tên package/module |
-| Ecosystem | npm, Maven, Gradle, PyPI, Go, NuGet, RubyGems hoặc khác |
-| Version | Version đã resolve |
-| Source/registry | Registry, repository hoặc mirror |
-| Dependency type | Direct, transitive, dev, test, build, optional hoặc vendored |
-| Parent dependency | Package kéo dependency vào nếu là transitive |
-| Usage evidence | Import, config, plugin, runtime load hoặc test |
-| Runtime presence | Có trong production image/process hay không |
-| Build execution | Có chạy lifecycle script/plugin trong CI không |
-| Owner | Team chịu trách nhiệm |
-| License | License và nghĩa vụ liên quan |
-| Vulnerability | Advisory/CVE và trạng thái xử lý |
-| Integrity | Lockfile checksum, signature hoặc provenance |
-| Decision | Keep, remove, replace, isolate hoặc investigate |
-| Evidence | PR, test, SBOM, scan và runtime reference |
-| Review date | Thời điểm đánh giá lại |
+| Package name | Package/module name |
+| Ecosystem | npm, Maven, Gradle, PyPI, Go, NuGet, RubyGems, or other |
+| Version | Resolved version |
+| Source/registry | Registry, repository, or mirror |
+| Dependency type | Direct, transitive, dev, test, build, optional, or vendored |
+| Parent dependency | Package pulling in the dependency if transitive |
+| Usage evidence | Import, config, plugin, runtime load, or test |
+| Runtime presence | Whether present in production image/process |
+| Build execution | Whether it runs lifecycle scripts/plugins in CI |
+| Owner | Accountable team |
+| License | License and associated obligations |
+| Vulnerability | Advisory/CVE and remediation status |
+| Integrity | Lockfile checksum, signature, or provenance |
+| Decision | Keep, remove, replace, isolate, or investigate |
+| Evidence | PR, tests, SBOM, scans, and runtime references |
+| Review date | Next review timestamp |
 
-Không lưu credential hoặc registry token vào inventory. Dùng reference đến package manager config và secret store có kiểm soát.
+Do not store credentials or registry tokens in the inventory. Use references to package manager configs and access-controlled secret stores.
 
-## Quy trình loại bỏ dependency an toàn
+## Safe dependency removal process
 
-### 1. Xác định package và phạm vi
+### 1. Identify package and scope
 
-Ghi tên, ecosystem, version, direct/transitive, môi trường, owner và artifact có chứa package. Xác định package nằm trong runtime, build, test, container image hay toolchain.
+Record name, ecosystem, version, direct/transitive status, environment, owner, and artifacts containing the package. Determine whether the package sits in runtime, build, test, container image, or toolchain.
 
-### 2. Thu thập evidence sử dụng
+### 2. Gather usage evidence
 
-Kiểm tra import, dynamic loading, configuration, plugin registry, generated code, scripts, runtime telemetry và feature flags. Ghi rõ thời gian quan sát và luồng chưa được kiểm tra.
+Check imports, dynamic loading, configuration, plugin registries, generated code, scripts, runtime telemetry, and feature flags. Document the observation period and untested flows.
 
-### 3. Xác định quan hệ phụ thuộc
+### 3. Determine dependency relationships
 
-Với direct dependency, tìm nơi khai báo và nơi dùng. Với transitive dependency, xác định parent package và xem có thể nâng cấp, thay thế hoặc cấu hình lại parent không. Không xóa dependency bắc cầu khỏi lockfile bằng chỉnh sửa thủ công.
+For direct dependencies, locate declarations and call sites. For transitive dependencies, identify parent packages and check whether parents can be upgraded, replaced, or reconfigured. Do not manually delete transitive dependencies from lockfiles.
 
-### 4. Đánh giá rủi ro thay đổi
+### 4. Assess change risk
 
-Xem API compatibility, native binding, build plugin, runtime initialization, license, package source và side effect. Xác định có cần thay thế package hoặc tách feature trước khi xóa không.
+Check API compatibility, native bindings, build plugins, runtime initialization, licenses, package sources, and side effects. Determine whether a replacement package or feature separation is needed before removal.
 
-### 5. Loại bỏ bằng package manager
+### 5. Remove via the package manager
 
-Sửa manifest bằng lệnh hoặc công cụ của package manager. Cập nhật lockfile bằng phiên bản package manager được dự án hỗ trợ. Không xóa cache hoặc thư mục cài đặt như cách thay thế cho việc cập nhật manifest/lockfile.
+Edit the manifest using package manager commands or tools. Regenerate the lockfile using the project-supported package manager version. Do not delete caches or installation directories as a substitute for updating manifests/lockfiles.
 
-### 6. Kiểm tra dependency graph và artifact
+### 6. Verify dependency graph and artifacts
 
-Resolve lại graph, kiểm tra package không còn trong nhánh cần loại bỏ và xác nhận artifact mới không chứa package dư. Nếu package chỉ được loại khỏi dev/test, xác minh runtime image và release bundle không bị ảnh hưởng.
+Re-resolve the graph, verify the package is gone from the target branch, and confirm new artifacts omit the redundant package. If removed only from dev/test, verify runtime images and release bundles are unaffected.
 
-### 7. Build, test và xác minh runtime
+### 7. Build, test, and verify runtime
 
-Chạy build và test phù hợp, kiểm tra plugin discovery, feature flag, platform matrix, startup, integration và job nền. So sánh SBOM trước/sau để xác minh package đã biến mất đúng phạm vi.
+Run builds and relevant tests; check plugin discovery, feature flags, platform matrices, startup, integrations, and background jobs. Compare before/after SBOMs to confirm the package disappeared in the intended scope.
 
-### 8. Review, merge và duy trì
+### 8. Review, merge, and maintain
 
-Yêu cầu owner review, ghi lý do loại bỏ, evidence, kết quả test và thay đổi attack surface. Theo dõi finding tái xuất hiện khi package được thêm lại bởi dependency khác.
+Require owner review; document the removal reason, evidence, test results, and attack surface reduction. Monitor for reappearance if the package is pulled back in by another dependency.
 
-## Công cụ phân tích dependency theo hệ sinh thái
+## Dependency analysis tools by ecosystem
 
-### JavaScript và Node.js
+### JavaScript and Node.js
 
-Các công cụ package manager có thể hiển thị cây dependency và lý do một package được cài:
+Package manager tools can display the dependency tree and explain why a package is installed:
 
 ~~~bash
 npm ls --all
 npm explain package-name
 ~~~
 
-Với npm, lệnh remove/uninstall cập nhật manifest và lockfile theo trạng thái package manager. Với pnpm hoặc Yarn, dùng lệnh tương ứng của phiên bản dự án. Kiểm tra cả workspace, optional dependency, peer dependency và package được bundle bởi build tool.
+With npm, `remove`/`uninstall` updates both manifest and lockfile per package manager state. For pnpm or Yarn, use the corresponding commands for the project's version. Check workspaces, optional dependencies, peer dependencies, and packages bundled by build tools.
 
-### Maven và Gradle
+### Maven and Gradle
 
-Maven có thể hiển thị dependency tree và phân tích dependency được khai báo nhưng không được dùng theo static bytecode analysis:
+Maven can display the dependency tree and analyze dependencies declared but unused per static bytecode analysis:
 
 ~~~bash
 mvn dependency:tree
 mvn dependency:analyze
 ~~~
 
-Gradle có thể hiển thị dependency graph và lý do một dependency được resolve:
+Gradle can display the dependency graph and explain why a dependency was resolved:
 
 ~~~bash
 ./gradlew dependencies
 ./gradlew dependencyInsight --dependency package-name
 ~~~
 
-Kết quả phân tích tĩnh có thể bỏ sót reflection, service loader, annotation, runtime plugin và framework configuration. Kiểm tra scope compile/runtime/test và plugin block riêng.
+Static analysis may miss reflection, service loaders, annotations, runtime plugins, and framework configurations. Inspect `compile`/`runtime`/`test` scopes and plugin blocks separately.
 
 ### Python
 
-Với Python, kiểm tra dependency declaration, lockfile, extras, optional group và import. Công cụ như pipdeptree hoặc lệnh tree của environment manager giúp xem graph; không dựa duy nhất vào import scan vì plugin và dynamic import có thể không xuất hiện tĩnh.
+For Python, inspect dependency declarations, lockfiles, extras, optional groups, and imports. Tools such as `pipdeptree` or environment manager tree commands show the graph; do not rely solely on import scans since plugins and dynamic imports may not appear statically.
 
 ~~~bash
 python -m pip list
 pipdeptree
 ~~~
 
-Sau khi sửa pyproject/requirements và lockfile, tạo environment sạch từ lockfile rồi chạy test. Tránh chỉ uninstall package trong virtual environment vì manifest có thể cài lại nó ở lần build tiếp theo.
+After updating `pyproject`/requirements and the lockfile, build a clean environment from the lockfile and run tests. Avoid merely uninstalling a package from a virtual environment, as the manifest may reinstall it on the next build.
 
 ### Go
 
-Go có thể truy vết lý do module xuất hiện và đồng bộ module graph:
+Go can trace why a module appears and synchronize the module graph:
 
 ~~~bash
 go mod why -m example.com/module
@@ -240,245 +240,245 @@ go mod graph
 go mod tidy
 ~~~
 
-Kiểm tra build tags, platform-specific files, generated code và module được dùng trong tool hoặc command riêng. Không chỉ xem package trong main binary.
+Check build tags, platform-specific files, generated code, and modules used in separate tools or commands. Do not inspect only packages in the main binary.
 
-### Nguyên tắc chung
+### General principles
 
-- Dùng package manager và version được dự án pin.
-- Thực hiện trên branch riêng và diff có thể review.
-- Không sửa trực tiếp lockfile bằng thao tác tìm/xóa chuỗi.
-- Chạy trong environment sạch để phát hiện dependency ẩn.
-- Kiểm tra workspace, monorepo và package riêng theo platform.
-- Lưu output dependency tree hoặc SBOM làm evidence.
+- Use the project-pinned package manager and version.
+- Work on a separate branch with a reviewable diff.
+- Never edit lockfiles directly via string search/delete.
+- Run in a clean environment to catch hidden dependencies.
+- Check workspaces, monorepos, and platform-specific packages.
+- Save dependency tree outputs or SBOMs as evidence.
 
-## Transitive dependency và cách loại bỏ đúng
+## Transitive dependencies and proper removal
 
-Nếu package A kéo package B vào, nhưng B không được source ứng dụng sử dụng trực tiếp, có thể B vẫn là dependency bắt buộc của A. Không xóa B khỏi lockfile để ép graph.
+If package A pulls in package B, yet B is not used directly by application source code, B may still be a mandatory dependency of A. Do not delete B from the lockfile to force the graph.
 
-Các lựa chọn:
+Options:
 
-- Nếu A không còn cần, loại bỏ A và để package manager tính lại graph.
-- Nếu A còn cần nhưng B có lỗ hổng, nâng cấp A lên phiên bản đã thay đổi dependency.
-- Nếu A cho phép tắt feature kéo B vào, dùng cấu hình được nhà cung cấp hỗ trợ và kiểm thử.
-- Nếu B chỉ là optional dependency cho platform không dùng, xác minh packaging và platform matrix trước khi loại bỏ.
-- Nếu cần thay A, đánh giá compatibility, license, maintenance và supply chain của package thay thế.
+- If A is no longer needed, remove A and let the package manager recalculate the graph.
+- If A is still needed yet B has a vulnerability, upgrade A to a version with updated dependencies.
+- If A allows disabling the feature pulling in B, use vendor-supported configuration and test thoroughly.
+- If B is only an optional dependency for an unused platform, verify packaging and platform matrices before excluding it.
+- If A must be replaced, evaluate compatibility, license, maintenance, and supply chain posture of the replacement.
 
-Một package có thể xuất hiện qua nhiều parent. Cần xác định tất cả đường kéo vào; xóa một parent chưa chắc làm package biến mất.
+A package may appear via multiple parents. Identify all paths pulling it in; removing one parent does not guarantee the package disappears.
 
-## Build và runtime dependency phải được tách rõ
+## Build and runtime dependencies must be clearly separated
 
-Build tool có thể có quyền cao hơn runtime application vì nó chạy trong CI và truy cập source, artifact, signing hoặc deployment credential. Ngược lại, runtime package có thể được đưa vào production image và tiếp xúc với request không tin cậy.
+Build tools can hold higher privileges than runtime applications because they run in CI and access source code, artifacts, signing keys, or deployment credentials. Conversely, runtime packages enter production images and encounter untrusted requests.
 
-Biện pháp:
+Measures:
 
-- Tách build dependency khỏi runtime dependency.
-- Dùng multi-stage build để không copy compiler, package manager cache hoặc test tool vào production image nếu không cần.
-- Không chạy package install script không cần thiết trong pipeline.
-- Hạn chế quyền và network của build runner.
-- Tách test tool khỏi production artifact.
-- Dùng minimal base image và xác minh SBOM của image cuối.
-- Kiểm tra package được copy qua layer, vendored folder hoặc generated bundle.
-- Không cho build plugin dùng credential production nếu chỉ cần quyền đọc source.
+- Separate build dependencies from runtime dependencies.
+- Use multi-stage builds so compilers, package manager caches, or test tools are not copied into production images unnecessarily.
+- Avoid running unnecessary package install scripts in pipelines.
+- Restrict privileges and network access of build runners.
+- Separate test tools from production artifacts.
+- Use minimal base images and verify the final image's SBOM.
+- Inspect packages copied via layers, vendored folders, or generated bundles.
+- Do not grant build plugins production credentials if they only need source read access.
 
-Loại dependency khỏi runtime image có thể giảm attack surface ngay cả khi package vẫn cần trong build stage. Tuy nhiên, build stage vẫn cần được bảo vệ như một phần của supply chain.
+Removing a dependency from the runtime image reduces the attack surface even when the package remains needed during the build stage. However, the build stage still needs protection as part of the supply chain.
 
-## Dependency removal và software supply chain
+## Dependency removal and software supply chain
 
-Loại bỏ dependency không thay thế kiểm soát nguồn gốc package. Trong lúc thay đổi, cần xác minh package manager đang lấy package từ registry đúng và lockfile phản ánh dependency đã review.
+Removing dependencies does not replace package provenance controls. During changes, verify the package manager fetches packages from the correct registry and the lockfile reflects reviewed dependencies.
 
-Kiểm soát:
+Controls:
 
-- Dùng registry allowlist hoặc mirror được quản lý.
-- Pin version và giữ checksum/integrity metadata.
-- Review package mới hoặc package thay thế trước khi thêm.
-- Kiểm tra lifecycle script, install hook và build plugin.
-- Dùng SBOM để theo dõi thành phần trong artifact.
-- Xác minh provenance/signature cho package quan trọng khi có.
-- Theo dõi dependency confusion, typosquatting và package bị chiếm maintainer.
-- Không commit registry credential hoặc token vào manifest/lockfile.
+- Use registry allowlists or managed mirrors.
+- Pin versions and preserve checksum/integrity metadata.
+- Review new or replacement packages before adding them.
+- Inspect lifecycle scripts, install hooks, and build plugins.
+- Use SBOMs to track components in artifacts.
+- Verify provenance/signatures for critical packages where available.
+- Monitor for dependency confusion, typosquatting, and maintainer takeovers.
+- Never commit registry credentials or tokens into manifests/lockfiles.
 
-Nếu một dependency bị gỡ vì có dấu hiệu compromise, cần xử lý như sự cố supply chain: xác định version đã cài, artifact đã phát hành, thời gian tồn tại và consumer đã nhận package.
+If a dependency is removed due to indicators of compromise, treat it as a supply chain incident: identify installed versions, released artifacts, exposure windows, and consumers that received the package.
 
-## License và tương thích khi loại bỏ hoặc thay thế
+## Licenses and compatibility when removing or replacing
 
-Dependency có thể mang nghĩa vụ license, notice, attribution hoặc điều kiện phân phối. Loại bỏ package có thể giảm nghĩa vụ, nhưng thay bằng package khác có thể tạo nghĩa vụ mới.
+Dependencies carry license obligations, notices, attributions, or distribution terms. Removing a package may reduce obligations, whereas replacing it with another package may introduce new obligations.
 
-Trước khi thay thế:
+Before replacing:
 
-- Kiểm tra license và policy pháp lý của tổ chức.
-- Xác minh package thay thế có maintainer và release process đáng tin.
-- Đánh giá API compatibility và behavior.
-- Kiểm tra performance, memory và platform support.
-- Kiểm tra security advisory và lịch sử phát hành.
-- Cập nhật notice, SBOM và third-party inventory.
+- Check licenses and organizational legal policies.
+- Verify the replacement package has trustworthy maintainers and release processes.
+- Evaluate API compatibility and runtime behavior.
+- Check performance, memory, and platform support.
+- Review security advisories and release history.
+- Update notices, SBOMs, and third-party inventories.
 
-Không chọn package chỉ vì nhỏ hơn hoặc ít dependency hơn. Một package ít phụ thuộc nhưng không được bảo trì hoặc không có quy trình phát hành đáng tin vẫn có thể tạo rủi ro lớn.
+Do not select a package solely because it is smaller or has fewer dependencies. An unmaintained package with few dependencies or an unreliable release process can still create substantial risk.
 
-## Ví dụ: loại bỏ thư viện preview cũ
+## Example: removing a legacy preview library
 
-Một dịch vụ báo cáo từng dùng thư viện preview để hiển thị liên kết. Feature đã được thay bằng UI nội bộ nhưng package vẫn nằm trong production dependency graph và container image.
+A reporting service previously used a preview library to render link previews. The feature was replaced with an internal UI, yet the package remained in the production dependency graph and container image.
 
-Đánh giá:
+Assessment:
 
-1. Manifest cho thấy package là direct runtime dependency.
-2. Source search không tìm thấy import, nhưng cần kiểm tra plugin registration và framework auto-discovery.
-3. Runtime telemetry trong các luồng đại diện không ghi nhận module được load.
-4. Owner xác nhận feature đã bị loại bỏ và không có tenant/region nào dùng đường cũ.
-5. Dependency tree cho thấy package kéo thêm một parser và một networking library.
-6. PR loại bỏ package qua package manager, cập nhật lockfile và manifest.
-7. Build image mới, kiểm tra startup, API regression, test suite và feature flag.
-8. SBOM mới xác nhận package và nhánh transitive đã biến mất khỏi runtime artifact.
+1. The manifest showed the package as a direct runtime dependency.
+2. Source searches found no imports, though plugin registration and framework auto-discovery still had to be checked.
+3. Runtime telemetry across representative flows recorded no loading of the module.
+4. The owner confirmed the feature had been removed and no tenant/region used the legacy path.
+5. The dependency tree showed the package pulled in an additional parser and networking library.
+6. A PR removed the package via the package manager, updating the lockfile and manifest.
+7. Built a new image and tested startup, API regressions, test suites, and feature flags.
+8. A new SBOM confirmed the package and its transitive branch disappeared from the runtime artifact.
 
-Kết quả cần lưu gồm PR, dependency tree trước/sau, test output, SBOM digest, owner approval và ngày review. Nếu package vẫn cần trong test harness, giữ nó trong test scope riêng và xác minh không đi vào production image.
+Artifacts to retain include the PR, before/after dependency trees, test outputs, SBOM digest, owner approval, and review date. If the package is still needed in a test harness, keep it in an isolated test scope and verify it does not enter the production image.
 
-## Ví dụ: dependency chỉ dùng trong CI
+## Example: CI-only dependency
 
-Một plugin build không được ứng dụng gọi khi runtime, nhưng pipeline dùng nó để generate source. Plugin chạy trong runner có quyền đọc repository và publish artifact.
+A build plugin is not invoked by the application at runtime, yet the pipeline uses it to generate source code. The plugin runs in a runner with read access to the repository and permissions to publish artifacts.
 
-Không thể loại bỏ plugin chỉ vì nó không xuất hiện trong runtime code. Cần xác minh:
+The plugin cannot be removed merely because it is absent from runtime code. Verify:
 
-- Build task nào gọi plugin?
-- Có thể thay bằng tool được quản lý hoặc chức năng của build system không?
-- Plugin có lifecycle script hoặc tải binary ngoài không?
-- Runner có token, signing key hoặc deploy credential không?
-- Plugin có được pin version và checksum không?
-- Có thể tách job code generation khỏi job phát hành không?
+- Which build task invokes the plugin?
+- Can it be replaced by a managed tool or native build system capability?
+- Does the plugin run lifecycle scripts or download external binaries?
+- Does the runner hold tokens, signing keys, or deploy credentials?
+- Is the plugin version- and checksum-pinned?
+- Can code generation jobs be separated from release/publish jobs?
 
-Nếu plugin thực sự không còn cần, loại bỏ khỏi build configuration và lockfile, sau đó chạy clean build. Nếu vẫn cần, giảm quyền runner, pin nguồn, kiểm tra provenance và giới hạn network.
+If the plugin is truly no longer needed, remove it from build configuration and lockfiles, then run a clean build. If still needed, reduce runner privileges, pin sources, verify provenance, and restrict network egress.
 
-## Thiết kế Dependency removal inventory
+## Designing a dependency removal inventory
 
-Mỗi lần loại bỏ dependency nên có record:
+Each dependency removal should have a record:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Change ID | PR hoặc change reference |
-| Package | Tên, ecosystem và version |
-| Dependency path | Direct/transitive và parent chain |
-| Scope | Runtime, build, test, dev, optional hoặc container |
-| Reason | Không còn dùng, thay thế, rủi ro hoặc license |
-| Usage evidence | Static, dynamic, config, runtime và owner |
-| Removal method | Package manager command và manifest change |
-| Lockfile | File và version được cập nhật |
-| Artifact/SBOM | Before/after reference hoặc digest |
-| Tests | Build, unit, integration, platform và runtime checks |
+| Change ID | PR or change reference |
+| Package | Name, ecosystem, and version |
+| Dependency path | Direct/transitive and parent chain |
+| Scope | Runtime, build, test, dev, optional, or container |
+| Reason | Unused, replaced, risk, or license |
+| Usage evidence | Static, dynamic, config, runtime, and owner |
+| Removal method | Package manager command and manifest change |
+| Lockfile | File and version updated |
+| Artifact/SBOM | Before/after reference or digest |
+| Tests | Build, unit, integration, platform, and runtime checks |
 | Supply chain | Registry, checksum, signature/provenance |
-| Owner/approval | Người xác nhận và reviewer |
-| Outcome | Removed, retained, replaced hoặc deferred |
-| Follow-up | Scan, monitoring và review date |
+| Owner/approval | Confirmer and reviewer |
+| Outcome | Removed, retained, replaced, or deferred |
+| Follow-up | Scans, monitoring, and review date |
 
-Inventory giúp tránh việc một dependency bị thêm lại mà không có lý do hoặc một package bị xóa nhầm khỏi môi trường cần thiết.
+An inventory prevents a dependency from being silently re-added without justification or mistakenly deleted from a required environment.
 
-## Quy trình khám phá và đánh giá dependency dư thừa
+## Process for discovering and evaluating redundant dependencies
 
-### 1. Lập inventory
+### 1. Build the inventory
 
-Thu thập manifest, lockfile, dependency tree, SBOM, container layer, build plugin, vendored source và package được cài trong runtime. Xác định owner và scope.
+Collect manifests, lockfiles, dependency trees, SBOMs, container layers, build plugins, vendored source, and packages installed at runtime. Identify owners and scopes.
 
-### 2. Phân loại và xác định đường phụ thuộc
+### 2. Classify and map dependency paths
 
-Phân biệt direct/transitive, runtime/build/test/dev/optional. Xác định parent package và registry/source.
+Distinguish direct/transitive and runtime/build/test/dev/optional. Identify parent packages and registries/sources.
 
-### 3. Thu thập bằng chứng sử dụng
+### 3. Gather usage evidence
 
-Tìm import, dynamic load, plugin, reflection, annotation, generated code, configuration, runtime telemetry và platform-specific use.
+Check imports, dynamic loads, plugins, reflection, annotations, generated code, configuration, runtime telemetry, and platform-specific uses.
 
-### 4. Đánh giá rủi ro và tác động
+### 4. Assess risk and impact
 
-Xem vulnerability, maintainer, license, lifecycle script, build permission, compatibility, feature dependency và artifact scope.
+Evaluate vulnerabilities, maintainers, licenses, lifecycle scripts, build permissions, compatibility, feature dependencies, and artifact scope.
 
-### 5. Chọn phương án
+### 5. Select a decision
 
-Remove, replace, upgrade, isolate, disable optional feature hoặc giữ lại với lý do. Ghi owner và approval.
+Remove, replace, upgrade, isolate, disable optional features, or retain with justification. Record owner and approval.
 
-### 6. Thực hiện bằng package manager
+### 6. Execute via package manager
 
-Sửa manifest và lockfile qua công cụ đúng ecosystem. Không xóa thủ công package khỏi lockfile hoặc thư mục cài đặt.
+Update manifests and lockfiles using the ecosystem's proper tools. Do not manually delete packages from lockfiles or installation directories.
 
-### 7. Build và xác minh
+### 7. Build and verify
 
-Dùng environment sạch, chạy test, kiểm tra platform/runtime, SBOM và artifact cuối. Xác minh package không còn ở scope cần loại bỏ.
+Use a clean environment, run tests, check platforms/runtimes, SBOMs, and final artifacts. Verify the package no longer exists in the target scope.
 
-### 8. Ghi nhận và duy trì
+### 8. Record and maintain
 
-Lưu evidence, owner, PR, kết quả và lý do. Theo dõi package được thêm lại, vulnerability mới và thay đổi dependency graph.
+Store evidence, owner, PR, results, and rationale. Monitor for re-added packages, new vulnerabilities, and dependency graph changes.
 
-## Kiểm thử và xác minh sau khi loại bỏ
+## Post-removal testing and verification
 
-Kiểm thử cần xác nhận chức năng không bị hỏng và attack surface thực sự giảm:
+Testing must confirm functionality remains intact and the attack surface actually decreased:
 
-- Manifest không còn direct dependency đã loại bỏ.
-- Lockfile được package manager resolve và validate.
-- Không còn parent path ngoài dự kiến kéo package vào.
-- Dynamic import, plugin discovery và service loader vẫn hoạt động đúng.
-- Build sạch thành công trên platform được hỗ trợ.
-- Unit, integration, contract và end-to-end test phù hợp đều pass.
-- Startup, background job, migration và admin CLI hoạt động.
-- Production artifact không chứa package cần loại bỏ.
-- SBOM mới phản ánh đúng dependency graph.
-- Container layer không giữ package hoặc binary cũ ngoài ý muốn.
-- License/notice và third-party inventory được cập nhật.
-- CI không chạy lifecycle script hoặc plugin đã bị loại bỏ.
-- Runtime telemetry không cho thấy feature bị ảnh hưởng.
-- Không phát sinh dependency thay thế không được review.
-- Owner xác nhận scope và kết quả.
+- Manifest no longer contains the removed direct dependency.
+- Lockfile is resolved and validated by the package manager.
+- No unexpected parent paths continue pulling the package in.
+- Dynamic imports, plugin discovery, and service loaders still function properly.
+- Clean builds succeed on supported platforms.
+- Relevant unit, integration, contract, and end-to-end tests pass.
+- Startup, background jobs, migrations, and admin CLIs operate properly.
+- Production artifacts do not contain the removed package.
+- New SBOM accurately reflects the dependency graph.
+- Container layers do not retain old packages or binaries unintentionally.
+- Licenses/notices and third-party inventories are updated.
+- CI no longer executes removed lifecycle scripts or plugins.
+- Runtime telemetry shows no affected features.
+- No unreviewed replacement dependencies were introduced.
+- Owner confirms scope and results.
 
-Nếu test không bao phủ một feature hiếm, ghi rõ limitation và giữ rollback plan. Không đánh dấu dependency unused chỉ vì build và unit test pass.
+If tests do not cover a rare feature, document the limitation and keep a rollback plan. Do not mark a dependency unused solely because build and unit tests pass.
 
-## Duy trì dependency hygiene theo vòng đời
+## Maintaining dependency hygiene across the lifecycle
 
-Rà soát dependency khi:
+Review dependencies when:
 
-- Thêm framework, SDK, plugin, package hoặc base image.
-- Thay package manager, lockfile format hoặc registry.
-- Thay build pipeline, code generator hoặc compiler plugin.
-- Thay feature flag, runtime module hoặc integration.
-- Có advisory mới hoặc package bị compromise.
-- Chuyển ứng dụng sang container/serverless hoặc platform khác.
-- Thay license policy hoặc third-party approval.
-- SBOM phát hiện package không có owner hoặc không còn được duy trì.
+- Adding frameworks, SDKs, plugins, packages, or base images.
+- Changing package managers, lockfile formats, or registries.
+- Changing build pipelines, code generators, or compiler plugins.
+- Changing feature flags, runtime modules, or integrations.
+- New advisories or package compromises occur.
+- Migrating applications to containers/serverless or other platforms.
+- Changing license policies or third-party approvals.
+- SBOMs reveal unowned or unmaintained packages.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số direct và transitive dependency theo artifact.
-- Tỷ lệ package có owner và source được xác minh.
-- Số dependency không có usage evidence.
-- Số package chỉ nằm trong runtime nhưng không cần.
-- Số lifecycle script/build plugin có quyền rộng.
-- Số vulnerability trong dependency dư thừa.
-- Số package được loại bỏ và số được thêm lại.
-- Thời gian từ phát hiện package không cần đến quyết định.
-- Tỷ lệ artifact production có SBOM mới.
+- Count of direct and transitive dependencies per artifact.
+- Percentage of packages with verified owners and sources.
+- Count of dependencies lacking usage evidence.
+- Count of unneeded packages present in runtime.
+- Count of lifecycle scripts/build plugins with broad privileges.
+- Count of vulnerabilities in redundant dependencies.
+- Count of packages removed versus re-added.
+- Time from detecting an unneeded package to decision.
+- Percentage of production artifacts with fresh SBOMs.
 
-Không đặt mục tiêu chỉ là giảm số lượng package. Mục tiêu là giữ dependency cần thiết, có nguồn gốc và owner rõ ràng, được giới hạn đúng môi trường và được cập nhật theo policy.
+Do not set a goal solely around lowering package counts. The goal is retaining needed dependencies with clear provenance and owners, scoped to the proper environment and kept updated per policy.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-- **Không tìm thấy import nghĩa là unused.** Package có thể được nạp bằng reflection, plugin, annotation hoặc cấu hình.
-- **Dependency không chạy trong runtime thì không có rủi ro.** Build plugin và lifecycle script có thể chạy trong CI với quyền cao.
-- **Xóa khỏi lockfile là đủ.** Manifest hoặc parent dependency có thể kéo package trở lại.
-- **Xóa thư mục node_modules/venv là loại bỏ dependency.** Package manager sẽ cài lại nếu manifest/lockfile vẫn khai báo.
-- **Package transitive có thể xóa riêng bằng tay.** Cần xử lý parent dependency và để package manager tính graph.
-- **Dev dependency không thể vào production.** Build hoặc packaging có thể copy nhầm package vào artifact.
-- **Ít dependency hơn luôn an toàn hơn.** Package thay thế có thể kém tin cậy hoặc có quyền rộng hơn.
-- **Build pass chứng minh package không được dùng.** Cần kiểm tra dynamic loading, runtime và feature ít chạy.
-- **SBOM không có package nghĩa là không có mã của package.** Có thể có vendored code, static bundle hoặc binary copy ngoài package manager.
-- **Dependency removal không cần review.** Thay đổi có thể ảnh hưởng plugin, license, platform và runtime behavior.
-- **Không có CVE nghĩa là package an toàn.** Supply chain compromise và behavior không mong muốn không nhất thiết có CVE.
+- **No imports found means unused.** Packages can be loaded via reflection, plugins, annotations, or configuration.
+- **Dependencies not running at runtime carry no risk.** Build plugins and lifecycle scripts can run in CI with high privileges.
+- **Deleting from the lockfile is enough.** Manifests or parent dependencies can pull the package back in.
+- **Deleting `node_modules`/`venv` removes the dependency.** Package managers will reinstall it if still declared in manifests/lockfiles.
+- **Transitive packages can be manually deleted individually.** Handle parent dependencies and let the package manager compute the graph.
+- **Dev dependencies cannot enter production.** Build or packaging steps can mistakenly copy packages into artifacts.
+- **Fewer dependencies are always safer.** A replacement package might be less trustworthy or require broader permissions.
+- **A passing build proves a package is unused.** Dynamic loading, runtime paths, and rarely executed features must be verified.
+- **Absence from SBOM means absence of code.** Vendored code, static bundles, or copied binaries outside package managers may still exist.
+- **Dependency removal needs no review.** Changes can affect plugins, licenses, platforms, and runtime behavior.
+- **No CVEs means the package is safe.** Supply chain compromises and unwanted behaviors do not necessarily have CVEs.
 
-## Tự kiểm tra
+## Self-check
 
-1. Phân biệt direct dependency, transitive dependency, runtime và build dependency.
-2. Vì sao package không có import trực tiếp vẫn có thể được sử dụng?
-3. Những nguồn evidence nào giúp xác định dependency thực sự unused?
-4. Vì sao không nên sửa lockfile hoặc xóa package transitive bằng tay?
-5. Build plugin và lifecycle script tạo rủi ro gì trong CI?
-6. Cần kiểm tra những gì trước khi thay thế một package?
-7. Làm thế nào chứng minh package đã biến mất khỏi production artifact?
-8. SBOM và dependency tree hỗ trợ xác minh removal ra sao?
-9. Những test nào cần chạy sau khi loại bỏ dependency?
-10. Khi nào cần đánh giá lại dependency inventory?
+1. Distinguish direct dependencies, transitive dependencies, runtime dependencies, and build dependencies.
+2. Why can a package without direct imports still be in use?
+3. What sources of evidence help confirm a dependency is truly unused?
+4. Why should you avoid manually editing lockfiles or deleting transitive packages?
+5. What risks do build plugins and lifecycle scripts introduce in CI?
+6. What should be checked before replacing a package?
+7. How do you prove a package has been eliminated from the production artifact?
+8. How do SBOMs and dependency trees support removal verification?
+9. Which tests should run after removing a dependency?
+10. When should the dependency inventory be re-evaluated?
 
-## Kết luận
+## Conclusion
 
-Dependency dư thừa làm tăng số thành phần cần bảo trì, kiểm tra lỗ hổng và bảo vệ trong runtime lẫn supply chain. Loại bỏ an toàn cần kết hợp manifest, lockfile, dependency graph, source, dynamic loading, configuration, runtime evidence và xác nhận của owner. Thực hiện thay đổi bằng package manager, kiểm tra artifact/SBOM, build và test trong environment sạch, đồng thời phân biệt package runtime với build/test dependency. Khi inventory, provenance và review được duy trì, tổ chức có thể giảm attack surface mà không vô tình phá vỡ feature hoặc quy trình phát hành còn cần thiết.
+Redundant dependencies increase the number of components requiring maintenance, vulnerability checks, and protection in both runtime and the supply chain. Safe removal requires combining manifests, lockfiles, dependency graphs, source code, dynamic loading checks, configuration, runtime evidence, and owner confirmation. Perform changes via the package manager, verify artifacts/SBOMs, build and test in clean environments, and separate runtime packages from build/test dependencies. When inventory, provenance, and reviews are maintained, organizations can shrink the attack surface without inadvertently breaking needed features or release workflows.

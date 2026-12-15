@@ -1,208 +1,208 @@
-# Phân quyền API (API authorization)
+# API authorization
 
-Phân quyền API xác định chủ thể đã được xác thực có thể thực hiện hành động nào trên tài nguyên nào, trong điều kiện nào. Một API có thể xác thực người gọi thành công nhưng vẫn để lộ dữ liệu nếu không kiểm tra quyền trên từng đối tượng, chức năng và thuộc tính. Vì vậy, authorization là một lớp bảo vệ cốt lõi của bề mặt tấn công API.
+API authorization determines which actions an authenticated subject may perform on which resources, and under what conditions. An API may authenticate the caller successfully yet still leak data if it fails to check permissions on individual objects, functions, and properties. Therefore, authorization is a core protective layer of the API attack surface.
 
-Bề mặt phân quyền không chỉ gồm endpoint và HTTP method. Nó còn bao gồm danh tính người dùng hoặc workload, tenant, vai trò, scope, quan hệ sở hữu, trạng thái tài nguyên, thuộc tính dữ liệu, luồng batch, tác vụ bất đồng bộ, subscription và các đường gọi nội bộ. Một route có thể được bảo vệ đúng ở API gateway nhưng vẫn có lỗi nếu service phía sau tin vào user ID hoặc tenant ID do client tự gửi.
+The authorization surface encompasses more than endpoints and HTTP methods. It includes user or workload identities, tenants, roles, scopes, ownership relationships, resource states, data properties, batch flows, asynchronous jobs, subscriptions, and internal call paths. A route may be properly protected at the API gateway yet still fail if a backend service trusts client-supplied user IDs or tenant IDs.
 
-Bài học này hướng dẫn cách kiểm kê điểm kiểm soát phân quyền, phân biệt xác thực với phân quyền, thiết kế quyền theo chức năng, đối tượng và thuộc tính, bảo vệ ranh giới tenant, quản lý scope và danh tính dịch vụ, kiểm tra các luồng API phức tạp, xây dựng kiểm thử có phạm vi và giám sát thay đổi.
+This lesson explains how to inventory authorization control points, distinguish authentication from authorization, design function-, object-, and property-level permissions, enforce tenant boundaries, manage scopes and service identities, inspect complex API flows, build scoped tests, and monitor changes.
 
-## 1. Authorization trong bề mặt tấn công API
+## 1. Authorization in the API attack surface
 
-**Authentication (xác thực)** trả lời câu hỏi chủ thể là ai hoặc request được gửi bởi danh tính nào. **Authorization (phân quyền)** quyết định chủ thể đó được phép làm gì, trên tài nguyên nào và trong ngữ cảnh nào.
+**Authentication** answers who a subject is or which identity sent the request. **Authorization** decides what that subject is allowed to do, on which resources, and in what context.
 
-Ví dụ:
+Example:
 
-- Xác thực xác nhận người dùng đã đăng nhập bằng tài khoản A.
-- Phân quyền xác định tài khoản A có được xem đơn hàng 123 hay không.
-- Phân quyền tiếp tục xác định A có được hủy đơn hàng đó ở trạng thái hiện tại hay không.
-- Phân quyền có thể giới hạn A chỉ xem trường thông tin cần thiết, không được đọc dữ liệu nội bộ hoặc dữ liệu thanh toán.
+- Authentication confirms the user signed in as account A.
+- Authorization determines whether account A may view order 123.
+- Authorization further determines whether A may cancel that order in its current state.
+- Authorization can restrict A to viewing only necessary fields without reading internal or payment data.
 
-Một request có token hợp lệ không có nghĩa là mọi endpoint đều được phép gọi. Một endpoint có xác thực cũng chưa chắc kiểm tra quyền đối với từng đối tượng mà nó trả về hoặc thay đổi.
+A request carrying a valid token does not mean every endpoint is callable. An endpoint enforcing authentication does not automatically verify permissions on every object it returns or modifies.
 
-Có thể mô hình hóa quyết định phân quyền như sau:
+An authorization decision can be modeled as:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 |---|---|
-| Subject | Ai hoặc workload nào đang yêu cầu? |
-| Action | Chủ thể muốn thực hiện hành động gì? |
-| Resource | Đối tượng hoặc tập dữ liệu nào bị tác động? |
-| Context | Tenant, môi trường, thời gian, trạng thái và điều kiện nào áp dụng? |
-| Policy | Quy tắc nào cho phép hoặc từ chối hành động? |
-| Decision | Cho phép, từ chối hay yêu cầu bước xác minh bổ sung? |
+| Subject | Who or which workload is requesting? |
+| Action | Which action does the subject want to perform? |
+| Resource | Which object or dataset is affected? |
+| Context | Which tenant, environment, time, state, and conditions apply? |
+| Policy | Which rules permit or deny the action? |
+| Decision | Permit, deny, or require additional verification? |
 
-Ví dụ, người dùng thuộc tenant A có thể đọc đơn hàng của chính tenant A nếu vai trò và quan hệ nghiệp vụ cho phép. Cùng người dùng đó không được đọc đơn hàng của tenant B chỉ bằng cách thay ID trong URL.
+For example, a user belonging to tenant A may read orders of tenant A if their role and business relationship permit. That same user must never read tenant B's orders merely by changing an ID in the URL.
 
-## 2. Các lớp phân quyền cần kiểm soát
+## 2. Authorization layers to control
 
-Rà soát API authorization cần xem xét ít nhất ba lớp chính và các ngữ cảnh mở rộng.
+Reviewing API authorization requires examining at least three core layers plus extended contexts.
 
-| Lớp | Câu hỏi | Ví dụ lỗi |
+| Layer | Question | Failure Example |
 |---|---|---|
-| Function-level authorization | Chủ thể có được gọi chức năng hoặc thao tác này không? | Người dùng thường gọi được API quản trị |
-| Object-level authorization | Chủ thể có được thao tác trên đối tượng cụ thể không? | Người dùng đổi orderId và xem đơn hàng của người khác |
-| Property-level authorization | Chủ thể có được đọc hoặc sửa từng thuộc tính không? | API trả internalNotes hoặc cho phép sửa isAdmin |
-| Tenant-level isolation | Chủ thể có thuộc phạm vi tenant của tài nguyên không? | User tenant A truy cập dữ liệu tenant B |
-| Contextual authorization | Điều kiện trạng thái, thời gian hoặc rủi ro có cho phép không? | Hủy đơn đã giao hoặc sửa hồ sơ đã khóa |
-| Service-level authorization | Workload gọi dịch vụ khác có đúng danh tính và quyền không? | Service báo cáo dùng credential có quyền quản trị toàn hệ thống |
+| Function-level authorization | Is the subject allowed to call this function or operation? | A regular user invokes an administrative API |
+| Object-level authorization | Is the subject allowed to act on the specific object? | A user swaps `orderId` and views another person's order |
+| Property-level authorization | Is the subject allowed to read or edit individual attributes? | The API returns `internalNotes` or lets `isAdmin` be modified |
+| Tenant-level isolation | Does the subject belong to the resource's tenant scope? | Tenant A user accesses tenant B data |
+| Contextual authorization | Do state, time, or risk conditions permit the action? | Canceling an already delivered order or editing a locked profile |
+| Service-level authorization | Does a workload calling another service hold proper identity and rights? | Reporting service uses credentials with system-wide admin privileges |
 
-Các lớp này bổ sung cho nhau. Kiểm tra role ở cấp route không thay thế kiểm tra object ownership. Kiểm tra object ownership không thay thế lọc thuộc tính nhạy cảm. Tenant isolation cần được thực thi ở cả truy vấn dữ liệu và các thao tác downstream.
+These layers complement one another. Route-level role checks do not replace object ownership checks. Object ownership checks do not replace filtering sensitive attributes. Tenant isolation must be enforced across both data queries and downstream operations.
 
-## 3. Kiểm kê bề mặt phân quyền API
+## 3. Inventorying the API authorization surface
 
-Bắt đầu bằng việc lập danh mục endpoint và hành động, sau đó nối từng endpoint với danh tính, tài nguyên, policy và dữ liệu mà nó có thể tác động.
+Start by cataloging endpoints and actions, then link each endpoint to the identities, resources, policies, and data it can affect.
 
-### 3.1. Thu thập endpoint và operation
+### 3.1. Collecting endpoints and operations
 
-Nguồn dữ liệu có thể gồm:
+Data sources may include:
 
-- OpenAPI hoặc API specification.
-- API gateway, ingress và reverse proxy configuration.
-- Route và controller trong source code.
-- GraphQL schema và resolver.
-- API version cũ hoặc endpoint nội bộ.
-- Log truy cập đã được phép sử dụng.
-- Service catalog và inventory của workload.
-- Tài liệu tích hợp, webhook và API của nhà cung cấp.
-- Job queue, worker và tác vụ bất đồng bộ.
+- OpenAPI or API specifications.
+- API gateway, ingress, and reverse proxy configurations.
+- Routes and controllers in source code.
+- GraphQL schemas and resolvers.
+- Legacy API versions or internal endpoints.
+- Authorized access logs.
+- Service catalogs and workload inventories.
+- Integration documentation, webhooks, and vendor APIs.
+- Job queues, workers, and asynchronous tasks.
 
-Với mỗi endpoint, ghi nhận method, path, version, service owner, authentication mechanism, action nghiệp vụ, loại resource và môi trường. Không chỉ dựa vào tài liệu vì route có thể tồn tại trong mã nguồn hoặc cấu hình nhưng chưa được cập nhật trong specification.
+For each endpoint, record method, path, version, service owner, authentication mechanism, business action, resource type, and environment. Do not rely solely on documentation because routes may exist in source code or configs without being updated in specifications.
 
-### 3.2. Lập ma trận endpoint và quyền
+### 3.2. Building an endpoint and permission matrix
 
-Một ma trận tối thiểu có thể gồm:
+A minimal matrix may include:
 
-| Endpoint | Action | Subject | Resource | Điều kiện | Owner |
+| Endpoint | Action | Subject | Resource | Conditions | Owner |
 |---|---|---|---|---|---|
-| GET /orders/{id} | order.read | customer | order | Cùng tenant và có quyền xem | Commerce API |
-| POST /orders | order.create | customer | new order | Tenant đang hoạt động | Commerce API |
-| POST /orders/{id}/cancel | order.cancel | customer hoặc support | order | Đơn ở trạng thái cho phép hủy | Order service |
-| GET /admin/users | user.list | admin | user collection | Role quản trị phù hợp | Identity service |
-| PATCH /users/{id} | user.update | user hoặc support | user profile | Chỉ trường được phép sửa | Account API |
+| GET /orders/{id} | order.read | customer | order | Same tenant and permitted to view | Commerce API |
+| POST /orders | order.create | customer | new order | Active tenant | Commerce API |
+| POST /orders/{id}/cancel | order.cancel | customer or support | order | Order in cancelable state | Order service |
+| GET /admin/users | user.list | admin | user collection | Appropriate admin role | Identity service |
+| PATCH /users/{id} | user.update | user or support | user profile | Editable fields only | Account API |
 
-Bảng là ví dụ minh họa. Mỗi hệ thống cần xác định action và điều kiện theo nghiệp vụ thực tế.
+This table is illustrative. Each system must define actions and conditions around real business logic.
 
-### 3.3. Xác định điểm thực thi policy
+### 3.3. Identifying policy enforcement points
 
-Ghi rõ nơi quyết định phân quyền được thực hiện:
+Explicitly document where authorization decisions are enforced:
 
-- API gateway hoặc edge middleware.
+- API gateway or edge middleware.
 - Authentication middleware.
-- Route guard hoặc controller.
+- Route guards or controllers.
 - Service layer.
-- Repository hoặc data access layer.
+- Repository or data access layer.
 - Policy decision service.
-- Worker hoặc consumer xử lý job.
-- Database row-level security nếu được sử dụng.
+- Workers or consumers processing jobs.
+- Database row-level security if used.
 
-Không mặc định rằng gateway đã kiểm tra quyền thay cho service. Gateway có thể xác thực token hoặc chặn route quản trị, nhưng thường không có đủ ngữ cảnh để biết người dùng có quyền xem một đơn hàng cụ thể hoặc sửa một trường cụ thể.
+Never assume the gateway checks permissions on behalf of the service. Gateways can validate tokens or block admin routes, yet usually lack context to know whether a user is allowed to view a specific order or edit a specific field.
 
 ## 4. Function-level authorization
 
-Function-level authorization kiểm soát chủ thể có thể gọi chức năng nào. Nó thường gắn với vai trò, scope hoặc policy cho các thao tác như đọc, tạo, cập nhật, xóa, phê duyệt, xuất dữ liệu và quản trị.
+Function-level authorization controls which functions a subject can call. It is commonly tied to roles, scopes, or policies for operations such as reading, creating, updating, deleting, approving, exporting data, and administering systems.
 
-Ví dụ, một API có các chức năng:
+For example, an API may have functions:
 
-- customer.readOwnOrders
-- customer.createOrder
-- support.readAssignedCases
-- support.refundOrder
-- admin.manageUsers
-- admin.changeSecurityPolicy
+- `customer.readOwnOrders`
+- `customer.createOrder`
+- `support.readAssignedCases`
+- `support.refundOrder`
+- `admin.manageUsers`
+- `admin.changeSecurityPolicy`
 
-Không nên gom mọi quyền vào một role quá rộng như admin nếu nghiệp vụ có thể tách quyền nhỏ hơn. Một nhân viên hỗ trợ có thể cần xem hồ sơ khách hàng được phân công nhưng không cần sửa policy bảo mật hoặc quản lý người dùng.
+Avoid bundling all privileges into an overly broad role like `admin` when business duties can be separated more narrowly. A support agent may need to view assigned customer cases without modifying security policies or managing users.
 
-Các kiểm soát quan trọng:
+Key controls:
 
-- Áp dụng deny-by-default cho chức năng chưa được cấp quyền.
-- Kiểm tra quyền ở server-side trên mọi request.
-- Tách quyền đọc, tạo, sửa, xóa, phê duyệt và xuất dữ liệu.
-- Không dựa vào việc ẩn nút hoặc route ở frontend.
-- Không coi endpoint ít được quảng bá là endpoint nội bộ đáng tin.
-- Bảo vệ cả method khác nhau trên cùng path.
-- Rà soát endpoint quản trị, debug, bulk operation và API version cũ.
-- Kiểm tra quyền sau khi thay đổi role hoặc nhóm.
+- Enforce deny-by-default for ungranted functions.
+- Check permissions server-side on every request.
+- Separate permissions for read, create, update, delete, approve, and export.
+- Never rely on hiding buttons or routes in the frontend.
+- Never treat lightly publicized endpoints as trusted internal endpoints.
+- Protect every HTTP method on the same path.
+- Review administrative endpoints, debug routes, bulk operations, and legacy API versions.
+- Re-check permissions after role or group changes.
 
-HTTP method không phải lúc nào cũng ánh xạ một-một với mức quyền. Một endpoint POST có thể chỉ tạo báo cáo hoặc có thể thực hiện chuyển tiền; một endpoint GET có thể xuất dữ liệu nhạy cảm. Phân quyền cần dựa trên action nghiệp vụ thực tế.
+HTTP methods do not always map one-to-one with privilege levels. A POST endpoint might only generate a report or execute a funds transfer; a GET endpoint might export sensitive data. Authorization must reflect the actual business action.
 
-## 5. Object-level authorization và BOLA
+## 5. Object-level authorization and BOLA
 
-Object-level authorization quyết định chủ thể có quyền truy cập đối tượng cụ thể hay không. Lỗi **Broken Object Level Authorization (BOLA)** xảy ra khi API xác thực người gọi nhưng không kiểm tra quyền của họ đối với object được yêu cầu.
+Object-level authorization determines whether a subject is permitted to access a specific object. **Broken Object Level Authorization (BOLA)** occurs when an API authenticates the caller yet fails to verify their permissions on the requested object.
 
-Ví dụ, một người dùng gọi GET /orders/1001 và được phép xem đơn của mình. Nếu họ đổi ID thành 1002 và API trả về đơn của người khác mà không kiểm tra quan hệ sở hữu, hệ thống có lỗi object-level authorization.
+For example, a user calls `GET /orders/1001` and is permitted to view their own order. If they change the ID to `1002` and the API returns someone else's order without verifying ownership, the system has an object-level authorization flaw.
 
-Các điểm cần rà soát:
+Points to review:
 
-- ID được lấy từ path, query, body, header hay nested object?
-- Quan hệ giữa user, tenant và object được xác minh ở đâu?
-- Có kiểm tra object trong từng action hay chỉ lúc đọc?
-- API list, search, export và download có lọc cùng phạm vi không?
-- Các ID lồng nhau có được kiểm tra không?
-- Một object có thể được truy cập qua nhiều route hoặc service không?
-- Quan hệ sở hữu có thể thay đổi trong quá trình xử lý không?
+- Is the ID taken from path, query, body, header, or nested objects?
+- Where is the relationship between user, tenant, and object verified?
+- Are object checks enforced on every action or only on reads?
+- Do list, search, export, and download APIs filter by the same scope?
+- Are nested IDs checked?
+- Can an object be accessed through multiple routes or services?
+- Can ownership relationships change during processing?
 
-Nguyên tắc:
+Principles:
 
-1. Lấy subject từ danh tính đã được xác thực ở server-side.
-2. Xác định object và phạm vi tenant từ dữ liệu có thẩm quyền.
-3. Kiểm tra policy cho action cụ thể.
-4. Chỉ truy xuất hoặc thay đổi object sau khi quyền được xác nhận.
-5. Áp dụng cùng quy tắc cho mọi đường truy cập tới object.
-6. Không dựa vào việc ID khó đoán như một biện pháp phân quyền.
+1. Obtain the subject from the server-side authenticated identity.
+2. Determine the object and tenant scope from authoritative data.
+3. Evaluate the policy for the specific action.
+4. Retrieve or modify the object only after permissions are confirmed.
+5. Apply identical rules across every access path to the object.
+6. Never rely on unguessable IDs as an authorization measure.
 
-UUID hoặc ID ngẫu nhiên có thể giảm khả năng đoán định danh nhưng không thay thế authorization. Nếu người gọi có thể lấy ID qua log, liên kết hoặc một endpoint khác, object vẫn cần được bảo vệ bằng policy.
+UUIDs or random IDs reduce identifier guessability, yet do not replace authorization. If a caller obtains an ID via logs, links, or another endpoint, the object must still be protected by policy.
 
 ## 6. Property-level authorization
 
-Một người dùng có thể được phép đọc object nhưng chỉ được xem một phần thuộc tính. Tương tự, họ có thể được phép cập nhật hồ sơ nhưng không được thay đổi role, trạng thái xác minh hoặc trường nội bộ.
+A user may be authorized to read an object yet see only a subset of its attributes. Similarly, they may update a profile without modifying roles, verification status, or internal fields.
 
-Property-level authorization kiểm soát trường nào có thể được đọc hoặc ghi theo subject, action và context. Các lỗi thường gặp gồm:
+Property-level authorization governs which fields may be read or written given a subject, action, and context. Common flaws include:
 
-- API trả thêm thuộc tính nội bộ mà client không cần.
-- Serializer tự động xuất toàn bộ model.
-- Mass assignment cho phép client gửi trường ngoài danh sách được phép.
-- DTO đầu vào được ánh xạ trực tiếp vào entity.
-- API update không phân biệt trường người dùng tự sửa và trường chỉ hệ thống được sửa.
-- Trường nhạy cảm bị lộ trong nested response hoặc GraphQL selection.
+- The API returns extra internal attributes the client does not need.
+- Serializers automatically output entire models.
+- Mass assignment allows clients to submit fields outside the permitted list.
+- Input DTOs map directly onto persistence entities.
+- Update APIs fail to separate user-editable fields from system-only fields.
+- Sensitive fields leak in nested responses or GraphQL selections.
 
-Ví dụ về chính sách thuộc tính:
+Example property policy:
 
-| Thuộc tính | Customer | Support | Admin |
+| Property | Customer | Support | Admin |
 |---|---|---|---|
-| displayName | Đọc và sửa của mình | Đọc theo case được phân công | Đọc và sửa theo nhiệm vụ |
-| email | Đọc và yêu cầu đổi của mình | Đọc khi cần hỗ trợ | Quản lý theo policy |
-| internalRiskScore | Không | Chỉ vai trò chuyên biệt | Theo quyền được cấp |
-| accountStatus | Chỉ xem trạng thái công khai | Yêu cầu quy trình thay đổi | Thay đổi theo phê duyệt |
-| isAdmin | Không được sửa | Không được sửa | Chỉ qua quy trình IAM riêng |
+| `displayName` | Read and edit own | Read for assigned cases | Read and edit per duty |
+| `email` | Read and request own change | Read when needed for support | Manage per policy |
+| `internalRiskScore` | No | Specialized roles only | Per granted privilege |
+| `accountStatus` | View public status only | Requires change workflow | Modify with approval |
+| `isAdmin` | Cannot edit | Cannot edit | Dedicated IAM workflow only |
 
-Cách phòng thủ:
+Defenses:
 
-- Dùng response DTO hoặc field allowlist thay vì serialize toàn bộ entity.
-- Dùng input schema chỉ chứa trường được phép cập nhật.
-- Tách API nghiệp vụ khỏi API quản trị.
-- Kiểm tra quyền trên từng field nhạy cảm.
-- Đặt giá trị do hệ thống quản lý ở server-side.
-- Từ chối hoặc bỏ qua trường ngoài hợp đồng theo chính sách rõ ràng và ghi nhận khi cần.
-- Kiểm thử nested object và bulk update.
+- Use response DTOs or field allowlists rather than serializing full entities.
+- Use input schemas containing only updatable fields.
+- Separate business APIs from administrative APIs.
+- Enforce permissions on individual sensitive fields.
+- Set system-managed values server-side.
+- Reject or ignore out-of-contract fields under an explicit policy and log as needed.
+- Test nested objects and bulk updates.
 
-Không dựa vào validation kiểu dữ liệu để thay thế authorization. Một giá trị isAdmin có thể hợp lệ về kiểu boolean nhưng người dùng vẫn không có quyền thay đổi nó.
+Never rely on data-type validation to replace authorization. An `isAdmin` value may be a valid boolean yet the user remains unauthorized to modify it.
 
-## 7. Tenant isolation và ranh giới dữ liệu
+## 7. Tenant isolation and data boundaries
 
-Trong hệ thống multi-tenant, tenant là một ranh giới bảo mật quan trọng. Mọi thao tác cần đảm bảo subject chỉ truy cập dữ liệu thuộc tenant mà họ được phép tham gia.
+In multi-tenant systems, the tenant is a primary security boundary. Every operation must ensure subjects access data belonging strictly to tenants they are authorized to participate in.
 
-Tenant context có thể đến từ:
+Tenant context may come from:
 
-- Claim trong token đã được xác minh.
-- Quan hệ membership trong hệ thống danh tính.
-- Context được tạo bởi service tin cậy.
-- Mapping server-side giữa principal và tenant.
-- Cơ chế delegated access được kiểm tra theo policy.
+- Claims in a verified token.
+- Membership relationships in the identity system.
+- Context constructed by a trusted service.
+- Server-side mapping between principal and tenant.
+- Delegated access mechanisms checked against policy.
 
-Không lấy tenant ID từ header hoặc body rồi tin trực tiếp. Nếu client gửi tenant ID để chọn workspace, server cần xác minh principal có membership và quyền trong tenant đó.
+Never pull a tenant ID from headers or bodies and trust it directly. When a client sends a tenant ID to select a workspace, the server must verify the principal holds membership and permissions in that tenant.
 
-### 7.1. Kiểm soát ở tầng truy vấn
+### 7.1. Query-layer enforcement
 
-Nên đưa tenant scope vào truy vấn dữ liệu hoặc repository để tránh quên lọc ở một endpoint. Ví dụ logic minh họa:
+Embed tenant scope directly in data queries or repositories so filtering cannot be overlooked on a single endpoint. Illustrative logic:
 
 ~~~text
 subject = authenticatedPrincipal()
@@ -216,369 +216,369 @@ authorize(subject, "order.read", order)
 return mapToAllowedResponse(order, subject)
 ~~~
 
-Ví dụ chỉ minh họa luồng xử lý. Cách trả 404 hoặc 403 cần nhất quán theo chính sách và không được dùng để che lỗi authorization trong log nội bộ.
+This example illustrates processing flow only. Whether to return `404` or `403` must stay consistent with policy and never mask authorization errors in internal logs.
 
-### 7.2. Các đường dễ bỏ sót tenant
+### 7.2. Paths where tenant checks are easily missed
 
-- Search, pagination và filter.
-- Export CSV hoặc báo cáo.
-- Download file và attachment.
-- Batch request chứa nhiều object ID.
-- Background job và scheduled task.
-- Cache key và CDN variation.
-- Webhook và event consumer.
-- GraphQL nested resolver.
-- Admin impersonation hoặc support access.
-- Analytics, audit và data warehouse.
+- Search, pagination, and filtering.
+- CSV exports or reports.
+- File downloads and attachments.
+- Batch requests containing multiple object IDs.
+- Background jobs and scheduled tasks.
+- Cache keys and CDN variations.
+- Webhooks and event consumers.
+- GraphQL nested resolvers.
+- Admin impersonation or support access.
+- Analytics, auditing, and data warehouses.
 
-Kiểm tra tenant ở endpoint đầu tiên chưa đủ nếu service downstream truy vấn lại dữ liệu mà không mang theo context đã xác minh.
+Checking the tenant at the entry endpoint is insufficient if downstream services re-query data without carrying verified context.
 
-## 8. RBAC, ABAC và ReBAC
+## 8. RBAC, ABAC, and ReBAC
 
-Các mô hình phân quyền có thể được dùng riêng hoặc kết hợp.
+Authorization models can be used individually or combined.
 
 ### 8.1. RBAC – Role-Based Access Control
 
-RBAC gán quyền cho role, sau đó gán role cho subject.
+RBAC assigns permissions to roles, then assigns roles to subjects.
 
-Ví dụ:
+Example:
 
-- customer: xem và quản lý dữ liệu của chính mình.
-- support: xử lý case được phân công.
-- analyst: đọc báo cáo trong phạm vi.
-- administrator: quản lý cấu hình được chỉ định.
+- `customer`: view and manage own data.
+- `support`: handle assigned cases.
+- `analyst`: read reports within scope.
+- `administrator`: manage designated configurations.
 
-RBAC dễ hiểu và quản lý khi vai trò ổn định. Tuy nhiên, role có thể phình to hoặc tạo quá nhiều biến thể nếu mọi điều kiện đều được mã hóa thành role.
+RBAC is straightforward to understand and govern when roles are stable. However, roles can proliferate or spawn excessive variants if every condition gets encoded as a role.
 
 ### 8.2. ABAC – Attribute-Based Access Control
 
-ABAC quyết định dựa trên thuộc tính của subject, resource, action và environment.
+ABAC makes decisions using attributes of the subject, resource, action, and environment.
 
-Ví dụ, nhân viên hỗ trợ chỉ được đọc hồ sơ nếu:
+For example, a support agent may read a profile only if:
 
-- Subject thuộc nhóm support đã xác minh.
-- Resource thuộc tenant được phân công.
-- Case đang được gán cho nhóm đó.
-- Action là read.
-- Mục đích hỗ trợ còn hiệu lực.
+- The subject belongs to a verified support group.
+- The resource belongs to an assigned tenant.
+- The case is assigned to that group.
+- The action is `read`.
+- The support purpose remains active.
 
-ABAC phù hợp khi quyền phụ thuộc nhiều điều kiện động, nhưng policy cần được kiểm thử, giải thích và quản lý phiên bản.
+ABAC fits scenarios where access depends on dynamic conditions, though policies must be tested, explainable, and version-controlled.
 
 ### 8.3. ReBAC – Relationship-Based Access Control
 
-ReBAC dựa trên quan hệ giữa subject và resource, ví dụ:
+ReBAC relies on relationships between subject and resource, such as:
 
-- User là owner của document.
-- User là member của project.
-- Nhân viên được assign vào case.
-- Manager quản lý một nhóm.
-- Service được phép truy cập resource qua relationship đã đăng ký.
+- User is the owner of a document.
+- User is a member of a project.
+- Agent is assigned to a case.
+- Manager oversees a group.
+- Service is authorized to access a resource via a registered relationship.
 
-ReBAC hữu ích với hệ thống có chia sẻ tài nguyên, tổ chức phân cấp hoặc quyền cộng tác.
+ReBAC works well for systems with resource sharing, hierarchical organizations, or collaborative permissions.
 
-### 8.4. Kết hợp mô hình
+### 8.4. Combining models
 
-Một quyết định thực tế có thể kết hợp:
+A practical decision may combine:
 
-- RBAC xác định nhóm chức năng.
-- ReBAC xác định quan hệ với object.
-- ABAC áp dụng điều kiện tenant, trạng thái, thời gian hoặc mức nhạy cảm.
+- RBAC to define functional groups.
+- ReBAC to establish object relationships.
+- ABAC to enforce tenant, state, time, or sensitivity conditions.
 
-Không chọn mô hình chỉ vì tên gọi. Hãy dựa vào độ phức tạp policy, khả năng giải thích, nguồn dữ liệu thuộc tính và cách kiểm thử. Mọi mô hình đều cần deny-by-default, log quyết định và cơ chế rà soát quyền.
+Do not pick a model merely for its name. Base the choice on policy complexity, explainability, attribute data sources, and testability. Every model requires deny-by-default, decision logging, and permission review processes.
 
-## 9. OAuth scope, token và claim
+## 9. OAuth scopes, tokens, and claims
 
-OAuth scope thường mô tả nhóm quyền mà client được cấp hoặc yêu cầu. Scope có thể giới hạn khả năng gọi API nhưng không tự động chứng minh client được truy cập mọi object trong phạm vi đó.
+OAuth scopes typically describe permission groups granted to or requested by a client. Scopes limit which APIs can be called, yet do not automatically prove the client may access every object within that scope.
 
-Ví dụ:
+Example:
 
-- orders.read
-- orders.create
-- reports.export
-- profile.update
+- `orders.read`
+- `orders.create`
+- `reports.export`
+- `profile.update`
 
-Một token có scope orders.read vẫn cần kiểm tra user hoặc workload có quyền đọc order cụ thể hay không. Scope không nên thay thế object-level authorization hoặc tenant isolation.
+A token carrying `orders.read` still requires verifying whether the user or workload is allowed to read a specific order. Scopes must never replace object-level authorization or tenant isolation.
 
-Khi sử dụng JWT access token, kiểm tra:
+When using JWT access tokens, verify:
 
-- Chữ ký theo thuật toán và khóa được tin cậy.
-- Issuer đúng với hệ thống phát hành.
-- Audience phù hợp với API nhận token.
-- Thời hạn exp và các điều kiện thời gian như nbf nếu có.
-- Subject và client identity theo ngữ cảnh.
-- Scope, role hoặc entitlement theo policy.
-- Key rotation và cách xử lý khóa bị thu hồi.
-- Token không được chấp nhận ở API khác chỉ vì chữ ký hợp lệ.
+- Signature using trusted algorithms and keys.
+- Issuer matching the issuing system.
+- Audience matching the API receiving the token.
+- Expiration (`exp`) and time conditions such as `nbf` if present.
+- Subject and client identity in context.
+- Scopes, roles, or entitlements per policy.
+- Key rotation and revoked-key handling.
+- Tokens are not accepted by other APIs simply because the signature is valid.
 
-Không tin claim chỉ vì nó xuất hiện trong payload JWT. Phải xác minh token theo quy tắc của issuer. Không chấp nhận thuật toán hoặc key do client tự chọn nếu không nằm trong cấu hình tin cậy. Nếu role hoặc membership thay đổi, cần hiểu độ trễ đồng bộ và thời gian token cũ còn hiệu lực.
+Never trust a claim merely because it appears in a JWT payload. Validate tokens under issuer rules. Never accept client-chosen algorithms or keys outside trusted configuration. When roles or memberships change, understand synchronization lag and how long older tokens remain valid.
 
-Đối với delegated authorization, xác định rõ người dùng cuối, client ứng dụng, resource server và quyền mà client được ủy quyền. Một service gọi thay mặt người dùng không được tự động nâng quyền lên toàn bộ quyền của chính service.
+For delegated authorization, clearly distinguish the end user, client application, resource server, and delegated rights. A service calling on a user's behalf must never automatically escalate to the service's own full privileges.
 
 ## 10. Service-to-service authorization
 
-API nội bộ cũng cần authorization. Mạng private hoặc service mesh không chứng minh rằng mọi workload đều được phép gọi mọi service.
+Internal APIs also require authorization. Private networks or service meshes do not prove every workload is authorized to call every service.
 
-Mỗi workload nên có danh tính riêng và quyền tối thiểu theo dịch vụ, resource và action. Ưu tiên workload identity hoặc credential ngắn hạn; tránh chia sẻ một API key giữa nhiều service.
+Each workload should hold its own identity with least-privilege permissions scoped by service, resource, and action. Prefer workload identities or short-lived credentials; avoid sharing one API key across multiple services.
 
-Cần xác định:
+Determine:
 
-- Service nào gọi service nào?
-- Danh tính workload được xác minh ở lớp nào?
-- Token có audience phù hợp với service đích không?
-- Scope hoặc role nào được cấp?
-- Service đích có kiểm tra quyền nghiệp vụ hay chỉ tin gateway?
-- Quyền có giới hạn tenant hoặc resource không?
-- Credential và trust relationship được xoay vòng ra sao?
-- Log có liên kết được caller, request và hành động không?
+- Which services call which services?
+- At which layer is workload identity verified?
+- Does the token audience match the target service?
+- Which scopes or roles are granted?
+- Does the target service check business permissions or blindly trust the gateway?
+- Are privileges scoped by tenant or resource?
+- How are credentials and trust relationships rotated?
+- Do logs correlate caller, request, and action?
 
-Khi service A gọi service B thay mặt người dùng, cần truyền ngữ cảnh delegated identity theo cơ chế an toàn. Không chuyển tiếp nguyên token người dùng tới mọi downstream service nếu service đó không cần token hoặc không được phép xử lý nó.
+When service A calls service B on behalf of a user, pass delegated identity context securely. Never forward raw user tokens to every downstream service if those services do not need the token or are not authorized to process it.
 
-## 11. Phân quyền cho batch, bulk và asynchronous API
+## 11. Authorization for batch, bulk, and asynchronous APIs
 
-Các endpoint xử lý nhiều object hoặc tạo tác vụ nền dễ bỏ sót authorization vì việc kiểm tra có thể diễn ra ở thời điểm nhận request nhưng hành động thực hiện sau đó.
+Endpoints processing multiple objects or spawning background jobs easily overlook authorization because checks may occur at request ingestion while execution happens later.
 
-### 11.1. Batch và bulk operations
+### 11.1. Batch and bulk operations
 
-Với request chứa nhiều ID:
+For requests containing multiple IDs:
 
-- Kiểm tra quyền trên từng object hoặc xác định rõ chính sách cho toàn bộ tập.
-- Không để một object hợp lệ làm cho mọi object khác tự động được phép.
-- Giới hạn số lượng object và kích thước request.
-- Xác định hành vi khi một phần object bị từ chối.
-- Tránh trả thông tin cho biết object của tenant khác có tồn tại hay không nếu policy không cho phép.
-- Ghi nhận kết quả theo từng object ở mức an toàn.
+- Enforce permission checks on each object or define explicit policies for the entire set.
+- Never let one valid object authorize all remaining objects.
+- Bound object counts and request sizes.
+- Define behavior when a subset of objects is denied.
+- Avoid disclosing whether unauthorized tenants' objects exist unless policy permits.
+- Log per-object outcomes safely.
 
-### 11.2. Asynchronous job
+### 11.2. Asynchronous jobs
 
-Khi API tạo job nền, lưu subject, tenant, action, resource scope và thời điểm tạo theo cách có thể kiểm chứng. Worker cần xác minh context và policy tại thời điểm thực thi theo yêu cầu nghiệp vụ.
+When an API creates a background job, record subject, tenant, action, resource scope, and creation timestamp verifiably. Workers should validate context and policy at execution time per business requirements.
 
-Nếu quyền của người yêu cầu bị thu hồi sau khi tạo job, cần xác định job có được tiếp tục hay phải hủy. Không dựa vào một message queue payload có thể bị sửa để quyết định danh tính hoặc quyền.
+If the requester's permissions are revoked after job creation, define whether the job continues or cancels. Never rely on a mutable message queue payload to assert identity or permissions.
 
-Job nên có:
+Jobs should carry:
 
-- Requester principal và client identity.
-- Tenant và resource scope.
-- Policy hoặc decision reference nếu cần audit.
-- Trạng thái và thời điểm hết hạn.
-- Cơ chế hủy hoặc thu hồi.
-- Log liên kết request ban đầu với thao tác worker.
+- Requester principal and client identity.
+- Tenant and resource scope.
+- Policy or decision reference if auditing is needed.
+- Status and expiration timestamp.
+- Cancellation or revocation mechanism.
+- Logs linking the initial request to worker actions.
 
-### 11.3. Webhook và callback
+### 11.3. Webhooks and callbacks
 
-Webhook thường dùng chữ ký hoặc credential để xác minh nguồn gửi. Sau xác thực nguồn, vẫn cần kiểm tra event có được phép tác động tới tài nguyên và tenant nào không. Không để một webhook hợp lệ từ đối tác tự chọn object ID ngoài quan hệ tích hợp đã đăng ký.
+Webhooks usually verify sender source via signatures or credentials. After authenticating the source, still check which resources and tenants the event is permitted to modify. Never let a valid partner webhook pick arbitrary object IDs outside its registered integration relationship.
 
-## 12. GraphQL và API có cấu trúc lồng nhau
+## 12. GraphQL and nested APIs
 
-GraphQL thường có một endpoint nhưng nhiều query, mutation và resolver. Chỉ bảo vệ route duy nhất có thể bỏ sót quyền ở cấp field hoặc object.
+GraphQL typically has one endpoint but many queries, mutations, and resolvers. Protecting only the single route misses field- and object-level permissions.
 
-Rà soát:
+Review:
 
-- Query và mutation nào được hỗ trợ?
-- Resolver có kiểm tra object-level authorization không?
-- Nested resolver có giữ tenant context không?
-- Field nhạy cảm có được giới hạn theo role hoặc relationship không?
-- Alias, fragment và batch có làm tăng số object được truy cập không?
-- Introspection có được cấu hình phù hợp với môi trường không?
-- Depth, complexity và pagination có giới hạn không?
-- DataLoader hoặc cache có tách key theo subject và tenant không?
+- Which queries and mutations are supported?
+- Do resolvers enforce object-level authorization?
+- Do nested resolvers preserve tenant context?
+- Are sensitive fields restricted by role or relationship?
+- Can aliases, fragments, and batching amplify accessible objects?
+- Is introspection configured appropriately for the environment?
+- Are depth, complexity, and pagination bounded?
+- Do DataLoaders or caches partition keys by subject and tenant?
 
-Authorization cần được thực thi tại resolver hoặc service layer có đủ ngữ cảnh. Một query cấp cao được phép không có nghĩa là mọi field lồng nhau đều được phép đọc.
+Authorization must be enforced in resolvers or a service layer with full context. An authorized top-level query does not imply every nested field is readable.
 
-## 13. Cache, dữ liệu dẫn xuất và quyền truy cập
+## 13. Caching, derived data, and access rights
 
-Cache có thể lưu response API, object hoặc kết quả policy. Nếu cache key không bao gồm ngữ cảnh bảo mật cần thiết, dữ liệu của một user hoặc tenant có thể được trả cho chủ thể khác.
+Caches can store API responses, objects, or policy results. If cache keys omit essential security context, one user's or tenant's data may be served to another subject.
 
-Các câu hỏi cần kiểm tra:
+Questions to verify:
 
-- Cache có phân tách theo tenant và user khi response mang tính cá nhân không?
-- Quyền bị thu hồi có làm mất hiệu lực cache không?
-- Cache của policy decision có thời hạn và invalidation rõ ràng không?
-- Search index hoặc data warehouse có giữ tenant boundary không?
-- Export file có được bảo vệ sau khi tạo không?
-- Signed URL hoặc download token có giới hạn thời gian và object không?
-- Response nhạy cảm có được cache tại CDN hoặc proxy không?
+- Are caches partitioned by tenant and user for personalized responses?
+- Does revoking permissions invalidate cached entries?
+- Do policy decision caches have explicit TTLs and invalidation?
+- Do search indices or data warehouses preserve tenant boundaries?
+- Are export files protected after generation?
+- Are signed URLs or download tokens time- and object-bounded?
+- Are sensitive responses cached at CDNs or proxies?
 
-Không dùng một cache key chung cho response phụ thuộc identity. Nếu cache dữ liệu dùng chung, phải chứng minh dữ liệu đó không phụ thuộc subject hoặc quyền. Với file export, quyền truy cập cần được kiểm tra khi tải xuống, không chỉ khi tạo file.
+Never share one cache key across identity-dependent responses. If caching shared data, prove the data does not depend on subject or permissions. For file exports, enforce access checks at download time as well as generation time.
 
-## 14. Lỗi phân quyền thường gặp
+## 14. Common authorization flaws
 
 ### 14.1. BOLA / IDOR
 
-API nhận object ID từ client nhưng không xác minh quan hệ giữa subject và object. Kết quả là người dùng có thể đọc hoặc sửa dữ liệu ngoài phạm vi.
+The API takes a client-supplied object ID without verifying the subject-object relationship, allowing users to read or edit out-of-scope data.
 
 ### 14.2. Broken Function Level Authorization (BFLA)
 
-Một chức năng quản trị hoặc thao tác đặc quyền không có kiểm tra role hoặc policy phù hợp. Ví dụ, route nội bộ được bảo vệ chỉ bằng việc ẩn khỏi giao diện.
+An administrative feature or privileged operation lacks proper role or policy enforcement—for example, an internal route protected solely by hiding it from the UI.
 
 ### 14.3. Broken Object Property Level Authorization
 
-API trả hoặc nhận thuộc tính mà subject không được phép đọc hoặc sửa. Đây là nhóm vấn đề thường liên quan đến excessive data exposure và mass assignment.
+The API returns or accepts attributes the subject is unauthorized to read or modify. This category commonly involves excessive data exposure and mass assignment.
 
 ### 14.4. Tenant isolation failure
 
-Một endpoint, truy vấn hoặc job không áp dụng tenant scope, dẫn đến truy cập chéo tenant.
+An endpoint, query, or job omits tenant scoping, leading to cross-tenant access.
 
 ### 14.5. Privilege escalation
 
-Một subject có thể thay đổi role, nhóm, quyền hoặc thuộc tính điều khiển truy cập của chính mình thông qua API không được bảo vệ đúng.
+A subject alters their own role, group, permissions, or access-control attributes via an inadequately protected API.
 
 ### 14.6. Confused deputy
 
-Một service có quyền rộng thực hiện hành động theo yêu cầu của caller mà không kiểm tra caller có quyền yêu cầu hành động đó không. Service bị lợi dụng như một đại diện có đặc quyền.
+A broadly privileged service performs an action requested by a caller without verifying whether the caller is authorized to request that action, abusing the service as a privileged proxy.
 
 ### 14.7. Stale authorization
 
-Quyền đã bị thu hồi nhưng token, cache, session, job hoặc bản sao dữ liệu vẫn cho phép truy cập. Cần xác định độ trễ và cơ chế invalidation.
+Permissions have been revoked, yet tokens, caches, sessions, jobs, or replicated data continue allowing access. Measure propagation lag and invalidation mechanisms.
 
-## 15. Thiết kế policy enforcement
+## 15. Designing policy enforcement
 
-Một kiến trúc rõ ràng thường tách nơi thực thi policy và nơi quyết định policy:
+A clean architecture separates policy enforcement from policy decision-making:
 
-- **Policy Enforcement Point (PEP):** thành phần chặn request và áp dụng quyết định, ví dụ middleware hoặc service layer.
-- **Policy Decision Point (PDP):** thành phần đánh giá policy và trả quyết định.
-- **Policy Administration Point (PAP):** nơi quản trị, phê duyệt và phát hành policy.
-- **Policy Information Point (PIP):** nguồn cung cấp thuộc tính như membership, ownership, trạng thái object và context.
+- **Policy Enforcement Point (PEP):** intercepts requests and enforces decisions, such as middleware or the service layer.
+- **Policy Decision Point (PDP):** evaluates policies and returns decisions.
+- **Policy Administration Point (PAP):** manages, approves, and publishes policies.
+- **Policy Information Point (PIP):** supplies attributes like membership, ownership, object state, and context.
 
-Không bắt buộc mọi hệ thống phải có dịch vụ policy riêng. Với ứng dụng nhỏ, policy có thể nằm trong service layer. Điều quan trọng là logic nhất quán, dễ kiểm thử và không bị bỏ qua bởi một route hoặc worker khác.
+Not every system needs a standalone policy service. For smaller applications, policy logic can reside in the service layer. What matters is that logic stays consistent, testable, and cannot be bypassed by another route or worker.
 
-Quy trình quyết định nên có:
+Decision flow should follow:
 
-1. Xác minh principal và nguồn danh tính.
-2. Xác định action và resource.
-3. Nạp thuộc tính cần thiết từ nguồn có thẩm quyền.
-4. Đánh giá policy theo ngữ cảnh.
-5. Mặc định từ chối nếu policy hoặc dữ liệu cần thiết không thể xác minh.
-6. Thực thi action sau khi được phép.
-7. Ghi decision metadata và kết quả theo chính sách logging.
-8. Theo dõi thay đổi policy và quyền.
+1. Verify principal and identity source.
+2. Identify action and resource.
+3. Load required attributes from authoritative sources.
+4. Evaluate policy in context.
+5. Default to deny if policies or required data cannot be verified.
+6. Execute action once permitted.
+7. Log decision metadata and outcome per logging policy.
+8. Monitor policy and permission changes.
 
-Nếu policy service không khả dụng, quyết định fail-open có thể mở quyền ngoài dự kiến. Với thao tác nhạy cảm, ưu tiên fail-closed hoặc trạng thái từ chối an toàn; các yêu cầu sẵn sàng cao cần có thiết kế dự phòng và giới hạn rủi ro rõ ràng.
+If the policy service goes down, failing open grants unintended permissions. For sensitive operations, prefer fail-closed or safe denial states; high-availability requirements need explicit fallback designs with bounded risk.
 
-## 16. Kiểm thử authorization có phạm vi
+## 16. Scoped authorization testing
 
-Kiểm thử cần xác nhận quyền đúng ở từng lớp, không chỉ kiểm tra người dùng chưa đăng nhập bị từ chối.
+Testing must confirm permissions at every layer, not merely that unauthenticated users are rejected.
 
-### 16.1. Xây dựng ma trận kiểm thử
+### 16.1. Building a test matrix
 
-Tạo các principal thử nghiệm có vai trò và quan hệ khác nhau:
+Create test principals with distinct roles and relationships:
 
-| Principal thử nghiệm | Quan hệ với resource | Kết quả mong đợi |
+| Test Principal | Relationship to Resource | Expected Result |
 |---|---|---|
-| User A | Owner trong tenant A | Chỉ được action được cấp |
-| User B | Không phải owner, cùng tenant A | Bị từ chối action chỉ dành cho owner |
-| User C | Thuộc tenant B | Không truy cập resource tenant A |
-| Support | Được assign vào case | Chỉ truy cập phạm vi case được giao |
-| Analyst | Chỉ có quyền đọc báo cáo | Không tạo, sửa hoặc xóa dữ liệu |
-| Service X | Có scope cho API cụ thể | Không gọi API hoặc resource ngoài scope |
-| Anonymous | Không có danh tính | Chỉ truy cập endpoint công khai |
+| User A | Owner in tenant A | Permitted only granted actions |
+| User B | Non-owner, same tenant A | Denied owner-only actions |
+| User C | Belongs to tenant B | Cannot access tenant A resources |
+| Support | Assigned to case | Accesses only assigned case scope |
+| Analyst | Report read-only permission | Cannot create, edit, or delete data |
+| Service X | Scoped to specific API | Cannot invoke out-of-scope APIs or resources |
+| Anonymous | Unauthenticated | Accesses public endpoints only |
 
-Kiểm tra positive case và negative case. Một hệ thống từ chối tất cả request không phải là phân quyền đúng; nó phải cho phép đúng hành động hợp lệ và từ chối hành động ngoài policy.
+Test both positive and negative cases. A system denying all requests is not working authorization; it must allow valid actions and deny out-of-policy actions.
 
-### 16.2. Các nhóm kiểm thử
+### 16.2. Test categories
 
-- Function-level: role thường gọi chức năng quản trị.
-- Object-level: thay object ID trong cùng tenant và khác tenant.
-- Property-level: gửi field không được phép và kiểm tra response có field nhạy cảm.
-- Tenant-level: kiểm tra list, search, export, batch và nested resource.
-- Token-level: issuer, audience, scope, expiry, role change và revocation.
-- Service-level: caller identity, delegated access và workload scope.
-- Async: quyền lúc tạo job, lúc thực thi và sau khi thu hồi.
-- Cache: truy cập chéo user hoặc tenant và invalidation sau thay đổi quyền.
-- Versioning: API cũ có áp dụng cùng policy hay không.
+- Function-level: regular roles calling admin functions.
+- Object-level: swapping object IDs within the same tenant and across tenants.
+- Property-level: submitting disallowed fields and inspecting responses for sensitive fields.
+- Tenant-level: testing lists, searches, exports, batches, and nested resources.
+- Token-level: issuer, audience, scopes, expiry, role changes, and revocation.
+- Service-level: caller identity, delegated access, and workload scope.
+- Async: permissions at job creation, execution time, and post-revocation.
+- Cache: cross-user or cross-tenant access and invalidation after permission changes.
+- Versioning: whether legacy APIs enforce equivalent policies.
 
-### 16.3. Quy tắc an toàn
+### 16.3. Safety rules
 
-- Dùng tenant và dữ liệu thử nghiệm do tổ chức kiểm soát.
-- Không dùng ID của khách hàng thật để thử truy cập chéo.
-- Không đọc hoặc thay đổi dữ liệu ngoài tài khoản kiểm thử.
-- Không chạy bulk export, delete hoặc giao dịch thật.
-- Giới hạn request rate và số lượng object.
-- Dừng khi response cho thấy dữ liệu không thuộc phạm vi.
-- Lưu bằng chứng đã che dữ liệu cá nhân và credential.
-- Ghi rõ endpoint, principal, action, resource giả lập và kết quả mong đợi.
+- Use organization-controlled test tenants and mock data.
+- Never use real customer IDs to test cross-access.
+- Never read or modify data outside test accounts.
+- Never run bulk exports, deletes, or real transactions.
+- Limit request rates and object counts.
+- Stop immediately if responses reveal out-of-scope data.
+- Store evidence with personal data and credentials redacted.
+- Record endpoint, principal, action, mock resource, and expected result.
 
-Nếu phát hiện có thể truy cập chéo tenant hoặc object, dừng ở mức đủ để xác nhận vấn đề trong môi trường được phép và báo chủ sở hữu. Không mở rộng truy cập để thu thập thêm dữ liệu thật.
+If cross-tenant or cross-object access is observed, stop at the minimal confirmation needed within the authorized environment and notify the owner. Never expand access to harvest real data.
 
-## 17. Logging và giám sát quyết định phân quyền
+## 17. Logging and monitoring authorization decisions
 
-Log authorization cần giúp trả lời ai yêu cầu hành động gì trên tài nguyên nào, quyết định dựa trên policy nào và kết quả ra sao. Không ghi dữ liệu nhạy cảm không cần thiết.
+Authorization logs should answer who requested which action on which resource, which policy governed the decision, and what resulted—without logging unnecessary sensitive data.
 
-Các trường có thể ghi:
+Fields worth recording:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Request ID | Liên kết request qua các service |
-| Subject / client | Danh tính đã xác minh |
-| Tenant context | Phạm vi tenant đã xác định |
-| Action | Hành động nghiệp vụ |
-| Resource type và ID | Đối tượng bị tác động, có thể dùng ID đã che hoặc token hóa |
-| Decision | Permit hoặc deny |
-| Policy reference | Phiên bản hoặc rule được áp dụng |
-| Reason code | Lý do quyết định ở mức an toàn |
-| Timestamp | Thời điểm và múi giờ |
-| Result | Thành công, thất bại hoặc bị từ chối |
-| Source service | Thành phần thực hiện kiểm tra |
+| Request ID | Correlate requests across services |
+| Subject / client | Verified identity |
+| Tenant context | Resolved tenant scope |
+| Action | Business action |
+| Resource type and ID | Affected object; may use masked or tokenized IDs |
+| Decision | Permit or deny |
+| Policy reference | Applied version or rule |
+| Reason code | Safe-level decision reason |
+| Timestamp | Timestamp and timezone |
+| Result | Succeeded, failed, or denied |
+| Source service | Component performing the check |
 
-Không ghi access token, session cookie hoặc toàn bộ payload chỉ để hỗ trợ điều tra. Tránh để reason code tiết lộ sự tồn tại của object thuộc tenant khác cho người gọi; thông tin chi tiết có thể chỉ hiển thị trong log nội bộ có kiểm soát.
+Never log access tokens, session cookies, or full payloads merely for investigation. Avoid letting reason codes reveal to callers whether objects exist in another tenant; detailed diagnostics belong strictly in access-controlled internal logs.
 
-Cảnh báo có thể tập trung vào:
+Alerts can focus on:
 
-- Nhiều lần bị từ chối trên nhiều object hoặc tenant.
-- Thay đổi role, membership hoặc policy bất thường.
-- Service account gọi endpoint ngoài phạm vi.
-- Bulk request tăng đột biến.
-- API version cũ có lưu lượng trở lại.
-- Quyền bị thu hồi nhưng vẫn có request thành công.
-- Policy decision service lỗi hoặc fallback.
-- Truy cập export, download hoặc dữ liệu nhạy cảm ngoài mẫu thông thường.
+- Repeated denials across multiple objects or tenants.
+- Unusual role, membership, or policy changes.
+- Service accounts invoking out-of-scope endpoints.
+- Sudden spikes in bulk requests.
+- Traffic returning to legacy API versions.
+- Successful requests continuing after privilege revocation.
+- Policy decision service errors or fallbacks.
+- Exports, downloads, or sensitive data accesses deviating from normal patterns.
 
-## 18. Quản lý vòng đời quyền và thay đổi API
+## 18. Permission lifecycle and API change management
 
-Authorization thay đổi khi người dùng đổi vai trò, rời tổ chức, chuyển tenant, object đổi owner, hợp đồng kết thúc hoặc API thêm chức năng mới.
+Authorization changes when users change roles, leave the organization, switch tenants, objects change owners, contracts end, or APIs add features.
 
-Các sự kiện cần kích hoạt rà soát:
+Events that should trigger reviews:
 
-- Tạo hoặc thay đổi role và permission.
-- Thêm endpoint, method, field hoặc API version.
-- Thay đổi schema hoặc model dữ liệu.
-- Thêm service-to-service integration.
-- Thay đổi tenant membership hoặc relationship.
-- Tạo chức năng export, batch hoặc asynchronous job.
-- Thay đổi policy engine hoặc nguồn thuộc tính.
-- Thay đổi cache, gateway hoặc service mesh.
-- Thu hồi credential hoặc chấm dứt nhà cung cấp.
+- Creating or modifying roles and permissions.
+- Adding endpoints, methods, fields, or API versions.
+- Changing schemas or data models.
+- Adding service-to-service integrations.
+- Changing tenant memberships or relationships.
+- Creating export, batch, or asynchronous job features.
+- Changing policy engines or attribute sources.
+- Changing caches, gateways, or service meshes.
+- Revoking credentials or terminating vendors.
 
-Mỗi thay đổi API cần cập nhật ma trận endpoint và quyền. Pull request hoặc change review nên hỏi: action mới là gì, resource nào bị ảnh hưởng, ai được gọi, tenant boundary ra sao, field nào được đọc hoặc sửa, và test nào chứng minh policy đúng.
+Every API change must update the endpoint and permission matrix. Pull requests or change reviews should ask: what is the new action, which resources are impacted, who may call it, what is the tenant boundary, which fields are read or edited, and which tests prove the policy works.
 
-Các chỉ số theo dõi:
+Metrics to track:
 
-- Tỷ lệ endpoint có owner và policy được ghi nhận.
-- Tỷ lệ endpoint có negative authorization tests.
-- Số endpoint không có kiểm tra quyền rõ ràng.
-- Số role hoặc permission không còn được sử dụng.
-- Thời gian thu hồi quyền sau khi membership thay đổi.
-- Số phát hiện BOLA, BFLA hoặc tenant isolation.
-- Tỷ lệ API version cũ có policy tương đương.
-- Số quyết định authorization lỗi hoặc dùng fallback.
-- Thời gian xử lý phát hiện phân quyền.
+- Percentage of endpoints with recorded owners and policies.
+- Percentage of endpoints covered by negative authorization tests.
+- Count of endpoints lacking clear permission checks.
+- Count of unused roles or permissions.
+- Time to revoke access after membership changes.
+- Count of BOLA, BFLA, or tenant isolation findings.
+- Percentage of legacy API versions enforcing equivalent policies.
+- Count of failed or fallback authorization decisions.
+- Time to remediate authorization findings.
 
-Không dùng tỷ lệ test pass đơn lẻ làm bằng chứng đầy đủ. Test cần bao phủ nhiều subject, resource, action và context.
+Do not treat test pass rate alone as full proof. Tests must cover diverse subjects, resources, actions, and contexts.
 
-## 19. Ví dụ: phân quyền API đơn hàng multi-tenant
+## 19. Example: multi-tenant order API authorization
 
-Giả sử nền tảng có API cho khách hàng, nhân viên hỗ trợ và dịch vụ vận chuyển. Mỗi đơn hàng thuộc một tenant; khách hàng chỉ xem đơn của mình; nhân viên hỗ trợ chỉ xem case được phân công; dịch vụ vận chuyển chỉ cập nhật trạng thái giao nhận theo hợp đồng tích hợp.
+Suppose a platform serves customers, support agents, and shipping services. Each order belongs to a tenant; customers view only their own orders; support agents view only assigned cases; shipping services update delivery status per integration contract.
 
-Ma trận policy:
+Policy matrix:
 
-| Subject | Action | Resource | Điều kiện |
+| Subject | Action | Resource | Conditions |
 |---|---|---|---|
-| Customer | order.read | Order | Owner và tenant khớp |
-| Customer | order.cancel | Order | Owner, tenant khớp và trạng thái cho phép |
-| Support | order.read | Order | Case được assign và tenant được phép |
-| Carrier service | shipment.update | Shipment | Workload identity và integration scope hợp lệ |
-| Admin | order.override | Order | Role đặc quyền, phê duyệt và audit |
+| Customer | `order.read` | Order | Owner and tenant match |
+| Customer | `order.cancel` | Order | Owner, tenant match, and cancelable state |
+| Support | `order.read` | Order | Assigned case and authorized tenant |
+| Carrier service | `shipment.update` | Shipment | Valid workload identity and integration scope |
+| Admin | `order.override` | Order | Privileged role, approval, and audit |
 
-Luồng xử lý minh họa:
+Illustrative processing flow:
 
 ~~~mermaid
 flowchart TD
@@ -594,77 +594,76 @@ flowchart TD
     PEP --> LOG
 ~~~
 
-Khi khách hàng yêu cầu GET /orders/{id}, service xác minh token, lấy principal và tenant từ nguồn tin cậy, truy vấn object trong phạm vi tenant, kiểm tra owner hoặc relationship, rồi chỉ trả về các trường được phép.
+When a customer requests `GET /orders/{id}`, the service validates the token, extracts principal and tenant from trusted sources, queries objects scoped by tenant, verifies ownership or relationship, and returns only permitted fields.
 
-Khi nhân viên hỗ trợ yêu cầu đọc đơn hàng, policy kiểm tra case assignment và quyền hỗ trợ. Khi dịch vụ vận chuyển cập nhật trạng thái, API xác minh workload identity, audience, scope và quan hệ giữa shipment với đối tác đó. Mỗi đường có policy riêng dù cùng tác động đến một loại tài nguyên.
+When a support agent requests to read an order, the policy verifies case assignment and support privileges. When a shipping service updates status, the API validates workload identity, audience, scopes, and the relationship between that shipment and the partner. Each path enforces its own policy despite touching the same resource type.
 
-Nếu API có chức năng xuất nhiều đơn hàng, policy cần được áp dụng cho toàn bộ tập dữ liệu và giới hạn tenant. Nếu yêu cầu tạo job nền, worker phải mang theo requester và scope đã xác minh, đồng thời kiểm tra lại điều kiện cần thiết khi thực thi.
+If the API offers bulk order exports, policy checks must apply across the entire dataset and enforce tenant limits. If creating background jobs, workers must carry verified requester and scope and re-validate preconditions at execution time.
 
-## 20. Sai lầm thường gặp
+## 20. Common mistakes
 
-**Chỉ xác thực token mà không kiểm tra quyền.** Token hợp lệ xác nhận danh tính hoặc client, không tự cấp quyền trên mọi object. Thực hiện authorization cho action và resource cụ thể.
+**Validating tokens without checking permissions.** A valid token confirms identity or client, not automatic access to every object. Enforce authorization for specific actions and resources.
 
-**Chỉ kiểm tra role ở route.** Role có thể cho phép chức năng nhưng không xác nhận quan hệ với object. Bổ sung object-level policy.
+**Checking roles only at the route level.** Roles may allow a function without confirming object relationships. Add object-level policies.
 
-**Tin ID do client gửi.** ID chỉ định object, không chứng minh quyền. Xác minh ownership, tenant và relationship ở server-side.
+**Trusting client-supplied IDs.** IDs identify objects, not permissions. Verify ownership, tenant, and relationships server-side.
 
-**Dựa vào UUID để chống BOLA.** ID khó đoán không phải cơ chế phân quyền. Luôn kiểm tra policy.
+**Relying on UUIDs to stop BOLA.** Unguessable IDs are not an authorization mechanism. Always enforce policy.
 
-**Serialize toàn bộ model.** Response có thể lộ field nội bộ. Dùng response schema và field allowlist.
+**Serializing full models.** Responses can leak internal fields. Use response schemas and field allowlists.
 
-**Ánh xạ body trực tiếp vào entity.** Mass assignment có thể thay đổi role hoặc trạng thái nhạy cảm. Dùng input DTO và kiểm tra quyền theo field.
+**Binding bodies directly to entities.** Mass assignment can alter sensitive roles or states. Use input DTOs and per-field permission checks.
 
-**Tin tenant ID trong header hoặc body.** Client có thể thay giá trị. Xác định tenant từ identity và membership đã xác minh.
+**Trusting tenant IDs in headers or bodies.** Clients can forge values. Determine tenants from verified identities and memberships.
 
-**Coi OAuth scope là quyền object.** Scope thường giới hạn nhóm API hoặc hành động. Vẫn cần kiểm tra resource và tenant.
+**Treating OAuth scopes as object permissions.** Scopes typically restrict API groups or actions. Resource and tenant checks remain required.
 
-**Bỏ quên batch và worker.** Một request được phép tạo job không có nghĩa worker được phép thực hiện mọi object trong payload. Mang context có xác minh và áp dụng policy khi thực thi.
+**Forgetting batches and workers.** A request permitted to spawn a job does not authorize workers to touch every object in the payload. Carry verified context and enforce policy at execution time.
 
-**Không thu hồi cache hoặc session sau thay đổi quyền.** Quyền cũ có thể tiếp tục được dùng. Xác định thời gian hiệu lực và cơ chế invalidation.
+**Failing to invalidate caches or sessions after permission changes.** Stale permissions can remain usable. Define lifetimes and invalidation mechanisms.
 
-**Chỉ kiểm thử người dùng anonymous.** Cần kiểm thử user khác nhau, role khác nhau, object khác nhau và tenant khác nhau.
+**Testing only anonymous users.** Test different users, roles, objects, and tenants.
 
-**Tin gateway là lớp authorization duy nhất.** Service có thể được gọi qua đường khác hoặc cần ngữ cảnh object. Thực thi policy ở lớp có đủ thông tin và bảo vệ mọi đường gọi.
+**Treating the gateway as the sole authorization layer.** Services can be called via other paths or require object context. Enforce policies where sufficient context exists and protect all call paths.
 
-## 21. Checklist rà soát API authorization
+## 21. API authorization review checklist
 
-- [ ] Có inventory endpoint, method, version và owner.
-- [ ] Mỗi endpoint được gắn action, resource và policy.
-- [ ] Authentication và authorization được phân biệt rõ.
-- [ ] Function-level authorization áp dụng cho mọi chức năng đặc quyền.
-- [ ] Object-level authorization kiểm tra ownership hoặc relationship.
-- [ ] Property-level authorization giới hạn field đọc và ghi.
-- [ ] Tenant context lấy từ nguồn tin cậy và được kiểm tra ở mọi truy vấn.
-- [ ] List, search, export, batch và download dùng cùng ranh giới dữ liệu.
-- [ ] RBAC, ABAC hoặc ReBAC có policy rõ ràng và được kiểm thử.
-- [ ] OAuth scope và JWT claim được xác minh theo issuer, audience và thời hạn.
-- [ ] Service-to-service có workload identity và quyền tối thiểu.
-- [ ] Delegated access giữ đúng danh tính và quyền người dùng cuối.
-- [ ] Worker và async job xác minh context tại thời điểm thực thi.
-- [ ] GraphQL resolver và nested field có kiểm tra quyền.
-- [ ] Cache key và invalidation tôn trọng subject, tenant và policy.
-- [ ] API version cũ không bỏ qua policy mới.
-- [ ] Có positive và negative authorization tests.
-- [ ] Log decision không chứa token, cookie hoặc payload nhạy cảm.
-- [ ] Thay đổi role, membership và policy có quy trình thu hồi.
-- [ ] Có owner, bằng chứng, mức ưu tiên và lịch rà soát.
+- [ ] Inventory covers endpoints, methods, versions, and owners.
+- [ ] Every endpoint is mapped to actions, resources, and policies.
+- [ ] Authentication and authorization are clearly separated.
+- [ ] Function-level authorization covers all privileged functions.
+- [ ] Object-level authorization verifies ownership or relationships.
+- [ ] Property-level authorization restricts readable and writable fields.
+- [ ] Tenant context comes from trusted sources and is enforced in all queries.
+- [ ] List, search, export, batch, and download paths share identical data boundaries.
+- [ ] RBAC, ABAC, or ReBAC policies are explicit and tested.
+- [ ] OAuth scopes and JWT claims are verified for issuer, audience, and lifetime.
+- [ ] Service-to-service communication uses workload identities and least privilege.
+- [ ] Delegated access preserves end-user identity and privileges.
+- [ ] Workers and async jobs verify context at execution time.
+- [ ] GraphQL resolvers and nested fields enforce permissions.
+- [ ] Cache keys and invalidation respect subject, tenant, and policy.
+- [ ] Legacy API versions do not bypass newer policies.
+- [ ] Positive and negative authorization tests exist.
+- [ ] Decision logs exclude tokens, cookies, and sensitive payloads.
+- [ ] Role, membership, and policy changes trigger revocation workflows.
+- [ ] Owners, evidence, priorities, and review schedules are assigned.
 
-## 22. Đầu ra cần có
+## 22. Required deliverables
 
-Một hoạt động rà soát API authorization nên tạo ra:
+An API authorization review should produce:
 
-1. **Inventory API:** endpoint, method, version, owner, môi trường và loại resource.
-2. **Ma trận quyền:** subject, action, resource, tenant, context và quyết định mong đợi.
-3. **Bản đồ điểm thực thi:** gateway, middleware, service, repository, worker và policy engine.
-4. **Mô hình tenant và relationship:** nguồn tenant context, ownership, membership và quan hệ chia sẻ.
-5. **Ma trận thuộc tính:** field nào được đọc hoặc ghi theo role và điều kiện.
-6. **Danh mục token và service identity:** issuer, audience, scope, client, workload và vòng đời.
-7. **Kế hoạch kiểm thử:** positive/negative cases cho function, object, property, tenant, batch, async và cache.
-8. **Báo cáo phát hiện:** bằng chứng, tác động, độ tin cậy, owner và khuyến nghị.
-9. **Kế hoạch giám sát:** authorization decision log, cảnh báo, chỉ số và thời gian lưu.
-10. **Quy trình quản lý thay đổi:** cập nhật policy khi thêm endpoint, field, role, tenant hoặc integration.
+1. **API inventory:** endpoints, methods, versions, owners, environments, and resource types.
+2. **Permission matrix:** subjects, actions, resources, tenants, contexts, and expected decisions.
+3. **Enforcement point map:** gateways, middleware, services, repositories, workers, and policy engines.
+4. **Tenant and relationship model:** tenant context sources, ownership, memberships, and sharing relationships.
+5. **Property matrix:** readable and writable fields by role and condition.
+6. **Token and service identity catalog:** issuers, audiences, scopes, clients, workloads, and lifecycles.
+7. **Test plan:** positive/negative cases for function, object, property, tenant, batch, async, and caching.
+8. **Findings report:** evidence, impact, confidence, owners, and recommendations.
+9. **Monitoring plan:** authorization decision logs, alerts, metrics, and retention windows.
+10. **Change management workflow:** updating policies when adding endpoints, fields, roles, tenants, or integrations.
 
-Các đầu ra phải liên kết được endpoint với action, action với resource, resource với tenant và quan hệ, rồi nối tới policy và bằng chứng kiểm thử. Khi một API mới được triển khai hoặc một quyền thay đổi, nhóm có thể xác định chính xác ai được phép làm gì, trên dữ liệu nào và tại điểm nào quyết định được thực thi.
+Deliverables must trace endpoints to actions, actions to resources, resources to tenants and relationships, and onward to policies and test evidence. When new APIs deploy or permissions change, teams can determine precisely who is allowed to do what, on which data, and where decisions are enforced.
 
-Phân quyền API là kiểm soát xuyên suốt vòng đời của request và tài nguyên. Khi mỗi lớp xác minh đúng chủ thể, hành động, đối tượng, thuộc tính và ngữ cảnh, tổ chức có thể hạn chế truy cập trái phép, ngăn rò rỉ chéo tenant và phát hiện quyền dư thừa trước khi chúng trở thành đường tấn công.
-
+API authorization is a continuous control across the lifecycle of requests and resources. When every layer verifies subject, action, object, property, and context accurately, organizations curb unauthorized access, prevent cross-tenant leaks, and catch excessive privileges before they become attack paths.

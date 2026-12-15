@@ -1,248 +1,248 @@
-# Override approval: phê duyệt ghi đè nhãn phân loại dữ liệu
+# Override approval: approving classification label overrides
 
-**Override approval** là quy trình **xem xét và phê duyệt một yêu cầu thay đổi quyết định phân loại hoặc cách xử lý dữ liệu so với kết quả/quy tắc đang có hiệu lực**. Trong **phân loại thủ công (manual classification)**, quy trình này đặc biệt quan trọng khi người dùng muốn **sửa nhãn do công cụ tự động gắn**, thay đổi mức nhạy cảm vì ngữ cảnh mới hoặc xin ngoại lệ có kiểm soát để hoàn thành một công việc hợp lệ.
+**Override approval** is the workflow for **reviewing and approving a request to alter a classification decision or data-handling rule relative to the currently effective outcome/rule**. In **manual classification**, this workflow is especially critical when users want to **fix a label applied by automated tools**, change sensitivity tiers due to new context, or request a controlled exception to complete legitimate work.
 
-Bài thuộc chương **Phân loại thủ công** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`. Module hướng tới thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ **kiểm kê, gắn nhãn nhạy cảm, giới hạn mục đích/chia sẻ**, cho đến **masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử**. Một override được phê duyệt phải tiếp tục tuân thủ tất cả các nguyên tắc đó, chứ không phải “giấy phép” bỏ qua kiểm soát.
+This lesson belongs to the **Manual classification** chapter of the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module. The module aims to design classification and data minimization policies from **inventory, sensitivity labeling, and purpose/sharing limits** to **masking, collection restriction, retention, deletion, and protection of logs, copies, and test data**. An approved override must continue obeying all those principles rather than acting as a "license" to skip controls.
 
-**Mục tiêu học tập:** Sau bài này, người học có thể phân biệt override nhãn với ngoại lệ chính sách, xác định ai được yêu cầu/duyệt, thiết kế bằng chứng và phạm vi hiệu lực, triển khai kiểm soát kỹ thuật có audit, xử lý thu hồi/hết hạn, và kiểm thử các tình huống nâng nhãn, hạ nhãn, false positive hoặc dữ liệu đã được chia sẻ.
+**Learning objectives:** After this lesson, learners can distinguish label overrides from policy exceptions, identify who may request/approve, design evidence and effective scope, implement auditable technical controls, handle revocation/expiration, and test upgrades, downgrades, false positives, or already-shared data.
 
-> **Quy ước:** Các nhãn `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` và tên vai trò dưới đây là **mô hình minh họa**. Tổ chức phải dùng taxonomy, quy trình phê duyệt và yêu cầu pháp luật/hợp đồng thực sự áp dụng. Việc có một nút “Approve” trên giao diện không tự tạo quyền chia sẻ hay cơ sở pháp lý để xử lý dữ liệu.
+> **Convention:** The labels `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED` and role names below are an **illustrative model**. Organizations must use their actual applicable taxonomy, approval workflows, and legal/contractual requirements. Having an "Approve" button in the UI does not by itself create sharing rights or a legal basis to process data.
 
-## 1. Override là gì và khác thao tác chỉnh nhãn bình thường ở đâu?
+## 1. What is an override and how does it differ from ordinary label editing?
 
-Một **nhãn phân loại** mô tả cách tổ chức đánh giá mức nhạy cảm của dữ liệu. Nhãn có thể được gắn từ schema, quy tắc DLP, mô hình phân loại, data owner hoặc một reviewer được ủy quyền.
+A **classification label** describes how the organization assesses data sensitivity. Labels can originate from schemas, DLP rules, classification models, data owners, or authorized reviewers.
 
-**Override** xuất hiện khi có sự bất đồng hoặc một thay đổi cần quyết định có trách nhiệm, chẳng hạn:
+**Overrides** arise when there is disagreement or a change requiring an accountable decision, such as:
 
-- Công cụ gắn `RESTRICTED` cho tài liệu đào tạo chứa số tài khoản giả; reviewer muốn điều chỉnh kết quả.
-- Bộ phận nghiệp vụ phát hiện một file `INTERNAL` thực tế chứa hợp đồng chưa công bố; yêu cầu nâng lên `CONFIDENTIAL`.
-- Một bản báo cáo từ nguồn nhạy cảm đã được tổng hợp và redaction để xuất bản; data owner muốn xét **bản dẫn xuất** là `PUBLIC`, không đổi nhãn bản gốc.
-- Người phụ trách hợp đồng đề xuất cho phép đối tác xem **một bản xuất rút gọn** thay vì toàn bộ file đang mang nhãn hạn chế.
-- Chính sách phân loại đổi, cần xem lại nhãn đã từng được phê duyệt thủ công theo quy tắc cũ.
+- A tool labels training material containing dummy account numbers as `RESTRICTED`; a reviewer wants to adjust the outcome.
+- A business unit discovers an `INTERNAL` file actually holds an unpublished contract; requests upgrading to `CONFIDENTIAL`.
+- A report built from sensitive sources has been aggregated and redacted for publication; the data owner wants to evaluate the **derived copy** as `PUBLIC`, leaving the source label unchanged.
+- A contract manager proposes letting a partner view a **trimmed export** instead of the entire restricted-label file.
+- Classification policy changes, requiring re-review of labels previously approved manually under old rules.
 
-Một thay đổi từ `RESTRICTED` xuống `INTERNAL` có thể làm rộng tập người xem, nên cần chứng minh dữ liệu thật sự đáp ứng điều kiện hạ nhãn. Ngược lại, **nâng nhãn** khi phát hiện dữ liệu nhạy cảm cần được áp dụng nhanh; không nên trì hoãn biện pháp bảo vệ cần thiết chỉ vì chưa xong thủ tục hành chính.
+Changing from `RESTRICTED` to `INTERNAL` can broaden the viewer set, so it must prove the data truly meets downgrade criteria. Conversely, **upgrading** upon discovering sensitive data must apply promptly; necessary protective measures should not be delayed merely because administrative paperwork is unfinished.
 
-### Override không đồng nghĩa “đổi một giá trị trong database”
+### Override does not mean "updating one database column"
 
-Nếu một công cụ ghi `classification='PUBLIC'` rồi API bắt đầu công bố file, hệ thống đã đồng thời thực hiện **thay đổi nhãn** và **thay đổi khả năng truy cập**. Đây là hai quyết định có liên quan nhưng phải được xét rõ ràng.
+If a tool writes `classification='PUBLIC'` and the API starts publishing the file, the system simultaneously performed a **label change** and an **access change**. These are two related decisions that must be evaluated explicitly.
 
-Một approval đúng phải trả lời:
+A proper approval must answer:
 
-1. **Đối tượng nào** được thay đổi: file gốc, phiên bản cụ thể, record, trường hay bản xuất?
-2. **Từ nhãn nào sang nhãn nào**, căn cứ vào bằng chứng nào?
-3. **Ai được yêu cầu, ai được phê duyệt, ai thực thi**?
-4. **Quyền truy cập/chia sẻ** có thay đổi không và phải được kiểm tra riêng thế nào?
-5. **Khi nào quyết định bắt đầu và hết hiệu lực**, hoặc khi nào cần đánh giá lại?
-6. **Các bản sao/dẫn xuất** nào cần cập nhật hoặc hạn chế?
+1. **Which object** is changing: original file, specific version, record, field, or export?
+2. **From which label to which label**, based on what evidence?
+3. **Who may request, who may approve, and who executes**?
+4. Do **access/sharing permissions** change, and how must they be checked separately?
+5. **When does the decision take effect and expire**, or when must it be reassessed?
+6. Which **copies/derivatives** need updating or restriction?
 
-## 2. Ba loại quyết định dễ bị nhầm lẫn
+## 2. Three easily confused decision types
 
-Một hệ thống phê duyệt có thể xử lý ba yêu cầu nhìn bề ngoài giống nhau nhưng **ý nghĩa bảo mật khác nhau**.
+An approval system may process three superficially similar requests that carry **different security meanings**.
 
-| Loại | Câu hỏi thực tế | Kết quả hợp lý | Không được suy ra |
+| Type | Practical question | Sound outcome | Must not infer |
 | --- | --- | --- | --- |
-| **Classification override** | Nhãn hiện hành có phản ánh đúng nội dung và rủi ro của tài sản không? | Cập nhật nhãn/metadata sau review. | Không tự cho mọi người truy cập hoặc xuất file. |
-| **Policy/access exception** | Có thể cho một người, hành động và mục đích cụ thể được phép dù policy mặc định chặn không? | Ngoại lệ có phạm vi và thời hạn. | Không có nghĩa dữ liệu không còn nhạy cảm. |
-| **False-positive verdict** | Một tín hiệu tự động có phải báo nhầm đối với lớp dữ liệu đang phát hiện không? | Sửa kết quả detector/đưa về review thích hợp. | Không chứng minh toàn bộ record an toàn hoặc được phép công khai. |
+| **Classification override** | Does the current label accurately reflect asset content and risk? | Update label/metadata after review. | Does not automatically grant everyone access or export rights. |
+| **Policy/access exception** | Can a specific person, action, and purpose be allowed despite a default policy block? | Scoped, time-bounded exception. | Does not mean data ceased to be sensitive. |
+| **False-positive verdict** | Is an automated signal a misdetection for the detected data class? | Fix detector result/route to appropriate review. | Does not prove the entire record is safe or publishable. |
 
-**Ví dụ:** PDF thực sự có thông tin tài chính cá nhân và đã được đối tác xử lý theo điều kiện hợp lệ. Việc được gửi tới **đối tác cụ thể** là quyết định về chia sẻ, **không phải false positive** và cũng không làm file thành `PUBLIC`.
+**Example:** A PDF genuinely holds personal financial info and is processed by a partner under valid conditions. Sending it to that **specific partner** is a sharing decision, **not a false positive**, and does not turn the file into `PUBLIC`.
 
-**Ví dụ khác:** DLP cảnh báo số thẻ giả trong một bài học. Nếu reviewer xác minh đó là mẫu tổng hợp, có thể sửa quyết định của bộ phát hiện; nhưng vẫn cần kiểm tra **phần còn lại của tài liệu**, metadata và quyền công bố trước khi hạ nhãn hoặc phát hành.
+**Another example:** DLP flags dummy card numbers in a lesson. If a reviewer verifies they are synthetic samples, the detector verdict can be fixed; yet the **rest of the document**, metadata, and publication rights must still be checked before downgrading or releasing.
 
-Nếu phần mềm dùng chung một giao diện “Override”, dữ liệu lưu và policy engine vẫn nên tách **`classification_change`**, **`access_exception`** và **`detector_verdict`**.
+Even if software shares a single "Override" UI, stored data and the policy engine should separate **`classification_change`**, **`access_exception`**, and **`detector_verdict`**.
 
-## 3. Vì sao cần phê duyệt ghi đè?
+## 3. Why is override approval needed?
 
-Phân loại dữ liệu được dùng để quyết định **ai được xem, trường nào được trả, có được export, ghi log, lưu giữ hoặc đưa vào môi trường test không**. Vì thế, ghi đè sai có thể gây:
+Data classification determines **who may view, which fields are returned, whether exporting, logging, retaining, or moving to test environments is allowed**. Hence, improper overrides can cause:
 
-| Rủi ro | Ví dụ | Hậu quả |
+| Risk | Example | Consequence |
 | --- | --- | --- |
-| **Hạ nhãn không có bằng chứng** | File chứa số định danh chuyển từ `RESTRICTED` thành `PUBLIC`. | Dữ liệu có thể bị công bố sai. |
-| **Nâng nhãn sai hoặc quá rộng** | Mọi tài liệu giả lập bị khóa vì một regex. | Gián đoạn công việc, backlog review, người dùng tìm đường né kiểm soát. |
-| **Ngoại lệ tồn tại quá lâu** | Cho phép export “tạm thời” nhưng không có hạn. | Phạm vi chia sẻ mở rộng âm thầm. |
-| **Duyệt sai đối tượng** | Approve file v3 nhưng hệ thống xuất file v4 đã thêm attachment. | Nội dung chưa review bị chia sẻ. |
-| **Không cập nhật bản sao** | Source đổi nhãn nhưng search preview vẫn công khai. | Quyền truy cập không nhất quán. |
-| **Thiếu bằng chứng** | Người quản trị tự sửa cột, không có lý do hoặc người duyệt. | Không thể giải trình và điều tra sự cố. |
-| **Override vượt pháp luật/mục đích** | Đổi nhãn để dùng dữ liệu giao hàng cho marketing. | Nhãn không thể tạo ra căn cứ xử lý mới. |
-| **Mất tính toàn vẹn** | File chứng từ bị chỉnh sửa để gỡ dữ liệu rồi ghi đè bản gốc. | Không còn bằng chứng giao dịch chính xác. |
+| **Downgrade without evidence** | File holding ID numbers flips from `RESTRICTED` to `PUBLIC`. | Data may be improperly published. |
+| **Wrong or overly broad upgrade** | All synthetic docs get locked down by one regex. | Work disruption, review backlogs, users seeking workarounds. |
+| **Overly long-lived exceptions** | "Temporary" export permission lacks expiration. | Sharing scope quietly expands. |
+| **Approving wrong object** | Approve file v3 yet system exports file v4 with added attachment. | Unreviewed content gets shared. |
+| **Un-updated copies** | Source label changes yet search preview remains public. | Inconsistent access permissions. |
+| **Missing evidence** | Admin edits column manually with no rationale or approver. | Unable to account for actions or investigate incidents. |
+| **Override exceeding law/purpose** | Change label to use delivery data for marketing. | Labels cannot create a new processing basis. |
+| **Loss of integrity** | Documentary file edited to strip data then overwrites original. | Accurate transaction evidence is lost. |
 
-Quy trình tốt phải giảm **khả năng quyết định sai**, hạn chế **phạm vi hậu quả nếu sai** và giúp **khôi phục/thu hồi** quyết định nhanh khi phát hiện vấn đề.
+A sound workflow must reduce the **likelihood of wrong decisions**, limit the **blast radius if wrong**, and enable rapid **recovery/revocation** when issues are spotted.
 
-## 4. Những tình huống cần mở yêu cầu override
+## 4. Situations requiring an override request
 
-| Sự kiện kích hoạt | Hướng xử lý | Có cần approve trước khi thay đổi hiệu lực? |
+| Trigger event | Handling direction | Approval needed before effective change? |
 | --- | --- | --- |
-| Classifier đánh nhầm dữ liệu giả là PII | Review căn cứ và sửa candidate/verdict. | Tùy rủi ro; hạ quyền bảo vệ cần approval theo chính sách. |
-| Phát hiện tài liệu có attachment nhạy cảm | Nâng nhãn, hạn chế truy cập, review nội dung. | Có thể **áp dụng bảo vệ tăng cường ngay**, review sau theo quy trình. |
-| Bản công bố đã được kiểm tra/redact | Đề nghị nhãn mới cho **bản dẫn xuất**. | Cần phê duyệt xuất bản và kết quả làm sạch. |
-| Nhu cầu chia sẻ cho đối tác mới | Đánh giá mục đích, dữ liệu tối thiểu, nơi nhận. | Thường cần review chia sẻ; không nhất thiết đổi nhãn nguồn. |
-| Taxonomy hoặc data policy thay đổi | Rà soát các override cũ theo version. | Cần tái phê duyệt nếu quyền/hành vi thay đổi đáng kể. |
-| Có yêu cầu xóa/hạn chế xử lý | Kiểm tra retention, nghĩa vụ và tất cả bản sao. | Không dùng override để chặn quyền hợp lệ của chủ thể dữ liệu. |
-| Đổi owner hoặc chuyển tenant | Kiểm tra trách nhiệm và phạm vi truy cập. | Override cũ có thể mất hiệu lực, phải review. |
-| Cần truy cập khẩn cấp | Đánh giá **break-glass exception** theo rủi ro. | Có quy trình riêng, kiểm toán và review sau; không tự hạ nhãn. |
+| Classifier mistakes synthetic data for PII | Review basis and fix candidate/verdict. | Risk-dependent; lowering protection rights requires policy approval. |
+| Document discovered with sensitive attachment | Upgrade label, restrict access, review content. | May **apply heightened protection immediately**, review afterward per workflow. |
+| Inspected/redacted publication copy | Propose new label for the **derived copy**. | Requires publication approval and sanitization results. |
+| Need to share with new partner | Assess purpose, minimal data, destination. | Usually needs sharing review; source label need not change. |
+| Taxonomy or data policy changes | Revisit old overrides by version. | Needs re-approval if permissions/behavior change significantly. |
+| Deletion or processing restriction request | Check retention, obligations, and all copies. | Never use overrides to block valid data subject rights. |
+| Owner change or tenant transfer | Check accountability and access scope. | Old overrides may expire and require review. |
+| Emergency access needed | Assess **break-glass exception** by risk. | Separate workflow, auditing, and post-review; never self-downgrade. |
 
-Không phải mọi yêu cầu dẫn đến **classification override**. Reviewer phải được phép kết luận: **“Không cần đổi nhãn; hãy tạo bản xuất tối thiểu”**, **“Cần đổi policy”**, **“Thiếu bằng chứng”**, hoặc **“Từ chối yêu cầu”**.
+Not every request leads to a **classification override**. Reviewers must be allowed to conclude: **"No label change needed; create minimal export," "Policy change needed," "Insufficient evidence,"** or **"Reject request."**
 
-## 5. Phân tách trách nhiệm: ai yêu cầu, ai duyệt, ai thực thi?
+## 5. Separation of duties: who requests, who approves, who executes?
 
-Một mô hình **maker–checker / separation of duties** tránh để một cá nhân vừa tự đề xuất vừa tự duyệt quyết định làm giảm bảo vệ quan trọng.
+A **maker–checker / separation of duties** model prevents one individual from both proposing and approving a decision that weakens important protections.
 
-| Vai trò minh họa | Trách nhiệm | Giới hạn cần xét |
+| Illustrative role | Responsibilities | Limits to consider |
 | --- | --- | --- |
-| **Requester** (người yêu cầu) | Xác định record, nhu cầu, nhãn hiện hành/đề xuất và bằng chứng. | Không tự áp dụng nhãn mới chỉ bằng request. |
-| **Data owner** | Xác nhận mục đích, nội dung, nhu cầu nghiệp vụ, rủi ro và thời hạn. | Không mặc nhiên được bỏ qua yêu cầu bảo mật/pháp lý. |
-| **Data steward/classification reviewer** | Đối chiếu taxonomy, nguồn, dữ liệu thực và các nhãn liên quan. | Cần quyền phù hợp, không suy đoán từ một tín hiệu. |
-| **Security/privacy/compliance reviewer** | Xem tác động khi hạ bảo vệ, chia sẻ dữ liệu cá nhân/nhạy cảm, ngoại lệ và nghĩa vụ áp dụng. | Tham gia theo độ rủi ro và quy trình tổ chức. |
-| **Approver được ủy quyền** | Quyết định approve/reject/request changes theo policy. | Không được duyệt ngoài phạm vi được giao. |
-| **Policy/label service** | Kiểm tra điều kiện, cập nhật nhãn và thực thi. | Chỉ nhận quyết định đã xác thực, có version và trạng thái phù hợp. |
-| **Auditor/operations** | Kiểm tra lịch sử, expiry, lỗi đồng bộ, drift và quyền đặc biệt. | Audit không tự cấp phép xử lý dữ liệu. |
+| **Requester** | Identify record, need, current/proposed label, and evidence. | Cannot self-apply new label merely by submitting request. |
+| **Data owner** | Confirm purpose, content, business need, risk, and duration. | Not automatically permitted to bypass security/legal rules. |
+| **Data steward/classification reviewer** | Reconcile taxonomy, source, actual data, and related labels. | Needs proper permissions; do not guess from a single signal. |
+| **Security/privacy/compliance reviewer** | Assess impact of lowering protection, sharing personal/sensitive data, exceptions, and obligations. | Participates per risk level and organizational workflow. |
+| **Authorized approver** | Decide approve/reject/request changes per policy. | Must not approve outside delegated scope. |
+| **Policy/label service** | Verify conditions, update label, and enforce. | Accepts only authenticated decisions with proper version and state. |
+| **Auditor/operations** | Inspect history, expiry, sync errors, drift, and special privileges. | Audits do not themselves grant data processing permission. |
 
-**Không cứng nhắc đòi hai người cho mọi thay đổi nhỏ** nếu chính sách tổ chức cho phép auto-review với rủi ro thấp. Nhưng những quyết định **hạ nhãn, mở chia sẻ ra ngoài, áp dụng hàng loạt hoặc bỏ chặn dữ liệu nhạy cảm** nên có mức kiểm soát tương xứng, tránh self-approval và xung đột lợi ích.
+**Do not rigidly mandate two people for every minor change** if policy permits auto-review for low risk. Yet decisions to **downgrade labels, open external sharing, apply bulk overrides, or unblock sensitive data** need commensurate controls, avoiding self-approval and conflicts of interest.
 
-### Phê duyệt theo cấp rủi ro
+### Risk-tiered approvals
 
-| Mức thay đổi | Ví dụ | Hướng phê duyệt |
+| Change level | Example | Approval approach |
 | --- | --- | --- |
-| **Tăng bảo vệ** | `INTERNAL → CONFIDENTIAL` khi phát hiện dữ liệu cá nhân. | Có thể bảo vệ tạm thời ngay, review nguồn/owner sau. |
-| **Sửa metadata không đổi quyền** | Chỉnh `reason_code` hoặc lỗi hiển thị. | Reviewer có thẩm quyền, audit; không cần làm tê liệt vận hành. |
-| **Hạ nhãn** | `RESTRICTED → INTERNAL`. | Có bằng chứng nội dung và review phân loại; approval tách khỏi requester. |
-| **Hạ nhãn để công bố** | Bản PDF đã redaction được đề nghị `PUBLIC`. | Cần review nội dung thật và quyền công bố **của phiên bản đầu ra**. |
-| **Ngoại lệ chia sẻ** | Export hợp đồng cho một đối tác đã duyệt. | Approval theo người nhận, trường, kênh và thời hạn. |
-| **Override hàng loạt** | Hạ hàng nghìn record cùng một rule. | Kiểm thử mẫu, giới hạn phạm vi, duyệt cao hơn và khả năng rollback. |
+| **Increase protection** | `INTERNAL → CONFIDENTIAL` upon finding personal data. | Apply temporary protection immediately; owner/source review follows. |
+| **Metadata fix without permission change** | Fix `reason_code` or display typo. | Authorized reviewer, audited; avoid paralyzing operations. |
+| **Downgrade** | `RESTRICTED → INTERNAL`. | Content evidence and classification review; approval separate from requester. |
+| **Downgrade for publication** | Redacted PDF proposed `PUBLIC`. | Real content review and publication rights **of output version**. |
+| **Sharing exception** | Export contract to an approved partner. | Approval by recipient, fields, channel, and duration. |
+| **Bulk override** | Downgrade thousands of records with one rule. | Sample testing, scope limits, higher approval, and rollback capability. |
 
-## 6. Bằng chứng bắt buộc trước khi xét duyệt
+## 6. Mandatory evidence before review
 
-Một request thiếu bằng chứng sẽ khiến approver phải dự đoán. Hồ sơ nên chứa **bằng chứng đủ để ra quyết định**, không trích thêm dữ liệu nhạy cảm ra nơi dễ truy cập.
+A request lacking evidence forces approvers to guess. Records should hold **sufficient evidence to decide**, without extracting extra sensitive data to easily accessible places.
 
-| Thông tin | Câu hỏi | Ví dụ |
+| Info | Question | Example |
 | --- | --- | --- |
-| `request_id` | Yêu cầu có ID duy nhất? | `ovr_2026_0142` |
-| `target_asset_id` | File/record/dataset nào? | `doc_8f21` |
-| `target_version` | Nội dung phiên bản nào đang được review? | `record_version=17` |
-| `request_kind` | Đổi nhãn, ngoại lệ hay sửa verdict? | `CLASSIFICATION_CHANGE` |
-| `current_label` / `proposed_label` | Chuyển từ đâu sang đâu? | `RESTRICTED → CONFIDENTIAL` |
-| `purpose` | Mục đích nghiệp vụ cụ thể? | Gửi hợp đồng đã giảm trường cho bên nhận. |
-| `justification` | Vì sao nhãn hiện tại không phù hợp? | Phần chứa ID đã được loại trong bản xuất. |
-| `evidence_refs` | Bằng chứng kiểm tra ở đâu? | ID kiểm tra bản PDF, ticket review. |
-| `impacted_flows` | API/export/cache/warehouse nào bị ảnh hưởng? | `public_docs_endpoint` |
-| `requester` / `owner` | Ai đề xuất, ai chịu trách nhiệm? | Vai trò đã xác thực. |
-| `review_scope` | Cần duyệt toàn bộ file hay chỉ bản xuất? | `derived_asset_v2` |
-| `expiry_or_recheck` | Khi nào phải xem lại? | Khi đổi nội dung hoặc sau thời hạn. |
+| `request_id` | Does the request have a unique ID? | `ovr_2026_0142` |
+| `target_asset_id` | Which file/record/dataset? | `doc_8f21` |
+| `target_version` | Which content version is under review? | `record_version=17` |
+| `request_kind` | Label change, exception, or verdict fix? | `CLASSIFICATION_CHANGE` |
+| `current_label` / `proposed_label` | Transition from what to what? | `RESTRICTED → CONFIDENTIAL` |
+| `purpose` | Specific business purpose? | Send field-reduced contract to recipient. |
+| `justification` | Why is current label unsuitable? | ID-containing section removed in export. |
+| `evidence_refs` | Where is inspection evidence? | PDF check ID, review ticket. |
+| `impacted_flows` | Which APIs/exports/caches/warehouses affected? | `public_docs_endpoint` |
+| `requester` / `owner` | Who proposed, who is accountable? | Authenticated roles. |
+| `review_scope` | Whole file or export only? | `derived_asset_v2` |
+| `expiry_or_recheck` | When must it be revisited? | On content change or after deadline. |
 
-### Chứng minh nội dung, không chỉ chứng minh chữ ký duyệt
+### Prove content, not just approval signatures
 
-Nếu xin hạ nhãn vì PDF “đã che dữ liệu”, cần chứng minh:
+If requesting a downgrade because a PDF is "redacted," prove:
 
-- **Redaction thực** đã loại dữ liệu ở bản đầu ra; không chỉ vẽ shape đen.
-- Text layer, ảnh, form, annotation, attachment và metadata liên quan đã được kiểm tra.
-- Bản gốc nhạy cảm được giữ đúng quyền, không đổi nhãn theo bản xuất.
-- File **sắp xuất bản chính là file đã review** (version/ID/hash khi phù hợp).
-- Quyền công bố và mục đích đã được xác nhận.
+- **Real redaction** removed data in the output copy; not merely black shapes drawn on top.
+- Text layers, images, forms, annotations, attachments, and relevant metadata were checked.
+- Sensitive original retains proper permissions, not relabeled alongside the export.
+- The file **about to be published is the exact reviewed file** (version/ID/hash as appropriate).
+- Publication rights and purpose are confirmed.
 
-Với bảng dữ liệu, reviewer có thể yêu cầu **schema, tập field, phép biến đổi và rủi ro tái nhận diện**, thay vì xem toàn bộ hồ sơ từng cá nhân.
+For data tables, reviewers may require **schema, field sets, transformations, and re-identification risk**, rather than viewing full individual records.
 
-## 7. Phạm vi và hiệu lực của một override
+## 7. Scope and validity of an override
 
-Một quyết định được phê duyệt phải được giới hạn bằng **scope**. Càng rộng scope, càng cần thận trọng.
+An approved decision must be bounded by **scope**. The broader the scope, the greater the caution required.
 
-| Chiều phạm vi | Ví dụ giới hạn | Rủi ro nếu thiếu |
+| Scope dimension | Example boundary | Risk if missing |
 | --- | --- | --- |
-| **Asset/record** | Chỉ `doc_8f21`. | Áp vào tài liệu khác. |
-| **Content version** | `version=17`, hash artifact đã xét. | File đổi nội dung nhưng tiếp tục hưởng override cũ. |
-| **Tenant/owner** | Chỉ tenant đã phê duyệt. | Rò sang khách hàng khác. |
-| **Field/segment** | Chỉ các trường báo cáo đã chọn. | Consumer nhận nguyên file hoặc cột thừa. |
-| **Purpose** | Chỉ đối soát giao dịch. | Dùng tiếp cho quảng cáo hoặc mục đích chưa duyệt. |
-| **Action** | Chỉ xem bản rút gọn, không tải bản gốc. | Quyền xem bị dùng thành quyền export. |
-| **Recipient/destination** | Một đối tác, endpoint hoặc kênh đã duyệt. | Phát tán sang nhóm khác. |
-| **Environment/region** | Production hoặc vùng lưu đã xác minh. | Bản sao sang staging/vùng khác không được kiểm soát. |
-| **Time** | Có ngày bắt đầu và hết hiệu lực khi cần. | Ngoại lệ tồn tại vô hạn. |
-| **Policy version** | Điều kiện tại phiên bản policy đã xét. | Taxonomy thay đổi nhưng override không được kiểm tra lại. |
+| **Asset/record** | Only `doc_8f21`. | Applied to other documents. |
+| **Content version** | `version=17`, reviewed artifact hash. | File changes content yet inherits old override. |
+| **Tenant/owner** | Approved tenant only. | Leaks to another customer. |
+| **Field/segment** | Selected report fields only. | Consumer gets full file or surplus columns. |
+| **Purpose** | Transaction reconciliation only. | Reused for advertising or unapproved purposes. |
+| **Action** | View trimmed copy only, no original download. | View permission turns into export permission. |
+| **Recipient/destination** | One approved partner, endpoint, or channel. | Spread to other groups. |
+| **Environment/region** | Production or verified storage region. | Copies to staging/other regions go uncontrolled. |
+| **Time** | Start date and expiration when needed. | Exceptions live forever. |
+| **Policy version** | Conditions under evaluated policy version. | Taxonomy changes without rechecking override. |
 
-**Không phải mọi override đổi nhãn đều cần tự hết hạn đúng ngày**: một bản công bố ổn định có thể giữ nhãn hợp lệ lâu dài. Tuy vậy cần **trigger đánh giá lại** khi file, mục đích, người nhận, luật/policy hoặc quyền công bố đổi. **Ngoại lệ truy cập** thường nên có hạn rõ ràng và hết hiệu lực khi hết nhiệm vụ.
+**Not every label-change override needs a hard calendar expiry**: a stable public release may retain a valid label long-term. However, **reassessment triggers** are needed when files, purposes, recipients, laws/policies, or publication rights change. **Access exceptions** generally need explicit deadlines and expire upon task completion.
 
-## 8. Vòng đời phê duyệt từ request đến revoke
+## 8. Approval lifecycle from request to revocation
 
-Một workflow tham khảo:
+A reference workflow:
 
 ```mermaid
 flowchart TD
-    A["Người dùng đề xuất override"] --> B["Kiểm tra nguồn, loại yêu cầu, quyền requester"]
-    B --> C["Đóng băng ID/version và phạm vi xét duyệt"]
-    C --> D["Kiểm tra lý do, bằng chứng và tác động"]
-    D --> E{"Đủ điều kiện và đúng thẩm quyền?"}
-    E -- "Chưa đủ" --> F["REQUEST_CHANGES / NEEDS_EVIDENCE"]
+    A["User proposes override"] --> B["Verify source, request kind, requester rights"]
+    B --> C["Freeze ID/version and review scope"]
+    C --> D["Inspect rationale, evidence, and impact"]
+    D --> E{"Conditions met and proper authority?"}
+    E -- "Not enough" --> F["REQUEST_CHANGES / NEEDS_EVIDENCE"]
     F --> B
-    E -- "Không hợp lệ" --> G["REJECTED + lý do"]
-    E -- "Đủ" --> H["APPROVED theo cấp rủi ro"]
-    H --> I{"Target/version/policy còn hợp lệ?"}
-    I -- "Không" --> J["EXPIRED / STALE, cần review lại"]
-    I -- "Có" --> K["Apply atomically và audit"]
-    K --> L["Đồng bộ policy/cache/index/export"]
-    L --> M["Verify kết quả và phạm vi"]
+    E -- "Invalid" --> G["REJECTED + reason"]
+    E -- "Sufficient" --> H["APPROVED per risk tier"]
+    H --> I{"Target/version/policy still valid?"}
+    I -- "No" --> J["EXPIRED / STALE, needs re-review"]
+    I -- "Yes" --> K["Apply atomically and audit"]
+    K --> L["Sync policy/cache/index/export"]
+    L --> M["Verify outcome and scope"]
     M --> N["ACTIVE / VERIFIED"]
-    N --> O{"Hết hạn, record đổi hoặc phát hiện vấn đề?"}
-    O -- "Có" --> P["REVOKE / RECLASSIFY / RECHECK"]
-    O -- "Không" --> N
+    N --> O{"Expired, record changed, or issue detected?"}
+    O -- "Yes" --> P["REVOKE / RECLASSIFY / RECHECK"]
+    O -- "No" --> N
 ```
 
-Trạng thái nên mô tả **thực tế**, không nhầm:
+Statuses should describe **reality**, without confusion:
 
-- `REQUESTED`: người dùng đã đề xuất; chưa được duyệt.
-- `NEEDS_EVIDENCE` hoặc `IN_REVIEW`: đang bổ sung hoặc xem xét.
-- `APPROVED`: quyết định được ủy quyền; **chưa chắc đã áp dụng ở runtime**.
-- `APPLYING`: hệ thống đang thực thi và cập nhật các thành phần liên quan.
-- `ACTIVE`/`VERIFIED`: kiểm tra được trạng thái chính sách có hiệu lực.
-- `REJECTED`, `STALE`, `EXPIRED`, `REVOKED`: không được sử dụng để hợp thức hóa hành động mới.
+- `REQUESTED`: user proposed; unapproved.
+- `NEEDS_EVIDENCE` or `IN_REVIEW`: supplementing or reviewing.
+- `APPROVED`: decision authorized; **not necessarily applied at runtime yet**.
+- `APPLYING`: system is enforcing and updating related components.
+- `ACTIVE`/`VERIFIED`: verified effective policy state.
+- `REJECTED`, `STALE`, `EXPIRED`, `REVOKED`: must not legitimize new actions.
 
-Chỉ xem UI báo “Approved” mà bỏ qua sự không nhất quán của DB, API và bản sao là chưa hoàn thành quy trình.
+Looking only at a UI showing "Approved" while ignoring DB, API, and copy inconsistencies leaves the workflow incomplete.
 
-## 9. Kịch bản chuyên sâu: phê duyệt hạ nhãn một bản PDF
+## 9. Deep-dive scenario: approving a PDF downgrade
 
-**Bối cảnh:** Một tổ chức có hợp đồng PDF `doc_720` ở mức `CONFIDENTIAL`. Đội sản phẩm muốn chia sẻ một phần nội dung làm **mẫu hợp đồng công khai**. Bản nguồn có tên người ký, địa chỉ, giá thương lượng và comment nội bộ.
+**Context:** An organization has a PDF contract `doc_720` rated `CONFIDENTIAL`. The product team wants to share part of it as a **public contract template**. The source has signer names, addresses, negotiated prices, and internal comments.
 
-### Phương án không phù hợp
+### Unsuitable approach
 
-Đổi nhãn `doc_720` trực tiếp thành `PUBLIC` rồi cho website tải file. Việc này đưa **toàn bộ nội dung nguồn** đến người dùng, kể cả text layer, metadata hoặc phụ lục chưa được xét.
+Change `doc_720` directly to `PUBLIC` and make the website download the file. This exposes **all source content** to users, including uninspected text layers, metadata, or appendices.
 
-### Phương án đúng phạm vi
+### Properly scoped approach
 
-1. Giữ `doc_720` với nhãn và retention của hồ sơ gốc.
-2. Tạo bản dẫn xuất `doc_720_template_v1` chỉ chứa **điều khoản mẫu cần công bố**.
-3. Thực hiện trích xuất hoặc redaction thật, xóa comment/revision/metadata/file nhúng không phù hợp.
-4. Kiểm tra nội dung và quyền công bố, bao gồm khả năng liên kết/tái nhận diện.
-5. Mở yêu cầu **override/classification review cho bản dẫn xuất** với version và bằng chứng.
-6. Data owner và approver có thẩm quyền quyết định `PUBLIC` cho **bản dẫn xuất đã xác minh**.
-7. Chỉ xuất bản file/artifact đã xét và kiểm tra API/CDN/cache không phục vụ bản nguồn.
-8. Theo dõi review trigger khi bản mẫu đổi hoặc phát hiện dữ liệu còn sót.
+1. Keep `doc_720` with the original record's label and retention.
+2. Create derived copy `doc_720_template_v1` holding only **template clauses slated for publication**.
+3. Perform genuine extraction or redaction; remove inappropriate comments/revisions/metadata/embedded files.
+4. Inspect content and publication rights, including linkability/re-identifiability.
+5. Open an **override/classification review for the derived copy** with version and evidence.
+6. Data owner and authorized approvers decide `PUBLIC` for the **verified derived copy**.
+7. Publish only the inspected file/artifact and verify API/CDN/cache never serve the source copy.
+8. Monitor review triggers when templates change or residual data is spotted.
 
-| Đối tượng | Nhãn sau review | Mục đích |
+| Object | Post-review label | Purpose |
 | --- | --- | --- |
-| Hợp đồng gốc `doc_720` | `CONFIDENTIAL` | Lưu hồ sơ giao dịch/đối soát. |
-| Bản nháp redaction | `CONFIDENTIAL` hoặc đang chờ review | Tạo bản chia sẻ; chưa phát hành. |
-| `doc_720_template_v1` | `PUBLIC` **sau approval/verification** | Mẫu hợp đồng cho công chúng. |
-| Log xử lý và bằng chứng review | Nhãn và retention riêng theo nội dung | Chẩn đoán, accountability; không chứa raw PII mặc định. |
+| Original contract `doc_720` | `CONFIDENTIAL` | Retain transaction/reconciliation record. |
+| Redaction draft | `CONFIDENTIAL` or pending review | Build shared copy; unreleased. |
+| `doc_720_template_v1` | `PUBLIC` **after approval/verification** | Contract template for the public. |
+| Processing logs and review evidence | Separate label and retention per content | Diagnostics, accountability; no raw PII by default. |
 
-**Kết luận của tình huống:** Không hạ nhãn **record nguồn** chỉ vì một **record dẫn xuất** đã được loại dữ liệu. Approval phải ràng buộc đúng đối tượng và nội dung.
+**Scenario conclusion:** Never downgrade a **source record** merely because a **derived record** had data removed. Approval must bind to the exact object and content.
 
-## 10. Kịch bản false positive: DLP gắn nhãn sai tài liệu đào tạo
+## 10. False-positive scenario: DLP mislabels training material
 
-**Bối cảnh:** DLP phát hiện một chuỗi số trong tài liệu kỹ thuật có mẫu thanh toán giả, đề xuất `RESTRICTED`. File không chứa dữ liệu giao dịch thật theo review và có nguồn test đã được kiểm soát.
+**Context:** DLP detects a numeric string in technical training docs with dummy payment samples, suggesting `RESTRICTED`. Per review, the file holds no real transaction data and has a controlled test provenance.
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. Lưu kết quả detector cùng `rule_version`, `target_class`, `record_version` và match reference.
-2. Reviewer kiểm tra thông tin **đúng lớp đích**: chuỗi này có thật sự là dữ liệu thanh toán cần bảo vệ không?
-3. Nếu đây là false positive, ghi `FALSE_POSITIVE` cho **tín hiệu/phiên bản tương ứng**, không mặc định kết luận toàn bộ file an toàn.
-4. Xem có dữ liệu nhạy cảm khác trong file không, có phần ẩn/file nhúng không.
-5. Nếu cần đổi effective label, thực hiện **classification review** độc lập theo phạm vi ảnh hưởng.
-6. Cập nhật cảnh báo và hệ thống kiểm soát; **không tạo allowlist vĩnh viễn cho mọi file trong thư mục training**.
-7. Đưa false positive vào dữ liệu đánh giá rule với metadata tối thiểu, không sao chép file production vào kho huấn luyện tùy ý.
+1. Store detector results alongside `rule_version`, `target_class`, `record_version`, and match reference.
+2. Reviewer checks **that exact target class**: is this string genuinely payment data needing protection?
+3. If false positive, record `FALSE_POSITIVE` for that **specific signal/version**, without assuming the entire file is safe.
+4. Inspect whether other sensitive data, hidden parts, or embedded files exist.
+5. If effective label must change, conduct an independent **classification review** per impact scope.
+6. Update alerts and controls; **do not create a permanent allowlist for every file in the training folder**.
+7. Feed the false positive into rule-evaluation data with minimal metadata; do not copy production files into training stores arbitrarily.
 
-**Phân biệt:** Một file chứa dữ liệu nhạy cảm **thật** nhưng được chia sẻ hợp lệ trong phạm vi phê duyệt là **true positive + policy exception** (nếu có), không phải false positive.
+**Distinction:** A file holding **real** sensitive data validly shared within approved scope is a **true positive + policy exception** (if any), not a false positive.
 
-## 11. Mẫu yêu cầu override có thể kiểm tra được
+## 11. Auditable override request templates
 
-Một request nên dùng schema rõ để ngăn thiếu trường hoặc tự tạo quyền:
+Requests should use an explicit schema to prevent missing fields or self-granted permissions:
 
 ```yaml
 override_request_id: ovr_2026_0142
@@ -254,14 +254,14 @@ target:
   tenant_id: tenant_shop
 current_classification: CONFIDENTIAL
 requested_classification: PUBLIC
-purpose: "Công bố mẫu hợp đồng đã loại dữ liệu cá nhân"
+purpose: "Publish contract template stripped of personal data"
 reason_code: VERIFIED_PUBLIC_DERIVATIVE
 evidence_refs:
   - review_document_structure_203
   - approval_to_publish_118
   - redaction_validation_912
 impact:
-  fields_removed: "Theo hồ sơ kiểm tra đầu ra"
+  fields_removed: "Per output inspection record"
   recipients: [public_website]
   related_source_asset: doc_720
   source_label_unchanged: true
@@ -275,9 +275,9 @@ review_triggers:
   - policy_version_changed
 ```
 
-Đây là **mẫu metadata** trong tài liệu học tập. Các chuỗi `requested_by` và `data_owner` phải được giải quyết thành danh tính/vai trò đã xác thực trong thực tế. Không cho client tự điền `state: APPROVED` rồi khiến hệ thống tin rằng request hợp lệ.
+This is a **metadata template** in educational docs. Strings `requested_by` and `data_owner` must resolve to authenticated identities/roles in practice. Never let clients fill `state: APPROVED` and trick systems into trusting the request.
 
-### Mẫu quyết định approval
+### Approval decision template
 
 ```json
 {
@@ -300,26 +300,26 @@ review_triggers:
 }
 ```
 
-`applied_state` giúp tách **chấp thuận** khỏi **áp dụng xong**. Thực tế cần có định danh actor không giả mạo được, thời gian, cơ chế xác nhận thẩm quyền và audit phù hợp. Không nên cho phép chính người yêu cầu tự sửa trường quyết định qua API thông thường.
+`applied_state` separates **consent** from **completed enforcement**. Reality requires unforgeable actor IDs, timestamps, authority verification, and proper audits. Never permit the requester themselves to alter decision fields via standard APIs.
 
-## 12. Chính sách phê duyệt phải theo rủi ro, không chỉ theo tên nhãn
+## 12. Approval policy must follow risk, not just label names
 
-Một matrix **gợi ý để thiết kế**, cần điều chỉnh theo policy nội bộ:
+A **suggested design matrix**, adjustable per internal policy:
 
-| Loại yêu cầu | Bằng chứng quan trọng | Thẩm quyền tối thiểu đề xuất | Kiểm soát sau quyết định |
+| Request type | Critical evidence | Recommended minimum authority | Post-decision controls |
 | --- | --- | --- | --- |
-| Tăng nhãn khi phát hiện PII | Dữ liệu/nguồn/loại thông tin, tác động. | Service có thể tăng bảo vệ ngay; reviewer xác minh. | Đồng bộ cache/index, cảnh báo nếu quyền cũ còn hiệu lực. |
-| Hạ nhãn sau redaction | Bản đầu ra, danh sách thông tin đã loại, phép kiểm tra. | Data owner + review theo tác động bảo mật/quyền riêng tư. | Chỉ phát hành đúng version/artifact. |
-| Sửa FP tại match-level | Detector evidence, dữ liệu mẫu và guideline. | Reviewer được ủy quyền. | Không tự hạ nhãn asset nếu còn cảnh báo khác. |
-| Ngoại lệ export cho đối tác | Mục đích, contract, trường tối thiểu, bên nhận, hạn. | Data owner và bộ phận được ủy quyền theo rủi ro. | Giới hạn action/destination, audit, tự hết hạn. |
-| Override trên hàng nghìn record | Predicate, số bản ghi, phân bố nhãn, mẫu QA, rollback. | Chủ tài sản + người duyệt có phạm vi hàng loạt. | Canary, giới hạn batch, xác minh hậu quả, reconcile. |
-| Override khẩn cấp | Tình huống, lý do, người thực hiện, nhiệm vụ và hạn. | Cơ chế break-glass đã thiết kế sẵn, review sau. | Audit bắt buộc, cảnh báo, thu hồi sớm. |
+| Upgrade when PII detected | Data/source/info type, impact. | Service may tighten immediately; reviewer verifies. | Sync caches/indexes; alert if old permissions remain active. |
+| Downgrade after redaction | Output copy, removed-info list, inspection method. | Data owner + review per security/privacy impact. | Publish exact verified version/artifact only. |
+| Match-level FP fix | Detector evidence, sample data, and guidelines. | Authorized reviewer. | Do not auto-downgrade asset label if other alerts remain. |
+| Partner export exception | Purpose, contract, minimal fields, recipient, expiration. | Data owner and authorized unit per risk. | Restrict action/destination, audit, auto-expire. |
+| Override across thousands of records | Predicate, record count, label distribution, QA samples, rollback. | Asset owner + bulk-scoped approver. | Canary, batch limits, impact verification, reconcile. |
+| Emergency override | Situation, rationale, actor, task, and expiration. | Pre-designed break-glass mechanism, post-review. | Mandatory audit, alerts, early revocation. |
 
-**Thẩm quyền của người phê duyệt** phải được hệ thống kiểm tra dựa trên vai trò, tenant/owner, mức tác động và loại yêu cầu, không dựa vào một danh sách email ghi trong file mà ai cũng sửa được.
+**Approver authority** must be checked by the system based on role, tenant/owner, impact tier, and request type—not an email list in a file anyone can edit.
 
-## 13. Kiến trúc kỹ thuật cho approval và enforcement
+## 13. Technical architecture for approval and enforcement
 
-Một thiết kế có thể tách **kho nhãn**, **workflow approval** và **policy enforcement** để tránh phụ thuộc hoàn toàn vào giao diện.
+A design can decouple **label store**, **approval workflow**, and **policy enforcement** to avoid relying entirely on the UI.
 
 ```mermaid
 flowchart LR
@@ -338,25 +338,25 @@ flowchart LR
     R --> X
 ```
 
-### Ranh giới trách nhiệm
+### Responsibility boundaries
 
-- **Workflow API** kiểm tra request hợp lệ, người duyệt, trạng thái, evidence và scope.
-- **Authorization/SoD** xác minh ai được approve hay tự yêu cầu; kiểm tra quyền tại **thời điểm quyết định**, không chỉ khi mở màn hình.
-- **Policy engine** xác minh điều kiện áp dụng và tính đúng phiên bản; không tin nhãn từ client.
-- **Record store** lưu **effective label** có version/audit, đồng bộ nguyên tử với phần dữ liệu liên quan trong phạm vi DB có thể kiểm soát.
-- **Outbox/stream** đưa sự kiện đổi nhãn ra downstream đáng tin; consumer phải xác minh nguồn và version.
-- **Runtime API/export** tiếp tục kiểm tra action, tenant, purpose, người nhận và các điều kiện khác. **Không coi nhãn Public là bỏ tất cả authorization trong mọi ngữ cảnh**.
-- **Reconciliation** phát hiện cache/index/warehouse còn quyết định cũ và theo dõi đến khi xử lý xong.
+- **Workflow API** validates request structure, approver, state, evidence, and scope.
+- **Authorization/SoD** verifies who may approve or self-request; checks permissions at **decision time**, not just screen load.
+- **Policy engine** verifies applicability conditions and version correctness; never trusts client labels.
+- **Record store** saves versioned/audited **effective labels**, synced atomically with related data within DB transaction bounds.
+- **Outbox/stream** delivers label-change events downstream reliably; consumers verify source and version.
+- **Runtime API/export** continues checking action, tenant, purpose, recipients, and other conditions. **Never treat Public as waiving all authorization in every context.**
+- **Reconciliation** detects caches/indexes/warehouses holding stale decisions and tracks until resolved.
 
-### Vì sao cần kiểm tra source version?
+### Why check source version?
 
-Giả sử người duyệt kiểm tra `record_version=17`, nhưng sau đó khách tải lên attachment mới làm record lên phiên bản 18 và chứa dữ liệu nhạy cảm. **Approval cho phiên bản 17 không còn đủ** để áp dụng hạ nhãn cho phiên bản 18.
+Suppose a reviewer inspects `record_version=17`, yet a customer later uploads a new attachment bumping the record to version 18 containing sensitive data. **Approval for version 17 is no longer sufficient** to downgrade version 18.
 
-Hệ thống cần so `target.content_version`, `label_policy_version`, `tenant` và **thực trạng nội dung** ngay trước khi áp dụng. Nếu không khớp, chuyển `STALE` và yêu cầu review lại; không tự điều chỉnh version trong request cũ cho khớp.
+Systems must compare `target.content_version`, `label_policy_version`, `tenant`, and **actual content state** right before applying. On mismatch, transition to `STALE` and require re-review; never silently bump the version inside the old request to match.
 
-## 14. Cấu trúc dữ liệu SQL và kiểm tra cạnh tranh cập nhật
+## 14. SQL data structures and concurrent update checks
 
-Ví dụ PostgreSQL sau mô tả **bảng quản lý yêu cầu**; chưa phải hệ thống phê duyệt đầy đủ và không bao gồm mọi luật kinh doanh.
+The PostgreSQL example below depicts a **request management table**; it is not yet a complete approval system and omits full business rules.
 
 ```sql
 CREATE TABLE classification_override_requests (
@@ -392,9 +392,9 @@ CREATE INDEX classification_override_target_idx
     ON classification_override_requests (tenant_id, asset_id, status);
 ```
 
-Cột `evidence_ref` chỉ dẫn tới bằng chứng trong kho phù hợp, **không lưu trực tiếp ảnh giấy tờ, PAN hoặc nội dung PDF vào bảng request**. Với nhiều bằng chứng, có thể tách bảng con. `request_kind` phải dẫn tới **workflow và kiểm soát riêng**, không dùng một câu lệnh áp nhãn chung cho mọi loại.
+`evidence_ref` points only to evidence in an appropriate store; **never store ID photos, PANs, or PDF contents directly in request tables**. For multiple pieces of evidence, split out a child table. `request_kind` must route to **distinct workflows and controls**, never a single generic label-setting statement for all kinds.
 
-### Pseudocode quyết định an toàn
+### Safe decision pseudocode
 
 ```text
 function approveClassificationOverride(requestId, reviewer):
@@ -421,11 +421,11 @@ function approveClassificationOverride(requestId, reviewer):
     return APPROVED_AND_APPLYING
 ```
 
-**Lưu ý:** `publishSignedChangeEventAfterCommit` là ký hiệu ý tưởng cho nguồn sự kiện xác thực; nên dùng **transactional outbox** hoặc cơ chế tương đương nếu cần tránh DB commit thành công nhưng event thất lạc. Một giao dịch DB cũng không thể bảo đảm mọi cache/warehouse cập nhật tức thời; phải có **reconciliation và chính sách bảo vệ khi downstream chưa đồng bộ**.
+**Note:** `publishSignedChangeEventAfterCommit` is conceptual notation for an authenticated event source; use a **transactional outbox** or equivalent to avoid DB commits succeeding while events get lost. Nor can one DB transaction guarantee instantaneous cache/warehouse updates; **reconciliation and protective policies while downstream is unsynced** are required.
 
-### Chống ghi đè nhãn mới bằng approval cũ
+### Preventing stale approvals from overwriting new labels
 
-Một phép cập nhật có điều kiện:
+A conditional update:
 
 ```sql
 UPDATE document_records
@@ -439,13 +439,13 @@ WHERE id = :asset_id
   AND classification = :approved_from_label;
 ```
 
-Nếu cập nhật **0 hàng**, không tự retry với version mới. Phải xác minh vì record đổi, quyền/nhãn đã đổi hoặc scope không còn hợp lệ; yêu cầu review lại nếu cần. Câu SQL chỉ là **một phần thao tác ghi**, không thay thế kiểm tra approval/authorization, transaction và logging phù hợp.
+If **0 rows** update, never auto-retry with the new version. Verify whether the record changed, permissions/labels changed, or scope became invalid; request re-review if needed. This SQL is **only part of the write operation**, not a substitute for approval/authorization checks, transactions, and proper logging.
 
-## 15. Approve không đồng nghĩa đã được phép truy cập
+## 15. Approved does not mean access is permitted
 
-Tình huống: reviewer phê duyệt nhãn `INTERNAL` cho file. Một user trong tenant khác gọi API tải file. Dù nhãn mới là `INTERNAL`, yêu cầu vẫn có thể bị từ chối vì **sai tenant, sai owner hoặc thiếu mục đích**.
+Scenario: a reviewer approves `INTERNAL` for a file. A user in another tenant calls the download API. Even with the new `INTERNAL` label, the request must still be denied for **wrong tenant, wrong owner, or missing purpose**.
 
-Quyết định runtime phải xét nhiều yếu tố:
+Runtime decisions must weigh multiple factors:
 
 ```text
 canAccess =
@@ -459,30 +459,30 @@ canAccess =
     AND noBlockingLegalOrSecurityRestriction
 ```
 
-Đây là mô hình logic, không phải một mệnh đề code đầy đủ. Điều kiện thực tế phụ thuộc hệ thống. **Override approval không làm thay đổi một cách mặc định tất cả các điều kiện**; nếu muốn đổi điều kiện nào, phải khai báo và kiểm tra riêng.
+This is a logical model, not a complete code clause. Actual conditions depend on the system. **Override approval does not by default alter every condition**; changing any condition requires explicit declaration and separate verification.
 
-### Cấp phép cho mục đích cụ thể: dữ liệu vẫn nhạy cảm
+### Granting for a specific purpose: data remains sensitive
 
-Một ngoại lệ cho phép Finance Team tải **bảng đối soát đã giảm trường** không làm bảng giao dịch nguồn thành Public. Policy có thể cho phép `EXPORT_AGGREGATE` nhưng vẫn chặn `DOWNLOAD_RAW`.
+An exception letting Finance download a **field-reduced reconciliation table** does not make the source transaction table Public. Policy may allow `EXPORT_AGGREGATE` while still blocking `DOWNLOAD_RAW`.
 
-Để đáp ứng minimization, API/export phải tạo **projection/DTO theo mục đích**; không gửi nguyên record rồi giấu cột bằng CSS hoặc thay trạng thái hiển thị ở client.
+To satisfy minimization, APIs/exports must build **purpose-scoped projections/DTOs**; never send raw records and hide columns via CSS or client display state.
 
-## 16. Override hàng loạt: cần ngăn tác động lan rộng
+## 16. Bulk overrides: preventing widespread impact
 
-Một đề nghị đổi nhãn cho 10.000 tài liệu có thể xuất phát từ false positive của bộ phát hiện. Nhưng bulk override nguy hiểm vì một rule lỗi có thể hạ bảo vệ toàn bộ kho.
+A request to relabel 10,000 documents may stem from a detector false positive. Yet bulk overrides are dangerous because one buggy rule can drop protection across the entire store.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. **Định nghĩa predicate tường minh:** asset type, tenant, source, policy version và khoảng bản ghi, không dùng `WHERE 1=1` tùy ý.
-2. **Dry-run:** xuất **số lượng, phân bố nhãn, mục đích và mức rủi ro**, không dump raw PII.
-3. **Lấy mẫu nhiều tầng:** kiểm tra record nhiều nguồn/định dạng và các nhóm có hậu quả cao.
-4. **Approval theo batch:** người duyệt xem rõ phạm vi, điều kiện và khả năng rollback.
-5. **Canary:** áp dụng trên một nhóm nhỏ có kiểm soát, theo dõi quyền và downstream.
-6. **Idempotency/version checks:** tránh batch cũ ghi đè record đã thay đổi.
-7. **Theo dõi kết quả:** tổng record dự kiến, áp dụng thành công, bị stale, bị từ chối, cần review.
-8. **Rollback có kiểm soát:** phục hồi **quy tắc và trạng thái đúng**, không đơn giản gán nhãn cũ cho mọi record vì một số record đã thực sự thay đổi nội dung.
+1. **Define explicit predicates:** asset type, tenant, source, policy version, and record bounds—never arbitrary `WHERE 1=1`.
+2. **Dry-run:** output **counts, label distributions, purposes, and risk tiers**, without dumping raw PII.
+3. **Multi-tiered sampling:** inspect records across sources/formats and high-consequence groups.
+4. **Batch approval:** approver inspects clear scope, conditions, and rollback capability.
+5. **Canary:** apply to a small controlled group, monitoring permissions and downstream.
+6. **Idempotency/version checks:** prevent stale batches from overwriting modified records.
+7. **Track outcomes:** expected total, applied, stale, rejected, needing review.
+8. **Controlled rollback:** restore **accurate rules and states**, rather than blindly reassigning old labels to every record since some legitimately changed content.
 
-Một report batch có thể chứa:
+A batch report might contain:
 
 ```json
 {
@@ -497,28 +497,28 @@ Một report batch có thể chứa:
 }
 ```
 
-Các con số minh họa. Không coi `PARTIAL` là thành công hoàn toàn và không bỏ qua những record bị stale.
+Numbers are illustrative. Never treat `PARTIAL` as full success or ignore stale records.
 
-## 17. Break-glass: ngoại lệ khẩn cấp không phải hạ nhãn
+## 17. Break-glass: emergency exceptions are not label downgrades
 
-Khi xử lý sự cố nghiêm trọng, một nhân sự có thể cần truy cập dữ liệu ngoài quyền thông thường, ví dụ để phục hồi dịch vụ hoặc điều tra hành vi lạm dụng. Cơ chế **break-glass** phải được thiết kế riêng với classification override.
+During severe incidents, staff may need data access beyond normal permissions—e.g., to restore service or investigate abuse. **Break-glass** mechanisms must be designed separately from classification overrides.
 
-| Yếu tố | Yêu cầu đề xuất |
+| Element | Recommended requirement |
 | --- | --- |
-| **Trigger** | Sự cố thực sự, lý do và ticket/incident ID. |
-| **Danh tính** | Xác thực mạnh, người thực hiện được xác định rõ. |
-| **Action/scope** | Quyền tối thiểu cần cho hành động và tài sản cụ thể. |
-| **Expiry** | Thời hạn ngắn, tự hết hiệu lực; gia hạn cần quyết định mới. |
-| **Audit/alert** | Ghi nhận kịp thời và cảnh báo người phụ trách phù hợp. |
-| **Post-review** | Người có thẩm quyền đánh giá sau sự cố, kiểm tra dữ liệu đã truy cập/export. |
-| **Revocation** | Thu hồi quyền, session hoặc token có liên quan nếu cần. |
-| **Data handling** | Không biến môi trường xử lý khẩn cấp thành nơi giữ bản sao PII vô hạn. |
+| **Trigger** | Genuine incident, rationale, and ticket/incident ID. |
+| **Identity** | Strong authentication, clearly identified actor. |
+| **Action/scope** | Minimum permissions needed for specific actions and assets. |
+| **Expiry** | Short lifespan, auto-expires; extensions require new decision. |
+| **Audit/alert** | Timely recording and alerts to appropriate leads. |
+| **Post-review** | Authorized post-incident review checking accessed/exported data. |
+| **Revocation** | Revoke related privileges, sessions, or tokens as needed. |
+| **Data handling** | Never turn emergency environments into indefinite PII stores. |
 
-Nếu không thể chờ approval trước theo quy trình đã định, có thể có cơ chế truy cập khẩn cấp **được thiết kế và ủy quyền từ trước**, kèm review sau. Không cho phép nhân viên tự sửa `classification='PUBLIC'` để vượt bảo vệ rồi “sẽ báo cáo sau”.
+When prior approval cannot wait per defined workflow, a **pre-designed, pre-authorized** emergency access mechanism with post-review may exist. Never permit staff to edit `classification='PUBLIC'` themselves to bypass protection and "report later."
 
-## 18. Propagation: quyết định phải đi tới data map và bản sao
+## 18. Propagation: decisions must reach data maps and copies
 
-Một record có thể xuất hiện ở database, API, cache, index, queue, warehouse, export, log, backup và nhà cung cấp. Khi nhãn hoặc quyền bị thay đổi, cần lập **impact map**:
+A record can live in databases, APIs, caches, indexes, queues, warehouses, exports, logs, backups, and vendors. When labels or permissions change, build an **impact map**:
 
 ```mermaid
 sequenceDiagram
@@ -529,59 +529,59 @@ sequenceDiagram
     participant Search as Search/Cache
     participant Export as Export Gateway
     participant Audit as Audit/Reconciler
-    Reviewer->>WF: Approve đúng asset/version/scope
-    WF->>Store: Apply có kiểm tra version và quyền
-    Store-->>WF: Commit + trạng thái mới
-    WF->>Bus: Publish change event được quản lý
+    Reviewer->>WF: Approve exact asset/version/scope
+    WF->>Store: Apply checking version and permissions
+    Store-->>WF: Commit + new state
+    WF->>Bus: Publish managed change event
     Bus->>Search: Invalidate/relabel/reindex
-    Bus->>Export: Cập nhật policy áp dụng
-    Bus->>Audit: Đối soát downstream/receipt
-    Audit-->>WF: VERIFIED hoặc DRIFT cần xử lý
+    Bus->>Export: Update enforced policy
+    Bus->>Audit: Reconcile downstream/receipts
+    Audit-->>WF: VERIFIED or DRIFT to handle
 ```
 
-Không phải mọi bản sao có thể cập nhật ngay:
+Not every copy updates instantaneously:
 
-- **Cache/search:** cần invalidate hoặc reindex; nếu chưa xong, endpoint phải có biện pháp kiểm soát quyền phù hợp.
-- **Queue/DLQ:** thông điệp cũ có thể mang nhãn/version cũ; consumer cần xét trạng thái nguồn nếu quyết định phụ thuộc quyền hiện hành.
-- **Warehouse/analytics:** dữ liệu dẫn xuất phải được đánh giá theo nội dung, khả năng kết hợp và mục đích; không mặc nhiên thừa hưởng bản hạ nhãn.
-- **Export đã tải:** có thể nằm ngoài phạm vi kiểm soát; cần giới hạn thời hạn truy cập, hợp đồng, người nhận và quy trình thu hồi trong khả năng thực tế.
-- **Backup/snapshot:** giữ dữ liệu và nhãn theo điểm sao lưu; khi restore phải áp dụng lại thay đổi nhãn, quyền và dữ liệu đã xóa sau snapshot.
-- **Log/audit:** không sao chép toàn bộ payload vào log để “theo dõi override”, đồng thời không xóa bằng chứng cần giữ hợp lệ chỉ vì nhãn đổi.
+- **Cache/search:** must invalidate or reindex; until finished, endpoints need suitable permission controls.
+- **Queue/DLQ:** old messages may carry old labels/versions; consumers check source state if decisions depend on current permissions.
+- **Warehouse/analytics:** derived data must be assessed by content, combinability, and purpose; never blindly inherit downgraded copies.
+- **Downloaded exports:** may sit outside central control; limit access lifespan, contracts, recipients, and revocation workflows within practical feasibility.
+- **Backup/snapshot:** retains data and labels as of backup time; restores must re-apply label changes, permissions, and deletions post-snapshot.
+- **Log/audit:** never copy full payloads into logs to "track overrides," nor delete validly retained evidence merely because labels changed.
 
-### Quy tắc khi đồng bộ chưa xong
+### Rules when synchronization is incomplete
 
-Nếu hạ nhãn được duyệt nhưng search index vẫn có quyền cũ, hậu quả có thể là trì hoãn công bố; nên ghi trạng thái chờ và xử lý. Nếu **nâng nhãn** mà cache vẫn cho tải công khai, hậu quả là lộ dữ liệu; cần ưu tiên **chặn ở điểm phục vụ** ngay và xử lý đồng bộ khẩn cấp.
+If a downgrade is approved yet the search index holds old permissions, the consequence is merely delayed publication; record pending state and resolve. If an **upgrade** happens yet caches still allow public download, the consequence is data exposure; prioritize **immediate blocking at serving points** and emergency sync.
 
-Đây là lý do không nên coi việc đổi một cột trong database là toàn bộ override approval.
+This is why changing one database column must not be treated as the entire override approval.
 
-## 19. Thu hồi, hết hạn và phát hiện quyết định đã lỗi thời
+## 19. Revocation, expiration, and detecting stale decisions
 
-Một override có thể hết giá trị do:
+An override can lose validity when:
 
-- Asset/record đổi nội dung hoặc phiên bản, thêm trường/attachment nhạy cảm.
-- Mục đích hoặc người nhận khác với quyết định ban đầu.
-- Nhân viên chuyển vai trò, nghỉ việc, hoặc người xét duyệt mất thẩm quyền.
-- Taxonomy, policy engine hay nghĩa vụ luật/hợp đồng thay đổi.
-- Phát hiện bằng chứng cũ không đúng hoặc scan trước bỏ sót dữ liệu.
-- Thời hạn ngoại lệ đã kết thúc hoặc công việc đã hoàn tất.
-- Dữ liệu cần được xóa/hạn chế sử dụng theo vòng đời.
+- Asset/record alters content or version, adding sensitive fields/attachments.
+- Purpose or recipients diverge from the original decision.
+- Staff change roles, depart, or reviewers lose authority.
+- Taxonomy, policy engine, or legal/contractual obligations change.
+- Old evidence proves wrong or prior scans missed data.
+- Exception duration ends or task completes.
+- Data must be deleted/restricted per lifecycle.
 
-**Thu hồi không chỉ là đổi `status=REVOKED`.** Cần vô hiệu hóa hiệu lực ở runtime, refresh session/quyền liên quan, cập nhật cache/index/export, kiểm tra các bản sao và ghi bằng chứng.
+**Revocation is not merely setting `status=REVOKED`.** Runtime effects must be invalidated, related sessions/permissions refreshed, caches/indexes/exports updated, copies inspected, and evidence recorded.
 
-Một bảng trạng thái:
+A state table:
 
-| Tình huống | Hành động thích hợp | Điều phải xác minh |
+| Situation | Appropriate action | What must be verified |
 | --- | --- | --- |
-| Ngoại lệ hết hạn | Ngừng cho hành động mới, chuyển `EXPIRED`. | API/download token không tiếp tục có hiệu lực. |
-| Content version đổi | Đánh dấu `STALE`, yêu cầu review lại. | Không hạ nhãn version mới nhờ approval cũ. |
-| Bằng chứng redaction sai | Dừng chia sẻ, đánh giá sự cố và tăng bảo vệ. | Bản đã public, cache và người nhận có được xử lý theo khả năng không? |
-| Reviewer không còn quyền | Kiểm tra các quyết định liên quan theo policy. | Không mở rộng hiệu lực ngoài thẩm quyền cũ. |
-| Policy đổi | Rà soát override theo mức rủi ro. | Không chấp nhận mọi quyết định cũ như mặc định. |
-| Bulk override lỗi | Dừng batch, cách ly nhóm bị ảnh hưởng và review. | Không ghi đè thay đổi hợp lệ diễn ra sau đó. |
+| Exception expired | Stop allowing new actions; move to `EXPIRED`. | APIs/download tokens no longer remain valid. |
+| Content version changed | Mark `STALE`; require re-review. | New version is not downgraded by old approval. |
+| Redaction evidence wrong | Halt sharing, assess incident, and raise protection. | Were public copies, caches, and recipients handled as feasible? |
+| Reviewer lost authority | Check related decisions per policy. | Do not extend validity beyond former authority. |
+| Policy changed | Revisit overrides by risk tier. | Do not accept all old decisions by default. |
+| Faulty bulk override | Halt batch, isolate affected group, and review. | Do not overwrite legitimate subsequent changes. |
 
-## 20. Audit và accountability: lưu đúng bằng chứng, không nhân bản dữ liệu
+## 20. Audit and accountability: store right evidence without duplicating data
 
-Để kiểm tra và điều tra quyết định, audit nên ghi:
+To inspect and investigate decisions, audits should record:
 
 ```json
 {
@@ -601,11 +601,11 @@ Một bảng trạng thái:
 }
 ```
 
-Mẫu sử dụng ID giả và minh họa nội dung audit. **Không lưu bản hợp đồng, giấy tờ định danh, mật khẩu, token, dữ liệu tài chính thật trong event audit**. Nếu cần bằng chứng, dùng `evidence_ref` trỏ tới kho có phân quyền, thời hạn và chính sách xóa/hạn chế sử dụng riêng.
+Sample uses fake IDs and illustrates audit content. **Never store real contracts, ID docs, passwords, tokens, or financial data inside audit events**. If evidence is needed, use `evidence_ref` pointing to an access-controlled store with its own expiration and deletion/usage-restriction policies.
 
-### Trách nhiệm giải trình gồm cả quyết định bị từ chối
+### Accountability includes rejected decisions
 
-Một approval không được duyệt cũng cần có **mã lý do và trạng thái** đủ để người yêu cầu biết bước tiếp theo, nhưng không gửi nội dung nhạy cảm ra thông báo email/chat. Ví dụ:
+A denied approval also needs **reason codes and status** sufficient for the requester to know the next step, without sending sensitive content into email/chat notices. Examples:
 
 - `INSUFFICIENT_EVIDENCE`
 - `UNAUTHORIZED_REQUESTER`
@@ -614,172 +614,171 @@ Một approval không được duyệt cũng cần có **mã lý do và trạng 
 - `POLICY_CONFLICT`
 - `NOT_A_CLASSIFICATION_CHANGE`
 
-**Không dùng audit log làm hệ thống sao lưu đầy đủ nội dung nhạy cảm**. Tính toàn vẹn, quyền truy cập và retention của audit cũng cần được xác định.
+**Never use audit logs as a full backup store for sensitive content.** Integrity, access permissions, and retention of audits must also be defined.
 
-## 21. Tích hợp minimization, lawful basis và retention
+## 21. Integrating minimization, lawful basis, and retention
 
-Override approval **không phải công cụ cấp lawful basis**, thay đổi nghĩa vụ pháp lý hoặc cho phép giữ dữ liệu vĩnh viễn.
+Override approval **is not a tool granting lawful basis**, altering legal obligations, or permitting indefinite data storage.
 
-### 21.1. Trước khi cho phép export
+### 21.1. Before permitting export
 
-Thay vì “đổi nhãn để xuất nguyên tập dữ liệu”, hỏi:
+Instead of "changing label to export the whole dataset," ask:
 
-1. Bên nhận cần **mục đích** gì và có điều kiện xử lý/chia sẻ hợp lệ không?
-2. Có thể gửi **một số field/record**, báo cáo tổng hợp hoặc bản đã redaction thay thế không?
-3. Có cần gửi định danh cá nhân, dữ liệu tài chính hoặc secret gốc không?
-4. Có phải cấp thêm quyền truy cập bên thứ ba, tạo vùng lưu/bản sao mới không?
-5. Retention và xóa tại người nhận được quản lý như thế nào?
+1. Which **purpose** does the recipient need and do valid processing/sharing conditions exist?
+2. Can **selected fields/records**, aggregate reports, or redacted copies be sent instead?
+3. Must personal identifiers, financial info, or raw secrets be sent?
+4. Must new third-party access, storage areas, or copies be created?
+5. How are retention and deletion managed at the recipient?
 
-Nếu mục đích chỉ cần **số giao dịch theo ngày**, override cho phép xuất **bảng tổng hợp** có thể phù hợp hơn một quyết định hạ nhãn toàn bộ bảng giao dịch.
+If purpose needs only **daily transaction counts**, an override permitting **summary-table export** fits better than downgrading the entire transaction table.
 
-### 21.2. Nhãn và thời hạn lưu là hai chiều khác nhau
+### 21.2. Labels and retention periods are two distinct dimensions
 
-`CONFIDENTIAL` không đồng nghĩa “giữ 7 năm” hay “xóa ngay”. Một record có thể có mục đích kế toán phải lưu theo nghĩa vụ áp dụng; log lỗi tạm hoặc file export của cùng record có thể có retention khác.
+`CONFIDENTIAL` does not mean "keep 7 years" or "delete immediately." One record may serve an accounting purpose requiring retention under applicable obligations; temporary error logs or export files of that same record can have different retention.
 
-| Tình huống | Nhãn | Quyết định vòng đời |
+| Situation | Label | Lifecycle decision |
 | --- | --- | --- |
-| Hợp đồng nguồn | Confidential theo chính sách | Giữ theo mục đích/nghĩa vụ hồ sơ gốc. |
-| Bản mẫu hợp đồng đã làm sạch | Public sau review | Cập nhật/gỡ theo chính sách công bố. |
-| File xuất cho đối tác | Theo nội dung và phạm vi nhận | Thời hạn chia sẻ và xử lý bên nhận. |
-| Bằng chứng approval | Metadata/audit có phân loại riêng | Giữ đủ để giải trình, không sao chép payload. |
-| Cache/CDN | Nội dung bản xuất, version và quyền | Invalidate/gỡ khi thu hồi hoặc thay đổi. |
-| Backup | Snapshot theo chính sách | Áp dụng lại nhãn/quyền/xóa sau restore. |
+| Source contract | Confidential per policy | Keep per original record's purpose/obligations. |
+| Sanitized contract template | Public after review | Update/remove per publication policy. |
+| Partner export file | Per content and receiving scope | Sharing duration and recipient handling. |
+| Approval evidence | Separately classified metadata/audit | Keep enough for accountability; do not copy payloads. |
+| Cache/CDN | Export content, version, and permissions | Invalidate/remove upon revocation or change. |
+| Backup | Policy-bound snapshot | Re-apply labels/permissions/deletions post-restore. |
 
-### 21.3. Xử lý dữ liệu đã bị xóa hoặc hạn chế
+### 21.3. Handling deleted or restricted data
 
-Không cho phép một approval cũ **khôi phục quyền sử dụng** đối với dữ liệu đã hết căn cứ, đã bị xóa hoặc bị hạn chế. Khi restore backup hoặc replay event, phải kiểm tra trạng thái hiện hành và các điều kiện được áp dụng sau snapshot.
+Never allow an old approval to **restore usage rights** for data whose grounds expired, or that was deleted or restricted. When restoring backups or replaying events, check current state and conditions applied after the snapshot.
 
-## 22. Kiểm thử quy trình override approval
+## 22. Testing override approval workflows
 
-Kiểm thử phải tập trung **cả chức năng lẫn trường hợp từ chối**. Chỉ kiểm thử “nhấn Approve và thấy nhãn đổi” là chưa đủ.
+Testing must cover **both happy paths and rejection cases**. Checking only "click Approve and see label change" is insufficient.
 
-| Test case | Điều kiện | Kỳ vọng |
+| Test case | Condition | Expectation |
 | --- | --- | --- |
-| Requester tự duyệt | Cùng danh tính yêu cầu và approve ở loại rủi ro yêu cầu SoD. | Từ chối, ghi audit. |
-| Người duyệt sai tenant | Approver của tenant A duyệt record tenant B. | Từ chối ngay phía server. |
-| Client đổi `state=APPROVED` | Payload tự gán trạng thái. | Server không tin; giữ state theo workflow. |
-| Content version đổi sau review | File v3 được duyệt nhưng v4 thêm dữ liệu mới. | `STALE`, không hạ nhãn v4. |
-| Policy version không còn áp dụng | Taxonomy thay đổi trong thời gian chờ. | Review lại theo quy tắc hiệu lực. |
-| Thiếu evidence | Yêu cầu Public không có kiểm tra redaction. | `NEEDS_EVIDENCE` hoặc `REJECTED`. |
-| False positive match-level | Một match sai nhưng file có thông tin nhạy cảm khác. | Không tự gắn toàn bộ asset Public. |
-| Exception hết hạn | File export vẫn có URL cũ. | Quyền truy cập mới bị chặn; token/cache xử lý. |
-| Nâng nhãn khi cache còn cũ | Record đã lên Restricted nhưng preview cũ cho xem. | Không phục vụ trái quyền; có cảnh báo drift. |
-| Bulk override gặp record stale | 5% record đã đổi nội dung. | Chỉ xử lý record đúng version, phần stale cần review. |
-| Reviewer bị thu hồi quyền | Phê duyệt sau khi vai trò đã đổi. | Từ chối bằng quyền hiện hành. |
-| Restore backup cũ | Snapshot còn nhãn thấp hơn và approval đã thu hồi. | Áp dụng lại trạng thái nhãn/quyền và kiểm tra trước mở dịch vụ. |
-| Export giảm trường | Chỉ cho phép `SUMMARY_EXPORT`. | Không cho tải bản gốc hoặc các field ngoài danh sách. |
-| Trùng lệnh approve/retry | Request bị gửi lại nhiều lần. | Idempotent; không tạo nhiều quyết định xung đột. |
-| Evidence log có PII | Exception message chứa file nguồn. | Redact, giới hạn trường, không ghi raw data. |
+| Requester self-approves | Same identity requests and approves for SoD-required risk type. | Denied, audited. |
+| Wrong-tenant approver | Tenant A approver approves tenant B record. | Rejected immediately server-side. |
+| Client sets `state=APPROVED` | Payload self-assigns status. | Server distrusts; keeps workflow state. |
+| Content version changes post-review | File v3 approved yet v4 adds new data. | `STALE`; v4 not downgraded. |
+| Policy version obsolete | Taxonomy changes while pending. | Re-review under effective rules. |
+| Missing evidence | Public request lacks redaction check. | `NEEDS_EVIDENCE` or `REJECTED`. |
+| Match-level false positive | One false match yet file holds other sensitive info. | Does not auto-label entire asset Public. |
+| Expired exception | Export file still has old URL. | New access blocked; tokens/caches handled. |
+| Upgrade while cache stale | Record moved to Restricted yet old preview displays. | Not served against permissions; drift alert raised. |
+| Bulk override hits stale records | 5% of records changed content. | Processes only version-matched records; stale routed to review. |
+| Reviewer privilege revoked | Approves after role changed. | Denied under current permissions. |
+| Restore old backup | Snapshot holds lower label and revoked approval. | Re-applies label/permission state and checks before opening service. |
+| Field-reduced export | Permits only `SUMMARY_EXPORT`. | Blocks downloading raw file or unlisted fields. |
+| Duplicate approve/retry | Request sent multiple times. | Idempotent; creates no conflicting decisions. |
+| Evidence log holds PII | Exception message contains source file. | Redacted, field-limited, no raw data logged. |
 
-Dữ liệu test nên dùng **synthetic records** thể hiện đủ nhãn, version và tình huống chồng lấn; không tải hợp đồng, giấy tờ hoặc dữ liệu tài chính thật sang staging theo mặc định.
+Test data should use **synthetic records** covering all labels, versions, and overlapping scenarios; never load real contracts, IDs, or financial data into staging by default.
 
-## 23. KPI và dấu hiệu sai lệch của quy trình
+## 23. KPIs and signs of workflow drift
 
-| Chỉ số | Ý nghĩa | Lưu ý khi diễn giải |
+| Metric | Meaning | Interpretation notes |
 | --- | --- | --- |
-| **Số request theo loại** | Nhu cầu đổi nhãn, exception và sửa FP. | Không gộp mọi loại thành “false positive”. |
-| **Approval/rejection rate** | Phân bố quyết định theo nguồn/đội. | Tỷ lệ approve cao không đồng nghĩa quy trình tốt. |
-| **Time to decision** | Thời gian chờ review, ảnh hưởng tới nghiệp vụ. | Theo mức rủi ro và SLA phù hợp. |
-| **Self-approval violations** | Phát hiện vi phạm separation of duties. | Cần kiểm tra quyền tại server, không chỉ UI. |
-| **Override without evidence** | Độ đầy đủ hồ sơ quyết định. | Cần thống nhất loại bằng chứng bắt buộc theo risk tier. |
-| **Expired exception still active** | Ngoại lệ quá hạn nhưng runtime còn cho phép. | Chỉ tiêu ưu tiên cao; cần rà soát tự động. |
-| **Stale-version attempts** | Approval bị áp cho dữ liệu đã đổi. | Có thể là tín hiệu latency hoặc race condition. |
-| **Downstream label drift** | Cache/index/warehouse khác trạng thái nguồn. | Cần xét hướng nguy hiểm: nhãn cao chưa được thực thi. |
-| **Revocation propagation time** | Từ khi thu hồi tới khi các điểm kiểm soát phản ánh. | Quan trọng với export/public content. |
-| **Bulk override rollback rate** | Số batch phải dừng/phục hồi. | Phân tích nguyên nhân, không che số liệu. |
-| **Overdue review backlog** | Request và record bị giữ chờ quá lâu. | Không tăng quyền tạm thời chỉ để giảm backlog. |
+| **Requests by type** | Demand for label changes, exceptions, and FP fixes. | Do not lump all types into "false positive." |
+| **Approval/rejection rate** | Decision distribution by source/team. | High approval rate does not guarantee a healthy workflow. |
+| **Time to decision** | Review wait times impacting business. | Measure against risk tier and right SLAs. |
+| **Self-approval violations** | Detects separation-of-duties breaches. | Must enforce permissions server-side, not just UI. |
+| **Overrides without evidence** | Completeness of decision records. | Standardize required evidence per risk tier. |
+| **Expired exceptions still active** | Overdue exceptions still allowed at runtime. | High-priority metric; needs automated checks. |
+| **Stale-version attempts** | Approvals applied to modified data. | Signals latency or race conditions. |
+| **Downstream label drift** | Cache/index/warehouse differs from source state. | Weigh dangerous direction: high label unenforced. |
+| **Revocation propagation time** | From revocation until checkpoints reflect it. | Crucial for exports/public content. |
+| **Bulk override rollback rate** | Batches halted/reverted. | Analyze root causes; do not hide numbers. |
+| **Overdue review backlog** | Requests and records held too long. | Never widen temporary permissions just to shrink backlog. |
 
-Các metric nên có owner, nguồn dữ liệu, ngưỡng và quy trình phản hồi. **Đếm số request đã Approved** không chứng minh hệ thống đang áp đúng nhãn: phải đo **trạng thái thực thi và kiểm tra hậu quả**.
+Metrics need owners, data sources, thresholds, and response playbooks. **Counting Approved requests** does not prove systems enforce labels right: measure **enforcement state and verify outcomes**.
 
-## 24. Sai lầm thường gặp
+## 24. Common mistakes
 
-**“Data owner muốn Public thì đổi ngay.”** Người sở hữu dữ liệu xác nhận mục đích nhưng vẫn phải đáp ứng phân loại, quyền công bố, điều kiện pháp luật và kiểm tra nội dung thực.
+**"Data owner wants Public, so switch immediately."** Data owners confirm purpose yet must still meet classification, publication authority, legal conditions, and real content checks.
 
-**“Override nhãn cũng là quyền gửi cho đối tác.”** Phân loại và quyền chia sẻ là hai quyết định khác nhau; có thể giữ Confidential và cho một bên được ủy quyền xem đúng phần cần.
+**"Overriding a label also grants permission to send to partners."** Classification and sharing rights are two separate decisions; one can keep Confidential and let an authorized party view strictly the needed portion.
 
-**“Chỉ cần approver click là hoàn tất.”** Hệ thống thực tế có thể chưa đồng bộ cache, search index và gateway; phải xác minh trạng thái áp dụng.
+**"Just having the approver click is done."** Real systems may not yet have synced caches, search indexes, and gateways; applied status must be verified.
 
-**“False positive một match thì cả file là Public.”** File có thể chứa dữ liệu nhạy cảm khác. Verdict phải gắn với lớp và phiên bản phù hợp.
+**"One match false positive makes the whole file Public."** The file may hold other sensitive data. Verdicts must bind to the exact layer and version.
 
-**“Approved thì áp dụng cho mọi phiên bản tương lai.”** Tài liệu mới có thể thêm attachment hoặc trường mới; approval cũ không chứng minh nội dung mới an toàn.
+**"Approved applies to all future versions."** New documents can add attachments or new fields; old approvals do not prove new content is safe.
 
-**“Hạ nhãn bằng cách che đen chữ trong PDF.”** Shape đen không chắc loại text layer và metadata. Cần redaction thật và kiểm tra file đầu ra.
+**"Downgrade by painting black boxes over PDF text."** Black shapes do not guarantee removal of text layers and metadata. Real redaction and output inspection are needed.
 
-**“Mọi override đều phải tồn tại vĩnh viễn để đỡ phiền.”** Ngoại lệ truy cập cần giới hạn thời gian; nhãn lâu dài cũng phải được review khi nội dung/mục đích thay đổi.
+**"All overrides must last forever to avoid hassle."** Access exceptions need time bounds; even long-term labels require review when content/purpose changes.
 
-**“Người quản trị hệ thống có thể tự duyệt mọi thứ.”** Quyền kỹ thuật không mặc nhiên là quyền quyết định pháp lý/kinh doanh; cần separation of duties và audit.
+**"System admins can self-approve anything."** Technical privileges are not automatically business/legal authority; separation of duties and audit are needed.
 
-**“Rollback bằng cách gán lại nhãn cũ cho toàn bộ batch.”** Record có thể đã đổi chính đáng trong lúc batch chạy; rollback cần kiểm tra phiên bản và trạng thái.
+**"Rollback by resetting old labels on the entire batch."** Records may have legitimately changed while the batch ran; rollback must inspect versions and states.
 
-**“Thêm PII vào ticket để reviewer tiện kiểm tra.”** Bằng chứng cần đủ nhưng phải tối thiểu; dùng tham chiếu tới kho phân quyền thay vì sao chép dữ liệu nhạy cảm.
+**"Add PII to tickets so reviewers can check easily."** Evidence must be sufficient yet minimal; use references to authorized stores instead of copying sensitive data.
 
-## 25. Case study: yêu cầu gỡ chặn tài liệu và xuất dữ liệu đối tác
+## 25. Case study: request to unblock documents and export partner data
 
-**Bối cảnh:** Một nền tảng bán hàng có hệ thống tài liệu gồm:
+**Context:** A commerce platform has a document system containing:
 
-- `contract_original_17.pdf`: hợp đồng gốc có họ tên, địa chỉ và khoản thanh toán; gắn `CONFIDENTIAL`.
-- `contract_summary_17.pdf`: bản xuất rút gọn, DLP vẫn cảnh báo vì mẫu số tài khoản giả.
-- `invoice_records`: bảng hóa đơn có thể chứa thông tin tài chính, người nhận và chứng từ.
-- `analytics_report`: báo cáo tổng doanh thu theo ngày, đã loại mã khách theo dự kiến nhưng chưa kiểm tra nhóm nhỏ.
+- `contract_original_17.pdf`: original contract with names, addresses, and payment amounts; labeled `CONFIDENTIAL`.
+- `contract_summary_17.pdf`: trimmed export; DLP still alerts due to dummy account number patterns.
+- `invoice_records`: invoice table potentially holding financial info, recipients, and vouchers.
+- `analytics_report`: daily total revenue report; customer IDs supposedly removed, yet small groups uninspected.
 
-Nhóm sản phẩm muốn **đổi cả bốn tài sản thành `PUBLIC`** để bộ phận hỗ trợ, đối tác và khách hàng “dễ truy cập”, đề nghị quản trị viên duyệt một batch duy nhất. Một nhà cung cấp còn yêu cầu tải nguyên bảng hóa đơn để đối soát, dù nghiệp vụ chỉ cần mã tham chiếu và số tiền.
+The product team wants to **change all four assets to `PUBLIC`** so support, partners, and customers have "easy access," proposing the admin approve a single batch. A vendor also demands downloading the entire invoice table for reconciliation, even though business needs only reference IDs and amounts.
 
-### Nhiệm vụ của người học
+### Learner tasks
 
-1. Phân loại từng yêu cầu thành **classification override**, **policy/access exception**, **false-positive verdict** hoặc **thay đổi thiết kế dữ liệu**.
-2. Đề xuất ai có quyền yêu cầu, review và approve, và yêu cầu separation of duties ở đâu.
-3. Xác định bằng chứng cần thiết để xét `contract_summary_17.pdf` là bản công bố.
-4. Thiết kế **scope, version, recipients, purposes và expiry** cho việc xuất dữ liệu đối soát.
-5. Nêu các record/bản sao cần đánh giá: source, cache, index, queue, export, backup, test.
-6. Nếu một hợp đồng mới xuất hiện khi batch đang chạy, phải làm gì để không áp nhãn cũ sai?
-7. Thiết kế ít nhất năm negative tests và ba KPI theo dõi sau triển khai.
+1. Classify each request as **classification override**, **policy/access exception**, **false-positive verdict**, or **data design change**.
+2. Propose who holds request, review, and approve authority, and where separation of duties is required.
+3. Identify required evidence to consider `contract_summary_17.pdf` a publishable copy.
+4. Design **scope, version, recipients, purposes, and expiry** for exporting reconciliation data.
+5. Name records/copies needing evaluation: source, cache, index, queue, export, backup, test.
+6. If a new contract appears while the batch runs, what must happen to prevent applying old labels wrongly?
+7. Design at least five negative tests and three post-deployment tracking KPIs.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-| Tài sản hoặc yêu cầu | Quyết định phù hợp | Giải thích |
+| Asset or request | Appropriate decision | Explanation |
 | --- | --- | --- |
-| Hợp đồng gốc | **Không hạ nhãn** chỉ để thuận tiện. | Có dữ liệu cá nhân và điều khoản giao dịch cần bảo vệ. |
-| Bản tóm tắt | Review **false-positive verdict** của mẫu số, rồi xét nhãn cho đúng **bản đầu ra**. | Một match giả không chứng minh toàn bộ PDF không có dữ liệu nhạy cảm. |
-| `invoice_records` | Giữ phân loại theo dữ liệu thực; tạo projection và **exception chia sẻ** nếu cần. | Đối tác chỉ cần thông tin đối soát cần thiết, không phải full table. |
-| Báo cáo tổng hợp | Review khả năng tái nhận diện, quyền công bố, nhãn dẫn xuất. | Loại `customer_id` chưa chứng minh mọi nhóm đều an toàn. |
-| Batch Public cho cả bốn | **Từ chối scope quá rộng**. | Mỗi tài sản có dữ liệu, mục đích, nguồn và điều kiện riêng. |
+| Original contract | **Do not downgrade** merely for convenience. | Holds personal data and transaction terms needing protection. |
+| Summary copy | Review **false-positive verdict** on numeric pattern, then assess label for exact **output copy**. | One dummy match does not prove the whole PDF holds no sensitive data. |
+| `invoice_records` | Keep classification per real data; create projection and **sharing exception** if needed. | Partner needs only essential reconciliation info, not full table. |
+| Aggregate report | Review re-identifiability, publication rights, derived label. | Removing `customer_id` alone does not prove all groups are safe. |
+| Public batch for all four | **Reject overly broad scope**. | Each asset has distinct data, purpose, source, and conditions. |
 
-- Reviewer và data owner thu bằng chứng redaction, kiểm tra text/metadata, xem quyền công bố và đưa approval **riêng cho version của summary**.
-- Đối tác đối soát nhận `invoice_ref`, `amount`, `currency`, `status` theo đúng nghĩa vụ và mục đích; nếu export có hạn, cần quản lý người nhận, đường tải và thời hạn.
-- Nếu có version mới, hệ thống đánh dấu approval **`STALE`** thay vì lặng lẽ áp dụng cho bản mới.
-- Negative tests gồm self-approval, cross-tenant, stale content, thiếu bằng chứng, export vượt field, exception hết hạn, cache còn nhãn cũ.
-- Theo dõi thời gian review, số override không có bằng chứng, drift trong cache/export và ngoại lệ hết hạn còn tác dụng.
+- Reviewer and data owner gather redaction evidence, inspect text/metadata, check publication rights, and issue approval **specifically for the summary's version**.
+- Reconciliation partner receives `invoice_ref`, `amount`, `currency`, `status` per obligations and purpose; if exports expire, manage recipients, download paths, and deadlines.
+- If a new version appears, the system marks approval **`STALE`** rather than silently applying it to the new copy.
+- Negative tests include self-approval, cross-tenant, stale content, missing evidence, over-field exports, expired exceptions, stale cached labels.
+- Track review time, un-evidenced overrides, cache/export drift, and active expired exceptions.
 
-**Câu hỏi mở rộng:** Nếu bản summary đã được phép công bố nhưng người dùng yêu cầu xóa dữ liệu cá nhân ở hợp đồng gốc, approval Public của summary có làm mất nhu cầu đánh giá request xóa không? **Không.** Phải xử lý yêu cầu theo dữ liệu, mục đích và bản sao thực tế; approval công bố một bản dẫn xuất không hủy nghĩa vụ xử lý đối với tài sản nguồn.
+**Follow-up question:** If the summary is approved for publication yet a user requests deleting personal data in the original contract, does the summary's Public approval eliminate the need to assess the deletion request? **No.** Requests must be handled according to actual data, purpose, and copies; publication approval of a derived copy does not cancel processing obligations on source assets.
 
-## 26. Checklist trước khi đưa quy trình override approval vào vận hành
+## 26. Pre-launch checklist for override approval workflows
 
-- [ ] Đã phân biệt **classification override, policy exception và detector false positive** bằng request type rõ ràng.
-- [ ] Có taxonomy nhãn và quy tắc **nâng/hạ nhãn**, không cho Public mặc định khi thiếu dữ liệu.
-- [ ] Yêu cầu ghi đúng asset, tenant, version, trường/bản dẫn xuất, mục đích và người nhận.
-- [ ] Có reason code và **bằng chứng phù hợp**, không gửi raw PII vào ticket, chat hoặc log.
-- [ ] Người yêu cầu, người duyệt và người thực thi có quyền theo **mức rủi ro**; kiểm tra self-approval khi cần.
-- [ ] Thẩm quyền được kiểm tra ở **backend**, không dựa vào nút bấm hoặc payload client.
-- [ ] Đã đánh giá **mục đích và cơ sở/điều kiện xử lý**, không dùng override để hợp thức hóa chia sẻ mới.
-- [ ] Hạ nhãn cho file đã redaction chỉ sau khi kiểm tra **nội dung đầu ra thực**, metadata và đối tượng nhúng.
-- [ ] Decision ràng buộc **record/content version, policy version và phạm vi**, không áp bản cũ lên nội dung mới.
-- [ ] State **`APPROVED` khác `ACTIVE/VERIFIED`**; có kiểm tra kết quả áp dụng.
-- [ ] Có cơ chế transaction/optimistic concurrency và xử lý idempotency, retry, lỗi nửa chừng.
-- [ ] Có đường **revoke, expiry, stale/re-review** và cảnh báo ngoại lệ quá hạn.
-- [ ] Đã xem **cache, search, queue/DLQ, warehouse, export, đối tác, log, backup và restore** trong phạm vi ảnh hưởng.
-- [ ] Có chính sách bảo vệ khi downstream còn nhãn cũ, nhất là lúc **nâng nhãn** hoặc thu hồi quyền.
-- [ ] Override hàng loạt có dry-run, lấy mẫu, canary, phiên bản, rollback và người duyệt phù hợp.
-- [ ] Ngoại lệ khẩn cấp dùng cơ chế **break-glass** riêng, có hạn và review sau.
-- [ ] Quy trình kiểm thử có các trường hợp từ chối, sai tenant, sai scope, hết hạn và stale version.
-- [ ] Audit lưu quyết định và metadata tối thiểu, có owner/retention và kiểm soát quyền riêng.
-- [ ] Có KPI về thời gian review, thiếu bằng chứng, drift, revoke và hiệu lực ngoại lệ.
-- [ ] Có trigger review khi policy, nguồn dữ liệu, người nhận, nội dung hoặc retention thay đổi.
+- [ ] **Classification override, policy exception, and detector false positive** separated via explicit request types.
+- [ ] Label taxonomy and **upgrade/downgrade rules** exist; no Public default when data is missing.
+- [ ] Requests accurately specify asset, tenant, version, fields/derived copies, purpose, and recipients.
+- [ ] Reason codes and **appropriate evidence** exist; no raw PII sent to tickets, chats, or logs.
+- [ ] Requesters, approvers, and implementers hold authority per **risk tier**; self-approval blocked where needed.
+- [ ] Authority verified on the **backend**, never trusting UI buttons or client payloads.
+- [ ] **Purpose and processing grounds/conditions** assessed; overrides never used to legitimize new sharing.
+- [ ] Redacted-file downgrades occur only after inspecting **actual output content**, metadata, and embedded objects.
+- [ ] Decisions bind to **record/content version, policy version, and scope**; old approvals never apply to new content.
+- [ ] States **`APPROVED` vs. `ACTIVE/VERIFIED`** separated; enforcement outcomes verified.
+- [ ] Transactions/optimistic concurrency handle idempotency, retries, and partial failures.
+- [ ] Paths exist for **revoke, expiry, stale/re-review** and alerts for overdue exceptions.
+- [ ] **Caches, search, queues/DLQs, warehouses, exports, partners, logs, backups, and restores** evaluated in impact scope.
+- [ ] Protective policies exist when downstream retains old labels, especially on **upgrades** or privilege revocation.
+- [ ] Bulk overrides have dry-runs, sampling, canaries, versioning, rollbacks, and proper approvers.
+- [ ] Emergency exceptions use separate **break-glass** mechanisms with deadlines and post-review.
+- [ ] Testing covers denials, wrong tenant, wrong scope, expiration, and stale versions.
+- [ ] Audits store decisions and minimal metadata with separate ownership/retention and access controls.
+- [ ] KPIs track review time, missing evidence, drift, revocations, and exception validity.
+- [ ] Review triggers exist when policies, data sources, recipients, content, or retention change.
 
-## 27. Tổng kết
+## 27. Summary
 
-**Override approval** là một cơ chế quản trị và kỹ thuật để quyết định **khi nào được thay đổi một đánh giá phân loại đã có**, chứ không phải nút “bỏ chặn” chung cho mọi dữ liệu.
+**Override approval** is a governance and technical mechanism deciding **when an existing classification assessment may change**, not a universal "unblock" button for all data.
 
-Một quyết định tốt phải xác định **đúng đối tượng, đúng phiên bản, đúng mục đích, đủ bằng chứng, đúng người phê duyệt và phạm vi hiệu lực**; đồng thời phân biệt **sửa nhãn** với **cho phép truy cập/chia sẻ** hay **sửa một cảnh báo false positive**. Sau approval, hệ thống còn phải **áp dụng, đồng bộ, kiểm tra, theo dõi và thu hồi** quyết định khi điều kiện thay đổi.
+A sound decision must identify the **exact object, exact version, exact purpose, sufficient evidence, authorized approver, and effective scope**, while distinguishing **relabeling** from **granting access/sharing** or **fixing a false-positive alert**. After approval, systems must **apply, synchronize, verify, monitor, and revoke** decisions when conditions change.
 
-Kết hợp quy trình override thủ công với **data inventory, data map, record-level label, data minimization, retention, xóa dữ liệu và bảo vệ bản sao** giúp tổ chức vừa tránh làm gián đoạn hoạt động bởi nhãn sai, vừa không hạ thấp mức bảo vệ của dữ liệu nhạy cảm thật.
-
+Combining manual override workflows with **data inventory, data maps, record-level labels, data minimization, retention, data deletion, and copy protection** helps organizations avoid business disruption from mislabels without lowering protection on truly sensitive data.

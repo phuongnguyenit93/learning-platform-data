@@ -1,65 +1,65 @@
-# Subject — Chủ thể trong quyết định phân quyền
+# Subject — The Subject in Authorization Decisions
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, mọi quyết định cấp quyền đều bắt đầu từ câu hỏi: **ai hoặc thực thể nào đang yêu cầu thực hiện một hành động?** Thực thể đó được gọi là **subject** (chủ thể). Hiểu đúng subject giúp phân biệt xác thực với phân quyền, đồng thời xây dựng chính sách RBAC, ABAC, quyền theo từng đối tượng và ranh giới tenant an toàn.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, every access-control decision begins with the question: **who or what entity is requesting to perform an action?** That entity is called the **subject**. Understanding the subject accurately helps distinguish authentication from authorization, while enabling the design of safe RBAC, ABAC, object-level permission, and tenant-boundary policies.
 
-## 1. Subject là gì?
+## 1. What Is a Subject?
 
-**Subject** là thực thể mà hệ thống đánh giá quyền khi xử lý một yêu cầu truy cập. Subject có thể là người dùng, tài khoản dịch vụ, một tiến trình hoặc một thực thể được ủy quyền. Subject không nhất thiết là người trực tiếp nhấn nút trên giao diện.
+A **subject** is the entity whose permissions the system evaluates when processing an access request. A subject may be a user, a service account, a process, or a delegated entity. A subject is not necessarily a human directly clicking a button in the UI.
 
-Một yêu cầu phân quyền thường được mô hình hóa bằng bốn thành phần:
+An authorization request is typically modeled using four components:
 
 ```text
 Decision = evaluate(subject, action, resource, context)
 ```
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| **Subject** (chủ thể) | Ai đang yêu cầu quyền? | Người dùng `usr_42`, dịch vụ `svc_export` |
-| **Action** (hành động) | Muốn làm gì? | `document:read`, `document:update`, `invoice:approve` |
-| **Resource** (tài nguyên) | Trên đối tượng nào? | Tài liệu `doc_17` thuộc tenant `org_a` |
-| **Context** (ngữ cảnh) | Điều kiện nào liên quan? | Tenant đang hoạt động, thời điểm, môi trường, mức rủi ro |
+| **Subject** | Who is requesting access? | User `usr_42`, service `svc_export` |
+| **Action** | What do they want to do? | `document:read`, `document:update`, `invoice:approve` |
+| **Resource** | On which object? | Document `doc_17` belonging to tenant `org_a` |
+| **Context** | Which conditions are relevant? | Active tenant, timestamp, environment, risk level |
 
-Ví dụ: người dùng `usr_42` muốn sửa tài liệu `doc_17`. Câu hỏi phân quyền không chỉ là “`usr_42` đã đăng nhập chưa?”, mà là “chủ thể này có được phép **sửa chính tài liệu đó**, trong **tenant tương ứng**, ở **trạng thái hiện tại** hay không?”.
+For example: user `usr_42` wants to edit document `doc_17`. The authorization question is not merely “is `usr_42` logged in?”, but “is this subject allowed to **edit that specific document**, within the **corresponding tenant**, in its **current state**?”.
 
-> **Nguyên tắc:** Một danh tính hợp lệ chưa tự động có quyền truy cập. Xác thực xác minh danh tính; phân quyền quyết định danh tính đó có thể thực hiện hành động cụ thể trên tài nguyên cụ thể hay không.
+> **Principle:** A valid identity does not automatically grant access. Authentication verifies identity; authorization decides whether that identity may perform a specific action on a specific resource.
 
-## 2. Phân biệt subject với các khái niệm dễ nhầm
+## 2. Distinguishing Subject from Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Quan hệ với subject |
+| Concept | Meaning | Relationship to Subject |
 | --- | --- | --- |
-| **Identity** (danh tính) | Định danh của thực thể, chẳng hạn `usr_42` | Là một phần dữ liệu dùng để nhận diện subject |
-| **Principal** | Danh tính đã được hệ thống xác thực trong một ngữ cảnh bảo mật | Thường là đầu vào đáng tin cậy để dựng subject; thuật ngữ có thể được dùng gần nghĩa với subject tùy nền tảng |
-| **Session / token** | Bằng chứng hoặc phiên xác thực của một lần truy cập | Mang/đại diện cho danh tính và một số claim; không tự định nghĩa toàn bộ quyền hiệu lực |
-| **Role** (vai trò) | Tập quyền được gán theo chính sách, ví dụ `editor` | Là **thuộc tính hoặc quan hệ** của subject, thường có phạm vi tenant/dự án |
-| **Owner** (chủ sở hữu) | Chủ thể có quan hệ sở hữu với một tài nguyên | Chỉ có ý nghĩa khi xét cùng resource, không đồng nghĩa với mọi subject |
-| **Actor** (tác nhân thực hiện) | Thực thể thực sự gửi/thực thi thao tác, đặc biệt trong kịch bản ủy quyền | Có thể khác subject hưởng quyền; cần ghi nhận rõ cả hai |
+| **Identity** | Identifier of an entity, such as `usr_42` | A piece of data used to identify the subject |
+| **Principal** | An identity authenticated by the system within a security context | Usually the trusted input used to construct the subject; the term may be used almost synonymously with subject depending on the platform |
+| **Session / token** | Authentication proof or session for an access attempt | Carries/represents the identity and certain claims; does not by itself define all effective permissions |
+| **Role** | A set of permissions assigned by policy, e.g., `editor` | An **attribute or relationship** of the subject, typically scoped to a tenant/project |
+| **Owner** | A subject that has an ownership relationship with a resource | Meaningful only when evaluated together with a resource; not synonymous with every subject |
+| **Actor** | The entity actually sending/executing the operation, especially in delegation scenarios | May differ from the subject whose permissions apply; both should be recorded clearly |
 
-Giả sử Alice đã đăng nhập thành công và có role `editor` trong tenant A. Hệ thống **vẫn phải** kiểm tra Alice có quyền sửa `doc_17` hay không: tài liệu có thuộc tenant A không, Alice có phải chủ sở hữu không, tài liệu có đang bị khóa không. Chỉ kiểm tra `loggedIn === true` hoặc `role === 'editor'` là chưa đủ.
+Suppose Alice has successfully logged in and has the `editor` role in tenant A. The system **must still** check whether Alice is allowed to edit `doc_17`: whether the document belongs to tenant A, whether Alice is the owner, and whether the document is locked. Checking only `loggedIn === true` or `role === 'editor'` is not sufficient.
 
-**Lưu ý về định danh:** Claim `sub` trong JWT thường xác định một subject trong phạm vi bên phát hành token (`iss`). Nếu sử dụng nhiều nhà cung cấp danh tính, cần ánh xạ cặp `(issuer, subjectId)` sang định danh nội bộ; không mặc định hai token có cùng chuỗi `sub` là cùng một người.
+**Note on identifiers:** The `sub` claim in a JWT typically identifies a subject within the scope of the token issuer (`iss`). When using multiple identity providers, you must map the `(issuer, subjectId)` pair to an internal identifier; do not assume two tokens with the same `sub` string represent the same person.
 
-## 3. Những loại subject thường gặp
+## 3. Common Types of Subjects
 
-| Loại subject | Ví dụ | Điểm cần kiểm tra |
+| Subject Type | Example | Points to Verify |
 | --- | --- | --- |
-| **Người dùng** | Nhân viên, khách hàng, quản trị viên tenant | Tài khoản còn hoạt động, tư cách thành viên, vai trò và quyền theo đối tượng |
-| **Service / workload** | Worker xuất báo cáo, API tích hợp | Danh tính máy, phạm vi quyền tối thiểu, tenant được phép hoạt động |
-| **Subject được ủy quyền** | Dịch vụ xử lý thay một người dùng | Ai cấp quyền, quyền được ủy quyền, thời hạn, actor thực thi |
-| **Anonymous / guest** | Khách chưa đăng nhập xem trang công khai | Chỉ được truy cập nếu chính sách cho phép rõ ràng; mặc định từ chối tài nguyên bảo vệ |
+| **User** | Employee, customer, tenant administrator | Account is still active, membership status, roles, and object-level permissions |
+| **Service / workload** | Report-export worker, integration API | Machine identity, least-privilege scopes, allowed tenants |
+| **Delegated subject** | A service acting on behalf of a user | Who granted permission, delegated scopes, expiration, executing actor |
+| **Anonymous / guest** | Unauthenticated visitor viewing public pages | Allowed only if explicitly permitted by policy; deny protected resources by default |
 
-Một tài khoản dịch vụ không nên mặc nhiên kế thừa quyền của người quản trị đã triển khai dịch vụ. Tương tự, khi hệ thống hỗ trợ “đăng nhập thay” hoặc nhân viên hỗ trợ thao tác giúp khách hàng, cần xác định và kiểm tra **ai đang hành động** và **đang hành động nhân danh ai**. Đây là hai thông tin phục vụ quyết định quyền và kiểm toán, không nên gộp thành một ID gây mất dấu vết.
+A service account should not implicitly inherit the permissions of the administrator who deployed the service. Similarly, when a system supports “impersonation” or support staff acting on a customer's behalf, it must identify and verify **who is acting** and **on whose behalf they are acting**. These are two separate pieces of information used for authorization decisions and auditing, and should not be collapsed into a single ID that loses the audit trail.
 
-## 4. Subject cần chứa những dữ liệu gì?
+## 4. What Data Should a Subject Contain?
 
-Không có một cấu trúc subject bắt buộc cho mọi hệ thống. Một mô hình thường cần các nhóm thông tin sau:
+There is no single mandatory subject structure for every system. A model typically needs the following groups of information:
 
-1. **Định danh ổn định:** `subjectId`, `kind` (user/service), và thông tin ánh xạ với nhà cung cấp danh tính nếu cần.
-2. **Trạng thái hiệu lực:** tài khoản còn hoạt động, có bị khóa/thu hồi hay không, phiên có đáp ứng yêu cầu xác thực bổ sung hay không.
-3. **Quan hệ thành viên có phạm vi:** chủ thể thuộc tenant, nhóm, dự án nào; quan hệ đó đang hoạt động hay đã hết hạn.
-4. **Thuộc tính phục vụ chính sách:** role, phòng ban, cấp độ truy cập, loại tài khoản hoặc các thuộc tính đã được kiểm chứng khác.
-5. **Thông tin ủy quyền:** actor, đối tượng được đại diện, quyền được giao, giới hạn thời gian và nguồn cấp quyền khi có delegation.
+1. **Stable identifier:** `subjectId`, `kind` (user/service), and identity-provider mapping information if needed.
+2. **Validity state:** whether the account is active, locked/revoked, and whether the session satisfies additional authentication requirements.
+3. **Scoped membership relationships:** which tenants, groups, or projects the subject belongs to; whether those relationships are active or expired.
+4. **Policy-relevant attributes:** role, department, clearance level, account type, or other verified attributes.
+5. **Delegation information:** actor, represented entity, delegated permissions, time bounds, and granting source when delegation is present.
 
-Ví dụ minh họa một user thuộc **hai tenant với hai vai trò khác nhau**:
+Example illustrating a user belonging to **two tenants with two different roles**:
 
 ```json
 {
@@ -72,52 +72,52 @@ Ví dụ minh họa một user thuộc **hai tenant với hai vai trò khác nha
 }
 ```
 
-Không thể kết luận `usr_42` là `editor` trên mọi tenant. Role có thể chỉ hiệu lực trong `org_a`; cùng người đó có thể chỉ đọc trong `org_b` và không có quyền gì trong `org_c`.
+You cannot conclude that `usr_42` is an `editor` across all tenants. A role may only be valid in `org_a`; the same person may be read-only in `org_b` and have no permissions at all in `org_c`.
 
-### Nguồn gốc và độ tin cậy của thuộc tính
+### Origin and Trustworthiness of Attributes
 
-- **Có thể tin sau khi xác minh:** định danh do middleware xác thực gắn vào yêu cầu sau khi kiểm tra chữ ký token, issuer, audience, thời hạn và các ràng buộc liên quan; trạng thái membership/role lấy từ nguồn được server quản lý.
-- **Không tự động đáng tin:** `userId`, `role`, `tenantId`, `isAdmin` do client gửi trong JSON, query string hoặc header tùy ý. Client có thể đề nghị tenant muốn làm việc, nhưng server phải kiểm tra quyền trong tenant đó.
-- **Dữ liệu có thể trở nên cũ:** claim role trong token vẫn có thể hợp lệ về mặt chữ ký dù role đã bị thu hồi. Đối với quyền nhạy cảm, cần cơ chế cập nhật/thu hồi, phiên ngắn hoặc tra cứu quan hệ hiệu lực từ nguồn có thẩm quyền.
+- **Trustworthy after verification:** identity attached to the request by authentication middleware after validating token signature, issuer, audience, expiration, and related constraints; membership/role state fetched from a server-managed source.
+- **Not automatically trustworthy:** `userId`, `role`, `tenantId`, `isAdmin` sent by the client in JSON, query strings, or arbitrary headers. A client may propose which tenant it wants to work in, but the server must verify permissions within that tenant.
+- **Data can become stale:** a role claim inside a token may still have a valid signature even after the role was revoked. For sensitive permissions, use update/revocation mechanisms, short-lived sessions, or authoritative lookups of effective relationships.
 
-Tối thiểu hóa dữ liệu trong subject: chỉ nạp những thuộc tính cần cho quyết định hiện tại; tránh đưa thông tin nhạy cảm không liên quan vào token, log hoặc chính sách.
+Minimize data inside the subject: load only the attributes needed for the current decision; avoid placing unrelated sensitive data into tokens, logs, or policies.
 
-## 5. Subject đi vào luồng xử lý ở đâu?
+## 5. Where Does Subject Enter the Processing Flow?
 
 ```mermaid
 flowchart TD
-    A[Client gửi yêu cầu] --> B[Xác thực tại server]
-    B -->|Không hợp lệ| X[401 Unauthorized]
-    B -->|Hợp lệ| C[Xác định principal]
-    C --> D[Nạp thuộc tính và membership đáng tin cậy]
-    D --> E[Tạo subject cho yêu cầu]
-    E --> F[Nạp resource từ nguồn dữ liệu server]
-    F --> G{Đánh giá policy: subject, action, resource, context}
-    G -->|Deny| H[403 Forbidden hoặc phản hồi che giấu tài nguyên]
-    G -->|Allow| I[Thực thi thao tác]
-    H --> J[Ghi nhận quyết định cần kiểm toán]
+    A[Client sends request] --> B[Authenticate at server]
+    B -->|Invalid| X[401 Unauthorized]
+    B -->|Valid| C[Resolve principal]
+    C --> D[Load trusted attributes and memberships]
+    D --> E[Build subject for request]
+    E --> F[Load resource from server data source]
+    F --> G{Evaluate policy: subject, action, resource, context}
+    G -->|Deny| H[403 Forbidden or resource-hiding response]
+    G -->|Allow| I[Execute operation]
+    H --> J[Record decision for audit]
     I --> J
 ```
 
-Trong thực tế, một số hệ thống nạp subject bằng claim đã xác minh, một số truy vấn lại cơ sở dữ liệu hoặc dịch vụ phân quyền. Điều cốt lõi là **điểm thực thi quyền nằm ở server** và kiểm tra quyền diễn ra trên tài nguyên thực tế được truy xuất, ngay trước thao tác cần bảo vệ. Giao diện ẩn nút “Sửa” chỉ cải thiện trải nghiệm, không thay thế kiểm tra ở API.
+In practice, some systems populate the subject from verified claims, while others query a database or authorization service. The core principle is that **the enforcement point is on the server** and authorization checks run against the actual retrieved resource right before the protected operation. Hiding an “Edit” button in the UI only improves user experience; it does not replace API-level checks.
 
-Phân biệt kết quả HTTP: `401` thường cho biết chưa có thông tin xác thực hợp lệ; `403` cho biết đã xác thực nhưng không đủ quyền. Với tài nguyên cần tránh tiết lộ sự tồn tại, hệ thống có thể chủ đích trả `404` theo chính sách nhất quán.
+Distinguishing HTTP results: `401` typically indicates missing or invalid authentication credentials; `403` indicates the caller is authenticated but lacks sufficient permissions. For resources whose existence must not be disclosed, a system may intentionally return `404` under a consistent policy.
 
-## 6. Subject được dùng trong RBAC, ABAC và quyền theo đối tượng
+## 6. How Subject Is Used in RBAC, ABAC, and Object-Level Permissions
 
-### RBAC — quyền từ vai trò của subject
+### RBAC — Permissions from the Subject's Roles
 
-Trong **Role-Based Access Control**, subject có thể được gán vai trò như `viewer`, `editor`, `tenant_admin`. Policy ánh xạ vai trò sang hành động được phép. Trong hệ thống nhiều tenant, việc gán vai trò thường có dạng:
+In **Role-Based Access Control**, a subject can be assigned roles such as `viewer`, `editor`, or `tenant_admin`. Policies map roles to allowed actions. In multi-tenant systems, role assignments typically take the form:
 
 ```text
 (subjectId, tenantId, role)
 ```
 
-Ví dụ `editor` có quyền tạo và sửa một số tài liệu của tenant A; `viewer` chỉ đọc. Phải kiểm tra vai trò **trong tenant của tài liệu**, không lấy role bất kỳ của subject.
+For example, `editor` can create and edit certain documents in tenant A; `viewer` is read-only. You must check the role **within the document's tenant**, rather than picking any arbitrary role held by the subject.
 
-### ABAC — quyền từ thuộc tính của subject và những yếu tố khác
+### ABAC — Permissions from Subject Attributes and Other Factors
 
-Trong **Attribute-Based Access Control**, quyết định có thể dựa trên thuộc tính của cả subject, resource và context:
+In **Attribute-Based Access Control**, decisions can depend on attributes of the subject, resource, and context:
 
 ```text
 allow read when
@@ -126,35 +126,35 @@ allow read when
     and subject.membership(resource.tenantId).active
 ```
 
-Ở đây `department` và `clearance` phải được cấp/quản lý bởi nguồn có thẩm quyền; giá trị do client tự khai không tạo ra quyền. Context, chẳng hạn yêu cầu xác thực đa yếu tố cho thao tác nhạy cảm, phải được server đánh giá tương tự.
+Here, `department` and `clearance` must be issued and managed by an authoritative source; client-asserted values do not grant permissions. Context—such as requiring multi-factor authentication for sensitive operations—must likewise be evaluated by the server.
 
-### Quyền theo đối tượng — subject có quan hệ gì với resource?
+### Object-Level Permissions — What Relationship Does the Subject Have with the Resource?
 
-Ngay cả khi hai người đều là `editor` trong một tenant, chính sách có thể quy định chỉ **người tạo tài liệu** hoặc thành viên được chia sẻ mới có quyền sửa tài liệu đó. Khi đó cần kiểm tra `document.ownerId === subject.id` hoặc quan hệ chia sẻ được lưu ở server. Đây là lý do một subject không có tập quyền cố định áp dụng cho mọi resource.
+Even when two people are both `editor` in a tenant, policy may state that only the **document creator** or shared collaborators may edit that document. In that case, the system must verify `document.ownerId === subject.id` or a server-stored sharing relationship. This is why a subject does not have a single fixed set of permissions applicable to every resource.
 
-## 7. Ví dụ xuyên suốt: sửa tài liệu trong SaaS nhiều tenant
+## 7. End-to-End Example: Editing a Document in a Multi-Tenant SaaS
 
-Giả sử hệ thống quản lý tài liệu có các quy tắc:
+Suppose a document management system has the following rules:
 
-- Subject phải là **người dùng đã xác thực** và có membership đang hoạt động trong tenant của tài liệu.
-- `tenant_admin` được sửa mọi tài liệu **chưa lưu trữ** trong tenant của mình.
-- `editor` chỉ sửa tài liệu **do chính họ sở hữu** và chưa lưu trữ.
-- `viewer` không có quyền sửa; tài liệu đã lưu trữ (`archived`) không ai được sửa qua hành động này.
-- Từ chối nếu không khớp điều kiện nào; service account cần một policy riêng nếu sản phẩm cho phép tự động sửa tài liệu.
+- The subject must be an **authenticated user** with an active membership in the document's tenant.
+- `tenant_admin` may edit any **non-archived** document in their own tenant.
+- `editor` may edit only documents **they own** that are not archived.
+- `viewer` has no edit permission; `archived` documents cannot be edited by anyone through this action.
+- Deny if no condition matches; service accounts require a separate policy if the product allows automated document editing.
 
-### Bảng tình huống
+### Scenario Table
 
-| Subject | Resource / ngữ cảnh | Kết quả | Vì sao? |
+| Subject | Resource / Context | Result | Why? |
 | --- | --- | --- | --- |
-| `usr_42`, `editor` tại `org_a` | Tài liệu thuộc `org_a`, chủ sở hữu `usr_42`, chưa lưu trữ | **Allow** | Có membership và là chủ sở hữu |
-| `usr_42`, `editor` tại `org_a` | Tài liệu thuộc `org_a`, chủ sở hữu `usr_99` | **Deny** | Vai trò `editor` không cho sửa tài liệu người khác |
-| `usr_42`, `viewer` tại `org_b` | Tài liệu thuộc `org_b` | **Deny** | `viewer` không được sửa |
-| `usr_42`, `editor` tại `org_a` | Tài liệu thuộc `org_c` | **Deny** | Không có membership tại `org_c` |
-| `usr_77`, `tenant_admin` tại `org_a` | Tài liệu `org_a` đã lưu trữ | **Deny** | Quy tắc trạng thái tài liệu áp dụng cả cho admin |
+| `usr_42`, `editor` at `org_a` | Document in `org_a`, owner `usr_42`, not archived | **Allow** | Active membership and is the owner |
+| `usr_42`, `editor` at `org_a` | Document in `org_a`, owner `usr_99` | **Deny** | `editor` role does not allow editing others' documents |
+| `usr_42`, `viewer` at `org_b` | Document in `org_b` | **Deny** | `viewer` is not allowed to edit |
+| `usr_42`, `editor` at `org_a` | Document in `org_c` | **Deny** | No membership in `org_c` |
+| `usr_77`, `tenant_admin` at `org_a` | Archived document in `org_a` | **Deny** | Document state rule applies even to admins |
 
-### Cài đặt policy thuần bằng TypeScript
+### Pure Policy Implementation in TypeScript
 
-Hàm dưới đây nhận **subject đã được server dựng từ dữ liệu đáng tin**, cùng resource được tải từ cơ sở dữ liệu. Hàm không tự xác thực token hoặc tin dữ liệu client.
+The function below receives a **subject built by the server from trusted data**, together with a resource loaded from the database. It does not validate tokens itself or trust client-supplied data.
 
 ```ts
 type Role = "viewer" | "editor" | "tenant_admin";
@@ -188,7 +188,7 @@ type Decision =
 function canUpdateDocument(subject: UserSubject, doc: Document): Decision {
   if (doc.archived) return { allow: false, reason: "archived" };
 
-  // Lấy vai trò trong tenant của chính tài liệu, không dùng role toàn cục.
+  // Get the role in the document's own tenant, not a global role.
   const membership = subject.memberships.find(
     (m) => m.tenantId === doc.tenantId && m.active
   );
@@ -205,32 +205,32 @@ function canUpdateDocument(subject: UserSubject, doc: Document): Decision {
 }
 ```
 
-**Giả định của ví dụ:** mỗi user chỉ có một membership hiệu lực trong một tenant. Nếu mô hình cho phép nhiều vai trò, cần quy tắc gộp quyền và xử lý deny rõ ràng; không nên lấy tùy tiện vai trò đầu tiên. Với service subject, phải định nghĩa riêng quyền và phạm vi dịch vụ thay vì ép vào `UserSubject`.
+**Example assumption:** each user has at most one active membership per tenant. If the model allows multiple roles, you need explicit permission-merging and deny-handling rules; do not arbitrarily pick the first role. For service subjects, define service-specific permissions and scopes rather than forcing them into `UserSubject`.
 
-Tại API, thứ tự xử lý nên là: xác thực request → xây subject từ principal/membership phía server → tìm tài liệu theo ID → chạy `canUpdateDocument` → chỉ khi `allow` mới cập nhật. Các trường `ownerId`, `tenantId`, `archived` dùng ra quyết định phải là dữ liệu tài nguyên do server quản lý. Với thao tác có thay đổi quyền/sở hữu đồng thời, kiểm tra và cập nhật nên có biện pháp nhất quán phù hợp (chẳng hạn transaction hoặc điều kiện cập nhật trong cơ sở dữ liệu) để tránh quyết định dựa trên trạng thái đã thay đổi.
+In the API layer, the processing order should be: authenticate request → build subject from server-side principal/memberships → look up document by ID → run `canUpdateDocument` → update only when `allow` is true. The `ownerId`, `tenantId`, and `archived` fields used for the decision must come from server-managed resource data. For operations where permissions or ownership can change concurrently, checks and updates should use appropriate consistency safeguards (such as a database transaction or conditional update) to avoid deciding based on stale state.
 
-## 8. Những lỗ hổng liên quan đến subject
+## 8. Subject-Related Vulnerabilities
 
-| Cách làm thiếu an toàn | Hệ quả | Cách xử lý |
+| Unsafe Practice | Consequence | Mitigation |
 | --- | --- | --- |
-| Lấy `subject.id` từ `req.body.userId` | Người gọi đổi ID thành người khác | Lấy principal từ cơ chế xác thực phía server |
-| Tin `req.body.role = "tenant_admin"` | Leo thang đặc quyền | Tra cứu role/assignment hiệu lực từ nguồn có thẩm quyền |
-| Chỉ kiểm tra “đã đăng nhập” | Truy cập trái phép tài nguyên người khác (IDOR/BOLA) | Kiểm tra bộ bốn subject–action–resource–context cho từng request |
-| Xem role là toàn cục dù cấp theo tenant | Quyền ở tenant A bị dùng sang tenant B | Luôn ràng buộc role và membership với tenant của resource |
-| Tin role trong token dài hạn sau khi bị thu hồi | Tiếp tục dùng quyền cũ | Có chiến lược phiên/token, thu hồi và làm mới quyền phù hợp độ nhạy |
-| Cho dịch vụ kế thừa toàn quyền của người gọi | Dịch vụ có quyền rộng ngoài mục đích | Cấp scope tối thiểu; định nghĩa actor/delegation rõ ràng |
-| Chỉ ẩn nút trên giao diện | Gọi thẳng API vẫn thao tác được | Enforce ở API/service và kiểm soát truy cập dữ liệu |
+| Taking `subject.id` from `req.body.userId` | Caller swaps ID to act as someone else | Derive principal from server-side authentication |
+| Trusting `req.body.role = "tenant_admin"` | Privilege escalation | Look up effective roles/assignments from an authoritative source |
+| Checking only “is logged in” | Unauthorized access to others' resources (IDOR/BOLA) | Evaluate subject–action–resource–context for every request |
+| Treating tenant-scoped roles as global | Permissions in tenant A used against tenant B | Always bind roles and memberships to the resource's tenant |
+| Trusting roles in long-lived tokens after revocation | Continued use of revoked permissions | Apply session/token lifecycles, revocation, and permission refresh suited to sensitivity |
+| Letting a service inherit the caller's full permissions | Service holds overly broad privileges | Grant minimal scopes; define actor/delegation explicitly |
+| Only hiding buttons in the UI | Direct API calls still succeed | Enforce at API/service level and data access controls |
 
-## 9. Kiểm toán và kiểm thử quyết định theo subject
+## 9. Auditing and Testing Subject-Based Decisions
 
-Một bản ghi kiểm toán hữu ích thường có `actorId` (nếu khác), `subjectId`, `action`, `resourceId`, `tenantId`, thời điểm, quyết định allow/deny và mã lý do. Không ghi nguyên token, mật khẩu hay dữ liệu cá nhân không cần thiết. Khi subject thao tác thay người khác, lưu cả chuỗi ủy quyền cần thiết để truy vết.
+A useful audit record typically includes `actorId` (if different), `subjectId`, `action`, `resourceId`, `tenantId`, timestamp, allow/deny decision, and reason code. Do not log raw tokens, passwords, or unnecessary personal data. When a subject acts on someone else's behalf, record the delegation chain needed for traceability.
 
-Để kiểm tra policy ví dụ ở trên, nên bao phủ ít nhất các trường hợp: subject chưa xác thực; membership không tồn tại hoặc ngừng hoạt động; `viewer` đòi sửa; `editor` sửa tài liệu của người khác; `editor` sửa tài liệu của chính mình; `tenant_admin` trong đúng tenant; `tenant_admin` từ tenant khác; tài liệu `archived`; client sửa `userId`/`role` trong payload; quyền bị thu hồi sau khi đăng nhập. Đặc biệt, thực hiện thử đổi **ID tài liệu** sang đối tượng khác để phát hiện IDOR/BOLA.
+To test the policy above, cover at least these cases: unauthenticated subject; missing or inactive membership; `viewer` attempting to edit; `editor` editing someone else's document; `editor` editing their own document; `tenant_admin` in the right tenant; `tenant_admin` from another tenant; `archived` document; client tampering with `userId`/`role` in the payload; permissions revoked after login. In particular, test swapping the **document ID** to another object to detect IDOR/BOLA.
 
-Các trường hợp kiểm thử không chỉ chứng minh “ai được phép” mà còn phải chứng minh **ai chắc chắn bị từ chối**. Mặc định từ chối khi thiếu thông tin, subject không rõ ràng hoặc chính sách không khớp.
+Test cases must not only prove “who is allowed” but also prove **who is definitely denied**. Deny by default when information is missing, the subject is ambiguous, or no policy matches.
 
-## 10. Những nguyên tắc cần ghi nhớ
+## 10. Principles to Remember
 
-**Subject trả lời “ai yêu cầu quyền?”; subject không tự quyết định “được làm gì?”.** Quyền thực tế xuất hiện khi policy kết hợp subject với hành động, tài nguyên và ngữ cảnh. Định danh được xác thực là điểm khởi đầu; vai trò, thuộc tính và quan hệ của subject phải có nguồn đáng tin, đúng phạm vi và còn hiệu lực.
+**Subject answers “who is requesting access?”; the subject does not by itself decide “what are they allowed to do?”.** Effective permissions emerge when policy combines the subject with action, resource, and context. An authenticated identity is the starting point; a subject's roles, attributes, and relationships must come from a trusted source, carry the right scope, and remain valid.
 
-Trong hệ thống nhiều tenant, hãy luôn đánh giá membership và role trong **tenant của resource**. Với quyền theo đối tượng, kiểm tra quan hệ giữa **subject và chính resource đang truy cập**. Hãy thực thi quyết định ở server, dùng nguyên tắc cấp quyền tối thiểu và mặc định từ chối, đồng thời lưu dấu vết kiểm toán đủ để giải thích một quyết định allow/deny.
+In multi-tenant systems, always evaluate memberships and roles within the **resource's tenant**. For object-level permissions, verify the relationship between the **subject and the exact resource being accessed**. Enforce decisions on the server, apply least privilege and deny-by-default, and retain an audit trail sufficient to explain every allow/deny decision.

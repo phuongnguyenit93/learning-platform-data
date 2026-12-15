@@ -1,62 +1,62 @@
-# Quản lý client secret và thay thế an toàn
+# Client Secret Management and Safe Rotation
 
-Client secret là thông tin xác thực của một confidential client với Keycloak. Nếu secret bị lộ, người giữ nó có thể thử xác thực như client đó tại các endpoint liên quan, trong giới hạn luồng và quyền đã cấu hình. Nếu thay secret mà không phối hợp với các ứng dụng sử dụng, hệ thống có thể ngừng đăng nhập, ngừng refresh token hoặc ngừng cấp token cho dịch vụ.
+A client secret is a confidential client's authentication credential to Keycloak. If the secret is exposed, anyone holding it can attempt to authenticate as that client at relevant endpoints, within the configured flows and permissions. If the secret is changed without coordinating with consuming applications, the system can break logins, token refreshes, or service token issuance.
 
-Vì vậy, quản lý secret cần bao gồm cả bảo vệ giá trị, cấp phát cho workload, xoay vòng, kiểm tra sau thay đổi và xử lý sự cố. Một lần bấm tạo secret mới chưa phải là một quy trình thay thế hoàn chỉnh.
+Therefore, secret management must encompass protecting the value, provisioning to workloads, rotation, post-change verification, and incident response. Clicking to generate a new secret once is not a complete replacement workflow.
 
-Bài học thuộc chương **Đăng ký client**, áp dụng cho Keycloak như nền tảng danh tính tập trung. Các hướng dẫn dành cho nhiều loại backend và dịch vụ, không phụ thuộc ngôn ngữ lập trình hay framework bảo mật.
+This lesson belongs to the **Client Registration** chapter and applies to Keycloak as a centralized identity platform. Guidance applies to diverse backends and services, independent of programming language or security framework.
 
-## 1. Client secret xác thực điều gì?
+## 1. What Does a Client Secret Authenticate?
 
-Client secret chứng minh bên gọi nắm thông tin xác thực được cấp cho client theo phương thức đã cấu hình. Nó không phải:
+A client secret proves the caller possesses the credential issued to the client under the configured method. It is not:
 
-- Mật khẩu của một người dùng cuối.
-- Khóa ký access token của realm.
-- Bằng chứng người dùng đã thực hiện MFA.
-- Quyền quản trị Keycloak tự động.
-- Cơ chế mã hóa mọi token được phát.
+- An end user's password.
+- The realm's access token signing key.
+- Proof that a user completed MFA.
+- Automatic Keycloak administrative privileges.
+- An encryption mechanism for all issued tokens.
 
-Một client có thể dùng secret khi đổi authorization code, yêu cầu token bằng client credentials hoặc gọi endpoint cần xác thực client theo cấu hình. Quyền nghiệp vụ tiếp tục phụ thuộc role, scope, audience và chính sách của tài nguyên.
+A client can use a secret when exchanging an authorization code, requesting tokens via client credentials, or calling endpoints requiring client authentication per configuration. Business permissions continue to depend on roles, scopes, audiences, and resource policies.
 
-### 1.1. Chỉ dùng ở nơi giữ được bí mật
+### 1.1. Use Only Where Secrets Can Be Kept
 
-Secret của confidential client phải ở backend hoặc workload do tổ chức kiểm soát. Không đưa secret vào JavaScript, ứng dụng mobile hoặc bản cài desktop dưới dạng một giá trị dùng chung rồi dựa vào nó để xác thực client đáng tin cậy.
+A confidential client's secret must stay on a backend or organization-controlled workload. Do not put a secret into JavaScript, mobile apps, or desktop installers as a shared value and rely on it to authenticate a trusted client.
 
-Nếu frontend trực tiếp thực hiện OIDC, public client với code flow và PKCE là mô hình phù hợp hơn việc nhúng secret. Nếu backend thực hiện giao thức, secret phải tiếp tục nằm ở backend.
+If the frontend executes OIDC directly, a public client with code flow and PKCE is far more appropriate than embedding a secret. If the backend executes the protocol, the secret must remain on the backend.
 
-### 1.2. Phương thức xác thực phải khớp cấu hình
+### 1.2. Authentication Method Must Match Configuration
 
-Ví dụ với `client_secret_basic`, client gửi thông tin xác thực qua HTTP Basic tại endpoint phù hợp. Base64 không mã hóa bí mật; HTTPS vẫn cần thiết.
+For example, with `client_secret_basic`, the client sends credentials via HTTP Basic at the appropriate endpoint. Base64 does not encrypt secrets; HTTPS remains essential.
 
-Với `client_secret_post`, secret nằm trong body theo phương thức được cấu hình và hỗ trợ. Không gửi secret qua query string. Dù dùng phương thức nào, log request, proxy và công cụ quan sát phải tránh ghi giá trị thật.
+With `client_secret_post`, the secret resides in the body per the configured and supported method. Do not send secrets via query strings. Regardless of method, request logs, proxies, and observability tools must avoid recording raw values.
 
-Nếu client dùng JWT được ký bằng private key, đó là vòng đời quản lý khóa khác. Thao tác regenerate shared secret không thay thế việc xoay private key.
+If the client uses JWTs signed with a private key, that is a separate key management lifecycle. Regenerating a shared secret does not replace rotating a private key.
 
-## 2. Phạm vi ảnh hưởng khi secret bị lộ
+## 2. Blast Radius When a Secret Is Exposed
 
-Tác động phụ thuộc cấu hình của client:
+Impact depends on the client's configuration:
 
-| Cấu hình sử dụng | Khả năng cần đánh giá khi secret bị lộ |
+| Configuration Used | Capabilities to Assess Upon Secret Exposure |
 |---|---|
-| Client credentials và service account | Kẻ giữ secret có thể xin token theo danh tính máy với quyền được cấp |
-| Authorization Code | Secret là một thành phần của việc đổi code; không đồng nghĩa tự biết code hoặc mật khẩu mọi người dùng |
-| Refresh token khi luồng có sử dụng | Đánh giá việc có refresh token bị lộ cùng hay không và các điều kiện xác thực endpoint |
-| Introspection/revocation nếu được sử dụng | Đánh giá quyền gọi và tác động trong phạm vi endpoint cho phép |
-| Secret dùng chung cho nhiều workload | Khó xác định nguồn gọi và phạm vi hệ thống cần cập nhật |
+| Client credentials and service account | Holder of secret can request tokens under machine identity with granted permissions |
+| Authorization Code | Secret is one component of code exchange; does not mean knowing codes or all user passwords |
+| Refresh tokens when used by flow | Assess whether refresh tokens were also exposed and endpoint authentication conditions |
+| Introspection/revocation if used | Assess calling permissions and impact within permitted endpoint scope |
+| Secret shared across multiple workloads | Hard to pinpoint call sources and scope of systems needing updates |
 
-Không kết luận lộ secret đồng nghĩa chiếm được mọi tài khoản. Cũng không coi secret là ít quan trọng chỉ vì client chủ yếu dùng code flow. Phải kiểm kê toàn bộ luồng, service account và quyền thực tế của client.
+Do not conclude secret exposure automatically compromises all user accounts. Also do not dismiss a secret as unimportant just because the client mainly uses code flow. You must inventory all flows, service accounts, and actual client permissions.
 
-## 3. Quản lý vòng đời từ khi tạo client
+## 3. Lifecycle Management from Client Creation
 
-### 3.1. Tạo và cấp phát
+### 3.1. Creation and Provisioning
 
-Dùng cơ chế sinh thông tin xác thực phù hợp của Keycloak hoặc quy trình đã được xác nhận. Không đặt secret ngắn, dễ đoán hoặc tái sử dụng mật khẩu con người.
+Use Keycloak's credential generation mechanism or a validated process. Do not set short, predictable secrets or reuse human passwords.
 
-Sau khi tạo, đưa giá trị tới hệ thống quản lý bí mật được tổ chức sử dụng. Workload cần được cấp quyền đọc theo danh tính và phạm vi môi trường. Không lấy repository, file tài liệu hoặc lịch sử chat làm nơi cấp phát chính thức.
+After creation, store the value in the organization's secrets management system. Workloads must receive read permissions scoped by identity and environment. Never treat repositories, documentation files, or chat history as official distribution channels.
 
-### 3.2. Tách danh tính và môi trường
+### 3.2. Separating Identities and Environments
 
-Ví dụ:
+Example:
 
 ```text
 catalog-sync-dev
@@ -64,208 +64,208 @@ catalog-sync-staging
 catalog-sync-prod
 ```
 
-Mỗi môi trường có thông tin xác thực riêng. Các workload khác quyền hoặc khác chủ sở hữu cũng nên cân nhắc client riêng.
+Each environment has its own credentials. Workloads with different permissions or owners should also consider separate clients.
 
-Một secret dùng cho nhiều dịch vụ có thể giảm số cấu hình ban đầu nhưng làm tăng phạm vi ảnh hưởng và khó thay thế. Nếu không biết còn ai dùng secret, chưa có đủ thông tin để lên lịch thu hồi an toàn.
+One secret shared across services may reduce initial configuration count, yet increases blast radius and complicates replacement. If you do not know who still uses a secret, you lack the information to schedule safe revocation.
 
-### 3.3. Theo dõi bằng metadata
+### 3.3. Tracking via Metadata
 
-Nên quản lý:
+Manage:
 
-- Client ID, realm và môi trường.
-- Chủ sở hữu ứng dụng và người chịu trách nhiệm vận hành.
-- Phương thức xác thực.
-- Các workload đang sử dụng.
-- Phiên bản bí mật trong secret manager.
-- Thời điểm tạo, thay thế và hạn áp dụng nếu chính sách có quy định.
-- Trạng thái rollout và kết quả kiểm tra.
+- Client ID, realm, and environment.
+- Application owner and operational contact.
+- Authentication method.
+- Workloads actively using it.
+- Secret version in the secrets manager.
+- Creation time, rotation time, and expiration deadline if policy dictates.
+- Rollout status and verification results.
 
-Không cần ghi giá trị secret vào bảng kiểm kê. Mã phiên bản và tham chiếu kho bí mật thường đủ cho điều phối.
+There is no need to record secret values in inventory sheets. Version IDs and secrets store references are usually sufficient for coordination.
 
-## 4. Lưu trữ và sử dụng trên workload
+## 4. Storage and Usage on Workloads
 
-Secret manager hoặc cơ chế bí mật của hạ tầng giúp kiểm soát cấp phát, nhưng ứng dụng vẫn cần sử dụng đúng.
+A secrets manager or infrastructure secrets mechanism helps control distribution, but the application must still consume it properly.
 
-Cần kiểm tra:
+Check:
 
-- Secret được nạp khi khởi động hay có cơ chế tải lại?
-- Giá trị đang ghim vào một phiên bản cố định hay tham chiếu phiên bản hiện hành?
-- Worker, cron job và tiến trình chạy lâu có cùng cơ chế cập nhật không?
-- Có cache thông tin xác thực trong bộ nhớ không?
-- Log lỗi, debug endpoint hoặc crash dump có thể chứa giá trị không?
+- Is the secret loaded at startup or is there a reload mechanism?
+- Is the value pinned to a fixed version or referencing the current version?
+- Do workers, cron jobs, and long-running processes share the same update mechanism?
+- Are credentials cached in memory?
+- Can error logs, debug endpoints, or crash dumps contain the value?
 
-Thay một giá trị trong secret manager không bảo đảm mọi process đang chạy đã đổi theo. Biến môi trường của tiến trình thường không tự thay đổi chỉ vì nguồn cấu hình bên ngoài đã được cập nhật. Có thể cần tải lại cấu hình hoặc rollout instance.
+Changing a value in the secrets manager does not guarantee every running process has updated. Process environment variables generally do not change automatically just because an external config source updated. Reloading config or rolling out instances may be required.
 
-Một kiểm tra API thành công bằng access token cũ cũng không chứng minh workload đang dùng secret mới: ứng dụng có thể chưa cần xin token lại.
+A successful API check using an old access token also does not prove the workload is using the new secret: the app might not have requested a new token yet.
 
-## 5. Thay secret, thu hồi secret và thu hồi token là ba việc khác nhau
+## 5. Replacing Secret, Revoking Secret, and Revoking Tokens Are Three Different Actions
 
-| Thao tác | Tác động chính | Điều không được suy ra tự động |
+| Action | Primary Effect | What Must Not Be Assumed Automatically |
 |---|---|---|
-| Tạo secret mới | Tạo thông tin xác thực thay thế theo cơ chế của phiên bản/chính sách | Secret cũ chắc chắn vẫn hợp lệ hoặc chắc chắn đã mất hiệu lực |
-| Hết hạn/thu hồi secret cũ | Ngăn tiếp tục xác thực bằng secret đó theo phạm vi áp dụng | Mọi access token đã cấp đều bị xóa hoặc mất chữ ký |
-| Kết thúc phiên hoặc xử lý refresh token | Giới hạn khả năng tiếp tục phiên/cấp token theo cơ chế tương ứng | Mọi API xác minh JWT cục bộ biết ngay thay đổi |
-| Thu hồi khả năng truy cập tại tài nguyên | Chặn truy cập theo thiết kế của API hoặc điểm thực thi | Thay thế nhu cầu bảo vệ thông tin xác thực client |
+| Generate new secret | Creates replacement credential per version/policy mechanism | That old secret is definitely still valid or definitely invalidated |
+| Expire/revoke old secret | Blocks further authentication with that secret per applied scope | That all already issued access tokens are deleted or lose signatures |
+| End session or handle refresh tokens | Limits ability to continue sessions/issue tokens per corresponding mechanism | That every API verifying JWTs locally knows immediately |
+| Revoke access at resource | Blocks access per API or enforcement point design | Replaces protecting client credentials |
 
-Access token đã ký không tự thay đổi khi secret được xoay vòng. Nếu API chỉ xác minh JWT cục bộ, token cũ có thể còn được chấp nhận tới khi hết hạn hoặc cơ chế thu hồi bổ sung có hiệu lực.
+Already signed access tokens do not change automatically when a secret is rotated. If APIs verify JWTs locally only, old tokens may still be accepted until expiration or additional revocation mechanisms take effect.
 
-Khi có refresh token, tác động sau rotation còn phụ thuộc luồng, phương thức xác thực và kiểm tra của endpoint. Cần thử hành vi thực tế; không giả định thay secret luôn hủy mọi refresh token hoặc không ảnh hưởng tới chúng.
+When refresh tokens exist, post-rotation impact also depends on flow, authentication method, and endpoint checks. Test actual behavior; do not assume changing the secret always invalidates all refresh tokens or leaves them unaffected.
 
-## 6. Hai mô hình thay thế chính
+## 6. Two Main Replacement Models
 
-### 6.1. Có giai đoạn chồng lấn
+### 6.1. With an Overlap Window
 
-Trong một cấu hình hỗ trợ secret rotation với thời gian chuyển tiếp, secret mới được chấp nhận trong khi secret trước đó còn hợp lệ trong phạm vi và thời gian đã định.
+In a configuration supporting secret rotation with a transition period, the new secret is accepted while the previous secret remains valid within a defined scope and window.
 
 ```text
-Trước thay thế:
-  S_old hợp lệ
+Before replacement:
+  S_old valid
 
-Giai đoạn chuyển tiếp:
-  S_new hợp lệ
-  S_old còn hợp lệ có giới hạn
+Transition period:
+  S_new valid
+  S_old still valid with limits
 
-Sau hoàn tất:
-  S_new hợp lệ
-  S_old bị thu hồi hoặc hết hạn
+After completion:
+  S_new valid
+  S_old revoked or expired
 ```
 
-Một số phiên bản/cấu hình Keycloak có cơ chế secret rotation thông qua client policy và các thiết lập liên quan. Khả năng giữ rotated secret, thời hạn và cách thực thi phải được xác nhận trên phiên bản đang vận hành.
+Some Keycloak versions/configurations provide secret rotation via client policies and related settings. Retention of rotated secrets, lifetimes, and enforcement behavior must be confirmed on the operating version.
 
-Không mặc định nút regenerate luôn tạo ra giai đoạn hai secret. Cũng không mặc định có thể giữ số lượng secret cũ tùy ý; một lần rotation tiếp theo có thể tác động đến cửa sổ chuyển tiếp đang tồn tại.
+Do not assume clicking regenerate always creates a two-secret phase. Nor assume an arbitrary number of old secrets can be kept; a subsequent rotation may affect an existing transition window.
 
-### 6.2. Không có giai đoạn chồng lấn
+### 6.2. Without an Overlap Window
 
-Nếu tạo secret mới làm secret cũ mất hiệu lực ngay, cần phối hợp việc đổi ở Keycloak và tất cả consumer. Có thể cần cửa sổ bảo trì hoặc thiết kế thay thế khác.
+If generating a new secret immediately invalidates the old secret, coordinate changes in Keycloak and all consumers. A maintenance window or alternative replacement design may be needed.
 
-Không thể bảo đảm không gián đoạn chỉ bằng việc đổi giá trị nhanh trên hai hệ thống. Vẫn có khoảng thời gian một bên dùng thông tin cũ còn bên kia chỉ chấp nhận thông tin mới.
+Zero downtime cannot be guaranteed merely by changing values quickly across two systems. There remains a window where one side uses old info while the other accepts only new info.
 
-Các lựa chọn cần cân nhắc theo kiến trúc:
+Options to consider by architecture:
 
-- Cửa sổ bảo trì ngắn, có kiểm soát và tiêu chí phục hồi rõ ràng.
-- Bổ sung cơ chế rotation có chồng lấn nếu phiên bản và chính sách hỗ trợ.
-- Chuyển có kế hoạch sang một client mới với danh tính, quyền và audience được kiểm tra riêng.
+- Short, controlled maintenance window with clear recovery criteria.
+- Adding overlap-capable rotation if supported by version and policy.
+- Planned migration to a new client with separately verified identity, permissions, and audience.
 
-Client mới không phải bản thay secret trong suốt: Client ID, service account, giá trị liên quan trong token và các policy có thể thay đổi. Không sao chép toàn bộ quyền cũ sang client mới mà không rà soát.
+A new client is not a transparent secret swap: Client ID, service account, related token values, and policies may change. Do not copy all old permissions to a new client without review.
 
-## 7. Chuẩn bị một lần rotation định kỳ
+## 7. Preparing a Scheduled Rotation
 
-Trước thay đổi, lập danh sách consumer đầy đủ:
+Before making changes, build a complete consumer inventory:
 
 ```text
 Client: catalog-sync-prod
-Consumer:
-- worker thường trực: 6 instance
-- tác vụ định kỳ: chạy mỗi đêm
-- công cụ khôi phục do đội vận hành quản lý
-Phương thức xác thực: client_secret_basic
-API đích: course-api
+Consumers:
+- persistent worker: 6 instances
+- scheduled job: runs nightly
+- recovery tool managed by operations team
+Auth method: client_secret_basic
+Target API: course-api
 ```
 
-Kiểm tra thêm:
+Check further:
 
-1. Có cơ chế chồng lấn thật sự không?
-2. Secret hiện tại và rotated secret có thời hạn nào?
-3. Workload nạp lại giá trị bằng cách nào?
-4. Tác vụ ít chạy sẽ được kiểm tra ra sao trước khi thu hồi secret cũ?
-5. Ai có quyền tạo, đọc và thu hồi secret?
-6. Nếu phản hồi tạo secret bị mất, khôi phục trạng thái bằng cách nào?
-7. Tiêu chí nào cho phép kết thúc chuyển tiếp?
+1. Does an actual overlap mechanism exist?
+2. What are the lifetimes of the current and rotated secrets?
+3. How do workloads reload values?
+4. How will rarely run jobs be verified before revoking the old secret?
+5. Who is authorized to generate, read, and revoke secrets?
+6. If the secret-generation response is lost, how is state recovered?
+7. What criteria allow ending the transition?
 
-Chỉ một bộ điều phối hoặc người chịu trách nhiệm thực hiện thao tác sinh secret trong cùng đợt. Hai tiến trình cùng regenerate có thể khiến rollout dùng các thế hệ khác nhau.
+Only one coordinator or responsible operator should execute secret generation during a single rollout. Two processes regenerating concurrently can cause rollouts to use different generations.
 
-## 8. Runbook thay thế có chồng lấn
+## 8. Runbook for Replacement with Overlap
 
-### Bước 1: Xác nhận trạng thái và chính sách
+### Step 1: Confirm State and Policy
 
-Đối chiếu đúng realm, Client ID và mã nội bộ của client. Xác nhận cơ chế chồng lấn trên môi trường thử nghiệm tương đương trước khi áp dụng production.
+Cross-check exact realm, Client ID, and internal client ID. Confirm the overlap mechanism in an equivalent test environment before applying in production.
 
-Ghi nhận phiên bản bí mật hiện tại bằng metadata, không chép giá trị vào biên bản.
+Record the current secret version via metadata; do not copy the secret value into notes.
 
-### Bước 2: Tạo secret mới và lưu ngay vào kho bí mật
+### Step 2: Generate New Secret and Store Immediately in Secrets Store
 
-Thực hiện bằng giao diện hoặc API được hỗ trợ. Xử lý phản hồi qua đường bảo mật để lưu secret mới, tránh in response ra log CI hoặc terminal được thu thập lịch sử tập trung.
+Execute via supported UI or API. Handle the response through a secure channel to store the new secret, avoiding printing the response to CI logs or centrally collected terminal histories.
 
-Không tạo secret mới rồi gửi qua nhiều kênh thủ công cho từng đội. Dùng cùng một phiên bản được quản lý để mọi consumer có thể đối chiếu.
+Do not generate a new secret and send it through multiple manual channels to different teams. Use one managed version that all consumers can reference.
 
-### Bước 3: Xác nhận secret mới hoạt động
+### Step 3: Verify the New Secret Works
 
-Dùng một consumer kiểm thử hoặc canary để thực hiện xác thực client thật và xin token mới theo luồng thích hợp. Kiểm tra token đúng issuer, audience và quyền.
+Use a test or canary consumer to perform real client authentication and obtain fresh tokens per the appropriate flow. Verify tokens have the right issuer, audience, and permissions.
 
-Nếu thiết kế yêu cầu chồng lấn, xác nhận secret cũ vẫn được chấp nhận trong cửa sổ đã định, bằng phương pháp kiểm thử được kiểm soát. Không suy ra điều đó chỉ từ một nhãn giao diện.
+If the design requires overlap, confirm the old secret is still accepted within the defined window using controlled testing. Do not infer this solely from a UI label.
 
-### Bước 4: Rollout các consumer
+### Step 4: Roll Out Consumers
 
-Cập nhật tham chiếu secret hoặc triển khai lại workload theo cơ chế nạp cấu hình. Theo dõi từng nhóm instance và tác vụ định kỳ.
+Update secret references or redeploy workloads per configuration reload mechanisms. Monitor every instance group and scheduled job.
 
 ```mermaid
 sequenceDiagram
-    participant O as Điều phối rotation
+    participant O as Rotation Coordinator
     participant K as Keycloak
-    participant S as Kho bí mật
-    participant W as Các workload
-    O->>K: Tạo secret mới theo chính sách chồng lấn
-    K-->>O: Kết quả có thông tin xác thực mới
-    O->>S: Lưu phiên bản mới qua kênh bảo mật
-    O->>W: Rollout hoặc tải lại cấu hình
-    W->>S: Đọc phiên bản được chỉ định
-    W->>K: Xác thực và cấp token mới
-    W-->>O: Trạng thái và metadata kiểm tra
-    O->>K: Thu hồi rotated secret khi đủ điều kiện
-    O->>K: Kiểm tra secret cũ bị từ chối
+    participant S as Secrets Store
+    participant W as Workloads
+    O->>K: Generate new secret per overlap policy
+    K-->>O: Result with new credential
+    O->>S: Save new version via secure channel
+    O->>W: Rollout or reload configuration
+    W->>S: Read designated version
+    W->>K: Authenticate and issue new token
+    W-->>O: Verification status and metadata
+    O->>K: Revoke rotated secret when criteria met
+    O->>K: Verify old secret is rejected
 ```
 
-Sơ đồ mô tả điều phối, không hàm ý Keycloak và secret manager có chung một giao dịch cơ sở dữ liệu.
+The diagram illustrates coordination, not implying Keycloak and the secrets manager share a database transaction.
 
-### Bước 5: Kiểm tra tất cả consumer đã chuyển
+### Step 5: Verify All Consumers Have Switched
 
-Không chỉ kiểm tra dịch vụ đang có lưu lượng. Một cron job chưa chạy trong đợt thay thế có thể vẫn mang secret cũ.
+Do not check only services actively serving traffic. A cron job that did not run during the replacement batch may still carry the old secret.
 
-Bằng chứng nên bao gồm phiên bản secret mà workload đã nạp, thời điểm xác thực/cấp token mới và kết quả hành động cần quyền. Nếu telemetry không phân biệt được thế hệ secret ở phía Keycloak, dùng metadata từ workload và kiểm thử có kiểm soát thay vì suy đoán.
+Evidence should include the secret version loaded by workloads, time of fresh authentication/token issuance, and outcome of permissioned actions. If telemetry does not distinguish secret generations on Keycloak's side, use workload metadata and controlled tests instead of guessing.
 
-### Bước 6: Thu hồi hoặc kết thúc hiệu lực secret cũ
+### Step 6: Revoke or Expire the Old Secret
 
-Khi mọi consumer đã chuyển và tiêu chí đạt, thu hồi rotated secret theo cơ chế được hỗ trợ hoặc xác nhận nó hết hạn đúng chính sách.
+Once all consumers have switched and criteria are met, revoke the rotated secret via the supported mechanism or confirm it expired per policy.
 
-Giai đoạn chồng lấn nên hữu hạn. Nếu để secret cũ hợp lệ vô thời hạn, quá trình mới chỉ thêm một thông tin xác thực chứ chưa hoàn tất thay thế.
+Overlap windows should be finite. Leaving old secrets valid indefinitely merely adds another credential rather than completing replacement.
 
-### Bước 7: Kiểm tra sau thu hồi
+### Step 7: Post-Revocation Checks
 
-Xác nhận:
+Confirm:
 
-- Secret mới vẫn xác thực được.
-- Secret cũ bị từ chối ở endpoint và ngữ cảnh cần kiểm tra.
-- Các instance và tác vụ nền không tăng lỗi xác thực.
-- API vẫn thực thi đúng quyền.
-- Không có consumer được phát hiện muộn đang dùng phiên bản cũ.
+- The new secret still authenticates successfully.
+- The old secret is rejected at endpoints and contexts being tested.
+- Instances and background jobs show no spike in authentication errors.
+- APIs continue enforcing proper permissions.
+- No late-discovered consumer is using the old version.
 
-## 9. Runbook khi không có chồng lấn
+## 9. Runbook When There Is No Overlap
 
-Nếu môi trường không hỗ trợ hoặc không được cấu hình giữ secret trước đó:
+If the environment does not support or is not configured to retain the prior secret:
 
-1. Chọn thời điểm và phạm vi gián đoạn đã được chấp thuận theo quy trình vận hành.
-2. Chuẩn bị sẵn cơ chế rollout và nơi lưu phiên bản mới.
-3. Tạm dừng hoặc kiểm soát các tác vụ có thể lỗi giữa chừng nếu cần.
-4. Regenerate secret tại đúng client.
-5. Lưu và triển khai phiên bản mới tới consumer.
-6. Buộc thực hiện cấp token mới theo cách kiểm soát, không chỉ dùng token cache.
-7. Khôi phục lưu lượng hoặc tác vụ, theo dõi lỗi và đối chiếu các lần retry.
+1. Choose an approved outage timing and impact scope per operational procedures.
+2. Prepare rollout mechanisms and storage for the new version in advance.
+3. Pause or control jobs that may fail mid-run if needed.
+4. Regenerate the secret on the exact client.
+5. Save and deploy the new version to consumers.
+6. Force fresh token issuance in a controlled manner rather than relying only on token caches.
+7. Resume traffic or jobs, monitor errors, and reconcile retries.
 
-Kế hoạch phục hồi không nên mặc định có thể đặt lại đúng secret cũ hoặc secret cũ vẫn được chấp nhận. Khả năng đó phụ thuộc phiên bản, quyền và phương thức quản lý thông tin xác thực. Trong nhiều trường hợp, hướng xử lý là hoàn tất rollout secret mới.
+Recovery plans should not assume the exact old secret can be restored or that the old secret remains valid. That capability depends on version, permissions, and credential management methods. In many cases, the remediation path is completing rollout of the new secret.
 
-Nếu tổ chức yêu cầu không gián đoạn, cần giải quyết khả năng chuyển tiếp trong thiết kế trước đợt thay thế, thay vì hứa một thứ tự thao tác thủ công sẽ loại bỏ mọi khoảng lỗi.
+If the organization mandates zero downtime, solve transition capability in design prior to the replacement window, rather than promising a sequence of manual steps will eliminate every error gap.
 
-## 10. Thao tác qua Admin Console và Admin REST API
+## 10. Operating via Admin Console and Admin REST API
 
 ### 10.1. Admin Console
 
-Chọn đúng realm và client, xác nhận client authentication và phương thức credential đang dùng. Với shared secret, khu vực credential thường cung cấp thao tác xem hoặc tạo lại theo quyền và phiên bản.
+Select the right realm and client, confirm client authentication and active credential method. For shared secrets, the credentials section typically provides view or regenerate actions depending on permissions and version.
 
-Trước khi chọn regenerate, xác nhận rõ hành vi với secret đang sử dụng: mất hiệu lực ngay hay trở thành rotated secret có thời hạn. Không thử thao tác trên production để khám phá hành vi này.
+Before choosing regenerate, explicitly confirm behavior for the active secret: immediate invalidation vs. becoming a time-bounded rotated secret. Do not experiment in production to discover this behavior.
 
-### 10.2. Tra cứu đúng mã client
+### 10.2. Look Up the Right Client ID
 
-Các ví dụ sau chỉ minh họa hình dạng API. Không thực hiện nguyên trạng và không đưa giá trị thật vào tài liệu.
+The examples below illustrate API shapes only. Do not execute verbatim and never place real values in documentation.
 
 ```http
 GET /admin/realms/{realm}/clients?clientId=catalog-sync-prod HTTP/1.1
@@ -274,11 +274,11 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Xác nhận kết quả và lấy `id` nội bộ cho `{client-uuid}`. Không dùng Client ID thay cho mã nội bộ ở endpoint yêu cầu mã nội bộ.
+Verify the result and take the internal `id` for `{client-uuid}`. Do not use Client ID in place of internal ID on endpoints requiring the internal ID.
 
-### 10.3. Đọc hoặc tạo lại secret
+### 10.3. Read or Regenerate Secret
 
-Đọc thông tin secret khi được phân quyền:
+Read secret details when authorized:
 
 ```http
 GET /admin/realms/{realm}/clients/{client-uuid}/client-secret HTTP/1.1
@@ -287,7 +287,7 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Tạo lại secret:
+Regenerate secret:
 
 ```http
 POST /admin/realms/{realm}/clients/{client-uuid}/client-secret HTTP/1.1
@@ -296,11 +296,11 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Phản hồi có thể chứa thông tin xác thực nhạy cảm. Công cụ phải đưa giá trị tới nơi cần thiết mà không in toàn bộ response vào log.
+Responses may contain sensitive credentials. Tooling must deliver the value where needed without printing the full response into logs.
 
-### 10.4. Rotated secret khi phiên bản/cấu hình hỗ trợ
+### 10.4. Rotated Secret When Supported by Version/Config
 
-Một số phiên bản cung cấp endpoint riêng cho secret trước đó:
+Some versions provide dedicated endpoints for the prior secret:
 
 ```http
 GET /admin/realms/{realm}/clients/{client-uuid}/client-secret/rotated HTTP/1.1
@@ -309,7 +309,7 @@ Authorization: Bearer <management-access-token>
 Accept: application/json
 ```
 
-Thu hồi rotated secret theo khả năng endpoint:
+Revoke rotated secret per endpoint capabilities:
 
 ```http
 DELETE /admin/realms/{realm}/clients/{client-uuid}/client-secret/rotated HTTP/1.1
@@ -317,98 +317,98 @@ Host: sso.example.com
 Authorization: Bearer <management-access-token>
 ```
 
-Sự tồn tại của endpoint không chứng minh realm đã có chính sách chồng lấn như mong muốn. Cần kiểm tra phiên bản, client policy, thời hạn và hành vi xác thực thực tế.
+The existence of an endpoint does not prove the realm has the desired overlap policy enabled. Check version, client policy, lifetimes, and actual authentication behavior.
 
-### 10.5. Không retry regenerate một cách mù quáng
+### 10.5. Do Not Blindly Retry Regenerate
 
-POST tạo lại secret là thao tác thay đổi trạng thái. Nếu bị timeout, có thể Keycloak đã tạo secret mới nhưng phản hồi bị mất. Gửi lại có thể tạo thêm một thế hệ và tác động đến secret đang chuyển tiếp.
+POST to regenerate a secret is a state-mutating operation. If a timeout occurs, Keycloak may have created the new secret while the response was lost. Retrying can generate yet another generation and affect any secret in transition.
 
-Cần đọc lại trạng thái bằng quyền phù hợp và đối soát với sổ điều phối trước khi quyết định tiếp tục. Nếu hai bên không có chung giao dịch, thiết kế phải xử lý được trạng thái tạo thành công nhưng chưa lưu được vào secret manager.
+Re-read state using appropriate permissions and reconcile with the coordination ledger before deciding how to proceed. If the two sides do not share a transaction, design must handle the state where creation succeeded but saving to the secrets manager failed.
 
-## 11. Thay secret khi có nhiều instance và nhiều vùng
+## 11. Replacing Secrets Across Multiple Instances and Regions
 
-Một client có thể được dùng bởi nhiều instance hoặc workload ở nhiều vùng. Đợt rotation phải bao phủ toàn bộ consumer, không chỉ cụm vừa triển khai.
+A client may be used by multiple instances or workloads across multiple regions. Rotation must cover all consumers, not just the newly deployed cluster.
 
-Cần xét:
+Consider:
 
-- Instance lâu không khởi động lại.
-- Worker chỉ chạy khi có hàng đợi.
-- Job định kỳ ít chạy.
-- Môi trường phục hồi thảm họa.
-- Cấu hình được ghim vào phiên bản secret cũ.
-- Cache token khiến lỗi secret chưa lộ ra ngay.
+- Long-lived instances rarely restarted.
+- Workers spinning up only when queues have items.
+- Rarely run scheduled jobs.
+- Disaster recovery environments.
+- Configs pinned to an old secret version.
+- Token caches masking secret errors initially.
 
-Trạng thái rollout nên theo dõi theo nhóm consumer:
+Rollout status should be tracked by consumer group:
 
-| Consumer | Phiên bản cần dùng | Đã nạp phiên bản mới? | Đã xin token mới? |
+| Consumer | Target Version | Loaded New Version? | Requested Fresh Token? |
 |---|---|---|---|
-| Worker vùng A | `credential-v2` | Có/Không | Có/Không |
-| Worker vùng B | `credential-v2` | Có/Không | Có/Không |
-| Job ban đêm | `credential-v2` | Có/Không | Có/Không |
-| Công cụ khôi phục | `credential-v2` | Có/Không | Có/Không |
+| Region A workers | `credential-v2` | Yes/No | Yes/No |
+| Region B workers | `credential-v2` | Yes/No | Yes/No |
+| Nightly job | `credential-v2` | Yes/No | Yes/No |
+| Recovery tool | `credential-v2` | Yes/No | Yes/No |
 
-Các giá trị phiên bản là metadata, không phải secret. Thu hồi secret cũ khi đã có bằng chứng đủ theo quy trình, không chỉ khi deployment mới báo healthy.
+Version labels are metadata, not secrets. Revoke the old secret once sufficient evidence exists per process, not merely when a new deployment reports healthy.
 
-## 12. Xử lý sự cố lộ secret
+## 12. Handling Secret Exposure Incidents
 
-Rotation định kỳ và xử lý lộ secret có mục tiêu thời gian khác nhau. Khi đã xác nhận lộ, cửa sổ cho phép secret cũ tiếp tục hoạt động cần được quyết định theo mức độ tác động, không mặc định giữ dài như lịch bảo trì.
+Scheduled rotation and secret exposure response have different timing goals. Once exposure is confirmed, the window allowing the old secret to continue working must be decided based on impact severity, not kept long by default like a maintenance schedule.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Xác định đúng client, realm, môi trường và phạm vi thông tin đã lộ.
-2. Kiểm kê luồng, service account và quyền có thể bị sử dụng.
-3. Thu hồi hoặc vô hiệu hóa thông tin xác thực bị lộ theo quy trình ứng phó.
-4. Cấp phát và rollout thông tin thay thế qua đường được kiểm soát.
-5. Đánh giá token đã được cấp, phiên và khả năng truy cập tại API.
-6. Kiểm tra log cấp token và hành động nghiệp vụ liên quan.
-7. Xóa nguyên nhân lộ khỏi mã nguồn, pipeline, log hoặc endpoint cấu hình.
+1. Identify the exact client, realm, environment, and scope of exposed info.
+2. Inventory flows, service accounts, and permissions potentially usable.
+3. Revoke or invalidate exposed credentials per incident response procedures.
+4. Provision and roll out replacement credentials through controlled channels.
+5. Assess already issued tokens, sessions, and API access.
+6. Inspect token issuance logs and related business actions.
+7. Remove the cause of leakage from source code, pipelines, logs, or config endpoints.
 
-Nếu secret đã vào bundle công khai hoặc lịch sử repository, chỉ xóa khỏi phiên bản hiện tại chưa làm nó bí mật trở lại. Cần thay thông tin xác thực và xử lý các artifact theo quy trình của hệ thống.
+If a secret entered a public bundle or repository history, deleting it from the current version does not make it secret again. Replace credentials and handle affected artifacts per system procedures.
 
-Không đổi khóa ký token của toàn realm chỉ để thay client secret. Đây là hai loại khóa với phạm vi ảnh hưởng khác nhau. Nếu cần chặn token đã cấp, dùng biện pháp thu hồi hoặc thực thi tại tài nguyên phù hợp với sự cố.
+Do not rotate the entire realm's token signing key merely to replace a client secret. Those are two key types with different impact scopes. If already issued tokens must be blocked, use revocation or resource-side enforcement suited to the incident.
 
-## 13. Chẩn đoán lỗi sau rotation
+## 13. Diagnosing Post-Rotation Errors
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | Points to Check |
 |---|---|
-| Một số instance báo lỗi xác thực | Consumer chưa tải lại secret, sai phiên bản hoặc rollout chưa đủ |
-| API vẫn chạy nhưng cấp token mới thất bại | Token cache còn hạn đang che lỗi thông tin xác thực |
-| Job chỉ lỗi vào đêm hôm sau | Tác vụ định kỳ chưa được kiểm thử trong đợt rollout |
-| Secret mới dùng được ở một công cụ nhưng không ở ứng dụng | Phương thức xác thực, mã hóa, ký tự xuống dòng hoặc cách nạp giá trị |
-| Secret cũ vẫn dùng được sau đợt thay thế | Rotated secret còn hạn hoặc bước thu hồi chưa hoàn tất |
-| Cả hai secret đều thất bại | Sai client/realm, phương thức không khớp, trạng thái client hoặc một đợt regenerate khác |
-| Có nhiều thế hệ ngoài dự kiến | Điều phối đồng thời hoặc retry thao tác không có kiểm soát |
-| Client xác thực được nhưng API trả 403 | Role, scope, audience hoặc điều kiện tài nguyên, không nhất thiết do secret |
+| Some instances report auth errors | Consumers did not reload secret, wrong version, or incomplete rollout |
+| API keeps working yet fresh token issuance fails | Unexpired token caches masking credential errors |
+| Job only fails the following night | Scheduled task not tested during rollout |
+| New secret works in a tool but not in the app | Auth method, encoding, trailing newlines, or value loading |
+| Old secret still works after replacement | Rotated secret not expired or revocation step incomplete |
+| Both secrets fail | Wrong client/realm, mismatched method, client status, or another regeneration occurred |
+| Unexpected multiple generations | Concurrent coordination or uncontrolled operation retries |
+| Client authenticates yet API returns 403 | Roles, scopes, audience, or resource conditions, not necessarily the secret |
 
-Không bật log toàn bộ request body để sửa một lỗi `invalid_client`. Đối chiếu metadata, endpoint và phương thức xác thực; nếu cần kiểm tra sâu, giữ dữ liệu nhạy cảm trong công cụ và phạm vi được bảo vệ.
+Do not enable logging of full request bodies to debug an `invalid_client` error. Cross-check metadata, endpoints, and authentication methods; if deep inspection is needed, keep sensitive data within protected tools and scope.
 
-## 14. Kiểm thử một quy trình thay thế
+## 14. Testing a Replacement Process
 
-Trước production, dùng client thử nghiệm với cấu hình tương đương:
+Before production, use a test client with an equivalent configuration:
 
-1. Xác thực bằng secret hiện tại và phát token mới.
-2. Tạo secret mới theo đúng chính sách dự kiến.
-3. Xác nhận secret mới hoạt động.
-4. Xác nhận hành vi của secret cũ trong giai đoạn chuyển tiếp.
-5. Rollout nhiều consumer với cơ chế nạp cấu hình thật.
-6. Kiểm tra một consumer chưa cập nhật để thấy lỗi đúng như dự kiến.
-7. Thu hồi hoặc chờ hết hạn secret cũ theo chính sách.
-8. Xác nhận secret cũ bị từ chối và secret mới vẫn hoạt động.
-9. Kiểm tra riêng access token đã phát trước rotation để hiểu giới hạn thu hồi.
-10. Thử tình huống timeout hoặc lỗi lưu secret manager bằng môi trường kiểm soát.
+1. Authenticate with the current secret and issue a fresh token.
+2. Generate a new secret per expected policy.
+3. Confirm the new secret works.
+4. Confirm behavior of the old secret during the transition window.
+5. Roll out multiple consumers with real config-loading mechanisms.
+6. Test an un-updated consumer to observe expected failure.
+7. Revoke or wait for the old secret to expire per policy.
+8. Confirm the old secret is rejected and the new secret keeps working.
+9. Test pre-rotation access tokens separately to understand revocation limits.
+10. Simulate timeout or secrets manager save failure in a controlled environment.
 
-Không thử lại thao tác có thể sinh secret mới trên production chỉ để xác minh tài liệu. Cần một runbook đã được kiểm chứng và một đầu mối điều phối rõ ràng.
+Do not re-test secret-generating operations in production merely to verify documentation. A validated runbook and one clear coordination owner are required.
 
-## 15. Tiêu chí hoàn tất
+## 15. Completion Criteria
 
-Một đợt thay thế client secret được coi là hoàn tất khi:
+A client secret replacement batch is considered complete when:
 
-- Đúng client và đúng môi trường đã được xử lý.
-- Secret mới được lưu và cấp phát qua cơ chế quản lý bí mật.
-- Tất cả consumer trong phạm vi đã nạp và xác thực bằng phiên bản mới.
-- Secret cũ đã mất hiệu lực theo chính sách, không chỉ bị bỏ khỏi file cấu hình.
-- Các luồng cần thiết và quyền tại API vẫn hoạt động đúng.
-- Những token/phiên có liên quan đã được xử lý theo yêu cầu của đợt thay thế.
-- Có đủ metadata và bằng chứng kiểm tra, không lưu dư thừa giá trị bí mật.
+- The right client and right environment were processed.
+- The new secret is stored and distributed via secrets management.
+- All consumers in scope have loaded and authenticated using the new version.
+- The old secret is invalidated per policy, not merely removed from a config file.
+- Required flows and API permissions continue operating properly.
+- Relevant tokens/sessions were handled per the replacement's requirements.
+- Adequate metadata and verification evidence exist without unnecessarily storing secret values.
 
-Quản lý client secret là quản lý một danh tính ứng dụng trong suốt vòng đời vận hành. Sinh secret mạnh chỉ là điểm bắt đầu; thay thế an toàn đòi hỏi hiểu khả năng chuyển tiếp của Keycloak, cách consumer nhận cấu hình và sự khác biệt giữa thông tin xác thực client với token đã được phát hành.
+Managing client secrets is managing an application identity across its entire operational lifecycle. Generating a strong secret is only the starting point; safe replacement requires understanding Keycloak's transition capabilities, how consumers receive configs, and the distinction between client credentials and already issued tokens.

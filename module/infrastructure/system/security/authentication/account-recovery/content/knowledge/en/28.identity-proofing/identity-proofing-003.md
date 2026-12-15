@@ -1,245 +1,245 @@
-# Quyết định chứng minh danh tính trong khôi phục tài khoản
+# Identity proofing decision in account recovery
 
-**Identity proofing decision** là quyết định về việc có cần chứng minh danh tính hay không, cần kiểm tra những gì và kết quả có đủ để mở một bước khôi phục cụ thể hay chưa. Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, quyết định này giúp xử lý trường hợp người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực mà các bằng chứng thông thường không còn đủ.
+An **identity proofing decision** determines whether identity proofing is needed, what needs to be checked, and whether the outcome suffices to unlock a specific recovery step. In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this decision addresses cases where users lose their password, MFA, passkey, or authentication device and ordinary evidence is no longer sufficient.
 
-Điểm quan trọng nhất là: **chứng minh một người có danh tính thật không tự chứng minh người đó sở hữu tài khoản đang yêu cầu khôi phục**. Hệ thống cần có căn cứ liên kết danh tính đã được chứng minh với đúng tài khoản, sau đó mới đánh giá quyền thực hiện thay đổi.
+The most important point is: **proving that someone has a genuine identity does not automatically prove they own the account requesting recovery**. The system needs a basis linking the proofed identity to the right account before evaluating permission to make changes.
 
-Bài học tập trung vào hai thời điểm ra quyết định: trước khi thu thập bằng chứng danh tính và sau khi có kết quả kiểm tra.
+This lesson focuses on two decision points: before collecting identity evidence and after receiving check results.
 
-## 1. Phân biệt chứng minh danh tính, xác thực và quyền khôi phục
+## 1. Distinguishing identity proofing, authentication, and recovery authorization
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| Identity proofing — chứng minh danh tính | Người yêu cầu có phải cá nhân mang danh tính được khai báo ở mức tin cậy cần thiết không? | Kiểm tra bằng chứng danh tính và mối liên hệ giữa bằng chứng với người đang tham gia quy trình. |
-| Authentication — xác thực | Người yêu cầu có kiểm soát authenticator đã gắn với tài khoản không? | Xác thực bằng mật khẩu, TOTP hoặc passkey. |
-| Account linkage — liên kết với tài khoản | Danh tính được chứng minh có tương ứng với danh tính đã được thiết lập cho tài khoản đích không? | Đối chiếu với hồ sơ danh tính đáng tin cậy đã gắn trước đó. |
-| Recovery authorization — cho phép khôi phục | Người đã được kiểm tra có được thực hiện đúng thay đổi đang yêu cầu không? | Chỉ cho phép thay TOTP của tài khoản đã xác định. |
+| Identity proofing | Is the requester the individual holding the claimed identity at the required level of confidence? | Checking identity evidence and the link between the evidence and the participant in the process. |
+| Authentication | Does the requester control an authenticator already bound to the account? | Authenticating with password, TOTP, or passkey. |
+| Account linkage | Does the proofed identity correspond to the identity established for the target account? | Matching against a previously attached trusted identity record. |
+| Recovery authorization | Is the verified individual allowed to perform the exact requested change? | Allowing only TOTP replacement on the identified account. |
 
-NIST mô tả chứng minh danh tính qua các hoạt động resolution, validation và verification: xác định danh tính, kiểm tra bằng chứng cùng thuộc tính và kiểm tra mối liên hệ giữa người tham gia với danh tính đó. [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
+NIST describes identity proofing through resolution, validation, and verification: identifying an identity, checking evidence and attributes, and verifying the link between the participant and that identity. [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/)
 
-**IAL** mô tả mức bảo đảm của quy trình chứng minh danh tính; **AAL** mô tả mức bảo đảm xác thực. Không lấy điểm nhận diện khuôn mặt, số giấy tờ được tải lên hoặc nhãn “đã KYC” để tự suy ra một trong hai mức.
+**IAL** describes the assurance level of the identity proofing process; **AAL** describes the authentication assurance level. Do not use a facial recognition score, number of uploaded documents, or a “KYC verified” label to infer either level.
 
-Trong khôi phục, kết quả chứng minh danh tính thường là đầu vào cho một quyết định nghiệp vụ tiếp theo. Nó không nên tự tạo session đầy đủ quyền hoặc tự xóa MFA.
+In recovery, an identity proofing result is typically an input to a subsequent business decision. It should not automatically create a full-privilege session or remove MFA on its own.
 
-## 2. Quyết định thứ nhất: có nên yêu cầu chứng minh danh tính?
+## 2. First decision: should identity proofing be requested?
 
-Trước khi yêu cầu người dùng tải tài liệu, cần làm rõ bốn điều.
+Before asking a user to upload documents, four things must be clarified.
 
-### 2.1. Có thực sự cần đường này không?
+### 2.1. Is this path truly needed?
 
-Nếu người dùng còn authenticator đáp ứng chính sách, có thể dùng phương tiện đó để xác minh thao tác. Nếu có tổ hợp bằng chứng khôi phục khác đủ điều kiện, không mặc định phải thu thập thêm giấy tờ.
+If the user still has an authenticator meeting policy, that factor can be used to verify the action. If another qualifying combination of recovery evidence exists, do not collect extra documents by default.
 
-Ví dụ, người dùng mất điện thoại nhưng còn khóa bảo mật dự phòng đã đăng ký. Dịch vụ nên đánh giá khóa dự phòng trước khi yêu cầu một quy trình thu thập tài liệu danh tính tốn thời gian và dữ liệu.
+For example, a user loses their phone but still has a registered backup security key. The service should evaluate the backup key before requiring a time- and data-intensive identity document collection process.
 
-### 2.2. Có nền tảng danh tính để đối chiếu không?
+### 2.2. Is there an identity baseline to match against?
 
-Một tài khoản chỉ có email và tên hiển thị tự nhập chưa chắc có liên kết đáng tin cậy với danh tính thật.
+An account with only an email and self-entered display name may lack a trustworthy linkage to a real-world identity.
 
-Nếu người yêu cầu nộp giấy tờ hợp lệ mang tên của họ, hệ thống có thể biết thêm về người đó nhưng vẫn chưa biết tài khoản bí danh trước đây thuộc về họ.
+If the requester submits a valid document bearing their name, the system learns more about that person, yet still does not know whether the previously pseudonymous account belongs to them.
 
-NIST cho phép repeated identity proofing trong khôi phục khi có nền tảng chứng minh danh tính phù hợp, và yêu cầu xác nhận danh tính người yêu cầu nhất quán với tài khoản đã thiết lập. Tài khoản chưa từng được chứng minh danh tính không có sẵn đường reproofing như vậy. [NIST SP 800-63B-4 — Repeated Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63b/events/#repeated-identity-proofing)
+NIST permits repeated identity proofing in recovery when an appropriate proofing baseline exists, and requires confirming the requester's identity is consistent with the established account. An account never previously identity-proofed lacks this reproofing path. [NIST SP 800-63B-4 — Repeated Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63b/events/#repeated-identity-proofing)
 
-Đăng ký danh tính mới và khôi phục tài khoản cũ là hai quyết định khác nhau. Không tự gộp chúng thành một bước.
+Registering a new identity and recovering an existing account are two separate decisions. Do not merge them into one step.
 
-### 2.3. Chính sách có cho phép đường chứng minh này không?
+### 2.3. Does policy permit this proofing path?
 
-Cần xác định:
+It is necessary to determine:
 
-- Thao tác nào được mở sau khi đạt yêu cầu.
-- Loại tài khoản và tình huống nào được sử dụng đường này.
-- Các bước cần thực hiện lại dựa trên hồ sơ ban đầu và rủi ro hiện tại.
-- Nguồn dữ liệu nào được phép dùng để đối chiếu.
-- Trường hợp nào phải có đánh giá bổ sung.
-- Kết quả có hiệu lực trong bao lâu.
+- Which actions are unlocked upon passing.
+- Which account types and scenarios are allowed to use this path.
+- Which steps must be repeated based on the initial record and current risk.
+- Which data sources may be used for matching.
+- Which cases require additional review.
+- How long the result remains valid.
 
-Không tự bỏ một bước bắt buộc vì nhà cung cấp trả nhãn “approved”. Cũng không yêu cầu lại toàn bộ hồ sơ chỉ vì thiết kế chưa phân biệt được dữ liệu nào còn phù hợp để tái sử dụng.
+Do not drop a mandatory step because a provider returns an “approved” label. Nor should you re-request the entire record simply because the design fails to distinguish which data remains suitable for reuse.
 
-### 2.4. Việc thu thập có phù hợp với mục đích không?
+### 2.4. Is collection proportionate to the purpose?
 
-Mỗi dữ liệu cần thu thập phải phục vụ một phép kiểm tra có giá trị đối với quyết định.
+Every piece of data collected must serve a meaningful check for the decision.
 
-Ví dụ, nếu dịch vụ không có cơ sở liên kết danh tính thật với tài khoản, yêu cầu thêm ảnh mặt trước, mặt sau và video không tự giải quyết được khoảng trống liên kết đó.
+For instance, if the service has no basis to link a real-world identity to the account, asking for front/back photos and a video will not resolve that linkage gap.
 
-Cần thông báo mục đích, dữ liệu cần cung cấp và đường hỗ trợ trước khi bắt đầu. Không dùng việc người dùng đang bị khóa ngoài tài khoản để thu thập thêm dữ liệu không liên quan.
+Purpose, required data, and support paths must be communicated before starting. Do not exploit the user being locked out of their account to collect unrelated extra data.
 
-## 3. Ma trận quyết định ở điểm vào
+## 3. Decision matrix at entry
 
-Bảng dưới đây là mô hình thiết kế minh họa, không phải tập yêu cầu áp dụng chung cho mọi dịch vụ.
+The table below is an illustrative design model, not a universal requirement set for all services.
 
-| Bối cảnh | Quyết định phù hợp |
+| Context | Appropriate decision |
 | --- | --- |
-| Còn authenticator đã đăng ký đáp ứng yêu cầu | Dùng đường xác thực phù hợp; chưa cần mở quy trình chứng minh danh tính mới. |
-| Không còn authenticator cần thiết nhưng còn bằng chứng khôi phục đủ điều kiện | Dùng đường khôi phục tương ứng theo chính sách. |
-| Không còn phương án thông thường, có hồ sơ danh tính ban đầu đáng tin cậy và đường reproofing được hỗ trợ | Xác định hồ sơ kiểm tra cần áp dụng rồi mở quy trình chứng minh lại. |
-| Tài khoản bí danh chưa từng gắn với danh tính thật | Không coi giấy tờ mới là căn cứ trực tiếp để lấy tài khoản; đánh giá đường khôi phục khác đã có. |
-| Có hồ sơ cũ nhưng dữ liệu đối chiếu không đủ hoặc không còn sử dụng được | Chuyển đánh giá phương án hợp lệ khác; không suy đoán danh tính tương ứng. |
-| Có dấu hiệu chiếm đoạt hoặc mâu thuẫn đáng kể | Đánh giá bổ sung theo chính sách trước khi cho thay phương thức xác thực. |
-| Nhà cung cấp không hoạt động | Giữ trạng thái chưa xác minh, cho thử lại hoặc dùng đường đã được cho phép. |
-| Không có đường nào đáp ứng yêu cầu | Từ chối khôi phục tự động hoặc chuyển quy trình hỗ trợ có tiêu chí rõ. |
+| Registered authenticator meeting requirements still available | Use the appropriate authentication path; no need to open a new identity proofing process yet. |
+| Required authenticators gone, but qualifying recovery evidence remains | Use the corresponding recovery path per policy. |
+| No standard options left, trustworthy initial identity record exists, and reproofing path is supported | Select the applicable proofing profile and open the reproofing process. |
+| Pseudonymous account never linked to a real-world identity | Do not treat a new document as direct basis to take over the account; evaluate other existing recovery paths. |
+| Old record exists, but matching data is insufficient or unusable | Route to evaluate another valid method; do not guess corresponding identity. |
+| Signs of compromise or significant conflict | Conduct additional review per policy before allowing authentication factor changes. |
+| Provider unavailable | Keep unverified state, allow retry, or use another permitted path. |
+| No path meets requirements | Reject automated recovery or route to a support process with clear criteria. |
 
-Việc chuyển hỗ trợ không đồng nghĩa hạ yêu cầu bằng chứng. Nhân viên phải biết họ cần giải quyết khoảng trống nào, thay vì được cấp một nút “bỏ qua”.
+Escalating to support does not mean lowering evidence requirements. Staff must know which gap they need to resolve rather than being given a “bypass” button.
 
-## 4. Quyết định thứ hai: kết quả có đủ để cho khôi phục không?
+## 4. Second decision: is the result sufficient for recovery?
 
-Không nên gom tất cả kết quả thành một cờ `identityVerified=true`.
+All outcomes should not be collapsed into a single `identityVerified=true` flag.
 
-Cần tách các lớp kiểm tra và vai trò của chúng:
+Check layers and their roles must be separated:
 
-| Lớp kiểm tra | Điều cần xác định | Điều không được suy ra |
+| Check layer | What must be determined | What must not be inferred |
 | --- | --- | --- |
-| Phạm vi yêu cầu | Kết quả thuộc đúng quy trình và đúng tài khoản đích. | Một kết quả hợp lệ ở tài khoản A không dùng được cho B. |
-| Danh tính được khai báo | Có đủ dữ liệu theo hồ sơ kiểm tra để xác định danh tính cần chứng minh. | Họ tên trùng nhau chưa chứng minh cùng một người. |
-| Bằng chứng và thuộc tính | Những kiểm tra bắt buộc về bằng chứng đã được thực hiện và đạt. | OCR đọc được dữ liệu không đồng nghĩa tài liệu là thật. |
-| Người tham gia quy trình | Có mối liên hệ được kiểm tra giữa người tham gia với danh tính hoặc bằng chứng. | Có ảnh giấy tờ không đồng nghĩa người tải lên là người trong giấy tờ. |
-| Liên kết tài khoản | Danh tính đã được chứng minh tương ứng với nền tảng danh tính của tài khoản. | Danh tính thật nhưng thuộc người khác không tạo quyền khôi phục. |
-| Kiểm soát gian lận | Những tín hiệu liên quan đã được xử lý theo chính sách. | Không có cảnh báo không đồng nghĩa chắc chắn không có gian lận. |
-| Hiệu lực quyết định | Kết quả còn hạn và không bị thay đổi liên quan làm mất căn cứ. | Kết quả cũ không tự tiếp tục có hiệu lực vô hạn. |
-| Phân quyền khôi phục | Đúng hành động, phạm vi và điều kiện thực thi. | Đạt chứng minh danh tính không cho phép mọi thay đổi bảo mật. |
+| Request scope | Result belongs to the right process and target account. | A valid result for account A cannot be used for B. |
+| Claimed identity | Sufficient data per proofing profile to identify the identity to prove. | Matching full names do not prove the same individual. |
+| Evidence and attributes | Mandatory evidence checks ran and passed. | OCR reading data does not mean the document is genuine. |
+| Process participant | Verified link between participant and identity or evidence. | Having a document photo does not mean the uploader is the person in the document. |
+| Account linkage | Proofed identity corresponds to the account's identity baseline. | A genuine identity belonging to someone else creates no recovery right. |
+| Fraud controls | Relevant signals were handled per policy. | Absence of alerts does not guarantee absence of fraud. |
+| Decision validity | Result is still valid and unaffected by invalidating changes. | Old results do not remain valid indefinitely. |
+| Recovery authorization | Correct action, scope, and execution conditions. | Passing identity proofing does not permit arbitrary security changes. |
 
-Các kiểm tra cụ thể phụ thuộc hồ sơ được áp dụng. Không phải mọi đường chứng minh đều bắt buộc dùng sinh trắc học hoặc cùng một loại tài liệu.
+Specific checks depend on the applied profile. Not every proofing path requires biometrics or the same document types.
 
-Một kiểm tra không áp dụng phải có lý do từ chính sách. Không chuyển trạng thái “chưa chạy” thành “không cần chạy” để hồ sơ được duyệt.
+A non-applicable check must have a policy-based reason. Do not turn “not run” into “not needed” just to approve a case.
 
-## 5. Sử dụng trạng thái kiểm tra rõ ràng
+## 5. Use clear check statuses
 
-Một mô hình hữu ích cho kết quả từng kiểm tra là:
+A useful model for individual check results is:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling |
 | --- | --- | --- |
-| `PASS` | Kiểm tra đã chạy và đạt điều kiện đã định. | Có thể đóng góp cho quyết định nếu nguồn kết quả hợp lệ. |
-| `FAIL` | Kiểm tra có kết quả không đáp ứng điều kiện. | Xử lý theo mức độ và nguyên nhân; có thể cần đánh giá hoặc từ chối. |
-| `INCONCLUSIVE` | Chưa đủ cơ sở kết luận. | Yêu cầu bổ sung hoặc chuyển phương án đánh giá khác. |
-| `ERROR` | Không thực hiện được do lỗi kỹ thuật. | Giữ trạng thái chưa xác minh; thử lại theo chính sách. |
-| `NOT_RUN` | Chưa thực hiện. | Không coi là đạt nếu kiểm tra đó bắt buộc. |
-| `NOT_APPLICABLE` | Không thuộc yêu cầu của hồ sơ đang áp dụng. | Chỉ chấp nhận khi được chính sách xác định rõ. |
+| `PASS` | Check ran and met defined conditions. | Can contribute to the decision if the result source is valid. |
+| `FAIL` | Check returned an outcome failing conditions. | Handle by severity and cause; may require review or denial. |
+| `INCONCLUSIVE` | Insufficient basis for conclusion. | Request supplement or route to another evaluation method. |
+| `ERROR` | Could not execute due to technical failure. | Keep unverified state; retry per policy. |
+| `NOT_RUN` | Not yet executed. | Do not treat as passed if the check is mandatory. |
+| `NOT_APPLICABLE` | Outside requirements of the applied profile. | Only accepted when clearly defined by policy. |
 
-Ví dụ, ảnh tài liệu bị lóa có thể tạo kết quả `INCONCLUSIVE`. Nó không tự chứng minh có gian lận.
+For example, glare on a document photo can yield `INCONCLUSIVE`. It does not prove fraud.
 
-Ngược lại, kết quả xác định tài liệu bị sửa không nên được chuyển thành “ảnh chưa rõ, cứ thử lại đến khi đạt” mà không giữ bối cảnh và áp dụng chính sách liên quan.
+Conversely, a result confirming document tampering should not be turned into “unclear photo, keep retrying until it passes” without preserving context and applying relevant policy.
 
-Đặc biệt, timeout của API không phải `PASS`, và lỗi hệ thống không nên được ghi thành một kết luận người dùng giả mạo.
+In particular, an API timeout is not `PASS`, and a system error should not be recorded as a user forgery finding.
 
-## 6. Những đầu ra quyết định cần có
+## 6. Necessary decision outputs
 
-Ví dụ về tập quyết định ở cấp quy trình:
+Examples of process-level decision outputs:
 
-| Quyết định | Khi nào sử dụng? | Quyền được cấp |
+| Decision | When to use | Granted permissions |
 | --- | --- | --- |
-| `APPROVED_FOR_RECOVERY_STEP` | Các điều kiện cần thiết cho bước khôi phục đã đạt. | Chỉ quyền được nêu rõ trong quyết định. |
-| `MORE_EVIDENCE_REQUIRED` | Thiếu hoặc chưa đủ chất lượng bằng chứng mà người dùng có thể bổ sung. | Nộp bổ sung cho đúng yêu cầu, chưa được thay tài khoản. |
-| `MANUAL_REVIEW` | Có mâu thuẫn, ngoại lệ hoặc rủi ro cần người có thẩm quyền đánh giá. | Theo dõi và bổ sung hồ sơ trong phạm vi được phép. |
-| `TEMPORARY_FAILURE` | Không thể kết luận do sự cố kỹ thuật. | Thử lại hoặc chuyển đường hợp lệ khác, chưa được tăng quyền. |
-| `DENIED` | Hồ sơ hiện tại không đáp ứng chính sách và không được cho tiếp tục bước này. | Nhận hướng dẫn phù hợp và quyền yêu cầu xem xét theo quy trình. |
+| `APPROVED_FOR_RECOVERY_STEP` | Necessary conditions for the recovery step are met. | Only the permissions explicitly stated in the decision. |
+| `MORE_EVIDENCE_REQUIRED` | Missing or insufficient-quality evidence that the user can supplement. | Submit supplement for the specific request; cannot alter account yet. |
+| `MANUAL_REVIEW` | Conflict, exception, or risk requiring evaluation by an authorized person. | Track and supplement case within permitted bounds. |
+| `TEMPORARY_FAILURE` | Unable to conclude due to technical incident. | Retry or switch to another valid path; no privilege escalation. |
+| `DENIED` | Current case fails policy and cannot proceed with this step. | Receive appropriate guidance and right to request review per process. |
 
-Hết hạn, hủy yêu cầu hoặc hoàn tất thay đổi là các trạng thái vòng đời khác, không nhất thiết là kết luận về danh tính.
+Expiration, request cancellation, or completion of changes are distinct lifecycle states, not necessarily conclusions about identity.
 
-`DENIED` nên có phạm vi rõ: từ chối yêu cầu hoặc đường đang xét. Không mặc định biến một lần từ chối thành cấm vĩnh viễn mọi phương án khôi phục của chủ tài khoản.
+`DENIED` should be clearly scoped: denying the request or path under review. Do not turn a single denial into a permanent ban on all recovery options for the account owner by default.
 
-Các mã lý do nội bộ có thể chi tiết hơn thông báo cho người dùng. Ví dụ, hệ thống cần phân biệt “không đủ liên kết tài khoản” và “nguồn xác minh chưa phản hồi”, nhưng không cần công khai mọi thuộc tính đã đúng hay sai.
+Internal reason codes can be more detailed than user-facing messages. For instance, the system must distinguish “insufficient account linkage” from “verification source unresponsive”, without exposing which specific attributes matched or mismatched.
 
-## 7. Không thay điều kiện bắt buộc bằng tổng điểm
+## 7. Do not replace mandatory conditions with a total score
 
-Các dịch vụ kiểm tra có thể trả về:
+Verification services may return:
 
-- Độ tin cậy của dữ liệu OCR.
-- Điểm tương đồng của phép so sánh khuôn mặt.
-- Điểm chất lượng ảnh.
-- Kết quả phát hiện trình diễn hoặc giả mạo.
-- Điểm rủi ro tổng hợp.
+- OCR data confidence.
+- Facial similarity score.
+- Image quality score.
+- Presentation or spoofing detection result.
+- Composite risk score.
 
-Những giá trị này đo các khía cạnh khác nhau. Điểm OCR cao không bù cho việc tài liệu không hợp lệ. Điểm so sánh khuôn mặt cao không bù cho việc danh tính không gắn với tài khoản.
+These values measure different aspects. A high OCR score does not compensate for an invalid document. A high facial similarity score does not compensate for the identity not being bound to the account.
 
-Đặc biệt, giá trị `0.97` do mô hình trả về không mặc định có nghĩa “97% khả năng đây là chủ tài khoản”. Cách diễn giải phụ thuộc định nghĩa của điểm, dữ liệu hiệu chuẩn và ngữ cảnh áp dụng.
+In particular, a `0.97` value returned by a model does not by default mean “97% probability this is the account owner”. Interpretation depends on score definition, calibration data, and application context.
 
-Một biểu thức quyết định minh họa:
+An illustrative decision expression:
 
 ```text
-được_mở_bước_khôi_phục =
-    đường_chứng_minh_được_phép
-    AND yêu_cầu_còn_hiệu_lực
-    AND nguồn_kết_quả_hợp_lệ
-    AND tất_cả_kiểm_tra_bắt_buộc_đạt
-    AND danh_tính_liên_kết_đúng_tài_khoản
-    AND rủi_ro_chưa_giải_quyết_không_chặn_quyết_định
-    AND đánh_giá_bổ_sung_đã_hoàn_tất_nếu_bắt_buộc
+can_unlock_recovery_step =
+    proofing_path_permitted
+    AND request_still_valid
+    AND result_source_valid
+    AND all_mandatory_checks_passed
+    AND identity_linked_to_right_account
+    AND unresolved_risk_does_not_block_decision
+    AND additional_review_completed_if_required
 ```
 
-Ngưỡng cho từng thành phần phải dựa trên đặc tính của giải pháp và nhóm người dùng thực tế. Không đưa ra một ngưỡng điểm khuôn mặt chung rồi áp dụng cho mọi nhà cung cấp.
+Thresholds for each component must be based on the solution's characteristics and actual user population. Do not establish a single face-score threshold and apply it across all providers.
 
-Nếu quy trình sử dụng phát hiện người thật hoặc chống trình diễn, cần hiểu phạm vi của phép kiểm tra đó. Kết quả đạt ở một lớp không bảo đảm toàn bộ kênh thu nhận, tài liệu và liên kết tài khoản đều an toàn.
+If the process uses liveness or anti-spoofing detection, the scope of that check must be understood. Passing at one layer does not guarantee the entire capture channel, document, and account linkage are secure.
 
-## 8. Luồng ra quyết định tham khảo
+## 8. Reference decision flow
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu khôi phục tài khoản"] --> B{"Có đường xác thực hoặc khôi phục khác đủ điều kiện?"}
-    B -->|Có| C["Dùng đường phù hợp theo chính sách"]
-    B -->|Không| D{"Có nền tảng danh tính và đường chứng minh được phép?"}
-    D -->|Không| E["Đánh giá đường khác hoặc từ chối khôi phục tự động"]
-    D -->|Có| F["Chọn hồ sơ kiểm tra và thông báo việc thu thập dữ liệu"]
-    F --> G["Thu thập và xác minh bằng chứng"]
-    G --> H{"Có đủ kết quả hợp lệ?"}
-    H -->|Lỗi kỹ thuật| I["TEMPORARY_FAILURE"]
-    H -->|Thiếu hoặc chưa rõ| J["MORE_EVIDENCE_REQUIRED"]
-    H -->|Có| K["Kiểm tra liên kết tài khoản và điều kiện rủi ro"]
-    K --> L{"Cần đánh giá bổ sung?"}
-    L -->|Có| M["MANUAL_REVIEW"]
-    L -->|Không| N{"Mọi điều kiện bắt buộc đã đạt?"}
+    A["Account recovery request"] --> B{"Other qualifying auth or recovery path available?"}
+    B -->|Yes| C["Use appropriate path per policy"]
+    B -->|No| D{"Identity baseline and permitted proofing path exist?"}
+    D -->|No| E["Evaluate other path or deny automated recovery"]
+    D -->|Yes| F["Select proofing profile and give data-collection notice"]
+    F --> G["Collect and verify evidence"]
+    G --> H{"Sufficient valid results?"}
+    H -->|Technical error| I["TEMPORARY_FAILURE"]
+    H -->|Missing or unclear| J["MORE_EVIDENCE_REQUIRED"]
+    H -->|Yes| K["Check account linkage and risk conditions"]
+    K --> L{"Additional review needed?"}
+    L -->|Yes| M["MANUAL_REVIEW"]
+    L -->|No| N{"All mandatory conditions met?"}
     M --> N
-    N -->|Chưa đạt| O["Bổ sung hoặc DENIED theo chính sách"]
-    N -->|Đạt| P["APPROVED_FOR_RECOVERY_STEP"]
-    P --> Q["Cấp quyền giới hạn cho đúng hành động"]
+    N -->|Not met| O["Supplement or DENIED per policy"]
+    N -->|Met| P["APPROVED_FOR_RECOVERY_STEP"]
+    P --> Q["Grant scoped permission for exact action"]
 ```
 
-Sơ đồ không có cạnh “đã đợi đủ lâu thì tự duyệt”. Nếu quy trình có thời gian chờ, đó là một điều kiện bổ sung bên cạnh bằng chứng, không thay thế bằng chứng.
+The diagram has no edge for “waited long enough, so auto-approve”. If a process has a waiting period, it is an additional condition alongside evidence, not a substitute for evidence.
 
-Tương tự, việc có người xem hồ sơ không tự khiến yêu cầu đạt. Phải ghi nhận kết quả đánh giá và căn cứ đáp ứng chính sách.
+Similarly, having a human view the case does not automatically make the request pass. The review result and policy basis must be recorded.
 
-## 9. Tiếp nhận kết quả từ nhà cung cấp
+## 9. Receiving results from providers
 
-Trong triển khai thực tế, hệ thống khôi phục có thể nhận kết quả qua webhook hoặc API từ một dịch vụ chuyên xử lý chứng minh danh tính.
+In real-world deployments, the recovery system may receive results via webhooks or APIs from a dedicated identity proofing service.
 
-Cần bảo vệ cả tính toàn vẹn của kết quả và cách liên kết nó với yêu cầu.
+Both result integrity and how it binds to the request must be protected.
 
-### 9.1. Ràng buộc từ lúc tạo phiên kiểm tra
+### 9.1. Bind from the moment the verification session is created
 
-Backend tạo phiên kiểm tra cho đúng yêu cầu khôi phục và lưu liên kết tới tài khoản đích.
+The backend creates the verification session for the specific recovery request and stores the binding to the target account.
 
-Không để người dùng tự gửi một mã phiên của người khác rồi yêu cầu dùng kết quả đó cho tài khoản hiện tại.
+Do not let a user submit someone else's session ID and request applying that result to the current account.
 
-Liên kết phải do server quản lý, chẳng hạn:
+Binding must be server-managed, for example:
 
 ```text
 recoveryRequestId
-    -> proofingSessionId nội bộ
+    -> internal proofingSessionId
     -> providerSessionReference
-    -> tài khoản và hành động đã cố định
+    -> fixed account and action
 ```
 
-Một kết quả chứng minh có thể có phạm vi sử dụng khác nếu kiến trúc đã định nghĩa rõ cơ chế đó. Không tự tái sử dụng giữa các tài khoản chỉ vì trùng email hoặc trùng họ tên.
+A proofing result may have a different usage scope if the architecture clearly defines that mechanism. Do not reuse results across accounts solely because of matching emails or names.
 
-### 9.2. Xác thực nguồn và trạng thái kết quả
+### 9.2. Authenticate result source and status
 
-Tùy giao thức, có thể cần kiểm tra chữ ký, thông tin xác thực dịch vụ, thời điểm sự kiện và trạng thái qua API được xác thực.
+Depending on the protocol, checking signatures, service credentials, event timestamps, and status via an authenticated API may be required.
 
-Ảnh chụp màn hình “đã xác minh” hoặc một trường JSON do trình duyệt gửi không đủ làm nguồn kết quả đáng tin cậy.
+A screenshot saying “verified” or a JSON field sent by the browser is insufficient as a trusted result source.
 
-Chữ ký hợp lệ chỉ chứng minh nguồn phát hành và tính toàn vẹn theo giao thức. Nó không chứng minh nhà cung cấp đã kiểm tra đúng hồ sơ mà dịch vụ của mình yêu cầu.
+A valid signature only proves the issuing source and protocol-level integrity. It does not prove the provider verified the exact profile your service required.
 
-### 9.3. Xử lý kết quả thiếu, lặp và đến muộn
+### 9.3. Handling missing, duplicate, and late results
 
-- Kết quả thiếu kiểm tra bắt buộc không được tự coi là đạt.
-- Một event được gửi lại cần được xử lý lặp an toàn.
-- Kết quả của phiên cũ không được ghi đè yêu cầu mới.
-- Webhook đến sau khi yêu cầu hết hạn hoặc bị hủy không được tự mở lại quyền.
-- Kết quả cập nhật cần có quy tắc về phiên bản và thứ tự xử lý.
-- Chính sách nội bộ phải đánh giá dữ liệu đầu vào, thay vì sao chép nguyên trạng nhãn `approved` của nhà cung cấp.
+- Results missing mandatory checks must not be treated as passing.
+- Re-delivered events must be handled idempotently.
+- Results from an old session must not overwrite a new request.
+- Webhooks arriving after a request expires or is canceled must not re-open permissions.
+- Result updates need versioning and ordering rules.
+- Internal policy must evaluate the input data rather than copying the provider's `approved` label verbatim.
 
-Không ghi toàn bộ payload chứa tài liệu hoặc dữ liệu sinh trắc học vào log chỉ để tiện tìm lỗi.
+Do not log entire payloads containing documents or biometric data solely for debugging convenience.
 
-## 10. Mô hình quyết định có thể truy vết
+## 10. Traceable decision model
 
-Ví dụ sau mô tả một quyết định đã đủ điều kiện mở bước thay TOTP:
+The following example describes a decision eligible to unlock a TOTP replacement step:
 
 ```json
 {
@@ -271,23 +271,23 @@ Ví dụ sau mô tả một quyết định đã đủ điều kiện mở bư�
 }
 ```
 
-Các định danh, thời điểm và thời hạn mười lăm phút chỉ là ví dụ. Tên hồ sơ không khẳng định một mức IAL.
+The identifiers, timestamps, and fifteen-minute validity are examples only. Profile names do not assert an IAL level.
 
-Mô hình này có các mục đích:
+This model serves to:
 
-- Liên kết quyết định với đúng yêu cầu và nền tảng danh tính.
-- Cho biết hồ sơ kiểm tra cùng chính sách được áp dụng.
-- Ghi các kết quả bắt buộc ở mức có thể đánh giá lại.
-- Giới hạn thao tác được mở sau khi chấp nhận.
-- Phát hiện cấu hình bảo mật đã thay đổi từ lúc ra quyết định.
+- Bind the decision to the right request and identity baseline.
+- Show the applied proofing profile and policy.
+- Record mandatory results at an auditable level.
+- Restrict the actions unlocked upon acceptance.
+- Detect security configuration changes since the decision was made.
 
-`decisionId` là tham chiếu tới quyết định, không tự là bearer token cho phép đổi tài khoản. Nếu cần grant thực thi, grant phải có liên kết ngữ cảnh, thời hạn và cơ chế ngăn dùng lại riêng.
+`decisionId` is a reference to the decision, not a bearer token permitting account changes. If an execution grant is needed, it must have its own context binding, expiration, and replay-prevention mechanism.
 
-Không đặt số giấy tờ, ảnh khuôn mặt hoặc bản sao tài liệu trong bản ghi quyết định thông thường chỉ vì chúng đã xuất hiện trong quy trình.
+Do not put document numbers, facial photos, or document copies in routine decision records simply because they appeared during the workflow.
 
-## 11. Ví dụ logic đánh giá tại backend
+## 11. Example backend evaluation logic
 
-Mã giả dưới đây thể hiện thứ tự xử lý, không phải bộ quy tắc hoàn chỉnh cho một mức bảo đảm cụ thể.
+The pseudocode below illustrates processing order, not a complete rule set for a specific assurance level.
 
 ```text
 decideProofingForRecovery(requestId, proofingSessionRef):
@@ -334,130 +334,130 @@ decideProofingForRecovery(requestId, proofingSessionRef):
     )
 ```
 
-Một số điểm cần hiểu:
+Key points to understand:
 
-- Lỗi xác thực nguồn hoặc sai liên kết phiên phải bị chặn; không chấp nhận dữ liệu đó như kết quả kiểm tra.
-- `MANUAL_REVIEW` chưa phải phê duyệt. Cần quy trình đánh giá và quyết định tiếp theo riêng.
-- Cả trạng thái thuận lợi lẫn bất lợi của nhà cung cấp đều cần diễn giải theo ý nghĩa kiểm tra và chính sách.
-- Khi không có baseline phù hợp, người đánh giá không được tự tạo liên kết danh tính chỉ bằng nhận xét chủ quan.
-- Trước khi cấp hoặc sử dụng quyền thực thi, phải kiểm tra lại trạng thái yêu cầu, thời hạn và các thay đổi liên quan.
+- Source authentication errors or session binding mismatches must be blocked; never accept that data as a check result.
+- `MANUAL_REVIEW` is not an approval. A separate review workflow and subsequent decision are needed.
+- Both favorable and adverse provider statuses must be interpreted according to check meaning and policy.
+- When no suitable baseline exists, reviewers must not fabricate an identity link based on subjective judgment.
+- Before granting or using execution permission, re-check request state, expiration, and related changes.
 
-Việc lưu quyết định, cấp grant và thực thi thay đổi cần kiểm soát đồng thời để hai request không cùng sử dụng một quyền dùng một lần. Nếu trạng thái tài khoản thay đổi trong lúc đánh giá, hệ thống phải xử lý thay đổi đó trước khi cho tiếp tục.
+Persisting the decision, issuing the grant, and executing the change require concurrency control so two requests cannot simultaneously consume a single-use permission. If account state changes during evaluation, the system must address that change before proceeding.
 
-## 12. Ba tình huống minh họa
+## 12. Three illustrative scenarios
 
-### 12.1. Tài khoản có nền tảng danh tính, người dùng mất các phương tiện xác thực
+### 12.1. Account has an identity baseline, user loses authenticators
 
-Một dịch vụ lưu hồ sơ cá nhân đã chứng minh danh tính khi tạo tài khoản và lưu tham chiếu danh tính đáng tin cậy theo chính sách.
+A service storing personal records proofed identity at account creation and saved a trusted identity reference per policy.
 
-Người dùng mất thiết bị chứa passkey, không còn recovery code và không có phương tiện khác đáp ứng yêu cầu. Đường chứng minh lại được chính sách cho phép.
+The user loses the device holding their passkey, has no recovery codes left, and has no other qualifying factor. A reproofing path is permitted by policy.
 
-Quyết định có thể được chấp nhận khi:
+The decision can be approved when:
 
-1. Bằng chứng mới đáp ứng hồ sơ kiểm tra đã chọn.
-2. Người tham gia được kiểm tra theo phương pháp phù hợp.
-3. Danh tính tương ứng với nền tảng đã gắn với tài khoản.
-4. Các điều kiện rủi ro và đánh giá bổ sung đã được giải quyết.
-5. Quyền sau cùng chỉ cho phép thiết lập phương tiện thay thế của yêu cầu đó.
+1. New evidence meets the chosen proofing profile.
+2. The participant is verified using an appropriate method.
+3. The identity corresponds to the baseline attached to the account.
+4. Risk conditions and additional reviews are resolved.
+5. The final permission only allows enrolling a replacement factor for that request.
 
-Sau khi thiết lập, hệ thống vẫn cần xử lý session và yêu cầu đăng nhập mới theo chính sách. Chứng minh danh tính không tự hoàn thành mọi bước của khôi phục.
+After enrollment, the system must still handle sessions and require fresh authentication per policy. Identity proofing does not complete all recovery steps by itself.
 
-### 12.2. Tài khoản bí danh, người yêu cầu nộp giấy tờ thật
+### 12.2. Pseudonymous account, requester submits genuine document
 
-Tài khoản được tạo bằng email, không có chứng minh danh tính ban đầu. Người yêu cầu nộp tài liệu hợp lệ và vượt qua bước kiểm tra người tham gia.
+An account was created with an email and has no initial identity proofing. A requester submits a valid document and passes presenter verification.
 
-Kết quả này có thể xác nhận thông tin về người đang tham gia, nhưng chưa đủ liên kết họ với tài khoản bí danh.
+This result may confirm information about the participant, yet is insufficient to link them to the pseudonymous account.
 
-Quyết định phù hợp là không tự duyệt việc lấy tài khoản bằng đường chứng minh lại. Hệ thống phải xét bằng chứng khôi phục đã thiết lập hoặc đường khác thực sự có căn cứ.
+The appropriate decision is not to auto-approve taking over the account via reproofing. The system must evaluate established recovery evidence or another path with genuine basis.
 
-Tạo một hồ sơ danh tính mới rồi gắn ngay vào tài khoản cũ sẽ che giấu khoảng trống quyền sở hữu, thay vì giải quyết nó.
+Creating a new identity profile and immediately attaching it to the old account hides the ownership gap instead of solving it.
 
-### 12.3. Chủ tài khoản đổi tên hoặc có tài liệu mới
+### 12.3. Account owner changes name or gets new document
 
-Thông tin mới khác hồ sơ ban đầu không tự chứng minh có gian lận. Nguyên nhân có thể là thay đổi hợp lệ, lỗi nhập liệu trước đây hoặc khác cách biểu diễn.
+New information differing from the initial record does not automatically prove fraud. Causes can include legitimate changes, prior data-entry errors, or formatting differences.
 
-Tuy nhiên, không được tự coi mọi tên gần giống là cùng một người.
+However, do not treat all similar-sounding names as the same person.
 
-Đường đánh giá cần xác định bằng chứng chuyển tiếp hoặc nguồn đối chiếu nào được chấp nhận, ai có thẩm quyền đánh giá và kết quả phải được lưu ra sao. Có thể cần hồ sơ bổ sung hoặc phương pháp khác đã được phê duyệt.
+The review path must define which transition evidence or matching sources are accepted, who has review authority, and how results must be stored. Additional records or another approved method may be required.
 
-Trường hợp danh tính thật của người yêu cầu được xác nhận là người khác với danh tính đã gắn cho tài khoản phải được xử lý theo chính sách, dù tài liệu của họ hoàn toàn hợp lệ.
+Cases where the requester's real identity is confirmed to be someone different from the identity bound to the account must be handled per policy, even if their document is completely valid.
 
-## 13. Đánh giá thủ công, quyền riêng tư và quyền yêu cầu xem xét
+## 13. Manual review, privacy, and redress rights
 
-### 13.1. Đánh giá thủ công cần có phạm vi
+### 13.1. Manual review needs clear scope
 
-Người hỗ trợ tiếp nhận hồ sơ, người đánh giá danh tính và người cho phép thay đổi tài khoản có thể là các vai trò khác nhau.
+Intake support staff, identity reviewers, and approvers for account changes may be distinct roles.
 
-Nhân viên cần thấy:
+Staff need to see:
 
-- Hồ sơ kiểm tra đang áp dụng.
-- Các phép kiểm tra đã hoàn tất và chưa hoàn tất.
-- Mâu thuẫn cần giải quyết.
-- Loại bằng chứng có thể chấp nhận thêm.
-- Phạm vi quyết định mà họ được phép đưa ra.
+- The applied proofing profile.
+- Completed and incomplete checks.
+- Conflicts requiring resolution.
+- Types of supplementary evidence acceptable.
+- The scope of decisions they are authorized to make.
 
-Không thay một kết quả bất lợi thành đạt chỉ bằng ghi chú “đã nói chuyện với khách hàng”. Nếu cần ngoại lệ, phải có quy trình, căn cứ và thẩm quyền được xác định.
+Do not flip an adverse result to passing solely with a note saying “spoke with customer”. If an exception is needed, a defined process, basis, and authority must exist.
 
-### 13.2. Giới hạn dữ liệu ở mức cần thiết
+### 13.2. Limit data to what is necessary
 
-Quyết định thu thập dữ liệu cần đi cùng quyết định lưu, truy cập và xóa dữ liệu.
+Decisions to collect data must accompany decisions to retain, access, and delete data.
 
-Ví dụ trong một kiến trúc:
+In an example architecture:
 
-- Bản ghi quyết định chỉ giữ tham chiếu cùng kết quả cần thiết.
-- Tài liệu gốc, nếu cần lưu, nằm trong kho được bảo vệ và có quyền truy cập riêng.
-- Công cụ hỗ trợ không hiển thị toàn bộ dữ liệu theo mặc định.
-- Log vận hành loại bỏ ảnh, số giấy tờ và thông tin sinh trắc học.
-- Thời hạn lưu được xác định theo mục đích và chính sách áp dụng, không tự đặt một thời hạn vô hạn để “có thể cần sau này”.
-- Hợp đồng và tích hợp với nhà cung cấp làm rõ phạm vi xử lý cùng trách nhiệm về dữ liệu.
+- Decision records store only references and essential outcomes.
+- Original documents, if stored, reside in protected storage with separate access permissions.
+- Support tools do not display all data by default.
+- Operational logs strip photos, document numbers, and biometric info.
+- Retention periods are set by purpose and applicable policy, never set indefinitely “just in case”.
+- Contracts and provider integrations clarify processing scope and data responsibilities.
 
-Không mặc định lưu ảnh khuôn mặt để chuẩn bị cho mọi lần khôi phục tương lai nếu hệ thống chưa có căn cứ và chính sách phù hợp.
+Do not retain facial photos by default to prepare for all future recoveries if the system lacks appropriate basis and policy.
 
-### 13.3. Có đường sửa sai và phương án tiếp cận
+### 13.3. Redress and accessibility paths
 
-Người dùng có thể gặp lỗi nhận dạng tài liệu, chất lượng camera thấp, khó khăn khi thực hiện thao tác hoặc dữ liệu cũ không còn chính xác.
+Users may encounter document recognition errors, poor camera quality, difficulty performing actions, or outdated historical data.
 
-NIST nhấn mạnh tối thiểu hóa dữ liệu và cơ chế giải quyết khó khăn, chậm trễ hoặc thất bại trong chứng minh danh tính. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html#redress-requirements)
+NIST emphasizes data minimization and mechanisms to address difficulties, delays, or failures in identity proofing. [NIST SP 800-63A-4](https://pages.nist.gov/800-63-4/sp800-63a.html#redress-requirements)
 
-Đường hỗ trợ cần dễ tìm, có trạng thái xử lý rõ và không yêu cầu lặp vô hạn cùng một phép kiểm tra đang thất bại.
+Support paths should be easy to find, have clear processing statuses, and avoid requiring infinite retries of the same failing check.
 
-Phương án thay thế vẫn phải đáp ứng chính sách. Mục tiêu là giải quyết rào cản bằng cách hợp lệ, không tự xóa các điều kiện bảo vệ.
+Alternative methods must still satisfy policy. The goal is resolving barriers through valid means, not removing protective conditions.
 
-## 14. Chống lạm dụng và kiểm soát quyền sau quyết định
+## 14. Anti-abuse and post-decision authorization controls
 
-Các điểm cần kiểm soát trong luồng khôi phục:
+Control points in the recovery flow:
 
-- Giới hạn số lần tạo phiên, nộp bằng chứng và thử lại theo các cấp phù hợp.
-- Không để đổi nhà cung cấp hoặc tạo request mới xóa toàn bộ lịch sử thử.
-- Không trả chi tiết thuộc tính đối chiếu cho người chưa được xác minh để họ dò dữ liệu đúng.
-- Bảo vệ việc nộp hồ sơ và API quyết định theo cơ chế toàn vẹn yêu cầu phù hợp.
-- Không khóa hoặc xóa authenticator của chủ tài khoản chỉ vì có yêu cầu chứng minh chưa được xác minh.
-- Ghi nhận quyết định cùng căn cứ, nhưng không dùng log làm nơi lưu bí mật hoặc hồ sơ danh tính đầy đủ.
+- Limit session creation, evidence submission, and retry counts at appropriate scopes.
+- Prevent switching providers or creating new requests from wiping attempt history.
+- Do not return matching attribute details to unverified callers so they can probe valid data.
+- Protect case submission and decision APIs with appropriate request-integrity mechanisms.
+- Do not lock or remove the account owner's authenticators merely because an unverified proofing request exists.
+- Record decisions with rationale, without using logs to store secrets or full identity profiles.
 
-OWASP khuyến nghị thông báo nhất quán ở điểm vào khôi phục và kiểm soát việc thay đổi tài khoản trước khi có căn cứ hợp lệ. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP recommends consistent messaging at recovery entry points and controlling account modifications before valid basis exists. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Khi chấp nhận kết quả, quyền được cấp cần giới hạn theo tài khoản, hành động, ngữ cảnh và thời hạn. Trước khi thực thi, backend phải xác nhận quyền chưa dùng, chưa hết hạn và vẫn còn phù hợp với trạng thái hiện hành.
+When approving a result, granted permissions must be scoped to account, action, context, and time limit. Before execution, the backend must confirm the grant is unused, unexpired, and still compatible with current state.
 
-Đối với khôi phục sau nghi ngờ chiếm đoạt, phải xét cả session còn sống, refresh token, authenticator bị lộ và những yêu cầu khôi phục khác có thể mở lại quyền trái phép. Không chỉ lưu mật khẩu mới rồi coi quy trình đã xong.
+For recovery following suspected compromise, consider active sessions, refresh tokens, exposed authenticators, and other recovery requests that could re-open unauthorized access. Do not just save a new password and consider the process done.
 
-Việc đăng ký phương tiện mới chứng minh người yêu cầu điều khiển phương tiện đó. Nó không được sử dụng ngược lại như bằng chứng duy nhất cho việc cho phép lấy tài khoản.
+Enrolling a new factor proves the requester controls that factor. It must not be used in reverse as sole evidence justifying account takeover.
 
-## 15. Đo chất lượng quyết định
+## 15. Measuring decision quality
 
-Cần phân biệt chỉ số của một thành phần, chẳng hạn phép so sánh sinh trắc học, với chất lượng của toàn bộ quyết định khôi phục.
+Distinguish metrics of a single component, such as biometric comparison, from the quality of the overall recovery decision.
 
-| Chỉ số | Cách sử dụng |
+| Metric | How to use |
 | --- | --- |
-| Tỷ lệ chấp nhận sai ở cấp quy trình | Số yêu cầu được xác định là không có quyền nhưng bị duyệt chia cho số yêu cầu không có quyền trong tập đánh giá có nhãn tin cậy. |
-| Tỷ lệ từ chối sai | Số chủ tài khoản hợp lệ bị từ chối sai chia cho số yêu cầu hợp lệ trong tập đánh giá tương ứng. |
-| Tỷ lệ cần bổ sung hoặc đánh giá thủ công | Phát hiện điểm thiếu dữ liệu, hồ sơ kiểm tra khó thực hiện hoặc quyết định chưa rõ. |
-| Tỷ lệ lỗi kỹ thuật | Tách vấn đề hệ thống khỏi kết quả không đạt về bằng chứng. |
-| Thời gian có quyết định | Theo dõi độ trễ tự động, thời gian chờ và thời gian xử lý thủ công. |
-| Tỷ lệ quyết định bị sửa sau khi xem xét | Đánh giá khả năng sửa sai và những quy tắc đang gây kết luận chưa phù hợp. |
-| Sự cố sau khi được duyệt | Kết hợp điều tra để nhận ra quyết định sai hoặc lỗ hổng ở bước cấp quyền và session. |
+| Process-level false acceptance rate | Number of requests confirmed unauthorized yet approved divided by unauthorized requests in a trusted labeled evaluation set. |
+| False rejection rate | Number of legitimate account owners wrongly rejected divided by legitimate requests in the corresponding evaluation set. |
+| Supplement or manual review rate | Identify missing data points, hard-to-complete proofing profiles, or ambiguous decisions. |
+| Technical error rate | Separate system issues from substantive evidence failures. |
+| Time to decision | Track automated latency, wait times, and manual handling times. |
+| Decision reversal rate after review | Evaluate redress effectiveness and rules causing inappropriate conclusions. |
+| Post-approval incidents | Combine with investigations to spot bad decisions or gaps in authorization and session steps. |
 
-Các chỉ số cần mẫu số rõ, cửa sổ thời gian và nguồn nhãn phù hợp. Không coi mọi trường hợp chưa bị khiếu nại là đã được duyệt đúng.
+Metrics require clear denominators, time windows, and appropriate label sources. Do not assume every uncomplained case was rightly approved.
 
-Khi thay đổi nhà cung cấp, mô hình hoặc hồ sơ kiểm tra, cần đánh giá lại hiệu quả trong nhóm người dùng được phục vụ. Không chỉ tối ưu tỷ lệ hoàn thành hoặc giảm chi phí đánh giá thủ công.
+When changing providers, models, or proofing profiles, re-evaluate effectiveness across the served user population. Do not optimize solely for completion rate or lowering manual review costs.
 
-Một hồ sơ quyết định đầy đủ cần trả lời được: **vì sao áp dụng chứng minh danh tính, điều gì đã được kiểm tra, danh tính liên kết với tài khoản ra sao, ai hoặc chính sách nào chấp nhận kết quả, và kết quả cho phép đúng thao tác nào**. Các mô hình dữ liệu, sơ đồ và mã giả trong bài là ví dụ thiết kế; chúng không tự chứng nhận mức IAL, AAL hoặc sự tuân thủ toàn bộ một tiêu chuẩn.
+A complete decision record must answer: **why identity proofing was applied, what was checked, how the identity linked to the account, who or what policy accepted the result, and which exact action the result allows**. The data models, diagrams, and pseudocode in this lesson are design examples; they do not certify an IAL, AAL, or full compliance with any standard.

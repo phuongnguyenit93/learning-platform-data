@@ -1,544 +1,544 @@
-# Đồng bộ lại HOTP, thay đổi thiết bị và xử lý lộ bí mật OTP
+# HOTP Resynchronization, Device Replacement, and Handling OTP Secret Exposure
 
-Một người dùng bấm tạo mã trên token phần cứng nhiều lần nhưng không đăng nhập. Lần sau, dịch vụ báo mã HOTP không đúng dù token vẫn hoạt động. Một người khác chuyển ứng dụng xác thực sang điện thoại mới nhưng hai thiết bị lại cho mã khác nhau. Nghiêm trọng hơn, mã QR đăng ký OTP bị đưa vào ảnh chụp màn hình và chia sẻ nhầm: từ đó người không có thiết bị cũng có thể tạo mã.
+A user presses the code-generation button on a hardware token many times without logging in. Next time, the service reports the HOTP code is wrong even though the token still works. Another person moves their authenticator app to a new phone, yet the two devices display different codes. More seriously, an OTP enrollment QR code ends up in a shared screenshot: now someone without the device can generate codes too.
 
-Ba tình huống này nhìn giống nhau ở giao diện — “OTP không hoạt động” — nhưng cần **ba cách xử lý khác nhau**:
+These three situations look alike in the UI—“OTP not working”—yet require **three very different responses**:
 
-- **Lệch bộ đếm HOTP:** xác minh lại quyền sử dụng rồi đồng bộ bộ đếm trong phạm vi an toàn.
-- **Thay thiết bị:** ưu tiên đăng ký một trình xác thực mới với bí mật mới và thu hồi trình xác thực cũ; không xem việc sao chép bí mật là một lần chuyển giao an toàn mặc định.
-- **Lộ bí mật tạo OTP:** coi trình xác thực đó đã bị xâm phạm, **thu hồi bí mật cũ và cấp bí mật mới**; chỉ đồng bộ bộ đếm không giải quyết được sự cố.
+- **HOTP counter drift:** re-verify usage authority and resynchronize the counter within a safe range.
+- **Device replacement:** prefer enrolling a new authenticator with a new secret and revoking the old authenticator; do not treat copying secrets as a safe default handover.
+- **OTP secret exposure:** treat that authenticator as compromised, **revoke the old secret, and issue a new secret**; merely resyncing counters does not resolve the incident.
 
-Bài thuộc chương **Mã dùng một lần** của mô-đun `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, nhằm hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan. Phạm vi là an toàn thông tin nói chung, **không phụ thuộc ngôn ngữ lập trình, nền tảng hay nhà cung cấp**.
+This lesson belongs to the **One-Time Passwords** chapter of module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to understand the nature of multi-factor authentication and related factors. The scope is general information security, **independent of any programming language, platform, or vendor**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao HOTP dùng bộ đếm, cách bộ đếm phía người dùng và phía dịch vụ bị lệch.
-2. Mô tả cửa sổ tìm kiếm (*look-ahead window*) và quy trình đồng bộ lại bằng hai HOTP liên tiếp.
-3. Xác định các kiểm soát không thể thiếu: giới hạn thử, chống dùng lại mã, cập nhật bộ đếm nguyên tử và xác minh quyền thực hiện đồng bộ.
-4. Phân biệt chuyển ứng dụng, sao chép bí mật, đăng ký lại với bí mật mới và khôi phục khi mất thiết bị.
-5. Xử lý đúng sự cố lộ **một mã OTP** so với lộ **bí mật gốc tạo OTP**.
-6. Lập checklist vận hành, tình huống ứng cứu và tiêu chí xác minh sau thay đổi.
+1. Explain why HOTP uses a counter and how user-side and service-side counters fall out of sync.
+2. Describe the *look-ahead window* and the resynchronization procedure using two consecutive HOTPs.
+3. Identify indispensable controls: attempt limits, reuse prevention, atomic counter updates, and authorization checks before resync.
+4. Distinguish app transfer, secret copying, re-enrollment with a new secret, and lost-device recovery.
+5. Properly handle exposure of **one OTP code** versus exposure of the **root OTP secret**.
+6. Build operational checklists, incident response scenarios, and post-change verification criteria.
 
-## 1. HOTP hoạt động như thế nào?
+## 1. How Does HOTP Work?
 
-**HOTP — HMAC-based One-Time Password** là cơ chế sinh mã dùng một lần dựa trên một **bí mật chung `K`** và **bộ đếm sự kiện `C`**. Trình xác thực của người dùng và hệ thống xác minh phải có cùng bí mật, đồng thời duy trì trạng thái bộ đếm phù hợp.
+**HOTP — HMAC-based One-Time Password** is a one-time code mechanism relying on a **shared secret `K`** and an **event counter `C`**. The user's authenticator and verification system must hold the same secret while maintaining aligned counter states.
 
-Theo RFC 4226, cách biểu diễn rút gọn là:
+Per RFC 4226, the condensed representation is:
 
 \[
 \operatorname{HOTP}(K,C)=\operatorname{Truncate}(\operatorname{HMAC\!-\!SHA1}(K,C))\bmod 10^d
 \]
 
-Trong đó:
+Where:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `K` | Bí mật được cấp khi đăng ký trình xác thực; **không phải mã sáu chữ số** |
-| `C` | Bộ đếm tăng theo sự kiện sinh mã hoặc tiêu thụ mã, tùy phía xử lý |
-| `d` | Số chữ số của OTP, thường là 6 hoặc 8 theo cấu hình tương thích |
-| HMAC và Truncate | Phép tính mật mã và bước rút gọn theo đặc tả HOTP |
+| `K` | Secret provisioned at authenticator enrollment; **not a six-digit code** |
+| `C` | Counter advancing on code generation or consumption, depending on side |
+| `d` | Number of OTP digits, commonly 6 or 8 per compatible config |
+| HMAC and Truncate | Cryptographic computation and truncation per HOTP specification |
 
-HOTP **không dựa vào đồng hồ**. Mỗi lần token tăng `C`, mã mới được tính từ cùng `K` với giá trị bộ đếm mới. Máy chủ không cần nhận `K` trong mỗi lần đăng nhập: nó đã có bản ghi bí mật an toàn tương ứng với trình xác thực.
+HOTP **does not rely on a clock**. Whenever the token advances `C`, a new code is computed from the same `K` and new counter value. The server does not need to receive `K` on every login: it holds a secure secret record mapped to that authenticator.
 
 ```mermaid
 flowchart LR
-    subgraph A["Trình xác thực người dùng"]
-      K1["Bí mật K"] --> F1["HOTP(K, C_client)"]
-      C1["Bộ đếm C_client"] --> F1
-      F1 --> CODE["Mã OTP"]
+    subgraph A["User Authenticator"]
+      K1["Secret K"] --> F1["HOTP(K, C_client)"]
+      C1["Counter C_client"] --> F1
+      F1 --> CODE["OTP Code"]
     end
-    CODE --> V["Dịch vụ xác minh"]
-    subgraph B["Phía dịch vụ"]
-      K2["Bí mật K tương ứng"] --> F2["Tính các HOTP trong cửa sổ cho phép"]
-      C2["Bộ đếm C_server"] --> F2
+    CODE --> V["Verification Service"]
+    subgraph B["Service Side"]
+      K2["Matching Secret K"] --> F2["Compute HOTPs in allowed window"]
+      C2["Counter C_server"] --> F2
       F2 --> V
     end
-    V --> RESULT{"Hợp lệ, chưa dùng, chưa vượt giới hạn?"}
-    RESULT -->|Có| NEXT["Tiêu thụ mã và cập nhật C_server"]
-    RESULT -->|Không| NO["Từ chối và áp dụng giới hạn thử"]
+    V --> RESULT{"Valid, unused, within attempt limit?"}
+    RESULT -->|Yes| NEXT["Consume code and update C_server"]
+    RESULT -->|No| NO["Reject and enforce attempt limits"]
 ```
 
-**HOTP được sử dụng đúng một lần không có nghĩa bí mật `K` cũng chỉ dùng một lần.** `K` có thể tạo một chuỗi rất dài mã khác nhau. Nếu `K` bị lộ, người khác có thể tạo mã trong tương lai cho đến khi trình xác thực bị thu hồi, bất kể một mã trước đó đã hết hiệu lực.
+**An HOTP code being single-use does not mean secret `K` is single-use.** `K` can generate a very long stream of distinct codes. If `K` leaks, someone else can generate future codes until the authenticator is revoked, regardless of whether an earlier code expired.
 
-### Phân biệt phía người dùng và phía dịch vụ
+### Separating User Side and Service Side
 
-Gọi:
+Let:
 
-- `C_client`: giá trị mà token sẽ sử dụng để tạo mã tiếp theo.
-- `C_server`: giá trị bộ đếm thấp nhất mà dịch vụ còn cho phép kiểm tra cho token này.
+- `C_client`: the value the token will use to generate its next code.
+- `C_server`: the lowest counter value the service still permits checking for this token.
 
-Đây là quy ước dùng trong bài để dễ giải thích; **thiết bị và máy chủ cụ thể có thể định nghĩa thời điểm tăng bộ đếm khác nhau**. Điều bất biến cần giữ là dịch vụ không được chấp nhận lại một mã/sự kiện đã tiêu thụ.
+This is a convention used in this lesson for clarity; **specific devices and servers may define slightly different counter-increment timing**. The invariant to preserve is that the service must never re-accept an already-consumed code/event.
 
-## 2. Vì sao bộ đếm HOTP bị lệch?
+## 2. Why Do HOTP Counters Drift Apart?
 
-HOTP tăng theo sự kiện, nên không giống TOTP: thiết bị có thể đi trước máy chủ dù cả hai đều giữ đúng bí mật `K`.
+HOTP advances on events, unlike TOTP: the device can move ahead of the server even while both hold the exact same secret `K`.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Tình huống | Hậu quả |
+| Situation | Consequence |
 | --- | --- |
-| Người dùng bấm nút sinh mã nhiều lần nhưng không gửi mã nào | `C_client` tiến lên, `C_server` đứng yên |
-| Người dùng sinh mã rồi đóng trang trước khi xác minh | Bộ đếm hai phía có thể lệch |
-| Mã hết thời gian chờ của phiên đăng nhập hoặc đường truyền lỗi | Client có thể đã tăng bộ đếm nhưng server chưa tiêu thụ mã |
-| Khôi phục bản sao lưu trạng thái token cũ | Thiết bị có thể lùi về một bộ đếm đã sử dụng |
-| Hai ứng dụng sao chép cùng bí mật HOTP và tạo mã độc lập | Mỗi bản sao tăng bộ đếm riêng, dễ lệch và khó phân biệt chủ thể |
-| Nhiều máy chủ xác minh ghi bộ đếm vào trạng thái không nhất quán | Mã cũ có thể bị chấp nhận lại hoặc mã mới bị từ chối |
+| User clicks generate multiple times without submitting any code | `C_client` advances while `C_server` stays put |
+| User generates code then closes page before verifying | Both counters diverge |
+| Login session times out or network fails | Client may have advanced counter while server never consumed code |
+| Restoring an old token state backup | Device may roll back to an already-used counter |
+| Two apps copy the same HOTP secret and generate codes independently | Each copy increments separately, drifting and blurring attribution |
+| Multiple verification servers persist counters inconsistently | Old codes may be re-accepted or new codes rejected |
 
-**Không phải mọi mã HOTP bị từ chối đều do lệch bộ đếm.** Cũng có thể sai tài khoản, sai bí mật, tài khoản bị khóa, dùng nhầm mã TOTP, mã đã tiêu thụ hoặc hệ thống xác minh gặp sự cố.
+**Not every rejected HOTP code is counter drift.** It could also be wrong account, wrong secret, locked account, mistaking TOTP for HOTP, already-consumed code, or a verification service outage.
 
-### Ví dụ lệch nhỏ
+### Small Drift Example
 
-Giả sử dịch vụ kỳ vọng giá trị `C_server = 120`. Người dùng đã tạo năm mã mà không gửi, nên lần tạo tiếp theo sử dụng `C_client = 125`.
+Suppose the service expects `C_server = 120`. The user generated five codes without submitting, so the next generation uses `C_client = 125`.
 
 ```text
-Dịch vụ đang chờ: 120
-Token sắp tạo:    125
-Khoảng cách:      5 sự kiện
+Service expecting: 120
+Token about to make: 125
+Gap:               5 events
 ```
 
-Nếu dịch vụ chỉ so sánh với bộ đếm 120, mã 125 sẽ bị từ chối. Một **cửa sổ nhìn trước** cho phép kiểm tra một số bộ đếm kế tiếp có thể giải quyết tình huống hợp lệ này.
+If the service checks only counter 120, code 125 is rejected. A **look-ahead window** checking several upcoming counters resolves this legitimate case.
 
-## 3. Cửa sổ tìm kiếm (*look-ahead window*)
+## 3. Look-Ahead Window
 
-Thay vì chỉ tính `HOTP(K, C_server)`, dịch vụ có thể kiểm tra một khoảng hữu hạn các giá trị bộ đếm kế tiếp. Ví dụ cửa sổ gồm 10 giá trị:
+Instead of computing only `HOTP(K, C_server)`, the service can check a finite range of consecutive next counters. For example, a 10-value window:
 
 ```text
 C_server = 120
-Các giá trị được xét: 120, 121, 122, ..., 129
-Mã được nhận:       HOTP(K, 125)
-Nếu hợp lệ:         C_server mới = 126
+Evaluated values: 120, 121, 122, ..., 129
+Received code:    HOTP(K, 125)
+If valid:         new C_server = 126
 ```
 
-Khi xác nhận mã ở giá trị 125, dịch vụ phải coi **mọi giá trị đến 125 đã bị vượt qua**, không tiếp tục chấp nhận mã cũ ở 120–125. Điều này duy trì tính dùng một lần.
+Upon accepting code 125, the service must treat **all values up through 125 as bypassed**, never continuing to accept old codes in 120–125. This preserves single-use.
 
-| Quyết định | Hành vi phù hợp |
+| Decision | Appropriate Behavior |
 | --- | --- |
-| Mã trùng một giá trị chưa tiêu thụ trong cửa sổ | Chấp nhận nếu toàn bộ kiểm soát khác đạt; cập nhật bộ đếm vượt giá trị vừa dùng |
-| Mã thuộc giá trị đã tiêu thụ | Từ chối, không cho replay |
-| Mã không trùng giá trị nào trong cửa sổ | Từ chối hoặc chuyển sang quy trình đồng bộ lại được bảo vệ |
-| Lặp lại nhiều mã sai | Thực thi giới hạn thử và phát hiện lạm dụng |
-| Hai yêu cầu cùng dùng một mã | Chỉ tối đa một yêu cầu được tiêu thụ mã thành công theo trạng thái chung |
+| Code matches an unconsumed value in window | Accept if all other checks pass; advance counter past matched value |
+| Code belongs to an already-consumed value | Reject; block replay |
+| Code matches nothing in window | Reject or route to a protected resynchronization workflow |
+| Repeated wrong codes | Enforce attempt limits and detect abuse |
+| Two requests submit same code | At most one request successfully consumes code against shared state |
 
-### Cửa sổ càng lớn có luôn tốt hơn không?
+### Is a Wider Window Always Better?
 
-Không. Một cửa sổ lớn giúp chịu được độ lệch lớn hơn nhưng cũng tăng số giá trị được thử tại mỗi yêu cầu. Với mã ngắn, nhiều khả năng ứng viên được xét hơn có thể tăng cơ hội trùng ngẫu nhiên trong một lần đoán. Vì thế cần **giới hạn cửa sổ và giới hạn số lần thử**, thay vì mở rộng không giới hạn.
+No. A larger window tolerates greater drift yet increases how many values are checked per request. For short codes, checking more candidates raises the odds of an accidental hit during a guess. Thus, **bound both window size and attempt counts**, rather than expanding indefinitely.
 
-Một ước lượng đơn giản với mã gồm `d` chữ số và cửa sổ có `s` giá trị, khi đầu vào đoán ngẫu nhiên và bỏ qua chi tiết trùng mã, có xác suất trúng một trong các mã đang xét vào khoảng:
+A simple estimate for a `d`-digit code and a window of `s` values, assuming random guesses and ignoring collision details, puts the hit probability per guess around:
 
 \[
-P_{\text{một lần đoán}}\lesssim \frac{s}{10^d}
+P_{\text{single guess}}\lesssim \frac{s}{10^d}
 \]
 
-Đây là **ước lượng để hiểu đánh đổi**, không phải xác suất tấn công thành công toàn hệ thống: giới hạn thử, khóa tài khoản, đặc điểm giao thức, khả năng thu thập thông tin và phòng vệ khác đều ảnh hưởng.
+This is an **estimate to understand trade-offs**, not overall system attack success probability: attempt limits, lockouts, protocol traits, information leakage, and other defenses all matter.
 
-**Không chọn cửa sổ chỉ bằng cảm tính.** Phải xét đặc tả, hành vi thiết bị, số lần thử bị giới hạn, độ dài mã và mức rủi ro của tài khoản.
+**Never pick a window size by guesswork.** Consider the specification, device behavior, attempt caps, code length, and account risk level.
 
-## 4. Đồng bộ lại HOTP khi độ lệch vượt cửa sổ thường lệ
+## 4. Resynchronizing HOTP When Drift Exceeds the Normal Window
 
-Nếu token đã tiến rất xa, mã mới có thể nằm **ngoài cửa sổ xác minh đăng nhập**. Mở rộng cửa sổ của mọi lần đăng nhập để tìm thật xa không phải giải pháp tốt, vì nó tăng bề mặt đoán mã.
+If a token advances very far, new codes can fall **outside the login verification window**. Expanding every login's window to search huge ranges is a poor solution because it widens the guessing surface.
 
-Thay vào đó, RFC 4226 mô tả hướng đồng bộ lại bằng **hai mã HOTP liên tiếp**. Mục đích là có thêm bằng chứng rằng trình xác thực đang theo cùng chuỗi bộ đếm, đồng thời dùng phạm vi tìm kiếm lớn hơn một cách có kiểm soát.
+Instead, RFC 4226 describes resynchronizing via **two consecutive HOTP codes**. The goal is gaining stronger proof that the authenticator is following the counter sequence while searching a larger range under strict controls.
 
-### Quy trình ở mức nguyên tắc
+### Principle-Level Workflow
 
-1. Người dùng vào **luồng đồng bộ lại chính thức** của dịch vụ, không phải một biểu mẫu bên thứ ba.
-2. Dịch vụ xác minh người yêu cầu có quyền thực hiện thao tác nhạy cảm này; tùy mức rủi ro có thể cần một yếu tố độc lập, phiên xác thực mới hoặc quy trình phục hồi.
-3. Trình xác thực tạo **hai mã liên tiếp** bằng cùng bí mật `K`, ở hai bộ đếm liền nhau `C` và `C+1`.
-4. Dịch vụ kiểm tra hai mã theo thứ tự trong **một phạm vi tìm kiếm đồng bộ hữu hạn, đã cấu hình và có giới hạn thử**.
-5. Nếu cả hai khớp một cặp bộ đếm liên tiếp, bí mật/trình xác thực chưa bị thu hồi và điều kiện rủi ro đạt, dịch vụ **cập nhật bộ đếm kế tiếp thành `C+2`**.
-6. Dịch vụ ghi lại sự kiện đồng bộ, cho người dùng tiếp tục đăng nhập theo chính sách và cảnh báo nếu hoạt động bất thường.
+1. User enters the service's **official resynchronization flow**, not a third-party form.
+2. Service verifies the requester is authorized for this sensitive action; depending on risk, this may require an independent factor, fresh session, or recovery flow.
+3. Authenticator generates **two consecutive codes** using the same secret `K` at adjacent counters `C` and `C+1`.
+4. Service searches for two codes matching in sequence within a **bounded, configured, rate-limited resync range**.
+5. If both match a consecutive pair, the secret/authenticator is unrevoked, and risk checks pass, the service **updates the next counter to `C+2`**.
+6. Service logs the resync event, lets the user proceed per policy, and alerts on unusual activity.
 
 ```mermaid
 flowchart TD
-    A["HOTP không khớp cửa sổ thường lệ"] --> B["Mở luồng resync đã được bảo vệ"]
-    B --> C{"Xác minh quyền và giới hạn thử đạt?"}
-    C -->|Không| X["Từ chối / recovery có kiểm soát"]
-    C -->|Có| D["Nhận hai mã HOTP liên tiếp"]
-    D --> E{"Có cặp C, C+1 khớp trong phạm vi cho phép?"}
-    E -->|Không| F["Không thay bộ đếm; xử lý lỗi/giới hạn thử"]
-    E -->|Có| G["Cập nhật bộ đếm nguyên tử đến C+2"]
-    G --> H["Audit, hoàn tất resync"]
+    A["HOTP misses normal window"] --> B["Open protected resync flow"]
+    B --> C{"Authorization & attempt limit OK?"}
+    C -->|No| X["Reject / controlled recovery"]
+    C -->|Yes| D["Receive two consecutive HOTPs"]
+    D --> E{"Pair C, C+1 matches in allowed range?"}
+    E -->|No| F["Keep counter unchanged; handle error/limits"]
+    E -->|Yes| G["Atomically update counter to C+2"]
+    G --> H["Audit, complete resync"]
 ```
 
-**Điều kiện then chốt:** hai mã phải là **hai mã kế tiếp từ cùng một trình xác thực**, không phải một mã cũ được lưu trên ảnh và một mã khác từ thiết bị chưa rõ nguồn. Không dùng hai mã này để “chứng minh” người đang thực hiện là chủ tài khoản nếu chưa có cơ chế kiểm soát việc khởi tạo resync.
+**Crucial condition:** the two codes must be **two consecutive codes from the same authenticator**, not an old photographed code paired with a code from an unknown device. Never use two codes alone to “prove” account ownership without controls governing who can initiate resync.
 
-### Ví dụ số cụ thể
+### Concrete Numeric Example
 
-Giả sử:
+Suppose:
 
 ```text
-C_server ban đầu:        200
-Cửa sổ đăng nhập:        200..209
-Token đã tiến đến:       230
-Hai mã resync được tạo:  HOTP(K,230) và HOTP(K,231)
-Sau resync hợp lệ:       C_server = 232
+Initial C_server:       200
+Login window:           200..209
+Token reached:          230
+Two resync codes made:  HOTP(K,230) and HOTP(K,231)
+After valid resync:     C_server = 232
 ```
 
-Dịch vụ **không tiếp tục chấp nhận** các mã thuộc bộ đếm 230 hoặc 231; hai mã ấy đã được sử dụng trong quy trình đồng bộ. Ví dụ không công bố giá trị OTP thật hay bí mật `K`.
+The service **no longer accepts** codes for counters 230 or 231; both were consumed during resync. Never expose real OTP values or secret `K` in examples.
 
-### Vì sao phải giới hạn luồng resync?
+### Why Must the Resync Flow Be Restricted?
 
-Tìm xa hơn là một đặc quyền xác minh bổ sung. Nếu bất kỳ ai cũng có thể gửi vô hạn cặp mã và được tra một phạm vi rất lớn, cơ chế đồng bộ có thể trở thành đường **dò đoán OTP**. Vì vậy cần:
+Searching further ahead is an elevated verification privilege. If anyone could submit unlimited code pairs against a huge range, resync becomes an **OTP brute-force vector**. Thus, require:
 
-- Giới hạn số yêu cầu resync theo tài khoản, trình xác thực và các tín hiệu rủi ro thích hợp.
-- Giới hạn kích thước phạm vi tìm kiếm; không tự tăng vô hạn sau khi thất bại.
-- Dùng một luồng có kiểm soát quyền và thông báo lỗi không tiết lộ quá nhiều về bộ đếm.
-- Không chấp nhận lại mã đã tiêu thụ.
-- Ghi dấu sự kiện an toàn, phát hiện tần suất bất thường và có kênh hỗ trợ chính thức.
-- Nếu không thể khớp an toàn, **đăng ký lại trình xác thực** thay vì giảm kiểm soát để “tìm cho bằng được”.
+- Limiting resync attempts per account, authenticator, and suitable risk signals.
+- Capping search range size; never auto-expanding indefinitely after failures.
+- Access-controlled flow with error messages revealing minimal counter details.
+- Never re-accepting consumed codes.
+- Secure event logging, anomaly detection, and official support channels.
+- If a safe match fails, **re-enroll the authenticator** instead of relaxing checks just to “find it eventually”.
 
-## 5. Chống replay và cập nhật bộ đếm nguyên tử
+## 5. Replay Prevention and Atomic Counter Updates
 
-Một lỗi thiết kế dễ bị bỏ qua: dịch vụ có nhiều bản sao máy chủ hoặc xử lý nhiều yêu cầu song song. Hai yêu cầu có thể cùng đọc `C_server = 120`, cùng xác minh thành công một mã ở 125 và cùng ghi `126`. Nếu không kiểm soát cạnh tranh, **cùng mã có thể được chấp nhận nhiều lần**.
+An easily overlooked design flaw: a service runs multiple server replicas or handles concurrent requests. Two requests can both read `C_server = 120`, both match 125, and both write `126`. Without concurrency control, **the same code can be accepted multiple times**.
 
-Hệ thống cần một phép **xác minh và tiêu thụ mã như một thao tác nhất quán**. Có thể thực hiện bằng giao dịch, khóa hoặc cập nhật có điều kiện trên một trạng thái phiên bản, tùy kiến trúc. Ví dụ quy tắc logic:
+The system needs to **verify and consume the code as one consistent operation**. This can use transactions, locks, or conditional updates on a versioned state depending on architecture. Logical rule:
 
 ```text
-Trạng thái trước: C_server = S
+Prior state: C_server = S
 
-1. Kiểm tra mã trong phạm vi cho phép bắt đầu từ S.
-2. Tìm được mã tại bộ đếm M, với M >= S.
-3. Chỉ xác nhận thành công nếu có thể ghi đồng thời:
+1. Check code within allowed range starting at S.
+2. Find match at counter M, where M >= S.
+3. Confirm success ONLY IF able to concurrently write:
       C_server = M + 1
-   và bảo đảm trạng thái chưa bị một yêu cầu khác tiêu thụ.
-4. Nếu cập nhật xung đột: đánh giá lại bằng trạng thái mới;
-   không tự động trả về thành công cho cả hai yêu cầu.
+   while ensuring state was not consumed by another request.
+4. On update conflict: re-evaluate against new state;
+   never return success to both requests.
 ```
 
-Mô tả này là **quy tắc bất biến bảo mật**, không phải đoạn mã mẫu cho một ngôn ngữ hay cơ sở dữ liệu cụ thể.
+This description is a **security invariant**, not sample code for a specific language or database.
 
-Các điểm cần giữ:
+Points to maintain:
 
-- Mọi phiên xác minh cùng một trình xác thực phải dùng **trạng thái bộ đếm có tính nhất quán cần thiết**.
-- Khi một mã được chấp nhận, những bộ đếm cũ hơn không được phép quay lại có hiệu lực.
-- Resync cũng phải tuân thủ cơ chế cập nhật nguyên tử, không được mở đường ghi bộ đếm lùi.
-- Thông báo từ trình xác thực hoặc ứng dụng không được có quyền tự sửa `C_server` tùy ý.
+- Every verification session for a given authenticator must use **appropriately consistent counter state**.
+- Once a code is accepted, older counters must never regain validity.
+- Resync must likewise use atomic updates and never permit backward counter writes.
+- Messages from the authenticator or app must never unilaterally overwrite `C_server`.
 
-**Không thể coi “mã HOTP chỉ dùng một lần” là thuộc tính tự nhiên của chuỗi sáu chữ số.** Tính dùng một lần được tạo bởi quy tắc xử lý và trạng thái phía dịch vụ.
+**“HOTP codes are single-use” cannot be assumed as an automatic property of six digits.** Single-use is enforced by service-side logic and state.
 
-## 6. HOTP khác TOTP: đừng sửa nhầm loại đồng bộ
+## 6. HOTP vs. TOTP: Do Not Apply the Wrong Sync Fix
 
-TOTP cũng dựa trên HMAC và một bí mật chung, nhưng thay bộ đếm sự kiện bằng **giá trị thời gian rời rạc** được tính từ đồng hồ. Vì thế lỗi thường có nguyên nhân và cách xử lý khác.
+TOTP also relies on HMAC and a shared secret, yet replaces the event counter with a **discrete time value** derived from a clock. Therefore, failures have different causes and remedies.
 
-| Nội dung | HOTP | TOTP |
+| Aspect | HOTP | TOTP |
 | --- | --- | --- |
-| Yếu tố thay đổi mã | Bộ đếm tăng theo sự kiện | Bước thời gian |
-| Lỗi thường gặp | Thiết bị tạo mã nhiều lần, bộ đếm vượt máy chủ | Đồng hồ lệch, bước thời gian sai, mã vừa hết hạn |
-| Kiểm tra linh hoạt | Cửa sổ bộ đếm nhìn trước | Cửa sổ thời gian hữu hạn quanh thời điểm hiện tại |
-| Đồng bộ lại | Có thể xác minh hai HOTP liên tiếp theo quy trình có kiểm soát | Kiểm tra thời gian và độ lệch; không dùng kỹ thuật tăng bộ đếm như HOTP |
-| Rủi ro khi secret `K` lộ | Kẻ khác tính được mã tương lai theo bộ đếm | Kẻ khác tính được mã theo thời gian |
-| Biện pháp khi `K` lộ | Thu hồi và cấp `K` mới | Thu hồi và cấp `K` mới |
+| Code-changing factor | Event-incremented counter | Time step |
+| Common error | Device generates many codes, counter leads server | Clock skew, wrong time step, just-expired code |
+| Flexible check | Look-ahead counter window | Finite time window around current time |
+| Resync | Controlled two-consecutive-HOTP verification | Check clock and offset; do not increment counters like HOTP |
+| Risk if `K` leaks | Others compute future codes by counter | Others compute codes by time |
+| Action on `K` leak | Revoke and issue new `K` | Revoke and issue new `K` |
 
-**Không dùng hướng dẫn “chỉnh đồng hồ điện thoại” cho một token HOTP thuần túy.** Ngược lại, cũng không yêu cầu người dùng tạo hai mã liên tiếp như một thao tác đồng bộ bộ đếm nếu hệ thống thực chất dùng TOTP.
+**Never instruct “adjust your phone's clock” for a pure HOTP token.** Conversely, do not ask users for two consecutive codes to resync counters if the system actually uses TOTP.
 
-Một ứng dụng có thể hỗ trợ cả hai thuật toán. Tên ứng dụng hoặc hình thức mã sáu chữ số **không đủ** để kết luận loại OTP; phải kiểm tra cấu hình/trình xác thực đã đăng ký.
+One app can support both algorithms. App name or six-digit formatting **is insufficient** to identify OTP type; verify the registered authenticator configuration.
 
-## 7. Thay thiết bị: chuyển bí mật hay đăng ký mới?
+## 7. Device Replacement: Migrate Secret or Enroll Anew?
 
-Với HOTP, mỗi trình xác thực được nhận diện bằng bí mật `K` và trạng thái bộ đếm tương ứng. Đổi điện thoại không chỉ là đổi giao diện hiển thị mã: câu hỏi then chốt là **thiết bị mới dùng bản sao `K` cũ hay được cấp một `K_new` khác?**
+With HOTP, each authenticator is identified by secret `K` and its counter state. Switching phones is not just changing display UI: the core question is **does the new device copy old `K` or receive a distinct `K_new`?**
 
-### Hai mô hình
+### Two Models
 
-| Cách thực hiện | Hành vi | Đánh giá |
+| Approach | Behavior | Assessment |
 | --- | --- | --- |
-| **Sao chép/nhập bí mật `K` cũ** vào thiết bị mới | Cả thiết bị cũ và mới có thể tạo mã từ cùng chuỗi HOTP | Dễ gây lệch bộ đếm và mở rộng số nơi có bí mật; không tự vô hiệu thiết bị cũ |
-| **Đăng ký trình xác thực mới với `K_new`** | Dịch vụ tạo bản ghi mới và thu hồi bản ghi cũ theo chính sách | **Ưu tiên** khi hệ thống hỗ trợ; dễ xác định và thu hồi đúng thiết bị |
+| **Copy/import old `K`** onto new device | Both old and new devices generate codes from the same HOTP sequence | Prone to counter drift and widens secret copies; does not disable old device |
+| **Enroll new authenticator with `K_new`** | Service creates new record and revokes old record per policy | **Preferred** when supported; easy to attribute and revoke specific devices |
 
-Sao chép seed có thể là tính năng chính thức của một số phần mềm, nhưng nó **không nên được xem là bằng chứng đã chuyển quyền sở hữu an toàn**. Đặc biệt với HOTP, nếu hai bản sao không chia sẻ cùng trạng thái bộ đếm, chúng có thể sinh mã không đồng bộ và làm người dùng nhầm rằng một thiết bị “hỏng”.
+Seed copying may be an official feature in some apps, yet it **should not be treated as proof of secure ownership transfer**. Especially for HOTP, if two copies do not share counter state, they drift apart and make users think one device is “broken”.
 
-### Quy trình thay thiết bị có kiểm soát
+### Controlled Device Replacement Workflow
 
-1. **Khởi tạo từ tài khoản đang tin cậy:** yêu cầu người dùng xác thực lại bằng phương thức phù hợp, không chỉ dựa vào một phiên rất cũ.
-2. **Đăng ký thiết bị mới:** tạo bí mật mới có độ ngẫu nhiên và bảo vệ phù hợp, ràng buộc với tài khoản và một định danh trình xác thực riêng.
-3. **Cấp bí mật qua kênh được bảo vệ:** tránh để mã QR/chuỗi seed xuất hiện trong ảnh, URL công khai, nhật ký hoặc ticket hỗ trợ.
-4. **Xác minh thiết bị mới:** yêu cầu mã kiểm tra từ thiết bị mới và xác minh khả năng hoạt động theo cơ chế đã cấu hình.
-5. **Thu hồi thiết bị cũ:** vô hiệu bí mật/bản ghi cũ và cập nhật các quyền hoặc phiên liên quan theo chính sách.
-6. **Thông báo và ghi nhận:** ghi thời gian, tài khoản, loại thay đổi và trạng thái, nhưng **không lưu raw seed hoặc mã OTP**.
-7. **Xác nhận phương thức dự phòng:** để người dùng không bị khóa khỏi tài khoản nếu thiết bị mới gặp lỗi.
+1. **Initiate from trusted account:** require appropriate user reauthentication, not just an ancient session.
+2. **Enroll new device:** generate a fresh secret with adequate randomness and protection, bound to the account and a unique authenticator ID.
+3. **Deliver secret via protected channel:** keep QR/seed strings out of photos, public URLs, logs, or support tickets.
+4. **Verify new device:** require a test code from the new device and confirm operation per configured mechanism.
+5. **Revoke old device:** disable old secret/record and update related privileges or sessions per policy.
+6. **Notify and audit:** record timestamp, account, change type, and status—**never store raw seeds or OTPs**.
+7. **Confirm backup options:** ensure the user is not locked out if the new device malfunctions.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu đổi thiết bị"] --> B["Xác thực lại và đánh giá rủi ro"]
-    B --> C{"Đủ quyền thay đổi yếu tố?"}
-    C -->|Không| X["Từ chối hoặc recovery có kiểm soát"]
-    C -->|Có| D["Tạo K_new và bản ghi trình xác thực mới"]
-    D --> E["Chuyển seed qua kênh an toàn"]
-    E --> F{"Xác minh thiết bị mới bằng OTP?"}
-    F -->|Không| G["Không kích hoạt hoặc hủy bản ghi chờ"]
-    F -->|Có| H["Kích hoạt bản mới, thu hồi bản cũ"]
-    H --> I["Thông báo, audit và kiểm tra khả năng đăng nhập"]
+    A["Device change request"] --> B["Reauthenticate & assess risk"]
+    B --> C{"Authorized to alter factors?"}
+    C -->|No| X["Reject or controlled recovery"]
+    C -->|Yes| D["Generate K_new & new authenticator record"]
+    D --> E["Transmit seed via secure channel"]
+    E --> F{"Verify new device with OTP?"}
+    F -->|No| G["Do not activate / cancel pending"]
+    F -->|Yes| H["Activate new record, revoke old record"]
+    H --> I["Notify, audit, and confirm login capability"]
 ```
 
-Trong một khoảng chuyển đổi ngắn, hệ thống có thể cần quy tắc để tránh khóa người dùng. **Không kéo dài thời gian cả hai bí mật cùng có hiệu lực một cách tùy tiện**. Với tài khoản nhạy cảm hoặc dấu hiệu thiết bị cũ bị chiếm, ưu tiên thu hồi sớm và dùng kênh xác thực dự phòng đã chuẩn bị.
+During a brief transition, systems may set rules to avoid user lockouts. **Never prolong dual validity arbitrarily.** For sensitive accounts or suspected old-device compromise, prioritize immediate revocation and rely on pre-established backup factors.
 
-### Nếu không còn thiết bị cũ
+### When the Old Device Is Gone
 
-Trường hợp mất, hỏng hoặc bị đánh cắp thiết bị **không nên xử lý bằng việc yêu cầu người dùng gửi seed qua email để hỗ trợ**. Quy trình recovery cần:
+Lost, broken, or stolen devices **must never be handled by asking users to email their seed to support**. Recovery requires:
 
-- Bằng chứng sở hữu tài khoản phù hợp mức rủi ro.
-- Phương thức dự phòng đã đăng ký (ví dụ khóa bảo mật, passkey hoặc recovery codes được bảo vệ) khi có.
-- Kiểm soát helpdesk, quyền phê duyệt và cảnh báo thay đổi đối với tài khoản quan trọng.
-- Thu hồi bí mật/bản ghi trên thiết bị thất lạc khi không còn tin cậy.
-- Kiểm tra các phiên đã tồn tại và hoạt động bất thường, không chỉ việc đăng ký OTP.
+- Account ownership proof commensurate with risk.
+- Registered backup methods (e.g., security keys, passkeys, or protected recovery codes) when available.
+- Helpdesk controls, approval rights, and change alerts for high-value accounts.
+- Revoking secrets/records on the missing device when no longer trusted.
+- Inspecting existing sessions and unusual activity, not just OTP enrollment.
 
-Một quy trình recovery quá yếu có thể cho phép kẻ tấn công **bỏ qua yếu tố OTP mạnh** ngay cả khi thuật toán HOTP/TOTP không có lỗi.
+An overly weak recovery workflow lets attackers **bypass strong HOTP/TOTP factors** even when the cryptography itself is flawless.
 
-## 8. Mã QR và chuỗi cấp phát OTP có nhạy cảm không?
+## 8. Are OTP QR Codes and Provisioning Strings Sensitive?
 
-**Có.** Khi đăng ký OTP, dịch vụ thường hiển thị một mã QR hoặc chuỗi nhập tay chứa thông tin để trình xác thực lấy được `K`. Với nhiều hệ thống, URI cấp phát có dạng khái niệm:
+**Yes.** During OTP enrollment, services typically show a QR code or manual key string containing data for the authenticator to obtain `K`. In many systems, the provisioning URI follows this conceptual format:
 
 ```text
 otpauth://hotp/<issuer>:<account>?secret=<BASE32_SECRET>&issuer=<issuer>&counter=<C_INITIAL>
 ```
 
-Đây là **mẫu ký hiệu**, không phải seed thật; dấu ngoặc nhọn chỉ chỗ thông tin được điền. Cần dùng đúng quy ước encode và dữ liệu đăng ký của sản phẩm khi triển khai thực tế.
+This is a **symbolic template**, not a real seed; angle brackets mark placeholders. Use exact encoding conventions and registered data in real implementations.
 
-Chú ý:
+Note:
 
-- Tham số `secret` chứa **bí mật có thể dùng lâu dài**, không phải mã OTP ngắn hạn.
-- `counter` là trạng thái khởi tạo; **không phải bí mật thay cho `K`**.
-- `issuer`/`account` giúp trình xác thực hiển thị đúng tài khoản; tên hiển thị **không chứng minh** seed đến từ dịch vụ hợp lệ.
-- Ảnh chụp mã QR, bản export hoặc bản sao lưu có thể tạo **bản sao của yếu tố sở hữu**.
+- `secret` holds the **long-term secret**, not a short-lived OTP.
+- `counter` is initial state; **not a secret replacing `K`**.
+- `issuer`/`account` helps apps label accounts; display names **do not prove** a seed came from a legitimate service.
+- QR screenshots, exports, or backups can create **clones of the possession factor**.
 
-Không gửi mã QR hoặc chuỗi seed qua chat, email, tài liệu nội bộ hay ticket khi không có cơ chế bảo vệ được phê duyệt. **Không đọc mã QR thay cho người dùng hoặc nhờ bộ phận hỗ trợ “kiểm tra hộ” bằng cách nhập seed vào ứng dụng khác.**
+Never send QR codes or seed strings over chat, email, internal docs, or tickets without approved protections. **Never scan a QR on a user's behalf or have support “test it” by importing the seed into another app.**
 
-## 9. Lộ một mã OTP khác lộ bí mật tạo mã
+## 9. Single OTP Exposure vs. Generator Secret Exposure
 
-Đây là phân biệt quan trọng nhất trong xử lý sự cố.
+This is the single most critical distinction in incident response.
 
-| Tài sản bị lộ | Khả năng của người có được | Phản ứng chính |
+| Exposed Asset | What the Holder Gains | Primary Response |
 | --- | --- | --- |
-| **Một mã HOTP/TOTP** | Có thể cố dùng mã nếu còn hiệu lực/chưa tiêu thụ; phụ thuộc kiểm soát replay, thời gian/bộ đếm và tấn công chuyển tiếp | Chặn phiên/challenge đáng ngờ, không chấp nhận replay, rà soát hoạt động và phishing |
-| **Bí mật chung `K` / seed** | Có thể tạo nhiều mã mới theo cùng bí mật cho đến khi bị thu hồi | **Thu hồi trình xác thực cũ, cấp bí mật mới**, đánh giá toàn bộ phạm vi ảnh hưởng |
-| **Mã QR đăng ký chứa `K`** | Tương đương khả năng biết seed nếu đọc được QR | Xử lý như lộ `K`, không chỉ xóa ảnh |
-| **Thiết bị giữ seed bị đánh cắp** | Có thể làm lộ hoặc cho phép dùng trình xác thực tùy cơ chế bảo vệ thiết bị | Đánh giá quyền truy cập/khả năng trích xuất; thu hồi khi không thể bảo đảm an toàn |
-| **Bản sao lưu/export của ứng dụng OTP** | Có thể chứa nhiều seed cho nhiều tài khoản | Đánh giá **tất cả** tài khoản/seeds bị ảnh hưởng; xoay theo phạm vi |
-| **Mật khẩu tài khoản** | Có thể vượt qua yếu tố kiến thức, nhưng chưa mặc nhiên có seed OTP | Xử lý mật khẩu và kiểm tra phương thức MFA khác; không nhầm với sự cố seed |
+| **One HOTP/TOTP code** | Might try spending the code while valid/unconsumed; constrained by replay checks, timing/counters, and relay | Block suspicious sessions/challenges, enforce anti-replay, review activity and phishing |
+| **Shared secret `K` / seed** | Can generate endless new codes until revoked | **Revoke old authenticator, issue new secret**, scope full impact |
+| **Enrollment QR holding `K`** | Equivalent to knowing the seed if scanned | Handle as `K` exposure, not just deleting the image |
+| **Device holding seed stolen** | May expose or permit use of authenticator depending on device locks | Assess access/extraction likelihood; revoke if safety cannot be assured |
+| **OTP app backup/export file** | May hold seeds for many accounts | Assess **all** affected accounts/seeds; rotate across scope |
+| **Account password** | Defeats knowledge factor yet does not automatically yield OTP seed | Rotate password and check other MFA paths; do not mistake for seed leak |
 
-**HOTP không tự chống phishing.** Mã ngắn có thể bị người dùng nhập vào một trang giả và bị chuyển tiếp kịp thời. Chống replay giúp ngăn dùng mã đã tiêu thụ, nhưng không chắc chặn được lần sử dụng trái phép **đầu tiên** của mã hợp lệ.
+**HOTP does not inherently resist phishing.** Short codes can be entered into fake sites and relayed immediately. Replay protection stops reuse of consumed codes, yet cannot reliably block the **first** unauthorized use of a valid code.
 
-**Thay bộ đếm không làm `K` thành bí mật lại.** Người đã biết `K` có thể tiếp tục tính các mã mới nếu họ biết hoặc suy đoán được trạng thái bộ đếm. Vì vậy **resync chỉ phù hợp với lệch trạng thái khi bí mật vẫn đáng tin**, còn khi `K` lộ phải thu hồi/cấp mới.
+**Advancing the counter does not make `K` secret again.** Anyone knowing `K` can keep computing new codes if they know or probe the counter range. Thus **resync works only for state drift while the secret remains trustworthy**; once `K` leaks, revoke and reissue.
 
-## 10. Quy trình ứng cứu khi nghi lộ bí mật OTP
+## 10. Incident Response When OTP Secret Exposure Is Suspected
 
-Sự cố có thể xuất phát từ ảnh QR bị chia sẻ, sao lưu không được mã hóa phù hợp, log lưu seed, thiết bị bị mất, quyền của nhân viên vận hành hoặc một dịch vụ bên thứ ba bị xâm phạm.
+Incidents can stem from shared QR screenshots, improperly encrypted backups, seed logging, lost devices, operator privilege abuse, or compromised third-party services.
 
-### A. Xác định phạm vi
+### A. Scope the Incident
 
-1. **Phân loại tài sản:** một mã sử dụng ngắn hạn, seed `K`, QR đăng ký, file export hay cả hệ thống quản lý seeds?
-2. **Xác định tài khoản/trình xác thực:** seed thuộc tài khoản nào, môi trường nào, dịch vụ nào; có thể nhiều seed bị ảnh hưởng hay không.
-3. **Đánh giá khả năng bị sử dụng:** thời điểm lộ, quyền truy cập vào nguồn lộ, hoạt động đăng nhập lạ, thay đổi thiết bị và sự kiện recovery.
-4. **Bảo vệ bằng chứng:** ghi lại nguồn, phạm vi, thời gian, quyền truy cập và người xử lý; không sao chép thêm seed vào báo cáo điều tra.
+1. **Classify the asset:** one short-lived code, secret `K`, enrollment QR, export file, or the entire seed vault?
+2. **Identify accounts/authenticators:** which accounts, environments, and services own the seed; might multiple seeds be impacted?
+3. **Assess likelihood of misuse:** time of leak, who had access, unusual logins, device swaps, and recovery events.
+4. **Preserve evidence:** record source, scope, timeline, access rights, and handlers; never copy seeds into investigation reports.
 
-### B. Chặn nguy cơ và thu hồi
+### B. Contain and Revoke
 
-5. **Thu hồi bí mật/bản ghi trình xác thực bị nghi lộ** theo chính sách khẩn cấp. Nếu nhiều seeds liên quan, xử lý theo phạm vi đã xác định.
-6. **Kiểm tra hoặc thu hồi các phiên đã tồn tại** khi có dấu hiệu chiếm tài khoản. Thu hồi seed không tự hủy mọi cookie hoặc token phiên đã được cấp trước đó.
-7. **Kiểm tra các đường duy trì quyền truy cập:** trình xác thực mới được thêm trái phép, email khôi phục, recovery codes, API keys hoặc thay đổi quyền.
-8. Nếu nguồn lộ đến từ log, backup, ảnh, thiết bị hoặc nhà cung cấp, **ngăn tiếp tục phát tán**; nhưng không dựa vào việc xóa bản sao để kết luận seed cũ an toàn.
+5. **Revoke suspected-compromised secrets/authenticator records** under emergency policy. If multiple seeds are involved, act across the scoped set.
+6. **Inspect or revoke active sessions** if account takeover is indicated. Revoking a seed does not automatically kill previously issued cookies or session tokens.
+7. **Check persistence paths:** unauthorized added authenticators, recovery emails, recovery codes, API keys, or privilege changes.
+8. If leaked via logs, backups, photos, devices, or vendors, **stop ongoing exposure**; never rely on deleting copies to declare an old seed safe.
 
-### C. Phục hồi và đóng sự cố
+### C. Recover and Close
 
-9. **Đăng ký lại với `K_new`** được tạo mới an toàn; không tái dùng bí mật cũ hoặc chỉ đặt bộ đếm về 0.
-10. Yêu cầu xác minh quyền thay yếu tố bằng một phương thức phù hợp; không chuyển seed mới tới kênh chưa được kiểm chứng.
-11. Kiểm tra trình xác thực mới hoạt động, bản ghi cũ bị từ chối, các phiên/thiết bị đáng ngờ đã được xử lý.
-12. Thông báo cho người dùng hoặc bộ phận liên quan theo chính sách; xác định nguyên nhân gốc và điều chỉnh bảo vệ lưu trữ/logging/recovery.
+9. **Re-enroll with a securely generated `K_new`**; never reuse old secrets or merely reset counters to 0.
+10. Require appropriate authorization proof before changing factors; never deliver a new seed to unverified channels.
+11. Confirm the new authenticator works, old records fail, and suspicious sessions/devices are resolved.
+12. Notify users or stakeholders per policy; remediate root causes in storage/logging/recovery.
 
 ```mermaid
 flowchart TD
-    A["Phát hiện OTP/QR/seed có thể bị lộ"] --> B{"Chỉ lộ một mã hay lộ K/seed?"}
-    B -->|Một mã| C["Kiểm tra mã đã dùng, phiên và dấu hiệu phishing"]
-    B -->|K hoặc không thể loại trừ| D["Thu hồi trình xác thực cũ"]
-    D --> E["Đánh giá phiên, tài khoản, backup và nguồn lộ"]
-    E --> F["Xác minh lại quyền sở hữu tài khoản"]
-    F --> G["Tạo K_new và đăng ký trình xác thực mới"]
-    G --> H["Chứng minh bản cũ không còn được chấp nhận"]
-    C --> I["Giám sát, xử lý rủi ro và thông báo phù hợp"]
+    A["Potential OTP/QR/seed leak detected"] --> B{"Single code only or K/seed exposed?"}
+    B -->|Single code| C["Check code usage, sessions & phishing signs"]
+    B -->|K or cannot rule out| D["Revoke old authenticator"]
+    D --> E["Assess sessions, account, backups & leak source"]
+    E --> F["Re-verify account ownership"]
+    F --> G["Generate K_new and enroll new authenticator"]
+    G --> H["Prove old record is rejected"]
+    C --> I["Monitor, mitigate risk & notify appropriately"]
     H --> I
 ```
 
-**Nếu chưa biết seed có bị lộ hay không**, phải đưa ra quyết định theo rủi ro và bằng chứng, không mặc định một ảnh QR được công khai “chắc chưa ai quét”. Với tài khoản quản trị hoặc hệ thống nhạy cảm, thu hồi sớm thường là lựa chọn cần cân nhắc.
+**If unsure whether a seed leaked**, decide based on risk and evidence rather than assuming an exposed QR “probably wasn't scanned”. For admin accounts or sensitive systems, early revocation is typically warranted.
 
-## 11. Bảo vệ bí mật HOTP/TOTP từ lúc đăng ký đến khi thu hồi
+## 11. Protecting HOTP/TOTP Secrets from Enrollment to Revocation
 
-Bí mật OTP là **chìa khóa cho yếu tố xác thực**, không phải dữ liệu cấu hình vô hại.
+OTP secrets are **keys to an authentication factor**, not harmless configuration strings.
 
-| Giai đoạn | Kiểm soát cần có |
+| Stage | Required Controls |
 | --- | --- |
-| **Sinh bí mật** | Dùng nguồn ngẫu nhiên mật mã đủ mạnh, tạo seed riêng cho từng bản ghi trình xác thực; không lấy từ thông tin dễ đoán |
-| **Cấp phát** | Kênh bảo vệ, chỉ người có quyền đăng ký thấy seed/QR; giới hạn thời gian và phạm vi hiển thị |
-| **Lưu tại dịch vụ** | Bảo vệ seed để dịch vụ có thể xác minh HOTP/TOTP: mã hóa/bảo vệ khóa, phân quyền, audit truy cập, cô lập hệ thống phù hợp |
-| **Lưu trên thiết bị** | Ưu tiên vùng lưu trữ/trình xác thực an toàn, khóa thiết bị, kiểm soát sao lưu và quyền của ứng dụng |
-| **Đồng bộ/backup** | Biết seed có được copy hay không, nơi lưu và cơ chế phục hồi; không coi “đồng bộ tiện lợi” là không có đánh đổi |
-| **Khi sử dụng** | Bảo vệ phiên, giới hạn thử, chống replay; không ghi mã/seed vào log |
-| **Khi thay đổi/thu hồi** | Xác thực lại, tạo seed mới, thu hồi seed cũ, thông báo và kiểm tra các phiên liên quan |
+| **Secret generation** | Cryptographically strong randomness, unique seed per authenticator record; never derive from predictable info |
+| **Provisioning** | Protected channel, only authorized registrant views seed/QR; bound display time and scope |
+| **Service storage** | Protect seeds for verification: encrypt/protect keys, least-privilege access, access audits, system isolation |
+| **Device storage** | Prefer secure storage/apps, device lock, control backups and app permissions |
+| **Sync/backup** | Know whether seeds copy, where they live, and recovery controls; never treat “convenient sync” as zero trade-off |
+| **In use** | Protect sessions, attempt limits, anti-replay; never write codes/seeds to logs |
+| **Change/revocation** | Reauthenticate, issue fresh seed, revoke old seed, notify, and check active sessions |
 
-### Vì sao chỉ băm seed như băm mật khẩu có thể không đủ?
+### Why Plain Password-Style Hashing of Seeds Often Fails
 
-Máy chủ HOTP thường cần khả năng **tính HMAC từ chính `K`** cho những giá trị bộ đếm. Một giá trị hash một chiều thông thường của `K` không thay thế được `K` trong công thức HOTP. Vì vậy cần thiết kế **bảo vệ bí mật có thể sử dụng được**, ví dụ mã hóa khi lưu, tách quyền truy cập và bảo vệ khóa mã hóa bằng cơ sở hạ tầng phù hợp.
+An HOTP server typically must **compute HMAC from `K` itself** across candidate counters. A standard one-way hash of `K` cannot substitute for `K` in the HOTP formula. Thus you must design **usable secret protection**, such as encryption at rest, separated access privileges, and infrastructure-guarded encryption keys.
 
-Điều này không có nghĩa mọi nhân viên vận hành phải được đọc seed. Hãy giới hạn quyền và ngăn hiển thị nguyên văn; khi có khả năng, dùng dịch vụ/trình xử lý mật mã tách biệt để thu hẹp phạm vi tiếp xúc.
+That does not mean operations staff should ever read seeds. Restrict permissions and block plaintext display; where possible, isolate cryptographic verification inside a dedicated component to narrow exposure.
 
-### Trình xác thực đồng bộ qua đám mây
+### Cloud-Synced Authenticators
 
-Một số ứng dụng có chức năng sao lưu hoặc đồng bộ các tài khoản OTP. Người dùng có thể chuyển thiết bị dễ hơn, nhưng phải đánh giá:
+Some apps back up or sync OTP entries. Users gain easier device switches, yet you must evaluate:
 
-- Bí mật nào được đồng bộ và được bảo vệ thế nào?
-- Tài khoản đồng bộ có thể khôi phục bằng cơ chế yếu hơn tài khoản đang bảo vệ không?
-- Có thể đăng xuất/thu hồi bản sao cũ không?
-- Với **HOTP**, các bản sao có chia sẻ trạng thái bộ đếm hay mỗi bản tự tăng riêng?
-- Một sự cố tài khoản đồng bộ có ảnh hưởng nhiều seed cùng lúc không?
+- Which secrets sync and how are they encrypted?
+- Can the sync account be recovered more weakly than the accounts it protects?
+- Can old copies be signed out or revoked?
+- For **HOTP**, do copies share counter state or increment independently?
+- Does a single sync-account breach compromise many seeds at once?
 
-Không tự suy rằng dịch vụ sao lưu OTP luôn sao chép `K` ở dạng dễ đọc, cũng không tự suy rằng một nhãn “encrypted backup” làm mọi mô hình tấn công biến mất. Cần đọc chính sách và cấu trúc bảo vệ của sản phẩm cụ thể.
+Neither assume OTP backup services always copy readable `K`, nor assume an “encrypted backup” badge eliminates all threat models. Inspect the specific product's security architecture and policies.
 
-## 12. MFA, tính độc lập yếu tố và lựa chọn thay thế
+## 12. MFA, Factor Independence, and Alternatives
 
-HOTP/TOTP thường đóng vai trò **bằng chứng sở hữu hoặc kiểm soát một trình xác thực đã đăng ký**, kết hợp với mật khẩu thành hai yếu tố theo thiết kế thông thường. Nhưng cần phân biệt:
+HOTP/TOTP usually serves as **proof of possession or control of a registered authenticator**, pairing with a password into two factors in common designs. Distinguish carefully:
 
-- **Có OTP không đồng nghĩa chống phishing.** Mã có thể bị chuyển tiếp trong thời gian còn hợp lệ.
-- **Hai ứng dụng cùng giữ một seed không tạo ra hai yếu tố độc lập.** Chúng là hai bản sao của cùng một bí mật.
-- **Mất seed không thể khôi phục bằng cách biết bộ đếm.** Bộ đếm không phải bí mật gốc.
-- **Thêm thiết bị OTP mới không tự chứng minh chủ tài khoản hợp lệ.** Bảo mật đăng ký và recovery quyết định liệu kẻ tấn công có thể gắn trình xác thực của họ hay không.
+- **Having OTP does not mean phishing-resistant.** Valid codes can be relayed while live.
+- **Two apps holding the same seed do not form two independent factors.** They are two clones of one secret.
+- **Lost seeds cannot be recovered by knowing the counter.** The counter is not the root secret.
+- **Adding a new OTP device does not prove the legitimate owner did it.** Enrollment and recovery security determine whether attackers can bind their own authenticators.
 
-Khi dịch vụ hỗ trợ và mức rủi ro cao, **trình xác thực chống phishing** như khóa bảo mật FIDO2/WebAuthn hoặc passkey có xác minh người dùng phù hợp thường được ưu tiên hơn OTP, đặc biệt cho tài khoản đặc quyền. Tuy nhiên, chúng cũng cần quản lý vòng đời, phiên đăng nhập và khôi phục an toàn.
+Where services support it and risk is high, **phishing-resistant authenticators** like FIDO2/WebAuthn security keys or properly user-verified passkeys are preferred over OTP, especially for privileged accounts. Even they require sound lifecycle, session, and recovery governance.
 
-### Fallback khi không thể đồng bộ lại
+### Fallback When Resync Fails
 
-Không nên hạ chính sách bằng cách:
+Never weaken policy by:
 
-- Cho thử OTP vô hạn.
-- Tắt MFA chỉ vì ứng dụng báo lỗi.
-- Gửi seed qua email/chat để bộ phận hỗ trợ “xác minh hộ”.
-- Cho người dùng tự chọn bộ đếm mới mà không xác minh quyền.
-- Cho khôi phục tài khoản chỉ bằng câu hỏi bảo mật dễ tìm.
+- Allowing unlimited OTP tries.
+- Turning off MFA just because an app errors.
+- Sending seeds over email/chat so support can “verify for you”.
+- Letting users pick arbitrary new counters without proving ownership.
+- Letting accounts recover via easily searchable security questions.
 
-Thay vào đó, dùng **phương thức dự phòng đã đăng ký**, mã khôi phục được bảo vệ hoặc luồng phục hồi có kiểm soát, sau đó phát hành trình xác thực mới với seed mới.
+Instead, rely on **registered backup methods**, protected recovery codes, or controlled recovery flows, then issue a new authenticator with a fresh seed.
 
-## 13. Runbook phân loại sự cố HOTP
+## 13. HOTP Triage Runbook
 
-Khi nhận yêu cầu hỗ trợ “Mã OTP không hoạt động”, người vận hành nên phân loại trước khi can thiệp.
+When receiving an “OTP code isn't working” ticket, triage before taking action.
 
-| Dấu hiệu | Câu hỏi chẩn đoán | Hướng xử lý |
+| Symptom | Diagnostic Question | Handling |
 | --- | --- | --- |
-| Token HOTP từng dùng được, người dùng bấm nhiều lần | `C_client` có thể vượt cửa sổ thường lệ không? | Luồng resync bảo vệ, hai mã liên tiếp, giới hạn thử |
-| Người dùng vừa chuyển ứng dụng sang điện thoại mới | Có sao chép cùng seed? Bộ đếm còn nhất quán không? | Ưu tiên re-enroll seed mới và thu hồi thiết bị cũ |
-| Mã chạy theo thời gian và thay đổi đều đặn | Đây là TOTP thay vì HOTP? Đồng hồ có lệch không? | Kiểm tra đồng bộ thời gian và chính sách TOTP |
-| OTP trước đó vừa được gửi và chấp nhận | Mã có bị tiêu thụ/replay? | Không cho sử dụng lại; xin mã mới khi cần |
-| Có ảnh QR/chuỗi seed trong ticket hoặc log | Bí mật dài hạn có bị tiết lộ không? | Xử lý như lộ seed: thu hồi và cấp mới |
-| Thiết bị bị mất hoặc ứng dụng bị xâm phạm | Có tin cậy vào seed hiện tại nữa không? | Đánh giá rủi ro, thu hồi, recovery và kiểm tra phiên |
-| Nhiều người dùng đồng loạt thất bại | Có lỗi lưu bộ đếm, replication hoặc dịch vụ xác minh? | Xem sự cố hệ thống, không reset hàng loạt seeds tùy tiện |
-| Resync lặp lại nhiều lần thất bại | Có sai tài khoản/seed hoặc tấn công đoán mã? | Dừng mở rộng cửa sổ, chuyển recovery/re-enroll có kiểm soát |
+| Working HOTP token pressed repeatedly | Has `C_client` exceeded normal window? | Protected resync flow, two consecutive codes, attempt limits |
+| User just switched to a new phone | Was the same seed copied? Are counters consistent? | Prefer re-enrolling new seed and revoking old device |
+| Codes rotate steadily by time | Is this TOTP rather than HOTP? Is clock skewed? | Check time sync and TOTP policy |
+| Previous OTP was just submitted and accepted | Was the code consumed / replayed? | Reject reuse; ask for next code if needed |
+| QR image or seed string in ticket or logs | Was the long-term secret exposed? | Treat as seed exposure: revoke and reissue |
+| Device lost or app compromised | Can the current seed still be trusted? | Assess risk, revoke, recover, and check sessions |
+| Many users failing simultaneously | Counter storage, replication, or verifier outage? | Investigate system incident; avoid mass arbitrary seed resets |
+| Repeated resync attempts failing | Wrong account/seed or guessing attack? | Stop widening window; route to controlled recovery/re-enroll |
 
-### Thông tin hỗ trợ được phép thu thập
+### Information Support May Collect
 
-Nên hỏi **loại trình xác thực**, thời điểm sự cố, đã chuyển thiết bị hay chưa, ứng dụng nào được hỗ trợ, tài khoản nào (theo kênh đã xác minh) và thông báo lỗi không chứa bí mật.
+Ask for **authenticator type**, timestamp of failure, whether devices changed, supported app used, account identifier (on a verified channel), and secret-free error messages.
 
-**Không yêu cầu người dùng đọc OTP qua điện thoại, gửi mã QR đăng ký, seed, recovery codes hoặc ảnh sao lưu**. Nếu dịch vụ cần hai mã cho resync, chúng phải được nhập vào **luồng chính thức có kênh bảo vệ**, không gửi qua kênh hỗ trợ chung.
+**Never ask users to read OTPs over the phone or send enrollment QRs, seeds, recovery codes, or backup images.** If two codes are needed for resync, enter them strictly through the **official protected flow**, never via general support chat.
 
-## 14. Các tình huống thực hành
+## 14. Practice Scenarios
 
-### Tình huống 1 — Lệch nhẹ và look-ahead
+### Scenario 1 — Minor Drift and Look-Ahead
 
-Máy chủ đang chờ `C_server=50`, cửa sổ xét `50..57`. Token sinh mã ở `C=55`, chưa có mã nào trong chuỗi này được dùng trước đó.
+Server expects `C_server=50`, window `50..57`. Token generates a code at `C=55`; none of these codes were used before.
 
-**Câu hỏi:** Nếu tất cả kiểm soát khác đạt và mã trùng, bộ đếm phía máy chủ nên trở thành bao nhiêu?
+**Question:** if all other checks pass and the code matches, what should the server's new counter become?
 
-**Đáp án gợi ý:** `56`, để không chấp nhận mã thuộc 50–55 nữa. Việc tiêu thụ phải nhất quán nếu có yêu cầu đồng thời.
+**Suggested answer:** `56`, so codes from 50–55 are no longer accepted. Consumption must be consistent under concurrent requests.
 
-### Tình huống 2 — Lệch quá xa
+### Scenario 2 — Excessive Drift
 
-Dịch vụ xét `100..109`, nhưng token đã tạo mã đến `C=145`. Người hỗ trợ đề nghị nâng cửa sổ thường lệ lên 10.000 giá trị cho mọi tài khoản.
+Service checks `100..109`, yet token reached `C=145`. Support suggests raising the normal window to 10,000 for every account.
 
-**Đáp án gợi ý:** Không. Cửa sổ lớn tăng phạm vi đoán mã. Dùng resync riêng được xác minh quyền, cặp mã liên tiếp, giới hạn phạm vi/attempts; nếu không thể khớp an toàn thì đăng ký lại.
+**Suggested answer:** No. Large windows widen the guessing surface. Use a dedicated, authorized resync flow with consecutive pairs and bounded range/attempts; if unmatchable safely, re-enroll.
 
-### Tình huống 3 — Hai mã đồng bộ
+### Scenario 3 — Two Resync Codes
 
-Luồng resync tìm được mã thứ nhất tại `C=145`, mã thứ hai tại `C=146` theo cùng `K`.
+Resync matches the first code at `C=145` and second at `C=146` under `K`.
 
-**Câu hỏi:** Giá trị tiếp theo phía dịch vụ nên là bao nhiêu?
+**Question:** what should the service's next expected counter be?
 
-**Đáp án gợi ý:** `147`; cả hai mã resync đã bị tiêu thụ, không được dùng lại để đăng nhập.
+**Suggested answer:** `147`; both resync codes are consumed and cannot be reused to log in.
 
-### Tình huống 4 — Hai thiết bị cùng seed
+### Scenario 4 — Two Devices Sharing One Seed
 
-Người dùng export HOTP từ máy cũ sang máy mới, tiếp tục bấm mã trên cả hai. Máy A đã tới bộ đếm 80, máy B mới ở 72.
+A user exports HOTP from old phone to new phone and keeps generating codes on both. Phone A reaches counter 80 while phone B is at 72.
 
-**Đáp án gợi ý:** Hai bản sao có trạng thái lệch và khó duy trì tính dùng một lần. Nên đăng ký thiết bị mới với seed riêng và thu hồi seed/bản ghi cũ theo chính sách, thay vì duy trì cùng `K` trên hai thiết bị.
+**Suggested answer:** Two copies drift in state and break single-use predictability. Enroll the new device with its own seed and revoke the old record per policy rather than sharing `K` across two devices.
 
-### Tình huống 5 — Một mã OTP bị nhìn thấy
+### Scenario 5 — One OTP Code Seen
 
-Người dùng vô tình để lộ một mã HOTP mà họ chưa gửi. Không có bằng chứng seed bị lộ.
+A user accidentally exposes one unsubmitted HOTP code. No evidence suggests the seed leaked.
 
-**Đáp án gợi ý:** Mã đó có thể bị lợi dụng trước khi được tiêu thụ. Cần đánh giá phiên, phát hiện phishing và bảo đảm mã chỉ được chấp nhận một lần; chưa thể kết luận `K` đã lộ chỉ vì một mã bị nhìn thấy.
+**Suggested answer:** That code could be exploited before consumption. Check sessions, watch for phishing, and ensure single-use acceptance; do not assume `K` leaked solely from one seen code.
 
-### Tình huống 6 — Ảnh QR đăng ký bị đăng công khai
+### Scenario 6 — Enrollment QR Posted Publicly
 
-Một nhân viên chụp màn hình mã QR OTP đăng ký và gửi vào diễn đàn.
+An employee screenshots an OTP enrollment QR and posts it on a forum.
 
-**Đáp án gợi ý:** QR có thể chứa `K` nên cần xử lý như lộ bí mật dài hạn: thu hồi seed cũ, đăng ký seed mới, đánh giá phiên và nguồn lộ. Xóa ảnh sau đó không đủ để coi seed cũ đã an toàn.
+**Suggested answer:** The QR likely holds `K`, so treat it as a long-term secret leak: revoke old seed, enroll fresh seed, audit sessions and leak source. Deleting the post later does not make the old seed safe.
 
-### Tình huống 7 — Tăng bộ đếm sau khi lộ seed
+### Scenario 7 — Bumping Counter After Seed Leak
 
-Đội vận hành biết seed có thể đã bị sao chép nhưng chỉ tăng `C_server` thêm 1.000 để “làm mã cũ không dùng được”.
+Operations learns a seed may have been copied, so they increment `C_server` by 1,000 to “invalidate old codes”.
 
-**Đáp án gợi ý:** Không giải quyết được. Người giữ `K` vẫn có khả năng tính chuỗi HOTP, đặc biệt nếu biết hoặc dò được phạm vi đếm. Cần thu hồi và cấp `K_new`.
+**Suggested answer:** Ineffective. Anyone holding `K` can keep computing the HOTP sequence, especially if they know or probe the counter range. Revoke and issue `K_new`.
 
-### Tình huống 8 — Race condition
+### Scenario 8 — Race Condition
 
-Hai yêu cầu dùng cùng HOTP được xử lý bởi hai máy chủ. Cả hai đều đọc trạng thái trước khi mã được tiêu thụ và trả về thành công.
+Two requests carrying the same HOTP hit two servers. Both read pre-consumption state and return success.
 
-**Đáp án gợi ý:** Vi phạm tính dùng một lần. Thiết kế cần xác minh và cập nhật bộ đếm nguyên tử trong trạng thái nhất quán dùng chung.
+**Suggested answer:** Violates single-use. Design atomic verification and counter update over consistent shared state.
 
-### Tình huống 9 — Mất điện thoại
+### Scenario 9 — Lost Phone
 
-Người dùng mất thiết bị nhưng vẫn có khóa bảo mật dự phòng đã đăng ký. Nhân viên hỗ trợ muốn tắt MFA để người dùng đăng nhập ngay.
+A user loses their phone yet still has a registered backup security key. Support wants to disable MFA so they can log in fast.
 
-**Đáp án gợi ý:** Không cần tắt MFA. Dùng phương thức dự phòng đủ bảo đảm để xác thực lại, thu hồi trình xác thực đã mất và đăng ký mới, kèm cảnh báo/audit.
+**Suggested answer:** No need to disable MFA. Reauthenticate using the secure backup factor, revoke the lost authenticator, enroll a new one, and log alerts/audits.
 
-### Tình huống 10 — Nhầm HOTP với TOTP
+### Scenario 10 — Confusing HOTP with TOTP
 
-Ứng dụng tạo mã thay đổi theo thời gian ngay cả khi không bấm gì. Bộ phận hỗ trợ định yêu cầu hai lần bấm để đồng bộ lại.
+An app generates codes changing periodically even without button presses. Support plans to ask for two button presses to resync counters.
 
-**Đáp án gợi ý:** Cần xác nhận đó là TOTP. Nếu vậy, kiểm tra đồng hồ và chính sách thời gian, không áp dụng máy móc quy trình resync bộ đếm HOTP.
+**Suggested answer:** Confirm whether it is TOTP. If so, check clocks and time policies instead of blindly applying HOTP counter resync.
 
-## 15. Checklist kỹ thuật và vận hành
+## 15. Technical and Operational Checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Verification Question |
 | --- | --- |
-| **Loại OTP** | Trình xác thực là HOTP hay TOTP; có đúng tài khoản và cấu hình không? |
-| **Seed** | `K` được tạo đủ ngẫu nhiên, riêng từng bản ghi và còn đáng tin không? |
-| **Bộ đếm** | `C_server` được duy trì chính xác, không lùi và có cập nhật nguyên tử không? |
-| **Look-ahead** | Cửa sổ hữu hạn và phù hợp độ dài mã, giới hạn thử, mức rủi ro không? |
-| **Resync** | Có xác minh quyền, hai mã liên tiếp, phạm vi hữu hạn và audit không? |
-| **Chống replay** | Mã đã tiêu thụ không được chấp nhận lần hai, kể cả trên nhiều máy chủ? |
-| **Thiết bị mới** | Có ưu tiên seed mới và thu hồi bản ghi cũ không? |
-| **Thiết bị mất** | Có fallback/recovery đủ bảo đảm và kiểm tra phiên không? |
-| **Lộ bí mật** | Có phân biệt lộ một OTP với lộ seed/QR/export không? |
-| **Thu hồi** | Seed cũ bị từ chối thật sự, không chỉ bị ẩn khỏi giao diện? |
-| **Lưu trữ** | Seed được bảo vệ khỏi log, ticket, bản sao lưu không kiểm soát và quyền truy cập rộng? |
-| **Chống phishing** | Có nhận diện giới hạn của OTP và lựa chọn trình xác thực chống phishing cho tài khoản rủi ro cao? |
-| **Audit** | Có ghi sự kiện đăng ký, resync, thu hồi mà không ghi OTP/seed không? |
-| **Kiểm thử** | Đã thử lệch nhỏ/lớn, replay, race condition, đổi thiết bị và incident seed leak trong môi trường được phép chưa? |
+| **OTP Type** | Is the authenticator HOTP or TOTP; right account and config? |
+| **Seed** | Is `K` strongly random, unique per record, and still trustworthy? |
+| **Counter** | Is `C_server` maintained accurately, monotonically, and updated atomically? |
+| **Look-Ahead** | Is the window finite and suited to code length, attempt limits, and risk? |
+| **Resync** | Does it verify authority, require two consecutive codes, bound range, and audit? |
+| **Replay Protection** | Are consumed codes rejected on a second try, even across multiple servers? |
+| **New Device** | Are fresh seeds and revoking old records prioritized? |
+| **Lost Device** | Are secure fallbacks/recovery and session reviews in place? |
+| **Secret Exposure** | Does response distinguish single-OTP exposure from seed/QR/export exposure? |
+| **Revocation** | Are old seeds genuinely rejected, not just hidden in UI? |
+| **Storage** | Are seeds guarded from logs, tickets, uncontrolled backups, and broad access? |
+| **Phishing Defense** | Are OTP limits recognized with phishing-resistant authenticators for high-risk accounts? |
+| **Audit** | Are enrollment, resync, and revocation logged without recording OTPs/seeds? |
+| **Testing** | Have minor/major drift, replay, races, device swaps, and seed leaks been tested in authorized labs? |
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-1. **HOTP dùng `K` và bộ đếm `C`**, không phụ thuộc đồng hồ; thiết bị tạo mã ngoài luồng đăng nhập có thể làm bộ đếm lệch.
-2. **Cửa sổ nhìn trước chỉ có phạm vi hữu hạn.** Sau khi dùng một mã, máy chủ phải tiến vượt bộ đếm ấy và không chấp nhận mã cũ.
-3. **Đồng bộ lại dùng hai HOTP liên tiếp** trong luồng có kiểm soát quyền, giới hạn thử và phạm vi tìm kiếm; không mở rộng vô hạn cửa sổ thường lệ.
-4. **Chống replay phụ thuộc trạng thái phía dịch vụ** và cập nhật nguyên tử, nhất là khi xử lý nhiều yêu cầu hoặc nhiều máy chủ.
-5. **Chuyển thiết bị an toàn ưu tiên seed mới, bản ghi mới và thu hồi seed cũ.** Sao chép cùng seed HOTP giữa hai thiết bị dễ tạo lệch bộ đếm và tăng rủi ro.
-6. **Lộ một OTP khác lộ `K`.** Lộ seed hoặc mã QR là nguy cơ dài hạn; resync, đổi bộ đếm hay xóa ảnh không thay thế thu hồi và cấp bí mật mới.
-7. **Bảo vệ đăng ký và recovery quan trọng như kiểm tra OTP.** Không để đường hỗ trợ yếu hơn trở thành cách bỏ qua MFA.
-8. **OTP không tự chống phishing.** Với tài khoản có rủi ro cao, nên đánh giá trình xác thực có tính chống phishing phù hợp.
+1. **HOTP uses `K` and counter `C`**, independent of clocks; generating codes outside login flows causes counter drift.
+2. **Look-ahead windows have finite bounds.** After consuming a code, the server advances past it and rejects older codes.
+3. **Resynchronization uses two consecutive HOTPs** inside an access-controlled, rate-limited, bounded-range flow; never expand standard windows infinitely.
+4. **Replay protection relies on server-side state** and atomic updates, especially across concurrent requests or multi-server deployments.
+5. **Safe device replacement prefers a new seed, new record, and revoking the old seed.** Copying one HOTP seed across devices invites drift and widens risk.
+6. **Losing one OTP differs from losing `K`.** Seed or QR exposure is a long-term breach; resyncing, bumping counters, or deleting images does not replace revocation and re-issuance.
+7. **Protecting enrollment and recovery matters just as much as checking OTPs.** Never let weak support paths bypass MFA.
+8. **OTP does not inherently stop phishing.** For high-risk accounts, evaluate appropriately phishing-resistant authenticators.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4226 — HOTP: An HMAC-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc4226): thuật toán HOTP, bộ đếm, cửa sổ nhìn trước, resynchronization và giới hạn thử.
-- [RFC 6238 — TOTP: Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238): thuật toán theo thời gian và khác biệt với HOTP.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): bảo vệ trình xác thực, OTP, giới hạn thử và khôi phục theo mức bảo đảm.
-- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): thiết kế MFA, thay đổi yếu tố và recovery.
-- [Google Authenticator Key URI Format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format): định dạng URI cấp phát OTP thường gặp, bao gồm `hotp`, `secret`, `counter` và khả năng tương thích.
+- [RFC 4226 — HOTP: An HMAC-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc4226): HOTP algorithm, counters, look-ahead windows, resynchronization, and attempt limits.
+- [RFC 6238 — TOTP: Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238): time-based algorithm and differences from HOTP.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator protection, OTP, attempt limits, and assurance-aligned recovery.
+- [OWASP Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): MFA design, factor changes, and recovery.
+- [Google Authenticator Key URI Format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format): common OTP provisioning URI format including `hotp`, `secret`, `counter`, and compatibility.
 
-Các giá trị bộ đếm trong bài chỉ để minh họa nguyên lý, **không phải thông số mặc định bắt buộc**. Khi triển khai thật, hãy đối chiếu đặc tả, thiết bị, chính sách an toàn và khả năng vận hành của hệ thống cụ thể.
+Counter values in this lesson illustrate principles only and are **not mandatory default settings**. In real deployments, verify against specifications, devices, security policies, and system operations.

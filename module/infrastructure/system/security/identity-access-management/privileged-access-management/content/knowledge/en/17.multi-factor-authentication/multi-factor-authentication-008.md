@@ -1,513 +1,513 @@
-# MFA của vendor trong quản lý truy cập đặc quyền
+# Vendor MFA in Privileged Access Management
 
-## 1. MFA cho người dùng nhà cung cấp giải quyết điều gì?
+## 1. What Does MFA for Vendor Users Solve?
 
-**Vendor** trong bài này là nhà cung cấp, đối tác hỗ trợ hoặc bên thứ ba có người cần truy cập đặc quyền vào tài nguyên của tổ chức. Ví dụ, kỹ sư bảo trì cần chẩn đoán thiết bị mạng, hỗ trợ ứng dụng production hoặc xử lý sự cố cơ sở dữ liệu.
+**Vendor** in this lesson refers to a supplier, support partner, or third party whose personnel need privileged access to the organization's resources. Examples include maintenance engineers diagnosing network devices, supporting production applications, or troubleshooting databases.
 
-**MFA của vendor** bao gồm cách người dùng bên thứ ba thực hiện xác thực nhiều yếu tố, cách tổ chức tiếp nhận bằng chứng đó và cách kết quả được sử dụng trong PAM.
+**Vendor MFA** covers how third-party users perform multi-factor authentication, how the organization receives that evidence, and how the outcome is used inside PAM.
 
-Một nhà cung cấp thông báo “đã bật MFA” chưa trả lời đủ các câu hỏi:
+A vendor stating "MFA is enabled" does not yet answer key questions:
 
-- MFA áp dụng cho tài khoản nào và ở luồng đăng nhập nào?
-- Từng kỹ sư có danh tính riêng hay đang dùng chung tài khoản?
-- Phương thức chính, phương thức dự phòng và phục hồi có đáp ứng yêu cầu không?
-- PAM có nhận và kiểm tra được bằng chứng phù hợp không?
-- Bằng chứng còn đủ mới khi mở phiên đặc quyền không?
-- Khi kỹ sư nghỉ việc, mất thiết bị hoặc hết hợp đồng, tổ chức có dừng truy cập kịp thời không?
+- Which accounts and which login flows does MFA apply to?
+- Do individual engineers have separate identities or share an account?
+- Do primary, fallback, and recovery methods meet requirements?
+- Can PAM receive and verify appropriate evidence?
+- Is the evidence still fresh enough when opening a privileged session?
+- When an engineer leaves, loses a device, or finishes a contract, can the organization stop access promptly?
 
-Mục tiêu là giữ trách nhiệm cá nhân và kiểm soát truy cập qua ranh giới tổ chức. MFA cần được kết hợp với kiểm kê tài khoản, least privilege, JIT/JEA, vault, quản lý phiên và bằng chứng kiểm toán.
+The goal is maintaining individual accountability and access control across organizational boundaries. MFA must be combined with account inventory, least privilege, JIT/JEA, vaulting, session management, and audit evidence.
 
-## 2. Ranh giới tin cậy và trách nhiệm
+## 2. Trust Boundaries and Responsibilities
 
-Một luồng thường có ít nhất ba bên:
+A flow typically involves at least three parties:
 
-1. **Tổ chức sở hữu tài nguyên** quyết định ai được truy cập target, quyền gì và điều kiện nào.
-2. **Vendor** quản lý nhân sự, thiết bị, nguồn danh tính hoặc một phần quy trình xác thực.
-3. **PAM và các thành phần liên quan** thực thi policy, cấp phiên và liên kết bằng chứng.
+1. **The resource-owning organization** decides who can access targets, with what permissions, and under what conditions.
+2. **The vendor** manages personnel, devices, an identity source, or part of the authentication workflow.
+3. **PAM and related components** enforce policy, provision sessions, and correlate evidence.
 
-Nếu vendor vận hành IdP, tổ chức đang tin cậy một nguồn xác thực bên ngoài trong phạm vi đã xác định. Điều đó không đồng nghĩa vendor có quyền tự cấp entitlement tới mọi tài nguyên của tổ chức.
+If the vendor operates the IdP, the organization is trusting an external authentication source within a defined scope. That does not mean the vendor holds authority to self-grant entitlements to any organizational resource.
 
-| Nội dung | Trách nhiệm cần xác định |
+| Item | Responsibility to Define |
 |---|---|
-| Xác nhận kỹ sư thuộc vendor | Vendor và quy trình tiếp nhận đã thống nhất |
-| Chấp nhận cá nhân vào phạm vi hỗ trợ | Owner hoặc người bảo trợ của tổ chức |
-| Đăng ký và phục hồi authenticator | Bên quản lý authenticator, với cơ chế được chấp nhận |
-| Phát hành kết quả xác thực | Nguồn danh tính hoặc dịch vụ xác thực tương ứng |
-| Chấp nhận phương thức MFA cho PAM | Tổ chức sở hữu tài nguyên |
-| Cấp target, role và thời gian | Policy và thẩm quyền của tổ chức |
-| Ghi nhận phiên và hoạt động tại đích | Các thành phần trong phạm vi kiểm soát tương ứng |
-| Thông báo nghỉ việc hoặc mất thiết bị | Vendor theo quy trình phối hợp |
-| Thu hồi quyền và phiên trong PAM | Tổ chức và hệ thống thực thi của mình |
+| Confirming engineer belongs to vendor | Vendor and agreed onboarding workflow |
+| Accepting individual into support scope | Organization's owner or sponsor |
+| Enrolling and recovering authenticators | Authenticator-managing party, using accepted mechanisms |
+| Issuing authentication outcomes | Corresponding identity source or authentication service |
+| Accepting MFA methods for PAM | Resource-owning organization |
+| Granting target, role, and duration | Organization's policy and authority |
+| Recording sessions and target activity | Components within respective control scopes |
+| Reporting departure or device loss | Vendor per coordinated procedure |
+| Revoking privileges and sessions in PAM | Organization and its enforcement systems |
 
-Bảng trách nhiệm phải gắn với một quy trình có thể vận hành. Nếu bên nào cũng cho rằng bên kia sẽ khóa tài khoản, một người đã hết nhiệm vụ có thể vẫn giữ quyền.
+The responsibility matrix must tie to an operable process. If each party assumes the other will lock the account, someone whose assignment has ended may retain privileges.
 
-Tổ chức cần có khả năng ngừng cấp truy cập trong phạm vi của mình mà không phải chờ vendor hoàn thành mọi thao tác trên IdP của họ.
+The organization must be able to stop granting access within its own scope without waiting for the vendor to finish all actions on their IdP.
 
-## 3. Danh tính cá nhân trước khi bàn về yếu tố xác thực
+## 3. Individual Identity Before Discussing Authentication Factors
 
-### 3.1. Mỗi kỹ sư cần được phân biệt
+### 3.1. Every Engineer Must Be Distinguishable
 
-Tài khoản dùng chung như “vendor-support” làm suy giảm khả năng quy trách nhiệm. Nếu nhiều người dùng chung mật khẩu và điện thoại nhận OTP, log MFA chỉ chứng minh tài khoản chung đã vượt bước xác thực; nó chưa xác định cá nhân nào thực hiện.
+Shared accounts like `vendor-support` undermine attribution. If multiple people share a password and an OTP-receiving phone, MFA logs only prove the shared account passed authentication; they do not identify which individual acted.
 
-Một hồ sơ người dùng bên thứ ba nên liên kết được:
+A third-party user profile should correlate:
 
 ~~~text
-Danh tính cá nhân
-  → vendor và người liên hệ có trách nhiệm
-  → người bảo trợ trong tổ chức
-  → phạm vi hợp đồng hoặc nhiệm vụ
-  → entitlement được cấp
-  → yêu cầu, phiên và hoạt động.
+Individual identity
+  -> vendor and accountable contact
+  -> sponsor inside the organization
+  -> contract or assignment scope
+  -> granted entitlements
+  -> requests, sessions, and activity.
 ~~~
 
-Có thể tài khoản đích vẫn là tài khoản kỹ thuật do giới hạn nền tảng. Trong trường hợp đó, PAM cần giữ liên kết từ người yêu cầu riêng tới tài khoản tại đích, thay vì dùng tài khoản chung làm danh tính duy nhất.
+The target account may still be a technical account due to platform limits. In that case, PAM must maintain the link from the individual requester to the target account rather than using a shared account as the sole identity.
 
-### 3.2. Không chỉ dùng email làm căn cứ ổn định
+### 3.2. Do Not Rely Solely on Email as a Stable Identifier
 
-Email có thể đổi, được tái sử dụng hoặc là alias. Trong federation, cần dùng định danh theo cơ chế của nền tảng và nguồn phát hành để tránh gộp nhầm người dùng từ những miền tin cậy khác nhau.
+Emails can change, be recycled, or be aliases. In federation, use identifiers per platform and issuer mechanisms to avoid colliding users across different trust domains.
 
-Việc một tài khoản có địa chỉ email thuộc tên miền vendor không tự chứng minh:
+Having an email address under a vendor domain does not by itself prove:
 
-- Cá nhân vẫn đang làm việc cho vendor.
-- Cá nhân có nhiệm vụ hỗ trợ hợp lệ.
-- Tài khoản đã thực hiện MFA phù hợp.
-- Người đó được phép vào target đang yêu cầu.
+- The individual still works for the vendor.
+- The individual holds a valid support assignment.
+- The account completed appropriate MFA.
+- The person is permitted onto the requested target.
 
-Danh sách người hỗ trợ được duyệt và vòng đời quyền vẫn cần được quản lý.
+Approved support rosters and privilege lifecycles must still be managed.
 
-### 3.3. Nhà thầu phụ và thay người
+### 3.3. Subcontractors and Personnel Changes
 
-Nếu vendor dùng nhà thầu phụ, cần biết ai thực sự nhận quyền. Không tự mở rộng quyền cho toàn bộ đối tác của vendor chỉ từ việc đã tin cậy một tổ chức ban đầu.
+If a vendor uses subcontractors, know who actually receives access. Do not automatically extend privileges to all vendor partners solely from trusting an initial organization.
 
-Khi thay kỹ sư, tạo hoặc cập nhật quan hệ danh tính phù hợp và đánh giá quyền cho người mới. Không chuyển authenticator và tài khoản cá nhân của người cũ cho người mới để giữ nguyên lịch sử.
+When replacing an engineer, create or update appropriate identity relationships and evaluate permissions for the new person. Do not hand the departing person's authenticator and personal account to the replacement to keep history intact.
 
-## 4. Các mô hình MFA có thể sử dụng
+## 4. Usable MFA Models
 
-### 4.1. Tổ chức quản lý danh tính và MFA
+### 4.1. Organization Manages Identities and MFA
 
-Tổ chức cấp tài khoản riêng cho từng kỹ sư và kiểm soát phương thức xác thực.
+The organization issues separate accounts for each engineer and controls authentication methods.
 
-Ưu điểm có thể là chủ động hơn với policy, đăng ký, phục hồi và bằng chứng. Đổi lại, tổ chức phải quản lý thêm vòng đời tài khoản ngoài biên chế, hỗ trợ thiết bị và tránh tài khoản tồn đọng.
+Advantages can include tighter control over policies, enrollment, recovery, and evidence. In return, the organization must manage non-employee account lifecycles, support devices, and prevent stale accounts.
 
-Tài khoản do tổ chức cấp vẫn cần người bảo trợ và thời hạn. Quyền kiểm soát danh tính không tự làm nhu cầu truy cập luôn hợp lệ.
+Organization-issued accounts still need sponsors and expiration dates. Controlling the identity does not automatically make access need perpetually valid.
 
-### 4.2. Liên kết với IdP của vendor
+### 4.2. Federation with the Vendor's IdP
 
-Kỹ sư xác thực tại IdP của vendor. PAM hoặc hệ thống trung gian tiếp nhận kết quả theo một cơ chế federation được cấu hình tin cậy.
+The engineer authenticates at the vendor's IdP. PAM or an intermediary system accepts the outcome via a trusted federation configuration.
 
-Mô hình này cần làm rõ:
+This model must clarify:
 
-- Nguồn phát hành nào được tin cậy.
-- Tập chủ thể nào được tiếp nhận.
-- Bằng chứng nào cho biết phương thức và thời điểm xác thực.
-- Luồng nào có thể dùng fallback.
-- Ai quản lý đăng ký và phục hồi.
-- Cách thông báo thay đổi hoặc sự cố ảnh hưởng tới mức tin cậy.
+- Which issuers are trusted.
+- Which set of subjects is accepted.
+- Which evidence indicates authentication method and timestamp.
+- Which flows may use fallbacks.
+- Who manages enrollment and recovery.
+- How changes or incidents affecting trust levels are communicated.
 
-Một kết quả có chữ ký hợp lệ chứng minh nguồn phát hành đã tạo thông điệp và thông điệp không bị sửa theo cơ chế được kiểm tra. Nó không tự chứng minh quy trình MFA của nguồn phát hành được thiết kế và vận hành đúng.
+A validly signed result proves the issuer generated the message and it was not altered under the checked mechanism. It does not prove the issuer's MFA procedures are properly designed and operated.
 
-Do đó, cấu hình tin cậy cần đi cùng kiểm chứng hành vi và trách nhiệm phối hợp.
+Therefore, trust configuration must accompany behavior verification and coordinated accountability.
 
-### 4.3. Federation kết hợp step-up do tổ chức kiểm soát
+### 4.3. Federation Combined with Organization-Controlled Step-Up
 
-Tổ chức có thể dùng danh tính từ vendor nhưng yêu cầu thêm bước xác thực đáp ứng policy trước khi mở phiên nhạy cảm.
+The organization can use vendor identities while requiring an additional policy-compliant authentication step before opening sensitive sessions.
 
-Khả năng này phụ thuộc nền tảng và cách liên kết danh tính. Cần bảo đảm bước bổ sung thuộc đúng người dùng và đúng yêu cầu, thay vì tạo hai tài khoản không liên kết được.
+This capability depends on the platform and identity binding. Ensure the extra step belongs to the exact user and exact request rather than creating two unlinked accounts.
 
-Hai lần nhập mật khẩu ở hai hệ thống vẫn chỉ là sử dụng thông tin biết. Không được gọi đó là MFA chỉ vì có hai màn hình đăng nhập.
+Entering passwords twice across two systems still uses only something you know. Do not call it MFA merely because there are two login screens.
 
-Mô hình kết hợp cũng cần cân nhắc trải nghiệm, phục hồi và bằng chứng. Nhiều lời nhắc không tự đồng nghĩa với mức bảo đảm tốt hơn.
+Hybrid models must also weigh user experience, recovery, and evidence. More prompts do not automatically equate to higher assurance.
 
-## 5. Xác định profile MFA được chấp nhận
+## 5. Defining Accepted MFA Profiles
 
-### 5.1. Profile cần mô tả đặc tính
+### 5.1. Profiles Must Describe Properties
 
-Một profile cho người dùng vendor có thể xác định:
+A profile for vendor users can specify:
 
-- Các phương thức hoặc đặc tính xác thực được chấp nhận.
-- Yêu cầu xác minh người dùng của authenticator khi áp dụng.
-- Độ mới của bằng chứng ở thời điểm mở phiên.
-- Điều kiện tái sử dụng SSO.
-- Phương thức dự phòng và tình huống không được dùng.
-- Điều kiện đăng ký, thay thiết bị và phục hồi.
-- Hành vi khi không xác minh được thuộc tính bắt buộc.
+- Accepted authentication methods or properties.
+- Authenticator user verification requirements where applicable.
+- Evidence freshness at session launch time.
+- Conditions for SSO reuse.
+- Fallback methods and scenarios where they are prohibited.
+- Enrollment, device replacement, and recovery conditions.
+- Behavior when mandatory attributes cannot be verified.
 
-Không chỉ ghi “vendor phải có MFA” rồi để từng bên diễn giải khác nhau.
+Do not merely write "vendors must have MFA" and let each party interpret it differently.
 
-### 5.2. Phân biệt các phương thức
+### 5.2. Distinguishing Methods
 
-Mật khẩu kết hợp OTP có thể bổ sung một yếu tố, nhưng luồng OTP thông thường có thể bị lừa cung cấp mã. Push có thể bị xác nhận nhầm hoặc bị lợi dụng bằng nhiều yêu cầu không mong muốn.
+Passwords combined with OTP add a factor, yet standard OTP flows can be phished to surrender codes. Push notifications can be approved by mistake or abused with unsolicited floods.
 
-Thông tin ngữ cảnh rõ và các biện pháp đối chiếu có thể giảm một số rủi ro. Chúng không tự biến mọi luồng push thành phương thức chống phishing theo giao thức.
+Clear contextual details and matching mechanisms can reduce some risks. They do not automatically turn every push flow into a protocol-level phishing-resistant method.
 
-Một số cơ chế khóa công khai ràng buộc phản hồi với bên xác minh hợp lệ. Khi sử dụng, cần kiểm tra thuộc tính thực tế, cấu hình và yêu cầu xác minh người dùng. Không suy từ nhãn “passkey” hoặc “security key” rằng mọi cách dùng đều có cùng đặc tính.
+Some public-key mechanisms bind responses to a valid verifier. When used, inspect actual properties, configuration, and user verification requirements. Do not infer from a "passkey" or "security key" label that all usages share identical characteristics.
 
-Nếu khóa hoặc passkey có đồng bộ, quy trình bảo vệ tài khoản đồng bộ, thêm thiết bị và phục hồi cũng ảnh hưởng tới ranh giới tin cậy.
+If keys or passkeys sync, procedures protecting the sync account, adding devices, and recovery also affect the trust boundary.
 
-### 5.3. Fallback là một phần của profile
+### 5.3. Fallbacks Are Part of the Profile
 
-Một luồng chính mạnh có thể bị suy giảm nếu người dùng dễ chuyển sang phương thức dự phòng không đáp ứng yêu cầu.
+A strong primary flow can be degraded if users can easily switch to a non-compliant fallback method.
 
-Cần kiểm tra các tình huống như:
+Inspect scenarios such as:
 
-- Chọn phương thức khác tại màn hình đăng nhập.
-- Sử dụng recovery code.
-- Nhờ helpdesk đặt lại MFA.
-- Thêm một authenticator mới.
-- Khôi phục tài khoản sau khi mất thiết bị.
-- Sử dụng một IdP trung gian khác.
+- Selecting another method on the login screen.
+- Using recovery codes.
+- Having helpdesk reset MFA.
+- Adding a new authenticator.
+- Recovering the account after losing a device.
+- Using another intermediary IdP.
 
-Nếu một trường hợp không đạt profile nhưng được phép vì ngoại lệ, hồ sơ cần ghi đúng ngoại lệ. Không báo cáo nó như đã đáp ứng profile thông thường.
+If a case fails the profile yet is permitted under an exception, the record must accurately note the exception. Never report it as satisfying the normal profile.
 
-## 6. Tiếp nhận và đăng ký người dùng vendor
+## 6. Onboarding and Enrolling Vendor Users
 
-Một quy trình tiếp nhận có thể gồm:
+An onboarding workflow can include:
 
-1. Owner xác nhận nhu cầu hỗ trợ và người bảo trợ.
-2. Xác minh cá nhân và quan hệ với vendor theo quy trình đã thống nhất.
-3. Tạo hoặc liên kết danh tính đúng người.
-4. Kiểm tra nguồn xác thực và profile MFA áp dụng.
-5. Đăng ký authenticator theo thẩm quyền.
-6. Cấp entitlement hẹp, có thời hạn phù hợp.
-7. Kiểm tra một luồng truy cập đại diện và bằng chứng liên quan.
+1. Owner confirms support need and sponsor.
+2. Verify individual and relationship to vendor per agreed procedure.
+3. Create or link the right person's identity.
+4. Check authentication source and applicable MFA profile.
+5. Enroll authenticator per authority.
+6. Grant narrow, appropriately time-bounded entitlements.
+7. Test a representative access flow and related evidence.
 
-Việc nhận được email yêu cầu đăng ký không tự chứng minh người gửi có thẩm quyền đưa thêm kỹ sư vào phạm vi hỗ trợ. Khi cần đối chiếu, sử dụng thông tin liên hệ đã được thiết lập qua quy trình của tổ chức.
+Receiving an email requesting enrollment does not prove the sender has authority to add engineers into support scope. When verification is needed, use contact channels established through organizational procedures.
 
-Không yêu cầu người dùng gửi OTP, recovery code hoặc private key cho người quản trị để “kiểm tra MFA”. Kiểm tra cần dựa trên kết quả xác thực và khả năng hệ thống, không thu thập secret của authenticator.
+Do not ask users to send OTPs, recovery codes, or private keys to administrators to "verify MFA". Verification must rely on authentication outcomes and system capabilities, never collecting authenticator secrets.
 
-Nếu tổ chức cấp thiết bị xác thực, cần có hồ sơ cấp phát, thu hồi, mất thiết bị và khóa dự phòng. Nếu vendor quản lý thiết bị, cần thống nhất điều kiện tương ứng và cách cung cấp bằng chứng cần thiết.
+If the organization issues authentication devices, maintain issuance, revocation, loss, and backup-key records. If the vendor manages devices, agree on equivalent conditions and how necessary evidence is provided.
 
-## 7. Chấp nhận bằng chứng MFA qua federation
+## 7. Accepting MFA Evidence via Federation
 
-### 7.1. Kiểm tra thông điệp theo giao thức
+### 7.1. Protocol-Compliant Message Verification
 
-PAM hoặc thành phần tiếp nhận cần xác minh theo giao thức và tích hợp được hỗ trợ. Các nội dung cần được xử lý phù hợp gồm nguồn phát hành, bên nhận, tính toàn vẹn, thời hạn, chủ thể và liên kết với yêu cầu xác thực.
+PAM or the receiving component must verify per supported protocol and integration. Items requiring proper handling include issuer, audience, integrity, expiration, subject, and binding to the authentication request.
 
-Không nhận một cờ do trình duyệt tự khai như “vendor_mfa=true” làm căn cứ đủ.
+Do not accept a browser-asserted flag like `vendor_mfa=true` as sufficient grounds.
 
-Nếu có thành phần trung gian, cần hiểu nó xác minh dữ liệu nào và chuyển tiếp bằng chứng ra sao. Chỉ kiểm tra chặng cuối mà không biết ý nghĩa dữ liệu từ chặng trước có thể tạo ra sự tin cậy không đúng phạm vi.
+If an intermediary component exists, understand which data it verifies and how it forwards evidence. Checking only the final hop without knowing data semantics from prior hops can create misplaced trust.
 
-### 7.2. Hiểu ý nghĩa của phương thức và mức xác thực
+### 7.2. Understanding Method and Assurance Semantics
 
-Tên hoặc mã phương thức giữa các hệ thống có thể khác nhau. Cần có ánh xạ đã xác định: bằng chứng nào từ nguồn nào đáp ứng profile nào trong PAM.
+Method names or codes may differ across systems. An explicit mapping is needed: which evidence from which source satisfies which PAM profile.
 
-Một nhãn chung như “MFA” có thể không cho biết người dùng đã dùng phương thức nào, có xác minh người dùng hay không hoặc có sử dụng fallback không.
+A generic label like "MFA" may not indicate which method the user used, whether user verification occurred, or whether a fallback was used.
 
-Nếu thông tin cần thiết không được phát hành hoặc không được PAM kiểm tra, phải coi đó là giới hạn cần giải quyết. Không tự bổ sung một giá trị mặc định để mọi phiên đều được coi là đạt.
+If necessary information is not emitted or not checked by PAM, treat it as a gap to resolve. Do not inject a default value so every session looks compliant.
 
-### 7.3. Kiểm tra độ mới
+### 7.3. Checking Freshness
 
-Token hoặc thông điệp mới được phát hành có thể dựa trên một phiên SSO cũ. Thời điểm phát hành không tự bằng thời điểm người dùng vừa thực hiện MFA.
+A newly issued token or message may rest on an old SSO session. Issuance time does not automatically equal the time the user just performed MFA.
 
-Cần hiểu trường dữ liệu nào thể hiện sự kiện xác thực phù hợp và cách nguồn phát hành tạo trường đó. Nếu policy yêu cầu xác thực mới, phải kiểm tra cả hành vi của luồng chứ không chỉ tham số được gửi đi.
+Understand which data field reflects the relevant authentication event and how the issuer populates it. If policy requires fresh authentication, test flow behavior rather than only outbound parameters.
 
-Khi không xác minh được độ mới, hệ thống có thể cần step-up được hỗ trợ hoặc không cấp theo luồng thông thường. Không mặc định bằng chứng thiếu thời gian là luôn mới.
+When freshness cannot be verified, the system may need supported step-up or deny normal-flow issuance. Do not default to treating timestamp-less evidence as always fresh.
 
-### 7.4. Thay đổi trust cần có owner
+### 7.4. Trust Changes Need an Owner
 
-Thay chứng thư ký, thay IdP, đổi mapping thuộc tính hoặc sửa policy MFA của vendor có thể ảnh hưởng cách tổ chức tiếp nhận bằng chứng.
+Rotating signing keys, changing IdPs, altering attribute mappings, or modifying vendor MFA policies can affect how the organization accepts evidence.
 
-Cần có người chịu trách nhiệm, quy trình cập nhật và khả năng phát hiện thay đổi không mong đợi. Không mở rộng sang mọi tenant, nguồn phát hành hoặc nhóm người dùng chỉ để xử lý một lỗi federation chưa phân loại.
+Assign an owner, update workflow, and capability to detect unexpected changes. Do not widen trust to every tenant, issuer, or user group merely to fix an uncategorized federation error.
 
-## 8. Luồng truy cập đặc quyền của vendor
+## 8. Vendor Privileged Access Flow
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Kỹ sư vendor
-    participant I as Nguồn xác thực
-    participant P as PAM của tổ chức
-    participant O as Owner hoặc approver
+    participant U as Vendor engineer
+    participant I as Authentication source
+    participant P as Organization PAM
+    participant O as Owner or approver
     participant G as Gateway
     participant T as Target
-    U->>P: Yêu cầu target, role và cửa sổ
-    P->>P: Kiểm tra danh tính được tiếp nhận và entitlement
-    P->>O: Xin phê duyệt nếu policy yêu cầu
-    O-->>P: Quyết định có phạm vi
-    P->>I: Xác thực hoặc step-up theo tích hợp
-    I->>U: Tương tác MFA
-    U->>I: Hoàn thành tương tác
-    I-->>P: Kết quả xác thực
-    P->>P: Kiểm tra bằng chứng và các điều kiện hiện tại
-    P->>G: Quyền mở phiên giới hạn
-    G->>T: Kết nối bằng tài khoản được quản lý
-    G-->>P: Kết quả phiên và định danh bằng chứng
+    U->>P: Request target, role, and window
+    P->>P: Verify onboarded identity and entitlement
+    P->>O: Request approval if required by policy
+    O-->>P: Scoped decision
+    P->>I: Authenticate or step-up per integration
+    I->>U: MFA interaction
+    U->>I: Complete interaction
+    I-->>P: Authentication outcome
+    P->>P: Verify evidence and current conditions
+    P->>G: Bounded session launch permission
+    G->>T: Connect using managed account
+    G-->>P: Session result and evidence identifiers
 ~~~
 
-Thứ tự phê duyệt và xác thực có thể khác theo kiến trúc. Những ràng buộc cần giữ là:
+The order of approval and authentication may vary by architecture. Constraints to preserve:
 
-- Chủ thể nhận quyền được xác định rõ.
-- MFA đạt không bỏ qua entitlement hoặc phê duyệt.
-- Quyết định gắn với target, role và thời gian phù hợp.
-- Điều kiện được kiểm tra trước khi quyền có thể sử dụng.
-- Gateway không trở thành đường tới đích tùy ý.
-- Hoạt động tại đích có thể liên kết về người dùng vendor.
+- The subject receiving privileges is clearly identified.
+- Passing MFA does not bypass entitlement or approval.
+- Decisions bind to appropriate target, role, and time.
+- Conditions are checked before privileges can be used.
+- The gateway does not become a path to arbitrary targets.
+- Target activity can be linked back to the vendor user.
 
-Nếu tổ chức tin cậy MFA do vendor thực hiện, vẫn cần giữ quyền quyết định truy cập tại tổ chức. Một kỹ sư xác thực thành công tại vendor không tự trở thành thành viên nhóm quản trị production.
+Even if the organization trusts vendor-performed MFA, it must retain access decision authority. An engineer authenticating successfully at the vendor does not automatically become a member of production admin groups.
 
-## 9. Kết hợp với least privilege, JIT/JEA và vault
+## 9. Combining with Least Privilege, JIT/JEA, and Vault
 
-### 9.1. MFA xác thực, role giới hạn tác vụ
+### 9.1. MFA Authenticates; Roles Bound Tasks
 
-Role “support” có thể rộng hơn công việc thực tế. Cần kiểm tra quyền hiệu lực: xem dữ liệu gì, sửa gì, mở shell hay công cụ nào, có thể tạo tài khoản hoặc lấy secret khác không.
+A `support` role may be broader than the actual task. Inspect effective permissions: what data can be viewed, what modified, which shell or tools opened, and whether other accounts or secrets can be fetched.
 
-Một tài khoản vendor có MFA vẫn có thể gây ảnh hưởng lớn nếu được toàn quyền trên nhiều target. Phạm vi quyền cần theo công việc và khả năng thực thi tại đích.
+A vendor account with MFA can still cause major impact if given full rights on many targets. Scope must align with tasks and target-side enforcement capabilities.
 
-JEA có thể giới hạn tác vụ nếu nền tảng hỗ trợ và cấu hình đã được kiểm chứng. Một ghi chú “chỉ chẩn đoán” không tạo ra giới hạn kỹ thuật.
+JEA can restrict tasks if the platform supports it and configuration is verified. A note saying "diagnostics only" creates no technical boundary.
 
-### 9.2. JIT giảm thời gian giữ quyền
+### 9.2. JIT Reduces Privilege Holding Duration
 
-Thời hạn tài khoản, entitlement, phê duyệt, quyền mở phiên và session có thể khác nhau. Cần thiết kế sự phối hợp, thay vì chỉ đặt một ngày hết hạn hợp đồng.
+Account lifetimes, entitlements, approvals, launch permissions, and sessions can differ. Design coordination rather than setting only a contract end date.
 
-Ví dụ, tài khoản kỹ sư có thể tồn tại trong thời gian hợp tác nhưng quyền vào production chỉ kích hoạt cho từng công việc. Sau khi cửa sổ kết thúc, không được tiếp tục cấp phiên từ entitlement tạm đã hết hạn.
+For example, an engineer's account may exist for the partnership duration while production access activates per task. After the window closes, sessions must no longer be issued from expired temporary entitlements.
 
-Gia hạn cần được xử lý theo policy. MFA mới không tự gia hạn phê duyệt hoặc cửa sổ hỗ trợ.
+Extensions must be handled per policy. Fresh MFA does not automatically extend approvals or support windows.
 
-### 9.3. Vault và credential tại đích
+### 9.3. Vault and Target Credentials
 
-Gateway có thể dùng credential từ vault để kỹ sư không cần biết secret. Đây là một cách giảm phơi lộ, nhưng vẫn cần kiểm soát quyền của gateway và các đường dùng tài khoản đích.
+The gateway can use credentials from the vault so engineers do not need to know secrets. This reduces exposure, yet gateway permissions and paths using target accounts still require control.
 
-Nếu vendor được checkout secret, MFA tại thời điểm checkout chưa chứng minh mỗi lần dùng secret về sau đều được xác thực lại.
+If a vendor checks out a secret, MFA at checkout time does not prove every subsequent use of that secret was reauthenticated.
 
-Khi hết nhu cầu, xử lý credential theo loại và dependency: thu hồi grant, hết hạn credential tạm, rotation hoặc biện pháp phù hợp khác. Không tự rotation một credential dùng chung với dịch vụ mà chưa đánh giá ảnh hưởng.
+When the need ends, handle credentials by type and dependencies: revoke grants, expire temporary credentials, rotate, or apply other appropriate measures. Do not automatically rotate a credential shared with services without evaluating impact.
 
-## 10. Ví dụ: kỹ sư vendor hỗ trợ một máy chủ production
+## 10. Example: Vendor Engineer Supporting a Production Server
 
-### 10.1. Bối cảnh và policy minh họa
+### 10.1. Context and Illustrative Policy
 
-Kỹ sư Mai thuộc vendor A cần chẩn đoán app-prod-a. Người bảo trợ trong tổ chức xác nhận danh tính, nhiệm vụ và phạm vi.
+Engineer Mai from Vendor A needs to diagnose `app-prod-a`. The organization's sponsor confirms identity, assignment, and scope.
 
-Giả định hệ thống hỗ trợ role chẩn đoán đã kiểm chứng và một gateway có khả năng ghi nhận theo yêu cầu của tình huống.
+Assume the system supports a vetted diagnostic role and a gateway capable of recording per the scenario's requirements.
 
-Policy minh họa:
+Illustrative policy:
 
-- Chỉ Mai được nhận quyền theo yêu cầu này.
-- Chỉ app-prod-a và role chẩn đoán được cấp.
-- Cửa sổ công việc từ 20:00 đến 20:30 theo UTC+07:00.
-- Bằng chứng MFA dùng để mở phiên không quá 5 phút.
-- Không xuất credential và không mở đường truyền dữ liệu chưa duyệt.
-- Không cho thời lượng phiên vượt cuối cửa sổ.
-- Reconnect phải được kiểm tra theo policy hiện tại.
+- Only Mai receives privileges under this request.
+- Only `app-prod-a` and the diagnostic role are granted.
+- Work window is 20:00 to 20:30 UTC+07:00.
+- MFA evidence used to open the session is no older than 5 minutes.
+- No credential export and no unapproved data transfer channels.
+- Session duration cannot exceed window end.
+- Reconnects must be checked against current policy.
 
-Các giá trị thời gian chỉ phục vụ ví dụ. Triển khai cần policy phù hợp với môi trường.
+Time values serve the example only. Deployments need policies fitted to their environment.
 
-### 10.2. Đánh giá MFA từ vendor
+### 10.2. Evaluating MFA from Vendor
 
-Mai xác thực tại IdP của vendor. PAM nhận thông điệp hợp lệ nhưng chỉ thấy kết quả dựa trên một phiên cũ, chưa xác minh được bằng chứng MFA đủ mới.
+Mai authenticates at the vendor's IdP. PAM receives a valid message yet sees only results based on an old session, unable to verify sufficiently fresh MFA evidence.
 
-Có thể cần yêu cầu xác thực lại qua cơ chế được hỗ trợ hoặc dùng step-up do tổ chức kiểm soát. Nếu không có cách đáp ứng, yêu cầu chưa đủ điều kiện cấp theo luồng thông thường.
+Reauthentication via a supported mechanism or organization-controlled step-up may be required. If there is no compliant way to satisfy it, the request is ineligible under normal flows.
 
-Không sửa mapping thành “luôn đạt MFA” để xử lý việc thiếu dữ liệu. Nếu công việc thật sự cần một ngoại lệ, phải đi qua thẩm quyền và điều kiện ngoại lệ riêng.
+Do not alter mappings to "always MFA passed" to work around missing data. If the job truly requires an exception, it must go through separate exception authority and conditions.
 
-### 10.3. Mở phiên
+### 10.3. Opening the Session
 
-Khi bằng chứng đạt, PAM kiểm tra lại entitlement, phê duyệt và cửa sổ. Quyền mở phiên gắn với Mai, target và role được cấp.
+Once evidence passes, PAM re-checks entitlement, approval, and window. Session launch permission binds to Mai, target, and granted role.
 
-Gateway xác minh target, lấy credential theo quyền và mở phiên. Log cần liên kết được sự kiện xác thực với request, grant, gateway session và tài khoản tại đích.
+The gateway verifies the target, retrieves credentials per privilege, and opens the session. Logs must correlate the authentication event with request, grant, gateway session, and target account.
 
-Nếu Mai đổi sang máy chủ khác hoặc cần quyền sửa cấu hình, đó là thay đổi phạm vi. MFA thành công không tự làm thay đổi này hợp lệ.
+If Mai switches to another server or needs configuration-editing permissions, that is a scope change. Successful MFA does not validate that change on its own.
 
-### 10.4. Kết thúc và reconnect
+### 10.4. Termination and Reconnect
 
-Nếu mất kết nối lúc 20:20, thao tác resume không tự tạo một cửa sổ 30 phút mới. Các giới hạn đã định vẫn áp dụng.
+If connectivity drops at 20:20, resuming does not create a new 30-minute window. Defined limits still apply.
 
-Đến 20:30, hệ thống xử lý quyền và phiên theo thiết kế. Nếu gateway đã ngắt nhưng trạng thái tại đích chưa được xác nhận, cần ghi đúng phần còn chờ.
+At 20:30, the system handles privileges and sessions per design. If the gateway disconnected while target state remains unconfirmed, accurately record the pending piece.
 
-Sau công việc, người bảo trợ và quy trình liên quan xử lý quyền tạm, bằng chứng và các việc còn tồn tại. Đóng ticket không tự chứng minh credential, token và mọi phiên đã hết hiệu lực.
+After work finishes, the sponsor and relevant procedures handle temporary privileges, evidence, and remaining items. Closing a ticket does not prove credentials, tokens, and all sessions have expired.
 
-## 11. Thiết bị vendor và khả năng chiếm phiên
+## 11. Vendor Devices and Session Hijacking Potential
 
-MFA giúp giảm một số rủi ro chiếm danh tính, nhưng không tự bảo vệ mọi hoạt động trên một endpoint đã bị kiểm soát.
+MFA helps reduce certain identity-hijacking risks, yet does not automatically protect every activity on an already-compromised endpoint.
 
-Thiết bị vendor có thể chứa phần mềm không phù hợp, bị mất hoặc có khả năng làm lộ nội dung hiển thị và dữ liệu phiên. Các kiểm soát theo khả năng môi trường có thể gồm:
+Vendor devices may run inappropriate software, be lost, or expose displayed content and session data. Controls suited to environmental capabilities may include:
 
-- Điều kiện thiết bị hoặc môi trường truy cập được chấp nhận.
-- Workspace quản trị do tổ chức kiểm soát.
-- Hạn chế clipboard, tải tệp hoặc kênh bổ sung theo nhu cầu.
-- Không tiết lộ credential tại đích.
-- Phiên có thời hạn và cơ chế can thiệp.
-- Giám sát hoạt động và hành vi bất thường.
+- Accepted device posture or access environment conditions.
+- Organization-controlled administrative workspaces.
+- Clipboard, file transfer, or auxiliary channel restrictions as needed.
+- Not revealing target credentials.
+- Time-bounded sessions and intervention mechanisms.
+- Activity and anomalous behavior monitoring.
 
-Một workspace từ xa không làm biến mất mọi rủi ro của thiết bị đầu cuối. Người dùng vẫn có thể xem hoặc nhập dữ liệu qua client; mức bảo vệ cần được đánh giá đúng khả năng.
+A remote workspace does not eliminate all endpoint risks. Users can still view or type data via the client; protection levels must be assessed realistically.
 
-Cookie, token và quyền mở phiên sau MFA cũng cần được bảo vệ. Nếu một đối tượng cho phép tiếp tục truy cập khi bị lấy, MFA ban đầu không tự ngăn việc dùng lại đối tượng đó.
+Cookies, tokens, and launch permissions after MFA also need protection. If an artifact lets someone continue access when stolen, initial MFA does not prevent reuse of that artifact.
 
-Không đưa token, liên kết resume nhạy cảm hoặc credential vào log và ticket không cần thiết.
+Do not place tokens, sensitive resume links, or credentials into logs and tickets unnecessarily.
 
-## 12. Mất thiết bị, đổi phương thức và phục hồi
+## 12. Lost Devices, Method Changes, and Recovery
 
-### 12.1. Xác định bên có quyền xử lý
+### 12.1. Identifying Who Has Authority to Act
 
-Nếu vendor quản lý authenticator, helpdesk của tổ chức có thể không có quyền reset tại IdP của vendor. Ngược lại, vendor không tự có quyền bỏ điều kiện PAM của tổ chức.
+If the vendor manages authenticators, the organization's helpdesk may lack permission to reset at the vendor's IdP. Conversely, the vendor has no unilateral authority to waive the organization's PAM conditions.
 
-Quy trình phối hợp cần xác định ai xác minh danh tính, ai thực hiện thay đổi và ai quyết định truy cập trở lại.
+Coordinated workflows must define who verifies identity, who executes changes, and who decides return to access.
 
-Một yêu cầu từ số điện thoại hoặc email tự khai chưa đủ để bỏ MFA. Cần sử dụng quy trình và nguồn đối chiếu đã thiết lập, đặc biệt khi yêu cầu có tính khẩn cấp.
+A request from a self-declared phone number or email is insufficient to waive MFA. Use established workflows and verification sources, especially when requests are urgent.
 
-### 12.2. Xử lý truy cập trong lúc chưa xác minh
+### 12.2. Handling Access Pending Verification
 
-Theo tình huống và policy, có thể cần chặn cấp mới hoặc xử lý các phiên liên quan trong phạm vi của tổ chức trong khi vendor điều tra thiết bị mất.
+Depending on the scenario and policy, new provisioning may need to be blocked or related sessions within the organization's scope handled while the vendor investigates the lost device.
 
-Cần phân biệt:
+Distinguish:
 
-- Khóa hoặc thay authenticator.
-- Khóa tài khoản nguồn.
-- Thu hồi quyền ở PAM.
-- Vô hiệu token hoặc cookie.
-- Kết thúc gateway session.
-- Xác nhận kết quả tại target.
+- Locking or replacing the authenticator.
+- Locking the source account.
+- Revoking privileges in PAM.
+- Invalidating tokens or cookies.
+- Terminating gateway sessions.
+- Confirming results at targets.
 
-Một thao tác reset MFA không tự thực hiện mọi hành động còn lại.
+An MFA reset action does not automatically perform all remaining actions.
 
-### 12.3. Phương thức dự phòng
+### 12.3. Fallback Methods
 
-Có thể có phương thức dự phòng đáp ứng profile đã định. Việc cấp và lưu giữ chúng cần giữ trách nhiệm cá nhân và khả năng thu hồi.
+Fallback methods meeting the defined profile may exist. Issuing and storing them must preserve individual accountability and revocation capability.
 
-Không chia sẻ recovery code cho cả đội hỗ trợ để tránh gián đoạn. Nếu phương thức dự phòng yếu hơn mức bắt buộc, cần xử lý đúng policy ngoại lệ thay vì coi là tương đương.
+Do not share recovery codes across an entire support team to avoid disruption. If a fallback method is weaker than required, follow exception policy rather than treating it as equivalent.
 
-Sau phục hồi, kiểm tra lịch sử thay đổi và truy cập liên quan. Nếu có dấu hiệu giả mạo, việc người dùng đã đăng nhập lại thành công chưa đủ để đóng sự cố.
+After recovery, inspect change history and related access. If spoofing indicators exist, the user signing in successfully again is not enough to close the incident.
 
-## 13. Vendor rời dự án, đổi nhân sự hoặc có sự cố
+## 13. Vendor Leaving Project, Staff Turnover, or Incidents
 
-### 13.1. Thu hồi theo sự kiện
+### 13.1. Event-Driven Revocation
 
-Các sự kiện cần đưa vào vòng đời quyền gồm:
+Events to incorporate into the privilege lifecycle include:
 
-- Kỹ sư nghỉ việc hoặc đổi vai trò.
-- Kết thúc nhiệm vụ, hợp đồng hoặc quan hệ với nhà thầu phụ.
-- Mất thiết bị hoặc nghi lộ tài khoản.
-- Vendor thay đổi IdP, phương thức MFA hoặc quy trình phục hồi.
-- Phát hiện sự cố có thể ảnh hưởng miền tin cậy của vendor.
+- Engineer leaving or changing roles.
+- End of assignment, contract, or subcontractor relationship.
+- Lost device or suspected account exposure.
+- Vendor changing IdP, MFA methods, or recovery workflows.
+- Discovery of an incident potentially impacting the vendor's trust domain.
 
-Thời gian và kênh thông báo cần được thống nhất theo nhu cầu của tổ chức. Không dựa duy nhất vào việc “đến lần rà soát sau sẽ kiểm tra”.
+Notification timelines and channels must be agreed upon per organizational need. Do not rely solely on "checking at the next review cycle".
 
-### 13.2. Thu hồi trong phạm vi tổ chức
+### 13.2. Revocation Within the Organization's Scope
 
-Một kế hoạch có thể cần:
+A plan may need:
 
 ~~~text
-Ngừng tiếp nhận hoặc cấp mới cho chủ thể liên quan.
-Thu hồi entitlement và các grant theo phạm vi.
-Vô hiệu quyền mở phiên chưa dùng.
-Xử lý token, cookie và phiên của hệ thống liên quan.
-Ngắt hoặc kết thúc gateway session theo thẩm quyền.
-Xác minh trạng thái tại đích trong phạm vi hỗ trợ.
-Xử lý credential có nguy cơ đã bị sử dụng ngoài luồng.
-Lưu bằng chứng và phần còn chờ xử lý.
+Stop accepting or provisioning anew for the affected subject.
+Revoke entitlements and scoped grants.
+Invalidate unused session launch permissions.
+Handle related system tokens, cookies, and sessions.
+Disconnect or terminate gateway sessions per authority.
+Verify target state within supported scope.
+Handle credentials at risk of out-of-band use.
+Preserve evidence and remaining pending items.
 ~~~
 
-Đăng xuất khỏi IdP của vendor không tự chứng minh mọi phiên ứng dụng và PAM đã mất hiệu lực. Hệ thống đích có thể có vòng đời riêng.
+Signing out of the vendor's IdP does not prove all application and PAM sessions have lost validity. Target systems can have independent lifecycles.
 
-Nếu nghi nguồn xác thực của vendor bị ảnh hưởng, chỉ yêu cầu vendor phát lại bằng chứng MFA có thể chưa giải quyết ranh giới tin cậy đã bị suy giảm. Cần đánh giá phạm vi và quyết định tiếp nhận bằng chứng theo quy trình ứng phó.
+If the vendor's authentication source is suspected compromised, merely asking the vendor to re-issue MFA evidence may not address the degraded trust boundary. Assess scope and decide evidence acceptance per incident response workflows.
 
-### 13.3. Không gộp hoạt động con người với workload
+### 13.3. Do Not Merge Human Activity with Workloads
 
-Vendor có thể có cả kỹ sư tương tác và dịch vụ tự động tích hợp. Hai loại cần được kiểm kê riêng.
+A vendor may have both interactive engineers and automated integration services. Inventory the two separately.
 
-Một workload không thực hiện MFA tương tác như người dùng, nhưng vẫn cần danh tính máy, quyền hẹp, credential được quản lý và bằng chứng phù hợp. Không dùng một tài khoản kỹ sư với mã OTP chia sẻ để chạy automation lâu dài.
+A workload does not perform interactive MFA like a human, yet still needs machine identity, narrow permissions, managed credentials, and appropriate evidence. Do not use an engineer account with shared OTP codes to run long-term automation.
 
-## 14. Sự cố dịch vụ MFA và đường khẩn cấp
+## 14. MFA Service Outages and Emergency Paths
 
-Cần định nghĩa hành vi khi IdP, dịch vụ MFA hoặc tích hợp federation không hoạt động:
+Define behavior when the IdP, MFA service, or federation integration is down:
 
-- Có cấp phiên mới từ bằng chứng đã có không, và trong giới hạn nào?
-- Những phiên đang hoạt động chịu điều kiện gì?
-- Reconnect hoặc nâng quyền được xử lý ra sao?
-- Khi nào được dùng đường khẩn cấp đã được ủy quyền?
-- Ai chịu trách nhiệm quyết định và hậu kiểm?
+- Can new sessions be issued from existing evidence, and under what limits?
+- Which conditions apply to already-active sessions?
+- How are reconnects or privilege elevations handled?
+- When may an authorized emergency route be used?
+- Who is accountable for decisions and post-audit?
 
-Không mặc định mọi phiên phải dừng ngay hoặc mọi yêu cầu mới được bỏ MFA. Hành vi phải dựa trên policy và khả năng thực thi của từng luồng.
+Do not default to halting every session immediately or letting every new request drop MFA. Behavior must rely on policy and each flow's enforcement capability.
 
-Nếu có break-glass cho hỗ trợ vendor, đường đó cần danh tính có trách nhiệm, phạm vi hẹp, thời hạn và bằng chứng theo điều kiện sự cố. Có thể cần một hình thức thực hiện khác theo thiết kế, chẳng hạn người vận hành của tổ chức thực hiện tác vụ trong một quy trình hỗ trợ có giám sát.
+If break-glass exists for vendor support, that route needs an accountable identity, narrow scope, time limit, and evidence suited to incident conditions. Another execution model may be needed by design, such as an organization operator executing tasks in a supervised support workflow.
 
-Sau sử dụng phải xử lý quyền tạm, credential và ngoại lệ. Phiên mở theo ngoại lệ không được ghi thành “MFA đạt” nếu thực tế không có bằng chứng tương ứng.
+Afterward, handle temporary privileges, credentials, and exceptions. Sessions opened under exceptions must never be recorded as "MFA passed" if corresponding evidence does not actually exist.
 
-## 15. Bằng chứng để kiểm toán và điều tra
+## 15. Evidence for Auditing and Investigation
 
-Một chuỗi bằng chứng hữu ích cần liên kết:
+A useful evidence chain needs to correlate:
 
 ~~~text
-Cá nhân và vendor
-  → người bảo trợ, nhiệm vụ và thời hạn
-  → nguồn xác thực, sự kiện và profile được chấp nhận
-  → quyết định policy và các phê duyệt
-  → entitlement hoặc grant
-  → gateway session và tài khoản tại đích
-  → hoạt động quan sát được
-  → kết thúc, thu hồi và phần chưa xác minh.
+Individual and vendor
+  -> sponsor, assignment, and expiration
+  -> authentication source, event, and accepted profile
+  -> policy decisions and approvals
+  -> entitlement or grant
+  -> gateway session and target account
+  -> observable activity
+  -> termination, revocation, and unverified portions.
 ~~~
 
-Thông tin có thể bao gồm định danh sự kiện xác thực, nguồn phát hành, thời điểm được đánh giá, kết quả kiểm tra profile, request ID và session ID. Dữ liệu cụ thể phụ thuộc khả năng tích hợp.
+Information may include authentication event IDs, issuer, evaluation timestamp, profile check result, request ID, and session ID. Specific data depends on integration capability.
 
-Không lưu OTP, private key, recovery code, token đầy đủ hoặc dữ liệu sinh trắc học thô để chứng minh MFA đã xảy ra. Bằng chứng cần đủ cho mục đích và có quyền truy cập phù hợp.
+Do not store OTPs, private keys, recovery codes, full tokens, or raw biometric data to prove MFA occurred. Evidence must suffice for the purpose with appropriate access controls.
 
-Tổ chức và vendor cần thống nhất cách phối hợp đối chiếu khi xảy ra sự cố, kể cả múi giờ, định danh và khả năng truy xuất dữ liệu. Nếu chỉ vendor giữ một nguồn log quan trọng, cần biết giới hạn và cơ chế tiếp cận; không mặc định tổ chức sẽ luôn có dữ liệu ngay khi cần.
+The organization and vendor must agree on how to coordinate reconciliation during incidents, including time zones, identifiers, and data retrieval capability. If only the vendor holds a critical log source, understand limits and access mechanisms; do not assume the organization will always have data immediately when needed.
 
-Một log “MFA thành công” không chứng minh mọi thao tác trong phiên đều hợp lệ. Điều tra hoạt động vẫn cần bằng chứng phiên và target.
+A "MFA succeeded" log does not prove every operation in the session was valid. Activity investigation still requires session and target evidence.
 
-## 16. Kiểm chứng triển khai
+## 16. Deployment Verification
 
-| Tình huống | Kết quả cần quan sát theo policy |
+| Scenario | Outcome to Observe per Policy |
 |---|---|
-| Kỹ sư có danh tính riêng, đúng nhiệm vụ và MFA đạt | Chỉ mở phạm vi được cấp |
-| Tài khoản vendor không nằm trong danh sách được tiếp nhận | Không cấp chỉ vì xác thực thành công |
-| Người dùng tự khai cờ đã MFA | Không được coi là bằng chứng tin cậy |
-| Kết quả từ nguồn phát hành ngoài phạm vi | Không được tiếp nhận như nguồn đã cấu hình |
-| Thông điệp mới nhưng sự kiện xác thực cũ | Áp dụng đúng yêu cầu độ mới |
-| Luồng fallback không đạt profile | Không âm thầm ánh xạ thành đã đạt |
-| Đổi target hoặc role sau xác thực | Không vượt phạm vi bằng tham số đã sửa |
-| Hai người dùng chung tài khoản hoặc authenticator | Không kết luận đã có trách nhiệm cá nhân chỉ từ log MFA |
-| Kỹ sư bị gỡ quyền ở PAM nhưng IdP vendor còn hoạt động | Không cấp mới từ quyền đã bị thu hồi |
-| Reset MFA hoặc thêm thiết bị | Có bằng chứng và kiểm tra truy cập liên quan |
-| Reconnect ngoài cửa sổ công việc | Không tự kéo dài quyền |
-| Đường quản trị trực tiếp ngoài gateway | Được phát hiện và xử lý theo phạm vi |
-| Vendor đổi IdP hoặc cấu hình phát hành thuộc tính | Có quy trình cập nhật và kiểm chứng tương ứng |
-| Nguồn MFA không hoạt động | Dùng đúng hành vi thường hoặc khẩn cấp đã định |
-| Vendor hoặc kỹ sư hết nhiệm vụ | Thu hồi quyền, phiên và đối tượng liên quan theo thiết kế |
+| Engineer with individual identity, right assignment, and passing MFA | Only granted scope opens |
+| Vendor account not on accepted roster | Not granted merely because authentication succeeded |
+| User self-asserts MFA flag | Not treated as trusted evidence |
+| Result from out-of-scope issuer | Not accepted as configured source |
+| New message with stale authentication event | Freshness requirements applied properly |
+| Fallback flow fails profile | Not silently mapped to passed |
+| Target or role modified after authentication | Scope cannot be exceeded via modified parameters |
+| Two people share an account or authenticator | Individual accountability not concluded solely from MFA logs |
+| Engineer removed from PAM while vendor IdP stays active | No new provisioning from revoked rights |
+| MFA reset or device addition | Recorded with evidence and related access checked |
+| Reconnect outside work window | Does not automatically extend permissions |
+| Direct administrative path bypassing gateway | Detected and handled within scope |
+| Vendor changes IdP or attribute emission config | Corresponding update and verification workflow exists |
+| MFA source unavailable | Defined normal or emergency behavior applied |
+| Vendor or engineer assignment ends | Privileges, sessions, and related artifacts revoked per design |
 
-Thử nghiệm cần sử dụng tài khoản và tài nguyên được phép. Không thu thập mã OTP thật vào báo cáo; dùng các định danh sự kiện và kết quả kiểm tra.
+Testing must use authorized accounts and resources. Do not collect real OTP codes in reports; use event IDs and check results.
 
-Khi truy cập thất bại, phân biệt lỗi federation, bằng chứng không đạt, entitlement, phê duyệt, đường mạng và credential tại đích. Không tắt MFA hoặc mở trust rộng chỉ để xử lý một thông báo lỗi chung.
+When access fails, distinguish federation errors, non-compliant evidence, entitlements, approvals, network paths, and target credentials. Do not disable MFA or widen trust solely to resolve a generic error message.
 
-## 17. Chỉ số và sai lầm thường gặp
+## 17. Metrics and Common Mistakes
 
-Các chỉ số có thể hỗ trợ vận hành gồm:
+Metrics supporting operations include:
 
-- Người dùng vendor có sponsor, nhiệm vụ và thời hạn rõ.
-- Phiên có thể liên kết với bằng chứng MFA đáp ứng profile.
-- Yêu cầu bị từ chối do bằng chứng cũ, thiếu thuộc tính hoặc fallback.
-- Tài khoản không còn người bảo trợ hoặc nhiệm vụ hợp lệ.
-- Thời gian từ thông báo rời dự án tới kết quả thu hồi trong từng lớp.
-- Ngoại lệ MFA quá hạn.
-- Thay đổi authenticator hoặc trust chưa được đối chiếu.
-- Đường truy cập vendor chưa nằm trong phạm vi PAM.
+- Vendor users with clear sponsors, assignments, and expirations.
+- Sessions linkable to profile-compliant MFA evidence.
+- Requests denied due to stale evidence, missing attributes, or fallbacks.
+- Accounts lacking valid sponsors or assignments.
+- Time from project-departure notice to revocation outcomes across each layer.
+- Overdue MFA exceptions.
+- Unreconciled authenticator or trust changes.
+- Vendor access paths not yet inside PAM scope.
 
-Mẫu số phải rõ. Tỷ lệ đạt trong các phiên qua gateway không đại diện cho mọi đường quản trị nếu còn VPN, web, API hoặc console ngoài phạm vi.
+Denominators must be clear. Compliance rates across gateway sessions do not represent all administrative paths if VPN, web, API, or console paths remain out of scope.
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tin câu “vendor có MFA” mà không xác định profile | Các bên hiểu mức bảo đảm khác nhau | Thống nhất đặc tính và kiểm chứng luồng |
-| Cho cả tên miền vendor quyền vào production | Phạm vi chủ thể quá rộng | Kiểm soát từng danh tính và entitlement |
-| Dùng tài khoản hỗ trợ chung với một điện thoại | Khó quy trách nhiệm | Danh tính và authenticator cá nhân |
-| Coi token mới là MFA mới | Chấp nhận xác thực quá cũ | Kiểm tra semantics của bằng chứng |
-| Ánh xạ mọi fallback thành MFA đạt | Bỏ qua yêu cầu bắt buộc | Phân biệt phương thức và ngoại lệ |
-| MFA đạt là bỏ qua phê duyệt | Cấp quyền không đúng nhu cầu | Tách xác thực khỏi ủy quyền |
-| Vendor khóa tài khoản là coi mọi phiên đã dừng | Token và session tại tổ chức có thể còn | Thu hồi và xác minh từng lớp |
-| Reset MFA qua yêu cầu chưa xác minh | Có thể chuyển quyền cho kẻ giả mạo | Quy trình phục hồi có thẩm quyền |
-| Hết hợp đồng chỉ xóa một tài khoản | Bỏ sót grant, credential hoặc đường khác | Kiểm kê và thu hồi toàn bộ phạm vi liên quan |
-| Không có owner cho trust federation | Thay đổi có thể không được kiểm soát | Gắn trách nhiệm và vòng đời thay đổi |
+| Trusting "vendor has MFA" without defining a profile | Parties interpret assurance differently | Agree on properties and verify flow |
+| Granting whole vendor domain access to production | Subject scope far too broad | Control individual identities and entitlements |
+| Using shared support account with one phone | Weak attribution | Individual identities and authenticators |
+| Treating fresh token as fresh MFA | Accepts overly stale authentication | Check evidence semantics |
+| Mapping every fallback to MFA passed | Bypasses mandatory requirements | Separate methods and exceptions |
+| Bypassing approval once MFA passes | Grants access misaligned with need | Separate authentication from authorization |
+| Assuming vendor locking account stops all sessions | Organization tokens and sessions may remain | Revoke and verify layer by layer |
+| Resetting MFA on unverified request | May hand access to an impersonator | Authorized recovery workflow |
+| Deleting only one account at contract end | Misses grants, credentials, or other paths | Inventory and revoke entire related scope |
+| No owner for federation trust | Changes may go unreviewed | Assign accountability and change lifecycle |
 
-## 18. Bài tập áp dụng
+## 18. Applied Exercise
 
-Một doanh nghiệp cho đội vendor dùng chung tài khoản VPN và một tài khoản PAM. Vendor cho biết đã bật MFA tại IdP, nhưng PAM không lưu được thông tin phương thức hoặc thời điểm xác thực. Khi đổi kỹ sư, đội chỉ chuyển điện thoại nhận mã cho người mới. Kết thúc đợt hỗ trợ, người bảo trợ đóng ticket nhưng chưa kiểm tra phiên và quyền còn lại.
+An enterprise lets a vendor team share a VPN account and one PAM account. The vendor states MFA is enabled at the IdP, yet PAM cannot store method or authentication time details. When rotating engineers, the team simply hands the OTP-receiving phone to the new person. At the end of the support engagement, the sponsor closes the ticket without checking remaining sessions and privileges.
 
-Hãy xây dựng phương án trả lời:
+Develop a response plan answering:
 
-1. Danh tính nào cần được tách để giữ trách nhiệm cá nhân?
-2. Thông tin nào cần kiểm chứng trước khi tin cậy MFA từ vendor?
-3. Tổ chức và vendor chịu trách nhiệm gì trong đăng ký, phục hồi và thu hồi?
-4. Làm thế nào gắn yêu cầu với đúng target, role và cửa sổ công việc?
-5. Những đường truy cập hoặc credential nào có thể còn dùng ngoài phiên PAM?
-6. Cần bằng chứng nào để xác nhận quyền đã kết thúc?
-7. Nếu vendor chưa phát hành được bằng chứng đủ mới, phương án nào có thể đáp ứng policy và ai quyết định ngoại lệ nếu cần?
+1. Which identities need to be separated to preserve individual accountability?
+2. What details must be verified before trusting MFA from the vendor?
+3. What are the organization's and vendor's responsibilities across enrollment, recovery, and revocation?
+4. How are requests bound to the exact target, role, and work window?
+5. Which access paths or credentials might still be usable outside the PAM session?
+6. What evidence is needed to confirm privileges have ended?
+7. If the vendor cannot yet emit sufficiently fresh evidence, what options can satisfy policy and who approves exceptions if needed?
 
-Một phương án đạt mục tiêu cần chỉ rõ người sử dụng, nguồn bằng chứng, policy tiếp nhận, lớp thực thi và vòng đời thu hồi. Chỉ bật một tùy chọn MFA hoặc thêm một dòng cam kết trong hợp đồng chưa đủ để chứng minh truy cập đặc quyền của vendor đã được kiểm soát.
+A plan meets objectives when it clearly states users, evidence sources, acceptance policies, enforcement layers, and revocation lifecycles. Simply toggling an MFA option or adding a clause to a contract is not enough to prove vendor privileged access is controlled.

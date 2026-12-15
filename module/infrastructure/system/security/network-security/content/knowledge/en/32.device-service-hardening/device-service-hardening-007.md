@@ -1,113 +1,113 @@
-# AAA cho thiết bị mạng: xác thực, phân quyền và ghi nhận hoạt động quản trị
+# AAA for Network Devices: Authentication, Authorization, and Accounting
 
-Khi quản trị router, switch, firewall, VPN gateway, wireless controller hoặc thiết bị bảo mật, chỉ có mật khẩu SSH mạnh là chưa đủ. Tổ chức cần biết **ai đã truy cập**, **được phép làm gì** và **đã thực hiện những hành động nào**. Ba câu hỏi này tạo thành mô hình **AAA: Authentication, Authorization, Accounting**, một lớp hardening quan trọng cho *management plane* của thiết bị mạng.
+When managing routers, switches, firewalls, VPN gateways, wireless controllers, or security appliances, a strong SSH password alone is not enough. An organization needs to know **who accessed the device**, **what they are permitted to do**, and **which actions they performed**. These three questions form the **AAA model: Authentication, Authorization, and Accounting**, a vital hardening layer for the network device *management plane*.
 
-Bài học tập trung vào AAA đối với **quản trị viên và dịch vụ tự động hóa quản trị thiết bị**, trong phạm vi an ninh mạng, phân đoạn, firewall, VPN, IDS/IPS và giám sát hạ tầng. AAA cho người dùng truy cập mạng qua 802.1X có liên quan, nhưng cần phân biệt với AAA của phiên SSH/console hoặc API quản trị thiết bị.
+This lesson focuses on AAA for **human administrators and automated device-management services** within the scope of network security, segmentation, firewalls, VPNs, IDS/IPS, and infrastructure monitoring. User network access AAA via 802.1X is related, but must be distinguished from AAA for SSH/console sessions or device management APIs.
 
-## 1. Ba thành phần của AAA
+## 1. Three Components of AAA
 
-| Thành phần | Câu hỏi kiểm soát | Cơ chế thường gặp | Ví dụ |
+| Component | Control Question | Common Mechanisms | Example |
 | --- | --- | --- | --- |
-| **Authentication (xác thực)** | Danh tính khai báo có được kiểm chứng không? | Username/password, khóa SSH, chứng chỉ, MFA tích hợp qua hệ thống định danh | Quản trị viên đăng nhập switch qua SSH; hệ thống kiểm tra tài khoản và yếu tố xác thực bổ sung. |
-| **Authorization (phân quyền)** | Danh tính đó có được phép vào chế độ hoặc thực hiện hành động này không? | Role/privilege, nhóm, policy, kiểm tra lệnh theo từng lần gọi | Nhân viên NOC được xem trạng thái cổng nhưng không được sửa cấu hình firewall. |
-| **Accounting (ghi nhận hoạt động)** | Ai đã làm gì, khi nào, trên thiết bị nào, kết quả ra sao? | Log phiên và lệnh, AAA accounting, syslog, audit trail | Hệ thống lưu thời gian mở phiên, thiết bị đích và lệnh thay đổi cấu hình. |
+| **Authentication** | Is the claimed identity verified? | Username/password, SSH keys, certificates, MFA integrated via identity systems | An admin logs into a switch over SSH; the system verifies the account and additional auth factor. |
+| **Authorization** | Is that identity permitted to enter this mode or perform this action? | Roles/privileges, groups, policies, per-call command checks | NOC staff may view port status but cannot edit firewall configurations. |
+| **Accounting** | Who did what, when, on which device, and with what outcome? | Session and command logs, AAA accounting, syslog, audit trails | The system records session start time, target device, and config-modifying commands. |
 
-Ba bước có quan hệ chặt chẽ nhưng phục vụ mục đích khác nhau. Một người dùng **được xác thực** không nhất thiết **được phép** chạy lệnh. Một lệnh được phép cũng cần **ghi nhận** để điều tra sự cố và kiểm toán. Accounting cho biết hoạt động đã được ghi nhận; nó tự thân không ngăn hành động trái phép.
+These three steps are closely linked yet serve distinct purposes. An **authenticated** user is not necessarily **authorized** to run a command. Even an authorized command must be **logged** for incident investigation and auditing. Accounting shows actions were recorded; by itself, it does not prevent unauthorized actions.
 
-Ví dụ: tài khoản `noc-readonly` đăng nhập hợp lệ vào switch `SW-CORE-01`. AAA xác thực tài khoản, gán vai trò chỉ đọc, từ chối lệnh cấu hình VLAN và ghi sự kiện từ chối. Việc từ chối lệnh thuộc **authorization**; bản ghi sự kiện thuộc **accounting**.
+Example: account `noc-readonly` validly logs into switch `SW-CORE-01`. AAA authenticates the account, assigns a read-only role, denies a VLAN configuration command, and logs the denial event. Denying the command is **authorization**; recording the event is **accounting**.
 
-## 2. Kiến trúc AAA trên mạng quản trị
+## 2. AAA Architecture on the Management Network
 
 ```mermaid
 flowchart LR
-    U[Quản trị viên / Hệ thống tự động hóa] -->|SSH / API quản trị| D[Router / Switch / Firewall]
-    D -->|Yêu cầu Authentication| S[(AAA server / cluster)]
-    S -->|Kiểm tra danh tính / MFA / nhóm| I[(Identity provider)]
-    S -->|Kết quả xác thực và quyền| D
-    D -->|Kiểm tra Authorization| S
-    D -->|Accounting phiên / lệnh| S
-    D -->|Syslog / audit bổ trợ| L[(SIEM / kho log)]
-    S -->|Chuyển tiếp log| L
+    U[Administrators / Automation Systems] -->|SSH / Management API| D[Router / Switch / Firewall]
+    D -->|Authentication request| S[(AAA server / cluster)]
+    S -->|Verify identity / MFA / groups| I[(Identity provider)]
+    S -->|Auth result and privileges| D
+    D -->|Authorization check| S
+    D -->|Session / command accounting| S
+    D -->|Supplemental syslog / audit| L[(SIEM / log store)]
+    S -->|Forward logs| L
 ```
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-- **AAA client / Network Access Server (NAS):** Thiết bị mạng cần kiểm soát truy cập; trong mô hình quản trị thiết bị, router/switch/firewall thường là client của máy chủ AAA.
-- **AAA server:** Máy chủ TACACS+ hoặc RADIUS, thực thi chính sách và có thể trao đổi với LDAP, Active Directory, IdP hoặc nền tảng MFA tùy sản phẩm.
-- **Hệ thống định danh:** Quản lý tài khoản, nhóm, vòng đời nhân sự, điều kiện xác thực. Không nên cho rằng mọi giao thức AAA đều hỗ trợ MFA trực tiếp theo cùng một cách.
-- **Hệ thống audit/SIEM:** Thu thập nhật ký từ cả thiết bị và máy chủ AAA, phục vụ đối chiếu khi một nguồn mất log hoặc bị chiếm quyền.
+- **AAA client / Network Access Server (NAS):** The network device enforcing access control; in device administration, routers/switches/firewalls act as clients to the AAA server.
+- **AAA server:** A TACACS+ or RADIUS server enforcing policy and optionally communicating with LDAP, Active Directory, an IdP, or an MFA platform depending on the product.
+- **Identity system:** Manages accounts, groups, personnel lifecycle, and authentication conditions. Do not assume every AAA protocol supports MFA directly in the same manner.
+- **Audit/SIEM system:** Collects logs from both devices and AAA servers for cross-checking if one source loses logs or is compromised.
 
-Luồng đăng nhập điển hình: (1) quản trị viên kết nối qua SSH từ mạng quản trị; (2) thiết bị chuyển yêu cầu xác thực tới AAA; (3) server kiểm chứng danh tính, nếu cấu hình có thể yêu cầu MFA; (4) thiết bị thiết lập phiên theo quyền được cấp; (5) các hành động được phân quyền và ghi log; (6) khi kết thúc, sự kiện đóng phiên được lưu.
+Typical login flow: (1) an admin connects over SSH from the management network; (2) the device forwards the auth request to AAA; (3) the server verifies identity and, if configured, prompts for MFA; (4) the device starts a session with granted privileges; (5) actions are authorized and logged; (6) upon exit, session termination is recorded.
 
-**Điểm quan trọng:** Thiết bị phải thực sự áp dụng kết quả phân quyền, không thể chỉ hiển thị role trong giao diện AAA rồi mặc nhiên xem là có kiểm soát. Chức năng kiểm tra từng lệnh còn phụ thuộc hỗ trợ của hệ điều hành thiết bị và giao thức.
+**Critical point:** The device must genuinely enforce the authorization result rather than just displaying roles in an AAA UI and assuming control exists. Per-command checking also depends on device OS and protocol support.
 
-## 3. TACACS+ và RADIUS: dùng giao thức nào?
+## 3. TACACS+ vs. RADIUS: Which Protocol to Use?
 
-| Tiêu chí | TACACS+ | RADIUS |
+| Criterion | TACACS+ | RADIUS |
 | --- | --- | --- |
-| Trường hợp thường dùng | AAA cho người quản trị thiết bị mạng | Network access, VPN, Wi-Fi/802.1X; một số thiết bị cũng hỗ trợ AAA cho quản trị |
-| Vận chuyển phổ biến | TCP, cổng 49 | UDP 1812 cho authentication/authorization và UDP 1813 cho accounting; có triển khai bảo vệ qua TLS (RadSec) tùy hỗ trợ |
-| Mô hình dịch vụ | Có các loại thông điệp riêng cho authentication, authorization, accounting | Authorization gắn với trao đổi Access-Request/Access-Accept và thuộc tính trả về; accounting qua bản tin riêng |
-| Phân quyền lệnh CLI | Thường phù hợp để xin phép theo từng lệnh khi thiết bị hỗ trợ | Thường dùng thuộc tính role/privilege; kiểm soát từng lệnh tùy nhà sản xuất, không nên mặc định có |
-| Bảo vệ dữ liệu | TACACS+ truyền thống che một phần nội dung nhưng **không cung cấp cơ chế mã hóa/xác thực mạnh như TLS** | RADIUS/UDP truyền thống có giới hạn bảo mật; cần mạng quản trị bảo vệ và dùng phương thức vận chuyển bảo mật khi hỗ trợ |
-| Lựa chọn vận hành | Hay được chọn cho quản trị CLI cần audit/phân quyền chi tiết | Thích hợp khi hệ thống sẵn dùng RADIUS và thiết bị hỗ trợ chính sách quản trị yêu cầu |
+| Common use case | AAA for network device administrators | Network access, VPN, Wi-Fi/802.1X; some devices also support it for admin AAA |
+| Common transport | TCP, port 49 | UDP 1812 for authn/authz and UDP 1813 for accounting; TLS protection (RadSec) available where supported |
+| Service model | Separate message types for authentication, authorization, and accounting | Authorization tied to Access-Request/Access-Accept exchanges and returned attributes; accounting via separate messages |
+| CLI command authorization | Often well-suited for per-command authorization when supported by device | Commonly uses role/privilege attributes; per-command control is vendor-dependent and should not be assumed |
+| Data protection | Traditional TACACS+ obfuscates parts of packets but **does not provide strong encryption/authentication like TLS** | Traditional RADIUS/UDP has security limits; requires a protected management network and secure transport where supported |
+| Operational choice | Often chosen for CLI management needing granular audit/authorization | Appropriate when RADIUS infrastructure exists and devices support required admin policies |
 
-**TACACS+** theo RFC 8907 phù hợp với mô hình yêu cầu quyền thực thi lệnh, nhưng hỗ trợ kiểm tra lệnh và mức độ ghi log thực tế phụ thuộc thiết bị, phiên bản phần mềm, AAA server và cấu hình. TACACS+ truyền thống sử dụng cơ chế bảo vệ dựa trên shared secret, **không thay thế được kênh bảo mật đầu cuối hiện đại**. Nên giới hạn lưu lượng TACACS+ trong mạng quản trị cách ly và sử dụng lớp bảo vệ bổ sung phù hợp kiến trúc, chẳng hạn IPsec khi cần qua vùng không tin cậy.
+**TACACS+** per RFC 8907 fits per-command authorization models, though actual command-checking support and logging detail depend on device hardware, OS version, AAA server, and config. Traditional TACACS+ relies on shared-secret obfuscation and **cannot replace a modern end-to-end secure channel**. Keep TACACS+ traffic inside an isolated management network and add architectural transport protection—such as IPsec—when traversing untrusted zones.
 
-**RADIUS** theo RFC 2865/2866 phổ biến trong xác thực truy cập. Không nên suy rằng shared secret và cơ chế bảo vệ của RADIUS/UDP truyền thống đủ chống nghe lén, giả mạo hoặc sửa đổi trên mạng không tin cậy. RadSec (RADIUS over TLS, RFC 6614) có thể bổ sung bảo vệ kênh ở môi trường hỗ trợ. Luôn kiểm tra tính tương thích server, firmware, chính sách mã hóa và phương án dự phòng trước khi triển khai.
+**RADIUS** per RFC 2865/2866 is widespread for access authentication. Never assume traditional RADIUS/UDP shared secrets sufficiently resist eavesdropping, spoofing, or tampering on untrusted networks. RadSec (RADIUS over TLS, RFC 6614) can add transport protection in supported environments. Always verify server compatibility, firmware, cryptographic policy, and fallback options before deployment.
 
-**Không nhầm lẫn hai trường hợp:**
+**Do not confuse two scenarios:**
 
-- *Quản trị switch qua SSH:* người quản trị đăng nhập để xem/sửa cấu hình; AAA xác thực tài khoản quản trị và giới hạn lệnh.
-- *Người dùng cắm laptop vào cổng switch 802.1X:* thiết bị switch có thể làm authenticator, chuyển trao đổi EAP qua RADIUS để quyết định quyền truy cập mạng; đó là kiểm soát truy cập mạng (NAC), không tự động phân quyền CLI quản trị switch.
+- *Administering a switch via SSH:* an admin logs in to view/modify config; AAA authenticates the admin account and restricts commands.
+- *A user plugging a laptop into an 802.1X switch port:* the switch acts as an authenticator forwarding EAP exchanges over RADIUS to decide network access; that is network access control (NAC), not automatically switch CLI administration authorization.
 
-## 4. Chính sách phân quyền: quyền tối thiểu và tách nhiệm vụ
+## 4. Authorization Policy: Least Privilege and Separation of Duties
 
-Thiết kế **RBAC (role-based access control)** bắt đầu từ công việc mà vai trò cần thực hiện, không bắt đầu từ nhóm tài khoản nào thuận tiện để cấp quyền `admin`.
+**RBAC (role-based access control)** design starts from the tasks a role must perform, not from whichever account group makes granting `admin` easiest.
 
-| Vai trò ví dụ | Quyền nên có | Giới hạn cần đặt |
+| Example Role | Appropriate Permissions | Required Limits |
 | --- | --- | --- |
-| `noc-viewer` | Xem trạng thái interface, route, log vận hành đã cho phép | Không sửa cấu hình, không xem secret, không khởi động lại thiết bị |
-| `network-operator` | Một số lệnh vận hành giới hạn theo runbook | Không sửa AAA, ACL quản trị, routing policy lõi nếu không được duyệt |
-| `network-admin` | Thay đổi cấu hình thiết bị trong phạm vi được giao | Không được tự tắt audit, cấp quyền cao hơn hoặc xóa chứng cứ theo mặc định |
-| `security-admin` | Quản lý chính sách bảo mật, phân quyền, kiểm tra sự kiện | Phân tách với quyền tự phê duyệt thay đổi và quản trị kho log khi khả thi |
-| `automation-bot` | Chỉ hành động API/CLI cần cho tác vụ tự động | Danh tính máy riêng, không dùng tài khoản cá nhân, secret xoay vòng và quyền theo phạm vi |
-| `break-glass-admin` | Quyền khôi phục khẩn cấp khi AAA trung tâm không hoạt động | Bảo quản an toàn, giám sát, kiểm tra định kỳ, dùng có ghi nhận và thu hồi/đổi thông tin sau sự cố |
+| `noc-viewer` | View interface status, routes, and permitted ops logs | No config edits, no viewing secrets, no device reboots |
+| `network-operator` | Limited operational commands per runbook | Cannot alter AAA, management ACLs, or core routing policy without approval |
+| `network-admin` | Modify device configuration within assigned scope | Cannot disable auditing, elevate own privileges, or delete evidence by default |
+| `security-admin` | Manage security policies, permissions, and event review | Separated from self-approving changes and log-store admin where feasible |
+| `automation-bot` | Only API/CLI actions needed for automated tasks | Dedicated machine identity, no human account reuse, rotated secrets, scoped rights |
+| `break-glass-admin` | Emergency recovery rights when central AAA is down | Securely vaulted, monitored, periodically tested, logged and rotated/revoked after use |
 
-Chính sách nên áp dụng **least privilege**, **separation of duties**, giới hạn thiết bị/vùng mạng, cửa sổ thời gian khi cần và quá trình phê duyệt thay đổi. Thực tế việc kiểm tra lệnh chính xác có thể phức tạp: một lệnh được phép ở chế độ xem có thể làm lộ secret; cùng lệnh cấu hình có thể có tác động khác tùy context. Cần kiểm thử trên **phiên bản hệ điều hành và chế độ CLI thực tế**.
+Policies should enforce **least privilege**, **separation of duties**, device/zone scoping, time windows when needed, and change approvals. Exact command filtering can be nuanced in practice: an allowed view command might expose secrets, and the same config command can have different impacts depending on context. Test on the **actual OS version and CLI mode**.
 
-Không dùng một tài khoản `admin` chung cho toàn đội. Tài khoản riêng giúp truy nguyên theo cá nhân; nếu truy cập do công cụ tự động, dùng danh tính dịch vụ riêng để không nhập nhằng với hoạt động của con người. Với API quản trị (RESTCONF/NETCONF/API vendor), cần xác minh máy chủ áp dụng phân quyền trên từng thao tác; giới hạn lệnh CLI không nhất thiết áp dụng tương đương cho API.
+Never share one `admin` account across the entire team. Individual accounts enable personal attribution; when automation accesses devices, use dedicated service identities so human and machine actions do not blur. For management APIs (RESTCONF/NETCONF/vendor APIs), verify the server enforces authorization per operation; CLI command limits do not automatically translate equivalently to APIs.
 
-## 5. Hardening cho luồng AAA và mặt phẳng quản trị
+## 5. Hardening AAA Flows and the Management Plane
 
-### 5.1. Giới hạn đường truy cập
+### 5.1. Restricting Access Paths
 
-- Đặt interface quản trị trong **management VLAN/VRF** hoặc mạng out-of-band (OOB) riêng, điều khiển truy cập bằng ACL/firewall. Chỉ bastion/jump host, hệ thống automation và các máy quản trị được phê duyệt có quyền truy cập.
-- Dùng **SSH với thuật toán và khóa còn được hỗ trợ an toàn**, HTTPS/TLS khi quản trị web/API, tắt Telnet và các dịch vụ quản trị không cần thiết. Không mở rộng quyền chỉ vì gói AAA được bảo vệ: AAA không tự mã hóa phiên CLI.
-- Áp dụng MFA cho phiên quản trị qua IdP, AAA server, bastion hoặc cơ chế được vendor xác nhận. Kiểm tra MFA trên cả các đường SSH, web, console/OOB, API hoặc truy cập thông qua automation theo chính sách phù hợp.
-- Dùng ít nhất hai AAA server trong các miền lỗi phù hợp; kiểm thử routing, ACL, DNS nếu có, VRF nguồn và timeout. Đặt AAA server trong vùng tin cậy, chỉ cho phép thiết bị đăng ký kết nối tới dịch vụ.
-- Bảo vệ shared secret/credential bằng kho bí mật, giới hạn người đọc và có kế hoạch xoay vòng. Không nhúng secret thật trong tài liệu, ticket hoặc repository.
+- Place management interfaces on a **management VLAN/VRF** or separate out-of-band (OOB) network controlled by ACLs/firewalls. Only bastions/jump hosts, automation systems, and approved admin hosts may connect.
+- Use **SSH with securely supported algorithms and keys** and HTTPS/TLS for web/API management; disable Telnet and redundant management services. Do not relax access just because AAA packets are protected: AAA does not encrypt the CLI session itself.
+- Enforce MFA for admin sessions via IdP, AAA server, bastion, or vendor-verified mechanisms. Verify MFA coverage across SSH, web, console/OOB, APIs, or automation paths per policy.
+- Deploy at least two AAA servers across appropriate fault domains; test routing, ACLs, DNS if used, source VRFs, and timeouts. Place AAA servers in a trusted zone, permitting only registered devices to connect.
+- Protect shared secrets/credentials in a secret vault with restricted read access and rotation plans. Never embed real secrets in documentation, tickets, or repositories.
 
-### 5.2. Phân biệt từ chối xác thực và mất dịch vụ
+### 5.2. Distinguishing Authentication Rejection from Service Outage
 
-Một vấn đề thường gây lỗi bảo mật là **fallback sang tài khoản local**. Cần phân biệt:
+A common security flaw involves **fallback to local accounts**. Distinguish carefully:
 
-- **AAA server reachable và trả về reject:** danh tính hoặc chính sách bị từ chối; *không* được tự chuyển sang local để vượt qua quyết định từ chối.
-- **AAA server không liên lạc được / lỗi hệ thống:** nếu chính sách đã thiết kế, thiết bị có thể thử tài khoản khẩn cấp local dưới ràng buộc kiểm soát; hành vi chính xác phụ thuộc method list/vendor.
-- **Server cho phép đăng nhập nhưng không cấp quyền phù hợp:** tránh tự động nâng quyền hoặc cho toàn quyền CLI.
-- **Accounting mất kết nối:** quyết định cho tiếp tục hay chặn thao tác cần đánh giá đặc thù hệ thống; dù lựa chọn nào cũng phải tạo cảnh báo và có log bổ trợ. Không mặc định mọi thiết bị tự dừng phiên khi accounting không hoạt động.
+- **AAA server reachable and returns reject:** the identity or policy was explicitly denied; *never* fall back to local auth to bypass that rejection.
+- **AAA server unreachable / system error:** if policy allows, the device may try a local emergency account under controlled constraints; exact behavior depends on method lists and vendor.
+- **Server allows login but grants no proper privileges:** avoid automatically escalating privileges or granting full CLI access.
+- **Accounting interrupted:** whether to allow operations to proceed or block them requires system-specific risk assessment; either way, raise alerts and keep supplemental logs. Do not assume every device halts sessions when accounting fails.
 
-Cấu hình local fallback dễ biến thành lỗ hổng nếu tài khoản khẩn cấp bị biết rộng rãi hoặc thực thi sai điều kiện. Tài khoản emergency cần bảo quản riêng, không dùng hằng ngày, có quy trình kiểm soát và **không được phép vượt qua lệnh reject một cách vô tình**. Khi có điều kiện, kiểm tra khôi phục qua console/OOB để không bị khóa thiết bị lúc thay chính sách.
+Local fallback easily becomes a backdoor if emergency credentials are widely known or trigger under the wrong conditions. Emergency accounts must be stored separately, never used daily, governed by strict procedures, and **must not inadvertently bypass explicit rejections**. Test console/OOB recovery where possible so policy changes do not lock out devices.
 
-### 5.3. Tính toàn vẹn của log
+### 5.3. Log Integrity
 
-Accounting có thể ghi `start`, `stop`, thay đổi cấu hình, lệnh CLI và bản ghi bị từ chối, nhưng **khả năng ghi từng loại sự kiện tùy nền tảng**. Hãy kiểm thử thực tế. Tối thiểu nên có: `event_time_utc`, `device_id`, `source_ip`, `username` hoặc service principal, `session_id`, kênh SSH/console/API, loại hành động, quyết định authorization, kết quả thực thi (nếu có), request/command ID và nguồn log.
+Accounting can capture `start`, `stop`, config changes, CLI commands, and denied records, though **event-type support varies by platform**. Test empirically. At minimum capture: `event_time_utc`, `device_id`, `source_ip`, `username` or service principal, `session_id`, SSH/console/API channel, action class, authorization decision, execution outcome (if available), request/command ID, and log source.
 
-Đồng bộ thời gian bằng NTP hoặc dịch vụ thời gian đáng tin, theo dõi drift, gửi log ra SIEM tập trung, giới hạn quyền sửa/xóa và giữ log của cả **AAA server lẫn thiết bị**. Log của chính thiết bị có thể biến mất khi bị reset hoặc bị người có quyền cao xóa; cần nguồn quan sát độc lập. Tránh lưu mật khẩu, token, nội dung secret vào command log hay sự kiện vận hành.
+Synchronize clocks with NTP or a trusted time service, monitor drift, ship logs to a central SIEM, restrict edit/delete permissions, and retain logs from **both AAA servers and devices**. On-device logs can vanish upon reset or erasure by high-privilege actors; an independent observation source is essential. Avoid writing passwords, tokens, or secret contents into command logs or operational events.
 
-## 6. Mẫu cấu hình logic trung lập nhà sản xuất
+## 6. Vendor-Neutral Logical Policy Template
 
-Ví dụ dưới đây là **pseudo-configuration dùng để thiết kế chính sách**, không phải câu lệnh có thể dán trực tiếp vào Cisco IOS, Junos, FortiOS hay bất kỳ hệ điều hành nào:
+The example below is **pseudo-configuration for policy design**, not syntax to paste directly into Cisco IOS, Junos, FortiOS, or any OS:
 
 ```yaml
 management_plane:
@@ -130,31 +130,31 @@ management_plane:
       forward_to: "central-audit-collector"
 ```
 
-Bản đồ chính sách này phải được chuyển thành cú pháp phù hợp từng dòng firmware và thiết bị. Ví dụ, một thiết bị hỗ trợ TACACS+ xác thực nhưng không hỗ trợ command authorization cần được xử lý bằng role nội bộ có giới hạn và kiểm soát khác; không thể coi pseudo-config đã bảo đảm phân quyền từng lệnh.
+This policy map must be translated into exact syntax for each firmware and device family. For instance, a device supporting TACACS+ authentication without command authorization must be mitigated using restricted local roles and other controls; never assume a pseudo-config guarantees per-command enforcement.
 
-Quy trình triển khai an toàn:
+Safe deployment process:
 
-1. **Kiểm kê** loại thiết bị, firmware, giao thức quản trị, nhóm vận hành và hỗ trợ AAA/authz/accounting.
-2. **Thiết kế role** và matrix quyền; phân biệt quản trị thường nhật, automation và truy cập khẩn cấp.
-3. **Thiết lập máy chủ AAA** có dự phòng, đồng bộ đồng hồ, cấu hình định danh và chính sách MFA; tạo shared secret bằng hệ thống quản lý bí mật.
-4. **Bảo vệ đường truyền** tới AAA trên management VRF/ACL, xác thực đúng thiết bị NAS và giới hạn những client được gửi yêu cầu.
-5. **Thử trước trên một thiết bị có khả năng khôi phục qua console/OOB**, giữ một phiên quản trị đang mở; kích hoạt lần lượt xác thực, phân quyền phiên, phân quyền lệnh và accounting.
-6. **Kiểm tra quyền từng role** bằng những thao tác được phép và bị cấm, cả qua SSH và API/web khi có.
-7. **Thử kịch bản lỗi**: server timeout, reject, mất một máy chủ, mất cả cluster, accounting unavailable, MFA failure và đường OOB.
-8. **Triển khai theo đợt**, thu log và theo dõi lỗi đăng nhập/authorization trong thời gian giám sát; có cách rollback rõ ràng theo từng nền tảng.
+1. **Inventory** device types, firmware, management protocols, operations groups, and AAA/authz/accounting support.
+2. **Design roles** and permission matrices; separate daily ops, automation, and emergency access.
+3. **Stand up AAA servers** with redundancy, time sync, identity directories, and MFA policies; generate shared secrets via a secret manager.
+4. **Protect communication paths** to AAA over the management VRF/ACL, verify NAS identities, and restrict allowed client requests.
+5. **Pilot on one device with console/OOB recovery**, keeping an active management session open; enable authentication, session authorization, command authorization, and accounting incrementally.
+6. **Test each role's permissions** with both allowed and prohibited actions across SSH and API/web where present.
+7. **Test failure modes:** server timeout, explicit reject, single-node loss, full-cluster outage, accounting unavailable, MFA failure, and OOB paths.
+8. **Roll out in waves**, collect logs, monitor login/authorization errors during a burn-in period, and keep platform-specific rollback steps ready.
 
-## 7. Kịch bản minh họa: NOC không được thay ACL
+## 7. Illustrative Scenario: NOC Denied ACL Changes
 
-Giả sử `SW-DIST-02` là switch trong một vùng mạng phân đoạn; tài khoản `linh.noc` thuộc role `noc-viewer`. Tại `2026-11-28T03:15:10Z`, quản trị viên đăng nhập qua jump host. Các sự kiện minh họa:
+Suppose `SW-DIST-02` is a switch in a segmented zone; account `linh.noc` holds the `noc-viewer` role. At `2026-11-28T03:15:10Z`, the administrator logs in via the jump host. Illustrative events:
 
-| Thời điểm UTC | Sự kiện | Kết quả dự kiến |
+| UTC Time | Event | Expected Outcome |
 | --- | --- | --- |
-| `03:15:10` | `linh.noc` kết nối SSH, MFA thành công | Authentication **allow**; log phiên mở. |
-| `03:15:14` | Yêu cầu xem trạng thái interface | Authorization **allow**; hiển thị dữ liệu không nhạy cảm theo role. |
-| `03:15:21` | Thử vào cấu hình ACL ngoài quyền | Authorization **deny**; không thay đổi ACL; log lệnh bị từ chối nếu nền tảng hỗ trợ. |
-| `03:16:03` | Kết thúc phiên | Accounting ghi phiên đóng và thông tin thời gian. |
+| `03:15:10` | `linh.noc` connects via SSH, MFA succeeds | Authentication **allow**; session-open logged. |
+| `03:15:14` | Requests interface status | Authorization **allow**; non-sensitive data shown per role. |
+| `03:15:21` | Attempts ACL configuration outside role | Authorization **deny**; ACL unchanged; denied command logged if platform supports it. |
+| `03:16:03` | Session ends | Accounting logs session close and duration details. |
 
-Ví dụ sự kiện audit đã chuẩn hóa (dữ liệu giả):
+Example normalized audit event (fictitious data):
 
 ```json
 {
@@ -170,71 +170,71 @@ Ví dụ sự kiện audit đã chuẩn hóa (dữ liệu giả):
 }
 ```
 
-Nhật ký cho biết một yêu cầu thay đổi ACL **bị chặn** ở cấp quyền. Nó không tự chứng minh người thực hiện có ý đồ xấu: có thể là thao tác nhầm, lệnh từ script hoặc tài khoản bị lạm dụng. Nếu một nhật ký khác hiển thị ACL đã thực sự thay đổi, cần đối chiếu xem có đường quản trị khác, tài khoản khác hoặc lỗi thực thi policy.
+The log shows an ACL modification request was **blocked** at the authorization layer. It does not by itself prove malicious intent: it could be human error, a scripted command, or a compromised account. If another log shows the ACL actually changed, check for another management path, another account, or a policy enforcement bug.
 
-## 8. Bộ kiểm thử bắt buộc trước khi nghiệm thu
+## 8. Mandatory Pre-Acceptance Test Suite
 
-| Kiểm thử | Kỳ vọng | Dấu hiệu cấu hình sai |
+| Test | Expected | Sign of Misconfiguration |
 | --- | --- | --- |
-| User hợp lệ, đúng role | Đăng nhập thành công, đúng phạm vi quyền | Đăng nhập được nhưng trở thành superuser mặc định |
-| Sai mật khẩu/MFA | Bị từ chối, có log | Bỏ qua MFA qua đường khác không được phép |
-| User bị khóa/thu hồi | Không tạo phiên quản trị mới | Tài khoản đã nghỉ việc vẫn đăng nhập được |
-| Lệnh vượt quyền | Bị chặn, không thay đổi thiết bị | Role chỉ đọc chạy được lệnh cấu hình |
-| Server A lỗi, B còn sống | Tiếp tục theo chính sách dự phòng | Mất một node làm toàn bộ quản trị thất bại |
-| Tất cả AAA server mất kết nối | Chỉ phương án break-glass được phê duyệt mới áp dụng | Tất cả người dùng local cũ đều tự động được quyền admin |
-| AAA server trả explicit reject | Từ chối; không bypass sang local do reject | Đăng nhập thành công bằng mật khẩu local dù server từ chối |
-| Accounting gián đoạn | Phát cảnh báo, log bổ trợ và xử lý theo chính sách | Không có cảnh báo, thiếu audit trail kéo dài |
-| Đường CLI và API | Áp dụng chính sách phù hợp ở từng kênh | CLI cấm thao tác nhưng API vẫn cho phép |
-| Đồng hồ/đường truyền sai lệch | Có cảnh báo, chẩn đoán được lỗi | Log không ghép được hoặc ghi sai thời điểm |
+| Valid user, right role | Login succeeds with exact privilege scope | Logs in but lands in default superuser |
+| Wrong password/MFA | Denied and logged | Bypasses MFA via an unpermitted path |
+| Locked/revoked user | Cannot open new management session | Former staff member can still log in |
+| Out-of-scope command | Blocked, device unchanged | Read-only role executes config commands |
+| Server A down, B alive | Continues per redundancy policy | Single node loss breaks all administration |
+| All AAA servers unreachable | Only approved break-glass method applies | All legacy local users automatically get admin |
+| AAA returns explicit reject | Denied; no fallback to local auth | Local password succeeds despite server rejection |
+| Accounting disrupted | Raises alert, fallback logging, follows policy | Silent failure, prolonged audit blind spot |
+| CLI and API paths | Consistent policy enforced on each channel | CLI blocks action while API still allows it |
+| Clock/path skew | Alert triggered, issue diagnosable | Logs cannot correlate or show wrong timestamps |
 
-Sau mỗi thử nghiệm, kiểm tra **trạng thái thiết bị và log ở cả hai phía**. Việc máy chủ AAA ghi `deny` chưa đủ nếu thiết bị đã thực thi lệnh; ngược lại, thiết bị từ chối lệnh nhưng server không thấy bản ghi có thể cho thấy thiết bị áp dụng role nội bộ hoặc log chưa được gửi đúng cách.
+After each test, check **device state and logs on both sides**. An AAA server logging `deny` means little if the device executed the command; conversely, a device denying a command with no server record may mean local role fallback or misconfigured logging.
 
-## 9. Sự cố thường gặp và cách chẩn đoán
+## 9. Common Failures and Safe Troubleshooting
 
-| Triệu chứng | Nhóm nguyên nhân cần kiểm tra | Cách xác minh an toàn |
+| Symptom | Cause Categories to Check | Safe Verification |
 | --- | --- | --- |
-| Mọi đăng nhập quản trị thất bại | Server AAA unreachable, sai VRF/source IP, ACL, khóa dùng chung, certificate/TLS, đồng hồ | Xem trạng thái kết nối từ management VRF, log AAA server và log thiết bị; khôi phục qua OOB khi cần |
-| Chỉ một user thất bại | Account bị khóa, nhóm/role sai, MFA fail, policy từ chối | Đối chiếu event ID, kết quả authn và trạng thái định danh |
-| Login thành công nhưng không vào được chế độ vận hành | Lỗi authorization exec/role mapping | Kiểm tra thuộc tính trả về và chính sách role trên đúng firmware |
-| Xem được nhưng không cấu hình được | Command authorization deny hoặc privilege mapping sai | So sánh lệnh được phép/bị cấm và log authz theo thời điểm |
-| Không thấy command accounting | Chưa bật đúng loại accounting, thiếu hỗ trợ thiết bị, log collector lỗi | Kiểm tra test lệnh an toàn và sự kiện phía AAA/SIEM |
-| Thiết bị dùng local bất ngờ | Timeout, route tới AAA hỏng, policy fallback sai | Kiểm tra log đánh dấu timeout/reject và phương thức AAA đã chọn |
-| Nhật ký không khớp nhau | Clock skew, timezone, NAT/proxy, thiếu session ID | Chuẩn hóa UTC, so khớp session/request ID và đường đi thực |
+| All admin logins fail | AAA server unreachable, wrong VRF/source IP, ACL, shared secret, cert/TLS, clock | Check connectivity from management VRF, AAA server logs, and device logs; recover via OOB if needed |
+| Single user fails | Locked account, wrong group/role, MFA failure, policy denial | Cross-check event ID, authn outcome, and directory state |
+| Login succeeds but cannot enter exec mode | Exec/role-mapping authorization error | Inspect returned attributes and role policy on exact firmware |
+| Can view but cannot configure | Command authz deny or wrong privilege mapping | Compare permitted/prohibited commands and authz logs by timestamp |
+| Missing command accounting | Accounting type not enabled, unsupported on device, collector failure | Run safe test command and check AAA/SIEM events |
+| Device unexpectedly uses local auth | Timeout, broken route to AAA, wrong fallback policy | Inspect logs for timeout/reject flags and chosen AAA method |
+| Logs fail to correlate | Clock skew, timezone mismatch, NAT/proxy, missing session ID | Normalize to UTC, match session/request IDs and actual paths |
 
-Khi khắc phục, tránh mở rộng role toàn cục hoặc tắt AAA chỉ để có thể đăng nhập nhanh. Ưu tiên truy cập OOB, kiểm tra chính sách và rollback trong phạm vi một thiết bị; sau sự cố, rà soát các tài khoản khẩn cấp và log bất thường.
+When troubleshooting, avoid widening roles globally or disabling AAA just to log in quickly. Prefer OOB access, policy inspection, and single-device rollback; afterward, review emergency account usage and anomalous logs.
 
-## 10. Đe dọa còn lại và giới hạn của AAA
+## 10. Residual Threats and Limitations of AAA
 
-- **Chiếm quyền AAA server hoặc IdP:** có thể cho phép đăng nhập trái phép hoặc cấp quyền sai. Cần phân quyền quản trị AAA riêng, MFA, cập nhật bản vá, theo dõi thay đổi policy và bảo vệ log độc lập.
-- **Đánh cắp phiên hoặc thiết bị quản trị:** AAA không thay thế hardening workstation/jump host; token, khóa SSH hoặc phiên đã xác thực có thể bị lạm dụng.
-- **Tài khoản dịch vụ có quyền cao:** automation khó áp dụng MFA dạng tương tác; cần danh tính máy, credential ngắn hạn hoặc luân chuyển, phạm vi thiết bị/lệnh và lưu dấu thao tác.
-- **Lỗ hổng firmware hoặc kênh quản trị không đi qua AAA:** có thể bỏ qua kiểm soát AAA. Hãy khóa cổng quản trị, vô hiệu hóa giao thức cũ, kiểm kê local account, cập nhật hệ điều hành và kiểm tra quyền API.
-- **Thiếu log hoặc sửa log:** accounting không bảo đảm mọi hành động đều được ghi khi thiết bị mất kết nối, bị chiếm quyền hoặc loại thao tác không được hỗ trợ. Dùng syslog tập trung và đối chiếu thay đổi cấu hình.
-- **Rủi ro khóa ngoài thiết bị:** AAA tập trung phụ thuộc kết nối và server; cần cụm dự phòng, OOB và break-glass đã thử nghiệm.
+- **AAA server or IdP compromise:** can enable unauthorized logins or improper privilege grants. Enforce separate AAA admin rights, MFA, patching, policy-change monitoring, and independent log protection.
+- **Session or management-workstation hijacking:** AAA does not replace workstation/jump-host hardening; tokens, SSH keys, or active sessions can be abused.
+- **Over-privileged service accounts:** automation cannot easily use interactive MFA; use machine identities, short-lived or rotated credentials, device/command scoping, and action auditing.
+- **Firmware flaws or paths bypassing AAA:** can bypass AAA checks altogether. Lock down management ports, disable legacy protocols, inventory local accounts, patch OS firmware, and verify API permissions.
+- **Missing or tampered logs:** accounting does not guarantee all actions are captured if devices disconnect, are compromised, or omit unsupported actions. Use central syslog and config-diff reconciliation.
+- **Device lockout risk:** central AAA depends on connectivity and servers; maintain redundant clusters, OOB paths, and tested break-glass procedures.
 
-AAA tạo **khả năng kiểm soát danh tính và hành động**; tính an toàn của hạ tầng còn cần segmentation, ACL quản trị, firewall, IDS/IPS, quan sát lưu lượng, vá lỗ hổng và quản lý cấu hình. Vì vậy, thiết bị không nên được xem là đã harden chỉ vì đã bật TACACS+ hoặc RADIUS.
+AAA delivers **identity and action control**; overall infrastructure security still demands segmentation, management ACLs, firewalls, IDS/IPS, traffic visibility, patching, and configuration management. Never consider a device hardened merely because TACACS+ or RADIUS is enabled.
 
-## 11. Checklist triển khai thực tế
+## 11. Practical Deployment Checklist
 
-- [ ] Chỉ cho phép quản trị từ management VRF/VLAN/OOB hoặc jump host đã kiểm soát.
-- [ ] Dùng SSH/HTTPS với cấu hình phù hợp; tắt Telnet và dịch vụ quản trị thừa.
-- [ ] Tài khoản quản trị cá nhân, MFA phù hợp; loại bỏ tài khoản chia sẻ thường nhật.
-- [ ] Role được thiết kế theo nhiệm vụ, giới hạn quyền; kiểm tra trên CLI, API và web nếu có.
-- [ ] AAA server và đường mạng có dự phòng; client/NAS và shared secret được quản lý an toàn.
-- [ ] Explicit reject không bị chuyển sang tài khoản local để bypass chính sách.
-- [ ] Break-glass có bảo quản, giám sát, diễn tập, quy trình đổi/thu hồi credential sau khi dùng.
-- [ ] Accounting phiên, hành động nhạy cảm và log denied được kiểm tra; có collector độc lập.
-- [ ] Thời gian đồng bộ; log có device, identity, session, source, kết quả và UTC.
-- [ ] Đã thử mất server, lỗi authorization, mất log, lỗi MFA và đường khôi phục OOB.
-- [ ] Có kế hoạch rollback, kiểm soát thay đổi, định kỳ soát lại nhóm/quyền và firmware.
+- [ ] Permit management only from management VRF/VLAN/OOB or controlled jump hosts.
+- [ ] Use properly configured SSH/HTTPS; disable Telnet and redundant management services.
+- [ ] Individual admin accounts with appropriate MFA; eliminate everyday shared accounts.
+- [ ] Roles designed by job function with limited privileges; verified across CLI, API, and web if present.
+- [ ] Redundant AAA servers and paths; client/NAS entries and shared secrets securely managed.
+- [ ] Explicit rejections never fall back to local accounts to bypass policy.
+- [ ] Break-glass credentials vaulted, monitored, rehearsed, with post-use rotation/revocation workflows.
+- [ ] Session accounting, sensitive action logs, and denied logs verified; independent collector in place.
+- [ ] Synchronized clocks; logs include device, identity, session, source, outcome, and UTC timestamp.
+- [ ] Tested server outage, authorization failures, log loss, MFA failures, and OOB recovery.
+- [ ] Rollback plan, change control, and periodic reviews of groups/privileges and firmware.
 
-**Nguyên tắc vận hành:** AAA hiệu quả khi mỗi truy cập quản trị được xác thực, quyền thực thi gắn với nhiệm vụ và hoạt động có thể kiểm toán. Cần kiểm thử cả các đường lỗi và khôi phục để kiểm soát vẫn hữu dụng khi hạ tầng gặp sự cố.
+**Operational principle:** AAA is effective when every management access is authenticated, execution rights match job duties, and actions remain auditable. Test failure and recovery paths so controls remain resilient during infrastructure disruptions.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 8907 — The TACACS+ Protocol](https://datatracker.ietf.org/doc/html/rfc8907): giao thức TACACS+, dịch vụ authentication, authorization và accounting.
-- [RFC 2865 — Remote Authentication Dial In User Service (RADIUS)](https://datatracker.ietf.org/doc/html/rfc2865): trao đổi RADIUS authentication/authorization và thuộc tính.
-- [RFC 2866 — RADIUS Accounting](https://datatracker.ietf.org/doc/html/rfc2866): ghi nhận sự kiện accounting của RADIUS.
-- [RFC 6614 — Transport Layer Security (TLS) Encryption for RADIUS](https://datatracker.ietf.org/doc/html/rfc6614): vận chuyển RADIUS qua TLS trong triển khai hỗ trợ.
-- [RFC 3748 — Extensible Authentication Protocol (EAP)](https://datatracker.ietf.org/doc/html/rfc3748): nền tảng EAP sử dụng trong nhiều hệ thống xác thực truy cập mạng.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): các nhóm kiểm soát AC (access control), IA (identification and authentication) và AU (audit and accountability).
+- [RFC 8907 — The TACACS+ Protocol](https://datatracker.ietf.org/doc/html/rfc8907): the TACACS+ protocol covering authentication, authorization, and accounting services.
+- [RFC 2865 — Remote Authentication Dial In User Service (RADIUS)](https://datatracker.ietf.org/doc/html/rfc2865): RADIUS authentication/authorization exchanges and attributes.
+- [RFC 2866 — RADIUS Accounting](https://datatracker.ietf.org/doc/html/rfc2866): recording RADIUS accounting events.
+- [RFC 6614 — Transport Layer Security (TLS) Encryption for RADIUS](https://datatracker.ietf.org/doc/html/rfc6614): transporting RADIUS over TLS in supported deployments.
+- [RFC 3748 — Extensible Authentication Protocol (EAP)](https://datatracker.ietf.org/doc/html/rfc3748): the EAP framework used in many network access authentication systems.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): AC (access control), IA (identification and authentication), and AU (audit and accountability) control families.

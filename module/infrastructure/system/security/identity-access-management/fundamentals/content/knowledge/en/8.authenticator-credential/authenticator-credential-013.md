@@ -1,327 +1,327 @@
-# Authenticator loss
+# Authenticator Loss
 
-## 1. Mất authenticator là một sự kiện bảo mật và khả dụng
+## 1. Authenticator Loss Is Both a Security and Availability Event
 
-**Authenticator loss** là tình huống người dùng không còn kiểm soát hoặc không thể sử dụng authenticator đã gắn với tài khoản. Ví dụ gồm mất điện thoại có ứng dụng OTP, thất lạc security key, hỏng thiết bị giữ private key hoặc xóa ứng dụng mà không còn credential cần thiết.
+**Authenticator loss** is a situation where a user no longer controls or cannot use an authenticator bound to an account. Examples include losing a phone with an OTP app, misplacing a security key, damaging a device holding a private key, or deleting an app without retaining the required credential.
 
-Sự kiện này tạo ra hai vấn đề đồng thời:
+This event creates two simultaneous problems:
 
-- Người dùng hợp lệ có thể không đăng nhập được.
-- Người khác có thể có cơ hội sử dụng thiết bị, bí mật hoặc phiên còn tồn tại.
+- The legitimate user may be unable to log in.
+- Someone else may have an opportunity to use the device, secret, or persisting sessions.
 
-Không nên chờ chứng minh đã có đăng nhập trái phép rồi mới xử lý một authenticator bị mất. Cũng không nên coi mọi tình huống không đăng nhập được là cùng một loại sự cố và áp dụng một nút “tắt MFA” cho tất cả.
+Do not wait for proof of unauthorized login before handling a lost authenticator. Nor should you treat every inability to log in as the same incident and apply a "disable MFA" button to all of them.
 
-NIST xem mất, bị đánh cắp, hư hỏng và bị sao chép trái phép là các sự kiện cần quản lý trong vòng đời authenticator; tài liệu yêu cầu xử lý kịp thời authenticator bị xâm phạm. [NIST SP 800-63B-4, mục 4.3](https://pages.nist.gov/800-63-4/sp800-63b.html#loss).
+NIST treats loss, theft, damage, and unauthorized duplication as lifecycle events requiring management; it mandates timely invalidation of compromised authenticators. [NIST SP 800-63B-4, Section 4.3](https://pages.nist.gov/800-63-4/sp800-63b.html#loss).
 
-Trong một hệ thống IAM, mục tiêu không chỉ là giúp người dùng vào lại tài khoản. Hệ thống cần loại bỏ đường truy cập không còn đáng tin, giữ nguyên ranh giới quyền và đưa người dùng trở lại mức xác thực mà policy yêu cầu.
+In an IAM system, the goal is not merely helping the user get back into the account. The system must eliminate untrusted access paths, preserve permission boundaries, and return the user to the authentication level policy requires.
 
-## 2. “Mất thiết bị” khác với “mất mọi phương thức xác thực”
+## 2. "Lost Device" Differs from "Lost All Authentication Methods"
 
-Một thiết bị có thể chứa nhiều thành phần của một chuỗi truy cập. Ngược lại, một credential có thể vẫn sử dụng được trên thiết bị khác tùy cơ chế.
+One device can hold multiple components of an access chain. Conversely, a credential may still remain usable on another device depending on the mechanism.
 
-| Tình huống | Điều cần xác định trước khi xử lý |
+| Scenario | What to Determine Before Handling |
 |---|---|
-| Mất security key chính nhưng còn khóa dự phòng đã đăng ký | Khóa dự phòng có đáp ứng policy hiện tại không? |
-| Mất điện thoại chứa TOTP | Những seed và tài khoản nào nằm trên thiết bị đó? |
-| Điện thoại bị mất khi còn mở khóa | Có phiên email, password manager hoặc ứng dụng nghiệp vụ đang hoạt động không? |
-| Xóa ứng dụng OTP | Có bản sao hợp lệ còn dùng được, và secret cũ có cần thay không? |
-| Mất một thiết bị có passkey đồng bộ | Credential có còn trên thiết bị khác, và tài khoản đồng bộ có bị ảnh hưởng không? |
-| Mất thiết bị có credential gắn riêng với thiết bị | Có thể sử dụng phương thức khác mà không cần tái tạo private key đã mất không? |
-| Quên PIN hoặc bị khóa khả năng kích hoạt authenticator | Đây là mất khả năng sử dụng; cách khắc phục phụ thuộc authenticator |
-| Quên mật khẩu nhưng còn authenticator khác | Luồng đổi hoặc khôi phục có phù hợp với bằng chứng còn lại không? |
+| Lost primary security key while a registered backup key remains | Does the backup key meet current policy? |
+| Lost phone holding TOTP | Which seeds and accounts resided on that device? |
+| Phone lost while unlocked | Are email, password manager, or business app sessions active? |
+| Deleted OTP app | Does a valid usable copy exist, and must the old secret be rotated? |
+| Lost a device with synced passkeys | Does the credential remain on another device, and is the sync account affected? |
+| Lost a device with device-bound credentials | Can another method be used without recreating the lost private key? |
+| Forgot PIN or locked out of activating authenticator | Loss of usability; remediation depends on the authenticator |
+| Forgot password while another authenticator remains | Does the change or recovery flow match the remaining evidence? |
 
-Một người vẫn có thể đăng nhập không có nghĩa sự cố đã kết thúc. Họ có thể còn khóa dự phòng, trong khi khóa bị mất vẫn được hệ thống chấp nhận.
+The fact that someone can still log in does not mean the incident is over. They may still hold a backup key while the lost key remains accepted by the system.
 
-Tương tự, không truy cập được một ứng dụng OTP không chứng minh secret đã biến mất ở mọi nơi. Nếu secret từng được sao chép, các bản sao có thể tiếp tục tạo mã.
+Similarly, losing access to an OTP app does not prove the secret disappeared everywhere. If the secret was ever copied, copies can continue generating codes.
 
-## 3. Bốn công việc phải phân biệt
+## 3. Four Tasks That Must Stay Distinct
 
-Khi xử lý mất authenticator, cần tách rõ mục đích và quyền của từng thao tác:
+When handling authenticator loss, separate the purpose and authority of each action:
 
-| Công việc | Mục đích | Không được tự suy ra |
+| Task | Purpose | What Must Not Be Inferred |
 |---|---|---|
-| Báo mất | Tiếp nhận sự kiện và thông tin ban đầu | Người báo đã có quyền đăng nhập |
-| Hạn chế hoặc vô hiệu authenticator | Ngăn sử dụng phương thức không còn tin cậy | Người yêu cầu được đăng ký bất kỳ phương thức thay thế nào |
-| Khôi phục hoặc gắn authenticator mới | Thiết lập lại khả năng xác thực có kiểm chứng | Được cấp thêm vai trò hoặc mở lại tài khoản đã bị vô hiệu |
-| Xử lý phiên và token | Chặn đường truy cập đã được cấp trước đó khi policy yêu cầu | Xóa credential tự làm mọi phiên hết hiệu lực |
+| Report loss | Intake the event and initial details | Reporter already has login rights |
+| Restrict or disable authenticator | Prevent use of the untrusted method | Requester may register any replacement method |
+| Recover or bind new authenticator | Re-establish verified authentication capability | Granting extra roles or reopening a disabled account |
+| Handle sessions and tokens | Block previously issued access paths when policy requires | Deleting a credential automatically invalidates all sessions |
 
-Quyền **báo mất để giảm rủi ro** có thể khác quyền **khôi phục toàn bộ truy cập**. Không bắt người đã mất một yếu tố phải hoàn thành chính yếu tố đó chỉ để gửi báo cáo.
+Authority to **report a loss to reduce risk** can differ from authority to **recover full access**. Do not force someone who lost a factor to complete that very factor just to submit a loss report.
 
-NIST mô tả các cách xác thực thay thế khi báo mất và việc đánh giá tính xác thực của yêu cầu vô hiệu dựa trên rủi ro. Điều này không đồng nghĩa mọi báo cáo công khai đều được phép thay authenticator hoặc cấp phiên. [NIST SP 800-63B-4, mục 4.3 và 4.5](https://pages.nist.gov/800-63-4/sp800-63b.html#invalidation).
+NIST describes alternative authentication methods when reporting loss and evaluating the authenticity of invalidation requests based on risk. That does not mean every public report is allowed to replace authenticators or issue sessions. [NIST SP 800-63B-4, Sections 4.3 and 4.5](https://pages.nist.gov/800-63-4/sp800-63b.html#invalidation).
 
-Trong hệ thống minh họa Harbor, một báo cáo chưa xác minh có thể tạo case và hướng dẫn bước tiếp theo. Thay đổi bảo mật được thực hiện theo policy phù hợp với mức bằng chứng và tín hiệu sự cố. Không tự vô hiệu hàng loạt tài khoản chỉ từ một username do người lạ nhập.
+In the illustrative Harbor system, an unverified report can open a case and guide next steps. Security changes are executed per policy matching evidence levels and incident signals. Never bulk-disable accounts solely from a username entered by a stranger.
 
-## 4. Nhận diện phạm vi ảnh hưởng
+## 4. Identifying the Scope of Impact
 
-### 4.1. Lập bản đồ thiết bị, credential và tài khoản
+### 4.1. Mapping Devices, Credentials, and Accounts
 
-Câu hỏi “mất điện thoại nào?” chưa đủ để quyết định dữ liệu cần thu hồi. Cần xác định những quan hệ liên quan:
+Asking "which phone was lost?" is not enough to decide what data to revoke. Identify related bindings:
 
 ```text
-Thiết bị bị mất
-  ├─ Authenticator TOTP cho cổng quản trị
-  ├─ Passkey hoặc private key của một số dịch vụ
-  ├─ Phiên đăng nhập email
-  ├─ Phiên ứng dụng nghiệp vụ
-  └─ Kênh nhận thông báo hoặc hỗ trợ recovery
+Lost device
+  ├─ TOTP authenticator for admin portal
+  ├─ Passkeys or private keys for several services
+  ├─ Logged-in email session
+  ├─ Business application sessions
+  └─ Notification or recovery-support channel
 ```
 
-Danh sách trên là một ví dụ về phụ thuộc, không phải khẳng định mọi điện thoại đều chứa các thành phần đó.
+The list above is an example of dependencies, not a claim that every phone holds those items.
 
-Trong hồ sơ IAM, mỗi credential nên có định danh nội bộ, chủ sở hữu, loại, trạng thái và những metadata quản lý cần thiết. Người dùng có thể đặt nhãn “điện thoại công việc” hoặc “khóa dự phòng”, nhưng nhãn tự khai không phải bằng chứng phần cứng.
+In IAM records, each credential should have an internal identifier, owner, type, state, and necessary management metadata. Users can assign labels like "work phone" or "backup key," but self-declared labels are not hardware evidence.
 
-Không hiển thị secret TOTP hoặc private key để hỗ trợ viên “đối chiếu thiết bị”. Hoạt động kiểm kê cần dựa vào metadata và quan hệ sở hữu, không yêu cầu đọc bí mật.
+Never display TOTP seeds or private keys for support agents to "verify the device." Inventory must rely on metadata and ownership relationships, without requiring reading secrets.
 
-### 4.2. Các phương thức dự phòng có thực sự độc lập?
+### 4.2. Are Backup Methods Truly Independent?
 
-Nếu OTP, email recovery và password manager đều chỉ truy cập được từ cùng điện thoại, chúng có thể cùng mất khi điện thoại mất.
+If OTP, recovery email, and password manager are all accessible only from the same phone, they can all be lost when the phone is lost.
 
-Hai ứng dụng tạo TOTP từ cùng seed không phải hai secret độc lập. Thay hoặc vô hiệu seed cũ tác động tới mọi bản sao dùng seed đó.
+Two apps generating TOTP from the same seed are not two independent secrets. Replacing or disabling the old seed affects every copy using that seed.
 
-Với credential đồng bộ, vô hiệu credential tại RP có thể làm các bản sao của credential ấy cùng mất quyền ở dịch vụ. Không mặc định rằng một Credential ID tương ứng với đúng một thiết bị vật lý.
+With synced credentials, disabling a credential at the RP can cause all copies of that credential to lose access at the service. Never assume one Credential ID corresponds to exactly one physical device.
 
-Bài toán dự phòng vì vậy không chỉ là đếm có bao nhiêu nút đăng nhập. Cần xem các phương thức có chung thiết bị, tài khoản đồng bộ, bí mật hoặc đường khôi phục hay không.
+Backup planning is therefore not just counting login buttons. Examine whether methods share a device, sync account, secret, or recovery path.
 
-## 5. Quy trình xử lý ở mức khái niệm
+## 5. Conceptual Handling Workflow
 
 ```mermaid
 flowchart TD
-    A[Tiếp nhận báo mất hoặc phát hiện sự cố] --> B[Đánh giá bằng chứng và phạm vi ảnh hưởng]
-    B --> C[Hạn chế hoặc vô hiệu phương thức bị ảnh hưởng theo policy]
-    C --> D{Còn phương thức đáp ứng yêu cầu?}
-    D -->|Có| E[Xác thực bằng phương thức còn hợp lệ]
-    D -->|Không| F[Quy trình recovery có kiểm chứng]
-    E --> G[Cấp quyền quản lý authenticator phù hợp]
-    F --> H{Đủ bằng chứng recovery?}
-    H -->|Không| I[Chưa cấp quyền thay thế và chuyển tuyến phù hợp]
-    H -->|Có| G
-    G --> J[Đăng ký và kiểm chứng authenticator mới]
-    J --> K[Xử lý phiên, token và các phụ thuộc theo policy]
-    K --> L[Thông báo, lưu dấu vết và đăng nhập theo luồng thông thường]
+    A[Receive loss report or detect incident] --> B[Assess evidence and impact scope]
+    B --> C[Restrict or disable affected method per policy]
+    C --> D{Method meeting requirements remains?}
+    D -->|Yes| E[Authenticate with remaining valid method]
+    D -->|No| F[Verified recovery workflow]
+    E --> G[Grant appropriate authenticator management authority]
+    F --> H{Sufficient recovery evidence?}
+    H -->|No| I[Deny replacement authority and escalate appropriately]
+    H -->|Yes| G
+    G --> J[Register and verify new authenticator]
+    J --> K[Handle sessions, tokens, and dependencies per policy]
+    K --> L[Notify, retain audit trail, and log in via standard flow]
 ```
 
-Sơ đồ không có nghĩa mọi tác động phải đợi đến cuối luồng. Nếu thiết bị có phiên bị lộ, việc chặn phiên có thể cần thực hiện ngay khi có đủ căn cứ. Thứ tự cụ thể phụ thuộc mức độ sự cố và thẩm quyền của từng thành phần.
+This diagram does not mean all actions must wait until the end of the flow. If the device holds exposed sessions, blocking sessions may need to happen immediately upon sufficient grounds. Exact ordering depends on incident severity and each component's authority.
 
-Cũng không có cạnh “đợi đủ lâu rồi tự coi bằng chứng là hợp lệ”. Thời gian chờ có thể là một kiểm soát bổ sung của policy, không thay việc xác minh quyền với tài khoản.
+There is also no edge saying "wait long enough and treat the evidence as valid." Waiting periods can serve as an additional policy control, never a replacement for verifying account authority.
 
-### 5.1. Còn phương thức thay thế đủ mạnh
+### 5.1. Sufficient Replacement Method Remains
 
-Người dùng có khóa dự phòng đã đăng ký có thể dùng khóa đó để xác thực theo yêu cầu hiện tại, rồi quản lý credential bị mất.
+A user with a registered backup key can use that key to authenticate under current requirements and then manage the lost credential.
 
-Cần kiểm tra yêu cầu thực tế. Chỉ còn mật khẩu không có nghĩa người dùng đã đáp ứng một luồng vốn yêu cầu MFA. Tuy vậy, mật khẩu còn hợp lệ có thể được policy dùng cho một quyền hạn chế như báo mất và yêu cầu chặn authenticator.
+Check actual requirements. Having only a password left does not mean the user satisfied a flow requiring MFA. However, a still-valid password might be permitted by policy for a limited action like reporting loss and requesting suspension of the authenticator.
 
-Không ép mọi người dùng đi qua helpdesk nếu họ đã có đường tự phục vụ đáp ứng policy.
+Do not force every user through a helpdesk if they already have a policy-compliant self-service path.
 
-### 5.2. Không còn đủ phương thức
+### 5.2. Insufficient Methods Remain
 
-Trường hợp này cần recovery. Bằng chứng chấp nhận được phải được xác định từ trước theo loại tài khoản, lịch sử thiết lập và mức rủi ro.
+This case requires recovery. Acceptable evidence must be defined upfront based on account type, setup history, and risk level.
 
-Có thể có recovery code đã cấp trước, phương thức dự phòng khác hoặc quy trình hỗ trợ có kiểm chứng. Không tự thay chúng bằng câu hỏi có đáp án lấy từ hồ sơ công khai.
+Options may include pre-issued recovery codes, other backup methods, or a verified support process. Never replace them with questions whose answers come from public profiles.
 
-Nếu chưa đủ bằng chứng, kết quả có thể là chưa thể cấp lại quyền truy cập. Áp lực giải quyết ticket không làm một phương thức yếu tự trở thành bằng chứng đủ.
+If evidence is insufficient, the outcome may be inability to restore access yet. Ticket-resolution pressure does not turn a weak method into sufficient evidence.
 
-## 6. Trạng thái credential và yêu cầu recovery
+## 6. Credential State and Recovery Requests
 
-### 6.1. “Báo mất” là sự kiện, không phải mọi trạng thái của hệ thống
+### 6.1. "Reported Lost" Is an Event, Not Every System State
 
-Harbor dùng mô hình minh họa:
+Harbor uses an illustrative model:
 
-| Trạng thái credential | Ý nghĩa |
+| Credential State | Meaning |
 |---|---|
-| `PENDING` | Credential mới đang được thiết lập, chưa được dùng để đăng nhập bình thường |
-| `ACTIVE` | Được phép sử dụng theo policy |
-| `SUSPENDED` | Tạm ngừng chấp nhận trong khi xử lý sự cố hoặc xem xét |
-| `REVOKED` | Quan hệ sử dụng đã bị vô hiệu theo policy của Harbor |
+| `PENDING` | New credential being set up; cannot yet be used for ordinary login |
+| `ACTIVE` | Permitted for use per policy |
+| `SUSPENDED` | Temporarily paused during incident handling or review |
+| `REVOKED` | Usage binding invalidated under Harbor policy |
 
-Trong Harbor, `REVOKED` là trạng thái kết thúc của bản ghi credential. Nếu cần thiết lập lại phương thức, hệ thống đi qua quy trình binding mới thích hợp; không tự chuyển lại `ACTIVE` vì người dùng báo đã tìm thấy thiết bị.
+In Harbor, `REVOKED` is a terminal state for the credential record. If the method needs to be re-established, the system goes through a proper new binding process; it never flips back to `ACTIVE` simply because the user says they found the device.
 
-Nếu hỗ trợ tạm đình chỉ, việc mở lại `SUSPENDED` phải là một thao tác có kiểm chứng riêng. Không để một request từ credential đang bị đình chỉ tự mở lại chính nó.
+If temporary suspension is supported, unsuspending `SUSPENDED` must be a separately verified operation. Never let a request from the suspended credential itself unsuspend itself.
 
-Đây là mô hình của ví dụ; hệ thống khác có thể dùng tên trạng thái khác. Điều bắt buộc trong thiết kế là server thực sự thực thi việc không chấp nhận credential theo trạng thái tương ứng.
+This is an example model; other systems may use different state names. What is mandatory in design is that the server truly enforces rejecting credentials according to their state.
 
-### 6.2. Recovery có vòng đời riêng
+### 6.2. Recovery Has Its Own Lifecycle
 
-Một case recovery có thể đã được xác minh bằng chứng nhưng authenticator mới chưa được kích hoạt. Hoặc credential bị mất đã bị chặn trong khi người dùng chưa đủ điều kiện nhận phương thức thay thế.
+A recovery case may have verified evidence while the new authenticator is not yet activated. Or the lost credential may be blocked while the user has not yet qualified to receive a replacement method.
 
-Không dùng một cờ `recovered=true` để đại diện cho mọi tác động đó. Cần biết rõ:
+Do not use a single `recovered=true` flag to represent all those effects. You must know clearly:
 
-- Bằng chứng nào đã được kiểm chứng.
-- Credential nào đã bị chặn.
-- Quyền nào đã được cấp cho context recovery.
-- Credential mới đã được kiểm chứng sử dụng hay chưa.
-- Những tác động lên phiên, token hoặc IdP còn đang chờ.
+- Which evidence was verified.
+- Which credentials were blocked.
+- What authority was granted for the recovery context.
+- Whether the new credential has been verified in use.
+- Which actions on sessions, tokens, or IdPs remain pending.
 
-Khi một bước hạ tầng chưa thành công, ghi trạng thái chờ và xử lý retry phù hợp. Không báo “đã thu hồi mọi truy cập” chỉ vì đã đóng case trong công cụ hỗ trợ.
+When an infrastructure step fails, record a pending state and handle retries properly. Never report "all access revoked" just because a ticket was closed in a support tool.
 
-### 6.3. Kiểm tra đồng thời
+### 6.3. Concurrency Checks
 
-Giả sử một challenge đăng nhập đã được tạo trước khi khóa bị báo mất. Sau đó, credential bị thu hồi, nhưng assertion hợp lệ mới tới server.
+Suppose a login challenge was created before the key was reported lost. Afterward, the credential is revoked, and then a valid assertion arrives at the server.
 
-Harbor kiểm tra lại trạng thái credential và tài khoản tại bước hoàn tất. Challenge cũ không phải giấy phép bỏ qua một thay đổi bảo mật vừa có hiệu lực.
+Harbor re-checks credential and account state at completion. An old challenge is not a license to bypass a security change that just took effect.
 
-Nếu có cache, hàng đợi hoặc nhiều node, phải xác định cửa sổ trạng thái cũ còn được chấp nhận và cơ chế giảm cửa sổ đó. Việc ghi đúng vào một bảng chưa chứng minh mọi đường đăng nhập đã dùng trạng thái mới.
+If caches, queues, or multiple nodes exist, define the window during which stale state may still be accepted and mechanisms to shrink it. Writing correctly to one table does not prove every login path is using the new state.
 
-## 7. Thay authenticator theo từng loại
+## 7. Replacing Authenticators by Type
 
-| Loại bị mất hoặc không còn tin cậy | Hướng xử lý cần thiết kế |
+| Lost or Untrusted Type | Handling to Design |
 |---|---|
-| TOTP | Tạo secret mới, kiểm chứng đăng ký và chặn secret cũ; không chỉ đổi tên thiết bị |
-| Security key/WebAuthn | Đăng ký credential thay thế và vô hiệu credential cũ đúng phạm vi |
-| Mật khẩu bị quên hoặc nghi lộ | Thiết lập mật khẩu mới qua luồng phù hợp, không gửi lại mật khẩu cũ |
-| Chứng thư và private key trên thiết bị | Xử lý credential và trạng thái thu hồi tại nơi có thẩm quyền, cùng cách verifier kiểm tra |
-| Kênh SMS hoặc số điện thoại | Đánh giá quyền kiểm soát số và quá trình thay đổi; giữ nguyên số không tự chứng minh thiết bị cũ an toàn |
-| Credential đồng bộ | Xét cả bản sao và tài khoản đồng bộ; không giả định đã chặn riêng một thiết bị chỉ bằng thao tác tại RP |
+| TOTP | Generate a new secret, verify registration, and block the old secret; do not merely rename the device |
+| Security key/WebAuthn | Register replacement credential and disable old credential in the right scope |
+| Forgotten or suspected exposed password | Set a new password via proper flow; never send back the old password |
+| Certificate and private key on device | Handle credential and revocation status at the authority, plus how verifiers check it |
+| SMS channel or phone number | Evaluate number control and change flow; keeping the same number does not prove the old device is safe |
+| Synced credential | Account for copies and the sync account; do not assume one device was isolated solely via RP action |
 
-Với TOTP, giữ lại seed cũ rồi quét lại vào điện thoại mới là di chuyển hoặc sao chép khả năng tạo mã, không loại bỏ bản sao mà attacker có thể đã có. Khi mục tiêu là loại bỏ secret nghi lộ, phải thay secret và thực thi việc từ chối secret cũ.
+With TOTP, keeping the old seed and scanning it onto a new phone migrates or clones code-generation capability rather than eliminating copies an attacker might hold. When the goal is removing a suspected compromised secret, rotate the secret and enforce rejecting the old one.
 
-Với WebAuthn, public key trên server không cho phép tạo lại private key đã mất. Phương thức thay thế được gắn với tài khoản thông qua một quy trình đăng ký được phép.
+With WebAuthn, the server's public key cannot recreate a lost private key. A replacement method is attached to the account via an authorized registration workflow.
 
-Việc khóa hoặc xóa thiết bị từ xa có thể là một biện pháp bổ sung nếu có hạ tầng hỗ trợ. Không dựa duy nhất vào nó để vô hiệu credential tại server: thiết bị có thể đang offline hoặc lệnh chưa được thực thi.
+Remote device lock or wipe can be a supplemental measure if supporting infrastructure exists. Never rely solely on it to invalidate credentials at the server: the device may be offline or the command unexecuted.
 
-## 8. Mất authenticator không đồng nghĩa mọi phiên đã hết hiệu lực
+## 8. Losing an Authenticator Does Not Invalidate All Sessions
 
-### 8.1. Credential và phiên có vòng đời khác nhau
+### 8.1. Credentials and Sessions Have Different Lifecycles
 
-Một authenticator thường được dùng để thiết lập hoặc nâng mức xác thực của phiên. Sau đó, ứng dụng có thể chấp nhận cookie hoặc token mà không yêu cầu authenticator cho từng request.
+An authenticator is typically used to establish or elevate a session. Afterward, the application may accept cookies or tokens without requiring the authenticator on every request.
 
-Vì vậy, vô hiệu khóa bị mất có thể ngăn đăng nhập mới, nhưng một cookie trên điện thoại bị mất vẫn còn dùng được nếu chưa bị xử lý.
+Thus, disabling a lost key prevents new logins, yet a cookie on a lost phone can still work unless addressed.
 
-OWASP xem recovery và những sự kiện rủi ro cao là tình huống cần xem xét xác thực lại, cùng các kiểm soát vòng đời phiên. [OWASP Session Management Cheat Sheet — Reauthentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#reauthentication-after-risk-events).
+OWASP treats recovery and high-risk events as triggers for reviewing reauthentication and session lifecycle controls. [OWASP Session Management Cheat Sheet — Reauthentication After Risk Events](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#reauthentication-after-risk-events).
 
-Trong Harbor, mỗi loại đường truy cập có tác động riêng:
+In Harbor, each access path requires distinct handling:
 
-| Đối tượng | Tác động cần xác nhận |
+| Object | Impact to Confirm |
 |---|---|
-| Credential bị mất | Không được dùng để đăng nhập hoặc step-up mới |
-| Phiên web trên thiết bị bị ảnh hưởng | Bị chặn theo policy sự cố |
-| Refresh grant liên quan | Không tiếp tục cấp access token khi đã bị thu hồi |
-| Access token đang lưu hành | Bị chặn theo cơ chế kiểm tra trạng thái hoặc hết hiệu lực theo hợp đồng thời gian |
-| Phiên tại ứng dụng dùng SSO | Được xử lý theo ranh giới giữa IdP và từng ứng dụng |
+| Lost credential | Cannot be used for new logins or step-up |
+| Web session on affected device | Blocked per incident policy |
+| Related refresh grants | Stop issuing access tokens once revoked |
+| Outstanding access tokens | Blocked via state checks or expire per lifetime contract |
+| Sessions at SSO apps | Handled across the boundary between IdP and each app |
 
-Nếu không xác định tin cậy được phiên nào thuộc thiết bị mất, policy có thể chọn phạm vi rộng hơn, chẳng hạn thu hồi mọi phiên của tài khoản. Đây là quyết định đánh đổi về rủi ro và gián đoạn, không phải thao tác ngẫu nhiên.
+If you cannot reliably determine which sessions belong to the lost device, policy may choose a broader scope, such as revoking all sessions of the account. That is a risk-vs.-disruption trade-off, not a random action.
 
-### 8.2. Thu hồi phải có đường thực thi
+### 8.2. Revocation Must Have an Enforcement Path
 
-Một JWT được verifier kiểm tra hoàn toàn cục bộ có thể còn được chấp nhận tới hạn nếu verifier không kiểm tra trạng thái thu hồi. Đổi mật khẩu hoặc xóa authenticator không tự đổi chữ ký của JWT đó.
+A JWT verified purely locally by verifiers can remain accepted until expiration if verifiers do not check revocation state. Changing a password or deleting an authenticator does not alter that JWT's signature.
 
-Nếu dùng phiên bản bảo mật của tài khoản, danh sách thu hồi hoặc introspection, cần chỉ rõ thành phần nào kiểm tra chúng và cache có độ trễ bao nhiêu. Không chỉ thêm một field vào cơ sở dữ liệu rồi tuyên bố đã có thu hồi tức thì.
+If using account security versions, revocation lists, or introspection, specify which components check them and what cache latency exists. Never just add a database field and declare instant revocation.
 
-RFC 7009 mô tả cơ chế thu hồi token OAuth và lưu ý có thể có độ trễ lan truyền; phạm vi tác động tới token liên quan phụ thuộc policy và khả năng của authorization server. [RFC 7009, mục 2.1](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
+RFC 7009 describes OAuth token revocation and notes propagation delays may occur; impact on related tokens depends on policy and authorization server capability. [RFC 7009, Section 2.1](https://www.rfc-editor.org/rfc/rfc7009.html#section-2.1).
 
-### 8.3. Khi sử dụng IdP bên ngoài
+### 8.3. When Using an External IdP
 
-Ứng dụng không nên tạo một mật khẩu cục bộ để né MFA tại IdP chỉ vì người dùng mất thiết bị. Authenticator phải được quản lý tại nơi có thẩm quyền theo hợp đồng liên kết danh tính.
+Applications should not create a local password to bypass MFA at the IdP just because a user lost a device. Authenticators must be managed at the authority per the identity federation contract.
 
-Chặn đăng nhập tại IdP cũng không tự bảo đảm phiên cục bộ của mọi ứng dụng đã kết thúc. Thiết kế SSO cần nêu rõ ứng dụng nào nhận sự kiện, ứng dụng nào kiểm tra lại trạng thái và thời gian tối đa chấp nhận phiên cũ.
+Blocking logins at the IdP also does not automatically guarantee local sessions in every application have ended. SSO design must state which apps receive events, which re-check state, and the maximum duration old sessions remain accepted.
 
-## 9. Recovery không được trở thành một đường chiếm tài khoản
+## 9. Recovery Must Not Become an Account Takeover Path
 
-OWASP lưu ý việc thay đổi MFA là hành động rủi ro cao và không nên chỉ dựa vào phiên đang mở; có thể cần xác thực lại và thông báo độc lập. [OWASP Multifactor Authentication Cheat Sheet — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP notes that changing MFA is high-risk and should not rely solely on an active session; reauthentication and independent notification may be needed. [OWASP Multifactor Authentication Cheat Sheet — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Trong Harbor, quyền recovery có phạm vi hẹp:
+In Harbor, recovery privileges are narrowly scoped:
 
 ```text
-Được phép:
-  - xem trạng thái cần thiết của luồng recovery
-  - đăng ký authenticator thay thế khi đủ điều kiện
-  - kiểm chứng authenticator mới
-  - hoàn tất các bước bảo mật đã được policy cho phép
+Permitted:
+  - view necessary state of the recovery flow
+  - register replacement authenticator when eligible
+  - verify the new authenticator
+  - complete security steps permitted by policy
 
-Không tự được phép:
-  - đọc dữ liệu nghiệp vụ
-  - cấp thêm vai trò
-  - chuyển tài khoản sang tenant khác
-  - đổi chủ sở hữu tài khoản
-  - mở lại tài khoản bị vô hiệu do vòng đời nhân sự
+Not automatically permitted:
+  - read business data
+  - grant additional roles
+  - switch the account to another tenant
+  - change account owner
+  - reopen an account disabled by HR offboarding
 ```
 
-Nếu sử dụng recovery code một lần, server phải tiêu thụ nguyên tử và xử lý cạnh tranh. Hai request không được cùng dùng một mã để tạo hai quyền thay thế độc lập.
+If using one-time recovery codes, the server must consume them atomically and handle concurrency. Two requests must not use the same code to create two independent replacement grants.
 
-Không ghi recovery code, seed OTP, mật khẩu hoặc cookie vào ticket. Hỗ trợ viên không cần biết bí mật mà người dùng dùng để chứng minh quyền kiểm soát.
+Never log recovery codes, OTP seeds, passwords, or cookies into tickets. Support staff do not need to see the secrets users use to prove control.
 
-Với tài khoản đặc quyền, Harbor có thể yêu cầu thêm một người phê duyệt độc lập cho nhánh hỗ trợ thủ công. Đây là lựa chọn kiểm soát của hệ thống mẫu, không phải khẳng định rằng mọi tài khoản đều phải có cùng quy trình.
+For privileged accounts, Harbor may require a second independent approver on manual support branches. That is a control choice of the sample system, not a claim that all accounts require the same procedure.
 
-## 10. Tình huống tổng hợp: Lan mất điện thoại công việc
+## 10. Synthesis Scenario: Lan Loses Her Work Phone
 
-Lan có tài khoản quản trị tại Harbor. Điện thoại chứa TOTP, email công việc đang đăng nhập và một phiên của cổng quản trị. Lan còn một security key dự phòng đã đăng ký, được giữ ở nơi khác.
+Lan holds an admin account at Harbor. Her phone contains TOTP, logged-in work email, and an admin portal session. Lan also has a registered backup security key kept elsewhere.
 
-Một cách xử lý phù hợp với policy minh họa:
+Handling aligned with the illustrative policy:
 
-1. Lan dùng một endpoint đáng tin cậy và đường chính thức để báo sự cố.
-2. Hệ thống xác định phạm vi gồm TOTP, các phiên liên quan và kênh email có thể bị ảnh hưởng.
-3. Lan xác thực bằng security key dự phòng theo yêu cầu của Harbor.
-4. TOTP cũ bị vô hiệu; Lan đăng ký secret mới và hoàn thành kiểm chứng.
-5. Các phiên và refresh grant trong phạm vi sự cố được xử lý theo policy.
-6. Hệ thống xác nhận hiệu lực trên các node và phát thông báo qua những kênh phù hợp còn đáng tin.
-7. Lan đăng nhập lại bằng phương thức đạt yêu cầu; case chỉ đóng khi các tác động bắt buộc đã có kết quả rõ ràng.
+1. Lan uses a trusted endpoint and official channel to report the incident.
+2. The system determines the scope covering TOTP, related sessions, and the potentially affected email channel.
+3. Lan authenticates using her backup security key as required by Harbor.
+4. Old TOTP is disabled; Lan enrolls a new secret and completes verification.
+5. In-scope sessions and refresh grants are handled per policy.
+6. The system confirms enforcement across nodes and emits notifications through trusted remaining channels.
+7. Lan logs in again with an eligible method; the case closes only when required effects show clear results.
 
-Đổi tên TOTP cũ thành “điện thoại mới” không giải quyết sự cố. Xóa riêng cookie trên trình duyệt Lan đang dùng cũng không chặn cookie còn trên điện thoại mất.
+Renaming the old TOTP entry to "new phone" does not resolve the incident. Clearing cookies only on Lan's current browser also does not block cookies still sitting on the lost phone.
 
-Nếu email chỉ truy cập được từ điện thoại đó, không nên coi đường email như một phương án dự phòng hoàn toàn độc lập. Nhóm xử lý cần đánh giá thêm tài khoản email và khả năng nhận thông báo.
+If email is accessible only from that phone, do not treat email as a fully independent backup channel. Incident handlers must also evaluate the email account and notification reachability.
 
-Nếu Lan không còn security key hoặc bằng chứng thay thế đủ điều kiện, hệ thống chuyển sang recovery. Nó không tự cho phép chỉ nhập mật khẩu để trở lại quyền quản trị vì người dùng đang cần xử lý gấp.
+If Lan has neither the security key nor eligible alternative evidence, the system transitions to recovery. It never allows entering just a password to regain admin access because the user is in a hurry.
 
-## 11. Vận hành, thông báo và bằng chứng
+## 11. Operations, Notification, and Evidence
 
-### 11.1. Hướng dẫn người dùng
+### 11.1. User Guidance
 
-Thông điệp cần giúp người dùng biết:
+Messages should help users know:
 
-- Đường chính thức để báo mất.
-- Thông tin nào cần cung cấp mà không tiết lộ bí mật.
-- Những phương thức còn có thể sử dụng.
-- Tác động dự kiến như đăng xuất khỏi các thiết bị.
-- Cách nhận biết hoặc báo lại hoạt động không do mình thực hiện.
+- Official channel for reporting loss.
+- What information to provide without revealing secrets.
+- Which methods remain usable.
+- Expected impacts such as being logged out of devices.
+- How to recognize or report activity they did not perform.
 
-Không yêu cầu người dùng nhấp một link bất kỳ trong tin nhắn hỗ trợ rồi đọc OTP cho người gọi. Quy trình hướng dẫn phải nhất quán với mục tiêu chống chiếm tài khoản.
+Never tell users to click an arbitrary link in a support message and read back an OTP to a caller. Guidance workflows must align with anti-account-takeover goals.
 
-### 11.2. Dấu vết cần ghi
+### 11.2. Audit Trail to Record
 
-Báo cáo sự cố có thể cần mã case, tài khoản và tenant liên quan, credential bị ảnh hưởng, bằng chứng đã kiểm chứng ở mức tham chiếu, người ra quyết định, thay đổi trạng thái và thời điểm áp dụng.
+Incident reports may need case ID, affected account and tenant, affected credentials, reference-level verified evidence, decision maker, state changes, and effective timestamps.
 
-Không cần lưu bản rõ của bí mật để chứng minh “đã kiểm tra đúng”. Hạn chế dữ liệu cá nhân trong ticket và chỉ cho người có vai trò phù hợp truy cập.
+Never store plaintext secrets to prove "verified correctly." Minimize personal data in tickets and restrict access to appropriate roles.
 
-Thông báo phải mô tả sự kiện đủ để chủ tài khoản nhận ra sai lệch, nhưng không gửi bí mật thay thế mới qua cùng payload thông báo.
+Notifications must describe the event clearly enough for the account owner to spot discrepancies, without sending new replacement secrets in the same notification payload.
 
-### 11.3. Hoàn tất dựa trên tác động, không chỉ trạng thái ticket
+### 11.3. Completion Based on Effect, Not Just Ticket Status
 
-Một tác vụ vô hiệu credential có thể thành công trong khi dịch vụ thu hồi phiên đang lỗi. Harbor ghi rõ phần đã hoàn tất, phần đang chờ và cách retry.
+Credential disablement may succeed while the session revocation service is failing. Harbor records what completed, what is pending, and how retries work.
 
-Với thay đổi trạng thái cục bộ, có thể dùng giao dịch phù hợp và sự kiện bền vững cho các tác động sau commit. Với IdP hay ứng dụng ngoài, cần xác nhận kết quả theo cơ chế của hệ thống đó; không giả định có một transaction bao trùm mọi dịch vụ.
+For local state changes, appropriate transactions and durable events can handle post-commit effects. For external IdPs or apps, confirm results per that system's mechanism; never assume one overarching transaction spans every service.
 
-Nếu một bước bắt buộc chưa đạt, giao diện phải nói đúng mức bảo vệ hiện có. Không biến thông báo “đã nhận báo mất” thành cam kết “mọi truy cập trái phép đã bị chặn”.
+If a required step has not succeeded, the UI must accurately reflect the current level of protection. Never turn a "loss report received" notice into a promise that "all unauthorized access has been blocked."
 
-## 12. Những ca cần kiểm chứng trong thiết kế
+## 12. Cases to Verify in Design
 
-| Ca kiểm tra | Kết quả mong đợi |
+| Test Case | Expected Outcome |
 |---|---|
-| Báo mất không có đủ bằng chứng | Tiếp nhận phù hợp nhưng không tự cấp quyền thay authenticator |
-| Dùng phương thức dự phòng đáp ứng policy | Được đi vào quyền quản lý đã xác định |
-| Chỉ còn mật khẩu trong tài khoản yêu cầu MFA | Không tự nhận phiên nghiệp vụ đủ assurance |
-| Credential đã bị thu hồi trả lời challenge cũ | Không tạo đăng nhập mới ngoài hợp đồng hiệu lực đã công bố |
-| Đăng ký credential mới nhưng chưa kiểm chứng | Chưa đánh dấu hoàn tất thay thế |
-| Mã recovery được gửi đồng thời ở hai request | Không cấp hai quyền độc lập từ một lần sử dụng |
-| Secret TOTP cũ vẫn tồn tại trên một bản sao | Mã từ secret cũ bị từ chối sau khi thay thế có hiệu lực |
-| Credential đồng bộ bị vô hiệu | Tác động đúng phạm vi credential, không tuyên bố sai rằng chỉ một thiết bị bị chặn |
-| Node có cache trạng thái cũ | Độ trễ áp dụng lệnh được đo và khớp hợp đồng |
-| Dịch vụ thu hồi phiên bị lỗi | Ghi nhận trạng thái chờ, không báo hoàn tất toàn bộ |
-| Tài khoản bị vô hiệu trong khi recovery diễn ra | Không được mở lại bởi recovery |
-| Tìm thấy thiết bị sau khi credential đã bị thu hồi | Không tự kích hoạt lại credential |
-| Phiên tại RP vẫn còn sau thay đổi ở IdP | Hành vi khớp chính sách liên kết phiên đã thiết kế |
-| Log và ticket được kiểm tra | Không có seed, mật khẩu, recovery code hoặc cookie rõ |
+| Loss report lacking sufficient evidence | Intake recorded appropriately without granting authenticator replacement authority |
+| Using policy-compliant backup method | Enters defined management permissions |
+| Only password remains on account requiring MFA | Cannot obtain business session at full assurance |
+| Revoked credential answers old challenge | Does not create new logins outside published validity contract |
+| New credential registered but unverified | Replacement not marked complete |
+| Recovery code submitted concurrently in two requests | Does not grant two independent authorities from one use |
+| Old TOTP secret still exists on a copy | Codes from old secret rejected once replacement takes effect |
+| Synced credential disabled | Impacts the exact credential scope; does not falsely claim only one device blocked |
+| Node with stale cache | Enforcement latency measured and matches contract |
+| Session revocation service fails | Pending state recorded; overall completion not reported |
+| Account disabled while recovery is underway | Not reopened by recovery |
+| Device found after credential was revoked | Credential not automatically reactivated |
+| Session at RP persists after IdP change | Behavior matches designed session-linking policy |
+| Logs and tickets inspected | No plaintext seeds, passwords, recovery codes, or cookies |
 
-Các ca thành công và thất bại phải có đối chứng phù hợp. Khi kiểm tra lệnh thu hồi, ghi thời điểm thay đổi và thời điểm từng verifier thực sự từ chối, thay vì chỉ nhìn một cờ trong trang quản trị.
+Positive and negative test cases must have proper controls. When testing revocation commands, record when the change occurred and when each verifier actually began rejecting, rather than just checking one flag in an admin page.
 
-## 13. Các hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-**“Mất authenticator chỉ là lỗi hỗ trợ người dùng.”** Đây còn là nguy cơ mất quyền kiểm soát bí mật và phiên. Cần phối hợp xử lý bảo mật với khôi phục khả dụng.
+**"Losing an authenticator is just a user-support issue."** It is also a risk of losing control over secrets and sessions. Security handling must coordinate with availability recovery.
 
-**“Có phương thức dự phòng thì không cần thu hồi cái bị mất.”** Phương thức dự phòng giúp người dùng hợp lệ tiếp tục xác thực; nó không vô hiệu phương thức mà người khác có thể đang giữ.
+**"Having a backup method means no need to revoke the lost one."** A backup method keeps the legitimate user authenticating; it does not disable the method someone else might hold.
 
-**“Chỉ cần đổi mật khẩu là mọi truy cập cũ dừng lại.”** Phải xét credential khác, phiên và token; mỗi loại có cách thực thi thu hồi riêng.
+**"Just changing the password stops all old access."** Other credentials, sessions, and tokens must be evaluated; each has its own revocation enforcement.
 
-**“Tìm lại được điện thoại thì credential cũ tự an toàn.”** Thiết bị có thể đã bị truy cập hoặc secret đã bị sao chép. Việc dùng lại cần quyết định theo policy và trạng thái hiện tại, không chỉ dựa vào việc tìm thấy.
+**"Finding the phone again makes the old credential safe automatically."** The device could have been accessed or secrets copied. Reuse must be decided by policy and current state, not merely finding it.
 
-**“Recovery thành công được phép nâng quyền để người dùng làm việc tiếp.”** Recovery khôi phục khả năng xác thực phù hợp. Nó không cấp thêm quyền, đổi tenant hoặc bỏ qua vòng đời tài khoản.
+**"Successful recovery may elevate privileges so the user can keep working."** Recovery restores appropriate authentication capability. It does not grant extra permissions, switch tenants, or bypass account lifecycle states.
 
-Quản lý authenticator loss tốt nghĩa là biết phương thức nào không còn đáng tin, ngăn sử dụng nó đúng phạm vi, xử lý các đường truy cập liên quan và thiết lập lại khả năng xác thực bằng bằng chứng phù hợp.
+Handling authenticator loss well means knowing which mechanisms are no longer trusted, blocking their use in the right scope, addressing related access paths, and restoring authentication capability with proper evidence.

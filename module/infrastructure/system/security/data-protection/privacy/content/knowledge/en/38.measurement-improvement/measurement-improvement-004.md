@@ -1,84 +1,84 @@
-# Tỷ lệ trường dữ liệu không sử dụng
+# Percentage of Unused Data Fields
 
-## 1. Vì sao phải đo trường dữ liệu không sử dụng?
+## 1. Why Measure Unused Data Fields?
 
-Ứng dụng và nền tảng dữ liệu thường thu thập ngày càng nhiều trường: ban đầu phục vụ một tính năng, sau đó được thêm vào API, cơ sở dữ liệu, sự kiện analytics, log, data warehouse, công cụ tìm kiếm và bản xuất. Khi sản phẩm thay đổi, một số trường không còn phục vụ mục đích đã xác định nhưng vẫn được thu thập, sao chép hoặc lưu giữ. **Tỷ lệ trường dữ liệu không sử dụng** là một chỉ số giúp tổ chức phát hiện sự tích lũy đó để ưu tiên **giảm thu thập và giảm lưu giữ dữ liệu cá nhân**.
+Applications and data platforms steadily accumulate fields: initially added for a feature, then propagated into APIs, databases, analytics events, logs, data warehouses, search tools, and exports. As products evolve, some fields stop serving any specified purpose yet continue to be collected, copied, or retained. **Percentage of unused data fields** is a metric that helps organizations detect this accumulation so they can prioritize **minimizing collection and retention of personal data**.
 
-Ví dụ, một biểu mẫu đặt lịch từng thu **nghề nghiệp** để cung cấp báo cáo định kỳ. Tính năng báo cáo đã ngừng, không còn quy trình nào cần nghề nghiệp, nhưng ứng dụng vẫn yêu cầu người dùng nhập, API tiếp tục gửi và database vẫn giữ dữ liệu. Dù trường không được đưa lên giao diện, tổ chức vẫn đang xử lý thông tin mà có thể không còn cần thiết.
+For example, a booking form once collected **occupation** to generate periodic reports. The reporting feature was retired and no process needs occupation anymore, yet the app still prompts users for it, the API still transmits it, and the database still stores it. Even though the field no longer appears in the UI, the organization is still processing information that may no longer be necessary.
 
-Trong chương **Đo lường và cải tiến** thuộc module **SECURITY_DATA_PROTECTION_PRIVACY**, chỉ số này hỗ trợ **Privacy by Design** trong vòng đời dữ liệu cá nhân: xác định mục đích rõ ràng, thu thập tối thiểu, minh bạch, bảo vệ quyền của chủ thể dữ liệu, giới hạn chia sẻ, lưu giữ và xóa, cùng đánh giá tác động quyền riêng tư khi cần.
+In the **Measurement and Improvement** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, this metric supports **Privacy by Design** across the personal data lifecycle: clear purpose specification, minimal collection, transparency, data subject rights protection, sharing limitation, retention and deletion, and privacy impact assessment where needed.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Định nghĩa rõ **“trường dữ liệu”, “được sử dụng”, “không sử dụng”, “chưa xác minh” và “ngoại lệ cần duy trì”**.
-2. Tính tỷ lệ theo tử số, mẫu số và kỳ quan sát có thể tái lập, không đánh đồng thiếu bằng chứng với không sử dụng.
-3. Thu thập tín hiệu từ data catalog, code, query, API, event schema, data lineage, hợp đồng và owner mà không tự tạo thêm kênh rò rỉ PII.
-4. Phân tích các trường hợp dữ liệu ít được truy cập nhưng vẫn có mục đích hợp lệ, nghĩa vụ lưu giữ hoặc giá trị điều tra.
-5. Xây kế hoạch giảm thu thập, thu hẹp quyền, ngừng nhân bản, đặt thời hạn giữ, xóa có kiểm soát và xác minh kết quả.
-6. Báo cáo kết quả qua dashboard với **độ bao phủ, mức độ nhạy cảm và giới hạn đo lường**, thay vì dùng một tỷ lệ đơn lẻ để khẳng định hệ thống đã tuân thủ đầy đủ.
+1. Clearly define **"data field," "used," "unused," "unverified," and "required retention exception."**
+2. Compute the rate with reproducible numerators, denominators, and observation windows without equating missing evidence with non-use.
+3. Gather signals from data catalogs, code, queries, APIs, event schemas, data lineage, contracts, and owners without creating new PII leakage channels.
+4. Analyze cases where data is rarely accessed yet still has a valid purpose, retention obligation, or investigative value.
+5. Build plans to stop collection, narrow access, halt replication, set retention limits, execute controlled deletion, and verify outcomes.
+6. Report results via dashboards showing **coverage, sensitivity levels, and measurement limits**, rather than using a single percentage to claim full compliance.
 
-## 2. Các khái niệm cần thống nhất trước khi đo
+## 2. Concepts to Align Before Measuring
 
-### 2.1. “Trường dữ liệu” là đơn vị nào?
+### 2.1. What Unit Is a "Data Field"?
 
-Trường có thể là:
+A field can be:
 
-- Cột của một bảng hoặc thuộc tính trong document/collection.
-- Thuộc tính của request/response API.
-- Property trong sự kiện analytics, message queue hoặc telemetry.
-- Trường của file CSV, bản xuất hoặc hệ thống đối tác.
-- Trường được suy ra từ nhiều giá trị, ví dụ **risk_score** hoặc nhóm hành vi.
-- Metadata như installation ID, IP, request ID, vị trí hoặc timestamp chi tiết nếu liên quan đến cá nhân.
+- A table column or document/collection attribute.
+- An API request/response property.
+- A property in analytics events, message queues, or telemetry.
+- A field in a CSV file, export, or partner system.
+- A derived field computed from multiple values, such as **risk_score** or behavioral segments.
+- Metadata such as installation ID, IP, request ID, location, or granular timestamps when linked to an individual.
 
-**Đơn vị đếm phải nhất quán:** một lựa chọn thông dụng là **field instance** — một trường trong một data contract hoặc dataset cụ thể, có **field_id ổn định**. Ví dụ **email** trong bảng khách hàng và **email** trong sự kiện marketing được tính là **hai instance** vì mục đích, nơi lưu, quyền và vòng đời có thể khác nhau. Đếm theo tên trường duy nhất trên toàn công ty có thể che giấu những bản sao không cần thiết.
+**Counting units must be consistent:** a common choice is a **field instance**—one field within a specific data contract or dataset, bearing a **stable `field_id`**. For example, **email** in the customer table and **email** in a marketing event count as **two instances** because purpose, storage location, permissions, and lifecycle can differ. Counting unique field names across an entire company can hide unnecessary copies.
 
-Nếu catalog có nhiều bản sao vật lý của cùng một logical field, cần xác định rõ đang đo **logical field** hay **physical field instance**. Không trộn hai cách đếm trong cùng một chuỗi KPI.
+If a catalog contains multiple physical copies of the same logical field, define explicitly whether you are measuring **logical fields** or **physical field instances**. Never mix both in the same KPI series.
 
-### 2.2. “Được sử dụng” không đơn giản là “có truy vấn”
+### 2.2. "Used" Is Not Simply "Queried"
 
-Một trường có thể phục vụ mục đích hợp lệ khi:
+A field serves a valid purpose when it is:
 
-- Là dữ liệu bắt buộc cho quy trình nghiệp vụ đang vận hành.
-- Được đọc để cung cấp một chức năng cho chủ thể dữ liệu.
-- Dùng trong kiểm tra tính toàn vẹn, chống gian lận hoặc bảo mật theo phạm vi đã duyệt.
-- Được lưu để đáp ứng nghĩa vụ lưu giữ có căn cứ, dù chưa được đọc trong kỳ quan sát.
-- Cần cho khôi phục sự cố, đối soát kế toán hoặc xử lý yêu cầu dữ liệu với điều kiện phù hợp.
+- Required data for an operating business workflow.
+- Read to deliver a feature to the data subject.
+- Used in integrity checks, fraud prevention, or security within an approved scope.
+- Retained to satisfy a grounded retention obligation, even if unread during the observation window.
+- Needed for incident recovery, accounting reconciliation, or fulfilling data requests under appropriate conditions.
 
-Ngược lại, một trường được truy vấn hàng nghìn lần chỉ vì **debug log, đồng bộ vô điều kiện hoặc bảng dữ liệu được SELECT *** không đủ chứng minh việc thu thập nó là cần thiết hay hợp lệ. **Tần suất truy cập** là bằng chứng kỹ thuật, không phải kết luận về **mục đích và tính cần thiết**.
+Conversely, a field queried thousands of times solely because of **debug logging, unconditional syncing, or `SELECT *` table scans** does not prove collection is necessary or valid. **Access frequency** is technical evidence, not a conclusion on **purpose and necessity**.
 
-### 2.3. Bốn trạng thái phân loại hữu ích
+### 2.3. Four Useful Classification Statuses
 
-| Trạng thái | Ý nghĩa | Điều kiện xem xét |
+| Status | Meaning | Review Conditions |
 | --- | --- | --- |
-| **USED_JUSTIFIED** | Có mục đích hiện hành, owner xác nhận và có chứng cứ sử dụng/nhu cầu hợp lệ | Liên kết tới feature, data contract, policy, workflow hoặc bằng chứng phù hợp |
-| **CONFIRMED_UNUSED** | Không còn mục đích/nhu cầu hợp lệ được xác định, đã kiểm các đường sử dụng chính và owner xác nhận | Có biên bản rà soát và phạm vi chứng cứ; sẵn sàng đánh giá phương án loại bỏ |
-| **UNKNOWN** | Chưa đủ chứng cứ để biết còn dùng hoặc có nghĩa vụ giữ hay không | Thiếu lineage, owner, khoảng thời gian, dữ liệu từ bên thứ ba hoặc test |
-| **REQUIRED_RETENTION_ONLY** | Không cần cho chức năng đang chạy nhưng phải được giữ theo một căn cứ/điều kiện được xác minh | Cần hạn chế truy cập và sử dụng lại, áp dụng thời hạn và ngày kết thúc ngoại lệ |
+| **USED_JUSTIFIED** | Has an active purpose, owner confirmation, and valid use/need evidence | Linked to feature, data contract, policy, workflow, or appropriate proof |
+| **CONFIRMED_UNUSED** | No specified active purpose/need remains; main usage paths checked and owner confirmed | Review record and evidence scope present; ready to evaluate removal plan |
+| **UNKNOWN** | Insufficient evidence to determine whether still used or required to keep | Missing lineage, owner, timeframe, third-party data, or test coverage |
+| **REQUIRED_RETENTION_ONLY** | Not needed for live features but must be kept under a verified basis/condition | Restrict access and reuse; apply retention limit and exception end date |
 
-Trong một số hệ thống có thể dùng trạng thái **UNDER_REVIEW** hoặc **DEPRECATED_PENDING_REMOVAL**. Quan trọng là định nghĩa rõ chúng có thuộc **tử số KPI** không, có thể đổi thành **đã xác nhận không sử dụng** tại thời điểm nào, và ai được quyền phê duyệt.
+Some systems may also use **UNDER_REVIEW** or **DEPRECATED_PENDING_REMOVAL**. Define clearly whether they belong in the **KPI numerator**, when they transition to **confirmed unused**, and who holds approval authority.
 
-**Lưu ý quan trọng:** **REQUIRED_RETENTION_ONLY** không tương đương “đang được dùng thường xuyên”, và cũng không nên bị xóa chỉ để cải thiện KPI. Báo cáo trạng thái này thành nhóm riêng, kèm lý do và quy tắc kết thúc lưu giữ.
+**Important note:** **REQUIRED_RETENTION_ONLY** is not equivalent to "actively used," nor should it be deleted merely to improve the KPI. Report this status separately with its basis and retention-end rules.
 
-## 3. Định nghĩa công thức và ranh giới đo lường
+## 3. Formula and Measurement Boundaries
 
-### 3.1. Công thức chính
+### 3.1. Primary Formula
 
-Với **tập S** gồm các field instance dữ liệu cá nhân thuộc phạm vi được phê duyệt tại một thời điểm chốt:
+Given **set S** of in-scope personal data field instances at an approved cutoff timestamp:
 
 \[
-\text{Tỷ lệ trường đã xác nhận không sử dụng (\%)} =
+\text{Confirmed Unused Field Rate (\%)} =
 \frac{N_{\text{CONFIRMED\_UNUSED}}}{N_{\text{IN\_SCOPE}}}\times 100
 \]
 
-Trong đó:
+Where:
 
-- **N_IN_SCOPE:** tổng số field instance thuộc phạm vi đã công bố, gồm cả trường chưa đủ bằng chứng.
-- **N_CONFIRMED_UNUSED:** số trường có kết luận **CONFIRMED_UNUSED** theo quy trình xác minh.
-- Kỳ đo, tiêu chí đưa vào phạm vi, catalog snapshot và phiên bản phân loại phải được ghi rõ.
+- **N_IN_SCOPE:** total field instances in published scope, including those lacking sufficient evidence.
+- **N_CONFIRMED_UNUSED:** count of fields concluded **CONFIRMED_UNUSED** via the verification workflow.
+- Measurement period, inclusion criteria, catalog snapshot, and classification version must be recorded.
 
-**Đừng loại trường chưa kiểm khỏi mẫu số mà không công bố.** Nếu chỉ tính trên những trường dễ quan sát, tỷ lệ có thể bị thiên lệch. Có thể báo cáo thêm tỷ lệ trong nhóm đã đánh giá, nhưng phải gắn nhãn khác và kèm tỷ lệ chưa xác minh.
+**Do not silently exclude uninspected fields from the denominator.** Measuring only easily observable fields biases the rate. An assessed-only rate may be reported alongside, provided it carries a distinct label and states the unverified percentage.
 
-### 3.2. Các chỉ số đi kèm bắt buộc để hiểu đúng kết quả
+### 3.2. Mandatory Companion Metrics for Accurate Interpretation
 
 \[
 \text{Coverage (\%)} =
@@ -90,200 +90,200 @@ Trong đó:
 \frac{N_{\text{UNKNOWN}}}{N_{\text{IN\_SCOPE}}}\times 100
 \]
 
-Để dễ diễn giải, nên báo cáo riêng:
+For clarity, report separately:
 
-- **Confirmed unused rate:** tỷ lệ đã có bằng chứng đủ để coi không còn sử dụng.
-- **Assessment coverage:** tỷ lệ đã phân loại xong, gồm cả những trường phải lưu theo căn cứ độc lập.
-- **Unknown rate:** tỷ lệ chưa thể kết luận, cần bổ sung bằng chứng.
-- **Retention-only rate:** tỷ lệ cần lưu nhưng không nên dùng lại cho mục đích khác.
-- **Remediation completion:** trong số trường được phê duyệt loại bỏ, bao nhiêu đã dừng thu, dừng phân phối và xử lý dữ liệu tồn dư theo kế hoạch.
+- **Confirmed unused rate:** share with sufficient evidence to deem no longer used.
+- **Assessment coverage:** share fully classified, including fields kept on independent grounds.
+- **Unknown rate:** share not yet determinable, needing more evidence.
+- **Retention-only rate:** share required to be kept but barred from secondary reuse.
+- **Remediation completion:** among fields approved for removal, how many have stopped collection, stopped distribution, and handled residual data per plan.
 
-Nếu nhóm muốn tính “tỷ lệ không sử dụng trong các trường đã đánh giá”, có thể dùng **N_CONFIRMED_UNUSED / (N_IN_SCOPE − N_UNKNOWN)**, nhưng phải trình bày đúng tên và không thay nó bằng tỷ lệ toàn phạm vi khi báo cáo xu hướng.
+To report "unused rate among assessed fields," compute **N_CONFIRMED_UNUSED / (N_IN_SCOPE − N_UNKNOWN)**, labeled accurately and never substituted for the full-scope rate in trend reports.
 
-### 3.3. Ví dụ tính với 100 field instance giả lập
+### 3.3. Calculation Example with 100 Mock Field Instances
 
-Giả sử tại ngày chốt, một sản phẩm có **100 field instance** dữ liệu cá nhân thuộc phạm vi đã thống nhất:
+Suppose at cutoff, a product has **100 in-scope personal data field instances**:
 
-| Phân loại | Số trường |
+| Classification | Field Count |
 | --- | ---: |
 | USED_JUSTIFIED | 60 |
 | CONFIRMED_UNUSED | 18 |
 | REQUIRED_RETENTION_ONLY | 10 |
 | UNKNOWN | 12 |
-| **Tổng** | **100** |
+| **Total** | **100** |
 
-Kết quả:
+Results:
 
 - **Confirmed unused rate = 18/100 = 18%**.
 - **Coverage = (60 + 18 + 10)/100 = 88%**.
 - **Unknown rate = 12/100 = 12%**.
 - **Retention-only rate = 10/100 = 10%**.
-- Nếu chỉ xét **88 trường đã phân loại**, tỷ lệ không sử dụng là **18/88 ≈ 20,45%**; số này không nên thay thế tỷ lệ 18% cho toàn bộ 100 trường.
+- Among the **88 classified fields**, the unused rate is **18/88 ≈ 20.45%**; this should not replace the 18% figure for all 100 fields.
 
-Nếu **12 trường chưa xác minh** sau này đều được xác nhận không dùng, con số toàn phạm vi sẽ là **30%**; nếu tất cả đều có mục đích hợp lệ, con số vẫn **18%**, với giả định phạm vi không đổi. Đây là một cách thể hiện **độ bất định của phép đo**, không phải dự báo. Việc biết 18% không cho phép kết luận 82% trường còn lại là cần thiết.
+If all **12 unverified fields** are later confirmed unused, the full-scope rate becomes **30%**; if all have valid purposes, it stays **18%**, assuming unchanged scope. This expresses **measurement uncertainty**, not a forecast. Knowing 18% does not let you conclude the remaining 82% are necessary.
 
-## 4. Xác định phạm vi để chỉ số có ý nghĩa
+## 4. Defining Scope So the Metric Is Meaningful
 
-### 4.1. Ranh giới dữ liệu cá nhân
+### 4.1. Personal Data Boundary
 
-Trước tiên cần xác định có tính:
+First specify whether to include:
 
-- Trường nhận diện trực tiếp như tên, email, số điện thoại, ID.
-- Trường nhận diện gián tiếp: IP, mã thiết bị, lịch sử truy vấn, vị trí và quasi-identifier.
-- Trường nhạy cảm: sức khỏe, tài chính, dữ liệu trẻ em, dữ liệu có thể gây tác động đáng kể.
-- Trường suy ra: phân khúc, điểm rủi ro, hồ sơ hành vi, embedding có thể liên kết tới người.
-- Trường trong telemetry, crash log và event bus mà nhóm sản phẩm thường bỏ qua.
+- Direct identifiers such as name, email, phone number, ID.
+- Indirect identifiers: IP, device ID, query history, location, and quasi-identifiers.
+- Sensitive fields: health, financial, children's data, data capable of significant impact.
+- Inferred fields: segments, risk scores, behavioral profiles, linkable embeddings.
+- Fields in telemetry, crash logs, and event buses that product teams often overlook.
 
-Không phân loại bằng cách chỉ tìm những cột tên **name**, **email**, **phone**. Trường có mã giả danh hoặc hash ổn định vẫn có thể là dữ liệu cá nhân khi có thể liên kết/tái định danh theo bối cảnh.
+Never classify solely by searching column names like **name**, **email**, **phone**. Pseudonymized or stably hashed fields can still constitute personal data if linkable/re-identifiable in context.
 
-### 4.2. Ranh giới hạ tầng và phiên bản
+### 4.2. Infrastructure and Version Boundaries
 
-Nêu rõ sản phẩm, tenant, bộ phận, hệ thống, môi trường, bản sao, thời gian chốt và kỳ quan sát. Ví dụ:
+State the product, tenant, unit, systems, environment, copies, cutoff timestamp, and observation window. Example:
 
-> “Chỉ số của tháng 11/2026 dựa trên field instance của các dataset và event schema production thuộc sản phẩm X được catalog ghi nhận tại 30/11/2026, có điều chỉnh theo danh mục dữ liệu cá nhân. Kiểm tra hoạt động sử dụng trong các luồng đã liệt kê ở 90 ngày gần nhất, đồng thời rà các quy trình ít chạy, mục đích và nghĩa vụ giữ dữ liệu độc lập. Không bao gồm dữ liệu từ những hệ thống đối tác chưa có đủ quyền quan sát; các trường tương ứng được đưa vào nhóm UNKNOWN hoặc ghi nhận phạm vi chưa được kiểm kê.”
+> "November 2026 metrics cover production dataset and event schema field instances for Product X recorded in the catalog as of 2026-11-30, aligned to the personal data inventory. Usage signals were checked across listed flows over the trailing 90 days, alongside reviews of infrequent workflows, purposes, and independent retention obligations. Excludes partner systems lacking sufficient observability; corresponding fields are placed in UNKNOWN or noted as uninventoried scope."
 
-**90 ngày chỉ là khoảng minh họa**, không phải thời gian chuẩn áp dụng cho mọi sản phẩm. Nếu có nghiệp vụ hàng năm, báo cáo thuế hoặc sự kiện khẩn cấp, một cửa sổ 90 ngày không đủ. Việc ghi “không có truy vấn trong 90 ngày” chỉ là **tín hiệu rà soát**, không chứng minh trường không cần thiết.
+**90 days is only illustrative**, not a universal standard for every product. Annual workflows, tax reporting, or emergency processes make a 90-day window insufficient. Observing "zero queries in 90 days" is only a **review signal**, not proof a field is unnecessary.
 
-### 4.3. Chọn đơn vị đếm và phiên bản snapshot
+### 4.3. Choosing Counting Units and Snapshots
 
-Nếu cùng trường **home_address** được lặp ở form, API, bảng chính, data warehouse và vendor:
+If **home_address** repeats across a form, API, primary table, data warehouse, and vendor:
 
-- **Logical-field metric:** có thể đếm một thuộc tính logic của hoạt động xử lý.
-- **Field-instance metric:** đếm từng nơi xử lý/lưu theo data contract hoặc dataset, thuận tiện phát hiện bản sao.
+- **Logical-field metric:** counts one logical attribute of a processing activity.
+- **Field-instance metric:** counts each storage/processing location per data contract or dataset, helping spot duplicates.
 
-Hai cách đo trả lời câu hỏi khác nhau. Cần giữ một **inventory snapshot** có ID, thời điểm, mapping nguồn và nguyên tắc xử lý trường bị đổi tên, chia/tách hoặc chuyển hệ thống. Không xem sự thay đổi số trường chỉ vì refactor schema là cải thiện quyền riêng tư khi lượng dữ liệu và mục đích vẫn như cũ.
+These answer different questions. Maintain an **inventory snapshot** with IDs, timestamps, source mappings, and rules for renamed, split/merged, or migrated fields. Never count a field-count drop caused solely by schema refactoring as a privacy improvement if data volume and purposes remain identical.
 
-## 5. Thu thập tín hiệu: dùng gì để biết một trường còn được sử dụng?
+## 5. Gathering Signals: How Do We Know a Field Is Still Used?
 
-Không nên kết luận chỉ bằng một truy vấn thống kê. Hãy kết hợp **bằng chứng kỹ thuật, nghiệp vụ và chính sách**.
+Do not conclude from a single statistical query. Combine **technical, business, and policy evidence**.
 
-| Nguồn bằng chứng | Câu hỏi có thể trả lời | Giới hạn |
+| Evidence Source | Questions Answered | Limitations |
 | --- | --- | --- |
-| **Data catalog / schema registry** | Trường nào tồn tại, nằm ở dataset/event nào, owner là ai? | Tồn tại không đồng nghĩa còn cần thiết. |
-| **Code search / static analysis** | Có code đọc/ghi, serialize, tính toán, validate trường không? | Có thể bỏ sót code động, feature flag hoặc job ngoài repo. |
-| **Query audit / lineage** | Trường được đọc, join, group hoặc xuất trong luồng nào? | SELECT * và bản ghi kế thừa có thể tạo tín hiệu dùng giả. |
-| **API contract / SDK event catalog** | Payload nào thu, trả, ghi và chuyển tiếp trường? | Contract có thể khác hành vi thực của SDK/production. |
-| **Pipeline DAG / ETL mapping** | Trường đi qua các bước và tới hệ thống nào? | Được chuyển tiếp không chứng minh cần cho mục đích cuối. |
-| **Business owner / feature owner** | Mục đích, chức năng, nhu cầu hiếm xảy ra và kết quả nghiệp vụ là gì? | Tự khai cần đối chiếu, có thể lỗi thời. |
-| **Retention và nghĩa vụ lưu giữ** | Có phải giữ trường dù không đọc thường xuyên không? | Phải xác nhận căn cứ và giới hạn thời gian, không viện dẫn mơ hồ. |
-| **DSR / incident / security workflow** | Có cần dữ liệu để thực hiện yêu cầu hợp lệ hoặc điều tra có căn cứ? | Không có nghĩa được giữ mọi trường vô thời hạn. |
-| **Vendor assessment và export** | Trường có đang chuyển ra ngoài tổ chức, mục đích nào? | Dữ liệu đã gửi có thể tồn tại sau khi nguồn không còn dùng. |
+| **Data catalog / schema registry** | Which fields exist, in which datasets/events, who owns them? | Existence does not equal ongoing necessity. |
+| **Code search / static analysis** | Does code read/write, serialize, compute, or validate the field? | May miss dynamic code, feature flags, or out-of-repo jobs. |
+| **Query audit / lineage** | Where is the field read, joined, grouped, or exported? | `SELECT *` and legacy jobs create false usage signals. |
+| **API contract / SDK event catalog** | Which payloads collect, return, log, and forward the field? | Contracts can drift from live SDK/production behavior. |
+| **Pipeline DAG / ETL mapping** | Which steps and destination systems receive the field? | Forwarding does not prove necessity at final destination. |
+| **Business / feature owner** | What is the purpose, feature, rare need, and business output? | Self-reports need verification and can be outdated. |
+| **Retention & keeping duties** | Must the field be kept despite infrequent reads? | Must verify basis and time limit; avoid vague claims. |
+| **DSR / incident / security workflow** | Is data needed for valid requests or grounded investigations? | Does not justify keeping every field indefinitely. |
+| **Vendor assessment & exports** | Is the field leaving the organization, and for what purpose? | Sent data may persist after the source stops using it. |
 
-### 5.1. Quan sát “read” không đủ
+### 5.1. Observing "Reads" Is Insufficient
 
-Một cột được **SELECT *** hàng nghìn lần để cung cấp toàn bộ object tới tầng sau, nhưng tầng sau không bao giờ đọc nó. Chỉ số truy vấn có thể cho rằng trường “được sử dụng” dù nó chỉ **được sao chép**. Cần lần theo đến **consumer thực**, mục đích và phép xử lý có giá trị.
+A column may be scanned by **`SELECT *`** thousands of times to pass full objects downstream, even though downstream never reads that field. Query counters may mark it "used" when it is merely **copied**. Trace down to **actual consumers**, purposes, and value-producing operations.
 
-Ngược lại, một trường phục vụ quy trình khôi phục khẩn cấp có thể **không có lần đọc nào** trong cửa sổ ngắn nhưng vẫn có mục đích hợp lệ. Vì vậy nhãn CONFIRMED_UNUSED cần review theo chính sách, không phải kết quả của điều kiện kỹ thuật **read_count = 0**.
+Conversely, a field supporting emergency recovery may have **zero reads** in a short window while retaining a valid purpose. Thus `CONFIRMED_UNUSED` requires policy review, not a purely technical **`read_count = 0`** rule.
 
-### 5.2. Điều kiện null hoặc giá trị mặc định không phải bằng chứng không dùng
+### 5.2. Nulls or Default Values Are Not Proof of Non-Use
 
-Một trường có tỷ lệ NULL cao có thể bị bỏ trống vì người dùng không thuộc nhóm cần khai hoặc feature chưa kích hoạt; nhưng nó cũng có thể là dấu hiệu biểu mẫu đã lỗi thời. Một trường chứa toàn **false** cũng có thể là điều kiện bảo mật quan trọng. Hãy phân biệt:
+A high-NULL field may be blank because most users do not fall into that branch or a feature is unlaunched—or it may signal an obsolete form. A field holding all **false** values could still be a critical security flag. Distinguish:
 
-- **Completeness / null rate:** có giá trị trong dữ liệu hay không.
-- **Usage / purpose:** có luồng và mục đích hợp lệ cần trường đó hay không.
-- **Redundancy:** có thể tính lại từ nguồn ít nhạy cảm hoặc có trường trùng lặp không.
-- **Necessity:** mục đích có thực sự yêu cầu lưu trường thô hay có thể dùng dạng tổng hợp?
+- **Completeness / null rate:** whether values are populated.
+- **Usage / purpose:** whether valid flows and purposes need the field.
+- **Redundancy:** whether it can be recomputed from less sensitive sources or duplicates another field.
+- **Necessity:** whether the purpose truly requires storing raw values instead of aggregates.
 
-Không tự động xóa cột chỉ vì tất cả giá trị của một bản mẫu đều trống.
+Never automatically drop a column just because a sample appears empty.
 
-## 6. Quy trình đo lường có kiểm soát
+## 6. Controlled Measurement Workflow
 
 ~~~mermaid
 flowchart TD
-    A[Chốt phạm vi và đơn vị field instance] --> B[Kiểm kê trường dữ liệu cá nhân]
-    B --> C[Ghép owner, mục đích, policy và data flow]
-    C --> D[Thu tín hiệu usage và retention]
-    D --> E[Phân loại USED / UNUSED / UNKNOWN / RETENTION ONLY]
-    E --> F[Owner và privacy review xác minh]
-    F --> G[Tính tỷ lệ cùng coverage và unknown]
-    G --> H[Ưu tiên hành động theo rủi ro]
-    H --> I[Chặn thu, sửa contract, xử lý bản sao và xóa]
-    I --> J[Kiểm chứng kết quả và cập nhật inventory]
-    J --> K[Đo lại theo snapshot và giải thích biến động]
+    A[Lock scope and field instance unit] --> B[Inventory personal data fields]
+    B --> C[Map owner, purpose, policy, and data flows]
+    C --> D[Collect usage and retention signals]
+    D --> E[Classify USED / UNUSED / UNKNOWN / RETENTION ONLY]
+    E --> F[Owner and privacy review verification]
+    F --> G[Calculate rate alongside coverage and unknown]
+    G --> H[Prioritize actions by risk]
+    H --> I[Stop collection, update contracts, handle copies & delete]
+    I --> J[Verify results and update inventory]
+    J --> K[Re-measure by snapshot and explain deltas]
 ~~~
 
-### Bước 1 — Lập danh mục và chốt phạm vi
+### Step 1 — Inventory and Lock Scope
 
-Lấy danh sách field instance từ catalog, schema registry, API, event schemas, data warehouse, search index, hệ thống log và bên nhận liên quan. Với mỗi trường, ghi **field_id, dataset, hệ thống, môi trường, data owner, processing activity, purpose, loại dữ liệu cá nhân và phiên bản schema**.
+Gather field instances from catalogs, schema registries, APIs, event schemas, data warehouses, search indices, logging systems, and relevant recipients. Record **`field_id`, dataset, system, environment, data owner, processing activity, purpose, personal data category, and schema version**.
 
-Những hệ thống chưa thể kiểm không nên được âm thầm bỏ khỏi báo cáo tổng hợp. Hãy ghi **coverage of inventory** và giới hạn nguồn dữ liệu, hoặc thu hẹp phát biểu KPI thành phạm vi thực sự có thể kiểm.
+Uninspectable systems must not be quietly omitted from summary reports. Record **inventory coverage** and data source limits, or narrow the KPI statement to the truly inspectable scope.
 
-### Bước 2 — Chọn kỳ quan sát phù hợp từng nhóm
+### Step 2 — Choose Appropriate Observation Windows per Group
 
-Chức năng có thể chạy theo phút, tuần, quý hoặc năm. Xác định kỳ quan sát theo vòng đời nghiệp vụ, sự kiện mùa vụ và mục đích ít gặp. Đối với dữ liệu chỉ cần khi có sự cố, xác minh qua **playbook, test, nghĩa vụ giữ và owner**, không đợi một sự cố thật xảy ra để “chứng minh usage”.
+Features may run by the minute, week, quarter, or year. Match observation windows to business lifecycles, seasonal events, and rare workflows. For incident-only data, verify via **playbooks, tests, retention duties, and owners**—do not wait for a real incident to "prove usage."
 
-### Bước 3 — Xây evidence map
+### Step 3 — Build an Evidence Map
 
-Mỗi trường cần ít nhất:
+Each field needs at least:
 
-- Nguồn schema và đường dữ liệu, định danh chứng cứ kỹ thuật.
-- Mục đích/luồng sử dụng hoặc lý do đã ngừng.
-- Người chủ trì xác minh và thời điểm kết luận.
-- Trạng thái phân loại và mức độ tin cậy.
-- Rủi ro dữ liệu, bản sao, bên nhận, retention và hạn rà soát.
+- Schema source and data path, with technical evidence ID.
+- Purpose/usage flow or reason retired.
+- Lead verifier and conclusion timestamp.
+- Classification status and confidence level.
+- Data risk, copies, recipients, retention, and review deadline.
 
-Đối với trường chưa có owner hoặc không có lineage, giữ trạng thái UNKNOWN và mở nhiệm vụ kiểm tra, không xếp ngay vào nhóm cần xóa.
+Fields without an owner or lineage remain `UNKNOWN` with an investigation task opened—never place them directly in the deletion queue.
 
-### Bước 4 — Xác nhận tính cần thiết, không chỉ lượng truy cập
+### Step 4 — Verify Necessity, Not Just Access Volume
 
-Thảo luận với owner về **đầu ra nghiệp vụ** thực sự cần trường. Xem có thể:
+Discuss with owners which **business output** truly requires the field. Evaluate whether you can:
 
-- Không thu nữa hoặc đặt thành tùy chọn phù hợp.
-- Thay bằng mã trạng thái, nhóm khoảng hoặc dữ liệu tổng hợp.
-- Dùng một trường ít nhạy cảm hơn.
-- Tính toán tạm thời thay vì lưu dữ liệu thô dài hạn.
-- Giảm thời hạn hoặc số nơi lưu và số bên nhận.
+- Stop collecting it or make it appropriately optional.
+- Replace it with status codes, buckets, or aggregated data.
+- Substitute a less sensitive field.
+- Compute ephemerally rather than storing raw data long-term.
+- Shorten retention or reduce storage locations and recipients.
 
-Một trường có thể đang “được dùng” nhưng không còn **cần thiết cho mục đích hợp lệ**. Trường này cần mở finding về minimization; không để nhãn USED_JUSTIFIED chỉ vì code vẫn gọi nó.
+A field may be "in use" yet no longer **necessary for a valid purpose**. Open a minimization finding; never leave `USED_JUSTIFIED` merely because code still references it.
 
-### Bước 5 — Tính chỉ số và phân tích theo phân khúc
+### Step 5 — Compute Metrics and Segment
 
-Tính tổng và chia theo **sản phẩm, owner, mục đích, độ nhạy cảm, nguồn thu, kho lưu, nơi nhận và thời gian chưa review**. Nếu một trường nhạy cảm không còn cần trong log, rủi ro có thể lớn hơn nhiều trường không nhạy cảm trong dữ liệu tổng hợp.
+Compute totals and slice by **product, owner, purpose, sensitivity, collection source, store, recipient, and time since review**. One unnecessary sensitive field in logs can carry higher risk than many non-sensitive fields in aggregates.
 
-### Bước 6 — Đề xuất, triển khai và xác minh cải tiến
+### Step 6 — Propose, Implement, and Verify Improvements
 
-Xác nhận các phụ thuộc, xóa hoặc ngừng thu theo lộ trình được duyệt; kiểm tra API, mobile SDK, queue, search, warehouse, log, vendor và backup theo chính sách. Chỉ ghi “đã giảm xử lý” khi **hành vi thực tế** đã đổi và bằng chứng đủ phạm vi.
+Confirm dependencies, delete or stop collection along an approved roadmap; verify APIs, mobile SDKs, queues, search, warehouses, logs, vendors, and backups per policy. Mark "processing reduced" only once **actual behavior** changes and evidence covers the scope.
 
-## 7. Thiết kế bảng kiểm kê và trạng thái phân loại
+## 7. Designing the Inventory Table and Classification Statuses
 
-Một bảng inventory có thể lưu:
+An inventory table can store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **field_id** | Định danh ổn định của field instance |
-| **processing_activity_id** | Liên kết mục đích trong ROPA hoặc hồ sơ xử lý |
-| **dataset_ref / contract_ref** | Xác định nơi trường được khai báo hoặc được truyền |
-| **personal_data_class** | Loại dữ liệu cá nhân và mức nhạy cảm |
-| **business_owner / system_owner** | Người chịu trách nhiệm mục đích và triển khai |
-| **declared_purpose** | Mục đích đã được xác định |
-| **classification** | USED_JUSTIFIED, CONFIRMED_UNUSED, UNKNOWN hoặc REQUIRED_RETENTION_ONLY |
-| **usage_evidence_ref** | Tham chiếu tới code, query, consumer, test hoặc owner review |
-| **retention_policy_ref** | Chính sách lưu giữ và ngoại lệ |
-| **assessment_at / reviewer** | Mốc và người xác minh |
-| **remediation_ticket** | Kế hoạch ngừng thu/xóa hoặc tăng cường bằng chứng |
+| **field_id** | Stable identifier of the field instance |
+| **processing_activity_id** | Links purpose in ROPA or processing record |
+| **dataset_ref / contract_ref** | Identifies where the field is declared or transmitted |
+| **personal_data_class** | Personal data category and sensitivity tier |
+| **business_owner / system_owner** | Owner of purpose and implementation |
+| **declared_purpose** | Specified purpose |
+| **classification** | `USED_JUSTIFIED`, `CONFIRMED_UNUSED`, `UNKNOWN`, or `REQUIRED_RETENTION_ONLY` |
+| **usage_evidence_ref** | Reference to code, queries, consumers, tests, or owner review |
+| **retention_policy_ref** | Retention policy and exceptions |
+| **assessment_at / reviewer** | Timestamp and verifier |
+| **remediation_ticket** | Plan to stop collection/delete or strengthen evidence |
 
-**Không cần sao chép giá trị dữ liệu cá nhân** vào bảng này để tính tỷ lệ. Metadata tên trường có thể tự tiết lộ loại dữ liệu nhạy cảm (ví dụ trường về chẩn đoán hoặc tình trạng gia đình); vì vậy catalog và báo cáo audit cũng cần phân quyền, phân loại và thời hạn lưu phù hợp.
+**Never copy personal data values** into this table to compute rates. Field-name metadata itself can reveal sensitive data categories (e.g., diagnosis or family-status fields); therefore catalogs and audit reports also require appropriate access controls, classification, and retention.
 
-### 7.1. Ví dụ bảng trạng thái chỉ chứa metadata giả lập
+### 7.1. Mock Metadata-Only Status Table Example
 
-| field_id | Nguồn | Trạng thái | Evidence / lý do |
+| `field_id` | Source | Status | Evidence / Rationale |
 | --- | --- | --- | --- |
-| booking.contact_channel | API đặt lịch | USED_JUSTIFIED | SPEC-01, TEST-01: cần gửi xác nhận |
-| booking.legacy_job_title | Form cũ | CONFIRMED_UNUSED | REVIEW-02: tính năng báo cáo nghề nghiệp đã ngừng |
-| security.audit_event_id | Audit store | REQUIRED_RETENTION_ONLY | POLICY-03: giữ phục vụ kiểm toán trong phạm vi được duyệt |
-| mobile.legacy_device_tag | SDK mobile | UNKNOWN | Chưa xác minh consumer và vendor |
-| analytics.screen_name | Sự kiện phân tích | USED_JUSTIFIED | PURPOSE-04: mục đích đã được kiểm và thiết lập quyền phù hợp |
+| `booking.contact_channel` | Booking API | `USED_JUSTIFIED` | `SPEC-01`, `TEST-01`: needed to send confirmations |
+| `booking.legacy_job_title` | Legacy form | `CONFIRMED_UNUSED` | `REVIEW-02`: occupation reporting feature retired |
+| `security.audit_event_id` | Audit store | `REQUIRED_RETENTION_ONLY` | `POLICY-03`: retained for audit within approved scope |
+| `mobile.legacy_device_tag` | Mobile SDK | `UNKNOWN` | Consumer and vendor unverified |
+| `analytics.screen_name` | Analytics event | `USED_JUSTIFIED` | `PURPOSE-04`: purpose verified with proper permissions |
 
-Nhãn tại bảng chỉ là **ví dụ**. Không thể suy ra một trường bất kỳ ngoài đời có thể xóa chỉ vì tên của nó giống **legacy_**.
+Table labels are **examples only**. Never assume any real-world field can be deleted simply because its name starts with **`legacy_`**.
 
-## 8. Ví dụ SQL để tính chỉ số từ bảng phân loại
+## 8. SQL Example to Compute Metrics from Classification Table
 
-Mã PostgreSQL sau **chỉ tính trên một bảng metadata kiểm kê có sẵn**. Bảng giả định **privacy_field_inventory_snapshot** có các cột:
+The following PostgreSQL code **calculates only over an existing metadata inventory table**. Assume table **`privacy_field_inventory_snapshot`** has columns:
 
-- **snapshot_id**, **field_id**, **in_scope**.
-- **classification**, thuộc đúng một trong bốn giá trị đã quy định.
+- **`snapshot_id`**, **`field_id`**, **`in_scope`**.
+- **`classification`**, taking one of the four defined values.
 
-Kết quả là tỷ lệ trong **snapshot đã chốt**, không tự phát hiện trường nào thực sự còn dùng.
+The result gives the rate within the **locked snapshot** and does not by itself discover which fields are truly still used.
 
 ~~~sql
 WITH scoped AS (
@@ -321,19 +321,19 @@ SELECT
 FROM counts;
 ~~~
 
-**Điều kiện phải kiểm ngoài câu SQL:**
+**Checks required outside the SQL:**
 
-1. Một **field_id chỉ xuất hiện một lần trong snapshot và phạm vi**; nếu không, truy vấn sẽ đếm trùng. Nên có unique constraint hoặc kiểm tra chất lượng inventory.
-2. Không âm thầm loại các trường chưa phân loại: giá trị NULL được tính vào UNKNOWN trong ví dụ.
-3. Các trạng thái khác hoặc dữ liệu lỗi phải được phát hiện bằng kiểm tra chất lượng, **không tự coi là USED**.
-4. Định nghĩa **in_scope** và nguồn kiểm kê phải cố định cho kỳ so sánh.
-5. **REQUIRED_RETENTION_ONLY** được tính là đã đánh giá, nhưng vẫn báo riêng để theo dõi thời hạn giữ.
+1. Each **`field_id` appears only once per snapshot and scope**; otherwise the query double counts. Enforce unique constraints or inventory quality checks.
+2. Never silently drop unclassified fields: `NULL` values map to `UNKNOWN` in this example.
+3. Invalid statuses or corrupt data must be caught by quality checks, **never defaulted to USED**.
+4. **`in_scope`** definitions and inventory sources must stay fixed across comparison periods.
+5. **`REQUIRED_RETENTION_ONLY`** counts as assessed, yet is reported separately to track retention limits.
 
-Không chạy truy vấn tính KPI trên dữ liệu hồ sơ cá nhân thô nếu danh mục metadata đã đủ. Nếu cần kiểm tra runtime, chỉ dùng môi trường và quyền được phép.
+Do not run KPI queries over raw personal records if the metadata catalog suffices. When runtime inspection is needed, use only authorized environments and permissions.
 
-## 9. Ví dụ Python: tính KPI, coverage và giới hạn bất định
+## 9. Python Example: Computing KPI, Coverage, and Uncertainty Bounds
 
-Đoạn Python dùng **danh sách metadata giả lập** thay vì bản ghi cá nhân:
+This Python snippet uses a **mock metadata summary** instead of personal records:
 
 ~~~python
 from collections import Counter
@@ -363,7 +363,7 @@ retention_only = classification_counts["REQUIRED_RETENTION_ONLY"]
 assessed = total - unknown
 
 if total == 0:
-    raise ValueError("Không có field instance trong phạm vi")
+    raise ValueError("No field instances in scope")
 
 def percentage(numerator: int, denominator: int) -> float:
     return round(100.0 * numerator / denominator, 2)
@@ -384,295 +384,295 @@ print("Possible upper bound if all unknown are unused:",
 # Possible upper bound if all unknown are unused: 30.0 %
 ~~~
 
-**Giới hạn:** cận trên 30% chỉ là kịch bản khi tất cả trường UNKNOWN cuối cùng được xác nhận không dùng, không phải ước lượng xác suất. Đoạn mã không thể kết luận đúng/sai việc phân loại; chất lượng KPI phụ thuộc **review, evidence, inventory và điều kiện chính sách**.
+**Limitations:** the 30% upper bound is solely the scenario where all `UNKNOWN` fields eventually turn out unused, not a probabilistic estimate. The code cannot judge whether input classifications are right or wrong; KPI quality depends on **reviews, evidence, inventory, and policy conditions**.
 
-### 9.1. Tự kiểm tra độ nhất quán dữ liệu đầu vào
+### 9.1. Automated Input Consistency Checks
 
-Trước khi công bố tỷ lệ, nên tự động kiểm tra:
+Before publishing rates, automatically verify:
 
-- **field_id** không trùng bất thường trong mỗi snapshot.
-- Không có trạng thái phân loại ngoài danh mục hoặc thiếu review khi đã gắn CONFIRMED_UNUSED.
-- Mỗi trường có **owner, purpose hoặc mã lý do chưa xác định**.
-- Các trường retention-only có policy ref và ngày xem xét tiếp.
-- Những trường được đánh dấu đã loại bỏ có bằng chứng **ngừng thu, xử lý bản sao và đánh giá tác động**.
-- Mẫu số và phạm vi có thể đối chiếu với kỳ trước; các trường mới, trường bị gộp/tách và hệ thống mới được giải thích.
+- **`field_id`** has no unexpected duplicates in each snapshot.
+- No out-of-enum statuses or `CONFIRMED_UNUSED` entries missing reviews.
+- Every field has an **owner, purpose, or unknown-reason code**.
+- Retention-only fields carry a policy ref and next review date.
+- Fields marked removed carry evidence of **stopped collection, copy handling, and impact assessment**.
+- Denominator and scope reconcile against the prior period; new, merged/split fields, and new systems are explained.
 
-## 10. Phân tích theo độ nhạy cảm và tác động thực
+## 10. Analyzing by Sensitivity and Real Impact
 
-**18% trường không sử dụng** không nói trực tiếp **rủi ro quyền riêng tư** cao hay thấp. Một trường về tình trạng sức khỏe được thu không cần thiết có thể nguy hiểm hơn hàng chục trường mã trạng thái công khai.
+**18% unused fields** does not directly indicate high or low **privacy risk**. One unnecessarily collected health-status field can be far riskier than dozens of public status-code fields.
 
-| Góc nhìn bổ sung | Ý nghĩa | Hạn chế |
+| Additional Perspective | Meaning | Limitation |
 | --- | --- | --- |
-| **Unused fields by sensitivity** | Bao nhiêu trường nhạy cảm chưa cần thiết? | Phụ thuộc dữ liệu được phân loại chính xác. |
-| **Unused fields by collection surface** | Form, API, mobile SDK, log hay data warehouse tạo dư thừa? | Nguồn thu có thể khác nơi lưu. |
-| **Unused fields by destination** | Có bao nhiêu bản sao tại vendor/export? | Nên đếm rõ logical field và field instance. |
-| **Unused fields by age** | Trường đã tồn tại bao lâu từ lần cuối có mục đích được xác minh? | Không được dùng tuổi thọ đơn lẻ để quyết định xóa. |
-| **Data volume affected** | Số bản ghi hoặc byte chịu ảnh hưởng sau kiểm định | Dung lượng không phản ánh đầy đủ độ nhạy cảm. |
-| **Exposure footprint** | Bao nhiêu role, hệ thống, nơi nhận có quyền truy cập? | Phải kiểm quyền thực tế và các bản sao. |
-| **Remediation verified** | Đã dừng thu/xóa/hạn chế sử dụng được đến đâu? | Ticket đóng không chứng minh hiệu lực. |
+| **Unused fields by sensitivity** | How many sensitive fields are unnecessary? | Depends on accurate data classification. |
+| **Unused fields by collection surface** | Are forms, APIs, mobile SDKs, logs, or warehouses generating excess? | Collection source may differ from storage location. |
+| **Unused fields by destination** | How many copies sit at vendors/exports? | Distinguish logical fields from field instances. |
+| **Unused fields by age** | How long since a field last had a verified purpose? | Never use age alone to decide deletion. |
+| **Data volume affected** | Number of records or bytes affected upon inspection | Volume does not fully reflect sensitivity. |
+| **Exposure footprint** | How many roles, systems, and recipients have access? | Must inspect actual permissions and copies. |
+| **Remediation verified** | To what extent have collection, transfer, and residuals stopped? | Closing a ticket does not prove effectiveness. |
 
-Có thể xây **risk-prioritized backlog** dựa trên độ nhạy cảm, lượng dữ liệu, số người ảnh hưởng, số nơi nhận và khả năng truy cập, nhưng không nên tự đặt trọng số rồi gọi điểm số đó là đánh giá tác động pháp lý. Trọng số cần công bố và được owner phù hợp phê duyệt.
+A **risk-prioritized backlog** can incorporate sensitivity, data volume, affected individuals, recipient count, and accessibility—but never invent arbitrary weights and call the score a legal impact assessment. Weights must be published and approved by appropriate owners.
 
-### 10.1. Không để một chỉ số che giấu trường rủi ro cao
+### 10.1. Do Not Let One Number Mask High-Risk Fields
 
-Ví dụ đội A bỏ 30 trường cấu hình ít rủi ro; đội B phát hiện một trường **vị trí chính xác của trẻ** vẫn gửi vào analytics dù không còn mục đích. Nếu chỉ tối ưu số lượng, thành tích của A có thể “che” vấn đề B. Dashboard cần báo riêng **số trường nhạy cảm CONFIRMED_UNUSED, số luồng đang thu thập không cần thiết và số finding chưa khắc phục**.
+Suppose Team A removes 30 low-risk configuration fields while Team B discovers one **precise child location** field still sent to analytics with no remaining purpose. Optimizing pure counts lets A's score "mask" B's issue. Dashboards must separately report **sensitive `CONFIRMED_UNUSED` fields, active unnecessary collection flows, and open findings**.
 
-## 11. Từ phát hiện đến hành động: không xóa mù quáng
+## 11. From Detection to Action: Never Delete Blindly
 
-Khi một trường được xác nhận không còn cần, mục tiêu là **giảm xử lý không cần thiết trên toàn luồng**. Không chỉ chạy một lệnh **DROP COLUMN**.
+When a field is confirmed no longer needed, the goal is **eliminating unnecessary processing across the entire flow**—not just running **`DROP COLUMN`**.
 
-### 11.1. Quy trình loại bỏ an toàn
+### 11.1. Safe Decommissioning Workflow
 
-1. **Xác nhận mục đích không còn:** hỏi owner và privacy/data steward; rà các yêu cầu hợp pháp, nghiệp vụ hiếm và hợp đồng.
-2. **Lập bản đồ phụ thuộc:** producer, consumer, API, event schema, job định kỳ, export, migration, báo cáo, backup, search, vendor.
-3. **Thiết kế phương án:** ngừng thu tại nguồn, loại khỏi payload, không gửi tới SDK, tắt sử dụng thừa, thay bằng dữ liệu ít nhạy cảm hơn nếu cần.
-4. **Thông qua change review:** đánh giá khả năng tương thích, trách nhiệm giữ chứng cứ, an ninh và quyền của chủ thể dữ liệu.
-5. **Triển khai theo giai đoạn:** bỏ bắt buộc trên form, thay schema, giới hạn truy cập, loại khỏi các message và cập nhật downstream trước khi thay cấu trúc lưu trữ.
-6. **Xử lý dữ liệu tồn dư:** áp dụng retention/deletion và yêu cầu hợp lệ tới DB, index, cache, data warehouse, export, vendor và backup theo khả năng và nghĩa vụ đã xác định.
-7. **Kiểm thử và giám sát:** unit/contract/integration/E2E, phân quyền, lỗi ở consumer, dữ liệu phát lại từ queue và các đường restore.
-8. **Ghi bằng chứng đóng:** update data catalog, ROPA, data contract, thông báo nếu cần và kết quả đo ở snapshot mới.
+1. **Confirm no remaining purpose:** verify with owners and privacy/data stewards; check legal obligations, rare workflows, and contracts.
+2. **Map dependencies:** producers, consumers, APIs, event schemas, scheduled jobs, exports, migrations, reports, backups, search, vendors.
+3. **Design the change:** stop collecting at source, drop from payloads, stop sending to SDKs, disable excess usage, or substitute less sensitive data if needed.
+4. **Pass change review:** evaluate compatibility, evidence preservation duties, security, and data subject rights.
+5. **Roll out in phases:** make optional on forms, update schemas, restrict access, drop from messages, and update downstream consumers before altering storage schemas.
+6. **Handle residual data:** apply retention/deletion and valid obligations across DBs, indices, caches, data warehouses, exports, vendors, and backups per capability and duty.
+7. **Test and monitor:** unit/contract/integration/E2E tests, authorization, consumer errors, queue replays, and restore paths.
+8. **Record closure evidence:** update data catalog, ROPA, data contracts, notices if needed, and new snapshot metrics.
 
-**Không tự ý xóa dữ liệu production** khi mới phát hiện một trường ít được đọc: việc loại bỏ phải qua cơ chế thay đổi, bảo vệ chứng cứ, phụ thuộc và nghĩa vụ giữ phù hợp.
+**Never arbitrarily purge production data** upon noticing low reads: removal must pass change management, evidence preservation, dependency checks, and keeping obligations.
 
-### 11.2. Trường chỉ cần lưu, không cần dùng thường xuyên
+### 11.2. Fields Needed Only for Retention, Not Active Use
 
-Với **REQUIRED_RETENTION_ONLY**, kiểm soát nên là:
+For **`REQUIRED_RETENTION_ONLY`**, controls should include:
 
-- Không tiếp tục **thu mới** nếu mục đích thu đã hết và không có căn cứ phù hợp.
-- Chuyển dữ liệu tồn dư sang vùng có quyền hạn chế nếu cần, tách khỏi analytics/marketing.
-- Giảm số người truy cập, chặn sao chép hoặc sử dụng lại ngoài mục đích.
-- Thiết lập ngày hết hạn, sự kiện chấm dứt nghĩa vụ giữ, cơ chế xóa và audit.
+- Stop **new collection** if the collection purpose has ended without valid grounds.
+- Move residual data to restricted-access storage if needed; isolate from analytics/marketing.
+- Minimize accessor count; block copying or secondary reuse.
+- Set expiration dates, obligation-end triggers, deletion mechanisms, and audits.
 
-Tỷ lệ trường không sử dụng không được tạo động lực để loại bỏ bằng chứng đang phải bảo quản, hoặc giữ vô thời hạn chỉ vì “có thể hữu ích một ngày nào đó”.
+The unused-field rate must never incentivize deleting legally preserved evidence—or keeping data forever just because "it might be useful someday."
 
-## 12. Ví dụ cải tiến thực tế giả lập
+## 12. Illustrative Practical Improvement Example
 
-Một ứng dụng **StudyFlow** hư cấu có các luồng đăng ký, tiến độ học và hỗ trợ. Nhóm đo lường phát hiện:
+A fictional application **StudyFlow** handles registration, learning progress, and support. The measurement team finds:
 
-| Trường | Kết luận sau review | Hành động |
+| Field | Review Conclusion | Action |
 | --- | --- | --- |
-| **signup.old_job_title** | Tính năng phân tích nghề nghiệp đã ngừng, không còn mục đích | Bỏ khỏi form/API và danh sách thu, đối soát dữ liệu cũ theo retention. |
-| **mobile.installation_label** | Được ghi trong SDK nhưng chưa xác định consumer | Giữ UNKNOWN, yêu cầu kiểm tra SDK/vendor và dữ liệu thực gửi. |
-| **support.error_code** | Cần cho xử lý lỗi với giá trị enum | Giữ theo mục đích đã duyệt, kiểm log không kèm request body. |
-| **security.privileged_action_id** | Ít dùng nhưng phục vụ audit được xác minh | REQUIRED_RETENTION_ONLY hoặc USED_JUSTIFIED tùy cách phân loại đã quy định, giới hạn truy cập và retention. |
-| **analytics.free_text_query** | Còn được đọc nhưng thực tế làm tăng thu thập nội dung nhạy cảm không cần thiết | Mở finding minimization, thay bằng danh mục đã chuẩn hóa; không tự coi “USED” là hợp lý. |
+| **`signup.old_job_title`** | Occupation analytics feature retired; no remaining purpose | Remove from form/API and collection list; reconcile legacy data per retention. |
+| **`mobile.installation_label`** | Recorded in SDK but consumer unidentified | Keep `UNKNOWN`; require SDK/vendor and live payload inspection. |
+| **`support.error_code`** | Needed for error handling with enum values | Keep per approved purpose; verify logs exclude request bodies. |
+| **`security.privileged_action_id`** | Rarely queried but serves verified audit | `REQUIRED_RETENTION_ONLY` or `USED_JUSTIFIED` per defined rules; restrict access and retention. |
+| **`analytics.free_text_query`** | Still read, yet unnecessarily increases sensitive content collection | Open minimization finding; replace with standardized categories; do not treat "USED" as justified. |
 
-Điểm mấu chốt: **một trường vẫn được đọc có thể vẫn cần cải tiến vì mục đích không còn phù hợp**, còn một trường không được đọc thường xuyên có thể vẫn được giữ hợp lệ. Hệ thống đo cần phân biệt **technical usage** với **justified necessity**.
+Core point: **a field still being read may still need remediation because its purpose is no longer appropriate**, while a rarely read field may still be legitimately retained. Measurement must distinguish **technical usage** from **justified necessity**.
 
-## 13. Biến KPI thành chương trình cải tiến liên tục
+## 13. Turning the KPI into a Continuous Improvement Program
 
-### 13.1. Vòng lặp cải tiến
+### 13.1. Improvement Loop
 
 ~~~mermaid
 flowchart LR
-    A[Đo và phân loại] --> B[Ưu tiên theo rủi ro]
-    B --> C[Phê duyệt hành động]
-    C --> D[Ngừng thu / giảm dữ liệu / xóa]
-    D --> E[Kiểm chứng tác động]
-    E --> F[Cập nhật ROPA, catalog và dashboard]
+    A[Measure and classify] --> B[Prioritize by risk]
+    B --> C[Approve actions]
+    C --> D[Stop collection / minimize / delete]
+    D --> E[Verify impact]
+    E --> F[Update ROPA, catalog, and dashboard]
     F --> A
 ~~~
 
-Ở mỗi vòng lặp, cần biết **nguyên nhân tạo ra trường dư thừa**: yêu cầu ban đầu thiếu mục đích, API contract quá rộng, SDK bật auto-collection, data warehouse dùng SELECT *, thiếu owner, backup/retention không được quản trị hay quy trình ngừng tính năng không xử lý dữ liệu tồn dư.
+Each cycle should diagnose **what generates excess fields**: missing initial purpose, overly broad API contracts, SDK auto-collection, `SELECT *` in warehouses, missing owners, ungoverned backup/retention, or feature sunsetting that ignores residual data.
 
-Một chương trình tốt sẽ thay đổi **quy trình tạo trường mới**, không chỉ xóa trường cũ. Ví dụ mọi yêu cầu thêm field vào event analytics cần nêu **purpose_id, owner, category, nơi nhận và retention**, có kiểm tra schema trước phát hành.
+A strong program changes **how new fields are created**, not just deleting old ones. For instance, every request to add an analytics event field can require **`purpose_id`, owner, category, destinations, and retention**, with pre-release schema checks.
 
-### 13.2. Các KPI nên báo cáo cùng nhau
+### 13.2. KPIs to Report Together
 
-| Chỉ số | Mục tiêu quản trị | Ví dụ câu hỏi |
+| Metric | Governance Goal | Example Question |
 | --- | --- | --- |
-| **Confirmed unused rate** | Phát hiện dư thừa đã xác minh | Có bao nhiêu field instance nên được rà để loại bỏ? |
-| **Assessment coverage** | Bảo đảm chất lượng phép đo | Có đang chỉ nhìn vào những hệ thống dễ quan sát? |
-| **Unknown rate** | Giảm điểm mù quản trị | Những hoạt động nào thiếu owner hoặc lineage? |
-| **Unnecessary collection still active** | Ưu tiên rủi ro đang tiếp diễn | Trường đã xác định thừa có còn được thu mới? |
-| **Verified removal rate** | Theo dõi hiệu lực khắc phục | Những trường đã được phê duyệt loại bỏ có thực sự ngừng thu? |
-| **High-sensitivity exposure** | Không để dữ liệu nhạy cảm bị che trong số tổng | Có trường nhạy cảm dư thừa nào vẫn ở log/vendor? |
-| **Retention-only review** | Kiểm soát nghĩa vụ giữ hạn chế | Có ngoại lệ giữ nào đã tới hạn đánh giá/xóa? |
-| **New-field review compliance** | Ngăn dư thừa tái phát | Trường mới có purpose/owner/data contract trước triển khai? |
+| **Confirmed unused rate** | Surface verified excess | How many field instances should be reviewed for removal? |
+| **Assessment coverage** | Ensure measurement quality | Are we looking only at easy-to-observe systems? |
+| **Unknown rate** | Shrink governance blind spots | Which activities lack owners or lineage? |
+| **Unnecessary collection still active** | Prioritize ongoing risk | Are confirmed-excess fields still being freshly collected? |
+| **Verified removal rate** | Track remediation effectiveness | Have approved removals actually stopped being collected? |
+| **High-sensitivity exposure** | Keep sensitive data visible outside totals | Are excess sensitive fields still sitting in logs/vendors? |
+| **Retention-only review** | Govern restricted-keeping duties | Have any retention exceptions reached review/deletion due dates? |
+| **New-field review compliance** | Prevent recurrence of excess | Do new fields have purpose/owner/data contracts before rollout? |
 
-Không dùng **tỷ lệ càng thấp càng tốt** như chỉ tiêu đơn độc: nó có thể giảm do giảm kiểm tra hoặc do phát sinh nhiều trường “USED” mới không được xem xét tính cần thiết.
+Never treat **"lower rate is always better"** as an isolated target: it can drop from reduced inspection or from adding new "USED" fields without necessity reviews.
 
-### 13.3. Giải thích xu hướng theo kỳ
+### 13.3. Explaining Period-over-Period Trends
 
-Ví dụ tỷ lệ giảm từ 18% xuống 12% sau một quý có thể là:
+For example, a drop from 18% to 12% over a quarter might mean:
 
-- Nhóm đã loại bỏ các trường dư thừa và xác minh việc giảm thu: **cải tiến thực**.
-- Nhóm thêm nhiều trường có mục đích hợp lệ, làm tăng mẫu số: **thay đổi cấu trúc**, chưa chắc đã giảm rủi ro.
-- Một nhóm trường UNKNOWN được gắn USED mà không có chứng cứ: **chất lượng đo kém**.
-- Hệ thống chưa được kiểm bị đưa ra khỏi scope: **mất độ bao phủ**.
+- The team removed excess fields and verified reduced collection: **real improvement**.
+- The team added many validly purposed fields, enlarging the denominator: **structural change**, not necessarily reduced risk.
+- `UNKNOWN` fields were labeled `USED` without evidence: **poor measurement quality**.
+- Uninspected systems were dropped from scope: **coverage loss**.
 
-Mỗi kỳ cần báo số **added/removed/reclassified field instances**, changes in scope, coverage và các finding trọng yếu. Khi thay đổi cách đếm, phải **đánh dấu điểm gãy chuỗi số liệu** hoặc tính lại kỳ trước bằng cùng định nghĩa để tránh so sánh sai.
+Each period, report **added/removed/reclassified field instances**, scope changes, coverage, and material findings. Whenever counting rules change, **mark a trend break** or restate prior periods under the same definition to avoid false comparisons.
 
-## 14. Dashboard mẫu: đọc một số liệu đúng cách
+## 14. Sample Dashboard: Reading Numbers Correctly
 
-Báo cáo kỳ minh họa cho 100 field instance:
+Illustrative period report for 100 field instances:
 
-| Chỉ số | Giá trị | Diễn giải |
+| Metric | Value | Interpretation |
 | --- | ---: | --- |
-| Tổng field instance trong phạm vi | 100 | Snapshot đã chốt, gồm cả trường chưa xác minh |
-| Confirmed unused | 18 (18%) | Có bằng chứng cần xem xét loại bỏ |
-| Assessment coverage | 88% | 12 trường chưa đủ chứng cứ |
-| Retention-only | 10 (10%) | Không xem là mục tiêu xóa ngay |
-| UNKNOWN | 12 (12%) | Ưu tiên bổ sung owner/lineage |
-| Trường nhạy cảm chưa xử lý | Chưa có số liệu giả lập | Không tự suy từ tỷ lệ 18%; cần một phép phân loại riêng |
+| Total in-scope field instances | 100 | Locked snapshot, including unverified fields |
+| Confirmed unused | 18 (18%) | Evidenced candidates for removal review |
+| Assessment coverage | 88% | 12 fields lack sufficient evidence |
+| Retention-only | 10 (10%) | Not treated as immediate deletion targets |
+| UNKNOWN | 12 (12%) | Prioritize assigning owner/lineage |
+| Unhandled sensitive fields | No mock figure | Cannot infer from 18%; requires separate classification |
 
-**Phần diễn giải nên ghi rõ:** phép đo này chưa khẳng định mọi trường được sử dụng đều cần thiết, không đại diện cho các hệ thống ngoài scope và không phải kết luận tuân thủ pháp luật. Khi có các trường đã xác nhận thu thập dư thừa, owner phải xem xét rủi ro ngay cả khi chỉ số tổng còn thấp.
+**Interpretation notes must clarify:** this measurement does not confirm all used fields are necessary, does not represent out-of-scope systems, and is not a legal compliance conclusion. Where active unnecessary collection is confirmed, owners must address risk even when the overall rate looks low.
 
-## 15. Những sai lầm cần tránh
+## 15. Mistakes to Avoid
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng **read_count = 0** để xác nhận không dùng | Có nghiệp vụ hiếm hoặc nghĩa vụ giữ không phát sinh truy vấn trong kỳ | Review mục đích, owner, quy trình ít chạy và retention. |
-| Coi mọi trường có read_count lớn là cần thiết | Có thể chỉ do SELECT *, log hoặc đồng bộ vô điều kiện | Kiểm consumer cuối và mục đích hợp lệ. |
-| Loại UNKNOWN khỏi mẫu số mà không công bố | Tỷ lệ có thể thiên lệch mạnh | Báo cùng coverage/unknown và định nghĩa denominator. |
-| Trộn logical field với physical copy | Đếm không nhất quán giữa các kỳ | Chốt đơn vị và versioning/mapping. |
-| Chỉ đo database, bỏ SDK, event bus và vendor | Bỏ các nơi thu và nhân bản dữ liệu nhiều nhất | Dùng data flow, inventory và phạm vi nhận dữ liệu. |
-| Đồng nhất NULL rate với unused rate | Trường hiếm được điền vẫn có thể cần; trường có dữ liệu vẫn có thể không cần | Dùng tín hiệu usage, mục đích và nghĩa vụ giữ riêng. |
-| Xóa ngay trường được gắn CONFIRMED_UNUSED | Có thể phá contract hoặc xóa dữ liệu phải bảo quản | Có kế hoạch phê duyệt, migration, retest và retention. |
-| Cập nhật tên trường để giảm KPI | Không thực sự giảm xử lý | Đo theo định danh ổn định và bản đồ lineage. |
-| Chỉ xóa cột, giữ dữ liệu ở log/warehouse/vendor | Dư thừa và rủi ro vẫn còn | Kiểm chứng ngừng thu, bản sao, export và quy trình xóa. |
-| Thu bản sao PII để tính KPI | Tự tạo thêm rủi ro | Ưu tiên metadata, synthetic test và quyền kiểm soát. |
-| Dùng tỷ lệ thấp làm chứng nhận tuân thủ | Không bao quát mục đích, quyền, consent, bảo mật và nghĩa vụ pháp lý | Xem đây là một tín hiệu của chương trình quản trị rộng hơn. |
+| Using **`read_count = 0`** to confirm non-use | Rare workflows or retention duties generate no queries in period | Review purpose, owner, infrequent workflows, and retention. |
+| Treating every high-`read_count` field as necessary | May reflect `SELECT *`, logs, or unconditional syncing | Verify end consumers and valid purposes. |
+| Dropping `UNKNOWN` from denominator silently | Heavily skews the rate | Report alongside coverage/unknown and denominator definition. |
+| Mixing logical fields with physical copies | Inconsistent counts across periods | Lock counting unit and versioning/mapping. |
+| Measuring only DBs; ignoring SDKs, event buses, vendors | Misses the biggest sources of collection and replication | Use data flows, inventory, and recipient scope. |
+| Equating `NULL` rate with unused rate | Rarely populated fields may still be vital; populated fields may be unnecessary | Use separate usage, purpose, and retention signals. |
+| Immediately deleting `CONFIRMED_UNUSED` fields | May break contracts or delete preserved data | Follow approval, migration, retest, and retention plans. |
+| Renaming fields to shrink KPI | Does not reduce actual processing | Track via stable IDs and lineage maps. |
+| Dropping column while keeping data in logs/warehouse/vendors | Excess and risk remain | Verify stopped collection, copies, exports, and deletion workflows. |
+| Copying PII to compute KPIs | Creates extra risk | Prefer metadata, synthetic tests, and access controls. |
+| Using low rate as compliance certification | Does not cover purpose, rights, consent, security, or legal duties | Treat as one signal in a broader governance program. |
 
-## 16. Ma trận kiểm thử và nghiệm thu quy trình đo
+## 16. Verification Test Matrix and Acceptance Criteria
 
-| Test ID | Trường hợp giả lập | Kết quả mong đợi |
+| Test ID | Mock Scenario | Expected Result |
 | --- | --- | --- |
-| **T-01** | Hai field instance cùng tên khác dataset | Được đếm riêng theo định nghĩa physical instance. |
-| **T-02** | Một field_id trùng trong snapshot | Cảnh báo chất lượng dữ liệu, không im lặng tăng mẫu số. |
-| **T-03** | Field không có query trong 90 ngày nhưng là nghĩa vụ giữ đã xác minh | Không tự đánh CONFIRMED_UNUSED; gắn lý do, thời hạn hoặc nhãn phù hợp. |
-| **T-04** | Cột có nhiều truy vấn SELECT * nhưng không consumer nào cần | Không mặc nhiên USED_JUSTIFIED; yêu cầu đánh giá mục đích. |
-| **T-05** | Field chưa có owner/lineage | UNKNOWN, nằm trong mẫu số, xuất hiện trong backlog điều tra. |
-| **T-06** | Field có nhãn thừa nhưng còn được SDK thu tự động | Vẫn ghi rủi ro active collection; chưa coi là xử lý xong. |
-| **T-07** | Field cần xóa nhưng tồn tại trong search index hoặc vendor | Finding chưa đóng cho đến khi có hành động và bằng chứng thích hợp. |
-| **T-08** | Hệ thống mới được thêm vào scope | Dashboard giải thích thay đổi mẫu số và coverage. |
-| **T-09** | Trường từng được coi thừa nay có bằng chứng mục đích hợp lệ | Giữ revision và nguồn chứng cứ cho thay đổi phân loại. |
-| **T-10** | Một field nhạy cảm dư thừa giữa nhiều trường ít nhạy cảm | Được đưa vào hàng ưu tiên theo rủi ro, không bị che bởi tỷ lệ tổng. |
-| **T-11** | Khôi phục backup chứa schema cũ | Luồng phục hồi không tự tái kích hoạt thu hoặc chia sẻ trường đã ngừng. |
-| **T-12** | Bảng phân loại có UNKNOWN dưới dạng NULL | Truy vấn và báo cáo ghi vào UNKNOWN; coverage không bị thổi phồng. |
+| **T-01** | Two field instances with same name in different datasets | Counted separately per physical instance definition. |
+| **T-02** | Duplicate `field_id` in snapshot | Data quality alert raised; does not silently inflate denominator. |
+| **T-03** | Field with zero queries in 90 days but verified retention duty | Not auto-marked `CONFIRMED_UNUSED`; tagged with rationale, expiry, or proper label. |
+| **T-04** | Column scanned heavily by `SELECT *` with no consumer needing it | Not defaulted to `USED_JUSTIFIED`; triggers purpose review. |
+| **T-05** | Field missing owner/lineage | `UNKNOWN`, stays in denominator, appears in investigation backlog. |
+| **T-06** | Field labeled unused but still auto-collected by SDK | Active collection risk remains flagged; not marked resolved. |
+| **T-07** | Field marked for deletion still present in search index or vendor | Finding remains open until proper action and evidence exist. |
+| **T-08** | New system added to scope | Dashboard explains denominator and coverage shift. |
+| **T-09** | Field once deemed excess now has valid purpose evidence | Retain revision history and evidence source for reclassification. |
+| **T-10** | One excess sensitive field among many low-sensitivity fields | Routed to risk-prioritized queue, not hidden by global rate. |
+| **T-11** | Backup restore contains legacy schema | Recovery flow does not re-enable collection or sharing of retired fields. |
+| **T-12** | Classification table stores `UNKNOWN` as `NULL` | Queries and reports map to `UNKNOWN`; coverage is not inflated. |
 
-### 16.1. Ví dụ tiêu chí nghiệm thu dạng Given–When–Then
+### 16.1. Acceptance Criteria Example in Given–When–Then Format
 
 ~~~gherkin
-Feature: Đo và xác nhận trường dữ liệu không sử dụng
+Feature: Measure and verify unused data fields
 
-  Scenario: Tỷ lệ được tính trên cùng một snapshot và đơn vị đếm
-    Given catalog snapshot có 100 field instance dữ liệu cá nhân trong scope
+  Scenario: Rates calculated on the same snapshot and counting unit
+    Given a catalog snapshot with 100 in-scope personal data field instances
     And 60 USED_JUSTIFIED, 18 CONFIRMED_UNUSED
     And 10 REQUIRED_RETENTION_ONLY, 12 UNKNOWN
-    When hệ thống tính KPI theo định nghĩa đã phê duyệt
-    Then confirmed unused rate bằng 18%
-    And assessment coverage bằng 88%
-    And unknown rate bằng 12%
-    And báo cáo nêu snapshot, scope, thời điểm và phương pháp phân loại
+    When the system computes KPIs per approved definition
+    Then confirmed unused rate equals 18%
+    And assessment coverage equals 88%
+    And unknown rate equals 12%
+    And the report states snapshot, scope, timestamp, and classification method
 
-  Scenario: Trường chưa có chứng cứ usage
-    Given field mobile.legacy_device_tag chưa có owner xác minh
-    And không quan sát thấy query trong cửa sổ ngắn
-    When chạy quy trình phân loại
-    Then field vẫn là UNKNOWN
-    And không được tự động đưa vào danh sách xóa production
-    And phải tạo nhiệm vụ kiểm tra lineage, SDK và mục đích
+  Scenario: Field lacking usage evidence
+    Given field mobile.legacy_device_tag has no verified owner
+    And no queries observed in a short window
+    When the classification process runs
+    Then the field remains UNKNOWN
+    And is not automatically placed on the production deletion list
+    And a task is created to inspect lineage, SDK, and purpose
 
-  Scenario: Đã ngừng thu nhưng còn bản sao
-    Given field booking.legacy_job_title được phê duyệt loại bỏ
-    And API đã ngừng thu field đó
-    But warehouse vẫn giữ bản sao còn quá chính sách
-    When kiểm tra trạng thái khắc phục
-    Then không đánh dấu remediation fully verified
-    And ghi nhiệm vụ đối soát retention ở warehouse và nơi nhận
+  Scenario: Collection stopped but copies remain
+    Given field booking.legacy_job_title is approved for removal
+    And the API has stopped collecting that field
+    But the warehouse still retains copies past policy
+    When checking remediation status
+    Then do not mark remediation fully verified
+    And log a task to reconcile retention in warehouse and recipients
 ~~~
 
-Kết quả nghiệm thu cần gắn **phiên bản catalog, kỳ quan sát, policy version, test data giả lập và đường lưu bằng chứng**. Một phép tính đúng không chứng minh bản phân loại đầu vào đúng nếu chưa có kiểm tra owner, mục đích và dữ liệu thực.
+Acceptance results must attach **catalog version, observation window, policy version, synthetic test data, and evidence storage path**. Accurate math does not prove accurate input classifications without owner, purpose, and real-data verification.
 
-## 17. Bài tập thực hành
+## 17. Practical Exercises
 
-### Tình huống A — Trường có NULL rate 99%
+### Scenario A — Field with 99% NULL Rate
 
-Một bảng đăng ký có trường **guardian_contact** với 99% bản ghi NULL. Nhóm đề xuất xóa vì “không ai dùng”.
+A registration table has `guardian_contact` with 99% `NULL` records. The team proposes deleting it because "nobody uses it."
 
-**Câu hỏi:** Có thể suy ra không cần thiết từ tỷ lệ NULL không?
+**Question:** Can you infer non-necessity from the NULL rate?
 
-**Gợi ý:** Không. Trường có thể chỉ cần với một nhóm người dùng hoặc theo tình huống bảo vệ trẻ em. Cần kiểm mục đích, dữ liệu người đại diện, chính sách theo đối tượng, consumer và cách thu tối thiểu. Có thể giới hạn trường theo nhánh nghiệp vụ thay vì xóa mù quáng.
+**Hint:** No. The field may apply only to a subgroup or child-protection cases. Check purpose, guardian data, audience-specific policies, consumers, and minimal collection. Scope the field to the relevant branch rather than deleting blindly.
 
-### Tình huống B — Rất nhiều lượt đọc nhưng không có người dùng thực
+### Scenario B — High Read Count with No Real Consumer
 
-Một cột **legacy_marketing_segment** được đọc trong hàng triệu query vì data warehouse dùng SELECT *, nhưng dashboard không còn sử dụng và owner không tìm ra mục đích hiện hành.
+A column `legacy_marketing_segment` is read in millions of queries because the data warehouse runs `SELECT *`, yet dashboards no longer use it and the owner finds no active purpose.
 
-**Câu hỏi:** Cột có được xếp USED_JUSTIFIED không?
+**Question:** Should it be classified `USED_JUSTIFIED`?
 
-**Gợi ý:** Không nên chỉ dựa vào read_count. Xác minh consumer cuối, mục đích, đường export và nghĩa vụ lưu. Có thể kết luận không cần thiết, nhưng trước khi loại cần kiểm phụ thuộc và dữ liệu đã chia sẻ.
+**Hint:** Do not rely on `read_count` alone. Verify end consumers, purpose, export paths, and keeping obligations. It may prove unnecessary, though dependencies and shared data must be checked before removal.
 
-### Tình huống C — Chỉ số cải thiện do thay mẫu số
+### Scenario C — Metric "Improves" via Denominator Change
 
-Tháng trước có 100 trường, 18 xác nhận không dùng. Tháng này thêm 100 trường mới chưa review, dashboard vẫn hiện **9% không sử dụng**.
+Last month had 100 fields, 18 confirmed unused. This month 100 unreviewed new fields were added, and the dashboard shows **9% unused**.
 
-**Câu hỏi:** Có thể quảng bá rằng mức dư thừa giảm một nửa không?
+**Question:** Can you announce that data excess was cut in half?
 
-**Gợi ý:** Không. Tử số 18 không đổi, mẫu số tăng và số trường UNKNOWN tăng mạnh. Báo coverage, thay đổi scope, trường mới chưa đánh giá và diễn biến của cohort ban đầu. Không đánh đồng giảm tỷ lệ với giảm số trường dư thừa hoặc giảm rủi ro.
+**Hint:** No. The numerator of 18 did not change; the denominator doubled and `UNKNOWN` spiked. Report coverage, scope shifts, unassessed additions, and the original cohort's trajectory. Never equate a lower rate with fewer unused fields or lower risk.
 
-### Tình huống D — Trường ít dùng nhưng có nghĩa vụ lưu giữ
+### Scenario D — Rarely Read Field with Retention Duty
 
-Một bảng audit có ID hành động đặc quyền, gần như không truy vấn suốt quý. Nhóm muốn xóa nhằm nâng KPI.
+An audit table holds privileged action IDs, barely queried all quarter. The team wants to delete it to improve the KPI.
 
-**Câu hỏi:** Quyết định nào đúng?
+**Question:** What is the right decision?
 
-**Gợi ý:** Kiểm chính sách và điều kiện giữ, hạn xóa, quyền truy cập và mục đích điều tra. Nếu cần giữ hợp lệ, phân loại REQUIRED_RETENTION_ONLY hoặc nhóm phù hợp, hạn chế sử dụng ngoài mục đích; không xóa vì số lần đọc thấp.
+**Hint:** Check retention policy and conditions, expiry dates, access controls, and investigative purpose. If validly retained, classify `REQUIRED_RETENTION_ONLY` or appropriate tier, restrict secondary use, and do not delete due to low read counts.
 
-### Tình huống E — Đã bỏ trường khỏi form, vendor vẫn nhận
+### Scenario E — Dropped from Form, Still Received by Vendor
 
-Ứng dụng bỏ **date_of_birth** khỏi form khảo sát, nhưng SDK được cấu hình cũ vẫn chuyển trường đó từ cache local tới đối tác phân tích.
+The app removes `date_of_birth` from a survey form, yet an old SDK config still sends the field from local cache to an analytics partner.
 
-**Câu hỏi:** Có thể đóng finding “đã xử lý” không?
+**Question:** Can the finding be closed as "resolved"?
 
-**Gợi ý:** Chưa. Cần kiểm SDK, hàng đợi offline, server, vendor và bản sao theo chính sách, sau đó xác minh dữ liệu không tiếp tục thu/chuyển. Bỏ khỏi UI chỉ là một bước.
+**Hint:** Not yet. Inspect SDKs, offline queues, servers, vendors, and copies per policy, then verify collection/transfer has ceased. Removing from UI is only one step.
 
-## 18. Checklist trước khi công bố và cải tiến chỉ số
+## 18. Pre-Publication and Improvement Checklist
 
-- [ ] Có định nghĩa field instance, phạm vi dữ liệu cá nhân và snapshot cụ thể.
-- [ ] Có công thức, tử số, mẫu số, khoảng quan sát và thời gian chốt dữ liệu.
-- [ ] Phân biệt USED_JUSTIFIED, CONFIRMED_UNUSED, UNKNOWN và REQUIRED_RETENTION_ONLY.
-- [ ] Không tự xác nhận không dùng chỉ từ read_count = 0, NULL rate hoặc tên trường.
-- [ ] Có chứng cứ từ code/query/lineage **và** xác nhận mục đích/nghĩa vụ liên quan.
-- [ ] Đã bao quát SDK, event schema, log, search, export, vendor và những bản sao liên quan hoặc công bố giới hạn.
-- [ ] Có chỉ số coverage, unknown, retention-only và mức nhạy cảm đi kèm tỷ lệ chính.
-- [ ] Có cơ chế phát hiện trùng field_id, phân loại lỗi, nguồn thiếu và thay đổi cách đếm.
-- [ ] Chỉ dùng metadata và tài khoản thử khi có thể; bảo vệ catalog/evidence chứa thông tin nhạy cảm.
-- [ ] Mọi trường xác nhận không dùng có owner, phương án xử lý và đánh giá phụ thuộc.
-- [ ] Không xóa dữ liệu phải bảo quản hoặc ảnh hưởng đến quyền dữ liệu, sự cố và nghĩa vụ liên quan.
-- [ ] Kiểm chứng đã **ngừng thu, ngừng chuyển và xử lý bản sao** trước khi đóng remediation.
-- [ ] Có trigger review khi thêm field, đổi mục đích, SDK, vendor, retention hoặc xử lý dữ liệu nhạy cảm.
-- [ ] So sánh giữa các kỳ có giải thích thay đổi mẫu số, coverage và rủi ro trọng yếu.
-- [ ] Không dùng tỷ lệ thấp như chứng nhận tuân thủ tổng thể; kết hợp kiểm toán, DPIA/PIA và các phép đo quyền riêng tư khác.
+- [ ] Defined field instance, personal data scope, and specific snapshot.
+- [ ] Defined formula, numerator, denominator, observation window, and data cutoff time.
+- [ ] Distinguished `USED_JUSTIFIED`, `CONFIRMED_UNUSED`, `UNKNOWN`, and `REQUIRED_RETENTION_ONLY`.
+- [ ] Never conclude non-use solely from `read_count = 0`, NULL rate, or field name.
+- [ ] Gathered code/query/lineage evidence **and** confirmation of purposes/related obligations.
+- [ ] Covered SDKs, event schemas, logs, search, exports, vendors, and relevant copies—or disclosed limits.
+- [ ] Included coverage, unknown, retention-only, and sensitivity metrics alongside the primary rate.
+- [ ] Controls detect duplicate `field_id`, invalid statuses, missing sources, and counting changes.
+- [ ] Used metadata and test accounts where possible; protected catalogs/evidence containing sensitive info.
+- [ ] Every confirmed unused field has an owner, remediation plan, and dependency review.
+- [ ] Never delete data required to be preserved or affecting data rights, incidents, or related duties.
+- [ ] Verified **stopped collection, stopped transfer, and copy handling** before closing remediation.
+- [ ] Review triggers exist when adding fields or changing purposes, SDKs, vendors, retention, or sensitive processing.
+- [ ] Period comparisons explain denominator, coverage, and material risk changes.
+- [ ] Never use a low rate as overall compliance certification; combine with audits, DPIA/PIA, and other privacy metrics.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao nên định nghĩa **field instance** thay vì chỉ đếm tên trường duy nhất?
-2. Một trường không có query trong 90 ngày có thể được đánh ngay CONFIRMED_UNUSED không?
-3. Trong ví dụ 100 trường với 18 CONFIRMED_UNUSED và 12 UNKNOWN, confirmed unused rate và coverage là bao nhiêu?
-4. Vì sao không nên loại UNKNOWN khỏi mẫu số mà không công bố?
-5. Có thể coi trường xuất hiện trong SELECT * là cần thiết cho mục đích nghiệp vụ không?
-6. Một trường phục vụ nghĩa vụ lưu giữ nhưng không được đọc thường xuyên nên được xử lý ra sao?
-7. Trường nhạy cảm chỉ xuất hiện một lần trong log có thể quan trọng hơn nhiều trường ít nhạy cảm như thế nào?
-8. Vì sao bỏ một trường khỏi UI chưa chứng minh tổ chức đã ngừng xử lý dữ liệu đó?
-9. Tỷ lệ giảm từ 18% xuống 9% sau khi thêm 100 trường UNKNOWN mới cho thấy điều gì?
-10. Cần những bằng chứng nào trước khi đóng một hoạt động loại bỏ trường không cần thiết?
+1. Why define **field instances** instead of counting only unique field names?
+2. Can a field with zero queries in 90 days immediately be marked `CONFIRMED_UNUSED`?
+3. In the 100-field example with 18 `CONFIRMED_UNUSED` and 12 `UNKNOWN`, what are the confirmed unused rate and coverage?
+4. Why should `UNKNOWN` not be silently excluded from the denominator?
+5. Can a field appearing in `SELECT *` be assumed necessary for a business purpose?
+6. How should a field serving a retention obligation but rarely read be handled?
+7. How can one sensitive field appearing once in logs matter more than many low-sensitivity fields?
+8. Why does dropping a field from the UI fail to prove the organization stopped processing that data?
+9. What does a rate drop from 18% to 9% after adding 100 new `UNKNOWN` fields indicate?
+10. What evidence is required before closing an unused-field removal activity?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-1. Vì cùng tên trường ở các dataset/mục đích khác nhau có quyền, bản sao và thời hạn lưu khác nhau.
-2. Không; phải xác nhận mục đích, quy trình ít chạy, nguồn khác và nghĩa vụ giữ.
+1. Because the same field name across different datasets/purposes carries different permissions, copies, and retention limits.
+2. No; verify purpose, infrequent workflows, other sources, and keeping obligations.
 3. Confirmed unused rate = **18%**, coverage = **88%**; unknown = **12%**.
-4. Vì làm lệch tỷ lệ và che khoảng trống chưa được kiểm, nhất là hệ thống khó quan sát.
-5. Không tự động; phải xác minh consumer thật và tính cần thiết của việc đọc.
-6. Lưu trong phạm vi hợp lệ, giới hạn quyền/sử dụng lại, xác định hạn kết thúc và kiểm xóa; báo riêng.
-7. Mức rủi ro phụ thuộc loại dữ liệu, khả năng gây hại, số người/đích nhận, không chỉ số trường.
-8. API, SDK, queue, cache, log, warehouse, export và vendor có thể vẫn thu hoặc giữ bản sao.
-9. Chưa chứng minh cải thiện; có thể chỉ tăng mẫu số và giảm coverage.
-10. Phê duyệt mục đích, bản đồ phụ thuộc, test ngừng thu/chuyển, kết quả ở các bản sao, tuân thủ retention và xác minh lại.
+4. It distorts the rate and hides uninspected gaps, especially in hard-to-observe systems.
+5. Not automatically; verify actual consumers and reading necessity.
+6. Retain within valid scope, restrict access/reuse, set end date and verify deletion; report separately.
+7. Risk depends on data type, potential harm, affected individuals, and recipients—not field count alone.
+8. APIs, SDKs, queues, caches, logs, warehouses, exports, and vendors may still collect or retain copies.
+9. Does not prove improvement; may merely enlarge the denominator and reduce coverage.
+10. Purpose approval, dependency map, stop-collection/transfer tests, copy outcomes, retention adherence, and re-verification.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-**Tỷ lệ trường dữ liệu không sử dụng là chỉ số về cơ hội giảm xử lý dữ liệu cá nhân, không phải phép đo duy nhất của quyền riêng tư.** Nó chỉ có ý nghĩa khi đơn vị đếm và phạm vi ổn định, “không sử dụng” được **xác nhận bằng mục đích và bằng chứng**, đồng thời báo rõ phần chưa xác minh, những trường phải giữ và giới hạn quan sát.
+**Percentage of unused data fields measures opportunities to reduce personal data processing, not privacy as a whole.** It is meaningful only when counting units and scope are stable, "unused" is **verified by purpose and evidence**, and unverified items, retention-bound fields, and observability limits are reported transparently.
 
-Theo **Privacy by Design**, hãy dùng chỉ số này để **dừng thu thập không cần thiết ngay tại nguồn, giảm bản sao, giới hạn người nhận, rút ngắn thời hạn phù hợp và xử lý dữ liệu tồn dư có kiểm soát**. Đo lại sau mỗi thay đổi, xác minh trên hệ thống thật trong phạm vi được phép, và ưu tiên trường nhạy cảm cùng rủi ro đang tiếp diễn thay vì chỉ tìm cách làm đẹp một con số phần trăm.
+Following **Privacy by Design**, use this metric to **halt unnecessary collection at the source, eliminate duplicates, restrict recipients, shorten retention appropriately, and dispose of residual data under control**. Re-measure after every change, verify against live systems within authorized scope, and prioritize sensitive fields and ongoing risks over polishing a percentage.

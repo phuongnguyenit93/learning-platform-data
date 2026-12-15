@@ -1,105 +1,105 @@
 # JavaScript response
 
-JavaScript response (phản hồi JavaScript) là nội dung máy chủ gửi tới trình duyệt với mục đích được trình duyệt hoặc một thành phần JavaScript thực thi. Nội dung có thể là tệp JavaScript tĩnh, bundle được đóng gói khi build, đoạn script sinh động theo request, response JSON được JavaScript đọc hoặc phản hồi theo cơ chế JSONP cũ. Mỗi dạng có cách trình duyệt xử lý và ranh giới bảo mật khác nhau.
+A JavaScript response is content sent by a server to a browser with the intent of being executed by the browser or a JavaScript component. The content can be a static JavaScript file, a bundle packaged at build time, a script generated dynamically per request, a JSON response read by JavaScript, or a response using the legacy JSONP mechanism. Each form has different browser handling and security boundaries.
 
-Trong output và browser attack surface, JavaScript response là vùng nhạy cảm vì dữ liệu không đáng tin cậy nếu bị đưa vào mã nguồn JavaScript có thể biến thành lệnh được thực thi trong origin của ứng dụng. Lỗi thường xuất hiện khi server nối dữ liệu người dùng vào chuỗi script, khi template render sai ngữ cảnh, hoặc khi code phía client chuyển dữ liệu thành HTML hay JavaScript qua một DOM sink không an toàn.
+Within the output and browser attack surface, JavaScript responses are a sensitive area because untrusted data injected into JavaScript source code can become commands executed within the application's origin. Bugs commonly occur when the server concatenates user data into script strings, when templates render in the wrong context, or when client-side code converts data into HTML or JavaScript via an unsafe DOM sink.
 
-Cần kiểm kê nơi tạo và phân phối JavaScript, xác định dữ liệu nào đi vào response, hiểu ngữ cảnh mà trình duyệt phân tích, rồi áp dụng cách truyền dữ liệu và API DOM an toàn. Mục tiêu là giữ ranh giới giữa dữ liệu và mã thực thi, giảm nguy cơ cross-site scripting (XSS), bảo vệ nội dung phản hồi và kiểm soát những script được phép chạy.
+It is necessary to inventory where JavaScript is generated and distributed, identify what data enters the response, understand the context parsed by the browser, and apply safe data-transfer mechanisms and DOM APIs. The goal is to maintain a boundary between data and executable code, reduce cross-site scripting (XSS) risks, protect response content, and control which scripts are permitted to run.
 
-## 1. Các dạng JavaScript response
+## 1. Forms of JavaScript Responses
 
-JavaScript có thể xuất hiện trong hệ thống theo nhiều cách:
+JavaScript can appear in a system in several ways:
 
-| Dạng | Ví dụ | Đặc điểm bảo mật |
+| Form | Example | Security characteristics |
 |---|---|---|
-| Tệp JavaScript tĩnh | /assets/app.js | Được build và phân phối như tài nguyên tĩnh; cần kiểm soát nguồn, phiên bản và integrity của dependency |
-| Bundle frontend | app.bundle.js | Có thể chứa nhiều module; rủi ro từ dependency, build pipeline và source map |
-| JavaScript sinh động | Endpoint trả về script có dữ liệu theo tenant hoặc cấu hình | Dữ liệu server đưa vào mã nguồn có thể làm thay đổi cú pháp hoặc hành vi |
-| Inline script trong HTML | Script khởi tạo ứng dụng hoặc truyền bootstrap data | Dữ liệu được nhúng trong HTML cần xử lý đúng ngữ cảnh script |
-| JSON response | /api/config trả application/json | Nên được xử lý như dữ liệu; không nên đưa thẳng vào HTML hoặc đánh giá như script |
-| JSONP | Callback bọc dữ liệu thành lời gọi hàm JavaScript | Có thể khiến dữ liệu từ domain khác được thực thi trong origin của trang |
-| Module JavaScript | type="module" hoặc dynamic import | Chịu quy tắc module và CORS; nguồn module và dependency vẫn cần được tin cậy |
+| Static JavaScript file | /assets/app.js | Built and distributed as a static asset; requires controlling source, version, and dependency integrity |
+| Frontend bundle | app.bundle.js | Can contain many modules; risks from dependencies, build pipelines, and source maps |
+| Dynamic JavaScript | Endpoint returning a script with tenant or config data | Server-inserted data in source code can alter syntax or behavior |
+| Inline script in HTML | Script initializing the app or passing bootstrap data | Data embedded in HTML requires proper script-context handling |
+| JSON response | /api/config returning application/json | Should be handled as data; should not be placed directly into HTML or evaluated as script |
+| JSONP | Callback wrapping data as a JavaScript function call | Can cause data from another domain to execute within the page's origin |
+| JavaScript module | type="module" or dynamic import | Subject to module and CORS rules; module sources and dependencies must still be trusted |
 
-Không phải mọi response chứa chuỗi JavaScript đều được trình duyệt thực thi. Việc thực thi phụ thuộc vào cách tài liệu tham chiếu tài nguyên, MIME type, cơ chế tải, chính sách trình duyệt và ngữ cảnh. Tuy nhiên, khi endpoint được dùng như script source hoặc nội dung được đưa vào một điểm thực thi, response phải được xem là mã có đặc quyền trong origin tương ứng.
+Not every response containing a JavaScript string is executed by the browser. Execution depends on how the document references the resource, MIME type, loading mechanism, browser policies, and context. However, when an endpoint is used as a script source or its content enters an execution point, the response must be treated as privileged code within that origin.
 
-## 2. Vì sao JavaScript response thuộc attack surface?
+## 2. Why Are JavaScript Responses Part of the Attack Surface?
 
-JavaScript chạy trong ngữ cảnh trang có thể tương tác với DOM, đọc hoặc thay đổi dữ liệu mà trang được phép truy cập, gửi request dưới danh tính phiên hiện tại và điều khiển giao diện. Nếu attacker khiến dữ liệu của họ được thực thi như script trong origin đáng tin cậy, tác động có thể bao gồm:
+JavaScript running in a page's context can interact with the DOM, read or modify data the page is allowed to access, send requests under the current session identity, and control the UI. If an attacker causes their data to execute as script in a trusted origin, the impact can include:
 
-- Đọc nội dung trang và dữ liệu mà người dùng hiện tại có quyền xem.
-- Thực hiện thao tác thay mặt người dùng qua các API mà phiên hiện tại được phép gọi.
-- Thay đổi nội dung, biểu mẫu, liên kết hoặc luồng điều hướng.
-- Thu thập dữ liệu người dùng nhập vào trang.
-- Lạm dụng quyền của ứng dụng trong cùng origin.
-- Tạo request tới dịch vụ nội bộ mà trình duyệt có thể truy cập.
-- Duy trì hành vi độc hại trong phiên nếu mã được lưu trữ hoặc được tải lại.
+- Reading page content and data the current user is authorized to view.
+- Performing actions on behalf of the user via APIs the current session is permitted to call.
+- Altering content, forms, links, or navigation flows.
+- Capturing data users enter on the page.
+- Abusing application privileges within the same origin.
+- Issuing requests to internal services reachable by the browser.
+- Persisting malicious behavior across the session if code is stored or reloaded.
 
-HttpOnly cookie hạn chế JavaScript đọc cookie, nhưng không ngăn script độc hại gửi request bằng cookie tự động đính kèm. Vì vậy, XSS vẫn có thể thực hiện hành động trong phiên của người dùng dù cookie được đặt HttpOnly.
+HttpOnly cookies restrict JavaScript from reading cookies, but do not prevent malicious scripts from issuing requests with cookies automatically attached. Therefore, XSS can still perform actions within a user's session even when cookies are marked HttpOnly.
 
-JavaScript response cần được đánh giá cùng endpoint, origin, dữ liệu, CSP, authentication, quyền trình duyệt và dependency. Một script công khai, không có dữ liệu động vẫn có thể là điểm rủi ro nếu build pipeline hoặc dependency bị xâm nhập.
+JavaScript responses must be evaluated alongside endpoints, origins, data, CSP, authentication, browser permissions, and dependencies. A public script without dynamic data can still be a risk point if the build pipeline or a dependency is compromised.
 
-## 3. Lập inventory source-to-sink cho JavaScript
+## 3. Building a Source-to-Sink Inventory for JavaScript
 
-Để tìm lỗi output, cần theo dõi dữ liệu từ nơi tiếp nhận tới nơi trình duyệt diễn giải hoặc thực thi. Nguồn dữ liệu (source) có thể nằm ở server hoặc browser; sink là nơi dữ liệu được phân tích thành mã, HTML, URL hoặc nội dung có thể kích hoạt hành vi.
+To uncover output flaws, trace data from the point of ingestion to where the browser interprets or executes it. A data source can reside on the server or browser; a sink is where data is parsed into code, HTML, URLs, or content capable of triggering behavior.
 
-Các source thường gặp:
+Common sources:
 
-- Query parameter, path parameter, header, cookie và request body.
-- Dữ liệu hồ sơ, nội dung bài viết, bình luận, tên tệp và trường tùy chỉnh đã lưu trong database.
-- Dữ liệu từ API, webhook, đối tác hoặc dịch vụ bên thứ ba.
-- Cấu hình tenant, feature flag và nội dung quản trị.
-- location.search, location.hash, document.referrer và window.name trong browser.
-- postMessage nhận từ cửa sổ hoặc frame khác.
-- Dữ liệu từ localStorage, sessionStorage, IndexedDB hoặc service worker.
-- Nội dung được lấy từ DOM, thuộc tính HTML hoặc metadata trang.
+- Query parameters, path parameters, headers, cookies, and request bodies.
+- Profile data, post content, comments, filenames, and custom fields stored in the database.
+- Data from APIs, webhooks, partners, or third-party services.
+- Tenant configuration, feature flags, and administrative content.
+- location.search, location.hash, document.referrer, and window.name in the browser.
+- postMessage received from another window or frame.
+- Data from localStorage, sessionStorage, IndexedDB, or service workers.
+- Content extracted from the DOM, HTML attributes, or page metadata.
 
-Các sink cần rà soát:
+Sinks to audit:
 
-- innerHTML, outerHTML, insertAdjacentHTML và document.write.
-- eval, Function constructor và các API nhận chuỗi như mã thực thi.
-- setTimeout hoặc setInterval khi truyền chuỗi thay vì callback.
-- Inline event handler hoặc thuộc tính HTML có thể thực thi JavaScript.
-- src, href, action, formaction hoặc URL được gán động.
-- Script loader, dynamic import và cơ chế tải module.
-- Template engine hoặc helper có chế độ render HTML không escape.
-- API tạo response JavaScript phía server bằng nối chuỗi hoặc template.
+- innerHTML, outerHTML, insertAdjacentHTML, and document.write.
+- eval, the Function constructor, and APIs accepting strings as executable code.
+- setTimeout or setInterval when passed a string instead of a callback.
+- Inline event handlers or HTML attributes capable of executing JavaScript.
+- Dynamically assigned src, href, action, formaction, or URLs.
+- Script loaders, dynamic imports, and module loading mechanisms.
+- Template engines or helpers with unescaped HTML rendering modes.
+- APIs generating server-side JavaScript responses via string concatenation or templates.
 
-Inventory nên ghi source, sink, endpoint, origin, loại dữ liệu, cách chuẩn hóa, kiểm soát đang áp dụng, owner và test evidence. Với luồng phức tạp, vẽ data flow từ request tới response và từ browser source tới DOM sink.
+The inventory should document source, sink, endpoint, origin, data type, normalization method, active controls, owner, and test evidence. For complex flows, map data flow from request to response and from browser source to DOM sink.
 
-## 4. XSS và các ngữ cảnh thực thi
+## 4. XSS and Execution Contexts
 
-Cross-site scripting xảy ra khi dữ liệu không đáng tin cậy được đưa vào một ngữ cảnh mà trình duyệt có thể diễn giải thành mã hoặc markup có hành vi. Ba nhóm thường được dùng để phân loại:
+Cross-site scripting occurs when untrusted data is placed in a context that the browser can interpret as code or active markup. Three categories are commonly used for classification:
 
-| Loại XSS | Cách hình thành | Ví dụ vị trí |
+| XSS type | How it forms | Example location |
 |---|---|---|
-| Reflected XSS | Dữ liệu trong request được phản hồi ngay trong trang hoặc script | Trang tìm kiếm phản chiếu query parameter |
-| Stored XSS | Dữ liệu được lưu rồi hiển thị cho người dùng khác | Bình luận, tên hiển thị hoặc nội dung hỗ trợ |
-| DOM-based XSS | JavaScript phía client đọc source rồi đưa vào sink không an toàn | Lấy fragment URL rồi gán vào innerHTML |
+| Reflected XSS | Data in a request is echoed immediately in the page or script | Search page reflecting a query parameter |
+| Stored XSS | Data is stored and later displayed to other users | Comments, display names, or support content |
+| DOM-based XSS | Client-side JavaScript reads a source and passes it to an unsafe sink | Extracting URL fragment and assigning to innerHTML |
 
-Một giá trị có thể an toàn trong ngữ cảnh văn bản nhưng nguy hiểm trong ngữ cảnh khác. Ví dụ, quy tắc escape cho HTML text không giống quy tắc cho HTML attribute, JavaScript string, CSS hay URL. Vì vậy, không có một hàm escape chung phù hợp cho mọi vị trí.
+A value can be safe in a text context yet dangerous in another context. For instance, escaping rules for HTML text differ from those for HTML attributes, JavaScript strings, CSS, or URLs. Thus, no single universal escape function fits all locations.
 
-Cần xác định chính xác dữ liệu được đưa vào đâu: HTML text node, attribute, JavaScript literal, CSS value, URL hay cấu trúc JSON. Ưu tiên tránh tạo markup hoặc mã động từ dữ liệu; khi cần hiển thị nội dung, dùng API text hoặc template có auto-escaping đúng ngữ cảnh.
+Determine precisely where data is placed: HTML text node, attribute, JavaScript literal, CSS value, URL, or JSON structure. Prefer avoiding generating dynamic markup or code from data; when displaying content, use text APIs or templates with context-appropriate auto-escaping.
 
-## 5. Không nối dữ liệu không tin cậy vào JavaScript source
+## 5. Do Not Concatenate Untrusted Data into JavaScript Source
 
-Một mẫu nguy hiểm là ghép dữ liệu request hoặc database trực tiếp vào script do server sinh:
+A dangerous pattern is concatenating request or database data directly into server-generated scripts:
 
 ~~~javascript
 const displayName = 'VALUE_FROM_REQUEST';
 renderWelcome(displayName);
 ~~~
 
-Nếu giá trị được chèn vào mà không xử lý đúng cú pháp JavaScript, nó có thể phá vỡ chuỗi và làm thay đổi nội dung script. Việc loại bỏ một vài ký tự hoặc thay dấu nháy thủ công không phải biện pháp đáng tin cậy.
+If the value is inserted without proper JavaScript syntax handling, it can break out of the string and alter the script content. Stripping a few characters or manually replacing quotes is not a reliable control.
 
-Thiết kế nên ưu tiên truyền dữ liệu riêng khỏi mã thực thi:
+Design should prefer transferring data separately from executable code:
 
-- Tạo endpoint JSON riêng và đọc dữ liệu bằng fetch.
-- Dùng DOM API để gán dữ liệu vào text node.
-- Nếu cần bootstrap data, dùng serializer JSON chuẩn và cơ chế nhúng an toàn cho HTML.
-- Không tự tạo serializer JavaScript bằng nối chuỗi.
-- Không đặt dữ liệu nhạy cảm hoặc credential trong script được gửi xuống trình duyệt.
+- Create a separate JSON endpoint and read data using fetch.
+- Use DOM APIs to assign data into text nodes.
+- If bootstrap data is required, use a standard JSON serializer and a safe HTML embedding mechanism.
+- Do not build a custom JavaScript serializer via string concatenation.
+- Do not place sensitive data or credentials inside scripts sent to the browser.
 
-Ví dụ dùng API JSON:
+Example using a JSON API:
 
 ~~~javascript
 const response = await fetch("/api/profile", {
@@ -114,31 +114,31 @@ const profile = await response.json();
 document.querySelector("#display-name").textContent = profile.displayName;
 ~~~
 
-Server cần trả đúng Content-Type: application/json, kiểm tra quyền truy cập và chỉ cung cấp trường cần thiết. Client vẫn cần dùng API hiển thị an toàn; JSON không tự trở thành an toàn nếu sau đó được đưa vào innerHTML hoặc một sink thực thi.
+The server must return an accurate Content-Type: application/json, enforce access control, and provide only required fields. The client must still use safe display APIs; JSON does not automatically become safe if later passed to innerHTML or an execution sink.
 
-## 6. Context-aware output encoding
+## 6. Context-Aware Output Encoding
 
-Output encoding chuyển ký tự có ý nghĩa đặc biệt thành dạng dữ liệu phù hợp với ngữ cảnh đích. Quy tắc phải được chọn theo đúng nơi giá trị được đặt.
+Output encoding transforms characters with special meaning into a data form suited for the target context. Rules must be chosen according to the exact location where the value is placed.
 
-| Ngữ cảnh | Biện pháp phù hợp |
+| Context | Appropriate control |
 |---|---|
-| HTML text | HTML entity encoding hoặc API gán text |
-| HTML attribute | Attribute encoding, quote attribute và dùng template auto-escaping |
-| JavaScript string trong HTML | Tránh nhúng nếu có thể; nếu bắt buộc, dùng serializer phù hợp và cơ chế an toàn khi nhúng trong script |
-| URL | Parse URL, kiểm tra scheme/host và encode từng thành phần URL theo cấu trúc |
-| CSS value | Tránh đưa dữ liệu tự do vào CSS; dùng allowlist cho giá trị hợp lệ |
-| JSON response | JSON serializer chuẩn và Content-Type: application/json |
-| SQL | Parameterized query ở server; không dùng HTML/JS escaping để bảo vệ SQL |
+| HTML text | HTML entity encoding or text-setting API |
+| HTML attribute | Attribute encoding, quoted attributes, and template auto-escaping |
+| JavaScript string in HTML | Avoid embedding if possible; if mandatory, use an appropriate serializer and safe mechanisms when embedding in scripts |
+| URL | Parse URL, verify scheme/host, and encode individual URL components per structure |
+| CSS value | Avoid putting free-form data in CSS; use an allowlist for valid values |
+| JSON response | Standard JSON serializer and Content-Type: application/json |
+| SQL | Server-side parameterized queries; do not use HTML/JS escaping to protect SQL |
 
-Encoding cần diễn ra tại điểm xuất ra ngữ cảnh cuối cùng. Không nên encode HTML từ lúc lưu database rồi tiếp tục encode ở mỗi lần hiển thị, vì có thể gây double encoding và làm sai dữ liệu. Cũng không nên lưu một phiên bản đã escape cho một ngữ cảnh rồi dùng lại ở ngữ cảnh khác.
+Encoding must occur at the point of output to the final context. Do not HTML-encode at database storage time and encode again on every display, as this can cause double encoding and corrupt data. Also do not store a version escaped for one context and reuse it in a different context.
 
-## 7. Nhúng JSON vào HTML an toàn
+## 7. Safely Embedding JSON in HTML
 
-Một số ứng dụng nhúng dữ liệu khởi tạo trong HTML để frontend đọc khi tải trang. Cách này cần cẩn trọng vì HTML parser xử lý thẻ script trước khi JavaScript đọc nội dung.
+Some applications embed initial data inside HTML for the frontend to read on page load. This requires care because the HTML parser processes the script tag before JavaScript reads its contents.
 
-Ưu tiên dùng endpoint JSON riêng. Nếu cần nhúng dữ liệu trong HTML, hãy dùng serializer chuẩn, escape các ký tự có thể kết thúc hoặc thay đổi ngữ cảnh của phần tử script (đặc biệt dấu nhỏ hơn), và đọc dữ liệu như JSON thay vì thực thi nó. Có thể dùng phần tử dữ liệu không thực thi với kiểu MIME phù hợp, nhưng nội dung vẫn phải được serialize và escape an toàn cho HTML.
+Prefer using a separate JSON endpoint. If data must be embedded in HTML, use a standard serializer, escape characters capable of closing or altering the script element's context (especially the less-than sign), and read the data as JSON rather than executing it. A non-executable data element with an appropriate MIME type can be used, though content must still be serialized and escaped safely for HTML.
 
-Ví dụ về cách tổ chức dữ liệu khởi tạo:
+Example of organizing bootstrap data:
 
 ~~~html
 <script id="app-bootstrap" type="application/json">
@@ -147,7 +147,7 @@ Ví dụ về cách tổ chức dữ liệu khởi tạo:
 <script type="module" src="/assets/app.js"></script>
 ~~~
 
-JavaScript đọc phần tử dữ liệu bằng textContent rồi parse JSON:
+JavaScript reads the data element via textContent and parses JSON:
 
 ~~~javascript
 const bootstrapNode = document.querySelector("#app-bootstrap");
@@ -155,11 +155,11 @@ const bootstrap = JSON.parse(bootstrapNode.textContent);
 initializeApp(bootstrap);
 ~~~
 
-Ví dụ trên chỉ an toàn khi server dùng serializer và quy tắc nhúng JSON phù hợp với HTML, bao gồm xử lý ký tự có thể làm kết thúc thẻ script. Không tự tạo nội dung JSON bằng nối chuỗi. Không đưa secret, access token hoặc dữ liệu không cần thiết vào bootstrap object.
+The example above is only safe when the server uses a serializer and JSON-embedding rules suited for HTML, including handling characters that can terminate a script tag. Do not construct JSON content via string concatenation. Do not place secrets, access tokens, or unnecessary data inside the bootstrap object.
 
-## 8. DOM API an toàn và các sink cần tránh
+## 8. Safe DOM APIs and Sinks to Avoid
 
-Khi hiển thị dữ liệu, ưu tiên API tạo node và gán text. Ví dụ:
+When displaying data, prefer APIs that create nodes and assign text. Example:
 
 ~~~javascript
 const label = document.createElement("span");
@@ -167,22 +167,22 @@ label.textContent = userProvidedLabel;
 container.append(label);
 ~~~
 
-textContent coi giá trị là văn bản. Ngược lại, innerHTML yêu cầu trình duyệt phân tích chuỗi thành HTML và có thể tạo ra nội dung có hành vi nếu dữ liệu không được làm sạch theo đúng chính sách.
+textContent treats the value as text. Conversely, innerHTML instructs the browser to parse the string as HTML and can create active content if data is not cleaned according to policy.
 
-Các API cần rà soát kỹ:
+APIs requiring careful review:
 
-| API hoặc thuộc tính | Rủi ro | Hướng xử lý |
+| API or property | Risk | Handling direction |
 |---|---|---|
-| innerHTML, outerHTML | Parse chuỗi thành markup | Dùng textContent, DOM API hoặc sanitizer phù hợp khi thật sự cần HTML |
-| insertAdjacentHTML | Chèn markup từ chuỗi | Tránh dữ liệu không tin cậy; dùng node API |
-| document.write | Ghi chuỗi vào parser của document | Tránh sử dụng trong ứng dụng hiện đại |
-| eval, Function | Biến chuỗi thành mã thực thi | Dùng cấu trúc dữ liệu, parser hoặc dispatch table |
-| setTimeout với chuỗi | Thực thi chuỗi như mã | Truyền callback function |
-| setAttribute | Có thể gán vào event handler hoặc thuộc tính nhạy cảm | Chỉ dùng tên attribute cố định và giá trị đã kiểm tra; không tạo event handler từ dữ liệu |
-| location hoặc URL sink | Có thể điều hướng tới scheme hoặc host nguy hiểm | Parse và allowlist scheme/host |
-| srcdoc | Phân tích chuỗi thành tài liệu HTML trong iframe | Tránh dữ liệu không tin cậy hoặc sandbox và làm sạch theo ngữ cảnh |
+| innerHTML, outerHTML | Parses string as markup | Use textContent, DOM APIs, or an appropriate sanitizer when HTML is truly needed |
+| insertAdjacentHTML | Inserts markup from string | Avoid untrusted data; use node APIs |
+| document.write | Writes string into document parser | Avoid using in modern applications |
+| eval, Function | Converts string into executable code | Use data structures, parsers, or dispatch tables |
+| setTimeout with string | Executes string as code | Pass a callback function |
+| setAttribute | Can assign to event handlers or sensitive attributes | Use fixed attribute names and validated values only; do not create event handlers from data |
+| location or URL sink | Can navigate to dangerous schemes or hosts | Parse and allowlist scheme/host |
+| srcdoc | Parses string as an HTML document in iframe | Avoid untrusted data, or sandbox and clean per context |
 
-Ví dụ thay chuỗi timer bằng callback:
+Example replacing a timer string with a callback:
 
 ~~~javascript
 setTimeout(() => {
@@ -190,258 +190,258 @@ setTimeout(() => {
 }, 1000);
 ~~~
 
-Không dùng một danh sách ký tự nguy hiểm để quyết định chuỗi nào được phép đưa vào innerHTML. Nếu nghiệp vụ bắt buộc hiển thị HTML do người dùng tạo, phải dùng sanitizer được duy trì, cấu hình allowlist thẻ/attribute/protocol chặt chẽ và kiểm thử kết quả sau sanitize.
+Do not use a blocklist of dangerous characters to decide which strings may enter innerHTML. If business logic strictly requires displaying user-generated HTML, use a maintained sanitizer configured with a strict tag/attribute/protocol allowlist and test the sanitized output.
 
-## 9. URL, script loader và dynamic import
+## 9. URLs, Script Loaders, and Dynamic Imports
 
-Dữ liệu không tin cậy có thể ảnh hưởng tới URL của script, module, iframe, image hoặc liên kết. Nếu ứng dụng cho phép người dùng lựa chọn URL rồi tải script từ đó, họ có thể khiến trang thực thi mã từ nguồn ngoài dự kiến.
+Untrusted data can influence the URL of a script, module, iframe, image, or link. If an application lets users pick a URL and then loads a script from it, they can cause the page to execute code from an unintended source.
 
-Các kiểm soát:
+Controls:
 
-- Không cho người dùng cung cấp trực tiếp URL của script hoặc module được thực thi trong origin ứng dụng.
-- Dùng mapping từ ID hoặc lựa chọn nghiệp vụ sang URL tĩnh đã được phê duyệt.
-- Với URL điều hướng, parse bằng URL API và allowlist scheme, hostname, port và path cần thiết.
-- Từ chối các scheme không phù hợp như javascript: ở nơi chỉ mong đợi liên kết web.
-- Kiểm soát redirect và URL rút gọn; không chỉ kiểm tra chuỗi bắt đầu bằng hostname mong muốn.
-- Dùng CSP để giới hạn script source.
-- Cân nhắc Subresource Integrity cho script tĩnh tải từ CDN khi phù hợp.
-- Theo dõi thay đổi dependency, bundle và script loader trong pipeline.
+- Do not allow users to supply URLs directly for scripts or modules executed in the application's origin.
+- Map IDs or business selections to statically approved URLs.
+- For navigation URLs, parse using the URL API and allowlist required schemes, hostnames, ports, and paths.
+- Reject inappropriate schemes such as javascript: where only web links are expected.
+- Control redirects and URL shorteners; do not merely check whether the string starts with the expected hostname.
+- Use CSP to restrict script sources.
+- Consider Subresource Integrity for static scripts loaded from CDNs where appropriate.
+- Monitor changes to dependencies, bundles, and script loaders in the pipeline.
 
-Dynamic import nên dùng đường dẫn hoặc module identifier được kiểm soát bởi ứng dụng. Không ghép một chuỗi tùy ý do người dùng gửi vào import() rồi xem đó là cơ chế plugin an toàn.
+Dynamic imports should use paths or module identifiers controlled by the application. Do not pass an arbitrary user-submitted string into import() and assume it is a safe plugin mechanism.
 
-## 10. Template engine và framework frontend
+## 10. Template Engines and Frontend Frameworks
 
-Framework hiện đại thường tự động escape dữ liệu khi render text, nhưng vẫn có escape hatch cho trường hợp render HTML thô. Các escape hatch đó cần được xem là sink nhạy cảm.
+Modern frameworks usually escape data automatically when rendering text, but still provide escape hatches for rendering raw HTML. Those escape hatches must be treated as sensitive sinks.
 
-Ví dụ những cơ chế cần review:
+Examples of mechanisms to review:
 
 - React: dangerouslySetInnerHTML.
 - Vue: v-html.
-- Angular: các API bypass security trust hoặc binding HTML trực tiếp.
-- Template engine server-side: chế độ raw, safe hoặc unescaped output.
-- Handlebars hoặc các engine tương tự: helper cho phép xuất HTML không escape.
-- Component markdown/rich-text: renderer tùy chỉnh và plugin mở rộng.
+- Angular: bypass security trust APIs or direct HTML bindings.
+- Server-side template engines: raw, safe, or unescaped output modes.
+- Handlebars or similar engines: helpers permitting unescaped HTML output.
+- Markdown/rich-text components: custom renderers and extension plugins.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên binding văn bản và auto-escaping mặc định.
-- Không tắt escaping toàn cục để sửa lỗi hiển thị.
-- Chỉ dùng raw HTML cho nội dung đã được làm sạch theo policy cụ thể.
-- Không tự đánh dấu dữ liệu là trusted chỉ vì nó đến từ database.
-- Review helper, directive và component render HTML tùy chỉnh.
-- Kiểm thử output thực tế trong browser, không chỉ kiểm tra object đầu vào.
+- Prefer text bindings and default auto-escaping.
+- Do not disable escaping globally to fix display issues.
+- Use raw HTML only for content cleaned according to a specific policy.
+- Do not mark data as trusted just because it comes from the database.
+- Review custom helpers, directives, and HTML-rendering components.
+- Test actual output in the browser, not just the input object.
 
-Dữ liệu do quản trị viên nhập cũng có thể bị chiếm quyền hoặc bị nhập sai. Nội dung nội bộ hoặc đã lưu trong database không phải lý do để bỏ qua sanitization khi render như HTML.
+Data entered by administrators can also be compromised or misentered. Internal content or content stored in a database is no reason to skip sanitization when rendering as HTML.
 
 ## 11. Content Security Policy (CSP)
 
-Content Security Policy là lớp phòng vệ bổ sung giúp giới hạn nguồn script và một số hành vi thực thi trong browser. CSP không thay thế việc sửa XSS, nhưng có thể giảm tác động khi một đường output bị bỏ sót.
+Content Security Policy is an additional defense layer that restricts script sources and certain execution behaviors in the browser. CSP does not replace fixing XSS, but can reduce impact when an output path is missed.
 
-Một chính sách hiện đại thường hướng tới:
+A modern policy typically aims to:
 
-- Dùng nonce ngẫu nhiên theo từng response hoặc hash cho script inline được phê duyệt.
-- Hạn chế script-src vào nguồn cần thiết.
-- Tránh unsafe-inline và unsafe-eval nếu ứng dụng có thể vận hành không cần chúng.
-- Cân nhắc object-src 'none', base-uri 'self' và frame-ancestors phù hợp.
-- Dùng report-to hoặc cơ chế báo cáo tương ứng để quan sát vi phạm.
-- Triển khai Content-Security-Policy-Report-Only trước để đánh giá tác động.
-- Theo dõi và loại bỏ nguồn script không còn cần thiết.
+- Use a random per-response nonce or hash for approved inline scripts.
+- Restrict script-src to necessary sources.
+- Avoid unsafe-inline and unsafe-eval if the application can operate without them.
+- Consider object-src 'none', base-uri 'self', and appropriate frame-ancestors.
+- Use report-to or equivalent reporting mechanisms to observe violations.
+- Deploy Content-Security-Policy-Report-Only first to evaluate impact.
+- Monitor and remove script sources that are no longer needed.
 
-Ví dụ minh họa một chính sách cần điều chỉnh theo kiến trúc:
+Illustrative example of a policy to tailor to the architecture:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{RANDOM_PER_RESPONSE}'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'
 ~~~
 
-Nonce phải khó đoán, được tạo mới cho mỗi response và gắn chính xác với các script được phép. Không dùng một nonce cố định trong cấu hình hoặc tái sử dụng qua nhiều response. Hash chỉ phù hợp khi nội dung script được kiểm soát ổn định.
+Nonces must be unpredictable, freshly generated per response, and attached strictly to permitted scripts. Do not use a static nonce in configuration or reuse one across multiple responses. Hashes are suitable only when script content is controlled and stable.
 
-Không sao chép chính sách mẫu vào production mà không kiểm kê CDN, analytics, identity provider và các script hợp lệ. CSP quá rộng làm giảm hiệu quả; CSP quá chặt nhưng không được kiểm thử có thể làm hỏng chức năng.
+Do not copy a sample policy into production without inventorying CDNs, analytics, identity providers, and legitimate scripts. Overly broad CSPs reduce effectiveness; overly strict CSPs deployed without testing can break functionality.
 
-## 12. Trusted Types và kiểm soát DOM XSS
+## 12. Trusted Types and Controlling DOM XSS
 
-Trusted Types là cơ chế của browser giúp ứng dụng giới hạn việc đưa chuỗi thông thường vào một số DOM sink nhạy cảm. Khi bật enforcement, các sink như innerHTML có thể yêu cầu giá trị được tạo qua policy đã đăng ký.
+Trusted Types is a browser mechanism that helps applications restrict passing plain strings into certain sensitive DOM sinks. When enforcement is enabled, sinks such as innerHTML can require values created via a registered policy.
 
-Cách áp dụng:
+How to apply:
 
-1. Kiểm kê DOM sink đang dùng.
-2. Thay các trường hợp có thể bằng textContent hoặc DOM API an toàn.
-3. Với nơi cần HTML, tạo policy tập trung dùng sanitizer được duy trì.
-4. Bật Trusted Types ở chế độ report hoặc thử nghiệm trước.
-5. Sửa các đường code còn truyền chuỗi trực tiếp vào sink.
-6. Bật enforcement và giám sát vi phạm.
+1. Inventory DOM sinks currently in use.
+2. Replace occurrences where possible with textContent or safe DOM APIs.
+3. Where HTML is required, create a centralized policy using a maintained sanitizer.
+4. Enable Trusted Types in report or test mode first.
+5. Fix code paths still passing raw strings directly into sinks.
+6. Enable enforcement and monitor violations.
 
-Trusted Types giúp giảm lỗi DOM XSS do code vô tình truyền chuỗi vào sink, nhưng không tự làm nội dung an toàn. Một policy cho phép mọi chuỗi hoặc sanitizer cấu hình sai vẫn có thể mở đường cho XSS. Chỉ cấp quyền tạo TrustedHTML cho module có trách nhiệm rõ ràng.
+Trusted Types helps reduce DOM XSS caused by code accidentally passing strings into sinks, but does not make content safe on its own. A policy allowing every string or a misconfigured sanitizer can still open paths to XSS. Grant TrustedHTML creation privileges only to modules with clear responsibility.
 
-## 13. MIME type, CORS và phân phối script
+## 13. MIME Types, CORS, and Script Distribution
 
-Server cần trả MIME type phù hợp với loại nội dung. JavaScript thường được phân phối với MIME type JavaScript được đăng ký, còn dữ liệu API nên dùng application/json. Đặt X-Content-Type-Options: nosniff giúp browser không tự suy đoán MIME type trong các trường hợp được hỗ trợ.
+Servers must return MIME types matching the content type. JavaScript is typically served with a registered JavaScript MIME type, while API data should use application/json. Setting X-Content-Type-Options: nosniff helps prevent browsers from MIME-sniffing in supported cases.
 
-Các điểm cần rà soát:
+Points to audit:
 
-- Endpoint script có trả đúng MIME type không?
-- Endpoint JSON có trả application/json và không dùng JSONP không cần thiết không?
-- Có kiểm soát CORS cho dữ liệu nhạy cảm không?
-- Script cross-origin có dùng integrity khi phù hợp không?
-- CDN có thể trả nhầm response cá nhân hóa dưới cache key dùng chung không?
-- Response JavaScript có bị cache hoặc chia sẻ giữa tenant không?
-- Có kiểm soát phiên bản và rollback cho script bundle không?
+- Do script endpoints return the proper MIME type?
+- Do JSON endpoints return application/json without unnecessary JSONP?
+- Is CORS controlled for sensitive data?
+- Do cross-origin scripts use integrity where appropriate?
+- Can the CDN mistakenly return personalized responses under a shared cache key?
+- Are JavaScript responses cached or shared across tenants?
+- Are version control and rollback available for script bundles?
 
-CORS không phải cơ chế ngăn mọi cách tải script cross-origin. Chính sách CORS chủ yếu điều khiển việc đọc response trong các ngữ cảnh nhất định; việc một trang có thể tham chiếu script từ nguồn khác phụ thuộc các quy tắc tải script và CSP. Không dùng CORS như biện pháp thay thế cho CSP, kiểm soát script source hoặc output encoding.
+CORS is not a mechanism that blocks all ways of loading cross-origin scripts. CORS policies primarily govern response reading in specific contexts; whether a page can reference a script from another source depends on script loading rules and CSP. Do not use CORS as a substitute for CSP, script source control, or output encoding.
 
-## 14. JSONP và các endpoint trả JavaScript động
+## 14. JSONP and Dynamic JavaScript Endpoints
 
-JSONP là kỹ thuật cũ dùng thẻ script để tải dữ liệu cross-origin bằng cách bọc dữ liệu trong lời gọi callback. Ví dụ hình thức response:
+JSONP is a legacy technique using script tags to load cross-origin data by wrapping data in a callback invocation. Example response format:
 
 ~~~javascript
 callbackName({"status":"ok","count":3});
 ~~~
 
-Vì browser thực thi response như JavaScript, JSONP có rủi ro cao hơn endpoint JSON thông thường. Nếu attacker kiểm soát callback hoặc dữ liệu được bọc không an toàn, response có thể tạo hành vi không mong muốn trong origin của trang tải script.
+Because the browser executes the response as JavaScript, JSONP carries higher risk than standard JSON endpoints. If an attacker controls the callback or the wrapped data is unsafe, the response can produce unintended behavior in the origin of the page loading the script.
 
-Ưu tiên thay JSONP bằng CORS được cấu hình đúng và endpoint JSON. Nếu phải duy trì JSONP vì tương thích:
+Prefer replacing JSONP with properly configured CORS and JSON endpoints. If JSONP must be maintained for compatibility:
 
-- Chỉ cho phép callback theo cú pháp và allowlist rất chặt.
-- Không chèn callback tùy ý vào response.
-- Không đưa dữ liệu nhạy cảm vào response có thể được tải như script từ origin khác.
-- Kiểm soát cache, authentication và quyền truy cập.
-- Có kế hoạch sunset và theo dõi consumer còn sử dụng.
-- Kiểm thử response sau khi serialize dữ liệu.
+- Allow callbacks strictly by syntax and a tight allowlist.
+- Do not insert arbitrary callbacks into responses.
+- Do not place sensitive data in responses loadable as scripts from other origins.
+- Control caching, authentication, and access permissions.
+- Maintain a sunset plan and track remaining consumers.
+- Test responses after data serialization.
 
-Tương tự, endpoint trả JavaScript theo tenant hoặc người dùng cần được rà soát kỹ. Nếu nội dung chỉ là dữ liệu cấu hình, hãy trả JSON. Không dùng JavaScript response chỉ để tránh viết API dữ liệu có cấu trúc.
+Similarly, endpoints returning JavaScript per tenant or user require thorough review. If the content is only configuration data, return JSON. Do not use JavaScript responses merely to avoid writing a structured data API.
 
-## 15. Source map, debug output và thông tin nhạy cảm
+## 15. Source Maps, Debug Output, and Sensitive Information
 
-Source map giúp developer gỡ lỗi bundle đã minify, nhưng có thể tiết lộ tên file, cấu trúc module, đường dẫn nội bộ, comment và đôi khi cả source code. Debug endpoint hoặc script bootstrap cũng có thể vô tình chứa cấu hình không dành cho client.
+Source maps help developers debug minified bundles, but can expose filenames, module structures, internal paths, comments, and sometimes source code. Debug endpoints or bootstrap scripts can also inadvertently contain configurations not intended for clients.
 
-Cần kiểm tra:
+Check:
 
-- Source map có được công khai hay chỉ cung cấp cho hệ thống giám sát lỗi có kiểm soát?
-- Bundle có chứa API key, secret, token hoặc thông tin môi trường nội bộ không?
-- Debug flag có bật ở production không?
-- Error response hoặc stack trace có bị nhúng vào JavaScript không?
-- Feature flag hoặc endpoint quản trị có bị lộ không?
-- Build artifact có được scan secret trước khi publish không?
-- CDN và artifact registry có quyền truy cập phù hợp không?
+- Are source maps public or provided only to a controlled error-monitoring system?
+- Do bundles contain API keys, secrets, tokens, or internal environment details?
+- Are debug flags enabled in production?
+- Are error responses or stack traces embedded into JavaScript?
+- Are feature flags or administrative endpoints exposed?
+- Are build artifacts scanned for secrets before publishing?
+- Do CDNs and artifact registries have appropriate access permissions?
 
-Mọi dữ liệu gửi xuống browser đều có thể được người dùng xem. Không đặt secret phía server trong JavaScript, kể cả khi file được minify hoặc obfuscate.
+Everything sent to the browser can be viewed by the user. Do not place server-side secrets inside JavaScript, even when files are minified or obfuscated.
 
-## 16. Kiểm thử JavaScript response và browser output
+## 16. Testing JavaScript Responses and Browser Output
 
-Kiểm thử cần kết hợp review source-to-sink, kiểm tra response, phân tích bundle và xác minh hành vi browser trong môi trường được phép.
+Testing should combine source-to-sink review, response inspection, bundle analysis, and browser behavior verification in authorized environments.
 
-Các nhóm kiểm tra:
+Test categories:
 
-1. **Response type:** kiểm tra Content-Type, charset, cache header và nosniff.
-2. **Reflected data:** xác minh query, path, header và body không thể phá vỡ ngữ cảnh script hoặc HTML.
-3. **Stored content:** kiểm tra dữ liệu đã lưu khi hiển thị cho nhiều vai trò và người dùng.
-4. **DOM source-to-sink:** rà soát location, storage, postMessage và API response đi tới DOM sink.
-5. **Template escaping:** kiểm tra auto-escaping và các điểm dùng raw HTML.
-6. **JSON embedding:** xác minh serializer và cách nhúng không cho dữ liệu kết thúc ngữ cảnh script.
-7. **Script loader:** xác nhận nguồn script và dynamic import nằm trong allowlist.
-8. **CSP:** kiểm tra nonce/hash, báo cáo vi phạm và các directive cần thiết.
-9. **Trusted Types:** kiểm tra sink và policy nếu ứng dụng hỗ trợ.
-10. **Cache isolation:** xác minh script hoặc bootstrap data theo người dùng/tenant không bị chia sẻ sai.
-11. **Dependency integrity:** kiểm tra package, bundle, source map và nguồn phân phối.
-12. **Error handling:** bảo đảm response không chứa stack trace, secret hoặc dữ liệu nội bộ.
+1. **Response type:** check Content-Type, charset, cache headers, and nosniff.
+2. **Reflected data:** verify queries, paths, headers, and bodies cannot break out of script or HTML contexts.
+3. **Stored content:** test stored data when displayed across multiple roles and users.
+4. **DOM source-to-sink:** audit location, storage, postMessage, and API responses flowing to DOM sinks.
+5. **Template escaping:** verify auto-escaping and points using raw HTML.
+6. **JSON embedding:** confirm serializers and embedding approaches prevent data from closing script contexts.
+7. **Script loader:** confirm script sources and dynamic imports reside in an allowlist.
+8. **CSP:** check nonces/hashes, violation reports, and necessary directives.
+9. **Trusted Types:** inspect sinks and policies if supported by the application.
+10. **Cache isolation:** verify per-user/tenant scripts or bootstrap data are not improperly shared.
+11. **Dependency integrity:** check packages, bundles, source maps, and distribution sources.
+12. **Error handling:** ensure responses contain no stack traces, secrets, or internal data.
 
-Kết quả kiểm thử cần ghi endpoint, origin, vai trò, nguồn dữ liệu, sink, điều kiện trước, kết quả mong đợi và bằng chứng. Không kiểm tra trên hệ thống ngoài phạm vi hoặc sử dụng dữ liệu cá nhân thật nếu không cần thiết.
+Test results must document endpoint, origin, role, data source, sink, preconditions, expected result, and evidence. Do not test against out-of-scope systems or use real personal data unnecessarily.
 
-## 17. Ví dụ: trang hồ sơ phản chiếu tên hiển thị
+## 17. Example: Profile Page Reflecting Display Name
 
-Một trang hồ sơ nhận displayName từ API rồi đưa vào một đoạn HTML tạo động. Tên được lưu trong database nên nhóm phát triển cho rằng dữ liệu đáng tin cậy. Tuy nhiên, người dùng có thể tự thay đổi tên, hoặc dữ liệu có thể được nhập từ một hệ thống bên ngoài.
+A profile page receives displayName from an API and inserts it into a dynamically generated HTML snippet. Since the name is stored in the database, the development team assumes the data is trusted. However, users can change their own names, or data can be imported from an external system.
 
-Luồng source-to-sink:
+Source-to-sink flow:
 
-1. Người dùng cập nhật displayName.
-2. Server lưu giá trị vào database.
-3. API trả displayName trong JSON.
-4. Frontend nhận dữ liệu.
-5. Component đưa chuỗi vào innerHTML.
-6. Browser phân tích chuỗi thành markup.
+1. User updates displayName.
+2. Server stores the value in the database.
+3. API returns displayName in JSON.
+4. Frontend receives the data.
+5. Component passes the string into innerHTML.
+6. Browser parses the string as markup.
 
-Cách gia cố:
+Hardening steps:
 
-- Server kiểm tra kiểu, độ dài và quy tắc nghiệp vụ của displayName.
-- API trả dữ liệu dưới dạng JSON với schema rõ ràng.
-- Frontend hiển thị bằng textContent hoặc binding text của framework.
-- Nếu cần rich text, dùng sanitizer có allowlist và policy riêng.
-- Không dùng dữ liệu từ database như HTML đã được tin cậy.
-- Bật CSP phù hợp và cân nhắc Trusted Types để giảm sink nguy hiểm.
-- Thêm test cho dữ liệu phản chiếu và dữ liệu được lưu trước đó.
-- Ghi nhận source, sink, owner và bằng chứng kiểm thử trong inventory.
+- Server validates type, length, and business rules for displayName.
+- API returns data as JSON with an explicit schema.
+- Frontend displays it using textContent or framework text bindings.
+- If rich text is needed, use a sanitizer with an allowlist and a dedicated policy.
+- Do not treat database data as trusted HTML.
+- Enable an appropriate CSP and consider Trusted Types to reduce dangerous sinks.
+- Add tests for reflected data and previously stored data.
+- Record source, sink, owner, and test evidence in the inventory.
 
-Điểm sửa chính là giữ displayName ở dạng dữ liệu xuyên suốt luồng. Validation giúp bảo đảm quy tắc nghiệp vụ; cách render an toàn ngăn browser diễn giải chuỗi như markup hoặc mã.
+The core fix is keeping displayName as data throughout the flow. Validation enforces business rules; safe rendering prevents the browser from interpreting the string as markup or code.
 
-## 18. Quản lý thay đổi và trách nhiệm
+## 18. Change Management and Responsibilities
 
-JavaScript response thay đổi khi frontend build mới, thêm dependency, thêm template, sửa API bootstrap hoặc thay đổi CSP. Mỗi thay đổi có thể mở thêm source hoặc sink.
+JavaScript responses change when new frontends are built, dependencies added, templates modified, bootstrap APIs updated, or CSPs changed. Every change can introduce new sources or sinks.
 
-Cần kích hoạt review khi:
+Trigger a review when:
 
-- Thêm endpoint trả JavaScript hoặc thay đổi JSONP.
-- Thêm dữ liệu động vào inline script hoặc HTML template.
-- Dùng API DOM mới như innerHTML, srcdoc hoặc dynamic script loader.
-- Thêm thư viện render Markdown, rich text hoặc template.
-- Thay đổi CSP, nonce, hash hoặc Trusted Types policy.
-- Thêm CDN, analytics, tag manager hoặc nguồn script bên ngoài.
-- Thay đổi response schema có dữ liệu nhạy cảm.
-- Bật source map hoặc debug output trong production.
-- Thay đổi origin, CORS hoặc cache policy.
+- Adding endpoints returning JavaScript or modifying JSONP.
+- Adding dynamic data to inline scripts or HTML templates.
+- Using new DOM APIs such as innerHTML, srcdoc, or dynamic script loaders.
+- Adding Markdown, rich-text, or template rendering libraries.
+- Changing CSP, nonces, hashes, or Trusted Types policies.
+- Adding CDNs, analytics, tag managers, or external script sources.
+- Modifying response schemas containing sensitive data.
+- Enabling source maps or debug output in production.
+- Changing origins, CORS, or cache policies.
 
-Mỗi luồng cần có technical owner, nguồn dữ liệu, sink, quy tắc output, CSP policy, test coverage và bằng chứng review. Team frontend, backend, platform và security cần phối hợp vì lỗi có thể nằm ở ranh giới giữa response server và cách browser sử dụng dữ liệu.
+Each flow needs a technical owner, data source, sink, output rules, CSP policy, test coverage, and review evidence. Frontend, backend, platform, and security teams must coordinate because bugs can sit at the boundary between server responses and browser data consumption.
 
-## 19. Chỉ số theo dõi
+## 19. Monitoring Metrics
 
-Các chỉ số có thể dùng để đánh giá chất lượng quản lý JavaScript response:
+Metrics that can evaluate JavaScript response management quality:
 
-- **Tỷ lệ endpoint response được phân loại:** số endpoint có MIME type, origin, owner và loại nội dung được ghi nhận.
-- **Tỷ lệ source-to-sink quan trọng được kiểm kê:** các luồng dữ liệu tới DOM hoặc script sink đã được review.
-- **Số sink nguy hiểm còn tồn tại:** innerHTML, eval, document.write hoặc raw template chưa có biện pháp được phê duyệt.
-- **Tỷ lệ template dùng escaping mặc định:** phản ánh mức độ dựa vào cơ chế an toàn của framework.
-- **Tỷ lệ endpoint JSON trả đúng Content-Type:** giúp tách dữ liệu khỏi script response.
-- **Tỷ lệ CSP enforcement:** số ứng dụng triển khai CSP thực thi và có giám sát.
-- **Số vi phạm CSP và Trusted Types:** phân loại theo nguồn và owner.
-- **Tỷ lệ bundle được kiểm tra dependency và secret:** phản ánh kiểm soát chuỗi cung ứng frontend.
-- **Thời gian xử lý finding XSS/output encoding:** từ xác nhận tới khi có bằng chứng khắc phục.
-- **Tỷ lệ luồng có test regression:** các đường source-to-sink quan trọng được kiểm thử định kỳ.
+- **Percentage of response endpoints classified:** endpoints with documented MIME type, origin, owner, and content type.
+- **Percentage of critical source-to-sink flows inventoried:** data flows to DOM or script sinks reviewed.
+- **Number of remaining dangerous sinks:** innerHTML, eval, document.write, or raw templates lacking approved controls.
+- **Percentage of templates using default escaping:** reflects reliance on framework safety mechanisms.
+- **Percentage of JSON endpoints returning proper Content-Type:** separates data from script responses.
+- **CSP enforcement rate:** applications deploying enforced and monitored CSP.
+- **CSP and Trusted Types violation counts:** categorized by source and owner.
+- **Percentage of bundles checked for dependencies and secrets:** reflects frontend supply chain controls.
+- **Remediation time for XSS/output encoding findings:** from confirmation to verified fix evidence.
+- **Percentage of flows with regression tests:** critical source-to-sink paths tested periodically.
 
-Không nên dùng số lượng CSP report đơn lẻ để đánh giá mức độ an toàn. Report có thể đến từ browser extension, nội dung hợp lệ hoặc chính sách chưa phù hợp. Cần phân loại và đối chiếu với request, endpoint và owner.
+Do not use raw CSP report counts alone to gauge security posture. Reports can come from browser extensions, legitimate content, or misconfigured policies. Triage and correlate them with requests, endpoints, and owners.
 
-## 20. Sai lầm thường gặp
+## 20. Common Pitfalls
 
-- **Nối dữ liệu vào JavaScript source:** làm mất ranh giới giữa dữ liệu và mã.
-- **Dùng một hàm escape cho mọi ngữ cảnh:** HTML, JavaScript, CSS và URL có quy tắc khác nhau.
-- **Tin dữ liệu trong database:** dữ liệu đã lưu vẫn có thể do người dùng hoặc hệ thống ngoài kiểm soát.
-- **Dùng innerHTML cho text:** khiến browser parse dữ liệu như markup.
-- **Cho URL tùy ý vào script loader:** có thể tải và thực thi mã ngoài dự kiến.
-- **Xem JSON là tự động an toàn:** JSON vẫn có thể trở thành XSS khi được đưa vào sink sai.
-- **Coi CSP là cách sửa XSS:** CSP là lớp phòng vệ bổ sung, output vẫn phải an toàn.
-- **Dùng nonce cố định:** làm mất mục tiêu chống script injection của nonce.
-- **Duy trì JSONP không kiểm soát:** biến endpoint dữ liệu thành JavaScript thực thi.
-- **Đưa secret vào bundle:** mọi dữ liệu gửi tới browser đều có thể bị người dùng xem.
-- **Không kiểm tra raw HTML escape hatch:** bỏ sót đường bypass auto-escaping của framework.
-- **Bỏ qua source map và debug output:** làm lộ thông tin nội bộ trong production.
+- **Concatenating data into JavaScript source:** breaks the boundary between data and code.
+- **Using one escape function for all contexts:** HTML, JavaScript, CSS, and URLs have different rules.
+- **Trusting data in the database:** stored data can still be controlled by users or external systems.
+- **Using innerHTML for text:** causes browsers to parse data as markup.
+- **Passing arbitrary URLs to script loaders:** can load and execute unintended code.
+- **Assuming JSON is automatically safe:** JSON can still cause XSS when passed to the wrong sink.
+- **Treating CSP as an XSS fix:** CSP is an additional defense layer; output must still be safe.
+- **Using static nonces:** defeats the script-injection prevention purpose of nonces.
+- **Maintaining uncontrolled JSONP:** turns data endpoints into executable JavaScript.
+- **Embedding secrets in bundles:** any data sent to the browser can be viewed by users.
+- **Skipping raw HTML escape hatches:** misses paths bypassing framework auto-escaping.
+- **Ignoring source maps and debug output:** exposes internal information in production.
 
-## 21. Checklist thực hành
+## 21. Practical Checklist
 
-Khi thiết kế hoặc rà soát JavaScript response, hãy kiểm tra:
+When designing or reviewing JavaScript responses, verify:
 
-- [ ] Đã phân loại tệp script tĩnh, bundle, inline script, JSON và endpoint JavaScript động chưa?
-- [ ] Đã xác định source và sink ở cả server lẫn browser chưa?
-- [ ] Dữ liệu không tin cậy có được giữ tách biệt khỏi JavaScript source không?
-- [ ] API dữ liệu có trả JSON với Content-Type phù hợp thay vì dùng JavaScript/JSONP không cần thiết không?
-- [ ] Nếu nhúng JSON trong HTML, serializer và escaping có bảo vệ ranh giới script không?
-- [ ] Dữ liệu hiển thị có dùng textContent hoặc binding text an toàn không?
-- [ ] Các sink innerHTML, outerHTML, insertAdjacentHTML, eval và document.write đã được loại bỏ hoặc kiểm soát chưa?
-- [ ] URL, script loader và dynamic import có allowlist nguồn hợp lệ không?
-- [ ] Template engine có auto-escaping và các raw HTML escape hatch đã được review chưa?
-- [ ] CSP có nonce/hash theo response và tránh nguồn script quá rộng không?
-- [ ] Trusted Types có được cân nhắc cho ứng dụng có DOM sink phức tạp không?
-- [ ] Content-Type, CORS, cache và nosniff được cấu hình phù hợp không?
-- [ ] JSONP cũ có được thay thế hoặc giới hạn và có kế hoạch sunset không?
-- [ ] Bundle, source map, dependency và build artifact có được kiểm tra secret không?
-- [ ] Log và error response có tránh dữ liệu nhạy cảm không?
-- [ ] Có test reflected, stored, DOM XSS và regression cho các source-to-sink path không?
-- [ ] Owner và inventory được cập nhật khi endpoint, template, script hoặc CSP thay đổi không?
+- [ ] Static script files, bundles, inline scripts, JSON, and dynamic JavaScript endpoints are classified?
+- [ ] Sources and sinks are identified on both the server and browser?
+- [ ] Untrusted data is kept separated from JavaScript source?
+- [ ] Data APIs return JSON with an appropriate Content-Type rather than unnecessary JavaScript/JSONP?
+- [ ] If embedding JSON in HTML, do serializers and escaping protect script boundaries?
+- [ ] Displayed data uses textContent or safe text bindings?
+- [ ] innerHTML, outerHTML, insertAdjacentHTML, eval, and document.write sinks are eliminated or controlled?
+- [ ] URLs, script loaders, and dynamic imports have valid source allowlists?
+- [ ] Template engines enable auto-escaping and raw HTML escape hatches are reviewed?
+- [ ] CSP uses per-response nonces/hashes and avoids overly broad script sources?
+- [ ] Trusted Types are considered for applications with complex DOM sinks?
+- [ ] Content-Type, CORS, caching, and nosniff are properly configured?
+- [ ] Legacy JSONP is replaced or restricted with a sunset plan?
+- [ ] Bundles, source maps, dependencies, and build artifacts are scanned for secrets?
+- [ ] Logs and error responses avoid sensitive data?
+- [ ] Reflected, stored, DOM XSS, and regression tests exist for source-to-sink paths?
+- [ ] Owners and inventories are updated when endpoints, templates, scripts, or CSP change?
 
-JavaScript response là một phần nhạy cảm của output và browser attack surface vì trình duyệt có thể thực thi nội dung trong quyền của origin đang tải nó. Khi dữ liệu được giữ tách khỏi mã, output được encode đúng ngữ cảnh, DOM API an toàn được ưu tiên, nguồn script được giới hạn và các luồng source-to-sink được kiểm thử, tổ chức có thể giảm nguy cơ XSS và hạn chế tác động của lỗi render trong ứng dụng web.
+JavaScript responses are a sensitive part of the output and browser attack surface because the browser can execute content with the privileges of the origin loading it. When data is kept separate from code, output is contextually encoded, safe DOM APIs are preferred, script sources are restricted, and source-to-sink flows are tested, organizations can reduce XSS risks and limit the impact of rendering flaws in web applications.

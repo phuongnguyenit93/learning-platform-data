@@ -1,60 +1,60 @@
-# Phishing threat: mối đe dọa phishing đối với xác thực danh tính
+# Phishing threat: phishing threats to identity authentication
 
-> **Chương:** Chống phishing  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này mô hình hóa phishing như một cuộc tấn công vào con người, credential, authenticator, token và phiên; phân tích các biến thể phổ biến cùng cách phòng vệ ở lớp giao thức, ứng dụng, thiết bị và quy trình vận hành.
+> **Chapter:** Phishing defense  
+> **Scope:** The **SECURITY_AUTHENTICATION_FUNDAMENTALS** module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. This lesson models phishing as an attack targeting people, credentials, authenticators, tokens, and sessions; analyzes common variants alongside defenses at the protocol, application, device, and operational process layers.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích phishing và phân biệt credential phishing, session/token theft, MFA fatigue, OAuth consent phishing và business email compromise.
-2. Mô hình hóa chuỗi tấn công từ dụ người dùng đến đánh cắp credential, chiếm phiên và duy trì quyền truy cập.
-3. Nhận diện các giới hạn của password, OTP, SMS, push approval và các cơ chế MFA khác.
-4. Giải thích vì sao passkey/WebAuthn có khả năng chống phishing tốt nhờ ràng buộc origin/RP ID.
-5. Phân biệt phishing-resistant authentication với bảo vệ endpoint, recovery và authorization.
-6. Thiết kế kiểm soát cho email/domain, browser, session, OAuth consent, recovery và helpdesk.
-7. Phát hiện, báo cáo, containment và khôi phục sau phishing hoặc adversary-in-the-middle (AiTM).
-8. Xây dựng kiểm thử và diễn tập phishing tập trung vào hành vi hệ thống, không chỉ nhận thức người dùng.
+1. Explain phishing and distinguish between credential phishing, session/token theft, MFA fatigue, OAuth consent phishing, and business email compromise.
+2. Model the attack chain from luring users to stealing credentials, hijacking sessions, and maintaining access.
+3. Identify the limitations of passwords, OTP, SMS, push approvals, and other MFA mechanisms.
+4. Explain why passkeys/WebAuthn provide strong phishing resistance through origin/RP ID binding.
+5. Distinguish phishing-resistant authentication from endpoint protection, recovery, and authorization.
+6. Design controls for email/domain, browser, session, OAuth consent, recovery, and helpdesk.
+7. Detect, report, contain, and recover after phishing or adversary-in-the-middle (AiTM) attacks.
+8. Build phishing tests and exercises focused on system behavior, not just user awareness.
 
-## 2. Phishing là gì?
+## 2. What is Phishing?
 
-**Phishing** là hình thức lừa người dùng hoặc hệ thống tin cậy thực hiện một hành động có lợi cho attacker, thường bằng cách giả mạo danh tính, thương hiệu, thông điệp hoặc ngữ cảnh giao tiếp. Trong hệ thống xác thực, mục tiêu thường là khiến nạn nhân:
+**Phishing** is a form of deceiving users or trusted systems into performing an action that benefits an attacker, typically by impersonating an identity, brand, message, or communication context. In authentication systems, the goal is usually to get the victim to:
 
-- Nhập username/password vào trang giả.
-- Cung cấp OTP hoặc mã recovery.
-- Chấp thuận một push request không do họ khởi tạo.
-- Quét QR code dẫn tới luồng đăng nhập hoặc liên kết tài khoản giả.
-- Cấp quyền OAuth cho ứng dụng độc hại.
-- Cài phần mềm hoặc extension có thể đọc dữ liệu phiên.
-- Mở tệp hoặc liên kết khiến endpoint bị compromise.
-- Tiết lộ thông tin cho helpdesk hoặc nhân viên hỗ trợ giả.
+- Enter a username/password into a fake page.
+- Provide an OTP or recovery code.
+- Approve a push request they did not initiate.
+- Scan a QR code leading to a fake sign-in or account-linking flow.
+- Grant OAuth permissions to a malicious application.
+- Install software or extensions capable of reading session data.
+- Open a file or link that compromises the endpoint.
+- Disclose information to a fake helpdesk or support agent.
 
-Phishing không chỉ là email giả. Nó có thể diễn ra qua SMS, cuộc gọi, chat, mạng xã hội, QR code, quảng cáo tìm kiếm, tài liệu chia sẻ, lịch họp hoặc thông báo giả trong ứng dụng.
+Phishing is not limited to fake emails. It can occur via SMS, phone calls, chat, social media, QR codes, search ads, shared documents, calendar invites, or fake in-app notifications.
 
-Trong authentication security, phishing cần được xem là cuộc tấn công vào toàn bộ chuỗi tin cậy: user, browser, IdP, RP, authenticator, session, token, recovery và helpdesk.
+In authentication security, phishing must be viewed as an attack on the entire trust chain: user, browser, IdP, RP, authenticator, session, token, recovery, and helpdesk.
 
-## 3. Tài sản và mục tiêu attacker
+## 3. Assets and Attacker Objectives
 
-Attacker có thể nhắm tới nhiều loại tài sản:
+Attackers may target many types of assets:
 
-| Tài sản | Giá trị đối với attacker | Tác động nếu bị chiếm |
+| Asset | Value to attacker | Impact if compromised |
 |---|---|---|
-| Username/password | Đăng nhập hoặc thử credential reuse ở dịch vụ khác | Account takeover |
-| OTP/TOTP code | Vượt qua một số luồng MFA | Đăng nhập trái phép trong cửa sổ mã |
-| Push approval | Hoàn tất challenge nếu user chấp thuận | MFA bypass hoặc xác thực thay user |
-| Session cookie | Duy trì phiên đã đăng nhập | Session hijacking |
-| Access/refresh token | Gọi API hoặc xin token mới | Truy cập dữ liệu và hành động trái phép |
-| OAuth consent/grant | Cấp quyền cho client độc hại | Truy cập mailbox, files, profile hoặc API |
-| Recovery code/link | Đặt lại credential hoặc authenticator | Chiếm quyền lâu dài |
-| Passkey enrollment flow | Thêm authenticator của attacker | Duy trì quyền truy cập sau khi password đổi |
-| Helpdesk/admin workflow | Reset MFA, đổi email hoặc cấp lại quyền | Chiếm tài khoản đặc quyền |
-| Endpoint/browser | Đọc token, cookie hoặc dữ liệu người dùng | Vượt qua nhiều lớp bảo vệ phía server |
+| Username/password | Sign in or attempt credential reuse on other services | Account takeover |
+| OTP/TOTP code | Bypass certain MFA flows | Unauthorized sign-in within the code window |
+| Push approval | Complete challenge if user approves | MFA bypass or authenticating on behalf of the user |
+| Session cookie | Maintain a signed-in session | Session hijacking |
+| Access/refresh token | Call APIs or request new tokens | Unauthorized data access and actions |
+| OAuth consent/grant | Grant permissions to a malicious client | Access to mailbox, files, profile, or APIs |
+| Recovery code/link | Reset credentials or authenticators | Long-term account takeover |
+| Passkey enrollment flow | Add an attacker's authenticator | Persistence after password change |
+| Helpdesk/admin workflow | Reset MFA, change email, or re-grant access | Privileged account takeover |
+| Endpoint/browser | Read tokens, cookies, or user data | Bypass multiple server-side protections |
 
-Mục tiêu có thể là một tài khoản cá nhân, một tài khoản quản trị, một workload identity hoặc một người có quyền phê duyệt thanh toán. Tài khoản ít đặc quyền vẫn có thể là bước đệm để chiếm tài khoản cao hơn.
+The target may be a personal account, an administrative account, a workload identity, or someone authorized to approve payments. A low-privilege account can still serve as a stepping stone to compromise higher-privilege accounts.
 
-## 4. Chuỗi tấn công phishing
+## 4. The Phishing Attack Chain
 
-Một cuộc tấn công thường gồm nhiều bước. Chặn được một bước có thể ngăn attacker đi tiếp, nhưng cần hiểu toàn bộ chuỗi để không chỉ xử lý email ban đầu.
+An attack typically consists of multiple steps. Blocking one step can stop the attacker from progressing, but understanding the full chain is necessary so response does not stop at only handling the initial email.
 
 ~~~mermaid
 flowchart TD
@@ -68,49 +68,49 @@ flowchart TD
     H --> I["Detection, containment and recovery"]
 ~~~
 
-Ví dụ: An nhận email giả thông báo tài liệu cần ký. Trang giả yêu cầu password và OTP. Attacker dùng thông tin đó trong một luồng đăng nhập thật, lấy được phiên hoặc token. Sau khi vào được tài khoản, attacker có thể thêm phương thức recovery, cấp consent OAuth hoặc tạo phiên mới.
+Example: An receives a fake email claiming a document requires a signature. The fake page asks for a password and OTP. The attacker uses that information in a real sign-in flow and obtains a session or token. After gaining access to the account, the attacker can add a recovery method, grant OAuth consent, or create new sessions.
 
-Vì vậy, đổi password có thể chưa đủ. Cần xác định attacker đã lấy được session/token nào, đã thêm authenticator hay consent nào và có truy cập tài nguyên downstream hay không.
+Therefore, changing the password alone may not be enough. It is necessary to determine which sessions/tokens the attacker obtained, which authenticators or consents were added, and whether downstream resources were accessed.
 
-## 5. Credential harvesting
+## 5. Credential Harvesting
 
-Credential harvesting là việc dụ người dùng cung cấp credential cho một bên giả mạo. Các dấu hiệu thường gặp:
+Credential harvesting is tricking users into providing credentials to an impersonating party. Common indicators include:
 
-- Domain gần giống domain thật hoặc dùng ký tự nhìn giống nhau.
-- Trang đăng nhập giả dùng logo, màu sắc và nội dung giống nhà cung cấp.
-- Liên kết chuyển hướng qua nhiều domain.
-- Thông báo khẩn cấp, đe dọa khóa tài khoản hoặc yêu cầu xác minh bất thường.
-- Tệp đính kèm giả hóa đơn, tài liệu hoặc thông báo nội bộ.
-- Trang giả yêu cầu cả password lẫn OTP để relay ngay sang dịch vụ thật.
+- Domains that closely resemble the real domain or use lookalike characters.
+- Fake login pages copying the provider's logo, colors, and content.
+- Links redirecting across multiple domains.
+- Urgent notices, threats of account lockout, or unusual verification requests.
+- Fake attachments disguised as invoices, documents, or internal announcements.
+- Fake pages requesting both password and OTP to relay immediately to the real service.
 
-HTTPS và biểu tượng khóa chỉ chứng minh kết nối được mã hóa tới domain đang mở; chúng không chứng minh domain đó thuộc tổ chức đúng. Attacker cũng có thể lấy certificate TLS hợp lệ cho domain giả.
+HTTPS and the padlock icon only prove that the connection is encrypted to the currently open domain; they do not prove that the domain belongs to the right organization. Attackers can also obtain valid TLS certificates for fake domains.
 
-### Phòng vệ
+### Defenses
 
-- Dùng passkey/WebAuthn cho đăng nhập tương tác khi có thể.
-- Dùng password manager có domain matching để giảm nguy cơ điền password vào domain giả.
-- Không yêu cầu user gửi password/OTP qua email, chat hoặc cuộc gọi.
-- Dùng domain đăng nhập nhất quán và thông báo rõ kênh chính thức.
-- Bảo vệ email bằng SPF, DKIM, DMARC và giám sát domain lookalike.
-- Dùng URL allowlist và redirect URI chính xác trong các luồng authentication.
-- Đào tạo người dùng báo cáo message đáng ngờ mà không yêu cầu họ tự điều tra liên kết độc hại.
+- Use passkeys/WebAuthn for interactive sign-in where possible.
+- Use password managers with domain matching to reduce the risk of filling passwords on fake domains.
+- Do not require users to send passwords/OTPs via email, chat, or phone calls.
+- Use consistent login domains and clearly communicate official channels.
+- Protect email with SPF, DKIM, DMARC, and monitor lookalike domains.
+- Use URL allowlists and exact redirect URIs in authentication flows.
+- Train users to report suspicious messages without asking them to investigate malicious links themselves.
 
-Password manager có thể giúp nhận diện domain không khớp, nhưng không bảo vệ khỏi endpoint bị compromise, OAuth consent phishing hoặc người dùng tự copy/paste secret vào nơi không an toàn.
+Password managers can help detect domain mismatches, but they do not protect against compromised endpoints, OAuth consent phishing, or users manually copying and pasting secrets into unsafe locations.
 
-## 6. Adversary-in-the-middle (AiTM) và session theft
+## 6. Adversary-in-the-Middle (AiTM) and Session Theft
 
-Trong phishing kiểu AiTM, attacker đặt một proxy trung gian giữa browser của nạn nhân và dịch vụ thật. Nạn nhân có thể nhìn thấy một trang đăng nhập gần giống luồng thật, trong khi attacker chuyển tiếp các request/response tới dịch vụ thật.
+In AiTM phishing, the attacker places an intermediary proxy between the victim's browser and the real service. The victim may see a login page nearly identical to the real flow while the attacker forwards requests and responses to and from the real service.
 
-Nếu luồng xác thực dùng password và OTP có thể relay, attacker có thể thu thập kết quả xác thực và session cookie sau khi đăng nhập thành công. Session cookie bị đánh cắp có thể cho phép attacker truy cập mà không cần biết password hoặc thực hiện MFA lại ngay lập tức.
+If the authentication flow uses passwords and OTPs that can be relayed, the attacker can capture the authentication result and session cookies after a successful sign-in. A stolen session cookie can allow the attacker to access the account without knowing the password or immediately performing MFA again.
 
-Điểm cần hiểu:
+Key takeaways:
 
-- MFA dựa trên OTP có thể bị relay theo thời gian thực.
-- TLS bảo vệ từng kết nối nhưng không tự bảo đảm người dùng đang kết nối tới đúng dịch vụ.
-- Cookie Secure/HttpOnly/SameSite giảm một số kiểu đánh cắp hoặc gửi cookie sai ngữ cảnh, nhưng không ngăn mọi AiTM.
-- Token lifetime ngắn giảm cửa sổ sử dụng nhưng không loại bỏ token theft.
-- DPoP/mTLS có thể ràng buộc token với khóa/certificate của sender trong use case phù hợp.
-- WebAuthn ràng buộc proof với origin/RP ID, khiến trang giả trên domain khác không thể tạo assertion hợp lệ cho RP thật.
+- OTP-based MFA can be relayed in real time.
+- TLS protects each individual connection hop, but does not by itself guarantee the user is connecting to the legitimate service.
+- Secure/HttpOnly/SameSite cookies mitigate certain types of theft or cross-context cookie transmission, but do not prevent all AiTM attacks.
+- Short token lifetimes reduce the window of usability, but do not eliminate token theft.
+- DPoP/mTLS can bind tokens to the sender's key/certificate in suitable use cases.
+- WebAuthn binds the proof to the origin/RP ID, preventing a fake page on a different domain from generating a valid assertion for the real RP.
 
 ~~~mermaid
 sequenceDiagram
@@ -132,220 +132,220 @@ sequenceDiagram
     Proxy-->>Browser: Forward page while attacker may capture session material
 ~~~
 
-Sơ đồ mô tả rủi ro ở mức khái niệm, không phải hướng dẫn dựng proxy. Phòng vệ phải giảm khả năng relay credential và bảo vệ session/token sau khi xác thực.
+The diagram illustrates the risk at a conceptual level, not instructions for building a proxy. Defenses must reduce credential relayability and protect sessions/tokens after authentication.
 
-## 7. MFA không đồng nghĩa phishing-resistant
+## 7. MFA Does Not Equal Phishing-Resistant
 
-MFA làm tăng số loại bằng chứng cần có, nhưng không phải mọi phương thức MFA đều chống phishing:
+MFA increases the number of evidence types required, but not all MFA methods are phishing-resistant:
 
-| Phương thức | Có thể bị phishing/relay? | Nhận xét |
+| Method | Vulnerable to phishing/relay? | Remarks |
 |---|---|---|
-| Password | Có | Secret có thể bị nhập vào trang giả hoặc tái sử dụng |
-| SMS OTP | Có | Mã có thể bị relay; còn rủi ro SIM swap và interception |
-| Email OTP | Có | Phụ thuộc bảo mật mailbox; mã có thể bị relay |
-| TOTP | Có | Mã dùng trong thời gian ngắn nhưng có thể bị lấy và relay ngay |
-| Push approval | Có | User có thể bị lừa chấp thuận; push fatigue làm tăng nguy cơ |
-| Push number matching | Giảm một số kiểu nhầm lẫn | Vẫn có thể bị lừa nếu user chủ động nhập mã vào prompt giả |
-| FIDO2/WebAuthn passkey | Có khả năng chống phishing mạnh | Proof ràng buộc với RP ID/origin; vẫn phụ thuộc endpoint và recovery |
-| Client certificate/mTLS | Chống một số kiểu credential relay | Phù hợp môi trường quản lý; cần bảo vệ private key và PKI |
+| Password | Yes | Secret can be entered on a fake page or reused |
+| SMS OTP | Yes | Codes can be relayed; also subject to SIM swap and interception risks |
+| Email OTP | Yes | Depends on mailbox security; codes can be relayed |
+| TOTP | Yes | Short-lived codes can be captured and relayed immediately |
+| Push approval | Yes | Users can be tricked into approving; push fatigue increases risk |
+| Push number matching | Reduces certain confusion | Can still be tricked if user actively enters the code into a fake prompt |
+| FIDO2/WebAuthn passkey | Strong phishing resistance | Proof bound to RP ID/origin; still depends on endpoint and recovery |
+| Client certificate/mTLS | Resists certain credential relay types | Suited for managed environments; requires protecting private keys and PKI |
 
-Không tuyên bố “đã bật MFA” là đã giải quyết phishing. Cần xem phương thức, khả năng relay, độ độc lập, cách recovery và việc session/token được bảo vệ ra sao.
+Do not claim "MFA is enabled" means phishing is solved. Consider the method, relayability, independence, recovery paths, and how sessions/tokens are protected.
 
-## 8. Passkey và WebAuthn chống phishing như thế nào?
+## 8. How Do Passkeys and WebAuthn Resist Phishing?
 
-Passkey/WebAuthn dùng public-key cryptography. Trong registration, authenticator tạo key pair và RP lưu public key. Trong authentication, RP tạo challenge; authenticator ký dữ liệu liên quan bằng private key.
+Passkeys/WebAuthn use public-key cryptography. During registration, the authenticator generates a key pair and the RP stores the public key. During authentication, the RP generates a challenge; the authenticator signs relevant data with the private key.
 
-Một assertion hợp lệ được ràng buộc với:
+A valid assertion is bound to:
 
-- Challenge do RP tạo.
-- RP ID hash.
-- Origin của browser.
-- Credential ID/public key đã đăng ký.
-- Client data và authenticator data.
+- The RP-generated challenge.
+- The RP ID hash.
+- The browser origin.
+- The registered credential ID/public key.
+- Client data and authenticator data.
 
-Một trang giả trên domain khác không thể yêu cầu authenticator tạo assertion hợp lệ cho RP thật vì origin/RP ID không khớp.
+A fake page on a different domain cannot ask the authenticator to produce a valid assertion for the real RP because the origin/RP ID does not match.
 
-### Lợi ích
+### Benefits
 
-- User không phải nhập password hoặc OTP vào trang web.
-- Private key không được gửi tới RP.
-- Proof gắn với origin/RP ID giúp ngăn credential harvesting và AiTM relay giữa các domain.
-- Có thể yêu cầu user verification bằng PIN hoặc sinh trắc học cục bộ.
+- Users do not enter passwords or OTPs into web pages.
+- Private keys are never sent to the RP.
+- Proofs bound to origin/RP ID help prevent credential harvesting and cross-domain AiTM relay.
+- Can require user verification via local PIN or biometrics.
 
-### Giới hạn
+### Limitations
 
-- Malware hoặc remote control trên endpoint có thể thao túng phiên sau khi user đã xác thực.
-- Recovery yếu có thể cho attacker thêm passkey của họ.
-- Helpdesk có thể bị lạm dụng để reset authenticator.
-- User có thể bị lừa đăng nhập vào đúng domain của attacker trong một dịch vụ khác hoặc cấp OAuth consent.
-- Attacker có thể chiếm session/token bằng malware hoặc extension độc hại sau authentication.
-- Passkey sync và account ecosystem có trust model riêng; cần bảo vệ account đồng bộ.
+- Malware or remote control on the endpoint can manipulate the session after the user authenticates.
+- Weak recovery can allow an attacker to add their own passkey.
+- The helpdesk can be abused to reset authenticators.
+- Users can be tricked into signing into the attacker's own domain on another service or granting OAuth consent.
+- Attackers can steal sessions/tokens via malware or malicious extensions after authentication.
+- Passkey syncing and account ecosystems have their own trust models; sync accounts must be protected.
 
-Passkey làm phishing credential khó hơn rất nhiều, nhưng không thay thế endpoint security, session protection, recovery policy và authorization.
+Passkeys make credential phishing much harder, but they do not replace endpoint security, session protection, recovery policy, and authorization.
 
-## 9. MFA fatigue và push bombing
+## 9. MFA Fatigue and Push Bombing
 
-MFA fatigue xảy ra khi attacker gửi nhiều yêu cầu push để người dùng mệt mỏi, nhầm lẫn hoặc chấp thuận một prompt không do họ khởi tạo.
+MFA fatigue occurs when an attacker sends repeated push requests so the user becomes tired, confused, or approves a prompt they did not initiate.
 
-Rủi ro tăng khi:
+Risk increases when:
 
-- Prompt không hiển thị ứng dụng, vị trí hoặc ngữ cảnh đăng nhập.
-- Người dùng được khuyến khích bấm Approve theo phản xạ.
-- Không có rate limit hoặc cooldown.
-- Một push approval có thể hoàn tất mọi loại action.
-- Người dùng không có nút từ chối/báo cáo dễ thấy.
+- The prompt does not display the application, location, or sign-in context.
+- Users are conditioned to tap Approve reflexively.
+- There is no rate limit or cooldown.
+- A single push approval can complete any type of action.
+- Users lack a prominent deny/report button.
 
-Kiểm soát:
+Controls:
 
-- Number matching và hiển thị context rõ ràng.
-- Rate limit theo account/session và phát hiện nhiều challenge bất thường.
-- Cooldown hoặc tạm ngừng push sau nhiều lần từ chối.
-- Push chỉ phê duyệt đúng request đã tạo, có transaction/session binding.
-- Không dùng push đơn giản làm fallback cho action yêu cầu phishing-resistant MFA.
-- Hướng dẫn user từ chối prompt không do họ khởi tạo và báo cáo ngay.
+- Number matching and clear context display.
+- Per-account/session rate limiting and detection of abnormal challenge bursts.
+- Cooldown or temporary push suspension after multiple denials.
+- Push only approves the exact request created, with transaction/session binding.
+- Do not use simple push as a fallback for actions requiring phishing-resistant MFA.
+- Instruct users to deny prompts they did not initiate and report immediately.
 
-Number matching giúp giảm approve nhầm, nhưng không biến push thành phishing-resistant. Nếu attacker điều khiển luồng giả và hướng dẫn user nhập số, user vẫn có thể bị lừa.
+Number matching reduces accidental approvals, but does not make push phishing-resistant. If an attacker controls a fake flow and instructs the user to enter a number, the user can still be deceived.
 
-## 10. OAuth consent phishing
+## 10. OAuth Consent Phishing
 
-OAuth consent phishing không nhất thiết đánh cắp password. Attacker dụ user cấp quyền cho một ứng dụng OAuth độc hại. Sau khi user consent, ứng dụng có thể nhận access/refresh token hoặc quyền truy cập theo scope đã được chấp thuận.
+OAuth consent phishing does not necessarily steal passwords. The attacker tricks the user into granting permissions to a malicious OAuth application. Once the user consents, the app can receive access/refresh tokens or access according to the approved scopes.
 
-Ví dụ quyền có thể bao gồm:
+Example permissions may include:
 
-- Đọc email hoặc tệp.
-- Đọc profile và danh bạ.
-- Gửi email hoặc thay đổi dữ liệu.
-- Duy trì quyền truy cập thông qua refresh token nếu policy cho phép.
+- Reading emails or files.
+- Reading profiles and contacts.
+- Sending emails or modifying data.
+- Maintaining access through refresh tokens if policy permits.
 
-Kiểm soát:
+Controls:
 
-- Giới hạn user consent cho ứng dụng chưa được xác minh hoặc scope nhạy cảm.
-- Dùng admin consent workflow và app allowlist.
-- Hiển thị publisher, client identity và scope dễ hiểu.
-- Giám sát app registration, consent grant và refresh token bất thường.
-- Có khả năng revoke consent/grant và thu hồi token liên quan.
-- Kiểm tra redirect URI, issuer, audience và client configuration.
-- Đào tạo user không cấp quyền chỉ vì một trang yêu cầu “Continue” hoặc “Accept”.
+- Restrict user consent for unverified applications or sensitive scopes.
+- Use admin consent workflows and app allowlists.
+- Clearly display publisher, client identity, and understandable scopes.
+- Monitor app registrations, consent grants, and unusual refresh token usage.
+- Provide the ability to revoke consents/grants and related tokens.
+- Validate redirect URIs, issuer, audience, and client configuration.
+- Train users not to grant permissions just because a page asks them to click "Continue" or "Accept".
 
-OAuth là cơ chế ủy quyền; consent hợp lệ không có nghĩa ứng dụng được cấp quyền là đáng tin. Cần quản lý client và scope như một bề mặt tấn công riêng.
+OAuth is an authorization mechanism; valid consent does not mean the authorized application is trustworthy. Manage clients and scopes as a distinct attack surface.
 
-## 11. QR phishing (quishing), SMS và voice phishing
+## 11. QR Phishing (Quishing), SMS, and Voice Phishing
 
-### QR phishing
+### QR Phishing
 
-QR code có thể che giấu domain đích vì người dùng không nhìn thấy URL trước khi quét. QR có thể xuất hiện trong email, poster, tài liệu, hóa đơn hoặc nơi công cộng.
+QR codes can hide the destination domain because users do not see the URL before scanning. QR codes can appear in emails, posters, documents, invoices, or public places.
 
-Phòng vệ:
+Defenses:
 
-- Dùng camera/browser hiển thị domain trước khi mở.
-- Không đăng nhập hoặc nhập OTP sau khi quét QR từ nguồn không xác minh.
-- Dùng passkey và kiểm tra domain/RP context.
-- Với QR đăng nhập thiết bị, hiển thị rõ thiết bị/phiên đang được liên kết và yêu cầu xác nhận trên thiết bị đã đăng nhập.
-- Có thể thu hồi liên kết thiết bị nếu user báo không phải yêu cầu của họ.
+- Use cameras/browsers that display the domain before opening.
+- Do not sign in or enter OTPs after scanning QR codes from unverified sources.
+- Use passkeys and verify domain/RP context.
+- For device sign-in QR codes, clearly display the device/session being linked and require confirmation on an already signed-in device.
+- Allow revoking device links if the user reports it was not their request.
 
-### SMS phishing (smishing)
+### SMS Phishing (Smishing)
 
-Tin nhắn giả giao hàng, ngân hàng, cơ quan nhà nước hoặc thông báo tài khoản có thể dẫn tới trang credential harvesting hoặc cài ứng dụng giả. Không dùng số điện thoại hiển thị làm bằng chứng sender vì có thể bị giả mạo.
+Fake messages about deliveries, banks, government agencies, or account alerts can lead to credential harvesting pages or fake app installations. Do not rely on the displayed phone number as proof of sender since it can be spoofed.
 
-### Voice phishing (vishing)
+### Voice Phishing (Vishing)
 
-Attacker gọi điện giả nhân viên IT, ngân hàng, helpdesk hoặc quản lý để yêu cầu đọc OTP, cài công cụ hỗ trợ từ xa, đổi MFA hoặc cấp quyền. Caller ID và thông tin nội bộ không đủ xác minh người gọi.
+Attackers call posing as IT staff, banks, helpdesk, or managers to ask users to read out OTPs, install remote support tools, change MFA, or grant access. Caller ID and internal details are not sufficient to verify the caller.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Không đọc OTP, recovery code hoặc password cho người gọi.
-- Kết thúc cuộc gọi và gọi lại qua số chính thức đã biết.
-- Helpdesk không yêu cầu user chia sẻ secret.
-- Thay đổi MFA/admin phải đi qua workflow có xác thực và audit.
+- Never read OTPs, recovery codes, or passwords to a caller.
+- Hang up and call back using a known official number.
+- Helpdesk never asks users to share secrets.
+- MFA/admin changes must go through an authenticated and audited workflow.
 
-## 12. Business email compromise và giả mạo nội bộ
+## 12. Business Email Compromise and Internal Impersonation
 
-Business Email Compromise (BEC) thường lợi dụng mailbox bị chiếm hoặc giả mạo danh tính quản lý/đối tác để yêu cầu:
+Business Email Compromise (BEC) often leverages compromised mailboxes or impersonation of executives/partners to request:
 
-- Chuyển tiền hoặc đổi thông tin tài khoản nhận.
-- Gửi tài liệu, dữ liệu khách hàng hoặc credential.
-- Cấp quyền ứng dụng hoặc phê duyệt OAuth consent.
-- Thay đổi email/phone recovery.
-- Reset MFA hoặc cấp certificate/API key.
+- Wire transfers or changes to recipient bank account details.
+- Sending documents, customer data, or credentials.
+- Granting app permissions or approving OAuth consent.
+- Changing recovery email/phone numbers.
+- Resetting MFA or issuing certificates/API keys.
 
-Phòng vệ:
+Defenses:
 
-- Quy trình xác minh out-of-band cho thay đổi thanh toán hoặc recovery contact.
-- Dual approval cho giao dịch và thao tác đặc quyền.
-- Tách người yêu cầu, người phê duyệt và người thực hiện.
-- SPF, DKIM, DMARC và kiểm soát domain lookalike.
-- Cảnh báo thay đổi mailbox rule, forwarding và OAuth app grant.
-- Audit hành động nhạy cảm và thông báo qua kênh độc lập.
+- Out-of-band verification procedures for payment or recovery contact changes.
+- Dual approval for high-value transactions and privileged operations.
+- Separation of requester, approver, and executor.
+- SPF, DKIM, DMARC, and lookalike domain controls.
+- Alerts on mailbox rule changes, forwarding, and OAuth app grants.
+- Audit sensitive actions and notify via an independent channel.
 
-Không xác nhận yêu cầu nhạy cảm chỉ dựa vào email, display name hoặc chuỗi hội thoại có vẻ quen thuộc.
+Do not confirm sensitive requests solely based on an email, display name, or seemingly familiar conversation thread.
 
-## 13. Phishing nhắm vào recovery và enrollment
+## 13. Phishing Targeting Recovery and Enrollment
 
-Attacker thường nhắm vào các luồng có thể thay đổi gốc tin cậy:
+Attackers frequently target flows that can alter the root of trust:
 
 - Password reset.
-- Thay email hoặc số điện thoại recovery.
-- Xóa TOTP hoặc passkey.
-- Thêm authenticator mới.
-- Cấp lại recovery code.
-- Helpdesk reset MFA.
-- Enroll thiết bị hoặc certificate mới.
+- Changing recovery email or phone number.
+- Deleting TOTP or passkeys.
+- Adding a new authenticator.
+- Reissuing recovery codes.
+- Helpdesk MFA resets.
+- Enrolling a new device or certificate.
 
-Các kiểm soát:
+Controls:
 
-1. Yêu cầu step-up bằng phương thức hiện có khi có thể.
-2. Recovery có assurance riêng, không chỉ dựa trên email/SMS.
-3. Grant gắn purpose, account, session và thời hạn.
-4. Thay đổi recovery channel cần thông báo kênh cũ.
-5. Cooling-off cho hành động rủi ro cao.
-6. Thêm/xóa authenticator phải có notification và audit.
-7. Revoke session/token cũ khi nghi compromise.
-8. Không cho một recovery token dùng để reset MFA nếu chỉ được cấp cho password reset.
+1. Require step-up authentication with an existing method where possible.
+2. Recovery must have its own assurance, not relying solely on email/SMS.
+3. Grants must be bound to purpose, account, session, and expiration.
+4. Changing a recovery channel must notify the old channel.
+5. Cooling-off periods for high-risk actions.
+6. Adding/removing authenticators must trigger notifications and auditing.
+7. Revoke old sessions/tokens when compromise is suspected.
+8. Do not allow a recovery token issued only for password reset to be used for MFA reset.
 
-Phishing-resistant login không bảo vệ được tài khoản nếu attacker có thể thuyết phục helpdesk xóa passkey rồi đăng ký passkey mới cho họ.
+Phishing-resistant login cannot protect an account if an attacker can convince helpdesk to delete a passkey and enroll a new passkey for themselves.
 
-## 14. Email và domain protection
+## 14. Email and Domain Protection
 
-Email là kênh phân phối nhiều phishing lure và recovery link. Các biện pháp domain/email giúp giảm spoofing và phát hiện giả mạo:
+Email is the delivery channel for many phishing lures and recovery links. Domain/email controls help reduce spoofing and detect impersonation:
 
-- **SPF:** xác định máy chủ được phép gửi email cho domain theo policy DNS.
-- **DKIM:** ký email để người nhận kiểm tra chữ ký và tính toàn vẹn của một số header/body.
-- **DMARC:** yêu cầu alignment giữa domain hiển thị ở From với SPF hoặc DKIM và công bố policy xử lý.
-- **MTA-STS/DANE TLS reporting:** có thể hỗ trợ bảo vệ hoặc giám sát một số khía cạnh truyền tải email theo môi trường.
-- **Domain monitoring:** phát hiện domain lookalike, typo-squatting và certificate mới đáng ngờ.
-- **Brand protection:** phối hợp registrar, hosting provider và abuse contact để xử lý domain giả.
+- **SPF:** specifies servers authorized to send email for a domain via DNS policy.
+- **DKIM:** cryptographically signs emails so recipients can verify signature and integrity of certain headers/body.
+- **DMARC:** requires alignment between the visible From domain and SPF or DKIM, and publishes a handling policy.
+- **MTA-STS/DANE TLS reporting:** can assist in protecting or monitoring certain email transport aspects depending on the environment.
+- **Domain monitoring:** detects lookalike domains, typosquatting, and suspicious newly issued certificates.
+- **Brand protection:** coordinates with registrars, hosting providers, and abuse contacts to take down fake domains.
 
-SPF/DKIM/DMARC không ngăn được mọi phishing. Email hợp lệ từ mailbox đã bị chiếm vẫn có thể lừa người nhận; domain gần giống cũng có thể có SPF/DKIM riêng. Cần kết hợp xác thực người gửi, anti-malware, URL analysis, user reporting và quy trình phê duyệt out-of-band.
+SPF/DKIM/DMARC do not prevent all phishing. Valid emails from a compromised mailbox can still deceive recipients; lookalike domains can also have their own SPF/DKIM. Combine sender authentication, anti-malware, URL analysis, user reporting, and out-of-band approval processes.
 
-## 15. Browser, session và token protection
+## 15. Browser, Session, and Token Protection
 
-Phishing có thể lấy được session sau khi user đăng nhập. Vì vậy, bảo vệ browser/session là lớp quan trọng:
+Phishing can capture a session after the user signs in. Therefore, browser/session protection is a critical layer:
 
-- Cookie session dùng Secure, HttpOnly và SameSite phù hợp.
-- Không lưu session token dài hạn trong localStorage nếu có kiến trúc BFF/server-side session phù hợp hơn.
-- Dùng Content Security Policy để giảm một số nguy cơ XSS.
-- Giới hạn extension và quyền browser trên thiết bị quản lý.
-- Dùng session rotation sau login/step-up và revoke phía server khi logout/incident.
-- Giới hạn token lifetime và scope/audience.
-- Dùng refresh token rotation/reuse detection khi phù hợp.
-- Cân nhắc DPoP/mTLS sender-constraining cho client/API có khả năng giữ khóa.
-- Không log Authorization header, cookie hoặc token.
-- Có khả năng revoke session/token sau phishing.
+- Session cookies should use Secure, HttpOnly, and appropriate SameSite attributes.
+- Do not store long-lived session tokens in localStorage if a BFF/server-side session architecture is more suitable.
+- Use Content Security Policy to mitigate certain XSS risks.
+- Restrict extensions and browser permissions on managed devices.
+- Perform session rotation after login/step-up and server-side revocation on logout/incident.
+- Limit token lifetimes and scope/audience.
+- Use refresh token rotation/reuse detection where appropriate.
+- Consider DPoP/mTLS sender-constraining for clients/APIs capable of holding keys.
+- Never log Authorization headers, cookies, or tokens.
+- Maintain the capability to revoke sessions/tokens after phishing.
 
-HttpOnly giảm khả năng JavaScript đọc cookie, nhưng không ngăn mọi hành động XSS thay mặt user. CSP là defense-in-depth; không thay output encoding, input handling và kiểm thử XSS.
+HttpOnly reduces the ability of JavaScript to read cookies, but does not prevent all XSS actions performed on behalf of the user. CSP is defense-in-depth; it does not replace output encoding, input handling, and XSS testing.
 
-## 16. OAuth/OIDC và chống login phishing
+## 16. OAuth/OIDC and Defending Against Login Phishing
 
-Trong OIDC Authorization Code Flow:
+In the OIDC Authorization Code Flow:
 
-- Dùng Authorization Code Flow với PKCE.
-- Tạo state ngẫu nhiên, lưu server-side và ràng buộc với browser transaction.
-- Dùng nonce và so khớp trong ID token.
-- So khớp issuer chính xác; xác minh chữ ký, audience, expiry và authorized party khi cần.
-- Đăng ký redirect URI chính xác, không wildcard tùy tiện.
-- Không tự động tin IdP hoặc issuer do callback input quyết định.
-- Bảo vệ client secret ở backend; public client không nhúng secret vào app.
-- Dùng consent policy và client allowlist cho scope nhạy cảm.
+- Use Authorization Code Flow with PKCE.
+- Generate random `state`, store it server-side, and bind it to the browser transaction.
+- Use `nonce` and match it in the ID token.
+- Match the exact issuer; verify signature, audience, expiry, and authorized party as needed.
+- Register exact redirect URIs without arbitrary wildcards.
+- Do not automatically trust an IdP or issuer supplied by callback input.
+- Protect client secrets on the backend; public clients must not embed secrets in the app.
+- Use consent policies and client allowlists for sensitive scopes.
 
 ~~~text
 OIDC transaction state:
@@ -359,50 +359,50 @@ OIDC transaction state:
   expires_at = short deadline
 ~~~
 
-Những tham số này bảo vệ các phần khác nhau của luồng. PKCE không thay state/nonce; state không thay issuer/audience validation; HTTPS không thay domain verification.
+These parameters protect different parts of the flow. PKCE does not replace state/nonce; state does not replace issuer/audience validation; HTTPS does not replace domain verification.
 
-## 17. Detection: nhận biết dấu hiệu compromise
+## 17. Detection: Recognizing Signs of Compromise
 
-Không chỉ tìm email đáng ngờ. Sau phishing, attacker có thể để lại dấu vết ở IdP, RP, mailbox, OAuth grants và endpoint.
+Do not look only for suspicious emails. After phishing, attackers may leave traces in the IdP, RP, mailbox, OAuth grants, and endpoints.
 
-### Tín hiệu đáng giám sát
+### Signals Worth Monitoring
 
-- Đăng nhập thành công ngay sau nhiều lần thất bại hoặc từ nguồn bất thường.
-- Đăng nhập mới sau khi user báo đã nhập OTP vào trang giả.
-- Thêm passkey/security key/TOTP hoặc thay recovery contact bất thường.
-- MFA reset/helpdesk override không theo quy trình.
-- Tạo OAuth app, consent grant hoặc scope nhạy cảm mới.
-- Refresh token reuse hoặc token exchange bất thường.
-- Session mới đồng thời ở vị trí/thiết bị không phù hợp.
-- Mailbox forwarding rule, inbox rule hoặc delegated access mới.
-- API call/download lớn sau đăng nhập bất thường.
-- Tạo client secret, API key hoặc certificate ngoài change window.
-- Tắt logging, thay đổi MFA policy hoặc thêm admin role.
+- Successful sign-in immediately following multiple failures or from an unusual source.
+- New sign-in after a user reports entering an OTP on a fake page.
+- Unusual addition of a passkey/security key/TOTP or change to recovery contacts.
+- MFA reset/helpdesk override outside normal procedure.
+- Creation of a new OAuth app, consent grant, or sensitive scope.
+- Refresh token reuse or unusual token exchange.
+- Concurrent new sessions in incompatible locations/devices.
+- New mailbox forwarding rules, inbox rules, or delegated access.
+- Large API calls/downloads following an unusual sign-in.
+- Creation of client secrets, API keys, or certificates outside a change window.
+- Disabling logging, modifying MFA policy, or adding admin roles.
 
-### Correlate sự kiện
+### Event Correlation
 
-Kết hợp thời gian, account, session ID dạng correlation, client ID, IP/ASN, device context, authentication method, token family ID và change event. Không ghi raw token/cookie để correlation; dùng ID nội bộ hoặc fingerprint an toàn theo policy.
+Combine timestamp, account, correlation-safe session ID, client ID, IP/ASN, device context, authentication method, token family ID, and change events. Never log raw tokens/cookies for correlation; use internal IDs or policy-compliant safe fingerprints.
 
-Một tín hiệu đơn lẻ như IP mới không chứng minh compromise. Cần xem chuỗi sự kiện và tác động.
+A single signal such as a new IP does not prove compromise. Examine the sequence of events and their impact.
 
-## 18. Incident response sau phishing
+## 18. Incident Response After Phishing
 
-Khi user báo đã nhập password/OTP hoặc chấp thuận prompt lạ, phản ứng cần nhanh và theo phạm vi:
+When a user reports entering a password/OTP or approving an unfamiliar prompt, response must be fast and scoped:
 
-1. **Triage:** xác định user, thời điểm, domain/message, dữ liệu đã nhập và hành động đã chấp thuận.
-2. **Contain session:** revoke session hiện tại và các phiên đáng ngờ; yêu cầu đăng nhập lại bằng phương thức đáng tin.
-3. **Credential:** đổi password nếu đã lộ; revoke/re-enroll authenticator nếu bị ảnh hưởng.
-4. **Token:** revoke refresh token/token family, OAuth grants và access token theo cơ chế hệ thống.
-5. **Recovery/enrollment:** kiểm tra authenticator, email/phone recovery và passkey mới được thêm.
-6. **OAuth:** thu hồi consent/app grant đáng ngờ và kiểm tra token đã cấp.
-7. **Mailbox:** kiểm tra forwarding/inbox rules, delegates và suspicious sent items.
-8. **Endpoint:** cô lập/kiểm tra thiết bị nếu có dấu hiệu malware, remote access hoặc extension độc hại.
-9. **Downstream:** rà soát API, cloud, file access, data export và quyền đã sử dụng.
-10. **Notify:** thông báo qua kênh đã xác minh và hướng dẫn user báo cáo hoạt động lạ.
-11. **Preserve evidence:** giữ audit/log cần thiết, tránh lưu secret hoặc phát tán liên kết độc hại.
-12. **Recover and monitor:** khôi phục quyền, xác minh lại authenticator và tăng giám sát sau sự cố.
+1. **Triage:** identify user, timestamp, domain/message, data entered, and actions approved.
+2. **Contain session:** revoke active sessions and suspicious sessions; require re-authentication via a trusted method.
+3. **Credential:** change passwords if exposed; revoke/re-enroll authenticators if affected.
+4. **Token:** revoke refresh tokens/token families, OAuth grants, and access tokens according to system mechanisms.
+5. **Recovery/enrollment:** inspect authenticators, recovery email/phone, and newly added passkeys.
+6. **OAuth:** revoke suspicious consents/app grants and audit issued tokens.
+7. **Mailbox:** check forwarding/inbox rules, delegates, and suspicious sent items.
+8. **Endpoint:** isolate/inspect the device if there are signs of malware, remote access, or malicious extensions.
+9. **Downstream:** review APIs, cloud, file access, data exports, and permissions used.
+10. **Notify:** notify through verified channels and guide the user to report unusual activity.
+11. **Preserve evidence:** retain necessary audit/logs without storing secrets or distributing malicious links.
+12. **Recover and monitor:** restore access, re-verify authenticators, and increase post-incident monitoring.
 
-Đổi password một mình không đủ nếu attacker đã có session cookie, refresh token, OAuth grant hoặc authenticator riêng. Cần thu hồi mọi cơ chế duy trì quyền truy cập đã bị ảnh hưởng.
+Changing the password alone is insufficient if the attacker already holds session cookies, refresh tokens, OAuth grants, or their own authenticator. All affected persistence mechanisms must be revoked.
 
 ~~~mermaid
 flowchart TD
@@ -416,9 +416,9 @@ flowchart TD
     H --> I["Lessons learned and control improvements"]
 ~~~
 
-## 19. Java/Spring: bảo vệ session và security headers
+## 19. Java/Spring: Protecting Sessions and Security Headers
 
-Ví dụ cấu hình Spring Security minh họa một số lớp bảo vệ web:
+An example Spring Security configuration illustrating some web defense layers:
 
 ~~~java
 @Bean
@@ -443,163 +443,163 @@ SecurityFilterChain webSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Đây là ví dụ nền tảng, không phải cấu hình đầy đủ cho mọi ứng dụng. CSP cần được kiểm thử theo tài nguyên thực tế, tránh thêm unsafe-inline/unsafe-eval nếu không cần. Session cookie Secure/HttpOnly/SameSite nên được cấu hình ở servlet container hoặc Spring Session theo môi trường HTTPS.
+This is a baseline example, not a complete configuration for every application. CSP must be tested against actual resources, avoiding `unsafe-inline`/`unsafe-eval` unless necessary. Session cookie attributes Secure/HttpOnly/SameSite should be configured in the servlet container or Spring Session for HTTPS environments.
 
-### OIDC login transaction
+### OIDC Login Transaction
 
-Khi dùng Spring Security OAuth2 Login, ưu tiên cơ chế state, nonce, PKCE và token validation của framework/provider đã được cấu hình đúng. Không tự parse JWT bằng cách chỉ decode payload rồi tin claim.
+When using Spring Security OAuth2 Login, rely on properly configured framework/provider mechanisms for `state`, `nonce`, PKCE, and token validation. Do not manually parse JWTs by simply decoding the payload and trusting claims.
 
-Các điểm cần kiểm tra trong cấu hình:
+Configuration checks:
 
-- Issuer URI trỏ tới IdP được phê duyệt.
-- Client ID và redirect URI đúng.
-- Client secret lấy từ secret manager nếu là confidential client.
-- PKCE được bật theo profile/client type phù hợp.
-- Session và authorization request repository được bảo vệ.
-- Redirect sau login chỉ tới destination nội bộ được allowlist.
-- Logout và token revocation có flow riêng.
+- Issuer URI points to an approved IdP.
+- Client ID and redirect URI are exact.
+- Client secret is retrieved from a secret manager for confidential clients.
+- PKCE is enabled per appropriate profile/client type.
+- Session and authorization request repository are protected.
+- Post-login redirects go only to allowlisted internal destinations.
+- Logout and token revocation have dedicated flows.
 
-### Không log credential
+### Never Log Credentials
 
-Application logging, HTTP tracing, exception reporting và reverse proxy cần redact:
+Application logging, HTTP tracing, exception reporting, and reverse proxies must redact:
 
-- Password và OTP.
-- Authorization header.
-- Cookie/Set-Cookie.
-- ID/access/refresh token.
-- OAuth authorization code, state và PKCE verifier.
-- Recovery link/code.
+- Passwords and OTPs.
+- Authorization headers.
+- Cookies/Set-Cookie headers.
+- ID/access/refresh tokens.
+- OAuth authorization codes, state, and PKCE verifiers.
+- Recovery links/codes.
 
-Correlation ID và event metadata đủ để điều tra trong đa số trường hợp; không dùng raw credential làm log context.
+Correlation IDs and event metadata suffice for investigation in most cases; never use raw credentials as log context.
 
-## 20. Quy trình báo cáo phishing cho người dùng
+## 20. User Phishing Reporting Process
 
-Một quy trình báo cáo dễ dùng giúp giảm thời gian attacker có quyền:
+An easy-to-use reporting process reduces the window during which an attacker holds access:
 
-1. Có nút/report address hoặc chức năng báo cáo trong email client.
-2. Cho phép user báo cáo ngay cả khi đã bấm link hoặc nhập credential.
-3. Hướng dẫn rõ không forward email chứa token hoặc thông tin nhạy cảm qua kênh công khai.
-4. Có kênh liên hệ chính thức để xác minh yêu cầu từ IT/helpdesk.
-5. Sau khi báo cáo, phản hồi rằng yêu cầu đã được tiếp nhận và nêu bước tiếp theo.
-6. Không trách móc người báo cáo; khuyến khích báo cáo sớm.
-7. Tự động chuyển sự kiện tới SOC/identity team theo severity.
+1. Provide a report button/address or reporting feature in the email client.
+2. Allow users to report even if they already clicked a link or entered credentials.
+3. Clearly instruct users not to forward emails containing tokens or sensitive data over public channels.
+4. Maintain an official contact channel to verify IT/helpdesk requests.
+5. After reporting, confirm receipt and outline next steps.
+6. Do not blame the reporter; encourage early reporting.
+7. Automatically route events to SOC/identity teams by severity.
 
-Nếu user đã nhập OTP hoặc password, không chỉ yêu cầu họ “đổi password khi rảnh”. Kích hoạt containment ngay theo incident policy.
+If a user has entered an OTP or password, do not just tell them to "change their password when convenient". Trigger containment immediately per incident policy.
 
-## 21. Security awareness và diễn tập
+## 21. Security Awareness and Exercises
 
-Đào tạo người dùng có ích nhưng không thể là lớp phòng vệ duy nhất. Nội dung nên tập trung vào hành động:
+User training helps, but cannot be the sole defense layer. Content should focus on actionable behaviors:
 
-- Kiểm tra domain trước khi nhập credential.
-- Không chia sẻ password, OTP, recovery code hoặc push approval.
-- Không chấp thuận prompt không do mình khởi tạo.
-- Xác minh out-of-band yêu cầu chuyển tiền, đổi recovery hoặc reset MFA.
-- Dùng password manager/passkey và thiết bị cập nhật.
-- Báo cáo nhanh khi đã bấm link hoặc nhập thông tin.
+- Check the domain before entering credentials.
+- Never share passwords, OTPs, recovery codes, or push approvals.
+- Never approve prompts you did not initiate.
+- Verify money transfers, recovery changes, or MFA resets out-of-band.
+- Use password managers/passkeys and keep devices updated.
+- Report quickly after clicking a link or entering information.
 
-Phishing simulation cần:
+Phishing simulations must:
 
-- Mục tiêu đào tạo rõ ràng, không gây xấu hổ hoặc trừng phạt người dùng.
-- Không thu thập password thật hoặc OTP thật.
-- Không cài payload độc hại lên thiết bị người học.
-- Đo hành vi báo cáo, thời gian báo cáo và hiệu quả cải thiện.
-- Có hướng dẫn ngay sau tình huống mô phỏng.
-- Bảo vệ dữ liệu kết quả và hạn chế sử dụng để đánh giá cá nhân ngoài mục đích đã công bố.
+- Have clear training goals without shaming or punishing users.
+- Never collect real passwords or real OTPs.
+- Never install malicious payloads on learners' devices.
+- Measure reporting behavior, time-to-report, and improvement effectiveness.
+- Provide immediate guidance right after the simulated scenario.
+- Protect result data and restrict using it for individual performance evaluations outside stated purposes.
 
-Đo tỷ lệ click đơn lẻ không phản ánh đầy đủ năng lực phòng vệ. Tỷ lệ báo cáo, thời gian phát hiện, số credential bị nhập và thời gian containment có giá trị vận hành hơn.
+Measuring click rates alone does not reflect total defense capability. Report rates, time to detect, number of credentials entered, and containment time carry higher operational value.
 
-## 22. Ma trận kiểm thử phishing defense
+## 22. Phishing Defense Testing Matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| User nhập password trên domain giả | Passkey/domain controls giảm khả năng credential bị cung cấp; phát hiện/report flow hoạt động |
-| OTP bị relay trong AiTM simulation | Phát hiện giới hạn OTP; ưu tiên phishing-resistant authentication |
-| WebAuthn assertion từ origin sai | RP từ chối |
-| WebAuthn RP ID hash sai | RP từ chối |
-| Push prompt không do user khởi tạo | User có thể deny/report; rate limit và alert hoạt động |
-| OAuth app yêu cầu scope nhạy cảm chưa được duyệt | Consent policy chặn hoặc yêu cầu admin approval |
-| Redirect URI không đăng ký | Authorization server từ chối |
-| OIDC state/nonce sai | RP từ chối callback |
-| Recovery token dùng cho MFA reset dù purpose chỉ password reset | Recovery service từ chối |
-| Helpdesk agent tự reset admin MFA | Dual control/policy chặn |
-| Email spoofing không đạt DMARC alignment | Mail policy xử lý theo cấu hình và tạo telemetry |
-| Domain lookalike xuất hiện | Domain monitoring tạo cảnh báo |
-| Session cookie bị replay sau incident revoke | Server từ chối |
-| Refresh token reuse sau rotation | Token family policy phát hiện và revoke theo profile |
-| OAuth consent grant độc hại đã được cấp | Có thể revoke grant/token và audit downstream |
-| Mailbox forwarding rule mới sau login bất thường | Alert/correlation được tạo |
-| Token xuất hiện trong application log | Secret scanner phát hiện; log phải được redacted |
-| User báo đã nhập OTP | Incident flow revoke session/token và hướng dẫn recovery |
-| Browser back button sau logout | Không truy cập được dữ liệu nhạy cảm qua API |
-| Risk signal chỉ là IP mới | Không tự động coi là identity proof hoặc khóa account |
-| Endpoint nghi có malware | Incident workflow cô lập/đánh giá endpoint |
-| Phishing simulation | Không thu credential thật; báo cáo và học tập được đo an toàn |
+| User enters password on fake domain | Passkey/domain controls reduce likelihood of credential submission; detection/report flow works |
+| OTP relayed in AiTM simulation | Identifies OTP limitations; prioritizes phishing-resistant authentication |
+| WebAuthn assertion from wrong origin | RP rejects |
+| WebAuthn wrong RP ID hash | RP rejects |
+| Uninitiated push prompt | User can deny/report; rate limit and alert trigger |
+| OAuth app requests unapproved sensitive scope | Consent policy blocks or requires admin approval |
+| Unregistered redirect URI | Authorization server rejects |
+| Invalid OIDC state/nonce | RP rejects callback |
+| Recovery token used for MFA reset when purpose is password reset only | Recovery service rejects |
+| Helpdesk agent resets admin MFA alone | Dual control/policy blocks |
+| Email spoofing fails DMARC alignment | Mail policy handles per config and generates telemetry |
+| Lookalike domain appears | Domain monitoring generates alert |
+| Session cookie replayed after incident revocation | Server rejects |
+| Refresh token reuse after rotation | Token family policy detects and revokes per profile |
+| Malicious OAuth consent grant issued | Grant/tokens can be revoked and downstream audited |
+| New mailbox forwarding rule after unusual login | Alert/correlation generated |
+| Token appears in application log | Secret scanner detects; logs must be redacted |
+| User reports entering OTP | Incident flow revokes session/tokens and guides recovery |
+| Browser back button after logout | Sensitive data cannot be accessed via API |
+| Risk signal is only a new IP | Does not automatically treat as identity proof or lock account |
+| Endpoint suspected of malware | Incident workflow isolates/evaluates endpoint |
+| Phishing simulation | Does not collect real credentials; reporting and learning measured safely |
 
-Kiểm thử phải xác minh cả control và hậu quả: attacker có lấy được session không, có thêm authenticator/OAuth grant được không, token cũ có bị chặn không và người dùng có báo cáo được không.
+Testing must verify both controls and consequences: could the attacker obtain a session, add an authenticator/OAuth grant, are old tokens blocked, and can users report?
 
-## 23. Tình huống phân tích
+## 23. Analysis Scenarios
 
-### Tình huống A: user nhập OTP vào trang giả
+### Scenario A: User Enters OTP on a Fake Page
 
-An nhận email giả từ bộ phận IT, mở liên kết và nhập password cùng TOTP. Vài phút sau, hệ thống phát hiện một session mới.
+An receives a fake email from the IT department, opens the link, and enters her password and TOTP. Minutes later, the system detects a new session.
 
-**Phân tích:** TOTP có thể bị relay trong thời gian mã còn hiệu lực. Revoke session/token đáng ngờ, reset password nếu lộ, kiểm tra authenticator/recovery changes và ưu tiên passkey/WebAuthn cho lần xác thực tiếp theo.
+**Analysis:** TOTP can be relayed while the code remains valid. Revoke suspicious sessions/tokens, reset the password if exposed, check for authenticator/recovery changes, and prioritize passkeys/WebAuthn for subsequent authentication.
 
-### Tình huống B: user chấp thuận push không rõ nguồn
+### Scenario B: User Approves an Unknown Push
 
-An nhận nhiều push liên tiếp và bấm Approve để thông báo biến mất.
+An receives repeated push notifications and taps Approve to make the alerts stop.
 
-**Phân tích:** MFA fatigue. Thu hồi phiên đáng ngờ, kiểm tra thiết bị và đăng nhập, áp dụng rate limit/number matching/context, hướng dẫn user từ chối prompt không do họ tạo.
+**Analysis:** MFA fatigue. Revoke suspicious sessions, check devices and sign-ins, apply rate limits/number matching/context, and instruct users to deny prompts they did not initiate.
 
-### Tình huống C: OAuth app xin quyền đọc mailbox
+### Scenario C: OAuth App Requests Mailbox Read Access
 
-Một trang giả yêu cầu đăng nhập Microsoft/Google và hiển thị màn hình consent cho ứng dụng lạ.
+A fake page prompts for Microsoft/Google sign-in and displays a consent screen for an unfamiliar application.
 
-**Phân tích:** Đây là consent phishing. Kiểm tra client/publisher/scope, revoke grant và refresh token, điều tra mailbox access và hạn chế user consent cho app chưa được duyệt.
+**Analysis:** This is consent phishing. Inspect client/publisher/scopes, revoke grants and refresh tokens, investigate mailbox access, and restrict user consent for unapproved apps.
 
-### Tình huống D: passkey vẫn bị chiếm qua recovery
+### Scenario D: Passkey Compromised via Recovery
 
-Attacker không thể phishing passkey nhưng gọi helpdesk, giả danh nhân viên và yêu cầu reset MFA. Helpdesk xóa passkey cũ và cho đăng ký passkey mới.
+An attacker cannot phish a passkey, so they call the helpdesk, impersonate an employee, and request an MFA reset. The helpdesk deletes the old passkey and allows enrolling a new passkey.
 
-**Phân tích:** Điểm yếu nằm ở recovery/helpdesk. Cần identity proofing, dual control, callback tới contact đã đăng ký, notification kênh cũ và audit.
+**Analysis:** The weakness lies in recovery/helpdesk. Require identity proofing, dual control, callbacks to registered contacts, old-channel notifications, and auditing.
 
-### Tình huống E: token bị lấy từ endpoint
+### Scenario E: Token Stolen from Endpoint
 
-User đăng nhập bằng passkey đúng domain nhưng thiết bị có extension độc hại đọc được dữ liệu phiên hoặc điều khiển browser.
+A user signs in with a passkey on the legitimate domain, but the device has a malicious extension that reads session data or controls the browser.
 
-**Phân tích:** Phishing-resistant authentication không bảo vệ endpoint đã compromise. Cần xử lý extension/device, revoke session/token, kiểm tra persistence và dùng sender-constrained token khi phù hợp.
+**Analysis:** Phishing-resistant authentication does not protect a compromised endpoint. Remediate the extension/device, revoke sessions/tokens, check for persistence, and use sender-constrained tokens where appropriate.
 
-## 24. Quy trình thiết kế và vận hành
+## 24. Design and Operations Process
 
-Trước khi triển khai chống phishing, hãy xác định:
+Before deploying phishing defenses, determine:
 
-1. Tài khoản, credential, token và workflow nào là mục tiêu quan trọng?
-2. Các kênh phishing nào đang được dùng: email, SMS, voice, QR, chat, quảng cáo hay OAuth consent?
-3. Có thể triển khai passkey/WebAuthn cho nhóm tài khoản nào?
-4. MFA hiện tại có relay được không; fallback có yếu hơn phương thức chính không?
-5. Recovery, helpdesk và enrollment có thể bị lạm dụng để thêm authenticator không?
-6. Domain/email protection, DMARC và lookalike monitoring đã được cấu hình ra sao?
-7. OAuth app consent, scope và client registration có được quản trị không?
-8. Session/token có thể revoke nhanh sau khi user báo phishing không?
-9. Có log/audit đủ correlate mà không lưu raw secret không?
-10. Mailbox rule, OAuth grant, authenticator change và API activity có được giám sát không?
-11. User có kênh báo cáo dễ dùng và phản hồi kịp thời không?
-12. Helpdesk có xác minh out-of-band, dual control và audit không?
-13. Endpoint/browser/extension được quản lý và cập nhật thế nào?
-14. Có diễn tập AiTM, push fatigue, OAuth consent phishing và recovery abuse không?
-15. Có đo thời gian phát hiện, revoke, containment và khôi phục không?
+1. Which accounts, credentials, tokens, and workflows are high-value targets?
+2. Which phishing channels are being used: email, SMS, voice, QR, chat, ads, or OAuth consent?
+3. For which account groups can passkeys/WebAuthn be deployed?
+4. Is current MFA relayable; are fallbacks weaker than the primary method?
+5. Can recovery, helpdesk, and enrollment be abused to add authenticators?
+6. How are domain/email protection, DMARC, and lookalike monitoring configured?
+7. Are OAuth app consent, scopes, and client registrations governed?
+8. Can sessions/tokens be revoked quickly after a user reports phishing?
+9. Are logs/audits sufficient for correlation without storing raw secrets?
+10. Are mailbox rules, OAuth grants, authenticator changes, and API activity monitored?
+11. Do users have an easy-to-use reporting channel and timely feedback?
+12. Does the helpdesk have out-of-band verification, dual control, and auditing?
+13. How are endpoints/browsers/extensions managed and updated?
+14. Are AiTM, push fatigue, OAuth consent phishing, and recovery abuse exercises conducted?
+15. Are time to detect, revoke, contain, and recover measured?
 
-## 25. Ghi nhớ trọng tâm
+## 25. Key Takeaways
 
-- **Phishing nhắm vào toàn bộ chuỗi xác thực.** Password, OTP, session, token, OAuth grant, recovery và helpdesk đều có thể bị lạm dụng.
-- **HTTPS không chứng minh domain là thật.** Kiểm tra origin/domain và dùng cơ chế ràng buộc theo giao thức.
-- **MFA không mặc định chống phishing.** SMS, email OTP, TOTP và push có thể bị relay hoặc lừa chấp thuận.
-- **Passkey/WebAuthn có khả năng chống phishing mạnh** nhờ ràng buộc origin/RP ID, nhưng không thay endpoint security hoặc recovery controls.
-- **Session/token theft có thể xảy ra sau authentication.** Logout/revoke cần xử lý server-side và trên các hệ thống downstream.
-- **OAuth consent phishing không cần đánh cắp password.** Quản trị client, consent, scope và grant là bắt buộc.
-- **Recovery và helpdesk là mục tiêu quan trọng.** Một quy trình reset MFA yếu có thể vô hiệu hóa passkey.
-- **Email/domain controls giúp giảm spoofing nhưng không chặn mọi phishing.** Mailbox thật bị chiếm vẫn có thể gửi thông điệp độc hại.
-- **Incident response phải thu hồi persistence.** Kiểm tra session, refresh token, OAuth grant, authenticator, recovery channel và mailbox rule.
-- **User reporting và diễn tập phải an toàn, không trừng phạt.** Báo cáo sớm giúp giảm thời gian attacker có quyền.
+- **Phishing targets the entire authentication chain.** Passwords, OTPs, sessions, tokens, OAuth grants, recovery, and helpdesk can all be abused.
+- **HTTPS does not prove a domain is legitimate.** Verify origin/domain and use protocol-bound mechanisms.
+- **MFA is not phishing-resistant by default.** SMS, email OTP, TOTP, and push can be relayed or tricked into approval.
+- **Passkeys/WebAuthn provide strong phishing resistance** through origin/RP ID binding, but do not replace endpoint security or recovery controls.
+- **Session/token theft can happen post-authentication.** Logout/revocation must be handled server-side and across downstream systems.
+- **OAuth consent phishing does not need to steal a password.** Governing clients, consents, scopes, and grants is mandatory.
+- **Recovery and helpdesk are critical targets.** A weak MFA reset process can neutralize passkeys.
+- **Email/domain controls reduce spoofing but do not stop all phishing.** Compromised real mailboxes can still send malicious messages.
+- **Incident response must revoke persistence.** Inspect sessions, refresh tokens, OAuth grants, authenticators, recovery channels, and mailbox rules.
+- **User reporting and exercises must be safe and non-punitive.** Early reporting reduces attacker dwell time.
 
-Chống phishing hiệu quả cần nhiều lớp: phương thức xác thực chống phishing, domain và email protection, quản lý OAuth, bảo vệ browser/session, recovery có assurance, giám sát và incident response. Không có một cảnh báo hay một factor riêng lẻ nào đủ bảo vệ tài khoản nếu các đường duy trì quyền truy cập vẫn có thể bị attacker kiểm soát.
+Effective phishing defense requires multiple layers: phishing-resistant authentication methods, domain and email protection, OAuth governance, browser/session protection, high-assurance recovery, monitoring, and incident response. No single alert or standalone factor can adequately protect an account if persistence paths remain controllable by attackers.

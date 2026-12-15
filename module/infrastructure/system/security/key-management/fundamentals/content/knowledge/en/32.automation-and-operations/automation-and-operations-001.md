@@ -1,119 +1,119 @@
 # Automated key rotation
 
-Trong chương **Automation và vận hành** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích cách tự động hóa quy trình xoay vòng khóa mật mã. Automated key rotation giúp tạo phiên bản khóa mới theo lịch hoặc theo sự kiện, chuyển workload sang phiên bản mới, xác minh hoạt động và retire phiên bản cũ theo policy. Tự động hóa giảm thao tác thủ công và giúp áp dụng cryptoperiod nhất quán, nhưng chỉ an toàn khi có inventory, dependency mapping, quyền tối thiểu, kiểm tra trước/sau, audit và cơ chế xử lý lỗi.
+In the **Automation and Operations** chapter of the `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` module, this lesson explains how to automate the cryptographic key rotation process. Automated key rotation helps create new key versions on a schedule or upon an event, transition workloads to the new version, verify operations, and retire the old version according to policy. Automation reduces manual tasks and helps apply cryptoperiods consistently, but it is only safe when backed by inventory, dependency mapping, least privilege, pre/post checks, auditing, and error-handling mechanisms.
 
-## 1. Automated key rotation là gì?
+## 1. What is automated key rotation?
 
-**Automated key rotation** là quy trình dùng scheduler, workflow engine, KMS/HSM hoặc automation service để thay đổi key material hoặc chuyển ứng dụng sang key version mới mà không cần operator thực hiện từng bước thủ công.
+**Automated key rotation** is a process that uses a scheduler, workflow engine, KMS/HSM, or automation service to change key material or switch applications to a new key version without requiring an operator to perform each step manually.
 
-Một workflow rotation hoàn chỉnh thường gồm:
+A complete rotation workflow typically includes:
 
-1. Xác định key đến hạn hoặc cần rotation.
-2. Kiểm tra trạng thái, owner, purpose, dependency và policy.
-3. Tạo key material hoặc key version mới.
-4. Kích hoạt version mới cho operation phù hợp.
-5. Cập nhật alias, metadata hoặc consumer configuration nếu cần.
-6. Kiểm thử encrypt/decrypt, wrap/unwrap, sign/verify hoặc operation tương ứng.
-7. Theo dõi consumer đã chuyển đổi và dữ liệu còn phụ thuộc version cũ.
-8. Retire hoặc giới hạn version cũ theo retention policy.
-9. Chỉ destruction khi không còn dependency và đã đáp ứng yêu cầu lưu giữ.
-10. Ghi audit và thông báo kết quả.
+1. Identifying keys that are due or require rotation.
+2. Checking status, owner, purpose, dependencies, and policy.
+3. Creating new key material or a new key version.
+4. Activating the new version for the appropriate operations.
+5. Updating aliases, metadata, or consumer configurations if needed.
+6. Testing encrypt/decrypt, wrap/unwrap, sign/verify, or the corresponding operation.
+7. Monitoring consumers that have migrated and data that still depends on the old version.
+8. Retiring or restricting the old version according to the retention policy.
+9. Performing destruction only when no dependencies remain and retention requirements have been met.
+10. Recording audit logs and sending outcome notifications.
 
-Rotation không đơn giản là tạo key mới rồi xóa key cũ. Hệ thống cần bảo đảm dữ liệu đã mã hóa, chữ ký lịch sử, backup và các consumer vẫn hoạt động trong suốt quá trình chuyển đổi.
+Rotation is not simply creating a new key and deleting the old one. The system must ensure that encrypted data, historical signatures, backups, and consumers continue to function throughout the transition.
 
-## 2. Vì sao cần tự động hóa rotation?
+## 2. Why automate rotation?
 
-Khóa có cryptoperiod và mức rủi ro phụ thuộc purpose, thuật toán, độ dài, môi trường và lượng dữ liệu được bảo vệ. Nếu rotation hoàn toàn thủ công, tổ chức dễ bỏ lỡ hạn, thực hiện không nhất quán hoặc không có đủ bằng chứng.
+Keys have a cryptoperiod and a risk level that depend on their purpose, algorithm, length, environment, and the volume of protected data. If rotation is entirely manual, organizations easily miss deadlines, execute inconsistently, or lack sufficient evidence.
 
-Automation có thể:
+Automation can:
 
-- Thực hiện rotation đúng lịch và giảm phụ thuộc vào trí nhớ của operator.
-- Áp dụng cùng một policy cho nhiều key có cùng purpose.
-- Phát hiện key quá hạn hoặc không có owner.
-- Tạo key version mới và cập nhật tham chiếu theo workflow chuẩn.
-- Gửi cảnh báo khi rotation thất bại hoặc consumer chưa chuyển đổi.
-- Ghi nhận actor, trigger, version và kết quả để audit.
-- Phối hợp rotation với deployment, backup, KMS/HSM và inventory.
+- Perform rotation on schedule and reduce reliance on operator memory.
+- Apply the same policy across many keys sharing the same purpose.
+- Detect overdue keys or keys without an owner.
+- Create new key versions and update references following a standardized workflow.
+- Send alerts when rotation fails or consumers have not transitioned.
+- Record the actor, trigger, version, and result for auditing.
+- Coordinate rotation with deployment, backups, KMS/HSM, and inventory.
 
-Tự động hóa cũng có thể khuếch đại lỗi. Một policy sai có thể rotate hàng nghìn key, làm hỏng khả năng giải mã hoặc khiến dịch vụ ngừng hoạt động. Vì vậy, mức tự động hóa phải phù hợp với mức độ ảnh hưởng và khả năng phục hồi của từng loại key.
+Automation can also amplify errors. A misconfigured policy can rotate thousands of keys, break decryption capability, or cause service outages. Therefore, the level of automation must match the impact level and recoverability of each key type.
 
-## 3. Phân biệt tự động rotation và tự động re-encryption
+## 3. Distinguishing automated rotation from automated re-encryption
 
-Rotation và re-encryption là hai hoạt động khác nhau:
+Rotation and re-encryption are two distinct operations:
 
-| Hoạt động | Điều thay đổi | Có phải lúc nào cũng cần không? |
+| Operation | What changes | Is it always required? |
 |---|---|---|
-| Key material rotation | Tạo key material/version mới dưới logical key hoặc key resource | Không phải lúc nào cũng yêu cầu đổi ciphertext |
-| Key replacement | Tạo key resource mới và chuyển ứng dụng/alias sang resource mới | Tùy kiến trúc |
-| Rewrap DEK | Dùng KEK mới bọc lại DEK hiện có | Thường cần khi thay KEK resource hoặc policy yêu cầu |
-| Re-encrypt data | Giải mã dữ liệu bằng key cũ rồi mã hóa bằng DEK mới | Cần khi thay DEK hoặc khi policy yêu cầu |
-| Signing key rollover | Chuyển bên ký sang private key mới và cập nhật verifier | Cần phối hợp consumer và thời hạn token/chữ ký |
-| Key destruction | Hủy key material và bản sao có thể phục hồi | Chỉ khi dependency và retention đã được xử lý |
+| Key material rotation | Creates new key material/version under a logical key or key resource | Does not always require changing ciphertext |
+| Key replacement | Creates a new key resource and switches applications/aliases to the new resource | Depends on architecture |
+| Rewrap DEK | Re-wraps an existing DEK using a new KEK | Often needed when replacing a KEK resource or required by policy |
+| Re-encrypt data | Decrypts data with the old key and encrypts with a new DEK | Needed when changing DEKs or required by policy |
+| Signing key rollover | Switches the signer to a new private key and updates verifiers | Requires consumer coordination and token/signature expiration handling |
+| Key destruction | Destroys key material and recoverable copies | Only when dependencies and retention have been handled |
 
-Một số KMS quản lý nhiều key material version dưới một logical key. Khi đó, operation mới có thể dùng version hiện hành, còn decrypt ciphertext cũ vẫn tự chọn version cũ. Không cần re-encrypt toàn bộ dữ liệu chỉ vì key material đã được rotate.
+Some KMS platforms manage multiple key material versions under a single logical key. In that case, new operations can use the current version, while decrypting old ciphertext automatically selects the old version. There is no need to re-encrypt all data solely because key material has been rotated.
 
-Nếu thay bằng key resource mới, ứng dụng có thể phải rewrap DEK hoặc re-encrypt dữ liệu. Workflow phải hiểu semantics của nền tảng và loại key, không suy luận rằng mọi rotation đều có cùng hậu quả.
+If replacing with a new key resource, applications may have to rewrap DEKs or re-encrypt data. The workflow must understand the platform's semantics and the key type rather than assuming every rotation has the same consequences.
 
-## 4. Những loại key có thể được tự động rotation
+## 4. Which key types can be automatically rotated?
 
-| Loại key | Mục tiêu rotation | Công việc sau khi tạo version mới |
+| Key type | Rotation objective | Post-version-creation work |
 |---|---|---|
-| KEK trong KMS | Bảo vệ DEK và key hierarchy | Có thể cần rewrap DEK, hoặc giữ version cũ để unwrap dữ liệu lịch sử |
-| DEK | Mã hóa dữ liệu ứng dụng | Re-encrypt dữ liệu hoặc tạo object version mới |
-| HMAC/signing secret | Xác thực webhook, API hoặc token | Phân phối secret mới, overlap xác minh và retire secret cũ |
-| Asymmetric signing key | Ký JWT, tài liệu hoặc artifact | Công bố public key mới, chuyển signer và giữ public key cũ để verify |
-| TLS private key/certificate | Bảo vệ endpoint và xác thực peer | Cấp certificate mới, rollout endpoint và theo dõi client trust |
-| Database encryption key | Mã hóa dữ liệu lưu trữ | Phối hợp với database engine, replica và backup |
-| Backup/recovery key | Bảo vệ bản sao và quy trình phục hồi | Kiểm tra khả năng restore trước khi retire key cũ |
+| KEK in KMS | Protects DEKs and key hierarchy | May require rewrapping DEKs, or keeping old versions to unwrap historical data |
+| DEK | Encrypts application data | Re-encrypt data or create new object versions |
+| HMAC/signing secret | Authenticates webhooks, APIs, or tokens | Distribute the new secret, overlap verification, and retire the old secret |
+| Asymmetric signing key | Signs JWTs, documents, or artifacts | Publish the new public key, switch the signer, and retain the old public key for verification |
+| TLS private key/certificate | Protects endpoints and authenticates peers | Issue new certificate, roll out to endpoints, and monitor client trust |
+| Database encryption key | Encrypts stored data | Coordinate with database engine, replicas, and backups |
+| Backup/recovery key | Protects backups and recovery procedures | Verify restore capability before retiring the old key |
 
-Không phải key nào cũng nên tự động rotate theo cùng một chu kỳ. CA private key, root key, HSM security domain key hoặc key có quy trình ceremony có thể cần approval và dual control. Automation có thể chuẩn bị hồ sơ, kiểm tra điều kiện và điều phối bước thực hiện, trong khi con người phê duyệt thao tác nhạy cảm.
+Not every key should be automatically rotated on the same cycle. CA private keys, root keys, HSM security domain keys, or keys requiring a ceremony process may require approval and dual control. Automation can prepare records, check preconditions, and orchestrate execution steps while humans approve sensitive actions.
 
-## 5. Trigger cho automated rotation
+## 5. Triggers for automated rotation
 
-Automation có thể bắt đầu từ nhiều loại trigger:
+Automation can start from several types of triggers:
 
-- **Time-based:** key đến hạn cryptoperiod hoặc lịch rotation.
-- **Age-based:** key đã tồn tại quá thời gian cho phép.
-- **Usage-based:** số operation hoặc lượng dữ liệu sử dụng vượt ngưỡng policy.
-- **Event-based:** có thay đổi thuật toán, policy, provider hoặc hệ thống phụ thuộc.
-- **Incident-based:** nghi ngờ hoặc xác nhận key bị compromise.
-- **Compliance-based:** yêu cầu kiểm soát hoặc audit phát hiện key không đạt baseline.
-- **Manual approved:** operator yêu cầu rotation theo change record đã được phê duyệt.
+- **Time-based:** the key reaches its cryptoperiod or rotation schedule.
+- **Age-based:** the key has existed longer than the allowed duration.
+- **Usage-based:** the operation count or volume of data used exceeds a policy threshold.
+- **Event-based:** there is a change in algorithm, policy, provider, or dependent systems.
+- **Incident-based:** key compromise is suspected or confirmed.
+- **Compliance-based:** control requirements or audits detect a key failing the baseline.
+- **Manual approved:** an operator requests rotation under an approved change record.
 
-Trigger cần có rule rõ ràng, timezone thống nhất và nguồn thời gian tin cậy. Không nên dùng lịch cron đơn giản cho mọi key mà bỏ qua dependency, maintenance window và giới hạn dịch vụ KMS/HSM.
+Triggers need clear rules, a consistent timezone, and a trusted time source. A simple cron schedule should not be used for all keys while ignoring dependencies, maintenance windows, and KMS/HSM service limits.
 
-Rotation theo lịch và rotation khẩn cấp cần workflow khác nhau. Rotation định kỳ có thể có overlap và migration dài hơn; rotation do compromise có thể yêu cầu disable key cũ nhanh chóng, thu hồi credential và chấp nhận tác động availability sau khi đánh giá.
+Scheduled rotation and emergency rotation require different workflows. Periodic rotation can have longer overlap and migration windows; compromise-driven rotation may require rapidly disabling the old key, revoking credentials, and accepting availability impact after assessment.
 
-## 6. Xây dựng inventory và dependency trước khi tự động hóa
+## 6. Building inventory and dependencies before automating
 
-Automation chỉ an toàn khi biết key đang bảo vệ dữ liệu hoặc dịch vụ nào. Mỗi key nên có metadata tối thiểu:
+Automation is only safe when you know which data or services a key protects. Each key should have minimum metadata:
 
-- Key ID, version, loại key và thuật toán.
-- Owner chịu trách nhiệm và nhóm vận hành.
-- Purpose: encryption, signing, MAC, TLS, backup hoặc key wrapping.
-- Environment, tenant, region và classification.
-- Ngày tạo, cryptoperiod, trạng thái và lịch rotation.
-- KMS/HSM/provider và policy hiện hành.
-- Consumer, application, job, endpoint và hệ thống backup phụ thuộc.
-- Dữ liệu hoặc ciphertext còn cần key version cũ.
-- RTO/RPO và yêu cầu retention/recovery.
+- Key ID, version, key type, and algorithm.
+- Accountable owner and operations team.
+- Purpose: encryption, signing, MAC, TLS, backup, or key wrapping.
+- Environment, tenant, region, and classification.
+- Creation date, cryptoperiod, status, and rotation schedule.
+- KMS/HSM/provider and current policy.
+- Dependent consumers, applications, jobs, endpoints, and backup systems.
+- Data or ciphertext that still requires old key versions.
+- RTO/RPO and retention/recovery requirements.
 
-Không tự động rotate key không có owner, không rõ purpose hoặc không có dependency mapping. Trước tiên cần đưa key vào inventory, xác định người chịu trách nhiệm và bổ sung quy trình phục hồi.
+Do not automatically rotate keys that lack an owner, have an unclear purpose, or lack dependency mapping. First bring the key into the inventory, identify the accountable owner, and add recovery procedures.
 
-Dependency mapping phải bao gồm các consumer ít hoạt động như batch job, archive, disaster recovery, báo cáo lịch sử và bản backup offline. Chỉ kiểm tra traffic hiện tại có thể bỏ sót dữ liệu chỉ được truy cập vài tháng một lần.
+Dependency mapping must include infrequently active consumers such as batch jobs, archives, disaster recovery, historical reporting, and offline backups. Inspecting only current traffic can miss data accessed only once every few months.
 
-## 7. Kiến trúc automation tổng quát
+## 7. General automation architecture
 
-Một kiến trúc thường có các thành phần:
+An architecture typically includes the following components:
 
-- **Policy/inventory:** xác định key, owner, cryptoperiod và dependency.
-- **Scheduler/event trigger:** phát hiện key đến hạn hoặc nhận sự kiện compromise.
-- **Orchestrator:** điều phối state machine và lưu tiến độ.
-- **KMS/HSM:** tạo, activate, wrap, unwrap, sign hoặc thực hiện operation.
-- **Consumer updater:** cập nhật alias, configuration, certificate, public key hoặc wrapped DEK.
-- **Verifier:** kiểm thử operation và xác nhận consumer đã chuyển.
-- **Audit/event pipeline:** ghi sự kiện và phát thông báo.
-- **Monitoring/alerting:** theo dõi tiến độ, lỗi, độ trễ và dependency chưa xử lý.
+- **Policy/inventory:** identifies keys, owners, cryptoperiods, and dependencies.
+- **Scheduler/event trigger:** detects due keys or receives compromise events.
+- **Orchestrator:** coordinates the state machine and persists progress.
+- **KMS/HSM:** creates, activates, wraps, unwraps, signs, or performs operations.
+- **Consumer updater:** updates aliases, configurations, certificates, public keys, or wrapped DEKs.
+- **Verifier:** tests operations and confirms consumers have transitioned.
+- **Audit/event pipeline:** records events and emits notifications.
+- **Monitoring/alerting:** tracks progress, errors, latency, and unresolved dependencies.
 
 ~~~mermaid
 flowchart TD
@@ -130,272 +130,272 @@ flowchart TD
     J --> K[Audit + inventory update]
 ~~~
 
-Orchestrator cần lưu state bền vững. Nếu process restart giữa chừng, workflow phải tiếp tục từ trạng thái đã xác nhận thay vì tạo key version mới hoặc lặp lại thao tác không idempotent.
+The orchestrator must persist state durably. If the process restarts mid-way, the workflow must resume from the confirmed state instead of creating another new key version or repeating non-idempotent operations.
 
-## 8. Preflight checks trước khi rotate
+## 8. Preflight checks before rotating
 
-Trước khi tạo version mới, automation nên kiểm tra:
+Before creating a new version, automation should verify:
 
-1. Key tồn tại, đúng owner và đúng environment.
-2. Key đang ở trạng thái cho phép rotation.
-3. Không có rotation khác đang chạy cho cùng logical key.
-4. Policy cho phép principal automation thực hiện action cần thiết.
-5. KMS/HSM endpoint, quota và provider đang hoạt động.
-6. Dependency inventory đầy đủ và consumer owner đã được xác định.
-7. Có backup/recovery path phù hợp với loại key.
-8. Có đủ dung lượng, quota và thời gian cho rewrap/re-encryption nếu cần.
-9. Maintenance window và approval đã đáp ứng policy.
-10. Phiên bản mới tương thích với thuật toán, format và consumer.
+1. The key exists, with the right owner and environment.
+2. The key is in a state that permits rotation.
+3. No other rotation is currently running for the same logical key.
+4. Policy allows the automation principal to perform the required actions.
+5. The KMS/HSM endpoint, quota, and provider are operational.
+6. The dependency inventory is complete and consumer owners are identified.
+7. A backup/recovery path suitable for the key type exists.
+8. Sufficient capacity, quota, and time exist for rewrap/re-encryption if needed.
+9. Maintenance window and approvals satisfy policy.
+10. The new version is compatible with algorithms, formats, and consumers.
 
-Nếu một điều kiện quan trọng không đạt, workflow nên dừng trước khi thay đổi trạng thái key. Không tự động bỏ qua preflight chỉ vì rotation đã quá hạn; trường hợp ngoại lệ cần incident hoặc approval riêng.
+If a critical condition fails, the workflow should stop before changing key state. Do not automatically bypass preflight checks just because rotation is overdue; exceptions require a separate incident or approval.
 
-## 9. Workflow rotation theo state machine
+## 9. State-machine rotation workflow
 
-Thay vì một script dài thực hiện liên tiếp các lệnh không có trạng thái, nên mô hình hóa rotation thành state machine:
+Instead of a long stateless script executing consecutive commands, rotation should be modeled as a state machine:
 
-| State | Ý nghĩa | Điều kiện chuyển tiếp |
+| State | Meaning | Transition condition |
 |---|---|---|
-| Pending | Đã lên lịch hoặc nhận request | Đến thời điểm và đủ điều kiện |
-| Preflight | Kiểm tra inventory, policy và dependency | Tất cả điều kiện bắt buộc đạt |
-| Creating | Yêu cầu KMS/HSM tạo version mới | Có kết quả và resource reference |
-| Created | Version mới đã tồn tại | Kiểm tra thuộc tính và policy |
-| Activating | Chuyển version mới sang dùng cho operation mới | KMS xác nhận trạng thái |
-| Migrating | Cập nhật consumer, rewrap hoặc re-encrypt | Các consumer trong scope hoàn tất |
-| Verifying | Kiểm tra operation với version mới | Kết quả test đạt |
-| Retiring | Hạn chế version cũ theo kế hoạch | Không còn operation mới không được phép |
-| Completed | Rotation đạt tiêu chí hoàn tất | Audit và inventory đã cập nhật |
-| Failed/Paused | Có lỗi hoặc cần phê duyệt | Có recovery/approval rõ ràng |
+| Pending | Scheduled or request received | Time reached and preconditions met |
+| Preflight | Checking inventory, policy, and dependencies | All mandatory preconditions pass |
+| Creating | Requesting KMS/HSM to create a new version | Result and resource reference returned |
+| Created | New version exists | Attributes and policy verified |
+| Activating | Switching new version to be used for new operations | KMS confirms state |
+| Migrating | Updating consumers, rewrapping, or re-encrypting | In-scope consumers complete |
+| Verifying | Testing operations with the new version | Test results pass |
+| Retiring | Restricting the old version as planned | No disallowed new operations remain |
+| Completed | Rotation meets completion criteria | Audit and inventory updated |
+| Failed/Paused | Error occurred or approval required | Clear recovery/approval provided |
 
-Mỗi state transition cần lưu timestamp, actor, request ID, kết quả và lỗi. Không cập nhật inventory thành Completed khi chỉ mới tạo version mới.
+Each state transition must record timestamp, actor, request ID, outcome, and errors. Do not update inventory to Completed when only a new version has been created.
 
-## 10. Tạo version mới và activate an toàn
+## 10. Creating a new version and activating safely
 
-KMS/HSM có thể hỗ trợ native automatic rotation hoặc API tạo key version mới. Cần xác định chính xác hành vi:
+The KMS/HSM may support native automatic rotation or APIs to create new key versions. You must determine the exact behavior:
 
-- Logical key ID có giữ nguyên không?
-- Version mới có tự động active cho encrypt/sign không?
-- Decrypt/verify với ciphertext/chữ ký cũ được xử lý ra sao?
-- Có thể chọn version tường minh cho operation không?
-- Version cũ có thể chuyển sang decrypt-only hoặc verify-only không?
-- Có cần cập nhật alias hoặc consumer configuration không?
+- Does the logical key ID remain the same?
+- Is the new version automatically active for encrypt/sign?
+- How are decrypt/verify operations handled for old ciphertexts/signatures?
+- Can a version be explicitly selected for operations?
+- Can the old version be switched to decrypt-only or verify-only?
+- Do aliases or consumer configurations need to be updated?
 
-Sau khi tạo version, kiểm tra key type, algorithm, key size, purpose, policy và trạng thái. Không activate version chỉ dựa vào việc API tạo key trả về thành công.
+After creating the version, verify key type, algorithm, key size, purpose, policy, and state. Do not activate a version solely because the key creation API returned success.
 
-Nếu hệ thống dùng alias, cập nhật alias cần có kiểm soát cạnh tranh. Một consumer có thể đọc alias trong lúc alias đang chuyển đổi; cần đảm bảo request đang chạy không trộn metadata của version cũ với version mới.
+If the system uses aliases, alias updates need concurrency control. A consumer might read an alias while it is switching; ensure in-flight requests do not mix metadata from the old version with the new version.
 
-## 11. Consumer migration và overlap
+## 11. Consumer migration and overlap
 
-Nhiều ứng dụng cần thời gian để chuyển sang key version mới. Một số giao thức hỗ trợ giai đoạn overlap:
+Many applications need time to switch to a new key version. Some protocols support an overlap period:
 
-- Signer bắt đầu ký bằng key mới.
-- Verifier chấp nhận key mới và key cũ trong thời gian giới hạn.
-- Encryptor dùng key mới cho dữ liệu mới.
-- Decryptor tiếp tục hỗ trợ key cũ cho ciphertext lịch sử.
-- Endpoint triển khai certificate mới trong khi client cập nhật trust/cache.
+- Signers start signing with the new key.
+- Verifiers accept both the new and old keys for a limited time.
+- Encryptors use the new key for new data.
+- Decryptors continue supporting the old key for historical ciphertext.
+- Endpoints deploy the new certificate while clients update trust/caches.
 
-Overlap cần có thời điểm bắt đầu, kết thúc và điều kiện retire rõ ràng. Không giữ key cũ active để tạo dữ liệu mới sau cutover nếu policy yêu cầu dùng version mới.
+Overlap needs clear start time, end time, and retirement criteria. Do not keep the old key active for creating new data after cutover if policy requires using the new version.
 
-Consumer updater nên sử dụng API/configuration được kiểm soát, xác nhận deployment version và chờ health check. Không broadcast key material tới consumer nếu họ chỉ cần key ID, public key hoặc quyền gọi KMS.
+The consumer updater should use controlled APIs/configurations, confirm the deployment version, and wait for health checks. Do not broadcast key material to consumers if they only need a key ID, public key, or permission to call the KMS.
 
-## 12. KEK rotation trong envelope encryption
+## 12. KEK rotation in envelope encryption
 
-Trong envelope encryption, DEK mã hóa dữ liệu và KEK bảo vệ DEK. Khi rotate KEK:
+In envelope encryption, a DEK encrypts data and a KEK protects the DEK. When rotating a KEK:
 
-1. Tạo hoặc activate KEK version mới.
-2. Xác định wrapped DEK và metadata đang dùng KEK cũ.
-3. Kiểm tra KMS hỗ trợ automatic version handling hay cần rewrap.
-4. Nếu cần rewrap, dùng KMS/HSM unwrap DEK bằng quyền được cấp rồi wrap lại bằng KEK mới.
-5. Cập nhật wrapped DEK metadata một cách nguyên tử.
-6. Kiểm thử unwrap DEK mới và decrypt dữ liệu mẫu.
-7. Theo dõi lỗi và operation còn dùng version cũ.
-8. Giữ KEK cũ cho tới khi mọi wrapped DEK, backup và replica đã được xử lý.
+1. Create or activate the new KEK version.
+2. Identify wrapped DEKs and metadata using the old KEK.
+3. Check whether the KMS supports automatic version handling or requires rewrapping.
+4. If rewrapping is needed, use the KMS/HSM to unwrap the DEK with granted permissions and rewrap it with the new KEK.
+5. Atomically update the wrapped DEK metadata.
+6. Test unwrapping the new DEK and decrypting sample data.
+7. Monitor errors and operations still using the old version.
+8. Retain the old KEK until all wrapped DEKs, backups, and replicas have been handled.
 
-Nếu KMS tự quản lý key material versions dưới một logical key, decrypt ciphertext cũ có thể tự động dùng version phù hợp. Khi đó không cần rewrap mọi DEK chỉ vì rotation nội bộ đã diễn ra. Phải dựa vào semantics của dịch vụ.
+If the KMS automatically manages key material versions under a logical key, decrypting old ciphertext may automatically use the appropriate version. In that case, you do not need to rewrap every DEK simply because internal rotation occurred. Rely on the service's semantics.
 
-Không đưa DEK plaintext vào log, queue hoặc event. Nếu ứng dụng phải nhận DEK trong bộ nhớ, giới hạn quyền, thời gian tồn tại và khả năng tạo heap dump.
+Do not put plaintext DEKs into logs, queues, or events. If the application must hold a DEK in memory, limit permissions, lifetime, and the ability to generate heap dumps.
 
-## 13. DEK rotation và re-encryption dữ liệu
+## 13. DEK rotation and data re-encryption
 
-DEK rotation có thể yêu cầu mã hóa lại dữ liệu vì ciphertext thường phụ thuộc trực tiếp vào DEK cũ. Với lượng dữ liệu lớn, workflow cần:
+DEK rotation may require re-encrypting data because ciphertext usually depends directly on the old DEK. For large data volumes, the workflow needs to:
 
-- Lập danh sách object/record và DEK version hiện tại.
-- Chia batch có giới hạn và checkpoint.
-- Đọc ciphertext, giải mã bằng DEK cũ và mã hóa bằng DEK mới.
-- Xác thực tag/integrity trước khi chấp nhận plaintext.
-- Ghi ciphertext mới và metadata version theo transaction hoặc atomic object replacement.
-- Kiểm tra checksum, số lượng record và khả năng đọc sau migration.
-- Retry object lỗi mà không làm hỏng bản gốc.
-- Giữ dữ liệu/key cũ trong thời gian rollback hoặc recovery được phê duyệt.
+- List objects/records and their current DEK version.
+- Partition into bounded batches with checkpoints.
+- Read ciphertext, decrypt with the old DEK, and encrypt with the new DEK.
+- Validate the tag/integrity before accepting plaintext.
+- Write the new ciphertext and version metadata via a transaction or atomic object replacement.
+- Verify checksums, record counts, and readability after migration.
+- Retry failed objects without corrupting the original copy.
+- Retain old data/keys for the approved rollback or recovery window.
 
-Không xóa ciphertext cũ ngay khi một batch thành công. Cần xác minh toàn bộ partition, replica, backup, archive và consumer trước khi retire DEK cũ. Nếu dữ liệu không thể giải mã hoặc tag không hợp lệ, dừng batch và điều tra; không ghi đè bản gốc bằng kết quả chưa xác minh.
+Do not delete old ciphertext immediately when a single batch succeeds. You must verify all partitions, replicas, backups, archives, and consumers before retiring the old DEK. If data cannot be decrypted or the tag is invalid, halt the batch and investigate; do not overwrite the original with unverified results.
 
-## 14. Signing key và certificate rotation
+## 14. Signing key and certificate rotation
 
-Với asymmetric signing key, automation thường tạo key pair mới trong HSM/KMS, sau đó cập nhật public key cho verifier:
+For asymmetric signing keys, automation typically creates a new key pair in the HSM/KMS and then updates public keys for verifiers:
 
-1. Tạo private/public key pair mới.
-2. Gán key ID hoặc kid mới.
-3. Cập nhật JWKS, certificate hoặc trust distribution.
-4. Chuyển signer sang private key mới.
-5. Xác nhận verifier đã tải public key mới.
-6. Theo dõi lỗi xác minh, cache và token còn hiệu lực.
-7. Giữ public key cũ cho chữ ký/token lịch sử trong thời gian cần thiết.
-8. Disable/retire private key cũ và destroy khi đủ điều kiện.
+1. Create a new private/public key pair.
+2. Assign a new key ID or `kid`.
+3. Update JWKS, certificates, or trust distribution.
+4. Switch the signer to the new private key.
+5. Confirm verifiers have loaded the new public key.
+6. Monitor verification errors, caches, and still-valid tokens.
+7. Retain the old public key for historical signatures/tokens for the required duration.
+8. Disable/retire the old private key and destroy it when eligible.
 
-Với TLS certificate rotation, cần kiểm tra hostname/SAN, chain, validity, EKU, key usage, endpoint rollout và client trust. Chỉ tạo certificate mới không chứng minh mọi endpoint đã trình bày certificate mới.
+For TLS certificate rotation, check hostname/SAN, chain, validity, EKU, key usage, endpoint rollout, and client trust. Merely creating a new certificate does not prove every endpoint is presenting the new certificate.
 
-Với HMAC signing secret, cả signer và verifier đều cần shared secret. Automation phải phân phối secret version mới qua secret manager hoặc kênh cấp phát đã xác thực, có overlap và key ID. Không gửi secret trong event hoặc log.
+For HMAC signing secrets, both signer and verifier need the shared secret. Automation must distribute the new secret version through a secret manager or authenticated provisioning channel, with overlap and key IDs. Do not send secrets in events or logs.
 
-## 15. Idempotency và xử lý chạy lặp
+## 15. Idempotency and handling duplicate runs
 
-Scheduler có thể kích hoạt cùng một workflow nhiều lần do timeout, retry hoặc nhiều worker cùng nhận một job. Rotation operation không phải lúc nào cũng idempotent: gọi create key nhiều lần có thể tạo nhiều version không cần thiết.
+A scheduler may trigger the same workflow multiple times due to timeouts, retries, or multiple workers picking up the same job. Rotation operations are not always idempotent: calling create key multiple times can create unnecessary versions.
 
-Các biện pháp:
+Countermeasures:
 
-- Gán rotation_job_id duy nhất cho mỗi lần chạy.
-- Dùng idempotency token nếu API KMS/HSM hỗ trợ.
-- Lưu trạng thái workflow bền vững.
-- Dùng distributed lock hoặc cơ chế lease theo logical key.
-- Kiểm tra current key state trước khi tạo version.
-- Nếu request timeout, truy vấn trạng thái theo request ID trước khi retry.
-- Chỉ một workflow được quyền activate/alias switch cho cùng key tại một thời điểm.
-- Consumer xử lý event bằng event ID và deduplication.
+- Assign a unique `rotation_job_id` to each run.
+- Use an idempotency token if supported by the KMS/HSM API.
+- Persist workflow state durably.
+- Use a distributed lock or lease mechanism per logical key.
+- Check the current key state before creating a version.
+- If a request times out, query status by request ID before retrying.
+- Allow only one workflow to activate/switch aliases for the same key at a time.
+- Consumers process events using event IDs and deduplication.
 
-Lock cần có lease/expiry để không bị giữ vĩnh viễn khi worker crash. Tuy nhiên, lease hết hạn không đủ để chứng minh worker cũ đã dừng; thao tác cập nhật cần fencing token hoặc kiểm tra generation để tránh worker cũ ghi đè state mới.
+Locks need a lease/expiry so they are not held forever if a worker crashes. However, lease expiration alone is not enough to prove an old worker has stopped; updates require fencing tokens or generation checks to prevent an old worker from overwriting new state.
 
-## 16. Retry, timeout và failure recovery
+## 16. Retries, timeouts, and failure recovery
 
-Không phải mọi lỗi đều nên retry:
+Not every error should be retried:
 
-| Nhóm lỗi | Cách xử lý |
+| Error category | Handling approach |
 |---|---|
-| Throttle/quota tạm thời | Retry có exponential backoff và jitter, giới hạn số lần |
-| Network timeout, chưa rõ operation đã hoàn tất | Tra cứu request/resource state trước khi gửi lại |
-| Permission denied | Dừng và cảnh báo; không retry liên tục |
-| Invalid key state hoặc policy conflict | Pause workflow, yêu cầu điều tra/approval |
-| HSM/KMS outage | Retry theo health state và runbook DR; không tạo key ngoài quy trình |
-| Consumer migration failure | Giữ version cũ khả dụng, retry consumer theo checkpoint |
-| Integrity/authentication failure | Dừng xử lý dữ liệu liên quan và mở incident nếu cần |
-| Audit/event publication failure | Khôi phục delivery từ outbox/source log; không tạo rotation mới chỉ để phát lại event |
+| Temporary throttle/quota | Retry with exponential backoff and jitter, bounded attempts |
+| Network timeout, unknown whether operation completed | Query request/resource state before resending |
+| Permission denied | Stop and alert; do not retry continuously |
+| Invalid key state or policy conflict | Pause workflow, require investigation/approval |
+| HSM/KMS outage | Retry according to health state and DR runbook; do not create keys out-of-band |
+| Consumer migration failure | Keep old version available, retry consumers from checkpoint |
+| Integrity/authentication failure | Halt processing of affected data and open an incident if needed |
+| Audit/event publication failure | Recover delivery from outbox/source log; do not start a new rotation just to re-emit an event |
 
-Workflow cần tách kết quả rotation operation khỏi kết quả publish event. Có thể key đã rotate thành công nhưng event bus tạm thời lỗi. Khi đó cần phát lại event từ audit/outbox có định danh ổn định, không thực hiện rotation lần nữa.
+The workflow must separate the rotation operation outcome from the event publication outcome. A key may have rotated successfully while the event bus is temporarily down. In that case, replay the event from an audit log/outbox with a stable identifier rather than rotating again.
 
-## 17. Rollback và khả năng phục hồi
+## 17. Rollback and recoverability
 
-Rotation không phải lúc nào cũng có rollback theo nghĩa đưa hệ thống trở lại key cũ. Nếu version mới đã mã hóa dữ liệu hoặc tạo chữ ký, việc quay lại version cũ có thể không giải quyết được dependency và có thể làm trạng thái phức tạp hơn.
+Rotation does not always have a rollback in the sense of returning the system to the old key. If the new version has already encrypted data or created signatures, reverting to the old version may not resolve dependencies and can complicate state further.
 
-Thiết kế recovery cần:
+Recovery design requires:
 
-- Giữ version cũ ở trạng thái decrypt-only/verify-only khi phù hợp.
-- Không destroy key cũ trước khi migration và retention hoàn tất.
-- Có checkpoint và bản sao dữ liệu để khôi phục batch re-encryption.
-- Dùng atomic update cho alias hoặc wrapped DEK metadata.
-- Có thể chuyển signer về key cũ trong giai đoạn overlap nếu key cũ chưa compromise và policy cho phép.
-- Nếu key cũ bị compromise, không kích hoạt lại chỉ để rollback; phải chuyển sang incident response.
-- Ghi rõ điều kiện rollback, người phê duyệt và thời hạn.
+- Keeping the old version in decrypt-only/verify-only state when appropriate.
+- Not destroying the old key before migration and retention are complete.
+- Having checkpoints and data copies to recover batch re-encryption.
+- Using atomic updates for aliases or wrapped DEK metadata.
+- Being able to switch the signer back to the old key during overlap if the old key is uncompromised and policy permits.
+- If the old key is compromised, never re-enabling it just to roll back; transition to incident response instead.
+- Documenting rollback conditions, approvers, and time limits.
 
-Đối với dữ liệu đã re-encrypt, phục hồi có thể yêu cầu khôi phục ciphertext/metadata trước migration và key version tương ứng. Vì vậy cần kiểm tra restore path trước khi bắt đầu batch lớn.
+For already re-encrypted data, recovery may require restoring pre-migration ciphertext/metadata and the corresponding key version. Therefore, test the restore path before starting a large batch.
 
-## 18. Rotation khẩn cấp do compromise
+## 18. Emergency rotation due to compromise
 
-Rotation định kỳ và rotation do compromise có mục tiêu khác nhau. Khi key bị lộ, chỉ tạo version mới chưa đủ vì attacker có thể tiếp tục dùng key cũ hoặc đã có bản sao key material.
+Scheduled rotation and compromise-driven rotation have different goals. When a key is exposed, creating a new version alone is insufficient because an attacker may continue using the old key or already possess a copy of the key material.
 
-Workflow khẩn cấp có thể:
+An emergency workflow may:
 
-1. Xác nhận key ID/version và phạm vi bị ảnh hưởng.
-2. Disable hoặc revoke operation của key cũ theo incident policy.
-3. Thu hồi credential, grant và session có thể bị lộ.
-4. Tạo key mới trong miền bảo vệ đã xác minh.
-5. Cập nhật consumer và policy để chỉ dùng key mới.
-6. Đánh giá dữ liệu, ciphertext, signature, token và backup đã phụ thuộc key cũ.
-7. Re-encrypt, rewrap hoặc phát hành lại credential/chứng thư khi cần.
-8. Giám sát operation tiếp tục nhắm vào key cũ.
-9. Lưu audit và bằng chứng phục vụ điều tra.
+1. Confirm the affected key ID/version and scope.
+2. Disable or revoke operations on the old key according to incident policy.
+3. Revoke potentially exposed credentials, grants, and sessions.
+4. Create a new key in a verified protection domain.
+5. Update consumers and policies to use only the new key.
+6. Assess data, ciphertexts, signatures, tokens, and backups that depended on the old key.
+7. Re-encrypt, rewrap, or reissue credentials/certificates as needed.
+8. Monitor continued operations targeting the old key.
+9. Preserve audit logs and evidence for investigation.
 
-Không giữ overlap với key bị compromise theo thói quen rotation định kỳ. Nếu cần verify chữ ký hoặc giải mã dữ liệu lịch sử, tạo một đường xử lý hạn chế, có phê duyệt và giám sát riêng; không cho phép key cũ tiếp tục ký hoặc mã hóa dữ liệu mới.
+Do not keep an overlap with a compromised key out of scheduled-rotation habit. If historical signatures must be verified or historical data decrypted, create a restricted, approved, and separately monitored access path; do not allow the old key to continue signing or encrypting new data.
 
-## 19. Quyền của rotation automation
+## 19. Permissions for rotation automation
 
-Automation service cần quyền đủ để hoàn thành workflow nhưng không nên có quyền quản trị toàn bộ KMS.
+The automation service needs enough permissions to complete the workflow, but should not have full KMS administrative privileges.
 
-Một bộ quyền có thể gồm:
+A permission set may include:
 
-- Đọc metadata và trạng thái key trong scope được giao.
-- Tạo version hoặc yêu cầu native rotation cho key được phép.
-- Activate version hoặc cập nhật alias theo policy.
-- Gọi operation cần cho rewrap/verification.
-- Đọc audit status và phát event.
-- Cập nhật inventory/workflow state.
+- Reading key metadata and status within assigned scope.
+- Creating versions or requesting native rotation for permitted keys.
+- Activating versions or updating aliases according to policy.
+- Invoking operations required for rewrapping/verification.
+- Reading audit status and emitting events.
+- Updating inventory/workflow state.
 
-Các quyền nên tách hoặc bị cấm mặc định:
+Permissions that should be separated or denied by default:
 
-- Export raw key material.
-- Thay đổi key policy hoặc cấp quyền cho chính mình.
-- Xóa key hoặc schedule destruction.
-- Truy cập mọi tenant/environment.
-- Decrypt dữ liệu nghiệp vụ không thuộc scope rotation.
-- Tắt audit hoặc thay retention.
+- Exporting raw key material.
+- Modifying key policies or granting permissions to itself.
+- Deleting keys or scheduling destruction.
+- Accessing all tenants/environments.
+- Decrypting business data outside rotation scope.
+- Disabling auditing or altering retention.
 
-Với thao tác nhạy cảm, dùng approval/dual control hoặc human-in-the-loop. Credential của automation nên là workload identity ngắn hạn, không phải access key tĩnh đặt trong script.
+For sensitive operations, use approval/dual control or human-in-the-loop. Automation credentials should be short-lived workload identities, not static access keys embedded in scripts.
 
-## 20. Monitoring và alerting
+## 20. Monitoring and alerting
 
-Theo dõi cả tiến trình lẫn kết quả thực tế:
+Track both progress and actual outcomes:
 
-| Metric/event | Ý nghĩa |
+| Metric/event | Meaning |
 |---|---|
-| Keys due for rotation | Số key đến hạn hoặc quá hạn |
-| Rotation success/failure | Tỷ lệ workflow hoàn tất và thất bại |
-| Rotation duration | Thời gian từ trigger đến activation/completion |
-| Consumer migration lag | Độ trễ consumer chuyển sang version mới |
-| Old-version operation count | Số operation còn dùng version cũ |
-| Rewrap/re-encryption progress | Số DEK/object đã xử lý và còn tồn |
-| Decrypt/sign failure rate | Lỗi phát sinh sau cutover |
-| Retry and throttle count | Dấu hiệu quota hoặc service instability |
-| Missing audit/event count | Rotation không có bằng chứng hoặc event pipeline lỗi |
-| Key age/cryptoperiod drift | Key vượt thời hạn policy |
+| Keys due for rotation | Number of keys due or overdue |
+| Rotation success/failure | Rate of completed and failed workflows |
+| Rotation duration | Time from trigger to activation/completion |
+| Consumer migration lag | Delay in consumers switching to the new version |
+| Old-version operation count | Operations still using the old version |
+| Rewrap/re-encryption progress | DEKs/objects processed and remaining |
+| Decrypt/sign failure rate | Errors occurring after cutover |
+| Retry and throttle count | Signs of quota limits or service instability |
+| Missing audit/event count | Rotations without evidence or failed event pipeline |
+| Key age/cryptoperiod drift | Keys exceeding policy limits |
 
-Alert nên phát khi rotation production thất bại, key quá hạn, consumer chưa chuyển trong thời hạn, operation cũ tiếp tục sau retirement hoặc xuất hiện rotation không có approval. Mỗi alert cần owner, severity, runbook và điều kiện đóng.
+Alerts should fire when production rotation fails, keys become overdue, consumers fail to transition within deadline, old operations continue after retirement, or an unapproved rotation occurs. Each alert needs an owner, severity, runbook, and closing criteria.
 
-Dashboard nên phân nhóm theo purpose, environment, owner và criticality. Không chỉ hiển thị số lượng rotation thành công; cần chỉ ra dependency chưa hoàn tất và key version cũ vẫn còn được sử dụng.
+Dashboards should group by purpose, environment, owner, and criticality. Do not display only the count of successful rotations; highlight incomplete dependencies and old key versions still in use.
 
-## 21. Audit và event cho automated rotation
+## 21. Audit and events for automated rotation
 
-Mỗi workflow cần lưu:
+Each workflow needs to record:
 
-- Rotation job ID và event ID.
-- Key ID, logical key ID và old/new version nếu nguồn cung cấp.
-- Trigger, policy version và cryptoperiod.
-- Actor/workload identity và approval reference.
-- Timestamp cho từng state transition.
-- KMS/HSM request ID và kết quả.
-- Consumer đã cập nhật, operation verify và test result.
-- Lỗi, retry, pause/resume và recovery action.
-- Thời điểm retire/disable/destroy nếu đã thực hiện.
+- Rotation job ID and event ID.
+- Key ID, logical key ID, and old/new versions if provided by the source.
+- Trigger, policy version, and cryptoperiod.
+- Actor/workload identity and approval reference.
+- Timestamps for each state transition.
+- KMS/HSM request ID and result.
+- Updated consumers, verified operations, and test results.
+- Errors, retries, pause/resume, and recovery actions.
+- Retire/disable/destroy timestamps if executed.
 
-Event success chỉ được phát khi điều kiện success đã định nghĩa đạt. Nếu chỉ tạo version mới mà consumer chưa migrate, nên phát event riêng như key.version.created hoặc rotation.phase.completed, không tuyên bố toàn bộ workflow hoàn tất.
+A success event must only be emitted when defined success criteria are met. If only a new version was created and consumers have not yet migrated, emit a separate event such as `key.version.created` or `rotation.phase.completed`, rather than claiming the entire workflow is complete.
 
-Audit không ghi key bytes, password, secret, plaintext hoặc wrapped key material. Log cần được bảo vệ khỏi sửa đổi và quyền quản trị audit nên tách khỏi quyền của rotation automation.
+Audits must not log key bytes, passwords, secrets, plaintext, or wrapped key material. Logs must be protected from tampering, and audit administration permissions should be separated from rotation automation permissions.
 
-## 22. Lịch rotation và điều phối tải
+## 22. Rotation scheduling and load coordination
 
-Nếu hàng nghìn key cùng đến hạn một thời điểm, scheduler có thể tạo tải đột biến cho KMS/HSM, consumer và event pipeline.
+If thousands of keys become due simultaneously, the scheduler can create load spikes on the KMS/HSM, consumers, and event pipeline.
 
-Các kỹ thuật điều phối:
+Coordination techniques:
 
-- Jitter thời điểm chạy trong một cửa sổ được policy cho phép.
-- Giới hạn concurrency theo account, region, HSM partition và key purpose.
-- Chia batch theo owner hoặc dependency group.
-- Ưu tiên key criticality và key quá hạn.
-- Tránh rotation đồng thời các key có chung dependency nếu có thể làm gián đoạn dịch vụ.
-- Theo dõi quota và throttle trước khi tăng concurrency.
-- Có pause switch để dừng workflow mới khi có incident.
+- Jitter execution times within a policy-approved window.
+- Limit concurrency by account, region, HSM partition, and key purpose.
+- Batch by owner or dependency group.
+- Prioritize key criticality and overdue keys.
+- Avoid rotating keys sharing the same dependency simultaneously if it could disrupt service.
+- Monitor quotas and throttling before increasing concurrency.
+- Provide a pause switch to halt new workflows during an incident.
 
-Jitter không được làm vượt cryptoperiod tối đa hoặc deadline tuân thủ. Với key quan trọng, cần lịch được phê duyệt và có khả năng ưu tiên thay vì chỉ random thời điểm.
+Jitter must not push past the maximum cryptoperiod or compliance deadline. For critical keys, use an approved schedule with prioritization rather than purely random timing.
 
-## 23. Ví dụ cấu hình rotation policy
+## 23. Example rotation policy configuration
 
-Ví dụ YAML dưới đây minh họa policy logic cho một KEK dùng trong production:
+The YAML example below illustrates a logical policy for a KEK used in production:
 
 ~~~yaml
 rotation_policy:
@@ -427,11 +427,11 @@ rotation_policy:
     alert_on_failure: true
 ~~~
 
-Đây là ví dụ mô hình hóa, không phải schema dùng trực tiếp cho một KMS cụ thể. Cryptoperiod và retention phải dựa trên policy của tổ chức, chuẩn áp dụng và phân tích rủi ro. Đặc biệt, không đặt destruction tự động nếu chưa có dependency proof và phê duyệt phù hợp.
+This is a modeling example, not a schema used directly by a specific KMS. Cryptoperiod and retention must be based on organizational policy, applicable standards, and risk analysis. In particular, do not enable automatic destruction without dependency proof and appropriate approval.
 
-## 24. Ví dụ pseudo-workflow
+## 24. Example pseudo-workflow
 
-Logic orchestration có thể được biểu diễn như sau:
+Orchestration logic can be expressed as follows:
 
 ~~~text
 job = load_rotation_job(rotation_job_id)
@@ -466,63 +466,63 @@ finally:
     release_lock_if_owned(job.logical_key_id, fencing_token)
 ~~~
 
-Pseudo-workflow nhấn mạnh việc lưu checkpoint và tìm lại version đã tạo sau timeout. Triển khai thật cần xử lý crash giữa các bước, transaction boundary, idempotency API, quyền và trạng thái KMS/HSM. Không xem try/finally là cơ chế đảm bảo mọi thao tác đã được rollback nếu process hoặc host bị dừng đột ngột.
+This pseudo-workflow highlights saving checkpoints and looking up a created version after a timeout. Real implementations must handle crashes between steps, transaction boundaries, API idempotency, permissions, and KMS/HSM state. Do not treat `try/finally` as a guarantee that all operations are rolled back if the process or host terminates abruptly.
 
-## 25. Kiểm thử automation trước production
+## 25. Testing automation before production
 
-Trước khi bật rotation tự động cho key production, cần kiểm thử:
+Before enabling automated rotation for production keys, test:
 
-- Trigger đúng key đến hạn và bỏ qua key chưa đến hạn.
-- Default deny khi thiếu owner, purpose, approval hoặc dependency.
-- Chỉ một workflow chạy cho cùng logical key.
-- Timeout sau khi KMS tạo version nhưng trước khi lưu response.
-- Event publish thất bại sau khi rotation đã hoàn tất.
-- Consumer nhận event trùng hoặc sai thứ tự.
-- Consumer không tương thích với algorithm/key version mới.
-- Rewrap hoặc re-encryption thất bại giữa batch.
-- KMS/HSM throttle, outage hoặc permission bị thu hồi.
-- Restore dữ liệu và decrypt bằng version được giữ lại.
-- Retire không xảy ra khi còn dependency.
-- Rotation compromise path disable key cũ theo đúng incident policy.
+- Triggering exactly due keys and skipping keys not yet due.
+- Default deny when owner, purpose, approval, or dependencies are missing.
+- Only one workflow running for the same logical key.
+- Timeout after KMS creates a version but before saving the response.
+- Event publication failure after rotation has completed.
+- Consumers receiving duplicate or out-of-order events.
+- Consumers incompatible with the new algorithm/key version.
+- Rewrap or re-encryption failing mid-batch.
+- KMS/HSM throttling, outage, or revoked permissions.
+- Restoring data and decrypting with the retained version.
+- Retirement not occurring while dependencies remain.
+- Compromise rotation path disabling the old key per incident policy.
 
-Chạy dry-run để hiển thị key sẽ bị tác động, dependency, action, thời gian và approval cần thiết. Dry-run không thay thế test thực tế trên key test và dữ liệu thử nghiệm.
+Run a dry-run to display affected keys, dependencies, actions, timing, and required approvals. A dry-run does not replace actual tests on test keys and test data.
 
-## 26. Những sai lầm thường gặp
+## 26. Common mistakes
 
-- **Chỉ tạo key version mới rồi đánh dấu Completed:** consumer và dữ liệu có thể chưa chuyển đổi.
-- **Coi rotation là re-encryption:** có thể ciphertext vẫn phụ thuộc key cũ.
-- **Không kiểm tra inventory/dependency:** bỏ sót backup, archive hoặc batch job.
-- **Không có idempotency:** retry tạo nhiều key version.
-- **Không khóa cạnh tranh:** hai workflow cùng activate hoặc đổi alias.
-- **Retry mù khi timeout:** thao tác đã thành công nhưng bị lặp.
-- **Xóa key cũ ngay:** dữ liệu lịch sử có thể mất khả năng giải mã.
-- **Bật lại key bị compromise để rollback:** khôi phục đường tấn công.
-- **Automation có quyền admin rộng:** một lỗi script có thể tác động toàn bộ key.
-- **Không giới hạn concurrency:** gây throttle hoặc outage KMS/HSM.
-- **Phát success event quá sớm:** monitoring và consumer hiểu sai trạng thái.
-- **Không có pause/kill switch:** lỗi lan rộng trước khi operator can thiệp.
-- **Không test restore:** rotation thành công nhưng recovery thất bại.
-- **Không theo dõi consumer cũ:** version cũ tiếp tục được sử dụng ngoài dự kiến.
+- **Only creating a new key version and marking Completed:** consumers and data may not have migrated yet.
+- **Equating rotation with re-encryption:** ciphertext may still depend on the old key.
+- **Not checking inventory/dependencies:** missing backups, archives, or batch jobs.
+- **No idempotency:** retries create multiple key versions.
+- **No concurrency locking:** two workflows simultaneously activate or switch aliases.
+- **Blindly retrying on timeout:** an operation that already succeeded gets repeated.
+- **Deleting the old key immediately:** historical data may lose decryptability.
+- **Re-enabling a compromised key to roll back:** restores the attack path.
+- **Giving automation broad admin privileges:** a single script bug can impact all keys.
+- **Not limiting concurrency:** causes KMS/HSM throttling or outages.
+- **Emitting success events too early:** monitoring and consumers misread the state.
+- **No pause/kill switch:** errors spread before an operator can intervene.
+- **Not testing restore:** rotation succeeds while recovery fails.
+- **Not tracking old consumers:** the old version continues being used unexpectedly.
 
-## 27. Checklist triển khai automated key rotation
+## 27. Automated key rotation implementation checklist
 
-- [ ] Key có owner, purpose, criticality và inventory đầy đủ.
-- [ ] Cryptoperiod và trigger được định nghĩa theo policy.
-- [ ] Đã xác định native rotation hay workflow thay key resource.
-- [ ] Đã hiểu semantics version và khả năng decrypt dữ liệu cũ của KMS/HSM.
-- [ ] Dependency bao gồm application, batch, backup, archive và DR.
-- [ ] Preflight kiểm tra policy, approval, quota, recovery và trạng thái key.
-- [ ] Workflow có state machine và checkpoint bền vững.
-- [ ] Có idempotency token, lock/lease và fencing khi cần.
-- [ ] Retry có phân loại lỗi, backoff, giới hạn và kiểm tra state sau timeout.
-- [ ] Consumer migration, overlap và verification có tiêu chí hoàn tất.
-- [ ] Rewrap/re-encryption có checkpoint, integrity check và recovery path.
-- [ ] Version cũ chỉ retire/destroy sau dependency và retention check.
-- [ ] Rotation automation dùng workload identity và least privilege.
-- [ ] Có approval/dual control cho key và thao tác critical.
-- [ ] Audit ghi actor, trigger, version, state transition và kết quả.
-- [ ] Monitoring theo dõi failure, overdue, lag, old-version use và event delivery.
-- [ ] Có pause switch, incident workflow và runbook rõ ràng.
-- [ ] Đã dry-run, kiểm thử failure mode và diễn tập restore.
+- [ ] Keys have owners, purposes, criticality, and complete inventory.
+- [ ] Cryptoperiods and triggers are defined by policy.
+- [ ] Native rotation vs. key-resource replacement workflow is determined.
+- [ ] KMS/HSM version semantics and old-data decryption behavior are understood.
+- [ ] Dependencies include applications, batches, backups, archives, and DR.
+- [ ] Preflight checks policy, approval, quota, recovery, and key state.
+- [ ] Workflow has a state machine and durable checkpoints.
+- [ ] Idempotency tokens, locks/leases, and fencing are present where needed.
+- [ ] Retries classify errors, use backoff, have bounds, and verify state after timeouts.
+- [ ] Consumer migration, overlap, and verification have completion criteria.
+- [ ] Rewrap/re-encryption has checkpoints, integrity checks, and a recovery path.
+- [ ] Old versions are retired/destroyed only after dependency and retention checks.
+- [ ] Rotation automation uses workload identity and least privilege.
+- [ ] Approval/dual control exists for critical keys and operations.
+- [ ] Audit logs actor, trigger, versions, state transitions, and outcomes.
+- [ ] Monitoring tracks failures, overdue keys, lag, old-version usage, and event delivery.
+- [ ] Pause switch, incident workflow, and clear runbooks are in place.
+- [ ] Dry-runs, failure-mode tests, and restore drills have been performed.
 
-Automated key rotation giúp tổ chức thực hiện cryptoperiod nhất quán và giảm sai sót thủ công, nhưng chỉ hoàn tất khi version mới được sử dụng đúng, consumer đã chuyển đổi và khả năng giải mã/xác minh lịch sử vẫn được bảo đảm. Workflow cần inventory và dependency đầy đủ, preflight, state machine, idempotency, retry có kiểm soát, audit và monitoring. Version cũ chỉ được retire hoặc destroy sau khi có bằng chứng không còn phụ thuộc; với key bị compromise, phải dùng incident response thay vì rollback mù quáng.
+Automated key rotation helps organizations enforce cryptoperiods consistently and reduce manual errors, but it is only complete when the new version is used properly, consumers have transitioned, and historical decryption/verification remains assured. Workflows require complete inventory and dependencies, preflight checks, a state machine, idempotency, controlled retries, auditing, and monitoring. Old versions may only be retired or destroyed after proof that no dependencies remain; for compromised keys, incident response must be used rather than blind rollback.

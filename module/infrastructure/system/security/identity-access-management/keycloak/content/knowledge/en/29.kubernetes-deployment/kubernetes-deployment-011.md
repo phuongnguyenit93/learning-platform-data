@@ -1,84 +1,84 @@
-# Quan sát rollout và khôi phục khi triển khai lỗi
+# Observing Rollouts and Recovering from Failed Deployments
 
-Một rollout Keycloak chỉ thành công khi những pod mới không chỉ sẵn sàng theo Kubernetes mà còn thực hiện đúng các luồng danh tính. Trang quản trị mở được hoặc Deployment báo đủ replica chưa chứng minh issuer, MFA, federation, token và refresh hoạt động như trước.
+A Keycloak rollout succeeds only when new pods are not just Kubernetes-ready, but also execute identity flows accurately. An accessible admin page or a Deployment reporting desired replicas does not prove issuer, MFA, federation, tokens, and refresh work as before.
 
-Khi rollout lỗi, cần xác định thay đổi chỉ nằm ở workload hay đã tác động tới schema, dữ liệu, secret hoặc quan hệ tin cậy. Đổi lại image cũ có thể phù hợp trong một số trường hợp, nhưng không tự hoàn tác những lớp đó.
+When a rollout fails, determine whether changes touched only the workload or also affected schemas, data, secrets, or trust relationships. Reverting to an old image may suit some cases, yet never automatically undoes those deeper layers.
 
-Bài học thuộc chương **Triển khai Kubernetes**, tập trung vào quan sát rollout, tiêu chí dừng và lựa chọn khôi phục Keycloak. Nội dung áp dụng cho hệ thống danh tính chung tích hợp OIDC/SAML, không phụ thuộc ngôn ngữ hay framework của ứng dụng.
+This lesson in the **Kubernetes Deployment** chapter focuses on observing Keycloak rollouts, stop criteria, and recovery choices. Content applies to general OIDC/SAML identity systems, independent of application language or framework.
 
-## 1. Xác định ai sở hữu workload
+## 1. Identify Who Owns the Workload
 
-Trước khi thao tác, xác định deployment được quản lý bằng gì:
+Before acting, determine what manages the deployment:
 
-| Cơ chế | Nguồn ý định cần xem | Lưu ý khi khôi phục |
+| Mechanism | Source of Intent to Inspect | Recovery Considerations |
 |---|---|---|
-| Deployment trực tiếp | Manifest/revision Pod template | Có thể có lịch sử rollout, nhưng không chứa mọi dữ liệu ngoài template |
-| StatefulSet | Manifest, revision và chiến lược cập nhật tương ứng | Không áp dụng máy móc mọi thao tác của Deployment |
-| Operator | Custom resource và semantics controller | Sửa workload con có thể bị reconcile ghi đè |
-| Helm/GitOps | Release/chart và nguồn cấu hình được reconcile | Thay đổi tay có thể bị hệ thống tự đưa về trạng thái nguồn |
+| Direct Deployment | Manifest / Pod template revisions | Has rollout history, but excludes external state outside template |
+| StatefulSet | Manifest, revisions, and corresponding update strategy | Do not mechanically apply all Deployment operations |
+| Operator | Custom resource and controller semantics | Editing child workloads may be overwritten by reconciliation |
+| Helm/GitOps | Release/chart and reconciled config sources | Manual edits may be automatically reverted to source state |
 
-Không mặc định Keycloak luôn chạy bằng một loại controller duy nhất. Kiểm tra `ownerReferences`, resource đích và nguồn quản lý thực tế.
+Do not assume Keycloak always runs under one controller type. Inspect `ownerReferences`, target resources, and the actual governing source.
 
-Nếu cần dừng tiến trình thay đổi, dùng cơ chế phù hợp với controller/công cụ. Không dừng hoặc sửa hàng loạt controller ngoài phạm vi chỉ để giữ một pod chẩn đoán.
+To halt an ongoing change, use the mechanism matching the controller/tool. Never mass-stop or edit out-of-scope controllers just to keep one pod around for diagnostics.
 
-## 2. Ghi lại hợp đồng của bản phát hành
+## 2. Record the Release Contract
 
-Một hồ sơ phát hành nên có:
+A release record should capture:
 
-- Image digest và phiên bản Keycloak.
-- Provider/theme và lựa chọn build-time thay đổi.
-- Runtime configuration không bí mật cùng tham chiếu phiên bản secret phù hợp.
-- Thay đổi realm/client/flow nếu có.
-- Có migration schema/dữ liệu hay không và đường nâng cấp được hỗ trợ.
-- Yêu cầu cluster/cache và khả năng cùng chạy phiên bản cũ/mới.
-- Tiêu chí thành công, dừng và phương án khôi phục đã được chọn.
+- Image digest and Keycloak version.
+- Changed providers/themes and build-time options.
+- Non-secret runtime configuration plus matching secret version references.
+- Realm/client/flow changes if any.
+- Whether schema/data migrations occur and the supported upgrade path.
+- Cluster/cache requirements and mixed old/new version compatibility.
+- Chosen success criteria, stop triggers, and recovery plan.
 
-Không lưu mật khẩu, private key hoặc token vào hồ sơ này. Reviewer cần biết thay đổi nào xảy ra và ảnh hưởng gì, không cần giá trị credential.
+Never store passwords, private keys, or tokens in this record. Reviewers need to know what changed and its impact, not credential values.
 
-### Không coi cùng một tag là cùng artifact
+### Do Not Treat the Same Tag as the Same Artifact
 
-Nếu tag có thể được ghi đè, lịch sử ghi một tên tag chưa đủ xác định nội dung từng pod. Dùng digest/image ID và bằng chứng pipeline để đối chiếu.
+If tags can be overwritten, recording only a tag name fails to identify pod contents. Correlate via digest/image ID and pipeline evidence.
 
-Tương tự, một image không đổi vẫn có thể nhận Secret/ConfigMap hoặc realm configuration mới. Rollout quan sát cần bao phủ tất cả lớp thay đổi trong lần phát hành.
+Likewise, an unchanged image can still receive a new Secret, ConfigMap, or realm configuration. Rollout observation must cover every layer changed in the release.
 
-## 3. Chuẩn bị trước rollout
+## 3. Pre-Rollout Preparation
 
-Các điều kiện quan trọng:
+Key prerequisites:
 
-1. Đường nâng cấp và khả năng tương thích đã được xác nhận theo phiên bản.
-2. Image optimized/provider đã được thử trong môi trường đại diện.
-3. Database backup/khả năng phục hồi được kiểm chứng theo rủi ro thay đổi.
-4. Dung lượng cho node tăng tạm và cho trường hợp mất node đã được tính.
-5. Probe, draining và termination phù hợp.
-6. Có tài khoản/client kiểm thử với phạm vi rõ để chạy các flow quan trọng.
-7. Dashboard/log/audit cần thiết có sẵn trước khi thay đổi.
+1. Upgrade path and compatibility confirmed for the exact version.
+2. Optimized image and providers tested in a representative environment.
+3. Database backup and restore readiness verified proportional to change risk.
+4. Capacity accounted for temporary surge nodes and potential node loss.
+5. Appropriate probes, draining, and termination budgets.
+6. Scoped test accounts and clients ready to exercise critical flows.
+7. Needed dashboards, logs, and audit trails available prior to change.
 
-Không giả định một rollout Kubernetes thông thường luôn phù hợp với mọi nâng cấp Keycloak. Nếu phiên bản/schema không cho phép trộn node cũ và mới, phải dùng quy trình nâng cấp được hỗ trợ thay vì cố ép rolling update.
+Do not assume a standard Kubernetes rollout suits every Keycloak upgrade. If versions or schemas prohibit mixing old and new nodes, use the supported upgrade workflow rather than forcing a rolling update.
 
-## 4. Nhìn rollout theo nhiều tầng
+## 4. Observe Rollouts Across Multiple Layers
 
 ```mermaid
 flowchart LR
-    IMAGE[Artifact và cấu hình] --> POD[Pod được tạo và chạy]
-    POD --> READY[Probe và endpoint sẵn sàng]
-    READY --> CLUSTER[Cluster và database đúng]
-    CLUSTER --> FLOW[Flow danh tính hoạt động]
-    FLOW --> CLIENT[Ứng dụng/API nhận đúng kết quả]
+    IMAGE[Artifact and config] --> POD[Pods created and running]
+    POD --> READY[Probes and endpoints ready]
+    READY --> CLUSTER[Cluster and database healthy]
+    CLUSTER --> FLOW[Identity flows working]
+    FLOW --> CLIENT[Apps/APIs receive expected results]
 ```
 
-Các tầng không suy ra hoàn toàn từ nhau:
+Layers do not fully imply one another:
 
-- Pod `Running` có thể chưa ready.
-- Ready có thể chưa chứng minh một custom provider hoạt động đúng.
-- Token endpoint trả thành công chưa chứng minh audience/role đúng.
-- API đang nhận token cache chưa chứng minh pod mới cấp token được.
-- Console mở được chưa chứng minh LDAP hoặc SAML đang hoạt động.
+- A `Running` Pod may not be ready.
+- Readiness may not prove a custom provider works accurately.
+- A succeeding token endpoint does not prove audience/roles are right.
+- APIs accepting cached tokens do not prove new pods can issue tokens.
+- An accessible Admin Console does not prove LDAP or SAML works.
 
-Chọn bằng chứng cho từng tầng thay vì chỉ đợi một điều kiện Kubernetes.
+Gather evidence at each layer rather than waiting on a single Kubernetes condition.
 
-## 5. Quan sát điều kiện rollout của controller
+## 5. Inspect Controller Rollout Conditions
 
-Với Deployment do mình quản lý, có thể đọc trạng thái và chờ rollout, ví dụ:
+For self-managed Deployments, inspect status and wait on rollout, for example:
 
 ```bash
 kubectl get deployment <deployment-name> -n <namespace>
@@ -90,19 +90,19 @@ kubectl rollout history deployment/<deployment-name> \
   -n <namespace>
 ```
 
-Các lệnh là ví dụ; phải thay đúng resource/namespace. StatefulSet hoặc Operator cần kiểm tra trạng thái và cơ chế tương ứng.
+Commands are illustrative; substitute exact resource and namespace names. StatefulSets or the Operator require inspecting their respective statuses and mechanisms.
 
-### Hiểu đúng ý nghĩa timeout/deadline
+### Understand Timeouts and Deadlines Accurately
 
-`kubectl rollout status` hết thời gian chờ không tự rollback workload. Controller có thể vẫn tiếp tục làm việc sau khi lệnh trả về.
+`kubectl rollout status` timing out does not automatically roll back the workload. The controller may keep progressing after the CLI exits.
 
-Một điều kiện như `ProgressDeadlineExceeded` của Deployment cũng không có nghĩa Kubernetes đã tự khôi phục phiên bản trước. Runbook phải quyết định bước tiếp theo theo thiết kế.
+A Deployment condition like `ProgressDeadlineExceeded` also does not mean Kubernetes restored the prior version. Runbooks must decide next steps per design.
 
-Đối chiếu generation/revision và số replica updated/ready/available để tránh nhìn trạng thái cũ. Nếu controller chưa quan sát được ý định mới, chưa thể dùng điều kiện cũ để kết luận bản phát hành thành công.
+Cross-check generation/revision and updated/ready/available replica counts to avoid reading stale status. If the controller has not yet observed the new intent, older healthy conditions cannot sign off on the release.
 
-## 6. Pod, sự kiện và log giải thích điều gì?
+## 6. What Pods, Events, and Logs Explain
 
-Có thể quan sát pod và sự kiện trong phạm vi được phép:
+Inspect pods and events within authorized scope:
 
 ```bash
 kubectl get pods -n <namespace> -l app=keycloak -o wide
@@ -116,216 +116,216 @@ kubectl logs <pod-name> -n <namespace> \
   -c keycloak --previous --tail=100
 ```
 
-`--previous` hữu ích khi lần container trước đã thoát; log hiện tại có thể không chứa nguyên nhân lần restart trước.
+`--previous` helps when the prior container exited; current logs may omit why the previous restart happened.
 
-Cần phân biệt:
+Distinguish states clearly:
 
-| Trạng thái/dấu hiệu | Hướng điều tra |
+| Status / Signal | Investigation Direction |
 |---|---|
-| Pending | Scheduling, resource, volume, policy và image pull prerequisites |
-| ImagePullBackOff | Reference/digest, registry, quyền pull và mạng |
-| CrashLoopBackOff | Process thoát/restart; xem nguyên nhân, không coi backoff là lỗi gốc |
-| OOMKilled | Bộ nhớ, giới hạn, profile tải và thay đổi runtime/provider |
-| Running nhưng không ready | Probe, startup, database, cluster hoặc endpoint quản lý |
-| Ready rồi lặp lại restart | Liveness, phụ thuộc chung hoặc tài nguyên không ổn định |
+| Pending | Scheduling, resources, volumes, policies, and image pull prerequisites |
+| ImagePullBackOff | Reference/digest, registry, pull credentials, and network |
+| CrashLoopBackOff | Process exiting/restarting; find root exit cause rather than treating backoff as root error |
+| OOMKilled | Memory, limits, load profile, and runtime/provider changes |
+| Running but not ready | Probes, startup, database, cluster, or management endpoints |
+| Ready then repeated restarts | Liveness, shared dependencies, or unstable resources |
 
-Log có thể chứa thông tin nhạy cảm. Giới hạn thời gian/output và xử lý trước khi đưa vào ticket; không in toàn bộ environment hoặc file cấu hình để tìm một lỗi cụ thể.
+Logs can contain sensitive data. Bound time windows and output, and sanitize before pasting into tickets; never print entire environments or config files to hunt down one specific error.
 
-## 7. Probe và thời gian ổn định
+## 7. Probes and Stabilization Windows
 
-Startup, readiness và liveness phục vụ mục tiêu khác nhau:
+Startup, readiness, and liveness serve distinct objectives:
 
-- Startup cho phép server hoàn thành khởi tạo trong giới hạn phù hợp.
-- Readiness quyết định pod có nên nhận lưu lượng.
-- Liveness quyết định khi nào process cần restart theo thiết kế.
+- Startup lets the server finish initialization within an appropriate limit.
+- Readiness governs whether a pod should receive traffic.
+- Liveness decides when a process must restart per design.
 
-Một liveness phụ thuộc quá chặt vào database có thể gây restart hàng loạt khi database chậm. Startup quá ngắn có thể làm node mới không bao giờ hoàn tất công việc hợp lệ.
+Liveness coupled too tightly to the database can trigger mass restarts when the database slows. An overly short startup probe can prevent new nodes from finishing valid initialization.
 
-Nếu dùng một khoảng thời gian ready ổn định trước khi coi replica available, cần chọn theo bằng chứng. Khoảng thời gian đó giúp giảm tín hiệu khỏe tức thời nhưng vẫn không thay thế kiểm thử flow.
+If using a readiness stabilization window (`minReadySeconds`) before marking replicas available, base it on evidence. That window dampens transient healthy flaps, yet still does not replace functional flow tests.
 
-Không kéo dài mọi timeout chỉ để rollout qua; xác định giai đoạn đang chậm và nguyên nhân.
+Do not extend all timeouts blindly just to push a rollout through; pinpoint which stage is slow and why.
 
-## 8. Chiến lược cập nhật và ngân sách dung lượng
+## 8. Update Strategy and Capacity Budgets
 
-Với Deployment, các giá trị như `maxSurge` và `maxUnavailable` ảnh hưởng số pod thêm tạm và số pod có thể không available. Chúng phải phù hợp với đường nâng cấp Keycloak đã chọn.
+For Deployments, `maxSurge` and `maxUnavailable` control temporary extra pods and permissible unavailable pods. They must align with the chosen Keycloak upgrade path.
 
-Cần tính:
+Account for:
 
-- Tổng connection pool khi node cũ và mới cùng tồn tại.
-- Năng lực còn lại lúc một node bị drain.
-- Tài nguyên để schedule node mới.
-- Tải cache lạnh/cluster join.
-- Quota của LDAP/IdP và kho khóa ngoài.
+- Total connection pools while old and new nodes overlap.
+- Remaining capacity while one node drains.
+- Resources to schedule new nodes.
+- Cold cache and cluster join load.
+- External LDAP/IdP and keystore quotas.
 
-Một rollout không làm giảm số replica available vẫn có thể gây database overload vì số connection tăng tạm.
+Even a rollout that keeps all desired replicas available can overload the database due to temporary connection spikes.
 
-### PodDisruptionBudget không thay thế chiến lược rollout
+### PodDisruptionBudget Does Not Replace Rollout Strategy
 
-PDB chủ yếu giới hạn những gián đoạn đi qua cơ chế eviction tự nguyện tương ứng. Không xem nó là công cụ tự động ngăn Deployment controller thực hiện mọi lần xóa pod trong rolling update.
+PDBs primarily constrain disruptions routed through voluntary eviction APIs. Do not treat them as an automatic block against Deployment controller pod deletions during rolling updates.
 
-Cần cấu hình chiến lược cập nhật của controller và placement phù hợp, đồng thời hiểu các loại gián đoạn không được PDB ngăn chặn.
+Configure controller update strategies and placement appropriately while understanding which disruptions PDBs do not block.
 
-## 9. Cluster và database trong quá trình rollout
+## 9. Cluster and Database During Rollouts
 
-Mỗi node mới cần tham gia đúng cụm và dùng dữ liệu phù hợp. Quan sát:
+Each new node must join the right cluster and use matching data. Observe:
 
-- Membership có đúng số và đúng môi trường không.
-- Join/leave có hội tụ trong giới hạn mong đợi không.
-- Có node liên tục bị nghi ngờ mất liên lạc không.
-- Transport/credential/chứng thư có tương thích không.
-- Database pool, lock và migration có bình thường không.
-- Đối tượng mới sau migration có đúng quyền không.
+- Whether membership has the right count and environment.
+- Whether join/leave converges within expected bounds.
+- Whether nodes repeatedly get suspected of losing contact.
+- Whether transport, credentials, and certificates are compatible.
+- Whether database pools, locks, and migrations look healthy.
+- Whether new objects post-migration have proper privileges.
 
-Không suy rằng node ready thì không có vấn đề cache/state. Kiểm thử request qua node khác nhau theo phạm vi và flow đại diện.
+Do not assume a ready node has no cache/state issues. Exercise requests across different nodes across representative scopes and flows.
 
-### Migration là điểm quyết định khôi phục
+### Migrations Are the Recovery Decision Point
 
-Nếu startup phiên bản mới đã cập nhật schema, phải biết phiên bản cũ có được phép sử dụng schema đó hay không. Không chạy lại image cũ chỉ vì nó từng hoạt động trước rollout.
+If new-version startup already updated the schema, know whether the prior version is permitted to use that schema. Never re-run an old image solely because it worked before the rollout.
 
-Khi migration đang chờ hoặc thất bại, xác định tiến trình đang thực hiện và trạng thái database. Không tự sửa schema hoặc xóa lock để buộc rollout tiếp tục.
+When a migration is waiting or failed, identify the active process and database state. Never manually alter schemas or clear locks to force a rollout forward.
 
-## 10. Kiểm thử flow danh tính ngay trong rollout
+## 10. Testing Identity Flows During Rollout
 
-Một bộ kiểm tra đại diện có thể gồm:
+A representative test suite can cover:
 
-| Flow | Bằng chứng cần có |
+| Flow | Required Evidence |
 |---|---|
-| OIDC login mới | Đúng redirect, state/nonce/PKCE theo flow và tạo phiên đúng |
-| Token request mới | Chữ ký/issuer/audience và quyền đúng |
-| Refresh | Hoạt động theo chính sách, kể cả khi chuyển node |
-| Client credentials | Automation/dịch vụ lấy token mới thành công |
-| MFA/required action | Các bước còn hoạt động với provider/theme mới |
-| LDAP/IdP | Không lỗi mapping, timeout hoặc liên kết danh tính |
-| SAML | Binding, chữ ký, recipient và callback phù hợp |
-| Logout/account | Luồng kết thúc phiên và tự phục vụ cần thiết |
-| Admin/automation | Thao tác đúng quyền qua đường được bảo vệ |
+| New OIDC login | Accurate redirects, state/nonce/PKCE per flow, and proper session creation |
+| New token request | Valid signature, issuer, audience, and permissions |
+| Refresh | Works per policy, including across node switches |
+| Client credentials | Automation/services obtain new tokens cleanly |
+| MFA / required actions | Steps continue working with new providers/themes |
+| LDAP / IdP | No mapping errors, timeouts, or identity linking failures |
+| SAML | Matching bindings, signatures, recipients, and callbacks |
+| Logout / account | Required session termination and self-service flows |
+| Admin / automation | Authorized operations succeed via protected paths |
 
-Không dùng credential toàn quyền cho mọi phép thử. Không ghi token, code hoặc cookie vào báo cáo để chứng minh thành công.
+Do not run every test using super-admin credentials. Never record tokens, codes, or cookies in reports as proof of success.
 
-### Kiểm tra token cũ và token mới riêng
+### Test Old Tokens and New Tokens Separately
 
-Token cũ có thể còn hợp lệ tại API trong khi Keycloak mới không cấp được token. Token mới cũng có thể cấp được nhưng chứa claim sai do mapper/configuration thay đổi.
+Old tokens may remain valid at APIs while the new Keycloak fails to issue tokens. New tokens may also issue yet carry wrong claims due to mapper/configuration changes.
 
-Với một quyền vừa thu hồi, cần phân biệt độ trễ phản ánh trong token đã cấp với lỗi cấu hình mới. Đánh giá theo chính sách thực tế, không kết luận chỉ từ một claim trong token cache.
+For recently revoked permissions, distinguish normal propagation latency on already-issued tokens from a regression in new config. Evaluate against actual policy rather than checking a single cached token claim.
 
-## 11. Theo dõi so với baseline
+## 11. Comparing Against Baseline
 
-Trước rollout, ghi baseline đại diện cho cùng khoảng tải/flow. Trong rollout, theo dõi:
+Before rollout, record a baseline representing matching load and flows. During rollout, track:
 
-- Tỷ lệ lỗi login/token theo nhóm client/realm phù hợp.
-- p95/p99 và phân bố latency, không chỉ trung bình.
-- Timeout và lỗi do edge hoặc phụ thuộc.
-- CPU, bộ nhớ, restart, queue và pool.
-- LDAP/IdP quota hoặc thời gian phản hồi.
-- Lỗi theme, CSP, redirect loop hoặc issuer mismatch ở trình duyệt/client.
+- Login/token error rates segmented by appropriate client/realm groups.
+- p95/p99 and latency distributions, not just averages.
+- Timeouts and errors at the edge or dependencies.
+- CPU, memory, restarts, queues, and pools.
+- LDAP/IdP quotas and response times.
+- Theme, CSP, redirect loop, or issuer mismatch errors at browsers/clients.
 
-Nếu có thể phân nhóm an toàn, so node/image cũ và mới. Không tạo nhãn metrics theo username hoặc token; chọn mức phân loại có cardinality được kiểm soát.
+Where safe to segment, compare old vs. new nodes/images. Never use usernames or tokens as metric labels; choose bounded-cardinality dimensions.
 
-Không coi “không có cảnh báo” là bằng chứng đủ nếu cảnh báo chưa bao phủ flow vừa thay đổi.
+Do not treat "no alerts fired" as sufficient proof if alerts do not cover the flows just changed.
 
-## 12. Tiêu chí dừng phải có trước
+## 12. Stop Criteria Must Be Defined Upfront
 
-Những tín hiệu có thể yêu cầu dừng phát hành thêm:
+Signals that may require halting further rollout:
 
-- Tỷ lệ login/token lỗi vượt giới hạn đã chọn.
-- Issuer, chữ ký, audience hoặc quyền sai.
-- Migration/schema có trạng thái không rõ.
-- Membership không hội tụ hoặc có thành viên ngoài dự kiến.
-- Dung lượng database/pool hoặc tài nguyên vượt ngưỡng an toàn.
-- Rò rỉ credential/dữ liệu trong log hay response.
-- Flow MFA, federation hoặc callback quan trọng bị hỏng.
+- Login/token error rates exceed chosen thresholds.
+- Wrong issuer, signature, audience, or permissions.
+- Ambiguous migration/schema state.
+- Cluster membership fails to converge or unexpected members appear.
+- Database/pool capacity or compute resources cross safe bounds.
+- Credential or data leaks in logs or responses.
+- Critical MFA, federation, or callback flows broken.
 
-Ngưỡng phải phù hợp hệ thống, không lấy một tỷ lệ chung để áp cho mọi mức rủi ro. Một lỗi cấp quyền trái phép có thể cần dừng ngay dù số request bị ảnh hưởng rất nhỏ.
+Thresholds must fit the system rather than applying one generic percentage across all risk levels. An unauthorized privilege grant can warrant immediate halt even when affecting very few requests.
 
-Khi dừng, bảo toàn bằng chứng cần thiết và xác định controller còn tiếp tục thay đổi hay không. Không chỉ đóng terminal đang chờ rollout rồi nghĩ tiến trình đã dừng.
+When halting, preserve needed evidence and verify whether the controller continues applying changes. Never simply close a terminal running `rollout status` and assume deployment stopped.
 
-## 13. Chọn cách khôi phục theo lớp đã thay đổi
+## 13. Selecting Recovery by Changed Layer
 
-| Tình huống | Hướng xử lý cần đánh giá |
+| Scenario | Remediation Path to Evaluate |
 |---|---|
-| Sai runtime configuration, chưa có tác động dữ liệu không tương thích | Sửa cấu hình và rollout lại có kiểm soát |
-| Image/provider lỗi, schema vẫn tương thích với bản trước | Quay về artifact đã kiểm chứng qua nguồn quản lý phù hợp |
-| Migration đã thay schema không hỗ trợ downgrade | Dùng phương án nâng cấp sửa lỗi hoặc quy trình phục hồi được hỗ trợ |
-| Secret đã thay/thu hồi | Giữ credential an toàn, sửa workload; không phục hồi secret đã lộ |
-| Realm/client bị thay sai | Sửa đúng tài nguyên nếu có thể, đánh giá token/phiên đã phát sinh |
-| Database/dữ liệu cần restore | Dùng kế hoạch backup/restore với RPO/RTO và kiểm chứng an ninh |
-| Routing/TLS lỗi | Sửa đúng tầng edge/DNS/certificate, giữ issuer và validation |
+| Wrong runtime config, no incompatible data impact | Fix config and perform a controlled re-rollout |
+| Faulty image/provider, schema still backward-compatible | Revert to verified artifact via the proper managed source |
+| Migration altered schema without downgrade support | Apply supported hotfix upgrade or supported recovery procedure |
+| Secret rotated or revoked | Keep safe credentials, fix workload; never restore exposed secrets |
+| Realm/client misconfigured | Fix exact resources if feasible; assess already-issued tokens/sessions |
+| Database/data requires restore | Execute backup/restore plan with RPO/RTO and security re-verification |
+| Routing/TLS error | Fix exact edge/DNS/certificate layer; keep issuer and validation intact |
 
-Không có một nút rollback có thể hoàn tác toàn bộ các hàng trên.
+No single rollback button reverses every row above.
 
-### Khi rollback workload phù hợp
+### When Workload Rollback Is Appropriate
 
-Với Deployment quản lý trực tiếp, lịch sử revision có thể hỗ trợ quay Pod template về bản trước. Trước khi dùng, xác nhận revision đó là artifact mong muốn và tương thích dữ liệu hiện tại.
+For directly managed Deployments, revision history can help revert the Pod template to a prior revision. Before using it, confirm that revision holds the intended artifact and matches current data compatibility.
 
-Với Operator/Helm/GitOps, cập nhật nguồn ý định bằng cơ chế được hỗ trợ. Một thao tác trực tiếp trên resource con có thể bị reconcile thay ngược ngay sau đó.
+With Operator/Helm/GitOps, update the source of intent through supported mechanisms. Direct edits on child resources may be overwritten immediately by reconciliation.
 
-## 14. Giới hạn của rollback Kubernetes
+## 14. Limits of Kubernetes Rollback
 
-Pod template revision không tự lưu toàn bộ trạng thái của:
+Pod template revisions do not capture full state for:
 
-- Database và schema.
-- Realm/client configuration.
-- Secret/ConfigMap có cùng tên nhưng đã đổi nội dung.
-- Endpoint ngoài, chứng thư, DNS và proxy policy.
-- Khóa hoặc credential đã bị thu hồi.
+- Databases and schemas.
+- Realm/client configurations.
+- Same-named Secrets/ConfigMaps whose contents changed.
+- External endpoints, certificates, DNS, and proxy policies.
+- Revoked keys or credentials.
 
-Vì vậy, quay về revision cũ có thể vẫn đọc Secret mới. Điều đó có thể đúng và cần thiết, hoặc không tương thích với bản ứng dụng cũ; phải kiểm chứng.
+Hence reverting to an older revision may still mount new Secrets. That may be intentional and required, or incompatible with the older app release; verify it explicitly.
 
-Không đồng bộ rollback image bằng cách phục hồi tất cả secret cũ. Nếu một secret đã bị lộ, khôi phục nó tạo lại đường tấn công. Sửa tổ hợp artifact/configuration để tiếp tục dùng credential an toàn.
+Never pair an image rollback by blindly restoring all old secrets. If a secret was exposed, restoring it reopens the attack path. Reconcile the artifact/configuration combination so safe credentials remain active.
 
-Một tag cũ cũng không bảo đảm image cũ nếu tag trôi. Đây là lý do cần digest và hồ sơ phát hành.
+An old image tag also does not guarantee the old image if tags mutate. This is why digests and release records are essential.
 
-## 15. Nếu phải phục hồi database
+## 15. When Database Restore Is Required
 
-Restore là một thao tác dữ liệu có phạm vi lớn. Cần chọn mốc, đánh giá mất dữ liệu và bảo đảm không có bên khác tiếp tục ghi trái với kế hoạch.
+Restoring is a major data operation. Pick the restore point, assess data loss, and ensure no other writer continues mutating data outside the plan.
 
-Trước khi mở lại dịch vụ:
+Before reopening service:
 
-1. Ghép database với image/provider/configuration tương thích.
-2. Xác minh hostname/issuer, khóa và secret ngoài database.
-3. Áp dụng lại các thu hồi credential/quyền bắt buộc mới hơn mốc backup.
-4. Kiểm tra tài khoản, client, role và các flow đại diện.
-5. Kiểm tra nguồn dữ liệu/đường routing duy nhất đúng theo topology.
-6. Theo dõi kết nối mới, pool và trạng thái cluster.
+1. Pair the database with compatible image, providers, and configuration.
+2. Verify hostname/issuer, keys, and external secrets.
+3. Reapply mandatory credential/permission revocations newer than the backup point.
+4. Check accounts, clients, roles, and representative flows.
+5. Confirm a single authoritative data source and routing path per topology.
+6. Monitor new connections, pools, and cluster health.
 
-Không dùng realm export như full database backup khi mục tiêu phục hồi đòi hỏi trạng thái ngoài phạm vi export. Không restore một database cũ vào giữa cụm đang phục vụ mà chưa điều phối theo quy trình.
+Never use a realm export as a full database backup when recovery requires state outside export scope. Never restore an old database under a live cluster without full process coordination.
 
-## 16. Khôi phục xong vẫn cần xác nhận trạng thái ổn định
+## 16. Post-Recovery Stability Verification
 
-Hệ thống có thể hết lỗi ngay sau thao tác nhưng còn hàng đợi, connection chết hoặc client retry. Cần quan sát tới khi:
+Errors may drop right after action while queues, stale connections, or client retries linger. Continue observing until:
 
-- Số pod và digest đúng nguồn ý định.
-- Không còn node cũ/tạm tiếp tục nhận tải ngoài kế hoạch.
-- Membership, pool và dependency ổn định.
-- Login/token mới và những flow lỗi trước đó hoạt động đúng.
-- Latency/tỷ lệ lỗi trở về phạm vi chấp nhận.
-- Route, quyền và credential khẩn cấp đã được xử lý.
+- Pod counts and digests match the source of intent.
+- No stale or temporary nodes continue serving traffic unexpectedly.
+- Membership, pools, and dependencies stabilize.
+- New logins/tokens and previously broken flows succeed.
+- Latency and error rates return within acceptable bounds.
+- Temporary routes, privileges, and emergency credentials are cleaned up.
 
-Ghi lại những thay đổi nào còn giữ, những thay đổi nào đã hoàn tác và giới hạn còn tồn tại. Không chỉ ghi “rollback thành công” từ một mã exit.
+Document which changes remained, which were reverted, and any remaining constraints. Never record merely "rollback succeeded" from a CLI exit code.
 
-## 17. Ví dụ rollout lỗi trong nền tảng học tập
+## 17. Failed Rollout Example in the Learning Platform
 
-Một nền tảng cập nhật image có theme và provider mới. Kubernetes tạo được pod, readiness thành công, nhưng người dùng qua IdP đối tác gặp lỗi sau callback.
+A platform updates an image with a new theme and provider. Kubernetes creates pods and readiness passes, yet users logging in via a partner IdP fail after callback.
 
-Bộ kiểm thử flow phát hiện lỗi ở node mới; token máy-máy vẫn hoạt động nên dashboard tổng ban đầu không nổi bật. Nhóm dừng phát hành thêm theo cơ chế quản lý workload, giữ log có chọn lọc và xác định schema không thay đổi ngoài phạm vi tương thích.
+Flow tests catch errors on new nodes; machine-to-machine tokens keep working, so high-level dashboards look mostly normal at first. The team halts further rollout via the workload's management mechanism, captures targeted logs, and confirms no incompatible schema changes occurred.
 
-Nhóm quay về artifact trước bằng nguồn triển khai được quản lý, tiếp tục dùng runtime secret an toàn hiện tại. Sau đó kiểm thử lại callback IdP, MFA, token mới và sự ổn định qua các replica.
+They revert to the prior artifact through the managed deployment source while keeping current safe runtime secrets active. They then re-test IdP callbacks, MFA, new tokens, and stability across replicas.
 
-Trong một lần nâng cấp khác, startup đã thực hiện migration. Nhóm không dùng lại quy trình rollback image của lần trước. Họ thực hiện phương án khôi phục/nâng cấp phù hợp đã được chuẩn bị cho phiên bản đó, cùng kiểm chứng dữ liệu và các thu hồi bảo mật.
+In a separate upgrade, startup had already executed a schema migration. The team does not reuse the prior image-rollback playbook. Instead, they execute the prepared forward-fix/recovery procedure for that release alongside data checks and security revocations.
 
-Hai sự cố có cùng triệu chứng “rollout lỗi” nhưng cần quyết định khôi phục khác nhau vì lớp trạng thái đã thay đổi khác nhau.
+Both incidents share the symptom "failed rollout," yet demand distinct recovery decisions because different state layers changed.
 
-## 18. Tiêu chí hoàn thành
+## 18. Completion Criteria
 
-Một rollout hoặc lần khôi phục đủ cơ sở kết thúc khi:
+A rollout or recovery concludes with sufficient operational basis when:
 
-- Controller/source of truth và revision thực tế đã được xác định.
-- Pod, readiness, cluster và database đều có bằng chứng phù hợp.
-- Flow danh tính mới hoạt động, không chỉ request dùng token cache.
-- Tỷ lệ lỗi/latency đạt mục tiêu trong khoảng theo dõi phù hợp.
-- Quyết định rollback đã xét schema, dữ liệu, secret và issuer.
-- Không còn controller tự áp lại trạng thái lỗi ngoài kế hoạch.
-- Tài nguyên/quyền/route tạm được xử lý và audit được giữ.
-- Hồ sơ phát hành phản ánh đúng trạng thái cuối cùng.
+- The controller/source of truth and actual revision are confirmed.
+- Pods, readiness, cluster, and database all have matching healthy evidence.
+- New identity flows succeed, not just requests using cached tokens.
+- Error rates and latencies meet targets over an adequate observation window.
+- Rollback decisions accounted for schema, data, secrets, and issuers.
+- No controller continues re-applying unintended broken state.
+- Temporary resources, privileges, and routes are closed out and audited.
+- Release records reflect the true final state.
 
-Quan sát rollout tốt giúp nhận ra khác biệt giữa pod đã chạy và dịch vụ danh tính đã đúng. Khôi phục tốt bắt đầu bằng việc biết lớp nào đã thay đổi, rồi đưa toàn bộ hệ thống về một tổ hợp artifact, dữ liệu và lòng tin có thể kiểm chứng.
+Effective rollout observation distinguishes a running pod from an accurate identity service. Effective recovery starts by identifying which layers changed, then bringing the entire system back to a verifiable combination of artifact, data, and trust.

@@ -1,86 +1,86 @@
-# Account ownership proof khi hợp nhất tài khoản
+# Account ownership proof in account merging
 
-## 1. Vì sao hợp nhất cần bằng chứng cho từng tài khoản?
+## 1. Why does merging require proof for each account?
 
-Một người có thể tạo nhiều tài khoản trong cùng dịch vụ: một tài khoản dùng mật khẩu, một tài khoản đăng nhập liên kết, hoặc một tài khoản cũ không còn phương thức xác thực thuận tiện. Hợp nhất giúp gom dữ liệu và cách đăng nhập về một tài khoản được giữ lại. Tuy nhiên, đây cũng là một cách chuyển quyền truy cập vào dữ liệu nếu hệ thống xác minh sai.
+A person may create multiple accounts within the same service: one using a password, one using federated login, or an old account that no longer has a convenient authentication method. Merging helps consolidate data and sign-in methods into one surviving account. However, it is also a way to transfer access to data if the system verifies incorrectly.
 
-Giả sử người dùng kiểm soát tài khoản A và yêu cầu nhập toàn bộ dữ liệu của B vào A. Nếu chỉ yêu cầu đăng nhập A, người đó có thể chọn B của người khác. Nếu chỉ dựa trên hai tài khoản có cùng email, kẻ tấn công có thể lợi dụng email tái cấp, liên kết danh tính sai hoặc dữ liệu hồ sơ chưa được xác minh.
+Suppose a user controls account A and requests to import all of B's data into A. If only login to A is required, that person could pick someone else's account B. If the system relies solely on two accounts sharing the same email, an attacker could exploit recycled emails, misbound identities, or unverified profile data.
 
-**Account ownership proof** trong luồng hợp nhất là bằng chứng được hệ thống xác minh để xác lập người yêu cầu có quyền hành động đối với từng tài khoản tham gia, ở mức bảo đảm mà policy yêu cầu. Nó phải gắn với đúng phép hợp nhất, không chỉ chứng minh rằng người đó từng đăng nhập đâu đó trong quá khứ.
+**Account ownership proof** in a merge flow is system-verified evidence establishing that the requester has authority to act on each participating account, at the assurance level required by policy. It must be bound to the exact merge operation, not merely prove that the person signed in somewhere in the past.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, yêu cầu này đặc biệt quan trọng khi một tài khoản đang mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Không được biến thao tác hợp nhất thành lối tắt để bỏ qua quy trình khôi phục của tài khoản chưa chứng minh được quyền kiểm soát.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this requirement is especially critical when an account has lost its password, MFA, passkey, or authentication device. The merge operation must not become a shortcut to bypass the recovery workflow for an account whose control has not been proven.
 
-Một nguyên tắc nền tảng là:
+A foundational principle is:
 
 ```text
-Được xem xét hợp nhất =
-    bằng chứng hợp lệ cho tài khoản A
-    AND bằng chứng hợp lệ cho tài khoản B
-    AND sự đồng ý với đúng kế hoạch hợp nhất
-    AND quyền hợp nhất theo policy
-    AND đánh giá rủi ro cho phép
+Eligible for merge consideration =
+    valid proof for account A
+    AND valid proof for account B
+    AND consent to the exact merge plan
+    AND merge authorization under policy
+    AND permitted by risk evaluation
 ```
 
-Đủ bằng chứng sở hữu chưa có nghĩa mọi dữ liệu, vai trò và phiên được phép cộng dồn. Việc dữ liệu nào được chuyển vẫn cần kế hoạch và quy tắc riêng.
+Having sufficient ownership proof does not mean all data, roles, and sessions are permitted to be combined. Which data gets transferred still requires its own plan and rules.
 
-## 2. Phân biệt danh tính, quyền kiểm soát và thẩm quyền hợp nhất
+## 2. Distinguishing identity, control, and merge authority
 
-Từ “sở hữu” dễ khiến người thiết kế đánh đồng nhiều điều khác nhau:
+The word "ownership" easily leads designers to conflate several different concepts:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ giới hạn |
+| Concept | Question to answer | Example limitation |
 | --- | --- | --- |
-| Nhận dạng con người | Người xuất trình bằng chứng là ai? | Giấy tờ hợp lệ chưa tự chứng minh quyền với tài khoản cụ thể |
-| Kiểm soát tài khoản | Người đó đáp ứng được điều kiện xác thực của tài khoản nào? | Một phiên bị đánh cắp có thể tạo vẻ ngoài đang kiểm soát |
-| Thẩm quyền với dữ liệu | Người đó được phép chuyển những tài nguyên nào? | Người dùng có thể đọc dữ liệu nhóm nhưng không sở hữu nhóm |
-| Đồng ý hợp nhất | Người có quyền có chấp thuận đúng thay đổi này không? | Đăng nhập thành công chưa phải đồng ý chuyển dữ liệu |
+| Human identification | Who is the person presenting evidence? | Valid identity documents do not automatically prove rights to a specific account |
+| Account control | Which account's authentication conditions does that person satisfy? | A stolen session can create the appearance of control |
+| Data authority | Which resources is that person permitted to transfer? | A user can read group data without owning the group |
+| Merge consent | Did the authorized person approve this exact change? | Successful login is not consent to transfer data |
 
-Hai tài khoản do cùng một người truy cập chưa chắc được phép hợp nhất. Một tài khoản có thể thuộc tổ chức, có yêu cầu lưu giữ hoặc có vai trò gắn với tenant. Ngược lại, một quản trị viên có quyền quản lý tài khoản không tự động có quyền nhận toàn bộ dữ liệu của người dùng đó về tài khoản cá nhân.
+Two accounts accessed by the same person are not necessarily permitted to merge. One account may belong to an organization, have retention requirements, or hold tenant-bound roles. Conversely, an administrator with account management privileges does not automatically have the right to transfer all of that user's data into a personal account.
 
-Policy cần xác định phạm vi được hỗ trợ. Ví dụ: cho phép một người hợp nhất hai tài khoản cá nhân trong cùng tenant sau khi xác thực lại cả hai; không cho tự phục vụ khi một bên là tài khoản dịch vụ hoặc tài khoản tổ chức. Chuyển dữ liệu giữa hai người khác nhau, bàn giao nhân sự hoặc chuyển quyền sở hữu tổ chức nên có quy trình riêng thay vì giả dạng thành hợp nhất tài khoản cá nhân.
+Policy must define the supported scope. For example: allow an individual to merge two personal accounts within the same tenant after re-authenticating both; disallow self-service when either side is a service account or an organizational account. Moving data between two different people, staff handovers, or organizational ownership transfers should have dedicated workflows rather than masquerading as personal account merges.
 
-## 3. Bằng chứng nào có giá trị và giá trị đến đâu?
+## 3. What proof is valid and how far does it go?
 
-Độ mạnh của bằng chứng phụ thuộc cơ chế xác thực, thời điểm, nguồn xác minh và bối cảnh rủi ro. Không có một trường `owner=true` đáng tin cậy nếu client tự cung cấp nó.
+The strength of proof depends on the authentication mechanism, timing, verification source, and risk context. There is no trustworthy `owner=true` field if the client supplies it itself.
 
-| Dạng bằng chứng | Có thể hỗ trợ xác lập | Không nên suy ra ngay |
+| Evidence type | Can help establish | Should not immediately infer |
 | --- | --- | --- |
-| Xác thực lại bằng phương thức đã đăng ký | Quyền kiểm soát hiện tại ở mức bảo đảm của phương thức đó | Được phép hợp nhất mọi tài nguyên |
-| Xác thực liên kết đã được kiểm tra đầy đủ | Quyền với principal cụ thể từ nhà cung cấp danh tính | Mọi tài khoản có email giống nhau đều cùng chủ |
-| Quy trình khôi phục đã hoàn tất hợp lệ | Khả năng truy cập đã được tái lập theo policy | Không cần kiểm tra rủi ro và xác thực cho thao tác hợp nhất |
-| Kiểm soát hộp thư | Người đó nhận được thư ở thời điểm kiểm tra | Đã chứng minh toàn bộ quyền với tài khoản có MFA mạnh hơn |
-| Thông tin hồ sơ hoặc lịch sử sử dụng | Ngữ cảnh hỗ trợ điều tra | Bằng chứng đủ để chuyển quyền truy cập |
-| Quyết định từ hệ thống quản trị tổ chức | Thẩm quyền trong phạm vi được cấp | Được bỏ qua giới hạn tenant hoặc quyền sở hữu tài nguyên |
+| Re-authentication with enrolled method | Current control at that method's assurance level | Permission to merge all resources |
+| Fully verified federated authentication | Authority over a specific principal from the identity provider | All accounts with the same email have the same owner |
+| Validly completed recovery workflow | Access re-established per policy | No further risk or auth checks needed for merge |
+| Mailbox control | The person received mail at check time | Full authority over an account with stronger MFA |
+| Profile info or usage history | Context supporting investigation | Sufficient evidence to transfer access rights |
+| Decision from organization admin system | Authority within the granted scope | Permission to bypass tenant limits or resource ownership |
 
-Biết tên hiển thị, ngày sinh, email, số điện thoại hoặc một giao dịch cũ không mặc nhiên đủ. Những thông tin đó có thể công khai, bị chia sẻ hoặc đã lộ. Một nhân viên hỗ trợ nhìn thấy hai hồ sơ giống nhau cũng chưa tạo ra bằng chứng sở hữu.
+Knowing a display name, date of birth, email, phone number, or an old transaction is not inherently sufficient. Such information may be public, shared, or leaked. A support agent seeing two similar profiles does not constitute ownership proof either.
 
-Đối với tài khoản nhạy cảm, policy có thể yêu cầu xác thực tăng cường bằng phương thức đã đăng ký, xác minh bổ sung, thời gian chờ hoặc xử lý thủ công. Các điều kiện này phải được quyết định theo mức rủi ro, không hạ ngưỡng chỉ vì người dùng muốn hợp nhất nhanh.
+For sensitive accounts, policy may require step-up authentication with an enrolled method, additional verification, a waiting period, or manual handling. These conditions must be determined by risk level, not lowered merely because the user wants to merge quickly.
 
-### Email trùng nhau là tín hiệu, không phải kết luận
+### Matching emails are a signal, not a conclusion
 
-Một địa chỉ email có thể được đổi chủ hoặc tái cấp. Địa chỉ có thể là alias, mailbox chung hoặc trường hồ sơ do người dùng tự nhập. Việc chuẩn hóa dấu chấm, hậu tố hoặc chữ hoa theo một quy tắc chung có thể làm đồng nhất những địa chỉ mà nhà cung cấp thực tế coi là khác nhau.
+An email address can change owners or be recycled. An address may be an alias, shared mailbox, or user-entered profile field. Normalizing dots, suffixes, or casing under a generic rule can conflate addresses that the provider actually treats as distinct.
 
-Ngay cả khi cả hai hệ thống đều có dấu hiệu email đã xác minh, điều đó chủ yếu nói về quá trình kiểm tra email của từng hệ thống. Nó không tự chứng minh cùng một người có quyền hợp nhất hai tài khoản hiện tại. Dùng định danh tài khoản và danh tính liên kết ổn định, đồng thời yêu cầu bằng chứng đối với từng bên.
+Even when both systems carry a verified-email indicator, that mainly reflects each system's email check process. It does not by itself prove the same person has authority to merge the two current accounts. Use internal account identifiers and stable federated identities, and require evidence for each side.
 
-## 4. Định danh đúng tài khoản và nguồn danh tính
+## 4. Identifying the right accounts and identity sources
 
-Phép hợp nhất nên sử dụng ID tài khoản nội bộ ổn định, cùng tenant hoặc miền quản trị tương ứng. Email và tên đăng nhập dùng để hiển thị hoặc tìm kiếm có kiểm soát, không phải khóa duy nhất của quyền sở hữu.
+Merging should use stable internal account IDs along with the corresponding tenant or administrative domain. Emails and usernames are for display or controlled lookup, not unique keys of ownership.
 
-Với danh tính liên kết, cần phân biệt nhà phát hành và subject trong ngữ cảnh tích hợp. Cặp định danh như `issuer + subject` xác định principal theo contract của nhà cung cấp; một subject đơn lẻ không nên được coi là duy nhất xuyên mọi nguồn danh tính. Không nối tài khoản chỉ bằng trường email trong kết quả đăng nhập.
+For federated identities, the issuer and subject must be distinguished within the integration context. An identifier pair such as `issuer + subject` identifies a principal under the provider's contract; a standalone subject should not be treated as unique across all identity sources. Do not link accounts solely by the email field in a login response.
 
-Nếu dùng kết quả xác thực từ nhà cung cấp, dịch vụ phải kiểm tra tính xác thực và các ràng buộc của giao thức đang dùng: nguồn phát hành, đối tượng nhận, thời hạn, tương quan với yêu cầu đăng nhập và khả năng chống phát lại. Không lấy ảnh chụp màn hình “đăng nhập thành công”, tên tài khoản trên trang trình duyệt hoặc JSON do client dựng làm bằng chứng.
+When using an authentication result from a provider, the service must verify the authenticity and protocol constraints in use: issuer, audience, expiration, correlation with the login request, and replay protection. Do not treat a screenshot of "login successful," an account name in a browser page, or client-constructed JSON as proof.
 
-Thành công của đăng nhập liên kết cũng phải được ánh xạ về đúng tài khoản nội bộ đã chọn. Nếu người dùng chọn nhầm principal ở nhà cung cấp, luồng phải dừng hoặc yêu cầu chọn lại; không đổi âm thầm đối tượng hợp nhất sang tài khoản khác.
+Federated login success must also map to the exact internal account selected. If the user selects the wrong principal at the provider, the flow must stop or prompt re-selection; do not silently switch the merge target to a different account.
 
-Độ mới của phiên cục bộ và độ mới của lần xác thực thực tế cần được phân biệt. Mở lại một phiên ứng dụng nhờ SSO đang tồn tại không nhất thiết có nghĩa người dùng vừa xuất trình yếu tố xác thực. Policy phải dựa trên thông tin được xác minh và mức bảo đảm phù hợp cho hành động nhạy cảm.
+Freshness of a local session and freshness of actual authentication must be distinguished. Re-opening an application session via an existing SSO session does not necessarily mean the user just presented an authentication factor. Policy must rely on verified facts and an assurance level appropriate for the sensitive action.
 
-## 5. Gắn bằng chứng với một kế hoạch hợp nhất cụ thể
+## 5. Binding proof to a specific merge plan
 
-Một bằng chứng dùng chung kiểu “đã xác thực tài khoản B trong hôm nay” có thể bị lạm dụng cho phép hợp nhất khác. Hãy tạo một **merge intent** trước khi thu thập bằng chứng, chứa đề xuất bất biến hoặc có phiên bản rõ ràng.
+A generic proof such as "authenticated account B today" can be abused for a different merge operation. Create a **merge intent** before collecting proof, containing an immutable or explicitly versioned proposal.
 
 ```text
 MergeIntent
   intent_id
-  tenant_id hoặc phạm vi tenant được policy cho phép
+  tenant_id or policy-allowed tenant scope
   source_account_id
   destination_account_id
   proposal_version
@@ -91,9 +91,9 @@ MergeIntent
   state
 ```
 
-Tài khoản nguồn là bên có dữ liệu hoặc liên kết được chuyển; tài khoản đích là bên được giữ lại theo kế hoạch. Đảo chiều nguồn và đích có thể thay đổi kết quả nên phải được coi là thay đổi đề xuất, không phải tùy chọn hiển thị.
+The source account is the side whose data or links are transferred; the destination account is the side retained under the plan. Reversing source and destination can alter the outcome and must therefore be treated as changing the proposal, not a display option.
 
-Bằng chứng cho từng bên cần liên kết tối thiểu tới:
+Proof for each side should bind at a minimum to:
 
 ```text
 intent_id + proposal_version + proposal_digest
@@ -102,91 +102,91 @@ verified_authentication_reference
 verified_at + expires_at + consumption_state
 ```
 
-`proof_purpose` cho biết bằng chứng dành cho tài khoản nguồn hay đích của phép hợp nhất. Challenge cần không thể đoán trước, có thời hạn và được kiểm tra phía máy chủ. Một nonce chỉ được ghi vào URL nhưng không được đối chiếu với trạng thái đáng tin cậy không tạo ra ràng buộc có ích.
+`proof_purpose` indicates whether the proof is for the source or destination account of the merge. The challenge must be unpredictable, time-bound, and verified server-side. A nonce merely placed in a URL without being matched against trusted state provides no useful binding.
 
-Chữ ký hoặc hash không tự thay thế kiểm tra ngữ cảnh. Hash đề xuất giúp kiểm tra nội dung khớp nếu việc tạo và lưu được bảo vệ. Chữ ký trên một assertion phải được kiểm tra cùng issuer, audience, thời hạn, mục đích và khả năng bị phát lại theo kiến trúc sử dụng.
+A signature or hash does not by itself replace context checks. A proposal hash helps verify content matching if creation and storage are protected. A signature on an assertion must be verified together with issuer, audience, expiration, purpose, and replay resistance according to the architecture used.
 
-Nếu đổi tài khoản đích, hướng hợp nhất, phạm vi dữ liệu hoặc kế hoạch xử lý thông tin xác thực, phải tạo phiên bản mới và yêu cầu các bằng chứng hoặc sự đồng ý bị ảnh hưởng được thiết lập lại theo policy. Không lấy bằng chứng cho một đề xuất nhỏ để thực hiện đề xuất lớn hơn.
+If the destination account, merge direction, data scope, or credential-handling plan changes, a new version must be created and affected proofs or consents must be re-established per policy. Do not take proof for a smaller proposal and use it to execute a larger one.
 
-## 6. Luồng chứng minh quyền với cả hai tài khoản
+## 6. Flow for proving authority over both accounts
 
-Một luồng tự phục vụ có kiểm soát có thể đi qua các bước sau:
+A controlled self-service flow may proceed through the following steps:
 
-1. Người dùng xác thực vào tài khoản đang dùng và chọn tính năng hợp nhất trong giao diện chính thức.
-2. Máy chủ tạo merge intent, cố định tài khoản nguồn, đích và kế hoạch dự kiến.
-3. Người dùng xác thực lại cho tài khoản thứ nhất theo yêu cầu của policy.
-4. Máy chủ tạo bằng chứng thứ nhất gắn với đúng intent và account ID đã xác minh.
-5. Người dùng hoàn tất một luồng xác thực riêng cho tài khoản thứ hai.
-6. Máy chủ kiểm tra kết quả thuộc đúng tài khoản thứ hai và tạo bằng chứng tương ứng.
-7. Người dùng xem lại hướng, phạm vi, xung đột và hậu quả của việc hợp nhất; hệ thống ghi nhận sự đồng ý cần thiết cho cả hai bên.
-8. Máy chủ kiểm tra lại toàn bộ điều kiện ngay trước khi tiêu thụ quyền thực thi.
+1. The user authenticates into the current account and selects the merge feature in the official interface.
+2. The server creates a merge intent, fixing the source, destination, and proposed plan.
+3. The user re-authenticates for the first account as required by policy.
+4. The server creates the first proof bound to the exact intent and verified account ID.
+5. The user completes a separate authentication flow for the second account.
+6. The server verifies that the result belongs to the exact second account and creates the corresponding proof.
+7. The user reviews the direction, scope, conflicts, and consequences of the merge; the system records required consent for both sides.
+8. The server re-checks all conditions immediately before consuming execution authority.
 
-Việc xác thực riêng không nhất thiết bắt buộc hai thiết bị hoặc hai người khác nhau. Nó có nghĩa mỗi tài khoản phải có bằng chứng được kiểm tra đúng, không suy ra B đã được xác minh chỉ vì phiên hiện tại đăng nhập A.
+Separate authentication does not necessarily require two different devices or two different people. It means each account must have properly verified evidence, rather than inferring B is verified merely because the current session is signed in to A.
 
-Hai luồng có thể diễn ra trong cùng trình duyệt hoặc qua các phiên khác nhau nếu thiết kế hỗ trợ. Trong cả hai trường hợp, kết quả phải quay về đúng intent và đúng bên. Không dùng một cờ toàn cục trong session như `secondAccountVerified=true` mà không biết tài khoản nào, đề xuất nào và thời hạn nào.
+The two flows may occur in the same browser or across different sessions if the design supports it. In either case, results must return to the exact intent and exact side. Do not use a global session flag like `secondAccountVerified=true` without knowing which account, which proposal, and which expiration apply.
 
-### Ngăn nhầm phiên và đăng nhập do kẻ tấn công dẫn dắt
+### Preventing session confusion and attacker-driven login
 
-Luồng cần chống CSRF, nhầm tài khoản và tráo kết quả xác thực theo giao thức triển khai. Không để một trang ngoài tự khởi tạo hoặc hoàn tất hợp nhất bằng phiên người dùng đang mở. Callback phải gắn với trạng thái khởi tạo được máy chủ quản lý và không được tin các tham số nhận dạng từ client.
+The flow must defend against CSRF, account confusion, and authentication result swapping according to the implemented protocol. Do not let an external page initiate or complete a merge using the user's open session. Callbacks must bind to server-managed initiation state and must not trust identifying parameters from the client.
 
-Hiển thị rõ tài khoản nào vừa được xác minh và tài khoản nào được giữ lại. Đăng nhập thành công vào một tài khoản do kẻ tấn công chuẩn bị sẵn không được âm thầm gắn dữ liệu của nạn nhân vào tài khoản đó. Một chuyển hướng về trang “thành công” chỉ là kết quả điều hướng, không phải bằng chứng hay sự đồng ý cuối cùng.
+Clearly display which account was just verified and which account will be retained. Successfully signing in to an account prepared by an attacker must not silently attach the victim's data to that account. A redirect to a "success" page is merely a navigation outcome, not proof or final consent.
 
-Người dùng cần có khả năng hủy. Hủy intent làm mất hiệu lực các quyền tiếp tục liên quan theo policy; một callback đến muộn không được tự khôi phục intent đã hủy.
+The user must be able to cancel. Cancelling an intent invalidates related continuation permissions per policy; a late callback must not revive a cancelled intent.
 
-## 7. Khi một tài khoản đang mất quyền truy cập
+## 7. When one account has lost access
 
-Tình huống thường gặp là người dùng đăng nhập được A nhưng nói B là tài khoản cũ của mình, hiện đã mất mật khẩu và MFA. Lời khai đó là lý do để bắt đầu quy trình khôi phục B, không phải bằng chứng đủ để chuyển B vào A.
+A common scenario is that the user can sign in to A but states B is their old account whose password and MFA are now lost. That claim is grounds to start recovery for B, not sufficient proof to transfer B into A.
 
-Luồng phù hợp là:
+The appropriate flow is:
 
 ```text
-Đang kiểm soát A
+Currently controls A
     ↓
-Không xác thực được B
+Cannot authenticate B
     ↓
-Thực hiện quy trình khôi phục B theo policy của B
+Execute recovery workflow for B under B's policy
     ↓
-Hoàn tất xác minh danh tính, đánh giá rủi ro và các điều kiện bắt buộc
+Complete identity verification, risk evaluation, and mandatory conditions
     ↓
-Tái lập khả năng xác thực cho B
+Re-establish authentication capability for B
     ↓
-Đánh giá riêng việc B có được tham gia hợp nhất hay chưa
+Separately evaluate whether B is eligible to participate in a merge
     ↓
-Tạo hoặc làm mới bằng chứng hợp nhất cho A và B
+Create or refresh merge proofs for A and B
 ```
 
-Không gửi token khôi phục của B đến email mới gắn với A chỉ vì người yêu cầu đang đăng nhập A. Kênh nhận của quy trình khôi phục B phải được chấp nhận theo policy của B. Nếu cần đổi kênh vì mất quyền truy cập, việc đổi đó cũng cần được xác minh chứ không được suy ra từ tài khoản đích mong muốn.
+Do not send B's recovery token to the new email attached to A merely because the requester is signed in to A. The receiving channel for B's recovery flow must be acceptable under B's policy. If the channel must be changed due to lost access, that change must also be verified rather than inferred from the desired destination account.
 
-Một token khôi phục B chỉ nên có phạm vi đã được cấp. Token cho phép đăng ký lại MFA không mặc nhiên cho phép hợp nhất dữ liệu. Không chuyển token đó sang endpoint hợp nhất như thể nó là một phiên xác thực đầy đủ.
+A recovery token for B should carry only its granted scope. A token authorizing MFA re-enrollment does not implicitly authorize data merging. Do not pass that token to the merge endpoint as if it were a full authentication session.
 
-Tài khoản vừa được khôi phục có thể cần thời gian chờ, xác thực tăng cường hoặc kiểm tra thủ công trước một thay đổi khó đảo ngược. Policy phải xác định tiêu chí và thời gian theo rủi ro; không có một số phút chung phù hợp cho mọi dịch vụ. Việc vừa thay email, vừa khôi phục MFA rồi yêu cầu hợp nhất ngay là chuỗi thay đổi cần được đánh giá cùng nhau.
+A newly recovered account may require a waiting period, step-up authentication, or manual review before an irreversible or hard-to-undo change. Policy must define criteria and durations based on risk; there is no single number of minutes suitable for all services. Changing an email, recovering MFA, and immediately requesting a merge is a sequence of changes that must be evaluated together.
 
-Nếu không thể thu thập bằng chứng đủ mạnh cho B, giữ yêu cầu ở trạng thái chờ, từ chối hoặc chuyển đúng quy trình được cho phép. Nhân viên hỗ trợ không nên tự đặt `ownership_verified=true` vì hồ sơ hai bên trông giống nhau. Phê duyệt của quản trị viên có thể là điều kiện bổ sung, nhưng không tự biến bằng chứng yếu thành quyền sở hữu đã được xác lập.
+If sufficiently strong proof cannot be gathered for B, keep the request pending, reject it, or route it to an allowed workflow. Support staff must not manually set `ownership_verified=true` because the two profiles look alike. Administrator approval can be an additional condition, but it does not turn weak evidence into established ownership.
 
-## 8. Bằng chứng và sự đồng ý phải khớp nhau
+## 8. Proof and consent must match
 
-Một người có thể đăng nhập được hai tài khoản nhưng không hiểu rằng thao tác sắp xóa một danh tính, thay đổi liên kết đăng nhập hoặc chuyển dữ liệu. Vì vậy cần ghi nhận sự đồng ý đối với kế hoạch cụ thể sau khi đã trình bày rõ hậu quả.
+A person may be able to sign in to two accounts yet not understand that the operation is about to retire one identity, alter login bindings, or move data. Therefore, consent must be recorded for a specific plan after consequences have been clearly presented.
 
-Nội dung xác nhận nên nêu ít nhất:
+Confirmation content should state at a minimum:
 
-- Tài khoản nào là nguồn và tài khoản nào được giữ lại.
-- Nhóm dữ liệu được chuyển, dữ liệu bị loại trừ và xung đột chưa giải quyết.
-- Các phương thức đăng nhập nào được giữ, loại bỏ hoặc cần đăng ký lại.
-- Vai trò, thành viên tổ chức và quyền đặc biệt được xử lý thế nào.
-- Các phiên cũ sẽ bị thu hồi hoặc bị hạn chế ra sao.
-- Khả năng hủy, thời điểm bắt đầu thực thi và giới hạn hoàn tác.
+- Which account is the source and which account is retained.
+- Data categories to be transferred, excluded data, and unresolved conflicts.
+- Which login methods will be kept, removed, or require re-enrollment.
+- How roles, organization memberships, and special privileges are handled.
+- How old sessions will be revoked or restricted.
+- Cancellation options, execution start timing, and undo limits.
 
-Không áp dụng quy tắc cộng dồn mọi quyền. Nếu A là tài khoản cá nhân và B có một vai trò được tổ chức cấp, bằng chứng kiểm soát B chưa chắc cho phép mang vai trò đó sang A. Các quyền gắn với tổ chức hoặc điều kiện tuyển dụng cần được xác định lại theo nguồn cấp quyền có thẩm quyền.
+Do not apply a blanket rule that unions all privileges. If A is a personal account and B holds an organization-granted role, proof of control over B does not necessarily permit carrying that role over to A. Privileges tied to organization or employment status must be re-determined from the authoritative grant source.
 
-Tương tự, một tài nguyên dùng chung không trở thành tài sản riêng của người hợp nhất chỉ vì họ có quyền đọc nó. Kế hoạch cần phân biệt tài nguyên thuộc sở hữu, thành viên nhóm và quyền được chia sẻ.
+Similarly, a shared resource does not become the merging user's private property merely because they have read access to it. The plan must distinguish owned resources, group memberships, and shared permissions.
 
-Phương thức xác thực cũng không nên được cộng dồn mù quáng. Một mật khẩu cũ hoặc kênh khôi phục yếu từ tài khoản nguồn có thể làm giảm mức bảo vệ của tài khoản đích. Kế hoạch giữ hoặc loại bỏ thông tin xác thực phải được policy cho phép, có sự đồng ý thích hợp và kiểm tra lại trước thực thi.
+Authentication methods must not be blindly combined either. An old password or weak recovery channel from the source account can lower the protection level of the destination account. The plan to retain or remove credentials must be permitted by policy, properly consented to, and re-verified before execution.
 
-Các quyết định và sự đồng ý phải gắn với cùng phiên bản, dấu vân tay đề xuất và tài khoản. Nếu một bên đồng ý chuyển dữ liệu học tập nhưng đề xuất sau đó thêm dữ liệu thanh toán, không dùng sự đồng ý cũ để chuyển cả hai.
+Decisions and consent must bind to the same version, proposal fingerprint, and accounts. If a party consented to moving learning data and the proposal later adds billing data, do not use the old consent to transfer both.
 
-## 9. Ví dụ Java: kiểm tra ràng buộc của một bằng chứng
+## 9. Java example: verifying proof binding
 
-Ví dụ sau minh họa riêng việc một bản ghi bằng chứng có khớp với tài khoản và đề xuất đang xét hay không. Các đối tượng phải được nạp từ kho dữ liệu do máy chủ quản lý sau khi đã xác minh xác thực. Không nhận một đối tượng `OwnershipProof` do client tự khai báo rồi tin nó.
+The following example illustrates solely whether a proof record matches the account and proposal under evaluation. Objects must be loaded from server-managed storage after authentication has been verified. Do not accept a client-supplied `OwnershipProof` object and trust it.
 
 ```java
 import java.time.Instant;
@@ -260,71 +260,71 @@ final class ProofBinding {
 }
 ```
 
-Luồng gọi cần kiểm tra một bằng chứng với `SOURCE_ACCOUNT` và bằng chứng khác với `DESTINATION_ACCOUNT`. Do account ID và mục đích đều phải khớp, không thể dùng một bằng chứng cho A để thay thế bằng chứng của B.
+The caller must verify one proof with `SOURCE_ACCOUNT` and another proof with `DESTINATION_ACCOUNT`. Because both account ID and purpose must match, a proof for A cannot substitute for a proof for B.
 
-`trustedNow` phải lấy từ thời gian đáng tin cậy phía máy chủ, không lấy từ client. Hạn của bằng chứng phải được tính từ policy và tham chiếu xác thực thực tế; việc đoạn mã thấy `expiresAt` còn tương lai không có nghĩa một hạn do người dùng tự chọn là hợp lệ.
+`trustedNow` must come from trusted server time, not from the client. Proof expiration must be computed from policy and the actual authentication reference; the fact that the snippet sees `expiresAt` is in the future does not mean a user-chosen expiration is valid.
 
-Phương thức này không kiểm tra toàn bộ điều kiện bảo mật: nó chưa xử lý trạng thái bị thu hồi hoặc đã tiêu thụ, mức bảo đảm xác thực, độ mới tối đa theo policy, sự đồng ý, rủi ro và quyền chuyển tài nguyên. Các điều kiện đó phải được kiểm tra trong cổng thực thi. Mô hình ví dụ giới hạn cùng một tenant; luồng liên tenant cần chính sách và kiểm soát riêng, không bỏ kiểm tra tenant để làm cho ví dụ chấp nhận được.
+This method does not check all security conditions: it does not yet handle revoked or consumed state, authentication assurance level, maximum freshness per policy, consent, risk, or resource transfer authorization. Those conditions must be checked in the execution gate. The example model restricts to a single tenant; cross-tenant flows require dedicated policy and controls rather than removing the tenant check to make the example pass.
 
-## 10. Thời hạn, thu hồi và thực thi một lần
+## 10. Expiration, revocation, and single-use execution
 
-Quyền kiểm soát được chứng minh tại một thời điểm không phải quyền vĩnh viễn. Trong lúc yêu cầu chờ, một tài khoản có thể bị khóa, người dùng báo bị chiếm, mật khẩu thay đổi hoặc liên kết danh tính bị thu hồi.
+Control proven at one point in time is not permanent authority. While a request is pending, an account might be locked, a user might report compromise, a password might change, or an identity link might be revoked.
 
-Bằng chứng cần có thời hạn phù hợp, tham chiếu sự kiện xác thực và trạng thái có thể vô hiệu hóa. Những thay đổi bảo mật có liên quan phải khiến cổng thực thi đánh giá lại hoặc yêu cầu bằng chứng mới theo policy. Không chỉ kiểm tra chữ ký rồi bỏ qua trạng thái tài khoản hiện tại.
+Proof must have an appropriate expiration, reference the authentication event, and carry an invalidatable status. Relevant security changes must cause the execution gate to re-evaluate or require fresh proof per policy. Do not check only a signature and ignore current account state.
 
-### Kiểm tra ngay trước khi sử dụng
+### Checking immediately before use
 
-Ngay trước thực thi, máy chủ cần xác minh:
+Right before execution, the server must verify:
 
-1. Intent đang ở trạng thái cho phép và chưa hết hạn hoặc bị hủy.
-2. Cả hai tài khoản vẫn đúng định danh, đúng phạm vi và đủ điều kiện hợp nhất.
-3. Bằng chứng mỗi bên khớp phiên bản, mục đích, phạm vi và thời hạn.
-4. Không có bằng chứng bị thu hồi hoặc đã tiêu thụ trái với contract.
-5. Mức bảo đảm, độ mới xác thực và điều kiện sau khôi phục vẫn đạt policy.
-6. Sự đồng ý, phê duyệt bổ sung nếu có và đánh giá rủi ro vẫn hợp lệ.
-7. Trạng thái tài khoản không bị một phép hợp nhất hoặc thay đổi cạnh tranh làm lệch kế hoạch.
+1. The intent is in an allowed state and has not expired or been cancelled.
+2. Both accounts still match the exact identifiers, scope, and merge eligibility.
+3. Each side's proof matches version, purpose, scope, and expiration.
+4. No proof has been revoked or consumed contrary to the contract.
+5. Assurance level, authentication freshness, and post-recovery conditions still meet policy.
+6. Consent, additional approvals if any, and risk evaluation remain valid.
+7. Account state has not been skewed from the plan by a competing merge or modification.
 
-Kiểm tra ở màn hình xác nhận rồi thực thi sau bằng một cờ `canMerge=true` do client gửi tạo ra khoảng trống giữa kiểm tra và sử dụng. Không để client tự quyết định rằng các điều kiện trước đó vẫn đúng.
+Checking at the confirmation screen and executing later via a client-sent `canMerge=true` flag creates a time-of-check to time-of-use gap. Do not let the client decide that prior conditions still hold.
 
-Trong cơ sở dữ liệu có giao dịch, có thể khóa hoặc kiểm tra phiên bản của intent, hai tài khoản và các bằng chứng liên quan; kiểm tra điều kiện rồi ghi việc tiêu thụ cùng kế hoạch thực thi trong một giao dịch. Các đường hủy, thu hồi bằng chứng và thay đổi tài khoản phải tuân thủ cơ chế phối hợp tương ứng. Khóa một hàng không tự khóa mọi tác dụng phụ ở hệ thống bên ngoài.
+In a transactional database, you can lock or check versions of the intent, both accounts, and related proofs; verify conditions and then record consumption together with the execution plan in one transaction. Cancellation, proof revocation, and account modification paths must obey the corresponding coordination mechanism. Locking a row does not automatically lock every side effect in external systems.
 
-Nếu bằng chứng phụ thuộc nhà cung cấp danh tính hoặc hệ thống quyền bên ngoài, cần xác định độ mới chấp nhận được, cách nhận biết thu hồi và cách xử lý khi không xác minh được. Giao dịch cục bộ không bảo đảm trạng thái bên ngoài bất biến trong suốt quá trình.
+If proof depends on an external identity provider or authorization system, define acceptable freshness, how revocation is detected, and how to handle inability to verify. A local transaction does not guarantee external state remains immutable throughout the process.
 
-### Phân biệt challenge, proof và execution
+### Distinguishing challenge, proof, and execution
 
-Challenge được sử dụng để tạo bằng chứng sau khi xác minh thành công; nó không nên được phát lại để tạo vô hạn bằng chứng mới. Proof là bản ghi đã xác minh, gắn với intent và được kiểm tra hiệu lực khi sử dụng. Execution là lần thực thi kế hoạch được chấp nhận.
+A challenge is used to generate proof after successful verification; it should not be replayed to generate unlimited new proofs. Proof is a verified record bound to the intent and checked for validity upon use. Execution is the run of the accepted plan.
 
-Ba vòng đời này cần liên kết nhưng không được trộn thành một token toàn năng. Một token dùng để hoàn tất xác thực thứ hai không nên đồng thời là quyền tải dữ liệu, quyền đổi email và quyền thực thi lại phép hợp nhất.
+These three lifecycles must be linked yet must not be merged into a single all-powerful token. A token used to complete the second authentication must not simultaneously grant permission to download data, change email, and re-execute the merge.
 
-Khi thực thi có nhiều dịch vụ, cần một execution ID và cơ chế tiếp tục hoặc đối soát từng bước. Timeout không chứng minh rằng chưa có thay đổi. Lần gọi lại phải tra cứu hoặc tiếp tục kế hoạch cũ theo khóa chống trùng, không tạo lượt hợp nhất mới với bằng chứng đã dùng.
+When execution spans multiple services, an execution ID and a mechanism for step-by-step resumption or reconciliation are required. A timeout does not prove no change occurred. A retry must look up or resume the existing plan by deduplication key, rather than creating a new merge run with already-used proofs.
 
-Các bước có thể hoàn tất từng phần cần được ghi nhận để xử lý sự cố. Không tự khôi phục mật khẩu cũ, cấp thêm quyền hoặc chuyển thêm dữ liệu như một cách “sửa cho xong” ngoài kế hoạch được cho phép.
+Partially completed steps must be recorded for incident handling. Do not automatically restore old passwords, grant extra permissions, or move extra data as a way to "fix it up" outside the approved plan.
 
-## 11. Đánh giá rủi ro và bảo vệ thông tin trong quá trình chứng minh
+## 11. Risk evaluation and protecting information during proof
 
-Những tín hiệu sau cần được xem xét theo policy:
+The following signals should be evaluated per policy:
 
-- Tài khoản vừa được khôi phục hoặc vừa thay nhiều yếu tố xác thực.
-- Người yêu cầu chỉ chứng minh được email chung nhưng không xác thực được một bên.
-- Tài khoản đích mới tạo muốn nhận dữ liệu lâu năm hoặc quyền đặc biệt.
-- Hai tài khoản thuộc các tổ chức, tenant hoặc loại chủ thể khác nhau.
-- Luồng xác thực thứ hai trả về principal khác với tài khoản được chọn.
-- Nhiều lần thử thay nguồn, đích hoặc tái sử dụng challenge đã hết hạn.
-- Có cảnh báo chiếm tài khoản hoặc yêu cầu hủy từ một bên có quyền.
+- An account was recently recovered or recently changed multiple authentication factors.
+- The requester proved only a shared email but could not authenticate one side.
+- A newly created destination account wants to receive long-standing data or special privileges.
+- The two accounts belong to different organizations, tenants, or subject types.
+- The second authentication flow returns a different principal than the selected account.
+- Multiple attempts to change source, destination, or reuse expired challenges.
+- An account takeover alert or cancellation request exists from an authorized party.
 
-Các tín hiệu mạng và thiết bị giúp đánh giá nhưng không tự chứng minh cùng chủ. Hai tài khoản đăng nhập từ cùng một IP có thể là hai người khác nhau; một người có thể dùng nhiều mạng hợp lệ. Không dùng tương đồng thiết bị để thay bằng chứng xác thực.
+Network and device signals assist evaluation but do not by themselves prove the same owner. Two accounts signing in from the same IP may be two different people; one person may use multiple legitimate networks. Do not use device similarity to replace authentication proof.
 
-Giới hạn tốc độ tạo intent, yêu cầu challenge, nhập mã và thử xác thực theo các chiều phù hợp. Không để người thử nhiều account ID dò được tài khoản nào có MFA, email nào đang dùng hoặc ai sở hữu dữ liệu. Phản hồi công khai nên tiết lộ ít thông tin; chi tiết cần thiết chỉ xuất hiện sau khi xác thực và phân quyền thích hợp.
+Rate-limit intent creation, challenge requests, code entry, and authentication attempts along appropriate dimensions. Do not allow an attacker trying many account IDs to enumerate which accounts have MFA, which emails are in use, or who owns data. Public responses should reveal minimal information; necessary details should appear only after proper authentication and authorization.
 
-Không yêu cầu người dùng gửi mật khẩu, backup code hoặc khóa bí mật cho nhân viên hỗ trợ để “chứng minh sở hữu”. Thông tin xác thực nên được nhập vào giao diện xác thực chính thức. Nhân viên xem kết quả xác minh và hồ sơ cần thiết, không thu thập lại các bí mật đó qua chat hoặc ticket.
+Do not ask users to send passwords, backup codes, or secret keys to support staff to "prove ownership." Credentials must be entered into official authentication interfaces. Staff review verification results and necessary records rather than collecting those secrets via chat or tickets.
 
-Nếu có xử lý bằng chứng danh tính, giới hạn dữ liệu thu thập, người được xem và thời hạn lưu. Một tham chiếu đến kết quả xác minh có thể đủ cho hồ sơ hợp nhất; không mặc nhiên sao chép giấy tờ thô vào mọi hệ thống tham gia.
+If identity documents are processed, limit the data collected, who can view them, and retention duration. A reference to the verification result may suffice for the merge record; do not automatically copy raw documents into every participating system.
 
-Thông báo cho các bên qua kênh phù hợp với policy để họ nhận biết yêu cầu và kết quả. Không đưa bí mật hay toàn bộ thông tin của tài khoản kia vào email, đặc biệt khi quyền với cả hai bên chưa được xác lập. Link thông báo chỉ nên định vị hồ sơ; nó không tự cấp quyền hợp nhất.
+Notify parties via policy-appropriate channels so they are aware of the request and outcome. Do not include secrets or full details of the other account in emails, especially when authority over both sides has not been established. Notification links should only locate the case; they do not by themselves grant merge authority.
 
-## 12. Nhật ký cần chứng minh được điều gì?
+## 12. What must logs prove?
 
-Hồ sơ truy vết nên giúp giải thích vì sao một phép hợp nhất được cho phép mà không cần lưu bí mật xác thực. Có thể ghi:
+Audit records should explain why a merge was allowed without storing authentication secrets. Useful fields to record include:
 
 ```text
 intent_id, proposal_version, proposal_digest
@@ -337,24 +337,24 @@ risk_decision_reference, policy_version
 execution_id, outcome, occurred_at, actor_reference
 ```
 
-Ghi nhận cả các lần từ chối do sai tài khoản, sai mục đích, hết hạn hoặc phát lại. Không ghi token đầy đủ, mật khẩu, mã MFA hoặc nguyên assertion nhạy cảm vào log vận hành thông thường.
+Record rejections due to wrong account, wrong purpose, expiration, or replay as well. Do not log full tokens, passwords, MFA codes, or raw sensitive assertions in regular operational logs.
 
-Nhật ký cần phân biệt “đã nhận được dữ liệu xác thực”, “đã xác minh bằng chứng”, “đã đồng ý” và “đã tiêu thụ quyền thực thi”. Nếu chỉ ghi một dòng `ownership passed`, người điều tra khó biết bằng chứng thuộc bên nào hoặc đã bị áp dụng cho đề xuất nào.
+Logs must distinguish "authentication input received," "proof verified," "consented," and "execution authority consumed." If only a single line `ownership passed` is logged, investigators can hardly tell which side the proof belonged to or which proposal it was applied to.
 
-Những người có quyền xử lý hợp nhất không nên đồng thời có thể sửa tùy ý lịch sử để che giấu hành động. Quyền truy cập nhật ký và hồ sơ bằng chứng cần được giới hạn, còn các định danh lịch sử cần giữ được khả năng đối chiếu sau khi tài khoản nguồn bị vô hiệu hóa theo kế hoạch.
+Personnel authorized to process merges should not simultaneously be able to arbitrarily alter history to conceal actions. Access to logs and proof records must be restricted, and historical identifiers must preserve traceability after the source account is deactivated per plan.
 
-## 13. Tình huống xuyên suốt
+## 13. End-to-end scenario
 
-Linh có tài khoản A dùng mật khẩu và tài khoản B đăng nhập qua một nhà cung cấp danh tính. Linh muốn giữ A và chuyển dữ liệu học tập cá nhân từ B sang A. Hai tài khoản hiển thị cùng email, nhưng hệ thống không tự nối chúng dựa trên email đó.
+Linh has account A using a password and account B signing in via an identity provider. Linh wants to keep A and transfer personal learning data from B to A. Both accounts display the same email, yet the system does not automatically join them based on that email.
 
-Máy chủ tạo intent với A là đích, B là nguồn và phạm vi chỉ gồm dữ liệu học tập được phép chuyển. Linh xác thực lại A, sau đó thực hiện luồng đăng nhập liên kết cho B. Hệ thống kiểm tra kết quả thuộc đúng principal đã liên kết với B rồi tạo hai bằng chứng riêng, cùng gắn với intent và phiên bản đề xuất.
+The server creates an intent with A as destination, B as source, and a scope containing only transferable learning data. Linh re-authenticates A, then performs the federated login flow for B. The system checks that the result belongs to the exact principal linked to B and creates two separate proofs, both bound to the intent and proposal version.
 
-Giả sử nhà cung cấp tự chọn một phiên đăng nhập khác và trả về principal của tài khoản C. Hệ thống không coi việc đăng nhập thành công đó là bằng chứng cho B. Luồng yêu cầu chọn lại hoặc dừng; dữ liệu B chưa được đọc hay chuyển.
+Suppose the provider automatically picks a different login session and returns the principal of account C. The system does not treat that successful login as proof for B. The flow prompts re-selection or halts; B's data is neither read nor transferred.
 
-Sau khi xác minh đúng B, Linh đề nghị đổi hướng để giữ B thay vì A. Đây là đề xuất khác vì tài khoản được giữ lại và kế hoạch xử lý phương thức đăng nhập thay đổi. Hệ thống làm mới phiên bản và các xác nhận cần thiết, không dùng nguyên quyền cho hướng cũ.
+After properly verifying B, Linh asks to reverse direction to keep B instead of A. This is a different proposal because the surviving account and credential-handling plan change. The system refreshes the version and required confirmations rather than reusing authority for the old direction.
 
-Trong một lần thử khác, Linh không thể đăng nhập B vì đã mất thiết bị xác thực. Hệ thống đưa Linh qua quy trình khôi phục B theo policy, thay vì gửi token của B sang A để bỏ qua kiểm tra. Khi quyền truy cập B được tái lập, yêu cầu hợp nhất vẫn được đánh giá riêng, bao gồm điều kiện đối với tài khoản vừa khôi phục.
+In another attempt, Linh cannot sign in to B because the authentication device was lost. The system takes Linh through B's recovery workflow under policy, instead of sending B's token to A to bypass checks. Once access to B is re-established, the merge request is still evaluated separately, including conditions for newly recovered accounts.
 
-Cuối cùng, khi đề xuất hợp lệ đủ bằng chứng và sự đồng ý, máy chủ tiêu thụ quyền thực thi một lần cho đúng kế hoạch. Tài nguyên dùng chung và vai trò tổ chức không tự được cộng dồn. Các phiên và phương thức đăng nhập được xử lý theo kế hoạch đã chấp nhận, còn nhật ký liên kết được bằng chứng của cả hai bên với kết quả thực tế.
+Finally, when a valid proposal has sufficient proof and consent, the server consumes execution authority once for the exact plan. Shared resources and organization roles are not automatically combined. Sessions and login methods are handled according to the accepted plan, while logs link both sides' proofs to the actual outcome.
 
-Account ownership proof bảo vệ ranh giới giữa “tôi đang dùng một tài khoản” và “tôi được phép chuyển quyền đối với cả hai tài khoản này”. Ranh giới đó chỉ được giữ khi bằng chứng có nguồn đáng tin cậy, đúng đối tượng, đủ mới, có phạm vi, có thể thu hồi và được kiểm tra tại thời điểm sử dụng.
+Account ownership proof protects the boundary between "I am using one account" and "I am authorized to transfer rights across both of these accounts." That boundary holds only when proof comes from a trusted source, matches the target subject, is sufficiently fresh, is scoped, is revocable, and is checked at time of use.

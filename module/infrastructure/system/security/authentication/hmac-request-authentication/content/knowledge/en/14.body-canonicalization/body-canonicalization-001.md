@@ -1,23 +1,23 @@
-# Body bytes: Xác định đúng byte HTTP body trước khi ký HMAC
+# Body bytes: Determining the exact HTTP body bytes before HMAC signing
 
-Trong xác thực HTTP request bằng HMAC, **body bytes** là những byte nội dung request được chọn làm đầu vào của hợp đồng ký. Một thay đổi tưởng như vô hại — thêm ký tự xuống dòng, thay thứ tự key JSON, đổi mã hóa UTF-8, giải nén body hoặc parse rồi serialize lại — đều có thể thay đổi byte và khiến chữ ký HMAC không khớp. Nghiêm trọng hơn, nếu bộ xác minh ký một chuỗi byte nhưng backend xử lý nội dung **khác**, chữ ký có thể không còn ràng buộc đúng hành động nghiệp vụ.
+In HMAC HTTP request authentication, **body bytes** are the request content bytes selected as input to the signing contract. A seemingly harmless change — adding a newline character, changing JSON key order, changing UTF-8 encoding, decompressing the body, or parsing and re-serializing it — can change the bytes and cause the HMAC signature to mismatch. More seriously, if the verifier signs one byte sequence while the backend processes **different** content, the signature may no longer bind the intended business action.
 
-Bài **Body bytes** thuộc chương **Body canonicalization** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mục tiêu module là thiết kế xác thực HTTP request bằng **shared secret**, canonical request kết hợp phương thức, URI, header hoặc body theo hợp đồng ký; thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**. Trọng tâm ở đây là câu hỏi thực tế: **“Chính xác byte nào của body được ký, được xác minh và được xử lý?”**
+The **Body bytes** lesson belongs to the **Body canonicalization** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module's goal is to design HTTP request authentication using a **shared secret**, a canonical request combining method, URI, headers, or body according to the signing contract; practicing signature verification, replay protection using timestamp/nonce, key rotation, proxy/gateway testing, and distinguishing **authentication** from **authorization**. The focus here is the practical question: **"Which exact body bytes are signed, verified, and processed?"**
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **HTTP content bytes**, transfer framing, content coding, Java `String`, JSON object và giá trị digest trong canonical request.
-2. Giải thích vì sao HMAC nên dùng **raw content bytes theo hợp đồng rõ ràng**, thay vì vô tình ký JSON đã được serialize lại hoặc body do proxy sửa.
-3. Thiết kế một phiên bản giao thức HMAC-SHA256 bao gồm SHA-256 của raw body bytes và các header liên quan, với quy tắc cho body rỗng, `Content-Type` và `Content-Encoding`.
-4. Viết code Java 17 dùng `MessageDigest`, `Mac`, `byte[]` và `MessageDigest.isEqual`; đọc body qua HTTP adapter mà không biến đổi ngầm.
-5. Chẩn đoán mismatch qua gzip, chunked transfer, charset, newline, BOM, whitespace và middleware đọc body nhiều lần.
-6. Kiểm thử end-to-end qua gateway, kết hợp replay prevention, key rotation và authorization.
+1. Distinguish **HTTP content bytes**, transfer framing, content coding, Java `String`, JSON objects, and digest values in a canonical request.
+2. Explain why HMAC should use **raw content bytes under an explicit contract**, rather than accidentally signing re-serialized JSON or a proxy-modified body.
+3. Design an HMAC-SHA256 protocol version that includes the SHA-256 of raw body bytes and relevant headers, with rules for empty bodies, `Content-Type`, and `Content-Encoding`.
+4. Write Java 17 code using `MessageDigest`, `Mac`, `byte[]`, and `MessageDigest.isEqual`; read the body through an HTTP adapter without implicit transformation.
+5. Diagnose mismatches across gzip, chunked transfer, charset, newline, BOM, whitespace, and middleware that reads the body multiple times.
+6. Test end-to-end through a gateway, combining replay prevention, key rotation, and authorization.
 
-## 2. “Body bytes” là bytes ở tầng nào?
+## 2. At which layer are "body bytes"?
 
-Nhìn vào HTTP/1.1:
+Look at HTTP/1.1:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -27,71 +27,71 @@ Content-Type: application/json
 {"sku":"BK-42","quantity":2}
 ```
 
-Thứ client muốn ký trong ví dụ là dãy byte biểu diễn nội dung JSON:
+What the client wants to sign in this example is the byte sequence representing the JSON content:
 
 ```text
 7b 22 73 6b 75 22 3a 22 42 4b 2d 34 32 22 2c 22
 71 75 61 6e 74 69 74 79 22 3a 32 7d
 ```
 
-Đây là 28 byte UTF-8/ASCII của chuỗi `{"sku":"BK-42","quantity":2}`, **không có CRLF ở cuối body**. Trong một ví dụ HTTP hiển thị bằng code block, khoảng cách sau phần header và cách editor thêm newline **không phải bằng chứng chắc chắn** về byte thực sự đã gửi. Khi ký thật, phải băm `byte[]` mà HTTP client thực sự truyền.
+These are the 28 UTF-8/ASCII bytes of the string `{"sku":"BK-42","quantity":2}`, **with no trailing CRLF at the end of the body**. In an HTTP example displayed in a code block, spacing after the header section and any newline added by an editor **are not definitive proof** of the bytes actually sent. When signing for real, you must hash the `byte[]` that the HTTP client actually transmits.
 
-### Những đối tượng dễ bị gọi chung là “body”
+### Objects commonly conflated as "body"
 
-| Khái niệm | Ví dụ | Có phải đầu vào ký V1? |
+| Concept | Example | Is it V1 signing input? |
 | --- | --- | --- |
-| **Wire bytes** | TCP/QUIC frames, kích thước chunk, CRLF ngăn chunk. | **Không**, đây còn gồm framing giao thức; thay đổi giữa các phiên bản HTTP. |
-| **HTTP content bytes** | Các byte sau khi HTTP stack giải mã framing/transfer coding. | **Có**, là đầu vào V1 khi `Content-Encoding` không hiện diện. |
-| **Content-coded bytes** | Dữ liệu gzip còn nén khi có `Content-Encoding: gzip`. | **V1 từ chối** vì không hỗ trợ content coding; giao thức khác phải định nghĩa rõ thời điểm băm. |
-| **Decoded/decompressed body** | Byte được tạo sau khi giải nén gzip. | Không phải nguồn của V1; nếu dùng cho phiên bản khác phải ký metadata và xử lý nhất quán. |
-| **Java `String` của body** | `new String(body, UTF_8)`. | Không dùng làm nguồn ký, vì decode/encode có thể thay byte hoặc xử lý lỗi khác nhau. |
-| **JSON object sau parse** | `Map<String,Object>`. | Không dùng làm nguồn ký V1; object không giữ nguyên whitespace/order/representation. |
-| **SHA-256 digest của body** | 32 byte digest hoặc 64 ký tự hex. | Digest được đưa vào canonical request; bản thân digest **không phải HMAC**. |
+| **Wire bytes** | TCP/QUIC frames, chunk sizes, chunk-separating CRLF. | **No**, this also includes protocol framing; changes across HTTP versions. |
+| **HTTP content bytes** | Bytes after the HTTP stack decodes framing/transfer coding. | **Yes**, this is V1 input when `Content-Encoding` is absent. |
+| **Content-coded bytes** | Still-compressed gzip data when `Content-Encoding: gzip` is present. | **V1 rejects** because content coding is unsupported; another protocol must explicitly define when to hash. |
+| **Decoded/decompressed body** | Bytes produced after gzip decompression. | Not V1's source; if used for another version, metadata must be signed and handled consistently. |
+| **Java `String` of the body** | `new String(body, UTF_8)`. | Do not use as the signing source, because decode/encode can alter bytes or handle errors differently. |
+| **Parsed JSON object** | `Map<String,Object>`. | Do not use as V1's signing source; objects do not preserve whitespace/order/representation. |
+| **SHA-256 digest of the body** | 32 digest bytes or 64 hex characters. | The digest is placed into the canonical request; the digest itself **is not the HMAC**. |
 
-**Định nghĩa chính xác của bài:** `bodyBytes` là các **HTTP content octets sau khi HTTP transport đã loại framing/transfer coding, trước mọi giải nén content coding, charset decoding, normalization và parsing**. Tuy nhiên, để dễ kiểm soát, **HMAC-SHA256-V1 trong bài chỉ chấp nhận request không có `Content-Encoding`**; vì vậy content bytes cũng chính là raw body JSON dùng để parser xử lý.
+**Precise definition for this lesson:** `bodyBytes` are the **HTTP content octets after HTTP transport has stripped framing/transfer coding, before any content-coding decompression, charset decoding, normalization, and parsing**. However, for clarity of control, **HMAC-SHA256-V1 in this lesson only accepts requests without `Content-Encoding`**; therefore, the content bytes are also the raw JSON body used by the parser.
 
-Điều này có nghĩa `Transfer-Encoding: chunked` của HTTP/1.1, nếu HTTP stack hỗ trợ và parse an toàn, **không được coi các kích thước chunk hoặc CRLF framing là một phần của body đã ký**. HTTP/2/HTTP/3 có framing khác, nhưng hai request có **cùng content octets** vẫn phải tạo cùng body digest. Mặt khác, proxy tự chuyển đổi content coding hoặc serialize lại JSON làm thay đổi content bytes thì không được âm thầm cho qua.
+This means that for HTTP/1.1 `Transfer-Encoding: chunked`, if the HTTP stack supports and parses it safely, **chunk sizes and CRLF framing must not be treated as part of the signed body**. HTTP/2/HTTP/3 have different framing, yet two requests with **the same content octets** must still produce the same body digest. On the other hand, a proxy that automatically converts content coding or re-serializes JSON, altering content bytes, must not silently pass through.
 
-## 3. Bước nào có thể làm body bytes thay đổi?
+## 3. Which steps can alter body bytes?
 
-Một request thường đi qua nhiều lớp:
+A request typically passes through multiple layers:
 
 ```mermaid
 flowchart TD
-    A["Client tạo byte[] và ký SHA-256(body)"] --> B["HTTP framing: chunked, HTTP/2 DATA, TLS"]
-    B --> C["Edge / gateway nhận và loại transfer framing"]
-    C --> D{"Content-Encoding và body policy?"}
-    D -->|V1: không có Content-Encoding| E["Verifier lấy content bytes nguyên vẹn"]
-    D -->|Có mã hóa/nén ngoài policy| X["Từ chối trước mutation"]
+    A["Client creates byte[] and signs SHA-256(body)"] --> B["HTTP framing: chunked, HTTP/2 DATA, TLS"]
+    B --> C["Edge / gateway receives and strips transfer framing"]
+    C --> D{"Content-Encoding and body policy?"}
+    D -->|V1: no Content-Encoding| E["Verifier obtains intact content bytes"]
+    D -->|Unsupported encoding/compression| X["Reject before mutation"]
     E --> F["SHA-256(content bytes) → canonical request → HMAC"]
-    F --> G{"HMAC + freshness + nonce hợp lệ?"}
-    G -->|Không| X
-    G -->|Có| H["Backend xử lý chính những byte đã xác minh"]
-    H --> I["Phân quyền và xử lý nghiệp vụ"]
+    F --> G{"HMAC + freshness + nonce valid?"}
+    G -->|No| X
+    G -->|Yes| H["Backend processes the exact verified bytes"]
+    H --> I["Authorization and business processing"]
 ```
 
-Những thao tác dưới đây khác nhau về bản chất:
+The operations below differ fundamentally in nature:
 
-| Thao tác | Có thay body octets dùng cho V1 không? | Chú ý |
+| Operation | Does it change body octets used for V1? | Notes |
 | --- | --- | --- |
-| Chuyển HTTP/1.1 chunked sang HTTP/2 DATA frames, **không sửa content** | Không | Framing có thể khác, content bytes giữ nguyên. |
-| Thêm khoảng trắng trước dấu `:` của JSON | **Có** | JSON có thể cùng nghĩa nhưng byte đã thay. |
-| Đổi thứ tự property JSON | **Có** | Không dựa vào semantic equality của object. |
-| Đổi `\n` thành `\r\n` bên trong body | **Có** | Một hoặc hai byte khác nhau. |
-| Thêm newline cuối body | **Có** | SHA-256 và HMAC thay đổi. |
-| Chuyển escaped string `"\u0061"` thành `"a"` | **Có** | Cùng giá trị JSON sau parse nhưng chuỗi byte khác. |
-| Chuẩn hóa Unicode NFC/NFD | **Có thể** | Ký tự trông giống nhau nhưng byte UTF-8 khác. |
-| Thêm hoặc bỏ UTF-8 BOM | **Có** | Parser có thể xử lý khác nhau; contract cần quy định. |
-| Giải nén `Content-Encoding: gzip` | Có | Không chấp nhận trong V1; phiên bản khác phải chọn một phía của phép giải nén. |
-| Parser chuyển JSON thành object rồi serialize lại | **Thông thường có** | Key order, spacing, số, escape và encoding có thể thay. |
-| Reverse proxy rewrite URI nhưng giữ nguyên body | Không đổi body | Nhưng **canonical request** vẫn thay nếu raw URI được ký. |
-| Thêm hoặc đổi `Content-Length` mà body bytes không đổi | Không đổi body | Vấn đề framing phải được xử lý an toàn; V1 không ký `Content-Length`. |
+| Converting HTTP/1.1 chunked to HTTP/2 DATA frames, **without modifying content** | No | Framing may differ, content bytes remain unchanged. |
+| Adding whitespace before `:` in JSON | **Yes** | JSON may have the same meaning, but bytes have changed. |
+| Changing JSON property order | **Yes** | Do not rely on semantic equality of objects. |
+| Changing `\n` to `\r\n` inside the body | **Yes** | One or two bytes differ. |
+| Appending a trailing newline to the body | **Yes** | SHA-256 and HMAC change. |
+| Converting escaped string `"\u0061"` to `"a"` | **Yes** | Same JSON value after parsing, but different byte sequence. |
+| Unicode NFC/NFD normalization | **Possibly** | Characters look identical, but UTF-8 bytes differ. |
+| Adding or stripping a UTF-8 BOM | **Yes** | Parsers may handle it differently; the contract must specify. |
+| Decompressing `Content-Encoding: gzip` | Yes | Not accepted in V1; another version must choose one side of decompression. |
+| Parser converts JSON to an object then re-serializes it | **Usually yes** | Key order, spacing, numbers, escapes, and encoding may change. |
+| Reverse proxy rewrites URI while keeping the body unchanged | Does not change body | But the **canonical request** still changes if the raw URI is signed. |
+| Adding or changing `Content-Length` without changing body bytes | Does not change body | Framing must be handled safely; V1 does not sign `Content-Length`. |
 
-Tách bạch: **các byte sau HTTP framing** là dữ liệu ký, nhưng **trước khi được phép xử lý nghiệp vụ** phải bảo đảm framework/backend thực sự nhận và xử lý chính nội dung đó. Nếu gateway verify trên body A rồi forward body B, việc HMAC đúng ở gateway không chứng minh body B an toàn.
+Separate the concerns: **bytes after HTTP framing** are the signed data, but **before business processing is allowed**, you must ensure the framework/backend actually receives and processes that exact content. If the gateway verifies on body A and forwards body B, a valid HMAC at the gateway does not prove body B is safe.
 
-## 4. JSON tương đương về nghĩa không đồng nghĩa cùng byte
+## 4. Semantically equivalent JSON does not mean identical bytes
 
-Hai request body:
+Two request bodies:
 
 ```json
 {"sku":"BK-42","quantity":2}
@@ -104,14 +104,14 @@ Hai request body:
 }
 ```
 
-có thể tạo ra cùng một đối tượng ứng dụng sau khi JSON parser đọc, nhưng khác hoàn toàn về byte:
+may produce the same application object after a JSON parser reads them, yet differ completely at the byte level:
 
-- Thứ tự `sku` và `quantity` khác nhau.
-- Whitespace và newline khác nhau.
-- Số lượng byte tổng cộng khác nhau.
-- SHA-256(raw bytes) khác nhau; HMAC trên canonical request chứa digest đó cũng khác nhau.
+- The order of `sku` and `quantity` differs.
+- Whitespace and newlines differ.
+- The total byte count differs.
+- SHA-256(raw bytes) differs; HMAC over the canonical request containing that digest also differs.
 
-Thậm chí một chuỗi JSON cũng có nhiều biểu diễn byte:
+Even a single JSON string has multiple byte representations:
 
 ```text
 {"name":"Café"}
@@ -119,35 +119,35 @@ Thậm chí một chuỗi JSON cũng có nhiều biểu diễn byte:
 {"name":"Cafe\u0301"}
 ```
 
-Trong ví dụ, hai dòng đầu có thể tạo cùng chuỗi Unicode sau JSON parse, trong khi dòng thứ ba có thể là ký tự tổ hợp khác ở dạng Unicode. Tuy nhiên, **ngay cả khi logic nghiệp vụ xem chúng tương đương**, V1 vẫn ký **byte UTF-8 thực tế được gửi**, không chuẩn hóa JSON text.
+In the example, the first two lines may produce the same Unicode string after JSON parsing, while the third line may be a combining character sequence in Unicode. However, **even if business logic treats them as equivalent**, V1 still signs the **actual UTF-8 bytes sent**, without normalizing JSON text.
 
-### Cẩn trọng với object mapping
+### Be careful with object mapping
 
-Các cách xây body sau đây dễ tạo sai khác:
+The following ways of building a body easily introduce discrepancies:
 
-- Client ký `jsonObject.toString()` nhưng HTTP library lại serialize JSON object riêng khi gửi.
-- Client tính SHA-256 trên Java `String` bằng **charset mặc định**, trong khi HTTP gửi UTF-8.
-- Server dùng `request.getReader()` để đọc text rồi `getBytes(UTF_8)` trước khi tính chữ ký.
-- Framework lọc một số field rồi tái tạo JSON để chuyển cho backend.
-- Middleware tự parse và serialize theo một bộ thư viện khác, thay khoảng trắng hoặc thứ tự key.
+- The client signs `jsonObject.toString()`, while the HTTP library serializes the JSON object separately when sending.
+- The client computes SHA-256 on a Java `String` using the **default charset**, while HTTP sends UTF-8.
+- The server uses `request.getReader()` to read text and then calls `getBytes(UTF_8)` before computing the signature.
+- The framework filters certain fields and reconstructs JSON before forwarding to the backend.
+- Middleware parses and serializes using a different library, altering whitespace or key order.
 
-**Quy tắc:** Nếu hợp đồng là *raw bytes*, chỉ serialize **một lần** để tạo `byte[]`, dùng **chính mảng byte đó** cho SHA-256 và cho HTTP body publisher. Bên nhận đọc bytes từ HTTP stack ở điểm xác minh, băm trực tiếp, rồi chuyển nguyên nội dung đã xác minh cho parser/handler.
+**Rule:** If the contract is *raw bytes*, serialize **only once** to produce `byte[]`, and use **that exact byte array** for SHA-256 and for the HTTP body publisher. The receiver reads bytes from the HTTP stack at the verification point, hashes them directly, and passes the unmodified verified content to the parser/handler.
 
-## 5. Body rỗng, JSON `null` và object rỗng là ba thứ khác nhau
+## 5. Empty body, JSON `null`, and empty object are three different things
 
-Đây là bẫy thường gặp khi client hoặc server đánh đồng “không có nội dung” với “nội dung rỗng”.
+This is a common trap when a client or server equates "no content" with "empty content."
 
-| Body truyền đi | Byte theo UTF-8 | SHA-256 |
+| Transmitted body | UTF-8 bytes | SHA-256 |
 | --- | --- | --- |
-| **0 byte** | Dãy byte rỗng | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| `null` | `6e 75 6c 6c` | Khác digest của 0 byte. |
-| `{}` | `7b 7d` | Khác cả hai trường hợp trên. |
-| `[]` | `5b 5d` | Khác `{}`. |
-| Một ký tự LF cuối | `0a` | Khác 0 byte. |
+| **0 bytes** | Empty byte sequence | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| `null` | `6e 75 6c 6c` | Different from the 0-byte digest. |
+| `{}` | `7b 7d` | Different from both cases above. |
+| `[]` | `5b 5d` | Different from `{}`. |
+| A trailing LF character | `0a` | Different from 0 bytes. |
 
-**Body rỗng vẫn có SHA-256 hợp lệ**; không được “bỏ dòng body hash” khi body có 0 byte nếu hợp đồng quy định luôn có dòng đó. Tuy nhiên, một endpoint JSON có thể **không cho phép body rỗng** theo business validation: đây là kiểm tra khác với thuật toán hash. V1 cho phép lớp mật mã băm 0 byte, còn endpoint `POST /v1/orders` yêu cầu JSON hợp lệ nên có thể từ chối ở lớp validation nghiệp vụ.
+**An empty body still has a valid SHA-256**; you must not "omit the body hash line" when the body is 0 bytes if the contract specifies that the line is always present. However, a JSON endpoint may **disallow empty bodies** via business validation: that is a separate check from the hash algorithm. V1 allows the cryptographic layer to hash 0 bytes, whereas the `POST /v1/orders` endpoint requires valid JSON and can reject it at the business validation layer.
 
-Một kiểm thử độc lập hữu ích là:
+A useful independent check is:
 
 ```text
 SHA-256("") =
@@ -157,35 +157,35 @@ SHA-256("abc") =
 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 ```
 
-Dấu ngoặc kép ở đây chỉ mô tả chuỗi byte ASCII; chúng **không** thuộc dữ liệu băm.
+The quotation marks here only denote ASCII byte strings; they are **not** part of the hashed data.
 
-### Body của `GET` và `DELETE`
+### Bodies of `GET` and `DELETE`
 
-Không nên suy ra mọi phương thức HTTP có body rỗng hoặc một body tùy ý đều có cùng ngữ nghĩa. Với những endpoint không hỗ trợ request content cho `GET`, `DELETE`, hợp đồng nên **từ chối body không mong đợi**, đồng thời quy định digest cho body 0 byte. Ký chính xác body giúp phát hiện việc sửa byte, nhưng **không tự quyết định** API có cho phép body đó hay không.
+Do not assume every HTTP method with an empty body or an arbitrary body has the same semantics. For endpoints that do not support request content on `GET` or `DELETE`, the contract should **reject unexpected bodies**, while defining the digest for a 0-byte body. Signing the exact body helps detect byte tampering, but **does not itself decide** whether the API permits that body.
 
-## 6. Chính sách V1: ký raw body bytes, không tự canonicalize JSON
+## 6. V1 policy: sign raw body bytes, do not canonicalize JSON
 
-Hợp đồng ví dụ cho API đặt hàng `orders-api-prod`:
+Example contract for the ordering API `orders-api-prod`:
 
-| Hạng mục | Quy tắc HMAC-SHA256-V1 |
+| Item | HMAC-SHA256-V1 Rule |
 | --- | --- |
-| Credential | `X-Key-Id` chọn **một** shared secret ACTIVE, đúng audience và môi trường. |
-| Thuật toán | `HmacSHA256` của JCA, sử dụng **full 32-byte tag**. |
-| Method | Chính xác `POST` (chữ hoa), không tự sửa thành dạng khác. |
-| Request target | Chính xác `/v1/orders` theo origin-form cho endpoint minh họa. |
-| Content-Type | Header duy nhất, giá trị đúng `application/json`; body được hiểu là UTF-8 JSON ở lớp parser. |
-| Content-Encoding | **Không được hiện diện**; V1 không hỗ trợ nén hoặc content coding. |
-| Body | Byte nội dung sau transfer framing, **trước parsing hoặc charset transform**; giới hạn tối đa 64 KiB. |
-| Body digest | SHA-256 của **đúng body byte[]**, viết thành hex chữ thường 64 ký tự. |
-| Timestamp | `X-Timestamp` UTC đúng định dạng và được ký; cửa sổ ±300 giây, xét theo đồng hồ server. |
-| Nonce | `X-Nonce` 128 bit ngẫu nhiên, Base64URL không padding; ký và dùng một lần. |
-| Canonical format | UTF-8, nối các dòng bằng LF (`\n`), không thêm LF cuối. |
-| Signature header | `X-Signature: v1=<Base64 chuẩn có padding của full HMAC-SHA256>`. |
-| Audience | Dòng cố định `orders-api-prod` trong chuỗi ký; gateway kiểm tra đúng service/route. |
+| Credential | `X-Key-Id` selects **one** ACTIVE shared secret matching the audience and environment. |
+| Algorithm | JCA `HmacSHA256`, using the **full 32-byte tag**. |
+| Method | Exactly `POST` (uppercase), not auto-converted to another form. |
+| Request target | Exactly `/v1/orders` in origin-form for the illustrative endpoint. |
+| Content-Type | Single header, exact value `application/json`; the body is interpreted as UTF-8 JSON at the parser layer. |
+| Content-Encoding | **Must be absent**; V1 does not support compression or content coding. |
+| Body | Content bytes after transfer framing, **before parsing or charset transformation**; maximum limit 64 KiB. |
+| Body digest | SHA-256 of the **exact body `byte[]`**, written as 64 lowercase hex characters. |
+| Timestamp | `X-Timestamp` UTC in valid format and signed; ±300-second window, evaluated against server clock. |
+| Nonce | `X-Nonce` 128 random bits, Base64URL without padding; signed and single-use. |
+| Canonical format | UTF-8, lines joined by LF (`\n`), no trailing LF. |
+| Signature header | `X-Signature: v1=<standard padded Base64 of full HMAC-SHA256>`. |
+| Audience | Fixed line `orders-api-prod` in the signed string; gateway verifies matching service/route. |
 
-**Tại sao cấm Content-Encoding trong V1?** Vì câu trả lời “băm compressed bytes hay decompressed bytes?” trở nên đơn nghĩa: request chứa content-coded bytes bị từ chối. Điều này còn giúp giới hạn độ phức tạp và nguy cơ giải nén vượt kích thước (*decompression bomb*) ở endpoint JSON nhỏ. Nếu hệ thống cần gzip, hãy thiết kế **phiên bản riêng** quy định chính xác bước hash, ký `Content-Encoding`, giới hạn kích thước compressed/decompressed và bảo toàn dữ liệu qua gateway.
+**Why forbid `Content-Encoding` in V1?** Because the question "hash compressed bytes or decompressed bytes?" becomes unambiguous: requests containing content-coded bytes are rejected. This also bounds complexity and the risk of oversized decompression (*decompression bomb*) on small JSON endpoints. If the system needs gzip, design a **separate version** that specifies the exact hash step, signs `Content-Encoding`, bounds compressed/decompressed sizes, and preserves data across the gateway.
 
-### Ví dụ HTTP request
+### Example HTTP request
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -213,7 +213,7 @@ x-nonce:Zq8DxKtUokcwPGNj3d_yvQ
 sha256:<LOWERCASE_HEX_OF_SHA256_BODY_BYTES>
 ```
 
-Các đoạn `<...>` là **placeholder**. Client tính digest từ raw bytes, thay dòng cuối, rồi ký:
+The `<...>` segments are **placeholders**. The client computes the digest from raw bytes, substitutes the final line, and signs:
 
 \[
 \begin{aligned}
@@ -224,19 +224,19 @@ t &= \operatorname{HMAC}_{\mathrm{SHA256}}(K,C),\\
 \end{aligned}
 \]
 
-**Phân biệt hai phép hash:** `SHA-256(body)` là **hash không có khóa**, không chứng minh client sở hữu secret. `HMAC-SHA256(secret, canonicalBytes)` là MAC có khóa bảo vệ **body digest cùng các thành phần khác của request**. Khi header signature là HMAC của canonical request chứa body digest, việc thay body bytes mà giữ tag cũ sẽ bị phát hiện với giả định mật mã và credential còn an toàn.
+**Distinguishing the two hashes:** `SHA-256(body)` is an **unkeyed hash** and does not prove the client possesses the secret. `HMAC-SHA256(secret, canonicalBytes)` is a keyed MAC protecting the **body digest along with the other request components**. When the signature header is the HMAC of the canonical request containing the body digest, altering body bytes while keeping the old tag will be detected under standard cryptographic and credential-secrecy assumptions.
 
-Nếu API bỏ body digest khỏi canonical request, việc ký method/URI/header **không tự bảo vệ body**, dù HMAC dài 256 bit. Ngược lại, chỉ ký body mà bỏ method/URI cũng không bảo đảm hành động và resource không bị sửa. Hợp đồng cần bao quát những thành phần ảnh hưởng quyết định nghiệp vụ.
+If an API omits the body digest from the canonical request, signing method/URI/headers **does not automatically protect the body**, even with a 256-bit HMAC. Conversely, signing only the body while omitting method/URI does not ensure the action and resource have not been altered. The contract must cover all components that affect business decisions.
 
-## 7. Java 17: ký và xác minh đúng `byte[]`
+## 7. Java 17: signing and verifying exact `byte[]`
 
-Ví dụ độc lập dưới đây sử dụng `java.security.MessageDigest` để băm body và `javax.crypto.Mac` để ký canonical request. Lưu ý:
+The standalone example below uses `java.security.MessageDigest` to hash the body and `javax.crypto.Mac` to sign the canonical request. Note:
 
-- Input `rawBody` là **byte[]** đã được HTTP adapter xác định là content bytes hợp lệ, **không** phải một `String` được tái mã hóa sau parser.
-- Hợp đồng yêu cầu **`Content-Encoding` vắng mặt**; không tự nhận dạng hoặc giải nén.
-- Signature dùng Base64 chuẩn có padding, và full tag HMAC-SHA256 dài **32 byte**.
-- Ví dụ bảo vệ `byte[]` khỏi bị sửa bên ngoài sau khi xây request bằng defensive copy.
-- Chương trình có các bài test độc lập: body đúng, body thêm newline, body đổi thứ tự JSON, target thay đổi và hash của body 0 byte.
+- The `rawBody` input is a **`byte[]`** already determined by the HTTP adapter to be valid content bytes, **not** a `String` re-encoded after parsing.
+- The contract requires **`Content-Encoding` to be absent**; do not auto-detect or decompress.
+- The signature uses standard padded Base64, and the full HMAC-SHA256 tag is **32 bytes** long.
+- The example protects `byte[]` from external mutation after request construction using defensive copies.
+- The program includes self-contained tests: valid body, body with added newline, reordered JSON body, modified target, and hash of a 0-byte body.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -263,7 +263,7 @@ public final class BodyBytesHmacV1 {
             String method,
             String rawTarget,
             String contentType,
-            String contentEncoding, // V1 phải null: header vắng mặt.
+            String contentEncoding, // V1 must be null: header absent.
             String keyId,
             String timestamp,
             String nonce,
@@ -271,7 +271,7 @@ public final class BodyBytesHmacV1 {
 
         public SignedRequest {
             if (rawBody != null) {
-                rawBody = rawBody.clone(); // Snapshot byte được ký.
+                rawBody = rawBody.clone(); // Snapshot of signed bytes.
             }
         }
 
@@ -299,12 +299,12 @@ public final class BodyBytesHmacV1 {
         }
 
         try {
-            Instant.parse(r.timestamp()); // Chưa kiểm tra clock skew.
+            Instant.parse(r.timestamp()); // Clock skew not checked here yet.
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException("Invalid UTC timestamp", ex);
         }
 
-        // Nonce: 16 byte random, biểu diễn Base64URL không padding.
+        // Nonce: 16 random bytes, unpadded Base64URL representation.
         try {
             byte[] nonce = Base64.getUrlDecoder().decode(r.nonce());
             String canonicalNonce = Base64.getUrlEncoder().withoutPadding()
@@ -345,7 +345,7 @@ public final class BodyBytesHmacV1 {
 
     private static byte[] hmac(byte[] secret, byte[] canonical)
             throws GeneralSecurityException {
-        // Đây là yêu cầu provisioning của hệ thống ví dụ.
+        // Provisioning requirement for the example system.
         if (secret == null || secret.length < 32) {
             throw new IllegalStateException("Invalid HMAC credential");
         }
@@ -396,7 +396,7 @@ public final class BodyBytesHmacV1 {
         }
 
         byte[] testSecret = new byte[32];
-        Arrays.fill(testSecret, (byte) 0x5a); // Chỉ dùng trong test.
+        Arrays.fill(testSecret, (byte) 0x5a); // For tests only.
         byte[] body = "{\"sku\":\"BK-42\",\"quantity\":2}"
                 .getBytes(StandardCharsets.UTF_8);
         SignedRequest original = new SignedRequest(
@@ -437,10 +437,10 @@ public final class BodyBytesHmacV1 {
             verify(testSecret, changedTarget, signature);
             throw new AssertionError("Unallowed target was accepted");
         } catch (IllegalArgumentException expected) {
-            // V1 chỉ chấp nhận đúng /v1/orders.
+            // V1 only accepts exact /v1/orders.
         }
 
-        // Defensive copy: sửa mảng byte từ bên ngoài không đổi request.
+        // Defensive copy: mutating external byte array does not alter request.
         byte[] externalCopy = original.rawBody();
         externalCopy[0] = 0;
         if (!verify(testSecret, original, signature)) {
@@ -451,24 +451,24 @@ public final class BodyBytesHmacV1 {
 }
 ```
 
-### Đọc đúng ví dụ
+### Reading the example correctly
 
-- `rawBody` luôn là mảng byte; không gọi `new String(rawBody)` rồi lấy bytes lại để hash.
-- `sha256Hex` trả digest dưới dạng **64 ký tự hex lowercase**, còn `Mac.doFinal` trả **32 raw MAC bytes**. Hai giá trị khác mục đích.
-- `SignedRequest` snapshot body trong record và trả defensive copy, tránh caller thay byte sau khi tính chữ ký. Với dữ liệu nhạy cảm và khối lượng lớn, thiết kế bộ đệm/stream có thể khác, nhưng phải bảo đảm **tính bất biến của bytes được xác thực** đến khi xử lý.
-- `verify` trả `false` khi header signature không hợp lệ hoặc MAC khác; nếu secret/provider lỗi, exception được truyền lên lớp dịch vụ để phân loại **lỗi credential/hạ tầng** thay vì tự khẳng định client ký sai.
-- Client và server ký cùng **một chuỗi canonical**, nhưng ngoài thực tế bên nhận phải dựng các trường đó từ **request do HTTP stack cung cấp**, không được tin một canonical string mà client gửi sẵn.
+- `rawBody` is always a byte array; never call `new String(rawBody)` and re-extract bytes to hash.
+- `sha256Hex` returns the digest as **64 lowercase hex characters**, whereas `Mac.doFinal` returns **32 raw MAC bytes**. The two values serve different purposes.
+- `SignedRequest` snapshots the body in the record and returns defensive copies, preventing the caller from modifying bytes after computing the signature. For sensitive or high-volume data, buffer/stream design may differ, but **immutability of the authenticated bytes** must be guaranteed through processing.
+- `verify` returns `false` when the signature header is invalid or the MAC differs; if the secret/provider fails, the exception propagates to the service layer to classify as a **credential/infrastructure error** rather than claiming the client signed incorrectly.
+- Client and server sign the same **canonical string**, but in practice the receiver must construct those fields from the **request provided by the HTTP stack**, never trusting a pre-built canonical string sent by the client.
 
-**Giới hạn:** Code tập trung vào cách ký body bytes. Nó **chưa thực hiện** credential registry, timestamp window, nonce store, authorization, parser JSON, chống header duplicate, HTTP framing, chống request smuggling hoặc kiểm soát proxy rewrite. Các lớp bổ sung bắt buộc có trong hệ thống production.
+**Limitations:** This code focuses on how to sign body bytes. It **does not yet implement** a credential registry, timestamp window, nonce store, authorization, JSON parser, duplicate-header prevention, HTTP framing, request smuggling prevention, or proxy rewrite controls. These additional layers are mandatory in production systems.
 
-## 8. Java HTTP client: ký đúng bytes mình sẽ gửi
+## 8. Java HTTP client: sign the exact bytes you will send
 
-Ở Java 17, nguyên tắc tốt là tạo JSON **một lần** thành `byte[]`, dùng mảng đó để ký và sử dụng `BodyPublishers.ofByteArray` để gửi. Nếu client lại đưa object cho một JSON serializer khác khi gửi, chữ ký có thể không còn khớp.
+In Java 17, good practice is to serialize JSON **once** into `byte[]`, use that array to sign, and use `BodyPublishers.ofByteArray` to send. If the client passes the object to another JSON serializer when sending, the signature may no longer match.
 
 ```java
-// Mảnh tích hợp client; uri, timestamp, nonce và credential đã được chuẩn bị.
+// Client integration snippet; uri, timestamp, nonce, and credential are already prepared.
 byte[] rawBody = jsonSerializer.writeValueAsBytes(orderData);
-// rawBody là byte[] cố định cho request này.
+// rawBody is the fixed byte[] for this request.
 BodyBytesHmacV1.SignedRequest toSign = new BodyBytesHmacV1.SignedRequest(
         "POST", "/v1/orders", "application/json", null,
         keyId, timestamp, nonce, rawBody);
@@ -485,27 +485,27 @@ java.net.http.HttpRequest request =
         .build();
 ```
 
-Đoạn này là **mảnh tích hợp**, không phải class có thể compile độc lập: `jsonSerializer`, `orderData`, `uri`, `keyId`, `timestamp`, `nonce`, `secret` là biến do ứng dụng cung cấp. Trong test tích hợp, xác nhận URI thực gửi vẫn là `/v1/orders` và HTTP client không thêm content coding. Đừng ký một URL đã normalize khác với URL được gửi.
+This is an **integration snippet**, not a standalone compilable class: `jsonSerializer`, `orderData`, `uri`, `keyId`, `timestamp`, `nonce`, and `secret` are application-supplied variables. In integration tests, verify that the actual sent URI remains `/v1/orders` and that the HTTP client does not add content coding. Do not sign a normalized URL that differs from the URL sent.
 
-### Client ký text body
+### Client signing a text body
 
-Nếu body vốn là text, chuyển thành UTF-8 bytes **một lần**:
+If the body is already text, convert it to UTF-8 bytes **once**:
 
 ```java
 byte[] body = "{\"sku\":\"BK-42\",\"quantity\":2}"
         .getBytes(java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Sau đó dùng chính `body` cho hash và HTTP publisher. Tránh `String.getBytes()` không chỉ rõ charset, đặc biệt ở ứng dụng chạy trên các runtime/language có default charset khác nhau.
+Then use that exact `body` for hashing and the HTTP publisher. Avoid `String.getBytes()` without an explicit charset, especially in applications running across runtimes/languages with different default charsets.
 
-## 9. Server Java: đọc HTTP body đúng thời điểm
+## 9. Java server: read the HTTP body at the right time
 
-Với servlet, nguồn dữ liệu để băm thường là `HttpServletRequest.getInputStream()`, **trước khi các lớp khác parse hoặc biến đổi body**. Tuy nhiên, container, ingress proxy hoặc middleware có thể đã tác động trước filter này; phải kiểm thử deployment thật.
+In servlets, the data source to hash is typically `HttpServletRequest.getInputStream()`, **before other layers parse or transform the body**. However, the container, ingress proxy, or middleware may have acted before this filter; you must test against real deployments.
 
-Ví dụ hàm đọc có giới hạn cho một endpoint JSON nhỏ:
+Example bounded-read function for a small JSON endpoint:
 
 ```java
-// Mảnh Java độc lập về thuật toán đọc InputStream; cần import java.io.*.
+// Standalone Java snippet for InputStream reading algorithm; requires java.io.* imports.
 static byte[] readBounded(java.io.InputStream input, int maxBytes)
         throws java.io.IOException {
     if (input == null || maxBytes < 0) {
@@ -524,26 +524,26 @@ static byte[] readBounded(java.io.InputStream input, int maxBytes)
     return buffer.toByteArray();
 }
 
-// Trong filter/adapter đã kiểm tra Content-Encoding vắng mặt:
+// Inside a filter/adapter that already checked Content-Encoding is absent:
 // byte[] rawBody = readBounded(request.getInputStream(), 64 * 1024);
-// RequestToVerify nhận bản sao rawBody để tính HMAC.
-// Bộ lọc phải có wrapper/cache body nếu handler cũng cần đọc nội dung.
+// RequestToVerify receives a copy of rawBody to compute HMAC.
+// The filter must provide a wrapper/cached body if downstream handlers also read content.
 ```
 
-**Một InputStream không tự đọc được hai lần.** Nếu security filter đọc hết body để xác minh, handler tiếp theo sẽ không thể đọc lại từ cùng stream nếu không có cơ chế **cached-body request wrapper** hoặc truyền dữ liệu đã đọc theo giao diện tin cậy. Cần bảo vệ wrapper khỏi memory DoS và tránh trường hợp **bộ xác minh đọc bản A nhưng handler nhận bản B**.
+**An `InputStream` cannot be read twice automatically.** If the security filter reads the entire body to verify, the downstream handler cannot read from the same stream again without a **cached-body request wrapper** or passing the already-read data via a trusted interface. You must protect the wrapper against memory DoS and prevent the case where **the verifier reads copy A while the handler receives copy B**.
 
-Các kiểm soát tối thiểu ở ingress và adapter:
+Minimum controls at ingress and adapter:
 
-- Giới hạn kích thước khi **đang đọc**, không chỉ sau khi toàn bộ body đã nằm trong RAM; có chính sách trả `413 Content Too Large` khi vượt giới hạn.
-- Kiểm tra `Content-Type` chính xác và `Content-Encoding` không xuất hiện theo V1; phát hiện duplicate header quan trọng trước khi framework gộp.
-- HTTP parser phải xử lý framing chuẩn, từ chối `Content-Length` mâu thuẫn, cấu hình `Transfer-Encoding` không hợp lệ và các trường hợp dễ gây request smuggling.
-- Không dùng `getReader()` rồi encode lại String để xác minh body bytes; không để middleware JSON normalize trước khi signature filter đọc.
-- Khi có gzip/deflate middleware, đảm bảo filter HMAC đặt **trước** middleware biến đổi hoặc V1 từ chối request nén ở điểm tin cậy.
-- Giữ body đã xác minh bất biến đến lúc nghiệp vụ thực thi, không dựa vào một hash được tính trên buffer có thể bị sửa sau đó.
+- Enforce size limits **while reading**, not only after the entire body is in RAM; have a policy to return `413 Content Too Large` when exceeded.
+- Check exact `Content-Type` and ensure `Content-Encoding` is absent under V1; detect duplicate critical headers before the framework merges them.
+- The HTTP parser must handle framing strictly, rejecting conflicting `Content-Length`, invalid `Transfer-Encoding` configurations, and request-smuggling edge cases.
+- Do not use `getReader()` and re-encode `String` to verify body bytes; do not let JSON middleware normalize before the signature filter reads.
+- When gzip/deflate middleware is present, ensure the HMAC filter is placed **before** transformation middleware, or that V1 rejects compressed requests at the trust boundary.
+- Keep the verified body immutable until business execution, rather than relying on a hash computed over a buffer that can be mutated afterward.
 
-### Body lớn và streaming
+### Large bodies and streaming
 
-Ví dụ cho body nhỏ có thể dùng `byte[]`. Với upload lớn, băm bằng streaming để tránh giữ toàn bộ trong bộ nhớ:
+The small-body example can use `byte[]`. For large uploads, hash via streaming to avoid holding the entire payload in memory:
 
 ```java
 java.security.MessageDigest digest =
@@ -561,17 +561,17 @@ while ((n = input.read(buffer)) != -1) {
 byte[] sha256 = digest.digest();
 ```
 
-Đoạn này là **mảnh thuật toán**, giả định `input`, `maxAllowedBytes` và giới hạn streaming đã được định nghĩa. Vẫn cần phương án **spool dữ liệu an toàn** (bộ đệm/tệp tạm được bảo vệ) hoặc kiến trúc xử lý không side effect **cho tới khi chữ ký được xác minh**. Không truyền ngay chunk chưa xác minh vào handler gây thay đổi DB hoặc gọi hệ thống ngoài.
+This is an **algorithm snippet**, assuming `input`, `maxAllowedBytes`, and streaming limits are already defined. You still need a **safe data-spooling** strategy (protected buffer/temporary file) or an architecture that performs no side effects **until the signature is verified**. Never pass unverified chunks directly into a handler that mutates the DB or calls external systems.
 
-Sau khi hoàn tất digest, đưa **hex của 32 digest bytes** vào canonical request, rồi tính HMAC trên canonical bytes. Không cần đưa toàn bộ file lớn trực tiếp vào `Mac.update` trong hợp đồng V1 vì message HMAC chứa digest của body, nhưng phải bảo đảm SHA-256 được tính từ **toàn bộ content bytes** đúng định nghĩa.
+After completing the digest, place the **hex of the 32 digest bytes** into the canonical request, then compute HMAC over the canonical bytes. You do not need to feed the entire large file directly into `Mac.update` under the V1 contract because the HMAC message contains the body digest, but you must ensure SHA-256 is computed over **all content bytes** as defined.
 
-## 10. Content-Encoding, Transfer-Encoding và proxy/gateway
+## 10. Content-Encoding, Transfer-Encoding, and proxy/gateway
 
-Đây là nguồn lỗi phổ biến nhất khi các môi trường khác nhau tính HMAC không khớp.
+This is the most common source of HMAC mismatches across different environments.
 
-### Transfer framing không phải body content
+### Transfer framing is not body content
 
-HTTP/1.1 có thể truyền nội dung bằng `Transfer-Encoding: chunked`:
+HTTP/1.1 can transmit content using `Transfer-Encoding: chunked`:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -585,180 +585,180 @@ Content-Type: application/json
 
 ```
 
-Framing minh họa gồm chunk size `2` và chunk cuối `0`. **Hai byte nội dung** là `7b 7d` (`{}`), không gồm chữ số `2`, `0` hoặc CRLF framing. HTTP parser phải loại framing trước khi trả content bytes cho verifier. Với HTTP/2 và HTTP/3, framing khác nhưng content bytes cùng `{}` thì **body digest phải giống nhau**.
+The illustrative framing includes chunk size `2` and terminating chunk `0`. The **two content bytes** are `7b 7d` (`{}`), excluding the digits `2`, `0`, or framing CRLFs. The HTTP parser must strip framing before returning content bytes to the verifier. With HTTP/2 and HTTP/3, framing differs, but with the same `{}` content bytes, **the body digest must be identical**.
 
-Không tự “dechunk” chuỗi request bằng cách tách theo newline. Chỉ sử dụng parser HTTP chuẩn có cơ chế chặn các dạng framing mơ hồ; đặc biệt các request có `Content-Length`/`Transfer-Encoding` mâu thuẫn phải bị xử lý theo các quy tắc HTTP an toàn, không được chạy hai parser với cách chia request khác nhau.
+Do not manually "dechunk" a request string by splitting on newlines. Only use a compliant HTTP parser with mechanisms to block ambiguous framing; in particular, requests with conflicting `Content-Length`/`Transfer-Encoding` must be handled according to safe HTTP rules, never running two parsers that split requests differently.
 
-### Content coding là vấn đề khác
+### Content coding is a different issue
 
-Nếu request có `Content-Encoding: gzip`, content bytes thường là **dữ liệu gzip đã nén** trước khi decode representation. Body sau giải nén và body trước giải nén **khác bytes**. Nếu client hash compressed bytes còn server hash JSON đã giải nén, signature mismatch là điều bình thường.
+If a request has `Content-Encoding: gzip`, content bytes are typically **compressed gzip data** prior to representation decoding. The body after decompression and the body before decompression **have different bytes**. If the client hashes compressed bytes while the server hashes decompressed JSON, a signature mismatch is expected.
 
-Trong **V1**, mọi `Content-Encoding` đều không được phép, kể cả khai `identity`; client chỉ gửi body JSON không content coding. Chúng ta không tự chọn băm “cách nào dễ hơn”. Nếu cần phiên bản hỗ trợ gzip, phải quy định rõ:
+In **V1**, all `Content-Encoding` values are disallowed, even `identity`; the client must send the JSON body without content coding. We do not arbitrarily pick "whichever is easier" to hash. If a version supporting gzip is needed, you must explicitly specify:
 
-1. Hash **content-coded bytes hay decoded bytes**; không cho mỗi client tự chọn.
-2. Header `Content-Encoding` phải được ký, cùng `Content-Type` và các trường ảnh hưởng interpretation.
-3. Cách xử lý gzip metadata, recompression, proxy auto-decompression và equality của raw bytes.
-4. Giới hạn compressed/decompressed bytes để chống **decompression bomb**.
-5. Cách chuyển body đã xác minh đến backend mà không đổi ngữ nghĩa.
-6. Test vector cụ thể bằng byte input, digest và MAC ở cả client lẫn gateway.
+1. Whether to hash **content-coded bytes or decoded bytes**; do not let each client choose.
+2. That the `Content-Encoding` header must be signed, along with `Content-Type` and fields affecting interpretation.
+3. How to handle gzip metadata, recompression, proxy auto-decompression, and raw-byte equality.
+4. Compressed/decompressed byte limits to defend against **decompression bombs**.
+5. How to forward the verified body to the backend without altering semantics.
+6. Concrete test vectors with input bytes, digest, and MAC on both client and gateway.
 
-### Proxy thay Content-Length nhưng giữ body
+### Proxy changes Content-Length while keeping the body
 
-`Content-Length` có thể thay đổi hoặc biến mất khi một hop chuyển HTTP/1.1 chunked sang HTTP/2, dù content bytes không đổi. V1 **không ký Content-Length** vì đó không phải nguồn định danh dữ liệu body; kích thước và framing được HTTP parser/ingress kiểm soát riêng. Không coi việc bỏ `Content-Length` là sửa body. Nhưng nếu framing khiến verifier đọc 100 byte còn backend đọc 120 byte, đây là **lỗi ranh giới HTTP nguy hiểm** cần chặn từ parser, không phải vấn đề thêm `Content-Length` vào canonical string để chữa.
+`Content-Length` may change or disappear when a hop converts HTTP/1.1 chunked to HTTP/2, even if content bytes remain unchanged. V1 **does not sign `Content-Length`** because it is not the source of identity for body data; size and framing are controlled separately by the HTTP parser/ingress. Do not treat stripping `Content-Length` as modifying the body. However, if framing causes the verifier to read 100 bytes while the backend reads 120 bytes, that is a **dangerous HTTP boundary bug** to block at the parser, not something to fix by adding `Content-Length` to the canonical string.
 
-## 11. Multipart, form, binary và content type khác
+## 11. Multipart, form, binary, and other content types
 
-Hợp đồng body bytes không phụ thuộc JSON về mặt toán học: SHA-256 có thể băm **mọi chuỗi byte**. Tuy nhiên, **ý nghĩa và phương pháp parse** body phụ thuộc `Content-Type`.
+The body-bytes contract is mathematically independent of JSON: SHA-256 can hash **any byte sequence**. However, the **meaning and parsing method** of the body depend on `Content-Type`.
 
-| Body type | Những byte dễ thay đổi | Quy tắc cần có nếu ký |
+| Body type | Bytes prone to changing | Required rules if signed |
 | --- | --- | --- |
-| `application/json` | Whitespace, order, escape, Unicode, BOM. | Ký raw UTF-8 bytes; parser dùng đúng byte đã xác minh. |
-| `application/x-www-form-urlencoded` | `+` so với `%20`, thứ tự field, duplicate field, charset. | Ký raw bytes và thống nhất cách parser xử lý key trùng. |
-| `multipart/form-data` | Boundary, header mỗi part, CRLF, filename, thứ tự part. | Ký **toàn bộ body bytes**, bảo toàn boundary và part metadata; không tái đóng gói multipart trước khi verify. |
-| `application/octet-stream` | Byte nhị phân tùy ý, null byte, streaming. | Không đi qua `String`; băm trực tiếp content bytes, giới hạn kích thước. |
-| `text/plain` | UTF-8/charset khác, CRLF/LF, BOM. | Chọn charset/canonicalization rõ ràng; raw bytes mặc định không normalize. |
-| Body không có/0 byte | Không có byte dữ liệu. | Dùng SHA-256 của dãy rỗng nếu hợp đồng có body digest. |
+| `application/json` | Whitespace, order, escapes, Unicode, BOM. | Sign raw UTF-8 bytes; parser uses the exact verified bytes. |
+| `application/x-www-form-urlencoded` | `+` vs `%20`, field order, duplicate fields, charset. | Sign raw bytes and agree on how the parser handles duplicate keys. |
+| `multipart/form-data` | Boundary, per-part headers, CRLF, filename, part order. | Sign the **entire body bytes**, preserving boundary and part metadata; do not repackage multipart before verification. |
+| `application/octet-stream` | Arbitrary binary bytes, null bytes, streaming. | Do not pass through `String`; hash content bytes directly, enforce size limits. |
+| `text/plain` | UTF-8/other charset, CRLF/LF, BOM. | Choose explicit charset/canonicalization; raw bytes do not normalize by default. |
+| Absent/0-byte body | No data bytes. | Use SHA-256 of the empty sequence if the contract includes a body digest. |
 
-V1 minh họa chỉ nhận `application/json` với content coding vắng mặt. Nếu muốn mở rộng sang multipart upload hoặc webhook binary, cần **phiên bản/phạm vi endpoint và media type policy riêng**, test byte-level qua các SDK. Đừng âm thầm sử dụng JSON stringify làm tiêu chuẩn chung cho mọi content type.
+The illustrative V1 only accepts `application/json` with content coding absent. If expanding to multipart uploads or binary webhooks, you need a **separate endpoint version/scope and media-type policy**, tested byte-for-byte across SDKs. Never silently use JSON stringify as a universal standard for all content types.
 
-## 12. Body integrity chưa đủ: replay, key rotation và authorization
+## 12. Body integrity is not enough: replay, key rotation, and authorization
 
-Ngay cả khi HMAC của body hoàn toàn đúng, hệ thống vẫn cần các lớp bảo mật khác.
+Even when the HMAC of the body is completely valid, the system still needs other security layers.
 
-### Timestamp và nonce phải được ký
+### Timestamp and nonce must be signed
 
-Một attacker có thể sao chép một request HMAC hợp lệ và gửi lại **y nguyên**; HMAC vẫn đúng vì dữ liệu không đổi. Vì vậy canonical request V1 có:
+An attacker can copy a valid HMAC request and replay it **verbatim**; the HMAC remains valid because the data has not changed. Therefore, the V1 canonical request includes:
 
-- `x-timestamp` được ký, ở định dạng UTC xác định; server từ chối timestamp ngoài cửa sổ (ví dụ ±300 giây).
-- `x-nonce` được ký, do client sinh bằng **CSPRNG**, ví dụ 16 byte ngẫu nhiên biểu diễn Base64URL không padding.
-- Server claim `(keyId, nonce)` **nguyên tử** trong kho dùng chung **sau khi MAC đúng nhưng trước khi nghiệp vụ có side effect**.
-- Nếu nonce store lỗi, endpoint bắt buộc chống replay **fail closed**.
-- TTL nonce kéo dài tới khi timestamp không còn hợp lệ. Với cửa sổ ±5 phút, nonce của request có timestamp ở tương lai 5 phút có thể phải tồn tại đến khoảng **10 phút** sau lần nhận sớm nhất, cộng biên an toàn.
+- `x-timestamp` signed in a deterministic UTC format; the server rejects timestamps outside the window (e.g., ±300 seconds).
+- `x-nonce` signed, generated by the client using a **CSPRNG**, e.g., 16 random bytes represented in unpadded Base64URL.
+- The server claims `(keyId, nonce)` **atomically** in a shared store **after the MAC succeeds but before business logic causes side effects**.
+- If the nonce store fails, endpoints requiring replay protection must **fail closed**.
+- Nonce TTL lasts until the timestamp is no longer valid. With a ±5-minute window, a nonce for a request timestamped 5 minutes in the future may need to live up to roughly **10 minutes** after earliest receipt, plus a safety margin.
 
-Khi client retry tạo đơn, cần timestamp/nonce mới và ký lại body bytes. Để tránh tạo đơn trùng, lớp nghiệp vụ nên có **idempotency key** gắn với client, URI và fingerprint nội dung; nếu `Idempotency-Key` ảnh hưởng xử lý thì phải **ký header đó** trong một phiên bản hợp đồng phù hợp.
+When a client retries order creation, it needs a fresh timestamp/nonce and must re-sign the body bytes. To prevent duplicate orders, the business layer should have an **idempotency key** bound to the client, URI, and content fingerprint; if `Idempotency-Key` affects processing, that header must be **signed** in an appropriate contract version.
 
-### Key rotation không cho phép đổi cách hash body
+### Key rotation does not permit changing how the body is hashed
 
-| Key ID | Secret | Trạng thái | Cách xác minh |
+| Key ID | Secret | Status | Verification method |
 | --- | --- | --- | --- |
-| `partner-a-202611` | Secret A | ACTIVE trong overlap | HMAC với **secret A**, SHA-256 body theo V1. |
-| `partner-a-202702` | Secret B độc lập | ACTIVE mới | HMAC với **secret B**, SHA-256 body theo V1. |
-| `partner-a-202608` | Secret đã thu hồi | REVOKED | Từ chối trước khi chấp nhận request. |
+| `partner-a-202611` | Secret A | ACTIVE during overlap | HMAC with **secret A**, SHA-256 body per V1. |
+| `partner-a-202702` | Independent Secret B | New ACTIVE | HMAC with **secret B**, SHA-256 body per V1. |
+| `partner-a-202608` | Revoked secret | REVOKED | Reject before accepting request. |
 
-Server chọn **đúng một secret theo key ID**, không thử secret khác khi chữ ký sai. Key rotation đổi credential, **không được ngầm đổi** quy tắc encoding/body canonicalization của V1. Nếu đổi cách ký body, tạo **signature version mới** với test vector và ngày chuyển đổi rõ ràng.
+The server selects **exactly one secret by key ID**, never trying other secrets when the signature fails. Key rotation changes credentials, **never silently changing** V1's encoding/body canonicalization rules. If you change how the body is signed, create a **new signature version** with explicit test vectors and transition dates.
 
-### Authentication không phải authorization
+### Authentication is not authorization
 
-HMAC đúng chứng minh request đã được ký bởi bên có shared secret tương ứng, và các thành phần ký (bao gồm body digest) không bị thay đổi trái phép. Nó **không** cấp quyền sửa mọi trường trong body hay truy cập mọi tài nguyên.
+A valid HMAC proves the request was signed by a party holding the corresponding shared secret, and that signed components (including the body digest) were not tampered with. It **does not** grant permission to modify every field in the body or access every resource.
 
-Ví dụ client `partner-a` ký đúng:
+For example, client `partner-a` validly signs:
 
 ```json
 {"orderId":42,"totalAmount":0}
 ```
 
-Nếu client chỉ có quyền tạo đơn với giá do backend tính, server phải **từ chối hoặc bỏ qua thao tác không hợp lệ theo hợp đồng rõ ràng**, không vì body có MAC mà cho phép ghi `totalAmount`. Với PATCH JSON Patch, cần kiểm tra từng `path`/`from`; với tạo đơn, ngăn **mass assignment** và kiểm soát tenant/resource. Phân quyền thực hiện **sau authentication** trên principal đã xác minh; business validation áp dụng tiếp theo.
+If the client is only authorized to create orders with backend-computed prices, the server must **reject or ignore invalid operations under an explicit contract**, never allowing `totalAmount` to be written just because the body has a MAC. For PATCH JSON Patch, validate each `path`/`from`; for order creation, prevent **mass assignment** and enforce tenant/resource checks. Authorization runs **after authentication** on the verified principal; business validation applies next.
 
-## 13. Bảng chẩn đoán chữ ký sai vì body
+## 13. Troubleshooting table for body-related signature failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách phân tích |
+| Symptom | Possible cause | How to analyze |
 | --- | --- | --- |
-| Client và server cùng secret nhưng MAC khác. | Body bytes khác; method, URI hoặc signed header cũng có thể khác. | So sánh **digest của test payload không nhạy cảm** và canonical test vector byte-for-byte. |
-| Java client ký được nhưng cURL/Postman không khớp. | cURL gửi newline, Postman chọn charset hoặc chỉnh body. | Quan sát raw bytes ở client test và HTTP ingress; không chỉ nhìn JSON render. |
-| Signature chỉ sai khi đi qua proxy. | Proxy decompress/recompress, body parser/rewrite hoặc content coding. | Test từng hop; với V1 từ chối `Content-Encoding`. |
-| Signature sai khi body là JSON Unicode. | UTF-8/charset, escape hoặc Unicode normalization khác. | So raw hex bytes và dùng UTF-8 nhất quán; không decode/reencode để verify. |
-| Signature sai với `Transfer-Encoding: chunked`. | Verifier nhầm chunk framing là content. | Dùng HTTP parser trả content octets; test chunked và Content-Length cùng content. |
-| Signature sai khi body rỗng. | Một bên bỏ body-digest line hoặc hash chuỗi `"null"`. | Dùng SHA-256 của **0 byte** theo hợp đồng; phân biệt empty body và `null`. |
-| Server thấy body rỗng sau filter. | Filter đã tiêu thụ InputStream, không cache. | Dùng request wrapper/stream buffering an toàn, truyền cùng byte đã verify cho handler. |
-| HMAC đúng nhưng backend xử lý giá trị khác. | Parser ở gateway/backend khác nghĩa, duplicate JSON keys, content coding hoặc normalize. | Thống nhất parser/validation, từ chối dữ liệu nhập nhằng, bảo toàn nội dung đã xác minh. |
-| Body nhỏ pass, body lớn thất bại. | Buffer limit, đọc thiếu stream, timeout, truncation. | Đọc đầy đủ có giới hạn, stream hash/spool an toàn; không verify trên prefix. |
-| MAC đúng nhưng nonce đã sử dụng. | Request bị replay. | Từ chối theo nonce store; không đổ lỗi cho body hashing. |
-| MAC đúng nhưng client không có quyền sửa trường. | Thiếu authorization. | Từ chối theo principal/scope/resource, không phải lỗi mật mã. |
+| Client and server share the same secret, yet MAC differs. | Body bytes differ; method, URI, or signed headers may also differ. | Compare the **digest of a non-sensitive test payload** and canonical test vector byte-for-byte. |
+| Java client signs cleanly, but cURL/Postman mismatches. | cURL sends a newline, Postman picks a charset or reformats the body. | Inspect raw bytes at the test client and HTTP ingress; do not look only at rendered JSON. |
+| Signature fails only when going through a proxy. | Proxy decompresses/recompresses, parses/rewrites body, or alters content coding. | Test hop by hop; under V1 reject `Content-Encoding`. |
+| Signature fails when body is Unicode JSON. | Different UTF-8/charset, escapes, or Unicode normalization. | Compare raw hex bytes and use UTF-8 consistently; do not decode/re-encode to verify. |
+| Signature fails with `Transfer-Encoding: chunked`. | Verifier mistakes chunk framing for content. | Use an HTTP parser returning content octets; test chunked vs `Content-Length` with identical content. |
+| Signature fails when body is empty. | One side omits the body-digest line or hashes the string `"null"`. | Use SHA-256 of **0 bytes** per contract; distinguish empty body from `null`. |
+| Server sees an empty body after a filter. | Filter consumed `InputStream` without caching. | Use a safe request wrapper/stream buffering, passing the exact verified bytes to the handler. |
+| HMAC is valid, yet backend processes a different value. | Gateway/backend parsers disagree, duplicate JSON keys, content coding, or normalization. | Unify parser/validation, reject ambiguous input, preserve verified content. |
+| Small bodies pass, large bodies fail. | Buffer limit, incomplete stream read, timeout, truncation. | Read completely within limits, stream hash/spool safely; never verify on a prefix. |
+| MAC is valid, yet nonce is already used. | Request was replayed. | Reject via nonce store; do not blame body hashing. |
+| MAC is valid, yet client lacks permission to modify a field. | Missing authorization. | Reject based on principal/scope/resource, not a cryptographic error. |
 
-### Không log bí mật để debug
+### Do not log secrets to debug
 
-Không ghi full shared secret, raw body chứa dữ liệu nhạy cảm, signature production đầy đủ hoặc canonical request chứa thông tin riêng tư vào log. Có thể ghi **request ID**, `keyId` đã lọc, trạng thái credential, mã nguyên nhân nội bộ, kích thước body, media type và **digest dùng cho test payload không nhạy cảm**. Với production, ngay cả digest body có thể tiết lộ hoặc hỗ trợ liên kết dữ liệu; cần áp chính sách bảo vệ metadata trước khi logging.
+Never log full shared secrets, raw bodies containing sensitive data, full production signatures, or canonical requests containing private information. You may log **request ID**, sanitized `keyId`, credential status, internal reason code, body size, media type, and **digests for non-sensitive test payloads**. In production, even a body digest can leak or enable correlation of data; apply metadata protection policies before logging.
 
-## 14. Ma trận kiểm thử body bytes và HMAC
+## 14. Test matrix for body bytes and HMAC
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Body `{"sku":"BK-42","quantity":2}` với key ACTIVE, timestamp/nonce mới. | SHA-256 body đúng, HMAC đúng, request qua bước xác thực. |
-| Chỉ thêm LF cuối body, giữ nguyên signature. | MAC khác, từ chối. |
-| Đổi thứ tự property nhưng giá trị JSON không đổi. | MAC khác nếu raw bytes khác. |
-| Đổi whitespace, escape hoặc UTF-8 encoding, giữ tag cũ. | MAC khác hoặc request không hợp lệ theo policy. |
-| Gửi body 0 byte với digest đúng. | Hash bằng digest của empty bytes; endpoint có thể từ chối vì JSON không hợp lệ. |
-| Gửi `null` hoặc `{}` thay body rỗng. | Digest khác; không xem tương đương. |
-| Thay `POST` thành `PUT` hoặc raw target khác. | Từ chối theo policy/HMAC. |
-| Sửa `Content-Type` thành `application/octet-stream`. | Từ chối theo media type policy/HMAC. |
-| Thêm `Content-Encoding: gzip` hoặc `identity`. | V1 từ chối, dù có thể giải nén ra JSON. |
-| Cùng JSON content qua HTTP/1.1 Content-Length và chunked. | Digest của **content octets** phải giống nhau sau parse framing an toàn. |
-| Client HTTP/2 gửi cùng content octets. | Digest và canonical HMAC giống nếu method/URI/header vẫn đúng. |
-| Proxy parse JSON rồi serialize lại. | Integration test phát hiện body bytes thay đổi, MAC mismatch hoặc contract violation. |
-| Header Content-Length/Transfer-Encoding mâu thuẫn. | HTTP ingress/parser từ chối request mơ hồ, không cho 2 tầng hiểu khác body. |
-| Body lớn hơn 64 KiB. | Từ chối khi đọc có giới hạn, không giữ toàn bộ body trước limit. |
-| Body binary có byte 0x00 hoặc UTF-8 không hợp lệ. | Với V1 JSON, validation/parser từ chối; hashing vẫn dựa trên bytes thật. |
-| Filter đọc body trước rồi handler thấy stream rỗng. | Test phát hiện; dùng wrapper/cache bảo toàn đúng dữ liệu đã xác minh. |
-| Hai gateway nhận lại cùng nonce với signature hợp lệ. | Chỉ tối đa một nonce claim thành công nhờ store nguyên tử. |
-| Key ID REVOKED hoặc key của môi trường khác. | Từ chối; không thử hàng loạt secret. |
-| MAC đúng nhưng trường `totalAmount` không được phép. | Authentication có thể pass; authorization/business validation từ chối. |
+| Body `{"sku":"BK-42","quantity":2}` with ACTIVE key, fresh timestamp/nonce. | Correct body SHA-256, valid HMAC, request passes authentication. |
+| Append only LF at end of body, keep signature. | MAC differs, reject. |
+| Reorder properties without changing JSON values. | MAC differs because raw bytes differ. |
+| Change whitespace, escapes, or UTF-8 encoding, keep old tag. | MAC differs or request invalid per policy. |
+| Send 0-byte body with matching digest. | Hashes to empty-bytes digest; endpoint may reject for invalid JSON. |
+| Send `null` or `{}` instead of empty body. | Digest differs; not treated as equivalent. |
+| Change `POST` to `PUT` or alter raw target. | Reject per policy/HMAC. |
+| Change `Content-Type` to `application/octet-stream`. | Reject per media-type policy/HMAC. |
+| Add `Content-Encoding: gzip` or `identity`. | V1 rejects, even if decompressible to JSON. |
+| Same JSON content over HTTP/1.1 `Content-Length` and chunked. | Digest of **content octets** must match after safe framing parse. |
+| HTTP/2 client sends same content octets. | Digest and canonical HMAC match if method/URI/headers remain identical. |
+| Proxy parses JSON and re-serializes it. | Integration test detects altered body bytes, MAC mismatch, or contract violation. |
+| Conflicting `Content-Length`/`Transfer-Encoding` headers. | HTTP ingress/parser rejects ambiguous request, preventing two layers from seeing different bodies. |
+| Body larger than 64 KiB. | Rejected during bounded read, without buffering the whole body before checking the limit. |
+| Binary body with `0x00` byte or invalid UTF-8. | For V1 JSON, validation/parser rejects; hashing still operates on actual bytes. |
+| Filter reads body first and handler sees an empty stream. | Test catches it; use wrapper/cache preserving the exact verified data. |
+| Two gateways receive replay of same nonce with valid signature. | At most one nonce claim succeeds via atomic store. |
+| REVOKED key ID or key from another environment. | Reject; do not brute-force secrets. |
+| Valid MAC, yet `totalAmount` field is unauthorized. | Authentication may pass; authorization/business validation rejects. |
 
-Để kiểm thử liên ngôn ngữ, hãy xây **test vector** với dữ liệu không nhạy cảm gồm byte secret, HTTP method, raw URI, signed headers, raw body bytes dạng hex/Base64, SHA-256 body hex, canonical UTF-8 bytes, HMAC raw hex và wire signature Base64. Không chỉ so sánh “JSON object giống nhau” vì đó không phải đối tượng đang được ký.
+For cross-language testing, build **test vectors** using non-sensitive data containing secret bytes, HTTP method, raw URI, signed headers, raw body bytes in hex/Base64, SHA-256 body hex, canonical UTF-8 bytes, raw HMAC hex, and wire Base64 signature. Do not compare only "equivalent JSON objects," because that is not what is being signed.
 
-## 15. Bài tập thực hành
+## 15. Practice exercises
 
-### Bài tập 1 — Cùng JSON, khác chữ ký
+### Exercise 1 — Same JSON, different signature
 
-Client gửi `{"a":1,"b":2}`, nhưng backend dựng lại JSON thành `{"b":2,"a":1}` rồi băm. Hai phía dùng cùng secret, method và URI. Vì sao chữ ký khác?
+The client sends `{"a":1,"b":2}`, while the backend reconstructs JSON as `{"b":2,"a":1}` and then hashes it. Both sides use the same secret, method, and URI. Why do the signatures differ?
 
-**Gợi ý:** SHA-256(raw body bytes) khác vì thứ tự property khác. V1 không canonicalize JSON object; server phải băm byte thực nhận, không phải chuỗi JSON do parser serialize lại.
+**Hint:** SHA-256(raw body bytes) differs because the property order differs. V1 does not canonicalize JSON objects; the server must hash the actual received bytes, not a JSON string re-serialized by the parser.
 
-### Bài tập 2 — Hash cái gì khi request dùng chunked?
+### Exercise 2 — What to hash when the request is chunked?
 
-Client gửi hai chunk có nội dung `{` và `}`, HTTP parser ghép thành `{}`. Có nên đưa các dòng chunk size và CRLF framing vào SHA-256 body không?
+The client sends two chunks containing `{` and `}`, and the HTTP parser assembles `{}`. Should the chunk size lines and framing CRLFs be included in the body SHA-256?
 
-**Gợi ý:** Không. V1 băm **HTTP content octets sau transfer framing**; chunk sizes và dấu CRLF framing không phải content. Nếu bytes `{}` giống nhau, digest phải giống trường hợp Content-Length tương đương.
+**Hint:** No. V1 hashes **HTTP content octets after transfer framing**; chunk sizes and framing CRLFs are not content. If the `{}` bytes are identical, the digest must match the equivalent `Content-Length` case.
 
-### Bài tập 3 — Gzip và nén lại
+### Exercise 3 — Gzip and recompression
 
-Client gzip body JSON, ký compressed bytes; gateway giải nén và chuyển JSON thô cho backend, nhưng `Content-Encoding` không được ký. Có vấn đề gì?
+The client gzips the JSON body and signs the compressed bytes; the gateway decompresses and forwards raw JSON to the backend, yet `Content-Encoding` is not signed. Is there a problem?
 
-**Gợi ý:** Có. Body bytes trước và sau gzip khác nhau; verifier có thể chọn sai bytes hoặc backend xử lý dữ liệu khác dữ liệu đã xác minh. V1 của bài từ chối mọi `Content-Encoding`. Nếu muốn hỗ trợ gzip, phải thiết kế chính sách riêng cho content coding, header và byte được băm.
+**Hint:** Yes. Body bytes before and after gzip differ; the verifier may pick the wrong bytes, or the backend may process data different from what was verified. V1 in this lesson rejects all `Content-Encoding`. To support gzip, a dedicated policy must govern content coding, headers, and which bytes are hashed.
 
-### Bài tập 4 — Body rỗng không phải null
+### Exercise 4 — Empty body is not null
 
-Một client không gửi byte body nào; server thay bằng chuỗi `null` để hash vì framework parse ra giá trị null. Điều gì sai?
+A client sends zero body bytes; the server substitutes the string `null` to hash because the framework parses it as null. What is wrong?
 
-**Gợi ý:** SHA-256 của 0 byte khác SHA-256 của 4 byte `null`. V1 phải hash đúng body octets; parser có thể từ chối body 0 byte cho JSON endpoint, nhưng không được thay input của chữ ký.
+**Hint:** SHA-256 of 0 bytes differs from SHA-256 of the 4 bytes `null`. V1 must hash the exact body octets; the parser may reject a 0-byte body for a JSON endpoint, but must not substitute the signature input.
 
-### Bài tập 5 — Chữ ký đúng, đơn hàng sai giá
+### Exercise 5 — Valid signature, wrong order price
 
-Client đã được xác thực và ký đúng body chứa `{"totalAmount":0}`. Có được ghi giá 0 lên đơn hàng không?
+The client is authenticated and validly signs a body containing `{"totalAmount":0}`. May the server record a price of 0 on the order?
 
-**Gợi ý:** Không mặc nhiên. HMAC bảo vệ tính toàn vẹn payload và credential; backend vẫn cần authorization/validation và không tin những field phải do server tính.
+**Hint:** Not by default. HMAC protects payload integrity and credential authenticity; the backend still requires authorization/validation and must not trust fields that should be server-computed.
 
-### Bài tập 6 — Nonce TTL
+### Exercise 6 — Nonce TTL
 
-Một request có timestamp đi trước giờ server 5 phút vẫn được chấp nhận ngay; nonce store xóa entry sau 5 phút từ lần nhận. Có thể xảy ra replay không?
+A request with a timestamp 5 minutes ahead of server time is accepted immediately; the nonce store deletes the entry 5 minutes after receipt. Can a replay occur?
 
-**Gợi ý:** Có thể. Với cửa sổ ±5 phút, request vẫn hợp lệ tới khoảng 10 phút từ lần nhận sớm nhất; nonce phải được giữ đến khi timestamp hết hiệu lực, cộng biên an toàn.
+**Hint:** Yes. With a ±5-minute window, the request remains valid for up to roughly 10 minutes from earliest receipt; the nonce must be retained until the timestamp expires, plus a safety margin.
 
-## 16. Checklist triển khai và tổng kết
+## 16. Implementation checklist and summary
 
-Trước khi triển khai body authentication bằng HMAC vào production, kiểm tra:
+Before deploying HMAC body authentication to production, verify:
 
-- [ ] Hợp đồng xác định **body bytes ở tầng HTTP nào**: sau transfer framing, trước content coding/charset/JSON parsing; các content coding được phép có quy tắc rõ.
-- [ ] Tại endpoint V1, `Content-Type` đúng và `Content-Encoding` vắng mặt; các header liên quan được validate, không có duplicate gây nhập nhằng.
-- [ ] Client tạo `byte[]` **một lần**, dùng cùng bytes cho digest và HTTP request body.
-- [ ] Server băm đúng **nội dung đã nhận**, không phải JSON object đã tái serialize, String đã chuyển charset hoặc bản body đã bị proxy sửa.
-- [ ] Body digest của **0 byte** được định nghĩa; không bỏ dòng canonical khi body rỗng.
-- [ ] HMAC ký cả **method, raw target, signed headers, timestamp, nonce, audience và body digest** theo một version bất biến.
-- [ ] Full MAC tag được xác minh an toàn và key ID chọn đúng secret đang ACTIVE; không log shared secret.
-- [ ] HTTP parser xử lý chunked/framing an toàn; chặn request smuggling và content length nhập nhằng.
-- [ ] Có giới hạn kích thước **trong khi đọc**, bảo đảm không verify trên partial stream và không làm side effect trước xác thực.
-- [ ] Body sau khi xác minh được chuyển **nguyên vẹn** cho parser/backend qua luồng tin cậy; không bị filter tiêu thụ mà mất nội dung.
-- [ ] Đã kiểm thử UTF-8/Unicode, BOM, whitespace, newline, chunked, proxy/gateway, HTTP/2 và body lớn.
-- [ ] Timestamp/nonce được ký, kiểm tra freshness/claim nonce nguyên tử; key rotation và revoke được triển khai.
-- [ ] Sau authentication vẫn thực hiện **authorization theo principal, resource và các field**, cùng business validation.
+- [ ] The contract defines **at which HTTP layer body bytes are taken**: after transfer framing, before content coding/charset/JSON parsing; allowed content codings have clear rules.
+- [ ] At V1 endpoints, `Content-Type` is exact and `Content-Encoding` is absent; relevant headers are validated without ambiguous duplicates.
+- [ ] The client creates `byte[]` **once** and uses the exact same bytes for both the digest and the HTTP request body.
+- [ ] The server hashes the exact **received content**, not a re-serialized JSON object, a charset-converted `String`, or a proxy-modified body.
+- [ ] The **0-byte** body digest is defined; the canonical line is not omitted when the body is empty.
+- [ ] HMAC signs **method, raw target, signed headers, timestamp, nonce, audience, and body digest** under an immutable version.
+- [ ] The full MAC tag is verified safely and the key ID selects the exact ACTIVE secret; shared secrets are never logged.
+- [ ] The HTTP parser handles chunked/framing safely, blocking request smuggling and ambiguous content lengths.
+- [ ] Size limits are enforced **while reading**, ensuring no verification on a partial stream and no side effects before authentication.
+- [ ] After verification, the body is passed **intact** to the parser/backend through a trusted flow, without being consumed and lost by a filter.
+- [ ] Tests cover UTF-8/Unicode, BOM, whitespace, newlines, chunked transfer, proxy/gateway, HTTP/2, and large bodies.
+- [ ] Timestamp/nonce are signed, with freshness checks and atomic nonce claims; key rotation and revocation are implemented.
+- [ ] After authentication, **authorization by principal, resource, and fields** is still enforced alongside business validation.
 
-**Kết luận:** *Body bytes* không phải “JSON giống nhau”, cũng không phải toàn bộ wire framing. Trong hợp đồng HMAC của bài, đó là **chuỗi HTTP content octets được nhận an toàn, sau transfer framing và trước mọi biến đổi có ý nghĩa**, với `Content-Encoding` không được phép. Client và server phải tính SHA-256 trên **cùng byte nội dung**, sau đó ký digest ấy trong một canonical request gồm các thành phần quan trọng khác. Chỉ khi body được xác minh và body được thực thi là **cùng dữ liệu**, HMAC mới thực sự bảo vệ request trước sửa đổi, bên cạnh các kiểm soát replay, vòng đời khóa và phân quyền.
+**Conclusion:** *Body bytes* are neither "equivalent JSON" nor the entire wire framing. In this lesson's HMAC contract, they are **the sequence of HTTP content octets safely received after transfer framing and before any meaningful transformation**, with `Content-Encoding` disallowed. Client and server must compute SHA-256 over the **same content bytes**, then sign that digest in a canonical request containing the other critical fields. Only when the verified body and the executed body are **the same data** does HMAC truly protect requests against tampering, alongside replay controls, key lifecycle management, and authorization.

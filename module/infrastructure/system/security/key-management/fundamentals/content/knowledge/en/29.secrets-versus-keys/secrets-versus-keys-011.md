@@ -1,133 +1,133 @@
-# Secret rotation
+# Secret Rotation
 
-Secret rotation là quá trình thay một giá trị bí mật đang được hệ thống sử dụng bằng một giá trị mới, phân phối giá trị mới tới các consumer, xác minh chúng đã chuyển đổi và vô hiệu hóa giá trị cũ tại nơi cấp phát. Secret có thể là API token, client secret, database password, webhook signing secret, shared secret giữa hai service, pepper hoặc một mẩu cấu hình nhạy cảm.
+Secret rotation is the process of replacing a secret value currently in use by a system with a new value, distributing the new value to consumers, verifying that they have switched over, and invalidating the old value at the issuing source. Secrets can be API tokens, client secrets, database passwords, webhook signing secrets, shared secrets between two services, peppers, or sensitive configuration snippets.
 
-Trong thực tế, secret thường được lưu trong secret manager và được nhiều workload đọc qua SDK, agent, volume mount hoặc pipeline triển khai. Chỉ cập nhật giá trị trong secret manager chưa đủ để hoàn tất rotation: ứng dụng có thể đang cache giá trị cũ, một batch job chưa chạy, một region chưa được cập nhật hoặc hệ thống đích vẫn chấp nhận secret cũ vô thời hạn.
+In practice, secrets are typically stored in a secret manager and read by multiple workloads via SDKs, agents, volume mounts, or deployment pipelines. Merely updating the value in the secret manager is not enough to complete rotation: applications may be caching the old value, a batch job may not have run yet, a region may remain un-updated, or the target system may continue accepting the old secret indefinitely.
 
-Bài học tập trung vào vòng đời secret, versioning, consumer rollout, overlap, thu hồi, tự động hóa và kiểm toán. Nội dung phân biệt secret rotation với cryptographic key rotation để chọn đúng thao tác cho từng loại dữ liệu trong hệ thống quản lý khóa.
+This lesson focuses on the secret lifecycle, versioning, consumer rollout, overlap, revocation, automation, and auditing. It distinguishes secret rotation from cryptographic key rotation so the right operations are selected for each data type in a key management system.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, người đọc cần có khả năng:
+After this lesson, readers should be able to:
 
-- Giải thích secret là gì và phân biệt secret với cryptographic key, credential, token và certificate.
-- Nhận diện secret tĩnh, secret động, secret dẫn xuất và secret có chứa key material.
-- Xác định trigger, owner, consumer, scope và thời hạn cho từng secret.
-- Thiết kế quy trình tạo version mới, phân phối, cutover, xác minh và revoke version cũ.
-- Quản lý overlap window, cache, reload, connection pool và workload chạy không liên tục.
-- Dùng secret manager đúng cách, hiểu version, lease, alias và trạng thái provider.
-- Tự động hóa rotation với idempotency, concurrency control và approval phù hợp.
-- Xử lý rotation bình thường, khẩn cấp và tình huống provider không hỗ trợ overlap.
-- Tránh lộ secret qua source code, log, environment, image, backup và pipeline.
-- Kiểm thử consumer coverage, xác minh secret cũ bị từ chối và lưu audit evidence.
+- Explain what a secret is and distinguish secrets from cryptographic keys, credentials, tokens, and certificates.
+- Identify static secrets, dynamic secrets, derived secrets, and secrets containing key material.
+- Determine triggers, owners, consumers, scopes, and lifetimes for each secret.
+- Design workflows for creating a new version, distributing, cutting over, verifying, and revoking the old version.
+- Manage overlap windows, caches, reloads, connection pools, and intermittently running workloads.
+- Use a secret manager properly, understanding versions, leases, aliases, and provider states.
+- Automate rotation with idempotency, concurrency control, and appropriate approvals.
+- Handle routine rotation, emergency rotation, and situations where providers do not support overlap.
+- Prevent secret exposure through source code, logs, environments, images, backups, and pipelines.
+- Test consumer coverage, verify rejection of old secrets, and retain audit evidence.
 
-Phạm vi chính là secret được dùng để xác thực hoặc cấu hình hệ thống. Khi secret chứa DEK, KEK, signing key hoặc MAC key, cần áp dụng thêm chính sách key lifecycle tương ứng; thay secret reference không đồng nghĩa đã thay key material hoặc chuyển đổi dữ liệu mật mã.
+The primary scope is secrets used for system authentication or configuration. When a secret contains a DEK, KEK, signing key, or MAC key, corresponding key lifecycle policies must also be applied; changing a secret reference does not mean key material was replaced or cryptographic data was transitioned.
 
-## 2. Secret là gì?
+## 2. What Is a Secret?
 
-Secret là dữ liệu nhạy cảm mà việc tiết lộ hoặc sử dụng trái phép có thể làm lộ thông tin, cho phép truy cập hoặc tạo ra hành động không được phép.
+A secret is sensitive data whose unauthorized disclosure or use could expose information, grant access, or enable unauthorized actions.
 
-| Nhóm secret | Ví dụ | Tác động nếu bị lộ |
+| Secret Category | Examples | Impact If Exposed |
 |---|---|---|
-| Service authentication secret | API key, client secret | Kẻ tấn công có thể gọi API dưới danh tính service |
-| Database secret | Password, connection credential | Truy cập hoặc sửa dữ liệu |
-| Shared authentication secret | HMAC secret, webhook secret | Giả mạo message hoặc request |
-| Infrastructure secret | Cloud access token, deployment token | Chiếm quyền tài nguyên hoặc pipeline |
-| Application secret | Encryption passphrase, pepper | Ảnh hưởng bảo mật dữ liệu hoặc password verifier |
-| Bootstrap secret | Secret dùng để enroll workload | Mở đường cấp phát credential dài hạn |
-| Recovery secret | Recovery token, escrow secret | Vượt qua quy trình khôi phục nếu bị lộ |
+| Service authentication secret | API keys, client secrets | Attackers can call APIs under the service's identity |
+| Database secret | Passwords, connection credentials | Access or modify data |
+| Shared authentication secret | HMAC secrets, webhook secrets | Forge messages or requests |
+| Infrastructure secret | Cloud access tokens, deployment tokens | Take over resources or pipelines |
+| Application secret | Encryption passphrases, peppers | Compromise data security or password verifiers |
+| Bootstrap secret | Secrets used to enroll workloads | Opens the path to provisioning long-lived credentials |
+| Recovery secret | Recovery tokens, escrow secrets | Bypass recovery procedures if exposed |
 
-Secret thường là bytes hoặc chuỗi có entropy cao. Một secret có thể đại diện cho credential xác thực, nhưng cũng có thể là key material được một API mật mã sử dụng. Vì vậy, inventory phải ghi rõ loại và purpose thay vì chỉ gắn nhãn chung là “password” hoặc “key”.
+Secrets are typically high-entropy bytes or strings. A secret can represent an authentication credential, or it can be key material used by a cryptographic API. Therefore, inventories must record exact types and purposes rather than labeling everything generically as "password" or "key".
 
-Secret không nhất thiết là dữ liệu cần giải mã. Ví dụ API key thường được gửi tới dịch vụ xác thực để chứng minh quyền truy cập; password người dùng nên được lưu dưới dạng password hash; symmetric key là bytes dùng trực tiếp hoặc gián tiếp trong phép mã hóa.
+A secret does not necessarily represent data requiring decryption. For instance, an API key is typically sent to an authentication service to prove access rights; user passwords should be stored as password hashes; symmetric keys are bytes used directly or indirectly in encryption operations.
 
-## 3. Phân biệt secret, key, credential, token và certificate
+## 3. Distinguishing Secrets, Keys, Credentials, Tokens, and Certificates
 
-| Khái niệm | Bản chất | Rotation thường thay gì? |
+| Concept | Nature | What Does Rotation Typically Change? |
 |---|---|---|
-| Secret | Giá trị bí mật cần bảo vệ | Giá trị secret hoặc version |
-| Cryptographic key | Key material có thuật toán, purpose và key usage | Key material hoặc key version; có thể kéo theo rewrap/re-encrypt/re-sign |
-| Credential | Bằng chứng xác thực hoặc quyền truy cập | Password, API key, certificate hoặc token |
-| Token | Giá trị mang claim/quyền, thường có expiry | Token/session hoặc signing key tùy kiến trúc |
-| Certificate | Tài liệu X.509 gắn public key với danh tính và policy | Certificate renewal hoặc rekey; có thể cần revoke |
+| Secret | Confidential value requiring protection | Secret value or version |
+| Cryptographic key | Key material with an algorithm, purpose, and key usage | Key material or key version; may entail rewrap/re-encrypt/re-sign |
+| Credential | Evidence of authentication or access rights | Password, API key, certificate, or token |
+| Token | Value carrying claims/privileges, usually with expiration | Token/session or signing key depending on architecture |
+| Certificate | X.509 document binding a public key to an identity and policy | Certificate renewal or rekey; may require revocation |
 
-Một số secret chính là credential; một số secret chứa key material. Nhưng thao tác rotation khác nhau:
+Some secrets are themselves credentials; some secrets contain key material. However, rotation operations differ:
 
-- Thay API client secret thường cần tạo secret mới ở authorization server, cập nhật client và revoke secret cũ.
-- Thay KEK có thể cần rewrap các DEK được bọc bởi KEK cũ.
-- Thay DEK thường cần re-encrypt dữ liệu phụ thuộc.
-- Thay JWT signing key cần công bố public key mới trước khi signer chuyển sang key mới.
-- Thay password verifier có thể cần password do người dùng nhập lại hoặc reset flow.
+- Replacing an API client secret typically requires generating a new secret at the authorization server, updating the client, and revoking the old secret.
+- Replacing a KEK may require rewrapping DEKs wrapped by the old KEK.
+- Replacing a DEK typically requires re-encrypting dependent data.
+- Replacing a JWT signing key requires publishing the new public key before the signer switches to the new key.
+- Replacing a password verifier may require user re-entry of the password or a reset flow.
 
-Không coi mọi secret rotation là thao tác thay một dòng trong secret manager.
+Never treat every secret rotation as editing one line in a secret manager.
 
-## 4. Secret tĩnh và secret động
+## 4. Static Secrets vs. Dynamic Secrets
 
-**Secret tĩnh** tồn tại cho đến khi được thay hoặc thu hồi. Ví dụ API key lâu dài, database password, client secret và webhook signing secret.
+**Static secrets** persist until replaced or revoked. Examples include long-lived API keys, database passwords, client secrets, and webhook signing secrets.
 
-**Secret động** được cấp phát theo yêu cầu, có lease hoặc thời hạn ngắn, thường gắn với identity và policy. Ví dụ database credential cấp theo lease, cloud token ngắn hạn hoặc credential được federation.
+**Dynamic secrets** are provisioned on demand with a lease or short lifetime, typically bound to an identity and policy. Examples include lease-based database credentials, short-lived cloud tokens, or federated credentials.
 
-| Đặc điểm | Secret tĩnh | Secret động |
+| Characteristic | Static Secret | Dynamic Secret |
 |---|---|---|
-| Cấp phát | Thường do admin hoặc automation tạo | Provider tạo theo request và policy |
-| Thời hạn | Có thể dài hoặc không có expiry rõ | Có TTL/lease |
-| Rotation | Thường cần phối hợp consumer và issuer | Có thể cấp mới/renew lease tự động |
-| Thu hồi | Gọi API revoke/disable hoặc đổi giá trị ở issuer | Revoke lease hoặc để lease hết hạn theo policy |
-| Rủi ro | Tồn tại lâu, khó xác định nơi sao chép | Phụ thuộc availability, clock, lease renewal và provider |
-| Vận hành | Cần inventory và lịch rotation | Cần theo dõi lease, renewal, expiry và revoke |
+| Provisioning | Typically created by admins or automation | Created by provider per request and policy |
+| Lifetime | Can be long or lack explicit expiry | Has TTL/lease |
+| Rotation | Usually requires coordinating consumers and issuer | Can automatically re-issue/renew leases |
+| Revocation | Call revoke/disable API or change value at issuer | Revoke lease or let lease expire per policy |
+| Risks | Long-lived; hard to track copies | Depends on availability, clocks, lease renewal, and provider |
+| Operations | Requires inventory and rotation schedules | Requires monitoring leases, renewals, expiration, and revocations |
 
-Secret động giảm thời gian tồn tại của giá trị bí mật, nhưng không loại bỏ nhu cầu quản lý. Consumer vẫn phải xử lý refresh, lỗi provider, clock skew, connection pool và trường hợp lease bị thu hồi trước khi workload dừng dùng secret.
+Dynamic secrets reduce how long confidential values exist, yet do not eliminate management needs. Consumers must still handle refreshes, provider errors, clock skew, connection pools, and leases revoked before the workload stops using the secret.
 
-## 5. Vì sao cần rotation?
+## 5. Why Rotate Secrets?
 
-Rotation giới hạn khoảng thời gian một secret có thể bị sử dụng sau khi bị lộ, bị sao chép hoặc không còn cần thiết.
+Rotation limits how long a secret can be used after being exposed, copied, or becoming unnecessary.
 
-Các trigger phổ biến:
+Common triggers:
 
-- Secret có dấu hiệu xuất hiện trong log, repository, ticket hoặc artifact.
-- Nhà cung cấp thông báo credential bị ảnh hưởng.
-- Nhân sự, vendor hoặc workload không còn quyền.
-- Secret đã vượt thời hạn theo policy.
-- Secret được dùng chung giữa nhiều consumer và cần tách identity.
-- Scope hoặc quyền của secret thay đổi.
-- Hệ thống chuyển môi trường, tenant hoặc trust boundary.
-- Provider yêu cầu thay client secret hoặc API token.
-- Secret động không còn lease hợp lệ hoặc bị thu hồi.
-- Có incident khiến độ tin cậy của secret không còn được bảo đảm.
+- Signs that a secret appeared in logs, repositories, tickets, or artifacts.
+- Provider notification that a credential was impacted.
+- Personnel, vendors, or workloads losing authorization.
+- Secret exceeding its policy-defined lifetime.
+- A secret shared among multiple consumers needing identity separation.
+- Changes in the secret's scopes or privileges.
+- Systems moving across environments, tenants, or trust boundaries.
+- Provider requiring replacement of a client secret or API token.
+- Dynamic secret losing a valid lease or being revoked.
+- An incident leaving the trustworthiness of the secret unassured.
 
-Rotation không xóa được dữ liệu đã bị đọc hoặc hành động đã thực hiện bằng secret cũ. Khi có compromise, phải kiểm tra log truy cập, quyền bị lạm dụng, dữ liệu bị tác động, session và secret liên quan.
+Rotation does not erase data already read or actions already executed with the old secret. Upon compromise, inspect access logs, abused privileges, affected data, sessions, and related secrets.
 
-## 6. Secret inventory và ownership
+## 6. Secret Inventory and Ownership
 
-Không thể rotate an toàn nếu không biết secret nào đang tồn tại và ai đang sử dụng nó.
+Safe rotation is impossible without knowing which secrets exist and who uses them.
 
-Mỗi record inventory nên có:
+Each inventory record should include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Secret ID | Định danh ổn định, không phải giá trị secret |
-| Secret type | API key, DB password, webhook secret, pepper... |
-| Owner | Team hoặc service chịu trách nhiệm |
-| Issuer/provider | Nơi tạo và xác thực secret |
-| Consumer | Workload, job, region và deployment sử dụng |
-| Purpose/scope | Operation và tài nguyên được phép |
-| Environment/tenant | Phạm vi triển khai |
-| Version | Phiên bản secret đang dùng |
-| Created/last rotated | Theo dõi vòng đời |
-| Expiry/rotation trigger | Điều kiện thay mới |
-| Last used | Bằng chứng consumer còn hoạt động |
-| Revocation method | Cách vô hiệu hóa ở issuer |
-| Recovery dependency | Backup, DR, restore hoặc bootstrap liên quan |
+| Secret ID | Stable identifier, not the secret value |
+| Secret type | API key, DB password, webhook secret, pepper, etc. |
+| Owner | Responsible team or service |
+| Issuer/provider | Where the secret is created and validated |
+| Consumers | Workloads, jobs, regions, and deployments using it |
+| Purpose/scope | Permitted operations and resources |
+| Environment/tenant | Deployment boundary |
+| Version | Active secret version |
+| Created/last rotated | Lifecycle tracking |
+| Expiry/rotation trigger | Conditions for replacement |
+| Last used | Evidence consumers are still active |
+| Revocation method | How to invalidate at the issuer |
+| Recovery dependency | Related backups, DR, restore, or bootstrap flows |
 
-Không ghi secret value vào inventory. Có thể lưu reference tới secret manager và metadata không nhạy cảm. Quyền đọc giá trị phải tách khỏi quyền xem metadata để giảm nguy cơ lộ bí mật.
+Never record secret values in the inventory. Store references to the secret manager and non-sensitive metadata. Separate permissions to read secret values from permissions to view metadata to reduce exposure risk.
 
-Secret không có owner hoặc không rõ consumer cần được điều tra trước khi xóa. Một secret có vẻ không được dùng trong traffic thường ngày vẫn có thể được dùng bởi cron job, DR, migration tool hoặc quy trình khôi phục hiếm khi chạy.
+Secrets lacking an owner or clear consumers must be investigated before deletion. A secret appearing unused in daily traffic may still be used by cron jobs, DR, migration tools, or rarely executed recovery workflows.
 
-## 7. Secret version và trạng thái vòng đời
+## 7. Secret Versions and Lifecycle States
 
-Secret manager thường hỗ trợ nhiều version của một secret. Cần phân biệt tên/alias logic với version bất biến.
+Secret managers typically support multiple versions of a secret. Distinguish a logical name/alias from immutable versions.
 
-Ví dụ:
+Example:
 
 ~~~~json
 {
@@ -148,117 +148,117 @@ Ví dụ:
 }
 ~~~~
 
-Các trạng thái ứng dụng có thể gồm:
+Application-level states can include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| PREPARED | Đã tạo version mới nhưng chưa phân phối |
-| DISTRIBUTED | Consumer được cấp quyền đọc version mới |
-| ACTIVE | Được dùng cho operation mới |
-| OVERLAP | Version cũ và mới tạm thời cùng được chấp nhận |
-| VERIFY_ONLY | Chỉ dùng xác minh hoặc đọc trong phạm vi hạn chế |
-| REVOKED | Issuer/provider không còn chấp nhận |
-| RETIRED | Không còn hoạt động thường xuyên nhưng metadata còn để audit |
-| DESTROYED | Giá trị bí mật đã bị hủy theo semantics của provider |
+| PREPARED | New version created but not yet distributed |
+| DISTRIBUTED | Consumers granted read access to the new version |
+| ACTIVE | Used for new operations |
+| OVERLAP | Old and new versions temporarily accepted together |
+| VERIFY_ONLY | Used solely for verification or limited reads |
+| REVOKED | No longer accepted by issuer/provider |
+| RETIRED | No longer active regularly, metadata retained for auditing |
+| DESTROYED | Secret value destroyed per provider semantics |
 
-Đây là state model ở tầng ứng dụng. Secret manager có thể dùng tên trạng thái khác hoặc chỉ cung cấp enabled/disabled/version stages. Phải ánh xạ đúng semantics của provider.
+This is an application-layer state model. Secret managers may use different state names or only provide enabled/disabled/version stages. Map provider semantics accurately.
 
-**Xóa một version khỏi secret manager không nhất thiết thu hồi secret ở issuer.** Nếu API provider vẫn chấp nhận API key cũ, xóa bản lưu trong secret manager không ngăn kẻ tấn công dùng bản sao đã lấy trước đó. Rotation phải vô hiệu hóa secret tại nơi xác thực.
+**Deleting a version from a secret manager does not necessarily revoke the secret at the issuer.** If the API provider still accepts the old API key, deleting the record in the secret manager will not stop an attacker from using an earlier copy. Rotation must invalidate the secret where authentication occurs.
 
-## 8. Secret rotation khác cryptographic key rotation
+## 8. Secret Rotation vs. Cryptographic Key Rotation
 
-Đây là ranh giới quan trọng trong module quản lý khóa.
+This is a vital boundary in the key management module.
 
-| Tình huống | Secret rotation | Key rotation |
+| Scenario | Secret Rotation | Key Rotation |
 |---|---|---|
-| API key của đối tác | Tạo API key mới, chuyển client, revoke key cũ | Không nhất thiết có key encryption |
-| Database password | Đổi secret tại database và cập nhật consumer | Không nhất thiết thay DEK/KEK |
-| Webhook HMAC secret | Phát hành shared secret mới, verifier chấp nhận theo overlap | Cần phối hợp cả signer và verifier; quản lý MAC key usage |
-| KEK lưu trong KMS | Có thể chỉ đổi secret reference không đủ | Phải tạo key version và xử lý wrapped DEK |
-| DEK trong envelope | Thay secret blob có thể làm dữ liệu không đọc được | Cần re-encrypt hoặc thiết kế versioned DEK |
-| JWT signing key | Secret store chứa private key reference hoặc handle | Rekey và phân phối public key mới; giữ public key cũ để verify |
+| Partner API key | Create new API key, switch client, revoke old key | Not necessarily involves key encryption |
+| Database password | Change secret at database and update consumers | Does not necessarily change DEK/KEK |
+| Webhook HMAC secret | Issue new shared secret, verifier accepts via overlap | Coordinates both signer and verifier; manages MAC key usage |
+| KEK stored in KMS | Rotating only a secret reference may be insufficient | Must create key version and handle wrapped DEKs |
+| DEK in an envelope | Replacing the secret blob can make data unreadable | Requires re-encryption or versioned DEK design |
+| JWT signing key | Secret store holds private key reference or handle | Rekey and distribute new public key; keep old public key to verify |
 
-Khi secret chỉ là tham chiếu đến key trong KMS, rotation alias không tự chứng minh key material đã đổi. Hãy ghi nhận key ID/version thật và semantics của provider.
+When a secret is only a reference to a KMS key, rotating an alias does not prove key material changed. Record the true key ID/version and provider semantics.
 
-Nếu secret là private key hoặc symmetric key bytes, không sao chép nó sang một secret store mới rồi gọi đó là key rotation. Cần xác định key generation, key usage, cryptoperiod, key version, backup, revocation và dữ liệu phụ thuộc.
+If a secret is private key or symmetric key bytes, do not merely copy it into a new secret store entry and call that key rotation. Define key generation, key usage, cryptoperiod, key version, backup, revocation, and dependent data.
 
-## 9. Chính sách rotation theo loại secret
+## 9. Rotation Policies by Secret Type
 
-Không có một chu kỳ duy nhất phù hợp cho mọi secret. Policy cần dựa trên threat model, mức quyền, khả năng phát hiện lộ secret, thời gian rollout và khả năng revoke.
+No single rotation cycle fits every secret. Policies should be based on threat model, privilege level, leak detection capability, rollout time, and revocation capability.
 
-| Secret | Trigger hoặc policy cần xét |
+| Secret | Triggers or Policy Factors to Consider |
 |---|---|
-| API key | Compromise, quyền thay đổi, vendor policy, tuổi thọ và overlap |
-| OAuth client secret | Provider policy, expiry, client rollout và token/session lifetime |
-| Database password | Secret policy, principal overlap, pool lifecycle và job inventory |
-| Webhook secret | Khả năng signer/verifier cùng hỗ trợ hai version, event retry window |
-| Cloud access token | TTL ngắn, federation và lease renewal |
-| Service bootstrap secret | Thời gian tồn tại ngắn, chỉ dùng enrollment và thu hồi sau bootstrap |
-| Password pepper | Key lifecycle riêng, migration verifier và password availability |
-| KMS credential | IAM/workload identity, provider policy, recovery dependency |
-| HMAC shared secret | Hai phía cùng chuyển version, message verification window và replay controls |
+| API key | Compromise, privilege changes, vendor policy, age, and overlap |
+| OAuth client secret | Provider policy, expiration, client rollout, and token/session lifetime |
+| Database password | Secret policy, principal overlap, pool lifecycle, and job inventory |
+| Webhook secret | Signer/verifier support for two concurrent versions, event retry windows |
+| Cloud access token | Short TTL, federation, and lease renewal |
+| Service bootstrap secret | Short lifetime, enrollment-only usage, revoked post-bootstrap |
+| Password pepper | Dedicated key lifecycle, verifier migration, and password availability |
+| KMS credential | IAM/workload identity, provider policy, recovery dependencies |
+| HMAC shared secret | Coordinated version transition on both sides, verification windows, and replay controls |
 
-Một lịch rotation định kỳ có thể là một lớp kiểm soát, nhưng không thay thế event-driven rotation khi có compromise. Với secret động có TTL ngắn, việc renew lease là một cơ chế khác với tạo secret tĩnh mới theo lịch.
+A scheduled rotation cadence can serve as one control layer, yet does not replace event-driven rotation upon compromise. For short-TTL dynamic secrets, renewing a lease is a different mechanism from generating a new static secret on a schedule.
 
-## 10. Chuẩn bị trước khi rotate
+## 10. Preparing Before Rotation
 
-Trước khi tạo secret mới, cần hiểu tác động của cutover.
+Before creating a new secret, understand the impact of cutover.
 
-Checklist preflight:
+Preflight checklist:
 
-1. Xác định Secret ID và version hiện hành.
-2. Xác định issuer xác thực secret và API revoke.
-3. Liệt kê consumer theo service, region, environment, cron job và DR.
-4. Xác định consumer đọc secret qua SDK, environment, file mount hay sidecar.
-5. Kiểm tra cache TTL và cơ chế reload.
-6. Xác định issuer có cho phép hai secret cùng active không.
-7. Xác định overlap window và deadline.
-8. Kiểm tra quyền tạo, phân phối và revoke.
-9. Xác định rollback có an toàn không.
-10. Thiết lập metric và tiêu chí thành công.
-11. Xác định ai phê duyệt rotation và ai thực hiện revoke.
-12. Chuẩn bị phương án khẩn cấp nếu secret cũ đã compromise.
+1. Identify the Secret ID and current version.
+2. Identify the issuer validating the secret and the revocation API.
+3. List consumers across services, regions, environments, cron jobs, and DR.
+4. Identify whether consumers read secrets via SDK, environment, file mount, or sidecar.
+5. Check cache TTLs and reload mechanisms.
+6. Determine whether the issuer permits two secrets active concurrently.
+7. Define the overlap window and deadline.
+8. Verify permissions to create, distribute, and revoke.
+9. Determine whether rollback is safe.
+10. Establish metrics and success criteria.
+11. Identify who approves rotation and who executes revocation.
+12. Prepare an emergency plan if the old secret is already compromised.
 
-Nếu không thể xác định consumer hoặc cách revoke secret, chưa nên tự động xóa version cũ. Cần điều tra dependency và thống nhất owner.
+If consumers or revocation methods cannot be identified, do not automatically delete the old version yet. Investigate dependencies and align with owners.
 
-## 11. Quy trình Secret rotation chuẩn
+## 11. Standard Secret Rotation Workflow
 
 ~~~~mermaid
 flowchart TD
-    A[Inventory và preflight]
-    B[Tạo secret version mới]
-    C[Lưu trong secret manager]
-    D[Phân phối quyền cho consumer]
-    E[Consumer load version mới]
-    F[Canary và kiểm tra operation]
-    G[Theo dõi usage cũ/mới]
-    H[Revoke secret cũ tại issuer]
-    I[Verify secret cũ bị từ chối]
-    J[Retire metadata và đóng audit]
+    A[Inventory and preflight]
+    B[Create new secret version]
+    C[Store in secret manager]
+    D[Grant access to consumers]
+    E[Consumers load new version]
+    F[Canary and verify operations]
+    G[Monitor old/new usage]
+    H[Revoke old secret at issuer]
+    I[Verify old secret is rejected]
+    J[Retire metadata and close audit]
     A --> B --> C --> D --> E --> F --> G --> H --> I --> J
 ~~~~
 
-Các bước cần có:
+Required steps:
 
-**Tạo:** sinh secret mới bằng cơ chế ngẫu nhiên hoặc issuer đáng tin cậy. Không tự tạo secret bằng timestamp, UUID không phù hợp hoặc password dễ đoán.
+**Create:** generate the new secret via a random generator or trusted issuer. Never invent secrets from timestamps, unsuitable UUIDs, or guessable passwords.
 
-**Lưu:** ghi secret vào secret manager với version mới, policy đọc tối thiểu và audit.
+**Store:** write the secret into the secret manager under a new version with least-privilege read policies and auditing.
 
-**Phân phối:** consumer chỉ nhận quyền đọc version mới khi cần. Không gửi giá trị qua chat, email hoặc log.
+**Distribute:** consumers receive permission to read the new version only when needed. Never send values over chat, email, or logs.
 
-**Cutover:** consumer chuyển sang version mới theo rollout có kiểm soát.
+**Cutover:** consumers transition to the new version via controlled rollout.
 
-**Xác minh:** kiểm tra operation thực tế, không chỉ kiểm tra rằng secret manager trả về giá trị.
+**Verify:** test real operations, not merely that the secret manager returns a value.
 
-**Thu hồi:** vô hiệu hóa secret cũ tại issuer sau khi đủ bằng chứng và hết overlap. Nếu secret đã compromise, thu hồi ngay theo incident plan.
+**Revoke:** disable the old secret at the issuer once sufficient evidence exists and overlap ends. If the secret was compromised, revoke immediately per the incident plan.
 
-**Đóng:** cập nhật inventory, audit, version state và kết quả kiểm tra.
+**Close:** update inventory, audit records, version states, and verification results.
 
-## 12. Overlap window và dual-secret acceptance
+## 12. Overlap Windows and Dual-Secret Acceptance
 
-Overlap window là khoảng thời gian secret cũ và mới cùng được chấp nhận để consumer chuyển đổi.
+An overlap window is the period during which both old and new secrets are accepted so consumers can transition.
 
-Ví dụ webhook verifier có thể chấp nhận cả secret v7 và v8 trong thời gian ngắn:
+For example, a webhook verifier can temporarily accept both secret `v7` and `v8`:
 
 ~~~~text
 Signer                         Verifier
@@ -276,40 +276,40 @@ Signer                         Verifier
   |---- request + signature(v7) ->| Reject
 ~~~~
 
-Overlap chỉ an toàn khi có thời hạn, scope và điều kiện kết thúc. Nếu secret cũ bị lộ, việc tiếp tục chấp nhận nó có thể cho kẻ tấn công thêm thời gian khai thác. Khi đó ưu tiên revoke/containment, không duy trì overlap chỉ để rollout thuận tiện.
+Overlap is safe only when bounded by time, scope, and termination criteria. If the old secret is exposed, continuing to accept it gives attackers extra time to exploit it. In that situation, prioritize revocation/containment rather than preserving overlap merely for rollout convenience.
 
-Overlap cũng không phải lúc nào cũng khả thi. Một số issuer chỉ cho phép một client secret active. Có thể cần tạo client identity thứ hai, tạo database principal song song hoặc dùng maintenance window.
+Overlap is also not always feasible. Some issuers allow only one active client secret. You may need to create a second client identity, create a parallel database principal, or use a maintenance window.
 
-## 13. Consumer rollout, cache và reload
+## 13. Consumer Rollout, Caching, and Reloading
 
-Secret manager có thể trả về version mới nhưng consumer vẫn tiếp tục dùng giá trị cũ do cache hoặc process lifecycle.
+A secret manager may return the new version while consumers keep using the old value due to caching or process lifecycles.
 
-Các kiểu phân phối phổ biến:
+Common delivery patterns:
 
-| Cách phân phối | Điểm cần chú ý |
+| Delivery Method | Points to Watch |
 |---|---|
-| SDK/API call | Cache TTL, retry, rate limit, IAM và provider outage |
-| Environment variable | Thường chỉ đọc lúc process start; cần restart/redeploy |
-| Mounted file | Cần theo dõi file replacement, inode, symlink và reload semantics |
-| Sidecar/agent | Health, synchronization, cache và version visibility |
-| CSI secret volume | Driver refresh semantics và application reload |
-| CI/CD injection | Artifact/log masking, build-time exposure và deploy rollout |
+| SDK/API call | Cache TTL, retries, rate limits, IAM, and provider outages |
+| Environment variable | Usually read only at process start; requires restart/redeploy |
+| Mounted file | Watch for file replacement, inodes, symlinks, and reload semantics |
+| Sidecar/agent | Health, synchronization, caching, and version visibility |
+| CSI secret volume | Driver refresh semantics and application reload |
+| CI/CD injection | Artifact/log masking, build-time exposure, and deploy rollout |
 
-Không giả định thay file mount sẽ khiến ứng dụng tự reload. Một số runtime chỉ đọc file một lần lúc khởi động; một số framework giữ secret trong singleton hoặc connection pool.
+Never assume updating a mounted file causes an application to reload automatically. Some runtimes read files only once at startup; some frameworks cache secrets in singletons or connection pools.
 
-Quy trình cần xác minh:
+Workflows must verify:
 
-- Consumer đã đọc đúng version.
-- Process mới đã dùng secret mới.
-- Request/connection mới thành công.
-- Job chạy theo lịch đã được kiểm tra.
-- Mọi region và replica đã chuyển đổi.
-- Consumer không còn cache secret cũ sau thời hạn.
-- Rollback không khôi phục secret đã bị compromise.
+- Consumers read the right version.
+- New processes use the new secret.
+- New requests/connections succeed.
+- Scheduled jobs have been checked.
+- All regions and replicas have transitioned.
+- Consumers no longer cache the old secret past the deadline.
+- Rollbacks do not restore a compromised secret.
 
-## 14. Java example: lấy secret theo version
+## 14. Java Example: Fetching Secrets by Version
 
-Ứng dụng nên làm việc với secret reference và provider abstraction. Ví dụ sau định nghĩa interface để lấy giá trị secret từ một implementation được kết nối với secret manager.
+Applications should operate with secret references and a provider abstraction. The following example defines an interface to fetch a secret value from an implementation connected to a secret manager.
 
 ~~~~java
 import java.util.Objects;
@@ -338,9 +338,9 @@ public interface SecretProvider {
 }
 ~~~~
 
-Implementation thật phải xác thực workload identity, giới hạn quyền đọc theo secret ID/version, không log response body và xử lý timeout/retry theo provider. Không tạo một implementation giả lập bằng cách hard-code secret trong source code.
+A real implementation must authenticate workload identity, restrict reads by secret ID/version, avoid logging response bodies, and handle timeouts/retries per the provider. Never build a mock implementation by hardcoding secrets in source code.
 
-### Dùng secret trong một thao tác
+### Using a Secret in One Operation
 
 ~~~~java
 import java.util.Arrays;
@@ -371,13 +371,13 @@ public final class ApiClientCredential {
 }
 ~~~~
 
-Đoạn code minh họa ownership của char array và thao tác best-effort clearing. Một số SDK hoặc HTTP client có thể yêu cầu String/byte array và tạo bản sao nội bộ; việc xóa một mảng không bảo đảm mọi bản sao trong heap đã biến mất. Ưu tiên API provider/client có thể giữ secret trong vùng xử lý được kiểm soát và không để secret tồn tại lâu hơn cần thiết.
+This snippet illustrates ownership of a `char` array and best-effort clearing. Some SDKs or HTTP clients may require a `String` or `byte` array and create internal copies; zeroing one array does not guarantee every copy on the heap disappears. Prefer provider/client APIs that keep secrets in controlled scopes and do not retain secrets longer than needed.
 
-Trong production, version không nên được hard-code tùy tiện trong source. Một control plane có thể cập nhật active version reference sau khi đã chuẩn bị và kiểm tra version mới.
+In production, versions should not be hardcoded arbitrarily in source. A control plane can update the active version reference after preparing and verifying the new version.
 
-## 15. Java example: kiểm soát cutover theo version
+## 15. Java Example: Controlling Cutover by Version
 
-Ví dụ dưới đây quản lý reference tới version hiện hành. Nó không lưu secret bytes và không thực hiện thao tác revoke ở issuer.
+The example below manages a reference to the active version. It does not store secret bytes and does not perform revocation at the issuer.
 
 ~~~~java
 import java.util.Objects;
@@ -419,15 +419,15 @@ public final class SecretVersionPointer {
 }
 ~~~~
 
-AtomicReference chỉ bảo vệ trạng thái trong một JVM. Với nhiều instance, cần control plane hoặc storage transaction có version/compare-and-set để tránh hai controller đồng thời thay active version. Phải có audit event và operation ID để xử lý retry.
+`AtomicReference` only protects state within a single JVM. Across multiple instances, a control plane or transactional store with versioning/compare-and-set is needed to prevent two controllers from switching the active version concurrently. Audit events and operation IDs are required to handle retries.
 
-Không xóa secret cũ sau khi đổi pointer. Trước hết cần xác minh consumer, connection, cache, batch job và issuer acceptance.
+Never delete the old secret immediately after switching the pointer. First verify consumers, connections, caches, batch jobs, and issuer acceptance.
 
-## 16. Secret động và lease rotation
+## 16. Dynamic Secrets and Lease Rotation
 
-Secret động thường được cấp theo lease. Consumer có thể renew lease trước khi hết hạn hoặc yêu cầu secret mới.
+Dynamic secrets are typically issued with a lease. Consumers can renew the lease before expiration or request a new secret.
 
-Một vòng đời đơn giản:
+A simple lifecycle:
 
 ~~~~mermaid
 stateDiagram-v2
@@ -443,27 +443,27 @@ stateDiagram-v2
     EXPIRED --> [*]
 ~~~~
 
-Consumer phải xử lý:
+Consumers must handle:
 
-- Lease ID và expiry.
-- Renewal trước một khoảng an toàn.
-- Retry có backoff và jitter.
-- Clock skew giữa client và provider.
-- Provider unavailable.
-- Lease đã bị revoke.
-- Credential đã hết hạn nhưng connection cũ còn mở.
-- Tạo credential mới và chuyển connection pool.
-- Xóa credential khỏi cache sau khi hết hạn.
+- Lease ID and expiration.
+- Renewal ahead of expiry by a safety margin.
+- Retries with backoff and jitter.
+- Clock skew between client and provider.
+- Provider unavailability.
+- Revoked leases.
+- Expired credentials while old connections remain open.
+- Issuing new credentials and switching connection pools.
+- Purging expired credentials from caches.
 
-Renew lease không nhất thiết tạo secret value mới. Một số provider gia hạn cùng credential; một số workflow phải cấp credential mới. Phải hiểu semantics cụ thể.
+Renewing a lease does not necessarily generate a new secret value. Some providers extend the same credential; some workflows must issue a new credential. Understand the exact semantics.
 
-Nếu provider không thể renew, consumer cần fail theo policy và không tiếp tục sử dụng secret đã hết hạn chỉ vì connection cũ còn hoạt động.
+If the provider cannot renew, the consumer must fail per policy and never keep using an expired secret merely because an old connection still works.
 
-## 17. Secret trong webhook và shared authentication
+## 17. Secrets in Webhooks and Shared Authentication
 
-Webhook thường dùng shared secret để tạo HMAC trên request body hoặc signing input. Rotation cần phối hợp sender và receiver.
+Webhooks commonly use a shared secret to generate an HMAC over the request body or signing input. Rotation requires coordinating sender and receiver.
 
-Một thiết kế có version identifier:
+A design with a version identifier:
 
 ~~~~json
 {
@@ -474,44 +474,44 @@ Một thiết kế có version identifier:
 }
 ~~~~
 
-Verifier có thể tra secret version v8 theo registry và xác minh MAC. Trong overlap, nó có thể tạm chấp nhận v7 và v8. Tuy nhiên:
+The verifier can look up secret version `v8` in its registry and verify the MAC. During overlap, it can temporarily accept `v7` and `v8`. However:
 
-- Version identifier không phải secret.
-- Không tin version do sender chọn nếu version đó ngoài allowlist.
-- Signing input phải ràng buộc timestamp, method/path hoặc context theo protocol.
-- Phải chống replay bằng timestamp window, event ID hoặc idempotency store.
-- Phải có deadline kết thúc overlap.
-- Sau revoke, kiểm thử request ký bằng secret cũ bị từ chối.
+- Version identifiers are not secrets.
+- Never trust a sender-chosen version outside an allowlist.
+- Signing inputs must bind timestamps, method/path, or context per protocol.
+- Enforce replay protection via timestamp windows, event IDs, or an idempotency store.
+- Enforce a hard deadline to end overlap.
+- After revocation, test that requests signed with the old secret are rejected.
 
-Nếu dùng HMAC, hai phía cùng có khả năng tạo MAC. Quyền giữ shared secret phải được giới hạn; không dùng cùng secret cho nhiều integration nếu cần cô lập blast radius.
+With HMAC, both sides can compute MACs. Access to the shared secret must be restricted; never share one secret across multiple integrations when blast-radius isolation is needed.
 
-## 18. Secret có chứa key material
+## 18. Secrets Containing Key Material
 
-Một secret manager có thể lưu bytes của symmetric key hoặc private key. Điều này tiện cho một số ứng dụng, nhưng có thể làm mờ ranh giới giữa secret management và key management.
+A secret manager can store bytes of a symmetric key or private key. While convenient for some applications, this can blur the boundary between secret management and key management.
 
-Nếu secret là DEK/KEK/signing key:
+If a secret is a DEK/KEK/signing key:
 
-- Ghi algorithm, purpose, key type, size và version.
-- Xác định key generation và nguồn entropy.
-- Bảo vệ export, access và backup theo key policy.
-- Kiểm soát operation được phép: encrypt, decrypt, sign, verify, wrap, unwrap.
-- Xác định ciphertext hoặc signature nào phụ thuộc key.
-- Lập kế hoạch rewrap/re-encrypt/re-sign khi rekey.
-- Giữ public key cũ nếu cần verify lịch sử.
-- Xác định điều kiện retire/destroy sau khi dependency được xử lý.
+- Record algorithm, purpose, key type, size, and version.
+- Specify key generation and entropy source.
+- Protect export, access, and backups under key policy.
+- Restrict permitted operations: encrypt, decrypt, sign, verify, wrap, unwrap.
+- Identify which ciphertexts or signatures depend on the key.
+- Plan rewrap/re-encrypt/re-sign workflows upon rekeying.
+- Retain old public keys if historical verification is required.
+- Define retirement/destruction conditions after dependencies are resolved.
 
-Một secret version mới chỉ là một bản lưu mới. Nó không tự cập nhật ciphertext đã được mã hóa bằng key cũ. Nếu key không exportable trong HSM/KMS, consumer nên dùng key handle hoặc provider API thay vì tải raw key material.
+A new secret version is only a new stored entry. It does not automatically update ciphertexts encrypted with the old key. If keys are non-exportable in an HSM/KMS, consumers should use key handles or provider APIs instead of downloading raw key material.
 
-## 19. Rotation với secret manager và KMS
+## 19. Rotation with Secret Manager and KMS
 
-Secret manager và KMS có thể cùng tham gia nhưng có trách nhiệm khác nhau:
+Secret managers and KMS platforms can participate together while owning distinct responsibilities:
 
-- Secret manager lưu, version và phân phối secret value.
-- KMS/HSM quản lý key material và thực hiện cryptographic operation.
-- IAM/workload identity quyết định ai được đọc secret hoặc gọi key operation.
-- Issuer/provider bên ngoài quyết định secret nào còn được chấp nhận.
+- The secret manager stores, versions, and distributes secret values.
+- The KMS/HSM manages key material and executes cryptographic operations.
+- IAM/workload identity decides who can read secrets or invoke key operations.
+- External issuers/providers decide which secrets remain accepted.
 
-Một luồng có thể như sau:
+A flow can proceed as follows:
 
 ~~~~mermaid
 sequenceDiagram
@@ -532,273 +532,272 @@ sequenceDiagram
     I-->>R: Revocation result
 ~~~~
 
-Một số provider tạo secret mới trong secret manager; một số API issuer tạo credential trước rồi mới lưu secret value. Thứ tự cần bảo đảm không mất secret value trước khi lưu thành công. Nếu issuer chỉ trả secret một lần, rotation controller phải ghi an toàn trước khi đánh dấu operation hoàn tất.
+Some providers generate the new secret inside the secret manager; some API issuers generate the credential first and then store the secret value. Ordering must ensure the secret value is never lost before durable storage succeeds. If an issuer returns a secret only once, the rotation controller must persist it securely before marking the operation complete.
 
-Không coi alias KMS hoặc secret manager label là key version bất biến. Lưu immutable version ID trong metadata của ciphertext hoặc record phụ thuộc khi cần đọc lại dữ liệu cũ.
+Never treat a KMS alias or secret manager label as an immutable key version. Store immutable version IDs in ciphertext metadata or dependent records whenever historical data must be read back.
 
-## 20. Rotation khẩn cấp khi secret bị lộ
+## 20. Emergency Rotation Upon Secret Exposure
 
-Khi secret bị lộ, ưu tiên ngăn việc sử dụng tiếp tục. Overlap thông thường có thể không phù hợp.
+When a secret is exposed, the priority is stopping continued use. Normal overlap may be inappropriate.
 
-Runbook tham khảo:
+Reference runbook:
 
-1. Xác định secret ID, version, issuer, owner và scope.
-2. Xác định nơi secret bị lộ và khoảng thời gian có thể bị truy cập.
-3. Revoke/disable secret tại issuer hoặc provider.
-4. Thu hồi session/token được cấp bằng secret đó nếu có thể.
-5. Tạo secret mới qua kênh tin cậy.
-6. Cập nhật consumer và xác minh operation.
-7. Tìm bản sao trong source history, CI/CD, logs, container image, backup và local cache.
-8. Kiểm tra request hoặc hành động trái phép trước khi revoke.
-9. Xoay các secret liên quan có thể cùng bị lộ.
-10. Cập nhật inventory, audit và incident record.
+1. Identify the secret ID, version, issuer, owner, and scope.
+2. Identify where the secret was exposed and the potential exposure window.
+3. Revoke/disable the secret at the issuer or provider.
+4. Revoke sessions/tokens issued with that secret if possible.
+5. Generate a new secret via a trusted channel.
+6. Update consumers and verify operations.
+7. Hunt for copies in source history, CI/CD, logs, container images, backups, and local caches.
+8. Inspect for unauthorized requests or actions prior to revocation.
+9. Rotate related secrets that may have been exposed alongside it.
+10. Update inventory, audit logs, and incident records.
 
-Không chỉ xóa secret khỏi repository hoặc log rồi tiếp tục dùng nó. Kẻ tấn công có thể đã sao chép secret. Việc xóa dấu vết không làm credential cũ mất hiệu lực.
+Never simply remove a secret from a repository or logs and continue using it. Attackers may have already copied the secret. Removing traces does not invalidate the old credential.
 
-## 21. Rollback và các điều kiện an toàn
+## 21. Rollback and Safety Conditions
 
-Rollback trong rotation nghĩa là đưa consumer trở lại version trước đó hoặc khôi phục cấu hình trước cutover. Việc này chỉ an toàn nếu secret cũ vẫn đáng tin cậy và issuer còn chấp nhận.
+Rollback during rotation means reverting consumers to the previous version or restoring pre-cutover configuration. This is safe only if the old secret remains trustworthy and the issuer still accepts it.
 
-Có thể rollback khi:
+Rollback is permitted when:
 
-- Secret mới sai cấu hình nhưng chưa compromise.
-- Secret cũ chưa bị revoke.
-- Issuer vẫn chấp nhận secret cũ.
-- Rollback không vi phạm policy hoặc tạo downgrade.
-- Consumer và provider có thể quay lại nhất quán.
+- The new secret is misconfigured but not compromised.
+- The old secret has not been revoked.
+- The issuer still accepts the old secret.
+- Rollback does not violate policies or introduce a downgrade.
+- Consumers and providers can revert consistently.
 
-Không rollback khi:
+Never roll back when:
 
-- Secret cũ đã bị lộ.
-- Issuer đã revoke secret cũ.
-- Credential cũ thuộc nhân sự/vendor đã mất quyền.
-- Secret cũ bị policy cấm hoặc đã hết hạn.
-- Kẻ tấn công có thể tiếp tục dùng secret cũ.
+- The old secret was exposed.
+- The issuer already revoked the old secret.
+- The old credential belonged to offboarded personnel/vendors.
+- The old secret is disallowed by policy or expired.
+- An attacker could continue using the old secret.
 
-Nếu không thể rollback, cần sửa consumer để dùng secret mới hoặc phát hành version mới khác. Không bật lại secret bị compromise để khôi phục availability.
+If rollback is unsafe, fix consumers to use the new secret or issue another fresh version. Never re-enable a compromised secret to restore availability.
 
-## 22. Tự động hóa và concurrency control
+## 22. Automation and Concurrency Control
 
-Rotation controller có thể tự động hóa phát hiện, tạo, phân phối, cutover, revoke và audit. Tuy nhiên, nó cần các thuộc tính vận hành rõ ràng.
+A rotation controller can automate discovery, creation, distribution, cutover, revocation, and auditing. However, it requires explicit operational properties.
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 |---|---|
-| Idempotency key | Retry không tạo nhiều secret version ngoài ý muốn |
-| Durable state | Restart tiếp tục đúng phase |
-| Compare-and-set | Ngăn hai controller cùng cutover |
-| Lease/lock | Điều phối rotation cho một Secret ID |
-| Approval gate | Bảo vệ secret có quyền cao |
-| Least privilege | Chỉ cấp quyền cần thiết cho đúng secret |
-| Rate limit | Tránh rotation hàng loạt gây outage |
-| Circuit breaker | Dừng rollout khi lỗi vượt ngưỡng |
-| Observability | Theo dõi consumer và version |
-| Reconciliation | So sánh state control plane với issuer/provider thực tế |
+| Idempotency key | Retries do not create unintended duplicate secret versions |
+| Durable state | Restarts resume cleanly at the right phase |
+| Compare-and-set | Prevents two controllers from cutting over simultaneously |
+| Lease/lock | Coordinates rotation for a single Secret ID |
+| Approval gate | Protects high-privilege secrets |
+| Least privilege | Grants only required permissions for the exact secret |
+| Rate limit | Prevents mass rotations from causing outages |
+| Circuit breaker | Halts rollouts when error thresholds are exceeded |
+| Observability | Tracks consumers and versions |
+| Reconciliation | Compares control-plane state against actual issuer/provider state |
 
-Không để một controller có quyền đọc tất cả secret và revoke toàn bộ credential trong môi trường. Phân tách quyền theo namespace, team, service và operation.
+Never let a single controller hold read access to every secret and revoke access across the entire environment. Partition permissions by namespace, team, service, and operation.
 
-Nếu issuer tạo secret thành công nhưng secret manager ghi thất bại, controller phải có trạng thái recovery. Có thể cần retry lưu an toàn hoặc revoke secret vừa tạo nếu không thể lưu và không có consumer nào nhận nó. Không đánh dấu rotation hoàn tất khi secret value chưa được lưu và xác minh.
+If the issuer creates a new secret successfully but the secret manager write fails, the controller must enter a recovery state. It may need to retry saving securely or revoke the newly created secret if it cannot be persisted and no consumer received it. Never mark rotation complete until the secret value is stored and verified.
 
-## 23. Audit và monitoring
+## 23. Auditing and Monitoring
 
-Rotation cần bằng chứng để trả lời: ai thay secret, version nào, consumer nào đã chuyển đổi và secret cũ đã bị revoke ở đâu.
+Rotation requires evidence answering: who replaced the secret, which version, which consumers transitioned, and where the old secret was revoked.
 
-Metric hữu ích:
+Useful metrics:
 
-- Số secret đến hạn hoặc quá hạn.
-- Số secret không có owner hoặc consumer.
-- Số rotation đang ở từng state.
-- Thời gian từ PREPARED đến ACTIVE.
-- Số consumer theo version.
-- Request authentication thành công/thất bại theo version.
-- Last-used timestamp của version cũ.
-- Số lease sắp hết hạn và renewal thất bại.
-- Số lần retry, rollback và emergency revoke.
-- Secret version bị issuer từ chối sau cutover.
-- Số secret tồn tại trong nơi lưu trữ ngoài policy.
+- Count of secrets due or overdue for rotation.
+- Count of secrets lacking owners or consumers.
+- Count of rotations in each state.
+- Time from PREPARED to ACTIVE.
+- Consumer counts by version.
+- Authentication success/failure rates by version.
+- Last-used timestamp of old versions.
+- Leases nearing expiration and renewal failures.
+- Counts of retries, rollbacks, and emergency revocations.
+- Secret versions rejected by issuers after cutover.
+- Secrets residing in out-of-policy locations.
 
-Audit event nên ghi:
+Audit events should record:
 
-- Secret ID và version, không ghi secret value.
-- Actor/workload và issuer/provider.
-- Operation, purpose và lý do.
-- Thời điểm tạo, phân phối, cutover và revoke.
-- Approval reference và rotation operation ID.
-- Consumer coverage và kết quả xác minh.
-- Error category và trạng thái cuối.
+- Secret ID and version, never the secret value.
+- Actor/workload and issuer/provider.
+- Operation, purpose, and reason.
+- Timestamps for creation, distribution, cutover, and revocation.
+- Approval reference and rotation operation ID.
+- Consumer coverage and verification outcomes.
+- Error category and final status.
 
-Không ghi raw secret, Authorization header, password, private key, token hoặc plaintext vào log. Không ghi hash của secret nếu không có nhu cầu rõ ràng và đánh giá nguy cơ dò đoán/correlation.
+Never log raw secrets, `Authorization` headers, passwords, private keys, tokens, or plaintext. Never log hashes of secrets without a clear need and an assessment of offline guessing/correlation risks.
 
-## 24. Kiểm thử Secret rotation
+## 24. Testing Secret Rotation
 
-Bộ kiểm thử nên bao phủ thành công, lỗi phân phối, consumer cũ và sự cố provider.
+Test suites should cover success, distribution failures, stale consumers, and provider outages.
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Outcome |
 |---|---|---|
-| Happy path | Tạo v2, cutover, revoke v1 | Consumer dùng v2; v1 bị từ chối |
-| Wrong version | Consumer yêu cầu version không tồn tại | Từ chối rõ ràng, không fallback ngầm |
-| Stale cache | Consumer giữ v1 sau cutover | Phát hiện qua metric và xử lý theo overlap |
-| Issuer outage | Không thể tạo secret mới | Dừng rotation, giữ trạng thái an toàn |
-| Secret store outage | Issuer tạo v2 nhưng không lưu được | Recovery/revoke có kiểm soát; không đánh dấu hoàn tất |
-| Consumer offline | Batch job chưa chạy | Không revoke trước khi xử lý dependency hoặc deadline |
-| Expired lease | Secret động hết TTL | Consumer renew hoặc fail theo policy |
-| Revoked lease | Provider revoke lease | Consumer dừng sử dụng và xử lý connection/session |
-| Duplicate request | Controller retry cùng operation | Idempotent, không tạo version trùng |
-| Concurrent rotation | Hai controller cùng chạy | Một operation thắng; operation kia reconcile |
-| Compromised old secret | Secret cũ bị lộ | Revoke khẩn cấp, không rollback |
-| Wrong tenant | Workload tenant A đọc secret tenant B | Authorization từ chối |
-| Log inspection | Rotation thất bại và ghi lỗi | Không có secret value trong log |
-| Rollback | Secret mới không hoạt động, cũ còn an toàn | Quay lại theo policy và audit |
-| Post-revoke test | Consumer gửi secret cũ | Issuer từ chối |
+| Happy path | Create `v2`, cut over, revoke `v1` | Consumers use `v2`; `v1` is rejected |
+| Wrong version | Consumer requests a nonexistent version | Explicit rejection, no silent fallback |
+| Stale cache | Consumer keeps `v1` after cutover | Detected via metrics and resolved within overlap |
+| Issuer outage | Unable to create new secret | Halt rotation, preserve safe state |
+| Secret store outage | Issuer creates `v2` but cannot persist | Controlled recovery/revocation; not marked complete |
+| Consumer offline | Batch job has not run yet | Do not revoke before handling dependencies or deadline |
+| Expired lease | Dynamic secret exceeds TTL | Consumer renews or fails per policy |
+| Revoked lease | Provider revokes lease | Consumer stops usage and handles connections/sessions |
+| Duplicate request | Controller retries same operation | Idempotent, no duplicate versions created |
+| Concurrent rotation | Two controllers run simultaneously | One operation wins; the other reconciles |
+| Compromised old secret | Old secret exposed | Urgent revocation, no rollback |
+| Wrong tenant | Tenant A workload reads tenant B secret | Authorization rejects |
+| Log inspection | Rotation fails and logs error | Zero secret values in logs |
+| Rollback | New secret broken, old still safe | Reverted per policy and audited |
+| Post-revoke test | Consumer sends old secret | Issuer rejects |
 
-Test phải chạy với provider sandbox hoặc test identity riêng. Không dùng secret production trong unit test, fixture hoặc pipeline log.
+Run tests against provider sandboxes or dedicated test identities. Never use production secrets in unit tests, fixtures, or pipeline logs.
 
-## 25. Tình huống thực tế
+## 25. Real-World Scenarios
 
-### Tình huống A: API key của payment provider
+### Scenario A: Payment Provider API Key
 
-Một service thanh toán dùng API key v4. Nhà cung cấp cho phép hai key active cùng lúc. Đội vận hành tạo v5, lưu trong secret manager, cấp quyền cho payment service và triển khai canary.
+A payment service uses API key `v4`. The provider permits two concurrent active keys. Operations generates `v5`, stores it in the secret manager, grants access to the payment service, and rolls out a canary.
 
-Sau khi request bằng v5 thành công trên mọi instance, cron job và region, đội vận hành theo dõi traffic v4 trong overlap window. Khi không còn consumer hợp lệ dùng v4, họ revoke v4 tại provider và chạy negative test. Xóa version v4 trong secret manager chỉ là cleanup; thao tác revoke ở provider mới ngăn bản sao v4 bị sử dụng.
+After requests using `v5` succeed across all instances, cron jobs, and regions, operations monitors `v4` traffic during the overlap window. Once no legitimate consumers remain on `v4`, they revoke `v4` at the provider and run negative tests. Deleting `v4` in the secret manager is only cleanup; revoking at the provider is what prevents copies of `v4` from being used.
 
-### Tình huống B: Webhook secret
+### Scenario B: Webhook Secret
 
-Một hệ thống nhận webhook từ đối tác. Sender và receiver cần chuyển shared HMAC secret cùng nhau. Receiver triển khai hỗ trợ v6 và v7, sau đó đối tác chuyển signer sang v7. Khi retry window và event queue đã xử lý xong, hai bên ngừng chấp nhận v6.
+A system receives webhooks from a partner. Sender and receiver must switch their shared HMAC secret together. The receiver deploys support for both `v6` and `v7`, after which the partner switches its signer to `v7`. Once retry windows and event queues finish draining, both sides stop accepting `v6`.
 
-Nếu v6 bị lộ, hai bên phối hợp revoke sớm, thu hồi event/session có liên quan và kiểm tra request giả mạo. Không kéo dài overlap chỉ vì còn webhook retry không được quản lý.
+If `v6` is exposed, both sides coordinate early revocation, cancel related events/sessions, and inspect for forged requests. Do not extend overlap merely because unmanaged webhook retries remain.
 
-### Tình huống C: Database secret trong Kubernetes
+### Scenario C: Database Secret in Kubernetes
 
-Một workload đọc database password từ mounted secret volume. Secret manager đã cập nhật version mới nhưng ứng dụng chỉ đọc file khi startup. Pod hiện tại vẫn giữ password cũ trong memory và connection pool.
+A workload reads its database password from a mounted secret volume. The secret manager updated to a new version, yet the application only reads the file at startup. Running pods retain the old password in memory and connection pools.
 
-Giải pháp là triển khai reload hoặc rolling restart có kiểm soát, tạo pool mới, health check, chuyển traffic và drain pool cũ. Sau khi mọi pod và job đã chuyển, revoke password cũ ở database.
+The solution is implementing reload support or a controlled rolling restart: create a new pool, run health checks, shift traffic, and drain the old pool. Once all pods and jobs have switched, revoke the old password in the database.
 
-### Tình huống D: Secret động của service
+### Scenario D: Service Dynamic Secret
 
-Một service nhận database credential theo lease 30 phút. Nó phải renew trước khi hết hạn, cập nhật pool khi provider cấp credential mới và xử lý trường hợp lease bị revoke. Nếu service chỉ giữ password trong cache mà không theo dõi expiry, nó có thể tiếp tục dùng credential không còn hợp lệ hoặc mất kết nối khi tạo connection mới.
+A service receives database credentials on a 30-minute lease. It must renew before expiry, update pools when the provider issues fresh credentials, and handle lease revocation. If the service merely caches the password without tracking expiration, it can keep using invalid credentials or fail when opening new connections.
 
-## 26. Checklist vận hành
+## 26. Operational Checklist
 
-### Inventory và policy
+### Inventory and Policy
 
-- [ ] Mỗi secret có Secret ID, owner, purpose và issuer.
-- [ ] Consumer inventory bao gồm region, batch job và DR.
-- [ ] Có version ID và trạng thái vòng đời.
-- [ ] Xác định rõ secret là credential, token, shared secret hay key material.
-- [ ] Có trigger, overlap window, expiry và revoke method.
-- [ ] Quyền đọc metadata tách khỏi quyền đọc secret value.
+- [ ] Every secret has a Secret ID, owner, purpose, and issuer.
+- [ ] Consumer inventory covers regions, batch jobs, and DR.
+- [ ] Version IDs and lifecycle states exist.
+- [ ] Clear classification as credential, token, shared secret, or key material.
+- [ ] Triggers, overlap windows, expiration, and revocation methods are defined.
+- [ ] Metadata read permissions are separated from secret value read permissions.
 
 ### Rotation
 
-- [ ] Preflight consumer và issuer trước khi tạo version mới.
-- [ ] Secret mới được sinh bởi nguồn tin cậy.
-- [ ] Secret được lưu an toàn trước khi phân phối.
-- [ ] Consumer đã đọc đúng version.
-- [ ] Cache, file mount, environment và connection pool được xử lý.
-- [ ] Có telemetry chứng minh consumer đã chuyển đổi.
-- [ ] Overlap có deadline và owner.
-- [ ] Secret cũ được revoke tại issuer.
-- [ ] Negative test xác nhận secret cũ bị từ chối.
+- [ ] Preflight consumers and issuer before creating a new version.
+- [ ] New secret generated from a trusted source.
+- [ ] Secret stored securely before distribution.
+- [ ] Consumers read the correct version.
+- [ ] Caches, file mounts, environments, and connection pools are handled.
+- [ ] Telemetry proves consumers have transitioned.
+- [ ] Overlap has a deadline and owner.
+- [ ] Old secret is revoked at the issuer.
+- [ ] Negative test confirms the old secret is rejected.
 
-### Vận hành và audit
+### Operations and Auditing
 
-- [ ] Automation có idempotency và concurrency control.
-- [ ] Provider outage không làm rotation dở dang bị đánh dấu thành công.
-- [ ] Rollback không bật lại secret bị compromise.
-- [ ] Không log hoặc commit secret value.
-- [ ] Secret không có owner/consumer được điều tra.
-- [ ] Backup, restore và bootstrap dependency được kiểm tra.
-- [ ] Audit lưu version và actor, không lưu secret.
-- [ ] Có runbook emergency rotation và contact issuer.
+- [ ] Automation enforces idempotency and concurrency control.
+- [ ] Provider outages never mark incomplete rotations as succeeded.
+- [ ] Rollbacks never re-enable compromised secrets.
+- [ ] Secret values are never logged or committed.
+- [ ] Secrets lacking owners/consumers are investigated.
+- [ ] Backup, restore, and bootstrap dependencies are tested.
+- [ ] Audits log versions and actors without logging secrets.
+- [ ] Runbooks exist for emergency rotation along with issuer contacts.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. Secret rotation là gì?**
+**1. What is secret rotation?**
 
-Thay giá trị secret đang dùng bằng version mới, chuyển consumer sang version mới, xác minh và thu hồi secret cũ tại issuer.
+Replacing an active secret value with a new version, migrating consumers to the new version, verifying, and revoking the old secret at the issuer.
 
-**2. Secret có luôn là cryptographic key không?**
+**2. Is a secret always a cryptographic key?**
 
-Không. Secret có thể là API key, password hoặc token; một số secret mới chứa key material.
+No. A secret can be an API key, password, or token; only some secrets contain key material.
 
-**3. Vì sao xóa secret cũ khỏi secret manager chưa đủ?**
+**3. Why is deleting an old secret from the secret manager insufficient?**
 
-Bản sao có thể vẫn tồn tại và issuer vẫn có thể chấp nhận giá trị cũ. Cần revoke ở nơi xác thực.
+Copies may still exist and the issuer may still accept the old value. Revocation must occur where authentication happens.
 
-**4. Secret tĩnh khác secret động thế nào?**
+**4. How do static secrets differ from dynamic secrets?**
 
-Secret tĩnh tồn tại cho đến khi thay/revoke; secret động thường được cấp theo lease và TTL.
+Static secrets persist until replaced/revoked; dynamic secrets are typically issued with a lease and TTL.
 
-**5. Overlap window là gì?**
+**5. What is an overlap window?**
 
-Khoảng thời gian có giới hạn mà secret cũ và mới cùng được chấp nhận để chuyển consumer.
+A bounded period during which both old and new secrets are accepted so consumers can transition.
 
-**6. Có nên duy trì overlap khi secret cũ bị lộ không?**
+**6. Should overlap be maintained when the old secret is exposed?**
 
-Không nếu việc tiếp tục chấp nhận secret cũ tạo rủi ro. Cần containment và revoke khẩn cấp.
+No, if continuing to accept the old secret creates risk. Perform immediate containment and emergency revocation.
 
-**7. Vì sao cần Secret ID và version ID?**
+**7. Why are Secret IDs and version IDs needed?**
 
-Để định danh secret và phiên bản bất biến, hỗ trợ audit, rollout và rollback có kiểm soát.
+To identify secrets and immutable versions, supporting auditing, rollouts, and controlled rollbacks.
 
-**8. Alias active có phải version bất biến không?**
+**8. Is an `active` alias an immutable version?**
 
-Không. Alias có thể trỏ sang version khác; cần lưu version ID khi cần tái tạo hoặc đọc dữ liệu cũ.
+No. An alias can point to different versions; store immutable version IDs whenever historical data must be reproduced or read.
 
-**9. Consumer đọc secret qua environment variable có tự cập nhật khi secret manager đổi version không?**
+**9. Do consumers reading secrets via environment variables auto-update when the secret manager changes versions?**
 
-Thông thường không. Process thường chỉ nhận environment khi khởi động; cần restart hoặc cơ chế reload khác.
+Usually no. Processes typically read environments only at startup; restarts or another reload mechanism are required.
 
-**10. Vì sao cần kiểm tra connection pool khi rotate database secret?**
+**10. Why inspect connection pools when rotating a database secret?**
 
-Pool có thể giữ connection cũ trong khi connection mới cần secret mới; cần tạo pool, chuyển traffic và drain.
+Pools may keep old connections while new connections need the new secret; create new pools, shift traffic, and drain.
 
-**11. Renew lease có luôn tạo secret value mới không?**
+**11. Does renewing a lease always generate a new secret value?**
 
-Không. Semantics phụ thuộc provider; renew có thể chỉ kéo dài lease hiện tại.
+No. Semantics depend on the provider; renewal may simply extend the existing lease.
 
-**12. Webhook HMAC rotation cần phối hợp ai?**
+**12. Who must coordinate during webhook HMAC rotation?**
 
-Cả sender tạo MAC và receiver xác minh MAC phải chuyển version theo cùng protocol.
+Both the sender generating MACs and the receiver verifying MACs must transition versions under the same protocol.
 
-**13. Secret version mới có tự thay DEK trong ciphertext không?**
+**13. Does a new secret version automatically change the DEK inside ciphertexts?**
 
-Không. Nếu secret chứa DEK, cần xử lý ciphertext phụ thuộc theo key lifecycle, thường là re-encrypt.
+No. If a secret holds a DEK, handle dependent ciphertexts per key lifecycle, usually via re-encryption.
 
-**14. Rotation secret chứa KEK có thể cần thao tác gì?**
+**14. What might rotating a secret containing a KEK require?**
 
-Rewrap các DEK phụ thuộc và giữ version KEK cũ trong thời gian cần thiết cho recovery.
+Rewrapping dependent DEKs and retaining old KEK versions as long as needed for recovery.
 
-**15. Khi nào rollback sang secret cũ không được phép?**
+**15. When is rolling back to an old secret forbidden?**
 
-Khi secret cũ bị compromise, revoked, hết hạn hoặc policy không còn cho phép.
+When the old secret is compromised, revoked, expired, or disallowed by policy.
 
-**16. Idempotency giúp gì cho rotation controller?**
+**16. How does idempotency help a rotation controller?**
 
-Ngăn retry tạo nhiều secret version hoặc thực hiện cutover/revoke lặp ngoài ý muốn.
+Prevents retries from creating multiple secret versions or repeating cutover/revocation unintentionally.
 
-**17. Provider tạo secret mới nhưng secret manager lưu thất bại thì sao?**
+**17. What if the provider creates a new secret but the secret manager fails to save it?**
 
-Rotation phải đi vào recovery state, retry lưu hoặc revoke secret vừa tạo theo policy; không được đánh dấu hoàn tất.
+Rotation must enter a recovery state, retry saving, or revoke the newly created secret per policy; never mark it complete.
 
-**18. Có nên log secret value để debug lỗi xác thực không?**
+**18. Should secret values be logged to debug authentication errors?**
 
-Không. Chỉ log Secret ID/version, operation, issuer và error category phù hợp.
+No. Log only Secret ID/version, operation, issuer, and appropriate error category.
 
-**19. Secret động có loại bỏ hoàn toàn rotation không?**
+**19. Do dynamic secrets eliminate rotation completely?**
 
-Không. Nó giảm thời gian tồn tại nhưng vẫn cần lease renewal, revoke, consumer reload và xử lý provider outage.
+No. They shorten lifetimes, yet still require lease renewal, revocation, consumer reloads, and provider outage handling.
 
-**20. Khi nào secret rotation được coi là hoàn tất?**
+**20. When is secret rotation considered complete?**
 
-Khi consumer dùng version mới, issuer đã revoke version cũ, negative test xác nhận secret cũ bị từ chối và audit evidence được lưu.
+When consumers use the new version, the issuer has revoked the old version, negative tests confirm the old secret is rejected, and audit evidence is saved.
 
-## 28. Tài liệu tham khảo
+## 28. References
 
-- NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management: key lifecycle và cryptoperiod khi secret chứa key material.
+- NIST SP 800-57 Part 1 Rev. 5 — Recommendation for Key Management: key lifecycle and cryptoperiod when secrets contain key material.
 - NIST SP 800-63B-4 — Digital Identity Guidelines: Authentication and Authenticator Management.
-- OWASP Secrets Management Cheat Sheet — inventory, storage, rotation và access control cho secrets.
+- OWASP Secrets Management Cheat Sheet — inventory, storage, rotation, and access control for secrets.
 - RFC 2104 — HMAC: Keyed-Hashing for Message Authentication.
-- RFC 6749 — The OAuth 2.0 Authorization Framework: client authentication và client credentials.
-- RFC 7517 — JSON Web Key (JWK), liên quan phân phối public key cho token verification.
-- Tài liệu chính thức của secret manager, cloud provider, database engine và identity provider đang triển khai; đặc biệt về versioning, lease, cache, revoke và automatic rotation.
-
+- RFC 6749 — The OAuth 2.0 Authorization Framework: client authentication and client credentials.
+- RFC 7517 — JSON Web Key (JWK), related to public key distribution for token verification.
+- Official documentation of the deployed secret manager, cloud provider, database engine, and identity provider; specifically regarding versioning, leases, caching, revocation, and automatic rotation.

@@ -1,611 +1,611 @@
-# Thu thập security requirement
+# Security Requirements Elicitation
 
-## 1. Mục đích của hoạt động thu thập
+## 1. Purpose of Elicitation
 
-**Thu thập yêu cầu bảo mật — security requirements elicitation** là quá trình làm rõ hệ thống cần bảo vệ điều gì, trước những tình huống gây hại nào, trong điều kiện vận hành nào và theo những ràng buộc nào. Đầu ra là các yêu cầu có nguồn gốc, phạm vi và cơ sở để tiếp tục đặc tả, thiết kế và kiểm chứng.
+**Security requirements elicitation** is the process of clarifying what the system needs to protect, against which harmful scenarios, under which operating conditions, and according to which constraints. The output consists of requirements with clear origin, scope, and basis for further specification, design, and verification.
 
-Việc thu thập bao gồm trao đổi với các bên liên quan, quan sát công việc thực tế, phân tích tài liệu và xem xét các kịch bản sử dụng sai. Người dùng thường mô tả điều họ muốn làm; nhóm phát triển phải cùng họ phát hiện những điều cần ngăn chặn, những dữ liệu cần bảo vệ và những hành vi cần truy vết.
+Elicitation includes discussions with stakeholders, observing actual work, analyzing documentation, and reviewing misuse scenarios. Users typically describe what they want to do; the development team must work with them to uncover what needs to be prevented, what data needs to be protected, and what behaviors need to be traced.
 
-Ví dụ, câu “nhân viên hỗ trợ cần xem phiếu của khách hàng” chưa trả lời được:
+For example, the statement "support agents need to view customer tickets" does not answer:
 
-- Nhân viên được xem phiếu của khách hàng thuộc tenant nào?
-- Có cần được phân công vào nhóm xử lý không?
-- Tệp đính kèm, bản xuất và tác vụ nền có cùng giới hạn truy cập không?
-- Khi nhân viên chuyển nhóm hoặc nghỉ việc, quyền cũ còn tồn tại bao lâu?
-- Ai được xem lịch sử truy cập và dữ liệu nào xuất hiện trong log?
+- Which tenant's customer tickets may the agent view?
+- Must the agent be assigned to the handling group?
+- Do attachments, exports, and background jobs share the same access restrictions?
+- When an agent switches groups or leaves the company, how long do old permissions persist?
+- Who can view access history, and what data appears in logs?
 
-Trong module thiết kế yêu cầu bảo mật, hoạt động này tạo mối liên hệ ban đầu giữa **mục tiêu an toàn thông tin, mô hình đe dọa, rủi ro, kiến trúc và tiêu chí kiểm thử**. Xác thực, phân quyền, bảo vệ dữ liệu, logging và phục hồi cần được đặt vào bối cảnh nghiệp vụ cụ thể.
+In the security requirements design module, this activity creates the initial link among **information security objectives, threat models, risks, architecture, and test criteria**. Authentication, authorization, data protection, logging, and recovery must be placed in a concrete business context.
 
-[OWASP SAMM — Software Requirements](https://owaspsamm.org/model/design/security-requirements/stream-a/) khuyến khích xuất phát từ chức năng, mục tiêu bảo vệ và góc nhìn sử dụng sai để tìm yêu cầu phù hợp. Các yêu cầu cần cụ thể, đo được và liên quan đến ứng dụng.
+[OWASP SAMM — Software Requirements](https://owaspsamm.org/model/design/security-requirements/stream-a/) encourages starting from functionality, protection objectives, and misuse perspectives to identify suitable requirements. Requirements must be specific, measurable, and relevant to the application.
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Xác định người và nguồn thông tin cần tham gia thu thập.
-2. Đặt câu hỏi để phát hiện tài sản, quyền hạn, rủi ro và tình huống ngoại lệ.
-3. Chuyển phát biểu ban đầu thành yêu cầu ứng viên có thể tiếp tục làm rõ.
-4. Ghi lại nguồn, giả định, mâu thuẫn và người chịu trách nhiệm xác nhận.
-5. Chuẩn bị đầu vào đủ rõ cho các bước đặc tả và quản lý yêu cầu tiếp theo.
+1. Identify the people and information sources that need to participate in elicitation.
+2. Ask questions to uncover assets, permissions, risks, and exception scenarios.
+3. Turn initial statements into candidate requirements that can be further clarified.
+4. Record sources, assumptions, conflicts, and the person responsible for confirmation.
+5. Prepare sufficiently clear inputs for subsequent specification and requirements management steps.
 
-## 2. Phân biệt thông tin thu được
+## 2. Distinguishing Captured Information
 
-Một buổi trao đổi thường tạo ra nhiều loại thông tin. Ghi tất cả vào danh sách “security requirement” sẽ làm nhóm khó thiết kế và kiểm thử đúng điều cần bảo vệ.
+A discussion session often produces many types of information. Putting all of them into a "security requirement" list makes it difficult for the team to design and test the exact things that need protection.
 
-| Loại thông tin | Ví dụ | Cách sử dụng |
+| Information Type | Example | How to Use |
 | --- | --- | --- |
-| Mục tiêu bảo vệ | Ngăn nhân viên đọc dữ liệu khách hàng ngoài phạm vi được giao | Cơ sở để suy ra yêu cầu chi tiết |
-| Sự kiện nghiệp vụ | Nhân viên có thể chuyển từ nhóm xử lý này sang nhóm khác | Đầu vào cho vòng đời quyền truy cập |
-| Tài sản | Nội dung phiếu hỗ trợ, tệp đính kèm, thông tin liên hệ | Xác định đối tượng cần bảo vệ |
-| Kịch bản đe dọa | Người đã đăng nhập đổi mã phiếu để đọc dữ liệu tenant khác | Cơ sở cho yêu cầu kiểm soát truy cập |
-| Yêu cầu ứng viên | Mọi đường đọc phiếu phải kiểm tra quyền của chủ thể đối với tenant và phiếu | Đưa vào danh sách để làm rõ và xác nhận |
-| Giải pháp đề xuất | Dùng một thư viện policy engine cụ thể | Ghi riêng để xem xét ở bước thiết kế |
-| Ràng buộc đã có hiệu lực | Ứng dụng phải tích hợp IdP do tổ chức chỉ định | Ghi nguồn, phạm vi và người xác nhận ràng buộc |
-| Giả định | Nhà cung cấp email không lưu nội dung quá thời gian cần thiết | Cần bằng chứng; chưa được coi là sự thật |
-| Câu hỏi mở | Phiếu đã đóng phải được giữ trong bao lâu? | Giao người trả lời và hạn phản hồi |
-| Bằng chứng về hiện trạng | Báo cáo cho thấy một tài khoản cũ vẫn có thể tải tệp | Đầu vào để xác định khoảng trống và rủi ro |
+| Protection objective | Prevent agents from reading customer data outside their assigned scope | Basis for deriving detailed requirements |
+| Business event | An agent can transfer from one handling group to another | Input for the access permission lifecycle |
+| Asset | Support ticket content, attachments, contact information | Identify objects that need protection |
+| Threat scenario | An authenticated user changes a ticket ID to read another tenant's data | Basis for access control requirements |
+| Candidate requirement | Every ticket-reading path must check the subject's permission for the tenant and ticket | Add to the list for clarification and confirmation |
+| Proposed solution | Use a specific policy engine library | Record separately for review during the design phase |
+| Effective constraint | The application must integrate with the organization-designated IdP | Record the source, scope, and person confirming the constraint |
+| Assumption | The email provider does not retain content longer than necessary | Requires evidence; not yet treated as fact |
+| Open question | How long must closed tickets be retained? | Assign an owner to answer and a response deadline |
+| Evidence of current state | A report shows an old account can still download files | Input for identifying gaps and risks |
 
-Tách yêu cầu khỏi giải pháp giúp giữ rõ mục đích. “Mọi API đọc phiếu phải thực thi chính sách truy cập đã xác định” diễn đạt kết quả cần đạt. “Dùng thư viện X” là một lựa chọn triển khai, trừ khi tổ chức đã ban hành nó thành ràng buộc có nguồn rõ ràng.
+Separating requirements from solutions helps keep the purpose clear. "Every ticket-reading API must enforce the defined access policy" states the outcome to achieve. "Use library X" is an implementation choice, unless the organization has issued it as a constraint with a clear source.
 
-Cũng cần phân biệt:
+It is also necessary to distinguish:
 
-- **Yêu cầu chức năng bảo mật:** chức năng xác thực, quản lý quyền, ghi sự kiện hoặc thu hồi phiên.
-- **Thuộc tính chất lượng có ý nghĩa bảo mật:** giới hạn mất dữ liệu, khả năng phục hồi hoặc tính sẵn sàng trong điều kiện đã xác định.
-- **Yêu cầu quy trình và nhà cung cấp:** cách bàn giao bằng chứng, xử lý sự cố hoặc thông báo thay đổi dịch vụ.
+- **Security functional requirements:** authentication, permission management, event logging, or session revocation functions.
+- **Quality attributes with security significance:** data loss limits, recoverability, or availability under defined conditions.
+- **Process and supplier requirements:** how evidence is handed over, how incidents are handled, or how service changes are notified.
 
-Không nên đặt mọi yêu cầu bảo mật vào một nhóm “phi chức năng” rồi bỏ qua việc đặc tả hành vi.
+Do not lump all security requirements into a single "non-functional" bucket and skip specifying behavior.
 
-## 3. Xác định phạm vi trước khi phỏng vấn
+## 3. Defining Scope Before Interviewing
 
-Trước khi hỏi hệ thống phải an toàn như thế nào, cần thống nhất đang nói đến hệ thống nào.
+Before asking how secure the system must be, agree on which system is being discussed.
 
-Một bản mô tả phạm vi ban đầu nên có:
+An initial scope description should include:
 
-- Mục đích nghiệp vụ và các hành trình người dùng chính.
-- Nhóm người dùng, quản trị viên, tài khoản dịch vụ và đối tác tích hợp.
-- Môi trường dự kiến: thử nghiệm, chạy thử, vận hành chính thức.
-- Dữ liệu xử lý, nơi phát sinh, nơi lưu và bên nhận dữ liệu.
-- Các giao diện: web, API, email, webhook, tác vụ nền, xuất nhập dữ liệu.
-- Hệ thống phụ thuộc: IdP, lưu trữ, quản lý khóa, logging, backup và dịch vụ bên ngoài.
-- Phần thuộc phạm vi dự án và các giả định về phần bên ngoài.
-- Những thay đổi dự kiến có thể mở rộng rủi ro.
+- Business purpose and main user journeys.
+- User groups, administrators, service accounts, and integration partners.
+- Target environments: testing, staging, production.
+- Data processed, where it originates, where it is stored, and who receives it.
+- Interfaces: web, API, email, webhook, background jobs, data import/export.
+- Dependent systems: IdP, storage, key management, logging, backup, and external services.
+- Parts within project scope and assumptions about external parts.
+- Planned changes that could expand risk.
 
-### Ví dụ xuyên suốt
+### Running Example
 
-Nhóm xây dựng **cổng hỗ trợ khách hàng nhiều tenant**. Mỗi tenant là một tổ chức khách hàng. Người dùng tạo phiếu và tải tệp; nhân viên hỗ trợ xử lý phiếu theo nhóm; quản trị viên tenant quản lý thành viên. Hệ thống có API, tác vụ gửi email, lưu tệp, xuất báo cáo và backup.
+The team is building a **multi-tenant customer support portal**. Each tenant is a customer organization. Users create tickets and upload files; support agents handle tickets by group; tenant administrators manage members. The system has APIs, email-sending jobs, file storage, report exports, and backups.
 
-Phạm vi thu thập phải bao gồm các đường xử lý phía sau giao diện. Nếu chỉ phỏng vấn về màn hình xem phiếu, nhóm có thể bỏ sót quyền tải tệp trực tiếp, tác vụ xuất báo cáo hoặc dữ liệu chuyển sang nhà cung cấp email.
+Elicitation scope must cover processing paths behind the UI. Interviewing only about the ticket-viewing screen may cause the team to miss direct file download permissions, export jobs, or data sent to an email provider.
 
-“Nhà cung cấp chịu trách nhiệm” không làm một rủi ro biến mất khỏi phạm vi tìm hiểu. Nhóm vẫn cần xác định phần nhà cung cấp bảo vệ, điều kiện sử dụng và phần ứng dụng tự chịu trách nhiệm.
+"The supplier is responsible" does not make a risk disappear from the discovery scope. The team still needs to identify what the supplier protects, the conditions of use, and what the application itself is responsible for.
 
-## 4. Xác định bên liên quan và điều cần hỏi
+## 4. Identifying Stakeholders and What to Ask
 
-Người đặt hàng không nhất thiết biết hết quy trình vận hành. Nhân viên xử lý công việc hằng ngày có thể biết các bước thủ công và ngoại lệ chưa xuất hiện trong tài liệu.
+The project sponsor does not necessarily know the entire operational workflow. Staff handling day-to-day work may know manual steps and exceptions not yet documented.
 
-| Bên liên quan | Thông tin cần thu thập | Câu hỏi gợi mở |
+| Stakeholder | Information to Gather | Prompting Questions |
 | --- | --- | --- |
-| Chủ sản phẩm hoặc chủ nghiệp vụ | Mục tiêu, tổn thất cần tránh, hành vi chấp nhận được | Sự cố nào khiến quy trình kinh doanh không thể tiếp tục? |
-| Người dùng trực tiếp | Cách làm thực tế, ngoại lệ và thao tác ngoài hệ thống | Khi không đủ quyền hoặc hệ thống bị lỗi, hiện tại anh/chị xử lý thế nào? |
-| Chủ dữ liệu | Độ nhạy cảm, mục đích sử dụng, người được truy cập | Ai cần từng trường dữ liệu và vì mục đích gì? |
-| Nhóm bảo mật | Đe dọa, chính sách, phát hiện và kiểm soát hiện có | Những đường gây hại nào chưa có yêu cầu tương ứng? |
-| Kiến trúc sư và lập trình viên | Luồng dữ liệu, giao diện, giới hạn kỹ thuật | Có tác vụ nền hoặc đường truy cập nào khác giao diện người dùng không? |
-| QA hoặc người đánh giá | Khả năng kiểm chứng, môi trường và dữ liệu kiểm thử | Làm thế nào phân biệt hành vi đạt với không đạt? |
-| Vận hành, SRE, SOC | Phát hiện sự cố, trực vận hành, phục hồi | Khi mất IdP, mất log hoặc mất kho dữ liệu, cần duy trì hành vi nào? |
-| Pháp chế, quyền riêng tư, tuân thủ | Nghĩa vụ, hợp đồng và điều kiện áp dụng | Yêu cầu nào thực sự áp dụng cho loại dữ liệu và phạm vi triển khai này? |
-| Mua sắm và nhà cung cấp | Cam kết dịch vụ, phụ thuộc, quyền đánh giá và bàn giao | Bằng chứng nào được cung cấp và ai xử lý khi cam kết không đạt? |
+| Product owner or business owner | Objectives, losses to avoid, acceptable behavior | What incident would make the business process unable to continue? |
+| Direct users | Actual practices, exceptions, and out-of-system workarounds | When permissions are insufficient or the system fails, how do you currently handle it? |
+| Data owner | Sensitivity, purpose of use, authorized recipients | Who needs each data field and for what purpose? |
+| Security team | Threats, policies, existing detections and controls | Which harm paths do not yet have corresponding requirements? |
+| Architects and developers | Data flows, interfaces, technical limits | Are there background jobs or access paths other than the user interface? |
+| QA or assessors | Verifiability, test environments, and test data | How can passing behavior be distinguished from failing behavior? |
+| Operations, SRE, SOC | Incident detection, on-call operations, recovery | When the IdP, logs, or data store is lost, what behavior must be maintained? |
+| Legal, privacy, compliance | Obligations, contracts, and applicability conditions | Which requirements actually apply to this data type and deployment scope? |
+| Procurement and supplier management | Service commitments, dependencies, audit rights, and handover | What evidence is provided and who acts when commitments are not met? |
 
-Người điều phối cần ghi rõ:
+The facilitator needs to record clearly:
 
-- Ai cung cấp thông tin.
-- Ai có quyền xác nhận quy tắc nghiệp vụ hoặc nghĩa vụ liên quan.
-- Ai sẽ thực hiện yêu cầu.
-- Ai sẽ xác minh kết quả.
+- Who provided the information.
+- Who has the authority to confirm business rules or related obligations.
+- Who will implement the requirement.
+- Who will verify the result.
 
-Một người có thể đảm nhiệm nhiều vai trò, nhưng không được suy rằng người phát biểu đầu tiên có quyền quyết định mọi nội dung.
+One person may hold multiple roles, but do not assume that the first person to speak has the authority to decide all content.
 
-## 5. Tìm yêu cầu từ nhiều nguồn
+## 5. Finding Requirements from Multiple Sources
 
-### 5.1. Các nhóm nguồn cần xem xét
+### 5.1. Source Categories to Consider
 
-[NIST SSDF 1.1, thực hành PO.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) đề cập việc xác định yêu cầu từ nguồn nội bộ và bên ngoài, duy trì chúng trong vòng đời và truyền đạt yêu cầu cho bên cung cấp có liên quan.
+[NIST SSDF 1.1, practice PO.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf) addresses identifying requirements from internal and external sources, maintaining them throughout the lifecycle, and communicating requirements to relevant suppliers.
 
-Với cổng hỗ trợ khách hàng, có thể lập danh mục nguồn như sau. Các mã chỉ phục vụ ví dụ trong bài học.
+For the customer support portal, a source catalog can be created as follows. The IDs are for lesson illustration only.
 
-| Mã nguồn | Nguồn | Thông tin có thể phát hiện |
+| Source ID | Source | Information That May Be Discovered |
 | --- | --- | --- |
-| SRC-BIZ-01 | Phỏng vấn chủ nghiệp vụ và nhân viên hỗ trợ | Quy tắc phân công phiếu, hành vi bị cấm, ngoại lệ hỗ trợ |
-| SRC-DATA-01 | Kiểm kê dữ liệu cùng chủ dữ liệu | Nội dung nhạy cảm, bản sao, thời hạn sử dụng và đối tượng được nhận |
-| SRC-ARCH-01 | Sơ đồ bối cảnh và luồng dữ liệu | Ranh giới tin cậy, tác vụ nền, tích hợp và đường tải tệp |
-| SRC-POL-01 | Chính sách bảo mật nội bộ | Yêu cầu xác thực, tài khoản đặc quyền và quản lý sự kiện |
-| SRC-OBL-01 | Nghĩa vụ áp dụng được người phụ trách xác nhận | Ràng buộc về xử lý dữ liệu, hợp đồng và báo cáo sự cố |
-| SRC-THREAT-01 | Buổi phân tích đe dọa | Truy cập chéo tenant, chiếm tài khoản, lạm dụng xuất dữ liệu |
-| SRC-OPS-01 | Trao đổi với vận hành và dữ liệu diễn tập | Khả năng phục hồi, khoảng trống giám sát và phụ thuộc |
-| SRC-INC-01 | Báo cáo sự cố và phát hiện trước đây | Các quy tắc còn thiếu hoặc không phù hợp với thực tế |
-| SRC-SUP-01 | Tài liệu và cam kết nhà cung cấp | Phạm vi dịch vụ, giới hạn bảo vệ và trách nhiệm phối hợp |
+| SRC-BIZ-01 | Interviews with business owner and support agents | Ticket assignment rules, prohibited behaviors, support exceptions |
+| SRC-DATA-01 | Data inventory with data owner | Sensitive content, copies, retention limits, and authorized recipients |
+| SRC-ARCH-01 | Context and data flow diagrams | Trust boundaries, background jobs, integrations, and file download paths |
+| SRC-POL-01 | Internal security policy | Authentication requirements, privileged accounts, and event management |
+| SRC-OBL-01 | Applicable obligations confirmed by the responsible person | Constraints on data processing, contracts, and incident reporting |
+| SRC-THREAT-01 | Threat analysis session | Cross-tenant access, account takeover, data export abuse |
+| SRC-OPS-01 | Discussions with operations and drill data | Recoverability, monitoring gaps, and dependencies |
+| SRC-INC-01 | Past incident reports and findings | Missing rules or rules misaligned with reality |
+| SRC-SUP-01 | Supplier documentation and commitments | Service scope, protection limits, and coordination responsibilities |
 
-Mỗi nguồn nên có tên, phiên bản hoặc ngày ghi nhận, người cung cấp và phạm vi áp dụng. Với tài liệu chỉ được truy cập hạn chế, lưu tham chiếu và kết luận phù hợp thay vì sao chép toàn bộ nội dung nhạy cảm vào backlog.
+Each source should have a name, version or record date, provider, and scope of applicability. For restricted-access documents, store references and appropriate conclusions rather than copying all sensitive content into the backlog.
 
-### 5.2. Dùng tiêu chuẩn để phát hiện khoảng trống
+### 5.2. Using Standards to Identify Gaps
 
-[OWASP ASVS](https://asvs.owasp.org/) cung cấp các yêu cầu làm cơ sở thiết kế, phát triển và kiểm chứng kiểm soát bảo mật cho ứng dụng web và dịch vụ web. Khi tham chiếu một yêu cầu ASVS, cần ghi phiên bản để tránh nhầm lẫn khi mã hoặc nội dung thay đổi.
+[OWASP ASVS](https://asvs.owasp.org/) provides requirements as a basis for designing, developing, and verifying security controls for web applications and web services. When referencing an ASVS requirement, record the version to avoid confusion when IDs or content change.
 
-Cách sử dụng trong thu thập:
+How to use it during elicitation:
 
-1. Chọn nhóm nội dung liên quan đến ứng dụng.
-2. Đối chiếu với chức năng, dữ liệu và rủi ro thực tế.
-3. Ghi yêu cầu ứng viên có phạm vi và cách kiểm chứng phù hợp.
-4. Ghi lý do nếu một mục không áp dụng.
-5. Đưa vấn đề chưa rõ vào danh sách cần xác nhận.
+1. Select categories relevant to the application.
+2. Cross-check against actual functionality, data, and risks.
+3. Record candidate requirements with appropriate scope and verification methods.
+4. Record the reason if an item does not apply.
+5. Add unclear items to the list needing confirmation.
 
-Danh mục chuẩn hỗ trợ đặt câu hỏi. Nó không tự cung cấp quy tắc ai được xem phiếu nào, thời gian thu hồi quyền hoặc tổn thất nghiệp vụ có thể chấp nhận.
+A standard checklist helps generate questions. It does not by itself supply rules on who can view which tickets, permission revocation timeframes, or acceptable business loss.
 
-[OWASP Developer Guide — Requirements in practice](https://devguide.owasp.org/en/03-requirements/01-requirements/) cũng phân biệt các nguồn yêu cầu về phần mềm, nhà cung cấp và nghĩa vụ áp dụng. Việc thu thập cần bao phủ đúng những nguồn có liên quan đến dự án.
+[OWASP Developer Guide — Requirements in practice](https://devguide.owasp.org/en/03-requirements/01-requirements/) also distinguishes sources of requirements for software, suppliers, and applicable obligations. Elicitation needs to cover the right sources relevant to the project.
 
-## 6. Chọn kỹ thuật thu thập phù hợp
+## 6. Choosing Appropriate Elicitation Techniques
 
-Quy trình dưới đây là một cách thực hành minh họa. Nhóm có thể điều chỉnh hình thức theo quy mô hệ thống và mức rủi ro.
+The process below is an illustrative practice. Teams may adjust the format based on system scale and risk level.
 
-### 6.1. Phỏng vấn theo kịch bản cụ thể
+### 6.1. Scenario-Based Interviews
 
-Bắt đầu từ một hành trình thực tế, chẳng hạn “nhân viên hỗ trợ mở tệp đính kèm của phiếu”, rồi đi qua:
+Start from a real user journey, such as "a support agent opens a ticket attachment," and walk through:
 
-- Điều kiện trước khi thực hiện.
-- Ai khởi tạo, ai được hưởng lợi và ai có thể chịu thiệt hại.
-- Những tài nguyên và dữ liệu được sử dụng.
-- Hành vi cho phép và hành vi cần từ chối.
-- Trường hợp thay đổi quyền, hết phiên hoặc dữ liệu không còn hợp lệ.
-- Điều cần quan sát để biết hành động đã xảy ra đúng.
-- Cách xử lý khi một dịch vụ phụ thuộc bị lỗi.
+- Preconditions before execution.
+- Who initiates it, who benefits, and who might suffer harm.
+- What resources and data are used.
+- Allowed behaviors and behaviors that must be denied.
+- Cases of permission change, session expiration, or data becoming invalid.
+- What needs to be observed to know the action occurred properly.
+- How to handle failures in a dependent service.
 
-Tránh chỉ hỏi “có cần phân quyền không?”. Câu hỏi đó thường chỉ tạo câu trả lời “có”. Câu hỏi “một nhân viên vừa chuyển nhóm có được tải lại tệp của nhóm cũ không?” giúp phát hiện quy tắc cụ thể.
+Avoid merely asking "do we need authorization?". That question usually yields only "yes." Asking "can an agent who just switched groups still download files from the old group?" uncovers concrete rules.
 
-### 6.2. Quan sát công việc và walkthrough
+### 6.2. Work Observation and Walkthroughs
 
-Mời người thực hiện đi qua quy trình hiện tại bằng dữ liệu mẫu. Quan sát:
+Ask practitioners to walk through the current process using sample data. Observe:
 
-- Bảng tính hoặc thư mục dùng để trao đổi ngoài hệ thống.
-- Tài khoản dùng chung và thao tác hỗ trợ khẩn cấp.
-- Bước cấp quyền thủ công.
-- Bản xuất được tải về máy hoặc gửi qua email.
-- Tình huống người dùng phải nhờ người khác làm thay.
+- Spreadsheets or folders used to exchange information outside the system.
+- Shared accounts and emergency support actions.
+- Manual permission-granting steps.
+- Exports downloaded locally or sent via email.
+- Situations where users must ask someone else to act on their behalf.
 
-Việc quan sát không tự chứng minh quy trình hiện tại là đúng. Nó cho thấy rủi ro hoặc nhu cầu mà yêu cầu mới phải giải quyết.
+Observation alone does not prove the current process is right. It reveals risks or needs that new requirements must address.
 
-### 6.3. Workshop liên chức năng
+### 6.3. Cross-Functional Workshops
 
-Workshop hữu ích khi quy tắc cần nhiều bên cùng xác nhận, ví dụ logging vừa liên quan điều tra sự cố vừa liên quan bảo vệ dữ liệu.
+Workshops are useful when rules require confirmation from multiple parties—for example, logging relates to both incident investigation and data protection.
 
-Một buổi làm việc có thể gồm:
+A working session may include:
 
-1. Chốt phạm vi và luồng đang xem xét.
-2. Xác định tài sản và những hành vi cần bảo vệ.
-3. Đi qua luồng bình thường và ngoại lệ.
-4. Đặt các tình huống sử dụng sai.
-5. Ghi yêu cầu ứng viên, mâu thuẫn và câu hỏi mở.
-6. Đọc lại kết luận, chỉ định người xác nhận và hạn phản hồi.
+1. Lock in the scope and flow under review.
+2. Identify assets and behaviors that need protection.
+3. Walk through normal flows and exceptions.
+4. Pose misuse scenarios.
+5. Record candidate requirements, conflicts, and open questions.
+6. Read back conclusions, assign confirmers, and set response deadlines.
 
-Người điều phối phải tạo cơ hội cho các vai trò khác nhau nêu ý kiến. Việc nhiều người im lặng không đồng nghĩa họ đã đồng ý với quy tắc vừa được đề xuất.
+The facilitator must create opportunities for different roles to voice their views. Many people remaining silent does not mean they agreed with the proposed rule.
 
-### 6.4. Phân tích tài liệu và hiện trạng
+### 6.4. Document and Current-State Analysis
 
-Đọc tài liệu có liên quan trong phạm vi được phép: chính sách, hợp đồng, thiết kế, tài liệu vận hành và báo cáo sự cố. Với từng phát biểu, kiểm tra:
+Read relevant documents within authorized scope: policies, contracts, designs, operational docs, and incident reports. For each statement, check:
 
-- Đây là quy tắc hiện hành, mục tiêu tương lai hay mô tả hiện trạng?
-- Có áp dụng cho hệ thống này không?
-- Có điều kiện hoặc ngoại lệ nào không?
-- Ai có thẩm quyền giải thích?
-- Có mâu thuẫn với nguồn khác không?
+- Is this a current rule, a future goal, or a description of the current state?
+- Does it apply to this system?
+- Are there conditions or exceptions?
+- Who has the authority to interpret it?
+- Does it conflict with another source?
 
-Ảnh chụp màn hình cũ hoặc tài liệu không có phiên bản chỉ nên được ghi nhận với mức tin cậy tương ứng.
+Old screenshots or unversioned documents should only be recorded with the corresponding confidence level.
 
-### 6.5. Phân tích đe dọa và tình huống lạm dụng
+### 6.5. Threat and Abuse Scenario Analysis
 
-Với mỗi chức năng, tìm cách nó có thể gây hại do người ngoài, người đã đăng nhập, người nội bộ hoặc tích hợp bị chiếm quyền.
+For each function, look for ways it could cause harm by outsiders, authenticated users, insiders, or compromised integrations.
 
-Ví dụ chức năng “xuất báo cáo phiếu” dẫn đến các câu hỏi:
+For example, the "export ticket report" function leads to these questions:
 
-- Người có quyền xem một phiếu có được xuất toàn bộ tenant không?
-- Bản xuất được tạo dưới danh tính và phạm vi quyền nào?
-- Quyền thay đổi trong lúc chờ tác vụ có được xét lại không?
-- Người tải bản xuất có phải người đã yêu cầu không?
-- Tệp tồn ở đâu và bao lâu?
-- Có giới hạn số lượng, tốc độ và dấu vết truy vết không?
+- Can someone authorized to view one ticket export the entire tenant?
+- Under whose identity and permission scope is the export generated?
+- Are permissions that change while the job is queued re-evaluated?
+- Is the person downloading the export the same person who requested it?
+- Where does the file reside and for how long?
+- Are there limits on volume, rate, and audit trails?
 
-Kết quả là các yêu cầu ứng viên; chưa cần chọn toàn bộ thuật toán hoặc công nghệ triển khai ngay trong buổi thu thập.
+The result is candidate requirements; it is not yet necessary to choose all implementation algorithms or technologies during the elicitation session.
 
-## 7. Khám phá tài sản, luồng dữ liệu và ranh giới tin cậy
+## 7. Discovering Assets, Data Flows, and Trust Boundaries
 
-### 7.1. Tìm dữ liệu ở cả đường chính và các bản sao
+### 7.1. Finding Data in Both Primary Paths and Copies
 
-| Vị trí | Điều cần thu thập |
+| Location | What to Elicit |
 | --- | --- |
-| Cơ sở dữ liệu nghiệp vụ | Trường dữ liệu, độ nhạy cảm, chủ dữ liệu và quyền truy cập |
-| Tệp đính kèm | Chủ sở hữu, kiểm soát tải lên/tải xuống, phạm vi chia sẻ |
-| Cache và chỉ mục tìm kiếm | Dữ liệu sao chép, thời gian tồn, đồng bộ khi thu hồi hoặc xóa |
-| Log và dữ liệu giám sát | Trường sự kiện, dữ liệu cần loại bỏ, người được xem |
-| Tệp xuất và thư mục tạm | Người tạo, người nhận, thời hạn tồn và cơ chế dọn dẹp |
-| Email và dịch vụ bên ngoài | Dữ liệu được chuyển, mục đích và giới hạn nhà cung cấp |
-| Backup và bản sao phục hồi | Phạm vi dữ liệu, quyền khôi phục, thời hạn và cách xử lý yêu cầu xóa |
-| Môi trường phát triển và kiểm thử | Nguồn dữ liệu mẫu, mức che giấu và quyền tiếp cận |
+| Business database | Data fields, sensitivity, data owner, and access permissions |
+| Attachments | Owner, upload/download controls, sharing scope |
+| Cache and search indexes | Replicated data, lifetime, synchronization on revocation or deletion |
+| Logs and monitoring data | Event fields, fields to scrub, authorized viewers |
+| Export files and temp directories | Creator, recipient, retention limit, and cleanup mechanism |
+| Email and external services | Transferred data, purpose, and supplier limits |
+| Backups and recovery copies | Data scope, restore permissions, retention, and handling of deletion requests |
+| Development and test environments | Sample data sources, masking level, and access permissions |
 
-Không nên suy rằng xóa bản ghi chính đã xóa mọi bản sao. Cũng không nên hứa một thời hạn xóa nếu chưa làm rõ backup, nghĩa vụ giữ lại và khả năng thực hiện.
+Do not assume deleting a primary record deletes all copies. Also do not promise a deletion deadline without clarifying backups, retention obligations, and feasibility.
 
-### 7.2. Vẽ sơ đồ đủ để đặt câu hỏi
+### 7.2. Drawing a Diagram Sufficient to Ask Questions
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng và nhân viên hỗ trợ] --> W[Web và API]
+    U[Users and support agents] --> W[Web and API]
     W --> IDP[IdP]
-    W --> DB[(Dữ liệu phiếu)]
-    W --> OBJ[(Tệp đính kèm)]
-    W --> Q[Hàng đợi]
-    Q --> JOB[Tác vụ nền]
-    JOB --> MAIL[Nhà cung cấp email]
-    JOB --> EXP[(Bản xuất tạm)]
-    W --> LOG[Hệ thống logging]
+    W --> DB[(Ticket data)]
+    W --> OBJ[(Attachments)]
+    W --> Q[Queue]
+    Q --> JOB[Background jobs]
+    JOB --> MAIL[Email provider]
+    JOB --> EXP[(Temp exports)]
+    W --> LOG[Logging system]
     JOB --> LOG
-    DB --> BAK[(Backup)]
+    DB --> BAK[(Backups)]
     OBJ --> BAK
 ~~~
 
-Các mũi tên mô tả luồng minh họa, chưa phải thiết kế bảo mật đầy đủ. Khi walkthrough, cần đánh dấu những nơi thay đổi danh tính, phạm vi tenant, quyền truy cập hoặc đơn vị chịu trách nhiệm.
+The arrows depict an illustrative flow, not yet a complete security design. During a walkthrough, mark places where identity, tenant scope, access permissions, or responsible entity changes.
 
-Tại mỗi ranh giới, tìm hiểu:
+At each boundary, find out:
 
-- Bên gửi được xác thực bằng cách nào?
-- Bên nhận có thể tin những thuộc tính nào và dựa vào nguồn nào?
-- Quyền của người dùng có được truyền đúng sang tác vụ nền không?
-- Dữ liệu có bị lưu thêm hoặc chuyển sang đơn vị khác không?
-- Điều gì xảy ra khi dữ liệu, danh tính hoặc thông điệp không hợp lệ?
-- Cần từ chối, thử lại, cảnh báo hoặc chuyển xử lý thủ công trong tình huống nào?
+- How is the sender authenticated?
+- Which attributes can the receiver trust and based on what source?
+- Are user permissions propagated accurately to background jobs?
+- Is data stored additionally or transferred to another entity?
+- What happens when data, identity, or messages are invalid?
+- Under what situations should the system deny, retry, alert, or route to manual handling?
 
-Không mặc định “nằm trong mạng nội bộ” hoặc “đến từ hàng đợi” là đủ cơ sở tin cậy.
+Do not assume "inside the internal network" or "coming from the queue" is sufficient basis for trust.
 
-## 8. Bộ câu hỏi theo nhóm yêu cầu
+## 8. Question Sets by Requirement Domain
 
-### 8.1. Xác thực và vòng đời danh tính
+### 8.1. Authentication and Identity Lifecycle
 
-Cần thu thập về người dùng, tài khoản dịch vụ và các cơ chế khôi phục:
+Elicit details about users, service accounts, and recovery mechanisms:
 
-- Ai tạo tài khoản, xác nhận danh tính và cấp quyền ban đầu?
-- Hoạt động nào cần MFA hoặc xác thực tăng cường?
-- Phiên, token và tài khoản dịch vụ bị thu hồi trong các tình huống nào?
-- Thời gian thu hồi hiệu lực tối đa là bao lâu, tính từ sự kiện nào?
-- Khi IdP không khả dụng, chức năng nào được tiếp tục và dựa trên điều kiện gì?
-- Quy trình khôi phục tài khoản có tạo đường bỏ qua bảo vệ không?
-- Tài khoản khẩn cấp do ai quản lý, sử dụng và kiểm tra?
+- Who creates accounts, verifies identity, and grants initial permissions?
+- Which operations require MFA or step-up authentication?
+- Under what conditions are sessions, tokens, and service accounts revoked?
+- What is the maximum effective revocation time, measured from which event?
+- When the IdP is unavailable, which functions continue and under what conditions?
+- Does the account recovery flow create a bypass around protections?
+- Who manages, uses, and reviews emergency accounts?
 
-Không chỉ thu thập hành vi đăng nhập thành công. Đăng xuất, vô hiệu hóa người dùng, thay đổi nhóm, mất thiết bị và khôi phục tài khoản thường làm lộ các yêu cầu còn thiếu.
+Do not elicit only successful login behavior. Logout, user deactivation, group changes, lost devices, and account recovery often expose missing requirements.
 
-### 8.2. Phân quyền và cách ly dữ liệu
+### 8.2. Authorization and Data Isolation
 
-Cần làm rõ quan hệ **chủ thể — hành động — tài nguyên — điều kiện**:
+Clarify the **subject — action — resource — condition** relationship:
 
-- Những vai trò nào tồn tại và quyền của từng vai trò là gì?
-- Người dùng có thể đồng thời thuộc nhiều tenant hoặc nhóm không?
-- Quyền đọc, sửa, xóa, xuất và cấp quyền có khác nhau không?
-- Có quyền truy cập hỗ trợ xuyên tenant không; ai phê duyệt, trong bao lâu?
-- Tác vụ nền, tải tệp, tìm kiếm và bản xuất có dùng cùng quy tắc không?
-- Khi quyền thay đổi, các yêu cầu đang chạy được xử lý như thế nào?
-- Hành vi mặc định khi không xác định được quyền là gì?
+- What roles exist and what are the permissions of each role?
+- Can a user belong to multiple tenants or groups simultaneously?
+- Do read, edit, delete, export, and permission-granting rights differ?
+- Is cross-tenant support access permitted; who approves it and for how long?
+- Do background jobs, file downloads, search, and exports use the same rules?
+- When permissions change, how are in-flight requests handled?
+- What is the default behavior when permissions cannot be determined?
 
-Một ma trận quyền ban đầu có thể phát hiện mâu thuẫn sớm. Tuy nhiên, ma trận vai trò cần bổ sung các điều kiện như tenant, nhóm được phân công, trạng thái tài nguyên và quyền được ủy nhiệm.
+An initial permission matrix can surface conflicts early. However, role matrices need to be supplemented with conditions such as tenant, assigned group, resource state, and delegated permissions.
 
-### 8.3. Dữ liệu và quyền riêng tư
+### 8.3. Data and Privacy
 
-Cần biết dữ liệu nào thật sự cần thiết, thay vì mặc định thu thập mọi trường có thể có:
+Identify which data is genuinely needed, rather than collecting every possible field by default:
 
-- Mỗi trường phục vụ mục đích nào?
-- Ai cần xem giá trị đầy đủ, ai chỉ cần thông tin đã giảm chi tiết?
-- Dữ liệu được truyền và lưu tại những đâu?
-- Yêu cầu bảo vệ áp dụng cho bản chính, bản xuất, log và backup như thế nào?
-- Thời hạn giữ lại dựa trên nhu cầu và nghĩa vụ nào?
-- Ai xác nhận yêu cầu sửa, xóa hoặc hạn chế sử dụng dữ liệu?
-- Có trường hợp giữ lại đặc biệt nào cần được quản lý riêng?
-- Những khóa, thông tin bí mật và thông tin xác thực nào phải được bảo vệ?
+- What purpose does each field serve?
+- Who needs to see full values, and who needs only reduced/masked detail?
+- Where is data transmitted and stored?
+- How do protection requirements apply to primary records, exports, logs, and backups?
+- Which needs and obligations determine retention periods?
+- Who confirms requests to correct, delete, or restrict data usage?
+- Are there special retention holds that must be managed separately?
+- Which keys, secrets, and credentials must be protected?
 
-Ghi rõ căn cứ của yêu cầu. Một thời hạn do nhóm tự đề xuất phải được phân biệt với thời hạn đã được người có trách nhiệm xác nhận.
+Record the basis for the requirement. A retention period proposed by the team must be distinguished from one confirmed by a responsible authority.
 
-### 8.4. Logging, phát hiện và điều tra
+### 8.4. Logging, Detection, and Investigation
 
-Cần thu thập:
+Elicit:
 
-- Sự kiện nào phải ghi: thay đổi quyền, xuất dữ liệu, truy cập đặc quyền, hành động bị từ chối.
-- Trường nào cần để liên kết chủ thể, tenant, hành động, tài nguyên, thời gian và kết quả.
-- Dữ liệu nào phải loại bỏ hoặc giảm chi tiết: mật khẩu, token, nội dung nhạy cảm.
-- Ai được đọc, sửa, xóa hoặc xuất log.
-- Cách bảo vệ log khỏi mất mát và thay đổi trái phép.
-- Khoảng trễ chấp nhận được và cách xử lý khi đường truyền log bị gián đoạn.
-- Ai nhận cảnh báo và có trách nhiệm phản ứng.
-- Thời hạn lưu giữ và căn cứ của thời hạn đó.
+- Which events must be recorded: permission changes, data exports, privileged access, denied actions.
+- Which fields are needed to link subject, tenant, action, resource, time, and outcome.
+- Which data must be omitted or redacted: passwords, tokens, sensitive content.
+- Who may read, edit, delete, or export logs.
+- How logs are protected against loss and unauthorized alteration.
+- Acceptable latency and how interruptions in log transport are handled.
+- Who receives alerts and is responsible for responding.
+- Retention period and the basis for that period.
 
-Yêu cầu “ghi đầy đủ log” dễ tạo cả thiếu bằng chứng lẫn lộ dữ liệu. Phải làm rõ mục đích điều tra và những thông tin tối thiểu cần thiết.
+A requirement to "log everything" easily produces both missing evidence and data exposure. The investigative purpose and minimum necessary fields must be clarified.
 
-### 8.5. Tính sẵn sàng, ứng phó và phục hồi
+### 8.5. Availability, Response, and Recovery
 
-Cần hỏi nghiệp vụ về hậu quả của gián đoạn và mất dữ liệu:
+Ask the business about the consequences of outage and data loss:
 
-- Chức năng nào thiết yếu, có thứ tự phục hồi ra sao?
-- Gián đoạn bao lâu bắt đầu gây tổn thất không chấp nhận được?
-- Khoảng mất dữ liệu nào có thể chấp nhận?
-- Có cần khôi phục riêng từng tenant hoặc từng phiếu không?
-- Cần những phụ thuộc nào để dịch vụ thật sự hoạt động trở lại?
-- Ai có quyền khởi động phục hồi và xác nhận kết quả?
-- Có cần duy trì chế độ đọc hoặc quy trình thủ công khi gặp sự cố không?
-- Bằng chứng diễn tập nào sẽ được yêu cầu?
+- Which functions are critical, and in what order must they recover?
+- How long an outage begins causing unacceptable loss?
+- What window of data loss is acceptable?
+- Is per-tenant or per-ticket restoration needed?
+- What dependencies are required for the service to actually operate again?
+- Who has authority to initiate recovery and confirm results?
+- Is a read-only mode or manual procedure needed during an outage?
+- What drill evidence will be required?
 
-**RTO** là mục tiêu về thời gian khôi phục hoạt động trong phạm vi đã định nghĩa. **RPO** là mục tiêu về khoảng mất dữ liệu có thể chấp nhận, thể hiện bằng thời gian.
+**RTO** is the target time to restore operations within a defined scope. **RPO** is the target acceptable data loss window, expressed in time.
 
-Một lịch backup không tự xác định RTO/RPO, và chưa chứng minh dữ liệu khôi phục được.
+A backup schedule does not by itself define RTO/RPO, nor does it prove data is recoverable.
 
-### 8.6. Lạm dụng, tích hợp và nhà cung cấp
+### 8.6. Abuse, Integrations, and Suppliers
 
-Tìm hiểu thêm:
+Explore further:
 
-- Tác vụ nào có thể bị lặp lại để gây tốn tài nguyên hoặc trích xuất dữ liệu?
-- Cần giới hạn khối lượng, tốc độ hoặc phạm vi theo chủ thể nào?
-- Thông điệp trùng lặp, đến muộn hoặc sai thứ tự ảnh hưởng gì?
-- Nhà cung cấp nào nhận dữ liệu và hỗ trợ điều tra khi có sự cố?
-- Khi ngừng dịch vụ, dữ liệu và quyền truy cập được bàn giao hoặc hủy ra sao?
-- Cam kết nào cần thể hiện trong hợp đồng hoặc tiêu chí nghiệm thu?
+- Which operations can be repeated to exhaust resources or extract data?
+- What limits on volume, rate, or scope are needed, and per which subject?
+- What is the impact of duplicate, delayed, or out-of-order messages?
+- Which suppliers receive data and assist with incident investigation?
+- When discontinuing a service, how are data and access rights handed over or destroyed?
+- Which commitments need to appear in contracts or acceptance criteria?
 
-Các câu hỏi này giúp thu thập yêu cầu cho cả ứng dụng và quan hệ phụ thuộc, thay vì chỉ tập trung vào mã nguồn.
+These questions help elicit requirements for both the application and its dependencies, rather than focusing solely on source code.
 
-## 9. Chuyển phát biểu thô thành yêu cầu ứng viên
+## 9. Turning Raw Statements into Candidate Requirements
 
-### 9.1. Một ví dụ từ phỏng vấn
+### 9.1. An Example from an Interview
 
-Nhân viên hỗ trợ phát biểu:
+A support agent states:
 
-> Tôi chỉ cần thấy phiếu của nhóm mình. Trưởng nhóm có thể điều chuyển phiếu, nhưng người ngoài công ty khách hàng không được thấy tệp đính kèm.
+> I only need to see my group's tickets. Team leads can reassign tickets, but people outside the customer company must not see attachments.
 
-Phát biểu này chứa ít nhất ba vấn đề cần tách:
+This statement contains at least three issues to separate:
 
-1. Quyền đọc theo nhóm được phân công.
-2. Quyền điều chuyển phiếu.
-3. Cách ly tenant đối với tệp đính kèm.
+1. Read permission by assigned group.
+2. Ticket reassignment permission.
+3. Tenant isolation for attachments.
 
-Các điểm cần làm rõ gồm:
+Points needing clarification include:
 
-- “Nhóm mình” là nhóm hiện tại hay cả nhóm từng tham gia?
-- Trưởng nhóm được chuyển phiếu trong cùng tenant hay sang tenant khác?
-- Quản trị viên tenant có quyền xem mọi phiếu không?
-- Người dùng khách hàng được xem phiếu do mình tạo hay mọi phiếu của tổ chức?
-- URL tải tệp có thể được chia sẻ hoặc sử dụng sau khi mất quyền không?
-- Có quy trình hỗ trợ đặc biệt xuyên tenant không?
+- Does "my group" mean current groups or also previously joined groups?
+- Can a team lead transfer tickets within the same tenant or to another tenant?
+- Can tenant administrators view all tickets?
+- Can customer users view only tickets they created or all tickets of their organization?
+- Can file download URLs be shared or used after permission is lost?
+- Is there a special cross-tenant support workflow?
 
-Chưa đủ câu trả lời thì giữ trạng thái cần làm rõ. Không tự điền một mô hình quyền quen thuộc rồi xem đó là yêu cầu đã được nghiệp vụ chấp nhận.
+Until answers are sufficient, keep the status as needing clarification. Do not fill in a familiar permission model and treat it as a business-accepted requirement.
 
-### 9.2. Cấu trúc diễn đạt ban đầu
+### 9.2. Initial Phrasing Structure
 
-Có thể dùng mẫu:
+This template can be used:
 
-**Trong [phạm vi/điều kiện], [hệ thống hoặc thành phần] phải [hành vi bảo vệ] đối với [chủ thể, hành động, tài nguyên], với [giới hạn đo được nếu cần]; kết quả có thể kiểm chứng bằng [quan sát hoặc bằng chứng dự kiến].**
+**Within [scope/condition], [system or component] must [protective behavior] for [subject, action, resource], with [measurable limit if needed]; the outcome is verifiable by [expected observation or evidence].**
 
-Mẫu này giúp phát hiện chỗ trống; không phải mọi yêu cầu đều cần một con số.
+This template helps spot gaps; not every requirement needs a number.
 
-Ví dụ ứng viên sau khi các vai trò liên quan đã xác nhận quy tắc:
+Example candidate requirement after relevant roles confirm the rule:
 
-**SR-AC-02:** Khi một chủ thể yêu cầu đọc phiếu hoặc tải tệp của phiếu, hệ thống phải chỉ trả dữ liệu nếu chủ thể có quyền trong tenant sở hữu phiếu và đáp ứng quy tắc truy cập của vai trò: nhân viên hỗ trợ thuộc nhóm đang được phân công, quản trị viên tenant trong tenant của mình, hoặc khách hàng đối với phiếu do mình tạo. Trường hợp không xác định được quyền phải bị từ chối.
+**SR-AC-02:** When a subject requests to read a ticket or download a ticket attachment, the system must return data only if the subject holds permissions in the tenant owning the ticket and satisfies the role's access rule: support agent belonging to the currently assigned group, tenant administrator within their own tenant, or customer for a ticket they created. Cases where permissions cannot be determined must be denied.
 
-Đây là quy tắc giả định của ví dụ, không phải mô hình quyền mặc định cho mọi cổng hỗ trợ.
+This is a hypothetical example rule, not a default permission model for every support portal.
 
-Nếu có quy trình hỗ trợ xuyên tenant, cần yêu cầu riêng mô tả điều kiện cấp quyền, người phê duyệt, thời hạn và dấu vết truy vết. Không tạo ngoại lệ ngầm trong SR-AC-02.
+If there is a cross-tenant support procedure, a separate requirement is needed describing granting conditions, approvers, duration, and audit trail. Do not create implicit exceptions inside SR-AC-02.
 
-### 9.3. Ghi ý định kiểm chứng ngay khi thu thập
+### 9.3. Recording Verification Intent During Elicitation
 
-| Tình huống dự kiến | Kết quả mong đợi |
+| Expected Scenario | Expected Outcome |
 | --- | --- |
-| Nhân viên đúng tenant, đúng nhóm được phân công | Đọc được phiếu và tệp trong phạm vi quyền |
-| Nhân viên đúng tenant nhưng không thuộc nhóm và không có vai trò cho phép khác | Bị từ chối; không trả nội dung phiếu hoặc tệp |
-| Chủ thể tenant A yêu cầu tài nguyên của tenant B | Bị từ chối; không rò rỉ dữ liệu thuộc tenant B |
-| Khách hàng yêu cầu phiếu do khách hàng khác tạo | Bị từ chối theo quy tắc của ví dụ |
-| Chủ thể gọi đường tải tệp trực tiếp | Vẫn chịu giới hạn quyền đã xác định |
-| Không xác định được thuộc tính quyền cần thiết | Không cấp quyền dựa trên dữ liệu thiếu |
+| Agent in correct tenant and assigned group | Can read ticket and attachments within permission scope |
+| Agent in correct tenant but not in group and lacking another allowing role | Denied; returns no ticket content or attachments |
+| Subject in tenant A requests resource in tenant B | Denied; leaks no data belonging to tenant B |
+| Customer requests ticket created by another customer | Denied per the example's rule |
+| Subject invokes direct file download path | Still subject to the defined permission restrictions |
+| Required permission attribute cannot be determined | Does not grant access based on missing data |
 
-Bảng này là ý định kiểm chứng để các bên hiểu cùng một yêu cầu. Kế hoạch đánh giá chi tiết, dữ liệu thử và trường hợp mở rộng sẽ được phát triển ở bước sau.
+This table captures verification intent so parties share the same understanding of a requirement. Detailed evaluation plans, test data, and extended cases will be developed in a later step.
 
-## 10. Ghi nhận yêu cầu với đủ ngữ cảnh
+## 10. Recording Requirements with Sufficient Context
 
-### 10.1. Các trường nên có
+### 10.1. Fields to Include
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Mã và tên | Nhận diện ổn định để trao đổi và liên kết |
-| Phát biểu yêu cầu | Hành vi hoặc thuộc tính bảo vệ cần đạt |
-| Tài sản và phạm vi | Dữ liệu, giao diện, môi trường và chủ thể liên quan |
-| Nguồn | Phỏng vấn, chính sách, nghĩa vụ hoặc phân tích đe dọa |
-| Lý do và rủi ro | Giải thích tổn thất cần tránh |
-| Người xác nhận | Vai trò có trách nhiệm quyết định nội dung |
-| Ý định kiểm chứng | Bằng chứng hoặc quan sát giúp xác định kết quả |
-| Mức ưu tiên đề xuất | Cơ sở để phân tích tiếp, chưa đồng nghĩa được quyền bỏ qua |
-| Giả định và phụ thuộc | Điều kiện cần xác nhận hoặc hệ thống cần phối hợp |
-| Câu hỏi mở | Nội dung chưa đủ rõ, người trả lời và hạn phản hồi |
-| Trạng thái nội dung | Đề xuất, cần làm rõ hoặc đã xác nhận làm đầu vào đặc tả |
-| Phiên bản và lịch sử | Biết điều gì thay đổi và vì sao |
+| ID and name | Stable identifier for discussion and linking |
+| Requirement statement | Protective behavior or property to achieve |
+| Assets and scope | Relevant data, interfaces, environments, and subjects |
+| Source | Interview, policy, obligation, or threat analysis |
+| Rationale and risk | Explains the loss to avoid |
+| Confirmer | Role responsible for deciding content |
+| Verification intent | Evidence or observation establishing the outcome |
+| Proposed priority | Basis for further analysis, not permission to skip |
+| Assumptions and dependencies | Conditions needing confirmation or systems needing coordination |
+| Open questions | Unclear details, assigned respondent, and response deadline |
+| Content status | Proposed, needs clarification, or confirmed as input to specification |
+| Version and history | Know what changed and why |
 
-Không cần biểu mẫu phức tạp cho mọi nhóm. Tuy nhiên, bỏ nguồn, người xác nhận hoặc ý định kiểm chứng sẽ khiến nhóm khó phân biệt điều đã thống nhất với suy đoán.
+A complex form is not needed for every team. However, omitting the source, confirmer, or verification intent makes it hard for the team to separate agreed facts from guesswork.
 
-### 10.2. Bản ghi minh họa
+### 10.2. Illustrative Record
 
 ~~~text
-Mã: SR-AC-02
-Tên: Giới hạn đọc phiếu và tệp theo tenant và quyền nghiệp vụ
+ID: SR-AC-02
+Name: Restrict ticket and attachment reads by tenant and business permission
 
-Phạm vi:
-- API danh sách, chi tiết, tìm kiếm và tải tệp của cổng hỗ trợ.
-- Luồng xuất dữ liệu phải tham chiếu cùng chính sách và được làm rõ riêng.
+Scope:
+- Support portal list, detail, search, and file download APIs.
+- Data export flows must reference the same policy and be clarified separately.
 
-Nguồn:
-- SRC-BIZ-01: quy tắc phân công và vai trò được chủ nghiệp vụ xác nhận.
-- SRC-ARCH-01: đường đọc và tải tệp.
-- SRC-THREAT-01: tình huống truy cập chéo tenant.
+Sources:
+- SRC-BIZ-01: assignment and role rules confirmed by the business owner.
+- SRC-ARCH-01: read and file download paths.
+- SRC-THREAT-01: cross-tenant access scenario.
 
-Rủi ro:
-- Lộ nội dung phiếu hoặc tệp của khách hàng khác.
+Risk:
+- Exposure of another customer's ticket content or files.
 
-Người xác nhận nội dung:
-- Chủ nghiệp vụ và chủ dữ liệu.
-- Nhóm bảo mật hỗ trợ phân tích; QA làm rõ khả năng kiểm chứng.
+Content confirmers:
+- Business owner and data owner.
+- Security team assists analysis; QA clarifies verifiability.
 
-Ý định kiểm chứng:
-- Có trường hợp được phép và bị từ chối cho từng vai trò.
-- Bao gồm yêu cầu chéo tenant và đường tải tệp trực tiếp.
+Verification intent:
+- Include allowed and denied cases for each role.
+- Include cross-tenant requests and direct file download paths.
 
-Câu hỏi mở:
-- Chính sách đối với tác vụ đã bắt đầu trước khi người dùng mất quyền.
-- Cơ chế hỗ trợ xuyên tenant nếu nghiệp vụ thực sự cần.
+Open questions:
+- Policy for jobs already started before the user lost permissions.
+- Cross-tenant support mechanism if genuinely needed by the business.
 
-Trạng thái:
-- Cần làm rõ các câu hỏi mở trước khi chốt phạm vi đầy đủ.
+Status:
+- Open questions need clarification before locking the full scope.
 ~~~
 
-Bản ghi không che giấu điều chưa biết. Một phần quy tắc có thể đã được xác nhận trong khi phần khác vẫn cần làm rõ.
+The record does not hide unknowns. Part of a rule may already be confirmed while another part still needs clarification.
 
-### 10.3. Danh sách ứng viên ban đầu
+### 10.3. Initial Candidate List
 
-| Mã | Chủ đề ứng viên | Nguồn chính | Thông tin còn cần xác nhận |
+| ID | Candidate Topic | Primary Sources | Information Still Needing Confirmation |
 | --- | --- | --- | --- |
-| SR-ID-01 | Thu hồi quyền truy cập khi vô hiệu hóa tài khoản hoặc đổi nhóm | SRC-POL-01, SRC-BIZ-01 | Giới hạn thời gian và cách áp dụng cho phiên, token, tác vụ nền |
-| SR-AC-02 | Giới hạn đọc phiếu và tệp theo tenant, vai trò, phân công | SRC-BIZ-01, SRC-THREAT-01 | Ngoại lệ hỗ trợ và các yêu cầu đang chạy |
-| SR-DATA-03 | Bảo vệ dữ liệu phiếu trên các kênh truyền và nơi lưu | SRC-DATA-01, SRC-ARCH-01 | Phạm vi bản sao, quản lý khóa và trách nhiệm nhà cung cấp |
-| SR-LOG-04 | Ghi sự kiện thay đổi quyền và xuất dữ liệu, tránh đưa bí mật vào log | SRC-OPS-01, SRC-POL-01 | Danh sách trường, thời hạn lưu, quyền đọc và ngưỡng gián đoạn |
-| SR-REC-05 | Khôi phục chức năng thiết yếu và dữ liệu theo mục tiêu nghiệp vụ | SRC-BIZ-01, SRC-OPS-01 | RTO/RPO, phạm vi sự cố và cách đo |
-| SR-LIFE-06 | Quản lý thời hạn lưu và xóa dữ liệu phiếu cùng các bản sao | SRC-DATA-01, SRC-OBL-01 | Căn cứ thời hạn, backup và tình huống giữ lại đặc biệt |
-| SR-SUP-07 | Yêu cầu phối hợp bảo mật với nhà cung cấp email và lưu trữ | SRC-SUP-01, SRC-OBL-01 | Bằng chứng, thời gian phản hồi và trách nhiệm khi ngừng dịch vụ |
-| SR-ABUSE-08 | Giới hạn lạm dụng tạo phiếu, tải tệp và xuất dữ liệu | SRC-THREAT-01, SRC-OPS-01 | Đơn vị giới hạn, ngưỡng và ảnh hưởng đến người dùng hợp lệ |
+| SR-ID-01 | Revoke access when account is disabled or group changes | SRC-POL-01, SRC-BIZ-01 | Time limits and application to sessions, tokens, background jobs |
+| SR-AC-02 | Restrict ticket and attachment reads by tenant, role, assignment | SRC-BIZ-01, SRC-THREAT-01 | Support exceptions and in-flight requests |
+| SR-DATA-03 | Protect ticket data across transit channels and storage locations | SRC-DATA-01, SRC-ARCH-01 | Copy scope, key management, and supplier responsibilities |
+| SR-LOG-04 | Log permission changes and data exports, avoid secrets in logs | SRC-OPS-01, SRC-POL-01 | Field list, retention period, read permissions, and outage thresholds |
+| SR-REC-05 | Recover critical functions and data to business targets | SRC-BIZ-01, SRC-OPS-01 | RTO/RPO, incident scope, and measurement methods |
+| SR-LIFE-06 | Manage retention and deletion of ticket data and copies | SRC-DATA-01, SRC-OBL-01 | Retention basis, backups, and special holds |
+| SR-SUP-07 | Security coordination requirements with email and storage suppliers | SRC-SUP-01, SRC-OBL-01 | Evidence, response times, and termination responsibilities |
+| SR-ABUSE-08 | Limit abuse of ticket creation, file uploads, and data exports | SRC-THREAT-01, SRC-OPS-01 | Limit units, thresholds, and impact on legitimate users |
 
-Danh sách trên chưa phải baseline đã phê duyệt. Nó giúp nhóm thấy phạm vi cần làm rõ và tránh bỏ quên trách nhiệm.
+The list above is not yet an approved baseline. It helps the team see the scope needing clarification and avoid dropping responsibilities.
 
-## 11. Xử lý ngưỡng chưa biết, mâu thuẫn và yêu cầu quá rộng
+## 11. Handling Unknown Thresholds, Conflicts, and Overly Broad Requirements
 
-### 11.1. Không biến giả định thành con số bắt buộc
+### 11.1. Do Not Turn Assumptions into Mandatory Numbers
 
-Nếu nghiệp vụ nói “thu hồi quyền ngay”, nhóm cần xác định:
+If the business says "revoke permissions immediately," the team needs to determine:
 
-- Sự kiện bắt đầu tính thời gian.
-- Những đường truy cập phải ngừng.
-- Có cho phép hoàn thành tác vụ đang chạy không.
-- Tác động nếu có độ trễ.
-- Cơ chế quan sát kết quả.
+- The event that starts the clock.
+- Which access paths must stop.
+- Whether in-flight jobs are allowed to complete.
+- Impact if there is latency.
+- Mechanism to observe the outcome.
 
-Nhóm kỹ thuật có thể đề xuất giới hạn **5 phút** cho một phạm vi cụ thể, nhưng phải ghi đây là đề xuất minh họa cần xác nhận. Không tự xem con số đó là yêu cầu của tiêu chuẩn hoặc sự đồng ý của chủ dữ liệu.
+The engineering team may propose a **5-minute** limit for a specific scope, but must record this as an illustrative proposal awaiting confirmation. Do not treat that number as a standard requirement or data owner consent.
 
-Tương tự, khi RTO/RPO chưa biết, ghi người xác định và căn cứ cần thu thập. Không lấy lịch backup hiện tại làm đáp án cho nhu cầu nghiệp vụ.
+Similarly, when RTO/RPO are unknown, record who will determine them and what basis needs to be gathered. Do not use the current backup schedule as the answer for business needs.
 
-### 11.2. Giải quyết mâu thuẫn bằng phạm vi và mục đích
+### 11.2. Resolving Conflicts via Scope and Purpose
 
-Ví dụ, vận hành muốn lưu nội dung request để điều tra; chủ dữ liệu muốn giảm sao chép thông tin khách hàng.
+For example, operations wants to store full request bodies for investigation; the data owner wants to minimize copying customer information.
 
-Nhóm cần cùng xác định:
+The team needs to jointly determine:
 
-1. Loại sự cố nào cần điều tra.
-2. Trường nào thật sự cần để liên kết sự kiện.
-3. Có thể dùng mã tài nguyên thay cho nội dung hay không.
-4. Ai cần truy cập thông tin chi tiết và trong bao lâu.
-5. Dữ liệu nào vẫn có thể liên kết đến cá nhân dù đã giảm chi tiết.
-6. Nghĩa vụ và chính sách nào áp dụng.
-7. Ai có quyền xác nhận cách giải quyết.
+1. Which types of incidents require investigation.
+2. Which fields are truly needed to correlate events.
+3. Whether resource IDs can be used instead of content.
+4. Who needs access to detailed information and for how long.
+5. Which data can still be linked to an individual even after detail reduction.
+6. Which obligations and policies apply.
+7. Who has authority to confirm the resolution.
 
-Kết quả có thể là yêu cầu logging theo nhóm sự kiện, quyền truy cập và thời hạn riêng. Không nên chọn “ghi tất cả” hoặc “không ghi gì” chỉ vì dễ triển khai.
+The result may be logging requirements split by event group, access permissions, and separate retention periods. Do not choose "log everything" or "log nothing" merely because it is easy to implement.
 
-### 11.3. Ghi nhận nghĩa vụ đúng mức chắc chắn
+### 11.3. Recording Obligations at the Right Level of Certainty
 
-Đối với pháp luật, hợp đồng và chính sách:
+For laws, contracts, and policies:
 
-- Ghi văn bản, phiên bản, điều khoản và phạm vi áp dụng được xác nhận.
-- Phân biệt nội dung gốc với cách diễn giải thành yêu cầu phần mềm.
-- Giao người có trách nhiệm xác nhận điểm chưa rõ.
-- Ghi điều kiện áp dụng và cơ chế ngoại lệ nếu có.
+- Record the document, version, clause, and confirmed scope of applicability.
+- Distinguish original text from its interpretation into software requirements.
+- Assign a responsible person to confirm unclear points.
+- Record applicability conditions and exception mechanisms if any.
 
-Một yêu cầu có vẻ “thường gặp” chưa đủ để kết luận nó bắt buộc với mọi hệ thống. Ngược lại, đánh dấu ưu tiên thấp không làm một nghĩa vụ áp dụng trở thành tùy chọn.
+A requirement appearing "common" is not enough to conclude it is mandatory for every system. Conversely, marking a priority low does not make an applicable obligation optional.
 
-### 11.4. Tách yêu cầu quá rộng
+### 11.4. Splitting Overly Broad Requirements
 
-“Bảo vệ mọi dữ liệu” cần được chia theo tài sản, luồng và hành vi:
+"Protect all data" needs to be broken down by asset, flow, and behavior:
 
-- Bảo vệ dữ liệu khi truyền.
-- Kiểm soát truy cập khi đọc hoặc sửa.
-- Bảo vệ dữ liệu lưu trữ và khóa.
-- Giảm dữ liệu trong log và bản xuất.
-- Kiểm soát vòng đời và việc xóa.
-- Khôi phục dữ liệu trong phạm vi được phép.
+- Protect data in transit.
+- Control access on read or modify.
+- Protect stored data and keys.
+- Minimize data in logs and exports.
+- Control lifecycle and deletion.
+- Recover data within authorized scope.
 
-Các yêu cầu con cần giữ liên kết về mục tiêu gốc. Việc tách nhỏ không được làm mất các đường xử lý dùng chung hoặc trách nhiệm xuyên thành phần.
+Child requirements must maintain links back to the parent objective. Splitting must not lose shared processing paths or cross-component responsibilities.
 
-## 12. Ưu tiên bước đầu và bàn giao
+## 12. Initial Prioritization and Handover
 
-Thu thập chưa kết thúc chỉ vì đã có nhiều dòng trong backlog. Nhóm cần biết điều nào đã rõ, điều nào có thể gây quyết định sai và ai sẽ tiếp tục xử lý.
+Elicitation does not end simply because there are many lines in the backlog. The team needs to know what is clear, what could cause wrong decisions, and who will carry work forward.
 
-### 12.1. Cơ sở ưu tiên
+### 12.1. Prioritization Criteria
 
-Có thể xem xét:
+Considerations may include:
 
-- Tác động nếu yêu cầu không được đáp ứng.
-- Mức phơi nhiễm và khả năng xảy ra tình huống gây hại.
-- Nghĩa vụ đã được xác định là áp dụng.
-- Tính thiết yếu của chức năng.
-- Mức phụ thuộc của thiết kế vào câu trả lời.
-- Chi phí sửa lại nếu phát hiện muộn.
-- Độ bất định của thông tin hiện có.
+- Impact if the requirement is not met.
+- Exposure level and likelihood of harmful scenarios.
+- Obligations confirmed as applicable.
+- Criticality of the function.
+- Degree to which design depends on the answer.
+- Cost of rework if discovered late.
+- Uncertainty of current information.
 
-Câu hỏi chưa rõ về cách ly tenant có thể cần xử lý trước một yêu cầu giao diện đã rõ, vì nó tác động đến mô hình dữ liệu và mọi đường truy cập.
+An unresolved question about tenant isolation may need addressing before an already-clear UI requirement, because it affects the data model and every access path.
 
-Chi phí thực hiện là đầu vào lập kế hoạch. Nó không tự quyết định việc chấp nhận rủi ro hoặc bỏ qua nghĩa vụ. Những quyết định đó cần đúng người và đúng quy trình.
+Implementation cost is a planning input. It does not by itself decide risk acceptance or waiving obligations. Those decisions require the right people and the right process.
 
-### 12.2. Gói đầu ra có thể bàn giao
+### 12.2. Deliverable Output Package
 
-Một gói đầu ra thu thập nên gồm:
+An elicitation output package should include:
 
-1. Mô tả phạm vi và sơ đồ bối cảnh hoặc luồng dữ liệu phù hợp.
-2. Danh sách bên liên quan và người xác nhận từng nhóm nội dung.
-3. Danh mục tài sản, dữ liệu và nguồn thông tin.
-4. Mục tiêu bảo vệ và kịch bản đe dọa đáng chú ý.
-5. Danh sách yêu cầu ứng viên có nguồn và ý định kiểm chứng.
-6. Giả định, mâu thuẫn, câu hỏi mở và người phụ trách.
-7. Mức ưu tiên đề xuất cùng lý do.
-8. Các thay đổi hoặc thông tin mới cần theo dõi.
+1. Scope description and appropriate context or data flow diagram.
+2. Stakeholder list and confirmers for each content group.
+3. Asset, data, and information source catalog.
+4. Protection objectives and notable threat scenarios.
+5. Candidate requirements list with sources and verification intent.
+6. Assumptions, conflicts, open questions, and owners.
+7. Proposed priorities with rationale.
+8. Changes or new information needing monitoring.
 
-Nhóm tiếp theo dùng đầu ra này để đặc tả chi tiết, phân tích phụ thuộc, thống nhất tiêu chí nghiệm thu và thiết lập baseline. Không cần chờ mọi chi tiết của toàn hệ thống hoàn tất mới làm rõ một phạm vi chức năng; cần kiểm soát phần chưa biết và mức ảnh hưởng của nó.
+The next team uses this output for detailed specification, dependency analysis, agreeing on acceptance criteria, and establishing a baseline. It is not necessary to wait for every detail of the entire system to be finalized before clarifying one functional scope; unknowns and their impact level must be managed.
 
-## 13. Các lỗi thường gặp khi thu thập
+## 13. Common Elicitation Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ hỏi chủ sản phẩm | Bỏ sót vận hành thực tế và nghĩa vụ dữ liệu | Lập danh sách vai trò, mời người thực hiện và người chịu trách nhiệm |
-| Bắt đầu bằng chọn công cụ | Yêu cầu bị giới hạn theo tính năng sản phẩm | Hỏi về kết quả bảo vệ và rủi ro trước khi đánh giá giải pháp |
-| Sao chép nguyên checklist | Có nhiều mục nhưng thiếu quy tắc nghiệp vụ | Đối chiếu từng mục với tài sản, chức năng và phạm vi |
-| Chỉ xét luồng thành công | Bỏ sót thu hồi quyền, retry và lỗi phụ thuộc | Đi qua ngoại lệ, thao tác trực tiếp và tác vụ nền |
-| Coi “nội bộ” là đủ an toàn | Bỏ qua tài khoản bị chiếm và lạm dụng nội bộ | Xem xét từng danh tính, quyền và ranh giới tin cậy |
-| Ghi “nhanh”, “đầy đủ”, “an toàn” | Không thống nhất được kết quả đạt | Làm rõ điều kiện, quan sát và ngưỡng có căn cứ |
-| Chốt con số khi chưa có người xác nhận | Giả định trở thành ràng buộc sai | Gắn nhãn đề xuất, ghi nguồn và giao người quyết định |
-| Không ghi câu hỏi mở | Các đội tự diễn giải khác nhau | Duy trì danh sách vấn đề cùng người xử lý và hạn phản hồi |
-| Dùng dữ liệu thật không cần thiết trong workshop | Tăng sao chép và người tiếp cận thông tin nhạy cảm | Dùng dữ liệu mẫu hoặc đã giảm chi tiết phù hợp |
-| Xem yêu cầu nhà cung cấp là ngoài dự án | Không rõ trách nhiệm khi kiểm soát thất bại | Thu thập cam kết, bằng chứng và giới hạn dịch vụ |
-| Không xác nhận lại biên bản | Phát biểu bị hiểu sai hoặc mất điều kiện đi kèm | Đọc lại kết luận và ghi người xác nhận |
-| Chỉ thu thập một lần | Yêu cầu lỗi thời khi dữ liệu hoặc kiến trúc đổi | Xác định các sự kiện kích hoạt thu thập bổ sung |
+| Asking only the product owner | Misses actual operations and data obligations | Map roles, invite practitioners and responsible owners |
+| Starting by picking a tool | Requirements are constrained by product features | Ask about protection outcomes and risks before evaluating solutions |
+| Copying a checklist verbatim | Many items but missing business rules | Cross-check each item against assets, functions, and scope |
+| Considering only happy paths | Misses permission revocation, retries, and dependency failures | Walk through exceptions, direct actions, and background jobs |
+| Treating "internal" as secure enough | Overlooks compromised accounts and insider abuse | Examine each identity, permission, and trust boundary |
+| Writing "fast", "complete", "secure" | Cannot agree on passing outcomes | Clarify conditions, observations, and grounded thresholds |
+| Locking numbers without a confirmer | Assumptions become false constraints | Label proposals, record sources, and assign decision-makers |
+| Not recording open questions | Teams interpret things differently on their own | Maintain an issue list with owners and response deadlines |
+| Using real data unnecessarily in workshops | Increases copying and exposure of sensitive info | Use sample or appropriately redacted data |
+| Treating supplier requirements as out of project scope | Unclear responsibility when controls fail | Elicit commitments, evidence, and service limits |
+| Not confirming meeting notes | Statements are misunderstood or lose accompanying conditions | Read back conclusions and record confirmers |
+| Eliciting only once | Requirements go stale when data or architecture changes | Define events that trigger follow-up elicitation |
 
-## 14. Tiêu chí hoàn thành một vòng thu thập
+## 14. Completion Criteria for an Elicitation Round
 
-Đây là tiêu chí về mức sẵn sàng của thông tin để chuyển sang bước tiếp theo. Nó chưa chứng minh hệ thống đã an toàn hoặc yêu cầu đã được triển khai.
+These are criteria for information readiness to move to the next step. They do not prove the system is secure or that requirements have been implemented.
 
-- [ ] Phạm vi, tài sản, dữ liệu và các giao diện quan trọng đã được mô tả.
-- [ ] Các vai trò nghiệp vụ, kỹ thuật, vận hành và quản trị liên quan đã được xem xét.
-- [ ] Có nguồn cho các yêu cầu ứng viên quan trọng.
-- [ ] Đã đi qua luồng bình thường, ngoại lệ và tình huống sử dụng sai.
-- [ ] Xác thực, phân quyền, dữ liệu, logging và phục hồi đã được đặt vào bối cảnh hệ thống.
-- [ ] Tác vụ nền, bản xuất, bản sao và nhà cung cấp không bị bỏ quên.
-- [ ] Mỗi yêu cầu quan trọng có phạm vi và ý định kiểm chứng ban đầu.
-- [ ] Giải pháp đề xuất được phân biệt với kết quả bảo vệ cần đạt.
-- [ ] Các ngưỡng chưa xác nhận, giả định và nghĩa vụ chưa rõ được ghi minh bạch.
-- [ ] Mâu thuẫn và câu hỏi mở có người xử lý.
-- [ ] Người có trách nhiệm đã xác nhận nội dung thuộc thẩm quyền của mình.
-- [ ] Đầu ra đủ để nhóm tiếp theo tiếp tục đặc tả mà không phải tự đoán các quy tắc trọng yếu.
+- [ ] Scope, assets, data, and key interfaces have been described.
+- [ ] Relevant business, technical, operational, and governance roles have been considered.
+- [ ] Sources exist for important candidate requirements.
+- [ ] Normal flows, exceptions, and misuse scenarios have been walked through.
+- [ ] Authentication, authorization, data, logging, and recovery have been placed in system context.
+- [ ] Background jobs, exports, copies, and suppliers have not been overlooked.
+- [ ] Each important requirement has a scope and initial verification intent.
+- [ ] Proposed solutions are distinguished from protection outcomes to achieve.
+- [ ] Unconfirmed thresholds, assumptions, and unclear obligations are recorded transparently.
+- [ ] Conflicts and open questions have owners.
+- [ ] Responsible persons have confirmed content within their authority.
+- [ ] Output is sufficient for the next team to continue specification without having to guess critical rules.
 
-Vòng thu thập cần mở lại khi có thay đổi đáng kể về mục tiêu nghiệp vụ, dữ liệu, vai trò người dùng, tích hợp, kiến trúc, nghĩa vụ hoặc thông tin đe dọa. Những yêu cầu mới phải tiếp tục giữ nguồn gốc và liên kết với phạm vi đã thay đổi.
+An elicitation round must be reopened when there are significant changes to business goals, data, user roles, integrations, architecture, obligations, or threat intelligence. New requirements must continue to retain traceability to their origin and links to the changed scope.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [OWASP SAMM — Security Requirements](https://owaspsamm.org/model/design/security-requirements/): phạm vi thực hành yêu cầu bảo mật cho phần mềm và nhà cung cấp.
-- [OWASP SAMM — Software Requirements](https://owaspsamm.org/model/design/security-requirements/stream-a/): cách tìm và tổ chức yêu cầu theo chức năng, mục tiêu bảo vệ và các nguồn thông tin.
-- [OWASP Application Security Verification Standard](https://asvs.owasp.org/): nguồn tham chiếu yêu cầu và hướng dẫn ghi phiên bản khi dẫn mã yêu cầu.
-- [OWASP Developer Guide — Requirements in practice](https://devguide.owasp.org/en/03-requirements/01-requirements/): các nhóm nguồn yêu cầu trong phát triển phần mềm.
-- [NIST SP 800-218 — SSDF Version 1.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf): thực hành PO.1 về xác định, duy trì và truyền đạt yêu cầu bảo mật.
+- [OWASP SAMM — Security Requirements](https://owaspsamm.org/model/design/security-requirements/): scope of security requirements practices for software and suppliers.
+- [OWASP SAMM — Software Requirements](https://owaspsamm.org/model/design/security-requirements/stream-a/): how to discover and organize requirements by functionality, protection goals, and information sources.
+- [OWASP Application Security Verification Standard](https://asvs.owasp.org/): reference source for requirements and guidance on citing versions with requirement IDs.
+- [OWASP Developer Guide — Requirements in practice](https://devguide.owasp.org/en/03-requirements/01-requirements/): requirement source categories in software development.
+- [NIST SP 800-218 — SSDF Version 1.1](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-218.pdf): practice PO.1 on identifying, maintaining, and communicating security requirements.

@@ -1,141 +1,141 @@
-# HOTP sử dụng HMAC, bộ đếm và thuật toán rút gọn động
+# How HOTP Uses HMAC, Counters, and Dynamic Truncation
 
-**HOTP (HMAC-Based One-Time Password)** là cơ chế tạo mã xác thực dùng một lần từ **khóa bí mật được chia sẻ** và **bộ đếm sự kiện**. Thay vì gửi bí mật gốc qua mạng ở mỗi lần đăng nhập, thiết bị tạo một mã ngắn, thường gồm 6 hoặc 8 chữ số, để người dùng nhập vào dịch vụ. Dịch vụ có cùng bí mật và trạng thái bộ đếm nên có thể tự tính mã dự kiến để kiểm tra.
+**HOTP (HMAC-Based One-Time Password)** is a mechanism for generating one-time authentication codes from a **shared secret key** and an **event counter**. Instead of sending the root secret over the network on every login, the device produces a short code, commonly 6 or 8 digits, for the user to enter into the service. Because the service holds the same secret and counter state, it can independently compute the expected code to verify.
 
-Ba thành phần làm nên HOTP là:
+Three components make up HOTP:
 
-1. **HMAC:** sử dụng khóa bí mật cùng thông điệp bộ đếm để tạo giá trị xác thực bằng mật mã.
-2. **Bộ đếm (counter):** mỗi lần tạo mã, phương tiện xác thực tiến sang một giá trị sự kiện mới; HOTP **không dựa vào đồng hồ**.
-3. **Rút gọn động (dynamic truncation):** chọn một đoạn từ kết quả HMAC, tạo số nguyên dương 31 bit rồi lấy phần dư để nhận mã có độ dài cố định.
+1. **HMAC:** uses the secret key together with the counter message to produce a cryptographically authenticated value.
+2. **Counter:** each time a code is generated, the authenticator advances to a new event value; HOTP **does not rely on a clock**.
+3. **Dynamic truncation:** selects a slice from the HMAC output, forms a 31-bit non-negative integer, and takes the remainder to yield a fixed-length code.
 
-HOTP được chuẩn hóa trong **RFC 4226**. Bài học thuộc chương **Mã dùng một lần** của học phần bảo mật tổng quát về xác thực đa yếu tố (MFA), không phụ thuộc vào ngôn ngữ lập trình, hệ điều hành hay nhà cung cấp cụ thể.
+HOTP is standardized in **RFC 4226**. This lesson belongs to the **One-Time Passwords** chapter of the general security module on multi-factor authentication (MFA), independent of any specific programming language, operating system, or vendor.
 
-Sau bài học, bạn có thể giải thích chính xác phép tính HOTP, tự kiểm tra một test vector công khai, mô tả cách dịch vụ xác minh mã và đồng bộ bộ đếm, đồng thời đánh giá giới hạn bảo mật của HOTP trong hệ thống MFA thực tế.
+After this lesson, you will be able to accurately explain the HOTP computation, verify a public test vector by hand, describe how a service verifies codes and synchronizes counters, and assess HOTP's security limitations in real MFA systems.
 
-## 1. HOTP giải quyết bài toán gì?
+## 1. What Problem Does HOTP Solve?
 
-Giả sử một người đã biết mật khẩu tài khoản nhưng dịch vụ yêu cầu thêm mã từ thiết bị đã đăng ký. Nếu chỉ có mật khẩu, người đó chưa đủ bằng chứng để hoàn tất đăng nhập theo chính sách.
+Suppose someone already knows an account's password, yet the service demands an additional code from a registered device. Having only the password does not provide enough proof to finish signing in under policy.
 
-Với HOTP, phương tiện xác thực và dịch vụ chia sẻ trước một bí mật `K`. Khi người dùng yêu cầu mã, thiết bị tính một giá trị từ `K` và bộ đếm `C`. Mã được hiển thị để người dùng nhập; dịch vụ tính lại mã cho bộ đếm mà nó dự kiến rồi so sánh.
+With HOTP, the authenticator and service pre-share a secret `K`. When the user requests a code, the device computes a value from `K` and counter `C`. The code is displayed for the user to enter; the service recomputes the code for its expected counter and compares.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Phương tiện HOTP
-    participant V as Dịch vụ xác minh
-    Note over A,V: Đã đăng ký bí mật K và bộ đếm khởi tạo
-    U->>A: Yêu cầu tạo mã
-    A->>A: HOTP(K, C); tăng bộ đếm cục bộ
-    A-->>U: Mã gồm d chữ số
-    U->>V: Nhập mã trong luồng đăng nhập
-    V->>V: Tính HOTP cho các bộ đếm được phép
-    alt Mã hợp lệ và chính sách đạt
-        V->>V: Tiêu thụ bộ đếm khớp, lưu trạng thái
-        V-->>U: Xác thực bước HOTP thành công
-    else Sai mã hoặc vượt chính sách
-        V-->>U: Từ chối, áp dụng giới hạn thử
+    participant U as User
+    participant A as HOTP Authenticator
+    participant V as Verification Service
+    Note over A,V: Secret K and initial counter registered
+    U->>A: Request code generation
+    A->>A: HOTP(K, C); increment local counter
+    A-->>U: d-digit code
+    U->>V: Enter code in login flow
+    V->>V: Compute HOTP for allowed counters
+    alt Code valid and policy satisfied
+        V->>V: Consume matching counter, persist state
+        V-->>U: HOTP authentication step succeeds
+    else Wrong code or policy violated
+        V-->>U: Reject, enforce attempt limit
     end
 ```
 
-Điểm khác biệt quan trọng:
+Key distinctions:
 
-- Người dùng **không gửi khóa bí mật `K`** trong lần xác thực thông thường.
-- Mã được tạo từ một **sự kiện/bộ đếm**, không dựa vào số giây hiện tại.
-- Dịch vụ cần quản lý trạng thái bộ đếm để mã đã được dùng **không thể tiếp tục hợp lệ tại cùng vị trí bộ đếm**.
-- HOTP **không tự tạo thành MFA**: một mã HOTP là một bằng chứng xác thực; việc nó đóng vai trò yếu tố thứ hai phụ thuộc vào cách đăng ký, bảo vệ phương tiện và kết hợp với yếu tố khác.
+- The user **does not send secret key `K`** during routine authentication.
+- The code is derived from an **event/counter**, not the current time in seconds.
+- The service must manage counter state so a used code **can no longer remain valid at that same counter position**.
+- HOTP **does not automatically constitute MFA**: an HOTP code is one authentication proof; whether it serves as a second factor depends on enrollment, authenticator protection, and combination with another factor.
 
-## 2. Thành phần và ký hiệu của thuật toán
+## 2. Algorithm Components and Notation
 
-| Ký hiệu | Ý nghĩa | Yêu cầu cơ bản |
+| Symbol | Meaning | Core Requirement |
 | --- | --- | --- |
-| `K` | Khóa bí mật dùng chung giữa phương tiện và dịch vụ | Sinh ngẫu nhiên bằng cơ chế mật mã, giữ kín ở cả hai phía |
-| `C` | Giá trị bộ đếm của một lần tạo mã | Số nguyên không âm được mã hóa thành **8 byte**, thứ tự byte lớn trước (*big-endian*) |
-| `HMAC-SHA-1` | Hàm xác thực thông điệp dựa trên khóa và SHA-1 | Cơ chế chuẩn của HOTP trong RFC 4226 |
-| `HS` | Kết quả HMAC-SHA-1 | Dãy **20 byte** |
-| `DT` | Phép rút gọn động | Tạo số nguyên không âm **31 bit** từ 4 byte được chọn |
-| `Digit` | Số chữ số đầu ra | Thường là **6 hoặc 8** |
-| `HOTP` | Mã đầu ra | Biểu diễn phần dư bằng đúng `Digit` chữ số, **giữ số 0 ở đầu** |
+| `K` | Secret key shared between authenticator and service | Generated via cryptographic randomness, kept secret on both sides |
+| `C` | Counter value for a code generation event | Non-negative integer encoded as **8 bytes**, most significant byte first (*big-endian*) |
+| `HMAC-SHA-1` | Keyed message authentication function based on SHA-1 | Standard mechanism of HOTP in RFC 4226 |
+| `HS` | Output of HMAC-SHA-1 | **20-byte** sequence |
+| `DT` | Dynamic truncation operation | Produces a **31-bit** non-negative integer from 4 selected bytes |
+| `Digit` | Output digit count | Commonly **6 or 8** |
+| `HOTP` | Output code | Remainder formatted to exact `Digit` characters, **preserving leading zeros** |
 
-Công thức khái quát:
+General formula:
 
 \[
 \operatorname{HOTP}(K,C)=\operatorname{DT}(\operatorname{HMAC\!-\!SHA1}(K,C))\bmod 10^{\mathrm{Digit}}
 \]
 
-Trong công thức, `C` phải được biểu diễn thành **8 byte không dấu, big-endian** trước khi đưa vào HMAC. Đây là phần của giao thức, không phải lựa chọn trình bày tùy ý.
+In this formula, `C` must be encoded as **8 unsigned bytes, big-endian** before feeding into HMAC. This is part of the protocol, not an arbitrary formatting choice.
 
-Ví dụ bộ đếm `C = 1` phải được mã hóa thành:
+For instance, counter `C = 1` must be encoded as:
 
 ```text
 00 00 00 00 00 00 00 01
 ```
 
-Không được thay bằng chuỗi văn bản `"1"`, một byte `01` hoặc dạng little-endian. Các biểu diễn khác nhau sẽ tạo HMAC khác nhau dù giá trị số của bộ đếm có vẻ giống nhau.
+Never substitute the text string `"1"`, a single byte `01`, or little-endian order. Different encodings produce completely different HMACs even when the numeric counter value appears identical.
 
-### Một bí mật dùng chung, nhưng không phải bí mật công khai
+### A Shared Secret, Yet Not a Public Secret
 
-Phương tiện xác thực cần `K` để tính mã. Dịch vụ xác minh cũng cần đủ vật liệu khóa để tự tính mã dự kiến. Vì thế hệ thống phải bảo vệ cả **khâu cấp phát bí mật**, **nơi lưu trên phương tiện** và **nơi lưu tại dịch vụ**.
+The authenticator needs `K` to compute codes. The verifier also needs sufficient key material to recompute expected codes. Therefore, the system must protect **secret provisioning**, **storage on the authenticator**, and **storage on the service**.
 
-RFC 4226 yêu cầu bí mật đủ mạnh; **tối thiểu 128 bit** và khuyến nghị **160 bit**. Bí mật phải được tạo bằng nguồn ngẫu nhiên mật mã, không suy ra từ username, số điện thoại hoặc mật khẩu dễ đoán.
+RFC 4226 requires a sufficiently strong secret: **minimum 128 bits** and recommending **160 bits**. Secrets must come from a cryptographic random source, never derived from usernames, phone numbers, or guessable passwords.
 
-## 3. Vì sao sử dụng HMAC thay vì phép băm đơn giản?
+## 3. Why Use HMAC Instead of a Plain Hash?
 
-HMAC là một cơ chế xác thực thông điệp sử dụng **khóa bí mật** cùng một hàm băm. Cùng một thông điệp `C`, hai khóa khác nhau sẽ tạo ra kết quả khác nhau với xác suất rất cao.
+HMAC is a message authentication mechanism using a **secret key** alongside a hash function. For the same message `C`, two different keys yield distinct outputs with overwhelming probability.
 
-Về ý tưởng:
+Conceptually:
 
 ```text
-Khóa bí mật K + bộ đếm C (8 byte)
+Secret key K + counter C (8 bytes)
                  |
                  v
-           HMAC-SHA-1
+            HMAC-SHA-1
                  |
                  v
-       Chuỗi kết quả HS (20 byte)
+        Result string HS (20 bytes)
 ```
 
-HMAC **không phải** chỉ là phép băm `SHA1(K || C)` do người thiết kế tự ghép hai chuỗi. Thuật toán HMAC có cấu trúc trộn khóa riêng, được định nghĩa và kiểm tra độc lập.
+HMAC is **not** simply a custom concatenation hash `SHA1(K || C)` improvised by a designer. The HMAC algorithm has a dedicated nested key-mixing construction, independently defined and analyzed.
 
-Trong HOTP chuẩn:
+In standard HOTP:
 
-- `K` giữ bí mật và được chia sẻ trước.
-- `C` không cần giữ bí mật; nó là đầu vào xác định vị trí sự kiện.
-- HMAC biến cặp `(K, C)` thành kết quả khó dự đoán nếu không biết khóa.
-- Bên kiểm tra có thể tái tạo kết quả vì biết cùng `K` và giá trị `C`.
+- `K` stays secret and is pre-shared.
+- `C` need not be secret; it is the input identifying the event position.
+- HMAC turns the pair `(K, C)` into an output unpredictable without knowing the key.
+- The verifier can reproduce the output because it holds the same `K` and counter `C`.
 
-### SHA-1 có làm HOTP vô dụng không?
+### Does SHA-1 Render HOTP Useless?
 
-RFC 4226 quy định **HMAC-SHA-1**. Những yếu điểm va chạm đã biết của **SHA-1 dùng như hàm băm không khóa** không tự động đồng nghĩa có thể suy ra khóa bí mật hoặc dự đoán HOTP từ HMAC-SHA-1.
+RFC 4226 specifies **HMAC-SHA-1**. Known collision weaknesses of **SHA-1 used as an unkeyed hash function** do not automatically mean an attacker can recover the secret key or predict HOTP values from HMAC-SHA-1.
 
-Dù vậy, việc chọn hoặc duy trì thuật toán trong một hệ thống mới phải xét chính sách mật mã, tiêu chuẩn tổ chức và khả năng tương thích của thiết bị. **Không tự ý thay SHA-1 bằng SHA-256** rồi gọi kết quả là HOTP RFC 4226 tương thích: nếu hai phía không thống nhất thuật toán, mã sẽ không khớp. Các hệ thống OTP khác có thể có biến thể thuật toán, nhưng cần đặc tả và cấu hình tương ứng.
+Even so, choosing or keeping algorithms in a new system must account for cryptographic policy, organizational standards, and device compatibility. **Never arbitrarily swap SHA-1 for SHA-256** and call the result RFC 4226-compatible HOTP: if both sides disagree on the algorithm, codes will fail to match. Other OTP systems may define algorithm variants, requiring matching specifications and configurations.
 
-## 4. Thuật toán rút gọn động hoạt động thế nào?
+## 4. How Does Dynamic Truncation Work?
 
-HMAC-SHA-1 tạo ra **160 bit (20 byte)**, dài hơn nhiều so với mã 6 chữ số mà người dùng có thể nhập. HOTP dùng thuật toán **dynamic truncation** để chọn 4 byte từ kết quả này, tạo số 31 bit rồi chuyển thành mã thập phân.
+HMAC-SHA-1 produces **160 bits (20 bytes)**, far longer than a 6-digit code a user can comfortably type. HOTP applies **dynamic truncation** to extract 4 bytes from that output, form a 31-bit integer, and convert it to decimal digits.
 
-### 4.1. Chọn vị trí bằng nibble thấp của byte cuối
+### 4.1. Selecting the Offset via the Low Nibble of the Last Byte
 
-Gọi kết quả HMAC là `HS[0]` đến `HS[19]`, mỗi phần tử là một byte.
+Let the HMAC output bytes be `HS[0]` through `HS[19]`.
 
-Bước đầu lấy:
+First take:
 
 ```text
 offset = HS[19] AND 0x0F
 ```
 
-`0x0F` lấy **4 bit thấp** của byte cuối. Vì giá trị offset nằm từ `0` đến `15`, thuật toán có thể lấy an toàn 4 byte liên tiếp bắt đầu từ vị trí `offset` trong vùng `HS[0]` đến `HS[18]`.
+`0x0F` masks the **low 4 bits** of the final byte. Because `offset` ranges from `0` to `15`, the algorithm can safely read 4 consecutive bytes starting at `offset` within `HS[0]` through `HS[18]`.
 
-Tên **“rút gọn động”** xuất phát từ việc **vị trí bắt đầu được xác định bởi chính kết quả HMAC**, thay vì luôn lấy 4 byte đầu hoặc 4 byte cuối.
+The name **“dynamic truncation”** comes from **the starting offset being determined by the HMAC output itself**, rather than always taking the first 4 bytes or last 4 bytes.
 
-### 4.2. Ghép bốn byte thành số 31 bit
+### 4.2. Combining Four Bytes into a 31-Bit Integer
 
-Chọn các byte:
+Select the four bytes:
 
 ```text
 HS[offset], HS[offset+1], HS[offset+2], HS[offset+3]
 ```
 
-Ghép chúng theo thứ tự big-endian. Đồng thời bỏ bit cao nhất của byte đầu để bảo đảm giá trị không âm, 31 bit:
+Assemble them in big-endian order while masking off the most significant bit of the first byte to guarantee a non-negative 31-bit value:
 
 ```text
 binary =
@@ -145,31 +145,31 @@ binary =
   OR  (HS[offset+3] AND 0xFF)
 ```
 
-Điểm quan trọng:
+Key details:
 
-- `0x7F` giữ 7 bit thấp của byte đầu, loại bit dấu cao nhất.
-- Ba byte tiếp theo giữ nguyên 8 bit.
-- Dịch bit và phép OR ghép thành **số nguyên từ 0 đến \(2^{31}-1\)**.
-- Đây là bước xác định dữ liệu, **không tự bảo đảm mã không bao giờ trùng** ở hai bộ đếm khác nhau.
+- `0x7F` preserves the low 7 bits of the first byte, clearing the highest sign bit.
+- The next three bytes retain all 8 bits.
+- Bit shifting and ORing combine them into an **integer from 0 to \(2^{31}-1\)**.
+- This is a deterministic data step; **it does not guarantee codes never repeat** across two distinct counters.
 
-### 4.3. Lấy phần dư để có đúng số chữ số
+### 4.3. Taking Modulo to Get the Exact Digit Count
 
-Với `Digit = 6`:
+For `Digit = 6`:
 
 ```text
 otp_number = binary MOD 1000000
-otp_text   = biểu diễn otp_number bằng đúng 6 chữ số
+otp_text   = represent otp_number with exactly 6 digits
 ```
 
-Nếu kết quả là `4821`, mã hiển thị phải là `004821`. Không được biến mã thành số nguyên rồi làm mất số `0` đầu khi truyền hoặc so sánh.
+If `otp_number` is `4821`, the displayed code must be `004821`. Never convert the code into an integer and drop leading `0`s during transmission or comparison.
 
-Với 8 chữ số, chia lấy dư cho `100000000` rồi bổ sung số `0` ở đầu nếu cần.
+For 8 digits, take modulo `100000000` and left-pad with `0`s as needed.
 
-**Lưu ý:** phép lấy dư có thể tạo một độ lệch xác suất rất nhỏ vì \(2^{31}\) không chia hết cho \(10^{\mathrm{Digit}}\). Không nên suy ra rằng mỗi đầu ra có đúng xác suất bằng nhau tuyệt đối; khi phân tích nguy cơ đoán mã, có thể dùng xấp xỉ theo số chữ số và số ứng viên hợp lệ.
+**Note:** modulo reduction introduces a tiny probability bias because \(2^{31}\) is not divisible by \(10^{\mathrm{Digit}}\). Do not claim every output has strictly identical probability; when analyzing guessing risk, approximating by digit count and valid candidate count is sufficient.
 
-## 5. Ví dụ tính HOTP từng bước với dữ liệu kiểm thử công khai
+## 5. Step-by-Step HOTP Calculation with Public Test Data
 
-RFC 4226 đưa ra bộ thử nghiệm với khóa:
+RFC 4226 provides a test vector using the key:
 
 ```text
 K = ASCII("12345678901234567890")
@@ -177,47 +177,47 @@ C = 0
 Digit = 6
 ```
 
-**Đây là khóa thử nghiệm đã công bố, không phải bí mật được phép dùng cho tài khoản thật.**
+**This is a published test key, never a secret permitted for real accounts.**
 
-Bộ đếm `0` được mã hóa thành 8 byte:
+Counter `0` encodes into 8 bytes as:
 
 ```text
 00 00 00 00 00 00 00 00
 ```
 
-Kết quả HMAC-SHA-1:
+HMAC-SHA-1 output:
 
 ```text
 HS = cc93cf18508d94934c64b65d8ba7667fb7cde4b0
 ```
 
-Các bước rút gọn:
+Truncation steps:
 
-1. Byte cuối là `b0` (hex); `b0 AND 0f = 0`, do đó `offset = 0`.
-2. Lấy 4 byte từ vị trí 0: `cc 93 cf 18`.
-3. Xóa bit cao nhất của byte đầu: `cc AND 7f = 4c`.
-4. Giá trị 31 bit thu được: `4c93cf18` (hex), tức **1.284.755.224** (thập phân).
-5. `1.284.755.224 MOD 1.000.000 = 755224`.
-6. Mã HOTP 6 chữ số là **`755224`**.
+1. The last byte is `b0` (hex); `b0 AND 0f = 0`, so `offset = 0`.
+2. Take 4 bytes starting at index 0: `cc 93 cf 18`.
+3. Clear the top bit of the first byte: `cc AND 7f = 4c`.
+4. Resulting 31-bit value: `4c93cf18` (hex), which is **1,284,755,224** (decimal).
+5. `1,284,755,224 MOD 1,000,000 = 755224`.
+6. The 6-digit HOTP code is **`755224`**.
 
 ```mermaid
 flowchart TD
-    A["K công khai cho test + C = 0"] --> B["HMAC-SHA-1: 20 byte"]
-    B --> C["Byte cuối b0: offset = 0"]
-    C --> D["Chọn cc 93 cf 18"]
-    D --> E["Loại bit cao: 4c 93 cf 18"]
-    E --> F["Số 31 bit: 1284755224"]
+    A["Public test K + C = 0"] --> B["HMAC-SHA-1: 20 bytes"]
+    B --> C["Last byte b0: offset = 0"]
+    C --> D["Select cc 93 cf 18"]
+    D --> E["Clear high bit: 4c 93 cf 18"]
+    E --> F["31-bit number: 1284755224"]
     F --> G["MOD 1000000"]
     G --> H["HOTP: 755224"]
 ```
 
-Đây là một **test vector** giúp xác minh tính tương thích của cách tính. Nó không chứng minh một hệ thống triển khai đã an toàn trong đăng ký, lưu khóa, giới hạn thử, chống replay hoặc khôi phục tài khoản.
+This is a **test vector** for verifying calculation compatibility. It does not prove an implementation is secure in enrollment, key storage, attempt limiting, replay protection, or account recovery.
 
-### Các mã kiểm thử tiếp theo
+### Subsequent Test Codes
 
-Với cùng khóa công khai và `Digit = 6`:
+With the same public key and `Digit = 6`:
 
-| Bộ đếm `C` | HOTP dự kiến |
+| Counter `C` | Expected HOTP |
 | ---: | :--- |
 | 0 | `755224` |
 | 1 | `287082` |
@@ -230,19 +230,19 @@ Với cùng khóa công khai và `Digit = 6`:
 | 8 | `399871` |
 | 9 | `520489` |
 
-Các giá trị này dùng để đối chiếu phép tính HOTP chuẩn trong môi trường học tập hoặc kiểm thử. **Không sử dụng khóa thử nghiệm cho hệ thống thật.**
+These values are for verifying standard HOTP math in learning or testing environments. **Never use the test key in production systems.**
 
-## 6. Pseudocode khái niệm của bộ tạo HOTP
+## 6. Conceptual Pseudocode of an HOTP Generator
 
-Để tránh phụ thuộc một ngôn ngữ lập trình, có thể mô tả thuật toán bằng pseudocode:
+To stay language-agnostic, the algorithm can be written as pseudocode:
 
 ```text
 FUNCTION HOTP(K, C, digits):
-    REQUIRE C là số nguyên không âm trong miền bộ đếm 64 bit
-    REQUIRE digits là số chữ số được hai phía thống nhất
+    REQUIRE C is a non-negative integer within 64-bit counter range
+    REQUIRE digits is the digit count agreed by both sides
 
     message = ENCODE_UNSIGNED_64_BIT_BIG_ENDIAN(C)
-    HS = HMAC_SHA1(K, message)             # 20 byte
+    HS = HMAC_SHA1(K, message)             # 20 bytes
 
     offset = HS[19] AND 0x0F
     binary =
@@ -256,351 +256,351 @@ FUNCTION HOTP(K, C, digits):
 END
 ```
 
-Những lỗi có thể khiến hai phía tính khác mã:
+Mistakes that cause the two sides to compute different codes:
 
-- Dùng chuỗi chữ số của bộ đếm thay vì **8 byte big-endian**.
-- Bắt đầu chỉ số mảng ở vị trí khác mà không quy đổi đúng.
-- Lấy nibble **cao** thay vì nibble **thấp** của byte cuối.
-- Quên xóa bit cao của byte đầu và xử lý sai số có dấu.
-- Lấy 4 byte theo little-endian.
-- Dùng phép làm tròn thay vì **phần dư modulo**.
-- Làm rơi số `0` đầu của mã.
-- Dùng khóa đã bị biến đổi sai khi nhập/giải mã định dạng cấp phát.
-- Hai phía không thống nhất số chữ số hoặc thuật toán HMAC.
+- Using the decimal text string of the counter instead of **8-byte big-endian**.
+- Starting array indexing at 1 without adjusting offsets properly.
+- Taking the **high** nibble instead of the **low** nibble of the last byte.
+- Forgetting to mask the top bit of the first byte and mishandling signed integers.
+- Assembling the 4 bytes in little-endian order.
+- Using rounding instead of **modulo remainder**.
+- Dropping leading `0`s from the code.
+- Corrupting the key during provisioning import/decoding.
+- Disagreeing on digit count or HMAC algorithm between the two sides.
 
-Đối với sản phẩm thực tế, nên sử dụng thành phần mật mã và HOTP đã được kiểm thử, kiểm tra test vector và cấu hình được hỗ trợ thay vì tự viết lại HMAC.
+For real products, use vetted cryptographic and HOTP components, test against official test vectors, and stick to supported configurations rather than hand-coding HMAC.
 
-## 7. Bộ đếm làm cho mã có tính “dùng một lần” như thế nào?
+## 7. How Does the Counter Make Codes “One-Time”?
 
-Phương tiện HOTP có **bộ đếm cục bộ**. Bên xác minh có **bộ đếm phía dịch vụ** hoặc vị trí dự kiến tiếp theo.
+The HOTP authenticator holds a **local counter**. The verifier holds a **service-side counter** or next expected position.
 
-Ví dụ cả hai bắt đầu tại `C = 20`:
+For example, both start at `C = 20`:
 
-1. Phương tiện tạo `HOTP(K,20)` rồi tiến bộ đếm cục bộ tới `21`.
-2. Người dùng nhập mã cho `20`.
-3. Dịch vụ chấp nhận mã tại bộ đếm `20` và lưu bộ đếm dự kiến tiếp theo là `21`.
-4. Nếu có yêu cầu gửi lại **cùng mã cho cùng sự kiện `20`**, dịch vụ không còn chấp nhận vị trí đó.
-5. Lần tạo mới tại bộ đếm `21` cho ra mã tiếp theo.
+1. Authenticator generates `HOTP(K,20)` and advances its local counter to `21`.
+2. User submits the code for `20`.
+3. Service accepts the code at counter `20` and persists `21` as the next expected counter.
+4. If another request re-submits **the exact code for event `20`**, the service no longer accepts that position.
+5. The next generation at counter `21` yields the following code.
 
-**Tính “một lần” được thực thi nhờ trạng thái xác minh của bộ đếm**, không phải vì một chuỗi 6 chữ số không bao giờ xuất hiện lại. Với một triệu mã 6 chữ số, **hai bộ đếm khác nhau có thể trùng cùng chuỗi số**. Dịch vụ phải quản lý vị trí bộ đếm đã tiêu thụ; không thể chỉ lưu một danh sách số OTP rồi kết luận mã giống nhau vĩnh viễn không hợp lệ.
+**The “one-time” property is enforced by counter verification state**, not because a 6-digit string never recurs. With one million 6-digit strings, **two different counters can produce the exact same digit string**. The service must track consumed counter positions; it cannot just keep a list of OTP numbers and declare matching numbers permanently invalid.
 
-### Mã được tạo nhưng chưa gửi
+### Codes Generated but Never Sent
 
-Giả sử người dùng bấm tạo mã ba lần mà không nhập:
+Suppose a user clicks generate three times without submitting:
 
-- Thiết bị đã tiến bộ đếm ba bước.
-- Dịch vụ chưa nhận được mã nào, nên trạng thái bộ đếm phía dịch vụ **không tự tăng theo**.
-- Lần gửi tiếp theo có thể nằm “trước” vị trí dự kiến của dịch vụ vài bước.
+- The device advanced its counter by three steps.
+- The service received no code, so its counter state **did not advance automatically**.
+- The next submitted code sits several steps “ahead” of the service's expected position.
 
-Đó là nguyên nhân phải có **cơ chế đồng bộ bộ đếm có giới hạn**.
+That is why a **bounded counter synchronization mechanism** is needed.
 
-## 8. Xác minh với cửa sổ nhìn trước (*look-ahead window*)
+## 8. Verifying with a Look-Ahead Window
 
-Nếu dịch vụ chỉ tính mã tại đúng một giá trị `C_server`, việc người dùng tạo nhiều mã chưa dùng có thể làm thiết bị và máy chủ mất đồng bộ.
+If the service checks only a single value `C_server`, generating a few unused codes would desynchronize the device and server.
 
-Một kỹ thuật thông dụng là cho phép tìm trong cửa sổ các bộ đếm kế tiếp. Giả sử:
+A standard technique checks a finite window of upcoming counter values. Suppose:
 
 ```text
-Bộ đếm dịch vụ dự kiến: C_server = 100
-Số bước nhìn trước: s = 3
-Những vị trí có thể kiểm tra: 100, 101, 102, 103
+Service expected counter: C_server = 100
+Look-ahead steps:         s = 3
+Positions checked:        100, 101, 102, 103
 ```
 
-Dịch vụ tính HOTP cho các vị trí này và tìm mã khớp. Nếu mã nhập khớp `C = 102`, dịch vụ lưu **vị trí dự kiến tiếp theo là `103`**, không phải `101`.
+The service computes HOTP for these positions looking for a match. If the submitted code matches `C = 102`, the service stores **next expected counter `103`**, not `101`.
 
 ```text
 C_server = 100
   |
-  +-- 100: không khớp
-  +-- 101: không khớp
-  +-- 102: KHỚP
-  +-- 103: không cần dùng để cập nhật
+  +-- 100: no match
+  +-- 101: no match
+  +-- 102: MATCH
+  +-- 103: not needed for update
               |
               v
-C_server mới = 103
+new C_server = 103
 ```
 
-### Pseudocode phía xác minh
+### Verifier-Side Pseudocode
 
 ```text
 FUNCTION VERIFY_HOTP(account, submitted_code):
     LOAD K, expected_counter, policy_for_account
 
-    REQUIRE submitted_code đúng định dạng và số chữ số
-    ENFORCE giới hạn thử, khóa/tạm dừng và chính sách rủi ro
+    REQUIRE submitted_code matches format and digit count
+    ENFORCE attempt limits, lockouts/delays, and risk policy
 
     FOR candidate IN expected_counter ... expected_counter + s:
         expected_code = HOTP(K, candidate, digits)
         IF SAFE_COMPARE(submitted_code, expected_code):
             ATOMICALLY:
-                RECHECK trạng thái account và expected_counter
-                CONSUME candidate, không cho dùng lại
+                RECHECK account status and expected_counter
+                CONSUME candidate, disallow reuse
                 SET expected_counter = candidate + 1
             RETURN ACCEPT
 
-    RECORD thất bại theo chính sách, không tiết lộ K hoặc vị trí counter
+    RECORD failure per policy without exposing K or counter position
     RETURN REJECT
 END
 ```
 
-Đây là **mô hình logic**, không phải mã sản phẩm đã xử lý đầy đủ cạnh tranh đồng thời. Trong triển khai thật, việc cập nhật trạng thái phải chống được hai yêu cầu cùng lúc cùng dùng một mã. Nếu cả hai cùng thấy bộ đếm cũ rồi đều thành công, yêu cầu chống replay đã bị phá vỡ.
+This is a **logical model**, not production code handling all concurrency nuances. In real deployments, state updates must prevent two simultaneous requests from consuming the same code. If both observe the old counter and both succeed, replay protection fails.
 
-**Vì sao cửa sổ càng lớn càng rủi ro?** Nếu dịch vụ chấp nhận `s+1` mã tiềm năng cùng lúc, một lần đoán ngẫu nhiên có nhiều cơ hội khớp hơn so với chỉ một mã. Với mã 6 chữ số và 11 vị trí được kiểm tra, xác suất khớp tình cờ trong một lần thử xấp xỉ tối đa `11 / 1.000.000`, bỏ qua một số chi tiết về phân bố và mã trùng.
+**Why does a larger window raise risk?** If a service accepts `s+1` candidate codes at once, a random guess has more chances to hit than against a single code. With 6-digit codes and 11 checked positions, the chance of an accidental match on one attempt is roughly at most `11 / 1,000,000`, ignoring distribution and collision nuances.
 
-Do đó, cần chọn cửa sổ theo trải nghiệm sử dụng thật, **không tăng vô hạn chỉ để không bao giờ phải hỗ trợ đồng bộ lại**.
+Hence, choose the window based on real usage experience—**never enlarge it indefinitely just to avoid ever handling resynchronization**.
 
-### Hai điểm an toàn bắt buộc
+### Two Mandatory Safety Properties
 
-**Chống replay:** sau khi chấp nhận tại một vị trí, những vị trí đã đi qua phải không còn dùng được trong ngữ cảnh đó. Việc tăng bộ đếm chỉ ở bộ nhớ tạm mà không lưu bền vững có thể khiến mã cũ hợp lệ trở lại sau restart/rollback.
+**Replay protection:** after accepting a position, skipped or passed positions must no longer be usable in that context. Keeping the counter only in volatile RAM without durable persistence can make old codes valid again after a restart/rollback.
 
-**Tính nguyên tử:** cập nhật bộ đếm và quyết định tiêu thụ mã phải có cơ chế đồng bộ để không có hai phiên đăng nhập song song cùng chấp nhận một giá trị `C`.
+**Atomicity:** updating the counter and deciding consumption must be synchronized so two parallel login requests never both accept the same `C`.
 
-## 9. Mất đồng bộ và khôi phục bộ đếm
+## 9. Desynchronization and Counter Recovery
 
-HOTP có thể mất đồng bộ khi:
+HOTP can fall out of sync when:
 
-- Người dùng bấm nút tạo mã nhiều lần nhưng không nhập.
-- Ứng dụng tạo mã mới khi người dùng làm mới giao diện hoặc thử lại.
-- Phương tiện và dịch vụ bị phục hồi từ bản sao lưu có trạng thái khác nhau.
-- Một hệ thống lưu trạng thái không bền vững hoặc nhân bản dữ liệu sai.
-- Nhiều bản sao phương tiện cùng sử dụng một `K` nhưng mỗi bản có bộ đếm riêng.
+- The user presses the generate button multiple times without submitting.
+- An app generates a new code when refreshing UI or retrying.
+- Authenticator and service are restored from backups holding different states.
+- A system stores state non-durably or replicates data inconsistently.
+- Multiple copies of an authenticator share one `K` while incrementing independently.
 
-### 9.1. Phục hồi khi lệch ít
+### 9.1. Recovering from Small Drift
 
-Nếu lệch trong cửa sổ cho phép, dịch vụ tìm được mã ở vị trí mới hơn và tiến bộ đếm đến vị trí đó. Người dùng không cần thao tác đặc biệt.
+If within the permitted window, the service finds the match at a higher position and advances its counter past it. The user needs no special action.
 
-### 9.2. Phục hồi khi lệch nhiều
+### 9.2. Recovering from Large Drift
 
-Khi vượt cửa sổ, dịch vụ có thể yêu cầu quy trình **resynchronization** riêng, ví dụ hai mã HOTP liên tiếp từ cùng phương tiện, theo chính sách xác minh và giới hạn thử.
+When exceeding the window, the service can require a dedicated **resynchronization** flow—such as two consecutive HOTP codes from the same authenticator—governed by verification policy and attempt limits.
 
-Lý do: hai mã kế tiếp giúp tăng bằng chứng rằng người dùng thật sự kiểm soát phương tiện đang tạo một chuỗi theo bộ đếm. Tuy nhiên:
+Rationale: two consecutive codes provide stronger evidence that the user genuinely controls the authenticator advancing along the counter sequence. However:
 
-- Dịch vụ không nên quét một khoảng counter cực lớn chỉ dựa vào **một mã 6 chữ số**.
-- Các mã phải được kiểm tra là **liên tiếp đúng thứ tự**, không chỉ là hai số bất kỳ.
-- Quy trình vẫn cần giới hạn thử và chống lạm dụng.
-- Nếu không còn phương tiện, đây không phải bài toán đồng bộ nữa mà là **khôi phục tài khoản/phương tiện**.
-- Không xóa sạch bộ đếm phía dịch vụ rồi đặt về `0` với **cùng khóa `K`** để “sửa nhanh”: việc đó có thể làm sống lại các mã ở vị trí cũ.
+- The service should not scan a massive counter range based on **a single 6-digit code**.
+- The codes must be verified as **strictly consecutive in order**, not just any two numbers.
+- The flow still needs attempt limits and anti-abuse controls.
+- If the authenticator is gone, this is no longer a sync problem—it is **account/authenticator recovery**.
+- Never wipe the server counter back to `0` with the **same key `K`** as a “quick fix”: doing so revives codes from old positions.
 
-Một lựa chọn quản trị rõ ràng khi không tin trạng thái cũ là **thu hồi credential hiện có và cấp khóa `K` mới**, sau khi xác minh đúng chủ tài khoản theo quy trình thích hợp.
+A clean administrative option when old state cannot be trusted is to **revoke the existing credential and issue a new key `K`**, after properly verifying the account owner.
 
-## 10. Các biện pháp phòng thủ cần có ngoài thuật toán
+## 10. Defenses Needed Beyond the Algorithm
 
-HOTP mạnh hay yếu trong sử dụng thực tế không chỉ phụ thuộc vào HMAC.
+Whether HOTP is strong or weak in practice depends on far more than HMAC.
 
-| Nguy cơ | Biện pháp kiểm soát |
+| Risk | Control |
 | --- | --- |
-| Đoán mã 6 chữ số | **Giới hạn số lần thử**, kiểm soát tốc độ, giám sát bất thường |
-| Tìm trong quá nhiều vị trí bộ đếm | Giới hạn cửa sổ `s` và tách quy trình đồng bộ lại |
-| Phát lại OTP đã chấp nhận | Lưu bộ đếm tiếp theo, tiêu thụ mã **nguyên tử và bền vững** |
-| Lộ khóa `K` | Bí mật sinh ngẫu nhiên mạnh, lưu và cấp phát an toàn, thu hồi/thay khóa |
-| Lộ khóa qua QR hoặc URI cấp phát | Bảo vệ màn hình, kênh cấp phát, log, clipboard, bản sao lưu |
-| Hai thiết bị dùng cùng `K`/counter | Mỗi authenticator nên có bí mật và bộ đếm riêng |
-| Phishing mã OTP | Giáo dục rủi ro, giám sát phiên; ưu tiên phương thức chống phishing cho nhu cầu nhạy cảm |
-| Chiếm phiên sau khi nhập OTP | Bảo vệ session/token, phát hiện và thu hồi phiên |
-| Thêm phương tiện trái phép | Xác thực lại, kiểm chứng đăng ký, thông báo và audit |
-| Lộ dữ liệu qua log | Không lưu `K`, OTP đang còn hiệu lực hoặc URI cấp phát chứa secret |
-| Reset trạng thái từ backup | Đồng bộ trạng thái bền vững, đánh giá replay khi rollback, quy trình cấp lại khóa |
-| Helpdesk bỏ MFA quá dễ | Quy trình recovery xác minh đúng chủ tài khoản, phê duyệt và audit |
+| Guessing 6-digit codes | **Attempt limits**, rate throttling, anomaly monitoring |
+| Searching too many counter positions | Bound window `s` and separate resynchronization flow |
+| Replaying accepted OTPs | Persist next counter; consume codes **atomically and durably** |
+| Key `K` exposure | Strong random generation, secure storage/provisioning, revocation/rotation |
+| Key leak via QR or provisioning URI | Protect screens, provisioning channels, logs, clipboard, backups |
+| Two devices sharing `K`/counter | Give each authenticator its own secret and counter |
+| Phishing OTP codes | Risk awareness, session monitoring; prefer phishing-resistant methods for sensitive needs |
+| Session hijacking post-OTP | Protect sessions/tokens, detect and revoke compromised sessions |
+| Unauthorized factor enrollment | Reauthentication, enrollment verification, alerts, and auditing |
+| Data leak via logs | Never log `K`, active OTPs, or secret-bearing provisioning URIs |
+| State reset from backup | Durable state sync, evaluate rollback replay, key re-issuance workflow |
+| Helpdesk disabling MFA too easily | Recovery with proper owner verification, approval, and auditing |
 
-### 10.1. Vì sao giới hạn thử quan trọng?
+### 10.1. Why Are Attempt Limits Essential?
 
-Mã 6 chữ số có khoảng **một triệu khả năng**. Nếu một dịch vụ cho phép thử không giới hạn, đối thủ có thể khai thác không gian mã nhỏ dù không biết khóa HMAC.
+A 6-digit code has roughly **one million possibilities**. If a service allows unlimited guesses, adversaries can exploit the small code space without knowing the HMAC key.
 
-Một đánh giá rủi ro phải xét **cùng lúc**:
+A risk assessment must consider **together**:
 
-- Độ dài mã.
-- Cửa sổ counter được chấp nhận.
-- Số lần đoán bị cho phép trong một khoảng thời gian.
-- Khả năng thử trên nhiều tài khoản, phiên hoặc kênh khác nhau.
-- Cách hệ thống phản hồi sau các lần sai (giới hạn, tạm khóa, yêu cầu xác minh khác).
-- Ảnh hưởng tới người dùng hợp lệ khi bị kẻ khác cố tình gây khóa tài khoản.
+- Code length.
+- Accepted counter window.
+- Number of guesses permitted in a time interval.
+- Ability to test across multiple accounts, sessions, or channels.
+- System response after failures (throttling, temporary lock, alternate verification).
+- Impact on legitimate users if attackers intentionally trigger lockouts.
 
-Chỉ tăng mã lên 8 chữ số mà không kiểm soát việc thử cũng không phải thiết kế an toàn hoàn chỉnh.
+Merely increasing codes to 8 digits without controlling retries is still not a complete security design.
 
-### 10.2. Khi so sánh mã, phải bảo vệ cả định dạng và thời gian
+### 10.2. When Comparing Codes, Protect Both Format and Timing
 
-Nên xem OTP là **chuỗi có độ dài xác định**, không phải số nguyên tùy ý. Dịch vụ cần từ chối chuỗi sai định dạng và không chấp nhận các dạng biểu diễn khác nhau một cách bất ngờ.
+Treat OTPs as **fixed-length strings**, not arbitrary integers. The service must reject malformed strings and avoid unexpectedly accepting alternative representations.
 
-Trong triển khai thực tế, có thể dùng cơ chế so sánh có thời gian thực thi ổn định để tránh lộ thông tin qua so sánh từng ký tự; đồng thời không tiết lộ **khóa, vị trí counter hoặc ứng viên nào khớp** trong thông báo lỗi. Tuy nhiên, phòng thủ quan trọng nhất trước thử mã tự động vẫn là **giới hạn thử và kiểm soát trạng thái hợp lệ**.
+In real implementations, constant-time comparison can avoid leaking character-by-character timing info; simultaneously never expose **the key, counter position, or which candidate matched** in error messages. Still, the primary defense against automated guessing remains **attempt limits and strict valid-state checks**.
 
-## 11. Vòng đời khóa `K` và đăng ký authenticator
+## 11. Key `K` Lifecycle and Authenticator Enrollment
 
-Tạo mã đúng nhưng cấp phát khóa sai có thể làm hệ thống mất an toàn ngay từ ban đầu.
+Computing codes properly cannot save a system if key provisioning is flawed from the start.
 
-### 11.1. Đăng ký lần đầu
+### 11.1. Initial Enrollment
 
-Một quy trình cấp phát điển hình:
+A typical provisioning workflow:
 
-1. Hệ thống xác định tài khoản được phép đăng ký authenticator.
-2. Sinh `K` ngẫu nhiên mạnh, thiết lập giá trị bộ đếm khởi tạo.
-3. Chuyển thông tin cấp phát qua kênh được bảo vệ tới **đúng phương tiện của đúng chủ tài khoản**.
-4. Người dùng xác minh việc đăng ký bằng một mã thử theo chính sách; hệ thống xác nhận cùng `K` và trạng thái counter.
-5. Kích hoạt credential và ghi audit về việc đăng ký, không ghi khóa rõ.
-6. Hướng dẫn sử dụng và quy trình dự phòng khi mất phương tiện.
+1. System verifies the account is authorized to enroll an authenticator.
+2. Generates a strong random `K` and sets the initial counter value.
+3. Transmits provisioning info over a protected channel to the **right authenticator of the right account owner**.
+4. User verifies enrollment using a test code per policy; system confirms matching `K` and counter state.
+5. Activates the credential and logs an audit event without recording the plaintext key.
+6. Provides usage instructions and backup procedures for lost authenticators.
 
-Một số hệ sinh thái biểu diễn `K` ở dạng Base32 trong URI hoặc mã QR để ứng dụng có thể nhận cấu hình. **Base32 chỉ là mã hóa biểu diễn, không phải mã hóa bí mật**. Ai đọc được dữ liệu cấp phát có thể có đủ thông tin để tạo cùng dãy HOTP.
+Some ecosystems represent `K` in Base32 inside a URI or QR code so apps can import configuration. **Base32 is only representational encoding, not secret encryption**. Anyone reading provisioning data obtains enough information to produce the same HOTP sequence.
 
-Vì vậy không đăng QR chứa khóa thật vào tài liệu, ticket hỗ trợ, ảnh chụp màn hình, log, công cụ phân tích hay bản sao lưu không được kiểm soát.
+Therefore, never put QRs with real keys in documentation, support tickets, screenshots, logs, analytics tools, or uncontrolled backups.
 
-### 11.2. Mỗi phương tiện nên có trạng thái riêng
+### 11.2. Each Authenticator Should Have Separate State
 
-Nếu một người đăng ký hai thiết bị, nên cấp **`K` riêng và counter riêng** cho mỗi thiết bị thay vì sao chép cùng bí mật và kỳ vọng bộ đếm luôn đồng bộ.
+If a user registers two devices, issue a **separate `K` and counter** per device instead of copying the same secret and hoping counters stay aligned.
 
-Việc sử dụng cùng `K` trên nhiều thiết bị có thể dẫn đến:
+Using the same `K` on multiple devices can lead to:
 
-- Hai thiết bị hiển thị cùng mã tại cùng counter.
-- Bộ đếm tiến khác nhau, gây lỗi xác minh khó giải thích.
-- Không thể thu hồi một thiết bị độc lập mà không ảnh hưởng thiết bị còn lại.
-- Khó biết credential nào đã được dùng khi điều tra.
+- Two devices showing identical codes at the same counter.
+- Counters advancing differently, causing baffling verification errors.
+- Inability to revoke one device independently without breaking the other.
+- Difficulty identifying which credential was used during investigations.
 
-Hệ thống nên có danh sách authenticator gắn với tài khoản và khả năng **thu hồi từng credential** theo chính sách.
+Systems should maintain a per-account authenticator list capable of **revoking individual credentials** per policy.
 
-### 11.3. Khi nào cần thay khóa?
+### 11.3. When Must a Key Be Replaced?
 
-Khi thiết bị bị mất hoặc bị chiếm, khóa cấp phát bị rò rỉ, dữ liệu provisioning bị lộ, có bằng chứng một credential được sao chép hoặc không thể xác định trạng thái bộ đếm đáng tin, cần đánh giá **thu hồi và cấp lại**.
+When a device is lost or compromised, a provisioning key leaks, provisioning data is exposed, evidence shows a credential was cloned, or reliable counter state cannot be determined, evaluate **revocation and re-issuance**.
 
-Thay mật khẩu đăng nhập **không tự thay `K` HOTP**. Nếu kẻ khác có `K`, họ có thể tạo mã tương ứng trong tương lai cho đến khi credential bị thu hồi hoặc được thay.
+Changing the login password **does not rotate HOTP `K`**. Anyone holding `K` can keep generating valid future codes until that credential is revoked or replaced.
 
-## 12. HOTP và TOTP: cùng họ OTP nhưng nguồn biến động khác nhau
+## 12. HOTP and TOTP: Same OTP Family, Different Moving Factors
 
-| Tiêu chí | HOTP | TOTP |
+| Criterion | HOTP | TOTP |
 | --- | --- | --- |
-| Tham số biến đổi | Bộ đếm sự kiện `C` | Bộ đếm bước thời gian được suy ra từ đồng hồ |
-| Khi tạo mã mới | Theo hành động hoặc sự kiện tăng counter | Theo thời gian, thường mỗi khoảng xác định |
-| Cần đồng hồ đồng bộ | Không | Có, cần kiểm soát sai lệch thời gian |
-| Cần quản lý đồng bộ | Counter giữa phương tiện và dịch vụ | Thời gian/bước thời gian giữa hai phía |
-| Rủi ro đặc thù | Bấm tạo nhiều mã gây lệch counter | Đồng hồ lệch, mã hết hạn theo thời gian |
-| Chống dùng lại | Tiêu thụ và tiến counter phía dịch vụ | Cần chính sách không chấp nhận dùng lại OTP trong bước thời gian đã tiêu thụ |
-| Phishing | Mã có thể bị lừa nhập/chuyển tiếp | Mã cũng có thể bị lừa nhập/chuyển tiếp |
+| Moving parameter | Event counter `C` | Time-step counter derived from clock |
+| When a new code is generated | On action or counter-increment event | Over time, typically each fixed interval |
+| Requires synced clock? | No | Yes, must control time skew |
+| Sync management needed | Counter between device and service | Time/time step between both sides |
+| Characteristic risk | Repeated presses causing counter drift | Clock skew, codes expiring over time |
+| Reuse prevention | Consume and advance counter on service | Policy rejecting reuse within already-consumed time step |
+| Phishing | Codes can be phished/relayed | Codes can also be phished/relayed |
 
-**TOTP (RFC 6238)** kế thừa ý tưởng OTP từ HMAC và phép rút gọn, nhưng dùng **giá trị theo bước thời gian** làm đầu vào thay vì bộ đếm sự kiện tăng theo thao tác. Không nên mô tả HOTP là “mã hết hạn sau 30 giây”: đó là hình dung thường gặp của TOTP, **không phải quy tắc tự nhiên của HOTP**.
+**TOTP (RFC 6238)** inherits HMAC-based OTP and truncation, yet feeds in a **time-step value** instead of an action-driven event counter. Never describe HOTP as “codes expiring after 30 seconds”: that is common TOTP behavior, **not an inherent HOTP rule**.
 
-Một mã HOTP được tạo ra và chưa được sử dụng có thể vẫn được chấp nhận khi dịch vụ còn cho phép vị trí counter của nó, tùy chính sách và trạng thái. Có thể có giới hạn phiên hoặc thời hạn yêu cầu ở lớp ứng dụng, nhưng đó là kiểm soát **bổ sung**, không phải vì HOTP tự mang đồng hồ.
+A generated, unused HOTP code can remain acceptable as long as the service still permits its counter position, depending on policy and state. Applications may enforce session or challenge timeouts, yet those are **layered controls**, not because HOTP carries an internal clock.
 
-## 13. HOTP có chống phishing không?
+## 13. Does HOTP Resist Phishing?
 
-**Không nên coi HOTP là phương thức chống phishing theo nghĩa ràng buộc với tên miền.** HOTP không đưa origin/tên dịch vụ vào phép tính chuẩn theo cách một phương thức khóa công khai có thể làm.
+**Never consider HOTP phishing-resistant in the sense of domain binding.** HOTP does not include the origin/service name in its standard calculation the way public-key methods can.
 
-Một trang giả có thể yêu cầu người dùng nhập mã HOTP vừa tạo và tìm cách **chuyển tiếp mã còn hợp lệ** tới dịch vụ thật. Nếu kẻ tấn công hoàn tất bước xác minh trước người dùng và dịch vụ không có kiểm soát bổ sung, một lần đăng nhập trái phép có thể xảy ra.
+A fake site can prompt a user for a freshly generated HOTP code and attempt to **relay that still-valid code** to the real service. If the attacker completes verification before the user and the service lacks extra controls, unauthorized login can succeed.
 
-Các rủi ro vẫn tồn tại dù HMAC không bị phá:
+Risks that persist even without breaking HMAC:
 
-- Người dùng bị lừa đọc và nhập mã lên trang giả.
-- Malware đọc mã trên màn hình hoặc can thiệp luồng sử dụng.
-- Quy trình recovery cho phép xóa HOTP bằng kênh yếu.
-- Kẻ tấn công chiếm session/token sau khi người dùng đã hoàn tất HOTP.
-- Dịch vụ xác thực mạnh nhưng **phân quyền sai**, để lộ tài nguyên ngoài phạm vi.
+- Users tricked into reading and typing codes into fake sites.
+- Malware reading codes on screen or hijacking the session flow.
+- Recovery workflows letting weak channels delete HOTP.
+- Attackers stealing sessions/tokens after the user passes HOTP.
+- Strong authentication paired with **broken authorization**, exposing out-of-scope resources.
 
-Với tài khoản quản trị hoặc giao dịch rủi ro cao, nên cân nhắc **phương thức xác thực mật mã chống phishing như FIDO2/WebAuthn**, phù hợp chính sách và khả năng hỗ trợ người dùng. HOTP vẫn có giá trị ở những môi trường cần token theo sự kiện hoặc khả năng hoạt động ngoại tuyến, miễn các giới hạn được hiểu rõ.
+For admin accounts or high-risk transactions, consider **phishing-resistant cryptographic authentication like FIDO2/WebAuthn**, suited to policy and user support. HOTP retains value where event-based tokens or offline generation are required, provided its limits are understood.
 
-## 14. Kịch bản vận hành và cách xử lý sự cố
+## 14. Operational Scenarios and Incident Handling
 
-### Kịch bản A — Người dùng bấm token quá nhiều lần
+### Scenario A — User Presses Token Too Many Times
 
-**Triệu chứng:** mã đúng theo màn hình token nhưng dịch vụ liên tục từ chối.
+**Symptom:** token displays a code properly, yet the service repeatedly rejects it.
 
-**Nguyên nhân có thể:** bộ đếm phương tiện đã tiến quá cửa sổ kiểm tra phía dịch vụ.
+**Possible cause:** authenticator counter moved past the service's validation window.
 
-**Hướng xử lý:** xác nhận tài khoản và phương tiện đúng, kiểm tra chính sách giới hạn thử, dùng quy trình đồng bộ lại được bảo vệ nếu có. Không mở rộng cửa sổ vô hạn và không reset về counter cũ với cùng khóa.
+**Resolution:** confirm account and authenticator match, check attempt-limit policy, and use a protected resynchronization workflow if available. Never expand the window indefinitely or reset backward to an old counter with the same key.
 
-### Kịch bản B — Mã đã dùng được chấp nhận lần nữa
+### Scenario B — Already-Used Code Accepted Again
 
-**Triệu chứng:** hai yêu cầu gần nhau cùng được chấp nhận cho một vị trí counter.
+**Symptom:** two close requests both succeed for one counter position.
 
-**Nguyên nhân có thể:** trạng thái không được tiêu thụ nguyên tử, dữ liệu chưa lưu bền vững, hoặc nhiều phiên xử lý kiểm tra cùng counter cũ.
+**Possible cause:** non-atomic state consumption, non-durable persistence, or multiple server replicas reading the same stale counter.
 
-**Hướng xử lý:** kiểm tra cơ chế đồng bộ cập nhật trạng thái và lưu bền vững, audit việc chấp nhận, đánh giá rủi ro replay và cách khôi phục trạng thái. Không chỉ sửa giao diện để ẩn nút xác nhận.
+**Resolution:** inspect atomic state updates and durable persistence, audit acceptances, assess replay impact, and fix state synchronization. Never just hide the submit button in the UI.
 
-### Kịch bản C — Mã luôn sai ngay sau đăng ký
+### Scenario C — Codes Always Wrong Immediately After Enrollment
 
-**Nguyên nhân có thể:** khóa `K` khác nhau, mã hóa/giải mã secret sai, counter khởi tạo khác nhau, số chữ số hoặc thuật toán không thống nhất.
+**Possible cause:** mismatched key `K`, secret encryption/decryption bug, mismatched initial counter, digit count, or algorithm mismatch.
 
-**Hướng xử lý:** đối chiếu **test vector công khai và metadata không nhạy cảm** trước, rồi xác minh quy trình provisioning qua kênh an toàn. Không yêu cầu người dùng gửi ảnh QR chứa bí mật thật vào kênh hỗ trợ công khai.
+**Resolution:** test against **public test vectors and non-sensitive metadata** first, then verify provisioning over a secure channel. Never ask users to send QR photos with real secrets into public support channels.
 
-### Kịch bản D — Người dùng mất phương tiện
+### Scenario D — User Loses Authenticator
 
-Đây là bài toán **thu hồi và khôi phục tài khoản**, không đơn thuần là “đồng bộ lại counter”. Cần xác minh chủ tài khoản theo quy trình tương xứng, thu hồi credential mất, cấp phương tiện mới và xem xét các phiên đang mở.
+This is an **account revocation and recovery** problem, not merely “resyncing the counter”. Verify the account owner commensurately, revoke the lost credential, issue a new authenticator, and review open sessions.
 
-### Kịch bản E — Mã HOTP đúng nhưng tài khoản vẫn bị từ chối
+### Scenario E — HOTP Matches Yet Access Is Still Denied
 
-Một bằng chứng HOTP đúng chưa bảo đảm **mọi điều kiện xác thực và phân quyền** đã thỏa mãn. Tài khoản có thể bị khóa, phiên đăng nhập không hợp lệ, giao dịch yêu cầu xác thực bổ sung hoặc người dùng không có quyền. Phải chẩn đoán rõ **xác minh OTP**, **chính sách đăng nhập** và **quyết định phân quyền**, thay vì gộp mọi lỗi thành “HOTP sai”.
+A valid HOTP proof does not guarantee **all authentication and authorization rules** passed. The account may be locked, login session invalid, transaction requiring extra checks, or user lacking permissions. Diagnose **OTP verification**, **login policy**, and **authorization decisions** separately rather than lumping every failure into “wrong HOTP”.
 
-## 15. Bài thực hành tư duy và test vector
+## 15. Thought Exercises and Test Vector Practice
 
-Các hoạt động dưới đây dùng **dữ liệu kiểm thử công khai**, không yêu cầu cung cấp mã OTP hoặc bí mật của tài khoản thật.
+The exercises below use **public test data**, requiring no real OTP codes or secrets.
 
-### Bài 1 — Giải thích một phép tính
+### Exercise 1 — Explain a Calculation
 
-Với khóa test `"12345678901234567890"`, counter `0` và 6 chữ số, hãy mô tả từng bước từ biểu diễn 8 byte, HMAC, offset, rút gọn 31 bit tới mã `755224`. Nêu rõ vì sao `offset` bằng 0.
+With test key `"12345678901234567890"`, counter `0`, and 6 digits, walk through 8-byte encoding, HMAC, offset, 31-bit truncation, and code `755224`. Explain why `offset` equals 0.
 
-### Bài 2 — Kiểm tra tính tương thích
+### Exercise 2 — Check Compatibility
 
-Đối chiếu các mã của `C=0` đến `C=9` ở mục 5. Nếu một hệ thống cho ra mã khác, liệt kê thứ tự kiểm tra: biểu diễn counter, khóa, HMAC, dynamic truncation, modulo, cách hiển thị số 0 đầu và số chữ số.
+Compare codes for `C=0` through `C=9` from Section 5. If a system outputs different codes, list the inspection order: counter encoding, key, HMAC, dynamic truncation, modulo, leading-zero formatting, and digit count.
 
-### Bài 3 — Mô hình đồng bộ
+### Exercise 3 — Synchronization Model
 
-Dịch vụ dự kiến `C_server=50` và cho phép nhìn trước 5 bước. Phương tiện đã tạo hai mã chưa gửi, sau đó người dùng nhập mã ở counter `52`. Hãy cho biết cửa sổ kiểm tra và counter phải lưu sau khi chấp nhận. **Đáp án tự kiểm:** kiểm tra từ 50 tới 55; nếu mã khớp 52 thì counter tiếp theo là **53**.
+A service expects `C_server=50` and allows looking ahead 5 steps. The device generated two unsubmitted codes, then the user submits the code at counter `52`. State the checked window and the counter saved after acceptance. **Self-check:** checks 50 through 55; if matching 52, next counter is **53**.
 
-### Bài 4 — Chống replay
+### Exercise 4 — Replay Protection
 
-Giả sử hai yêu cầu gần như đồng thời mang cùng mã HOTP tại counter 200. Mô tả vì sao hai yêu cầu cùng được chấp nhận là một lỗi, và trạng thái cần được cập nhật nguyên tử ở đâu.
+Suppose two nearly simultaneous requests carry the same HOTP code at counter 200. Describe why accepting both is a bug and where state must be updated atomically.
 
-### Bài 5 — Đánh giá cửa sổ lớn
+### Exercise 5 — Assess Wide Windows
 
-Một dịch vụ dùng mã 6 chữ số và cửa sổ 100 vị trí nhưng không giới hạn thử. Hãy giải thích rủi ro xác suất đoán đúng tăng, vì sao không thể chỉ dựa vào HMAC để bảo vệ và biện pháp vận hành cần ưu tiên.
+A service uses 6-digit codes and a 100-position window with no attempt limit. Explain why guessing probability rises, why HMAC alone cannot protect it, and which operational controls take priority.
 
-### Bài 6 — Tách hai phương tiện
+### Exercise 6 — Separate Two Authenticators
 
-Một người có token phần cứng và ứng dụng HOTP trên điện thoại. Đề xuất cách quản lý khóa, counter và thu hồi từng phương tiện để mất điện thoại không buộc phải vô hiệu hóa token phần cứng.
+A person has a hardware token and an HOTP phone app. Propose how to manage keys, counters, and per-device revocation so losing the phone does not require disabling the hardware token.
 
-### Bài 7 — Phân biệt HOTP/TOTP
+### Exercise 7 — Distinguish HOTP/TOTP
 
-Phân loại các tình huống “bấm nút để hiện mã mới”, “mã tự đổi theo mỗi bước thời gian”, “token bị lệch sau nhiều lần bấm”, “thiết bị lệch đồng hồ”. Giải thích cơ chế liên quan thay vì chỉ nêu tên sản phẩm.
+Classify “press button for new code”, “code changes automatically per time step”, “token desynced after repeated presses”, and “device clock drifted”. Explain the underlying mechanics rather than just naming products.
 
-### Bài 8 — Threat model ngắn
+### Exercise 8 — Brief Threat Model
 
-Với một hệ thống dùng mật khẩu + HOTP, xác định tài sản và điểm tấn công tại: cấp khóa bằng QR, nhập mã trên trang giả, thử mã tự động, mất thiết bị, đặt lại MFA qua helpdesk và đánh cắp session. Đề xuất một kiểm soát chính cho mỗi điểm.
+For a password + HOTP system, identify assets and attack points at: QR provisioning, entering codes on fake sites, automated guessing, device loss, helpdesk MFA resets, and session theft. Propose one primary control per point.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. HOTP khác TOTP ở tham số biến đổi nào?
-2. Vì sao `C` được biểu diễn thành 8 byte big-endian thay vì chuỗi thập phân?
-3. HMAC khác một phép băm ghép chuỗi tùy ý thế nào?
-4. HMAC-SHA-1 trong RFC 4226 trả bao nhiêu byte?
-5. Vì sao offset trong dynamic truncation nằm từ 0 đến 15?
-6. Phép `AND 0x7F` ở byte đầu nhằm mục đích gì?
-7. Vì sao phải bổ sung số `0` đầu của mã?
-8. Khi chấp nhận mã tại counter 103, bộ đếm dự kiến tiếp theo là bao nhiêu?
-9. Hai mã ở hai counter khác nhau có thể trùng chuỗi 6 chữ số không?
-10. Vì sao cần kiểm tra và cập nhật counter một cách nguyên tử?
-11. Mở rộng look-ahead window làm tăng rủi ro gì?
-12. Vì sao không nên đặt lại counter về 0 với cùng khóa sau khi đã sử dụng?
-13. Khóa bí mật bị lộ có được khắc phục chỉ bằng đổi mật khẩu tài khoản không?
-14. HOTP có tự bảo vệ khỏi trang phishing chuyển tiếp mã không?
-15. Tại sao mã HOTP đúng không đồng nghĩa người dùng có quyền truy cập mọi tài nguyên?
+1. Which changing parameter distinguishes HOTP from TOTP?
+2. Why is `C` encoded as 8 bytes big-endian rather than a decimal string?
+3. How does HMAC differ from an arbitrary concatenated hash?
+4. How many bytes does HMAC-SHA-1 return in RFC 4226?
+5. Why does `offset` in dynamic truncation fall between 0 and 15?
+6. What is the purpose of `AND 0x7F` on the first byte?
+7. Why must leading `0`s be preserved in codes?
+8. When accepting a code at counter 103, what is the next expected counter?
+9. Can two different counters yield the same 6-digit string?
+10. Why must checking and updating the counter be atomic?
+11. What risk increases when widening the look-ahead window?
+12. Why should a counter never be reset to 0 with the same key after prior use?
+13. Can a leaked secret key be fixed merely by changing the account password?
+14. Does HOTP inherently protect against phishing sites relaying codes?
+15. Why does a valid HOTP code not automatically grant access to every resource?
 
-## 16. Checklist thiết kế và đánh giá HOTP
+## 16. HOTP Design and Review Checklist
 
-- [ ] Khóa `K` được sinh ngẫu nhiên mạnh và bảo vệ ở cả phương tiện lẫn dịch vụ.
-- [ ] Mỗi authenticator có `K` và counter riêng để quản lý, đồng bộ và thu hồi.
-- [ ] Thông điệp `C` được mã hóa **8 byte big-endian** và cùng thuật toán HMAC ở hai phía.
-- [ ] Phép rút gọn dùng **nibble thấp của byte cuối**, ghép bốn byte, bỏ bit cao và lấy modulo đúng.
-- [ ] Mã đầu ra được xử lý như **chuỗi đủ số chữ số**, không mất số 0 đầu.
-- [ ] Test vector công khai của RFC 4226 được kiểm tra trước khi tích hợp.
-- [ ] Dịch vụ chỉ chấp nhận các counter trong **cửa sổ giới hạn** và có cơ chế resynchronization riêng.
-- [ ] Mã đã được chấp nhận không được dùng lại tại cùng counter; cập nhật trạng thái **nguyên tử và bền vững**.
-- [ ] Có giới hạn thử, giám sát tấn công đoán mã và xử lý khóa/tạm dừng phù hợp.
-- [ ] Quy trình cấp phát `K`, đăng ký, thay phương tiện, mất thiết bị và recovery được bảo vệ.
-- [ ] Log, hỗ trợ và artifact không làm lộ `K`, mã còn hiệu lực hoặc dữ liệu cấp phát.
-- [ ] Session/token và phân quyền tiếp tục được bảo vệ sau khi bước HOTP thành công.
-- [ ] Người dùng được hiểu rằng **HOTP có thể bị phishing** và có đường báo cáo sự cố đáng tin cậy.
+- [ ] Key `K` is strongly randomly generated and protected on both authenticator and service.
+- [ ] Each authenticator has its own `K` and counter for management, sync, and revocation.
+- [ ] Message `C` is encoded as **8 bytes big-endian** with matching HMAC algorithm on both sides.
+- [ ] Truncation uses the **low nibble of the last byte**, combines four bytes, clears the top bit, and applies modulo properly.
+- [ ] Output codes are treated as **fixed-digit strings**, preserving leading zeros.
+- [ ] RFC 4226 public test vectors are verified prior to integration.
+- [ ] Service checks only counters in a **bounded window** with a separate resynchronization flow.
+- [ ] Accepted codes cannot be reused at the same counter; state updates are **atomic and durable**.
+- [ ] Attempt limits, guessing monitoring, and appropriate lockouts/delays are in place.
+- [ ] Provisioning `K`, enrollment, device replacement, lost devices, and recovery are protected.
+- [ ] Logs, support tools, and artifacts never expose `K`, active codes, or provisioning secrets.
+- [ ] Sessions/tokens and authorization remain protected after the HOTP step succeeds.
+- [ ] Users understand **HOTP can be phished** and have reliable incident reporting paths.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-- **HOTP = HMAC với khóa bí mật và bộ đếm, sau đó rút gọn động và lấy modulo** để tạo mã ngắn có số chữ số cố định.
-- **HMAC-SHA-1** trong RFC 4226 tạo 20 byte; **dynamic truncation** lấy offset từ 4 bit thấp của byte cuối, ghép 4 byte thành số không âm 31 bit.
-- **Counter là trạng thái bảo mật.** Đăng nhập thành công phải tiêu thụ counter phù hợp và chuyển tới vị trí tiếp theo; trạng thái phải được lưu chắc chắn, chống dùng lại và chống yêu cầu đồng thời.
-- **Look-ahead** giúp xử lý khi người dùng tạo vài mã chưa nhập nhưng phải giới hạn vì mở rộng số mã được chấp nhận làm tăng cơ hội đoán.
-- **Không cần đồng bộ đồng hồ**, nhưng phải kiểm soát đồng bộ counter; lệch quá xa cần resynchronization hoặc cấp lại phương tiện an toàn.
-- **Giữ kín khóa `K` từ lúc cấp phát đến khi thu hồi**; QR/URI chứa secret là dữ liệu nhạy cảm, không phải ảnh hướng dẫn vô hại.
-- **HOTP không tự chống phishing và không tự tạo MFA.** Tính an toàn phụ thuộc yếu tố kết hợp, giới hạn thử, quản lý phương tiện, bảo vệ phiên và phân quyền.
+- **HOTP = HMAC over secret key and counter, followed by dynamic truncation and modulo** to yield a fixed-digit short code.
+- **HMAC-SHA-1** in RFC 4226 yields 20 bytes; **dynamic truncation** derives an offset from the low 4 bits of the last byte and combines 4 bytes into a 31-bit non-negative integer.
+- **The counter is security state.** Successful login must consume the matching counter and advance past it; state must persist reliably against reuse and concurrent requests.
+- **Look-ahead** handles unsubmitted code generations yet must stay bounded because expanding valid candidates raises guessing odds.
+- **No clock sync needed**, yet counter sync must be governed; severe drift requires protected resynchronization or authenticator re-issuance.
+- **Keep `K` secret from provisioning through revocation**; secret-bearing QRs/URIs are sensitive credentials, not harmless help graphics.
+- **HOTP does not inherently resist phishing or create MFA alone.** Security relies on combined factors, attempt limits, device governance, session protection, and authorization.

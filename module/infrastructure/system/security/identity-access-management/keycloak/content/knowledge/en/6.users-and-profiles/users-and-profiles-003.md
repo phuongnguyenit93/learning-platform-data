@@ -1,54 +1,54 @@
-# User profile với thuộc tính được quản lý và không được quản lý
+# User Profile with Managed and Unmanaged Attributes
 
-## 1. User profile là hợp đồng dữ liệu của hồ sơ người dùng
+## 1. User Profile Is the Data Contract for User Profiles
 
-Một tài khoản Keycloak có thể chứa username, email, họ tên và nhiều thuộc tính bổ sung như phòng ban, mã nhân sự hoặc ngôn ngữ ưa thích. Nếu các thuộc tính được thêm tùy ý mà không có quy tắc, hệ thống dễ xuất hiện dữ liệu sai định dạng, trường trùng ý nghĩa hoặc thông tin nhạy cảm do người dùng tự sửa.
+A Keycloak account may hold username, email, first and last name, and many additional attributes such as department, employee ID, or preferred language. If attributes are added arbitrarily without rules, systems easily end up with malformed data, overlapping fields, or sensitive information editable by users themselves.
 
-User Profile cung cấp một lớp khai báo để mô tả thuộc tính: tên, cách hiển thị, ai được xem/sửa, khi nào bắt buộc và cách kiểm tra giá trị. Trong mô hình này cần phân biệt:
+User Profile provides a declarative layer to describe attributes: name, display settings, who can view/edit, when required, and how values are validated. Within this model, distinguish:
 
-- **Managed attribute:** thuộc tính đã được khai báo trong cấu hình User Profile.
-- **Unmanaged attribute:** thuộc tính chưa được khai báo trong cấu hình đó.
+- **Managed attribute:** an attribute declared in the User Profile configuration.
+- **Unmanaged attribute:** an attribute not declared in that configuration.
 
-Từ “managed” nói đến việc thuộc tính nằm trong hợp đồng profile. Nó không có nghĩa giá trị chắc chắn do quản trị viên nhập, cũng không có nghĩa dữ liệu không thể đến từ LDAP hoặc một nhà cung cấp danh tính.
+The word "managed" refers to the attribute being part of the profile contract. It does not mean the value is necessarily entered by an administrator, nor does it mean the data cannot originate from LDAP or an external identity provider.
 
-Bài học áp dụng cho quản trị danh tính nói chung, không phụ thuộc ngôn ngữ của ứng dụng đọc hồ sơ hoặc token.
+This lesson applies to identity governance in general, regardless of the language of the application reading the profile or tokens.
 
-## 2. Ba câu hỏi khác nhau về một thuộc tính
+## 2. Three Distinct Questions About an Attribute
 
-Khi gặp một trường như `department`, cần tách ba câu hỏi:
+When encountering a field like `department`, separate three questions:
 
-| Câu hỏi | Ví dụ |
+| Question | Example |
 |---|---|
-| Thuộc tính có được khai báo trong profile không? | `department` là managed hay unmanaged |
-| Nguồn nào có thẩm quyền cung cấp giá trị? | Người dùng, quản trị viên, HR, LDAP hoặc IdP |
-| Ai có thể nhận giá trị ở đầu ra? | Account Console, Admin API, token hoặc ứng dụng cụ thể |
+| Is the attribute declared in the profile? | Is `department` managed or unmanaged? |
+| Which source holds authority to supply the value? | User, administrator, HR, LDAP, or IdP |
+| Who can receive the value as output? | Account Console, Admin API, token, or specific application |
 
-Một thuộc tính có thể là managed, chỉ cho quản trị viên sửa, nhưng giá trị thực tế được đồng bộ từ hệ thống nhân sự. Một thuộc tính unmanaged có thể đã tồn tại từ trước và vẫn cần được kiểm kê. Việc thuộc tính hiển thị trong hồ sơ không có nghĩa nó tự động xuất hiện trong token.
+An attribute can be managed, editable only by admins, yet actually synchronized from an HR system. An unmanaged attribute may already exist from earlier integrations and still need inventorying. An attribute appearing in a profile does not mean it automatically appears in tokens.
 
-Thiết kế tốt ghi rõ cả ba khía cạnh, thay vì chỉ thêm một trường vào giao diện.
+Good design documents all three aspects instead of merely adding a field to the UI.
 
-## 3. Thuộc tính managed được mô tả bằng những gì?
+## 3. What Describes a Managed Attribute?
 
-Các nhóm cấu hình thường gồm:
+Configuration groups typically include:
 
-| Nhóm | Ý nghĩa |
+| Group | Meaning |
 |---|---|
-| `name` | Tên kỹ thuật dùng để tham chiếu thuộc tính |
-| `displayName` | Nhãn hiển thị, có thể phối hợp cơ chế bản địa hóa |
-| Kiểu đơn/đa giá trị | Một giá trị hay nhiều giá trị theo schema được hỗ trợ |
-| `permissions` | Chủ thể nào được xem và chỉnh sửa qua cơ chế profile |
-| `required` | Điều kiện yêu cầu thuộc tính phải có |
-| `validations` | Quy tắc kiểm tra định dạng, độ dài hoặc tập giá trị |
-| Annotations | Gợi ý trình bày trong giao diện hỗ trợ metadata đó |
-| Group | Nhóm các trường trên biểu mẫu nếu cấu hình sử dụng |
+| `name` | Technical name used to reference the attribute |
+| `displayName` | Display label, optionally paired with localization mechanisms |
+| Single/multi-valued | One value or multiple values per supported schema |
+| `permissions` | Which principals may view and edit via the profile mechanism |
+| `required` | Conditions requiring the attribute to be present |
+| `validations` | Rules checking format, length, or allowed value sets |
+| Annotations | Presentation hints in UIs supporting that metadata |
+| Group | Grouping of fields on forms if used by the configuration |
 
-Tên trường, cấu trúc JSON và khả năng giao diện cần được đối chiếu với phiên bản Keycloak đang dùng. Không coi một bản JSON lấy từ phiên bản khác là hợp đồng tương thích mặc định.
+Field names, JSON structure, and UI capabilities must be checked against the Keycloak version in use. Do not treat a JSON snippet taken from another version as a default compatible contract.
 
-### Các trường chuẩn có vị trí riêng
+### Standard Fields Have Their Own Placement
 
-Username, email, first name và last name thường là các trường chuẩn của hồ sơ. Khi thao tác với User Representation, một số trường này nằm ở cấp cao nhất, không phải tất cả đều được đặt vào map `attributes` như thuộc tính tự định nghĩa.
+Username, email, first name, and last name are typically standard profile fields. When working with a User Representation, several of these fields sit at the top level rather than all being placed inside the `attributes` map like custom attributes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```json
 {
@@ -63,24 +63,24 @@ Ví dụ khái niệm:
 }
 ```
 
-Đây là dữ liệu minh họa của một người dùng giả, không phải toàn bộ cấu hình User Profile. Với custom attributes, nhiều API biểu diễn giá trị dưới dạng mảng chuỗi ngay cả khi profile giới hạn thuộc tính đó là đơn giá trị. Không suy ra rằng một chuỗi chứa JSON sẽ tự trở thành một đối tượng có schema và phân quyền riêng.
+This is illustrative data for a synthetic user, not a full User Profile configuration. For custom attributes, many APIs represent values as string arrays even when the profile restricts the attribute to single-valued. Do not assume a string containing JSON will automatically become an object with its own schema and permissions.
 
-## 4. Quyền xem và sửa phải được thiết kế độc lập
+## 4. View and Edit Permissions Must Be Designed Independently
 
-Ví dụ ba thuộc tính:
+Consider three attributes:
 
-| Thuộc tính | Người dùng xem | Người dùng sửa | Quản trị viên xem/sửa |
+| Attribute | User View | User Edit | Admin View/Edit |
 |---|---|---|---|
-| `preferredLanguage` | Có | Có | Có |
-| `department` | Có | Không | Có theo quyền quản trị |
-| `employeeNumber` | Có nếu phù hợp nghiệp vụ | Không | Có theo quy trình cấp mã |
+| `preferredLanguage` | Yes | Yes | Yes |
+| `department` | Yes | No | Yes per admin permissions |
+| `employeeNumber` | Yes if business-appropriate | No | Yes per issuance workflow |
 
-Với các phiên bản hỗ trợ cấu trúc tương ứng, phần permissions có thể biểu diễn như sau:
+In versions supporting the corresponding structure, permissions can be expressed as:
 
 ```json
 {
   "name": "department",
-  "displayName": "Phong ban",
+  "displayName": "Department",
   "permissions": {
     "view": ["admin", "user"],
     "edit": ["admin"]
@@ -94,30 +94,30 @@ Với các phiên bản hỗ trợ cấu trúc tương ứng, phần permissions
 }
 ```
 
-Đoạn trên là một **phần tử thuộc tính** để xem xét trong cấu hình hiện có, không phải chỉ dẫn thay toàn bộ User Profile bằng một object rồi làm mất các trường chuẩn.
+The snippet above is a **single attribute element** to inspect within an existing configuration, not an instruction to replace the entire User Profile with one object and wipe out standard fields.
 
-Các nhãn `user` và `admin` ở đây mô tả ngữ cảnh/chủ thể mà cơ chế User Profile nhận biết. Chúng không có nghĩa bất kỳ tài khoản nào nhìn thấy chữ “admin” trên một token đều có quyền sửa người dùng. Quyền gọi Admin API và quyền quản trị realm vẫn được kiểm tra theo mô hình quản trị tương ứng.
+The labels `user` and `admin` here describe contexts/principals recognized by the User Profile mechanism. They do not mean any account seeing the word "admin" in a token has permission to edit users. Permission to call the Admin API and manage a realm is still checked under the corresponding administrative model.
 
-### Ẩn trên giao diện chưa đủ
+### Hiding in the UI Is Not Enough
 
-Nếu một trường không được người dùng sửa, cần kiểm chứng hành vi tại các đường cập nhật được hỗ trợ, không chỉ xem ô input có bị ẩn hay khóa không.
+If a field must not be edited by users, verify behavior across all supported update paths, not merely whether the input box is hidden or disabled.
 
-Account Console, biểu mẫu đăng ký, required action, Admin API, nguồn liên kết và các cơ chế tích hợp có thể có ngữ cảnh khác nhau. Cần xác định đường nào dùng kiểm tra User Profile và đường nào có thẩm quyền cập nhật dữ liệu theo cơ chế riêng.
+Account Console, registration forms, required actions, Admin API, federated sources, and integrations may operate under different contexts. Determine which paths enforce User Profile checks and which have authority to update data through their own mechanisms.
 
-Không đưa quyết định bảo mật vào annotation giao diện. Một lựa chọn như kiểu input, thứ tự trường hoặc nhãn chỉ hỗ trợ trình bày; permissions và validation phía máy chủ mới là các điều kiện cần kiểm chứng.
+Do not put security decisions into UI annotations. Options such as input type, field ordering, or labels only guide presentation; server-side permissions and validations are the conditions that must be verified.
 
-## 5. Thuộc tính bắt buộc và kiểm tra giá trị
+## 5. Required Attributes and Value Validation
 
-### 5.1. Required có thể phụ thuộc ngữ cảnh
+### 5.1. Required Can Be Context-Dependent
 
-Một thuộc tính có thể bắt buộc với người dùng nhưng không bắt buộc trong mọi thao tác quản trị, hoặc được yêu cầu khi một scope/điều kiện được cấu hình thỏa mãn. Khả năng cụ thể tùy phiên bản và schema User Profile.
+An attribute may be required for users but not required in every administrative operation, or required when a configured scope/condition is met. Exact capabilities depend on version and User Profile schema.
 
-Ví dụ phần tử thuộc tính cho ngôn ngữ ưa thích:
+Example attribute element for preferred language:
 
 ```json
 {
   "name": "preferredLanguage",
-  "displayName": "Ngon ngu uu tien",
+  "displayName": "Preferred language",
   "permissions": {
     "view": ["admin", "user"],
     "edit": ["admin", "user"]
@@ -134,18 +134,18 @@ Ví dụ phần tử thuộc tính cho ngôn ngữ ưa thích:
 }
 ```
 
-Không suy ra từ một field `required` rằng mọi tài khoản cũ sẽ tự bị chặn ở lần đăng nhập kế tiếp trong mọi cấu hình. Cần xem các flow, required action và cơ chế kiểm tra profile thực sự được bật cho phiên bản/môi trường đó.
+Do not infer from a `required` field that all legacy accounts will automatically be blocked on their next login across all configurations. Check which flows, required actions, and profile validation mechanisms are actually enabled in that version/environment.
 
-Nếu mục tiêu là buộc người dùng hiện hữu hoàn thiện hồ sơ, phải thiết kế và thử đúng hành trình đó. Nếu một trường bắt buộc chỉ cho admin sửa nhưng admin chưa cấp giá trị, người dùng có thể mắc kẹt ở bước hoàn thiện không thể tự giải quyết.
+If the goal is to force existing users to complete their profiles, design and test that exact journey. If a required field is only editable by admins and no admin has populated it yet, the user may get stuck at a completion step they cannot resolve themselves.
 
-### 5.2. Validator kiểm tra dữ liệu, không chứng minh thẩm quyền
+### 5.2. Validators Check Data, Not Authority
 
-Một mã nhân sự có thể được kiểm tra hình thức:
+An employee number may be format-checked:
 
 ```json
 {
   "name": "employeeNumber",
-  "displayName": "Ma nhan su",
+  "displayName": "Employee number",
   "permissions": {
     "view": ["admin", "user"],
     "edit": ["admin"]
@@ -163,23 +163,23 @@ Một mã nhân sự có thể được kiểm tra hình thức:
 }
 ```
 
-Regex chỉ nói giá trị có dạng `EMP-` cùng sáu chữ số. Nó không chứng minh mã đó thuộc người đang đăng nhập và không tự bảo đảm duy nhất trên toàn realm.
+Regex only states the value matches `EMP-` followed by six digits. It does not prove the code belongs to the logged-in person and does not automatically guarantee realm-wide uniqueness.
 
-Nếu nghiệp vụ yêu cầu uniqueness hoặc đối chiếu với hệ thống nhân sự, cần cơ chế quản lý có thẩm quyền và xử lý cạnh tranh phù hợp. Không mặc định custom attribute nhận được ràng buộc duy nhất chỉ vì đã khai báo managed.
+If business logic requires uniqueness or verification against an HR system, implement an authoritative management mechanism and proper concurrency handling. Do not assume a custom attribute receives a uniqueness constraint simply by being declared managed.
 
-Các quy tắc khác như độ dài, tập giá trị và số lượng giá trị cũng cần được kiểm tra trên đầu vào thật. Tránh những regex phức tạp không cần thiết và cân nhắc dữ liệu Unicode, khoảng trắng hoặc cách chuẩn hóa mà nghiệp vụ chấp nhận.
+Other rules such as length, allowed value sets, and value count must also be tested against real inputs. Avoid unnecessarily complex regexes and account for Unicode data, whitespace, or normalization accepted by the business.
 
-## 6. Unmanaged attributes là gì và vì sao chúng xuất hiện?
+## 6. What Are Unmanaged Attributes and Why Do They Appear?
 
-Một thuộc tính trở thành unmanaged khi tên của nó chưa nằm trong cấu hình User Profile hiện hành. Những nguồn thường gặp gồm:
+An attribute becomes unmanaged when its name is not declared in the active User Profile configuration. Common sources include:
 
-- Thuộc tính đã được tạo trước khi áp dụng schema profile rõ ràng.
-- Một công cụ quản trị hoặc tích hợp cũ thêm trường tùy ý.
-- Dữ liệu được import từ hệ thống khác.
-- Một mapper/provider sử dụng tên chưa được đưa vào hợp đồng profile.
-- Nhóm ứng dụng dùng các tên khác nhau cho cùng một ý nghĩa.
+- Attributes created before an explicit profile schema was applied.
+- Legacy admin tools or integrations adding arbitrary fields.
+- Data imported from another system.
+- A mapper/provider using a name not yet added to the profile contract.
+- Application teams using different names for the same concept.
 
-Ví dụ có đồng thời:
+For example, having all of these simultaneously:
 
 ```text
 department
@@ -188,24 +188,24 @@ department_name
 orgDepartment
 ```
 
-Chúng có thể là những tên kỹ thuật khác nhau dù người đọc nghĩ cùng nói về phòng ban. Nếu không quản lý, client này đọc trường này còn client khác đọc trường kia, dẫn đến dữ liệu và quyền không nhất quán.
+These may be distinct technical names even if a human thinks they all refer to department. Unmanaged, one client reads one field while another reads a different one, leading to inconsistent data and permissions.
 
-Unmanaged không tự đồng nghĩa “không có giá trị” hoặc “được phép để người dùng sửa”. Đây là trạng thái cần được xử lý theo chính sách, không phải một cấp độ tin cậy.
+Unmanaged does not automatically mean "valueless" or "safe for users to edit." It is a state that must be governed by policy, not a trust level.
 
-## 7. Các chính sách cho unmanaged attributes
+## 7. Policies for Unmanaged Attributes
 
-Các phiên bản có hỗ trợ cơ chế tương ứng thường cung cấp các lựa chọn khái niệm sau:
+Versions supporting the corresponding mechanism generally offer these conceptual options:
 
-| Chính sách | Cách hiểu |
+| Policy | Interpretation |
 |---|---|
-| `DISABLED` | Không cho unmanaged attributes tham gia như các thuộc tính được phép qua cơ chế profile |
-| `ENABLED` | Cho phép truy cập unmanaged attributes trong các ngữ cảnh mà chính sách hỗ trợ |
-| `ADMIN_VIEW` | Chỉ phía quản trị được xem unmanaged attributes, không mở chỉnh sửa qua chính sách này |
-| `ADMIN_EDIT` | Phía quản trị có thể xem và sửa unmanaged attributes |
+| `DISABLED` | Prevents unmanaged attributes from participating as permitted attributes via the profile mechanism |
+| `ENABLED` | Allows accessing unmanaged attributes in contexts supported by the policy |
+| `ADMIN_VIEW` | Only administrative contexts may view unmanaged attributes; does not open editing via this policy |
+| `ADMIN_EDIT` | Administrative contexts may view and edit unmanaged attributes |
 
-Cần đọc đúng semantics của phiên bản đang dùng, đặc biệt về việc chấp nhận/lưu đầu vào và dữ liệu đã tồn tại. Không giả định giá trị mặc định giống nhau ở mọi bản phát hành.
+Read the exact semantics of the version in use, particularly regarding accepting/persisting input and handling pre-existing data. Do not assume defaults are identical across releases.
 
-Ví dụ một field cấu hình:
+Example configuration field:
 
 ```json
 {
@@ -213,192 +213,192 @@ Ví dụ một field cấu hình:
 }
 ```
 
-Đây là phần minh họa của cấu hình, không phải payload đầy đủ để thay toàn bộ User Profile.
+This is an illustrative piece of configuration, not a full payload to replace the entire User Profile.
 
-### Chọn chính sách theo giai đoạn
+### Choosing Policies in Phases
 
-Trong quá trình chuyển từ hồ sơ tự do sang schema, một giai đoạn chỉ cho quản trị xem có thể giúp kiểm kê dữ liệu cũ mà chưa tiếp tục cho thêm tùy ý. Khi đã có hợp đồng đầy đủ, chính sách chặt hơn có thể phù hợp.
+When transitioning from free-form profiles to a schema, an admin-view-only phase can help inventory legacy data without allowing arbitrary new additions. Once a complete contract is established, a stricter policy may fit.
 
-Nếu một nhóm vẫn cần admin sửa dữ liệu cũ chưa khai báo, phải ghi rõ đó là giai đoạn chuyển tiếp và ai chịu trách nhiệm đưa những trường cần giữ vào schema. Không để một ngoại lệ tạm thời trở thành kho thuộc tính không có chủ sở hữu.
+If a team still needs admins to edit legacy undeclared data, document it as a transitional phase and assign ownership for bringing needed fields into the schema. Do not let a temporary exception turn into an unowned attribute dumping ground.
 
-Mở rộng chính sách cho người dùng có thể làm xuất hiện những đầu vào mà ứng dụng chưa dự kiến. Cần đánh giá các mapper, quy tắc phân quyền và chỗ sử dụng custom attributes trước khi cho phép.
+Opening the policy to end users can introduce inputs applications never anticipated. Evaluate mappers, authorization rules, and custom attribute consumers before enabling it.
 
-### Thay chính sách không phải một lệnh dọn dữ liệu
+### Changing Policy Is Not a Data Cleanup Command
 
-Tắt truy cập unmanaged attributes không nên được xem như bằng chứng đã xóa mọi bản sao dữ liệu khỏi database, backup, token hoặc hệ thống nhận. Hành vi lưu/cập nhật cụ thể phải được kiểm chứng theo phiên bản và đường thao tác.
+Disabling unmanaged attribute access should not be treated as proof that all copies of the data were deleted from databases, backups, tokens, or downstream systems. Specific storage/update behavior must be verified per version and operation path.
 
-Nếu cần xóa dữ liệu không còn được phép giữ, hãy thiết kế một quy trình dọn và kiểm chứng riêng. Nếu chỉ cần không cho người dùng sửa, đừng dùng việc “không thấy trên UI” để kết luận dữ liệu đã biến mất.
+If data must be purged because it is no longer permitted to be retained, design a dedicated cleanup and verification procedure. If the goal is merely preventing user edits, do not rely on "not visible in the UI" to conclude the data has vanished.
 
-## 8. Profile không thay cho quyền sở hữu nguồn dữ liệu
+## 8. Profile Does Not Replace Data Source Ownership
 
-Giả sử `department` lấy từ LDAP. Khai báo nó là managed giúp mô tả view/edit/validation trong profile, nhưng nguồn liên kết còn có chế độ đọc/ghi và mapping riêng.
+Suppose `department` comes from LDAP. Declaring it as managed describes view/edit/validation within the profile, while the federated source still has its own read/write modes and mappings.
 
-Cần có một bảng thẩm quyền:
+Maintain an authority table:
 
-| Thuộc tính | Nguồn chính | Ai sửa qua profile? | Khi đồng bộ xung đột |
+| Attribute | Primary Source | Who Edits via Profile? | On Sync Conflict |
 |---|---|---|---|
-| `preferredLanguage` | Người dùng | User và admin theo quyền | Theo quy ước đã chọn |
-| `department` | HR/directory | Thường không cho user tự sửa | Nguồn có thẩm quyền quyết định |
-| `employeeNumber` | HR | Admin được ủy quyền hoặc tích hợp | Không ghi đè bằng dữ liệu tự khai |
-| Thuộc tính lấy từ IdP | IdP theo hợp đồng tin cậy | Tùy nghiệp vụ | Cần xác định mapper và thời điểm cập nhật |
+| `preferredLanguage` | User | User and admin per permissions | Follow chosen convention |
+| `department` | HR/directory | Usually not self-editable by user | Authoritative source wins |
+| `employeeNumber` | HR | Authorized admin or integration | Never overwrite with self-asserted data |
+| Attribute from IdP | IdP per trust contract | Depends on business logic | Define mapper and update timing |
 
-Nếu cho người dùng sửa một giá trị nhưng lần đăng nhập sau mapper lại ghi đè, trải nghiệm sẽ khó hiểu. Nếu tin dữ liệu tự khai rồi đồng bộ ngược về nguồn chính, rủi ro có thể lớn hơn một lỗi hiển thị.
+If users are allowed to edit a value only for a mapper to overwrite it on the next login, the experience becomes confusing. If self-asserted data is trusted and synced back to the primary source, the risk may go far beyond a display bug.
 
-“Managed attribute” và “federated user” không loại trừ nhau. Một khái niệm nói về schema, khái niệm kia nói về nguồn/lưu trữ danh tính. Cả hai cần được thiết kế cùng nhau.
+"Managed attribute" and "federated user" are not mutually exclusive. One concept addresses schema, while the other addresses identity source/storage. Both must be designed together.
 
-## 9. Đưa thuộc tính vào token là một quyết định riêng
+## 9. Exposing Attributes in Tokens Is a Separate Decision
 
-Khai báo một trường trong User Profile không tự có nghĩa nó xuất hiện ở ID token, access token hoặc UserInfo. Các client scope và protocol mapper quyết định cách đưa dữ liệu ra những đầu ra tương ứng.
+Declaring a field in User Profile does not automatically put it into ID tokens, access tokens, or UserInfo. Client scopes and protocol mappers determine how data is emitted to those outputs.
 
-Ngược lại, không giả định đặt quyền view chỉ cho admin sẽ tự chặn mọi protocol mapper hoặc tích hợp đọc dữ liệu đó. Phải kiểm tra các đường phát hành và đọc dữ liệu thực tế.
+Conversely, do not assume setting view permission to admin-only automatically blocks every protocol mapper or integration from reading that data. You must inspect all actual issuance and read paths.
 
-Một hợp đồng claim cần nêu:
-
-```text
-Thuộc tính nguồn
-Ai có quyền thay giá trị
-Claim đầu ra và kiểu dữ liệu
-Client/scope được phép nhận
-Loại token hoặc endpoint nhận dữ liệu
-Mức độ nhạy cảm
-Độ mới cần thiết
-Ứng dụng sẽ dùng để hiển thị hay quyết định quyền
-```
-
-Ví dụ, `preferredLanguage` có thể chỉ phục vụ giao diện. `employeeNumber` có thể là dữ liệu nội bộ không cần đưa vào token của mọi ứng dụng. Một thuộc tính `tenantId` hoặc `accessLevel` có thể ảnh hưởng phân quyền nên không được để user tự đổi chỉ vì giao diện muốn có trường đó.
-
-Không coi thuộc tính chuỗi là bằng chứng thành viên tổ chức nếu chưa có nguồn cấp và quy tắc đối chiếu tài nguyên. API vẫn phải xác minh token và kiểm tra quyền trong đúng tenant.
-
-### Dữ liệu trong token có thể cũ
-
-Thay một thuộc tính trong hồ sơ không viết lại JWT đã phát hành. Ứng dụng có thể tiếp tục thấy giá trị cũ cho đến khi nhận token mới hoặc tra nguồn dữ liệu phù hợp.
-
-Nếu một thuộc tính ảnh hưởng quyền nhạy cảm và cần cập nhật nhanh, phải đánh giá thời hạn token và cách hệ thống nhận kiểm tra trạng thái. Không giải quyết bằng cách đưa ngày càng nhiều dữ liệu vào token rồi coi token là cơ sở dữ liệu hồ sơ tức thời.
-
-## 10. Chuyển thuộc tính cũ sang managed
-
-Một kế hoạch chuyển đổi nên bắt đầu từ kiểm kê, không phải lập tức bật required cho mọi trường.
-
-### Bước 1: tìm các tên và đường sử dụng
-
-Xác định thuộc tính nào tồn tại, có bao nhiêu dạng tên, nguồn nào ghi và client nào đang đọc. Không xuất toàn bộ dữ liệu người dùng vào một file chia sẻ để làm danh sách.
-
-### Bước 2: xác định hợp đồng chuẩn
-
-Với mỗi thuộc tính cần giữ, chốt:
+A claim contract should state:
 
 ```text
-Tên kỹ thuật ổn định
-Ý nghĩa và nguồn có thẩm quyền
-Đơn hay đa giá trị
-Quyền view/edit
-Validator
-Điều kiện required
-Đầu ra claim nếu có
-Chủ sở hữu vận hành
+Source attribute
+Who has permission to modify the value
+Output claim name and data type
+Permitted clients/scopes
+Target token types or endpoints
+Sensitivity level
+Required freshness
+Whether applications use it for display or authorization decisions
 ```
 
-### Bước 3: đánh giá dữ liệu hiện hữu
+For example, `preferredLanguage` may serve UI display only. `employeeNumber` may be internal data that does not need to enter tokens for every app. An attribute like `tenantId` or `accessLevel` may affect authorization and must not be user-editable simply because a UI wants the field.
 
-Dữ liệu cũ có thể vi phạm validator mới: mã quá dài, nhiều giá trị trong trường đơn, giá trị ngoài danh sách hoặc trường rỗng. Nếu bật schema nghiêm ngặt ngay, người dùng hoặc admin có thể không lưu được hồ sơ.
+Do not treat a string attribute as proof of organizational membership without an authoritative source and resource checks. APIs must still verify tokens and check permissions within the right tenant.
 
-Cần phân biệt dữ liệu cần làm sạch tự động, dữ liệu cần nguồn chính sửa và dữ liệu cần người dùng xác nhận. Không tự đoán giá trị của trường có ý nghĩa quyền hoặc nhận dạng.
+### Data in Tokens Can Be Stale
 
-### Bước 4: áp dụng theo giai đoạn
+Changing a profile attribute does not rewrite already-issued JWTs. Applications may continue seeing the old value until they obtain a new token or query an appropriate data source.
 
-Có thể khai báo thuộc tính và giới hạn edit trước, kiểm tra đường đọc/ghi, làm sạch dữ liệu rồi mới bật required trong các ngữ cảnh cần thiết. Nếu muốn yêu cầu hoàn thiện ở lần đăng nhập, cấu hình đúng cơ chế flow/required action của phiên bản đang dùng.
+If an attribute affects sensitive permissions and requires rapid updates, evaluate token lifetimes and how receiving systems check status. Do not solve this by stuffing ever more data into tokens and treating tokens as a real-time profile database.
 
-### Bước 5: xử lý unmanaged còn lại
+## 10. Migrating Legacy Attributes to Managed
 
-Chọn chính sách phù hợp và lập kế hoạch cho các trường không còn dùng. Đổi tên có thể cần chuyển dữ liệu và cập nhật mapper; tạo một tên mới không tự chuyển giá trị từ tên cũ.
+A migration plan should begin with inventorying, not immediately turning on `required` for every field.
 
-### Bước 6: kiểm chứng ứng dụng nhận
+### Step 1: Discover Names and Usage Paths
 
-Đối chiếu Account Console, Admin API, đăng ký, hoàn thiện profile, đồng bộ và các token/endpoint được phép phát hành. Không chỉ kiểm tra một biểu mẫu.
+Identify which attributes exist, how many name variants appear, which sources write them, and which clients read them. Do not export all user data into a shared file just to build an inventory list.
 
-## 11. Bài thực hành trên realm riêng
+### Step 2: Define the Standard Contract
 
-### 11.1. Chuẩn bị
+For each attribute to keep, lock down:
 
-Dùng realm lab như `profile-lab` và một user thử nghiệm `learner01`. Có một hồ sơ trình duyệt cho admin và một hồ sơ cho user để tránh nhầm phiên.
+```text
+Stable technical name
+Meaning and authoritative source
+Single or multi-valued
+View/edit permissions
+Validators
+Required conditions
+Claim output if any
+Operational owner
+```
 
-Ghi lại cấu hình User Profile hiện tại theo cách không làm lộ dữ liệu người dùng. Khi dùng trình chỉnh JSON, giữ nguyên các thuộc tính chuẩn và chỉ thêm/chỉnh phần cần học. Không dán các đoạn ví dụ rút gọn để thay toàn bộ cấu hình.
+### Step 3: Assess Existing Data
 
-### 11.2. Tạo ba managed attributes
+Legacy data may violate new validators: codes too long, multiple values in a single-valued field, values outside allowed lists, or empty fields. Turning on strict schema validation immediately could prevent users or admins from saving profiles.
 
-Tạo hoặc cập nhật:
+Distinguish data that can be cleaned automatically, data requiring correction at the primary source, and data requiring user confirmation. Do not guess values for fields affecting permissions or identity.
 
-| Thuộc tính | Cấu hình lab |
+### Step 4: Roll Out in Phases
+
+You can declare the attribute and restrict edit permissions first, verify read/write paths, clean the data, and only then enable `required` in the necessary contexts. If completion at login is desired, configure the exact flow/required action mechanism of the version in use.
+
+### Step 5: Handle Remaining Unmanaged Attributes
+
+Choose an appropriate policy and plan for deprecated fields. Renaming may require migrating data and updating mappers; creating a new name does not automatically move values from the old name.
+
+### Step 6: Verify Consuming Applications
+
+Check Account Console, Admin API, registration, profile completion, synchronization, and permitted tokens/endpoints. Do not test only a single form.
+
+## 11. Lab Exercise on a Dedicated Realm
+
+### 11.1. Preparation
+
+Use a lab realm such as `profile-lab` and a test user `learner01`. Use one browser profile for admin and another for the user to avoid mixing sessions.
+
+Record the current User Profile configuration without exposing real user data. When using the JSON editor, preserve standard attributes and only add/edit the sections needed for learning. Do not paste stripped-down example snippets to overwrite the entire configuration.
+
+### 11.2. Create Three Managed Attributes
+
+Create or update:
+
+| Attribute | Lab Configuration |
 |---|---|
-| `preferredLanguage` | User/admin xem và sửa, một giá trị, thuộc `vi` hoặc `en` |
-| `department` | User xem, admin sửa, giới hạn độ dài |
-| `employeeNumber` | User không tự sửa, kiểm tra dạng `EMP-` cùng sáu chữ số |
+| `preferredLanguage` | User/admin view and edit, single-valued, in `vi` or `en` |
+| `department` | User view, admin edit, length limit |
+| `employeeNumber` | Not self-editable by user, checked as `EMP-` plus six digits |
 
-Chưa bật required cho mọi trường ngay. Đầu tiên kiểm tra khả năng nhập và quyền; sau đó bật required có chủ đích cho một trường và quan sát đúng flow.
+Do not enable `required` on every field right away. First test input handling and permissions; then intentionally enable `required` on one field and observe the exact flow.
 
-### 11.3. Kiểm tra theo vai trò và đầu vào
+### 11.3. Test by Role and Input
 
-Trong ngữ cảnh user:
+In the user context:
 
-1. Đổi `preferredLanguage` sang một giá trị hợp lệ.
-2. Thử giá trị ngoài tập cho phép bằng đường cập nhật được hỗ trợ của lab.
-3. Xác nhận `department` không được user tự sửa.
-4. Xác nhận trường ẩn hoặc khóa trên UI không phải bằng chứng duy nhất cho quyền máy chủ.
+1. Change `preferredLanguage` to a valid value.
+2. Try a value outside the allowed set through the lab's supported update path.
+3. Confirm `department` cannot be edited by the user.
+4. Confirm a hidden or disabled UI field is not the sole proof of server-side permission.
 
-Trong ngữ cảnh quản trị:
+In the administrative context:
 
-1. Đặt `department` cho user.
-2. Thử `employeeNumber` sai định dạng, quan sát lỗi validation.
-3. Đặt một giá trị hợp lệ rồi xem lại hồ sơ user.
-4. Kiểm tra role quản trị cần thiết, không dùng quyền toàn nền tảng cho mọi phép thử nếu không cần.
+1. Set `department` for the user.
+2. Try an invalid `employeeNumber` format and observe the validation error.
+3. Set a valid value and review the user profile again.
+4. Verify required administrative roles rather than using platform-wide superuser rights for every test if unnecessary.
 
-Không ghi mật khẩu, token hoặc thông tin người dùng thật vào kết quả lab.
+Do not record passwords, tokens, or real personal data in lab results.
 
-### 11.4. Quan sát một unmanaged attribute
+### 11.4. Observe an Unmanaged Attribute
 
-Trong một lab có dữ liệu thử phù hợp, có thể dùng thuộc tính `legacyCode` chưa khai báo để so sánh các chính sách unmanaged. Cách tạo/quan sát phải theo API hoặc công cụ được phiên bản đó hỗ trợ; không chỉnh trực tiếp database để né cơ chế profile.
+In a lab with suitable test data, you can use an undeclared `legacyCode` attribute to compare unmanaged policies. Creation/observation must follow APIs or tools supported by that version; do not edit the database directly to bypass profile checks.
 
-Đổi từng chính sách một, kiểm tra user/admin được xem hoặc sửa gì, rồi ghi kết quả. Không kỳ vọng một giá trị bị từ chối qua profile sẽ vẫn được lưu chỉ vì công cụ đã gửi HTTP request.
+Switch policies one at a time, check what user/admin can view or edit, and record results. Do not expect a value rejected by profile checks to still be saved simply because a tool sent an HTTP request.
 
-Sau đó khai báo `legacyCode` thành managed với quyền cụ thể và quan sát nó được xử lý theo metadata riêng. Kiểm tra cả giá trị hiện hữu, không chỉ trường mới tạo.
+Then declare `legacyCode` as managed with explicit permissions and observe it being handled according to its metadata. Check existing values as well, not only newly created fields.
 
-## 12. Ma trận kiểm chứng
+## 12. Verification Matrix
 
-| Trường hợp | Câu hỏi cần trả lời |
+| Case | Question to Answer |
 |---|---|
-| User xem managed attribute | Có phù hợp quyền view không? |
-| User sửa trường admin-only | Máy chủ có từ chối/bảo toàn đúng dữ liệu theo cơ chế hỗ trợ không? |
-| Admin sửa managed attribute | Quyền quản trị và validator đều được áp dụng đúng không? |
-| Giá trị sai định dạng | Có bị từ chối với thông báo phù hợp không? |
-| Thiếu trường required | Ngữ cảnh nào yêu cầu và user có khả năng hoàn thiện không? |
-| Unmanaged attribute | Chính sách hiện tại cho phép ngữ cảnh nào xem/sửa? |
-| Đồng bộ/IdP | Nguồn có thẩm quyền có ghi đè hoặc xung đột không? |
-| Token/UserInfo | Chỉ các client/scope dự kiến nhận dữ liệu không? |
-| Dữ liệu cũ | Có còn lưu/cần dọn ở những nơi nào? |
-| Nâng phiên bản | Schema, mặc định và hành vi có thay đổi không? |
+| User views managed attribute | Does it match view permissions? |
+| User edits admin-only field | Does the server reject or preserve data properly via supported mechanisms? |
+| Admin edits managed attribute | Are both admin permissions and validators applied properly? |
+| Malformed value | Is it rejected with an appropriate message? |
+| Missing required field | Which context requires it and can the user complete it? |
+| Unmanaged attribute | Which contexts does the current policy allow to view/edit? |
+| Sync/IdP | Does the authoritative source overwrite or conflict? |
+| Token/UserInfo | Do only intended clients/scopes receive the data? |
+| Legacy data | Where does it still reside or require cleanup? |
+| Version upgrade | Did schema, defaults, and behavior change? |
 
-Khi kiểm tra quyền sửa, nên đối chiếu dữ liệu sau thao tác và mã lỗi/response theo API thực tế. Không chỉ dựa vào việc nút Save đã được bấm hoặc một request đã rời trình duyệt.
+When testing edit permissions, verify persisted data after the operation and inspect actual API status codes/responses. Do not rely solely on whether a Save button was clicked or a request left the browser.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-**Khai báo managed rồi coi dữ liệu là đáng tin.** Schema và regex không chứng minh người dùng có thẩm quyền tự khai một mã nhân sự, tenant hoặc quyền truy cập.
+**Declaring an attribute managed and assuming the data is trustworthy.** Schemas and regexes do not prove a user has authority to self-assert an employee ID, tenant, or access permission.
 
-**Cho user sửa trường dùng để phân quyền.** Một trường như `accessLevel` có thể trở thành đường nâng quyền nếu mapper/API tin nó mà không có nguồn quản lý phù hợp.
+**Letting users edit fields used for authorization.** A field like `accessLevel` can become a privilege escalation path if mappers/APIs trust it without proper authoritative management.
 
-**Dùng annotation để bảo vệ trường.** Giao diện không thay cho kiểm tra quyền ở đường cập nhật.
+**Using annotations to protect fields.** UI hints do not replace permission checks on update paths.
 
-**Bật required trước khi xử lý dữ liệu và quyền edit.** Người dùng có thể bị yêu cầu bổ sung một trường mà chính họ không được sửa.
+**Enabling `required` before handling data and edit permissions.** Users may be forced to fill out a field they are not permitted to edit.
 
-**Mở unmanaged để tránh mọi lỗi tích hợp.** Cách này có thể tiếp tục tăng dữ liệu không có hợp đồng và mở đầu vào ngoài dự kiến.
+**Enabling unmanaged attributes to avoid all integration errors.** This continues accumulating uncontracted data and opens unexpected input vectors.
 
-**Tắt unmanaged rồi coi là đã xóa dữ liệu.** Cần kiểm kê lưu trữ, backup, mappers và hệ thống nhận riêng.
+**Disabling unmanaged attributes and assuming data is deleted.** Storage, backups, mappers, and downstream consumers must be inventoried separately.
 
-**Đưa mọi thuộc tính vào mọi token.** Điều đó tăng phạm vi lộ dữ liệu, kích thước token và sự phụ thuộc giữa các hệ thống.
+**Putting every attribute into every token.** This increases data exposure scope, token size, and cross-system coupling.
 
-**Cho rằng đổi profile tự cập nhật mọi token cũ.** Token đã phát hành có vòng đời riêng và có thể chứa dữ liệu cũ.
+**Assuming profile changes update all existing tokens.** Issued tokens have their own lifecycle and may retain stale data.
 
-## 14. Hợp đồng profile có thể vận hành lâu dài
+## 14. A Profile Contract Sustainable for Operations
 
-Mỗi managed attribute nên có chủ sở hữu, ý nghĩa ổn định, nguồn cấp, quyền đọc/ghi và cách phát hành dữ liệu rõ ràng. Các unmanaged attributes cần được xem như phần cần kiểm kê hoặc ngoại lệ có kiểm soát, không phải vùng dữ liệu tự do mặc định.
+Every managed attribute should have an owner, stable meaning, feeding source, clear read/edit permissions, and explicit issuance rules. Unmanaged attributes should be treated as items to inventory or controlled exceptions, not a default free-for-all data zone.
 
-User Profile giúp Keycloak đưa cấu trúc và kiểm tra vào hồ sơ. Để hợp đồng đó an toàn, phải nối nó với quản trị nguồn danh tính, các đường cập nhật và chính sách dữ liệu của ứng dụng nhận. Khi các phần này nhất quán, hồ sơ vừa dễ quản trị vừa tránh biến dữ liệu tự khai thành quyền truy cập không được kiểm soát.
+User Profile helps Keycloak bring structure and validation to profiles. To keep that contract secure, connect it with identity source governance, all update paths, and consuming application data policies. When these parts align, profiles remain both manageable and protected against turning self-asserted data into unchecked privileges.

@@ -1,30 +1,30 @@
-# Unicode normalization: chuẩn hóa chuỗi trước khi kiểm tra và xử lý dữ liệu
+# Unicode Normalization: Normalizing Strings Before Validating and Processing Data
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong ứng dụng, hai chuỗi **trông giống nhau** không nhất thiết chứa cùng một dãy mã Unicode. Ví dụ, ký tự `é` có thể biểu diễn bằng một code point `U+00E9` hoặc bằng chữ `e` (`U+0065`) theo sau là dấu sắc kết hợp (`U+0301`). Nếu tầng đăng ký, đăng nhập, database, cache và bộ kiểm tra đầu vào so sánh các biểu diễn đó theo những cách khác nhau, ứng dụng có thể gặp lỗi nhận diện tài khoản, trùng lặp định danh, kiểm tra chính sách không nhất quán hoặc bỏ sót dữ liệu nguy hiểm.
+In applications, two strings that **look identical** do not necessarily contain the same sequence of Unicode code points. For example, the character `é` can be represented by a single code point `U+00E9` or by the letter `e` (`U+0065`) followed by a combining acute accent (`U+0301`). If the registration layer, login layer, database, cache, and input validator compare those representations differently, the application may suffer from account-recognition failures, duplicate identifiers, inconsistent policy enforcement, or missed dangerous data.
 
-**Unicode normalization** là quá trình đưa một chuỗi Unicode về một trong các dạng chuẩn được xác định, nhằm tạo ra biểu diễn ổn định cho các chuỗi tương đương theo loại chuẩn hóa được chọn. Nó thuộc nhóm kỹ thuật **canonicalization**: thống nhất cách biểu diễn dữ liệu trước khi so sánh, kiểm tra hoặc sử dụng theo hợp đồng của ứng dụng.
+**Unicode normalization** is the process of converting a Unicode string into one of the defined standard forms to produce a stable representation for strings equivalent under the chosen normalization type. It belongs to the family of **canonicalization** techniques: unifying data representation before comparing, validating, or using it under the application's contract.
 
-Trong mô-đun **Injection Prevention**, chuẩn hóa Unicode đặc biệt quan trọng khi dữ liệu không tin cậy được dùng trong SQL/NoSQL, OS command, LDAP, XPath, template, HTML/JavaScript hoặc prompt cho mô hình ngôn ngữ. **Chuẩn hóa không tự loại bỏ injection**. Nó làm rõ giá trị cần kiểm tra; kỹ thuật chống injection thực sự vẫn phải áp dụng ở đúng sink, ví dụ prepared statement, allowlist cấu trúc, output encoding và phân quyền công cụ.
+In the **Injection Prevention** module, Unicode normalization is especially important when untrusted data is used in SQL/NoSQL, OS commands, LDAP, XPath, templates, HTML/JavaScript, or prompts for language models. **Normalization does not eliminate injection by itself.** It clarifies the value to inspect; true anti-injection defenses must still be applied at the sink—such as prepared statements, structural allowlists, output encoding, and tool permission controls.
 
-Sau bài này, người học có thể phân biệt NFC/NFD/NFKC/NFKD, thiết kế thứ tự decode–normalize–validate hợp lý, nhận diện nguy cơ biến đổi chuỗi sau kiểm tra, lựa chọn chính sách cho định danh và văn bản hiển thị, và kiểm thử các trường hợp Unicode tương đương hoặc dễ gây nhầm lẫn.
+After this lesson, learners can distinguish NFC/NFD/NFKC/NFKD, design a sound decode–normalize–validate order, recognize risks of post-validation string transformations, choose policies for identifiers and display text, and test equivalent or visually confusable Unicode cases.
 
-## 2. Bốn dạng chuẩn hóa Unicode
+## 2. The Four Unicode Normalization Forms
 
-Unicode định nghĩa hai khái niệm tương đương quan trọng:
+Unicode defines two key equivalence concepts:
 
-- **Canonical equivalence (tương đương chuẩn tắc):** hai dãy code point được xem là biểu diễn cùng một nội dung văn bản theo quy tắc Unicode, ví dụ `é` và `e` cộng dấu sắc kết hợp.
-- **Compatibility equivalence (tương đương tương thích):** có thể thêm các ký tự mang hình thức hoặc vai trò khác nhau nhưng cùng biểu diễn nền tảng theo quy tắc tương thích, ví dụ chữ Latin dạng fullwidth và chữ Latin thông thường. Đây là quan hệ rộng hơn, và có thể làm mất khác biệt có ý nghĩa trong một số nghiệp vụ.
+- **Canonical equivalence:** two code point sequences are considered to represent the same text content under Unicode rules—for example, `é` and `e` plus a combining acute accent.
+- **Compatibility equivalence:** additionally groups characters that differ in appearance or formatting role while sharing an underlying representation under compatibility rules—for example, fullwidth Latin letters and standard Latin letters. This is a broader relation and can erase meaningful distinctions in some domains.
 
-| Dạng | Tên tiếng Anh | Tác dụng chính | Cân nhắc bảo mật |
+| Form | Full Name | Primary Effect | Security Considerations |
 | --- | --- | --- | --- |
-| **NFC** | Normalization Form C | Canonical decomposition rồi canonical composition; đưa nhiều ký tự có dấu về dạng ghép khi có thể. | Thường phù hợp với văn bản người dùng khi muốn đồng nhất tương đương chuẩn tắc, nhưng không loại bỏ mọi ký tự dễ nhầm lẫn. |
-| **NFD** | Normalization Form D | Canonical decomposition; tách ký tự thành các thành phần tương đương chuẩn tắc. | Hữu ích khi quy trình cần thành phần tách rời; độ dài code point có thể tăng. |
-| **NFKC** | Normalization Form KC | Compatibility decomposition rồi canonical composition; có thể gộp các biến thể hình thức về ký tự thông thường. | Có thể tạo va chạm giữa những giá trị ban đầu khác nhau; phải là quyết định rõ ràng của hợp đồng dữ liệu. |
-| **NFKD** | Normalization Form KD | Compatibility decomposition; giữ các thành phần ở dạng tách. | Có thể thay đổi biểu diễn nhiều hơn NFC/NFD; cần thận trọng với tên, định danh, tìm kiếm và nội dung cần bảo toàn. |
+| **NFC** | Normalization Form C | Canonical decomposition followed by canonical composition; combines many accented characters into composed form where possible. | Often suitable for user text when unifying canonical equivalence, but does not remove all confusable characters. |
+| **NFD** | Normalization Form D | Canonical decomposition; splits characters into canonically equivalent components. | Useful when workflows need decomposed components; code point length may increase. |
+| **NFKC** | Normalization Form KC | Compatibility decomposition followed by canonical composition; can fold stylistic variants into ordinary characters. | Can cause collisions between originally distinct values; must be an explicit data-contract decision. |
+| **NFKD** | Normalization Form KD | Compatibility decomposition; keeps components in decomposed form. | Can alter representations even more than NFC/NFD; use caution with names, identifiers, search, and content requiring preservation. |
 
-Ví dụ JavaScript/TypeScript (chuỗi Unicode là dữ liệu, không phải byte tùy ý):
+JavaScript/TypeScript example (Unicode strings are text data, not arbitrary bytes):
 
 ```ts
 const composed = "\u00E9";           // é: U+00E9
@@ -43,119 +43,119 @@ console.log(fullwidthA.normalize("NFKC") === "A");    // true
 console.log("\u2460".normalize("NFKC"));             // "1": ① -> 1
 ```
 
-Một dạng chuẩn hóa thường **idempotent**: chuẩn hóa một chuỗi đã ở đúng dạng sẽ không tiếp tục làm thay đổi nó khi dùng cùng dạng và cùng cách triển khai. Ví dụ `x.normalize("NFC").normalize("NFC")` có cùng kết quả với `x.normalize("NFC")`. Tuy nhiên, điều đó không cho phép ứng dụng tùy ý thực hiện các kiểu biến đổi **khác nhau** ở nhiều tầng.
+A normalization form is generally **idempotent**: normalizing a string already in that form causes no further changes when using the same form and implementation. For example, `x.normalize("NFC").normalize("NFC")` produces the same result as `x.normalize("NFC")`. However, that does not justify arbitrarily running **different** transformations across multiple layers.
 
-### Không nhầm “trông giống” với “tương đương Unicode”
+### Do Not Confuse “Looks Similar” with “Unicode Equivalent”
 
-Hai ký tự có hình dáng gần như nhau nhưng thuộc hệ chữ khác nhau có thể **không được** NFC hoặc NFKC đưa về một giá trị. Ví dụ ký tự `a` Latin và ký tự `а` Cyrillic có thể nhìn gần giống nhau, nhưng có code point khác và vẫn khác nhau sau chuẩn hóa Unicode thông thường.
+Two visually nearly identical characters from different scripts may **not** be collapsed to one value by NFC or NFKC. For example, Latin `a` and Cyrillic `а` look virtually identical, yet have distinct code points and remain distinct after standard Unicode normalization.
 
-Đây là nhóm vấn đề **visual confusables/homoglyphs**, không được giải quyết chỉ bằng `normalize()`. Với tên miền quốc tế, identifier hoặc nhãn hiển thị có nguy cơ giả mạo, cần chính sách ký tự, phát hiện confusable và tiêu chuẩn chuyên biệt cho từng loại dữ liệu. Không tự áp dụng NFKC như bộ lọc chống giả mạo toàn diện.
+This falls under **visual confusables/homoglyphs**, which `normalize()` alone cannot solve. For internationalized domain names, identifiers, or display labels exposed to spoofing risks, apply character-set policies, confusable detection, and domain-specific standards. Never rely on NFKC as an all-purpose anti-spoofing filter.
 
-## 3. Chuẩn hóa khác gì decoding, encoding và case folding?
+## 3. How Normalization Differs from Decoding, Encoding, and Case Folding
 
-Các phép biến đổi dưới đây giải quyết các vấn đề khác nhau:
+The following transformations solve distinct problems:
 
-| Thao tác | Ví dụ | Mục đích |
+| Operation | Example | Purpose |
 | --- | --- | --- |
-| **Character decoding** | Đọc byte UTF-8 thành chuỗi Unicode | Giải mã byte theo bảng mã; cần xác định encoding và xử lý input malformed. |
-| **Percent-decoding** | `%C3%A9` thành `é` theo UTF-8 trong đúng thành phần URL | Giải mã cú pháp truyền tải; không phải Unicode normalization. |
-| **Unicode normalization** | `e\u0301` thành `é` với NFC | Đồng nhất biểu diễn Unicode theo dạng được chọn. |
-| **Case mapping / case folding** | `A` thành `a` theo chính sách so khớp | Xử lý khác biệt chữ hoa/chữ thường; không phải NFC/NFKC. |
-| **Output encoding** | `<` thành `&lt;` trong ngữ cảnh văn bản HTML | Ngăn dữ liệu bị trình duyệt hiểu thành cú pháp HTML. |
-| **Escaping/parameterization theo sink** | SQL placeholder `$1` với giá trị truyền riêng | Ngăn dữ liệu trở thành cú pháp truy vấn/lệnh ở hệ thống đích. |
+| **Character decoding** | Reading UTF-8 bytes into a Unicode string | Decodes bytes per character encoding; requires specifying encoding and handling malformed input. |
+| **Percent-decoding** | `%C3%A9` to `é` as UTF-8 in the right URL component | Decodes transport syntax; not Unicode normalization. |
+| **Unicode normalization** | `e\u0301` to `é` under NFC | Unifies Unicode representation per chosen form. |
+| **Case mapping / case folding** | `A` to `a` under matching policy | Handles casing differences; not NFC/NFKC. |
+| **Output encoding** | `<` to `&lt;` in HTML text context | Prevents browsers from interpreting data as HTML syntax. |
+| **Sink-specific escaping/parameterization** | SQL placeholder `$1` with separately bound value | Prevents data from becoming query/command syntax in the target system. |
 
-Khi nhập `%65%CC%81` từ thành phần URL được định nghĩa là UTF-8, bộ giải mã sẽ cho chuỗi `e` + dấu sắc kết hợp; tiếp theo NFC có thể đưa chuỗi đó thành `é`. Nếu lớp gateway và backend giải mã phần trăm khác nhau hoặc một lớp giải mã lại giá trị đã giải mã, kết quả kiểm tra và kết quả sử dụng có thể khác nhau.
+When `%65%CC%81` arrives from a UTF-8 URL component, the decoder produces `e` + combining acute accent; subsequent NFC converts it to `é`. If the gateway and backend percent-decode differently, or one layer re-decodes an already-decoded value, the validated and consumed values can diverge.
 
-**Thứ tự xử lý phải có chủ sở hữu rõ ràng.** Thường nên parse và decode đúng một lần theo quy tắc của giao thức, rồi chuẩn hóa theo chính sách của trường, kiểm tra trên giá trị chuẩn cuối cùng, sau đó xử lý an toàn tại sink. Một số giao thức hoặc loại dữ liệu có quy tắc riêng, nên không thể áp dụng một chuỗi biến đổi duy nhất cho mọi request.
+**Processing order must have an explicit owner.** Normally, parse and decode once per protocol rules, then normalize according to field policy, validate on the final canonical value, and finally handle safely at the sink. Some protocols or data types have specialized rules, so a single transformation pipeline cannot be applied blindly to every request.
 
-Chuyển chữ hoa/thường cũng có các trường hợp phụ thuộc ngôn ngữ (ví dụ chữ `I`/`i` trong tiếng Thổ Nhĩ Kỳ). Nếu ứng dụng cần **Unicode case-insensitive matching** đầy đủ, nên dùng cơ chế case folding/collation phù hợp với phiên bản Unicode và locale đã lựa chọn. `toLowerCase()` trong JavaScript không tương đương mọi thuật toán case folding của Unicode; không tự giả định nó là khóa so khớp quốc tế hoàn chỉnh.
+Case conversion also has language-specific rules (such as `I`/`i` in Turkish). If an application needs full **Unicode case-insensitive matching**, use case-folding/collation mechanisms aligned with a chosen Unicode version and locale. JavaScript's `toLowerCase()` is not equivalent to all Unicode case-folding algorithms; do not assume it serves as a complete international matching key.
 
-## 4. Ranh giới tin cậy và thứ tự kiểm tra an toàn
+## 4. Trust Boundaries and Safe Validation Ordering
 
 ```mermaid
 flowchart LR
-    A["Input không tin cậy<br/>URL / JSON / cookie / file"] --> B["Giới hạn kích thước thô"]
-    B --> C["Parse và decode theo giao thức"]
-    C --> D["Canonicalize theo chính sách của từng field"]
-    D --> E["Validate kiểu / độ dài / allowlist / quyền"]
-    E --> F["Dùng dữ liệu tại sink an toàn<br/>SQL bind, HTML encode, OS API, LLM policy"]
+    A["Untrusted input<br/>URL / JSON / cookie / file"] --> B["Limit raw size"]
+    B --> C["Parse and decode per protocol"]
+    C --> D["Canonicalize per field policy"]
+    D --> E["Validate type / length / allowlist / permissions"]
+    E --> F["Use data at safe sink<br/>SQL bind, HTML encode, OS API, LLM policy"]
 ```
 
-Một quy trình phòng vệ thường gồm:
+A defensive pipeline typically includes:
 
-1. **Giới hạn đầu vào thô.** Giới hạn byte của request, header, file và độ sâu cấu trúc trước khi thực hiện các phép biến đổi tốn tài nguyên.
-2. **Giải mã đúng giao thức.** Dùng parser đã được duy trì cho HTTP/JSON/multipart/URL. Xác định một lớp chịu trách nhiệm percent-decoding, JSON decoding và chuyển byte sang Unicode. Không tự động giải mã nhiều lần.
-3. **Lựa chọn chính sách chuẩn hóa theo trường.** Chẳng hạn tên hiển thị dùng NFC; tên tài khoản có thể dùng NFC cộng quy tắc ký tự cụ thể; dữ liệu cần so khớp đặc biệt có thể dùng NFKC theo hợp đồng.
-4. **Kiểm tra trên giá trị sẽ sử dụng.** Validate kiểu, ký tự cho phép, min/max byte/code point, cấu trúc, giá trị enum và quy tắc nghiệp vụ **sau** các biến đổi đã được cho phép. Có thể cần kiểm tra thêm kích thước sau chuẩn hóa.
-5. **Đảm bảo tính nhất quán khi lưu và truy xuất.** Nếu dùng một khóa tìm kiếm chuẩn hóa, hãy tạo/so sánh/lưu khóa bằng cùng quy tắc; database và bộ nhớ đệm phải thống nhất với tầng ứng dụng.
-6. **Bảo vệ tại sink.** Prepared statement cho SQL, không truyền filter NoSQL tùy ý, không nối shell command, không đưa dữ liệu vào template như mã nguồn, encode đầu ra HTML theo ngữ cảnh và giới hạn quyền hành động của LLM.
+1. **Bound raw input.** Limit byte size of requests, headers, files, and structural depth before running costly transformations.
+2. **Decode per protocol.** Use maintained parsers for HTTP/JSON/multipart/URL. Designate one layer responsible for percent-decoding, JSON decoding, and byte-to-Unicode conversion. Never decode repeatedly by guesswork.
+3. **Select normalization policy per field.** For example, display names use NFC; account names might use NFC plus specific character rules; specialized search keys might use NFKC by contract.
+4. **Validate on the value actually used.** Validate types, allowed characters, min/max bytes/code points, structure, enums, and business rules **after** permitted transformations. Size limits may also need re-checking post-normalization.
+5. **Maintain consistency across storage and retrieval.** If using a normalized lookup key, compute, compare, and store the key using the same rules; database and cache must match the application layer.
+6. **Protect at the sink.** Use prepared statements for SQL, avoid arbitrary NoSQL filters, avoid concatenating shell commands, keep user input out of template source, context-encode HTML output, and restrict LLM action permissions.
 
-Quy trình này không có nghĩa là cứ chuẩn hóa mọi chuỗi. **Token, mật khẩu, chữ ký số, khóa nhị phân, dữ liệu đã được MAC, định danh giao thức và payload cần xác minh byte nguyên bản** có thể phải giữ đúng biểu diễn ban đầu. Nếu một chuẩn xác thực định nghĩa canonicalization riêng, chỉ áp dụng đúng quy tắc đó và đúng thời điểm. Thay đổi byte trước khi kiểm tra chữ ký hoặc trước khi xác thực mật khẩu có thể phá hợp đồng bảo mật; những hệ thống mật khẩu có Unicode normalization phải công bố chính sách và áp dụng giống nhau ở cả đăng ký lẫn đăng nhập.
+This workflow does not mean normalizing every string. **Tokens, passwords, digital signatures, binary keys, MACed data, protocol identifiers, and payloads needing exact byte verification** may need to keep their original representation verbatim. If an authentication standard specifies its own canonicalization, apply only that rule at the exact specified stage. Altering bytes before signature verification or password verification can break the security contract; password systems that use Unicode normalization must publish the policy and apply it identically at both registration and login.
 
-## 5. Các sai lệch chuẩn hóa có thể tạo ra lỗ hổng nào?
+## 5. What Vulnerabilities Can Normalization Mismatches Create?
 
-### 5.1. Validate trước, biến đổi sau
+### 5.1. Validate First, Transform Later
 
-Giả sử trường `sort` chỉ cho phép `name` và `date`. Nếu tầng kiểm tra nhìn input theo một biểu diễn, nhưng tầng truy vấn dùng một biểu diễn đã được NFKC hay chuyển chữ hoa/thường khác đi, ứng dụng có thể sử dụng một giá trị chưa từng được kiểm tra theo dạng cuối cùng.
+Suppose a `sort` field allows only `name` and `date`. If the validation layer inspects input in one form, while the query layer uses a form altered by NFKC or case conversion, the application may consume a value never validated in its final state.
 
-Một ví dụ nhỏ chứng minh giá trị thay đổi:
+A small example showing value transformation:
 
 ```ts
-const raw = "\uFF21dmin"; // Ａdmin: ký tự đầu tiên là fullwidth
+const raw = "\uFF21dmin"; // Ａdmin: first character is fullwidth
 console.log(raw === "Admin");                // false
 console.log(raw.normalize("NFKC") === "Admin"); // true
 ```
 
-Nếu logic kiểm tra quyền, lọc từ khóa hoặc ánh xạ lệnh diễn giải `Admin` theo cách đặc biệt sau NFKC, dữ liệu phải được kiểm tra **sau khi chuẩn hóa**; quan trọng hơn, không được suy ra quyền truy cập từ các chuỗi do client tự gửi.
+If authorization logic, keyword filters, or command mapping interpret `Admin` specially after NFKC, data must be validated **after normalization**; more importantly, never derive access privileges from client-supplied strings.
 
-Với trường cần giới hạn cú pháp, ưu tiên **allowlist trên dạng cuối cùng**. Chặn một số từ khóa trước khi NFKC hoặc tự tìm từng ký tự dấu nháy là cách chống injection kém chắc chắn.
+For fields restricting syntax, prefer an **allowlist on the final form**. Blocking keywords before NFKC or scanning for individual quote characters is a weak anti-injection measure.
 
-### 5.2. Escape hoặc encode đầu ra trước khi biến đổi tiếp
+### 5.2. Escaping or Output Encoding Before Further Transformations
 
-Output encoding phải diễn ra sau các biến đổi nội dung liên quan và **ngay trước ngữ cảnh đầu ra**. Ví dụ, NFKC có thể biến ký tự fullwidth thành ký tự ASCII mang nghĩa cú pháp; nếu chuỗi được biến đổi thêm sau khi kiểm tra hoặc encode HTML, kết quả cuối cùng có thể không còn được bảo vệ như dự kiến.
+Output encoding must run after relevant content transformations and **immediately before the output context**. For instance, NFKC can turn fullwidth characters into ASCII syntax characters; if a string undergoes further transformation after validation or HTML escaping, the final output may lose its intended protection.
 
-Không coi `normalize()`, `escapeHtml()` hay `encodeURIComponent()` là một phương pháp “sanitize” dùng chung. Dữ liệu đi vào HTML text, HTML attribute, URL, JavaScript, SQL, LDAP, XPath và shell cần xử lý theo ngữ cảnh riêng. Khi chỉ cần hiển thị văn bản trong DOM, dùng `textContent`; tránh tạo HTML bằng cách nối input.
+Do not treat `normalize()`, `escapeHtml()`, or `encodeURIComponent()` as a universal “sanitize” method. Data entering HTML text, HTML attributes, URLs, JavaScript, SQL, LDAP, XPath, and shells requires context-specific handling. When simply displaying text in the DOM, use `textContent`; avoid constructing HTML by string concatenation.
 
-### 5.3. Khác biệt giữa tầng đăng ký, đăng nhập và database
+### 5.3. Mismatches Between Registration, Login, and Database
 
-Nếu đăng ký lưu `e\u0301` mà đăng nhập so sánh với `é` theo raw byte, một người dùng có thể không đăng nhập được dù nhìn thấy cùng tên. Ngược lại, nếu ứng dụng tạo khóa NFKC nhưng cơ sở dữ liệu có unique index trên chuỗi gốc, hai tên khác nhau có thể chuẩn hóa về cùng khóa, gây xung đột danh tính và logic cache.
+If registration stores `e\u0301` while login compares raw bytes against `é`, a user may fail to log in despite seeing the same name. Conversely, if the application builds an NFKC key while the database enforces a unique index on the raw string, two distinct names may normalize to the same key, causing identity collisions and cache bugs.
 
-Cần định nghĩa **canonical key** rõ ràng cho định danh: cùng thuật toán ở đăng ký, đăng nhập, quên mật khẩu, tìm kiếm và phân quyền; có ràng buộc duy nhất **trên khóa thực sự dùng để so khớp**, ưu tiên database unique constraint để tránh race condition.
+Define an explicit **canonical key** for identifiers: the same algorithm across registration, login, password reset, search, and authorization; enforce uniqueness **on the exact key used for matching**, preferably via a database unique constraint to prevent race conditions.
 
-### 5.4. Unicode confusables, ký tự vô hình và đường dẫn
+### 5.4. Unicode Confusables, Invisible Characters, and Paths
 
-NFC/NFKC không xóa toàn bộ ký tự điều khiển, zero-width, bidirectional formatting hoặc confusable. Các chuỗi có thể giống nhau về hiển thị nhưng khác ở so sánh, tìm kiếm, log và thông báo. Với handle, email, tên tệp hoặc identifier, cần kiểm tra **tập ký tự được phép**, độ dài và quy tắc cụ thể. Đối với tên miền quốc tế, dùng xử lý IDNA hợp chuẩn thay vì tự `normalize("NFKC")` hoặc chuyển chữ tùy tiện.
+NFC/NFKC do not strip all control characters, zero-width characters, bidirectional formatting marks, or confusables. Strings can look alike on screen yet differ in comparisons, searches, logs, and notifications. For handles, emails, filenames, or identifiers, validate **allowed character sets**, lengths, and explicit rules. For internationalized domain names, use standard IDNA processing rather than ad-hoc `normalize("NFKC")` or casing conversions.
 
-Tên đường dẫn và tên tệp phụ thuộc quy tắc chuẩn hóa/case sensitivity của hệ điều hành và filesystem; kiểm soát đường dẫn còn cần đường dẫn gốc cho phép, giải quyết `.`/`..`, symlink và quyền filesystem. Unicode normalization một mình không ngăn path traversal.
+Pathnames and filenames depend on OS and filesystem normalization/case-sensitivity rules; path controls also require allowed root confinement, `.`/`..` resolution, symlink handling, and filesystem permissions. Unicode normalization alone does not prevent path traversal.
 
-### 5.5. Dữ liệu lưu trữ được dùng lại ở sink khác
+### 5.5. Stored Data Reused at Another Sink
 
-Một chuỗi được nhận và chuẩn hóa hợp lệ để hiển thị tên người dùng có thể về sau được đưa vào email template, câu lệnh SQL, tập tin báo cáo hoặc prompt. **Tin cậy không tự tăng lên sau khi dữ liệu đã được lưu**. Mỗi lần đưa dữ liệu vào sink mới phải áp dụng cơ chế bảo vệ tương ứng; chuẩn hóa đầu vào không thay thế output encoding, parameterization hay kiểm soát chỉ dẫn với LLM.
+A string validly received and normalized for displaying a username may later flow into an email template, an SQL statement, a report file, or a prompt. **Trust does not automatically increase once data is stored.** Every new sink must apply its corresponding protection; input normalization never replaces output encoding, parameterization, or LLM instruction boundaries.
 
-## 6. Chọn chính sách cho từng loại dữ liệu
+## 6. Choosing Policies per Data Type
 
-| Loại dữ liệu | Chính sách minh họa | Lý do và giới hạn |
+| Data Type | Illustrative Policy | Rationale and Limitations |
 | --- | --- | --- |
-| Tên hiển thị, ghi chú | Có thể NFC, giữ Unicode hợp lệ và kiểm tra độ dài | Giảm khác biệt chuẩn tắc nhưng vẫn phải encode khi hiển thị HTML. |
-| Username/handle công khai | Có thể NFC và allowlist ký tự; nếu yêu cầu chỉ ASCII, từ chối ký tự khác | Tránh nhiều biến thể khó phân biệt, thuận tiện định danh; phải xác định rõ trường có phân biệt hoa/thường không. |
-| Khóa tìm kiếm Unicode | Chọn NFC hoặc NFKC/case folding theo hợp đồng tìm kiếm | Có thể làm nhiều chuỗi khác nhau cùng khóa; phải thử collision và xử lý locale. |
-| Email | Dùng parser và quy tắc chuẩn của từng thành phần; IDN qua IDNA phù hợp | Không tự lower-case/normalize toàn bộ local-part vì ý nghĩa và khả năng phân biệt phụ thuộc hệ thống nhận thư. |
-| Password | Theo chính sách xác thực được công bố; thường xử lý như đầu vào bí mật cần giữ chính xác | Không âm thầm thay đổi quy tắc giữa đăng ký và đăng nhập, không normalize token hoặc hash. |
-| Session ID, API key, chữ ký, MAC | Giữ đúng byte hoặc chuỗi giao thức quy định | Biến đổi có thể làm hỏng xác thực và so khớp bí mật. |
-| Tên file, đường dẫn | Theo quy tắc ứng dụng/filesystem; kiểm soát đường dẫn cho phép | Không giả định NFC có thể ngăn traversal, symlink hoặc khác biệt platform. |
-| SQL/NoSQL filter, lệnh OS, LDAP, XPath | Parse/validate theo kiểu dữ liệu; ràng buộc cú pháp bằng API an toàn | Không dùng Unicode normalization làm cách thay thế bind/allowlist/escaping. |
-| Văn bản đưa vào LLM | Có thể normalize theo chính sách tìm kiếm/tiền xử lý | Giữ nguồn gốc dữ liệu ít tin cậy và kiểm soát công cụ, quyền, hành động. |
+| Display names, notes | May apply NFC, keep valid Unicode, and enforce length | Eliminates canonical differences while still requiring HTML encoding on output. |
+| Public username/handle | May apply NFC and character allowlist; if ASCII-only is required, reject others | Prevents indistinguishable variants and aids identification; clearly specify case sensitivity. |
+| Unicode search keys | Choose NFC or NFKC/case-folding per search contract | Can map distinct strings to the same key; test collisions and locale handling. |
+| Email | Use parser and component-specific rules; IDN via proper IDNA | Do not blindly lowercase/normalize the entire local-part, as semantics and sensitivity depend on the receiving mail system. |
+| Password | Follow published authentication policy; usually handled as an exact secret | Do not silently vary rules between registration and login; do not normalize tokens or hashes. |
+| Session IDs, API keys, signatures, MACs | Preserve exact protocol bytes or strings | Transformations can break authentication and secret matching. |
+| Filenames, paths | Follow application/filesystem rules; enforce allowed path confinement | Do not assume NFC stops traversal, symlinks, or platform differences. |
+| SQL/NoSQL filters, OS commands, LDAP, XPath | Parse/validate by data type; constrain syntax via safe APIs | Never substitute Unicode normalization for binding/allowlists/escaping. |
+| Text passed to LLMs | May normalize per search/preprocessing policy | Preserve low-trust provenance and enforce tool, permission, and action controls. |
 
-Chọn **NFKC/NFKD có chủ đích**, đặc biệt với dữ liệu có yêu cầu bảo toàn hình thức, ký hiệu toán học hoặc mã sản phẩm. Ví dụ `①` và `1` có thể cùng thành `1` sau NFKC; điều đó có thể giúp tìm kiếm nhưng gây mất thông tin nếu hệ thống cần phân biệt hai nhãn này. Cần quản lý các thay đổi chính sách như một **migration** có kiểm tra va chạm đối với dữ liệu đã lưu.
+Choose **NFKC/NFKD deliberately**, especially for data that must preserve visual form, mathematical symbols, or product codes. For example, `①` and `1` both become `1` under NFKC; that may help search, yet loses information if the system must distinguish the two labels. Treat policy changes as a **migration** with collision checks on existing stored data.
 
-## 7. Ví dụ TypeScript: chuẩn hóa một lần, validate rồi dùng SQL an toàn
+## 7. TypeScript Example: Normalize Once, Validate, Then Use Safe SQL
 
-Ứng dụng quản lý tài khoản quy định:
+An account management application specifies:
 
-- `username` là handle gồm 3–32 ký tự ASCII `A-Z`, `a-z`, chữ số hoặc `_`, không phân biệt chữ hoa và chữ thường; không tự gộp ký tự fullwidth thành ASCII.
-- `displayName` là văn bản Unicode; chuẩn hóa NFC, bỏ khoảng trắng hai đầu; cho phép 1–80 code point và tối đa 256 byte UTF-8 sau chuẩn hóa.
-- Body có giới hạn thô riêng ở gateway/parser; đoạn minh họa kiểm tra thêm giới hạn byte thô ở mỗi trường.
-- `username_key` là khóa chuẩn hóa duy nhất dùng để tra cứu và có unique constraint trong database; dữ liệu được bind thành tham số SQL.
+- `username` is a handle of 3–32 ASCII characters `A-Z`, `a-z`, digits, or `_`, case-insensitive; fullwidth characters must not be silently folded to ASCII.
+- `displayName` is Unicode text; normalized to NFC, trimmed at both ends; allows 1–80 code points and at most 256 UTF-8 bytes after normalization.
+- Body size has separate raw limits at the gateway/parser; the snippet also checks raw byte limits per field.
+- `username_key` is the unique normalized lookup key backed by a database unique constraint; data is bound as SQL parameters.
 
 ```ts
 import { z } from "zod";
@@ -175,7 +175,7 @@ type NewProfile = {
 function parseRegistration(rawBody: unknown): NewProfile {
   const input = registerSchema.parse(rawBody);
 
-  // Giới hạn byte thô trước những phép biến đổi tiếp theo.
+  // Limit raw bytes before subsequent transformations.
   if (Buffer.byteLength(input.username, "utf8") > 128 ||
       Buffer.byteLength(input.displayName, "utf8") > 512) {
     throw new Error("INPUT_TOO_LARGE");
@@ -184,7 +184,7 @@ function parseRegistration(rawBody: unknown): NewProfile {
   const username = input.username.normalize("NFC").trim();
   const displayName = input.displayName.normalize("NFC").trim();
 
-  // Allowlist sau canonicalization. Fullwidth và confusables bị loại.
+  // Allowlist after canonicalization. Fullwidth and confusables are rejected.
   if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) {
     throw new Error("INVALID_USERNAME");
   }
@@ -196,7 +196,7 @@ function parseRegistration(rawBody: unknown): NewProfile {
   }
 
   return {
-    usernameKey: username.toLowerCase(), // an toàn cho ASCII-only ở trên
+    usernameKey: username.toLowerCase(), // safe for ASCII-only verified above
     displayName,
   };
 }
@@ -211,59 +211,59 @@ export async function registerProfile(rawBody: unknown) {
 }
 ```
 
-Code minh họa giả định bảng `profiles` có unique constraint trên `username_key` và lỗi trùng khóa được chuyển thành phản hồi hợp đồng API, ví dụ `409 Conflict`. Trong API thực tế, cần có parser body limit, xác thực/phân quyền, xử lý lỗi validation, giao dịch phù hợp và các quy tắc bổ sung dành cho tên hiển thị như ký tự điều khiển/bidirectional nếu sản phẩm yêu cầu.
+This illustrative code assumes the `profiles` table has a unique constraint on `username_key` and duplicate-key errors map to an API contract response such as `409 Conflict`. A real API also requires parser body limits, authentication/authorization, validation error handling, proper transactions, and additional display-name rules such as blocking control/bidirectional characters if required by the product.
 
-Lý do thiết kế trên:
+Design rationale:
 
-1. Cả `username` và `displayName` được kiểm tra **sau khi** chuẩn hóa. Hợp đồng handle chỉ nhận ASCII nên `"Ａlice"` không bị gộp nhầm thành `"Alice"` bằng NFKC.
-2. `usernameKey` là một dạng chuẩn dùng thống nhất cho đăng ký và đăng nhập; việc giảm chữ hoa/thường được áp dụng sau khi đã xác minh chuỗi chỉ có ASCII. Một hệ thống cho username Unicode cần thiết kế chính sách so khớp khác.
-3. `displayName` bảo toàn khác biệt ngoài tương đương chuẩn tắc ở mức NFC. Khi xuất HTML, vẫn phải encode hoặc dùng thành phần render text an toàn.
-4. PostgreSQL nhận hai giá trị qua `$1` và `$2`. Nếu `displayName` chứa dấu nháy, từ khóa SQL hoặc chuỗi giống mã HTML, nó vẫn được lưu như **dữ liệu**. Unicode normalization không có nhiệm vụ thay thế prepared statement.
-5. Hạn mức byte thô và độ dài sau chuẩn hóa phục vụ hai mục tiêu: kiểm soát tài nguyên và bảo đảm hợp đồng dữ liệu sau biến đổi.
+1. Both `username` and `displayName` are validated **after** normalization. Because the handle contract is ASCII-only, `"Ａlice"` is not mistakenly folded into `"Alice"` via NFKC.
+2. `usernameKey` is a canonical form used consistently for registration and login; lowercasing is applied after verifying the string is strictly ASCII. A system allowing Unicode usernames must design a different matching policy.
+3. `displayName` preserves differences beyond canonical equivalence at NFC level. When rendered in HTML, it must still be escaped or passed to a safe text-rendering component.
+4. PostgreSQL receives both values via `$1` and `$2`. If `displayName` contains quotes, SQL keywords, or HTML-like strings, it is still stored strictly as **data**. Unicode normalization does not replace prepared statements.
+5. Raw byte limits and post-normalization length limits serve two goals: bounding resource usage and enforcing the post-transform data contract.
 
-Nếu muốn dùng NFKC cho chức năng tìm kiếm, nên tạo **search key riêng** thay vì sửa luôn nội dung hiển thị; ghi rõ quy tắc tạo khóa, hậu quả collision và version của hệ thống chuẩn hóa khi cần tái lập chỉ mục.
+If you want NFKC for search functionality, build a **separate search key** rather than altering display content; document the key-generation rules, collision implications, and normalization version for future reindexing.
 
-## 8. Ma trận kiểm thử Unicode normalization
+## 8. Unicode Normalization Test Matrix
 
-| Trường hợp | Dữ liệu đầu vào | Kết quả mong đợi |
+| Case | Input Data | Expected Outcome |
 | --- | --- | --- |
-| Hai dạng chuẩn tắc | `"\u00E9"` và `"e\u0301"` | So sánh bằng nhau sau NFC/NFD theo chính sách. |
-| Dạng fullwidth | `"Ａ"` | NFC vẫn phân biệt với `"A"`; NFKC chuyển thành `"A"`. |
-| Ký tự tương thích | `"①"` | NFKC chuyển thành `"1"`; xác minh chính sách có cho phép gộp hay không. |
-| Chuỗi ASCII hợp lệ | `username="Alice_01"` | Canonical key thành `"alice_01"`; unique constraint áp dụng trên key. |
-| Username fullwidth | `username="Ａlice"` | Bị từ chối bởi allowlist ASCII sau NFC. |
-| Confusable khác hệ chữ | Latin `a` và Cyrillic `а` | Không mặc nhiên bằng nhau sau NFC/NFKC; chính sách identifier quyết định chặn hay xử lý. |
-| Dấu kết hợp | `displayName="e\u0301"` | Lưu bản NFC; độ dài và số byte được đo sau chuẩn hóa. |
-| Độ dài thay đổi | Input có nhiều combining marks | Không vượt giới hạn byte thô; giới hạn code point/byte sau chuẩn hóa vẫn được áp dụng. |
-| Dữ liệu HTML | `displayName="<b>Hi</b>"` | Có thể được lưu như text nếu hợp đồng cho phép; hiển thị bằng escaping/text rendering. |
-| SQL injection dạng ngắn | `displayName="' OR 1=1 --"` | Không thay đổi cấu trúc query vì dùng bind parameter. |
-| Bản ghi cùng canonical key | `"Alice"` và `"alice"` | Không tạo hai tài khoản khác nhau nếu chính sách handle không phân biệt chữ hoa/thường. |
-| Giá trị vô hình/hai chiều | Chuỗi có zero-width hoặc bidi control | Kiểm tra theo chính sách field; không giả định NFC đã xóa chúng. |
-| Dữ liệu signed/token | Chuỗi cần đối chiếu byte nguyên bản | Không normalize ngoài giao thức; xác minh theo quy tắc chữ ký/token. |
-| Chuỗi decode nhiều tầng | Giá trị URL chứa percent-encoding | Decode tại đúng lớp, tránh giải mã lặp; validate trên dạng được dùng. |
+| Canonical equivalents | `"\u00E9"` and `"e\u0301"` | Compare equal after NFC/NFD per policy. |
+| Fullwidth form | `"Ａ"` | NFC keeps it distinct from `"A"`; NFKC converts it to `"A"`. |
+| Compatibility character | `"①"` | NFKC converts it to `"1"`; verify whether policy permits folding. |
+| Valid ASCII string | `username="Alice_01"` | Canonical key becomes `"alice_01"`; unique constraint enforced on key. |
+| Fullwidth username | `username="Ａlice"` | Rejected by ASCII allowlist after NFC. |
+| Cross-script confusable | Latin `a` and Cyrillic `а` | Not equal by default under NFC/NFKC; identifier policy decides rejection or handling. |
+| Combining marks | `displayName="e\u0301"` | Stored in NFC; length and byte count measured post-normalization. |
+| Length changes | Input with many combining marks | Stays within raw byte cap; post-normalization code point/byte limits still enforced. |
+| HTML-like data | `displayName="<b>Hi</b>"` | Can be stored as text if contract permits; rendered with escaping/text rendering. |
+| Short SQL injection string | `displayName="' OR 1=1 --"` | Does not alter query structure because parameter binding is used. |
+| Records sharing canonical key | `"Alice"` and `"alice"` | Cannot create two distinct accounts if handle policy is case-insensitive. |
+| Invisible/bidi values | Strings with zero-width or bidi controls | Checked against field policy; do not assume NFC removes them. |
+| Signed/token data | Strings requiring exact byte matching | Not normalized outside protocol; verified per signature/token rules. |
+| Multi-layer encoded string | URL value containing percent-encoding | Decoded at the right layer, avoiding repeated decoding; validated on the used form. |
 
-Tự động hóa các ca kiểm thử ở điểm **tạo dữ liệu, lưu trữ, truy xuất và hiển thị**. Với endpoint nhận HTTP request, xác nhận server không bỏ qua validation khi client tự gửi JSON hoặc query string. Với thay đổi chính sách chuẩn hóa hoặc nâng cấp thư viện/runtime, chạy regression test và kiểm tra collision ở dữ liệu thực trước khi migrate.
+Automate tests at **creation, storage, retrieval, and display**. For HTTP endpoints, confirm the server does not bypass validation when clients craft JSON or query strings directly. When updating normalization policies or upgrading libraries/runtimes, run regression tests and check collisions on real data prior to migration.
 
-## 9. Những lỗi thiết kế dễ mắc
+## 9. Common Design Mistakes
 
-- **“NFC đã loại hết ký tự đáng ngờ.”** NFC chủ yếu xử lý tương đương chuẩn tắc; nó không phải bộ lọc anti-XSS, anti-SQLi hay detector confusables.
-- **“NFKC luôn tốt hơn NFC.”** NFKC có thể gộp những chuỗi cần được phân biệt về mặt nghiệp vụ và tạo collision khi dùng làm định danh.
-- **“Encode URL là chuẩn hóa Unicode.”** Percent-decoding, character decoding và normalization là các phép biến đổi khác nhau, phải có thứ tự và trách nhiệm rõ ràng.
-- **“Chỉ kiểm tra input trước normalize.”** Một phép biến đổi sau kiểm tra có thể tạo ra giá trị chưa được kiểm chứng ở dạng cuối cùng.
-- **“Normalize trước khi xác minh mọi chữ ký/mật khẩu.”** Dữ liệu có quy tắc byte hoặc xác thực riêng phải tuân theo đúng hợp đồng, không được tự biến đổi.
-- **“Chuỗi giống nhau trên màn hình thì sẽ bằng nhau trong database.”** Cần hiểu Unicode equivalence, collation, phiên bản thư viện và cấu trúc khóa dùng để so sánh.
-- **“Lưu vào database rồi thì dữ liệu đã an toàn.”** Dữ liệu vẫn có thể gây stored XSS, template injection, SQLi hoặc prompt injection tại lần sử dụng khác.
-- **“Dùng regex blacklist ký tự nguy hiểm là đủ.”** Phòng vệ phải dựa vào schema/allowlist phù hợp và API an toàn tại sink; Unicode normalization không biến blacklist thành chống injection toàn diện.
+- **“NFC removes all suspicious characters.”** NFC handles canonical equivalence; it is neither an anti-XSS/anti-SQLi filter nor a confusable detector.
+- **“NFKC is always better than NFC.”** NFKC can collapse strings that need business-level distinction and create identifier collisions.
+- **“URL encoding is Unicode normalization.”** Percent-decoding, character decoding, and normalization are distinct transformations requiring explicit ordering and ownership.
+- **“Validate input only before normalizing.”** A transformation after validation can yield an unverified final value.
+- **“Normalize before verifying every signature/password.”** Data with byte-level or specific verification rules must follow its exact contract, without arbitrary modifications.
+- **“Strings that look identical on screen will match in the database.”** You must account for Unicode equivalence, collation, library versions, and key structure used for comparison.
+- **“Once stored in the database, data is safe.”** Stored data can still trigger stored XSS, template injection, SQLi, or prompt injection upon later reuse.
+- **“A regex blocklist for dangerous characters is enough.”** Defense must rely on proper schemas/allowlists and sink-safe APIs; Unicode normalization does not turn a blocklist into comprehensive injection prevention.
 
-## 10. Checklist khi xây dựng hệ thống
+## 10. System-Building Checklist
 
-1. Từng trường có thực sự cần Unicode normalization không? Nếu cần, chọn NFC/NFD/NFKC/NFKD dựa trên mục đích và hậu quả mất phân biệt.
-2. Byte/URL/JSON decoding và normalization do tầng nào thực hiện, với thứ tự nào? Có nguy cơ double decoding hoặc biến đổi sau validation không?
-3. Giới hạn byte thô, số code point, độ dài hiển thị và tập ký tự có được kiểm tra ở đúng thời điểm không?
-4. Đăng ký, đăng nhập, cache, database, tìm kiếm và phân quyền có cùng quy tắc canonical key và unique constraint không?
-5. Có kiểm tra collision, confusables và ký tự vô hình đối với định danh nhạy cảm không?
-6. Token, chữ ký, mật khẩu, định danh giao thức và dữ liệu nhị phân có được giữ theo đúng hợp đồng xác thực không?
-7. Mọi dữ liệu sau chuẩn hóa có còn được **parameterize** trong SQL/NoSQL, encode khi xuất HTML và xử lý an toàn tại shell/template/LDAP/XPath/LLM không?
-8. Bộ kiểm thử có bao gồm NFC/NFD, NFKC, UTF-8 nhiều byte, giá trị trùng khóa sau canonicalization, và dữ liệu lưu lại ở một sink mới không?
+1. Does each field actually require Unicode normalization? If so, select NFC/NFD/NFKC/NFKD based on purpose and collision consequences.
+2. Which layer performs byte/URL/JSON decoding and normalization, and in what order? Is there any risk of double decoding or post-validation mutation?
+3. Are raw byte limits, code point counts, display lengths, and allowed character sets checked at the right points?
+4. Do registration, login, cache, database, search, and authorization share the same canonical key rules and unique constraints?
+5. Are collisions, confusables, and invisible characters checked for sensitive identifiers?
+6. Are tokens, signatures, passwords, protocol identifiers, and binary data kept under their exact verification contracts?
+7. Is all normalized data still **parameterized** in SQL/NoSQL, context-encoded in HTML, and safely handled at shell/template/LDAP/XPath/LLM sinks?
+8. Does the test suite cover NFC/NFD, NFKC, multi-byte UTF-8, post-canonicalization key collisions, and stored data reused at a new sink?
 
-**Nguyên tắc cốt lõi:** Unicode normalization tạo ra một biểu diễn thống nhất **theo chính sách của từng trường**, để việc kiểm tra và so sánh có thể dự đoán được. Trong phòng chống injection, phải xác minh **giá trị thực sự sẽ được sử dụng**, rồi giữ dữ liệu tách khỏi cú pháp thực thi bằng biện pháp bảo vệ phù hợp tại mỗi sink.
+**Core principle:** Unicode normalization produces a consistent representation **according to each field's policy**, making validation and comparison predictable. In injection prevention, always validate **the value that will actually be used**, then keep data separated from execution syntax using the right defenses at every sink.

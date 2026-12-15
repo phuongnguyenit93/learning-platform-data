@@ -1,111 +1,111 @@
 # Filename injection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích **filename injection** khi chuỗi tên file không đáng tin được diễn giải như **đường dẫn, lệnh, cú pháp header, HTML hoặc quy tắc truy cập**, thay vì dữ liệu.
-- Phân biệt tên hiển thị, basename, filesystem path, URL path, object-storage key và định danh tài nguyên do server cấp.
-- Phân tích rủi ro `../`, dấu phân cách đa hệ điều hành, absolute path, Windows reserved names, Unicode, ký tự điều khiển, phần mở rộng giả mạo, symlink, hardlink và race condition.
-- Thiết kế upload, download, rename và delete dựa trên **server-generated storage key + metadata display name + backend authorization**, không sử dụng raw filename để xác định vị trí file.
-- Tách các kiểu lỗi path traversal, arbitrary file overwrite, archive entry injection (Zip Slip), shell option injection, HTTP header injection, HTML/DOM injection và log/CSV injection.
-- Sử dụng API Python, Node.js và Java có cấu trúc, kết hợp validation, exclusive creation và quyền hệ thống tối thiểu.
-- Lập test matrix với tên file bất thường, hai hệ điều hành, symlink, archive extraction, quyền giữa các tenant và kiểm thử đầu ra.
+- Explain **filename injection** when an untrusted filename string is interpreted as a **path, command, header syntax, HTML, or access rule**, rather than data.
+- Distinguish display name, basename, filesystem path, URL path, object-storage key, and server-issued resource identifier.
+- Analyze risks of `../`, cross-OS separators, absolute paths, Windows reserved names, Unicode, control characters, spoofed extensions, symlinks, hardlinks, and race conditions.
+- Design upload, download, rename, and delete based on **server-generated storage key + metadata display name + backend authorization**, without using the raw filename to determine file location.
+- Separate bug classes: path traversal, arbitrary file overwrite, archive entry injection (Zip Slip), shell option injection, HTTP header injection, HTML/DOM injection, and log/CSV injection.
+- Use structured Python, Node.js, and Java APIs combined with validation, exclusive creation, and least-privilege system permissions.
+- Build a test matrix covering unusual filenames, two operating systems, symlinks, archive extraction, cross-tenant permissions, and output testing.
 
-Bài thuộc chương **File và path** trong module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tìm hiểu các lỗi injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection. Với filename injection, ranh giới chính là **dữ liệu tên file → ngữ pháp path/filesystem hoặc parser tiếp theo**. SPECIAL_NOTE được cung cấp rỗng, không có giới hạn bổ sung.
+This lesson belongs to the **Files and paths** chapter in the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module explores injection vulnerabilities when untrusted data is interpreted as commands, queries, or execution syntax, including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection. For filename injection, the primary boundary is **filename data → path/filesystem grammar or downstream parser**. SPECIAL_NOTE is provided empty, with no additional constraints.
 
-## 1. Tên file từ người dùng không phải quyền chọn vị trí lưu trữ
+## 1. A user-supplied filename is not permission to choose a storage location
 
-Một form upload chứa:
+An upload form contains:
 
 ~~~text
 originalFilename: "Bao cao.pdf"
 content: binary data
 ~~~
 
-Cách triển khai không an toàn:
+Unsafe implementation:
 
 ~~~js
-// Sai: client có thể ảnh hưởng filesystem target.
+// Wrong: client can influence the filesystem target.
 const target = uploadRoot + "/" + req.file.originalname;
 await fs.promises.writeFile(target, req.file.buffer);
 ~~~
 
-Nếu tên file chứa dấu phân cách hoặc giá trị đặc biệt, đường dẫn sau khi normalize/resolve có thể khác điều ứng dụng mong đợi; tên trùng còn có thể ghi đè file.
+If the filename contains separators or special values, the path after normalize/resolve can differ from what the application expects; duplicate names can also overwrite files.
 
-Thiết kế ưu tiên:
+Preferred design:
 
 ~~~text
 Client: originalFilename="Bao cao.pdf"
                   ↓
-Server: validate metadata, size, type và quyền
+Server: validate metadata, size, type, and permissions
                   ↓
-Server: tạo storageId ngẫu nhiên + extension theo policy
+Server: generate random storageId + policy-approved extension
                   ↓
 Filesystem: privateRoot / storageId.ext
 Database: id, ownerId, displayName, storageKey, mimeType, size
                   ↓
-Download: tra theo id + authorization; chỉ displayName
-          được dùng cho tên file tải về
+Download: lookup by id + authorization; only displayName
+          is used for the download filename
 ~~~
 
-**Nguyên tắc:** Tên hiển thị là dữ liệu. **Storage path và quyền** do server quyết định.
+**Principle:** The display name is data. **The storage path and permissions** are decided by the server.
 
-## 2. Filename injection là nhóm rủi ro, không chỉ một payload
+## 2. Filename injection is a risk family, not a single payload
 
-| Nhóm | Dữ liệu bị hiểu thành | Hậu quả |
+| Category | Data interpreted as | Consequence |
 | --- | --- | --- |
-| **Path traversal** | `..` và dấu phân cách thư mục | Truy cập ngoài root dự kiến |
-| **File overwrite** | Tên file trùng hoặc path bị điều khiển | Ghi đè tài nguyên |
-| **Symlink / hardlink abuse** | Liên kết filesystem | Truy cập mục tiêu không dự kiến |
-| **Race / TOCTOU** | File/path bị đổi giữa check và use | Thao tác trên đối tượng khác |
-| **Archive filename injection** | Archive entry path | Ghi file ngoài extraction root |
-| **Shell/option injection** | Shell metacharacters hoặc CLI flags | Lệnh/option ngoài ý định |
-| **HTTP header injection** | Filename trong `Content-Disposition` | Sai header hoặc download name |
-| **HTML/DOM injection** | Tên file trong HTML parser | XSS/HTML injection |
-| **Log/CSV injection** | Tên file trong log/spreadsheet | Log forging / formula interpretation |
-| **Extension confusion** | Tên đuôi file quyết định content type | Active content hoặc sai chính sách |
-| **Name collision** | Tên giống nhau sau normalize/case-fold | Nhầm/ghi đè file |
+| **Path traversal** | `..` and directory separators | Access outside the intended root |
+| **File overwrite** | Duplicate filename or controlled path | Overwriting resources |
+| **Symlink / hardlink abuse** | Filesystem links | Accessing an unintended target |
+| **Race / TOCTOU** | File/path changed between check and use | Operating on a different object |
+| **Archive filename injection** | Archive entry path | Writing files outside the extraction root |
+| **Shell/option injection** | Shell metacharacters or CLI flags | Unintended commands/options |
+| **HTTP header injection** | Filename in `Content-Disposition` | Malformed header or download name |
+| **HTML/DOM injection** | Filename in HTML parser | XSS/HTML injection |
+| **Log/CSV injection** | Filename in logs/spreadsheets | Log forging / formula interpretation |
+| **Extension confusion** | Filename suffix deciding content type | Active content or policy bypass |
+| **Name collision** | Identical names after normalize/case-fold | File confusion/overwrite |
 
-Các vấn đề trên có thể đồng thời xuất hiện nhưng cần phòng vệ **theo từng sink**. Không được đồng nhất mọi filename injection với code execution.
+These issues can occur simultaneously, yet defense must be applied **per sink**. Never equate every filename injection with code execution.
 
-## 3. Sơ đồ trust boundary
+## 3. Trust boundary diagram
 
 ~~~mermaid
 flowchart TD
   U["HTTP upload / API / DB / archive / partner"] --> V["Validate metadata, schema, size"]
-  V --> M["Display name chỉ làm metadata"]
+  V --> M["Display name as metadata only"]
   V --> K["Server-generated storage ID"]
   K --> P["Trusted private root / controlled path"]
   P --> A["Exclusive write / read / delete + authorization"]
-  M --> O{"Tên hiển thị đến đâu?"}
+  M --> O{"Where does display name go?"}
   O -->|"HTTP download"| H["Content-Disposition builder"]
   O -->|"Web UI"| D["textContent / autoescape"]
   O -->|"CLI"| C["No shell, fixed argv + option boundary"]
   O -->|"Log/CSV"| L["Structured log / safe spreadsheet cell"]
-  U -. "Không ghép raw" .-> X["Filesystem path hoặc command source"]
-  X -. "Rủi ro" .-> A
+  U -. "Do not concatenate raw" .-> X["Filesystem path or command source"]
+  X -. "Risk" .-> A
 ~~~
 
-Cần hỏi: tên file đến từ ai? Có biến đổi Unicode/URL encoding không? Ai chọn thư mục, owner, extension, tên file tải về? Nếu tên được chuyển sang command/header/HTML/CSV, dữ liệu có được serialize đúng context mới không?
+Ask: where does the filename come from? Is there Unicode/URL encoding transformation? Who chooses the directory, owner, extension, and download filename? If the name is forwarded to a command/header/HTML/CSV, is the data serialized properly for the new context?
 
-## 4. Phân biệt các loại tên và đường dẫn
+## 4. Distinguishing types of names and paths
 
-| Loại | Ví dụ | Có nên do client quyết định? |
+| Type | Example | Should the client decide it? |
 | --- | --- | --- |
-| Display name | `Báo cáo quý 4.pdf` | Có thể, nhưng phải validate/escape tại sink |
-| Basename | `report.pdf` | Không tự là định danh an toàn |
-| Filesystem path | `/srv/app/private/f_abc.pdf` | Không, server quản lý |
-| Relative path | `docs/2026/report.pdf` | Chỉ khi feature có policy riêng |
-| URL path | `/download/f_abc` | Route server kiểm quyền |
-| Object storage key | `tenant/8/f_abc.pdf` | Server tạo và ràng buộc tenant |
-| Download filename | `Báo cáo quý 4.pdf` | Metadata, xử lý qua header serializer |
+| Display name | `Báo cáo quý 4.pdf` | Allowed, but must be validated/escaped at the sink |
+| Basename | `report.pdf` | Not a safe identifier by itself |
+| Filesystem path | `/srv/app/private/f_abc.pdf` | No, managed by the server |
+| Relative path | `docs/2026/report.pdf` | Only when the feature has a dedicated policy |
+| URL path | `/download/f_abc` | Server route checks permissions |
+| Object storage key | `tenant/8/f_abc.pdf` | Server-generated and bound to tenant |
+| Download filename | `Báo cáo quý 4.pdf` | Metadata, processed via header serializer |
 
-Storage ID không nên thay đổi khi người dùng đổi display name. Object-storage key không giống filesystem path nhưng có thể bị công cụ sync hoặc archive export diễn giải về sau; không trao raw key namespace cho client.
+The storage ID should not change when a user renames the display name. An object-storage key is not identical to a filesystem path, but it can later be interpreted by sync tools or archive exports; do not hand over the raw key namespace to the client.
 
-## 5. Dot segments, slash và backslash
+## 5. Dot segments, slash, and backslash
 
-Các chuỗi cần test:
+Strings to test:
 
 ~~~text
 ../../private.txt
@@ -118,15 +118,15 @@ C:\Temp\report.txt
 \\server\share\report.txt
 ~~~
 
-Trên Unix-like, `/` là path separator; trên Windows nhiều API còn hiểu `\` và cú pháp drive/UNC. Một tên trông vô hại trên hệ điều hành hiện tại có thể thành path khi chuyển sang worker/host khác.
+On Unix-like systems, `/` is the path separator; on Windows, many APIs also interpret `\` and drive/UNC syntax. A name that looks harmless on the current OS can become a path when transferred to another worker/host.
 
-Nếu input cần là **một filename**, nên **từ chối slash và backslash** thay vì âm thầm lấy basename và ghi vào filesystem. Với trường hợp cần một relative path, phải thiết kế schema path segments, containment, symlink handling và authorization riêng.
+If an input must be **a single filename**, **reject slashes and backslashes** rather than silently taking the basename and writing to the filesystem. When a relative path is needed, design dedicated schemas for path segments, containment, symlink handling, and authorization.
 
-Không thể chỉ chặn `../` bằng substring vì còn backslash, encoding, normalization hoặc những cách kết hợp nhiều segment.
+Simply blocking `../` via substring fails because of backslashes, encoding, normalization, or multi-segment combinations.
 
-## 6. URL path và filesystem path là hai ngôn ngữ
+## 6. URL path and filesystem path are two different languages
 
-Ví dụ raw/encoded:
+Raw/encoded examples:
 
 ~~~text
 ../private.txt
@@ -134,22 +134,22 @@ Ví dụ raw/encoded:
 %252e%252e%252fprivate.txt
 ~~~
 
-Một request có thể đi qua browser, CDN, reverse proxy, web router rồi ứng dụng. Các lớp này có thể decode ở thời điểm khác nhau. Nếu kiểm một representation nhưng dùng representation đã decode lần nữa, điều kiện bảo vệ có thể mất tác dụng.
+A request can pass through a browser, CDN, reverse proxy, web router, and then the application. These layers may decode at different times. If one representation is checked while a subsequently decoded representation is used, protections can lose effect.
 
-Cần:
+You should:
 
-1. Xác định request field là URL component hay filename metadata.
-2. Parse URL đúng giao thức; không tùy tiện decode nhiều lần.
-3. Validate giá trị sau những transform đã định.
-4. Không ghép request pathname thành filesystem path.
-5. Chỉ cho file ID tra cứu record server-owned.
-6. Test toàn bộ proxy/router/handler với encoded separators.
+1. Define whether the request field is a URL component or filename metadata.
+2. Parse the URL per protocol specification; do not arbitrarily decode multiple times.
+3. Validate the value after the designated transforms.
+4. Never concatenate the request pathname into a filesystem path.
+5. Only allow file IDs to look up server-owned records.
+6. Test the entire proxy/router/handler chain with encoded separators.
 
-**URL percent-encoding không phải kiểm tra quyền filesystem.**
+**URL percent-encoding is not filesystem permission checking.**
 
-## 7. Ký tự điều khiển và NUL
+## 7. Control characters and NUL
 
-Những ký tự cần xét:
+Characters to consider:
 
 ~~~text
 NUL = \0
@@ -159,26 +159,26 @@ TAB = \t
 DEL = 0x7F
 ~~~
 
-Nhiều filesystem APIs hiện đại từ chối NUL, nhưng không được coi mọi native binding, framework và downstream serializer có hành vi đồng nhất. CR/LF có thể gây log forging hoặc header injection nếu tên được nối raw. Control characters còn gây khó đọc UI, CSV và CLI output.
+Many modern filesystem APIs reject NUL, but do not assume every native binding, framework, and downstream serializer behaves identically. CR/LF can cause log forging or header injection if the name is concatenated raw. Control characters also make UI, CSV, and CLI output hard to read.
 
-Với display filename ngắn, chính sách thường **từ chối control characters**, giới hạn số ký tự/bytes, và xử lý những ký tự không hiển thị hoặc bidi controls theo yêu cầu nghiệp vụ.
+For short display filenames, policies typically **reject control characters**, cap character/byte counts, and handle invisible or bidi control characters according to business requirements.
 
-## 8. Unicode, case folding và ký tự gây nhầm lẫn
+## 8. Unicode, case folding, and confusable characters
 
-Một tên có thể:
+A name can:
 
-- Được biểu diễn theo Unicode NFC hoặc NFD.
-- Trông giống nhau nhưng có bytes khác nhau.
-- Trùng nhau trên filesystem case-insensitive nhưng khác nhau trên case-sensitive.
-- Có ký tự zero-width hoặc bidi/RTL controls làm đổi thứ tự hiển thị.
-- Có confusable characters khiến người dùng nhầm phần mở rộng.
-- Bị chuẩn hóa khi chuyển file giữa Linux, macOS, Windows hoặc ZIP tools.
+- Be represented in Unicode NFC or NFD.
+- Look visually identical while having different bytes.
+- Collide on a case-insensitive filesystem while remaining distinct on a case-sensitive one.
+- Contain zero-width or bidi/RTL controls that alter visual ordering.
+- Contain confusable characters that mislead users about the extension.
+- Be normalized when moving files across Linux, macOS, Windows, or ZIP tools.
 
-**Không sử dụng display name làm unique resource key.** Có thể normalize NFC cho UI metadata và áp giới hạn rõ, nhưng identity và quyền phải gắn với **opaque server ID**, không dựa trên so sánh tên hiển thị.
+**Never use display name as a unique resource key.** You can normalize to NFC for UI metadata and apply clear bounds, but identity and permissions must be tied to an **opaque server ID**, not display-name comparisons.
 
-## 9. Windows có nhiều tên và ký tự đặc biệt
+## 9. Windows has many special names and characters
 
-Những tên có thể được Windows xử lý đặc biệt:
+Names that Windows can treat specially:
 
 ~~~text
 CON
@@ -189,41 +189,41 @@ COM1
 LPT1
 ~~~
 
-Còn có dấu chấm/khoảng trắng cuối tên, drive letters, UNC paths, dấu hai chấm liên quan alternate data streams trên NTFS, và một số ký tự hạn chế như `< > : " / \ | ? *`.
+There are also trailing dots/spaces, drive letters, UNC paths, colons related to NTFS alternate data streams, and restricted characters such as `< > : " / \ | ? *`.
 
-Không cần cố tự lập một danh sách toàn bộ quy tắc filesystem nếu **storage filename do server sinh theo tập ký tự ASCII hạn chế**. Display name được validate như metadata và kiểm hiển thị/tải về trên các hệ điều hành khách hàng sử dụng.
+You do not need to manually list every filesystem rule if the **storage filename is server-generated from a restricted ASCII character set**. The display name is validated as metadata and tested for display/download across client operating systems.
 
-## 10. Dùng basename không đủ
+## 10. Using basename is not enough
 
-Ví dụ:
+Example:
 
 ~~~js
-// KHÔNG xem basename như xác thực path/permission.
+// DO NOT treat basename as path/permission validation.
 const name = path.basename(req.file.originalname);
 ~~~
 
-`basename` là thao tác xử lý path theo một platform/grammar. Nó không bảo đảm:
+`basename` is a path-processing operation according to a specific platform/grammar. It does not guarantee:
 
-- Tên đã đúng schema hoặc không chứa ký tự điều khiển.
-- Tên không là reserved name trên OS khác.
-- Tên không trùng người khác.
-- Tên không có extension sai loại.
-- Owner có quyền ghi file hoặc ghi đè.
-- Mọi loại slash/backslash đã được hiểu đồng nhất.
+- That the name matches the schema or lacks control characters.
+- That the name is not a reserved name on another OS.
+- That the name does not collide with another user's file.
+- That the name does not have an unapproved extension.
+- That the owner has permission to write or overwrite the file.
+- That all slash/backslash variants are interpreted consistently.
 
-Với upload thông thường, **không dùng client filename để tạo storage path** là cách giảm bề mặt đáng kể hơn việc sanitize basename rồi ghi file.
+For typical uploads, **not using the client filename to build the storage path** reduces attack surface far more effectively than sanitizing basename and writing the file.
 
-## 11. So sánh prefix đường dẫn có thể sai
+## 11. Path prefix comparison can be wrong
 
-Ví dụ Python:
+Python example:
 
 ~~~python
-# KHÔNG ĐỦ: /srv/app/uploads_backup cũng có cùng prefix string.
+# INSUFFICIENT: /srv/app/uploads_backup shares the same string prefix.
 if candidate.startswith("/srv/app/uploads"):
     allow()
 ~~~
 
-Thay vì so prefix ký tự, khi thực sự phải kiểm containment cần dùng **filesystem-aware path relation** và đánh giá symlink:
+Instead of string prefix matching, when containment checks are genuinely required, use a **filesystem-aware path relation** and evaluate symlinks:
 
 ~~~python
 from pathlib import Path
@@ -235,28 +235,28 @@ if not candidate.is_relative_to(root):
     raise ValueError("Outside allowed root")
 ~~~
 
-**Giới hạn quan trọng:** Kiểm tra này chỉ là một snapshot; nó **không giải quyết TOCTOU** nếu directory entries có thể bị thay giữa check và open. `resolve(strict=False)` cũng có giới hạn khi đích chưa tồn tại. Với path do attacker kiểm soát, cần directory handles và no-follow/open-at primitives thích hợp với OS.
+**Important limitation:** This check is only a point-in-time snapshot; it **does not solve TOCTOU** if directory entries can change between check and open. `resolve(strict=False)` also has limitations when the target does not yet exist. For attacker-controlled paths, use directory handles and OS-appropriate no-follow/open-at primitives.
 
-## 12. path.join không có chức năng cấp quyền
+## 12. path.join has no authorization function
 
 ~~~js
-// Không an toàn nếu userFilename chưa được kiểm soát.
+// Unsafe if userFilename is uncontrolled.
 const destination = path.join(uploadRoot, userFilename);
 ~~~
 
-`join` xây path hợp lệ, không chứng minh:
+`join` constructs a valid path; it does not prove:
 
-- Nó nằm trong đúng root sau normalization.
-- Nó không đi qua symlink.
-- Nó không ghi đè tên cũ.
-- Người gọi có quyền với record/file đích.
-- Filename không bị xử lý khác trên OS khác.
+- That it stays within the intended root after normalization.
+- That it does not traverse a symlink.
+- That it does not overwrite an existing name.
+- That the caller has permissions on the target record/file.
+- That the filename will not be handled differently on another OS.
 
-**Phương án tốt:** server tạo ID và extension được phê duyệt, chỉ dùng các giá trị server sở hữu để xây path.
+**Better approach:** the server generates an ID and approved extension, using only server-owned values to construct the path.
 
-## 13. Bản ghi file và storage key nên khác tên hiển thị
+## 13. File records and storage keys should differ from display names
 
-Một metadata record:
+A metadata record:
 
 ~~~json
 {
@@ -270,15 +270,15 @@ Một metadata record:
 }
 ~~~
 
-Trong đó ID và storageKey do server cấp; displayName không được dùng làm filesystem target; ownerId và quyền theo backend; mediaType là kết quả kiểm nội dung chứ không tin hoàn toàn Content-Type từ client. Đổi tên hiển thị không buộc đổi physical storage path.
+Here, ID and storageKey are server-issued; displayName must not be used as a filesystem target; ownerId and permissions are enforced by the backend; mediaType is the result of content inspection rather than blindly trusting the client's Content-Type. Renaming the display name does not require changing the physical storage path.
 
-**Ghi nhớ phần nền tảng:** Tách **untrusted display filename** khỏi **server-controlled storage identity**, rồi kiểm từng parser/sink khi dữ liệu được dùng tiếp.
+**Foundational takeaway:** Separate the **untrusted display filename** from the **server-controlled storage identity**, then check each parser/sink wherever the data flows next.
 
-## 14. Validate display filename mà không dùng nó làm storage path
+## 14. Validate display filename without using it as a storage path
 
-Một chính sách tên hiển thị có thể quy định giá trị phải là string, không rỗng, có giới hạn ký tự/bytes UTF-8, không có `/`, `\`, NUL, CR/LF, tab và control characters; không phải `.` hoặc `..`. Có thể áp Unicode NFC và loại một số bidi controls dễ gây nhầm lẫn.
+A display-name policy can specify that the value must be a non-empty string within UTF-8 character/byte limits, containing no `/`, `\`, NUL, CR/LF, tab, or control characters; and not `.` or `..`. You can apply Unicode NFC and reject confusing bidi controls.
 
-Ví dụ Node.js:
+Node.js example:
 
 ~~~js
 function validateDisplayName(input) {
@@ -301,29 +301,29 @@ function validateDisplayName(input) {
 }
 ~~~
 
-**Giới hạn:** Đây là validation *metadata*, chưa bao quát tất cả reserved device names, Unicode format characters và rules của Windows. Quy tắc có thể chặt/rộng theo nghiệp vụ. **Tuyệt đối không lấy kết quả đã validate này làm tên vật lý để chọn vị trí ghi file.**
+**Limitation:** This is *metadata* validation; it does not cover all reserved device names, Unicode format characters, and Windows rules. Rules can be stricter or looser depending on business needs. **Never use this validated output as a physical filename to choose a write location.**
 
-Vì sao? Tên có thể trùng, có thể được filesystem xử lý khác, và authorization vẫn cần theo file record.
+Why? Names can collide, can be handled differently by the filesystem, and authorization must still be tied to the file record.
 
-## 15. Extension và Content-Type không chứng minh loại nội dung
+## 15. Extension and Content-Type do not prove content type
 
-Một file được đặt tên `report.pdf` không tự chứng minh bytes bên trong là PDF. Tương tự, MIME trong multipart header hoặc request JSON có thể do client kiểm soát.
+A file named `report.pdf` does not self-prove that its bytes are PDF. Similarly, the MIME type in a multipart header or JSON request can be controlled by the client.
 
-Một policy upload cần:
+An upload policy should:
 
-1. Allowlist định dạng theo chức năng thực tế.
-2. Giới hạn kích thước, thời gian, số file và quota.
-3. Kiểm tra bytes/signature/structure bằng công cụ phù hợp loại file.
-4. Với PDF, ảnh, Office, archive hoặc nội dung phức tạp, cân nhắc scanner/CDR và parser hardening theo threat model.
-5. Không phục vụ nội dung được upload như executable code trên application origin.
-6. Server quyết định approved extension từ kết quả đánh giá MIME/content, không lấy raw suffix.
-7. Khi hiển thị, phân biệt file chỉ được download với file có thể render.
+1. Allowlist formats based on actual functionality.
+2. Enforce size, time, file count, and quota limits.
+3. Inspect bytes/signatures/structure with tools suited to the file type.
+4. For PDF, images, Office, archives, or complex content, consider scanner/CDR and parser hardening per threat model.
+5. Do not serve uploaded content as executable code on the application origin.
+6. Have the server derive the approved extension from MIME/content evaluation rather than taking the raw suffix.
+7. When presenting files, distinguish download-only files from renderable files.
 
-**Không được coi phép đổi đuôi sang `.txt` hoặc `.pdf` là đã làm file an toàn.** Active content, malware, polyglot files và lỗi parser nằm ở lớp khác với tên file.
+**Never treat renaming the suffix to `.txt` or `.pdf` as making a file safe.** Active content, malware, polyglot files, and parser bugs live at a different layer from the filename.
 
-## 16. Double extension và nhầm lẫn tên hiển thị
+## 16. Double extensions and display-name confusion
 
-Ví dụ những tên cần kiểm thử:
+Examples to test:
 
 ~~~text
 report.pdf.exe
@@ -334,45 +334,45 @@ report .pdf
 hidden..pdf
 ~~~
 
-Những ký tự tương tự dấu chấm, case-folding hoặc Unicode bidi controls cũng có thể làm phần mở rộng hiển thị khác dự kiến.
+Dot-like characters, case folding, or Unicode bidi controls can also make the displayed extension appear different from expected.
 
-Kiểm MIME/content thực, chỉ cho extension thuộc policy; không chỉ dùng `filename.endsWith(".pdf")`. Nếu định dạng có thể chứa active content, download dưới `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` và origin cô lập khi phù hợp; các headers này **không thay kiểm quyền/kiểm nội dung**.
+Verify actual MIME/content and only allow extensions on the policy allowlist; do not rely solely on `filename.endsWith(".pdf")`. If a format can contain active content, serve downloads with `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and an isolated origin when appropriate; these headers **do not replace permission/content checks**.
 
-## 17. Pipeline upload an toàn theo các trạng thái
+## 17. Stateful secure upload pipeline
 
 ~~~text
 Authenticate uploader
     ↓
-Authorize tenant + quota + hành động
+Authorize tenant + quota + action
     ↓
-Parse multipart/stream trong giới hạn
+Parse multipart/stream within limits
     ↓
-Validate originalName cho mục đích display
+Validate originalName for display purposes
     ↓
-Content inspection và approved media type
+Content inspection and approved media type
     ↓
 Generate storage ID + private storage target
     ↓
 Exclusive create / streaming write
     ↓
-Check size, hash, scan và hậu xử lý
+Check size, hash, scan, and post-processing
     ↓
 Commit metadata: owner + storage key + status READY
 ~~~
 
-Nên có trạng thái tạm như `QUARANTINED`/`SCANNING`/`READY` nếu workflow cần. Khi bước ghi, scan hoặc DB commit thất bại, cleanup file tạm và rollback metadata/idempotency thích hợp.
+Use intermediate states such as `QUARANTINED`/`SCANNING`/`READY` when the workflow requires them. When write, scan, or DB commit fails, clean up temporary files and roll back metadata/idempotency appropriately.
 
-Nếu dùng object storage và pre-signed upload URLs, server phải ràng buộc **key, owner, content constraints, expiration và quyền** trước khi cấp. Không cho client chọn arbitrary key thuộc namespace của tenant khác.
+If using object storage and pre-signed upload URLs, the server must bind **key, owner, content constraints, expiration, and permissions** before issuing them. Do not let clients pick arbitrary keys in another tenant's namespace.
 
-## 18. Python: storage key ngẫu nhiên và tạo file exclusive
+## 18. Python: random storage key and exclusive file creation
 
-Ví dụ sau giả định `content` đã được parse an toàn và `verified_mime` đến từ bước kiểm nội dung **phía server**, không phải giá trị multipart Content-Type do client tự khai báo:
+The following example assumes `content` was safely parsed and `verified_mime` comes from **server-side** content inspection, not the client-declared multipart Content-Type:
 
 ~~~python
 from pathlib import Path
 from uuid import uuid4
 
-# PRIVATE_ROOT tồn tại, chỉ service tin cậy được sửa thư mục và cha của nó.
+# PRIVATE_ROOT exists; only the trusted service can modify it and its parents.
 PRIVATE_ROOT = Path("/srv/app/private-uploads")
 
 ALLOWED_SUFFIX = {
@@ -393,16 +393,16 @@ def save_verified_upload(content: bytes, verified_mime: str) -> str:
     storage_id = uuid4().hex
     destination = PRIVATE_ROOT / (storage_id + suffix)
 
-    # xb: chỉ tạo file mới; từ chối nếu đích đã tồn tại.
+    # xb: create new file only; fail if destination already exists.
     with destination.open("xb") as output:
         output.write(content)
 
     return storage_id
 ~~~
 
-**Ý nghĩa:** Không có `original_filename` trong phép tạo path; suffix đến từ policy; `xb` không ghi đè đích hiện có. Điều kiện quan trọng là **PRIVATE_ROOT và mọi thư mục cha không bị attacker kiểm soát**. Trong production cần streaming, giới hạn RAM, cleanup khi write một phần, scan/quarantine và metadata transaction; `xb` không thay những bước đó.
+**Significance:** No `original_filename` enters path construction; the suffix comes from policy; `xb` will not overwrite an existing target. A critical precondition is that **PRIVATE_ROOT and all parent directories are not attacker-controlled**. Production code requires streaming, RAM limits, cleanup on partial writes, scan/quarantine, and metadata transactions; `xb` does not replace those steps.
 
-## 19. Node.js: dùng random UUID và `wx`
+## 19. Node.js: using random UUID and `wx`
 
 ~~~js
 const crypto = require("node:crypto");
@@ -437,11 +437,11 @@ async function saveVerifiedBytes(bytes, verifiedMime) {
 }
 ~~~
 
-`wx` yêu cầu tạo file mới, từ chối đích đã tồn tại; tên file do server sinh. Các quyền POSIX áp dụng khi môi trường hỗ trợ. Ví dụ dùng buffer để ngắn gọn, không nên dùng cho file lớn; triển khai thực phải stream dưới quota, xử lý lỗi I/O, xóa file lỗi và giữ thư mục private không cho attacker sửa.
+`wx` requires creating a new file and fails if the destination exists; the filename is server-generated. POSIX permissions apply where supported by the environment. This example buffers bytes for brevity and should not be used for large files; real implementations must stream under quotas, handle I/O errors, remove failed partial files, and keep the private directory non-writable by attackers.
 
-`path.join` chỉ an toàn về mặt lựa chọn storage target ở ví dụ này bởi **cả root, UUID và suffix đều do server quản lý**, không phải vì `join` tự chống traversal.
+`path.join` is safe with respect to choosing the storage target in this example only because **the root, UUID, and suffix are all server-managed**, not because `join` inherently prevents traversal.
 
-## 20. Java: tạo file tạm trong root được tin cậy
+## 20. Java: creating temporary files in a trusted root
 
 ~~~java
 import java.io.InputStream;
@@ -461,7 +461,7 @@ public class UploadStore {
         InputStream input,
         String approvedSuffix
     ) throws Exception {
-        // approvedSuffix từ allowlist server, không từ user filename.
+        // approvedSuffix from server allowlist, not user filename.
         Path temp = Files.createTempFile(
             privateRoot, "upload-", approvedSuffix
         );
@@ -476,75 +476,75 @@ public class UploadStore {
 }
 ~~~
 
-Đây là minh họa cho việc **không dùng user filename làm physical target**, không phải upload service trọn vẹn: cần streaming byte limit, MIME validation, cleanup, scanner, metadata mapping, quyền thư mục và chính sách permissions trên OS. `Files.createTempFile` cấp tên mới ở root được quản lý; không để attacker chọn `approvedSuffix` hoặc `privateRoot`.
+This illustrates **not using the user filename as the physical target**, not a complete upload service: streaming byte limits, MIME validation, cleanup, scanning, metadata mapping, directory permissions, and OS permission policies are still needed. `Files.createTempFile` allocates a new name under the managed root; do not let an attacker choose `approvedSuffix` or `privateRoot`.
 
-## 21. Symlink: path nhìn đúng nhưng object đích khác
+## 21. Symlinks: path looks right, target object differs
 
-Giả sử thư mục upload có một liên kết:
+Suppose the upload directory contains a link:
 
 ~~~text
 /private-uploads/shared -> /other-location
 ~~~
 
-Một kiểm tra chuỗi `candidate.startsWith("/private-uploads")` vẫn có thể cho phép thao tác qua liên kết đến vùng khác.
+A string check `candidate.startsWith("/private-uploads")` could still permit operations across the link into another area.
 
-Phòng vệ:
+Defenses:
 
-- Root lưu trữ phải là thư mục riêng, service có quyền vừa đủ và người dùng ngoài **không sửa được entries trong cây path**.
-- Không đưa raw path/filename vào thao tác file.
-- Khi buộc xử lý **thư mục do attacker có quyền sửa**, cần primitive mở tương đối với directory descriptor và kiểm không theo symlink ở **mọi thành phần liên quan**, theo hỗ trợ hệ điều hành.
-- Kiểm ảnh hưởng của hardlink, mount points và những bước rename.
-- Đảm bảo principal/tenant mapping ở tầng ứng dụng.
+- The storage root must be a dedicated directory where the service has least-privilege access and external users **cannot modify entries in the path tree**.
+- Never pass raw paths/filenames into file operations.
+- When forced to handle **directories modifiable by an attacker**, use primitives that open relative to a directory descriptor and enforce no-follow across **every involved component**, as supported by the OS.
+- Account for hardlinks, mount points, and rename steps.
+- Enforce principal/tenant mapping at the application layer.
 
-**Không cho rằng chỉ thêm `O_NOFOLLOW` là đủ mọi trường hợp.** Trên một số OS flag này liên quan đến final path component; symlink trong các thư mục trung gian và race vẫn cần giải pháp riêng.
+**Do not assume adding `O_NOFOLLOW` alone suffices in every case.** On some OSes this flag applies to the final path component; symlinks in intermediate directories and races still require separate mitigations.
 
-## 22. TOCTOU: kiểm tra xong không bảo đảm path không đổi
+## 22. TOCTOU: checking does not guarantee the path will not change
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~python
-# Không đủ khi attacker có thể đổi directory entries.
+# Insufficient when an attacker can modify directory entries.
 if not target.is_symlink() and target.parent == trusted_root:
     target.write_bytes(data)
 ~~~
 
-Giữa `is_symlink()` và `write_bytes()` có thể có thao tác thay file/directory. Đây là **Time-of-Check to Time-of-Use (TOCTOU)**.
+Between `is_symlink()` and `write_bytes()`, the file/directory can be swapped. This is **Time-of-Check to Time-of-Use (TOCTOU)**.
 
-Hướng giảm rủi ro:
+Mitigations:
 
-1. Root riêng không cho attacker tạo/sửa link.
-2. Storage key chỉ do server sinh.
-3. Exclusive create (`xb`, `wx`, `O_CREAT | O_EXCL`) để tránh ghi đè đích đã tồn tại.
-4. Khi cần thao tác với untrusted directory tree, dùng directory handles/file descriptors và OS-level path resolution policy, không chỉ check string rồi mở lại.
-5. Với cập nhật file có chủ ý, dùng temp file, write/flush và atomic replacement theo policy, kiểm owner và version.
-6. Chạy service với quyền OS tối thiểu.
+1. Dedicated root where attackers cannot create/modify links.
+2. Server-generated storage keys only.
+3. Exclusive create (`xb`, `wx`, `O_CREAT | O_EXCL`) to avoid overwriting an existing destination.
+4. When operating on an untrusted directory tree, use directory handles/file descriptors and OS-level path resolution policies rather than checking a string and reopening it.
+5. For intentional file updates, use a temp file, write/flush, and policy-compliant atomic replacement while checking owner and version.
+6. Run the service with minimal OS privileges.
 
-**Exclusive create bảo vệ một phần điều kiện tên trùng**, không tự làm một cây thư mục do attacker quản lý trở nên an toàn.
+**Exclusive create partially protects against name collisions**, but does not by itself make an attacker-managed directory tree safe.
 
-## 23. Collision, overwrite và race giữa hai upload
+## 23. Collisions, overwrites, and races between two uploads
 
-Nếu hai người đều upload `report.pdf`, việc dùng display name làm storage name có thể dẫn tới:
+If two users both upload `report.pdf`, using the display name as the storage name can cause:
 
-- User A ghi đè bytes của user B.
-- Record metadata trỏ tới file của owner khác.
-- Không rõ version và lịch sử thay đổi.
-- Retry làm tạo/ghi lại dữ liệu ngoài ý định.
-- Khó xác minh quyền xóa/rename.
+- User A overwriting User B's bytes.
+- Metadata records pointing to another owner's file.
+- Unclear versions and change history.
+- Retries creating/overwriting data unexpectedly.
+- Difficulty verifying delete/rename permissions.
 
-Giải pháp:
+Solutions:
 
-- Random/opaque storage IDs có uniqueness thích hợp.
-- Exclusive create không overwrite ngầm.
-- Unique constraints và mapping theo owner/tenant ở database.
-- Idempotency keys cho request retry nếu cần, **không dùng filename làm idempotency key**.
-- Nếu có tính năng replace file, xác thực record ID, owner và version trước transaction.
-- Cleanup trạng thái lỗi, đảm bảo metadata và physical object nhất quán.
+- Random/opaque storage IDs with adequate uniqueness.
+- Exclusive create with no silent overwrite.
+- Database unique constraints and owner/tenant mappings.
+- Idempotency keys for request retries when needed; **never use filename as an idempotency key**.
+- If a file-replace feature exists, verify record ID, owner, and version before the transaction.
+- Clean up failed states and keep metadata consistent with physical objects.
 
-Hash content có thể dùng cho deduplication nhưng **không thay authorization** và phải tránh lộ thông tin qua việc deduplicate giữa các tenant không được phép.
+Content hashes can be used for deduplication, but **do not replace authorization** and must avoid cross-tenant information leaks via deduplication.
 
-## 24. Download, rename, delete phải dùng file ID có phân quyền
+## 24. Download, rename, and delete must use authorized file IDs
 
-Đề xuất API:
+Recommended API:
 
 ~~~http
 GET /api/files/f_8e8b9a/download
@@ -552,45 +552,45 @@ POST /api/files/f_8e8b9a/rename
 DELETE /api/files/f_8e8b9a
 ~~~
 
-Luồng:
+Flow:
 
 ~~~text
 Authenticate
     ↓
-Tìm file record bằng ID
+Look up file record by ID
     ↓
 Authorize principal, tenant, ownership, file state
     ↓
-Lấy storage key server-owned
+Obtain server-owned storage key
     ↓
-Thực hiện download / metadata rename / delete
+Perform download / metadata rename / delete
 ~~~
 
-Không nhận `?path=/srv/.../file` hay raw filesystem path từ client. Ngay cả một ID ngẫu nhiên cũng **không thay backend permission checks**.
+Never accept `?path=/srv/.../file` or raw filesystem paths from the client. Even a random ID **does not replace backend permission checks**.
 
-Rename nên chỉ đổi **display metadata** nếu người dùng đang đổi tên hiển thị; không bắt buộc đổi key vật lý. Delete phải xử lý dữ liệu, version, backup và audit theo policy.
+Rename should only modify **display metadata** when the user is changing the display name; changing the physical key is unnecessary. Delete must handle data, versions, backups, and audit per policy.
 
-## 25. Content-Disposition: filename lại đi vào parser khác
+## 25. Content-Disposition: the filename enters another parser
 
-Một response download có thể có:
+A download response can include:
 
 ~~~http
 Content-Disposition: attachment; filename="report.pdf"
 ~~~
 
-Không nối raw user value vào header:
+Do not concatenate raw user values into the header:
 
 ~~~js
-// KHÔNG NÊN: user filename đi vào HTTP header grammar.
+// DO NOT: user filename enters HTTP header grammar.
 res.setHeader(
   "Content-Disposition",
   'attachment; filename="' + userFileName + '"'
 );
 ~~~
 
-Quotes, CR/LF, backslash, Unicode và các header parameters có thể cần serialization riêng. Runtime hiện đại thường từ chối raw CR/LF trong headers, nhưng **đừng coi đó là lý do bỏ qua safe header builder**. Với UTF-8, framework có thể sử dụng `filename*` theo cách phù hợp.
+Quotes, CR/LF, backslashes, Unicode, and header parameters can require dedicated serialization. Modern runtimes often reject raw CR/LF in headers, but **never use that as an excuse to skip a safe header builder**. For UTF-8, frameworks can use `filename*` appropriately.
 
-Ví dụ Flask với các bước kiểm quyền minh họa:
+Flask example illustrating permission checks:
 
 ~~~python
 from flask import abort, send_file
@@ -601,7 +601,7 @@ def download_file(file_id: str, principal):
     if not record or not permissions.can_download(principal, record):
         abort(404)
 
-    # storage_path chỉ do server tạo và lưu trong record tin cậy.
+    # storage_path is server-generated and stored in a trusted record.
     return send_file(
         record.storage_path,
         as_attachment=True,
@@ -609,18 +609,18 @@ def download_file(file_id: str, principal):
     )
 ~~~
 
-`repository` và `permissions` là pseudocode nghiệp vụ. Vẫn cần record READY, kiểm nội dung, private cache policy, quyền filesystem, header Content-Type và chuẩn hóa display name. **Dùng framework API để tạo header**, không tự serialize giá trị này.
+`repository` and `permissions` are business pseudocode. You still need READY status, content inspection, private cache policy, filesystem permissions, Content-Type headers, and display-name normalization. **Use the framework API to construct headers**; do not serialize this value manually.
 
-## 26. HTML/DOM/URL dùng filename như dữ liệu, không như cú pháp
+## 26. HTML/DOM/URL use filename as data, not syntax
 
-Một filename chứa dấu quote hay ký tự giống markup không được đưa raw vào HTML:
+A filename containing quotes or markup-like characters must not be placed raw into HTML:
 
 ~~~js
-// KHÔNG AN TOÀN: display name có thể phá HTML context.
+// UNSAFE: display name can break out of HTML context.
 list.innerHTML = "<li>" + displayName + "</li>";
 ~~~
 
-Dùng DOM text APIs:
+Use DOM text APIs:
 
 ~~~js
 const item = document.createElement("li");
@@ -628,10 +628,10 @@ item.textContent = displayName;
 list.appendChild(item);
 ~~~
 
-Nếu tạo link download, dùng server ID qua URL component encoder:
+When building a download link, pass the server ID through a URL component encoder:
 
 ~~~js
-const fileId = "f_8e8b9a"; // ID đã theo schema.
+const fileId = "f_8e8b9a"; // Schema-validated ID.
 const href = new URL(
   "/api/files/" + encodeURIComponent(fileId) + "/download",
   "https://app.example"
@@ -641,30 +641,30 @@ link.href = href.toString();
 link.textContent = displayName;
 ~~~
 
-**URL encoding không thay HTML output encoding hoặc authorization**. Đừng dùng tên hiển thị như URL path tùy ý. Với HTML server-rendered, sử dụng template autoescape theo context, tên attribute literal và URL policy riêng.
+**URL encoding does not replace HTML output encoding or authorization.** Do not use the display name as an arbitrary URL path. For server-rendered HTML, use context-aware template autoescaping, literal attribute names, and dedicated URL policies.
 
-## 27. Filename ở CLI: shell injection khác option injection
+## 27. Filename in CLI: shell injection differs from option injection
 
-Nếu backend chạy một công cụ xử lý file, tên file đi qua một ranh giới mới:
+If the backend invokes a file-processing tool, the filename crosses a new boundary:
 
-1. **Shell command injection:** raw filename được nối vào shell command source.
-2. **Argument/option injection:** tên bắt đầu bằng `-` được chương trình CLI hiểu như một option ngay cả khi không dùng shell.
+1. **Shell command injection:** raw filename is concatenated into shell command source.
+2. **Argument/option injection:** a name starting with `-` is interpreted by the CLI program as an option even without a shell.
 
-Không an toàn:
+Unsafe:
 
 ~~~python
 import os
 
-# Sai: client input trở thành shell source.
+# Wrong: client input becomes shell source.
 os.system("tool " + user_filename)
 ~~~
 
-Hướng phù hợp:
+Better approach:
 
 ~~~python
 import subprocess
 
-# storage_path do server quản lý, không phải user filename.
+# storage_path is server-managed, not the user filename.
 subprocess.run(
     ["tool", "--", str(storage_path)],
     shell=False,
@@ -673,31 +673,31 @@ subprocess.run(
 )
 ~~~
 
-`--` là end-of-options marker **chỉ với executable hỗ trợ nó**; không phải công cụ CLI nào cũng chấp nhận. Giới hạn executable/flags, dùng argument array, không shell, có timeout/quota, và nên dùng **storage path tuyệt đối do server sinh**. Ngay cả khi option injection được chặn, vẫn phải kiểm công cụ xử lý **nội dung file** dưới tài khoản ít quyền.
+`--` acts as an end-of-options marker **only for executables that support it**; not every CLI tool accepts it. Restrict executables/flags, use an argument array without a shell, enforce timeouts/quotas, and prefer **server-generated absolute storage paths**. Even when option injection is blocked, verify that the tool processes **file contents** under a low-privilege account.
 
-**Kết luận phần triển khai:** Generated storage identity, exclusive create, root được kiểm soát và authorization theo record giúp loại bỏ nhiều đường filename injection trước khi phải xét từng ký tự.
+**Implementation conclusion:** Generated storage identities, exclusive create, controlled roots, and record-based authorization eliminate many filename injection paths before per-character checks are even needed.
 
-## 28. Filename đi vào log và CSV cũng có thể thành injection
+## 28. Filenames entering logs and CSV can also become injection
 
-Một giá trị file upload như:
+An uploaded filename value such as:
 
 ~~~text
 originalName = "report.pdf"
 ~~~
 
-được ghi vào log, CSV, email thông báo hoặc audit record. Tên này **vẫn là dữ liệu không tin cậy** ở mỗi sink.
+gets written to logs, CSVs, notification emails, or audit records. This name **remains untrusted data** at every sink.
 
-Ví dụ không an toàn:
+Unsafe examples:
 
 ~~~js
-// KHÔNG NÊN: raw name có newline có thể làm giả dòng log.
+// DO NOT: raw name with newlines can forge log lines.
 logger.info("upload succeeded: " + originalName);
 
-// KHÔNG NÊN: raw name có delimiter/formula prefix ảnh hưởng CSV.
+// DO NOT: raw name with delimiters/formula prefixes affects CSV.
 csvRows.push(fileId + "," + originalName);
 ~~~
 
-Cách tốt hơn:
+Better approach:
 
 ~~~js
 logger.info({
@@ -708,13 +708,13 @@ logger.info({
 });
 ~~~
 
-Nhưng **structured logging không tự bảo vệ CSV spreadsheet export**: khi log được xuất CSV, dùng CSV writer cho field boundaries và chính sách **text-cell formula prevention** nếu nhân viên mở file bằng bảng tính. Các tên bắt đầu bằng `=`, `+`, `-`, `@` cần được xem theo importer.
+However, **structured logging does not automatically protect CSV spreadsheet exports**: when logs are exported to CSV, use a CSV writer for field boundaries and a **text-cell formula prevention** policy if staff open files in spreadsheets. Names starting with `=`, `+`, `-`, or `@` must be handled according to the importer.
 
-Với thông báo email/HTML, dùng template và output encoding đúng ngữ cảnh; không lấy filename đặt vào HTML/JS source.
+For email/HTML notifications, use templates and context-appropriate output encoding; never insert filenames into HTML/JS source.
 
-## 29. Archive entry name là một filename khác cần kiểm
+## 29. Archive entry names are another filename requiring checks
 
-Một ZIP/TAR có thể chứa:
+A ZIP/TAR can contain:
 
 ~~~text
 docs/report.pdf
@@ -724,25 +724,25 @@ images/cover.png
 nested/../../other.txt
 ~~~
 
-Nếu extractor tự lấy **archive entry name** rồi ghép thẳng vào extraction root, một entry có dot segments hoặc absolute path có thể tạo **archive path traversal**, thường được gọi là **Zip Slip**.
+If an extractor takes the **archive entry name** and joins it directly onto the extraction root, an entry with dot segments or an absolute path can cause **archive path traversal**, commonly known as **Zip Slip**.
 
-Đừng coi archive là đáng tin chỉ vì đuôi `.zip`, hoặc vì người dùng tải từ đối tác. Nội dung entry names vẫn do người tạo archive kiểm soát.
+Never treat an archive as trusted just because of its `.zip` extension or because it came from a partner. Entry name contents remain controlled by whoever built the archive.
 
-Nguyên tắc:
+Principles:
 
-- Giới hạn số entries, tổng uncompressed size, compression ratio và depth.
-- Validate từng entry name trước khi giải nén; không dùng raw path làm output.
-- Nếu nghiệp vụ chỉ cần file đơn, **từ chối entry chứa slash/backslash**.
-- Nếu cần directory tree, xác định path segments, containment và symlink policy riêng.
-- Từ chối symlink/hardlink/special file entries nếu feature không cần.
-- Giải nén trong **staging root riêng, mới, private**; không dùng chung một thư mục có thể bị attacker sửa.
-- Sau giải nén, kiểm loại file/content và owner trước khi publish.
+- Cap entry count, total uncompressed size, compression ratio, and depth.
+- Validate every entry name before extraction; never use raw paths as output destinations.
+- If the business case only needs flat files, **reject entries containing slashes/backslashes**.
+- If a directory tree is required, define dedicated path-segment, containment, and symlink policies.
+- Reject symlink/hardlink/special file entries unless the feature requires them.
+- Extract into a **dedicated, fresh, private staging root**; never share a directory writable by attackers.
+- After extraction, inspect file types/content and ownership before publishing.
 
-Thư viện archive có thể có một số biện pháp hạn chế traversal mặc định, nhưng **không nên xem chúng là hợp đồng security đầy đủ** khi xử lý links, collision và resource exhaustion.
+Archive libraries may have default traversal mitigations, but **do not treat them as a complete security contract** for links, collisions, and resource exhaustion.
 
-## 30. Python: giải nén ZIP dạng flat với tên vật lý do server sinh
+## 30. Python: extracting a flat ZIP with server-generated physical names
 
-Ví dụ sau cố ý chỉ hỗ trợ **flat ZIP**: mỗi entry phải là một filename đơn, không có thư mục con. Đây là lựa chọn nghiệp vụ giúp đơn giản hóa ranh giới path.
+The following example intentionally supports only a **flat ZIP**: each entry must be a single filename with no subdirectories. This business choice simplifies the path boundary.
 
 ~~~python
 from io import BytesIO
@@ -756,8 +756,8 @@ MAX_TOTAL_BYTES = 20 * 1024 * 1024
 MAX_ENTRIES = 20
 
 def extract_flat_zip(archive_bytes: bytes, private_staging: Path):
-    # private_staging: root mới, private, do server quản lý.
-    # Kiểm kích thước archive bytes ở HTTP layer trước lời gọi này.
+    # private_staging: fresh, private, server-managed root.
+    # Check archive_bytes size at the HTTP layer before calling this.
     saved = []
     total = 0
 
@@ -773,7 +773,7 @@ def extract_flat_zip(archive_bytes: bytes, private_staging: Path):
             original = info.filename
             mode = info.external_attr >> 16
 
-            # Dùng policy thật theo hệ điều hành và nghiệp vụ.
+            # Apply real policy per OS and business needs.
             if (not original or original in (".", "..") or
                 "/" in original or "\\" in original or
                 any(ord(c) < 32 for c in original) or
@@ -805,59 +805,59 @@ def extract_flat_zip(archive_bytes: bytes, private_staging: Path):
     return saved
 ~~~
 
-**Giới hạn thực tế:** Ví dụ không bao gồm cleanup toàn bộ staging khi lỗi, ZIP parser hardening, compressed-size/ratio policies, scanner, file type validation, duplicate/collision policy của display names hay nested directories. Triển khai production phải thêm các bước này. Điểm chính là **entry name chỉ thành metadata**, trong khi physical output name được server sinh độc lập và ghi trong private staging.
+**Practical limitations:** This example omits full staging cleanup on error, ZIP parser hardening, compressed-size/ratio policies, scanning, file type validation, display-name duplicate/collision policies, and nested directories. Production implementations must add these steps. The key point is that the **entry name becomes metadata only**, while physical output names are independently server-generated and written into private staging.
 
-Nếu cần giữ cây thư mục ZIP, phải có một thiết kế phức tạp hơn cho directory descriptors, symlink policy, path traversal và quota.
+If preserving a ZIP directory tree is required, a more complex design is needed for directory descriptors, symlink policies, path traversal, and quotas.
 
-## 31. Object storage keys cũng cần namespace và quyền
+## 31. Object storage keys also require namespaces and permissions
 
-Với object storage, key có thể là:
+With object storage, a key might look like:
 
 ~~~text
 tenant-7/uploads/9af2/blob.pdf
 ~~~
 
-Dấu `/` trong object key thường chỉ là một phần tên theo cách dịch vụ trình bày prefix, **không nhất thiết là filesystem path**. Tuy nhiên:
+The `/` character in an object key is usually just part of the name for prefix presentation, **not necessarily a filesystem path**. However:
 
-- Nếu client được chọn key, họ có thể ghi đè object khác nếu quyền/SDK cho phép.
-- Một tool đồng bộ keys xuống đĩa có thể diễn giải dấu phân cách và dot segments.
-- Một URL download hoặc archive generator có thể đưa key qua parser khác.
-- Các lỗi auth giữa tenant có thể khiến truy cập sai record/object.
+- If clients can choose keys, they could overwrite other objects if permissions/SDKs allow it.
+- A tool syncing keys down to disk may interpret separators and dot segments.
+- A download URL or archive generator may pass the key through another parser.
+- Cross-tenant auth bugs can cause access to the wrong record/object.
 
-Cần giữ quy tắc:
+Keep these rules:
 
-1. Backend tạo key dưới namespace của owner/tenant.
-2. Không cho user chọn arbitrary key.
-3. Server xác thực upload/download/delete theo record và action.
-4. Signed URLs ràng buộc key, method, time và ràng buộc content khi hỗ trợ.
-5. Không coi object key đủ ngẫu nhiên là thay thế cho authorization.
-6. Công cụ sync/restore phải kiểm path containment độc lập.
+1. The backend generates keys under the owner/tenant namespace.
+2. Never let users choose arbitrary keys.
+3. The server validates upload/download/delete by record and action.
+4. Signed URLs bind key, method, expiration, and content constraints where supported.
+5. Never treat high-entropy object keys as a substitute for authorization.
+6. Sync/restore tools must independently verify path containment.
 
-## 32. File upload từ remote URL hoặc tên trong HTTP response
+## 32. File upload from a remote URL or filename in an HTTP response
 
-Một chức năng “import file từ URL” có thể nhận:
+An "import file from URL" feature might receive:
 
 ~~~text
 sourceUrl = https://partner.example/files/export
 suggestedFilename = "report.pdf"
 ~~~
 
-Tên gợi ý có thể đến từ URL path, `Content-Disposition` của server ngoài hoặc metadata API. **Không tin nó chỉ vì được server khác cung cấp.**
+The suggested name may come from the URL path, an external server's `Content-Disposition`, or a metadata API. **Never trust it just because another server provided it.**
 
-Các lớp bảo vệ khác nhau:
+Separate defense layers:
 
-- **Network fetch:** kiểm scheme/host/IP, redirects và SSRF policy.
-- **Response:** giới hạn bytes, media type, timeout, download quota.
-- **Filename:** chỉ là metadata sau validation.
-- **Storage:** key do server sinh, private directory/bucket.
-- **Display/download:** serialize theo HTML/header context.
-- **Authorization:** user được import và truy cập file nào?
+- **Network fetch:** validate scheme/host/IP, redirects, and SSRF policy.
+- **Response:** limit bytes, media type, timeout, and download quota.
+- **Filename:** metadata only after validation.
+- **Storage:** server-generated key in a private directory/bucket.
+- **Display/download:** serialize according to HTML/header context.
+- **Authorization:** which user is allowed to import and access which file?
 
-Nếu backend chỉ làm `filename = url.pathname.split("/").pop()`, đây không phải bằng chứng file an toàn, có kiểu đúng hoặc có quyền để lưu/trả cho người dùng.
+If the backend simply does `filename = url.pathname.split("/").pop()`, that proves neither that the file is safe, that its type is valid, nor that the user is authorized to store or retrieve it.
 
-## 33. File rename và move là thao tác quyền cao
+## 33. File rename and move are high-privilege operations
 
-Một API như:
+An API like:
 
 ~~~http
 PATCH /api/files/f_123
@@ -866,49 +866,49 @@ Content-Type: application/json
 {"displayName":"Báo cáo mới.pdf"}
 ~~~
 
-nên thay đổi **display metadata**, không biến đổi physical storage path theo raw input.
+should update **display metadata**, not mutate the physical storage path from raw input.
 
-Nếu cần đổi physical path vì lý do kỹ thuật:
+If changing the physical path is needed for technical reasons:
 
-- Server phải tự chọn destination namespace.
-- Kiểm file ID, owner, tenant và version.
-- Không cho overwrite mặc định.
-- Dùng atomic rename/replace theo đúng semantics OS khi cần và đã đánh giá race.
-- Giữ metadata/bytes nhất quán trong trường hợp lỗi.
-- Không nhận `newPath` hay `destinationDirectory` tự do từ client.
+- The server must choose the destination namespace itself.
+- Check file ID, owner, tenant, and version.
+- Disallow overwrite by default.
+- Use atomic rename/replace per OS semantics when needed after evaluating races.
+- Keep metadata and bytes consistent on failure.
+- Never accept arbitrary `newPath` or `destinationDirectory` from the client.
 
-Với chức năng copy/move giữa thư mục do người dùng quản lý trong sản phẩm, directory nên là **resource ID có ACL**, không phải một filesystem path chuỗi.
+For user-managed copy/move across folders in the product, directories should be **resource IDs with ACLs**, not string filesystem paths.
 
-## 34. Filename trong công cụ xử lý ảnh, PDF và tài liệu
+## 34. Filenames in image, PDF, and document processing tools
 
-Khi dùng image transformer, PDF renderer hoặc antivirus/scanner, nhiều chương trình nhận filename như một đối số. Những lỗi có thể xảy ra:
+When using an image transformer, PDF renderer, or antivirus/scanner, many programs take a filename as an argument. Possible bugs include:
 
-- Tên bắt đầu `-` được hiểu như CLI option.
-- Tên có shell metacharacters bị parse nếu code dùng shell.
-- Tệp nội dung độc hại khai thác lỗi decoder/parser.
-- Công cụ ghi output theo tên do user chọn.
-- Race giữa upload, scan và publish.
-- Worker chạy với quyền filesystem/network quá rộng.
+- Names starting with `-` interpreted as CLI options.
+- Names containing shell metacharacters parsed if the code uses a shell.
+- Malicious file contents exploiting decoder/parser bugs.
+- The tool writing output to a user-chosen name.
+- Races between upload, scan, and publish.
+- Workers running with overly broad filesystem/network permissions.
 
-Thiết kế:
+Design:
 
 ~~~text
 File ID → trusted metadata → trusted private storage path
    ↓
 Fixed executable + fixed argv + safe option boundary
    ↓
-Worker container/sandbox theo threat model
+Worker container/sandbox per threat model
    ↓
-Output ID/path cũng do server tạo
+Output ID/path also server-generated
    ↓
 Validate result + update state
 ~~~
 
-Một tool gọi bằng argv array và `shell=False` giảm shell injection; vẫn cần **argument/option validation** và content parser isolation. Không trao raw filename cho công cụ dưới tài khoản có quyền cao.
+Invoking a tool via an argv array with `shell=False` reduces shell injection; **argument/option validation** and content parser isolation are still necessary. Never pass raw filenames to tools running under high-privilege accounts.
 
-## 35. File name giống script hoặc formula không phải lý do duy nhất để chặn
+## 35. Script-like or formula-like filenames are not a sole reason to block
 
-Một tên như:
+Names such as:
 
 ~~~text
 =1+2.txt
@@ -917,33 +917,33 @@ my file (final).pdf
 --help.txt
 ~~~
 
-không tự nguy hiểm ở mọi chỗ:
+are not inherently dangerous everywhere:
 
-- Trong DB string, chỉ là dữ liệu.
-- Trong UI `textContent`, vẫn là text.
-- Trong CSV được mở bằng spreadsheet, tên bắt đầu `=` có thể thành formula.
-- Trong CLI positional argv, tên bắt đầu `--` có thể là option nếu tool không có boundary.
-- Trong shell command string, một số dấu có thể trở thành cú pháp.
-- Trong filesystem path do server tạo, display name có thể **không bao giờ xuất hiện**.
+- As a DB string, they are just data.
+- In UI `textContent`, they remain text.
+- In a CSV opened by a spreadsheet, a name starting with `=` can become a formula.
+- In CLI positional argv, a name starting with `--` can be treated as an option if the tool lacks a boundary.
+- In a shell command string, certain punctuation can become syntax.
+- In a server-generated filesystem path, the display name might **never appear at all**.
 
-**Đánh giá theo sink**, không dùng một regex “cấm mọi ký tự lạ” để thay thiết kế ranh giới. Khi nghiệp vụ cho phép các tên giàu Unicode hoặc dấu câu, ưu tiên giữ chúng trong metadata và dùng typed/serialized output theo ngữ cảnh.
+**Evaluate per sink**, rather than using a regex that "bans all strange characters" as a substitute for boundary design. When business requirements allow rich Unicode or punctuation in names, keep them in metadata and use context-appropriate typed/serialized output.
 
-## 36. Kiểm thử unit: display-name policy
+## 36. Unit testing: display-name policy
 
-Với Node.js `node:test`:
+With Node.js `node:test`:
 
 ~~~js
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-test("chấp nhận tên hiển thị hợp lệ", () => {
+test("accepts valid display name", () => {
   assert.equal(
     validateDisplayName("Báo cáo quý 4.pdf"),
     "Báo cáo quý 4.pdf"
   );
 });
 
-test("từ chối separators, controls và dot segments", () => {
+test("rejects separators, controls, and dot segments", () => {
   const invalid = [
     "../private.txt",
     "dir/report.pdf",
@@ -963,7 +963,7 @@ test("từ chối separators, controls và dot segments", () => {
   }
 });
 
-test("từ chối kiểu sai và tên quá dài", () => {
+test("rejects wrong types and overly long names", () => {
   for (const value of [null, 42, {}, []]) {
     assert.throws(() => validateDisplayName(value));
   }
@@ -972,183 +972,183 @@ test("từ chối kiểu sai và tên quá dài", () => {
 });
 ~~~
 
-Unit test này kiểm **policy minh họa**, không chứng minh tất cả tên file an toàn trên mọi OS hoặc rằng storage/write là an toàn. Test về Windows reserved names cần một policy/validator bổ sung nếu sản phẩm bắt buộc tương thích.
+This unit test checks an **illustrative policy**; it does not prove every filename is safe on every OS or that storage/write is safe. Testing Windows reserved names requires an additional policy/validator if cross-OS compatibility is required.
 
-## 37. Filesystem integration test: overwrite và owner isolation
+## 37. Filesystem integration test: overwrite and owner isolation
 
-Trong một test root private tạm thời do test harness tạo:
+Inside a temporary private test root created by the test harness:
 
-1. Upload hai file có cùng display name từ hai người khác nhau.
-2. Xác minh storage key khác nhau, bytes không bị ghi đè.
-3. Xác minh không có file nào được tạo theo raw original filename.
-4. Từ chối input path separators và tên rỗng/control characters.
-5. Kiểm request retry không overwrite nếu không có replace workflow.
-6. Thử collision của generated IDs bằng stub deterministic; exclusive create phải fail an toàn.
-7. Verify file permissions theo OS hỗ trợ.
-8. Kiểm metadata owner và storage record, không chỉ bytes tồn tại.
-9. Test partial upload, quota, scan failed và cleanup.
-10. Nếu OS cho phép, test symlink và directory mutation trong môi trường cô lập.
+1. Upload two files with the same display name from two different users.
+2. Verify different storage keys and that bytes are not overwritten.
+3. Verify no file is created under the raw original filename.
+4. Reject inputs with path separators and empty/control-character names.
+5. Verify request retries do not overwrite unless a replace workflow exists.
+6. Test generated-ID collisions with a deterministic stub; exclusive create must fail safely.
+7. Verify OS-supported file permissions.
+8. Check owner metadata and storage records, not just file byte existence.
+9. Test partial uploads, quotas, scan failures, and cleanup.
+10. Where the OS permits, test symlinks and directory mutations in an isolated environment.
 
-**Không thử dùng root hệ thống hoặc file quan trọng làm “đích khai thác”.** Dùng sandbox/test fixtures được cấp phép, không mở file ngoài test directory.
+**Never use system roots or sensitive files as "exploitation targets."** Use authorized sandbox/test fixtures and never open files outside the test directory.
 
-## 38. HTTP integration test: upload, download và headers
+## 38. HTTP integration test: upload, download, and headers
 
-Các case nên kiểm:
+Cases to test:
 
-- Upload có tên bình thường, Unicode, quotes, dấu phẩy và ký tự angle brackets.
-- Upload có slash/backslash, CR/LF, NUL, tên quá dài.
-- File ngoài allowed MIME/extension policy bị từ chối.
-- Sau upload, file được lưu theo generated storage ID.
-- Download thành công chỉ khi principal có quyền.
-- Một tenant khác không được đoán ID rồi tải file.
-- `Content-Disposition` được framework serialize đúng, không xuất hiện header do filename tạo.
-- URL download dùng ID, không lấy raw display name.
-- `Content-Type`, `nosniff`, cache/private policy phù hợp.
-- Thử click/open trong browser: display name là text, không tạo DOM markup.
-- Nếu rename display metadata, storage key và owner không đổi.
-- Delete xử lý đúng ACL và không cho path tùy ý.
+- Uploads with normal names, Unicode, quotes, commas, and angle brackets.
+- Uploads with slashes/backslashes, CR/LF, NUL, and overly long names.
+- Files outside the allowed MIME/extension policy are rejected.
+- After upload, the file is stored under a generated storage ID.
+- Download succeeds only when the principal has permission.
+- Another tenant cannot guess IDs and download files.
+- `Content-Disposition` is properly serialized by the framework, with no filename-injected headers.
+- Download URLs use IDs, not raw display names.
+- `Content-Type`, `nosniff`, and cache/private policies are appropriate.
+- Click/open in browser: display name renders as text, creating no DOM markup.
+- Renaming display metadata leaves storage key and owner unchanged.
+- Delete enforces ACLs properly and rejects arbitrary paths.
 
-Một test trả 200 không đủ; phải kiểm **header bytes/semantics, resource records, filesystem state và authorization**.
+A test returning 200 is not enough; verify **header bytes/semantics, resource records, filesystem state, and authorization**.
 
-## 39. Ma trận kiểm thử Filename injection
+## 39. Filename injection test matrix
 
-| Nhóm | Input/tình huống | Kỳ vọng |
+| Category | Input/scenario | Expectation |
 | --- | --- | --- |
-| Path traversal | `../private.txt` | Không ảnh hưởng path lưu trữ |
-| Windows separators | `..\\private.txt` | Không được hiểu thành thư mục |
-| Absolute path | `/tmp/x.txt` hoặc `C:\\Temp\\x` | Không thành output target |
-| UNC | `\\\\server\\share\\x` | Không truy cập network path |
-| URL encoding | `%2e%2e%2f` | Không bypass sau decode |
-| Double decoding | `%252e%252e%252f` | Không đổi resource target |
-| Dấu phân cách | `/`, `\\` trong tên | Từ chối theo filename schema |
-| Control characters | NUL, CR, LF, TAB | Từ chối/serialize đúng |
-| Windows device names | `CON`, `NUL`, `COM1` | Xử lý theo policy platform |
-| Unicode | NFC/NFD, zero-width, bidi | Không đổi identity/hiển thị gây nhầm |
-| Case collision | `Report.pdf` / `report.pdf` | Không ghi đè |
-| Tên trùng | Hai user upload `report.pdf` | Storage IDs khác, owner isolation |
-| Double extension | `report.pdf.exe` | Content/extension policy kiểm đúng |
-| MIME spoof | `.pdf` nhưng bytes khác | Không tin tên/Content-Type client |
-| Symlink | Entry liên kết tới ngoài root | Không theo link ngoài policy |
-| TOCTOU | Directory/file đổi giữa check/use | Không thao tác sai object |
-| ZIP entry | `../outside.txt` | Không ghi ngoài extraction root |
-| ZIP bomb | Entry count/size/ratio bất thường | Giới hạn resource |
-| Shell | Filename chứa shell syntax | Không tạo command source |
-| CLI option | Tên bắt đầu `--` | Không được coi là option |
-| HTTP header | Quote/Unicode/CRLF trong name | Content-Disposition an toàn |
-| HTML | Tên giống markup | Chỉ hiển thị text |
-| CSV | Tên bắt đầu `=1+2` | Không tự thành spreadsheet formula |
-| Tenant A/B | A đọc/xóa file B | Backend từ chối |
-| Cleanup | Upload/scan thất bại | Không còn file tạm mồ côi |
-| Download | Rename nhưng ID không đổi | Lấy đúng bytes/owner |
+| Path traversal | `../private.txt` | Does not affect storage path |
+| Windows separators | `..\\private.txt` | Not interpreted as a directory |
+| Absolute path | `/tmp/x.txt` or `C:\\Temp\\x` | Does not become the output target |
+| UNC | `\\\\server\\share\\x` | Does not access network paths |
+| URL encoding | `%2e%2e%2f` | No bypass after decoding |
+| Double decoding | `%252e%252e%252f` | Does not change resource target |
+| Separators | `/`, `\\` in name | Rejected by filename schema |
+| Control characters | NUL, CR, LF, TAB | Rejected / serialized properly |
+| Windows device names | `CON`, `NUL`, `COM1` | Handled per platform policy |
+| Unicode | NFC/NFD, zero-width, bidi | Does not alter identity or mislead display |
+| Case collision | `Report.pdf` / `report.pdf` | No overwrite |
+| Duplicate names | Two users upload `report.pdf` | Distinct storage IDs, owner isolation |
+| Double extension | `report.pdf.exe` | Content/extension policy checks properly |
+| MIME spoof | `.pdf` with non-PDF bytes | Do not trust client name/Content-Type |
+| Symlink | Entry linking outside root | Do not follow links outside policy |
+| TOCTOU | Directory/file swapped between check/use | No operation on wrong object |
+| ZIP entry | `../outside.txt` | No write outside extraction root |
+| ZIP bomb | Abnormal entry count/size/ratio | Bounded by resource limits |
+| Shell | Filename containing shell syntax | Never becomes command source |
+| CLI option | Name starting with `--` | Not treated as an option |
+| HTTP header | Quotes/Unicode/CRLF in name | Safe `Content-Disposition` |
+| HTML | Markup-like name | Rendered as text only |
+| CSV | Name starting with `=1+2` | Does not become a spreadsheet formula |
+| Tenant A/B | A reads/deletes B's file | Denied by backend |
+| Cleanup | Upload/scan fails | No orphaned temp files left behind |
+| Download | Rename leaves ID unchanged | Retrieves exact bytes/owner |
 
-## 40. Anti-pattern thường gặp
+## 40. Common anti-patterns
 
-| Anti-pattern | Vì sao không đủ/an toàn |
+| Anti-pattern | Why it is insufficient/unsafe |
 | --- | --- |
-| `uploadRoot + "/" + originalName` | Client ảnh hưởng vị trí ghi |
-| `path.join(root, userFilename)` | Join không kiểm containment/quyền |
-| `basename(input)` rồi ghi | Basename không xử lý collision, encoding, quyền |
-| `candidate.startsWith(root)` | Dễ nhầm thư mục có cùng prefix |
-| Chỉ loại `../` | Bỏ backslash, decoding và symlink |
-| Kiểm `is_symlink()` rồi ghi | Có thể race giữa check/use |
-| `writeFile` mặc định | Có thể overwrite khi tên trùng |
-| Tin extension `.pdf` | Không kiểm bytes/media type |
-| Tin Content-Type từ browser | Client có thể khai báo sai |
-| Đổi filename rồi đổi storage path | Tạo thêm race/quyền không cần thiết |
-| Download theo raw path query | Client chọn filesystem target |
-| Header `filename="` + name | Header context không được serialize |
+| `uploadRoot + "/" + originalName` | Client influences write location |
+| `path.join(root, userFilename)` | Join does not check containment/permissions |
+| `basename(input)` then write | Basename does not handle collisions, encoding, permissions |
+| `candidate.startsWith(root)` | Confuses sibling directories sharing a prefix |
+| Only stripping `../` | Misses backslashes, decoding, and symlinks |
+| Check `is_symlink()` then write | Race window between check and use |
+| Default `writeFile` | Can overwrite on duplicate names |
+| Trusting `.pdf` extension | Fails to inspect bytes/media type |
+| Trusting browser Content-Type | Client can declare anything |
+| Changing storage path on rename | Introduces unnecessary race/permission risks |
+| Download via raw path query | Client chooses filesystem target |
+| Header `filename="` + name | Unserialized header context |
 | `innerHTML` + filename | XSS/HTML injection |
 | `os.system("tool " + filename)` | Shell injection |
-| Argv an toàn nhưng user name bắt đầu `-` | Có thể option injection |
-| Giải nén ZIP bằng raw entry paths | Archive traversal/Zip Slip |
-| Chỉ test happy path trên Linux | Bỏ Windows/Unicode/proxy/browser |
-| Tin storage ID là đủ | Vẫn phải kiểm owner/tenant/action |
+| Safe argv but user name starts with `-` | Possible option injection |
+| Extracting ZIP using raw entry paths | Archive traversal/Zip Slip |
+| Only testing happy path on Linux | Misses Windows/Unicode/proxy/browser issues |
+| Trusting storage ID alone | Must still verify owner/tenant/action |
 
-## 41. Các tình huống tự phân tích
+## 41. Self-analysis scenarios
 
-**A — Upload có đường dẫn cha.** Client gửi `../private.txt` làm original filename.
+**A — Upload with parent path.** Client sends `../private.txt` as original filename.
 
-*Phân tích:* Không dùng nó cho storage path. Dùng server-generated key và từ chối separators/dot segments ở display metadata nếu policy yêu cầu.
+*Analysis:* Do not use it for the storage path. Use a server-generated key and reject separators/dot segments in display metadata if policy requires.
 
-**B — Hai file cùng tên.** Hai tài khoản upload `report.pdf`.
+**B — Two files with the same name.** Two accounts upload `report.pdf`.
 
-*Phân tích:* Đây là collision, có thể ghi đè hoặc nhầm owner. Storage IDs và exclusive creation độc lập với display name.
+*Analysis:* This is a collision that can cause overwrites or owner confusion. Storage IDs and exclusive creation must be independent of display name.
 
-**C — Chỉ dùng basename.** Ứng dụng gọi `path.basename` rồi cho phép ghi đè.
+**C — Using basename only.** Application calls `path.basename` and allows overwrites.
 
-*Phân tích:* Basename không kiểm quyền, uniqueness, reserved names hay symlink; không đủ.
+*Analysis:* Basename does not check permissions, uniqueness, reserved names, or symlinks; it is insufficient.
 
-**D — MIME khai PDF nhưng bytes khác.** Server tin đuôi `.pdf`.
+**D — Declared MIME is PDF, bytes differ.** Server trusts `.pdf` extension.
 
-*Phân tích:* Filename không chứng minh loại nội dung. Kiểm bytes/content + allowlist và cách render.
+*Analysis:* Filename does not prove content type. Inspect bytes/content + allowlist and control rendering.
 
-**E — Symlink dưới upload root.** Path nằm trong root về mặt chuỗi.
+**E — Symlink under upload root.** Path is lexically inside root.
 
-*Phân tích:* Filesystem có thể theo symlink ra ngoài. Dùng private root và OS-level containment primitives khi cần.
+*Analysis:* The filesystem can follow the symlink outside. Use a private root and OS-level containment primitives as needed.
 
-**F — Một archive chứa `../outside.txt`.** Worker giải nén mọi entry path.
+**F — Archive containing `../outside.txt`.** Worker extracts every entry path.
 
-*Phân tích:* Zip Slip. Dùng staging private, kiểm entry path hoặc lưu từng entry bằng generated storage name.
+*Analysis:* Zip Slip. Use private staging, validate entry paths, or store each entry under a generated storage name.
 
-**G — Filename bắt đầu `--help`.** Backend gọi CLI dù không dùng shell.
+**G — Filename starts with `--help`.** Backend invokes CLI without a shell.
 
-*Phân tích:* Có thể là option injection. Dùng end-of-options nếu hỗ trợ, argv cố định, storage path tuyệt đối và policy của executable.
+*Analysis:* Potential option injection. Use end-of-options where supported, fixed argv, absolute storage paths, and executable-specific policies.
 
-**H — Tên file chứa HTML.** Giao diện render bằng `innerHTML`.
+**H — Filename contains HTML.** UI renders via `innerHTML`.
 
-*Phân tích:* Đây là HTML injection ở sink hiển thị. Dùng `textContent`/autoescape.
+*Analysis:* HTML injection at the display sink. Use `textContent`/autoescaping.
 
-**I — Tên file chứa CR/LF.** Backend nối nó vào download header.
+**I — Filename contains CR/LF.** Backend concatenates it into the download header.
 
-*Phân tích:* Header injection risk tùy runtime. Validate metadata và dùng `Content-Disposition` builder.
+*Analysis:* Header injection risk depending on runtime. Validate metadata and use a `Content-Disposition` builder.
 
-**J — Rename nhận path đầy đủ.** Client yêu cầu chuyển file sang thư mục tenant khác.
+**J — Rename accepts a full path.** Client asks to move the file to another tenant's directory.
 
-*Phân tích:* Rename cần resource ID và quyền; không nhận arbitrary filesystem path.
+*Analysis:* Rename requires a resource ID and permissions; never accept arbitrary filesystem paths.
 
-**K — Log xuất CSV có tên `=1+2.txt`.** Nhân viên mở bằng spreadsheet.
+**K — CSV log export has name `=1+2.txt`.** Staff open it in a spreadsheet.
 
-*Phân tích:* Đây là spreadsheet formula risk ở downstream. CSV quoting và text-cell policy là hai kiểm soát riêng.
+*Analysis:* Downstream spreadsheet formula risk. CSV quoting and text-cell policy are two distinct controls.
 
-**L — File từ object storage được sync xuống Windows.** Key chứa dấu slash, reserved name hoặc dot segments.
+**L — Object storage file synced down to Windows.** Key contains slashes, reserved names, or dot segments.
 
-*Phân tích:* Object key không tự là path; tool sync cần mapping, generated IDs và policy khi tạo filesystem path.
+*Analysis:* Object keys are not automatically paths; sync tools need mapping, generated IDs, and policies when creating filesystem paths.
 
-## 42. Checklist thiết kế và code review
+## 42. Design and code review checklist
 
-- [ ] Xác định mọi nguồn filename: multipart, JSON, DB, partner, ZIP/TAR, remote response, AI.
-- [ ] Filename gốc chỉ là **metadata**, không được chọn physical storage path.
-- [ ] Storage ID/key do server sinh với uniqueness đủ dùng.
-- [ ] Validate display name theo schema: type, length, UTF-8 bytes, separators, control chars, Unicode policy.
-- [ ] Đã xét Windows reserved names, colon/ADS, UNC, trailing dots/spaces nếu cần hỗ trợ đa OS.
-- [ ] Đã xét case folding, Unicode normalization, bidi/zero-width và tên gần giống nhau.
-- [ ] Không dựa vào `basename`, regex chặn `../` hoặc prefix string để chứng minh an toàn.
-- [ ] Không decode/normalize thêm sau validation mà không kiểm lại semantics.
-- [ ] MIME/content type thực được đánh giá theo allowlist; không tin extension/Content-Type client.
-- [ ] File được ghi trong private non-executable storage/quarantine theo policy.
-- [ ] Thư mục và các path components tin cậy không cho attacker thay symlink.
-- [ ] Tạo file exclusive; không overwrite ngầm khi tên trùng hoặc retry.
-- [ ] Đã phân tích symlink/hardlink/TOCTOU, đường ghi và replace/rename.
-- [ ] Khi cần archive extraction, kiểm từng entry path, link, depth, size, count và zip bombs.
-- [ ] Object storage keys/presigned URLs có owner/tenant namespace và quyền.
-- [ ] Download/rename/delete dựa vào file ID + backend authorization.
-- [ ] Tránh raw filename trong shell command; executable/argv/flags được kiểm soát.
-- [ ] Nếu CLI hỗ trợ, dùng `--` trước positional filename; hiểu hạn chế.
-- [ ] Download filename đi qua framework header serializer; không tự nối `Content-Disposition`.
-- [ ] HTML/DOM hiển thị filename như text, không dùng `innerHTML`.
-- [ ] Log có cấu trúc và CSV export có field quoting/formula policy theo sink.
-- [ ] Content-Disposition, Content-Type, cache/privacy headers và download flow được test.
-- [ ] Có giới hạn bytes, quota, timeouts, số file và cleanup/rollback.
-- [ ] Có unit test filename schema và integration test filesystem/proxy/browser.
-- [ ] Có test quyền giữa tenant, duplicate names, symlink, archive và trạng thái lỗi.
-- [ ] Khi thay OS, storage backend, archive/library hoặc download framework, chạy regression tests.
+- [ ] Identified all filename sources: multipart, JSON, DB, partner, ZIP/TAR, remote responses, AI.
+- [ ] Original filename is **metadata** only, never chooses physical storage path.
+- [ ] Storage ID/key is server-generated with sufficient uniqueness.
+- [ ] Display name validated by schema: type, length, UTF-8 bytes, separators, control chars, Unicode policy.
+- [ ] Windows reserved names, colons/ADS, UNC, and trailing dots/spaces considered if multi-OS support is needed.
+- [ ] Case folding, Unicode normalization, bidi/zero-width, and confusable names considered.
+- [ ] Not relying on `basename`, regex stripping `../`, or string prefix to prove safety.
+- [ ] No further decode/normalize after validation without re-checking semantics.
+- [ ] Actual MIME/content type evaluated against allowlist; do not trust client extension/Content-Type.
+- [ ] Files written to private non-executable storage/quarantine per policy.
+- [ ] Trusted directories and path components prevent attackers from swapping symlinks.
+- [ ] Exclusive file creation; no silent overwrite on duplicate names or retries.
+- [ ] Analyzed symlinks/hardlinks/TOCTOU on write paths and replace/rename flows.
+- [ ] For archive extraction, validated every entry path, link, depth, size, count, and zip bombs.
+- [ ] Object storage keys/presigned URLs enforce owner/tenant namespaces and permissions.
+- [ ] Download/rename/delete rely on file ID + backend authorization.
+- [ ] Avoided raw filenames in shell commands; executables/argv/flags controlled.
+- [ ] Where CLI supports it, `--` placed before positional filename; limitations understood.
+- [ ] Download filename passes through framework header serializer; no manual `Content-Disposition` concatenation.
+- [ ] HTML/DOM displays filename as text, never `innerHTML`.
+- [ ] Logs are structured and CSV exports enforce field quoting/formula policies per sink.
+- [ ] `Content-Disposition`, `Content-Type`, cache/privacy headers, and download flow tested.
+- [ ] Byte limits, quotas, timeouts, file counts, and cleanup/rollback implemented.
+- [ ] Unit tests cover filename schema and integration tests cover filesystem/proxy/browser.
+- [ ] Tests cover cross-tenant permissions, duplicate names, symlinks, archives, and error states.
+- [ ] Regression tests run whenever OS, storage backend, archive/library, or download framework changes.
 
-## 43. Ghi nhớ
+## 43. Key takeaways
 
-- **Filename injection** xảy ra khi **tên file không tin cậy bị diễn giải như cú pháp hoặc quyền thao tác**, thay vì chỉ là metadata: path traversal, file overwrite, CLI options, header, HTML, log hay CSV.
-- **Tách display name khỏi storage identity** là biện pháp nền tảng. Server tạo storage key/ID; backend cấp quyền theo resource record, principal và tenant.
-- **Validation chỉ là một lớp**: separator/Unicode/extension checks không thay filesystem permissions, no-follow policy, exclusive creation hoặc authorization.
-- **Symlink và TOCTOU** cho thấy path containment theo chuỗi hoặc check-then-open không đủ khi các directory entries bị attacker điều khiển.
-- **Một filename đi qua nhiều parser**: filesystem, archive, shell, HTTP header, HTML, URL, CSV. Mỗi sink cần API và encoding phù hợp.
-- **Kiểm MIME/content và giới hạn tài nguyên** độc lập với kiểm tên; file có đuôi lành tính vẫn có thể chứa nội dung nguy hiểm.
-- Phòng vệ hiệu quả kết hợp **server-generated names + private storage + safe file APIs + strict ownership + contextual output handling + kiểm thử end-to-end**.
+- **Filename injection** occurs when an **untrusted filename is interpreted as syntax or operation permission**, rather than just metadata: path traversal, file overwrite, CLI options, headers, HTML, logs, or CSV.
+- **Separating display name from storage identity** is the foundational control. The server generates the storage key/ID; the backend authorizes by resource record, principal, and tenant.
+- **Validation is only one layer**: separator/Unicode/extension checks do not replace filesystem permissions, no-follow policies, exclusive creation, or authorization.
+- **Symlinks and TOCTOU** demonstrate that string-based path containment or check-then-open is insufficient when directory entries are attacker-controlled.
+- **A single filename crosses multiple parsers**: filesystem, archive, shell, HTTP header, HTML, URL, CSV. Each sink requires the appropriate API and encoding.
+- **MIME/content validation and resource limits** are independent of name checks; a file with a benign extension can still carry dangerous content.
+- Effective defense combines **server-generated names + private storage + safe file APIs + strict ownership + contextual output handling + end-to-end testing**.

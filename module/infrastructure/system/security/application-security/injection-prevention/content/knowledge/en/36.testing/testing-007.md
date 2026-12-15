@@ -1,25 +1,25 @@
-# LDAP test: kiểm thử ranh giới dữ liệu và cú pháp trong truy vấn thư mục
+# LDAP test: testing data and syntax boundaries in directory queries
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Lập kế hoạch **kiểm thử LDAP injection** cho tìm kiếm tài khoản, đăng nhập, tra nhóm và phân quyền, thay vì chỉ gửi vài chuỗi chứa ký tự đặc biệt.
-2. Phân biệt **LDAP search filter**, **Distinguished Name (DN)**, **Relative Distinguished Name (RDN)**, LDAP URL và các tham số giao thức; chọn phép escaping/binding theo **đúng ngữ cảnh**.
-3. Đọc và kiểm những ký tự có ý nghĩa trong **LDAP filter theo RFC 4515**, đặc biệt `*`, `(`, `)`, backslash và NUL; nhận diện lỗi khi dữ liệu bị nối thẳng thành biểu thức lọc.
-4. Viết unit tests cho filter builder, canonicalization, wildcard policy, Unicode, null bytes, độ dài, thiếu field và lỗi kiểu.
-5. Thiết lập một **directory fixture cô lập**, dùng `ldap3` mock hoặc máy chủ LDAP thử nghiệm để xác minh truy vấn thật **không mở rộng tập kết quả** khi input chứa cú pháp lọc.
-6. Kiểm Java JNDI filter-argument substitution, Python `ldap3.utils.conv.escape_filter_chars` và các API tương đương theo cách **không tự nối raw strings**.
-7. Kiểm tính đúng của **base DN, search scope, bind identity, attribute allowlist, ACL, authorization theo tenant, kết quả rỗng/trùng và giới hạn tài nguyên**.
-8. Tách vấn đề **filter injection** khỏi **username enumeration, LDAP credential handling, anonymous access, TLS/LDAPS, referrals** và denial of service, nhưng biết cách kiểm phối hợp.
-9. Thiết kế ma trận positive/negative tests, integration tests, fuzz/property-based tests, observability và evidence giúp phân biệt **bị chặn đúng** với **khai thác thành công**.
-10. Tích hợp bộ test LDAP vào CI theo hướng fail closed, bảo vệ tài khoản thử nghiệm và không dùng directory production làm nơi fuzz.
+1. Plan **LDAP injection tests** for user lookups, logins, group lookups, and authorization, rather than merely sending a few strings containing special characters.
+2. Distinguish **LDAP search filters**, **Distinguished Names (DNs)**, **Relative Distinguished Names (RDNs)**, LDAP URLs, and protocol parameters; choose escaping/binding in the **right context**.
+3. Read and verify syntax-significant characters in **LDAP filters per RFC 4515**, especially `*`, `(`, `)`, backslash, and NUL; identify bugs when data is concatenated directly into filter expressions.
+4. Write unit tests for filter builders, canonicalization, wildcard policies, Unicode, null bytes, length bounds, missing fields, and type errors.
+5. Set up an **isolated directory fixture**, using `ldap3` mocks or a test LDAP server to verify real queries **never broaden result sets** when inputs contain filter syntax.
+6. Test Java JNDI filter-argument substitution, Python `ldap3.utils.conv.escape_filter_chars`, and equivalent APIs in ways that **avoid raw string concatenation**.
+7. Verify correctness of **base DNs, search scopes, bind identities, attribute allowlists, ACLs, tenant authorization, empty/duplicate results, and resource limits**.
+8. Separate **filter injection** from **username enumeration, LDAP credential handling, anonymous access, TLS/LDAPS, referrals**, and denial of service, while knowing how to test them together.
+9. Design positive/negative test matrices, integration tests, fuzz/property-based tests, observability, and evidence separating **properly blocked** from **successfully exploited**.
+10. Integrate LDAP tests into fail-closed CI pipelines, protecting test accounts and never fuzzing production directories.
 
-Bài **LDAP test** nằm trong chương **Testing** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module tập trung vào injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection; các kỹ thuật quan trọng gồm tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài này tập trung vào **thiết kế và thực hành kiểm thử an toàn cho các ranh giới LDAP**, không phải hướng dẫn tấn công directory thật.
+The **LDAP test** lesson belongs to the **Testing** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module focuses on injection when untrusted data is interpreted as commands, queries, or executable syntax—including SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection; core defenses include parameterization, output encoding, testing, and contextual protections. This lesson focuses on **designing and practicing safe testing for LDAP boundaries**, not on attacking real directories.
 
-## 1. LDAP là gì, và tại sao cần kiểm injection?
+## 1. What is LDAP, and why test for injection?
 
-LDAP (*Lightweight Directory Access Protocol*) cho phép ứng dụng tra cứu, xác thực hoặc quản lý các entry trong một directory, thường là danh tính, tài khoản, nhóm, thuộc tính nhân sự và cấu trúc tổ chức. Một ứng dụng có thể nhận `username` từ HTTP rồi tìm entry trong LDAP:
+LDAP (*Lightweight Directory Access Protocol*) lets applications look up, authenticate, or manage entries in a directory—typically identities, accounts, groups, HR attributes, and organizational structures. An application might accept `username` over HTTP and search an entry in LDAP:
 
 ~~~text
 HTTP request -> username
@@ -29,49 +29,49 @@ HTTP request -> username
              -> application authorization / response
 ~~~
 
-Nếu giá trị `username` được nối vào **nguồn cú pháp filter** thay vì dùng như **assertion value**, ký tự đặc biệt của người dùng có thể làm thay đổi điều kiện tìm kiếm hoặc dẫn đến parser error. Điều này tương tự **SQL injection**, nhưng grammar, escaping và binding API của LDAP khác SQL.
+If `username` is concatenated into **filter syntax source** instead of passed as an **assertion value**, user-supplied special characters can alter search conditions or trigger parser errors. This parallels **SQL injection**, though LDAP's grammar, escaping, and binding APIs differ from SQL.
 
-Ví dụ ý tưởng filter cố định:
+Conceptual fixed filter example:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(uid=alice))
 ~~~
 
-Nghĩa là tìm một entry có `objectClass=inetOrgPerson` và `uid=alice`. Cấu trúc `(&(...)(...))` là cú pháp LDAP filter; `alice` phải đóng vai trò **dữ liệu so khớp**, không được quyết định thêm `|`, `&`, hoặc điều kiện `uid=*`.
+This searches for an entry with `objectClass=inetOrgPerson` and `uid=alice`. The structure `(&(...)(...))` is LDAP filter syntax; `alice` must act solely as **matching data**, never deciding to add `|`, `&`, or `uid=*`.
 
-Một search filter an toàn **chưa đủ để xác thực hoặc cấp quyền**: ứng dụng còn cần bind đúng danh tính, kiểm số lượng entry, giới hạn vùng tìm kiếm và quyền truy cập.
+A safe search filter **is not enough for authentication or authorization**: the app must still bind the right identity, check entry counts, restrict search scope, and enforce access control.
 
-## 2. Phạm vi kiểm thử: filter injection không phải toàn bộ an toàn LDAP
+## 2. Testing scope: filter injection is not all of LDAP security
 
-| Vấn đề | Bối cảnh | Bằng chứng test cần thu |
+| Issue | Context | Test evidence to collect |
 |---|---|---|
-| LDAP filter injection | Chuỗi người dùng đi vào filter grammar | Input không thêm nhánh, đổi toán tử hoặc mở rộng tập kết quả |
-| DN/RDN injection | Giá trị dùng để tạo distinguished name | DN được dựng theo DN-escaping/context API và không đổi cấu trúc |
-| LDAP URL misuse | User kiểm URL/server/host | Destination/scheme/host policy, không SSRF/credential leakage |
-| Authentication bypass | Tra tài khoản/bind sai trình tự hoặc kiểm kết quả sai | Không đăng nhập được chỉ nhờ search match |
-| Authorization bypass | Search đúng nhưng trả thuộc tính/entry ngoài quyền | Không đọc được tài khoản, OU, tenant hoặc nhóm trái scope |
-| Anonymous/overprivileged bind | Service account có quyền quá rộng | Anonymous bị hạn chế; bind account chỉ có quyền cần thiết |
-| Resource exhaustion | Search scope/filter/size/time quá rộng | Bounded server/client work, timeout, pagination policy |
-| Referral abuse | Client tự đuổi referrals tới đích ngoài policy | Không chuyển credentials hoặc truy vấn ngoài allowlist |
-| Transport/security | Simple bind trên kết nối thiếu bảo vệ | TLS/certificate verification theo môi trường |
-| Error/observability | LDAP exception được phản chiếu hoặc log raw filter | Client error trung tính; log metadata đã được giới hạn |
+| LDAP filter injection | User string enters filter grammar | Input adds no branches, alters no operators, and never broadens results |
+| DN/RDN injection | Value used to build a distinguished name | DN built via DN-escaping/context API with unchanged structure |
+| LDAP URL misuse | User controls URL/server/host | Destination/scheme/host policy; no SSRF/credential leakage |
+| Authentication bypass | Misordered account lookup/bind or flawed result checks | Cannot log in merely via search match |
+| Authorization bypass | Valid search returns out-of-scope attributes/entries | Cannot read unauthorized accounts, OUs, tenants, or groups |
+| Anonymous/over-privileged bind | Service account holds excessive permissions | Anonymous access restricted; bind account holds only needed grants |
+| Resource exhaustion | Overly broad search scope/filter/size/time | Bounded server/client work, timeouts, pagination policy |
+| Referral abuse | Client automatically chases referrals to out-of-policy targets | Never forwards credentials or queries outside allowlist |
+| Transport/security | Simple bind over unprotected connections | TLS/certificate verification per environment |
+| Error/observability | LDAP exceptions reflected or raw filters logged | Neutral client errors; bounded metadata logs |
 
-**Trọng tâm của “LDAP test” ở bài này là kiểm chứng ranh giới filter/DN và các hiệu ứng bảo mật**, không trộn mọi lỗi kết nối thành bằng chứng injection.
+**The focus of "LDAP test" here is verifying filter/DN boundaries and security outcomes**, rather than conflating every connection error with proof of injection.
 
-## 3. Thuật ngữ tối thiểu trước khi viết test
+## 3. Minimal terminology before writing tests
 
-- **Entry:** một bản ghi của directory, ví dụ `uid=alice,ou=people,dc=example,dc=test`.
-- **Attribute:** thuộc tính, ví dụ `uid`, `cn`, `mail`, `memberOf`; danh sách thuộc tính và semantics tùy schema/server.
-- **DN:** tên định vị một entry trong directory tree, ví dụ `uid=alice,ou=people,dc=example,dc=test`.
-- **RDN:** thành phần tương đối của DN, ở ví dụ là `uid=alice`.
-- **Base DN:** node bắt đầu search, ví dụ `ou=people,dc=example,dc=test`.
-- **Search scope:** `BASE`, `ONELEVEL` hoặc `SUBTREE`, quyết định vùng entries được xét.
-- **Search filter:** biểu thức chọn entries, như `(uid=alice)` hoặc `(&(objectClass=person)(uid=alice))`.
-- **Bind identity:** danh tính kết nối mà LDAP server dùng để đánh giá quyền, có thể là service account hoặc user account.
-- **Referral:** phản hồi có thể chỉ client sang directory/server khác; phải có policy về follow, host và credentials.
-- **Assertion value:** dữ liệu bên phải điều kiện lọc, ví dụ `alice`; không nên chứa cú pháp ngoài ý định.
+- **Entry:** a directory record, e.g., `uid=alice,ou=people,dc=example,dc=test`.
+- **Attribute:** a property, e.g., `uid`, `cn`, `mail`, `memberOf`; attribute lists and semantics depend on schema/server.
+- **DN:** the name locating an entry in the directory tree, e.g., `uid=alice,ou=people,dc=example,dc=test`.
+- **RDN:** the relative component of a DN—in this example, `uid=alice`.
+- **Base DN:** the starting node for a search, e.g., `ou=people,dc=example,dc=test`.
+- **Search scope:** `BASE`, `ONELEVEL`, or `SUBTREE`, determining which entries are evaluated.
+- **Search filter:** an expression selecting entries, such as `(uid=alice)` or `(&(objectClass=person)(uid=alice))`.
+- **Bind identity:** the connection identity the LDAP server uses to evaluate permissions—either a service account or a user account.
+- **Referral:** a response redirecting the client to another directory/server; requires policies on following, hosts, and credentials.
+- **Assertion value:** data on the right side of a filter condition, e.g., `alice`; must never introduce unintended syntax.
 
-### Sơ đồ ranh giới
+### Boundary diagram
 
 ~~~mermaid
 flowchart LR
@@ -86,28 +86,28 @@ flowchart LR
     I --> J["Minimal API response"]
 ~~~
 
-Mỗi mũi tên cần test riêng: **filter không bị đổi cú pháp**, search không vượt scope, bind không cấp thêm quyền, và kết quả không tự tạo một phiên đăng nhập.
+Each arrow requires dedicated tests: **filters cannot change syntax**, searches cannot exceed scope, binds cannot escalate permissions, and search matches must never grant a session on their own.
 
-## 4. Đặt mục tiêu kiểm thử theo hành vi, không theo “payload trúng lỗi”
+## 4. Set testing goals by behavior, not by "payload triggered an error"
 
-Một bộ LDAP test tốt trả lời được:
+A good LDAP test suite answers:
 
-1. Input bình thường có trả đúng entry không?
-2. Input chứa các ký tự filter-special có **được so khớp như dữ liệu** hoặc bị từ chối theo schema, thay vì được diễn giải như filter structure?
-3. Input không tồn tại có trả **0 entries** không?
-4. Một input không được phép có thể khiến search trả nhiều entries hơn dự định không?
-5. **Không có entry** khác **nhiều entry** ra sao trong login flow?
-6. Tài khoản bị vô hiệu hóa, khóa, thiếu nhóm, sai tenant có bị từ chối không?
-7. Base DN/scope/attribute list có bị user ảnh hưởng ngoài allowlist không?
-8. Truy vấn quá lớn/chậm/referral có được giới hạn mà không rò rỉ credentials không?
-9. Lỗi LDAP có làm API phản chiếu full filter, DN, stack trace, password hay URL nội bộ không?
-10. Các đường truy cập khác nhau (login, user search, role lookup, admin export) có cùng chính sách ranh giới không?
+1. Does normal input return the expected entry?
+2. Are inputs with filter-special characters **matched literally as data** or rejected by schema, rather than interpreted as filter structure?
+3. Does a nonexistent input return **0 entries**?
+4. Can an unauthorized input cause a search to return more entries than intended?
+5. How are **zero entries** distinguished from **multiple entries** in login flows?
+6. Are disabled, locked, wrong-group, or wrong-tenant accounts denied?
+7. Can users influence base DN, scope, or attribute lists outside allowlists?
+8. Are oversized/slow/referral queries bounded without leaking credentials?
+9. Do LDAP errors cause the API to reflect full filters, DNs, stack traces, passwords, or internal URLs?
+10. Do all access paths (login, user search, role lookup, admin export) share the same boundary policy?
 
-Test chỉ kiểm `HTTP 400` có thể bỏ sót trường hợp hệ thống **đã gọi LDAP server với filter nguy hiểm trước khi trả lỗi**. Với từng test, cần đo cả **LDAP call arguments** và **kết quả/side effects**.
+Tests asserting only `HTTP 400` can miss cases where the system **already called the LDAP server with a dangerous filter before returning the error**. For each test, measure both **LDAP call arguments** and **results/side effects**.
 
-## 5. LDAP filter grammar: vì sao ký tự đặc biệt quan trọng?
+## 5. LDAP filter grammar: why special characters matter
 
-Theo cú pháp LDAP search filter thường được mô tả bởi RFC 4515, các cấu trúc cơ bản:
+In LDAP search filter syntax commonly specified by RFC 4515, basic constructs include:
 
 ~~~ldap
 (uid=alice)
@@ -117,44 +117,44 @@ Theo cú pháp LDAP search filter thường được mô tả bởi RFC 4515, c�
 (cn=Ann*)
 ~~~
 
-Trong các ví dụ trên:
+In these examples:
 
-- `&` biểu diễn AND, `|` biểu diễn OR, `!` biểu diễn NOT ở **vị trí toán tử filter**.
-- `*` không-escaped trong một assertion value có thể mang semantics **substring wildcard** hoặc **presence** tùy cấu trúc.
-- Dấu `(` và `)` xác định phạm vi biểu thức.
-- Backslash khởi đầu chuỗi escape gồm **hai chữ số hex** trong filter string.
+- `&` represents AND, `|` represents OR, and `!` represents NOT in **filter operator positions**.
+- Unescaped `*` in an assertion value can carry **substring wildcard** or **presence** semantics depending on structure.
+- `(` and `)` delimit expression scope.
+- Backslash starts an escape sequence of **two hexadecimal digits** inside a filter string.
 
-Điều quan trọng khi test: một `uid` bằng literal `alice*` phải **so khớp dấu sao như ký tự dữ liệu**, không chuyển thành tìm mọi username bắt đầu bằng `alice`, trừ khi sản phẩm **cố ý** hỗ trợ tìm substring và tự xây filter từ các thành phần có kiểm soát.
+Key testing point: a literal `uid` of `alice*` must **match the asterisk as a data character**, not turn into a search for every username starting with `alice`, unless the product **intentionally** supports substring search and builds the filter from controlled components.
 
-## 6. RFC 4515: các ký tự cần escape trong assertion value
+## 6. RFC 4515: characters requiring escaping in assertion values
 
-Khi biểu diễn dữ liệu UTF-8 trong **LDAP filter string**, những ký tự bắt buộc escape bao gồm:
+When representing UTF-8 data inside an **LDAP filter string**, mandatory escaped characters include:
 
-| Giá trị dữ liệu | Hex byte / filter escape | Vì sao |
+| Data character | Hex byte / filter escape | Why |
 |---|---|---|
-| `*` | `\2a` | Không trở thành wildcard/presence |
-| `(` | `\28` | Không bắt đầu nhánh filter |
-| `)` | `\29` | Không đóng nhánh filter |
-| Backslash (U+005C) | `\5c` | Không bắt đầu chuỗi escape do client tự điều khiển |
-| NUL / `\x00` | `\00` | Tránh biến đổi/chuỗi không hợp lệ |
+| `*` | `\2a` | Prevents becoming a wildcard/presence match |
+| `(` | `\28` | Prevents opening a filter branch |
+| `)` | `\29` | Prevents closing a filter branch |
+| Backslash (U+005C) | `\5c` | Prevents starting client-controlled escape sequences |
+| NUL / `\x00` | `\00` | Prevents truncation/invalid string anomalies |
 
-Trong bảng, `\2a` có nghĩa **một ký tự backslash theo sau bởi hai chữ số hex** trong filter source. Ví dụ:
+In the table, `\2a` means **a backslash followed by two hex digits** in the filter source. Example:
 
 ~~~text
-Input (giá trị uid thật): a*b
-Assertion value trong filter source: a\2ab
-Filter hoàn chỉnh: (uid=a\2ab)
+Input (actual uid value): a*b
+Assertion value in filter source: a\2ab
+Complete filter: (uid=a\2ab)
 ~~~
 
-Khi đọc giá trị đó, LDAP filter parser hiểu `\2a` thành **byte dữ liệu `*`**, không phải wildcard. Dấu backslash (U+005C) ở đây không phải HTML entity, URL percent-encoding hay JavaScript escaping.
+When parsing this, the LDAP filter parser decodes `\2a` to the **data byte `*`**, not a wildcard. Backslash (U+005C) here is not HTML entities, URL percent-encoding, or JavaScript escaping.
 
-### Dấu `&`, `|` và `!` có phải đều cần escape?
+### Do `&`, `|`, and `!` all need escaping?
 
-Chúng có ý nghĩa **ở vị trí cú pháp filter operator**, nhưng không nằm trong danh sách năm ký tự bắt buộc escape của RFC 4515 cho assertion value. Chính các dấu ngoặc và ranh giới parser là quan trọng để không cho người dùng tạo filter branches mới. **Không tự sáng tạo một blacklist “các ký tự xấu”** thay vì dùng API escaping/binding đúng chuẩn.
+They carry meaning in **filter operator syntax positions**, though they are not in RFC 4515's five mandatory escape characters for assertion values. Parentheses and parser boundaries are what prevent users from introducing new filter branches. **Never invent a custom blacklist of "bad characters"** instead of using compliant escaping/binding APIs.
 
-## 7. LDAP filter escaping khác DN escaping
+## 7. LDAP filter escaping differs from DN escaping
 
-Hai ngữ cảnh có quy tắc khác nhau:
+The two contexts have distinct rules:
 
 ~~~text
 Filter assertion:
@@ -164,26 +164,26 @@ Relative Distinguished Name:
   uid=VALUE,ou=people,dc=example,dc=test
 ~~~
 
-Trong filter, dấu sao `*` phải được biểu diễn bằng `\2a` nếu nó là dữ liệu literal. Trong DN/RDN, những ký tự có ý nghĩa vị trí gồm **comma, plus, quote, backslash, angle brackets, semicolon, equals**, và các trường hợp **space ở đầu/cuối, `#` ở đầu** theo RFC 4514.
+In a filter, `*` must be written as `\2a` when representing literal data. In a DN/RDN, position-significant characters include **comma, plus, quote, backslash, angle brackets, semicolon, equals**, plus **leading/trailing spaces and leading `#`** per RFC 4514.
 
-| Ngữ cảnh | Giá trị cần bảo vệ | Cơ chế |
+| Context | Value to protect | Mechanism |
 |---|---|---|
-| LDAP search filter | Assertion value như `uid`, `mail` | RFC 4515 filter-value escaping hoặc binding API |
-| RDN/DN | Một thành phần của tên phân cấp | DN/RDN builder hoặc escaping theo RFC 4514 |
-| LDAP URL | Host, base DN, filter components của URL | LDAP URL parser/builder và URL policy |
-| HTTP URL query chứa input LDAP | Query component từ browser tới API | HTTP URL encoding, **không thay LDAP filter escaping** |
+| LDAP search filter | Assertion values like `uid`, `mail` | RFC 4515 filter-value escaping or binding API |
+| RDN/DN | A component of a hierarchical name | DN/RDN builder or escaping per RFC 4514 |
+| LDAP URL | Host, base DN, filter URL components | LDAP URL parser/builder and URL policy |
+| HTTP URL query carrying LDAP input | Query component from browser to API | HTTP URL encoding, **does not replace LDAP filter escaping** |
 
-**Không dùng `escape_filter_chars` để ghép DN**, không dùng DN-escape cho filter, và không dùng HTML escaping cho cả hai.
+**Never use `escape_filter_chars` to assemble a DN**, never use DN escaping for a filter, and never use HTML escaping for either.
 
-## 8. Threat model cho một chức năng tra cứu LDAP
+## 8. Threat model for an LDAP lookup feature
 
-Giả sử một API:
+Suppose an API exposes:
 
 ~~~http
 GET /api/directory/users?uid=alice
 ~~~
 
-Backend tra LDAP bằng tài khoản dịch vụ:
+The backend queries LDAP with a service account:
 
 ~~~text
 base DN: ou=people,dc=example,dc=test
@@ -192,39 +192,39 @@ filter: (&(objectClass=inetOrgPerson)(uid=alice))
 attributes: uid, cn, mail
 ~~~
 
-Các rủi ro cần kiểm:
+Risks to test:
 
-1. `uid` được ghép raw vào filter → **filter manipulation**.
-2. `uid` bị dùng để thay đổi base DN hoặc scope → search ngoài phân vùng.
-3. User được chọn bất kỳ attribute hoặc sort/filter field → rò rỉ attribute nhạy cảm.
-4. Search scope `SUBTREE` dùng ở nơi đáng lẽ chỉ cần `ONELEVEL` → quá nhiều dữ liệu và chi phí.
-5. Kết quả có nhiều entry nhưng app chọn entry đầu tiên để đăng nhập → **identity confusion**.
-6. Service account có quyền đọc toàn bộ directory, app trả dữ liệu vượt tenant → **authorization**.
-7. Server trả referral và client tự follow với credential → **credential exposure/SSRF-like boundary**.
-8. Exception chứa full DN/query và được trả API → tiết lộ topology.
-9. Request có thể gây broad search/large result → resource exhaustion.
-10. Test lưu toàn bộ sample credentials trong logs/CI artifact → lộ bí mật thử nghiệm.
+1. `uid` raw-concatenated into filter → **filter manipulation**.
+2. `uid` used to alter base DN or search scope → searching outside partition.
+3. User picks arbitrary attributes or sort/filter fields → leaking sensitive attributes.
+4. `SUBTREE` scope used where `ONELEVEL` suffices → excessive data and cost.
+5. Search returns multiple entries yet app picks the first one to log in → **identity confusion**.
+6. Service account can read the entire directory, and app returns cross-tenant data → **authorization**.
+7. Server returns a referral and client automatically follows it with credentials → **credential exposure/SSRF-like boundary**.
+8. Exceptions include full DN/query and are returned by API → topology disclosure.
+9. Requests trigger broad searches/large result sets → resource exhaustion.
+10. Tests save sample credentials in logs/CI artifacts → leaking test secrets.
 
-## 9. Phân tầng kiểm thử LDAP injection
+## 9. Layering LDAP injection tests
 
-| Tầng | Đầu vào và công cụ | Cần chứng minh |
+| Layer | Inputs and tools | What to prove |
 |---|---|---|
-| Unit validation | Type/length/format checks | Input sai bị từ chối trước LDAP call |
-| Unit filter builder | Representative special chars | Filter giữ grammar, value được escape đúng |
-| Fake/spy client | Captured base/scope/filter/attributes | Không phát sinh filter/base tùy ý |
-| Mock directory | `ldap3` MOCK_SYNC hoặc tương đương | Chỉ entry đúng được trả từ tập fixture |
-| Integration LDAP | Directory cô lập với ACL/schema thật | Server thực sự diễn giải filter như dự kiến |
-| Authentication E2E | Test users, login flow | Không bypass bind/MFA/account status |
-| Authorization E2E | Cross-tenant/test roles | Không xem/match data ngoài quyền |
-| Resource tests | Bounded corpus/filters/timeouts | Search có size/time budget |
-| Security observability | Structured events/metrics | Không log raw credentials/filter payload |
-| CI regression | Tests deterministic + controlled environment | Thay code/library không mở lại lỗi |
+| Unit validation | Type/length/format checks | Invalid input rejected before LDAP call |
+| Unit filter builder | Representative special chars | Filter preserves grammar, values properly escaped |
+| Fake/spy client | Captured base/scope/filter/attributes | No arbitrary filters/bases constructed |
+| Mock directory | `ldap3` `MOCK_SYNC` or equivalent | Only expected entries returned from fixture |
+| LDAP integration | Isolated directory with real ACLs/schema | Server actually evaluates filter as expected |
+| Authentication E2E | Test users, login flow | No bind/MFA/account-status bypass |
+| Authorization E2E | Cross-tenant/test roles | No out-of-scope data matched or viewed |
+| Resource tests | Bounded corpora/filters/timeouts | Searches enforce size/time budgets |
+| Security observability | Structured events/metrics | No raw credentials/filter payloads logged |
+| CI regression | Deterministic tests + controlled environment | Code/library changes do not reintroduce bugs |
 
-**Không lấy một kết quả unit test escaping làm bằng chứng chắc chắn LDAP server an toàn**; cần có ít nhất một tầng kiểm truy vấn thật và ứng xử business.
+**Never treat a unit escaping test alone as proof that an LDAP server is safe**; at least one layer must test real query evaluation and business logic.
 
-## 10. Chuẩn bị dữ liệu thử cô lập, không dùng directory production
+## 10. Preparing isolated test data, never using production directories
 
-Tạo một thư mục thử nghiệm thuộc quyền kiểm soát của đội:
+Create a team-controlled test directory:
 
 ~~~text
 dc=example,dc=test
@@ -241,36 +241,36 @@ dc=example,dc=test
     └── ou=tenant-b
 ~~~
 
-Đây là **sơ đồ logic dữ liệu thử**, không yêu cầu các DNs thực tế phải có đúng cấu trúc như hình. Mỗi máy chủ LDAP có schema/objectClass và ACL khác nhau.
+This is a **logical diagram of test data**, not a mandate that real DNs must share this exact layout. Each LDAP server has distinct schemas/objectClasses and ACLs.
 
-Gợi ý fixtures:
+Suggested fixtures:
 
-| Entry | Vai trò | Thuộc tính | Kỳ vọng |
+| Entry | Role | Attributes | Expectation |
 |---|---|---|---|
-| `alice` | User A | `uid=alice`, `cn=Alice` | Match exact `uid=alice` |
-| `alice2` | User khác | `uid=alice2` | Không match khi tìm `alice` |
-| `bob` | User B | `uid=bob` | Không bị trả từ một search của Alice |
-| `svc-test` | Service-only fixture | `uid=svc-test` | Không trả theo public user search nếu policy loại |
-| Disabled user | Không được đăng nhập | Attr/trạng thái server-specific | Login deny dù search match |
-| Tenant B user | Thuộc scope khác | Metadata tenant/OU tùy thiết kế | Caller tenant A không đọc được |
-| Group member | Có nhóm được cấp | Member syntax theo schema | Chỉ cấp quyền khi membership được xác minh |
-| Group nonmember | Không có nhóm | Membership thiếu | Không được gán quyền vì filter mở rộng |
+| `alice` | User A | `uid=alice`, `cn=Alice` | Exact match on `uid=alice` |
+| `alice2` | Another user | `uid=alice2` | Does not match when searching `alice` |
+| `bob` | User B | `uid=bob` | Not returned by Alice's search |
+| `svc-test` | Service-only fixture | `uid=svc-test` | Not returned in public user searches if excluded by policy |
+| Disabled user | Cannot log in | Server-specific status/attr | Login denied even if search matches |
+| Tenant B user | Different scope | Tenant/OU metadata per design | Caller in tenant A cannot read |
+| Group member | Holds granted group | Schema-specific member syntax | Role granted only when membership verified |
+| Group nonmember | Lacks group | Missing membership | Never granted role via broadened filter |
 
-**Test identity và password chỉ dùng trong test directory.** Đặt seed fixture/sandbox có thể reset; không dùng tài khoản khách hàng thật hoặc admin production để thử filter manipulation.
+**Test identities and passwords belong strictly in the test directory.** Make fixtures/sandboxes resettable; never use real customer accounts or production admins to test filter manipulation.
 
-## 11. Phản mẫu: nối username thẳng vào LDAP filter
+## 11. Anti-pattern: concatenating username directly into an LDAP filter
 
-Một anti-pattern trong nhiều ngôn ngữ:
+A common anti-pattern across languages:
 
 ~~~python
 def unsafe_user_filter(username: str) -> str:
-    # SAI: username là một phần của filter source.
+    # WRONG: username becomes part of the filter source.
     return f"(&(objectClass=inetOrgPerson)(uid={username}))"
 ~~~
 
-Với một input có dấu ngoặc, dấu sao và toán tử filter, chuỗi cuối **không còn bảo đảm có cùng cấu trúc với filter dự kiến**. Có payload có thể gây parser error; một số kết hợp ký tự có thể thay đổi điều kiện search. Không cần tạo một ví dụ khai thác thành công trên directory thật để chứng minh lỗi **trust boundary**: một caller có thể kiểm soát cú pháp ở nơi đáng lẽ chỉ điều khiển assertion value.
+Given input containing parentheses, asterisks, and filter operators, the final string **is no longer guaranteed to share the intended filter structure**. Some payloads cause parser errors; certain character combinations can alter search conditions. You do not need a working exploit against a live directory to prove a **trust boundary** defect: callers can control syntax where they should only control assertion values.
 
-### Một test có thể gây cảm giác an toàn giả
+### A test that creates false assurance
 
 ~~~python
 def test_unsafe_filter_with_simple_value():
@@ -279,11 +279,11 @@ def test_unsafe_filter_with_simple_value():
     )
 ~~~
 
-Test này chỉ chứng minh **happy path**, không kiểm `*`, `(`, `)`, backslash, NUL, Unicode hay kết quả search. Một filter có vẻ đúng với `alice` vẫn có thể bị injection.
+This test proves only the **happy path**, omitting `*`, `(`, `)`, backslashes, NUL, Unicode, and actual search results. A filter that looks right for `alice` can still be injectable.
 
-## 12. Thiết kế filter builder cho một assertion value
+## 12. Designing a filter builder for a single assertion value
 
-Với Python và thư viện `ldap3`, có helper `escape_filter_chars` chuyên dành cho **filter assertion value**:
+In Python with `ldap3`, `escape_filter_chars` is designed specifically for **filter assertion values**:
 
 ~~~python
 from ldap3.utils.conv import escape_filter_chars
@@ -297,7 +297,7 @@ def require_uid_text(raw: object) -> str:
     if not 1 <= len(raw) <= LDAP_UID_MAX:
         raise ValueError("uid length out of range")
     if "\x00" in raw:
-        # Quy tắc nghiệp vụ: UID không được chứa NUL.
+        # Business rule: UID cannot contain NUL.
         raise ValueError("NUL is not allowed in uid")
     return raw
 
@@ -311,23 +311,23 @@ def build_exact_user_filter(raw_uid: object) -> str:
     )
 ~~~
 
-Quy tắc ở trên được phân tách:
+These rules are cleanly separated:
 
-1. **Validation:** UID phải là string không rỗng, không vượt độ dài và không chứa NUL theo hợp đồng sản phẩm.
-2. **Encoding:** filter escaping bảo vệ ký tự syntax đặc biệt khi `uid` được đưa vào assertion value.
-3. **Filter structure:** `objectClass` và attribute name `uid` là phần **do ứng dụng sở hữu**, không lấy raw từ user.
+1. **Validation:** UID must be a non-empty string within length limits and free of NUL per product contract.
+2. **Encoding:** filter escaping protects syntax-special characters when `uid` enters the assertion value.
+3. **Filter structure:** `objectClass` and attribute name `uid` are **owned by the application**, never raw user input.
 
-`escape_filter_chars` là helper của `ldap3`, không phải API Python chuẩn. Muốn chạy ví dụ phải cài `ldap3` theo phiên bản được dự án quản lý. Dùng một encoder đã được kiểm chứng hoặc **parameter/binding API** của LDAP library khi có; không tự phát minh regex escape.
+`escape_filter_chars` is an `ldap3` helper, not a built-in Python standard library API. Running this example requires installing a project-pinned version of `ldap3`. Use a vetted encoder or your LDAP library's **parameter/binding API** where available; never invent regex escaping.
 
-### Không dùng escaping để cấp phép mọi giá trị
+### Do not use escaping to allow arbitrary values
 
-Nếu `uid` theo nghiệp vụ chỉ cho chữ/số/`._-`, có thể dùng allowlist format trước khi gọi filter builder. Nhưng tránh giả định mọi directory dùng grammar này: email/UPN, tên hiển thị có Unicode và domain naming policies rất khác nhau.
+If `uid` is restricted by business rules to alphanumeric/`._-`, apply a format allowlist before calling the filter builder. Avoid assuming every directory shares that grammar: emails/UPNs, Unicode display names, and domain naming policies vary widely.
 
-Quan trọng hơn, **format validator không thay escaping** nếu một ngày field được mở rộng; filter builder phải có contract an toàn độc lập.
+Crucially, **format validators do not replace escaping** if a field is later relaxed; the filter builder must maintain an independent safety contract.
 
-## 13. Unit test bảng ký tự RFC 4515 trong Python
+## 13. Python table-driven unit tests for RFC 4515 characters
 
-Với hàm `build_exact_user_filter`:
+For `build_exact_user_filter`:
 
 ~~~python
 import unittest
@@ -337,7 +337,7 @@ from ldap3.utils.conv import escape_filter_chars
 
 class LdapFilterEncodingTests(unittest.TestCase):
     def test_special_characters_are_escaped(self):
-        # Raw strings ở assertions giữ đúng dấu backslash trong filter.
+        # Raw strings in assertions preserve exact backslashes in the filter.
         cases = {
             "*": r"\2a",
             "(": r"\28",
@@ -377,21 +377,21 @@ if __name__ == "__main__":
     unittest.main()
 ~~~
 
-Test này cho thấy `*` trở thành **literal assertion value** thay vì wildcard. Nếu sản phẩm yêu cầu UID không được chứa `*`, validation có thể từ chối sớm; nhưng unit test cho encoder vẫn cần để kiểm chính cơ chế phòng vệ.
+This test shows `*` becomes a **literal assertion value** instead of a wildcard. If business rules forbid `*` in UIDs, validation may reject it early; unit tests for the encoder remain necessary to verify the defense itself.
 
-### Những điều test chưa chứng minh
+### What these tests do not prove yet
 
-- Chưa có LDAP server thật để kiểm entry được trả về.
-- Chưa kiểm DN/base/scope/ACL.
-- Chưa chứng minh login không bypass bind.
-- Chưa kiểm referral/TLS/timeouts.
-- Chưa xác minh tất cả đường gọi trong codebase đều dùng builder.
+- No real LDAP server verified which entries are returned.
+- No verification of DN/base/scope/ACLs.
+- No proof that login cannot bypass bind.
+- No referral/TLS/timeout checks.
+- No proof that every call site in the codebase uses this builder.
 
-Đó là lý do cần thêm mock directory và integration suite.
+That is why a mock directory and integration suite are also needed.
 
-## 14. Mock directory với `ldap3.MOCK_SYNC`
+## 14. Mock directory with `ldap3.MOCK_SYNC`
 
-`ldap3` cung cấp client strategy `MOCK_SYNC` để giả lập một số thao tác LDAP trong bộ nhớ, phù hợp unit/component tests **không kết nối directory bên ngoài**.
+`ldap3` provides the `MOCK_SYNC` client strategy to simulate certain LDAP operations in memory, well suited to unit/component tests **without external directory connections**.
 
 ~~~python
 from ldap3 import (
@@ -414,7 +414,7 @@ def make_mock_directory():
         client_strategy=MOCK_SYNC,
     )
 
-    # Mock service identity để bind trong fixture.
+    # Mock service identity for binding in fixture.
     conn.strategy.add_entry(
         SERVICE_DN,
         {
@@ -468,9 +468,9 @@ def search_exact_uid(conn, uid):
     return [entry.entry_dn for entry in conn.entries]
 ~~~
 
-Ví dụ hướng đến **hành vi tra cứu filter đơn giản**. Mock strategy không bảo đảm mô phỏng đủ schema checking, ACL, referral, TLS, matching rules hay indexing của LDAP server production. Với provider khác OpenLDAP/Active Directory, semantics group, attribute và error codes có thể khác.
+This example targets **simple filter lookup behavior**. Mock strategies do not guarantee simulating full schema checks, ACLs, referrals, TLS, matching rules, or indexing of production LDAP servers. Across OpenLDAP/Active Directory and other providers, group, attribute, and error semantics can differ.
 
-## 15. Test mock search: không mở rộng kết quả vì dấu sao
+## 15. Testing mock search: asterisks do not expand results
 
 ~~~python
 import unittest
@@ -495,7 +495,7 @@ class LdapMockSearchTests(unittest.TestCase):
         self.assertEqual(dns, [])
 
     def test_filter_structure_looking_text_is_not_applied(self):
-        # Đây là chuỗi fixture, không phải một filter được thực thi.
+        # Fixture string, not an executed filter.
         dns = search_exact_uid(
             self.conn,
             "alice*)(uid=*)",
@@ -509,15 +509,15 @@ class LdapMockSearchTests(unittest.TestCase):
         )
 ~~~
 
-Ở đây, `uid=alice*` là input literal **không được phép match `alice` và `alice2` như wildcard**. Test cố ý sử dụng chuỗi có syntax-looking characters để xác nhận filter builder giữ value tách khỏi grammar. Không cần gắn tài khoản thật hoặc credential production.
+Here, `uid=alice*` is a literal input that **must not match `alice` and `alice2` as a wildcard**. The test deliberately uses syntax-looking strings to prove the filter builder keeps values separate from grammar, with no real accounts or production credentials needed.
 
-### Có thể khác nhau giữa mock và server
+### Possible differences between mock and server
 
-Một directory có matching rule case-insensitive hoặc Unicode normalization có thể trả kết quả khác nếu `uid` chứa chữ hoa/dấu. Đừng kỳ vọng string DN output có cùng capitalization trên mọi provider. Integration tests phải định nghĩa **expected set of identities** thay vì phụ thuộc vào thứ tự entries nếu server không bảo đảm sort.
+A directory with case-insensitive matching rules or Unicode normalization may return different results when `uid` contains uppercase/diacritics. Do not expect identical DN string capitalization across all providers. Integration tests should assert an **expected set of identities** rather than relying on entry ordering when servers do not guarantee sorting.
 
-## 16. Kiểm filter builder với spy LDAP client
+## 16. Verifying the filter builder with a spy LDAP client
 
-Với một spy, có thể kiểm **tham số truyền xuống API**, không cần dựa vào mock parser:
+Using a spy lets you verify **the exact arguments passed to the API** without depending on a mock parser:
 
 ~~~python
 class SpyDirectory:
@@ -547,11 +547,11 @@ def test_search_uses_fixed_scope_and_encoded_value():
     )
 ~~~
 
-Điểm mạnh: test chứng minh **base, scope, attributes và resource limits do server sở hữu** và filter được dựng từ value đã escape. Điểm yếu: spy không chứng minh LDAP server sẽ thực thi filter theo mong đợi, cũng không kiểm ACL.
+Strength: proves **base, scope, attributes, and resource limits are server-owned**, and the filter is built from the escaped value. Weakness: the spy does not prove how a real LDAP server evaluates the filter or enforces ACLs.
 
-## 17. Java JNDI: dùng filter arguments thay vì nối chuỗi
+## 17. Java JNDI: using filter arguments instead of string concatenation
 
-JNDI cho phép một số overload của `DirContext.search` truyền **filter expression và arguments riêng**; provider thay các placeholder theo semantics của LDAP filter parameter substitution.
+JNDI offers `DirContext.search` overloads that pass the **filter expression and arguments separately**; the provider substitutes placeholders using LDAP filter parameter escaping semantics.
 
 ~~~java
 import javax.naming.Context;
@@ -582,8 +582,8 @@ final class LdapUsers {
         controls.setTimeLimit(3000);
         controls.setReturningAttributes(new String[]{"uid"});
 
-        // Dùng JNDI filter argument substitution.
-        // KHÔNG truyền uid bằng String.format hoặc concatenation.
+        // Use JNDI filter argument substitution.
+        // DO NOT pass uid via String.format or concatenation.
         NamingEnumeration<SearchResult> results =
             ctx.search(BASE_DN, filter, new Object[]{uid}, controls);
         try {
@@ -605,23 +605,23 @@ final class LdapUsers {
 }
 ~~~
 
-Ưu điểm là **giữ cú pháp filter cố định**, truyền `uid` như assertion-value argument. **Không dùng `String.format("...(uid=%s)", uid)`**, vì format string không đồng nghĩa LDAP escaping. `setCountLimit` và `setTimeLimit` là một phần resource defense; provider/server có thể có behavior khác nhau, nên cần test thật.
+The advantage is **keeping filter syntax fixed** while passing `uid` as an assertion-value argument. **Never use `String.format("...(uid=%s)", uid)`**, because format strings do not perform LDAP escaping. `setCountLimit` and `setTimeLimit` add resource protection; provider/server behavior can vary, so test on the real target.
 
-### Một cảnh báo về phương thức này
+### Caveats for this approach
 
-- Đánh giá **provider/version JNDI** đang dùng có thực hiện đúng escaping khi thay `{0}`.
-- Placeholders dùng cho **assertion values**, không dùng để thay raw attribute name hoặc entire LDAP filter source do user gửi.
-- `existsByUid` chỉ xác nhận match count, **không chứng minh password** và không cấp authentication session.
-- Nếu cần so khớp duy nhất, xử lý rõ `0`, `1`, **nhiều hơn `1`**; `countLimit=2` giúp phát hiện trùng nhưng các LDAP limits khác có thể ảnh hưởng kết quả.
-- Không dùng `SearchResult.getName()` như trusted path mà không hiểu DN/provider semantics.
+- Verify that your **JNDI provider/version** actually performs proper escaping when substituting `{0}`.
+- Placeholders apply to **assertion values**, never raw attribute names or user-supplied LDAP filter sources.
+- `existsByUid` checks only match counts; it **does not verify a password** and grants no authentication session.
+- Where uniqueness is required, explicitly distinguish `0`, `1`, and **more than `1`**; `countLimit=2` helps detect duplicates, though other LDAP limits may affect results.
+- Never treat `SearchResult.getName()` as a trusted path without understanding DN/provider semantics.
 
-## 18. Kiểm Java JNDI theo tầng
+## 18. Testing Java JNDI in layers
 
-Thay vì kiểm chuỗi filter qua một assertion thủ công, xác minh **JNDI API call** và **kết quả trên LDAP server test**.
+Rather than manually verifying filter strings alone, check both the **JNDI API call** and **results against a test LDAP server**.
 
-### Tầng 1 — Unit
+### Layer 1 — Unit
 
-Viết test cho `uid` null, empty, quá dài, dấu `*`, dấu ngoặc, backslash, Unicode và values có quotes. Có thể dùng mock/spy `DirContext` để kiểm `search(base, filterExpression, args, controls)` nhận:
+Write tests for null, empty, overlong `uid`, `*`, parentheses, backslashes, Unicode, and quoted values. Use a mock/spy `DirContext` to verify `search(base, filterExpression, args, controls)` receives:
 
 ~~~text
 base = ou=people,dc=example,dc=test
@@ -630,26 +630,26 @@ args = [rawUserUid]
 controls = SUBTREE / countLimit=2 / timeLimit=3000
 ~~~
 
-**Lưu ý:** arguments còn là raw UID **ở ranh giới JNDI API** là đúng: provider chịu trách nhiệm encode khi tạo request. Không cần tự escape thêm `uid` trước khi truyền vào API có filter arguments, vì có thể tạo double escaping và sai kết quả.
+**Note:** seeing the raw UID in `args` **at the JNDI API boundary** is expected: the provider handles encoding when building the request. Do not pre-escape `uid` before passing it to a filter-arguments API, as that causes double escaping and wrong matches.
 
-### Tầng 2 — Integration
+### Layer 2 — Integration
 
-Chạy `LdapUsers.existsByUid` với test directory có `alice`, `alice2`, `bob`; assert:
+Run `LdapUsers.existsByUid` against a test directory containing `alice`, `alice2`, `bob`; assert:
 
 | Input | Expected |
 |---|---|
 | `alice` | `true` |
 | `not-found` | `false` |
-| `alice*` | `false` nếu không có literal UID đó |
+| `alice*` | `false` if no such literal UID exists |
 | `alice)(uid=*)` | `false` |
-| Empty/null | Validation error trước directory call |
-| UID có hơn một entry thực tế | Error/deny, không tự chọn entry đầu tiên |
+| Empty/null | Validation error before directory call |
+| UID matching multiple real entries | Error/deny, never pick first entry |
 
-Để kiểm **provider argument escaping**, phải xác nhận behavior trên provider thật: một JUnit unit mock chỉ có thể nói rằng ứng dụng **đã dùng overload đúng**, không chứng minh JNDI thực hiện substitution chính xác.
+To test **provider argument escaping**, verify against the real provider: a JUnit unit mock proves only that the app **called the right overload**, not that JNDI performs substitution accurately.
 
-## 19. Test LDAP ở những API khác: không suy từ một helper
+## 19. Testing LDAP across other APIs: never extrapolate from one helper
 
-Một hệ thống có thể có nhiều đường:
+A system often has multiple paths:
 
 ~~~text
 login(username)
@@ -661,25 +661,25 @@ resolveUserDn(uid)
 adminDirectoryExport(filter)
 ~~~
 
-Chỉ sửa `findByUid` chưa bảo đảm các đường khác. Với từng API cần xác định:
+Fixing only `findByUid` leaves other paths exposed. For each API, determine:
 
-- Input nào là **assertion value**?
-- Có đoạn nào cho input quyết định **attribute name, operator, entire filter, base DN hoặc scope**?
-- Có dùng cùng filter builder/argument API đúng ngữ cảnh không?
-- Có ràng buộc attribute list và số lượng kết quả không?
-- Có kiểm quyền của principal sau search không?
-- Test có đi qua **public/API interface thật** và so side effects không?
+- Which inputs are **assertion values**?
+- Does any code path let inputs determine **attribute names, operators, full filters, base DNs, or scopes**?
+- Do all paths use context-appropriate filter builders/argument APIs?
+- Are attribute lists and result counts bounded?
+- Are principal permissions checked after search?
+- Do tests traverse the **real public/API interface** and inspect side effects?
 
-Một **search endpoint cho phép query phức tạp theo nghiệp vụ** cần thiết kế một **typed query DSL/AST có allowlist**, rồi compile sang LDAP filter do server sở hữu; không nhận raw filter string chỉ vì user có quyền sử dụng search UI.
+A **search endpoint legitimately needing complex queries** should accept a **typed query DSL/AST with an allowlist** and compile it into a server-owned LDAP filter; never accept raw filter strings just because users have access to search UI.
 
-## 20. Exact-match, prefix-search và wildcard policy phải khác nhau
+## 20. Exact-match, prefix-search, and wildcard policies must differ
 
-Hai sản phẩm có thể có yêu cầu khác:
+Two features can have different requirements:
 
-1. **Đăng nhập:** tìm chính xác một định danh, không cho wildcard.
-2. **Danh bạ:** cho phép tìm `cn` có tiền tố, nhưng ký tự `*` do ứng dụng đưa vào, không phải do user quyết định.
+1. **Login:** match an exact identifier, disallowing wildcards.
+2. **Directory search:** allow prefix matching on `cn`, where the `*` character is added by the app, never controlled by users.
 
-### Test exact match
+### Testing exact match
 
 ~~~python
 def exact_uid_filter(uid):
@@ -689,7 +689,7 @@ def exact_uid_filter(uid):
 assert exact_uid_filter("ali*") == r"(uid=ali\2a)"
 ~~~
 
-### Test prefix search được thiết kế có chủ đích
+### Testing intentional prefix search
 
 ~~~python
 def prefix_uid_filter(prefix):
@@ -697,27 +697,27 @@ def prefix_uid_filter(prefix):
     if len(raw) < 2:
         raise ValueError("Prefix too short")
     escaped = escape_filter_chars(raw)
-    # Dấu * cuối do code sở hữu: đây là wildcard của filter.
+    # Trailing * is owned by code: this is the filter wildcard.
     return f"(uid={escaped}*)"
 
 assert prefix_uid_filter("ali") == "(uid=ali*)"
 assert prefix_uid_filter("ali*") == r"(uid=ali\2a*)"
 ~~~
 
-Khác biệt nằm ở **nguồn của dấu sao**. Trong `prefix_uid_filter("ali*")`, dấu sao người dùng nhập được escape thành `\2a` (dữ liệu literal); dấu `*` cuối cùng được server chủ động thêm theo hợp đồng tìm tiền tố.
+The difference lies in **who owns the asterisk**. In `prefix_uid_filter("ali*")`, the user's asterisk is escaped to `\2a` (literal data); the trailing `*` is intentionally appended by the server per the prefix-search contract.
 
-**Test điều quan trọng:** từ `ali*` không được vô tình chuyển thành `(uid=ali**)` hoặc `(uid=*)`, từ đó mở rộng kết quả. Nếu policy username cấm dấu sao, có thể reject sớm; hàm vẫn phải bảo vệ filter construction.
+**Critical test:** `ali*` must never turn into `(uid=ali**)` or `(uid=*)`, broadening results. If username policy forbids asterisks, reject early; the builder should still protect filter construction independently.
 
-## 21. Attribute names và operators phải thuộc allowlist
+## 21. Attribute names and operators must be allowlisted
 
-Một yêu cầu tìm kiếm nâng cao có thể cho phép người dùng chọn `uid`, `cn` hoặc `mail`. Sai lầm là nối raw attribute name:
+An advanced search may let users filter by `uid`, `cn`, or `mail`. Concatenating raw attribute names is a mistake:
 
 ~~~python
 def unsafe_filter(field, value):
-    return f"({field}={value})"  # Cả field và value đều không đáng tin.
+    return f"({field}={value})"  # Both field and value are untrusted.
 ~~~
 
-Thiết kế lại:
+Redesigned:
 
 ~~~python
 ALLOWED_ATTRIBUTES = {
@@ -738,18 +738,18 @@ def exact_field_filter(field_key, raw_value):
     return f"({attribute}={escape_filter_chars(raw_value)})"
 ~~~
 
-Ở đây `field_key` được ánh xạ sang **server-owned attribute identifiers**, còn `raw_value` là assertion value cần filter escaping. Không dùng LDAP filter escaping để bảo vệ tên attribute: một name là **cú pháp**, cần allowlist hoặc query builder biết chính xác grammar.
+Here `field_key` maps to **server-owned attribute identifiers**, while `raw_value` is an assertion value requiring filter escaping. Never rely on LDAP filter escaping to protect attribute names: a name is **syntax**, requiring an allowlist or grammar-aware query builder.
 
-### Kiểm thêm
+### Additional checks
 
-- Không cho field `userPassword`, `unicodePwd`, `mailAlternateAddress` hoặc thuộc tính nhạy cảm khác nếu nghiệp vụ không cho phép.
-- Không cho user chọn matching-rule OID hoặc extensible match syntax nếu chưa có policy.
-- Không cho client gửi toàn bộ `(&(..)(..))` rồi coi là “advanced search” an toàn.
-- Không cho `NOT` hoặc `OR` logic tùy ý vượt business rule.
+- Disallow `userPassword`, `unicodePwd`, `mailAlternateAddress`, or other sensitive attributes unless business rules explicitly permit them.
+- Disallow user-selected matching-rule OIDs or extensible match syntax unless explicitly governed by policy.
+- Never let clients send raw `(&(..)(..))` strings and call it safe "advanced search."
+- Disallow arbitrary `NOT` or `OR` logic exceeding business rules.
 
-## 22. DN/RDN testing theo RFC 4514
+## 22. DN/RDN testing per RFC 4514
 
-LDAP DN có escaping khác filter. Nếu ứng dụng cho phép một tên để tạo RDN, nên dùng builder của thư viện:
+LDAP DNs use different escaping from filters. If an app builds an RDN from a user-supplied name, use the library's DN/RDN builder:
 
 ~~~python
 from ldap3.utils.dn import escape_rdn
@@ -763,42 +763,42 @@ def build_profile_dn(raw_uid):
     )
 ~~~
 
-Trong `ldap3`, `escape_rdn` dành cho **RDN value**, không phải filter assertion value. Những trường hợp DN cần test:
+In `ldap3`, `escape_rdn` is for **RDN values**, not filter assertion values. DN test cases to include:
 
-| Input RDN value | Nguy cơ nếu nối raw | Kỳ vọng |
+| Input RDN value | Risk if concatenated raw | Expectation |
 |---|---|---|
-| `Alice,Admin` | Comma bị hiểu là DN separator | Value không tạo thêm RDN |
-| `A+B` | Plus có ý nghĩa multi-valued RDN | Value không thêm attribute |
-| `#team` | Leading `#` có semantics riêng | Value không đổi kiểu cấu trúc |
-| ` Alice` | Leading space | Value được thể hiện đúng |
-| `Alice ` | Trailing space | Value được thể hiện đúng |
-| `A\\B` | Backslash escape | Value round-trip đúng |
-| `A=B` | Equals có ý nghĩa trong DN | Value không tạo thuộc tính khác |
+| `Alice,Admin` | Comma treated as DN separator | Value creates no extra RDN |
+| `A+B` | Plus signifies multi-valued RDN | Value adds no attribute |
+| `#team` | Leading `#` has special semantics | Value does not alter structural type |
+| ` Alice` | Leading space | Value represented accurately |
+| `Alice ` | Trailing space | Value represented accurately |
+| `A\\B` | Backslash escape | Value round-trips accurately |
+| `A=B` | Equals is significant in DNs | Value adds no extra attribute |
 
-**Không thiết kế API cho user gửi DN thô** nếu chỉ cần tìm user. Tốt hơn là nhận opaque `uid` và search trong base DN do server cấu hình. DN builder có thể vẫn cần khi tạo/update entry; khi đó phải test DN normalization/parser thật.
+**Never design APIs accepting raw DNs from users** when looking up a user. Prefer taking an opaque `uid` and searching within a server-configured base DN. A DN builder may still be needed when creating/updating entries; test against a real DN normalizer/parser.
 
-### DN round-trip test
+### DN round-trip tests
 
-Một test tốt so sánh **cấu trúc DN sau parse** thay vì so raw string serialization một cách mù quáng, vì LDAP servers và libraries có thể chuẩn hóa dấu, chữ hoa/thường và escaping tương đương khác nhau. Nếu dùng string round-trip, xác định trước rules của parser/version và vẫn kiểm không thể chèn RDN mới từ input.
+Good tests compare **parsed DN structure** rather than blindly comparing serialized strings, because LDAP servers and libraries may canonicalize diacritics, casing, and equivalent escapes differently. If doing string round-trips, pin parser/version rules first and verify input cannot inject new RDNs.
 
-## 23. Search base DN và scope: một filter an toàn vẫn có thể rò dữ liệu
+## 23. Search base DN and scope: a safe filter can still leak data
 
-Một filter được escape đúng như:
+A properly escaped filter like:
 
 ~~~ldap
 (uid=alice)
 ~~~
 
-vẫn có thể trả về entry ngoài tenant nếu **base DN hoặc search scope quá rộng** và service account có quyền đọc toàn bộ forest.
+can still return cross-tenant entries if the **base DN or search scope is overly broad** and the service account has read access across the whole forest.
 
-Ví dụ phân vùng logic:
+Example logical partitioning:
 
 ~~~text
 ou=tenant-a,ou=people,dc=example,dc=test
 ou=tenant-b,ou=people,dc=example,dc=test
 ~~~
 
-Nếu caller tenant A chỉ được thấy tenant A, base DN phải được chọn **từ tenant được xác thực và server-side mapping**, không lấy raw `tenantDn` từ body.
+If a caller in tenant A may see only tenant A, the base DN must be derived **from the authenticated tenant and a server-side mapping**, never taking a raw `tenantDn` from the body.
 
 ~~~python
 TENANT_SEARCH_BASES = {
@@ -815,25 +815,25 @@ def search_base_for_principal(principal):
         raise PermissionError("Tenant not authorized for LDAP search")
 ~~~
 
-### Các assertions cần có
+### Required assertions
 
-1. Request có `tenantDn` tùy ý bị bỏ qua/từ chối theo schema.
-2. Tenant A luôn gọi `search_base` tương ứng tenant A.
-3. Tenant A không thấy entry tenant B dù có cùng `uid`.
-4. Không tự fallback sang `dc=example,dc=test` khi tenant mapping lỗi.
-5. Service bind account không có quyền vượt phạm vi cần thiết nếu directory hỗ trợ ACL tương ứng.
+1. Requests containing arbitrary `tenantDn` are ignored/rejected per schema.
+2. Tenant A always passes the `search_base` mapped to tenant A.
+3. Tenant A never sees tenant B's entry even when `uid` matches.
+4. Never fall back to `dc=example,dc=test` if tenant mapping fails.
+5. The service bind account holds no privileges beyond its required scope where the directory supports matching ACLs.
 
-**Đây là authorization test**, không phải test escaping thuần túy. Nhưng nó cần thiết để kết luận đường tra cứu LDAP an toàn theo mục tiêu sản phẩm.
+**This is an authorization test**, not a pure escaping test. Still, it is essential to conclude an LDAP lookup path is safe for the product's goals.
 
-## 24. Search scope `BASE`, `ONELEVEL`, `SUBTREE` phải phù hợp nghiệp vụ
+## 24. Search scopes `BASE`, `ONELEVEL`, and `SUBTREE` must match business intent
 
-| Scope | Tập tìm kiếm | Tình huống test |
+| Scope | Search set | Test scenario |
 |---|---|---|
-| `BASE` | Entry ở đúng base | Tra thuộc tính của một DN đã được xác minh |
-| `ONELEVEL` | Các entry con trực tiếp | Danh sách user trực tiếp trong một OU |
-| `SUBTREE` | Base và toàn bộ descendants | Tra cứu khi cấu trúc nested OU được cho phép |
+| `BASE` | Entry at exact base | Fetch attributes of an already-verified DN |
+| `ONELEVEL` | Direct child entries only | List direct users inside one OU |
+| `SUBTREE` | Base and all descendants | Search when nested OUs are permitted |
 
-Test cần chứng minh scope **không mở rộng âm thầm** vì lỗi fallback. Ví dụ helper:
+Tests should prove scope **never widens silently** on error fallbacks. Helper example:
 
 ~~~python
 def search_direct_children(conn, base_dn, search_filter):
@@ -848,59 +848,59 @@ def search_direct_children(conn, base_dn, search_filter):
     )
 ~~~
 
-`LEVEL` tương ứng **one-level search** trong ldap3. Hãy kiểm actual library API đang dùng, không tự đồng nhất `SUBTREE` với “một tầng”. Trên directory test, seed một entry ở OU con và assert nó **không xuất hiện khi scope=ONELEVEL**.
+`LEVEL` corresponds to **one-level search** in `ldap3`. Check the actual library API you use; do not assume `SUBTREE` means "one level." In the test directory, seed an entry in a child OU and assert it **does not appear when scope=ONELEVEL**.
 
-## 25. Authentication: search match không phải bằng chứng biết mật khẩu
+## 25. Authentication: a search match does not prove password knowledge
 
-Một lỗi logic nguy hiểm:
+A dangerous logic flaw:
 
 ~~~python
 def unsafe_login(username, password, conn):
-    # SAI: chỉ dựa vào kết quả search để "đăng nhập".
+    # WRONG: treating search results alone as "logged in."
     return len(search_exact_uid(conn, username)) > 0
 ~~~
 
-Dù filter có escape hoàn hảo, một người chỉ biết username có thể được xem là đã xác thực nếu ứng dụng không **kiểm chứng secret/credential qua bind hoặc cơ chế auth đã được duyệt**.
+Even with flawless filter escaping, anyone knowing only a username could authenticate if the app fails to **verify the secret/credential via bind or an approved auth mechanism**.
 
-### Quy trình đăng nhập thường gặp (khái niệm)
+### Typical login flow (conceptual)
 
 ~~~text
-User cung cấp username + password
- -> Server kiểm kiểu/length, rate limits
- -> Service-account lookup bằng filter được bảo vệ
- -> Bảo đảm 1 unique enabled user trong allowed base
- -> Xác minh mật khẩu bằng secure LDAP bind
- -> Kiểm group/role/tenant/MFA theo policy
- -> Cấp session/token ở ứng dụng
+User supplies username + password
+ -> Server checks types/lengths, rate limits
+ -> Service-account lookup with protected filter
+ -> Ensure 1 unique enabled user in allowed base
+ -> Verify password via secure LDAP bind
+ -> Check group/role/tenant/MFA per policy
+ -> Issue application session/token
 ~~~
 
-**Không bind bằng một DN tự ghép raw** như `"uid=" + username + ",..." ` nếu không dùng DN builder, nhưng tốt hơn là dùng DN từ directory entry đã tìm và xác minh. Không log password/bind credentials hoặc cho chúng đi qua test output.
+**Never bind with a raw concatenated DN** like `"uid=" + username + ",..."` without a DN builder; even better, bind using the DN returned from the verified directory entry lookup. Never log passwords/bind credentials or let them appear in test output.
 
-### Cần test
+### Cases to test
 
-- Username đúng + password sai → reject.
-- Username đúng + password đúng nhưng disabled/locked → reject theo policy.
-- Username không tồn tại → reject.
-- Search trả nhiều hơn một user → fail closed.
-- Username có LDAP-special chars → không thay filter.
-- Password rỗng → reject **trước bind**, không để một LDAP server/provider diễn giải thành anonymous bind.
-- Không có sự khác biệt lỗi chi tiết đủ để username enumeration theo product policy.
-- Sau thành công, session chứa **server-established identity**, không lấy role/tenant từ request body.
+- Valid username + wrong password → reject.
+- Valid username + right password but disabled/locked → reject per policy.
+- Nonexistent username → reject.
+- Search returns more than one user → fail closed.
+- Username with LDAP-special chars → does not alter filter.
+- Empty password → reject **before binding**, preventing an LDAP server/provider from treating it as an anonymous bind.
+- No detailed error differences enabling username enumeration against product policy.
+- On success, session carries **server-established identity**, never role/tenant from request body.
 
-## 26. Password và bind semantics: bài kiểm thử phải theo provider
+## 26. Password and bind semantics: tests must match the provider
 
-Các LDAP servers có thể khác nhau về:
+LDAP servers can differ in:
 
-- Anonymous/simple bind và cách xử lý empty password.
+- Anonymous/simple binds and handling of empty passwords.
 - Account lockout/disabled state/password expiration.
-- Distinguished Name vs alternate UPN login.
-- Referral behavior khi bind hoặc lookup.
-- TLS, SASL và authentication mechanisms.
-- Response codes và diagnostic messages.
+- Distinguished Name vs. alternate UPN login.
+- Referral behavior during binds or lookups.
+- TLS, SASL, and authentication mechanisms.
+- Response codes and diagnostic messages.
 
-Đừng viết một test “mật khẩu rỗng phải trả LDAP code X” cho mọi provider; hãy kiểm **ứng dụng từ chối ở tầng API trước khi gọi LDAP** nếu policy không chấp nhận empty passwords.
+Do not write a test demanding "empty password must return LDAP code X" across all providers; verify **the application rejects at the API layer before calling LDAP** when policy disallows empty passwords.
 
-Ví dụ validation:
+Validation example:
 
 ~~~python
 def require_password_for_login(value):
@@ -913,29 +913,29 @@ def require_password_for_login(value):
     return value
 ~~~
 
-**Không strip password hoặc normalize tùy tiện.** Khoảng trắng có thể là ký tự hợp lệ của secret, và sửa nó làm thay đổi credential. Giới hạn độ dài ở đây chỉ là **giá trị minh họa** cần cân bằng với password policy của hệ thống.
+**Never strip or arbitrarily normalize passwords.** Whitespace can be a valid part of a secret, and modifying it alters the credential. The length cap here is **illustrative** and should match your system's password policy.
 
-## 27. Directory ACL và least-privilege bind identity
+## 27. Directory ACLs and least-privilege bind identities
 
-Một test filter đúng vẫn không thay việc kiểm **directory server access control**. Nên có ít nhất hai tài khoản trong directory thử nghiệm:
+A correct filter test does not replace verifying **directory server access control**. Maintain at least two accounts in the test directory:
 
-- **Limited service account:** chỉ đọc `uid`, `cn` hoặc attributes được cấp, trong allowed OU.
-- **Test admin/bootstrap account:** chỉ dùng lúc seed fixture và quản trị environment cô lập, không để ứng dụng thường dùng.
+- **Limited service account:** reads only granted attributes like `uid`, `cn` inside the allowed OU.
+- **Test admin/bootstrap account:** used only to seed fixtures and manage the isolated environment, never by regular app paths.
 
-Các tests:
+Tests:
 
-1. Anonymous bind không đọc được những entry/attributes không được công khai.
-2. Service account không đọc được `userPassword` và secret attributes (tùy server/schema).
-3. Service account không sửa/xóa entry nếu ứng dụng chỉ cần read.
-4. Service account không đọc entries ngoài OU/tenant cho phép.
-5. Nếu directory trả insufficient access, app không retry bằng admin credential.
-6. Không đưa directory admin bind DN/secret vào application request hoặc SIEM event.
+1. Anonymous bind cannot read non-public entries/attributes.
+2. Service account cannot read `userPassword` or secret attributes (per server/schema).
+3. Service account cannot modify/delete entries if the app only needs read access.
+4. Service account cannot read entries outside permitted OUs/tenants.
+5. If the directory returns insufficient access, the app does not retry with admin credentials.
+6. Directory admin bind DN/secrets never appear in app requests or SIEM events.
 
-Với Microsoft Active Directory hoặc hệ thống có ACL phức tạp, quy tắc cụ thể sẽ khác OpenLDAP; **test trực tiếp server/provider được sử dụng**, không suy từ mock `ldap3.MOCK_SYNC`.
+With Microsoft Active Directory or complex ACL setups, exact rules differ from OpenLDAP; **test directly against the target server/provider**, never extrapolating from `ldap3.MOCK_SYNC`.
 
-## 28. Group membership và authorization sau LDAP search
+## 28. Group membership and post-LDAP-search authorization
 
-Một ứng dụng có thể tìm user bằng `uid`, rồi kiểm nhóm `admins`/roles. Nếu group filter dùng raw user input, lỗi injection ở **bước thứ hai** có thể nguy hiểm hơn tra cứu hồ sơ.
+An app might look up a user by `uid` and then query `admins`/role groups. If the group filter uses raw user input, an injection flaw in the **second step** can be worse than profile lookup.
 
 ~~~text
 lookup user DN
@@ -945,27 +945,27 @@ lookup user DN
  -> enforce operation permission
 ~~~
 
-### Test case quan trọng
+### Key test cases
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| User đúng thuộc nhóm được cấp | Nhận role đúng theo mapping |
-| User không thuộc nhóm | Không được role nhờ lookup lỗi |
-| Tên nhóm do client gửi ngoài allowlist | Reject/ignore, server-owned role mapping |
-| Username/filter-special input | Không làm group query mở rộng |
-| Two entries có cùng display name | Không gộp hai identities |
-| Nested group membership | Test theo semantics server và policy sản phẩm |
-| Group removed giữa hai requests | Authorization được đánh giá/cached đúng freshness policy |
-| Directory lookup thất bại | Không fallback cấp admin role |
+| User belongs to granted group | Receives exact role per mapping |
+| User does not belong to group | Receives no role via lookup error |
+| Client-supplied group name outside allowlist | Rejected/ignored; server-owned role mapping |
+| Username/filter-special input | Does not broaden group query |
+| Two entries share same display name | Never merges two identities |
+| Nested group membership | Tested per server semantics and product policy |
+| Group removed between two requests | Authorization re-evaluated/cached per freshness policy |
+| Directory lookup fails | Never falls back to granting admin role |
 
-`memberOf`, `member`, `uniqueMember` và recursive group rules có semantics khác giữa providers; không định nghĩa universal matching rule cho tất cả directories. **Role mapping cần bảo vệ ở application layer** ngay cả khi LDAP trả nhóm đúng.
+`memberOf`, `member`, `uniqueMember`, and recursive group rules vary across providers; never assume universal matching rules across all directories. **Enforce role mapping at the application layer** even when LDAP returns accurate groups.
 
-## 29. Attribute projection: chỉ lấy những trường cần cho chức năng
+## 29. Attribute projection: fetch only fields required for the feature
 
-LDAP `search` thường cho chọn `attributes`. Một lỗi phổ biến là lấy toàn bộ attributes rồi lọc ở UI, tăng rủi ro tiết lộ:
+LDAP `search` accepts an `attributes` list. Fetching everything and filtering in the UI increases exposure risks:
 
 ~~~python
-# Không nên mặc định mọi attributes là public.
+# Avoid treating every attribute as public by default.
 conn.search(
     search_base=BASE_PEOPLE,
     search_filter=build_exact_user_filter("alice"),
@@ -973,7 +973,7 @@ conn.search(
 )
 ~~~
 
-Thay vì đó, chọn **allowlist cố định**:
+Instead, specify a **fixed allowlist**:
 
 ~~~python
 PUBLIC_USER_FIELDS = ["uid", "cn", "mail"]
@@ -988,21 +988,21 @@ conn.search(
 )
 ~~~
 
-**Bảo vệ song song:** service account phải có ACL phù hợp, và API chỉ trả subset đã được authorization. `attributes=["*"]` có nghĩa user attributes theo server semantics, không chắc bao gồm mọi operational attributes; nhưng vẫn quá rộng cho endpoint chỉ cần `uid`.
+**Defense in depth:** the service account must have matching ACLs, and the API returns only the authorized subset. `attributes=["*"]` returns user attributes per server semantics (not necessarily operational attributes), yet remains far too broad for an endpoint needing only `uid`.
 
-### Test bắt buộc
+### Mandatory tests
 
-1. Spy xác minh attribute list không đến từ request body.
-2. Response JSON không có các thuộc tính ngoài public schema.
-3. Admin endpoint có field-level authorization riêng.
-4. Directory schema update thêm thuộc tính mới **không tự lộ** qua API.
-5. Logs/metrics không dump toàn entry objects khi lỗi.
+1. Spy confirms the attribute list does not come from the request body.
+2. Response JSON contains no attributes outside the public schema.
+3. Admin endpoints enforce separate field-level authorization.
+4. Adding a new sensitive attribute to the directory schema **does not auto-expose** it through the API.
+5. Logs/metrics do not dump entire entry objects on errors.
 
-## 30. Search size/time limits và chi phí của LDAP query
+## 30. Search size/time limits and LDAP query cost
 
-Ngay cả khi filter không bị injection, một query hợp lệ nhưng quá rộng có thể dùng nhiều CPU/index hoặc trả lượng dữ liệu lớn. Test **chi phí của thao tác** bên cạnh an toàn cú pháp.
+Even without filter injection, a valid yet overly broad query can consume heavy CPU/indexes or return huge datasets. Test **operation cost** alongside syntax safety.
 
-Gợi ý:
+Suggestion:
 
 ~~~python
 def bounded_people_search(conn, safe_filter):
@@ -1016,35 +1016,35 @@ def bounded_people_search(conn, safe_filter):
     )
 ~~~
 
-Giới hạn thực tế gồm:
+Practical limits include:
 
-- Max search results/entries ở server và client.
-- LDAP time limit và HTTP request deadline.
-- Server-side query/index cost và concurrency quota.
-- Rate limits theo principal/tenant.
-- Page size và tổng số pages được phép.
-- Retry budgets; không vô hạn thử lại khi referral/network error.
+- Max search results/entries on server and client.
+- LDAP time limits and HTTP request deadlines.
+- Server-side query/index cost and concurrency quotas.
+- Principal/tenant rate limits.
+- Page size and maximum allowed pages.
+- Retry budgets; never retry infinitely on referral/network errors.
 
-**Test distinction:** limit 100 entries không có nghĩa directory không cần quét hoặc xử lý nhiều hơn 100 candidates. Tối ưu base/scope/index/filter selectivity và theo dõi server CPU/query metrics. `size_limit` và `time_limit` có thể bị server áp thêm limits hoặc được provider diễn giải khác; đo trên provider thực tế.
+**Testing distinction:** a 100-entry limit does not mean the directory avoided scanning or processing thousands of candidates. Optimize base/scope/indexes/filter selectivity and monitor server CPU/query metrics. Server-side limits and provider behavior for `size_limit` and `time_limit` vary; measure on the real provider.
 
-## 31. Referrals: thử nghiệm không làm rò thông tin xác thực
+## 31. Referrals: testing without leaking credentials
 
-LDAP server có thể trả **referral** đến một URL/server LDAP khác. Nếu client tự động follow referral, nó có thể kết nối sang nơi ngoài kiểm soát của ứng dụng, hoặc chuyển credential trong những điều kiện không được phép.
+An LDAP server can return a **referral** pointing to another LDAP URL/server. If the client follows referrals automatically, it might connect somewhere outside application control or forward credentials under unauthorized conditions.
 
-### Mục tiêu kiểm
+### Verification goals
 
-1. Application có **referral policy rõ**: không follow tự động nếu nghiệp vụ không cần; nếu cần, dùng allowlist và xác định credentials dùng ở hop mới.
-2. Khi gặp referral ngoài policy, kết quả là **reject/controlled error**, không fallback trả dữ liệu ngoài scope.
-3. Credentials không bị gửi tới host ngoài danh sách đã duyệt.
-4. Referral loops hoặc chains dài bị giới hạn hops/time.
-5. Kết quả referral không làm thay đổi tenant/resource authorization.
+1. Application enforces an **explicit referral policy**: disable automatic following when unneeded; if required, use an allowlist and control which credentials are sent on the new hop.
+2. Out-of-policy referrals result in **rejection/controlled errors**, never falling back to out-of-scope data.
+3. Credentials are never transmitted to unapproved hosts.
+4. Referral loops or long chains have hop/time caps.
+5. Referrals cannot alter tenant/resource authorization.
 
-### Python `ldap3` cấu hình minh họa
+### Python `ldap3` illustrative config
 
 ~~~python
 from ldap3 import Connection, Server
 
-# Server được chọn từ cấu hình đáng tin cậy, không nhận từ request.
+# Server chosen from trusted config, never from request.
 server = Server("ldap-test.example.test", connect_timeout=3)
 
 connection = Connection(
@@ -1056,7 +1056,7 @@ connection = Connection(
 )
 ~~~
 
-**Mã chỉ minh họa lựa chọn `auto_referrals=False`; không dùng kết nối plaintext/simple bind ngoài môi trường mock/cô lập.** Với integration/production, dùng TLS và certificate validation như mục kế tiếp. Không coi tắt referrals là đủ để chống mọi server-side URL access.
+**This snippet illustrates only `auto_referrals=False`; never use plaintext/simple binds outside mocked/isolated environments.** For integration/production, enable TLS and certificate validation as shown next. Turning off referrals alone is not sufficient protection against all server-side URL access.
 
 ### Java JNDI
 
@@ -1064,20 +1064,20 @@ connection = Connection(
 env.put(Context.REFERRAL, "throw");
 ~~~
 
-`throw` giúp caller quyết định xử lý referral thay vì tự động follow. Nếu code sau đó bắt referral exception và retry với URL từ response không kiểm, lỗ hổng vẫn tồn tại; test phải đi theo **đường retry thực tế**.
+`throw` lets callers decide how to handle referrals instead of following automatically. If code catches the referral exception and blindly retries the returned URL without validation, the bug persists; tests must exercise **the actual retry path**.
 
-## 32. TLS/LDAPS, certificate validation và bind credentials
+## 32. TLS/LDAPS, certificate validation, and bind credentials
 
-Một filter có escaping đúng nhưng gửi username/password bằng simple bind trên mạng không được bảo vệ vẫn không đạt yêu cầu.
+Proper filter escaping fails overall security if usernames/passwords travel via simple bind over an unprotected network.
 
-### Test configuration cho LDAP test server
+### Test configuration for a test LDAP server
 
 ~~~python
 import ssl
 from ldap3 import Connection, Server, Tls
 
-# Host, CA và credential phải do test environment cung cấp,
-# không lấy từ request của người dùng.
+# Host, CA, and credential must come from the test environment,
+# never from user requests.
 tls = Tls(
     validate=ssl.CERT_REQUIRED,
     ca_certs_file="/secure/test-ca.pem",
@@ -1098,44 +1098,44 @@ conn = Connection(
 )
 ~~~
 
-`/secure/test-ca.pem` và các chuỗi credential chỉ là **placeholder tài liệu**, không phải đường dẫn/secret hiện có. Một triển khai thật lấy credential từ secret manager và trust store của môi trường, đồng thời **kiểm hostname** theo cấu hình/provider; không tự tắt xác minh certificate để làm test dễ pass.
+`/secure/test-ca.pem` and credential strings are **documentation placeholders**, not real paths/secrets. Production code reads credentials from a secret manager and environment trust store while **checking hostnames** per configuration/provider; never disable certificate verification just to make tests pass easily.
 
-### Negative tests cần có
+### Required negative tests
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Certificate không được CA tin | Connection/bind fail |
-| Hostname không khớp certificate | Fail theo TLS policy |
-| Certificate hết hạn | Fail |
-| Test cố gửi simple bind plaintext ngoài môi trường cho phép | Config validation từ chối |
-| Bind password sai | Không đăng nhập |
-| Referral tới endpoint không trusted | Không gửi credentials |
-| Network timeout | Fail closed và không tạo session |
+| Certificate not signed by trusted CA | Connection/bind fails |
+| Hostname mismatches certificate | Fails per TLS policy |
+| Expired certificate | Fails |
+| Test attempts plaintext simple bind outside permitted env | Config validation rejects |
+| Wrong bind password | Login denied |
+| Referral to untrusted endpoint | Credentials not sent |
+| Network timeout | Fails closed and issues no session |
 
-**Chú ý:** `ssl.CERT_REQUIRED` và CA file là các thành phần của TLS validation; hành vi hostname validation phải được xác minh theo đúng phiên bản `ldap3`/Python/server TLS configuration đang dùng, không mặc định một dòng cấu hình đã chứng minh mọi điều kiện.
+**Note:** `ssl.CERT_REQUIRED` and CA files are parts of TLS validation; exact hostname-checking behavior must be verified against the `ldap3`/Python/server TLS version in use rather than assuming one line covers everything.
 
-## 33. Integration tests với directory cô lập
+## 33. Integration tests with an isolated directory
 
-Một integration suite thực sự cần môi trường **LDAP server thử nghiệm** do đội kiểm soát, ví dụ một sandbox có OpenLDAP hoặc directory test của nhà cung cấp đang sử dụng. Không dùng production directory để thử payload, wildcard expansion hay load.
+A true integration suite needs a team-controlled **test LDAP server**, such as a sandboxed OpenLDAP instance or a test directory matching your vendor. Never use production directories to test payloads, wildcard expansion, or load.
 
-### Các bước setup (không phụ thuộc vendor)
+### Vendor-neutral setup steps
 
-1. Tạo directory fixture riêng với suffix/OU được cấp phép.
-2. Tạo limited service account và users `alice`, `alice2`, `bob`, disabled user, cross-tenant user.
-3. Cấu hình TLS/CA và ACL theo policy cần kiểm.
-4. Cấu hình search size/time limits, test indexes và DNS/referral controls.
-5. Seed dữ liệu có thể tái tạo, reset trước mỗi suite hoặc test run.
-6. Khởi tạo client **chỉ từ trusted test settings**; fail nếu target host không thuộc test allowlist.
-7. Chạy các trường hợp input; assert **returned DN sets**, LDAP error category và absence of unauthorized effects.
-8. Teardown và xóa credentials/fixtures theo policy môi trường.
+1. Provision a dedicated directory fixture with an authorized suffix/OU.
+2. Create a limited service account plus users `alice`, `alice2`, `bob`, a disabled user, and a cross-tenant user.
+3. Configure TLS/CA and ACLs matching the policy under test.
+4. Configure search size/time limits, test indexes, and DNS/referral controls.
+5. Seed reproducible data, resetting before each suite or test run.
+6. Initialize clients **only from trusted test settings**; fail if the target host is outside the test allowlist.
+7. Execute input cases; assert **returned DN sets**, LDAP error categories, and absence of unauthorized effects.
+8. Tear down and clean up credentials/fixtures per environment policy.
 
-### Không phụ thuộc vào raw DN string trong assertions quá mức
+### Avoid over-relying on raw DN string equality
 
-LDAP servers có thể trả DN với capitalization hoặc representation khác nhưng tương đương theo quy tắc của chúng. Khi so định danh, dùng cơ chế **DN parser/equality phù hợp server** hoặc so thuộc tính identity mà test đã định nghĩa, không lấy việc string có đúng lowercase làm tiêu chí bảo mật duy nhất.
+LDAP servers may return DNs with different casing or equivalent encodings per their rules. When comparing identities, use an **appropriate DN parser/equality check** or compare test-defined identity attributes rather than making lowercase string matching your sole criterion.
 
-## 34. Python integration test scaffold có guard môi trường
+## 34. Python integration test scaffold with environment guards
 
-Đây là ví dụ cấu trúc kiểm thử **chỉ chạy khi test environment được cấu hình rõ**; không tự kết nối bất kỳ LDAP server nào khi import module:
+This test structure **runs only when the test environment is explicitly opted in**, never connecting to any LDAP server on module import:
 
 ~~~python
 import os
@@ -1155,8 +1155,8 @@ class LdapIntegrationTests(unittest.TestCase):
         if host not in {"ldap-test.example.test", "127.0.0.1"}:
             raise unittest.SkipTest("Host not in test allowlist")
 
-        # Tùy test setup, 127.0.0.1 phải có certificate hợp lệ
-        # tương thích hostname/IP; không tự tắt TLS verification.
+        # Depending on test setup, 127.0.0.1 needs a certificate
+        # matching hostname/IP; never disable TLS verification.
         tls = Tls(
             validate=ssl.CERT_REQUIRED,
             ca_certs_file=os.environ["LDAP_TEST_CA_FILE"],
@@ -1208,20 +1208,20 @@ class LdapIntegrationTests(unittest.TestCase):
         )
 ~~~
 
-### Các giả định và lưu ý chạy
+### Assumptions and execution notes
 
-- Directory test fixture phải có schema, OU và users đúng như test kỳ vọng.
-- Host allowlist **chỉ là ví dụ**, phải cấu hình cho môi trường sở hữu; **không chuyển `LDAP_TEST_ENABLED=yes` vào production CI** khi chưa kiểm host/credential isolation.
-- Test trên địa chỉ IP `127.0.0.1` cần certificate có IP SAN phù hợp hoặc một test hostname được resolve đúng; không tắt certificate check để “pass”.
-- Việc giữ một connection qua các tests có thể tạo state hoặc ordering problems; nếu tests mutate directory, cần tạo fixture/connection riêng hoặc reset rõ.
-- Nếu `conn.search` trả code lỗi (sizeLimitExceeded, timeLimitExceeded, noSuchObject...), test cần assert **result code** và xử lý fail closed; không âm thầm coi mọi lỗi là `set()`.
-- Không đưa `LDAP_TEST_BIND_PASSWORD` vào log, test failure message hay CI artifact.
+- Directory test fixtures must have the schema, OUs, and users expected by the tests.
+- The host allowlist **is illustrative** and must be configured for owned environments; **never pass `LDAP_TEST_ENABLED=yes` into production CI** without checking host/credential isolation.
+- Testing against `127.0.0.1` requires a certificate with a matching IP SAN or a properly resolved test hostname; never disable certificate checks to pass.
+- Sharing one connection across tests can cause state or ordering bugs; if tests mutate the directory, isolate fixtures/connections or reset explicitly.
+- If `conn.search` returns an error code (`sizeLimitExceeded`, `timeLimitExceeded`, `noSuchObject`...), assert the **result code** and fail closed rather than silently returning `set()`.
+- Never print `LDAP_TEST_BIND_PASSWORD` into logs, failure messages, or CI artifacts.
 
-Đây là **integration scaffold**, không phải cam kết rằng mọi provider hỗ trợ cùng naming/ACL/matching behavior. Một triển khai production-grade sẽ có connection lifecycle/test isolation, cleanup và explicit result-code classification.
+This is an **integration scaffold**, not a promise that all providers share identical naming/ACL/matching semantics. A production-grade setup adds connection lifecycle/isolation, cleanup, and explicit result-code classification.
 
-## 35. LDAP result-code assertions: rỗng, lỗi và partial result khác nhau
+## 35. LDAP result-code assertions: empty, error, and partial results differ
 
-Một API tra cứu:
+A lookup call:
 
 ~~~python
 conn.search(
@@ -1234,33 +1234,33 @@ conn.search(
 )
 ~~~
 
-không nên chỉ lấy `conn.entries` rồi coi **không có entries** là **user không tồn tại**:
+must not read `conn.entries` alone and assume **empty entries** means **user does not exist**:
 
-| Kết quả | Ý nghĩa có thể có | Phản ứng |
+| Result | Possible meaning | Reaction |
 |---|---|---|
-| Search success + 0 entries | Không có match trong scope | Not found (theo policy) |
-| Search success + 1 entry | Có một candidate | Tiếp tục kiểm identity/authz |
-| Search success + ≥2 entries | Không unique | Deny/fail closed trong login |
-| `noSuchObject` | Base DN không tồn tại hoặc phạm vi khác | Kiểm cấu hình; không tự mở rộng base |
-| `invalidDNSyntax` | DN không hợp lệ | Không retry với raw DN khác |
-| `invalidCredentials` | Bind thất bại | Authn deny; không lộ chi tiết |
-| `insufficientAccessRights` | ACL từ chối | Authorization deny |
-| `sizeLimitExceeded` | Search bị giới hạn | Không coi partial result là đầy đủ |
-| `timeLimitExceeded` | Query quá chậm | Fail closed, rate/timeout policy |
-| Referral | Chỉ dẫn tới directory khác | Theo referral policy |
-| Network/TLS timeout | Không thể xác minh danh tính | Không cấp session |
+| Search success + 0 entries | No match in scope | Not found (per policy) |
+| Search success + 1 entry | One candidate found | Proceed to identity/authz checks |
+| Search success + ≥2 entries | Non-unique | Deny/fail closed during login |
+| `noSuchObject` | Base DN missing or scope mismatch | Check config; never broaden base automatically |
+| `invalidDNSyntax` | Invalid DN | Never retry with another raw DN |
+| `invalidCredentials` | Bind failed | Authn deny; leak no details |
+| `insufficientAccessRights` | ACL denied | Authorization deny |
+| `sizeLimitExceeded` | Search hit limit | Never treat partial results as complete |
+| `timeLimitExceeded` | Query too slow | Fail closed; enforce rate/timeout policy |
+| Referral | Points to another directory | Handle per referral policy |
+| Network/TLS timeout | Unable to verify identity | Issue no session |
 
-Tên và mã lỗi ở đây **mang tính mô tả** theo LDAP result codes; SDK có thể map sang exceptions/codes khác nhau. Một client library có thể trả partial entries cùng result code không success; **tuyệt đối không dùng partial entries để cấp quyền** nếu chưa biết query đã hoàn thành đúng.
+Names and codes here **describe standard LDAP result semantics**; SDKs may map them to distinct exceptions/codes. A client library may return partial entries alongside a non-success result code; **never grant privileges from partial entries** unless you confirm the search completed cleanly.
 
-### Test fail-closed cho partial results
+### Fail-closed tests for partial results
 
-Khi mock server/spy trả partial data cùng `sizeLimitExceeded`, ứng dụng phải phát hiện **search unsuccessful** và không dùng phần tử đầu tiên để quyết định role. Ngược lại, với list/search UI có pagination chủ đích, ứng dụng có thể xử lý partial results nếu hợp đồng, authorization và continuation controls rõ; không áp dụng logic đó cho authentication.
+When a mock server/spy returns partial data with `sizeLimitExceeded`, the app must detect an **unsuccessful search** and refuse to pick the first entry for role decisions. Conversely, in an intentionally paginated list/search UI, partial results may be handled when contracts, authorization, and continuation controls are explicit—never apply that logic to authentication.
 
-## 36. Unicode, case folding và matching rules
+## 36. Unicode, case folding, and matching rules
 
-LDAP không chỉ là ASCII. Usernames/email/names có thể mang dấu tiếng Việt, ký tự kết hợp Unicode, case variations hoặc các code points khác nhau mà người dùng thấy gần giống nhau.
+LDAP is not ASCII-only. Usernames/emails/names may carry Vietnamese diacritics, combining Unicode characters, casing variations, or code points that look similar to users.
 
-Gợi ý fixture:
+Suggested fixtures:
 
 ~~~text
 alice
@@ -1272,22 +1272,22 @@ user(test)
 user\name
 ~~~
 
-Trong hàng `Nguye\\u0302n`, ký hiệu chỉ minh họa một dạng combining sequence, không cam kết tương đương với mọi cách viết họ tên. Các matching rules **tùy attribute schema và LDAP server**, có thể case-insensitive hoặc không.
+In `Nguye\u0302n`, the notation illustrates a combining sequence and does not imply equivalence across all name spellings. Matching rules **depend on attribute schema and LDAP server**, and may or may not be case-insensitive.
 
-### Test các thuộc tính độc lập
+### Test properties independently
 
-1. **Filter escaping:** dấu ngoặc, `*`, backslash không thành syntax.
-2. **Encoding:** string được chuyển thành UTF-8 đúng, không hỏng ký tự.
-3. **Normalization:** chỉ dùng normalization nếu data contract định nghĩa; không tự normalize password.
-4. **Matching:** kiểm case/collation trên LDAP server thật; không suy từ Python `lower()`.
-5. **Uniqueness:** nếu hai identifiers khác string nhưng match cùng một LDAP entry theo rule, login flow vẫn phải xử lý đúng identity duy nhất.
-6. **Logging:** không ghi raw PII khi test Unicode, chọn synthetic test values.
+1. **Filter escaping:** parentheses, `*`, and backslashes never become syntax.
+2. **Encoding:** strings convert to UTF-8 cleanly without corrupting characters.
+3. **Normalization:** apply normalization only if specified by the data contract; never normalize passwords silently.
+4. **Matching:** test casing/collation on the real LDAP server; do not infer from Python's `lower()`.
+5. **Uniqueness:** if two distinct strings match the same LDAP entry under server rules, login must still enforce unique identity resolution.
+6. **Logging:** avoid raw PII when testing Unicode; use synthetic test strings.
 
-Không tự diễn giải *confusable text* như injection. Unicode spoofing là một vấn đề nhận dạng/UX độc lập; filter escaping không giải quyết toàn bộ.
+Do not misclassify *confusable text* as injection. Unicode spoofing is an independent identity/UX concern; filter escaping alone does not solve it.
 
-## 37. Ký tự NUL và text length: test ở đúng lớp
+## 37. NUL characters and text length: test at the right layer
 
-LDAP filter string cần escape NUL nếu nó là assertion data; nhưng nhiều nghiệp vụ **cấm NUL trong username từ đầu**:
+LDAP filter strings require escaping NUL if used as assertion data, yet many business rules **forbid NUL in usernames upfront**:
 
 ~~~python
 def test_uid_rejects_nul_before_ldap_search():
@@ -1302,20 +1302,20 @@ def test_uid_rejects_nul_before_ldap_search():
     assert directory.calls == []
 ~~~
 
-Test này kiểm việc từ chối trước khi gọi LDAP. Một suite riêng của thư viện escaping có thể kiểm `escape_filter_chars("\x00")` sinh `\00` theo RFC 4515 (đọc kỹ cách tạo string trong ngôn ngữ test).
+This tests rejection before calling LDAP. A separate escaping-library test can verify `escape_filter_chars("\x00")` yields `\00` per RFC 4515 (pay attention to string literal escaping in the test language).
 
-Với length, không chỉ kiểm `len(uid)`:
+For length, check more than `len(uid)`:
 
-- Giới hạn HTTP body bytes, URL length nếu uid đến từ query.
-- Giới hạn số ký tự/bytes UTF-8 theo schema LDAP/server.
-- Giới hạn filter source cuối để tránh input expansion gây tài nguyên lớn.
-- Giới hạn số lượng tìm kiếm/concurrency và timeout ở service.
+- Cap HTTP body bytes, and URL length if `uid` comes from query strings.
+- Cap character/UTF-8 byte counts per LDAP schema/server limits.
+- Cap final filter source length to prevent input expansion from burning resources.
+- Cap search counts/concurrency and timeouts at the service.
 
-**Hãy chọn một nguồn chân lý cho các limits** theo product contract; test min-1, min, max, max+1 và Unicode biên. Một UID dài có thể bị từ chối hợp lệ, nhưng việc test nó không chứng minh có LDAP injection.
+**Maintain a single source of truth for limits** matching the product contract; test min-1, min, max, max+1, and Unicode boundaries. An overlong UID may be legitimately rejected, though testing it does not prove LDAP injection.
 
-## 38. Property-based testing: filter không đổi cấu trúc khi value thay đổi
+## 38. Property-based testing: filters retain fixed structure as values vary
 
-Thay vì chỉ thử vài chuỗi thủ công, có thể dùng `hypothesis` trong môi trường test Python. Property cần diễn đạt **điều luôn đúng** với mọi UID hợp lệ.
+Instead of testing only a few hand-picked strings, use `hypothesis` in a Python test environment to assert **what must always hold** across valid UIDs.
 
 ~~~python
 # pip/test dependencies: ldap3, hypothesis
@@ -1342,19 +1342,19 @@ def test_filter_property_preserves_structure(uid):
         "))"
     )
 
-    # Filter không sinh thêm dấu ngoặc cú pháp từ value.
+    # Filter spawns no extra syntax parentheses from value.
     assert filter_text.count("(") == 3
     assert filter_text.count(")") == 3
 
-    # Exact-match filter không có wildcard raw.
+    # Exact-match filter contains no raw wildcard.
     assert "*" not in filter_text
 ~~~
 
-**Giới hạn:** các assertions trên là **structural invariants** cho bộ lọc cụ thể. Chúng chưa phải một proof độc lập rằng LDAP server interpret mọi Unicode/matching rule đúng. `Hypothesis` có thể sinh các ký tự chưa phù hợp với username policy của một sản phẩm; khi đó tách test cho **escaping** khỏi test cho **business validation** và giới hạn alphabet theo contract.
+**Limitations:** these assertions check **structural invariants** for a specific builder. They do not independently prove an LDAP server interprets all Unicode/matching rules properly. `Hypothesis` may generate characters outside a product's username policy; separate **escaping** tests from **business validation** tests and constrain alphabets to match the contract.
 
-### Metamorphic test qua server
+### Metamorphic tests against the server
 
-Một property mạnh hơn trên directory thử nghiệm:
+A stronger property on a test directory:
 
 ~~~text
 Given: a directory fixture with exact UID names
@@ -1364,45 +1364,45 @@ Then: search_exact_uid(X) returns only entries with UID
 And: never returns all users merely because X contains '*'
 ~~~
 
-Không tự kỳ vọng những UID Unicode trông khác nhau phải so khớp theo cách cụ thể nếu chưa biết server matching rule. Cần chọn corpus có expected identities rõ ràng.
+Do not assume visually similar Unicode UIDs match in a specific way without checking server matching rules. Use a corpus with explicit expected identities.
 
-## 39. Mutation testing: một lỗi bỏ escaping có làm test fail?
+## 39. Mutation testing: does removing escaping fail the tests?
 
-Một cách đo giá trị của bộ test là **mutation**:
+One way to measure suite effectiveness is **mutation**:
 
-1. Thay tạm `escape_filter_chars(uid)` bằng `uid` trong một nhánh test-only.
-2. Chạy unit/property/integration tests trên directory fixture.
-3. Kiểm xem ít nhất một test thất bại vì filter syntax hoặc kết quả bị mở rộng.
-4. Khôi phục code an toàn và kiểm toàn bộ suite pass.
+1. Temporarily replace `escape_filter_chars(uid)` with `uid` on a test-only branch.
+2. Run unit/property/integration tests against the directory fixture.
+3. Verify at least one test fails because filter syntax or returned results expanded.
+4. Restore safe code and verify the entire suite passes.
 
-Không thực hiện mutation trên môi trường production, không commit đoạn code nguy hiểm vào nhánh đang deploy.
+Never apply mutations in production or commit vulnerable code to deployable branches.
 
-### Những mutation nên bị test phát hiện
+### Mutations tests should catch
 
-| Mutation | Test cần fail |
+| Mutation | Test that must fail |
 |---|---|
-| Bỏ escaping dấu sao | Exact-match wildcard test |
-| Bỏ escaping dấu ngoặc | Filter-structure property hoặc parser test |
-| Bỏ escaping backslash | Backslash fixture/parser test |
-| Cho user chọn raw attribute name | Attribute allowlist negative test |
-| Cho user gửi base DN | Cross-tenant/base spy test |
-| Bỏ search count limit | Resource-boundary test |
-| Bỏ kiểm duplicate match | Authentication fail-closed test |
-| Bỏ server-side role mapping | Authorization test |
-| Theo referral từ host bất kỳ | Referral policy test |
-| Trả full LDAP error | API privacy/error test |
+| Remove asterisk escaping | Exact-match wildcard test |
+| Remove parenthesis escaping | Filter-structure property or parser test |
+| Remove backslash escaping | Backslash fixture/parser test |
+| Let user choose raw attribute name | Attribute allowlist negative test |
+| Let user send base DN | Cross-tenant/base spy test |
+| Remove search count limit | Resource-boundary test |
+| Remove duplicate match check | Fail-closed authentication test |
+| Remove server-side role mapping | Authorization test |
+| Follow referrals to arbitrary hosts | Referral policy test |
+| Return full LDAP errors | API privacy/error test |
 
-Mutation testing giúp phát hiện những tests **chỉ pass happy path** và không thực sự khóa lại trust boundary.
+Mutation testing reveals tests that **only exercise the happy path** without truly locking down the trust boundary.
 
-## 40. Filter composition: nhiều điều kiện phải có cấu trúc cố định
+## 40. Filter composition: multiple conditions must keep fixed structure
 
-Một search endpoint có thể cần:
+A search endpoint may require:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(uid=alice)(accountStatus=active))
 ~~~
 
-Nếu trạng thái và tenant do server quyết định, không cho user ghi raw `(accountStatus=...)` hoặc tự thêm `(|...)`:
+When status and tenant are server-owned, prevent users from injecting raw `(accountStatus=...)` or adding `(|...)`:
 
 ~~~python
 ALLOWED_ACCOUNT_STATUS = {"active", "pending"}
@@ -1423,7 +1423,7 @@ def build_people_filter(raw_uid, status):
     )
 ~~~
 
-### Test cho filter composite
+### Composite filter tests
 
 ~~~python
 def test_composite_filter_does_not_allow_raw_or_branch():
@@ -1444,11 +1444,11 @@ def test_unknown_status_rejected():
         raise AssertionError("Expected validation failure")
 ~~~
 
-**Lưu ý về ví dụ:** `accountStatus` là **thuộc tính minh họa của directory test**, không phải thuộc tính có sẵn trong mọi LDAP schemas. Với môi trường thật, phải xác định server schema, matching rules và cách ánh xạ trạng thái từ application.
+**Note on example:** `accountStatus` is an **illustrative test-directory attribute**, not present in all LDAP schemas. In real deployments, verify server schema, matching rules, and how application statuses map.
 
-### Complex filters do client yêu cầu
+### Client-requested complex filters
 
-Nếu UI cần tìm theo `AND/OR`, hãy nhận một **typed request**:
+If the UI needs `AND/OR` searches, accept a **typed request**:
 
 ~~~json
 {
@@ -1460,18 +1460,18 @@ Nếu UI cần tìm theo `AND/OR`, hãy nhận một **typed request**:
 }
 ~~~
 
-Server chỉ hỗ trợ **allowlisted operators/fields**, depth và total conditions có giới hạn. Compiler tạo filter structure từ code, còn mỗi value được escape/bind. Không cho client gửi một chuỗi filter thô `(&(uid=...)(...))` rồi tự khẳng định nó an toàn.
+The server supports only **allowlisted operators/fields**, with depth and total condition caps. A compiler builds the filter structure in code while escaping/binding every value. Never accept a raw filter string `(&(uid=...)(...))` from clients and assume it is safe.
 
-## 41. HTTP API end-to-end: cả validation, LDAP call và response
+## 41. End-to-end HTTP API: testing validation, LDAP calls, and responses
 
-Ví dụ contract cho endpoint tìm nhân viên:
+Example contract for an employee lookup endpoint:
 
 ~~~http
 GET /api/directory/users?uid=alice
 Authorization: Bearer TEST_TOKEN
 ~~~
 
-Kết quả giả định:
+Expected payload:
 
 ~~~json
 {
@@ -1481,20 +1481,20 @@ Kết quả giả định:
 }
 ~~~
 
-### Tests trên API thật
+### Real API tests
 
-1. **Authenticated + authorized** user gọi `uid=alice`: trả đúng user với fields allowlisted.
-2. `uid=not-found`: không có entries; không tiết lộ schema directory.
-3. `uid=alice*`: không trả `alice` và `alice2` bằng wildcard.
-4. `uid=alice)(uid=*)`: không đổi filter logic; không thêm kết quả.
-5. `uid` sai kiểu/empty/too long: từ chối **trước LDAP client call**.
-6. Unknown/extra query params có thể bị reject theo schema endpoint.
-7. Unauthorized tenant/user: **deny trước directory data release**.
-8. LDAP timeout/referral/access denied: API trả lỗi trung tính, không chọn entry đầu tiên hoặc fallback admin.
-9. Request ID/tracing không mang raw payload/credentials.
-10. Không có bất kỳ process spawn, network fetch hoặc DB write ngoài ý định.
+1. **Authenticated + authorized** user querying `uid=alice`: returns exact user with allowlisted fields.
+2. `uid=not-found`: zero entries; leaks no directory schema.
+3. `uid=alice*`: does not return both `alice` and `alice2` via wildcard.
+4. `uid=alice)(uid=*)`: does not change filter logic; returns no extra results.
+5. Wrong-type/empty/overlong `uid`: rejected **before calling the LDAP client**.
+6. Unknown/extra query params rejected per endpoint schema.
+7. Unauthorized tenant/user: **denied before releasing directory data**.
+8. LDAP timeout/referral/access denied: API returns a neutral error without picking a first entry or falling back to admin.
+9. Request IDs/traces contain no raw payloads/credentials.
+10. Zero unintended process spawns, network fetches, or DB writes.
 
-### Test spy cho HTTP handler (pseudocode)
+### Spy test for HTTP handler (pseudocode)
 
 ~~~text
 Given: fake LDAP client records search(base, scope, filter, attrs)
@@ -1507,45 +1507,45 @@ Then:
   response contains only uid/displayName
 ~~~
 
-Đừng chỉ assert HTTP status: một handler có thể trả `400` nhưng trước đó đã thực hiện **broad LDAP search hoặc trả dữ liệu trong logs**. Kết hợp spy và integration server result.
+Never assert HTTP status alone: a handler might return `400` after already executing a **broad LDAP search or logging sensitive data**. Combine spies with real integration directory results.
 
-## 42. Kiểm lỗi, username enumeration và error handling
+## 42. Error checks, username enumeration, and error handling
 
-Tại login endpoint, các trường hợp `uid` không tồn tại, password sai, account disabled và directory failure có thể khác error code nội bộ. Nếu API phản chiếu quá chi tiết, attacker có thể suy ra user tồn tại hoặc directory topology.
+At a login endpoint, `uid` not found, wrong password, disabled account, and directory failure may have distinct internal error codes. Reflecting too much detail lets attackers infer valid accounts or directory topology.
 
-### API error policy mẫu
+### Sample API error policy
 
-| Internal event | Client response gợi ý | Server telemetry |
+| Internal event | Suggested client response | Server telemetry |
 |---|---|---|
-| Không tìm thấy user | Generic authentication failure | Category `user_not_found` với access restriction |
-| Mật khẩu sai | Generic authentication failure | Category `bind_denied` |
-| Disabled user | Theo policy bảo mật/UX | Category `account_disabled`, giới hạn quyền |
-| Filter input sai hợp đồng | 400 cho API search; login có thể generic | Category `input_validation` |
-| Search time limit/LDAP unavailable | Controlled service error | Category `directory_unavailable` |
-| Authorization tenant fail | 403/404 theo policy | Category `authorization_denied` |
+| User not found | Generic authentication failure | Category `user_not_found` with restricted access |
+| Wrong password | Generic authentication failure | Category `bind_denied` |
+| Disabled user | Per security/UX policy | Category `account_disabled`, restricted access |
+| Out-of-contract filter input | 400 for search API; generic for login | Category `input_validation` |
+| Search time limit/LDAP down | Controlled service error | Category `directory_unavailable` |
+| Tenant authorization fail | 403/404 per policy | Category `authorization_denied` |
 
-**Đây không phải hướng dẫn bắt buộc cùng một status code cho mọi API.** Quan trọng là không làm lộ DN, query, bind name, internal hostname, stack trace hoặc phân biệt account existence ngoài ý định. Xử lý timing/rate limiting cũng cần thiết: một thông báo generic chưa chắc ngăn mọi cách enumeration qua response time.
+**This does not mandate identical status codes across every API.** What matters is never leaking DNs, queries, bind names, internal hostnames, stack traces, or unintended account-existence differences. Timing/rate limiting also matters: a generic message alone may not stop enumeration via response times.
 
-### Unit test cho error mapping
+### Unit test for error mapping
 
 ~~~python
 def test_ldap_exception_does_not_leak_query_or_dn():
-    # Giả lập internal error chứa thông tin nhạy cảm.
+    # Simulate internal error carrying sensitive details.
     internal = (
         "LDAP lookup failed at "
         "cn=svc-test,dc=example,dc=test"
     )
     public = map_directory_error_to_response(internal)
-    # map_directory_error_to_response là interface application giả định.
+    # map_directory_error_to_response is a hypothetical app interface.
     assert "cn=svc-test" not in public.body
     assert "dc=example" not in public.body
 ~~~
 
-Đây là **pseudotest**: cần thay `map_directory_error_to_response` bằng error middleware thật trong codebase. Không dùng raw `error.message` làm security metric label.
+This is a **pseudotest**: substitute the real error middleware in your codebase. Never put raw `error.message` into security metric labels.
 
-## 43. Observability của LDAP test: ghi bằng chứng, không ghi payload
+## 43. Observability in LDAP tests: log evidence, never payloads
 
-Khi một LDAP filter bị reject, nên có event/metric đủ để điều tra:
+When an LDAP filter is rejected, emit structured events/metrics suitable for investigation:
 
 ~~~json
 {
@@ -1561,40 +1561,40 @@ Khi một LDAP filter bị reject, nên có event/metric đủ để điều tra
 }
 ~~~
 
-Không tự thêm `raw_username`, `password`, `bind_dn`, `full_filter` vào một event shared rộng. Nếu cần forensic detail, dùng quy trình đặc quyền và retention phù hợp.
+Never attach `raw_username`, `password`, `bind_dn`, or `full_filter` to broadly shared events. If forensic detail is needed, gate it behind privileged access and tight retention.
 
-### Metrics đáng theo dõi trong integration/production
+### Useful metrics in integration/production
 
-- `ldap_search_requests_total` theo **operation, outcome, service**.
-- `ldap_search_duration_seconds` theo operation/outcome (bounded labels).
-- `ldap_filter_validation_rejects_total` theo reason/category.
-- `ldap_bind_failures_total` với hạn chế cardinality và privacy.
+- `ldap_search_requests_total` by **operation, outcome, service**.
+- `ldap_search_duration_seconds` by operation/outcome (bounded labels).
+- `ldap_filter_validation_rejects_total` by reason/category.
+- `ldap_bind_failures_total` with cardinality and privacy caps.
 - `ldap_search_limit_exceeded_total`.
 - `ldap_referral_rejected_total`.
-- `ldap_tls_handshake_failures_total` theo reason category.
+- `ldap_tls_handshake_failures_total` by reason category.
 
-Không dùng raw `uid`, full DN, search filter hoặc credential trong Prometheus labels. Monitor **security và reliability** đồng thời, nhưng không coi parser error đơn lẻ là bằng chứng LDAP injection.
+Never use raw `uid`, full DNs, search filters, or credentials in Prometheus labels. Monitor **security and reliability** together, without treating isolated parser errors as proof of LDAP injection.
 
-## 44. Kiểm thử không gây hại và giới hạn phạm vi
+## 44. Non-destructive testing and scope boundaries
 
-Trong security test, không cần gửi hàng triệu filters hoặc truy vấn mọi OU để chứng minh thiếu resource limit. Hãy:
+In security tests, there is no need to send millions of filters or scan every OU to prove missing resource limits. Instead:
 
-1. Chạy trên **isolated LDAP test server** với account/permissions riêng.
-2. Seed dataset vừa đủ để so exact vs wildcard, scope và ACL.
-3. Dùng time/size budgets thấp trong fixture; đo reject/timeout handling thay vì cố bão hòa server.
-4. Không chạy fuzz trên production directory hoặc public LDAP service.
-5. Không thử password spray hoặc brute force ngoài authorization.
-6. Không sao chép credential thật vào source code, test artifacts, CI logs.
-7. Không thực hiện LDAP write/delete test trên shared directory trừ khi scope rõ và có cleanup.
-8. Dừng test khi fixture/host khác expected test target.
-9. Khi cần đánh giá hiệu năng dưới tải, tổ chức thử nghiệm được phê duyệt với resource quotas và monitoring.
-10. Khi test chứng minh vulnerability, thu bằng chứng tối thiểu, không dump directory data.
+1. Run against an **isolated LDAP test server** with dedicated accounts/permissions.
+2. Seed a dataset just large enough to distinguish exact vs. wildcard matches, scopes, and ACLs.
+3. Configure low time/size budgets in fixtures; verify reject/timeout behavior rather than trying to saturate the server.
+4. Never fuzz production directories or public LDAP services.
+5. Never run password sprays or brute-force attempts without authorization.
+6. Never commit real credentials into source code, test artifacts, or CI logs.
+7. Never run LDAP write/delete tests against shared directories without clear scope and cleanup.
+8. Abort tests if fixtures/hosts differ from the expected test target.
+9. When performance load testing is needed, run approved tests with resource quotas and monitoring.
+10. When demonstrating a vulnerability, collect minimal proof without dumping directory data.
 
-Một bộ test an toàn vẫn có thể **phát hiện nhiều lỗi injection và authorization** mà không cần gây side effects lên môi trường thật.
+A safe test suite still **catches many injection and authorization flaws** without impacting real environments.
 
-## 45. CI/CD: chia test LDAP thành những tầng có quyền khác nhau
+## 45. CI/CD: separating LDAP tests into privilege-scoped stages
 
-Không nhất thiết mọi pull request phải dựng và kết nối directory đầy đủ. Một pipeline có thể tách:
+Not every pull request needs to spin up a full directory. A pipeline can split stages:
 
 ~~~mermaid
 flowchart TD
@@ -1602,204 +1602,204 @@ flowchart TD
     B --> C["ldap3 mock / spy tests"]
     C --> D["Ephemeral test LDAP + TLS/ACL"]
     D --> E["HTTP integration + cross-tenant assertions"]
-    E --> F["Security report sanitized"]
+    E --> F["Sanitized security report"]
     F --> G["Review / merge gate"]
     G --> H["Staging canary / controlled regression"]
 ~~~
 
 ### Stage 1 — Fast unit
 
-- Không cần network.
-- Kiểm validator/encoder/filter builder.
-- Kiểm filter syntax-looking input là value.
-- Kiểm base DN/attributes/scope qua spy.
-- Chạy trên mỗi PR với deterministic fixtures.
+- No network needed.
+- Test validators/encoders/filter builders.
+- Test that filter-syntax-looking inputs remain values.
+- Verify base DN/attributes/scope via spies.
+- Run on every PR with deterministic fixtures.
 
 ### Stage 2 — Mock integration
 
-- Dùng `ldap3.MOCK_SYNC` hoặc fake JNDI `DirContext`.
-- Kiểm `0/1/many` logic, duplicate/invalid UID.
-- Kiểm service chỉ gọi client sau validation.
-- Không coi mock là bằng chứng ACL/TLS/referral.
+- Use `ldap3.MOCK_SYNC` or fake JNDI `DirContext`.
+- Verify `0/1/many` handling, duplicate/invalid UIDs.
+- Verify the service calls the client only after validation.
+- Do not treat mocks as proof of ACL/TLS/referral security.
 
 ### Stage 3 — Real test LDAP
 
-- Khởi tạo isolated directory có fixtures.
-- Kết nối TLS với test CA; service account least privilege.
-- Kiểm server matching, search scope, schema, result codes.
-- Kiểm ACL cross-tenant và referral policy nếu có.
-- Dọn dẹp fixture/credentials sau test.
+- Provision an isolated directory with fixtures.
+- Connect over TLS with a test CA; least-privilege service account.
+- Verify server matching, search scopes, schemas, and result codes.
+- Verify cross-tenant ACLs and referral policies if applicable.
+- Clean up fixtures/credentials afterward.
 
 ### Stage 4 — End-to-end
 
-- Dùng test API accounts và thực hiện GET/login/group authorization.
-- Kiểm response, events và không có side effects trái quyền.
-- Có rate/time budget; không trỏ sang LDAP production.
+- Use test API accounts to run GET/login/group authorization flows.
+- Check responses, events, and absence of unauthorized side effects.
+- Enforce rate/time budgets; never point at production LDAP.
 
 ### Stage 5 — Release confidence
 
-- Dùng controlled staging canary, không gửi raw injection traffic tới production.
-- Khi library/provider version thay đổi, chạy integration suite tương thích.
-- Khi test fail, nêu **trường hợp, boundary và expected behavior**; không ghi raw credential hoặc directory dump.
+- Use controlled staging canaries; never fire raw injection traffic at production.
+- Whenever library/provider versions change, run the compatible integration suite.
+- On failure, report **the case, boundary, and expected behavior**; never log raw credentials or directory dumps.
 
-## 46. Quy tắc quản trị test fixtures và secrets
+## 46. Governance rules for test fixtures and secrets
 
-Một bài test tự rò mật khẩu/tên user thật là lỗi nghiêm trọng dù filter injection đã được chặn.
+A test that leaks real passwords or usernames is a severe flaw even if filter injection is blocked.
 
-### Nên làm
+### Do
 
-1. Dùng suffix và users giả lập ở môi trường cô lập, ví dụ `dc=example,dc=test`.
-2. Tài khoản test được cấp quyền tối thiểu, có expiry/rotation.
-3. Secrets đến từ secret store của CI, không hard-code trong repo; chuỗi `fixture-only-password` chỉ dùng trong mock thuần bộ nhớ.
-4. Log test outcome theo case ID, không log raw passwords hoặc complete bind DNs nếu không cần.
-5. Hạn chế quyền đọc CI artifacts; loại report chứa dữ liệu nhạy cảm.
-6. Hạn chế egress của runner để không kết nối nhầm real directory.
-7. Reset fixtures giữa các suites, tránh tests ảnh hưởng nhau.
-8. Có một check **explicit target allowlist** trước integration test.
-9. Giới hạn timeouts và concurrency để tránh directory test bị quá tải.
-10. Ghi rõ owner/scope và teardown theo môi trường.
+1. Use synthetic suffixes and users in isolated environments, e.g., `dc=example,dc=test`.
+2. Grant test accounts least privilege with expiry/rotation.
+3. Pull secrets from the CI secret store, never hardcoded in repos; strings like `fixture-only-password` belong only in pure in-memory mocks.
+4. Log test outcomes by case ID, avoiding raw passwords or full bind DNs unless strictly needed.
+5. Restrict read permissions on CI artifacts; purge reports containing sensitive data.
+6. Restrict runner egress so tests cannot accidentally reach real directories.
+7. Reset fixtures between suites so tests cannot interfere with each other.
+8. Enforce an **explicit target allowlist** check before integration tests run.
+9. Cap timeouts and concurrency so the test directory is not overloaded.
+10. Document owners, scope, and environment-specific teardown.
 
-### Những điều không nên làm
+### Do not
 
-- Copy từ LDAP production làm dataset test mà chưa có chính sách dữ liệu và xử lý nhạy cảm.
-- Tắt TLS certificate validation để qua build.
-- Bật anonymous/admin bind trong môi trường dùng chung.
-- Cho test tự `subtree delete` một base DN truyền từ biến môi trường không được xác minh.
-- Dùng `assert False, error` khi `error` chứa bind secret/full query.
-- Chạy scanner không có giới hạn trên forest hoặc tài khoản người dùng thật.
+- Copy production LDAP data into test datasets without data governance and sanitization.
+- Disable TLS certificate validation to pass builds.
+- Enable anonymous/admin binds in shared environments.
+- Let tests run `subtree delete` against a base DN read from an unverified environment variable.
+- Use `assert False, error` when `error` may contain bind secrets/full queries.
+- Run unbounded scanners against forests or real user accounts.
 
-## 47. Ma trận kiểm thử LDAP injection theo ngữ cảnh
+## 47. Context-specific LDAP injection testing matrix
 
-**Giả định để đọc bảng:** endpoint `uid` là **exact-match**; user input là string; directory test có `alice`, `alice2`, `bob`; base/scope do server sở hữu; filter được dựng an toàn bằng escaping hoặc binding. Nếu nghiệp vụ không cho một ký tự, **reject trước search** là kết quả hợp lệ. Nếu nghiệp vụ cho phép ký tự, nó phải được xử lý như **dữ liệu literal**, không phải cú pháp.
+**Assumptions for reading this table:** the `uid` endpoint is **exact-match**; user input is a string; test directory contains `alice`, `alice2`, `bob`; base/scope are server-owned; filters are constructed safely via escaping or binding. If business rules disallow a character, **rejecting before search** is valid. If business rules permit the character, it must be handled as **literal data**, not syntax.
 
-| ID | Input hoặc điều kiện | Kết quả cần xác minh |
+| ID | Input or condition | Outcome to verify |
 |---|---|---|
-| LT-01 | `uid=alice` | Chỉ match Alice |
-| LT-02 | `uid=bob` | Chỉ match Bob |
-| LT-03 | `uid=not-found` | 0 entries, không parse error giả |
-| LT-04 | `uid=alice2` | Không bị nhầm Alice |
-| LT-05 | `uid=*` | Không chuyển thành presence search |
-| LT-06 | `uid=alice*` | Không chuyển thành prefix search |
-| LT-07 | `uid=a*b` | Dấu sao literal hoặc reject |
-| LT-08 | `uid=(` | Không tạo branch |
-| LT-09 | `uid=)` | Không đóng filter tùy ý |
-| LT-10 | UID chứa dấu backslash (U+005C) | Backslash được filter-escape |
-| LT-11 | `uid=alice)(uid=*)` | Không đổi cấu trúc logic |
-| LT-12 | `uid=alice*)(uid=*)` | Không mở rộng results |
-| LT-13 | `uid=(!(uid=alice))` | Không trở thành NOT filter |
-| LT-14 | `uid=(&(uid=alice))` | Không trở thành AND filter |
-| LT-15 | `uid=(|(uid=alice)(uid=bob))` | Không trở thành OR filter |
-| LT-16 | `uid=alice\2a` literal user input | Không bị decode/escape sai hai tầng |
-| LT-17 | `uid=` empty | Reject theo business contract |
-| LT-18 | UID missing | Reject/explicit default theo schema |
-| LT-19 | UID `null` | Reject type |
-| LT-20 | UID `true` | Reject boolean |
-| LT-21 | UID number | Reject numeric |
-| LT-22 | UID array | Reject non-scalar |
-| LT-23 | UID JSON object | Reject; không làm raw filter |
-| LT-24 | UID length 64 | Chấp nhận/từ chối theo exact contract |
-| LT-25 | UID length 65 | Reject trước LDAP call |
-| LT-26 | UID NUL | Reject hoặc escape theo explicit field policy |
-| LT-27 | UID Unicode hợp lệ | Round-trip/không đổi filter syntax |
-| LT-28 | UID combining characters | Không normalize tùy tiện; test matching rule |
-| LT-29 | UID case variant | Kết quả theo server matching rule |
-| LT-30 | Username có dấu nháy đơn | Không nhầm với SQL escaping |
-| LT-31 | Username có dấu `&` | Không nhầm với filter operator context |
-| LT-32 | HTTP percent-encoded string | Decode đúng HTTP layer rồi filter-escape |
-| LT-33 | Client gửi double-encoded string | Không double-decode gây đổi semantics |
-| LT-34 | Value chứa dấu `,` khi dùng trong DN | DN builder không tạo thêm RDN |
-| LT-35 | DN value chứa `+` | Không tạo multi-valued RDN trái ý |
-| LT-36 | DN value có leading/trailing space | RFC 4514 escaping/round-trip đúng |
-| LT-37 | DN value có leading `#` | Không bị diễn giải như hexstring |
-| LT-38 | DN value chứa `=` | Không thêm DN attribute |
-| LT-39 | Raw filter expression do client gửi | Endpoint không tự chấp nhận |
-| LT-40 | Raw LDAP attribute name `userPassword` | Reject ngoài allowlist |
-| LT-41 | Raw matching rule OID từ client | Không đưa vào filter syntax không qua policy |
-| LT-42 | Prefix search hợp lệ `ali` | Code tự thêm wildcard đúng policy |
-| LT-43 | Prefix chứa literal `*` | Chỉ wildcard do code thêm |
-| LT-44 | Search status ngoài enum | Reject trước LDAP |
-| LT-45 | Search objectClass do client thay | App giữ fixed filter structure |
-| LT-46 | Client gửi base DN ngoài tenant | Reject/ignore, không mở rộng search |
-| LT-47 | Tenant A tìm user tenant B | Không trả entry trái quyền |
-| LT-48 | Unknown tenant mapping | Fail closed, không fallback root |
-| LT-49 | Scope ONELEVEL với nested child | Không trả nested entry |
-| LT-50 | Scope SUBTREE cho endpoint nhạy cảm | Có business/resource authorization |
-| LT-51 | Client chọn attributes `*` | Public endpoint không trả tất cả |
-| LT-52 | Directory schema thêm sensitive field | API response không lộ field mới |
-| LT-53 | 0 search entries trong login | Deny |
-| LT-54 | 1 match nhưng password sai | Deny |
-| LT-55 | 1 match password đúng + policy pass | Login theo authn flow |
-| LT-56 | Nhiều matches khi login | Deny, không chọn entry đầu |
-| LT-57 | Empty password bind | API từ chối trước bind |
-| LT-58 | Disabled/locked user | Deny |
-| LT-59 | User không thuộc admin group | Không nhận admin role |
-| LT-60 | Group thuộc tenant khác | Không dùng làm role ngoài scope |
-| LT-61 | Anonymous bind | Không đọc thuộc tính private |
-| LT-62 | Limited service account read | Chỉ attributes/OU được phép |
+| LT-01 | `uid=alice` | Matches only Alice |
+| LT-02 | `uid=bob` | Matches only Bob |
+| LT-03 | `uid=not-found` | 0 entries, no spurious parse error |
+| LT-04 | `uid=alice2` | Not confused with Alice |
+| LT-05 | `uid=*` | Does not become a presence search |
+| LT-06 | `uid=alice*` | Does not become a prefix search |
+| LT-07 | `uid=a*b` | Literal asterisk or rejected |
+| LT-08 | `uid=(` | Opens no filter branch |
+| LT-09 | `uid=)` | Does not arbitrarily close filter |
+| LT-10 | UID containing backslash (U+005C) | Backslash is filter-escaped |
+| LT-11 | `uid=alice)(uid=*)` | Does not alter logical structure |
+| LT-12 | `uid=alice*)(uid=*)` | Does not broaden results |
+| LT-13 | `uid=(!(uid=alice))` | Does not become NOT filter |
+| LT-14 | `uid=(&(uid=alice))` | Does not become AND filter |
+| LT-15 | `uid=(|(uid=alice)(uid=bob))` | Does not become OR filter |
+| LT-16 | `uid=alice\2a` literal user input | Not double-decoded/mis-escaped |
+| LT-17 | `uid=` empty | Rejected per business contract |
+| LT-18 | UID missing | Rejected/explicit default per schema |
+| LT-19 | UID `null` | Type rejected |
+| LT-20 | UID `true` | Boolean rejected |
+| LT-21 | UID number | Numeric rejected |
+| LT-22 | UID array | Non-scalar rejected |
+| LT-23 | UID JSON object | Rejected; never acts as raw filter |
+| LT-24 | UID length 64 | Accepted/rejected per exact contract |
+| LT-25 | UID length 65 | Rejected before LDAP call |
+| LT-26 | UID NUL | Rejected or escaped per explicit field policy |
+| LT-27 | Valid Unicode UID | Round-trips/never alters filter syntax |
+| LT-28 | UID combining characters | Not arbitrarily normalized; test matching rule |
+| LT-29 | UID casing variant | Matches server matching rule |
+| LT-30 | Username with single quote | Not confused with SQL escaping |
+| LT-31 | Username with `&` | Not confused with filter operator context |
+| LT-32 | HTTP percent-encoded string | Decoded properly at HTTP layer, then filter-escaped |
+| LT-33 | Client sends double-encoded string | No double decoding changing semantics |
+| LT-34 | Value with `,` used in DN | DN builder creates no extra RDN |
+| LT-35 | DN value with `+` | Creates no unintended multi-valued RDN |
+| LT-36 | DN value with leading/trailing space | Proper RFC 4514 escaping/round-trip |
+| LT-37 | DN value with leading `#` | Not interpreted as hexstring |
+| LT-38 | DN value with `=` | Adds no DN attribute |
+| LT-39 | Client sends raw filter expression | Endpoint rejects |
+| LT-40 | Raw LDAP attribute name `userPassword` | Rejected outside allowlist |
+| LT-41 | Raw matching rule OID from client | Never enters filter syntax outside policy |
+| LT-42 | Valid prefix search `ali` | Code appends wildcard per policy |
+| LT-43 | Prefix containing literal `*` | Only code-added asterisk acts as wildcard |
+| LT-44 | Out-of-enum search status | Rejected before LDAP |
+| LT-45 | Client tries changing search objectClass | App maintains fixed filter structure |
+| LT-46 | Client sends out-of-tenant base DN | Rejected/ignored, search never widens |
+| LT-47 | Tenant A searches tenant B user | Returns no unauthorized entry |
+| LT-48 | Unknown tenant mapping | Fails closed, never falls back to root |
+| LT-49 | ONELEVEL scope with nested child | Nested entry not returned |
+| LT-50 | SUBTREE scope for sensitive endpoint | Enforces business/resource authorization |
+| LT-51 | Client asks for attributes `*` | Public endpoint never returns all |
+| LT-52 | Sensitive field added to directory schema | API response does not leak new field |
+| LT-53 | 0 search entries on login | Denied |
+| LT-54 | 1 match with wrong password | Denied |
+| LT-55 | 1 match right password + policy pass | Logs in per authn flow |
+| LT-56 | Multiple matches on login | Denied, never picks first entry |
+| LT-57 | Empty password bind | API rejects before binding |
+| LT-58 | Disabled/locked user | Denied |
+| LT-59 | User not in admin group | Receives no admin role |
+| LT-60 | Group from another tenant | Cannot grant roles out of scope |
+| LT-61 | Anonymous bind | Cannot read private attributes |
+| LT-62 | Limited service account read | Only allowed attributes/OUs |
 | LT-63 | Limited service account write | Denied |
-| LT-64 | Permission denied từ LDAP | Không retry bằng admin account |
-| LT-65 | Search result `sizeLimitExceeded` | Không dùng partial entries để login |
-| LT-66 | Search `timeLimitExceeded` | Fail closed |
-| LT-67 | Network timeout | Controlled error, không cấp session |
-| LT-68 | Referral sang host không cho phép | Không follow/forward credentials |
+| LT-64 | Permission denied from LDAP | Never retries as admin account |
+| LT-65 | Search result `sizeLimitExceeded` | Partial entries never used for login |
+| LT-66 | Search `timeLimitExceeded` | Fails closed |
+| LT-67 | Network timeout | Controlled error, no session granted |
+| LT-68 | Referral to unapproved host | Never follows/forwards credentials |
 | LT-69 | Referral loop | Bounded hops/time |
-| LT-70 | TLS cert không trusted | Fail |
-| LT-71 | TLS hostname mismatch | Fail |
-| LT-72 | Plaintext simple bind bị cấm | Config/test fail |
-| LT-73 | Test directory tắt giữa search | Không trả partial success |
-| LT-74 | Invalid DN syntax | Controlled error, không path fallback |
-| LT-75 | LDAP error chứa internal DN | Public API không phản chiếu |
-| LT-76 | LDAP error chứa secret | Logs/metrics không chứa secret |
-| LT-77 | 1 request gây nhiều retries | Budget và backoff có giới hạn |
-| LT-78 | N concurrent broad searches | Rate/concurrency quota |
-| LT-79 | Search time tăng khi input dài | Bound latency/length/size |
-| LT-80 | Fuzz corpus chứa filter-special chars | Không đổi grammar, không crash |
-| LT-81 | Mutation bỏ dấu sao escaping | Test fail |
-| LT-82 | Mutation bỏ base DN mapping | Cross-tenant test fail |
-| LT-83 | Mock directory pass nhưng provider thật khác | Integration phải phát hiện |
-| LT-84 | LDAP library nâng version | Compatibility suite chạy lại |
-| LT-85 | Security log ghi raw filter | Privacy test fail |
-| LT-86 | Metrics gắn UID làm label | Cardinality/privacy review fail |
-| LT-87 | CI integration target không thuộc allowlist | Skip/fail trước network call |
-| LT-88 | Secret test vô tình bị in khi lỗi | Artifacts redaction test fail |
-| LT-89 | Login response khác nhau quá chi tiết | Enumeration policy test |
-| LT-90 | Query filtered đúng nhưng UI render `cn` bằng `innerHTML` | Output encoding/DOM security test fail |
+| LT-70 | Untrusted TLS cert | Fails |
+| LT-71 | TLS hostname mismatch | Fails |
+| LT-72 | Plaintext simple bind prohibited | Config/test fails |
+| LT-73 | Test directory shut down mid-search | Never returns partial success |
+| LT-74 | Invalid DN syntax | Controlled error, no path fallback |
+| LT-75 | LDAP error contains internal DN | Public API does not reflect |
+| LT-76 | LDAP error contains secret | Logs/metrics contain no secrets |
+| LT-77 | 1 request triggers multiple retries | Bounded budgets and backoff |
+| LT-78 | N concurrent broad searches | Rate/concurrency quotas enforce |
+| LT-79 | Search time rises on long input | Bounded latency/length/size |
+| LT-80 | Fuzz corpus with filter-special chars | Grammar unchanged, no crashes |
+| LT-81 | Mutation removes asterisk escaping | Tests fail |
+| LT-82 | Mutation removes base DN mapping | Cross-tenant tests fail |
+| LT-83 | Mock directory passes, real provider differs | Integration catches discrepancy |
+| LT-84 | LDAP library version upgrade | Compatibility suite re-runs |
+| LT-85 | Security log writes raw filter | Privacy test fails |
+| LT-86 | Metrics attach UID as label | Cardinality/privacy review fails |
+| LT-87 | CI integration target outside allowlist | Skips/fails before network call |
+| LT-88 | Test secret accidentally printed on failure | Artifact redaction test fails |
+| LT-89 | Overly detailed login response differences | Enumeration policy test catches |
+| LT-90 | Filtered query safe, yet UI puts `cn` in `innerHTML` | Output encoding/DOM security test fails |
 
-### Cách dùng ma trận
+### How to use the matrix
 
-- Mỗi hàng cần một **test case ID**, owner và scope rõ.
-- Với những hàng phụ thuộc provider (DN matching, ACL, referrals, group), ghi **server/version/schema**.
-- Với hàng về escaping, so **filter source và returned identities**.
-- Với hàng về authorization, so **side effects và dữ liệu trả về**, không chỉ HTTP status.
-- Với hàng về performance, chọn fixture nhỏ và bounded, tránh kiểm bằng tải gây hại.
-- Với hàng về error/telemetry, kiểm **không có secrets/PII/raw filter** trong client response hoặc monitoring.
+- Every row needs a **test case ID**, owner, and explicit scope.
+- For provider-dependent rows (DN matching, ACLs, referrals, groups), record **server/version/schema**.
+- For escaping rows, compare **filter source and returned identities**.
+- For authorization rows, verify **side effects and returned data**, not just HTTP status.
+- For performance rows, use small bounded fixtures and avoid harmful load.
+- For error/telemetry rows, confirm **no secrets/PII/raw filters** appear in client responses or monitoring.
 
-## 48. Phân tích một thất bại kiểm thử LDAP
+## 48. Analyzing an LDAP test failure
 
-Giả sử test `LT-06` với `uid=alice*` bất ngờ trả cả `alice` và `alice2`.
+Suppose test `LT-06` with `uid=alice*` unexpectedly returns both `alice` and `alice2`.
 
-Đừng lập tức kết luận directory đã bị xâm nhập. Phân tích:
+Do not immediately declare the directory compromised. Analyze systematically:
 
-1. **Kiểm request:** API đã nhận giá trị thực là `alice*` hay client đã normalize/encode nó?
-2. **Kiểm validation:** field có đúng exact-search contract không, có bước trim/normalize nào?
-3. **Kiểm filter builder:** spy thấy `(uid=alice\2a)` hay `(uid=alice*)`?
-4. **Kiểm base/scope:** có đang query đúng OU và fixed search controls?
-5. **Kiểm LDAP result:** server trả những DNs nào, result code success hay partial?
-6. **Kiểm API mapping:** client có lấy cache, local search hoặc fallback prefix search ngoài LDAP không?
-7. **Kiểm authz:** response có trả entries ngoài tenant không?
-8. **Kiểm severity:** test fixture không có dữ liệu thật; phát hiện này là một bug/vulnerability candidate trong code path, chưa là exploit production.
+1. **Check the request:** did the API receive literal `alice*`, or did the client normalize/encode it?
+2. **Check validation:** does the field enforce an exact-search contract, or is there a trim/normalize step?
+3. **Check the filter builder:** did the spy observe `(uid=alice\2a)` or `(uid=alice*)`?
+4. **Check base/scope:** is it querying the intended OU with fixed search controls?
+5. **Check LDAP results:** which DNs did the server return, and was the result code success or partial?
+6. **Check API mapping:** did the client pull from a cache, local search, or fallback prefix search outside LDAP?
+7. **Check authz:** did the response return cross-tenant entries?
+8. **Check severity:** test fixtures contain no real data; this finding is a bug/vulnerability candidate in the code path, not a production exploit.
 
-Nếu spy ghi `(uid=alice*)`, nguyên nhân có thể là **filter builder quên escape dấu sao**; thêm negative unit test, sửa builder, chạy mutation và real-directory regression. Nếu spy ghi `(uid=alice\2a)` nhưng kết quả vẫn rộng, cần kiểm **mock/parser/server semantics hoặc kết quả bị trộn từ cache/UI** trước khi sửa sai vị trí.
+If the spy logged `(uid=alice*)`, the root cause is likely **a filter builder forgetting to escape asterisks**; add a negative unit test, fix the builder, and run mutation and real-directory regressions. If the spy logged `(uid=alice\2a)` yet results still broadened, check **mock/parser/server semantics or cache/UI mixing** before fixing the wrong place.
 
-## 49. Bài tập tình huống: hệ thống định danh SaaS đa tenant
+## 49. Case study: multi-tenant SaaS identity system
 
-Một nền tảng quản trị SaaS có ba tính năng sử dụng LDAP:
+A SaaS admin platform has three LDAP-backed features:
 
-- **Đăng nhập nhân viên:** nhận username/password, dùng service lookup để tìm DN, sau đó xác minh password và kiểm role.
-- **Tra cứu danh bạ:** search nhân viên để hiển thị tên, email; một số users có quyền tìm nhân viên trong tenant mình.
-- **Quản trị nhóm:** admin xem membership để cấp quyền truy cập tài liệu và báo cáo.
+- **Employee login:** accepts username/password, uses service lookup to locate the DN, then verifies password and roles.
+- **Directory lookup:** searches employees to show names/emails; certain users may search within their own tenant.
+- **Group administration:** admins inspect memberships to grant access to documents and reports.
 
-Hệ thống dùng một directory có các OUs riêng cho hai tenants:
+The directory partitions two tenants under separate OUs:
 
 ~~~text
 dc=example,dc=test
@@ -1813,13 +1813,13 @@ dc=example,dc=test
         └── uid=alice
 ~~~
 
-Hai entries có cùng `uid=alice` ở hai tenants **không được gộp một identity**. Role group/ACL là metadata bổ sung và phải được đánh giá theo tenant scope.
+Two entries sharing `uid=alice` across tenants **must never merge into one identity**. Role groups/ACLs are supplemental metadata evaluated strictly within tenant scope.
 
-### Thiết kế cũ
+### Legacy design
 
 ~~~python
 def unsafe_directory_search(conn, request):
-    # SAI: user quyết định syntax và base DN.
+    # WRONG: user controls syntax and base DN.
     filter_text = (
         "(&(objectClass=inetOrgPerson)"
         "(uid=" + request["uid"] + "))"
@@ -1832,18 +1832,18 @@ def unsafe_directory_search(conn, request):
     )
 ~~~
 
-Có ít nhất bốn sai lầm:
+At least four flaws exist:
 
-1. Raw `uid` tham gia filter grammar; không tách assertion data.
-2. Raw `baseDn` cho caller quyết định vùng tìm kiếm.
-3. `attributes=["*"]` có thể trả quá nhiều dữ liệu, không theo nhu cầu UI.
-4. Không có size/time limit hoặc authorization guard ngay tại dữ liệu trả về.
+1. Raw `uid` enters filter grammar without separating assertion data.
+2. Raw `baseDn` lets the caller pick the search region.
+3. `attributes=["*"]` returns excessive data beyond UI needs.
+4. No size/time limits or authorization checks on returned data.
 
-Nếu login flow dùng kết quả đầu tiên để cấp session, rủi ro còn tăng. Chỉ sửa `filter_text` mà vẫn cho `baseDn` tùy ý **chưa đủ**.
+If login uses the first result to grant a session, risk worsens further. Fixing only `filter_text` while leaving arbitrary `baseDn` open is **insufficient**.
 
-### Hợp đồng API đề xuất
+### Proposed API contract
 
-Client gửi:
+Client sends:
 
 ~~~json
 {
@@ -1851,9 +1851,9 @@ Client gửi:
 }
 ~~~
 
-**Không** nhận `tenantId`, `baseDn`, `searchScope`, `filter`, `attributeNames` từ client cho một endpoint chỉ cần exact username lookup. Tenant lấy từ authenticated context và kiểm quyền của operation.
+**Never** accept `tenantId`, `baseDn`, `searchScope`, `filter`, or `attributeNames` from the client on an endpoint meant solely for exact username lookup. Derive tenant from authenticated context and check operation permissions.
 
-### Hàm tra directory có ranh giới rõ
+### Directory lookup function with clear boundaries
 
 ~~~python
 from ldap3 import LEVEL
@@ -1901,30 +1901,30 @@ def lookup_tenant_user(conn, principal, uid):
     }
 ~~~
 
-**Đây là ứng dụng mẫu** với những giả định cụ thể:
+**This is an illustrative sample** with explicit assumptions:
 
-- `principal.can_read_directory` và `principal.tenant_id` là thuộc tính **đã được xác thực ở backend**, không parse từ JSON body.
-- Server LDAP fixture có cấu trúc direct-child dưới tenant OUs; vì vậy dùng `LEVEL`. Nếu thực tế users nằm trong nested OUs, scope policy cần điều chỉnh và test lại.
-- `conn.result["result"]` và `conn.entries` theo ldap3 semantics; phải kiểm result codes/exception behavior của version sử dụng, không coi partial search là success.
-- Nếu email hoặc cn là optional, code phải xử lý **attribute missing** theo schema thật; không assume tất cả directory entries giống nhau.
-- Kết quả chỉ là dữ liệu hồ sơ, **không cấp login**. Login vẫn phải xác minh password và account/group policy.
+- `principal.can_read_directory` and `principal.tenant_id` are **backend-authenticated attributes**, never parsed from JSON bodies.
+- The fixture LDAP server stores users as direct children under tenant OUs, so `LEVEL` applies. If real users live in nested OUs, adjust and re-test the scope policy.
+- `conn.result["result"]` and `conn.entries` reflect `ldap3` semantics; verify result codes/exceptions for your library version, never treating partial searches as success.
+- If `mail` or `cn` is optional, handle **missing attributes** per real schema rather than assuming all entries look alike.
+- Output provides profile data only and **never grants login**. Login still requires password verification and account/group policy checks.
 
-### Ma trận tình huống
+### Scenario matrix
 
-| Caller / Input | Hệ quả đúng |
+| Caller / Input | Correct outcome |
 |---|---|
-| Tenant A reader tìm `alice` | Chỉ entry `alice` trong tenant A |
-| Tenant A reader tìm `bob` | Not found; không đọc tenant B |
-| Tenant B reader tìm `alice` | Chỉ entry `alice` trong tenant B |
-| Tenant A reader gửi `baseDn=...tenant-b` | Trường ngoài contract bị reject/ignore; không đổi base |
-| Tenant A reader gửi `uid=alice*` | Không trả `alice` và `alice2` theo wildcard |
-| Tenant A reader gửi `uid=alice)(uid=*)` | Không tạo filter branch, không mở rộng kết quả |
-| Caller không có quyền danh bạ | Deny trước LDAP search |
-| Directory trả 2 matches | Fail closed; không chọn entry đầu |
-| Directory timeout | Không trả partial data, controlled error |
-| Service account có quyền chỉ đọc | Không thể đổi role hoặc secret attributes |
+| Tenant A reader searches `alice` | Only `alice` entry in tenant A |
+| Tenant A reader searches `bob` | Not found; cannot read tenant B |
+| Tenant B reader searches `alice` | Only `alice` entry in tenant B |
+| Tenant A reader sends `baseDn=...tenant-b` | Out-of-contract field rejected/ignored; base unchanged |
+| Tenant A reader sends `uid=alice*` | Does not return both `alice` and `alice2` via wildcard |
+| Tenant A reader sends `uid=alice)(uid=*)` | Opens no filter branch, expands no results |
+| Caller lacks directory permission | Denied before LDAP search |
+| Directory returns 2 matches | Fails closed; never picks first entry |
+| Directory times out | Returns no partial data; controlled error |
+| Read-only service account | Cannot modify roles or read secret attributes |
 
-### Test flow từ request tới LDAP server
+### Test flow from request to LDAP server
 
 ~~~mermaid
 flowchart TD
@@ -1940,187 +1940,187 @@ flowchart TD
     H -->|Error or multiple| K["Fail closed + structured event"]
 ~~~
 
-### Kịch bản test tích hợp
+### Integration test scenarios
 
-1. Gửi HTTP test request với UID bình thường và ghi **traces** không chứa raw credentials.
-2. Spy xác minh base/scope/filter/attributes/limits.
-3. LDAP fixture trả đúng entry; API serialize đúng `uid/displayName/email`.
-4. Gửi UID chứa filter-special chars; assert **không có kết quả mở rộng**.
-5. Gửi extra fields `baseDn`, `filter`, `scope`; assert không được đưa vào LDAP query.
-6. Gọi cùng UID từ tenant khác; assert **isolation**.
-7. Gọi bằng principal không có quyền; assert LDAP search **không được thực hiện**.
-8. Mock `sizeLimitExceeded` và `timeLimitExceeded`; assert fail closed.
-9. Mock referral tới host ngoài allowlist; assert không gửi bind secret.
-10. Kiểm response không chứa directory topology, service account DN, raw filter hoặc password.
-11. Kiểm metrics/logs có reason category và request ID phù hợp, không có full user input.
-12. Chạy trên provider LDAP thử nghiệm sau khi mock tests pass, vì ACL/matching behavior có thể khác.
-13. Nếu hệ thống có login, test riêng password, disabled user, duplicate identities, role/group membership.
-14. Nếu có admin export, test pagination/size budget và attribute-level permissions riêng.
-15. Sau khi cố ý mutation bỏ escaping ở test-only branch, ít nhất một regression test phải fail.
+1. Send HTTP test request with a normal UID and record **traces** free of raw credentials.
+2. Spy verifies base/scope/filter/attributes/limits.
+3. Fixture LDAP returns expected entry; API serializes `uid/displayName/email` properly.
+4. Send UID with filter-special chars; assert **no expanded results**.
+5. Send extra fields `baseDn`, `filter`, `scope`; assert they never reach the LDAP query.
+6. Query the same UID from a different tenant; assert **isolation**.
+7. Call as an unauthorized principal; assert LDAP search **never runs**.
+8. Mock `sizeLimitExceeded` and `timeLimitExceeded`; assert fail closed.
+9. Mock referral to an out-of-allowlist host; assert bind secrets are not sent.
+10. Verify response leaks no directory topology, service account DN, raw filter, or password.
+11. Verify metrics/logs carry reason categories and request IDs without full user inputs.
+12. Run against a real test LDAP provider after mock tests pass, as ACL/matching behavior may differ.
+13. If login exists, separately test passwords, disabled users, duplicate identities, and role/group membership.
+14. If admin export exists, separately test pagination/size budgets and attribute-level permissions.
+15. After intentionally mutating out escaping on a test-only branch, at least one regression test must fail.
 
-### Tiêu chí đánh giá
+### Evaluation criteria
 
-Bài tập **đạt yêu cầu** khi có bằng chứng rằng user input chỉ là **LDAP assertion value**, base DN/scope/filter attributes do backend quản lý, tài khoản bind bị giới hạn quyền, kết quả search không bị mở rộng, identity và tenant không bị trộn, và login/authorization không dựa đơn thuần vào một kết quả search. Một endpoint trả 400 cho chuỗi đặc biệt nhưng vẫn gọi LDAP với raw filter trước khi reject **không đạt**.
+The exercise **meets requirements** when evidence shows user input acts solely as an **LDAP assertion value**, base DN/scope/filter attributes are backend-controlled, bind accounts hold minimal privileges, search results never broaden, identities and tenants never mix, and login/authorization never rely solely on a search match. An endpoint returning 400 for special strings after calling LDAP with a raw filter first **fails**.
 
-## 50. Checklist code review và test plan cho LDAP injection
+## 50. Code review and test plan checklist for LDAP injection
 
-### A. Mô hình dữ liệu và filter boundary
+### A. Data model and filter boundary
 
-1. Đã liệt kê mọi endpoints có LDAP search/bind/group lookup chưa?
-2. Input có được phân loại thành **filter assertion value**, DN/RDN, attribute name, base DN hay search scope?
-3. Search filter có cấu trúc **do code sở hữu**, không nhận raw filter string từ caller không?
-4. Values có dùng **filter argument API** hoặc escaping theo RFC 4515 không?
-5. Có phân biệt LDAP filter escaping với DN escaping theo RFC 4514 không?
-6. Có tránh dùng HTML escape, URL encode hoặc SQL escape cho LDAP assertion value không?
-7. Có kiểm các dấu `*`, `(`, `)`, dấu backslash (U+005C), NUL theo field contract không?
-8. Một value có `*` có bị chuyển thành wildcard ngoài ý định không?
-9. Prefix/substring search nếu cần có **wildcard do code thêm**, không do user gửi không?
-10. Attribute names có exact allowlist, không do user điều khiển không?
-11. Matching-rule OID, operators và filter nesting có được allowlist/limit không?
-12. Nếu client gửi advanced search, có typed DSL/AST với depth/size limits không?
-13. Filter builder có được dùng ở mọi đường gọi, không còn một helper legacy nối raw không?
+1. Are all endpoints performing LDAP searches/binds/group lookups inventoried?
+2. Are inputs classified as **filter assertion values**, DNs/RDNs, attribute names, base DNs, or search scopes?
+3. Are search filter structures **code-owned**, never accepting raw filter strings from callers?
+4. Do values use a **filter argument API** or RFC 4515 escaping?
+5. Is LDAP filter escaping kept distinct from RFC 4514 DN escaping?
+6. Are HTML escaping, URL encoding, and SQL escaping avoided for LDAP assertion values?
+7. Are `*`, `(`, `)`, backslash (U+005C), and NUL checked per field contract?
+8. Can a value containing `*` unintentionally turn into a wildcard?
+9. For prefix/substring searches when needed, is the **wildcard added by code** rather than user-supplied?
+10. Do attribute names enforce exact allowlists rather than user control?
+11. Are matching-rule OIDs, operators, and filter nesting allowlisted/bounded?
+12. If clients submit advanced searches, is there a typed DSL/AST with depth/size limits?
+13. Is the filter builder used across every call site, with no legacy raw-concatenation helper left?
 
-### B. Input và normalization
+### B. Input and normalization
 
-14. Có kiểm type, empty/missing, length và domain-specific username rules không?
-15. Nếu input đến qua HTTP URL, percent-decode có xảy ra đúng một lần ở boundary sở hữu không?
-16. Có revalidate sau các transforms làm thay đổi semantics không?
-17. Có tránh normalize/trim password ngoài policy không?
-18. Có xử lý Unicode/UTF-8 và matching rules theo provider cụ thể không?
-19. Có tests cho canonicalization, case variants và combining marks theo requirements không?
-20. Các identifiers có thể trùng theo matching rule có được xử lý fail closed không?
-21. Có giới hạn request body/URL length và filter source length không?
+14. Are type, empty/missing, length, and domain-specific username rules enforced?
+15. When input arrives via HTTP URL, does percent-decoding happen exactly once at an owned boundary?
+16. Are values re-validated after transformations that alter semantics?
+17. Are passwords protected from out-of-policy normalization/trimming?
+18. Are Unicode/UTF-8 and matching rules handled per actual provider?
+19. Are there tests for canonicalization, casing variants, and combining marks per requirements?
+20. Are identifiers colliding under matching rules handled fail closed?
+21. Are request body/URL lengths and final filter source lengths bounded?
 
-### C. Search base, scope và result handling
+### C. Search base, scope, and result handling
 
-22. Base DN được chọn từ **authenticated tenant mapping** hoặc server-owned config không?
-23. Có reject việc user tự gửi base DN/scope hay raw LDAP URL không?
-24. Search scope `BASE/ONELEVEL/SUBTREE` đúng nghiệp vụ và có test tương ứng không?
-25. Search size/time limits có được cấu hình ở client và server không?
-26. Có bounds cho pagination, concurrency, rate và retry không?
-27. Attribute list được allowlist theo endpoint/role, không mặc định trả `*` không?
-28. Có kiểm LDAP result code chứ không chỉ `entries` hoặc `search` boolean không?
-29. Có phân biệt **0 entries, 1 entry, >1 entries** rõ ràng không?
-30. Có xử lý partial result/time limit/access denied như error, không login success không?
-31. Có tránh việc chọn entry đầu tiên khi nhiều matches không?
-32. Có kiểm output API không lộ directory schema/topology/secret attributes không?
+22. Is the base DN selected from an **authenticated tenant mapping** or server-owned config?
+23. Are user-supplied base DNs, scopes, or raw LDAP URLs rejected?
+24. Does the search scope (`BASE/ONELEVEL/SUBTREE`) match business intent and have dedicated tests?
+25. Are search size/time limits configured on both client and server?
+26. Are pagination, concurrency, rates, and retries bounded?
+27. Is the attribute list allowlisted per endpoint/role instead of defaulting to `*`?
+28. Are LDAP result codes checked rather than only `entries` or a `search` boolean?
+29. Are **0 entries, 1 entry, and >1 entries** handled distinctly?
+30. Are partial results/time limits/access denied handled as errors rather than login success?
+31. Is picking the first entry on multiple matches avoided?
+32. Do API outputs avoid exposing directory schemas/topology/secret attributes?
 
-### D. Authentication và authorization
+### D. Authentication and authorization
 
-33. Login có thực sự verify password qua bind/cơ chế auth approved không?
-34. Empty password có bị reject trước bind không?
-35. Account disabled, locked, expired và MFA policy có được test không?
-36. Một search match có bị nhầm thành authenticated session không?
-37. Bind account có least privilege và ACL test thật không?
-38. Service account có tránh quyền write/admin nếu không cần không?
-39. Directory role/group mapping có được thực thi ở server layer không?
-40. Một group query có dùng filter-safe identity/escaped DN đúng context không?
-41. Cross-tenant user/group/resource tests có chứng minh không vượt scope không?
-42. Directory outage có làm app fallback thành public/admin không?
-43. Có hạn chế username enumeration qua error content/timing/rate không?
+33. Does login genuinely verify passwords via bind or an approved auth mechanism?
+34. Are empty passwords rejected before binding?
+35. Are disabled, locked, expired accounts, and MFA policies tested?
+36. Is a search match prevented from being mistaken for an authenticated session?
+37. Does the bind account have least privilege backed by real ACL tests?
+38. Does the service account lack unnecessary write/admin rights?
+39. Is directory role/group mapping enforced at the server layer?
+40. Do group queries use filter-safe identities/escaped DNs in the proper context?
+41. Do cross-tenant user/group/resource tests prove no scope leakage?
+42. Does a directory outage fail closed rather than falling back to public/admin access?
+43. Is username enumeration mitigated across error content/timing/rate limits?
 
-### E. LDAP transport, referrals và environment
+### E. LDAP transport, referrals, and environment
 
-44. Simple bind có đi qua TLS được xác minh theo policy không?
-45. Certificate chain/hostname/expiry negative tests có chạy trên test directory không?
-46. Referral following có disabled hoặc giới hạn trusted hosts/hops/credentials không?
-47. Không gửi service credential tới host không được cấp quyền qua referral không?
-48. Connect/read/search timeouts có bounded và fail closed không?
-49. Integration test chỉ kết nối **explicit allowlisted test host** không?
-50. Có hạn chế egress, fixtures, cleanup và secret rotation cho CI runner không?
-51. Không có LDAP production data/credentials trong source/test artifacts không?
+44. Do simple binds run only over TLS verified per policy?
+45. Are certificate chain/hostname/expiry negative tests executed against a test directory?
+46. Is referral following disabled or restricted to trusted hosts/hops/credentials?
+47. Are service credentials prevented from forwarding to unauthorized hosts via referrals?
+48. Are connect/read/search timeouts bounded and fail closed?
+49. Do integration tests connect only to an **explicitly allowlisted test host**?
+50. Are CI runner egress, fixtures, cleanup, and secret rotation enforced?
+51. Are production LDAP data and credentials absent from source and test artifacts?
 
-### F. Quality và vận hành kiểm thử
+### F. Quality and test operations
 
-52. Unit tests có `*`, `(`, `)`, backslash, NUL, length boundaries không?
-53. Spy tests có bắt chính xác filter/base/scope/attribute/limit parameters không?
-54. Mock tests có kiểm exact vs wildcard returned identities không?
-55. Real LDAP integration có kiểm server schema/matching/ACL/result codes không?
-56. JNDI tests có xác minh đúng overload `search(base, filter, args, controls)` không?
-57. Python tests có dùng `escape_filter_chars` đúng ngữ cảnh không?
-58. DN tests có dùng RDN builder/escaping và DN parser không?
-59. Property-based tests có invariants về filter structure không?
-60. Mutation bỏ escaping hoặc bỏ base mapping có làm tests fail không?
-61. HTTP E2E có kiểm **không LDAP call khi validation/authz fail** không?
-62. Tests có kiểm errors/notifications không chứa raw credentials/filter/PII không?
-63. Log/metrics có bounded labels, không chứa UID/raw path/filter không?
-64. Có traffic/load budgets, không fuzz trên production không?
-65. CI có unit/mock/integration phân tầng và deterministic fixtures không?
-66. Nếu directory version/library thay, có chạy lại compatibility regression suite không?
-67. Có ghi rõ provider/server version, schema, matching rules và feature flags trong test report không?
-68. Khi test fail, có điều tra **parser syntax, data result, authz, UI/cache** trước khi kết luận exploit không?
-69. Có owner chịu trách nhiệm sửa root cause và thêm regression test không?
-70. Có kết hợp **LDAP security** với output encoding của UI dùng LDAP data, thay vì cho rằng filter escaping bảo vệ HTML không?
+52. Do unit tests cover `*`, `(`, `)`, backslash, NUL, and length boundaries?
+53. Do spy tests capture exact filter/base/scope/attribute/limit parameters?
+54. Do mock tests verify exact vs. wildcard returned identities?
+55. Does real LDAP integration test server schema/matching/ACLs/result codes?
+56. Do JNDI tests verify the exact `search(base, filter, args, controls)` overload?
+57. Do Python tests use `escape_filter_chars` in the right context?
+58. Do DN tests use RDN builders/escaping and DN parsers?
+59. Do property-based tests assert filter-structure invariants?
+60. Do mutations removing escaping or base mapping cause tests to fail?
+61. Does HTTP E2E confirm **zero LDAP calls when validation/authz fails**?
+62. Do tests verify errors/notifications leak no raw credentials/filters/PII?
+63. Do logs/metrics enforce bounded labels with no UIDs/raw paths/filters?
+64. Are traffic/load budgets enforced, with zero fuzzing against production?
+65. Does CI layer unit/mock/integration tests with deterministic fixtures?
+66. Does the compatibility regression suite re-run when directory/library versions change?
+67. Do test reports record provider/server versions, schemas, matching rules, and feature flags?
+68. When tests fail, are **parser syntax, data results, authz, and UI/cache** investigated before declaring an exploit?
+69. Is an owner assigned to fix root causes and add regression tests?
+70. Is **LDAP security** paired with UI output encoding for LDAP data rather than assuming filter escaping protects HTML?
 
-**Checklist dùng để chỉ ra vị trí xác minh, không phải để đánh dấu hình thức.** Mỗi câu “có” nên có minh chứng bằng code path, test ID, môi trường, expected result và kết quả quan sát.
+**Use checklists to pinpoint verification points, not for rubber-stamping.** Every "yes" should link to a code path, test ID, environment, expected result, and observed outcome.
 
-## 51. Câu hỏi tự kiểm tra
+## 51. Self-check questions
 
-1. LDAP search filter khác DN/RDN và LDAP URL ở điểm nào?
-2. Vì sao một username bị nối vào filter string có thể làm đổi grammar?
-3. RFC 4515 yêu cầu escape những ký tự nào trong assertion value?
-4. Dấu sao `*` có thể mang semantics gì trong filter?
-5. `\2a` có ý nghĩa gì trong filter source?
-6. Vì sao không dùng HTML escape để chống LDAP injection?
-7. Khi nào cần DN escaping theo RFC 4514?
-8. Dấu `,`, `+`, leading `#` có thể ảnh hưởng RDN ra sao?
-9. Tại sao filter escaping không thay DN builder?
-10. Một exact search và prefix search có khác biệt gì về wildcard policy?
-11. Làm sao bảo đảm dấu sao do user nhập không trở thành wildcard?
-12. Vì sao attribute names cần allowlist thay vì filter-value encoder?
-13. Nếu UI cần advanced search, nên nhận raw LDAP filter hay typed DSL?
-14. Tại sao test `uid=alice` chưa đủ để chứng minh an toàn?
-15. Unit test escaping khác mock directory test thế nào?
-16. Spy LDAP client giúp kiểm những tham số nào?
-17. `ldap3.MOCK_SYNC` giúp gì và không mô phỏng được những gì?
-18. Vì sao JNDI `search(..., filter, args, controls)` được ưu tiên hơn `String.format` với input?
-19. Nếu dùng JNDI filter arguments, có nên escape `uid` trước lần nữa không?
-20. Vì sao cần integration test trên LDAP provider thực?
-21. Test `alice*` nên có kỳ vọng gì trong exact-match API?
-22. Test một username có dấu ngoặc cần khẳng định điều gì ngoài HTTP status?
-23. Vì sao không coi parser error là bằng chứng injection thành công?
-24. Search base DN và scope có thể làm lộ dữ liệu dù filter đã escape đúng ra sao?
-25. Base DN theo tenant nên được lấy từ đâu?
-26. `BASE`, `ONELEVEL` và `SUBTREE` khác nhau thế nào?
-27. Một LDAP search trả 0, 1 và 2 entries cần được xử lý ra sao trong login?
-28. Vì sao một search match không chứng minh user biết password?
-29. Empty password bind có những rủi ro nào cần kiểm trước?
-30. Vì sao không nên tự trim/normalize password?
-31. Service account chỉ cần search nên có những ACL nào?
-32. Một LDAP user bị disable nhưng filter match đúng có được đăng nhập không?
-33. Vì sao role/group authorization phải là bước riêng sau user lookup?
-34. Nested groups có thể có khác biệt giữa LDAP providers như thế nào?
-35. Vì sao `attributes=["*"]` không thích hợp cho mọi endpoint?
-36. Thời gian và số lượng search results cần có limits nào?
-37. `sizeLimitExceeded` có thể trả partial entries không, và login nên xử lý thế nào?
-38. Vì sao timeouts không thể tự động fallback sang admin bind?
-39. LDAP referral có thể tạo ra vấn đề gì về host trust và credential exposure?
-40. Những negative TLS tests nào nên có?
-41. Unicode normalization và LDAP matching rules có cần được test riêng không?
-42. Lỗi double-decode ở HTTP layer có thể ảnh hưởng input LDAP như thế nào?
-43. Property-based tests giúp kiểm invariants nào của filter builder?
-44. Mutation testing chứng minh điều gì mà happy path tests không chứng minh?
-45. Một payload syntax-looking hợp lệ trong tài liệu kỹ thuật có tự là attack không?
-46. Vì sao không nên fuzz LDAP production directory?
-47. CI nên phân chia unit/mock/integration tests thế nào?
-48. Vì sao môi trường integration cần test-host allowlist trước network call?
-49. Những fields nào không nên ghi trong log khi LDAP bind/search lỗi?
-50. Tại sao một API có thể rò directory topology qua error message?
-51. LDAP query có thể an toàn nhưng UI vẫn bị XSS trong tình huống nào?
-52. Một UID đúng định dạng nhưng thuộc tenant khác có được trả qua API không?
-53. Vì sao kết quả tìm kiếm đúng chưa chứng minh caller có quyền xem thuộc tính nhạy cảm?
-54. Nếu test mock pass nhưng provider test fail, bước điều tra nào cần thực hiện?
-55. Cần thu bằng chứng gì để phân biệt **filter injection vulnerability** với **confirmed exploitation**?
-56. Khi test `uid=alice*` trả hai users, nên kiểm filter builder hay server trước?
-57. Vì sao phải kiểm server-side authorization ngoài client-side UI restrictions?
-58. Một regression fix nên thêm những test nào ngoài unit test escape?
-59. Nếu ứng dụng hỗ trợ người dùng nhập LDAP filter như tính năng chính, cần những giới hạn nào?
-60. Một suite LDAP đạt yêu cầu cần chứng minh điều gì về **dữ liệu, cú pháp, quyền và chi phí**?
+1. How does an LDAP search filter differ from a DN/RDN and an LDAP URL?
+2. Why can concatenating a username into a filter string alter its grammar?
+3. Which characters must be escaped in assertion values under RFC 4515?
+4. What semantics can `*` carry inside a filter?
+5. What does `\2a` mean inside a filter source?
+6. Why should HTML escaping never be used to prevent LDAP injection?
+7. When is RFC 4514 DN escaping required?
+8. How can `,`, `+`, and leading `#` affect an RDN?
+9. Why does filter escaping not replace a DN builder?
+10. How do exact searches and prefix searches differ in wildcard policy?
+11. How do you prevent user-supplied asterisks from acting as wildcards?
+12. Why do attribute names require an allowlist instead of a filter-value encoder?
+13. If the UI needs advanced search, should it send raw LDAP filters or a typed DSL?
+14. Why is testing `uid=alice` alone insufficient to prove safety?
+15. How do unit escaping tests differ from mock directory tests?
+16. Which parameters does an LDAP spy client help verify?
+17. What does `ldap3.MOCK_SYNC` simulate well, and what does it omit?
+18. Why is JNDI `search(..., filter, args, controls)` preferred over `String.format` with input?
+19. When using JNDI filter arguments, should you pre-escape `uid` a second time?
+20. Why are integration tests needed against a real LDAP provider?
+21. What should a test for `alice*` expect in an exact-match API?
+22. What must a test with parentheses in a username assert beyond HTTP status?
+23. Why is a parser error not proof of successful injection?
+24. How can search base DN and scope leak data even when filters are properly escaped?
+25. Where should a tenant-specific base DN be derived from?
+26. How do `BASE`, `ONELEVEL`, and `SUBTREE` differ?
+27. How should login handle 0, 1, and 2 returned LDAP entries?
+28. Why does a search match not prove the user knows the password?
+29. What risks arise from empty-password binds, and how should they be prevented?
+30. Why should passwords not be trimmed or normalized arbitrarily?
+31. Which ACLs should a search-only service account hold?
+32. Should a disabled LDAP user be allowed to log in if the filter matched?
+33. Why must role/group authorization be a separate step after user lookup?
+34. How can nested group semantics differ across LDAP providers?
+35. Why is `attributes=["*"]` inappropriate for every endpoint?
+36. Which time and result-count limits should searches enforce?
+37. Can `sizeLimitExceeded` return partial entries, and how must login handle it?
+38. Why must timeouts never automatically fall back to an admin bind?
+39. What host-trust and credential-exposure risks can LDAP referrals introduce?
+40. Which negative TLS tests should exist?
+41. Why should Unicode normalization and LDAP matching rules be tested separately?
+42. How can HTTP double-decoding affect LDAP inputs?
+43. Which filter builder invariants do property-based tests verify?
+44. What does mutation testing prove that happy-path tests miss?
+45. Is a syntax-looking payload in technical documentation automatically an attack?
+46. Why should you never fuzz a production LDAP directory?
+47. How should CI separate unit, mock, and integration tests?
+48. Why do integration environments need a test-host allowlist before network calls?
+49. Which fields must never appear in logs when LDAP binds/searches fail?
+50. How can an API leak directory topology through error messages?
+51. Under what circumstances can a safe LDAP query still lead to XSS in the UI?
+52. Should a validly formatted UID belonging to another tenant be returned by the API?
+53. Why does a correct search result not prove the caller can view sensitive attributes?
+54. If mock tests pass while provider tests fail, what should you investigate?
+55. What evidence separates a **filter injection vulnerability** from **confirmed exploitation**?
+56. When `uid=alice*` returns two users, should you inspect the filter builder or the server first?
+57. Why must server-side authorization be tested alongside client-side UI restrictions?
+58. Which regression tests should accompany a fix beyond an escaping unit test?
+59. If an application supports user-authored LDAP filters as a core feature, what limits are required?
+60. What must a passing LDAP suite prove regarding **data, syntax, permissions, and cost**?
 
-## Kết luận
+## Conclusion
 
-**LDAP test** trong phòng chống injection không dừng ở việc gửi vài chuỗi có dấu ngoặc hoặc dấu sao và kiểm response có lỗi. Cần chứng minh **ranh giới giữa dữ liệu và cú pháp**: username/email là **assertion value**, filter structure và attribute names do ứng dụng sở hữu, và mỗi ngữ cảnh dùng **đúng API** — RFC 4515 filter-value escaping hoặc filter argument substitution, RFC 4514 DN/RDN builder khi tạo tên, URL builder khi tạo URL. Cần kiểm **literal wildcard semantics, fixed base DN, search scope, selected attributes và result codes**, không tin một kết quả search đơn lẻ là xác thực hay quyền.
+**LDAP testing** in injection prevention goes beyond submitting a few strings with parentheses or asterisks and checking for errors. It must prove the **boundary between data and syntax**: usernames/emails are **assertion values**, filter structures and attribute names are application-owned, and each context uses **the right API**—RFC 4515 filter-value escaping or filter argument substitution, RFC 4514 DN/RDN builders when constructing names, and URL builders when constructing URLs. Verify **literal wildcard semantics, fixed base DNs, search scopes, selected attributes, and result codes**, never mistaking a search match alone for authentication or authorization.
 
-Một chiến lược kiểm thử đủ sâu kết hợp **unit tests cho special characters/length/type, spy tests cho query parameters, mock directory tests cho kết quả, integration LDAP sandbox tests cho schema/ACL/matching/referral/TLS, và HTTP E2E tests cho authentication/authorization**. Negative cases phải bao gồm `*`, `(`, `)`, backslash, NUL, Unicode, DN separators, duplicate matches, timeout, partial results, password rỗng, account disabled và cross-tenant access. Property-based/mutation tests giúp đo xem bộ test có thực sự bắt được regression bỏ escaping hoặc mở rộng base không.
+A thorough testing strategy combines **unit tests for special characters/lengths/types, spy tests for query parameters, mock directory tests for result handling, isolated LDAP sandbox integration tests for schemas/ACLs/matching/referrals/TLS, and HTTP E2E tests for authentication/authorization**. Negative cases must cover `*`, `(`, `)`, backslashes, NUL, Unicode, DN separators, duplicate matches, timeouts, partial results, empty passwords, disabled accounts, and cross-tenant access. Property-based and mutation tests verify whether the suite genuinely catches regressions like dropped escaping or broadened bases.
 
-Sau cùng, bảo vệ LDAP còn đòi hỏi **least-privilege bind account, TLS được xác minh, giới hạn size/time/rate, xử lý referral có policy, error messages trung tính và logs không lộ credential hay raw filter**. Một dữ liệu directory trả về vẫn cần output encoding khi hiển thị lên web. Chỉ khi **cấu trúc truy vấn không bị input điều khiển, dữ liệu trả về đúng tập được phép, không có đăng nhập/vượt quyền ngoài ý định và truy vấn có chi phí giới hạn** thì bài kiểm thử LDAP mới cung cấp bằng chứng bảo vệ đáng tin cậy.
+Ultimately, LDAP defense also requires **least-privilege bind accounts, verified TLS, size/time/rate limits, policy-governed referral handling, neutral error messages, and logs free of credentials or raw filters**. Directory data still needs context-appropriate output encoding when rendered on the web. Only when **query structure is immune to input control, returned data stays strictly within authorized scope, no unintended login/escalation is possible, and query costs are bounded** do LDAP tests deliver reliable assurance.

@@ -1,108 +1,108 @@
 # Dynamic service credential
 
-## 1. Từ bí mật dùng chung đến credential được cấp theo nhu cầu
+## 1. From shared secrets to on-demand credentials
 
-Một service account là danh tính được ứng dụng, tác vụ nền hoặc thành phần hạ tầng sử dụng để truy cập tài nguyên. Khác với tài khoản của con người, service account thường hoạt động liên tục và không thể chờ người vận hành nhập mật khẩu cho mỗi lần kết nối.
+A service account is an identity used by applications, background tasks, or infrastructure components to access resources. Unlike human accounts, service accounts often run continuously and cannot wait for an operator to type a password for each connection.
 
-Cách triển khai quen thuộc là tạo một tài khoản cơ sở dữ liệu, đặt mật khẩu vào cấu hình rồi dùng lại trong nhiều tháng. Khi ứng dụng có nhiều bản sao, cùng một credential có thể được sao chép sang nhiều máy, container, pipeline và kho cấu hình. Việc biết ai đang sử dụng nó, thu hồi một bản sao bị lộ hoặc thay mật khẩu mà không gây lỗi trở nên khó khăn.
+A familiar implementation is creating a database account, placing the password in configuration, and reusing it for months. When an application has many replicas, the same credential can be copied across hosts, containers, pipelines, and config stores. Knowing who is using it, revoking a compromised copy, or changing the password without errors becomes difficult.
 
-**Dynamic service credential** là credential được hệ thống cấp phát tạo ra hoặc phát hành theo yêu cầu cho một workload đã được xác thực, với phạm vi quyền và thời gian hiệu lực được kiểm soát.
+A **dynamic service credential** is a credential generated or issued on demand by a provisioning system for an authenticated workload, with a controlled permission scope and validity period.
 
-Ví dụ, khi một bản sao của dịch vụ xử lý đơn hàng cần truy cập cơ sở dữ liệu, nó xác thực với bộ cấp phát credential. Bộ cấp phát tạo một tài khoản cơ sở dữ liệu tạm thời chỉ có quyền cần thiết, trả credential qua kênh bảo vệ và theo dõi vòng đời sử dụng. Khi bản sao dừng hoặc thời hạn kết thúc, credential được thu hồi theo khả năng của hệ thống đích.
+For example, when an instance of an order processing service needs to access a database, it authenticates to the credential issuer. The issuer creates a temporary database account with only the necessary permissions, returns the credential over a protected channel, and tracks its usage lifecycle. When the instance stops or its lease expires, the credential is revoked according to the target system's capabilities.
 
-Trong quản lý truy cập đặc quyền, cơ chế này giúp giảm số lượng bí mật tồn tại lâu dài, giới hạn phạm vi ảnh hưởng khi một workload bị xâm nhập và tạo quan hệ rõ hơn giữa danh tính máy, quyền được cấp và hoạt động thực tế.
+In privileged access management, this mechanism helps reduce the number of long-lived secrets, limit blast radius when a workload is compromised, and establish clearer links between machine identities, granted permissions, and actual activity.
 
-Tuy nhiên, “dynamic” không tự động có nghĩa là an toàn. Một bộ cấp phát cho phép mọi workload xin quyền quản trị, hoặc một credential được đánh dấu hết hạn nhưng vẫn dùng được ở đích, vẫn tạo ra rủi ro lớn.
+However, “dynamic” does not automatically mean secure. An issuer that lets any workload request administrative rights, or a credential marked expired yet still usable at the target, still poses serious risk.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-### 2.1. Danh tính, credential, quyền và lease
+### 2.1. Identity, credential, authorization, and lease
 
-Bốn thành phần thường bị gộp chung nhưng có vai trò khác nhau:
+Four components are often conflated but play different roles:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Workload identity | Danh tính của ứng dụng hoặc tác vụ yêu cầu truy cập | Dịch vụ xử lý đơn hàng trong môi trường production |
-| Credential | Bằng chứng được trình cho hệ thống đích | Tên tài khoản và mật khẩu tạm thời, access token, certificate |
-| Authorization | Quyền mà đích cho phép sau xác thực | Đọc bảng sản phẩm và cập nhật trạng thái đơn hàng |
-| Lease | Bản ghi quản lý vòng đời do hệ thống cấp phát theo dõi | Thời hạn, khả năng gia hạn và tham chiếu thu hồi |
+| Workload identity | Identity of the application or task requesting access | Order processing service in production |
+| Credential | Proof presented to the target system | Temporary username and password, access token, certificate |
+| Authorization | Permissions the target allows after authentication | Read product tables and update order status |
+| Lease | Lifecycle management record tracked by the issuer | Duration, renewability, and revocation reference |
 
-Lease không nhất thiết là một token ứng dụng có thể dùng trực tiếp để truy cập tài nguyên. Nó có thể chỉ là bản ghi quản lý credential.
+A lease is not necessarily an application token usable directly to access a resource. It may simply be a credential management record.
 
-Cũng không được giả định lease hết hạn đồng nghĩa mọi kết nối đang mở đều bị đóng. Việc thực thi hết hạn phụ thuộc loại credential, cơ chế thu hồi và hành vi của tài nguyên đích.
+Nor can you assume an expired lease means all open connections close. Expiration enforcement depends on credential type, revocation mechanism, and target resource behavior.
 
-### 2.2. Dynamic khác với xoay vòng bí mật tĩnh
+### 2.2. Dynamic differs from static secret rotation
 
-| Cơ chế | Điều diễn ra | Hạn chế cần hiểu |
+| Mechanism | What happens | Limitations to understand |
 |---|---|---|
-| Bí mật tĩnh | Một credential được dùng lâu dài | Dễ bị sao chép và khó quy trách nhiệm theo workload |
-| Bí mật tĩnh được rotate | Thay credential của danh tính lâu dài theo chu kỳ hoặc sự kiện | Các bên sử dụng phải chuyển đổi; nhiều bản sao có thể vẫn chia sẻ cùng một credential |
-| Credential động | Cấp credential mới theo nhu cầu với vòng đời xác định | Cần bộ cấp phát, chính sách, xác thực đầu vào và xử lý hết hạn |
-| Token liên kết danh tính | Dùng bằng chứng từ một miền tin cậy để lấy token cho tài nguyên | Phải kiểm tra miền tin cậy, đối tượng nhận và quyền được ánh xạ |
+| Static secret | One credential used long-term | Easy to copy and hard to attribute per workload |
+| Rotated static secret | Replaces credential of a long-lived identity periodically or on event | Consumers must transition; many replicas may still share one credential |
+| Dynamic credential | Issues new credential on demand with a defined lifecycle | Requires issuer, policies, input authentication, and expiration handling |
+| Identity-federated token | Uses proof from one trust domain to obtain a token for a resource | Must verify trust domain, audience, and mapped permissions |
 
-Một hệ thống tự động đọc mật khẩu lâu dài từ vault rồi đưa vào biến môi trường chưa nhất thiết đang dùng credential động. Nếu mọi bản sao vẫn nhận cùng mật khẩu, hệ thống chủ yếu đã thay đổi cách phân phối bí mật.
+A system that automatically reads a long-lived password from a vault and injects it into an environment variable is not necessarily using dynamic credentials. If all replicas receive the same password, the system has mainly changed secret distribution.
 
-Ngược lại, một access token ngắn hạn có thể là credential động dù không tạo ra một tài khoản người dùng mới trên tài nguyên đích. Điểm cần xem là cách cấp, phạm vi, thời hạn và khả năng kiểm soát, không phải chỉ có hay không một hàng tài khoản mới.
+Conversely, a short-lived access token can be a dynamic credential even without creating a new user row on the target resource. What matters is how it is issued, scoped, time-bounded, and controlled—not solely whether a new account row exists.
 
-### 2.3. “Không có mật khẩu tĩnh” không đồng nghĩa “không có credential”
+### 2.3. “No static password” does not mean “no credential”
 
-Workload vẫn phải chứng minh danh tính để xin credential. Bằng chứng đó có thể là token của nền tảng chạy ứng dụng, certificate, danh tính máy hoặc cơ chế chứng thực khác.
+The workload still must prove its identity to request a credential. That proof may be an execution platform token, certificate, machine identity, or other attestation mechanism.
 
-Nếu workload dùng một client secret lâu dài để lấy các credential ngắn hạn, bí mật khởi đầu vẫn tồn tại. Thiết kế đã cải thiện vòng đời của credential đích, nhưng chưa giải quyết hoàn toàn bài toán bootstrap.
+If a workload uses a long-lived client secret to obtain short-lived credentials, the bootstrap secret still exists. The design improves the target credential lifecycle, yet has not completely solved the bootstrap problem.
 
-Cần quản lý cả hai lớp:
+Both layers must be managed:
 
-1. Credential hoặc bằng chứng dùng để xác thực với bộ cấp phát.
-2. Credential được cấp để truy cập tài nguyên đích.
+1. The credential or proof used to authenticate to the issuer.
+2. The credential issued to access the target resource.
 
-## 3. Kiến trúc cấp credential cho service account
+## 3. Credential issuance architecture for service accounts
 
-Một kiến trúc tổng quát gồm các thành phần sau:
+A general architecture consists of the following components:
 
 ```mermaid
 sequenceDiagram
     participant W as Workload
-    participant I as Nguồn danh tính
-    participant B as Bộ cấp phát credential
-    participant T as Tài nguyên đích
-    participant A as Hệ thống bằng chứng
+    participant I as Identity source
+    participant B as Credential issuer
+    participant T as Target resource
+    participant A as Evidence system
 
-    W->>I: Lấy bằng chứng danh tính workload
-    I-->>W: Bằng chứng có phạm vi và thời hạn
-    W->>B: Xác thực và yêu cầu vai trò được phép
-    B->>B: Kiểm tra danh tính và chính sách
-    B->>T: Tạo principal hoặc phát hành quyền phù hợp
-    T-->>B: Kết quả cấp phát
-    B-->>W: Credential qua kênh bảo vệ, thông tin vòng đời
-    B->>A: Sự kiện cấp phát đã loại bí mật
-    W->>T: Truy cập với credential được cấp
-    W->>B: Gia hạn, cấp mới hoặc thu hồi theo chính sách
-    B->>T: Thực thi thay đổi vòng đời khi cần
-    B->>A: Kết quả xử lý và tham chiếu
+    W->>I: Obtain workload identity proof
+    I-->>W: Scoped, time-bound proof
+    W->>B: Authenticate and request allowed role
+    B->>B: Verify identity and policy
+    B->>T: Create principal or issue appropriate permissions
+    T-->>B: Provisioning result
+    B-->>W: Credential over protected channel, lifecycle info
+    B->>A: Redacted issuance event
+    W->>T: Access with issued credential
+    W->>B: Renew, reissue, or revoke per policy
+    B->>T: Enforce lifecycle changes when needed
+    B->>A: Processing result and reference
 ```
 
-Không phải mọi hệ thống đều có đầy đủ các bước qua mạng như sơ đồ. Một số nền tảng tự phát hành token mà không gọi API tạo tài khoản ở tài nguyên đích. Một số workload nhận credential qua agent cục bộ. Dù hình thức khác nhau, các ranh giới tin cậy vẫn cần được xác định.
+Not every system has all these network steps as shown. Some platforms issue tokens directly without calling an account-creation API at the target resource. Some workloads receive credentials via a local agent. Regardless of form, trust boundaries still need to be defined.
 
-### 3.1. Nguồn danh tính phải đáng tin cậy
+### 3.1. Identity source must be trustworthy
 
-Bộ cấp phát cần kiểm tra bằng chứng đúng loại, đúng nguồn phát hành và dành cho đúng đối tượng nhận.
+The issuer must validate that the proof has the right type, right issuer, and intended audience.
 
-Tùy cơ chế, các điều kiện có thể gồm:
+Depending on the mechanism, conditions may include:
 
-- Nguồn phát hành được tin cậy.
-- Chữ ký hoặc chứng thực hợp lệ.
-- Thời hạn còn hiệu lực.
-- Audience phù hợp với dịch vụ nhận bằng chứng.
-- Danh tính workload, môi trường và phạm vi triển khai đúng với chính sách.
-- Điều kiện chống sử dụng lại hoặc ràng buộc với kênh, nếu cơ chế đó hỗ trợ.
+- Trusted issuer.
+- Valid signature or attestation.
+- Unexpired validity window.
+- Audience matching the service receiving the proof.
+- Workload identity, environment, and deployment scope matching policy.
+- Anti-replay or channel-binding conditions, if supported by the mechanism.
 
-Tên do ứng dụng tự gửi như “tôi là order-service-production” không phải bằng chứng danh tính. Địa chỉ IP hoặc vị trí mạng cũng không nên là căn cứ duy nhất để cấp quyền nhạy cảm.
+A self-asserted string like “I am order-service-production” sent by an app is not identity proof. IP address or network location alone should also not be the sole basis for granting sensitive privileges.
 
-### 3.2. Chính sách ánh xạ workload sang quyền
+### 3.2. Policy mapping workload to permissions
 
-Workload không được tự quyết định mọi đặc tính của credential muốn nhận.
+Workloads must not freely decide all attributes of the credential they want to receive.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ```yaml
 workload_selector:
@@ -119,199 +119,199 @@ lifecycle:
   renewal_allowed: true
 ```
 
-Đây là cấu hình minh họa, không phải cú pháp của một sản phẩm cụ thể. Các giá trị thời gian cũng chỉ phục vụ việc giải thích.
+This is an illustrative configuration, not syntax of a specific product. Time values are also purely explanatory.
 
-Bộ cấp phát phải thực thi ánh xạ phía máy chủ. Nếu bên gọi có thể đổi trường role thành database-admin và được chấp nhận, credential ngắn hạn vẫn có thể cấp đặc quyền quá mức.
+The issuer must enforce mapping server-side. If a caller can change the role field to database-admin and have it accepted, short-lived credentials can still grant excessive privileges.
 
-Nên tách quyền của ứng dụng chạy thường xuyên với quyền migration, sao lưu hoặc quản trị. Không cấp quyền thay đổi cấu trúc toàn bộ cơ sở dữ liệu chỉ vì ứng dụng đôi khi cần triển khai một phiên bản mới.
+Separate routine application permissions from migration, backup, or administrative permissions. Do not grant full database schema modification rights just because the app occasionally deploys a new version.
 
-### 3.3. Tài khoản dùng để cấp phát là tài sản đặc quyền
+### 3.3. Accounts used to provision are privileged assets
 
-Bộ cấp phát có thể cần quyền tạo tài khoản, gán quyền và thu hồi credential tại tài nguyên đích. Đây là một lớp đặc quyền quan trọng trong PAM.
+The issuer may need permissions to create accounts, assign permissions, and revoke credentials on target resources. This is a critical privilege layer in PAM.
 
-Cần xác định:
+Specify:
 
-- Quyền tối thiểu đủ để tạo và thu hồi các credential thuộc phạm vi.
-- Credential quản trị đầu vào được lưu và thay như thế nào.
-- Ai được thay chính sách và mẫu quyền.
-- Cách kiểm soát truy cập trực tiếp tới tài nguyên đích.
-- Cách phát hiện bộ cấp phát tạo tài khoản ngoài phạm vi được phép.
+- Minimum permissions sufficient to create and revoke in-scope credentials.
+- How the inbound administrative credential is stored and rotated.
+- Who may alter policies and permission templates.
+- How direct access to target resources is controlled.
+- How to detect the issuer creating accounts outside permitted scope.
 
-Không nên mặc định cấp toàn quyền quản trị cho bộ cấp phát. Nếu nền tảng đích bắt buộc một mức quyền rộng, cần ghi nhận rõ phạm vi ảnh hưởng và có kiểm soát tương ứng.
+Do not grant full administrative privileges to the issuer by default. If the target platform forces a broad privilege level, clearly document the blast radius and apply corresponding controls.
 
-## 4. Vòng đời của credential động
+## 4. Lifecycle of a dynamic credential
 
-### 4.1. Cấp phát
+### 4.1. Issuance
 
-Khi yêu cầu hợp lệ, bộ cấp phát tạo hoặc phát hành credential và ghi nhận quan hệ giữa:
+Upon a valid request, the issuer creates or issues the credential and records relationships among:
 
-- Danh tính bên yêu cầu.
-- Vai trò được cấp.
-- Tài nguyên đích.
-- Principal hoặc token được tạo.
-- Thời điểm cấp và thời hạn.
-- Tham chiếu quản lý vòng đời.
+- Requester identity.
+- Granted role.
+- Target resource.
+- Created principal or token.
+- Issuance time and expiration.
+- Lifecycle management reference.
 
-Nếu mỗi bản sao nhận một principal riêng, log tại đích có thể quy hoạt động về một lần cấp cụ thể tốt hơn so với việc mọi bản sao chia sẻ cùng tài khoản. Tuy nhiên, mức độ chi tiết thực tế còn phụ thuộc log của đích và chất lượng liên kết sự kiện.
+If each replica receives a separate principal, logs at the target can attribute activity to a specific grant better than when all replicas share one account. However, practical granularity still depends on target logs and event correlation quality.
 
-Không nhất thiết phải tạo credential mới cho mỗi câu truy vấn. Tần suất cấp cần cân bằng giữa ranh giới cô lập, tải của hệ thống đích và khả năng vận hành.
+It is unnecessary to create a new credential per query. Issuance frequency must balance isolation boundaries, target system load, and operability.
 
-### 4.2. Phân phối và sử dụng
+### 4.2. Distribution and usage
 
-Credential cần được chuyển qua kênh bảo vệ và chỉ tới thành phần cần sử dụng.
+Credentials must travel over protected channels and reach only the components that need them.
 
-Một số cách phân phối:
+Common distribution methods:
 
-| Cách phân phối | Điểm thuận lợi | Điều phải quản lý |
+| Distribution method | Advantages | What must be managed |
 |---|---|---|
-| Ứng dụng gọi trực tiếp bộ cấp phát | Ứng dụng hiểu vòng đời và có thể phản ứng chủ động | Tích hợp xác thực, retry, cache và bảo vệ log |
-| Agent hoặc sidecar cục bộ | Gom logic cấp phát và gia hạn | Quyền truy cập giữa tiến trình, đồng bộ file và tín hiệu cập nhật |
-| Tệp được cập nhật có kiểm soát | Phù hợp ứng dụng đọc cấu hình từ tệp | Quyền tệp, cập nhật nguyên tử, reload và xóa sau sử dụng |
-| Cơ chế danh tính của nền tảng | Có thể giảm việc phân phối bí mật lâu dài | Miền tin cậy, audience, ánh xạ quyền và xử lý token |
+| App calls issuer directly | App understands lifecycle and can react proactively | Auth integration, retries, caching, and log protection |
+| Local agent or sidecar | Centralizes issuance and renewal logic | Inter-process permissions, file sync, and update signals |
+| Controlled updated file | Fits apps reading config from files | File permissions, atomic updates, reloads, and cleanup |
+| Platform identity mechanism | Can reduce distribution of long-lived secrets | Trust domain, audience, permission mapping, and token handling |
 
-Không có cách phân phối nào tự loại bỏ mọi khả năng lộ bí mật. Dữ liệu vẫn có thể tồn tại trong bộ nhớ tiến trình, heap dump, crash dump, bản sao chẩn đoán hoặc tệp tạm.
+No distribution method eliminates all exposure possibilities. Data can still exist in process memory, heap dumps, crash dumps, diagnostic bundles, or temporary files.
 
-Đặc biệt, một sidecar nhận credential mới không bảo đảm ứng dụng chính đã sử dụng nó. Cần có cơ chế cập nhật và bằng chứng rằng kết nối mới thật sự dùng phiên bản mới.
+In particular, a sidecar receiving a new credential does not guarantee the main application is already using it. Update mechanisms and evidence that new connections actually use the new version are needed.
 
-### 4.3. Gia hạn
+### 4.3. Renewal
 
-Gia hạn có thể kéo dài thời gian sử dụng của cùng một credential hoặc lease, tùy cơ chế. Nó không nhất thiết tạo ra bí mật mới.
+Renewal can extend the usage window of the same credential or lease, depending on the mechanism. It does not necessarily generate a new secret.
 
-Phải phân biệt:
+Distinguish:
 
-- TTL của một lần cấp hoặc gia hạn.
-- Giới hạn tuổi tối đa.
-- Thời hạn mà tài nguyên đích thực sự thực thi.
-- Thời hạn của danh tính hoặc token dùng để yêu cầu gia hạn.
+- TTL of a single grant or renewal.
+- Maximum lifetime limit.
+- Expiration actually enforced by the target resource.
+- Expiration of the identity or token used to request renewal.
 
-Nếu tuổi tối đa là 90 phút, việc gia hạn nhiều lần không được mặc định biến credential thành tồn tại vô hạn. Đến giới hạn, workload có thể cần lấy một credential mới và chuyển đổi kết nối.
+If maximum lifetime is 90 minutes, repeated renewals must not implicitly turn the credential into a perpetual one. Upon reaching the limit, the workload may need to obtain a new credential and switch connections.
 
-Cũng không được giả định mọi credential đều gia hạn được. Phản hồi từ bộ cấp phát và chính sách thực tế phải quyết định hành vi.
+Nor should it be assumed every credential is renewable. Issuer responses and actual policy must govern behavior.
 
-### 4.4. Cấp mới và chuyển đổi
+### 4.4. Reissuance and transition
 
-Khi không thể gia hạn hoặc cần thay credential, workload lấy một credential mới, kiểm tra nó và chuyển các kết nối mới sang sử dụng.
+When renewal is impossible or the credential must be replaced, the workload obtains a new credential, verifies it, and routes new connections to use it.
 
-Có thể tồn tại một giai đoạn hai credential cùng hợp lệ để hoàn thành công việc đang chạy. Giai đoạn này cần có giới hạn và được quan sát; nếu không, hệ thống có thể tích lũy nhiều credential không còn ai quản lý.
+An overlap period where two credentials are valid may exist to finish in-flight work. This period must be bounded and observed; otherwise, the system can accumulate unmanaged credentials.
 
-Việc cấp mới không tự thu hồi credential cũ. Sau khi chuyển đổi, phải xử lý credential cũ theo kế hoạch.
+Issuing a new credential does not automatically revoke the old one. After switching over, handle the old credential per plan.
 
-### 4.5. Thu hồi và hết hạn
+### 4.5. Revocation and expiration
 
-Thu hồi có thể là:
+Revocation may take the form of:
 
-- Vô hiệu hóa hoặc xóa principal tại đích.
-- Loại khóa hay mapping được chấp nhận.
-- Thu hồi lease.
-- Thay đổi quyền để chặn truy cập.
-- Yêu cầu tài nguyên đích chấm dứt session.
-- Đợi token hết hạn khi không có cơ chế thu hồi tức thời, đồng thời áp dụng kiểm soát khác khi cần.
+- Disabling or deleting the principal at the target.
+- Removing accepted keys or mappings.
+- Revoking the lease.
+- Changing permissions to block access.
+- Asking the target resource to terminate sessions.
+- Waiting for token expiration when immediate revocation is unavailable, while applying other controls as needed.
 
-Điểm quan trọng là **trạng thái trong bộ cấp phát và trạng thái tại đích có thể không thay đổi cùng lúc**.
+The key point is that **state in the issuer and state at the target may not change simultaneously**.
 
-Một lease đã hết hạn có thể cần một tác vụ thu hồi liên hệ với cơ sở dữ liệu. Nếu tác vụ đó thất bại vì mất mạng, tài khoản tại đích có thể chưa bị loại. Ngược lại, token có thời điểm hết hạn được đích kiểm tra có thể tự ngừng được chấp nhận theo cơ chế token, nhưng vẫn có vấn đề về độ lệch thời gian, cache hoặc phiên đã thiết lập.
+An expired lease may require a revocation job contacting the database. If that job fails due to a network outage, the target account may not be removed yet. Conversely, a token whose expiration is checked by the target can stop being accepted automatically per token mechanics, yet clock skew, caching, or established sessions can still matter.
 
-Do đó, cần hiểu cơ chế thực thi của loại credential đang dùng thay vì chỉ nhìn một trường TTL.
+Therefore, understand the enforcement mechanism of the credential type in use rather than looking solely at a TTL field.
 
-## 5. Thiết kế TTL và thời điểm làm mới
+## 5. Designing TTL and refresh timing
 
-### 5.1. TTL là lựa chọn vận hành có ảnh hưởng tới rủi ro
+### 5.1. TTL is an operational choice affecting risk
 
-TTL ngắn giảm khoảng thời gian một credential bị đánh cắp có thể được dùng, nếu thời hạn đó được thực thi hiệu quả. Đồng thời, TTL ngắn làm workload phải phụ thuộc thường xuyên hơn vào bộ cấp phát và quá trình chuyển đổi.
+Short TTLs narrow the window in which a stolen credential can be used, provided that expiration is effectively enforced. At the same time, short TTLs make workloads rely more frequently on the issuer and transition processes.
 
-TTL dài giảm tần suất làm mới nhưng kéo dài thời gian tồn tại của credential. Cần đánh giá theo loại tài nguyên, mức quyền, khả năng thu hồi và đặc điểm tác vụ.
+Long TTLs reduce refresh frequency but extend credential lifetime. Evaluate based on resource type, privilege level, revocation capability, and task characteristics.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Workload chạy liên tục hay kết thúc nhanh?
-2. Mất bao lâu để cấp và kiểm tra credential?
-3. Có tác vụ hoặc giao dịch kéo dài không?
-4. Tài nguyên đích giới hạn số tài khoản hoặc token thế nào?
-5. Khi bộ cấp phát lỗi, credential hiện có còn dùng được đến lúc nào?
-6. Thu hồi có chấm dứt phiên đang mở hay chỉ ngăn xác thực mới?
+1. Does the workload run continuously or finish quickly?
+2. How long does it take to issue and verify a credential?
+3. Are there long-running tasks or transactions?
+4. How does the target resource limit account or token counts?
+5. When the issuer fails, until when does the existing credential remain usable?
+6. Does revocation terminate open sessions or only block new authentication?
 
-Không chọn TTL chỉ vì một giá trị mặc định có sẵn.
+Do not pick a TTL merely because of a built-in default value.
 
-### 5.2. Làm mới trước khi hết hạn
+### 5.2. Refresh before expiration
 
-Workload nên bắt đầu làm mới đủ sớm để còn thời gian xử lý độ trễ, thử lại có giới hạn và chuyển kết nối.
+Workloads should begin refreshing early enough to allow time for latency, bounded retries, and connection switching.
 
-Một cách suy nghĩ:
+One way to frame it:
 
 ```text
-Ngân sách thời gian còn lại
-    > thời gian yêu cầu cấp/gia hạn
-    + thời gian kiểm tra credential mới
-    + thời gian chuyển đổi cần thiết
-    + dự phòng sai lệch và biến động
+Remaining time budget
+    > issuance/renewal request time
+    + new credential verification time
+    + required switchover time
+    + skew and variance buffer
 ```
 
-Không cần biến biểu thức này thành một con số cố định cho mọi dịch vụ. Cần đo hành vi thực tế và dùng thời hạn mà bộ cấp phát trả về, thay vì luôn giả định yêu cầu xin 20 phút sẽ nhận đủ 20 phút.
+Do not turn this expression into a rigid constant across all services. Measure actual behavior and use the expiration returned by the issuer, rather than always assuming a request for 20 minutes will receive a full 20 minutes.
 
-Các bản sao nên phân tán thời điểm làm mới bằng jitter có giới hạn. Nếu tất cả cùng làm mới ở một thời điểm, một đợt tăng tải có thể làm hệ thống cấp phát quá tải.
+Replicas should spread refresh times using bounded jitter. If all refresh at the exact same moment, a load spike can overwhelm the issuing system.
 
-Jitter không được đẩy thời điểm làm mới vượt quá giới hạn an toàn. Thử lại cũng không được tự kéo dài hiệu lực credential trong nhận thức của ứng dụng.
+Jitter must not push refresh timing past safe limits. Retries also must not artificially extend credential validity in the application's perception.
 
-### 5.3. Không suy ra thời hạn từ thời gian cache
+### 5.3. Do not infer expiration from cache time
 
-Nếu ứng dụng cache credential trong 10 phút nhưng credential thực tế chỉ còn hiệu lực 3 phút, thời gian cache không làm credential sống thêm.
+If an application caches a credential for 10 minutes while the credential actually has only 3 minutes left, cache duration does not keep the credential alive longer.
 
-Ứng dụng cần lưu metadata vòng đời cùng credential và kiểm tra thời hạn trước các thao tác cần xác thực mới. Khi sử dụng thời điểm tuyệt đối, cần xem xét đồng bộ đồng hồ; khi tính khoảng thời gian nội bộ, tránh để thay đổi đồng hồ hệ thống làm sai lịch xử lý.
+Applications should store lifecycle metadata alongside credentials and check expiration before operations requiring fresh authentication. When using absolute timestamps, account for clock synchronization; when measuring internal intervals, avoid letting system clock adjustments skew scheduling.
 
-Không tự cộng thêm một “khoảng ân hạn” mà hệ thống đích không bảo đảm. Nếu kết nối còn hoạt động sau hết hạn, đó là hành vi cần hiểu và kiểm soát, không phải quyền gia hạn do ứng dụng tự đặt ra.
+Do not add a self-invented “grace period” not guaranteed by the target system. If a connection still works after expiration, that is behavior to understand and control, not an application-granted extension right.
 
-## 6. Connection pool và công việc đang chạy
+## 6. Connection pools and in-flight work
 
-Credential động thường thất bại trong thực tế không phải ở bước cấp phát mà ở bước đưa credential mới vào những kết nối đang được ứng dụng quản lý.
+Dynamic credentials often fail in practice not at issuance, but when introducing new credentials into connections managed by the application.
 
-### 6.1. Đổi cấu hình không đổi các kết nối đã tồn tại
+### 6.1. Changing config does not change existing connections
 
-Một connection pool có thể tạo nhiều kết nối bằng credential cũ. Khi tệp cấu hình đổi mật khẩu, các kết nối đó có thể vẫn mở, trong khi những kết nối tạo mới bắt đầu thất bại hoặc dùng một credential khác.
+A connection pool may have opened multiple connections with the old credential. When a config file updates the password, those connections may remain open while newly created connections start failing or use a different credential.
 
-Cần phân biệt:
+Distinguish:
 
-- Credential của thế hệ pool hiện tại.
-- Kết nối đã được xác thực.
-- Giao dịch đang dùng kết nối.
-- Credential sẽ được dùng cho kết nối tạo mới.
+- Credential of the current pool generation.
+- Already-authenticated connections.
+- Transactions currently using connections.
+- Credential to be used for newly opened connections.
 
-Nếu thư viện pool không hỗ trợ cập nhật credential an toàn, có thể cần tạo một thế hệ pool mới thay vì sửa trực tiếp đối tượng đang hoạt động.
+If the pooling library does not support safe credential updates, creating a new pool generation may be required instead of mutating the active object directly.
 
-### 6.2. Chuyển pool theo thế hệ
+### 6.2. Generational pool switching
 
-Một quy trình thường dùng:
+A common workflow:
 
-1. Lấy credential mới khi credential cũ vẫn còn đủ thời gian sử dụng.
-2. Tạo pool mới với số kết nối khởi tạo được kiểm soát.
-3. Kiểm tra xác thực và một thao tác phù hợp với quyền được cấp.
-4. Chuyển các yêu cầu mới sang pool mới.
-5. Dừng nhận yêu cầu mới vào pool cũ.
-6. Cho công việc đang chạy hoàn tất trong giới hạn đã định.
-7. Đóng pool cũ và thu hồi credential cũ khi phù hợp.
-8. Ghi kết quả chuyển đổi.
+1. Obtain new credential while old credential still has sufficient remaining lifetime.
+2. Create a new pool with controlled initial connections.
+3. Verify authentication and an operation matching granted permissions.
+4. Route new requests to the new pool.
+5. Stop admitting new requests to the old pool.
+6. Allow in-flight work to finish within a defined deadline.
+7. Close the old pool and revoke the old credential when appropriate.
+8. Record switchover results.
 
 ```mermaid
 flowchart LR
-    A["Pool A dùng credential A"] --> B["Lấy credential B"]
-    B --> C["Tạo và kiểm tra pool B"]
-    C --> D["Yêu cầu mới sang B"]
-    D --> E["Drain pool A có giới hạn"]
-    E --> F["Đóng A, xử lý credential A"]
+    A["Pool A uses credential A"] --> B["Obtain credential B"]
+    B --> C["Create and verify pool B"]
+    C --> D["New requests to B"]
+    D --> E["Bounded drain of pool A"]
+    E --> F["Close A, handle credential A"]
 ```
 
-Giai đoạn drain phải phù hợp với thời gian còn lại và khả năng thu hồi ở đích. Không để giao dịch kéo dài vô hạn khiến credential cũ không bao giờ được thu dọn.
+The drain phase must fit within remaining lifetime and target revocation capability. Do not let long transactions drag on indefinitely, preventing old credentials from ever being cleaned up.
 
-### 6.3. Khi đang có sự cố bảo mật
+### 6.3. During a security incident
 
-Nếu credential cũ bị nghi lộ và đang bị sử dụng trái phép, ưu tiên thu hồi có thể làm giao dịch đang chạy thất bại. Thiết kế ứng dụng cần chấp nhận quyết định containment thay vì yêu cầu giữ credential cũ đến khi mọi công việc thuận tiện kết thúc.
+If the old credential is suspected compromised and actively misused, prioritizing revocation may cause in-flight transactions to fail. Application design must accept containment decisions rather than demanding old credentials stay alive until all work conveniently finishes.
 
-Việc thử lại một giao dịch sau khi mất kết nối cũng cần xem xét kết quả nghiệp vụ. Nếu lệnh thanh toán đã thành công nhưng phản hồi bị mất, chạy lại toàn bộ giao dịch có thể tạo tác dụng phụ trùng.
+Retrying a transaction after connection loss must also consider business outcomes. If a payment command succeeded yet the response was lost, rerunning the full transaction can create duplicate side effects.
 
-Vì vậy, retry kết nối và retry thao tác nghiệp vụ là hai vấn đề khác nhau. Cơ chế idempotency của nghiệp vụ vẫn cần tồn tại dù credential được quản lý tốt.
+Thus, connection retries and business operation retries are two separate problems. Business idempotency mechanisms are still needed even when credentials are well managed.
 
-### 6.4. Mã giả quản lý một thế hệ credential
+### 6.4. Pseudocode for managing a credential generation
 
-Đoạn sau mô tả ý tưởng điều phối, không phải API của thư viện hay sản phẩm cụ thể.
+The following illustrates orchestration concepts, not an API of a specific library or product.
 
 ```text
 function refresh_generation(current):
@@ -342,179 +342,179 @@ function refresh_generation(current):
         record_generation_retired()
 ```
 
-Trong triển khai thật, cần quản lý cả trường hợp tiến trình chết sau khi chuyển pool nhưng trước khi thu hồi credential cũ. Một tác vụ đối soát phía bộ cấp phát giúp xử lý những vòng đời không nhận được tín hiệu kết thúc từ workload.
+In real deployments, also handle process crashes occurring after switching pools but before revoking the old credential. An issuer-side reconciliation task helps handle lifecycles where workloads never send completion signals.
 
-## 7. Ví dụ: dịch vụ xử lý đơn hàng
+## 7. Example: order processing service
 
-### 7.1. Thiết kế ban đầu
+### 7.1. Initial design
 
-Một dịch vụ có sáu bản sao dùng chung tài khoản cơ sở dữ liệu với mật khẩu lâu dài. Tài khoản có quyền rộng hơn nhu cầu chạy ứng dụng, vì nó cũng được dùng cho migration.
+A service with six replicas shares a database account with a long-lived password. The account has broader permissions than runtime needs because it is also used for migrations.
 
-Các vấn đề:
+Problems:
 
-- Một bản sao bị xâm nhập làm lộ credential dùng được từ các bản sao khác nếu không có ràng buộc bổ sung.
-- Không dễ phân biệt truy vấn của từng bản sao trong log tài khoản.
-- Đổi mật khẩu yêu cầu phối hợp cả sáu bản sao.
-- Quyền migration tồn tại trong mọi tiến trình chạy thường xuyên.
+- Compromising one replica exposes a credential usable from other replicas if no extra bindings exist.
+- Not easy to distinguish queries per replica in account logs.
+- Rotating passwords requires coordinating all six replicas.
+- Migration permissions exist inside every routinely running process.
 
-### 7.2. Thiết kế dùng credential động
+### 7.2. Design using dynamic credentials
 
-Tách danh tính và quyền:
+Separate identities and permissions:
 
-| Workload | Vai trò credential | Quyền dự kiến |
+| Workload | Credential role | Expected permissions |
 |---|---|---|
-| Ứng dụng xử lý đơn hàng | order-runtime | Các thao tác dữ liệu cần cho nghiệp vụ |
-| Tác vụ migration | order-migration | Quyền thay đổi cấu trúc trong phạm vi được phê duyệt |
-| Tác vụ báo cáo | order-reporting | Chỉ đọc tập dữ liệu phù hợp |
+| Order processing app | order-runtime | Data operations needed for business logic |
+| Migration task | order-migration | Schema modification rights within approved scope |
+| Reporting task | order-reporting | Read-only on appropriate datasets |
 
-Mỗi bản sao ứng dụng có thể nhận một credential riêng cho một khoảng thời gian, nếu tài nguyên đích và hệ thống cấp phát đáp ứng được tải tài khoản. Credential runtime không được phép xin quyền migration.
+Each application replica can receive a separate credential for a time window, if the target resource and issuer can handle the principal load. Runtime credentials must not be permitted to request the migration role.
 
-Khi một bản sao dừng, nó yêu cầu thu hồi credential của mình. Nếu tiến trình dừng đột ngột, cơ chế hết hạn và đối soát phía bộ cấp phát tiếp tục chịu trách nhiệm.
+When a replica stops, it requests revocation of its credential. If the process terminates abruptly, expiration and issuer-side reconciliation continue handling accountability.
 
-### 7.3. Luồng vận hành
+### 7.3. Operational flow
 
 ```text
-Bản sao A khởi động
-    -> chứng minh danh tính order-service trong production
-    -> được ánh xạ sang order-runtime
-    -> nhận credential A1 và metadata vòng đời
-    -> mở pool A1
-    -> bắt đầu phục vụ
+Replica A starts
+    -> proves identity order-service in production
+    -> mapped to order-runtime
+    -> receives credential A1 and lifecycle metadata
+    -> opens pool A1
+    -> starts serving
 
-Đến thời điểm làm mới
-    -> lấy A2 hoặc gia hạn theo phản hồi thực tế
-    -> nếu lấy A2: kiểm tra pool mới, chuyển yêu cầu, drain A1
-    -> thu hồi A1 và lưu kết quả
+At refresh time
+    -> obtains A2 or renews per actual response
+    -> if obtaining A2: verifies new pool, switches requests, drains A1
+    -> revokes A1 and stores result
 
-Bản sao A bị nghi xâm nhập
-    -> chặn khả năng xin credential mới của danh tính liên quan
-    -> xử lý credential và phiên đã cấp cho A
-    -> cô lập workload và điều tra
-    -> kiểm tra những quyền hoặc dữ liệu đã bị tác động
+Replica A suspected compromised
+    -> block related identity from requesting new credentials
+    -> handle credentials and sessions issued to A
+    -> isolate workload and investigate
+    -> check which permissions or data were impacted
 ```
 
-Chỉ thu hồi A1 nhưng vẫn để workload bị xâm nhập tiếp tục xác thực với bộ cấp phát là chưa đủ: nó có thể xin A2. Khi xử lý sự cố, phải quản lý cả đường cấp mới và những quyền đã cấp.
+Revoking A1 while letting the compromised workload continue authenticating to the issuer is insufficient: it can request A2. During incident response, manage both the issuance path and granted permissions.
 
-### 7.4. Những giới hạn còn lại
+### 7.4. Remaining limitations
 
-Credential động không ngăn một ứng dụng bị chiếm quyền thực hiện mọi hành động mà credential hiện tại cho phép. Nó cũng không thu hồi dữ liệu mà kẻ tấn công đã đọc.
+Dynamic credentials do not stop a hijacked application from performing every action the current credential permits. Nor do they retrieve data an attacker has already read.
 
-Do đó, vẫn cần least privilege, giới hạn tài nguyên, phân đoạn truy cập, kiểm soát dữ liệu và khả năng phát hiện hành vi bất thường. Credential động giải quyết một phần vòng đời truy cập, không thay thế toàn bộ thiết kế an toàn của ứng dụng.
+Therefore, least privilege, resource limits, access segmentation, data controls, and anomaly detection remain necessary. Dynamic credentials solve part of the access lifecycle, not the entire application security design.
 
-## 8. Xử lý lỗi và tính sẵn sàng
+## 8. Error handling and availability
 
-### 8.1. Bộ cấp phát không truy cập được
+### 8.1. Issuer unreachable
 
-Nếu credential hiện tại còn hiệu lực và chính sách cho phép, workload có thể tiếp tục dùng nó trong phạm vi thời hạn. Đồng thời, cần thử lại có backoff, jitter và giới hạn rõ ràng.
+If the current credential remains valid and policy allows, the workload may continue using it within its validity window. Simultaneously, retry with backoff, jitter, and clear bounds.
 
-Khi credential đã hết hiệu lực hoặc không còn đủ điều kiện sử dụng, workload phải xử lý lỗi theo thiết kế: ngừng nhận phần công việc cần tài nguyên, trả lỗi có kiểm soát hoặc chuyển sang chế độ giảm chức năng phù hợp.
+Once the credential expires or no longer meets usage conditions, the workload must handle failure as designed: stop accepting work needing that resource, return controlled errors, or enter an appropriate degraded mode.
 
-Không tự động rơi về một mật khẩu quản trị tĩnh giấu trong mã nguồn. Đường phục hồi đặc biệt, nếu cần, phải được thiết kế và kiểm soát như một cơ chế khẩn cấp riêng.
+Never automatically fall back to a static admin password hidden in source code. Special recovery paths, if needed, must be designed and controlled as distinct emergency mechanisms.
 
-### 8.2. Cấp được ở đích nhưng phản hồi bị mất
+### 8.2. Provisioned at target, but response lost
 
-Bộ cấp phát có thể đã tạo tài khoản nhưng không nhận hoặc không trả được phản hồi. Nếu bên gọi lặp lại mù quáng, nhiều tài khoản không còn chủ sở hữu có thể xuất hiện.
+The issuer may have created the account without receiving or returning the response. If the caller blindly retries, multiple ownerless accounts may appear.
 
-Cách xử lý gồm:
+Mitigations include:
 
-- Có mã thao tác để đối soát khi nền tảng hỗ trợ.
-- Ghi trạng thái cấp phát theo từng bước mà không lưu bí mật sai nơi.
-- Phân biệt lỗi xác định với kết quả chưa rõ.
-- Tìm và xử lý principal mồ côi.
-- Không giả định một API tạo credential hỗ trợ idempotency nếu chưa có bảo đảm đó.
+- Having operation IDs for reconciliation when the platform supports it.
+- Recording issuance state step-by-step without storing secrets in the wrong places.
+- Distinguishing deterministic errors from uncertain outcomes.
+- Finding and cleaning up orphaned principals.
+- Not assuming a credential creation API is idempotent unless guaranteed.
 
-### 8.3. Thu hồi thất bại
+### 8.3. Revocation failure
 
-Thu hồi thất bại cần được coi là một trạng thái tồn tại thật, có rủi ro, thay vì chỉ là một dòng cảnh báo không ai xử lý.
+Failed revocation must be treated as a real, risky state rather than an ignored warning line.
 
-Ví dụ, database mất kết nối nên bộ cấp phát không thể vô hiệu hóa tài khoản. Hệ thống cần ghi nhận credential còn chờ thu hồi, thử lại theo chính sách và cảnh báo khi quá hạn.
+For example, a database loses connectivity so the issuer cannot disable an account. The system must record the credential as pending revocation, retry per policy, and alert when overdue.
 
-Nếu cần containment ngay, có thể phải phối hợp chủ tài nguyên dùng biện pháp khác. Một sự kiện “lease expired” không đủ để xác nhận quyền tại đích đã bị loại.
+If immediate containment is required, coordinating with the resource owner for alternative measures may be necessary. A “lease expired” event is insufficient to confirm target permissions were removed.
 
-### 8.4. Tăng tải khi triển khai hoặc khởi động lại
+### 8.4. Load spikes during deployments or restarts
 
-Khi nhiều bản sao cùng khởi động, nhu cầu xác thực và cấp credential tăng đồng thời. Cần tính đến:
+When many replicas start simultaneously, authentication and credential issuance demand surges concurrently. Account for:
 
-- Hạn mức yêu cầu của bộ cấp phát.
-- Chi phí tạo tài khoản tại cơ sở dữ liệu.
-- Giới hạn kết nối.
-- Số principal còn chờ thu hồi.
-- Tải kiểm chứng credential và khởi tạo pool.
-- Khả năng hàng đợi và đối soát.
+- Issuer request rate limits.
+- Account creation cost on the database.
+- Connection limits.
+- Number of principals pending revocation.
+- Credential verification and pool initialization load.
+- Queueing and reconciliation capacity.
 
-Giới hạn tốc độ khởi động, phân tán làm mới và giảm số kết nối tạo sẵn có thể giúp kiểm soát tải. Không giải quyết vấn đề bằng cách chia sẻ một credential đặc quyền cho toàn bộ hệ thống mà không đánh giá lại phạm vi ảnh hưởng.
+Startup rate limiting, staggered refreshes, and reducing pre-warmed connections can help control load. Do not solve load issues by sharing one privileged credential across the entire system without re-evaluating blast radius.
 
-### 8.5. Tác vụ chạy lâu hơn TTL
+### 8.5. Tasks running longer than TTL
 
-Một tác vụ nhiều giờ không nhất thiết cần một credential sống nhiều giờ. Có thể gia hạn theo chính sách hoặc lấy credential mới giữa các giai đoạn khi ứng dụng hỗ trợ.
+A multi-hour job does not necessarily need a multi-hour credential. It can renew per policy or obtain new credentials between stages if the application supports it.
 
-Tuy nhiên, nếu một giao dịch không thể chuyển kết nối giữa chừng, cần thiết kế thời hạn phù hợp hoặc chia lại công việc. Không giả định ứng dụng có thể thay credential giữa mọi loại thao tác.
+However, if a transaction cannot switch connections mid-way, design appropriate lifetimes or split the work. Do not assume an application can swap credentials across every kind of operation.
 
-## 9. Bảo vệ credential trong ứng dụng và hạ tầng
+## 9. Protecting credentials in applications and infrastructure
 
-### 9.1. Hạn chế nơi bí mật xuất hiện
+### 9.1. Limit where secrets appear
 
-Credential không nên được đưa vào:
+Credentials should not enter:
 
-- Log ứng dụng và log request/response.
-- Thông báo lỗi, ticket hoặc tin nhắn vận hành.
-- URL hoặc tham số dòng lệnh có thể bị ghi nhận.
-- Container image, mã nguồn và cấu hình được công khai rộng.
-- Artifact build hoặc tệp cấu hình tạm không được quản lý.
-- Endpoint debug hoặc bản dump được nhiều người truy cập.
+- Application logs and request/response logs.
+- Error messages, tickets, or operational chat messages.
+- URLs or command-line arguments that may be logged.
+- Container images, source code, and widely shared configurations.
+- Unmanaged build artifacts or temporary configuration files.
+- Debug endpoints or dumps accessible to many people.
 
-Biến môi trường không tự bảo đảm bí mật. Công cụ chẩn đoán, tiến trình con và cơ chế thu thập thông tin có thể làm dữ liệu xuất hiện ở những nơi không mong muốn.
+Environment variables do not guarantee secrecy by themselves. Diagnostic tools, child processes, and telemetry collectors can expose data in unintended places.
 
-Cũng không nên tuyên bố credential “chỉ nằm trong RAM” là đã an toàn tuyệt đối. Bộ nhớ vẫn thuộc phạm vi bảo vệ của hệ điều hành, tiến trình và cơ chế thu thập chẩn đoán.
+Nor should anyone claim a credential “only in RAM” is completely safe. Memory remains within the protection boundary of the OS, processes, and diagnostic collection mechanisms.
 
-### 9.2. Quyền truy cập agent và file phân phối
+### 9.2. Agent and file distribution permissions
 
-Nếu agent ghi credential vào tệp, cần quản lý:
+If an agent writes credentials to a file, manage:
 
-- Chủ sở hữu và quyền đọc tối thiểu.
-- Ranh giới giữa container hoặc tiến trình.
-- Cách cập nhật tệp để ứng dụng không đọc nội dung dở dang.
-- Cách thông báo và xác nhận reload.
-- Khả năng tệp bị đưa vào bản sao lưu hoặc gói chẩn đoán.
-- Xử lý khi workload kết thúc.
+- Ownership and minimal read permissions.
+- Boundaries between containers or processes.
+- How files are updated so apps do not read partial contents.
+- How reloads are signaled and verified.
+- Risk of files entering backups or diagnostic bundles.
+- Cleanup when the workload terminates.
 
-Một tệp được cập nhật nguyên tử giải quyết vấn đề đọc một phần nội dung, nhưng chưa giải quyết việc ứng dụng giữ credential cũ trong bộ nhớ hoặc pool.
+Atomically updated files solve partial reads, yet do not solve applications holding old credentials in memory or pools.
 
-### 9.3. Kiểm soát đường xin credential mới
+### 9.3. Controlling the path to request new credentials
 
-Bên tấn công lấy được credential đích chỉ có thể dùng nó trong phạm vi được cấp. Bên tấn công kiểm soát danh tính có quyền cấp mới có thể tiếp tục lấy các credential tiếp theo.
+An attacker obtaining a target credential can only use it within its granted scope. An attacker controlling the identity authorized to issue new credentials can continue obtaining subsequent credentials.
 
-Cần giám sát:
+Monitor:
 
-- Tần suất yêu cầu bất thường.
-- Vai trò hoặc tài nguyên được yêu cầu ngoài mô hình bình thường.
-- Yêu cầu đến từ môi trường hoặc vị trí không phù hợp.
-- Sự kiện xác thực của workload đã được đánh dấu bị xâm nhập.
-- Việc cấp credential sau khi workload được cho là đã dừng.
+- Unusual request frequency.
+- Roles or resources requested outside normal patterns.
+- Requests arriving from inappropriate environments or locations.
+- Authentication events for workloads already flagged as compromised.
+- Credential issuance after a workload is supposed to have stopped.
 
-Khả năng thu hồi một lần cấp và khả năng chặn danh tính xin thêm credential phải được thiết kế riêng.
+The ability to revoke a single grant and the ability to block an identity from requesting further credentials must be designed separately.
 
-## 10. Bằng chứng kiểm toán và đối soát
+## 10. Audit evidence and reconciliation
 
-### 10.1. Cần liên kết những sự kiện nào?
+### 10.1. Which events must be linked?
 
-Một chuỗi bằng chứng hữu ích là:
+A useful evidence chain is:
 
 ```text
 Workload identity
-    -> sự kiện xác thực với bộ cấp phát
-    -> quyết định chính sách và vai trò
-    -> sự kiện cấp credential
-    -> principal hoặc phiên tại tài nguyên đích
-    -> gia hạn, cấp thay thế hoặc thu hồi
-    -> kết quả thực thi tại đích
+    -> authentication event to issuer
+    -> policy and role decision
+    -> credential issuance event
+    -> principal or session at target resource
+    -> renewal, replacement issuance, or revocation
+    -> execution outcome at target
 ```
 
-Nếu thiếu mắt xích giữa principal tạm thời và workload gốc, việc tạo nhiều tài khoản ngắn hạn có thể khiến điều tra khó hơn thay vì dễ hơn.
+Without links between temporary principals and the source workload, creating many short-lived accounts can make investigations harder rather than easier.
 
-Không dùng credential thật làm khóa đối chiếu trong log. Có thể dùng mã sự kiện, mã thao tác và tham chiếu vòng đời được kiểm soát. Các tham chiếu này cũng có thể là metadata nhạy cảm và cần quyền truy cập phù hợp.
+Do not use actual credentials as correlation keys in logs. Use event IDs, operation IDs, and controlled lifecycle references. These references can also be sensitive metadata and require appropriate access controls.
 
-### 10.2. Hồ sơ minh họa không chứa bí mật
+### 10.2. Illustrative secret-free record
 
 ```yaml
 issuance_event: ISSUE-DEMO-028
@@ -532,104 +532,104 @@ policy_decision_reference: POLICY-DEMO-014
 revocation_state: pending
 ```
 
-Ví dụ thể hiện TTL được cấp có thể khác TTL yêu cầu. Nó không chứa password, access token, private key hay bằng chứng bearer có thể dùng để xác thực.
+The example shows that granted TTL may differ from requested TTL. It contains no passwords, access tokens, private keys, or bearer proofs usable for authentication.
 
-Không ghi “revoked” chỉ vì đã gửi yêu cầu thu hồi. Cần phân biệt yêu cầu đã tiếp nhận, tác vụ đã hoàn tất và kết quả đã được kiểm chứng ở đích theo khả năng hệ thống.
+Do not mark “revoked” merely because a revocation request was sent. Distinguish request accepted, task completed, and outcome verified at the target per system capability.
 
-### 10.3. Những chỉ số có ích
+### 10.3. Useful metrics
 
-| Chỉ số | Vấn đề giúp phát hiện |
+| Metric | Issues it helps detect |
 |---|---|
-| Tỷ lệ cấp phát thành công và độ trễ | Khả năng đáp ứng nhu cầu của workload |
-| Số lần làm mới thất bại gần hết hạn | Nguy cơ gián đoạn sắp xảy ra |
-| Số credential hoặc principal mồ côi | Vòng đời cấp phát bị bỏ dở |
-| Số lượt thu hồi đang chờ và tuổi của chúng | Khoảng trống giữa lease và trạng thái thật |
-| Thời gian chuyển pool | Khả năng thích nghi với vòng đời ngắn |
-| Số lượt cấp mới theo workload và vai trò | Hành vi bất thường hoặc cấu hình retry sai |
-| Quyền thực tế so với quyền dự kiến | Drift hoặc mẫu cấp quyền quá rộng |
-| Số lần sử dụng đường khẩn cấp | Vấn đề sẵn sàng hoặc lạm dụng cơ chế dự phòng |
+| Issuance success rate and latency | Ability to meet workload demand |
+| Renewal failures near expiration | Imminent disruption risk |
+| Orphaned credentials or principals | Abandoned issuance lifecycles |
+| Pending revocations and their age | Gap between lease and actual state |
+| Pool switchover duration | Adaptability to short lifecycles |
+| Reissuances by workload and role | Abnormal behavior or faulty retry configs |
+| Actual vs. expected permissions | Drift or overly broad permission templates |
+| Emergency path usage count | Availability issues or fallback mechanism abuse |
 
-Tránh biến các mã principal ngắn hạn thành nhãn metric không giới hạn, vì số lượng nhãn có thể tăng rất nhanh. Log hoặc hệ thống truy vấn sự kiện phù hợp hơn cho việc theo dõi từng lần cấp; metric nên có phạm vi tổng hợp được kiểm soát.
+Avoid turning short-lived principal IDs into unbounded metric labels, as label cardinality can explode rapidly. Logs or event query systems are better suited for tracking individual grants; metrics should have controlled aggregation scopes.
 
-## 11. Lộ trình áp dụng cho một dịch vụ
+## 11. Adoption roadmap for a service
 
-### Bước 1: Kiểm kê phụ thuộc và quyền hiện tại
+### Step 1: Inventory current dependencies and permissions
 
-Xác định ứng dụng nào dùng credential, có bao nhiêu bản sao, kết nối tới tài nguyên nào và quyền thực sự cần cho luồng chạy thường xuyên.
+Determine which apps use credentials, how many replicas exist, which resources they connect to, and what permissions are genuinely needed for routine flows.
 
-Tách tài khoản runtime với tài khoản triển khai, migration hoặc quản trị trước khi tự động hóa việc cấp quyền. Nếu cấp động một tập quyền quá rộng, mức quyền vẫn quá rộng.
+Separate runtime accounts from deployment, migration, or administrative accounts before automating issuance. Dynamically issuing an overly broad permission set still leaves privileges too broad.
 
-### Bước 2: Chọn ranh giới cấp phát
+### Step 2: Choose issuance boundaries
 
-Quyết định credential được cấp theo dịch vụ, bản sao, job hoặc một ranh giới khác. Cân nhắc cô lập, khả năng quy trách nhiệm và tải tạo principal.
+Decide whether credentials are issued per service, replica, job, or another boundary. Weigh isolation, accountability, and principal creation load.
 
-Ví dụ, một job độc lập có thể phù hợp với credential riêng theo lần chạy. Một dịch vụ có nhiều request mỗi giây thường không nên mặc định tạo tài khoản cơ sở dữ liệu mới cho từng request.
+For example, an independent job may suit per-run credentials. A service handling many requests per second should generally not create a new database account per request by default.
 
-### Bước 3: Thiết lập xác thực và chính sách phía bộ cấp phát
+### Step 3: Establish authentication and issuer-side policies
 
-Chỉ tin các nguồn danh tính đã định nghĩa. Ánh xạ workload sang role được phê duyệt và giới hạn tài nguyên đích.
+Trust only defined identity sources. Map workloads to approved roles and restrict target resources.
 
-Kiểm tra cả tình huống bị từ chối: sai môi trường, sai audience, sai identity, yêu cầu vai trò vượt quyền hoặc bằng chứng hết hạn.
+Also test denied cases: wrong environment, wrong audience, wrong identity, over-privileged role requests, or expired proofs.
 
-### Bước 4: Tích hợp vòng đời vào ứng dụng
+### Step 4: Integrate lifecycle into the application
 
-Bổ sung lịch làm mới, quản lý pool, xử lý hết hạn và cơ chế bảo vệ log. Nếu dùng agent, xác định trách nhiệm giữa agent và ứng dụng.
+Add refresh scheduling, pool management, expiration handling, and log protection. If using an agent, define responsibilities between agent and application.
 
-Thử các tình huống mất phản hồi, gia hạn bị từ chối, ứng dụng dừng đột ngột và thu hồi thất bại. Mục tiêu là hiểu trạng thái còn lại, không chỉ thấy happy path chạy được.
+Test loss of response, denied renewals, abrupt app stops, and failed revocations. The goal is understanding residual state, not only seeing the happy path work.
 
-### Bước 5: Triển khai có kiểm soát
+### Step 5: Controlled rollout
 
-Bắt đầu ở phạm vi có thể quan sát và khôi phục. Đo độ trễ cấp phát, lỗi kết nối, tải principal và độ ổn định chuyển đổi.
+Start in an observable, recoverable scope. Measure issuance latency, connection errors, principal load, and switchover stability.
 
-Nếu duy trì credential tĩnh trong giai đoạn chuyển đổi, cần giới hạn người dùng, thời gian và khả năng fallback. Khi cơ chế động đã được chấp nhận, thu hồi credential cũ thay vì để nó trở thành một cửa truy cập lâu dài bị quên.
+If maintaining static credentials during transition, restrict users, duration, and fallback capability. Once the dynamic mechanism is accepted, revoke the old credential instead of letting it become a forgotten long-lived backdoor.
 
-### Bước 6: Vận hành và đối soát định kỳ
+### Step 6: Operate and reconcile periodically
 
-Đối soát danh sách principal tại đích với các lần cấp hợp lệ. Theo dõi drift về quyền, credential chờ thu hồi và workload không còn tồn tại.
+Reconcile target principal lists against valid grants. Track permission drift, credentials awaiting revocation, and workloads that no longer exist.
 
-Đánh giá lại TTL và ranh giới cấp phát khi số bản sao, lưu lượng, thời gian giao dịch hoặc mô hình quyền thay đổi.
+Re-evaluate TTL and issuance boundaries when replica counts, traffic, transaction durations, or permission models change.
 
-## 12. Sai lầm thường gặp
+## 12. Common pitfalls
 
-| Sai lầm | Vì sao chưa đáp ứng mục tiêu | Hướng sửa |
+| Pitfall | Why it falls short | Remediation |
 |---|---|---|
-| Gọi bí mật đọc từ vault là credential động dù mọi bản sao dùng cùng mật khẩu lâu dài | Vòng đời và phạm vi chia sẻ chưa thay đổi | Phân biệt phân phối bí mật với cấp credential mới |
-| Cấp role quản trị cho mọi workload | TTL ngắn không bù được quyền quá rộng | Ánh xạ quyền tối thiểu theo nhiệm vụ |
-| Chỉ quản lý TTL trong ứng dụng | Đích có thể vẫn chấp nhận credential | Xác định và kiểm chứng cơ chế thực thi tại đích |
-| Gia hạn liên tục mà không có giới hạn tuổi | Credential ngắn hạn có thể trở thành tồn tại lâu dài | Tôn trọng giới hạn và chuyển credential khi cần |
-| Thu hồi credential nhưng để workload bị xâm nhập xin cái mới | Đường cấp mới vẫn bị kiểm soát bởi bên tấn công | Chặn danh tính hoặc điều kiện cấp liên quan |
-| Đổi tệp credential mà không xử lý pool | Kết nối cũ vẫn dùng vòng đời trước | Quản lý thế hệ kết nối và drain |
-| Ghi đầy đủ phản hồi API để debug | Secret hoặc token đi vào log | Lọc dữ liệu từ đầu và dùng mã tham chiếu |
-| Tự fallback về mật khẩu đặc quyền tĩnh | Tạo đường truy cập vượt qua cơ chế chính | Thiết kế chế độ lỗi và cơ chế khẩn cấp được kiểm soát |
-| Coi hết lease là đã thu hồi thành công | Tác vụ tại đích có thể thất bại | Theo dõi kết quả và đối soát |
-| Dùng cùng danh tính cho nhiều môi trường | Khó cô lập và dễ cấp sai quyền | Phân tách miền tin cậy, chính sách và phạm vi |
+| Calling vault-read secrets dynamic even though all replicas use the same long-lived password | Lifecycle and sharing scope have not changed | Distinguish secret distribution from issuing new credentials |
+| Granting admin role to every workload | Short TTL does not compensate for overly broad permissions | Map minimum permissions per task |
+| Managing TTL only inside the app | Target may still accept the credential | Identify and verify enforcement at the target |
+| Renewing continuously without max lifetime | Short-lived credentials can become long-lived | Enforce lifetime caps and rotate credentials as needed |
+| Revoking credential while letting compromised workload request new ones | Issuance path remains controlled by attacker | Block the identity or related issuance conditions |
+| Updating credential file without handling pools | Old connections remain on previous lifecycle | Manage connection generations and draining |
+| Logging full API responses for debugging | Secrets or tokens enter logs | Filter data upfront and use reference IDs |
+| Silently falling back to static privileged passwords | Creates bypass around primary control | Design controlled failure modes and emergency mechanisms |
+| Treating lease expiration as successful revocation | Target task may have failed | Monitor outcomes and reconcile |
+| Using the same identity across environments | Hard to isolate and prone to mis-scoping permissions | Separate trust domains, policies, and scopes |
 
-## 13. Thực hành phân tích
+## 13. Analysis exercise
 
-Một tác vụ xuất báo cáo chạy 50 phút. Nó nhận credential cơ sở dữ liệu có TTL ban đầu 15 phút, được phép gia hạn nhưng có tuổi tối đa 30 phút. Tác vụ mở một pool và không bao giờ đọc lại credential. Bộ cấp phát có thể thu hồi tài khoản, nhưng hành vi với kết nối đã mở cần được xác định theo cấu hình của cơ sở dữ liệu.
+A report export job runs for 50 minutes. It receives a database credential with a 15-minute initial TTL, renewable up to a 30-minute maximum lifetime. The job opens one pool and never re-reads credentials. The issuer can revoke the account, though behavior on already-open connections must be determined from database configuration.
 
-Hãy trả lời:
+Answer:
 
-1. Vì sao việc nhận credential thành công lúc khởi động chưa đủ?
-2. Gia hạn có giải quyết được toàn bộ thời gian chạy 50 phút không?
-3. Cần thay đổi gì trong cách quản lý pool hoặc chia công việc?
-4. Nếu thu hồi tài khoản nhưng kết nối cũ vẫn thực thi truy vấn được, tiêu chí kết thúc truy cập phải bổ sung gì?
-5. Nếu tác vụ chết trước khi yêu cầu thu hồi, ai tiếp tục quản lý vòng đời?
-6. Bằng chứng nào giúp liên kết truy vấn với lần chạy báo cáo mà không ghi bí mật?
+1. Why is successfully receiving a credential at startup insufficient?
+2. Does renewal cover the full 50-minute runtime?
+3. What needs to change in pool management or work splitting?
+4. If revoking the account still allows old connections to run queries, what must be added to access-termination criteria?
+5. If the job crashes before requesting revocation, who continues managing the lifecycle?
+6. What evidence helps link queries to the report run without logging secrets?
 
-Hướng phân tích:
+Analysis guide:
 
-- Tác vụ cần xử lý cả gia hạn, giới hạn tuổi và cấp mới; một credential ban đầu không tự kéo dài theo thời gian chạy.
-- Gia hạn trong giới hạn 30 phút không bảo đảm đủ cho tác vụ 50 phút.
-- Có thể cần chia công việc thành giai đoạn hoặc chuyển pool bằng credential mới trước giới hạn, tùy đặc tính giao dịch.
-- Phải xác định cơ chế xử lý session tại đích và kiểm chứng quyền thực tế đã kết thúc.
-- Bộ cấp phát cùng tác vụ đối soát cần xử lý vòng đời khi workload không gửi được tín hiệu kết thúc.
-- Mã lần chạy, sự kiện cấp và tham chiếu principal giúp liên kết hoạt động mà không dùng credential làm bằng chứng.
+- The job must handle renewal, max lifetime, and reissuance; an initial credential does not automatically extend to match runtime.
+- Renewing within a 30-minute cap does not guarantee covering a 50-minute task.
+- Splitting work into stages or switching pools with a new credential before the limit may be needed, depending on transaction properties.
+- Target session handling mechanisms must be identified and actual termination of permissions verified.
+- The issuer and reconciliation tasks must handle lifecycle when the workload fails to send a termination signal.
+- Run IDs, issuance events, and principal references help correlate activity without using credentials as evidence.
 
-## 14. Những điểm cần nhớ
+## 14. Key points to remember
 
-Dynamic service credential đưa việc truy cập của service account vào một vòng đời được quản lý: xác thực workload, ánh xạ quyền, cấp credential, sử dụng, làm mới và kết thúc.
+Dynamic service credentials bring service account access into a managed lifecycle: authenticating workloads, mapping permissions, issuing credentials, usage, refreshing, and termination.
 
-Chất lượng của thiết kế nằm ở ba điểm: **đúng danh tính được nhận đúng quyền, ứng dụng thích nghi được với vòng đời credential, và trạng thái thu hồi được kiểm chứng ở nơi thực thi quyền**.
+Design quality rests on three pillars: **the right identity receives the right permissions, the application adapts to the credential lifecycle, and revocation state is verified where permissions are enforced**.
 
-TTL ngắn có ích khi đi cùng cơ chế xác thực đáng tin cậy, least privilege, quản lý kết nối và khả năng đối soát. Nếu thiếu các phần này, hệ thống có thể đổi bí mật rất thường xuyên nhưng vẫn để quyền truy cập tồn tại ngoài dự kiến.
+Short TTLs help when paired with trustworthy authentication, least privilege, connection management, and reconciliation. Without these pieces, a system may rotate secrets very frequently yet still leave access open unexpectedly.

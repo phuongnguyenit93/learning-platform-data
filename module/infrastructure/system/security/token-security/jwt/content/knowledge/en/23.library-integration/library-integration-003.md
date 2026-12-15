@@ -1,12 +1,12 @@
-# Cấu hình danh sách thuật toán và claims bắt buộc một cách tường minh
+# Explicitly Configuring Allowed Algorithms and Required Claims
 
-## 1. Vì sao cấu hình JWT phải tường minh?
+## 1. Why Must JWT Configuration Be Explicit?
 
-Một thư viện JWT có thể cung cấp nhiều thao tác: giải mã compact token, xác minh chữ ký, kiểm tra thời hạn, đọc claims, lấy khóa từ JWKS và chuyển claims thành principal. Các thao tác này không có cùng mức bảo đảm.
+A JWT library can provide several operations: decoding compact tokens, verifying signatures, checking expiration, reading claims, fetching keys from JWKS, and converting claims into a principal. These operations do not carry the same level of assurance.
 
-Đọc được payload chỉ cho biết token chứa dữ liệu gì. Nó không chứng minh chữ ký hợp lệ, issuer đáng tin, audience phù hợp hoặc token thuộc đúng mục đích. Nếu ứng dụng dựa vào mặc định của thư viện, nó có thể vô tình chấp nhận thuật toán ngoài dự kiến, bỏ qua claim bắt buộc hoặc dùng một validator cho nhiều loại token.
+Being able to read the payload only tells you what data the token contains. It does not prove the signature is valid, the issuer is trusted, the audience is appropriate, or the token belongs to the intended purpose. If an application relies on library defaults, it can inadvertently accept unexpected algorithms, skip required claims, or reuse a single validator across multiple token types.
 
-Ví dụ một access token:
+Example of an access token:
 
 ~~~json
 {
@@ -19,51 +19,51 @@ Ví dụ một access token:
 }
 ~~~
 
-Chỉ kiểm tra chữ ký và exp là chưa đủ. Resource server còn phải biết:
+Checking only the signature and `exp` is not enough. The resource server must also know:
 
-- Thuật toán nào được phép dùng để ký token?
-- Khóa nào được phép xác minh token của issuer này?
-- Issuer có đúng với cấu hình tin cậy không?
-- Audience có chứa chính resource server đang xử lý request không?
-- Token có đúng profile access token mà endpoint yêu cầu không?
-- Claims nào bắt buộc, kiểu dữ liệu và ngữ nghĩa của chúng là gì?
-- Khi claim thiếu, sai kiểu, mâu thuẫn hoặc không thể kiểm tra thì hệ thống phản ứng ra sao?
+- Which algorithms are allowed to sign the token?
+- Which keys are allowed to verify tokens from this issuer?
+- Does the issuer match the trusted configuration?
+- Does the audience include the specific resource server handling the request?
+- Does the token match the access token profile required by the endpoint?
+- Which claims are mandatory, and what are their data types and semantics?
+- How does the system react when a claim is missing, mistyped, conflicting, or unverifiable?
 
-**Cấu hình tường minh** biến những yêu cầu này thành hợp đồng có thể đọc, review, kiểm thử và vận hành. Nó cũng giúp nâng cấp thư viện hoặc thay đổi issuer mà không làm thay đổi ngầm chính sách bảo mật.
+**Explicit configuration** turns these requirements into a contract that can be read, reviewed, tested, and operated. It also enables upgrading libraries or changing issuers without silently altering security policy.
 
-Nguyên tắc cốt lõi:
+Core principle:
 
-> **Không để JWT tự quyết định thuật toán, nguồn khóa, issuer, audience hoặc loại token mà ứng dụng chấp nhận. Những giới hạn đó phải được cấu hình từ trust policy và token profile của ứng dụng.**
+> **Do not let the JWT dictate the algorithm, key source, issuer, audience, or token type accepted by the application. Those boundaries must be configured from the application's trust policy and token profile.**
 
-Bài này thuộc phạm vi Security chung của JSON Web Token (JWT), áp dụng khi tích hợp bất kỳ thư viện hoặc nền tảng xác minh JWT nào. Nội dung tập trung vào thiết kế cấu hình và hợp đồng xác minh, không phụ thuộc ngôn ngữ lập trình hay framework cụ thể.
+This article falls under general JSON Web Token (JWT) Security and applies when integrating any JWT verification library or platform. It focuses on configuration design and validation contracts, independent of programming language or framework.
 
-## 2. Tách cấu hình thành các lớp độc lập
+## 2. Separating Configuration into Independent Layers
 
-Không nên gom tất cả quy tắc vào một cờ enable/disable hoặc một hàm validate tổng quát. Một cấu hình dễ review thường tách ít nhất năm lớp:
+Do not bundle all rules into a single enable/disable flag or one generic validate function. A reviewable configuration typically separates at least five layers:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ cấu hình |
+| Layer | Question to Answer | Example Configuration |
 | --- | --- | --- |
-| **Token profile** | Endpoint nhận loại JWT nào? | OAuth JWT Access Token theo RFC 9068. |
-| **Issuer trust** | Ai được phép phát hành token? | Issuer URI và trust record đã phê duyệt. |
-| **Algorithm policy** | Thuật toán và loại khóa nào được phép? | RS256 với RSA public key đạt kích thước tối thiểu. |
-| **Claim policy** | Claim nào bắt buộc và phải có kiểu/ngữ nghĩa nào? | iss, aud, sub, exp, iat, jti theo profile. |
-| **Runtime policy** | Xử lý clock skew, cache, rotation và lỗi thế nào? | Clock skew giới hạn, JWKS refresh có rate limit. |
+| **Token profile** | What type of JWT does the endpoint accept? | OAuth JWT Access Token per RFC 9068. |
+| **Issuer trust** | Who is authorized to issue tokens? | Approved issuer URI and trust record. |
+| **Algorithm policy** | Which algorithms and key types are allowed? | RS256 with an RSA public key meeting minimum size. |
+| **Claim policy** | Which claims are mandatory, and with what types/semantics? | `iss`, `aud`, `sub`, `exp`, `iat`, `jti` per profile. |
+| **Runtime policy** | How are clock skew, caching, rotation, and errors handled? | Bounded clock skew, rate-limited JWKS refresh. |
 
-Các lớp liên quan nhưng không thay thế nhau:
+These layers are related, not interchangeable:
 
-- Allowlist thuật toán không xác định issuer.
-- Issuer đúng không làm audience tự động đúng.
-- Chữ ký hợp lệ không chứng minh token thuộc đúng profile.
-- Claim có mặt không chứng minh giá trị của nó đúng kiểu hoặc có thẩm quyền.
-- Library báo signature valid không có nghĩa toàn bộ authorization đã thành công.
+- An algorithm allowlist does not identify the issuer.
+- A correct issuer does not automatically make the audience right.
+- A valid signature does not prove the token belongs to the right profile.
+- A claim's presence does not prove its value has the right type or authority.
+- A library reporting `signature valid` does not mean full authorization succeeded.
 
-## 3. Cấu hình allowlist thuật toán chữ ký
+## 3. Configuring the Signature Algorithm Allowlist
 
-JOSE header có trường alg để chỉ thuật toán được dùng cho JWS/JWT. Header này nằm trong token do người gửi cung cấp, vì vậy verifier phải đối chiếu nó với policy đã cấu hình.
+The JOSE header includes an `alg` field specifying the algorithm used for the JWS/JWT. Because this header arrives inside a sender-supplied token, the verifier must check it against the configured policy.
 
-### 3.1. Không để token tự chọn thuật toán
+### 3.1. Never Let the Token Choose the Algorithm
 
-Một JWT có thể tự khai báo:
+A JWT can declare:
 
 ~~~json
 {
@@ -72,80 +72,80 @@ Một JWT có thể tự khai báo:
 }
 ~~~
 
-Nếu ứng dụng chỉ đọc alg rồi chuyển thẳng giá trị đó cho thư viện mà không có allowlist, attacker có thể thử các thuật toán hoặc cách diễn giải khóa mà ứng dụng không dự kiến.
+If the application simply reads `alg` and passes it straight to the library without an allowlist, an attacker can try algorithms or key interpretations the application did not anticipate.
 
-Quy tắc:
+Rules:
 
-1. Cấu hình trước tập thuật toán được phép cho từng issuer và token profile.
-2. Khi nhận token, đọc alg như dữ liệu chưa tin cậy.
-3. Từ chối nếu alg không thuộc allowlist.
-4. Chỉ chọn khóa tương thích với thuật toán đã được policy cho phép.
-5. Xác minh chữ ký bằng thuật toán và khóa đã chọn.
+1. Pre-configure the allowed algorithm set per issuer and token profile.
+2. When receiving a token, read `alg` as untrusted data.
+3. Reject if `alg` is not in the allowlist.
+4. Select only keys compatible with the policy-permitted algorithm.
+5. Verify the signature using the selected algorithm and key.
 
-Không dùng một cấu hình chung quá rộng cho mọi issuer hoặc mọi loại JWT chỉ vì thư viện hỗ trợ nhiều thuật toán.
+Do not use a single overly broad configuration for all issuers or JWT types simply because the library supports many algorithms.
 
-### 3.2. Từ chối thuật toán none trong access token có chữ ký
+### 3.2. Rejecting `alg: none` in Signed Access Tokens
 
-Thuật toán none biểu thị JWS không có chữ ký. Với access token cần bảo vệ tính toàn vẹn, verifier phải từ chối token không có chữ ký theo profile được cấu hình.
+The `none` algorithm denotes a JWS without a signature. For access tokens requiring integrity protection, the verifier must reject unsigned tokens per configured profile.
 
-Không bật hỗ trợ unsecured JWT chỉ để tương thích với token lạ hoặc dữ liệu thử nghiệm trong môi trường production. Nếu một giao thức đặc biệt thật sự cần JWT không chữ ký, nó phải có profile, trust boundary và endpoint tách biệt; không dùng chung validator với access token đã ký.
+Do not enable unsecured JWT support merely for compatibility with unexpected tokens or test data in production. If a special protocol genuinely needs unsigned JWTs, it must have an isolated profile, trust boundary, and endpoint; never share a validator with signed access tokens.
 
-### 3.3. Không trộn HMAC và chữ ký bất đối xứng tùy tiện
+### 3.3. Never Mix HMAC and Asymmetric Signatures Arbitrarily
 
-HMAC như HS256 dùng cùng một secret để ký và xác minh. Bên nào có secret đều có khả năng tạo token mới.
+HMAC such as HS256 uses the same secret to sign and verify. Any party possessing the secret can mint new tokens.
 
-Chữ ký bất đối xứng như RS256, PS256 hoặc ES256 dùng private key để ký và public key để xác minh. Resource server có thể chỉ giữ public key, giảm số thành phần có khả năng phát hành token.
+Asymmetric signatures such as RS256, PS256, or ES256 use a private key to sign and a public key to verify. Resource servers can hold only the public key, reducing the number of components capable of issuing tokens.
 
-Các rủi ro khi trộn thuật toán:
+Risks of mixing algorithms:
 
-- Một public key bị diễn giải nhầm thành HMAC secret.
-- Một validator cho phép cùng key được dùng với nhiều thuật toán không tương thích.
-- Một dịch vụ chỉ cần quyền verify nhưng lại giữ secret có khả năng sign.
-- Cấu hình key rotation hoặc phân phối khóa không nhất quán.
+- A public key gets misinterpreted as an HMAC secret.
+- A validator allows the same key to be used with multiple incompatible algorithms.
+- A service that only needs verify rights holds a secret capable of signing.
+- Inconsistent key rotation or key distribution configurations.
 
-RFC 8725 yêu cầu thuật toán phải được kiểm tra rõ ràng và mỗi khóa chỉ được dùng với đúng một thuật toán. Nếu dùng HMAC, secret phải được sinh ngẫu nhiên đủ mạnh, bảo vệ như signing key và không dùng mật khẩu người dùng làm khóa.
+RFC 8725 requires that algorithms be explicitly verified and that each key be used with only a single algorithm. If using HMAC, the secret must be randomly generated with sufficient strength, protected like a signing key, and never derived from a user password.
 
-### 3.4. Chọn thuật toán theo policy mật mã
+### 3.4. Selecting Algorithms per Cryptographic Policy
 
-Không có một thuật toán phù hợp cho mọi hệ thống. Lựa chọn cần xét:
+No single algorithm fits every system. Selection should consider:
 
-- Chuẩn mật mã được tổ chức phê duyệt.
-- Khả năng tương thích giữa issuer và mọi resource server.
-- Kích thước khóa và mức an toàn.
-- Hiệu năng, thiết bị và môi trường triển khai.
-- Khả năng rotate và thu hồi khóa.
-- Yêu cầu của token profile.
+- Organization-approved cryptographic standards.
+- Compatibility between the issuer and all resource servers.
+- Key size and security level.
+- Performance, hardware, and deployment environment.
+- Key rotation and revocation capabilities.
+- Token profile requirements.
 
-Ví dụ các thuật toán chữ ký thường gặp:
+Examples of common signature algorithms:
 
-| Thuật toán | Nhóm | Điểm cần cấu hình |
+| Algorithm | Family | Configuration Notes |
 | --- | --- | --- |
-| RS256 | RSA PKCS#1 v1.5 với SHA-256 | RSA key phù hợp; không dùng cùng key như HMAC secret. |
-| PS256 | RSA-PSS với SHA-256 | Cấu hình chính xác padding/PSS parameters theo chuẩn. |
-| ES256 | ECDSA với P-256 và SHA-256 | Chỉ chấp nhận curve và key type phù hợp. |
-| HS256 | HMAC với SHA-256 | Secret ngẫu nhiên tối thiểu 256 bit và kiểm soát chặt nơi giữ secret. |
+| RS256 | RSA PKCS#1 v1.5 with SHA-256 | Appropriate RSA key; never use the same key as an HMAC secret. |
+| PS256 | RSA-PSS with SHA-256 | Configure exact padding/PSS parameters per standard. |
+| ES256 | ECDSA with P-256 and SHA-256 | Accept only the matching curve and key type. |
+| HS256 | HMAC with SHA-256 | Random secret of at least 256 bits and strict control over where the secret is held. |
 
-Bảng chỉ là ví dụ kỹ thuật. Hãy dùng thuật toán nằm trong chính sách mật mã hiện hành của tổ chức và được hỗ trợ đúng bởi profile đang triển khai.
+This table is a technical illustration only. Use algorithms permitted by your organization's current cryptographic policy and properly supported by the deployed profile.
 
-### 3.5. Độ mạnh của khóa cũng phải được kiểm tra
+### 3.5. Key Strength Must Also Be Enforced
 
-Allowlist alg không đủ nếu khóa quá yếu hoặc sai loại.
+An `alg` allowlist is insufficient if the key is too weak or the wrong type.
 
-- RSA cần kích thước khóa đáp ứng yêu cầu chuẩn và chính sách hiện hành; RFC 7518 quy định mức tối thiểu 2048 bit cho các thuật toán RSA JWA liên quan.
-- HMAC cần secret có entropy đủ lớn; với HS256, khóa phải có ít nhất 256 bit.
-- ECDSA cần đúng curve tương ứng với thuật toán, không chấp nhận curve tùy ý.
-- Không dùng khóa mã hóa để xác minh chữ ký.
-- Không chấp nhận khóa có tham số thiếu, sai định dạng hoặc không hợp lệ về mật mã.
+- RSA requires a key size meeting standard requirements and current policy; RFC 7518 mandates a minimum of 2048 bits for relevant RSA JWA algorithms.
+- HMAC requires a secret with sufficient entropy; for HS256, the key must be at least 256 bits.
+- ECDSA requires the exact curve matching the algorithm; do not accept arbitrary curves.
+- Never use an encryption key to verify signatures.
+- Reject keys with missing, malformed, or cryptographically invalid parameters.
 
-Không tự hạ mức kiểm tra chỉ để chấp nhận một khóa cũ. Hãy xử lý việc thay khóa theo kế hoạch migration.
+Never relax validation checks just to accept a legacy key. Handle key replacement through a planned migration.
 
-## 4. Gắn mỗi khóa với đúng issuer và thuật toán
+## 4. Binding Each Key to the Right Issuer and Algorithm
 
-Khi dùng JWKS, verifier không nên chọn khóa chỉ dựa trên kid. Key lookup cần có ngữ cảnh issuer, token profile và thuật toán.
+When using JWKS, the verifier must not select a key based solely on `kid`. Key lookup requires issuer, token profile, and algorithm context.
 
-### 4.1. kid chỉ là định danh chọn ứng viên
+### 4.1. `kid` Is Only a Candidate Selector
 
-JOSE header có thể chứa:
+The JOSE header may contain:
 
 ~~~json
 {
@@ -154,72 +154,72 @@ JOSE header có thể chứa:
 }
 ~~~
 
-Verifier dùng kid để tìm ứng viên trong JWKS đã được gắn với issuer tin cậy. kid không chứng minh nguồn phát hành và không làm cho một khóa ngoài trust store trở nên hợp lệ.
+The verifier uses `kid` to find candidates within the JWKS associated with the trusted issuer. `kid` does not prove the origin of issuance and does not make a key outside the trust store valid.
 
-Hai issuer có thể cùng dùng kid = key-01. Vì vậy, cache/key lookup cần namespace theo issuer:
+Two issuers can share `kid = key-01`. Therefore, caching and key lookup must be namespaced by issuer:
 
 ~~~text
 key lookup = (trusted issuer, token profile, kid, allowed algorithm)
 ~~~
 
-Không dùng một map toàn cục chỉ theo kid cho nhiều issuer.
+Do not use a single global map keyed solely by `kid` across multiple issuers.
 
-### 4.2. Kiểm tra thuộc tính JWK
+### 4.2. Validating JWK Attributes
 
-Khi JWK công bố các thuộc tính sau, verifier cần kiểm tra theo policy:
+When a JWK publishes the following attributes, the verifier must check them per policy:
 
-| Thuộc tính | Điều cần xác minh |
+| Attribute | What to Verify |
 | --- | --- |
-| kty | Loại khóa tương thích với thuật toán. |
-| kid | Khớp khóa ứng viên theo issuer/JWKS đã chọn. |
-| use | Nếu có, phải phù hợp với mục đích chữ ký, thường là sig. |
-| key_ops | Nếu có, phải cho phép verify. |
-| alg | Nếu có, phải khớp thuật toán được policy cho phép. |
-| crv | Với EC, curve phải đúng thuật toán. |
-| n, e | Với RSA, tham số khóa công khai phải hợp lệ và đủ mạnh. |
+| `kty` | Key type is compatible with the algorithm. |
+| `kid` | Matches candidate key in the selected issuer/JWKS. |
+| `use` | If present, must match signature usage, typically `sig`. |
+| `key_ops` | If present, must permit `verify`. |
+| `alg` | If present, must match the policy-allowed algorithm. |
+| `crv` | For EC, curve must match the algorithm. |
+| `n`, `e` | For RSA, public key parameters must be valid and sufficiently strong. |
 
-Nếu nhiều khóa cùng kid tạo ra lựa chọn nhập nhằng, không chọn tùy tiện. Từ chối hoặc xử lý theo một quy tắc xác định rõ, có thể kiểm toán.
+If multiple keys share a `kid` and cause ambiguity, do not pick arbitrarily. Reject or follow a deterministic, auditable rule.
 
-### 4.3. Một khóa chỉ dùng với một thuật toán
+### 4.3. One Key, One Algorithm
 
-RFC 8725 khuyến nghị mỗi khóa chỉ được dùng với một thuật toán. Không dùng cùng một key pair cho HS256 và RS256, hoặc cho nhiều thuật toán khác nhau chỉ vì thư viện cho phép.
+RFC 8725 recommends using each key with only one algorithm. Never reuse the same key pair for both HS256 and RS256, or across different algorithms merely because the library allows it.
 
-Nếu cần thay thuật toán:
+When changing algorithms:
 
-1. Tạo hoặc chọn khóa phù hợp cho thuật toán mới.
-2. Gán kid mới.
-3. Publish public key mới trong JWKS.
-4. Cập nhật allowlist và verifier.
-5. Chuyển issuer sang ký bằng khóa/thuật toán mới.
-6. Giữ khóa cũ trong thời gian overlap phù hợp với token còn hiệu lực.
-7. Loại khóa cũ sau khi token cũ hết hạn và cache đã cập nhật.
+1. Generate or select an appropriate key for the new algorithm.
+2. Assign a new `kid`.
+3. Publish the new public key in the JWKS.
+4. Update allowlists and verifiers.
+5. Switch the issuer to sign with the new key/algorithm.
+6. Keep the old key for an overlap window aligned with active token lifetimes.
+7. Remove the old key after old tokens expire and caches refresh.
 
-Không đổi ý nghĩa của một kid đang được cache bằng cách gắn nó với khóa hoặc thuật toán khác.
+Never change the meaning of a cached `kid` by binding it to a different key or algorithm.
 
-### 4.4. Không lấy khóa từ token
+### 4.4. Never Fetch Keys from Token Headers
 
-Không tự động fetch jku hoặc x5u từ JOSE header do token gửi. Không tin JWK nhúng trong header như trust anchor. Nguồn khóa phải đến từ cấu hình hoặc metadata/JWKS đã được xác minh theo issuer tin cậy.
+Do not automatically fetch `jku` or `x5u` from a token's JOSE header. Do not trust an embedded header JWK as a trust anchor. Key sources must come from configuration or metadata/JWKS verified for a trusted issuer.
 
-## 5. Required claims: phải định nghĩa theo token profile
+## 5. Required Claims: Must Be Defined per Token Profile
 
-Theo RFC 7519, các registered claims như iss, sub, aud, exp, nbf, iat và jti nhìn chung là tùy chọn ở cấp định dạng JWT. Một profile hoặc ứng dụng cụ thể có thể yêu cầu một tập claim bắt buộc.
+Under RFC 7519, registered claims such as `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, and `jti` are generally optional at the base JWT format level. A specific profile or application may make a subset mandatory.
 
-Do đó, không nên có một danh sách required claims duy nhất áp dụng cho mọi JWT. Cần xác định token profile trước, rồi cấu hình claim bắt buộc và ngữ nghĩa tương ứng.
+Therefore, there should not be one single required-claims list applied to every JWT. Define the token profile first, then configure mandatory claims and their semantics accordingly.
 
-### 5.1. Ví dụ các profile khác nhau
+### 5.1. Examples of Different Profiles
 
-| Token profile | Claims/headers cần chú ý | Mục đích |
+| Token Profile | Claims/Headers to Note | Purpose |
 | --- | --- | --- |
-| JWT Access Token theo RFC 9068 | iss, exp, aud, sub, client_id, iat, jti; typ at+jwt | Resource server xác minh access token. |
-| OIDC ID Token | iss, sub, aud, exp, iat; nonce khi authentication request có gửi nonce; các kiểm tra OIDC khác | OIDC client xác minh kết quả đăng nhập. |
-| DPoP Proof theo RFC 9449 | typ dpop+jwt; jti, htm, htu, iat; ath khi proof đi cùng access token tại resource server; nonce khi được yêu cầu | Chứng minh quyền sở hữu key cho request. |
-| JWT nội bộ của ứng dụng | Theo hợp đồng riêng, thường gồm iss, aud, exp và định danh subject | Trao đổi context giữa các thành phần được tin cậy. |
+| JWT Access Token per RFC 9068 | `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti`; `typ` `at+jwt` | Resource server verifies an access token. |
+| OIDC ID Token | `iss`, `sub`, `aud`, `exp`, `iat`; `nonce` when sent in auth request; other OIDC checks | OIDC client verifies login result. |
+| DPoP Proof per RFC 9449 | `typ` `dpop+jwt`; `jti`, `htm`, `htu`, `iat`; `ath` when proof accompanies access token at resource server; `nonce` when required | Proves key possession for a request. |
+| Internal application JWT | Per private contract, typically `iss`, `aud`, `exp`, and subject identifier | Exchanging context between trusted components. |
 
-Bảng này giúp định hướng, không thay thế đặc tả đầy đủ của từng profile. Ví dụ, access token theo RFC 9068 có tập claim bắt buộc riêng; không được lấy tập đó áp dụng nguyên xi cho OIDC ID Token hoặc DPoP proof.
+This table provides orientation and does not replace each profile's full specification. For example, an RFC 9068 access token has its own mandatory claim set; do not copy it verbatim to an OIDC ID Token or DPoP proof.
 
-### 5.2. Cấu hình required claims phải có ý nghĩa
+### 5.2. Required Claims Configuration Must Be Meaningful
 
-Ví dụ một resource server chỉ nhận JWT access token theo RFC 9068:
+Example of a resource server accepting only RFC 9068 JWT access tokens:
 
 ~~~yaml
 token_profile: oauth_jwt_access_token
@@ -237,13 +237,13 @@ expected_issuer: https://identity.example.test
 expected_audience: https://api.example.test/billing
 ~~~
 
-Đây là cấu hình minh họa. Ứng dụng cần xác minh toàn bộ yêu cầu RFC 9068, bao gồm chữ ký, kiểu dữ liệu, thuật toán, issuer, audience và các quy tắc thời gian.
+This is an illustrative configuration. The application must enforce all RFC 9068 requirements, including signature, data types, algorithm, issuer, audience, and time rules.
 
-### 5.3. Không nhầm claim có mặt với claim hợp lệ
+### 5.3. Do Not Confuse Claim Presence with Claim Validity
 
-Một thư viện có thể hỗ trợ danh sách required claims và chỉ kiểm tra key tồn tại. Điều đó chưa đủ.
+A library may support a `required claims` list that only checks whether the key exists. That is insufficient.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -255,27 +255,27 @@ Ví dụ:
 }
 ~~~
 
-Các trường có thể xuất hiện nhưng sai kiểu hoặc giá trị. Validator phải kiểm tra:
+Fields may be present yet have invalid types or values. The validator must verify:
 
-- Claim có mặt khi profile yêu cầu.
-- Kiểu JSON đúng.
-- Giá trị không rỗng nếu profile yêu cầu.
-- Ngữ nghĩa phù hợp.
-- Quan hệ giữa các claim hợp lệ.
+- Claim is present when required by profile.
+- JSON type is correct.
+- Value is non-empty if required by profile.
+- Semantics are appropriate.
+- Cross-claim relationships are valid.
 
-## 6. Kiểm tra issuer và audience một cách chính xác
+## 6. Validating Issuer and Audience Accurately
 
-### 6.1. Issuer phải khớp chính xác
+### 6.1. Issuer Must Match Exactly
 
-Issuer xác định không gian định danh và bên phát hành token. Không so khớp issuer bằng prefix, substring hoặc domain suffix.
+The issuer identifies the namespace and token-issuing party. Never match issuers using prefixes, substrings, or domain suffixes.
 
-Nếu cấu hình mong đợi:
+If expected configuration is:
 
 ~~~text
 https://identity.example.test
 ~~~
 
-thì các giá trị sau là issuer khác:
+then the following are different issuers:
 
 ~~~text
 https://identity.example.test/tenant-a
@@ -283,161 +283,161 @@ https://identity.example.test.attacker.example
 https://attacker.example/identity.example.test
 ~~~
 
-Verifier nên nhận issuer dự kiến từ trust registry/cấu hình đã phê duyệt. Không dùng iss chưa xác minh làm URL tự do để fetch Discovery hoặc JWKS.
+The verifier should obtain the expected issuer from an approved trust registry/configuration. Never use an unverified `iss` as an arbitrary URL to fetch Discovery or JWKS.
 
-### 6.2. Audience phải dành cho recipient hiện tại
+### 6.2. Audience Must Target the Current Recipient
 
-Audience có thể là string hoặc array theo JWT. Verifier phải kiểm tra identifier của chính resource server theo profile:
+Audience can be a string or array in JWT. The verifier must check for the current resource server's own identifier per profile:
 
 ~~~text
 expected audience = https://api.example.test/billing
 ~~~
 
-Không chấp nhận token chỉ vì audience có cùng hostname hoặc prefix. Không coi scope thay thế audience.
+Never accept a token merely because the audience shares a hostname or prefix. Never treat `scope` as a substitute for `audience`.
 
-### 6.3. Không bỏ qua audience khi có Gateway
+### 6.3. Do Not Skip Audience Checks Behind a Gateway
 
-Token dành cho API Gateway không tự động dành cho backend. Backend phải có audience riêng hoặc nhận token/assertion được cấp cho nó theo một cơ chế tin cậy rõ ràng, chẳng hạn OAuth Token Exchange.
+A token intended for an API Gateway is not automatically intended for backend services. A backend must have its own audience or receive a token/assertion issued specifically for it through an explicit trust mechanism, such as OAuth Token Exchange.
 
-### 6.4. Kiểm tra kiểu dữ liệu aud
+### 6.4. Validating `aud` Data Types
 
-Verifier cần xử lý đúng StringOrURI hoặc mảng audience theo profile. Nếu profile yêu cầu một audience duy nhất, phải từ chối trường hợp không đáp ứng. Không chuyển mọi kiểu JSON thành chuỗi rồi so sánh.
+The verifier must properly handle `StringOrURI` or an array of audiences per profile. If the profile requires a single audience, reject tokens that fail that rule. Never coerce arbitrary JSON types into strings for comparison.
 
-## 7. Cấu hình thời gian và vòng đời claims
+## 7. Configuring Time and Claim Lifecycle Rules
 
-### 7.1. exp là điều kiện bắt buộc theo profile
+### 7.1. `exp` Is Mandatory per Profile
 
-Nếu profile yêu cầu exp, token thiếu exp phải bị từ chối. Không tự coi token thiếu exp là không hết hạn.
+If the profile requires `exp`, tokens missing `exp` must be rejected. Never treat a token missing `exp` as never-expiring.
 
-exp là NumericDate, biểu diễn thời gian theo số giây kể từ epoch. Không chấp nhận string ngày giờ hoặc kiểu số không hợp lệ chỉ vì thư viện có thể chuyển đổi.
+`exp` is a `NumericDate`, representing seconds since the epoch. Do not accept date-time strings or invalid numeric types merely because a library can convert them.
 
-### 7.2. nbf và clock skew
+### 7.2. `nbf` and Clock Skew
 
-Nếu token có nbf, verifier không chấp nhận token trước thời điểm này, trừ sai lệch đồng hồ nhỏ được policy cho phép.
+If a token includes `nbf`, the verifier must reject the token before that time, allowing only small clock drift permitted by policy.
 
-Clock skew phải được cấu hình rõ và giữ ở mức hợp lý. Một cửa sổ quá rộng có thể kéo dài thời gian chấp nhận token hết hạn hoặc chưa có hiệu lực.
+Clock skew must be explicitly configured and kept reasonable. An overly wide window extends the acceptance period of expired or not-yet-valid tokens.
 
-### 7.3. iat và token age
+### 7.3. `iat` and Token Age
 
-iat cho biết thời điểm phát hành. Nếu profile yêu cầu, claim phải có kiểu NumericDate và không được nằm quá xa trong tương lai so với clock skew.
+`iat` indicates issuance time. When required by the profile, the claim must be a `NumericDate` and must not lie too far in the future beyond clock skew.
 
-Một số hệ thống còn giới hạn tuổi tối đa của token, ví dụ:
+Some systems also cap maximum token age, for example:
 
 ~~~text
 now - iat <= maximum_token_age
 ~~~
 
-Đây là chính sách bổ sung của ứng dụng; không nhầm nó với exp. Một token có thể chưa hết hạn nhưng vẫn quá cũ theo yêu cầu của một thao tác nhạy cảm.
+This is an additional application policy; do not confuse it with `exp`. A token may not be expired yet still be too old for a sensitive operation.
 
-### 7.4. jti không tự chống replay
+### 7.4. `jti` Does Not Prevent Replay by Itself
 
-jti là định danh token. Chỉ yêu cầu jti xuất hiện không làm token one-time và không tự ngăn replay.
+`jti` is a token identifier. Requiring `jti` to be present does not make a token one-time-use and does not automatically prevent replay.
 
-Nếu cần phát hiện token đã được sử dụng, server phải duy trì trạng thái hoặc dùng cơ chế sender-constrained/proof-of-possession phù hợp. Với access token bearer thông thường, không giả định jti tự tạo ra replay protection.
+To detect token reuse, the server must maintain state or use an appropriate sender-constrained/proof-of-possession mechanism. For standard bearer access tokens, do not assume `jti` provides replay protection by itself.
 
-## 8. Kiểm tra kiểu dữ liệu và schema của claims
+## 8. Validating Claim Data Types and Schemas
 
-Một token profile nên định nghĩa schema cho từng claim được sử dụng.
+A token profile should define a schema for every claim used.
 
-| Claim | Kiểu thường gặp | Kiểm tra cần thiết |
+| Claim | Typical Type | Required Checks |
 | --- | --- | --- |
-| iss | String | So khớp chính xác issuer được tin cậy. |
-| sub | String | Không rỗng; ánh xạ principal theo issuer. |
-| aud | String hoặc array of strings | Kiểm tra recipient theo profile. |
-| exp, nbf, iat | NumericDate | Kiểu số hợp lệ và quy tắc thời gian. |
-| jti | String | Định dạng/độ dài theo policy; có trạng thái replay nếu cần. |
-| client_id | String | Khớp client/grant theo profile. |
-| scope | String trong OAuth access token profile | Parse theo quy tắc scope; không dùng substring. |
-| roles | Thường là array theo hợp đồng ứng dụng | Chỉ chấp nhận giá trị đã định nghĩa; kiểm tra namespace/phạm vi. |
-| permissions | Array hoặc cấu trúc theo hợp đồng | Kiểm tra từng permission và nguồn thẩm quyền. |
-| tenant_id | String hoặc định danh theo schema | Đối chiếu membership và resource hiện hành. |
+| `iss` | String | Exact match against trusted issuer. |
+| `sub` | String | Non-empty; map principal per issuer. |
+| `aud` | String or array of strings | Verify recipient per profile. |
+| `exp`, `nbf`, `iat` | NumericDate | Valid numeric type and time rules. |
+| `jti` | String | Format/length per policy; replay state if required. |
+| `client_id` | String | Matches client/grant per profile. |
+| `scope` | String in OAuth access token profile | Parse per scope rules; no substring matching. |
+| `roles` | Typically array per application contract | Accept only defined values; check namespace/scope. |
+| `permissions` | Array or contract-defined structure | Validate each permission and authoritative source. |
+| `tenant_id` | String or schema-defined identifier | Cross-check current membership and resource. |
 
-### 8.1. Không dùng ép kiểu dễ dãi
+### 8.1. Avoid Permissive Type Coercion
 
-Không tự chuyển:
+Never automatically convert:
 
-- Số thành string.
-- String thành boolean.
-- Object thành array.
-- Giá trị null thành giá trị mặc định có quyền.
+- Numbers to strings.
+- Strings to booleans.
+- Objects to arrays.
+- `null` values to privileged defaults.
 
-Ví dụ, nếu policy yêu cầu scope là chuỗi phân tách bằng khoảng trắng, một mảng JSON scope không nên được chấp nhận trừ khi profile của ứng dụng định nghĩa rõ dạng đó.
+For example, if policy requires `scope` to be a space-delimited string, a JSON array `scope` should not be accepted unless the application profile explicitly defines that format.
 
-### 8.2. Parse scope theo phần tử chính xác
+### 8.2. Parse `scope` by Exact Tokens
 
-Không kiểm tra scope bằng substring:
+Never check `scope` with a substring check:
 
 ~~~text
 if "invoice:read" appears anywhere in scope:
     allow
 ~~~
 
-Một giá trị invoice:read-all hoặc x-invoice:read không nên bị nhầm với scope invoice:read.
+Values like `invoice:read-all` or `x-invoice:read` must not be confused with the `invoice:read` scope.
 
-Hãy parse scope thành các phần tử theo đúng profile rồi so sánh phần tử chính xác. Tương tự, không tìm role bằng chuỗi con trong một chuỗi JSON tùy ý.
+Parse `scope` into discrete elements according to the profile and compare exact elements. Likewise, never match roles via substring search inside an arbitrary stringified JSON value.
 
-### 8.3. Claim tùy chỉnh cần namespace và chủ sở hữu
+### 8.3. Custom Claims Need Namespaces and Owners
 
-Các claim như tenant_id, department, risk_level, roles hoặc permissions là quy ước ứng dụng. Cần định nghĩa:
+Claims such as `tenant_id`, `department`, `risk_level`, `roles`, or `permissions` are application conventions. Define:
 
-- Issuer nào có thẩm quyền phát hành?
-- Claim áp dụng toàn cục, theo tenant hay theo resource?
-- Kiểu và miền giá trị hợp lệ là gì?
-- Claim có thể thay đổi nhanh đến mức nào?
-- Có cần đối chiếu dữ liệu hiện hành không?
-- API nào được phép dùng claim đó để quyết định?
+- Which issuer has authority to assert them?
+- Does the claim apply globally, per tenant, or per resource?
+- What are the valid type and domain values?
+- How rapidly can the claim change?
+- Must it be cross-checked against current state?
+- Which APIs are permitted to rely on the claim for decisions?
 
-Không tự coi claim tùy chỉnh là đáng tin chỉ vì nó nằm trong JWT có chữ ký hợp lệ.
+Never treat a custom claim as authoritative simply because it resides inside a validly signed JWT.
 
-### 8.4. Xử lý JSON member trùng lặp
+### 8.4. Handling Duplicate JSON Members
 
-JWT payload và JOSE header là JSON. JSON object có thể gặp tên member trùng lặp trong dữ liệu lỗi hoặc cố ý được tạo để khai thác khác biệt giữa parser.
+JWT payloads and JOSE headers are JSON. JSON objects can contain duplicate member names in malformed data or payloads crafted to exploit parser differentials.
 
-Các parser có thể diễn giải member trùng lặp khác nhau, ví dụ dùng giá trị đầu tiên hoặc cuối cùng. Sự khác biệt này có thể khiến thành phần xác minh và thành phần sử dụng claims hiểu token khác nhau.
+Different parsers may interpret duplicate members differently, such as using the first or last value. This discrepancy can cause the verification component and the claim-consuming component to interpret the token differently.
 
-Theo hướng dẫn JWT BCP, parser nên từ chối JSON có member trùng lặp hoặc bảo đảm mọi thành phần sử dụng cùng một quy tắc rõ ràng. Với dữ liệu bảo mật, từ chối cấu trúc nhập nhằng là lựa chọn an toàn hơn.
+Per JWT BCP guidance, parsers should reject JSON with duplicate members or ensure all components follow the same deterministic rule. For security data, rejecting ambiguous structures is the safer choice.
 
-## 9. Cấu hình JOSE header và token profile
+## 9. Configuring JOSE Headers and Token Profiles
 
-Không chỉ payload claims cần được kiểm tra. JOSE header cũng phải tuân theo policy.
+Not only payload claims need checking; JOSE headers must also conform to policy.
 
-### 9.1. typ
+### 9.1. `typ`
 
-typ giúp phân biệt token profile. Ví dụ JWT access token theo RFC 9068 dùng at+jwt; DPoP proof dùng dpop+jwt.
+`typ` helps distinguish token profiles. For example, RFC 9068 JWT access tokens use `at+jwt`; DPoP proofs use `dpop+jwt`.
 
-Nếu profile yêu cầu typ, verifier phải kiểm tra đúng giá trị. Không chấp nhận typ chỉ vì token tự khai báo; chữ ký và issuer vẫn phải được xác minh.
+If the profile requires `typ`, the verifier must enforce the exact value. Do not trust `typ` merely because the token declares it; signature and issuer must still be verified.
 
-### 9.2. kid
+### 9.2. `kid`
 
-kid dùng chọn key trong JWKS đã được tin cậy. Nếu thiếu kid và có nhiều key phù hợp, không chọn key đầu tiên. Nếu kid không tồn tại, refresh JWKS theo cơ chế có giới hạn rồi từ chối nếu vẫn không tìm được key.
+`kid` selects a key from a trusted JWKS. If `kid` is missing and multiple candidate keys exist, do not pick the first key. If `kid` does not exist, refresh JWKS with rate limiting and reject if no key is found.
 
-### 9.3. crit
+### 9.3. `crit`
 
-JOSE header parameter crit chỉ ra extension quan trọng mà verifier phải hiểu và xử lý. Nếu token có crit chứa extension mà thư viện hoặc ứng dụng không hỗ trợ, phải từ chối token. Không bỏ qua crit rồi tiếp tục xác minh như thể extension không tồn tại.
+The `crit` JOSE header parameter indicates critical extensions that the verifier must understand and process. If a token contains `crit` listing an extension unsupported by the library or application, reject the token. Never ignore `crit` and continue verification as though the extension were absent.
 
-### 9.4. jku, x5u và jwk
+### 9.4. `jku`, `x5u`, and `jwk`
 
-Không tự động tải key theo URL jku hoặc x5u do token cung cấp. Không dùng JWK nhúng trong header như trust anchor. Chỉ dùng nguồn khóa đã được liên kết với issuer theo trust policy.
+Never automatically fetch keys from `jku` or `x5u` URLs supplied by a token. Never use an embedded header JWK as a trust anchor. Only use key sources bound to the issuer via trust policy.
 
-### 9.5. cty và nested JWT
+### 9.5. `cty` and Nested JWTs
 
-cty mô tả content type của nội dung được bảo vệ bên trong, có thể liên quan nested JWT/JWE. Không dùng cty thay typ để phân biệt access token với ID Token.
+`cty` describes the content type of the inner protected content, which can relate to nested JWT/JWE. Never use `cty` in place of `typ` to distinguish an access token from an ID Token.
 
-Nếu ứng dụng hỗ trợ nested JWT, phải định nghĩa rõ:
+If the application supports nested JWTs, explicitly define:
 
-- Lớp ngoài là JWE hay JWS.
-- Lớp trong là loại JWT nào.
-- Thứ tự decrypt/verify.
-- Issuer, audience và profile nào áp dụng cho từng lớp.
-- Thuật toán mã hóa và chữ ký được allowlist ra sao.
+- Whether the outer layer is JWE or JWS.
+- What JWT type the inner layer is.
+- Decryption/verification order.
+- Which issuer, audience, and profile apply to each layer.
+- How encryption and signature algorithms are allowlisted.
 
-Không tự động chấp nhận mọi cấu trúc lồng nhau mà thư viện có thể parse.
+Never automatically accept any arbitrary nested structure the library is capable of parsing.
 
-## 10. Một token profile, một validator chuyên biệt
+## 10. One Token Profile, One Dedicated Validator
 
-RFC 8725 khuyến nghị các loại JWT có bộ quy tắc xác minh loại trừ lẫn nhau để token hợp lệ trong profile này không thể được dùng ở profile khác.
+RFC 8725 recommends that distinct JWT types use mutually exclusive validation rule sets so that a token valid in one profile cannot be accepted in another.
 
-Ví dụ:
+Example:
 
 ~~~text
 validateBillingAccessToken(...)
@@ -447,35 +447,35 @@ validateOAuthClientAssertion(...)
 validateLogoutToken(...)
 ~~~
 
-Đây là tên khái niệm. Điều quan trọng là mỗi validator có cấu hình riêng về issuer, audience, algorithm, typ, required claims, thời gian và các điều kiện đặc thù.
+These are conceptual names. The essential point is that each validator maintains its own configuration for issuer, audience, algorithm, `typ`, required claims, time rules, and profile-specific conditions.
 
-### 10.1. Không có validateAnyJwt cho mọi endpoint
+### 10.1. No `validateAnyJwt` for All Endpoints
 
-Một hàm tổng quát chỉ xác minh chữ ký rồi trả claims có thể bị dùng sai ở endpoint khác. Nếu endpoint không biết token profile, nó không thể áp dụng đầy đủ các điều kiện cần thiết.
+A generic function that merely verifies the signature and returns claims can be misused at another endpoint. If an endpoint does not know the token profile, it cannot enforce all required constraints.
 
-Endpoint phải xác định trước loại token mà nó nhận. Request không được tự chọn validator bằng một claim chưa xác minh.
+Each endpoint must predefine the token type it accepts. A request must never choose its own validator via an unverified claim.
 
-### 10.2. Không dùng chung cấu hình chỉ vì issuer giống nhau
+### 10.2. Do Not Share Configurations Just Because the Issuer Is the Same
 
-Cùng một issuer có thể phát hành:
+The same issuer may issue:
 
-- OIDC ID Token cho client.
-- OAuth access token cho resource server.
-- Client assertion cho token endpoint.
-- Logout token cho back-channel logout.
-- DPoP proof do client tạo.
+- OIDC ID Tokens to clients.
+- OAuth access tokens to resource servers.
+- Client assertions to the token endpoint.
+- Logout tokens for back-channel logout.
+- Client-created DPoP proofs.
 
-Chúng có thể khác audience, typ, key policy và claims. Cùng issuer không đồng nghĩa cùng mục đích.
+They may differ in audience, `typ`, key policy, and claims. Same issuer does not mean same purpose.
 
-### 10.3. Dedicated signing keys là lớp phòng vệ bổ sung
+### 10.3. Dedicated Signing Keys Are an Additional Defense Layer
 
-Issuer có thể dùng key pair riêng cho các profile khác nhau. Điều đó giúp giảm nguy cơ cross-JWT confusion, nhưng không thay thế issuer/audience/type validation.
+An issuer can use separate key pairs for different profiles. That reduces the risk of cross-JWT confusion, but does not replace issuer/audience/type validation.
 
-Nếu verifier chấp nhận sai audience hoặc sai typ, việc dùng key riêng cũng không sửa được logic validator yếu.
+If the verifier accepts the wrong audience or `typ`, using separate keys still cannot fix weak validator logic.
 
-## 11. Cấu hình mẫu hoàn chỉnh cho JWT Access Token
+## 11. Complete Sample Configuration for a JWT Access Token
 
-Ví dụ dưới đây là cấu hình khái niệm cho một Billing API nhận access token theo RFC 9068. Tên trường là quy ước minh họa, không phải schema của một thư viện cụ thể.
+Below is a conceptual configuration for a Billing API accepting RFC 9068 access tokens. Field names are illustrative conventions, not the schema of a specific library.
 
 ~~~yaml
 jwt_validation:
@@ -554,63 +554,63 @@ jwt_validation:
     metadata_or_jwks_unavailable: reject_unless_trusted_cache_policy_allows
 ~~~
 
-Các giá trị như TTL, clock skew và maximum token age phải được chọn theo threat model và thời hạn token thực tế. Không sao chép nguyên các con số ví dụ vào production mà không đánh giá.
+Values such as TTL, clock skew, and maximum token age must be chosen based on your threat model and actual token lifetimes. Never copy example numbers straight into production without evaluation.
 
-### 11.1. Tách cấu hình theo môi trường
+### 11.1. Separate Configuration by Environment
 
-Issuer, audience, key set và thuật toán của development, staging và production cần được quản lý riêng. Không để production vô tình chấp nhận token hoặc khóa thử nghiệm.
+Issuers, audiences, key sets, and algorithms across development, staging, and production must be managed separately. Never allow production to inadvertently accept test tokens or test keys.
 
-### 11.2. Không để cấu hình runtime từ request ghi đè policy
+### 11.2. Never Let Request-Provided Parameters Override Policy at Runtime
 
-Client không được gửi tham số như allowed_algorithms, expected_issuer hoặc required_claims để thay đổi validator. Những giá trị đó phải đến từ cấu hình được quản trị và triển khai có kiểm soát.
+Clients must never be able to pass parameters such as `allowed_algorithms`, `expected_issuer`, or `required_claims` to alter the validator. Those values must come from governed configuration and controlled deployments.
 
-## 12. Pipeline xác minh trong quá trình tích hợp thư viện
+## 12. Verification Pipeline During Library Integration
 
-Một quy trình xác minh có thứ tự rõ ràng:
+A clearly ordered verification pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Endpoint nhận credential"] --> B["Chọn token profile theo endpoint"]
-    B --> C["Lấy issuer từ trust configuration"]
-    C --> D["Lấy metadata/JWKS đã xác minh"]
-    D --> E["Parse compact JWT có giới hạn"]
-    E --> F["Kiểm tra JOSE header theo allowlist"]
-    F --> G["Chọn key tương thích issuer/kid/alg"]
-    G --> H["Xác minh chữ ký"]
-    H --> I["Kiểm tra iss và aud"]
-    I --> J["Kiểm tra typ và required claims"]
-    J --> K["Kiểm tra kiểu dữ liệu và thời gian"]
-    K --> L["Tạo verified principal"]
-    L --> M["Authorization trên action/resource"]
-    M --> N["ALLOW hoặc DENY"]
+    A["Endpoint receives credential"] --> B["Select token profile by endpoint"]
+    B --> C["Obtain issuer from trust configuration"]
+    C --> D["Obtain verified metadata/JWKS"]
+    D --> E["Parse compact JWT with limits"]
+    E --> F["Check JOSE header against allowlist"]
+    F --> G["Select key matching issuer/kid/alg"]
+    G --> H["Verify signature"]
+    H --> I["Check iss and aud"]
+    I --> J["Check typ and required claims"]
+    J --> K["Check data types and time rules"]
+    K --> L["Create verified principal"]
+    L --> M["Authorization on action/resource"]
+    M --> N["ALLOW or DENY"]
 ~~~
 
-### 12.1. Giới hạn kích thước và định dạng đầu vào
+### 12.1. Input Size and Format Limits
 
-Trước khi parse, giới hạn:
+Before parsing, bound:
 
-- Tổng kích thước compact JWT.
-- Kích thước header và payload.
-- Độ dài kid và các trường string.
-- Số lượng phần tử trong array claims.
-- Độ sâu JSON nếu parser có giới hạn.
-- Kích thước JWKS response và số lượng JWK.
+- Total compact JWT size.
+- Header and payload sizes.
+- Length of `kid` and string fields.
+- Number of elements in array claims.
+- JSON nesting depth if supported by the parser.
+- JWKS response size and number of JWKs.
 
-Điều này giảm nguy cơ tiêu thụ CPU/bộ nhớ hoặc tạo dữ liệu bất thường để làm parser lỗi.
+This reduces the risk of CPU/memory exhaustion or malformed input crashing the parser.
 
-### 12.2. Parse không đồng nghĩa verify
+### 12.2. Parse Does Not Mean Verify
 
-Thư viện thường có thao tác decode/parse không xác minh chữ ký. Không dùng kết quả đó làm principal, role hoặc permission.
+Libraries often expose decode/parse functions that do not verify signatures. Never use their output as a principal, role, or permission.
 
-Các claims chỉ được đưa vào luồng authorization sau khi token vượt qua toàn bộ validation profile. Nếu ứng dụng cần đọc header trước để chọn key, coi header là dữ liệu chưa tin cậy và chỉ dùng nó trong phạm vi allowlist đã cấu hình.
+Claims may enter the authorization flow only after the token passes the full validation profile. If the application needs to inspect the header beforehand to pick a key, treat the header as untrusted data and restrict its use strictly within the configured allowlist.
 
-### 12.3. Không tạo principal một phần
+### 12.3. Never Create a Partial Principal
 
-Nếu signature hợp lệ nhưng audience sai, không tạo principal authenticated. Nếu token thiếu claim bắt buộc hoặc sai profile, không để một phần claims được dùng ở tầng nghiệp vụ.
+If the signature is valid but the audience is wrong, do not create an authenticated principal. If a token lacks a required claim or violates the profile, do not let partial claims reach business logic.
 
-Kết quả xác minh nên có trạng thái rõ: verified token theo profile cụ thể hoặc reject. Không trả object principal chưa hoàn chỉnh khi validation thất bại.
+Verification output should have a clear state: a verified token under a specific profile, or reject. Never return an incomplete principal object upon validation failure.
 
-## 13. Pseudocode: xác minh theo cấu hình tường minh
+## 13. Pseudocode: Validation with Explicit Configuration
 
 ~~~text
 function validateAccessToken(compactJwt, endpointProfile):
@@ -671,11 +671,11 @@ function validateAccessToken(compactJwt, endpointProfile):
     )
 ~~~
 
-Đây là pseudocode mô tả hợp đồng tích hợp, không phải API của thư viện cụ thể. Trong thực tế, phải dùng đúng cơ chế xác minh chữ ký và claim validation của thư viện đã được kiểm chứng; không tự viết thuật toán mật mã hoặc so sánh chữ ký bằng thao tác chuỗi.
+This pseudocode illustrates the integration contract, not a specific library API. In practice, rely on the signature verification and claim validation mechanisms of a vetted library; never hand-roll cryptographic algorithms or compare signatures via string operations.
 
-## 14. Ánh xạ lỗi thư viện thành kết quả an toàn
+## 14. Mapping Library Errors to Safe Outcomes
 
-Thư viện có thể trả nhiều loại lỗi:
+A library can return various error types:
 
 - Token malformed.
 - Unsupported algorithm.
@@ -689,19 +689,19 @@ Thư viện có thể trả nhiều loại lỗi:
 - Unsupported critical header.
 - JWKS/network failure.
 
-Ứng dụng nên ánh xạ chúng thành các nhóm kết quả rõ ràng:
+The application should map them into clear outcome categories:
 
-| Nhóm | Hành vi |
+| Category | Behavior |
 | --- | --- |
-| Invalid credential | Từ chối request xác thực; không tạo principal. |
-| Invalid token profile | Từ chối token vì sai loại hoặc sai ngữ nghĩa. |
-| Trust configuration error | Từ chối và cảnh báo vận hành; không tự mở rộng trust. |
-| Key source unavailable | Dùng cache chỉ khi policy cho phép và khóa đã được tin trước đó; nếu không thì từ chối. |
-| Internal validation error | Không biến lỗi thành ALLOW; ghi nhận an toàn và trả lỗi phù hợp. |
+| Invalid credential | Reject the authentication request; do not create a principal. |
+| Invalid token profile | Reject token due to wrong type or semantics. |
+| Trust configuration error | Reject and alert operations; never broaden trust. |
+| Key source unavailable | Use cache only if permitted by policy and the key was previously trusted; otherwise reject. |
+| Internal validation error | Never turn an error into ALLOW; record safely and return an appropriate error. |
 
-### 14.1. Không bắt lỗi rồi bỏ qua
+### 14.1. Never Catch Errors and Ignore Them
 
-Mẫu xử lý nguy hiểm:
+Dangerous pattern:
 
 ~~~text
 try:
@@ -710,203 +710,203 @@ catch any_error:
     continue_request()
 ~~~
 
-Lỗi xác minh phải dẫn tới từ chối hoặc trạng thái lỗi có kiểm soát. Không tiếp tục request bằng claims đã decode trước đó.
+Verification errors must result in rejection or a controlled error state. Never continue the request using previously decoded claims.
 
-### 14.2. Không tiết lộ quá nhiều chi tiết cho caller
+### 14.2. Do Not Expose Too Many Details to Callers
 
-Phản hồi công khai nên tránh tiết lộ:
+Public responses should avoid revealing:
 
-- Issuer nội bộ được tin cậy.
-- kid nào đang được dùng.
-- Cấu trúc key store.
-- Chi tiết lỗi chữ ký.
-- Sự tồn tại của subject hoặc grant.
+- Internal trusted issuers.
+- Which `kid` is active.
+- Key store structure.
+- Signature failure specifics.
+- Existence of a subject or grant.
 
-Chi tiết kỹ thuật nên được ghi trong audit/log bảo vệ, có correlation ID và không chứa raw token.
+Technical details belong in protected audit/logs with a correlation ID and without raw tokens.
 
-## 15. Key rotation và thay đổi allowlist
+## 15. Key Rotation and Allowlist Changes
 
-Thay đổi thuật toán hoặc khóa cần được triển khai theo một quy trình có kiểm soát.
+Algorithm or key changes must be rolled out under a controlled process.
 
-### 15.1. Rotation bình thường
-
-~~~text
-1. Tạo key pair mới phù hợp thuật toán mới/đang dùng.
-2. Publish public key mới vào JWKS.
-3. Resource server refresh và xác minh key mới.
-4. Issuer bắt đầu ký token mới bằng key mới.
-5. Token cũ tiếp tục được xác minh trong overlap đã định.
-6. Token cũ hết hạn.
-7. Loại public key cũ khỏi JWKS và cache theo policy.
-~~~
-
-### 15.2. Migration thuật toán
-
-Nếu chuyển từ RS256 sang PS256:
-
-- Thêm thuật toán mới vào allowlist theo một release có kiểm soát.
-- Publish key tương thích với PS256 và kid mới.
-- Xác minh mọi resource server hỗ trợ đúng thuật toán.
-- Chuyển issuer sang ký bằng thuật toán mới.
-- Theo dõi token cũ/new algorithm.
-- Gỡ thuật toán cũ sau khi token cũ hết hạn và các client liên quan đã chuyển đổi.
-
-Không giữ allowlist rộng vô thời hạn để tương thích. Không dùng cùng một key với nhiều thuật toán trong thời gian migration nếu điều đó trái với key policy.
-
-### 15.3. Khóa bị compromise
-
-Nếu signing key bị lộ:
-
-- Ngừng ký bằng khóa đó.
-- Đưa kid vào emergency deny policy.
-- Thu hồi hoặc rotate khóa.
-- Buộc resource server refresh/invalid cache theo cơ chế khẩn cấp.
-- Đánh giá token đã phát hành.
-- Ghi audit và điều tra phạm vi ảnh hưởng.
-
-Chỉ xóa key khỏi JWKS có thể chưa đủ nếu resource server còn cache khóa cũ.
-
-## 16. Kiểm thử cấu hình thuật toán và claims
-
-Kiểm thử phải chứng minh token hợp lệ được chấp nhận và token sai profile bị từ chối. Dùng token có chữ ký hợp lệ nhưng sai audience/type/claim là cách quan trọng để phát hiện validator yếu.
-
-### 16.1. Algorithm tests
+### 15.1. Normal Rotation
 
 ~~~text
-Token dùng thuật toán trong allowlist, key phù hợp
-    -> có thể tiếp tục validation
-
-Token dùng thuật toán ngoài allowlist
-    -> reject
-
-Token dùng alg = none
-    -> reject
-
-Token dùng HS256 khi profile chỉ cho RS256
-    -> reject
-
-Token dùng key type không tương thích với alg
-    -> reject
-
-RSA key yếu hơn policy
-    -> reject
-
-JWK có use = enc hoặc key_ops không có verify
-    -> reject
-
-Cùng kid nhưng issuer khác
-    -> không dùng chéo key
+1. Generate a new key pair matching the new/current algorithm.
+2. Publish the new public key to JWKS.
+3. Resource servers refresh and verify the new key.
+4. Issuer begins signing new tokens with the new key.
+5. Old tokens continue verifying during the defined overlap.
+6. Old tokens expire.
+7. Remove the old public key from JWKS and cache per policy.
 ~~~
 
-### 16.2. Required claims tests
+### 15.2. Algorithm Migration
 
-- Thiếu iss.
-- Thiếu aud.
-- Thiếu exp.
-- Thiếu sub hoặc client_id trong profile yêu cầu.
-- Thiếu iat hoặc jti trong profile yêu cầu.
-- Claim xuất hiện nhưng sai kiểu.
-- NumericDate là string hoặc giá trị không hợp lệ.
-- Scope là object/array khi profile yêu cầu string.
-- Scope có chuỗi con gần giống nhưng không có phần tử chính xác.
-- Claim tùy chỉnh có giá trị ngoài miền cho phép.
+When migrating from RS256 to PS256:
 
-### 16.3. Issuer và audience tests
+- Add the new algorithm to the allowlist in a controlled release.
+- Publish a PS256-compatible key with a new `kid`.
+- Verify all resource servers properly support the algorithm.
+- Switch the issuer to sign with the new algorithm.
+- Monitor old vs. new algorithm tokens.
+- Remove the old algorithm once old tokens expire and relevant clients have migrated.
 
-- Issuer đúng.
-- Issuer khác nhưng cùng hostname.
-- Issuer giả có prefix/suffix gần giống.
-- Audience là string đúng.
-- Audience array có recipient theo profile.
-- Audience chỉ chứa API khác.
-- Audience có path khác.
-- Token cho Gateway được gửi tới backend.
+Do not leave a broad allowlist in place indefinitely for compatibility. Do not reuse the same key across multiple algorithms during migration if it violates key policy.
 
-### 16.4. JOSE header tests
+### 15.3. Compromised Key
 
-- typ đúng profile.
-- typ sai hoặc thiếu trong profile bắt buộc.
-- crit chứa extension không hỗ trợ.
-- kid không tồn tại.
-- kid trùng nhiều JWK gây nhập nhằng.
-- jku/x5u trỏ tới host không tin cậy.
-- JWK nhúng chứa private key material.
-- Header quá lớn hoặc sai định dạng.
+If a signing key is exposed:
 
-### 16.5. Time and parser tests
+- Stop signing with that key.
+- Add its `kid` to an emergency deny policy.
+- Revoke or rotate the key.
+- Force resource servers to refresh/invalidate caches via emergency procedure.
+- Assess previously issued tokens.
+- Audit and investigate impact scope.
 
-- Token hết hạn.
-- Token chưa tới nbf.
-- iat nằm quá xa trong tương lai.
-- Token quá tuổi tối đa theo policy.
-- JSON header/payload có member trùng.
-- Base64url malformed.
-- Payload quá lớn hoặc JSON quá sâu.
-- Clock skew ở biên cho phép và ngoài biên.
+Simply deleting the key from JWKS may be insufficient if resource servers still hold the old key in cache.
 
-### 16.6. Profile separation tests
+## 16. Testing Algorithm and Claims Configuration
 
-- ID Token hợp lệ được gửi tới access-token validator.
-- Access Token hợp lệ được gửi tới ID Token validator.
-- DPoP proof được gửi thay access token.
-- Client assertion được gửi tới resource API.
-- JWT nghiệp vụ được gửi tới endpoint OAuth.
-- Token có cùng issuer/key nhưng sai audience và typ.
+Tests must prove valid tokens are accepted and out-of-profile tokens are rejected. Using validly signed tokens with the wrong audience/type/claim is critical for catching weak validators.
 
-## 17. Những lỗi thường gặp
+### 16.1. Algorithm Tests
 
-| Sai lầm | Rủi ro | Cách phòng tránh |
+~~~text
+Token using allowlisted algorithm and matching key
+    -> may proceed with validation
+
+Token using out-of-allowlist algorithm
+    -> reject
+
+Token using alg = none
+    -> reject
+
+Token using HS256 when profile allows only RS256
+    -> reject
+
+Token using key type incompatible with alg
+    -> reject
+
+RSA key weaker than policy
+    -> reject
+
+JWK with use = enc or key_ops lacking verify
+    -> reject
+
+Same kid but different issuer
+    -> no cross-issuer key reuse
+~~~
+
+### 16.2. Required Claims Tests
+
+- Missing `iss`.
+- Missing `aud`.
+- Missing `exp`.
+- Missing `sub` or `client_id` in a profile requiring them.
+- Missing `iat` or `jti` in a profile requiring them.
+- Claim present but wrong type.
+- `NumericDate` is a string or invalid value.
+- `scope` is an object/array when profile requires a string.
+- `scope` contains a similar substring without the exact element.
+- Custom claim has a value outside the permitted domain.
+
+### 16.3. Issuer and Audience Tests
+
+- Exact valid issuer.
+- Different issuer sharing the same hostname.
+- Forged issuer with a similar prefix/suffix.
+- Valid string audience.
+- Audience array containing the profile recipient.
+- Audience containing only another API.
+- Audience with a different path.
+- Gateway-targeted token sent directly to backend.
+
+### 16.4. JOSE Header Tests
+
+- `typ` matches profile.
+- Wrong or missing `typ` in a mandatory profile.
+- `crit` contains an unsupported extension.
+- Non-existent `kid`.
+- Duplicate `kid` across multiple JWKs causing ambiguity.
+- `jku`/`x5u` pointing to untrusted host.
+- Embedded JWK containing private key material.
+- Oversized or malformed header.
+
+### 16.5. Time and Parser Tests
+
+- Expired token.
+- Token before `nbf`.
+- `iat` too far in the future.
+- Token exceeding maximum policy age.
+- JSON header/payload with duplicate members.
+- Malformed Base64url.
+- Oversized payload or overly deep JSON.
+- Clock skew at permitted boundary and outside boundary.
+
+### 16.6. Profile Separation Tests
+
+- Valid ID Token sent to the access-token validator.
+- Valid Access Token sent to the ID Token validator.
+- DPoP proof sent instead of an access token.
+- Client assertion sent to a resource API.
+- Internal business JWT sent to an OAuth endpoint.
+- Token sharing issuer/key but wrong audience and `typ`.
+
+## 17. Common Pitfalls
+
+| Mistake | Risk | Prevention |
 | --- | --- | --- |
-| Dùng mặc định thư viện mà không review | Thuật toán hoặc claim validation có thể không phù hợp. | Cấu hình rõ algorithm, issuer, audience, profile và required claims. |
-| Lấy alg từ token làm policy | Algorithm confusion. | Allowlist độc lập theo issuer/profile. |
-| Cho phép none | Token không chữ ký được chấp nhận. | Bắt buộc chữ ký cho access token theo profile. |
-| Trộn HMAC và asymmetric key | Một public key có thể bị hiểu nhầm thành secret hoặc nhiều bên có quyền ký. | Tách thuật toán, key type và quyền sign/verify. |
-| Dùng một key cho nhiều thuật toán | Tăng nguy cơ confusion và sai key policy. | Một key gắn với một thuật toán. |
-| Chọn key chỉ bằng kid | Dùng nhầm key của issuer khác. | Key lookup theo issuer, profile và thuật toán. |
-| Chỉ kiểm tra claim có mặt | Giá trị sai kiểu hoặc sai ngữ nghĩa vẫn được chấp nhận. | Schema/type/semantic validation. |
-| Áp dụng một required-claim list cho mọi JWT | Từ chối token hợp lệ hoặc chấp nhận token sai profile. | Required claims theo profile cụ thể. |
-| Không kiểm tra aud | Token dành cho API khác được chấp nhận. | Audience match chính xác. |
-| So khớp scope bằng substring | Quyền gần giống bị nhầm thành quyền thật. | Parse và so sánh scope theo phần tử. |
-| Bỏ qua crit | Extension quan trọng không được xử lý. | Từ chối critical header không hỗ trợ. |
-| Dùng decode như verify | Claims chưa xác thực được dùng để cấp quyền. | Chỉ sử dụng claims sau validation hoàn chỉnh. |
-| Bắt mọi exception rồi tiếp tục | Lỗi xác minh trở thành ALLOW. | Fail closed theo policy. |
-| Fetch jku/x5u từ token | SSRF hoặc attacker-controlled key. | Dùng JWKS từ issuer trust đã xác minh. |
-| Không kiểm tra duplicate JSON members | Các parser có thể hiểu payload khác nhau. | Từ chối JSON nhập nhằng hoặc chuẩn hóa parser thống nhất. |
-| Không kiểm thử token hợp lệ nhưng sai profile | Cross-JWT confusion không bị phát hiện. | Negative tests theo issuer, audience, typ và claims. |
+| Using library defaults without review | Algorithm or claim checks may be inadequate. | Explicitly configure algorithm, issuer, audience, profile, and required claims. |
+| Taking `alg` from the token as policy | Algorithm confusion. | Independent allowlist per issuer/profile. |
+| Allowing `none` | Unsigned tokens accepted. | Require signatures for access tokens per profile. |
+| Mixing HMAC and asymmetric keys | Public key mistaken for secret, or multiple parties gain signing rights. | Separate algorithms, key types, and sign/verify privileges. |
+| Reusing one key for multiple algorithms | Increases confusion and key-policy violations. | Bind one key to one algorithm. |
+| Selecting keys by `kid` alone | Wrong issuer's key used. | Lookup keys by issuer, profile, and algorithm. |
+| Checking only claim presence | Mistyped or semantically invalid values accepted. | Schema/type/semantic validation. |
+| Applying one required-claims list to all JWTs | Rejects valid tokens or accepts wrong-profile tokens. | Define required claims per specific profile. |
+| Skipping `aud` check | Tokens intended for other APIs accepted. | Exact audience matching. |
+| Matching `scope` by substring | Similar-looking permissions mistaken for real ones. | Parse and compare `scope` by exact tokens. |
+| Ignoring `crit` | Critical extensions go unhandled. | Reject unsupported critical headers. |
+| Treating decode as verify | Unauthenticated claims used for authorization. | Use claims only after full validation. |
+| Catching all exceptions and continuing | Verification failures become ALLOW. | Fail closed per policy. |
+| Fetching `jku`/`x5u` from token | SSRF or attacker-controlled keys. | Use JWKS from verified issuer trust. |
+| Not checking duplicate JSON members | Parsers may interpret the payload differently. | Reject ambiguous JSON or enforce unified strict parser behavior. |
+| Skipping negative profile tests | Cross-JWT confusion goes undetected. | Negative tests covering issuer, audience, `typ`, and claims. |
 
-## 18. Checklist tích hợp JWT library
+## 18. JWT Library Integration Checklist
 
-Trước khi đưa validator vào production, hãy trả lời:
+Before promoting a validator to production, answer:
 
-1. **Profile:** endpoint nhận loại JWT nào và profile chuẩn nào áp dụng?
-2. **Library behavior:** thao tác nào chỉ decode, thao tác nào thực sự verify?
-3. **Algorithm allowlist:** thuật toán nào được phép; có từ chối none và thuật toán ngoài policy không?
-4. **Key policy:** key type, size, curve, use, key_ops và alg có được kiểm tra không?
-5. **Issuer binding:** issuer lấy từ trust registry nào và được so khớp chính xác không?
-6. **Audience:** expected audience có được cấu hình theo recipient hiện tại không?
-7. **Required claims:** danh sách bắt buộc có xuất phát từ đúng profile không?
-8. **Claim schema:** kiểu, miền giá trị và quan hệ giữa claims có được kiểm tra không?
-9. **JOSE header:** typ, kid, crit và key URL parameters có policy rõ không?
-10. **Time:** exp, nbf, iat, clock skew và maximum token age có được cấu hình không?
-11. **Key source:** JWKS có gắn với issuer; unknown kid refresh có rate limit không?
-12. **Profile separation:** ID Token, access token, DPoP proof và assertion có validator riêng không?
-13. **Failure behavior:** missing claim, wrong type, key source failure và internal error có fail closed không?
-14. **Logging:** log có tránh raw token và secret không?
-15. **Rotation:** thay key/algorithm có overlap, cache invalidation và emergency revoke không?
-16. **Testing:** có positive/negative test cho alg, key, iss, aud, typ, claims, time và parser không?
-17. **Review:** cấu hình bảo mật có được review và version control như code không?
+1. **Profile:** What JWT types does the endpoint accept, and which standard profiles apply?
+2. **Library behavior:** Which operations only decode, and which genuinely verify?
+3. **Algorithm allowlist:** Which algorithms are allowed; are `none` and out-of-policy algorithms rejected?
+4. **Key policy:** Are key type, size, curve, `use`, `key_ops`, and `alg` enforced?
+5. **Issuer binding:** Which trust registry supplies the issuer, and is exact matching enforced?
+6. **Audience:** Is expected audience configured for the current recipient?
+7. **Required claims:** Does the mandatory list derive from the exact profile?
+8. **Claim schema:** Are types, value domains, and cross-claim constraints validated?
+9. **JOSE header:** Are explicit policies set for `typ`, `kid`, `crit`, and key URL parameters?
+10. **Time:** Are `exp`, `nbf`, `iat`, clock skew, and maximum token age configured?
+11. **Key source:** Is JWKS bound to the issuer; is unknown-`kid` refresh rate-limited?
+12. **Profile separation:** Do ID Tokens, access tokens, DPoP proofs, and assertions have separate validators?
+13. **Failure behavior:** Do missing claims, wrong types, key-source outages, and internal errors fail closed?
+14. **Logging:** Do logs avoid raw tokens and secrets?
+15. **Rotation:** Do key/algorithm changes support overlap, cache invalidation, and emergency revocation?
+16. **Testing:** Are positive/negative tests in place for `alg`, key, `iss`, `aud`, `typ`, claims, time, and parser?
+17. **Review:** Is security configuration reviewed and version-controlled like code?
 
-## 19. Ghi nhớ trọng tâm
+## 19. Key Takeaways
 
-- Decode JWT không phải xác minh JWT. Chỉ dùng claims sau khi token vượt qua validation profile hoàn chỉnh.
-- Thuật toán phải được cấu hình bằng allowlist độc lập với JOSE header; từ chối thuật toán ngoài policy và none trong access token đã ký.
-- Mỗi khóa cần được gắn với đúng issuer, key type và một thuật toán theo key policy.
-- Required claims phải được xác định theo token profile; RFC 7519 không biến mọi registered claim thành bắt buộc cho mọi JWT.
-- Claim có mặt vẫn cần đúng kiểu, miền giá trị và ngữ nghĩa.
-- Kiểm tra issuer và audience chính xác; không dùng prefix, substring hoặc scope thay cho audience.
-- typ, crit, kid và các JOSE header khác cần được xử lý theo profile và trust policy.
-- Dùng validator chuyên biệt với mutually exclusive validation rules cho ID Token, access token, DPoP proof, client assertion và token nghiệp vụ.
-- Cấu hình thời gian, JWKS cache, unknown-kid refresh và key rotation phải có giới hạn rõ.
-- Lỗi xác minh hoặc thiếu bằng chứng không được biến thành ALLOW; không ghi raw token vào log.
+- Decoding a JWT is not verifying a JWT. Only use claims after a token passes full profile validation.
+- Algorithms must be configured via an allowlist independent of the JOSE header; reject out-of-policy algorithms and `none` in signed access tokens.
+- Every key must be bound to the right issuer, key type, and a single algorithm per key policy.
+- Required claims must be defined per token profile; RFC 7519 does not make every registered claim mandatory for all JWTs.
+- Present claims still require validation of type, value domain, and semantics.
+- Verify issuer and audience exactly; never use prefixes, substrings, or `scope` as substitutes for audience.
+- `typ`, `crit`, `kid`, and other JOSE headers must be handled per profile and trust policy.
+- Use dedicated validators with mutually exclusive validation rules for ID Tokens, access tokens, DPoP proofs, client assertions, and business tokens.
+- Time policies, JWKS caches, unknown-`kid` refreshes, and key rotation must have explicit bounds.
+- Verification errors or missing evidence must never turn into ALLOW; never write raw tokens to logs.
 
-**Tài liệu tham khảo kỹ thuật:** RFC 7519 (JSON Web Token); RFC 7515 (JSON Web Signature); RFC 7517 (JSON Web Key); RFC 7518 (JSON Web Algorithms); RFC 7638 (JSON Web Key Thumbprint); RFC 8725 (JSON Web Token Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); OpenID Connect Core 1.0; RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession). Các chuẩn này xác định định dạng JWT, thuật toán, key và token profile; cấu hình thư viện cần hiện thực đúng trust policy và yêu cầu của profile mà ứng dụng chấp nhận.
+**Technical references:** RFC 7519 (JSON Web Token); RFC 7515 (JSON Web Signature); RFC 7517 (JSON Web Key); RFC 7518 (JSON Web Algorithms); RFC 7638 (JSON Web Key Thumbprint); RFC 8725 (JSON Web Token Best Current Practices); RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens); OpenID Connect Core 1.0; RFC 9449 (OAuth 2.0 Demonstrating Proof of Possession). These standards define JWT format, algorithms, keys, and token profiles; library configuration must faithfully implement the trust policy and profile requirements accepted by the application.

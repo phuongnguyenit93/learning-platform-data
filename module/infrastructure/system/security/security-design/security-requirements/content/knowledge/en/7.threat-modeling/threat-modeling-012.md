@@ -1,339 +1,339 @@
-# Cập nhật threat model khi thay đổi thiết kế
+# Updating Threat Models on Design Changes
 
-## 1. Vì sao thay đổi thiết kế làm thay đổi threat model?
+## 1. Why Design Changes Alter Threat Models
 
-**Threat model — mô hình đe dọa** mô tả tài sản, chủ thể, luồng dữ liệu, ranh giới tin cậy, giả định, kịch bản gây hại và cách xử lý của một hệ thống trong phạm vi xác định. Kết luận của mô hình chỉ có ý nghĩa đối với thiết kế và những điều kiện mà nó đang mô tả.
+A **threat model** describes a system's assets, actors, data flows, trust boundaries, assumptions, harm scenarios, and treatments within a defined scope. Model conclusions are meaningful only for the design and conditions they describe.
 
-Khi thiết kế đổi, đường gây hại có thể thay đổi dù mục tiêu nghiệp vụ vẫn giữ nguyên. Một chức năng xuất báo cáo trước đây đọc dữ liệu và trả trực tiếp qua API có thể được chuyển sang worker chạy nền, ghi tệp vào kho rồi gửi liên kết tải. Chức năng vẫn là “xuất báo cáo”, nhưng xuất hiện thêm danh tính dịch vụ, thông điệp tác vụ, bản sao dữ liệu, khoảng chờ và đường phân phối.
+When design shifts, harm paths can change even if business goals stay identical. A report-export feature that previously queried data and returned it synchronously via an API might move to a background worker writing files to storage and returning a download link. The feature is still "export report," yet it introduces service identities, job messages, data copies, waiting windows, and new delivery routes.
 
-Vì vậy, cập nhật threat model không chỉ là vẽ thêm một ô trên sơ đồ. Cần xác định:
+Therefore, updating a threat model is not merely adding another box to a diagram. Determine:
 
-- Tài sản, quyền và khả năng của tác nhân nào thay đổi?
-- Kiểm soát nào được thêm, chuyển vị trí, giảm hiệu lực hoặc bỏ đi?
-- Giả định và kịch bản cũ nào còn đúng, phải mở lại hoặc có thể ngừng áp dụng?
-- Yêu cầu và tiêu chí kiểm thử nào cần thay đổi?
-- Bằng chứng trước đây còn bao phủ được phần nào của thiết kế mới?
-- Trong quá trình chuyển đổi và rollback, trạng thái nào thực sự được vận hành?
+- Which assets, privileges, and actor capabilities change?
+- Which controls are added, relocated, weakened, or removed?
+- Which old assumptions and scenarios stay valid, reopen, or retire?
+- Which requirements and test criteria must change?
+- How much of the new design does past evidence still cover?
+- During transitions and rollbacks, which states actually run in production?
 
-Đầu ra phải giúp nhóm chuyển thay đổi thiết kế thành yêu cầu bảo mật cụ thể, đo được và kiểm chứng được. Một mô hình mới đúng về mặt dự định nhưng không khớp với cấu hình đang chạy vẫn để lại khoảng trống trong quyết định rủi ro.
+The output must help teams turn design changes into concrete, measurable, verifiable security requirements. A new model matching intended architecture yet diverging from running configs still leaves gaps in risk decisions.
 
-## 2. Những thay đổi cần kích hoạt rà soát
+## 2. Changes That Must Trigger Review
 
-Không nên dùng số dòng mã hoặc mức thay đổi giao diện làm căn cứ duy nhất. Một thay đổi nhỏ ở cách tải tệp có thể bỏ qua điểm kiểm tra quyền quan trọng.
+Do not rely solely on lines of code changed or UI impact. A small tweak to file delivery can bypass a crucial authorization check.
 
-| Loại thay đổi | Câu hỏi tác động cần đặt ra |
+| Change Type | Impact Questions to Ask |
 |---|---|
-| Thêm API, webhook hoặc tích hợp | Ai tiếp cận được, dữ liệu nào chưa tin cậy, xác minh nguồn và quyền ở đâu? |
-| Đổi xác thực hoặc cấp lại thông tin xác thực | Nguồn tin cậy, mức xác minh, phiên và đường khôi phục thay đổi thế nào? |
-| Đổi vai trò, ủy quyền hoặc mô hình khách thuê | Quyền nào mở rộng, ranh giới nào được thêm hoặc có thể bị vượt qua? |
-| Chuyển đồng bộ sang bất đồng bộ | Quyền có thể thay đổi trong thời gian chờ không; thông điệp và worker giữ phạm vi bằng cách nào? |
-| Thêm kho, cache, chỉ mục hoặc bản xuất | Có bản sao mới, quyền đọc mới, thời hạn lưu mới hay đường tiết lộ mới không? |
-| Đổi cách phân phối tệp | Có đường trực tiếp hoặc liên kết mang quyền nào bỏ qua chính sách hiện tại không? |
-| Thu thập dữ liệu mới hoặc tăng độ chi tiết | Mức nhạy cảm, khả năng liên kết và hậu quả tiết lộ có tăng không? |
-| Đổi danh tính, quyền dịch vụ hoặc cấu hình hạ tầng | Một thành phần bị chiếm quyền có tác động tới phạm vi nào? |
-| Đổi nhà cung cấp hoặc vị trí xử lý | Quyền kiểm soát, phụ thuộc, bên nhận dữ liệu và bằng chứng có thay đổi không? |
-| Đổi logging, giám sát hoặc phục hồi | Có mất khả năng phát hiện, truy vết hoặc khôi phục đúng trạng thái quyền không? |
-| Tăng quy mô hoặc khối lượng | Cùng một điểm yếu có thể gây ảnh hưởng rộng hơn hay làm cạn tài nguyên không? |
-| Sửa lỗi hoặc phát hiện sự cố | Giả định nào đã sai; cách sửa có tạo đường mới hoặc chỉ chuyển điểm yếu sang chỗ khác không? |
+| Adding APIs, webhooks, or integrations | Who can reach them, which data is untrusted, where are origin and permissions verified? |
+| Changing authentication or credential re-issuance | How do trust sources, verification strength, sessions, and recovery paths shift? |
+| Changing roles, delegation, or tenancy models | Which privileges expand, which boundaries are added or bypassable? |
+| Moving sync to async processing | Can permissions change while queued; how do messages and workers preserve scope? |
+| Adding stores, caches, indexes, or exports | Are there new copies, read rights, retention windows, or exposure paths? |
+| Changing file distribution | Do direct paths or bearer links bypass current policies? |
+| Collecting new data or finer granularity | Do sensitivity, linkability, and disclosure impact increase? |
+| Changing service identities, privileges, or infra configs | How far does blast radius reach if a component is compromised? |
+| Changing providers or processing locations | Do control authority, dependencies, data recipients, and evidence change? |
+| Changing logging, monitoring, or recovery | Is detection, traceability, or restoring accurate permission state lost? |
+| Increasing scale or volume | Can the same flaw cause wider impact or exhaust resources? |
+| Fixing bugs or post-incident changes | Which assumptions failed; do fixes open new routes or merely shift flaws elsewhere? |
 
-Thay đổi cấu hình, quyền và cờ tính năng cũng có thể làm thiết kế bảo mật đổi mà không cần sửa mã ứng dụng. Ví dụ, chuyển quyền kho tệp từ riêng tư sang cho phép đọc rộng làm thay đổi đường truy cập thực tế.
+Config, permission, and feature-flag changes can also alter security design without touching app code. For instance, flipping a file-store permission from private to broad read changes actual access paths.
 
-## 3. Xác định mốc thiết kế và phạm vi đánh giá
+## 3. Establishing Design Baselines and Assessment Scope
 
-### 3.1. Phân biệt hiện tại, mục tiêu và giai đoạn chuyển đổi
+### 3.1. Distinguishing Current, Target, and Transitional States
 
-Trước khi cập nhật, cần biết mô hình cũ tương ứng với phiên bản nào, cấu hình nào và tập chức năng đang bật nào. Sau đó tách ba trạng thái:
+Before updating, identify which version, config, and active feature set the old model describes. Then separate three states:
 
-1. **Hiện tại:** thiết kế và kiểm soát thực sự đang được sử dụng, cùng bằng chứng hiện có.
-2. **Mục tiêu:** thiết kế dự kiến sau khi thay đổi hoàn tất.
-3. **Chuyển đổi:** các trạng thái tạm thời khi phiên bản cũ và mới cùng chạy, dữ liệu đang chuyển hoặc tác vụ cũ chưa kết thúc.
+1. **Current:** design and controls actually running today, with existing evidence.
+2. **Target:** intended design after changes complete.
+3. **Transitional:** temporary states where old and new versions coexist, data migrates, or old jobs finish.
 
-Không được dùng kiểm soát dự kiến của trạng thái mục tiêu để hạ rủi ro hiện tại. Cũng không nên chỉ mô hình hai đầu rồi mặc định quá trình chuyển giữa chúng an toàn.
+Never use planned controls from the target state to lower current risk. Also never model only the start and end states and assume the transition between them is safe.
 
-### 3.2. Ghi những điều phải luôn giữ đúng
+### 3.2. Recording Invariants That Must Always Hold
 
-Các điều kiện an toàn cần được diễn đạt độc lập với cách triển khai. Ví dụ:
+Express security invariants independently of implementation details. Examples:
 
-- Người dùng chỉ được đọc tài nguyên theo quyền và phạm vi khách thuê đã xác minh.
-- Một thông điệp hoặc tham chiếu do bên gọi kiểm soát không tự cấp quyền cho worker.
-- Hành động đặc quyền phải có căn cứ danh tính, quyền và bằng chứng tương ứng.
-- Dữ liệu không được đưa vào log hoặc bản sao ngoài mục đích đã duyệt.
-- Phục hồi không làm sống lại quyền hoặc ủy quyền đã bị thu hồi.
+- Users read resources strictly per verified permissions and tenant scope.
+- Caller-controlled messages or references never self-grant worker privileges.
+- Privileged actions require matching identity, authorization, and evidence.
+- Data never enters logs or copies outside approved purposes.
+- Recovery never revives revoked permissions or delegations.
 
-Nhờ giữ các điều kiện này rõ, nhóm có thể đánh giá việc chuyển kiểm soát từ API sang dịch vụ khác có thực sự bảo vệ cùng mục tiêu không.
+Keeping invariants explicit lets teams judge whether moving a check from an API to another service preserves the same goal.
 
-Nếu muốn thay đổi một điều kiện, chẳng hạn chuyển từ kiểm tra quyền hiện tại sang cho phép liên kết mang quyền độc lập trong một khoảng thời gian, đó là thay đổi quyết định bảo mật. Cần đánh giá hậu quả và thẩm quyền, không chỉ ghi là tối ưu kỹ thuật.
+Wanting to change an invariant—such as shifting from live permission checks to time-limited bearer download links—is a security policy change. Assess consequences and authority rather than labeling it a technical optimization.
 
-### 3.3. Chọn phạm vi theo đường phụ thuộc
+### 3.3. Scoping by Dependency Paths
 
-Thay đổi một điểm thường kéo theo nhiều nơi khác. Đổi trường khách thuê trong tác vụ có thể tác động tới API tạo, hàng đợi, worker, truy vấn, metadata kết quả, tải, log và xóa dữ liệu.
+Changing one point often ripples elsewhere. Altering a tenant field in jobs can affect creation APIs, queues, workers, queries, result metadata, downloads, logs, and data deletion.
 
-Phạm vi nên bao gồm phần thay đổi và những thành phần có thể bị ảnh hưởng qua dữ liệu, quyền hoặc trạng thái. Không cần làm lại toàn bộ mô hình nếu có thể chứng minh phần khác giữ nguyên điều kiện; cũng không nên chỉ xem tệp mã vừa sửa mà bỏ các điểm nối.
+Scope must cover modified areas plus components reachable via data, privileges, or state. You do not need to rebuild the whole model if unchanged parts provably keep invariants intact; conversely, never inspect only the edited code file while missing integration points.
 
-## 4. Phân tích phần thay đổi một cách có cấu trúc
+## 4. Structured Impact Analysis of Changes
 
-### 4.1. Lập bảng trước–sau
+### 4.1. Building a Before–After Table
 
-| Thành phần đánh giá | Trước thay đổi | Sau thay đổi | Tác động cần xác minh |
+| Assessment Dimension | Before Change | After Change | Impacts to Verify |
 |---|---|---|---|
-| Tài sản và dữ liệu | Nội dung nào, có bản sao nào? | Có trường, bản sao hoặc mức liên kết mới không? | Phân loại, phạm vi đọc, lưu giữ và xóa |
-| Chủ thể và danh tính | Ai gọi, ai thực thi? | Có dịch vụ, đối tác hoặc vai trò mới không? | Cấp phát, quyền, thu hồi và quy trách nhiệm |
-| Luồng và giao diện | Yêu cầu đi qua đâu? | Có hàng đợi, URL trực tiếp hoặc kênh phụ không? | Xác minh nguồn, toàn vẹn, bí mật và giới hạn |
-| Ranh giới tin cậy | Căn cứ tin cậy thay đổi ở đâu? | Điểm kiểm tra được chuyển hoặc bỏ không? | Kiểm soát có còn bao phủ đường gây hại? |
-| Trạng thái và thời gian | Khi nào kiểm tra quyền, hết hạn, hủy? | Có khoảng chờ, thử lại hoặc nhiều phiên bản không? | Phát lại, đua trạng thái và quyền thay đổi |
-| Vận hành và phục hồi | Log, giám sát và bản sao hoạt động thế nào? | Có phụ thuộc hoặc nguồn trạng thái mới không? | Phát hiện, đối soát, phục hồi đúng dữ liệu và quyền |
+| Assets and data | Which content, which copies? | New fields, copies, or linkability? | Classification, read scope, retention, deletion |
+| Principals and identities | Who calls, who executes? | New services, partners, or roles? | Provisioning, privileges, revocation, accountability |
+| Flows and interfaces | Where do requests go? | Queues, direct URLs, or side channels? | Origin checks, integrity, confidentiality, limits |
+| Trust boundaries | Where does trust basis shift? | Are checkpoints moved or removed? | Do controls still cover harm paths? |
+| State and timing | When are permissions checked, expired, canceled? | Waiting windows, retries, or mixed versions? | Replays, races, and changing permissions |
+| Operations and recovery | How do logs, alerts, and backups work? | New dependencies or state sources? | Detection, reconciliation, restoring accurate data and rights |
 
-Nên giữ mô tả thay đổi đủ cụ thể để người khác kiểm tra. “Bảo mật không đổi” không thay thế việc chỉ ra vì sao các điểm kiểm tra, phạm vi dữ liệu và giả định vẫn giữ nguyên.
+Keep change descriptions specific enough for others to verify. Saying "security unchanged" does not substitute for showing why checkpoints, data scopes, and assumptions hold.
 
-### 4.2. Rà soát giả định và khả năng tác nhân
+### 4.2. Reviewing Assumptions and Actor Capabilities
 
-Một thay đổi có thể làm giả định cũ sai. Ví dụ:
+A change can break old assumptions. Examples:
 
-- Trước đây chỉ API đọc kho; nay trình duyệt có liên kết trực tiếp.
-- Trước đây quyền kiểm tra và sử dụng diễn ra gần nhau; nay worker chạy sau nhiều phút.
-- Trước đây không lưu tệp xuất; nay có dữ liệu tồn tại độc lập với yêu cầu.
-- Trước đây một danh tính chỉ đọc một miền dữ liệu; nay dịch vụ dùng chung đọc nhiều khách thuê.
+- Previously only the API read storage; now browsers hold direct links.
+- Previously permission checks and execution happened together; now workers run minutes later.
+- Previously export files were not persisted; now data outlives requests.
+- Previously one identity read one data domain; now a shared service reads across tenants.
 
-Với mỗi giả định, ghi trạng thái còn đúng, đã thay đổi hoặc cần xác minh. Xem tác nhân có thêm điểm tiếp cận, quyền hoặc khả năng phát lại nào không. Phần chưa biết không nên được tính như kiểm soát đang có hiệu lực.
+For each assumption, mark still valid, changed, or needing verification. Check whether actors gain new entry points, privileges, or replay opportunities. Unknowns must never count as active controls.
 
-### 4.3. Xử lý kịch bản cũ và mới
+### 4.3. Handling Old and New Scenarios
 
-| Trạng thái kịch bản | Cách cập nhật |
+| Scenario Status | How to Update |
 |---|---|
-| Vẫn áp dụng, kiểm soát giữ nguyên | Giữ liên kết và chỉ rõ bằng chứng còn bao phủ được gì |
-| Vẫn áp dụng nhưng kiểm soát đổi vị trí | Đánh giá lại điều kiện, quyền và bằng chứng tại điểm mới |
-| Trước đây đã xử lý nhưng giả định mất hiệu lực | Mở lại để đánh giá, không giữ trạng thái đạt chỉ vì lịch sử cũ |
-| Phát sinh từ thành phần hoặc luồng mới | Tạo kịch bản và yêu cầu mới, có chủ sở hữu |
-| Trùng một đường gây hại đã có | Liên kết hoặc hợp nhất có căn cứ, tránh đếm trùng rủi ro |
-| Không còn áp dụng | Ghi điều kiện ngừng áp dụng và bằng chứng đường cũ thực sự không còn hoạt động |
+| Still applies, control unchanged | Keep links and note what evidence still covers |
+| Still applies, control relocated | Re-evaluate preconditions, privileges, and evidence at new point |
+| Previously mitigated, assumption invalidated | Reopen for assessment; never keep passing status solely on old history |
+| Arises from new component or flow | Create new scenario and requirements with owner |
+| Duplicates an existing harm path | Link or merge with rationale, avoiding double-counting risk |
+| No longer applicable | Record retirement conditions and evidence old paths are truly gone |
 
-Không nên xóa lịch sử của kịch bản cũ chỉ để mô hình trông gọn. Lý do từng kiểm soát tồn tại có thể rất quan trọng khi cần rollback hoặc hỗ trợ phiên bản cũ.
+Do not erase old scenario history just to tidy the model. Knowing why a control existed becomes vital during rollbacks or legacy support.
 
-## 5. Quy trình cập nhật từ đề xuất tới vận hành
+## 5. Update Workflow from Proposal to Operations
 
-1. **Nhận diện thay đổi:** ghi mục tiêu, phạm vi, chủ sở hữu, mốc hiện tại và thiết kế mục tiêu.
-2. **Phân tích tác động:** cập nhật tài sản, luồng, quyền, ranh giới, trạng thái và giả định.
-3. **Rà soát đe dọa:** đi qua phần thay đổi và các điểm nối, xem cả giai đoạn chuyển đổi, lỗi và rollback.
-4. **Cập nhật yêu cầu:** giữ mục tiêu, sửa hoặc thêm hành vi bắt buộc, ngưỡng, điều kiện lỗi và tiêu chí chấp nhận.
-5. **Chọn bằng chứng:** xác định kiểm thử, cấu hình, diễn tập và độ sâu đánh giá phù hợp rủi ro.
-6. **Quyết định trước mở phơi nhiễm:** xác nhận điều kiện bắt buộc, bằng chứng và phần rủi ro còn lại theo thẩm quyền.
-7. **Đối chiếu sau triển khai:** kiểm tra thiết kế thực tế, cờ tính năng, quyền dịch vụ và các đường đang hoạt động.
-8. **Kết thúc chuyển đổi có căn cứ:** xử lý dữ liệu và tác vụ cũ, lưu lịch sử quyết định và điều kiện cần đánh giá lại.
+1. **Identify change:** record goal, scope, owner, current baseline, and target design.
+2. **Analyze impact:** update assets, flows, privileges, boundaries, states, and assumptions.
+3. **Review threats:** walk modified parts and touchpoints, covering transitions, faults, and rollbacks.
+4. **Update requirements:** preserve invariants; revise or add mandatory behaviors, thresholds, fault rules, and acceptance criteria.
+5. **Select evidence:** define tests, configs, drills, and assessment depth matching risk.
+6. **Decide before opening exposure:** confirm mandatory conditions, evidence, and residual risk per authority.
+7. **Verify post-deployment:** inspect actual deployed design, feature flags, service rights, and active routes.
+8. **Close transition with evidence:** clean up old data and jobs; archive decision history and re-review triggers.
 
-Quy trình có thể gọn hoặc sâu tùy tác động. Điều cần giữ là khả năng truy vết từ thay đổi đến kịch bản, yêu cầu và bằng chứng, thay vì coi cập nhật tài liệu là một bước hành chính tách khỏi thiết kế.
+This workflow scales light or deep per impact. Keep traceability from change to scenarios, requirements, and evidence rather than treating doc updates as bureaucracy detached from design.
 
-## 6. Ví dụ: chuyển xuất báo cáo sang xử lý nền
+## 6. Example: Moving Report Exports to Background Processing
 
-### 6.1. Thiết kế hiện tại
+### 6.1. Current Design
 
-Trong hệ thống nhiều khách thuê, người dùng gọi API xuất. API xác thực, kiểm tra quyền và truy vấn đúng phạm vi, sau đó trả nội dung trong cùng luồng. Không có bản xuất được lưu độc lập sau yêu cầu theo thiết kế minh họa.
+In a multi-tenant system, users call an export API. The API authenticates, authorizes, queries scoped data, and returns content synchronously. No export file persists independently post-request in this illustrative design.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|Yêu cầu xuất| A[API xác thực và phân quyền]
-    A -->|Truy vấn theo phạm vi| D[(Dữ liệu báo cáo)]
+    U[User] -->|Export request| A[Auth and authorization API]
+    A -->|Scoped query| D[(Report data)]
     D --> A
-    A -->|Nội dung được phép| U
-    A --> L[(Sự kiện kiểm toán)]
+    A -->|Authorized content| U
+    A --> L[(Audit events)]
 ```
 
-Một yêu cầu hiện có của dự án là: sau thu hồi quyền, các lần tải hoặc xuất tiếp theo không được tiếp tục được chấp nhận quá 60 giây tại những điểm thực thi thuộc phạm vi quản lý. Ngưỡng này là quyết định của ví dụ, không phải giá trị chung.
+An existing project requirement states: post-revocation, subsequent downloads or exports must stop being accepted within 60 seconds across managed enforcement points. This threshold is an example choice, not a universal value.
 
-### 6.2. Thay đổi được đề xuất
+### 6.2. Proposed Change
 
-Để giảm thời gian chờ, nhóm đề xuất tạo tác vụ chạy nền, ghi kết quả vào kho riêng rồi cung cấp liên kết mang quyền tải có hiệu lực 15 phút.
+To reduce wait times, the team proposes queuing background jobs, saving outputs in a separate store, and issuing bearer download links valid for 15 minutes.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|Tạo tác vụ| A[API]
-    A --> Q[(Hàng đợi)]
-    Q --> W[Worker xuất báo cáo]
-    W --> D[(Dữ liệu báo cáo)]
-    W --> O[(Kho kết quả)]
-    A -->|Liên kết tải mang quyền| U
-    U -->|Tải trực tiếp bằng liên kết| O
-    A --> L[(Kho kiểm toán)]
+    U[User] -->|Create job| A[API]
+    A --> Q[(Queue)]
+    Q --> W[Report export worker]
+    W --> D[(Report data)]
+    W --> O[(Result store)]
+    A -->|Bearer download link| U
+    U -->|Direct download via link| O
+    A --> L[(Audit store)]
     W --> L
 ```
 
-Giả sử liên kết này tiếp tục được chấp nhận tới hết hạn mà không kiểm tra lại quyền ứng dụng và không có cơ chế thu hồi sớm tương ứng. Khi đó, người đã mất quyền vẫn có thể tải trong khoảng còn lại của 15 phút. Thiết kế mới không đáp ứng yêu cầu thu hồi 60 giây đang có.
+Suppose the link stays valid until expiry without re-checking app permissions or supporting early revocation. A revoked user could keep downloading for the rest of the 15 minutes. The new design breaks the existing 60-second revocation requirement.
 
-Đây không chỉ là vấn đề đổi thời hạn một tham số. Quyền năng đã chuyển từ phiên và quyết định ở API sang việc giữ liên kết. Mô hình phải ghi người cầm liên kết được làm gì, có thể chia sẻ không, nơi nào xác minh và cách thu hồi.
+This is not merely tuning a timeout parameter. Authority shifted from sessions and API decisions to possessing a link. The model must state what link holders can do, shareability, verification points, and revocation.
 
-Các phương án có thể gồm giữ tải qua điểm kiểm tra quyền hiện tại, dùng một cơ chế phân phối có kiểm tra và thu hồi đáp ứng điều kiện, hoặc đề nghị thay đổi chính sách theo đúng thẩm quyền. Rút ngắn thời hạn liên kết chỉ có giá trị nếu tổng độ trễ cấp, lưu đệm, hết hạn và thu hồi thực sự nằm trong giới hạn; không thể kết luận chỉ từ tên cấu hình.
+Options include keeping downloads routed through existing app permission checkpoints, adopting a delivery mechanism supporting compliant checks and revocation, or requesting formal policy updates via governance. Shortening link lifetimes works only if issuance, caching, expiration, and revocation latency truly fit within bounds—never conclude from config names alone.
 
-### 6.3. Thiết kế mục tiêu được chọn trong ví dụ
+### 6.3. Target Design Selected in the Example
 
-Giả sử nhóm giữ yêu cầu thu hồi hiện tại và chọn trả tham chiếu kết quả cho người dùng. Việc tải vẫn qua điểm kiểm tra quyền ở ứng dụng; kho kết quả không cung cấp một đường đọc độc lập cho công chúng.
+Suppose the team keeps the current revocation requirement and returns result references to users. Downloads remain behind application authorization checkpoints; the result store exposes no independent public read route.
 
 ```mermaid
 flowchart LR
-    U[Người dùng] -->|Tạo tác vụ hoặc tải theo tham chiếu| A[API kiểm tra quyền hiện tại]
-    A -->|Phạm vi ủy quyền do máy chủ xác lập| Q[(Hàng đợi)]
-    Q --> W[Worker có quyền giới hạn]
-    W -->|Truy vấn đúng khách thuê| D[(Dữ liệu báo cáo)]
-    W -->|Tệp và metadata có phạm vi| O[(Kho kết quả riêng)]
-    A -->|Đọc sau kiểm tra quyền và trạng thái| O
-    A -->|Nội dung được phép| U
-    A --> L[(Kho kiểm toán)]
+    U[User] -->|Create job or download by ref| A[Live-permission-checking API]
+    A -->|Server-set delegation scope| Q[(Queue)]
+    Q --> W[Scoped worker]
+    W -->|Tenant-exact query| D[(Report data)]
+    W -->|Scoped file and metadata| O[(Private result store)]
+    A -->|Read after permission and state check| O
+    A -->|Authorized content| U
+    A --> L[(Audit store)]
     W --> L
 ```
 
-Sơ đồ này vẫn cần bằng chứng về quyền kho, mã thực thi, bộ nhớ đệm và hiệu lực thu hồi. Việc đổi mũi tên chưa chứng minh đường tải trực tiếp cũ đã biến mất hoặc mọi bản sao dịch vụ đều dùng chính sách mới.
+This diagram still needs evidence of storage permissions, runtime code, caches, and revocation effectiveness. Changing arrows does not prove old direct download paths vanished or all service replicas run new policy.
 
-### 6.4. Những tài sản và trạng thái mới
+### 6.4. New Assets and States
 
-Mô hình phải bổ sung danh tính worker, hợp đồng thông điệp, quan hệ tác vụ–người khởi tạo–khách thuê, nội dung kết quả, metadata và quy tắc lưu giữ. Đồng thời phải định nghĩa các trạng thái như chờ chạy, đang chạy, hoàn tất, thất bại, hủy, hết hạn và không còn được phục vụ.
+The model must add worker identity, message contracts, job–initiator–tenant bindings, output contents, metadata, and retention rules. Also define states such as queued, running, completed, failed, canceled, expired, and unservable.
 
-Quyền của người khởi tạo có thể thay đổi trong các trạng thái này. Tác vụ có thể được thử lại hoặc tiếp tục sau khi dịch vụ khởi động lại. Vì vậy, không thể coi quyền lúc tạo tác vụ là quyền tồn tại vô thời hạn cho mọi bước sau.
+Initiator permissions can change across these states. Jobs may retry or resume after restarts. Therefore, creation-time permissions cannot stand indefinitely for later steps.
 
-## 7. Cập nhật danh sách đe dọa và chuỗi truy vết
+## 7. Updating Threat Lists and Traceability Chains
 
-| Kịch bản | Tình trạng so với mô hình cũ | Nội dung phải cập nhật | Yêu cầu liên quan |
+| Scenario | Status vs. Old Model | Updates Required | Related Requirements |
 |---|---|---|---|
-| Tác vụ bị tráo khách thuê hoặc tham chiếu | Mới | Nguồn tác vụ, tính toàn vẹn và quyền worker | CH-01, CH-02 |
-| Quyền thay đổi trong thời gian chờ | Mới hoặc được mở rộng | Thời điểm kiểm tra lại, hủy và quyền tải | CH-03, CH-04 |
-| Liên kết mang quyền còn dùng sau thu hồi | Giả định cũ bị mất hiệu lực | Đường phân phối và ngân sách độ trễ thu hồi | CH-04, CH-05 |
-| Tệp hoặc metadata kết quả lộ sai phạm vi | Mới | Quan hệ sở hữu, quyền kho, thời hạn truy cập và giữ dữ liệu | CH-02, CH-05, CH-06 |
-| Hàng đợi, thử lại hoặc kết quả làm cạn tài nguyên | Mới | Giới hạn tác vụ, thời gian, dung lượng và hành vi khi chạm giới hạn | CH-08 |
-| Không nối được yêu cầu với worker và lần tải | Kiểm soát cũ cần điều chỉnh | Mã sự kiện, mã tương quan, danh tính khởi tạo và thực thi | CH-07 |
-| Thông điệp phiên bản cũ thiếu trường phạm vi | Chỉ xuất hiện trong chuyển đổi | Tương thích, kiểm chứng nguồn gốc và xử lý thông điệp không đủ điều kiện | CH-09 |
-| Rollback làm sống lại đường tải hoặc trạng thái quyền cũ | Chỉ xuất hiện trong vận hành chuyển đổi | Phương án dừng, xử lý tác vụ, kết quả và phục hồi chính sách | CH-10, CH-11 |
+| Job tenant or reference tampered | New | Job origin, integrity, worker privileges | CH-01, CH-02 |
+| Permissions change while queued | New or expanded | Re-check timing, cancellation, download rights | CH-03, CH-04 |
+| Bearer link usable post-revocation | Old assumption broken | Delivery path and revocation latency budget | CH-04, CH-05 |
+| Output file or metadata leaks out of scope | New | Ownership binding, storage rights, access and retention bounds | CH-02, CH-05, CH-06 |
+| Queue, retries, or outputs exhaust resources | New | Job limits, runtime, storage caps, limit behavior | CH-08 |
+| Unable to link request, worker, and download | Old control needs adjustment | Event IDs, correlation IDs, initiator and executor identities | CH-07 |
+| Legacy-version messages lack scope fields | Appears only in transition | Compatibility, origin verification, handling under-specified payloads | CH-09 |
+| Rollback revives old routes or permission states | Appears only in transition ops | Halt plans, handling jobs, outputs, policy restoration | CH-10, CH-11 |
 
-Một kịch bản có thể liên quan nhiều nhóm như giả mạo, sửa đổi, tiết lộ hoặc vượt quyền. Cần theo dõi đường gây hại và hậu quả, tránh cộng cùng một sự kiện nhiều lần chỉ vì gắn nhiều nhãn.
+One scenario may touch spoofing, tampering, disclosure, or privilege escalation. Track harm paths and consequences without double-counting the same event merely because multiple labels apply.
 
-Khi điểm kiểm tra đổi vị trí, giữ mã yêu cầu cũ hay tạo mã mới tùy quy ước quản lý của dự án. Điều quan trọng là có lịch sử về nội dung, lý do và bằng chứng; không để một mã giữ nguyên nhưng ý nghĩa âm thầm thay đổi.
+When checkpoints move, keeping old requirement IDs or minting new ones depends on project conventions. Maintain clear history of text, rationale, and evidence; never silently change a requirement's meaning under the same ID.
 
-## 8. Yêu cầu bảo mật dẫn xuất cho thiết kế mới
+## 8. Derived Security Requirements for the New Design
 
-Các thời hạn và hạn mức trong bảng là **giá trị minh họa của dự án giả định**, cần được phê duyệt theo tác động và khả năng triển khai.
+Durations and limits below are **illustrative values of a hypothetical project**, needing approval per impact and capacity.
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Requirement | Acceptance Criteria |
 |---|---|---|
-| CH-01 | Tác vụ phải có nguồn được phép và phạm vi do máy chủ xác lập từ ngữ cảnh đã xác minh; worker không dùng trường tự khai để mở rộng quyền. | Thử thông điệp sai nguồn, tráo khách thuê, chủ thể hoặc tham chiếu; không tạo kết quả ngoài phạm vi ủy quyền. |
-| CH-02 | Worker chỉ có quyền cần để đọc dữ liệu và ghi kết quả cho luồng đã duyệt; metadata phải ràng buộc đúng tác vụ, khách thuê và nội dung phiên bản tương ứng. | Kiểm tra quyền thực tế, thử thao tác quản trị ngoài mục đích, tráo quan hệ metadata và dùng kết quả cũ cho phiên bản khác. |
-| CH-03 | Phải kiểm tra quyền còn hiệu lực khi bắt đầu tác vụ và tại mỗi lần tải; nếu không xác định được quyền, hành động tương ứng phải bị từ chối hoặc chờ theo hợp đồng lỗi. | Thu hồi quyền khi tác vụ đang chờ, thay phạm vi trước tải và gây lỗi phụ thuộc quyền; không mặc định cho phép hoặc trả nội dung ngoài quyền. |
-| CH-04 | Các lần tải và xuất tiếp theo dựa vào quyền đã thu hồi phải ngừng được chấp nhận trong 60 giây tại mọi điểm thực thi thuộc phạm vi quản lý, kể cả đường cũ và bộ nhớ đệm. | Thử nhiều phiên bản dịch vụ, tham chiếu cũ và trạng thái bộ nhớ đệm sau thu hồi; không điểm kiểm tra nào tiếp tục chấp nhận ngoài giới hạn. |
-| CH-05 | Kho và đường phân phối không được cho người ngoài tải kết quả chỉ bằng tham chiếu hoặc liên kết độc lập với chính sách đã chọn; API tải phải kiểm tra đúng chủ thể, đối tượng và trạng thái. | Thử URL kho, đường cũ, khác tài khoản và khác khách thuê; biết mã kết quả không đủ để tải. |
-| CH-06 | Kết quả chỉ được phục vụ trong 2 giờ từ lúc hoàn tất; sau hết hạn phải bị chặn tải và được loại khỏi kho hoạt động trong 15 phút, theo phạm vi bản sao được quản lý. | Tạo kết quả ở các mốc biên, kiểm tra API, kho, chỉ mục và bản sao hoạt động; phân biệt thời điểm chặn với thời điểm xóa. |
-| CH-07 | Sự kiện phải nối được tạo tác vụ, thực thi và tải qua tham chiếu tin cậy; phân biệt người khởi tạo với dịch vụ thực thi, không ghi thông tin xác thực hoặc bản rõ báo cáo. | Đối chiếu thao tác thành công, bị từ chối, thử lại và lỗi; truy vết đúng mà không có bí mật trong đầu ra vận hành. |
-| CH-08 | Luồng mới tối đa 2 tác vụ đang chạy mỗi khách thuê, 20 tác vụ toàn hệ thống và 60 giây xử lý mỗi lần thực hiện; mỗi tác vụ tối đa 3 lần thực hiện tính cả lần đầu. | Thử các mốc biên, lỗi lặp lại, khởi động lại worker và nhiều khách thuê; giới hạn được cưỡng chế, không tạo vòng thử vô hạn hoặc bỏ kiểm soát quyền. |
-| CH-09 | Thông điệp cũ hoặc thiếu trường bắt buộc chỉ được xử lý khi có cách xác lập phạm vi tin cậy theo hợp đồng chuyển đổi; không được gán khách thuê mặc định để tiếp tục. | Đưa thông điệp cũ, thiếu hoặc mâu thuẫn thông tin vào môi trường thử; tác vụ được chuyển đổi có kiểm chứng hoặc từ chối có lý do, không chạy với quyền rộng. |
-| CH-10 | Phục hồi phải áp dụng lại thu hồi quyền, hủy tác vụ và hết hạn kết quả có hiệu lực sau bản sao trước khi phục vụ tài nguyên liên quan. | Phục hồi bản sao cũ có quyền và kết quả từng hợp lệ; không làm sống lại truy cập hoặc tệp đã hết điều kiện phục vụ. |
-| CH-11 | Kế hoạch dừng hoặc rollback phải xử lý tiếp nhận mới, tác vụ đang chờ/chạy, kết quả đã tạo, đường tải và tương thích dữ liệu; tắt cờ tính năng không tự được coi là đã thu hồi mọi khả năng truy cập. | Diễn tập rollback ở từng trạng thái, kiểm tra các đường và dữ liệu còn lại; không có đường bỏ qua yêu cầu đã giữ nguyên. |
+| CH-01 | Jobs must come from authorized sources with server-established scope from verified context; workers never use self-asserted fields to expand rights. | Test wrong-origin messages, swapped tenants, principals, or refs; zero outputs outside delegated scope. |
+| CH-02 | Workers hold only permissions needed to read data and write outputs for approved flows; metadata must bind exact job, tenant, and matching content version. | Audit live rights, attempt out-of-purpose admin ops, tamper with metadata bindings, and replay stale results across versions. |
+| CH-03 | Active permissions must be checked at job start and every download; if permissions cannot be determined, deny or hold per error contract. | Revoke while queued, alter scope pre-download, and fault auth dependencies; never default-allow or return unauthorized content. |
+| CH-04 | Subsequent downloads and exports under revoked rights must stop being accepted within 60 seconds across all managed enforcement points, including legacy paths and caches. | Test multiple service replicas, old refs, and cache states post-revocation; zero checkpoints accept past the bound. |
+| CH-05 | Storage and delivery paths must not let outsiders download outputs using references or bearer links independent of chosen policy; download API verifies principal, object, and state. | Test storage URLs, legacy paths, other accounts, and other tenants; knowing a result ID never suffices to download. |
+| CH-06 | Results remain servable for 2 hours after completion; post-expiry, block downloads and remove from active storage within 15 minutes across managed copies. | Create results at boundary timestamps, inspect API, store, indexes, and live copies; separate access block time from deletion time. |
+| CH-07 | Events must link job creation, execution, and downloads via trusted references; separate initiator from executor without logging credentials or plaintext reports. | Reconcile valid, denied, retry, and error ops; trace cleanly without secrets in operational outputs. |
+| CH-08 | New flow caps active jobs at 2 per tenant and 20 system-wide, max 60 seconds per execution, and max 3 executions per job including initial try. | Test boundaries, repeated errors, worker restarts, and multiple tenants; limits hold without infinite retries or dropped checks. |
+| CH-09 | Old or incomplete messages process only when trusted scope can be established per transition contract; never assign a default tenant to proceed. | Inject legacy, incomplete, or conflicting messages in test; tasks convert with checks or reject with reason, never running over-privileged. |
+| CH-10 | Recovery must re-apply revocations, job cancellations, and result expirations effective post-backup before serving affected resources. | Restore old backup with once-valid rights and results; neither revoked access nor expired files return to service. |
+| CH-11 | Halt or rollback plans must cover new intake, queued/running jobs, generated results, download paths, and data compatibility; toggling feature flags off does not automatically revoke existing access. | Drill rollbacks across each state, inspect remaining routes and data; no route bypasses retained invariants. |
 
-CH-03 xác định thời điểm kiểm tra lại, còn chính sách cần nêu rõ tác vụ đang chạy được dừng, hoàn tất nhưng chặn tải hay xử lý theo phương án nào khi quyền đổi. Quyết định đó phải nhất quán với CH-04 và các mục tiêu liên quan, không được để mỗi worker tự suy diễn.
+CH-03 sets re-check points, while policy must state whether in-flight jobs cancel, finish yet block download, or follow another rule when privileges change. Decisions must align with CH-04 and related goals rather than leaving workers to improvise.
 
-CH-06 không cam kết thu hồi nội dung đã được người dùng tải về hoặc bản sao ngoài quyền kiểm soát. Những hạn giữ của bản sao lưu và việc phục hồi phải được đặc tả riêng, gắn với CH-10.
+CH-06 does not promise retracting already-downloaded user files or unmanaged copies. Backup retention and restoration rules require separate specs linked to CH-10.
 
-CH-08 phân biệt thời gian một lần thực hiện với vòng đời tác vụ. Nếu còn thời gian chờ tối đa, hạn giữ kết quả hoặc ngân sách tổng tài nguyên, phải xác định thêm thay vì coi giới hạn một lần xử lý là đủ.
+CH-08 separates single-execution time from full job lifecycle. Specify max queue wait, result retention, or total resource budgets if needed rather than assuming per-attempt caps suffice.
 
-### 8.1. Ví dụ chuỗi truy vết cho yêu cầu thu hồi
+### 8.1. Example Traceability Chain for Revocation Requirements
 
 ```text
-Thay đổi: trả nội dung đồng bộ → tạo tệp nền và đổi đường tải.
-Tài sản: dữ liệu báo cáo và quyền tải hiện hành.
-Giả định bị ảnh hưởng: mọi lần tải đều đi qua điểm kiểm tra quyền hiện tại.
-Kịch bản: người đã mất quyền vẫn tải bằng đường độc lập còn hiệu lực.
-Rủi ro: tiếp tục tiết lộ dữ liệu sau khi đã quyết định thu hồi.
-Yêu cầu: CH-03, CH-04, CH-05.
-Thiết kế chọn: tải qua điểm thực thi quyền; kho không mở đường đọc độc lập.
-Bằng chứng: thử quyền đổi, đường cũ, nhiều phiên bản, bộ nhớ đệm và cấu hình kho.
-Phần còn lại: dữ liệu đã được tải hoặc sao chép trước khi thu hồi.
+Change: synchronous payload return → background file generation and new download route.
+Asset: report data and live download rights.
+Affected assumption: all downloads pass through current permission checks.
+Scenario: revoked user still downloads via valid independent route.
+Risk: continued data exposure after revocation decision.
+Requirements: CH-03, CH-04, CH-05.
+Chosen design: download through permission-enforcing API; storage opens no independent read path.
+Evidence: changed-permission tests, legacy paths, multiple replicas, caches, and storage config.
+Residual remainder: data already downloaded or copied prior to revocation.
 ```
 
-Chuỗi này giúp người đánh giá hiểu vì sao thay đổi đường tải đòi hỏi kiểm chứng lại, dù mã kiểm tra vai trò ở API tạo tác vụ không đổi.
+This chain shows evaluators why altering the download path demands re-verification even if role-check code in the job-creation API stayed untouched.
 
-## 9. Mô hình hóa giai đoạn chuyển đổi và rollback
+## 9. Modeling Transitions and Rollbacks
 
-### 9.1. Khi phiên bản cũ và mới cùng hoạt động
+### 9.1. When Old and New Versions Run Side-by-Side
 
-Trong triển khai từng phần, người dùng có thể gọi API cũ trong khi worker mới xử lý, hoặc API mới tạo thông điệp mà worker cũ nhận. Các kết hợp này phải nằm trong mô hình chuyển đổi nếu có thể xảy ra.
+During rolling deployments, users might hit old APIs feeding new workers, or new APIs producing messages consumed by old workers. Include these combinations in the transition model whenever feasible.
 
-| Kết hợp hoặc trạng thái | Câu hỏi cần kiểm tra |
+| Combination or State | Verification Question |
 |---|---|
-| API cũ với worker mới | Có đủ thông tin tin cậy để xác lập chủ thể và phạm vi không? |
-| API mới với worker cũ | Worker có bỏ qua trường kiểm soát mới hoặc diễn giải sai hợp đồng không? |
-| Tác vụ cũ còn trong hàng đợi | Quyền và thời hạn của người khởi tạo có còn hiệu lực không? |
-| Kết quả từ nhiều phiên bản cùng tồn tại | Tải, hết hạn, xóa và metadata có được áp dụng nhất quán không? |
-| Đường tải cũ còn được định tuyến | Có bỏ qua điểm kiểm tra mới hoặc yêu cầu thu hồi đang giữ không? |
-| Bộ nhớ đệm chưa nhận thay đổi | Khoảng trễ thực tế có nằm trong giới hạn không? |
+| Old API with new worker | Is there enough trusted info to establish principal and scope? |
+| New API with old worker | Does the worker ignore new control fields or misread the contract? |
+| Stale jobs remaining in queue | Are initiator privileges and lifetimes still valid? |
+| Results from mixed versions coexisting | Are downloads, expirations, deletions, and metadata handled consistently? |
+| Old download routes still routed | Do they bypass new checks or active revocations? |
+| Caches behind on updates | Does real propagation lag fit within bounds? |
 
-Tác nhân có thể tìm đường yếu nhất còn hoạt động. Vì vậy, không thể đánh giá thiết kế chuyển đổi chỉ bằng kiểm soát mạnh nhất của phiên bản mới.
+Actors target the weakest active path. Never evaluate transition designs solely by the strongest control in the new version.
 
-Thông điệp thiếu dữ liệu không được tự động gán phạm vi rộng hoặc khách thuê mặc định để tăng tương thích. Có thể chuyển đổi bằng dữ liệu máy chủ đã được kiểm chứng, tách hàng đợi theo hợp đồng hoặc dừng và tạo lại tác vụ theo kế hoạch. Phương án phải có bằng chứng về nguồn gốc và quyền.
+Incomplete messages must never gain broad scope or default tenants for compatibility. Convert via verified server data, segregate queues by contract, or drain and recreate jobs cleanly. Solutions need provenance and permission evidence.
 
-### 9.2. Tắt cờ tính năng không xóa mọi trạng thái đã tạo
+### 9.2. Disabling Feature Flags Does Not Erase Created State
 
-Một cờ có thể chỉ ẩn giao diện hoặc ngừng nhận yêu cầu mới. Tác vụ đang chờ, worker, URL đã phát hành, tệp và bản sao có thể vẫn tồn tại.
+A flag might only hide UI or reject new requests. Queued jobs, workers, issued URLs, files, and copies may persist.
 
-Kế hoạch dừng cần xác định hiệu lực tại từng điểm: nơi nhận, nơi chạy, nơi ghi, nơi tải và nơi dọn dữ liệu. Với mỗi trạng thái, quyết định cho phép hoàn tất, hủy, cách ly, chặn phục vụ hoặc xóa theo điều kiện đã duyệt.
+Shutdown plans must define effects at every point: intake, execution, writes, downloads, and cleanup. For each state, specify whether to allow completion, cancel, quarantine, block serving, or delete per approved rules.
 
-Không được mặc định rằng mọi dữ liệu sau khi tắt đều phải xóa ngay. Có thể cần giữ bằng chứng hoặc trạng thái điều tra trong kho hạn chế. Phải phân biệt dừng phục vụ, giữ điều tra và xóa dữ liệu, cùng quyền và thời hạn tương ứng.
+Never assume all post-shutdown data deletes immediately. Investigation evidence or states may require retention in restricted stores. Separate halting service, preserving investigations, and deleting data, with clear rights and lifetimes.
 
-### 9.3. Rollback cũng là một thay đổi thiết kế
+### 9.3. Rollback Is Also a Design Change
 
-Rollback mã không tự rollback cấu trúc dữ liệu, quyền dịch vụ, tệp, phiên hoặc trạng thái hàng đợi. Phiên bản cũ có thể không hiểu dữ liệu mới, hoặc có thể mở lại một đường từng bị đóng để đáp ứng yêu cầu bảo mật.
+Rolling back code does not automatically roll back schemas, service permissions, files, sessions, or queue states. Older versions might misread new data or reopen paths closed for security requirements.
 
-Cần xác định trước:
+Determine beforehand:
 
-- Trạng thái nào là điểm quay lại hợp lệ và còn đáp ứng các điều kiện an toàn hiện hành?
-- Các tác vụ đang chạy hoặc đã hoàn tất sẽ được xử lý ra sao?
-- Cấu hình và quyền nào phải đổi cùng mã, theo thứ tự nào?
-- Có phải giữ cơ chế kiểm tra mới trong khi quay lại một phần chức năng cũ không?
-- Cách đối soát dữ liệu, log và quyết định thu hồi sau rollback là gì?
-- Nếu không có đường quay lại an toàn, phương án giữ, dừng hoặc tiến tiếp có kiểm soát là gì?
+- Which state is a valid rollback target still meeting current security invariants?
+- How will running or completed jobs be handled?
+- Which configs and privileges must change alongside code, and in what order?
+- Must new checks stay active while reverting part of the old behavior?
+- How will data, logs, and revocations reconcile post-rollback?
+- If no safe rollback exists, what is the controlled hold, halt, or roll-forward plan?
 
-Không nên quay lại một phiên bản có điểm yếu đã được xác nhận mà không có phương án xử lý đáp ứng điều kiện bắt buộc. Lịch sử mô hình giúp biết vì sao một đường cũ không còn phù hợp, thay vì coi phiên bản cũ luôn đáng tin vì từng vận hành.
+Never roll back to a version with confirmed flaws without mitigations meeting mandatory conditions. Model history explains why an old path became unsuitable instead of trusting old code merely because it once ran.
 
-## 10. Cập nhật bằng chứng và kế hoạch kiểm chứng
+## 10. Updating Evidence and Verification Plans
 
-### 10.1. Xác định bằng chứng nào còn hiệu lực
+### 10.1. Determining Which Evidence Remains Valid
 
-Bằng chứng cần được nối với phiên bản, cấu hình, giả định và phạm vi đã kiểm tra. Khi thiết kế đổi, có thể phân loại như sau:
+Tie evidence to version, configuration, assumptions, and tested scope. On design changes, classify as follows:
 
-| Tình trạng bằng chứng | Cách xử lý |
+| Evidence Status | Handling |
 |---|---|
-| Còn đúng phạm vi và điều kiện | Giữ tham chiếu, ghi căn cứ không bị ảnh hưởng |
-| Chỉ bao phủ một phần | Giữ phần có ích và bổ sung đúng các điểm nối hoặc đường mới |
-| Phụ thuộc giả định đã thay đổi | Yêu cầu xác minh lại trước khi dùng để kết luận |
-| Thuộc thành phần đã ngừng hoạt động | Lưu lịch sử, không dùng như bằng chứng cho thành phần thay thế |
-| Chưa có cho thiết kế mới | Ghi khoảng trống, chủ sở hữu và điều kiện cần đạt trước mở phạm vi liên quan |
+| Still matches scope and conditions | Retain reference, document why unaffected |
+| Covers only part | Retain useful portion and add exact new touchpoints or paths |
+| Depends on changed assumptions | Require re-verification before using in conclusions |
+| Belongs to retired components | Archive historically; never cite for replacement components |
+| Missing for new design | Log gap, owner, and criteria needed before opening affected scope |
 
-Ví dụ, kiểm thử phân quyền API tạo yêu cầu có thể vẫn đúng nhưng chưa bao phủ nguồn thông điệp, quyền worker và tải kết quả. Kiểm tra tải cũ không chứng minh cấu hình kho mới không cho đọc trực tiếp.
+For instance, API job-creation auth tests may stay valid yet fail to cover message provenance, worker privileges, and result downloads. Old load tests do not prove new storage configs block direct reads.
 
-Không cần chạy lại mọi kiểm tra vì mọi thay đổi nhỏ. Cần chọn dựa trên quan hệ phụ thuộc, độ bất định và tác động. Nếu chưa chứng minh được phần nào không ảnh hưởng, phải ghi rõ thay vì bỏ qua chỉ vì mã của phần đó không đổi.
+Do not rerun every test blindly on small edits. Choose based on dependencies, uncertainty, and impact. Where non-impact lacks proof, document explicitly rather than skipping solely because a component's code did not change.
 
-### 10.2. Ma trận kiểm chứng cho thay đổi ví dụ
+### 10.2. Verification Matrix for the Example Change
 
-| Nhóm kiểm chứng | Trường hợp trọng tâm | Bằng chứng cần thu |
+| Verification Group | Focus Cases | Evidence to Gather |
 |---|---|---|
-| Chức năng hợp lệ | Người đủ quyền tạo, chạy và tải đúng báo cáo | Kết quả đúng nội dung và phạm vi qua từng giai đoạn |
-| Phân quyền phủ định | Tráo tài khoản, khách thuê, tác vụ, kết quả và chủ sở hữu | Không có nội dung hoặc tác dụng phụ ngoài quyền |
-| Quyền thay đổi | Thu hồi trước chạy, trước tải và khi có bộ nhớ đệm | Thời gian hiệu lực thực tế, không chỉ trạng thái quản trị |
-| Tính toàn vẹn | Thông điệp sai nguồn, tham chiếu bị đổi và kết quả cũ | Từ chối hoặc xử lý đúng phạm vi, không đổi quan hệ sai |
-| Tương thích | Các tổ hợp API, thông điệp và worker còn được hỗ trợ | Không có cơ chế mặc định mở quyền để duy trì tương thích |
-| Lỗi phụ thuộc | Lỗi quyền, kho, hàng đợi hoặc ghi sự kiện | Hành vi lỗi đúng hợp đồng, không tự bỏ kiểm soát |
-| Tài nguyên | Nhiều tác vụ, quá hạn, thử lại và đầy dung lượng | Giới hạn và hành vi giảm tải theo các điểm đo đã chọn |
-| Dữ liệu tồn tại | Hết hạn truy cập, xóa kho hoạt động và bản sao | Phân biệt rõ các mốc, quyền và phạm vi đã xử lý |
-| Chuyển đổi và rollback | Dừng ở lúc chờ, đang chạy, hoàn tất và có đường cũ | Các đường còn lại không làm mất điều kiện an toàn |
-| Phục hồi | Khôi phục bản sao trước thu hồi hoặc trước hết hạn | Áp dụng lại quyết định hiện hành trước phục vụ |
+| Valid functionality | Authorized user creates, runs, and downloads right report | Exact content and scope across each stage |
+| Negative authorization | Swap accounts, tenants, jobs, results, and owners | Zero out-of-scope content or side effects |
+| Changing permissions | Revoke pre-run, pre-download, and with caching | Actual enforcement timing, not just admin UI state |
+| Integrity | Wrong-source messages, tampered refs, stale results | Rejected or scoped properly, zero corrupted bindings |
+| Compatibility | Supported API, message, and worker combinations | No default-allow compatibility fallbacks |
+| Dependency faults | Auth, store, queue, or event-write errors | Failure behavior follows contract without dropping controls |
+| Resources | Job floods, timeouts, retries, full storage | Limits and load shedding at chosen measurement points |
+| Data persistence | Access expiry, active-store deletion, backups | Exact timestamps, privileges, and handled copy scope |
+| Transition and rollback | Halting while queued, running, finished, and old routes | Remaining routes preserve security invariants |
+| Recovery | Restoring backup predating revocation or expiry | Re-applied current decisions prior to serving |
 
-Kiểm thử phải kiểm tra trạng thái lưu và nội dung, không chỉ mã lỗi. Một yêu cầu trả lỗi sau khi đã tạo tệp sai khách thuê vẫn là vi phạm. Cần đối chiếu danh tính dịch vụ và cấu hình thật, vì một mô hình đúng không tự bảo đảm quyền triển khai đúng.
+Tests must inspect stored state and payloads, not just error codes. Returning an error after creating a wrong-tenant file remains a violation. Compare actual service identities and live configs, since accurate models do not guarantee accurate deployment permissions.
 
-### 10.3. Đặt điều kiện trước mở chức năng
+### 10.3. Setting Gates Before Opening Features
 
-Đối với phần có tác động lớn, cần xác định điều kiện bắt buộc, bằng chứng và người xác nhận trước khi mở phơi nhiễm tương ứng. Việc mã đã được tích hợp nhưng luồng còn bị giới hạn không đồng nghĩa đã được phép phục vụ dữ liệu thật qua mọi đường.
+For high-impact areas, define mandatory conditions, evidence, and approvers before opening corresponding exposure. Merging code behind restricted flags does not mean permission to serve real data across all paths.
 
-Có thể cần rà soát độc lập, kiểm thử đối kháng hoặc diễn tập lỗi tùy rủi ro. Phạm vi phải cụ thể: ai đánh giá, trên phiên bản và cấu hình nào, còn khoảng trống gì.
+Independent reviews, adversarial tests, or fault drills may be required by risk. Keep scope explicit: who reviews, which version and config, and which gaps remain.
 
-Nếu thiếu bằng chứng, có thể tiếp tục công việc độc lập, thử với dữ liệu tổng hợp hoặc phạm vi hẹp được duyệt. Không nên mặc định rủi ro thấp vì thiết kế mới chưa có sự cố.
+When evidence is missing, proceed with independent tasks, mock-data tests, or approved narrow scope. Never assume low risk merely because a new design has seen no incidents.
 
-## 11. Lưu lịch sử thay đổi và trạng thái thực tế
+## 11. Recording Change History and Live State
 
-Một hồ sơ cập nhật nên giúp người khác xác định mô hình nào đang mô tả hệ thống đang chạy, mô hình nào còn là đề xuất và kịch bản nào cần kiểm chứng lại.
+An update record should let others see which model describes the running system, which is proposed, and which scenarios need re-verification.
 
-Ví dụ nội dung hồ sơ, không phải tệp cấu hình hay phê duyệt thực tế:
+Example record content (not a live config or approval):
 
 ```yaml
 change_id: CHANGE-REPORT-ASYNC-01
@@ -366,52 +366,52 @@ owners:
   risk: product_risk_owner
 ```
 
-Các mã và phiên bản chỉ để minh họa cách ghi nhận. Chúng không khẳng định có hồ sơ hoặc kết quả tương ứng trong một hệ thống thật.
+IDs and revisions illustrate documentation only. They do not assert matching records or outcomes exist in any real system.
 
-Khi triển khai, cần gắn bản phát hành và cấu hình thực tế với mô hình phù hợp. Nếu một phần đã mở trong khi phần khác còn chuyển đổi, hồ sơ cần thể hiện trạng thái hỗn hợp thay vì đánh dấu toàn bộ đã hoàn tất.
+Upon rollout, link live releases and configs to the right model. If part is open while another remains in transition, reflect mixed status instead of marking everything complete.
 
-Điều kiện kết thúc chuyển đổi có thể gồm không còn phiên bản cũ phục vụ, tác vụ cũ đã xử lý theo kế hoạch, đường cũ đã đóng, kết quả và bản sao còn lại có chính sách rõ, bằng chứng mới đã có và rủi ro còn lại đã được quyết định. Mỗi điều kiện phải dựa trên quan sát hoặc kiểm tra có căn cứ.
+Transition completion criteria can include zero old versions serving, old jobs handled per plan, legacy routes closed, remaining outputs and backups governed by clear policies, new evidence gathered, and residual risks decided. Ground each criterion in justified observations or checks.
 
-## 12. Phân công trách nhiệm và giữ công việc tương xứng
+## 12. Assigning Responsibilities and Keeping Effort Proportionate
 
-Chủ sở hữu sản phẩm hoặc nghiệp vụ xác định mục tiêu và hậu quả chấp nhận được. Người thiết kế và phát triển làm rõ luồng, quyền, hợp đồng và phương án. Người kiểm thử xác định trường hợp phủ định, trạng thái và bằng chứng. Người vận hành cung cấp cấu hình, quyền thực tế, giám sát, chuyển đổi và phục hồi. Người làm bảo mật hỗ trợ phân tích ranh giới và mức đảm bảo.
+Product or business owners define acceptable goals and consequences. Designers and developers clarify flows, privileges, contracts, and options. Testers define negative cases, states, and evidence. Operations supply live configs, privileges, monitoring, transitions, and recovery. Security practitioners aid boundary analysis and assurance sizing.
 
-Quyết định chấp nhận rủi ro còn lại cần đúng thẩm quyền. Người sửa sơ đồ hoặc người viết mã không mặc nhiên có quyền thay đổi yêu cầu thu hồi hay chấp nhận tiết lộ chéo khách thuê.
+Residual risk acceptance requires proper authority. Diagram editors or coders do not inherently hold authority to alter revocation requirements or accept cross-tenant exposure.
 
-Mức rà soát nên tương xứng với tác động:
+Review depth should match impact:
 
-- Với thay đổi đã chứng minh không đổi tài sản, quyền, luồng hay giả định an toàn, có thể ghi căn cứ ngắn và giữ các liên kết còn hiệu lực.
-- Với thay đổi cục bộ có ranh giới rõ, cập nhật phần liên quan và kiểm tra các điểm nối.
-- Với thay đổi làm tăng phơi nhiễm, mở đặc quyền, thêm bản sao nhạy cảm hoặc đổi mô hình tin cậy, cần phân tích sâu hơn và bằng chứng tương ứng.
+- Changes proven not to affect assets, privileges, flows, or security assumptions need only a brief rationale keeping existing links valid.
+- Local well-bounded changes update relevant portions and test touchpoints.
+- Changes expanding exposure, opening privileges, adding sensitive copies, or shifting trust models require deeper analysis and matching evidence.
 
-Không nên coi mọi thay đổi đều cần một tài liệu hoàn toàn mới. Cũng không nên miễn rà soát chỉ vì thay đổi được gọi là refactor, tối ưu hoặc cấu hình. Cần nhìn tác động thực tế tới điều kiện an toàn.
+Not every tweak demands a brand-new document. Conversely, never waive reviews merely because a change is labeled refactor, optimization, or configuration. Look at real impact on security invariants.
 
-Một số dấu hiệu cần chú ý là kịch bản mở lại chưa có chủ sở hữu, giả định quan trọng chưa xác minh, bằng chứng không khớp phiên bản và đường cũ tồn tại lâu hơn kế hoạch. Chúng giúp nhận ra khoảng trống cần xử lý, không tự tạo thành một điểm số chứng minh hệ thống an toàn.
+Watch for reopened unowned scenarios, critical unverified assumptions, version-mismatched evidence, and legacy routes surviving past schedule. These highlight gaps to resolve rather than forming a score proving safety.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm rõ |
+| Mistake | Consequence | How to Clarify |
 |---|---|---|
-| Chỉ sửa sơ đồ thành phần | Yêu cầu, đe dọa và bằng chứng vẫn theo thiết kế cũ | Cập nhật cả chuỗi truy vết và trạng thái quyết định |
-| Chỉ xem phần mã vừa thay | Bỏ điểm nối về quyền, dữ liệu và vận hành | Mở phạm vi theo đường phụ thuộc có thể bị ảnh hưởng |
-| Tính kiểm soát mục tiêu như đã có | Rủi ro hiện tại bị trình bày thấp hơn thực tế | Tách hiện tại, mục tiêu và giai đoạn chuyển đổi |
-| Giữ trạng thái đã xử lý cho kịch bản có giả định sai | Điểm yếu cũ có thể quay lại mà không được nhận ra | Mở lại theo điều kiện và bằng chứng mới |
-| Dùng tương thích làm lý do gán phạm vi mặc định | Thông điệp cũ có thể chạy với quyền quá rộng | Chuyển đổi bằng nguồn tin cậy hoặc từ chối có kiểm soát |
-| Coi tắt cờ là thu hồi mọi kết quả | Tác vụ, tệp và liên kết vẫn hoạt động | Xác định hiệu lực tại từng điểm và từng trạng thái |
-| Coi rollback chỉ là đổi mã | Dữ liệu, quyền và đường tải có thể không quay lại an toàn | Diễn tập toàn trạng thái và kiểm tra điều kiện hiện hành |
-| Dùng kiểm thử cũ cho mọi phần mới | Bỏ sót kho, worker, đường tải và trạng thái lỗi | Xác định phần bằng chứng còn hiệu lực và phần phải bổ sung |
-| Xóa lịch sử kịch bản không còn áp dụng | Mất lý do kiểm soát và khó đánh giá rollback | Lưu điều kiện ngừng áp dụng cùng bằng chứng |
+| Editing only component diagrams | Requirements, threats, and evidence remain stuck on old design | Update full traceability chain and decision states |
+| Inspecting only modified code files | Misses privilege, data, and operational touchpoints | Expand scope along potentially affected dependency paths |
+| Counting target controls as live | Current risk appears lower than reality | Separate current, target, and transition states |
+| Keeping mitigated status when assumptions broke | Old flaws return unnoticed | Reopen per new conditions and evidence |
+| Using compatibility to assign default scope | Old messages execute overly privileged | Convert via trusted sources or reject cleanly |
+| Equating flag-off with revoking all outputs | Jobs, files, and links stay active | Define enforcement at every point and state |
+| Treating rollback as code-only | Data, privileges, and download routes may not revert safely | Drill full state and verify current invariants |
+| Reusing old tests for all new parts | Misses stores, workers, downloads, and fault states | Separate still-valid evidence from needed additions |
+| Deleting history of retired scenarios | Loses control rationale and weakens rollback evaluation | Archive retirement conditions with evidence |
 
-## 14. Đầu ra cần có sau một lần cập nhật
+## 14. Required Outputs After an Update
 
-Nhóm cần bàn giao được:
+Teams should deliver:
 
-1. **Mốc và phạm vi:** thiết kế hiện tại, mục tiêu, trạng thái chuyển đổi và phần bị ảnh hưởng.
-2. **Phân tích trước–sau:** tài sản, dữ liệu, danh tính, quyền, luồng, ranh giới và giả định.
-3. **Kịch bản được cập nhật:** mới, giữ nguyên, mở lại, hợp nhất hoặc ngừng áp dụng có căn cứ.
-4. **Yêu cầu và kiến trúc:** hành vi bắt buộc, điều kiện lỗi, ngưỡng và điểm thực thi phù hợp thiết kế mới.
-5. **Bằng chứng:** phần còn hiệu lực, khoảng trống, kiểm thử và diễn tập phải bổ sung.
-6. **Kế hoạch chuyển đổi:** phiên bản song song, dữ liệu tồn tại, dừng, rollback và phục hồi.
-7. **Quyết định và trách nhiệm:** chủ sở hữu, người có thẩm quyền, phần rủi ro còn lại và tác nhân cần xem lại.
+1. **Baselines and scope:** current design, target, transition states, and impacted parts.
+2. **Before–after analysis:** assets, data, identities, privileges, flows, boundaries, and assumptions.
+3. **Updated scenarios:** new, retained, reopened, merged, or retired with rationale.
+4. **Requirements and architecture:** mandatory behaviors, fault rules, thresholds, and enforcement points fitting new design.
+5. **Evidence:** valid remainders, gaps, and tests or drills to add.
+6. **Transition plan:** mixed versions, persisted data, shutdown, rollback, and recovery.
+7. **Decisions and accountability:** owners, authorized decision makers, residual risks, and review triggers.
 
-Cập nhật threat model giúp giữ mối liên hệ giữa mục tiêu an toàn và hệ thống thực sự đang được xây dựng, triển khai, vận hành. Khi thay đổi được nối với đe dọa, yêu cầu và bằng chứng, nhóm có thể xác định điều gì vẫn đúng, điều gì phải kiểm chứng lại và điều kiện nào cần giữ vững trong suốt quá trình chuyển đổi.
+Updating threat models preserves alignment between security goals and the system actually built, deployed, and operated. Connecting changes to threats, requirements, and evidence lets teams confirm what stays true, what requires re-verification, and which invariants must hold throughout transitions.

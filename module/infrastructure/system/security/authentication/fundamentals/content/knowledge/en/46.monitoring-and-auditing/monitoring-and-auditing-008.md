@@ -1,56 +1,56 @@
-# Alert authentication — Thiết kế cảnh báo bảo mật cho hoạt động xác thực
- 
-> **Chương:** Monitoring và audit  
-> **Chủ đề:** Alert authentication
+# Alert authentication — Designing security alerts for authentication activity
 
-**Alert authentication** là cảnh báo được tạo khi một hoặc nhiều tín hiệu xác thực cho thấy có nguy cơ bảo mật, vi phạm policy hoặc sự cố vận hành cần người có trách nhiệm đánh giá. Alert có thể xuất phát từ login thất bại bất thường, password spraying, MFA fatigue, token replay, refresh-token reuse, session ở thiết bị lạ, thay đổi recovery factor, enrollment passkey đáng ngờ hoặc lỗi diện rộng của identity provider.
+> **Chapter:** Monitoring and auditing  
+> **Topic:** Alert authentication
 
-Một alert không đồng nghĩa với một incident đã được xác nhận. Nó là thông tin có cấu trúc để người trực hiểu điều gì đã xảy ra, vì sao đáng chú ý, phạm vi ảnh hưởng, mức độ tin cậy và hành động tiếp theo. Alert tốt giúp phát hiện sớm và phản ứng nhất quán; alert kém tạo nhiễu, gây alert fatigue, làm lỡ tín hiệu quan trọng hoặc kích hoạt biện pháp tự động gây khóa nhầm người dùng.
+**Authentication alerts** are notifications generated when one or more authentication signals indicate a security risk, policy violation, or operational incident requiring assessment by responsible personnel. Alerts can originate from unusual login failures, password spraying, MFA fatigue, token replay, refresh-token reuse, sessions on unfamiliar devices, recovery factor changes, suspicious passkey enrollments, or widespread identity provider errors.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, kết nối authentication, password, MFA, passkey, token, session, account recovery, risk-based authentication và audit. Trọng tâm là thiết kế alert từ telemetry đáng tin cậy, kết hợp nhiều tín hiệu, phân loại severity, deduplicate và route đúng người, hỗ trợ điều tra mà vẫn bảo vệ dữ liệu cá nhân.
+An alert is not synonymous with a confirmed incident. It is structured information helping on-call personnel understand what happened, why it matters, the blast radius, the confidence level, and the next steps. Good alerts enable early detection and consistent responses; poor alerts generate noise, cause alert fatigue, obscure real signals, or trigger automated controls that lock out legitimate users.
 
-## 1. Kết quả học tập
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, connecting authentication, passwords, MFA, passkeys, tokens, sessions, account recovery, risk-based authentication, and auditing. The focus is on building alerts from trustworthy telemetry, combining multiple signals, classifying severity, deduplicating and routing to the right owners, and supporting investigations while protecting personal data.
 
-Sau bài học, người học có thể:
+## 1. Learning Outcomes
 
-1. Phân biệt authentication alert, metric, event, finding và confirmed incident.
-2. Xác định nguồn telemetry và điều kiện chất lượng dữ liệu trước khi tạo alert.
-3. Thiết kế rule cho brute force, spraying, credential stuffing, MFA fatigue, token/session anomaly và account recovery abuse.
-4. Kết hợp baseline, risk signal, context và correlation để giảm false positive.
-5. Xây dựng severity, confidence, priority, deduplication, grouping và suppression.
-6. Thiết kế alert payload có đủ thông tin điều tra mà không chứa secret hoặc PII không cần thiết.
-7. Tạo routing, escalation, runbook và workflow acknowledgement/closure.
-8. Phân biệt sự cố authentication của người dùng với outage hoặc misconfiguration của IdP.
-9. Đánh giá khả năng phát hiện bằng precision, recall, MTTD, MTTA, MTTR và alert fatigue.
-10. Kiểm thử rule, notification, automation và failure mode trước khi đưa vào production.
+After this lesson, learners can:
 
-## 2. Alert, event, metric và incident
+1. Distinguish authentication alerts, metrics, events, findings, and confirmed incidents.
+2. Identify telemetry sources and data quality prerequisites before alerting.
+3. Design rules for brute force, spraying, credential stuffing, MFA fatigue, token/session anomalies, and account recovery abuse.
+4. Combine baselines, risk signals, context, and correlation to reduce false positives.
+5. Design severity, confidence, priority, deduplication, grouping, and suppression.
+6. Construct alert payloads with sufficient investigative context without secrets or unnecessary PII.
+7. Establish routing, escalation, runbooks, and acknowledgement/closure workflows.
+8. Separate user authentication anomalies from IdP outages or misconfigurations.
+9. Evaluate detection effectiveness using precision, recall, MTTD, MTTA, MTTR, and alert fatigue metrics.
+10. Test rules, notifications, automation, and failure modes before deploying to production.
 
-Các khái niệm liên quan nhưng có vai trò khác nhau.
+## 2. Alerts, events, metrics, and incidents
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+These concepts are related yet play distinct roles.
+
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Event** | Sự kiện đã xảy ra trong hệ thống | Password rejected, MFA denied |
-| **Metric** | Số đo tổng hợp từ event trong cửa sổ thời gian | 120 failed attempts trong 5 phút |
-| **Detection rule** | Logic đánh giá event/metric/context | Nhiều account bị thử từ một source |
-| **Alert** | Thông báo có cấu trúc khi rule thỏa điều kiện | Suspected password spraying |
-| **Finding** | Kết quả điều tra hoặc phân tích có bằng chứng | 18 account bị thử, 2 login success |
-| **Incident** | Sự kiện bảo mật được xác nhận cần phối hợp xử lý | Account admin bị chiếm |
-| **Case/ticket** | Hồ sơ theo dõi công việc và quyết định | Case điều tra IDP-2026-041 |
+| **Event** | Something that occurred in the system | Password rejected, MFA denied |
+| **Metric** | Aggregated measurement from events over a time window | 120 failed attempts in 5 minutes |
+| **Detection rule** | Logic evaluating events/metrics/context | Many accounts probed from one source |
+| **Alert** | Structured notification when a rule triggers | Suspected password spraying |
+| **Finding** | Evidence-backed investigative or analytical conclusion | 18 accounts probed, 2 login successes |
+| **Incident** | Confirmed security event requiring coordinated response | Admin account compromised |
+| **Case/ticket** | Tracking record for work and decisions | Investigation case `IDP-2026-041` |
 
-Một event đơn lẻ có thể không đáng cảnh báo. Nhiều event kết hợp với metric, baseline và identity context có thể tạo alert. Người phân tích xác minh alert và có thể kết luận benign activity, false positive, policy violation hoặc incident.
+A single event may not warrant an alert. Multiple events combined with metrics, baselines, and identity context can trigger an alert. Analysts verify alerts and classify them as benign activity, false positive, policy violation, or incident.
 
-### 2.1. Alert không phải verdict
+### 2.1. An alert is not a verdict
 
-Rule phát hiện một pattern đáng ngờ, không chứng minh ý định attacker. Ví dụ, 20 lần đăng nhập thất bại có thể là brute force, password manager lỗi hoặc một đợt người dùng vừa đổi password. Alert cần cung cấp bằng chứng và context để người trực đánh giá.
+A rule detects a suspicious pattern; it does not prove attacker intent. For instance, 20 failed logins could be brute force, a buggy password manager, or users struggling after a password change. Alerts must supply evidence and context for on-call review.
 
-### 2.2. Alert không thay thế control
+### 2.2. Alerts do not replace controls
 
-Alert cho biết hành vi đáng chú ý. Rate limit, MFA, session revocation, account suspension và authorization policy là các control thực thi. Có thể kết hợp alert với automated response, nhưng hành động phải có confidence, phạm vi và rollback phù hợp.
+Alerts highlight noteworthy behavior. Rate limits, MFA, session revocation, account suspension, and authorization policies are enforcement controls. Alerts can trigger automated responses, provided confidence, scope, and rollback mechanisms are appropriate.
 
-## 3. Mô hình pipeline cảnh báo xác thực
+## 3. Authentication alerting pipeline model
 
-Một pipeline điển hình thu thập event từ nhiều thành phần, chuẩn hóa, phát hiện, làm giàu context rồi route alert.
+A typical pipeline collects events across components, normalizes, detects, enriches context, and routes alerts.
 
 ~~~mermaid
 flowchart LR
@@ -68,228 +68,228 @@ flowchart LR
     O --> I["Triage + incident response"]
 ~~~
 
-### 3.1. Nguồn event
+### 3.1. Event sources
 
-- Identity provider và authentication service;
-- Login endpoint và gateway;
-- MFA provider, push service và TOTP verifier;
-- WebAuthn/passkey registration và assertion verifier;
-- Token issuance, refresh, introspection và revocation;
-- Session creation, renewal, logout và revocation;
-- Password reset, account recovery và factor lifecycle;
-- Certificate authority, mTLS và workload identity;
-- Risk engine, rate limiter và bot protection;
-- Audit trail của quản trị viên và helpdesk.
+- Identity providers and authentication services;
+- Login endpoints and gateways;
+- MFA providers, push services, and TOTP verifiers;
+- WebAuthn/passkey registration and assertion verifiers;
+- Token issuance, refresh, introspection, and revocation;
+- Session creation, renewal, logout, and revocation;
+- Password reset, account recovery, and factor lifecycle;
+- Certificate authorities, mTLS, and workload identities;
+- Risk engines, rate limiters, and bot protection;
+- Administrator and helpdesk audit trails.
 
-### 3.2. Nguồn authoritative
+### 3.2. Authoritative sources
 
-Với mỗi loại event, xác định hệ thống có thẩm quyền ghi kết quả cuối. Gateway và IdP có thể cùng ghi một login attempt; nếu cộng cả hai như hai attempt, metric và alert sẽ sai. Dùng attempt ID/correlation ID để liên kết stage, đồng thời chọn một nguồn authoritative cho final outcome.
+For each event type, designate the authoritative system recording the final outcome. Both the gateway and the IdP may log a login attempt; summing both as two attempts corrupts metrics and alerts. Use `attempt_id`/`correlation_id` to link stages while relying on one authoritative source for the final outcome.
 
 ### 3.3. Telemetry health
 
-Pipeline cần có metric riêng cho event loss, queue lag, producer failure, consumer lag, schema rejection và clock skew. Khi telemetry không đầy đủ, dashboard không được hiển thị “không có tấn công” chỉ vì không nhận được event.
+Pipelines require dedicated metrics for event loss, queue lag, producer failures, consumer lag, schema rejections, and clock skew. When telemetry is incomplete, dashboards must never display “no attacks” simply because events stopped arriving.
 
-## 4. Định nghĩa alert rule
+## 4. Defining alert rules
 
-Một detection rule thường gồm:
+A detection rule typically includes:
 
-- **Input:** event type hoặc metric cần quan sát;
-- **Scope:** principal, tenant, client, source, method hoặc environment;
-- **Window:** khoảng thời gian;
-- **Condition:** ngưỡng, tỷ lệ hoặc pattern;
-- **Context:** baseline, risk signal và trạng thái account;
-- **Severity/confidence:** mức độ và độ tin cậy;
-- **Grouping key:** cách gom các event thành alert;
-- **Action:** route, notify, throttle hoặc yêu cầu điều tra;
-- **Lifecycle:** mở, cập nhật, acknowledge, resolve và close.
+- **Input:** event types or metrics observed;
+- **Scope:** principal, tenant, client, source, method, or environment;
+- **Window:** time duration;
+- **Condition:** threshold, ratio, or pattern;
+- **Context:** baseline, risk signals, and account state;
+- **Severity/confidence:** impact level and certainty;
+- **Grouping key:** how events coalesce into an alert;
+- **Action:** route, notify, throttle, or require investigation;
+- **Lifecycle:** open, update, acknowledge, resolve, and close.
 
-Rule phải được viết sao cho người vận hành có thể giải thích tại sao alert xuất hiện. Tránh điều kiện mơ hồ như “nhiều login lỗi” nếu không định nghĩa cửa sổ, scope và nguồn dữ liệu.
+Rules must be written so operators can explain why an alert fired. Avoid vague criteria like “many login errors” without specifying window, scope, and data source.
 
-### 4.1. Count-based rule
+### 4.1. Count-based rules
 
-Ví dụ: ít nhất N failed attempts trên cùng một principal trong W phút. Rule này phù hợp với brute force tập trung, nhưng cần xét account size, shared device và password manager.
+Example: at least \(N\) failed attempts on the same principal within \(W\) minutes. Suitable for focused brute force, though account size, shared devices, and password managers must be considered.
 
-### 4.2. Rate-based rule
+### 4.2. Rate-based rules
 
-Ví dụ: failure rate vượt baseline của client hoặc tenant với một số attempt tối thiểu. Chỉ dùng tỷ lệ mà không có absolute floor có thể tạo alert khi chỉ có một request thất bại.
+Example: failure rate exceeding a client or tenant baseline given a minimum attempt count. Using a ratio without an absolute floor can fire alerts on a single failed request.
 
-### 4.3. Cardinality/pattern rule
+### 4.3. Cardinality/pattern rules
 
-Ví dụ: một source thử nhiều principal trong 10 phút hoặc nhiều source cùng nhắm một principal. Đây là cách phát hiện spraying và distributed guessing.
+Example: one source probing many principals in 10 minutes, or many sources targeting one principal. This catches spraying and distributed guessing.
 
-### 4.4. Sequence/correlation rule
+### 4.4. Sequence/correlation rules
 
-Ví dụ: nhiều login failure, tiếp theo là success từ device mới, rồi tạo refresh token hoặc thêm authenticator. Chuỗi sự kiện có mức rủi ro cao hơn một event riêng lẻ.
+Example: multiple login failures, followed by a success from a new device, then creating a refresh token or adding an authenticator. Event sequences carry much higher risk than isolated events.
 
-## 5. Các nhóm authentication alert phổ biến
+## 5. Common authentication alert categories
 
-| Nhóm alert | Tín hiệu điển hình | Rủi ro cần đánh giá |
+| Alert Category | Typical Signals | Risk to Assess |
 | --- | --- | --- |
-| Brute force | Nhiều failure trên một principal | Đoán password/credential |
-| Password spraying | Một source thử nhiều principal | Né lockout theo account |
-| Credential stuffing | Failure và success trên nhiều account | Credential bị lộ từ dịch vụ khác |
-| Account enumeration | Nhiều identifier và response probing | Thu thập danh sách account |
-| MFA fatigue | Nhiều push bị từ chối hoặc timeout | Ép người dùng approve |
-| MFA bypass | Login success không có factor theo policy | Lỗi flow hoặc compromise |
-| Passkey anomaly | Enrollment/revocation bất thường | Thêm credential của attacker |
-| Token anomaly | Refresh reuse, wrong audience hoặc token replay | Token theft hoặc client lỗi |
-| Session anomaly | Session mới từ context rủi ro | Session hijack hoặc account takeover |
-| Recovery abuse | Nhiều recovery request hoặc helpdesk override | Chiếm account qua recovery |
-| Privileged authentication | Admin login hoặc step-up bất thường | Tác động lớn tới hệ thống |
-| Certificate/workload | Cert lạ, hết hạn hoặc identity mismatch | Workload impersonation |
-| IdP/provider health | Timeout, latency hoặc error spike | Outage/misconfiguration |
+| Brute force | Many failures on one principal | Password/credential guessing |
+| Password spraying | One source trying many principals | Evading per-account lockouts |
+| Credential stuffing | Failures and successes across many accounts | Credentials leaked from other services |
+| Account enumeration | Many identifiers and response probing | Harvesting valid account lists |
+| MFA fatigue | Many pushes denied or timed out | Pressuring user into approving |
+| MFA bypass | Login success lacking required policy factor | Flow bug or compromise |
+| Passkey anomaly | Unusual enrollment/revocation | Attacker adding a credential |
+| Token anomaly | Refresh reuse, wrong audience, or token replay | Token theft or buggy client |
+| Session anomaly | New session from risky context | Session hijack or account takeover |
+| Recovery abuse | Many recovery requests or helpdesk overrides | Account takeover via recovery |
+| Privileged authentication | Unusual admin login or step-up | High blast radius across systems |
+| Certificate/workload | Unknown, expired, or mismatched-identity cert | Workload impersonation |
+| IdP/provider health | Timeouts, latency, or error spikes | Outage/misconfiguration |
 
-Không phải tất cả đều là tấn công. Ví dụ certificate hết hạn có thể là lỗi vận hành; alert cần route tới IAM/platform team thay vì tự động xử lý như credential compromise.
+Not all categories represent attacks. An expired certificate may be an operational oversight; route it to the IAM/platform team instead of treating it automatically as credential compromise.
 
-## 6. Alert brute force và password spraying
+## 6. Brute force and password spraying alerts
 
 ### 6.1. Brute force
 
-Rule có thể xem số failure trên một principal trong cửa sổ ngắn, số source/device, loại credential và kết quả thành công sau chuỗi thử. Không dùng số lần sai đơn lẻ để tự động khóa account vì attacker có thể cố tình gây DoS.
+Rules can inspect failure count on a principal over a short window, source/device count, credential type, and whether a success followed the attempt streak. Never use raw error counts alone to auto-lock accounts, as attackers can deliberately trigger DoS.
 
 ### 6.2. Password spraying
 
-Spraying thường có ít lần thử trên mỗi account nhưng nhiều account khác nhau. Theo dõi:
-- Unique principal refs theo source và time window;
-- Failure count trên mỗi principal;
+Spraying features few attempts per account across many distinct accounts. Monitor:
+- Unique principal refs per source and time window;
+- Failure counts per principal;
 - Source/ASN/device diversity;
-- Tỷ lệ account chưa từng thấy;
-- Success sau chuỗi failure;
-- Các pattern lặp theo nhiều tenant.
+- Proportion of previously unseen accounts;
+- Successes following failure sequences;
+- Repeated patterns across multiple tenants.
 
 ### 6.3. Distributed spraying
 
-Attacker có thể phân tán request qua proxy hoặc botnet. Rule chỉ nhóm theo IP sẽ bỏ sót. Kết hợp client fingerprint có giới hạn, network/ASN, principal pattern, thời gian và risk context. Không dùng fingerprint như định danh chắc chắn hoặc thu thập quá mức.
+Attackers can spread requests across proxies or botnets. Grouping strictly by IP misses this. Combine bounded client fingerprints, network/ASN, principal patterns, timing, and risk context. Avoid overly invasive fingerprinting or treating fingerprints as absolute identity.
 
-## 7. Alert credential stuffing và account enumeration
+## 7. Credential stuffing and account enumeration alerts
 
 ### 7.1. Credential stuffing
 
-Tín hiệu có thể gồm nhiều principal, nhiều failure xen kẽ success, client automation, network reputation thấp và các lần đăng nhập từ thiết bị mới. Một login thành công sau nhiều failure cần được correlation với hành vi sau login, chẳng hạn thêm MFA factor, tạo API key hoặc thay email.
+Signals include many principals, interleaved failures and successes, client automation, poor network reputation, and logins from new devices. A successful login after many failures should correlate with post-login activity, such as adding an MFA factor, creating an API key, or changing email.
 
 ### 7.2. Account enumeration
 
-Nhiều identifier được thử qua login/reset/registration có thể là enumeration. Theo dõi số principal reference duy nhất, tỷ lệ unknown principal, endpoint distribution và response pattern. Không lưu raw email trong alert payload nếu pseudonymous reference đủ cho triage ban đầu.
+Many identifiers probed via login/reset/registration endpoints indicate enumeration. Monitor unique principal references, unknown principal ratios, endpoint distributions, and response patterns. Avoid storing raw emails in alert payloads when pseudonymous references suffice for initial triage.
 
-### 7.3. Success sau failure
+### 7.3. Success after failure
 
-Success-after-failure là tín hiệu cần context, không phải bằng chứng compromise. So sánh device, network, geo estimate, MFA result, session age và hành động sau đăng nhập. Với account đặc quyền, có thể tăng severity hoặc yêu cầu step-up theo policy.
+Success-after-failure is a signal needing context, not proof of compromise. Compare device, network, coarse geo estimate, MFA outcome, session age, and post-login actions. For privileged accounts, elevate severity or enforce step-up per policy.
 
-## 8. Alert MFA fatigue và authenticator abuse
+## 8. MFA fatigue and authenticator abuse alerts
 
-MFA fatigue có thể biểu hiện qua nhiều push request bị từ chối, bỏ qua hoặc hết hạn. Attacker có thể lặp prompt để làm người dùng mệt mỏi và approve nhầm.
+MFA fatigue manifests through repeated push requests being denied, ignored, or timing out. Attackers spam prompts hoping a tired user approves accidentally.
 
-### 8.1. Tín hiệu
+### 8.1. Signals
 
-- Nhiều challenge trong thời gian ngắn cho một principal;
-- Nhiều push denied/timeout;
-- Push approval sau chuỗi denied;
-- Login từ source/device mới;
-- Challenge không tương ứng với login attempt đã được khởi tạo;
-- Nhiều account cùng nhận push bất thường.
+- Many challenges for one principal in a short window;
+- Repeated push denials/timeouts;
+- Push approval following a string of denials;
+- Login from a new source/device;
+- Challenges without a corresponding initiated login attempt;
+- Multiple accounts simultaneously receiving unusual pushes.
 
-### 8.2. Hành động
+### 8.2. Actions
 
 - Throttle challenge generation;
-- Dùng number matching và hiển thị context nếu nền tảng hỗ trợ;
-- Tạm dừng push cho account bị nhắm tới theo policy;
-- Gửi thông báo qua kênh đã xác minh;
-- Yêu cầu phishing-resistant step-up;
-- Thu hồi session nếu có dấu hiệu compromise.
+- Enforce number matching and display context where supported;
+- Temporarily pause push prompts for targeted accounts per policy;
+- Notify users through verified channels;
+- Require phishing-resistant step-up;
+- Revoke sessions if compromise indicators exist.
 
-Không tự động coi mọi push timeout là tấn công. Mobile notification có thể bị trì hoãn hoặc thiết bị offline.
+Do not assume every push timeout is an attack. Mobile notifications can be delayed or devices may be offline.
 
-## 9. Alert passkey, certificate và credential lifecycle
+## 9. Passkey, certificate, and credential lifecycle alerts
 
 ### 9.1. Passkey enrollment
 
-Alert khi:
-- Một account thêm nhiều passkey trong thời gian ngắn;
-- Passkey được thêm sau recovery hoặc login rủi ro;
-- Thay đổi authenticator trên account admin;
-- Credential mới được đăng ký từ thiết bị chưa từng thấy;
-- Một credential bị gỡ ngay sau khi thêm credential khác.
+Alert when:
+- An account adds multiple passkeys rapidly;
+- A passkey is added after recovery or a risky login;
+- Authenticators change on an admin account;
+- A new credential is registered from an unseen device;
+- An existing credential is removed right after adding another.
 
-Context cần có actor, subject, session, authentication assurance, credential reference và approval.
+Context should include actor, subject, session, authentication assurance, credential reference, and approval.
 
 ### 9.2. Certificate/workload identity
 
-Alert khi certificate mới được cấp cho workload nhạy cảm, SAN/SPIFFE ID không khớp inventory, certificate bị revoke nhưng vẫn được dùng, hoặc rotation thất bại. Phân biệt cert expiry/misconfiguration với private key compromise.
+Alert when new certificates are issued for sensitive workloads, SAN/SPIFFE IDs mismatch inventory, revoked certificates remain in use, or rotations fail. Separate cert expiry/misconfiguration from private key compromise.
 
 ### 9.3. Password/recovery changes
 
-Chuỗi password reset, email/phone change, recovery factor removal và session revocation trong thời gian ngắn có thể chỉ ra account takeover. Correlate actor, source, step-up result và thông báo người dùng.
+A rapid sequence of password resets, email/phone changes, recovery factor removals, and session revocations strongly suggests account takeover. Correlate actor, source, step-up outcome, and user notifications.
 
-## 10. Token và session anomaly alert
+## 10. Token and session anomaly alerts
 
-Các alert có thể theo dõi:
-- Refresh token reuse sau rotation;
-- Token audience hoặc issuer không hợp lệ;
-- Token được sử dụng từ context bất thường;
-- Nhiều session mới cho principal đặc quyền;
-- Session tiếp tục hoạt động sau revoke;
-- Logout/revocation không lan tới resource server;
-- Access token được dùng sau khi membership bị thu hồi;
-- Sender-constrained token proof không hợp lệ.
+Track alerts for:
+- Refresh token reuse post-rotation;
+- Invalid token audience or issuer;
+- Tokens used from anomalous contexts;
+- Multiple new sessions on privileged principals;
+- Sessions remaining active post-revocation;
+- Logout/revocation failing to reach resource servers;
+- Access tokens used after membership revocation;
+- Invalid sender-constrained token proofs.
 
-Không gửi token hoặc cookie vào alert. Dùng token family ID, session reference hoặc keyed pseudonym. Token invalid do client clock skew hoặc cấu hình audience sai có thể là lỗi vận hành; route theo failure class và phạm vi.
+Never embed tokens or cookies in alerts. Use token family IDs, session references, or keyed pseudonyms. Invalid tokens from client clock drift or misconfigured audiences may be operational errors; route by failure class and scope.
 
-## 11. Baseline, threshold và risk context
+## 11. Baselines, thresholds, and risk context
 
-### 11.1. Baseline theo nhóm
+### 11.1. Grouped baselines
 
-Baseline nên được phân nhóm theo:
+Segment baselines by:
 - Authentication method;
 - Tenant size/tier;
-- Client application và version;
-- Giờ trong ngày/ngày trong tuần;
-- User population và mùa vụ;
+- Client application and version;
+- Hour of day/day of week;
+- User population and seasonality;
 - Account privilege level;
 - Provider/region;
-- Loại endpoint và flow.
+- Endpoint and flow type.
 
-Không áp một ngưỡng absolute cho tenant nhỏ và tenant lớn. Cần kết hợp absolute floor với relative deviation.
+Do not apply one absolute threshold to small and large tenants alike. Combine absolute floors with relative deviations.
 
-### 11.2. Threshold kết hợp
+### 11.2. Combined thresholds
 
-Một rule có thể yêu cầu đồng thời:
-- Số attempt tối thiểu;
-- Failure rate vượt baseline;
-- Unique principals hoặc source diversity;
-- Một risk signal bổ sung;
-- Không phải provider outage diện rộng.
+A rule may require simultaneously:
+- Minimum attempt count;
+- Failure rate exceeding baseline;
+- Unique principals or source diversity;
+- An additional risk signal;
+- Absence of a broad provider outage.
 
-Kết hợp điều kiện giúp giảm false positive nhưng không nên tạo rule quá phức tạp, không thể giải thích hoặc khó kiểm thử.
+Combining conditions reduces false positives, though rules should remain explainable and testable rather than overly convoluted.
 
-### 11.3. Cold start và thay đổi hành vi
+### 11.3. Cold start and behavior shifts
 
-Tenant mới, client mới hoặc thay đổi policy có ít baseline. Dùng threshold bảo thủ, canary rollout và review sau thay đổi. Không coi dữ liệu thiếu là tín hiệu bình thường.
+New tenants, new clients, or policy updates lack baseline history. Use conservative thresholds, canary rollouts, and post-change reviews. Never treat missing data as normal traffic.
 
 ### 11.4. Confidence
 
-Confidence phản ánh độ tin cậy của detection evidence, không đồng nghĩa severity. Ví dụ một event có tác động rất lớn nhưng confidence thấp vẫn cần triage ưu tiên, trong khi một pattern chắc chắn nhưng ít tác động có thể severity thấp hơn.
+Confidence reflects the certainty of detection evidence, not severity. A high-impact event with low confidence still deserves priority triage, while a high-certainty low-impact pattern can carry lower severity.
 
-## 12. Severity, priority và confidence
+## 12. Severity, priority, and confidence
 
-Ba thuộc tính này nên tách biệt:
+Keep these three attributes distinct:
 
-- **Severity:** mức tác động tiềm tàng nếu hành vi là thật;
-- **Confidence:** mức tin cậy rằng rule phát hiện đúng pattern;
-- **Priority:** thứ tự cần xử lý dựa trên severity, confidence, exposure và thời gian.
+- **Severity:** potential impact if the activity is real;
+- **Confidence:** certainty that the rule matched the intended pattern;
+- **Priority:** handling order based on severity, confidence, exposure, and timeliness.
 
-| Mức severity | Ví dụ | Response gợi ý |
+| Severity | Example | Suggested Response |
 | --- | --- | --- |
-| Critical | Admin compromise có bằng chứng, token/session đang bị sử dụng trái phép | Kích hoạt incident response ngay |
-| High | Spraying có success trên account nhạy cảm hoặc recovery abuse rõ | On-call security/IAM triage khẩn |
-| Medium | MFA fatigue, nhiều account bị nhắm hoặc token reuse đáng ngờ | Điều tra nhanh, áp dụng control có chọn lọc |
-| Low | Một principal có failure tăng nhẹ nhưng chưa có corroborating signal | Dashboard/queue theo dõi |
-| Informational | Authenticator enrollment hợp lệ hoặc cert sắp hết hạn | Ghi nhận và vận hành |
+| Critical | Evidenced admin compromise, unauthorized active token/session use | Trigger incident response immediately |
+| High | Spraying with success on sensitive accounts or clear recovery abuse | Urgent security/IAM on-call triage |
+| Medium | MFA fatigue, many accounts targeted, or suspicious token reuse | Prompt investigation, apply selective controls |
+| Low | Single principal with slight failure increase, no corroborating signals | Dashboard/monitoring queue |
+| Informational | Legitimate authenticator enrollment or expiring certificate | Record and handle operationally |
 
-Không có ngưỡng severity phổ quát. Tổ chức cần định nghĩa SLA, owner và escalation theo mức độ quan trọng của account/dữ liệu.
+There are no universal severity thresholds. Organizations must define SLAs, owners, and escalations based on account/data criticality.
 
-## 13. Correlation và entity context
+## 13. Correlation and entity context
 
-Một alert mạnh thường cần kết hợp nhiều event liên quan. Entity có thể gồm:
+Strong alerts typically combine multiple related events. Entities can include:
 - Principal/user;
 - Tenant/organization;
 - Client application;
@@ -298,106 +298,106 @@ Một alert mạnh thường cần kết hợp nhiều event liên quan. Entity 
 - Session/token family;
 - Authenticator/credential reference;
 - Workload/service identity;
-- Resource hoặc action nhạy cảm.
+- Sensitive resource or action.
 
-### 13.1. Correlation window
+### 13.1. Correlation windows
 
-Chuỗi login failure, success, factor enrollment và data export có thể diễn ra trong vài phút hoặc vài giờ. Chọn cửa sổ phù hợp với attack scenario; không gom các event không liên quan chỉ vì cùng email hoặc IP.
+Chains of login failures, successes, factor enrollments, and data exports can span minutes or hours. Choose windows matching attack scenarios; never merge unrelated events solely because they share an email or IP.
 
 ### 13.2. Entity resolution
 
-Một user có thể có nhiều email, device hoặc session. Dùng internal subject ID và pseudonymous reference được quản lý. Không suy luận hai người là cùng một principal chỉ vì dùng chung IP hoặc thiết bị.
+One user may have multiple emails, devices, or sessions. Use internal subject IDs and managed pseudonymous references. Never infer two people are the same principal merely because they share an IP or device.
 
 ### 13.3. Attack story
 
-Alert nên mô tả chuỗi sự kiện theo timeline, ví dụ: 15 login failures từ network mới, một success với MFA, thêm passkey mới sau 2 phút, rồi tạo refresh-token family. Timeline giúp analyst đánh giá nhanh và biết cần kiểm tra gì tiếp.
+Alerts should summarize the timeline: e.g., 15 login failures from a new network, one MFA-verified success, a new passkey added 2 minutes later, followed by a new refresh-token family. Timelines let analysts assess rapidly and decide what to check next.
 
-## 14. Deduplication, grouping và suppression
+## 14. Deduplication, grouping, and suppression
 
-Nếu một rule phát alert mỗi phút cho cùng một principal, on-call có thể nhận hàng trăm notification cho một sự kiện.
+If a rule fires every minute for the same principal, on-call staff will receive hundreds of alerts for one event.
 
-### 14.1. Deduplication key
+### 14.1. Deduplication keys
 
-Một grouping key có thể gồm:
+A grouping key can comprise:
 - Rule ID/version;
-- Principal reference hoặc tenant;
+- Principal reference or tenant;
 - Attack pattern;
 - Source/network group;
-- Time bucket hoặc incident correlation ID.
+- Time bucket or incident correlation ID.
 
-Không đưa raw email, token hay session cookie vào grouping key.
+Never include raw emails, tokens, or session cookies in grouping keys.
 
 ### 14.2. Grouping
 
-Gom nhiều event tương đồng vào một alert và cập nhật count, first_seen, last_seen, affected_principals và evidence references. Không gộp các tenant hoặc principal khác nhau nếu việc đó làm mất phạm vi ảnh hưởng.
+Merge similar events into a single alert, updating `count`, `first_seen`, `last_seen`, `affected_principals`, and `evidence_refs`. Never merge distinct tenants or principals if doing so obscures blast radius.
 
 ### 14.3. Suppression
 
-Suppression giảm notification lặp, nhưng event vẫn phải được lưu và count cập nhật. Có thể suppression theo rule/entity trong thời gian ngắn; alert mới có severity cao hơn hoặc pattern khác phải vượt suppression.
+Suppression curbs repeat notifications, yet events must still be stored and counts updated. Suppress per rule/entity over short windows; higher-severity alerts or new patterns must bypass suppression.
 
-### 14.4. Maintenance window
+### 14.4. Maintenance windows
 
-Maintenance window có thể giảm alert do rollout hoặc test đã được phê duyệt. Cần scope, owner, start/end time và audit. Không tắt toàn bộ authentication monitoring chỉ vì có bảo trì IdP.
+Maintenance windows can silence alerts during approved rollouts or tests. Require scope, owner, start/end times, and auditing. Never disable all authentication monitoring simply for IdP maintenance.
 
-## 15. Alert payload và privacy
+## 15. Alert payloads and privacy
 
-Alert cần đủ thông tin để triage mà không trở thành nơi lưu credential hoặc dữ liệu cá nhân quá mức.
+Alerts need enough data for triage without becoming stores for credentials or excessive personal data.
 
-### 15.1. Trường khuyến nghị
+### 15.1. Recommended fields
 
-- Alert ID và rule ID/version;
-- First seen, last seen và detection time;
-- Severity, confidence và priority;
+- Alert ID and rule ID/version;
+- `first_seen`, `last_seen`, and detection time;
+- Severity, confidence, and priority;
 - Event type/failure class;
-- Principal/tenant/device/source pseudonymous reference;
-- Count, rate, window và baseline deviation;
-- Authentication method và failure stage;
-- Success-after-failure hoặc correlated action;
+- Pseudonymous principal/tenant/device/source references;
+- Count, rate, window, and baseline deviation;
+- Authentication method and failure stage;
+- Success-after-failure or correlated actions;
 - Affected service/provider;
-- Evidence references tới event store có kiểm soát;
-- Runbook link/reference và owner team.
+- Evidence references pointing to a controlled event store;
+- Runbook link/reference and owner team.
 
-### 15.2. Không đưa vào alert
+### 15.2. Exclude from alerts
 
-- Password, OTP, recovery code;
-- Access token, refresh token hoặc cookie;
-- Private key hoặc client secret;
-- Full WebAuthn assertion nếu không cần;
-- Raw email/phone/IP nếu pseudonymous reference đủ;
-- Nội dung message hoặc profile cá nhân không liên quan.
+- Passwords, OTPs, recovery codes;
+- Access tokens, refresh tokens, or cookies;
+- Private keys or client secrets;
+- Full WebAuthn assertions if unnecessary;
+- Raw emails/phones/IPs when pseudonymous references suffice;
+- Irrelevant message contents or personal profiles.
 
-### 15.3. Điều tra có kiểm soát
+### 15.3. Controlled investigation
 
-Nếu analyst cần danh tính thật hoặc raw source data, họ truy cập secured event store qua quyền phù hợp, có purpose và audit. Alert notification trên chat/email chỉ nên chứa metadata tối thiểu.
+When analysts need real identities or raw source data, they query the secured event store under proper authorization, purpose, and auditing. Chat/email alert notifications should carry minimal metadata only.
 
-## 16. Routing, acknowledgement và escalation
+## 16. Routing, acknowledgement, and escalation
 
-Alert phải đến đúng người có thể xử lý.
+Alerts must reach the right owners capable of acting.
 
-### 16.1. Routing theo loại
+### 16.1. Routing by type
 
 - Identity provider outage → IAM/platform operations;
-- Credential stuffing hoặc account takeover → Security operations;
+- Credential stuffing or account takeover → Security operations;
 - Passkey/certificate enrollment anomaly → IAM/security engineering;
-- Tenant-specific access issue → tenant owner/support theo quyền;
+- Tenant-specific access issue → tenant owner/support per permissions;
 - Telemetry pipeline failure → observability/data platform;
-- Privileged account alert → on-call security hoặc incident commander theo policy.
+- Privileged account alert → security on-call or incident commander per policy.
 
 ### 16.2. Acknowledgement
 
-Acknowledgement cho biết một người đã nhận trách nhiệm xử lý, không có nghĩa alert đã được xác minh hoặc giải quyết. Hệ thống cần ghi actor, timestamp và owner.
+Acknowledgement signifies someone took ownership—not that the alert is verified or resolved. Record actor, timestamp, and owner.
 
 ### 16.3. Escalation
 
-Nếu alert không được acknowledge trong SLA, route tới backup/on-call lead. Nếu severity tăng hoặc xuất hiện bằng chứng compromise mới, escalation phải cập nhật dù alert ban đầu đã được acknowledge.
+If unacknowledged within SLA, route to backup/on-call lead. If severity escalates or fresh compromise evidence emerges, escalate even if the initial alert was already acknowledged.
 
-### 16.4. Notification channel
+### 16.4. Notification channels
 
-Email, chat, pager hoặc ticket đều có thể được dùng. Kênh có thể không phù hợp để gửi PII hoặc evidence nhạy cảm. Dùng link tới console có authentication, authorization và audit.
+Email, chat, pagers, or tickets may all be used. Channels may be unsuitable for PII or sensitive evidence. Link to consoles protected by authentication, authorization, and auditing.
 
 ## 17. Alert lifecycle
 
-Một lifecycle có thể được mô hình hóa như sau:
+A lifecycle can be modeled as follows:
 
 ~~~mermaid
 stateDiagram-v2
@@ -415,7 +415,7 @@ stateDiagram-v2
 
 ### 17.1. Disposition
 
-Khi đóng alert, ghi một disposition rõ:
+When closing an alert, record an explicit disposition:
 - True positive / confirmed incident;
 - True positive / policy violation without compromise;
 - Benign positive / expected activity;
@@ -423,122 +423,122 @@ Khi đóng alert, ghi một disposition rõ:
 - Duplicate / grouped into another case;
 - Insufficient evidence / monitoring gap.
 
-Không dùng “closed” mà không ghi lý do, vì dữ liệu disposition cần thiết để cải thiện rule.
+Never close alerts without a reason, as disposition data is essential for tuning rules.
 
 ### 17.2. Reopen
 
-Nếu cùng entity có evidence mới hoặc một alert đã resolve nhưng hành vi tiếp diễn, có thể reopen hoặc tạo alert liên kết. Không xóa lịch sử trạng thái cũ.
+If new evidence appears for the same entity or behavior resumes after resolution, reopen or link a new alert. Never erase prior state history.
 
-## 18. Triage và runbook
+## 18. Triage and runbooks
 
-Runbook nên trả lời các câu hỏi cụ thể:
-1. Rule nào phát hiện và version nào đang chạy?
-2. Event nào tạo alert và nguồn nào là authoritative?
-3. Có bao nhiêu principal, tenant, device và source bị ảnh hưởng?
-4. Có success sau failure không?
-5. Có session, token, factor hoặc recovery change sau login không?
-6. Có provider outage, deployment hoặc policy change cùng thời điểm?
-7. Account có đặc quyền hoặc dữ liệu nhạy cảm không?
-8. Cần revoke session/token, step-up, throttle hay chỉ theo dõi?
-9. Ai có thẩm quyền thực hiện containment?
-10. Bằng chứng nào cần bảo toàn và thời gian retention ra sao?
+Runbooks should answer concrete questions:
+1. Which rule triggered and which version is running?
+2. Which events triggered the alert and which source is authoritative?
+3. How many principals, tenants, devices, and sources are affected?
+4. Was there a success after failures?
+5. Were there session, token, factor, or recovery changes post-login?
+6. Were there concurrent provider outages, deployments, or policy changes?
+7. Does the account hold elevated privileges or sensitive data?
+8. Should you revoke sessions/tokens, step-up, throttle, or only monitor?
+9. Who is authorized to execute containment?
+10. Which evidence must be preserved and for how long?
 
-### 18.1. Containment có chọn lọc
+### 18.1. Selective containment
 
-Tùy evidence, có thể:
+Depending on evidence:
 - Throttle source/client;
-- Yêu cầu step-up;
-- Revoke một session/token family;
-- Tạm disable một credential;
-- Bắt đầu recovery flow;
-- Tạm ngăn một action nhạy cảm;
-- Thu hồi workload certificate nếu bị compromise.
+- Enforce step-up;
+- Revoke a specific session/token family;
+- Temporarily disable one credential;
+- Initiate recovery workflows;
+- Temporarily block a sensitive action;
+- Revoke compromised workload certificates.
 
-Không tự động khóa toàn bộ account hoặc tenant chỉ từ một alert có confidence thấp. Cần đánh giá blast radius và khả năng gây DoS.
+Never automatically lock whole accounts or tenants from a low-confidence alert. Evaluate blast radius and DoS potential.
 
-### 18.2. Bảo toàn evidence
+### 18.2. Evidence preservation
 
-Lưu event reference, timestamps, rule version, actor, decision và action. Không copy token/cookie vào ticket. Nếu cần forensic artifact, lưu trong kho có quyền truy cập và chain of custody phù hợp.
+Save event references, timestamps, rule versions, actors, decisions, and actions. Never copy tokens/cookies into tickets. Store forensic artifacts in access-controlled repositories with proper chain of custody.
 
-## 19. Automated response và guardrails
+## 19. Automated responses and guardrails
 
-Một số alert có thể kích hoạt response tự động, nhưng mức tự động hóa cần tương xứng với confidence và tác động.
+Certain alerts can trigger automated responses, provided automation scales proportionally to confidence and impact.
 
-| Confidence / impact | Hành động tự động phù hợp |
+| Confidence / Impact | Appropriate Automated Action |
 | --- | --- |
-| Low confidence, low impact | Tạo alert, enrich context, không thay đổi account |
-| Medium confidence | Throttle/challenge theo source hoặc request |
-| High confidence, bounded scope | Revoke session/token cụ thể hoặc yêu cầu step-up |
-| Confirmed compromise | Kích hoạt playbook containment theo quyền đã phê duyệt |
+| Low confidence, low impact | Create alert, enrich context, make no account changes |
+| Medium confidence | Throttle/challenge by source or request |
+| High confidence, bounded scope | Revoke specific session/token or require step-up |
+| Confirmed compromise | Trigger containment playbook per approved permissions |
 
 ### 19.1. Guardrails
 
-- Idempotent action và request reference;
-- Scope rõ principal/session/tenant/resource;
-- TTL cho temporary control;
-- Approval hoặc dual control cho hành động có blast radius lớn;
-- Rollback/recovery path;
-- Audit đầy đủ;
-- Rate limit cho automation;
-- Kill switch có kiểm soát;
-- Không gửi secret qua notification.
+- Idempotent actions and request references;
+- Explicit principal/session/tenant/resource scope;
+- TTLs on temporary controls;
+- Approval or dual control for high-blast-radius actions;
+- Rollback/recovery paths;
+- Complete auditing;
+- Rate limits on automation;
+- Controlled kill switches;
+- Never send secrets in notifications.
 
-### 19.2. Không để alert tự phê duyệt hành động
+### 19.2. Never let alerts self-approve actions
 
-Detection rule không phải approver. Với việc khóa account admin, revoke key dùng chung hoặc disable tenant, cần approval theo policy trừ khi emergency playbook đã được phê duyệt trước.
+Detection rules are not approvers. Locking admin accounts, revoking shared keys, or disabling tenants requires policy approval unless a pre-approved emergency playbook applies.
 
-## 20. Phân biệt security alert và operational alert
+## 20. Distinguishing security alerts from operational alerts
 
-Authentication có thể thất bại vì attacker hoặc vì hệ thống không hoạt động.
+Authentication fails either due to attackers or system failures.
 
-| Dấu hiệu | Có thể là security | Có thể là operational |
+| Signal | Potentially Security | Potentially Operational |
 | --- | --- | --- |
-| Failure spike | Spraying/stuffing | Deployment lỗi |
-| MFA timeout | Push fatigue | Notification provider outage |
-| Token invalid | Replay/wrong audience abuse | Clock skew/JWKS rotation lỗi |
-| Certificate rejected | Private key/cert misuse | Cert hết hạn do quên rotation |
+| Failure spike | Spraying/stuffing | Broken deployment |
+| MFA timeouts | Push fatigue | Notification provider outage |
+| Invalid tokens | Replay/wrong audience abuse | Clock skew/JWKS rotation bug |
+| Rejected certificates | Private key/cert misuse | Expired cert from missed rotation |
 | Login latency | Resource exhaustion/DoS | IdP/database overload |
-| Session revoke failure | Attacker giữ session | Event bus/cache outage |
+| Session revoke failure | Attacker retaining session | Event bus/cache outage |
 
-### 20.1. Correlate với change event
+### 20.1. Correlating with change events
 
-Kết hợp authentication alert với deployment, configuration change, certificate rotation, IdP health và network incident. Nếu failure bắt đầu ngay sau release, điều đó không chứng minh lỗi release nhưng là context cần điều tra.
+Correlate authentication alerts with deployments, config changes, certificate rotations, IdP health, and network incidents. A failure spike right after a release does not prove a release bug, yet it is essential investigative context.
 
-### 20.2. Tách alert channel
+### 20.2. Separating alert channels
 
-Security operations và platform operations có thể dùng queue khác nhau nhưng cần liên kết case khi một sự cố ảnh hưởng cả bảo mật lẫn availability. Tránh route mọi lỗi token tới SOC nếu nguyên nhân rõ là IdP outage.
+Security operations and platform operations may use separate queues while linking cases when an issue affects both security and availability. Avoid routing obvious IdP outages as token attacks to the SOC.
 
-## 21. Alert quality và vận hành detection
+## 21. Alert quality and detection operations
 
-Đo chất lượng alert để biết rule có hữu ích không.
+Measure alert quality to verify rules remain useful.
 
-| Chỉ số | Ý nghĩa |
+| Indicator | Meaning |
 | --- | --- |
-| **Precision** | Tỷ lệ alert được xác nhận là có giá trị trong tổng alert đã triage |
-| **Recall** | Tỷ lệ scenario/incident mô phỏng hoặc đã biết được phát hiện |
-| **False positive rate** | Tỷ lệ alert không cần hành động bảo mật |
-| **MTTD** | Thời gian từ hoạt động đáng ngờ tới phát hiện |
-| **MTTA** | Thời gian tới khi người trực acknowledge |
-| **MTTR** | Thời gian xử lý/containment theo định nghĩa tổ chức |
-| **Alert volume** | Số alert theo rule/team/time |
-| **SLA breach** | Alert không được xử lý đúng hạn |
-| **Duplicate rate** | Tỷ lệ notification lặp cho cùng pattern |
-| **Action success rate** | Tỷ lệ automated response thực hiện đúng |
-| **User friction** | Challenge, support ticket hoặc login disruption do rule |
+| **Precision** | Ratio of triaged alerts confirmed valuable |
+| **Recall** | Ratio of simulated or known incidents detected |
+| **False positive rate** | Ratio of alerts needing no security action |
+| **MTTD** | Time from suspicious activity to detection |
+| **MTTA** | Time until on-call acknowledges |
+| **MTTR** | Handling/containment time per organizational definition |
+| **Alert volume** | Alert count by rule/team/time |
+| **SLA breach** | Alerts missed within SLA |
+| **Duplicate rate** | Ratio of repeat notifications for the same pattern |
+| **Action success rate** | Ratio of automated responses executing cleanly |
+| **User friction** | Challenges, support tickets, or login disruptions caused by rules |
 
-### 21.1. Precision và recall
+### 21.1. Precision and recall
 
-Một rule quá nhạy có thể bắt được nhiều tình huống nhưng tạo nhiều false positive. Rule quá chặt có thể giảm noise nhưng bỏ sót attack low-and-slow. Dùng simulation, red-team scenario đã được cho phép và incident review để đánh giá cả hai.
+An overly sensitive rule catches more scenarios at the cost of noisy false positives. An overly strict rule cuts noise while missing low-and-slow attacks. Use simulations, authorized red-team scenarios, and incident reviews to evaluate both.
 
 ### 21.2. Alert fatigue
 
-Dấu hiệu gồm notification bị bỏ qua, acknowledge chậm, suppression quá rộng và analyst thường xuyên đóng alert mà không xem evidence. Cải thiện bằng grouping, context enrichment, rule tuning và owner rõ ràng, không đơn giản tắt alert.
+Symptoms include ignored notifications, slow acknowledgements, overly broad suppression, and analysts habitually closing alerts without inspecting evidence. Fix via grouping, enrichment, tuning, and clear ownership—not by blindly disabling alerts.
 
 ### 21.3. Rule lifecycle
 
-Mỗi rule cần owner, purpose, version, data source, test cases, severity mapping, rollout plan và review date. Thay đổi threshold cần audit. Có thể chạy shadow mode trước khi bật notification hoặc automated response.
+Every rule needs an owner, purpose, version, data sources, test cases, severity mapping, rollout plan, and review date. Threshold modifications must be audited. Run shadow mode before enabling notifications or automated actions.
 
-## 22. Pseudocode detection và alert lifecycle
+## 22. Detection and alert lifecycle pseudocode
 
 ~~~text
 evaluate_authentication_alerts(event):
@@ -585,9 +585,9 @@ evaluate_authentication_alerts(event):
     return DETECTION_COMPLETE
 ~~~
 
-Đây là pseudocode khái niệm. Triển khai cần xử lý event-time windows, distributed state, idempotency, race, authorization của enrichment query, rule versioning, notification retry, partial failure và audit. Automated response cần kiểm tra scope trước khi thực thi.
+This is conceptual pseudocode. Implementations must handle event-time windows, distributed state, idempotency, race conditions, authorization of enrichment queries, rule versioning, notification retries, partial failures, and auditing. Automated responses must verify scope before executing.
 
-## 23. Ví dụ alert payload
+## 23. Example alert payload
 
 ~~~json
 {
@@ -615,124 +615,124 @@ evaluate_authentication_alerts(event):
 }
 ~~~
 
-Payload là ví dụ minh họa. Nó dùng reference đã pseudonymize và không chứa email, password, OTP, token hoặc session cookie. Analyst cần quyền phù hợp để mở evidence reference chi tiết.
+This payload is illustrative. It uses pseudonymized references and contains no email, password, OTP, token, or session cookie. Analysts require proper authorization to inspect detailed evidence references.
 
-## 24. Kiểm thử authentication alert
+## 24. Testing authentication alerts
 
-Kiểm thử trong staging với event giả lập, test account và provider sandbox. Không tạo password spray hoặc MFA fatigue trên người dùng production.
+Test in staging with synthetic events, test accounts, and provider sandboxes. Never launch password sprays or MFA fatigue against production users.
 
-| Nhóm | Tình huống | Kết quả mong đợi |
+| Category | Scenario | Expected Result |
 | --- | --- | --- |
-| Brute force | Nhiều failure trên một principal | Rule phát hiện theo window và scope |
-| Password spraying | Một source thử nhiều principal | Alert có affected principal count |
-| Distributed spraying | Pattern phân tán qua nhiều source | Rule correlation không chỉ phụ thuộc IP |
-| Credential stuffing | Failure xen kẽ success trên nhiều account | Alert tăng confidence khi có corroborating signal |
-| Enumeration | Nhiều identifier bị probe | Alert theo endpoint/pattern |
-| MFA fatigue | Push denied/timeout lặp | Alert có challenge count và principal reference |
-| MFA outage | Provider timeout trên diện rộng | Operational alert, không nhầm credential attack |
-| Passkey enrollment | Thêm authenticator bất thường sau recovery | Correlation alert |
-| Token reuse | Refresh token family reuse | Alert theo token family reference |
-| Wrong audience | Token bị gửi sai backend | Security/policy alert theo source và service |
-| Session after revoke | Session tiếp tục hoạt động sau revoke | Alert về revocation propagation |
-| Recovery abuse | Nhiều recovery request hoặc helpdesk override | Alert theo principal/tenant/case |
-| Privileged login | Admin login từ device/context mới | Step-up hoặc triage theo policy |
-| Certificate anomaly | Workload dùng certificate revoked | Alert và route IAM/platform |
-| Provider outage | IdP latency/error tăng đồng loạt | Operational alert có provider context |
-| Duplicate event | Producer gửi event lặp | Không tạo nhiều alert độc lập |
-| Grouping | Nhiều event cùng pattern | Một alert được cập nhật count/evidence |
-| Suppression | Pattern lặp trong suppression window | Notification gộp nhưng event vẫn lưu |
-| Severity change | Evidence mới nâng impact | Alert được nâng priority/escalate |
-| Telemetry loss | Event pipeline drop hoặc lag | Operational alert và confidence bị giới hạn |
-| Clock skew | Event time bất thường | Đánh dấu chất lượng dữ liệu |
-| Enrichment failure | Identity service không truy cập được | Alert ghi rõ context chưa đầy đủ |
-| Privacy | Payload được gửi qua chat/email | Chỉ có pseudonymous reference |
-| Automation | Revoke session theo rule đã duyệt | Action scoped, idempotent và audit |
-| False positive | Người dùng quên password hàng loạt | Baseline/context giúp giảm escalation |
-| Closure | Analyst đóng alert | Disposition, actor và evidence được lưu |
+| Brute force | Multiple failures on one principal | Rule fires by window and scope |
+| Password spraying | One source probes many principals | Alert includes affected principal count |
+| Distributed spraying | Pattern spread across many sources | Correlation rule does not rely solely on IP |
+| Credential stuffing | Interleaved failures and successes across accounts | Alert raises confidence on corroborating signals |
+| Enumeration | Many identifiers probed | Alert fires by endpoint/pattern |
+| MFA fatigue | Repeated push denials/timeouts | Alert includes challenge count and principal ref |
+| MFA outage | Widespread provider timeouts | Operational alert, not mislabeled credential attack |
+| Passkey enrollment | Unusual authenticator added after recovery | Correlation alert |
+| Token reuse | Refresh token family reuse | Alert scoped by token family reference |
+| Wrong audience | Token sent to wrong backend | Security/policy alert by source and service |
+| Session after revoke | Session continues working post-revocation | Alert on revocation propagation |
+| Recovery abuse | Multiple recovery requests or helpdesk overrides | Alert by principal/tenant/case |
+| Privileged login | Admin login from new device/context | Step-up or triage per policy |
+| Certificate anomaly | Workload uses revoked certificate | Alert routed to IAM/platform |
+| Provider outage | Simultaneous IdP latency/error spike | Operational alert with provider context |
+| Duplicate event | Producer sends repeat events | Does not spawn multiple independent alerts |
+| Grouping | Multiple events matching same pattern | Single alert updates counts/evidence |
+| Suppression | Pattern repeats within suppression window | Notifications throttled while events persist |
+| Severity change | Fresh evidence raises impact | Alert priority raised/escalated |
+| Telemetry loss | Pipeline drops or lags events | Operational alert and confidence marked limited |
+| Clock skew | Anomalous event timestamps | Data quality flagged |
+| Enrichment failure | Identity service unreachable | Alert notes incomplete context |
+| Privacy | Payload dispatched via chat/email | Contains only pseudonymous references |
+| Automation | Session revoked per approved rule | Scoped, idempotent, audited action |
+| False positive | Users forgetting passwords en masse | Baselines/context curb escalation |
+| Closure | Analyst closes alert | Disposition, actor, and evidence persisted |
 
-### 24.1. Bất biến bảo mật
+### 24.1. Security invariants
 
-- Alert có rule ID/version, evidence reference và timestamp;
-- Severity, confidence và priority được phân biệt;
-- Duplicate event không tạo notification vô hạn;
-- Suppression không xóa event hoặc che alert severity cao hơn;
-- Payload không chứa credential hoặc secret;
-- Enrichment chỉ truy cập dữ liệu mà analyst/service được phép;
-- Automated response có scope, idempotency, TTL, audit và rollback;
-- Telemetry degraded được thể hiện rõ;
-- Alert closure có disposition và người chịu trách nhiệm.
+- Alerts carry rule ID/version, evidence references, and timestamps;
+- Severity, confidence, and priority are separated;
+- Duplicate events never trigger infinite notifications;
+- Suppression never deletes events or hides higher-severity alerts;
+- Payloads contain zero credentials or secrets;
+- Enrichment accesses only data authorized for the analyst/service;
+- Automated responses have scope, idempotency, TTLs, auditing, and rollback;
+- Degraded telemetry is explicitly surfaced;
+- Alert closure requires a disposition and accountable person.
 
-## 25. Những lỗi triển khai thường gặp
+## 25. Common implementation errors
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Error | Consequence | Remedy |
 | --- | --- | --- |
-| Coi mọi failed login là incident | Alert fatigue | Correlation, baseline và severity |
-| Một event tạo nhiều alert | On-call bị spam | Deduplication và grouping |
-| Severity đồng nhất với confidence | Ưu tiên sai | Tách impact, confidence và priority |
-| Rule không có owner | Alert bị bỏ quên | Owner, SLA và escalation |
-| Alert không có evidence | Analyst phải tự tìm từ đầu | Event references và context enrichment |
-| Payload chứa token/PII | Rò credential/dữ liệu cá nhân | Minimize và pseudonymize |
-| Suppression quá rộng | Bỏ sót pattern mới | Scope/time bound và severity override |
-| Tự khóa account theo count | Attacker gây DoS | Risk-based response và scoped throttle |
-| IdP outage bị coi là attack | Route sai đội, chậm khắc phục | Operational/security classification |
-| Không version rule | Không tái hiện được quyết định | Rule version và audit |
-| Automated response không idempotent | Revoke/disable lặp hoặc sai | Idempotency key và state check |
-| Không có rollback | Người dùng bị gián đoạn kéo dài | TTL, recovery path và owner |
-| Enrichment tin dữ liệu client | Context bị giả mạo | Authoritative source và authorization |
-| Không theo dõi pipeline health | Alert im lặng khi mất event | Telemetry health alert |
-| Đóng alert không disposition | Không cải thiện detection | Bắt buộc closure reason |
+| Treating every failed login as an incident | Alert fatigue | Correlation, baselines, and severity |
+| One event generating multiple alerts | On-call spammed | Deduplication and grouping |
+| Equating severity with confidence | Misprioritization | Separate impact, confidence, and priority |
+| Rules without owners | Ignored alerts | Owners, SLAs, and escalations |
+| Alerts lacking evidence | Analysts start from scratch | Event references and context enrichment |
+| Payloads containing tokens/PII | Credential/personal data leaks | Minimize and pseudonymize |
+| Overly broad suppression | Misses emerging patterns | Scope/time bounds and severity overrides |
+| Auto-locking accounts by raw count | Attackers trigger DoS | Risk-based responses and scoped throttling |
+| Treating IdP outages as attacks | Misrouted tickets, slower recovery | Operational vs. security classification |
+| Unversioned rules | Decisions impossible to reproduce | Rule versioning and audits |
+| Non-idempotent automated responses | Repeated or wrong revokes/disables | Idempotency keys and state checks |
+| Missing rollback | Prolonged user disruption | TTLs, recovery paths, and owners |
+| Enrichment trusting client data | Context gets spoofed | Authoritative sources and authorization |
+| Ignoring pipeline health | Silent alerts when events drop | Telemetry health alerts |
+| Closing alerts without disposition | Detection never improves | Mandatory closure reasons |
 
-## 26. Checklist production
+## 26. Production checklist
 
-1. **Scope:** Đã liệt kê các authentication flow, event source và account quan trọng?
-2. **Event quality:** Attempt/event ID, timestamp, outcome và reason code có chuẩn hóa?
-3. **Authoritative source:** Có tránh đếm trùng giữa gateway, IdP và backend?
-4. **Rule design:** Có condition, scope, window, context và test case rõ?
-5. **Detection coverage:** Có brute force, spraying, stuffing, MFA fatigue, token/session và recovery abuse?
-6. **Baseline:** Threshold phù hợp tenant, client, method và mùa vụ?
-7. **Confidence:** Có corroborating signal và phân biệt confidence với severity?
-8. **Grouping:** Dedup key không chứa secret/PII; alert group giữ evidence và phạm vi?
-9. **Suppression:** Có time bound, owner và severity override?
-10. **Payload:** Có đủ evidence nhưng không chứa password, OTP, token, cookie hoặc private key?
-11. **Routing:** Alert đến đúng SOC, IAM, platform hoặc tenant owner?
-12. **SLA:** Có acknowledgement, escalation, runbook và closure disposition?
-13. **Automation:** Action có scope, idempotency, TTL, approval và rollback?
-14. **Privacy:** Raw identity/source chỉ truy cập qua kho có quyền và audit?
-15. **Operational context:** IdP outage, deployment và certificate rotation được correlate?
-16. **Telemetry health:** Event loss, queue lag, schema rejection và clock skew được giám sát?
-17. **Quality:** Có precision, recall, MTTD, MTTA, MTTR, duplicate rate và alert fatigue review?
-18. **Testing:** Có simulation, shadow mode, false-positive review và regression?
-19. **Governance:** Mỗi rule có owner, version, purpose và review date?
-20. **Incident readiness:** Có playbook containment và bảo toàn evidence?
+1. **Scope:** Are critical authentication flows, event sources, and accounts cataloged?
+2. **Event quality:** Are attempt/event IDs, timestamps, outcomes, and reason codes standardized?
+3. **Authoritative sources:** Is double-counting across gateway, IdP, and backend prevented?
+4. **Rule design:** Are conditions, scopes, windows, context, and test cases clear?
+5. **Detection coverage:** Are brute force, spraying, stuffing, MFA fatigue, token/session, and recovery abuse covered?
+6. **Baselines:** Do thresholds reflect tenant, client, method, and seasonality?
+7. **Confidence:** Are corroborating signals used and confidence separated from severity?
+8. **Grouping:** Do dedup keys exclude secrets/PII; do grouped alerts retain evidence and scope?
+9. **Suppression:** Are time bounds, owners, and severity overrides configured?
+10. **Payloads:** Do payloads provide enough evidence without passwords, OTPs, tokens, cookies, or private keys?
+11. **Routing:** Do alerts reach the right SOC, IAM, platform, or tenant owners?
+12. **SLAs:** Are acknowledgement, escalation, runbooks, and closure dispositions defined?
+13. **Automation:** Do actions enforce scope, idempotency, TTLs, approvals, and rollbacks?
+14. **Privacy:** Are raw identities/sources accessible only via authorized, audited stores?
+15. **Operational context:** Are IdP outages, deployments, and certificate rotations correlated?
+16. **Telemetry health:** Are event loss, queue lag, schema rejections, and clock skew monitored?
+17. **Quality:** Are precision, recall, MTTD, MTTA, MTTR, duplicate rates, and alert fatigue reviewed?
+18. **Testing:** Are simulations, shadow mode, false-positive reviews, and regressions run?
+19. **Governance:** Does every rule have an owner, version, purpose, and review date?
+20. **Incident readiness:** Are containment playbooks and evidence preservation ready?
 
-## 27. Bài tập tình huống
+## 27. Case study exercise
 
-Một nền tảng học tập gửi alert cho mọi lần login thất bại. Mỗi lần password sai tạo một notification; MFA push timeout cũng được tính như login failure; IdP outage làm hàng nghìn alert xuất hiện. Một alert chỉ ghi email người dùng và số lần lỗi, không có tenant, device, source, method hoặc evidence. Một automation khóa account sau 10 failures. Đội trực thường xuyên bỏ qua notification.
+A learning platform fires an alert on every failed login. Every wrong password triggers a notification; MFA push timeouts are also counted as login failures; an IdP outage triggers thousands of alerts. Alerts display only the user's email and error count, omitting tenant, device, source, method, and evidence. Automation locks accounts after 10 failures. On-call staff routinely ignore notifications.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **tám vấn đề** trong detection, payload, routing và automated response.
-2. Thiết kế taxonomy event và rule riêng cho brute force, spraying, MFA fatigue và IdP outage.
-3. Đề xuất severity, confidence, priority và grouping key.
-4. Thiết kế alert payload có pseudonymous reference và evidence link.
-5. Đề xuất routing, acknowledgement, escalation và disposition.
-6. Thay automation khóa account bằng response có scope và confidence phù hợp.
-7. Xây dựng test cho duplicate, suppression, provider outage, telemetry loss và false positive.
-8. Chọn các metric để đánh giá chất lượng alert sau 30 ngày.
+1. Identify at least **eight flaws** across detection, payloads, routing, and automated response.
+2. Design an event taxonomy and separate rules for brute force, spraying, MFA fatigue, and IdP outages.
+3. Propose severity, confidence, priority, and grouping keys.
+4. Design an alert payload featuring pseudonymous references and evidence links.
+5. Propose routing, acknowledgement, escalation, and dispositions.
+6. Replace the account-locking automation with scoped, confidence-appropriate responses.
+7. Build tests for duplicates, suppression, provider outages, telemetry loss, and false positives.
+8. Select metrics to evaluate alert quality after 30 days.
 
-**Gợi ý đối chiếu:** Alert cần dựa trên attempt/event chuẩn hóa; outage là operational alert; grouping theo principal/source/rule; tách severity và confidence; không gửi raw email qua notification; không hard-lock chỉ theo count; cần owner, runbook, disposition và quality metrics.
+**Reference hints:** Alerts should rest on normalized attempts/events; outages are operational alerts; group by principal/source/rule; separate severity and confidence; never send raw emails in notifications; never hard-lock on counts alone; enforce owners, runbooks, dispositions, and quality metrics.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-- **Alert authentication** là tín hiệu cần triage, không tự động là incident đã xác nhận.
-- Alert tốt cần event đáng tin cậy, rule có thể giải thích, context đủ, evidence reference và owner rõ.
-- Phát hiện brute force, spraying, stuffing, MFA fatigue, token/session anomaly và recovery abuse cần correlation thay vì một threshold duy nhất.
-- Severity đo tác động; confidence đo độ tin cậy; priority xác định thứ tự xử lý.
-- Deduplication, grouping và suppression giảm notification lặp nhưng không được xóa event hoặc che pattern nghiêm trọng.
-- Payload phải tối thiểu hóa PII và tuyệt đối không chứa password, OTP, token, cookie hoặc private key.
-- Phân biệt security alert với IdP/provider outage và deployment/misconfiguration.
-- Automated response cần scope, confidence, idempotency, TTL, approval và rollback.
-- Alert lifecycle cần acknowledgement, escalation, investigation, disposition và audit.
-- Đo precision, recall, MTTD, MTTA, MTTR, duplicate rate và alert fatigue để cải thiện detection.
+- **Authentication alerts** are signals requiring triage, not automatically confirmed incidents.
+- Effective alerts require trustworthy events, explainable rules, sufficient context, evidence references, and clear owners.
+- Detecting brute force, spraying, stuffing, MFA fatigue, token/session anomalies, and recovery abuse requires correlation rather than a single threshold.
+- Severity measures impact; confidence measures certainty; priority governs handling order.
+- Deduplication, grouping, and suppression reduce repeat notifications without deleting events or masking higher-severity patterns.
+- Payloads must minimize PII and strictly never contain passwords, OTPs, tokens, cookies, or private keys.
+- Distinguish security alerts from IdP/provider outages and deployments/misconfigurations.
+- Automated responses require scope, confidence, idempotency, TTLs, approvals, and rollback.
+- Alert lifecycles require acknowledgement, escalation, investigation, disposition, and auditing.
+- Measure precision, recall, MTTD, MTTA, MTTR, duplicate rate, and alert fatigue to refine detection.
 
-Authentication alert có giá trị khi **tín hiệu đủ đáng tin để giải thích điều gì bất thường, đúng người nhận được giao trách nhiệm và response tương xứng với bằng chứng cùng tác động**. Một hệ thống cảnh báo trưởng thành vừa phát hiện hành vi xâm nhập, vừa phân biệt sự cố vận hành và bảo vệ người dùng khỏi các biện pháp phản ứng quá mức.
+Authentication alerts are valuable when **signals are reliable enough to explain what is anomalous, the right recipients take ownership, and responses are proportional to evidence and impact**. A mature alerting system catches intrusions while distinguishing operational incidents and shielding users from overreactive controls.

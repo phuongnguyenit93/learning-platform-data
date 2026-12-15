@@ -1,107 +1,107 @@
 # New port monitoring
 
-## Mục tiêu
+## Objectives
 
-Một cổng mạng mới có thể xuất hiện khi service bắt đầu lắng nghe, container được publish port, load balancer thêm listener, firewall thay đổi rule hoặc workload được chuyển sang subnet khác. Thay đổi này có thể tạo đường truy cập mới đến dịch vụ quản trị, database, API hoặc giao thức nội bộ. Nếu cổng được mở ngoài dự kiến, dịch vụ có thể bị tiếp cận từ Internet hoặc từ một vùng mạng có mức tin cậy thấp hơn.
+A new network port can appear when a service starts listening, a container publishes a port, a load balancer adds a listener, a firewall changes a rule, or a workload moves to a different subnet. Such changes can create new access paths to administrative services, databases, APIs, or internal protocols. If a port is opened unexpectedly, a service may become reachable from the Internet or from a lower-trust network zone.
 
-New port monitoring là hoạt động theo dõi liên tục các cổng và listener đang hoạt động, đối chiếu trạng thái runtime với cấu hình mạng đã phê duyệt, sau đó xác minh thay đổi về service, nguồn truy cập và mức phơi lộ. Mục tiêu là phát hiện sớm cổng mới, cổng đổi phạm vi truy cập, dịch vụ không có owner và rule mạng làm mở rộng bề mặt tấn công.
+New port monitoring is the continuous activity of tracking active ports and listeners, comparing runtime state against approved network configurations, and verifying changes to services, access sources, and exposure levels. The goal is early detection of new ports, ports with expanded access scope, unowned services, and network rules that expand the attack surface.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt cổng lắng nghe, listener, service và rule cho phép lưu lượng.
-- Xây dựng baseline cổng theo tài sản, giao thức, môi trường và vùng mạng.
-- Thu thập tín hiệu từ host, container, cloud, firewall, load balancer và Kubernetes.
-- Đánh giá rủi ro dựa trên service, exposure, nguồn truy cập và quyền liên quan.
-- Thiết kế cảnh báo, xác minh an toàn, xử lý drift và đo lường hiệu quả.
+- Distinguish listening ports, listeners, services, and traffic-allowing rules.
+- Build a port baseline by asset, protocol, environment, and network zone.
+- Collect signals from hosts, containers, cloud, firewalls, load balancers, and Kubernetes.
+- Assess risk based on service, exposure, access sources, and associated permissions.
+- Design alerts, safe verification, drift handling, and effectiveness metrics.
 
-## 1. Cổng mạng và bề mặt tấn công
+## 1. Network ports and the attack surface
 
-Cổng mạng là định danh logic trong giao thức truyền tải, thường là TCP hoặc UDP, giúp hệ điều hành chuyển lưu lượng đến ứng dụng hoặc service phù hợp. Một cổng được cấu hình trong firewall chưa chắc có service đang lắng nghe; ngược lại, một process có thể lắng nghe trên host nhưng chưa thể truy cập từ mạng bên ngoài nếu không có đường định tuyến và rule cho phép.
+A network port is a logical identifier in a transport protocol, typically TCP or UDP, that helps the operating system route traffic to the appropriate application or service. A port configured in a firewall does not necessarily have a listening service; conversely, a process may listen on a host yet remain unreachable from external networks without routing paths and allow rules.
 
-Đánh giá cổng cần xem xét toàn bộ đường đi:
+Evaluating a port requires examining the entire path:
 
-1. Process hoặc container có socket lắng nghe trên địa chỉ và cổng nào.
-2. Host firewall hoặc network policy cho phép nguồn nào truy cập.
-3. Subnet, route table, security group, ACL và gateway có chuyển lưu lượng hay không.
-4. Load balancer, ingress hoặc proxy có listener và backend tương ứng không.
-5. Dịch vụ đích yêu cầu authentication, authorization và mã hóa như thế nào.
+1. Which process or container has a socket listening on which address and port.
+2. Which sources the host firewall or network policy permits to connect.
+3. Whether subnets, route tables, security groups, ACLs, and gateways forward the traffic.
+4. Whether a load balancer, ingress, or proxy has a corresponding listener and backend.
+5. How the target service enforces authentication, authorization, and encryption.
 
-Không đồng nhất “port open” với “service dễ bị khai thác”. Cổng chỉ là một tín hiệu. Rủi ro phụ thuộc vào service thực tế, phiên bản, cấu hình, quyền, dữ liệu, khả năng tiếp cận và các lớp kiểm soát.
+Do not equate "port open" with "exploitable service." A port is only one signal. Actual risk depends on the service, version, configuration, permissions, data, reachability, and control layers.
 
-## 2. Phạm vi cổng cần theo dõi
+## 2. Scope of ports to monitor
 
-Giám sát cần bao phủ cả cổng public, partner, internal, management và các listener chỉ tồn tại trong môi trường cloud hoặc container. Những thay đổi thường gặp gồm:
+Monitoring must cover public, partner, internal, and management ports, as well as listeners existing only within cloud or container environments. Common changes include:
 
-| Loại thay đổi | Ví dụ | Rủi ro cần xem xét |
+| Change type | Example | Risk to review |
 |---|---|---|
-| Listener mới trên host | Process bắt đầu bind TCP 8080 | Dịch vụ mới có thể truy cập từ mạng ngoài dự kiến |
-| Cổng publish từ container | Container port 8080 được map ra host 0.0.0.0:8080 | Service nội bộ bị đưa ra host hoặc Internet |
-| Cloud security group | Thêm inbound TCP 22 từ dải nguồn rộng | Mở đường truy cập quản trị |
-| Firewall/NACL | Thêm rule allow TCP/UDP | Thay đổi ranh giới mạng và đường đi |
-| Load balancer listener | Thêm TCP 8443 hoặc UDP listener | Công bố service mới qua điểm biên |
-| Kubernetes Service/Ingress | NodePort hoặc LoadBalancer mới | Mở cổng ở node hoặc tạo public endpoint |
-| Service mesh | Thay đổi port và policy giữa workload | Thay đổi luồng service-to-service |
-| Giao thức UDP | Mở DNS, syslog hoặc service media | Có thể bỏ sót nếu chỉ theo dõi TCP |
-| Địa chỉ bind | Chuyển từ 127.0.0.1 sang 0.0.0.0 | Mở rộng phạm vi tiếp cận mà không đổi số port |
+| New host listener | Process begins binding TCP 8080 | New service may be reachable from an unexpected network |
+| Container published port | Container port 8080 mapped to host 0.0.0.0:8080 | Internal service exposed to the host or Internet |
+| Cloud security group | Inbound TCP 22 added from a broad source range | Opens administrative access path |
+| Firewall/NACL | Allow TCP/UDP rule added | Alters network boundaries and paths |
+| Load balancer listener | TCP 8443 or UDP listener added | Exposes a new service at the edge |
+| Kubernetes Service/Ingress | New NodePort or LoadBalancer | Opens node ports or creates a public endpoint |
+| Service mesh | Port and policy changes between workloads | Alters service-to-service flows |
+| UDP protocols | DNS, syslog, or media services opened | Easily missed if monitoring only TCP |
+| Bind address | Changed from 127.0.0.1 to 0.0.0.0 | Expands reachability without changing port number |
 
-Theo dõi cả thay đổi địa chỉ bind và phạm vi nguồn, không chỉ số port. Cổng 8443 chỉ bind loopback có ý nghĩa khác với cùng cổng bind trên mọi interface và được cho phép từ Internet.
+Monitor changes in bind addresses and source ranges as well, not just port numbers. Port 8443 bound only to loopback carries a very different meaning from the same port bound to all interfaces and permitted from the Internet.
 
-## 3. Thiết lập baseline cổng
+## 3. Establishing a port baseline
 
-Baseline cần mô tả trạng thái đã được phê duyệt cho từng tài sản và môi trường. Một bản ghi tối thiểu gồm:
+A baseline must describe the approved state for each asset and environment. A minimum record includes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Asset ID/hostname | Định danh host, workload hoặc thiết bị |
-| Environment/account/region | Vị trí triển khai và phạm vi quản lý |
-| Protocol/port | TCP, UDP hoặc giao thức liên quan và số cổng |
-| Bind address | Loopback, địa chỉ interface cụ thể hoặc wildcard |
-| Process/service | Tên process, container, service hoặc workload |
-| Exposure | Internet, partner, internal, management hoặc isolated |
-| Allowed source | CIDR, security group, identity hoặc vùng mạng được phép |
-| Network path | Firewall, security group, route, LB, ingress và policy |
-| Owner/purpose | Nhóm phụ trách và lý do nghiệp vụ cần cổng |
-| Lifecycle/approval | Active, temporary, deprecated, change ID và thời hạn |
-| Evidence | Thời điểm thu thập, nguồn dữ liệu và kết quả xác minh |
+| Asset ID/hostname | Identifies the host, workload, or device |
+| Environment/account/region | Deployment location and management scope |
+| Protocol/port | TCP, UDP, or related protocol and port number |
+| Bind address | Loopback, specific interface address, or wildcard |
+| Process/service | Process, container, service, or workload name |
+| Exposure | Internet, partner, internal, management, or isolated |
+| Allowed source | Permitted CIDR, security group, identity, or network zone |
+| Network path | Firewall, security group, route, LB, ingress, and policy |
+| Owner/purpose | Responsible team and business reason requiring the port |
+| Lifecycle/approval | Active, temporary, deprecated, change ID, and expiry |
+| Evidence | Collection timestamp, data source, and verification result |
 
-Baseline phải phân biệt trạng thái mong muốn và trạng thái quan sát. Trạng thái mong muốn lấy từ cấu hình được review; trạng thái quan sát lấy từ socket, flow log, firewall và control plane. Không tự động biến mọi cổng vừa phát hiện thành cổng hợp lệ.
+The baseline must separate desired state from observed state. Desired state comes from reviewed configuration; observed state comes from sockets, flow logs, firewalls, and the control plane. Do not automatically turn every newly detected port into a valid port.
 
-Với cổng tạm thời dùng cho migration hoặc troubleshooting, ghi người phê duyệt, nguồn được phép, thời điểm hết hạn và cách tự động đóng. Cổng không có mục đích, owner hoặc thời hạn cần được xem xét.
+For temporary ports used in migrations or troubleshooting, record the approver, permitted sources, expiration time, and automatic closure mechanism. Ports lacking a purpose, owner, or expiry require review.
 
-## 4. Nguồn tín hiệu giám sát
+## 4. Monitoring signal sources
 
-Kết hợp telemetry ở host, workload và lớp mạng:
+Combine telemetry across hosts, workloads, and network layers:
 
-| Nguồn | Tín hiệu | Điểm mù |
+| Source | Signal | Blind spots |
 |---|---|---|
-| Host socket/process inventory | Process mới bind địa chỉ/cổng, PID và executable | Snapshot có thể bỏ lỡ listener tồn tại ngắn |
-| EDR/host telemetry | Process start, network bind và connection | Cần kiểm tra agent coverage và quyền thu thập |
-| Host firewall | Rule allow/deny mới hoặc thay đổi | Không thể hiện đầy đủ rule ở network/cloud layer |
-| Cloud audit/config | Security group, NACL, firewall, listener và route thay đổi | Phải bao phủ mọi account, region và subscription |
-| VPC/VNet flow log | Kết nối tới port, source/destination và action | Chỉ thấy traffic đi qua điểm thu thập; không chứng minh service đang listen |
-| Load balancer/proxy | Listener, frontend port, backend mapping | Có thể che khuất cổng thực tế ở backend |
-| Container runtime | Port mapping, host network và process trong container | Workload ngắn hạn có thể bị bỏ lỡ nếu thu thập chậm |
-| Kubernetes API/audit | Service type, NodePort, LoadBalancer, ingress và policy | Cần bao phủ cluster và namespace |
-| Network scanner được phép | Cổng có thể truy cập từ điểm quan sát cụ thể | Kết quả phụ thuộc nguồn scan, thời điểm và policy mạng |
-| CMDB/config repository | Cấu hình dự kiến và owner | Có thể không khớp trạng thái runtime |
+| Host socket/process inventory | New process binding address/port, PID, and executable | Snapshots may miss short-lived listeners |
+| EDR/host telemetry | Process start, network bind, and connections | Requires checking agent coverage and collection privileges |
+| Host firewall | New or modified allow/deny rules | Does not fully show network/cloud-layer rules |
+| Cloud audit/config | Security group, NACL, firewall, listener, and route changes | Must cover all accounts, regions, and subscriptions |
+| VPC/VNet flow logs | Connections to ports, source/destination, and actions | Sees only traffic traversing collection points; does not prove a service is listening |
+| Load balancer/proxy | Listeners, frontend ports, backend mappings | May obscure actual backend ports |
+| Container runtime | Port mappings, host network, and processes inside containers | Short-lived workloads may be missed if collection is slow |
+| Kubernetes API/audit | Service types, NodePort, LoadBalancer, ingresses, and policies | Must cover clusters and namespaces |
+| Authorized network scanner | Ports reachable from specific vantage points | Results depend on scan source, timing, and network policies |
+| CMDB/config repository | Expected configuration and owner | May diverge from runtime state |
 
-Mỗi nguồn cần được gắn owner, tần suất, retention, độ tin cậy và trạng thái hoạt động. Cảnh báo khi nguồn quan trọng ngừng gửi dữ liệu vì thiếu telemetry có thể tạo điểm mù lớn hơn một thay đổi riêng lẻ.
+Each source must have an owner, frequency, retention, reliability, and health status. Alert when a critical source stops sending data because missing telemetry can create a larger blind spot than an individual change.
 
-## 5. Phát hiện thay đổi cổng
+## 5. Detecting port changes
 
-Chuẩn hóa dữ liệu để đối chiếu chính xác. Một sự kiện nên bao gồm asset, protocol, port, bind address, process/service, source scope, destination scope, environment và thời điểm. Tương quan nhiều nguồn để phân biệt cổng đang lắng nghe với cổng chỉ được mở trong firewall.
+Normalize data for accurate comparison. An event should include asset, protocol, port, bind address, process/service, source scope, destination scope, environment, and timestamp. Correlate multiple sources to distinguish an actively listening port from a port merely permitted in a firewall.
 
-Quy trình đối chiếu:
+Reconciliation workflow:
 
-1. Thu thập trạng thái socket, process, rule mạng và listener.
-2. Chuẩn hóa địa chỉ IP, CIDR, protocol, port và định danh workload.
-3. Ghép listener với process hoặc backend service nếu có bằng chứng.
-4. So sánh trạng thái quan sát với baseline đã phê duyệt.
-5. Phân loại added, removed, bind-address-changed, source-scope-expanded hoặc listener-remapped.
-6. Làm giàu với owner, vulnerability, exposure, identity và data classification.
-7. Tạo cảnh báo theo mức rủi ro và liên kết change record.
+1. Collect socket, process, network rule, and listener states.
+2. Normalize IP addresses, CIDRs, protocols, ports, and workload identifiers.
+3. Map listeners to processes or backend services where evidence exists.
+4. Compare observed state against the approved baseline.
+5. Classify as added, removed, bind-address-changed, source-scope-expanded, or listener-remapped.
+6. Enrich with owner, vulnerability, exposure, identity, and data classification.
+7. Generate alerts by risk level and link change records.
 
-Ví dụ diff:
+Example diff:
 
 ```text
 Asset: app-prod-17
@@ -113,135 +113,135 @@ SERVICE     admin-console  owner=unknown
 BASELINE    no approved listener on TCP/8080
 ```
 
-Sự kiện này có nhiều dấu hiệu cần ưu tiên: listener bind trên mọi interface, nguồn truy cập mở rộng ra mọi địa chỉ và service quản trị chưa có owner. Đội vận hành cần xác minh cấu hình, change record và đường mạng trước khi quyết định chặn hoặc cô lập.
+This event exhibits multiple high-priority indicators: listener bound to all interfaces, access sources widened to all addresses, and an unowned administrative service. Operations must verify configuration, change records, and network paths before deciding to block or isolate.
 
-Theo dõi cả cổng bị đóng. Cổng đã được gỡ khỏi security group có thể vẫn được phép qua firewall khác; process có thể tiếp tục lắng nghe; hoặc listener có thể được tạo lại bởi orchestration. Chỉ đóng cảnh báo khi trạng thái thực tế đã được xác minh ở các lớp liên quan.
+Monitor closed ports as well. A port removed from a security group may remain permitted by another firewall; a process may keep listening; or orchestration may recreate a listener. Close alerts only after actual state is verified across all relevant layers.
 
-## 6. Đánh giá rủi ro của cổng mới
+## 6. Assessing the risk of a new port
 
-Không dùng số cổng làm căn cứ duy nhất. Cổng phổ biến không mặc nhiên an toàn, và cổng không phổ biến không mặc nhiên nguy hiểm. Đánh giá theo các chiều:
+Do not use port numbers as the sole basis. Common ports are not inherently safe, and uncommon ports are not inherently dangerous. Assess across dimensions:
 
-| Chiều | Câu hỏi |
+| Dimension | Questions |
 |---|---|
-| Service identity | Process nào đang lắng nghe? Có khớp service dự kiến không? |
-| Bind address | Chỉ loopback, interface nội bộ hay mọi interface? |
-| Exposure | Có thể truy cập từ Internet, partner, user network hoặc workload khác không? |
-| Source scope | CIDR hoặc security group được phép có rộng hơn nhu cầu không? |
-| Authentication | Service có xác thực caller và bảo vệ credential không? |
-| Authorization | Quyền có được kiểm tra ở service và tài nguyên đích không? |
-| Encryption | Giao thức có bảo vệ dữ liệu khi truyền và xác thực peer không? |
-| Vulnerability | Service/version có lỗ hổng đã biết hoặc cấu hình yếu không? |
-| Privilege | Process chạy với quyền hệ điều hành hoặc cloud nào? |
-| Data/function | Service xử lý dữ liệu nhạy cảm hay chức năng quản trị nào? |
-| Ownership | Có owner, change record, mục đích và thời hạn không? |
+| Service identity | Which process is listening? Does it match the expected service? |
+| Bind address | Loopback only, internal interface, or all interfaces? |
+| Exposure | Is it reachable from the Internet, partners, user networks, or other workloads? |
+| Source scope | Is the permitted CIDR or security group broader than needed? |
+| Authentication | Does the service authenticate callers and protect credentials? |
+| Authorization | Are permissions enforced at the service and target resources? |
+| Encryption | Does the protocol protect data in transit and authenticate peers? |
+| Vulnerability | Does the service/version have known vulnerabilities or weak configurations? |
+| Privilege | With what OS or cloud privileges does the process run? |
+| Data/function | What sensitive data or administrative functions does the service handle? |
+| Ownership | Are owner, change record, purpose, and expiry defined? |
 
-Ưu tiên cao khi cổng mới mở ra Internet hoặc vùng không tin cậy, trỏ đến dịch vụ quản trị/database, chạy với quyền cao, xử lý dữ liệu nhạy cảm, dùng giao thức không mã hóa hoặc không có owner. Cổng nội bộ vẫn cần đánh giá nếu có thể được gọi từ workload bị xâm nhập.
+Assign high priority when a new port opens to the Internet or untrusted zones, points to administrative/database services, runs with elevated privileges, handles sensitive data, uses unencrypted protocols, or lacks an owner. Internal ports still require assessment if they can be reached from a compromised workload.
 
-## 7. Cảnh báo và triage
+## 7. Alerting and triage
 
-Một cảnh báo hữu ích nên chứa:
+A useful alert should contain:
 
-- Asset, environment, account/region và service owner.
-- Protocol, port, bind address, process và container/workload identity.
-- Rule mạng trước/sau, nguồn được phép và đường đi liên quan.
-- Thời điểm phát hiện, nguồn telemetry và độ tin cậy.
-- Baseline và change record hoặc commit có liên quan.
-- Exposure, quyền, dữ liệu và mức ưu tiên.
-- Hướng xác minh an toàn và hành động khuyến nghị.
+- Asset, environment, account/region, and service owner.
+- Protocol, port, bind address, process, and container/workload identity.
+- Before/after network rules, permitted sources, and related paths.
+- Detection time, telemetry source, and confidence.
+- Baseline and related change records or commits.
+- Exposure, permissions, data, and priority level.
+- Safe verification guidance and recommended actions.
 
-Quy trình triage:
+Triage workflow:
 
-1. Xác nhận cổng và listener có tồn tại trong trạng thái hiện tại không.
-2. Xác định process/service thực tế, owner và mục đích nghiệp vụ.
-3. Tìm change record, pipeline, cloud audit hoặc thao tác quản trị tạo thay đổi.
-4. Kiểm tra bind address, source scope, route, firewall và listener ở các lớp.
-5. Đánh giá authentication, authorization, mã hóa, phiên bản và dữ liệu.
-6. Chọn hành động: phê duyệt và cập nhật baseline; giới hạn nguồn; tắt listener; hoặc xử lý sự cố theo quy trình.
-7. Xác minh sau hành động và lưu bằng chứng.
+1. Confirm whether the port and listener exist in the current state.
+2. Identify the actual process/service, owner, and business purpose.
+3. Locate the change record, pipeline, cloud audit, or admin action that introduced the change.
+4. Inspect bind addresses, source scope, routes, firewalls, and listeners across layers.
+5. Evaluate authentication, authorization, encryption, version, and data.
+6. Choose an action: approve and update baseline; restrict sources; shut down listener; or handle as an incident per process.
+7. Verify post-action and retain evidence.
 
-Nếu thay đổi hợp lệ, cập nhật baseline sau khi review hoàn tất. Nếu không được phê duyệt, xác định owner và thời hạn xử lý. Với cổng public có nguy cơ khai thác trực tiếp, áp dụng quy trình containment theo thẩm quyền, đồng thời ghi lại cấu hình và bằng chứng cần thiết.
+If the change is legitimate, update the baseline once review completes. If unapproved, assign an owner and remediation deadline. For public ports with direct exploitation risk, apply containment procedures under proper authority while preserving necessary configurations and evidence.
 
-## 8. Kiểm tra an toàn và xác minh
+## 8. Safe checking and verification
 
-Ưu tiên kiểm tra thụ động từ cấu hình và telemetry. Khi cần xác minh chủ động, chỉ kiểm tra tài sản thuộc phạm vi và dùng nguồn scan được phê duyệt. Xác định trước địa chỉ nguồn, tốc độ, thời gian, giao thức và điều kiện dừng. Tránh quét rộng hoặc gửi payload đến dịch vụ sản xuất khi không cần thiết.
+Prefer passive verification from configuration and telemetry. When active verification is needed, check only in-scope assets using approved scan sources. Predefine source addresses, rate limits, timing, protocols, and stop conditions. Avoid broad scans or sending payloads to production services unnecessarily.
 
-Các bước xác minh có thể gồm:
+Verification steps may include:
 
-- Đọc inventory socket/process từ agent hoặc host được quản lý.
-- Kiểm tra rule firewall/security group và route table từ control plane.
-- Đối chiếu listener ở load balancer, ingress và service mesh.
-- Kiểm tra flow log để xác định nguồn thực tế đã kết nối.
-- Thử kết nối nhẹ từ một điểm nguồn được cho phép để xác nhận phạm vi truy cập.
-- Xác minh từ một điểm nguồn không được phép rằng kết nối bị chặn, nếu kế hoạch kiểm thử cho phép.
+- Reading socket/process inventory from agents or managed hosts.
+- Inspecting firewall/security group rules and route tables from the control plane.
+- Reconciling listeners at load balancers, ingresses, and service meshes.
+- Checking flow logs to identify actual connecting sources.
+- Attempting a lightweight connection from a permitted source point to confirm access scope.
+- Verifying from a non-permitted source point that connections are blocked, if permitted by the test plan.
 
-Một kết quả scan “closed” chỉ phản ánh quan sát từ nguồn và thời điểm đó. Firewall có thể chặn scan nhưng vẫn cho phép nguồn khác; UDP có thể không trả lời dù service đang hoạt động. Ghi rõ giới hạn của phương pháp và kết hợp với dữ liệu cấu hình/runtime.
+A scan result of "closed" reflects only observations from that source and time. A firewall may block the scanner while still allowing another source; UDP may not respond even when the service is active. Note method limitations and combine with configuration/runtime data.
 
-## 9. Kiểm soát vòng đời và drift
+## 9. Lifecycle and drift control
 
-Mỗi cổng được phê duyệt cần có mục đích, owner, phạm vi nguồn, thời hạn và cách đóng. Đối với thay đổi tạm thời, dùng rule có expiry hoặc ticket nhắc tự động. Khi kết thúc migration hoặc troubleshooting, xác minh listener và rule đã được gỡ ở mọi lớp.
+Every approved port requires a purpose, owner, source range, expiry, and closure mechanism. For temporary changes, use expiring rules or automated reminder tickets. When migrations or troubleshooting finish, verify that listeners and rules are removed across every layer.
 
-Tích hợp port review vào pull request và change management:
+Integrate port reviews into pull requests and change management:
 
-- Phân tích IaC diff để phát hiện inbound rule, listener và port mapping mới.
-- Yêu cầu owner giải thích service, nguồn truy cập và lý do mở cổng.
-- Kiểm tra cổng quản trị và database theo policy riêng.
-- Chặn rule mở rộng từ CIDR hẹp sang toàn Internet nếu chưa có phê duyệt.
-- Đối chiếu trạng thái runtime sau deploy để phát hiện cấu hình không khớp.
+- Analyze IaC diffs to detect new inbound rules, listeners, and port mappings.
+- Require owners to explain the service, access sources, and reason for opening the port.
+- Review administrative and database ports under dedicated policies.
+- Block rules expanding from narrow CIDRs to the entire Internet without approval.
+- Reconcile runtime state after deployment to catch configuration mismatches.
 
-Định kỳ reconciliation giữa baseline, cấu hình cloud, host socket và flow log. Khi cổng không còn được dùng, xác nhận consumer đã chuyển đổi trước khi gỡ. Không giữ listener chỉ vì không biết ai đang sử dụng; cần tìm owner và quyết định vòng đời rõ ràng.
+Periodically reconcile baselines, cloud configs, host sockets, and flow logs. When a port is no longer used, confirm consumers have migrated before removing it. Do not retain a listener simply because no one knows who uses it; identify the owner and make an explicit lifecycle decision.
 
-## 10. Ví dụ: cổng quản trị mới trong cluster
+## 10. Example: new administrative port in a cluster
 
-Một nhóm triển khai công cụ quản trị nội bộ trên Kubernetes. Service mới được tạo với `type: NodePort`, làm một cổng trên các node có thể nhận kết nối. Manifest không có ticket phê duyệt, và network policy hiện tại cho phép nguồn từ nhiều subnet.
+A team deploys an internal administrative tool on Kubernetes. A new Service is created with `type: NodePort`, opening a port on cluster nodes to incoming connections. The manifest has no approval ticket, and existing network policies allow traffic from multiple subnets.
 
-Hệ thống giám sát tương quan Kubernetes audit event, service inventory và flow log. Cảnh báo chỉ ra namespace, service account, NodePort, node pool, nguồn truy cập và owner chưa xác định. Nhóm xác minh rằng công cụ chỉ cần truy cập từ mạng quản trị. Họ chuyển service sang mô hình private phù hợp, giới hạn network policy theo nguồn quản trị, bổ sung authentication và logging, rồi kiểm tra lại từ mạng quản trị và một vùng nguồn không được phép.
+The monitoring system correlates Kubernetes audit events, service inventory, and flow logs. The alert highlights namespace, service account, NodePort, node pool, access sources, and an unidentified owner. The team verifies the tool only requires access from the management network. They convert the service to an appropriate private model, restrict network policies to management sources, add authentication and logging, and retest from both the management network and an unauthorized source zone.
 
-Sau khi xác minh, nhóm cập nhật baseline, owner và change record; đồng thời thêm policy trong pipeline để phát hiện NodePort mới hoặc LoadBalancer public ngoài danh sách cho phép. Ví dụ cho thấy port monitoring cần quan sát cả orchestration và network policy, vì một service có thể được công bố mà không thay đổi cấu hình host thủ công.
+After verification, the team updates the baseline, owner, and change record, and adds a pipeline policy to detect new NodePorts or public LoadBalancers outside an approved list. The example shows that port monitoring must observe orchestration and network policies as well, because a service can be exposed without manually changing host configurations.
 
-## 11. Chỉ số vận hành
+## 11. Operational metrics
 
-Theo dõi các chỉ số có mẫu số và phạm vi rõ:
+Track metrics with clear denominators and scopes:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Asset port coverage | Tỷ lệ host/workload quan trọng có inventory cổng cập nhật |
-| Approved listener ratio | Tỷ lệ listener đang hoạt động khớp baseline được duyệt |
-| Unapproved port count | Số cổng/listener mới chưa có owner hoặc change record |
-| Public exposure drift | Số thay đổi mở cổng từ internal/partner sang Internet |
-| Detection latency | Thời gian từ khi cổng xuất hiện đến khi phát hiện |
-| Triage/remediation time | Thời gian xác nhận và xử lý thay đổi không mong muốn |
-| Temporary rule overdue | Số rule tạm thời quá hạn chưa được đóng hoặc gia hạn |
-| Telemetry health | Tỷ lệ nguồn host/cloud/network gửi dữ liệu đúng hạn |
+| Asset port coverage | Percentage of critical hosts/workloads with up-to-date port inventories |
+| Approved listener ratio | Percentage of active listeners matching the approved baseline |
+| Unapproved port count | Number of new ports/listeners lacking an owner or change record |
+| Public exposure drift | Number of changes opening ports from internal/partner to the Internet |
+| Detection latency | Time from when a port appears to when it is detected |
+| Triage/remediation time | Time to confirm and resolve unwanted changes |
+| Overdue temporary rules | Number of expired temporary rules not yet closed or renewed |
+| Telemetry health | Percentage of host/cloud/network sources reporting on time |
 
-Rà soát cả cảnh báo false positive và thay đổi bị bỏ sót. Nếu một môi trường có inventory thiếu, không so sánh số cổng chưa duyệt với môi trường có độ bao phủ tốt mà không ghi chú. Kiểm tra mẫu các sự kiện đã đóng để bảo đảm có bằng chứng xác minh.
+Review both false-positive alerts and missed changes. If an environment has incomplete inventory, do not compare its unapproved port count with a well-covered environment without noting the gap. Sample closed events to ensure verification evidence exists.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-- **Chỉ quét TCP:** bỏ sót UDP và một số listener đặc thù. Kết hợp host, cloud và telemetry phù hợp với giao thức.
-- **Chỉ theo dõi security group:** bỏ qua process lắng nghe, host firewall, container mapping và listener ở proxy.
-- **Chỉ theo dõi số port:** bỏ lỡ thay đổi bind address, source CIDR hoặc service backend.
-- **Coi port open là lỗ hổng:** đánh giá quá mức nếu không biết service và exposure. Xác minh process, quyền và đường mạng.
-- **Coi port nội bộ là an toàn:** bỏ qua nguy cơ từ workload bị xâm nhập. Kiểm tra identity và segmentation.
-- **Bỏ qua cổng tạm thời:** rule troubleshooting có thể tồn tại lâu hơn dự kiến. Gắn expiry và tự động nhắc.
-- **Đóng cảnh báo theo kết quả scan đơn lẻ:** kết quả phụ thuộc nguồn và thời điểm. Đối chiếu nhiều lớp.
-- **Không giám sát sức khỏe agent/log:** mất dữ liệu khiến thay đổi không được phát hiện. Tạo cảnh báo cho nguồn telemetry ngừng hoạt động.
-- **Không gắn owner:** không ai quyết định cổng có cần thiết hay không. Liên kết asset inventory và service catalog.
+- **Scanning only TCP:** misses UDP and specialized listeners. Combine host, cloud, and protocol-appropriate telemetry.
+- **Monitoring only security groups:** misses listening processes, host firewalls, container mappings, and proxy listeners.
+- **Monitoring only port numbers:** misses changes in bind addresses, source CIDRs, or backend services.
+- **Treating an open port as a vulnerability:** overstates risk without knowing the service and exposure. Verify processes, permissions, and network paths.
+- **Treating internal ports as safe:** ignores risk from compromised workloads. Check identity and segmentation.
+- **Ignoring temporary ports:** troubleshooting rules can persist longer than intended. Attach expiries and automated reminders.
+- **Closing alerts based on a single scan result:** results depend on source and timing. Reconcile across multiple layers.
+- **Not monitoring agent/log health:** lost data lets changes go undetected. Create alerts for telemetry sources that stop reporting.
+- **Not assigning owners:** no one decides whether a port is necessary. Link asset inventory and the service catalog.
 
-## 13. Checklist new port monitoring
+## 13. New port monitoring checklist
 
-- [ ] Xác định host, cloud account, region, cluster, subnet và thiết bị thuộc phạm vi.
-- [ ] Thu thập TCP/UDP listener, bind address, process và workload identity.
-- [ ] Thu thập firewall, security group, NACL, route, LB, ingress và network policy.
-- [ ] Gắn mỗi cổng với service, owner, mục đích, exposure và nguồn được phép.
-- [ ] Tạo baseline được phê duyệt và có version/thời điểm.
-- [ ] Phát hiện port/listener mới, bind-address change và source-scope expansion.
-- [ ] Tương quan sự kiện với change record, cloud audit và runtime telemetry.
-- [ ] Ưu tiên cổng public, quản trị, database, không mã hóa hoặc không owner.
-- [ ] Thiết lập cảnh báo cho rule tạm thời hết hạn và nguồn telemetry bị gián đoạn.
-- [ ] Xác minh thay đổi bằng nhiều nguồn và kiểm tra an toàn trong phạm vi.
-- [ ] Đóng listener/rule không cần thiết và xác minh ở mọi lớp.
-- [ ] Theo dõi coverage, exposure drift, detection latency và remediation time.
+- [ ] Identify in-scope hosts, cloud accounts, regions, clusters, subnets, and devices.
+- [ ] Collect TCP/UDP listeners, bind addresses, processes, and workload identities.
+- [ ] Collect firewalls, security groups, NACLs, routes, LBs, ingresses, and network policies.
+- [ ] Link each port to a service, owner, purpose, exposure, and permitted sources.
+- [ ] Establish an approved baseline with clear versions/timestamps.
+- [ ] Detect new ports/listeners, bind-address changes, and source-scope expansions.
+- [ ] Correlate events with change records, cloud audits, and runtime telemetry.
+- [ ] Prioritize public, administrative, database, unencrypted, or unowned ports.
+- [ ] Configure alerts for expired temporary rules and disrupted telemetry sources.
+- [ ] Verify changes via multiple sources and safe in-scope checks.
+- [ ] Close unneeded listeners/rules and verify across all layers.
+- [ ] Track coverage, exposure drift, detection latency, and remediation time.
 
-## Kết luận
+## Conclusion
 
-New port monitoring giúp phát hiện khi dịch vụ bắt đầu lắng nghe hoặc khi đường mạng cho phép truy cập được mở rộng. Chương trình hiệu quả kết hợp trạng thái socket/runtime với firewall, cloud control plane, container, Kubernetes và flow log; đánh giá service, bind address, exposure, nguồn truy cập và owner; sau đó xác minh và xử lý theo rủi ro. Baseline có phê duyệt, rule tạm thời có thời hạn và kiểm tra drift định kỳ giúp hạn chế cổng không cần thiết tồn tại trong bề mặt tấn công.
+New port monitoring detects when services begin listening or when network paths allowing access are expanded. An effective program combines socket/runtime state with firewalls, the cloud control plane, containers, Kubernetes, and flow logs; evaluates services, bind addresses, exposure, access sources, and owners; and verifies and resolves changes based on risk. Approved baselines, expiring temporary rules, and periodic drift checks help limit unnecessary ports in the attack surface.

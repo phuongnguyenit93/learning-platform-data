@@ -1,284 +1,284 @@
-# Assurance và compliance
+# Assurance and Compliance
 
-Trong chương **Tổng quan security assurance**, hai khái niệm thường đi cùng nhau là **security assurance** (đảm bảo an toàn bảo mật dựa trên bằng chứng) và **security compliance** (tuân thủ các yêu cầu bảo mật). Chúng bổ trợ nhau nhưng trả lời hai câu hỏi khác nhau:
+In the **Security Assurance Overview** chapter, two concepts that frequently appear together are **security assurance** (evidence-based security confidence) and **security compliance** (adherence to security requirements). They complement each other yet answer two distinct questions:
 
-- **Compliance:** Hệ thống, tổ chức và quy trình có đáp ứng các nghĩa vụ, tiêu chí hoặc chuẩn mực đã xác định hay không?
-- **Assurance:** Có đủ bằng chứng đáng tin cậy để kết luận rằng các mục tiêu bảo mật đã đặt ra thực sự được đáp ứng, trong một phạm vi và khoảng thời gian xác định hay không?
+- **Compliance:** Do the system, organization, and processes meet defined obligations, criteria, or standards?
+- **Assurance:** Is there sufficient trustworthy evidence to conclude that stated security objectives are genuinely met, within a defined scope and timeframe?
 
-Bài học thuộc phạm vi **SECURITY_SECURITY_ASSURANCE**: tổ chức việc đánh giá bảo mật có bằng chứng từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit, xử lý phát hiện và giám sát liên tục trong phát triển, vận hành.
+This lesson falls within the scope of **SECURITY_SECURITY_ASSURANCE**: organizing evidence-based security evaluation from risk analysis, requirements, and security controls to testing, audits, finding remediation, and continuous monitoring across development and operations.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa assurance, compliance, security control, assessment và audit.
-2. Nhận diện nguồn yêu cầu tuân thủ và phân biệt yêu cầu bắt buộc với việc tự nguyện áp dụng framework.
-3. Xây dựng chuỗi lập luận **mục tiêu → rủi ro → yêu cầu → control → kiểm thử → bằng chứng → kết luận**.
-4. Đánh giá bằng chứng về **thiết kế**, **triển khai** và **hiệu quả vận hành** của một control.
-5. Xử lý kết quả không đạt, ngoại lệ và thay đổi hệ thống bằng một quy trình assurance liên tục.
+1. Explain the differences between assurance, compliance, security controls, assessments, and audits.
+2. Identify sources of compliance requirements and distinguish mandatory obligations from voluntary framework adoption.
+3. Build the reasoning chain **objective → risk → requirement → control → testing → evidence → conclusion**.
+4. Evaluate evidence regarding the **design**, **implementation**, and **operating effectiveness** of a control.
+5. Handle failed checks, exceptions, and system changes through a continuous assurance process.
 
-## 2. Assurance và compliance là gì?
+## 2. What Are Assurance and Compliance?
 
-### 2.1. Security assurance
+### 2.1. Security Assurance
 
-**Security assurance** là hoạt động xây dựng và duy trì mức độ tin cậy hợp lý rằng hệ thống đáp ứng các mục tiêu bảo mật đã định. Mức độ tin cậy đó phải có **lập luận rõ ràng** và **bằng chứng có thể kiểm tra**.
+**Security assurance** is the activity of building and maintaining reasonable confidence that a system meets its stated security objectives. That confidence must rest on **clear arguments** and **verifiable evidence**.
 
-Ví dụ, một nền tảng học trực tuyến đặt mục tiêu: *Chỉ nhân sự được cấp quyền mới có thể truy cập giao diện quản trị production*. Câu khẳng định “chúng tôi có quy định phân quyền” chưa đủ để tạo assurance. Cần chứng minh bằng cách kiểm tra các quyền đang tồn tại, cấu hình xác thực, quá trình phê duyệt, nhật ký truy cập, hoạt động thu hồi quyền và kết quả thử truy cập trái phép.
+For example, an online learning platform sets the objective: *Only authorized personnel may access the production admin interface*. Saying "we have an authorization policy" does not create assurance. You must prove it by inspecting existing permissions, authentication configurations, approval processes, access logs, permission revocation activities, and unauthorized access test results.
 
-Assurance luôn gắn với các giới hạn:
+Assurance always comes with boundaries:
 
-- **Phạm vi:** Dịch vụ nào, môi trường nào, tài khoản nào, dữ liệu nào được xem xét?
-- **Thời điểm hoặc kỳ đánh giá:** Bằng chứng phản ánh cấu hình ở một thời điểm hay hoạt động suốt một giai đoạn?
-- **Mục tiêu và tiêu chí:** Thế nào là “đạt”? Ai phê duyệt tiêu chí đó?
-- **Giả định và rủi ro còn lại:** Những thành phần bên ngoài, trường hợp ngoại lệ hoặc phương thức tấn công nào chưa được bao phủ?
+- **Scope:** Which services, environments, accounts, and data are examined?
+- **Point in time or review period:** Does evidence reflect a point-in-time configuration or operation across an entire period?
+- **Objectives and criteria:** What counts as a "pass"? Who approves those criteria?
+- **Assumptions and residual risks:** Which external components, exceptions, or attack methods remain uncovered?
 
-Vì vậy, assurance không đồng nghĩa với cam kết “hệ thống an toàn tuyệt đối”. Một báo cáo assurance tốt phải chỉ ra **kết luận có thể khẳng định đến đâu**, **dựa trên điều gì** và **điều gì chưa được kiểm chứng**.
+Accordingly, assurance is not a promise that "the system is 100% secure." A good assurance report must state **how far the conclusion holds**, **what it rests on**, and **what remains unverified**.
 
-### 2.2. Security compliance
+### 2.2. Security Compliance
 
-**Security compliance** là trạng thái và quá trình đáp ứng một tập hợp yêu cầu đã được xác định. Tập yêu cầu có thể đến từ:
+**Security compliance** is the state and process of meeting a defined set of requirements. Requirements may originate from:
 
-- **Pháp luật và quy định quản lý:** Áp dụng tùy quốc gia, lĩnh vực, loại dữ liệu và hoạt động xử lý.
-- **Hợp đồng và cam kết với khách hàng/đối tác:** Ví dụ nghĩa vụ bảo vệ dữ liệu, thời hạn báo cáo sự cố hay quyền được kiểm toán.
-- **Tiêu chuẩn, bộ tiêu chí hoặc framework mà tổ chức chọn áp dụng:** Ví dụ ISO/IEC 27001, PCI DSS, SOC 2 Trust Services Criteria, NIST CSF.
-- **Chính sách, tiêu chuẩn kỹ thuật và quy trình nội bộ:** Ví dụ quy định tất cả tài khoản đặc quyền production phải bật MFA.
+- **Laws and regulations:** Applicable depending on jurisdiction, industry, data types, and processing activities.
+- **Contracts and commitments with customers/partners:** For example, data protection obligations, incident notification deadlines, or audit rights.
+- **Standards, criteria sets, or frameworks chosen by the organization:** For example, ISO/IEC 27001, PCI DSS, SOC 2 Trust Services Criteria, NIST CSF.
+- **Internal policies, technical standards, and procedures:** For example, requiring all production privileged accounts to enable MFA.
 
-Không phải framework nào cũng tự động là nghĩa vụ pháp lý hay có cơ chế chứng nhận giống nhau. Chẳng hạn, **ISO/IEC 27001** đặt các yêu cầu cho hệ thống quản lý an toàn thông tin (ISMS) và có cơ chế chứng nhận theo phạm vi; **SOC 2** là hình thức báo cáo xác nhận của kiểm toán viên về các kiểm soát liên quan đến Trust Services Criteria, thường phân biệt **Type I** (thiết kế tại một thời điểm) và **Type II** (thiết kế cùng hiệu quả vận hành trong một giai đoạn); **PCI DSS** đưa ra các yêu cầu cho môi trường dữ liệu chủ thẻ trong phạm vi áp dụng; **NIST CSF** giúp cấu trúc và quản trị rủi ro an ninh mạng. Việc áp dụng hay chứng minh đáp ứng mỗi bộ tiêu chí phụ thuộc phạm vi, mục đích và nghĩa vụ cụ thể của tổ chức.
+Not every framework is automatically a legal obligation or shares the same certification mechanism. For instance, **ISO/IEC 27001** sets requirements for an information security management system (ISMS) with scoped certification; **SOC 2** is an auditor's attestation report on controls related to Trust Services Criteria, commonly distinguishing **Type I** (design at a point in time) and **Type II** (design plus operating effectiveness over a period); **PCI DSS** specifies requirements for cardholder data environments within applicable scope; **NIST CSF** helps structure and govern cybersecurity risk. Applying or demonstrating adherence to each criteria set depends on the organization's specific scope, purpose, and obligations.
 
-Compliance phải trả lời được: **Yêu cầu nào**, **áp dụng cho đối tượng nào**, **ai chịu trách nhiệm**, **đánh giá bằng tiêu chí gì**, **bằng chứng nào**, **kết quả ra sao**.
+Compliance must answer: **Which requirement**, **applies to which target**, **who is accountable**, **assessed against what criteria**, **with what evidence**, **and with what outcome**.
 
-### 2.3. So sánh theo câu hỏi cần trả lời
+### 2.3. Comparison by Questions Answered
 
-| Khía cạnh | Assurance | Compliance |
+| Aspect | Assurance | Compliance |
 |---|---|---|
-| Câu hỏi trọng tâm | Có cơ sở đáng tin cậy để tin hệ thống đạt mục tiêu bảo mật không? | Có đáp ứng tập yêu cầu áp dụng không? |
-| Điểm xuất phát | Mục tiêu bảo mật, tài sản, rủi ro, threat model, tiêu chí chấp nhận | Luật, hợp đồng, tiêu chuẩn, chính sách, bộ tiêu chí |
-| Cách thực hiện | Phân tích, lập luận, thiết kế/kiểm thử control, xem xét bằng chứng, đánh giá rủi ro còn lại | Xác định nghĩa vụ, ánh xạ yêu cầu, thu thập bằng chứng, đánh giá và xử lý sai lệch |
-| Đầu ra | Kết luận có điều kiện về mức độ tin cậy, giới hạn, khoảng trống bằng chứng | Tình trạng đạt/không đạt/tạm thời chưa xác định theo từng yêu cầu |
-| Người dùng kết quả | Chủ sở hữu rủi ro, kỹ sư, lãnh đạo, khách hàng, assessor | Chủ sở hữu yêu cầu, GRC, kiểm toán, cơ quan quản lý, khách hàng |
-| Nhịp đánh giá | Liên tục và khi rủi ro/hệ thống thay đổi | Theo chu kỳ đánh giá và mọi khi nghĩa vụ hoặc phạm vi thay đổi |
+| Core question | Is there trustworthy basis to believe the system meets security objectives? | Does it meet the applicable set of requirements? |
+| Starting point | Security objectives, assets, risks, threat model, acceptance criteria | Laws, contracts, standards, policies, criteria sets |
+| Execution | Analysis, argumentation, control design/testing, evidence review, residual risk evaluation | Identifying obligations, mapping requirements, collecting evidence, evaluating and resolving deviations |
+| Output | Conditional conclusion on confidence level, limitations, evidence gaps | Pass / fail / pending status per requirement |
+| Audience | Risk owners, engineers, leadership, customers, assessors | Requirement owners, GRC, auditors, regulators, customers |
+| Cadence | Continuous and whenever risks/systems change | On assessment cycles and whenever obligations or scope change |
 
-**Security control** là biện pháp kiểm soát rủi ro, chẳng hạn MFA, phân quyền tối thiểu, mã hóa, sao lưu, giám sát hoặc quy trình duyệt thay đổi. **Assessment** là hoạt động xem xét một hay nhiều control dựa trên tiêu chí và bằng chứng. **Audit** là hình thức đánh giá có quy trình, phạm vi và yêu cầu khách quan/độc lập thích hợp; audit có thể đóng góp bằng chứng assurance nhưng không thay thế toàn bộ hoạt động kỹ thuật, vận hành và quản trị rủi ro.
+A **security control** is a risk mitigation measure, such as MFA, least privilege, encryption, backups, monitoring, or change approval processes. **Assessment** is the activity of examining one or more controls against criteria and evidence. **Audit** is an assessment with defined procedures, scope, and appropriate objectivity/independence requirements; audits can contribute assurance evidence, yet do not replace engineering, operational, and risk management activities.
 
-## 3. Quan hệ giữa hai khái niệm
+## 3. Relationship Between the Two Concepts
 
-Compliance thường cung cấp các **tiêu chí cần đạt**, còn assurance đánh giá **mức độ đáng tin của lời khẳng định đã đạt**. Một tổ chức có thể lưu đủ tài liệu để vượt qua một đợt rà soát hình thức nhưng vẫn vận hành control kém. Ngược lại, một hệ thống có thể có biện pháp kỹ thuật hiệu quả cho một rủi ro nhất định nhưng vẫn vi phạm nghĩa vụ lưu hồ sơ, báo cáo hoặc điều khoản hợp đồng.
+Compliance commonly supplies **criteria to meet**, whereas assurance assesses **how trustworthy the claim of meeting them is**. An organization can file enough documents to pass a superficial check while operating controls poorly. Conversely, a system can have effective technical measures for a given risk yet still violate record-keeping, reporting, or contractual obligations.
 
-| | Assurance cao trong phạm vi được đánh giá | Assurance thấp trong phạm vi được đánh giá |
+| | High Assurance Within Assessed Scope | Low Assurance Within Assessed Scope |
 |---|---|---|
-| **Đáp ứng yêu cầu compliance** | Control đáp ứng tiêu chí và có bằng chứng vận hành đáng tin | Hồ sơ có vẻ đạt nhưng thiếu kiểm thử, bằng chứng cũ hoặc phạm vi kiểm tra hẹp |
-| **Chưa đáp ứng yêu cầu compliance** | Có bằng chứng tốt cho một số mục tiêu bảo mật, song vẫn có nghĩa vụ chưa được đáp ứng | Vừa thiếu chứng minh hiệu quả bảo mật, vừa còn yêu cầu chưa đạt |
+| **Meets compliance requirements** | Controls satisfy criteria and have trustworthy operational evidence | Paperwork looks compliant, but testing is missing, evidence is stale, or check scope is narrow |
+| **Does not meet compliance requirements** | Strong evidence exists for certain security objectives, yet unmet obligations remain | Lacks both proof of security effectiveness and fulfillment of required criteria |
 
-Ma trận trên chỉ mô tả hai chiều đánh giá. “Assurance cao” không xóa nghĩa vụ compliance chưa hoàn thành; “compliant” không chứng minh hệ thống không còn lỗ hổng.
+The matrix above describes only two evaluation dimensions. "High assurance" does not erase unfulfilled compliance obligations; "compliant" does not prove a system has zero vulnerabilities.
 
-Ví dụ: Chính sách yêu cầu rà soát quyền quản trị mỗi quý. Việc có biên bản ký duyệt chứng minh một bước quy trình đã diễn ra; muốn tăng assurance cần kiểm tra danh sách tài khoản thực tế, quyền thừa, các trường hợp bị thu hồi, thời gian xử lý và khả năng tài khoản bị bỏ sót. **Bằng chứng về việc thực hiện một thủ tục khác với bằng chứng thủ tục đó đạt mục tiêu bảo mật.**
+Example: Policy requires quarterly reviews of admin permissions. Having a signed review record proves a procedural step took place; increasing assurance requires inspecting actual account lists, excessive permissions, revoked cases, turnaround times, and whether any accounts were missed. **Evidence that a procedure occurred differs from evidence that the procedure achieved its security objective.**
 
-## 4. Chuỗi truy vết từ rủi ro đến bằng chứng
+## 4. Traceability Chain From Risk to Evidence
 
-Mỗi kết luận assurance nên được truy vết về yêu cầu, control và bằng chứng cụ thể:
+Every assurance conclusion should trace back to specific requirements, controls, and evidence:
 
 ~~~mermaid
 flowchart TD
-    A["Tài sản, bối cảnh và mục tiêu bảo mật"] --> B["Đe dọa, rủi ro và yêu cầu"]
-    B --> C["Thiết kế control và tiêu chí đạt"]
-    C --> D["Triển khai control vào hệ thống/quy trình"]
-    D --> E["Kiểm thử, giám sát và thu thập bằng chứng"]
-    E --> F{"Bằng chứng đủ và control đạt?"}
-    F -->|Có| G["Kết luận assurance có phạm vi và giới hạn"]
-    F -->|Không| H["Ghi nhận phát hiện, khắc phục hoặc xử lý rủi ro"]
+    A["Assets, context, and security objectives"] --> B["Threats, risks, and requirements"]
+    B --> C["Control design and pass criteria"]
+    C --> D["Implement controls into system/process"]
+    D --> E["Test, monitor, and collect evidence"]
+    E --> F{"Sufficient evidence and control passes?"}
+    F -->|Yes| G["Assurance conclusion with scope and limits"]
+    F -->|No| H["Record finding, remediate, or treat risk"]
     H --> D
-    G --> I["Theo dõi thay đổi và tái đánh giá"]
+    G --> I["Monitor changes and reassess"]
     I --> B
 ~~~
 
-Trong mô hình **Claim–Argument–Evidence (CAE)**:
+In the **Claim–Argument–Evidence (CAE)** model:
 
-- **Claim (luận điểm):** Điều cụ thể cần khẳng định, ví dụ “Truy cập đặc quyền vào production được xác thực nhiều yếu tố”.
-- **Argument (lập luận):** Vì sao các control và phép kiểm thử đã chọn là cơ sở hợp lý để chấp nhận luận điểm.
-- **Evidence (bằng chứng):** Dữ liệu và kết quả có thể kiểm tra, ví dụ cấu hình identity provider, danh sách tài khoản, nhật ký xác thực và kết quả kiểm thử truy cập.
+- **Claim:** The specific assertion to establish, e.g., "Privileged access to production requires multi-factor authentication."
+- **Argument:** Why the chosen controls and checks form a reasonable basis to accept the claim.
+- **Evidence:** Verifiable data and results, e.g., identity provider configuration, account lists, authentication logs, and access test results.
 
-Một claim tốt phải có **chủ thể, phạm vi, thời gian, tiêu chí**, tránh lời hứa mơ hồ như “Hệ thống an toàn”. Chuỗi CAE có thể phân rã claim lớn thành các claim nhỏ: cấp quyền đúng, yêu cầu MFA, phát hiện sử dụng bất thường, thu hồi quyền đúng hạn.
+A good claim must include **subject, scope, timeframe, and criteria**, avoiding vague promises like "The system is secure." A CAE chain can decompose a large claim into smaller claims: proper provisioning, MFA enforcement, anomalous usage detection, and timely revocation.
 
-Khi cùng một control đáp ứng nhiều yêu cầu từ các framework khác nhau, hãy liên kết chúng trong một **control inventory** và dẫn về cùng nhóm bằng chứng nguồn. Cách này giảm thu thập trùng lặp nhưng vẫn cần kiểm tra từng yêu cầu có điều kiện hoặc phạm vi riêng.
+When the same control satisfies multiple requirements from different frameworks, link them in a **control inventory** and point back to the same source evidence group. This reduces duplicate collection while still checking whether individual requirements have unique conditions or scope.
 
-## 5. Ví dụ xuyên suốt: bảo vệ truy cập quản trị
+## 5. End-to-End Example: Protecting Administrative Access
 
-Giả sử nền tảng học trực tuyến có API và giao diện quản trị chứa thông tin người học. Một mối đe dọa là kẻ tấn công chiếm được tài khoản nhân sự rồi truy cập dữ liệu hoặc thay đổi quyền. Tổ chức đặt ra mục tiêu: **Chỉ người được phê duyệt mới có quyền quản trị production, và mọi lần đăng nhập đặc quyền phải dùng MFA.**
+Suppose an online learning platform has admin APIs and consoles holding learner data. One threat is an attacker compromising a staff account to access data or alter permissions. The organization sets the objective: **Only approved personnel hold production admin access, and every privileged login must use MFA.**
 
-Các giá trị trong ví dụ sau là **tiêu chí nội bộ minh họa**, không phải ngưỡng bắt buộc của một tiêu chuẩn cụ thể.
+Values in the following example are **illustrative internal criteria**, not mandatory thresholds of any specific standard.
 
-| Mắt xích | Nội dung của ví dụ |
+| Link | Example Content |
 |---|---|
-| Tài sản và rủi ro | Giao diện admin, IAM và dữ liệu người học; rủi ro truy cập trái phép, thay đổi dữ liệu |
-| Yêu cầu bảo mật | Tài khoản đặc quyền phải được phê duyệt, có MFA; quyền bị thu hồi trong vòng 24 giờ sau khi chấm dứt nhu cầu theo chính sách nội bộ |
-| Control phòng ngừa | SSO/MFA bắt buộc, RBAC theo quyền tối thiểu, quy trình duyệt cấp quyền |
-| Control phát hiện | Log đăng nhập và cấp/thu hồi quyền; cảnh báo đăng nhập bất thường; rà soát quyền định kỳ |
-| Control khắc phục | Vô hiệu hóa phiên/tài khoản, thu hồi token, xử lý sự cố và rà soát quyền sau sự cố |
-| Kiểm thử | Đối chiếu tài khoản thực tế với danh sách phê duyệt; thử đăng nhập khi thiếu MFA; kiểm tra mẫu các sự kiện thu hồi quyền |
-| Bằng chứng | Export cấu hình IAM, danh sách principal/role, ticket phê duyệt, log đăng nhập, ticket offboarding, kết quả test có ngày và người thực hiện |
-| Kết luận | Đạt hoặc chưa đạt theo từng tiêu chí; ghi rõ môi trường, tài khoản, thời kỳ kiểm tra, ngoại lệ và giới hạn của mẫu |
+| Assets and risks | Admin UI, IAM, and learner data; risk of unauthorized access or data modification |
+| Security requirements | Privileged accounts must be approved and have MFA; permissions revoked within 24 hours after access need ends per internal policy |
+| Preventive controls | Mandatory SSO/MFA, least-privilege RBAC, access approval workflow |
+| Detective controls | Login and grant/revoke logs; anomalous login alerts; periodic access reviews |
+| Corrective controls | Session/account disabling, token revocation, incident handling and post-incident access review |
+| Testing | Reconcile live accounts against approved list; attempt login without MFA; sample permission revocation events |
+| Evidence | IAM configuration export, principal/role lists, approval tickets, login logs, offboarding tickets, dated test results with executor |
+| Conclusion | Pass or fail per criterion; specify environment, accounts, review period, exceptions, and sampling limits |
 
-Ví dụ một hồ sơ claim có thể được trình bày như sau:
+Example claim record presented as follows:
 
 ~~~yaml
 claim_id: SA-ACCESS-01
-claim: "Truy cập quản trị production yêu cầu MFA và quyền hợp lệ"
+claim: "Production admin access requires MFA and valid authorization"
 scope:
   - "Production admin console"
-  - "Tài khoản nhân sự và tài khoản đặc quyền qua IdP trung tâm"
-period: "01/09 - 30/11 (kỳ đánh giá minh họa)"
+  - "Staff and privileged accounts via central IdP"
+period: "09/01 - 11/30 (illustrative assessment period)"
 criteria:
-  - "100% tài khoản đặc quyền thuộc phạm vi được kiểm tra có MFA bắt buộc"
-  - "Không có tài khoản không được phê duyệt còn quyền quản trị"
+  - "100% of privileged accounts within examined scope enforce MFA"
+  - "No unapproved accounts retain admin permissions"
 controls:
   - "SSO + MFA enforcement"
   - "RBAC + approval workflow"
 evidence:
-  - "Bản xuất cấu hình IdP có dấu thời gian"
-  - "Danh sách tài khoản/quyền và ticket phê duyệt"
-  - "Log đăng nhập, kết quả thử đăng nhập không có MFA"
+  - "Timestamped IdP configuration export"
+  - "Account/permission list and approval tickets"
+  - "Login logs, login test results without MFA"
 limitations:
-  - "Không bao gồm tài khoản break-glass; được đánh giá riêng"
+  - "Excludes break-glass accounts; evaluated separately"
 owner: "Identity & Access Management"
 ~~~
 
-Nếu có tài khoản **break-glass** để dùng trong tình huống khẩn cấp, phải xác định chúng thuộc phạm vi nào, được quản lý bằng control bù trừ nào, ai phê duyệt và bằng chứng được kiểm tra ra sao. Không nên loại tài khoản ngoại lệ khỏi phép đo mà không nêu rõ.
+If emergency **break-glass** accounts exist, you must specify which scope they belong to, what compensating controls govern them, who approves usage, and how evidence is reviewed. Exception accounts should never be silently excluded from measurement without disclosure.
 
-### Ba lớp đánh giá một control
+### Three Layers of Evaluating a Control
 
-1. **Thiết kế (design):** Control có hợp lý để xử lý rủi ro không? Ví dụ chính sách yêu cầu MFA nhưng tài khoản service không hỗ trợ xác thực tương tác; cần xác định cơ chế bảo vệ thích hợp cho loại tài khoản đó.
-2. **Triển khai (implementation):** Control có được cấu hình đúng trong hệ thống đang vận hành không? Ví dụ chính sách MFA có áp dụng cho tất cả role admin và mọi đường truy cập liên quan không?
-3. **Hiệu quả vận hành (operating effectiveness):** Control có hoạt động nhất quán trong kỳ đánh giá không? Ví dụ tài khoản mới được thêm đúng quy trình, ngoại lệ được xử lý, truy cập không có MFA bị từ chối, quyền được thu hồi đúng thời hạn.
+1. **Design:** Is the control sensible for addressing the risk? For example, a policy requires MFA, yet service accounts do not support interactive authentication; appropriate protective mechanisms must be defined for that account class.
+2. **Implementation:** Is the control configured properly in the running system? For example, does the MFA policy apply to all admin roles and all relevant access paths?
+3. **Operating effectiveness:** Did the control operate consistently during the evaluation period? For example, were new accounts added via proper workflow, exceptions handled, non-MFA logins rejected, and permissions revoked on time?
 
-Một ảnh chụp màn hình trang cấu hình MFA có thể hỗ trợ lớp **triển khai tại thời điểm chụp**, nhưng không đủ tự chứng minh hoạt động liên tục suốt ba tháng. Cần kết hợp dữ liệu cấu hình, các thay đổi, log, mẫu hồ sơ phê duyệt và kiểm thử thích hợp.
+A screenshot of an MFA settings page can support the **implementation layer at the moment captured**, yet cannot prove continuous operation over three months. Configuration data, changes, logs, approval record samples, and appropriate tests must be combined.
 
-## 6. Chất lượng bằng chứng quyết định chất lượng assurance
+## 6. Evidence Quality Determines Assurance Quality
 
-Không phải mọi bằng chứng đều có sức thuyết phục ngang nhau. Khi đánh giá, kiểm tra ít nhất sáu thuộc tính:
+Not all evidence carries equal persuasive weight. When evaluating, check at least six attributes:
 
-1. **Liên quan:** Bằng chứng chứng minh đúng claim/control nào, hay chỉ mô tả chính sách chung?
-2. **Đúng phạm vi:** Có bao phủ các tài khoản, dịch vụ, khu vực triển khai, môi trường và nhà cung cấp thuộc phạm vi không?
-3. **Đúng thời kỳ:** Thời gian thu thập có trùng kỳ cần đánh giá? Có dữ liệu về hoạt động lặp lại hay chỉ một ảnh chụp?
-4. **Tính toàn vẹn và nguồn gốc:** Nguồn tạo, người trích xuất, dấu thời gian, quyền truy cập và khả năng chỉnh sửa có truy vết được không?
-5. **Đủ độ phủ và tính đại diện:** Nếu chọn mẫu, có nêu tổng thể, cách lấy mẫu, số lượng, ngoại lệ và giới hạn suy rộng không?
-6. **Khả năng tái kiểm tra:** Người độc lập có thể lặp lại phép kiểm thử hoặc đối chiếu kết quả từ nguồn dữ liệu ban đầu không?
+1. **Relevance:** Which exact claim/control does the evidence prove, or does it merely describe a general policy?
+2. **Proper scope:** Does it cover the in-scope accounts, services, deployment regions, environments, and vendors?
+3. **Proper period:** Does collection time match the evaluation period? Is there recurring operational data rather than a single snapshot?
+4. **Integrity and provenance:** Can the generating source, extractor, timestamp, access permissions, and editability be traced?
+5. **Sufficient coverage and representativeness:** If sampling, are the population, sampling method, sample size, exceptions, and generalization limits stated?
+6. **Re-verifiability:** Can an independent party repeat the test or reconcile results from original data sources?
 
-| Bằng chứng | Có thể chứng minh | Chưa thể kết luận chỉ từ bằng chứng đó |
+| Evidence | Can Prove | Cannot Conclude From That Evidence Alone |
 |---|---|---|
-| Chính sách phân quyền được phê duyệt | Tổ chức đã đặt quy tắc, xác định trách nhiệm | Quy tắc đang được thực thi đúng |
-| Ảnh chụp cấu hình MFA | Một phần cấu hình ở thời điểm chụp | Mọi tài khoản và mọi luồng đăng nhập đều chịu chính sách đó trong cả kỳ |
-| Danh sách user/role trích xuất từ IAM | Trạng thái phân quyền của hệ thống được trích xuất | Tất cả quyền đã có phê duyệt và không có tuyến truy cập ngoài IAM |
-| Log, ticket phê duyệt và offboarding | Một chuỗi thao tác thực tế có thời gian/đối tượng cụ thể | Mọi thao tác đều đúng nếu chưa kiểm tra tính đầy đủ và lấy mẫu |
-| Kết quả thử truy cập không có MFA | Một hành vi từ chối truy cập đã được quan sát | Không tồn tại đường bypass khác ngoài các tình huống đã thử |
-| Báo cáo pentest | Các lỗ hổng/kịch bản đã được kiểm thử trong phạm vi và thời điểm xác định | Toàn bộ hệ thống không có lỗ hổng hoặc tất cả control đều hiệu quả |
+| Approved authorization policy | The organization set rules and defined accountability | Rules are being enforced properly |
+| MFA configuration screenshot | Partial configuration at capture time | All accounts and all login flows were subject to that policy throughout the period |
+| User/role list exported from IAM | Permission state of the exported system | All permissions had approvals and no access paths exist outside IAM |
+| Logs, approval tickets, and offboarding records | Specific actual operations with timestamps/targets | All operations were correct without checking completeness and sampling |
+| Login test without MFA | One observed access-denial behavior | No alternative bypass paths exist beyond tested scenarios |
+| Pentest report | Vulnerabilities/scenarios tested within defined scope and timeframe | The whole system has no vulnerabilities or all controls are effective |
 
-Bằng chứng nên được lưu với **mã control, nguồn gốc, thời gian, phạm vi, phiên bản, người sở hữu và quyền truy cập**. Với log hoặc dữ liệu người dùng nhạy cảm, lưu theo nguyên tắc tối thiểu cần thiết; có thể làm mờ dữ liệu cá nhân trong bản cung cấp cho người đánh giá nhưng vẫn giữ đường dẫn kiểm chứng được tới nguồn được kiểm soát.
+Evidence should be stored with **control ID, provenance, timestamp, scope, version, owner, and access permissions**. For logs or sensitive user data, store on a minimum-necessary basis; personal data may be masked in copies provided to assessors while preserving a verifiable link to the controlled source.
 
-Một nhận định “**không thấy lỗi**” cần phân biệt với “**đã kiểm tra và không tìm thấy lỗi trong phạm vi phép thử**”. Nếu thiếu log, không lấy được cấu hình hoặc không xác định được tổng thể tài khoản, kết luận thích hợp là **chưa đủ bằng chứng** chứ không tự mặc định “đạt”.
+A statement of "**no errors observed**" must be distinguished from "**checked and found no errors within test scope**." If logs are missing, configurations cannot be retrieved, or the account population cannot be determined, the appropriate conclusion is **insufficient evidence**, not defaulting to "pass."
 
-## 7. Từ yêu cầu compliance đến bộ control có thể kiểm chứng
+## 7. From Compliance Requirements to a Verifiable Control Set
 
-Một dự án thực tế có thể chịu nhiều nguồn yêu cầu cùng lúc. Để tránh đánh giá lặp lại và bỏ sót, thực hiện các bước:
+A real project may be subject to multiple requirement sources simultaneously. To avoid duplicate assessments and omissions, follow these steps:
 
-**Bước 1 — Xác định nguồn và tính áp dụng.** Ghi rõ văn bản/bộ tiêu chí, phiên bản, hiệu lực, phạm vi và căn cứ tại sao yêu cầu áp dụng. Tách yêu cầu pháp lý/hợp đồng bắt buộc với mục tiêu tự nguyện theo framework.
+**Step 1 — Identify sources and applicability.** State exact documents/criteria sets, versions, effective dates, scope, and rationale for why requirements apply. Separate mandatory legal/contractual obligations from voluntary framework targets.
 
-**Bước 2 — Chuyển thành yêu cầu kiểm chứng được.** Ví dụ “kiểm soát truy cập phù hợp” quá rộng; có thể phân rã thành quy tắc cấp quyền, xác thực, rà soát quyền, thu hồi quyền, giám sát và thời hạn xử lý.
+**Step 2 — Translate into verifiable requirements.** For example, "appropriate access control" is too broad; decompose it into provisioning rules, authentication, access reviews, revocation, monitoring, and SLAs.
 
-**Bước 3 — Ánh xạ vào control hiện có.** Gán mã control ổn định, người sở hữu, hệ thống áp dụng, thiết kế control và cách vận hành. Một control có thể phục vụ nhiều yêu cầu, nhưng phải giữ quan hệ truy vết hai chiều.
+**Step 3 — Map to existing controls.** Assign stable control IDs, owners, applicable systems, control design, and operating procedures. One control can serve multiple requirements, provided bidirectional traceability is preserved.
 
-**Bước 4 — Định nghĩa test và bằng chứng trước kỳ đánh giá.** Nêu tiêu chí đạt, nguồn bằng chứng, phương pháp đối chiếu, cách kiểm tra ngoại lệ, chu kỳ đánh giá và ai đủ độc lập để đánh giá.
+**Step 4 — Define tests and evidence before the assessment window.** State pass criteria, evidence sources, reconciliation methods, exception checking, assessment cadence, and who is sufficiently independent to evaluate.
 
-**Bước 5 — Kết luận theo từng yêu cầu.** Có thể dùng trạng thái **đạt**, **không đạt**, **chưa đủ bằng chứng**, **không áp dụng** (kèm lý do). Các trạng thái này là cách quản lý nội bộ; khi nộp cho auditor hoặc cơ quan bên ngoài cần dùng đúng phân loại của chương trình đánh giá tương ứng.
+**Step 5 — Conclude per requirement.** Statuses such as **pass**, **fail**, **insufficient evidence**, or **not applicable** (with rationale) can be used. These statuses are for internal management; when submitting to external auditors or regulators, use the exact classifications of the corresponding assessment program.
 
-Ví dụ bảng truy vết rút gọn:
+Example compact traceability table:
 
-| Mã yêu cầu nội bộ | Nguồn/tiêu chí áp dụng | Control | Phép kiểm thử | Bằng chứng | Trạng thái |
+| Internal Requirement ID | Source / Applicable Criterion | Control | Verification Check | Evidence | Status |
 |---|---|---|---|---|---|
-| REQ-IAM-01 | Chính sách truy cập production | CTRL-IAM-01: MFA cho admin | Đối chiếu danh sách admin, kiểm tra enforcement | IAM export, test report, log | Đạt nếu đủ độ phủ |
-| REQ-IAM-02 | Chính sách cấp/thu hồi quyền | CTRL-IAM-02: approval và offboarding | Đối chiếu quyền với phê duyệt, kiểm tra hạn xử lý | Role export, ticket, HR/IAM events | Chờ xác minh mẫu |
-| REQ-LOG-01 | Quy định giám sát nội bộ | CTRL-LOG-01: thu thập và cảnh báo | Thử sự kiện, kiểm tra đường đi và xử lý cảnh báo | Log, rule, incident ticket | Không đạt nếu không phát cảnh báo |
+| REQ-IAM-01 | Production access policy | CTRL-IAM-01: MFA for admins | Reconcile admin list, check enforcement | IAM export, test report, logs | Pass if coverage sufficient |
+| REQ-IAM-02 | Access grant/revoke policy | CTRL-IAM-02: approval & offboarding | Reconcile permissions vs approvals, check SLA | Role export, tickets, HR/IAM events | Pending sample verification |
+| REQ-LOG-01 | Internal monitoring rule | CTRL-LOG-01: collection & alerting | Trigger test event, trace pipeline and alert handling | Logs, rules, incident tickets | Fail if no alert fires |
 
-Không nên sao chép nguyên một control list của framework rồi coi đó là bảo đảm đủ. Mối đe dọa thực tế của sản phẩm có thể đòi hỏi thêm control hoặc phép thử mà checklist không diễn đạt chi tiết.
+Never copy a framework's control list verbatim and treat it as sufficient assurance. Real threats to the product may demand additional controls or checks that a checklist does not articulate in detail.
 
-## 8. Chương trình assurance liên tục trong phát triển và vận hành
+## 8. Continuous Assurance Program Across Development and Operations
 
-Security assurance bền vững cần kết nối hoạt động thiết kế, build, release và vận hành:
+Sustainable security assurance connects design, build, release, and operations activities:
 
-| Giai đoạn | Hoạt động assurance | Dạng bằng chứng thường gặp |
+| Stage | Assurance Activities | Common Forms of Evidence |
 |---|---|---|
-| Phân tích và thiết kế | Phân loại dữ liệu, threat modeling, đánh giá rủi ro, chốt yêu cầu | Risk register, threat model, security requirements |
-| Phát triển | Review thiết kế/code, SAST, kiểm tra dependency, secret scanning | Kết quả scan có phiên bản, review và cách xử lý phát hiện |
-| Build và triển khai | Kiểm tra cấu hình/IaC, policy-as-code, kiểm soát thay đổi | Pipeline result, artifact/version, approval, IaC diff |
-| Trước release hoặc thay đổi lớn | Kiểm thử xác thực/phân quyền, DAST/pentest phù hợp rủi ro, kiểm chứng khắc phục | Test report, scope, evidence, issue linkage, retest |
-| Vận hành | Giám sát sự kiện, quản lý lỗ hổng, rà soát quyền, kiểm thử khôi phục | Telemetry, ticket, access review, kết quả restore drill |
-| Đánh giá và cải tiến | Control assessment, internal audit, rà soát ngoại lệ, cập nhật nghĩa vụ | Control register, audit finding, CAPA, quyết định xử lý rủi ro |
+| Analysis and design | Data classification, threat modeling, risk assessment, finalizing requirements | Risk register, threat model, security requirements |
+| Development | Design/code review, SAST, dependency checks, secret scanning | Versioned scan results, reviews, and finding dispositions |
+| Build and deployment | Config/IaC checks, policy-as-code, change control | Pipeline results, artifact/version, approvals, IaC diffs |
+| Before release or major change | AuthN/AuthZ testing, risk-based DAST/pentesting, remediation verification | Test reports, scope, evidence, issue links, retests |
+| Operations | Event monitoring, vulnerability management, access reviews, recovery testing | Telemetry, tickets, access reviews, restore drill results |
+| Assessment and improvement | Control assessment, internal audit, exception review, obligation updates | Control register, audit findings, CAPA, risk treatment decisions |
 
-**Continuous assurance** không có nghĩa là chạy mọi bài kiểm thử liên tục. Mỗi nguồn bằng chứng cần một tần suất phù hợp với tốc độ thay đổi và mức rủi ro: một số kiểm tra có thể tự động trên mỗi commit/deploy; số khác theo ngày, tháng, quý hoặc khi có thay đổi đáng kể.
+**Continuous assurance** does not mean running every test constantly. Each evidence source needs a frequency matching change velocity and risk level: some checks run automatically on every commit/deploy; others daily, monthly, quarterly, or upon significant changes.
 
-Một số **trigger cần tái đánh giá** là: thêm cloud account hoặc môi trường production, thay identity provider, thay đổi luồng truy cập đặc quyền, mở rộng loại dữ liệu xử lý, thay nhà cung cấp trọng yếu, thay yêu cầu pháp lý/hợp đồng, sự cố bảo mật hoặc phát hiện control không còn hoạt động.
+**Triggers requiring reassessment** include: adding a cloud account or production environment, changing identity providers, modifying privileged access flows, expanding processed data types, changing critical vendors, legal/contractual updates, security incidents, or discovering a control no longer operates.
 
-Tự động hóa thu thập bằng chứng có thể giảm công sức và tăng tính kịp thời; nhưng pipeline báo “pass” cũng cần được kiểm tra **đang kiểm tra điều gì**, **có bao phủ đúng phạm vi không**, **có thể bị bỏ qua không** và **có ai xử lý khi nó fail không**.
+Automating evidence collection saves effort and improves timeliness; yet a "pass" pipeline must also be inspected for **what it checks**, **whether it covers the right scope**, **whether it can be bypassed**, and **who acts when it fails**.
 
-## 9. Audit, phát hiện và khắc phục
+## 9. Audits, Findings, and Remediation
 
-Một cuộc audit hoặc control assessment hữu ích cần thống nhất từ đầu về **mục tiêu, tiêu chí, phạm vi, kỳ đánh giá, người thực hiện, phương pháp chọn mẫu và cách báo cáo**. Người đánh giá xem xét hồ sơ, phỏng vấn, quan sát và kiểm thử tùy loại control. Tính độc lập phù hợp giúp giảm thiên lệch tự đánh giá; tuy nhiên kết luận vẫn bị giới hạn bởi bằng chứng và phạm vi thực tế.
+A useful audit or control assessment agrees upfront on **objectives, criteria, scope, assessment period, executors, sampling methodology, and reporting format**. Assessors examine records, interview personnel, observe, and test depending on the control type. Appropriate independence reduces self-assessment bias; nonetheless, conclusions remain bounded by actual evidence and scope.
 
-Khi phát hiện control không đạt hoặc bằng chứng không đủ:
+When a control fails or evidence is insufficient:
 
-1. **Ghi nhận finding rõ ràng:** Yêu cầu/claim nào bị ảnh hưởng, hiện trạng quan sát, bằng chứng, phạm vi, rủi ro và mức độ nghiêm trọng.
-2. **Tìm nguyên nhân gốc:** Ví dụ IAM policy có nhưng một ứng dụng đi qua cơ chế đăng nhập riêng; chỉ bật thêm MFA trên trang chính chưa xử lý hết.
-3. **Xác định chủ sở hữu và biện pháp:** Có thể sửa cấu hình, thay quy trình, thu hồi quyền, bổ sung detection, hoặc control bù trừ trong thời gian chuyển tiếp.
-4. **Theo dõi hạn hoàn thành và ngoại lệ:** Ghi quyết định, người phê duyệt, thời hạn, lý do và rủi ro còn lại. Việc chấp nhận rủi ro cần đúng thẩm quyền và không tự miễn nghĩa vụ bắt buộc.
-5. **Retest rồi mới đóng:** Xác nhận biện pháp đã triển khai, hoạt động trong phạm vi phát hiện và không tạo lỗi mới; liên kết evidence mới với finding cũ.
-6. **Cập nhật assurance:** Nếu control thất bại, điều chỉnh hoặc rút lại claim có liên quan cho đến khi có bằng chứng mới đủ sức hỗ trợ.
+1. **Record a clear finding:** Which requirement/claim is impacted, observed current state, evidence, scope, risk, and severity.
+2. **Find the root cause:** For example, an IAM policy exists yet one app uses a separate login mechanism; enabling MFA only on the main page does not fix everything.
+3. **Assign an owner and action:** Fix configurations, revise procedures, revoke permissions, add detection, or apply compensating controls during transition.
+4. **Track due dates and exceptions:** Record decision, approver, expiration, rationale, and residual risk. Risk acceptance requires proper authority and does not waive mandatory obligations.
+5. **Retest before closing:** Confirm the measure is deployed, operates within the finding scope, and introduces no new bugs; link new evidence to the old finding.
+6. **Update assurance:** If a control fails, adjust or retract affected claims until new evidence sufficiently supports them.
 
-Ví dụ, phát hiện “Hai tài khoản admin vẫn có thể đăng nhập mà không dùng MFA” không nên được đóng chỉ bằng ticket “đã bật MFA”. Cần kiểm thử lại đúng hai tài khoản, kiểm tra những tài khoản tương tự và xác nhận cấu hình không bị revert sau thay đổi.
+For example, the finding "Two admin accounts can still log in without MFA" should not be closed solely with a ticket saying "MFA enabled." You must retest those exact two accounts, inspect similar accounts, and confirm configurations are not reverted after changes.
 
-## 10. Đo lường để biết chương trình có hiệu quả hay không
+## 10. Measuring Whether the Program Is Effective
 
-Các chỉ số dưới đây giúp quản lý tiến độ và chất lượng assurance; chúng **không thay cho kết luận bảo mật**:
+The metrics below help manage assurance progress and quality; they **do not substitute for a security conclusion**:
 
-| Chỉ số | Cách đọc hữu ích | Cảnh báo khi diễn giải |
+| Metric | Useful Interpretation | Caveat When Interpreting |
 |---|---|---|
-| Tỷ lệ yêu cầu có mapping tới control và chủ sở hữu | Cho biết độ bao phủ quản trị | Có mapping không có nghĩa control hiệu quả |
-| Tỷ lệ control có evidence hợp lệ trong kỳ | Theo dõi độ kịp thời/đầy đủ của chứng cứ | Evidence “tồn tại” có thể vẫn không đúng phạm vi |
-| Tỷ lệ phép kiểm thử đạt theo mức rủi ro | Phân biệt chất lượng kiểm soát ở khu vực quan trọng | “100% pass” vô nghĩa nếu test quá dễ hoặc bao phủ thấp |
-| Số finding quá hạn và thời gian khắc phục theo mức độ | Thể hiện khả năng xử lý vấn đề | Đóng ticket chưa chắc đã retest |
-| Số ngoại lệ còn mở và tuổi ngoại lệ | Cho thấy rủi ro tồn đọng | Có phê duyệt không đồng nghĩa rủi ro đã biến mất |
-| Tỷ lệ thay đổi quan trọng được tái đánh giá | Kiểm tra assurance có theo kịp thay đổi không | Cần định nghĩa rõ thế nào là thay đổi quan trọng |
+| % of requirements mapped to controls and owners | Shows governance coverage | Mapping alone does not mean controls are effective |
+| % of controls with valid in-period evidence | Tracks timeliness/completeness of evidence | "Existing" evidence may still have wrong scope |
+| % of checks passing by risk level | Distinguishes control quality in critical areas | "100% pass" is meaningless if tests are trivial or low-coverage |
+| Overdue findings & remediation time by severity | Demonstrates issue-resolution capability | Closing a ticket does not guarantee retesting occurred |
+| Open exceptions count & exception age | Reveals backlogged risk | Having approval does not mean the risk vanished |
+| % of major changes reassessed | Checks whether assurance keeps pace with changes | "Major change" must be clearly defined |
 
-Theo dõi xu hướng theo thời gian và liên hệ chỉ số với tài sản quan trọng, kịch bản đe dọa và các phát hiện thực tế sẽ hữu ích hơn tổng hợp một “điểm số an toàn” không giải thích được.
+Tracking trends over time and tying metrics to critical assets, threat scenarios, and real findings is far more useful than compiling an unexplainable "security score."
 
-## 11. Các ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-**“Đạt chứng nhận hoặc qua audit tức là sản phẩm không có lỗ hổng.”** Không đúng. Chứng nhận/báo cáo đánh giá có phạm vi, thời kỳ, tiêu chí và giới hạn nhất định; chúng không loại trừ lỗ hổng mới hay rủi ro ngoài phạm vi.
+**"Holding a certification or passing an audit means the product has no vulnerabilities."** Incorrect. Certifications/assessment reports carry defined scope, periods, criteria, and limitations; they do not rule out new vulnerabilities or out-of-scope risks.
 
-**“Có chính sách và screenshot là đủ chứng minh control.”** Không đủ cho claim về hiệu quả vận hành. Phải kiểm tra việc thực thi, tính đầy đủ của tổng thể và bằng chứng trong kỳ liên quan.
+**"Having a policy and screenshot is enough to prove a control."** Insufficient for claims of operating effectiveness. Enforcement, population completeness, and evidence within the relevant period must be checked.
 
-**“Một pentest thay thế được mọi yêu cầu compliance.”** Không. Pentest đánh giá một tập kịch bản kỹ thuật, còn yêu cầu compliance có thể bao gồm tổ chức, quy trình, trách nhiệm, chứng từ và nghĩa vụ khác.
+**"One pentest replaces all compliance requirements."** No. Pentests evaluate a set of technical scenarios, while compliance requirements may span organizational, procedural, accountability, documentary, and other obligations.
 
-**“Risk acceptance có thể hợp thức hóa mọi trường hợp không tuân thủ.”** Không. Chấp nhận rủi ro nội bộ không tự xóa yêu cầu của luật, hợp đồng hoặc tiêu chí bắt buộc.
+**"Risk acceptance can legitimize every case of non-compliance."** No. Internal risk acceptance does not automatically erase statutory, contractual, or mandatory criteria obligations.
 
-**“Một control đã pass thì sẽ pass mãi.”** Không. Hệ thống, nhân sự, tài sản, dữ liệu và cấu hình thay đổi. Claim cần được tái đánh giá khi bằng chứng hết hiệu lực hoặc xuất hiện thay đổi có ý nghĩa.
+**"A passing control will pass forever."** No. Systems, personnel, assets, data, and configurations change. Claims must be reassessed when evidence expires or meaningful changes occur.
 
-**“Không phát hiện lỗi nghĩa là đã chứng minh an toàn.”** Không. Kết luận chỉ có giá trị trong phương pháp kiểm tra, phạm vi, độ phủ và mức tin cậy cụ thể.
+**"Finding no bugs proves security."** No. Conclusions hold only within the specific testing method, scope, coverage, and confidence level.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-**Tình huống:** Nhóm vận hành nói rằng “Nền tảng đã compliant vì có quy trình sao lưu hằng ngày”. Trong ba tháng gần nhất, không ai thử khôi phục dữ liệu và một số job sao lưu thất bại không tạo cảnh báo.
+**Scenario:** The operations team says "The platform is compliant because we have a daily backup procedure." Over the last three months, nobody tested restoring data, and several failed backup jobs produced no alerts.
 
-Hãy tự đặt bốn câu hỏi:
+Ask yourself four questions:
 
-1. **Claim:** Nhóm đang muốn khẳng định điều gì: “job sao lưu được cấu hình” hay “có thể phục hồi dữ liệu trong thời gian chấp nhận được”?
-2. **Tiêu chí:** Tập yêu cầu nào thực sự áp dụng? Phạm vi dữ liệu, tần suất sao lưu, RPO/RTO và quy trình thử khôi phục đã được tổ chức xác định chưa?
-3. **Bằng chứng:** Cần bổ sung những gì ngoài tài liệu quy trình: log thành công/thất bại, phạm vi dữ liệu được backup, cảnh báo, kết quả restore test, thời gian phục hồi?
-4. **Xử lý:** Ai khắc phục cảnh báo bị thiếu, khi nào retest, rủi ro còn lại do ai chấp nhận và kết luận assurance cần thay đổi ra sao?
+1. **Claim:** What is the team trying to assert: "backup jobs are configured" or "data can be recovered within an acceptable timeframe"?
+2. **Criteria:** Which set of requirements actually applies? Have data scope, backup frequency, RPO/RTO, and restore-testing procedures been defined by the organization?
+3. **Evidence:** What else is needed beyond procedure documentation: success/failure logs, scope of backed-up data, alerts, restore test results, and recovery duration?
+4. **Action:** Who fixes the missing alerts, when is the retest, who accepts residual risk, and how must the assurance conclusion change?
 
-Một câu trả lời hợp lý là: **chưa đủ bằng chứng để khẳng định khả năng phục hồi**, đồng thời đã có dấu hiệu control giám sát sao lưu hoạt động không hiệu quả. Cần xác minh nghĩa vụ compliance cụ thể, sửa nguyên nhân, thử restore trong phạm vi phù hợp và lưu lại kết quả; không nên suy diễn “compliant” từ sự tồn tại của một quy trình.
+A sound answer is: **insufficient evidence to claim recoverability**, while there are already signs the backup-monitoring control is operating ineffectively. Specific compliance obligations must be verified, root causes fixed, restores tested within appropriate scope, and results retained; one must never infer "compliant" from the mere existence of a procedure.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Compliance xác định và kiểm tra nghĩa vụ**; **assurance tạo niềm tin có căn cứ về mục tiêu bảo mật**.
-- Mọi kết luận nên nêu rõ **claim, phạm vi, tiêu chí, thời gian, bằng chứng, giới hạn và rủi ro còn lại**.
-- Đánh giá control phải vượt qua việc “có tài liệu” để xem xét **thiết kế, triển khai và hiệu quả vận hành**.
-- Kiểm thử, audit, khắc phục finding và giám sát thay đổi phải tạo thành **vòng lặp liên tục** trong cả phát triển lẫn vận hành.
+- **Compliance identifies and verifies obligations**; **assurance builds justified confidence in security objectives**.
+- Every conclusion should state **claim, scope, criteria, timeframe, evidence, limitations, and residual risk**.
+- Control assessment must look beyond "having documentation" to examine **design, implementation, and operating effectiveness**.
+- Testing, audits, finding remediation, and change monitoring must form a **continuous loop** across both development and operations.

@@ -1,77 +1,77 @@
-# Remediation cấu hình: khắc phục sai cấu hình và chứng minh security controls có hiệu lực
+# Configuration Remediation: Fixing Misconfigurations and Proving Security Controls Are Effective
 
-## 1. Tình huống mở đầu: sửa YAML có đủ để bảo đảm an toàn?
+## 1. Opening scenario: is editing YAML enough to assure security?
 
-Một nhóm vận hành nền tảng học tập Java/Spring Boot phát hiện endpoint quản trị của dịch vụ xuất bảng điểm đang bị expose trên Internet. Đội phát triển sửa `application-prod.yml` để chỉ công bố endpoint health, tạo pull request và merge thành công. Dashboard báo “configuration issue resolved”.
+A Java/Spring Boot learning platform operations team discovers that the score-export service's management endpoint is exposed to the Internet. Developers edit `application-prod.yml` to expose only the health endpoint, open a pull request, and merge it cleanly. The dashboard reports "configuration issue resolved."
 
-Tuy nhiên một replica vẫn dùng cấu hình được cấp bởi biến môi trường cũ; ở một region khác, ingress rule còn định tuyến đường quản trị; còn một Helm release chạy template chưa được nâng cấp. Dù tệp YAML đã thay, endpoint vẫn có thể truy cập ở một số đường.
+Yet one replica still loads settings supplied by an old environment variable; in another region, an ingress rule still routes the management path; and a Helm release runs an un-upgraded template. Even though the YAML file changed, the endpoint remains reachable via certain paths.
 
-**Đây chưa phải remediation cấu hình hoàn tất.** Việc chỉnh file chỉ tạo ra *ý định thay đổi*. Cần chứng minh cấu hình mới được phát hành, triển khai đúng nơi, có **hiệu lực tại runtime**, không bị override bởi nguồn khác và thực sự đáp ứng security requirement. Sau đó phải theo dõi để lỗi không tái xuất hiện.
+**This is not complete configuration remediation.** Editing a file creates only *change intent*. You must prove the new configuration was released, deployed to every target, is **effective at runtime**, is not overridden by another source, and actually satisfies the security requirement. Afterward, monitor so the defect does not recur.
 
-Trong chương **Configuration assurance** thuộc module **SECURITY_SECURITY_ASSURANCE**, **remediation cấu hình (configuration remediation)** là quy trình có kiểm soát để xác định, ưu tiên, sửa, kiểm chứng và duy trì các thiết lập hệ thống phù hợp với baseline, yêu cầu bảo mật và quyết định rủi ro. Hoạt động này nối **risk → security requirement → configuration control → finding → change → runtime evidence → closure → continuous monitoring**.
+Within the **Configuration assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, **configuration remediation** is the controlled process of identifying, prioritizing, fixing, verifying, and sustaining system settings in alignment with baselines, security requirements, and risk decisions. It links **risk → security requirement → configuration control → finding → change → runtime evidence → closure → continuous monitoring**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt sai cấu hình, drift, policy exception và lỗ hổng code; xác định đúng trạng thái *desired*, *applied* và *effective*.
-2. Tiếp nhận và ưu tiên configuration findings theo ảnh hưởng thực tế, exposure, threat scenario và nguồn cấu hình.
-3. Phân tích root cause, thứ tự ưu tiên/override và blast radius trước khi sửa.
-4. Lập kế hoạch remediation cho Java/Spring Boot, container, Kubernetes, hạ tầng cloud, mạng, identity, TLS và logging.
-5. Dùng Infrastructure as Code (IaC), GitOps và policy as code để đưa thay đổi vào nguồn chuẩn và ngăn drift.
-6. Thiết kế kiểm thử trước triển khai, canary/rollout, rollback hoặc roll-forward có kiểm soát.
-7. Xác minh cấu hình thực tế bằng cả kiểm tra trạng thái lẫn thử nghiệm hành vi bảo mật.
-8. Lập assurance claims, hồ sơ bằng chứng, retest criteria và quản lý residual risk.
+1. Distinguish misconfigurations, drift, policy exceptions, and code vulnerabilities; accurately identify *desired*, *applied*, and *effective* states.
+2. Intake and prioritize configuration findings by real impact, exposure, threat scenario, and configuration source.
+3. Analyze root causes, precedence/override order, and blast radius before editing settings.
+4. Plan remediations across Java/Spring Boot, containers, Kubernetes, cloud infrastructure, networking, identity, TLS, and logging.
+5. Use Infrastructure as Code (IaC), GitOps, and policy as code to put changes into authoritative sources and prevent drift.
+6. Design pre-deployment checks, canary/rollouts, and controlled rollbacks or roll-forwards.
+7. Verify actual configurations using both state inspections and security behavioral tests.
+8. Construct assurance claims, evidence packages, retest criteria, and residual risk management.
 
-## 2. Định nghĩa và phạm vi remediation cấu hình
+## 2. Definition and scope of configuration remediation
 
-**Sai cấu hình bảo mật (security misconfiguration)** xảy ra khi một hoặc nhiều thiết lập phần mềm, dịch vụ, hạ tầng hoặc môi trường không đáp ứng yêu cầu bảo mật áp dụng. Ví dụ:
+A **security misconfiguration** occurs when one or more software, service, infrastructure, or environment settings fail to satisfy applicable security requirements. Examples include:
 
-- Bật debug/management endpoints ngoài phạm vi cần thiết.
-- Dịch vụ có CORS hoặc CSRF policy không phù hợp cơ chế xác thực.
-- Pod/container chạy đặc quyền không cần thiết.
-- Storage bucket hoặc object policy cho phép truy cập rộng.
-- Cloud IAM role có quyền vượt quá nhiệm vụ.
-- Network rule mở ingress/egress ngoài phạm vi đã duyệt.
-- TLS client bỏ qua xác minh chứng thư/hostname.
-- Bật logging chứa token, secret hoặc thông tin người học.
-- Audit logs bị tắt hoặc không có đủ thuộc tính để truy vết.
+- Exposing debug/management endpoints beyond needed scope.
+- Services with CORS or CSRF policies mismatched to authentication mechanisms.
+- Pods/containers running with unnecessary privileges.
+- Storage buckets or object policies permitting overly broad access.
+- Cloud IAM roles holding privileges beyond their duties.
+- Network rules opening ingress/egress outside approved scope.
+- TLS clients skipping certificate/hostname verification.
+- Logging configurations capturing tokens, secrets, or learner personal data.
+- Audit logs disabled or missing attributes needed for traceability.
 
-Remediation cấu hình nhằm **đưa các controls về trạng thái chấp nhận được, kiểm chứng rằng chúng có hiệu lực và duy trì trạng thái đó**. Việc sửa có thể nằm ở configuration files, environment variables, secrets manager, Kubernetes resources, cloud IAM, gateway, application runtime hoặc quy trình vận hành.
+Configuration remediation aims to **restore controls to an acceptable state, verify their effectiveness, and sustain that state**. Fixes may target configuration files, environment variables, secrets managers, Kubernetes resources, cloud IAM, gateways, application runtimes, or operational processes.
 
-### Không phải mọi cấu hình khác baseline đều là lỗi
+### Not every deviation from a baseline is a defect
 
-Một deviation có thể là:
+A deviation may be:
 
-1. **Misconfiguration confirmed:** vi phạm yêu cầu đã áp dụng và có evidence.
-2. **Drift:** cấu hình thực tế lệch khỏi nguồn chuẩn, chưa chắc luôn dẫn đến lỗ hổng.
-3. **Authorized exception:** khác baseline nhưng được chấp nhận theo phạm vi, thời hạn và controls có thẩm quyền.
-4. **Intentional alternate design:** kiến trúc khác với baseline mẫu nhưng đáp ứng security objective bằng control tương đương.
-5. **False positive / inaccurate inventory:** scanner diễn giải sai version, phạm vi hay cách cấu hình thực tế.
-6. **Unknown:** chưa đủ bằng chứng, cần điều tra, không tự coi là an toàn.
+1. **Confirmed misconfiguration:** violates an applicable requirement with supporting evidence.
+2. **Drift:** actual configuration diverges from the authoritative source without necessarily creating a vulnerability.
+3. **Authorized exception:** differs from baseline yet is approved for a defined scope, duration, and compensating controls.
+4. **Intentional alternate design:** architecture differs from the sample baseline yet satisfies the security objective via an equivalent control.
+5. **False positive / inaccurate inventory:** scanner misinterprets version, scope, or actual configuration mechanics.
+6. **Unknown:** insufficient evidence; requires investigation rather than assuming safe.
 
-**Baseline không phải mục tiêu tự thân**; mục tiêu là đáp ứng những security requirements có lý do và bằng chứng. Baseline giúp chuẩn hóa, nhưng cần versioning và đánh giá khi công nghệ, threat model hoặc phạm vi thay đổi.
+**A baseline is not an end in itself**; the goal is meeting justified, evidence-backed security requirements. Baselines standardize settings, yet require versioning and review whenever technologies, threat models, or scopes evolve.
 
-## 3. Ba lớp trạng thái: mong muốn, đã áp dụng và thực sự có hiệu lực
+## 3. Three state layers: desired, applied, and actually effective
 
-Đây là phân biệt cốt lõi của configuration assurance.
+This is the core distinction of configuration assurance.
 
-| Lớp | Câu hỏi | Ví dụ | Giới hạn |
+| Layer | Question | Example | Limitations |
 |---|---|---|---|
-| **Desired configuration** | Chính sách/khai báo mong muốn là gì? | Git chứa Helm values yêu cầu `allowPrivilegeEscalation: false` | Không chứng minh pod production dùng values đó |
-| **Applied / deployed configuration** | Thay đổi đã được nạp vào môi trường hay chưa? | Deployment/Pod spec thể hiện securityContext mới | Một phiên bản cũ vẫn có thể chạy; webhook có thể đổi spec |
-| **Effective runtime behavior** | Control thực sự hạn chế hành vi như yêu cầu không? | Process không có quyền tăng privilege và test unauthorized action bị từ chối | Cần kiểm tra enforcement trong scope, không chỉ xem YAML |
+| **Desired configuration** | What is the intended policy/declaration? | Git contains Helm values requiring `allowPrivilegeEscalation: false` | Does not prove production pods use those values |
+| **Applied / deployed configuration** | Has the change been pushed to the environment? | Deployment/Pod spec reflects the new securityContext | An older version may still run; webhooks may mutate specs |
+| **Effective runtime behavior** | Does the control actually restrict behavior as required? | Process cannot escalate privileges and unauthorized actions are denied | Enforcement must be tested within scope, not read off YAML alone |
 
-Từ ba trạng thái này, có thể đặt các assurance claims riêng:
+From these three states, distinct assurance claims can be established:
 
-- **CLM-D:** nguồn khai báo phù hợp baseline.
-- **CLM-A:** mọi đối tượng thuộc scope đã nhận đúng cấu hình.
-- **CLM-E:** control được runtime/platform thực thi theo tiêu chí.
-- **CLM-M:** monitoring phát hiện hoặc ngăn sai lệch quay lại.
+- **CLM-D:** declarative sources align with the baseline.
+- **CLM-A:** all in-scope targets received the right configuration.
+- **CLM-E:** controls are enforced by runtime/platform per criteria.
+- **CLM-M:** monitoring detects or prevents regressions.
 
-Chỉ khi evidence hỗ trợ đủ các claims cần thiết, mới có thể kết luận một finding đã được xử lý trong scope.
+Only when evidence supports all required claims can a finding be closed within scope.
 
-### Ví dụ về cấu hình nhiều lớp
+### Multi-layer configuration example
 
 ```mermaid
 flowchart TD
@@ -81,233 +81,233 @@ flowchart TD
     CI --> CD["Deployment / controller / release"]
     CD --> ACT["Observed resources / runtime state"]
     ACT --> TEST["Security behavior tests"]
-    TEST --> E{"Control đạt acceptance criteria?"}
-    E -->|Có| V["Evidence + verified closure"]
-    E -->|Không| F["Finding / remediation / escalation"]
+    TEST --> E{"Control meets acceptance criteria?"}
+    E -->|Yes| V["Evidence + verified closure"]
+    E -->|No| F["Finding / remediation / escalation"]
     F --> G
     V --> MON["Continuous drift and risk monitoring"]
     MON --> ACT
 ```
 
-Không nên kết luận `helm upgrade` hoặc `terraform apply` thành công là security control đã được kiểm chứng. Chúng là evidence cho quá trình triển khai, **không thay thế runtime inspection và thử nghiệm hành vi khi cần**.
+Never treat a successful `helm upgrade` or `terraform apply` as proof that a security control is verified. They are deployment process evidence, **not substitutes for runtime inspection and behavioral testing where needed**.
 
-## 4. Các nguồn cấu hình và lý do dễ xảy ra sai lệch
+## 4. Configuration sources and why discrepancies happen
 
-Một ứng dụng hiện đại có nhiều nguồn cấu hình xếp chồng; khác biệt ở từng lớp có thể làm thay đổi giá trị hiệu lực.
+Modern applications layer multiple configuration sources; differences at any layer can alter the effective value.
 
-| Nguồn | Ví dụ | Nguy cơ cần xét |
+| Source | Example | Risk to examine |
 |---|---|---|
-| Source repository | `application.yml`, policy files | Giá trị đã merge chưa chắc là giá trị đang chạy |
-| Build artifact/image | Config đóng vào JAR/container | Bản build cũ hoặc cached image |
-| Environment variables | Cấu hình theo môi trường, feature flags | Override không được quản trị hoặc khác giữa replicas |
-| Command-line arguments | Tham số startup ứng dụng | Thứ tự ưu tiên cao hơn cấu hình mặc định |
-| Secret/config store | Secret manager, ConfigMap, Vault | Rotation, permissions, cache và stale data |
-| Deployment template | Helm/Kustomize/Kubernetes manifest | Values override, namespace và chart version khác nhau |
-| Admission/mutating controllers | Pod security hoặc injected sidecar | Cấu hình sau admission khác template |
-| Host/network policy | Firewall, node settings, CNI policies | Control nằm ngoài application manifest |
-| Cloud management plane | IAM, bucket policy, managed services | Console hotfix hoặc drift ngoài IaC |
-| Runtime feature flags | Nạp lại cấu hình khi chạy | Thay đổi không cần redeploy, khó truy vết |
-| Gateway/ingress/service mesh | Routes, headers, mTLS, auth policies | Các lớp áp dụng hoặc bypass không nhất quán |
+| Source repository | `application.yml`, policy files | Merged values might not match running values |
+| Build artifact/image | Config baked into JAR/container | Stale build or cached image |
+| Environment variables | Per-environment configs, feature flags | Ungoverned overrides or cross-replica divergence |
+| Command-line arguments | Application startup flags | Higher precedence than default configs |
+| Secret/config stores | Secret manager, ConfigMap, Vault | Rotation, permissions, caching, and stale data |
+| Deployment templates | Helm/Kustomize/Kubernetes manifests | Values overrides, differing namespaces and chart versions |
+| Admission/mutating controllers | Pod security or injected sidecars | Post-admission config differs from templates |
+| Host/network policies | Firewalls, node settings, CNI policies | Controls live outside application manifests |
+| Cloud management plane | IAM, bucket policies, managed services | Console hotfixes or out-of-IaC drift |
+| Runtime feature flags | Hot-reloaded runtime configs | Changes without redeploy, hard to trace |
+| Gateway/ingress/service mesh | Routes, headers, mTLS, auth policies | Inconsistent enforcement or bypass paths |
 
-### 4.1. Thứ tự ưu tiên cấu hình
+### 4.1. Configuration precedence order
 
-Trong Spring Boot, property sources có thứ tự ưu tiên và cơ chế override khác nhau tùy version, loại nguồn và cách ứng dụng được khởi chạy. Vì vậy **không nên suy luận thứ tự cụ thể từ một file duy nhất**. Hãy dựa trên tài liệu của version đang dùng, cấu hình start process và quan sát an toàn giá trị thực tế.
+In Spring Boot, property source precedence and override behavior vary across versions, source types, and startup mechanisms. Therefore, **never infer exact precedence from a single file**. Consult documentation for the running version, inspect process startup configs, and safely observe actual runtime values.
 
-Ví dụ một developer sửa `management.endpoints.web.exposure.include` trong `application-prod.yml`, nhưng ở production biến môi trường tương ứng hoặc đối số command line vẫn có thể override. Chỉ diff source code không loại trừ trường hợp này.
+For instance, a developer updates `management.endpoints.web.exposure.include` in `application-prod.yml`, yet in production an environment variable or command-line argument can still override it. Source code diffs alone cannot rule this out.
 
-### 4.2. Cấu hình phân tán theo nhiều môi trường
+### 4.2. Configurations distributed across environments
 
-Một finding có thể xuất hiện ở production khu vực A nhưng không có ở staging hoặc production khu vực B. Nên định danh ít nhất:
+A finding may exist in production region A while absent in staging or production region B. Identify at minimum:
 
-**Service → environment → cluster/account/region → namespace → workload/instance → configuration version → policy baseline**.
+**Service → environment → cluster/account/region → namespace → workload/instance → configuration version → policy baseline.**
 
-Nếu bỏ qua một chiều, team có thể đóng finding khi mới sửa một replica hoặc một cloud account.
+Omitting one dimension risks closing a finding after fixing only one replica or one cloud account.
 
-## 5. Configuration baseline và tiêu chí chấp nhận
+## 5. Configuration baseline and acceptance criteria
 
-**Security configuration baseline** là tập các cấu hình và kiểm soát được phê duyệt cho một nhóm tài sản trong một phạm vi. Baseline có thể dựa trên tổ chức, kiến trúc và các nguồn tham chiếu như CIS Benchmarks, NIST controls, vendor hardening guidance hay tiêu chuẩn nội bộ.
+A **security configuration baseline** is an approved set of configurations and controls for an asset group within a defined scope. Baselines draw on organizational standards, architecture, and references such as CIS Benchmarks, NIST controls, vendor hardening guides, or internal standards.
 
-### Baseline tốt cần có
+### What a good baseline requires
 
-1. **Identifier và version:** có thể biết policy/baseline nào đang áp dụng.
-2. **Asset class:** ứng dụng web/API, database, worker, Kubernetes node, storage, IAM, v.v.
-3. **Environment:** production và test có thể có yêu cầu khác, nhưng không được bỏ kiểm soát tùy tiện.
-4. **Security objective:** kiểm soát nhằm giảm rủi ro nào.
-5. **Measurable criterion:** giá trị hoặc hành vi cần kiểm chứng.
-6. **Ownership:** đội chịu trách nhiệm duy trì và ngoại lệ.
-7. **Verification method:** static policy, runtime inspection, dynamic negative test, audit evidence.
-8. **Exception process:** ai có quyền cho phép deviation và trong điều kiện nào.
+1. **Identifier and version:** clarifies which policy/baseline applies.
+2. **Asset class:** web/API app, database, worker, Kubernetes node, storage, IAM, etc.
+3. **Environment:** production and test may differ, yet controls cannot be dropped arbitrarily.
+4. **Security objective:** which risk the control mitigates.
+5. **Measurable criterion:** value or behavior to verify.
+6. **Ownership:** team accountable for maintenance and exceptions.
+7. **Verification method:** static policies, runtime inspections, dynamic negative tests, audit evidence.
+8. **Exception process:** who may authorize deviations and under what conditions.
 
-### Ví dụ ma trận baseline
+### Baseline matrix example
 
-| Baseline ID | Asset | Yêu cầu | Tiêu chí quan sát | Evidence |
+| Baseline ID | Asset | Requirement | Observable criteria | Evidence |
 |---|---|---|---|---|
-| CFG-API-01 | Spring Boot production | Không expose management endpoint nhạy cảm ngoài boundary quản trị | Chỉ các endpoint được duyệt có thể truy cập đúng actor/network | Config thực + route inspection + HTTP negative tests |
-| CFG-CON-02 | Container workload | Không tăng quyền nếu không có lý do phê duyệt | Effective securityContext/policy phù hợp và workload vẫn hoạt động | Pod spec + admission + runtime checks |
-| CFG-NET-03 | Export worker | Chỉ được egress đến đích cần thiết | Kết nối ngoài allowlist bị từ chối theo policy | CNI/network policy + egress tests |
-| CFG-IAM-04 | Service account | Quyền tối thiểu trên object storage | Chỉ đọc/ghi prefix được cấp, denied ngoài scope | Effective IAM permissions + negative tests |
-| CFG-TLS-05 | External API client | Chứng thư/hostname được xác minh đúng | Chứng thư không tin cậy hoặc tên sai bị từ chối | Client config + TLS negative tests |
-| CFG-LOG-06 | API/worker | Không ghi raw token hoặc thông tin kết quả thi vượt policy | Logs/traces không chứa dữ liệu thử nghiệm nhạy cảm | Redaction tests + logging config |
-| CFG-AUD-07 | Hệ thống quan trọng | Audit events phù hợp và có retention | Event cho thao tác nhạy cảm có identity, action, result theo policy | Audit tests + storage/retention settings |
+| CFG-API-01 | Spring Boot production | Do not expose sensitive management endpoints outside admin boundaries | Only approved endpoints reachable by authorized actors/networks | Actual config + route inspection + HTTP negative tests |
+| CFG-CON-02 | Container workload | No privilege escalation without approved justification | Effective securityContext/policies match and workload runs normally | Pod spec + admission + runtime checks |
+| CFG-NET-03 | Export worker | Egress restricted to required destinations | Connections outside allowlist denied per policy | CNI/network policies + egress tests |
+| CFG-IAM-04 | Service account | Least privilege on object storage | Read/write limited to granted prefix; denied out of scope | Effective IAM permissions + negative tests |
+| CFG-TLS-05 | External API client | Certificates/hostnames verified properly | Untrusted certs or mismatched hostnames rejected | Client config + TLS negative tests |
+| CFG-LOG-06 | API/worker | No raw tokens or exam results logged beyond policy | Logs/traces contain no sensitive test data | Redaction tests + logging config |
+| CFG-AUD-07 | Critical systems | Appropriate audit events with retention | Sensitive action events capture identity, action, result per policy | Audit tests + storage/retention settings |
 
-### Không copy baseline mù quáng
+### Never copy baselines blindly
 
-Ví dụ một ứng dụng gọi đến database qua mạng có thể cần egress rule, trong khi batch worker chỉ xử lý queue có thể không cần route Internet. Tự áp dụng “deny all” mà không có kế hoạch kết nối hợp lệ có thể khiến ứng dụng ngừng hoạt động, hệ thống monitoring lỗi hoặc bị buộc rollback sang cấu hình không an toàn.
+An app calling a database over the network needs an egress rule, while a queue-only batch worker may need no Internet route. Mechanically imposing "deny all" without mapping legitimate connectivity can take down the app, break monitoring, or force an insecure rollback.
 
-## 6. Từ finding đến phạm vi ảnh hưởng
+## 6. From finding to blast radius
 
-Configuration finding có thể được phát hiện bởi:
+Configuration findings may surface from:
 
-- Cloud Security Posture Management (CSPM) hoặc inventory scanners.
-- Kubernetes policy/admission audit và cluster configuration checks.
-- SAST/secret scanning hoặc policy-as-code checks.
-- Pentest, architecture review, audit hoặc vulnerability management.
-- Runtime telemetry: debug endpoint được truy cập, bucket public, thay đổi quyền bất thường.
-- Incident investigation hoặc kiểm tra thủ công có ghi evidence.
+- Cloud Security Posture Management (CSPM) or inventory scanners.
+- Kubernetes policy/admission audits and cluster configuration checks.
+- SAST/secret scanning or policy-as-code checks.
+- Pentests, architecture reviews, audits, or vulnerability management.
+- Runtime telemetry: accessed debug endpoints, public buckets, anomalous privilege changes.
+- Incident investigations or documented manual inspections.
 
-### 6.1. Câu hỏi triage quan trọng
+### 6.1. Key triage questions
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 |---|---|
-| Finding thuộc cấu hình nào? | Rule, resource ID, path, property, value |
-| Có áp dụng đúng môi trường không? | Project/account, region, namespace, service, instance |
-| Giá trị effective là gì? | Runtime/API/cloud control plane inspection |
-| Baseline/requirement nào bị vi phạm? | Requirement ID, policy version, threat model |
-| Ai có thể tiếp cận tính năng/tài nguyên? | Network path, auth/role, identity, access logs |
-| Dữ liệu và business impact thế nào? | Asset classification, tenant/data flow |
-| Có ngoại lệ hợp lệ không? | Approval, scope, expiry, compensating controls |
-| Nguồn sai lệch ở đâu? | Git/IaC/console/env/secret/chart override |
-| Có bao nhiêu đối tượng dùng cùng pattern? | Inventory by template, account, cluster, release |
-| Nếu sửa thì rủi ro gián đoạn gì? | Dependency map, traffic, availability constraints |
+| Which configuration does the finding affect? | Rule, resource ID, path, property, value |
+| Does it apply to the target environment? | Project/account, region, namespace, service, instance |
+| What is the effective value? | Runtime/API/cloud control-plane inspection |
+| Which baseline/requirement is violated? | Requirement ID, policy version, threat model |
+| Who can reach the feature/resource? | Network paths, auth/roles, identities, access logs |
+| What are the data and business impacts? | Asset classification, tenant/data flows |
+| Is a valid exception in place? | Approval, scope, expiry, compensating controls |
+| Where did the discrepancy originate? | Git/IaC/console/env/secrets/chart overrides |
+| How many targets share this pattern? | Inventory by template, account, cluster, release |
+| What outage risk does remediation carry? | Dependency map, traffic, availability constraints |
 
-### 6.2. Phân biệt severity và remediation priority
+### 6.2. Distinguishing severity and remediation priority
 
-Finding “mở port” cần biết port ở đâu, network reachability thế nào, dịch vụ có authentication không và dữ liệu nhạy cảm ra sao. Một container thiếu setting trong template không tự chứng minh exploitability; ngược lại cloud IAM wildcard có thể ảnh hưởng cả account nếu credential bị lộ.
+An "open port" finding requires knowing where the port lives, network reachability, authentication, and data sensitivity. A container missing a template setting does not by itself prove exploitability; conversely, a wildcard cloud IAM role can compromise an entire account if credentials leak.
 
-Ưu tiên theo **risk = threat/exploitability/exposure + impact + effective controls + uncertainty**, không chỉ số lượng violations hoặc nhãn scanner. Nếu xuất hiện lộ dữ liệu thật, token hoặc dấu hiệu compromise, cần escalation tới quy trình incident response chứ không chỉ chờ remediation backlog.
+Prioritize by **risk = threat/exploitability/exposure + impact + effective controls + uncertainty**, not merely violation counts or scanner labels. If real data exposure, leaked tokens, or signs of compromise appear, escalate to incident response rather than waiting in a normal remediation backlog.
 
-## 7. Quy trình remediation cấu hình
+## 7. Configuration remediation workflow
 
 ```mermaid
 flowchart TD
     A["Finding / drift / incident evidence"] --> B["Validate scope, requirement and actual state"]
     B --> C["Prioritize risk; assign service and risk owner"]
-    C --> D{"Exposure khẩn / có dấu hiệu sự cố?"}
-    D -->|Có| E["Containment + incident escalation"]
-    D -->|Không| F["Root cause + source-of-truth + blast radius"]
+    C --> D{"Urgent exposure / incident signs?"}
+    D -->|Yes| E["Containment + incident escalation"]
+    D -->|No| F["Root cause + source-of-truth + blast radius"]
     E --> F
     F --> G["Design change + security acceptance criteria"]
     G --> H["IaC/GitOps/config PR + review + tests"]
     H --> I["Controlled rollout + monitoring"]
     I --> J["Observed state + effective behavior verification"]
-    J --> K{"Requirements đạt đủ trong scope?"}
-    K -->|Không| L["Rework / exception / rollback decision"]
+    J --> K{"Requirements met across scope?"}
+    K -->|No| L["Rework / exception / rollback decision"]
     L --> F
-    K -->|Có| M["Evidence, retest, verified closure"]
+    K -->|Yes| M["Evidence, retest, verified closure"]
     M --> N["Continuous drift detection and reassessment"]
 ```
 
-### Bước 1 — Xác minh scope và actual/effective state
+### Step 1 — Validate scope and actual/effective state
 
-Không thay đổi cấu hình theo một screenshot scanner chưa kiểm tra. Đối chiếu asset, môi trường, bản policy, giá trị được nạp và behavior trong đúng scope.
+Never alter configurations solely from an unverified scanner screenshot. Reconcile asset, environment, policy version, loaded values, and behavior within the exact scope.
 
-### Bước 2 — Triage và containment
+### Step 2 — Triage and containment
 
-Nếu một tài nguyên đang public hoặc credential có nguy cơ lộ, cần giảm exposure ngay theo thẩm quyền, có ghi lại thay đổi và kiểm tra hiệu lực. Với dấu hiệu compromise, phối hợp incident response.
+If a resource is exposed publicly or credentials risk leakage, reduce exposure immediately within authority, log the change, and verify effectiveness. Coordinate with incident response if compromise indicators exist.
 
-### Bước 3 — Phân tích root cause và blast radius
+### Step 3 — Analyze root cause and blast radius
 
-Đánh giá tại sao setting sai: baseline thiếu, template sai, parameter override, thay đổi console, quyền quá rộng, controller không reconcile, thiếu tests hay exception hết hạn. Tìm mọi workload/region/account dùng chung nguồn.
+Determine why the setting was wrong: missing baseline, bad template, parameter override, console edit, overly broad rights, unreconciled controller, missing tests, or expired exception. Locate all workloads/regions/accounts sharing the source.
 
-### Bước 4 — Định nghĩa target và acceptance criteria
+### Step 4 — Define target state and acceptance criteria
 
-Không chỉ viết “secure config”. Cần nêu giá trị/policy mới và những hành vi cần **được phép** hoặc **bị từ chối**, với owner và bằng chứng dự kiến.
+Do not just write "secure config." Specify the new value/policy and behaviors that must be **allowed** or **denied**, along with owners and expected evidence.
 
-### Bước 5 — Sửa nguồn chuẩn và thay đổi có kiểm soát
+### Step 5 — Fix authoritative source with controlled change
 
-Ưu tiên cập nhật Git/IaC/GitOps hoặc configuration source được tổ chức công nhận, qua review/CI. Nếu phải hotfix khẩn ở runtime, cần reconciliation về nguồn chuẩn để tránh controller ghi đè hoặc drift quay lại.
+Prefer updating Git/IaC/GitOps or the organization-recognized configuration source through review/CI. If an urgent runtime hotfix is necessary, reconcile back into the authoritative source so controllers do not overwrite it or reintroduce drift.
 
-### Bước 6 — Kiểm thử tương thích và triển khai
+### Step 6 — Test compatibility and deploy
 
-Kiểm tra config syntax/schema, policy-as-code, tích hợp, auth/security negative tests, routing và functional tests. Triển khai canary/rolling khi phù hợp; có điều kiện dừng và kế hoạch khôi phục.
+Verify config syntax/schemas, policy-as-code, integration, negative auth/security tests, routing, and functional tests. Roll out via canary/rolling strategies where appropriate, with stop conditions and recovery plans.
 
-### Bước 7 — Xác minh hiệu lực
+### Step 7 — Verify effectiveness
 
-Đối chiếu declared vs observed, inspect đúng instance và thử hành vi cần được bảo vệ, kể cả alternate paths. Không đóng finding chỉ vì apply thành công.
+Reconcile declared vs. observed state, inspect exact instances, and test protected behaviors including alternate paths. Never close a finding simply because apply succeeded.
 
-### Bước 8 — Lưu evidence, retest và monitoring
+### Step 8 — Retain evidence, retest, and monitor
 
-Gắn change, policy version, resource identity, rollout, runtime observations và tests. Đóng theo acceptance criteria; tiếp tục phát hiện drift, thay đổi threat model và exceptions hết hạn.
+Link changes, policy versions, resource identities, rollouts, runtime observations, and tests. Close against acceptance criteria; continue monitoring drift, threat model shifts, and expiring exceptions.
 
-## 8. Phân tích nguyên nhân gốc của sai cấu hình
+## 8. Root cause analysis for misconfigurations
 
-### 8.1. Những nguyên nhân thường gặp
+### 8.1. Common root causes
 
-| Nhóm nguyên nhân | Ví dụ | Cách cải tiến hệ thống |
+| Root cause category | Example | Systemic improvement |
 |---|---|---|
-| **Manual changes ngoài nguồn chuẩn** | Sửa firewall/cloud role qua console | IaC/GitOps, drift alerts, break-glass process |
-| **Template mặc định không an toàn** | Chart cho phép privileged pod | Hardened defaults, policy checks |
-| **Config precedence/override** | Environment variable ghi đè YAML đã sửa | Runtime effective config inventory |
-| **Environment divergence** | Production có ingress không có ở staging | Environment diff, safe production checks |
-| **Kế thừa quyền không rõ** | IAM policy trực tiếp và qua group/role | Effective permission evaluation |
-| **Thiếu policy ở đường khác** | Gateway chặn nhưng direct service port còn mở | End-to-end trust-boundary review |
-| **Quá hạn ngoại lệ** | Rule tạm mở mạng tồn tại nhiều tháng | Expiring exception + alert |
-| **Thiếu ownership** | Config shared không có người chịu trách nhiệm | RACI, resource owner tags |
-| **Dữ liệu inventory lỗi thời** | Scanner chỉ thấy deployment trước rollout | Refresh collection và timestamps |
-| **Rollback gây tái xuất hiện** | Helm chart cũ được redeploy | Versioned baselines, admission guardrails |
+| **Out-of-band manual changes** | Editing firewalls/cloud roles in console | IaC/GitOps, drift alerts, break-glass workflow |
+| **Insecure template defaults** | Chart allows privileged pods | Hardened defaults, policy checks |
+| **Config precedence/overrides** | Env var overrides updated YAML | Runtime effective config inventory |
+| **Environment divergence** | Production has ingress absent in staging | Environment diffs, safe production checks |
+| **Unclear privilege inheritance** | IAM policies attached directly and via groups/roles | Effective permission evaluation |
+| **Missing policies on alternate paths** | Gateway blocks while direct service port stays open | End-to-end trust-boundary review |
+| **Expired exceptions** | Temporary network rule persists for months | Expiring exceptions + alerts |
+| **Missing ownership** | Shared config lacks accountable owner | RACI, resource owner tags |
+| **Stale inventory data** | Scanner sees only pre-rollout deployment | Refresh collection and timestamps |
+| **Rollback reintroducing defects** | Older Helm chart redeployed | Versioned baselines, admission guardrails |
 
-### 8.2. Root cause không chỉ ở một dòng YAML
+### 8.2. Root cause goes beyond one YAML line
 
-Ví dụ phát hiện `management.endpoints.web.exposure.include: "*"`. Vấn đề không chỉ là dấu `*`. Cần hỏi:
+Suppose you find `management.endpoints.web.exposure.include: "*"`. The issue is not just the `*`. Ask:
 
-1. Vì sao property đó được bật: debugging, monitoring, hay cấu hình template cũ?
-2. Management endpoints có nằm ở port/network riêng, được Spring Security bảo vệ và qua gateway không?
-3. Có override từ environment, profiles hoặc command line?
-4. Những endpoint nào thực tế enabled/exposed, có chứa dữ liệu hoặc thao tác nhạy cảm?
-5. Policy quản lý endpoint đã được chuẩn hóa cho các service khác chưa?
-6. CI/review nào lẽ ra phải phát hiện thay đổi?
+1. Why was that property enabled: debugging, monitoring, or legacy template defaults?
+2. Are management endpoints on a separate port/network, protected by Spring Security, and routed via gateway?
+3. Are there overrides from environment variables, profiles, or command-line args?
+4. Which endpoints are actually enabled/exposed, and do they expose sensitive data or operations?
+5. Is endpoint management policy standardized across other services?
+6. Which CI/review gate should have caught the change?
 
-Một remediation bền vững thường gồm **thay setting + bảo vệ access path + kiểm thử truy cập + policy gate + monitoring**, không chỉ thay ký tự ở file.
+Sustainable remediation typically combines **setting update + access-path protection + access testing + policy gates + monitoring**, not merely editing characters in a file.
 
-## 9. Thiết kế remediation an toàn trước khi triển khai
+## 9. Designing safe remediation before deployment
 
-### 9.1. Kế hoạch thay đổi cần có
+### 9.1. Required elements of a change plan
 
-- Finding ID, asset, service owner, baseline ID và phiên bản.
-- Expected/observed configuration và root cause.
-- Target configuration và rationale theo security requirement.
-- Danh sách environment/account/region/namespace/replica liên quan.
-- Các dịch vụ phụ thuộc và những kết nối hợp lệ cần bảo toàn.
-- Policy checks, negative security tests và positive functional tests.
-- Rollout window, maintenance constraints, canary/rollback/roll-forward.
-- Monitoring, alert và người trực ứng phó sự cố thay đổi.
-- Retest criteria, evidence artifacts và người phê duyệt.
+- Finding ID, asset, service owner, baseline ID, and version.
+- Expected/observed configuration and root cause.
+- Target configuration and rationale linked to security requirements.
+- List of affected environments/accounts/regions/namespaces/replicas.
+- Dependent services and legitimate connections to preserve.
+- Policy checks, negative security tests, and positive functional tests.
+- Rollout window, maintenance constraints, canary/rollback/roll-forward plans.
+- Monitoring, alerts, and on-call responder for change incidents.
+- Retest criteria, evidence artifacts, and approvers.
 
-### 9.2. Kiểm tra ảnh hưởng ngoài ý muốn
+### 9.2. Checking for unintended impacts
 
-| Thay đổi | Ảnh hưởng có thể xảy ra | Test cần thiết |
+| Change | Potential side effect | Required tests |
 |---|---|---|
-| Hạn chế ingress | Health probes, gateway, partner callbacks bị chặn | Allowed/denied network path |
-| Hạn chế egress | DNS, queue, database, telemetry, certificate checks bị ảnh hưởng | Egress matrix + app integration |
-| Giảm IAM permissions | App không thể đọc/ghi object đúng scope | Positive + negative IAM tests |
-| Bật TLS/mTLS chặt hơn | Client cũ thiếu CA, SNI hoặc cert rotation | Handshake, rotation, failure tests |
-| Vô hiệu debug endpoints | Monitoring/tool vận hành cần endpoint | Health/metrics exposure tests |
-| Tắt permissive CORS | Web client hợp lệ lỗi cross-origin | Browser origin tests + server auth checks |
-| Thêm non-root/read-only FS | App cần ghi temp file hoặc bind port | Startup + volume/temp integration |
-| Bật audit logging | Chi phí/tải tăng, PII có thể bị ghi sai | Security events + redaction + resource |
+| Restricting ingress | Health probes, gateways, partner callbacks blocked | Allowed/denied network paths |
+| Restricting egress | DNS, queues, databases, telemetry, cert checks disrupted | Egress matrix + app integration |
+| Reducing IAM permissions | App cannot read/write objects within valid scope | Positive + negative IAM tests |
+| Enforcing stricter TLS/mTLS | Legacy clients lack CAs, SNI, or cert rotation | Handshake, rotation, failure tests |
+| Disabling debug endpoints | Monitoring/ops tools rely on an endpoint | Health/metrics exposure tests |
+| Disabling permissive CORS | Valid web clients hit cross-origin errors | Browser origin tests + server auth checks |
+| Adding non-root/read-only FS | App needs temp writes or privileged port binding | Startup + volume/temp integration |
+| Enabling audit logging | Cost/load spikes, PII logged inadvertently | Security events + redaction + resource usage |
 
-Một security configuration mạnh nhưng khiến hệ thống không thể vận hành có thể bị rollback vội vàng. Thiết kế nên **đảm bảo cả yêu cầu bảo mật và khả năng phục vụ**, giảm khả năng quay lại cấu hình nguy hiểm.
+A strict security configuration that breaks operations risks hasty rollback. Design for **both security requirements and operability**, reducing pressure to revert to unsafe settings.
 
-## 10. Ví dụ 1 — Spring Boot management endpoint exposure
+## 10. Example 1 — Spring Boot management endpoint exposure
 
-### 10.1. Finding giả định
+### 10.1. Hypothetical finding
 
-`result-service` chạy Spring Boot ở production. Team phát hiện một số endpoint Actuator/management có thể truy cập qua đường Internet không nằm trong policy cho phép. Cần xác minh phiên bản Spring Boot, các endpoints có mặt, cách management port/bind, ingress và Spring Security filter chain thực tế trước khi quyết định.
+`result-service` runs Spring Boot in production. The team discovers certain Actuator/management endpoints are reachable via an Internet path outside approved policy. Verify Spring Boot version, active endpoints, management port/binding, ingress, and actual Spring Security filter chains before deciding.
 
-### 10.2. Cấu hình mục tiêu minh họa
+### 10.2. Illustrative target configuration
 
 ```yaml
-# application-prod.yml — minh họa, cần xem version Spring Boot và topology thực tế.
+# application-prod.yml — illustrative; verify Spring Boot version and actual topology.
 management:
   endpoints:
     web:
@@ -318,43 +318,43 @@ management:
       show-details: "never"
 ```
 
-Ví dụ này chỉ giới hạn danh sách endpoint được expose qua web theo cơ chế cấu hình liên quan. **Không tự coi mọi health/info endpoint là luôn công khai an toàn.** Tùy nội dung và security requirements, có thể cần authentication, network restriction hoặc management port/interface riêng. Giá trị hiệu lực phải được đánh giá trong bối cảnh profile, overrides và routes.
+This example only restricts web-exposed endpoints via the relevant config property. **Never assume every `health`/`info` endpoint is always safe to expose publicly.** Depending on content and security requirements, authentication, network restrictions, or a dedicated management port/interface may be needed. Effective values must be evaluated alongside profiles, overrides, and routes.
 
-### 10.3. Những control khác cần xét
+### 10.3. Other controls to examine
 
-- Gateway/ingress có public route tới management port không?
-- SecurityFilterChain bảo vệ management requests có được nạp không?
-- Có health liveness/readiness probes cho orchestrator và monitoring?
-- `info` endpoint có công bố build metadata nhạy cảm hay thông tin nội bộ không?
-- Có thêm actuator endpoints do dependency hoặc custom extensions?
-- Management endpoints có thể truy cập qua direct service port khác đường public không?
-- Có biến môi trường thay đổi exposure theo runtime không?
+- Does the gateway/ingress expose a public route to the management port?
+- Is the SecurityFilterChain protecting management requests loaded?
+- Are separate health liveness/readiness probes configured for the orchestrator and monitoring?
+- Does `info` publish sensitive build metadata or internal details?
+- Do dependencies or custom extensions register extra actuator endpoints?
+- Are management endpoints reachable on a direct service port separate from public routes?
+- Do environment variables alter exposure at runtime?
 
-### 10.4. Negative test phải kiểm tra reachability
+### 10.4. Negative tests must verify reachability
 
-Trong môi trường được cấp quyền, test người gọi không thuộc mạng/quyền quản trị không thể sử dụng endpoint nhạy cảm. Không nên định nghĩa acceptance criteria chỉ là “`/actuator/env` trả 404”; tùy Spring Boot, endpoint có thể được chặn bởi policy trả 401/403 hoặc hoàn toàn không expose. Tiêu chí thực sự là **endpoint nhạy cảm không được tiết lộ hoặc thực thi trái phạm vi**, đồng thời probes hợp lệ vẫn hoạt động.
+In an authorized environment, verify callers outside admin networks/roles cannot use sensitive endpoints. Never define acceptance criteria solely as "`/actuator/env` returns 404"; depending on Spring Boot, endpoints may be blocked by policy returning 401/403 or left unexposed. The real criterion is that **sensitive endpoints are neither disclosed nor executable outside scope**, while valid probes keep working.
 
-### 10.5. Evidence cần thu thập
+### 10.5. Evidence to collect
 
-| Evidence | Điều hỗ trợ |
+| Evidence | Supports |
 |---|---|
-| Approved baseline/ADR | Các endpoint, actor và network được phép |
-| Git/PR/CI run | Giá trị cấu hình thay đổi và review |
-| Deployment/environment inventory | Profile và config source có hiệu lực |
-| Runtime route/management config | Endpoint thực tế có mặt và exposed |
-| Authorized HTTP tests | Không truy cập trái phép; allowed probes pass |
-| Audit/access records | Kiểm tra đường truy cập trong scope, không log secrets |
+| Approved baseline/ADR | Allowed endpoints, actors, and networks |
+| Git/PR/CI run | Changed config values and review |
+| Deployment/environment inventory | Effective profiles and config sources |
+| Runtime route/management config | Endpoints actually present and exposed |
+| Authorized HTTP tests | No unauthorized access; allowed probes pass |
+| Audit/access records | In-scope access path checks, no logged secrets |
 
-## 11. Ví dụ 2 — Kubernetes container securityContext
+## 11. Example 2 — Kubernetes container securityContext
 
-### 11.1. Finding và security objective
+### 11.1. Finding and security objective
 
-Một `report-worker` chạy dưới quyền cao hơn cần thiết và cho phép privilege escalation. Đội platform đặt mục tiêu chạy worker với quyền tối thiểu trong container, không phụ thuộc vào root hoặc quyền ghi lên root filesystem.
+A `report-worker` runs with higher privileges than necessary and permits privilege escalation. Platform sets the objective to run the worker with least container privilege, without relying on root or write access to the root filesystem.
 
-### 11.2. Fragment YAML minh họa
+### 11.2. Illustrative YAML fragment
 
 ```yaml
-# Mẫu Pod container fragment, chưa phải manifest hoàn chỉnh.
+# Pod container fragment sample; not a complete manifest.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -392,44 +392,44 @@ spec:
             sizeLimit: 256Mi
 ```
 
-**Placeholder** `<approved-digest>` phải được thay trước khi deploy; mẫu chưa bao gồm resource limits, readiness, serviceAccountName, network policy và những cấu hình khác cần theo kiến trúc. `emptyDir.sizeLimit` và quyền ghi filesystem cần được kiểm tra tương thích thực; không mặc định giới hạn dung lượng đã được enforce chính xác trong mọi tình huống hoặc filesystem.
+The `<approved-digest>` **placeholder** must be replaced before deploying; the sample omits resource limits, readiness, `serviceAccountName`, network policies, and other architecture-required fields. `emptyDir.sizeLimit` and filesystem write permissions must be tested for actual compatibility; never assume size limits are strictly enforced under every situation or filesystem.
 
-### 11.3. Các vấn đề tinh tế
+### 11.3. Subtle issues
 
-1. **Policy áp dụng ở Pod hay container?** Một số fields thuộc Pod-level, một số ở container; override có thể khác nhau.
-2. **Init containers và sidecars:** Nếu chỉ kiểm tra main container, có thể bỏ sót containers khác.
-3. **Admission controls:** Pod Security Admission, validating/mutating webhooks và policy engine có thể chặn hoặc biến đổi tài nguyên.
-4. **Runtime support:** `RuntimeDefault` phụ thuộc runtime/node OS và platform capabilities.
-5. **Host-level permissions:** Network/IAM/host mounts vẫn có thể tạo rủi ro ngoài securityContext.
-6. **Application compatibility:** Java hoặc native library cần ghi file, tạo temp hoặc dùng một capability đã bị drop.
+1. **Pod-level or container-level policy?** Some fields sit at Pod level, others at container level; overrides behave differently.
+2. **Init containers and sidecars:** checking only the main container misses auxiliary containers.
+3. **Admission controls:** Pod Security Admission, validating/mutating webhooks, and policy engines can reject or mutate resources.
+4. **Runtime support:** `RuntimeDefault` depends on runtime/node OS and platform capabilities.
+5. **Host-level permissions:** networks/IAM/host mounts can still introduce risk outside `securityContext`.
+6. **Application compatibility:** Java or native libraries may need file writes, temp files, or a dropped capability.
 
-### 11.4. Kiểm chứng
+### 11.4. Verification
 
 ```bash
-# Các lệnh chỉ đọc trên cluster đã được cấp quyền.
+# Read-only commands against an authorized cluster.
 kubectl -n learning get deployment report-worker -o yaml
 kubectl -n learning get pods -l app=report-worker -o wide
 
-# Xem tên pod, trạng thái và image ID của container đang chạy.
+# Inspect pod names, status, and running container image IDs.
 kubectl -n learning get pods -l app=report-worker \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.name}{" "}{.imageID}{";"}{end}{"\n"}{end}'
 ```
 
-Những lệnh này hiển thị thông tin khai báo và trạng thái, **không chứng minh mọi thuộc tính runtime đã có hiệu lực**. Với yêu cầu nhạy cảm, cần policy/admission test, kiểm tra runtime thích hợp và negative tests trong môi trường được phép; không tùy tiện thử escape hoặc hành vi có thể gây hại trên production.
+These commands show declared specs and status, **not proof that every runtime property is enforced**. For sensitive requirements, run policy/admission tests, appropriate runtime inspections, and negative tests in authorized environments; never run arbitrary escape attempts or potentially disruptive actions in production.
 
-## 12. Ví dụ 3 — NetworkPolicy và egress của worker
+## 12. Example 3 — NetworkPolicy and worker egress
 
-### 12.1. Bài toán
+### 12.1. Problem statement
 
-`document-import-worker` cần gọi một dịch vụ nhận dữ liệu đáng tin và một số service nội bộ. Nếu pod có quyền gọi tùy ý ra Internet hoặc mạng quản trị, nguy cơ SSRF và data exfiltration có thể tăng.
+`document-import-worker` must call a trusted data ingestion service and several internal services. If pods can make arbitrary outbound calls to the Internet or management networks, SSRF and data exfiltration risks increase.
 
-**Security objective:** egress được giới hạn theo danh sách đích/protocol hợp lệ; đường tới những dịch vụ không được phép bị chặn; các dependency cần thiết vẫn hoạt động.
+**Security objective:** egress is restricted to valid destinations/protocols; paths to unauthorized services are blocked; required dependencies keep working.
 
-### 12.2. NetworkPolicy mẫu: default deny egress
+### 12.2. Sample NetworkPolicy: default deny egress
 
 ```yaml
-# Default-deny egress cho các pod trong namespace learning.
-# Mẫu chỉ định policy; hiệu lực phụ thuộc CNI và các policy khác.
+# Default-deny egress for pods in namespace learning.
+# Sample declares policy; effectiveness depends on CNI and other policies.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -441,212 +441,212 @@ spec:
     - Egress
 ```
 
-NetworkPolicy trên chọn tất cả pod thuộc namespace và cô lập egress, **nếu plugin mạng hỗ trợ enforcement NetworkPolicy**. Trong Kubernetes, nhiều NetworkPolicies được kết hợp theo union của lưu lượng được phép, không có thứ tự deny-over-allow giống một số firewall. Do đó **một policy default-deny có thể bị policy khác cho phép egress mở rộng**.
+This NetworkPolicy selects all pods in the namespace and isolates egress, **provided the network plugin enforces NetworkPolicy**. In Kubernetes, multiple NetworkPolicies combine as the union of allowed traffic, with no deny-over-allow ordering like traditional firewalls. Therefore, **a default-deny policy can be widened by another policy permitting egress**.
 
-Không áp dụng mẫu vào production mà chưa xem DNS, DB, queue, metrics, NTP hoặc dịch vụ khác cần thiết. Sau default deny, phải có **allow policies** chỉ cho phép đường cần thiết, và test negative/positive theo ứng dụng.
+Never apply this sample to production without reviewing DNS, DB, queues, metrics, NTP, or other required services. After default deny, add **allow policies** permitting only necessary paths, and run application negative/positive tests.
 
-### 12.3. Khác biệt giữa network policy và SSRF controls
+### 12.3. Difference between network policies and SSRF controls
 
-Egress policy có thể chặn kết nối tới một số mạng, nhưng không thay thế URL validation, DNS/redirect handling, request timeout, giới hạn dữ liệu hoặc quyền của HTTP client. Với dịch vụ yêu cầu kết nối ra Internet theo tên miền, Kubernetes NetworkPolicy cơ bản chủ yếu làm việc với IP/CIDR và labels, không tự cung cấp FQDN-based allowlist phổ quát; một số CNI có cơ chế mở rộng riêng cần đánh giá.
+Egress policies can block connections to certain networks, yet do not replace URL validation, DNS/redirect handling, request timeouts, payload limits, or HTTP client privileges. For services requiring outbound domain-based Internet access, standard Kubernetes NetworkPolicy operates primarily on IPs/CIDRs and labels rather than providing universal FQDN allowlists; some CNIs offer proprietary extensions requiring separate evaluation.
 
-### 12.4. Test theo security invariant
+### 12.4. Testing against security invariants
 
-- Worker vẫn truy cập được DB/queue/storage endpoints hợp lệ.
-- Kết nối tới destination được mô phỏng là không được phép bị từ chối.
-- Các đường direct egress, proxy và sidecar được kiểm tra phù hợp.
-- Có giới hạn DNS, redirects và endpoint metadata theo threat model.
-- Các pods mới từ autoscaling áp dụng cùng policies.
-- Những namespace/cluster/region trong scope đều được đối chiếu.
+- Worker still reaches valid DB/queue/storage endpoints.
+- Connections to simulated unauthorized destinations are denied.
+- Direct egress, proxies, and sidecar paths are appropriately checked.
+- DNS, redirects, and metadata endpoint restrictions match the threat model.
+- New pods scaled up by autoscaling inherit identical policies.
+- All in-scope namespaces/clusters/regions are reconciled.
 
-Khi xác minh, dùng **test server và network destinations giả có quyền kiểm soát** thay vì truy cập endpoint nội bộ thật ngoài scope hoặc tạo lưu lượng phá hoại.
+When verifying, use **controlled mock test servers and destinations** rather than probing real out-of-scope internal endpoints or generating disruptive traffic.
 
-## 13. Ví dụ 4 — Cloud IAM và quyền truy cập object storage
+## 13. Example 4 — Cloud IAM and object storage permissions
 
 ### 13.1. Finding
 
-`report-worker` cần ghi file PDF cho mỗi tenant vào object storage. Tuy nhiên workload identity được cấp quyền đọc và xóa mọi object trong nhiều bucket, hoặc policy bucket cho phép public read ngoài dự kiến.
+`report-worker` needs to write per-tenant PDF files to object storage. However, its workload identity grants read/delete permissions across all objects in multiple buckets, or the bucket policy unexpectedly allows public read.
 
-**Security objective:** một instance của worker chỉ được phép thực hiện các hành động cần thiết trên tài nguyên phù hợp; file chứa dữ liệu người học không được truy cập bởi anonymous actor hoặc tenant khác.
+**Security objective:** an instance of the worker is allowed to perform only required actions on appropriate resources; files holding learner data must never be accessed by anonymous actors or other tenants.
 
-### 13.2. Phân tích phạm vi quyền
+### 13.2. Analyzing permission scope
 
-| Thành phần quyền | Câu hỏi |
+| Permission element | Question |
 |---|---|
-| **Principal** | Workload service account hoặc cloud role nào thực sự được dùng? |
-| **Actions** | Chỉ cần upload, read, list, delete hay quyền IAM administration? |
-| **Resources** | Bucket, prefix, object/tag/condition nào được phép? |
-| **Conditions** | Có ràng buộc tenant, encryption, network, identity hay session không? |
-| **Inheritance** | Role/group/trust policy/bucket policy/organization policy phối hợp thế nào? |
-| **Runtime identity** | Pod thực nhận identity nào khi gọi cloud API? |
-| **Alternatives** | Có workload khác hoặc signed URL bypass đường kiểm tra quyền? |
-| **Credentials** | Có static key trong image hoặc environment không cần thiết? |
+| **Principal** | Which workload service account or cloud role is actually used? |
+| **Actions** | Does it need only upload, or read, list, delete, or IAM admin rights? |
+| **Resources** | Which buckets, prefixes, objects/tags/conditions are permitted? |
+| **Conditions** | Are there tenant, encryption, network, identity, or session constraints? |
+| **Inheritance** | How do roles/groups/trust policies/bucket policies/org policies combine? |
+| **Runtime identity** | Which identity does the live pod assume when calling cloud APIs? |
+| **Alternatives** | Do other workloads or signed URLs bypass permission checks? |
+| **Credentials** | Are unnecessary static keys sitting in images or environment variables? |
 
-Cloud IAM có thể có nhiều lớp policy, deny rules, resource-based policy, boundary và tổ chức mẹ. **Một allow statement trong source không đủ để suy ra effective permissions**. Cần đánh giá theo provider, service, identity và tình trạng runtime.
+Cloud IAM involves multiple policy layers, deny rules, resource-based policies, boundaries, and parent organization controls. **A single allow statement in source code is insufficient to infer effective permissions.** Evaluate by provider, service, identity, and runtime state.
 
-### 13.3. Mục tiêu sửa
+### 13.3. Remediation targets
 
-1. Sử dụng workload identity phù hợp, tránh static credentials nếu hạ tầng hỗ trợ.
-2. Chỉ cấp actions và tài nguyên cần thiết; tách producer/consumer/downloader khi quyền khác nhau.
-3. Bảo vệ storage với policy chống public exposure theo requirement.
-4. Ràng buộc đối tượng theo tenant/ownership và lifecycle ở application layer.
-5. Kiểm tra quyền của upload path, download path và signed links độc lập.
-6. Ghi IaC, PR, approval và runtime evaluation results; không chỉ sửa policy trong cloud console.
+1. Use appropriate workload identities, avoiding static credentials where infrastructure supports it.
+2. Grant only necessary actions and resources; separate producer/consumer/downloader identities when privileges differ.
+3. Protect storage with policies blocking public exposure per requirement.
+4. Enforce object tenant/ownership constraints and lifecycles at the application layer.
+5. Independently verify permissions across upload paths, download paths, and signed links.
+6. Record IaC, PRs, approvals, and runtime evaluation results; never edit policies solely in the cloud console.
 
-### 13.4. Positive và negative tests
+### 13.4. Positive and negative tests
 
-| Identity | Hành động | Expected |
+| Identity | Action | Expected |
 |---|---|---|
-| Export worker của tenant A | Ghi object ở prefix được duyệt | Allow theo policy |
-| Export worker của tenant A | Xóa object tenant B | Deny |
-| Anonymous caller | Tải file bảng điểm từ bucket private | Deny |
-| User đã đăng nhập nhưng khác tenant | Tải báo cáo tenant B qua app | Deny |
-| Service khác không cần storage | Đọc bucket kết quả | Deny |
-| Authorized download flow | Nhận file đúng quyền trước khi link hết hạn | Allow đúng thời hạn |
-| Token hoặc signed URL hết hiệu lực | Tải file theo URL cũ | Deny theo contract |
+| Tenant A export worker | Write object under approved prefix | Allow per policy |
+| Tenant A export worker | Delete tenant B object | Deny |
+| Anonymous caller | Download score report from private bucket | Deny |
+| Logged-in user from different tenant | Download tenant B report via app | Deny |
+| Unrelated service needing no storage | Read output bucket | Deny |
+| Authorized download flow | Fetch authorized file before link expires | Allow within lifetime |
+| Expired token or signed URL | Download file using old URL | Deny per contract |
 
-Thử nghiệm chỉ dùng object/data giả và tài nguyên staging; không cần đọc hoặc xuất file thật để xác nhận policy. Với IAM, negative tests phải đi qua **identity thực được workload sử dụng**, không chỉ một user admin đang thao tác console.
+Use synthetic objects/data and staging resources only; never read or export real files to validate policy. For IAM, negative tests must run under the **actual identity used by the workload**, not an admin operator in the console.
 
-## 14. Ví dụ 5 — TLS, CORS, CSRF và chính sách xác thực
+## 14. Example 5 — TLS, CORS, CSRF, and authentication policies
 
-Sai cấu hình bảo mật ứng dụng thường không thể đánh giá chỉ bằng một dòng trong YAML; phải xét luồng và threat model.
+Application security misconfigurations rarely yield to a single YAML line; evaluate flows and threat models.
 
 ### 14.1. TLS validation
 
-Một HTTP client dùng custom `TrustManager` hoặc `HostnameVerifier` chấp nhận mọi chứng thư là trường hợp cần xem nghiêm túc. Mục tiêu là chứng minh server identity được xác minh và kết nối chỉ dùng TLS protocol/cipher phù hợp với policy.
+An HTTP client using a custom `TrustManager` or `HostnameVerifier` that accepts all certificates is a serious issue. The goal is proving server identity is verified and connections use only policy-compliant TLS protocols/ciphers.
 
-Các tests cần:
+Required tests:
 
-- Kết nối với server có chứng thư hợp lệ được phê duyệt thành công.
-- Chứng thư không đáng tin bị từ chối.
-- Hostname mismatch bị từ chối.
-- Client certificate/mTLS có hiệu lực nếu kiến trúc yêu cầu.
-- CA bundle/truststore rotation không gây ngừng dịch vụ ngoài mức chấp nhận.
-- Config theo profiles/test-only không vô tình đi vào production.
+- Connections to servers with valid approved certificates succeed.
+- Untrusted certificates are rejected.
+- Hostname mismatches are rejected.
+- Client certificates/mTLS are enforced if required by architecture.
+- CA bundle/truststore rotation causes no unacceptable outages.
+- Profile/test-only configs do not accidentally leak into production.
 
-Không nên “sửa” sự cố TLS bằng cách tắt certificate validation hoặc cho phép weak protocols không có phê duyệt. Nếu bên đối tác dùng chứng thư lỗi, cần khắc phục trust/certificate lifecycle hoặc có quyết định rủi ro có điều kiện.
+Never "fix" TLS errors by disabling certificate validation or permitting weak protocols without approval. If a partner uses a broken certificate, fix trust/certificate lifecycles or document a conditional risk decision.
 
-### 14.2. CORS là chính sách của browser, không phải backend authorization
+### 14.2. CORS is a browser policy, not backend authorization
 
-Ví dụ `@CrossOrigin(origins = "*")` hoặc gateway trả `Access-Control-Allow-Origin` rộng có thể là finding trong API chứa PII. Nhưng phải xét:
+For example, `@CrossOrigin(origins = "*")` or a gateway returning broad `Access-Control-Allow-Origin` headers may be a finding in an API handling PII. Evaluate:
 
-- API public hay có dữ liệu tenant?
-- Browser có gửi cookie/session hoặc credentials tự động không?
-- Những origins nào được phép đọc response theo business requirement?
-- Endpoint có còn bảo vệ server-side authorization?
-- App, gateway và CDN có trả headers nhất quán?
+- Is the API public or serving tenant data?
+- Do browsers automatically attach cookies/sessions or credentials?
+- Which origins are permitted to read responses per business requirements?
+- Does the endpoint still enforce server-side authorization?
+- Do app, gateway, and CDN emit consistent headers?
 
-**CORS không thay thế authentication/authorization.** Một non-browser client không bị browser same-origin policy giới hạn theo cùng cách; backend vẫn phải xác minh quyền.
+**CORS does not replace authentication/authorization.** Non-browser clients are not constrained by browser same-origin policy in the same way; backends must still verify permissions.
 
-### 14.3. CSRF phụ thuộc vào credential flow
+### 14.3. CSRF depends on credential flow
 
-`csrf.disable()` trong Spring Security không tự động là safe hay vulnerability. Nếu browser tự gắn cookie/session hoặc HTTP Basic và có request thay đổi trạng thái, cần đánh giá CSRF theo threat model. Với API chỉ dùng bearer token do client chủ động đặt trong header và không chấp nhận ambient credentials, chính sách CSRF có thể khác; cần chứng minh các giả định này.
+`csrf.disable()` in Spring Security is neither automatically safe nor automatically a vulnerability. If browsers automatically attach cookies/sessions or HTTP Basic credentials on state-changing requests, assess CSRF under the threat model. For APIs using only client-supplied bearer tokens in headers and accepting no ambient credentials, CSRF considerations differ; verify those assumptions.
 
-### 14.4. Authentication và authorization
+### 14.4. Authentication and authorization
 
-Configuration fixes như đổi `issuer-uri`, `audience`, trust keys, session TTL hoặc role mapping cần test cả:
+Configuration fixes such as updating `issuer-uri`, `audience`, trust keys, session TTL, or role mappings require testing both:
 
-- Token hợp lệ đúng issuer/audience và scope được chấp nhận theo policy.
-- Token sai chữ ký, issuer, audience hoặc hết hạn bị từ chối.
-- Caller xác thực thành công nhưng không có quyền trên object/tenant vẫn bị chặn.
-- Đường admin/debug, batch, async worker có enforcement phù hợp.
-- Quyền đã bị thu hồi có hành vi theo revocation policy.
+- Valid tokens with right issuer/audience and scopes are accepted per policy.
+- Tokens with bad signatures, issuers, audiences, or expired lifetimes are rejected.
+- Authenticated callers lacking object/tenant permissions remain blocked.
+- Admin/debug, batch, and async worker paths enforce appropriate checks.
+- Revoked permissions behave per revocation policy.
 
-**Một JWT hợp lệ chứng minh danh tính/scope được xác nhận theo verifier, không chứng minh caller có quyền với mọi tài nguyên**. Điều chỉnh auth configuration không giải quyết BOLA/BFLA/BOPLA nếu application logic còn thiếu.
+**A valid JWT proves identity/scopes verified by the token verifier—not that the caller holds rights to every resource.** Auth config changes do not fix BOLA/BFLA/BOPLA if application logic is missing.
 
-## 15. Ví dụ 6 — Logging, auditing và bảo vệ secrets
+## 15. Example 6 — Logging, auditing, and protecting secrets
 
 ### 15.1. Logging configuration
 
-Nhóm dev bật verbose request logging để debug export. Khi production dùng cùng config, log có thể chứa `Authorization` header, cookie, signed URLs, dữ liệu học viên hoặc các field nhạy cảm.
+Developers enable verbose request logging to debug exports. When production inherits the config, logs may capture `Authorization` headers, cookies, signed URLs, learner data, or sensitive fields.
 
-Một remediation đúng cần:
+Proper remediation requires:
 
-1. Xác định những logging filters, interceptors, agents và proxies thực sự ghi request/response.
-2. Thiết kế data minimization, redaction/masking, access permissions và retention.
-3. Kiểm tra ở mọi môi trường, bao gồm job/worker error paths.
-4. Chạy negative tests với dữ liệu thử có mẫu secret giả dễ nhận diện.
-5. Xác minh log/traces/metrics exporters không tự mở đường rò rỉ khác.
-6. Giữ security audit events cần thiết; không giải quyết vấn đề bằng cách tắt mọi logging.
+1. Identifying all logging filters, interceptors, agents, and proxies actually capturing requests/responses.
+2. Designing data minimization, redaction/masking, access permissions, and retention.
+3. Testing across all environments, including job/worker error paths.
+4. Running negative tests with easily recognizable synthetic secret patterns.
+5. Verifying log/trace/metric exporters do not open separate leakage paths.
+6. Preserving necessary security audit events; never solve the problem by disabling all logging.
 
-### 15.2. Audit logging không tự chứng minh an toàn
+### 15.2. Audit logging does not automatically prove security
 
-Một cloud audit setting chuyển sang `enabled` có thể chưa đủ nếu log không ghi đúng nguồn, không lưu ở nơi có integrity hoặc retention quá ngắn. Cần xác nhận:
+Flipping a cloud audit setting to `enabled` is insufficient if logs miss target sources, lack integrity-protected storage, or expire too soon. Confirm:
 
-- Những sự kiện bảo mật nào phải có actor, action, outcome, time và target?
-- Tổ chức có thể phát hiện thay đổi privilege, policy hoặc IAM không?
-- Có thể bảo vệ log khỏi chỉnh sửa/xóa trái phép không?
-- Độ trễ, forwarding failure và alerting được giám sát không?
-- Logs có chứa dữ liệu cá nhân ngoài mục tiêu không?
+- Which security events must record actor, action, outcome, timestamp, and target?
+- Can the organization detect privilege, policy, or IAM changes?
+- Are logs protected against unauthorized modification/deletion?
+- Are delivery latency, forwarding failures, and alerting monitored?
+- Do logs capture personal data beyond intended scope?
 
 ### 15.3. Secrets remediation
 
-Nếu configuration file hoặc image chứa password/API key, cần phân biệt **di chuyển cách lưu secret** và **xử lý secret đã lộ**.
+If a configuration file or image contains a password/API key, distinguish **migrating secret storage** from **handling an exposed secret**.
 
-- Đưa secret sang secret manager/identity mechanism thích hợp.
-- Thu hồi hoặc rotate credential bị lộ theo rủi ro và policy.
-- Kiểm tra secret cũ có còn hiệu lực, kể cả ở bản deploy cũ.
-- Xác định nơi secret đã xuất hiện: Git history, CI logs, container layers, monitoring, ticket.
-- Điều chỉnh IAM của secret store và quyền workload; tránh expose toàn bộ secrets vào môi trường nếu không cần.
-- Kiểm tra rotation, restart/reload, cache TTL và rollback strategy.
+- Move secrets into a proper secrets manager/workload identity mechanism.
+- Revoke or rotate exposed credentials per risk and policy.
+- Verify the old secret is no longer valid, including across older deployments.
+- Identify everywhere the secret appeared: Git history, CI logs, container layers, monitoring, tickets.
+- Adjust secret store IAM and workload rights; avoid exposing all secrets into the environment unnecessarily.
+- Test rotation, restarts/reloads, cache TTLs, and rollback strategies.
 
-**Đặt credential vào Kubernetes Secret không tự chứng minh credential được bảo vệ tuyệt đối.** Cần xét RBAC, encryption-at-rest configuration, control plane access, pod env/volume exposure, audit và lifecycle. Secret store là một thành phần trong security design, không thay thế quyền tối thiểu.
+**Placing credentials in a Kubernetes Secret does not guarantee absolute protection.** Examine RBAC, encryption-at-rest config, control-plane access, pod env/volume exposure, auditing, and lifecycle. A secret store is one part of security design, not a replacement for least privilege.
 
-## 16. Source of truth: IaC, GitOps và configuration lifecycle
+## 16. Source of truth: IaC, GitOps, and configuration lifecycle
 
-Một thay đổi thủ công có thể xử lý sự cố ngay nhưng làm lệch nguồn khai báo. **Source of truth** phải được xác định rõ, nếu không lần reconcile sau có thể tái đưa cấu hình lỗi.
+A manual edit may fix an incident immediately yet diverge from the declarative source. **Source of truth** must be clearly defined; otherwise the next reconciliation may reintroduce the flawed configuration.
 
-### 16.1. IaC và GitOps
+### 16.1. IaC and GitOps
 
-| Khái niệm | Ý nghĩa trong remediation |
+| Concept | Meaning in remediation |
 |---|---|
-| **Infrastructure as Code (IaC)** | Quản lý tài nguyên/cấu hình theo khai báo có version và review |
-| **GitOps** | Tự động reconcile actual state về desired state được quản lý theo Git/policy |
-| **Policy as Code** | Diễn đạt một số guardrails dưới dạng quy tắc máy có thể kiểm tra |
-| **Drift detection** | Phát hiện actual state khác source/baseline được phê duyệt |
-| **Drift reconciliation** | Khôi phục về source chuẩn hoặc cập nhật source sau quyết định hợp lệ |
-| **Break-glass change** | Thay đổi khẩn với quyền đặc biệt và kiểm toán, cần reconcile sau |
+| **Infrastructure as Code (IaC)** | Managing resources/configs declaratively with versioning and review |
+| **GitOps** | Automatically reconciling actual state toward Git/policy-managed desired state |
+| **Policy as Code** | Expressing guardrails as machine-checkable rules |
+| **Drift detection** | Detecting when actual state differs from approved source/baseline |
+| **Drift reconciliation** | Reverting to authoritative source or updating source after valid decisions |
+| **Break-glass change** | Audited emergency change with elevated privileges requiring post-incident reconciliation |
 
-### 16.2. Ba loại drift
+### 16.2. Three types of drift
 
-1. **Declared-to-applied drift:** Git đã thay nhưng controller/rollout chưa nhận.
-2. **Applied-to-effective drift:** spec đã cập nhật nhưng runtime hoặc layered overrides làm hành vi khác.
-3. **Policy-to-declared drift:** nguồn Git/IaC tự nó đã lệch baseline mới hoặc policy được duyệt.
+1. **Declared-to-applied drift:** Git changed, yet controller/rollout has not applied it.
+2. **Applied-to-effective drift:** spec updated, yet runtime or layered overrides alter behavior.
+3. **Policy-to-declared drift:** Git/IaC itself diverges from a new baseline or approved policy.
 
-Phải nhận diện đúng loại drift mới chọn được hành động. Reconcile GitOps không thể sửa một baseline sai; sửa Git không giải quyết việc rollout bị kẹt; xem PodSpec không giải quyết được IAM permission đang thừa.
+Identify the right drift type to pick the right action. GitOps reconciliation cannot fix a bad baseline; editing Git will not unstick a stalled rollout; reading a PodSpec will not resolve excess IAM permissions.
 
-### 16.3. Quy trình emergency hotfix
+### 16.3. Emergency hotfix workflow
 
-Trong trường hợp cloud bucket đang public sai, đội trực có thể phải chặn public access ngay qua control plane theo quy trình khẩn, trước khi PR hoàn tất. Khi đó:
+When a cloud bucket is accidentally public, on-call staff may need to block public access immediately via the control plane under emergency procedures before a PR completes. When doing so:
 
-1. Ghi lý do, người phê duyệt, resource ID, thời điểm và thay đổi.
-2. Kiểm chứng public access đã thực sự bị chặn.
-3. Cập nhật source IaC/GitOps tương ứng để reconcile không phục hồi cấu hình sai.
-4. So sánh actual state với template sau khi triển khai.
-5. Điều tra nguyên nhân và test policy để ngăn tái diễn.
-6. Đánh giá liệu đã có dữ liệu bị truy cập trái phép hay không theo quy trình được ủy quyền.
+1. Record rationale, approver, resource ID, timestamp, and exact change.
+2. Verify public access is genuinely blocked.
+3. Update corresponding IaC/GitOps source so reconciliation does not restore the misconfiguration.
+4. Reconcile actual state against templates after deployment.
+5. Investigate root cause and add policy tests to prevent recurrence.
+6. Assess whether unauthorized data access occurred under authorized procedures.
 
-Không nên tự động “revert drift” khi actual state đang là **hotfix an toàn hơn** còn Git chứa config lỗi. Cần quyết định source-of-truth nào đúng ở thời điểm sự cố và cập nhật nó trước khi reconcile.
+Never automatically "revert drift" when actual state is the **safer hotfix** and Git still holds the broken config. Determine which source of truth is right at incident time and update it before reconciling.
 
-### 16.4. Immutable artifact và runtime config
+### 16.4. Immutable artifacts and runtime config
 
-Container images bất biến giúp tạo build có thể truy vết, nhưng config vẫn có thể được nạp từ ConfigMaps, Secrets, env vars, service mesh và cloud provider. Do đó image digest chỉ chứng minh **một phần của runtime state**. Hồ sơ assurance cần gắn artifact với config version/effective policy được dùng khi test.
+Immutable container images provide traceable builds, yet configs can still load from ConfigMaps, Secrets, env vars, service meshes, and cloud providers. An image digest proves only **part of runtime state**. Assurance records must tie artifacts to the config versions/effective policies active during testing.
 
-## 17. Policy as code: phát hiện và chặn tái diễn
+## 17. Policy as code: detecting and blocking recurrence
 
-Policy as code có thể kiểm tra cấu hình trước khi merge, lúc deploy hoặc sau deploy. Ba thời điểm này có ý nghĩa khác nhau.
+Policy as code can check configurations pre-merge, at deployment, or post-deploy. Those three points carry distinct meanings.
 
-| Thời điểm | Loại kiểm tra | Điểm cần nhớ |
+| Stage | Check type | Key caveats |
 |---|---|---|
-| **Pre-commit/PR** | Validate templates, Terraform plans, Helm render, static rules | Không chứng minh runtime đã áp dụng |
-| **Admission/deploy** | Validate tài nguyên được gửi đến API server | Có thể có phạm vi/trạng thái audit/enforce khác nhau |
-| **Runtime/continuous** | Đối chiếu live resources với baseline, drift alerts | Cần freshness, scope, ownership và xử lý exceptions |
+| **Pre-commit/PR** | Validate templates, Terraform plans, Helm renders, static rules | Does not prove runtime applied it |
+| **Admission/deploy** | Validate resources submitted to the API server | Scope and audit/enforce modes may vary |
+| **Runtime/continuous** | Compare live resources against baseline, drift alerts | Requires freshness, scope, ownership, and exception handling |
 
-Các công cụ thường dùng tùy hệ thống có thể gồm OPA/Conftest, Kyverno, Gatekeeper, Terraform policy checks, cloud posture management và custom validations. **Cú pháp rule, admission semantics và phạm vi có thể thay đổi theo phiên bản**, nên ví dụ bên dưới là cấu trúc logic chứ không phải policy chạy được trên mọi công cụ.
+Common tools depending on stack include OPA/Conftest, Kyverno, Gatekeeper, Terraform policy checks, cloud posture management, and custom validations. **Rule syntax, admission semantics, and scope vary by version**, so the example below shows logical structure rather than portable tool syntax.
 
-### 17.1. Policy kiểm tra theo ý nghĩa
+### 17.1. Semantic policy check
 
 ```yaml
-# Mô tả policy ở mức khái niệm, không phải resource Kubernetes chuẩn.
+# Conceptual policy description, not a standard Kubernetes resource.
 policy_id: "POL-CONTAINER-BASELINE-01"
 target: "production application containers"
 requirements:
@@ -665,100 +665,100 @@ verification:
   - "runtime inventory"
 ```
 
-### 17.2. Kiểm thử chính policy
+### 17.2. Testing the policies themselves
 
-Một policy chặn cấu hình nguy hiểm nên có:
+A policy blocking dangerous configurations should include:
 
-- **Positive case:** manifest hợp lệ không bị từ chối sai.
-- **Negative case:** manifest có thiết lập bị cấm bị phát hiện.
-- **Missing-field case:** trường thiếu được xử lý theo baseline.
-- **Exception case:** waiver đúng scope/expiry được áp dụng, ngoài phạm vi thì không.
-- **Mutation case:** các controllers/webhooks khác không tạo trạng thái cuối vi phạm.
-- **Runtime case:** resources được tạo trước khi policy hoạt động được đánh giá và remediation.
+- **Positive cases:** valid manifests are not wrongly rejected.
+- **Negative cases:** manifests with prohibited settings are caught.
+- **Missing-field cases:** omitted fields are handled per baseline.
+- **Exception cases:** properly scoped/unexpired waivers apply; out-of-scope ones do not.
+- **Mutation cases:** other controllers/webhooks do not produce non-compliant final state.
+- **Runtime cases:** resources created before the policy went live are evaluated and remediated.
 
-**Audit mode không bằng enforce mode.** Một policy chạy audit có thể báo vi phạm nhưng không ngăn tài nguyên được tạo; cần ghi rõ claim là *detection* hay *prevention*.
+**Audit mode does not equal enforce mode.** A policy running in audit mode logs violations without blocking resource creation; state clearly whether claims cover *detection* or *prevention*.
 
-### 17.3. Không để policy phá hoạt động chính
+### 17.3. Avoid breaking core operations with policies
 
-Trước khi áp dụng deny cho toàn cluster, nên đánh giá inventory, false positives, workload đặc biệt, platform components và phương án ngoại lệ. Một lộ trình an toàn có thể là audit → rà soát → canary enforce → rollout rộng, tùy mức rủi ro và chính sách triển khai.
+Before enabling cluster-wide deny, evaluate inventory, false positives, special workloads, platform components, and exception workflows. A safe rollout path may proceed audit → review → canary enforce → broad rollout, depending on risk and deployment policy.
 
-Không vì giảm cảnh báo mà để tất cả exceptions vĩnh viễn; cũng không vì muốn “zero violations” mà chặn cả những thành phần cần chạy đúng chức năng.
+Never create permanent exceptions merely to silence alerts, nor block essential components just to achieve "zero violations."
 
-## 18. Kiểm thử remediation: static, integration và runtime
+## 18. Testing remediation: static, integration, and runtime
 
-Một configuration change cần nhiều cấp kiểm chứng vì nguồn sai lệch có thể xuất hiện trước, trong và sau triển khai.
+A configuration change requires multi-level verification because discrepancies can arise before, during, and after deployment.
 
-### 18.1. Lớp kiểm thử
+### 18.1. Verification layers
 
-| Lớp | Điều kiểm chứng | Evidence |
+| Layer | What is verified | Evidence |
 |---|---|---|
-| **Syntax/schema** | YAML/JSON/HCL/Helm template đúng cấu trúc | Validator report |
-| **Policy/semantic** | Values phù hợp baseline và exception | Policy-as-code tests |
-| **Render/plan** | Manifest/plan cuối chứa giá trị mong muốn | Rendered manifest, Terraform plan review |
-| **Integration** | App, network, identity, storage vẫn kết nối được | Positive functional/security tests |
-| **Negative security** | Request/identity/path không được phép bị từ chối | HTTP/network/IAM/TLS tests |
-| **Deployment verification** | Đối tượng thuộc scope nhận đúng config | Rollout/resource revision, actual state |
-| **Runtime/effective** | Security property có hiệu lực với process/workload thực | Authorized runtime inspection, behavior tests |
-| **Resilience/rollback** | Thay đổi không gây outage hoặc tái đưa cấu hình lỗi | Controlled failure tests, rollback policy |
-| **Continuous detection** | Drift hoặc config lỗi tái xuất hiện được báo | Alerts, reconciliation, audit records |
+| **Syntax/schema** | YAML/JSON/HCL/Helm templates structurally valid | Validator reports |
+| **Policy/semantic** | Values match baseline and exceptions | Policy-as-code tests |
+| **Render/plan** | Final rendered manifest/plan contains desired values | Rendered manifests, Terraform plan reviews |
+| **Integration** | App, network, identity, storage still connect | Positive functional/security tests |
+| **Negative security** | Unauthorized requests/identities/paths denied | HTTP/network/IAM/TLS tests |
+| **Deployment verification** | In-scope targets received right configs | Rollout/resource revisions, actual state |
+| **Runtime/effective** | Security properties hold for live processes/workloads | Authorized runtime inspection, behavior tests |
+| **Resilience/rollback** | Changes do not cause outages or reintroduce defects | Controlled failure tests, rollback policies |
+| **Continuous detection** | Drift or recurring misconfigurations trigger alerts | Alerts, reconciliation, audit records |
 
-### 18.2. Hai kiểu test phải đi cùng nhau
+### 18.2. Both test types must go together
 
-**Negative:** một caller không thuộc mạng quản trị không truy cập được management endpoint; worker không gọi destination bị cấm; service account không đọc object tenant khác.
+**Negative:** callers outside the admin network cannot reach management endpoints; workers cannot call forbidden destinations; service accounts cannot read another tenant's objects.
 
-**Positive:** health probes và monitoring được phép vẫn hoạt động; worker gọi DB/queue đúng; role hợp lệ tải file của mình.
+**Positive:** authorized health probes and monitoring keep working; workers reach DB/queues properly; valid roles download their own files.
 
-Nếu chỉ có negative tests, một cấu hình “chặn tất cả” có thể làm dashboard xanh nhưng gây downtime. Nếu chỉ có positive tests, những đường vượt quyền vẫn có thể mở.
+With negative tests alone, a "block everything" config makes dashboards green while causing downtime. With positive tests alone, over-privileged paths can remain open.
 
-### 18.3. Kiểm chứng hiệu lực runtime
+### 18.3. Verifying runtime effectiveness
 
-Đối với Java/Spring, test cần đi qua filter chain/route cấu hình thật; các test helpers mô phỏng principal có thể không chứng minh JWT signature/issuer/audience verification. Với Kubernetes, phải xem workloads thực tế, init/sidecar containers, admission và CNI. Với IAM, cần xác minh quyền của identity mà workload dùng, không phải quyền của operator admin.
+For Java/Spring, tests must traverse the real configured filter chain/routes; test helpers mocking principals may fail to test JWT signature/issuer/audience verification. For Kubernetes, inspect live workloads, init/sidecar containers, admission, and CNI. For IAM, verify the identity actually assumed by the workload—not an operator admin identity.
 
-### 18.4. Mức độ tin cậy của tests
+### 18.4. Reliability of test signals
 
-Một test `403` không chứng minh toàn bộ rủi ro được xử lý nếu API đã gửi job trước khi từ chối. Một NetworkPolicy hợp lệ về YAML không chứng minh CNI đang enforce. Một CloudTrail/audit toggle được bật không chứng minh audit events đầy đủ. Luôn liên kết test với **security property cần chứng minh**, không chỉ giá trị config.
+A `403` test does not prove full risk mitigation if the API already enqueued a job before denying. A syntactically valid NetworkPolicy YAML does not prove CNI enforcement. Enabling a CloudTrail/audit toggle does not prove complete audit events arrive. Always link tests to the **security property to prove**, not just config values.
 
-## 19. Rollout, rollback và quản trị thay đổi
+## 19. Rollout, rollback, and change governance
 
-### 19.1. Chiến lược rollout
+### 19.1. Rollout strategies
 
-| Chiến lược | Khi phù hợp | Điều cần lưu ý |
+| Strategy | When appropriate | Key considerations |
 |---|---|---|
-| **Canary** | Thay security config có nguy cơ lỗi kết nối/tương thích | Thời gian mixed versions, rủi ro instance cũ |
-| **Rolling update** | Workload đủ replica/capacity | Readiness, version skew, policy cho pod mới |
-| **Blue-green** | Cần switch rõ giữa hai môi trường | Drift giữa môi trường, state và dữ liệu |
-| **Change window** | Thay hạ tầng có downtime dự kiến | Business impact, recovery, escalation |
-| **Emergency hotfix** | Exposure đang khẩn, phải containment | Audit, approval, reconciliation về source |
-| **Phased policy enforcement** | Policy mới có thể chặn workloads hợp lệ | Audit, exceptions, canary, enforce |
+| **Canary** | Security config changes risking connectivity/compatibility failures | Mixed-version duration, old-instance risk |
+| **Rolling update** | Workloads with sufficient replicas/capacity | Readiness, version skew, policies for new pods |
+| **Blue-green** | Clean cutover between two environments needed | Cross-environment drift, state and data |
+| **Change window** | Infrastructure edits with expected downtime | Business impact, recovery, escalation |
+| **Emergency hotfix** | Urgent active exposure requiring containment | Auditing, approvals, reconciliation to source |
+| **Phased policy enforcement** | New policies risk blocking valid workloads | Audit, exceptions, canary, enforce |
 
-### 19.2. Rollback có thể làm mất security control
+### 19.2. Rollbacks can drop security controls
 
-Nếu bản config mới gây lỗi TLS tới đối tác, rollback về bản cho phép “trust all” có thể phục hồi kết nối nhưng tái mở đường man-in-the-middle. Cần cân nhắc:
+If a new configuration breaks partner TLS, rolling back to "trust all" restores connectivity yet reopens man-in-the-middle risk. Consider:
 
-1. Có thể roll forward bằng CA/certificate fix đúng chính sách không?
-2. Nếu phải rollback, có giảm exposure hoặc giới hạn mạng/tính năng không?
-3. Ai phê duyệt residual risk, trong thời gian nào?
-4. Source-of-truth, ticket và monitoring có phản ánh actual state không?
-5. Khi nào bắt buộc mở lại finding?
+1. Can we roll forward with a policy-compliant CA/certificate fix?
+2. If rolling back is unavoidable, can we narrow exposure or restrict networks/features?
+3. Who approves residual risk, and for how long?
+4. Do the source of truth, tickets, and monitoring reflect actual state?
+5. When must the finding be reopened?
 
-**Rollback là một quyết định rủi ro, không đơn thuần là thao tác DevOps.** Cấu hình cũ có thể đã được chứng minh không đáp ứng security requirements.
+**Rollback is a risk decision, not merely a DevOps action.** The older configuration may already have been proven non-compliant with security requirements.
 
-### 19.3. Rủi ro trong rollout có nhiều replica
+### 19.3. Risks in multi-replica rollouts
 
-Một Deployment được đánh dấu hoàn tất không chứng minh mọi Job/CronJob/worker/namespace sử dụng cùng baseline. Khi có autoscaling hoặc controller tạo pod mới, template cũ có thể tái đưa config vi phạm. Cần kiểm tra **đường tạo tài nguyên** và policy admission trong suốt lifecycle.
+A completed Deployment does not prove every Job, CronJob, worker, or namespace shares the same baseline. When autoscaling or controllers spawn new pods, stale templates can reintroduce non-compliant configs. Inspect **resource-creation paths** and admission policies across the entire lifecycle.
 
-## 20. Tình huống xuyên suốt: nền tảng học tập nhiều tenant
+## 20. End-to-end scenario: multi-tenant learning platform
 
-### 20.1. Kiến trúc
+### 20.1. Architecture
 
-Giả sử nền tảng gồm:
+Suppose the platform comprises:
 
-- **learning-api:** Spring Boot xử lý quyền learner/teacher.
-- **result-service:** lưu kết quả thi trong PostgreSQL theo tenant.
-- **report-service:** nhận yêu cầu xuất bảng điểm.
-- **report-worker:** tiêu thụ queue và tạo PDF lên object storage.
-- **gateway/ingress:** định tuyến và xác thực một phần request.
-- **Kubernetes/cloud platform:** quản lý workloads, identities và network.
+- **learning-api:** Spring Boot handling learner/teacher permissions.
+- **result-service:** stores exam results in PostgreSQL per tenant.
+- **report-service:** receives score-export requests.
+- **report-worker:** consumes queues and writes PDFs to object storage.
+- **gateway/ingress:** routes and partially authenticates requests.
+- **Kubernetes/cloud platform:** manages workloads, identities, and networking.
 
 ```mermaid
 flowchart LR
@@ -775,114 +775,114 @@ flowchart LR
     NET["Network / CNI Policy"] --> W
 ```
 
-### 20.2. Bốn configuration findings
+### 20.2. Four configuration findings
 
-| Finding | Observed state giả định | Security risk |
+| Finding | Hypothetical observed state | Security risk |
 |---|---|---|
-| **CFG-F01** | Management endpoints của `report-service` được route ra Internet | Lộ thông tin nội bộ hoặc chức năng nhạy cảm theo endpoint |
-| **CFG-F02** | Worker container cho phép privilege escalation | Tăng tác động nếu process bị compromise |
-| **CFG-F03** | Worker có egress rộng tới các mạng không cần thiết | Tăng khả năng SSRF/exfiltration |
-| **CFG-F04** | Workload IAM có quyền đọc/xóa báo cáo nhiều tenant | Blast radius lớn khi identity bị lạm dụng |
+| **CFG-F01** | `report-service` management endpoints routed to Internet | Discloses internal info or sensitive actions depending on endpoint |
+| **CFG-F02** | Worker container allows privilege escalation | Amplifies impact if process is compromised |
+| **CFG-F03** | Worker has broad egress to unneeded networks | Increases SSRF/exfiltration exposure |
+| **CFG-F04** | Workload IAM permits reading/deleting multi-tenant reports | Large blast radius if identity is abused |
 
-### 20.3. Triage khác nhau
+### 20.3. Differentiated triage
 
-CFG-F01 cần xác minh endpoint nào thực exposed, auth/network boundary, profile/env override và public ingress. CFG-F02 cần kiểm tra có được runtime/admission áp dụng và có exception hay không. CFG-F03 cần xem các policy tổng hợp và CNI. CFG-F04 cần đánh giá effective IAM permissions và cả object storage access controls.
+CFG-F01 requires confirming which endpoints are actually exposed, auth/network boundaries, profile/env overrides, and public ingress. CFG-F02 requires checking runtime/admission enforcement and exceptions. CFG-F03 requires inspecting combined policies and CNI. CFG-F04 requires assessing effective IAM permissions alongside object storage access controls.
 
-**Bốn findings có thể tồn tại đồng thời nhưng không phải một remediation duy nhất.** Các controls nằm ở nhiều chủ sở hữu và có phương pháp test khác nhau.
+**Four findings may coexist, yet they do not share a single remediation.** Controls span different owners and require distinct verification methods.
 
-### 20.4. Ma trận kế hoạch xử lý
+### 20.4. Remediation plan matrix
 
-| Finding | Target state | Owner | Evidence sau sửa |
+| Finding | Target state | Owner | Post-fix evidence |
 |---|---|---|---|
-| F01 | Management access chỉ theo network/identity được duyệt | API + Platform | Git config, ingress, HTTP negative/positive tests |
-| F02 | Pod chạy theo securityContext tối thiểu | Platform + Java team | Render, admission, observed spec, startup tests |
-| F03 | Egress theo allow paths | Platform/SRE | NetworkPolicies, CNI checks, allowed/denied network tests |
-| F04 | Role/bucket policy theo least privilege | Cloud IAM + Service owner | Effective IAM evaluation, cross-tenant denied tests |
+| F01 | Management access restricted to approved networks/identities | API + Platform | Git config, ingress, HTTP negative/positive tests |
+| F02 | Pods run with least-privilege securityContext | Platform + Java team | Render, admission, observed specs, startup tests |
+| F03 | Egress limited to allowed paths | Platform/SRE | NetworkPolicies, CNI checks, allowed/denied network tests |
+| F04 | Role/bucket policies follow least privilege | Cloud IAM + Service owner | Effective IAM evaluation, cross-tenant denied tests |
 
-### 20.5. Các tình huống chưa đạt dù CI xanh
+### 20.5. Cases still failing despite green CI
 
-- F01: `application-prod.yml` đúng nhưng một biến môi trường vẫn override.
-- F02: Pod template mới đúng nhưng một Job cũ vẫn chạy với securityContext lỗi.
-- F03: Có default-deny nhưng một policy khác vẫn cho phép toàn bộ egress.
-- F04: Role đã giảm actions nhưng bucket policy vẫn public read.
+- F01: `application-prod.yml` is clean, yet an environment variable still overrides it.
+- F02: New pod template is clean, yet an older Job still spawns with the flawed securityContext.
+- F03: Default-deny exists, yet another policy still allows all egress.
+- F04: Role actions were narrowed, yet the bucket policy still permits public read.
 
-Những trường hợp này chứng minh vì sao **desired state, applied state và effective behavior** phải được đánh giá riêng.
+These demonstrate why **desired state, applied state, and effective behavior** must be evaluated separately.
 
-### 20.6. Kết luận assurance đúng
+### 20.6. Accurate assurance conclusion
 
-**Không phù hợp:** “Tất cả sai cấu hình đã được sửa do policy scan không còn báo.”
+**Inappropriate:** "All misconfigurations are fixed because policy scans report zero findings."
 
-**Phù hợp hơn:** “Ở release R, cluster C và cloud account A, bốn findings F01–F04 đã được đối chiếu với baseline phiên bản B; các resources trong scope được xác minh config và negative/positive tests theo ma trận. Một CronJob thuộc môi trường khác chưa được đánh giá và đang có owner/hạn xử lý; closure chỉ áp dụng phạm vi đã được chứng minh.”
+**More accurate:** "In release R, cluster C, and cloud account A, findings F01–F04 were reconciled against baseline version B; in-scope resources passed config and negative/positive tests per the matrix. One CronJob in another environment remains unassessed with an assigned owner and deadline; closure applies strictly to the verified scope."
 
-Kết luận phù hợp vì công bố rõ **phạm vi, thời điểm, phương pháp, bằng chứng và giới hạn**.
+This conclusion is sound because it explicitly states **scope, timestamp, methodology, evidence, and limitations**.
 
-## 21. Assurance claims và verification matrix
+## 21. Assurance claims and verification matrix
 
-**Configuration assurance** không chỉ chứng minh một giá trị trong file “đúng”, mà phải chứng minh security objective được đáp ứng bằng controls có hiệu lực.
+**Configuration assurance** does not merely prove a config file value is "right"—it proves security objectives are satisfied by effective controls.
 
-### 21.1. Claim phải rõ phạm vi
+### 21.1. Claims must be explicitly scoped
 
-**Quá rộng:** “Cụm Kubernetes đã an toàn.”
+**Overly broad:** "The Kubernetes cluster is secure."
 
-**Có thể kiểm chứng:** “Đối với hai replica `report-worker` thuộc namespace `learning` trên cluster `C` ở release `R`, effective container security configuration đáp ứng baseline `CFG-CON-02`; các chức năng import/export hợp lệ vẫn hoạt động và không phát hiện quyền vượt chuẩn trong các checks đã thực hiện.”
+**Verifiable:** "For the two `report-worker` replicas in namespace `learning` on cluster `C` at release `R`, effective container security configuration satisfies baseline `CFG-CON-02`; legitimate import/export functions operate normally, and no out-of-policy privileges were found in the executed checks."
 
-Claim thứ hai giới hạn **asset, environment, artifact, requirement và test scope**, nên có thể được đánh giá bằng evidence.
+The second claim bounds **asset, environment, artifact, requirement, and test scope**, allowing evidence-based evaluation.
 
-### 21.2. Assurance case dạng cây
+### 21.2. Tree-structured assurance case
 
 ```text
-GOAL: Configuration remediation đáp ứng security objectives
-      cho report-service + report-worker trong scope release R.
+GOAL: Configuration remediation meets security objectives
+      for report-service + report-worker within release R scope.
  |
- +-- CLAIM A: Baseline đúng và được phê duyệt
+ +-- CLAIM A: Baseline is sound and approved
  |     +-- Evidence: requirement IDs, policy version, approvals
  |
- +-- CLAIM B: Sources của cấu hình đã được sửa đúng
- |     +-- Evidence: Git/IaC diff, code review, rendered manifests
+ +-- CLAIM B: Configuration sources were properly updated
+ |     +-- Evidence: Git/IaC diffs, code reviews, rendered manifests
  |
- +-- CLAIM C: Cấu hình mới được áp dụng lên mọi resource thuộc scope
- |     +-- Evidence: deployment revision, resource inventory, image ID
+ +-- CLAIM C: New configs were applied to all in-scope resources
+ |     +-- Evidence: deployment revisions, resource inventory, image IDs
  |
- +-- CLAIM D: Controls thực sự có hiệu lực
+ +-- CLAIM D: Controls are actually effective
  |     +-- Evidence: HTTP, network, IAM, runtime security tests
  |
- +-- CLAIM E: Những hành vi nghiệp vụ hợp lệ vẫn hoạt động
+ +-- CLAIM E: Legitimate business behaviors still operate
  |     +-- Evidence: startup/health, DB, queue, storage positive tests
  |
- +-- CLAIM F: Drift/exception được theo dõi
+ +-- CLAIM F: Drift/exceptions are monitored
        +-- Evidence: policy gates, monitoring, approved exceptions
  |
- +-- ASSUMPTIONS: Test fixtures và identity đại diện cho policy thật
- +-- LIMITATIONS: Provider-managed control plane nằm ngoài scope
+ +-- ASSUMPTIONS: Test fixtures and identities represent real policies
+ +-- LIMITATIONS: Provider-managed control plane is out of scope
 ```
 
 ### 21.3. Claim – acceptance criteria – evidence
 
-| Claim | Acceptance criteria | Evidence phù hợp |
+| Claim | Acceptance criteria | Appropriate evidence |
 |---|---|---|
-| **CLM-CFG-01: Đúng baseline** | Source và runtime state có mapping tới baseline được duyệt | Baseline version, policy-as-code report |
-| **CLM-CFG-02: Không còn cấu hình override sai** | Mọi nguồn effective trong scope được đối chiếu | Runtime property provenance, deployment/env inventory |
-| **CLM-CFG-03: Không lộ management endpoints** | Caller ngoài policy không truy cập chức năng nhạy cảm | Gateway/Actuator config, HTTP negative tests |
-| **CLM-CFG-04: Workload không vượt quyền** | Pod có securityContext đã duyệt và đúng controls hỗ trợ | Pod/admission inventory, runtime checks |
-| **CLM-CFG-05: Network được phân đoạn đúng** | Chỉ đích/protocol hợp lệ được phép qua policy | Policies + CNI support + allowed/denied traffic tests |
-| **CLM-CFG-06: IAM tối thiểu** | Workload chỉ được actions/resource trong policy | Role and resource policy, effective permission tests |
-| **CLM-CFG-07: Dữ liệu/secret được bảo vệ** | Logs, config và storage không lộ credential/PII trái policy | Redaction tests, secret/ACL/retention verification |
-| **CLM-CFG-08: Không suy giảm nghiệp vụ** | API, queue, health và legitimate flows hoạt động | Functional/integration tests, SLO monitoring |
-| **CLM-CFG-09: Rollout bao phủ toàn scope** | Tất cả workload/namespaces/regions trong finding đã được kiểm tra | Resource list, revisions, deployment records |
-| **CLM-CFG-10: Drift được phát hiện** | Cấu hình không được phê duyệt bị chặn/báo theo policy | Policy checks, audit events, reconciliation alerts |
-| **CLM-CFG-11: Residual risk được quản trị** | Ngoại lệ có owner, approval, time limit, verified controls | Risk register, exception review, monitoring |
+| **CLM-CFG-01: Baseline aligned** | Sources and runtime state map to approved baseline | Baseline version, policy-as-code report |
+| **CLM-CFG-02: No faulty overrides** | All effective in-scope sources reconciled | Runtime property provenance, deployment/env inventory |
+| **CLM-CFG-03: No exposed management endpoints** | Out-of-policy callers cannot reach sensitive functions | Gateway/Actuator config, HTTP negative tests |
+| **CLM-CFG-04: Workloads least-privileged** | Pods hold approved securityContext and supporting controls | Pod/admission inventory, runtime checks |
+| **CLM-CFG-05: Network properly segmented** | Only valid destinations/protocols permitted by policy | Policies + CNI support + allowed/denied traffic tests |
+| **CLM-CFG-06: Least-privilege IAM** | Workloads restricted to policy actions/resources | Role and resource policies, effective permission tests |
+| **CLM-CFG-07: Data/secrets protected** | Logs, configs, and storage expose no credentials/PII against policy | Redaction tests, secret/ACL/retention verification |
+| **CLM-CFG-08: No business regression** | APIs, queues, health, and valid flows operate | Functional/integration tests, SLO monitoring |
+| **CLM-CFG-09: Full scope rollout** | All workloads/namespaces/regions in finding checked | Resource lists, revisions, deployment records |
+| **CLM-CFG-10: Drift detected** | Unapproved configs blocked/alerted per policy | Policy checks, audit events, reconciliation alerts |
+| **CLM-CFG-11: Residual risk governed** | Exceptions have owners, approvals, time limits, verified controls | Risk register, exception reviews, monitoring |
 
-### 21.4. Kiểm chứng bằng chứng theo hai hướng
+### 21.4. Bidirectional evidence traceability
 
 **Forward traceability:** requirement → policy → artifact → deployment → test → evidence.
 
-**Backward traceability:** resource ở runtime → config source/version → approval → requirement → risk.
+**Backward traceability:** runtime resource → config source/version → approval → requirement → risk.
 
-Nếu chỉ đi từ Git xuống deployment, có thể bỏ sót resource tạo thủ công ngoài Git. Nếu chỉ nhìn resource đang chạy, có thể không biết vì sao setting đó đúng hoặc ai chịu trách nhiệm duy trì.
+Tracing only top-down from Git misses manually created resources outside Git. Inspecting only running resources loses why a setting exists or who owns maintaining it.
 
-## 22. Hồ sơ remediation và retest có thể kiểm toán
+## 22. Auditable remediation and retest records
 
-### 22.1. Mẫu YAML của một configuration finding
+### 22.1. YAML template for a configuration finding
 
 ```yaml
 finding_id: "CFG-F-DEMO-001"
@@ -897,23 +897,23 @@ resource:
 control:
   baseline_id: "CFG-API-01"
   baseline_version: "2026-demo-v1"
-  requirement: "Management endpoints chỉ được phép qua boundary quản trị"
+  requirement: "Management endpoints permitted only across admin boundary"
 observed:
-  management_exposure: "Có route ngoài phạm vi cho phép"
+  management_exposure: "Route exists outside permitted scope"
   discovery_method: "Approved configuration review and HTTP test"
   evidence: "restricted://<initial-finding-evidence>"
 risk:
-  scenario: "Caller ngoài phạm vi có thể tiếp cận endpoint nhạy cảm"
-  impact: "Lộ thông tin hoặc thao tác quản trị tùy endpoint"
-  priority: "Theo risk assessment của tổ chức"
+  scenario: "Out-of-scope callers can reach sensitive endpoints"
+  impact: "Information disclosure or admin actions depending on endpoint"
+  priority: "Per organizational risk assessment"
 root_cause:
-  configuration_source: "Ingress override không được quản lý cùng app config"
-  systemic_scope: "Kiểm tra các deployments cùng chart"
+  configuration_source: "Ingress override unmanaged alongside app config"
+  systemic_scope: "Check deployments sharing the same chart"
 remediation:
   owner: "application-and-platform-team"
   change_id: "<approved-change-id>"
   source_commit: "<reviewed-commit>"
-  approach: "Hạn chế endpoint exposure và ingress route"
+  approach: "Restrict endpoint exposure and ingress route"
   artifact_digest: "sha256:<approved-image-digest>"
   config_version: "<approved-config-revision>"
 verification:
@@ -924,7 +924,7 @@ verification:
   result: "PENDING"
   retest_evidence: []
 limitations:
-  - "Production region khác chưa nằm trong lần kiểm này"
+  - "Other production regions excluded from this check"
 decision:
   status: "RETEST_PENDING"
   risk_owner: "<authorized-risk-owner>"
@@ -932,74 +932,74 @@ decision:
   reviewed_at: "<verification-timestamp>"
 ```
 
-Đây là **mẫu giả định**, các giá trị trong ngoặc phải được thay bằng thông tin thật. Không đặt `VERIFIED` khi chưa thu thập evidence và kiểm tra cùng phiên bản triển khai.
+This is a **hypothetical template**; bracketed placeholders must be replaced with real values. Never mark `VERIFIED` before collecting evidence and checking the exact deployed version.
 
-### 22.2. Kế hoạch retest riêng cho cấu hình
+### 22.2. Configuration-specific retest plan
 
-| Test ID | Đối tượng | Negative test | Positive test | Evidence |
+| Test ID | Target | Negative test | Positive test | Evidence |
 |---|---|---|---|---|
-| RC-01 | Actuator | Caller không có quyền không xem endpoint nhạy cảm | Health probe được phép hoạt động | HTTP + ingress/runtime |
-| RC-02 | Pod securityContext | Manifest/Pod vi phạm bị cảnh báo/chặn theo policy | Workload hợp lệ khởi động | Policy test + observed resources |
-| RC-03 | Egress | Worker không tới địa chỉ test bị cấm | DB/queue/partner được duyệt hoạt động | Network telemetry + integration |
-| RC-04 | IAM | Workload không đọc/xóa object ngoài scope | Ghi file trong scope được phép | Identity-based access test |
-| RC-05 | TLS | Client từ chối hostname/cert sai | Client kết nối server đáng tin | TLS integration tests |
-| RC-06 | Logging | Secret giả không xuất hiện trong log | Audit events cần thiết vẫn có | Redacted logs + config |
-| RC-07 | Multi-instance | Không có replica với config lỗi | Mọi instance healthy | Inventory + revisions |
-| RC-08 | Drift | Config không được duyệt bị phát hiện | Reconciliation về bản chuẩn khi phù hợp | Alert/policy reconciliation |
+| RC-01 | Actuator | Unauthorized callers cannot view sensitive endpoints | Approved health probes succeed | HTTP + ingress/runtime |
+| RC-02 | Pod securityContext | Non-compliant manifests/Pods alerted/blocked per policy | Valid workloads start normally | Policy tests + observed resources |
+| RC-03 | Egress | Worker cannot reach forbidden test addresses | Approved DB/queue/partner paths work | Network telemetry + integration |
+| RC-04 | IAM | Workload cannot read/delete out-of-scope objects | In-scope file writes succeed | Identity-based access tests |
+| RC-05 | TLS | Client rejects invalid hostnames/certs | Client connects to trusted servers | TLS integration tests |
+| RC-06 | Logging | Synthetic secret does not appear in logs | Required audit events still emitted | Redacted logs + configs |
+| RC-07 | Multi-instance | Zero replicas retain flawed config | All instances healthy | Inventory + revisions |
+| RC-08 | Drift | Unapproved configs detected | Reconciles to baseline when appropriate | Alerts/policy reconciliation |
 
-### 22.3. Đánh giá outcome của retest
+### 22.3. Evaluating retest outcomes
 
-| Outcome | Ý nghĩa | Hành động |
+| Outcome | Meaning | Action |
 |---|---|---|
-| **PASS** | Test chạy và đúng acceptance criteria trong scope | Lưu evidence, xét điều kiện closure |
-| **FAIL** | Vẫn vi phạm requirement hoặc tạo regression | Rework, risk reassessment |
-| **PARTIAL** | Một số resource/đường đã đạt, số khác chưa | Giữ finding mở hoặc tách scope rõ |
-| **INCONCLUSIVE** | Không đủ dữ liệu hoặc môi trường/test harness không đáng tin | Sửa test, kiểm tra lại |
-| **SKIPPED / NOT_RUN** | Test chưa được thực hiện | Không tính là pass |
-| **NOT_APPLICABLE** | Không áp dụng theo architecture/requirement đã được xác minh | Ghi rationale, reviewer và scope |
+| **PASS** | Tests executed and satisfy acceptance criteria in scope | Store evidence, evaluate closure |
+| **FAIL** | Still violates requirements or causes regression | Rework, reassess risk |
+| **PARTIAL** | Some resources/paths pass, others fail | Keep finding open or split scope explicitly |
+| **INCONCLUSIVE** | Insufficient data or unreliable test environment/harness | Fix test, re-run |
+| **SKIPPED / NOT_RUN** | Test not executed | Never count as pass |
+| **NOT_APPLICABLE** | Does not apply per verified architecture/requirement | Record rationale, reviewer, and scope |
 
-**Một test pass ở một Pod không đủ để kết luận toàn Deployment đã đạt** nếu còn replica, InitContainer, Job hoặc region chưa được kiểm.
+**A passing test on one Pod does not clear an entire Deployment** if other replicas, InitContainers, Jobs, or regions remain untested.
 
-## 23. Những trường hợp remediation chưa hoàn tất
+## 23. Cases of incomplete remediation
 
-### 23.1. Đã sửa source, nhưng runtime còn giá trị lỗi
+### 23.1. Source fixed, yet runtime holds flawed values
 
-Nguyên nhân có thể do config override, rollout chưa xong hoặc process chưa reload. Hành động:
+Causes may include config overrides, unfinished rollouts, or unreloaded processes. Actions:
 
-- Đối chiếu Git commit với deployment revision và config sources.
-- Kiểm tra required restart/reload behavior cho setting cụ thể.
-- Đánh giá mỗi instance thuộc scope, không chỉ một pod.
-- Retest control ở runtime sau khi rollout hoàn tất.
+- Reconcile Git commits against deployment revisions and config sources.
+- Verify required restart/reload behavior for the specific setting.
+- Assess every in-scope instance, not just one pod.
+- Retest the control at runtime once rollout finishes.
 
-### 23.2. Đã áp dụng policy, nhưng chưa enforce
+### 23.2. Policy applied, yet unenforced
 
-Một policy engine đang chạy `audit` có thể tạo violations, không tự deny. Cần tách claim **phát hiện** và **ngăn chặn**, đồng thời kiểm tra effective admission mode và policy coverage.
+A policy engine in `audit` mode generates violations without denying creation. Separate **detection** from **prevention** claims, and verify effective admission modes and policy coverage.
 
-### 23.3. Đã bật default deny, nhưng rule khác vẫn mở
+### 23.3. Default deny enabled, yet another rule permits traffic
 
-Trong Kubernetes, các NetworkPolicies áp dụng được kết hợp theo union cho phép ở mỗi hướng. Phải kiểm tra tất cả policy chọn pod và enforcement của CNI. Không suy từ tên `default-deny` rằng mọi egress bị chặn.
+In Kubernetes, applicable NetworkPolicies combine as an allow union per direction. Inspect all policies selecting the pod and CNI enforcement. Never infer from the name `default-deny` that all egress is blocked.
 
-### 23.4. Tắt public route nhưng direct access còn mở
+### 23.4. Public route closed, yet direct access stays open
 
-Một ingress rule có thể chặn Internet, nhưng load balancer khác hoặc service endpoint nằm ngoài gateway vẫn reachable. Kiểm chứng ranh giới phải bao quát các paths trong scope, có cả host/network identity.
+An ingress rule may block the Internet while another load balancer or service endpoint outside the gateway remains reachable. Boundary verification must cover all in-scope paths, including host/network identities.
 
-### 23.5. Cloud role đã giảm nhưng resource policy còn mở
+### 23.5. Cloud role narrowed, yet resource policy stays open
 
-Effective permissions có thể đến từ identity policy, resource policy, trust relationship và các cơ chế khác. Cần test trên principal/resource thực, không chỉ đọc một policy document.
+Effective permissions combine identity policies, resource policies, trust relationships, and other mechanisms. Test against actual principals/resources rather than reading one policy document.
 
-### 23.6. Exception cũ không còn phù hợp
+### 23.6. Old exception no longer appropriate
 
-Một exception mở port chỉ để chuyển đổi hạ tầng có thể hết hạn hoặc business context đổi. Không được tiếp tục coi deviation là hợp lệ chỉ vì nó từng được phê duyệt. Cần reassessment trigger và thông báo owner.
+An exception opening a port strictly for infrastructure migration may expire or outlive its business context. Never continue treating a deviation as valid merely because it was once approved. Set reassessment triggers and notify owners.
 
-### 23.7. Scanner báo “đã compliant” do không còn inventory
+### 23.7. Scanner reports "compliant" after losing inventory
 
-Nếu workload biến mất khỏi scanner nhưng vẫn tồn tại, “0 violations” có thể phản ánh **coverage loss**. Cần theo dõi inventory completeness, freshness và data collection errors; không đánh đồng missing data với safe.
+If a workload vanishes from a scanner while still running, "0 violations" may reflect **coverage loss**. Monitor inventory completeness, freshness, and collection errors; never equate missing data with secure.
 
-## 24. Quản lý ngoại lệ và rủi ro còn lại
+## 24. Exception and residual risk management
 
-Một số cấu hình cần khác baseline, ví dụ workload đặc biệt có yêu cầu host devices hoặc một dịch vụ legacy chưa tương thích với mTLS mới. Những trường hợp này cần một **exception có điều kiện** thay vì vô hiệu policy trên toàn cluster.
+Some configurations legitimately diverge from baselines—e.g., a special workload needing host devices or a legacy service incompatible with newer mTLS. These require a **conditional exception** rather than disabling cluster-wide policies.
 
-### 24.1. Mẫu exception tối thiểu
+### 24.1. Minimal exception template
 
 ```yaml
 exception_id: "CFG-EX-DEMO-01"
@@ -1009,17 +1009,17 @@ scope:
   cluster: "cluster-C"
   namespace: "conversion-test"
   workload: "legacy-conversion-worker"
-reason: "Native plugin chưa tương thích một phần hardening baseline"
+reason: "Native plugin not yet compatible with part of hardening baseline"
 deviation:
   property: "readOnlyRootFilesystem"
   approved_value: false
 residual_risk:
-  scenario: "Process có thể ghi vào root filesystem của container"
-  impact: "Tăng rủi ro thay đổi file trong container nếu bị compromise"
+  scenario: "Process can write to the container root filesystem"
+  impact: "Increased file tampering risk inside container if compromised"
 compensating_controls:
-  - "Workload identity quyền tối thiểu"
-  - "Giới hạn ingress/egress và nguồn input"
-  - "Runtime monitoring có alert"
+  - "Least-privilege workload identity"
+  - "Restricted ingress/egress and input sources"
+  - "Runtime monitoring with alerting"
 verification:
   - "Network negative tests"
   - "IAM permission checks"
@@ -1027,231 +1027,231 @@ verification:
 owner: "conversion-service-owner"
 approved_by: "<authorized-risk-approver>"
 expires_at: "<approved-expiry-date>"
-remediation_plan: "Thay native plugin, chuyển sang read-only root filesystem"
+remediation_plan: "Replace native plugin and switch to read-only root filesystem"
 reassessment_triggers:
-  - "Thay plugin hoặc image"
-  - "Thay đổi network exposure"
-  - "Lỗ hổng mới hoặc tín hiệu khai thác"
+  - "Plugin or image changed"
+  - "Network exposure changed"
+  - "New vulnerability or exploitation signal"
 status: "CONDITIONAL_ACCEPTANCE"
 ```
 
-**Ngoại lệ chỉ có giá trị trong scope/điều kiện đã duyệt.** Không dùng lý do “cần chạy ứng dụng” để miễn trừ vô thời hạn. Policy engine cần phân biệt waiver hợp lệ với resource không có exception, đồng thời báo khi hết hạn.
+**Exceptions are valid only within approved scope/conditions.** Never cite "need the app to run" for indefinite exemptions. Policy engines must distinguish valid waivers from unexempted resources and flag expirations.
 
-### 24.2. Mitigation không thay cho sửa gốc
+### 24.2. Mitigation does not replace root fixes
 
-Một WAF rule hoặc network restriction có thể giảm exposure nhưng không loại bỏ root cause ở ứng dụng. Nếu yêu cầu remediation là sửa object authorization, thì chặn một pattern URL không đồng nghĩa control đã được triển khai đúng. Hồ sơ nên ghi rõ **mitigated pending fix** và các điều kiện được kiểm chứng.
+A WAF rule or network restriction can reduce exposure without eliminating an application root cause. If remediation requires fixing object authorization, blocking a URL pattern does not mean the control is properly implemented. Records should state **mitigated pending fix** alongside verified conditions.
 
-### 24.3. Khi nào cần escalation?
+### 24.3. When to escalate?
 
-- Finding thực tế có nguy cơ cao hoặc đang bị khai thác.
-- Asset critical mất control bảo mật quan trọng.
-- Không thể xử lý trong SLA đã duyệt.
-- Ngoại lệ hết hạn hoặc compensating control không còn hiệu lực.
-- Việc thay cấu hình có thể gây outage lớn hoặc ảnh hưởng kỳ thi.
-- Có bằng chứng truy cập trái phép tới dữ liệu cá nhân/điểm thi.
+- Real finding carries high risk or active exploitation.
+- Critical asset loses an essential security control.
+- Cannot remediate within the approved SLA.
+- Exception expires or compensating controls lose effectiveness.
+- Configuration changes risk major outages or disrupting exams.
+- Evidence indicates unauthorized access to personal data/exam scores.
 
-Trường hợp có dấu hiệu xâm nhập hoặc lộ dữ liệu thật, cần phối hợp incident response và bảo toàn bằng chứng theo quy trình riêng; không xử lý như một ticket cấu hình thông thường.
+Where indicators of compromise or real data leakage exist, coordinate with incident response and preserve evidence under dedicated procedures rather than treating it as a routine config ticket.
 
-## 25. Ownership và trách nhiệm vận hành
+## 25. Ownership and operational accountability
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Service owner** | Định nghĩa business criticality và chịu trách nhiệm xử lý finding |
-| **Platform/SRE** | Kiểm soát deployment, Kubernetes/network, monitoring, recovery |
-| **App/Java team** | Cấu hình Spring, identity integration, logging và test code |
-| **Cloud/IAM team** | Role, resource policies, cloud control plane và least privilege |
-| **Security architecture/AppSec** | Baseline, requirements, threat model và security review |
-| **Vulnerability/configuration management** | Inventory, drift, SLA, findings, exception lifecycle |
-| **Risk owner** | Chấp nhận residual risk theo thẩm quyền, không tự động là người vận hành |
-| **Release/change approver** | Phê duyệt thay đổi và điều kiện rollout/rollback |
-| **Audit/assurance reviewer** | Kiểm tra scope, independence, provenance và chất lượng evidence |
+| **Service owner** | Define business criticality and own finding remediation |
+| **Platform/SRE** | Control deployments, Kubernetes/networking, monitoring, recovery |
+| **App/Java team** | Spring configurations, identity integration, logging, and test code |
+| **Cloud/IAM team** | Roles, resource policies, cloud control plane, and least privilege |
+| **Security architecture/AppSec** | Baselines, requirements, threat models, and security reviews |
+| **Vulnerability/configuration management** | Inventory, drift, SLAs, findings, exception lifecycles |
+| **Risk owner** | Accept residual risk within authority; not automatically the operator |
+| **Release/change approver** | Approve changes and rollout/rollback conditions |
+| **Audit/assurance reviewer** | Inspect scope, independence, provenance, and evidence quality |
 
-### Ví dụ phân định trách nhiệm
+### Accountability example
 
-Một finding mở `/actuator/env` có thể cần nhóm Java sửa property, platform chỉnh ingress, SRE triển khai, AppSec xác minh access policy và service owner xác nhận ảnh hưởng nghiệp vụ. Nếu không có người điều phối, mỗi nhóm có thể tuyên bố “phần của mình đã xong” trong khi đường public vẫn mở.
+A finding exposing `/actuator/env` may require Java devs to fix properties, Platform to adjust ingress, SRE to deploy, AppSec to verify access policies, and the service owner to confirm business impact. Without a coordinator, each team may declare "my part is done" while the public path stays open.
 
-**Một finding chỉ nên có một trạng thái end-to-end rõ ràng**, dù remediation gồm nhiều tasks ở các nhóm. Có thể tách subtasks nhưng cần đối soát theo acceptance criteria chung.
+**A finding should carry one clear end-to-end status**, even when remediation spans subtasks across teams. Split subtasks if helpful, reconciled against shared acceptance criteria.
 
-## 26. Metrics cho chương trình configuration remediation
+## 26. Metrics for a configuration remediation program
 
-| Chỉ số | Giá trị sử dụng | Cảnh báo diễn giải |
+| Metric | Value | Interpretation caveats |
 |---|---|---|
-| **Configuration inventory coverage** | Tỷ lệ resources có owner, config source và baseline | Asset thiếu inventory không có nghĩa compliant |
-| **Effective compliance coverage** | Phần trăm resources đáp ứng controls sau runtime verification | Chỉ static scan dễ gây đánh giá sai |
-| **Time to triage** | Từ detection đến owner, scope, priority | Nhanh không đồng nghĩa chính xác |
-| **Time to contain** | Từ phát hiện risk khẩn đến control tạm có hiệu lực | Contained không đồng nghĩa fixed |
-| **Time to verified remediation** | Từ finding đến retest/closure trên runtime | Nên đo riêng với thời gian merge/apply |
-| **Drift detection latency** | Thời gian phát hiện thay đổi ngoài source/policy | Cần đo freshness và collector health |
-| **Drift recurrence** | Cấu hình lỗi tái xuất hiện sau fix/rollback | Cần mapping resource và root cause |
-| **Policy gate effectiveness** | Rule ngăn sai trước deploy hoặc cảnh báo đúng | Xem false positives, false negatives và audit/enforce |
-| **Exception age/expiry** | Ngoại lệ quá hạn hoặc thiếu controls | Không nên tối ưu bằng cách xóa hồ sơ |
-| **Failed retest / reopen rate** | Bản sửa chỉ một phần hoặc bị tái đưa lỗi | Khuyến khích học từ nguyên nhân |
-| **Change-caused security regressions** | Security fix tạo sai lệch/hỏng control khác | Đánh giá chất lượng kế hoạch test |
-| **Business availability after hardening** | SLO, health, latency sau thay đổi | Không đổi an toàn lấy outage không kiểm soát |
-| **Evidence completeness** | Closure có policy, artifact, runtime và test evidence | Đầy đủ trường không có nghĩa bằng chứng đúng |
+| **Configuration inventory coverage** | Share of resources with owners, config sources, and baselines | Uninventoried assets do not equal compliant |
+| **Effective compliance coverage** | Percentage of resources meeting controls post-runtime verification | Static scans alone distort assessments |
+| **Time to triage** | Detection to owner, scope, and priority | Fast does not mean accurate |
+| **Time to contain** | Urgent risk detection to active interim control | Contained does not mean fixed |
+| **Time to verified remediation** | Finding to runtime retest/closure | Measure separately from merge/apply time |
+| **Drift detection latency** | Time to catch out-of-source/policy changes | Requires measuring freshness and collector health |
+| **Drift recurrence** | Defective configs reappearing after fixes/rollbacks | Needs resource mapping and root cause |
+| **Policy gate effectiveness** | Rules blocking errors pre-deploy or alerting accurately | Watch false positives, false negatives, and audit/enforce |
+| **Exception age/expiry** | Overdue exceptions or those missing controls | Never optimize by deleting records |
+| **Failed retest / reopen rate** | Partial fixes or reintroduced defects | Encourages learning from root causes |
+| **Change-caused security regressions** | Security fixes breaking/drifting other controls | Reflects test plan quality |
+| **Business availability after hardening** | SLOs, health, latency post-change | Never trade security for uncontrolled outages |
+| **Evidence completeness** | Closures holding policy, artifact, runtime, and test evidence | Complete fields do not prove accurate evidence |
 
-### Không tối ưu chỉ số bằng cách giảm kiểm tra
+### Do not optimize metrics by reducing checks
 
-Nếu chỉ đo số “noncompliant findings”, nhóm có thể disable rule, suppress hàng loạt hoặc ngừng thu thập dữ liệu. Một chương trình assurance trưởng thành nên đánh giá **mức độ kiểm kê đầy đủ, khả năng chứng minh control có hiệu lực, thời gian xử lý rủi ro cao và tỷ lệ tái diễn**, không chỉ một con số dashboard.
+If measured solely by "noncompliant findings," teams might disable rules, bulk-suppress alerts, or stop collecting data. A mature assurance program measures **inventory completeness, ability to prove control effectiveness, high-risk remediation time, and recurrence rates**—not just one dashboard number.
 
-## 27. Những sai lầm thường gặp
+## 27. Common pitfalls
 
-| Sai lầm | Vì sao nguy hiểm? | Cách khắc phục |
+| Mistake | Why dangerous? | Fix |
 |---|---|---|
-| Chỉ sửa file YAML rồi đóng finding | Không chứng minh runtime nhận thay đổi | Source → deploy → effective validation |
-| Chỉ nhìn scanner compliant | Có thể thiếu inventory hoặc policy coverage | Coverage/freshness/runtime evidence |
-| Coi “default deny” luôn chặn hết | Policy khác có thể allow, CNI có thể không enforce | Evaluate all policies và behavior tests |
-| Chỉ test một replica/region | Các instances khác còn config cũ | Scope inventory và từng workload |
-| Dùng cấu hình mạnh nhưng không test tích hợp | Gây outage rồi rollback insecure | Positive + negative tests, canary |
-| Đặt tất cả secrets vào env vars rồi xem là đủ | Quyền process/log/debug có thể làm lộ | Secret lifecycle, least privilege, redaction |
-| Chỉ giảm IAM ở identity policy | Resource-based policy có thể vẫn cho phép | Effective permissions và resource policy review |
-| Đóng ingress nhưng giữ direct route | Boundary có thể bị bypass | End-to-end reachability inventory |
-| Chặn CORS rồi coi như đã fix BOLA | CORS không thay server authorization | Test object/function/property permissions |
-| Tắt CSRF vì “REST stateless” | Cookie/Basic credentials có thể vẫn ambient | Threat model actual authentication flow |
-| Bật policy ở audit mode rồi nói đã chặn | Audit không phải enforce | Ghi rõ prevention/detection claims |
-| Hotfix runtime nhưng không cập nhật IaC | Reconcile lại config lỗi | Reconcile source-of-truth ngay sau hotfix |
-| Rollback không mở lại finding | Security risk tái xuất hiện | Versioned findings + drift alerts |
-| Chấp nhận ngoại lệ không owner hoặc hết hạn | Rủi ro tồn tại không kiểm soát | Scoped waiver, expiry, reassessment |
-| Cấu hình log ít hơn nên thiếu audit | Khó phát hiện/điều tra vi phạm | Data minimization và event quality |
-| Không kiểm tra init containers/sidecars | Một phần workload ngoài baseline | Inventory mọi container/entry point |
-| Xem “not reproducible” là fixed | Test có thể sai hoặc môi trường khác | Inconclusive + điều tra và retest |
+| Editing YAML and immediately closing finding | Does not prove runtime picked up the change | Source → deploy → effective validation |
+| Looking only at scanner compliant status | May lack inventory or policy coverage | Coverage/freshness/runtime evidence |
+| Assuming "default deny" blocks everything | Other policies may allow; CNI might not enforce | Evaluate all policies and behavior tests |
+| Testing only one replica/region | Other instances retain old configs | Scope inventory and every workload |
+| Applying strict configs without integration tests | Triggers outages and insecure rollbacks | Positive + negative tests, canaries |
+| Putting all secrets in env vars as "good enough" | Process/log/debug rights can still leak | Secret lifecycle, least privilege, redaction |
+| Narrowing IAM only on identity policies | Resource-based policies may still permit access | Effective permissions and resource policy review |
+| Closing ingress while keeping direct routes | Boundaries can be bypassed | End-to-end reachability inventory |
+| Blocking CORS and assuming BOLA is fixed | CORS does not replace server authorization | Test object/function/property permissions |
+| Disabling CSRF for "stateless REST" | Cookie/Basic credentials may remain ambient | Threat-model actual authentication flows |
+| Enabling policy in audit mode and claiming blocked | Audit is not enforce | Clearly separate prevention/detection claims |
+| Runtime hotfixes without updating IaC | Reconciliation restores defective config | Reconcile source of truth right after hotfix |
+| Rollbacks failing to reopen findings | Security risks reappear | Versioned findings + drift alerts |
+| Accepting unowned or expired exceptions | Risks persist unmanaged | Scoped waivers, expiry, reassessment |
+| Logging less and losing audit visibility | Hampers violation detection/investigation | Data minimization and event quality |
+| Ignoring init containers/sidecars | Parts of workloads escape baselines | Inventory every container/entry point |
+| Treating "not reproducible" as fixed | Tests may be wrong or environments differ | Inconclusive + investigate and retest |
 
-## 28. Checklist remediation cấu hình
+## 28. Configuration remediation checklist
 
-### A. Intake và risk assessment
+### A. Intake and risk assessment
 
-- [ ] Finding có asset/resource ID, environment, owner, phiên bản và evidence?
-- [ ] Baseline/security requirement nào bị vi phạm đã được xác nhận?
-- [ ] Có đối chiếu desired/applied/effective configuration?
-- [ ] Có xem exposure, exploitability, business impact, affected scope?
-- [ ] Có phát hiện duplicate, false positive hoặc exception hiện hành?
-- [ ] Có escalation/containment khi rủi ro nghiêm trọng hoặc incident?
+- [ ] Finding includes asset/resource ID, environment, owner, version, and evidence?
+- [ ] Violated baseline/security requirement confirmed?
+- [ ] Desired/applied/effective configurations reconciled?
+- [ ] Exposure, exploitability, business impact, and affected scope assessed?
+- [ ] Duplicates, false positives, or active exceptions checked?
+- [ ] Escalation/containment triggered for severe risk or incidents?
 
-### B. Root cause và thiết kế fix
+### B. Root cause and fix design
 
-- [ ] Biết config source, precedence, override và controller nào đang quản lý?
-- [ ] Đã đánh giá blast radius trên environments, clusters, namespaces, tenants?
-- [ ] Có target config và acceptance criteria đo được?
-- [ ] Có positive tests cho luồng hợp lệ và negative security tests?
-- [ ] Đã kiểm tra tác động tới networking, IAM, TLS, health, logging và availability?
-- [ ] Có rollback/roll-forward, exception/mitigation theo thẩm quyền nếu cần?
+- [ ] Config source, precedence, overrides, and managing controllers identified?
+- [ ] Blast radius assessed across environments, clusters, namespaces, and tenants?
+- [ ] Target config and measurable acceptance criteria defined?
+- [ ] Positive tests for valid flows and negative security tests prepared?
+- [ ] Impact on networking, IAM, TLS, health, logging, and availability checked?
+- [ ] Rollback/roll-forward and authorized exceptions/mitigations ready if needed?
 
-### C. Build, policy và triển khai
+### C. Build, policy, and deployment
 
-- [ ] Thay đổi nằm trong source-of-truth hoặc emergency hotfix được reconcile?
-- [ ] Git/IaC/Helm review và policy-as-code tests đạt?
-- [ ] Rendered/deployment plan phản ánh giá trị đúng?
-- [ ] Có build, config revision, resource IDs và approval để truy vết?
-- [ ] Có canary/rolling/change window và điều kiện dừng?
-- [ ] Đã kiểm tra admission, sidecars, Jobs, autoscaling và policy mode?
+- [ ] Change resides in source of truth or emergency hotfix reconciled?
+- [ ] Git/IaC/Helm reviews and policy-as-code tests passed?
+- [ ] Rendered/deployment plans reflect accurate values?
+- [ ] Build, config revision, resource IDs, and approvals linked for traceability?
+- [ ] Canary/rolling/change window and stop conditions defined?
+- [ ] Admission, sidecars, Jobs, autoscaling, and policy modes checked?
 
 ### D. Effective verification
 
-- [ ] Mọi resource thuộc finding scope có cấu hình mới?
-- [ ] Đã xác minh runtime behavior, không chỉ source/pod spec?
-- [ ] Các đường không được phép bị chặn theo requirement?
-- [ ] Các chức năng hợp lệ, health/monitoring và dependencies vẫn hoạt động?
-- [ ] Có xem alternate ingress, direct service access, inherited IAM/policies?
-- [ ] Không có secret/PII exposure hoặc logging regression?
-- [ ] Retest results phân biệt PASS/FAIL/PARTIAL/INCONCLUSIVE/SKIPPED?
+- [ ] Every resource in finding scope holds the new configuration?
+- [ ] Runtime behavior verified, not just source/pod specs?
+- [ ] Unauthorized paths blocked per requirement?
+- [ ] Valid functions, health/monitoring, and dependencies remain operational?
+- [ ] Alternate ingress, direct service access, and inherited IAM/policies reviewed?
+- [ ] No secret/PII exposure or logging regressions?
+- [ ] Retest results distinguish PASS/FAIL/PARTIAL/INCONCLUSIVE/SKIPPED?
 
-### E. Closure và hoạt động liên tục
+### E. Closure and continuous operations
 
-- [ ] Evidence đầy đủ: baseline, finding, PR, config version, rollout, tests, runtime?
-- [ ] Có reviewer/sign-off và closure đúng phạm vi?
-- [ ] Residual risk/exception có owner, scope, expiry và verified controls?
-- [ ] Drift monitoring/admission/policy gates ngăn lỗi tái diễn?
-- [ ] Có trigger review lại khi config, threat, runtime hoặc exposure thay đổi?
-- [ ] Findings và trạng thái ở security tracker, risk register và deployment records nhất quán?
+- [ ] Evidence complete: baseline, finding, PR, config version, rollout, tests, runtime?
+- [ ] Reviewer/sign-off and properly scoped closure recorded?
+- [ ] Residual risks/exceptions carry owners, scope, expiry, and verified controls?
+- [ ] Drift monitoring/admission/policy gates prevent recurrence?
+- [ ] Re-review triggers set for config, threat, runtime, or exposure changes?
+- [ ] Findings and statuses consistent across security trackers, risk registers, and deployment records?
 
-Checklist giúp quá trình có cấu trúc. **Một đáp án “đạt baseline” chỉ có giá trị assurance khi phần cấu hình được kiểm tra thực sự chi phối security behavior của tài sản thuộc scope.**
+Checklists bring structure. **A "baseline compliant" result holds assurance value only when the inspected configurations truly govern the security behavior of in-scope assets.**
 
-## 29. Bài tập tình huống
+## 29. Scenario exercise
 
-Một hệ thống Java/Spring Boot xử lý hồ sơ và kết quả thi có ba môi trường production ở hai region. Sau một kỳ review cấu hình, báo cáo ghi:
+A Java/Spring Boot system handling records and exam results runs three production environments across two regions. Following a configuration review, the report lists:
 
-1. **CFG-A:** `report-service` dùng `management.endpoints.web.exposure.include: "*"` trong một environment variable, dù Git đã giới hạn danh sách; một ingress phụ định tuyến tới management port.
-2. **CFG-B:** `report-worker` có NetworkPolicy `default-deny-egress`, nhưng một policy khác trong namespace cho phép `0.0.0.0/0`; worker phải truy cập DB/queue/đối tác được phê duyệt.
-3. **CFG-C:** IAM role của worker cho phép đọc/xóa toàn bộ file báo cáo; bucket policy có một rule public read cũ.
-4. **CFG-D:** Một Helm chart mới đã thêm `allowPrivilegeEscalation: false` nhưng CronJob cũ tạo pods từ chart version trước; production vẫn có công việc batch cuối tuần.
+1. **CFG-A:** `report-service` uses `management.endpoints.web.exposure.include: "*"` in an environment variable even though Git restricted the list; a secondary ingress routes to the management port.
+2. **CFG-B:** `report-worker` has NetworkPolicy `default-deny-egress`, yet another policy in the namespace allows `0.0.0.0/0`; the worker must reach approved DB/queue/partner endpoints.
+3. **CFG-C:** Worker IAM role permits reading/deleting all report files; the bucket policy contains an old public-read rule.
+4. **CFG-D:** A new Helm chart added `allowPrivilegeEscalation: false`, yet an older CronJob spawns pods from the prior chart version; production still runs weekend batch jobs.
 
-Đội phát triển merge PR sửa application YAML và NetworkPolicy. Terraform plan cũng đã được duyệt. CI báo policy checks pass nhưng chưa có rollout hoàn tất.
+Developers merge PRs fixing application YAML and NetworkPolicies. Terraform plans are also approved. CI reports policy checks passing, yet rollouts remain incomplete.
 
-### Nhiệm vụ
+### Tasks
 
-1. Đối với từng finding, nêu **desired**, **applied** và **effective** state cần kiểm chứng.
-2. Xác định nguồn cấu hình nào có thể override hoặc tạo drift.
-3. Phân tích risk, exposure và blast radius của bốn findings mà không chỉ dựa vào severity.
-4. Đề xuất thứ tự remediation khi nền tảng đang phục vụ kỳ thi, có điều kiện containment.
-5. Thiết kế target configuration cho management endpoints và acceptance criteria ở ứng dụng lẫn ingress.
-6. Giải thích vì sao một NetworkPolicy `default-deny` chưa chứng minh F-B được sửa.
-7. Viết ma trận positive/negative egress tests mà không gây tác động tới hạ tầng ngoài phạm vi.
-8. Đề xuất cách kiểm tra effective IAM permissions và bucket policy bằng dữ liệu giả.
-9. Nêu phương án cập nhật CronJob/source chart và kiểm tra việc tạo pod mới.
-10. Thiết kế kế hoạch rollout và rollback sao cho không tái đưa cấu hình lỗi.
-11. Lập bảng `finding → baseline → root cause → owner → remediation → evidence → retest status`.
-12. Viết hai assurance claims có scope và limitations, nêu điều kiện chưa thể đóng finding.
-13. Thiết kế một policy-as-code gate và một continuous drift alert cho lỗi có khả năng tái diễn.
-14. Nếu nhóm phải tạm mở một egress rule để xử lý sự cố, đề xuất exception có owner, expiry và controls.
+1. For each finding, specify **desired**, **applied**, and **effective** states requiring verification.
+2. Identify which configuration sources can override or introduce drift.
+3. Analyze risk, exposure, and blast radius across the four findings beyond mere severity labels.
+4. Propose a remediation sequence while the platform serves live exams, including containment steps.
+5. Design target configs for management endpoints and acceptance criteria across both app and ingress.
+6. Explain why a `default-deny` NetworkPolicy does not prove F-B is resolved.
+7. Write a positive/negative egress test matrix that avoids impacting out-of-scope infrastructure.
+8. Propose how to verify effective IAM permissions and bucket policies using synthetic data.
+9. Outline how to update the CronJob/source chart and check newly spawned pods.
+10. Design rollout and rollback plans that avoid reintroducing flawed configurations.
+11. Build a table `finding → baseline → root cause → owner → remediation → evidence → retest status`.
+12. Write two scoped assurance claims with limitations, stating conditions blocking finding closure.
+13. Design one policy-as-code gate and one continuous drift alert for recurring defects.
+14. If the team must temporarily open an egress rule during an incident, propose an exception with owner, expiry, and controls.
 
-### Gợi ý tự đánh giá
+### Self-assessment guidance
 
-Một bài làm tốt sẽ không coi “PR merged”, “Terraform plan approved” hay “default-deny tồn tại” là bằng chứng cuối cùng. Đáp án phải kiểm tra **environment overrides, ingress bypass, union của NetworkPolicies, effective IAM/resource permissions, CronJob cũ và behavior thực tế**. Các kết luận chưa đủ evidence cần ghi trạng thái điều tra, không tự đóng.
+A strong response refuses to accept "PR merged," "Terraform plan approved," or "default-deny exists" as final proof. Answers must inspect **environment overrides, ingress bypasses, NetworkPolicy unions, effective IAM/resource permissions, legacy CronJobs, and actual behavior**. Conclusions lacking evidence must stay under investigation rather than auto-closing.
 
-## 30. Câu hỏi tự ôn tập và tổng kết
+## 30. Self-review questions and summary
 
-### 30.1. Câu hỏi tự ôn tập
+### 30.1. Self-review questions
 
-1. Remediation cấu hình là gì? Nó khác việc chỉnh một file cấu hình như thế nào?
-2. Vì sao cần phân biệt desired, applied và effective state?
-3. Một drift có tự động là vulnerability không? Khi nào là ngoại lệ hợp lệ?
-4. Vì sao security baseline cần asset scope, version, owner và verification method?
-5. Những nguồn nào có thể override một property trong ứng dụng Spring Boot?
-6. Tại sao `application-prod.yml` đúng không chứng minh management endpoints production an toàn?
-7. Một `helm upgrade` thành công chưa chứng minh các pod thuộc scope được sửa như thế nào?
-8. Vì sao policy `default-deny-egress` chưa đủ để kết luận Kubernetes không cho egress?
-9. Policy as code ở audit mode khác enforce mode ra sao?
-10. Những điều kiện nào cần xem khi chuyển từ audit sang enforce trên cluster?
-11. Vì sao một container chạy non-root vẫn có thể có IAM permissions quá rộng?
-12. Điều gì làm effective cloud IAM policy khó suy ra từ một allow statement?
-13. Khi sửa một bucket public, bằng chứng nào xác nhận anonymous access thực sự bị chặn?
-14. Vì sao tắt TLS certificate validation để khôi phục kết nối có thể là security regression?
-15. Một CORS rule có thể thay thế object-level authorization không?
-16. Tại sao chỉ tắt logging không phải remediation đủ cho việc lộ dữ liệu trong logs?
-17. Nếu một secret đã lộ vào Git history, di chuyển nó sang secret manager có đủ không?
-18. Khi nào emergency hotfix cần được reconcile vào IaC/GitOps và vì sao?
-19. Negative tests và positive tests bổ sung nhau thế nào khi hardening network?
-20. Khi nào cần kiểm tra queue, CronJob, sidecar hoặc các region ngoài deployment chính?
-21. Vì sao retest `INCONCLUSIVE` không thể đánh dấu `PASS`?
-22. Một assurance claim tốt phải ghi phạm vi, version, phương pháp và limitations thế nào?
-23. Risk acceptance phải có những trường nào để không trở thành ngoại lệ vô thời hạn?
-24. Khi rollback tái triển khai chart cũ, xử lý finding và drift alerts ra sao?
-25. Metric nào phản ánh hiệu quả khắc phục thay vì chỉ số lượng tickets đóng?
+1. What is configuration remediation, and how does it differ from editing a configuration file?
+2. Why distinguish desired, applied, and effective states?
+3. Is drift automatically a vulnerability? When is it a valid exception?
+4. Why do security baselines require asset scope, versions, owners, and verification methods?
+5. Which sources can override a property in a Spring Boot application?
+6. Why does an accurate `application-prod.yml` not prove production management endpoints are secure?
+7. Why does a successful `helm upgrade` not prove all in-scope pods are fixed?
+8. Why is a `default-deny-egress` policy insufficient to conclude Kubernetes blocks egress?
+9. How does policy as code in audit mode differ from enforce mode?
+10. What conditions must be checked before switching from audit to enforce on a cluster?
+11. Why can a non-root container still hold overly broad IAM permissions?
+12. What makes effective cloud IAM policies hard to deduce from a single allow statement?
+13. After fixing a public bucket, what evidence confirms anonymous access is truly blocked?
+14. Why can disabling TLS certificate validation to restore connectivity be a security regression?
+15. Can a CORS rule replace object-level authorization?
+16. Why is disabling logging insufficient remediation for sensitive data leakage in logs?
+17. If a secret leaked into Git history, is moving it to a secret manager enough?
+18. When must an emergency hotfix be reconciled into IaC/GitOps, and why?
+19. How do negative and positive tests complement each other during network hardening?
+20. When must queues, CronJobs, sidecars, or regions beyond the main deployment be inspected?
+21. Why can an `INCONCLUSIVE` retest never be marked `PASS`?
+22. How must a strong assurance claim state scope, versions, methods, and limitations?
+23. Which fields must risk acceptance include so it does not become an indefinite exception?
+24. When a rollback redeploys an older chart, how should findings and drift alerts be handled?
+25. Which metrics reflect remediation effectiveness rather than closed ticket counts?
 
-### 30.2. Ghi nhớ cốt lõi
+### 30.2. Core takeaways
 
-- **Remediation cấu hình là sửa và chứng minh security controls có hiệu lực**, không chỉ thay giá trị trong Git/YAML hay thông báo công cụ.
-- Luôn phân biệt **desired → applied → effective state**. Sai lệch có thể nằm ở config precedence, override, admission, cloud resource policy, rollout hoặc runtime.
-- Baseline cần được định nghĩa **theo asset, environment, threat scenario, requirement và verification criteria**, không áp dụng máy móc cho mọi workload.
-- **Risk-based triage** xét exploitability, exposure, business impact, effective controls và uncertainty.
-- **Root cause và blast radius** quyết định phạm vi sửa; một template có thể ảnh hưởng nhiều clusters/regions, một policy có thể bị override bởi policy khác.
-- **IaC/GitOps và policy-as-code** giúp kiểm soát nguồn và ngăn drift, nhưng không thay thế runtime/behavior verification.
-- Remediation cần cả **negative security tests** và **positive functional tests**; một cấu hình “chặn tất cả” không phải thành công nếu làm ngừng nghiệp vụ.
-- Ngoại lệ phải có **owner, thẩm quyền, điều kiện, thời hạn, controls bù đắp và evidence**, không dùng suppression để che rủi ro.
-- Chuỗi assurance cần truy vết **risk → baseline/control → finding → fix → review → artifact/config → rollout → runtime verification → retest → closure**.
-- **Security assurance liên tục** phát hiện drift, rollback và những thay đổi làm mất hiệu lực kết luận đã có.
+- **Configuration remediation means fixing and proving security controls are effective**, not merely editing Git/YAML values or tool statuses.
+- Always distinguish **desired → applied → effective states**. Discrepancies arise in config precedence, overrides, admission, cloud resource policies, rollouts, or runtime.
+- Baselines must be defined **by asset, environment, threat scenario, requirement, and verification criteria**—never applied mechanically to every workload.
+- **Risk-based triage** weighs exploitability, exposure, business impact, effective controls, and uncertainty.
+- **Root cause and blast radius** dictate remediation scope; one template can span clusters/regions, and one policy can be overridden by another.
+- **IaC/GitOps and policy-as-code** govern sources and prevent drift, yet do not replace runtime/behavioral verification.
+- Remediation needs both **negative security tests** and **positive functional tests**; a "block everything" setting is no success if it halts business operations.
+- Exceptions require **owners, authority, conditions, expirations, compensating controls, and evidence**, never using suppressions to mask risk.
+- Assurance chains trace **risk → baseline/control → finding → fix → review → artifact/config → rollout → runtime verification → retest → closure**.
+- **Continuous security assurance** catches drift, rollbacks, and changes that invalidate prior conclusions.
 
-### Tài liệu tham khảo định hướng
+### Guiding references
 
-- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** các control liên quan configuration management, least privilege, audit và access control.
-- **NIST SP 800-128 — Guide for Security-Focused Configuration Management of Information Systems:** chương trình quản lý cấu hình tập trung bảo mật.
-- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** thực hành xác minh, thay đổi và khắc phục trong SDLC.
-- **CIS Benchmarks và CIS Controls:** nguồn tham chiếu hardening/baselines; cần đối chiếu sản phẩm, version và áp dụng theo risk.
-- **Kubernetes Documentation — Security Context, Pod Security Standards, Network Policies, Admission Controllers:** cơ chế cấu hình và giới hạn enforcement.
-- **Spring Boot Reference Documentation — Externalized Configuration và Actuator Endpoints:** tham khảo configuration precedence, properties và security management endpoints theo version ứng dụng.
-- **OWASP Application Security Verification Standard (ASVS) và Cheat Sheet Series:** yêu cầu xác minh cấu hình TLS, authentication, CORS, CSRF, logging, secrets và API.
-- **Open Policy Agent / Gatekeeper / Kyverno documentation:** tham khảo policy-as-code/admission checks theo phiên bản đang sử dụng.
-- **Cloud provider IAM/Storage/Logging security documentation:** tham chiếu effective permissions, resource policies, least privilege và audit theo dịch vụ thực tế.
-- **NIST SP 800-40 Rev. 4 — Guide to Enterprise Patch Management Planning:** tham khảo cách tổ chức xử lý lỗ hổng/cấu hình theo rủi ro và evidence.
+- **NIST SP 800-53 — Security and Privacy Controls for Information Systems and Organizations:** controls for configuration management, least privilege, auditing, and access control.
+- **NIST SP 800-128 — Guide for Security-Focused Configuration Management of Information Systems:** security-focused configuration management programs.
+- **NIST SP 800-218 — Secure Software Development Framework (SSDF):** verification, change, and remediation practices in the SDLC.
+- **CIS Benchmarks and CIS Controls:** hardening/baseline references; reconcile against product/version and apply by risk.
+- **Kubernetes Documentation — Security Context, Pod Security Standards, Network Policies, Admission Controllers:** configuration mechanics and enforcement limits.
+- **Spring Boot Reference Documentation — Externalized Configuration and Actuator Endpoints:** configuration precedence, properties, and securing management endpoints per app version.
+- **OWASP Application Security Verification Standard (ASVS) and Cheat Sheet Series:** verification requirements for TLS, authentication, CORS, CSRF, logging, secrets, and APIs.
+- **Open Policy Agent / Gatekeeper / Kyverno documentation:** policy-as-code/admission checks per running version.
+- **Cloud provider IAM/Storage/Logging security documentation:** effective permissions, resource policies, least privilege, and auditing per real service.
+- **NIST SP 800-40 Rev. 4 — Guide to Enterprise Patch Management Planning:** organizing risk-based vulnerability/configuration remediation and evidence.
 
-Khi triển khai thực tế, hãy kiểm tra version tài liệu, cấu hình nền tảng và phạm vi có quyền truy cập. **Một finding cấu hình chỉ nên được coi là đã khắc phục trong phạm vi xác định khi evidence cho thấy control đúng được áp dụng, thực sự bảo vệ hành vi cần thiết và không để lại rủi ro ngoài quyết định được phê duyệt.**
+In real deployments, verify documentation versions, platform configurations, and authorized access scope. **A configuration finding should be considered resolved within a defined scope only when evidence shows the right control is applied, genuinely protects required behavior, and leaves no risk outside approved decisions.**

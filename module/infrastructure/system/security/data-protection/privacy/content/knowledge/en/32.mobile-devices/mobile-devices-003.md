@@ -1,111 +1,111 @@
-# Thông báo đẩy chứa dữ liệu cá nhân
+# Push Notifications Containing Personal Data
 
-Thông báo đẩy (*push notification*) giúp ứng dụng di động báo cho người dùng về tin nhắn, đơn hàng, lịch hẹn, giao dịch hoặc sự kiện bảo mật ngay cả khi ứng dụng chưa mở. Tuy nhiên, thông báo có thể xuất hiện trên **màn hình khóa**, đồng hồ thông minh, màn hình ô tô, lịch sử thông báo và thiết bị dùng chung. Nếu tiêu đề hoặc nội dung chứa thông tin cá nhân, một người không được phép vẫn có thể đọc được mà không cần mở khóa ứng dụng.
+Push notifications allow mobile applications to alert users about messages, orders, appointments, transactions, or security events even when the app is closed. However, notifications can appear on the **lock screen**, smartwatches, car displays, notification history, and shared devices. If the title or body contains personal information, an unauthorized person can read it without unlocking the app.
 
-Trong chương **Ứng dụng di động và thiết bị** của học phần **Bảo vệ dữ liệu và quyền riêng tư** (`SECURITY_DATA_PROTECTION_PRIVACY`), bài này áp dụng tư duy **Privacy by Design** cho toàn bộ vòng đời thông báo: xác định mục đích gửi, giảm dữ liệu trong payload, kiểm soát hiển thị, tôn trọng lựa chọn của người dùng, quản lý định danh thiết bị, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+In the **Mobile Applications and Devices** chapter of the **Data Protection and Privacy** module (`SECURITY_DATA_PROTECTION_PRIVACY`), this lesson applies **Privacy by Design** across the entire notification lifecycle: defining sending purposes, minimizing payload data, controlling display, respecting user choices, managing device identifiers, retention, deletion, and conducting privacy impact assessments.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Nhận diện những đường rò rỉ dữ liệu cá nhân qua thông báo đẩy và thiết bị nhận.
-2. Thiết kế payload tối thiểu, cơ chế mở nội dung sau xác thực và chính sách hiển thị theo độ nhạy cảm.
-3. Quản lý quyền thông báo, lựa chọn riêng tư, push token, thiết bị và tài khoản trong các tình huống thay đổi.
-4. Xây dựng các ca kiểm thử phát hiện việc lộ dữ liệu khi khóa máy, đăng xuất, đổi tài khoản hoặc sử dụng thiết bị phụ.
+1. Identify leakage pathways for personal data through push notifications and receiving devices.
+2. Design minimal payloads, post-authentication content retrieval flows, and sensitivity-based display policies.
+3. Manage notification permissions, privacy preferences, push tokens, devices, and accounts across state changes.
+4. Build test cases to detect data exposure when the device is locked, logged out, switched between accounts, or using secondary devices.
 
-## 1. Vì sao thông báo đẩy là một bề mặt rủi ro riêng tư?
+## 1. Why Are Push Notifications a Privacy Risk Surface?
 
-Một API có thể yêu cầu đăng nhập trước khi trả dữ liệu cá nhân; nhưng **nội dung đẩy đã được truyền tới hệ điều hành trước khi ứng dụng xác minh người đang nhìn màn hình**. Điểm này khác với giao diện chỉ hiển thị sau khi người dùng mở khóa và xác thực.
+An API may require login before returning personal data; however, **push content is delivered to the operating system before the app verifies who is looking at the screen**. This differs from UI screens displayed only after the user unlocks and authenticates.
 
-Ví dụ:
+Examples:
 
-- Ứng dụng khám sức khỏe gửi: “Kết quả xét nghiệm [tên xét nghiệm] của bạn đã có”. Tên xét nghiệm có thể tiết lộ một thông tin rất nhạy cảm dù không kèm kết quả.
-- Ứng dụng tài chính hiển thị: “Tài khoản vừa nhận 25.000.000 đồng từ [tên người gửi]”. Người đứng cạnh có thể thấy thông tin tài chính và quan hệ giao dịch.
-- Ứng dụng hỗ trợ khách hàng gửi: “Khiếu nại của Nguyễn A về [vấn đề riêng tư] đã được duyệt”. Nội dung có thể xuất hiện trên thiết bị của nhân viên đang dùng chung.
-- Một thiết bị được đăng nhập lần lượt bằng hai tài khoản. Push token còn gắn với tài khoản cũ, khiến thông báo của người trước xuất hiện cho người sau.
+- A healthcare app sends: "Your [test name] lab result is ready". The test name alone can reveal highly sensitive information even without the numeric result.
+- A finance app displays: "Account received 25,000,000 VND from [sender name]". Bystanders can see financial details and transaction relationships.
+- A customer support app sends: "Nguyen A's claim regarding [private issue] has been approved". Content may appear on a shared staff device.
+- A device is logged into sequentially by two accounts. The push token remains bound to the old account, causing the previous user's notifications to appear for the next user.
 
-Để an toàn hơn, ứng dụng có thể hiển thị thông báo chung như “Bạn có cập nhật mới trong ứng dụng”, sau đó chỉ tải chi tiết khi người dùng mở ứng dụng với phiên hợp lệ và có quyền trên đúng đối tượng.
+For better safety, the app can show a generic alert such as "You have a new update in the app", and fetch details only when the user opens the app with a valid session authorized for that specific object.
 
-### Những điểm mà nội dung có thể xuất hiện
+### Places Where Content May Appear
 
-| Bề mặt | Điều gì có thể bị lộ? | Hệ quả đối với thiết kế |
+| Surface | What Can Be Exposed? | Design Implications |
 |---|---|---|
-| **Màn hình khóa** | Tiêu đề, nội dung xem trước, tên ứng dụng, người gửi, thời điểm. | Không đưa dữ liệu nhạy cảm vào tiêu đề, body hoặc đoạn preview mặc định. |
-| **Thiết bị đeo/ô tô** | Nội dung có thể được chuyển tiếp, đọc to hoặc hiển thị trên thiết bị phụ. | Không giả định chỉ người cầm điện thoại mới nhìn thấy. |
-| **Trung tâm/lịch sử thông báo** | Thông báo vẫn còn sau khi sự kiện nghiệp vụ thay đổi hoặc sau khi đăng xuất. | Có cơ chế dọn thông báo khi có thể; không xem xóa thông báo là bảo đảm thu hồi dữ liệu đã hiển thị. |
-| **Máy dùng chung / chuyển tài khoản** | Push của tài khoản cũ tới người dùng hiện tại. | Gắn token với phiên bản liên kết tài khoản, gỡ token khi đăng xuất/đổi tài khoản. |
-| **Hạ tầng gửi push** | Payload đi qua backend, nhà cung cấp push và lớp vận hành. | Giảm trường dữ liệu, hạn chế log và truy cập, kiểm soát nhà cung cấp. |
-| **Thử nghiệm và debug** | Nội dung push bị lưu trong log, analytics, báo lỗi hoặc ảnh chụp. | Dùng dữ liệu giả lập; che hoặc loại bỏ payload chứa dữ liệu cá nhân. |
+| **Lock screen** | Title, preview body, app name, sender, timestamp. | Do not include sensitive data in title, body, or default preview text. |
+| **Wearables / Car displays** | Content may be forwarded, read aloud, or shown on secondary devices. | Do not assume only the phone holder sees the notification. |
+| **Notification center / history** | Notifications remain visible after business state changes or logout. | Clear notifications when possible; do not treat notification deletion as guaranteed data retraction after display. |
+| **Shared device / Account switch** | Pushes from old account delivered to current user. | Bind tokens with binding versions to accounts; unbind tokens on logout/account switch. |
+| **Push delivery infrastructure** | Payloads pass through backend, push providers, and operational layers. | Minimize fields, restrict logs and access, govern vendors. |
+| **Testing and debugging** | Push content saved in logs, analytics, crash reports, or screenshots. | Use synthetic data; mask or omit payloads containing personal data. |
 
-**Không có dữ liệu nhận dạng trực tiếp không đồng nghĩa vô hại.** Một tên ứng dụng, nội dung “Có thông báo từ phòng khám”, kiểu sự kiện hay thời điểm gửi đôi khi đủ để suy đoán thông tin cá nhân. Mức hiển thị phù hợp phải dựa trên **độ nhạy cảm của ngữ cảnh**, không chỉ vào việc payload có họ tên hay số điện thoại hay không.
+**Absence of direct identifiers does not equal harmlessness.** An app name, "New notification from Clinic", event type, or delivery timestamp is sometimes enough to infer personal information. Appropriate visibility must be based on **contextual sensitivity**, not merely whether the payload contains a full name or phone number.
 
-## 2. Hiểu luồng dữ liệu của push notification
+## 2. Understanding the Push Notification Data Flow
 
-Một hệ thống điển hình gồm ứng dụng di động, backend nghiệp vụ, dịch vụ điều phối thông báo, nhà cung cấp push (ví dụ APNs trên hệ sinh thái Apple, FCM trên hệ sinh thái Google) và hệ điều hành/thiết bị của người nhận.
+A typical system includes the mobile app, business backend, notification orchestration service, push provider (e.g., APNs on Apple ecosystems, FCM on Google ecosystems), and the recipient's OS/device.
 
 ```mermaid
 flowchart LR
-    A[Business Service] -->|Sự kiện nghiệp vụ| B[Notification Orchestrator]
-    C[Preference / Policy Store] -->|Mục đích, lựa chọn, độ nhạy| B
-    D[Device Registry] -->|Liên kết token và tài khoản hợp lệ| B
-    B -->|Payload tối thiểu| E[Push Provider]
-    E -->|Vận chuyển thông báo| F[Hệ điều hành / Thiết bị]
-    F -->|Thông báo chung| G[Người dùng]
-    G -->|Mở ứng dụng| H[Ứng dụng đã xác thực]
-    H -->|API có phân quyền| A
+    A[Business Service] -->|Business event| B[Notification Orchestrator]
+    C[Preference / Policy Store] -->|Purpose, choices, sensitivity| B
+    D[Device Registry] -->|Valid token and account binding| B
+    B -->|Minimal payload| E[Push Provider]
+    E -->|Notification transport| F[OS / Device]
+    F -->|Generic alert| G[User]
+    G -->|Opens app| H[Authenticated App]
+    H -->|Authorized API| A
 ```
 
-Trong luồng này cần phân biệt ba loại dữ liệu:
+Three data categories must be distinguished in this flow:
 
-1. **Dữ liệu định tuyến:** push token, định danh ứng dụng/thiết bị và thông tin đăng ký gửi. Token không nhất thiết chứa tên người dùng nhưng có thể là dữ liệu cá nhân nếu được liên kết với tài khoản hoặc thiết bị có thể nhận dạng; phải bảo vệ theo ngữ cảnh.
-2. **Dữ liệu điều phối:** loại sự kiện, mã thông báo nội bộ, thời gian hết hạn, độ ưu tiên, lựa chọn kênh. Ngay cả metadata cũng có thể tiết lộ hành vi hoặc trạng thái của một cá nhân.
-3. **Dữ liệu hiển thị:** tiêu đề, body, hình ảnh, tên người gửi và nội dung preview. Đây là phần dễ lộ nhất khi màn hình đang khóa.
+1. **Routing data:** push tokens, app/device identifiers, and delivery registration details. A token does not necessarily contain a username, yet becomes personal data when linked to an identifiable account or device; protect contextually.
+2. **Orchestration data:** event type, internal notification ID, expiry time, priority, channel preference. Even metadata can reveal an individual's behavior or status.
+3. **Display data:** title, body, images, sender name, and preview content. This is most exposed while the screen is locked.
 
-**HTTPS/TLS không giải quyết toàn bộ vấn đề.** Mã hóa đường truyền bảo vệ thông điệp trên đường đi nhưng không ngăn thông báo hợp lệ hiển thị cho người đang nhìn màn hình, được hệ điều hành lưu vào lịch sử hoặc được chuyển tiếp tới thiết bị phụ. Không mặc định coi các dịch vụ push là kênh mã hóa đầu cuối cho dữ liệu cá nhân của ứng dụng.
+**HTTPS/TLS does not solve the entire problem.** Transport encryption protects messages in transit but does not prevent legitimate notifications from showing to onlookers, being stored in OS history, or forwarding to companion devices. Do not assume push services provide end-to-end encryption for application personal data.
 
-## 3. Phân loại thông báo theo rủi ro trước khi thiết kế
+## 3. Classify Notifications by Risk Before Designing
 
-Không phải thông báo nào cũng cần cùng một cách hiển thị. Hãy phân loại **nội dung thực sự bị tiết lộ** và mức độ ảnh hưởng nếu người lạ nhìn thấy nó.
+Not all notifications need the same display behavior. Classify **what information is actually revealed** and the impact if a stranger sees it.
 
-| Nhóm minh họa | Ví dụ | Hướng xử lý khuyến nghị |
+| Illustrative Group | Example | Recommended Approach |
 |---|---|---|
-| **Thông tin chung, ít nhạy cảm** | “Phiên bản ứng dụng mới đã sẵn sàng”. | Có thể hiển thị nội dung chung nếu phục vụ mục đích hợp lệ. |
-| **Sự kiện gắn với cá nhân** | Đơn hàng được giao, lịch hẹn đã thay đổi. | Mặc định dùng lời nhắc trung tính; chỉ cho xem chi tiết theo lựa chọn phù hợp và chính sách rủi ro. |
-| **Dữ liệu riêng tư hoặc nhạy cảm** | Nội dung hồ sơ sức khỏe, số dư, số định danh, nội dung tin nhắn, vấn đề pháp lý. | Không nhúng chi tiết vào push mặc định; mở ứng dụng và xác thực để xem. Có thể cần không gửi push nếu chỉ tên ứng dụng/sự kiện cũng tiết lộ thông tin. |
-| **Thông tin bảo mật** | Cảnh báo đăng nhập lạ, yêu cầu xác nhận giao dịch. | Dùng thông báo rõ nhưng tối thiểu; mở luồng xác thực riêng. Không đưa mật khẩu, mã OTP hay bí mật phục hồi vào thông báo xem trước. |
+| **General, low-sensitivity info** | "New app version available". | Can display general content if serving a legitimate purpose. |
+| **User-linked events** | Order delivered, appointment changed. | Default to neutral reminders; allow details only per appropriate user preference and risk policy. |
+| **Private or sensitive data** | Health record contents, balances, ID numbers, message contents, legal matters. | Do not embed details in default pushes; open app and authenticate to view. Consider not sending pushes at all if the app/event name alone reveals info. |
+| **Security information** | Unusual login alert, transaction confirmation request. | Use clear yet minimal alerts; open a separate authentication flow. Never put passwords, OTPs, or recovery secrets in preview notifications. |
 
-Độ nhạy cảm phải được đánh giá cùng **ngữ cảnh xã hội và thiết bị**. “Cuộc hẹn của bạn vào ngày mai” có thể tương đối ít nhạy cảm trong ứng dụng lịch cá nhân nhưng lại nhạy cảm trong ứng dụng chuyên khoa. Tùy chọn cho phép hiển thị nội dung chi tiết nên được giải thích rõ, và không nên vô tình vượt qua chính sách an toàn bắt buộc của sản phẩm.
+Sensitivity must be assessed alongside **social and device context**. "Your appointment tomorrow" may be relatively low sensitivity in a personal calendar app, yet highly sensitive in a specialty clinic app. Options allowing detailed content display should be clearly explained and must not inadvertently bypass mandatory product safety policies.
 
-## 4. Thiết kế payload theo nguyên tắc ít dữ liệu nhất
+## 4. Designing Payloads Using Data Minimization
 
-### 4.1. Ví dụ cần tránh
+### 4.1. Example to Avoid
 
-Một payload gửi lên hạ tầng push như dưới đây đặt dữ liệu cá nhân vào nơi dễ được hiển thị và sao chép:
+Sending a payload like the one below to push infrastructure places personal data where it is easily displayed and copied:
 
 ```json
 {
   "notification": {
-    "title": "Lịch khám của Nguyễn Văn A",
-    "body": "Khám chuyên khoa X lúc 09:00 ngày 03/12 tại phòng 12"
+    "title": "Appointment for Nguyen Van A",
+    "body": "Specialty X visit at 09:00 on 03/12 in Room 12"
   },
   "data": {
-    "fullName": "Nguyễn Văn A",
-    "appointmentType": "chuyên khoa X",
+    "fullName": "Nguyen Van A",
+    "appointmentType": "Specialty X",
     "patientCode": "PAT-000123",
     "phoneNumber": "0900000000"
   }
 }
 ```
 
-Ví dụ dùng **dữ liệu giả lập**. Vấn đề không chỉ nằm ở trường `notification` được hiển thị: các trường `data` cũng đã đến thiết bị, có thể đi vào bộ nhớ, nhật ký, tiện ích mở rộng hoặc mã ứng dụng khác. Thông báo “ẩn nội dung” ở giao diện không làm biến mất dữ liệu vốn đã được đưa vào payload.
+This example uses **synthetic data**. The issue is not limited to the displayed `notification` fields: `data` fields also reach the device and can enter memory, logs, extensions, or other app code. Hiding UI notification content does not erase data already delivered in the payload.
 
-### 4.2. Ví dụ giảm dữ liệu
+### 4.2. Data-Minimized Example
 
-Một thông điệp tối thiểu có thể chứa lời nhắc trung tính và một mã tham chiếu không tiết lộ nội dung:
+A minimal message can contain a neutral reminder and an opaque reference ID revealing no content:
 
 ```json
 {
   "notification": {
-    "title": "Bạn có cập nhật mới",
-    "body": "Mở ứng dụng để xem thông tin."
+    "title": "You have a new update",
+    "body": "Open the app to view details."
   },
   "data": {
     "eventType": "secure_inbox_update",
@@ -114,103 +114,103 @@ Một thông điệp tối thiểu có thể chứa lời nhắc trung tính và
 }
 ```
 
-`notificationRef` là mã tham chiếu ngẫu nhiên, khó đoán và có vòng đời phù hợp, **không phải bằng chứng cấp quyền**. Ứng dụng chỉ dùng mã đó để điều hướng/tìm bản ghi tương ứng; backend bắt buộc kiểm tra token xác thực, quyền trên đối tượng, tài khoản hiện hành và mục đích truy cập trước khi trả chi tiết. Nếu kẻ khác sao chép được mã tham chiếu, chỉ có mã đó không được phép mang lại quyền đọc.
+`notificationRef` is a random, unguessable reference with an appropriate lifecycle, **not proof of authorization**. The app uses it solely to navigate/locate the record; the backend must verify the auth token, object-level authorization, current account, and access purpose before returning details. If someone copies the reference ID, having that ID alone must never grant read access.
 
-Ví dụ chỉ thể hiện **cấu trúc logic**; tên trường, cách gửi notification/data và việc hiển thị có thể khác giữa nền tảng, SDK và trạng thái ứng dụng. Không dựa vào khả năng ứng dụng tự xử lý payload trước khi hệ điều hành hiển thị thông báo: đôi khi thông báo được OS trình bày ngay khi ứng dụng đang ở nền hoặc không chạy.
+This example illustrates **logical structure**; field names, notification/data delivery, and rendering vary across platforms, SDKs, and app states. Do not rely on the app intercepting and modifying payloads before OS display: notifications are often presented directly by the OS when the app is backgrounded or terminated.
 
-### 4.3. Lựa chọn giữa notification hiển thị và data-only
+### 4.3. Choosing Between Display Notifications and Data-Only
 
-- **Push có nội dung hiển thị:** phù hợp với lời nhắc trung tính, có thể cần mở ứng dụng để lấy chi tiết. Nội dung vẫn có thể lộ rằng người dùng đang sử dụng ứng dụng.
-- **Data-only/silent push:** có thể dùng để báo ứng dụng đồng bộ trạng thái, nhưng không phải kênh bí mật để chuyển dữ liệu nhạy cảm. Nền tảng có thể giới hạn, trì hoãn hoặc không đánh thức ứng dụng tùy cấu hình, năng lượng và trạng thái hệ thống.
-- **Thông báo được tạo cục bộ sau khi lấy dữ liệu:** vẫn có nguy cơ xuất hiện trên màn hình khóa hoặc thiết bị phụ. Cần áp dụng cùng quy tắc giảm nội dung và cấu hình hiển thị.
-- **Không gửi push:** là lựa chọn hợp lý nếu ngay cả sự tồn tại của thông báo cũng có thể gây hại cho quyền riêng tư hoặc người dùng đã tắt kênh này.
+- **Display push:** suitable for neutral prompts requiring the user to open the app for details. Content may still reveal that the user uses the app.
+- **Data-only / silent push:** can signal the app to sync state, but is not a secret channel for transferring sensitive data. Platforms may throttle, delay, or decline to wake the app depending on configuration, battery, and system state.
+- **Locally generated notifications after fetching data:** still risk appearing on the lock screen or companion devices. Apply the same content minimization and display rules.
+- **Not sending a push:** a valid option if the mere existence of a notification harms privacy or if the user disabled the channel.
 
-Đối với dữ liệu nhạy cảm, mẫu đáng tin cậy là **thông báo trung tính → người dùng chủ động mở ứng dụng → xác thực/phân quyền → truy xuất chi tiết từ server**, thay vì đẩy toàn bộ nội dung xuống thiết bị rồi tìm cách che đi.
+For sensitive data, the reliable pattern is **neutral alert → user actively opens app → authentication/authorization → fetch details from server**, rather than pushing full content to the device and trying to mask it afterward.
 
-## 5. Chính sách hiển thị: màn hình khóa, preview và thiết bị phụ
+## 5. Display Policy: Lock Screen, Previews, and Companion Devices
 
-Hệ điều hành cung cấp các lựa chọn như cho phép thông báo, hiển thị trên màn hình khóa, tóm tắt, che nội dung xem trước hoặc gửi sang thiết bị đeo. Tuy nhiên, tên và phạm vi tùy chọn khác nhau theo phiên bản nền tảng và cấu hình của người dùng.
+Operating systems offer settings such as allowing notifications, lock screen visibility, summaries, hiding previews, or forwarding to wearables. However, option names and scope vary by OS version and user configuration.
 
-Do đó, thiết kế ứng dụng nên:
+Therefore, app design should:
 
-1. **Mặc định an toàn:** nội dung dành cho màn hình khóa phải trung tính; dữ liệu nhạy cảm chỉ hiển thị trong màn hình ứng dụng đã có quyền truy cập.
-2. **Giải thích tùy chọn:** nếu sản phẩm cho xem nội dung preview, mô tả rõ nguy cơ người khác nhìn thấy; giới hạn lựa chọn này theo chính sách dữ liệu và mức nhạy cảm.
-3. **Không phụ thuộc vào trạng thái khóa:** backend thường không thể biết chắc ai đang nhìn một thiết bị tại thời điểm push được hiển thị. Không suy đoán rằng máy đang “an toàn” vì đã đăng ký sinh trắc học.
-4. **Quan tâm thiết bị liên kết:** thử nghiệm với đồng hồ, thiết bị rảnh tay, màn hình ô tô và các chế độ đồng bộ thông báo nếu sản phẩm/nền tảng hỗ trợ.
-5. **Chú ý thông báo gộp:** số lượng và nhãn nhóm, ảnh, âm thanh, biểu tượng hoặc tên sender đôi khi cũng tạo ra suy luận riêng tư; giảm lộ ngữ cảnh khi cần.
-6. **Đánh giá nút hành động:** không đặt hành động nhạy cảm như “Xác nhận chuyển tiền”, “Xem hồ sơ” hoặc “Chấp thuận chia sẻ dữ liệu” chỉ dựa trên thao tác từ thông báo khi chưa có kiểm tra danh tính và điều kiện xử lý.
+1. **Default to safe:** lock screen content must be neutral; sensitive data appears only inside authorized app screens.
+2. **Explain options:** if the product lets users enable detailed previews, clearly describe bystander exposure risks; restrict this option based on data policy and sensitivity.
+3. **Do not rely on lock state:** backends usually cannot know for sure who is looking at a device when a push renders. Do not assume a device is "safe" because biometrics are enrolled.
+4. **Account for paired devices:** test with smartwatches, hands-free kits, car screens, and notification sync modes if supported by the product/platform.
+5. **Watch grouped notifications:** group counts and labels, images, sounds, icons, or sender names can still create privacy inferences; reduce context exposure when needed.
+6. **Evaluate action buttons:** do not place sensitive actions such as "Approve Transfer", "View Record", or "Consent to Data Sharing" solely as notification actions without identity and processing checks.
 
-Ví dụ: một ứng dụng có thể cho phép nút “Mở ứng dụng” ở thông báo về giao dịch nhưng việc xác nhận hoặc sửa giao dịch phải diễn ra trong luồng được xác thực và có kiểm tra quyền. **Một lần chạm vào thông báo không phải sự đồng ý có giá trị cho mọi xử lý dữ liệu tiếp theo.**
+For instance, an app may offer an "Open App" button on a transaction alert, while confirming or editing the transaction must occur inside an authenticated and authorized flow. **A single tap on a notification is not valid consent for arbitrary downstream data processing.**
 
-## 6. Quyền thông báo, lựa chọn người dùng và căn cứ xử lý
+## 6. Notification Permissions, User Choices, and Processing Bases
 
-Cần tách bạch ba khái niệm:
+Separate three concepts:
 
-- **Quyền thông báo ở hệ điều hành:** cho phép ứng dụng hiển thị thông báo trên thiết bị theo cơ chế của nền tảng.
-- **Tùy chọn trong ứng dụng:** người dùng chọn loại thông báo (nhắc lịch, cập nhật giao dịch, tiếp thị...), kênh nhận và mức xem trước phù hợp.
-- **Căn cứ/điều kiện xử lý dữ liệu cá nhân:** được xác định theo mục đích và quy định áp dụng; có thể bao gồm sự đồng ý khi cần, cùng các yêu cầu về thông báo minh bạch và quyền của chủ thể dữ liệu.
+- **OS notification permission:** allows the app to display notifications on the device per platform mechanisms.
+- **In-app preferences:** users choose notification categories (reminders, transaction updates, marketing...), delivery channels, and appropriate preview levels.
+- **Personal data processing basis/conditions:** determined by purpose and applicable regulations; may include consent where required, alongside transparency and data subject rights obligations.
 
-Việc người dùng nhấn “Cho phép thông báo” **không tự động có nghĩa** họ đồng ý dùng dữ liệu cho quảng cáo, phân tích hồ sơ hoặc chia sẻ với bên thứ ba. Ngược lại, bật tùy chọn trong ứng dụng cũng không bảo đảm hệ điều hành cho phép hiển thị. Chỉ gửi khi các điều kiện áp dụng được đáp ứng và kênh có khả năng nhận.
+A user tapping "Allow Notifications" **does not automatically mean** they consent to using data for advertising, profiling, or third-party sharing. Conversely, enabling an in-app preference does not guarantee OS display permission. Send only when applicable conditions are met and the channel can receive.
 
-Một thiết kế rõ ràng nên cung cấp:
+A clear design should provide:
 
-| Tùy chọn | Mục đích | Yêu cầu thiết kế |
+| Preference | Purpose | Design Requirement |
 |---|---|---|
-| Thông báo cần thiết cho dịch vụ | Báo trạng thái xử lý yêu cầu, giao dịch, nhắc tác vụ. | Nội dung tối thiểu; phân loại rõ; cân nhắc kênh thay thế nếu không gửi push. |
-| Thông báo tiếp thị | Khuyến mãi hoặc nội dung cá nhân hóa. | Tách khỏi các nhóm khác; kiểm tra điều kiện sử dụng và lựa chọn trước mỗi đợt gửi. |
-| Nội dung xem trước | Cho phép chi tiết hơn trong thông báo nếu chính sách cho phép. | Mặc định an toàn và giải thích rủi ro ở màn hình khóa/thiết bị phụ. |
-| Quản lý thiết bị nhận | Xem hoặc ngừng gửi đến thiết bị đã đăng ký. | Có thể gỡ liên kết thiết bị và cập nhật trạng thái đủ sớm. |
+| Service-essential notifications | Report request status, transactions, task reminders. | Minimal content; clear categorization; consider fallback channels if push is off. |
+| Marketing notifications | Promotions or personalized content. | Separate from other groups; check usage conditions and user choice before each send. |
+| Preview content | Allow richer detail in notifications if policy allows. | Safe default and clear explanation of lock screen/companion device risks. |
+| Manage receiving devices | View or stop sending to registered devices. | Allow unbinding devices and reflect state updates promptly. |
 
-Nếu điều kiện xử lý thay đổi, ví dụ người dùng rút sự đồng ý khi sự đồng ý là căn cứ áp dụng, hệ thống cần thực thi theo chính sách hiệu lực: cập nhật sở thích phía server, dừng các công việc chưa gửi khi cần và xử lý các tác vụ trong queue. **Không gắn nhãn “giao dịch” cho thông báo tiếp thị để vượt lựa chọn của người dùng.**
+If processing conditions change—e.g., user withdraws consent where consent is the applicable basis—the system must enforce it per effective policy: update server-side preferences, halt pending jobs when required, and handle queued tasks. **Never label marketing notifications as "transactional" to bypass user preferences.**
 
-## 7. Push token, đa thiết bị và thay đổi tài khoản
+## 7. Push Tokens, Multi-Device, and Account Switching
 
-Push token là địa chỉ gửi do nhà cung cấp/hệ điều hành cấp cho một đăng ký ứng dụng trên thiết bị. Token có thể thay đổi; không nên dùng nó làm định danh người dùng vĩnh viễn hoặc chìa khóa chứng thực. Khi hệ thống ánh xạ token tới tài khoản, token và mối liên kết đó cần được bảo vệ như dữ liệu có thể liên hệ đến cá nhân.
+A push token is a routing address issued by a provider/OS for an app installation on a device. Tokens can rotate; never use them as permanent user identifiers or authentication credentials. When mapping tokens to accounts, protect tokens and bindings as personal-linkable data.
 
-### Vòng đời đăng ký thiết bị
+### Device Registration Lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> Unregistered
-    Unregistered --> Registered: Đăng nhập và đăng ký hợp lệ
-    Registered --> Rotated: Nền tảng cấp token mới
-    Rotated --> Registered: Cập nhật liên kết, vô hiệu token cũ
-    Registered --> Paused: Tắt loại thông báo / thu hồi điều kiện
-    Paused --> Registered: Bật lại theo điều kiện hợp lệ
-    Registered --> Revoked: Đăng xuất / gỡ thiết bị / đổi tài khoản
-    Paused --> Revoked: Gỡ thiết bị
-    Revoked --> Unregistered: Ngừng định tuyến và dọn liên kết
+    Unregistered --> Registered: Valid login and registration
+    Registered --> Rotated: Platform issues new token
+    Rotated --> Registered: Update binding, invalidate old token
+    Registered --> Paused: Category disabled / condition revoked
+    Paused --> Registered: Re-enabled under valid conditions
+    Registered --> Revoked: Logout / remove device / switch account
+    Paused --> Revoked: Remove device
+    Revoked --> Unregistered: Stop routing and purge binding
 ```
 
-Tối thiểu, mỗi liên kết cần có mã tài khoản, định danh cài đặt ứng dụng, token, trạng thái, thời gian đăng ký/cập nhật và phiên bản liên kết hoặc khóa kiểm soát tương đương. Tránh lưu thông tin nhận dạng thiết bị không cần thiết hoặc dùng dấu vân tay thiết bị để theo dõi ngoài mục đích.
+At minimum, each binding requires an account ID, app installation ID, token, status, registration/update timestamps, and a binding version or equivalent concurrency key. Avoid storing unneeded device identifiers or using device fingerprinting to track outside stated purposes.
 
-**Khi đăng nhập:** chỉ liên kết token với tài khoản sau khi backend xác thực phiên và kiểm tra chính sách đăng ký. Không cho client tự tuyên bố token “thuộc tài khoản B” chỉ bằng một `accountId` không được xác minh.
+**On login:** bind the token to the account only after the backend authenticates the session and checks registration policy. Never let the client declare a token "belongs to account B" via an unverified `accountId`.
 
-**Khi token thay đổi:** cập nhật ánh xạ, hủy liên kết token cũ và xử lý kết quả trả về của nhà cung cấp khi token không còn hợp lệ. Không mặc định gửi tới mọi token đã từng gắn với tài khoản.
+**On token rotation:** update the mapping, unbind the old token, and handle provider responses indicating invalid tokens. Never blindly broadcast to every token historically associated with an account.
 
-**Khi đăng xuất hoặc đổi tài khoản:** thu hồi liên kết tài khoản cũ **trước khi** cho tài khoản mới sử dụng đăng ký hiện tại; dừng lập lịch gửi tiếp, xóa bộ đệm liên quan trong ứng dụng và yêu cầu xóa thông báo cục bộ nơi nền tảng cho phép. Trong trường hợp offline, server phải có cơ chế phát hiện phiên bản liên kết/tài khoản không còn hiệu lực.
+**On logout or account switch:** revoke the old account's token binding **before** allowing the new account to use the current registration; stop scheduled sends, clear relevant in-app caches, and remove local notifications where the platform permits. In offline cases, the server must detect invalid binding/account versions.
 
-**Khi mất hoặc đổi thiết bị:** người dùng nên có đường quản lý thiết bị nhận đang đăng ký. Quy trình thu hồi phải cập nhật backend và ngừng gửi về token tương ứng.
+**On lost or replaced device:** users should have a way to manage registered receiving devices. Revocation workflows must update the backend and stop sending to the corresponding token.
 
-**Giới hạn quan trọng:** token bị thu hồi giúp ngừng các lần gửi tương lai sau khi thay đổi được xử lý; không thể bảo đảm thu hồi thông báo đã được nhà cung cấp tiếp nhận, đã đến thiết bị hoặc đã bị người khác đọc. Vì vậy, **thiết kế payload an toàn ngay từ đầu** là kiểm soát bắt buộc, không thể thay thế hoàn toàn bằng cơ chế xóa sau sự cố.
+**Important limitation:** revoking a token stops future sends once the change is processed; it cannot guarantee recall of notifications already accepted by the provider, delivered to the device, or read by someone else. Therefore, **safe payload design from the start** is a mandatory control that cannot be replaced by post-incident deletion.
 
-### Chống gửi nhầm do công việc chạy chậm
+### Preventing Misdelivery From Delayed Jobs
 
-Một tác vụ được tạo khi tài khoản A còn đăng nhập có thể được worker xử lý sau khi thiết bị đã chuyển sang tài khoản B. Nếu queue mang sẵn token cũ, việc gửi trễ sẽ tạo ra rò rỉ.
+A job created while account A was logged in may be processed by a worker after the device switched to account B. If the queue embeds the old token directly, delayed delivery causes a leak.
 
-Giải pháp gồm:
+Solutions include:
 
-1. Khi tạo công việc, lưu **tài khoản đích, loại sự kiện, mục đích, mã tham chiếu**; tránh lưu payload có dữ liệu cá nhân hoặc một token được xem là vĩnh viễn.
-2. Ngay trước khi gửi, kiểm tra lại lựa chọn, điều kiện xử lý, trạng thái tài khoản và liên kết token **hiện hành**.
-3. Với mỗi lần gửi, sử dụng phiên bản liên kết để nhận ra token đã đổi chủ; không tiếp tục gửi nếu điều kiện không còn khớp.
-4. Cấu hình thời hạn hiệu lực phù hợp cho thông báo; tránh phát thông tin đã cũ sau nhiều ngày offline. Cơ chế TTL, gộp và hủy phụ thuộc nền tảng/nhà cung cấp, không thay thế kiểm soát phía ứng dụng.
-5. Kiểm tra thời điểm mở thông báo: phiên hiện tại vẫn có quyền xem bản ghi hay không, bản ghi có còn tồn tại và mục đích sử dụng có hợp lệ không.
+1. When creating jobs, store **target account, event type, purpose, reference ID**; avoid embedding personal data payloads or treating tokens as static.
+2. Immediately before sending, re-verify preferences, processing conditions, account status, and **current** token bindings.
+3. For each send, use the binding version to detect token reassignment; abort sending if conditions no longer match.
+4. Set appropriate expiry (TTL) for notifications; avoid delivering stale alerts after days offline. Provider TTL, collapsing, and cancellation depend on platform/provider and do not replace app-side controls.
+5. Verify at notification open time: does the current session still have permission to view the record, does the record still exist, and is the usage purpose valid?
 
-## 8. Thiết kế dịch vụ gửi theo Privacy by Design
+## 8. Designing a Privacy-by-Design Delivery Service
 
-Mỗi nhóm thông báo nên có một **hợp đồng riêng tư** (*privacy contract*) nêu rõ mục đích, độ nhạy, trường được phép gửi, người nhận, kênh, mức preview, điều kiện gửi và trách nhiệm lưu giữ/xóa. Các dịch vụ nghiệp vụ gửi mã loại thông báo và tham chiếu nghiệp vụ cho hệ thống điều phối, thay vì chủ động ghép nội dung cá nhân vào payload.
+Each notification type should have a **privacy contract** stating purpose, sensitivity, allowed fields, recipients, channels, preview level, sending conditions, and retention/deletion duties. Business services emit notification type codes and business references to the orchestrator rather than manually assembling personal content into payloads.
 
-Ví dụ hợp đồng minh họa:
+Illustrative contract example:
 
 ```yaml
 notification_type: secure_document_ready
@@ -235,31 +235,31 @@ retention_policy_ref: NOTIFY-RETENTION-01
 owner: notification-platform-team
 ```
 
-Các khóa trong ví dụ là **quy ước thiết kế**, không phải schema tiêu chuẩn của APNs/FCM. `NOTIFY-RETENTION-01` là mã minh họa, cần trỏ đến chính sách lưu giữ đã được duyệt của tổ chức.
+Keys in this example are **design conventions**, not standard APNs/FCM schemas. `NOTIFY-RETENTION-01` is an illustrative ID pointing to an approved organizational retention policy.
 
-### Luồng xử lý gửi an toàn
+### Safe Sending Flow
 
 ```mermaid
 sequenceDiagram
-    participant S as Nghiệp vụ
+    participant S as Business Service
     participant N as Notification Service
     participant P as Privacy / Preference Policy
     participant R as Device Registry
     participant X as Push Provider
-    participant A as Ứng dụng
-    S->>N: Event type + đối tượng + người nhận
-    N->>P: Kiểm tra mục đích, quyền, độ nhạy, lựa chọn
-    P-->>N: Quyết định và mẫu nội dung được phép
-    N->>R: Tra cứu liên kết token còn hiệu lực
-    R-->>N: Token + phiên bản liên kết
-    N->>N: Kiểm tra lại điều kiện ngay trước gửi
-    N->>X: Payload trung tính + tham chiếu
-    X-->>A: Hiển thị thông báo chung
-    A->>S: Người dùng mở app, xác thực và truy cập đối tượng
-    S-->>A: Chi tiết sau kiểm tra quyền
+    participant A as App
+    S->>N: Event type + object + recipient
+    N->>P: Check purpose, rights, sensitivity, choices
+    P-->>N: Decision and allowed template
+    N->>R: Lookup active token bindings
+    R-->>N: Token + binding version
+    N->>N: Re-verify conditions just before send
+    N->>X: Neutral payload + reference
+    X-->>A: Display generic notification
+    A->>S: User opens app, authenticates, accesses object
+    S-->>A: Details after authorization check
 ```
 
-Ví dụ mã giả ở phía server:
+Server-side pseudocode example:
 
 ```text
 function sendPush(event):
@@ -286,93 +286,93 @@ function sendPush(event):
         auditMetadata(event.type, recipient, binding.id, contract.version)
 ```
 
-Mã giả trên mô tả ý tưởng, chưa xử lý mọi trường hợp đồng thời, lỗi mạng hay khác biệt nhà cung cấp. Triển khai thực tế cần thiết kế **trạng thái và hủy phiên bản an toàn khi có cạnh tranh** giữa thao tác đăng xuất, đổi tùy chọn và worker gửi thông báo. Không log token đầy đủ hoặc thông tin nhạy cảm trong thông điệp lỗi/trace; sử dụng định danh nội bộ được bảo vệ cho quan sát và điều tra.
+This pseudocode illustrates the concept and does not cover all concurrency, network error, or provider differences. Production implementations must handle **race-safe state transitions and version invalidation** across logout, preference updates, and notification workers. Never log full tokens or sensitive data in error messages/traces; use protected internal IDs for observability and investigation.
 
-## 9. Nhật ký, nhà cung cấp push và thời hạn lưu giữ
+## 9. Logs, Push Providers, and Retention Limits
 
-Ngoài dữ liệu hiển thị trên thiết bị, cần xem xét dữ liệu được ghi lại tại backend, broker, queue, kho token, hệ thống quan sát và nhà cung cấp bên ngoài.
+Beyond what renders on the device, review data recorded at backends, brokers, queues, token stores, observability systems, and external providers.
 
-| Vị trí | Nên thu thập tối thiểu | Không nên mặc định lưu |
+| Location | Collect Minimally | Do Not Store by Default |
 |---|---|---|
-| **Notification Service** | Mã sự kiện, loại thông báo, trạng thái gửi, phiên bản chính sách, thời gian, mã tương quan. | Body có tên/địa chỉ/chi tiết sự kiện, payload thô trong log. |
-| **Device Registry** | Token phục vụ định tuyến dưới hình thức được bảo vệ, liên kết tài khoản cần thiết, trạng thái, thời gian cập nhật. | Dấu vân tay thiết bị chi tiết không cần thiết cho mục đích gửi. |
-| **Queue/DLQ** | Tham chiếu sự kiện và dữ liệu tối thiểu để retry an toàn, thời gian hết hạn. | Bản sao toàn bộ hồ sơ khách hàng hoặc nội dung nhạy cảm lưu vô hạn. |
-| **Metrics/Analytics** | Tổng số gửi, thất bại, độ trễ, xu hướng theo loại thông báo đã tổng hợp. | Thông tin nhận dạng gắn với mỗi lượt xem/click khi không thực sự cần thiết. |
-| **Nhà cung cấp push** | Payload/định tuyến tối thiểu theo khả năng nền tảng. | Dữ liệu cá nhân chi tiết mà dịch vụ không cần để phát thông báo. |
+| **Notification Service** | Event ID, notification type, delivery status, policy version, timestamp, correlation ID. | Bodies containing names/addresses/event details, raw payloads in logs. |
+| **Device Registry** | Routing tokens in protected form, necessary account bindings, status, update times. | Detailed device fingerprints unneeded for delivery. |
+| **Queue / DLQ** | Event references and minimal data for safe retry, expiration time. | Full customer profile copies or sensitive content stored indefinitely. |
+| **Metrics / Analytics** | Total sent, failures, latency, aggregated trends by notification type. | Identifying info tied to every view/click when not strictly necessary. |
+| **Push Provider** | Minimal payload/routing per platform capabilities. | Detailed personal data unnecessary for delivering the alert. |
 
-Trong đánh giá nhà cung cấp push, xác định vai trò xử lý dữ liệu, thông tin có thể truy cập, phạm vi chuyển dữ liệu, biện pháp bảo vệ, lưu giữ, nhật ký và quy trình đáp ứng yêu cầu/sự cố theo thỏa thuận và pháp luật áp dụng. **Không khẳng định nhà cung cấp sẽ tự xóa ngay mọi bản sao** nếu chưa có căn cứ từ đặc tả dịch vụ và thỏa thuận cụ thể.
+When assessing push providers, identify data processing roles, accessible data, data transfer scope, safeguards, retention, logs, and request/incident response procedures per agreements and applicable law. **Never claim a provider deletes every copy immediately** without evidence from service specifications and binding agreements.
 
-Thời hạn lưu giữ khác nhau giữa token đang hoạt động, tác vụ chờ, log vận hành, báo cáo tổng hợp và bằng chứng sự cố. Chính sách cần mô tả thời điểm bắt đầu/kết thúc, quyền truy cập, cơ chế xóa hoặc ẩn và ngoại lệ hợp lệ; không đặt cùng một TTL tùy tiện cho mọi loại dữ liệu.
+Retention periods differ across active tokens, pending jobs, operational logs, aggregated reports, and incident evidence. Policies must state start/end triggers, access rights, deletion or masking mechanisms, and valid exceptions; do not apply an arbitrary single TTL to all data classes.
 
-## 10. Tình huống thực tế: đổi tài khoản trên điện thoại gia đình
+## 10. Real-World Scenario: Switching Accounts on a Family Phone
 
-**Bối cảnh:** điện thoại được hai thành viên gia đình sử dụng luân phiên. Tài khoản A từng đăng nhập ứng dụng sức khỏe. Sau khi A đăng xuất, B đăng nhập. Một tác vụ thông báo “Kết quả xét nghiệm đã có” được tạo trước đó nhưng đến nay mới gửi. Cần bảo đảm B không thấy nội dung của A.
+**Context:** A phone is shared alternately by two family members. Account A previously logged into a health app. After A logs out, B logs in. A "Lab results ready" notification job created earlier is only now dispatched. We must ensure B never sees A's content.
 
-**Phân tích nguy cơ:**
+**Risk Analysis:**
 
-1. Nếu tác vụ queue giữ token gắn với A mà không kiểm tra lại, thông báo có thể xuất hiện khi B đang dùng máy.
-2. Nếu body chứa tên bệnh, xét nghiệm hoặc nội dung hồ sơ, chỉ một lần hiển thị trên màn hình khóa đã là một tình huống lộ dữ liệu đáng kể.
-3. Kể cả body trung tính, tên ứng dụng và tần suất thông báo đôi khi vẫn có thể khiến người quan sát suy đoán hoạt động của A.
+1. If the queued job holds a token bound to A without re-checking, the notification may appear while B uses the phone.
+2. If the body contains a condition, test name, or record content, even a single lock screen display constitutes a significant data breach.
+3. Even with a neutral body, the app name and notification frequency can sometimes allow observers to infer A's activity.
 
-**Phương án thiết kế:**
+**Design Approach:**
 
-- Khi A đăng xuất, server thu hồi liên kết token của A; khi B đăng nhập, liên kết mới được xác minh với B.
-- Worker chỉ tra cứu token còn hiệu lực **tại thời điểm gửi**, đối chiếu chủ tài khoản và phiên bản liên kết.
-- Thông báo mặc định mang lời nhắc chung; trường hợp đặc biệt nhạy cảm có thể không gửi push theo tùy chọn/chính sách.
-- Khi B chạm vào một thông báo cũ còn trong lịch sử, ứng dụng kiểm tra quyền theo tài khoản B và không tải dữ liệu của A.
-- Dọn thông báo cục bộ khi chuyển tài khoản nếu nền tảng hỗ trợ, đồng thời chấp nhận rằng thông báo đã hiển thị trước đó không thể được “thu hồi” khỏi ký ức hoặc ảnh chụp của người xem.
+- When A logs out, the server revokes A's token binding; when B logs in, a new binding is verified for B.
+- Workers look up active tokens **at send time**, verifying account ownership and binding version.
+- Notifications default to generic reminders; particularly sensitive cases may suppress pushes entirely per preference/policy.
+- When B taps an old notification remaining in history, the app checks authorization under account B and refuses to load A's data.
+- Clear local notifications upon account switch if supported by the platform, while recognizing that previously displayed alerts cannot be "recalled" from viewers' memories or screenshots.
 
-**Kết quả mong muốn:** A không còn nhận push trên liên kết thiết bị đã thu hồi; B không thể dùng thông báo cũ để mở dữ liệu của A; các lần gửi muộn được phát hiện và loại bỏ. Trường hợp thiết bị đã offline trước khi thu hồi cần được kiểm thử riêng, vì delivery có thể xảy ra sau khi yêu cầu gửi đã rời server.
+**Expected Outcome:** A no longer receives pushes on the revoked device binding; B cannot use old notifications to open A's data; late sends are detected and dropped. Offline scenarios where the device disconnected before revocation require separate testing, as delivery can occur after a send request has left the server.
 
-## 11. Kiểm thử riêng tư cho thông báo đẩy
+## 11. Privacy Testing for Push Notifications
 
-Không thể chỉ kiểm tra rằng thông báo xuất hiện đúng lúc. Cần thử **các trạng thái thiết bị, tài khoản, quyền, mạng và dữ liệu**.
+Testing cannot stop at verifying notifications appear on time. Test across **device, account, permission, network, and data states**.
 
-| Kịch bản thử | Điều cần xác minh |
+| Test Scenario | What to Verify |
 |---|---|
-| Màn hình khóa, máy đang mở, ứng dụng ở nền/đã đóng | Không có trường nhạy cảm trong title, body, preview, âm thanh, ảnh và nội dung hiển thị. |
-| Đồng hồ/ô tô/thiết bị liên kết (nếu có) | Không tiết lộ thêm thông tin so với chính sách hiển thị của ứng dụng. |
-| Tắt quyền thông báo ở hệ điều hành | Ứng dụng xử lý trạng thái phù hợp, không tuyên bố chắc chắn rằng thông báo đã được nhìn thấy. |
-| Tắt thông báo tiếp thị trong ứng dụng | Không còn tác vụ gửi thuộc loại tiếp thị sau khi lựa chọn có hiệu lực; các tác vụ chờ được xử lý phù hợp. |
-| Đăng xuất A, đăng nhập B trên cùng thiết bị | Không gửi tiếp push của A vào liên kết hiện tại; nhấn thông báo cũ không truy cập được dữ liệu A. |
-| Token được làm mới hoặc bị nhà cung cấp báo không hợp lệ | Registry cập nhật/hủy định tuyến đúng và không tạo bản sao liên kết sai. |
-| Máy offline, worker retry, TTL hết hạn | Không gửi dữ liệu sai thời điểm; tránh trùng lặp quá mức và không khôi phục thông tin cũ trái chính sách. |
-| Đổi lựa chọn hoặc thu hồi điều kiện xử lý trước khi gửi | Kiểm tra lại ngay trước gửi; không tin vào quyết định cũ trong queue. |
-| Cố đoán mã tham chiếu hoặc dùng phiên người khác | API không trả chi tiết khi thiếu quyền dù có mã từ thông báo. |
-| Có lỗi mạng/SDK, bật debug và tạo crash report | Token, payload và dữ liệu cá nhân không bị sao chép vào log/báo cáo lỗi. |
-| Dữ liệu đã bị sửa/xóa sau khi lên lịch gửi | Push không tái đưa nội dung cũ; mở ứng dụng thấy trạng thái hiện hành theo quyền. |
+| Lock screen, unlocked device, app backgrounded/terminated | No sensitive fields in title, body, preview, sound, image, or displayed content. |
+| Smartwatch / car / paired devices (if applicable) | Reveals no more info than permitted by app display policy. |
+| OS notification permission disabled | App handles state properly without claiming notifications were seen. |
+| Marketing notifications disabled in-app | No marketing sends after preference takes effect; queued jobs handled properly. |
+| Account A logs out, Account B logs in on same device | No further pushes for A routed to current binding; tapping old alert cannot access A's data. |
+| Token refreshed or reported invalid by provider | Registry updates/unbinds routing accurately without duplicate wrong bindings. |
+| Device offline, worker retries, TTL expires | Does not deliver stale data at the wrong time; avoids excessive duplicates and respects policy. |
+| Preferences changed or basis revoked pre-send | Re-checked right before send; does not trust stale decisions in queue. |
+| Attempting to guess reference ID or use another session | API refuses details when unauthorized despite holding notification reference. |
+| Network/SDK error, debug enabled, crash report triggered | Tokens, payloads, and personal data are not copied into logs/crash reports. |
+| Data edited/deleted after send was scheduled | Push does not re-expose old content; opening app shows current state per permissions. |
 
-Đối với tự động hóa kiểm thử, dùng tài khoản và dữ liệu giả lập, thiết lập bộ lọc phát hiện trường cấm (ví dụ mã định danh, email, điện thoại) trong payload. Việc kiểm tra regex chỉ phát hiện một phần vấn đề: “Hồ sơ chuyên khoa của bạn” vẫn có thể gây lộ ngữ cảnh dù không chứa mẫu số điện thoại/email.
+For test automation, use synthetic accounts and test data, configuring filters to detect forbidden fields (e.g., IDs, emails, phone numbers) in payloads. Regex checks catch only part of the issue: "Your specialty record" can still leak context without containing phone/email patterns.
 
-### Chỉ số vận hành hữu ích
+### Useful Operational Metrics
 
-- **Tỷ lệ thông báo vi phạm schema:** số payload chứa trường ngoài allowlist trên tổng số payload được kiểm tra.
-- **Tỷ lệ gửi sau thu hồi:** số lần có bằng chứng gửi đến liên kết token không còn hiệu lực, cần điều tra và mục tiêu kiểm soát rất thấp.
-- **Độ trễ cập nhật tùy chọn:** thời gian từ khi người dùng thay đổi lựa chọn đến khi tác vụ gửi phản ánh trạng thái mới.
-- **Tỷ lệ tác vụ lỗi thời được loại bỏ:** số sự kiện quá TTL hoặc sai trạng thái chủ tài khoản được bỏ trước khi gửi.
-- **Độ bao phủ kiểm thử bề mặt hiển thị:** màn hình khóa, đa tài khoản, thiết bị phụ, offline, notification history và chế độ nền.
+- **Schema-violating notification rate:** payloads containing non-allowlisted fields divided by total checked payloads.
+- **Post-revocation send rate:** evidenced sends to invalidated token bindings, requiring investigation and an extremely low control target.
+- **Preference propagation latency:** time from user preference change until sending jobs reflect the new state.
+- **Stale job drop rate:** events exceeding TTL or mismatched account ownership dropped before send.
+- **Display surface test coverage:** lock screen, multi-account, companion devices, offline, notification history, and background modes.
 
-Các chỉ số chỉ có giá trị nếu không tạo một hệ thống theo dõi hành vi người dùng quá mức cần thiết. Nên ưu tiên số liệu tổng hợp và chỉ lưu chi tiết phục vụ điều tra có thẩm quyền.
+Metrics are valuable only if they avoid creating excessive user behavioral tracking. Prefer aggregated counts and store details solely for authorized investigations.
 
-## 12. Checklist thực hành trước khi phát hành
+## 12. Pre-Release Practice Checklist
 
-- [ ] Mỗi loại thông báo có mục đích, chủ sở hữu, mức độ nhạy cảm và chính sách hiển thị được xác định.
-- [ ] Payload không chứa họ tên, số điện thoại, địa chỉ, dữ liệu tài chính/sức khỏe hay nội dung riêng tư khi không thực sự cần.
-- [ ] Trường `data` cũng được xem xét như trường `notification`; không coi data-only là tự động an toàn.
-- [ ] Thông báo chỉ chứa tham chiếu tối thiểu; API đích xác thực và kiểm tra quyền theo từng đối tượng ở thời điểm mở.
-- [ ] Phân biệt quyền hiển thị do hệ điều hành cấp với lựa chọn trong ứng dụng và điều kiện xử lý dữ liệu.
-- [ ] Có cơ chế xử lý đăng xuất, đổi tài khoản, đổi token, mất thiết bị và thu hồi tùy chọn.
-- [ ] Tác vụ chờ/retry xác minh lại liên kết tài khoản, quyền và thời hạn hiệu lực trước khi gửi.
-- [ ] Đã đánh giá màn hình khóa, lịch sử thông báo, thiết bị đeo và cách hiển thị khi ứng dụng không chạy.
-- [ ] Token, payload, log, queue và bản sao của nhà cung cấp được bảo vệ, phân quyền và quản lý thời hạn lưu giữ.
-- [ ] Có kịch bản kiểm thử trường hợp bị gửi nhầm hoặc lộ thông báo, cùng quy trình điều tra và khắc phục.
+- [ ] Each notification type has a defined purpose, owner, sensitivity level, and display policy.
+- [ ] Payloads exclude full names, phone numbers, addresses, financial/health data, or private content unless strictly necessary.
+- [ ] `data` fields are scrutinized just like `notification` fields; data-only is not treated as automatically safe.
+- [ ] Notifications carry only minimal references; target APIs authenticate and enforce object-level authorization when opened.
+- [ ] OS display permission is distinguished from in-app preferences and data processing conditions.
+- [ ] Mechanisms exist to handle logout, account switching, token rotation, lost devices, and preference revocation.
+- [ ] Queued/retry jobs re-verify account binding, authorization, and expiry before sending.
+- [ ] Lock screen, notification history, wearables, and terminated-app rendering have been assessed.
+- [ ] Tokens, payloads, logs, queues, and provider copies are protected, access-controlled, and retention-managed.
+- [ ] Test scenarios exist for misdelivery or notification exposure, along with investigation and remediation procedures.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Người dùng cho phép thông báo ở hệ điều hành có đồng nghĩa với việc họ đồng ý nhận thông báo tiếp thị cá nhân hóa không? Vì sao?
-2. Tại sao chỉ ẩn nội dung trên màn hình khóa không đủ nếu payload vẫn chứa dữ liệu nhạy cảm trong phần `data`?
-3. Khi tài khoản A đăng xuất và B đăng nhập trên cùng máy, worker gửi push cần kiểm tra điều gì ngay trước khi gửi?
-4. Vì sao một mã tham chiếu trong push không được coi là bằng chứng cho phép truy cập dữ liệu?
-5. Những thông tin nào vẫn có thể làm lộ ngữ cảnh riêng tư dù thông báo không hiển thị tên hoặc số điện thoại?
+1. Does a user allowing OS notifications mean they consented to personalized marketing pushes? Why or why not?
+2. Why is hiding lock screen content insufficient if the payload still carries sensitive data inside the `data` field?
+3. When Account A logs out and B logs in on the same phone, what must the push worker verify right before sending?
+4. Why must a reference code inside a push never be treated as proof of authorization to access data?
+5. What details can still expose private context even when a notification displays neither a name nor a phone number?
 
-Thông báo đẩy là một điểm chạm tiện lợi nhưng nằm ngoài phạm vi kiểm soát hoàn toàn của màn hình ứng dụng. Vì vậy, bảo vệ quyền riêng tư hiệu quả cần bắt đầu **trước khi gửi**: chọn đúng mục đích, giảm dữ liệu trong payload, kiểm tra liên kết thiết bị và quyền người nhận; sau đó bảo đảm chi tiết chỉ được xem qua luồng ứng dụng đã xác thực và phân quyền.
+Push notifications are a convenient touchpoint, yet sit outside the full control of in-app screens. Effective privacy protection therefore starts **before sending**: choose the right purpose, minimize payload data, verify device bindings and recipient permissions, and ensure details are only viewed through authenticated and authorized app flows.

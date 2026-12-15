@@ -1,108 +1,108 @@
-# Group principal
+# Group Principal
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **group principal** là gì và phân biệt **người thực hiện yêu cầu (subject/actor)** với **nhóm được gán quyền (group principal)**.
-- Mô tả cách quyền đi từ **principal → membership → group → grant/role → resource/action**; phân biệt group với role, ACL và thuộc tính ABAC.
-- Kiểm soát membership, nhóm lồng nhau, nhóm động và ranh giới **tenant** mà không tin dữ liệu do client tự khai.
-- Xây dựng bước đánh giá quyền tại **server** với mặc định từ chối, xử lý xung đột rõ ràng, kiểm toán và thu hồi quyền.
-- Thiết kế các ca kiểm thử phát hiện **IDOR/BOLA**, truy cập xuyên tenant và nâng quyền bằng cách thao túng membership.
+- Explain what a **group principal** is and distinguish **the entity making the request (subject/actor)** from **the group granted permissions (group principal)**.
+- Describe how permissions flow from **principal → membership → group → grant/role → resource/action**; distinguish groups from roles, ACLs, and ABAC attributes.
+- Control memberships, nested groups, dynamic groups, and **tenant** boundaries without trusting client-supplied data.
+- Build **server-side** authorization evaluation with default deny, clear conflict resolution, auditing, and permission revocation.
+- Design test cases that detect **IDOR/BOLA**, cross-tenant access, and privilege escalation via membership manipulation.
 
-## 1. Group principal là gì?
+## 1. What Is a Group Principal?
 
-Trong authorization, **subject** là thực thể gửi yêu cầu thực hiện hành động, chẳng hạn người dùng đang gọi API hoặc một dịch vụ đang chạy tác vụ. **Principal** là danh tính bảo mật mà hệ thống dùng để xác định và gán quyền: một người dùng, một service account hoặc một **group** có định danh riêng. Trong nhiều mô hình, nhóm chính là **group principal** vì nó có thể xuất hiện trực tiếp như **đối tượng nhận quyền (grantee)** trong ACL hoặc phép gán vai trò.
+In authorization, a **subject** is the entity sending a request to perform an action, such as a user calling an API or a service running a job. A **principal** is the security identity used by the system to identify and assign permissions: a user, a service account, or a **group** with its own identifier. In many models, a group itself is a **group principal** because it can appear directly as a **grantee** in an ACL or role assignment.
 
-Ví dụ hệ thống tài liệu có nhóm `finance-reviewers`. Thay vì cấp quyền đọc tài liệu `report-2026` riêng cho 20 nhân viên, quản trị viên cấp quyền **`document:read` cho group principal `finance-reviewers`**. Ai có membership hợp lệ trong nhóm và thuộc phạm vi tenant được phép thì có thể thừa hưởng quyền đọc theo chính sách.
+For example, a document system has a group `finance-reviewers`. Instead of granting read permission on `report-2026` individually to 20 employees, an administrator grants **`document:read` to the group principal `finance-reviewers`**. Anyone holding valid membership in the group within the permitted tenant scope can inherit read access according to policy.
 
-**Điểm dễ nhầm:** Khi một thành viên của nhóm nhấn nút “Xem báo cáo”, người thực sự gửi yêu cầu vẫn là **người dùng đó**. Nhóm là nguồn quyền áp dụng cho người dùng; việc thuộc nhóm không làm cho người dùng “đăng nhập dưới danh tính của nhóm” hay cho phép che giấu actor trong nhật ký.
+**Common point of confusion:** When a group member clicks “View report,” the entity actually sending the request is still **that user**. The group is a source of permissions applied to the user; belonging to a group does not mean the user “logs in as the group identity” or allow hiding the actor in audit logs.
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the Question | Example |
 | --- | --- | --- |
-| **User/service principal** | Ai thực sự tạo yêu cầu, được xác thực ra sao? | `user:lan`, `service:export-job` |
-| **Group principal** | Tập hợp principal nào có thể cùng nhận một grant? | `group:finance-reviewers` |
-| **Group membership** | Principal này có thuộc nhóm đó, trong phạm vi và thời điểm này không? | Lan là thành viên hoạt động của `finance-reviewers` trong tenant A |
-| **Role** | Tập quyền chức năng tương ứng trách nhiệm gì? | `viewer`, `editor`, `approver` |
-| **Grant/ACL entry** | Quyền nào được cấp cho principal trên tài nguyên nào? | `group:finance-reviewers` được `document:read` với `report-2026` |
-| **Policy** | Tổ hợp vai trò, nhóm, thuộc tính và ngữ cảnh có cho phép thao tác cụ thể không? | Được đọc nếu thuộc đúng tenant, group có grant và tài liệu chưa bị hạn chế |
+| **User/service principal** | Who actually initiated the request, and how were they authenticated? | `user:lan`, `service:export-job` |
+| **Group principal** | Which collection of principals can receive a shared grant? | `group:finance-reviewers` |
+| **Group membership** | Does this principal belong to that group, in this scope and at this time? | Lan is an active member of `finance-reviewers` in tenant A |
+| **Role** | What functional permission set corresponds to a responsibility? | `viewer`, `editor`, `approver` |
+| **Grant/ACL entry** | Which permission is granted to which principal on which resource? | `group:finance-reviewers` has `document:read` on `report-2026` |
+| **Policy** | Does the combination of roles, groups, attributes, and context allow this specific operation? | Allowed to read if in the right tenant, group has grant, and document is unrestricted |
 
-Group có thể gồm người dùng, service principal hoặc các group con tùy thiết kế; không nên mặc định mọi loại thành viên đều được hỗ trợ. Mỗi loại principal cần có **ID ổn định, kiểu rõ ràng và phạm vi cụ thể** để tránh trùng tên hoặc nhầm danh tính.
+A group may contain users, service principals, or child groups depending on design; never assume all member types are supported by default. Each principal type needs a **stable ID, explicit kind, and specific scope** to avoid name collisions or identity confusion.
 
-## 2. Vì sao cấp quyền cho group?
+## 2. Why Grant Permissions to Groups?
 
-Giả sử tổ chức có 500 nhân viên và 30 dự án. Nếu cấp quyền cho từng người, mỗi lần nhân viên chuyển dự án phải cập nhật nhiều ACL riêng lẻ. Với group principal, hệ thống có thể:
+Suppose an organization has 500 employees and 30 projects. If permissions are assigned per person, every time an employee switches projects multiple individual ACLs must be updated. With group principals, the system can:
 
-1. Tạo group `project-blue-readers` cho nhóm cần đọc tài liệu dự án Blue.
-2. Cấp quyền `document:read` trên các tài nguyên được chọn cho group đó.
-3. Thêm hoặc loại bỏ thành viên khỏi group qua quy trình quản lý membership.
-4. Để PDP tính quyền **có hiệu lực** từ membership đang hoạt động và grant áp dụng.
+1. Create group `project-blue-readers` for people needing to read Blue project documents.
+2. Grant `document:read` on selected resources to that group.
+3. Add or remove members from the group via a membership management workflow.
+4. Let the PDP compute **effective** permissions from active memberships and applicable grants.
 
-Lợi ích là quản trị tập trung, ít grant lặp lại và dễ kiểm toán “ai có thể truy cập tài nguyên này?”. Tuy nhiên, group càng rộng thì **sức ảnh hưởng của một thao tác thêm thành viên** càng lớn. Thêm sai một người vào nhóm được đọc dữ liệu nhạy cảm có thể tương đương cấp hàng trăm quyền gián tiếp.
+Benefits include centralized administration, fewer repetitive grants, and easier auditing of “who can access this resource?”. However, the broader the group, the greater the **blast radius of a single membership addition**. Adding the wrong person to a group with read access to sensitive data can be equivalent to granting hundreds of indirect permissions.
 
-Ví dụ quan hệ:
+Relationship example:
 
 ```mermaid
 flowchart LR
-    U[Lan / user principal] -->|membership tại tenant A| G[group: finance-reviewers]
-    G -->|ACL: document:read| R[Tài liệu report-2026]
-    G -->|gán vai trò có phạm vi| V[role: finance-viewer]
-    V -->|chứa permission| P[document:read]
-    S[Server / PEP] -->|kiểm tra tenant, resource, context| D{PDP}
-    U -. yêu cầu .-> S
-    D -->|PERMIT hoặc DENY| S
+    U[Lan / user principal] -->|membership in tenant A| G[group: finance-reviewers]
+    G -->|ACL: document:read| R[Document report-2026]
+    G -->|scoped role assignment| V[role: finance-viewer]
+    V -->|contains permission| P[document:read]
+    S[Server / PEP] -->|checks tenant, resource, context| D{PDP}
+    U -. requests .-> S
+    D -->|PERMIT or DENY| S
 ```
 
-Hai đường cấp quyền trong sơ đồ là **hai cơ chế có thể có**, không bắt buộc hệ thống phải dùng cả hai cùng lúc:
+The two permission paths in the diagram are **two possible mechanisms**, not a requirement that systems use both simultaneously:
 
-- **ACL theo group:** group được gán trực tiếp một hành động trên một đối tượng cụ thể, ví dụ `report-2026`.
-- **RBAC qua group:** group nhận vai trò `finance-viewer` trong tenant hoặc dự án, rồi vai trò chứa permission; chính sách vẫn có thể giới hạn quyền ở cấp đối tượng.
+- **Group-based ACL:** the group is directly granted an action on a specific object, such as `report-2026`.
+- **RBAC via group:** the group receives role `finance-viewer` within a tenant or project, and the role contains permissions; policy can still constrain access at the object level.
 
-## 3. Group, role và tenant không thay thế cho nhau
+## 3. Groups, Roles, and Tenants Do Not Replace One Another
 
-**Group** thường biểu diễn một **tập principal**: “nhân viên phòng kế toán”, “thành viên dự án Blue”. **Role** biểu diễn một **tập quyền hoặc trách nhiệm**: “người xem”, “người duyệt”, “quản trị viên dự án”. Một nhóm có thể nhận một hoặc nhiều vai trò; cùng một người có thể thuộc nhiều nhóm và được cấp quyền trực tiếp. Group membership **không phải** bằng chứng rằng mọi thao tác của thành viên đều được phép.
+A **group** typically represents a **set of principals**: “accounting department staff,” “Blue project members.” A **role** represents a **set of permissions or responsibilities**: “viewer,” “approver,” “project admin.” One group may receive one or more roles; one user may belong to multiple groups and also hold direct grants. Group membership **is not** proof that every operation by a member is permitted.
 
-| Tình huống | Kết luận đúng |
+| Scenario | Correct Conclusion |
 | --- | --- |
-| Lan thuộc group `project-blue` | Biết Lan thuộc một tập principal; phải kiểm tra group có grant/role phù hợp không |
-| Group `project-blue` nhận role `editor` tại tenant A | Lan có thể thừa hưởng permission của role trong **phạm vi A**, còn phụ thuộc policy của tài nguyên |
-| Lan là `admin` tại tenant A, `viewer` tại tenant B | Không được dùng quyền admin A khi truy cập tài nguyên B |
-| Group có cùng tên `finance` ở hai tenant | Hai group phải được phân biệt bằng ID và tenant; không ghép quyền theo tên hiển thị |
-| Tài liệu chỉ chia sẻ cho group `auditors` của A | Thành viên group của B không tự có quyền dù tên group giống nhau |
+| Lan belongs to group `project-blue` | Establishes Lan belongs to a principal set; still must check whether the group has a matching grant/role |
+| Group `project-blue` receives role `editor` in tenant A | Lan may inherit the role's permissions within **scope A**, still subject to resource policies |
+| Lan is `admin` in tenant A, `viewer` in tenant B | Must not use tenant A admin permissions when accessing tenant B resources |
+| Groups share the same name `finance` in two tenants | The two groups must be distinguished by ID and tenant; never merge permissions by display name |
+| Document shared only with A's `auditors` group | Members of B's group do not gain access even if the group names match |
 
-Trong hệ thống **multi-tenant**, lựa chọn mặc định an toàn là group thuộc một tenant cụ thể, ví dụ `(tenantId, groupId)`. Đánh giá quyền cần đảm bảo đồng thời:
+In **multi-tenant** systems, the safe default is that a group belongs to a specific tenant, e.g., `(tenantId, groupId)`. Authorization evaluation must simultaneously ensure:
 
-1. Chủ thể có tư cách thành viên tenant đang hoạt động.
-2. Group membership được chứng thực và hợp lệ **trong tenant đó**.
-3. Group được gán grant/role có phạm vi đúng tenant.
-4. Tài nguyên thuộc tenant mà yêu cầu đang nhắm tới, hoặc có quy tắc chia sẻ liên tenant riêng được phê duyệt.
+1. The subject holds active membership in the tenant.
+2. Group membership is verified and valid **within that tenant**.
+3. The group holds a grant/role scoped to the matching tenant.
+4. The resource belongs to the tenant targeted by the request, or an approved cross-tenant sharing rule exists.
 
-Nếu muốn dùng một nhóm toàn tổ chức hoặc chia sẻ xuyên tenant, cần mô hình **global group/organization group** và quan hệ ủy quyền **được thiết kế tường minh**. Không nên tự mở rộng quyền bằng cách bỏ lọc `tenantId`.
+If an organization-wide group or cross-tenant sharing is desired, an **explicitly designed** **global/organization group** model and delegation relationship are required. Never broaden permissions by omitting the `tenantId` filter.
 
-### Ví dụ quyền hiệu lực
+### Effective Permission Examples
 
-| Chủ thể | Group trong tenant A | Grant trên `doc-A1` | Yêu cầu | Kết quả |
+| Subject | Group in Tenant A | Grant on `doc-A1` | Request | Result |
 | --- | --- | --- | --- | --- |
-| Lan | `g-auditors` | Group được `read` | Đọc `doc-A1` | `PERMIT` nếu không có rule từ chối |
-| Minh | `g-engineers` | Không grant đọc cho group này | Đọc `doc-A1` | `DENY` |
-| Lan | `g-auditors` | Chỉ có `read` | Cập nhật `doc-A1` | `DENY` |
-| Hương | `g-auditors` tại tenant B | ACL của `doc-A1` chỉ cấp cho group ở A | Đọc `doc-A1` | `DENY` |
-| Lan | `g-auditors` tại A nhưng membership đã thu hồi | Grant của group vẫn còn | Đọc `doc-A1` | `DENY` sau khi thu hồi có hiệu lực |
+| Lan | `g-auditors` | Group has `read` | Read `doc-A1` | `PERMIT` if no deny rule applies |
+| Minh | `g-engineers` | No read grant for this group | Read `doc-A1` | `DENY` |
+| Lan | `g-auditors` | Only `read` | Update `doc-A1` | `DENY` |
+| Hương | `g-auditors` in tenant B | `doc-A1` ACL grants only to group in A | Read `doc-A1` | `DENY` |
+| Lan | `g-auditors` in A but membership revoked | Group grant still exists | Read `doc-A1` | `DENY` once revocation takes effect |
 
-## 4. Mô hình dữ liệu cho group principal
+## 4. Data Model for Group Principals
 
-Để tránh nhập nhằng, mỗi quan hệ cần lưu đủ ID, loại principal, tenant, trạng thái và các thuộc tính thời hạn thích hợp.
+To avoid ambiguity, each relationship should store IDs, principal kinds, tenants, statuses, and appropriate expiration attributes.
 
-| Thành phần dữ liệu | Trường tiêu biểu | Vai trò |
+| Data Entity | Typical Fields | Role |
 | --- | --- | --- |
-| `principals` | `id`, `kind=user/service`, `active` | Danh tính và trạng thái của chủ thể |
-| `tenant_memberships` | `tenant_id`, `principal_id`, `active` | Chứng minh chủ thể thuộc tenant |
-| `groups` | `id`, `tenant_id`, `name`, `active` | Group principal có định danh duy nhất |
-| `group_memberships` | `group_id`, `member_kind`, `member_id`, `active`, `expires_at` | Liên kết một principal vào group |
-| `resource_grants` | `tenant_id`, `resource_id`, `grantee_kind`, `grantee_id`, `action`, `effect` | Cấp/từ chối quyền trên đối tượng |
-| `role_bindings` (nếu dùng RBAC) | `tenant_id`, `role_id`, `grantee_kind`, `grantee_id` | Gán vai trò cho user/service/group |
+| `principals` | `id`, `kind=user/service`, `active` | Identity and status of the subject |
+| `tenant_memberships` | `tenant_id`, `principal_id`, `active` | Proves the subject belongs to the tenant |
+| `groups` | `id`, `tenant_id`, `name`, `active` | Group principal with a unique identifier |
+| `group_memberships` | `group_id`, `member_kind`, `member_id`, `active`, `expires_at` | Links a principal to a group |
+| `resource_grants` | `tenant_id`, `resource_id`, `grantee_kind`, `grantee_id`, `action`, `effect` | Grants/denies permissions on an object |
+| `role_bindings` (if using RBAC) | `tenant_id`, `role_id`, `grantee_kind`, `grantee_id` | Assigns roles to users/services/groups |
 
-Ví dụ dữ liệu logic:
+Logical data example:
 
 ```text
 Tenant: A
@@ -113,22 +113,22 @@ Tenant: A
   resource_grant        -> (group:g-auditors, doc-A1, document:read, PERMIT)
 
 Tenant: B
-  group:g-auditors-B    -> tenant B, group khác dù tên hiển thị tương tự
+  group:g-auditors-B    -> tenant B, distinct group even if display name is similar
 ```
 
-Các ràng buộc nên có ở tầng lưu trữ hoặc service:
+Constraints to enforce at the storage or service layer:
 
-- Kiểm tra khóa ngoại và tenant của cả group, membership, grant và tài nguyên. Không tạo membership nối group A với user không có quyền tham gia A nếu chính sách không cho phép.
-- Dùng ID ổn định để cấp quyền; **không dùng tên hiển thị, địa chỉ email, chuỗi group do client nhập** làm khóa quyền.
-- Nếu có ngày hết hạn, membership chỉ hiệu lực khi còn trong khoảng cho phép; các quyền tạm thời cần được thu hồi đúng lúc.
-- Những thuộc tính an ninh như `active`, `tenantId`, `granteeKind` và quyền quản trị nhóm chỉ được thay qua API có kiểm tra quyền riêng.
-- Xác định rõ khi xóa/khóa group có còn ACL/role binding tồn đọng không; trạng thái group không hoạt động phải làm quyền gián tiếp mất hiệu lực.
+- Validate foreign keys and tenants across groups, memberships, grants, and resources. Do not create a membership linking group A to a user who has no right to join A unless policy permits it.
+- Use stable IDs for grants; **never use display names, email addresses, or client-entered group strings** as permission keys.
+- If an expiration date exists, membership is valid only within the allowed window; temporary privileges must be revoked on time.
+- Security-sensitive fields like `active`, `tenantId`, `granteeKind`, and group admin permissions may only be modified via dedicated permission-checked APIs.
+- Define clearly whether deleting/disabling a group leaves dangling ACLs/role bindings; an inactive group status must invalidate indirect permissions.
 
-Việc quản lý membership nên **độc lập về quyền thao tác** với việc sử dụng tài nguyên. Quyền “đọc báo cáo” không mặc nhiên cho phép thêm thành viên vào group có quyền đọc báo cáo.
+Membership management should have **independent operational permissions** from resource usage. Having permission to “read reports” does not automatically grant permission to add members to the group allowed to read reports.
 
-## 5. Server tính tập principal và quyết định quyền như thế nào?
+## 5. How Does the Server Compute Effective Principals and Decide Access?
 
-Với một request đọc tài liệu, server có thể tính:
+For a document read request, the server might compute:
 
 ```text
 authenticatedActor = user:lan
@@ -140,12 +140,12 @@ effectivePrincipals = {
 }
 action             = document:read
 resource           = document:doc-A1 (tenant A)
-context            = membership còn hiệu lực, tài liệu đang hoạt động
+context            = active memberships, active document
 ```
 
-**Tập principal hiệu lực** là những định danh mà hệ thống đã xác minh có thể mang quyền của actor, gồm actor trực tiếp và các group có membership hợp lệ. Tập này có thể chứa các role binding trong thiết kế khác, nhưng group và role cần được mô hình hóa riêng.
+The **effective principal set** consists of identifiers verified by the system as able to carry permissions for the actor, including the direct actor and groups with valid memberships. This set may include role bindings in other designs, though groups and roles should be modeled separately.
 
-Luồng đánh giá thông thường:
+Typical evaluation flow:
 
 ```mermaid
 sequenceDiagram
@@ -154,36 +154,36 @@ sequenceDiagram
     participant PIP as Identity + DB / PIP
     participant PDP as Policy / PDP
     C->>PEP: GET /tenants/A/documents/doc-A1
-    PEP->>PEP: Xác thực actor user:lan
-    PEP->>PIP: Kiểm tra tenant và nạp doc-A1
-    PIP-->>PEP: Tenant, resource, trạng thái đáng tin
-    PEP->>PIP: Tính active groups và grants theo tenant A
+    PEP->>PEP: Authenticate actor user:lan
+    PEP->>PIP: Verify tenant and load doc-A1
+    PIP-->>PEP: Trusted tenant, resource, status
+    PEP->>PIP: Compute active groups and grants in tenant A
     PIP-->>PEP: Effective principals, grants, attributes
     PEP->>PDP: subject, action, resource, context
     PDP-->>PEP: PERMIT/DENY + reason
     alt PERMIT
-        PEP-->>C: Tài nguyên được phép đọc
+        PEP-->>C: Permitted resource data
     else DENY
-        PEP-->>C: 403 hoặc 404 theo chính sách
+        PEP-->>C: 403 or 404 per policy
     end
 ```
 
-Các nguyên tắc bắt buộc:
+Mandatory principles:
 
-1. **Xác thực actor trước:** Token hợp lệ chỉ xác định principal; không chứng minh quyền trên `doc-A1`.
-2. **Kiểm tra tenant trước khi áp grant:** Việc gửi `tenantId=A` là lựa chọn ngữ cảnh từ client, phải đối chiếu membership và tài nguyên.
-3. **Nạp membership từ nguồn tin cậy:** Không tin `groups: ["admin"]` trong request body; claim nhóm trong token phải có nguồn phát hành đáng tin và thời gian hiệu lực phù hợp.
-4. **Đánh giá quyền theo action và đối tượng:** Group có `read` không có `update`; một grant trên `doc-A1` không tự áp dụng lên `doc-A2`.
-5. **Giải quyết xung đột rõ ràng:** Trong ví dụ dưới đây, quy tắc **explicit deny thắng permit**; không có rule cho phép thì `DENY`.
-6. **Thực thi tại server:** Ẩn nút trên UI chỉ giúp trải nghiệm; API, service, batch job, export và đường truy cập dữ liệu đều phải cưỡng chế quyền.
+1. **Authenticate the actor first:** A valid token only establishes the principal; it does not prove permission on `doc-A1`.
+2. **Verify tenant before applying grants:** Sending `tenantId=A` is a client context selection that must be checked against memberships and resources.
+3. **Load memberships from trusted sources:** Never trust `groups: ["admin"]` in a request body; group claims in tokens must come from a trusted issuer with appropriate validity lifetimes.
+4. **Evaluate permissions by action and object:** A group with `read` does not have `update`; a grant on `doc-A1` does not automatically apply to `doc-A2`.
+5. **Resolve conflicts explicitly:** In the example below, **explicit deny overrides permit**; if no rule permits, the outcome is `DENY`.
+6. **Enforce on the server:** Hiding UI buttons only helps UX; APIs, services, batch jobs, exports, and data access paths must all enforce permissions.
 
-Các API nên trả `401` khi thiếu xác thực hợp lệ, `403` khi không đủ quyền. Với đối tượng không được phép biết tồn tại, có thể dùng `404` nhất quán để hạn chế tiết lộ dữ liệu.
+APIs should return `401` when valid authentication is missing, and `403` when permissions are insufficient. For objects whose existence must remain hidden, `404` can be returned consistently to limit information disclosure.
 
-## 6. Ví dụ TypeScript: ACL cho user và group
+## 6. TypeScript Example: ACL for Users and Groups
 
-Đoạn mã sau triển khai **policy minh họa** cho tài liệu của một tenant. Nó hỗ trợ membership **trực tiếp** giữa user/service principal với group; chưa hỗ trợ group lồng nhau. Cơ chế kết hợp là **deny-overrides**: một grant `DENY` áp dụng sẽ ưu tiên hơn mọi grant `PERMIT`. Tài liệu bị khóa cấm cập nhật, nhưng có thể đọc nếu có quyền.
+The following snippet implements an **illustrative policy** for documents in a tenant. It supports **direct** memberships between user/service principals and groups; nested groups are not yet supported. The combining rule is **deny-overrides**: an applicable `DENY` grant takes precedence over any `PERMIT` grant. Locked documents cannot be updated, though they can be read if permitted.
 
-Đầu vào `groups`, `groupMembers`, `grants`, `actor` và `document` trong ví dụ phải được **server lấy từ dữ liệu đáng tin đã lọc theo tenant và tài nguyên**, chứ không từ JSON tùy ý do client gửi.
+The `groups`, `groupMembers`, `grants`, `actor`, and `document` inputs in this example must be **retrieved by the server from trusted data filtered by tenant and resource**, never from arbitrary client-sent JSON.
 
 ```ts
 type ActorKind = "user" | "service";
@@ -301,7 +301,7 @@ function authorizeDocument(req: AuthzRequest): Decision {
     return direct || viaGroup;
   });
 
-  // Policy minh họa: explicit deny ưu tiên hơn mọi permit.
+  // Illustrative policy: explicit deny overrides every permit.
   const denied = applicableGrants.find(g => g.effect === "DENY");
   if (denied) return deny("ACL_EXPLICIT_DENY", denied);
 
@@ -312,23 +312,23 @@ function authorizeDocument(req: AuthzRequest): Decision {
 }
 ```
 
-**Giới hạn có chủ đích của ví dụ:** Mã chỉ đánh giá grant trực tiếp theo user/service và group membership trực tiếp. Nó chưa hiện thực RBAC, nested group, ngày hết hạn membership, cờ ngữ cảnh động hoặc bộ máy policy tổng quát. Trong hệ thống thực, phải kiểm tra tính hợp lệ schema tại biên server, bảo vệ truy vấn tenant, định nghĩa rõ quyền của service principal và quản lý nguồn dữ liệu role/ACL.
+**Intentional limitations of this example:** The code only evaluates direct grants for users/services and direct group memberships. It does not implement RBAC, nested groups, membership expiration dates, dynamic context flags, or a general-purpose policy engine. In a production system, validate schemas at the server boundary, protect tenant queries, clearly define service principal permissions, and manage role/ACL data sources.
 
-Ví dụ luồng API (pseudocode):
+API flow example (pseudocode):
 
 ```ts
 async function readDocumentHandler(request) {
   const actor = await verifiedActorFromSession(request);
   if (!actor) return http(401);
 
-  // Giá trị tenant từ route phải được xác minh qua membership của actor.
+  // Tenant value from route must be verified via actor's membership.
   const tenantId = request.params.tenantId;
   const doc = await db.documents.findFirst({
     where: { id: request.params.documentId, tenantId },
   });
   if (!doc) return http(404);
 
-  // Các hàm này phải lấy dữ liệu tin cậy, theo tenant, resource.
+  // These functions must fetch trusted data scoped by tenant and resource.
   const groups = await loadGroupsForTenant(tenantId);
   const groupMembers = await loadMembershipsForActor(actor, tenantId);
   const grants = await loadGrantsForDocument(doc.id, tenantId);
@@ -349,13 +349,13 @@ async function readDocumentHandler(request) {
 }
 ```
 
-Đây là pseudocode để minh họa kiến trúc; các hàm xác thực, truy vấn, audit và trả kết quả cần được triển khai trong ứng dụng. **Không gọi `authorizeDocument` bằng danh sách group/ACL do client gửi**. Với thao tác ghi, phải giữ điều kiện quyền và trạng thái còn đúng tại thời điểm commit, dùng transaction/conditional update hoặc tái kiểm tra khi cần để tránh **TOCTOU** (quyền đã thay đổi sau lúc kiểm tra).
+This is pseudocode illustrating the architecture; authentication, querying, auditing, and response formatting functions must be implemented in the application. **Never call `authorizeDocument` with group/ACL lists supplied by the client.** For write operations, ensure permission and state conditions remain valid at commit time, using transactions/conditional updates or re-checks as needed to avoid **TOCTOU** (permissions changing after the check).
 
-## 7. Nested group, nhóm động và quyền gián tiếp
+## 7. Nested Groups, Dynamic Groups, and Indirect Permissions
 
-### Group lồng nhau (nested group)
+### Nested Groups
 
-Một hệ thống có thể cho phép `g-team-blue` là **group con** của `g-project-readers`. Nếu chính sách quy định thành viên nhóm con kế thừa quyền nhóm cha, một user thuộc `g-team-blue` có thể thừa hưởng grant của `g-project-readers` mà không được gán trực tiếp.
+A system might allow `g-team-blue` to be a **child group** of `g-project-readers`. If policy states child group members inherit parent group permissions, a user in `g-team-blue` can inherit `g-project-readers`'s grants without direct assignment.
 
 ```text
 user:lan
@@ -364,139 +364,139 @@ user:lan
   -> g-project-readers has document:read on doc-A1
 ```
 
-Khi hỗ trợ lồng nhóm, phải định nghĩa **hướng kế thừa** và dùng thuật toán duyệt đồ thị có tập `visited` để không lặp vô hạn khi có chu trình `A → B → A`. Cần giới hạn chiều sâu/số nút, loại các group không hoạt động, ngăn lồng xuyên tenant trái chính sách và kiểm thử transitive membership. Nếu sản phẩm **không hỗ trợ nested group**, request chỉ dựa vào quan hệ gián tiếp phải bị từ chối; không suy diễn kế thừa.
+When supporting nested groups, define the **inheritance direction** and use graph traversal with a `visited` set so cycles like `A → B → A` cannot loop infinitely. Bound traversal depth/node counts, exclude inactive groups, prevent unauthorized cross-tenant nesting, and test transitive memberships. If the product **does not support nested groups**, requests relying solely on indirect relationships must be denied; do not infer inheritance.
 
-Ví dụ ý tưởng (pseudocode):
+Conceptual example (pseudocode):
 
 ```text
 effectiveGroups(actor, tenant):
-    queue = các group trực tiếp hợp lệ của actor trong tenant
+    queue = valid direct groups of actor in tenant
     visited = {}
-    while queue chưa rỗng:
+    while queue is not empty:
         group = queue.pop()
-        if group không hợp lệ hoặc đã nằm trong visited: tiếp tục
+        if group is invalid or already in visited: continue
         visited.add(group)
-        for parent in các group cha hợp lệ cùng tenant:
+        for parent in valid parent groups in same tenant:
             queue.push(parent)
     return visited
 ```
 
-### Nhóm động (dynamic group)
+### Dynamic Groups
 
-Nhóm động có membership được tính từ thuộc tính, ví dụ: “nhân viên phòng kiểm toán còn làm việc tại tenant A”. Đây là sự kết hợp group với **ABAC**: nhóm là đối tượng có thể nhận grant, còn tư cách thành viên phải được tính từ dữ liệu thuộc tính tin cậy. Thay đổi phòng ban hoặc trạng thái nhân sự cần làm quyền hiệu lực thay đổi theo quy định; không dựa vào một claim cũ vô thời hạn.
+Dynamic groups have memberships computed from attributes, e.g., “active audit department employees in tenant A.” This combines groups with **ABAC**: the group is an object that can receive grants, while membership is computed from trusted attribute data. Department or employment status changes must update effective permissions per policy; never rely on an indefinite stale claim.
 
-### Group hệ thống hoặc nhóm quá rộng
+### System Groups or Overly Broad Groups
 
-Các group như `all-users`, `all-authenticated-users` hay “mọi nhân viên” có thể chứa nhiều principal hơn dự kiến. Khi cấp quyền lên tài nguyên nhạy cảm, cần kiểm tra phạm vi thật, cách nhóm được tính và liệu service principals cũng có thể thuộc nhóm đó. Quy tắc wildcard/mọi thành viên phải được thiết kế riêng, tránh lấy “đã đăng nhập” làm điều kiện đủ để đọc dữ liệu.
+Groups like `all-users`, `all-authenticated-users`, or “all employees” can contain more principals than expected. When granting access to sensitive resources, check the actual membership scope, how the group is evaluated, and whether service principals can also belong to it. Wildcard/all-member rules must be designed separately, avoiding treating “logged in” as sufficient to read data.
 
-## 8. Quản lý membership cũng là một hành động cần phân quyền
+## 8. Managing Membership Is Also an Action Requiring Authorization
 
-Group principal giúp quản trị quyền, nhưng cũng tạo một **đường nâng quyền gián tiếp**:
+Group principals simplify permission administration, yet also create an **indirect privilege escalation path**:
 
 ```mermaid
 flowchart LR
-    A[Attacker có quyền sửa membership] --> B[Thêm chính mình vào group quyền cao]
-    B --> C[Kế thừa role hoặc ACL nhạy cảm]
-    C --> D[Đọc/sửa tài nguyên ngoài phạm vi ban đầu]
+    A[Attacker with permission to edit membership] --> B[Adds themselves to high-privilege group]
+    B --> C[Inherits sensitive role or ACL]
+    C --> D[Reads/modifies resources outside initial scope]
 ```
 
-Do đó, API `POST /groups/{id}/members`, `DELETE /groups/{id}/members/{userId}`, thao tác gán role cho group, chỉnh group cha và thay thuộc tính nhóm động phải có **policy riêng**. Chẳng hạn:
+Consequently, APIs like `POST /groups/{id}/members`, `DELETE /groups/{id}/members/{userId}`, assigning roles to groups, editing parent groups, and modifying dynamic group attributes must have **dedicated policies**. For example:
 
-- **group:member:add**: chỉ group administrator hoặc người được ủy quyền tại đúng tenant được thêm thành viên; có thể cần phê duyệt đối với nhóm nhạy cảm.
-- **group:member:remove**: cũng phải kiểm tra quyền, tránh xóa thành viên của tenant khác.
-- **group:grant:update**: chỉ người quản lý quyền tài nguyên/tenant mới có thể cấp hoặc thu hồi ACL/role binding.
-- **group:nesting:update**: phải bảo vệ việc gắn nhóm con vào nhóm cha quyền cao, kiểm tra chu trình và ranh giới tenant.
+- **group:member:add**: only a group administrator or authorized party in the matching tenant may add members; sensitive groups may require approval.
+- **group:member:remove**: must also verify permissions to avoid removing members in another tenant.
+- **group:grant:update**: only resource/tenant permission administrators may grant or revoke ACLs/role bindings.
+- **group:nesting:update**: must guard attaching a child group to a privileged parent group, checking for cycles and tenant boundaries.
 
-Không nên coi **người tạo group** mặc nhiên là người có quyền cấp bất kỳ permission nào cho group. Quyền quản lý membership và quyền quản lý grant cần được phân tách; một người có thể được phép mời thành viên vào nhóm dự án thông thường nhưng **không thể** gán nhóm đó quyền xem bảng lương.
+Do not assume a **group creator** automatically has authority to grant arbitrary permissions to the group. Membership management and grant management permissions should be separated; someone permitted to invite members to an ordinary project group might **not** be allowed to grant that group access to payroll sheets.
 
-Với nhóm nhạy cảm, hữu ích khi có phê duyệt hai người, thời hạn membership, nhật ký actor/target, rà soát định kỳ và cảnh báo các thay đổi đột biến. Các bước trên là biện pháp quản trị tùy mức rủi ro; policy cốt lõi vẫn phải được server thực thi.
+For sensitive groups, two-person approval, membership expiration, actor/target audit logs, periodic reviews, and alerts on unusual changes are useful. These are risk-based governance measures; core policies must still be enforced by the server.
 
-## 9. Thu hồi quyền, cache và kiểm toán
+## 9. Revocation, Caching, and Auditing
 
-Một grant ở cấp group chỉ có hiệu lực khi **các mắt xích đều còn hợp lệ**: actor hoạt động, membership tenant hoạt động, membership group hợp lệ, group hoạt động, grant còn hiệu lực và resource thuộc phạm vi được cấp. Khi xóa thành viên khỏi group, quyền kế thừa **phải mất hiệu lực** theo hợp đồng thu hồi của hệ thống, kể cả nếu bản thân ACL trên tài nguyên chưa đổi.
+A group-level grant is effective only when **every link in the chain remains valid**: active actor, active tenant membership, valid group membership, active group, active grant, and resource within granted scope. When removing a member from a group, inherited permissions **must cease** per the system's revocation contract, even if the resource ACL itself has not changed.
 
-Những tình huống cần thiết kế:
+Scenarios requiring design attention:
 
-- **Token/claim cũ:** Token có chữ ký hợp lệ nhưng vẫn chứa group của người vừa bị xóa khỏi nhóm. Quy định thời gian sống, refresh và tra cứu quyền đủ mới cho nghiệp vụ nhạy cảm.
-- **Cache group membership:** Cache giúp giảm tải nhưng có thể cấp quyền cũ. Cần TTL/invalidation và chỉ dùng cache theo mức độ rủi ro cho phép; cache key nên gồm principal và tenant.
-- **Cache permission/ACL:** Grant bị thu hồi hoặc tài nguyên đổi tenant/trạng thái phải làm quyết định mới phản ánh thay đổi.
-- **Thay đổi trong lúc ghi:** Nếu membership bị thu hồi giữa lúc PDP cho phép và DB commit, cần xác định yêu cầu hiệu lực thu hồi và dùng khóa/transaction/kiểm tra lại phù hợp.
-- **Lỗi PIP/PDP:** Nếu không lấy được group hoặc không đánh giá được quyền, mặc định từ chối thao tác được bảo vệ và ghi lỗi để vận hành xử lý.
+- **Stale tokens/claims:** A validly signed token still lists a group from which the user was just removed. Define lifetimes, refresh behavior, and sufficiently fresh permission lookups for sensitive operations.
+- **Group membership caches:** Caching reduces load but can serve stale permissions. Use TTL/invalidation and cache only within acceptable risk limits; cache keys should include principal and tenant.
+- **Permission/ACL caches:** Revoked grants or resources changing tenant/status must cause new decisions to reflect the change.
+- **Mutations during writes:** If membership is revoked between PDP approval and DB commit, define required revocation latency and use appropriate locks/transactions/re-checks.
+- **PIP/PDP errors:** If groups cannot be fetched or permissions cannot be evaluated, deny protected operations by default and log errors for operations.
 
-Một sự kiện kiểm toán có thể lưu:
+An audit event can record:
 
-| Thuộc tính | Ví dụ | Tác dụng |
+| Attribute | Example | Purpose |
 | --- | --- | --- |
-| `requestId`, `timestamp` | Mã tương quan và thời gian | Tái dựng yêu cầu |
-| `actorId`, `actorKind`, `tenantId` | `user:lan`, `user`, `A` | Biết **ai** gọi API trong tenant nào |
-| `action`, `resourceType`, `resourceId` | `document:read`, `document`, `doc-A1` | Định vị thao tác và đối tượng |
-| `effect`, `reason` | `PERMIT`, `ACL_PERMIT` | Phân biệt cho phép và từ chối |
-| `matchedPrincipal`, `matchedGrant` | `group:g-auditors` và grant tương ứng | Giải thích **quyền kế thừa từ đâu** |
-| `policyVersion`, `executionOutcome` | `v3`, `returned`/`blocked`/`failed` | Liên hệ quyết định với chính sách và kết quả thực thi |
+| `requestId`, `timestamp` | Correlation ID and timestamp | Reconstruct the request |
+| `actorId`, `actorKind`, `tenantId` | `user:lan`, `user`, `A` | Know **who** called the API in which tenant |
+| `action`, `resourceType`, `resourceId` | `document:read`, `document`, `doc-A1` | Identify operation and target object |
+| `effect`, `reason` | `PERMIT`, `ACL_PERMIT` | Distinguish allow from deny |
+| `matchedPrincipal`, `matchedGrant` | `group:g-auditors` and matching grant | Explain **where the permission was inherited from** |
+| `policyVersion`, `executionOutcome` | `v3`, `returned`/`blocked`/`failed` | Link decision to policy and execution outcome |
 
-Ngoài log quyết định, hãy ghi **thao tác quản trị group**: ai đã thêm/xóa thành viên, gán/thu hồi quyền cho group, thời điểm và lý do phê duyệt. Chỉ lưu thông tin cần thiết, tránh access token, mật khẩu hay dữ liệu nhạy cảm trong log; giới hạn ai được xem và sửa log. Client không cần nhận toàn bộ mã lý do nội bộ nếu điều đó tiết lộ danh sách nhóm hoặc sự tồn tại của tài nguyên bị cấm.
+Beyond decision logs, log **group administration operations**: who added/removed members, granted/revoked group permissions, timestamps, and approval reasons. Store only necessary information, avoiding access tokens, passwords, or sensitive data in logs; restrict who can view and modify logs. Clients need not receive internal reason codes if doing so reveals group lists or the existence of forbidden resources.
 
-## 10. Kiểm thử Group principal có hệ thống
+## 10. Testing Group Principals Systematically
 
-Tạo fixture minh họa: tenant A và B độc lập; `doc-A1` thuộc A, đang `active`; `g-readers` là group hoạt động của A, có `PERMIT document:read` trên `doc-A1`. Lan là thành viên hoạt động của A và `g-readers`. Các tình huống dưới đây giả định **policy deny-overrides**, không có rule khác cho phép trừ khi mô tả.
+Create an illustrative fixture: independent tenants A and B; `doc-A1` in A, `active`; `g-readers` is an active group in A with `PERMIT document:read` on `doc-A1`. Lan is an active member of A and `g-readers`. The scenarios below assume a **deny-overrides policy** with no other permitting rules unless noted.
 
-| Ca | Dữ kiện thay đổi | Action | Kỳ vọng |
+| Case | Changed Fact | Action | Expected |
 | --- | --- | --- | --- |
-| 1 | Lan còn membership hợp lệ của `g-readers` | `read doc-A1` | `PERMIT` |
-| 2 | Minh thuộc A nhưng không thuộc `g-readers`, không có grant trực tiếp | `read doc-A1` | `DENY` |
-| 3 | Lan thuộc group chỉ có `read` | `update doc-A1` | `DENY` |
-| 4 | Thu hồi membership `g-readers` của Lan | `read doc-A1` | `DENY` sau thời điểm thu hồi hiệu lực |
-| 5 | Vô hiệu hóa `g-readers`, grant cũ vẫn tồn tại | `read doc-A1` | `DENY` |
-| 6 | Lan có direct `DENY read`, group `PERMIT read` | `read doc-A1` | `DENY` theo deny-overrides |
-| 7 | Lan được cấp direct `PERMIT read`, group có `DENY read` | `read doc-A1` | `DENY` theo deny-overrides |
-| 8 | Request chọn tenant A nhưng truyền ID tài liệu của B | `read doc-B1` | `DENY`/API có thể trả `404` |
-| 9 | Group cùng tên ở tenant B; Lan chỉ là thành viên group của A | `read doc-B1` | `DENY` nếu không có grant hợp lệ tại B |
-| 10 | `doc-A1` bị khóa, group có `PERMIT update` | `update doc-A1` | `DENY` do trạng thái khóa |
-| 11 | Group con kế thừa group cha, nhưng engine hiện tại **chỉ hỗ trợ membership trực tiếp** | `read` dựa trên membership gián tiếp | `DENY` cho đến khi chính sách/cách tính hỗ trợ rõ ràng |
-| 12 | Claim `groups=["g-readers"]` do client tự sửa, không có membership ở DB | `read doc-A1` | `DENY` |
-| 13 | Người không có `group:member:add` gọi API thêm chính mình vào `g-readers` | `add member` | `DENY`, không thay membership |
-| 14 | Dịch vụ policy không truy xuất được membership | `read doc-A1` | Không được trả dữ liệu (`DENY`/fail closed) |
+| 1 | Lan holds valid membership in `g-readers` | `read doc-A1` | `PERMIT` |
+| 2 | Minh belongs to A but not `g-readers`, no direct grant | `read doc-A1` | `DENY` |
+| 3 | Lan belongs to a group with only `read` | `update doc-A1` | `DENY` |
+| 4 | Revoke Lan's `g-readers` membership | `read doc-A1` | `DENY` after revocation takes effect |
+| 5 | Disable `g-readers`, old grant still exists | `read doc-A1` | `DENY` |
+| 6 | Lan has direct `DENY read`, group `PERMIT read` | `read doc-A1` | `DENY` per deny-overrides |
+| 7 | Lan has direct `PERMIT read`, group has `DENY read` | `read doc-A1` | `DENY` per deny-overrides |
+| 8 | Request selects tenant A but passes B's document ID | `read doc-B1` | `DENY`/API may return `404` |
+| 9 | Same-named group in tenant B; Lan is only a member in A | `read doc-B1` | `DENY` if no valid grant in B |
+| 10 | `doc-A1` is locked, group has `PERMIT update` | `update doc-A1` | `DENY` due to locked status |
+| 11 | Child group inherits parent group, but current engine **supports only direct membership** | `read` via indirect membership | `DENY` until policy/evaluation explicitly supports it |
+| 12 | Client-forged `groups=["g-readers"]` claim, no DB membership | `read doc-A1` | `DENY` |
+| 13 | User without `group:member:add` calls API to add self to `g-readers` | `add member` | `DENY`, membership unchanged |
+| 14 | Policy service fails to fetch memberships | `read doc-A1` | No data returned (`DENY`/fail closed) |
 
-Kiểm thử ở nhiều lớp:
+Test across multiple layers:
 
-1. **Unit test:** thử từng quan hệ và thuật toán kết hợp grant, đặc biệt trường hợp `PERMIT` và `DENY` cùng khớp, quyền trực tiếp và quyền qua nhóm.
-2. **Integration test:** gọi API với hai principal cùng role nhưng khác membership, kiểm tra DB/query và HTTP response thực sự; đổi `resourceId`, `tenantId`, `groupId` trong route/body.
-3. **Kiểm thử quản trị:** người quản lý group thông thường thử gán nhóm vào role admin, tự thêm vào nhóm quyền cao, thêm người từ tenant khác, gắn nhóm con vào nhóm cha không được phép.
-4. **Thu hồi và thời gian:** thay membership/group status/grant; kiểm tra ảnh hưởng của cache, token cũ và trường hợp quyền thay đổi giữa check và commit.
-5. **Bất biến (property-based):** user chỉ có membership ở A không bao giờ được thừa hưởng group grant dành riêng cho B; group không hoạt động không bao giờ tạo `PERMIT`; thiếu grant cho action thì phải `DENY`.
+1. **Unit tests:** test individual relationships and grant combining algorithms, especially when `PERMIT` and `DENY` both match, and direct vs. group permissions.
+2. **Integration tests:** call APIs with two principals sharing the same role but differing in group membership, inspecting actual DB/queries and HTTP responses; tamper with `resourceId`, `tenantId`, and `groupId` in routes/bodies.
+3. **Administrative tests:** ordinary group manager attempts to assign the group an admin role, add themselves to a privileged group, add users from another tenant, or attach a child group to a forbidden parent group.
+4. **Revocation and timing:** change memberships/group statuses/grants; test cache effects, stale tokens, and permissions changing between check and commit.
+5. **Invariants (property-based):** a user with membership only in A never inherits group grants belonging to B; an inactive group never yields `PERMIT`; missing a grant for the action must yield `DENY`.
 
-Test UI chỉ kiểm tra nút ẩn/hiện là chưa đủ: client có thể gọi trực tiếp endpoint. Cần kiểm tra cả truy vấn danh sách, tìm kiếm, download, export và background worker. Các bài kiểm thử nên bắt đầu từ **quy định nghiệp vụ** và xác nhận trạng thái dữ liệu sau request, tránh chỉ viết test lặp lại cấu trúc hàm `authorizeDocument`.
+UI tests checking only button visibility are insufficient: clients can call endpoints directly. Also test list queries, search, downloads, exports, and background workers. Tests should start from **business rules** and verify post-request data state rather than merely mirroring the structure of `authorizeDocument`.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Tại tenant `North`:
+In tenant `North`:
 
-- Group `north-auditors` nhận `PERMIT document:read` trên `financial-01`.
-- Group `north-editors` nhận `PERMIT document:update` trên `financial-01`.
-- An là thành viên hoạt động của `North` và cả hai group.
-- Bình là thành viên `North` nhưng chưa thuộc group nào.
-- `financial-01` có trạng thái `active`.
+- Group `north-auditors` receives `PERMIT document:read` on `financial-01`.
+- Group `north-editors` receives `PERMIT document:update` on `financial-01`.
+- An is an active member of `North` and both groups.
+- Bình is a member of `North` but belongs to no groups.
+- `financial-01` has status `active`.
 
-Hãy xác định quyết định và giải thích nguyên nhân trong các trường hợp:
+Determine the decision and explain the reason in each case:
 
-1. An đọc `financial-01`.
-2. Bình sửa `financial-01`.
-3. An sửa `financial-01` sau khi membership `north-editors` bị thu hồi và không có grant trực tiếp.
-4. An đọc `financial-01` khi có thêm direct `DENY document:read` cho An.
-5. An thử đọc tài liệu thuộc tenant `South` trong request đặt tenant `North`.
-6. Bình tự gọi API thêm mình vào `north-auditors` nhưng không được cấp quyền quản lý membership.
+1. An reads `financial-01`.
+2. Bình updates `financial-01`.
+3. An updates `financial-01` after `north-editors` membership is revoked and An has no direct grant.
+4. An reads `financial-01` when an additional direct `DENY document:read` exists for An.
+5. An tries to read a document belonging to tenant `South` in a request specifying tenant `North`.
+6. Bình calls the API to add himself to `north-auditors` without holding membership management permission.
 
-**Đáp án tham khảo:**
+**Reference Answers:**
 
-| Câu | Kết quả | Giải thích |
+| Question | Outcome | Explanation |
 | --- | --- | --- |
-| 1 | `PERMIT` | Membership hợp lệ, ACL group cho `read`, không có quy tắc từ chối |
-| 2 | `DENY` | Bình không có grant `update` trực tiếp hoặc qua group |
-| 3 | `DENY` | Quyền từ `north-editors` mất khi membership bị thu hồi |
-| 4 | `DENY` | Direct `DENY` thắng group `PERMIT` theo policy đã chọn |
-| 5 | `DENY` | Bản ghi khác tenant; biết ID không đồng nghĩa được truy cập |
-| 6 | `DENY` | Thêm thành viên là thao tác quản trị riêng; phải chặn trước khi thay đổi membership |
+| 1 | `PERMIT` | Valid membership, group ACL allows `read`, no deny rules |
+| 2 | `DENY` | Bình has neither a direct nor a group `update` grant |
+| 3 | `DENY` | Permissions from `north-editors` are lost when membership is revoked |
+| 4 | `DENY` | Direct `DENY` overrides group `PERMIT` under the chosen policy |
+| 5 | `DENY` | Record belongs to another tenant; knowing the ID does not grant access |
+| 6 | `DENY` | Adding members is a separate administrative operation; must be blocked before mutating membership |
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Group principal là một danh tính tập thể có thể nhận quyền**, giúp tổ chức ACL và RBAC hiệu quả hơn. Với mỗi yêu cầu, **actor thực** vẫn phải được xác thực và kiểm toán; server cần xác minh **membership và tenant**, tính **tập principal hiệu lực**, đánh giá đúng **action/resource/context** rồi cưỡng chế kết quả theo chính sách (thường là **mặc định từ chối**). An toàn của group-based authorization phụ thuộc đồng thời vào quyền sử dụng tài nguyên, quyền **quản lý thành viên và grant**, cách xử lý nhóm lồng nhau, thời điểm thu hồi và các bài kiểm thử truy cập cấp đối tượng/xuyên tenant.
+**A group principal is a collective identity that can receive permissions**, making ACL and RBAC administration more effective. For every request, the **real actor** must still be authenticated and audited; the server must verify **membership and tenant**, compute the **effective principal set**, evaluate the right **action/resource/context**, and enforce the outcome per policy (typically **default deny**). The security of group-based authorization depends simultaneously on resource usage permissions, **membership and grant administration**, nested group handling, revocation timing, and object-level/cross-tenant access tests.

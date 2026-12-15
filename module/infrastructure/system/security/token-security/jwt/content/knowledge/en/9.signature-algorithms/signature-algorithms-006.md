@@ -1,117 +1,117 @@
-# Lựa chọn thuật toán theo mô hình phân phối và bảo vệ khóa
+# Choosing an Algorithm Based on Key Distribution and Protection Models
 
-## 1. Vì sao phải chọn thuật toán từ mô hình khóa?
+## 1. Why Must Algorithm Selection Start from the Key Model?
 
-Trong **Security - JSON Web Token (JWT)**, thuật toán chữ ký xác định cách bên phát hành chứng minh token chưa bị sửa và bên nhận xác minh nguồn ký. Nhưng lựa chọn thuật toán không chỉ là so sánh SHA-256 với SHA-512 hoặc chọn tên thuật toán mới hơn. Quyết định quan trọng nhất là **ai cần giữ bí mật nào, ai có quyền ký, ai chỉ cần quyền xác minh và khóa được phân phối qua ranh giới tin cậy nào**.
+In **Security - JSON Web Token (JWT)**, the signature algorithm defines how the issuer proves a token has not been tampered with and how the recipient verifies the signing source. Yet choosing an algorithm is not merely comparing SHA-256 against SHA-512 or picking a newer algorithm name. The most important decisions are **who must hold which secret, who has signing authority, who only needs verification authority, and across what trust boundaries keys are distributed**.
 
-Một JWT được ký bằng HMAC, RSA, ECDSA hoặc EdDSA có thể cùng dùng định dạng JWS, nhưng mô hình quản trị khóa rất khác:
+A JWT signed with HMAC, RSA, ECDSA, or EdDSA may use the exact same JWS format, yet their key governance models differ sharply:
 
-- Với **HMAC**, bên ký và mọi bên xác minh dùng chung một secret. Mỗi verifier có khả năng tạo token hợp lệ.
-- Với **chữ ký bất đối xứng**, issuer giữ private key; verifier chỉ cần public key. Có thể phân phối public key rộng hơn mà không trao quyền ký.
-- Với **RSA, ECDSA và EdDSA**, kích thước chữ ký, định dạng khóa, hỗ trợ thư viện và yêu cầu vận hành khác nhau.
+- With **HMAC**, the signer and every verifier share one secret. Every verifier possesses the ability to mint valid tokens.
+- With **asymmetric signatures**, the issuer retains the private key; verifiers only need the public key. The public key can be distributed broadly without granting signing authority.
+- Across **RSA, ECDSA, and EdDSA**, signature sizes, key formats, library support, and operational requirements differ.
 
-Vì vậy, phải bắt đầu từ kiến trúc tin cậy và vòng đời khóa, sau đó mới chọn thuật toán đáp ứng được các yêu cầu về bảo mật, khả năng tương thích, hiệu năng và chính sách.
+Therefore, start from the trust architecture and key lifecycle, and then pick an algorithm that satisfies security, interoperability, performance, and policy requirements.
 
-Bài thuộc chương **Thuật toán chữ ký** của module **Security - JSON Web Token (JWT)**. Nội dung áp dụng cho hệ thống JWT nói chung, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson belongs to the **Signature Algorithms** chapter of the **Security - JSON Web Token (JWT)** module. The material applies to JWT systems in general, independent of programming language or framework.
 
-## 2. Xác định mô hình tin cậy trước khi chọn thuật toán
+## 2. Define the Trust Model Before Choosing an Algorithm
 
-### 2.1. Ai phát hành và ai xác minh token?
+### 2.1. Who Issues and Who Verifies Tokens?
 
-Liệt kê các thành phần:
+Enumerate the components:
 
-- **Issuer:** hệ thống phát hành và ký JWT.
-- **Verifier/resource server:** API, gateway hoặc dịch vụ xác minh token.
-- **Client:** ứng dụng nhận và gửi token; thông thường không cần giữ khóa ký.
-- **Key distribution service:** nguồn phân phối public key hoặc secret theo chính sách.
-- **Key management service:** nơi sinh, lưu, luân chuyển, thu hồi và kiểm soát quyền sử dụng khóa.
+- **Issuer:** the system minting and signing JWTs.
+- **Verifier/resource server:** API, gateway, or service verifying tokens.
+- **Client:** application receiving and presenting tokens; typically should not hold signing keys.
+- **Key distribution service:** source distributing public keys or secrets per policy.
+- **Key management service:** where keys are generated, stored, rotated, revoked, and access-controlled.
 
-Không chỉ đếm số dịch vụ. Cần phân loại chúng theo **ranh giới tin cậy**. Hai API cùng thuộc một tổ chức nhưng do hai đội độc lập vận hành có thể có mức tin cậy khác nhau. Một đối tác bên ngoài không nên tự động được xem là cùng ranh giới chỉ vì họ cần xác minh token.
+Do not merely count services. Classify them by **trust boundary**. Two APIs inside the same organization operated by independent teams may carry different trust levels. An external partner should never automatically be considered inside the same trust boundary just because they need to verify tokens.
 
-### 2.2. Phân biệt quyền ký và quyền xác minh
+### 2.2. Separating Signing Authority from Verification Authority
 
-Đặt câu hỏi: nếu một verifier bị xâm nhập, attacker có thể tự phát hành token được các thành phần khác chấp nhận hay không?
+Ask: if one verifier is compromised, could an attacker mint tokens accepted by other components?
 
-- Với HMAC, nếu verifier lấy được secret dùng chung thì câu trả lời là **có**. Nó có khả năng tạo MAC hợp lệ cho claims tùy ý.
-- Với RSA/ECDSA/EdDSA, nếu verifier chỉ có public key thì attacker kiểm soát verifier không tự nhiên có khả năng ký token mới.
-- Nếu verifier được cấp quyền gọi một dịch vụ ký từ xa, quyền đó vẫn là quyền phát hành và cần được quản lý như một quyền nhạy cảm.
+- With HMAC, if the verifier extracts the shared secret, the answer is **yes**. They can compute valid MACs for arbitrary claims.
+- With RSA/ECDSA/EdDSA, if the verifier holds only the public key, an attacker controlling that verifier does not inherently gain the ability to sign new tokens.
+- If a verifier is granted permission to invoke a remote signing service, that permission still constitutes issuance authority and must be governed as a sensitive privilege.
 
-Đây là điểm khác biệt kiến trúc quan trọng nhất khi chọn giữa thuật toán đối xứng và bất đối xứng.
+This is the single most consequential architectural distinction when choosing between symmetric and asymmetric algorithms.
 
-### 2.3. Phạm vi ảnh hưởng khi khóa bị lộ
+### 2.3. Blast Radius When a Key Is Compromised
 
-Một khóa dùng chung cho nhiều issuer, môi trường hoặc tenant làm tăng phạm vi ảnh hưởng:
+A key shared across multiple issuers, environments, or tenants widens the blast radius:
 
-- Lộ secret HMAC dùng chung có thể cho phép tạo token cho mọi verifier đang tin secret đó.
-- Lộ private key của một issuer ảnh hưởng đến token được ký bằng khóa đó, nhưng không nhất thiết ảnh hưởng issuer khác nếu khóa được tách biệt.
-- Lộ public key không làm lộ khả năng ký; tuy nhiên, thay thế nguồn public key mà verifier tin cậy có thể khiến verifier chấp nhận chữ ký của attacker.
+- Compromise of a shared HMAC secret allows forging tokens for every verifier trusting that secret.
+- Compromise of one issuer's private key affects tokens signed with that key, without necessarily affecting other issuers if keys are segregated.
+- Exposure of a public key does not expose signing capability; however, substituting the public key source trusted by a verifier can trick the verifier into accepting an attacker's signatures.
 
-Hãy xác định phạm vi của mỗi khóa theo issuer, loại token, tenant, môi trường và mục đích. Không dùng một khóa cho mọi nơi chỉ để giảm công việc cấu hình.
+Scope every key by issuer, token type, tenant, environment, and purpose. Never reuse one key everywhere just to reduce configuration work.
 
-## 3. So sánh các họ thuật toán theo mô hình phân phối khóa
+## 3. Comparing Algorithm Families by Key Distribution Model
 
-| Họ thuật toán JWS | Ví dụ | Khóa bên ký | Khóa bên xác minh | Ai có khả năng tạo chữ ký? |
+| JWS Algorithm Family | Examples | Signer Key | Verifier Key | Who Can Create Signatures? |
 | --- | --- | --- | --- | --- |
-| HMAC | `HS256`, `HS384`, `HS512` | Secret dùng chung | Cùng secret | Mọi bên biết secret |
-| RSA PKCS#1 v1.5 | `RS256`, `RS384`, `RS512` | RSA private key | RSA public key | Bên giữ private key hoặc có quyền dùng nó |
-| RSA-PSS | `PS256`, `PS384`, `PS512` | RSA private key | RSA public key | Bên giữ private key hoặc có quyền dùng nó |
-| ECDSA | `ES256`, `ES384`, `ES512` | EC private key | EC public key | Bên giữ private key hoặc có quyền dùng nó |
-| EdDSA | `EdDSA` | Ed25519/Ed448 private key | Public key tương ứng | Bên giữ private key hoặc có quyền dùng nó |
+| HMAC | `HS256`, `HS384`, `HS512` | Shared secret | Same secret | Anyone knowing the secret |
+| RSA PKCS#1 v1.5 | `RS256`, `RS384`, `RS512` | RSA private key | RSA public key | Party holding or authorized to use the private key |
+| RSA-PSS | `PS256`, `PS384`, `PS512` | RSA private key | RSA public key | Party holding or authorized to use the private key |
+| ECDSA | `ES256`, `ES384`, `ES512` | EC private key | EC public key | Party holding or authorized to use the private key |
+| EdDSA | `EdDSA` | Ed25519/Ed448 private key | Corresponding public key | Party holding or authorized to use the private key |
 
-### 3.1. HMAC: đơn giản khi ranh giới tin cậy nhỏ
+### 3.1. HMAC: Simple Within a Small Trust Boundary
 
-HMAC phù hợp khi:
+HMAC fits when:
 
-- Chỉ có một issuer hoặc một nhóm nhỏ thành phần cùng tin cậy và cùng được phép ký.
-- Việc phân phối, lưu trữ và luân chuyển secret có thể kiểm soát chặt.
-- Mọi verifier được chấp nhận có quyền sở hữu khả năng phát hành token.
-- Profile tích hợp yêu cầu hoặc chỉ hỗ trợ thuật toán HMAC.
+- There is a single issuer or a small group of components sharing equal trust and authorized to sign.
+- Secret distribution, storage, and rotation can be tightly controlled.
+- Every verifier is acceptably trusted with token-minting capability.
+- The integration profile requires or supports only HMAC algorithms.
 
-Ưu điểm là cấu trúc đơn giản, thao tác MAC thường hiệu quả và không cần phân phối cặp khóa công khai/riêng. Tuy nhiên, mỗi verifier phải nhận secret. Khi số lượng verifier tăng hoặc có nhiều tổ chức độc lập, việc chia sẻ secret làm mở rộng phạm vi tin cậy và rủi ro.
+Benefits include a simple structure, typically fast MAC operations, and no public/private key-pair distribution. However, every verifier must receive the secret. As the number of verifiers grows or spans independent organizations, sharing a secret expands the trust surface and risk.
 
-**Không chọn HMAC chỉ vì token có ít dịch vụ xác minh.** Điều cần đánh giá là các dịch vụ đó có được phép phát hành token hay không nếu bị kiểm soát.
+**Do not choose HMAC merely because a token has few verifying services.** Evaluate whether those services are legitimately allowed to mint tokens if compromised.
 
-### 3.2. RSA: phù hợp khi cần phân phối public key rộng
+### 3.2. RSA: Suitable When Public Keys Must Be Broadly Distributed
 
-RSA tách quyền ký và quyền xác minh rõ ràng:
+RSA cleanly separates signing authority from verification authority:
 
-- Issuer giữ private key.
-- Verifier nhận public key.
-- Public key có thể được công bố qua JWKS mà không tiết lộ khả năng ký.
+- The issuer retains the private key.
+- Verifiers receive the public key.
+- Public keys can be published via JWKS without exposing signing capability.
 
-RSA có hệ sinh thái hỗ trợ rộng và nhiều hệ thống cũ đã tích hợp. Đổi lại, chữ ký dài hơn các lựa chọn EC phổ biến; với RSA 2.048 bit, chữ ký nhị phân dài 256 byte. Việc ký và xác minh có đặc tính hiệu năng riêng, cần benchmark theo tải thực tế.
+RSA enjoys broad ecosystem support and legacy integration. On the flip side, signatures are larger than common EC options; with 2,048-bit RSA, the binary signature is 256 bytes. Signing and verification have distinct performance characteristics that should be benchmarked under realistic load.
 
-Trong JOSE, cần phân biệt:
+In JOSE, distinguish:
 
 - `RS256/384/512`: RSASSA-PKCS1-v1_5.
-- `PS256/384/512`: RSASSA-PSS với tham số được JWA quy định.
+- `PS256/384/512`: RSASSA-PSS with JWA-mandated parameters.
 
-Không thể đổi `RS256` thành `PS256` chỉ bằng cách sửa header. Hai bên phải hỗ trợ đúng lược đồ và cùng dùng cấu hình khóa phù hợp.
+You cannot convert `RS256` to `PS256` simply by editing the header. Both sides must support the exact scheme and matching key configuration.
 
-### 3.3. ECDSA: chữ ký gọn, cần quản lý nonce và định dạng
+### 3.3. ECDSA: Compact Signatures, Requiring Nonce and Format Discipline
 
-ECDSA cho phép dùng public key để xác minh và private key để ký, với chữ ký nhỏ hơn RSA ở các cấu hình thường gặp:
+ECDSA enables verification with a public key and signing with a private key, producing smaller signatures than RSA at common configurations:
 
-- ES256: P-256, chữ ký JWS 64 byte.
-- ES384: P-384, chữ ký JWS 96 byte.
-- ES512: P-521, chữ ký JWS 132 byte.
+- ES256: P-256, 64-byte JWS signature.
+- ES384: P-384, 96-byte JWS signature.
+- ES512: P-521, 132-byte JWS signature.
 
-Điểm cần chú ý là nonce ECDSA. Tái sử dụng hoặc tạo nonce yếu có thể làm lộ private key. Ngoài ra, JWS yêu cầu chữ ký raw `R || S`, không phải ASN.1 DER. Hệ thống cần thư viện JOSE xử lý đúng chuyển đổi và kiểm tra miền giá trị.
+Watch out for the ECDSA nonce. Reusing or generating weak nonces can expose the private key. Moreover, JWS mandates raw `R || S` signatures rather than ASN.1 DER. Systems need a JOSE library that handles conversions and range checks accurately.
 
-ECDSA phù hợp khi cần chữ ký nhỏ và các issuer/verifier hỗ trợ thống nhất đường cong, định dạng chữ ký và quản lý khóa.
+ECDSA fits when compact signatures are desired and issuer/verifiers consistently support the curve, signature format, and key management.
 
-### 3.4. EdDSA: thiết kế hiện đại, cần xác nhận hỗ trợ thực tế
+### 3.4. EdDSA: Modern Design, Requiring Real-World Support Verification
 
-Trong JOSE, `EdDSA` sử dụng Ed25519 hoặc Ed448:
+In JOSE, `EdDSA` uses Ed25519 or Ed448:
 
-- Ed25519: public key 32 byte, chữ ký 64 byte.
-- Ed448: public key 57 byte, chữ ký 114 byte.
+- Ed25519: 32-byte public key, 64-byte signature.
+- Ed448: 57-byte public key, 114-byte signature.
 
-EdDSA có chữ ký xác định theo thiết kế chuẩn, không yêu cầu ứng dụng tự sinh nonce ECDSA cho từng chữ ký. Tuy vậy, phải kiểm tra riêng khả năng hỗ trợ Ed25519 và Ed448 ở profile giao thức, thư viện JOSE, crypto provider, KMS/HSM, gateway và các verifier.
+EdDSA produces deterministic signatures by standard design, avoiding the need for applications to generate a fresh ECDSA nonce per signature. Still, verify Ed25519 and Ed448 support individually across the protocol profile, JOSE library, crypto provider, KMS/HSM, gateways, and verifiers.
 
-JWA dùng `alg: EdDSA`; JWK dùng `kty: OKP` và `crv: Ed25519` hoặc `Ed448`. Không suy ra rằng mọi hệ thống hỗ trợ Ed25519 đều hỗ trợ Ed448 hoặc hỗ trợ EdDSA trong JWS.
+JWA uses `alg: EdDSA`; JWK uses `kty: OKP` and `crv: Ed25519` or `Ed448`. Do not assume every system supporting Ed25519 also supports Ed448 or supports EdDSA in JWS.
 
-Ví dụ header JWS:
+Example JWS header:
 
 ~~~json
 {
@@ -121,7 +121,7 @@ Ví dụ header JWS:
 }
 ~~~
 
-Ví dụ public JWK Ed25519:
+Example Ed25519 public JWK:
 
 ~~~json
 {
@@ -135,179 +135,179 @@ Ví dụ public JWK Ed25519:
 }
 ~~~
 
-## 4. Bảng quyết định theo mô hình phân phối khóa
+## 4. Decision Matrix by Key Distribution Model
 
-| Mô hình triển khai | Hướng lựa chọn thường phù hợp | Lý do và điều kiện |
+| Deployment Model | Typically Suitable Direction | Rationale and Conditions |
 | --- | --- | --- |
-| Một issuer và một verifier cùng ranh giới tin cậy | HMAC hoặc chữ ký bất đối xứng | HMAC đơn giản nếu verifier cũng được phép ký; dùng bất đối xứng nếu muốn tách quyền |
-| Một issuer, nhiều API nội bộ độc lập | RSA, ECDSA hoặc EdDSA | Phân phối public key, không chia sẻ private key |
-| Một issuer, nhiều đối tác bên ngoài | Chữ ký bất đối xứng | Đối tác xác minh bằng public key mà không có quyền phát hành |
-| Nhiều issuer độc lập, một API xác minh | Chữ ký bất đối xứng với key set tách theo issuer | Mỗi issuer có cặp khóa riêng; verifier ràng buộc khóa với issuer |
-| Nhiều tenant cần cách ly | Khóa riêng theo tenant hoặc issuer | Giới hạn phạm vi ảnh hưởng và khả năng giả mạo chéo tenant |
-| Hệ thống cũ chỉ hỗ trợ RSA PKCS#1 v1.5 | RS256/384/512 nếu được chính sách cho phép | Tương thích; cần quản lý khóa và allowlist nghiêm ngặt |
-| Hệ thống mới hỗ trợ PSS đầy đủ | PS256/384/512 | Dùng đúng profile PSS và kiểm tra liên thông |
-| Cần chữ ký EC nhỏ | ES256/384/512 | Chọn curve theo JWA; xử lý raw R||S và nonce đúng chuẩn |
-| Muốn dùng EdDSA | EdDSA | Chỉ bật khi toàn bộ profile, thư viện, key store và verifier hỗ trợ |
+| One issuer and one verifier in the same trust boundary | HMAC or asymmetric signature | HMAC is simpler if the verifier is also allowed to sign; use asymmetric to separate authority |
+| One issuer, multiple independent internal APIs | RSA, ECDSA, or EdDSA | Distribute public keys without sharing the private key |
+| One issuer, multiple external partners | Asymmetric signature | Partners verify with public key without gaining issuance capability |
+| Multiple independent issuers, one verifying API | Asymmetric signature with per-issuer key sets | Each issuer owns a distinct key pair; verifier binds keys to issuer |
+| Multiple tenants needing isolation | Separate keys per tenant or issuer | Limits blast radius and cross-tenant impersonation |
+| Legacy systems supporting only RSA PKCS#1 v1.5 | RS256/384/512 if allowed by policy | Compatibility; requires strict key management and allowlisting |
+| Modern systems with full PSS support | PS256/384/512 | Use exact PSS profile and verify interoperability |
+| Compact EC signatures needed | ES256/384/512 | Pick curve per JWA; handle raw R\|\|S and nonces properly |
+| Wanting to use EdDSA | EdDSA | Enable only once entire profile, libraries, key store, and verifiers support it |
 
-Đây là định hướng kiến trúc, không phải danh sách thuật toán bắt buộc. Quyết định cuối cùng còn phụ thuộc profile, chính sách tổ chức, mức độ tương thích, chứng nhận mật mã và thời hạn bảo vệ dữ liệu.
+This is architectural guidance, not a mandatory algorithm list. The final choice also depends on profile, organizational policy, interoperability, cryptographic certifications, and data protection lifetimes.
 
-## 5. Thiết kế phân phối khóa
+## 5. Designing Key Distribution
 
-### 5.1. Phân phối secret HMAC
+### 5.1. Distributing HMAC Secrets
 
-Với HMAC, mọi bên ký và xác minh cần cùng một secret. Việc phân phối phải đảm bảo:
+With HMAC, every signing and verifying party needs the exact same secret. Distribution must ensure:
 
-1. Secret được sinh ngẫu nhiên với entropy phù hợp và đủ độ dài theo thuật toán.
-2. Truyền secret qua kênh được bảo vệ và chỉ tới đúng thành phần được phép.
-3. Lưu secret trong secret manager hoặc cơ chế quản trị bí mật tương đương.
-4. Không ghi secret vào source code, Git, log, URL, ticket hoặc tài liệu chia sẻ rộng.
-5. Tách secret theo môi trường, issuer, tenant hoặc mục đích khi cần.
-6. Có quy trình thay secret đồng bộ và thời gian chuyển tiếp được kiểm soát.
+1. The secret is randomly generated with appropriate entropy and meets algorithm length requirements.
+2. The secret is transferred over protected channels exclusively to authorized components.
+3. The secret is stored in a secret manager or equivalent secrets governance mechanism.
+4. The secret is never written to source code, Git, logs, URLs, tickets, or broadly shared docs.
+5. Secrets are segregated by environment, issuer, tenant, or purpose as required.
+6. A synchronized secret rotation procedure and controlled transition window are established.
 
-Không gửi secret qua email hoặc chat thông thường để “cấu hình nhanh”. Nếu một verifier bên ngoài cần xác minh nhưng không được phép phát hành, không nên phân phối secret HMAC cho bên đó.
+Never send secrets over email or casual chat for "quick setup." If an external verifier needs to verify without having issuance rights, do not distribute an HMAC secret to that party.
 
-### 5.2. Phân phối public key bất đối xứng
+### 5.2. Distributing Asymmetric Public Keys
 
-Với RSA, EC hoặc OKP, issuer có thể công bố public key qua **JSON Web Key Set (JWKS)**. Mỗi JWK chứa metadata phù hợp với loại khóa:
+With RSA, EC, or OKP, an issuer can publish public keys via a **JSON Web Key Set (JWKS)**. Each JWK contains metadata suited to its key type:
 
-| Loại khóa | `kty` | Thông tin chính |
+| Key Type | `kty` | Key Fields |
 | --- | --- | --- |
 | RSA | `RSA` | `n`, `e` |
 | ECDSA | `EC` | `crv`, `x`, `y` |
 | Ed25519/Ed448 | `OKP` | `crv`, `x` |
 
-Public key không phải bí mật, nhưng **tính xác thực của nguồn khóa là bắt buộc**. Verifier phải biết JWKS thuộc issuer nào qua cấu hình tin cậy, discovery đã được xác minh hoặc cơ chế bootstrap đáng tin cậy.
+Public keys are not secret, yet **authenticity of the key source is mandatory**. The verifier must know which issuer a JWKS belongs to via trusted configuration, verified discovery, or a trustworthy bootstrap mechanism.
 
-Ví dụ quy trình phân phối:
+Example distribution flow:
 
 ~~~text
-1. Verifier được cấu hình tin cậy với issuer A.
-2. Verifier lấy JWKS từ endpoint đã gắn với issuer A.
-3. Verifier kiểm tra nguồn, TLS, cache và cấu trúc key set.
-4. Khi nhận JWT, verifier tra kid trong key set của issuer A.
-5. Verifier kiểm tra alg và loại khóa rồi mới xác minh chữ ký.
+1. Verifier is configured to trust issuer A.
+2. Verifier fetches JWKS from the endpoint bound to issuer A.
+3. Verifier validates source, TLS, caching, and key set structure.
+4. Upon receiving a JWT, verifier looks up kid in issuer A's key set.
+5. Verifier validates alg and key type before verifying the signature.
 ~~~
 
-HTTPS bảo vệ kết nối tới endpoint đã chọn, nhưng không tự giải quyết việc chọn đúng issuer. Không để JWT chưa xác thực cung cấp URL tùy ý qua `jku` hoặc `x5u` rồi khiến verifier tải khóa từ đó.
+HTTPS protects the connection to the chosen endpoint, but does not solve picking the right issuer. Never allow an unauthenticated JWT to supply an arbitrary URL via `jku` or `x5u` and trigger the verifier to load keys from it.
 
-### 5.3. Vai trò của `kid`
+### 5.3. Role of `kid`
 
-`kid` là định danh giúp chọn một khóa trong tập khóa đã được tin cậy. Nó không phải bằng chứng rằng khóa đó thuộc issuer:
+`kid` is an identifier aiding selection of a key within an already-trusted key set. It is not proof that the key belongs to the issuer:
 
-- Tra `kid` trong key set đã cấu hình cho issuer tương ứng.
-- Ràng buộc khóa với `alg`, loại khóa, mục đích và loại token.
-- Không dùng `kid` trực tiếp làm đường dẫn tệp, tên bảng hoặc URL.
-- Xử lý rõ trường hợp thiếu, trùng hoặc không tìm thấy `kid`.
+- Look up `kid` in the key set configured for the corresponding issuer.
+- Bind the key to `alg`, key type, purpose, and token type.
+- Never use `kid` directly as a file path, table name, or URL.
+- Explicitly handle missing, duplicate, or not-found `kid` cases.
 
-Một `kid` có thể được tái sử dụng bởi issuer khác; không tra khóa trên phạm vi toàn cục chỉ dựa vào chuỗi `kid`.
+The same `kid` may be reused by another issuer; never resolve keys globally solely on the `kid` string.
 
-### 5.4. Phân phối khóa trong nhiều môi trường
+### 5.4. Key Distribution Across Environments
 
-Tối thiểu nên tách khóa giữa:
+At a minimum, segregate keys across:
 
-- Development và test.
+- Development and test.
 - Staging/pre-production.
 - Production.
-- Các issuer hoặc tenant có ranh giới tin cậy khác nhau.
+- Issuers or tenants with distinct trust boundaries.
 
-Nếu khóa test bị lộ, không để nó có thể xác minh hoặc ký token được production chấp nhận. Không dùng cùng một secret HMAC hoặc private key cho nhiều môi trường chỉ để đơn giản hóa cấu hình.
+If a test key is leaked, it must never be capable of verifying or signing tokens accepted by production. Never share the same HMAC secret or private key across multiple environments merely to simplify config.
 
-## 6. Bảo vệ khóa trong suốt vòng đời
+## 6. Protecting Keys Throughout Their Lifecycle
 
-### 6.1. Sinh khóa
+### 6.1. Key Generation
 
-Khóa phải được tạo bằng cơ chế mật mã đáng tin cậy:
+Keys must be created using trusted cryptographic mechanisms:
 
-- HMAC: secret ngẫu nhiên đủ entropy; độ dài tối thiểu theo JWA tương ứng HS256/384/512 là 32/48/64 byte.
-- RSA: dùng bộ sinh khóa an toàn; JWA yêu cầu mô-đun tối thiểu 2.048 bit cho RS/PS.
-- ECDSA: dùng đúng curve của ES256/384/512 và bảo vệ private scalar cùng nonce.
-- EdDSA: sinh private seed bằng nguồn ngẫu nhiên an toàn; xác nhận Ed25519/Ed448 được hỗ trợ.
+- HMAC: random secret with adequate entropy; JWA minimums for HS256/384/512 are 32/48/64 bytes respectively.
+- RSA: use a secure key generator; JWA mandates at least a 2,048-bit modulus for RS/PS.
+- ECDSA: use the exact curve for ES256/384/512 and protect both private scalar and nonces.
+- EdDSA: generate private seeds with secure randomness; confirm Ed25519/Ed448 support.
 
-Không dùng mật khẩu dễ nhớ, tên hệ thống, UUID tự tạo, timestamp hoặc chuỗi cố định làm secret HMAC/private key. Độ dài chuỗi biểu diễn Base64 hoặc hex không phải độ dài khóa thực tế sau khi giải mã.
+Never use memorable passwords, system names, self-generated UUIDs, timestamps, or hardcoded strings as HMAC secrets or private keys. The character length of a Base64 or hex representation is not the actual key length after decoding.
 
-### 6.2. Lưu trữ và quyền sử dụng
+### 6.2. Storage and Usage Permissions
 
-| Tài sản | Nơi lưu phù hợp | Quyền cần kiểm soát |
+| Asset | Suitable Storage | Permissions to Control |
 | --- | --- | --- |
-| HMAC secret | Secret manager hoặc HSM/KMS hỗ trợ MAC | Đọc secret hoặc thực hiện MAC; mọi quyền này có thể cho phép tạo token |
-| RSA private key | HSM/KMS hoặc kho khóa được bảo vệ | Ký bằng đúng key ID và đúng thuật toán |
-| EC private key | HSM/KMS hoặc kho khóa được bảo vệ | Ký bằng đúng curve và thuật toán |
-| EdDSA private key | HSM/KMS hoặc kho khóa hỗ trợ EdDSA | Ký Ed25519/Ed448 theo profile |
-| Public key/JWKS | Endpoint hoặc kho cấu hình công khai đã xác thực | Chỉ đọc; bảo vệ tính toàn vẹn và nguồn gốc |
+| HMAC secret | Secret manager or MAC-capable HSM/KMS | Reading the secret or invoking MAC; either grants token-minting ability |
+| RSA private key | HSM/KMS or protected keystore | Signing with exact key ID and exact algorithm |
+| EC private key | HSM/KMS or protected keystore | Signing with exact curve and algorithm |
+| EdDSA private key | HSM/KMS or EdDSA-capable keystore | Signing Ed25519/Ed448 per profile |
+| Public key/JWKS | Authenticated public endpoint or config store | Read-only; protect integrity and provenance |
 
-HSM/KMS không tự động bảo đảm cấu hình an toàn. Cần xác minh sản phẩm hỗ trợ đúng thuật toán, định dạng khóa, thao tác ký, quyền truy cập, audit log và quy trình rotation. Nếu private key không thể export, thư viện JOSE phải tích hợp được với thao tác ký qua key handle hoặc dịch vụ ký phù hợp.
+An HSM/KMS does not automatically guarantee secure configuration. Confirm the product supports the exact algorithm, key format, signing operation, access controls, audit logging, and rotation workflow. If private keys are non-exportable, the JOSE library must integrate with signing operations via key handles or an appropriate signing service.
 
-### 6.3. Luân chuyển khóa có kế hoạch
+### 6.3. Planned Key Rotation
 
-Một quy trình rotation cho chữ ký bất đối xứng:
+A rotation procedure for asymmetric signatures:
 
-1. Sinh cặp khóa mới và lưu private key ở nơi được bảo vệ.
-2. Phân phối public key mới đến JWKS và các verifier.
-3. Xác nhận verifier đã cập nhật public key mới.
-4. Chuyển issuer sang ký token mới bằng private key mới, đặt `kid` mới.
-5. Giữ public key cũ trong thời gian token cũ còn hiệu lực, cộng clock skew và độ trễ cập nhật được cho phép.
-6. Sau thời gian chuyển tiếp, gỡ public key cũ và xử lý private key cũ theo chính sách.
+1. Generate a new key pair and store the private key in a protected location.
+2. Distribute the new public key to JWKS and verifiers.
+3. Confirm verifiers have picked up the new public key.
+4. Switch the issuer to signing new tokens with the new private key, setting the new `kid`.
+5. Keep the old public key active while older tokens remain valid, plus allowed clock skew and refresh latency.
+6. After the transition window, remove the old public key and dispose of or archive the old private key per policy.
 
-Với HMAC, mọi bên dùng chung secret nên rotation cần phối hợp cập nhật signer và verifier. Có thể hỗ trợ hai secret trong thời gian chuyển tiếp nếu thiết kế cho phép, nhưng verifier phải biết chính xác secret nào dùng cho từng `kid`/issuer và không mở rộng chấp nhận tùy tiện.
+With HMAC, all parties share the secret, so rotation requires coordinated updates across signer and verifiers. Two secrets may be supported concurrently during transition if the design permits, yet verifiers must know strictly which secret maps to each `kid`/issuer and never broaden acceptance arbitrarily.
 
-### 6.4. Khi khóa bị lộ
+### 6.4. When a Key Is Compromised
 
-Khi có dấu hiệu private key hoặc HMAC secret bị lộ:
+Upon signs of private key or HMAC secret compromise:
 
-- Xác định khóa, issuer, tenant, môi trường và token có thể bị ảnh hưởng.
-- Ngừng sử dụng hoặc ngừng tin tưởng khóa bị lộ theo kế hoạch ứng phó.
-- Tạo và phân phối khóa thay thế; cập nhật verifier.
-- Thu hồi phiên/token liên quan bằng cơ chế trạng thái, denylist hoặc yêu cầu xác thực lại phù hợp.
-- Kiểm tra log/audit để đánh giá hoạt động ký bất thường.
-- Không tiếp tục chấp nhận khóa bị lộ chỉ vì token ký bằng nó chưa hết hạn.
+- Identify affected keys, issuers, tenants, environments, and tokens.
+- Cease using or trusting the compromised key per the incident response plan.
+- Create and distribute replacement keys; update verifiers.
+- Revoke affected sessions/tokens using stateful checks, denylists, or re-authentication as appropriate.
+- Audit logs to assess anomalous signing activity.
+- Never continue trusting a compromised key merely because tokens signed with it have not yet expired.
 
-Với HMAC, mọi nơi biết secret có thể đã tạo token giả. Với private key bất đối xứng, attacker có thể giả mạo issuer cho tới khi verifier ngừng tin khóa tương ứng.
+With HMAC, any party knowing the secret could have minted forged tokens. With an asymmetric private key, an attacker can impersonate the issuer until verifiers stop trusting the corresponding key.
 
-## 7. Ràng buộc thuật toán với khóa và chính sách xác minh
+## 7. Binding Algorithms to Keys and Verification Policies
 
-### 7.1. Allowlist ở phía verifier
+### 7.1. Verifier-Side Allowlist
 
-Verifier phải xác định thuật toán được phép từ **cấu hình tin cậy**, không để token quyết định thuật toán. Ví dụ:
+Verifiers must determine permitted algorithms from **trusted configuration**, never letting the token dictate the algorithm. For example:
 
-- Một issuer chỉ được chấp nhận RS256.
-- Một issuer khác chỉ được chấp nhận EdDSA/Ed25519.
-- Một hệ thống chuyển đổi có thể tạm chấp nhận hai thuật toán cụ thể trong một giai đoạn đã kiểm soát.
+- One issuer is accepted only with RS256.
+- Another issuer is accepted only with EdDSA/Ed25519.
+- A migrating system may temporarily accept two specific algorithms during a controlled transition window.
 
-Không bật mọi thuật toán chỉ để tăng khả năng tương thích. Cấu hình phải ràng buộc:
+Never enable every algorithm just to maximize compatibility. Configuration must bind:
 
-1. Issuer và loại token.
-2. Thuật toán JWS được phép.
-3. Loại khóa và curve/modulus tương ứng.
-4. Key ID và nguồn khóa tin cậy.
-5. Chính sách claims sau xác minh.
+1. Issuer and token type.
+2. Permitted JWS algorithms.
+3. Matching key type and curve/modulus.
+4. Key ID and trusted key source.
+5. Post-verification claims policy.
 
-### 7.2. Không trộn loại khóa
+### 7.2. Never Mix Key Types
 
-Các họ thuật toán có loại khóa khác nhau:
+Algorithm families have distinct key types:
 
-| Họ | Loại khóa | Ràng buộc cần có |
+| Family | Key Type | Required Bindings |
 | --- | --- | --- |
-| HS | Secret đối xứng | Secret riêng cho mục đích HMAC; không dùng public key làm secret |
-| RS/PS | RSA | RSA key, đúng modulus và đúng lược đồ |
-| ES | EC | Đúng curve và public point |
-| EdDSA | OKP | Đúng Ed25519/Ed448 và đúng profile |
+| HS | Symmetric secret | Dedicated HMAC secret; never treat a public key as a secret |
+| RS/PS | RSA | RSA key, valid modulus, exact scheme |
+| ES | EC | Exact curve and valid public point |
+| EdDSA | OKP | Exact Ed25519/Ed448 and exact profile |
 
-Một lỗi phổ biến là algorithm confusion: verifier dự kiến dùng RSA public key nhưng lại cho phép token chọn HS và diễn giải byte của public key như HMAC secret. Attacker biết public key có thể tạo MAC tương ứng. Biện pháp phòng vệ là tách allowlist, loại khóa và cấu hình theo issuer; không tự suy ra cách xác minh chỉ từ header.
+A classic bug is algorithm confusion: a verifier expects to use an RSA public key, yet allows the token to select HS and interprets the public key bytes as an HMAC secret. An attacker knowing the public key can compute the corresponding MAC. Prevention requires separating allowlists, key types, and per-issuer config; never infer verification mode solely from the header.
 
-### 7.3. Xác minh chữ ký và kiểm tra claims là hai lớp
+### 7.3. Signature Verification and Claims Validation Are Two Layers
 
-Sau khi chữ ký hợp lệ, verifier vẫn phải kiểm tra:
+Once the signature is valid, the verifier must still check:
 
-- `iss`: issuer đúng và được tin cậy.
-- `aud`: token dành cho API/resource hiện tại.
-- `exp`, `nbf`: thời gian hiệu lực.
-- `iat`: thời điểm phát hành theo chính sách.
-- Loại token, subject, scope/role và quyền truy cập.
-- `jti`, trạng thái phiên hoặc thu hồi nếu hệ thống yêu cầu.
+- `iss`: valid and trusted issuer.
+- `aud`: token meant for the current API/resource.
+- `exp`, `nbf`: validity time window.
+- `iat`: issuance time per policy.
+- Token type, subject, scope/role, and access permissions.
+- `jti`, session state, or revocation if required by the system.
 
-Một token có chữ ký đúng nhưng sai audience hoặc hết hạn vẫn phải bị từ chối. Chữ ký không tự cấp quyền.
+A token with a valid signature yet wrong audience or expired timestamp must still be rejected. A signature does not grant authorization by itself.
 
-Mã giả rút gọn cho verifier bất đối xứng:
+Concise pseudocode for an asymmetric verifier:
 
 ~~~text
 function verifyAsymmetricJwt(token, policy, trustedKeySet):
@@ -332,175 +332,175 @@ function verifyAsymmetricJwt(token, policy, trustedKeySet):
     return claims
 ~~~
 
-Đây là mã giả khái quát cho các họ RSA, EC và OKP; hàm `JOSE_VERIFY` phải là triển khai chuẩn của thuật toán đã allowlist. HMAC có luồng khóa khác vì verifier cần secret dùng chung.
+This pseudocode generalizes across RSA, EC, and OKP families; `JOSE_VERIFY` must be a standard implementation of the allowlisted algorithm. HMAC follows a different key flow because the verifier requires the shared secret.
 
-## 8. Các yếu tố ngoài mô hình khóa
+## 8. Factors Beyond the Key Model
 
-### 8.1. Khả năng tương thích giao thức và thư viện
+### 8.1. Protocol and Library Compatibility
 
-Trước khi chốt thuật toán, kiểm tra:
+Before finalizing an algorithm, verify:
 
-- Profile JWT/JWS hoặc OIDC có cho phép thuật toán không.
-- Issuer và mọi verifier có hỗ trợ cùng thuật toán và định dạng khóa không.
-- JOSE library hỗ trợ cả sign lẫn verify hay chỉ một thao tác.
-- Crypto provider hỗ trợ đúng curve, RSA padding hoặc HMAC.
-- JWK/JWKS có import/export đúng `kty`, `crv`, `n`, `e`, `x`, `y` không.
-- KMS/HSM có thể thực hiện thao tác ký theo đúng profile không.
-- Gateway, reverse proxy, dịch vụ trung gian và hệ thống quan sát có chấp nhận token không.
+- Whether the JWT/JWS or OIDC profile permits the algorithm.
+- Whether the issuer and all verifiers support the same algorithm and key format.
+- Whether the JOSE library supports both sign and verify, or only one operation.
+- Whether the crypto provider supports the exact curve, RSA padding, or HMAC.
+- Whether JWK/JWKS correctly imports/exports `kty`, `crv`, `n`, `e`, `x`, `y`.
+- Whether KMS/HSM can execute signing under the exact profile.
+- Whether gateways, reverse proxies, middleware, and observability systems accept the tokens.
 
-Thư viện có primitive mật mã chưa chắc hỗ trợ JWS. Tương tự, thư viện JOSE hỗ trợ Ed25519 không có nghĩa KMS của production hỗ trợ Ed25519.
+A library having cryptographic primitives does not guarantee JWS support. Likewise, a JOSE library supporting Ed25519 does not imply the production KMS supports Ed25519.
 
-### 8.2. Chính sách và chứng nhận
+### 8.2. Policy and Certification
 
-Một profile tổ chức hoặc yêu cầu tuân thủ có thể giới hạn thuật toán, đường cong, kích thước khóa hoặc crypto module được phép. Nếu môi trường yêu cầu module đã được đánh giá/chứng nhận, cần kiểm tra chính xác chứng nhận, phiên bản, chế độ vận hành và thuật toán nằm trong phạm vi được phê duyệt.
+Organizational profiles or compliance mandates may restrict permitted algorithms, curves, key sizes, or crypto modules. If the environment requires an evaluated/certified module, verify the exact certificate, version, operating mode, and approved algorithm list.
 
-Không kết luận rằng một thuật toán được RFC chuẩn hóa thì chắc chắn được phép trong mọi môi trường tuân thủ. Cũng không kết luận một thư viện có tùy chọn FIPS thì mọi thuật toán mà thư viện hỗ trợ đều nằm trong phạm vi FIPS.
+Never assume that an RFC-standardized algorithm is automatically permitted in every compliance environment. Nor should you conclude that a library with a FIPS flag places every algorithm it implements inside the FIPS boundary.
 
-### 8.3. Hiệu năng, kích thước token và tải
+### 8.3. Performance, Token Size, and Load
 
-So sánh theo dữ liệu đo thực tế:
+Compare using real measured data:
 
-- Thời gian ký và xác minh.
-- Throughput và độ trễ p95/p99.
-- Kích thước chữ ký và tổng JWT.
-- Chi phí gọi KMS/HSM từ xa.
-- Chi phí tải và cache JWKS.
-- Số lượng issuer, verifier và tần suất rotation.
+- Signing and verification time.
+- Throughput and p95/p99 latency.
+- Signature size and total JWT size.
+- Remote KMS/HSM call overhead.
+- JWKS fetch and cache overhead.
+- Number of issuers, verifiers, and rotation frequency.
 
-Độ dài chữ ký là một phần token; payload, header và Base64URL cũng góp phần vào kích thước. Với RSA 2.048 bit, chữ ký 256 byte; ES256 là 64 byte; Ed25519 là 64 byte. HMAC-SHA256 cũng có MAC 32 byte. Tuy nhiên, không nên chọn thuật toán chỉ dựa trên kích thước vì mô hình tin cậy và chính sách khóa quan trọng hơn.
+Signature length is one component of the token; payload, header, and Base64URL also contribute to size. With 2,048-bit RSA, the signature is 256 bytes; ES256 is 64 bytes; Ed25519 is 64 bytes. HMAC-SHA256 also yields a 32-byte MAC. Still, never choose an algorithm solely by size, because trust model and key policy matter more.
 
-## 9. Các kịch bản kiến trúc minh họa
+## 9. Illustrative Architectural Scenarios
 
-### 9.1. Một dịch vụ nội bộ duy nhất
+### 9.1. A Single Internal Service
 
-Một ứng dụng nhỏ có issuer và verifier cùng nằm trong một ranh giới tin cậy. HMAC có thể là lựa chọn đơn giản nếu cả hai bên được phép ký và secret được bảo vệ tốt. Nếu cần tách quyền ký khỏi thành phần xác minh ngay từ đầu, dùng chữ ký bất đối xứng.
+A small application has its issuer and verifier within one trust boundary. HMAC can be a simple choice if both sides are authorized to sign and the secret is well protected. If you want signing authority separated from verification from the start, use asymmetric signatures.
 
-### 9.2. Một issuer phát token cho nhiều API
+### 9.2. One Issuer Issuing Tokens for Many APIs
 
-Issuer phát JWT cho Inventory, Billing và Reporting. Mỗi API chỉ cần xác minh:
+The issuer mints JWTs for Inventory, Billing, and Reporting. Each API only needs to verify:
 
-- Issuer giữ private key trong KMS/HSM.
-- Các API nhận public key qua JWKS.
-- Mỗi API kiểm tra audience riêng.
-- Các API không có private key và không được gọi quyền ký.
+- The issuer keeps the private key in KMS/HSM.
+- APIs receive the public key via JWKS.
+- Each API validates its own audience.
+- APIs hold no private key and have no permission to invoke signing.
 
-Mô hình này phù hợp với RSA, ECDSA hoặc EdDSA tùy mức hỗ trợ, chính sách và hiệu năng.
+This model suits RSA, ECDSA, or EdDSA depending on support, policy, and performance.
 
-### 9.3. Nhiều tổ chức độc lập xác minh token
+### 9.3. Multiple Independent Organizations Verifying Tokens
 
-Một issuer cấp token cho nhiều đối tác. Nếu dùng HMAC, mỗi đối tác phải giữ secret có khả năng ký. Điều đó trao quyền phát hành token cho các bên bên ngoài. Chữ ký bất đối xứng thường phù hợp hơn: issuer giữ private key, đối tác nhận public key.
+One issuer emits tokens for multiple partners. With HMAC, every partner must hold the secret capable of signing. That hands token-minting power to external parties. Asymmetric signatures are generally more appropriate: the issuer keeps the private key, and partners receive the public key.
 
-### 9.4. Nhiều issuer dùng chung một API
+### 9.4. Multiple Issuers Sharing One API
 
-API nhận token từ nhiều issuer. Không dùng một secret hoặc một khóa chung không phân biệt nguồn. Mỗi issuer có key set riêng; verifier:
+An API accepts tokens from multiple issuers. Never use one shared secret or shared key that fails to distinguish source. Each issuer owns its own key set; the verifier:
 
-1. Xác định issuer theo cấu hình được phép.
-2. Chọn JWKS/key set gắn với issuer đó.
-3. Ràng buộc `kid`, `alg`, loại khóa và mục đích.
-4. Xác minh chữ ký.
-5. Kiểm tra issuer và audience theo policy của API.
+1. Identifies the issuer from permitted configuration.
+2. Selects the JWKS/key set bound to that issuer.
+3. Binds `kid`, `alg`, key type, and purpose.
+4. Verifies the signature.
+5. Validates issuer and audience against API policy.
 
-Không tải JWKS từ URL bất kỳ chỉ vì payload hoặc header chưa xác thực chứa một `iss`/URL.
+Never load JWKS from an arbitrary URL merely because an unauthenticated payload or header contains an `iss`/URL.
 
-### 9.5. Nhiều tenant cần cô lập
+### 9.5. Multiple Tenants Needing Isolation
 
-Nếu mỗi tenant là một ranh giới bảo mật, cân nhắc khóa riêng theo tenant hoặc theo issuer. Khi một tenant bị xâm nhập, việc tách khóa giúp giảm khả năng giả mạo token cho tenant khác. Verifier phải xác định tenant từ nguồn tin cậy và ràng buộc token với đúng tenant, không chỉ tin claim do token tự khai báo.
+If each tenant is a security boundary, consider separate keys per tenant or per issuer. When one tenant is compromised, key segregation helps limit the ability to forge tokens for other tenants. The verifier must determine the tenant from a trusted source and bind the token to the exact tenant, rather than trusting a self-declared claim in the token alone.
 
-## 10. Quy trình ra quyết định và triển khai
+## 10. Decision and Rollout Process
 
-### 10.1. Quy trình lựa chọn
+### 10.1. Selection Flow
 
 ```mermaid
 flowchart TD
-    A[Xác định issuer và verifier] --> B{Verifier có được phép ký?}
-    B -->|Có| C{Secret dùng chung quản lý an toàn được?}
-    C -->|Có| D[HMAC có thể phù hợp]
-    C -->|Không| E[Đánh giá chữ ký bất đối xứng]
-    B -->|Không| E
-    E --> F{Các bên hỗ trợ cùng profile và key format?}
-    F -->|Không| G[Nâng cấp hoặc chọn phương án tương thích được quản trị]
-    F -->|Có| H{Policy cho phép thuật toán nào?}
-    H --> I[Chọn RSA / ECDSA / EdDSA phù hợp]
-    D --> J[Thiết kế key lifecycle và verifier policy]
+    A[Identify issuers and verifiers] --> B{Are verifiers allowed to sign?}
+    B -->|Yes| C{Can shared secret be managed securely?}
+    C -->|Yes| D[HMAC may be suitable]
+    C -->|No| E[Evaluate asymmetric signatures]
+    B -->|No| E
+    E --> F{Do parties support same profile and key format?}
+    F -->|No| G[Upgrade or pick governed compatibility option]
+    F -->|Yes| H{Which algorithms does policy allow?}
+    H --> I[Select suitable RSA / ECDSA / EdDSA]
+    D --> J[Design key lifecycle and verifier policy]
     I --> J
     G --> J
-    J --> K[Kiểm thử chéo, rotation và sự cố]
-    K --> L[Triển khai có giám sát]
+    J --> K[Cross-test, rotation, and incident drills]
+    K --> L[Deploy with monitoring]
 ```
 
-### 10.2. Checklist trước khi production
+### 10.2. Pre-Production Checklist
 
-- [ ] Đã liệt kê tất cả issuer, verifier, gateway và tổ chức tích hợp.
-- [ ] Đã xác định ranh giới tin cậy và quyền ký của từng thành phần.
-- [ ] Đã xác định phạm vi ảnh hưởng nếu từng khóa bị lộ.
-- [ ] Đã chọn thuật toán được profile và chính sách cho phép.
-- [ ] Đã ràng buộc thuật toán với đúng loại khóa và issuer.
-- [ ] Đã sinh khóa bằng nguồn ngẫu nhiên an toàn và đúng kích thước.
-- [ ] Đã bảo vệ private key/secret trong hệ thống quản trị khóa.
-- [ ] Đã phân phối khóa qua kênh và nguồn tin cậy.
-- [ ] Đã có `kid`, JWKS/cache và quy trình rotation phù hợp.
-- [ ] Đã kiểm tra thư viện JOSE, crypto provider, KMS/HSM và gateway.
-- [ ] Đã chạy test vector và test chéo signer-verifier.
-- [ ] Đã chạy kiểm thử âm tính cho token sửa đổi, sai issuer, sai audience, hết hạn và sai thuật toán.
-- [ ] Đã có quy trình ứng phó khi khóa bị lộ.
-- [ ] Đã đo hiệu năng và kích thước token dưới tải thực tế.
+- [ ] Enumerated all issuers, verifiers, gateways, and integrating organizations.
+- [ ] Defined trust boundaries and signing authority for every component.
+- [ ] Assessed blast radius if each key were compromised.
+- [ ] Chosen an algorithm permitted by profile and policy.
+- [ ] Bound the algorithm to the exact key type and issuer.
+- [ ] Generated keys from a secure randomness source at proper sizes.
+- [ ] Protected private keys/secrets inside a key management system.
+- [ ] Distributed keys via trusted channels and sources.
+- [ ] Established `kid`, JWKS/caching, and a suitable rotation workflow.
+- [ ] Verified the JOSE library, crypto provider, KMS/HSM, and gateways.
+- [ ] Executed test vectors and cross signer-verifier tests.
+- [ ] Executed negative tests for tampered tokens, wrong issuer, wrong audience, expired tokens, and disallowed algorithms.
+- [ ] Established an incident response procedure for key compromise.
+- [ ] Measured performance and token sizes under realistic load.
 
-### 10.3. Ghi lại quyết định kiến trúc
+### 10.3. Recording Architectural Decisions
 
-Một quyết định chọn thuật toán nên ghi rõ:
+An algorithm selection decision should document:
 
-| Hạng mục | Nội dung cần ghi |
+| Item | Content to Record |
 | --- | --- |
-| Issuer | Danh tính và ranh giới tin cậy |
-| Verifier | Danh sách API/gateway/đối tác |
-| Thuật toán JWS | Giá trị `alg` được phép |
-| Loại khóa | Secret, RSA, EC hoặc OKP |
-| Key custody | Secret manager, KMS, HSM hoặc cơ chế bảo vệ |
-| Key distribution | Cách cấp secret hoặc public JWKS |
-| Rotation | Chu kỳ, overlap, cache và thu hồi |
-| Compatibility | Profile, thư viện, provider, gateway, KMS |
+| Issuer | Identity and trust boundary |
+| Verifier | List of APIs/gateways/partners |
+| JWS algorithm | Permitted `alg` values |
+| Key type | Secret, RSA, EC, or OKP |
+| Key custody | Secret manager, KMS, HSM, or protection mechanism |
+| Key distribution | Method for provisioning secrets or public JWKS |
+| Rotation | Cadence, overlap, cache, and retirement |
+| Compatibility | Profile, libraries, provider, gateway, KMS |
 | Claims policy | Issuer, audience, expiry, token type, scopes |
-| Incident response | Cách vô hiệu khóa và xử lý token liên quan |
-| Evidence | Test vector, test chéo, benchmark và kết quả kiểm tra |
+| Incident response | How to invalidate keys and handle affected tokens |
+| Evidence | Test vectors, cross-tests, benchmarks, and test results |
 
-Tài liệu quyết định này giúp đội vận hành hiểu tại sao thuật toán được chọn, thành phần nào phải hỗ trợ và cần làm gì khi mở rộng hệ thống.
+This decision record helps operations teams understand why an algorithm was chosen, which components must support it, and what is required when scaling the system.
 
-## 11. Những hiểu lầm phổ biến
+## 11. Common Misconceptions
 
-**“Thuật toán mạnh nhất luôn là lựa chọn tốt nhất.”** Không có lựa chọn tách rời mô hình tin cậy. Thuật toán không phù hợp với cách phân phối khóa hoặc không được các verifier hỗ trợ sẽ làm hệ thống lỗi hoặc dẫn đến cấu hình fallback nguy hiểm.
+**"The strongest algorithm is always the best choice."** No selection exists apart from the trust model. An algorithm mismatched with key distribution or unsupported by verifiers breaks systems or leads to dangerous fallback configs.
 
-**“Public key công khai nên không cần xác thực nguồn.”** Sai. Public key không cần bí mật, nhưng verifier phải biết nó thuộc issuer nào và không bị thay thế.
+**"Public keys are public so source authentication isn't needed."** False. Public keys need not be secret, yet the verifier must know which issuer they belong to and ensure they haven't been swapped.
 
-**“Dùng HMAC sẽ an toàn hơn vì secret không công khai.”** Secret phải được phân phối tới mọi verifier. Mỗi bên nhận secret đều có khả năng ký token; rủi ro phụ thuộc số bên và ranh giới tin cậy.
+**"Using HMAC is safer because the secret isn't public."** The secret must be distributed to every verifier. Every party receiving the secret gains signing capability; risk depends on party count and trust boundaries.
 
-**“Dùng RSA/ECDSA/EdDSA thì không cần quản lý khóa.”** Sai. Private key vẫn phải được sinh, lưu, phân quyền, luân chuyển và thu hồi.
+**"Using RSA/ECDSA/EdDSA eliminates key management."** False. Private keys still require generation, storage, access control, rotation, and revocation.
 
-**“Có JWKS là tự động rotation an toàn.”** Sai. Cần cập nhật public key trước khi ký bằng khóa mới, giữ overlap phù hợp, cache đúng và xử lý khóa cũ.
+**"Having JWKS automatically makes rotation safe."** False. You must publish the new public key before signing with the new key, maintain proper overlap, cache cleanly, and retire old keys.
 
-**“Chữ ký hợp lệ là đủ để chấp nhận JWT.”** Sai. Cần kiểm tra issuer, audience, thời hạn, loại token và quyền.
+**"A valid signature is enough to accept a JWT."** False. You must check issuer, audience, expiration, token type, and permissions.
 
-**“Tăng SHA-256 lên SHA-512 giải quyết được mọi rủi ro.”** Sai. Độ mạnh tổng thể còn phụ thuộc entropy khóa, bảo vệ khóa, verifier policy và mô hình tin cậy.
+**"Increasing SHA-256 to SHA-512 solves every risk."** False. Overall strength also depends on key entropy, key protection, verifier policy, and the trust model.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao HMAC trao quyền ký cho mọi verifier giữ secret?
-2. Trong hệ thống có nhiều đối tác độc lập, chữ ký bất đối xứng giải quyết vấn đề phân phối khóa nào?
-3. Khi nào HMAC là lựa chọn hợp lý và điều kiện tin cậy nào phải đúng?
-4. Phân biệt RS256 với PS256; ES256 với EdDSA về loại khóa và định dạng chữ ký.
-5. Vì sao public key có thể phân phối rộng nhưng nguồn JWKS vẫn phải được xác thực?
-6. `kid` có chứng minh khóa thuộc issuer không? Verifier cần ràng buộc nó với những thông tin nào?
-7. Nếu một verifier HMAC bị xâm nhập, phạm vi ảnh hưởng khác gì so với verifier chỉ có public key RSA?
-8. Những tầng nào phải được kiểm tra trước khi bật EdDSA ở production?
-9. Tại sao rotation cần giai đoạn overlap và xử lý riêng khi khóa bị lộ?
-10. Ngoài chữ ký, những claims và chính sách nào cần được kiểm tra trước khi cấp quyền?
+1. Why does HMAC grant signing capability to every verifier holding the secret?
+2. In a system with multiple independent partners, what key distribution problem do asymmetric signatures solve?
+3. When is HMAC a reasonable choice, and what trust condition must hold?
+4. Distinguish RS256 from PS256, and ES256 from EdDSA in terms of key type and signature format.
+5. Why can public keys be distributed widely while the JWKS source must still be authenticated?
+6. Does `kid` prove a key belongs to the issuer? Which attributes must the verifier bind it to?
+7. If an HMAC verifier is compromised, how does the blast radius differ from a verifier holding only an RSA public key?
+8. Which layers must be verified before enabling EdDSA in production?
+9. Why does rotation need an overlap window, and why does key compromise require separate handling?
+10. Beyond the signature, which claims and policies must be checked before granting access?
 
-## 13. Tiêu chuẩn và tài liệu tham khảo
+## 13. Standards and References
 
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104), nguyên lý HMAC.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), định dạng JWS Compact và signing input.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), JWK/JWKS và metadata khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), thuật toán HS, RS, PS, ES và tham số JWA.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), cấu trúc JWT và registered claims.
-- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032), Ed25519 và Ed448.
-- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037), EdDSA và OKP trong JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), khuyến nghị lựa chọn thuật toán, quản lý khóa và xác minh token.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104), HMAC principles.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515), JWS Compact format and signing input.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517), JWK/JWKS and key metadata.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518), HS, RS, PS, ES algorithms and JWA parameters.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519), JWT structure and registered claims.
+- [RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://www.rfc-editor.org/rfc/rfc8032), Ed25519 and Ed448.
+- [RFC 8037 — CFRG Elliptic Curve Diffie-Hellman (ECDH) and Signatures in JOSE](https://www.rfc-editor.org/rfc/rfc8037), EdDSA and OKP in JOSE.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), recommendations on algorithm selection, key management, and token verification.

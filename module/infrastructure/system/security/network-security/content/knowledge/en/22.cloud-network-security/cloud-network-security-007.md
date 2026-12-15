@@ -1,51 +1,51 @@
-# Peering và rủi ro kết nối mạng mở rộng trong cloud
+# Peering and Risks of Expanding Network Connectivity in the Cloud
 
-**Network peering** là hình thức liên kết hai mạng ảo để các tài nguyên trong mạng này có thể trao đổi lưu lượng với mạng kia thông qua hệ thống định tuyến do nhà cung cấp cloud hoặc nền tảng mạng quản lý. Trong những môi trường phổ biến, ta gặp **VPC peering** (Virtual Private Cloud) và **VNet peering** (Virtual Network). Peering có thể giúp kết nối các ứng dụng nội bộ, các tài khoản/subscription khác nhau, hoặc hai vùng cloud mà không cần công bố mọi dịch vụ lên Internet. Tuy nhiên, **địa chỉ IP private không phải bằng chứng định danh và peering không tự động tạo một vùng mạng đáng tin duy nhất**.
+**Network peering** is a method of linking two virtual networks so that resources in one network can exchange traffic with the other through routing managed by the cloud provider or network platform. In common environments, we encounter **VPC peering** (Virtual Private Cloud) and **VNet peering** (Virtual Network). Peering can help connect internal applications, different accounts/subscriptions, or two cloud regions without exposing every service to the Internet. However, **private IP addresses are not proof of identity, and peering does not automatically create a single trusted network zone**.
 
-Khi số mạng, tài khoản, vùng, nhóm dịch vụ và kết nối hybrid tăng, mỗi đường peering mới có thể mở rộng **khả năng đi tới tài nguyên**, làm đường định tuyến phức tạp hơn, xuất hiện những đường truy cập ngoài dự kiến, tăng **blast radius** khi một workload bị xâm nhập, gây khó khăn cho DNS, giám sát, xử lý sự cố và thu hồi quyền. Một thay đổi tưởng nhỏ—thêm route sang CIDR của mạng đối tác hoặc nới firewall từ một dải IP—có thể tạo ra một đường **lateral movement** giữa môi trường vốn được thiết kế cách ly.
+As the number of networks, accounts, regions, service groups, and hybrid connections grows, each new peering link can expand **reachability to resources**, make routing paths more complex, introduce unintended access paths, increase **blast radius** when a workload is compromised, and complicate DNS, monitoring, incident response, and access revocation. A seemingly small change—adding a route to a partner network's CIDR or loosening a firewall rule from an IP range—can create a **lateral movement** path between environments originally designed to be isolated.
 
-Bài thuộc chương **Bảo mật mạng cloud** của module **SECURITY_NETWORK_SECURITY**. Kiến thức được đặt trong hệ thống phòng vệ nhiều lớp: **network segmentation, firewall/security group, VPN, IDS/IPS, DNS security, xác thực kết nối, TLS/mTLS, zero-trust, giám sát cloud và thiết kế kiến trúc mạng an toàn**. Nội dung tập trung vào nguyên lý và cách đánh giá bảo mật; tính năng chi tiết của từng nhà cung cấp, vùng và dịch vụ phải được xác minh trên nền tảng thực tế.
+This lesson belongs to the **Cloud Network Security** chapter of the **SECURITY_NETWORK_SECURITY** module. The material is situated within a defense-in-depth system: **network segmentation, firewall/security group, VPN, IDS/IPS, DNS security, connection authentication, TLS/mTLS, zero-trust, cloud monitoring, and secure network architecture design**. The content focuses on principles and how to perform security assessments; specific feature details of each provider, region, and service must be verified against the actual platform.
 
-> **Phạm vi an toàn:** mọi địa chỉ, tên mạng, route và policy trong bài là ví dụ giả lập cho môi trường được cấp quyền. Không tự kiểm tra reachability, quét cổng hoặc thay bảng định tuyến của cloud account không được quản trị. Các đoạn YAML, HCL và lệnh mang tính minh họa cần được đối chiếu tính năng/syntax thực tế trước khi áp dụng; **không tạo hoặc mở kết nối production chỉ từ ví dụ của bài học**.
+> **Safe scope:** all addresses, network names, routes, and policies in this lesson are simulated examples for authorized environments. Do not probe reachability, scan ports, or modify routing tables of cloud accounts you do not administer. The illustrative YAML, HCL, and command snippets must be verified against actual platform capabilities and syntax before applying; **do not create or open production connections based solely on lesson examples**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **VPC/VNet peering**, các mặt phẳng **routing, security policy, DNS, identity** và lý do peering không đồng nghĩa quyền truy cập.
-2. Phân biệt **peering trực tiếp, hub-and-spoke, transit gateway/virtual WAN, site-to-site VPN, dedicated private connectivity, Private Endpoint/PrivateLink-like services** theo ranh giới kết nối.
-3. Hiểu nguyên tắc **non-transitive routing** trong peering trực tiếp của các dịch vụ phổ biến; không mặc định A↔B và B↔C tạo A↔C.
-4. Đánh giá **CIDR overlap, route specificity, route propagation, default routes, asymmetric routing, NAT, MTU và DNS resolution** khi nhiều mạng được nối.
-5. Thiết kế **least-privilege access giữa subnets, workloads, services và tenants**, không mở tràn bằng dải CIDR hoặc cổng quản trị.
-6. Phân tích nguy cơ **lateral movement, data exfiltration, management-plane abuse, transit/route leaks, hybrid trust expansion và mất visibility**.
-7. Xây dựng threat model, ma trận allow/deny, kiểm thử từ đúng nguồn/đích và cơ chế giám sát **flow logs, DNS logs, firewall, routing changes, audit events**.
-8. Lập quy trình rollout/rollback peering, kiểm soát thay đổi, xử lý sự cố và phương án cô lập khi nghi compromise.
+1. Explain **VPC/VNet peering**, the **routing, security policy, DNS, and identity** planes, and why peering does not equate to access authorization.
+2. Distinguish **direct peering, hub-and-spoke, transit gateway/virtual WAN, site-to-site VPN, dedicated private connectivity, and Private Endpoint/PrivateLink-like services** by connectivity boundary.
+3. Understand the **non-transitive routing** principle in direct peering across common services; do not assume A↔B and B↔C create A↔C.
+4. Evaluate **CIDR overlap, route specificity, route propagation, default routes, asymmetric routing, NAT, MTU, and DNS resolution** when multiple networks are connected.
+5. Design **least-privilege access across subnets, workloads, services, and tenants**, without opening broad CIDR ranges or management ports.
+6. Analyze risks of **lateral movement, data exfiltration, management-plane abuse, transit/route leaks, hybrid trust expansion, and loss of visibility**.
+7. Build a threat model, an allow/deny matrix, tests from proper sources/destinations, and monitoring mechanisms across **flow logs, DNS logs, firewall, routing changes, and audit events**.
+8. Establish peering rollout/rollback procedures, change control, incident response, and isolation plans when compromise is suspected.
 
-## 2. Mạng cloud là gì trong ngữ cảnh peering?
+## 2. What is a cloud network in the context of peering?
 
-### 2.1. Mạng ảo và phạm vi cô lập
+### 2.1. Virtual networks and isolation boundaries
 
-Một **VPC** hoặc **VNet** thường là phạm vi mạng logic chứa một hay nhiều **subnet**, dải địa chỉ và chính sách kết nối. VM, container, database, managed endpoints hoặc private service interfaces có thể được gắn vào các subnet hoặc network interfaces theo cách nhà cung cấp hỗ trợ.
+A **VPC** or **VNet** is typically a logical network scope containing one or more **subnets**, address ranges, and connectivity policies. VMs, containers, databases, managed endpoints, or private service interfaces can be attached to subnets or network interfaces according to what the provider supports.
 
-Các thành phần hay gặp:
+Common components:
 
-| Thành phần | Vai trò | Giới hạn bảo mật cần nhớ |
+| Component | Role | Security limitation to remember |
 | --- | --- | --- |
-| **VPC / VNet** | Biên quản trị mạng ảo, địa chỉ và định tuyến | Không tự đảm bảo mọi workload bên trong cùng mức tin cậy |
-| **Subnet** | Chia dải IP/đơn vị định tuyến | Subnet private không đồng nghĩa mọi outbound bị chặn |
-| **Route table / UDR** | Chọn next hop theo destination prefix | Có route không có nghĩa firewall hoặc IAM cho phép |
-| **Security group / NSG / distributed firewall** | Kiểm soát lưu lượng cho interface/subnet/identity tùy sản phẩm | Chính sách có thể khác theo chiều, statefulness và vị trí |
-| **Network ACL / firewall appliance** | Kiểm soát ingress/egress theo mạng | Stateful/stateless và thứ tự rule cần xác minh |
-| **VPC/VNet peering attachment** | Cho hai mạng có đường kết nối logic trực tiếp | Không mặc định cho phép transit qua một mạng thứ ba |
-| **VPN gateway** | Tunnel mã hóa giữa mạng/site theo cấu hình | Không thay workload authentication/authorization |
-| **Transit hub / virtual WAN / routing appliance** | Kết nối nhiều mạng và lựa chọn routes | Có thể mở transit/routing rộng hơn peering trực tiếp |
-| **Private service endpoint** | Truy cập một dịch vụ qua địa chỉ/đường private theo sản phẩm | Không giống kết nối tất cả subnet của hai VPC |
-| **DNS resolver/private zone** | Phân giải private hostnames | Đúng IP không đảm bảo đường đi hoặc quyền truy cập |
-| **Flow/audit logging** | Quan sát traffic và thay đổi cấu hình | Không tự ghi HTTP payload hay chứng minh định danh user |
+| **VPC / VNet** | Administrative boundary for virtual network, addressing, and routing | Does not guarantee all workloads inside share the same trust level |
+| **Subnet** | IP range partition / routing unit | A private subnet does not mean all outbound traffic is blocked |
+| **Route table / UDR** | Selects next hop by destination prefix | Having a route does not mean firewall or IAM permits the flow |
+| **Security group / NSG / distributed firewall** | Controls traffic per interface/subnet/identity depending on product | Policy behavior may vary by direction, statefulness, and placement |
+| **Network ACL / firewall appliance** | Controls ingress/egress at network boundaries | Statefulness/statelessness and rule ordering require verification |
+| **VPC/VNet peering attachment** | Provides two networks a direct logical connectivity link | Does not by default allow transit through a third network |
+| **VPN gateway** | Encrypted tunnel between networks/sites as configured | Does not replace workload authentication/authorization |
+| **Transit hub / virtual WAN / routing appliance** | Connects multiple networks and selects routes | Can open transit/routing more broadly than direct peering |
+| **Private service endpoint** | Accesses a service over a private address/path per product | Not equivalent to connecting all subnets of two VPCs |
+| **DNS resolver/private zone** | Resolves private hostnames | Correct IP resolution does not guarantee network path or access permission |
+| **Flow/audit logging** | Observes traffic and configuration changes | Does not capture HTTP payloads or prove user identity |
 
-Không nên gom “private subnet”, “private IP” và “private peering” thành một khái niệm. **Private address** chỉ mô tả phạm vi địa chỉ, không xác định danh tính workload hay mức độ an toàn của lưu lượng.
+Do not lump "private subnet", "private IP", and "private peering" into a single concept. **Private address** describes only an addressing range, not workload identity or traffic trustworthiness.
 
-### 2.2. Ví dụ hai mạng độc lập
+### 2.2. Example of two independent networks
 
 ~~~text
 VPC-A (Orders production)                 VPC-B (Reporting)
@@ -56,136 +56,136 @@ CIDR 10.10.0.0/16                         CIDR 10.20.0.0/16
        |                                             |
        +------ Peering A <----> B -------------------+
 
-Mục tiêu nghiệp vụ:
-  Reporting service chỉ được truy cập Orders read-only API trên TCP/443.
+Business objective:
+  The Reporting service is only permitted to access Orders read-only API over TCP/443.
 
-Không phải mục tiêu:
-  Reporting tools truy cập thẳng database TCP/5432.
-  VPC-B được quản trị VPC-A.
-  Mọi máy của VPC-B truy cập mọi cổng VPC-A.
+Non-objectives:
+  Reporting tools accessing the database directly on TCP/5432.
+  VPC-B administering VPC-A.
+  All hosts in VPC-B accessing all ports in VPC-A.
 ~~~
 
-Peering ở đây tạo điều kiện có **network reachability**. Để Reporting gọi Orders API thành công, còn cần route đúng, security controls cho phép **đúng hai đầu**, dịch vụ lắng nghe, DNS phù hợp và **xác thực/authorization API**. Database production phải có chính sách deny dù route table có đường tới subnet database.
+Peering here provides the condition for **network reachability**. For Reporting to call the Orders API successfully, you still need proper routes, security controls permitting **both ends appropriately**, a listening service, suitable DNS, and **API authentication/authorization**. The production database must have a deny policy even if the route table contains a path to the database subnet.
 
-### 2.3. Peering thuộc data plane và control plane nào?
+### 2.3. Which data plane and control plane does peering belong to?
 
-**Control plane** gồm API/console/IaC điều khiển tạo peering, chấp nhận attachment, thay route, cập nhật security groups, DNS sharing và logging. Một tài khoản có quyền sửa peering/route có thể tạo **đường mạng mới** dù chưa có quyền vào ứng dụng.
+**Control plane** includes APIs/consoles/IaC controlling peering creation, attachment acceptance, route changes, security group updates, DNS sharing, and logging. An account with permission to modify peering/routes can create **new network paths** even without application-level access.
 
-**Data plane** là lưu lượng thực sự từ source workload tới destination. Data plane chịu tác động của route tables, packet filters, connection tracking, dịch vụ listening, TLS, proxy và trạng thái các đường nối.
+**Data plane** is the actual traffic from a source workload to a destination. The data plane is governed by route tables, packet filters, connection tracking, listening services, TLS, proxies, and link states.
 
-**Management plane** có thể liên quan tới quản trị network gateway, secret store, IAM, cloud organizations và audit logs. Không cho service account xử lý nghiệp vụ quyền sửa các route tables hoặc peering nếu không cần.
+**Management plane** may involve administering network gateways, secret stores, IAM, cloud organizations, and audit logs. Do not grant business-logic service accounts permissions to modify route tables or peering unless necessary.
 
-Một threat model tốt phải xem đồng thời:
+A strong threat model must evaluate simultaneously:
 
-- Ai được phép **tạo/chấp nhận/xóa peering**?
-- Ai được **thay route tables** hoặc bật route propagation?
-- Ai được **sửa firewall/security group/NSG**?
-- Ai được **sửa DNS private zones/resolver rules**?
-- Ai được **đọc/cấu hình flow logs và secret/mTLS certificates**?
-- Sau khi kết nối được tạo, service identity nào **được phép gọi API hoặc database**?
+- Who is permitted to **create/accept/delete peering**?
+- Who can **modify route tables** or enable route propagation?
+- Who can **modify firewall/security group/NSG rules**?
+- Who can **modify DNS private zones/resolver rules**?
+- Who can **read/configure flow logs and secrets/mTLS certificates**?
+- Once connectivity exists, which service identities are **authorized to call APIs or databases**?
 
-### 2.4. Khác nhau giữa có đường và có quyền
+### 2.4. Difference between having a path and having permission
 
-Một phiên kết nối thành công thường đòi nhiều điều kiện phối hợp:
+A successful connection session typically requires multiple coordinated conditions:
 
 ~~~mermaid
 flowchart LR
   A["Source workload\nIP/identity"] --> R["Route source → destination"]
   R --> P["Peering / transit attachment"]
-  P --> F["Firewall/SG/NSG/NACL\ncả hai chiều phù hợp"]
-  F --> L["Destination listener\nvà response path"]
+  P --> F["Firewall/SG/NSG/NACL\nappropriate in both directions"]
+  F --> L["Destination listener\nand response path"]
   L --> T["TLS/mTLS peer validation"]
   T --> Z["Application authorization"]
-  Z --> D["Tài nguyên được phép"]
+  Z --> D["Authorized resource"]
 ~~~
 
-Sơ đồ thể hiện **các điều kiện cần kiểm tra**, không khẳng định một hệ thống có pipeline đúng trình tự như hình. Trong mạng thực, filter có thể áp ở nhiều điểm và cả lưu lượng trả lời. **Reachability** không đảm bảo authorization, và một lỗi network timeout không đủ kết luận peering đã bị xóa.
+The diagram shows **conditions to check**, not an assertion that every system executes a pipeline in that exact sequence. In real networks, filters can apply at multiple points and also affect return traffic. **Reachability** does not guarantee authorization, and a network timeout alone is insufficient to conclude that peering has been deleted.
 
-## 3. VPC/VNet peering hoạt động như thế nào?
+## 3. How does VPC/VNet peering work?
 
-### 3.1. Peering trực tiếp
+### 3.1. Direct peering
 
-Một peering attachment thường có hai đầu, có thể nằm ở hai **projects/accounts/subscriptions**, hai vùng hoặc cùng vùng tùy sản phẩm và quyền được cho phép. Người quản trị hai phía có thể phải **đề nghị/chấp nhận** peering, cấu hình route và security policy theo cách nền tảng yêu cầu.
+A peering attachment typically has two endpoints, which may reside in two **projects/accounts/subscriptions**, two regions, or the same region depending on the product and granted permissions. Administrators on both sides may need to **request/accept** the peering and configure routes and security policies as required by the platform.
 
-Lợi ích:
+Benefits:
 
-- Sử dụng **private addressing và đường cloud network nội bộ** mà không cần công bố một public listener cho mọi backend.
-- Giảm thao tác quản lý VPN tunnel/gateway chuyên dụng khi chỉ cần kết nối ít mạng.
-- Hỗ trợ giao tiếp service-to-service cross-account hoặc cross-project khi topology hợp lý.
-- Thường tránh một số thành phần trung gian tự quản, nhưng chi phí và tính sẵn sàng vẫn tùy vùng/sản phẩm.
+- Uses **private addressing and the cloud internal network path** without publishing a public listener for every backend.
+- Reduces management overhead of dedicated VPN tunnels/gateways when only a small number of networks need to be connected.
+- Supports cross-account or cross-project service-to-service communication when the topology makes sense.
+- Typically avoids some self-managed intermediate components, though costs and availability still depend on region and product.
 
-Giới hạn:
+Limitations:
 
-- **Không mặc định transitive** qua VPC/VNet khác.
-- Phải giải quyết **CIDR trùng nhau hoặc chồng lấn** trước khi kỳ vọng route rõ ràng.
-- Chỉ có peering attachment **không tự có policy ứng dụng**.
-- DNS private name và service discovery có thể không tự hoạt động xuyên peering.
-- Mỗi kết nối mới làm tăng số đường cần audit, kể cả kết nối dormant chưa có traffic.
+- **Not transitive by default** across another VPC/VNet.
+- **Duplicate or overlapping CIDRs** must be resolved before expecting unambiguous routing.
+- A peering attachment alone **does not provide application-level policy**.
+- Private DNS names and service discovery may not automatically work across peering.
+- Each new connection increases the number of paths requiring audit, including dormant links carrying no current traffic.
 
-### 3.2. Non-transitivity là nguyên lý cần nhớ
+### 3.2. Non-transitivity is a key principle to remember
 
-Giả sử:
+Suppose:
 
 ~~~text
      Peering A-B             Peering B-C
  VPC-A  <---------->  VPC-B  <---------->  VPC-C
  10.10.0.0/16        10.20.0.0/16        10.30.0.0/16
 
-Mối quan hệ:
-  A và B có peering trực tiếp.
-  B và C có peering trực tiếp.
-  KHÔNG tự suy A có thể route đến C thông qua B.
+Relationship:
+  A and B have direct peering.
+  B and C have direct peering.
+  DO NOT assume A can route to C through B.
 ~~~
 
-Trên các dịch vụ peering trực tiếp phổ biến của AWS/GCP và cơ chế VNet peering cơ bản của Azure, cần coi **peering không tự cung cấp khả năng transit qua một peer khác**. Muốn A↔C, phải thiết kế **kết nối/route trực tiếp khác** hoặc một **transit architecture có chức năng forwarding được hỗ trợ**. Một vài triển khai cho phép kết hợp route server, network virtual appliance, gateway transit hay hub routing riêng; đó **không còn là kết luận từ hai liên kết peering đơn thuần**.
+Across common AWS/GCP direct peering services and basic Azure VNet peering, you must treat **peering as not automatically providing transit capability through another peer**. To achieve A↔C, you must design a **separate direct connection/route** or a **transit architecture with supported forwarding capabilities**. Some implementations allow combining route servers, network virtual appliances, gateway transit, or dedicated hub routing; that is **no longer implied by two plain peering links**.
 
-**Không bảo đảm non-transitivity chỉ bằng một sơ đồ:** khi đặt firewall/router appliance trong VPC-B và bật forwarded traffic theo tính năng được phép, kiến trúc có thể mở đường A→B→C. Phải xem **effective routes và các thiết lập transit/gateway** thực tế.
+**Do not guarantee non-transitivity from a diagram alone:** placing a firewall/router appliance in VPC-B and enabling forwarded traffic as supported by the platform can open path A→B→C. You must inspect **effective routes and actual transit/gateway settings**.
 
-### 3.3. Peering không giống routing toàn bộ Internet
+### 3.3. Peering is not equivalent to full Internet routing
 
-Peering giữa hai VPC/VNet **không có nghĩa peer sẽ tự dùng Internet gateway, NAT gateway hoặc VPN của nhau**. Một số loại peering không cho phép dùng **edge-to-edge transit** hoặc gateway của peer, trong khi một số tính năng riêng như **gateway transit** được thiết kế rõ trong từng nền tảng.
+Peering between two VPCs/VNets **does not mean peers automatically use each other's Internet gateway, NAT gateway, or VPN**. Some peering types disallow **edge-to-edge transit** or peer gateways, whereas specific features such as **gateway transit** are explicitly modeled by each platform.
 
-Khi yêu cầu “VPC-B ra Internet qua security VPC-A”, phải xác định:
+When asked for "VPC-B to access the Internet via security VPC-A", you must verify:
 
-1. Nền tảng có **hỗ trợ transit/forwarding qua attachment** theo topology không?
-2. Route tables và policy ở từng mạng có cho next hop như thiết kế không?
-3. Source IP/NAT và **đường trả lời** có đối xứng theo yêu cầu firewall không?
-4. Firewall appliance được phép xử lý routed traffic và có HA không?
-5. Có tạo một đường **bypass egress inspection** nào khác không?
+1. Does the platform **support transit/forwarding across the attachment** for that topology?
+2. Do route tables and policies in each network specify the next hop as designed?
+3. Are source IP/NAT and the **return path** symmetric as required by the firewall?
+4. Is the firewall appliance permitted to process routed traffic and configured for HA?
+5. Is an alternate path **bypassing egress inspection** inadvertently created?
 
-Không thêm 0.0.0.0/0 trỏ vào peering theo cảm tính rồi giả định sẽ thay thế một transit gateway được quản trị.
+Do not intuitively point `0.0.0.0/0` at a peering link assuming it substitutes for a managed transit gateway.
 
-### 3.4. Cùng vùng và khác vùng
+### 3.4. Same region vs. cross-region
 
-Peering **intra-region** và **inter-region** có thể khác về **hỗ trợ, chi phí dữ liệu, latency, quota, chính sách mã hóa transport nội bộ và khả năng DNS/firewall**. Không đưa ra khẳng định tuyệt đối “peering luôn miễn phí”, “luôn được mã hóa end-to-end bằng TLS” hoặc “luôn hỗ trợ xuyên vùng/tài khoản” cho mọi cloud.
+**Intra-region** and **inter-region** peering can differ in **support, data transfer costs, latency, quotas, internal transport encryption policies, and DNS/firewall capabilities**. Never make blanket claims that "peering is always free", "always end-to-end encrypted with TLS", or "always supported across all regions/accounts" for every cloud.
 
-Việc traffic đi trên backbone/private network của nhà cung cấp **không thay TLS/mTLS ở tầng workload** khi dữ liệu nhạy cảm hoặc identity service cần được xác thực. Private peering không tự chứng minh peer đang là đúng ứng dụng/danh tính cần truy cập.
+Traffic traversing a provider's backbone/private network **does not replace workload-layer TLS/mTLS** when sensitive data or service identities must be authenticated. Private peering does not prove the peer at the other end is the exact intended application or identity.
 
-### 3.5. Quy trình tạo kết nối ở mức khái niệm
+### 3.5. Conceptual connection setup workflow
 
 ~~~text
-REQUESTER: chủ VPC/VNet A
-  1. Chọn peer B, scope tài khoản/project/subscription, region.
-  2. Kiểm tra quyền, không gian CIDR và mục đích kết nối.
-  3. Tạo/đề nghị attachment.
+REQUESTER: owner of VPC/VNet A
+  1. Select peer B, account/project/subscription scope, and region.
+  2. Verify permissions, CIDR space, and connection purpose.
+  3. Create/request the attachment.
 
-ACCEPTER: chủ VPC/VNet B
-  4. Xác minh requester, mục đích, owner và phạm vi trust.
-  5. Chấp nhận hoặc từ chối theo change policy.
+ACCEPTER: owner of VPC/VNet B
+  4. Verify requester, purpose, owner, and trust scope.
+  5. Accept or reject per change policy.
 
 BOTH SIDES:
-  6. Cấu hình route đến CIDR/endpoint được phép.
-  7. Cấu hình SG/NSG/firewall và route trả lời.
-  8. Kiểm tra DNS, TLS peer identity và application authorization.
-  9. Bật logs, negative tests và xác nhận kết quả.
- 10. Đăng ký owner, expiration/review, rollback.
+  6. Configure routes to permitted CIDRs/endpoints.
+  7. Configure SG/NSG/firewall rules and return routes.
+  8. Verify DNS, TLS peer identity, and application authorization.
+  9. Enable logs, run negative tests, and confirm results.
+ 10. Register owner, expiration/review date, and rollback plan.
 ~~~
 
-**Thứ tự và cú pháp API** khác theo nhà cung cấp; một số nền tảng tự cài route hệ thống trong peering còn những nơi khác yêu cầu quản lý route rõ. Điều bất biến là **phải xác minh effective connectivity và security policy tại từng đầu**, không chỉ trạng thái “Active/Connected” trên console.
+**API ordering and syntax** vary by provider; some platforms automatically install system routes for peering while others require explicit route management. The invariant requirement is to **verify effective connectivity and security policy at each endpoint**, not merely an "Active/Connected" status in the console.
 
-## 4. Phân biệt peering, transit hub, VPN và private service connection
+## 4. Distinguishing peering, transit hub, VPN, and private service connection
 
-### 4.1. Bốn nhóm kiến trúc
+### 4.1. Four architectural groups
 
 ~~~mermaid
 flowchart TB
@@ -207,360 +207,360 @@ flowchart TB
   end
 ~~~
 
-Sơ đồ so sánh **phạm vi kết nối logic**. Bất kỳ topology nào cũng cần route, security policy, kiểm tra peer identity và giới hạn quyền; việc tồn tại hub không tự bảo đảm inspection nếu route bypass hub.
+The diagram compares **logical connectivity scope**. Every topology still requires routes, security policies, peer identity validation, and access limits; having a hub does not automatically guarantee inspection if routes bypass the hub.
 
-### 4.2. Bảng so sánh
+### 4.2. Comparison table
 
-| Mô hình | Đơn vị kết nối | Route/transitivity | Giá trị nổi bật | Rủi ro đặc trưng |
+| Model | Connected unit | Route/transitivity | Key advantage | Characteristic risks |
 | --- | --- | --- | --- | --- |
-| **Direct VPC/VNet peering** | Hai mạng ảo | Thông thường kết nối trực tiếp, không mặc định transit | Đơn giản cho ít mạng có quan hệ rõ | Mesh peering khó quản lý khi tăng nhiều mạng, route/SG drift |
-| **Hub-and-spoke** | Nhiều spoke qua hub | Có thể hỗ trợ transit nếu hub được thiết kế cho forwarding | Chính sách tập trung, dễ gắn inspection | Hub thành điểm tập trung rủi ro, bypass do route sai |
-| **Transit gateway / cloud WAN** | Attachments và routing domains | Route theo các bảng/chức năng transit được cấu hình | Mở rộng nhiều VPC, account, region | Route propagation/leaks và quyền sửa route trên diện rộng |
-| **Site-to-site VPN** | Tunnel giữa network gateways | Theo route/tunnel/BGP hoặc static config | Kết nối hybrid có mã hóa qua môi trường mạng thích hợp | PSK/certificate/gateway, tuyến bất đối xứng, split routes |
-| **Dedicated private circuit** | Cloud–data center/provider | Cần routing/BGP/virtual interface thích hợp | Đường truyền ổn định/riêng hơn Internet tunnel | Không mặc định mã hóa end-to-end, route leaks, phụ thuộc provider |
-| **Private endpoint / service attachment** | Consumer kết nối tới **dịch vụ cụ thể** | Không giống full network-to-network peering | Thu hẹp reachable service surface | Endpoint policy, DNS confusion, cross-tenant service exposure |
-| **Shared VPC/network ownership** | Dùng chung network do owner kiểm soát | Không phải một peering attachment tự thân | Chính sách tập trung cho teams/projects | Quyền quản trị mạng, tenant isolation và phân chia ownership |
+| **Direct VPC/VNet peering** | Two virtual networks | Typically direct link, non-transitive by default | Simple for a few networks with clear relationships | Mesh peering becomes hard to manage as network count grows; route/SG drift |
+| **Hub-and-spoke** | Multiple spokes via hub | Can support transit if hub is designed for forwarding | Centralized policy, straightforward inspection placement | Hub becomes a concentrated risk point; bypass via misconfigured routes |
+| **Transit gateway / cloud WAN** | Attachments and routing domains | Routes according to configured tables/transit functions | Scales across many VPCs, accounts, and regions | Route propagation/leaks and broad route-modification privileges |
+| **Site-to-site VPN** | Tunnel between network gateways | Per route/tunnel/BGP or static config | Encrypted hybrid connectivity across appropriate networks | PSK/certificate/gateway management, asymmetric paths, split routes |
+| **Dedicated private circuit** | Cloud–data center/provider | Requires appropriate routing/BGP/virtual interfaces | More consistent/private link than Internet tunnels | Not end-to-end encrypted by default, route leaks, provider dependency |
+| **Private endpoint / service attachment** | Consumer connects to a **specific service** | Not equivalent to full network-to-network peering | Narrows reachable service surface | Endpoint policy errors, DNS confusion, cross-tenant service exposure |
+| **Shared VPC/network ownership** | Shared network controlled by owner | Not a peering attachment itself | Centralized policy for teams/projects | Network admin privileges, tenant isolation, ownership boundaries |
 
-**Peering không phải lựa chọn duy nhất cho mọi tích hợp.** Khi chỉ cần Reporting gọi một API, **private service endpoint hoặc API exposure có xác thực rõ** có thể giữ blast radius hẹp hơn việc cấp route tới toàn bộ mạng production. Ngược lại, khi ứng dụng cần nhiều dịch vụ ở nhiều VPC, một hub/transit có inspection và route domains riêng có thể phù hợp hơn nhiều peering chéo.
+**Peering is not the only option for every integration.** When Reporting only needs to call one API, a **private service endpoint or authenticated API exposure** can keep the blast radius much narrower than routing to an entire production network. Conversely, when applications require many services across many VPCs, a hub/transit with inspection and separate route domains may fit better than numerous cross-links.
 
-### 4.3. Không gian địa chỉ lớn không phải lý do để mở toàn bộ mạng
+### 4.3. A large address space is not a reason to open the entire network
 
-Peering có thể nối hai dải **/16** nhưng yêu cầu nghiệp vụ chỉ cần một dịch vụ. Không vì attachment ở cấp VPC mà network policy phải cho **10.20.0.0/16 → 10.10.0.0/16 ALL PORTS**. Có thể:
+Peering may connect two **/16** blocks while the business requirement needs only one service. Do not write a network policy permitting **10.20.0.0/16 → 10.10.0.0/16 ALL PORTS** simply because the attachment sits at the VPC level. You can:
 
-- Chỉ tạo route cần thiết theo khả năng nền tảng.
-- Giới hạn SG/NSG/firewall cho **source workload/SG/identity hoặc subnet hẹp**.
-- Dùng **mTLS và API authorization** tại destination.
-- Chọn private endpoint nếu nhu cầu chỉ là một service.
-- Dùng route table riêng cho môi trường prod/dev và nguồn không đáng tin.
+- Create only the necessary routes as supported by the platform.
+- Restrict SG/NSG/firewall rules to **narrow source workloads/SGs/identities or subnets**.
+- Enforce **mTLS and API authorization** at the destination.
+- Choose a private endpoint if the requirement is a single service.
+- Use separate route tables for prod/dev environments and untrusted sources.
 
-Nếu nền tảng tự tạo route cho toàn CIDR peer, vẫn có thể duy trì **least privilege bằng các lớp lọc và authorization**, nhưng cần ghi nhận route đã mở rộng reachability tới những subnet nào.
+If the platform automatically installs routes for the entire peer CIDR, you can still maintain **least privilege through filtering and authorization layers**, while documenting which subnets gained reachability.
 
-## 5. CIDR, routing và nguy cơ đường đi không mong muốn
+## 5. CIDR, routing, and risks of unintended paths
 
-### 5.1. CIDR là vấn đề thiết kế trước khi tạo peering
+### 5.1. CIDR is a design problem before creating peering
 
-Địa chỉ private RFC 1918 được nhiều tổ chức sử dụng, như **10.0.0.0/8, 172.16.0.0/12 và 192.168.0.0/16**. Khi các nhóm phát triển tự cấp IP cho từng VPC mà không quản lý tập trung, rất dễ xuất hiện:
+RFC 1918 private addresses are widely used across organizations, namely **10.0.0.0/8, 172.16.0.0/12, and 192.168.0.0/16**. When development teams allocate IPs to VPCs independently without central management, conflicts arise easily:
 
 ~~~text
 VPC-A production: 10.10.0.0/16
 VPC-B analytics:  10.10.20.0/24
 
-VPC-B trùng/chồng lấn một phần CIDR của VPC-A.
+VPC-B duplicates/overlaps part of VPC-A's CIDR.
 ~~~
 
-Nhiều dịch vụ peering trực tiếp không cho thiết lập peering giữa hai VPC/VNet có dải CIDR overlap theo quy tắc sản phẩm. Trong kiến trúc qua appliance/VPN/transit có NAT, đôi khi có cách làm việc với các CIDR trùng nhau, nhưng đó là **bài toán địa chỉ, translation và routing riêng**, không phải tự động được peering giải quyết.
+Many direct peering services forbid establishing peering between two VPCs/VNets with overlapping CIDRs per product rules. In architectures using appliances/VPN/transit with NAT, there are sometimes ways to handle overlapping CIDRs, but that is a **separate addressing, translation, and routing problem**, not something peering resolves automatically.
 
-**Nguy cơ nếu quy hoạch kém:**
+**Risks of poor planning:**
 
-- Không thể tạo peering hoặc route mong muốn.
-- Một địa chỉ IP có thể chỉ tới các máy khác nhau ở hai mạng, gây nhầm route.
-- DNS private name phân giải ra IP không reachable hoặc trỏ sai đối tượng.
-- NAT ẩn nguồn thật, khiến firewall/forensic khó quy nguồn.
-- Chuyển dịch account/region/tenant sau này tốn công renumbering.
-- Route specificity/longest-prefix match đưa traffic tới next hop không dự kiến.
+- Unable to create peering or desired routes.
+- A single IP address can refer to different hosts in two networks, causing misrouting.
+- Private DNS names resolve to unreachable IPs or point to the wrong target.
+- NAT hides the real source, complicating firewall rules and forensics.
+- Future account/region/tenant migrations require costly renumbering.
+- Route specificity / longest-prefix match sends traffic to an unexpected next hop.
 
-Do đó cần **IPAM (IP Address Management)**, ownership, lifecycle và kế hoạch CIDR trước khi nối các mạng được quản trị độc lập.
+Therefore, **IPAM (IP Address Management)**, ownership, lifecycle tracking, and CIDR planning are required before connecting independently managed networks.
 
-### 5.2. Longest-prefix match: route nào thắng?
+### 5.2. Longest-prefix match: which route wins?
 
-Thông thường IP routing chọn tuyến có **prefix cụ thể nhất phù hợp đích**. Ví dụ một workload muốn đến 10.30.20.50:
+IP routing typically selects the route with the **most specific prefix matching the destination**. For example, a workload wants to reach `10.30.20.50`:
 
-| Destination | Next hop | Độ cụ thể |
+| Destination | Next hop | Specificity |
 | --- | --- | --- |
-| 0.0.0.0/0 | NAT/Internet egress hoặc transit được cấu hình | Mặc định |
-| 10.30.0.0/16 | Peering/Transit attachment B | Cụ thể hơn default |
-| 10.30.20.0/24 | Firewall/other attachment C | Cụ thể hơn /16 |
+| 0.0.0.0/0 | NAT/Internet egress or configured transit | Default |
+| 10.30.0.0/16 | Peering/Transit attachment B | More specific than default |
+| 10.30.20.0/24 | Firewall/other attachment C | More specific than /16 |
 
-Trong những bảng route có cả **10.30.0.0/16** và **10.30.20.0/24**, địa chỉ 10.30.20.50 thường khớp /24 trước. Tuy nhiên, thứ tự ưu tiên giữa các route **cùng prefix** còn phụ thuộc loại route, nguồn propagate và nền tảng. Không kết luận toàn bộ routing policy chỉ bằng quy tắc prefix dài nhất khi có các đặc tính cloud đặc thù.
+In route tables containing both **10.30.0.0/16** and **10.30.20.0/24**, `10.30.20.50` typically matches `/24` first. However, tie-breaking and precedence among routes with the **same prefix** also depend on route type, propagation source, and platform rules. Never deduce an entire routing policy from longest-prefix match alone when cloud-specific routing behaviors apply.
 
-**Tình huống rủi ro:** Security team nghĩ traffic 10.30.20.0/24 được chuyển qua firewall inspection hub, nhưng một thay đổi route table tạo next hop khác/ưu tiên khác và traffic không còn qua firewall. Đây có thể là **security inspection bypass** dù peering attachment vẫn hiển thị healthy.
+**Risk scenario:** The security team assumes traffic to `10.30.20.0/24` goes through the firewall inspection hub, but a route table change introduces a different next hop/precedence and traffic stops traversing the firewall. This can be a **security inspection bypass** even though the peering attachment still reports healthy.
 
-### 5.3. Route source, destination và return path
+### 5.3. Source route, destination route, and return path
 
-Giả sử:
+Suppose:
 
 ~~~text
 VPC-A / Subnet-A: 10.10.10.0/24
 VPC-B / Subnet-B: 10.20.20.0/24
 
-Ứng dụng: 10.10.10.15 TCP/443 -> 10.20.20.50 TCP/443
+Application: 10.10.10.15 TCP/443 -> 10.20.20.50 TCP/443
 
-Route từ A đến B:   10.20.0.0/16 -> peering A-B
-Route từ B về A:    10.10.0.0/16 -> peering B-A
-Destination policy: allow từ 10.10.10.15 hoặc identity đã xác minh
-Return traffic:    phải có route và chính sách phù hợp
+Route from A to B:  10.20.0.0/16 -> peering A-B
+Route from B to A:  10.10.0.0/16 -> peering B-A
+Destination policy: allow from 10.10.10.15 or verified identity
+Return traffic:     must have appropriate route and policy
 ~~~
 
-Chỉ có route A→B **không bảo đảm kết nối thành công**, vì B phải có đường trả lời và policy cho traffic phù hợp. Trong các security groups **stateful**, return packets của một kết nối được cho phép có thể không cần một ingress/egress rule đối xứng theo cùng cách; **stateless NACL** hoặc firewall khác có thể yêu cầu cổng ephemeral và rule chiều trả lời rõ ràng.
+Having only route A→B **does not guarantee connection success**, because B must have a return path and matching policy for the traffic. In **stateful** security groups, return packets of an allowed connection may not require a symmetric rule in the same manner; **stateless NACLs** or other firewalls may require explicit rules for ephemeral ports and the return direction.
 
-**Không áp cùng một suy luận về statefulness cho AWS security group, Azure NSG, GCP VPC firewall, appliance firewall và NACL**: phạm vi, thứ tự rules, statefulness và default behavior khác nhau. Cần kiểm tra tại từng điểm lọc trên đường đi.
+**Do not apply the same statefulness assumptions uniformly across AWS security groups, Azure NSGs, GCP VPC firewalls, appliance firewalls, and NACLs**: scope, rule ordering, statefulness, and default behavior differ. Verify at every filtering point along the path.
 
-### 5.4. Asymmetric routing và stateful inspection
+### 5.4. Asymmetric routing and stateful inspection
 
-Ví dụ:
+Example:
 
 ~~~text
 Request:  VPC-A -> Transit Hub -> Firewall-A -> VPC-B
 Response: VPC-B -> Direct Peering --------------> VPC-A
 ~~~
 
-Firewall-A có thể chỉ thấy request, không thấy response, gây timeout/connection resets nếu firewall yêu cầu theo dõi state theo cặp lưu lượng. Dù hai hướng network reachability tồn tại, **đường không đối xứng** có thể làm hỏng stateful inspection hoặc khiến forensic không đầy đủ.
+Firewall-A may see only the request and never the response, causing timeouts or connection resets if the firewall requires tracking state across both flow directions. Even when two-way network reachability exists, an **asymmetric path** can break stateful inspection or leave forensic telemetry incomplete.
 
-Khi dùng hub/firewall appliances nhiều availability zones/regions:
+When running hub/firewall appliances across multiple availability zones/regions:
 
-1. Xác định ingress và egress attachments cho từng flow.
-2. Kiểm tra route symmetry theo **nguồn, đích, AZ và failover mode**.
-3. Kiểm tra NAT và stateful session synchronization nếu traffic có thể đổi firewall node.
-4. Thử failover khi một AZ/firewall node down.
-5. Ghi log ở **đúng điểm kiểm soát**; không coi việc thiếu firewall logs là bằng chứng không có traffic.
+1. Identify ingress and egress attachments for each flow.
+2. Verify route symmetry across **source, destination, AZ, and failover mode**.
+3. Check NAT and stateful session synchronization if traffic can switch firewall nodes.
+4. Test failover when an AZ or firewall node goes down.
+5. Log at the **actual enforcement points**; never treat missing firewall logs as proof that no traffic occurred.
 
-### 5.5. Default route và nguy cơ transit ngoài ý định
+### 5.5. Default route and unintended transit risk
 
-Một cấu hình “cho mọi lưu lượng qua hub” bằng 0.0.0.0/0 có thể hợp lý cho kiểm soát egress, nhưng chỉ khi:
+A configuration that sends "all traffic through the hub" via `0.0.0.0/0` can make sense for egress control, but only when:
 
-- Hub/attachment hỗ trợ forwarding và route propagation tương ứng.
-- Không tạo vòng lặp hay blackhole với route ngược.
-- Gateway/firewall áp chính sách egress đúng, kiểm soát DNS/HTTPS nếu cần.
-- Availability/capacity phù hợp với toàn bộ traffic được tập trung.
-- Những subnet nội bộ và private service paths không bị route sang Internet hoặc ra sai tenant.
+- The hub/attachment supports the corresponding forwarding and route propagation.
+- No loops or blackholes are created with return routes.
+- The gateway/firewall enforces proper egress policy, inspecting DNS/HTTPS where required.
+- Availability and capacity match the full concentrated traffic load.
+- Internal subnets and private service paths are not routed out to the Internet or to the wrong tenant.
 
-Nếu đổi default route nhưng **chưa bật inspection hoặc chưa chặn direct outbound alternative**, có thể vô tình khiến đường đi mất kiểm soát hoặc dịch vụ ngừng hoạt động. **0.0.0.0/0 không tương đương một security policy**; nó chỉ là lựa chọn next hop.
+Changing the default route **before enabling inspection or blocking direct outbound alternatives** can leave paths unmonitored or cause service outages. **`0.0.0.0/0` is not equivalent to a security policy**; it is purely a next-hop selection.
 
-### 5.6. Route propagation và các domain độc lập
+### 5.6. Route propagation and independent domains
 
-Transit hubs thường có cơ chế **route tables, associations, propagations** hoặc policy định tuyến theo từng attachment. Kết nối một spoke mới có thể làm xuất hiện route mới ở những bảng được import/propagate. Rủi ro:
+Transit hubs often provide **route tables, associations, propagations**, or per-attachment routing policies. Attaching a new spoke can cause new routes to appear in tables configured for import/propagation. Risks:
 
-- **Spoke Dev** vô tình học route tới **Spoke Prod**.
-- Một route on-prem prefix rộng bao phủ mạng quản trị cloud.
-- Route mặc định do một attachment đưa vào được ưu tiên ngoài ý định.
-- Một VPC của đối tác được đưa vào cùng routing domain với dữ liệu khách hàng.
-- Route leak giữa hai nhóm/tenants do sai association hoặc import/export policy.
+- **Spoke Dev** accidentally learns routes to **Spoke Prod**.
+- A broad on-prem prefix advertisement covers cloud management networks.
+- A default route advertised by one attachment unexpectedly takes precedence.
+- A partner VPC is placed into the same routing domain as customer data.
+- Route leaks between two teams/tenants due to misconfigured associations or import/export policies.
 
-Nguyên tắc: **tách routing domains theo mức tin cậy**, dùng explicit attachments/route advertisements được duyệt, review effective routes sau mọi thay đổi và test deny giữa những spoke không được phép liên lạc.
+Principle: **separate routing domains by trust tier**, use explicit approved attachments and route advertisements, review effective routes after every change, and test deny rules between spokes that must not communicate.
 
-### 5.7. IPv6 không được bỏ quên
+### 5.7. Do not overlook IPv6
 
-Peering và routing có thể hỗ trợ **IPv6** theo quy tắc riêng; đừng chỉ kiểm tra IPv4 10.0.0.0/8 rồi tuyên bố đã cách ly mạng. Một ứng dụng dual-stack có thể kết nối qua IPv6 khi IPv4 bị chặn. Những điểm cần kiểm tra:
+Peering and routing may support **IPv6** with separate rules; never inspect only IPv4 `10.0.0.0/8` and declare the network isolated. A dual-stack application can connect over IPv6 while IPv4 is blocked. Check:
 
-- IPv6 CIDR của các VPC/VNet, route prefixes và egress paths.
-- IPv6 firewall/NSG/security group rules đối xứng mục đích với IPv4.
-- DNS **AAAA records** và lựa chọn đường của client (Happy Eyeballs/dual-stack behavior).
-- IPv6 inbound/outbound reachability sau peering hoặc transit change.
-- Log flow và detection hỗ trợ địa chỉ IPv6, tránh regex hoặc parser chỉ hiểu IPv4.
+- VPC/VNet IPv6 CIDRs, route prefixes, and egress paths.
+- IPv6 firewall/NSG/security group rules aligned in security intent with IPv4.
+- DNS **AAAA records** and client path selection (Happy Eyeballs / dual-stack behavior).
+- IPv6 inbound/outbound reachability after peering or transit changes.
+- Flow logs and detections supporting IPv6 addresses, avoiding regexes or parsers that only understand IPv4.
 
-**Một deny trên IPv4 không mặc nhiên deny trên IPv6**, và peering IPv4 thành công không chứng minh IPv6 topology đã được thiết kế đúng.
+**An IPv4 deny does not automatically deny IPv6**, and a successful IPv4 peering test does not prove the IPv6 topology is properly designed.
 
-### 5.8. MTU, MSS và fragmentation
+### 5.8. MTU, MSS, and fragmentation
 
-Các đường hybrid có VPN/tunnel encapsulation, inspection firewall hoặc một số private network devices có thể giảm **MTU hiệu dụng**, gây tình trạng TCP kết nối được nhưng HTTPS/gRPC large responses bị treo. Các vấn đề thường gặp:
+Hybrid paths involving VPN/tunnel encapsulation, inspection firewalls, or certain private network devices can reduce the **effective MTU**, causing TCP handshakes to succeed while large HTTPS/gRPC responses hang. Common issues:
 
-- Path MTU Discovery không hoạt động do chặn ICMP/ICMPv6 cần thiết.
-- MSS không phù hợp với overhead tunnel.
-- UDP/QUIC có yêu cầu và hành vi packetization khác TCP.
-- Một số path có hỗ trợ jumbo frames, path khác không.
+- Path MTU Discovery fails because required ICMP/ICMPv6 messages are blocked.
+- MSS is not adjusted for tunnel overhead.
+- UDP/QUIC has different packetization requirements and behavior than TCP.
+- Some paths support jumbo frames while others do not.
 
-Khi điều tra, xem **packet size, retransmissions, ICMP PTB, TCP MSS/QUIC stats** và bảo vệ ICMP phù hợp thay vì tắt mọi ICMP. Không dùng “ping nhỏ thành công” để chứng minh MTU của ứng dụng đúng.
+When investigating, inspect **packet sizes, retransmissions, ICMP PTB, and TCP MSS/QUIC stats**, and permit required ICMP appropriately rather than blocking all ICMP. Do not use a "small ping succeeds" test to prove application MTU is healthy.
 
-## 6. Firewall, security groups và nguyên tắc truy cập tối thiểu
+## 6. Firewalls, security groups, and least-privilege access
 
-### 6.1. Peering chỉ mở đường, không cấp toàn quyền
+### 6.1. Peering only opens a path; it does not grant full permission
 
-Giả sử yêu cầu:
+Suppose the requirement is:
 
-> Reporting workload trong VPC-B được phép gọi Orders API HTTPS trong VPC-A, nhưng không được truy cập database, SSH/RDP hoặc Kubernetes API management.
+> Reporting workloads in VPC-B are permitted to call the Orders API over HTTPS in VPC-A, but must not access the database, SSH/RDP, or Kubernetes API management.
 
-Một ma trận chính sách:
+A policy matrix:
 
-| Nguồn | Đích | Giao thức/cổng | Quyết định | Lý do |
+| Source | Destination | Protocol/port | Decision | Rationale |
 | --- | --- | --- | --- | --- |
-| Reporting service identity/subnet 10.20.20.0/24 | Orders API 10.10.10.10 | TCP/443 | **Allow** với mTLS/API authorization | Nghiệp vụ báo cáo |
-| Reporting service | Orders DB 10.10.30.20 | TCP/5432 | **Deny** | Không dùng truy cập DB trực tiếp |
-| Reporting tools subnet 10.20.40.0/24 | Orders API | TCP/443 | **Deny** mặc định | Không thuộc workload được duyệt |
-| Reporting service | VPC-A management 10.10.50.0/24 | TCP/22,3389,6443 | **Deny** | Rủi ro quản trị |
-| Orders API | Reporting service callback | Theo thiết kế cụ thể | **Deny trừ khi có use case được duyệt** | Không tự mở hai chiều |
-| Any unapproved peer | Secrets/KMS/metadata service | Các API nhạy cảm | **Deny** bằng identity/service policies | Chặn lạm dụng quyền |
+| Reporting service identity/subnet 10.20.20.0/24 | Orders API 10.10.10.10 | TCP/443 | **Allow** with mTLS/API authorization | Reporting business use case |
+| Reporting service | Orders DB 10.10.30.20 | TCP/5432 | **Deny** | No direct DB access |
+| Reporting tools subnet 10.20.40.0/24 | Orders API | TCP/443 | **Deny** by default | Not an approved workload |
+| Reporting service | VPC-A management 10.10.50.0/24 | TCP/22,3389,6443 | **Deny** | Management exposure risk |
+| Orders API | Reporting service callback | Per specific design | **Deny unless an approved use case exists** | Do not open bidirectionally by default |
+| Any unapproved peer | Secrets/KMS/metadata service | Sensitive APIs | **Deny** via identity/service policies | Prevent privilege abuse |
 
-Đây là ý định an ninh, không phải rule cloud vendor cụ thể. Một số dịch vụ hỗ trợ tham chiếu **security group/identity nguồn qua peering** trong những điều kiện nhất định, một số chỉ hỗ trợ CIDR/IP; phải dùng những selector thực sự có hiệu lực và được kiểm thử.
+This represents security intent, not vendor-specific rule syntax. Some services support referencing **source security groups/identities across peering** under specific conditions, while others only support CIDRs/IPs; use selectors that actually take effect and have been tested.
 
-### 6.2. Kiểm soát nhiều lớp
+### 6.2. Layered controls
 
 ~~~mermaid
 flowchart LR
     S["Reporting workload\nVPC-B"] --> SG1["Egress SG/NSG\nleast privilege"]
     SG1 --> RT["Effective routes + peering"]
-    RT --> FW["Network Firewall\nnếu kiến trúc đi qua"]
+    RT --> FW["Network Firewall\nif architecture routes through it"]
     FW --> SG2["Ingress SG/NSG\nOrders API"]
     SG2 --> TLS["TLS/mTLS\npeer identity"]
     TLS --> AUTH["API authorization\nprincipal, action, tenant"]
     AUTH --> D["Orders API"]
-    SG2 -. "Không cho TCP/5432" .-> DB[("Orders DB")]
+    SG2 -. "Block TCP/5432" .-> DB[("Orders DB")]
 ~~~
 
-**Không mặc định một firewall appliance có trên mọi đường peering**. Nếu traffic đi trực tiếp A↔B và firewall appliance nằm tại hub khác không nằm trên route, nó không kiểm tra luồng. Vị trí controls phải gắn với **effective path**, không chỉ sơ đồ logic.
+**Do not assume a firewall appliance sits on every peering path.** If traffic travels directly A↔B and the firewall appliance sits in a separate hub not on the route, it does not inspect the flow. Control placement must align with the **effective path**, not just a logical diagram.
 
-### 6.3. Khác biệt inbound và outbound
+### 6.3. Difference between inbound and outbound
 
-Nhiều đội chỉ cấu hình **inbound allowlist** ở VPC đích mà quên egress. Kịch bản compromise một máy trong VPC-B có thể dùng bất kỳ đường egress đang được phép để di chuyển sang các VPC khác, gọi API ngoài hoặc chuyển dữ liệu.
+Many teams configure only an **inbound allowlist** in the destination VPC while forgetting egress. In a compromise scenario, a host in VPC-B could use any permitted egress path to move laterally into other VPCs, call external APIs, or exfiltrate data.
 
-Các lớp nên xét:
+Layers to evaluate:
 
-- **Egress ở workload nguồn:** chỉ cho đúng đích/protocol cần dùng nếu nền tảng hỗ trợ.
-- **Ingress ở workload đích:** chỉ nhận từ nguồn/identity được duyệt.
-- **Firewall/inspection giữa hai mạng:** khi topology bảo đảm traffic đi qua và policy cần central enforcement.
-- **mTLS/HTTP authorization:** hạn chế thao tác với tài nguyên dù network connection đã tới nơi.
-- **DNS egress policy và service endpoints:** giảm các đường truy cập không được dự kiến.
+- **Egress at source workload:** permit only required destinations/protocols where the platform supports it.
+- **Ingress at destination workload:** accept only approved sources/identities.
+- **Firewall/inspection between two networks:** when topology ensures traffic traverses it and central enforcement is required.
+- **mTLS/HTTP authorization:** constrain resource actions even after a network connection succeeds.
+- **DNS egress policy and service endpoints:** reduce unintended reachability paths.
 
-Egress deny phải được thiết kế có tính đến **DNS, time sync, certificate validation, secret retrieval, control plane, monitoring** và các dependency thiết yếu để tránh chặn chính hạ tầng vận hành.
+Egress deny rules must account for **DNS, time sync, certificate validation, secret retrieval, control plane, and monitoring** and essential dependencies to avoid breaking operational infrastructure itself.
 
-### 6.4. Stateful/stateless khác nhau theo sản phẩm
+### 6.4. Statefulness/statelessness differs by product
 
-Một nhóm cloud security controls là **stateful**: khi outbound connection được cho phép, response traffic thường được nhận theo state của connection; nhóm khác là **stateless ACLs**: phải cân nhắc inbound/outbound và ephemeral port ranges.
+One group of cloud security controls is **stateful**: once an outbound connection is permitted, return traffic is generally allowed according to connection state; another group consists of **stateless ACLs**: inbound/outbound rules and ephemeral port ranges must be accounted for explicitly.
 
-Không áp cùng một tập rules máy móc trên cả:
+Do not apply the exact same rule set mechanically across:
 
-- Security groups (interface-associated stateful filtering theo sản phẩm).
-- NSGs hoặc VPC firewall rules (vị trí, order, tag/selector và semantics theo provider).
-- Subnet ACLs hoặc route-based virtual firewall appliances.
+- Security groups (interface-associated stateful filtering per product).
+- NSGs or VPC firewall rules (placement, priority order, tags/selectors, and semantics per provider).
+- Subnet ACLs or route-based virtual firewall appliances.
 - Kubernetes NetworkPolicy/CNI rules (ingress/egress, namespace/pod identity).
-- Host firewalls trên VM và WAF/HTTP gateway.
+- Host firewalls on VMs and WAF/HTTP gateways.
 
-Đánh giá **thứ tự rule, implied allow/deny, connection tracking và default behavior** của nền tảng thực. Để chứng minh deny hoạt động, thử kết nối **từ nguồn không được cấp quyền** ở cả IPv4/IPv6 khi liên quan, không chỉ đọc một rule mô tả.
+Evaluate **rule ordering, implied allow/deny, connection tracking, and default behavior** on the actual platform. To prove a deny works, attempt connections **from an unauthorized source** over both IPv4 and IPv6 where applicable, rather than only reading a rule description.
 
-### 6.5. Không mở mạng quản trị xuyên peering nếu không cần
+### 6.5. Do not open management networks across peering unless needed
 
-Điểm rủi ro cao: mở **SSH/22, RDP/3389, Kubernetes API/6443, database admin ports hoặc secret-management endpoints** từ một peer network chỉ vì “cùng tổ chức”.
+High-risk pattern: opening **SSH/22, RDP/3389, Kubernetes API/6443, database admin ports, or secret-management endpoints** from a peer network just because it belongs to "the same organization".
 
-Giải pháp:
+Mitigations:
 
-- Dùng **identity-aware access / bastion quản lý tập trung / just-in-time access** nếu cần quản trị.
-- Chỉ cho phép source identities/cidrs chặt và MFA/RBAC với audit.
-- Tách network management khỏi application peering.
-- Không expose cloud instance metadata endpoints hoặc workload IAM credentials qua các service proxy ngoài dự kiến.
-- Duy trì controls của ứng dụng/quản trị: một TCP connection thành công không phải quyền admin.
+- Use **identity-aware access / centrally managed bastion / just-in-time access** when administration is required.
+- Allow only tight source identities/CIDRs with MFA/RBAC and auditing.
+- Separate network management from application peering.
+- Do not expose cloud instance metadata endpoints or workload IAM credentials through unintended service proxies.
+- Maintain application/admin controls: a successful TCP connection does not grant admin privilege.
 
-### 6.6. VPC sharing, multi-account và cross-tenant boundaries
+### 6.6. VPC sharing, multi-account, and cross-tenant boundaries
 
-Một peering giữa hai tài khoản thuộc cùng tổ chức **không có nghĩa account kia được tin bằng production**. Tài khoản sandbox, đối tác, nhà thầu hoặc acquired business có thể có tiêu chuẩn patching, IAM và logging khác.
+Peering between two accounts in the same organization **does not mean the other account can be trusted at production level**. Sandbox, partner, contractor, or acquired business accounts may have different patching, IAM, and logging standards.
 
-Kiểm tra:
+Verify:
 
-1. **Owner và trách nhiệm** của từng peer.
-2. Ai được sửa **attachments, routes, firewall rules, DNS private zones**.
-3. Workload identity và service authorization giữa hai account/subscription/projects.
-4. Network egress của peer có thể dẫn sang vùng khác hay Internet không.
-5. Có **direct network access tới management plane** hoặc databases không.
-6. Khi hợp đồng/nhóm dự án kết thúc, có **quy trình offboarding** và xác minh xóa route/peering/permissions không.
+1. **Owner and accountability** for each peer.
+2. Who can modify **attachments, routes, firewall rules, and DNS private zones**.
+3. Workload identity and service authorization across the two accounts/subscriptions/projects.
+4. Whether the peer's network egress can lead to other regions or the Internet.
+5. Whether there is **direct network access to the management plane** or databases.
+6. When a contract or project ends, whether an **offboarding procedure** removes and verifies deletion of routes/peering/permissions.
 
-**Không xây trust chỉ dựa trên CIDR của một account khác**: IP có thể được tái cấp, workload thay owner, hoặc đối tác cấp thêm subnet, làm scope bị nới rộng ngoài ý định.
+**Never build trust solely on another account's CIDR**: IPs can be reallocated, workloads can change owners, or a peer can add subnets, expanding scope unintentionally.
 
-## 7. DNS, private zones và nhầm lẫn định danh qua peering
+## 7. DNS, private zones, and identity confusion across peering
 
-### 7.1. Route đúng không đồng nghĩa tên miền phân giải đúng
+### 7.1. Correct routes do not mean hostnames resolve properly
 
-Khi hai mạng đã peering, một VM ở VPC-A có thể kết nối tới địa chỉ IP của workload trong VPC-B, nhưng chưa chắc phân giải được **service-b.internal.example.test**. Nguyên nhân gồm:
+When two networks are peered, a VM in VPC-A might connect to a workload IP in VPC-B yet still fail to resolve **service-b.internal.example.test**. Causes include:
 
-- Private DNS zone chỉ liên kết với một VPC/VNet nhất định.
-- DNS resolver forwarding giữa các mạng chưa cấu hình hoặc route tới resolver chưa tồn tại.
-- DNS firewall/resolver policy chặn query hoặc kết nối UDP/TCP/53 cần thiết.
-- Split-horizon DNS trả kết quả khác nhau tùy nguồn truy vấn.
-- Cloud-managed internal hostname không được tự chia sẻ qua peering.
-- DNS record trỏ tới địa chỉ vừa đổi, hoặc tới CIDR không reachable.
-- Peering DNS option/route import/share private zone chưa bật hoặc không được nền tảng hỗ trợ.
+- The private DNS zone is associated with only one specific VPC/VNet.
+- DNS resolver forwarding between networks is unconfigured or lacks a route to the resolver.
+- DNS firewall/resolver policy blocks the query or required UDP/TCP/53 connectivity.
+- Split-horizon DNS returns different answers depending on query source.
+- Cloud-managed internal hostnames are not automatically shared across peering.
+- DNS records point to a recently changed IP or an unreachable CIDR.
+- Peering DNS options, route import, or private zone sharing are disabled or unsupported by the platform.
 
-**Định tuyến IP và phân giải DNS là hai lớp riêng**. Một test **ping IP** không chứng minh DNS hoạt động; một test **nslookup/dig thành công** cũng không chứng minh destination TLS/API truy cập được.
+**IP routing and DNS resolution are two separate layers.** A successful **IP ping** test does not prove DNS works; a successful **nslookup/dig** does not prove the destination TLS/API is reachable.
 
 ### 7.2. Split-horizon / split-brain DNS
 
-Ví dụ:
+Example:
 
 ~~~text
-Client trong VPC-A:
+Client in VPC-A:
   orders.internal.example.test -> 10.10.10.20
 
-Client trong VPC-B:
+Client in VPC-B:
   orders.internal.example.test -> 10.20.10.20
 
-Client từ on-prem:
-  orders.internal.example.test -> NXDOMAIN / IP thứ ba
+Client from on-prem:
+  orders.internal.example.test -> NXDOMAIN / third IP
 ~~~
 
-Điều này **có thể được thiết kế có chủ ý**, nhưng cũng có thể do cấu hình DNS thiếu nhất quán. Rủi ro:
+This **may be intentional by design**, or it may result from inconsistent DNS configuration. Risks:
 
-- Traffic đi tới **một service khác** có cùng hostname nhưng trust level khác.
-- TLS certificate SAN không khớp IP/hostname trả về, dẫn tới lỗi handshake.
-- Workload dùng DNS fallback/public answer và tình cờ truy cập Internet thay vì private endpoint.
-- Máy dev truy cập production vì DNS private zone được chia sẻ nhầm.
-- Logging ở DNS resolver này không thấy queries dùng resolver khác.
+- Traffic reaches a **different service** sharing the same hostname but at a different trust level.
+- The TLS certificate SAN does not match the returned IP/hostname, causing handshake failures.
+- Workloads fall back to public DNS answers and accidentally reach the Internet instead of a private endpoint.
+- Dev hosts reach production because a private DNS zone was mistakenly shared.
+- Logging on one DNS resolver misses queries handled by a different resolver.
 
-Để khắc phục, cần có **ownership của private zones**, namespace phân tách dev/staging/prod, forwarding policy, DNSSEC/validation khi phù hợp và **negative tests** cho nguồn không được phép.
+To mitigate, establish **private zone ownership**, separate dev/staging/prod namespaces, forwarding policies, DNSSEC/validation where appropriate, and **negative tests** for unauthorized sources.
 
-### 7.3. DNS không phải access control
+### 7.3. DNS is not access control
 
-Nếu chỉ “giấu” hostname trong private DNS zone nhưng security group mở TCP/5432 cho toàn peer CIDR, một workload biết IP có thể kết nối thẳng mà không cần DNS. **Không cung cấp DNS record** không tương đương **deny network access**.
+Merely "hiding" a hostname in a private DNS zone while a security group opens TCP/5432 to the entire peer CIDR allows a workload knowing the IP to connect directly without DNS. **Omitting a DNS record** is not equivalent to **denying network access**.
 
-Ngược lại, một hostname private có thể phân giải đúng nhưng backend phải **xác minh workload identity/mTLS/authorization**. DNS trả tên không phải chứng cứ ứng dụng là chính danh.
+Conversely, a private hostname may resolve properly, yet the backend must still **verify workload identity/mTLS/authorization**. DNS returning a name is not proof that the application client is legitimate.
 
-### 7.4. Private endpoint và DNS override
+### 7.4. Private endpoints and DNS override
 
-Khi dùng private service endpoint, client có thể kết nối tới **tên dịch vụ quen thuộc** nhưng DNS nội bộ trả địa chỉ **private endpoint**. Đây là mô hình phổ biến để giữ lưu lượng tới một dịch vụ qua đường được phép thay vì full VPC peering.
+When using a private service endpoint, a client can connect to a **familiar service name** while internal DNS returns the **private endpoint** address. This is a common pattern to keep service traffic on an approved path rather than using full VPC peering.
 
-Điểm cần review:
+Points to review:
 
-1. Private DNS zone được **associate/attach** với đúng networks.
-2. IP endpoint nằm trong vùng địa chỉ được kiểm soát và route/firewall cho phép.
-3. Endpoint policy, service consumer/provider identity và quyền tài nguyên thực sự hạn chế thao tác.
-4. Không có public service endpoint/route thay thế ngoài ý định.
-5. Cập nhật endpoint/DNS không làm một service name trỏ sang tenant/dịch vụ khác.
-6. TTL/cache của resolver ảnh hưởng thời gian chuyển đổi/failover; theo dõi chênh lệch giữa clients.
+1. The private DNS zone is **associated/attached** to the exact intended networks.
+2. The endpoint IP sits in a controlled address range allowed by routes and firewalls.
+3. Endpoint policy, service consumer/provider identities, and resource permissions actually restrict actions.
+4. No unintended alternate public service endpoint/route remains open.
+5. Endpoint/DNS updates cannot redirect a service name to a different tenant or service.
+6. Resolver TTL/caching affects failover timing; monitor discrepancies across clients.
 
-**Private endpoint không giống VPC peering:** thường nó expose **một dịch vụ/attachment cụ thể**, không tạo tuyến mạng đầy đủ giữa hai VPC, nhưng mức độ riêng tư và kiểm soát vẫn phụ thuộc endpoint policy và network path.
+**A private endpoint is not the same as VPC peering:** it typically exposes a **specific service/attachment** rather than creating full network-to-network routing between two VPCs, though privacy and control still depend on endpoint policy and network paths.
 
-### 7.5. DNS forwarding trong mạng hybrid
+### 7.5. DNS forwarding in hybrid networks
 
-Với site-to-site VPN/private circuit:
+With site-to-site VPN or a private circuit:
 
 ~~~mermaid
 flowchart LR
     APP["Cloud workload\n10.10.10.15"] --> RES["Cloud resolver"]
-    RES -->|"Forward zone corp.example.test"| DNS["On-prem DNS\nqua hybrid link"]
+    RES -->|"Forward zone corp.example.test"| DNS["On-prem DNS\nvia hybrid link"]
     DNS -->|"Response private IP"| RES
     RES --> APP
     APP --> ROUTE["Hybrid route/firewall"]
     ROUTE --> DB["On-prem database"]
 ~~~
 
-**Một truy vấn DNS thành công không đảm bảo network path tới IP trả về**. Nếu cloud resolver forwarded tới on-prem qua một VPN riêng nhưng application traffic phải qua transit firewall khác, cần kiểm tra route, SG, VPN/firewall và TLS của đường truy cập thực.
+**A successful DNS query does not guarantee a network path to the returned IP.** If the cloud resolver forwards to on-prem over one VPN link while application traffic traverses a separate transit firewall, you must verify routes, SGs, VPN/firewall rules, and TLS along the actual data path.
 
-**DNS forwarding hai chiều** cần được thiết kế chống loops, ambiguous authoritative zones và query leaks. Không forward mọi domain nội bộ tới một network khác mà không có ownership/trust và policy logging.
+**Bidirectional DNS forwarding** must be designed to prevent loops, ambiguous authoritative zones, and query leaks. Do not forward all internal domains to another network without clear ownership, trust boundaries, and logging policies.
 
-### 7.6. Theo dõi DNS để phát hiện kết nối bất thường
+### 7.6. Monitoring DNS to detect anomalous connectivity
 
-DNS logs có thể hỗ trợ:
+DNS logs can help:
 
-- Phát hiện service name không mong đợi ở một VPC mới peered.
-- So sánh DNS resolution giữa nguồn prod/dev/on-prem.
-- Phát hiện query đột biến tới hostname nội bộ chưa được cấp phép.
-- Nhận biết failover private endpoint hoặc resolver forwarding sai.
-- Tương quan query với flow logs và application traffic.
+- Detect unexpected service names queried in a newly peered VPC.
+- Compare DNS resolution across prod/dev/on-prem sources.
+- Spot spikes in queries for unauthorized internal hostnames.
+- Identify private endpoint failovers or misconfigured resolver forwarding.
+- Correlate queries with flow logs and application traffic.
 
-Nhưng **DNS query không chứng minh request tới service đã thành công**; có thể chỉ là health check, library prefetch hoặc client retry. Với **DNS over HTTPS/TLS từ endpoint không thuộc resolver kiểm soát**, DNS logs tập trung có thể không nhìn thấy queries, cần egress policy/endpoint governance nếu có mục tiêu giám sát.
+However, **a DNS query does not prove a request to the service succeeded**; it could just be a health check, library prefetch, or client retry. With **DNS over HTTPS/TLS from endpoints bypassing managed resolvers**, centralized DNS logs may miss queries, requiring egress policies and endpoint governance if monitoring coverage is a goal.
 
-## 8. Hybrid connectivity: VPN, private circuit, BGP và route advertisement
+## 8. Hybrid connectivity: VPN, private circuit, BGP, and route advertisement
 
-### 8.1. Kết nối cloud–on-premises mở thêm một trust boundary
+### 8.1. Cloud–on-premises links add another trust boundary
 
-Một tổ chức có thể nối cloud VPC/VNet tới data center qua:
+An organization can connect cloud VPCs/VNets to data centers via:
 
-- **Site-to-site IPsec VPN** qua các gateways được thiết kế cho mạng với xác thực peer và mã hóa.
-- **Dedicated private connectivity** như các dịch vụ private circuit/express connectivity của cloud providers, tùy mạng/cổng đối tác.
-- **Transit hub/cloud WAN** nối nhiều VPC/VNet và nhiều site.
-- **SD-WAN/virtual network appliances** có chức năng route và kiểm soát traffic.
+- **Site-to-site IPsec VPN** over gateways designed for peer authentication and encryption.
+- **Dedicated private connectivity** such as cloud provider private circuit/express connectivity services, depending on network/partner ports.
+- **Transit hub/cloud WAN** connecting multiple VPCs/VNets and multiple sites.
+- **SD-WAN/virtual network appliances** providing routing and traffic control.
 
-Một dedicated private circuit **không mặc định cung cấp TLS/mTLS hoặc encryption end-to-end** cho ứng dụng; nếu cần mã hóa và peer identity, dùng TLS/mTLS ở workload hoặc IPsec/tunnel theo yêu cầu.
+A dedicated private circuit **does not provide TLS/mTLS or application end-to-end encryption by default**; where encryption and peer identity are required, apply TLS/mTLS at the workload layer or IPsec/tunnels as required.
 
-### 8.2. Route học tự động bằng BGP
+### 8.2. Dynamically learned routes via BGP
 
-**BGP (Border Gateway Protocol)** có thể trao đổi prefixes giữa cloud gateways, data center routers và dedicated circuits/VPN. Rủi ro không nằm riêng ở BGP protocol mà ở **prefix được phép công bố và chấp nhận**:
+**BGP (Border Gateway Protocol)** can exchange prefixes between cloud gateways, data center routers, and dedicated circuits/VPNs. The risk does not lie solely in the BGP protocol, but in **which prefixes are permitted to be advertised and accepted**:
 
 ~~~text
 Cloud VPC:
@@ -574,228 +574,228 @@ Approved advertisements:
   On-prem -> cloud: 172.20.0.0/16
 
 Unintended advertisement:
-  0.0.0.0/0 hoặc 10.0.0.0/8
-  có thể đổi đường mặc định hoặc bao phủ nhiều VPC khác.
+  0.0.0.0/0 or 10.0.0.0/8
+  can alter default routing or overlap multiple other VPCs.
 ~~~
 
-Thực hiện **route filtering/prefix lists, limits, import/export policies, route-table isolation và change review** phù hợp sản phẩm. Một tuyến prefix quá rộng không được chấp nhận chỉ vì nó xuất phát từ router “nội bộ”.
+Implement **route filtering/prefix lists, prefix limits, import/export policies, route-table isolation, and change review** appropriate to the product. An overly broad prefix must never be accepted merely because it originates from an "internal" router.
 
-### 8.3. BGP route leak và việc mở rộng đường đến mạng nhạy cảm
+### 8.3. BGP route leaks and expanding paths to sensitive networks
 
-Ví dụ một chi nhánh mới chỉ được phép truy cập **Report API** trong cloud. Nhưng gateway on-prem công bố **10.0.0.0/8**, còn transit hub import vào tất cả route domains. Kết quả một số spokes cloud có thể **chọn đường tới mạng quản trị on-prem** hoặc đi sai next hop. Đây có thể là lỗ hổng reachability, lỗi availability hoặc cả hai, tùy firewall và ứng dụng.
+For example, a new branch office is only authorized to reach the **Report API** in the cloud. However, the on-prem gateway advertises **10.0.0.0/8**, and the transit hub imports it into all route domains. As a result, some cloud spokes may **prefer routes toward on-prem management networks** or hit the wrong next hop. This can be a reachability vulnerability, an availability failure, or both, depending on firewalls and applications.
 
-Kiểm soát:
+Controls:
 
-1. **Chỉ import/export prefixes được phê duyệt** theo domain.
-2. Giới hạn số lượng prefix/route khi tính năng hỗ trợ.
-3. Không propagate default route vào mọi VPC mà không có quyết định kiến trúc.
-4. Tách spoke prod/dev, partner/on-prem trust zones bằng route tables và policies.
-5. Thử **effective routes** từ workload đại diện, không chỉ danh sách advertisements.
-6. Giữ logging thay đổi BGP sessions, learned routes, propagation và liveness.
+1. **Import/export only approved prefixes** per domain.
+2. Set max prefix/route limits where supported.
+3. Never propagate a default route into all VPCs without an explicit architectural decision.
+4. Separate prod/dev spokes and partner/on-prem trust zones using route tables and policies.
+5. Verify **effective routes** from representative workloads, not just advertisement lists.
+6. Retain logs of BGP session changes, learned routes, propagation, and liveness.
 
-### 8.4. Dynamic failover và đường “dự phòng” ít được kiểm tra
+### 8.4. Dynamic failover and rarely tested "backup" paths
 
-Hai đường hybrid có thể được cấu hình:
+Two hybrid paths may be configured:
 
 ~~~text
 Primary:   Cloud -> Private circuit -> Data center
 Secondary: Cloud -> IPsec VPN -------> Data center
 ~~~
 
-Vào ngày thường traffic đi primary, firewall và DNS hoạt động đúng. Khi primary fail, traffic chuyển sang VPN backup, nhưng có thể:
+On normal days traffic uses the primary link, where firewalls and DNS work properly. When primary fails, traffic shifts to the backup VPN, but:
 
-- Route backup bỏ qua một firewall/inspection point.
-- MTU nhỏ hơn làm gRPC/large HTTPS responses lỗi.
-- NAT đổi IP nguồn, phá allowlist hoặc audit mapping.
-- VPN cipher/identity policy không tương đương baseline.
-- On-prem DNS resolver reachable qua route khác so với application flows.
-- BGP learned prefixes khác, mở thêm mạng ngoài ý định.
+- The backup route might bypass a firewall/inspection point.
+- Lower MTU can break gRPC or large HTTPS responses.
+- NAT might alter the source IP, breaking allowlists or audit mappings.
+- VPN cipher/identity policies might not match the baseline.
+- On-prem DNS resolvers might be reachable via a different path than application flows.
+- Different BGP learned prefixes might expose unintended networks.
 
-**Không coi backup path an toàn nếu chưa test trong phạm vi được phê duyệt.** Cần kiểm tra cả **tính sẵn sàng và tính tương đương chính sách** trên đường failover.
+**Never assume a backup path is secure if it has not been tested within an authorized scope.** Both **availability and policy parity** must be verified on the failover path.
 
-### 8.5. IPsec VPN không thay identity/authorization
+### 8.5. IPsec VPN does not replace identity/authorization
 
-VPN tunnel có thể mã hóa lưu lượng giữa gateways, nhưng một workload qua tunnel vẫn có thể không đáng tin. Những điểm cần bảo vệ:
+A VPN tunnel may encrypt traffic between gateways, yet a workload traversing the tunnel can still be untrusted. Points to protect:
 
-- VPN peer identity, certificates/pre-shared keys và key rotation.
-- Phase/negotiation policies và crypto algorithms được phép.
-- Source/destination subnet selectors hoặc route-based network policy.
-- Firewall/ACL khi traffic thoát tunnel.
-- Logging, liveness, HA và route convergence.
-- **mTLS/API authorization** cho dữ liệu nhạy cảm sau tunnel.
+- VPN peer identity, certificates/pre-shared keys, and key rotation.
+- Allowed negotiation/phase policies and cryptographic algorithms.
+- Source/destination subnet selectors or route-based network policies.
+- Firewall/ACL enforcement where traffic exits the tunnel.
+- Logging, liveness, HA, and route convergence.
+- **mTLS/API authorization** for sensitive data behind the tunnel.
 
-Không cấp toàn bộ **on-prem 172.16.0.0/12** quyền tới cloud production chỉ vì gateway VPN được tổ chức sở hữu.
+Do not grant all of **on-prem 172.16.0.0/12** access to cloud production just because the organization owns the VPN gateway.
 
-### 8.6. Kết nối đối tác/nhà thầu khác với kết nối nội bộ
+### 8.6. Partner/contractor connectivity differs from internal connectivity
 
-Đối tác có thể xin private connectivity để truy cập API doanh nghiệp. Tư duy **network-to-network peering toàn CIDR** có thể quá rộng cho yêu cầu một vài endpoints.
+A partner may request private connectivity to reach a business API. Treating this with **full-CIDR network-to-network peering** is often far too broad for an integration needing a few endpoints.
 
-Ưu tiên khi phù hợp:
+Prefer where appropriate:
 
-- Private service endpoint hoặc API gateway chỉ expose service cần thiết.
-- Mạng đối tác **không học route** tới management/database prefixes.
-- TLS/mTLS, client identity và token scopes tách theo đối tác.
-- Egress/inbound firewall rules có ticket, thời hạn và owner.
-- Theo dõi **thay đổi subnet/CIDR/peer ownership** phía đối tác.
-- Offboarding khi hợp đồng chấm dứt: thu hồi route, peering attachment, endpoint permissions, certificates, API tokens và DNS records.
+- A private service endpoint or API gateway exposing only the required service.
+- Ensuring the partner network **learns no routes** to management or database prefixes.
+- TLS/mTLS, client identities, and token scopes separated per partner.
+- Egress/inbound firewall rules tied to tickets, expiration dates, and owners.
+- Monitoring **subnet/CIDR/peer ownership changes** on the partner side.
+- Offboarding upon contract termination: revoking routes, peering attachments, endpoint permissions, certificates, API tokens, and DNS records.
 
-### 8.7. NAT để xử lý CIDR overlap: giải pháp có giới hạn
+### 8.7. NAT for CIDR overlap: a solution with limits
 
-Nếu công ty sáp nhập và hai mạng dùng cùng CIDR, đôi khi thiết kế **translation** qua firewall/NAT gateway hoặc service proxy để phân biệt nguồn/đích. Tuy nhiên:
+If companies merge and two networks use the same CIDR, teams sometimes design **translation** via firewall/NAT gateways or service proxies to distinguish sources and destinations. However:
 
-- NAT không làm danh tính peer trở nên đáng tin.
-- Dữ liệu flow chỉ thấy translated IP cần **mapping logs** để điều tra.
-- DNS phải trả địa chỉ translated tương ứng, tránh hai host cùng IP.
-- Ứng dụng sử dụng IP literals, TLS SAN hoặc callback có thể hoạt động sai.
-- Debug và policy khi failover trở nên khó hơn; NAT state có thể bị mất.
-- Không phải mọi traffic/protocol thích hợp với translation.
+- NAT does not make peer identity trustworthy.
+- Flow logs see only translated IPs, requiring **mapping logs** for investigation.
+- DNS must return corresponding translated addresses so two hosts never share an IP.
+- Applications using IP literals, TLS SANs, or callbacks may malfunction.
+- Troubleshooting and failover policies become harder; NAT state can be lost.
+- Not all traffic or protocols tolerate translation well.
 
-**Không giải quyết peering overlap bằng cách thêm một route ambiguous rồi hy vọng longest prefix match đúng.** Renumbering, private service access hoặc architecture mediation có thể là phương án dễ duy trì hơn tùy bối cảnh.
+**Never resolve overlapping peering CIDRs by adding an ambiguous route and hoping longest-prefix match picks right.** Renumbering, private service access, or architectural mediation may be easier to maintain depending on context.
 
-## 9. Rủi ro bảo mật khi phạm vi kết nối mạng mở rộng
+## 9. Security risks when network connectivity scope expands
 
-### 9.1. Lateral movement qua peered networks
+### 9.1. Lateral movement across peered networks
 
-Một workload trong môi trường dev bị xâm nhập không tự nhận được quyền trong production. Nhưng nếu dev↔prod peering và firewall mở rộng, kẻ tấn công có thể **tiếp cận** nhiều ports/services chưa từng được Internet công bố:
+A compromised workload in a dev environment does not automatically hold privileges in production. However, if dev↔prod peering and firewall rules are broad, an attacker gains **reachability** to ports and services never exposed to the Internet:
 
 ~~~text
 Dev workload compromised
    |
-   | Route qua peering/transit
+   | Route via peering/transit
    v
 Production private API / database / management endpoint
    |
-   | Nếu thiếu auth/patch/segmentation
+   | If lacking auth/patching/segmentation
    v
-Rủi ro truy cập trái phép hoặc lan rộng sự cố
+Risk of unauthorized access or incident propagation
 ~~~
 
-**Peering tạo reachability, không tự tạo compromise.** Điều kiện để xâm phạm còn phụ thuộc credential, lỗ hổng service, authorization và host controls. Do đó, giảm reachability là **một lớp phòng vệ giảm phạm vi tấn công** ngay cả khi endpoint security bị lỗi.
+**Peering creates reachability, not automatic compromise.** Exploitation still depends on credentials, service vulnerabilities, authorization, and host controls. Reducing reachability therefore serves as a **defense layer limiting attack scope** even when endpoint security fails.
 
-### 9.2. Data exfiltration qua đường private
+### 9.2. Data exfiltration over private paths
 
-Một số hệ thống giám sát tập trung vào Internet egress, nhưng dữ liệu nhạy cảm có thể bị chuyển **từ VPC production qua peering vào VPC ít được kiểm soát**, rồi đi ra ngoài bằng NAT/Internet gateway khác.
+Some monitoring systems focus on Internet egress, yet sensitive data can be transferred **from a production VPC over peering into a less-controlled VPC**, then sent outside via another NAT/Internet gateway.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
-  PROD["Prod VPC\ncustomer database"] -->|"Route/SG quá rộng"| PEER["Dev/partner VPC"]
-  PEER -->|"Egress path khác"| OUT["Internet / external endpoint"]
-  FW["Central egress inspection"] -. "Không nằm trên route này" .-> PEER
+  PROD["Prod VPC\ncustomer database"] -->|"Overly broad route/SG"| PEER["Dev/partner VPC"]
+  PEER -->|"Alternate egress path"| OUT["Internet / external endpoint"]
+  FW["Central egress inspection"] -. "Not on this route" .-> PEER
 ~~~
 
-Phòng vệ:
+Defenses:
 
-- Chỉ cho phép **API/data flows cụ thể** thay vì database direct access.
-- Restrict egress từ prod tới peer và từ peer ra destinations phù hợp.
-- Ghi flow/audit logs ở cả hai VPC; biết VPC nào đang giữ dữ liệu.
-- Dùng IAM/database authorization, encryption và DLP/classification phù hợp.
-- Review các **đường transit/return path/bypass** so với inspection architecture.
+- Permit only **specific API/data flows** instead of direct database access.
+- Restrict egress from prod to peers and from peers to approved destinations.
+- Capture flow/audit logs in both VPCs; know which VPC holds sensitive data.
+- Enforce IAM/database authorization, encryption, and appropriate DLP/classification.
+- Review **transit/return/bypass paths** against the inspection architecture.
 
-Một kết nối private không mặc định là “approved data sharing”. **Data classification và mục đích xử lý** vẫn quyết định có được truyền dữ liệu hay không.
+A private connection does not mean "approved data sharing". **Data classification and processing purpose** still govern whether data may be transferred.
 
 ### 9.3. Management-plane abuse
 
-Nếu một IAM principal có quyền **create peering + accept attachment + modify route tables + update security groups**, nó có thể làm một hệ thống vốn cô lập trở nên reachable. Các lệnh có thể xuất phát từ cloud control plane, không phải từ một host trong VPC.
+If an IAM principal holds permissions to **create peering + accept attachments + modify route tables + update security groups**, it can make an otherwise isolated system reachable. Commands can originate from the cloud control plane rather than any host inside a VPC.
 
-Kiểm soát:
+Controls:
 
-1. **Least privilege IAM** cho peering, route tables, SG/NSG và DNS sharing.
-2. Tách người **đề nghị** và **phê duyệt** cross-account peering khi quy trình phù hợp.
-3. **Organization policy/guardrails** giới hạn peer accounts/projects/regions được phép.
-4. Infrastructure as Code (IaC) với review và policy-as-code trước deploy.
-5. Audit mọi Create/Accept/Delete peering, route add/replace, firewall rule change, DNS zone attachment.
-6. Báo động khi cấu hình thay đổi **ngoài pipeline** hoặc ngoài change window.
+1. **Least-privilege IAM** for peering, route tables, SGs/NSGs, and DNS sharing.
+2. Separate the **requester** and **approver** for cross-account peering where workflows allow.
+3. **Organization policies/guardrails** restricting permitted peer accounts, projects, and regions.
+4. Infrastructure as Code (IaC) with peer review and policy-as-code checks before deployment.
+5. Audit all Create/Accept/Delete peering actions, route additions/replacements, firewall rule changes, and DNS zone attachments.
+6. Alert when configurations change **outside the pipeline** or outside change windows.
 
-**Cloud API audit log** phải được bảo vệ khỏi sửa/xóa và được tổng hợp vào vùng quản trị an ninh có quyền kiểm soát riêng.
+**Cloud API audit logs** must be protected from tampering/deletion and aggregated into a security-managed location with separate access controls.
 
-### 9.4. Cross-tenant trust và acquired networks
+### 9.4. Cross-tenant trust and acquired networks
 
-Một dự án sandbox, một đơn vị mới sáp nhập hoặc đối tác có thể chứa các endpoint không được quản lý giống production. Việc kết nối có thể đưa các điểm yếu hiện hữu gần tài sản quan trọng:
+A sandbox project, newly acquired subsidiary, or partner network may contain endpoints not managed to production standards. Connecting them can bring existing weaknesses close to critical assets:
 
-| Nguồn được peering | Điểm cần hỏi | Kiểm soát |
+| Peered source | Key question | Controls |
 | --- | --- | --- |
-| Dev → Prod | Có tài nguyên prod nào dev thực sự cần? | API/endpoint hẹp, deny DB/admin, identity controls |
-| Partner → Corp | Có thể thay CIDR hoặc owner? | Contract/owner, endpoint access, mTLS, expiry |
+| Dev → Prod | Which prod resources does dev genuinely need? | Narrow API/endpoints, deny DB/admin, identity controls |
+| Partner → Corp | Can CIDR or owner change? | Contract/owner, endpoint access, mTLS, expiry |
 | Acquired company → Corp | IP overlap, IAM/EDR/patching baseline? | Quarantine zone, inspection, staged onboarding |
-| Region DR → Primary | Failover có tạo đường bypass hay không? | Symmetric policies, DR exercises, audit |
-| Shared services → Many spokes | Một service bị xâm nhập ảnh hưởng bao nhiêu? | Segmented route tables, per-service roles |
-| Security tooling VPC → Production | Tool agent có quyền quản trị broad? | JIT access, RBAC, audit, no default full network trust |
+| Region DR → Primary | Does failover introduce bypass paths? | Symmetric policies, DR exercises, audit |
+| Shared services → Many spokes | How much does one compromised service affect? | Segmented route tables, per-service roles |
+| Security tooling VPC → Production | Do tooling agents hold broad admin rights? | JIT access, RBAC, audit, no default full network trust |
 
-### 9.5. Shadow peering và cấu hình không được kiểm kê
+### 9.5. Shadow peering and uninventoried configurations
 
-Một peering attachment có thể được tạo tạm cho một ticket rồi tồn tại nhiều năm. Dù không có traffic vào ngày kiểm toán, nó vẫn là **đường khả năng** khi route/security policy thay đổi sau này.
+A peering attachment created temporarily for a ticket can linger for years. Even with zero traffic on audit day, it remains a **latent path** if routes or security policies change later.
 
-Giám sát:
+Track:
 
-- Tất cả attachments có **owner, purpose, ticket, review date và expires_when** nếu phù hợp.
-- Các route tables nào **tham chiếu tới attachment**.
-- Những rules SG/NSG/firewall nào **cho phép source/destination peer**.
-- Private DNS zones/resolvers nào đã được share.
-- Lịch sử traffic và lỗ hổng/identities liên quan.
-- Peering dormant đã hết nhu cầu có được **gỡ theo quy trình** không?
+- Whether all attachments have an **owner, purpose, ticket, review date, and `expires_when`** where applicable.
+- Which route tables **reference the attachment**.
+- Which SG/NSG/firewall rules **permit peer sources/destinations**.
+- Which private DNS zones/resolvers are shared.
+- Historical traffic and related vulnerabilities/identities.
+- Whether dormant peering no longer needed has been **decommissioned properly**.
 
-**Không tự động xóa peering chỉ vì không thấy flow logs**: có thể log coverage thiếu, DR path ít dùng, hoặc kết nối là dự phòng. Xác minh owner/dependencies trước khi gỡ.
+**Do not automatically delete peering merely because flow logs show no traffic**: logging coverage may be incomplete, it may be a rarely used DR path, or it may be a backup link. Verify owners and dependencies before removal.
 
-### 9.6. Rủi ro outage và blast radius
+### 9.6. Outage risk and blast radius
 
-Không phải mọi lỗi peering là security breach; những sự cố lớn thường là availability:
+Not every peering mistake is a security breach; major incidents are frequently availability outages:
 
-- Chèn route 10.0.0.0/8 làm traffic tới nhiều spokes đi sai.
-- Transitive assumption sai khiến dịch vụ phụ thuộc A→C không reachable.
-- DNS forwarding loop hoặc private zone override gây lỗi diện rộng.
-- BGP failover làm đường reply bất đối xứng.
-- Security group reference / identity policy không hỗ trợ cross-account theo loại peering thực tế.
-- Central firewall/router quá tải hoặc một attachment bị xóa.
-- Shared network owner thay policy làm hàng trăm workloads mất kết nối.
+- Injecting `10.0.0.0/8` causes traffic for multiple spokes to misroute.
+- A false transitivity assumption leaves services depending on A→C unreachable.
+- DNS forwarding loops or private zone overrides cause widespread failures.
+- BGP failover produces asymmetric return paths.
+- Security group references / identity policies do not work cross-account for the actual peering type.
+- A central firewall/router saturates or an attachment is accidentally deleted.
+- A shared network owner changes policy, cutting off hundreds of workloads.
 
-**Blast radius** là phạm vi workloads/data/traffic có thể bị ảnh hưởng bởi một thay đổi hoặc compromise. Trong một full mesh peering, số cạnh kết nối và policy dependencies tăng nhanh; một hub có thể giảm số kết nối vận hành nhưng cũng trở thành **điểm tập trung phụ thuộc**. Thiết kế nào phù hợp phải cân bằng **isolation, availability, chi phí, ownership và khả năng quan sát**.
+**Blast radius** is the scope of workloads, data, or traffic impacted by a change or compromise. In full-mesh peering, link counts and policy dependencies grow rapidly; a hub reduces operational links but creates a **concentrated dependency point**. The right design balances **isolation, availability, cost, ownership, and observability**.
 
-### 9.7. Insecure protocol qua private peering
+### 9.7. Insecure protocols over private peering
 
-Một quan niệm sai: “Đã đi qua peering/private backbone thì HTTP, database plaintext hoặc credentials không cần TLS”. Trong môi trường đa tenant, cross-account, hybrid hoặc khi host bị xâm nhập, không nên dựa duy nhất vào nhãn “private”.
+A common misconception: "Because traffic traverses peering/private backbone, HTTP, plaintext databases, or credentials don't need TLS." In multi-tenant, cross-account, hybrid environments, or when a host is compromised, never rely solely on the "private" label.
 
-Ưu tiên:
+Priorities:
 
-- TLS 1.2/1.3 theo baseline, mTLS khi cần service identity.
-- Backend certificate/hostname verification đúng trên từng hop, kể cả proxy trung gian.
-- Credentials/secret management không nhúng khóa vào URL hoặc log.
-- IAM/API authorization và database roles theo least privilege.
-- Phân biệt transport encryption giữa các chặng, không gọi TLS bridging là TLS end-to-end không có điểm giải mã.
+- Baseline TLS 1.2/1.3, plus mTLS where service identity is needed.
+- Proper backend certificate/hostname verification on every hop, including intermediate proxies.
+- Credentials/secret management without embedding keys in URLs or logs.
+- Least-privilege IAM/API authorization and database roles.
+- Distinguish hop-by-hop transport encryption; do not call TLS bridging true end-to-end TLS without decryption points.
 
-**Private peering không tự chứng minh ai đang ở đầu kia socket**, và IP nguồn có thể chịu NAT/proxy thay đổi.
+**Private peering does not prove who is on the other end of a socket**, and source IPs may be altered by NAT or proxies.
 
-## 10. Zero Trust, workload identity và kiểm soát kết nối giữa dịch vụ
+## 10. Zero Trust, workload identity, and inter-service connection controls
 
-### 10.1. Phân biệt bốn lớp quyền
+### 10.1. Distinguishing four permission layers
 
-Khi một microservice ở VPC-B gọi API ở VPC-A, không nên gộp cả quá trình thành “đã peered nên trusted”. Có bốn lớp cần đánh giá:
+When a microservice in VPC-B calls an API in VPC-A, never collapse the whole chain into "peered so trusted". Four layers must be evaluated:
 
-| Lớp | Câu hỏi | Ví dụ biện pháp |
+| Layer | Question | Example controls |
 | --- | --- | --- |
-| **Network reachability** | Có route và filter cho tới đúng IP/cổng không? | Route tables, SG/NSG, ACL, NetworkPolicy |
-| **Transport peer authentication** | Bên kia TLS là đúng service/host/tenant được tin cậy không? | TLS certificate hostname validation, mTLS identities |
-| **Principal authentication** | Workload/service account/user thực hiện request là ai? | IAM workloads, signed tokens, workload identity, OAuth/OIDC |
-| **Authorization** | Principal đó được phép thao tác gì với tài nguyên này? | API scopes, RBAC/ABAC, database permissions |
+| **Network reachability** | Do routes and filters allow reaching the target IP/port? | Route tables, SG/NSG, ACL, NetworkPolicy |
+| **Transport peer authentication** | Is the TLS peer the expected trusted service/host/tenant? | TLS certificate hostname validation, mTLS identities |
+| **Principal authentication** | Which workload, service account, or user is making the request? | Workload IAM, signed tokens, workload identity, OAuth/OIDC |
+| **Authorization** | What actions is that principal permitted on this resource? | API scopes, RBAC/ABAC, database permissions |
 
-**Peering chỉ tác động rõ đến lớp reachability**, không thay ba lớp còn lại. Khi VPC-A và VPC-B nằm dưới cùng tổ chức, việc chủ yếu dùng CIDR allowlist mà không phân biệt service identity có thể khiến một compromised workload ở peer truy cập các API không dành cho nó.
+**Peering directly affects only the reachability layer** and does not replace the other three. Even when VPC-A and VPC-B belong to the same organization, relying primarily on CIDR allowlists without service identity lets a compromised workload in a peer hit APIs never meant for it.
 
-### 10.2. Service-to-service access đúng quyền
+### 10.2. Properly authorized service-to-service access
 
-Ví dụ **Reporting→Orders read-only API**:
+Example **Reporting→Orders read-only API**:
 
 ~~~text
 Network:
-  Source: reporting-service trong VPC-B
-  Destination: orders-api endpoint trong VPC-A
+  Source: reporting-service in VPC-B
+  Destination: orders-api endpoint in VPC-A
   Protocol: TCP/443
   Deny: other destinations and management ports
 
 TLS:
   Client verifies orders-api server certificate/SAN.
   Orders API verifies reporting-service workload identity via mTLS
-  hoặc một cơ chế xác thực dịch vụ được duyệt.
+  or an approved service authentication mechanism.
 
 Application:
   Authorized scope: orders:read-summary
@@ -803,68 +803,68 @@ Application:
 
 Audit:
   Log source identity, destination service, action, decision, time.
-  Không lưu private key, access token, raw customer data vào flow logs.
+  Do not store private keys, access tokens, or raw customer data in flow logs.
 ~~~
 
-Nếu gateway terminate TLS rồi tạo TLS mới tới Orders API, backend phải hiểu rằng **chứng chỉ TLS chặng sau thuộc gateway**, không mặc nhiên thuộc reporting-service. Việc truyền identity gốc cần cơ chế **được bảo vệ và xác minh**; không chỉ tin một HTTP header do client tự ghi.
+If a gateway terminates TLS and opens a new TLS session to Orders API, the backend must recognize that the **downstream TLS certificate belongs to the gateway**, not inherently to reporting-service. Propagating original caller identity requires a **protected, verified mechanism**; never blindly trust a client-supplied HTTP header.
 
-### 10.3. Access theo service identity tốt hơn IP rộng
+### 10.3. Service-identity access outperforms broad IP rules
 
-IP/CIDR allowlist có giá trị để giới hạn reachability, nhưng trong môi trường tự động scale, ephemeral instances và multi-account, IP không nhất thiết ổn định hoặc gắn với danh tính ứng dụng. Khi khả năng nền tảng cho phép, kết hợp:
+IP/CIDR allowlists help constrain reachability, but in autoscaling, ephemeral-instance, and multi-account environments, IPs are neither stable nor tied to application identity. Where platform capabilities allow, combine:
 
-- **Security group references/identity-based selectors** trong đúng phạm vi được hỗ trợ.
-- Kubernetes NetworkPolicy theo namespace/pod labels và CNI policy phù hợp.
-- Service mesh mTLS identity/SPIFFE-like service identity theo implementation.
-- API gateway IAM/OIDC/token validation với audience/issuer/expiry.
-- Cloud IAM/resource policies cho managed services.
+- **Security group references/identity-based selectors** within supported scopes.
+- Kubernetes NetworkPolicy based on namespace/pod labels and appropriate CNI policies.
+- Service mesh mTLS identity / SPIFFE-like service identity per implementation.
+- API gateway IAM/OIDC/token validation checking audience, issuer, and expiry.
+- Cloud IAM/resource policies for managed services.
 
-**Không thay thế route/firewall bằng IAM đơn thuần:** một dịch vụ bị định cấu hình sai, một legacy TCP listener hoặc lỗi proxy có thể không thực thi authorization mong đợi. Defense in depth cần **network controls + service identity + API permissions**.
+**Do not replace routes/firewalls with IAM alone:** a misconfigured service, legacy TCP listener, or proxy bug may fail to enforce expected authorization. Defense in depth requires **network controls + service identity + API permissions**.
 
-### 10.4. East–west inspection không phải lúc nào cũng ở hub
+### 10.4. East–west inspection is not always at the hub
 
-**East–west traffic** là lưu lượng giữa workloads/services trong hoặc giữa các mạng nội bộ. Một tổ chức có thể dùng centralized firewall ở hub để inspect traffic giữa spokes; nhưng nếu một cặp VPC có direct peering bên ngoài hub, hoặc các workloads cùng subnet nói chuyện trực tiếp, traffic có thể **không đi qua firewall hub**.
+**East–west traffic** is communication between workloads/services within or across internal networks. An organization may deploy a centralized hub firewall to inspect inter-spoke traffic; however, if a pair of VPCs has direct peering bypassing the hub, or workloads in the same subnet talk directly, traffic may **never traverse the hub firewall**.
 
-Do đó cần phân biệt:
+Distinguish accordingly:
 
-- **Central network firewall** chỉ kiểm soát routes đi qua nó.
-- **Distributed SG/NSG/firewall policies** có thể kiểm soát gần workload.
-- **Service mesh/gateway** kiểm soát và quan sát các requests thực sự đi qua proxy của mesh.
-- **Host EDR** có khả năng quan sát process/network ở máy được cài agent.
-- **Application audit logs** ghi actions/users/tokens mà flow logs không biết.
+- **Central network firewall** inspects only routes steered through it.
+- **Distributed SG/NSG/firewall policies** enforce closer to the workload.
+- **Service mesh/gateway** controls and observes requests actually passing through mesh proxies.
+- **Host EDR** observes processes and network activity on hosts running the agent.
+- **Application audit logs** record actions, users, and tokens invisible to flow logs.
 
-**Một dashboard có Firewall Allow/Deny không đại diện 100% lưu lượng cloud** khi có bypass, vùng chưa onboard hoặc đường private endpoint khác. Phải đo coverage.
+**A Firewall Allow/Deny dashboard does not represent 100% of cloud traffic** when bypasses, un-onboarded regions, or alternate private endpoints exist. Measure coverage explicitly.
 
-### 10.5. Zero Trust khi dùng private endpoints
+### 10.5. Zero Trust when using private endpoints
 
-Private endpoint có thể hạn chế exposure từ mạng rộng xuống một service, nhưng vẫn cần:
+A private endpoint limits broad network exposure to one service, yet still requires:
 
-1. Kiểm tra **consumer principal và endpoint/service policy**.
-2. Bật TLS và xác minh peer certificate/hostname theo design.
-3. Chặn unapproved public routes/alternate endpoints nếu bắt buộc private-only.
-4. Chỉ cho phép API actions cần thiết qua IAM/token.
-5. Bảo đảm endpoint DNS không trỏ nhầm cross-tenant resource.
-6. Ghi audit các tạo/xóa endpoints và thay quyền tiếp nhận.
+1. Checking **consumer principal and endpoint/service policies**.
+2. Enabling TLS and verifying peer certificates/hostnames per design.
+3. Blocking unapproved public routes/alternate endpoints when private-only is mandatory.
+4. Permitting only necessary API actions via IAM/tokens.
+5. Ensuring endpoint DNS never points accidentally to a cross-tenant resource.
+6. Auditing endpoint creation/deletion and acceptance-permission changes.
 
-**Private route** không tự làm dữ liệu nhạy cảm “an toàn để chia sẻ” với mọi consumer có thể kết nối.
+A **private route** does not make sensitive data "safe to share" with every consumer able to connect.
 
-### 10.6. Nguyên tắc phân đoạn theo trust tiers
+### 10.6. Segmentation principles by trust tier
 
-Một mô hình thực hành:
+A practical model:
 
-| Trust tier | Ví dụ mạng | Kết nối nên cho phép | Mặc định |
+| Trust tier | Network examples | Permitted connectivity | Default |
 | --- | --- | --- | --- |
-| Tier 0 — Quản trị bảo mật | Key management, IAM connector, security tooling | Chỉ các admin/service identities được duyệt | Deny từ dev/partner/guest |
-| Tier 1 — Production data | Databases, secrets và PII services | Service-to-service có authn/authz cụ thể | Deny direct database cross-peer |
-| Tier 2 — Production apps | API/frontend/internal services | API endpoints theo use case | Deny management, DB trừ khi cần |
-| Tier 3 — Development/test | Test workloads, CI agents | Artifacts/synthetic data, approved APIs | Deny prod network access |
-| Tier 4 — Partner/acquired | External tenant hoặc mạng mới onboard | Private endpoint, gateway limited routes | Deny all other reachable prefixes |
-| Tier 5 — Guest/IoT | Wi-Fi guest, IoT và test devices | Broker/Internet theo policy | Deny internal admin/data |
+| Tier 0 — Security management | Key management, IAM connector, security tooling | Approved admin/service identities only | Deny from dev/partner/guest |
+| Tier 1 — Production data | Databases, secrets, and PII services | Specific authenticated/authorized service-to-service | Deny direct cross-peer DB access |
+| Tier 2 — Production apps | APIs/frontends/internal services | Use-case API endpoints | Deny management and DB unless required |
+| Tier 3 — Development/test | Test workloads, CI agents | Artifact mirror/synthetic data, approved APIs | Deny prod network access |
+| Tier 4 — Partner/acquired | External tenant or newly onboarded network | Private endpoints, gateway-limited routes | Deny all other reachable prefixes |
+| Tier 5 — Guest/IoT | Guest Wi-Fi, IoT, test devices | Broker/Internet per policy | Deny internal admin/data |
 
-Tên tier chỉ là **khung phân loại minh họa**, không phải tiêu chuẩn bắt buộc. Tách route domains và identity policies theo trust tiers giúp giảm cơ hội trust expansion khi thêm một peering mới.
+Tier names serve as an **illustrative classification framework**, not a mandatory standard. Separating route domains and identity policies by trust tier helps curb trust expansion whenever a new peering is added.
 
-## 11. Mẫu kiến trúc và quyết định mở rộng kết nối
+## 11. Architectural patterns and connectivity scaling decisions
 
-### 11.1. Direct peering cho ít mạng có use case rõ
+### 11.1. Direct peering for a few networks with clear use cases
 
 ~~~mermaid
 flowchart LR
@@ -874,29 +874,29 @@ flowchart LR
   API -. "No direct DB access" .-> DB[("Orders DB")]
 ~~~
 
-Khi chỉ có một consumer và một service, direct peering có thể đơn giản nếu:
+With one consumer and one service, direct peering can remain simple if:
 
-- CIDR không overlap, route support được xác nhận.
-- SG/NSG giới hạn đúng source/destination/port, egress tương ứng.
-- Consumer chỉ dùng API được xác thực, không direct DB.
-- Không có đòi hỏi A→C transit qua VPC-B.
-- Owner và rollback/monitoring được xác định từ đầu.
+- CIDRs do not overlap and route support is confirmed.
+- SGs/NSGs tightly constrain source/destination/port and matching egress.
+- The consumer calls only an authenticated API, with no direct DB access.
+- No A→C transit through VPC-B is required.
+- Owners, rollback, and monitoring are defined from the start.
 
-**Không nên tạo peering giữa dev và prod chỉ để thuận tiện SSH**, vì lâu dài có thể trở thành đường truy cập vượt trust tier.
+**Do not create dev-to-prod peering merely for SSH convenience**, as over time it can turn into a cross-tier escalation path.
 
-### 11.2. Full mesh peering và chi phí vận hành
+### 11.2. Full-mesh peering and operational overhead
 
-Trong mô hình **mọi cặp VPC kết nối trực tiếp**, số cặp tiềm năng là:
+In a model where **every pair of VPCs connects directly**, the potential number of pairs is:
 
 \[
 \frac{n(n-1)}{2}
 \]
 
-Ví dụ, 5 mạng có tối đa 10 cặp trực tiếp; 20 mạng có tối đa 190 cặp. Không có nghĩa phải tạo tất cả, nhưng số đường cần quản trị có thể tăng nhanh khi muốn kết nối full mesh.
+For example, 5 networks have up to 10 direct pairs; 20 networks have up to 190 pairs. Not all pairs must be provisioned, yet operational paths multiply quickly under a full-mesh approach.
 
-**Vấn đề không chỉ là số attachments:** mỗi cặp kéo theo route tables, SG/NSG rules, DNS forwarding, owner, certificate trust, log coverage, failover tests, chi phí truyền dữ liệu và những giả định quyền truy cập. Mesh có thể hợp lý cho quy mô nhỏ nhưng rất khó kiểm soát nếu tổ chức có hàng trăm workloads và nhiều tenants.
+**The problem is not just attachment counts:** each pair brings route tables, SG/NSG rules, DNS forwarding, owners, certificate trust, log coverage, failover tests, data transfer costs, and access assumptions. A mesh may work at small scale but becomes unwieldy across hundreds of workloads and multiple tenants.
 
-### 11.3. Hub-and-spoke với các routing domains
+### 11.3. Hub-and-spoke with isolated routing domains
 
 ~~~mermaid
 flowchart TB
@@ -904,55 +904,55 @@ flowchart TB
   DEV["Spoke Development"] <--> H
   PARTNER["Spoke Partner"] <--> H
   SHARED["Shared Services"] <--> H
-  H <--> FW["Firewall / Inspection\nnếu path bị bắt buộc qua đây"]
+  H <--> FW["Firewall / Inspection\nif paths are forced here"]
   H <--> ONP["On-prem VPN/private circuit"]
 ~~~
 
-Một hub có thể đơn giản hóa kết nối và thêm điểm kiểm soát, nhưng cần:
+A hub can simplify connectivity and add control points, provided you:
 
-- **Tách route tables/association/propagation** cho prod/dev/partner.
-- Giữ **inspection symmetric routing** cho stateful firewall.
-- Bảo vệ **hub control plane**, bởi một sai cấu hình có thể mở nhiều spokes.
-- Cho phép **shared services** theo policy, không coi shared VPC là mạng tin cậy tuyệt đối.
-- Kiểm tra failover hub/firewall với route, NAT, DNS và logging.
-- Loại bỏ **direct spoke peering bypass** không được phê duyệt.
+- **Separate route tables/associations/propagations** across prod/dev/partner.
+- Maintain **symmetric inspection routing** for stateful firewalls.
+- Protect the **hub control plane**, as a single misconfiguration can expose multiple spokes.
+- Expose **shared services** strictly by policy rather than treating the shared VPC as universally trusted.
+- Test hub/firewall failover across routes, NAT, DNS, and logging.
+- Eliminate unapproved **direct spoke-peering bypasses**.
 
-**Hub là công cụ kiến trúc, không tự thực thi isolation.** Nếu tất cả spokes được attach vào cùng route domain cho nhau và SG mở quá rộng, hub có thể trở thành **điểm khuếch đại lateral movement**.
+**A hub is an architectural tool, not automatic isolation.** If all spokes attach to a shared route domain exchanging routes freely with broad SG rules, the hub becomes a **lateral movement amplifier**.
 
-### 11.4. Security VPC và inspection hub
+### 11.4. Security VPC and inspection hub
 
-Một kiểu thiết kế đặt **virtual firewall appliances, central egress NAT, DNS security resolver và logging** tại một VPC chung. Traffic từ các spokes được route qua hub khi chính sách yêu cầu.
+One design places **virtual firewall appliances, central egress NAT, DNS security resolvers, and logging** inside a shared security VPC. Spoke traffic routes through the hub when required by policy.
 
-Điều kiện để có hiệu quả:
+Conditions for effectiveness:
 
-1. Route tables ở **spoke và hub** ép traffic cần kiểm tra đi qua firewall.
-2. Không có peering/transit route trực tiếp hoặc Internet egress tùy tiện bypass.
-3. Firewall đủ khả năng throughput, session state và failover giữa zones.
-4. Return path không bỏ qua firewall và NAT mapping nhất quán.
-5. Proxy/WAF/TLS decryption policy được đánh giá riêng; firewall L3/L4 không luôn thấy HTTP plaintext.
-6. Logs từ firewall, DNS, VPC flow và cloud audit được tương quan với nhau.
+1. **Spoke and hub** route tables force inspected traffic through the firewall.
+2. No arbitrary direct peering/transit routes or direct Internet egress bypasses exist.
+3. Firewalls have adequate throughput, session state capacity, and cross-zone failover.
+4. Return paths never bypass the firewall and NAT mappings remain consistent.
+5. Proxy/WAF/TLS decryption policies are evaluated separately; an L3/L4 firewall does not automatically inspect plaintext HTTP.
+6. Logs across firewall, DNS, VPC flows, and cloud audit are correlated.
 
-**Không giả định mọi private endpoint đều đi qua central firewall.** Một số service-to-service paths hoặc private service endpoints có thể có routing đặc thù; hãy vẽ và test **effective data path** cho từng loại.
+**Do not assume all private endpoints traverse the central firewall.** Certain service-to-service paths or private service endpoints may take distinct routing; map and test the **effective data path** for each type.
 
-### 11.5. Dùng private service endpoint thay network peering rộng
+### 11.5. Using private service endpoints instead of broad network peering
 
-Nếu team Analytics chỉ cần đọc **Orders summary API**, có hai lựa chọn:
+If the Analytics team only needs to read the **Orders summary API**, two options exist:
 
-| Lựa chọn | Tiếp xúc mạng | Ưu điểm | Giới hạn |
+| Option | Network exposure | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Peering Analytics↔Orders | Có khả năng route network prefixes theo policy | Linh hoạt cho nhiều dịch vụ | Reachability có thể rộng; cần SG/NSG và service auth chặt |
-| Private service endpoint/attachment | Chỉ endpoint/service được publish theo capability | Giảm network surface, dễ tách tenant | Cần service endpoint support, DNS/endpoint policy |
-| API gateway qua private link | Publish API theo route và auth policy | L7 validation, quotas, JWT/mTLS | Gateway trở thành trust boundary, chi phí/vận hành |
+| Analytics↔Orders peering | Potential reachability across network prefixes per policy | Flexible for multiple services | Reachability can be broad; requires tight SG/NSG and service auth |
+| Private service endpoint/attachment | Only the published endpoint/service per capability | Narrows network surface, easier tenant isolation | Requires endpoint support, DNS/endpoint policies |
+| API gateway over private link | Publishes API per route and auth policy | L7 validation, quotas, JWT/mTLS | Gateway becomes a trust boundary; added cost/ops |
 
-**Không khẳng định private endpoint luôn “an toàn nhất”** nếu endpoint policy quá rộng hoặc backend auth yếu; nó giúp thu hẹp phạm vi kết nối, nhưng không thay quyền nghiệp vụ.
+**Do not claim private endpoints are always "safest"** if endpoint policies are overly permissive or backend auth is weak; they narrow network reachability but do not replace business authorization.
 
-### 11.6. Thiết kế đa vùng và disaster recovery
+### 11.6. Multi-region design and disaster recovery
 
-Các yêu cầu DR có thể tạo route từ primary tới standby và on-prem:
+DR requirements can introduce routes from primary to standby and on-prem:
 
 ~~~text
 Primary Region:
-  Orders API + database active
+  Orders API + active database
 
 DR Region:
   Orders standby + replicated data
@@ -965,29 +965,29 @@ Required controls:
   Deny unapproved client traffic into standby databases
 ~~~
 
-Rủi ro: replication ports mở quá rộng, standby environment thiếu patch/monitoring, DNS failover trỏ tới subnet không được bảo vệ, secret/cert rotation thiếu đồng bộ, default routes khác nhau. **DR phải được kiểm thử như một trust boundary đang tồn tại**, không chỉ như một sơ đồ bật lên khi có sự cố.
+Risks: overly broad replication ports, unpatched or unmonitored standby environments, DNS failover pointing to unprotected subnets, out-of-sync secret/cert rotation, differing default routes. **DR must be tested as an active, existing trust boundary**, not merely a diagram activated during an outage.
 
 ### 11.7. Multi-cloud network extension
 
-Kết nối giữa AWS, Azure, GCP, private cloud hoặc data center thường không chỉ là **peering trực tiếp** theo cùng một API. Có thể cần VPN, dedicated circuits, managed routers hoặc WAN/interconnect services.
+Connecting AWS, Azure, GCP, private cloud, or data centers usually involves more than **direct peering** under one API. It may require VPNs, dedicated circuits, managed routers, or WAN/interconnect services.
 
-Những khác biệt cần xử lý:
+Differences to address:
 
-- **CIDR/IPAM** và việc gán IPv6.
-- **Control plane ownership** trên mỗi cloud account/subscription/project.
-- **Route propagation/BGP** và firewall semantics khác nhau.
-- **DNS private zone/resolver forwarding** xuyên nhà cung cấp.
-- **Workload/service identity** không thống nhất theo một IAM chung.
-- **Flow logs** có schema, retention và sampling khác nhau.
-- **TLS trust roots và certificate rotation** trong mỗi cluster/service mesh.
-- **Cost/latency/egress charges** và trách nhiệm vận hành khi lỗi.
+- **CIDR/IPAM** and IPv6 allocation.
+- **Control-plane ownership** across each cloud account/subscription/project.
+- Differing **route propagation/BGP** and firewall semantics.
+- Cross-provider **DNS private zone/resolver forwarding**.
+- **Workload/service identities** not unified under a single IAM system.
+- **Flow logs** with differing schemas, retention, and sampling.
+- **TLS trust roots and certificate rotation** per cluster/service mesh.
+- **Cost/latency/egress charges** and operational ownership during incidents.
 
-Không gộp các mô hình này thành “cloud A peering cloud B” nếu thực tế traffic đi qua WAN/router/VPN và policies độc lập.
+Do not lump these architectures together as "cloud A peering cloud B" when traffic actually crosses WANs/routers/VPNs with independent policies.
 
-### 11.8. Mẫu phân tách route table ở hub
+### 11.8. Hub route-table separation pattern
 
 ~~~yaml
-# PSEUDO-YAML: mô tả route domains, không phải manifest dùng cho cloud vendor.
+# PSEUDO-YAML: describes route domains, not a vendor-specific cloud manifest.
 hub:
   name: security-transit-hub
   route_domains:
@@ -1012,31 +1012,31 @@ hub:
     deny_unapproved_attachment: true
 ~~~
 
-Các trường **allowed_imports/denied_imports** ở đây chỉ thể hiện **ý định chính sách**. Nền tảng triển khai thật có thể không có một biểu thức deny tương ứng: người vận hành phải chứng minh bằng **effective route tables, firewall policies và negative connectivity tests**.
+Fields such as **allowed_imports/denied_imports** express **policy intent** here. Real deployment platforms may lack a matching deny expression: operators must prove isolation using **effective route tables, firewall policies, and negative connectivity tests**.
 
-## 12. Observability: biết mạng nào thật sự được kết nối
+## 12. Observability: knowing which networks are actually connected
 
-### 12.1. Nguồn dữ liệu và khả năng chứng minh
+### 12.1. Data sources and what they can prove
 
-| Nguồn | Thông tin quan sát | Không thể tự chứng minh |
+| Source | Observable information | Cannot prove on its own |
 | --- | --- | --- |
-| Cloud network inventory | VPC/VNet, subnet, CIDR, peering, transit attachments, owner | Từng ứng dụng có thể kết nối thành công |
-| Effective route tables | Destination prefix, next hop, route source/propagation | Firewall/identity cho phép hoặc API authorization |
-| VPC/VNet flow logs | IP/port/protocol, bytes, action/status tùy nền tảng | HTTP body, user identity hoặc dữ liệu đã bị lấy |
-| Firewall/IDS/IPS logs | Allow/deny, session, signature, network path | Mọi traffic nếu có bypass/coverage gaps |
-| Cloud control-plane audit logs | Tạo/sửa peering, route, SG/NSG, DNS, IAM | Một route mới đã được ứng dụng sử dụng |
-| DNS resolver logs | Query name, response IP/time theo capability | Client thực sự truy cập IP hoặc được ứng dụng cấp quyền |
-| VPN/BGP gateway telemetry | Tunnel health, peer state, advertised/learned prefixes | Traffic qua mọi prefix không bị chặn ở endpoint |
-| NAT/Proxy logs | Mappings nguồn–đích và thời gian | User cụ thể nếu thiếu workload/session identity |
-| TLS/mTLS/API gateway logs | Xác thực peer, request ID, ứng dụng và decision | Network origin route nếu thiếu flow/correlation |
-| IAM/resource policy audit | Quyền principal vào cloud API/data service | Workload chắc chắn đã dùng quyền đó |
-| EDR/runtime monitoring | Process, network sessions và host behavior | Toàn bộ traffic của nơi không có agent |
+| Cloud network inventory | VPC/VNet, subnet, CIDR, peering, transit attachments, owner | Whether an application can actually connect |
+| Effective route tables | Destination prefix, next hop, route source/propagation | Whether firewall or identity allows traffic or API auth succeeds |
+| VPC/VNet flow logs | IP/port/protocol, bytes, action/status per platform | HTTP payload, user identity, or what data was read |
+| Firewall/IDS/IPS logs | Allow/deny, session, signature, network path | All traffic if bypasses or coverage gaps exist |
+| Cloud control-plane audit logs | Creating/editing peering, routes, SG/NSG, DNS, IAM | Whether an application actually used the new route |
+| DNS resolver logs | Query name, response IP/time per capability | Whether the client accessed the IP or was authorized |
+| VPN/BGP gateway telemetry | Tunnel health, peer state, advertised/learned prefixes | Traffic across prefixes blocked at endpoints |
+| NAT/Proxy logs | Source–destination mappings and timestamps | Specific user if workload/session identity is missing |
+| TLS/mTLS/API gateway logs | Peer auth, request ID, app action, decision | Underlying network origin route without flow correlation |
+| IAM/resource policy audit | Principal permissions on cloud APIs/data services | Whether the workload actually exercised the permission |
+| EDR/runtime monitoring | Processes, network sessions, host behavior | Traffic on hosts without agents |
 
-**Cần đánh dấu giới hạn coverage** theo vùng, service type và thời gian. Một cảnh báo “không thấy traffic qua hub firewall” không chứng minh A↔B không trao đổi nếu còn direct peering hoặc private endpoints ngoài path giám sát.
+**Document coverage limits** by region, service type, and time. An alert stating "no traffic seen at hub firewall" does not prove A↔B is silent if direct peering or private endpoints exist outside the monitored path.
 
-### 12.2. Tương quan phải dựa trên event time và source
+### 12.2. Correlation must rely on event time and source
 
-Ví dụ sự kiện chuỗi:
+Example event sequence:
 
 ~~~text
 10:00:00Z  IAM audit: principal X created peering A-B
@@ -1047,9 +1047,9 @@ Ví dụ sự kiện chuỗi:
 10:01:08Z  API: principal reporting-service requested /summary, 200
 ~~~
 
-Chỉ khi có nhiều nguồn đủ tin cậy mới có thể nói **peering được tạo, route và security policy thay đổi, flow đã xảy ra và API xử lý thành công**. Mỗi bước không tự kéo theo bước tiếp. Nếu audit log thiếu, đừng tự tạo timeline giả mà phải đánh dấu **unknown / missing evidence**.
+Only with multiple reliable sources can we establish that **peering was created, routes and security policies changed, the flow occurred, and the API processed the call**. Each step does not automatically imply the next. When audit logs are missing, never fabricate a timeline; mark it **unknown / missing evidence**.
 
-### 12.3. Schema event gợi ý
+### 12.3. Suggested event schema
 
 ~~~json
 {
@@ -1082,113 +1082,113 @@ Chỉ khi có nhiều nguồn đủ tin cậy mới có thể nói **peering đ�
 }
 ~~~
 
-Đây là schema **tự thiết kế để minh họa**, không phải cấu trúc flow log chính thức của AWS/Azure/GCP. **Flow log allowed** không có nghĩa ứng dụng đã trả HTTP 200 hoặc customer data đã được đọc; cần application logs với request IDs và identity được xác minh.
+This schema is **custom-designed for illustration**, not an official AWS/Azure/GCP flow log format. **Flow log allowed** does not mean the application returned HTTP 200 or customer data was read; application logs with request IDs and verified identities are needed.
 
-### 12.4. Những alert có giá trị
+### 12.4. High-value alerts
 
-| Use case | Điều kiện quan sát | Hành động điều tra |
+| Use case | Observed condition | Investigation action |
 | --- | --- | --- |
-| **Unexpected peering created** | Tạo/chấp nhận attachment ngoài IaC/change ticket | Kiểm tra principal, owner và phạm vi route |
-| **Route table expanded** | Thêm prefix rộng hoặc 0.0.0.0/0/new default route | Diff effective routes, next hops, blast radius |
-| **Prod–Dev path opened** | Route + SG/NSG có quyền nối hai trust tiers | Negative test và xác minh owner/exception |
-| **Transit propagation anomaly** | Hub import nhiều prefixes/new attachment ngoài baseline | Kiểm tra import/export/association route domains |
-| **Hybrid BGP leak** | Learned prefixes lạ, số prefixes tăng đột biến | Review BGP policy, gateway peer và route fallback |
-| **Sensitive port reached** | Flow từ peer tới DB/admin ports | Kiểm tra có allow sai hoặc chỉ là denied attempt |
-| **Egress via peer** | Prod bytes lớn đến network có egress Internet | Data owner review, firewall/NAT and app audit |
-| **DNS namespace conflict** | Private host trả IP khác theo region/VPC | Resolver policy, shared zones, change timeline |
-| **Direct path bypass inspection** | Flow A↔B không có record tại expected firewall | Verify logging gaps và actual path |
-| **IPv6 policy mismatch** | IPv6 flow được phép ngoài IPv4 policy | Review AAAA, IPv6 routes/firewall |
-| **Peering owner removed** | Không có owner/ticket, vẫn active | Inventory review, dependency confirmation |
-| **Log/flow coverage lost** | Collector disabled, lag hoặc sampling thay | Cảnh báo visibility gap, không suy là traffic giảm |
+| **Unexpected peering created** | Attachment created/accepted outside IaC/change ticket | Inspect principal, owner, and route scope |
+| **Route table expanded** | Broad prefix or `0.0.0.0/0` / new default route added | Diff effective routes, next hops, blast radius |
+| **Prod–Dev path opened** | Route + SG/NSG allows bridging two trust tiers | Run negative tests and verify owner/exception |
+| **Transit propagation anomaly** | Hub imports unexpected prefixes or attachments outside baseline | Inspect import/export/association route domains |
+| **Hybrid BGP leak** | Unfamiliar learned prefixes or sudden spike in prefix count | Review BGP policies, gateway peers, fallback routes |
+| **Sensitive port reached** | Flow from peer targeting DB/admin ports | Check whether misconfigured allow or merely denied attempt |
+| **Egress via peer** | High byte volume from prod to network with Internet egress | Review with data owner, firewall/NAT, and app audit |
+| **DNS namespace conflict** | Private host resolves differently across regions/VPCs | Inspect resolver policy, shared zones, change timeline |
+| **Direct path bypass inspection** | Flow A↔B lacks records at expected firewall | Check logging gaps and actual routing path |
+| **IPv6 policy mismatch** | IPv6 flow permitted outside IPv4 policy | Review AAAA records and IPv6 routes/firewall rules |
+| **Peering owner removed** | Active peering with no valid owner/ticket | Inventory review, dependency confirmation |
+| **Log/flow coverage lost** | Collector disabled, lagged, or sampling changed | Raise visibility-gap alert; do not infer traffic dropped |
 
-**Giám sát chỉ mạnh khi route coverage và log correctness được kiểm chứng.** Đừng chỉ tăng số rule SIEM mà bỏ qua nguy cơ thiếu logs do một VPC chưa bật export.
+**Monitoring is only as strong as verified route coverage and log correctness.** Adding more SIEM rules without fixing VPCs that lack flow export leaves blind spots.
 
-### 12.5. Khối lượng flow và phân loại dữ liệu
+### 12.5. Flow volume and data classification
 
-Flow logs có thể có sampling/aggregation; một record có thể đại diện nhiều packets theo cách provider định nghĩa. Không dùng **số records** như số connection chính xác nếu chưa đọc semantics.
+Flow logs may use sampling or aggregation; one record can represent multiple packets as defined by the provider. Never treat **record counts** as exact connection counts without reading platform semantics.
 
-Quản lý dữ liệu:
+Data governance:
 
-- Giới hạn thông tin **IP/hostname/user/account IDs** theo retention và quyền truy cập.
-- Không log plaintext secret/tokens hoặc raw customer payload vào hệ thống quan sát network.
-- Bảo vệ quyền thay cấu hình **flow log export, bucket/KMS, SIEM indexing** khỏi các principal vận hành app thường.
-- Với forensic, giữ **raw event references, source, timestamp, ingestion delay và evidence chain**.
-- Tránh quy gán dữ liệu từ **một IP NAT** thành một user/host nếu thiếu translation/session mapping.
+- Restrict **IP/hostname/user/account ID** access via retention limits and access controls.
+- Never log plaintext secrets, tokens, or raw customer payloads in network telemetry.
+- Protect permissions to modify **flow log exports, buckets/KMS keys, and SIEM indexing** from routine application-ops principals.
+- For forensics, preserve **raw event references, source, timestamp, ingestion delay, and chain of evidence**.
+- Avoid attributing traffic from a **NAT IP** to one user/host without translation and session mapping.
 
-### 12.6. Đo năng lực phòng vệ
+### 12.6. Measuring defensive capability
 
-Metric hữu ích:
+Useful metrics:
 
-- **Số peering/transit attachments** có owner/ticket/review date.
-- **Số đường prod↔dev/partner** có thể route trên graph network, không chỉ connections đang active.
-- **Số thay đổi route/SG/NSG/DNS** ngoài IaC/approved windows.
-- **Số sensitive-port allow flows** giữa trust tiers; tỷ lệ deny theo use case.
-- **Số VPC/VNet có flow/audit/DNS logs đầy đủ** và collector heartbeat.
-- **Thời gian phát hiện và xử lý route leak hoặc unauthorized attachment**.
-- **Thời gian failover hybrid**, cùng latency/availability sau khi chuyển path.
-- **Số stale/expired peer permissions** đã được review và thu hồi đúng quy trình.
+- **Number of peering/transit attachments** with valid owner, ticket, and review date.
+- **Number of reachable prod↔dev/partner paths** in the network graph, not just active connections.
+- **Number of route/SG/NSG/DNS changes** outside IaC or approved windows.
+- **Number of sensitive-port allow flows** between trust tiers; deny ratio per use case.
+- **Number of VPCs/VNets with complete flow/audit/DNS logs** and active collector heartbeats.
+- **Time to detect and remediate a route leak or unauthorized attachment**.
+- **Hybrid failover duration**, plus latency/availability after path switch.
+- **Number of stale/expired peer permissions** reviewed and revoked through process.
 
-Đừng lấy **số lượng firewall denies** làm thước đo duy nhất: đôi khi deny tăng vì test hợp lệ, scanning nội bộ hoặc policy mới được áp; phải dựa trên **evidence về rủi ro, coverage và kết quả nghiệp vụ**.
+Do not rely on **firewall deny counts** as a standalone metric: denies can spike due to legitimate tests, internal scanning, or newly applied policies; evaluate **risk evidence, coverage, and business outcomes**.
 
-## 13. Threat modeling với STRIDE, blast radius và trust graph
+## 13. Threat modeling with STRIDE, blast radius, and trust graphs
 
-### 13.1. Tài sản cần bảo vệ
+### 13.1. Assets to protect
 
-Trước khi tạo một attachment, hãy lập danh sách:
+Before creating an attachment, inventory:
 
-- **Data assets:** production database, customer data, backups, analytics warehouse, secrets.
-- **Critical APIs:** identity provider, payments, administrative APIs, cloud metadata-related services.
+- **Data assets:** production databases, customer data, backups, analytics warehouses, secrets.
+- **Critical APIs:** identity providers, payments, administrative APIs, cloud metadata-related services.
 - **Control-plane privileges:** IAM principals, route/peering/firewall update rights, DNS zone management.
-- **Connectivity infrastructure:** VPN gateways, transit hubs, firewall appliances, NAT and DNS resolvers.
+- **Connectivity infrastructure:** VPN gateways, transit hubs, firewall appliances, NAT, and DNS resolvers.
 - **Workload identities:** service accounts, mTLS certificates, API tokens, private endpoint policies.
-- **Observability:** flow/audit/DNS logs, SIEM, IDS/IPS, EDR và policy-as-code pipeline.
+- **Observability:** flow/audit/DNS logs, SIEM, IDS/IPS, EDR, and policy-as-code pipelines.
 - **Availability dependencies:** shared DNS, route tables, hubs, firewall HA, VPN/private circuits.
 
-**Tài sản và quyền quan trọng hơn số lượng CIDR**: một peering nhỏ tới service giữ secret production có thể rủi ro hơn một mạng lớn chỉ chứa dữ liệu synthetic.
+**Assets and privileges matter more than CIDR size**: a small peering to a service holding production secrets can carry more risk than a large network containing only synthetic data.
 
 ### 13.2. Threat scenario matrix
 
-| ID | Tình huống rủi ro | Điều kiện cần | Ảnh hưởng có thể xảy ra | Kiểm soát/kiểm thử |
+| ID | Risk scenario | Preconditions | Potential impact | Control/test |
 | --- | --- | --- | --- | --- |
-| CNP-01 | Dev workload di chuyển ngang sang Prod | Route và firewall quá rộng, dịch vụ/identity yếu | Truy cập trái quyền hoặc ransomware lan rộng | Prod–Dev deny matrix, network policy và API auth |
-| CNP-02 | Data egress qua VPC peer | Prod cho chuyển dữ liệu sang mạng ít giám sát | Exfiltration ngoài đường Internet egress được kiểm tra | DLP, egress control, peer flow/NAT logs, service auth |
-| CNP-03 | Peering được tạo ngoài quy trình | IAM cho phép create/accept peering trái quyền | Mở mạng mới không được review | Org guardrails, approvals, cloud audit alert |
-| CNP-04 | Route propagation leak | Transit hub import/export prefix quá rộng | Dev/partner nhìn thấy prefix production/admin | Route table isolation, route policy tests |
-| CNP-05 | CIDR overlap với acquired network | Hai site dùng cùng private address | Kết nối nhầm đích/blackhole, NAT phức tạp | IPAM, renumbering hoặc mediated service access |
-| CNP-06 | Default route đổi qua peer | Route 0.0.0.0/0 sai hoặc transit ngoài ý định | Bypass egress inspection hoặc mất mạng | Effective-route review, staged rollout |
-| CNP-07 | Stateful firewall bị bypass do asymmetric routing | Request/response đi đường khác nhau | Timeouts, session loss, inspection gap | Symmetric path tests, firewall session telemetry |
-| CNP-08 | DNS private zone chia sẻ nhầm | Resolver/zone attachment sai | Service confusion, cross-tenant request | Private DNS owner, SAN/mTLS validation, negative DNS tests |
-| CNP-09 | IPv6 mở hơn IPv4 | Dual-stack route/ACL thiếu đối xứng mục tiêu | Bypass chính sách chỉ kiểm IPv4 | IPv4/IPv6 access tests, AAAA record audit |
-| CNP-10 | On-prem VPN/tunnel keys bị lộ | Credentials/gateway IAM yếu | Truy cập đường hybrid trái quyền | Key rotation, peer authentication, firewall |
-| CNP-11 | Dedicated circuit bị coi là encryption | Không có TLS/IPsec theo yêu cầu | Data có thể bị lộ trên đường không đạt baseline | TLS/mTLS/IPsec theo threat model |
-| CNP-12 | BGP quảng bá prefix quá rộng | Không có prefix filtering/import limits | Route hijack/leak nội bộ, outage | Explicit allowlists, max prefixes, alert |
-| CNP-13 | Private endpoint nhầm service/tenant | Endpoint policy/service identity sai | Dữ liệu gửi sang resource không mong đợi | Endpoint acceptance, DNS, TLS/authn/authz |
-| CNP-14 | Shared hub bị xâm phạm | Hub IAM/firewall policy quá rộng | Nhiều VPC và account bị tác động | Segmented route domains, RBAC, HA, audit |
-| CNP-15 | Logging không nhìn thấy direct peering path | Chỉ đặt sensor tại central hub | Không phát hiện hoạt động east–west | Per-VPC flow logs, traffic path validation |
-| CNP-16 | Shadow peering tồn tại sau dự án | Thiếu owner/review/offboarding | Tích lũy đường truy cập không cần thiết | Inventory expiry/review và dependency-based removal |
-| CNP-17 | SG mở database cổng quản trị | “Tạm mở /16 all ports” rồi quên | Truy cập DB/admin ngoài use case | Port/identity allowlists, policy-as-code |
-| CNP-18 | Cloud API principal sửa route/DNS | Quá nhiều quyền control plane | Re-route traffic, thay đích, gián đoạn dịch vụ | Least privilege, separation of duties, audit |
-| CNP-19 | Hybrid failover đi đường không inspect | Backup VPN khác policy primary | Bypass hoặc outage sau DR | Failover game day, parity tests |
-| CNP-20 | Route/attachment xóa nhầm | Không quản lý dependencies | Outage cross-account/region | Change review, dependency graph, rollback |
+| CNP-01 | Dev workload moves laterally to Prod | Broad routes and firewalls, weak service/identity checks | Unauthorized access or ransomware spread | Prod–Dev deny matrix, network policy, API auth |
+| CNP-02 | Data egress via VPC peer | Prod transfers data to less-monitored network | Exfiltration outside inspected Internet egress | DLP, egress control, peer flow/NAT logs, service auth |
+| CNP-03 | Out-of-process peering created | IAM allows unauthorized create/accept peering | Unreviewed network paths opened | Org guardrails, approvals, cloud audit alerts |
+| CNP-04 | Route propagation leak | Transit hub imports/exports overly broad prefixes | Dev/partner sees production/admin prefixes | Route table isolation, route policy tests |
+| CNP-05 | CIDR overlap with acquired network | Two sites share private address space | Misrouted destinations/blackholes, complex NAT | IPAM, renumbering, or mediated service access |
+| CNP-06 | Default route shifted via peer | Misconfigured `0.0.0.0/0` or unintended transit | Egress inspection bypass or outage | Effective-route review, staged rollout |
+| CNP-07 | Stateful firewall bypassed by asymmetric routing | Request and response traverse different paths | Timeouts, session drops, inspection gaps | Symmetric path tests, firewall session telemetry |
+| CNP-08 | Private DNS zone shared by mistake | Wrong resolver/zone association | Service confusion, cross-tenant requests | Private DNS ownership, SAN/mTLS checks, negative DNS tests |
+| CNP-09 | IPv6 more permissive than IPv4 | Dual-stack routes/ACLs lack security parity | Bypass of IPv4-only policies | IPv4/IPv6 access tests, AAAA record audit |
+| CNP-10 | On-prem VPN/tunnel keys compromised | Weak credentials/gateway IAM | Unauthorized access over hybrid link | Key rotation, peer authentication, firewalling |
+| CNP-11 | Dedicated circuit treated as encrypted | Missing required TLS/IPsec | Data exposed on link below baseline | TLS/mTLS/IPsec per threat model |
+| CNP-12 | BGP advertises overly broad prefix | Missing prefix filtering/import limits | Internal route hijack/leak, outage | Explicit allowlists, max prefixes, alerts |
+| CNP-13 | Private endpoint targets wrong service/tenant | Misconfigured endpoint policy/service identity | Data sent to unintended resource | Endpoint acceptance, DNS, TLS/authn/authz |
+| CNP-14 | Shared hub compromised | Broad hub IAM/firewall policies | Multiple VPCs and accounts impacted | Segmented route domains, RBAC, HA, audit |
+| CNP-15 | Logging misses direct peering path | Sensors placed only at central hub | East–west activity goes undetected | Per-VPC flow logs, traffic path validation |
+| CNP-16 | Shadow peering persists post-project | Missing owner/review/offboarding | Accumulation of unnecessary access paths | Inventory expiry/review and dependency-based removal |
+| CNP-17 | SG opens database/admin ports | "Temporary `/16` all ports" left open | Out-of-policy DB/admin access | Port/identity allowlists, policy-as-code |
+| CNP-18 | Cloud API principal modifies route/DNS | Excessive control-plane privileges | Traffic rerouting, target swap, outage | Least privilege, separation of duties, audit |
+| CNP-19 | Hybrid failover takes uninspected path | Backup VPN differs from primary policy | Bypass or outage during DR | Failover game days, parity tests |
+| CNP-20 | Route/attachment deleted accidentally | Unmanaged dependencies | Cross-account/region outage | Change review, dependency graph, rollback |
 
-Đây là **rủi ro tiềm năng**, không phải bằng chứng một tài khoản cloud đã bị compromise. Việc phát hiện một route mở rộng phải được tương quan với firewall, identity và traffic mới kết luận mức ảnh hưởng.
+These are **potential risks**, not proof that a cloud account has been compromised. Discovering an expanded route must be correlated with firewall, identity, and traffic data before concluding actual impact.
 
-### 13.3. STRIDE qua trust boundaries
+### 13.3. STRIDE across trust boundaries
 
-| Nhóm STRIDE | Ví dụ trong peering | Kiểm soát chính |
+| STRIDE category | Example in peering | Key controls |
 | --- | --- | --- |
-| **Spoofing** | Tin IP nguồn peer như danh tính người dùng, mTLS peer identity sai | Workload identity, TLS SAN verification, IAM |
-| **Tampering** | Route table/SG/NSG/DNS bị sửa trái phép | IAM, approvals, IaC drift detection, audit |
-| **Repudiation** | Không biết ai tạo peering, ai mở TCP/5432 | Control-plane logs, versioned change records |
-| **Information Disclosure** | Dữ liệu prod qua peer tới môi trường không được kiểm soát | Egress, DLP, mTLS, data classification |
-| **Denial of Service** | Hub/firewall/VPN quá tải hoặc route blackhole | HA, capacity, fallback, route tests |
-| **Elevation of Privilege** | Dev network vào admin endpoint, trust based on CIDR | Segmentation, per-request authorization, JIT admin |
+| **Spoofing** | Trusting peer source IP as user identity; invalid mTLS peer identity | Workload identity, TLS SAN verification, IAM |
+| **Tampering** | Unauthorized edits to route tables, SGs, NSGs, or DNS | IAM, approvals, IaC drift detection, audit |
+| **Repudiation** | Unknown who created peering or opened TCP/5432 | Control-plane logs, versioned change records |
+| **Information Disclosure** | Prod data sent over peer to unmonitored environment | Egress controls, DLP, mTLS, data classification |
+| **Denial of Service** | Hub/firewall/VPN saturation or blackhole route | HA, capacity planning, fallback, route tests |
+| **Elevation of Privilege** | Dev network reaching admin endpoint; CIDR-based trust | Segmentation, per-request authorization, JIT admin |
 
-### 13.4. Attack tree mức phòng vệ
+### 13.4. Defensive attack tree
 
 ~~~mermaid
 flowchart TD
-    ROOT["Mục tiêu rủi ro: mở rộng truy cập trái ý định\nqua cloud network peering"] --> PATH{"Đường phát sinh"}
+    ROOT["Risk objective: unintended access expansion\nvia cloud network peering"] --> PATH{"Emergence path"}
     PATH --> CTRL["Control-plane change"]
     PATH --> NET["Network route/firewall"]
     PATH --> NAME["DNS / service identity"]
@@ -1197,64 +1197,64 @@ flowchart TD
     NET --> NT["Route isolation, CIDR/IPAM,\nSG/NSG, effective path tests"]
     NAME --> DT["Private zone ownership,\nTLS/mTLS and authorization"]
     DATA --> ET["Egress restrictions,\nflow/DLP/application logs"]
-    CT --> RESP["SOC/NOC detection,\ncontainment và verification"]
+    CT --> RESP["SOC/NOC detection,\ncontainment and verification"]
     NT --> RESP
     DT --> RESP
     ET --> RESP
 ~~~
 
-Sơ đồ không hướng dẫn tấn công; nó chỉ xác định nơi cần đặt controls và bằng chứng kiểm chứng. **Một route có tồn tại không đủ để khẳng định attacker đang khai thác**, nhưng có thể tăng blast radius và cần được xử lý theo mức nhạy cảm tài sản.
+This diagram does not provide attack instructions; it identifies where controls and verification evidence belong. **The mere existence of a route is insufficient to conclude an attacker is exploiting it**, yet it can widen the blast radius and should be addressed based on asset sensitivity.
 
-### 13.5. Mô hình graph cho network exposure
+### 13.5. Graph model for network exposure
 
-Hãy mô hình hóa:
+Model the following:
 
-- **Node:** VPC/VNet, subnet, transit route domain, VPN gateway, private endpoint, workload/service.
-- **Edge:** peering attachment, route, policy-allowed flow, identity-authorized API, DNS resolution.
+- **Nodes:** VPC/VNet, subnet, transit route domain, VPN gateway, private endpoint, workload/service.
+- **Edges:** peering attachment, route, policy-allowed flow, identity-authorized API, DNS resolution.
 - **Node attributes:** owner, environment, data classification, trust tier, IP prefixes, logging coverage.
 - **Edge attributes:** source/destination, protocol/port, route next hop, SG/NSG/firewall, approval/expiry.
 
-Quan trọng: **peering edge khác allowed-flow edge**. Hai VPC có attachment nhưng không có route hoặc bị firewall deny có thể chưa có workload reachability. Ngược lại, một service API qua private endpoint có thể reachable mà không có full peering.
+Crucial distinction: **a peering edge differs from an allowed-flow edge**. Two VPCs with an attachment but lacking routes or blocked by firewalls may have no workload reachability. Conversely, a service API over a private endpoint can be reachable without full peering.
 
-### 13.6. Chấm mức rủi ro theo evidence
+### 13.6. Evidence-based risk scoring
 
-Một cách ưu tiên:
+One prioritization approach:
 
-| Phát hiện | Network evidence | Tác động đã xác minh | Ưu tiên gợi ý |
+| Finding | Network evidence | Verified impact | Suggested priority |
 | --- | --- | --- | --- |
-| Peering mới nhưng chưa có route | Attachment change | Chưa có proof of reachability | Review governance |
-| Dev route tới Prod management | Route + SG/NSG allow | Khả năng truy cập quản trị | Cao |
-| Flow Dev→Prod DB bị deny | Flow deny từ peer | Không chứng minh compromise | Điều tra nguồn, giữ deny |
-| API Prod→Partner bytes tăng mạnh | Flow/network telemetry | Khả năng data transfer, chưa chứng minh dữ liệu nào | Theo dữ liệu và ngữ cảnh |
-| Route propagation làm 0.0.0.0/0 đổi next hop | Effective route diff | Outage/bypass có thể xảy ra | Cao nếu ảnh hưởng nhiều workloads |
-| DNS zone mới attach vào production | Control-plane log | Khả năng đổi name resolution | Điều tra identity/service impact |
-| Flow logs missing after gateway change | Health/collector | Không còn visibility | Ưu tiên khôi phục monitoring |
+| New peering without routes | Attachment change | No proof of reachability yet | Governance review |
+| Dev route to Prod management | Route + SG/NSG allow | Administrative reachability | High |
+| Dev→Prod DB flow denied | Denied flow from peer | Does not prove compromise | Investigate source, preserve deny |
+| Prod→Partner API bytes spike | Flow/network telemetry | Possible transfer; payload unknown | Context and data classification dependent |
+| Route propagation changes `0.0.0.0/0` next hop | Effective route diff | Potential outage or inspection bypass | High if widespread workload impact |
+| New DNS zone attached to production | Control-plane log | Potential name-resolution shift | Investigate identity/service impact |
+| Flow logs missing after gateway change | Health/collector telemetry | Loss of visibility | Prioritize monitoring recovery |
 
-Đừng dùng một **“risk score” không giải thích được** thay cho evidence: ghi rõ route nào, source/đích nào, SG nào, thời điểm nào, chủ sở hữu nào và còn thiếu bằng chứng gì.
+Never substitute an **unexplainable "risk score"** for concrete evidence: document exact routes, sources/destinations, SGs, timestamps, owners, and missing evidence.
 
-## 14. Triển khai peering có kiểm soát: từ phê duyệt đến rollback
+## 14. Controlled peering deployment: from approval to rollback
 
-### 14.1. W1 — Xác định use case và trust boundaries
+### 14.1. W1 — Define use case and trust boundaries
 
-Trước khi tạo một peering hoặc transit attachment:
+Before creating a peering or transit attachment:
 
-1. Ghi **mục đích nghiệp vụ**: service cụ thể nào cần gọi gì?
-2. Chỉ rõ **requester/owner** của hai VPC/VNet, tài khoản/project/subscription/region.
-3. Kiểm kê **CIDR IPv4/IPv6**, subnet, route tables, DNS zones và các đường hiện hữu.
-4. Xác định **dữ liệu nhạy cảm và network tiers** mà kết nối có thể tiếp cận.
-5. Chọn **peering, private endpoint, transit hub hay VPN** theo nhu cầu và giới hạn sản phẩm.
-6. Định nghĩa **allow/deny matrix** cho đúng nguồn, đích, protocol, port và workload identity.
-7. Định nghĩa **path log/metric** và ai giám sát sau rollout.
-8. Chuẩn bị rollback và danh sách dependencies bị ảnh hưởng.
+1. Record the **business purpose**: which specific service needs to call what?
+2. Identify the **requester/owner** of both VPCs/VNets, accounts/projects/subscriptions, and regions.
+3. Inventory **IPv4/IPv6 CIDRs**, subnets, route tables, DNS zones, and existing links.
+4. Identify **sensitive data and network tiers** reachable through the link.
+5. Choose **peering, private endpoint, transit hub, or VPN** based on requirements and product constraints.
+6. Define the **allow/deny matrix** specifying exact source, destination, protocol, port, and workload identity.
+7. Define **log/metric paths** and post-rollout monitoring ownership.
+8. Prepare a rollback plan and list of impacted dependencies.
 
-Nếu chưa có owner hoặc mục đích kết nối chưa rõ, không mở peering toàn CIDR rồi “đoán sau”.
+If the owner or connectivity purpose is unclear, never open full-CIDR peering to "figure it out later".
 
-### 14.2. W2 — Review cấu hình bằng IaC và policy-as-code
+### 14.2. W2 — Configuration review via IaC and policy-as-code
 
-Lưu ý định tuyến và security policy trong hạ tầng được quản lý có version/approval. Một định nghĩa mô phỏng:
+Maintain routing and security policies in version-controlled, approval-gated infrastructure. Illustrative policy spec:
 
 ~~~yaml
-# PSEUDO-POLICY: không phải file cho AWS/Azure/GCP.
+# PSEUDO-POLICY: not a native file for AWS/Azure/GCP.
 connection_request:
   id: PEER-ORDERS-REPORTING-2026
   requester: orders-platform
@@ -1288,85 +1288,85 @@ connection_request:
     sensitive_flows_alert: true
 ~~~
 
-**transit_allowed: false** chỉ diễn đạt yêu cầu logic, không tự đảm bảo một transit hub hoặc gateway không thể forward. Cần enforce bằng **route tables, attachment associations, SG/NSG, firewall và kiểm thử**.
+**`transit_allowed: false`** expresses logical intent only; it does not stop a transit hub or gateway from forwarding. Enforce it through **route tables, attachment associations, SGs/NSGs, firewalls, and verification tests**.
 
-### 14.3. W3 — Pre-change snapshot và inventory
+### 14.3. W3 — Pre-change snapshot and inventory
 
-Trước khi thay:
+Before making changes:
 
-- Xuất **effective route tables** của các subnet/workloads liên quan.
-- Ghi lại peering/transit status và owner, account/region identifiers.
-- Chụp **SG/NSG/firewall rules, DNS forwarding/private zone attachments**.
-- Kiểm tra IPv6, Internet egress paths, NAT mappings và VPN/BGP status.
-- Lưu **expected traffic flows** và tài sản đang dùng route hiện hữu.
-- Đo baseline TCP/TLS latency, errors, ứng dụng, firewall/flow logs.
+- Export **effective route tables** of affected subnets/workloads.
+- Record peering/transit status, owners, and account/region identifiers.
+- Snapshot **SG/NSG/firewall rules, DNS forwarding, and private zone attachments**.
+- Inspect IPv6, Internet egress paths, NAT mappings, and VPN/BGP status.
+- Document **expected traffic flows** and assets relying on existing routes.
+- Baseline TCP/TLS latency, errors, application metrics, and firewall/flow logs.
 
-Snapshot là dữ liệu vận hành nhạy cảm; không công khai credentials, route inventories chứa IP riêng/tenant secrets hoặc kubeconfigs trong ticket không có kiểm soát.
+Snapshots contain sensitive operational data; do not publish credentials, internal route inventories with private tenant details, or kubeconfigs inside uncontrolled tickets.
 
-### 14.4. W4 — Rollout có giới hạn
+### 14.4. W4 — Scoped rollout
 
-Một thứ tự gợi ý (phải điều chỉnh theo sản phẩm):
+A suggested sequence (adapt to product semantics):
 
-1. Đảm bảo **CIDR không overlap** hoặc có architecture xử lý được chấp thuận.
-2. Tạo peering/attachment với **đúng peer và quyền phê duyệt**.
-3. Cấu hình routes cho những subnets cần thiết theo khả năng.
-4. Áp SG/NSG/firewall **deny-by-default với exceptions hẹp**.
-5. Cấu hình DNS/private zone hoặc resolver forwarding trong phạm vi được duyệt.
-6. Cấu hình mTLS, client identity, service authorization và secrets/certs nếu cần.
-7. Bật flow/audit/DNS/TLS logs, xác nhận collector heartbeat.
-8. Chạy **positive và negative tests** từ nguồn đúng, cả return path và IPv6 nếu áp dụng.
-9. Xác nhận owner hai bên và ghi kết quả vào change ticket.
-10. Theo dõi SLO/risk telemetry trước khi mở rộng nhiều mạng hơn.
+1. Ensure **non-overlapping CIDRs** or an approved translation architecture.
+2. Create the peering/attachment with the **verified peer and approvals**.
+3. Configure routes for only the necessary subnets as supported.
+4. Apply **deny-by-default SG/NSG/firewall policies with narrow exceptions**.
+5. Configure DNS/private zones or resolver forwarding within approved scope.
+6. Configure mTLS, client identities, service authorization, and secrets/certs as required.
+7. Enable flow/audit/DNS/TLS logs and verify collector heartbeats.
+8. Run **positive and negative tests** from proper sources, verifying return paths and IPv6 where applicable.
+9. Obtain sign-off from both owners and record results in the change ticket.
+10. Monitor SLO and risk telemetry before expanding to additional networks.
 
-**Không chỉ test kết nối bằng IP tới một host đã mở mọi cổng**: phải kiểm thử đúng service/port/identity và chứng minh những luồng bị cấm vẫn bị từ chối.
+**Do not test connectivity solely by pinging an IP on a wide-open host**: test the exact service, port, and identity, and prove forbidden flows stay blocked.
 
 ### 14.5. W5 — Acceptance criteria
 
-| Điều kiện | PASS khi | FAIL / cần xử lý khi |
+| Criterion | PASS when | FAIL / remediate when |
 | --- | --- | --- |
-| Attachment | Đúng peer, owner, region và trạng thái | Kết nối tới account/tenant không được duyệt |
-| CIDR/IPAM | Không ambiguous/overlap ngoài architecture đã thiết kế | Overlap làm route/DNS nhầm |
-| Routing | Effective routes đúng source/destination, return path | 0.0.0.0/0/production prefixes mở ngoài policy |
-| Firewall | Chỉ allowed workload/port đi qua | Dev/partner tới DB/admin được allow |
-| DNS | Private names trả đúng IP/service | Split zone sai hoặc queries rò sang resolver khác |
-| TLS/mTLS | Peer cert/identity verified, API authorization đúng | Có kết nối nhưng bỏ verify/accept wrong principal |
-| Hybrid | VPN/BGP/import/export prefixes theo policy | Route leak/gateway transit ngoài dự kiến |
-| Logging | Hai đầu có telemetry và audit trail | Missing logs hay không có alert khi thay route |
-| Resilience | Failover/drain đúng mà không bypass controls | Backup path có quyền khác primary |
-| Ownership | Ticket và rollback rõ, re-review date | Shadow peering không ai phụ trách |
+| Attachment | Correct peer, owner, region, and state | Connected to unapproved account/tenant |
+| CIDR/IPAM | No unintended ambiguity or overlap outside design | Overlap causes misrouting or DNS confusion |
+| Routing | Effective routes match source/destination and return path | `0.0.0.0/0` or production prefixes exposed out of policy |
+| Firewall | Only authorized workloads/ports pass | Dev/partner reaches DB/admin ports |
+| DNS | Private names return expected IP/service | Wrong split zone or queries leak to wrong resolver |
+| TLS/mTLS | Peer cert/identity verified, API auth enforced | Connection succeeds without verification or accepts wrong principal |
+| Hybrid | VPN/BGP import/export prefixes match policy | Route leak or unintended gateway transit |
+| Logging | Both sides emit telemetry and audit trails | Missing logs or missing alerts on route edits |
+| Resilience | Failover/drain works without bypassing controls | Backup path holds different permissions than primary |
+| Ownership | Clear ticket, rollback plan, and re-review date | Unowned shadow peering |
 
-### 14.6. W6 — Rollback theo phạm vi và dependency
+### 14.6. W6 — Scoped and dependency-aware rollback
 
-Khi phát hiện route leak hoặc policy nới quá rộng:
+When a route leak or overly broad policy is detected:
 
-1. Xác định **attachment, route tables, security rules và workloads** bị ảnh hưởng.
-2. Chọn hành động thu hẹp ít gián đoạn nhất: **revert route, remove unexpected propagation, thu hẹp SG/NSG, block service ports** theo phê duyệt.
-3. Nếu buộc gỡ peering, kiểm tra **DR, DNS, service discovery và legitimate dependencies** trước khi hành động.
-4. Đảm bảo **return path, NAT state và firewall sessions** sau thay đổi không gây lỗi rộng hơn.
-5. Xác minh traffic bị cấm đã deny và traffic cần thiết vẫn chạy.
-6. Thu thập logs và timeline, làm rõ nguồn thay đổi, khắc phục IAM/change process.
+1. Identify affected **attachments, route tables, security rules, and workloads**.
+2. Choose the least disruptive narrowing action: **revert route, remove unexpected propagation, tighten SG/NSG, or block service ports** under approval.
+3. If peering removal is mandatory, verify **DR, DNS, service discovery, and legitimate dependencies** first.
+4. Confirm **return paths, NAT state, and firewall sessions** will not cause wider breakage after the change.
+5. Verify forbidden traffic is denied while legitimate traffic continues working.
+6. Collect logs and timeline, trace change origin, and fix IAM/change-control gaps.
 
-**Không mặc định xóa tất cả routes/attachments ngay khi có alert**, vì một peering có thể phục vụ business-critical API hoặc DR path. Phải cân bằng **containment và availability** dựa trên mức nghiêm trọng, quyền và kế hoạch ứng cứu.
+**Do not reflexively delete all routes/attachments on an alert**, because a peering link may carry business-critical APIs or DR paths. Balance **containment and availability** based on severity, permissions, and response plans.
 
-### 14.7. W7 — Đánh giá định kỳ
+### 14.7. W7 — Periodic review
 
-Review định kỳ khi:
+Review periodically whenever:
 
-- Thêm account/project/subscription, region, CIDR hoặc IPv6 range.
-- Một team chuyển từ dev sang prod hoặc đổi owner.
-- Thêm partner/acquired business, on-prem site hoặc VPN/private circuit mới.
-- Bật route propagation, default route hoặc inspection hub.
-- Gắn private DNS zone/private endpoint mới.
-- Thay cloud provider product/region hoặc service mesh/mTLS CA.
-- Có incident, audit finding, thay đổi data classification hoặc regulatory requirement.
+- Adding an account/project/subscription, region, CIDR, or IPv6 range.
+- A team transitions from dev to prod or changes ownership.
+- Onboarding a partner, acquired business, on-prem site, or new VPN/private circuit.
+- Enabling route propagation, default routes, or an inspection hub.
+- Attaching new private DNS zones or private endpoints.
+- Changing cloud provider products/regions or service mesh/mTLS CAs.
+- Following an incident, audit finding, data-classification update, or regulatory shift.
 
-Mỗi thay đổi có thể làm “peering hiện tại” **an toàn hôm qua nhưng quá rộng hôm nay**. Giữ ownership và test regression xuyên suốt vòng đời.
+Any change can turn an existing peering from **"safe yesterday" into "overly broad today"**. Maintain ownership and regression testing throughout the lifecycle.
 
-## 15. Lab phòng vệ: phân tích peering, route và allow/deny bằng dữ liệu giả lập
+## 15. Defensive lab: analyzing peering, routing, and allow/deny with synthetic data
 
-Lab sau sử dụng **synthetic topology, route tables, firewall decisions và audit events** để kiểm tra tư duy, không cần có cloud account thật hoặc thay network configuration. Nếu người học có sandbox được cấp quyền, có thể áp một số bước kiểm tra **read-only** theo chính sách môi trường; tuyệt đối không thử truy cập mạng không thuộc quyền.
+This lab uses **synthetic topologies, route tables, firewall decisions, and audit events** to test analytical reasoning without needing a live cloud account or modifying real network configs. If you have an authorized sandbox, you may run **read-only** checks under environment policy; never probe networks outside your authorization.
 
-### 15.1. Topology của bài lab
+### 15.1. Lab topology
 
 ~~~mermaid
 flowchart TB
@@ -1375,21 +1375,21 @@ flowchart TB
   O --> DB[("Orders DB\n10.10.30.20:5432")]
   R --> RS["Reporting Service\n10.20.20.25"]
   R --> RT["Reporting Tools\n10.20.40.10"]
-  O -. "Không tự có transit" .-> H["Hub VPC-C / Shared Services\n10.30.0.0/16"]
+  O -. "No automatic transit" .-> H["Hub VPC-C / Shared Services\n10.30.0.0/16"]
   H <-->|"VPN / hybrid link"| ON["On-premises\n172.20.0.0/16"]
 ~~~
 
-**Yêu cầu nghiệp vụ:** chỉ Reporting Service 10.20.20.25 được phép gọi Orders API trên TCP/443 bằng mTLS/API scope **orders:read-summary**. Nó không được truy cập Orders DB TCP/5432 hoặc mạng quản trị. Reporting Tools cũng không có quyền vào Orders API. Việc VPC-A có kết nối riêng tới hub/on-prem **không khiến VPC-B tự transit tới on-prem**.
+**Business requirement:** only Reporting Service `10.20.20.25` is allowed to call Orders API over TCP/443 using mTLS and API scope **`orders:read-summary`**. It must not access Orders DB TCP/5432 or management networks. Reporting Tools also has no permission to call Orders API. VPC-A having a separate link to the hub/on-prem **does not give VPC-B automatic transit to on-prem**.
 
-### 15.2. Tập dữ liệu route giả lập
+### 15.2. Synthetic route dataset
 
 ~~~text
-# VPC-A — ứng dụng Orders production
+# VPC-A — Orders production application
 route_table_A:
   10.10.0.0/16    -> local
   10.20.0.0/16    -> peering P-AB
   10.30.0.0/16    -> hub attachment P-AC
-  0.0.0.0/0       -> controlled egress (nếu được thiết kế)
+  0.0.0.0/0       -> controlled egress (if designed)
 
 # VPC-B — Reporting
 route_table_B:
@@ -1404,14 +1404,14 @@ route_table_C:
   172.20.0.0/16   -> VPN attachment
 
 Important:
-  Không có route B -> C hoặc B -> on-prem được cấp phép.
-  Đây là mô hình dữ liệu, không phải cloud vendor route syntax.
+  No authorized route exists for B -> C or B -> on-prem.
+  This is a data model, not cloud vendor route syntax.
 ~~~
 
-### 15.3. Tập dữ liệu firewall/identity giả lập
+### 15.3. Synthetic firewall/identity dataset
 
 ~~~yaml
-# PSEUDO-POLICY; không áp thẳng vào một cloud firewall.
+# PSEUDO-POLICY; do not apply verbatim to a cloud firewall.
 policies:
   - id: ALLOW-REPORT-API
     source: 10.20.20.25/32
@@ -1443,9 +1443,9 @@ policies:
     decision: deny
 ~~~
 
-**Lưu ý semantics:** trong policy minh họa, thứ tự hiệu lực và default deny được mô tả rõ để thảo luận, **không đại diện thứ tự evaluation của mọi SG/NSG/cloud firewall**. Một SG stateful thường không có cấu trúc explicit deny giống một rule engine tổng quát. Triển khai thật phải ánh xạ ý định sang product semantics và kiểm chứng bằng tests.
+**Semantics note:** in this illustrative policy, rule order and default deny are stated explicitly for discussion and **do not represent evaluation order across every SG/NSG/cloud firewall**. A stateful SG typically lacks explicit deny rules like a general rule engine. Real deployments must map intent into product semantics and verify via tests.
 
-### 15.4. Chuỗi audit events mô phỏng
+### 15.4. Simulated audit event sequence
 
 ~~~json
 [
@@ -1551,405 +1551,405 @@ policies:
 ]
 ~~~
 
-**Những điểm quan trọng:**
+**Key points:**
 
-- E01–E03 chứng minh control-plane setup được ghi nhận, **chưa chứng minh application đã gọi**.
-- E04 chỉ chứng minh flow được cho phép theo nguồn log; E05 mới thêm bằng chứng application principal/action.
-- E06/E07 là **deny** ở network layer, không phải compromise.
-- E08 là **unauthorized route drift**, nhưng **A-B direct peering không tự chuyển transit từ B tới C**. Route 10.30.0.0/16 qua P-AB có thể là một route không sử dụng được hoặc bị service cấm; **không kết luận B đã vào C** nếu thiếu effective path và flow.
-- E10 chứng minh DNS trả IP, **không chứng minh client có thể đi đến IP đó**.
-- E11 báo **mất visibility**; sau thời điểm này không thể khẳng định “VPC-B không có traffic khác” chỉ từ flow logs.
+- E01–E03 prove control-plane setup was recorded, **not that the application called anything**.
+- E04 proves only that the flow was permitted per the log source; E05 adds evidence of the application principal/action.
+- E06/E07 are network-layer **denies**, not compromises.
+- E08 is **unauthorized route drift**, yet **A-B direct peering does not automatically forward transit from B to C**. Route `10.30.0.0/16` via P-AB may be unusable or rejected by the platform; **never conclude B reached C** without effective path and flow proof.
+- E10 proves DNS returned an IP, **not that the client can reach that IP**.
+- E11 reports **loss of visibility**; after this timestamp you cannot claim "VPC-B had no other traffic" from flow logs alone.
 
-### 15.5. Phân tích expected decisions
+### 15.5. Expected decision analysis
 
-| Case | Nguồn → đích | Kết quả kỳ vọng | Vì sao |
+| Case | Source → destination | Expected outcome | Why |
 | --- | --- | --- | --- |
-| C01 | Reporting Service → Orders API TCP/443 | **Allow** khi mTLS/API scope đúng | Đúng use case |
-| C02 | Reporting Service → Orders API nhưng không có mTLS identity | **Deny tại TLS/app** | Route/SG allow không đủ |
-| C03 | Reporting Service → Orders API nhưng scope sai | **Deny authorization** | Workload đúng nhưng action không được cấp |
-| C04 | Reporting Tools → Orders API TCP/443 | **Deny** | Source ngoài workload được duyệt |
-| C05 | Reporting Service → Orders DB TCP/5432 | **Deny** | Không direct database |
-| C06 | Reporting Service → Prod management TCP/22 | **Deny** | Không được quản trị prod |
-| C07 | Reporting → Shared VPC-C qua VPC-A | **Không tự được route** | Non-transitivity direct peering |
-| C08 | Reporting → On-prem qua VPC-A | **Không tự được route** | Không có transit được cấp phép |
-| C09 | Dev→Prod qua hub route không có policy | **Deny** | Trust tier isolation |
-| C10 | Peer source → IPv6 sensitive endpoint | **Deny nếu ngoài quyền** | Không bỏ qua IPv6 |
-| C11 | Client peer tới private endpoint không được cấp policy | **Deny** | Endpoint/service permissions |
-| C12 | Reporting API → permitted destination nhưng DNS trỏ sai | **Fail hoặc alert**, không truy nhầm service | DNS/SAN/route mismatch |
-| C13 | BGP announce 0.0.0.0/0 từ partner | **Reject/import deny** theo policy | Không cho default route leak |
-| C14 | Route drift không có change ticket | **Alert** và review | Control-plane integrity |
-| C15 | Flow exporter heartbeat mất | **Health alert** | Không có telemetry không phải không có traffic |
-| C16 | Peering bị remove nhưng ứng dụng vẫn có đường public thay thế | **Không tự nhận là đóng exposure** | Cần kiểm tra alternate routes |
-| C17 | Partner subnet thay CIDR, SG vẫn allow dải cũ | **Review/quarantine**, không tự mở toàn CIDR | Ownership/renumbering |
-| C18 | Primary hybrid VPN down, traffic chuyển backup | **Allow only approved flows** và SLO đạt | Policy parity khi failover |
-| C19 | API Logs HTTP 403 sau TLS/mTLS thành công | **Deny ứng dụng là bình thường** | Network success khác app authorization |
-| C20 | Direct DB IP reachable qua peer nhưng authn sai | **Network policy nên chặn từ trước**, DB auth vẫn deny | Defense in depth |
+| C01 | Reporting Service → Orders API TCP/443 | **Allow** with valid mTLS/API scope | Approved use case |
+| C02 | Reporting Service → Orders API without mTLS identity | **Deny at TLS/app** | Route/SG allow is insufficient |
+| C03 | Reporting Service → Orders API with wrong scope | **Deny authorization** | Right workload, unauthorized action |
+| C04 | Reporting Tools → Orders API TCP/443 | **Deny** | Unapproved source workload |
+| C05 | Reporting Service → Orders DB TCP/5432 | **Deny** | No direct DB access |
+| C06 | Reporting Service → Prod management TCP/22 | **Deny** | No prod admin access |
+| C07 | Reporting → Shared VPC-C via VPC-A | **Not automatically routed** | Direct peering non-transitivity |
+| C08 | Reporting → On-prem via VPC-A | **Not automatically routed** | No authorized transit |
+| C09 | Dev→Prod via hub route without policy | **Deny** | Trust-tier isolation |
+| C10 | Peer source → IPv6 sensitive endpoint | **Deny if unauthorized** | Never ignore IPv6 |
+| C11 | Peer client to private endpoint without policy grant | **Deny** | Endpoint/service permissions |
+| C12 | Reporting API → permitted destination with mispointed DNS | **Fail or alert**, never hit wrong service | DNS/SAN/route mismatch |
+| C13 | BGP advertises `0.0.0.0/0` from partner | **Reject/import deny** per policy | Prevent default route leak |
+| C14 | Route drift without change ticket | **Alert** and review | Control-plane integrity |
+| C15 | Flow exporter heartbeat lost | **Health alert** | Missing telemetry does not mean zero traffic |
+| C16 | Peering removed while app retains alternate public path | **Do not declare exposure closed** | Check alternate routes |
+| C17 | Partner subnet changes CIDR, SG still allows old range | **Review/quarantine**, do not widen CIDR blindly | Ownership/renumbering |
+| C18 | Primary hybrid VPN fails, traffic shifts to backup | **Allow only approved flows** and meet SLO | Policy parity during failover |
+| C19 | API logs HTTP 403 after successful TLS/mTLS | **Application deny is normal behavior** | Network success differs from app authorization |
+| C20 | Direct DB IP reachable via peer but authn fails | **Network policy should block earlier**, DB auth still denies | Defense in depth |
 
-**Không được tự thử C07/C08 bằng cách cấu hình router B thành transit trái chính sách**. Ở lab lý thuyết, phân tích effective route và capabilities đã đủ để chứng minh giả định “A↔B↔C tự cho A↔C” là sai.
+**Do not attempt to test C07/C08 by configuring router B as an unauthorized transit.** In a theoretical lab, analyzing effective routes and capabilities suffices to prove the assumption "A↔B↔C automatically enables A↔C" is false.
 
-### 15.6. Những lệnh kiểm tra read-only trong sandbox được cấp quyền
+### 15.6. Read-only inspection commands in an authorized sandbox
 
-Nếu có một VM Linux trong mạng lab đã được phép kiểm tra, có thể xem:
+If a Linux VM in an authorized lab network is available for inspection, you can view:
 
 ~~~bash
-# Xem interface, IP và route của chính máy lab.
+# View interfaces, IPs, and routes of this lab host itself.
 ip -brief address
 ip route
 ip -6 route
 
-# Kiểm tra route chọn cho một địa chỉ lab cụ thể.
+# Check the route selected for a specific lab address.
 ip route get 10.10.10.10
 
-# Kiểm tra DNS của hostname thuộc lab.
+# Check DNS resolution for a lab hostname.
 getent ahosts orders.internal.example.test
 
-# Nếu công cụ và policy lab cho phép:
-# curl thực hiện TLS/HTTP request tới chính endpoint sandbox của bạn.
+# If allowed by lab tools and policy:
+# curl executes a TLS/HTTP request against your own sandbox endpoint.
 curl --verbose --max-time 10 \
   https://orders.internal.example.test/health
 ~~~
 
-Các lệnh này **không thay thế cloud effective route tables** vì route trên guest VM chỉ thấy một phần quyết định trong cloud virtual network. Khi chưa được cấp hostname/IP lab thực, không nên chạy lệnh kết nối; DNS ví dụ có thể không tồn tại. Với Windows có thể dùng các công cụ quản trị mạng tương đương như **Get-NetRoute, Resolve-DnsName, Test-NetConnection** trong quyền lab.
+These commands **do not replace cloud effective route tables**, because guest-VM routes show only part of the cloud virtual network routing decision. Without assigned lab hostnames/IPs, do not run connection commands; example DNS names may not exist. On Windows, equivalent network administration tools such as **Get-NetRoute, Resolve-DnsName, and Test-NetConnection** may be used within lab permissions.
 
-**Không dùng tùy chọn bỏ kiểm tra certificate** để làm cho phép thử TLS “thành công”. Nếu lab dùng CA nội bộ, hãy cấu hình trust store theo đúng CA được cấp quyền.
+**Never disable certificate verification** just to make a TLS check "pass". If the lab uses an internal CA, configure the trust store with the authorized CA.
 
-### 15.7. Phân biệt các loại lỗi từ lab
+### 15.7. Distinguishing failure types from the lab
 
-| Triệu chứng | Câu hỏi kiểm tra | Không nên kết luận |
+| Symptom | Question to check | Do not conclude |
 | --- | --- | --- |
-| DNS NXDOMAIN | Zone/resolver/link association có đúng không? | Peering tự hỏng |
-| DNS trả đúng 10.10.10.10, TCP timeout | Route, firewall, return path, listener thế nào? | Auth token sai |
-| TCP connect được nhưng TLS verify fail | CA, SAN/SNI/hostname có đúng không? | Network peering không tồn tại |
-| TLS/mTLS đúng nhưng HTTP 403 | Principal/scope/authorization? | Phải nới SG/NSG |
-| Một chiều flow allow, response timeout | Route reply, stateless filter, firewall state? | Chỉ cần tăng app timeout |
-| BGP route import có 0.0.0.0/0 | Policy import/export và effective next hop? | Internet egress đã được bảo vệ |
-| E08 báo route B→C qua A | Cloud peering có hỗ trợ transit hay không? | Đã bypass vào C |
-| Không có flow logs sau E11 | Collector/exporter heartbeat có phục hồi không? | Đã chặn hết traffic |
+| DNS NXDOMAIN | Are zone/resolver/link associations correct? | Peering itself is broken |
+| DNS returns `10.10.10.10`, TCP timeout | How are routes, firewalls, return path, listener? | Auth token is wrong |
+| TCP connects but TLS verification fails | Are CA, SAN/SNI/hostname correct? | Network peering does not exist |
+| TLS/mTLS valid but HTTP 403 | Principal/scope/authorization? | Must widen SG/NSG |
+| One-way flow allowed, response times out | Return route, stateless filter, firewall state? | Simply increase app timeout |
+| BGP route imports `0.0.0.0/0` | Import/export policy and effective next hop? | Internet egress is protected |
+| E08 shows route B→C via A | Does cloud peering support transit? | Traffic bypassed into C |
+| No flow logs after E11 | Did collector/exporter heartbeat recover? | All traffic was blocked |
 
-### 15.8. Bài thực hành cần nộp
+### 15.8. Deliverable lab exercise
 
-Người học viết tài liệu khoảng 1–2 trang:
+Write a 1–2 page analysis covering:
 
-1. Xác định **peering attachment**, source/destination CIDR và route tables.
-2. Liệt kê **đúng 3 allowed/forbidden flows quan trọng nhất** và controls.
-3. Phân tích E01–E11 theo **control-plane event, flow evidence, application evidence và telemetry health**.
-4. Giải thích vì sao E08 không tự tạo transitive route.
-5. Xây negative tests cho **DB, management, IPv6, private endpoint và on-prem**.
-6. Đề xuất biện pháp khi E08 xuất hiện ngoài IaC mà **không làm Orders API gián đoạn**.
-7. Chỉ rõ **lớp TLS/mTLS và application authorization** cho C01/C02/C03.
-8. Nêu ít nhất **3 trường dữ liệu còn thiếu** trước khi có thể khẳng định data exfiltration.
+1. Identify the **peering attachment**, source/destination CIDRs, and route tables.
+2. List the **3 most critical allowed/forbidden flows** and their controls.
+3. Analyze E01–E11 across **control-plane events, flow evidence, application evidence, and telemetry health**.
+4. Explain why E08 does not automatically create a transitive route.
+5. Design negative tests for **DB, management, IPv6, private endpoints, and on-prem**.
+6. Propose remediation when E08 occurs outside IaC **without disrupting Orders API**.
+7. Specify **TLS/mTLS and application authorization layers** for C01/C02/C03.
+8. Identify at least **3 missing data points** before data exfiltration could be asserted.
 
-**Đáp án định hướng:** peering có thể mở network reachability nhưng không tự biến identity/authorization hợp lệ; unauthorized route drift cần kiểm tra và rollback đúng scope; flow allow không chứng minh business action hoặc exfil; **mất logs làm giảm độ tin cậy kết luận**.
+**Guidance answer:** peering opens network reachability without validating identity/authorization; unauthorized route drift requires investigation and scoped rollback; an allowed flow does not prove business action or exfil; **missing logs reduce conclusion confidence**.
 
-## 16. Troubleshooting peering và mở rộng kết nối cloud
+## 16. Troubleshooting peering and expanded cloud connectivity
 
-### 16.1. Quy trình chẩn đoán theo lớp
+### 16.1. Layered diagnostic workflow
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng không kết nối được qua mạng cloud mở rộng"] --> B{"DNS trả đúng service IP?"}
-    B -- "Không" --> BD["Private zones, resolver forwarding,\nrecord/TTL và split horizon"]
-    B -- "Có" --> C{"CIDR overlap / effective route đúng?"}
-    C -- "Không" --> CR["IPAM, longest-prefix match,\nattachment, route propagation"]
-    C -- "Có" --> D{"Peering/hub/VPN gateway active\nvà có path được hỗ trợ?"}
-    D -- "Không" --> DR["Attachment status, nontransitivity,\nBGP/VPN tunnel"]
-    D -- "Có" --> E{"Network policy/return path đúng?"}
-    E -- "Không" --> ER["SG/NSG/ACL, firewall, NAT,\nasymmetry, IPv4/IPv6"]
-    E -- "Có" --> F{"TCP/UDP + TLS/mTLS hợp lệ?"}
-    F -- "Không" --> FR["Port/listener, MTU, CA/SAN,\nSNI, workload identity"]
-    F -- "Có" --> G{"Application authorized?"}
-    G -- "Không" --> GR["User/service role, API scopes,\ndatabase permissions"]
-    G -- "Có" --> H["Đo latency/SLO,\nlogs và test failover"]
+    A["App fails to connect across expanded cloud network"] --> B{"Does DNS return expected service IP?"}
+    B -- "No" --> BD["Private zones, resolver forwarding,\nrecords/TTL, and split horizon"]
+    B -- "Yes" --> C{"Are CIDR overlap / effective routes right?"}
+    C -- "No" --> CR["IPAM, longest-prefix match,\nattachments, route propagation"]
+    C -- "Yes" --> D{"Is peering/hub/VPN gateway active\nwith a supported path?"}
+    D -- "No" --> DR["Attachment status, non-transitivity,\nBGP/VPN tunnel"]
+    D -- "Yes" --> E{"Are network policies/return paths right?"}
+    E -- "No" --> ER["SG/NSG/ACL, firewall, NAT,\nasymmetry, IPv4/IPv6"]
+    E -- "Yes" --> F{"Are TCP/UDP + TLS/mTLS valid?"}
+    F -- "No" --> FR["Port/listener, MTU, CA/SAN,\nSNI, workload identity"]
+    F -- "Yes" --> G{"Is the application authorized?"}
+    G -- "No" --> GR["User/service role, API scopes,\ndatabase permissions"]
+    G -- "Yes" --> H["Measure latency/SLO,\nlogs, and test failover"]
 ~~~
 
-**Không chạy ngay một lệnh thay route trên production** khi chỉ thấy timeout. Cần xác định lỗi thuộc **DNS, route, attachment, firewall, transport, TLS hay authorization** trước khi sửa tầng tương ứng.
+**Do not immediately run route-changing commands in production** upon seeing a timeout. Determine whether the fault lies in **DNS, routing, attachment, firewall, transport, TLS, or authorization** before changing the corresponding layer.
 
-### 16.2. Ma trận triệu chứng
+### 16.2. Symptom matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra có giá trị |
+| Symptom | Common causes | High-value checks |
 | --- | --- | --- |
-| Peering báo connected nhưng TCP timeout | Thiếu effective route, return path, SG/NSG deny | Routes hai đầu, firewall/flow logs |
-| Không tạo được peering | CIDR overlap, quyền/region/quota/peer request không phù hợp | CIDR/IPAM, control-plane error/audit |
-| A↔B và B↔C chạy, A↔C timeout | Giả định transitivity sai | Direct peering vs transit architecture |
-| Chỉ một subnet không kết nối | Subnet route table hoặc NSG/ACL khác | Effective routes và policy ở subnet đó |
-| Connection lúc được lúc không | Multi-AZ route/policy khác, LB/backend health | Per-node/AZ flow, config diff |
-| SSH/DB từ peer bị deny | Đây có thể là policy đúng | Xác nhận use case, không vội mở cổng |
-| DNS trả public IP thay private | Private zone chưa liên kết hoặc split DNS/fallback | Resolver query nguồn cụ thể |
-| DNS đúng nhưng TLS SAN mismatch | Hostname/CA/SNI sai hoặc service identity khác | TLS handshake validation |
-| IPv4 deny nhưng IPv6 kết nối được | IPv6 route/ACL/AAAA chưa kiểm soát | IPv6 effective routes & policy |
-| Ứng dụng large response treo | MTU/MSS, Path MTU Discovery qua VPN | Packet size, ICMP/PTB, TCP/QUIC stats |
-| VPN tunnel up nhưng không truy cập | Routes/BGP import/filter, SG, DNS hoặc NAT | Tunnel routes, flow logs, identity |
-| Failover hybrid gây outage | Asymmetric return route, BGP convergence, backup policy khác | Primary/secondary effective paths |
-| Prod data bytes tăng sang peer | Data transfer hợp lệ/không hợp lệ, backup, batch | Application audit, flow, data owner, DLP |
-| Hub firewall không ghi flow | Traffic bypass hub, log coverage gap, capture lỗi | Effective path và collector health |
-| Một IP peer không xác định owner | NAT, ephemeral IP, shared service, dynamic workloads | NAT mappings, instance/ENI inventory, timestamps |
-| SG rule đề cập peer SG nhưng không có hiệu lực | Cross-account/reference không được hỗ trợ theo topology | Product constraints, effective rules/tests |
-| Gateway trả lỗi sau peering | TLS/mTLS, Host/authority, API authorization | Per-hop proxy/gateway logs |
-| Costs tăng sau peering mới | Inter-region egress, transit/firewall data processing | Bill/flow by path, architecture review |
-| Một peering bị xóa làm nhiều service lỗi | Hidden dependencies, DR backup use | Service inventory, logs, route dependency graph |
+| Peering shows connected but TCP times out | Missing effective route, return path, SG/NSG deny | Routes on both sides, firewall/flow logs |
+| Cannot create peering | CIDR overlap, insufficient permissions/region/quota/request mismatch | CIDR/IPAM, control-plane error/audit |
+| A↔B and B↔C work, A↔C times out | False transitivity assumption | Direct peering vs. transit architecture |
+| Only one subnet cannot connect | Different subnet route table or NSG/ACL | Effective routes and policies on that subnet |
+| Intermittent connectivity | Differing multi-AZ routes/policies, LB/backend health | Per-node/AZ flows, config diff |
+| SSH/DB from peer is denied | May be working as designed | Confirm use case before opening ports |
+| DNS returns public IP instead of private | Private zone unlinked or split DNS/fallback | Resolver query from specific source |
+| DNS correct but TLS SAN mismatch | Wrong hostname/CA/SNI or different service identity | TLS handshake validation |
+| IPv4 denied but IPv6 connects | Uncontrolled IPv6 routes/ACLs/AAAA records | IPv6 effective routes & policies |
+| Large application responses hang | MTU/MSS, Path MTU Discovery across VPN | Packet sizes, ICMP/PTB, TCP/QUIC stats |
+| VPN tunnel up but no access | BGP import/filter routes, SG, DNS, or NAT | Tunnel routes, flow logs, identity |
+| Hybrid failover causes outage | Asymmetric return route, BGP convergence, different backup policy | Primary/secondary effective paths |
+| Prod data bytes spike toward peer | Legitimate or illegitimate transfer, backup, batch | Application audit, flows, data owner, DLP |
+| Hub firewall logs show no flows | Traffic bypasses hub, log coverage gap, capture error | Effective paths and collector health |
+| Peer IP owner unidentified | NAT, ephemeral IP, shared service, dynamic workloads | NAT mappings, instance/ENI inventory, timestamps |
+| SG rule references peer SG with no effect | Cross-account reference unsupported for topology | Product constraints, effective rules/tests |
+| Gateway errors after peering | TLS/mTLS, Host/authority, API authorization | Per-hop proxy/gateway logs |
+| Costs rise after new peering | Inter-region egress, transit/firewall data processing | Billing/flow by path, architecture review |
+| Deleting one peering breaks services | Hidden dependencies, DR backup usage | Service inventory, logs, route dependency graph |
 
-### 16.3. Khi ứng dụng báo 403/401
+### 16.3. When the application returns 403/401
 
-HTTP 401/403 có thể là kết quả **authorization hoạt động đúng**. Nếu service trả được HTTP response, thường network/TLS đã hoàn thành đủ để ứng dụng phản hồi. Không sửa peering route hoặc mở SG rộng hơn chỉ để đổi 403 thành 200.
+HTTP 401/403 may indicate **authorization is working properly**. If the service returned an HTTP response, network and TLS generally completed far enough for the application to respond. Never modify peering routes or widen SGs just to turn 403 into 200.
 
-Phân tích:
+Analyze:
 
-- Principal OAuth/IAM/mTLS có đúng không?
-- Resource/tenant/API scope có được cấp không?
-- Token/certificate còn hạn? Audience/issuer đúng?
-- Gateway/mesh có truyền identity với nguồn tin cậy không?
-- Backend policy có thể vừa thay ngoài network change không?
+- Is the OAuth/IAM/mTLS principal correct?
+- Are resource/tenant/API scopes granted?
+- Is the token/certificate unexpired, with valid audience/issuer?
+- Does the gateway/mesh propagate identity from a trusted source?
+- Did backend policy change independently of network changes?
 
-Nếu HTTP response thực chất từ **proxy/gateway chứ không phải backend**, phải xác định đúng nơi phát 403; một WAF rule có thể chặn trước ứng dụng.
+If the HTTP response came from a **proxy/gateway rather than the backend**, pinpoint the exact component issuing 403; a WAF rule may be blocking before the app.
 
-### 16.4. Khi VPN/BGP có route nhưng TCP vẫn timeout
+### 16.4. When VPN/BGP has routes yet TCP still times out
 
-Một VPN tunnel có thể hoạt động và BGP có routes, nhưng firewall chặn đích. Ngược lại một route có thể được học nhưng chọn next hop khác vì policy/priorities.
+A VPN tunnel can be up and BGP can exchange routes while a firewall blocks the destination. Conversely, a route may be learned while another next hop wins due to policies or priorities.
 
-Thứ tự:
+Order of checks:
 
-1. Xem prefix được quảng bá/import và route effective từ workload nguồn.
-2. Xem route trả lời và NAT mapping phía on-prem/cloud.
-3. Kiểm tra firewall/SG/NSG, cả stateless và stateful semantics.
-4. Kiểm tra MTU/MSS nếu lỗi phụ thuộc packet size.
-5. Thử TLS server certificate/hostname và workload identity đúng.
-6. Kiểm tra application listener và readiness.
+1. Inspect advertised/imported prefixes and effective routes from the source workload.
+2. Inspect return routes and NAT mappings on both on-prem and cloud sides.
+3. Check firewalls/SGs/NSGs, considering both stateless and stateful semantics.
+4. Check MTU/MSS if failures correlate with packet size.
+5. Verify TLS server certificates/hostnames and workload identities.
+6. Check application listener state and readiness.
 
-Đừng dùng IPsec tunnel “UP” làm một kết luận rằng **mọi subnet selector/service đều reachable**.
+Never treat an IPsec tunnel showing "UP" as proof that **all subnet selectors and services are reachable**.
 
-### 16.5. Khi cùng service hoạt động ở một region nhưng lỗi region khác
+### 16.5. When the same service works in one region but fails in another
 
-Những điểm cần xem:
+Check:
 
-- CIDR/IPv6 route table khác nhau giữa AZ/regions.
-- Transit attachment associations/propagation khác nhau.
-- DNS private zone được attach ở region A nhưng không ở B.
-- Firewall/SG/NSG hoặc network policy chưa deploy đồng bộ.
-- mTLS trust store/CA và certificate SAN của service DR khác.
-- Cloud egress/NAT source IP thay khi failover, bị deny bởi ứng dụng.
-- Flow log exporter chỉ bật ở một vùng, tạo sai lệch quan sát.
+- Differing CIDR/IPv6 route tables across AZs/regions.
+- Differing transit attachment associations/propagations.
+- Private DNS zone attached in region A but missing in region B.
+- Firewall/SG/NSG or network policies not deployed consistently.
+- Differing mTLS trust stores/CAs or certificate SANs on the DR service.
+- Cloud egress/NAT source IP changing on failover and getting denied by the target app.
+- Flow log exporter enabled in only one region, skewing visibility.
 
-Đối chiếu **effective config per-region** thay vì chỉ so hai file IaC được kỳ vọng giống nhau.
+Compare **effective per-region configuration** rather than assuming two supposedly identical IaC files behave the same.
 
-### 16.6. Khi nghi route leak hoặc unauthorized peering
+### 16.6. Suspected route leak or unauthorized peering
 
-Đây là sự kiện liên quan cả security và availability:
+This affects both security and availability:
 
-1. Xác nhận **control-plane audit event**, actor, action time, target attachment/route/SG.
-2. Kiểm tra **effective reachability** đã thay đổi hay chỉ là config drift chưa áp.
-3. Phân loại các tài sản bị phơi lộ: production DB/admin, identity, secrets, regulated data.
-4. Đối chiếu flow/firewall/DNS/app logs đúng thời điểm để tìm access thực tế.
-5. Chọn containment theo mức rủi ro: **revert route, block SG/NSG, remove unexpected propagation**, hoặc cô lập attachment có phê duyệt.
-6. Kiểm tra liệu còn **alternate path** qua private endpoint, VPN, Internet egress hoặc direct peering.
-7. Xác minh allowed flows vẫn hoạt động; lưu evidence và xử lý root cause IAM/IaC.
+1. Confirm the **control-plane audit event**, actor, timestamp, and target attachment/route/SG.
+2. Determine whether **effective reachability** actually changed or it was unapplied config drift.
+3. Classify exposed assets: production DB/admin, identity, secrets, regulated data.
+4. Correlate flow/firewall/DNS/app logs around the event window to look for actual access.
+5. Select risk-appropriate containment: **revert routes, block SG/NSG, remove unexpected propagation**, or isolate the attachment with approval.
+6. Check for **alternate paths** via private endpoints, VPNs, Internet egress, or direct peering.
+7. Verify legitimate flows remain operational; preserve evidence and remediate IAM/IaC root causes.
 
-**Không coi một route đã được xóa là đủ chứng minh sự cố đã hết** nếu vẫn còn peering khác, NAT, private endpoint hoặc cached DNS dẫn traffic qua đường khác.
+**Do not treat deleting one route as proof the incident is over** if another peering link, NAT, private endpoint, or cached DNS still carries traffic along another path.
 
-## 17. Tình huống vận hành thực tế
+## 17. Real-world operational scenarios
 
-### Tình huống A — Dev peering Prod để thử API và vô tình mở rộng database exposure
+### Scenario A — Dev peers with Prod to test an API and accidentally widens database exposure
 
-Một nhóm development cần truy cập Orders read-only API trong production. Để tiện test, họ đề nghị peering giữa VPC Dev và VPC Prod, rồi mở security group database **TCP/5432 từ 10.20.0.0/16** vì “bị timeout”.
+A development team needs to call the Orders read-only API in production. For testing convenience, they request peering between VPC Dev and VPC Prod, then open the database security group on **TCP/5432 from `10.20.0.0/16`** because connections "timed out".
 
-**Phân tích:** yêu cầu chỉ là API, không có lý do cấp database direct access. TCP timeout có thể do deny policy **đúng thiết kế**, không phải lỗi cần sửa. Giải pháp:
+**Analysis:** the requirement is API access only; there is no reason to grant direct database access. The TCP timeout was likely the deny policy **working by design**, not a bug. Remediation:
 
-1. Xác minh service cần truy cập đúng URL/mTLS/API identity.
-2. Cho phép **đúng nguồn dev workload được duyệt → API TCP/443** hoặc private service endpoint phù hợp.
-3. Giữ deny Dev→Prod DB/admin; chạy negative tests.
-4. Audit SG change và owner; thu hồi rule database rộng nếu đã tạo.
-5. Khi phát triển xong, review/xóa quyền tạm có thời hạn.
+1. Verify the exact target service URL/mTLS/API identity needed.
+2. Allow **only the approved dev workload source → API TCP/443**, or use an appropriate private service endpoint.
+3. Keep Dev→Prod DB/admin denied; run negative tests.
+4. Audit SG changes and ownership; revoke the broad database rule immediately.
+5. Once testing finishes, review and remove time-bound temporary permissions.
 
-**Bài học:** route tới toàn VPC không cấp quyền toàn subnet, và “private network” không miễn yêu cầu authorization.
+**Lesson:** a route to an entire VPC does not grant access to all subnets, and "private network" does not waive authorization.
 
-### Tình huống B — Peering A–B và B–C nhưng Reporting không thấy Shared Services
+### Scenario B — Peering A–B and B–C exists, yet Reporting cannot reach Shared Services
 
-Orders VPC-A có peering tới Reporting VPC-B. Reporting VPC-B có peering tới Shared VPC-C. Team A giả định app trong A có thể truy cập C bằng cách đi qua B; ứng dụng timeout.
+Orders VPC-A peers with Reporting VPC-B. Reporting VPC-B peers with Shared VPC-C. Team A assumes an app in A can reach C through B; connections time out.
 
-**Phân tích:** **non-transitive peering** là nguyên nhân có khả năng. Muốn A↔C, thiết kế direct peering A–C hoặc kết nối qua transit gateway/hub forwarding được hỗ trợ theo chính sách. Không cố sửa bằng cách thêm rule allow all ở B nếu nền tảng không cho transit; chỉ mở firewall không tự tạo route hợp lệ.
+**Analysis:** **non-transitive peering** is the likely cause. To enable A↔C, design direct peering A–C or route through a policy-supported transit gateway/hub with forwarding. Do not try to fix it with "allow all" rules in B if the platform forbids transit; firewall rules alone do not create valid forwarding routes.
 
-### Tình huống C — Công ty mua lại một đơn vị có cùng CIDR 10.0.0.0/16
+### Scenario C — Acquired company shares CIDR `10.0.0.0/16`
 
-Hai mạng đều dùng 10.0.0.0/16, nhiều ứng dụng dùng IP literals. Đội kỹ thuật muốn tạo peering trực tiếp để tích hợp HR và ERP.
+Both networks use `10.0.0.0/16`, and multiple apps hardcode IP literals. Engineering wants direct peering to integrate HR and ERP.
 
-**Phân tích:** CIDR overlap khiến địa chỉ không phân biệt được theo đích từ cùng một routing domain, và nhiều peering products từ chối tình huống. Lựa chọn:
+**Analysis:** CIDR overlap makes destinations ambiguous within a single routing domain, and many peering products disallow it outright. Options:
 
-- **Renumbering** theo kế hoạch/IPAM.
-- Expose các API hẹp qua **private service endpoint/gateway** thay vì toàn-network peering.
-- Dùng NAT/translation riêng khi có use case và product hỗ trợ, với DNS/flow mapping được kiểm soát.
-- Phân đoạn trust tier và kiểm tra account ownership trước khi nhập mạng.
+- Planned **renumbering** under IPAM.
+- Expose narrow APIs via **private service endpoints/gateways** instead of full-network peering.
+- Use dedicated NAT/translation where use cases and products support it, with controlled DNS/flow mappings.
+- Segment trust tiers and audit account ownership before merging networks.
 
-**Không thêm route mơ hồ và giả định routing engine tự biết 10.0.0.10 là máy của công ty nào.**
+**Do not add ambiguous routes assuming the routing engine will guess which company owns `10.0.0.10`.**
 
-### Tình huống D — Hub-and-spoke bị route propagation leak
+### Scenario D — Hub-and-spoke suffers a route propagation leak
 
-Một transit hub nối Prod, Dev và một partner network. Sau thay đổi policy, bảng route của Dev học thêm prefix **10.10.30.0/24** thuộc database subnet production.
+A transit hub connects Prod, Dev, and a partner network. After a policy change, Dev's route table learns prefix **`10.10.30.0/24`**, belonging to the production database subnet.
 
-**Phân tích:** đây là sự mở rộng reachability cần review, dù database firewall vẫn có thể deny. Đội NOC/SOC cần:
+**Analysis:** this expands reachability and requires review even if the database firewall still denies traffic. NOC/SOC must:
 
-1. Xác định attachment nào advertise/import prefix.
-2. Kiểm tra route domain association và policy change.
-3. Đối chiếu SG/NSG, database listeners và flow logs.
-4. Thu hồi propagation sai scope và test Dev→DB deny.
-5. Audit actor, pipeline và policy-as-code regression.
+1. Identify which attachment advertised/imported the prefix.
+2. Inspect route domain associations and policy changes.
+3. Cross-check SGs/NSGs, database listeners, and flow logs.
+4. Revoke mis-scoped propagation and test Dev→DB deny.
+5. Audit the actor, pipeline, and policy-as-code regressions.
 
-**Bài học:** không chỉ nhìn attachment count; **effective route graph** mới cho biết mạng nào có thể đi tới mạng nào.
+**Lesson:** look beyond attachment counts; the **effective route graph** shows which networks can actually reach which.
 
-### Tình huống E — DNS private zone của staging đè production name
+### Scenario E — Staging private DNS zone overrides production name
 
-Một private zone dùng chung hostname **orders.internal.example.test** được attach thêm vào Production VPC, vô tình làm resolver trả IP của staging. Một số clients báo TLS certificate error, số khác nhận dữ liệu synthetic.
+A private zone hosting **`orders.internal.example.test`** is attached to the Production VPC, causing resolvers to return staging IPs. Some clients report TLS certificate errors while others receive synthetic data.
 
-**Phân tích:** sự cố thuộc **DNS namespace/control plane**, không phải cứ liên quan peering là peering hỏng. Cần kiểm tra zone associations, forwarding rules, authoritative records và TLS SAN/mTLS. **Không tắt TLS hostname verification** để làm cho client kết nối với staging. Sau sửa, test từ nhiều subnet/regions và tính tới TTL/cache.
+**Analysis:** this is a **DNS namespace/control-plane incident**; involving peering does not mean peering broke. Check zone associations, forwarding rules, authoritative records, and TLS SAN/mTLS checks. **Never disable TLS hostname verification** so clients connect to staging. After fixing, test across subnets/regions accounting for TTL/caching.
 
-### Tình huống F — Primary private circuit fail, backup VPN đưa traffic qua đường ít kiểm soát
+### Scenario F — Primary private circuit fails; backup VPN routes traffic through a less-monitored path
 
-Cloud data center traffic bình thường đi private circuit + central firewall. Khi primary down, BGP chuyển sang VPN backup nhưng một phần traffic được route thẳng tới production app, bỏ qua inspection.
+Cloud–data center traffic normally traverses a private circuit + central firewall. When primary drops, BGP fails over to a backup VPN, but part of the traffic routes directly to production apps, bypassing inspection.
 
-**Phân tích:** kiến trúc DR chưa có **policy parity**. Cần so effective routes và firewall path cả hai chế độ, bảo đảm stateful return traffic; không chỉ test “VPN tunnel up”. Thực hiện game day trong khung được phê duyệt, giám sát route changes, MTU và session continuity. Nếu backup không thể đáp ứng controls bắt buộc, phải có quyết định an ninh/availability rõ thay vì mặc định mở mọi traffic.
+**Analysis:** the DR architecture lacks **policy parity**. Compare effective routes and firewall paths in both modes and verify stateful return paths rather than just testing "VPN tunnel up". Run authorized game days monitoring route changes, MTU, and session continuity. If the backup link cannot meet mandatory controls, record an explicit security/availability decision instead of opening traffic blindly.
 
-### Tình huống G — Flow logs cho thấy nhiều bytes Prod→Partner VPC
+### Scenario G — Flow logs show high byte volume Prod→Partner VPC
 
-Security team thấy Prod VPC gửi lượng lớn bytes sang Partner VPC lúc nửa đêm. Dữ liệu có thể là backup/ETL hợp lệ hoặc luồng exfiltration.
+Security observes Prod VPC sending large byte volumes to Partner VPC at midnight. It could be an authorized backup/ETL job or data exfiltration.
 
-**Phân tích:** không đủ chứng cứ để kết luận dữ liệu nào bị lấy chỉ từ flow bytes. Cần:
+**Analysis:** flow byte counts alone cannot prove what data left. You must:
 
-- Đối chiếu batch schedule và business owner.
-- Kiểm tra source workload/process, target service identity, TLS/API/database logs.
-- Xem data classification và DLP/audit khả dụng.
-- So với baseline theo site, thời điểm, protocol và port.
-- Đánh giá network egress từ Partner VPC ra ngoài Internet.
+- Cross-check batch schedules and business owners.
+- Inspect source workload/process, target service identity, and TLS/API/database logs.
+- Review data classification and available DLP/audit logs.
+- Compare against baselines by site, time window, protocol, and port.
+- Evaluate outbound network egress from Partner VPC to the Internet.
 
-Nếu phát hiện flow ngoài policy, có thể **thu hẹp route/SG hoặc service authorization** theo quy trình mà không làm gián đoạn các job hợp lệ không liên quan.
+If out-of-policy flows are found, **narrow routes/SGs or service authorization** through process without breaking unrelated valid jobs.
 
-### Tình huống H — Một peer source IP đang truy cập quản trị nhưng owner không xác định
+### Scenario H — A peer source IP hits management ports, but owner is unknown
 
-Flow log tại Prod thấy 10.20.40.55→10.10.50.10 TCP/22. VPC-B có nhiều containers/VM tự động scale, IP 10.20.40.55 vừa được tái sử dụng.
+Prod flow logs show `10.20.40.55 → 10.10.50.10 TCP/22`. VPC-B runs autoscaling containers/VMs, and `10.20.40.55` was recently recycled.
 
-**Phân tích:** IP đơn lẻ không đủ gắn danh tính người hoặc workload trong mọi thời điểm. Cần network interface/instance allocation logs, Kubernetes pod/IP lifecycle, NAT/ENI mapping, clock sync và IAM/EDR data theo thời điểm. Xem **flow decision allow/deny** trước khi suy có SSH session thành công. **Giới hạn management access ngay từ policy** thay vì trông chờ luôn biết IP thuộc ai.
+**Analysis:** a standalone IP cannot always identify a human or workload across time. Check network interface/instance allocation logs, Kubernetes pod/IP lifecycle, NAT/ENI mappings, clock sync, and IAM/EDR records for that timestamp. Verify **allow/deny flow decision** before assuming an SSH session succeeded. **Restrict management access in policy upfront** rather than counting on always attributing IPs after the fact.
 
-### Tình huống I — VPC flow logs im lặng sau migration nhưng app vẫn hoạt động
+### Scenario I — VPC flow logs go silent post-migration while apps still work
 
-Một nhóm chuyển networking resource sang VPC mới; dashboard không còn report traffic giữa peer networks nên kết luận các kết nối cũ đã hết sử dụng và đề xuất xóa attachment.
+A team migrates networking resources into a new VPC; dashboards show zero peer traffic, leading them to assume old links are unused and propose deleting the attachment.
 
-**Phân tích:** log collector/exporter có thể chưa bật hoặc thiếu quyền với network mới. Cần kiểm tra health, effective routing, application requests và owner dependency. Không dùng **absence of logs** như bằng chứng chắc chắn không còn traffic; xóa peering có thể làm DR path hoặc API critical hỏng.
+**Analysis:** log collectors/exporters may not be enabled or lack permissions in the new network. Check collector health, effective routing, application requests, and owner dependencies. Never treat **absence of logs** as proof of zero traffic; deleting peering could sever a DR path or critical API.
 
-### Tình huống J — IPv6 tạo đường đi ngoài chính sách IPv4
+### Scenario J — IPv6 creates a path outside IPv4 policy
 
-Một ứng dụng dual-stack có AAAA record trỏ đến IPv6 endpoint. SG/NSG chỉ review IPv4 CIDR, khiến traffic IPv6 từ một peer có đường được phép ngoài dự kiến.
+A dual-stack app has an AAAA record pointing to an IPv6 endpoint. SG/NSG reviews covered only IPv4 CIDRs, allowing peer IPv6 traffic through unexpectedly.
 
-**Phân tích:** review IPv6 peering/routing, firewall, DNS AAAA, EDR/app logs và exposure. Chạy negative tests với IPv6 từ nguồn không được cấp quyền; đồng bộ **mục tiêu an ninh** giữa IPv4 và IPv6, không chỉ copy rules máy móc.
+**Analysis:** review IPv6 peering/routing, firewalls, DNS AAAA records, EDR/app logs, and exposure. Run negative tests with IPv6 from unauthorized sources; align **security intent** between IPv4 and IPv6 rather than copying rules blindly.
 
-### Tình huống K — Peering tồn tại hai năm sau khi nhà thầu rời dự án
+### Scenario K — Peering persists two years after contractor departure
 
-Nhà thầu từng được cấp peering và DNS forwarding tới một VPC integration. Dự án đã kết thúc, nhưng attachment, SG allowlist và API tokens vẫn tồn tại.
+A contractor received peering and DNS forwarding to an integration VPC. The project ended, yet attachments, SG allowlists, and API tokens remain active.
 
-**Phân tích:** đây là **lỗi lifecycle/offboarding**. Điều tra owner, dependencies, logs, credential validity và đường khác có thể dùng; sau đó:
+**Analysis:** this is an **offboarding/lifecycle failure**. Investigate owners, dependencies, logs, credential validity, and alternate paths; then:
 
-1. Thu hồi token/cert/service principal được cấp cho nhà thầu.
-2. Xóa/thu hẹp route/SG/NSG/endpoint permissions theo change control.
-3. Gỡ peering, DNS forwarding và private zone associations không còn cần.
-4. Chạy regression/deny tests và xác minh không ảnh hưởng dịch vụ khác.
-5. Bổ sung expiry/review và automated drift alerts.
+1. Revoke contractor tokens, certificates, and service principals.
+2. Remove/narrow routes, SGs/NSGs, and endpoint permissions under change control.
+3. Decommission unneeded peering, DNS forwarding, and private zone associations.
+4. Run regression/deny tests confirming no disruption to other services.
+5. Add expiry/review dates and automated drift alerts.
 
-### Tình huống L — Peering tốt nhưng HTTPS tới backend 502
+### Scenario L — Peering is healthy, but HTTPS to backend returns 502
 
-Một API gateway ở VPC-A gọi service trong VPC-B qua peering. L4 connection và route đều hoạt động, nhưng proxy trả HTTP 502 sau khi backend certificate đổi CA.
+An API gateway in VPC-A calls a service in VPC-B across peering. L4 connectivity and routing work, yet the proxy returns HTTP 502 after the backend certificate switched CAs.
 
-**Phân tích:** lỗi có thể nằm ở **TLS backend verification**, không phải peering. Kiểm tra CA/trust store, SAN/SNI và TLS B, cập nhật chứng chỉ đúng. **Không nới peering/firewall hoặc tắt TLS verify** để sửa lỗi thuộc PKI.
+**Analysis:** the fault likely lies in **backend TLS verification**, not peering. Inspect CA/trust stores, SAN/SNI, and TLS on side B, updating certificates properly. **Never loosen peering/firewalls or disable TLS verification** to work around a PKI issue.
 
-### Tình huống M — Một CIDR rộng được quảng bá làm thay route egress
+### Scenario M — A broad CIDR advertisement alters egress routing
 
-Data center router đưa vào BGP prefix 10.0.0.0/8 hoặc 0.0.0.0/0 mà cloud transit không có filter phù hợp. Một số service có đường đi khác trước; IDS/IPS tại expected hub không còn logs, SLA giảm.
+A data center router injects BGP prefix `10.0.0.0/8` or `0.0.0.0/0` without adequate cloud transit filtering. Several services shift paths; IDS/IPS at the expected hub stops seeing logs, and SLA degrades.
 
-**Phân tích:** cần tìm **effective longest-prefix/route priority**, BGP import/export rules, route-table association và next hop thực. Thực hiện rollback advertisement/import theo phạm vi được duyệt, test cả request/response, IPv6 và policy inspection. Không suy outage chỉ do firewall vì có route drift.
+**Analysis:** determine **effective longest-prefix/route priority**, BGP import/export rules, route-table associations, and actual next hops. Roll back the advertisement/import within approved scope and test requests/responses, IPv6, and inspection policies. Do not blame firewalls alone when route drift occurred.
 
-### Tình huống N — Private endpoint ngăn peering rộng nhưng cấp quyền dịch vụ quá mức
+### Scenario N — Private endpoint avoids broad peering but over-privileges service permissions
 
-Đội Analytics thay full VPC peering bằng private endpoint tới object storage, nhưng endpoint/resource policy lại cho Analytics service account quyền đọc mọi bucket của production.
+Analytics replaces full VPC peering with a private endpoint to object storage, yet the endpoint/resource policy grants the Analytics service account read access across all production buckets.
 
-**Phân tích:** network surface đã thu hẹp nhưng **resource permissions vẫn quá rộng**. Cần sửa IAM/resource policy, scope bucket/object/prefix và data classification. Đây là ví dụ **private networking không thay authorization**.
+**Analysis:** the network surface narrowed, yet **resource permissions remain too broad**. Fix IAM/resource policies, scope buckets/objects/prefixes, and enforce data classification. This illustrates that **private networking does not replace authorization**.
 
-## 18. Checklist kiểm tra peering và network extension
+## 18. Peering and network extension checklist
 
-### 18.1. Governance và quy hoạch
+### 18.1. Governance and planning
 
-- [ ] Mỗi peering/transit/VPN/private endpoint có **owner, purpose, peer identity, region, account/project/subscription và ticket**.
-- [ ] CIDR IPv4/IPv6 được quản lý qua **IPAM**, tránh overlap/ambiguous routes.
-- [ ] Chọn direct peering, hub/transit, VPN, private circuit hay private endpoint theo **đúng use case**.
-- [ ] Có phân loại prod/dev/partner/on-prem/management **trust tiers**.
-- [ ] Có approval/IaC/policy-as-code cho create/accept peering, route, firewall và DNS changes.
-- [ ] Không cho app service accounts quyền sửa route/attachment/SG/NSG nếu không cần.
-- [ ] Có audit log ở control plane và alert thay đổi ngoài ticket/change window.
-- [ ] Có thời hạn review/thu hồi của peering tạm, contractor/partner và môi trường acquired.
+- [ ] Every peering/transit/VPN/private endpoint has an **owner, purpose, peer identity, region, account/project/subscription, and ticket**.
+- [ ] IPv4/IPv6 CIDRs are managed via **IPAM**, avoiding overlaps and ambiguous routes.
+- [ ] Direct peering, hub/transit, VPN, private circuit, or private endpoint is chosen for the **right use case**.
+- [ ] **Trust tiers** exist separating prod, dev, partner, on-prem, and management.
+- [ ] Approvals, IaC, and policy-as-code govern create/accept peering, route, firewall, and DNS changes.
+- [ ] App service accounts cannot modify routes/attachments/SGs/NSGs unnecessarily.
+- [ ] Control-plane audit logs exist with alerts for out-of-ticket or out-of-window edits.
+- [ ] Expiration/review cycles cover temporary, contractor/partner, and acquired-environment peerings.
 
-### 18.2. Routes và connectivity
+### 18.2. Routes and connectivity
 
-- [ ] Đã xác nhận tính **non-transitive** hoặc transit forwarding theo đúng sản phẩm/topology.
-- [ ] Route tables hai đầu, return path, prefix specificity và effective next hop đã được kiểm tra.
-- [ ] Transit attachment associations/propagations tách các routing domains nhạy cảm.
-- [ ] Không nhận **0.0.0.0/0, ::/0 hoặc prefix broad** ngoài thiết kế.
-- [ ] Đường primary/secondary VPN/circuit có **routing và security policy parity**.
-- [ ] Kiểm tra IP overlap và NAT/translation mapping nếu cần.
-- [ ] Kiểm tra stateful firewall symmetry, NAT/conntrack và MTU/MSS cho đường tunnel.
-- [ ] Không bỏ quên **IPv6 routes/SG/NSG/DNS AAAA**.
-- [ ] Kiểm tra route bypass trung tâm qua direct peering, Internet hoặc private endpoint.
+- [ ] **Non-transitivity** or transit forwarding behavior is confirmed per actual product/topology.
+- [ ] Route tables on both sides, return paths, prefix specificity, and effective next hops are verified.
+- [ ] Transit attachment associations/propagations isolate sensitive routing domains.
+- [ ] No unintended **`0.0.0.0/0`, `::/0`, or broad prefixes** are accepted.
+- [ ] Primary and secondary VPN/circuit paths maintain **routing and security policy parity**.
+- [ ] IP overlap and NAT/translation mappings are verified where needed.
+- [ ] Stateful firewall symmetry, NAT/conntrack, and tunnel MTU/MSS are tested.
+- [ ] **IPv6 routes, SGs/NSGs, and DNS AAAA records** are included.
+- [ ] Bypasses around central inspection via direct peering, Internet, or private endpoints are checked.
 
-### 18.3. Security policy và identity
+### 18.3. Security policy and identity
 
-- [ ] Chỉ cho phép **đúng source workload/subnet → destination service/port**.
-- [ ] Dev/partner/guest/IoT **không truy cập production DB/admin** ngoài ngoại lệ được kiểm soát.
-- [ ] Egress policy tại nguồn và ingress policy tại đích tương ứng mục đích.
-- [ ] SG/NSG/NACL/firewall rules được kiểm tra **theo semantics riêng của sản phẩm**.
-- [ ] API có TLS/mTLS peer validation và application authorization độc lập với IP route.
-- [ ] Database và management ports không mở cho toàn peer CIDR.
-- [ ] Private endpoint/service policy giới hạn đúng principal/action/resource.
-- [ ] Origin/private services không có alternate public path gây bypass.
-- [ ] IAM/secrets/certificates từ môi trường partner/dev không mặc định được tin như prod.
+- [ ] Only **specific source workloads/subnets → destination services/ports** are permitted.
+- [ ] Dev/partner/guest/IoT **cannot reach production DB/admin** outside controlled exceptions.
+- [ ] Source egress and destination ingress policies align with intended access.
+- [ ] SG/NSG/NACL/firewall rules are evaluated per **product-specific semantics**.
+- [ ] APIs enforce TLS/mTLS peer validation and application authorization independent of IP routes.
+- [ ] Database and management ports are never opened to an entire peer CIDR.
+- [ ] Private endpoint/service policies constrain principals, actions, and resources.
+- [ ] Origins/private services have no alternate public path causing bypass.
+- [ ] Partner/dev IAM, secrets, and certificates are never trusted equivalently to prod by default.
 
-### 18.4. DNS và hybrid connectivity
+### 18.4. DNS and hybrid connectivity
 
-- [ ] Private DNS zones/resolver rules có owner, TTL/records và association đúng.
-- [ ] Split-horizon DNS được thử từ đúng nguồn/VPC/on-prem/region.
-- [ ] DNS forwarding không loop, không lộ private queries trái mục đích.
-- [ ] Private service hostname trỏ tới đúng private endpoint; TLS SAN/peer identity khớp.
-- [ ] VPN peer identity/crypto policy và key rotation được quản lý.
-- [ ] Dedicated circuit **không được mặc định coi là encrypted application session**.
-- [ ] BGP prefix import/export/route filters có allowlist và alert.
-- [ ] Đường failover hybrid được kiểm tra DNS, route, firewall, MTU, mTLS và logging.
+- [ ] Private DNS zones/resolver rules have accurate owners, TTLs/records, and associations.
+- [ ] Split-horizon DNS is tested from every relevant source/VPC/on-prem/region.
+- [ ] DNS forwarding cannot loop or leak private queries improperly.
+- [ ] Private service hostnames resolve to intended private endpoints; TLS SAN/peer identities match.
+- [ ] VPN peer identity/crypto policies and key rotations are managed.
+- [ ] Dedicated circuits **are not assumed to encrypt application sessions by default**.
+- [ ] BGP prefix import/export/route filters use allowlists and alerting.
+- [ ] Hybrid failover paths are tested for DNS, routing, firewalls, MTU, mTLS, and logging.
 
-### 18.5. Quan sát và phản ứng
+### 18.5. Observability and response
 
-- [ ] Flow logs ở cả hai VPC/VNet/route domains liên quan được bật theo policy và có heartbeat.
-- [ ] Cloud audit logs bao phủ peering, route, SG/NSG, DNS, IAM và endpoint policy changes.
-- [ ] Firewall/IDS/IPS logs phản ánh **đúng các đường đi thật**, không suy mọi traffic qua hub.
-- [ ] Có application logs/identity/request IDs để phân biệt flow allow với API success.
-- [ ] Có alert khi prod→dev/partner mới reachable hoặc có sensitive-port access.
-- [ ] Có cảnh báo khi số BGP prefixes/route propagation hoặc default route thay ngoài baseline.
-- [ ] Có kiểm tra **IPv6 flows và direct path bypass**.
-- [ ] SIEM không chứa passwords, raw tokens, secret keys hoặc payload dữ liệu nhạy cảm không cần.
-- [ ] Có runbook khi nghi data exfil, route leak, unauthorized peering, DNS conflict và mất visibility.
-- [ ] Khi containment có phương án rollback, chỉ gỡ attachment sau khi xác minh dependencies/DR.
+- [ ] Flow logs in both involved VPCs/VNets/route domains are enabled per policy with active heartbeats.
+- [ ] Cloud audit logs cover peering, route, SG/NSG, DNS, IAM, and endpoint policy changes.
+- [ ] Firewall/IDS/IPS logs match **actual traffic paths**, without assuming all flows hit the hub.
+- [ ] Application logs include identity/request IDs distinguishing network flow allow from API success.
+- [ ] Alerts detect new prod↔dev/partner reachability or sensitive-port access.
+- [ ] Alerts trigger on unexpected BGP prefix counts, route propagation, or default route shifts.
+- [ ] **IPv6 flows and direct-path bypasses** are monitored.
+- [ ] SIEM excludes passwords, raw tokens, secret keys, or unnecessary sensitive payloads.
+- [ ] Runbooks exist for suspected data exfil, route leaks, unauthorized peering, DNS conflicts, and lost visibility.
+- [ ] Containment rollback procedures verify dependencies/DR before detaching links.
 
-### 18.6. Bảng nghiệm thu tối thiểu
+### 18.6. Minimum acceptance table
 
-| Hạng mục | Evidence bắt buộc | Đạt khi |
+| Item | Required evidence | Passes when |
 | --- | --- | --- |
-| Peering owner | Asset registry, peer IDs, ticket, approver | Hai phía xác nhận đúng đối tượng và phạm vi |
-| Routing | Effective route cả hai đầu, IPv4/IPv6 | Không có unwanted transit/default route |
-| Firewall | SG/NSG/ACL/NetworkPolicy + allow/deny tests | Sensitive ports và nguồn trái quyền bị deny |
-| Identity | TLS/mTLS/API auth logs | Chỉ principal/scope được cấp phép truy cập |
-| DNS | Query logs từ mỗi nguồn liên quan | Đúng private name/IP/CA, không leak |
-| Hybrid | BGP/tunnel sessions, import/export lists | Route learned/propagated theo policy |
-| HA | Failover test, return path, MTU, app SLO | Backup không bypass security, traffic hợp lệ phục hồi |
-| Logging | Flow/audit/DNS/health timestamps | Không có coverage gaps không được ghi nhận |
-| Lifecycle | Change record, review date, rollback | Có người chịu trách nhiệm và điều kiện thu hồi |
+| Peering owner | Asset registry, peer IDs, ticket, approver | Both sides confirm target and scope |
+| Routing | Effective routes on both ends, IPv4/IPv6 | No unwanted transit or default routes |
+| Firewall | SG/NSG/ACL/NetworkPolicy + allow/deny tests | Sensitive ports and unauthorized sources denied |
+| Identity | TLS/mTLS/API auth logs | Only authorized principals/scopes succeed |
+| DNS | Query logs from each relevant source | Correct private names/IPs/CA, no leaks |
+| Hybrid | BGP/tunnel sessions, import/export lists | Learned/propagated routes match policy |
+| HA | Failover test, return path, MTU, app SLO | Backup does not bypass security; valid traffic recovers |
+| Logging | Flow/audit/DNS/health timestamps | No undocumented coverage gaps |
+| Lifecycle | Change record, review date, rollback | Clear owner and revocation conditions |
 
-**Không nghiệm thu chỉ bằng “Peering status = Active”.** Tối thiểu phải chứng minh một flow hợp lệ hoạt động, các flow cấm bị chặn, route không mở transit ngoài ý định và logging quan sát được thay đổi.
+**Never accept a connection based solely on "Peering status = Active".** At minimum, prove one valid flow works, forbidden flows are denied, routes create no unintended transit, and logging captures changes.
 
-## 19. Bài tập thiết kế và câu hỏi ôn tập
+## 19. Design exercise and review questions
 
-### 19.1. Bài tập kiến trúc: mở kết nối cloud nhưng giữ ranh giới Prod
+### 19.1. Architecture exercise: expanding cloud connectivity while preserving Prod boundaries
 
-Một công ty có:
+A company operates:
 
 ~~~text
 Production Cloud Account:
@@ -1972,200 +1972,200 @@ Partner:
   10.50.0.0/16 (may add new subnets)
 ~~~
 
-Nhu cầu:
+Requirements:
 
-- Analytics chỉ cần **Orders summary API** TCP/443 theo service identity.
-- Dev cần **artifact mirror** và test data synthetic, không được truy cập DB production.
-- Orders API cần gọi một service ERP ở on-prem.
-- Payments API có dữ liệu nhạy cảm, không muốn expose trực tiếp vào Dev/Partner routes.
-- Central Network Security muốn quản lý **egress/inspection**, nhưng không muốn hub trở thành một vùng route all-to-all.
-- Một partner chỉ cần truy cập **Partner API** được phê duyệt; mạng partner có tiêu chuẩn quản trị khác.
-- Production và DR cần failover qua nhiều vùng và kiểm soát IPv6.
+- Analytics only needs the **Orders summary API** on TCP/443 via service identity.
+- Dev needs the **artifact mirror** and synthetic test data, with zero access to production DBs.
+- Orders API must call an on-prem ERP service.
+- Payments API holds sensitive data and must not be exposed directly into Dev/Partner routes.
+- Central Network Security wants centralized **egress/inspection**, without turning the hub into an all-to-all routing zone.
+- A partner only needs access to an approved **Partner API**; the partner network follows different governance standards.
+- Production and DR require multi-region failover and IPv6 controls.
 
-**Yêu cầu nộp:**
+**Deliverables:**
 
-1. Vẽ **network topology** và đánh dấu mỗi peering/transit/VPN/private endpoint, cùng owner.
-2. Chọn **direct peering hay private service endpoint** cho Analytics→Orders; giải thích về blast radius.
-3. Thiết kế **hub route domains** tách Production, Development và Partner; không cho route leaks.
-4. Lập **CIDR/IPAM và IPv6 review**, kể cả nếu Partner bổ sung subnet.
-5. Lập ma trận **10 allow/deny flows** gồm Orders→ERP, Analytics→Orders API, Dev→Artifact, Partner→API và các forbidden DB/admin.
-6. Mô tả **BGP/VPN route advertisements** giữa on-prem và cloud, có prefix filters và DR paths.
-7. Thiết kế **DNS private zone/resolver forwarding**; chứng minh names trả đúng IP khi failover.
-8. Gắn **mTLS/service identity và API authorization** cho Analytics/Partner, không dùng CIDR làm quyền cuối cùng.
-9. Chỉ rõ **điểm đặt firewall/IDS/IPS** và những direct paths có thể bypass hub.
-10. Thiết kế **SIEM alerts** khi route table thêm 0.0.0.0/0 hoặc Dev học Production database prefix.
-11. Viết **rollout/canary/rollback** khi tạo partner connection, gồm offboarding.
-12. Chuẩn bị **DR game day** để chứng minh backup route không mở quyền khác primary.
+1. Draw the **network topology** labeling each peering, transit, VPN, and private endpoint along with owners.
+2. Choose **direct peering vs. private service endpoint** for Analytics→Orders; explain blast radius impact.
+3. Design **hub route domains** separating Production, Development, and Partner to prevent route leaks.
+4. Create a **CIDR/IPAM and IPv6 review**, accounting for potential Partner subnet additions.
+5. Build a matrix of **10 allow/deny flows** covering Orders→ERP, Analytics→Orders API, Dev→Artifact, Partner→API, and forbidden DB/admin paths.
+6. Describe **BGP/VPN route advertisements** between on-prem and cloud with prefix filters and DR paths.
+7. Design **DNS private zones/resolver forwarding**, proving names resolve to proper IPs during failover.
+8. Attach **mTLS/service identity and API authorization** for Analytics/Partner without relying on CIDR as final authorization.
+9. Identify **firewall/IDS/IPS placement** and any direct paths that could bypass the hub.
+10. Design **SIEM alerts** when a route table adds `0.0.0.0/0` or Dev learns a Production database prefix.
+11. Write a **rollout/canary/rollback** plan for onboarding the partner connection, including offboarding.
+12. Prepare a **DR game day** proving backup routes grant no broader permissions than primary.
 
-**Tiêu chí đạt:** không có “mọi VPC nhìn mọi VPC” mặc định; route/SG/NSG và identity đều least-privilege; DNS và IPv6 được xét; hybrid route advertisement có giới hạn; logs đủ để chứng minh allow/deny; rollback không làm production mất kết nối không cần thiết.
+**Passing criteria:** no default "every VPC sees every VPC"; routes/SGs/NSGs and identities follow least privilege; DNS and IPv6 are addressed; hybrid route advertisements are constrained; logs suffice to prove allows/denies; rollback avoids unnecessary production outages.
 
-### 19.2. Câu hỏi tự kiểm tra
+### 19.2. Self-check questions
 
-**Câu 1.** Peering đang ở trạng thái Active có nghĩa hai ứng dụng chắc chắn nói chuyện được không?
+**Q1.** Does a peering link in Active status mean two applications can definitely communicate?
 
-*Gợi ý:* Không. Cần effective routes, firewall/SG/NSG, return path, service listener, DNS và TLS/authorization.
+*Hint:* No. Effective routes, firewalls/SGs/NSGs, return paths, service listeners, DNS, and TLS/authorization are also required.
 
-**Câu 2.** Vì sao A peering B và B peering C không tự có A→C?
+**Q2.** Why don't A peering B and B peering C automatically yield A→C?
 
-*Gợi ý:* Peering trực tiếp phổ biến là non-transitive; transit cần kiến trúc/gateway/forwarding được hỗ trợ và được cấp quyền.
+*Hint:* Common direct peering is non-transitive; transit requires supported and authorized topology/gateways/forwarding.
 
-**Câu 3.** Peering và private endpoint khác nhau thế nào?
+**Q3.** How do peering and a private endpoint differ?
 
-*Gợi ý:* Peering mở quan hệ route giữa các networks; private endpoint thường expose một service/attachment cụ thể với phạm vi quyền riêng.
+*Hint:* Peering establishes route relationships between networks; a private endpoint typically exposes a specific service/attachment with dedicated access scoping.
 
-**Câu 4.** Nếu hai VPC có CIDR overlap, có nên tự thêm route trùng rồi mong hệ thống chọn đúng không?
+**Q4.** If two VPCs have overlapping CIDRs, should you add duplicate routes hoping the system picks the right one?
 
-*Gợi ý:* Không. Cần IPAM, renumbering, NAT/translation hoặc service-level architecture được thiết kế.
+*Hint:* No. You need IPAM, renumbering, NAT/translation, or a designed service-level architecture.
 
-**Câu 5.** Vì sao longest-prefix match có thể làm traffic bypass firewall?
+**Q5.** Why can longest-prefix match cause traffic to bypass a firewall?
 
-*Gợi ý:* Route prefix cụ thể hơn có thể thắng tuyến rộng hơn tới inspection hub; cần review effective routing và product priorities.
+*Hint:* A more specific route prefix can beat a broader route pointing to the inspection hub; review effective routing and product priorities.
 
-**Câu 6.** Một route từ VPC-A tới VPC-B đủ để TCP connection hoàn thành không?
+**Q6.** Is a route from VPC-A to VPC-B sufficient for a TCP connection to complete?
 
-*Gợi ý:* Không. Còn route return, firewall/state, listener, NAT/MTU và authorization.
+*Hint:* No. Return routes, firewalls/state, listeners, NAT/MTU, and authorization are still required.
 
-**Câu 7.** Security group stateful khác stateless network ACL ở điểm gì?
+**Q7.** How does a stateful security group differ from a stateless network ACL?
 
-*Gợi ý:* Return traffic có thể được connection tracking cho phép theo state ở nhóm stateful; ACL stateless cần xét rules chiều trả lời/ephemeral ports.
+*Hint:* Stateful controls can permit return traffic via connection tracking; stateless ACLs require explicit rules for return traffic and ephemeral ports.
 
-**Câu 8.** IPv4 deny policy có tự chặn kết nối qua IPv6 không?
+**Q8.** Does an IPv4 deny policy automatically block IPv6 connections?
 
-*Gợi ý:* Không. Cần xem IPv6 routes, AAAA DNS records và firewall/SG/NSG IPv6.
+*Hint:* No. Check IPv6 routes, AAAA DNS records, and IPv6 firewall/SG/NSG rules.
 
-**Câu 9.** VPC-A có private DNS record trả IP 10.20.20.20 của VPC-B; đây có phải chứng cứ peering cho phép truy cập không?
+**Q9.** VPC-A has a private DNS record returning VPC-B IP `10.20.20.20`; is that proof peering permits access?
 
-*Gợi ý:* Không. DNS name resolution và network reachability là hai lớp riêng.
+*Hint:* No. DNS name resolution and network reachability are separate layers.
 
-**Câu 10.** Làm thế nào phát hiện DNS private zone bị share nhầm vào production?
+**Q10.** How do you detect a private DNS zone mistakenly shared into production?
 
-*Gợi ý:* Review zone associations/forwarding rules, cloud audit logs, queries từ từng VPC, hostname/TLS SAN và test đúng namespace.
+*Hint:* Review zone associations/forwarding rules, cloud audit logs, per-VPC queries, hostnames/TLS SANs, and test exact namespaces.
 
-**Câu 11.** Một VPN tunnel hoạt động có chứng minh mọi subnet on-prem reachable không?
+**Q11.** Does an active VPN tunnel prove every on-prem subnet is reachable?
 
-*Gợi ý:* Không. Cần route selectors/BGP advertisements, firewall/return path, DNS và service policy.
+*Hint:* No. Route selectors/BGP advertisements, firewalls/return paths, DNS, and service policies are still required.
 
-**Câu 12.** Dedicated private circuit có mặc định bảo vệ thông tin ứng dụng bằng TLS/mTLS không?
+**Q12.** Does a dedicated private circuit protect application data with TLS/mTLS by default?
 
-*Gợi ý:* Không. Đây là loại đường kết nối; encryption/peer identity ứng dụng hoặc IPsec phải được thiết kế riêng khi cần.
+*Hint:* No. It is a link type; application encryption/peer identity or IPsec must be designed explicitly where needed.
 
-**Câu 13.** Route leak 0.0.0.0/0 từ data center có thể gây vấn đề gì?
+**Q13.** What problems can a `0.0.0.0/0` route leak from a data center cause?
 
-*Gợi ý:* Thay default next hop, bypass egress inspection hoặc blackhole traffic; cần prefix filters/route policy.
+*Hint:* Alters default next hop, bypasses egress inspection, or blackholes traffic; requires prefix filters and route policies.
 
-**Câu 14.** Nếu central hub có firewall, có chắc mọi direct VPC peering traffic đi qua nó không?
+**Q14.** If a central hub has a firewall, does all direct VPC peering traffic definitely pass through it?
 
-*Gợi ý:* Không. Phải xem effective routes, alternate paths, DNS/private endpoints và log coverage.
+*Hint:* No. Check effective routes, alternate paths, DNS/private endpoints, and log coverage.
 
-**Câu 15.** Vì sao chỉ mở TCP/443 qua peering chưa đủ để cấp quyền cho Reporting đọc Orders?
+**Q15.** Why is opening TCP/443 across peering insufficient to authorize Reporting to read Orders?
 
-*Gợi ý:* TLS peer identity, API authentication và application scope còn phải được xác minh.
+*Hint:* TLS peer identity, API authentication, and application scopes still require verification.
 
-**Câu 16.** Flow log cho biết TCP/443 allowed và 2 MB bytes; có thể nói dữ liệu khách hàng đã bị đánh cắp không?
+**Q16.** Flow logs show TCP/443 allowed with 2 MB transferred; can you state customer data was stolen?
 
-*Gợi ý:* Chưa đủ. Cần context workload, API/database access, data classification, session identity và owner.
+*Hint:* Insufficient. Workload context, API/database access, data classification, session identity, and owner confirmation are needed.
 
-**Câu 17.** Vì sao một private VPC của Dev không nên mặc định được tin như Prod?
+**Q17.** Why shouldn't a private Dev VPC be trusted equally to Prod by default?
 
-*Gợi ý:* Khác owner, credentials, patching, workload trust, secrets và policy; private address không đại diện mức bảo mật.
+*Hint:* Owners, credentials, patching, workload trust, secrets, and policies differ; private addresses do not represent security level.
 
-**Câu 18.** Hub-and-spoke có thể tăng blast radius trong trường hợp nào?
+**Q18.** When can hub-and-spoke increase blast radius?
 
-*Gợi ý:* Nếu tất cả spokes học route lẫn nhau, firewall/route domain cấu hình quá rộng hoặc hub control plane bị chiếm.
+*Hint:* When all spokes learn each other's routes, firewall/route domain configs are overly broad, or the hub control plane is compromised.
 
-**Câu 19.** Tại sao một route đến subnet DB không đồng nghĩa có quyền đọc DB?
+**Q19.** Why does a route to the DB subnet not equate to DB read access?
 
-*Gợi ý:* Route cho reachability, nhưng firewall, TLS, DB authentication, RBAC và app authorization vẫn phải hoạt động. Tuy nhiên route quá rộng làm tăng surface.
+*Hint:* Routing gives reachability, while firewalls, TLS, DB auth, RBAC, and app authorization still govern access. However, overly broad routes widen surface area.
 
-**Câu 20.** Một kỹ sư thêm 10.0.0.0/8 qua partner peering để “đảm bảo không bị thiếu subnet”. Cần đánh giá gì?
+**Q20.** An engineer adds `10.0.0.0/8` across partner peering to "make sure no subnet is missed." What must be evaluated?
 
-*Gợi ý:* Scope rất rộng, có thể overlap/hijack routes, tăng risk; cần explicit prefixes và change approval.
+*Hint:* Overly broad scope risking overlap, route hijacking, and wider blast radius; require explicit prefixes and change approval.
 
-**Câu 21.** Khi hybrid primary failover sang VPN backup, sao cần test an ninh riêng?
+**Q21.** Why does security need separate testing when primary hybrid fails over to backup VPN?
 
-*Gợi ý:* Route/firewall/NAT/DNS/MTU và VPN crypto policies có thể khác, tạo bypass hoặc lỗi availability.
+*Hint:* Routes, firewalls, NAT, DNS, MTU, and VPN crypto policies may differ, creating bypasses or availability outages.
 
-**Câu 22.** Vì sao PrivateLink/private service endpoint không tự bảo đảm không thể data exfiltration?
+**Q22.** Why doesn't PrivateLink / a private service endpoint guarantee prevention of data exfiltration?
 
-*Gợi ý:* Endpoint/IAM/resource policy và egress/data permissions vẫn có thể quá rộng.
+*Hint:* Endpoint/IAM/resource policies and egress/data permissions may still be overly permissive.
 
-**Câu 23.** Một flow log bị mất do collector lỗi, có thể xem không có connections trong thời gian đó không?
+**Q23.** If flow logs drop due to a collector failure, can you assume zero connections occurred during that window?
 
-*Gợi ý:* Không. Phải ghi coverage gap, khôi phục telemetry và đối chiếu logs khác.
+*Hint:* No. Document the coverage gap, restore telemetry, and correlate other log sources.
 
-**Câu 24.** Những control-plane actions nào cần audit khi quản lý peering?
+**Q24.** Which control-plane actions require auditing when managing peering?
 
-*Gợi ý:* Create/Accept/Delete attachment, route table changes, SG/NSG/firewall updates, DNS associations, IAM permissions và transit propagation.
+*Hint:* Create/Accept/Delete attachment, route table changes, SG/NSG/firewall updates, DNS associations, IAM permissions, and transit propagation.
 
-**Câu 25.** Khi peering dự án kết thúc, cần thu hồi những gì ngoài attachment?
+**Q25.** When project peering ends, what besides the attachment must be revoked?
 
-*Gợi ý:* Route, SG/NSG, DNS forwarding/zone association, private endpoints, IAM, mTLS cert/token và monitoring exceptions.
+*Hint:* Routes, SGs/NSGs, DNS forwarding/zone associations, private endpoints, IAM, mTLS certs/tokens, and monitoring exceptions.
 
-**Câu 26.** Vì sao cùng một IP ở hai VPC overlap làm điều tra source identity khó khăn?
+**Q26.** Why does sharing the same IP across two overlapping VPCs complicate source-identity investigation?
 
-*Gợi ý:* IP có thể là hai assets; NAT mapping, owner, route domain và event time cần được xác minh.
+*Hint:* The IP may refer to two different assets; NAT mappings, owners, route domains, and timestamps must be verified.
 
-**Câu 27.** Nếu HTTP 403 xuất hiện sau peering, có nên mở rộng firewall không?
+**Q27.** If HTTP 403 appears after peering, should you widen the firewall?
 
-*Gợi ý:* Không vội. Xác định 403 từ gateway/app, principal/scope/authorization; network đã có thể hoàn tất.
+*Hint:* Not hastily. Determine whether 403 stems from gateway/app principal/scope/authorization; network transport may already succeed.
 
-**Câu 28.** Làm thế nào chứng minh policy deny Dev→Prod DB thật sự hoạt động?
+**Q28.** How do you prove a Dev→Prod DB deny policy truly works?
 
-*Gợi ý:* Negative connectivity test từ đúng Dev workload và cả IPv4/IPv6, đối chiếu firewall/flow logs, không chỉ đọc IaC.
+*Hint:* Run negative connectivity tests from the real Dev workload over both IPv4/IPv6, checking firewall/flow logs rather than only reading IaC.
 
-**Câu 29.** Khi mở transit route domain cho partner, làm sao kiểm soát network exposure?
+**Q29.** How should network exposure be controlled when opening a transit route domain for a partner?
 
-*Gợi ý:* Tách route tables/import/export policies, giới hạn prefixes/service endpoints, firewall/identity và audit, test từ nguồn chưa được duyệt.
+*Hint:* Separate route tables and import/export policies, restrict prefixes/service endpoints, enforce firewall/identity and audits, and test from unapproved sources.
 
-**Câu 30.** Tại sao số route/peering attachments tăng không đồng nghĩa hệ thống an toàn hơn hoặc yếu đi đúng bằng cùng tỷ lệ?
+**Q30.** Why doesn't an increase in routes or peering attachments mean security improves or degrades in exact proportion?
 
-*Gợi ý:* Rủi ro phụ thuộc assets, privileges, reachable paths, policy, owner, monitoring và resilience; số attachment chỉ là một dữ liệu inventory.
+*Hint:* Risk depends on assets, privileges, reachable paths, policies, ownership, monitoring, and resilience; attachment count is merely an inventory metric.
 
-### 19.3. Bài tập phân tích nhật ký sau thay đổi
+### 19.3. Post-change log analysis exercise
 
-Một bảng trạng thái mô phỏng:
+A simulated state table:
 
 ~~~text
-Trước thay đổi:
+Before change:
   Peering Prod–Reporting: active
   Allowed flow: Reporting→Orders API TCP/443
   Denied flows: Reporting→DB, Reporting→Management
   Flow logs healthy: both VPCs
 
-Sau thay đổi:
-  Event A: Dev subnet 10.20.40.0/24 được cho phép tới Orders DB TCP/5432.
-  Event B: Transit route table nhận 10.10.0.0/16 từ attachment không rõ owner.
-  Event C: VPC flow exporter ở Reporting báo mất heartbeat 15 phút.
-  Event D: Orders API thành công 200 với Reporting service identity.
-  Event E: DNS resolver ở Dev trả private endpoint IP của prod-admin.
+After change:
+  Event A: Dev subnet 10.20.40.0/24 is permitted to Orders DB TCP/5432.
+  Event B: Transit route table receives 10.10.0.0/16 from an attachment with unknown owner.
+  Event C: VPC flow exporter in Reporting reports missing heartbeat for 15 minutes.
+  Event D: Orders API succeeds HTTP 200 for Reporting service identity.
+  Event E: DNS resolver in Dev returns private endpoint IP of prod-admin.
 ~~~
 
-**Câu hỏi:**
+**Questions:**
 
-1. Event nào là **thay đổi control plane**, event nào là **mất visibility**, event nào chứng minh application success?
-2. Có đủ chứng cứ để kết luận Dev đã truy cập DB hay prod-admin chưa?
-3. Hãy xếp thứ tự điều tra **A–E** theo mức ảnh hưởng và mức tin cậy evidence, có lý do.
-4. Đề xuất **containment ít gián đoạn** nếu A là thay đổi trái quyền, nhưng D là luồng sản xuất quan trọng.
-5. Cần những log bổ sung nào để biết đã có data exfiltration?
-6. Đề xuất policy-as-code rule ngăn A/B tái diễn và test DNS/IPv6 cho E.
+1. Which events represent **control-plane changes**, which represents **loss of visibility**, and which proves application success?
+2. Is there sufficient evidence to conclude Dev accessed the DB or `prod-admin`?
+3. Rank **A–E** by investigation priority based on impact and evidence confidence, with justification.
+4. Propose **low-disruption containment** if A was unauthorized while D is a critical production flow.
+5. Which additional logs are needed to determine whether data exfiltration occurred?
+6. Propose a policy-as-code rule preventing A/B from recurring, plus DNS/IPv6 checks for E.
 
-**Đáp án định hướng:**
+**Guidance answer:**
 
-- **A/B/E** là các dấu hiệu policy, route hoặc DNS có thể mở rộng exposure; cần xác minh effective config và quyền sử dụng. **C** là telemetry health issue; **D** là một application success cho workload hợp lệ.
-- Không thể kết luận Dev đã đọc DB chỉ từ một rule allow mới; cần **flow TCP/5432, DB audit, principal/queries/data access**. Một DNS answer prod-admin cũng không chứng minh network path/access thành công.
-- Nên ưu tiên **thu hẹp rule A, route policy B và kiểm tra DNS E**, đồng thời khôi phục C để không bỏ lỡ dấu vết; giữ allow Reporting→Orders API theo đúng policy để tránh ảnh hưởng D.
-- Bằng chứng bổ sung gồm **cloud audit actor/change ticket, effective routes, firewall/flow logs, DB/API logs, NAT/session mapping, data owner, DLP và outbound network flow** theo đúng event-time.
+- **A/B/E** indicate policy, route, or DNS changes that may expand exposure; verify effective configs and permissions. **C** is a telemetry health issue; **D** confirms application success for a valid workload.
+- You cannot conclude Dev read the DB solely from a new allow rule; you need **TCP/5432 flows, DB audits, principals/queries/data access**. A DNS answer for `prod-admin` likewise does not prove successful network access.
+- Prioritize **tightening rule A, route policy B, and inspecting DNS E**, while restoring C so evidence isn't missed; keep Reporting→Orders API allowed per policy to avoid breaking D.
+- Additional evidence includes **cloud audit actor/change tickets, effective routes, firewall/flow logs, DB/API logs, NAT/session mappings, data owners, DLP, and outbound network flows** aligned by event time.
 
-## 20. Tổng kết
+## 20. Summary
 
-- **VPC/VNet peering** cho phép hai mạng cloud có quan hệ kết nối logic, **không tự cấp quyền application, database hoặc management**. Địa chỉ private không thay identity và authorization.
-- **Peering trực tiếp phổ biến là non-transitive**: A↔B và B↔C **không tự cho A↔C**. Transit phải được thiết kế bằng topology/gateway/forwarding được sản phẩm hỗ trợ và kiểm soát rõ.
-- **CIDR overlap, longest-prefix routes, route propagation, default routes, NAT, asymmetric routing và IPv6** là các nguồn gây lỗi connectivity và mở rộng reachability ngoài ý định.
-- **SG/NSG/firewall, egress controls, segmentation và workload/API identity** phải giới hạn **đúng nguồn–đích–port–hành động**, không mở toàn peer CIDR chỉ vì hai mạng thuộc cùng doanh nghiệp.
-- **DNS/private zones và private endpoints** có ranh giới riêng: phân giải được hostname không chứng minh kết nối hoặc service identity hợp lệ; private service access không đồng nghĩa full network peering.
-- **Hub-and-spoke, transit gateway/cloud WAN, VPN và dedicated private links** cho phép mở rộng nhiều mạng/hybrid, nhưng cần giới hạn routing domains, BGP prefixes, inspection path và failover policies. Đường private không mặc định mã hóa dữ liệu ứng dụng.
-- **Rủi ro chính** gồm lateral movement, data exfil qua peer, control-plane/IAM misuse, route leaks, shadow peering, trust expansion qua partner/acquired network và mất khả năng giám sát.
-- **Flow logs, cloud audit, DNS, firewall/IDS/IPS, TLS/mTLS và application logs** bổ trợ nhau; flow allow không chứng minh API authorization, và log im lặng không chứng minh không có traffic.
-- **Thiết kế Zero Trust** đặt API/mTLS authorization ở điểm dịch vụ, tách trust tiers và không coi CIDR hay VPN gateway là danh tính người dùng.
-- **Triển khai an toàn** bắt đầu từ use case, IPAM, route/SG/NSG/DNS/identity policy, IaC approval và negative tests. Mỗi peering phải có owner, expiry/review, telemetry, rollback và offboarding.
-- **Mục tiêu cuối cùng không phải nối được nhiều VPC nhất**, mà là chỉ mở đúng những đường cần thiết, ngăn các đường không được cấp phép và giảm **blast radius** khi sự cố xảy ra trong một mạng cloud được mở rộng.
+- **VPC/VNet peering** gives two cloud networks a logical connectivity relationship without **granting application, database, or management access**. Private addresses do not replace identity and authorization.
+- **Common direct peering is non-transitive**: A↔B and B↔C **do not automatically yield A↔C**. Transit must be explicitly designed using product-supported and controlled topologies/gateways/forwarding.
+- **CIDR overlap, longest-prefix routes, route propagation, default routes, NAT, asymmetric routing, and IPv6** are frequent sources of connectivity failures and unintended reachability expansion.
+- **SGs/NSGs/firewalls, egress controls, segmentation, and workload/API identities** must constrain exact **source–destination–port–action**, rather than opening entire peer CIDRs just because two networks belong to the same enterprise.
+- **DNS/private zones and private endpoints** have distinct boundaries: resolving a hostname does not prove valid connectivity or service identity, and private service access is not full network peering.
+- **Hub-and-spoke, transit gateways/cloud WANs, VPNs, and dedicated private links** scale connectivity across networks and hybrid environments, yet require limiting routing domains, BGP prefixes, inspection paths, and failover policies. Private links do not encrypt application payloads by default.
+- **Primary risks** include lateral movement, data exfiltration over peers, control-plane/IAM misuse, route leaks, shadow peering, trust expansion via partner/acquired networks, and loss of monitoring visibility.
+- **Flow logs, cloud audits, DNS, firewalls/IDS/IPS, TLS/mTLS, and application logs** complement one another; an allowed flow does not prove API authorization, and silent logs do not prove zero traffic.
+- **Zero Trust design** enforces API/mTLS authorization at the service boundary, isolates trust tiers, and never treats a CIDR or VPN gateway as user identity.
+- **Safe rollout** begins with the use case, IPAM, route/SG/NSG/DNS/identity policies, IaC approvals, and negative tests. Every peering link requires an owner, expiry/review date, telemetry, rollback plan, and offboarding process.
+- **The ultimate goal is not maximizing the number of connected VPCs**, but opening only necessary paths, blocking unauthorized ones, and minimizing **blast radius** during incidents in an expanded cloud network.

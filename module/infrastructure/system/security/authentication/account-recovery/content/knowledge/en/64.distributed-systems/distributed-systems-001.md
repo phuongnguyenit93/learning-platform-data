@@ -1,99 +1,99 @@
-# Recovery state across services — Trạng thái khôi phục xuyên các dịch vụ
+# Recovery state across services
 
-## 1. Một luồng khôi phục không chỉ có một biến trạng thái
+## 1. A recovery flow does not have just a single state variable
 
-Khôi phục tài khoản trong hệ thống phân tán có thể đi qua nhiều dịch vụ: tiếp nhận yêu cầu, xác minh danh tính, đánh giá rủi ro, quản lý phê duyệt, quản lý thông tin xác thực, quản lý phiên và gửi thông báo. Mỗi dịch vụ quan sát một phần của quá trình và có thể xử lý ở một thời điểm khác nhau.
+Account recovery in a distributed system can pass through multiple services: request intake, identity verification, risk evaluation, approval management, credential management, session management, and notification delivery. Each service observes a part of the process and may process it at a different time.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể cần đặt lại mật khẩu, đăng ký lại MFA, tạo passkey mới hoặc thay thiết bị xác thực. Một kết quả “đã xác minh” ở dịch vụ bằng chứng chưa đồng nghĩa credential đã thay đổi; một kết quả “đã thay credential” cũng chưa chứng minh các phiên cũ đã được vô hiệu hóa theo chính sách.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, a user may need to reset a password, re-enroll MFA, create a new passkey, or replace an authentication device. A "verified" result at the evidence service does not automatically mean the credential has changed; a "credential changed" result also does not prove old sessions have been invalidated according to policy.
 
-**Recovery state across services** là cách mô hình hóa, phân quyền sở hữu và phối hợp các trạng thái này để toàn hệ thống thực hiện đúng một hành động khôi phục được phép, ngay cả khi có timeout, sự kiện trùng, xử lý sai thứ tự hoặc dịch vụ tạm thời không hoạt động.
+**Recovery state across services** is the way to model, assign ownership to, and coordinate these states so that the entire system executes exactly one permitted recovery action, even in the presence of timeouts, duplicate events, out-of-order processing, or temporary service unavailability.
 
-### Ví dụ mở đầu
+### Opening example
 
-Một người dùng mất điện thoại MFA. Dịch vụ khôi phục nhận đủ phê duyệt rồi gửi lệnh đăng ký lại MFA đến dịch vụ danh tính. Dịch vụ danh tính đã ghi thay đổi, nhưng phản hồi bị mất. Bộ điều phối gửi lại lệnh; trong lúc đó, dịch vụ phiên chưa xác nhận đã thu hồi các phiên bị ảnh hưởng.
+A user loses their MFA phone. The recovery service receives sufficient approvals and sends an MFA re-enrollment command to the identity service. The identity service writes the change, but the response is lost. The coordinator resends the command; meanwhile, the session service has not yet confirmed that affected sessions have been revoked.
 
-Nếu hệ thống chỉ dùng `recoveryCompleted = true`, nó có thể vừa lặp lại hành động nhạy cảm vừa báo hoàn tất quá sớm. Thiết kế cần biết thay đổi nào đã commit, kết quả nào chưa rõ và điều kiện nào còn chờ.
+If the system only uses `recoveryCompleted = true`, it may both repeat a sensitive action and report completion too early. The design needs to know which changes have committed, which outcomes remain unknown, and which conditions are still pending.
 
-## 2. Xác định chủ sở hữu cho từng trạng thái
+## 2. Define an owner for each state
 
-Một bảng quyền sở hữu giúp tránh việc nhiều dịch vụ cùng tự quyết định một sự thật bảo mật.
+An ownership table helps prevent multiple services from independently deciding the same security truth.
 
-| Miền trạng thái | Chủ sở hữu minh họa | Thành phần khác có thể giữ gì? |
+| State domain | Illustrative owner | What may other components hold? |
 |---|---|---|
-| Yêu cầu và phiên bản quy trình | Dịch vụ khôi phục | Bản chiếu để hiển thị hoặc theo dõi |
-| Kết quả xác minh bằng chứng | Dịch vụ xác minh | Tham chiếu và bản chụp được chấp nhận |
-| Đánh giá rủi ro | Dịch vụ rủi ro | Kết quả có phiên bản, thời điểm và phạm vi |
-| Quyết định phê duyệt | Dịch vụ quản lý phê duyệt | Tham chiếu quyết định và trạng thái quan sát được |
-| Credential và thao tác đổi credential | Dịch vụ danh tính | Kết quả operation và phiên bản bảo mật |
-| Phiên và trạng thái thu hồi | Dịch vụ phiên hoặc cơ chế phân quyền phiên | Bản chiếu phục vụ theo dõi |
-| Giao thông báo | Dịch vụ thông báo | Trạng thái chờ gửi, đã gửi hoặc lỗi |
+| Request and workflow version | Recovery service | Projections for display or tracking |
+| Evidence verification result | Verification service | Accepted references and snapshots |
+| Risk evaluation | Risk service | Versioned result with timestamp and scope |
+| Approval decision | Approval management service | Decision reference and observable status |
+| Credential and credential change operation | Identity service | Operation result and security version |
+| Sessions and revocation state | Session service or session authorization mechanism | Projection for tracking |
+| Notification delivery | Notification service | Pending, sent, or failed status |
 
-Đây là cách phân chia minh họa. Hệ thống nhỏ có thể gom nhiều miền trong cùng một dịch vụ để đơn giản hóa tính nguyên tử. Điều quan trọng là mỗi sự thật có nguồn có thẩm quyền rõ ràng và các bản sao không tự trở thành nguồn cấp quyền mới.
+This is an illustrative division. Smaller systems may group multiple domains in the same service to simplify atomicity. What matters is that every fact has a clear authoritative source and replicas do not independently become new sources of authority.
 
-Ví dụ, một bản chiếu ghi `APPROVED` ở cổng hỗ trợ có thể đã cũ. Nó không nên đủ để dịch vụ danh tính đổi MFA nếu quyết định gốc đã hết hạn, bị thu hồi hoặc không đúng phiên bản yêu cầu.
+For example, a projection showing `APPROVED` in a support portal may be stale. It should not be sufficient for the identity service to change MFA if the original decision has expired, been revoked, or does not match the request version.
 
-Không cần sao chép mọi trạng thái vào một trường tổng hợp rồi cho tất cả dịch vụ tự cập nhật. Cách đó dễ tạo ra những trạng thái không thể giải thích, chẳng hạn một consumer chậm ghi đè `REVOKED` bằng `APPROVED` từ sự kiện cũ.
+There is no need to replicate every state into a single aggregate field and let all services update it freely. That approach easily creates unexplainable states, such as a slow consumer overwriting `REVOKED` with `APPROVED` from an old event.
 
-## 3. Tách trạng thái nghiệp vụ khỏi trạng thái vận chuyển
+## 3. Separate business state from transport state
 
-Một trạng thái nghiệp vụ mô tả điều đã xảy ra với yêu cầu hoặc quyền. Một trạng thái vận chuyển mô tả việc lệnh hay sự kiện được gửi, nhận hoặc thử lại.
+A business state describes what has happened to a request or grant. A transport state describes whether a command or event has been sent, received, or retried.
 
-| Trạng thái | Ý nghĩa thực sự |
+| State | Actual meaning |
 |---|---|
-| `EVIDENCE_ACCEPTED` | Một bộ bằng chứng cụ thể được chấp nhận theo điều kiện đã ghi |
-| `EXECUTION_AUTHORIZED` | Có quyết định cho phép một hành động trong phạm vi xác định |
-| `COMMAND_DISPATCHED` | Lệnh đã được gửi hoặc được đưa vào cơ chế giao |
-| `CREDENTIAL_CHANGE_COMMITTED` | Dịch vụ sở hữu credential xác nhận thay đổi đã commit |
-| `SESSION_POLICY_PENDING` | Còn điều kiện xử lý phiên chưa được xác nhận |
-| `COMPLETED` | Các bất biến hoàn tất đã được đáp ứng |
-| `NOTIFICATION_RETRYING` | Thông báo đang được thử gửi lại |
+| `EVIDENCE_ACCEPTED` | A specific set of evidence was accepted under recorded conditions |
+| `EXECUTION_AUTHORIZED` | A decision exists authorizing an action within a defined scope |
+| `COMMAND_DISPATCHED` | The command has been sent or placed into the delivery mechanism |
+| `CREDENTIAL_CHANGE_COMMITTED` | The credential-owning service confirms the change has committed |
+| `SESSION_POLICY_PENDING` | Session handling conditions remain unconfirmed |
+| `COMPLETED` | Completion invariants have been satisfied |
+| `NOTIFICATION_RETRYING` | Notification delivery is being retried |
 
-`COMMAND_DISPATCHED` không đồng nghĩa `CREDENTIAL_CHANGE_COMMITTED`. Tương tự, nhận được một message từ broker không chứng minh một transaction nghiệp vụ đã hoàn tất.
+`COMMAND_DISPATCHED` does not mean `CREDENTIAL_CHANGE_COMMITTED`. Similarly, receiving a message from a broker does not prove a business transaction has completed.
 
-Nên lưu kết quả từng bước hoặc các chiều trạng thái riêng thay vì ép mọi thứ thành một chuỗi tuyến tính. Sau khi thay đổi credential thành công nhưng email lỗi, trạng thái bảo mật và trạng thái giao thông báo cần thể hiện khác nhau.
+Step-by-step results or separate state dimensions should be stored instead of forcing everything into a linear string. After a credential change succeeds but email delivery fails, the security state and the notification delivery state need to be represented separately.
 
-## 4. Các bất biến bảo mật cần phối hợp
+## 4. Security invariants that must be coordinated
 
-Trước khi chọn cơ chế hàng đợi hay kiểu orchestration, cần xác định những điều luôn phải đúng:
+Before choosing a queuing mechanism or orchestration style, it is necessary to identify what must always hold true:
 
-1. Hành động thực thi gắn với đúng tenant, tài khoản, yêu cầu và phiên bản nội dung.
-2. Bằng chứng, rủi ro và phê duyệt đáp ứng điều kiện của quyết định cấp quyền.
-3. Một quyền dùng một lần không tạo ra nhiều thay đổi credential ngoài phạm vi cho phép.
-4. Một lệnh cũ không được tiếp tục có hiệu lực chỉ vì consumer xử lý chậm.
-5. Thay đổi credential có kết quả bền vững và có thể tra cứu khi mất phản hồi.
-6. Chính sách phiên được áp dụng theo yêu cầu trước khi hệ thống công bố mức hoàn tất tương ứng.
-7. Thu hồi, hủy hoặc thay đổi phiên bản không bị một sự kiện cũ ghi đè.
+1. The executed action is bound to the correct tenant, account, request, and content version.
+2. Evidence, risk, and approval satisfy the conditions of the authorization decision.
+3. A single-use grant does not produce multiple credential changes outside the permitted scope.
+4. A stale command must not remain valid simply because a consumer processed it slowly.
+5. Credential changes have durable results that can be looked up when responses are lost.
+6. Session policy is applied as required before the system announces the corresponding completion level.
+7. Revocation, cancellation, or version changes are not overwritten by an old event.
 
-Các bất biến có thể có yêu cầu nhất quán khác nhau. Một dashboard chậm cập nhật vài giây có thể chấp nhận được theo thiết kế. Ngược lại, một bản sao cũ dùng để chấp nhận token đã bị thu hồi có thể vi phạm mục tiêu bảo mật.
+Invariants may have different consistency requirements. A dashboard updating a few seconds late may be acceptable by design. Conversely, using a stale replica to accept a revoked token may violate security objectives.
 
-Không giải quyết cả hai loại bằng một lựa chọn chung “mọi thứ eventual consistency”. Cần chỉ rõ nơi nào chỉ để quan sát và nơi nào được phép đưa ra quyết định cấp quyền.
+Do not solve both kinds with a blanket "eventual consistency for everything" choice. Clearly specify where something is only for observation and where it is permitted to make authorization decisions.
 
-## 5. Ranh giới giao dịch và điểm quyết định có thẩm quyền
+## 5. Transaction boundaries and authoritative decision points
 
-Trong cùng một cơ sở dữ liệu, có thể phối hợp các thay đổi bằng transaction. Giữa những dịch vụ độc lập, một transaction cục bộ không tự bao phủ toàn bộ quy trình.
+Within the same database, changes can be coordinated using a transaction. Across independent services, a local transaction does not automatically cover the entire workflow.
 
-Giả sử dịch vụ khôi phục đánh dấu quyền đã dùng rồi gọi dịch vụ danh tính. Nếu lời gọi thất bại, có thể có quyền đã tiêu thụ nhưng chưa đổi credential. Nếu làm ngược lại, có thể đổi credential xong mà quyền vẫn còn được xem là chưa dùng. Cần một contract thực thi rõ ràng để xử lý cả hai tình huống.
+Suppose the recovery service marks a grant as used and then calls the identity service. If the call fails, the grant may be consumed without changing the credential. If done in reverse, the credential may be changed while the grant is still viewed as unused. A clear execution contract is needed to handle both scenarios.
 
-### Gom phần quyết định nhạy cảm khi phù hợp
+### Colocate sensitive decision logic when appropriate
 
-Một cách giảm độ phức tạp là để dịch vụ sở hữu credential cũng sở hữu bản ghi thực thi dùng một lần liên quan đến thay đổi đó. Nó có thể kiểm tra quyền đã được cấp, ghi operation, tiêu thụ quyền thực thi và đổi credential trong cùng phạm vi nguyên tử phù hợp.
+One way to reduce complexity is for the credential-owning service to also own the single-use execution record associated with that change. It can verify the granted authority, record the operation, consume the execution grant, and change the credential within the same appropriate atomic scope.
 
-Điều này không có nghĩa tự chuyển toàn bộ logic bằng chứng sang dịch vụ danh tính. Có thể có một quyết định cấp quyền đã được xác lập trước, với phạm vi, phiên bản, thời hạn và tham chiếu căn cứ rõ ràng.
+This does not mean moving all evidence logic into the identity service. There can be a previously established authorization decision with clear scope, version, expiration, and basis reference.
 
-### Định nghĩa việc cấp quyền trước khác kiểm tra tại thao tác cuối
+### Distinguish pre-authorization from validation at the final operation
 
-Cần chọn rõ một trong các ngữ nghĩa phù hợp:
+One of the appropriate semantics must be clearly chosen:
 
-- Quyết định trước đó cấp một quyền thực thi hạn chế có vòng đời riêng; thao tác cuối kiểm tra quyền này và các điều kiện hiện hành được quy định.
-- Phê duyệt phải còn được chấp nhận đúng tại thao tác cuối; cơ chế thực thi phải kiểm tra và phối hợp điều kiện đó ở điểm quyết định tương ứng.
+- A prior decision issues a constrained execution grant with its own lifecycle; the final operation checks this grant and the specified current conditions.
+- Approval must still be accepted as valid at the final operation; the execution mechanism must check and coordinate that condition at the corresponding decision point.
 
-Một lần gọi đọc dịch vụ phê duyệt rồi đổi credential ở dịch vụ khác không tự làm hai việc nguyên tử. Quyết định có thể bị thu hồi giữa hai bước. Nếu chính sách đòi hỏi thu hồi có hiệu lực ngay tại điểm thực thi, cần một cơ chế tuần tự hóa, phối hợp hoặc ràng buộc phiên bản đủ mạnh cho yêu cầu đó.
+Reading the approval service and then changing the credential in another service does not make the two steps atomic. A decision may be revoked between the two steps. If policy requires revocation to take effect immediately at the point of execution, a serialization, coordination, or version-binding mechanism strong enough for that requirement is needed.
 
-Không tuyên bố đã giải quyết race condition chỉ vì message có chữ ký hoặc chứa `approved = true`. Chữ ký bảo vệ nội dung được cấp, không tự cập nhật trạng thái thu hồi về sau.
+Do not claim a race condition is solved simply because a message is signed or contains `approved = true`. A signature protects the issued content; it does not automatically update subsequent revocation state.
 
-## 6. Mô hình dữ liệu cho một operation xuyên dịch vụ
+## 6. Data model for a cross-service operation
 
-Một operation có thể chứa:
+An operation may contain:
 
 ```text
 operationId
@@ -113,28 +113,28 @@ sessionActionReference
 lastObservedResults
 ```
 
-Những định danh cần phân biệt:
+Identifiers that must be distinguished:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `recoveryRequestId` | Nhận diện một yêu cầu nghiệp vụ |
-| `requestVersion` | Ràng buộc nội dung và căn cứ của yêu cầu |
-| `operationId` | Nhận diện một hành động thực thi cụ thể |
-| `eventId` | Nhận diện một sự kiện được phát |
-| `aggregateSequence` | Biểu diễn thứ tự trong một miền trạng thái có nguồn cấp thứ tự rõ ràng |
-| `securityEpoch` | Hỗ trợ vô hiệu hóa quyền hoặc phiên theo thiết kế bảo mật |
+| `recoveryRequestId` | Identifies a business request |
+| `requestVersion` | Binds the content and basis of the request |
+| `operationId` | Identifies a specific execution action |
+| `eventId` | Identifies an emitted event |
+| `aggregateSequence` | Represents ordering within a state domain that has a clear ordering source |
+| `securityEpoch` | Supports invalidating grants or sessions per security design |
 
-Không dùng timestamp cho tất cả những mục đích này. Hai sự kiện có thể xảy ra cùng thời điểm hiển thị, trong khi cùng một sự kiện có thể được giao lại nhiều lần.
+Do not use timestamps for all of these purposes. Two events can occur at the same displayed time, while the same event can be redelivered multiple times.
 
-`operationId` và idempotency key cần được gắn với tenant, người gọi và nội dung hành động. Cùng key nhưng khác tài khoản hoặc khác payload phải được xử lý như xung đột, không trả kết quả thành công của một thao tác không liên quan.
+`operationId` and the idempotency key must be bound to the tenant, caller, and action content. The same key with a different account or different payload must be handled as a conflict, not by returning the success result of an unrelated operation.
 
-## 7. Lệnh yêu cầu hành động, sự kiện mô tả sự thật
+## 7. Commands request actions; events describe facts
 
-Một lệnh như `ExecuteMfaRecovery` yêu cầu dịch vụ có thẩm quyền thực hiện hành động. Dịch vụ nhận lệnh vẫn phải kiểm tra contract phân quyền và điều kiện hiện tại.
+A command such as `ExecuteMfaRecovery` requests the authoritative service to perform an action. The receiving service must still check the authorization contract and current conditions.
 
-Một sự kiện như `MfaRecoveryCommitted` mô tả việc dịch vụ sở hữu credential đã ghi nhận thành công. Consumer dùng sự kiện này để cập nhật bản chiếu hoặc thực hiện bước tiếp theo; không được coi việc phát lệnh là tương đương sự kiện hoàn tất.
+An event such as `MfaRecoveryCommitted` describes that the credential-owning service has successfully recorded the change. Consumers use this event to update projections or perform the next step; dispatching a command must not be treated as equivalent to a completion event.
 
-Ví dụ envelope minh họa:
+Illustrative envelope example:
 
 ```json
 {
@@ -154,52 +154,52 @@ Ví dụ envelope minh họa:
 }
 ```
 
-Các giá trị là dữ liệu giả. Envelope không chứa OTP, token khôi phục thô, mật khẩu hoặc bí mật MFA.
+These values are dummy data. The envelope does not contain OTPs, raw recovery tokens, passwords, or MFA secrets.
 
-Consumer cần xác định nguồn phát có thẩm quyền cho loại sự kiện. Một message có `producer = identity-service` trong payload chưa tự chứng minh nó thật sự đến từ dịch vụ đó; quyền xuất bản và kênh truyền cần được kiểm soát phù hợp.
+Consumers need to verify the authoritative producer for the event type. A message with `producer = identity-service` in the payload does not by itself prove it actually came from that service; publishing permissions and delivery channels must be appropriately controlled.
 
-## 8. Outbox và xử lý giao trùng
+## 8. Outbox and duplicate delivery handling
 
-Một khoảng hở phổ biến là dịch vụ commit thay đổi credential rồi dừng trước khi gửi sự kiện. Dữ liệu nguồn đã đổi nhưng các dịch vụ khác không biết.
+A common gap occurs when a service commits a credential change and stops before sending the event. The source data has changed, but other services do not know.
 
-Mẫu outbox có thể ghi trong cùng transaction:
+The outbox pattern can write within the same transaction:
 
 ```text
-Thay đổi credential
-    + lưu kết quả operation
-    + cập nhật phiên bản bảo mật nếu áp dụng
-    + chèn outbox event
+Credential change
+    + store operation result
+    + update security version if applicable
+    + insert outbox event
     → commit
 ```
 
-Bộ chuyển tiếp sau đó gửi sự kiện từ outbox. Nếu gặp lỗi hoặc mất xác nhận, nó có thể gửi lại. Vì vậy, consumer cần xử lý giao trùng.
+A relay then sends the event from the outbox. If it encounters an error or loses an acknowledgment, it may resend. Therefore, consumers need to handle duplicate delivery.
 
-Với một consumer cập nhật cơ sở dữ liệu cục bộ, có thể ghi nhận event đã xử lý và thay đổi nghiệp vụ trong cùng transaction. Nếu cùng `eventId` được nhận lại, consumer trả kết quả phù hợp mà không thực hiện lần nữa.
+For a consumer updating a local database, the processed event record and business change can be written in the same transaction. If the same `eventId` is received again, the consumer returns the appropriate outcome without executing again.
 
-Outbox không tự bảo đảm mọi tác dụng phụ xảy ra đúng một lần. Gửi email, gọi nhà cung cấp hoặc ghi vào hệ thống khác vẫn cần contract riêng về retry, idempotency và trạng thái chưa xác định.
+An outbox does not by itself guarantee every side effect occurs exactly once. Sending emails, calling external providers, or writing to another system still requires a separate contract for retries, idempotency, and unknown states.
 
-Không đánh dấu event đã xử lý trước khi tác dụng phụ hoàn tất rồi coi đó là đủ. Nếu đánh dấu trước, có thể mất tác dụng phụ khi ứng dụng dừng; nếu thực hiện trước rồi đánh dấu sau, có thể lặp khi retry. Cần thiết kế theo khả năng của hệ thống đích và chấp nhận rõ giới hạn còn lại.
+Do not mark an event as processed before a side effect completes and treat that as sufficient. If marked beforehand, the side effect may be lost if the application stops; if executed first and marked afterward, it may repeat on retry. Design according to the target system's capabilities and explicitly accept remaining limitations.
 
-## 9. Sự kiện sai thứ tự và bản chiếu lỗi thời
+## 9. Out-of-order events and stale projections
 
-Giả sử consumer nhận `ApprovalRevoked` trước `ApprovalGranted` do độ trễ giao khác nhau. Nếu nó chỉ ghi đè trạng thái bằng message nhận cuối, phê duyệt có thể bị xem là có hiệu lực trở lại.
+Suppose a consumer receives `ApprovalRevoked` before `ApprovalGranted` due to different delivery delays. If it simply overwrites state with the last received message, the approval could be treated as valid again.
 
-Có thể dùng phiên bản hoặc thứ tự của cùng aggregate để phát hiện sự kiện cũ. Tuy nhiên, cách xử lý cần theo ngữ nghĩa:
+Version or sequence within the same aggregate can be used to detect old events. However, handling must match semantics:
 
-- Sự kiện cũ của cùng miền trạng thái có thể không được phép ghi đè trạng thái mới.
-- Nếu cần đầy đủ mọi sự kiện để xây bản chiếu, phải phát hiện khoảng trống và đồng bộ lại hoặc chờ phần thiếu.
-- Không so sánh sequence của hai dịch vụ độc lập như thể chúng dùng chung một bộ đếm.
-- Không bỏ qua một sự kiện thu hồi chỉ vì timestamp của nó cũ hơn timestamp của một sự kiện ở miền khác.
+- Old events in the same state domain may not be allowed to overwrite newer state.
+- If all events are required to build a projection, gaps must be detected and resynchronized or awaited.
+- Do not compare sequences from two independent services as if they share a single counter.
+- Do not ignore a revocation event merely because its timestamp is older than a timestamp from an event in another domain.
 
-Một bản chiếu nên cho biết phiên bản nguồn hoặc mức cập nhật mà nó đã quan sát. Nếu một thao tác nhạy cảm yêu cầu trạng thái mới hơn mức đó, cần tra cứu nguồn hoặc đi qua cơ chế có thẩm quyền thay vì suy đoán.
+A projection should indicate the source version or update level it has observed. If a sensitive operation requires a fresher state than that level, query the source or go through an authoritative mechanism instead of guessing.
 
-Việc giao diện vẫn hiển thị “đang chờ” sau khi thao tác nguồn đã hoàn tất là một vấn đề trải nghiệm và quan sát. Việc chấp nhận một quyền đã bị thu hồi vì bản chiếu chưa cập nhật là một vấn đề cấp quyền. Hai vấn đề có thể cần cơ chế xử lý khác nhau.
+A UI still showing "pending" after the source operation has completed is an experience and observability issue. Accepting a revoked grant because a projection has not updated is an authorization issue. The two issues may require different handling mechanisms.
 
-## 10. Timeout, retry và kết quả chưa xác định
+## 10. Timeouts, retries, and unknown outcomes
 
-Timeout nghĩa là bên gọi chưa biết kết quả trong khoảng thời gian chờ, không đồng nghĩa bên nhận chưa làm gì.
+A timeout means the caller does not yet know the outcome within the wait window; it does not mean the receiver did nothing.
 
-Một contract tốt cho lệnh nhạy cảm thường cho phép tra cứu:
+A good contract for sensitive commands usually allows lookup:
 
 ```text
 GET operation status by:
@@ -208,111 +208,111 @@ GET operation status by:
     operationId
 ```
 
-Việc tra cứu vẫn phải được phân quyền. Biết operation ID không tự cho phép xem dữ liệu của tài khoản khác.
+Lookup must still be authorized. Knowing an operation ID does not automatically grant permission to view another account's data.
 
-Khi mất phản hồi:
+When a response is lost:
 
-1. Giữ trạng thái chưa xác định hoặc đang đối chiếu ở bên điều phối.
-2. Tra cứu dịch vụ sở hữu operation bằng định danh ban đầu.
-3. Nếu đã commit, ghi nhận kết quả đó; không cấp thêm một hành động mới.
-4. Nếu chưa có kết quả, retry cùng nội dung và cùng cơ chế idempotency theo contract.
-5. Nếu có xung đột hoặc không thể xác định, giới hạn các bước tiếp theo và chuyển sang xử lý phù hợp.
+1. Keep an unknown or reconciling state on the coordinator side.
+2. Query the service owning the operation using the original identifier.
+3. If already committed, record that result; do not issue an additional new action.
+4. If there is no result yet, retry with the same content and same idempotency mechanism per contract.
+5. If there is a conflict or the state cannot be determined, restrict subsequent steps and escalate to appropriate handling.
 
-Không đánh dấu toàn bộ yêu cầu thất bại rồi tự mở lại token chỉ vì lời gọi đổi MFA timeout. Nếu credential đã đổi, việc mở lại quyền có thể tạo thêm lần thực thi ngoài ý muốn.
+Do not mark the entire request as failed and automatically reopen the token simply because the MFA change call timed out. If the credential has already changed, reopening the grant could cause an unintended additional execution.
 
-Retry cần có giới hạn vận hành và cơ chế quan sát. Hết số lần retry tự động không nên bị hiểu là trạng thái nguồn chắc chắn không thay đổi.
+Retries need operational limits and observability. Exhausting automatic retries must not be interpreted as proof that the source state definitely did not change.
 
-## 11. Thời hạn và thu hồi trong luồng bất đồng bộ
+## 11. Deadlines and revocation in asynchronous flows
 
-Job được tạo trước hạn không tự giữ chỗ cho quyền thực thi. Dịch vụ có thẩm quyền cần kiểm tra thời hạn tại điểm quyết định theo ngữ nghĩa đã xác định.
+A job created before a deadline does not automatically reserve execution authority. The authoritative service must check the deadline at the decision point according to defined semantics.
 
-Không dùng timestamp từ client hoặc thời điểm message được đưa vào hàng đợi làm thời gian hiện tại. Các dịch vụ cần một chiến lược thời gian nhất quán đủ cho yêu cầu bảo mật và cần biết độ lệch đồng hồ có thể ảnh hưởng biên hết hạn.
+Do not use a client timestamp or the time a message was enqueued as the current time. Services need a time strategy consistent enough for security requirements and must understand how clock skew can affect expiration boundaries.
 
-Tách các giới hạn:
+Separate the limits:
 
-| Giới hạn | Điều bị giới hạn |
+| Limit | What is bounded |
 |---|---|
-| Hạn yêu cầu | Vòng đời xử lý của hồ sơ khôi phục |
-| Độ mới bằng chứng | Khả năng dùng kết quả xác minh cho quyết định |
-| Hạn phê duyệt | Khả năng sử dụng quyết định của người duyệt |
-| Hạn quyền thực thi | Khả năng thực hiện hành động cụ thể |
-| Hạn retry hoặc lease | Cơ chế vận hành của worker |
+| Request deadline | Processing lifecycle of the recovery case |
+| Evidence freshness | Ability to use verification results for a decision |
+| Approval expiration | Ability to use an approver's decision |
+| Execution grant expiration | Ability to perform a specific action |
+| Retry or lease expiration | Worker operational mechanism |
 
-Lease còn hiệu lực không gia hạn quyền thực thi. Lease hết hạn cũng không chứng minh worker cũ đã dừng. Nếu có nhiều worker, cần cơ chế như kiểm soát phiên bản hoặc fencing ở nơi ghi để lệnh của worker cũ không tiếp tục được chấp nhận ngoài contract.
+An active lease does not extend execution authority. An expired lease also does not prove the old worker has stopped. If multiple workers exist, mechanisms such as version checks or fencing at the write path are needed so commands from an old worker are no longer accepted outside the contract.
 
-Khi hủy yêu cầu cạnh tranh với lệnh thực thi, hệ thống phải xác định điểm quyết định nào thắng theo cơ chế tuần tự hóa của miền có thẩm quyền. Một sự kiện hủy gửi sau không thể khiến một thay đổi đã commit trở thành chưa từng xảy ra. Nếu cần vô hiệu hóa kết quả đã cấp, đó là một hành động bảo mật tiếp theo phải được thực hiện và ghi nhận riêng.
+When request cancellation competes with an execution command, the system must determine which decision point wins via the serialization mechanism of the authoritative domain. A cancellation event sent later cannot make an already-committed change never have happened. If the granted result needs to be invalidated, that is a subsequent security action that must be executed and recorded separately.
 
-## 12. Phiên, cache và điều kiện hoàn tất
+## 12. Sessions, caches, and completion conditions
 
-Sau khi đổi mật khẩu hoặc đăng ký lại MFA, chính sách có thể yêu cầu thu hồi một tập phiên, tăng phiên bản bảo mật hoặc hạn chế quyền cho tới khi người dùng xác thực lại.
+After changing a password or re-enrolling MFA, policy may require revoking a set of sessions, incrementing the security version, or restricting access until the user re-authenticates.
 
-Không thể khẳng định các yêu cầu này đã được đáp ứng chỉ vì dịch vụ danh tính phát một event. Cần định nghĩa cơ chế thực thi và căn cứ xác nhận. Một ACK của broker chỉ chứng minh bước vận chuyển tương ứng, không chứng minh mọi điểm truy cập đã từ chối phiên cũ.
+It cannot be asserted that these requirements have been met merely because the identity service emitted an event. The enforcement mechanism and confirmation basis must be defined. A broker ACK only proves the corresponding transport step, not that every access point has rejected old sessions.
 
-Các thiết kế có thể khác nhau:
+Designs can vary:
 
-- Điểm truy cập kiểm tra phiên bản bảo mật có thẩm quyền cho những hành động cần bảo vệ ngay.
-- Dịch vụ phiên cập nhật trạng thái thu hồi và phản hồi operation trước khi bộ điều phối mở bước tiếp theo.
-- Một cơ chế cache có thời hạn và quy tắc kiểm tra lại được chấp nhận rõ theo mức rủi ro.
+- Access points check the authoritative security version for actions requiring immediate protection.
+- The session service updates revocation state and acknowledges the operation before the coordinator opens the next step.
+- A bounded-lifetime cache mechanism and revalidation rules explicitly accepted based on risk level.
 
-Nếu yêu cầu phải chặn phiên cũ ngay mà một thành phần vẫn chấp nhận cache cũ không giới hạn phù hợp, thiết kế chưa đáp ứng yêu cầu đó. Không dùng nhãn “đồng bộ cuối cùng” để che đi khoảng truy cập còn tồn tại.
+If the requirement is to block old sessions immediately while a component still accepts an unsuitably unbounded stale cache, the design does not meet that requirement. Do not use the "eventual consistency" label to hide a remaining access window.
 
-`COMPLETED` cần được định nghĩa bằng các bất biến, ví dụ credential đã đổi đúng phạm vi, quyền đã tiêu thụ một lần và chính sách phiên bắt buộc đã được áp dụng. Thông báo có thể tiếp tục ở trạng thái chờ gửi nếu chính sách cho phép, nhưng trạng thái đó phải hiển thị riêng.
+`COMPLETED` should be defined by invariants—for example, credential changed within scope, grant consumed once, and required session policy applied. Notifications may remain in a pending delivery state if policy permits, but that state must be displayed separately.
 
-## 13. Bù trừ và phục hồi tiến về phía trước
+## 13. Compensation and forward recovery
 
-Các bước khôi phục không phải lúc nào cũng có một thao tác đảo ngược an toàn. Sau khi đổi mật khẩu, việc khôi phục mật khẩu cũ có thể mở lại quyền cho kẻ tấn công. Sau khi thu hồi phiên, đưa phiên cũ trở lại hoạt động chỉ để làm trạng thái giống trước đó cũng có thể gây hại.
+Recovery steps do not always have a safe inverse operation. After changing a password, restoring the old password could reopen access for an attacker. After revoking sessions, reactivating old sessions just to restore prior state can also be harmful.
 
-Vì vậy, khi một bước sau thất bại, thường cần đưa hệ thống tới một trạng thái an toàn mới thay vì tua ngược mọi bước:
+Therefore, when a later step fails, the system often needs to move toward a new safe state rather than rewinding every step:
 
 ```text
-Credential đã đổi
-    + chưa xác nhận xử lý phiên
-    → giữ trạng thái đang hoàn tất bảo mật
-    → tiếp tục xử lý phiên bằng operation có định danh
-    → áp dụng giới hạn truy cập cần thiết
-    → công bố hoàn tất khi đạt điều kiện
+Credential changed
+    + session handling unconfirmed
+    → hold security-completing state
+    → continue session handling using identified operation
+    → apply necessary access restrictions
+    → announce completion when conditions are met
 ```
 
-Nếu bằng chứng bị xác định không hợp lệ sau khi hành động đã commit, cần xử lý như một sự kiện bảo mật mới: thu hồi quyền hoặc yếu tố liên quan theo chính sách, giới hạn truy cập và yêu cầu xác minh lại khi cần. Không sửa bản ghi lịch sử để giả vờ hành động chưa xảy ra.
+If evidence is determined to be invalid after an action has committed, treat it as a new security event: revoke the related grants or factors per policy, restrict access, and require re-verification when necessary. Do not edit historical records to pretend the action never happened.
 
-Saga hoặc bộ điều phối có thể theo dõi các bước và hành động bù trừ. Nó không tự biến mọi tác động thành có thể đảo ngược, cũng không thay thế phân quyền tại dịch vụ thực thi.
+A saga or coordinator can track steps and compensating actions. It does not automatically make every effect reversible, nor does it replace authorization at the executing service.
 
-## 14. Đối chiếu trạng thái và quan sát hệ thống
+## 14. State reconciliation and system observability
 
-Ngoài luồng sự kiện, hệ thống cần cơ chế phát hiện trạng thái mắc kẹt hoặc lệch giữa các dịch vụ. Một tác vụ đối chiếu có thể tìm operation quá lâu chưa rõ kết quả, tra cứu nguồn có thẩm quyền và cập nhật bản chiếu theo contract.
+Beyond the event flow, the system needs a mechanism to detect stuck states or drift between services. A reconciliation task can locate operations with unknown outcomes for too long, query authoritative sources, and update projections per contract.
 
-Ví dụ cần xem xét:
+Examples to watch for:
 
-- Bộ điều phối ghi “đang thực thi” nhưng dịch vụ danh tính đã có kết quả commit.
-- Outbox còn tồn đọng khiến dịch vụ phiên chưa nhận yêu cầu xử lý.
-- Một bản chiếu thiếu sequence hoặc đang giữ phiên bản cũ.
-- Có quyền thực thi đã tiêu thụ nhưng thiếu liên kết tới operation cần điều tra.
-- Một thông báo đang chờ gửi cho quyền đã hết hạn hoặc bị thu hồi.
+- Coordinator records "executing" while the identity service already has a committed result.
+- Outbox backlog prevents the session service from receiving the handling request.
+- A projection is missing a sequence or holding an old version.
+- An execution grant is consumed but lacks a link to an operation requiring investigation.
+- A notification is queued for a grant that has expired or been revoked.
 
-Đối chiếu không được tự tạo một phê duyệt mới hoặc bỏ qua bằng chứng chỉ để làm cho trạng thái các bảng khớp nhau. Nó phải dùng các sự thật đã ghi nhận và contract của từng miền.
+Reconciliation must not fabricate a new approval or bypass evidence just to make tables match. It must use recorded facts and each domain's contract.
 
-Nhật ký cần nối được request, operation, command và event, đồng thời giữ tenant, tài khoản và nguồn phát. Không ghi token thô hoặc bí mật xác thực. Các chỉ số về độ trễ, retry, trạng thái chưa xác định và lỗi đối chiếu giúp xác định nơi cần xử lý, nhưng không thay thế căn cứ nghiệp vụ.
+Logs must link requests, operations, commands, and events while preserving tenant, account, and source producer. Do not log raw tokens or authentication secrets. Metrics on latency, retries, unknown states, and reconciliation errors help identify where action is needed, but do not replace business evidence.
 
-Nếu không thể kết luận an toàn từ dữ liệu hiện có, giữ trạng thái rõ ràng để điều phối tiếp. Không chuyển sang `COMPLETED` chỉ để loại một cảnh báo vận hành.
+If a safe conclusion cannot be drawn from available data, keep an explicit state for continued coordination. Do not transition to `COMPLETED` just to clear an operational alert.
 
-## 15. Các tình huống thiết kế cần được làm rõ
+## 15. Design scenarios to clarify
 
-Những tình huống sau minh họa hành vi mong muốn, không phải báo cáo đã chạy kiểm thử hệ thống:
+The following scenarios illustrate desired behavior, not reports of executed system tests:
 
-| Tình huống | Hành vi phù hợp |
+| Scenario | Appropriate behavior |
 |---|---|
-| Credential đã commit nhưng phản hồi bị mất | Tra cứu cùng operation và tránh thay đổi lần hai |
-| Event được giao hai lần | Consumer xử lý theo định danh, không lặp tác dụng nghiệp vụ ngoài contract |
-| Event thu hồi đến trước event cấp quyền | Không cho event cũ làm quyền có hiệu lực trở lại |
-| Bản chiếu còn ghi phê duyệt hợp lệ | Không dùng nó như nguồn cấp quyền nếu không đáp ứng độ mới và contract |
-| Job chạy sau hạn quyền thực thi | Kiểm tra tại điểm quyết định và từ chối quyền đã hết hạn |
-| Worker cũ tiếp tục sau khi mất lease | Cơ chế ở nơi ghi ngăn lệnh không còn hợp lệ |
-| Hủy yêu cầu cạnh tranh với thực thi | Có điểm quyết định rõ, không suy diễn hủy đã đảo được commit |
-| Đổi MFA thành công nhưng xử lý phiên còn chờ | Giữ trạng thái phù hợp, tiếp tục hoàn tất các điều kiện bảo mật |
-| Email gửi thất bại sau thay credential | Retry thông báo mà không phục hồi credential hoặc mở lại token |
-| Không thể xác định kết quả ở dịch vụ nguồn | Giữ trạng thái chưa rõ và giới hạn bước tiếp theo theo chính sách |
-| Cùng idempotency key nhưng khác payload | Từ chối xung đột, không trả nhầm kết quả operation khác |
+| Credential committed but response lost | Look up the same operation and avoid a second change |
+| Event delivered twice | Consumer processes by identifier without repeating business side effects outside contract |
+| Revocation event arrives before grant event | Do not allow the old event to make the grant valid again |
+| Projection still shows a valid approval | Do not use it as an authorization source if it does not meet freshness and contract |
+| Job runs after execution grant expiration | Check at the decision point and reject the expired grant |
+| Old worker continues after losing lease | Mechanism at the write path blocks the no-longer-valid command |
+| Cancellation competes with execution | Have a clear decision point; do not assume cancellation reversed a commit |
+| MFA change succeeded but session handling pending | Hold appropriate state and continue completing security conditions |
+| Email fails after credential change | Retry notification without restoring old credential or reopening token |
+| Unable to determine outcome at source service | Keep unknown state and restrict next steps per policy |
+| Same idempotency key with different payload | Reject conflict; do not mistakenly return another operation's result |
 
-Những lỗi cốt lõi là để nhiều dịch vụ cùng sở hữu một quyết định, coi timeout là thất bại chắc chắn, coi gửi lệnh là đã thực thi và dùng trạng thái sao chép chậm để cấp quyền nhạy cảm.
+The core mistakes are letting multiple services co-own a decision, treating timeouts as certain failures, treating command dispatch as execution, and using slowly replicated state to authorize sensitive grants.
 
-Trạng thái khôi phục xuyên dịch vụ cần được tổ chức quanh nguồn có thẩm quyền, bất biến bảo mật và kết quả thực thi có thể tra cứu. Sự kiện, retry và bản chiếu giúp phối hợp hệ thống, nhưng quyền đặt lại mật khẩu, MFA hoặc passkey chỉ nên được sử dụng khi đúng phạm vi, đúng điều kiện và tại một điểm quyết định được thiết kế rõ ràng.
+Recovery state across services should be organized around authoritative sources, security invariants, and queryable execution results. Events, retries, and projections help coordinate the system, but authority to reset passwords, MFA, or passkeys should only be used within scope, under valid conditions, and at a clearly designed decision point.

@@ -1,29 +1,29 @@
-# View thay vì table: Giới hạn dữ liệu được đọc ngay tại Database
+# Views Instead of Tables: Restricting Readable Data Right at the Database
 
-> **Chương:** Database  
-> **Chủ đề:** View thay vì table  
-> **Ngữ cảnh mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Database  
+> **Topic:** Views instead of tables  
+> **Module context:** `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` — Designing data classification and minimization policies from inventory and sensitivity labeling to defining purpose of use and sharing scope. Learners apply masking, collection restrictions, retention, data deletion, and protection of logs, copies, and test data throughout the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **database view** là lớp truy vấn có tên, phân biệt với base table, table-valued function, materialized view, database synonym và API response projection.
-2. Chỉ ra tại sao **cấp SELECT trên một view được giới hạn** có thể giảm phạm vi dữ liệu so với cấp SELECT trên bảng gốc, nhưng không tự tạo bảo mật nếu effective roles còn quyền đọc bảng, schema hoặc export paths khác.
-3. Thiết kế views theo **mục đích, recipient, tenant, cột, hàng, sensitivity label, retention và lifecycle state** thay vì tạo view SELECT * rồi coi là tối thiểu hóa.
-4. Viết SQL tạo views, database roles, GRANT/REVOKE và kiểm tra positive/negative authorization trong ví dụ PostgreSQL có ghi rõ giả định.
-5. Hiểu sự khác nhau giữa **quyền của view owner và invoker**, đặc thù RLS, security barrier, functions có side effects và các giới hạn thay đổi theo DBMS/phiên bản.
-6. Đánh giá rủi ro **bộ lọc tenant sai, view JOIN, aggregation, group nhỏ, error/timing inference, metadata leakage, function execution, schema drift và SELECT ***.
-7. Phân biệt **logical views với materialized views**, bộ nhớ cache, replicas, CDC, BI exports và snapshots khi đánh giá retention, xóa và quyền truy cập.
-8. Tích hợp database views với **Spring Boot/Java repository, parameterized SQL, authentication, service roles, audit, masking và defense in depth**.
-9. Xây dựng **policy-as-code, test matrix, review checklist và kế hoạch triển khai** có bằng chứng quyền hiệu lực, không chỉ dựa vào tên view.
-10. Nhận diện khi nào nên dùng view, khi nào cần thêm RLS/column privileges/API authorization, và khi nào một view không đủ để đáp ứng mục tiêu bảo vệ.
+1. Explain a **database view** as a named query layer, distinguishing it from base tables, table-valued functions, materialized views, database synonyms, and API response projections.
+2. Demonstrate why **granting `SELECT` on a restricted view** narrows readable scope compared to granting `SELECT` on the base table, yet does not create security by itself if effective roles still hold base-table, schema, or alternate export privileges.
+3. Design views aligned with **purpose, recipient, tenant, columns, rows, sensitivity labels, retention, and lifecycle states** rather than building `SELECT *` views and calling that minimization.
+4. Write SQL creating views, database roles, and `GRANT`/`REVOKE` statements, and run positive/negative authorization checks in PostgreSQL examples with explicit assumptions.
+5. Understand the differences between **view owner and invoker privileges**, RLS behavior, security barriers, side-effecting functions, and limitations varying across DBMSs/versions.
+6. Assess risks including **broken tenant filters, view JOINs, aggregations, small groups, error/timing inference, metadata leakage, function execution, schema drift, and `SELECT *`**.
+7. Distinguish **logical views from materialized views**, caches, replicas, CDC, BI exports, and snapshots when evaluating retention, erasure, and access control.
+8. Integrate database views with **Spring Boot/Java repositories, parameterized SQL, authentication, service roles, auditing, masking, and defense in depth**.
+9. Build **policy-as-code, test matrices, review checklists, and rollout plans** backed by effective-privilege evidence rather than relying merely on view names.
+10. Recognize when to use views, when additional RLS/column privileges/API authorization are required, and when a view alone cannot meet protection goals.
 
-## 1. View thay vì table nghĩa là gì?
+## 1. What Does "Views Instead of Tables" Mean?
 
-**Database view** là một đối tượng database có tên đại diện cho một câu truy vấn. Khi ứng dụng hoặc người dùng đọc view thông thường, DBMS thực thi logic truy vấn đó để trả những dữ liệu mà view mô tả. Một view **không nhất thiết tạo bản sao vật lý** của dữ liệu, khác với materialized view.
+A **database view** is a named database object representing a stored query. When an application or user queries an ordinary view, the DBMS executes that query logic to return the specified data. Unlike a materialized view, a logical view **does not necessarily create a physical copy** of the underlying data.
 
-Ví dụ bảng đơn hàng chứa dữ liệu giao vận:
+Consider an order table storing delivery details:
 
 ~~~text
 delivery_orders:
@@ -40,150 +40,150 @@ delivery_orders:
   updated_at
 ~~~
 
-Một đối tác chỉ cần **order_ref, status, updated_at** của những đơn thuộc phạm vi hợp đồng. Thay vì cấp quyền đọc toàn bảng, ta có thể tạo **partner_delivery_status** trả ba trường đó cùng bộ lọc hàng đã được duyệt.
+A partner only needs `order_ref`, `status`, and `updated_at` for orders covered by its contract. Rather than granting read access to the entire table, you can create `partner_delivery_status` returning those three fields alongside an approved row filter.
 
 ~~~sql
--- Ví dụ logic, chưa bao gồm role/tenant security đầy đủ.
+-- Logical example; does not yet enforce complete role/tenant security.
 CREATE VIEW partner_delivery_status AS
 SELECT order_ref, status, updated_at
 FROM delivery_orders
 WHERE tenant_ref = 'TENANT-DEMO-1';
 ~~~
 
-Mục tiêu của phương pháp **View thay vì table** là **giới hạn bề mặt dữ liệu được phép truy vấn ngay tại lớp lưu trữ**, hỗ trợ nguyên tắc **need-to-know, least privilege và data minimization**.
+The **views instead of tables** pattern aims to **constrain the queryable data surface right at the storage layer**, supporting **need-to-know, least privilege, and data minimization**.
 
-**Điều cốt lõi:** View chỉ giúp khi người nhận **thực sự bị giới hạn vào view** hoặc các đường khác có chính sách tương đương. Nếu role còn SELECT trên bảng gốc, nó có thể bỏ qua view và đọc phone/address trực tiếp.
+**Core truth:** Views only help when recipients are **genuinely restricted to the view** or alternate paths enforce equivalent policies. If a role still holds `SELECT` on the base table, it can bypass the view and read phones/addresses directly.
 
-### 1.1. View là ranh giới truy cập có điều kiện
+### 1.1. A View Is a Conditional Access Boundary
 
-Việc tạo view không tự động revoke quyền nào. Cần thiết kế **database grants, schema privileges, function permissions, ownership, RLS và đường kết nối thực**. Với dữ liệu đa tenant, xác minh row-level scope là bắt buộc.
+Creating a view does not automatically revoke any existing privilege. You must explicitly configure **database grants, schema privileges, function permissions, ownership, RLS, and live connection paths**. With multi-tenant data, verifying row-level scope is mandatory.
 
-### 1.2. View khác che cột trên giao diện
+### 1.2. Views Differ from Hiding Columns in the UI
 
-Ẩn cột ở frontend không ngăn người dùng gọi API khác hoặc query database trực tiếp. View giảm dữ liệu ở **đường SQL** mà role được phép đọc, khi quyền cơ sở được thiết lập đúng.
+Hiding columns in a frontend never stops users from calling another API or querying the database directly. Views reduce exposed data along the **SQL path** permitted to a role once underlying privileges are properly configured.
 
-## 2. Vì sao chủ đề này thuộc data classification và minimization?
+## 2. Why This Topic Belongs to Data Classification and Minimization
 
-Trong mô-đun SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION, việc kiểm kê, phân loại và gắn nhãn dữ liệu dẫn đến câu hỏi thực tế: **mỗi consumer cần đọc bao nhiêu dữ liệu để hoàn thành purpose đã được phê duyệt?**
+Within `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, inventorying, classifying, and labeling data raises a practical question: **how much data does each consumer genuinely need to read to fulfill an approved purpose?**
 
-Một bảng có thể trộn:
+A single table frequently mixes:
 
-- Thông tin nghiệp vụ có độ nhạy vừa phải: trạng thái, mã vùng, thời gian cập nhật.
-- Dữ liệu liên hệ: tên, phone, địa chỉ.
-- Free text: ghi chú có thể chứa PII bất ngờ.
-- Chứng từ nhạy cảm: objectRef, đường tải PDF, OCR/text.
-- Khóa nội bộ hoặc dữ liệu định danh có khả năng liên kết.
-- Các trường đang chịu hold, correction hoặc deletion decision.
+- Moderate-sensitivity operational info: status, zone code, update timestamp.
+- Contact information: name, phone number, address.
+- Free text: notes that may contain unexpected PII.
+- Sensitive records: `objectRef`, PDF download paths, OCR/extracted text.
+- Internal keys or linkable identifiers.
+- Fields subject to holds, corrections, or deletion decisions.
 
-Cấp quyền toàn bảng cho BI, reporting hoặc partner có thể **mở rộng purpose và phạm vi bản ghi** ngoài yêu cầu. View có thể đưa ra contract dữ liệu tối thiểu **theo consumer**, giúp chống over-sharing trong SQL, exports, notebooks và ứng dụng.
+Granting full-table access to BI, reporting, or partners can **expand purpose and record scope** beyond legitimate bounds. Views establish a minimal **per-consumer data contract**, helping prevent oversharing in SQL clients, exports, notebooks, and applications.
 
-### 2.1. Ba lớp tối thiểu hóa
+### 2.1. Three Layers of Minimization
 
-| Lớp | Ví dụ | View hỗ trợ thế nào? |
+| Layer | Example | How Views Help |
 | --- | --- | --- |
-| **Cột / field** | Không trả recipient_phone, address | SELECT danh sách cột rõ ràng |
-| **Hàng / row** | Chỉ đơn của tenant/purpose phù hợp | WHERE/RLS có authority đáng tin |
-| **Chi tiết / precision** | Chỉ zone thay vì địa chỉ, date band thay timestamp | Trả expression/aggregation có review |
+| **Column / field** | Omit `recipient_phone`, address | Explicit column list in `SELECT` |
+| **Row** | Only orders matching tenant/purpose | Authoritative `WHERE`/RLS predicates |
+| **Detail / precision** | Zone instead of street address; date band instead of raw timestamp | Reviewed expressions/aggregations |
 
-Một view không sửa lại dữ liệu nguồn, và một view đã giảm cột không đồng nghĩa đã giảm dòng.
+A view does not modify source data, and narrowing columns does not automatically mean rows have been filtered.
 
-### 2.2. Không dùng nhãn sensitivity làm giấy phép toàn cục
+### 2.2. Never Treat Sensitivity Labels as Blanket Licenses
 
-Role “Confidential reader” vẫn không có nghĩa được xem toàn bộ hồ sơ cùng nhãn Confidential. Phải kiểm tra **actor, tenant, record ownership, purpose, allowed actions và lifecycle**; classification là đầu vào cho policy, không thay authorization.
+A "Confidential reader" role still does not authorize reading every Confidential record across the database. Always verify **actor, tenant, record ownership, purpose, allowed actions, and lifecycle**; classification informs policy, never replacing authorization.
 
-## 3. Các đối tượng cần phân biệt
+## 3. Objects to Distinguish
 
-| Đối tượng | Lưu dữ liệu? | Quyền/rủi ro cần lưu ý |
+| Object | Stores Data? | Key Privileges / Risks |
 | --- | --- | --- |
-| **Base table** | Có, trừ ngoại lệ storage engine | SELECT có thể đọc raw fields và toàn row scope |
-| **Logical view** | Thường không giữ riêng rows | Quyền SELECT trên view, underlying grants và evaluation semantics |
-| **Materialized view** | Có snapshot/kết quả được vật lý hóa | Là bản sao, cần classification, retention, refresh/delete |
-| **Stored procedure/function** | Thường không là bảng; có thể thao tác dữ liệu | Quyền EXECUTE, SECURITY DEFINER, dynamic SQL |
-| **Table-valued function** | Trả bảng từ code/query | Có thể chạy quyền definer và side effects |
-| **Synonym/alias** | Chỉ trỏ object khác | Không mặc định che/giới hạn dữ liệu |
-| **Database role/grant** | Không chứa data rows | Xác định effective privileges |
-| **Row-level security (RLS)** | Policy lọc rows tại table | Cần trust mapping và bypass analysis |
-| **Column privileges** | Quyền trên cột | Cần combine với row restrictions |
-| **API DTO projection** | Data chuyển tới app/client | Chỉ bảo vệ API path, không tự chặn SQL direct |
-| **Data warehouse secure view** | Theo engine cụ thể | Cần vendor semantics, export/owner/policy review |
+| **Base table** | Yes (barring specialized storage engines) | `SELECT` can expose raw fields and full row scope |
+| **Logical view** | Typically no separate row storage | `SELECT` on view, underlying grants, evaluation semantics |
+| **Materialized view** | Yes—persisted snapshots/results | Acts as a physical copy needing classification, retention, refresh/deletion |
+| **Stored procedure/function** | Usually no; operates on data | `EXECUTE` rights, `SECURITY DEFINER`, dynamic SQL |
+| **Table-valued function** | Returns rows from code/query | May run with definer privileges and side effects |
+| **Synonym/alias** | Points to another object | Does not mask or restrict data by default |
+| **Database role/grant** | Holds no data rows | Determines effective privileges |
+| **Row-level security (RLS)** | Table-level row-filtering policy | Requires trust mapping and bypass analysis |
+| **Column privileges** | Per-column permissions | Must combine with row restrictions |
+| **API DTO projection** | Payload sent to app/client | Protects API path only; does not block direct SQL |
+| **Data warehouse secure view** | Engine-dependent behavior | Needs vendor-specific semantics, export/owner/policy review |
 
-### 3.1. View không phải materialized view
+### 3.1. Logical Views vs. Materialized Views
 
-Một logical view có thể truy vấn trực tiếp bảng nguồn theo thời điểm request. Materialized view lưu kết quả tại một thời điểm hoặc refresh schedule, có thể **chứa dữ liệu đã phải xóa hoặc sửa** dù nguồn đã thay đổi.
+A logical view queries source tables at request time. A materialized view stores computed results from a point in time or refresh schedule, potentially **retaining data already scheduled for erasure or correction** even after source updates.
 
-### 3.2. View không tự biến dữ liệu thành anonymous
+### 3.2. Views Do Not Automatically Anonymize Data
 
-View trả chỉ ba trường nhưng một **order_ref hoặc delivery_zone kết hợp thời gian** vẫn có thể liên kết tới cá nhân. Cần đánh giá output thực, joinability, group size và recipient context.
+A view returning just three columns can still link back to individuals via **`order_ref` or `delivery_zone` combined with timestamps**. Assess actual outputs, joinability, group sizes, and recipient context.
 
-## 4. Threat model: Bypass view bằng đường nào?
+## 4. Threat Model: How Views Get Bypassed
 
-| Đường rủi ro | Tình huống | Kiểm soát |
+| Risk Vector | Scenario | Control |
 | --- | --- | --- |
-| Direct SELECT base table | BI role còn quyền bảng | REVOKE/least privilege/effective grant test |
-| Shared privileged account | App dùng DBA user cho báo cáo | Tách roles, connection identities |
-| Other schema/view | View khác còn SELECT * | Catalog lineage và grant review |
-| Function/procedure | EXECUTE hàm trả raw phone | EXECUTE audit/definer review |
-| Schema search_path | Object/function name resolution bị thao túng | Qualified identifiers, trusted schemas |
-| SQL injection | Query nối string do user | Parameterized SQL + DB grants |
-| Tenant filter từ client | Client tự đặt tenant_ref | Server-resolved scope, DB RLS/identity |
-| View JOIN | Join với data khác tái nhận diện | Review output/inference và privileges |
-| Error/timing leak | Predicate/functions tiết lộ dữ liệu giấu | Security barrier/side-channel analysis |
-| Base table export | CDC/backup hoặc ETL đọc raw | Data-plane inventory/contract |
-| Materialized/cached copy | Snapshot còn PII cũ | Classification, lifecycle và refresh |
-| Security definer misuse | View owner quá nhiều quyền | Dedicated owner, review dependencies |
-| Row policy bypass | Owner, superuser, BYPASSRLS | Role graph và FORCE RLS theo engine |
-| ORM fallback | Repository tự query base table | SQL logging/tests và code boundaries |
-| Database metadata | Names/columns/comments lộ schema | Catalog visibility/control |
-| Aggregate differencing | COUNT nhỏ hoặc nhiều truy vấn | Minimum cohort and query governance |
+| Direct base-table `SELECT` | BI role keeps table privileges | `REVOKE`/least privilege/effective grant tests |
+| Shared privileged account | App uses DBA user for reporting | Separate roles and connection identities |
+| Other schemas/views | Legacy view still runs `SELECT *` | Catalog lineage and grant audits |
+| Functions/procedures | `EXECUTE` on proc returning raw phone | `EXECUTE` audit / definer review |
+| Schema `search_path` | Object/function resolution hijacked | Qualified identifiers, trusted schemas |
+| SQL injection | String-concatenated user queries | Parameterized SQL + minimal DB grants |
+| Client-supplied tenant filter | Client passes its own `tenant_ref` | Server-resolved scope, DB RLS/identity |
+| View `JOIN`s | Joining external tables re-identifies | Output/inference and privilege reviews |
+| Error/timing leaks | Predicates/UDFs expose hidden rows | Security barriers / side-channel analysis |
+| Base-table exports | CDC/backups or ETL read raw tables | Data-plane inventory/contracts |
+| Materialized/cached copies | Snapshots preserve stale PII | Classification, lifecycle, and refreshes |
+| `SECURITY DEFINER` misuse | Over-privileged view owner | Dedicated low-priv owner, dependency review |
+| Row policy bypass | Owner, superuser, `BYPASSRLS` | Role graphs and `FORCE RLS` per engine |
+| ORM fallback | Repository silently queries base table | SQL logging/tests and code boundaries |
+| Database metadata | Names/columns/comments leak schema | Catalog visibility controls |
+| Aggregate differencing | Small `COUNT`s or repeated queries | Minimum cohort rules and query governance |
 
-### 4.1. Không kết luận bảo mật chỉ bằng SQL source
+### 4.1. Never Judge Security Solely from View SQL
 
-Câu view chỉ chứa SELECT ba cột là điểm bắt đầu. Phải kiểm tra **role nào có quyền SELECT/EXECUTE ở mọi đường**, có thể dùng owner bypass hay dynamic SQL không, consumer có thể JOIN thêm dữ liệu từ đâu và PEP tại app hoạt động ra sao.
+A view selecting three columns is only the starting point. Inspect **which roles hold `SELECT`/`EXECUTE` along every path**, check for owner bypasses or dynamic SQL, identify what consumers can `JOIN` against, and verify application PEPs.
 
-### 4.2. Threat model theo recipient
+### 4.2. Per-Recipient Threat Models
 
-- Internal reporting có thể tin identity từ doanh nghiệp nhưng không được xem raw phone.
-- Partner BI qua cross-account có trust boundary rõ ràng hơn.
-- Web user chỉ thông qua API cần **user/tenant/session authorization**.
-- Database admin có quyền cao vẫn cần controls/audit riêng; không hứa view chặn superuser.
+- Internal reporting may trust corporate identity yet remain barred from raw phones.
+- Cross-account partner BI spans a stricter trust boundary.
+- Web users accessing via API require **user/tenant/session authorization**.
+- High-privilege database admins still require dedicated controls/auditing; never promise views block superusers.
 
-## 5. Trước khi thiết kế view: Tạo inventory cột, purpose và người nhận
+## 5. Before Designing Views: Inventory Columns, Purposes, and Recipients
 
-Một bảng inventory có thể là:
+An inventory matrix might look like:
 
-| Field | Data category | Sensitivity ví dụ | Ai cần? | Quyết định |
+| Field | Data Category | Illustrative Sensitivity | Who Needs It? | Decision |
 | --- | --- | --- | --- | --- |
-| tenant_ref | tenant boundary | Internal/Confidential metadata | DB policy | Không export tùy tiện |
-| order_ref | Business identifier, potentially linkable | Confidential context | Status partner | Pseudonymous/opaque reference |
-| customer_ref | Linkable personal metadata | Confidential | Internal case service | Không trả partner |
-| recipient_name | Personal identity | Confidential | Courier theo assignment | Không trả status BI |
-| recipient_phone | Contact | Confidential | Courier khi đang phục vụ | Loại khỏi status view |
-| delivery_address | Location | Confidential | Courier theo assignment | Trả region/zone khi đủ |
-| delivery_note | Free text | Needs review / possibly Restricted | Authorized support case | Không trả chung |
-| status | Operational state | Internal hoặc hơn theo context | App/partner | Có thể trả scoped |
-| delivery_zone | Coarse location | Context-dependent | BI aggregate | Xem small-group risk |
-| completed_at | Timestamp | Linkable | Analytics/partner | Coarsen khi cần |
-| updated_at | Operational timestamp | Context-dependent | Status consumer | Có thể trả |
-| evidence_object_ref | Document pointer | Confidential metadata | Case service | Không trả raw signed link |
+| `tenant_ref` | Tenant boundary | Internal/Confidential metadata | DB policy | Do not export arbitrarily |
+| `order_ref` | Business identifier, potentially linkable | Confidential context | Status partner | Pseudonymous/opaque reference |
+| `customer_ref` | Linkable personal metadata | Confidential | Internal case service | Do not return to partners |
+| `recipient_name` | Personal identity | Confidential | Assigned courier | Exclude from status BI |
+| `recipient_phone` | Contact | Confidential | Active assigned courier | Omit from status views |
+| `delivery_address` | Location | Confidential | Assigned courier | Return zone/region when sufficient |
+| `delivery_note` | Free text | Needs review / possibly Restricted | Authorized support case | Never expose broadly |
+| `status` | Operational state | Internal or higher per context | App/partner | Can expose in scope |
+| `delivery_zone` | Coarse location | Context-dependent | BI aggregates | Check small-group risk |
+| `completed_at` | Timestamp | Linkable | Analytics/partner | Coarsen when appropriate |
+| `updated_at` | Operational timestamp | Context-dependent | Status consumer | Can expose in scope |
+| `evidence_object_ref` | Document pointer | Confidential metadata | Case service | Never expose raw signed URLs |
 
-Sensitivity labels ở trên **chỉ minh họa**, không là taxonomy pháp lý chuẩn. Data owner cần xem **nội dung thực và use case**.
+The sensitivity labels above are **illustrative only**, not a universal legal taxonomy. Data owners must inspect **actual contents and use cases**.
 
-### 5.1. Contract theo consumer
+### 5.1. Per-Consumer Contracts
 
-Thay vì tạo một view “all_safe_orders” cho tất cả, có thể có:
+Instead of a catch-all `all_safe_orders` view, define targeted contracts:
 
-- **api_order_status_v1:** order_ref/status/updated_at theo user/tenant.
-- **partner_delivery_summary_v1:** opaque_shipment_ref/status theo hợp đồng.
-- **bi_zone_metrics_v1:** aggregates đủ nhóm và time buckets được review.
-- **support_case_evidence_v1:** minimal evidence fields, case-bound access.
-- **courier_active_assignment_v1:** fields cần để giao hàng, time-bound scope.
-- **qa_synthetic_orders_v1:** synthetic data, không clone production.
+- `api_order_status_v1`: `order_ref`/`status`/`updated_at` scoped by user/tenant.
+- `partner_delivery_summary_v1`: `opaque_shipment_ref`/`status` per contract.
+- `bi_zone_metrics_v1`: aggregates with reviewed group sizes and time buckets.
+- `support_case_evidence_v1`: minimal evidence fields with case-bound access.
+- `courier_active_assignment_v1`: fulfillment fields under a time-bound scope.
+- `qa_synthetic_orders_v1`: synthetic data, never raw production clones.
 
-Mỗi contract cần **owner, purpose, recipient, fields, row policy, access rights, retention và version**. View names không thay những điều kiện này.
+Each contract requires **owner, purpose, recipient, fields, row policy, access rights, retention, and version**. View names alone do not enforce these conditions.
 
-## 6. Kiến trúc lớp dữ liệu: Base schema và shared schema
+## 6. Data Layer Architecture: Base Schemas and Shared Schemas
 
-Nên phân tách logical boundaries:
+Separate logical boundaries cleanly:
 
 ~~~mermaid
 flowchart TD
@@ -202,7 +202,7 @@ flowchart TD
     I[CDC/backup/exports] --> J[Separate downstream controls]
 ~~~
 
-Một database có thể dùng:
+A database layout might separate:
 
 ~~~text
 app_private:
@@ -225,23 +225,23 @@ roles:
   migration_admin
 ~~~
 
-### 6.1. Cô lập bằng quyền, không chỉ bằng tên schema
+### 6.1. Isolate via Privileges, Not Schema Names Alone
 
-Tên schema **app_private** hoặc **data_contract** không có hiệu lực nếu tất cả roles vẫn là database owner. Cần kiểm tra **USAGE, SELECT, CREATE, EXECUTE, role memberships, object ownership, default privileges và future grants** theo DBMS.
+Schema names like `app_private` or `data_contract` enforce nothing if every role owns the database. Audit **`USAGE`, `SELECT`, `CREATE`, `EXECUTE`, role memberships, object ownership, default privileges, and future grants** according to DBMS rules.
 
-### 6.2. Chỉ expose contract đã duyệt
+### 6.2. Expose Only Approved Contracts
 
-Không cho phép reporting user tự chạy **CREATE VIEW** trên private schema hoặc cài function dùng quyền nâng cấp. Nếu user tạo view trên một bảng đã có quyền đọc, việc tạo view mới có thể mở rộng sharing. Quyền tạo object và owner cần review.
+Disallow reporting users from running `CREATE VIEW` in private schemas or installing elevated functions. Allowing users to define new views over tables they can read—or under elevated defaults—can widen sharing unintentionally. Review object-creation rights and ownership.
 
-### 6.3. Kênh ngoài DB
+### 6.3. Channels Outside the View Layer
 
-Snapshot restore/CDC service có thể đọc base table để phục hồi hoặc đồng bộ; không có nghĩa dữ liệu đó được mở cho BI. Tách workload identity và purpose.
+Snapshot restores and CDC services may read base tables for recovery or replication; that does not open those channels to BI. Separate workload identities and purposes.
 
-## 7. PostgreSQL minh họa: Bảng nguồn và view ít cột
+## 7. PostgreSQL Illustration: Source Table and Narrow View
 
-Phần SQL sau dùng **cú pháp PostgreSQL** để minh họa. Chạy trong **sandbox**, với tài khoản đủ quyền cho DDL và quản trị role. Không copy nguyên lên production khi chưa review schema, migration order, grants, RLS và dependencies.
+The SQL snippets below use **PostgreSQL syntax** for demonstration. Execute inside a **sandbox** with appropriate DDL and role-management rights. Never copy directly into production without reviewing schemas, migration ordering, grants, RLS, and dependencies.
 
-### 7.1. Dữ liệu nguồn
+### 7.1. Source Table
 
 ~~~sql
 CREATE SCHEMA IF NOT EXISTS app_private;
@@ -261,7 +261,7 @@ CREATE TABLE app_private.delivery_orders (
 );
 ~~~
 
-Không dùng data thật để demo. Có thể insert test fixtures hư cấu trong sandbox riêng:
+Never use real customer data in demos. Populate synthetic fixtures in an isolated sandbox:
 
 ~~~sql
 INSERT INTO app_private.delivery_orders
@@ -277,7 +277,7 @@ VALUES
  '2026-01-02T12:00:00Z');
 ~~~
 
-### 7.2. Tạo view cụ thể và có row constraint
+### 7.2. Creating a Scoped View with a Row Constraint
 
 ~~~sql
 CREATE VIEW data_contract.partner_tenant_demo_1_v1
@@ -291,111 +291,111 @@ FROM app_private.delivery_orders
 WHERE tenant_ref = 'TENANT-DEMO-1';
 ~~~
 
-Ở ví dụ này, tenant được **cố định trong định nghĩa do database administrator kiểm soát**. Đây là mô hình học tập để test một partner cụ thể, **không phải phương pháp cấp một view cho mỗi tenant ở mọi hệ thống**. Multi-tenant production cần kiến trúc identity, row policy và provisioning phù hợp quy mô.
+Here the tenant filter is **hardcoded inside an admin-controlled definition**. This serves as a learning pattern for testing a specific fixed partner and is **not a scalable approach for creating one view per tenant across thousands of tenants**. Multi-tenant production systems require scalable identity, row-policy, and provisioning architectures.
 
-### 7.3. Những gì view giảm
+### 7.3. What This View Reduces
 
-- Không trả recipient_phone, delivery_address, delivery_note.
-- Không trả các bản ghi TENANT-DEMO-2 theo điều kiện cố định.
-- Không trả customer_ref.
-- Không tự đưa SQL bind/secret vào output.
+- Omits `recipient_phone`, `delivery_address`, and `delivery_note`.
+- Excludes `TENANT-DEMO-2` rows via fixed predicate.
+- Omits `customer_ref`.
+- Never emits raw SQL binds or secrets.
 
-Nhưng view không bảo đảm **người truy cập có quyền đọc đơn cụ thể** nếu share cho nhóm quá rộng; nó còn cần recipient/role authorization.
+Still, the view does not verify **whether the caller is entitled to read specific orders** if shared too broadly; recipient/role authorization remains mandatory.
 
-## 8. PostgreSQL minh họa: Tách owner và cấp quyền view
+## 8. PostgreSQL Illustration: Separating Owners and View Grants
 
-Một pattern thông dụng là role đọc view **không có quyền đọc base table trực tiếp**, trong khi view được quản lý bởi owner đáng tin có quyền vừa đủ để tham chiếu các cột nguồn.
+A common pattern ensures view readers hold **zero direct read grants on base tables**, while a trusted low-privilege owner owns the view with rights strictly sufficient for referenced source columns.
 
 ~~~sql
--- Chạy với role quản trị trong sandbox thích hợp.
+-- Run with an appropriate administrative role in a sandbox.
 CREATE ROLE reporting_view_owner NOLOGIN;
 CREATE ROLE partner_status_reader NOLOGIN;
 
--- Role sở hữu view cần đọc được các cột được tham chiếu.
+-- View owner role needs read rights only on referenced columns.
 GRANT USAGE ON SCHEMA app_private TO reporting_view_owner;
 GRANT SELECT
     (tenant_ref, order_ref, status, updated_at)
 ON app_private.delivery_orders TO reporting_view_owner;
 
--- Sau khi tạo view bởi principal được phép đổi owner:
+-- After creating the view under a principal permitted to reassign ownership:
 ALTER VIEW data_contract.partner_tenant_demo_1_v1
 OWNER TO reporting_view_owner;
 
--- Người đọc chỉ được quyền trên schema/view public contract.
+-- Readers only receive privileges on the public contract schema/view.
 GRANT USAGE ON SCHEMA data_contract TO partner_status_reader;
 GRANT SELECT ON data_contract.partner_tenant_demo_1_v1
 TO partner_status_reader;
 
--- Đảm bảo không có direct grants từ hệ thống này.
+-- Ensure zero direct grants from this path.
 REVOKE ALL ON app_private.delivery_orders
 FROM partner_status_reader;
 REVOKE ALL ON SCHEMA app_private
 FROM partner_status_reader;
 ~~~
 
-**Đây là một tập DDL minh họa**, không phải bản migration hoàn chỉnh. Lệnh ALTER OWNER có các **điều kiện role membership/ownership/CREATE privilege** theo PostgreSQL; trong deployment thật, cần tạo view dưới đúng owner được quản trị hoặc provision qua migration role có khả năng hợp lệ.
+**This DDL set is illustrative**, not a complete migration script. `ALTER OWNER` in PostgreSQL carries **role membership/ownership/`CREATE` prerequisites**; in real deployments, create views directly under a managed owner or via properly authorized migration roles.
 
-### 8.1. Không suy privilege chỉ từ REVOKE
+### 8.1. Do Not Infer Security Solely from `REVOKE`
 
-Một role vẫn có thể kế thừa quyền từ **role memberships, PUBLIC, role khác hoặc ownership**, hoặc đi qua function/procedure. Kiểm tra **effective privilege graph**, không chỉ vì câu REVOKE trả thành công.
+A role can still inherit rights via **role memberships, `PUBLIC`, sibling roles, ownership**, or functions/procedures. Inspect the **effective privilege graph** rather than relying solely on `REVOKE` returning success.
 
-### 8.2. NOLOGIN là group role
+### 8.2. `NOLOGIN` Is a Group Role
 
-Role NOLOGIN không tự cho người dùng kết nối. Với account thực tế cần **login/service role** được quản trị, sau đó gán quyền phù hợp và kiểm tra session identity. Không dùng credential DB owner/migration admin làm reporting connection.
+A `NOLOGIN` role cannot authenticate directly. Actual connections need managed **login/service roles** granted narrow memberships and verified session identities. Never run reporting connections under DB-owner or migration-admin credentials.
 
-### 8.3. Tại sao view owner phải đủ quyền?
+### 8.3. Why View Owners Need Underlying Privileges
 
-Với PostgreSQL mặc định, quyền truy cập quan hệ nguồn qua view thường được kiểm theo **view owner**; do đó owner cần quyền thích hợp ở underlying table. Khi dùng **security_invoker views**, mô hình quyền thay đổi; phần sau sẽ phân tích.
+In default PostgreSQL behavior, accesses to referenced relations inside a view check the **view owner's privileges**, so the owner needs column/table access on underlying tables. Under **`security_invoker` views**, this permission model shifts as detailed below.
 
-### 8.4. Grant cho future objects
+### 8.4. Future Objects and Default Privileges
 
-Một migration mới có thể thêm bảng/view mà default privileges cấp quyền rộng bất ngờ. Cần review **ALTER DEFAULT PRIVILEGES, role inheritance và schema CREATE grants** theo cấu hình thực tế. Không để “read all future tables” vô tình mở field Restricted.
+New migrations might add tables/views where default privileges grant unexpectedly wide access. Review **`ALTER DEFAULT PRIVILEGES`, role inheritance, and schema `CREATE` grants** for your environment. Never allow "read all future tables" rules to expose newly added `Restricted` fields silently.
 
-## 9. RLS và multi-tenant: View không thay row-level security
+## 9. RLS and Multi-Tenancy: Views Do Not Replace Row-Level Security
 
-Một view chứa WHERE tenant_ref = 'TENANT-DEMO-1' có thể hợp lý để minh họa một đích cố định; nhưng với nhiều nghìn tenants, việc maintain mỗi view riêng khó mở rộng. **Row-level security (RLS)** có thể là lớp bảo vệ theo identity đáng tin, kết hợp với views để giảm columns.
+A `WHERE tenant_ref = 'TENANT-DEMO-1'` view demonstrates one fixed target cleanly, yet maintaining one view per tenant fails to scale across thousands of tenants. **Row-level security (RLS)** provides a trusted identity-bound layer alongside column-minimizing views.
 
-### 9.1. Tenant lấy từ đâu?
+### 9.1. Where Should the Tenant Context Come From?
 
-Không nên:
+Avoid:
 
 ~~~sql
--- CẢNH BÁO: KHÔNG xem là tenant authorization.
+-- WARNING: NEVER treat this alone as tenant authorization.
 WHERE tenant_ref = current_setting('app.tenant_ref');
 ~~~
 
-Nếu bất kỳ session user nào cũng có thể **SET app.tenant_ref** theo ý mình, expression đó chỉ đọc một chuỗi do caller kiểm soát và **không chứng minh tenant**. Ngay cả khi session variable do app set, pool/transaction reuse và SQL injection còn có thể gây lẫn scope nếu không có trust design.
+If any session user can execute `SET app.tenant_ref` freely, that expression checks a caller-controlled string and **proves nothing about tenant authority**. Even when set by an app backend, pool/session reuse and SQL injection risks remain unless isolation is engineered cleanly.
 
-### 9.2. Mô hình có thể phù hợp
+### 9.2. Viable Architectural Patterns
 
-- **Một DB role theo tenant/recipient scope** khi quy mô và quản trị cho phép, RLS mapping server-side theo identity đó.
-- **Tenant-scoped view cố định** cho một subset recipient đặc biệt, với grant quản trị và no direct table access.
-- **Application authorization** dùng authenticated principal và resource owner, truy vấn view có filter được parameterize; DB role không có quyền base table.
-- **RLS với trusted identity binding** ở DB layer, có test row access/bypass/connection pooling.
-- **Stored procedure có thẩm quyền** nhận context đã xác thực và tự kiểm tra access, không tin client-provided role/tenant.
+- **Dedicated DB role per tenant/recipient** when scale and governance allow, paired with server-side RLS mapping.
+- **Fixed tenant-scoped views** for narrow partner destinations, with governed grants and zero base-table access.
+- **Application authorization** resolving authenticated principals and ownership, querying parameterized views while the DB role lacks base-table access.
+- **RLS with trusted identity binding** at the DB layer, tested against row access, bypasses, and connection pooling.
+- **Authorized stored procedures** accepting verified context and validating access internally rather than trusting client-supplied roles/tenants.
 
-Mỗi phương án có trade-off; với sản phẩm thực, nên chọn một nơi **chủ trì authorization** và bổ sung các lớp kiểm tra độc lập, không trông chờ các filters tùy chọn do client thêm vào.
+Each approach carries trade-offs; in real systems, designate an authoritative **authorization enforcement path**, reinforce it with independent guards, and never depend on optional client-added `WHERE` filters.
 
-### 9.3. Không dựa vào WHERE của truy vấn client
+### 9.3. Never Rely on Client-Written `WHERE` Clauses
 
-Một BI user có thể quên WHERE hoặc đổi filter. Nếu role có quyền SELECT full table, việc dặn “nhớ lọc tenant” là **governance trên giấy**, không phải enforcement.
+A BI analyst can forget `WHERE` or alter a filter. If their role holds full-table `SELECT`, telling users "please filter by tenant" is **paper governance**, not enforcement.
 
-## 10. PostgreSQL: security_invoker, owner privilege và RLS
+## 10. PostgreSQL: `security_invoker`, Owner Privileges, and RLS
 
-Trong PostgreSQL, cơ chế quyền view có những chi tiết quan trọng và phụ thuộc version.
+PostgreSQL view permissions carry subtle, version-dependent details.
 
-| Cơ chế | Ý nghĩa tổng quan | Hệ quả thiết kế |
+| Mechanism | Overview | Design Implication |
 | --- | --- | --- |
-| View mặc định | Các quyền referenced relations thường theo view owner | Reader có thể đọc view mà không có direct SELECT trên table |
-| View với security_invoker=true | Quyền referenced relations được kiểm như invoking user; có từ PostgreSQL 15 | Nếu reader không có quyền table cần thiết, view có thể không đọc được |
-| RLS trên table | Lọc hàng theo policy và role áp dụng | Cần xét table owner/bypass roles và view semantics |
-| FORCE ROW LEVEL SECURITY | Buộc table owner chịu RLS trong nhiều trường hợp | Không áp cho superusers/BYPASSRLS; cần review đầy đủ |
-| security_barrier=true | Giới hạn một số phép optimizer đưa expression qua điều kiện view | Không thay privilege/RLS hoặc loại mọi side-channel |
-| SECURITY DEFINER function | Function có thể chạy với quyền owner | Phải review code, search_path, EXECUTE grants |
+| Default view | Referenced relations checked under view owner | Readers can query the view without direct table `SELECT` |
+| View with `security_invoker=true` | Referenced relations checked as invoking user (PostgreSQL 15+) | Readers lacking base-table rights fail to query the view |
+| Table RLS | Filters rows per policy and active role | Account for table owners, bypass roles, and view semantics |
+| `FORCE ROW LEVEL SECURITY` | Applies RLS to table owners in many cases | Still bypassed by superusers/`BYPASSRLS`; audit fully |
+| `security_barrier=true` | Restricts certain optimizer predicate pushdowns before view filters | Does not replace privileges/RLS or eliminate all side channels |
+| `SECURITY DEFINER` function | Executes with function owner's privileges | Audit code, `search_path`, and `EXECUTE` grants |
 
-### 10.1. Không phối hợp security_invoker và thiếu table grants rồi mong vẫn chạy
+### 10.1. Combining `security_invoker` with Missing Table Grants
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE VIEW data_contract.invoker_example_v1
@@ -405,23 +405,23 @@ SELECT order_ref, status
 FROM app_private.delivery_orders;
 ~~~
 
-Với invoker view, reader cần quyền trên underlying relations theo semantics engine. Nếu policy của bạn muốn **không cấp bất kỳ quyền đọc trực tiếp nào trên base table cho reader**, cấu hình invoker view ở ví dụ trên có thể mâu thuẫn với mục tiêu. Đây là lý do cần **chọn rõ mô hình owner/invoker, RLS và grant graph**, không chỉ bật một cờ “security” theo tên.
+Under an invoker view, readers need privileges on underlying relations per engine rules. If your goal is **granting readers zero direct read access to base tables**, setting `security_invoker=true` directly conflicts with that isolation unless you layer column grants/RLS deliberately. Understand **owner/invoker models, RLS, and grant graphs** explicitly rather than flipping a flag just because it has "security" in the name.
 
-### 10.2. RLS có thể bị bypass bởi owner hoặc privileged roles
+### 10.2. RLS Can Be Bypassed by Owners or Privileged Roles
 
-Trong PostgreSQL, table owner thường có khả năng bypass RLS trên bảng do mình sở hữu trừ khi FORCE RLS phù hợp; superuser và role có BYPASSRLS có ngoại lệ theo DBMS. View default owner access có thể tương tác với chính sách RLS **theo view owner**, dẫn tới tập hàng khác với dự đoán “theo người gọi”. Vì vậy phải dùng **low-privilege view owner** và kiểm thử actual rows với từng database role.
+In PostgreSQL, table owners bypass RLS on their own tables unless `FORCE ROW LEVEL SECURITY` is set, and superusers/`BYPASSRLS` roles bypass RLS unconditionally. Default owner-evaluated views invoke RLS checks **as the view owner**, potentially returning rows different from "invoker expectations." Always assign a **low-privilege view owner** and verify returned rows per database role.
 
-### 10.3. RLS và quyền SELECT cột khác nhau
+### 10.3. RLS vs. Column `SELECT` Privileges
 
-Ngay cả khi policy RLS chỉ cho các hàng của tenant A, nếu role có SELECT full table thì vẫn có thể đọc **phone/address của A**. RLS bảo vệ **rows**; view/column grants/masking xử lý **fields**. Cần phối hợp theo mục tiêu.
+Even if RLS restricts rows strictly to tenant A, a role holding full-table `SELECT` still reads **A's phones and addresses**. RLS secures **rows**; views, column grants, and masking handle **fields**. Combine them to match the security objective.
 
-### 10.4. Không giả định DBMS khác cùng semantics
+### 10.4. Do Not Assume Other DBMSs Share Identical Semantics
 
-SQL Server, Oracle, MySQL, PostgreSQL và các cloud warehouses khác nhau về invoker/definer, ownership chaining, RLS, view validity và function permissions. Đừng sao chép PostgreSQL DDL sang DBMS khác mà không đánh giá đúng tài liệu vendor/version và thực thi negative tests.
+SQL Server, Oracle, MySQL, PostgreSQL, and cloud warehouses differ on invoker/definer rules, ownership chaining, RLS, view binding, and function rights. Never port PostgreSQL DDL blindly without reading target vendor/version documentation and executing negative tests.
 
-## 11. View theo cột: Loại bỏ raw fields nhưng vẫn bảo vệ identifiers
+## 11. Column-Scoped Views: Remove Raw Fields While Still Protecting Identifiers
 
-Một view có thể trả thông tin trạng thái:
+A view exposing status details:
 
 ~~~sql
 CREATE VIEW data_contract.order_status_v1 AS
@@ -433,33 +433,33 @@ SELECT
 FROM app_private.delivery_orders;
 ~~~
 
-**View này chưa an toàn cho partner multi-tenant** nếu không có RLS/purpose enforcement đúng. Nó là **column projection**, không phải finished sharing policy.
+**This view is not safe for multi-tenant partner sharing** without RLS/purpose enforcement. It is merely a **column projection**, not a complete sharing policy.
 
-### 11.1. Reference vẫn có thể nhạy cảm
+### 11.1. References Can Still Be Sensitive
 
-OrderRef/tenantRef là identifiers có khả năng liên kết với dữ liệu khác. Dùng **opaque recipient-scoped reference** hoặc thực hiện ánh xạ ở tầng đáng tin khi yêu cầu không cần internal ID. Hash nguyên reference không tự là anonymization nếu keyspace nhỏ, có oracle hoặc mapping.
+`order_ref` and `tenant_ref` remain identifiers linkable to other datasets. Issue **opaque recipient-scoped references** or translate identifiers inside a trusted boundary when internal IDs are unnecessary. Hashing raw references does not anonymize them when keyspaces are small, oracles exist, or mapping tables remain accessible.
 
-### 11.2. VIEW không hỗ trợ che mọi nội dung ẩn theo mặc định
+### 11.2. Views Do Not Auto-Mask Unstructured Free Text
 
-Một view SELECT delivery_note có thể phát raw text chứa ID/phone không được schema gắn nhãn. Không đưa free text vào “status-only” view; sử dụng **reviewed transformation** và DLP phù hợp khi thật sự cần.
+A view selecting `delivery_note` can still expose raw IDs/phones missing schema tags. Exclude free text from "status-only" views; apply **reviewed transformations** and DLP when genuinely justified.
 
-### 11.3. Không lấy mã hóa làm lý do expose cột raw
+### 11.3. Never Use Storage Encryption as an Excuse to Expose Columns
 
-Cột phone được mã hóa ở DB vẫn là dữ liệu nhạy cảm nếu query layer hoặc service có thể decrypt. Classification theo khả năng sử dụng và nhận diện, không theo bytes được lưu.
+An encrypted phone column remains sensitive data whenever query layers or services can decrypt it. Classify by usability and identifiability, not storage encoding.
 
-## 12. View theo hàng: Scope tenant và lifecycle
+## 12. Row-Scoped Views: Tenant and Lifecycle Filters
 
-Một consumer chỉ có thể được xem những đơn:
+Consumers should only see orders that:
 
-- Thuộc tenant đã xác thực.
-- Nằm trong case hoặc assignment được duyệt.
-- Chưa bị revoked hoặc quá hạn mục đích.
-- Không thuộc trạng thái cần ngừng serving.
-- Thuộc thời gian, vùng hoặc record subset cần xử lý.
+- Belong to the verified tenant.
+- Fall under an approved case or assignment.
+- Have not been revoked or exceeded their purpose.
+- Are not in a stop-serving lifecycle state.
+- Match required time windows, regions, or record subsets.
 
 ~~~sql
--- Chỉ minh họa bộ lọc theo nhóm và lifecycle,
--- KHÔNG là chính sách tenant động cho multi-tenant.
+-- Illustrative group and lifecycle filter only;
+-- NOT a dynamic multi-tenant authorization policy.
 CREATE VIEW data_contract.demo_active_delivery_v1 AS
 SELECT
     order_ref,
@@ -470,24 +470,24 @@ WHERE tenant_ref = 'TENANT-DEMO-1'
   AND status IN ('ASSIGNED', 'DELIVERING');
 ~~~
 
-### 12.1. Lifecycle state cần nguồn tin cậy
+### 12.1. Lifecycle State Needs an Authoritative Source
 
-Một ứng dụng không thể dùng client-supplied **isDeleted=false** làm quyết định view; trạng thái correction/deletion/hold phải đến từ database/ledger có authority. Nếu privacy decision nằm trong hệ thống khác, view query alone có thể stale; cần serving policy hoặc reconciled state.
+Applications cannot rely on client-supplied `isDeleted=false` in views; correction, deletion, and hold statuses must come from an authoritative database/ledger. When privacy states live in an external service, view queries alone risk staleness—use serving policies or reconciled states.
 
-### 12.2. Không suy status bằng retention
+### 12.2. Never Infer Purpose Rights from Retention Status
 
-Một đơn có status DELIVERED có thể vẫn cần giữ chứng từ vì nghĩa vụ hợp lệ; ngược lại, giữ chứng từ không có nghĩa courier tiếp tục được xem địa chỉ. **Retention và permission to process** là hai quyết định độc lập.
+A `DELIVERED` order may need recordkeeping retention under valid obligations; conversely, retaining records does not entitle couriers to keep viewing delivery addresses. **Retention and active processing authorization** are separate decisions.
 
-### 12.3. Bộ lọc không đúng khi JOIN
+### 12.3. Broken Filters Inside View `JOIN`s
 
-Nếu view lọc orders tenant A nhưng JOIN vào customer table chỉ bằng customer_ref không scoped tenant, nó có thể gắn nhầm dữ liệu tenant B. Dùng composite keys/predicates và kiểm thử negative cases, không chỉ xem SQL trả đúng số hàng trong bộ sample nhỏ.
+If a view filters tenant A orders yet joins customers solely on `customer_ref` without tenant scoping, tenant B customer data can bleed in. Use composite keys/predicates and negative tests rather than trusting small sample row counts.
 
-## 13. View để masking/redaction: Giới hạn và nguy cơ suy luận
+## 13. Views for Masking/Redaction: Limits and Inference Risks
 
-Một view có thể trả **coarse zone** thay địa chỉ, hoặc một placeholder thay phone:
+Views can return a **coarse zone** instead of an address, or placeholders instead of phone numbers:
 
 ~~~sql
--- Ví dụ hạn thông tin, không mang nghĩa anonymization.
+-- Information-reduction example; does NOT mean anonymization.
 CREATE VIEW data_contract.demo_zone_summary_v1 AS
 SELECT
     order_ref,
@@ -497,45 +497,45 @@ FROM app_private.delivery_orders
 WHERE tenant_ref = 'TENANT-DEMO-1';
 ~~~
 
-### 13.1. Những điều không nên làm
+### 13.1. Practices to Avoid
 
-- Dùng substring(phone, ...) rồi mặc định Public vì chỉ còn vài số cuối.
-- Hash email không salt/key rồi mặc định không thể dò.
-- Trả postal code/timestamp rất chính xác cho nhóm hiếm.
-- Dùng field **masked_phone** nhưng view khác hoặc join vẫn expose phone.
-- Materialize view che fields, nhưng retained snapshots cũ vẫn chứa raw.
-- Tạo “masked” view bằng SELECT * và thay đúng một field.
+- Applying `substring(phone, ...)` and claiming `Public` because only trailing digits remain.
+- Unsalted/unkeyed email hashes assumed unguessable.
+- Returning granular postal codes/exact timestamps for rare groups.
+- Exposing `masked_phone` in one view while another view or join still exposes raw phones.
+- Refreshing a masked materialized view while retaining old raw snapshots.
+- Defining a "masked" view as `SELECT *` with just one masked column added.
 
-### 13.2. Declassification cần review output
+### 13.2. Declassification Requires Output Review
 
-Khi purpose đòi hỏi share rộng, một output đã tổng hợp/masking có thể được **đánh giá phân loại lại** dựa nội dung, khả năng liên kết, recipient và approved transformation version. Nhưng view không tự xóa thông tin ở nguồn; classification của base table vẫn cần giữ.
+Where wider sharing is justified, aggregated/masked outputs may undergo **re-classification review** evaluating content, linkability, recipients, and approved transformation versions. Still, views do not erase source data; base-table classifications remain unchanged.
 
-### 13.3. Cần giảm rò cả metadata
+### 13.3. Minimize Metadata Leakage Too
 
-Ngay cả tên cột/view hay database comments có thể tiết lộ domain hoặc trường nhạy cảm. Không ghi plain customer name vào view name, materialized view key hoặc trace query metadata.
+Even column/view names or DB comments can disclose domain sensitivity. Never embed plain customer names inside view names, materialized keys, or query trace metadata.
 
-## 14. GRANT/REVOKE: Quyền hiệu lực quan trọng hơn câu lệnh đã chạy
+## 14. `GRANT`/`REVOKE`: Effective Privileges Matter More Than Executed Statements
 
-Khi thiết kế “View thay vì table”, kiểm tra tối thiểu:
+When adopting "views instead of tables," check at minimum:
 
-1. Reader có **USAGE** trên contract schema cần thiết?
-2. Reader có **SELECT** trên đúng views?
-3. Reader có quyền **SELECT trên base tables** từ direct/inherited/PUBLIC grants?
-4. Reader có quyền **CREATE** trong schema không?
-5. Reader có **EXECUTE** functions trả raw hoặc thao tác với underlying tables?
-6. Reader có thể assume **higher-privilege roles** không?
-7. View owner có bypass RLS hoặc có privilege quá rộng không?
-8. Có **default privileges/future grants** mở bảng mới không?
-9. Có schema/view khác trỏ raw table không?
-10. Service credentials được dùng ở BI/reporting có phải application writer/admin?
-11. Có backup/replica/CDC connection ngoài control path không?
-12. Khi REVOKE, session/token/connection pool/cached result nào còn sống?
+1. Does the reader hold `USAGE` on required contract schemas?
+2. Does the reader hold `SELECT` on strictly the intended views?
+3. Does the reader retain `SELECT` on base tables via direct, inherited, or `PUBLIC` grants?
+4. Does the reader hold `CREATE` inside schemas?
+5. Does the reader hold `EXECUTE` on functions exposing raw fields or querying base tables?
+6. Can the reader assume **higher-privilege roles**?
+7. Does the view owner bypass RLS or hold overly broad rights?
+8. Do **default privileges/future grants** open newly added tables?
+9. Do alternate schemas/views point to the raw tables?
+10. Do BI/reporting credentials reuse application writer or admin roles?
+11. Do backup/replica/CDC connections bypass control paths?
+12. Post-`REVOKE`, which sessions, tokens, pooled connections, or caches remain active?
 
-### 14.1. PostgreSQL: Thử thông tin privilege
+### 14.1. PostgreSQL: Probing Privilege Flags
 
 ~~~sql
--- Ví dụ trợ giúp trong PostgreSQL; kiểm tra role memberships
--- và các đường bypass khác theo môi trường thực.
+-- Diagnostic helper in PostgreSQL; also audit role memberships
+-- and other bypass paths specific to your environment.
 SELECT
   has_table_privilege(
     'partner_status_reader',
@@ -549,11 +549,11 @@ SELECT
   ) AS can_select_base_table;
 ~~~
 
-Kỳ vọng logic cho mô hình không cấp direct table là **true/false**, nhưng đây **không chứng minh toàn bộ security state**. Role NOLOGIN và group inheritance, SECURITY DEFINER functions, RLS, database owner và effective session identity phải được kiểm thử riêng.
+The expected logical outcome for view-only access is `true` / `false`, yet this **does not prove overall security posture**. `NOLOGIN` group inheritance, `SECURITY DEFINER` functions, RLS, DB owners, and live session identities require separate tests.
 
-### 14.2. Negative probe bằng đúng role
+### 14.2. Negative Probes Under the Actual Reader Role
 
-Trong sandbox, kết nối bằng **application login role** (hoặc SET ROLE phù hợp với quyền thực), thử:
+In a sandbox, connect using the **real application login role** (or `SET ROLE` matching runtime rights) and verify:
 
 ~~~sql
 SELECT * FROM data_contract.partner_tenant_demo_1_v1;
@@ -564,53 +564,53 @@ FROM app_private.delivery_orders;
 -- Should be denied for a strictly view-only reader.
 ~~~
 
-Đừng chỉ thử bằng migration/admin account: principal có quyền cao sẽ khiến test bypass sai mà vẫn trả kết quả tốt.
+Never test exclusively as migration/admin accounts: elevated principals bypass restrictions and mask real access gaps.
 
-### 14.3. GRANT SELECT trên view không tự revoke access đã có
+### 14.3. Granting View `SELECT` Never Revokes Existing Table Access
 
-Nếu đã cấp quyền base table trước đó, thêm view rồi grant view **không làm mất table privileges**. Migration cần plan revoke, compatibility, connection pool state và downstream jobs, với kiểm chứng không phá workflow hợp lệ.
+Where base-table rights already exist, creating and granting a view **leaves table privileges intact**. Migrations require coordinated revocation plans, compatibility checks, pool resets, and downstream job updates verified not to break legitimate workflows.
 
-## 15. Security barrier, optimizer và functions có thể làm rò thông tin
+## 15. Security Barriers, Optimizers, and Data-Leaking Functions
 
-Một view có WHERE không có nghĩa mọi engine sẽ luôn thực hiện các bước theo thứ tự nhìn thấy trong SQL text. **Query optimizer** có thể push predicates và sắp xếp các phép toán để tối ưu. Khi người gọi đưa **functions hoặc expressions do họ kiểm soát** vào truy vấn, có thể phát sinh side channel hoặc lỗi chứa thông tin từ các hàng mà view dự định che.
+Having `WHERE` inside a view does not guarantee engines evaluate filters strictly in SQL text order. **Query optimizers** push down predicates and reorder operations for speed. When callers supply **user-controlled functions or expressions**, side channels or error messages can disclose rows the view intended to hide.
 
-### 15.1. Security barrier trong PostgreSQL
+### 15.1. Security Barriers in PostgreSQL
 
-Một view đặt tùy chọn **security_barrier = true** có thể hạn chế một số phép optimizer đẩy non-leakproof expressions trước điều kiện an ninh của view. Tuy nhiên:
+Setting `security_barrier = true` on a view prevents optimizers from pushing non-leakproof expressions ahead of the view's security conditions. Still:
 
-- Không phải một bộ lọc all-purpose cho mọi side channel.
-- Không thay **tenant authorization, column restriction, RLS hoặc least-privilege role**.
-- Có thể ảnh hưởng query plan/performance.
-- **Leakproof functions** được optimizer xử lý theo semantics riêng; việc đánh dấu leakproof là vấn đề đặc quyền và correctness.
-- Không làm view owner hay functions bên dưới tự an toàn.
-- Không ngăn user có direct SELECT trên underlying table.
+- It is not a silver bullet for all side channels.
+- It never replaces **tenant authorization, column restriction, RLS, or least-privilege roles**.
+- It can impact query plans and performance.
+- **Leakproof functions** follow special optimizer rules; marking functions `LEAKPROOF` is privileged and correctness-critical.
+- It does not automatically harden the view owner or underlying functions.
+- It cannot stop users holding direct `SELECT` on base tables.
 
-### 15.2. Functions có lỗi hoặc side effects
+### 15.2. Functions with Errors or Side Effects
 
-Giả sử một UDF tùy biến được gọi trong WHERE và trả error message có nội dung đầu vào. Một truy vấn được tối ưu lại có thể dẫn đến **error/timing behavior** phản ánh giá trị nhạy cảm. Phải review **function volatility, leakproof assumptions, exception messages, search_path, EXECUTE grants và quyền của function owner**.
+Suppose a custom UDF runs in `WHERE` and raises an error embedding the input value. Reordered query plans can trigger **error/timing behaviors** exposing hidden values. Review **function volatility, leakproof assumptions, error messages, `search_path`, `EXECUTE` grants, and function owner rights**.
 
-### 15.3. SECURITY DEFINER function không phải lối tắt
+### 15.3. `SECURITY DEFINER` Functions Are Not Shortcuts
 
-Một function có thể chạy với quyền owner và trả dữ liệu vượt view nếu arguments hoặc dynamic SQL không được validate. Cần:
+A function executing under owner privileges can expose rows beyond a view if arguments or dynamic SQL lack validation. Enforce:
 
-1. Dedicated owner ít quyền.
-2. Validate actor/scope trong nơi có thẩm quyền.
-3. Dùng **parameterized dynamic SQL** nếu thực sự cần.
-4. Qualify tên object, đặt trusted search_path theo semantics DBMS.
-5. Hạn EXECUTE grants.
-6. Không gắn raw sensitive values vào errors/logs.
-7. Test trực tiếp từ untrusted database role.
-8. Review function/source dependencies khi thay migration.
+1. Dedicated low-privilege owners.
+2. Authoritative actor/scope validation inside trusted logic.
+3. **Parameterized dynamic SQL** if dynamic construction is genuinely needed.
+4. Schema-qualified object names and trusted `search_path` settings per DBMS rules.
+5. Tightly restricted `EXECUTE` grants.
+6. Zero raw sensitive data in errors/logs.
+7. Direct testing from untrusted database roles.
+8. Dependency/source reviews across migrations.
 
-### 15.4. Giới hạn của bài
+### 15.4. Scope Limits of This Lesson
 
-Không có một tên cờ “secure view” áp cho mọi DBMS và mọi rủi ro. Các hệ thống có cơ chế kiểm soát planner, functions và ownership khác nhau; cần triển khai theo **phiên bản cụ thể** và chứng minh bằng effective access tests.
+No single "secure view" toggle spans every DBMS and threat. Engines differ on planners, UDFs, and ownership chaining; implement according to your **exact DBMS version** and verify with effective access tests.
 
-## 16. JOIN và khả năng tái nhận diện qua views
+## 16. `JOIN`s and Re-Identification Across Views
 
-Một view có thể không chứa phone nhưng JOIN sang bảng khác làm lộ danh tính hoặc thuộc tính nhạy cảm.
+A view omitting phone numbers can still expose identities or sensitive attributes when joined to another table.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders_view:
@@ -627,12 +627,12 @@ Joined:
   may reveal work or delivery pattern
 ~~~
 
-### 16.1. Foreign keys và tenant scope
+### 16.1. Foreign Keys and Tenant Scoping
 
-Nếu hai bảng chứa cùng order_ref ở tenants khác nhau, JOIN chỉ trên order_ref có thể sai dữ liệu và lộ cross-tenant. Dùng **composite tenant-aware keys** và kiểm chứng authorization từ role đáng tin.
+If two tenants share colliding `order_ref` values, joining solely on `order_ref` corrupts outputs and leaks cross-tenant data. Enforce **composite tenant-aware keys** and verify authorization under trusted roles.
 
 ~~~sql
--- Minh họa join đúng khóa tenant trong sandbox.
+-- Illustrative tenant-scoped join in a sandbox.
 SELECT o.tenant_ref, o.order_ref, o.status
 FROM app_private.delivery_orders AS o
 JOIN app_private.delivery_assignments AS a
@@ -641,23 +641,23 @@ JOIN app_private.delivery_assignments AS a
 WHERE o.tenant_ref = 'TENANT-DEMO-1';
 ~~~
 
-Bảng delivery_assignments chỉ là **giả định minh họa**, không được tạo trong phần SQL đầu. Trong triển khai thực phải có cấu trúc và constraints phù hợp; không copy snippet chạy như migration hoàn chỉnh.
+`delivery_assignments` is an **illustrative placeholder** not created in the earlier SQL setup. Real implementations must define full constraints and schemas; never copy snippets verbatim as complete migrations.
 
-### 16.2. Inference bằng nhiều views
+### 16.2. Inference Across Multiple Views
 
-Một role có thể chỉ SELECT các views “vô hại” riêng lẻ nhưng khi JOIN, tập thông tin kết hợp lại nhận diện người. Review **effective privileges trên tất cả views cùng role**, không chỉ từng output độc lập.
+A role allowed to `SELECT` individually "benign" views may join them to re-identify individuals. Audit **effective privileges across every view accessible to a role**, rather than reviewing views solely in isolation.
 
-### 16.3. Chia sẻ timestamp quá chính xác
+### 16.3. Sharing Overly Exact Timestamps
 
-Status, zone và millisecond timestamp có thể tạo một tổ hợp độc nhất. Nếu consumer chỉ cần báo cáo theo ngày, cân nhắc **time bucket** hoặc aggregation, nhưng nhóm nhỏ vẫn cần đánh giá.
+Status, zone, and millisecond timestamps frequently uniquely pinpoint records. Where consumers need daily summaries, apply **time bucketing** or aggregation—while still evaluating small-group risks.
 
-### 16.4. Không lạm dụng opaque IDs
+### 16.4. Do Not Overestimate Opaque IDs
 
-Một opaque orderRef không tự bảo vệ nếu có public lookup endpoint hoặc cùng reference được phát cho nhiều recipients. Scope identifiers theo purpose/recipient khi cần, và có mapping tại boundary được kiểm soát.
+Opaque `order_ref` strings fail to protect data if public lookup endpoints exist or identical references go to multiple recipients. Scope identifiers per purpose/recipient when warranted, maintaining mappings strictly inside controlled boundaries.
 
-## 17. Aggregate views và small-group inference
+## 17. Aggregate Views and Small-Group Inference
 
-BI có thể cần đếm số đơn theo khu vực thay vì raw orders:
+BI might need per-zone counts instead of raw orders:
 
 ~~~sql
 CREATE VIEW data_contract.demo_zone_metrics_v1 AS
@@ -669,34 +669,34 @@ WHERE tenant_ref = 'TENANT-DEMO-1'
 GROUP BY delivery_zone;
 ~~~
 
-View này giảm chi tiết row-level, nhưng **chưa mặc định phù hợp để chia sẻ công khai**. Nếu một zone chỉ có một đơn, một phép thống kê có thể làm lộ thông tin; kết hợp nhiều filters/time windows có thể khôi phục dữ liệu cá nhân.
+This reduces row-level exposure, yet is **not automatically safe for public sharing**. If a zone holds just one order, counts leak individual activity; combining filters/time windows reconstructs records.
 
-### 17.1. Các rủi ro
+### 17.1. Core Risks
 
-- **Small cells:** Nhóm chỉ gồm một/vài record.
-- **Differencing:** So một view với view khác để suy một record.
-- **Membership inference:** Suy người/đơn có trong tập.
-- **Attribute inference:** Suy status/loại giao từ aggregate.
-- **Temporal snapshots:** So cùng metric qua hai thời điểm.
-- **Joinability:** Kết hợp dashboard với dữ liệu ngoại vi.
+- **Small cells:** Groups of one or few records.
+- **Differencing:** Comparing overlapping views to isolate a single record.
+- **Membership inference:** Inferring whether an individual/order belongs to a cohort.
+- **Attribute inference:** Deducing statuses/types from aggregates.
+- **Temporal snapshots:** Diffing identical metrics across two points in time.
+- **Joinability:** Correlating dashboards with external datasets.
 
-### 17.2. Tránh dùng HAVING như bằng chứng đủ
+### 17.2. Do Not Rely on `HAVING` as Sufficient Proof
 
-Một threshold số hàng tối thiểu có thể giảm một số rủi ro nhưng **không bảo đảm chống differencing và repeated queries**. Có thể cần cell suppression, coarsening, query budget, rate controls, approved fixed reports hoặc formal privacy mechanism khi phù hợp. Chọn theo threat model và mục đích.
+Minimum row thresholds mitigate simple exposures yet **fail against differencing and repeated queries**. Combine cell suppression, coarsening, query budgets, rate controls, fixed approved reports, or formal privacy mechanisms matched to the threat model and purpose.
 
-### 17.3. Query quyền động
+### 17.3. Dynamic Ad-Hoc Querying
 
-Nếu BI user được tự thêm tùy ý filters và group-by, họ có thể thực hiện các phép so sánh để suy giá trị. **Static approved aggregate views** hoặc semantic/report layer có policy thường dễ kiểm soát hơn truy vấn SQL tùy ý trên raw data.
+Letting BI users add arbitrary filters and `GROUP BY` dimensions enables differencing attacks. **Static approved aggregate views** or policy-enforced semantic layers govern risk far better than arbitrary SQL over raw tables.
 
-### 17.4. Không suy luật pháp từ group size
+### 17.4. Never Derive Legal Safety Solely from Group Size
 
-Không có một số lượng bản ghi “k an toàn và hợp pháp” chung cho mọi quốc gia và data type. Cần **ngữ cảnh, tiêu chuẩn áp dụng, attacker model và data owner review**.
+No universal constant `k` guarantees safety or legal compliance across all jurisdictions and data types. Always combine **context, applicable standards, attacker models, and data owner reviews**.
 
-## 18. View schema evolution: Tránh SELECT * và quyền mở rộng ngoài ý muốn
+## 18. View Schema Evolution: Avoiding `SELECT *` and Unintended Exposure
 
-Một view SELECT * phản ánh phụ thuộc vào schema tại thời điểm định nghĩa hoặc có behavior theo DBMS. Khi bảng thêm cột nhạy cảm, kết quả có thể **khác tùy engine và cách view được cập nhật**. Vì vậy, dùng **explicit column projection** để tạo contract ổn định.
+`SELECT *` inside a view binds differently depending on DBMS schema-binding rules at creation or refresh time. When base tables gain sensitive columns, outputs may **shift unexpectedly across engines and migrations**. Always write **explicit column projections** for stable contracts.
 
-### 18.1. Ví dụ schema thay đổi
+### 18.1. Schema Evolution Example
 
 ~~~text
 V1: orders(status, updated_at, zone)
@@ -704,11 +704,11 @@ V2: orders(status, updated_at, zone, recipient_phone)
 V3: orders(status, updated_at, zone, health_delivery_note)
 ~~~
 
-Nếu một migration tái tạo view theo SELECT * hoặc ORM tự phát SELECT * trên bảng, các cột mới có thể xuất hiện ở output cho BI/partner. Đánh giá **source diff, generated SQL, view definition, effective grants và API serializers**.
+If migrations rebuild views using `SELECT *` or ORMs generate `SELECT *`, newly added sensitive fields flow straight to BI/partners. Inspect **source diffs, generated SQL, view definitions, effective grants, and API serializers**.
 
-### 18.2. Contract versioning
+### 18.2. Contract Versioning
 
-Một thiết kế dễ quản trị:
+Clean governance pattern:
 
 ~~~text
 data_contract.partner_delivery_status_v1
@@ -716,41 +716,41 @@ data_contract.partner_delivery_status_v2
 data_contract.internal_order_case_v1
 ~~~
 
-- V1 chỉ có fields/semantics được duyệt.
-- V2 thêm/đổi fields khi có owner approval và tests.
-- Recipient migrate theo plan, không ép đổi trong cùng một transaction mù.
-- V1 được deprecate và REVOKE khi không cần.
-- Không đồng thời grant V1 và một V2 rộng hơn mà quên review purpose.
+- V1 retains strictly approved fields/semantics.
+- V2 adds/changes fields only after owner approval and tests.
+- Recipients migrate gracefully under plan rather than abrupt breaking swaps.
+- V1 gets deprecated and `REVOKE`d when retired.
+- Never silently grant both V1 and a wider V2 without reviewing purpose.
 
-### 18.3. Cẩn trọng với CREATE OR REPLACE VIEW
+### 18.3. Careful with `CREATE OR REPLACE VIEW`
 
-PostgreSQL có giới hạn khi thay danh sách cột/view shape qua CREATE OR REPLACE; một thay đổi không tương thích có thể cần migration khác. Không tự DROP CASCADE view cũ trên production khi đang có consumers/grants/dependencies; xem **dependency graph** và deploy plan.
+PostgreSQL restricts column-list/shape alterations via `CREATE OR REPLACE`; incompatible edits require planned migrations. Never blindly run `DROP CASCADE` in production over active consumers/grants/dependencies—inspect the **dependency graph** and rollout plan.
 
-### 18.4. View name và data contract
+### 18.4. View Names vs. Data Contracts
 
-Tên view “safe” hoặc “anonymized” là một tuyên bố, không phải bằng chứng. Review chính **SQL definition, data categories, recipient, row policy, transformations và test results**.
+View names like `safe` or `anonymized` are claims, not evidence. Review actual **SQL definitions, data categories, recipients, row policies, transformations, and test results**.
 
-## 19. Materialized views: Bản sao phải có lifecycle riêng
+## 19. Materialized Views: Copies Requiring Independent Lifecycles
 
-**Materialized view** lưu kết quả đã tính, không chỉ đại diện cho truy vấn logic. Nó là một **data asset/replica** có storage, owner, quyền, refresh policy, backup và retention.
+**Materialized views** persist computed results rather than evaluating queries live. They are **physical data assets/replicas** carrying storage, owners, privileges, refresh schedules, backups, and retention.
 
-### 19.1. Vì sao rủi ro khác logical view?
+### 19.1. Why Risks Differ from Logical Views
 
-| Vấn đề | Logical view | Materialized view |
+| Dimension | Logical View | Materialized View |
 | --- | --- | --- |
-| Storage bản riêng | Thường không | Có |
-| Data freshness | Theo nguồn/query thời điểm chạy | Theo mốc refresh |
-| Xóa source row | Có thể không trả row sau update | Có thể còn cho đến refresh/cleanup |
-| RLS/permissions | Phụ thuộc owner/invoker và engine | Access đến materialized object có quyền riêng |
-| Backup/copy | Backups của nguồn DB | Bản materialized cũng có thể được snapshot |
-| External export | Qua query | Qua query và bản persisted |
-| Source classification change | Cần review logic/quyền | Cần review stored contents, label, lifecycle |
-| Key/region | Theo source storage | Theo target storage/key/location riêng |
+| Dedicated storage | Usually no | Yes |
+| Data freshness | Live source/query time | Bound to refresh point |
+| Source row deletion | Reflects update on query | Persists stale rows until refresh/cleanup |
+| RLS/privileges | Owner/invoker/engine dependent | Materialized object enforces separate privileges |
+| Backups/copies | Covered in source DB backups | Materialized snapshots also persist |
+| External exports | Via query | Via query and persisted tables |
+| Source classification change | Review view logic/grants | Review stored contents, labels, lifecycle |
+| Keys/region | Source storage | Target storage/keys/location |
 
-### 19.2. Minh họa PostgreSQL
+### 19.2. PostgreSQL Illustration
 
 ~~~sql
--- Chỉ dùng sandbox; không tạo từ PII thật để demo.
+-- Sandbox only; never materialize real PII for demos.
 CREATE MATERIALIZED VIEW data_contract.demo_status_counts_mv
 AS
 SELECT
@@ -762,56 +762,56 @@ GROUP BY status
 WITH DATA;
 ~~~
 
-### 19.3. Refresh không tự giải quyết mọi thứ
+### 19.3. Refreshes Alone Do Not Solve Everything
 
-Khi nguồn đã xóa/sửa data, một materialized view cần **refresh/rebuild theo DBMS** để bỏ nội dung cũ. Nhưng còn có **exports, snapshots, caches, CDC, provider copies**. Không đánh dấu deleted cho mọi target chỉ vì refresh thành công.
+After source rows are deleted or corrected, materialized views need **engine-appropriate refreshes/rebuilds** to clear stale values. Yet **exports, snapshots, caches, CDC streams, and partner copies** persist separately—never mark all targets deleted simply because a refresh finished.
 
-### 19.4. Quyền trên materialized view
+### 19.4. Privileges on Materialized Views
 
-Hãy review **SELECT trên materialized object**, permissions của refresh job/owner, underlying source grants, KMS/IAM, BI direct access và backup lifecycle. Nếu dùng refresh bằng quyền cao, một lỗi SQL có thể materialize thêm cột/row nhạy cảm.
+Audit **`SELECT` on materialized objects**, refresh job/owner privileges, underlying source grants, KMS/IAM, direct BI access, and backup lifecycles. Elevated refresh jobs combined with flawed SQL can accidentally materialize restricted columns/rows.
 
-### 19.5. Khi nào nên dùng materialized?
+### 19.5. When to Use Materialized Views
 
-Để tăng performance cho số liệu aggregate đã được duyệt; nhưng phải coi nó là **bản sao có owner, purpose, classification, retention và deletion plan**, không phải biện pháp privacy mặc định.
+Use them to speed up approved aggregate metrics—while explicitly managing them as **physical copies with owners, purposes, classifications, retention, and deletion plans**, never as passive privacy controls.
 
-## 20. Performance: View có thể chậm hoặc khiến query plan khó đoán
+## 20. Performance: Views Can Be Slow or Produce Unpredictable Plans
 
-View giúp quản trị dữ liệu, nhưng ảnh hưởng hiệu năng tùy truy vấn/engine:
+Views organize data governance cleanly, though performance depends on query structure and engine behavior:
 
-- Projection ít cột có thể giảm bytes được đọc/truyền.
-- WHERE có thể đẩy xuống table scan theo optimizer.
-- JOIN/aggregation phức tạp có thể tốn CPU/I/O.
-- **Security barrier** có thể hạn chế predicate pushdown trong một số trường hợp.
-- RLS policies và UDFs có thể làm planning khó hơn.
-- Materialized view tăng đọc nhưng phát sinh refresh/copy costs.
-- Indexes trên underlying table cần phù hợp với predicates.
-- Query plan có thể thay đổi sau migration/index/statistics refresh.
+- Narrow column projections cut bytes read/transferred.
+- Optimizers may push `WHERE` predicates down into table scans.
+- Complex `JOIN`s/aggregations consume CPU/I/O.
+- **Security barriers** block certain predicate pushdowns.
+- RLS policies and UDFs complicate query planning.
+- Materialized views speed reads while introducing refresh/copy overhead.
+- Base-table indexes must align with view predicates.
+- Query plans can shift after migrations, indexing, or statistics updates.
 
-### 20.1. Đo bằng workload đúng
+### 20.1. Benchmark Under Realistic Workloads
 
-Không đo performance chỉ với 10 rows và admin account. Cần:
+Never judge performance using 10 rows and an admin login. Test with:
 
-1. Dataset synthetic đủ mô phỏng phân phối và cardinality.
-2. Role/view thực sự được dùng ở runtime.
-3. Truy vấn positive/negative đúng tenant/case.
-4. Latency P50/P95, bytes, CPU, I/O, plan stability.
-5. Mức thay đổi khi dùng security barrier hoặc RLS.
-6. Peak queries và concurrent tenant mixes.
-7. Không log raw SQL bind/phone để debug hiệu năng.
+1. Synthetic datasets modeling realistic skew and cardinality.
+2. Exact runtime roles and views.
+3. Positive/negative queries across tenants and cases.
+4. P50/P95 latency, bytes, CPU, I/O, and plan stability.
+5. Impact of security barriers or RLS.
+6. Peak traffic and concurrent multi-tenant mixes.
+7. Zero raw SQL binds or phones logged during profiling.
 
-### 20.2. Không bỏ filter bảo vệ chỉ vì query chậm
+### 20.2. Never Drop Protection Filters for Speed
 
-Nếu performance giảm khi thêm tenant WHERE, cần cải thiện index/schema/data design hoặc caching được duyệt, **không đổi service role sang SELECT full table**. Tối ưu hóa phải giữ authorization invariants.
+If tenant `WHERE` clauses slow down queries, tune indexes, schemas, or scoped caches—**never grant roles raw full-table `SELECT`**. Optimizations must preserve authorization invariants.
 
-### 20.3. Caching theo tenant và quyền
+### 20.3. Scope-Aware Caching
 
-Một query cache chứa kết quả view tenant A không được tái dùng cho tenant B chỉ vì SQL text giống nhau. Cache key/partition phải thể hiện **effective authorization scope và policy version**, và invalidate khi revoke/deletion/reclassification theo risk.
+A cache storing tenant A view outputs must never serve tenant B merely because SQL text matches. Partition cache keys by **effective authorization scope and policy version**, invalidating on revocations, deletions, or reclassifications per risk.
 
-## 21. Spring Boot: Tách repository đọc view khỏi ghi bảng
+## 21. Spring Boot: Separating View Reads from Table Writes
 
-Một ứng dụng Java/Spring Boot có thể dùng **write service** có quyền riêng và **reporting/query service** chỉ được SELECT trên view đã duyệt. Đây là một cách bổ trợ least privilege, không thay security ở API.
+Java/Spring Boot services can separate **write services** holding narrow table mutation privileges from **reporting/query services** limited solely to approved views. This reinforces least privilege without replacing API security.
 
-### 21.1. Thiết kế các lớp
+### 21.1. Layered Design
 
 ~~~mermaid
 flowchart TD
@@ -827,7 +827,7 @@ flowchart TD
     J --> D
 ~~~
 
-### 21.2. DTO chỉ có fields cần
+### 21.2. Narrow DTOs
 
 ~~~java
 import java.time.OffsetDateTime;
@@ -839,9 +839,9 @@ public record PartnerOrderStatus(
 ) {}
 ~~~
 
-Đừng cho DTO báo cáo kế thừa một **OrderEntity** có phone, address, note rồi rely trên Jackson ignore annotations để giấu. Nếu ORM đã SELECT toàn bảng và chỉ DTO omit field, database/app vẫn đọc raw fields không cần.
+Never back reporting DTOs with a full `OrderEntity` holding phones, addresses, and notes while relying on Jackson `@JsonIgnore` to hide fields. If ORMs already `SELECT` the table, drivers and app RAM absorbed unnecessary raw fields.
 
-### 21.3. JdbcTemplate query có tham số
+### 21.3. Parameterized `JdbcTemplate` Query
 
 ~~~java
 import java.sql.ResultSet;
@@ -888,177 +888,177 @@ public final class PartnerStatusRepository {
 }
 ~~~
 
-Đây là ví dụ **Java/Spring JDBC minh họa**, không là endpoint production. View được cố định cho tenant DEMO-1; user/request không được tự quyết định đối tượng tenant/view. Với production multi-tenant, cần thiết kế **trusted mapping, server-side auth, DB role/RLS hoặc view provisioning** theo architecture được duyệt.
+This is an **illustrative Java/Spring JDBC example**, not a production endpoint. The view is fixed to `DEMO-1`; callers cannot inject tenant/view identifiers. Production multi-tenant architectures must implement **trusted mappings, server-side authorization, DB roles/RLS, or approved view provisioning**.
 
-### 21.4. Kiểm tra API authorization trước DB
+### 21.4. Check API Authorization Before Querying the DB
 
-DB role hạn SELECT không tự chứng minh một người dùng web được quyền xem dữ liệu trong tenant mà service được quyền đọc. Controller/service cần xác minh **actor, resource ownership, purpose, rate/bulk limit và record scope** trước khi gọi repository.
+A DB role restricted to a view does not verify whether a specific web user may read records inside that tenant. Controllers/services must validate **actor, resource ownership, purpose, rate/bulk caps, and record scope** prior to calling repositories.
 
-### 21.5. Connection pool và role context
+### 21.5. Connection Pools and Role Context
 
-Nếu pool dùng một service DB account cho nhiều users, database thấy **cùng principal**, trừ khi có cơ chế auth context tin cậy được thiết kế riêng. Không lấy request.tenantId rồi SET session variable tùy ý và coi như đã có RLS an toàn. Test pool reuse sau exception, timeout, rollback và async calls.
+When pools share one service DB account across web users, the DB sees **one single principal** unless trusted per-transaction context binding is deliberately engineered. Never blindly `SET` a session variable from `request.tenantId` and call it safe RLS. Test pool reuse across exceptions, timeouts, rollbacks, and async flows.
 
-## 22. ORM, lazy loading và các đường đọc bảng vô tình
+## 22. ORMs, Lazy Loading, and Accidental Table Reads
 
-Một ứng dụng có thể tạo view tốt nhưng vẫn dùng ORM entity mapping vào base table ở các code paths khác.
+Applications can define clean views while legacy ORM entities quietly hit base tables elsewhere.
 
-### 22.1. Những tình huống thường gặp
+### 22.1. Common Pitfalls
 
-- JPA repository gọi findAll() trên OrderEntity, tải phone/address không cần.
-- Lazy loading kéo thêm CustomerEntity khi serialize response.
-- EntityGraph hoặc JOIN FETCH làm rộng dữ liệu.
-- Pageable query count chạy trên base table quyền rộng.
-- Native query trong admin dashboard dùng SELECT *.
-- Reporting integration dùng DBA connection thay vì view-only role.
-- Một stored procedure trả raw rowset.
-- Hibernate SQL logging ghi bind values vào telemetry.
-- Flyway/Liquibase migration role bị dùng trong runtime.
-- Test chỉ mock repository nên không phát hiện direct table access.
+- JPA `findAll()` on `OrderEntity` loading unapproved phones/addresses.
+- Lazy loading triggering `CustomerEntity` queries during JSON serialization.
+- `EntityGraph` or `JOIN FETCH` silently widening reads.
+- `Pageable` count queries running over broadly granted base tables.
+- Admin dashboard native queries running `SELECT *`.
+- Reporting connectors reusing DBA credentials instead of view-only roles.
+- Stored procedures emitting raw unprojected rowsets.
+- Hibernate SQL debug logging emitting bind values into telemetry.
+- Flyway/Liquibase migration roles reused at runtime.
+- Mocked repository tests missing live base-table queries.
 
-### 22.2. Kiểm tra thực tế
+### 22.2. Runtime Verification
 
-Chạy integration test với **view-only database identity**, bật **safe SQL statement observations không chứa bind values**, và xác minh những code path dự kiến chỉ truy cập contract schema. Những truy vấn direct base phải bị denied ở DB cho role này.
+Execute integration tests under the **view-only DB identity**, inspect **safe SQL statement logs free of bind values**, and confirm expected endpoints touch strictly the contract schema. Direct base-table queries must fail at the database under this role.
 
-### 22.3. ORM map trên view
+### 22.3. Mapping ORMs Over Views
 
-Có thể map entity read-only tới một view tùy công cụ, nhưng cần cẩn trọng **primary key, update semantics, caching, dirty checking, schema migrations** và query generation. Với báo cáo nhỏ, DTO + JdbcTemplate/typed SQL có thể minh bạch hơn.
+Read-only entities can map to views in many ORMs, yet require care around **primary keys, immutability, caching, dirty checking, schema migrations**, and SQL generation. For narrow reports, explicit DTOs + `JdbcTemplate`/typed SQL often remain clearer.
 
-### 22.4. Không tự tạo quyền fallback
+### 22.4. Never Implement Admin Fallbacks
 
-Không viết logic “Nếu view SELECT bị denied, thử SELECT bảng gốc bằng admin connection”. Đây là **authorization downgrade**; nên fail closed với error category an toàn và chủ động xử lý migration/permission.
+Never write logic like "If view `SELECT` is denied, fall back to querying the base table with the admin pool." That constitutes an **authorization downgrade**; fail closed with safe error codes and resolve permissions cleanly.
 
-## 23. View và dữ liệu analytics, warehouse, exports
+## 23. Views Across Analytics, Warehouses, and Exports
 
-Views thường được dùng để chia sẻ dữ liệu giữa app, BI, warehouse hoặc partner. Cần kiểm tra các đường **vượt khỏi DB**:
+Views frequently bridge apps, BI, warehouses, and partners. Inspect paths extending **beyond the database**:
 
-| Consumer/path | View giúp gì? | Bẫy |
+| Consumer/Path | How Views Help | Traps |
 | --- | --- | --- |
-| BI SQL client | Chỉ expose contract fields | Export, direct table roles, nested views |
-| Dashboard | Aggregates và filter có thể quản trị | Public link hoặc drill-down raw |
-| Scheduled CSV | Query từ view | File copy, email, object storage retention |
-| Cloud data share | Expose curated view/dataset | Vendor-specific owner/security semantics |
-| CDC connector | Có thể dùng projection riêng tùy hệ | Native CDC thường đọc base log/raw tables |
-| Search index | Chỉ index fields cần thiết nếu pipeline dùng view | Stored fields, OCR, embeddings và old versions |
-| External API | Serializer đọc limited view | App user-level authorization vẫn cần |
-| Test DB | View trên synthetic fixtures | Production snapshots ngoài contract |
-| Data lake | Curated result | Underlying raw lake/source vẫn còn |
-| AI feature store | Minimal features | Model/feature lineage và leakage |
-| Notebook/ETL | Analyst query approved view | Connector dùng broad credential |
+| BI SQL client | Exposes contract fields only | Local exports, direct table roles, nested views |
+| Dashboard | Governed aggregates/filters | Public share links or raw drill-downs |
+| Scheduled CSV | Queries from views | File copies, email attachments, object storage retention |
+| Cloud data share | Exposes curated views/datasets | Vendor-specific owner/export/security semantics |
+| CDC connector | Can project via custom setups | Native CDC usually reads base WAL/raw tables |
+| Search index | Indexes only needed fields when fed by views | Stored snippets, OCR, embeddings, stale versions |
+| External API | Serializers read restricted views | App user-level authorization still needed |
+| Test DB | Views over synthetic fixtures | Out-of-contract production clones |
+| Data lake | Curated outputs | Underlying raw lake/source persists |
+| AI feature store | Minimal features | Feature/model lineage and leakage |
+| Notebooks/ETL | Analysts query approved views | Connectors reusing broad credentials |
 
-### 23.1. SQL view không áp vào CDC một cách thần kỳ
+### 23.1. SQL Views Do Not Automatically Filter Native CDC
 
-Native CDC thường dựa vào transaction logs/source tables; một view ở DB **không tự lọc payload CDC**. Cần cấu hình connector, producer field projection, recipient contracts và DLQ/retention riêng.
+Native CDC tails transaction logs/base tables; a **DB view does not sanitize CDC streams**. Configure connector filters, producer field projections, recipient contracts, and DLQ retention independently.
 
-### 23.2. Export là một bản sao vật lý
+### 23.2. Exports Are Physical Copies
 
-CSV/Parquet/XLSX lấy từ view cần **owner, classification theo nội dung, recipient, location, retention, encryption và disposal**. Nếu một role được SELECT trên view, còn cần quản trị khả năng **download/export và share onward**.
+CSV/Parquet/XLSX files pulled from views require **owners, content-based classifications, recipients, locations, retention, encryption, and disposal**. Controlling `SELECT` on a view still requires governing **download/export and onward sharing**.
 
-### 23.3. Dashboard có thể lộ qua cross-filter
+### 23.3. Cross-Filtering Can Leak via Dashboards
 
-Một dashboard aggregate có filter tùy ý có thể bị dùng để suy từng hàng. Review **drill-down, calculated fields, cached extracts, export actions, embedded dashboards và row policies**.
+Aggregate dashboards with unrestricted filters let analysts isolate individual rows. Audit **drill-downs, calculated fields, cached extracts, export buttons, embedded links, and row policies**.
 
-### 23.4. AI/RAG không nhận dữ liệu vượt purpose
+### 23.4. AI/RAG Must Respect Purpose Bounds
 
-Dùng view curated cho features không đồng nghĩa model output, prompts, logs hay vector indexes an toàn. Chỉ export các fields phục vụ purpose; giảm free text/identifiers; kiểm tra provider, region và retention.
+Feeding models from curated views does not guarantee prompts, outputs, logs, or vector indexes stay safe. Export strictly task-relevant fields; strip free text and identifiers; check providers, regions, and retention.
 
-## 24. Audit và truy vết quyền đọc views
+## 24. Auditing and Tracing View Access
 
-Một audit phù hợp trả lời:
+Effective audits answer:
 
-- Actor/workload DB nào truy vấn view?
-- Đường kết nối ở service/role nào?
-- View/schema/version và mục đích đã phê duyệt?
-- Kết quả ALLOW/DENY ở API/DB?
-- Có row/field scope nào bị giới hạn?
-- Có bulk export, unusual query rate hay grant changes?
-- Người nào tạo/sửa view definition/owner/grants?
-- Khi policy đổi, role nào còn stale permissions?
-- Có provider/ETL copy dữ liệu ra ngoài không?
+- Which DB actor/workload queried the view?
+- Which service/role connection path ran?
+- Which view/schema/version and approved purpose applied?
+- Did API/DB return `ALLOW` or `DENY`?
+- Were row/field scopes enforced?
+- Were there bulk exports, anomalous query rates, or grant changes?
+- Who altered view definitions, owners, or grants?
+- After policy changes, which roles retain stale rights?
+- Did any ETL/connector copy outputs externally?
 
-### 24.1. Không log raw query parameters
+### 24.1. Never Log Raw Query Parameters
 
-SQL statement với bind values có thể chứa phone, orderRef, customerRef; database logs/APM có thể thu raw params. Dùng **sanitized operation ID, viewRef, query class, result count bands, traceId và auditEventRef**. Bảo vệ audit metadata có thể liên kết người.
+SQL logs/APMs capturing bind parameters expose phones, `orderRef`s, and `customerRef`s. Log **sanitized operation IDs, `viewRef`, query classes, row-count bands, `traceId`, and `auditEventRef`**. Protect linkable audit metadata appropriately.
 
-### 24.2. Audit database khác audit user
+### 24.2. Database Audits Differ from Application User Audits
 
-Khi mọi web user truy vấn qua một service DB account, audit database chỉ thấy service identity. Muốn điều tra ai xem order nào cần **application audit có authenticated actor, authorized resource scope và request outcome**, không tin client-supplied IDs.
+When all web traffic shares one service DB account, DB logs see only that service role. Tracing individual human access requires **application audits recording authenticated actors, authorized resource scopes, and outcomes**—never client-supplied IDs.
 
-### 24.3. Sampling traces không phải audit completeness
+### 24.3. Sampled Traces Are Not Complete Audits
 
-Application trace có thể sampled và thiếu event. Với truy cập dữ liệu nhạy cảm, thiết kế **audit event pipeline** theo chính sách, lưu metadata tối thiểu và integrity phù hợp; không dựa một span “db.query” để chứng minh mọi truy cập.
+Distributed tracing frequently samples requests and drops events. Sensitive access tracking requires dedicated **policy-driven audit pipelines** storing minimal metadata with integrity protection—never rely on sampled `db.query` spans as complete evidence.
 
-### 24.4. Rights to see audit logs
+### 24.4. Securing Access to Audit Logs
 
-Audit có thể chứa tenant/asset identifiers, query patterns và operational secrets. Cần RBAC, retention, deletion/hold riêng, tránh biến audit dataset thành một bản sao gián tiếp của database.
+Audit trails expose tenant/asset IDs, query patterns, and operational metadata. Apply strict RBAC, retention, and deletion/hold rules so audit stores do not become shadow copies of sensitive databases.
 
-## 25. Retention, deletion và correction khi dùng views
+## 25. Retention, Deletion, and Corrections with Views
 
-Logical view không tự tạo một physical table mới, nhưng:
+Logical views do not create separate base tables, yet copies accumulate around them:
 
-- Base table vẫn chứa raw rows.
-- Materialized view có thể giữ rows cũ.
-- Exports và BI cached extracts tạo bản sao.
-- Read replica/snapshot/backup giữ dữ liệu lịch sử.
-- Search/vector indexes có thể chứa fields nguồn.
-- CDC event retry/DLQ có bản riêng.
-- Logs/audit có metadata hoặc raw values nếu cấu hình sai.
+- Base tables still hold raw rows.
+- Materialized views preserve old refreshes.
+- Exports and BI extracts create static copies.
+- Read replicas/snapshots/backups keep historical state.
+- Search/vector indexes persist source fields.
+- CDC retries/DLQs retain change payloads.
+- Misconfigured logs/audits store query inputs/outputs.
 
-### 25.1. Xóa ở nguồn và view visibility
+### 25.1. Source Deletion and View Visibility
 
-Khi row được xóa/cập nhật ở source, logical view thông thường phản ánh query tới dữ liệu theo transaction snapshot/consistency của DBMS. Nhưng không suy rằng tất cả caches, replicas hoặc đang mở transaction ngay lập tức không còn nhìn thấy row. Cần xem **isolation, replication lag, active sessions và downstream copies**.
+When source rows update/delete, ordinary logical views reflect changes subject to DBMS transaction isolation/snapshots. Yet never assume caches, replicas, or open transactions update instantaneously—track **isolation, replication lag, active sessions, and downstream copies**.
 
-### 25.2. Retention không đồng nghĩa quyền đọc
+### 25.2. Retention Does Not Mean Operational Read Rights
 
-Một chứng từ cần giữ do preservation hold có thể **không còn được phép serve cho courier/BI**. View dùng cho active work phải loại hoặc hạn record theo purpose, trong khi evidence vault giữ bản đúng scope. Đừng dùng view WHERE deleted_at IS NULL như một lời giải duy nhất cho toàn bộ retention policy.
+Records retained under preservation holds may **no longer be served to couriers or BI**. Operational views must filter/exclude records whose processing purpose ended while restricted vaults hold required preservation copies. Do not rely on `WHERE deleted_at IS NULL` in one view as your entire retention engine.
 
-### 25.3. Soft delete, tombstone và restore
+### 25.3. Soft Deletes, Tombstones, and Restores
 
-Nếu application đánh dấu xóa mềm, các views cần xem lifecycle state hiệu lực. Nhưng materialized views hoặc CDC replay có thể đưa row trở lại. **Restore phải reapply current deletion/correction/revocation ledger và kiểm chứng effective access trước serving**.
+Views respect active soft-delete flags, yet materialized views or CDC replays can bring old rows back. **Restores must reapply current deletion/correction/revocation ledgers and verify effective access before serving**.
 
-### 25.4. Đổi classification sau khi đã tạo view
+### 25.4. Handling Classification Upgrades on Existing Views
 
-Một field trước đây Internal được nâng lên Restricted; các views đang expose nó phải được review ngay cả khi SQL definition không đổi. Có thể cần **revoke grant, thay projection, đổi access role, rotate service credentials hoặc invalidate exports** theo scope.
+If an `Internal` column gets upgraded to `Restricted`, audit every view exposing it even if SQL definitions did not change. You may need to **revoke grants, update projections, swap access roles, rotate service credentials, or invalidate exports**.
 
-### 25.5. Data accuracy
+### 25.5. Data Accuracy Matters Too
 
-Nếu customerRef bị gán nhầm, view status của hai tenants có thể trả nhầm record và tạo tác động ngoài privacy. Correction cần cập nhật **source và các derived copies**; không chỉ sửa label.
+If a `customerRef` is misassigned, status views can expose the wrong customer's record, causing real harm beyond privacy leaks. Corrections must propagate across **sources and derived copies**, not merely catalog tags.
 
-## 26. Khi nào không nên chỉ dùng view?
+## 26. When Are Views Alone Insufficient?
 
-| Vấn đề | Vì sao view alone không đủ | Kiểm soát bổ sung |
+| Scenario | Why Views Alone Fall Short | Additional Control Needed |
 | --- | --- | --- |
-| Multi-tenant user identity | View không tự biết web user | App auth + RLS/trusted identity binding |
-| Direct table privileges | Reader bỏ qua view | Revoke/grant graph và separate identities |
-| Row-level dynamic assignments | Assignment thay đổi thường xuyên | Policy decision/row filters có authority |
-| Sensitive function errors | Error/timing rò dữ liệu | Function/security barrier review |
-| Rich free text | Nội dung không theo schema label | Field minimization, DLP/review |
-| Raw CDC connector | Connector đọc transaction log/table | Producer/CDC projection và queue policy |
-| Bulk exports | Result được copy ra ngoài | Export controls, DLP, retention |
-| Materialized/cached data | Dữ liệu tồn tại sau source changes | Refresh, expire, delete/restore gates |
-| DB admin/superuser | Bypass nhiều controls | Privileged access management/audit |
-| Multi-source inference | JOIN/aggregate tái nhận diện | Query and recipient privacy review |
-| External partner | Data usage ngoài DB control | Contract, location, onward copy governance |
-| Breached application credential | Attacker dùng scope của service | Least-privilege scope, rotation/monitoring |
-| SQL injection | Query bị thay đổi | Parameterized SQL, safe query patterns |
-| View schema drift | New fields được expose khi regenerate | Versioned contracts, CI regression |
-| Object/document sharing | SQL view không che PDF text/OCR | Document redaction/ACL |
-| AI prompts/model outputs | Có thể tạo thêm copies | Provider/export policy và model governance |
+| Multi-tenant web identity | Views do not know the end user | App auth + RLS/trusted identity binding |
+| Direct table grants | Readers bypass the view | Revoke/grant graph review + separate identities |
+| Dynamic row assignments | Assignments shift rapidly | Authoritative policy decisions/row filters |
+| Sensitive UDF errors | Errors/timing leak hidden values | Function and security-barrier reviews |
+| Unstructured free text | Content defies schema labels | Field minimization, DLP/reviews |
+| Raw CDC connectors | Tail WAL/base tables directly | Producer/CDC projections and queue policies |
+| Bulk exports | Outputs leave DB control | Export approvals, DLP, retention |
+| Materialized/cached data | Stale snapshots survive source edits | Refresh, expiry, delete/restore gates |
+| DB admins/superusers | Bypass standard view barriers | Privileged access management and audits |
+| Cross-source inference | Joins/aggregates re-identify | Query and recipient privacy reviews |
+| External partners | Usage sits outside DB perimeter | Contracts, residency, onward-copy controls |
+| Compromised app creds | Attackers inherit full service scope | Least-privilege scope, rotation, monitoring |
+| SQL injection | Alters caller queries | Parameterized SQL, safe query builders |
+| View schema drift | `SELECT *` rebuilds expose new columns | Versioned contracts, CI regression checks |
+| Document/object sharing | SQL views cannot redact PDFs/OCR | Document redaction and object ACLs |
+| AI prompts/outputs | Models create derived copies | Provider/export policies and model governance |
 
-### 26.1. Defense in depth, không chồng controls vô lý
+### 26.1. Thoughtful Defense in Depth
 
-Không nhất thiết mọi database cần 10 lớp policy. Chọn cơ chế theo **threat model**, phân rõ lớp chịu trách nhiệm: data classification, source owner, DB role/RLS, view contract, application auth, export control và lifecycle. Kiểm tra một control thất bại có làm lộ raw không.
+Not every database warrants ten redundant policy engines. Match controls to your **threat model**, assigning clear layers: classification, source ownership, DB roles/RLS, view contracts, application auth, export controls, and lifecycle. Verify whether a single failed control exposes raw fields.
 
-### 26.2. Nếu business cần edit/update
+### 26.2. When Workflows Need Writes
 
-Logical view có thể updateable trong một số DBMS/điều kiện, nhưng mục tiêu báo cáo tối thiểu thường nên **SELECT-only**. Với write workflows, dùng **command service riêng** có transaction, input validation và permission. Đừng cấp UPDATE/DELETE trên view chỉ vì nó tồn tại.
+Logical views can be updatable under narrow DBMS rules, yet minimal-exposure views should usually stay **`SELECT`-only**. Route mutations through dedicated **command services** enforcing transactions, validation, and permissions rather than enabling view `UPDATE`/`DELETE`.
 
-### 26.3. Không hứa phòng chống insider toàn diện
+### 26.3. Be Honest About Privileged Insiders
 
-Một superuser/backup admin có thể có khả năng đọc source raw ngoài view. Cần **privileged access controls, key separation, audit, time-bound break-glass và organizational controls**; view chủ yếu giảm quyền của readers thông thường.
+Superusers and backup admins can often read underlying raw files outside views. Pair views with **privileged access controls, key separation, auditing, time-bound break-glass, and organizational controls**; views primarily constrain ordinary readers.
 
-## 27. Data contract và policy-as-code cho views
+## 27. Data Contracts and Policy-as-Code for Views
 
-Một data contract đi trước SQL migration:
+Define data contracts ahead of SQL migrations:
 
 ~~~yaml
 dataContractRef: partner_delivery_status_v1
@@ -1100,91 +1100,91 @@ lifecycle:
 auditPolicyRef: safe_query_access_audit
 ~~~
 
-Đây là **mẫu YAML mô tả logic**, không phải DBMS thực thi tự động. Không lấy YAML làm evidence quyền đã được áp nếu GRANT/RLS/queries vẫn có thể bypass.
+This is **illustrative logic YAML**, not self-enforcing DBMS configuration. Never cite YAML as enforcement evidence while `GRANT`/RLS/queries still allow bypasses.
 
-### 27.1. Chủ sở hữu contract
+### 27.1. Contract Roles and Owners
 
-- **Data owner:** duyệt fields/categories/purpose.
-- **DB owner/platform:** thiết kế role, schema, view/owner, RLS và migration.
-- **Consumer owner:** mô tả nhiệm vụ, query shape, volume và retention.
-- **Security/privacy:** kiểm tra label, inference, cross-tenant và external sharing.
-- **Operations/SRE:** monitor, performance, backup/restore và incident.
-- **Verifier:** kiểm tra actual effective permissions với principal đúng.
+- **Data owner:** approves fields, categories, and purpose.
+- **DB owner/platform:** engineers roles, schemas, view ownership, RLS, and migrations.
+- **Consumer owner:** documents tasks, query shapes, volumes, and retention.
+- **Security/privacy:** reviews labels, inference, cross-tenant boundaries, and sharing.
+- **Operations/SRE:** handles monitoring, performance, backups/restores, and incidents.
+- **Verifier:** executes live permission probes using actual principals.
 
-### 27.2. Đừng tự động downgrade vì view trả ít cột
+### 27.2. Never Auto-Downgrade Because Views Return Fewer Columns
 
-Một output ít cột vẫn có thể định danh qua orderRef hoặc kết hợp với other datasets. Classification của view output cần **actual content and purpose assessment**, không dựa vào số columns.
+A narrow three-column output can still identify individuals via `orderRef` or cross-dataset joins. View output classification depends on **actual content, linkability, and purpose**, not column count.
 
-### 27.3. Bản release có semantics
+### 27.3. Versioned Releases Have Real Semantics
 
-Contract V2 thêm một field không tự được grant cho mọi recipient của V1. Cần **owner approval, migrations, grants và negative tests** trước khi publish; rollback cũng không được mở quyền cũ sai.
+Adding a column in Contract V2 does not entitle V1 recipients to auto-upgrade. Require **owner approvals, migrations, updated grants, and negative tests** prior to release; ensure rollbacks never reopen stale excessive rights.
 
-## 28. Kế hoạch chuyển từ SELECT table sang SELECT view
+## 28. Migration Plan: Moving from Table `SELECT` to View `SELECT`
 
-Một hệ thống đang chạy không nên REVOKE ngay mọi quyền bảng mà chưa kiểm tra impact; nhưng cũng không nên giữ quyền bảng vĩnh viễn sau khi đã tạo view. Thực hiện theo các giai đoạn có review và acceptance criteria.
+Never blindly revoke all table privileges on a running system without impact checks, nor leave broad table access open indefinitely after introducing views. Migrate in controlled stages with clear acceptance criteria.
 
-### 28.1. Bước 1 — Inventory đường đọc
+### 28.1. Step 1 — Inventory Read Paths
 
-- Kết nối DB bằng service/user/role nào?
-- Các queries thực tế truy cập bảng nào, cột nào?
-- BI/notebook, dashboards, ETL, CDC, backup, migration và cron jobs dùng quyền gì?
-- Có prepared queries, stored functions, ORM entity navigation, lazy loading không?
-- Có dữ liệu sensitive trong query logs, errors, traces?
-- Role nào có direct/inherited SELECT, CREATE, EXECUTE, BYPASSRLS, ownership?
-- Mỗi consumer có data owner, purpose và retention rõ không?
+- Which services, users, and roles connect to the DB?
+- Which tables and columns do live queries access?
+- Which credentials do BI/notebooks, dashboards, ETL, CDC, backups, migrations, and cron jobs use?
+- Where do prepared queries, stored functions, ORM navigation, or lazy loads run?
+- Do query logs, errors, or traces record sensitive parameters?
+- Which roles hold direct/inherited `SELECT`, `CREATE`, `EXECUTE`, `BYPASSRLS`, or ownership?
+- Does each consumer have a documented owner, purpose, and retention?
 
-Không tạo bản copy raw query/result vào báo cáo audit chỉ để lập inventory; dùng **sanitized SQL fingerprints, object references và privilege graph**.
+Never copy raw queries/results into audit artifacts just to build an inventory; capture **sanitized SQL fingerprints, object references, and privilege graphs**.
 
-### 28.2. Bước 2 — Thiết kế contract và view
+### 28.2. Step 2 — Design Contracts and Views
 
-- Tạo view field/row projection tường minh.
-- Phân biệt **reporting, status API, partner, support case, analytics**.
-- Dùng **source tenant/purpose decision đáng tin**.
-- Đánh giá joins, UDFs, aggregate inference.
-- Định nghĩa view owner, RLS/invoker semantics theo DBMS.
-- Chọn version name và deprecation plan.
-- Đặt mục tiêu response/latency và query budget.
-- Không tự chọn Public cho output chưa được review.
+- Create explicit field/row view projections.
+- Separate **reporting, status APIs, partners, support cases, and analytics**.
+- Ground tenant/purpose filters in **authoritative sources**.
+- Assess joins, UDFs, and aggregate inference.
+- Choose view ownership and RLS/invoker semantics matching the DBMS.
+- Define versioned names and deprecation schedules.
+- Set latency goals and query budgets.
+- Never label unreviewed outputs as `Public`.
 
-### 28.3. Bước 3 — Tạo quyền view-only và chạy song song có kiểm soát
+### 28.3. Step 3 — Provision View-Only Roles and Test in Parallel
 
-Trong sandbox/staging **không dùng raw production clone nếu không được phép**, tạo role/connection tương đương production và test:
+In sandboxes/staging (**avoiding raw production clones unless strictly authorized**), replicate runtime roles/connections and test:
 
-- SELECT view theo recipient hợp lệ thành công.
-- SELECT base table cùng identity phải thất bại.
-- Không query được cột không có trong contract.
-- Wrong-tenant/expired assignment bị chặn.
-- Export/API không trả raw fields.
-- View owner/role inheritance đã review.
-- Performance không vượt giới hạn.
-- Query results đúng nghiệp vụ khi không có dữ liệu nhạy cảm thừa.
+- Authorized recipients `SELECT` views cleanly.
+- Base-table `SELECT` under identical credentials fails.
+- Out-of-contract columns remain inaccessible.
+- Cross-tenant and expired assignments fail closed.
+- Exports/APIs emit zero raw unapproved fields.
+- View ownership and role inheritance pass review.
+- Performance stays within budgets.
+- Business accuracy holds without excess sensitive fields.
 
-### 28.4. Bước 4 — Migrate ứng dụng và revoke quyền cũ
+### 28.4. Step 4 — Switch Applications and Revoke Legacy Privileges
 
-- Đổi repository/BI queries sang view version được duyệt.
-- Dùng connection role chỉ đọc view.
-- Revoke base table grants ngoài mục đích; review inherited grants.
-- Đóng hoặc rotate credentials rộng không còn dùng.
-- Giới hạn direct access trong console/notebooks.
-- Theo dõi errors có kế hoạch xử lý, không tự fallback admin SELECT.
-- Chặn future broad grants qua IaC/DB migration CI.
+- Point repositories/BI tools to approved view versions.
+- Switch connections to view-only credentials.
+- Revoke unnecessary base-table grants and clean up inherited roles.
+- Retire or rotate obsolete broad credentials.
+- Lock down direct query access in consoles/notebooks.
+- Monitor errors systematically—never fall back to admin `SELECT`.
+- Block future broad grants in IaC/DB migration CI checks.
 
-### 28.5. Bước 5 — Effective verification và review
+### 28.5. Step 5 — Effective Verification and Ongoing Review
 
-Sau deployment, kiểm tra **thực tế** bằng đúng runtime identities, bao gồm new sessions, pooled sessions và direct database clients. Ghi per-role evidence và unresolved paths. Nếu một recipient còn direct SELECT qua another role, kết luận không thể là FULLY VERIFIED.
+Post-rollout, verify live access using **actual runtime credentials**, including fresh connections, pooled sessions, and direct SQL clients. Log per-role evidence and open gaps. If any recipient keeps direct `SELECT` via another role, status cannot be `FULLY VERIFIED`.
 
-### 28.6. Rollback phải an toàn
+### 28.6. Safe Rollback Strategy
 
-Nếu view có lỗi hiệu năng hoặc contract, rollback không được tự cấp full table SELECT cho mọi reader. Có thể chuyển về **view version trước vẫn được duyệt**, tắt endpoint tạm thời hoặc áp fallback hạn fields theo owner approval.
+If a new view triggers latency or contract bugs, rollback must never reopen full-table `SELECT` to all readers. Fall back to an **earlier approved view version**, temporarily disable affected endpoints, or ship an owner-approved minimal projection patch.
 
-## 29. SQL probes: Cách kiểm tra view-only access trong PostgreSQL
+## 29. SQL Probes: Testing View-Only Access in PostgreSQL
 
-### 29.1. Metadata của view và grant graph
+### 29.1. Inspecting View Metadata and Definitions
 
-Trong sandbox PostgreSQL, có thể kiểm tra:
+In a PostgreSQL sandbox, check:
 
 ~~~sql
--- Danh sách views trong contract schema.
+-- List views in the contract schema.
 SELECT
     table_schema,
     table_name,
@@ -1194,9 +1194,9 @@ WHERE table_schema = 'data_contract'
 ORDER BY table_name;
 ~~~
 
-Với view security-sensitive, metadata này cũng có thể lộ tên cột/bộ lọc; chỉ dùng dưới **auditor/admin role** được phép. Một query information_schema không luôn bao quát mọi security property và function dependency; dùng system catalogs/tools thích hợp với phiên bản.
+For security-sensitive views, definitions expose column names and filter predicates; restrict execution to **authorized auditor/admin roles**. One `information_schema` query may omit engine-specific security flags or function dependencies; consult version-matched system catalogs.
 
-### 29.2. Effective table privileges
+### 29.2. Probing Effective Table Privileges
 
 ~~~sql
 SELECT
@@ -1217,9 +1217,9 @@ SELECT
   ) AS can_select_source_table;
 ~~~
 
-Kỳ vọng theo mô hình view-only: **true, true, false**. Đây chỉ là một số probes; **role inheritance, object ownership, EXECUTE, RLS, external paths và privileged role** còn cần kiểm tra.
+View-only expectations: `true`, `true`, `false`. These probes alone are partial; **role inheritance, ownership, `EXECUTE`, RLS, external paths, and privileged roles** still require inspection.
 
-### 29.3. Kết quả không được trả cột nhạy cảm
+### 29.3. Confirming Output Columns Exclude Sensitive Fields
 
 ~~~sql
 SELECT
@@ -1231,9 +1231,9 @@ WHERE table_schema = 'data_contract'
 ORDER BY ordinal_position;
 ~~~
 
-Expected fields: **order_ref, status, updated_at**. Không có recipient_phone/delivery_address/note; nhưng metadata chỉ xác minh schema, không chứng minh row filter đúng.
+Expected columns: `order_ref`, `status`, `updated_at`. No `recipient_phone`, `delivery_address`, or `delivery_note`—though schema metadata never proves row filtering works.
 
-### 29.4. Negative test thực tế
+### 29.4. Practical Negative Tests
 
 ~~~text
 Run with actual partner reader login:
@@ -1257,17 +1257,17 @@ Run with actual partner reader login:
   EXPECT: limits and recipient policy enforced elsewhere
 ~~~
 
-### 29.5. Test row scope, không chỉ số hàng
+### 29.5. Verify Row Scope, Not Just Row Counts
 
-Một test chỉ kiểm tra 100 records trả về không đủ. Cần **canary synthetic tenant A/B có trùng orderRef**, cùng record ở states khác nhau, và assert rằng **không record của B** xuất hiện ở response của role A.
+Checking that "100 rows returned" proves nothing about isolation. Seed **synthetic canary tenants A and B with matching `orderRef`s** across lifecycle states and assert **zero tenant B rows** appear under tenant A credentials.
 
-### 29.6. Chú ý test account và connection pooling
+### 29.6. Mind Test Identities and Connection Pooling
 
-Một lệnh **SET ROLE** trong test có thể mô phỏng quyền nhưng cần thận trọng với membership và session settings; tốt nhất thêm integration test bằng **đúng database login identity** và actual connection config. Kiểm thử pool sau transaction/exception, tránh session context leak.
+`SET ROLE` simulates privileges in-session yet carries membership and GUC nuances; supplement tests using **real database login roles** and live pooling configurations. Test pools after exceptions and rollbacks to prevent context leakage.
 
-## 30. Verification ledger và đo chất lượng
+## 30. Verification Ledger and Quality Metrics
 
-Nên lưu evidence theo view/recipient, không dùng một checkbox isSecure.
+Store granular per-view/per-recipient evidence instead of a boolean `isSecure` flag.
 
 ~~~json
 {
@@ -1303,81 +1303,81 @@ Nên lưu evidence theo view/recipient, không dùng một checkbox isSecure.
 }
 ~~~
 
-Đây là record minh họa, không phải chứng cứ production. **PARTIAL** là kết quả đúng nếu SQL paths đã được kiểm tra nhưng scheduled CSV export còn chưa đối soát.
+This is an illustrative record, not production evidence. `PARTIAL` is the accurate status when SQL paths pass verification while scheduled CSV exports remain pending review.
 
-### 30.1. Các trạng thái phải rõ nghĩa
+### 30.1. Clear Verification States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| DESIGNED | Contract SQL/grants đã được đề xuất |
-| APPROVED | Owner/policy đồng ý scope |
-| DEPLOYED | View/grants được tạo |
-| APPLIED | Config/ACL/DBMS báo thay đổi |
-| EFFECTIVE_ACCESS_VERIFIED | Probes cho phép và từ chối đúng |
-| PRIVACY_REVIEWED | Output/join/inference được xem xét |
-| PARTIAL | Một vài target/path chưa kiểm chứng |
-| UNKNOWN | Thiếu bằng chứng |
-| CONFLICTED | Nhiều owner/policies chưa thống nhất |
-| REVOKED | Quyền bị yêu cầu hoặc đã xử lý theo state cụ thể |
-| DISPOSED_VERIFIED | Bản sao đã xử lý đúng scope theo evidence |
+| `DESIGNED` | SQL contract/grants drafted |
+| `APPROVED` | Owner/policy approved scope |
+| `DEPLOYED` | View/grants provisioned |
+| `APPLIED` | Config/ACL/DBMS confirmed updates |
+| `EFFECTIVE_ACCESS_VERIFIED` | Live allow and deny probes succeeded |
+| `PRIVACY_REVIEWED` | Outputs, joins, and inference assessed |
+| `PARTIAL` | Certain targets/paths await verification |
+| `UNKNOWN` | Evidence missing |
+| `CONFLICTED` | Owners/policies disagree |
+| `REVOKED` | Privileges requested or removed per target state |
+| `DISPOSED_VERIFIED` | Physical copies handled per evidence |
 
-Không dùng **DEPLOYED** hoặc **GRANT SUCCESS** làm bằng chứng verified.
+Never treat `DEPLOYED` or `GRANT SUCCESS` as verified security.
 
-### 30.2. Metrics nên có
+### 30.2. Metrics to Track
 
-| Metric | Mục tiêu quan sát | Giới hạn |
+| Metric | Measurement Goal | Limitations |
 | --- | --- | --- |
-| % consumers view-only | Tiến độ thu hẹp quyền bảng | Không phản ánh đúng tenant nếu RLS sai |
-| Direct base SELECT grants | Phát hiện reader quyền rộng | Ownership/bypass/external paths còn khác |
-| Views with SELECT * | Schema drift/cột thêm | Không tự kết luận mọi view đều lộ |
-| Unknown owner/purpose | Thiếu governance | Cần review theo rủi ro |
-| View row-filter coverage | Có policy hàng theo recipient? | Presence WHERE không đủ |
-| Sensitive column exposure | Có view chứa PII ngoài purpose? | Scanner có false negative |
-| View schema change count | Khi nào nên re-review? | Đổi metadata không luôn tăng exposure |
-| Query P95/CPU | Vấn đề hiệu năng sau migration | Không nên bỏ auth để tối ưu |
-| Wrong-tenant denied probes | Regression của tenant scope | Synthetic tests không bao phủ mọi failure |
-| Materialized refresh lag | Data freshness và stale deletion | Refresh xong không xóa exports |
-| Export volume by role | Bulk data leak risk | Legitimate job có thể lớn |
-| View permission drift | Grants/role memberships thay đổi | Cần action/owner review |
-| Deletion propagation lag | Dữ liệu đã xử lý còn phục vụ? | Source deleted không chứng minh copy sạch |
-| Unverified external consumers | Ai còn ngoài visibility? | Inventory không chắc đầy đủ |
+| `% view-only consumers` | Progress shrinking table privileges | Masks tenant gaps if RLS is broken |
+| `Direct base SELECT grants` | Surfaces broad readers | Misses ownership/bypass/external channels |
+| `Views using SELECT *` | Flags schema-drift exposure | Does not alone quantify leaked sensitivity |
+| `Unknown owner/purpose` | Flags governance gaps | Prioritize by data risk |
+| `View row-filter coverage` | Checks row policies per recipient | Mere `WHERE` presence is insufficient |
+| `Sensitive column exposure` | Detects views holding out-of-purpose PII | Scanners suffer false negatives |
+| `View schema change count` | Triggers timely re-reviews | Metadata edits do not always increase risk |
+| `Query P95/CPU` | Spots post-migration slowdowns | Never drop authz to boost speed |
+| `Wrong-tenant denied probes` | Detects tenant-isolation regressions | Synthetic tests cannot cover every edge case |
+| `Materialized refresh lag` | Tracks freshness and stale deleted rows | Refreshing does not erase downstream exports |
+| `Export volume by role` | Tracks bulk exfiltration risk | Legitimate batch jobs can be large |
+| `View permission drift` | Catches altered grants/memberships | Requires action/owner triage |
+| `Deletion propagation lag` | Checks whether deleted records linger | Source deletion never guarantees copy cleanup |
+| `Unverified external consumers` | Highlights out-of-visibility paths | Inventories may remain incomplete |
 
-### 30.3. Metrics không chứa dữ liệu nhạy cảm
+### 30.3. Keep Sensitive Data Out of Metrics
 
-Tránh gắn customer email/orderRef làm metrics labels; dùng **viewRef, role class, policy revision, data category, result code, count band**, và giữ audit quyền cao riêng.
+Never attach customer emails or `orderRef`s as metric labels; emit **`viewRef`, role classes, policy revisions, data categories, result codes, and count bands**, keeping detailed audits strictly access-controlled.
 
-## 31. Xử lý sự cố khi view trả hoặc cho phép đọc quá nhiều dữ liệu
+## 31. Incident Response When a View Leaks Excess Data
 
-Một sự cố có thể xảy ra khi BI được grant SELECT trên view chứa raw phone do view tái tạo sai, hoặc role có thể trực tiếp query bảng nguồn dù API vẫn hạn fields.
+Incidents occur when BI receives `SELECT` on a view accidentally rebuilt with raw phone numbers, or a role bypasses an API by querying base tables directly.
 
-### 31.1. Quy trình response
+### 31.1. Response Workflow
 
-1. **Phát hiện:** DLP, data audit, direct SQL probe, báo cáo người dùng hoặc query anomaly.
-2. **Định vị scope:** viewRef/version, base tables, fields, tenant/records, recipients, time range.
-3. **Containment:** revoke role/grant ngoài phạm vi, hạn export, tắt report endpoint nếu cần, không phá service unrelated.
-4. **Giữ bằng chứng:** query fingerprints, grants, migrations, policy versions, access logs; không dump raw rows vào ticket.
-5. **Đánh giá thực tế:** có quyền nhưng chưa query khác với đã export, downloaded copy hoặc onward sharing.
-6. **Review code/DDL:** SELECT *, view owner, RLS, function, other views, ORM fallback.
-7. **Review downstream copies:** BI extracts, CSV/XLSX, CDC, S3/object, emails, logs, snapshots.
-8. **Xử lý key/credential:** nếu service account hoặc token bị lộ, rotate/revoke theo scope.
-9. **Sửa gốc:** contracts, grants, RLS, CI checks, data minimization, role isolation.
-10. **Test regression:** wrong tenant, direct table denied, exact fields, bulk export, restore.
-11. **Đánh giá thông báo/nghĩa vụ:** theo chính sách, hợp đồng và pháp luật áp dụng; không tự bịa deadline.
-12. **Đóng với evidence:** per-path access remediation và per-target copy disposal status; unknowns rõ.
+1. **Detection:** DLP alerts, access audits, SQL probes, user reports, or query anomalies.
+2. **Scoping:** identify `viewRef`/version, base tables, fields, tenants/records, recipients, and timeframes.
+3. **Containment:** revoke excess grants/roles, throttle exports, or disable affected report endpoints cleanly without breaking unrelated services.
+4. **Evidence preservation:** save query fingerprints, grants, migrations, policy versions, and access logs without dumping raw rows into tickets.
+5. **Impact assessment:** distinguish unused broad grants from actual queries, downloads, or onward partner sharing.
+6. **Code/DDL review:** inspect `SELECT *`, view owners, RLS, functions, sibling views, and ORM fallbacks.
+7. **Downstream copy review:** audit BI extracts, CSV/XLSX files, CDC topics, object storage, emails, logs, and snapshots.
+8. **Credential hygiene:** rotate/revoke exposed service accounts or tokens per scope.
+9. **Root-cause fix:** repair contracts, grants, RLS, CI gates, minimization, and role isolation.
+10. **Regression testing:** verify cross-tenant blocks, base-table denials, narrow fields, bulk caps, and restore behavior.
+11. **Notifications/obligations:** follow governing policies, contracts, and applicable regulations without inventing ad-hoc deadlines.
+12. **Close with evidence:** record per-path access remediation and per-target copy disposal; flag unknowns openly.
 
-### 31.2. Không đổ lỗi cho một missing WHERE duy nhất
+### 31.2. Never Blame One Missing `WHERE` Clause
 
-Root cause có thể là **người dùng dùng migration role, group grants kế thừa, DB owner bypass RLS, view definition theo SELECT *, function có đặc quyền hoặc connector dùng raw source**. Điều tra privilege graph, không chỉ sửa WHERE rồi tuyên bố xong.
+Root causes frequently involve **runtime reuse of migration roles, inherited group grants, owner RLS bypasses, `SELECT *` views, privileged UDFs, or raw-source connectors**. Audit the entire privilege graph before declaring closure.
 
-### 31.3. Khôi phục phải chặn stale grants
+### 31.3. Restores Must Block Stale Grants
 
-Một snapshot từ trước sự cố có thể chứa view/grants cũ. Restore sandbox rồi reapply **current classification, role grants, RLS, revocation/deletion decisions** trước khi mở BI/query traffic. Không cho phép old role fallback truy cập raw.
+Pre-incident backups preserve outdated views and grants. Restore into an isolated zone and reapply **current classifications, role grants, RLS policies, and revocation/deletion ledgers** before allowing BI or app queries—never let restored stale roles touch raw data.
 
-## 32. Case study: Chỉ dùng view cho đối tác và báo cáo giao vận
+## 32. Case Study: Enforcing View-Only Access for Delivery Partners and Reporting
 
-### 32.1. Hệ thống
+### 32.1. System Landscape
 
-Một nền tảng giao hàng có dữ liệu:
+A logistics platform stores:
 
 ~~~text
 delivery_orders(
@@ -1419,34 +1419,34 @@ recipients:
   backup_restore
 ~~~
 
-### 32.2. Hiện trạng có vấn đề
+### 32.2. Problematic Current State
 
-1. Reporting role được cấp SELECT trên **delivery_orders** toàn bảng.
-2. Dashboard chọn trạng thái nhưng database connector vẫn tải nhiều cột.
-3. Partner dùng shared read-only DB login cho nhiều hợp đồng.
-4. Tenant filter viết ở client-side BI report, không enforce DB.
-5. Free-text delivery_note chứa số điện thoại phụ hoặc ghi chú nhạy cảm.
-6. Một view cũ dùng SELECT * và được cấp cho external group.
-7. RLS chưa có/owner bypass theo role được dùng.
-8. Materialized reporting view chứa snapshot trước correction/deletion.
-9. CSV exports tồn tại ở SaaS folder mà owner không biết.
-10. CI dùng production DB clone cho test migration.
-11. Một backup/DR restore có thể đưa broad grants trở lại.
-12. BI export phục vụ partner chỉ cần status và time band, không cần raw contacts.
+1. Reporting roles hold full-table `SELECT` on `delivery_orders`.
+2. Dashboards display status yet DB connectors pull wide column sets.
+3. Partners share one read-only DB login across multiple contracts.
+4. Tenant filtering sits inside client-side BI reports rather than DB enforcement.
+5. Free-text `delivery_note` contains secondary phone numbers and sensitive remarks.
+6. An old view uses `SELECT *` and remains accessible to an external group.
+7. RLS is absent or bypassed via table-owner connection roles.
+8. Materialized reporting views retain pre-deletion/pre-correction rows.
+9. CSV exports sit in unowned SaaS folders.
+10. CI clones production DBs directly for migration testing.
+11. DR/backup restores risk reinstating legacy broad grants.
+12. Partner BI needs solely status and time bands, never raw contacts.
 
-### 32.3. Data contract theo recipient
+### 32.3. Per-Recipient Data Contracts
 
-| Consumer | Dữ liệu cần | Boundary đúng |
+| Consumer | Needed Data | Proper Boundary |
 | --- | --- | --- |
-| Customer status | Trạng thái của đơn thuộc user | Auth API + trusted record ownership |
-| Courier app | Assignment hiện hành, vài thông tin giao hàng | Case/assignment permission, timebound |
-| Support case | Một case, chứng cứ được duyệt | Role/case-bound API, raw log protection |
-| Partner status | Opaque shipmentRef/status/time | View với recipient/tenant scope, GRANT hẹp |
-| BI analytics | Zone/time buckets và count | Aggregate view có inference review |
-| DR operator | Backup trong recovery scope | Privileged isolated restore với audit |
-| QA | Synthetic orders | Không dùng raw production |
+| Customer status | User's own order status | Authenticated API + trusted record ownership |
+| Courier app | Active assignment and essential drop-off fields | Case/assignment permission, time-bound |
+| Support case | Assigned case and approved evidence | Role/case-bound API, protected raw logs |
+| Partner status | Opaque `shipmentRef`/status/time | Recipient/tenant-scoped view, narrow `GRANT` |
+| BI analytics | Zone/time buckets and counts | Aggregate view reviewed for inference |
+| DR operator | Backups within recovery scope | Privileged isolated restore with audit |
+| QA | Synthetic orders | Zero raw production data |
 
-### 32.4. Thiết kế view và quyền
+### 32.4. Target Views and Privileges
 
 ~~~text
 app_private.delivery_orders
@@ -1469,28 +1469,28 @@ Separate identities:
   backup_operator != BI_reader
 ~~~
 
-### 32.5. Kế hoạch thực hiện
+### 32.5. Rollout Plan
 
-1. **Inventory** tables, data categories, current grants, ownership và source copies.
-2. Xác định fields business thực sự cần cho partner/BI; giữ customer contact ở private schema.
-3. Xác thực tenant/recipient/assignment logic từ nguồn đáng tin.
-4. Thiết kế **partner_status_v1** có explicit fields, row-scope policy và no direct table access.
-5. Thiết kế **bi_zone_counts_v1** với aggregation và review group inference.
-6. Tạo dedicated view owner ít quyền theo DBMS và role đọc view riêng.
-7. Review **RLS owner/invoker/security-barrier semantics**; không lấy session variable untrusted làm tenant authorization.
-8. Tạo/kiểm thử DDL và grants trong synthetic multi-tenant sandbox.
-9. Đổi Spring/JDBC/BI queries chỉ đọc view; hạn logged SQL parameters.
-10. Revoke old direct SELECT và broad role memberships.
-11. Kiểm tra privileged paths như functions, materialized/legacy views và backup.
-12. Thực hiện negative tests bằng đúng runtime logins và SQL clients.
-13. Giới hạn/bảo vệ CSV exports, scheduled jobs và SaaS copies.
-14. Review materialized refresh/caches và correction/deletion ledger.
-15. Diễn tập restore view/grants từ snapshot cũ trước production serving.
-16. Ghi evidence riêng cho SQL view, app API, BI export, external recipients và restore.
-17. Tạo CI policy lint cho new tables/columns/view grants và schema drift.
-18. Theo dõi permission/label drift và định kỳ re-review theo purpose.
+1. **Inventory** tables, data categories, grants, owners, and existing copies.
+2. Confirm minimal fields required by partners/BI; keep customer contacts inside private schemas.
+3. Source tenant/recipient/assignment logic from authoritative identity/contract systems.
+4. Design `partner_status_v1` with explicit columns, row scope, and zero direct table access.
+5. Design `bi_zone_counts_v1` with aggregates and small-group inference review.
+6. Provision a dedicated low-privilege view owner and separate reader roles per DBMS rules.
+7. Review **RLS owner/invoker/security-barrier semantics**; never trust raw session variables as tenant proof.
+8. Build and test DDL/grants in a synthetic multi-tenant sandbox.
+9. Migrate Spring/JDBC/BI queries to views; strip raw SQL parameter logging.
+10. Revoke legacy direct `SELECT` and wide group memberships.
+11. Inspect privileged paths including functions, materialized/legacy views, and backups.
+12. Run negative tests with actual runtime logins and SQL clients.
+13. Restrict/protect CSV exports, scheduled jobs, and SaaS copies.
+14. Reconcile materialized refreshes, caches, and deletion/correction ledgers.
+15. Rehearse restoring views/grants from older snapshots before production serving.
+16. Record separate evidence for SQL views, APIs, BI exports, external recipients, and restores.
+17. Enforce CI policy linting for new tables/columns/view grants and schema drift.
+18. Monitor permission/label drift and review periodically per purpose.
 
-### 32.6. Evidence mẫu
+### 32.6. Illustrative Rollout Evidence
 
 ~~~json
 {
@@ -1526,86 +1526,86 @@ Separate identities:
 }
 ~~~
 
-Đây là kết quả minh họa. Không gộp trạng thái toàn chương trình thành VERIFIED khi BI inference hoặc các bản sao còn pending.
+This outcome is illustrative. Never mark the overall rollout `VERIFIED` while BI inference checks or copy cleanup remain pending.
 
-### 32.7. Câu hỏi tự kiểm tra
+### 32.7. Self-Check Questions
 
-1. Cấp SELECT trên view có tự revoke SELECT trên bảng không?
-2. Vì sao dùng SELECT * trong một data contract có rủi ro?
-3. View default và security_invoker trong PostgreSQL khác nhau ra sao?
-4. RLS có bảo vệ column phone nếu role vẫn SELECT full table không?
-5. Vì sao current_setting('app.tenant_ref') có thể là tenant boundary sai?
-6. View JOIN hai bảng mà thiếu tenant key có thể gây lỗi gì?
-7. Materialized view khác logical view về retention/deletion ra sao?
-8. Vì sao export CSV từ một view cần governance riêng?
-9. Security barrier có chặn mọi timing leak hay không?
-10. Khi DB role NOLOGIN có quyền, app connection nhận quyền qua đâu?
-11. Một group role kế thừa quyền bảng khiến REVOKE ở role con không đủ vì sao?
-12. Khi dùng một DB account cho nhiều web users, audit cần làm gì?
-13. Backup restore có thể hồi sinh grants cũ như thế nào?
-14. Tại sao view hạ detail không tự làm output anonymous?
-15. Những negative tests nào chứng minh view-only?
-16. Nếu view gây chậm, có nên cấp admin table SELECT để “fix” không?
+1. Does granting `SELECT` on a view automatically revoke `SELECT` on the base table?
+2. Why is using `SELECT *` inside a data-contract view risky?
+3. How do default views and `security_invoker` views differ in PostgreSQL?
+4. Does RLS protect a phone column if the role still has full-table `SELECT`?
+5. Why can `current_setting('app.tenant_ref')` fail as a tenant boundary?
+6. What failures occur when a view joins two tables without a tenant key?
+7. How do materialized views differ from logical views regarding retention and erasure?
+8. Why do CSV exports pulled from a view still need separate governance?
+9. Do security barriers eliminate all timing side channels?
+10. When a `NOLOGIN` DB role holds view privileges, how do runtime connections acquire access?
+11. Why might revoking a child role leave base-table privileges intact?
+12. When web users share one DB service account, what must application auditing capture?
+13. How can backup restores resurrect obsolete broad grants?
+14. Why does dropping precision in a view not automatically anonymize outputs?
+15. Which negative tests prove view-only enforcement?
+16. If a view query slows down, should you grant an admin table `SELECT` role as a "quick fix"?
 
-## 33. Bộ kiểm thử end-to-end: View thay vì table
+## 33. End-to-End Test Suite: Views Instead of Tables
 
-| Test | Kết quả mong muốn |
+| Test | Expected Result |
 | --- | --- |
-| Reporting role đọc đúng approved view | SELECT thành công |
-| Reporting role đọc base table | Permission denied |
-| Reporting role đọc sensitive column | Permission denied hoặc cột không có |
-| Reader kế thừa group có quyền rộng | Detect effective access drift |
-| PUBLIC có direct table grants | Flag and remediate |
-| Role được phép CREATE trong private schema | Review/deny theo policy |
-| Owner có BYPASSRLS hay superuser | Fail least-privilege review |
-| View default dưới owner có RLS khác | Effective rows test theo owner semantics |
-| security_invoker=true với thiếu table grants | Test bắt lỗi thiếu quyền theo thiết kế |
-| View có security_barrier nhưng UDF leak | Side-channel/function review |
-| User tạo SQL function trả raw source | EXECUTE/owner review |
-| View SELECT * có thêm field mới | CI schema regression |
-| Recreated view mất row predicate | Negative tenant test fail |
-| Tenant A và B có cùng order_ref | Không cross-tenant join |
-| Client tự truyền tenant_ref=B | Không bypass trusted authorization |
-| SET untrusted app.tenant_ref | Không coi đó là DB identity |
-| View trả recipient_phone ở status contract | Reject fields |
-| Masked last-four và timestamp độc nhất | Privacy/reidentification review |
-| Aggregate nhóm một record | Not automatically Public |
-| Join hai approved views | Inference review trên combination |
-| SQL injection trong filter string | Parameterized SQL + limited DB role |
-| ORM findAll() truy cập base table | Runtime denied |
-| EntityGraph kéo CustomerEntity | Test detect unexpected raw read |
-| JPA lazy load serialize address | API contract test fail |
-| SQL bind logging in APM | Raw values không export |
-| App query theo view-only connection | Correct role tested |
-| App dùng migration credential nhầm | CI/runtime identity test fail |
-| Connection pool reuse tenant A→B | Không lẫn scope |
-| Report query không có LIMIT | Query budget/consumer scope review |
-| View với joins nhiều rows bị duplication | Result correctness check |
-| Materialized view stale after deletion | Refresh/cleanup verification |
-| CDC producer dùng raw table | Separate minimization/contract review |
-| BI CSV export ra shared folder | Copy lineage/permission/retention |
-| Search index từ view có thêm OCR fields | Derived classification review |
-| Read replica role rộng | Privilege check riêng từng replica |
-| View owner bị đổi bởi migration | Owner/grant policy regression |
-| Column classification nâng Restricted | Re-review every exposed view |
-| Hold trên một chứng từ | Không xóa mù source |
-| Deletion decision từ nguồn | Serving view và downstream reconcile |
-| Backup restore policy version cũ | Reapply current grants/RLS/deletion |
-| Security audit chỉ có sampled traces | Không coi audit đầy đủ |
-| Slow view query | Optimize không mở table privilege |
-| View output có unknown category | Restrict/review, không default Public |
-| User có clearance nhưng sai purpose | Deny at app/contract |
-| Partner muốn thêm một cột | New version/approval/verification |
-| View version deprecated | Revoke role, check remaining consumers |
-| Direct SQL console từ contractor | No unapproved base access |
-| Error message chứa raw note | Sanitize error |
-| Database function trust/search_path issue | Privilege/code review |
-| Schema rename và dropped dependencies | Safe migrations, no broad fallback |
-| BI dashboard drill-down raw rows | Restrict export/inference |
-| Developer lấy production clone cho test | Synthetic/exception governance |
-| Unknown external snapshot | PARTIAL/UNKNOWN, not VERIFIED |
+| Reporting role queries approved view | `SELECT` succeeds |
+| Reporting role queries base table | Permission denied |
+| Reporting role queries sensitive column | Permission denied or column absent |
+| Reader inherits wide group role | Effective-access drift detected |
+| `PUBLIC` retains direct table grants | Flagged and remediated |
+| Role holds `CREATE` in private schema | Reviewed/denied per policy |
+| Owner holds `BYPASSRLS` or superuser | Least-privilege check fails |
+| Default view under owner with differing RLS | Effective rows match intended owner semantics |
+| `security_invoker=true` lacking table grants | Catches intended isolation mismatch |
+| View with `security_barrier` and leaky UDF | Side-channel/function review flags risk |
+| User creates SQL function reading base tables | `EXECUTE`/owner audit catches path |
+| `SELECT *` view inherits new column | CI schema regression fails |
+| Recreated view loses row predicate | Negative tenant isolation test fails |
+| Tenants A and B share identical `order_ref` | Zero cross-tenant join leakage |
+| Client spoofs `tenant_ref=B` | Cannot bypass trusted server authorization |
+| Untrusted `SET app.tenant_ref` | Rejected as authoritative DB identity |
+| Status view returns `recipient_phone` | Field-contract test fails |
+| Masked last-4 digits + unique timestamp | Triggers privacy/re-identification review |
+| Aggregate bucket of size 1 | Not automatically labeled `Public` |
+| Joining two approved views | Combined inference reviewed |
+| SQL injection in filter parameter | Parameterized SQL + minimal DB role hold |
+| ORM `findAll()` hits base table | Denied at runtime by DB privileges |
+| `EntityGraph` pulls `CustomerEntity` | SQL capture catches unapproved read |
+| JPA lazy load serializes street address | API contract test fails |
+| SQL bind values logged in APM | Raw values stripped/blocked |
+| App uses view-only DB connection | Correct restricted login verified |
+| App connects with migration credentials | CI/runtime identity check fails |
+| Connection pool reused across tenants A → B | Zero cross-tenant leakage |
+| Report query omits `LIMIT` | Query budget/consumer check flags unbounded read |
+| View `JOIN` duplicates order rows | Accuracy/cardinality test catches fan-out |
+| Materialized view stale after deletion | Refresh/cleanup check flags drift |
+| CDC producer tails raw table | Separate minimization/contract review triggered |
+| BI CSV exported to shared folder | Copy lineage/permission/retention enforced |
+| Search index adds OCR fields from view | Triggers derived-data classification review |
+| Read replica holds wider role | Effective privileges verified per replica |
+| Migration alters view owner | Owner/grant policy regression catches drift |
+| Column upgraded to `Restricted` | Every downstream view re-reviewed |
+| Record under legal hold | Source protected against blind erasure |
+| Source deletion triggered | Serving views and downstream targets reconcile |
+| Restore brings back old policy version | Current grants/RLS/deletions reapplied |
+| Security audit relies on sampled traces | Flagged as incomplete audit coverage |
+| Slow view query | Optimized without opening base-table privileges |
+| View emits `unknown` data category | Restricted/reviewed; never `Public` default |
+| User holds clearance for wrong purpose | Denied at app/contract layer |
+| Partner requests an additional column | Requires new version, approval, and verification |
+| Old view version deprecated | Grants revoked; remaining callers checked |
+| Direct SQL console access by contractor | Blocked from base tables |
+| Error message embeds raw note | Error sanitized to safe code |
+| DB function `search_path`/trust bug | Code and privilege audit catches issue |
+| Schema rename/drop breaks dependencies | Safe migrations; zero broad fallback |
+| BI dashboard raw-row drill-down | Export/inference controls restrict path |
+| Developer clones prod DB for tests | Synthetic/exception governance enforces policy |
+| Unknown external snapshot | Marked `PARTIAL`/`UNKNOWN`, never `VERIFIED` |
 
-### 33.1. Given–When–Then
+### 33.1. Given–When–Then Scenarios
 
 ~~~text
 Given:
@@ -1650,93 +1650,90 @@ Then:
   - overall VERIFIED only after per-target evidence
 ~~~
 
-## 34. Sai lầm thường gặp
+## 34. Common Mistakes
 
-**Sai lầm 1 — “Tạo view là đã chặn table.”** Nếu reader còn SELECT trực tiếp hoặc inherited grant, view bị bypass.
+**Mistake 1 — "Creating a view blocks the table."** If readers still hold direct `SELECT` or inherited grants, views get bypassed.
 
-**Sai lầm 2 — “VIEW luôn an toàn hơn bảng dù SQL trả SELECT *.”** View không tự giảm dữ liệu nếu project toàn bộ fields.
+**Mistake 2 — "A view is safer than a table even with `SELECT *`."** Projecting all fields achieves zero column minimization.
 
-**Sai lầm 3 — “WHERE tenant_ref là đủ.”** Tenant lấy từ client hoặc session variable sửa tùy ý không là authority.
+**Mistake 3 — "`WHERE tenant_ref` is enough."** Client-supplied tenants or mutable session variables provide no authoritative boundary.
 
-**Sai lầm 4 — “RLS luôn chạy theo user của API.”** Với shared DB account hoặc view owner semantics, role được DB nhìn thấy có thể khác user web.
+**Mistake 4 — "RLS always evaluates as the API end user."** Shared DB service accounts or owner-evaluated views execute under different DB principals.
 
-**Sai lầm 5 — “security_invoker=true là bật lên sẽ an toàn.”** Cần underlying privileges, RLS và tests; có thể phá view-only isolation.
+**Mistake 5 — "Turning on `security_invoker=true` automatically makes views secure."** It depends on underlying grants, RLS, and tests, and can break view-only isolation.
 
-**Sai lầm 6 — “security_barrier chặn mọi leakage.”** Nó xử lý một nhóm optimizer behavior, không thay other controls.
+**Mistake 6 — "`security_barrier` stops all leakage."** It governs specific optimizer reorderings, not all controls or side channels.
 
-**Sai lầm 7 — “Mask phone là anonymous.”** ID/timestamp/zone còn khả năng liên kết.
+**Mistake 7 — "Masking phones produces anonymous data."** IDs, timestamps, and zones still permit linkage.
 
-**Sai lầm 8 — “Aggregate không còn dữ liệu cá nhân.”** Small-group và differencing có thể suy thông tin.
+**Mistake 8 — "Aggregates contain no personal data."** Small groups and differencing leak individual facts.
 
-**Sai lầm 9 — “Materialized view không có dữ liệu riêng.”** Nó là physical copy và có lifecycle.
+**Mistake 9 — "Materialized views hold no independent data."** They are physical copies with their own lifecycles.
 
-**Sai lầm 10 — “ORM dùng DTO nên không đọc PII.”** ORM có thể load entity trước khi map DTO.
+**Mistake 10 — "ORMs using DTOs never read excess PII."** ORMs frequently load full entities prior to DTO mapping.
 
-**Sai lầm 11 — “Cấp view cho BI là ngăn export.”** Người đọc vẫn có thể download/query result, cần export governance.
+**Mistake 11 — "Restricting BI to a view prevents exports."** Readers can still download query outputs unless export governance exists.
 
-**Sai lầm 12 — “DB audit chỉ thấy service account đã đủ.”** Muốn biết web actor, application audit phải có identity đáng tin.
+**Mistake 12 — "DB audit logging the service account suffices."** Identifying web actors requires authoritative application auditing.
 
-**Sai lầm 13 — “Đã xóa source thì dashboard sạch.”** Caches, materialized views, CSV và backups cần xử lý riêng.
+**Mistake 13 — "Deleting at the source clears dashboards automatically."** Caches, materialized views, CSVs, and backups persist independently.
 
-**Sai lầm 14 — “DROP/REPLACE view mù sẽ sửa nhanh.”** Dependencies/grants/production consumers có thể bị phá.
+**Mistake 14 — "Blindly running `DROP/REPLACE VIEW` fixes issues fast."** Breaks dependencies, grants, and live consumers.
 
-**Sai lầm 15 — “Schema app_private là bí mật.”** Tên schema không có enforcement nếu quyền rộng.
+**Mistake 15 — "Naming a schema `app_private` hides it."** Schema names enforce zero access control if grants stay wide.
 
-**Sai lầm 16 — “Revoke role con xong là hết quyền.”** Membership/PUBLIC/owner/definer path có thể còn.
+**Mistake 16 — "Revoking the child role removes all access."** Inherited memberships, `PUBLIC`, owners, or definer functions remain.
 
-**Sai lầm 17 — “Fix permission denied bằng admin account.”** Đây là bước hạ chuẩn least privilege.
+**Mistake 17 — "Fixing permission errors by switching to an admin account."** Silently dismantles least privilege.
 
-**Sai lầm 18 — “Phân loại view theo tên safe là đủ.”** Phải đánh giá output, purpose và khả năng join.
+**Mistake 18 — "Classifying a view as safe based on its name is enough."** Evaluate actual columns, purpose, and joinability.
 
-**Sai lầm 19 — “Một view dùng chung mọi partners.”** Recipient contracts có fields/tenants/actions khác nhau.
+**Mistake 19 — "Share one view across all partners."** Different contracts demand separate fields, tenants, and actions.
 
-**Sai lầm 20 — “Một kết quả SELECT không trả phone chứng minh mọi đường an toàn.”** Cần negative test trực tiếp table, function, export, replica và restore.
+**Mistake 20 — "One `SELECT` omitting phones proves every path is safe."** Run negative tests across base tables, UDFs, exports, replicas, and restores.
 
-## 35. Checklist triển khai trước production
+## 35. Pre-Production Deployment Checklist
 
-- **Source inventory:** Bảng nguồn, columns, data categories, sensitivity, owner, lineage.
-- **Purpose:** Mỗi consumer có task và field/row requirements cụ thể.
-- **View contract:** Tên/version, approved fields, row/purpose scope, recipientRef.
-- **No SELECT ***: Explicit projection và schema diff checks.
-- **Tenant scope:** DB/app identity đáng tin; không tự lấy client-supplied tenant.
-- **Database roles:** View-only reader khác writer/admin/backup.
-- **Effective grants:** SELECT/USAGE/CREATE/EXECUTE/role membership/PUBLIC được kiểm tra.
-- **Owner:** Dedicated limited view owner, không dùng superuser nếu không cần.
-- **Invoker/definer:** Có quyết định và test theo DBMS/version.
-- **RLS:** Owner/bypass/FORCE RLS và row predicates được review.
-- **Functions:** SECURITY DEFINER, search_path, dynamic SQL, errors và privileges.
-- **Security barrier:** Xem xét optimizer/UDF/timing, không quảng bá như giải pháp toàn diện.
-- **Field classification:** Raw phone/address/free text bị loại theo purpose.
-- **Masking:** Transformation không tự đồng nghĩa anonymous.
-- **Join/inference:** Small groups, timestamps, cross-tenant keys và aggregate review.
-- **Views dependencies:** Other views, stored procedures, roles và schema grants.
-- **Read/write split:** Runtime report connection không dùng migration/admin credential.
-- **Spring Boot:** Repository queries chỉ view, DTO không chứa raw fields.
-- **Pooling:** Session/tenant context không bị lẫn khi tái sử dụng connection.
-- **SQL injection:** Bind parameters và query templates cố định.
-- **Auditing:** Actor/decision/viewRef/scope được ghi an toàn, không raw bind.
-- **Monitoring:** Permission drift, DDL changes, slow queries và export volumes.
-- **Performance:** P95/CPU/plans có synthetic load; tối ưu giữ auth.
-- **Materialized copies:** Refresh, classification, retention và ACL riêng.
-- **Export:** BI CSV/API/webhooks/CDC có recipient và field contract.
-- **Replicas:** Read replica/DR roles và source labels được re-evaluate.
-- **Retention:** View serving logic tách preservation holds.
-- **Deletion:** Source, materialized, index/export/backup có per-target status.
-- **Restore:** Reapply current grants, RLS, classification và deletion ledger.
-- **CI:** Migration lint, new column review, schema/version tests.
-- **Negative tests:** Wrong tenant, direct table denied, hidden fields denied.
-- **Revocation:** Old roles/access tokens/legacy views được revoke đúng scope.
-- **Evidence:** TEST PASS ghi version, identity, method và timestamp.
-- **Unknowns:** External copies hoặc unverified paths vẫn PARTIAL/UNKNOWN.
-- **Next review:** Khi source schema, purpose, role, recipient, classification đổi.
+- **Source inventory:** Base tables, columns, data categories, sensitivity, owners, lineage.
+- **Purpose:** Every consumer defines clear tasks and field/row needs.
+- **View contract:** Versioned name, approved fields, row/purpose scope, `recipientRef`.
+- **No `SELECT *`:** Explicit projections paired with schema diff checks.
+- **Tenant scope:** Trusted DB/app identity; never trust client-supplied tenants.
+- **Database roles:** View-only readers separated from writers/admins/backups.
+- **Effective grants:** Audited `SELECT`, `USAGE`, `CREATE`, `EXECUTE`, role memberships, and `PUBLIC`.
+- **Owner:** Dedicated low-privilege view owner; avoid superuser ownership unless required.
+- **Invoker/definer:** Explicit choice verified under target DBMS/version rules.
+- **RLS:** Audited owner/bypass/`FORCE RLS` behavior and row predicates.
+- **Functions:** Reviewed `SECURITY DEFINER`, `search_path`, dynamic SQL, errors, and privileges.
+- **Security barrier:** Evaluated for optimizer/UDF/timing behavior, never sold as a silver bullet.
+- **Field classification:** Raw phones/addresses/free text omitted per purpose.
+- **Masking:** Transformations never equated automatically with anonymization.
+- **Joins/inference:** Small groups, timestamps, cross-tenant keys, and aggregates reviewed.
+- **View dependencies:** Audited nested views, stored procedures, roles, and schema grants.
+- **Read/write split:** Runtime query connections never reuse migration/admin credentials.
+- **Spring Boot:** Repositories query strictly views; DTOs omit raw unapproved fields.
+- **Pooling:** Session/tenant context never bleeds across connection reuse.
+- **SQL injection:** Parameter binding and static query templates enforced.
+- **Auditing:** Actor/decision/`viewRef`/scope logged safely without raw binds.
+- **Monitoring:** Tracks permission drift, DDL changes, slow queries, and export volume.
+- **Performance:** P95/CPU/plans tested on synthetic load; optimizations preserve authz.
+- **Materialized copies:** Separate refreshes, classifications, retention, and ACLs.
+- **Exports:** BI CSVs/APIs/webhooks/CDC governed by recipient and field contracts.
+- **Replicas:** Read replica/DR roles and inherited labels re-evaluated.
+- **Retention:** Serving view filters separated from preservation holds.
+- **Deletion:** Per-target status tracked across source, materialized views, indexes, exports, and backups.
+- **Restores:** Reapply current grants, RLS, classifications, and deletion ledgers.
+- **CI:** Migration linting, new-column reviews, and schema/version regression tests.
+- **Negative tests:** Wrong tenant, base-table denials, and hidden field denials verified.
+- **Revocation:** Legacy roles, tokens, and deprecated views revoked cleanly.
+- **Evidence:** `TEST PASS` artifacts record version, identity, method, and timestamp.
+- **Unknowns:** Unverified copies/paths stay `PARTIAL`/`UNKNOWN`.
+- **Next review:** Triggered upon source schema, purpose, role, recipient, or classification changes.
 
-## 36. Tổng kết
+## 36. Summary
 
-**View thay vì table** là một kỹ thuật quan trọng để **giảm quyền đọc tại database theo cột, hàng, mục đích và recipient**, thay vì cấp SELECT trên bảng chứa mọi dữ liệu nhạy cảm. Nó phù hợp với định hướng phân loại và tối thiểu hóa dữ liệu của mô-đun SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION: chỉ cung cấp các trường thật sự cần dùng, kiểm soát đường SQL và giới hạn các bản xuất phát sinh.
+**Views instead of tables** provide a vital mechanism to **restrict database read access by column, row, purpose, and recipient**, rather than granting `SELECT` across tables full of sensitive attributes. It aligns cleanly with the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module's classification and minimization principles: expose strictly necessary fields, govern SQL paths, and constrain downstream outputs.
 
-Chuỗi triển khai đáng tin cậy là **kiểm kê dữ liệu và data categories → xác nhận purpose/tenant/recipient → viết versioned view có explicit fields/row scope → chọn owner/invoker/RLS phù hợp DBMS → cấp role SELECT chỉ trên view, không base table → tích hợp Spring Boot/BI bằng identity ít quyền → test effective allow/deny và inference → giám sát grants/schema drift → quản lý exports, materialized copies, retention, correction/deletion và restore → ghi bằng chứng theo từng đường truy cập**.
+A dependable rollout sequence follows: **inventory data and categories → confirm purpose/tenant/recipients → write versioned views with explicit fields/row scopes → select DBMS-appropriate owner/invoker/RLS semantics → grant `SELECT` solely on views while revoking base tables → integrate Spring Boot/BI under low-privilege identities → test positive/negative access and inference → monitor grant/schema drift → govern exports, materialized copies, retention, deletions, and restores → document per-path evidence**.
 
-Kết quả chỉ được coi là bảo vệ có hiệu lực khi **người nhận đọc được đúng view contract nhưng không thể đọc bảng gốc hoặc dữ liệu của tenant khác qua đường bypass**, và các bản copy ngoài DB vẫn được quản trị độc lập. Một view được tạo thành công không đồng nghĩa dữ liệu đã được ẩn danh, toàn bộ permissions đều an toàn hay mọi bản sao đã được xóa; các phạm vi chưa kiểm chứng cần giữ trạng thái **PENDING, PARTIAL hoặc UNKNOWN**.
-
-
-
+Protection is truly effective only when **recipients read strictly the view contract and cannot reach base tables or other tenants' records via any bypass path**, while off-DB copies remain independently governed. Successfully creating a view does not mean data is anonymized, all permissions are locked down, or every copy is erased; unverified areas must stay transparently marked **`PENDING`, `PARTIAL`, or `UNKNOWN`**.

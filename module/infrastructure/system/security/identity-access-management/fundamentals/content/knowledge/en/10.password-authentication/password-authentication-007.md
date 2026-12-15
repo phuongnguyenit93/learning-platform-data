@@ -1,42 +1,42 @@
 # Password change
 
-**Password change** là thao tác thay mật khẩu của một tài khoản sau khi hệ thống xác minh người yêu cầu có quyền thực hiện thay đổi đó. Trong luồng tự phục vụ thông thường, người dùng đang đăng nhập và chứng minh lại quyền kiểm soát tài khoản, thường bằng mật khẩu hiện tại và các yếu tố bổ sung theo chính sách.
+**Password change** is the operation of replacing an account's password after the system verifies the requester has permission to perform that change. In a typical self-service flow, the user is signed in and re-proves control of the account, usually with their current password and additional factors per policy.
 
-Đây là một thay đổi nhạy cảm trong vòng đời danh tính: người hoàn thành thao tác có thể làm mật khẩu cũ mất hiệu lực và ảnh hưởng đến quyền truy cập của các phiên đang mở. Vì vậy, một tính năng đổi mật khẩu cần xử lý cả xác thực, phạm vi tài khoản, lưu trữ credential, phiên đăng nhập và kiểm toán.
+This is a sensitive change in the identity lifecycle: whoever completes the operation can invalidate the old password and affect access of open sessions. Therefore, a password-change feature must address authentication, account scope, credential storage, login sessions, and auditing.
 
-Trong nền tảng IAM, đổi mật khẩu thuộc quản lý thông tin xác thực. Nó không tự thay đổi vai trò RBAC, thuộc tính ABAC hay các quyền đã cấp. Sau bài này, người học có thể mô tả một luồng đổi mật khẩu an toàn, nhận ra lỗi cập nhật đồng thời và giải thích vì sao đổi mật khẩu không mặc nhiên thu hồi mọi token.
+In an IAM platform, password change belongs to credential management. It does not by itself change RBAC roles, ABAC attributes, or granted permissions. After this lesson, learners will be able to describe a secure password-change flow, spot concurrent-update bugs, and explain why changing a password does not implicitly revoke all tokens.
 
-## 1. Phân biệt đổi mật khẩu với các thao tác liên quan
+## 1. Distinguishing Password Change from Related Operations
 
-| Thao tác | Hoàn cảnh | Bằng chứng và phạm vi |
+| Operation | Context | Proof and Scope |
 |---|---|---|
-| Đổi mật khẩu tự phục vụ | Người dùng muốn thay mật khẩu đang sử dụng | Phiên hợp lệ và xác minh lại theo chính sách; với tài khoản mật khẩu cục bộ thường kiểm tra mật khẩu hiện tại |
-| Đặt lại mật khẩu | Người dùng quên hoặc không thể dùng mật khẩu hiện tại | Bằng chứng khôi phục hợp lệ, chẳng hạn token dùng một lần; có luồng xác minh riêng |
-| Buộc đổi mật khẩu | Hệ thống yêu cầu thay credential do trạng thái tài khoản hoặc sự cố | Chỉ cho phép luồng hạn chế đến khi hoàn tất; không tự coi một yêu cầu chưa xác thực là đủ |
-| Nâng cấp hash | Hệ thống thay thuật toán hoặc tham số bảo vệ | Tính lại bản ghi sau khi có mật khẩu hợp lệ; mật khẩu người dùng có thể không thay đổi |
-| Quản trị hỗ trợ khôi phục | Nhân sự được cấp quyền hỗ trợ người dùng | Luồng quản trị riêng, quyền riêng, bằng chứng riêng và dấu vết kiểm toán |
+| Self-service password change | User wants to replace the password currently in use | Valid session and re-verification per policy; local-password accounts typically check current password |
+| Password reset | User forgot or cannot use current password | Valid recovery proof, such as a single-use token; has its own verification flow |
+| Forced password change | System requires changing credential due to account state or incident | Only permits a restricted flow until completed; does not treat an unauthenticated request as sufficient |
+| Hash upgrade | System changes algorithm or protection parameters | Recomputes record after having a valid password; user's password may not change |
+| Admin-assisted recovery | Authorized staff assists user | Separate admin flow, separate permissions, separate proof, and audit trail |
 
-Không biến chức năng đổi mật khẩu thành đặt lại mật khẩu bằng cách bỏ qua trường `currentPassword` khi người dùng không nhập. Khi không còn mật khẩu hiện tại, giao diện cần chuyển sang quy trình khôi phục đúng thiết kế.
+Do not turn password change into password reset by skipping the `currentPassword` field when the user leaves it blank. When the current password is no longer available, the UI must transition to a properly designed recovery process.
 
-OWASP mô tả token hoặc mã khôi phục như bằng chứng có thời hạn và dùng một lần, đồng thời yêu cầu kiểm tra hợp lệ trước khi thay đổi tài khoản. Đây là lý do luồng quên mật khẩu phải có hợp đồng riêng với luồng đổi mật khẩu đang đăng nhập. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+OWASP describes recovery tokens or codes as time-limited, single-use proof, and requires validating them before modifying the account. This is why the forgot-password flow must have a separate contract from the signed-in password-change flow. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Một người có thể đăng nhập bằng passkey hoặc qua SSO mà chưa từng có mật khẩu cục bộ. Với trường hợp đó, cần xác định đây là đổi mật khẩu tại nơi quản lý credential hay là thiết lập thêm phương thức xác thực mới. Không tự tạo một ngoại lệ bỏ kiểm tra chỉ vì tài khoản không có hash mật khẩu.
+Someone might sign in using a passkey or via SSO without ever having a local password. In that case, it must be determined whether this is changing a password where the credential is managed or enrolling a new authentication method. Do not create an exception skipping checks merely because the account has no password hash.
 
-## 2. Phiên đang đăng nhập chưa đủ cho mọi thay đổi
+## 2. An Active Sign-In Session Is Not Enough for Every Change
 
-Giả sử An đăng nhập trên máy dùng chung và quên đăng xuất. Người đến sau có thể đang cầm một phiên hợp lệ của An nhưng không biết mật khẩu. Nếu endpoint chỉ kiểm tra cookie đăng nhập, người đó có thể thay mật khẩu và làm An mất quyền kiểm soát tài khoản.
+Suppose An signs in on a shared machine and forgets to sign out. The next person may hold An's valid session without knowing the password. If the endpoint only checks the login cookie, that person can change the password and take control of the account away from An.
 
-Một luồng đổi mật khẩu cục bộ cần phân biệt:
+A local password-change flow must distinguish:
 
-- **Tính liên tục của phiên:** yêu cầu thuộc một phiên được hệ thống công nhận.
-- **Bằng chứng xác thực lại:** người đang thao tác cung cấp bằng chứng phù hợp cho hành động nhạy cảm.
-- **Quyền trên tài khoản đích:** người đó được phép thay credential của đúng tài khoản này.
+- **Session continuity:** the request belongs to a session recognized by the system.
+- **Re-authentication proof:** the acting person supplies proof appropriate for the sensitive action.
+- **Permission on the target account:** that person is allowed to replace this exact account's credential.
 
-OWASP nêu hai điều kiện cơ bản cho chức năng đổi mật khẩu: người dùng có phiên đang hoạt động và mật khẩu hiện tại được xác minh. Tài liệu cũng đặt đổi mật khẩu trong nhóm thao tác cần xác thực lại. [OWASP Authentication Cheat Sheet — Change Password Feature](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#change-password-feature)
+OWASP states two basic conditions for a password-change feature: the user has an active session and the current password is verified. The document also places password change in the group of operations requiring re-authentication. [OWASP Authentication Cheat Sheet — Change Password Feature](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#change-password-feature)
 
-Với tài khoản bật MFA hoặc tài khoản đặc quyền, chính sách có thể yêu cầu một bước xác thực bổ sung còn mới. Việc đã từng hoàn thành MFA từ nhiều giờ trước không tự chứng minh người đang cầm phiên hiện tại vẫn là chủ tài khoản.
+For MFA-enabled or privileged accounts, policy may require a recent additional authentication step. Having completed MFA many hours ago does not by itself prove the person currently holding the session is still the account owner.
 
-Nếu sử dụng một bước xác thực lại tách khỏi yêu cầu đổi mật khẩu, máy chủ cần quản lý bằng chứng đó. Ví dụ thiết kế:
+If using a re-authentication step separate from the password-change request, the server must manage that proof. Design example:
 
 ```text
 reauthenticationGrant = {
@@ -49,59 +49,59 @@ reauthenticationGrant = {
 }
 ```
 
-Các trường này là mô hình minh họa, không phải định dạng giao thức chuẩn. Máy chủ kiểm tra chủ thể, phiên, mục đích, thời hạn và trạng thái sử dụng. Một giá trị `mfaPassed: true` hoặc `recentlyAuthenticated: true` do trình duyệt tự gửi không thay thế bằng chứng do máy chủ xác minh.
+These fields are an illustrative model, not a standard protocol format. The server verifies subject, session, purpose, expiration, and usage status. A `mfaPassed: true` or `recentlyAuthenticated: true` value submitted by the browser does not substitute for server-verified proof.
 
-Thời hạn xác thực lại là lựa chọn chính sách dựa trên loại tài khoản và rủi ro. Không có một số phút duy nhất phù hợp cho mọi hệ thống. Nếu bằng chứng hết hạn trước khi giao dịch thay đổi được chốt, hệ thống cần yêu cầu xác thực lại thay vì âm thầm chấp nhận.
+Re-authentication lifetime is a policy choice based on account type and risk. There is no single number of minutes suited to every system. If proof expires before the change transaction commits, the system must require re-authentication rather than silently accepting it.
 
-## 3. Tài khoản đích phải đến từ ngữ cảnh đáng tin cậy
+## 3. Target Account Must Come from a Trusted Context
 
-Một endpoint tự phục vụ có thể dùng đường dẫn:
+A self-service endpoint may use the path:
 
 ```text
 POST /api/me/password/change
 ```
 
-Máy chủ lấy tài khoản đích từ principal đã xác minh. Không lấy tài khoản đích chỉ từ một trường `userId` trong nội dung yêu cầu.
+The server derives the target account from the verified principal. Never derive the target account merely from a `userId` field in the request body.
 
-Ví dụ nguy cơ:
+Risk example:
 
 ```text
-Principal đã xác thực: account-A
-Body do khách gửi:     targetAccountId = account-B
+Authenticated principal: account-A
+Client-sent body:        targetAccountId = account-B
 
-Nếu dịch vụ cập nhật B chỉ vì body ghi B,
-quyền sở hữu credential đã bị bỏ qua.
+If the service updates B simply because the body says B,
+credential ownership has been bypassed.
 ```
 
-Trong ứng dụng nhiều tenant, ngữ cảnh tenant cũng phải được xác minh. Không coi `tenantId` tùy ý từ trình duyệt là bằng chứng người dùng được thao tác trên tenant đó. Nếu một danh tính thuộc nhiều tổ chức, phải xác định credential thuộc danh tính chung hay thuộc từng tài khoản tổ chức trước khi xây dựng endpoint.
+In multi-tenant applications, tenant context must also be verified. Do not treat an arbitrary `tenantId` from the browser as proof that the user may act on that tenant. If one identity belongs to multiple organizations, determine whether credentials belong to the shared identity or to each organization's account before building the endpoint.
 
-Đối với quản trị viên hỗ trợ người khác, nên có luồng quản trị riêng. Quyền xem hồ sơ hoặc sửa thông tin liên hệ không mặc nhiên bao gồm quyền đặt lại mật khẩu. Luồng hỗ trợ cần ghi rõ người thực hiện, người bị tác động, lý do và cơ chế xác minh được áp dụng.
+For administrators assisting others, there should be a dedicated admin flow. Permission to view profiles or edit contact details does not implicitly include permission to reset passwords. Support flows must record the actor, affected user, reason, and applied verification mechanism.
 
-Đây là nơi nguyên tắc ít quyền nhất đi vào thiết kế: dịch vụ và nhân sự chỉ có quyền trên credential cần thiết cho chức năng được giao, thay vì dùng một quyền quản trị chung cho mọi thay đổi tài khoản.
+This is where the principle of least privilege enters the design: services and staff only have credential permissions needed for their assigned function, rather than using a blanket admin permission for all account changes.
 
-## 4. Kiểm tra mật khẩu mới trước khi cập nhật
+## 4. Validating the New Password Before Updating
 
-Mật khẩu mới cần đi qua cùng chính sách được áp dụng khi tạo tài khoản. Các kiểm tra có thể gồm giới hạn đầu vào, độ dài được hỗ trợ và danh sách mật khẩu phổ biến hoặc đã bị lộ. Chính sách cần được thực thi phía máy chủ; kiểm tra trên giao diện chỉ giúp phản hồi sớm.
+The new password must go through the same policy applied when creating an account. Checks may include input limits, supported length, and lists of common or breached passwords. Policy must be enforced server-side; UI checks only provide early feedback.
 
-NIST SP 800-63B-4 yêu cầu đối chiếu mật khẩu mới với blocklist và không yêu cầu đổi mật khẩu định kỳ theo lịch tùy ý; khi có bằng chứng credential bị xâm phạm thì cần buộc thay đổi. Tài liệu cũng không yêu cầu phối hợp cứng các loại ký tự như điều kiện thành phần mật khẩu. Những yêu cầu này cần được hiểu trong phạm vi áp dụng của NIST. [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
+NIST SP 800-63B-4 requires checking new passwords against a blocklist and does not require arbitrary scheduled periodic password changes; when evidence of credential compromise exists, a change must be forced. The document also does not require rigid combinations of character types as password composition rules. These requirements must be understood within NIST's scope of applicability. [NIST SP 800-63B-4 — Password Verifiers](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver)
 
-Khi xây dựng trải nghiệm nhập liệu:
+When building the input experience:
 
-- Cho phép trình quản lý mật khẩu điền mật khẩu hiện tại và sinh mật khẩu mới.
-- Phân biệt rõ trường mật khẩu hiện tại với mật khẩu mới.
-- Nếu có trường nhập lại, kiểm tra hai giá trị mới khớp nhau để giảm lỗi nhập.
-- Không tự cắt ngắn, đổi chữ hoa/thường hoặc loại bỏ khoảng trắng theo một quy tắc không được thiết kế thống nhất.
-- Nếu hỗ trợ chuẩn hóa Unicode, dùng cùng quy tắc trong tạo, đổi và xác minh mật khẩu.
+- Allow password managers to fill the current password and generate the new password.
+- Clearly distinguish the current-password field from the new-password field.
+- If a confirmation field exists, check that the two new values match to reduce typing errors.
+- Do not automatically truncate, alter case, or strip whitespace under an uncoordinated rule.
+- If Unicode normalization is supported, use the same rule across password creation, change, and verification.
 
-Trường nhập lại không phải yếu tố xác thực thứ hai: hai bản nhập giống nhau chỉ cho thấy người dùng đã nhập cùng một giá trị hai lần.
+The confirmation field is not a second authentication factor: two identical inputs only show the user typed the same value twice.
 
-Nếu chính sách không cho phép đặt mật khẩu mới giống mật khẩu hiện tại, hãy xác minh mật khẩu mới với **bản ghi hash hiện tại**. Không băm mới rồi so sánh hai chuỗi hash, vì salt ngẫu nhiên khiến cùng một mật khẩu có thể có nhiều chuỗi mã hóa khác nhau.
+If policy prohibits setting a new password identical to the current password, verify the new password against the **current hash record**. Never hash fresh and compare two hash strings, as random salts allow the same password to produce many different encoded strings.
 
-Lịch sử mật khẩu, nếu thực sự được yêu cầu, cần giới hạn và bảo vệ như dữ liệu credential. Không lưu mật khẩu cũ dưới dạng rõ hoặc có thể giải mã chỉ để kiểm tra dùng lại. Cũng không tự áp đặt việc giữ nhiều verifier cũ nếu sản phẩm không có nhu cầu hoặc chính sách tương ứng.
+Password history, if genuinely required, must be bounded and protected like credential data. Never store old passwords in plaintext or decryptable form just to check reuse. Also do not impose retaining numerous old verifiers if the product has no corresponding need or policy.
 
-## 5. Thiết kế yêu cầu HTTP và bảo vệ trình duyệt
+## 5. HTTP Request Design and Browser Protection
 
-Ví dụ dưới đây mô tả một yêu cầu dùng phiên cookie. Mọi giá trị trong dấu ngoặc nhọn là placeholder:
+The example below illustrates a request using cookie sessions. All values in curly braces are placeholders:
 
 ```http
 POST /api/me/password/change HTTP/1.1
@@ -117,58 +117,58 @@ X-CSRF-Token: {csrf-token}
 }
 ```
 
-Các yêu cầu và trang liên quan phải được truyền qua HTTPS. Không đưa mật khẩu vào query string: URL có thể xuất hiện trong lịch sử, log truy cập hoặc công cụ quan sát.
+Related requests and pages must be transmitted over HTTPS. Never place passwords in query strings: URLs can appear in history, access logs, or observability tools.
 
-Với xác thực dựa trên cookie, trình duyệt có thể tự đính kèm cookie vào yêu cầu. Vì vậy, endpoint đổi mật khẩu cần cơ chế chống CSRF phù hợp với framework và mô hình triển khai. Chỉ đổi HTTP method sang `POST` không tự hoàn thành việc chống CSRF; máy chủ phải kiểm tra biện pháp đã chọn. `SameSite` có ích nhưng phạm vi bảo vệ cần được đánh giá theo cấu trúc miền và luồng sử dụng. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+With cookie-based authentication, browsers can automatically attach cookies to requests. Therefore, password-change endpoints need CSRF protection appropriate to the framework and deployment model. Merely switching the HTTP method to `POST` does not complete CSRF protection; the server must validate the chosen mechanism. `SameSite` helps, yet its protection scope must be evaluated against domain structure and usage flows. [OWASP CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 
-Nếu ứng dụng dùng bearer token được JavaScript đính kèm qua `Authorization`, mô hình CSRF khác với cookie tự gửi. Tuy nhiên, việc dùng JSON hoặc CORS không phải bằng chứng rằng mọi đường truy cập đều an toàn. Cần kiểm kê cả cookie, endpoint phụ và loại nội dung mà máy chủ chấp nhận.
+If the application uses bearer tokens attached by JavaScript via `Authorization`, the CSRF model differs from auto-sent cookies. However, using JSON or CORS is not proof that every access path is safe. Cookies, secondary endpoints, and accepted content types must all be inventoried.
 
-Phản hồi thành công có thể chỉ có trạng thái và hướng dẫn bước tiếp theo, ví dụ yêu cầu đăng nhập lại. Không trả mật khẩu mới, mật khẩu cũ hoặc verifier cho khách. Phản hồi chứa thông tin tài khoản nhạy cảm nên có chính sách cache phù hợp, chẳng hạn `Cache-Control: no-store`.
+A success response may contain only status and next-step guidance, such as requiring re-login. Never return the new password, old password, or verifier to the client. Responses containing sensitive account information should have appropriate cache policies, such as `Cache-Control: no-store`.
 
-## 6. Một luồng xử lý hoàn chỉnh
+## 6. A Complete Processing Flow
 
-Một thiết kế minh họa chọn chính sách **kết thúc các phiên cũ và yêu cầu đăng nhập lại sau khi đổi mật khẩu**. Các sản phẩm khác có thể giữ phiên hiện tại sau xác thực lại, nhưng cần thiết kế rõ cách làm đó.
+An illustrative design chooses the policy of **terminating old sessions and requiring re-login after a password change**. Other products may retain the current session after re-authentication, yet must explicitly design how that is done.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as API IAM
-    participant P as Bộ xác minh và chính sách
-    participant D as Kho dữ liệu
-    participant W as Bộ xử lý sự kiện
-    U->>A: Gửi mật khẩu hiện tại và mật khẩu mới
-    A->>P: Kiểm tra phiên, phạm vi và xác thực lại
-    P-->>A: Bằng chứng hợp lệ
-    A->>D: Đọc credential và phiên bản
-    D-->>A: Bản ghi hiện tại
-    A->>P: Xác minh mật khẩu cũ và kiểm tra mật khẩu mới
-    P-->>A: Bản ghi mật khẩu mới
-    A->>D: Giao dịch cập nhật có điều kiện và ghi sự kiện
-    D-->>A: Commit thành công
-    A-->>U: Đã đổi mật khẩu; cần đăng nhập lại
-    D->>W: Sự kiện đã được lưu bền vững
-    W->>W: Thông báo và tác vụ đồng bộ có thể retry
+    participant U as User
+    participant A as IAM API
+    participant P as Verifier and Policy Engine
+    participant D as Data Store
+    participant W as Event Worker
+    U->>A: Submit current password and new password
+    A->>P: Check session, scope, and re-authentication
+    P-->>A: Valid proof
+    A->>D: Read credential and version
+    D-->>A: Current record
+    A->>P: Verify old password and validate new password
+    P-->>A: New password record
+    A->>D: Conditional update transaction and write event
+    D-->>A: Commit succeeded
+    A-->>U: Password changed; re-login required
+    D->>W: Event durably persisted
+    W->>W: Retryable notifications and sync tasks
 ```
 
-Các bước quan trọng của luồng:
+Key steps of the flow:
 
-1. Xác minh phiên, tài khoản đích và biện pháp bảo vệ yêu cầu.
-2. Áp dụng giới hạn thử để endpoint không trở thành nơi đoán mật khẩu cũ không giới hạn.
-3. Đọc bản ghi credential và phiên bản cần cho kiểm soát đồng thời.
-4. Xác minh mật khẩu hiện tại bằng thư viện lưu mật khẩu.
-5. Kiểm tra bằng chứng MFA hoặc xác thực lại bổ sung khi chính sách yêu cầu.
-6. Kiểm tra mật khẩu mới và tạo bản ghi mới với salt mới.
-7. Trong giao dịch, kiểm tra lại các điều kiện có thể thay đổi và cập nhật có điều kiện.
-8. Chốt trạng thái vô hiệu hóa phiên cũ theo thiết kế và ghi sự kiện cần phát.
-9. Chỉ sau commit mới báo đã thay đổi thành công.
+1. Verify session, target account, and request protections.
+2. Apply rate limiting so the endpoint does not become an unlimited place to guess current passwords.
+3. Read the credential record and version needed for concurrency control.
+4. Verify the current password using the password-storage library.
+5. Check MFA or additional re-authentication proof when required by policy.
+6. Validate the new password and create a new record with a new salt.
+7. Inside the transaction, re-check mutable conditions and perform a conditional update.
+8. Commit invalidation state for old sessions per design and record outbound events.
+9. Report change success only after commit.
 
-Có thể điều chỉnh thứ tự một số kiểm tra để cân bằng trải nghiệm và chi phí, nhưng không được bỏ mất các điều kiện tại thời điểm cập nhật. Ví dụ tài khoản bị khóa sau khi bắt đầu yêu cầu vẫn phải bị chặn theo chính sách khi giao dịch chuẩn bị thay credential.
+Some check ordering may be adjusted to balance UX and cost, yet conditions at update time must never be dropped. For example, an account locked after the request began must still be blocked per policy when the transaction prepares to replace the credential.
 
-## 7. Xác minh đúng mật khẩu và tạo hash mới trong Java
+## 7. Verifying the Right Password and Creating a New Hash in Java
 
-Trong Spring Security, `PasswordEncoder` có hai thao tác phù hợp với bài toán: `matches` xác minh mật khẩu với bản ghi đã mã hóa một chiều và `encode` tạo bản ghi mới. Thuật toán, tham số và khả năng xác minh định dạng cũ phụ thuộc vào cấu hình encoder. [Spring Security — Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html)
+In Spring Security, `PasswordEncoder` has two operations matching the problem: `matches` verifies a password against a one-way encoded record and `encode` creates a new record. Algorithm, parameters, and ability to verify legacy formats depend on encoder configuration. [Spring Security — Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html)
 
-Đoạn Java sau chỉ thể hiện cách dùng API, không phải toàn bộ endpoint hoặc giao dịch:
+The Java snippet below only demonstrates API usage, not a complete endpoint or transaction:
 
 ```java
 boolean currentPasswordMatches = passwordEncoder.matches(
@@ -184,34 +184,34 @@ boolean newPasswordMatchesCurrent = passwordEncoder.matches(
 String replacementPasswordRecord = passwordEncoder.encode(newPassword);
 ```
 
-Trong luồng thực tế, chỉ đi tới bước tạo bản ghi thay thế khi mật khẩu hiện tại đã khớp, các bằng chứng bổ sung hợp lệ và mật khẩu mới được chính sách chấp nhận. Chỉ cần kiểm tra `newPasswordMatchesCurrent` nếu chính sách có quy tắc tương ứng.
+In a real flow, proceed to creating a replacement record only when the current password has matched, additional proofs are valid, and the new password is accepted by policy. Checking `newPasswordMatchesCurrent` is only needed if policy has a corresponding rule.
 
-Không thực hiện cách sau:
+Do not do the following:
 
 ```text
 encode(currentPassword) == storedPasswordRecord
 ```
 
-Một encoder có salt ngẫu nhiên có thể tạo chuỗi khác cho cùng mật khẩu ở mỗi lần `encode`. Thư viện xác minh phải đọc salt và tham số của bản ghi đã lưu để kiểm tra đúng.
+An encoder with a random salt can produce a different string for the same password on each `encode` call. The verification library must read the stored record's salt and parameters to check accurately.
 
-Ứng dụng cũng cần giới hạn vòng đời dữ liệu đầu vào. Trong Java, một `String` không thể bị xóa tại chỗ theo cách thông thường; không tạo thêm nhiều bản sao hoặc giữ mật khẩu trong đối tượng sống lâu. Chuyển sang `char[]` không tự loại bỏ các bản sao đã có từ framework. Cách xử lý bộ nhớ không thay thế việc tắt log body và che dữ liệu nhạy cảm tại mọi lớp quan sát.
+The application must also limit input data lifetimes. In Java, a `String` cannot normally be wiped in place; do not create extra copies or keep passwords in long-lived objects. Switching to `char[]` does not automatically eliminate copies already made by the framework. Memory handling does not replace disabling body logging and masking sensitive data across all observability layers.
 
-## 8. Giao dịch và hai yêu cầu đổi mật khẩu đồng thời
+## 8. Transactions and Two Concurrent Password-Change Requests
 
-Giả sử cùng một mật khẩu cũ được dùng trong hai yêu cầu gần đồng thời:
+Suppose the same old password is used in two nearly simultaneous requests:
 
 ```text
-T1: Yêu cầu A đọc bản ghi version 10.
-T2: Yêu cầu B cũng đọc bản ghi version 10.
-T3: A xác minh mật khẩu cũ và chuẩn bị mật khẩu mới A.
-T4: B xác minh mật khẩu cũ và chuẩn bị mật khẩu mới B.
-T5: A cập nhật thành công.
-T6: B ghi đè A nếu câu UPDATE không kiểm tra version.
+T1: Request A reads record version 10.
+T2: Request B also reads record version 10.
+T3: A verifies old password and prepares new password A.
+T4: B verifies old password and prepares new password B.
+T5: A updates successfully.
+T6: B overwrites A if the UPDATE statement does not check version.
 ```
 
-Người dùng có thể nhìn thấy A báo thành công nhưng mật khẩu A lập tức không dùng được vì B ghi sau. Nghiêm trọng hơn, yêu cầu đã bắt đầu từ trạng thái cũ có thể ghi đè một thay đổi nhằm phục hồi quyền kiểm soát tài khoản.
+The user might see A report success while password A immediately stops working because B wrote afterwards. Worse, a request started from an old state could overwrite a change intended to recover control of the account.
 
-Một cách xử lý là cập nhật có điều kiện theo phiên bản:
+One way to handle this is a conditional update by version:
 
 ```sql
 UPDATE account_credential
@@ -223,139 +223,139 @@ WHERE account_id = :trusted_account_id
   AND row_version = :expected_row_version;
 ```
 
-Ví dụ SQL chỉ minh họa một mô hình dữ liệu. Cần kiểm tra số dòng bị tác động:
+The SQL example only illustrates a data model. The affected row count must be checked:
 
-- Đúng một dòng: cập nhật có điều kiện đã thành công.
-- Không có dòng: bản ghi không còn khớp trạng thái đã xác minh; không báo đổi thành công.
-- Số lượng khác dự kiến: cần coi là lỗi toàn vẹn hoặc lỗi thiết kế truy vấn.
+- Exactly one row: the conditional update succeeded.
+- Zero rows: the record no longer matches the verified state; do not report change success.
+- Any unexpected count: treat as an integrity error or query design bug.
 
-Không retry bằng cách đọc version mới rồi ghi mật khẩu mới mà bỏ qua xác minh lại. Làm vậy sẽ biến kiểm soát đồng thời thành hình thức.
+Do not retry by reading the new version and writing the new password while skipping re-verification. Doing so turns concurrency control into a mere formality.
 
-Nên phân biệt hai phiên bản trong mô hình minh họa:
+Two versions should be distinguished in the illustrative model:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `row_version` | Phát hiện mọi cập nhật cạnh tranh trên bản ghi |
-| `auth_epoch` | Đánh dấu thế hệ trạng thái xác thực để vô hiệu hóa bằng chứng hoặc phiên cũ khi cần |
+| `row_version` | Detects any competing update on the record |
+| `auth_epoch` | Marks the authentication-state generation to invalidate old proofs or sessions when needed |
 
-Nâng cấp hash cho cùng một mật khẩu có thể tăng `row_version` nhưng không nhất thiết tăng `auth_epoch`. Đổi mật khẩu thật sự trong chính sách ví dụ tăng cả hai. Hai trường này là lựa chọn thiết kế ứng dụng, không phải claim chuẩn bắt buộc trong JWT hoặc OIDC.
+Upgrading the hash for the same password can increment `row_version` without necessarily incrementing `auth_epoch`. A genuine password change in the example policy increments both. These two fields are application design choices, not mandatory standard claims in JWT or OIDC.
 
-Nếu có bằng chứng xác thực lại dùng một lần, việc kiểm tra và tiêu thụ nó phải phối hợp với giao dịch thay đổi. Bằng chứng dành cho tài khoản A không dùng được cho B; bằng chứng thuộc thế hệ xác thực cũ cũng không tự được chấp nhận sau một thay đổi credential khác.
+If there is a single-use re-authentication proof, checking and consuming it must coordinate with the change transaction. Proof meant for account A cannot be used for B; proof belonging to an old authentication generation also is not implicitly accepted after another credential change.
 
-## 9. Đổi mật khẩu ảnh hưởng gì đến session và token?
+## 9. How Does Password Change Affect Sessions and Tokens?
 
-Mật khẩu được dùng để thiết lập một phiên hoặc lấy token, nhưng các bằng chứng truy cập được cấp ra thường có trạng thái và thời hạn riêng. Thay `password_record` không tự sửa các token đã phát hành.
+Passwords are used to establish a session or obtain tokens, yet issued access proofs typically have their own state and lifetimes. Changing `password_record` does not automatically modify issued tokens.
 
-| Loại bằng chứng | Việc cần thiết kế sau khi đổi mật khẩu |
+| Proof Type | What Needs Designing After Password Change |
 |---|---|
-| Session lưu phía máy chủ | Xóa, đánh dấu thu hồi hoặc kiểm tra thế hệ xác thực của phiên |
-| Refresh token | Thu hồi các token hoặc nhóm token thuộc phạm vi chính sách |
-| Access token tự chứa | Có thể còn được chấp nhận đến khi hết hạn nếu nơi kiểm tra không biết trạng thái thu hồi |
-| Cookie ghi nhớ đăng nhập | Vô hiệu hóa bản ghi hoặc bí mật liên quan theo thiết kế |
-| Token đặt lại mật khẩu chưa dùng | Kiểm tra còn được phép sử dụng sau thay đổi credential hay không |
-| Mã/bằng chứng xác thực lại | Không để bằng chứng cũ tiếp tục cho phép thay đổi nhạy cảm ngoài phạm vi |
+| Server-stored session | Delete, mark revoked, or check the session's authentication generation |
+| Refresh token | Revoke tokens or token families within policy scope |
+| Self-contained access token | May still be accepted until expiration if the verifier does not know revocation state |
+| Remember-me cookie | Invalidate the related record or secret per design |
+| Unused password-reset token | Check whether it remains permitted after credential change |
+| Re-authentication code/proof | Do not let old proof keep permitting sensitive changes out of scope |
 
-RFC 7009 quy định cơ chế thu hồi token OAuth và giải thích ảnh hưởng của cách triển khai token đến khả năng thu hồi. Token tự chứa được kiểm tra hoàn toàn cục bộ cần cơ chế bổ sung nếu muốn nơi nhận biết việc thu hồi trước khi token hết hạn. Không suy ra việc đổi mật khẩu sẽ tự gọi hoặc thay thế cơ chế đó. [RFC 7009, mục 2 và 3](https://www.rfc-editor.org/rfc/rfc7009.html#section-3)
+RFC 7009 defines OAuth token revocation and explains how token implementation affects revocability. Self-contained tokens verified purely locally need additional mechanisms if recipients must know about revocation before token expiry. Never assume password change automatically invokes or replaces those mechanisms. [RFC 7009, sections 2 and 3](https://www.rfc-editor.org/rfc/rfc7009.html#section-3)
 
-Với mô hình `auth_epoch`, dịch vụ có thể lưu thế hệ tại thời điểm cấp phiên và đối chiếu với thế hệ hiện tại khi chấp nhận yêu cầu. Tăng số trong database chỉ có tác dụng thu hồi khi thành phần kiểm tra thực sự sử dụng nó. Nếu một API chỉ xác minh chữ ký JWT và `exp`, thêm số này vào database không tự thay đổi quyết định của API.
+With the `auth_epoch` model, the service can store the generation at session issuance and compare it against the current generation when accepting requests. Incrementing a number in the database only achieves revocation if the checking component actually uses it. If an API only verifies JWT signatures and `exp`, adding this number to the database does not automatically alter the API's decision.
 
-Nếu dữ liệu thế hệ được cache hoặc sự kiện thu hồi được truyền bất đồng bộ, phải tính đến khoảng thời gian trạng thái cũ còn được chấp nhận. Cần xác định độ trễ phù hợp với rủi ro và cách xử lý khi thành phần kiểm tra trạng thái không truy cập được.
+If generation data is cached or revocation events propagate asynchronously, the window during which stale state remains accepted must be accounted for. Latency acceptable for the risk and handling when the state-checking component is unreachable must be defined.
 
-Một sản phẩm có thể cho người dùng chọn kết thúc các phiên khác trong tình huống đổi mật khẩu thông thường. Với nghi ngờ bị chiếm tài khoản, cơ chế phục hồi cần xem xét cả phiên, MFA, địa chỉ khôi phục và các phương thức đã bị thay đổi; đổi một mật khẩu đơn lẻ có thể chưa đủ để lấy lại quyền kiểm soát.
+A product may let users choose to terminate other sessions during routine password changes. For suspected account compromise, recovery mechanisms must examine sessions, MFA, recovery addresses, and altered methods; changing a single password alone may not suffice to regain control.
 
-## 10. Thông báo, kiểm toán và lỗi sau commit
+## 10. Notifications, Auditing, and Post-Commit Errors
 
-Sau thay đổi thành công, hệ thống nên có thông báo qua kênh đã được thiết lập để chủ tài khoản phát hiện thao tác ngoài ý muốn. Thông báo có thể chứa thời điểm, cách nhận hỗ trợ và hướng xử lý khi không phải người dùng thực hiện. Không gửi mật khẩu trong thông báo.
+After a successful change, the system should send a notification via an established channel so the account owner can detect unintended actions. The notification can include timestamp, how to get support, and steps to take if the user did not perform it. Never send passwords in notifications.
 
-Một sự kiện kiểm toán có thể mang dữ liệu:
+An audit event may carry data:
 
 ```text
 eventType: PASSWORD_CHANGED
-actorId: chủ thể thực hiện
-subjectId: tài khoản bị tác động
-occurredAt: thời điểm commit
-requestId: mã đối chiếu kỹ thuật
+actorId: acting subject
+subjectId: affected account
+occurredAt: commit timestamp
+requestId: technical correlation ID
 changeChannel: SELF_SERVICE
 result: SUCCESS
 ```
 
-Không đưa mật khẩu cũ, mật khẩu mới, toàn bộ hash, cookie hoặc token xác thực vào sự kiện. Nếu ghi địa chỉ IP hoặc thông tin thiết bị, chỉ lưu trong phạm vi cần thiết và quản lý quyền truy cập phù hợp.
+Never include old passwords, new passwords, full hashes, cookies, or authentication tokens in events. If IP addresses or device info are recorded, store only within necessary bounds and manage access rights appropriately.
 
-Gửi email và cập nhật database không phải một thao tác nguyên tử đơn giản. Ví dụ mật khẩu đã thay đổi nhưng dịch vụ email đang lỗi. Không báo rằng mật khẩu vẫn cũ chỉ vì email chưa gửi được.
+Sending email and updating the database are not a simple atomic operation. For example, the password changed yet the email service is failing. Never claim the password is still the old one merely because the email failed to send.
 
-Một thiết kế có thể ghi sự kiện vào **outbox** trong cùng giao dịch với cập nhật credential. Bộ xử lý đọc sự kiện sau commit và thử lại việc gửi thông báo. Cách này cần xử lý giao hàng lặp bằng mã sự kiện; không lưu mật khẩu vào outbox để phục vụ retry.
+A design may write events to an **outbox** in the same transaction as the credential update. A worker reads events after commit and retries notification delivery. This approach must handle duplicate delivery via event IDs; never store passwords in the outbox for retry purposes.
 
-Mã giả cho phần ghi dữ liệu:
+Pseudocode for data writing:
 
 ```text
-replacement = encode(newPassword) sau khi mọi kiểm tra ban đầu đạt
+replacement = encode(newPassword) after all initial checks pass
 
 begin transaction
-    kiểm tra lại trạng thái tài khoản và bằng chứng còn hiệu lực
-    cập nhật credential với expectedRowVersion
-    nếu không cập nhật đúng một bản ghi: rollback và trả xung đột
-    tiêu thụ bằng chứng dùng một lần nếu có
-    ghi trạng thái thu hồi/đổi thế hệ xác thực theo thiết kế
-    ghi sự kiện PASSWORD_CHANGED vào outbox
+    re-verify account state and valid proof
+    update credential with expectedRowVersion
+    if not exactly one record updated: rollback and return conflict
+    consume single-use proof if present
+    write revocation/auth-generation change state per design
+    write PASSWORD_CHANGED event to outbox
 commit
 
-trả kết quả mật khẩu đã thay đổi
-bộ xử lý sự kiện thực hiện các tác vụ bên ngoài và retry khi cần
+return password-changed result
+event worker performs external tasks and retries as needed
 ```
 
-Outbox giúp lưu ý định thực hiện tác vụ bên ngoài, không bảo đảm mọi hệ thống khác đã thu hồi phiên ngay tại thời điểm commit. Nếu sản phẩm hứa thu hồi tức thời, cơ chế chấp nhận phiên phải đáp ứng được lời hứa đó, kể cả khi bộ xử lý sự kiện chậm hoặc ngừng hoạt động.
+Outbox records intent to perform external tasks; it does not guarantee every other system has revoked sessions immediately at commit time. If the product promises instant revocation, session-acceptance mechanisms must fulfill that promise even when the event worker is slow or down.
 
-## 11. Giới hạn thử và cách trả lỗi
+## 11. Attempt Limits and Error Responses
 
-Endpoint đổi mật khẩu có thể bị lạm dụng để thử đoán mật khẩu hiện tại từ một phiên bị chiếm. Chi phí băm cũng khiến yêu cầu liên tục tiêu tốn tài nguyên.
+Password-change endpoints can be abused to guess the current password from a hijacked session. Hashing cost also causes continuous requests to consume resources.
 
-Cần phối hợp giới hạn theo tài khoản, phiên và nguồn yêu cầu với hệ thống chống lạm dụng. Một ngưỡng chặn toàn bộ tài khoản dễ bị dùng để gây khóa tài khoản của người khác; hành vi phản hồi cần cân bằng khả năng phòng vệ và khôi phục quyền truy cập.
+Limits by account, session, and request source must coordinate with anti-abuse systems. A threshold locking the entire account easily gets exploited to cause lockouts for others; response behavior must balance defense and access recovery.
 
-| Kết quả | Cách xử lý về nghiệp vụ |
+| Outcome | Business Handling |
 |---|---|
-| Phiên không hợp lệ | Yêu cầu xác thực lại theo luồng được hỗ trợ |
-| Bằng chứng bổ sung thiếu hoặc hết hạn | Không cập nhật credential; yêu cầu bước còn thiếu |
-| Mật khẩu hiện tại không khớp | Không thay đổi dữ liệu; ghi nhận thất bại có giới hạn |
-| Mật khẩu mới bị chính sách từ chối | Nêu lý do có thể hành động được mà không phản chiếu mật khẩu |
-| Bản ghi đã thay đổi đồng thời | Không ghi đè; yêu cầu bắt đầu lại từ trạng thái hiện tại |
-| Database rollback | Không báo đổi thành công |
-| Thông báo lỗi sau commit | Giữ kết quả thay đổi đúng thực tế; xử lý retry tác vụ phụ |
+| Invalid session | Require re-authentication via supported flow |
+| Additional proof missing or expired | Do not update credential; request missing step |
+| Current password mismatch | Make no data change; record bounded failure |
+| New password rejected by policy | State actionable reason without echoing password |
+| Record changed concurrently | Do not overwrite; require restarting from current state |
+| Database rollback | Do not report change success |
+| Post-commit notification error | Keep true change outcome; handle side-task retries |
 
-Endpoint tự phục vụ không cần nhận email của một tài khoản bất kỳ để dò xem tài khoản đó có tồn tại. Thông báo lỗi cũng không nên trả stack trace, bản ghi hash hay chi tiết nội bộ.
+A self-service endpoint does not need to accept an arbitrary account's email to probe whether that account exists. Error messages should also not return stack traces, hash records, or internal details.
 
-Nếu khách bị mất kết nối sau commit, họ có thể không biết thao tác đã thành công. Hệ thống cần hướng dẫn kiểm tra hoặc đăng nhập lại; không tự động lặp thao tác với mật khẩu cũ rồi coi mọi lần thất bại là dấu hiệu rằng lần đầu chưa thành công.
+If the client loses connection after commit, they may not know whether the operation succeeded. The system needs to guide checking or signing in again; do not automatically replay the operation with the old password and treat every failure as a sign the first attempt failed.
 
-## 12. SSO, tài khoản đặc quyền và danh tính workload
+## 12. SSO, Privileged Accounts, and Workload Identities
 
-### Ứng dụng dùng SSO
+### Applications Using SSO
 
-Khi IdP là nơi quản lý mật khẩu, ứng dụng nhận kết quả OIDC không nên tự đổi một hash cục bộ không liên quan rồi báo đã đổi mật khẩu SSO. Hãy đưa người dùng đến chức năng quản lý tài khoản của IdP hoặc dùng API được IdP hỗ trợ với quyền phù hợp.
+When an IdP is where passwords are managed, an application receiving OIDC results should not change an unrelated local hash and report that the SSO password was changed. Direct users to the IdP's account-management feature or use an IdP-supported API with appropriate permissions.
 
-Phiên ở ứng dụng và phiên tại IdP là các trạng thái khác nhau. Đổi mật khẩu tại IdP có thể không tự kết thúc mọi phiên của mọi ứng dụng nếu không có chính sách và cơ chế đồng bộ tương ứng. Cần kiểm tra hành vi thực tế của hệ thống liên kết danh tính.
+Application sessions and IdP sessions are distinct states. Changing a password at the IdP may not automatically end every session of every application without corresponding policies and sync mechanisms. Actual behavior of the identity federation system must be tested.
 
-### Tài khoản đặc quyền
+### Privileged Accounts
 
-Với tài khoản quản trị, thiết kế có thể yêu cầu xác thực mạnh hơn, thông báo chặt chẽ hơn và khả năng truy vết rõ hơn. Nhân sự hỗ trợ không cần biết mật khẩu mới của người dùng để hoàn thành một quy trình khôi phục đúng thiết kế.
+For administrative accounts, designs may require stronger authentication, stricter notifications, and clearer traceability. Support personnel do not need to know the user's new password to complete a properly designed recovery process.
 
-Sau sự cố, không tự xóa MFA hoặc hạ quyền kiểm tra chỉ để thao tác đổi mật khẩu chạy được. Thay đổi phương thức MFA là một hành động nhạy cảm riêng, cần bằng chứng và quyền tương ứng.
+After an incident, never delete MFA or lower verification checks just to get a password-change operation to run. Changing MFA methods is a separate sensitive action requiring corresponding proof and permissions.
 
-### Danh tính workload
+### Workload Identities
 
-Workload dùng khóa, chứng chỉ hoặc token ngắn hạn cần luồng cấp phát và xoay vòng credential của máy. Không sao chép mẫu giao diện đổi mật khẩu của người dùng sang mọi service account. Phải xác định đúng loại bí mật, chủ thể quản lý và thành phần phụ thuộc trước khi thay đổi.
+Workloads using keys, certificates, or short-lived tokens need machine credential provisioning and rotation flows. Do not copy human password-change UI patterns to all service accounts. Secret type, managing owner, and dependent components must be identified before making changes.
 
-## 13. Các tình huống cần kiểm chứng trong thiết kế
+## 13. Scenarios to Verify in the Design
 
-Những tình huống sau giúp người học theo dõi đầy đủ kết quả, thay vì chỉ nhìn một phản hồi HTTP thành công:
+The following scenarios help learners track full outcomes rather than looking only at an HTTP success response:
 
-1. Người dùng hợp lệ đổi mật khẩu: mật khẩu cũ không đăng nhập được, mật khẩu mới đăng nhập được.
-2. Người đang giữ phiên nhưng không biết mật khẩu hiện tại: không thể hoàn tất luồng đổi mật khẩu cục bộ thông thường.
-3. Khách sửa định danh đích trong body: không thể thay credential của tài khoản khác.
-4. Thiếu bằng chứng CSRF trong mô hình cookie có yêu cầu CSRF: dữ liệu không thay đổi.
-5. Mật khẩu mới không đạt chính sách: verifier cũ và trạng thái phiên vẫn tuân theo kết quả thất bại đã thiết kế.
-6. Hai yêu cầu cùng đọc một version: không có cập nhật ghi đè âm thầm.
-7. Thông báo bên ngoài bị lỗi sau commit: mật khẩu mới vẫn là trạng thái đúng và sự kiện còn được xử lý lại.
-8. Token cũ được gửi đến một API khác: hành vi phù hợp với chính sách thu hồi và khoảng trễ đã công bố.
-9. Người dùng SSO chưa có mật khẩu cục bộ: hệ thống dẫn tới đúng nơi quản lý thông tin xác thực.
-10. Log, trace và sự kiện kiểm toán: có đủ dữ liệu đối chiếu thao tác nhưng không chứa bí mật đăng nhập.
+1. Valid user changes password: old password fails sign-in, new password succeeds sign-in.
+2. Holder of a session who does not know the current password: cannot complete the normal local password-change flow.
+3. Client modifies target identifier in body: cannot change another account's credential.
+4. Missing CSRF proof in a cookie model requiring CSRF: data does not change.
+5. New password fails policy: old verifier and session state continue following the designed failure outcome.
+6. Two requests read the same version: no silent overwriting update occurs.
+7. External notification fails after commit: new password remains the true state and the event is still retried.
+8. Old token sent to another API: behavior matches published revocation policy and propagation delay.
+9. SSO user without a local password: system directs to the right place managing credentials.
+10. Logs, traces, and audit events: have sufficient data to correlate the operation yet contain no login secrets.
 
-Một tính năng đổi mật khẩu hoàn chỉnh cần giữ được các quan hệ này: đúng chủ thể được phép thay đúng credential, thay đổi được chốt nhất quán, các bằng chứng cũ được xử lý theo chính sách và người dùng có thể nhận biết kết quả. Chỉ cập nhật một cột hash chưa thể hiện đầy đủ những điều đó.
+A complete password-change feature must preserve these relationships: the right subject is permitted to change the right credential, changes commit consistently, old proofs are handled per policy, and users can observe the outcome. Simply updating a hash column does not capture all of these.

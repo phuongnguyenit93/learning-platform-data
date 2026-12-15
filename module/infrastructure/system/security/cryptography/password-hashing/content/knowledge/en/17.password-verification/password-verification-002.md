@@ -1,27 +1,27 @@
-# So sánh hash
+# Hash comparison
 
-Trong xác minh mật khẩu, **so sánh hash** không đơn giản là “băm mật khẩu vừa nhập rồi kiểm tra hai chuỗi có giống nhau không”. Một bản ghi password hash an toàn thường bao gồm **thuật toán, tham số chi phí, salt riêng và đầu ra dẫn xuất**. Để xác minh đúng, ứng dụng phải sử dụng **chính thuật toán, salt và tham số đã tạo ra bản ghi đó**, rồi so sánh kết quả bằng cơ chế phù hợp. Thực tế, với các thư viện password hashing được bảo trì, nên gọi **API xác minh chuyên dụng** thay vì tự hiện thực lại quy trình.
+In password verification, **hash comparison** is not simply "hashing the newly entered password and checking if the two strings match." A secure password hash record typically includes the **algorithm, cost parameters, unique salt, and derived output**. To verify accurately, the application must use the **exact algorithm, salt, and parameters that created that record**, then compare the result using an appropriate mechanism. In practice, with maintained password hashing libraries, you should call the **dedicated verification API** rather than re-implementing the process yourself.
 
-Bài thuộc chương **Xác minh mật khẩu** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Mục tiêu là hiểu so sánh hash trong luồng đăng nhập, phân biệt password hashing một chiều với mã hóa có thể giải mã, thấy vai trò của salt và chi phí KDF trong phòng chống dò đoán ngoại tuyến, thực hành so sánh an toàn với **Argon2id, bcrypt, scrypt, PBKDF2**, và biết khi nào có thể nâng cấp hash mà không làm hỏng dữ liệu hoặc mở ra lỗ hổng đăng nhập.
+This lesson belongs to the **Password Verification** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The goal is to understand hash comparison in login flows, distinguish one-way password hashing from decryptable encryption, see the role of salt and KDF cost in defending against offline guessing, practice secure comparison with **Argon2id, bcrypt, scrypt, and PBKDF2**, and know when hashes can be upgraded without corrupting data or opening login vulnerabilities.
 
-> **Nguyên tắc quan trọng:** **Không lưu hay so sánh mật khẩu plaintext**, không tạo salt mới để kiểm tra hash cũ, không so sánh đầu ra bảo mật bằng một hàm so chuỗi ngây thơ nếu phải tự xử lý byte dẫn xuất. Ưu tiên thư viện có `verify()` hoặc `checkpw()`; chỉ dùng hàm so sánh thời gian gần như cố định như `hmac.compare_digest()` khi giao thức và thư viện yêu cầu ứng dụng tự so sánh các byte đầu ra.
+> **Core principle:** **Never store or compare plaintext passwords**, never generate a new salt to check an old hash, and never compare security-sensitive outputs with a naive string comparison if you must handle derived bytes manually. Prefer libraries with `verify()` or `checkpw()`; only use near-constant-time comparison functions like `hmac.compare_digest()` when the protocol and library require the application to compare output bytes directly.
 
-## 1. “So sánh hash” thực sự kiểm tra điều gì?
+## 1. What does "hash comparison" actually check?
 
-Giả sử người dùng đặt mật khẩu gốc `P`, và hệ thống lưu:
+Suppose a user sets an original password `P`, and the system stores:
 
 \[
 H_{\mathrm{saved}}=\mathrm{KDF}(P,S_{\mathrm{saved}},C_{\mathrm{saved}})
 \]
 
-Trong đó:
+Where:
 
-- `KDF` là thuật toán chuyên dụng như Argon2id, bcrypt, scrypt hoặc PBKDF2.
-- `S_saved` là salt **riêng cho bản ghi**, được sinh ngẫu nhiên khi tạo bản ghi đó.
-- `C_saved` bao gồm các tham số chi phí, phiên bản thuật toán, biến thể hoặc hàm PRF cần thiết.
-- `H_saved` là giá trị dẫn xuất được lưu. Một chuỗi lưu trữ thực tế có thể mã hóa tất cả thông tin trên vào cùng một trường.
+- `KDF` is a dedicated algorithm such as Argon2id, bcrypt, scrypt, or PBKDF2.
+- `S_saved` is a **per-record** salt, randomly generated when that record was created.
+- `C_saved` includes cost parameters, algorithm version, variant, or required PRF.
+- `H_saved` is the stored derived value. A practical storage string may encode all of the above into a single field.
 
-Khi đăng nhập, người dùng gửi mật khẩu ứng viên `P'`. Hệ thống cần đánh giá:
+At login, the user submits candidate password `P'`. The system needs to evaluate:
 
 \[
 H_{\mathrm{candidate}}=\mathrm{KDF}
@@ -33,92 +33,92 @@ H_{\mathrm{candidate}}=\mathrm{KDF}
 \mathrm{SecureEqual}(H_{\mathrm{candidate}},H_{\mathrm{saved}})
 \]
 
-Nếu ứng viên đúng, kết quả dẫn xuất tương ứng sẽ khớp theo cơ chế của thư viện. **Không có bước “giải mã hash để lấy lại mật khẩu gốc”**.
+If the candidate is right, the corresponding derived output will match according to the library's mechanism. **There is no step to "decrypt the hash to recover the original password."**
 
 ```mermaid
 flowchart TD
-    A["Người dùng gửi mật khẩu ứng viên"] --> B["Tìm bản ghi xác thực"]
-    B --> C["Đọc thuật toán, phiên bản, salt và cost đã lưu"]
-    C --> D["KDF / verify ứng viên với metadata đã lưu"]
-    D --> E{"Kết quả xác minh?"}
-    E -->|Sai| F["Lỗi đăng nhập chung + kiểm soát lạm dụng"]
-    E -->|Đúng| G["Kiểm tra MFA, trạng thái tài khoản, chính sách phiên"]
-    G --> H["Nâng cấp hash nếu cần; cấp phiên theo chính sách"]
+    A["User submits candidate password"] --> B["Look up authentication record"]
+    B --> C["Read stored algorithm, version, salt, and cost"]
+    C --> D["Run KDF / verify candidate with stored metadata"]
+    D --> E{"Verification result?"}
+    E -->|Mismatch| F["Generic login error + abuse controls"]
+    E -->|Match| G["Check MFA, account status, session policy"]
+    G --> H["Upgrade hash if needed; issue policy-compliant session"]
 ```
 
-**Phân biệt hai mức kết luận:** “mật khẩu nhập đúng” chỉ là **một điều kiện** để xác thực. Nó không có nghĩa tài khoản được phép đăng nhập ngay: tài khoản có thể bị vô hiệu hóa, yêu cầu MFA, có rủi ro đăng nhập bất thường hoặc cần đặt lại mật khẩu.
+**Distinguish two levels of conclusions:** "the entered password is correct" is only **one condition** for authentication. It does not mean the account is immediately allowed to log in: the account may be disabled, require MFA, exhibit anomalous login risk, or require a password reset.
 
-## 2. Vì sao không thể tạo hash mới rồi so chuỗi?
+## 2. Why can't you generate a new hash and compare strings?
 
-Một sai lầm thường gặp:
+A common mistake:
 
 ```python
-# PSEUDOCODE SAI: hash() thường tạo salt ngẫu nhiên mới.
+# WRONG PSEUDOCODE: hash() usually creates a new random salt.
 def wrong_verify(candidate, stored_hash):
     newly_generated_hash = password_hasher.hash(candidate)
     return newly_generated_hash == stored_hash
 ```
 
-Với một KDF có salt riêng, hai lần `hash()` trên **cùng mật khẩu** thường cho ra **hai chuỗi khác nhau**, vì thư viện lấy salt ngẫu nhiên mới:
+With a per-record salted KDF, two calls to `hash()` on the **same password** normally produce **two different strings**, because the library draws a fresh random salt:
 
 ```text
-Lúc đăng ký: hash("secret", salt_A, params) -> H_A
-Lúc đăng nhập sai cách: hash("secret", salt_B, params) -> H_B
+At registration: hash("secret", salt_A, params) -> H_A
+At buggy login:  hash("secret", salt_B, params) -> H_B
 
-salt_A != salt_B => H_A thường khác H_B
+salt_A != salt_B => H_A usually differs from H_B
 ```
 
-Đây **không phải lỗi** của hash: nó là thuộc tính mong muốn để cùng một mật khẩu trên hai bản ghi không tạo cùng một kết quả, qua đó hạn chế việc dùng chung bảng tiền tính hoặc một phép đoán giữa nhiều tài khoản.
+This is **not a bug** in the hash: it is an intentional property so that the same password across two records does not produce the same output, thereby limiting shared precomputed tables or reusing one guess across multiple accounts.
 
-| Hoạt động | Dùng salt nào? | Ghi chú |
+| Operation | Which salt is used? | Notes |
 | --- | --- | --- |
-| Đăng ký tài khoản | **Salt mới** từ CSPRNG | Lưu cùng bản ghi hash |
-| Đổi/đặt lại mật khẩu | **Salt mới** | Tạo bản ghi xác thực mới |
-| Đăng nhập với bản ghi đang lưu | **Salt đã lưu** | Không tự gọi `hash()` để tạo salt khác |
-| Rehash sau xác minh thành công | **Salt mới** | Đổi sang chính sách cost/KDF hiện hành |
-| Kiểm tra hai tài khoản có dùng chung mật khẩu không | **Không so trực tiếp hai hash** | Hash khác có thể do salt khác; không nên thu thập mật khẩu ngoài mục đích xác thực |
+| Account registration | **New salt** from CSPRNG | Stored alongside the hash record |
+| Password change/reset | **New salt** | Creates a new authentication record |
+| Login against stored record | **Stored salt** | Never call `hash()` to generate a different salt |
+| Rehash after successful verify | **New salt** | Transitions to current cost/KDF policy |
+| Checking if two accounts share a password | **Never compare two hashes directly** | Different hashes can result from different salts; do not collect passwords outside authentication |
 
-Vì vậy, phương án đúng thường là:
+Thus, the right approach is normally:
 
 ```python
-# PSEUDOCODE ĐÚNG Ở MỨC API: thư viện biết cách đọc metadata.
+# CORRECT API-LEVEL PSEUDOCODE: the library knows how to read metadata.
 is_valid = password_hasher.verify(stored_hash, candidate_password)
 ```
 
-**Không phải thư viện nào cũng dùng cùng thứ tự tham số**. Ví dụ, `argon2-cffi` thường nhận `verify(encoded_hash, password)`, trong khi `bcrypt.checkpw(password_bytes, stored_hash_bytes)` nhận mật khẩu trước. Phải theo đúng tài liệu phiên bản thư viện đang dùng.
+**Not every library uses the same parameter order.** For instance, `argon2-cffi` typically accepts `verify(encoded_hash, password)`, whereas `bcrypt.checkpw(password_bytes, stored_hash_bytes)` takes the password first. Always follow the documentation for the exact library version in use.
 
-## 3. Hash lưu trữ thường chứa đủ thông tin để verify
+## 3. Stored hashes typically contain everything needed to verify
 
-Không nên lưu một dãy byte đầu ra trần rồi giả định về sau vẫn biết chính xác cách tạo nó. Thông tin cần thiết thường gồm:
+Do not store raw output bytes assuming you will remember years later exactly how they were produced. Necessary information usually includes:
 
-| Thông tin | Vì sao cần khi so sánh hash? | Ví dụ |
+| Field | Why is it needed when comparing hashes? | Examples |
 | --- | --- | --- |
-| **Thuật toán** | Chọn đúng bộ xác minh | Argon2id, bcrypt, PBKDF2-HMAC-SHA256, scrypt |
-| **Biến thể/phiên bản** | Giữ hành vi xác minh đúng với dữ liệu lịch sử | Argon2id `v=19`; bcrypt prefix lịch sử |
-| **Salt** | Tái tạo phép dẫn xuất ứng với bản ghi | 16 byte ngẫu nhiên mã hóa trong chuỗi |
-| **Chi phí** | Đúng số vòng, RAM, số lane hoặc tham số KDF | Argon2id `m,t,p`; bcrypt cost; PBKDF2 iterations |
-| **Độ dài đầu ra/PRF** | Tránh so nhầm dữ liệu khác sơ đồ | PBKDF2 `dkLen`, HMAC-SHA256 |
-| **Đầu ra hash** | Giá trị tham chiếu để so sánh | Tag/derived key lưu trữ |
-| **Key ID nếu dùng pepper** | Chọn đúng bí mật bảo vệ của sơ đồ xác thực | Phiên bản pepper trong secret manager/KMS |
+| **Algorithm** | Select the right verifier | Argon2id, bcrypt, PBKDF2-HMAC-SHA256, scrypt |
+| **Variant/version** | Preserve verification behavior for historical data | Argon2id `v=19`; historical bcrypt prefixes |
+| **Salt** | Reproduce the derivation specific to the record | 16 random bytes encoded in the string |
+| **Cost** | Exact rounds, RAM, lanes, or KDF parameters | Argon2id `m,t,p`; bcrypt cost; PBKDF2 iterations |
+| **Output length/PRF** | Avoid comparing data from different schemes | PBKDF2 `dkLen`, HMAC-SHA256 |
+| **Hash output** | Reference value for comparison | Stored tag/derived key |
+| **Key ID if using pepper** | Select the right protecting secret for the scheme | Pepper version in secret manager/KMS |
 
-Ví dụ, Argon2id thường được biểu diễn bằng chuỗi định dạng PHC có cấu trúc:
+For example, Argon2id is commonly represented as a PHC-formatted string with the structure:
 
 ```text
 $argon2id$v=19$m=65536,t=3,p=1$<salt-encoded>$<tag-encoded>
 ```
 
-Chuỗi trên chỉ là **khuôn mẫu**, không phải hash thật có thể kiểm tra. Trong đó `m` thường tính bằng **KiB**; `t` là số pass; `p` là số lane logic. Thư viện `verify()` phân tích chuỗi đã lưu để dùng đúng tham số. Không tự cắt chuỗi theo dấu `$` và viết lại thuật toán nếu API sẵn có đã xử lý đầy đủ định dạng này.
+The string above is only a **template**, not a real verifiable hash. Here `m` is typically in **KiB**; `t` is the number of passes; `p` is the number of logical lanes. The `verify()` library parses the stored string to apply the right parameters. Do not split the string on `$` and re-implement the algorithm yourself when an existing API already handles the full format.
 
-Một hash bcrypt thường bắt đầu bằng tiền tố như `$2b$12$...`. Chuỗi chứa thông tin cost và salt; bcrypt có những khác biệt tương thích lịch sử giữa các prefix. PBKDF2 và scrypt có thể được framework lưu theo định dạng riêng; nếu tự định nghĩa record, **phải định nghĩa schema rõ, kiểm tra chặt và lưu đầy đủ thuật toán/chi phí/salt**.
+A bcrypt hash typically starts with a prefix like `$2b$12$...`. The string embeds cost and salt; bcrypt has historical compatibility differences across prefixes. PBKDF2 and scrypt may be stored by frameworks in custom formats; if defining a custom record, **define an explicit schema, validate strictly, and store full algorithm/cost/salt info**.
 
-**Quy tắc khi nâng chính sách:** hash được tạo với tham số cũ vẫn cần được xác minh **theo tham số cũ đã lưu**. Không được lấy `m,t,p` hoặc iteration hiện tại rồi áp vào bản ghi cũ và kết luận mật khẩu sai.
+**Rule when raising policy:** hashes created with older parameters must still be verified **using the stored old parameters**. Never take current `m,t,p` or iteration counts, apply them to an old record, and conclude the password is wrong.
 
-## 4. So sánh thời gian gần như cố định: tránh rò rỉ theo nội dung
+## 4. Near-constant-time comparison: preventing content-based leaks
 
-Sau khi đã tạo đúng các byte dẫn xuất, một cách so sánh ngây thơ có thể dừng ngay khi gặp byte không khớp:
+Once the derived bytes have been computed, a naive comparison might stop immediately at the first mismatched byte:
 
 ```python
-# Minh họa anti-pattern; không dùng cho dữ liệu xác thực.
+# Anti-pattern illustration; never use for authentication data.
 def insecure_equal(a: bytes, b: bytes) -> bool:
     for x, y in zip(a, b):
         if x != y:
@@ -126,9 +126,9 @@ def insecure_equal(a: bytes, b: bytes) -> bool:
     return len(a) == len(b)
 ```
 
-Trong một số môi trường, thời gian chạy có thể phụ thuộc vào **vị trí byte khác nhau đầu tiên**. Nếu đối tượng tấn công có thể đo khác biệt ổn định và đủ chính xác qua nhiều lần, việc rò rỉ thời gian theo nội dung so sánh có thể tạo thông tin hữu ích.
+In some environments, execution time can depend on the **position of the first differing byte**. If an attacker can measure stable, sufficiently precise differences across repeated attempts, content-dependent timing leaks can yield useful information.
 
-Với byte dẫn xuất có **kiểu và độ dài đã được kiểm tra**, nếu ứng dụng phải tự thực hiện bước so sánh, Python cung cấp:
+For derived bytes whose **type and length have already been validated**, if the application must perform the comparison step itself, Python provides:
 
 ```python
 import hmac
@@ -136,30 +136,30 @@ import hmac
 expected: bytes = b"...fixed-length-derived-key..."
 actual: bytes = b"...candidate-derived-key..."
 
-# Ví dụ API; các giá trị bytes phía trên chỉ là dữ liệu mẫu.
+# API example; the bytes values above are sample placeholders.
 is_equal = hmac.compare_digest(actual, expected)
 ```
 
-`hmac.compare_digest()` được thiết kế để giảm rò rỉ thời gian **theo nội dung của các byte** so với so sánh ngây thơ; một số thông tin như kiểu và độ dài đầu vào vẫn có thể ảnh hưởng hành vi/thời gian. Do đó, cần validate định dạng và độ dài trước. Đừng diễn giải “constant-time compare” thành “toàn bộ HTTP request đăng nhập có thời gian hoàn toàn không đổi”.
+`hmac.compare_digest()` is designed to reduce timing leaks **based on byte contents** compared to naive comparison; certain properties like input type and length can still affect behavior/timing. Therefore, validate format and length beforehand. Do not interpret "constant-time compare" as meaning "the entire HTTP login request takes strictly constant time."
 
-### Khi nào không cần tự gọi `compare_digest`?
+### When don't you need to call `compare_digest` manually?
 
-Khi sử dụng **Argon2id `PasswordHasher.verify()`**, **bcrypt `checkpw()`** hoặc API `verify_password` của framework đáng tin cậy, **hãy dùng API đó**. Các thư viện sẽ thực hiện công đoạn tính toán và so sánh phù hợp với định dạng hash, bao gồm salt và tham số. Tự băm lại rồi so chuỗi, hoặc tự cố “constant-time hóa” một thuật toán đã có verifier, thường làm tăng nguy cơ lỗi.
+When using **Argon2id `PasswordHasher.verify()`**, **bcrypt `checkpw()`**, or a trusted framework's `verify_password` API, **use that API**. Those libraries handle computation and comparison appropriately for the hash format, including salt and parameters. Re-hashing and comparing strings yourself, or trying to manually "constant-time" an algorithm that already provides a verifier, usually increases the risk of bugs.
 
-### Constant-time compare không tự chống dò tài khoản
+### Constant-time compare does not prevent account enumeration on its own
 
-Ngay cả khi so sánh byte an toàn, luồng đăng nhập vẫn có thể chạy khác nhau khi:
+Even with safe byte comparison, the login flow can still execute differently when:
 
-- Username không tồn tại, nên không có KDF để verify.
-- Tài khoản có hash cũ hoặc hash sai định dạng cần xử lý ngoại lệ.
-- Người dùng cần MFA, tài khoản bị khóa hoặc đang trong trạng thái reset.
-- Các bản ghi sử dụng cost khác nhau nên thời gian chạy KDF khác nhau.
+- The username does not exist, so no KDF is run to verify.
+- The account has a legacy hash or malformed hash requiring exception handling.
+- The user requires MFA, the account is locked, or it is in a reset state.
+- Records use different costs, resulting in different KDF runtimes.
 
-Sự khác biệt này có thể làm **lộ sự tồn tại của tài khoản hoặc trạng thái ứng dụng**. Cần kết hợp phản hồi lỗi chung, rate limiting, giám sát và xử lý đường đi hợp lý; một số hệ thống dùng **dummy hash hợp lệ** cho tài khoản không tồn tại để giảm chênh lệch, nhưng phải đánh giá tải DoS và không hứa bảo đảm constant-time tuyệt đối trên mạng.
+These differences can **expose account existence or application state**. Combine generic error messages, rate limiting, monitoring, and sound branch handling; some systems use a **valid dummy hash** for non-existent accounts to reduce discrepancies, though DoS load must be evaluated and absolute constant time over the network cannot be promised.
 
-## 5. Thực hành Argon2id: để thư viện xác minh hash đã lưu
+## 5. Argon2id in practice: let the library verify stored hashes
 
-Ví dụ sử dụng `argon2-cffi` trong Python. Các giá trị chi phí là **minh họa cách dùng API**, không phải cấu hình mặc định chắc chắn phù hợp cho mọi máy chủ:
+Example using `argon2-cffi` in Python. The cost values merely **illustrate API usage**, not a guaranteed default configuration suitable for every server:
 
 ```python
 from argon2 import PasswordHasher
@@ -169,22 +169,22 @@ from argon2.low_level import Type
 hasher = PasswordHasher(
     type=Type.ID,        # Argon2id
     memory_cost=65536,  # KiB = 64 MiB
-    time_cost=3,        # Số pass, KHÔNG phải số giây
-    parallelism=1,      # Số lane logic
+    time_cost=3,        # Passes, NOT seconds
+    parallelism=1,      # Logical lanes
 )
 
 
 def create_record(password: str) -> str:
-    # Salt ngẫu nhiên mới được thư viện tạo cho bản ghi.
+    # A new random salt is generated by the library for the record.
     return hasher.hash(password)
 
 
 def password_matches(record: str, candidate: str) -> bool:
     try:
-        # Đọc thuật toán, salt và tham số của CHÍNH record này.
+        # Reads algorithm, salt, and parameters from THIS specific record.
         return hasher.verify(record, candidate)
     except (InvalidHashError, VerificationError):
-        # Không chuyển lỗi chi tiết của bản ghi ra cho người dùng đăng nhập.
+        # Do not expose detailed record errors to the logging-in user.
         return False
 
 
@@ -193,23 +193,23 @@ assert password_matches(record, "demo-only-not-a-real-password")
 assert not password_matches(record, "wrong-password")
 
 new_record = create_record("demo-only-not-a-real-password")
-assert record != new_record  # Salt mỗi bản ghi mới thường khác nhau.
+assert record != new_record  # Salt for each new record typically differs.
 assert password_matches(new_record, "demo-only-not-a-real-password")
 ```
 
-**Điểm cần hiểu:**
+**Key takeaways:**
 
-1. `hash()` tạo một bản ghi **mới** có salt mới. `verify()` không so chuỗi mới tạo với chuỗi cũ, mà đọc thông tin trong chuỗi hash đã lưu.
-2. Với bản ghi sai định dạng hoặc mật khẩu sai, thư viện có thể **ném ngoại lệ**. Code cần xử lý theo tài liệu phiên bản thư viện, không để stack trace hoặc hash xuất hiện trong phản hồi HTTP.
-3. Cần phân biệt **sai mật khẩu** với **hỏng dữ liệu hoặc lỗi hạ tầng** trong log kỹ thuật an toàn. Không vì exception mà tự động chấp nhận đăng nhập, chuyển sang KDF yếu hoặc làm lộ trạng thái nội bộ.
-4. Độ trễ và RAM mỗi lần verify chịu ảnh hưởng của `m,t,p` **trong bản ghi**. Với nhiều yêu cầu đồng thời, phải kiểm soát CPU/RAM và khả năng bị lạm dụng để gây DoS.
-5. Ứng dụng thật phải kiểm tra thêm trạng thái tài khoản, MFA, chống bot, phiên đăng nhập, log an toàn và quản lý mật khẩu đã lộ.
+1. `hash()` creates a **new** record with a new salt. `verify()` does not compare a newly generated string against the old one; it reads metadata from the stored hash string.
+2. For malformed records or wrong passwords, the library may **raise exceptions**. Code must handle them per library version documentation and never expose stack traces or hashes in HTTP responses.
+3. Distinguish **wrong password** from **data corruption or infrastructure errors** in secure technical logs. Never treat an exception as an excuse to accept login, fall back to a weak KDF, or leak internal state.
+4. Latency and RAM per verify depend on `m,t,p` **in the record**. Under high concurrency, control CPU/RAM usage and abuse potential for DoS.
+5. Real applications must also check account status, MFA, bot mitigation, login sessions, secure logging, and breached password management.
 
-Nếu ứng dụng dùng thư viện Argon2id khác, tên hàm và quy tắc xử lý lỗi có thể khác. Không mặc định các ví dụ Python có thể áp nguyên sang ngôn ngữ hoặc runtime khác.
+If the application uses another Argon2id library, function names and error-handling rules may differ. Do not assume Python examples apply verbatim to other languages or runtimes.
 
-## 6. Thực hành bcrypt: gọi `checkpw`, không so chuỗi hash
+## 6. bcrypt in practice: call `checkpw`, do not compare hash strings
 
-Trong bcrypt, phần salt và cost được lưu cùng chuỗi hash theo định dạng của thư viện. Cách xác minh điển hình:
+In bcrypt, the salt and cost are stored inside the library-formatted hash string. Typical verification:
 
 ```python
 import bcrypt
@@ -225,8 +225,8 @@ def make_bcrypt_record(password: str) -> bytes:
 def verify_bcrypt(password: str, stored_hash: bytes) -> bool:
     password_bytes = password.encode("utf-8")
     if len(password_bytes) > 72:
-        # Minh họa cho chính sách bcrypt mới. Dữ liệu legacy phải
-        # được xử lý riêng; xem giới hạn 72 byte bên dưới.
+        # Illustrates new bcrypt policy. Legacy data must
+        # be handled separately; see the 72-byte limit below.
         return False
     try:
         return bcrypt.checkpw(password_bytes, stored_hash)
@@ -239,15 +239,15 @@ assert verify_bcrypt("demo-only-password", stored)
 assert not verify_bcrypt("wrong-password", stored)
 ```
 
-**Giới hạn quan trọng của bcrypt:** nhiều triển khai lịch sử xử lý **tối đa 72 byte đầu vào**, có thể âm thầm bỏ qua phần sau; một số phiên bản mới báo lỗi khi quá giới hạn. 72 **byte** không phải 72 **ký tự**: ký tự Unicode có thể chiếm nhiều byte UTF-8.
+**Critical bcrypt limitation:** many historical implementations process **at most 72 input bytes**, potentially silently ignoring the remainder; some newer versions raise an error when the limit is exceeded. 72 **bytes** is not 72 **characters**: Unicode characters can take multiple UTF-8 bytes.
 
-Khi chuyển dữ liệu bcrypt cũ, **không áp dụng cứng đoạn từ chối trên 72 byte ở mọi tài khoản** nếu trước đây hệ thống đã chấp nhận và cắt ngầm đầu vào: người dùng legacy có thể mất quyền đăng nhập. Cũng không nên tự động rehash **toàn bộ** mật khẩu ứng viên trên 72 byte sang Argon2id chỉ vì bcrypt cũ xác minh đúng **phần tiền tố**; phần đuôi có thể chưa từng được xác thực. Cần đánh giá sơ đồ legacy, xác minh tương thích hoặc yêu cầu người dùng đặt mật khẩu mới qua quy trình an toàn.
+When migrating old bcrypt data, **do not blindly apply hard rejection above 72 bytes across all accounts** if the system previously accepted and silently truncated inputs: legacy users could lose login access. Likewise, do not automatically rehash the **entire** >72-byte candidate password into Argon2id just because legacy bcrypt matched the **prefix**; the suffix may never have been verified. Evaluate the legacy scheme, verify compatibility, or require users to set a new password via a secure flow.
 
-## 7. PBKDF2: khi phải tự so sánh byte dẫn xuất
+## 7. PBKDF2: when you must compare derived bytes manually
 
-Không phải thư viện nào cũng cung cấp một hàm `verify()` cấp cao. Nếu dùng `hashlib.pbkdf2_hmac()` của Python, ứng dụng phải dẫn xuất với **salt, số vòng, PRF và độ dài đầu ra đúng của bản ghi**, rồi sử dụng `hmac.compare_digest()`.
+Not every library provides a high-level `verify()` function. When using Python's `hashlib.pbkdf2_hmac()`, the application must derive with the **exact salt, iteration count, PRF, and output length from the record**, then use `hmac.compare_digest()`.
 
-Ví dụ học tập dưới đây sử dụng PBKDF2-HMAC-SHA256. Cấu hình số vòng chỉ là **giá trị minh họa**, cần dựa vào hướng dẫn đang áp dụng và benchmark trước khi dùng production.
+The educational example below uses PBKDF2-HMAC-SHA256. The iteration count is an **illustrative value** only; base production settings on applicable guidance and benchmarks.
 
 ```python
 import base64
@@ -276,8 +276,8 @@ def make_pbkdf2_record(password: str) -> dict:
 
 
 def verify_pbkdf2_record(candidate: str, record: dict) -> bool:
-    # Chỉ nhận record đã lấy từ nguồn lưu trữ được kiểm soát.
-    # Trong production: validate schema, kiểu, giới hạn chi phí trước.
+    # Accept only records retrieved from a controlled store.
+    # In production: validate schema, types, and cost bounds first.
     if record.get("scheme") != SCHEME:
         return False
 
@@ -285,7 +285,7 @@ def verify_pbkdf2_record(candidate: str, record: dict) -> bool:
         iterations = record["iterations"]
         if type(iterations) is not int:
             return False
-        # Giới hạn minh họa để tránh record không hợp lệ gây quá tải.
+        # Illustrative bounds to prevent invalid records from causing overload.
         if not (100_000 <= iterations <= 2_000_000):
             return False
         salt = base64.b64decode(record["salt_b64"], validate=True)
@@ -308,19 +308,19 @@ assert verify_pbkdf2_record("demo-only-not-for-production", stored)
 assert not verify_pbkdf2_record("invalid-candidate", stored)
 ```
 
-**Điều cần phân biệt ở ví dụ:**
+**Distinctions to note in the example:**
 
-- `secrets.token_bytes(SALT_LEN)` chỉ chạy khi **tạo bản ghi mới**. Khi verify, salt được **đọc từ `salt_b64`** của bản ghi.
-- Các byte `actual` và `expected` có cùng độ dài sau kiểm tra; `compare_digest()` tránh so sánh nội dung theo kiểu dừng ở byte sai đầu tiên.
-- Số vòng `iterations` được đọc từ **record**, vì một số tài khoản có thể còn cấu hình cũ. Khoảng chấp nhận trong ví dụ là **chính sách minh họa**, không thể áp nguyên cho mọi database legacy.
-- Record sai định dạng phải được từ chối an toàn. Ứng dụng sản xuất cần validate thêm kích thước chuỗi đầu vào, độ dài mật khẩu, kiểu dữ liệu và giới hạn CPU trước khi decode hoặc chạy KDF.
-- Không lấy `iterations`, `salt` hay `dkLen` tùy ý từ request của client. Nếu server chấp nhận metadata với `iterations` khổng lồ hoặc bị thao túng, endpoint có thể bị ép tiêu tốn tài nguyên.
+- `secrets.token_bytes(SALT_LEN)` runs only when **creating a new record**. During verification, the salt is **read from `salt_b64`** of the record.
+- `actual` and `expected` byte sequences have identical length after validation; `compare_digest()` avoids content comparison that exits on the first mismatched byte.
+- `iterations` is read from the **record**, as some accounts may still carry older settings. The accepted range in the example is an **illustrative policy**, not universally applicable to every legacy database.
+- Malformed records must be safely rejected. Production applications must also validate input string size, password length, data types, and CPU limits before decoding or running the KDF.
+- Never accept arbitrary `iterations`, `salt`, or `dkLen` from a client request. If a server accepts metadata with massive `iterations` or manipulated parameters, the endpoint can be forced into resource exhaustion.
 
-**So sánh đúng không giải quyết cấu hình KDF yếu.** PBKDF2 có salt riêng và `compare_digest` vẫn có thể bị thử mật khẩu ngoại tuyến với chi phí thấp nếu số vòng quá nhỏ. PBKDF2 chủ yếu tăng công việc CPU; Argon2id và scrypt bổ sung cấu hình chi phí bộ nhớ.
+**Proper comparison does not fix weak KDF configurations.** PBKDF2 with a per-record salt and `compare_digest` can still be guessed offline cheaply if the iteration count is too low. PBKDF2 mainly increases CPU work; Argon2id and scrypt add configurable memory costs.
 
-## 8. scrypt: cùng quy tắc xác minh, khác cấu hình chi phí
+## 8. scrypt: same verification rules, different cost parameters
 
-Với `scrypt`, record cần chứa ít nhất `salt`, các tham số `N`, `r`, `p`, độ dài đầu ra và giá trị dẫn xuất. Khi verify, dùng đúng các tham số từ **record đang lưu** và so byte dẫn xuất bằng API phù hợp; không chọn lại salt hoặc tham số dựa trên cấu hình mới.
+With `scrypt`, the record must contain at least `salt`, parameters `N`, `r`, `p`, output length, and derived value. When verifying, use the exact parameters from the **stored record** and compare derived bytes with an appropriate API; never re-select salt or parameters from new settings.
 
 ```python
 import hashlib
@@ -329,7 +329,7 @@ import hmac
 
 def verify_scrypt(candidate: bytes, salt: bytes,
                   stored_key: bytes, n: int, r: int, p: int) -> bool:
-    # Giả định dữ liệu đã được validate và giới hạn tài nguyên.
+    # Assumes inputs have already been validated and resource-bounded.
     actual = hashlib.scrypt(
         candidate, salt=salt, n=n, r=r, p=p,
         dklen=len(stored_key)
@@ -337,61 +337,61 @@ def verify_scrypt(candidate: bytes, salt: bytes,
     return hmac.compare_digest(actual, stored_key)
 ```
 
-Ví dụ này chỉ minh họa phép so sánh và **không** phải một endpoint an toàn hoàn chỉnh. Trong ứng dụng thật, phải kiểm tra `n` là giá trị hợp lệ, giới hạn `r,p` và bộ nhớ/CPU, độ dài salt và đầu ra, lỗi thư viện, tổng mức đồng thời và giới hạn vận hành. Nếu hash được lưu theo định dạng của framework, ưu tiên **verifier** do framework cung cấp.
+This example only illustrates comparison and is **not** a complete secure endpoint. In real applications, you must verify `n` is valid, bound `r,p` and memory/CPU, check salt and output lengths, handle library errors, and enforce total concurrency and operational limits. If hashes are stored in a framework-managed format, prefer the framework-provided **verifier**.
 
-### So sánh nhanh bốn họ thuật toán
+### Quick comparison across four algorithm families
 
-| Thuật toán | Cách xác minh nên ưu tiên | Những dữ liệu nhất định phải nhất quán |
+| Algorithm | Preferred verification method | Data that must remain consistent |
 | --- | --- | --- |
-| **Argon2id** | API `verify(encoded_hash, password)` của thư viện | Biến thể, phiên bản, `m,t,p`, salt, tag |
-| **bcrypt** | API `checkpw(password, stored_hash)` | Prefix, cost, salt, quy tắc mã hóa đầu vào và giới hạn 72 byte |
-| **scrypt** | API verify của framework, hoặc tự dẫn xuất đúng tham số rồi `compare_digest` | `N,r,p`, salt, độ dài, encoding và giới hạn RAM |
-| **PBKDF2** | API verify của framework, hoặc `pbkdf2_hmac` rồi `compare_digest` | PRF/HMAC, iterations, salt, `dkLen` và encoding |
+| **Argon2id** | Library `verify(encoded_hash, password)` API | Variant, version, `m,t,p`, salt, tag |
+| **bcrypt** | `checkpw(password, stored_hash)` API | Prefix, cost, salt, input encoding rules, and 72-byte limit |
+| **scrypt** | Framework verify API, or derive with exact params then `compare_digest` | `N,r,p`, salt, length, encoding, and RAM bounds |
+| **PBKDF2** | Framework verify API, or `pbkdf2_hmac` then `compare_digest` | PRF/HMAC, iterations, salt, `dkLen`, and encoding |
 
-## 9. Vì sao việc so sánh hai password hash của hai tài khoản thường vô nghĩa?
+## 9. Why comparing two password hashes across accounts is usually meaningless
 
-Giả sử tài khoản A và B **cùng mật khẩu gốc** nhưng mỗi bản ghi có salt ngẫu nhiên riêng:
+Suppose accounts A and B share the **same original password**, yet each record has its own random salt:
 
 ```text
 Password P -- KDF(P, salt_A, params_A) --> hash_A
 Password P -- KDF(P, salt_B, params_B) --> hash_B
 ```
 
-`hash_A` thường khác `hash_B` dù cùng một mật khẩu. Vì vậy:
+`hash_A` will typically differ from `hash_B` even for the same password. Therefore:
 
-- **Hash khác nhau không chứng minh mật khẩu khác nhau**.
-- **Hash giống nhau** có thể gợi ý salt, tham số hoặc dữ liệu đã được dùng lại; cần điều tra tùy thiết kế, không suy ra ngay người dùng có cùng mật khẩu nếu chưa kiểm tra metadata.
-- So sánh các hash trực tiếp để phát hiện **tái sử dụng mật khẩu giữa các tài khoản** không phải mục tiêu hoặc phương pháp đáng tin cậy khi mỗi bản ghi có salt riêng.
-- Việc ứng dụng dùng thuật toán/salt khác nhau cũng không ngăn credential stuffing nếu **plaintext mật khẩu** đã lộ từ nơi khác.
+- **Different hashes do not prove different passwords.**
+- **Identical hashes** may suggest that salt, parameters, or data were reused; investigate depending on design, without immediately assuming users share a password before checking metadata.
+- Comparing hashes directly to detect **password reuse across accounts** is neither the goal nor a reliable method when each record has a unique salt.
+- Using different algorithms/salts across applications does not stop credential stuffing if **plaintext passwords** leaked elsewhere.
 
-Mục tiêu `verify` là trả lời: **mật khẩu ứng viên này có khớp bản ghi của tài khoản đang xác minh hay không?** Không phải đo “độ tương đồng” giữa hash hay tính toán số ký tự mật khẩu giống nhau.
+The goal of `verify` is to answer: **does this candidate password match the record of the account being verified?** Not to measure "similarity" between hashes or compute how many password characters match.
 
-## 10. Khi xác minh thành công: rehash nếu bản ghi đã lỗi thời
+## 10. On successful verification: rehash if the record is outdated
 
-Chi phí và thuật toán nên được nâng cấp theo thời gian. Một tài khoản có thể còn hash bcrypt cũ, PBKDF2 với ít vòng hoặc Argon2id với `m,t,p` thấp. Không nên làm người dùng mất khả năng đăng nhập chỉ vì hệ thống chuyển chính sách sang tham số mới.
+Costs and algorithms should be upgraded over time. An account might still hold an old bcrypt hash, PBKDF2 with few iterations, or Argon2id with low `m,t,p`. Users should not lose the ability to sign in simply because policy moved to new parameters.
 
-Luồng hợp lý:
+Sound flow:
 
 ```text
-Đọc record của tài khoản
+Read account's record
     |
     v
-Xác minh ứng viên bằng đúng thuật toán/salt/chi phí trong record
+Verify candidate using exact algorithm/salt/cost in record
     |
-    +-- Sai --> Không thay record; áp dụng kiểm soát lạm dụng
+    +-- Invalid --> Keep record unchanged; apply abuse controls
     |
-    +-- Đúng --> Kiểm tra record có cần nâng cấp không?
-                    |
-                    +-- Không --> Tiếp tục xác thực
-                    |
-                    +-- Có --> Hash lại chính mật khẩu ứng viên hợp lệ
-                                  với thuật toán/cost chính sách mới
-                                  và SALT MỚI
-                              --> Cập nhật record có điều kiện
-                              --> Tiếp tục xác thực
+    +-- Valid   --> Check whether record needs upgrade?
+                       |
+                       +-- No  --> Continue authentication
+                       |
+                       +-- Yes --> Rehash the valid candidate password
+                                     with new policy algorithm/cost
+                                     and a FRESH SALT
+                                 --> Conditionally update record
+                                 --> Continue authentication
 ```
 
-Ví dụ điều phối với `argon2-cffi`:
+Orchestration example with `argon2-cffi`:
 
 ```python
 def verify_then_maybe_upgrade(user, candidate):
@@ -401,7 +401,7 @@ def verify_then_maybe_upgrade(user, candidate):
         return False
 
     if hasher.check_needs_rehash(saved_record):
-        replacement = hasher.hash(candidate)  # Sinh salt mới.
+        replacement = hasher.hash(candidate)  # Generates a new salt.
         password_records.replace_if_unchanged(
             user_id=user.id,
             old_record=saved_record,
@@ -411,75 +411,75 @@ def verify_then_maybe_upgrade(user, candidate):
     return True
 ```
 
-Ở đây `password_records.replace_if_unchanged` là **giao diện giả định** của hệ thống, không phải API có sẵn từ `argon2-cffi`. Cần cập nhật có điều kiện/nguyên tử để không ghi đè lần **đổi mật khẩu đồng thời**. Việc `check_needs_rehash()` chỉ kiểm tra **chính sách của một record Argon2**; khi chuyển từ bcrypt/PBKDF2 sang Argon2id, ứng dụng cần dispatcher xác minh thuật toán cũ tương ứng trước khi tạo bản ghi mới.
+Here `password_records.replace_if_unchanged` is an **assumed application interface**, not a built-in `argon2-cffi` API. An atomic/conditional update is required so it does not overwrite a **concurrent password change**. `check_needs_rehash()` only evaluates **policy for a single Argon2 record**; when migrating from bcrypt/PBKDF2 to Argon2id, the application needs a dispatcher that verifies the corresponding legacy algorithm before creating the new record.
 
-**Không thể tạo hash mới của mật khẩu gốc chỉ từ hash cũ** bằng cách băm tiếp `old_hash` rồi coi như hoàn tất nâng cấp. Khi không có mật khẩu người dùng đã được xác minh hoặc không thể xử lý sơ đồ legacy tin cậy, cần **quy trình đặt lại mật khẩu an toàn**.
+**You cannot generate a new hash of the original password solely from an old hash** by re-hashing `old_hash` and treating the upgrade as complete. When a verified user password is unavailable or a legacy scheme cannot be handled reliably, a **secure password reset workflow** is required.
 
-Nếu bản dump hash cũ đã bị đánh cắp, rehash bản ghi hiện tại **không thể thu hồi** bản sao cũ trong tay đối tượng tấn công. Đánh giá yêu cầu reset, thu hồi phiên và thông báo theo mức độ sự cố.
+If an old hash dump has already been stolen, rehashing current records **cannot revoke** old copies in an attacker's possession. Evaluate password reset requirements, session revocation, and user notifications based on incident severity.
 
-## 11. So sánh hash là một bước trong luồng đăng nhập an toàn
+## 11. Hash comparison is one step in a secure login flow
 
-Một thiết kế tốt không chỉ có hàm `verify()` đúng mà còn kiểm soát các nhánh lỗi, tài nguyên và phiên.
+A sound design requires not only a correct `verify()` call, but also proper control over failure branches, resources, and sessions.
 
-### 11.1. Phân loại kết quả nội bộ nhưng dùng thông báo bên ngoài phù hợp
+### 11.1. Classify results internally while keeping external messages appropriate
 
-Các tình huống nội bộ khác nhau:
+Different internal scenarios:
 
-| Trường hợp | Xử lý bảo mật | Phản hồi cho người dùng |
+| Scenario | Security handling | User-facing response |
 | --- | --- | --- |
-| Tài khoản không tồn tại | Chống dò tên tài khoản; hạn chế thử đăng nhập và giám sát | Lỗi thông tin xác thực chung |
-| Mật khẩu ứng viên sai | Tăng bộ đếm/rate limit, không cấp phiên | Lỗi thông tin xác thực chung |
-| Hash hỏng/sai định dạng | Từ chối xác minh, ghi sự cố kỹ thuật an toàn, có phương án reset | Không tiết lộ hash/thuật toán hoặc chi tiết lỗi |
-| Lỗi tài nguyên KDF | Từ chối hoặc xử lý lỗi dịch vụ có kiểm soát; giám sát CPU/RAM | Phản hồi an toàn, không tự động chấp nhận |
-| Mật khẩu đúng nhưng chưa qua MFA | Tiếp tục bước MFA, chưa cấp quyền đầy đủ | Yêu cầu bước xác thực bổ sung |
-| Mật khẩu đúng nhưng tài khoản bị vô hiệu hóa | Tuân theo chính sách truy cập, không bỏ qua khóa | Phản hồi phù hợp và hạn chế dò trạng thái nhạy cảm |
-| Mật khẩu đúng và hash cần nâng cấp | Rehash từ ứng viên hợp lệ; ghi metadata mới | Thông thường không cần hiển thị thay đổi kỹ thuật |
+| Account does not exist | Prevent username enumeration; limit login attempts and monitor | Generic credential error |
+| Candidate password wrong | Increment counter/rate limit, do not issue session | Generic credential error |
+| Corrupted/malformed hash | Deny verification, log secure technical incident, offer reset path | Do not reveal hash, algorithm, or error details |
+| KDF resource failure | Deny or handle service failure gracefully; monitor CPU/RAM | Safe error response, never auto-accept |
+| Password valid but MFA incomplete | Proceed to MFA step, do not grant full privileges | Prompt for additional verification step |
+| Password valid but account disabled | Follow access policy, never bypass lock | Appropriate response limiting sensitive status probing |
+| Password valid and hash needs upgrade | Rehash from valid candidate; write new metadata | Normally no technical change needs to be displayed |
 
-Thông báo lỗi chung không bắt buộc mọi nhánh trả về cùng HTTP status trong mọi giao thức, nhưng phải hạn chế **lộ danh tính/trạng thái tài khoản** ngoài nhu cầu sản phẩm và chính sách.
+Generic error messages do not require returning the exact same HTTP status in every protocol for every branch, but they must limit **exposing account identity/status** beyond product and policy needs.
 
-### 11.2. Bảo vệ KDF trước bị lạm dụng để gây từ chối dịch vụ
+### 11.2. Protecting KDFs from Denial-of-Service abuse
 
-Hash mật khẩu được cố tình làm **tốn CPU và/hoặc RAM**, đặc biệt với Argon2id/scrypt. Nếu endpoint không có kiểm soát, bot có thể gửi nhiều ứng viên khiến máy chủ phải thực hiện hàng loạt phép tính đắt đỏ.
+Password hashing is intentionally **CPU- and/or RAM-intensive**, particularly with Argon2id/scrypt. Without endpoint controls, bots can flood candidates forcing the server to perform massive amounts of expensive work.
 
-Nên có:
+Include:
 
-- **Rate limiting** và phát hiện bất thường theo nhiều tín hiệu, không chỉ một IP hoặc một username.
-- **Giới hạn tổng số phép KDF chạy đồng thời**, hàng đợi có trần và phương án từ chối an toàn khi quá tải.
-- Kiểm tra **định dạng và giới hạn chi phí** của record trước khi thực hiện KDF. Không tin cậy tham số không kiểm soát, không để yêu cầu từ client chỉ định iteration hoặc memory cost.
-- Giám sát p50/p95/p99, RAM, CPU, băng thông, OOM, hàng đợi và tỉ lệ verify lỗi.
-- Kiểm tra **độ dài đầu vào** phù hợp chính sách mà không âm thầm cắt mật khẩu. Với bcrypt cần xử lý tương thích 72 byte ở dữ liệu legacy.
+- **Rate limiting** and anomaly detection across multiple signals, not just a single IP or username.
+- **Limiting total concurrent KDF operations**, bounded queues, and graceful rejection under overload.
+- Checking **record format and cost bounds** before executing the KDF. Never trust unchecked parameters or let client requests specify iteration or memory costs.
+- Monitoring p50/p95/p99, RAM, CPU, bandwidth, OOMs, queue depth, and verify failure rates.
+- Enforcing **input length** per policy without silently truncating passwords. Handle 72-byte compatibility on legacy bcrypt data.
 
-### 11.3. Vì sao cần MFA, passkey và bảo vệ phiên?
+### 11.3. Why MFA, passkeys, and session protection are needed
 
-Nếu kẻ tấn công đã biết mật khẩu đúng do **phishing**, mã độc hoặc **credential stuffing**, `verify()` sẽ trả về **đúng**. Thuật toán password hash mạnh không thể nhận biết người gửi plaintext đúng có phải chủ tài khoản hay không.
+If an attacker already knows the right password via **phishing**, malware, or **credential stuffing**, `verify()` will return **true**. A strong password hashing algorithm cannot tell whether the person submitting the valid plaintext is the rightful account owner.
 
-Do đó, những tài khoản quan trọng nên hỗ trợ **MFA**, ưu tiên cơ chế chống phishing như **passkey/WebAuthn** khi phù hợp. Sau xác minh, cần bảo vệ token, cookie, quyền truy cập, khôi phục tài khoản và khả năng thu hồi phiên. Xác minh mật khẩu chỉ là một phần của toàn bộ quyết định xác thực.
+Therefore, sensitive accounts should support **MFA**, preferring phishing-resistant mechanisms like **passkeys/WebAuthn** where suitable. After verification, protect tokens, cookies, authorization, account recovery, and session revocation. Password verification is only part of the overall authentication decision.
 
-## 12. Những lỗi triển khai so sánh hash thường gặp
+## 12. Common hash comparison implementation mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `hash(candidate)` rồi so với hash đã lưu | Tạo salt mới, thường **không khớp** dù mật khẩu đúng | Gọi API `verify` hoặc dùng salt/tham số đã lưu |
-| So `candidate` plaintext với `stored_hash` | Không đúng giao thức xác minh; có thể dẫn tới workaround không an toàn | Luôn dẫn xuất/xác minh bằng KDF |
-| Dùng hàm so sánh byte dừng sớm khi tự triển khai KDF | Có thể rò thời gian theo nội dung | Dùng verifier thư viện hoặc `compare_digest` trên đầu ra cùng loại/độ dài |
-| Tưởng `compare_digest` đảm bảo toàn bộ luồng HTTP constant-time | Vẫn có khác biệt ở lookup, KDF cost và nhánh tài khoản | Xử lý enumeration, chính sách lỗi và tải |
-| Sinh salt mới ở bước verify | Mật khẩu hợp lệ thất bại | Lấy salt từ password record |
-| Dùng cost hiện tại để verify bản ghi cũ | Kết quả khác hoặc báo lỗi | Đọc cost/thuật toán từ metadata cũ |
-| Không validate record/PRF/iterations | Có thể nhận tham số độc hại, gây lỗi/DoS | Allowlist, kiểm tra schema và giới hạn CPU/RAM |
-| Lưu thiếu salt hoặc thuật toán | Không đủ dữ liệu để xác minh sau khi đổi cấu hình | Lưu chuỗi hash chuẩn hoặc metadata đầy đủ |
-| Dùng `==` cho đầu ra dẫn xuất trong mã tự viết | Không bảo đảm đặc tính so sánh chống rò rỉ thời gian | Dùng `compare_digest` với byte đã kiểm tra |
-| Chấp nhận lỗi parse/KDF là “mật khẩu đúng” | **Bypass xác thực** nghiêm trọng | Fail closed, phân loại và giám sát lỗi |
-| Ghi mật khẩu hoặc hash đầy đủ vào log debug | Lộ bí mật hoặc dữ liệu hữu ích cho dò đoán | Chỉ ghi ID tương quan và mã lỗi kỹ thuật an toàn |
-| Rehash trước khi verify hoặc băm tiếp old hash | Không chứng minh người dùng biết mật khẩu gốc | Rehash chỉ từ plaintext đã xác minh hợp lệ |
-| Cấp phiên ngay khi password match mà bỏ qua MFA/trạng thái | Bỏ qua yêu cầu xác thực và kiểm soát truy cập | Phân tách verify thành một bước của auth flow |
-| Không kiểm soát KDF đồng thời | Bot có thể làm cạn CPU/RAM | Rate limit, quota, giới hạn concurrency |
+| Calling `hash(candidate)` and comparing with stored hash | Generates a new salt, usually **mismatches** even for right password | Call `verify` API or use stored salt/parameters |
+| Comparing plaintext `candidate` to `stored_hash` | Violates verification protocol; leads to insecure workarounds | Always derive/verify via KDF |
+| Using early-exit byte comparison in custom KDF | Can leak timing based on contents | Use library verifier or `compare_digest` on same-type/same-length outputs |
+| Assuming `compare_digest` makes the entire HTTP flow constant-time | Differences remain in lookups, KDF costs, and account branches | Address enumeration, error policies, and load |
+| Generating a new salt at verify time | Valid passwords fail | Extract salt from the password record |
+| Using current cost to verify legacy records | Different output or error raised | Read legacy cost/algorithm from stored metadata |
+| Not validating record/PRF/iterations | May accept malicious parameters causing errors/DoS | Allowlist, validate schema, and bound CPU/RAM |
+| Failing to store salt or algorithm | Insufficient data to verify after config changes | Store standard hash string or complete metadata |
+| Using `==` on derived outputs in custom code | Lacks timing-leak resistance during comparison | Use `compare_digest` with validated bytes |
+| Treating parse/KDF errors as "password valid" | Critical **authentication bypass** | Fail closed, classify and monitor errors |
+| Logging passwords or full hashes in debug logs | Leaks secrets or data useful for guessing | Log only correlation IDs and safe technical error codes |
+| Rehashing before verify or re-hashing the old hash | Does not prove user knows original password | Rehash only from validly verified plaintext |
+| Issuing session on password match while skipping MFA/status | Bypasses authentication and access controls | Separate verify as one step of auth flow |
+| Not bounding concurrent KDF work | Bots can exhaust CPU/RAM | Rate limits, quotas, concurrency limits |
 
-## 13. Tình huống thực hành: ba lỗi trong một endpoint
+## 13. Practical scenario: three bugs in one endpoint
 
-**Bối cảnh:** dịch vụ A dùng Argon2id với salt ngẫu nhiên riêng từng bản ghi. Lập trình viên thấy tài khoản hợp lệ đăng nhập thất bại nên thay `verify` bằng:
+**Context:** Service A uses Argon2id with a unique random salt per record. A developer notices valid accounts failing to log in and replaces `verify` with:
 
 ```python
-# PSEUDOCODE: ba sai lầm về xác minh và an toàn.
+# PSEUDOCODE: three verification and security mistakes.
 def login_bad(username, candidate):
     record = db.find(username)
     new_hash = password_hasher.hash(candidate)
@@ -488,70 +488,70 @@ def login_bad(username, candidate):
     return "user not found or password incorrect"
 ```
 
-**Hãy tìm các vấn đề:**
+**Identify the issues:**
 
-1. `hash(candidate)` có thể sinh salt mới; vì sao so chuỗi mới với chuỗi cũ thường thất bại?
-2. Nếu `db.find` không trả về record, điều gì xảy ra và phản hồi/thời gian có thể tiết lộ thông tin nào?
-3. Nếu `issue_session` chạy ngay khi mật khẩu khớp, ứng dụng có thể vô tình bỏ qua những yêu cầu gì?
+1. `hash(candidate)` may generate a new salt; why does comparing the new string with the old one usually fail?
+2. If `db.find` returns no record, what happens and what information could responses/timing disclose?
+3. If `issue_session` runs immediately on password match, what requirements could the application accidentally bypass?
 
-**Phân tích:**
+**Analysis:**
 
-- **Lỗi 1:** dùng hàm tạo hash thay cho hàm xác minh. Để kiểm tra, cần `hasher.verify(record.password_hash, candidate)`. Verifier sẽ dùng salt và `m,t,p` đúng của record.
-- **Lỗi 2:** `record` có thể là `None`; truy cập `record.password_hash` gây exception, có thể thành lỗi 500 khác biệt cho tài khoản không tồn tại. Cần kiểm soát account enumeration, phản hồi lỗi chung, giới hạn số lần thử và không lộ stack trace.
-- **Lỗi 3:** kiểm tra mật khẩu đúng **không tự hoàn thành đăng nhập**. Cần áp dụng MFA nếu được yêu cầu, trạng thái khóa/quyền, chính sách rủi ro, bảo vệ phiên và theo dõi bất thường.
+- **Bug 1:** using the hash creation function instead of the verification function. To check, call `hasher.verify(record.password_hash, candidate)`. The verifier will use the record's exact salt and `m,t,p`.
+- **Bug 2:** `record` may be `None`; accessing `record.password_hash` raises an exception, potentially causing a distinct 500 error for non-existent accounts. Account enumeration controls, generic error responses, attempt limits, and suppression of stack traces are required.
+- **Bug 3:** verifying a password correctly **does not complete login by itself**. Required MFA, lock/permission statuses, risk policies, session protection, and anomaly monitoring must still be enforced.
 
-**Một luồng cải thiện ở mức kiến trúc:**
+**An improved architecture-level flow:**
 
 ```text
-Giới hạn lưu lượng / kiểm tra yêu cầu
+Rate limiting / request validation
              |
              v
-Lookup tài khoản theo định danh chuẩn hóa
+Account lookup by normalized identifier
              |
              v
-Nếu có record hợp lệ -> verifier đúng thuật toán và metadata
-Nếu không có record -> xử lý đường đi giảm enumeration phù hợp
+If valid record -> verifier with exact algorithm and metadata
+If no record    -> handle anti-enumeration path appropriately
              |
              v
-Nếu sai -> trả lỗi chung, log sự kiện không chứa bí mật
-Nếu đúng -> kiểm tra trạng thái tài khoản và MFA/risk
+If invalid -> return generic error, log event without secrets
+If valid   -> check account status and MFA/risk
              |
              v
-Nếu cần -> rehash với salt mới và cập nhật có điều kiện
+If needed -> rehash with fresh salt and conditional update
              |
              v
-Cấp phiên an toàn theo chính sách
+Issue secure session per policy
 ```
 
-Phương án xử lý thời gian cho tài khoản không tồn tại cần được **đo và đánh giá tải**, không được cài một phép hash cực đắt cho mọi username ngẫu nhiên rồi khiến hệ thống dễ bị DoS.
+Any timing mitigation for non-existent accounts must be **measured and load-evaluated**; never run an extremely expensive hash for every random username in a way that leaves the system vulnerable to DoS.
 
-## 14. Checklist và câu hỏi tự kiểm tra
+## 14. Checklist and self-check questions
 
-### Checklist cho người triển khai
+### Implementer checklist
 
-- [ ] Bản ghi có đủ **thuật toán, phiên bản, salt, cost, hash** để xác minh về sau?
-- [ ] Luồng đăng nhập dùng **API verify/checkpw** của thư viện có bảo trì nếu có, không tạo hash mới để so chuỗi?
-- [ ] Khi dùng PBKDF2/scrypt cấp thấp, ứng dụng tạo byte dẫn xuất với **salt/tham số đã lưu**, rồi so bằng `compare_digest` với kiểu và độ dài hợp lệ?
-- [ ] Có chính sách mã hóa mật khẩu đầu vào (ví dụ UTF-8) nhất quán, không âm thầm trim/cắt/chuẩn hóa?
-- [ ] bcrypt legacy đã được kiểm tra **giới hạn 72 byte**, prefix và khả năng cắt ngầm?
-- [ ] Các trường metadata của record đều được kiểm tra định dạng và giới hạn chi phí trước khi tính KDF?
-- [ ] Lỗi sai mật khẩu, tài khoản không tồn tại, hash hỏng và lỗi hạ tầng đều **không tạo đường bypass** hoặc làm lộ thông tin nhạy cảm?
-- [ ] Có rate limit, giới hạn số phép KDF đồng thời, chống enumeration, telemetry và log an toàn?
-- [ ] Sau khi mật khẩu đúng, ứng dụng vẫn kiểm tra MFA, trạng thái tài khoản, quyền truy cập, cấp phiên và quản lý phiên?
-- [ ] Rehash chỉ xảy ra **sau xác minh hợp lệ**, tạo salt mới, lưu chính sách mới bằng ghi có điều kiện?
-- [ ] Có kiểm thử đăng ký/đăng nhập với mật khẩu đúng, sai, Unicode, salt khác nhau, hash cũ, hash hỏng, quá tải và cập nhật đồng thời?
+- [ ] Does the record contain enough **algorithm, version, salt, cost, hash** info for future verification?
+- [ ] Does the login flow use a maintained library's **verify/checkpw API** when available, rather than hashing anew to compare strings?
+- [ ] When using low-level PBKDF2/scrypt, does the app derive bytes using the **stored salt/parameters** and compare via `compare_digest` with validated types and lengths?
+- [ ] Is there a consistent input password encoding policy (e.g., UTF-8) without silently trimming/truncating/normalizing?
+- [ ] Have legacy bcrypt **72-byte limits**, prefixes, and potential silent truncation been checked?
+- [ ] Are record metadata fields validated for format and cost bounds before computing KDFs?
+- [ ] Do wrong-password, missing-account, corrupted-hash, and infrastructure errors **avoid creating bypasses** or leaking sensitive info?
+- [ ] Are rate limits, concurrent KDF limits, anti-enumeration, telemetry, and safe logging in place?
+- [ ] After a correct password, does the app still enforce MFA, account status, access controls, session issuance, and session management?
+- [ ] Does rehashing happen **only after valid verification**, generating a fresh salt and saving new policy via conditional writes?
+- [ ] Are registration/login tested with right/wrong passwords, Unicode, differing salts, legacy hashes, corrupted hashes, overload, and concurrent updates?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao gọi `hash("abc")` hai lần rồi so chuỗi có thể trả sai dù cùng mật khẩu?
-2. Khi verify, phải dùng **salt mới** hay **salt đã lưu**? Khi đổi mật khẩu hoặc rehash thì sao?
-3. `hmac.compare_digest()` cải thiện điều gì so với vòng lặp byte `return False` ngay khi gặp khác biệt? Nó có đảm bảo mọi nhánh đăng nhập constant-time không?
-4. Vì sao `hasher.verify(record, candidate)` của Argon2id thường phù hợp hơn việc tự dẫn xuất, tự tách chuỗi PHC và so byte?
-5. Dữ liệu nào của bản ghi PBKDF2 phải được giữ nguyên để tính đúng `derived_key` khi đăng nhập?
-6. Nếu thư viện bcrypt legacy cắt mật khẩu ở 72 byte, nguy cơ nào xuất hiện khi tự chuyển tất cả ứng viên dài sang Argon2id?
-7. Nếu một bản ghi hash có số vòng lặp rất lớn do dữ liệu bị chỉnh sửa, hệ thống nên xử lý ra sao trước khi chạy KDF?
-8. Vì sao hash khác nhau không chứng minh hai tài khoản có mật khẩu khác nhau?
-9. Vì sao một mật khẩu đúng vẫn chưa đủ để cấp phiên nếu tài khoản yêu cầu MFA?
-10. Khi nâng cấp KDF, có thể lấy hash cũ làm đầu vào để tạo “hash mới của cùng mật khẩu” mà không biết mật khẩu gốc không?
+1. Why can calling `hash("abc")` twice and comparing strings return false even for the same password?
+2. During verification, should you use a **new salt** or the **stored salt**? What about during password change or rehash?
+3. What does `hmac.compare_digest()` improve over a byte loop that executes `return False` at the first mismatch? Does it guarantee every login branch is constant-time?
+4. Why is Argon2id `hasher.verify(record, candidate)` generally better than manually deriving, splitting the PHC string, and comparing bytes?
+5. Which fields of a PBKDF2 record must be preserved to accurately compute `derived_key` at login?
+6. If a legacy bcrypt library truncates passwords at 72 bytes, what risk arises if all long candidates are automatically migrated to Argon2id?
+7. If a hash record carries an enormous iteration count due to tampered data, how should the system handle it before running the KDF?
+8. Why do different hashes not prove two accounts have different passwords?
+9. Why is a correct password insufficient to issue a session if the account requires MFA?
+10. When upgrading a KDF, can the old hash be used as input to produce a "new hash of the same password" without knowing the original password?
 
-**Ghi nhớ:** **so sánh hash trong password verification** nghĩa là **xác minh ứng viên với thuật toán, salt và tham số của bản ghi đang lưu**, không phải tạo một hash ngẫu nhiên mới rồi so hai chuỗi. Hãy ưu tiên `verify()`/`checkpw()` của thư viện, dùng `compare_digest()` đúng cách khi tự xử lý các byte dẫn xuất, kiểm tra metadata và giới hạn tài nguyên, và rehash **chỉ sau khi xác minh thành công**. Một bước so sánh chính xác cần được đặt trong luồng đăng nhập có kiểm soát chống dò đoán, MFA/passkey, quản lý phiên và phương án nâng cấp hash an toàn.
+**Takeaway:** **hash comparison in password verification** means **verifying a candidate against the algorithm, salt, and parameters of the stored record**, not creating a new random hash and comparing two strings. Prefer library `verify()`/`checkpw()` calls, use `compare_digest()` properly when handling derived bytes yourself, validate metadata and resource limits, and rehash **only after successful verification**. Accurate comparison must live inside a login flow protected by anti-guessing controls, MFA/passkeys, session management, and a safe hash upgrade path.

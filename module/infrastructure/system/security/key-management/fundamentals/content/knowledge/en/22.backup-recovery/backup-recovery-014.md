@@ -1,292 +1,292 @@
-# Không backup key không còn cần thiết
+# Do Not Back Up Keys That Are No Longer Needed
 
-## 1. Nguyên tắc: chỉ sao lưu khóa còn có nhu cầu phục hồi hợp lệ
+## 1. Principle: Back Up Only Keys With Valid Recovery Needs
 
-**Backup key** là việc tạo và duy trì một bản sao có kiểm soát của vật liệu khóa hoặc cơ chế đủ để khôi phục khả năng sử dụng khóa khi xảy ra mất mát, hỏng thiết bị, lỗi vùng triển khai hoặc thảm họa. Backup có thể là bản sao vật liệu được mã hóa, bản sao trong HSM dự phòng, key shares theo threshold scheme hoặc một cơ chế recovery do KMS provider quản lý.
+**Key backup** is creating and maintaining a controlled copy of key material or mechanisms sufficient to restore key usability after loss, hardware failure, regional outages, or disasters. Backups may take the form of encrypted material copies, copies in standby HSMs, key shares under threshold schemes, or recovery mechanisms managed by KMS providers.
 
-Nguyên tắc **“Không backup key không còn cần thiết”** có nghĩa là tổ chức phải chứng minh một key material còn phục vụ **mục đích nghiệp vụ, giải mã dữ liệu lịch sử, xác minh chữ ký, tuân thủ lưu trữ hoặc phục hồi thảm họa** trước khi tiếp tục duy trì bản backup của nó. Khi mọi dependency đã kết thúc và retention cho phép hủy, không nên tiếp tục lưu bản sao khóa chỉ vì “có thể một ngày nào đó cần”.
+The principle **"Do not back up keys that are no longer needed"** means an organization must prove key material still serves a **business purpose, historical data decryption, signature verification, retention compliance, or disaster recovery** before continuing to maintain backups of it. Once all dependencies finish and retention permits destruction, keeping copies simply "in case we need them someday" is unwise.
 
-Ngược lại, một khóa đã dừng mã hóa dữ liệu mới **chưa chắc đã không còn cần thiết**. Một DEK có thể vẫn cần để giải mã archive; một public key/certificate có thể vẫn cần để xác minh chữ ký cũ; một KEK có thể vẫn bọc những DEK trong snapshot nhiều năm. Xóa backup của các khóa này trước khi xử lý dependency có thể làm dữ liệu không thể phục hồi.
+Conversely, a key that stopped encrypting new data **is not necessarily unneeded**. A DEK may remain required to decrypt archives; a public key/certificate may remain required to verify legacy signatures; a KEK may still wrap DEKs inside multi-year snapshots. Deleting backups of such keys prior to dependency clearance can render data unrecoverable.
 
-Trong module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, bài học này thuộc chương **Backup và recovery**, kết nối:
+In the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, this lesson belongs to the **Backup and recovery** chapter, connecting:
 
-- Vòng đời khóa từ tạo, cấp phát, lưu trữ, sử dụng, rotation, revocation đến destruction.
-- Khóa đối xứng và bất đối xứng, chữ ký số, HMAC, KMS/HSM.
-- Envelope encryption, DEK/KEK, key wrapping và key inventory.
-- Backup/restore, disaster recovery, cryptoperiod, retention và crypto-shredding.
-- Kiểm soát truy cập, separation of duties, audit và ứng phó sự cố.
+- The key lifecycle from generation, provisioning, storage, usage, rotation, and revocation to destruction.
+- Symmetric and asymmetric keys, digital signatures, HMAC, KMS/HSM.
+- Envelope encryption, DEKs/KEKs, key wrapping, and key inventories.
+- Backup/restore, disaster recovery, cryptoperiods, retention, and crypto-shredding.
+- Access control, separation of duties, auditing, and incident response.
 
-**Ghi nhớ:** Chỉ backup vật liệu cần thiết để phục hồi một mục tiêu được phê duyệt. **Không duy trì backup của key đã hết mọi dependency, đã hết retention hoặc đã bị compromise như thể nó vẫn là khóa phục hồi hợp lệ.** Backup cần thiết phải được bảo vệ độc lập, kiểm tra restore và có thời hạn kết thúc.
+**Remember:** Back up only material necessary to recover an approved objective. **Never retain backups of keys whose dependencies expired, whose retention ended, or that were compromised as though they remain valid recovery keys.** Needed backups must be protected independently, restore-tested, and assigned end dates.
 
-## 2. Vì sao không nên backup mọi key?
+## 2. Why Should Not Every Key Be Backed Up?
 
-Mỗi bản sao khóa là một nơi attacker có thể tìm cách lấy secret. Khi một key được nhân bản sang nhiều vault, backup media, snapshot, máy dự phòng hoặc escrow, phạm vi cần bảo vệ và kiểm toán tăng lên.
+Every key copy creates another target where attackers can hunt for secrets. Replicating a key across multiple vaults, backup media, snapshots, standby machines, or escrow widens the surface needing protection and auditing.
 
-| Rủi ro | Điều có thể xảy ra |
+| Risk | What Can Happen |
 |---|---|
-| **Attack surface tăng** | Nhiều bản sao, nhiều credentials và nhiều nơi lưu trữ trở thành mục tiêu |
-| **Retention không giới hạn** | Key cũ tiếp tục giải mã dữ liệu lâu sau khi purpose kết thúc |
-| **Compromise lan rộng** | Attacker lấy backup copy có thể dùng offline, không cần KMS chính |
-| **Sai lệch phiên bản** | Restore nhầm key material, alias hoặc policy đã lỗi thời |
-| **Khó thu hồi** | Không biết bản sao nào còn tồn tại để xóa hoặc thay |
-| **Mất kiểm soát custody** | Backup nằm ngoài quorum, SoD hoặc quyền hạn ban đầu |
-| **Khó chứng minh destruction** | Key vẫn tồn tại trong snapshot, media, escrow hoặc replica |
-| **Chi phí và độ phức tạp** | Cần quản lý thêm encryption, inventory, access, rotation và restore |
+| **Expanded attack surface** | More copies, more credentials, and more locations become targets |
+| **Unbounded retention** | Legacy keys keep decrypting data long after purpose ended |
+| **Wider compromise** | Attackers stealing backup copies can use them offline, bypassing primary KMS |
+| **Version drift** | Restoring wrong key material, stale aliases, or outdated policies |
+| **Harder revocation** | Unknown which copies still linger to delete or replace |
+| **Lost custody control** | Backups fall outside initial quorum, SoD, or permissions |
+| **Harder proof of destruction** | Keys persist inside snapshots, media, escrow, or replicas |
+| **Cost and complexity** | Additional encryption, inventory, access, rotation, and restore overhead |
 
-### 2.1. Backup không tự động làm hệ thống an toàn hơn
+### 2.1. Backups Do Not Automatically Make Systems Safer
 
-Backup tăng khả năng phục hồi khi có lỗi, nhưng cũng tăng số bản sao secret. Một backup plaintext đặt ở storage dễ truy cập có thể biến một KMS non-exportable thành hệ thống có **bản sao key exportable ngoài KMS**.
+Backups improve resilience against failures yet multiply secret copies. Plaintext backups sitting in easily accessible storage can turn a non-exportable KMS into a system holding **exportable key copies outside the KMS**.
 
-### 2.2. “Để phòng khi cần” không phải mục đích đủ rõ
+### 2.2. "Just in Case" Is Not a Clear Purpose
 
-Mỗi backup phải có **owner, purpose, dependency, recovery objective, retention, access policy và destruction condition**. Nếu không thể chỉ ra dữ liệu hoặc quy trình nào cần key để phục hồi, việc giữ thêm bản sao cần được xem xét lại.
+Every backup needs **owner, purpose, dependencies, recovery objective, retention, access policy, and destruction conditions**. If you cannot point to which data or workflow requires that key to recover, keeping additional copies should be reconsidered.
 
-## 3. Phân biệt backup key, backup ciphertext và backup cấu hình
+## 3. Distinguishing Key Backups, Ciphertext Backups, and Config Backups
 
-Các đối tượng sau liên quan nhưng không thay thế cho nhau:
+These items relate yet do not substitute for one another:
 
-| Đối tượng | Chứa gì? | Có phải bản sao key material không? |
+| Asset | Contains What? | Is It a Key Material Copy? |
 |---|---|---|
-| **Ciphertext backup** | Dữ liệu đã mã hóa | Không |
-| **Encrypted DEK** | DEK được bọc dưới KEK | Không phải plaintext DEK; vẫn phụ thuộc KEK |
-| **Plaintext DEK backup** | Bytes DEK rõ | Có; rủi ro cao |
-| **KEK backup/export** | Vật liệu dùng bọc DEK | Có; thường cần HSM/controlled escrow |
-| **KMS metadata/config backup** | Key ID, policy, grants, labels, aliases | Không chứa raw key theo mặc định |
-| **HSM backup/replica** | Vật liệu được bảo vệ trong miền HSM | Có cơ chế phục hồi key, semantics phụ thuộc thiết bị/provider |
-| **Recovery shares** | Các phần secret theo threshold scheme | Là thành phần có thể tái tạo secret |
-| **Public key/certificate archive** | Public key và thông tin trust | Không phải private key secret |
-| **Key inventory** | Metadata, owner, usage, dependencies | Không được chứa raw key bytes |
+| **Ciphertext backup** | Encrypted data | No |
+| **Encrypted DEK** | DEK wrapped under KEK | Not plaintext DEK; still depends on KEK |
+| **Plaintext DEK backup** | Raw DEK bytes | Yes; high risk |
+| **KEK backup/export** | Material wrapping DEKs | Yes; usually requires HSM/controlled escrow |
+| **KMS metadata/config backup** | Key IDs, policies, grants, labels, aliases | Contains no raw keys by default |
+| **HSM backup/replica** | Material protected inside HSM domain | Provides key recovery mechanism; device/provider-dependent semantics |
+| **Recovery shares** | Secret shares under threshold scheme | Components able to reconstruct secret |
+| **Public key/certificate archive** | Public keys and trust info | Not a private key secret |
+| **Key inventory** | Metadata, owners, usage, dependencies | Must never hold raw key bytes |
 
-### 3.1. Backup ciphertext mà không có đường phục hồi key là backup chưa hoàn chỉnh
+### 3.1. Ciphertext Backups Without Key Recovery Paths Are Incomplete
 
-Một snapshot database chứa ciphertext và encrypted DEK nhưng không có KEK/recovery path hợp lệ có thể không giải mã được. Ngược lại, backup key không có ciphertext/metadata cần thiết cũng không phục hồi được ứng dụng.
+A database snapshot containing ciphertext and encrypted DEKs without valid KEK/recovery paths may be undecryptable. Conversely, backing up keys without required ciphertext/metadata cannot restore applications either.
 
-### 3.2. Không đưa plaintext key vào backup ứng dụng
+### 3.2. Never Put Plaintext Keys into Application Backups
 
-Không serialize raw DEK/KEK/private key vào database dump, application config, VM image, heap dump hoặc log chỉ để “đảm bảo restore”. Hãy dùng **key wrapping, HSM backup, KMS replication hoặc recovery ceremony** đã được thiết kế.
+Never serialize raw DEKs/KEKs/private keys into database dumps, app configs, VM images, heap dumps, or logs merely to "guarantee restore". Use engineered **key wrapping, HSM backups, KMS replication, or recovery ceremonies**.
 
-## 4. “Không còn cần thiết” phải được chứng minh như thế nào?
+## 4. How Must "No Longer Needed" Be Proven?
 
-Một key chỉ nên được xem là không còn cần backup sau khi đánh giá toàn bộ dependency và retention. Những câu hỏi sau phải có câu trả lời:
+A key should be deemed no longer needing backup only after assessing all dependencies and retention. Answer all of these questions:
 
-1. Có producer nào còn Encrypt, Sign, MAC, Wrap hoặc dẫn xuất key dưới material này không?
-2. Có consumer nào còn cần Decrypt, Verify, Unwrap hoặc xác thực dữ liệu lịch sử không?
-3. Có ciphertext, encrypted DEK, archive, snapshot, backup, replica hoặc export nào còn phụ thuộc không?
-4. Có yêu cầu pháp lý, hợp đồng, kiểm toán, tranh chấp hoặc legal hold không?
-5. Có bản restore/rollback nào còn cần key trong cửa sổ recovery không?
-6. Có chữ ký số, certificate chain hoặc timestamp cần xác minh lâu dài không?
-7. Có recovery share, HSM replica hoặc provider-managed backup nào còn giữ material?
-8. Có derived key hoặc child key nào phụ thuộc secret cha không?
-9. Có ứng dụng offline, batch job, vùng DR hoặc đối tác chưa cutover không?
-10. Owner và approver đã xác nhận mục đích kết thúc và evidence chưa?
+1. Do any producers still Encrypt, Sign, MAC, Wrap, or derive keys under this material?
+2. Do any consumers still need to Decrypt, Verify, Unwrap, or authenticate historical data?
+3. Do any ciphertexts, encrypted DEKs, archives, snapshots, backups, replicas, or exports still depend on it?
+4. Do legal, contractual, audit, litigation, or legal hold requirements apply?
+5. Do any restore/rollback copies still need the key inside recovery windows?
+6. Do digital signatures, certificate chains, or timestamps need long-term verification?
+7. Do any recovery shares, HSM replicas, or provider-managed backups still hold material?
+8. Do any derived or child keys depend on the parent secret?
+9. Are any offline apps, batch jobs, DR sites, or partners not yet cut over?
+10. Have owners and approvers confirmed end-of-purpose and evidence?
 
-### 4.1. Dependency clearance là điều kiện trước khi xóa backup
+### 4.1. Dependency Clearance Precedes Deleting Backups
 
-Không chỉ tìm key ID trong database hiện tại. Cần kiểm tra **mọi phiên bản dữ liệu, object storage, archive, snapshot, replicas, offline media, DR site và bản export đã gửi ra ngoài**.
+Do not search only the live database for key IDs. Inspect **all data versions, object storage, archives, snapshots, replicas, offline media, DR sites, and outbound exports**.
 
-### 4.2. Không thấy dependency không đồng nghĩa không có dependency
+### 4.2. Finding Zero Dependencies Does Not Prove Zero Dependencies
 
-Nếu inventory thiếu hoặc audit không đầy đủ, trạng thái đúng là **unknown/evidence gap**, không phải “đã hết phụ thuộc”. Cần bổ sung điều tra hoặc risk acceptance trước khi loại bỏ khả năng phục hồi.
+If inventories are incomplete or audits spotty, the honest state is **unknown/evidence gap**, not "zero dependencies left". Complete investigation or obtain risk acceptance before removing recoverability.
 
-## 5. Vòng đời: active, decrypt-only, retired, revoked và destroyed
+## 5. Lifecycle: Active, Decrypt-Only, Retired, Revoked, and Destroyed
 
-Một khóa có thể ngừng một số operation nhưng vẫn cần được giữ để phục vụ operation khác.
+A key can halt some operations while remaining required for others.
 
-| Trạng thái | Encrypt/Sign mới | Decrypt/Verify lịch sử | Backup/recovery |
+| State | New Encrypt/Sign | Historical Decrypt/Verify | Backup/Recovery |
 |---|---|---|---|
-| **Active** | Được phép theo policy | Được phép | Theo recovery requirement |
-| **Decrypt-only / Verify-only** | Không | Có thể được phép | Có thể vẫn bắt buộc |
-| **Retired** | Không theo purpose cũ | Có thể cần trong retention | Giữ nếu còn dependency |
-| **Revoked** | Không được phép theo policy | Tùy incident/type; có thể chỉ migration có kiểm soát | Không khôi phục như key hoạt động nếu bị compromise |
-| **Pending destruction** | Không | Chỉ khi policy/provider cho phép và có kiểm soát | Chuẩn bị kết thúc dependency |
-| **Destroyed** | Không | Không thể dùng material đã hủy | Không tạo backup operational mới |
+| **Active** | Permitted per policy | Permitted | Per recovery requirement |
+| **Decrypt-only / Verify-only** | No | May remain permitted | May remain mandatory |
+| **Retired** | No under old purpose | May be needed within retention | Retain if dependencies exist |
+| **Revoked** | Prohibited per policy | Incident/type-dependent; maybe controlled migration | Never restore active if compromised |
+| **Pending destruction** | No | Only if policy/provider permits under control | Preparing dependency closure |
+| **Destroyed** | No | Impossible to use destroyed material | Create no new operational backups |
 
-### 5.1. Retire không đồng nghĩa không cần backup
+### 5.1. Retired Does Not Mean Backup Unneeded
 
-Ví dụ một DEK đã retire vì ứng dụng chuyển sang DEK mới, nhưng encrypted archive vẫn còn trong thời hạn lưu trữ. DEK cũ có thể vẫn cần cho **Decrypt lịch sử**, nên recovery path của nó vẫn phải tồn tại.
+For example, a DEK retired when apps switched to a new DEK, yet encrypted archives remain within retention. The old DEK may still be needed for **historical Decryption**, so its recovery path must stay intact.
 
-### 5.2. Revoked do compromise khác retired theo lịch
+### 5.2. Revoked Due to Compromise Differs from Scheduled Retirement
 
-Một key bị compromise không nên được khôi phục từ backup để tiếp tục dùng như cũ. Có thể cần giữ **evidence forensic** theo quy trình riêng, nhưng bản sao đó phải được cô lập, đánh dấu compromised và không được đưa lại vào hoạt động.
+Compromised keys should not restore from backups for continued ordinary use. Retaining **forensic evidence** may follow separate procedures, yet those copies stay isolated, flagged compromised, and barred from production operation.
 
-### 5.3. Destroyed là trạng thái cần evidence
+### 5.3. Destroyed Requires Evidence
 
-Chỉ xóa alias, key reference hoặc metadata không chứng minh vật liệu đã bị hủy. Cần trạng thái provider/HSM, xác nhận xóa replica/recovery copies theo semantics thực tế và hồ sơ destruction.
+Merely deleting aliases, key references, or metadata does not prove material destruction. Require provider/HSM status, confirmation of replica/recovery-copy erasure per actual semantics, and destruction records.
 
-## 6. Originator-use và recipient-use: khóa dừng mã hóa nhưng còn cần giải mã
+## 6. Originator-Use and Recipient-Use: Keys Stop Encrypting Yet Still Decrypt
 
-Quản lý backup phải phân biệt:
+Backup management must distinguish:
 
-- **Originator-use period:** thời gian key được phép tạo ciphertext, MAC hoặc chữ ký mới.
-- **Recipient-use period:** thời gian key còn cần để Decrypt/Verify dữ liệu đã tạo trước đó.
-- **Recovery/retention period:** thời gian tổ chức phải duy trì khả năng khôi phục dữ liệu và key dependencies.
-- **Destruction eligibility:** thời điểm mọi dependency và nghĩa vụ lưu trữ đã kết thúc.
+- **Originator-use period:** window when a key may create new ciphertext, MACs, or signatures.
+- **Recipient-use period:** window when a key remains needed to Decrypt/Verify prior outputs.
+- **Recovery/retention period:** window when the organization must maintain data and key-dependency recoverability.
+- **Destruction eligibility:** moment when all dependencies and retention duties expire.
 
-Ví dụ, DEK-A đã ngừng Encrypt từ tháng 6 khi chuyển sang DEK-B. Tuy nhiên, bản backup hóa đơn từ tháng 1 đến tháng 5 vẫn dùng DEK-A. Nếu dữ liệu phải lưu bảy năm, key recovery path phù hợp cũng có thể cần tồn tại trong thời gian đó, trừ khi dữ liệu được migrate/re-encrypt và xác minh đầy đủ.
+For instance, DEK-A stopped encrypting in June when shifting to DEK-B. However, invoice backups from January through May still use DEK-A. If records retain for seven years, appropriate key recovery paths must persist across that timeframe unless data is migrated/re-encrypted and thoroughly verified.
 
-### 6.1. Đừng kéo dài backup chỉ vì cryptoperiod đã kết thúc
+### 6.1. Do Not Extend Backups Purely Beyond Purpose
 
-Nếu dữ liệu đã hết retention, được xóa hợp lệ, không còn backup hoặc legal hold và mọi restore window đã đóng, việc tiếp tục giữ key backup có thể không có mục đích. Khi đó cần quy trình destruction có kiểm chứng.
+Once data passes retention, is validly deleted, has no backups or legal holds, and all restore windows close, retaining key backups serves no valid purpose. Run verified destruction workflows.
 
-### 6.2. Đừng xóa key chỉ vì originator-use period kết thúc
+### 6.2. Do Not Delete Keys Merely Because Originator-Use Ended
 
-Ngừng Encrypt mới không đồng nghĩa xóa khả năng Decrypt. Việc loại bỏ backup quá sớm có thể làm mất dữ liệu lịch sử dù hệ thống hiện tại vẫn hoạt động bình thường.
+Stopping new encryption does not eliminate decryption needs. Removing backups prematurely destroys historical data access even while live systems keep running smoothly.
 
-## 7. Phân loại nhu cầu backup theo key type
+## 7. Classifying Backup Needs by Key Type
 
-| Loại key | Nhu cầu backup/recovery thường gặp | Khi nào không nên giữ backup |
+| Key Type | Typical Backup/Recovery Need | When to Stop Keeping Backups |
 |---|---|---|
-| **DEK theo object** | Giữ encrypted DEK cùng ciphertext và recovery path của KEK | Object đã hết retention, không còn archive/legal hold |
-| **DEK theo tenant/database** | Cần khôi phục dữ liệu lịch sử và backup snapshots | Đã migrate toàn bộ data/backup, verify và clearance |
-| **KEK trong KMS/HSM** | Provider replication, HSM backup hoặc recovery ceremony theo policy | Material đã retired/destroyed và mọi wrapped DEKs đã migrate/xóa hợp lệ |
-| **Private signing key** | Có thể cần continuity nếu signer key phải tiếp tục ký; backup đặc biệt nhạy cảm | Key compromise, purpose kết thúc và không còn nhu cầu ký mới; giữ public verification archive riêng |
-| **Public verification key/certificate** | Lưu archive để verify chữ ký lịch sử | Hết retention và không còn nghĩa vụ xác minh |
-| **HMAC/PSK** | Recovery nếu peers cần tiếp tục xác thực cùng secret | Secret đã rotate và mọi consumer/legacy acceptance đã dừng |
-| **TLS/mTLS private key** | Recovery có thể cần để duy trì identity trong DR | Có thể cấp certificate/key mới; không giữ bản sao cũ vô thời hạn |
-| **CA root/intermediate key** | Backup offline, quorum/escrow và recovery ceremony | CA đã được thay thế và mọi chain/issuance dependencies đã kết thúc |
-| **SSH user key** | Thường có thể tạo lại; private key cá nhân không nên backup tập trung tùy tiện | User credential đã revoke, không còn use case |
-| **Recovery shares** | Cần custody/quorum để phục hồi master secret | Scheme/share epoch cũ đã reconstitute và hết dependency |
+| **Per-object DEK** | Keep encrypted DEK with ciphertext and KEK recovery path | Object passed retention; zero archives/legal holds |
+| **Per-tenant/database DEK** | Required to recover historical data and backup snapshots | All data/backups migrated, verified, and cleared |
+| **KEK in KMS/HSM** | Provider replication, HSM backups, or recovery ceremonies per policy | Material retired/destroyed and all wrapped DEKs migrated/validly erased |
+| **Private signing key** | Continuity if signer identity must keep signing; highly sensitive backups | Key compromised, purpose ended, zero new signing needs; keep public verification archive separately |
+| **Public verification key/certificate** | Archive to verify historical signatures | Retention expired and verification obligations ended |
+| **HMAC/PSK** | Recovery if peers must keep authenticating with same secret | Secret rotated and all consumer/legacy acceptance stopped |
+| **TLS/mTLS private key** | Recovery may maintain DR identity | New certificate/key issuable; avoid keeping old copies forever |
+| **CA root/intermediate key** | Offline backups, quorum/escrow, recovery ceremonies | CA replaced and all chain/issuance dependencies finished |
+| **SSH user key** | Usually regenerable; avoid ad-hoc centralized private key backups | User credential revoked, use case ended |
+| **Recovery shares** | Custody/quorum needed to restore master secrets | Old scheme/share epoch reconstituted and dependencies cleared |
 
-### 7.1. DEK: thường backup dưới dạng wrapped key
+### 7.1. DEKs: Usually Backed Up Wrapped
 
-Ứng dụng thường lưu **encrypted DEK** cạnh ciphertext. Điều này giảm việc lưu plaintext DEK, nhưng vẫn cần bảo vệ KEK hoặc recovery path có thể unwrap nó. Nếu encrypted DEK được backup mà KEK bị hủy, ciphertext tương ứng có thể không còn phục hồi được.
+Applications typically store **encrypted DEKs** beside ciphertext. This avoids storing plaintext DEKs while still requiring protection for the KEK or recovery path able to unwrap them. If encrypted DEKs survive while the KEK is destroyed, corresponding ciphertext may become unrecoverable.
 
-### 7.2. KEK: tránh tự tạo một bản raw export thiếu kiểm soát
+### 7.2. KEKs: Avoid Uncontrolled Raw Exports
 
-Với KMS/HSM, ưu tiên cơ chế backup/replication/recovery mà provider hoặc thiết bị hỗ trợ. Nếu export/escrow được policy cho phép, cần **wrapping độc lập, dual control, custody, audit và restore test**. Không giả định mọi managed KMS đều cho export hoặc đều tự backup theo cùng semantics.
+For KMS/HSM, prefer backup/replication/recovery mechanisms supported by the provider or device. If policy permits export/escrow, enforce **independent wrapping, dual control, custody, auditing, and restore testing**. Never assume every managed KMS permits export or backs up identically.
 
-### 7.3. Signing keys: public history khác private backup
+### 7.3. Signing Keys: Public History Differs from Private Backup
 
-Public keys/certificates có thể cần lưu lâu để kiểm tra chữ ký lịch sử. Private signing key chỉ nên backup khi có yêu cầu continuity/recovery rõ ràng và cơ chế bảo vệ phù hợp. Nếu private key bị compromise, không restore nó để tiếp tục ký.
+Public keys/certificates may require long retention to validate historical signatures. Back up private signing keys strictly when explicit continuity/recovery mandates exist alongside commensurate protection. If compromised, never restore to resume signing.
 
-## 8. Quyết định backup dựa trên mục đích phục hồi
+## 8. Deciding Backups Based on Recovery Objectives
 
-Mỗi key backup cần trả lời **điều gì sẽ được phục hồi, ai được phục hồi, trong bao lâu và bằng cách nào**.
+Every key backup must answer **what recovers, who recovers, within what duration, and how**.
 
-| Recovery objective | Key material cần thiết | Quyết định |
+| Recovery Objective | Required Key Material | Decision |
 |---|---|---|
-| Phục hồi database encrypted | DEKs qua encrypted DEK + KEK recovery path | Duy trì recovery path trong retention |
-| Phục hồi archive cũ | Historical DEK/KEK version hoặc migrated copy | Giữ key archive có kiểm soát |
-| Tiếp tục ký dịch vụ sau mất HSM | Signing key recovery theo policy/quorum | Chỉ backup nếu continuity yêu cầu |
-| Xác minh chữ ký cũ | Public key/certificate chain và timestamp evidence | Lưu public verification archive |
-| Tiếp tục webhook HMAC | Shared secret hiện hành và provisioning path | Backup secret hiện hành nếu cần recovery; retire old |
-| Khôi phục root CA | CA private key theo ceremony và quorum | Offline backup đặc biệt bảo vệ |
-| Khôi phục SSH cá nhân | Tạo credential mới và cập nhật trust | Thường không cần backup private key người dùng |
-| Phục hồi key đã compromise | Không nên tái kích hoạt material compromised | Tạo material mới; forensic copy tách biệt nếu cần |
+| Recover encrypted database | DEKs via encrypted DEKs + KEK recovery path | Maintain recovery path within retention |
+| Recover legacy archive | Historical DEK/KEK version or migrated copy | Retain controlled key archive |
+| Resume service signing after HSM loss | Signing key recovery per policy/quorum | Back up only if continuity demands |
+| Verify old signatures | Public keys/certificate chains and timestamp evidence | Keep public verification archive |
+| Maintain webhook HMAC | Active shared secret and provisioning path | Back up active secret if recovery requires; retire old |
+| Recover root CA | CA private key via ceremony and quorum | Specially protected offline backup |
+| Recover personal SSH | Mint fresh credential and update trust | Usually unnecessary to back up user private keys |
+| Recover compromised key | Never reactivate compromised material | Mint fresh material; isolate forensic copy if needed |
 
-### 8.1. RPO/RTO không biện minh cho bản sao plaintext
+### 8.1. RPO/RTO Do Not Justify Plaintext Copies
 
-Recovery Point Objective và Recovery Time Objective giúp xác định tần suất backup và tốc độ phục hồi, nhưng không yêu cầu lưu raw key ở nơi tiện nhất. Có thể cải thiện RTO bằng **HSM replica, pre-approved quorum, KMS multi-region hoặc wrapped key recovery** mà vẫn giữ separation of duties.
+Recovery Point Objectives and Recovery Time Objectives dictate backup frequency and restoration speed, never dumping raw keys wherever convenient. Improve RTO via **HSM replicas, pre-approved quorums, multi-region KMS, or wrapped key recovery** while preserving separation of duties.
 
-### 8.2. Đừng backup mọi key “để giảm RTO”
+### 8.2. Do Not Back Up Every Key "to Lower RTO"
 
-Nếu một key có thể generate lại an toàn và không bảo vệ dữ liệu lịch sử, việc backup có thể không cần thiết. Ví dụ ephemeral session key hoặc key dùng cho một phiên ngắn có thể tạo mới khi kết nối lại; giữ backup của nó làm tăng rủi ro mà không cải thiện recovery đáng kể.
+If a key regenerates safely without protecting stored data, backups are often unnecessary. Ephemeral session keys or single-session keys regenerate upon reconnect; keeping backups increases risk without meaningfully improving recovery.
 
-## 9. Chính sách quyết định backup: giữ, tạo mới hay không backup
+## 9. Backup Decision Policy: Retain, Regenerate, or Do Not Back Up
 
-Không nên dùng một chính sách duy nhất cho mọi loại key. Cần phân loại theo **purpose, exportability, data dependency, recovery objective, compromise state và retention**.
+Avoid one policy across all key types. Classify by **purpose, exportability, data dependencies, recovery objectives, compromise state, and retention**.
 
-| Điều kiện | Quyết định gợi ý | Lý do |
+| Condition | Suggested Decision | Rationale |
 |---|---|---|
-| Key đang active và mất key sẽ dừng dịch vụ nghiêm trọng | Duy trì recovery mechanism được phê duyệt | Đáp ứng availability |
-| Key đã ngừng Encrypt nhưng còn ciphertext cần Decrypt | Giữ recovery path cho recipient-use | Dữ liệu lịch sử còn phụ thuộc |
-| Key đã được thay và toàn bộ data/backup đã migrate, verify | Lập destruction review; không tạo thêm backup | Không còn mục đích recovery |
-| Key ephemeral, có thể tạo lại, không bảo vệ dữ liệu lưu trữ | Không backup | Tạo lại an toàn và ít rủi ro hơn |
-| Key bị confirmed compromise | Không tạo operational backup để restore lại | Tránh tái kích hoạt secret bị lộ |
-| Signing key đã hết purpose nhưng public verification còn cần | Lưu public key/cert evidence; private backup chỉ khi có nhu cầu riêng | Verify không cần private key |
-| Key còn legal hold hoặc retention dependency | Giữ theo policy, giới hạn quyền và thời hạn | Nghĩa vụ lưu trữ chưa kết thúc |
-| Inventory/evidence chưa đủ | Chưa kết luận không cần; mở review | Tránh xóa nhầm dependency |
+| Key active and loss severely disrupts service | Maintain approved recovery mechanism | Meets availability |
+| Key stopped encrypting yet ciphertext needs Decrypt | Keep recovery path for recipient-use | Historical data still depends on it |
+| Key replaced and all data/backups migrated, verified | Open destruction review; create no new backups | Recovery purpose ended |
+| Ephemeral, regenerable key protecting no stored data | Do not back up | Safer and lower-risk to regenerate |
+| Key confirmed compromised | Create no operational backups for reactivation | Prevents reviving exposed secrets |
+| Signing key purpose ended yet public verify needed | Keep public key/cert evidence; private backup only on explicit need | Verify needs no private key |
+| Key under legal hold or retention dependency | Retain per policy, scope rights and duration | Preservation duties remain active |
+| Inventory/evidence incomplete | Do not conclude unneeded; open review | Prevents wiping active dependencies |
 
-### 9.1. Trạng thái quyết định cần rõ ràng
+### 9.1. Explicit Decision States
 
-Một key registry có thể dùng các trạng thái như:
+A key registry may track states such as:
 
-- **BACKUP_REQUIRED:** có recovery objective và dependency được xác định.
-- **PROTECTED_RECOVERY_CONFIGURED:** provider/HSM/escrow đã có cơ chế phục hồi được kiểm tra.
-- **NO_NEW_BACKUP:** không tạo thêm bản sao; key hiện tại có thể vẫn cần cho operations.
-- **RETAIN_EXISTING_FOR_ARCHIVE:** chỉ giữ recovery copy phục vụ Decrypt/Verify lịch sử.
-- **DESTRUCTION_REVIEW:** dependency/retention đã có vẻ kết thúc, chờ approval.
-- **COMPROMISED_ISOLATED:** không restore operational; evidence được bảo quản theo incident policy.
-- **DESTROYED_VERIFIED:** material và các recovery copies thuộc phạm vi đã được xử lý có bằng chứng.
+- **BACKUP_REQUIRED:** recovery objective and dependencies identified.
+- **PROTECTED_RECOVERY_CONFIGURED:** provider/HSM/escrow recovery configured and verified.
+- **NO_NEW_BACKUP:** create no more copies; current key may still operate.
+- **RETAIN_EXISTING_FOR_ARCHIVE:** retain recovery copy strictly for historical Decrypt/Verify.
+- **DESTRUCTION_REVIEW:** dependencies/retention appear finished, awaiting approval.
+- **COMPROMISED_ISOLATED:** barred from operational restore; forensic evidence preserved per incident policy.
+- **DESTROYED_VERIFIED:** material and scoped recovery copies processed with evidence.
 
-Đây là trạng thái minh họa; tổ chức cần thống nhất semantics với KMS/HSM và hệ thống inventory.
+These states are illustrative; organizations must align semantics with KMS/HSM and inventory systems.
 
-### 9.2. Không dùng “backup exists” như một trạng thái đủ
+### 9.2. Never Treat "Backup Exists" as Sufficient Status
 
-Cần biết backup **ở đâu, chứa gì, ai có thể restore, phụ thuộc key nào, lần cuối restore thành công khi nào và khi nào phải hủy**. Một file backup tồn tại nhưng không thể mở hoặc không ai có quyền recovery không phải cơ chế DR đáng tin.
+You must know **where backups reside, what they contain, who can restore them, which keys they depend on, when restoration last succeeded, and when destruction is due**. An unopenable backup file or one lacking authorized recovery roles is unreliable DR.
 
-## 10. Thiết kế backup key an toàn
+## 10. Designing Secure Key Backups
 
-Khi thật sự cần recovery, hãy thiết kế bản sao theo nguyên tắc **bảo vệ ít nhất ngang hoặc cao hơn hệ thống đang hoạt động**.
+When recovery is genuinely needed, protect copies **at least as strictly as—or stricter than—active production systems**.
 
-### 10.1. Các yêu cầu cơ bản
+### 10.1. Foundational Requirements
 
-- **Encryption at rest:** backup material được bảo vệ bằng cơ chế wrapping/backup phù hợp.
-- **Independent trust boundary:** key bảo vệ backup không phụ thuộc vòng lặp vào chính key đang được backup.
-- **Access isolation:** chỉ recovery principals được phê duyệt mới truy cập.
-- **Separation of duties:** người tạo, người giữ, người phê duyệt và auditor có trách nhiệm riêng.
-- **Dual control/quorum:** áp dụng cho master keys, CA keys hoặc recovery material có blast radius lớn.
-- **Immutable/append-only audit:** ghi backup, restore, access và destruction.
-- **Geographic separation:** có bản recovery ở miền DR theo threat model, nhưng không nhân bản không cần thiết.
-- **Integrity verification:** phát hiện backup bị sửa hoặc thiếu dữ liệu.
-- **Retention/deletion policy:** xác định thời điểm hết nhu cầu và cách xóa.
-- **Restore exercise:** chứng minh quy trình thực sự hoạt động, không chỉ có file.
+- **Encryption at rest:** backup material protected via appropriate wrapping/backup mechanisms.
+- **Independent trust boundary:** backup protection keys never loop back to the very key being backed up.
+- **Access isolation:** accessible solely to approved recovery principals.
+- **Separation of duties:** creators, holders, approvers, and auditors hold distinct accountability.
+- **Dual control/quorum:** enforced on master keys, CA keys, or wide-blast-radius recovery material.
+- **Immutable/append-only auditing:** log backups, restores, accesses, and destructions.
+- **Geographic separation:** keep DR recovery copies across failure domains without gratuitous duplication.
+- **Integrity verification:** detect tampered or incomplete backups.
+- **Retention/deletion policies:** define expiry triggers and deletion mechanics.
+- **Restore exercises:** prove workflows actually function rather than trusting file existence.
 
-### 10.2. Tránh vòng phụ thuộc khi wrapping backup
+### 10.2. Avoiding Circular Dependencies When Wrapping Backups
 
 ~~~text
-KEK-A bảo vệ DEK-A
-Backup của KEK-A lại chỉ được mã hóa bằng chính KEK-A
-KEK-A mất -> không thể giải mã backup của KEK-A
+KEK-A protects DEK-A
+Backup of KEK-A is encrypted solely under KEK-A itself
+KEK-A lost -> impossible to decrypt KEK-A's backup
 ~~~
 
-Một recovery design cần **root/recovery key độc lập hoặc cơ chế HSM/provider backup** có thể phục hồi mà không cần key đang bị mất. Quan hệ wrapping phải được mô tả trong dependency graph, kiểm tra không tạo vòng lặp và được diễn tập.
+Recovery designs need **independent root/recovery keys or HSM/provider backup mechanisms** able to recover without needing the lost key. Document wrapping relationships in dependency graphs, verify acyclicity, and rehearse.
 
-### 10.3. Không xuất raw key chỉ để dễ sao lưu
+### 10.3. Never Export Raw Keys Merely for Backup Convenience
 
-Nếu provider hỗ trợ HSM backup, multi-region replica hoặc key recovery ceremony, ưu tiên cơ chế đó. Nếu policy cho phép export, phải có lý do, wrapping target độc lập, access controls, custody, audit và kế hoạch hủy bản export. **Exportable backup làm tăng đáng kể blast radius** nếu media bị mất.
+If providers offer HSM backups, multi-region replicas, or key recovery ceremonies, prefer them. Where policy permits exports, require justification, independent wrapping targets, access controls, custody, auditing, and destruction plans. **Exportable backups sharply widen blast radius** if media is lost.
 
-## 11. KMS và HSM: không giả định semantics backup giống nhau
+## 11. KMS and HSM: Never Assume Identical Backup Semantics
 
-Managed KMS, cloud HSM, on-premises HSM và software key vault có **cách lưu material, replication, export, deletion và disaster recovery khác nhau**. Một chính sách không nên giả định mọi provider tự backup key material hoặc cho phép restore cùng cách.
+Managed KMS, cloud HSM, on-premises HSM, and software key vaults differ in **material storage, replication, export, deletion, and disaster recovery**. Policies must never assume all providers auto-back up key material or restore identically.
 
-### 11.1. Cần xác minh gì từ provider?
+### 11.1. What to Verify From Providers
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| **Material durability** | Provider bảo đảm lưu bền vững trong những miền nào? |
-| **Regional scope** | Key chỉ có ở một region hay có replica/multi-region semantics? |
-| **Key replication** | Replica dùng cùng material hay material khác? |
-| **Exportability** | Raw key có thể export không; dưới điều kiện và quyền nào? |
-| **Backup/restore** | Backup được tạo tự động hay phải thao tác; ai có thể restore? |
-| **Deletion** | Disable, pending deletion và destroyed khác nhau ra sao? |
-| **Recovery identity** | Principal/quorum nào cần để phục hồi? |
-| **Audit coverage** | Backup, restore, export, policy changes có được ghi không? |
-| **Failure domain** | Provider outage, account suspension, region loss ảnh hưởng thế nào? |
-| **Portability** | Có thể phục hồi sang thiết bị/provider khác không, theo chuẩn nào? |
+| **Material durability** | Across which domains does the provider guarantee durable storage? |
+| **Regional scope** | Are keys single-region or multi-region/replica-capable? |
+| **Key replication** | Do replicas hold identical material or distinct material? |
+| **Exportability** | Can raw keys export; under what conditions and permissions? |
+| **Backup/restore** | Are backups automatic or manual; who can restore? |
+| **Deletion** | How do disable, pending deletion, and destroyed differ? |
+| **Recovery identity** | Which principals/quorums are required to recover? |
+| **Audit coverage** | Are backups, restores, exports, and policy changes logged? |
+| **Failure domains** | How do provider outages, account suspensions, or region losses impact keys? |
+| **Portability** | Can keys restore to alternate devices/providers, under which standards? |
 
-### 11.2. KMS key resource và raw material không phải cùng một thứ
+### 11.2. KMS Key Resources and Raw Material Are Not the Same
 
-Backup cấu hình key resource, alias, policy hoặc grants **không tự tạo bản backup raw key material**. Ngược lại, có material backup nhưng thiếu policy/permissions, context, key version hoặc application metadata có thể khiến ứng dụng không sử dụng được.
+Backing up key resource configs, aliases, policies, or grants **does not back up raw key material**. Conversely, having material backups while missing policies/permissions, context, key versions, or app metadata can leave applications unable to use keys.
 
-### 11.3. Multi-region không tự động là backup độc lập
+### 11.3. Multi-Region Is Not Automatically an Independent Backup
 
-Replica có thể chia sẻ control plane, account, billing, administrative identity hoặc provider failure domain. Cần đánh giá **độc lập về sự cố, quyền truy cập và recovery** thay vì chỉ nhìn thấy hai region.
+Replicas may share control planes, accounts, billing, admin identities, or provider failure domains. Assess **independence of failures, permissions, and recovery** rather than counting regions.
 
-### 11.4. HSM backup cần kiểm soát quorum
+### 11.4. HSM Backups Require Quorum Control
 
-Với HSM, backup/restore có thể đòi hỏi backup domain, operator cards, M-of-N shares, secure transport hoặc thiết bị tương thích. Kiểm tra quorum sau khi một custodian nghỉ việc; không để việc giảm số người giữ share làm mất khả năng phục hồi.
+HSM backup/restore may demand backup domains, operator cards, M-of-N shares, secure transport, or compatible hardware. Re-verify quorum whenever custodians resign; never let dwindling share counts break recoverability.
 
-## 12. Envelope encryption: lưu wrapped DEK đúng cách
+## 12. Envelope Encryption: Storing Wrapped DEKs Properly
 
-Trong envelope encryption, dữ liệu được mã hóa bằng **DEK**, còn **KEK** bảo vệ DEK. Một record thường lưu:
+In envelope encryption, **DEKs** encrypt data and **KEKs** protect DEKs. Records typically store:
 
 - Ciphertext payload.
-- Nonce/IV và authentication tag theo AEAD.
-- AAD schema/context cần để xác thực.
+- Nonce/IV and AEAD authentication tag.
+- AAD schema/context needed for authentication.
 - Encrypted/wrapped DEK.
-- KEK reference và material/version metadata.
-- Algorithm/format version và object/tenant identity.
+- KEK reference and material/version metadata.
+- Algorithm/format version and object/tenant identity.
 
 ~~~mermaid
 flowchart TD
@@ -294,205 +294,205 @@ flowchart TD
     D["DEK"] --> E
     E --> C["Ciphertext + nonce + tag"]
     D --> W["Wrap DEK"]
-    K["KEK trong KMS/HSM"] --> W
+    K["KEK in KMS/HSM"] --> W
     W --> X["Encrypted DEK"]
     C --> R["Backup record"]
     X --> R
     M["AAD + keyRef + version + format metadata"] --> R
 ~~~
 
-### 12.1. Backup ciphertext và encrypted DEK cùng revision
+### 12.1. Back Up Ciphertext and Encrypted DEKs from the Same Revision
 
-Không lưu ciphertext ở revision mới nhưng encrypted DEK ở revision cũ. Dùng **immutable record version, manifest hoặc transaction/CAS** để đảm bảo payload, nonce, tag, AAD, wrapped DEK và key metadata luôn đồng bộ.
+Never save ciphertext from a new revision paired with an encrypted DEK from an old revision. Use **immutable record versions, manifests, or transactions/CAS** so payloads, nonces, tags, AAD, wrapped DEKs, and key metadata stay synchronized.
 
-### 12.2. KEK recovery là dependency của encrypted DEK
+### 12.2. KEK Recovery Is a Dependency of Encrypted DEKs
 
-Wrapped DEK không có giá trị phục hồi nếu không còn KEK/material hoặc provider mechanism để unwrap. Key inventory phải liên kết **KEK → encrypted DEKs → objects → backups/archives**.
+Wrapped DEKs hold zero recovery value without surviving KEKs/material or provider unwrap mechanisms. Key inventories must link **KEKs → encrypted DEKs → objects → backups/archives**.
 
-### 12.3. Không backup plaintext DEK nếu wrapped DEK đáp ứng recovery objective
+### 12.3. Avoid Plaintext DEK Backups When Wrapped DEKs Meet Recovery Objectives
 
-Nếu hệ thống đã lưu encrypted DEK cạnh ciphertext và KMS/HSM có recovery path đáng tin, việc tạo thêm plaintext DEK backup thường tăng rủi ro mà không cần thiết. Mọi ngoại lệ cần threat model, approval và hạn lưu cụ thể.
+When encrypted DEKs sit beside ciphertext and KMS/HSM offers reliable recovery paths, adding plaintext DEK backups raises risk needlessly. Exceptions demand threat models, approvals, and explicit retention caps.
 
-### 12.4. Rewrap không thay thế backup của dependency
+### 12.4. Rewrap Does Not Replace Dependency Backups
 
-Khi KEK rotation, có thể rewrap DEK dưới KEK mới; nhưng trước khi retire KEK cũ cần xác minh **mọi encrypted DEK versions, snapshots và archives** đã được xử lý hoặc còn recovery path được chấp thuận.
+Upon KEK rotation, DEKs can rewrap under the new KEK; before retiring old KEKs, verify **every encrypted DEK version, snapshot, and archive** is migrated or retains an approved recovery path.
 
-## 13. Offline backup, immutable storage và split knowledge
+## 13. Offline Backups, Immutable Storage, and Split Knowledge
 
-Một số material có blast radius lớn như root CA, recovery master hoặc HSM backup domain cần cơ chế backup offline/quorum. Mục tiêu là giảm khả năng attacker đang kiểm soát production có thể truy cập luôn recovery copy.
+High-blast-radius material like root CAs, recovery masters, or HSM backup domains require offline/quorum backup mechanisms. This prevents attackers controlling production from wiping recovery copies too.
 
-### 13.1. Các lớp kiểm soát
+### 13.1. Control Layers
 
-- **Offline/isolated storage:** không mount liên tục vào production.
-- **Immutable retention:** ngăn sửa/xóa trái phép trong thời hạn được phê duyệt.
-- **Encryption/wrapping:** backup được bảo vệ bởi root recovery độc lập.
-- **M-of-N custody:** nhiều người giữ shares/credentials theo threshold.
-- **Geographic separation:** tránh cùng một thảm họa phá hủy cả production và backup.
-- **Access ceremony:** restore cần request, approval, operator và audit.
-- **Periodic inventory:** kiểm kê bản sao, owner, vị trí và trạng thái.
-- **Controlled destruction:** hết retention thì hủy cả bản sao và media theo policy.
+- **Offline/isolated storage:** disconnected from continuous production mounts.
+- **Immutable retention:** blocks unauthorized tampering/deletion during approved windows.
+- **Encryption/wrapping:** backups protected by independent recovery roots.
+- **M-of-N custody:** threshold-distributed shares/credentials.
+- **Geographic separation:** prevents one disaster wiping both production and backups.
+- **Access ceremonies:** restoration requires requests, approvals, operators, and auditing.
+- **Periodic inventories:** audit copies, owners, locations, and statuses.
+- **Controlled destruction:** destroy copies and media per policy upon retention expiry.
 
-### 13.2. Offline không đồng nghĩa an toàn tuyệt đối
+### 13.2. Offline Does Not Equal Absolute Safety
 
-Media offline có thể bị đánh cắp, thất lạc, hư hỏng, copy hoặc mở bởi người giữ sai quyền. Cần encryption, tamper evidence, custody log, kiểm kê vật lý và kiểm tra khả năng restore.
+Offline media can be stolen, misplaced, degraded, copied, or opened by misauthorized holders. Enforce encryption, tamper evidence, custody logs, physical inventories, and restorable checks.
 
-### 13.3. Immutability cũng cần thời hạn
+### 13.3. Immutability Needs Time Bounds Too
 
-Immutable backup giúp chống ransomware/xóa trái phép, nhưng có thể giữ lại key đã hết purpose hoặc compromise. Thiết kế phải có **retention lock có thời hạn, legal hold có phê duyệt và destruction workflow sau khi lock kết thúc**.
+Immutable backups resist ransomware/illicit deletion yet can lock expired or compromised keys. Designs need **time-bounded retention locks, approved legal holds, and post-lock destruction workflows**.
 
-### 13.4. Split knowledge và dual control
+### 13.4. Split Knowledge and Dual Control
 
-Không để một người giữ toàn bộ thông tin cần thiết để restore root secret có blast radius lớn. Tuy nhiên, threshold không nên chỉ tồn tại trên giấy: phải kiểm tra shares độc lập, quorum, thay custodian và diễn tập khôi phục thực tế.
+Never let one individual hold everything needed to restore wide-blast-radius root secrets. Yet thresholds must not live solely on paper: verify share independence, quorum, custodian turnover, and realistic recovery drills.
 
-## 14. Retention của key backup phải gắn với retention của dữ liệu
+## 14. Key Backup Retention Must Tie to Data Retention
 
-Key backup có thể cần tồn tại ít nhất trong khoảng dữ liệu còn cần Decrypt/Verify và có nghĩa vụ phục hồi. Nhưng không phải mọi key phải giữ lâu bằng thời gian hoạt động của doanh nghiệp.
+Key backups must generally survive at least while data needs Decrypt/Verify and recovery duties apply. Yet keys need not outlive organizational needs indefinitely.
 
-### 14.1. Ma trận thời hạn
+### 14.1. Retention Matrix
 
-| Dữ liệu/key | Yếu tố quyết định retention |
+| Data/Key | Factors Driving Retention |
 |---|---|
-| Database backup encrypted | Backup retention, restore window, legal hold |
-| Archive hóa đơn/hợp đồng | Nghĩa vụ lưu trữ và xác minh tính toàn vẹn |
-| DEK theo object | Retention của object và mọi bản backup/version |
-| KEK bọc DEKs | Tập encrypted DEKs còn phụ thuộc và DR retention |
-| Private signing key | Nhu cầu ký mới/continuity; public verification evidence riêng |
-| HMAC secret | Thời gian peer/consumer còn chấp nhận và nhu cầu vận hành |
-| Root CA key | Thời gian phát hành/chứng thực và recovery policy |
-| Ephemeral session key | Thường kết thúc cùng session; không giữ backup sau đó |
+| Encrypted database backups | Backup retention, restore windows, legal holds |
+| Invoice/contract archives | Statutory retention and integrity verification duties |
+| Per-object DEKs | Object retention and all backup/version copies |
+| KEKs wrapping DEKs | Dependent encrypted DEK sets and DR retention |
+| Private signing keys | New signing/continuity needs; separate public verification evidence |
+| HMAC secrets | Peer/consumer acceptance windows and operational needs |
+| Root CA keys | Issuance/certification windows and recovery policies |
+| Ephemeral session keys | Typically end with sessions; keep no post-session backups |
 
-### 14.2. Retention của dữ liệu và retention của key không luôn bằng nhau
+### 14.2. Data Retention and Key Retention Are Not Always Identical
 
-Nếu dữ liệu đã được re-encrypt hoàn toàn dưới key mới và các bản backup cũ đã hết hạn/xóa, key cũ có thể đủ điều kiện destruction sớm hơn retention của dữ liệu mới. Nếu chỉ archive cũ còn, key lịch sử có thể cần giữ dù ứng dụng không còn tạo dữ liệu dưới nó.
+Once data is fully re-encrypted under a new key and older backups expire/delete, old keys may qualify for destruction earlier than new data's retention. Conversely, while old archives survive, historical keys may remain needed even after apps stop encrypting with them.
 
-### 14.3. Legal hold cần được thể hiện trong inventory
+### 14.3. Reflect Legal Holds in Inventories
 
-Một key có thể được giữ vì tranh chấp hoặc điều tra. Legal hold phải có **owner, scope, approval, review date và điều kiện giải phóng**; không nên biến thành ngoại lệ vô thời hạn mà không ai chịu trách nhiệm.
+Keys may be retained for litigation or investigations. Legal holds require **owners, scopes, approvals, review dates, and release criteria** rather than becoming unaccountable indefinite exceptions.
 
-### 14.4. Backup không phải phương án thay cho retention policy
+### 14.4. Backups Do Not Substitute for Retention Policies
 
-Giữ key vô hạn để có thể phục hồi mọi dữ liệu đã xóa có thể mâu thuẫn với chính sách xóa dữ liệu. Hãy xác định rõ dữ liệu nào cần giữ, key nào cần giữ và khi nào phải kết thúc cả hai.
+Keeping keys forever to recover deleted data can clash with data deletion mandates. Specify explicitly which data persists, which keys persist, and when both terminate.
 
-## 15. Backup và key compromise: không phục hồi lại bí mật đã mất
+## 15. Backups and Key Compromise: Never Restore Exposed Secrets
 
-Backup được thiết kế để phục hồi khi mất/hỏng material, nhưng nếu key đã bị compromise thì restore bản sao đó có thể **tái kích hoạt cùng một lỗ hổng**.
+Backups handle material loss/corruption, whereas restoring copies of compromised keys **reactivates the same vulnerability**.
 
-### 15.1. Phân biệt loss với compromise
+### 15.1. Distinguishing Loss from Compromise
 
-| Tình huống | Mục tiêu recovery |
+| Scenario | Recovery Goal |
 |---|---|
-| HSM bị hỏng, key chưa bị lộ | Khôi phục cùng material từ backup được bảo vệ nếu policy cho phép |
-| Region outage, key còn tin cậy | Failover/restore theo provider recovery mechanism |
-| Raw DEK bị lộ | Không restore DEK cũ để dùng tiếp; thay DEK và đánh giá re-encrypt |
-| KEK bị lộ | Không tái kích hoạt KEK cũ; tạo KEK mới, đánh giá wrapped DEKs |
-| Private signing key bị copy | Không khôi phục để Sign; tạo key pair mới và cập nhật trust |
-| HMAC secret bị lộ | Không provision lại old secret cho peers; thay secret |
-| Recovery share bị compromise | Reconstitute/re-share hoặc rekey theo scheme; xử lý bản share cũ |
+| HSM fails, key unexposed | Restore identical material from protected backup if policy allows |
+| Region outage, key remains trusted | Fail over/restore via provider recovery mechanisms |
+| Raw DEK exposed | Never restore old DEK for reuse; rotate DEK and assess re-encryption |
+| KEK exposed | Never reactivate old KEK; generate new KEK, assess wrapped DEKs |
+| Private signing key copied | Never restore to Sign; mint fresh key pair and update trust |
+| HMAC secret exposed | Never re-provision old secret to peers; rotate secret |
+| Recovery share compromised | Reconstitute/re-share or rekey per scheme; handle old share |
 
-### 15.2. Backup forensic khác backup operational
+### 15.2. Forensic Backups Differ from Operational Backups
 
-Trong incident, có thể cần bảo toàn **bằng chứng vật liệu bị compromise** để điều tra. Bản forensic phải được cô lập, hạn chế quyền, đánh dấu rõ và không được dùng như nguồn phục hồi hoạt động. Việc giữ evidence phải tuân theo legal/security policy.
+Incidents may require preserving **evidence of compromised material** for investigation. Keep forensic copies isolated, tightly restricted, explicitly labeled, and barred from operational recovery. Evidence retention must follow legal/security policies.
 
-### 15.3. Đừng phục hồi từ backup cũ mà không kiểm tra thời điểm tạo
+### 15.3. Never Restore Old Backups Without Checking Creation Time
 
-Một backup có thể được tạo **sau thời điểm attacker đã truy cập**. Khi restore, có thể mang theo key material, credentials, policy hoặc persistence đã bị lộ. Phải xác định recovery point đáng tin và rebuild control plane nếu cần.
+A backup may post-date an attacker's initial intrusion. Restoring it can bring back compromised keys, credentials, policies, or persistence. Identify clean recovery points and rebuild control planes when needed.
 
-### 15.4. Restore có thể tái tạo cả quyền cũ
+### 15.4. Restores Can Resurrect Stale Privileges
 
-Backup cấu hình IAM, KMS grants, secret manager policies và CI/CD manifests có thể chứa quyền đã bị thu hồi. Không phục hồi nguyên trạng quyền đó cùng với dữ liệu; phải **reconcile policy hiện tại và deny list** trước khi workload hoạt động.
+Backups of IAM configs, KMS grants, secret manager policies, and CI/CD manifests may harbor revoked rights. Never restore those privileges verbatim alongside data; **reconcile current policies and deny lists** prior to starting workloads.
 
-## 16. Quy trình kiểm kê dependency trước khi ngừng backup
+## 16. Dependency Clearance Workflow Before Stopping Backups
 
-Một quy trình clearance có thể gồm:
+A clearance workflow can cover:
 
-1. Xác định **key material identity/version** và trạng thái lifecycle.
-2. Liệt kê mọi producer/consumer và operation được phép.
-3. Truy vấn ciphertext, encrypted DEK, archive, snapshot, replicas và backup catalog.
-4. Liên kết key với data owner, tenant, retention và legal hold.
-5. Xác minh re-encryption/rewrap migration đã hoàn tất bằng read-after-write và restore tests.
-6. Kiểm tra các consumer offline, đối tác, batch jobs và DR sites.
-7. Kiểm tra recovery shares, HSM replicas, provider-managed backup và media copies.
-8. Đánh giá khả năng tạo lại key hoặc phục hồi từ nguồn khác nếu bỏ backup.
-9. Lập quyết định **NO_NEW_BACKUP / RETAIN / DESTRUCTION_REVIEW**.
-10. Lấy approval độc lập, lưu evidence và đặt ngày review/destruction.
+1. Identify **key material identity/version** and lifecycle state.
+2. List all producers/consumers and permitted operations.
+3. Query ciphertexts, encrypted DEKs, archives, snapshots, replicas, and backup catalogs.
+4. Map keys to data owners, tenants, retention, and legal holds.
+5. Verify re-encryption/rewrap migrations completed via read-after-write and restore tests.
+6. Check offline consumers, partners, batch jobs, and DR sites.
+7. Check recovery shares, HSM replicas, provider-managed backups, and media copies.
+8. Evaluate regenerability or alternate recovery sources if dropping backups.
+9. Issue decision: **NO_NEW_BACKUP / RETAIN / DESTRUCTION_REVIEW**.
+10. Obtain independent approval, save evidence, and schedule review/destruction dates.
 
-### 16.1. Tìm kiếm phải dựa trên material identity
+### 16.1. Search by Material Identity
 
-Một alias có thể đổi tên hoặc trỏ tới material version mới. Cần mapping alias, provider key ID, material version/fingerprint nếu provider hỗ trợ, wrapped DEK metadata và import provenance. Không dựa duy nhất vào tên key trong application config.
+Aliases rename or shift to new material versions. Map aliases, provider key IDs, material versions/fingerprints (where supported), wrapped DEK metadata, and import provenance. Never rely solely on key names in app configs.
 
-### 16.2. Đừng chỉ tìm dữ liệu đang online
+### 16.2. Search Beyond Live Online Data
 
-Các nguồn dễ bị bỏ quên: object versioning, database PITR, snapshots, offline tapes, developer exports, partner copies, staging, analytics lakes, DLQ, test fixtures và legal archives.
+Often overlooked sources: object versioning, database PITR, snapshots, offline tapes, developer exports, partner copies, staging, analytics lakes, DLQs, test fixtures, and legal archives.
 
-### 16.3. Quyết định không backup cần có người chịu trách nhiệm
+### 16.3. Decisions Not to Back Up Need Accountable Owners
 
-Key owner/data owner xác nhận dependency; security/key custodian đánh giá material exposure; backup/DR owner xác nhận recovery path; approver độc lập chấp thuận destruction nếu có. Không để một automation job tự suy luận từ tuổi key rồi xóa backup.
+Key/data owners confirm dependencies; security/key custodians assess material exposure; backup/DR owners confirm recovery paths; independent approvers authorize destruction if applicable. Never let automated scripts infer from key age alone to delete backups.
 
-## 17. Restore test: chứng minh backup thực sự dùng được
+## 17. Restore Tests: Proving Backups Actually Work
 
-Một bản backup chưa được restore test chỉ là **giả định về khả năng phục hồi**. Kiểm tra file tồn tại hoặc checksum khớp không chứng minh ứng dụng có thể dùng key để phục hồi dữ liệu.
+Untested backups are merely **assumptions about recoverability**. Checking file existence or matching checksums does not prove apps can recover data with keys.
 
-### 17.1. Những gì cần kiểm thử
+### 17.1. What to Test
 
-- Restore ciphertext và metadata từ backup thật trong môi trường cô lập.
-- Resolve đúng key ID/material version, không dựa vào alias có thể đã đổi.
-- Unwrap encrypted DEK bằng KMS/HSM recovery identity được phê duyệt.
-- Decrypt/Verify AEAD với đúng nonce, tag và AAD.
-- Verify chữ ký lịch sử với public key/certificate chain đúng thời điểm.
-- Kiểm tra tenant/object authorization để không khôi phục dữ liệu sai phạm vi.
-- Đo RTO/RPO và ghi các bước cần operator/quorum.
-- Kiểm tra audit event, custody và không lộ plaintext key trong output.
-- Xác nhận application version/algorithm reader còn tương thích.
-- Thử quy trình khi primary region/KMS endpoint không khả dụng nếu DR objective yêu cầu.
+- Restore real backup ciphertext and metadata inside an isolated environment.
+- Resolve exact key IDs/material versions without relying on mutable aliases.
+- Unwrap encrypted DEKs using approved KMS/HSM recovery identities.
+- AEAD Decrypt/Verify with exact nonces, tags, and AAD.
+- Verify historical signatures against point-in-time public keys/certificate chains.
+- Test tenant/object authorization to block out-of-scope restoration.
+- Measure RTO/RPO and document operator/quorum steps.
+- Verify audit events, custody, and zero plaintext key leakage in output.
+- Confirm app reader/algorithm compatibility.
+- Rehearse with primary region/KMS endpoints offline if DR objectives require.
 
-### 17.2. Tần suất restore test
+### 17.2. Test Frequency
 
-Tần suất dựa trên criticality, retention, thay đổi provider, rotation frequency và yêu cầu DR. Một key bảo vệ dữ liệu tài chính nhiều năm cần mức kiểm tra khác key ephemeral. **Sau khi đổi KEK, thay HSM, thay quorum hoặc migration backup**, nên có test phù hợp trước khi retire recovery path cũ.
+Cadence scales with criticality, retention, provider changes, rotation schedules, and DR requirements. Keys guarding multi-year financial data demand different cadence than ephemeral keys. **After KEK changes, HSM swaps, quorum updates, or backup migrations**, run appropriate tests before retiring old recovery paths.
 
-### 17.3. Test restore không được làm lộ key
+### 17.3. Restore Tests Must Not Leak Keys
 
-Sử dụng recovery role riêng, môi trường cách ly, dữ liệu mẫu không nhạy cảm nếu có thể và output chỉ chứa kết quả/metadata. Không dump raw DEK/KEK để xác nhận bằng mắt.
+Use dedicated recovery roles, isolated environments, non-sensitive synthetic samples where feasible, and log outcomes/metadata only. Never dump raw DEKs/KEKs for visual inspection.
 
-### 17.4. Restore test cũng kiểm tra dependency graph
+### 17.4. Restore Tests Also Audit Dependency Graphs
 
-Nếu chỉ có thể restore khi một operator duy nhất đăng nhập hoặc một alias cũ còn tồn tại, đó là dấu hiệu dependency chưa được quản lý tốt. Ghi lại mọi thủ tục thủ công và giảm single-person dependency.
+If restoration works only when one specific operator logs in or one legacy alias lingers, that flags unmanaged dependencies. Document manual steps and eliminate single-person dependencies.
 
-## 18. Hủy backup và crypto-shredding khi key hết nhu cầu
+## 18. Backup Destruction and Crypto-Shredding When Keys Are Unneeded
 
-Khi không còn mục tiêu recovery hợp lệ, tổ chức cần xử lý **cả material, backup copies, wrapped copies, replicas, shares và metadata có thể kích hoạt restore** theo policy.
+Once valid recovery goals expire, address **key material, backup copies, wrapped copies, replicas, shares, and metadata enabling restores** per policy.
 
-### 18.1. Những bản sao cần xét
+### 18.1. Copies to Account For
 
-- Backup export trong vault/escrow.
-- HSM backup media và replica.
+- Vault/escrow backup exports.
+- HSM backup media and replicas.
 - Recovery shares, smartcards, operator credentials.
-- Snapshot/VM image/backup catalog có chứa plaintext secret.
-- Encrypted key blobs còn có thể unwrap bằng key khác.
-- Secret manager versions và cache/replication.
-- Offline tapes, archive, DR site và bản sao đối tác.
-- Forensic copy có legal hold hoặc retention riêng.
+- Snapshots/VM images/backup catalogs caching plaintext secrets.
+- Encrypted key blobs still unwrappable by other keys.
+- Secret manager versions and caches/replication.
+- Offline tapes, archives, DR sites, and partner copies.
+- Forensic copies carrying separate legal holds or retention.
 
-### 18.2. Không nhầm xóa metadata với xóa key
+### 18.2. Never Confuse Deleting Metadata with Deleting Keys
 
-Xóa alias hoặc key record có thể chỉ làm mất reference. Cần provider/HSM confirmation cho material destruction, kiểm tra replica/recovery semantics và giữ evidence. Nếu backup media immutable, có thể phải đợi retention lock kết thúc hoặc áp dụng quy trình crypto-shredding đã được phê duyệt.
+Deleting aliases or key records may remove only references. Obtain provider/HSM confirmation of material destruction, verify replica/recovery semantics, and save evidence. If backup media is immutable, wait out retention locks or apply approved crypto-shredding workflows.
 
-### 18.3. Crypto-shredding có điều kiện
+### 18.3. Conditional Crypto-Shredding
 
-Crypto-shredding dựa trên việc hủy mọi material/recovery path đủ để giải mã dữ liệu. Nếu có raw key copy ở ngoài miền kiểm soát, không thể tuyên bố ciphertext đã không thể giải mã chỉ vì KMS key bị Destroyed.
+Crypto-shredding relies on destroying all material/recovery paths capable of decrypting data. If raw key copies sit outside your control boundary, you cannot claim ciphertext is undecryptable simply because KMS shows Destroyed.
 
-### 18.4. Destruction phải có dual control với key quan trọng
+### 18.4. Critical Key Destruction Requires Dual Control
 
-Với KEK dùng chung, root CA hoặc recovery master, destruction cần dependency clearance, independent approval, provider readback và evidence. Không cho cùng một actor tạo backup rồi tự phê duyệt xóa backup của chính mình.
+For shared KEKs, root CAs, or recovery masters, destruction demands dependency clearance, independent approvals, provider readbacks, and evidence. Never let the same actor create backups and unilaterally approve destroying them.
 
-### 18.5. Sau destruction, không tạo lại backup từ snapshot cũ
+### 18.5. Never Recreate Keys from Old Snapshots Post-Destruction
 
-Backup catalog hoặc DR snapshot cũ có thể được restore sau destruction và vô tình đưa key material đã hết hiệu lực trở lại. Cần **tombstone/deny list, version floor hoặc restore reconciliation** để loại bỏ material đã destroyed/compromised sau mọi lần restore.
+Restoring legacy backup catalogs or DR snapshots post-destruction can accidentally resurrect retired key material. Maintain **tombstones/deny lists, version floors, or restore reconciliation** to strip destroyed/compromised material after every restore.
 
-## 19. Key inventory và backup registry
+## 19. Key Inventories and Backup Registries
 
-Không thể quyết định backup nào còn cần thiết nếu tổ chức không biết **key nào tồn tại, đang bảo vệ dữ liệu gì, nằm ở đâu và ai chịu trách nhiệm**.
+Organizations cannot decide which backups remain needed without knowing **which keys exist, what data they guard, where copies live, and who owns them**.
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 |---|---|
 | **Key identity** | Provider key ID, material version, alias mapping, provenance |
 | **Purpose/type** | DEK, KEK, signing, HMAC, CA, recovery, ephemeral |
@@ -500,79 +500,79 @@ Không thể quyết định backup nào còn cần thiết nếu tổ chức kh
 | **Algorithm/usage** | Algorithm, key size, Encrypt/Decrypt/Sign/Verify/Wrap permissions |
 | **Lifecycle state** | Active, decrypt-only, retired, revoked, pending destruction, destroyed |
 | **Dependencies** | Ciphertexts, wrapped DEKs, archives, certificates, child keys |
-| **Backup locations** | KMS/HSM replica, escrow, offline media, backup IDs |
-| **Backup form** | Wrapped material, HSM backup, shares, provider recovery |
-| **Recovery objective** | RPO/RTO, datasets/services restored |
-| **Retention/hold** | Expiry, legal hold, review date, destruction eligibility |
+| **Backup locations** | KMS/HSM replicas, escrow, offline media, backup IDs |
+| **Backup form** | Wrapped material, HSM backups, shares, provider recovery |
+| **Recovery objective** | RPO/RTO, datasets/services covered |
+| **Retention/holds** | Expiry, legal holds, review dates, destruction eligibility |
 | **Access controls** | Recovery principals, quorum, SoD, audit references |
-| **Last restore test** | Date, result, scope, evidence and unresolved issues |
+| **Last restore test** | Date, outcome, scope, evidence, unresolved gaps |
 | **Compromise status** | Trusted, suspected, confirmed, isolated |
-| **Destruction evidence** | Provider result, media disposal, replica/escrow clearance |
+| **Destruction evidence** | Provider results, media sanitization, replica/escrow clearance |
 
-### 19.1. Không lưu plaintext key trong inventory
+### 19.1. Never Store Plaintext Keys in Inventories
 
-Inventory chỉ lưu **metadata và references**. Không thêm raw DEK/KEK/private key, HMAC secret, password hoặc recovery shares vào spreadsheet/CMDB để “dễ quản lý”.
+Inventories store **metadata and references** only. Never paste raw DEKs/KEKs/private keys, HMAC secrets, passwords, or recovery shares into spreadsheets/CMDBs for "ease of management".
 
-### 19.2. Backup catalog phải biết key dependency
+### 19.2. Backup Catalogs Must Track Key Dependencies
 
-Backup system cần lưu metadata cho biết ciphertext nào phụ thuộc key version nào, encrypted DEK nào cần KEK nào, và recovery procedure nào áp dụng. Nếu backup catalog không thể liên kết data với key material, việc hết retention hoặc phục hồi sẽ dễ sai.
+Backup systems need metadata mapping which ciphertexts need which key versions, which encrypted DEKs need which KEKs, and which recovery workflows apply. Without data-to-key linkage, retention expiry and restoration both break.
 
-### 19.3. Đồng bộ trạng thái sau rotation và destruction
+### 19.3. Sync State After Rotation and Destruction
 
-Khi rotate/rewrap/re-encrypt, registry phải phản ánh material version mới và old dependencies còn lại. Khi destroy, ghi trạng thái provider đã xác nhận và ngăn snapshot restore tái kích hoạt material cũ.
+Upon rotation/rewrap/re-encryption, update registries with new material versions and remaining legacy dependencies. Upon destruction, record confirmed provider statuses and block snapshot restores from reviving old material.
 
-## 20. Quy trình vận hành: từ tạo backup đến ngừng backup
+## 20. Operational Lifecycle: From Backup Creation to Retirement
 
-### 20.1. Khi phê duyệt một backup mới
+### 20.1. Approving a New Backup
 
-1. Ghi recovery objective, data owner, key owner và retention.
-2. Chứng minh key không thể tạo lại hoặc việc tạo lại không đáp ứng RTO/RPO.
-3. Chọn cơ chế KMS/HSM/escrow phù hợp, tránh plaintext export không cần thiết.
-4. Xác định root wrapping/recovery độc lập và quorum.
-5. Cấp recovery identity theo least privilege.
-6. Ghi backup location, version, material identity và custody.
-7. Chạy restore test trong môi trường kiểm soát.
-8. Đặt ngày review và destruction condition ngay khi tạo.
+1. Record recovery objectives, data owner, key owner, and retention.
+2. Prove keys cannot regenerate or regeneration fails RTO/RPO.
+3. Choose suitable KMS/HSM/escrow mechanisms, avoiding unnecessary plaintext exports.
+4. Define independent root wrapping/recovery and quorum.
+5. Provision recovery identities under least privilege.
+6. Record backup locations, versions, material identities, and custody.
+7. Run restore testing in a controlled environment.
+8. Set review dates and destruction conditions at creation time.
 
-### 20.2. Khi rà soát backup định kỳ
+### 20.2. Periodic Backup Reviews
 
-- Key còn phục vụ Encrypt/Sign mới hay chỉ Decrypt/Verify lịch sử?
-- Dữ liệu/backup nào vẫn phụ thuộc?
-- Recovery test gần nhất có đạt không?
-- Có custodian hoặc principal nào đã thay đổi?
-- Có bản copy ngoài inventory hoặc backup location đã lỗi thời?
-- Key đã bị rotate, revoke, compromise hoặc provider thay đổi semantics?
-- Retention/legal hold còn hiệu lực không?
-- Có thể giảm số bản sao mà vẫn đạt recovery objective không?
+- Does the key still serve new Encrypt/Sign or only historical Decrypt/Verify?
+- Which data/backups still depend on it?
+- Did the latest recovery test pass?
+- Have any custodians or principals changed?
+- Do uninventoried copies or obsolete backup locations exist?
+- Was the key rotated, revoked, compromised, or did provider semantics change?
+- Are retention/legal holds still active?
+- Can copy counts drop while still meeting recovery objectives?
 
-### 20.3. Khi ngừng backup
+### 20.3. Retiring Backups
 
-1. Đóng new backup jobs cho đúng material version.
-2. Xác nhận mọi consumer/data dependency và retention.
-3. Kiểm tra archive, replicas, offline media và recovery shares.
-4. Nếu cần, migrate dữ liệu sang key mới và restore test.
-5. Lập destruction review, phê duyệt độc lập.
-6. Hủy copies theo policy/provider và lấy evidence.
-7. Cập nhật registry, deny list và backup catalog.
-8. Kiểm thử restore snapshot cũ không làm key đã destroyed sống lại.
-9. Theo dõi old-key use và exceptions đến khi đóng.
+1. Halt new backup jobs for that exact material version.
+2. Confirm all consumer/data dependencies and retention.
+3. Inspect archives, replicas, offline media, and recovery shares.
+4. If needed, migrate data onto new keys and restore-test.
+5. Open destruction reviews with independent approvals.
+6. Destroy copies per policy/provider and collect evidence.
+7. Update registries, deny lists, and backup catalogs.
+8. Test that restoring old snapshots never revives destroyed keys.
+9. Monitor old-key usage and exceptions until closure.
 
-### 20.4. Không xóa bản backup đang nằm trong legal hold
+### 20.4. Never Delete Backups Under Legal Hold
 
-Legal hold hoặc nghĩa vụ lưu trữ phải được xác minh với owner có thẩm quyền. Nếu key backup cần giữ để đọc dữ liệu theo hold, giới hạn quyền và mục đích; khi hold được giải phóng, quay lại destruction review thay vì tự động kéo dài vô hạn.
+Verify legal holds or preservation duties with authoritative owners. If key backups must remain to read held data, bound access rights and purposes; once holds release, route to destruction review instead of auto-extending forever.
 
-## 21. Java 17: planner đánh giá nhu cầu giữ key backup
+## 21. Java 17: Planner Evaluating Key Backup Retention Needs
 
-Ví dụ dưới đây là **decision planner** thuần. Nó phân loại liệu cần tạo recovery backup, giữ bản hiện tại, ngừng tạo bản mới hay mở destruction review. Code **không gọi KMS/HSM, không xóa key và không thực hiện backup thật**.
+The example below is a pure **decision planner**. It classifies whether to create recovery backups, retain existing copies, stop making new copies, or open destruction reviews. Code **never calls KMS/HSM, deletes keys, or executes real backups**.
 
-Các nguyên tắc được thể hiện:
+Principles demonstrated:
 
-- Key còn cần Decrypt/Verify hoặc có dependent data thì vẫn cần recovery path.
-- Key compromised không được khôi phục operational từ backup cũ.
-- Key destroyed không tạo backup mới.
-- Nếu chưa hết retention hoặc có legal hold thì không được kết luận đủ điều kiện destruction.
-- Nếu recovery đã được cấu hình và kiểm thử, không tự tạo thêm bản sao dư thừa.
-- Quyết định destructive luôn cần review/approval độc lập.
+- Keys still needed for Decrypt/Verify or with dependent data keep recovery paths.
+- Compromised keys never restore operationally from old backups.
+- Destroyed keys create no new backups.
+- Unexpired retention or legal holds block destruction eligibility.
+- Configured and tested recovery avoids redundant duplicate backups.
+- Destructive decisions always require independent review/approvals.
 
 ~~~java
 import java.util.EnumSet;
@@ -706,33 +706,33 @@ public final class KeyBackupPlanner {
         Plan plan = evaluate(archiveKey);
         System.out.println(plan.keyId());
         System.out.println(plan.actions());
-        // Chỉ in metadata/action; không in key bytes.
+        // Print metadata/actions only; never print key bytes.
     }
 }
 ~~~
 
-### 21.1. Cách đọc kết quả planner
+### 21.1. Reading Planner Outputs
 
-- **CREATE_PROTECTED_RECOVERY_BACKUP:** recovery objective có nhưng chưa có cơ chế recovery được cấu hình.
-- **VERIFY_EXISTING_RECOVERY:** đã có recovery mechanism; cần kiểm tra khả năng dùng, không tạo thêm bản sao tự động.
-- **RESTORE_TEST_REQUIRED:** recovery mechanism đã cấu hình nhưng chưa có bằng chứng restore test đạt.
-- **RETAIN_FOR_HISTORICAL_DATA:** vẫn còn Decrypt/Verify hoặc ciphertext dependency.
-- **DO_NOT_CREATE_NEW_BACKUP:** không có lý do tạo bản sao mới hoặc key đã destroyed/compromised.
-- **DO_NOT_RESTORE_COMPROMISED_KEY:** không đưa material bị lộ trở lại production.
-- **DESTRUCTION_REVIEW:** đủ điều kiện xem xét hủy, chưa có nghĩa đã được phép xóa.
-- **BLOCK_DESTRUCTION:** còn legal hold, retention hoặc dependency.
+- **CREATE_PROTECTED_RECOVERY_BACKUP:** recovery objective exists without configured recovery mechanisms.
+- **VERIFY_EXISTING_RECOVERY:** recovery mechanisms exist; verify usability without spawning extra copies.
+- **RESTORE_TEST_REQUIRED:** recovery configured yet lacks passing restore test evidence.
+- **RETAIN_FOR_HISTORICAL_DATA:** Decrypt/Verify or ciphertext dependencies remain.
+- **DO_NOT_CREATE_NEW_BACKUP:** no justification for new copies, or key destroyed/compromised.
+- **DO_NOT_RESTORE_COMPROMISED_KEY:** never reintroduce exposed material to production.
+- **DESTRUCTION_REVIEW:** eligible for destruction evaluation—not yet permission to delete.
+- **BLOCK_DESTRUCTION:** legal holds, retention, or dependencies remain.
 
-### 21.2. Giới hạn của ví dụ
+### 21.2. Example Limitations
 
-Planner chỉ dùng dữ liệu được truyền vào; nó không chứng minh inventory đầy đủ, không biết provider-specific backup semantics và không thể phát hiện raw key copy nằm ngoài hệ thống. Production cần nguồn inventory đáng tin, approval workflow, audit, provider readback, restore evidence và xử lý trạng thái unknown. **Không dùng boolean thiếu dữ liệu như false để suy ra không còn dependency**; cần trạng thái UNKNOWN riêng trong hệ thống thực tế.
+The planner relies solely on passed inputs; it cannot prove inventory completeness, understand provider-specific backup semantics, or spot out-of-band raw key copies. Production requires trusted inventories, approval workflows, auditing, provider readbacks, restore evidence, and explicit unknown handling. **Never treat missing dependency booleans as false implying zero dependencies**; maintain a distinct UNKNOWN state in real systems.
 
-### 21.3. Vì sao planner không tự xóa backup?
+### 21.3. Why Doesn't the Planner Delete Backups Directly?
 
-Key backup có thể là bản phục hồi duy nhất cho archive hoặc DR. Destruction cần kiểm tra dependency graph, legal hold, retention, restore và provider semantics. Code minh họa chỉ đưa ra review actions; một executor riêng cần least privilege và dual control.
+Key backups may be the sole recovery path for archives or DR. Destruction requires inspecting dependency graphs, legal holds, retention, restores, and provider semantics. Sample code emits review actions only; separate executors enforce least privilege and dual control.
 
-## 22. Workflow trạng thái backup và destruction
+## 22. Backup and Destruction State Workflow
 
-Một workflow có thể phân tách **đề nghị backup, cấu hình recovery, xác minh restore, ngừng tạo bản mới và hủy copies**.
+A workflow can separate **backup requests, recovery configuration, restore verification, halting new copies, and copy destruction**.
 
 ~~~mermaid
 stateDiagram-v2
@@ -751,32 +751,32 @@ stateDiagram-v2
     DESTROYED_VERIFIED --> [*]
 ~~~
 
-### 22.1. Trạng thái phải có ý nghĩa cụ thể
+### 22.1. States Must Carry Concrete Meaning
 
-- **INVENTORIED:** material, owner, purpose và dependencies được định danh.
-- **NEED_ASSESSED:** recovery objective và retention đã được đánh giá.
-- **BACKUP_APPROVED:** có mục đích hợp lệ và approval.
-- **RECOVERY_CONFIGURED:** cơ chế provider/HSM/escrow đã được cấu hình.
-- **RESTORE_VERIFIED:** restore test đạt với evidence.
-- **RETAINED:** bản sao đang nằm trong retention/hold được phê duyệt.
-- **NO_NEW_BACKUP:** không tạo thêm copy; key có thể vẫn cần hoạt động.
-- **DEPENDENCY_REVIEW:** xác minh mọi data/consumer/backup đã kết thúc.
-- **DESTRUCTION_APPROVED:** owner/approver cho phép hủy.
-- **DESTROYED_VERIFIED:** provider/media evidence xác nhận material trong scope đã được xử lý.
+- **INVENTORIED:** material, owner, purpose, and dependencies registered.
+- **NEED_ASSESSED:** recovery objectives and retention evaluated.
+- **BACKUP_APPROVED:** valid purpose and approvals obtained.
+- **RECOVERY_CONFIGURED:** provider/HSM/escrow mechanisms configured.
+- **RESTORE_VERIFIED:** restore testing passed with evidence.
+- **RETAINED:** copies held within approved retention/holds.
+- **NO_NEW_BACKUP:** create no new copies; key may still operate.
+- **DEPENDENCY_REVIEW:** verifying all data/consumer/backup dependencies finished.
+- **DESTRUCTION_APPROVED:** owners/approvers authorized destruction.
+- **DESTROYED_VERIFIED:** provider/media evidence confirms scoped material processed.
 
-### 22.2. Idempotency và trạng thái không đồng bộ
+### 22.2. Idempotency and Asynchronous States
 
-Backup jobs, provider API và deletion workflows có thể timeout hoặc được retry. Dùng **backup ID, key material version, operation ID và state revision**; readback trước khi lặp. Không coi timeout là thất bại để tạo bản sao mới vô hạn hoặc coi HTTP success là provider đã destroy.
+Backup jobs, provider APIs, and deletion workflows may time out or retry. Track **backup IDs, key material versions, operation IDs, and state revisions**; read back state prior to retrying. Never treat timeouts as license to mint endless duplicate copies, nor treat HTTP success as confirmed provider destruction.
 
-### 22.3. Restore phải tôn trọng tombstone
+### 22.3. Restores Must Respect Tombstones
 
-Nếu một key đã destroyed/compromised, restore snapshot cũ không được tự động khôi phục nó thành active. Duy trì **deny list/tombstone/version floor** ngoài snapshot có thể rollback; áp dụng trước khi workload nhận key.
+If a key was destroyed/compromised, restoring legacy snapshots must never resurrect it as active. Keep **deny lists/tombstones/version floors** outside rollback-prone snapshots; enforce before workloads receive keys.
 
-## 23. Audit và bằng chứng backup lifecycle
+## 23. Auditing and Backup Lifecycle Evidence
 
-Một quyết định backup/no-backup cần có thể giải thích được sau này.
+Every backup/no-backup decision must be explainable later.
 
-### 23.1. Audit record minh họa
+### 23.1. Illustrative Audit Record
 
 ~~~json
 {
@@ -794,314 +794,314 @@ Một quyết định backup/no-backup cần có thể giải thích được sa
 }
 ~~~
 
-Đây là schema minh họa, không phải format chuẩn của KMS provider. Không ghi plaintext key, recovery share, bearer token hoặc dữ liệu nghiệp vụ nhạy cảm vào audit.
+Illustrative schema only, not a standard KMS provider format. Never put plaintext keys, recovery shares, bearer tokens, or sensitive business data into audits.
 
-### 23.2. Evidence cần giữ
+### 23.2. Evidence to Retain
 
-- Key inventory/material version và owner.
-- Recovery objective, data dependency và retention/hold.
-- Backup mechanism, location, access policy và custody.
-- Approval và separation of duties.
-- Restore test result, RTO/RPO và các bước thủ công.
-- Provider state, backup/replica identifiers và audit references.
-- Dependency clearance, destruction request và provider confirmation.
-- Residual risk, evidence gap và ngày review tiếp theo.
+- Key inventories/material versions and owners.
+- Recovery objectives, data dependencies, and retention/holds.
+- Backup mechanisms, locations, access policies, and custody.
+- Approvals and separation of duties.
+- Restore test results, RTO/RPO, and manual steps.
+- Provider states, backup/replica identifiers, and audit references.
+- Dependency clearance, destruction requests, and provider confirmations.
+- Residual risks, evidence gaps, and next review dates.
 
-### 23.3. Audit không được chứa chính secret cần bảo vệ
+### 23.3. Audits Must Not Hold the Secrets Being Protected
 
-Audit nên ghi **reference, operation, actor, result và evidence ID**. Nếu ghi raw key để “chứng minh đúng key”, audit trở thành một kho secret thứ hai có rủi ro lớn.
+Audits record **references, operations, actors, outcomes, and evidence IDs**. Logging raw keys to "prove the right key" turns audit storage into a high-risk secondary secret vault.
 
-## 24. Case studies
+## 24. Case Studies
 
-### 24.1. Case A — DEK đã retire nhưng archive còn thời hạn
+### 24.1. Case A — Retired DEK With Active Archive Retention
 
-Một hệ thống billing chuyển từ DEK-A sang DEK-B. Dữ liệu hiện hành đã được mã hóa bằng DEK-B, nhưng snapshot và archive hóa đơn cũ vẫn lưu ciphertext dưới DEK-A.
+A billing system transitions from DEK-A to DEK-B. Live data uses DEK-B, while legacy invoice snapshots and archives retain ciphertext encrypted under DEK-A.
 
-**Quyết định đúng:**
+**Right Decisions:**
 
-1. Không tạo thêm plaintext DEK-A backup nếu encrypted DEK và KEK recovery path đã đáp ứng policy.
-2. Giữ recovery path cần thiết cho DEK-A trong thời gian archive còn phụ thuộc.
-3. Gắn DEK-A ở trạng thái decrypt-only, chặn Encrypt mới.
-4. Restore test một mẫu archive từ backup thật.
-5. Theo dõi retention, legal hold và bản archive còn tồn tại.
-6. Khi archive hết hạn hoặc đã re-encrypt/migrate và verify, mở destruction review.
+1. Create no new plaintext DEK-A backups when encrypted DEKs and KEK recovery paths satisfy policy.
+2. Keep required recovery paths for DEK-A while archives still depend on it.
+3. Set DEK-A to decrypt-only, blocking new Encrypt operations.
+4. Restore-test a sample archive from real backups.
+5. Track retention, legal holds, and surviving archive copies.
+6. Once archives expire or re-encrypt/migrate and pass verification, open destruction review.
 
-**Bài học:** Key không còn dùng để Encrypt mới vẫn có thể cần cho Decrypt lịch sử; không backup thêm không đồng nghĩa xóa recovery path đang cần.
+**Lesson:** Keys no longer encrypting new data can still be needed for historical Decryption; stopping new backups does not mean deleting needed recovery paths.
 
-### 24.2. Case B — Ephemeral session key bị backup trong VM image
+### 24.2. Case B — Ephemeral Session Key Backed Up in VM Image
 
-Một nhóm đóng gói VM image chứa snapshot process memory và cấu hình session key tạm thời. Key chỉ phục vụ một phiên kết nối đã kết thúc nhưng bản image được lưu lâu dài.
+A team packages VM images containing process memory snapshots and temporary session key configs. The key served a finished connection session yet the image stays archived long-term.
 
-**Rủi ro:**
+**Risks:**
 
-- Secret không còn mục đích vẫn tồn tại trong image.
-- Người có quyền đọc image có thể lấy key/session state.
-- Restore image có thể tái sử dụng credential cũ hoặc trạng thái không an toàn.
+- Purpose-expired secrets linger inside images.
+- Anyone reading images extracts keys/session states.
+- Restoring images reuses stale credentials or unsafe states.
 
-**Xử lý:**
+**Remediation:**
 
-1. Ngừng tạo image chứa memory/secret không cần thiết.
-2. Rebuild image sạch và tạo session key mới khi workload khởi động.
-3. Rà soát image copies, registries, snapshots và access logs.
-4. Hủy image chứa secret theo retention/policy sau khi xác minh dependencies.
-5. Bổ sung kiểm tra để loại secret, token và volatile key khỏi golden image.
+1. Stop baking memory/unneeded secrets into images.
+2. Rebuild clean images generating fresh session keys at workload startup.
+3. Audit image copies, registries, snapshots, and access logs.
+4. Destroy secret-tainted images per retention/policy after verifying dependencies.
+5. Add checks stripping secrets, tokens, and volatile keys from golden images.
 
-**Bài học:** Key ephemeral thường nên tạo lại theo phiên; backup của nó có thể chỉ kéo dài rủi ro.
+**Lesson:** Ephemeral keys should regenerate per session; backing them up simply prolongs exposure.
 
-### 24.3. Case C — KEK có recovery backup nhưng không ai kiểm tra restore
+### 24.3. Case C — KEK Has Recovery Backup Never Tested for Restore
 
-Một doanh nghiệp có backup HSM được lưu offline nhiều năm. Custodian thay đổi, thiết bị HSM đời cũ ngừng hỗ trợ và chưa từng diễn tập restore.
+An enterprise holds offline HSM backups for years. Custodians changed, legacy HSM models hit end-of-support, and zero restore drills ever ran.
 
-**Rủi ro:**
+**Risks:**
 
-- Backup tồn tại nhưng không còn thiết bị/quorum tương thích.
-- Recovery shares có thể thiếu hoặc người giữ không còn quyền.
-- Archive encrypted DEKs không thể Unwrap khi thảm họa.
+- Backups exist without compatible hardware/quorum.
+- Recovery shares may be missing or holders departed.
+- Archived encrypted DEKs fail to Unwrap during disasters.
 
-**Xử lý:**
+**Remediation:**
 
-1. Kiểm kê backup domain, media, shares, operator credentials và device compatibility.
-2. Bổ nhiệm custodians, xác minh threshold/quorum và dual control.
-3. Thực hiện restore exercise trong lab/DR theo policy.
-4. Nếu không restore được, lập kế hoạch migration/recovery khi key còn hoạt động.
-5. Chỉ retire recovery path cũ sau khi replacement đã được kiểm thử.
-6. Đặt lịch test và review khi tạo backup mới.
+1. Inventory backup domains, media, shares, operator credentials, and device compatibility.
+2. Designate custodians, verify thresholds/quorums, and dual control.
+3. Run restore exercises in lab/DR per policy.
+4. If unrestorable, plan migrations/recovery while active keys still operate.
+5. Retire old recovery paths only after replacements pass testing.
+6. Set test and review schedules when creating backups.
 
-**Bài học:** Backup không có restore evidence không bảo đảm availability.
+**Lesson:** Backups lacking restore evidence do not guarantee availability.
 
-### 24.4. Case D — Key đã compromise bị phục hồi từ backup cũ
+### 24.4. Case D — Compromised Key Restored From Old Backup
 
-Một signing key bị lộ, tổ chức đã tạo key pair mới và cập nhật verifier. Sau đó một DR restore phục hồi VM snapshot cũ, trong đó có private key cũ và cấu hình signer cũ.
+A signing key leaked; the organization generated a fresh key pair and updated verifiers. Later, a DR restore rolled back an old VM snapshot containing the old private key and old signer config.
 
-**Xử lý:**
+**Remediation:**
 
-1. Duy trì tombstone/deny list cho old key material và old key ID.
-2. Áp dụng policy hiện tại sau restore, trước khi signer được phép hoạt động.
-3. Revoke old Sign permission và kiểm tra verifier trust.
-4. Xóa old private material khỏi image/snapshot theo incident policy và retention.
-5. Test DR restore không tái kích hoạt old signing key.
-6. Giữ public verification evidence lịch sử riêng nếu cần.
+1. Maintain tombstones/deny lists for old key material and old key IDs.
+2. Apply current policy post-restore before permitting signers to run.
+3. Revoke old Sign rights and inspect verifier trust.
+4. Purge old private material from images/snapshots per incident policy and retention.
+5. Test DR restores confirm old signing keys stay inactive.
+6. Retain historical public verification evidence separately as needed.
 
-**Bài học:** Recovery có thể vô tình khôi phục compromise nếu snapshot không được reconcile với trạng thái security mới.
+**Lesson:** Recovery can inadvertently restore compromise if snapshots are not reconciled against current security states.
 
-## 25. Ma trận kiểm thử backup và recovery
+## 25. Backup and Recovery Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Key active có recovery objective được duyệt | Recovery mechanism được cấu hình và restore test |
-| Key ephemeral đã hết session | Không tạo backup operational mới |
-| DEK retired nhưng archive còn tồn tại | Giữ recovery path để Decrypt lịch sử |
-| DEK đã re-encrypt mọi data và backups | Dependency review xác nhận trước destruction |
-| KEK còn bọc encrypted DEKs trong snapshot | Không xóa backup/recovery path của KEK |
-| KEK alias đổi nhưng material giữ nguyên | Inventory giữ mapping và không nhầm thành key mới |
-| KEK mới đã rewrap live data nhưng archive cũ chưa migrate | Old recovery dependency vẫn được ghi nhận |
-| Private signing key hết purpose | Public verification archive được xử lý riêng; private backup theo continuity need |
-| Signing private key bị compromise | Không restore bản operational cũ |
-| Public certificate cần Verify lịch sử | Lưu public evidence theo retention |
-| HMAC secret đã rotate, consumers còn old acceptance | Không xóa recovery material trước khi cutover, nhưng đặt cutoff |
-| HMAC old secret bị compromise | Không provision lại old secret như key hoạt động |
-| KMS config backup không chứa key material | Không coi config backup là key backup |
-| Provider managed KMS có replication | Xác minh scope/failure domain, không mặc định là independent backup |
-| HSM backup media không có quorum | Restore test fail, remediation được mở |
-| Recovery share holder rời tổ chức | Quorum/custody được cập nhật và diễn tập |
-| Backup wrapping key phụ thuộc chính key được backup | Dependency cycle được phát hiện và thiết kế lại |
-| Plaintext DEK được đưa vào database dump | Security validation fail |
-| Immutable backup chứa key đã compromise | Cô lập evidence, không restore operational |
-| Legal hold còn hiệu lực | Destruction bị block, có owner/review date |
-| Retention hết nhưng archive vẫn có bản sao | Dependency scan tìm đủ mọi copy trước clearance |
-| Không tìm thấy dependency do inventory thiếu | Trạng thái UNKNOWN, không tự kết luận NO_DEPENDENCY |
-| Restore ciphertext từ backup | Decrypt/Verify thành công với đúng key version/AAD |
-| Restore nhầm key alias đã đổi | Version pinning/provider ID phát hiện sai |
-| Restore test chỉ kiểm tra checksum | Không được coi là end-to-end recovery test |
-| Restore role là một admin duy nhất | SoD/single-person dependency được ghi nhận và xử lý |
-| Backup bị sửa | Integrity check phát hiện và restore không dùng dữ liệu lỗi |
-| Backup copy nằm ngoài inventory | Mở incident/remediation, không tuyên bố destruction hoàn tất |
-| Backup retention lock chưa hết | Chờ policy/legal clearance trước xóa |
-| Key destroyed nhưng snapshot cũ còn | Tombstone/deny list ngăn restore key thành active |
-| DR restore phục hồi credential đã revoke | Reconcile current policy trước khi bật workload |
-| Duplicate backup job | Idempotency ngăn tạo nhiều bản sao không cần |
-| Provider API timeout lúc backup | Readback/reconcile trước khi retry |
-| Provider API báo ScheduleDeletion | Chưa báo Destroyed nếu chưa có confirmation |
-| Destruction request thiếu approval | Workflow từ chối |
-| Backup forensic của compromised key | Cô lập, label, access log; không operational restore |
-| Backup root CA key | Offline custody/quorum và restore ceremony được kiểm thử |
-| RPO/RTO thay đổi | Review lại recovery mechanism và số bản sao cần thiết |
-| Key rotation hoàn tất | Inventory, backup catalog và dependency versions được đồng bộ |
-| Không còn mục tiêu recovery | Không tạo backup mới; mở destruction review theo policy |
+| Active key with approved recovery objective | Recovery mechanism configured and restore-tested |
+| Ephemeral key post-session | No new operational backups created |
+| Retired DEK with remaining archives | Recovery path retained for historical Decryption |
+| DEK data and backups fully re-encrypted | Dependency review clears before destruction |
+| KEK still wraps encrypted DEKs in snapshots | KEK backups/recovery paths retained |
+| KEK alias changes while material stays same | Inventory keeps mapping without treating as new key |
+| New KEK rewrapped live data yet old archives unmigrated | Old recovery dependencies remain tracked |
+| Private signing key purpose ended | Public verification archive handled separately; private backup per continuity need |
+| Private signing key compromised | Old operational copies blocked from restore |
+| Public certificate needed for historical Verify | Public evidence stored per retention |
+| HMAC secret rotated, consumers still accept old | Hold removing recovery material until cutover, with hard cutoff |
+| Old HMAC secret compromised | Old secret blocked from re-provisioning as active |
+| KMS config backup lacks key material | Config backup never counted as key backup |
+| Provider-managed KMS uses replication | Scope/failure domains verified; never assumed independent backup |
+| HSM backup media lacks quorum | Restore test fails; remediation opened |
+| Recovery share holder departs | Quorum/custody updated and rehearsed |
+| Backup wrapping key depends on backed-up key itself | Dependency cycle caught and redesigned |
+| Plaintext DEK included in database dump | Security validation fails |
+| Immutable backup holds compromised key | Evidence isolated; barred from operational restore |
+| Active legal hold | Destruction blocked with owner/review date |
+| Retention expired yet archive copies linger | Dependency scan uncovers all copies prior to clearance |
+| Zero dependencies found due to incomplete inventory | Marked UNKNOWN; never inferred NO_DEPENDENCY |
+| Restore ciphertext from backup | Decrypt/Verify succeeds with exact key version/AAD |
+| Wrong key alias resolved after rename | Version pinning/provider ID catches mismatch |
+| Restore test checks checksums only | Rejected as incomplete end-to-end recovery test |
+| Single admin holds restore role | SoD/single-person dependency logged and fixed |
+| Tampered backup | Integrity check catches and blocks corrupt restore |
+| Uninventoried backup copy discovered | Incident/remediation opened; destruction not marked complete |
+| Backup retention lock active | Wait for policy/legal clearance before deleting |
+| Key destroyed yet old snapshots remain | Tombstones/deny lists block resurrecting key as active |
+| DR restore brings back revoked credentials | Reconcile current policies before starting workloads |
+| Duplicate backup jobs | Idempotency prevents redundant duplicate copies |
+| Provider API timeout during backup | Readback/reconcile before retrying |
+| Provider API returns ScheduleDeletion | Never report Destroyed lacking confirmation |
+| Destruction request lacks approval | Workflow denies |
+| Forensic backup of compromised key | Isolated, labeled, access-logged; barred from operational restore |
+| Root CA key backup | Offline custody/quorum and restore ceremonies tested |
+| RPO/RTO changes | Re-evaluate recovery mechanisms and copy counts |
+| Key rotation finishes | Inventories, backup catalogs, and dependency versions synced |
+| Zero recovery objectives remain | Stop new backups; open destruction review per policy |
 
-### 25.1. Positive tests và negative tests
+### 25.1. Positive and Negative Tests
 
-**Positive tests** xác nhận người có thẩm quyền có thể phục hồi đúng dữ liệu, đúng tenant, đúng key version trong RTO/RPO đã duyệt.
+**Positive tests** confirm authorized personnel recover exact data, exact tenants, and exact key versions within approved RTO/RPO.
 
-**Negative tests** xác nhận principal không được phép không thể đọc backup, restore key, lấy recovery shares, sửa audit hoặc đưa material đã destroyed/compromised trở lại hoạt động.
+**Negative tests** confirm unauthorized principals cannot read backups, restore keys, extract recovery shares, alter audits, or return destroyed/compromised material to service.
 
-Không dùng raw production key để thử nghiệm hoặc in secret ra logs. Dùng test keys, dữ liệu không nhạy cảm, canary recovery identities và môi trường được phê duyệt.
+Never use raw production keys in tests or log secrets. Use test keys, non-sensitive data, canary recovery identities, and approved environments.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Backup tất cả keys theo mặc định | Attack surface và retention tăng | Chứng minh recovery objective cho từng key |
-| Không backup key nào để giảm rủi ro | Mất khả năng phục hồi dữ liệu lịch sử | Giữ recovery path có kiểm soát cho dependencies |
-| Xóa backup vì key đã retired | Archive không còn Decrypt được | Phân biệt originator-use và recipient-use |
-| Giữ backup vô thời hạn | Key cũ tiếp tục mở dữ liệu không còn mục đích | Retention và destruction review |
-| Backup plaintext DEK trong DB dump | Bản sao secret lan rộng | Lưu wrapped DEK và bảo vệ KEK |
-| Mã hóa backup KEK bằng chính KEK đó | Không thể khôi phục khi mất KEK | Root recovery độc lập, không có wrapping cycle |
-| Coi KMS config backup là material backup | Có policy nhưng không có key để phục hồi | Xác minh provider backup semantics |
-| Coi multi-region replica là backup độc lập | Chung account/control plane vẫn có thể bị sự cố | Đánh giá failure domain và access separation |
-| Không restore test | Backup có thể không dùng được | Diễn tập định kỳ và sau migration |
-| Giữ private signing key backup sau compromise | Có thể tái kích hoạt khả năng ký giả | Cô lập forensic copy, không operational restore |
-| Rewrap DEK đã lộ rồi kết luận an toàn | Attacker vẫn có DEK cũ | Thay DEK và đánh giá re-encrypt |
-| Hủy KEK khi encrypted DEK còn phụ thuộc | Mất dữ liệu vĩnh viễn | Dependency graph và restore clearance |
-| Chỉ xóa alias để gọi là destruction | Material/replicas có thể còn | Provider confirmation và evidence |
-| Không kiểm kê offline tapes/exports | Backup copy bị bỏ sót | Inventory toàn bộ media và recipients |
-| Một người vừa giữ shares vừa tự duyệt restore | Mất separation of duties | Quorum và independent approval |
-| Immutable backup không có expiry | Key compromise được lưu bất khả xóa | Retention lock có thời hạn và hold review |
-| Restore snapshot cũ mà không reconcile policy | Credential/key đã revoke được hồi sinh | Tombstone/version floor trước khi chạy workload |
-| Dùng boolean false cho dependency không biết | Xóa nhầm backup duy nhất | Trạng thái UNKNOWN và evidence review |
-| Chỉ kiểm tra checksum | Không chứng minh Decrypt/Verify thành công | End-to-end restore test |
-| Không ghi last restore test | Không biết recovery path còn hoạt động | Backup registry có ngày và evidence |
-| Backup forensic bị dùng lại production | Tái đưa secret compromise vào hoạt động | Isolation và labeling bắt buộc |
-| Không xét legal hold | Xóa material cần cho nghĩa vụ pháp lý | Hold owner và clearance |
-| Giữ key backup để phục hồi dữ liệu đã bị xóa | Có thể mâu thuẫn data retention/deletion policy | Đồng bộ retention của data và key |
-| Backup key không có owner | Không ai chịu trách nhiệm review/destruction | Gán owner, custodian, approver |
-| Backup job retry tạo nhiều bản sao | Tăng số secret copies và chi phí | Idempotency theo key version/backup ID |
+| Backing up all keys by default | Inflates attack surface and retention | Justify recovery objectives per key |
+| Backing up zero keys to reduce risk | Loses historical data recoverability | Keep controlled recovery paths for dependencies |
+| Deleting backups because keys retired | Archives become undecryptable | Separate originator-use from recipient-use |
+| Keeping backups forever | Old keys unlock stale data past purpose | Retention and destruction reviews |
+| Putting plaintext DEKs in DB dumps | Spreads raw secret copies | Store wrapped DEKs and protect KEKs |
+| Encrypting KEK backups with that KEK itself | Unrecoverable when KEK is lost | Independent recovery roots, zero wrapping cycles |
+| Treating KMS config backups as material backups | Holds policies without recoverable keys | Verify provider backup semantics |
+| Treating multi-region replicas as independent backups | Shared accounts/control planes still fail together | Assess failure domains and privilege separation |
+| Never restore-testing | Backups fail during real outages | Periodic drills and post-migration tests |
+| Retaining private signing backups post-compromise | Reactivates signature forgery risk | Isolate forensic copies; zero operational restores |
+| Rewrapping exposed DEKs and declaring safe | Attackers still hold old DEKs | Replace DEKs and evaluate re-encryption |
+| Destroying KEKs while encrypted DEKs remain | Permanent data loss | Dependency graphs and restore clearance |
+| Deleting aliases and calling it destruction | Material/replicas may linger | Provider confirmations and evidence |
+| Failing to inventory offline tapes/exports | Stray copies survive | Inventory all media and recipients |
+| One person holding shares and approving restores | Breaks separation of duties | Quorum and independent approvals |
+| Immutable backups lacking expiry | Compromised keys locked forever | Time-bounded retention locks and hold reviews |
+| Restoring old snapshots without policy reconciliation | Revoked credentials/keys revive | Enforce tombstones/version floors before workloads run |
+| Using boolean false for unknown dependencies | Accidentally deletes sole backup | Explicit UNKNOWN state and evidence reviews |
+| Checking checksums only | Does not prove Decrypt/Verify works | End-to-end restore tests |
+| Skipping last-restore-test tracking | Unknown if recovery paths still function | Backup registry with dates and evidence |
+| Using forensic backups in production | Reintroduces exposed secrets | Mandatory isolation and labeling |
+| Ignoring legal holds | Deletes material needed for legal duties | Hold owners and clearance |
+| Keeping key backups to revive deleted data | Clashes with data retention/deletion rules | Align data and key retention |
+| Unowned key backups | Nobody accountable for reviews/destruction | Assign owners, custodians, approvers |
+| Retrying backup jobs spawning duplicate copies | Multiplies secret copies and costs | Idempotency by key version/backup ID |
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**Câu 1. Nguyên tắc “không backup key không còn cần thiết” có nghĩa là không backup bất kỳ key nào đã retired không?**
+**Q1. Does "do not back up keys that are no longer needed" mean never backing up retired keys?**
 
-**Trả lời:** Không. Key retired có thể vẫn cần Decrypt/Verify archive hoặc backup lịch sử. Chỉ ngừng backup khi dependency và retention đã được clearance.
+**Answer:** No. Retired keys may remain needed to Decrypt/Verify archives or historical backups. Stop backing up only after dependency and retention clearance.
 
-**Câu 2. Vì sao backup mọi key có thể làm tăng rủi ro?**
+**Q2. Why can backing up every key increase risk?**
 
-**Trả lời:** Mỗi bản sao tạo thêm nơi attacker có thể lấy secret, thêm quyền/custody cần bảo vệ và làm việc thu hồi/destruction khó hơn.
+**Answer:** Every copy adds places attackers can steal secrets, expands permissions/custody needing defense, and complicates revocation/destruction.
 
-**Câu 3. Encrypted DEK có phải plaintext key backup không?**
+**Q3. Is an encrypted DEK a plaintext key backup?**
 
-**Trả lời:** Không. Nó là DEK đã được wrap, nhưng vẫn phụ thuộc KEK hoặc recovery mechanism có thể unwrap.
+**Answer:** No. It is a wrapped DEK, though it still depends on KEKs or unwrap recovery mechanisms.
 
-**Câu 4. Backup ciphertext có đủ để khôi phục dữ liệu không?**
+**Q4. Is ciphertext backup alone enough to recover data?**
 
-**Trả lời:** Không nếu thiếu encrypted DEK, KEK/recovery path, nonce/tag/AAD và metadata cần thiết.
+**Answer:** No if missing encrypted DEKs, KEK/recovery paths, nonces/tags/AAD, and required metadata.
 
-**Câu 5. Backup KMS alias và policy có khôi phục được raw key material không?**
+**Q5. Does backing up KMS aliases and policies recover raw key material?**
 
-**Trả lời:** Không mặc nhiên. Configuration/metadata backup khác với backup hoặc replication của material; phải xác minh semantics provider.
+**Answer:** Not by default. Config/metadata backups differ from material backups or replication; verify provider semantics.
 
-**Câu 6. Key đã ngừng Encrypt mới có thể vẫn cần backup không?**
+**Q6. Can a key that stopped encrypting new data still need backups?**
 
-**Trả lời:** Có. Nó có thể còn cần Decrypt/Verify dữ liệu lịch sử, archive hoặc snapshot trong retention.
+**Answer:** Yes. It may still be required to Decrypt/Verify historical data, archives, or snapshots within retention.
 
-**Câu 7. Vì sao không nên backup plaintext DEK nếu wrapped DEK đã đáp ứng recovery?**
+**Q7. Why avoid plaintext DEK backups when wrapped DEKs meet recovery needs?**
 
-**Trả lời:** Plaintext copy tạo thêm một secret có thể bị lấy offline, trong khi wrapped DEK cùng KEK recovery path đã đủ cho mục tiêu.
+**Answer:** Plaintext copies create offline theft targets, whereas wrapped DEKs plus KEK recovery paths already meet the objective.
 
-**Câu 8. KEK backup cần độc lập với key nào?**
+**Q8. Which keys must KEK backups remain independent from?**
 
-**Trả lời:** Recovery wrapping/root mechanism không được tạo vòng phụ thuộc chỉ có thể giải mã bằng chính KEK đang được backup.
+**Answer:** Recovery wrapping/root mechanisms must avoid circular dependencies decryptable solely by the KEK being backed up.
 
-**Câu 9. Multi-region KMS có tự động là backup độc lập không?**
+**Q9. Is multi-region KMS automatically an independent backup?**
 
-**Trả lời:** Không. Replica có thể chung account, control plane, administrator và provider failure domain; cần đánh giá độc lập.
+**Answer:** No. Replicas may share accounts, control planes, admins, and provider failure domains; assess independence.
 
-**Câu 10. Vì sao HSM backup cần quorum và restore test?**
+**Q10. Why do HSM backups need quorum and restore testing?**
 
-**Trả lời:** Vì thiếu operator cards/shares, thiết bị tương thích hoặc threshold có thể làm backup không phục hồi được dù media vẫn tồn tại.
+**Answer:** Missing operator cards/shares, incompatible hardware, or unmet thresholds can render backups unrestorable even when media survives.
 
-**Câu 11. Legal hold ảnh hưởng quyết định xóa key backup như thế nào?**
+**Q11. How do legal holds affect key backup deletion decisions?**
 
-**Trả lời:** Nếu key cần để truy cập dữ liệu trong hold, destruction phải bị chặn hoặc được xử lý theo phê duyệt/retention tương ứng.
+**Answer:** If keys are needed to read held data, block destruction or follow corresponding approvals/retention.
 
-**Câu 12. Backup forensic của key đã compromise có được restore production không?**
+**Q12. Can forensic backups of compromised keys restore to production?**
 
-**Trả lời:** Không. Nó chỉ được bảo toàn cho điều tra trong miền cô lập; không dùng để khôi phục operations.
+**Answer:** No. Preserve them strictly inside isolated domains for investigation; never use for operational recovery.
 
-**Câu 13. Tại sao phải kiểm tra backup được tạo trước hay sau thời điểm compromise?**
+**Q13. Why check whether backups were created before or after compromise?**
 
-**Trả lời:** Backup sau thời điểm attacker đã truy cập có thể chứa key, credentials hoặc policy đã bị lộ/thay đổi.
+**Answer:** Post-intrusion backups may contain exposed/altered keys, credentials, or policies.
 
-**Câu 14. Vì sao restore test cần thử Decrypt/Verify thật?**
+**Q14. Why must restore tests actually run Decrypt/Verify?**
 
-**Trả lời:** Checksum chỉ chứng minh bytes không đổi; nó không chứng minh key, metadata, AAD, provider permissions và application reader có thể phục hồi dữ liệu.
+**Answer:** Checksums prove only unchanged bytes; they do not prove keys, metadata, AAD, provider permissions, and app readers can recover data.
 
-**Câu 15. Khi nào có thể mở destruction review?**
+**Q15. When can destruction reviews open?**
 
-**Trả lời:** Khi mọi producer/consumer, ciphertext/archive, backup, replica, legal hold và recovery window đã được xử lý, có evidence và approval.
+**Answer:** Once all producers/consumers, ciphertexts/archives, backups, replicas, legal holds, and recovery windows clear with evidence and approvals.
 
-**Câu 16. Xóa key alias có phải crypto-shredding không?**
+**Q16. Is deleting a key alias crypto-shredding?**
 
-**Trả lời:** Không. Alias/reference có thể biến mất trong khi material và các recovery copies vẫn tồn tại.
+**Answer:** No. Aliases/references vanish while key material and recovery copies can remain intact.
 
-**Câu 17. Crypto-shredding có bảo đảm nếu attacker đã copy raw key không?**
+**Q17. Does crypto-shredding hold if attackers already copied raw keys?**
 
-**Trả lời:** Không. Destroy tại provider không xóa bản copy nằm ngoài miền kiểm soát.
+**Answer:** No. Provider destruction does not wipe copies outside your control boundary.
 
-**Câu 18. Vì sao snapshot cũ có thể làm key đã destroyed sống lại?**
+**Q18. Why can old snapshots revive destroyed keys?**
 
-**Trả lời:** Snapshot có thể chứa material/config cũ. Restore phải áp dụng tombstone/deny list và trạng thái security mới trước khi workload hoạt động.
+**Answer:** Snapshots hold legacy material/configs. Restores must enforce tombstones/deny lists and current security states before starting workloads.
 
-**Câu 19. Có nên dùng boolean false khi không biết key còn dependency hay không?**
+**Q19. Should boolean false represent unknown key dependencies?**
 
-**Trả lời:** Không. Unknown phải là trạng thái riêng; thiếu bằng chứng không chứng minh không còn dependency.
+**Answer:** No. Unknown must be a distinct state; missing evidence does not prove zero dependencies.
 
-**Câu 20. Một backup được xem là có ích khi nào?**
+**Q20. When is a backup considered genuinely useful?**
 
-**Trả lời:** Khi có mục tiêu recovery được duyệt, được bảo vệ, có owner/custody, còn trong retention và đã chứng minh restore được bằng test phù hợp.
+**Answer:** When holding an approved recovery objective, proper protection, owners/custody, active retention, and passing restore test proof.
 
-## 28. Checklist triển khai “Không backup key không còn cần thiết”
+## 28. Implementation Checklist: "Do Not Back Up Keys That Are No Longer Needed"
 
-Trước khi tạo, giữ hoặc xóa một key backup, xác nhận:
+Before creating, retaining, or deleting a key backup, confirm:
 
-- **Purpose:** key phục vụ Encrypt, Decrypt, Sign, Verify, HMAC, CA, recovery hay session nào?
-- **Material identity:** provider key ID, material version, alias mapping và provenance có rõ?
-- **Dependency:** ciphertext, wrapped DEK, archive, snapshot, replicas, offline media và partners đã được liệt kê?
-- **Recipient-use:** key đã ngừng Encrypt nhưng còn cần Decrypt/Verify lịch sử?
-- **Recovery objective:** RPO/RTO, service/data scope và owner đã được phê duyệt?
-- **Regeneration:** key có thể tạo lại an toàn hay cần giữ material cũ để đọc dữ liệu?
-- **Backup form:** wrapped material, HSM backup, replica, escrow hay shares; có tránh plaintext copy không?
-- **Root recovery:** wrapping/recovery key độc lập, không có dependency cycle?
-- **Provider semantics:** KMS/HSM backup, replication, export, deletion và restore đã được xác minh?
-- **Access:** recovery principals, least privilege, dual control, quorum và SoD có rõ?
-- **Location:** mọi bản backup, media, snapshots, exports và replicas có trong inventory?
-- **Retention:** backup có expiry, review date, legal hold owner và destruction condition?
-- **Restore test:** đã kiểm tra Decrypt/Verify thật, RTO/RPO và audit?
-- **Compromise:** key đã lộ có bị đánh dấu isolated và cấm operational restore?
-- **Rotation:** rewrap/re-encrypt đã cập nhật đúng key version, nonce, tag, AAD và metadata?
-- **Migration:** mọi consumers/offline jobs/DR sites đã cutover hoặc có exception được duyệt?
-- **Destruction:** dependency clearance, legal hold, independent approval và provider evidence có đủ?
-- **Snapshot restore:** tombstone/deny list ngăn material đã destroyed/compromised quay lại?
-- **Audit:** ghi backup/restore/decision/destruction events mà không chứa raw secrets?
-- **Ownership:** key owner, data owner, custodian, backup/DR owner và approver được phân công?
-- **Unknowns:** mọi evidence gap được ghi rõ, không suy thành no-dependency?
-- **Closure:** trạng thái registry, backup catalog, monitoring và ngày review tiếp theo đã cập nhật?
+- **Purpose:** Encrypt, Decrypt, Sign, Verify, HMAC, CA, recovery, or session?
+- **Material identity:** provider key ID, material version, alias mapping, and provenance explicit?
+- **Dependencies:** ciphertexts, wrapped DEKs, archives, snapshots, replicas, offline media, and partners listed?
+- **Recipient-use:** stopped Encrypting yet still needed for historical Decrypt/Verify?
+- **Recovery objective:** RPO/RTO, service/data scope, and owner approved?
+- **Regeneration:** safely regenerable or must old material persist to read data?
+- **Backup form:** wrapped material, HSM backup, replica, escrow, or shares; plaintext copies avoided?
+- **Root recovery:** wrapping/recovery keys independent, free of dependency cycles?
+- **Provider semantics:** KMS/HSM backup, replication, export, deletion, and restore verified?
+- **Access:** recovery principals, least privilege, dual control, quorum, and SoD clear?
+- **Locations:** all backups, media, snapshots, exports, and replicas inventoried?
+- **Retention:** expiry, review dates, legal hold owners, and destruction conditions set?
+- **Restore tests:** actual Decrypt/Verify, RTO/RPO, and auditing verified?
+- **Compromise:** exposed keys marked isolated and barred from operational restore?
+- **Rotation:** rewrap/re-encryption updated key versions, nonces, tags, AAD, and metadata?
+- **Migration:** all consumers/offline jobs/DR sites cut over or holding approved exceptions?
+- **Destruction:** dependency clearance, legal holds, independent approvals, and provider evidence complete?
+- **Snapshot restore:** tombstones/deny lists block destroyed/compromised material from returning?
+- **Auditing:** backup/restore/decision/destruction events logged without raw secrets?
+- **Ownership:** key owners, data owners, custodians, backup/DR owners, and approvers assigned?
+- **Unknowns:** evidence gaps recorded explicitly rather than assumed no-dependency?
+- **Closure:** registries, backup catalogs, monitoring, and next review dates updated?
 
-## 29. Cây quyết định: có nên tiếp tục giữ backup của key này?
+## 29. Decision Tree: Should We Keep Backing Up This Key?
 
 ~~~mermaid
 flowchart TD
-    A["Xác định key material/version"] --> B{"Key đã compromised?"}
-    B -->|Có| C["Không restore operational; cô lập forensic evidence"]
-    B -->|Không| D{"Còn Encrypt/Sign mới?"}
-    D -->|Có| E["Đánh giá recovery objective và backup protection"]
-    D -->|Không| F{"Còn Decrypt/Verify hoặc data dependency?"}
-    F -->|Có| G["Giữ recovery path cần thiết cho historical use"]
-    F -->|Không| H{"Retention/legal hold/DR window còn?"}
-    H -->|Có| I["Giữ theo scope, owner và thời hạn"]
-    H -->|Không| J["Dependency clearance + independent approval"]
-    J --> K["Destruction review và provider/media evidence"]
-    E --> L["Restore test + periodic review"]
+    A["Identify key material/version"] --> B{"Key compromised?"}
+    B -->|Yes| C["No operational restore; isolate forensic evidence"]
+    B -->|No| D{"Still used for new Encrypt/Sign?"}
+    D -->|Yes| E["Assess recovery objective and backup protection"]
+    D -->|No| F{"Still needed for Decrypt/Verify or data dependencies?"}
+    F -->|Yes| G["Keep recovery path needed for historical use"]
+    F -->|No| H{"Retention/legal hold/DR window active?"}
+    H -->|Yes| I["Retain per scope, owner, and duration"]
+    H -->|No| J["Dependency clearance + independent approval"]
+    J --> K["Destruction review and provider/media evidence"]
+    E --> L["Restore tests + periodic reviews"]
     G --> L
     I --> L
     C --> M["New material + data/trust migration"]
 ~~~
 
-Cây quyết định là hướng dẫn phân loại. Nếu dữ liệu đầu vào **unknown**, dừng ở bước review và bổ sung evidence; không tự chọn nhánh “không còn dependency”. Nếu key bị compromise, có thể vẫn phải bảo toàn forensic evidence hoặc migration access trong phạm vi kiểm soát, nhưng không biến bản forensic thành recovery key hoạt động.
+This decision tree guides classification. If inputs are **unknown**, pause at review and gather evidence rather than guessing the "no dependencies left" branch. If compromised, forensic preservation or controlled migration access may still apply, yet never turn forensic copies into active recovery keys.
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Không backup key không còn cần thiết** là nguyên tắc giảm số bản sao secret và giới hạn thời gian tồn tại của vật liệu khóa. Nó không có nghĩa xóa mọi key đã retired. Một DEK có thể còn cần cho archive; KEK có thể còn bọc encrypted DEKs; public key có thể cần để Verify chữ ký lịch sử; root CA hoặc recovery material có thể cần backup offline theo quorum.
+**"Do not back up keys that are no longer needed"** minimizes secret copies and limits how long key material persists. It does not mean deleting every retired key. DEKs may remain needed for archives; KEKs may still wrap encrypted DEKs; public keys may remain needed to Verify historical signatures; root CAs or recovery material may require offline quorum backups.
 
-Quyết định đúng phải dựa trên **purpose, key material identity, originator/recipient-use, dependency graph, retention/legal hold và recovery objective**. Backup thật sự cần thiết phải được bảo vệ bằng KMS/HSM, wrapping độc lập, least privilege, dual control, inventory và restore test. Khi dependency kết thúc, cần ngừng tạo bản mới, rà soát mọi bản copy, xin approval và hủy theo provider/media evidence. Khi key đã compromise, không restore nó để tiếp tục hoạt động; forensic preservation phải tách khỏi operational recovery.
+Sound decisions rest on **purpose, key material identity, originator/recipient-use, dependency graphs, retention/legal holds, and recovery objectives**. Truly needed backups require protection via KMS/HSM, independent wrapping, least privilege, dual control, inventories, and restore testing. Once dependencies end, halt new copies, audit all surviving copies, obtain approvals, and destroy per provider/media evidence. Once keys are compromised, never restore them into active service; separate forensic preservation from operational recovery.
 
-Kết hợp **key lifecycle, DEK/KEK, envelope encryption, KMS/HSM, backup/DR, cryptoperiod, retention, audit, separation of duties và crypto-shredding** để vừa phục hồi được dữ liệu hợp lệ vừa tránh lưu giữ những bản sao khóa không còn mục đích.
+Combine **key lifecycles, DEKs/KEKs, envelope encryption, KMS/HSM, backup/DR, cryptoperiods, retention, auditing, separation of duties, and crypto-shredding** to both recover legitimate data and eliminate purposeless key copies.

@@ -1,56 +1,56 @@
 # PowerShell constrained language
 
-## Mục tiêu và bối cảnh Windows PAM
+## Objectives and Windows PAM context
 
-PowerShell là công cụ quản trị cần thiết trên Windows, nhưng một phiên shell đặc quyền có thể thực hiện nhiều việc hơn yêu cầu ban đầu của người vận hành. Trong quản lý truy cập đặc quyền (PAM), cần kiểm soát đồng thời người được truy cập, quyền được cấp, thời gian sử dụng, khả năng thực thi mã và bằng chứng của phiên làm việc.
+PowerShell is an essential administrative tool on Windows, yet a privileged shell session can do far more than the operator's original request. In privileged access management (PAM), you must simultaneously control who gets access, what privileges are granted, usage duration, code execution capability, and session evidence.
 
-Bài học này trình bày **Constrained Language Mode (CLM)** trong phạm vi Windows PAM. Tình huống xuyên suốt là đội hỗ trợ được xử lý sự cố dịch vụ ứng dụng trong một cửa sổ được phê duyệt. Họ cần xem trạng thái và thực hiện một số thao tác đã định nghĩa, thay vì nhận một shell quản trị toàn quyền cho mọi mục đích.
+This lesson presents **Constrained Language Mode (CLM)** within Windows PAM scope. The recurring scenario is a support team handling an application service issue during an approved window. They need to inspect status and perform several defined operations rather than receiving an all-purpose full-privilege administrative shell.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích CLM hạn chế điều gì và giới hạn nào vẫn cần PAM hoặc hệ điều hành kiểm soát.
-- Phân biệt language mode với execution policy, quyền Windows và JEA.
-- Phân biệt thử nghiệm CLM trong một phiên với cưỡng chế bằng application control.
-- Thiết kế kiểm thử cho phiên tương tác, script được tin cậy và các đường quản trị khác nhau.
-- Gắn kết quả kiểm tra với ticket, danh tính, tài sản đích và phiên PAM.
+- Explain what CLM restricts and which boundaries PAM or the operating system must still enforce.
+- Distinguish language mode from execution policy, Windows permissions, and JEA.
+- Distinguish testing CLM in a single session from enforcement via application control.
+- Design tests for interactive sessions, trusted scripts, and different administrative paths.
+- Link test results to tickets, identities, target assets, and PAM sessions.
 
-Các lệnh trong bài là ví dụ để thực hành trên máy Windows thử nghiệm. Tên máy, dịch vụ, đường dẫn tổ chức và ticket minh họa không đại diện cho cấu hình có sẵn trên hệ thống của bạn.
+Commands in this lesson are examples for practicing on a Windows test machine. Machine names, services, organizational paths, and illustrative tickets do not represent pre-existing configuration on your system.
 
-## 1. CLM kiểm soát khả năng của ngôn ngữ
+## 1. CLM controls language capabilities
 
-Language mode xác định các thành phần ngôn ngữ được phép sử dụng trong một phiên PowerShell. Bốn giá trị là:
+Language mode defines which language elements are allowed inside a PowerShell session. The four values are:
 
-| Mode | Ý nghĩa chính |
+| Mode | Main meaning |
 | --- | --- |
-| `FullLanguage` | Sử dụng đầy đủ ngôn ngữ PowerShell. |
-| `ConstrainedLanguage` | Giữ nhiều khả năng scripting thông thường, hạn chế sử dụng kiểu đối tượng và các thao tác nhạy cảm. |
-| `RestrictedLanguage` | Giới hạn biểu thức và cấu trúc ngôn ngữ, thường gặp khi xử lý dữ liệu cấu hình. |
-| `NoLanguage` | Không cho người dùng nhập cấu trúc ngôn ngữ như script block; phiên chủ yếu nhận lời gọi lệnh. |
+| `FullLanguage` | Full use of the PowerShell language. |
+| `ConstrainedLanguage` | Preserves many common scripting capabilities while restricting object types and sensitive operations. |
+| `RestrictedLanguage` | Restricts expressions and language constructs, commonly seen when processing configuration data. |
+| `NoLanguage` | Disallows user entry of language constructs such as script blocks; the session primarily accepts command invocations. |
 
-Trong phiên FullLanguage hoặc ConstrainedLanguage, có thể xem mode bằng:
+In a FullLanguage or ConstrainedLanguage session, the mode can be checked with:
 
 ```powershell
 $ExecutionContext.SessionState.LanguageMode
 ```
 
-Ở NoLanguage, chính biểu thức truy cập thuộc tính này có thể bị từ chối; vì vậy một lệnh kiểm tra không chạy được chưa đủ để kết luận endpoint lỗi. Tham khảo [about_Language_Modes của Microsoft](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_language_modes?view=powershell-7.5).
+In NoLanguage, even this property-access expression may be rejected; therefore, a failed check command alone is not enough to conclude an endpoint is broken. Refer to [Microsoft's about_Language_Modes](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_language_modes?view=powershell-7.5).
 
-Đừng hiểu tên `RestrictedLanguage` như một lựa chọn tự động phù hợp hơn CLM cho PAM. Quyết định thiết kế phải bắt đầu từ công việc cần ủy quyền và endpoint thực tế, không từ cảm giác mode nào có tên “chặt” hơn.
+Do not interpret the name `RestrictedLanguage` as an automatically better choice than CLM for PAM. Design decisions must start from the work to be delegated and the actual endpoint, not from a feeling about which mode has a "stricter" name.
 
-### Hai câu hỏi phải tách biệt
+### Two questions that must be kept separate
 
-1. **Tài khoản có được phép thực hiện hành động không?** Đây là vấn đề token, quyền, ACL, vai trò và chính sách truy cập.
-2. **Đoạn PowerShell có được sử dụng khả năng ngôn ngữ đó không?** Đây là vấn đề language mode và sự tin cậy của mã.
+1. **Is the account permitted to perform the action?** This is a question of tokens, privileges, ACLs, roles, and access policies.
+2. **Is the PowerShell code permitted to use that language capability?** This is a question of language mode and code trust.
 
-Một phiên CLM có quyền quản trị vẫn có thể gọi những cmdlet quản trị được môi trường cho phép. CLM không tự xây dựng danh sách “chỉ được quản lý dịch vụ ứng dụng A”.
+A CLM session with administrative privileges can still invoke administrative cmdlets allowed by the environment. CLM does not on its own build a list saying "manage only application A's service."
 
-Ngược lại, FullLanguage không tự cấp quyền quản trị. Một script FullLanguage chạy dưới tài khoản thông thường vẫn chịu các kiểm tra quyền của Windows. Thiết kế PAM cần đánh giá cả hai câu hỏi, thay vì dùng kết quả của câu này để thay thế câu kia.
+Conversely, FullLanguage does not automatically grant administrative privileges. A FullLanguage script running under a regular account remains subject to Windows permission checks. PAM design must evaluate both questions instead of substituting the result of one for the other.
 
-## 2. Những khả năng bị hạn chế và những việc vẫn làm được
+## 2. Restricted capabilities and what still works
 
-CLM giữ lại biến, điều kiện, vòng lặp, pipeline và nhiều hoạt động quản trị qua cmdlet. Nó thu hẹp việc dùng các kiểu .NET ngoài tập cho phép, gọi phương thức nhạy cảm, tạo kiểu tùy ý và những khả năng có thể mở rộng việc thực thi mã. Tài liệu [PowerShell Team về CLM](https://devblogs.microsoft.com/powershell/powershell-constrained-language-mode/) giải thích mục tiêu này.
+CLM retains variables, conditionals, loops, pipelines, and many administrative operations via cmdlets. It narrows the use of .NET types outside an allowlist, calling sensitive methods, defining arbitrary types, and capabilities that can expand code execution. The [PowerShell Team article on CLM](https://devblogs.microsoft.com/powershell/powershell-constrained-language-mode/) explains this goal.
 
-Ví dụ, một pipeline xem thông tin dịch vụ không nhất thiết cần lập trình .NET trực tiếp:
+For example, a pipeline viewing service info does not inherently require direct .NET programming:
 
 ```powershell
 Get-Service |
@@ -58,91 +58,91 @@ Get-Service |
     Select-Object -First 5 -Property Name, Status
 ```
 
-Từ góc độ thiết kế công việc, nên ưu tiên giao diện quản trị đã xác định rõ đầu vào và đầu ra. Nếu yêu cầu chỉ là lấy trạng thái dịch vụ, việc tự biên dịch C# trong phiên hỗ trợ làm tăng đáng kể phạm vi cần đánh giá.
+From a task-design perspective, prefer administrative interfaces with clearly defined inputs and outputs. If the requirement is merely checking service status, compiling C# on the fly inside a support session greatly expands the scope that must be assessed.
 
-Các hạn chế không đồng nghĩa “mọi cmdlet đều bị chặn” hoặc “không còn gọi được chương trình ngoài”. Khả năng chạy công cụ khác còn phụ thuộc application control và quyền của tài khoản. Một môi trường có CLM nhưng vẫn cho phép quá nhiều công cụ quản trị chưa đáp ứng mục tiêu least privilege.
+Restrictions do not mean "every cmdlet is blocked" or "external programs can no longer be run." Ability to run other tools also depends on application control and account permissions. An environment with CLM that still allows too many administrative tools does not meet least-privilege goals.
 
-Ngoài ra, lỗi ngôn ngữ không chứng minh hành động đã được kiểm soát trên mọi đường đi. Nếu yêu cầu nghiệp vụ là ngăn sửa cấu hình ứng dụng, cần kiểm tra cả quyền sửa file, giao diện quản trị ứng dụng và đường truy cập từ xa tương ứng.
+Additionally, a language error does not prove an action is controlled across every path. If the business requirement is to prevent modifying application configuration, you must also verify file modification rights, application admin interfaces, and corresponding remote access paths.
 
-## 3. Phân biệt các lớp kiểm soát
+## 3. Distinguishing control layers
 
-| Lớp | Câu hỏi nó giải quyết | Bằng chứng nên có |
+| Layer | Question it solves | Evidence to have |
 | --- | --- | --- |
-| Danh tính và MFA | Ai đang yêu cầu truy cập? | Người dùng, phương thức xác thực, thời điểm. |
-| PAM và JIT | Có được vào tài sản này trong cửa sổ này không? | Ticket, phê duyệt, thời hạn và phiên. |
-| Quyền Windows | Token được phép tác động tài nguyên nào? | Vai trò, nhóm, ACL và phạm vi quyền. |
-| JEA | Phiên quản trị được gọi lệnh nào với phạm vi nào? | Endpoint, role capability và kiểm thử. |
-| Application control | Những chương trình hoặc tệp mã nào được tin cậy? | Policy đang hiệu lực và quyết định đối với tệp. |
-| CLM | Đoạn PowerShell được dùng khả năng ngôn ngữ nào? | Mode trong đúng ngữ cảnh và phép thử hành vi. |
-| Logging | Có thể giải thích việc đã xảy ra không? | Sự kiện, transcript phù hợp và liên kết phiên. |
+| Identity and MFA | Who is requesting access? | User, authentication method, timestamp. |
+| PAM and JIT | Can they enter this asset in this window? | Ticket, approval, duration, and session. |
+| Windows permissions | Which resources may the token affect? | Roles, groups, ACLs, and permission scope. |
+| JEA | Which commands and scope may the admin session call? | Endpoint, role capability, and testing. |
+| Application control | Which programs or code files are trusted? | Active policy and decision per file. |
+| CLM | Which language capabilities may the PowerShell code use? | Mode in the right context and behavioral tests. |
+| Logging | Can what happened be explained? | Events, matching transcripts, and session linkage. |
 
-Bảng này là mô hình thiết kế cho tình huống PAM trong bài, không phải mô tả rằng một sản phẩm duy nhất tự cung cấp đầy đủ các lớp.
+This table is a design model for the lesson's PAM scenario, not a claim that a single product supplies every layer automatically.
 
-### Execution policy không thay thế CLM
+### Execution policy does not replace CLM
 
-Execution policy kiểm soát điều kiện nạp cấu hình và chạy script. Nó không phải ranh giới bảo mật để giới hạn khả năng của một tài khoản. Việc áp dụng `AllSigned` cũng không có nghĩa mọi mã đã ký đều phù hợp nghiệp vụ hoặc đã được application control cho phép. Microsoft nêu rõ giới hạn này trong [about_Execution_Policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-7.5).
+Execution policy governs conditions for loading configs and running scripts. It is not a security boundary to limit an account's capabilities. Applying `AllSigned` also does not mean every signed piece of code is business-appropriate or allowed by application control. Microsoft states this limitation clearly in [about_Execution_Policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-7.5).
 
-Do đó, báo cáo “đã bật execution policy” không trả lời được các câu hỏi nghiệm thu: shell tương tác đang ở mode nào, script nào được tin cậy, hay người vận hành có thể dùng quyền hiện tại để thay đổi tài nguyên ngoài ticket hay không.
+Therefore, a report stating "execution policy is enabled" does not answer acceptance questions: what mode the interactive shell runs in, which scripts are trusted, or whether the operator can use current privileges to alter resources outside the ticket.
 
-### CLM không thay thế JEA
+### CLM does not replace JEA
 
-JEA phục vụ ủy quyền quản trị bằng tập lệnh, hàm và lệnh ngoài được cấu hình. Nó có thể cho người dùng thông thường thực hiện một công việc đặc quyền thông qua danh tính thực thi của endpoint. Xem [tổng quan JEA](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/overview?view=powershell-7.5).
+JEA serves administrative delegation via configured sets of commands, functions, and external executables. It can let regular users perform a privileged task through the endpoint's execution identity. See [JEA overview](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/overview?view=powershell-7.5).
 
-Nếu yêu cầu là “chỉ được khởi động lại dịch vụ ContosoWorker”, việc chỉ bật CLM cho một tài khoản local administrator quá rộng so với yêu cầu. Thiết kế phù hợp hơn là định nghĩa công việc hẹp tại endpoint, kiểm tra tham số, rồi gắn quyền truy cập endpoint với quy trình PAM.
+If the requirement is "only allowed to restart the ContosoWorker service," merely turning on CLM for a local administrator account is too broad for the requirement. A better design is defining a narrow task at the endpoint, validating parameters, and tying endpoint access rights to the PAM workflow.
 
-## 4. Thử nghiệm mode và cưỡng chế bằng policy là hai việc khác nhau
+## 4. Testing mode and enforcing via policy are two different things
 
-Có thể đặt mode cho phiên hiện tại để học cách ngôn ngữ phản ứng:
+You can set the mode for the current session to learn how the language responds:
 
 ```powershell
 $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
 ```
 
-Đây là phép thử trong phiên. Nó không chứng minh có chính sách cưỡng chế trên máy, và không tạo bảo đảm cho các phiên khác. Tương tự, biến môi trường phục vụ kiểm thử như `__PSLockdownPolicy` không nên được dùng làm cơ chế triển khai bảo mật. Sự phân biệt này được giải thích trong [bài CLM của PowerShell Team](https://devblogs.microsoft.com/powershell/powershell-constrained-language-mode/).
+This is an in-session test. It does not prove an enforcement policy exists on the machine, and provides no guarantee for other sessions. Likewise, testing environment variables such as `__PSLockdownPolicy` must not be used as a security deployment mechanism. This distinction is explained in the [PowerShell Team CLM post](https://devblogs.microsoft.com/powershell/powershell-constrained-language-mode/).
 
-Đối với hệ thống thật, PowerShell tích hợp với application control của Windows. Microsoft hiện ưu tiên App Control for Business, trước đây thường được gọi là WDAC; PowerShell cũng có tích hợp với AppLocker. Dưới policy phù hợp, mã được policy cho phép có thể chạy FullLanguage, còn mã không được tin cậy chịu CLM hoặc bị chặn theo khả năng và lựa chọn policy. Tham khảo [App Control và PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/application-control?view=powershell-7.5) và [hướng dẫn triển khai App Control cho PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/how-to-use-app-control?view=powershell-7.5).
+For real systems, PowerShell integrates with Windows application control. Microsoft now prioritizes App Control for Business, previously commonly known as WDAC; PowerShell also integrates with AppLocker. Under an appropriate policy, policy-allowed code can run in FullLanguage while untrusted code receives CLM or is blocked depending on capabilities and policy choices. Refer to [App Control and PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/application-control?view=powershell-7.5) and [how to use App Control for PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/how-to-use-app-control?view=powershell-7.5).
 
-### Mode phải được hiểu trong đúng ngữ cảnh
+### Mode must be interpreted in the right context
 
-Một script đã được policy cho phép có thể dùng FullLanguage trong khi shell tương tác vẫn bị giới hạn. Vì thế, hai kết quả mode khác nhau không tự động chứng minh policy bị vô hiệu hóa.
+A policy-allowed script can use FullLanguage while the interactive shell remains constrained. Thus, two differing mode outputs do not automatically prove policy is disabled.
 
-Khi ghi bằng chứng, phải xác định:
+When recording evidence, identify:
 
-- Kết quả được lấy ở shell tương tác hay bên trong script.
-- Tệp script nào được chạy, phiên bản nào và vì sao policy tin cậy nó.
-- Engine, host, tài khoản và máy nào thực hiện.
-- Phép thử là ở chế độ audit hay enforce, với những policy nào đang hoạt động.
+- Whether the result came from an interactive shell or inside a script.
+- Which script file ran, which version, and why policy trusts it.
+- Which engine, host, account, and machine executed it.
+- Whether the test is in audit or enforce mode, and which policies are active.
 
-Ví dụ: nếu mục tiêu là kiểm tra shell tương tác của người hỗ trợ, không dùng một script đã được tin cậy để in mode rồi coi đó là mode của người dùng.
+For example, if the goal is checking a support operator's interactive shell, do not run a trusted script to print the mode and treat that as the user's mode.
 
-## 5. Chuẩn bị thực hành trên máy thử nghiệm
+## 5. Preparing hands-on practice on a test machine
 
-Trước khi thử, ghi nhận một hồ sơ nhỏ:
+Before testing, record a small profile:
 
-| Thuộc tính | Ví dụ minh họa |
+| Attribute | Illustrative example |
 | --- | --- |
-| Máy thử nghiệm | `PAM-WIN-LAB01` |
-| Tài khoản | Tài khoản thử nghiệm không quản trị |
-| Mục tiêu | Quan sát hành vi CLM trong một phiên |
-| Loại thử nghiệm | Thử mode thủ công, chưa phải nghiệm thu policy |
-| Phiên PAM | Mã phiên nếu lab đi qua cổng PAM |
-| Dữ liệu | Không dùng mật khẩu hoặc dữ liệu sản xuất |
+| Test machine | `PAM-WIN-LAB01` |
+| Account | Non-administrative test account |
+| Goal | Observe CLM behavior in a single session |
+| Test type | Manual mode demonstration, not policy acceptance |
+| PAM session | Session ID if the lab goes through a PAM gateway |
+| Data | Do not use production passwords or data |
 
-Mở một cửa sổ PowerShell **riêng** cho lab. Nếu dùng Windows PowerShell:
+Open a **separate** PowerShell window for the lab. If using Windows PowerShell:
 
 ```powershell
 powershell.exe -NoLogo -NoProfile
 ```
 
-Nếu máy đã cài PowerShell 7 và đó là engine cần kiểm tra:
+If PowerShell 7 is installed and is the engine to test:
 
 ```powershell
 pwsh.exe -NoLogo -NoProfile
 ```
 
-Chọn đúng engine đã cài và nằm trong phạm vi thử nghiệm; không cần cài thêm engine chỉ để chạy ví dụ. Hai lệnh trên mở phiên tương tác, vì vậy không dùng chúng bên trong một quy trình tự động không có người điều khiển.
+Choose the right engine installed and in test scope; there is no need to install another engine just to run examples. Both commands open interactive sessions, so do not use them inside unattended automated workflows.
 
-Ở phiên mới, ghi nhận:
+In the new session, record:
 
 ```powershell
 $PSVersionTable
@@ -151,22 +151,22 @@ $PID
 $ExecutionContext.SessionState.LanguageMode
 ```
 
-`-NoProfile` giúp giảm ảnh hưởng từ profile khi so sánh kết quả. Nó không phải cơ chế vô hiệu hóa application control và cũng không chứng minh phiên đã bị cưỡng chế CLM.
+`-NoProfile` reduces profile influence when comparing results. It is not a mechanism to disable application control and does not prove the session is already CLM-enforced.
 
-Nếu phiên đã ở ConstrainedLanguage do policy, ghi nhận điều đó và không cố đổi về FullLanguage để chạy lab. Khi ấy, phần thực hành chỉ quan sát hành vi của cấu hình có sẵn.
+If the session is already in ConstrainedLanguage due to policy, note that fact and do not try switching to FullLanguage to run the lab. In that case, the hands-on exercise simply observes the behavior of the existing configuration.
 
-## 6. Lab: quan sát thao tác được phép và thao tác bị hạn chế
+## 6. Lab: observing allowed and restricted operations
 
-### Bước 1: chuyển mode trong phiên lab nếu đang FullLanguage
+### Step 1: switch mode in the lab session if currently FullLanguage
 
 ```powershell
 $ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'
 $ExecutionContext.SessionState.LanguageMode
 ```
 
-Kết quả mong đợi trong phép thử này là `ConstrainedLanguage`.
+The expected result in this test is `ConstrainedLanguage`.
 
-### Bước 2: chạy một tác vụ đọc thông tin
+### Step 2: run a read-only task
 
 ```powershell
 $runningServices = Get-Service |
@@ -176,19 +176,19 @@ $runningServices |
     Select-Object -First 5 -Property Name, Status
 ```
 
-Mục đích là kiểm tra một luồng quản trị đơn giản vẫn hoạt động. Không dùng kết quả này để suy ra rằng tất cả module hoặc script nghiệp vụ đều tương thích.
+The goal is to confirm a simple administrative pipeline still works. Do not use this result to infer all business modules or scripts are compatible.
 
-### Bước 3: kiểm tra lời gọi phương thức ngoài kiểu cho phép
+### Step 3: test calling a method outside allowed types
 
 ```powershell
 [System.IO.File]::Exists("$env:WINDIR\win.ini")
 ```
 
-Trong CLM có thực thi hạn chế, lời gọi phương thức trên kiểu này dự kiến bị từ chối. Ghi lại lỗi thực tế; một định danh thường gặp là `MethodInvocationNotSupportedInConstrainedLanguage`.
+Under CLM with constrained execution, calling a method on this type is expected to be denied. Record the actual error; a commonly seen identifier is `MethodInvocationNotSupportedInConstrainedLanguage`.
 
-Ví dụ chỉ kiểm tra sự tồn tại của một đường dẫn, không sửa nội dung hệ thống. Không đổi sang thao tác đặc quyền nguy hiểm để “chứng minh” CLM.
+This example only checks path existence without modifying system content. Do not switch to dangerous privileged operations to "prove" CLM.
 
-### Bước 4: kiểm tra biên dịch kiểu tùy ý
+### Step 4: test compiling an arbitrary type
 
 ```powershell
 Add-Type -TypeDefinition @'
@@ -199,11 +199,11 @@ public class PamClmDemo
 '@
 ```
 
-Trong CLM có thực thi hạn chế, việc tạo kiểu từ mã C# tùy ý dự kiến không được chấp nhận. Phép thử này không có nghĩa mọi cách dùng `Add-Type` đều giống nhau: khả năng nạp assembly đã được phép cần đối chiếu tài liệu và policy cụ thể.
+Under CLM with constrained execution, creating a type from arbitrary C# code is expected to be rejected. This test does not mean all uses of `Add-Type` behave identically: loading permitted assemblies must be checked against documentation and specific policies.
 
-### Bước 5: ghi kết luận đúng phạm vi
+### Step 5: record an accurately scoped conclusion
 
-Mẫu ghi nhận:
+Sample record:
 
 ```text
 Test type: Manual session demonstration
@@ -216,158 +216,158 @@ Arbitrary type definition: Rejected, actual error attached
 Machine-wide enforcement: Not established by this test
 ```
 
-Đóng phiên lab bằng `exit` khi xong. Không chỉnh profile, policy hệ thống hoặc biến môi trường toàn máy để thực hiện bài thử này. Các ví dụ là kịch bản để người học chạy; chúng không phải tuyên bố rằng máy của bạn đã được kiểm thử.
+Close the lab session with `exit` when done. Do not alter profiles, system policies, or machine-wide environment variables to run this exercise. Examples are scripts for learners to run; they are not claims that your machine has been tested.
 
-## 7. Thiết kế đường đi của một phiên PAM
+## 7. Designing the path of a PAM session
 
-Trong ví dụ hỗ trợ ContosoWorker, có thể thiết kế các bước như sau:
+In the ContosoWorker support example, steps can be designed as follows:
 
 ```mermaid
 flowchart TD
-    A["Người hỗ trợ gửi yêu cầu"] --> B["PAM xác thực và đối chiếu ticket"]
-    B --> C["Cấp truy cập trong cửa sổ JIT"]
-    C --> D["Endpoint quản trị được chỉ định"]
-    D --> E["Lệnh và tham số trong phạm vi"]
-    E --> F["Tác động lên dịch vụ đích"]
-    D --> G["Application control và ngữ cảnh ngôn ngữ"]
+    A["Support operator submits request"] --> B["PAM authenticates and reconciles ticket"]
+    B --> C["Grant access during JIT window"]
+    C --> D["Designated administrative endpoint"]
+    D --> E["In-scope commands and parameters"]
+    E --> F["Operate on target service"]
+    D --> G["Application control and language context"]
     G --> E
-    F --> H["Bằng chứng gắn với người dùng và phiên"]
-    H --> I["Hết hạn, đóng phiên và kiểm tra thu hồi"]
+    F --> H["Evidence tied to user and session"]
+    H --> I["Expire, close session, and verify revocation"]
 ```
 
-Sơ đồ là một thiết kế minh họa. Cần xác minh sản phẩm PAM cụ thể thực hiện việc cấp và thu hồi theo cơ chế nào.
+The diagram is an illustrative design. Verify which mechanisms your specific PAM product uses to grant and revoke access.
 
-### Phân vai cho từng kiểm soát
+### Assigning roles to each control
 
-Trong thiết kế này:
+In this design:
 
-- Quy trình phê duyệt quyết định ai có nhu cầu hợp lệ.
-- JIT quyết định khi nào người đó được truy cập.
-- Endpoint và quyền thực thi quyết định công việc được làm.
-- Application control quyết định mã và công cụ được tin cậy.
-- CLM thu hẹp khả năng ngôn ngữ của mã không được tin cậy.
-- Thu thập bằng chứng giúp giải thích kết quả và điều tra sai lệch.
+- The approval workflow decides who has a valid need.
+- JIT decides when that person gets access.
+- The endpoint and execution privileges decide what work can be performed.
+- Application control decides which code and tools are trusted.
+- CLM narrows language capabilities of untrusted code.
+- Evidence collection explains outcomes and investigates discrepancies.
 
-Hết thời hạn JIT không nên được coi là bằng chứng rằng mọi phiên đang mở đã tự kết thúc. Hãy kiểm thử việc hết hạn với đúng loại phiên, bao gồm cả phiên bị ngắt kết nối rồi kết nối lại, theo cơ chế PAM sử dụng.
+JIT expiration must not be treated as proof that every open session terminated automatically. Test expiration with the exact session type, including disconnected-then-reconnected sessions, per the PAM mechanism in use.
 
-## 8. Script được tin cậy là một phần của phạm vi đặc quyền
+## 8. Trusted scripts are part of the privileged scope
 
-Cho phép một script dùng FullLanguage là một quyết định tin cậy mã. Nhóm vận hành cần biết mã đến từ đâu, ai duyệt thay đổi và phụ thuộc nào được nạp.
+Allowing a script to use FullLanguage is a code-trust decision. Operations must know where the code comes from, who approves changes, and which dependencies are loaded.
 
-Chữ ký Authenticode giúp kiểm tra người ký và tình trạng chữ ký của một tệp; nó không thay thế việc rà soát chức năng. Có thể đọc thông tin chữ ký của script minh họa bằng:
+Authenticode signatures help verify the signer and signature status of a file; they do not replace functional review. Signature information for an illustrative script can be read with:
 
 ```powershell
 Get-AuthenticodeSignature -LiteralPath 'C:\Program Files\Contoso\PAM\Get-AppStatus.ps1' |
     Select-Object -Property Status, StatusMessage, SignerCertificate
 ```
 
-Đường dẫn phải được thay bằng tệp thử nghiệm đã được chuẩn bị. Việc có chữ ký hợp lệ không tự chứng minh policy đang cho phép tệp đó. Xem [about_Signing](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_signing?view=powershell-7.5).
+Replace the path with a prepared test file. Having a valid signature does not automatically prove policy allows that file. See [about_Signing](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_signing?view=powershell-7.5).
 
-### Hồ sơ phê duyệt cho một gói quản trị
+### Approval profile for an administrative package
 
-Một gói được phép trong ví dụ nên có:
+An allowed package in the example should have:
 
-| Hạng mục | Câu hỏi đánh giá |
+| Item | Evaluation question |
 | --- | --- |
-| Chủ sở hữu | Đội nào chịu trách nhiệm khi mã lỗi hoặc cần thu hồi? |
-| Chức năng | Gói chỉ đọc trạng thái hay có thể sửa cấu hình? |
-| Đầu vào | Người dùng có chọn được đường dẫn, máy đích hoặc đoạn mã tùy ý không? |
-| Phụ thuộc | Có nạp module, helper hoặc cấu hình từ vị trí người dùng sửa được không? |
-| Danh tính thực thi | Mã dùng quyền của người gọi hay một danh tính đặc quyền khác? |
-| Tin cậy tệp | Policy nào cho phép gói và dựa trên tiêu chí nào? |
-| Thay đổi | Bản phát hành mới có cần cập nhật quyết định tin cậy không? |
-| Thu hồi | Có thể dừng sử dụng đúng gói này khi phát hiện rủi ro không? |
+| Owner | Which team is accountable if code fails or must be revoked? |
+| Function | Does the package only read status or can it alter configuration? |
+| Inputs | Can users supply arbitrary paths, target machines, or code snippets? |
+| Dependencies | Does it load modules, helpers, or configs from user-writable locations? |
+| Execution identity | Does the code use the caller's privileges or another privileged identity? |
+| File trust | Which policy allows the package and based on what criteria? |
+| Changes | Does a new release require updating the trust decision? |
+| Revocation | Can this specific package be stopped from running when risk is detected? |
 
-Đừng phê duyệt một wrapper có quyền cao chỉ vì tên của nó nghe hẹp. Chẳng hạn, một hàm mang tên “xem trạng thái” nhưng nhận tham số mã lệnh tùy ý không còn là một giao diện chỉ đọc. Đánh giá phải dựa trên toàn bộ đường xử lý đầu vào.
+Do not approve a high-privilege wrapper just because its name sounds narrow. For instance, a function named "view status" that accepts an arbitrary command-string parameter is no longer a read-only interface. Evaluation must inspect the entire input-handling path.
 
-### Phụ thuộc và dot-sourcing
+### Dependencies and dot-sourcing
 
-Không nên giả định chỉ cần cho phép script đầu vào là toàn bộ chuỗi phụ thuộc sẽ chạy đúng. App Control đánh giá các thành phần liên quan; module và manifest cũng cần được xem xét. Microsoft khuyến nghị dùng module để chia sẻ chức năng thay vì dựa vào dot-sourcing trong các trường hợp này. Xem [script enforcement của App Control](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/design/script-enforcement).
+Do not assume allowing the entry-point script makes the whole dependency chain run properly. App Control evaluates related components; modules and manifests must also be reviewed. Microsoft recommends using modules to share functionality rather than relying on dot-sourcing in these scenarios. See [App Control script enforcement](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/design/script-enforcement).
 
-Dot-sourcing đưa định nghĩa vào scope của bên gọi. Khi hai phía có language mode khác nhau, PowerShell có thể từ chối để bảo vệ ranh giới tin cậy. Không sửa lỗi này bằng cách tự động mở rộng sự tin cậy cho mọi helper. Xem [giải thích về dot-source và language mode](https://devblogs.microsoft.com/powershell/powershell-constrained-language-mode-and-the-dot-source-operator/).
+Dot-sourcing imports definitions into the caller's scope. When the two sides have different language modes, PowerShell may reject it to protect trust boundaries. Do not fix this error by automatically broadening trust to every helper. See [explanation of dot-sourcing and language mode](https://devblogs.microsoft.com/powershell/powershell-constrained-language-mode-and-the-dot-source-operator/).
 
-Về vận hành, hãy lập danh sách phụ thuộc trước, quyết định thành phần nào thật sự cần khả năng ngôn ngữ đầy đủ, rồi kiểm thử cả gói với đúng policy dự kiến.
+Operationally, list dependencies first, decide which components truly require full language capabilities, and test the entire package under the exact target policy.
 
-## 9. Triển khai theo vòng kiểm chứng
+## 9. Deploying in verification waves
 
-### Vòng 1: xác định phạm vi tài sản và đường truy cập
+### Wave 1: identify asset scope and access paths
 
-Lập danh sách những đường cần nghiệm thu, chẳng hạn:
+List paths needing acceptance, such as:
 
-- Shell tại máy đích qua phiên quản trị được PAM cấp.
-- PowerShell Remoting đến endpoint đã chỉ định.
-- Script tự động được agent hoặc scheduled task gọi.
-- Công cụ hỗ trợ mở phiên hoặc tiến trình PowerShell khác.
+- Shell on target machine via a PAM-granted admin session.
+- PowerShell Remoting to designated endpoints.
+- Automated scripts invoked by agents or scheduled tasks.
+- Other support tools opening sessions or PowerShell processes.
 
-Chỉ đưa các engine và host thật sự được phép vào danh sách. Một phiên bản không còn được tổ chức hỗ trợ không nên được xem là đường dự phòng mặc định.
+Include only truly permitted engines and hosts in the list. A version no longer supported by the organization should not be treated as a default fallback path.
 
-### Vòng 2: thử policy trên máy đại diện
+### Wave 2: test policies on representative machines
 
-Dùng máy thử nghiệm có phiên bản Windows, engine, module và công cụ quản trị tương ứng với nhóm tài sản thật. Ghi nhận các policy đang hoạt động, thay vì chỉ xem tệp policy dự định triển khai.
+Use test machines matching real asset groups in Windows build, engine, modules, and admin tools. Record the actually active policies rather than only inspecting intended policy files.
 
-Không kết luận audit luôn không làm thay đổi hành vi. Cách PowerShell xử lý audit và tương tác giữa nhiều policy phụ thuộc engine cùng cấu hình thực tế. Vì vậy, phải kiểm thử tập policy đang hiệu lực và đối chiếu hướng dẫn theo phiên bản. Tham khảo [hướng dẫn App Control cho PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/how-to-use-app-control?view=powershell-7.5).
+Do not assume audit mode never alters behavior. How PowerShell handles audit mode and interactions across multiple policies depend on the engine and actual configuration. Therefore, test the effective policy set and check version-specific guidance. Refer to [App Control guidance for PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/security/app-control/how-to-use-app-control?view=powershell-7.5).
 
-### Vòng 3: đánh giá tác động nghiệp vụ
+### Wave 3: assess business impact
 
-Mỗi lỗi của script phải được phân loại:
+Every script failure must be classified:
 
-1. Lỗi quyền truy cập tài nguyên.
-2. Lỗi ngôn ngữ trong CLM.
-3. Tệp hoặc phụ thuộc không được policy cho phép.
-4. Module không tương thích với engine.
-5. Sai endpoint hoặc sai danh tính thực thi.
+1. Resource access permission error.
+2. Language error under CLM.
+3. File or dependency not allowed by policy.
+4. Module incompatible with engine.
+5. Wrong endpoint or wrong execution identity.
 
-Cách phân loại này giúp sửa đúng nguyên nhân. Ví dụ, cho thêm quyền administrator không giải quyết đúng một lỗi kiểu dữ liệu bị CLM hạn chế; cho phép một script FullLanguage cũng không tự tạo quyền đọc tài nguyên mà tài khoản không có.
+This classification fixes the real root cause. For example, adding administrator rights does not properly fix a CLM-restricted data type error; allowing a script FullLanguage also does not create read access to resources the account lacks.
 
-### Vòng 4: enforce và mở rộng có kiểm soát
+### Wave 4: enforce and expand under control
 
-Trước khi mở rộng, nhóm triển khai cần có kết quả chấp nhận, kịch bản khôi phục được thử và kênh truy cập phục hồi theo quy trình tổ chức. Mọi ngoại lệ phải có người chịu trách nhiệm, phạm vi tài sản và ngày hết hạn.
+Before expanding, the deployment team needs passing acceptance results, a tested rollback scenario, and recovery access channels per organizational workflow. Every exception needs an accountable owner, asset scope, and expiration date.
 
-Một ngoại lệ cho script chuyên biệt nên được theo dõi như một khoản cấp quyền mã. Nếu lý do là “cần xử lý mọi sự cố có thể xảy ra”, phạm vi yêu cầu chưa đủ rõ để đánh giá.
+An exception for a specialized script should be tracked like a code privilege grant. If the justification is "need to handle any incident that might occur," the request scope is not yet clear enough to evaluate.
 
-## 10. Ma trận kiểm thử nghiệm thu
+## 10. Acceptance test matrix
 
-Ma trận dưới đây là đề xuất cho tình huống minh họa. Kết quả phải được điền từ phép thử thật.
+The matrix below is proposed for the illustrative scenario. Cells must be populated from real tests.
 
-| Mã | Ngữ cảnh | Phép thử | Tiêu chí đánh giá |
+| ID | Context | Test | Evaluation criterion |
 | --- | --- | --- | --- |
-| T01 | Shell tương tác qua đường PAM được phép | Ghi engine, tài khoản, mode | Khớp baseline cho đường truy cập đó. |
-| T02 | Shell tương tác bị cưỡng chế CLM | Thử phương thức không thuộc kiểu cho phép | Có từ chối phù hợp và ghi được lỗi. |
-| T03 | Công việc hỗ trợ hợp lệ | Xem trạng thái dịch vụ đã định nghĩa | Hoàn thành bằng giao diện được cấp. |
-| T04 | Endpoint giới hạn công việc | Yêu cầu dịch vụ ngoài phạm vi | Bị từ chối bởi kiểm soát phạm vi, không chỉ hy vọng CLM chặn. |
-| T05 | Script đã được policy cho phép | Chạy gói quản trị và phụ thuộc | Đúng chức năng, đúng danh tính, không phát sinh quyền ngoài thiết kế. |
-| T06 | Bản script đã thay đổi | Đánh giá lại trust theo loại rule | Quyết định khớp policy; không mặc định mọi thay đổi đều bị chặn. |
-| T07 | Host hoặc engine khác được cho phép | Lặp lại phép thử tương ứng | Không có đường quản trị bỏ sót kiểm soát. |
-| T08 | Hết hạn truy cập | Thử tiếp tục và tạo lại phiên | Kết quả khớp cơ chế thu hồi đã cam kết. |
-| T09 | Sự kiện đã biết trong lab | Tìm bằng chứng tại nơi thu thập | Liên kết được tài sản, thời gian và phiên. |
-| T10 | Khôi phục cấu hình | Thực hiện kịch bản đã duyệt trên lab | Khôi phục được dịch vụ quản trị và lưu dấu thay đổi. |
+| T01 | Interactive shell via permitted PAM path | Record engine, account, mode | Matches baseline for that access path. |
+| T02 | Interactive shell under CLM enforcement | Attempt method on non-allowlisted type | Appropriately denied and error logged. |
+| T03 | Legitimate support task | View status of defined service | Completes via granted interface. |
+| T04 | Task-constrained endpoint | Request out-of-scope service | Denied by scope control, not merely hoping CLM blocks it. |
+| T05 | Policy-allowed script | Run administrative package and dependencies | Correct function, correct identity, no unintended privileges. |
+| T06 | Modified script version | Re-evaluate trust per rule type | Decision matches policy; do not assume every edit is blocked. |
+| T07 | Other permitted host or engine | Repeat corresponding tests | No admin path misses controls. |
+| T08 | Access expiration | Attempt continuation and session re-creation | Result matches committed revocation mechanism. |
+| T09 | Known event in lab | Locate evidence at collection store | Links asset, timestamp, and session. |
+| T10 | Configuration rollback | Execute approved lab scenario | Restores admin service and preserves change trail. |
 
-T06 cần đặc biệt cẩn thận: rule theo hash và rule theo signer có cách nhận diện khác nhau. Việc một bản cập nhật vẫn được phép có thể đúng thiết kế. Mục tiêu là kiểm tra đúng quyết định tin cậy mong muốn, không áp đặt một kết quả chung cho mọi loại rule.
+T06 deserves special care: hash rules and signer rules identify files differently. Allowing an updated version can be by design. The goal is verifying the intended trust decision rather than forcing one uniform result across all rule types.
 
-Đối với endpoint JEA, cũng cần xem xét nguy cơ từ lệnh có thể tạo runspace mới, chạy mã tùy ý hoặc mở rộng phạm vi endpoint. Đây là yêu cầu thiết kế riêng, không tự được giải quyết bởi CLM. Xem [JEA Security Considerations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/security-considerations).
+For JEA endpoints, also review risks from commands capable of creating new runspaces, running arbitrary code, or escaping endpoint scope. That is a separate design requirement not solved automatically by CLM. See [JEA Security Considerations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/security-considerations).
 
-## 11. Bằng chứng và giám sát phiên
+## 11. Session evidence and monitoring
 
-Nên thu thập ba nhóm bằng chứng cho một phép thử hoặc phiên vận hành:
+Three evidence groups should be collected for a test or operational session:
 
-1. **Yêu cầu và cấp quyền:** người yêu cầu, ticket, phê duyệt, tài sản và thời hạn.
-2. **Ngữ cảnh thực thi:** máy đích, engine, endpoint, danh tính thực thi, mode và policy liên quan.
-3. **Kết quả:** thao tác, đầu vào quan trọng, trạng thái thành công hoặc lỗi, mã phiên và vị trí bằng chứng.
+1. **Request and grant:** requester, ticket, approval, asset, and duration.
+2. **Execution context:** target machine, engine, endpoint, execution identity, mode, and relevant policies.
+3. **Outcome:** operations, key inputs, success or error state, session ID, and evidence location.
 
-Đây là mô hình hồ sơ đề xuất. Không nên đưa mật khẩu, token hoặc dữ liệu bí mật vào phần mô tả lệnh để làm bằng chứng.
+This is a recommended record model. Do not put passwords, tokens, or secrets into command descriptions as evidence.
 
-### Kiểm tra kênh PowerShell
+### Checking PowerShell channels
 
-Có thể liệt kê những kênh PowerShell trên máy bằng lệnh đọc:
+PowerShell channels on a machine can be listed with a read query:
 
 ```powershell
 Get-WinEvent -ListLog '*PowerShell*' |
     Select-Object -Property LogName, IsEnabled, RecordCount
 ```
 
-Khi Script Block Logging đã được cấu hình, PowerShell 7 trên Windows ghi sự kiện 4104 tại `PowerShellCore/Operational`. Windows PowerShell có kênh riêng, thường là `Microsoft-Windows-PowerShell/Operational`; hãy chọn đúng engine. Tham khảo [logging PowerShell trên Windows](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows?view=powershell-7.5).
+When Script Block Logging is configured, PowerShell 7 on Windows logs event 4104 under `PowerShellCore/Operational`. Windows PowerShell has its own channel, typically `Microsoft-Windows-PowerShell/Operational`; choose the right engine. Refer to [PowerShell logging on Windows](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows?view=powershell-7.5).
 
-Ví dụ truy vấn trên máy lab dùng PowerShell 7:
+Query example on a lab machine using PowerShell 7:
 
 ```powershell
 $since = (Get-Date).AddMinutes(-15)
@@ -380,68 +380,68 @@ Get-WinEvent -FilterHashtable @{
     Select-Object -Property TimeCreated, Id, RecordId, Message
 ```
 
-Lệnh này không bật logging. Không có kết quả có thể do chưa phát sinh sự kiện, sai kênh, chưa bật cấu hình, hết thời gian lưu hoặc thiếu quyền đọc. Hãy dùng một sự kiện lab đã biết để kiểm tra luồng thu thập thay vì suy ra “không có log nghĩa là không có hoạt động”.
+This command does not enable logging. Empty results can stem from no events occurring, wrong channel, disabled config, expired retention, or missing read permissions. Use a known lab event to verify the collection pipeline rather than concluding "no logs means no activity."
 
-### Diễn giải sự kiện application control
+### Interpreting application control events
 
-Thông điệp quyết định về một tệp script cần được đối chiếu với hành vi thật của script host. Một sự kiện nói tệp không được cho phép không nhất thiết chứng minh mọi dòng script đã bị ngăn chạy; host có thể áp dụng hạn chế thay cho việc chặn hoàn toàn. Microsoft lưu ý điều này trong [script enforcement với App Control](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/design/script-enforcement).
+Decision messages about a script file must be reconciled against actual script host behavior. An event saying a file was not allowed does not necessarily prove every line of the script was prevented from running; the host may apply restrictions instead of a complete block. Microsoft notes this in [script enforcement with App Control](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/design/script-enforcement).
 
-Khi điều tra, nối sự kiện theo thời gian, máy đích, đường dẫn tệp, danh tính và phiên PAM. Một ảnh chụp dòng `ConstrainedLanguage` chỉ mô tả một điểm kiểm tra, chưa đủ chứng minh toàn bộ phiên được giới hạn đúng yêu cầu.
+When investigating, link events by timestamp, target machine, file path, identity, and PAM session. A screenshot showing `ConstrainedLanguage` describes a single checkpoint; it is not enough to prove the entire session was restricted as required.
 
-## 12. Tình huống thiết kế: hỗ trợ dịch vụ ContosoWorker
+## 12. Design scenario: supporting the ContosoWorker service
 
-Đội vận hành có nhu cầu sau:
+Operations has the following needs:
 
-- Xem trạng thái ContosoWorker trên một nhóm máy ứng dụng.
-- Được khởi động lại đúng dịch vụ đó khi ticket cho phép.
-- Chỉ truy cập trong cửa sổ 20 phút.
-- Có bằng chứng ai yêu cầu, ai thực hiện và kết quả ra sao.
+- View ContosoWorker status on a group of application servers.
+- Restart only that service when a ticket permits.
+- Access only during a 20-minute window.
+- Have evidence of who requested, who executed, and the outcome.
 
-### Thiết kế ban đầu
+### Initial design
 
-Nhóm cấp local administrator trong 20 phút và bật CLM cho shell. Thiết kế này mới thu hẹp được một phần khả năng ngôn ngữ. Nó chưa thể hiện rõ tại sao người dùng không được tác động các dịch vụ khác bằng quyền administrator đang có.
+The team grants local administrator for 20 minutes and turns on CLM for the shell. This design narrows only part of the language capability. It does not clearly show why the user cannot affect other services using the administrator privileges they hold.
 
-### Thiết kế được thu hẹp
+### Narrowed design
 
-Trong phương án minh họa được điều chỉnh:
+In the adjusted illustrative approach:
 
-1. Người dùng xác thực bằng danh tính cá nhân tại PAM.
-2. Ticket xác định nhóm máy và công việc cụ thể.
-3. Người dùng được tiếp cận endpoint đã định nghĩa trong cửa sổ cho phép.
-4. Endpoint cung cấp thao tác đọc và thao tác khởi động lại có phạm vi dịch vụ cố định.
-5. Danh tính thực thi chỉ có quyền mà công việc yêu cầu.
-6. Gói mã phục vụ endpoint được quản lý thay đổi và được policy đánh giá.
-7. Shell hoặc mã không được tin cậy chịu hạn chế theo baseline application control.
-8. Kết quả thao tác được gắn với người dùng và phiên; hết hạn được kiểm thử riêng.
+1. User authenticates with an individual identity at PAM.
+2. Ticket specifies machine group and specific task.
+3. User accesses the defined endpoint within the permitted window.
+4. Endpoint exposes read and restart operations with a fixed service scope.
+5. Execution identity holds only the permissions the task requires.
+6. Code packages serving the endpoint are change-managed and evaluated by policy.
+7. Untrusted shells or code are constrained per application control baseline.
+8. Operation outcomes tie to user and session; expiration is tested separately.
 
-Không phải mọi tổ chức đều triển khai giống nhau. Giá trị của phương án là có thể chỉ ra kiểm soát chịu trách nhiệm cho từng yêu cầu, thay vì gán tất cả yêu cầu cho CLM.
+Not every organization deploys identically. The value of the approach is pointing out which control owns each requirement rather than assigning every requirement to CLM.
 
-### Ngoại lệ cần xử lý
+### Exceptions to handle
 
-Giả sử gói chẩn đoán của nhà cung cấp cần FullLanguage. Nhóm cần đánh giá chức năng của gói, phụ thuộc, phạm vi tài sản và danh tính thực thi. Việc mở FullLanguage cho gói không kéo theo quyền mở shell tự do cho người dùng.
+Suppose a vendor diagnostic package requires FullLanguage. The team must evaluate the package's functionality, dependencies, asset scope, and execution identity. Allowing FullLanguage for the package does not imply opening an unrestricted shell for users.
 
-Hồ sơ ngoại lệ phải trả lời được: gói nào được phép, ai sở hữu, ai có thể thay đổi nó, khi nào hết hiệu lực và cách thu hồi. Nếu không xác định được một trong những điểm này, ngoại lệ khó kiểm toán và khó xử lý khi có sự cố.
+The exception record must answer: which package is allowed, who owns it, who can modify it, when it expires, and how to revoke it. If any of these items is undefined, the exception is hard to audit and hard to handle in an incident.
 
-## 13. Chẩn đoán các sai lệch thường gặp
+## 13. Diagnosing common discrepancies
 
-| Hiện tượng | Điều cần kiểm tra | Cách xử lý phù hợp |
+| Symptom | What to check | Appropriate remediation |
 | --- | --- | --- |
-| Chỉ phiên được sửa thủ công có CLM | Có application control thực thi hay mới thử trong phiên? | Ghi nhận đúng loại thử nghiệm và kiểm tra policy triển khai. |
-| Script tin cậy báo FullLanguage | Mode được lấy trong script hay shell? | Đối chiếu ngữ cảnh và quyết định trust trước khi kết luận. |
-| Script có chữ ký vẫn không chạy như mong muốn | Chữ ký, rule cho phép, dependency và engine | Sửa thành phần thiếu hoặc sai, rồi kiểm thử lại gói. |
-| Lỗi method invocation | Kiểu và thao tác có nằm ngoài khả năng CLM? | Dùng giao diện quản trị phù hợp hoặc đánh giá nhu cầu tin cậy mã. |
-| Lỗi access denied | Token, ACL và tài nguyên đích | Xử lý quyền theo công việc, không coi đây mặc định là lỗi CLM. |
-| Lỗi dot-source | Hai thành phần có cùng ngữ cảnh tin cậy không? | Rà soát thiết kế module và phụ thuộc. |
-| Không đọc được biến mode ở endpoint hạn chế | Có phải NoLanguage hoặc RestrictedLanguage? | Dùng hồ sơ cấu hình và phép thử phù hợp endpoint. |
-| Vẫn sửa được tài nguyên ngoài ticket | Quyền hoặc phạm vi endpoint có quá rộng? | Thu hẹp quyền và giao diện công việc. |
-| Không thấy sự kiện ở nơi tập trung | Kênh nguồn, cấu hình, quyền đọc, forwarding và thời gian | Kiểm tra một sự kiện lab từ nguồn tới đích. |
-| Cửa sổ JIT hết hạn nhưng phiên còn hoạt động | Cơ chế thu hồi thực tế đối với phiên đó | Điều chỉnh quy trình hoặc cấu hình PAM dựa trên phép thử. |
+| Only manually modified sessions show CLM | Is application control enforcing or was it only an in-session test? | Record exact test type and inspect deployed policies. |
+| Trusted script reports FullLanguage | Was mode read inside the script or the shell? | Reconcile context and trust decision before concluding. |
+| Signed script still fails to run as expected | Signature, allow rule, dependencies, and engine | Fix missing or wrong component, then re-test package. |
+| Method invocation error | Are type and operation outside CLM capabilities? | Use an appropriate admin interface or assess code-trust need. |
+| Access denied error | Token, ACLs, and target resource | Fix task permissions; do not assume this is a CLM error by default. |
+| Dot-source error | Do both components share the same trust context? | Review module and dependency design. |
+| Cannot read mode variable on restricted endpoint | Is it NoLanguage or RestrictedLanguage? | Use configuration profile and tests matching the endpoint. |
+| Still able to modify out-of-ticket resources | Are privileges or endpoint scope too broad? | Narrow permissions and task interface. |
+| Events missing centrally | Source channel, config, read rights, forwarding, and clock | Trace one lab event from source to destination. |
+| JIT window expired yet session still active | Actual revocation mechanism for that session | Adjust PAM workflow or config based on testing. |
 
-Nguyên tắc xử lý là sửa lớp kiểm soát gây ra sai lệch. Không dùng một ngoại lệ rộng ở lớp khác để che lỗi, vì khi đó kết quả có thể hết lỗi kỹ thuật nhưng vẫn không đáp ứng yêu cầu truy cập.
+The troubleshooting principle is to fix the control layer causing the discrepancy. Do not add a broad exception at another layer to mask errors, as technical errors may disappear while access requirements remain unmet.
 
-## 14. Hồ sơ nghiệm thu đề xuất
+## 14. Recommended acceptance record
 
-Một hồ sơ cho nhóm máy Windows PAM có thể dùng mẫu:
+A record for a Windows PAM machine group can use this template:
 
 ```text
 Asset group:
@@ -465,6 +465,6 @@ Exception owner and expiry, if any:
 Reviewer and review time:
 ```
 
-Chỉ đánh dấu đạt khi bằng chứng trả lời được ba vấn đề riêng: người dùng vào đúng phạm vi được duyệt, công việc được giới hạn đúng thiết kế, và các khả năng ngôn ngữ bị hạn chế hoạt động đúng trên đường thực thi cần bảo vệ.
+Mark as passed only when evidence answers three separate questions: the user entered only the approved scope, the task is constrained as designed, and restricted language capabilities work properly on the execution paths needing protection.
 
-CLM có giá trị trong Windows PAM khi nằm trong một thiết kế có policy cưỡng chế, quản lý mã được tin cậy, quyền tối thiểu và khả năng truy vết. Một dòng hiển thị mode là điểm khởi đầu để kiểm tra thiết kế đó, không phải toàn bộ kết quả nghiệm thu.
+CLM brings value in Windows PAM when situated inside a design featuring enforced policy, trusted-code management, least privilege, and traceability. A single line displaying mode is the starting point for checking that design, not the entirety of acceptance.

@@ -1,190 +1,190 @@
 # Application identity
 
-## 1. Ứng dụng cũng cần một danh tính
+## 1. Applications also need an identity
 
-**Application identity** là danh tính bảo mật dùng để nhận diện một ứng dụng khi nó tương tác với hệ thống khác. Danh tính này giúp API, cơ sở dữ liệu hoặc dịch vụ hạ tầng xác định ứng dụng nào đang yêu cầu truy cập và áp dụng quyền phù hợp.
+**Application identity** is a security identity used to identify an application when it interacts with other systems. This identity helps APIs, databases, or infrastructure services determine which application is requesting access and apply appropriate permissions.
 
-Ví dụ, dịch vụ lập hóa đơn cần đọc đơn hàng và ghi hóa đơn. Nó không nên đăng nhập bằng tài khoản cá nhân của lập trình viên hay dùng chung một tài khoản quản trị với các dịch vụ khác. Hệ thống cần nhận ra một principal dành cho dịch vụ lập hóa đơn và chỉ cấp những quyền phục vụ công việc đó.
+For example, an invoicing service needs to read orders and write invoices. It should not sign in using a developer's personal account or share an administrative account with other services. The system needs to recognize a principal dedicated to the invoicing service and grant only the permissions required for that job.
 
-Application identity thuộc phạm vi workload identity: chương trình đang chạy có thể cần chứng minh danh tính mà không có con người trực tiếp nhập mật khẩu. Một ứng dụng có thể có nhiều thành phần, môi trường và bản sao đang chạy; cách phân chia identity phải phản ánh ranh giới bảo mật thực tế.
+Application identity falls within the scope of workload identity: a running program may need to prove its identity without a human directly entering a password. An application can have multiple components, environments, and running replicas; how identities are divided must reflect actual security boundaries.
 
-Danh tính ứng dụng không đơn thuần là tên sản phẩm, tên thư mục hoặc tên container. Những nhãn đó chỉ có giá trị bảo mật khi được nền tảng xác minh và liên kết với một principal theo quy tắc tin cậy.
+Application identity is not simply a product name, directory name, or container name. Those labels carry security value only when verified by the platform and linked to a principal under trust rules.
 
-## 2. Tách định danh, credential và quyền
+## 2. Separating identifier, credential, and permission
 
-Ba thành phần thường bị nhầm lẫn khi cấu hình ứng dụng:
+Three components are commonly confused when configuring applications:
 
-| Thành phần | Vai trò | Ví dụ khái niệm |
+| Component | Role | Conceptual example |
 | --- | --- | --- |
-| Identity hoặc principal | Chủ thể được hệ thống nhận diện | Danh tính của dịch vụ lập hóa đơn ở production |
-| Credential hoặc bằng chứng xác thực | Giúp chứng minh quyền sử dụng identity | Chữ ký bằng khóa riêng, credential do nền tảng cấp hoặc token được liên kết tin cậy |
-| Authorization policy | Quyết định identity được làm gì | Đọc đơn hàng của một hệ thống và ghi hóa đơn vào kho được chỉ định |
+| Identity or principal | Subject recognized by the system | The identity of the invoicing service in production |
+| Credential or authentication proof | Proves the right to use the identity | Private-key signature, platform-issued credential, or trusted federated token |
+| Authorization policy | Decides what the identity may do | Read orders from one system and write invoices to a designated store |
 
-Client ID hay principal ID thường là định danh, không phải bí mật đủ để chứng minh ứng dụng. Ngược lại, client secret, khóa riêng hoặc token truy cập có thể là credential cần được bảo vệ.
+A Client ID or principal ID is typically an identifier, not a secret sufficient to prove the application. Conversely, a client secret, private key, or access token may be a credential that must be protected.
 
-Thay credential không nhất thiết tạo identity mới. Một ứng dụng có thể thay khóa để giữ cùng principal và cùng quyền. Ngược lại, tạo một principal khác nhưng sao chép toàn bộ credential và quyền rộng từ principal cũ không tạo ra sự cô lập có ý nghĩa.
+Rotating a credential does not necessarily create a new identity. An application can rotate keys while keeping the same principal and permissions. Conversely, creating another principal while copying all credentials and broad permissions from the old principal creates no meaningful isolation.
 
-Một access token thường là bằng chứng sử dụng quyền trong một khoảng thời gian và dành cho bên nhận cụ thể. Nó không thay thế toàn bộ hồ sơ quản trị của application identity, chẳng hạn chủ sở hữu, mục đích sử dụng, trạng thái và lịch sử cấp quyền.
+An access token is typically proof of permission usage for a time period and intended for a specific recipient. It does not replace the full governance record of an application identity, such as owner, purpose, status, and permission grant history.
 
-## 3. Những lớp đối tượng có thể xuất hiện
+## 3. Object layers that may appear
 
-Tùy nền tảng, khái niệm “ứng dụng” có thể được thể hiện bằng nhiều đối tượng:
+Depending on the platform, the concept of an “application” may be represented by multiple objects:
 
-| Lớp | Câu hỏi cần trả lời |
+| Layer | Question to answer |
 | --- | --- |
-| Đăng ký ứng dụng | Đây là ứng dụng logic nào, dùng giao thức gì? |
-| Principal tại một phạm vi quản trị | Ứng dụng được đại diện như thế nào trong tenant hoặc hệ thống này? |
-| Workload đang chạy | Tiến trình hoặc môi trường nào được phép sử dụng principal đó? |
-| Credential | Bằng chứng nào còn hiệu lực và được phát hành bằng cách nào? |
-| Gán quyền | Principal được truy cập những tài nguyên nào? |
+| Application registration | What logical application is this, and what protocols does it use? |
+| Principal within an administrative scope | How is the application represented in this tenant or system? |
+| Running workload | Which process or environment is allowed to use that principal? |
+| Credential | Which proof is currently valid and how is it issued? |
+| Permission assignment | Which resources is the principal allowed to access? |
 
-Ví dụ về thuật ngữ của một sản phẩm: Microsoft Entra phân biệt application object ở home tenant và service principal đại diện cho ứng dụng trong một tenant. Không nên dùng app/client ID và object ID của các đối tượng này như những giá trị có thể thay thế nhau. [Microsoft Learn: Application and service principal objects](https://learn.microsoft.com/en-us/entra/identity-platform/app-objects-and-service-principals)
+An example of one product's terminology: Microsoft Entra distinguishes between the application object in the home tenant and the service principal representing the application in a tenant. One should not treat the app/client ID and object ID of these objects as interchangeable values. [Microsoft Learn: Application and service principal objects](https://learn.microsoft.com/en-us/entra/identity-platform/app-objects-and-service-principals)
 
-Tên đối tượng và quan hệ cụ thể khác nhau giữa các nền tảng. Khi tích hợp, cần xác định chính xác ID nào được dùng để xác thực, ID nào dùng khi gán quyền và ID nào xuất hiện trong token hoặc audit log.
+Specific object names and relationships differ across platforms. During integration, clearly identify which ID is used for authentication, which ID is used when assigning permissions, and which ID appears in tokens or audit logs.
 
-Một ứng dụng đa tenant cũng không mặc nhiên nhận cùng quyền tại mọi tenant. Việc tồn tại đối tượng đại diện và việc được cấp quyền truy cập tài nguyên là hai quyết định riêng của từng phạm vi quản trị.
+A multi-tenant application also does not automatically receive the same permissions in every tenant. The existence of a representative object and the granting of resource access permissions are two separate decisions within each administrative scope.
 
-## 4. Chọn ranh giới cho application identity
+## 4. Choosing boundaries for application identity
 
-Nếu mọi dịch vụ đều dùng một principal `backend-admin`, hệ thống khó giới hạn tác động khi một dịch vụ bị xâm nhập. Audit log cũng không thể hiện rõ ứng dụng nghiệp vụ nào thực sự thực hiện thao tác.
+If all services share a single `backend-admin` principal, the system struggles to limit impact when one service is compromised. Audit logs also cannot clearly show which business application actually performed an operation.
 
-Một phương án minh họa là tách theo chức năng và môi trường:
+An illustrative approach is separating by function and environment:
 
-| Principal logic | Công việc | Giới hạn mong muốn |
+| Logical principal | Job | Desired boundary |
 | --- | --- | --- |
-| `billing-api-prod` | Xử lý hóa đơn production | Đọc dữ liệu đơn hàng cần thiết và ghi kho hóa đơn production |
-| `billing-api-test` | Kiểm thử tính năng lập hóa đơn | Chỉ truy cập tài nguyên test |
-| `invoice-export-prod` | Xuất báo cáo hóa đơn | Đọc tập dữ liệu xuất báo cáo, không sửa hóa đơn |
-| `deployment-pipeline-prod` | Triển khai phiên bản ứng dụng | Quyền triển khai được kiểm soát, không mặc nhiên là quyền nghiệp vụ runtime |
+| `billing-api-prod` | Production invoicing | Read required order data and write to the production invoice store |
+| `billing-api-test` | Invoicing feature testing | Access test resources only |
+| `invoice-export-prod` | Exporting invoice reports | Read report export dataset, do not modify invoices |
+| `deployment-pipeline-prod` | Deploying application versions | Controlled deployment permissions, not implicitly runtime business permissions |
 
-Các tên trong bảng chỉ minh họa cách đặt ranh giới. Chính sách thực tế cần được gắn với định danh mà hệ thống xác minh, không chỉ so khớp tên hiển thị có thể đổi.
+The names in the table only illustrate boundary placement. Actual policies must bind to identifiers verified by the system, rather than matching mutable display names.
 
-Không nhất thiết tạo một principal lâu dài cho từng replica. Các replica cùng vai trò có thể chia sẻ identity logic nếu phù hợp mô hình tin cậy, trong khi vẫn có thông tin instance riêng để điều tra. Trường hợp có yêu cầu cô lập mạnh hơn, cần phân chia danh tính hoặc ràng buộc credential tương ứng.
+It is not necessary to create a long-lived principal for each replica. Replicas with the same role can share a logical identity if it fits the trust model, while still maintaining separate instance details for investigation. Where stronger isolation is required, split identities or bind credentials accordingly.
 
-IP, tên máy và image tag thường thay đổi khi autoscale hoặc triển khai lại. Chúng có thể là dữ liệu hỗ trợ, nhưng không nên tự trở thành bằng chứng duy nhất rằng một tiến trình được nhận application identity có đặc quyền.
+IPs, hostnames, and image tags frequently change during autoscaling or redeployment. They can serve as supporting data, but should not alone become the sole proof that a process may receive a privileged application identity.
 
-## 5. Ứng dụng chứng minh danh tính bằng cách nào?
+## 5. How does an application prove its identity?
 
-Cơ chế xác thực phụ thuộc nền tảng và giao thức, nhưng có thể nhận diện các hướng chính:
+Authentication mechanisms depend on the platform and protocol, though main patterns can be identified:
 
-| Hướng | Cách chứng minh khái quát | Điều phải quản lý |
+| Approach | General proof method | Items to manage |
 | --- | --- | --- |
-| Shared secret | Ứng dụng trình bày bí mật đã được cấp | Phân phối, lưu giữ, thay thế và thu hồi secret |
-| Khóa bất đối xứng hoặc chứng thư | Chứng minh khả năng sử dụng khóa riêng | Bảo vệ khóa, tin cậy bên cấp và vòng đời chứng thư |
-| Identity do nền tảng quản lý | Nền tảng liên kết workload được phép với principal và cấp credential | Quyền gắn identity, tính tin cậy của môi trường chạy và endpoint cấp credential |
-| Federation | Chấp nhận bằng chứng từ một issuer bên ngoài theo điều kiện đã cấu hình | Issuer, subject, audience và điều kiện ánh xạ đúng workload |
+| Shared secret | Application presents an issued secret | Distribution, storage, rotation, and revocation of the secret |
+| Asymmetric keys or certificates | Proving ability to use the private key | Key protection, trusting the issuer, and certificate lifecycle |
+| Platform-managed identity | Platform associates an authorized workload with a principal and issues credentials | Permission to attach identities, trustworthiness of runtime environment, and credential issuance endpoint |
+| Federation | Accepting evidence from an external issuer under configured conditions | Issuer, subject, audience, and conditions mapping to the right workload |
 
-Trong OAuth 2.0, client credentials cho phép client xin access token bằng credential của nó hoặc cách xác thực được hỗ trợ để truy cập theo quyền đã sắp xếp trước. Grant này dành cho confidential client; không phải cách đặt client secret vào mã JavaScript hoặc ứng dụng người dùng rồi xem đó là bí mật an toàn. [RFC 6749, mục 4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)
+In OAuth 2.0, client credentials allow a client to request an access token using its own credentials or supported authentication to access pre-arranged permissions. This grant is for confidential clients; it is not a reason to embed a client secret in JavaScript or user-facing apps and treat it as a safe secret. [RFC 6749, section 4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4)
 
-Một luồng sử dụng identity có thể được hình dung như sau:
+An identity usage flow can be envisioned as follows:
 
 ```text
-Workload được triển khai trong môi trường được cho phép
-  -> nền tảng hoặc dịch vụ danh tính xác minh điều kiện nhận identity
-  -> workload nhận bằng chứng hoặc token có giới hạn
-  -> workload trình bày bằng chứng cho tài nguyên đích
-  -> bên nhận xác minh danh tính và kiểm tra quyền
+Workload deployed in an authorized environment
+  -> platform or identity service verifies identity eligibility conditions
+  -> workload receives scoped proof or token
+  -> workload presents proof to target resource
+  -> receiving party verifies identity and checks permissions
 ```
 
-Việc ứng dụng không giữ một mật khẩu tĩnh trong file cấu hình không có nghĩa nó không còn credential hoặc không còn ranh giới tin cậy. Credential vẫn có thể tồn tại trong bộ nhớ, được cấp qua endpoint của nền tảng hoặc được tạo từ một khóa cần bảo vệ.
+An application not holding a static password in a configuration file does not mean it has no credentials or no trust boundaries left. Credentials may still reside in memory, be issued through a platform endpoint, or derive from a key that requires protection.
 
-Google Cloud khuyến nghị ưu tiên phương thức thay thế phù hợp để tránh các service account key do người dùng tự quản lý khi có thể, vì key bị lộ có thể được dùng để hành động bằng quyền của service account. Đây là một ví dụ cụ thể cho mục tiêu giảm phân phối credential dài hạn. [Google Cloud: Best practices for managing service account keys](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys)
+Google Cloud recommends preferring suitable alternatives to avoid user-managed service account keys whenever possible, because a leaked key can be used to act with the service account's permissions. This is a concrete example of reducing distribution of long-lived credentials. [Google Cloud: Best practices for managing service account keys](https://docs.cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys)
 
-## 6. Vấn đề khởi tạo niềm tin
+## 6. The problem of establishing initial trust
 
-Một câu hỏi quan trọng là: trước khi ứng dụng có credential, hệ thống biết nó được nhận identity nào bằng cách nào?
+A critical question is: before an application has a credential, how does the system know which identity it is allowed to receive?
 
-Nếu chỉ cần gửi tên `billing-api-prod` để nhận token production, kẻ tấn công có thể tự gửi cùng tên. Hệ thống cần một cơ sở tin cậy như danh tính môi trường chạy, kết quả kiểm chứng workload hoặc bằng chứng từ issuer đã cấu hình.
+If sending the name `billing-api-prod` is enough to obtain a production token, an attacker can send the same name. The system needs a trust basis such as runtime environment identity, workload attestation results, or evidence from a configured issuer.
 
-Trong mô hình federation cho pipeline, chính sách có thể yêu cầu bằng chứng thuộc đúng tổ chức, repository, môi trường triển khai và audience. Chỉ tin issuer chung của cả nền tảng mà không giới hạn subject hoặc ngữ cảnh có thể khiến một workload khác cũng nhận được quyền production.
+In a federation model for pipelines, policy may require evidence belonging to the exact organization, repository, deployment environment, and audience. Trusting the platform's general issuer without restricting subject or context can allow another workload to receive production permissions.
 
-Trong môi trường container, một nhãn hoặc service account name có thể tham gia quyết định ánh xạ. Nhưng cần kiểm soát ai được triển khai workload với thuộc tính đó, ai được gắn identity và ai có thể lấy credential. Thuộc tính do bên không tin cậy tự đặt không tự trở thành bằng chứng đủ mạnh.
+In container environments, a label or service account name may participate in mapping decisions. However, it is necessary to control who can deploy workloads with that attribute, who can bind identities, and who can fetch credentials. Attributes set by untrusted parties do not automatically constitute strong evidence.
 
-SPIFFE cung cấp một cách biểu diễn danh tính workload bằng SPIFFE ID và tài liệu có thể xác minh gọi là SVID, với dạng X.509 hoặc JWT. Identity và tài liệu chứng minh identity là các khái niệm riêng trong mô hình này. [SPIFFE Concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/)
+SPIFFE provides a way to represent workload identity with a SPIFFE ID and a verifiable document called an SVID, in X.509 or JWT format. Identity and identity-proving documents are distinct concepts in this model. [SPIFFE Concepts](https://spiffe.io/docs/latest/spiffe-about/spiffe-concepts/)
 
-Điểm cần rút ra khi thiết kế không nằm ở việc sao chép một tên URI. Cần xác định ai có thẩm quyền cấp bằng chứng, workload nào được nhận, bên nhận tin thẩm quyền đó bằng cách nào và điều kiện nào có thể bị người khác thao túng.
+The takeaway when designing does not lie in copying a URI name. You must determine who has authority to issue evidence, which workloads may receive it, how the receiving party trusts that authority, and which conditions could be manipulated by others.
 
-## 7. App-only và quyền được ủy quyền từ người dùng
+## 7. App-only and user-delegated permissions
 
-Một ứng dụng có thể hoạt động bằng quyền của chính nó hoặc trong ngữ cảnh được ủy quyền từ người dùng. Hai trường hợp cần được phân biệt ở chính sách và audit:
+An application can operate with its own permissions or within a user-delegated context. The two cases must be distinguished in policy and auditing:
 
-| Trường hợp | Ngữ cảnh danh tính | Ví dụ |
+| Case | Identity context | Example |
 | --- | --- | --- |
-| App-only | Quyền được cấp cho ứng dụng theo mô hình áp dụng | Job đối soát chạy mỗi đêm |
-| Delegated | Ứng dụng tham gia sử dụng quyền trong ngữ cảnh người dùng | Nhân viên mở ứng dụng để xem hóa đơn được phép xem |
+| App-only | Permissions granted to the application under the applicable model | Nightly reconciliation job |
+| Delegated | Application participates in using permissions in a user context | Employee opens the application to view permitted invoices |
 
-Một job app-only không cần giả tạo một tài khoản người dùng tên “robot” rồi đăng nhập bằng mật khẩu của tài khoản đó. Cũng không nên suy luận có người dùng đã thực hiện MFA chỉ vì ứng dụng nhận được token hợp lệ.
+An app-only job does not need to fabricate a user account named `"robot"` and sign in with that account's password. Nor should one infer that a user performed MFA merely because the application received a valid token.
 
-Ở luồng delegated, việc người dùng có quyền rộng không đồng nghĩa ứng dụng được nhận toàn bộ quyền đó. API phải thực thi cả giới hạn của credential và chính sách áp dụng cho người dùng, client, tenant và tài nguyên.
+In delegated flows, a user having broad permissions does not mean the application automatically receives all of those permissions. APIs must enforce both credential limits and policies applicable to the user, client, tenant, and resource.
 
-Nếu một dịch vụ backend nhận request rồi gọi dịch vụ khác bằng identity của chính nó, bên nhận có thể chỉ thấy quyền của backend. Backend không được vô tình trở thành công cụ để người dùng quyền thấp thực hiện thao tác vượt quyền. Cần kiểm tra yêu cầu đầu vào và dùng cơ chế truyền hoặc trao đổi ngữ cảnh ủy quyền phù hợp khi nghiệp vụ đòi hỏi.
+If a backend service receives a request and calls another service using only its own identity, the receiving party may see only the backend's permissions. The backend must not inadvertently become a tool for low-privileged users to perform over-privileged operations. Input requests must be checked and appropriate authorization context propagation or exchange mechanisms used when business logic demands it.
 
-## 8. Phân quyền cho ứng dụng theo công việc
+## 8. Authorizing the application by job
 
-Với dịch vụ lập hóa đơn, nhóm thiết kế có thể bắt đầu từ các nhu cầu cụ thể:
+For the invoicing service, the design team can start from concrete requirements:
 
 ```text
-Ứng dụng: billing-api-prod
+Application: billing-api-prod
 
-Cần:
-  đọc các trường đơn hàng dùng để lập hóa đơn
-  tạo và cập nhật hóa đơn trong phạm vi được giao
-  ghi sự kiện xử lý vào nơi được chỉ định
+Needs:
+  read order fields used for invoicing
+  create and update invoices within assigned scope
+  write processing events to designated location
 
-Không có nhu cầu:
-  quản trị người dùng
-  thay đổi chính sách IAM
-  đọc secret của dịch vụ khác
-  truy cập dữ liệu test và production bằng cùng credential
+Does not need:
+  user administration
+  modifying IAM policies
+  reading other services' secrets
+  accessing test and production data with the same credential
 ```
 
-Đây là bản mô tả nhu cầu, không phải cú pháp policy của một nhà cung cấp. Sau đó cần chuyển từng nhu cầu thành action, resource và điều kiện mà nền tảng thực thi được.
+This is a requirements description, not a provider's policy syntax. Each requirement must then be translated into actions, resources, and conditions enforceable by the platform.
 
-Có identity hợp lệ không thay thế kiểm tra quyền ở mức đối tượng. Nếu ứng dụng được phục vụ nhiều tenant, API vẫn cần kiểm tra tài nguyên đang truy cập thuộc tenant nào và principal được phép làm gì tại đó.
+Having a valid identity does not replace object-level permission checks. If the application serves multiple tenants, the API still needs to verify which tenant owns the accessed resource and what the principal is permitted to do there.
 
-Quyền thay đổi credential, thêm liên kết federation, gắn identity vào workload hoặc triển khai mã mới dưới identity có đặc quyền đều nhạy cảm. Một người không có quyền đọc dữ liệu trực tiếp nhưng có thể triển khai mã tùy ý bằng principal đọc dữ liệu vẫn có thể đạt được khả năng tương đương.
+Permissions to alter credentials, add federation links, attach identities to workloads, or deploy new code under a privileged identity are all sensitive. Someone lacking direct data-read permissions who can deploy arbitrary code under a data-reading principal can still achieve equivalent access.
 
-Vì vậy, đánh giá quyền ứng dụng cần bao gồm cả đường quản trị identity và pipeline triển khai, thay vì chỉ liệt kê các role gắn ở resource server.
+Therefore, evaluating application permissions must include identity administration paths and deployment pipelines, rather than listing only roles attached at the resource server.
 
-## 9. Quản lý vòng đời application identity
+## 9. Application identity lifecycle management
 
-Application identity cần có chủ sở hữu và mục đích rõ ràng ngay từ khi tạo. Một hồ sơ quản trị hữu ích có thể ghi nhận tên logic, principal ID, môi trường, nhóm chịu trách nhiệm, tài nguyên được cấp quyền và cơ chế xác thực.
+An application identity needs a clear owner and purpose from creation. A useful governance record may track logical name, principal ID, environment, owning team, authorized resources, and authentication mechanism.
 
-| Giai đoạn | Việc cần thực hiện |
+| Stage | Tasks to perform |
 | --- | --- |
-| Tạo mới | Xác minh nhu cầu, chọn ranh giới identity và chỉ định chủ sở hữu |
-| Cấp quyền | Gắn quyền tối thiểu, kiểm tra tài nguyên và điều kiện |
-| Vận hành | Theo dõi sử dụng, lỗi cấp credential và quyền phát sinh |
-| Thay credential | Triển khai bản mới, xác minh sử dụng rồi thu hồi bản cũ theo kế hoạch |
-| Đổi mục đích hoặc chủ sở hữu | Xem xét lại quyền, liên kết tin cậy và trách nhiệm vận hành |
-| Ngừng ứng dụng | Dừng cấp credential, gỡ quyền và liên kết theo thứ tự an toàn |
+| Creation | Verify need, choose identity boundary, and designate owner |
+| Authorization | Attach least-privilege permissions, verify resources and conditions |
+| Operation | Monitor usage, credential issuance errors, and emerging permissions |
+| Credential rotation | Deploy new version, verify usage, then revoke old version per plan |
+| Change of purpose or owner | Review permissions, trust links, and operational accountability |
+| Application retirement | Stop credential issuance, remove permissions and links in a safe order |
 
-Thời hạn access token, thời hạn chứng thư và thời gian tồn tại principal là các mốc khác nhau. Tắt principal hoặc xóa một key không mặc nhiên khiến mọi access token đã phát hành bị từ chối ngay ở mọi API; cần hiểu cơ chế xác minh, cache và thu hồi của hệ thống.
+Access token lifetime, certificate lifetime, and principal lifetime are distinct milestones. Disabling a principal or deleting a key does not automatically cause every issued access token to be immediately rejected across all APIs; the system's verification, caching, and revocation mechanisms must be understood.
 
-Đối với credential ngắn hạn, ứng dụng cần có cơ chế làm mới và xử lý gián đoạn phù hợp. Khi dịch vụ cấp identity tạm thời không khả dụng, không nên tự chuyển sang một tài khoản quản trị hoặc secret dùng chung không nằm trong thiết kế.
+For short-lived credentials, the application needs an appropriate renewal and disruption-handling mechanism. When the identity issuance service is temporarily unavailable, it should not fall back to an administrative account or shared secret outside the design.
 
-Khi một ứng dụng bị loại bỏ, chỉ xóa mã nguồn hoặc container chưa đủ. Có thể vẫn còn principal, role assignment, credential, liên kết federation và quyền truy cập vào các kho dữ liệu cần được xử lý.
+When an application is retired, deleting source code or containers is not enough. Principals, role assignments, credentials, federation links, and permissions on data stores may remain and still need handling.
 
-## 10. Audit, xử lý sự cố và kiểm chứng
+## 10. Auditing, incident handling, and verification
 
-Audit nên thể hiện principal đã xác minh, ứng dụng logic, môi trường, tài nguyên, hành động và kết quả. Thông tin deployment hoặc instance giúp điều tra bản sao nào đã thực hiện thao tác khi nhiều replica dùng cùng identity logic.
+Audits should reflect the verified principal, logical application, environment, resource, action, and outcome. Deployment or instance details help investigate which replica performed an action when multiple replicas share a logical identity.
 
-Không ghi client secret, khóa riêng hoặc token đầy đủ vào log. Trạng thái “xác thực thành công” cũng không đủ để chứng minh hành động hợp lệ: cần kết hợp với kết quả kiểm tra quyền và ngữ cảnh nghiệp vụ.
+Do not log client secrets, private keys, or full tokens. An “authentication succeeded” status is also insufficient to prove a valid action: it must be combined with authorization check results and business context.
 
-Khi nghi ngờ application identity bị xâm nhập, cần xác định đường kiểm soát đã bị mất: credential bị sao chép, workload bị chiếm, pipeline bị sửa hay chính sách cấp identity quá rộng. Thay secret sẽ không xử lý tận gốc nếu kẻ tấn công vẫn có quyền lấy credential mới hoặc triển khai mã dưới cùng principal.
+When suspecting an application identity compromise, identify which control path was lost: copied credential, compromised workload, modified pipeline, or overly broad identity issuance policy. Rotating a secret will not address the root cause if the attacker still has permission to fetch new credentials or deploy code under the same principal.
 
-Các tình huống sau giúp kiểm chứng thiết kế:
+The following scenarios help verify the design:
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Required outcome |
 | --- | --- |
-| Workload test yêu cầu identity production | Bị từ chối theo ranh giới môi trường |
-| Client chỉ biết client ID | Không tự chứng minh được danh tính bằng ID đó |
-| Bằng chứng federation sai subject hoặc audience | Không nhận được identity có quyền |
-| Ứng dụng hợp lệ gọi API không thuộc audience | Không được chấp nhận chỉ vì cùng issuer |
-| Ứng dụng đọc tài nguyên ngoài phạm vi được cấp | Kiểm soát truy cập từ chối |
-| Một replica mới được triển khai hợp lệ | Nhận đúng identity và quyền theo thiết kế |
-| Credential được thay hoặc làm mới | Ứng dụng hoạt động theo kế hoạch, credential cũ được xử lý đúng |
-| Principal ngừng sử dụng | Không tiếp tục được cấp quyền mới hoặc bị bỏ quên trong hạ tầng |
-| Người không được phép muốn gắn identity đặc quyền | Đường quản trị và triển khai ngăn được thao tác |
+| Test workload requests production identity | Denied by environment boundaries |
+| Client knows only client ID | Cannot prove identity with that ID alone |
+| Federation evidence has wrong subject or audience | Does not receive privileged identity |
+| Valid application calls an API outside its audience | Not accepted merely for sharing the same issuer |
+| Application reads resources outside granted scope | Access control denies |
+| New replica is legitimately deployed | Receives correct identity and permissions per design |
+| Credential is rotated or renewed | Application operates as planned; old credential handled properly |
+| Retired principal | Cannot continue receiving new permissions or be left abandoned in infrastructure |
+| Unauthorized user attempts to attach privileged identity | Administration and deployment paths block the operation |
 
-Application identity giúp đưa ứng dụng và workload vào cùng một mô hình quản lý danh tính có trách nhiệm: có chủ thể rõ ràng, bằng chứng xác thực có nguồn tin cậy, quyền giới hạn theo công việc và vòng đời được quản trị. Mức an toàn phụ thuộc cả cách cấp identity lẫn cách tài nguyên thực thi quyền của nó.
+Application identity brings applications and workloads into the same accountable identity management model: clear subjects, authentication evidence from trusted sources, permissions scoped to the job, and a governed lifecycle. Security relies on both how identity is issued and how resources enforce its permissions.

@@ -1,155 +1,155 @@
 # Authorization failure
 
-## 1. Từ chối quyền là một sự kiện cần giải thích được
+## 1. An authorization denial is an event that must be explainable
 
-Authorization failure là tình huống một hoạt động không được thực hiện vì không đáp ứng điều kiện phân quyền, hoặc quá trình xác định quyền không thể hoàn tất. Trong logging và audit, hai nguyên nhân này cần được phân loại rõ thay vì cùng ghi một dòng “access denied”.
+An authorization failure is a situation where an operation is not performed because authorization conditions are not met, or the permission evaluation process cannot complete. In logging and auditing, these two causes must be clearly classified rather than logging a single "access denied" line for both.
 
-Ví dụ, người đã đăng nhập gọi API đọc tài liệu của người khác. Hệ thống từ chối là hành vi đúng. Nhưng tổ chức còn cần biết:
+For example, an authenticated user calls an API to read someone else's document. Denying the request is the right behavior. However, the organization also needs to know:
 
-- Actor nào yêu cầu hành động nào?
-- Quyết định được thực hiện tại đâu và dựa trên phiên bản chính sách nào?
-- Đó là thiếu quyền, sai tenant hay không lấy được quyết định?
-- Hành động đã thực sự bị chặn chưa?
-- Có chuỗi thử nhiều tài nguyên hoặc quyền cao hơn không?
-- Sự kiện có tới nơi điều tra được và có đáng tin không?
+- Which actor requested which action?
+- Where was the decision made, and based on which policy version?
+- Was it missing permission, wrong tenant, or inability to obtain a decision?
+- Was the action actually blocked?
+- Is there a pattern of probing multiple resources or higher privileges?
+- Did the event reach an investigable destination reliably?
 
-OWASP liệt kê các thất bại kiểm soát truy cập trong nhóm sự kiện cần ghi nhận, đồng thời yêu cầu xác định logging theo rủi ro từ giai đoạn thiết kế. Điều đó không đồng nghĩa mọi lần từ chối đều là một cuộc tấn công. [OWASP Logging Cheat Sheet, Which events to log](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#which-events-to-log).
+OWASP lists access control failures among events to record and requires defining logging by risk starting from the design phase. That does not mean every denial is an attack. [OWASP Logging Cheat Sheet, Which events to log](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#which-events-to-log).
 
-Mục tiêu của bài là chuyển nhu cầu quan sát các lần thất bại phân quyền thành yêu cầu cụ thể về nội dung, phạm vi, độ đầy đủ, thời gian, bảo vệ và kiểm chứng.
+The goal of this lesson is to translate the need to observe authorization failures into concrete requirements for content, scope, completeness, timing, protection, and verification.
 
-**Audit không thay thế enforcement.** Một bản ghi nói DENY không chứng minh dữ liệu đã được giữ kín nếu ứng dụng vẫn gửi nội dung hoặc thực hiện tác động sau đó.
+**Auditing does not replace enforcement.** A record stating DENY does not prove data remained confidential if the application still returns content or executes side effects afterward.
 
-## 2. Phân loại đúng trước khi ghi sự kiện
+## 2. Classify accurately before emitting an event
 
-### 2.1. Tách danh tính, quyết định quyền và lỗi phụ thuộc
+### 2.1. Separating identity, permission decisions, and dependency errors
 
-| Tình huống | Phân loại cần có | Điều không được suy ra |
+| Situation | Required classification | What must not be inferred |
 | --- | --- | --- |
-| Không xác minh được credential | Authentication failure hoặc trạng thái tương ứng | Không tự gán một principal đã được xác thực |
-| Principal hợp lệ nhưng thiếu quyền hành động | Authorization denied | Không mặc định principal có ý đồ tấn công |
-| Quan hệ tenant hoặc tài nguyên không phù hợp | Authorization denied theo chính sách | Không tiết lộ thông tin của tenant hoặc chủ sở hữu khác |
-| Dịch vụ quyết định chính sách không sẵn sàng | Authorization evaluation unavailable hoặc indeterminate | Không khẳng định đã xác minh người dùng thiếu quyền |
-| Phản hồi chính sách sai nguồn hoặc sai cấu trúc | Lỗi tính hợp lệ của quyết định | Không chuyển thành ALLOW |
-| Dữ liệu đầu vào không hợp lệ | Validation failure | Không tự gọi là thất bại phân quyền |
-| Tài nguyên không tìm thấy | Kết quả theo hợp đồng tài nguyên và chính sách che giấu | Không suy mọi 404 là authorization failure |
-| Giới hạn tốc độ từ chối trước khi đánh giá quyền | Rate-limit event | Không giả rằng đã có quyết định phân quyền |
+| Cannot verify credentials | Authentication failure or corresponding state | Do not assign an authenticated principal |
+| Valid principal lacking action permission | Authorization denied | Do not assume the principal has malicious intent |
+| Mismatched tenant or resource relationship | Authorization denied per policy | Do not disclose information about another tenant or owner |
+| Policy decision service unavailable | Authorization evaluation unavailable or indeterminate | Do not claim the user was verified to lack permission |
+| Policy response from wrong source or malformed | Decision validity error | Do not convert to ALLOW |
+| Invalid input data | Validation failure | Do not automatically call it an authorization failure |
+| Resource not found | Result per resource contract and concealment policy | Do not infer every 404 is an authorization failure |
+| Rate limiting rejects before permission evaluation | Rate-limit event | Do not pretend an authorization decision occurred |
 
-Trong phạm vi bài, nhóm sự kiện bao gồm các quyết định từ chối quyền và lỗi đánh giá quyền liên quan. Mỗi nhóm phải có loại sự kiện và mã lý do riêng.
+Within this lesson's scope, the event group covers permission denial decisions and related permission-evaluation errors. Each group must have its own event type and reason code.
 
-Nếu chính sách là từ chối khi không thể xác minh quyền, có thể ghi đồng thời nguyên nhân UNAVAILABLE và kết quả thực thi NOT_EXECUTED. Không nên đổi nguyên nhân thành MISSING_PERMISSION chỉ vì phản hồi cho caller giống nhau.
+If policy dictates denying when permissions cannot be verified, you may simultaneously record reason UNAVAILABLE and enforcement outcome NOT_EXECUTED. Do not change the reason to MISSING_PERMISSION merely because the caller receives the same response.
 
-### 2.2. Mã HTTP không phải nguồn sự thật duy nhất
+### 2.2. HTTP status codes are not the sole source of truth
 
-403 thường biểu đạt việc máy chủ từ chối thực hiện request. Tuy nhiên, HTTP cho phép dùng 404 để không tiết lộ sự tồn tại của tài nguyên bị cấm. [RFC 9110, mục 15.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.4).
+403 commonly indicates the server refuses to fulfill a request. However, HTTP permits using 404 to avoid disclosing the existence of forbidden resources. [RFC 9110, Section 15.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.4).
 
-Do đó, bộ thu log chỉ đếm 403 có thể bỏ sót các quyết định từ chối được che bằng 404. Ngược lại, một proxy hoặc kiểm soát khác có thể trả 403 mà chưa có đánh giá quyền nghiệp vụ.
+Consequently, a log collector counting only 403s may miss denial decisions concealed as 404s. Conversely, a proxy or other control might return 403 before business authorization evaluation occurs.
 
-API có batch hoặc lỗi nằm trong nội dung phản hồi cũng cần ngữ nghĩa sự kiện riêng. Không suy kết quả phân quyền chỉ từ mã vận chuyển của cả request.
+APIs with batches or errors inside response bodies also need dedicated event semantics. Do not infer authorization outcomes solely from the transport status code of the entire request.
 
-### 2.3. Reason nội bộ khác thông báo công khai
+### 2.3. Internal reasons differ from public messages
 
-Audit được bảo vệ có thể cần mã như MISSING_ACTION_PERMISSION hoặc TENANT_SCOPE_MISMATCH.
+Protected audits may require codes such as MISSING_ACTION_PERMISSION or TENANT_SCOPE_MISMATCH.
 
-Caller có thể chỉ nhận thông báo chung và mã theo dõi an toàn. Không đưa tên người sở hữu, danh sách role còn thiếu hoặc nội dung tài nguyên vào phản hồi ngoài quyền.
+Callers may receive only a generic message and a safe tracking code. Do not put owner names, lists of missing roles, or resource contents into unauthorized responses.
 
-Ngay cả audit nội bộ cũng không được khẳng định tài nguyên tồn tại nếu hệ thống chưa kiểm tra điều đó. Cần phân biệt thông tin đã xác minh và giá trị mà caller chỉ mới yêu cầu.
+Even internal audits must not assert that a resource exists if the system has not checked that fact. Distinguish verified information from values the caller merely requested.
 
-## 3. Từ mô hình đe dọa đến yêu cầu logging
+## 3. From threat model to logging requirements
 
-| Đe dọa hoặc sai sót | Hậu quả | Kết quả cần đặc tả |
+| Threat or flaw | Consequence | Requirement target |
 | --- | --- | --- |
-| Thử nhiều mã tài nguyên ngoài quyền | Dò hoặc khai thác kiểm soát đối tượng | Có actor, hành động, tham chiếu mục tiêu và liên kết chuỗi |
-| Workload dùng quyền vượt nhiệm vụ | Lạm dụng credential hoặc cấu hình sai | Ghi đúng danh tính dịch vụ và ngữ cảnh ủy quyền |
-| Chỉ log ở giao diện | Bỏ sót gọi trực tiếp API | Phát sinh từ điểm thực thi phía tin cậy |
-| Caller giả actor hoặc request ID | Audit quy sai người hoặc bỏ trùng sai | Trường có thẩm quyền lấy từ ngữ cảnh đã xác minh |
-| Lý do quá chi tiết | Lộ cấu trúc quyền và tài nguyên | Phân tách dữ liệu công khai và audit có quyền |
-| Chuỗi đầu vào tạo dòng log giả | Làm sai bằng chứng hoặc đánh lừa người điều tra | Schema, encoding, giới hạn và hiển thị an toàn |
-| Pipeline mất sự kiện | Không phát hiện chuỗi thử quyền | Độ bền, đối soát và cảnh báo khoảng trống |
-| Retry tạo nhiều bản sao | Báo động giả hoặc sai số đếm | Event ID ổn định theo cùng sự kiện và xử lý lặp |
-| Mọi DENY đều báo động mức cao | Quá tải cảnh báo | Phân tích theo ngữ cảnh, mức nhạy cảm và chuỗi |
-| Tắt logger để giảm tải | Mất quan sát đúng lúc bị khai thác | Hành vi lỗi rõ, không âm thầm bỏ audit bắt buộc |
-| Người vận hành sửa hoặc xóa log | Mất tính tin cậy điều tra | Quyền tách biệt và bảo vệ tính toàn vẹn |
-| DENY được log nhưng hành động vẫn chạy | Cảm giác an toàn sai | Kiểm chứng cả sự kiện và kết quả nghiệp vụ |
+| Probing many unauthorized resource IDs | Enumeration or exploitation of object controls | Actor, action, target reference, and sequence correlation |
+| Workload using privileges beyond its duty | Credential abuse or misconfiguration | Accurate service identity and delegation context |
+| Logging only in the UI | Misses direct API calls | Emitted from trusted enforcement points |
+| Caller spoofing actor or request ID | Audit blames wrong party or deduplicates wrongly | Authoritative fields taken from verified context |
+| Overly detailed reasons | Leaks permission structure and resources | Separate public data from privileged audits |
+| Input strings forging fake log lines | Corrupts evidence or misleads investigators | Schema, encoding, bounds, and safe rendering |
+| Pipeline drops events | Fails to detect permission-probing sequences | Durability, reconciliation, and gap alerts |
+| Retries create multiple copies | False alerts or wrong counts | Stable Event ID per logical event and duplicate handling |
+| Every DENY triggers high-severity alert | Alert fatigue | Context-, sensitivity-, and sequence-based analysis |
+| Disabling logger to reduce load | Blindness precisely during exploitation | Explicit failure behavior; never silently drop mandatory audits |
+| Operator modifies or deletes logs | Loss of investigative trust | Separation of duties and integrity protection |
+| DENY logged while action still runs | False sense of security | Verify both events and business outcomes |
 
-Một yêu cầu logging phải nối được rủi ro với nơi phát sự kiện, nội dung cần có, owner và bằng chứng. Tên logger hoặc một dòng cấu hình log level chưa đủ.
+A logging requirement must connect risks to emission points, required content, owners, and evidence. A logger name or a log-level config line is insufficient.
 
-## 4. Phạm vi và đơn vị sự kiện
+## 4. Scope and event unit
 
-### 4.1. Ghi tại điểm có thẩm quyền thực thi
+### 4.1. Emit at authoritative enforcement points
 
-Điểm kiểm tra có thể ở gateway, ứng dụng, dịch vụ tài nguyên, worker hoặc consumer thông điệp. Cần inventory những nơi thực sự quyết định hành động được thực hiện hay không.
+Checkpoints may exist at gateways, applications, resource services, workers, or message consumers. Inventory the locations that actually decide whether an action executes.
 
-Frontend có thể ghi thông tin hỗ trợ trải nghiệm, nhưng việc nút bị ẩn không phải bằng chứng từ chối một lời gọi trực tiếp.
+Frontends may log UX telemetry, but hiding a button is no proof that a direct call was denied.
 
-Dịch vụ ra quyết định và điểm thực thi có thể tách nhau. Khi đó cần biết ai tạo quyết định, ai áp dụng, và quan hệ giữa hai bản ghi.
+The decision point and enforcement point may be separated. When so, know who generated the decision, who enforced it, and the relationship between the two records.
 
-### 4.2. Một request có thể có nhiều quyết định
+### 4.2. One request may produce multiple decisions
 
-Một request batch có thể gồm đối tượng được phép và bị từ chối. Cần mô tả kết quả ở mức phần tử hoặc nhóm có cùng ngữ nghĩa, không dùng một dòng “request thành công” để che phần thất bại.
+A batch request may contain both permitted and denied objects. Describe outcomes at the item level or in semantically consistent groups—do not use a single "request succeeded" line to hide failures.
 
-Nếu chính sách cấm cả batch khi một phần bị từ chối, audit phải thể hiện quy tắc đó và kết quả thực thi.
+If policy blocks the entire batch when one part is denied, the audit must reflect that rule and the enforcement outcome.
 
-Với stream hoặc kết nối dài, một quyết định từ chối ở thông điệp sau có thể khác quyết định cho phép khi bắt tay. Inventory cần bao phủ điểm tái đánh giá thực tế.
+For streams or long-lived connections, a denial on a later message may differ from an allow at handshake. Inventory must cover actual re-evaluation points.
 
-### 4.3. Không đếm mọi lời gọi hàm thành một lần thử riêng
+### 4.3. Do not count every function call as a separate attempt
 
-Một quyết định có thể đi qua nhiều hàm hoặc đọc cache nhiều lần. Nếu tất cả phát cùng loại audit không có phân biệt, số liệu thử quyền sẽ bị thổi phồng.
+One decision may traverse multiple functions or read caches repeatedly. If all emit identical audit events without distinction, permission-probing metrics will be inflated.
 
-Cần định nghĩa:
+Define:
 
-- Request hoặc interaction ở mức nghiệp vụ.
-- Một lần đánh giá quyền logic.
-- Một lần thực thi quyết định.
-- Bản sao vận chuyển hoặc bản ghi chẩn đoán.
+- A request or interaction at the business level.
+- One logical permission evaluation.
+- One decision enforcement.
+- Transport duplicates or diagnostic records.
 
-Cache hit vẫn có thể là nơi tạo quyết định từ chối cho request mới. Không bỏ sự kiện chỉ vì không gọi dịch vụ chính sách ở lần này.
+A cache hit can still produce a denial decision for a new request. Do not skip emitting the event just because the policy service was not called this time.
 
-## 5. Nội dung sự kiện phải đủ để giải trình
+## 5. Event content must suffice for accountability
 
-### 5.1. Schema theo câu hỏi điều tra
+### 5.1. Schema by investigative questions
 
-| Nhóm trường | Nội dung cần xác định | Điều cần tránh |
+| Field group | Content to specify | Pitfalls to avoid |
 | --- | --- | --- |
-| Định danh sự kiện | Event ID, loại và phiên bản schema | Caller tự quyết định ID dùng để bỏ trùng |
-| Thời gian | Mốc quyết định, mốc ghi và mốc tiếp nhận | Dùng một timestamp cho mọi giai đoạn |
-| Nguồn phát | Dịch vụ, instance và điểm thực thi | Chỉ biết tên file log |
-| Actor | Loại danh tính và tham chiếu đã xác minh | Lấy username từ request như danh tính thật |
-| Ủy quyền | Người khởi tạo, workload và principal hiệu lực nếu có | Gộp tất cả thành một user mơ hồ |
-| Tenant | Phạm vi đáng tin cậy của actor và quyết định | Dùng tenant do caller tự khai làm bằng chứng quyền |
-| Hành động | Tên hành động nghiệp vụ đã chuẩn hóa | Chỉ HTTP method hoặc tên màn hình |
-| Tài nguyên | Loại và tham chiếu cần thiết | Nội dung tài nguyên hoặc thông tin chủ sở hữu ngoài quyền |
-| Quyết định | DENY, INDETERMINATE hoặc trạng thái đã định nghĩa | Gọi mọi lỗi là thiếu permission |
-| Lý do | Mã có tập giá trị được quản lý | Ghép câu chứa secret hoặc dữ liệu tùy ý |
-| Chính sách | Phiên bản và nguồn quyết định | Chỉ ghi tên role không biết lúc nào có hiệu lực |
-| Thực thi | Hành động có bị chặn và kết quả phản hồi | Đồng nhất quyết định với tác động thực tế |
-| Liên kết | Interaction, decision và trace tham chiếu | Dùng một ID cho mọi mục đích |
-| Ngữ cảnh phân tích | Phân loại actor, mức nhạy cảm và độ tin cậy phù hợp | Thu thập mọi header vì có thể cần |
+| Event identification | Event ID, type, and schema version | Letting caller determine the dedup ID |
+| Time | Decision time, recording time, and ingestion time | Using one timestamp for all stages |
+| Source | Service, instance, and enforcement point | Knowing only a log filename |
+| Actor | Identity type and verified reference | Using request username as true identity |
+| Delegation | Initiator, workload, and effective principal if any | Merging everything into a vague `user` |
+| Tenant | Trusted scope of actor and decision | Using caller-declared tenant as permission proof |
+| Action | Normalized business action name | Only HTTP method or screen name |
+| Resource | Type and needed reference | Resource content or owner info beyond permission |
+| Decision | DENY, INDETERMINATE, or defined state | Calling every error missing permission |
+| Reason | Code from a managed value set | Concatenating strings containing secrets or arbitrary data |
+| Policy | Version and decision source | Logging only role name without knowing when it applied |
+| Enforcement | Whether action was blocked and response outcome | Equating decision with actual side effect |
+| Correlation | Interaction, decision, and trace references | Using one ID for all purposes |
+| Analysis context | Actor category, sensitivity, and appropriate trust level | Collecting every header just in case |
 
-Không phải mọi trường đều có giá trị trong mọi tình huống. Schema cần quy định trường bắt buộc, điều kiện xuất hiện, trạng thái không biết và lý do thiếu.
+Not every field has a value in every situation. The schema must define mandatory fields, appearance conditions, unknown states, and omission reasons.
 
-Không điền dữ liệu giả như actor=admin chỉ để vượt kiểm tra schema.
+Do not insert fake data like `actor=admin` merely to pass schema validation.
 
-### 5.2. Actor khởi tạo và principal hiệu lực
+### 5.2. Initiating actor and effective principal
 
-Một người có thể yêu cầu tác vụ qua workload, hoặc một dịch vụ thực hiện thay mặt principal khác.
+A human may request a task through a workload, or a service may act on behalf of another principal.
 
-Audit cần giữ được quan hệ này khi nó tồn tại. Nếu chỉ ghi danh tính dịch vụ, có thể mất khả năng giải trình ai khởi tạo. Nếu chỉ ghi người dùng, có thể bỏ mất workload bị chiếm.
+Audits must preserve this relationship when it exists. Recording only service identity can lose accountability for who initiated it. Recording only the user can miss a compromised workload.
 
-Chỉ ghi thông tin ủy quyền đã được hệ thống xác minh. Header tự nhận “on behalf of” không phải bằng chứng.
+Record only delegation information verified by the system. A self-claimed "on behalf of" header is not evidence.
 
-### 5.3. Tenant và mục tiêu chưa được xác minh
+### 5.3. Tenant and unverified targets
 
-Caller có thể yêu cầu một mã tài nguyên không tồn tại hoặc không thuộc tenant của họ.
+A caller may request a resource ID that does not exist or belongs to another tenant.
 
-Có thể ghi requested_resource_ref được xử lý an toàn để điều tra chuỗi thử, nhưng không tự thêm owner_tenant nếu hệ thống chưa có căn cứ hoặc không cần biết.
+A safely handled `requested_resource_ref` may be recorded to investigate probing sequences, but do not attach `owner_tenant` if the system has no basis or need to know it.
 
-Nếu điểm thực thi từ chối trước bước đọc tài nguyên, dùng trạng thái như NOT_EVALUATED cho sự tồn tại. Không suy ra EXISTS từ việc có mã ID trong URL.
+If the enforcement point denies before reading the resource, use a status such as `NOT_EVALUATED` for existence. Do not infer `EXISTS` just because an ID appears in the URL.
 
-Thông tin chi tiết liên tenant, nếu thật sự cần cho điều tra, phải có quyền đọc và mục đích riêng. Nó không nên xuất hiện trong mọi bản sao dashboard.
+Cross-tenant details, if truly needed for investigation, require separate read permissions and purpose. They should not appear in every dashboard copy.
 
-### 5.4. Mã lý do và phiên bản
+### 5.4. Reason codes and versions
 
-Ví dụ một tập mã nội bộ:
+Example internal code set:
 
 ~~~text
 MISSING_ACTION_PERMISSION
@@ -160,13 +160,13 @@ AUTHORIZATION_DEPENDENCY_UNAVAILABLE
 POLICY_RESPONSE_INVALID
 ~~~
 
-Cần quy tắc ánh xạ nguyên nhân sang mã, cách thay phiên bản và cách xử lý mã chưa biết.
+Rules are needed to map causes to codes, version changes, and handle unknown codes.
 
-Lý do là kết quả tại thời điểm đánh giá, không phải mô tả vĩnh viễn về người dùng. Một người thiếu quyền hôm nay có thể được cấp quyền hợp lệ sau đó.
+A reason is a point-in-time evaluation result, not a permanent label on the user. Someone lacking permission today may be validly granted permission later.
 
-## 6. Ví dụ sự kiện có cấu trúc
+## 6. Structured event example
 
-Ví dụ dưới đây dùng dữ liệu tổng hợp. Điểm thực thi đã xác minh principal nhưng từ chối vì thiếu quyền hành động trước khi đọc đối tượng cụ thể.
+The example below uses synthetic data. The enforcement point verified the principal but denied for missing action permission before reading the specific object.
 
 ~~~json
 {
@@ -210,464 +210,464 @@ Ví dụ dưới đây dùng dữ liệu tổng hợp. Điểm thực thi đã x
 }
 ~~~
 
-Mã 404 là lựa chọn phản hồi minh họa theo chính sách che giấu tài nguyên, không phải yêu cầu mọi hệ thống đều dùng 404.
+Status 404 is an illustrative response choice under a resource concealment policy, not a requirement that every system use 404.
 
-Các ID có tiền tố demo không mô tả thuật toán sinh ID production. Hệ thống thực tế phải đáp ứng phạm vi duy nhất, kích thước, tính hợp lệ và khả năng liên kết đã chọn.
+IDs prefixed with `demo` do not prescribe production ID generation algorithms. Real systems must meet chosen uniqueness scope, size, validity, and linkability criteria.
 
-### 6.1. Những gì ví dụ không chứa
+### 6.1. What the example excludes
 
-Không có Authorization header, cookie, mật khẩu, nguyên JWT, request body hoặc nội dung tài liệu.
+There are no Authorization headers, cookies, passwords, raw JWTs, request bodies, or document contents.
 
-Mã tham chiếu giúp nối sự kiện nhưng vẫn có thể liên quan đến một người. Nó không tự biến audit thành dữ liệu công khai hoặc ẩn danh.
+Reference codes help link events but can still relate to a person. They do not turn audits into public or anonymous data.
 
-Nếu cần phân tích địa chỉ nguồn, phải xác định nguồn đáng tin cậy, quyền truy cập và thời gian lưu. Không mặc định mọi X-Forwarded-For do caller gửi là địa chỉ thật.
+If source address analysis is needed, define trusted sources, access rights, and retention. Do not assume every caller-sent `X-Forwarded-For` is the true address.
 
-### 6.2. Các biến thể cần được đặc tả
+### 6.2. Variants that must be specified
 
-Nếu lỗi ở dịch vụ chính sách, loại sự kiện và reason phải phản ánh việc không thể đánh giá. Không sao chép nguyên ví dụ rồi để outcome DENY che nguyên nhân hạ tầng.
+If the policy service fails, event type and reason must reflect inability to evaluate. Do not copy the example verbatim and let `DENY` mask infrastructure errors.
 
-Nếu chính sách từ cache, cần nguồn và phiên bản liên quan. Nếu có nhiều điểm thực thi, cần quan hệ giữa các quyết định thay vì ghi các sự kiện trông giống nhau mà không phân biệt.
+If policies come from cache, include relevant source and version. If there are multiple enforcement points, link decisions rather than writing indistinguishable lookalike events.
 
-Với batch, có thể cần nhóm kết quả có số lượng và tham chiếu chi tiết được bảo vệ. Không tạo một payload không giới hạn chứa toàn bộ danh sách tài nguyên.
+For batches, grouped outcomes with counts and protected detail references may be needed. Do not build an unbounded payload containing the entire resource list.
 
-## 7. Đầu vào không đáng tin và giới hạn dữ liệu
+## 7. Untrusted inputs and data limits
 
-### 7.1. Structured logging vẫn cần xử lý an toàn
+### 7.1. Structured logging still requires safe handling
 
-Dữ liệu do caller kiểm soát có thể chứa ký tự xuống dòng, dấu phân cách, chuỗi giống JSON hoặc nội dung giống một sự kiện hệ thống.
+Caller-controlled data may include newlines, delimiters, JSON-like strings, or content mimicking a system event.
 
-Cần serialize theo schema bằng cơ chế phù hợp, không nối chuỗi thành dòng log tự do. Bộ thu và màn hình điều tra cũng phải xử lý nội dung như dữ liệu, không thực thi hoặc diễn giải như định dạng điều khiển.
+Serialize per schema using appropriate mechanisms rather than concatenating free-form log lines. Collectors and investigation screens must also treat content as data without executing or interpreting it as control formatting.
 
-Một chuỗi đã được escape khi ghi chưa chắc an toàn nếu công cụ xem log giải mã rồi chèn trực tiếp vào HTML.
+A string escaped when written is not necessarily safe if a log viewer decodes and injects it directly into HTML.
 
-### 7.2. Giới hạn chiều dài theo trường
+### 7.2. Per-field length limits
 
-Cần độ dài, kiểu và quy tắc cho từng trường, cùng giới hạn toàn sự kiện.
+Define lengths, types, and rules per field, plus an overall event size limit.
 
-Không cắt nguyên chuỗi JSON sau serialize để khớp kích thước, vì có thể làm hỏng cấu trúc hoặc mất trường bắt buộc.
+Do not truncate the serialized JSON string to fit size limits, as that can corrupt structure or drop mandatory fields.
 
-Cũng không cắt định danh quan trọng một cách tạo va chạm mà vẫn dùng như ID chính xác. Có thể dùng tham chiếu an toàn, trạng thái giá trị quá dài hoặc đường xử lý riêng được bảo vệ.
+Nor should critical identifiers be truncated in ways that create collisions while still treated as exact IDs. Use safe references, oversized-value indicators, or dedicated protected handling paths.
 
-Giới hạn byte và giới hạn ký tự cần được phân biệt khi thiết kế dung lượng. Tiếng Việt hoặc dữ liệu Unicode có thể chiếm nhiều byte hơn số ký tự nhìn thấy.
+Distinguish byte limits from character limits during capacity design. Vietnamese or Unicode data can occupy more bytes than visible characters.
 
-### 7.3. Không tăng quyền chỉ để làm giàu log
+### 7.3. Do not escalate privileges just to enrich logs
 
-Một request không có quyền đọc tài nguyên không nên khiến logger đọc toàn bộ tài nguyên để ghi lý do chi tiết.
+A request lacking permission to read a resource should not cause the logger to read the whole resource to record a detailed reason.
 
-Logging phải dùng ngữ cảnh được phép và phần metadata cần thiết. Làm giàu log bằng dịch vụ khác cũng cần kiểm soát quyền, mục đích và giới hạn lỗi.
+Logging must use authorized context and required metadata. Enriching logs via other services also requires permission, purpose, and failure-bound controls.
 
-Audit không được trở thành đường truy cập thay thế cho người không có quyền ở API chính.
+Audits must not become an alternate read path for users lacking permission on the main API.
 
-### 7.4. Dữ liệu nhận diện và fingerprint
+### 7.4. Identifying data and fingerprints
 
-Băm một ID có miền giá trị nhỏ không tự ngăn dò hoặc liên kết. Nếu dùng cơ chế tham chiếu có khóa, cần thiết kế quyền dùng khóa, phạm vi, phiên bản và khả năng điều tra qua thời gian.
+Hashing an ID with a small value domain does not prevent guessing or correlation. If using keyed reference mechanisms, design key permissions, scope, versions, and investigative usability over time.
 
-Không chọn một kỹ thuật chỉ để gọi log là “đã ẩn danh”. Cần đánh giá dữ liệu còn lại, cách kết hợp và ai được đọc.
+Do not pick a technique merely to label logs "anonymized." Evaluate remaining data, combinations, and who can read them.
 
-## 8. Liên kết sự kiện, retry và thứ tự
+## 8. Event correlation, retries, and ordering
 
-### 8.1. Event ID khác interaction ID
+### 8.1. Event ID differs from interaction ID
 
-Một interaction có thể tạo nhiều quyết định. Mỗi sự kiện logic cần định danh riêng; các bản sao do gửi lại giữ cùng event ID theo hợp đồng.
+One interaction can produce multiple decisions. Each logical event needs a distinct identifier; retransmission duplicates retain the same event ID per contract.
 
-Request ID do caller cung cấp có thể hữu ích như dữ liệu liên kết đã kiểm tra, nhưng không nên làm khóa duy nhất để loại sự kiện. Kẻ tấn công có thể cố tình tái sử dụng nó.
+Caller-supplied request IDs can be useful as validated correlation data, but should not serve as the sole key for dropping events. Attackers can intentionally reuse them.
 
-Hai lần thử quyền độc lập không được bị gộp thành một chỉ vì cùng URL hoặc cùng request ID ngoài quyền kiểm soát.
+Two independent permission attempts must not be merged into one solely due to sharing a URL or an uncontrolled request ID.
 
-### 8.2. Bỏ trùng không được làm mất ý nghĩa
+### 8.2. Deduplication must not lose meaning
 
-Pipeline có thể vận chuyển lặp. Kho phân tích cần quy tắc bỏ trùng đúng phạm vi producer và event ID.
+Pipelines may deliver duplicates. Analytics stores need deduplication rules scoped accurately by producer and event ID.
 
-Không cần hứa “exactly once” nếu kiến trúc chỉ có retry và bỏ trùng trong một cửa sổ. Phải nêu cửa sổ, phần còn lại và cách báo cáo.
+Do not promise "exactly once" if the architecture only provides retries and windowed deduplication. State the window, residual behavior, and reporting method.
 
-Không đếm bản sao vận chuyển như nhiều hành vi của actor. Đồng thời, không bỏ mất các lần thử riêng biệt mà một actor lặp lại.
+Do not count transport duplicates as multiple actor actions. Simultaneously, do not drop distinct repeated attempts made by an actor.
 
-### 8.3. Nhiều mốc thời gian
+### 8.3. Multiple timestamps
 
-occurred_at là thời điểm quyết định tại producer; recorded_at là lúc ghi theo định nghĩa của producer; ingested_at nên do phía tiếp nhận xác lập.
+`occurred_at` is the decision time at the producer; `recorded_at` is the write time per producer definition; `ingested_at` should be established by the receiving side.
 
-Các mốc khác nhau giúp nhận biết event đến muộn và pipeline tồn đọng. Không cho producer tự khai timestamp tiếp nhận của kho trung tâm.
+Distinct timestamps help detect late-arriving events and pipeline backlogs. Do not let producers self-declare the central store's ingestion timestamp.
 
-Thứ tự theo timestamp không luôn là thứ tự nhân quả. Muốn biết lần DENY có xảy ra trước hay sau một thay đổi quyền, cần thêm phiên bản chính sách, nguồn và giới hạn sai lệch thời gian.
+Timestamp order is not always causal order. Determining whether a DENY occurred before or after a permission change requires policy versions, provenance, and clock skew bounds.
 
-## 9. Pipeline, độ bền và hành vi khi logging lỗi
+## 9. Pipeline, durability, and logging failure behavior
 
-### 9.1. Xác định từng mức thành công
+### 9.1. Defining each success level
 
 ~~~mermaid
 flowchart LR
-    A["Điểm thực thi từ chối hành động"] --> B["Tạo sự kiện theo schema"]
-    B --> C["Ghi bền hoặc đệm bền theo hợp đồng"]
-    C --> D["Vận chuyển có kiểm soát"]
-    D --> E["Kho audit có thể truy vấn"]
-    E --> F["Phân tích và cảnh báo"]
-    G["Theo dõi sức khỏe và đối soát"] --> C
+    A["Enforcement point denies action"] --> B["Construct event per schema"]
+    B --> C["Durable write or durable buffer per contract"]
+    C --> D["Controlled transport"]
+    D --> E["Queryable audit store"]
+    E --> F["Analysis and alerting"]
+    G["Health monitoring and reconciliation"] --> C
     G --> D
     G --> E
 ~~~
 
-“Tạo object log”, “gọi logger”, “đã vào queue”, “ghi bền”, “tới kho” và “truy vấn được” là những mốc khác nhau.
+"Log object created," "logger called," "enqueued," "durably written," "reached store," and "queryable" are distinct milestones.
 
-Cần nói rõ mốc nào API hoặc thư viện xác nhận, mô hình sự cố nào được chịu và ai giám sát khoảng cách giữa các mốc.
+Clarify which milestone the API or library confirms, which failure models are tolerated, and who monitors gaps between milestones.
 
-Không mặc định ghi stdout là đã ghi bền. Kết quả phụ thuộc runtime, collector, bộ đệm và hợp đồng vận hành.
+Do not assume writing to stdout means durable persistence. Outcomes depend on runtime, collector, buffers, and operational contracts.
 
-### 9.2. Logging lỗi không được biến DENY thành ALLOW
+### 9.2. Logging failure must not turn DENY into ALLOW
 
-Nếu ứng dụng không ghi được sự kiện từ chối, hành động bị cấm vẫn không được thực hiện. Không trả thành công hoặc gửi dữ liệu như một cách né lỗi logger.
+If the application fails to log a denial event, the prohibited action must still not execute. Do not return success or leak data as a way to bypass a logger error.
 
-Cũng không được chặn vô hạn trên đường ghi log rồi làm tài nguyên ứng dụng cạn kiệt. Cần timeout, hàng đợi có giới hạn và chính sách lỗi rõ.
+Nor should the logging path block indefinitely and exhaust application resources. Timeouts, bounded queues, and explicit error policies are required.
 
-Đối với một thao tác vốn bị từ chối, logging không có quyền tự sửa trạng thái nghiệp vụ hoặc thử lại bằng danh tính mạnh hơn.
+For an inherently denied operation, logging has no authority to alter business state or retry under a stronger identity.
 
-### 9.3. Bộ đệm bền có giới hạn
+### 9.3. Bounded durable buffers
 
-Nếu kho trung tâm lỗi, có thể tiếp tục ghi vào vùng đệm được bảo vệ theo thiết kế.
+If the central store fails, writing may continue into a protected buffer per design.
 
-Cần xác định:
+Specify:
 
-- Độ bền qua restart và loại lỗi lưu trữ được cam kết.
-- Dung lượng, kích thước event và tốc độ phát sinh.
-- Chính sách quyền đọc, mã hóa và retention của bộ đệm.
-- Retry, chống gửi trùng và kiểm tra thứ tự cần thiết.
-- Cảnh báo khi tồn đọng hoặc gần đầy.
-- Hành vi khi không còn khả năng ghi.
+- Durability across restarts and committed storage failure modes.
+- Capacity, event size, and emission rate.
+- Read permissions, encryption, and retention policies of the buffer.
+- Retries, duplicate prevention, and required ordering checks.
+- Alerting when backlogged or nearly full.
+- Behavior when writes are no longer possible.
 
-Bộ đệm RAM không chứng minh sự kiện còn sau restart. Đĩa cục bộ cũng không tự chịu được mất toàn bộ node nếu mô hình sự cố yêu cầu điều đó.
+RAM buffers do not guarantee survival across restarts. Local disks alone also do not survive full-node loss if the failure model requires surviving that.
 
-### 9.4. Không hứa độ đầy đủ vô hạn
+### 9.4. Do not promise infinite completeness
 
-Muốn ghi mọi quyết định trong một phạm vi tải, phải định nghĩa phạm vi đó.
+To record every decision within a load range, define that range.
 
-Ví dụ, nếu cụm cần chịu tốc độ 1.000 event mỗi giây trong 900 giây khi kho trung tâm gián đoạn:
-
-~~~text
-Số event tối thiểu cần hấp thụ = 1.000 × 900 = 900.000
-
-Dung lượng payload tối thiểu =
-    số event × kích thước event tối đa
-
-Dung lượng thực còn phải tính:
-    metadata, journal, chỉ mục, dự phòng và mô hình sao chép
-~~~
-
-Các con số chỉ là giả định học tập, không phải cấu hình chung cho mọi hệ thống.
-
-Nếu vượt mô hình, cần giảm tải hoặc kiểm soát tiếp nhận theo kế hoạch, phát cảnh báo và báo đúng khoảng trống bằng chứng. Không âm thầm bỏ log mà vẫn công bố độ đầy đủ 100%.
-
-Giới hạn tốc độ trước bước đánh giá quyền có loại sự kiện riêng. Không được đổi tên các quyết định DENY đã có thành “rate limit” chỉ để tránh nghĩa vụ ghi nhận.
-
-### 9.5. Sampling và gộp sự kiện
-
-Sampling có thể phù hợp với một số dữ liệu quan sát, nhưng không tự phù hợp với audit bắt buộc.
-
-Nếu yêu cầu phải có từng quyết định từ chối trong phạm vi, dashboard có thể hiển thị tổng hợp nhưng bản gốc cần được xử lý theo hợp đồng đó.
-
-Một bản gộp phải có ngữ nghĩa: phạm vi, cửa sổ, số lượng và giới hạn. Nó không thay thế được chi tiết từng lần nếu yêu cầu điều tra cần chi tiết đó.
-
-Cơ chế bảo vệ khỏi log flooding không được trở thành nút tắt toàn bộ logging khi có nhiều hành vi đáng ngờ.
-
-### 9.6. Đối soát và phát hiện khoảng trống
-
-Có thể đối chiếu số quyết định tại điểm thực thi, số event ghi bền, số đã tiếp nhận và số sau bỏ trùng.
-
-Cần cùng định nghĩa đơn vị và khoảng thời gian. Nếu một bên đếm request còn bên khác đếm phần tử batch, chênh lệch không tự là mất log.
-
-Counter, sequence hoặc watermark có thể giúp phát hiện bất thường. Tuy nhiên, nếu cả counter và log đều do cùng tiến trình đã bị chiếm kiểm soát tạo ra, sự phù hợp giữa chúng không chứng minh tuyệt đối tính đầy đủ.
-
-Nguồn kiểm chứng độc lập và mô hình tin cậy phải được nêu khi cần mức bảo đảm cao hơn.
-
-## 10. Phát hiện hành vi cần dựa trên ngữ cảnh
-
-### 10.1. Một DENY không đồng nghĩa một sự cố
-
-Người dùng có thể mở liên kết cũ sau khi đổi vai trò. Giao diện có thể còn nút cũ trong lúc chính sách đã thay đổi. Workload cũng có thể bị cấu hình sai.
-
-Các tình huống đó vẫn cần ghi nhận và xử lý, nhưng không nên mặc định mọi event đều là mức nguy cấp cao nhất.
-
-Nên phân biệt mức sự kiện, mức nhạy cảm của hành động, độ tin cậy của dữ liệu và mức cảnh báo sau tương quan.
-
-### 10.2. Những mẫu có thể cần phát hiện
-
-| Mẫu | Giả thuyết cần xem xét | Dữ liệu phụ thuộc |
-| --- | --- | --- |
-| Nhiều tham chiếu mục tiêu trong thời gian ngắn | Dò tài nguyên hoặc lỗi client | Principal, action, tenant và tham chiếu an toàn |
-| Gọi hành động quản trị ngoài nhiệm vụ | Thử tăng quyền hoặc nhầm cấu hình | Loại actor và phân loại hành động |
-| Nhiều lỗi tenant | Tích hợp sai hoặc truy cập chéo | Ngữ cảnh tenant đáng tin cậy |
-| Từ chối tăng mạnh sau deploy | Lỗi chính sách hoặc thay route | Phiên bản ứng dụng và chính sách |
-| Nhiều workload cùng lỗi đánh giá | Sự cố phụ thuộc chung | Mã lỗi hạ tầng và điểm thực thi |
-| Chuỗi từ chối rồi cho phép đáng ngờ | Thay quyền, bypass hoặc thay đổi hợp lệ | Event liên quan và lịch sử thay chính sách |
-
-Bảng này là các giả thuyết phân tích, không phải kết luận tự động về actor.
-
-### 10.3. Ví dụ quy tắc có thể đo
-
-Giả sử chọn quy tắc minh họa:
+For example, if a cluster must withstand 1,000 events per second for 900 seconds during a central store outage:
 
 ~~~text
-Trong cửa sổ trượt 60 giây:
-    cùng principal đáng tin cậy
-    cùng tenant và nhóm hành động
-    có ít nhất 20 quyết định authorization.denied riêng biệt
-    nhắm ít nhất 10 tham chiếu mục tiêu khác nhau
+Minimum events to absorb = 1,000 × 900 = 900,000
 
-=> tạo cảnh báo trong tối đa 60 giây
-   từ lúc kho phân tích có đủ sự kiện hợp lệ đáp ứng điều kiện
+Minimum payload storage =
+    event count × maximum event size
+
+Actual capacity must also include:
+    metadata, journal, indexes, headroom, and replication model
 ~~~
 
-Phải loại bản sao vận chuyển trước khi đếm. Tham chiếu mục tiêu khác nhau không chứng minh những tài nguyên đó thực sự tồn tại.
+These numbers are educational assumptions, not a universal configuration for every system.
 
-Cơ chế tham chiếu cần giữ tính liên kết đủ cho cửa sổ phân tích mà vẫn đáp ứng giới hạn quyền riêng tư.
+If the model is exceeded, shed load or control intake as planned, emit alerts, and accurately report evidence gaps. Do not silently drop logs while claiming 100% completeness.
 
-Thời gian nhận cảnh báo không giống thời gian xảy ra hành vi. Nếu pipeline chậm, cần tính cả độ trễ vận chuyển khi đánh giá khả năng phát hiện đầu cuối.
+Rate limiting before permission evaluation has its own event type. Existing DENY decisions must not be relabeled "rate limit" merely to avoid logging obligations.
 
-### 10.4. Tránh phản ứng tự động gây gián đoạn sai
+### 9.5. Sampling and aggregation
 
-Một quy tắc cảnh báo không tự cho phép khóa mọi tài khoản hoặc chặn cả tenant.
+Sampling may suit certain observability data, but does not automatically suit mandatory audits.
 
-Biện pháp phản ứng cần chính sách riêng, độ tin cậy phù hợp và cách xử lý nhầm. Không dùng IP làm định danh chắc chắn cho một người nếu có proxy, NAT hoặc nguồn không được xác minh.
+If requirements demand each denial decision in scope, dashboards may display aggregates, but originals must be handled per that contract.
 
-Nếu muốn phát hiện chuỗi DENY rồi ALLOW, phải có nguồn sự kiện cho phép và thay đổi quyền tương ứng. Không hứa một detector khi dữ liệu đầu vào cần thiết chưa được thu thập.
+An aggregation requires semantics: scope, window, count, and limits. It cannot replace per-instance details when investigation requirements need them.
 
-Cần kiểm thử cả mẫu tấn công tổng hợp và hoạt động bình thường có nhiều lần từ chối, chẳng hạn sau một thay đổi vai trò hợp lệ.
+Log-flooding protections must not become a kill switch disabling all logging during suspicious activity spikes.
 
-## 11. Bảo vệ audit và giới hạn việc sử dụng
+### 9.6. Reconciliation and gap detection
 
-### 11.1. Phân quyền đọc khác quyền ghi
+Compare decision counts at enforcement points, durably written events, ingested counts, and post-dedup counts.
 
-Ứng dụng có thể cần gửi event nhưng không cần quyền sửa hoặc xóa lịch sử trong kho audit.
+Units and time intervals must match. If one side counts requests while the other counts batch items, discrepancies do not automatically indicate lost logs.
 
-Người hỗ trợ một tenant không tự được xem tất cả actor và tài nguyên của tenant khác. Người vận hành collector cũng không mặc nhiên có quyền export toàn bộ log.
+Counters, sequences, or watermarks can help detect anomalies. However, if both counters and logs are produced by the same compromised process, agreement between them does not prove absolute completeness.
 
-Cần phạm vi quyền, mục đích sử dụng, thời hạn quyền và audit việc truy cập hoặc thay cấu hình quan trọng.
+Independent verification sources and trust models must be stated when higher assurance is required.
 
-### 11.2. Tính toàn vẹn có giới hạn cần hiểu đúng
+## 10. Behavioral detection must rely on context
 
-Kho hạn chế sửa, chuỗi kiểm chứng, chữ ký hoặc các cơ chế tương tự có thể giúp phát hiện một số thay đổi.
+### 10.1. One DENY does not equal an incident
 
-Không coi một checksum thông thường là bằng chứng chống người có quyền sửa cả nội dung lẫn checksum. Cũng không coi một event có chữ ký là bằng chứng producer đã khai đúng sự thật nếu producer bị chiếm.
+A user may open an old link after a role change. A UI may still show an old button while policies updated. A workload may also be misconfigured.
 
-Cần phân biệt phát hiện sửa sau ghi, xác minh nguồn gửi và chứng minh độ đầy đủ. Ba mục tiêu đó không tự được đáp ứng bởi cùng một cơ chế.
+These situations still warrant logging and handling, but not every event should default to the highest severity.
 
-### 11.3. Log là dữ liệu có vòng đời
+Distinguish event severity, action sensitivity, data confidence, and post-correlation alert severity.
 
-Tham chiếu actor, IP, lịch sử truy cập và mục tiêu có thể là thông tin nhạy cảm trong ngữ cảnh sử dụng.
+### 10.2. Patterns that may require detection
 
-Cần mục đích, owner, hạn lưu, quy tắc export và xử lý bản sao. Bộ đệm, bản backup và tệp phân tích tải xuống cũng nằm trong phạm vi cần quản lý.
-
-Không giữ log mãi vì có thể cần điều tra trong tương lai. Ngược lại, không xóa sớm khi có yêu cầu lưu giữ hoặc bảo toàn có hiệu lực.
-
-Nếu ghi lại việc truy cập kho audit, cần kiến trúc tránh vòng lặp logging không giới hạn. Cơ chế kiểm toán hoạt động quản trị phải có phạm vi và đường ghi được kiểm soát.
-
-## 12. Bộ yêu cầu đo được cho một hệ thống minh họa
-
-### 12.1. Phạm vi và giả định
-
-Giả sử nền tảng nhiều tenant có API tài liệu, worker xử lý lệnh và cổng quản trị. Inventory xác định những điểm thực thi phân quyền thuộc phạm vi bắt buộc.
-
-Ví dụ chọn:
-
-- Mỗi quyết định từ chối logic có event tương ứng, không sampling audit bắt buộc.
-- Khi pipeline khỏe, event truy vấn được tại kho audit trong tối đa 30 giây từ mốc quyết định.
-- Thiết kế chịu kho trung tâm gián đoạn 15 phút ở tổng tải tối đa 1.000 event mỗi giây theo mô hình phân bổ đã xác định.
-- Kích thước event tối đa là 2 KiB; trường cần thiết phải nằm trong giới hạn bằng schema và quy tắc xử lý.
-- Quy tắc mẫu ở mục 10 phát cảnh báo trong tối đa 60 giây từ khi có đủ event hợp lệ tại kho phân tích.
-
-Đây là giả định kỹ thuật để minh họa, không phải ngưỡng bắt buộc chung. Mô hình sự cố, tải từng node, dự phòng, độ bền và giới hạn sai lệch thời gian cần được xác định trong đặc tả triển khai.
-
-### 12.2. Ma trận yêu cầu và tiêu chí chấp nhận
-
-| ID | Yêu cầu bảo mật | Tiêu chí chấp nhận |
+| Pattern | Hypothesis to consider | Dependent data |
 | --- | --- | --- |
-| AF-01 | Hành động bị từ chối không được thực hiện dù logging lỗi | Không trả nội dung ngoài quyền, không ghi thay đổi nghiệp vụ hoặc phát lệnh thực hiện tác động bị cấm trong ca DENY và ca logger lỗi |
-| AF-02 | Tách authentication failure, authorization denied, lỗi đánh giá và lỗi nghiệp vụ | Event type và reason phản ánh nguyên nhân; UNAVAILABLE không bị gán thành thiếu permission đã xác minh |
-| AF-03 | Mỗi quyết định từ chối logic tại điểm trong inventory có event hợp lệ theo phạm vi tải và sự cố đã cam kết | Đối soát decision ID trong bộ thử; không bỏ event theo actor “đáng tin” hoặc do cache hit |
-| AF-04 | Event có schema, trường bắt buộc và nguồn dữ liệu đáng tin cậy | Kiểm tra actor, tenant, action, reason, policy, điểm thực thi và trạng thái chưa biết; input không tự ghi đè trường có thẩm quyền |
-| AF-05 | Không đưa credential, toàn bộ hồ sơ hoặc nội dung tài nguyên vào event phổ thông | Ca có secret trong header, query và body không làm dữ liệu đó đi vào log; trường tự do được xử lý theo schema |
-| AF-06 | Retry vận chuyển không làm tăng số quyết định hoặc mất lần thử riêng biệt | Cùng event ID được xử lý theo hợp đồng bỏ trùng; các quyết định khác nhau không bị gộp bằng request ID của caller |
-| AF-07 | Khi pipeline khỏe, event truy vấn được trong tối đa 30 giây từ quyết định | Đo từ occurred_at đáng tin cậy tới khả năng truy vấn tại kho, có tính giới hạn đồng hồ; không chỉ đo queue ACK |
-| AF-08 | Trong gián đoạn 15 phút và tải đã định, không mất event bắt buộc theo mô hình độ bền đã chọn | Restart thành phần nằm trong mô hình không mất dữ liệu; backlog được chuyển tiếp và đối soát sau phục hồi |
-| AF-09 | Quy tắc mẫu đếm quyết định riêng biệt và cảnh báo trong tối đa 60 giây từ khi đủ dữ liệu hợp lệ | Bản sao không tạo đủ ngưỡng giả; cảnh báo có phạm vi, mốc và liên kết bằng chứng phù hợp |
-| AF-10 | Audit chống truy cập và thay đổi ngoài quyền | Writer không sửa lịch sử theo quyền được cấp; người đọc bị giới hạn tenant và mục đích; thay cấu hình quan trọng có dấu vết |
-| AF-11 | Event, bộ đệm, export và backup có owner, mục đích và retention được xác định | Không có bản sao trong inventory thiếu quy tắc; kiểm tra hết hạn và bảo toàn không làm sai nghĩa vụ áp dụng |
-| AF-12 | Mất khả năng ghi, backlog vượt giới hạn hoặc phần chưa đối soát phải được quan sát | Có chỉ báo riêng và đường chuyển xử lý; không công bố đầy đủ 100% khi đã có khoảng trống chưa giải thích |
+| Many target references in a short time | Resource enumeration or client bug | Principal, action, tenant, and safe references |
+| Calling admin actions outside duties | Privilege escalation attempt or misconfiguration | Actor category and action classification |
+| Many tenant errors | Misintegration or cross-tenant access | Trusted tenant context |
+| Spike in denials after deploy | Policy bug or route changes | Application and policy versions |
+| Multiple workloads failing evaluation | Shared dependency outage | Infrastructure error codes and enforcement points |
+| Suspicious DENY-then-ALLOW sequence | Privilege change, bypass, or legitimate change | Related events and policy change history |
 
-AF-03 và AF-08 chỉ được xác nhận trong mô hình đã nêu. Khi vượt tải hoặc sự cố nằm ngoài phạm vi bảo đảm, hệ thống vẫn phải giữ AF-01 và báo đúng phần thiếu; không tự coi đó là kết quả audit đầy đủ.
+This table lists analytical hypotheses, not automated conclusions about actors.
 
-AF-07 đo pipeline. AF-09 đo xử lý quy tắc sau khi đủ dữ liệu. Muốn đưa ra cam kết phát hiện đầu cuối phải ghép cả các mốc, thay vì chỉ công bố thời gian chạy detector.
+### 10.3. Example measurable rule
 
-### 12.3. Ví dụ đặc tả có truy vết
+Suppose an illustrative rule is chosen:
+
+~~~text
+Within a 60-second sliding window:
+    same trusted principal
+    same tenant and action group
+    at least 20 distinct authorization.denied decisions
+    targeting at least 10 distinct target references
+
+=> generate an alert within at most 60 seconds
+   from when the analytics store holds enough valid qualifying events
+~~~
+
+Transport duplicates must be removed before counting. Distinct target references do not prove those resources actually exist.
+
+Reference mechanisms must retain sufficient linkability for the analysis window while respecting privacy limits.
+
+Alert receipt time differs from behavior occurrence time. If the pipeline lags, transport latency must be included when evaluating end-to-end detection capability.
+
+### 10.4. Avoiding automated responses that cause false disruption
+
+An alert rule does not automatically justify locking every account or blocking an entire tenant.
+
+Response measures require dedicated policies, appropriate confidence, and false-positive recovery paths. Do not use IP as definitive human identity when proxies, NAT, or unverified sources exist.
+
+To detect DENY-then-ALLOW sequences, corresponding allow events and permission-change histories must exist. Do not promise a detector when required input data is not yet collected.
+
+Test both synthetic attack patterns and benign high-denial activities, such as right after a legitimate role change.
+
+## 11. Protecting audits and limiting usage
+
+### 11.1. Read permissions differ from write permissions
+
+Applications may need to emit events without needing permission to modify or delete history in the audit store.
+
+Support staff for one tenant do not automatically get to view all actors and resources of another tenant. Collector operators also do not inherently get permission to export all logs.
+
+Scope permissions, usage purpose, permission duration, and audit sensitive accesses or critical configuration changes.
+
+### 11.2. Integrity limits must be understood accurately
+
+Append-restricted storage, verification chains, signatures, or similar mechanisms can help detect certain modifications.
+
+Do not treat a plain checksum as proof against someone permitted to edit both content and checksum. Nor treat a signed event as proof a compromised producer told the truth.
+
+Distinguish post-write tamper detection, sender verification, and completeness proof. Those three goals are not automatically satisfied by one mechanism.
+
+### 11.3. Logs are data with a lifecycle
+
+Actor references, IPs, access histories, and targets can be sensitive information in context.
+
+Specify purpose, owner, retention period, export rules, and copy handling. Buffers, backups, and downloaded analysis files also fall within management scope.
+
+Do not keep logs forever simply because they might be needed for future investigations. Conversely, do not delete early when active retention or preservation holds apply.
+
+If logging access to the audit store itself, design the architecture to avoid infinite logging loops. Administrative auditing must have scoped events and controlled write paths.
+
+## 12. Measurable requirements set for an illustrative system
+
+### 12.1. Scope and assumptions
+
+Assume a multi-tenant platform with a document API, command-processing workers, and an admin portal. An inventory identifies mandatory authorization enforcement points.
+
+Illustrative selections:
+
+- Each logical denial decision has a corresponding event; mandatory audits are unsampled.
+- When the pipeline is healthy, events are queryable in the audit store within 30 seconds of the decision milestone.
+- Design tolerates a 15-minute central store outage at up to 1,000 events/second total load per defined distribution model.
+- Maximum event size is 2 KiB; required fields fit within limits via schema and processing rules.
+- The sample rule in section 10 alerts within 60 seconds after sufficient valid events reach the analytics store.
+
+These are engineering assumptions for illustration, not universal mandatory thresholds. Failure models, per-node load, headroom, durability, and clock-skew bounds must be defined in deployment specs.
+
+### 12.2. Requirements and acceptance criteria matrix
+
+| ID | Security requirement | Acceptance criteria |
+| --- | --- | --- |
+| AF-01 | Denied actions never execute even if logging fails | No unauthorized content returned, business state written, or prohibited side-effect commands issued in DENY and logger-error cases |
+| AF-02 | Separate authentication failures, authorization denials, evaluation errors, and business errors | Event types and reasons reflect cause; UNAVAILABLE is not labeled as verified missing permission |
+| AF-03 | Every logical denial decision at inventoried points has a valid event within committed load and failure scope | Reconcile decision IDs in test suite; never skip events for "trusted" actors or cache hits |
+| AF-04 | Events have schemas, mandatory fields, and trusted data provenance | Verify actor, tenant, action, reason, policy, enforcement point, and unknown states; inputs never overwrite authoritative fields |
+| AF-05 | Exclude credentials, full profiles, or resource contents from routine events | Secrets injected in headers, queries, and bodies do not enter logs; free-text fields handled per schema |
+| AF-06 | Transport retries neither inflate decision counts nor drop distinct attempts | Same event ID handled per dedup contract; distinct decisions never merged by caller request ID |
+| AF-07 | When pipeline is healthy, events queryable within 30 seconds from decision | Measured from trusted `occurred_at` to store queryability, accounting for clock bounds; not just queue ACK |
+| AF-08 | During a 15-minute outage at defined load, no mandatory events lost per chosen durability model | In-model component restarts lose no data; backlog forwarded and reconciled after recovery |
+| AF-09 | Sample rule counts distinct decisions and alerts within 60 seconds once valid data suffices | Duplicates do not trigger false thresholds; alerts have proper scope, timestamps, and evidence links |
+| AF-10 | Audits protected against unauthorized access and modification | Writers cannot alter history per granted permissions; readers scoped by tenant and purpose; critical config changes leave trails |
+| AF-11 | Events, buffers, exports, and backups have defined owners, purposes, and retention | No inventoried copy lacks rules; expiration and holds verified not to violate applicable obligations |
+| AF-12 | Lost write capability, exceeded backlogs, or unreconciled gaps are observable | Dedicated indicators and escalation paths exist; never claim 100% completeness when unexplained gaps exist |
+
+AF-03 and AF-08 are verified only within the stated model. When load or outages exceed guaranteed scope, the system must still preserve AF-01 and report gaps accurately rather than claiming complete auditing.
+
+AF-07 measures the pipeline. AF-09 measures rule processing after sufficient data arrives. End-to-end detection commitments must combine stages rather than publishing only detector execution time.
+
+### 12.3. Traceable specification example
 
 ~~~yaml
 requirement_id: AF-03
 risk_id: TH-AUDIT-02
-risk: Chuỗi thử quyền không được điều tra vì thiếu hoặc gộp sai sự kiện
+risk: Permission-probing sequences cannot be investigated due to missing or mis-merged events
 scope:
-  - Điểm thực thi API tài liệu trong inventory
-  - Worker xử lý lệnh có quyết định quyền
-  - Điểm kiểm soát hành động quản trị trong phạm vi
-trigger: Một quyết định từ chối quyền logic được tạo tại điểm thực thi
+  - Document API enforcement points in inventory
+  - Command-processing workers with permission decisions
+  - In-scope administrative action checkpoints
+trigger: A logical authorization denial decision is produced at an enforcement point
 required_behavior:
-  - Ghi một sự kiện logic với event_id và decision_id
-  - Giữ liên kết interaction phù hợp
-  - Phản ánh actor, tenant và mục tiêu theo nguồn tin cậy
-  - Không khẳng định thông tin chưa được đánh giá
-  - Không bỏ qua vì actor nội bộ hoặc quyết định từ cache
+  - Record one logical event with event_id and decision_id
+  - Preserve appropriate interaction correlation
+  - Reflect actor, tenant, and target from trusted sources
+  - Do not assert unevaluated information
+  - Do not skip for internal actors or cached decisions
 delivery_behavior:
-  - Cho phép retry vận chuyển theo hợp đồng
-  - Bỏ trùng không làm mất quyết định độc lập
+  - Allow transport retries per contract
+  - Deduplication does not drop independent decisions
 failure_behavior:
-  - Không đổi DENY thành ALLOW khi logging lỗi
-  - Đệm bền trong phạm vi mô hình sự cố
-  - Báo lỗi hoặc khoảng trống khi không còn bảo đảm ghi nhận
+  - Do not convert DENY to ALLOW when logging fails
+  - Buffer durably within failure model scope
+  - Report errors or gaps when recording guarantees are lost
 verification:
-  - Đối soát tập decision_id dự kiến với event hợp lệ
-  - Thử nhiều lớp actor, điểm thực thi và đường cache
-  - Gửi lặp event và lặp request độc lập
+  - Reconcile expected decision_id set against valid events
+  - Test multiple actor classes, enforcement points, and cache paths
+  - Resend identical events and repeat independent requests
 evidence:
-  - Inventory và schema có phiên bản
-  - Kết quả kiểm chứng từng điểm
-  - Mốc ghi bền, tiếp nhận và truy vấn
-owner: Nhóm ứng dụng, nhóm nền tảng logging và nhóm giám sát bảo mật
+  - Versioned inventory and schema
+  - Per-point verification results
+  - Durable-write, ingestion, and query milestones
+owner: Application team, logging platform team, and security monitoring team
 ~~~
 
-Đây là đặc tả minh họa, không phải cấu hình triển khai. Mỗi điểm thực thi cần được gắn với thành phần cụ thể và người chịu trách nhiệm.
+This is an illustrative requirement, not deployment configuration. Each enforcement point must be bound to concrete components and owners.
 
-## 13. Đo độ đầy đủ mà không bị số lượng đánh lừa
+## 13. Measuring completeness without being fooled by volume
 
-### 13.1. Đối soát theo tập quyết định
+### 13.1. Reconciling against decision sets
 
-Một cách đo trong bộ kiểm chứng có tập quyết định biết trước:
+One measurement in a test suite with a known decision set:
 
 ~~~text
-D = tập decision_id phải có audit trong phạm vi thử
-V = các decision_id trong D có ít nhất một event hợp lệ, đúng ngữ cảnh
+D = set of decision_ids requiring audit in test scope
+V = decision_ids in D having at least one valid, properly contextualized event
 
 coverage = |V| / |D|
 ~~~
 
-Một nghìn bản sao của cùng event không bù được một quyết định khác bị thiếu.
+A thousand copies of the same event cannot compensate for one missing decision.
 
-Event chỉ được tính hợp lệ khi đúng actor, tenant, action, reason và quan hệ với quyết định theo yêu cầu. Có một dòng log sai ngữ cảnh không có nghĩa quyết định đã được giải trình.
+An event counts as valid only if actor, tenant, action, reason, and decision relationship match requirements. A log line with wrong context does not mean the decision is accounted for.
 
-Nếu D rỗng, cần quy tắc báo “không có quyết định để đo” thay vì tự đưa ra bằng chứng đã phủ mọi điểm.
+If D is empty, define a rule reporting "no decisions to measure" rather than fabricating proof of full coverage.
 
-### 13.2. Số liệu production có giới hạn
+### 13.2. Production metrics have limits
 
-Trong vận hành, không phải lúc nào cũng có tập D độc lập hoàn hảo. Có thể dùng counter, sequence, watermark, trạng thái buffer và đối soát theo nguồn.
+In operations, a perfect independent set D is not always available. Counters, sequences, watermarks, buffer states, and source reconciliation may be used.
 
-Phải phân biệt số liệu kiểm chứng, ước lượng vận hành và phần chưa quan sát được. Một dashboard không nhận event có thể do không có hành vi, do pipeline lỗi hoặc do điểm phát chưa được triển khai.
+Distinguish verified figures, operational estimates, and unobserved portions. A dashboard receiving zero events might reflect zero activity, a broken pipeline, or an undeployed emitter.
 
-Không diễn giải “không có log từ chối” thành “không có truy cập bị từ chối” khi chưa kiểm tra sức khỏe và mức phủ.
+Do not interpret "no denial logs" as "no denied access" without checking health and coverage.
 
-### 13.3. Event không chứng minh không có bypass
+### 13.3. Events do not prove absence of bypasses
 
-Một đường code quên kiểm tra quyền có thể không tạo DENY nào. Log từ các đường kiểm tra đúng không tự phát hiện mọi đường bị bỏ sót.
+A code path that forgot to check permissions may generate zero DENYs. Logs from properly checked paths do not automatically detect omitted checks.
 
-Cần kiểm chứng access control và inventory điểm thực thi bên cạnh yêu cầu logging. Hai loại kiểm chứng bổ sung cho nhau.
+Verify access controls and enforcement-point inventories alongside logging requirements. The two verifications complement each other.
 
-Tương tự, nếu audit ghi NOT_EXECUTED nhưng job vẫn nhận lệnh, event không làm trạng thái nghiệp vụ trở nên an toàn. Phải kiểm tra tác động thực tế.
+Similarly, if an audit says NOT_EXECUTED while a job still accepts commands, the event does not make business state safe. Actual side effects must be verified.
 
-## 14. Thiết kế kiểm chứng theo rủi ro
+## 14. Risk-based verification design
 
-### 14.1. Kiểm thử phân loại và enforcement
+### 14.1. Classification and enforcement testing
 
-Dùng dữ liệu tổng hợp, tenant thử và actor phù hợp phạm vi.
+Use synthetic data, test tenants, and in-scope actors.
 
-Các ca cần có:
+Cases must include:
 
-- Principal hợp lệ nhưng thiếu quyền hành động.
-- Có quyền hành động nhưng sai phạm vi tài nguyên.
-- Sai tenant.
-- Credential không hợp lệ hoặc hết hạn.
-- Dịch vụ chính sách không sẵn sàng.
-- Phản hồi chính sách không hợp lệ.
-- Tài nguyên chưa được đánh giá tồn tại.
-- Đường cho phép hợp lệ để đối chiếu.
+- Valid principal lacking action permission.
+- Action permission held, but wrong resource scope.
+- Wrong tenant.
+- Invalid or expired credentials.
+- Policy service unavailable.
+- Invalid policy response.
+- Resource with unevaluated existence.
+- Valid allow path as a baseline comparison.
 
-Với từng ca, xác minh nội dung phản hồi, trạng thái nghiệp vụ và event. Ca từ chối cần chứng minh dữ liệu không bị trả hoặc tác động không xảy ra, không chỉ thấy chữ DENY trong log.
+For each case, verify response body, business state, and event. Denial cases must prove data was not returned or side effects did not occur—not just that DENY appears in logs.
 
-### 14.2. Kiểm thử ngữ cảnh và input không đáng tin
+### 14.2. Context and untrusted input testing
 
-Thử giả actor, tenant, event ID, request ID và header nguồn. Trường có thẩm quyền phải giữ đúng giá trị do hệ thống xác lập.
+Attempt to spoof actor, tenant, event ID, request ID, and source headers. Authoritative fields must retain system-established values.
 
-Đưa ký tự xuống dòng, dấu phân cách, chuỗi giống JSON và dữ liệu Unicode vào trường do caller kiểm soát. Kết quả không tạo thêm event giả, không phá schema và không thực thi nội dung trong công cụ xem.
+Inject newlines, delimiters, JSON-like strings, and Unicode data into caller-controlled fields. Results must not forge extra events, break schemas, or execute content in viewers.
 
-Thử input quá dài. Trường bắt buộc phải còn đúng nghĩa; không cắt định danh rồi coi nó là ID chính xác.
+Test oversized inputs. Mandatory fields must remain meaningful; do not truncate identifiers and treat them as exact IDs.
 
-### 14.3. Kiểm thử dữ liệu nhạy cảm
+### 14.3. Sensitive data testing
 
-Đặt secret tổng hợp dễ nhận biết trong những vị trí có nguy cơ bị ghi như header, query và body.
+Place recognizable synthetic secrets in high-risk locations such as headers, queries, and bodies.
 
-Kiểm tra cả log ứng dụng, collector, dead-letter queue, báo lỗi serialize và export. Bộ lọc ở kho cuối không giúp bảo vệ bản sao đã bị ghi trước đó.
+Inspect application logs, collectors, dead-letter queues, serialization errors, and exports. Final-store filters do not protect copies already written earlier.
 
-Nếu event lỗi schema được đưa vào vùng cách ly, cần đảm bảo nó không trở thành nơi lưu nguyên payload chứa secret với quyền rộng.
+If schema-invalid events enter a quarantine area, ensure it does not become a broadly accessible store of raw secret-bearing payloads.
 
-Không dùng dữ liệu hoặc credential thật để tạo mẫu thử.
+Do not use real data or credentials to build test fixtures.
 
-### 14.4. Kiểm thử retry, cache và batch
+### 14.4. Retry, cache, and batch testing
 
-Gửi cùng event nhiều lần để kiểm tra bỏ trùng. Gửi request độc lập cùng URL hoặc cùng client request ID để chứng minh không gộp nhầm.
+Send the same event multiple times to test deduplication. Send independent requests with the same URL or client request ID to prove they are not wrongly merged.
 
-Làm nóng cache từ chối rồi gọi lại. Mỗi quyết định logic trong phạm vi vẫn cần được ghi theo hợp đồng.
+Warm up denial caches and call again. Each logical decision in scope must still be recorded per contract.
 
-Với batch, kiểm tra cả chế độ từ chối toàn bộ và xử lý từng phần nếu hệ thống hỗ trợ. Event phải khớp quy tắc và kết quả thực thi, không chỉ mã HTTP của toàn request.
+For batches, test both full-rejection and partial-processing modes if supported. Events must match rules and execution outcomes, not solely the HTTP status of the overall request.
 
-### 14.5. Kiểm thử pipeline và tải
+### 14.5. Pipeline and load testing
 
-Mô phỏng kho trung tâm lỗi, collector dừng, queue chậm, disk gần đầy, restart và phục hồi trong mô hình đã xác định.
+Simulate central store outages, stopped collectors, slow queues, near-full disks, restarts, and recovery within the defined model.
 
-Đo tải và kích thước thực của event, không chỉ số request. Một request batch có thể phát nhiều sự kiện.
+Measure actual event load and size, not just request counts. One batch request can emit many events.
 
-Đối soát tập event sau phục hồi, bản sao, thứ tự và thời điểm truy vấn. Cần kiểm tra cả việc phát hiện khoảng trống khi chủ động tạo lỗi ngoài khả năng bảo đảm, thay vì yêu cầu hệ thống báo thành công trong mọi tình huống.
+Reconcile event sets after recovery, checking duplicates, ordering, and queryability timestamps. Also verify gap detection when intentionally inducing faults beyond guaranteed capacity, rather than expecting the system to report success in all scenarios.
 
-Enforcement phải tiếp tục giữ từ chối khi pipeline gặp lỗi. Không thử tải bằng cách gây sự cố ngoài phạm vi được phép.
+Enforcement must continue denying when the pipeline fails. Do not run load tests by causing outages outside authorized scope.
 
-### 14.6. Kiểm thử detector và cảnh báo
+### 14.6. Detector and alert testing
 
-Tạo chuỗi tổng hợp đáp ứng đúng ngưỡng 20 quyết định và 10 tham chiếu trong cửa sổ mẫu. Kiểm tra cảnh báo và các mốc đo.
+Generate synthetic sequences matching exactly the threshold of 20 decisions and 10 references in the sample window. Verify alerts and measurement milestones.
 
-Thêm bản sao event, event đến muộn và các quyết định thuộc principal hoặc tenant khác. Chúng không được làm sai nhóm đếm.
+Add duplicate events, late events, and decisions belonging to other principals or tenants. They must not corrupt counting groups.
 
-Tạo hoạt động bình thường như mở liên kết cũ sau đổi role để kiểm tra mức cảnh báo và cách phân tích. Mục tiêu là tín hiệu có ích, không chỉ sinh thật nhiều cảnh báo.
+Simulate benign activity like opening old links after a role change to evaluate alert severity and analysis. The goal is useful signals, not simply generating high alert volume.
 
-Nếu detector cần event cho phép hoặc lịch sử đổi quyền, bộ thử phải có các nguồn đó với ngữ nghĩa đúng.
+If the detector needs allow events or permission-change history, the test suite must supply those sources with accurate semantics.
 
-### 14.7. Kiểm thử quyền đọc và vòng đời audit
+### 14.7. Audit read-permission and lifecycle testing
 
-Thử danh tính writer, người điều tra được cấp quyền, người hỗ trợ tenant khác và actor không có quyền export.
+Test writer identities, authorized investigators, support staff from another tenant, and actors lacking export permission.
 
-Kiểm tra thay cấu hình, xử lý retention, bảo toàn và truy cập backup trong phạm vi. Không suy từ việc API tìm kiếm có phân quyền rằng mọi đường tải file log cũng đã được bảo vệ.
+Verify configuration changes, retention handling, holds, and backup access within scope. Do not infer from an authorized search API that all log-file download paths are protected too.
 
-Bằng chứng kiểm thử cần được lọc và lưu theo chính sách, không tạo một kho dữ liệu nhạy cảm phụ.
+Test evidence must be filtered and stored per policy without creating a secondary sensitive data store.
 
-## 15. Vận hành và những cách đặc tả dễ sai
+## 15. Operations and error-prone specification patterns
 
-### 15.1. Số liệu cần gắn với phạm vi
+### 15.1. Metrics must stay bound to scope
 
-Nên theo dõi mức phủ điểm thực thi, số quyết định theo loại, độ trễ truy vấn, backlog, event lỗi schema, bản sao, khoảng trống, tình trạng buffer và cảnh báo.
+Monitor enforcement-point coverage, decision counts by type, query latency, backlog, schema-error events, duplicates, gaps, buffer status, and alerts.
 
-Tách DENY do chính sách khỏi lỗi đánh giá quyền. Nếu gộp chúng, tổ chức có thể nhầm sự cố hạ tầng với tấn công tăng quyền hoặc bỏ sót một lỗi triển khai.
+Separate policy DENYs from permission-evaluation errors. Combining them can confuse infrastructure outages with privilege escalation probing or miss a deployment bug.
 
-Số event tăng sau deploy có thể do chính sách đúng hơn, bug mới hoặc thay schema. Cần liên kết phiên bản và bối cảnh trước khi kết luận.
+Event spikes after deployment may result from tighter policies, new bugs, or schema changes. Link versions and context before concluding.
 
-Nếu cam kết là giới hạn tối đa, p95 hay trung bình không chứng minh mọi event đáp ứng. Báo cáo cần có vi phạm và phần chưa xác minh.
+If committing to a maximum limit, p95 or averages do not prove every event complies. Reports must include violations and unverified portions.
 
-### 15.2. Những câu yêu cầu cần viết lại
+### 15.2. Requirement statements that need rewriting
 
-| Cách viết chưa đủ | Vấn đề | Cách làm rõ |
+| Insufficient phrasing | Problem | Clarification needed |
 | --- | --- | --- |
-| Log mọi 403 | Bỏ sót 404 che giấu và các kênh không phải HTTP | Phát sự kiện từ quyết định có thẩm quyền |
-| Access denied là đủ | Không rõ nguyên nhân, đối tượng và chính sách | Schema có phân loại, ngữ cảnh và phiên bản |
-| Log toàn request để điều tra | Lộ credential và dữ liệu cá nhân | Allowlist trường và tham chiếu tối thiểu |
-| Request ID là khóa bỏ trùng | Caller có thể tái sử dụng hoặc giả mạo | Event ID và decision ID do phía tin cậy quản lý |
-| Actor nội bộ không cần ghi | Bỏ sót lạm dụng workload | Phạm vi theo quyết định, có phân loại actor |
-| Có JSON là chống injection | Công cụ xem vẫn có thể diễn giải sai | Serialize, giới hạn và hiển thị an toàn đầu cuối |
-| Mọi DENY đều là sự cố nghiêm trọng | Tạo quá tải cảnh báo | Tương quan theo hành động, chuỗi và ngữ cảnh |
-| Logger lỗi thì cho qua | Biến lỗi quan sát thành bypass | Giữ từ chối, đệm hoặc báo lỗi theo hợp đồng |
-| Gọi logger thành công là đã có audit | Chưa biết độ bền và khả năng truy vấn | Định nghĩa mốc và mô hình sự cố |
-| Số event bằng số request là đầy đủ | Batch, bản sao và nhiều điểm có đơn vị khác | Đối soát tập quyết định và event hợp lệ |
-| Không thấy log nghĩa là không có hành vi | Có thể mất pipeline hoặc thiếu điểm phát | Kết hợp mức phủ và tín hiệu sức khỏe |
-| Có chữ ký là mọi nội dung đúng | Producer vẫn có thể sai hoặc bị chiếm | Tách nguồn, toàn vẹn và độ đầy đủ |
+| Log all 403s | Misses concealed 404s and non-HTTP channels | Emit events from authoritative decisions |
+| "Access denied" is enough | Unclear cause, object, and policy | Schema with classification, context, and version |
+| Log full requests for investigation | Leaks credentials and personal data | Field allowlist and minimal references |
+| Request ID is the dedup key | Callers can reuse or spoof it | Trusted-side managed Event ID and Decision ID |
+| Internal actors need no logging | Misses workload abuse | Scope by decision with actor classification |
+| JSON prevents injection | Viewers can still misinterpret | End-to-end safe serialization, bounds, and display |
+| Every DENY is a critical incident | Creates alert overload | Correlate by action, sequence, and context |
+| Allow through if logger fails | Turns observability error into bypass | Keep denial; buffer or error per contract |
+| Logger call succeeded means audit exists | Unknown durability and queryability | Define milestones and failure model |
+| Event count equals request count is complete | Batches, duplicates, and multiple points differ in units | Reconcile decision set against valid events |
+| No logs means no activity | Pipeline may be down or emitter missing | Combine coverage and health signals |
+| Signature means all content is true | Producer can still be wrong or compromised | Separate provenance, integrity, and completeness |
 
-Một đặc tả audit cho authorization failure cần chứng minh cả việc hành động bị cấm đã không xảy ra và việc quyết định đó được ghi nhận đúng ngữ cảnh. Khi nội dung, phạm vi, pipeline và bằng chứng được liên kết rõ, sự kiện từ chối mới trở thành dữ liệu có ích để điều tra và cải thiện kiểm soát.
+An authorization failure audit specification must prove both that the prohibited action did not execute and that the decision was recorded with accurate context. When content, scope, pipeline, and evidence are clearly linked, denial events become useful data for investigation and control improvement.

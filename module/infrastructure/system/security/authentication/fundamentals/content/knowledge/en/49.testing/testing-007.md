@@ -1,66 +1,66 @@
 # Abuse prevention test
 
-## 1. Abuse prevention test là gì?
+## 1. What is an abuse prevention test?
 
-**Abuse prevention test** là hoạt động kiểm thử có chủ đích để xác minh các kiểm soát chống lạm dụng trong hệ thống xác thực hoạt động đúng dưới cả traffic bình thường, hành vi tự động và tình huống đối kháng. Mục tiêu là bảo đảm attacker khó đoán credential, thử hàng loạt password, làm cạn tài nguyên, chiếm session, lạm dụng recovery hoặc ép người dùng chấp thuận MFA; đồng thời người dùng hợp lệ vẫn có thể đăng nhập và khôi phục tài khoản.
+**Abuse prevention testing** is purposeful testing to verify that anti-abuse controls in an authentication system operate properly under normal traffic, automated behavior, and adversarial scenarios. The goal is to ensure attackers find it difficult to guess credentials, spray passwords, exhaust resources, hijack sessions, abuse recovery, or coerce users into approving MFA, while legitimate users can still log in and recover their accounts.
 
-Authentication là điểm tiếp xúc công khai của nhiều hệ thống. Các endpoint login, password reset, OTP, passkey, token refresh, account registration, session validation và device enrollment có thể bị gọi tự động với tốc độ cao. Nếu chỉ kiểm thử happy path, nhóm phát triển có thể bỏ sót rate limit sai phạm vi, race condition, account enumeration, lockout gây DoS, MFA fatigue, token replay hoặc bypass qua nhiều IP/client.
+Authentication is the public exposure point of many systems. Login, password reset, OTP, passkey, token refresh, account registration, session validation, and device enrollment endpoints can be invoked automatically at high rates. If teams test only happy paths, they can overlook mis-scoped rate limits, race conditions, account enumeration, DoS lockouts, MFA fatigue, token replay, or bypasses across multiple IPs/clients.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, abuse prevention test kết nối password authentication, MFA, passkey, certificate, token, session, credential lifecycle, recovery, API authentication và monitoring. Bài kiểm thử cần đánh giá cả hiệu lực bảo mật lẫn tác động tới người dùng hợp lệ: kiểm soát phải chặn abuse mà không biến cơ chế bảo vệ thành công cụ khóa nhầm tài khoản hoặc làm gián đoạn dịch vụ.
+In module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, abuse prevention testing connects password authentication, MFA, passkeys, certificates, tokens, sessions, credential lifecycles, recovery, API authentication, and monitoring. Tests must evaluate both security effectiveness and legitimate-user impact: controls must block abuse without turning protective mechanisms into tools for falsely locking accounts or disrupting services.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xây dựng threat model cho abuse trên authentication endpoints.
-- Phân biệt brute force, password spraying, credential stuffing, enumeration và MFA fatigue.
-- Kiểm thử rate limit theo account, IP/network, device, client và toàn hệ thống.
-- Kiểm tra lockout, progressive delay, CAPTCHA/challenge và recovery behavior.
-- Phát hiện race condition, distributed bypass và giới hạn sai cửa sổ thời gian.
-- Kiểm thử OTP, reset token, refresh token, session và replay protection.
-- Đánh giá bot mitigation và API abuse mà không dựa vào một tín hiệu duy nhất.
-- Đo false positive, latency, availability và khả năng khôi phục.
-- Xây dựng test matrix, synthetic identities, telemetry và release criteria.
-- Thực hiện kiểm thử an toàn trong môi trường được phép, có giới hạn và có thể tái lập.
+- Build a threat model for abuse on authentication endpoints.
+- Distinguish brute force, password spraying, credential stuffing, enumeration, and MFA fatigue.
+- Test rate limits by account, IP/network, device, client, and system-wide budgets.
+- Test lockouts, progressive delays, CAPTCHAs/challenges, and recovery behavior.
+- Detect race conditions, distributed bypasses, and flawed time-window boundaries.
+- Test OTPs, reset tokens, refresh tokens, sessions, and replay protection.
+- Evaluate bot mitigation and API abuse without relying on a single signal.
+- Measure false positives, latency, availability, and recoverability.
+- Build test matrices, synthetic identities, telemetry, and release criteria.
+- Execute tests safely in authorized, bounded, and reproducible environments.
 
-## 2. Threat model: attacker có thể lạm dụng điều gì?
+## 2. Threat model: what can attackers abuse?
 
-Abuse không chỉ là một password sai nhiều lần. Attacker có thể lạm dụng bất kỳ chức năng nào tiêu thụ tài nguyên, thay đổi trạng thái hoặc tiết lộ thông tin.
+Abuse is more than repeated wrong passwords. Attackers can abuse any function that consumes resources, alters state, or leaks information.
 
-Các mục tiêu thường gặp:
-- Đoán password hoặc kiểm tra danh sách credential bị rò rỉ.
-- Xác định email/username có tồn tại.
-- Gửi OTP hoặc push prompt liên tục để làm phiền hoặc gây chi phí.
-- Lạm dụng password reset, account recovery hoặc resend verification.
-- Tạo nhiều account để né quota hoặc abuse controls.
-- Chiếm session qua token theft, replay hoặc refresh race.
-- Tạo tải lên password hash, MFA provider, database hoặc identity provider.
-- Bypass rate limit bằng nhiều IP, IPv6 address, proxy hoặc client identifier.
-- Khai thác lockout để khóa account của nạn nhân.
-- Lạm dụng endpoint API không đi qua login UI hoặc gateway.
-- Thử lại request song song để vượt giới hạn.
-- Dùng flow hợp lệ nhưng sai mục đích, như device enrollment hoặc account linking.
+Common targets:
+- Guessing passwords or testing breached credential lists.
+- Discovering whether emails/usernames exist.
+- Continuously triggering OTPs or push prompts to harass users or incur costs.
+- Abusing password resets, account recovery, or verification resends.
+- Creating numerous accounts to evade quotas or abuse controls.
+- Hijacking sessions via token theft, replay, or refresh races.
+- Overloading password hashers, MFA providers, databases, or identity providers.
+- Bypassing rate limits via multiple IPs, IPv6 addresses, proxies, or client identifiers.
+- Exploiting lockouts to lock out victims' accounts.
+- Abusing API endpoints that bypass the login UI or gateway.
+- Firing parallel requests to exceed limits.
+- Using legitimate flows for unintended purposes, such as device enrollment or account linking.
 
-### 2.1. Phân biệt các kiểu tấn công
+### 2.1. Distinguishing attack patterns
 
-| Kiểu abuse | Đặc điểm | Tín hiệu thường thấy |
+| Abuse pattern | Characteristics | Typical signals |
 | --- | --- | --- |
-| **Brute force** | Thử nhiều password cho một account | Nhiều lần thất bại trên cùng identifier |
-| **Password spraying** | Thử một vài password phổ biến trên nhiều account | Một password hoặc pattern xuất hiện trên nhiều identifier |
-| **Credential stuffing** | Thử cặp username/password từ nguồn rò rỉ | Nhiều cặp khác nhau, phân tán IP/device |
-| **Account enumeration** | Tìm account tồn tại hoặc trạng thái account | So sánh response, timing, reset delivery |
-| **MFA fatigue** | Gửi nhiều push challenge để ép approve | Prompt lặp, timeout/deny tăng |
-| **OTP brute force** | Thử mã OTP trong cửa sổ hiệu lực | Nhiều code sai trên một challenge/account |
-| **Recovery abuse** | Lạm dụng reset, resend hoặc support recovery | Nhiều request hoặc thay đổi contact bất thường |
-| **Session/token replay** | Dùng lại cookie/token/assertion đã bị lấy | Token family reuse hoặc nonce đã consume |
-| **Resource exhaustion** | Làm cạn CPU, database, SMS/email budget hoặc worker | Latency, queue, provider cost tăng |
-| **Automation abuse** | Bot tạo account hoặc gọi API theo kịch bản | Request pattern lặp, tốc độ cao, client giả |
-| **Lockout DoS** | Cố ý làm account nạn nhân bị khóa | Nhiều failed attempts nhắm vào một số account |
-| **Race/concurrency abuse** | Gửi request song song để vượt limit hoặc dùng lại token | Counter sai, double success, duplicate side effect |
+| **Brute force** | Trying many passwords against one account | Many failures on the same identifier |
+| **Password spraying** | Trying a few common passwords across many accounts | One password or pattern appearing across many identifiers |
+| **Credential stuffing** | Testing leaked username/password pairs | Diverse pairs, distributed across IPs/devices |
+| **Account enumeration** | Identifying existing accounts or account states | Comparing responses, timing, reset delivery |
+| **MFA fatigue** | Flooding push challenges to force approval | Repeated prompts, rising timeouts/denies |
+| **OTP brute force** | Guessing OTP codes within the validity window | Many invalid codes against a challenge/account |
+| **Recovery abuse** | Abusing resets, resends, or support recovery | High request volume or abnormal contact changes |
+| **Session/token replay** | Reusing captured cookies/tokens/assertions | Token family reuse or already-consumed nonces |
+| **Resource exhaustion** | Depleting CPU, database, SMS/email budget, or workers | Rising latency, queues, provider costs |
+| **Automation abuse** | Bots creating accounts or scripting API calls | Repetitive patterns, high speed, spoofed clients |
+| **Lockout DoS** | Intentionally locking out victim accounts | High failed attempts targeting specific accounts |
+| **Race/concurrency abuse** | Sending parallel requests to exceed limits or reuse tokens | Wrong counters, double success, duplicate side effects |
 
-### 2.2. Xác định tài sản và trust boundary
+### 2.2. Identifying assets and trust boundaries
 
-Vẽ đường đi của request:
+Map the request path:
 - Browser/mobile client.
-- CDN, WAF và reverse proxy.
+- CDN, WAF, and reverse proxy.
 - API gateway.
 - Authentication service.
 - Password verifier/database.
@@ -68,22 +68,22 @@ Vẽ đường đi của request:
 - Session/token service.
 - Risk engine.
 - Email/SMS provider.
-- Recovery/support system.
-- Audit, metrics và SIEM.
+- Recovery/support systems.
+- Audit, metrics, and SIEM.
 
-Với mỗi thành phần, hỏi:
-- Ai có thể gửi request trực tiếp?
-- Header nào được tin cậy và do ai thiết lập?
-- Rate limit đặt ở đâu?
-- Request có thể bypass gateway không?
-- Có state được chia sẻ giữa region không?
-- Dependency nào có chi phí hoặc tài nguyên hữu hạn?
-- Sự kiện nào phải audit?
-- Khi dependency lỗi, kiểm soát có fail-open không?
+For each component, ask:
+- Who can send requests directly?
+- Which headers are trusted and who sets them?
+- Where are rate limits enforced?
+- Can requests bypass the gateway?
+- Is state shared across regions?
+- Which dependencies carry financial costs or finite resources?
+- Which events must be audited?
+- When dependencies fail, do controls fail-open?
 
-### 2.3. Abuse case cần viết rõ
+### 2.3. Writing clear abuse cases
 
-Mỗi abuse case nên có actor, prerequisite, endpoint, action, expected control, observable signal và impact. Ví dụ:
+Each abuse case should include actor, prerequisite, endpoint, action, expected control, observable signals, and impact. Example:
 
 ~~~text
 Actor: automated client without account access
@@ -95,540 +95,540 @@ Signals: request rate, reset-send count, provider cost, response class
 Impact to measure: legitimate recovery success and delivery latency
 ~~~
 
-Mô tả này giúp test tập trung vào hiệu quả kiểm soát và tác động thay vì chỉ đếm HTTP 429.
+This framing focuses tests on control effectiveness and user impact rather than just counting HTTP 429s.
 
-## 3. Nguyên tắc kiểm thử an toàn và có thể tái lập
+## 3. Principles for safe and reproducible testing
 
-Abuse prevention test có thể tạo tải hoặc thay đổi trạng thái account. Cần có phạm vi được phê duyệt và môi trường test phù hợp.
+Abuse prevention tests can generate load or mutate account states. Approved scope and proper test environments are mandatory.
 
-Nguyên tắc:
-- Dùng staging hoặc isolated test environment có cấu hình gần production.
-- Chỉ dùng synthetic account, synthetic credential và dữ liệu giả.
-- Không thử credential của người dùng thật hoặc danh sách rò rỉ thật.
-- Không gửi traffic tới dịch vụ bên thứ ba nếu chưa có phê duyệt và quota test.
-- Đặt giới hạn tốc độ, thời gian, concurrency và số account.
-- Có kill switch, test window và owner giám sát.
-- Dùng SMS/email sandbox hoặc mock provider để tránh phát sinh chi phí và làm phiền người dùng.
-- Dọn session, lockout state, challenge và test account sau khi hoàn tất.
-- Ghi test run ID để phân biệt traffic thử nghiệm với abuse thật.
-- Không đưa password, OTP hoặc token test vào log.
+Principles:
+- Use staging or isolated test environments configured closely to production.
+- Use strictly synthetic accounts, synthetic credentials, and fake data.
+- Never test real user credentials or real breach lists.
+- Never send traffic to third-party services without approval and test quotas.
+- Cap request rates, duration, concurrency, and account counts.
+- Maintain a kill switch, test window, and monitoring owner.
+- Use SMS/email sandboxes or mock providers to avoid costs and disturbing real users.
+- Clean up sessions, lockout states, challenges, and test accounts afterward.
+- Attach a test run ID to distinguish test traffic from real abuse.
+- Never write test passwords, OTPs, or tokens to logs.
 
-### 3.1. Test environment phải đại diện đủ
+### 3.1. Test environments must be sufficiently representative
 
-Một mock thuần túy có thể bỏ qua lỗi distributed rate limit, cache, proxy hoặc provider latency. Nên có:
-- Unit tests cho policy/counter.
-- Integration tests cho database/cache/queue.
-- Multi-instance tests cho distributed limits.
-- Staging tests qua CDN/WAF/gateway thật.
-- Load/fault tests với dependency giả lập.
-- Synthetic production monitoring chỉ dùng account và endpoint được cho phép.
+Pure mocks can miss bugs in distributed rate limits, caches, proxies, or provider latency. Maintain:
+- Unit tests for policies/counters.
+- Integration tests for databases/caches/queues.
+- Multi-instance tests for distributed limits.
+- Staging tests through real CDNs/WAFs/gateways.
+- Load/fault tests with simulated dependencies.
+- Synthetic production monitoring strictly using authorized canary accounts and endpoints.
 
-Không dùng production traffic làm nơi thử lockout hoặc flood. Nếu cần xác minh production control, dùng canary account và rate rất thấp theo change approval.
+Never use production traffic as a playground for lockouts or floods. If production controls require verification, use canary accounts at very low rates under change approval.
 
-### 3.2. Giữ test deterministic
+### 3.2. Keeping tests deterministic
 
-Để test có thể lặp lại:
-- Dùng clock injection hoặc controllable time.
-- Reset counter/state giữa test.
-- Gán test run ID.
-- Dùng deterministic provider response trong unit/integration test.
-- Kiểm tra cả boundary time window.
-- Cô lập account, IP range và device identity test.
-- Ghi version policy/config đang chạy.
+To keep tests repeatable:
+- Use clock injection or controllable time.
+- Reset counters/state between tests.
+- Assign test run IDs.
+- Use deterministic provider responses in unit/integration tests.
+- Test time-window boundaries explicitly.
+- Isolate test accounts, IP ranges, and device identities.
+- Record active policy/config versions.
 
-Test không deterministic thường tạo false positive và khiến nhóm vô hiệu hóa control để “cho pipeline xanh”.
+Non-deterministic tests create false positives and tempt teams to disable controls just “to turn the pipeline green.”
 
-## 4. Rate limiting: kiểm tra đúng phạm vi
+## 4. Rate limiting: testing the right scope
 
-Rate limiting giới hạn số request trong một khoảng thời gian. Một limiter chỉ theo IP thường không đủ vì nhiều người dùng có thể chia sẻ NAT, attacker có thể phân tán IP hoặc dùng IPv6 address khác nhau.
+Rate limiting caps requests over a time window. An IP-only limiter is rarely enough because many users share NATs, while attackers distribute across IPs or rotate IPv6 addresses.
 
-Các dimension có thể kết hợp:
+Dimensions to combine:
 - Account/principal identifier.
-- IP hoặc network prefix.
-- Device-bound key hoặc app instance reference.
+- IP or network prefix.
+- Device-bound key or app instance reference.
 - Client/application ID.
 - Tenant/organization.
 - Endpoint/action.
 - Global service budget.
-- Provider cost budget, ví dụ SMS/email.
+- Provider cost budget, e.g., SMS/email.
 
-Không dùng raw email hoặc IP làm metric label. Rate-limit key có thể cần identifier chuẩn hóa và keyed hash trong storage; cần bảo vệ dữ liệu và retention.
+Never use raw emails or IPs as metric labels. Rate-limit keys may require normalized identifiers and keyed hashes in storage; protect data and enforce retention.
 
-### 4.1. Per-account limit
+### 4.1. Per-account limits
 
-Kiểm thử nhiều lần sai trên cùng account:
-- Counter tăng đúng.
-- Success/failure behavior theo policy.
-- Counter reset hoặc decay đúng.
-- Không thể reset bằng cách đổi capitalization/whitespace nếu identifier normalization coi chúng tương đương.
-- Account unknown không tạo state vô hạn dễ bị DoS.
-- Attacker không thể khóa nạn nhân chỉ bằng cách gửi password sai.
+Test repeated failures against the same account:
+- Counters increment accurately.
+- Success/failure behaviors match policy.
+- Counters reset or decay properly.
+- Cannot reset limits via casing/whitespace changes if identifier normalization treats them as equivalent.
+- Unknown accounts do not allocate unbounded DoS-prone state.
+- Attackers cannot lock out victims solely by sending wrong passwords.
 
-Per-account limit cần cân bằng giữa chống brute force và lockout DoS. Progressive delay, risk-based step-up hoặc temporary throttling có thể phù hợp hơn khóa account cứng lâu dài.
+Per-account limits must balance brute-force resistance against lockout DoS. Progressive delays, risk-based step-up, or temporary throttling may suit better than long hard account locks.
 
-### 4.2. Per-IP và network limit
+### 4.2. Per-IP and network limits
 
-Kiểm tra:
-- Nhiều account từ một IP.
-- Một account từ nhiều IP.
-- IPv4 và IPv6.
-- Shared NAT/corporate proxy.
-- Trusted proxy chain.
-- Header X-Forwarded-For giả từ client.
-- CDN/WAF và origin direct access.
+Test:
+- Multiple accounts from one IP.
+- One account from multiple IPs.
+- IPv4 and IPv6.
+- Shared NATs/corporate proxies.
+- Trusted proxy chains.
+- Spoofed `X-Forwarded-For` headers from clients.
+- CDN/WAF vs. direct origin access.
 
-Chỉ tin forwarded IP header khi request đến từ proxy được cấu hình tin cậy và proxy đã loại/ghi đè header do client gửi. Nếu không, attacker có thể đổi IP bằng cách sửa header.
+Trust forwarded IP headers only when requests arrive from configured trusted proxies that strip/overwrite client-sent headers. Otherwise, attackers can spoof IPs by editing headers.
 
-### 4.3. Per-device và per-client limit
+### 4.3. Per-device and per-client limits
 
-Device ID do client tự khai có thể bị giả mạo hoặc reset. Nếu dùng device signal, cần đánh giá nguồn gốc và integrity. Device-bound public key có thể đáng tin hơn một UUID trong local storage, nhưng vẫn có lifecycle, revoke và recovery.
+Client-asserted device IDs can be spoofed or reset. If using device signals, assess origin and integrity. Device-bound public keys offer higher trust than a UUID in local storage, yet still involve lifecycles, revocation, and recovery.
 
-Client ID giúp tách ứng dụng hoặc integration, nhưng public client ID không phải secret. Không cho rằng mỗi client ID tương ứng một client đáng tin.
+Client IDs distinguish apps or integrations, yet public client IDs are not secrets. Never assume each client ID corresponds to one trusted client.
 
-### 4.4. Global limit và resource budget
+### 4.4. Global limits and resource budgets
 
-Một attacker có thể phân tán request qua nhiều account/IP. Global limiter bảo vệ password verifier, MFA provider và database khỏi quá tải.
+Attackers can spread requests across many accounts/IPs. Global limiters protect password verifiers, MFA providers, and databases from overload.
 
-Đo:
-- Tổng login attempt rate.
-- Password hash CPU utilization.
+Measure:
+- Total login attempt rate.
+- Password hashing CPU utilization.
 - Queue depth.
 - Provider send rate/cost.
-- Database connection pool.
-- Latency và rejection rate.
-- Tỷ lệ traffic hợp lệ bị ảnh hưởng.
+- Database connection pool usage.
+- Latency and rejection rate.
+- Percentage of legitimate traffic affected.
 
-Global limit quá chặt có thể biến một cuộc tấn công thành outage cho mọi người. Cần capacity model, burst allowance và circuit breaker.
+Overly tight global limits can turn an attack into a universal outage. Capacity models, burst allowances, and circuit breakers are needed.
 
-## 5. Thuật toán và boundary của rate limit
+## 5. Rate-limit algorithms and boundaries
 
-Các thuật toán phổ biến:
+Common algorithms:
 - Fixed window counter.
 - Sliding window log.
 - Sliding window counter.
 - Token bucket.
 - Leaky bucket.
 
-Mỗi loại có trade-off giữa độ chính xác, memory, burst và concurrency.
+Each trades off accuracy, memory, burstiness, and concurrency.
 
-| Thuật toán | Đặc điểm | Test cần có |
+| Algorithm | Characteristics | Required tests |
 | --- | --- | --- |
-| Fixed window | Đếm theo cửa sổ cố định; có thể burst ở ranh giới | Gửi sát cuối và đầu hai cửa sổ |
-| Sliding window log | Chính xác hơn nhưng giữ timestamp từng request | Memory/cleanup dưới tải |
-| Sliding window counter | Ước lượng bằng hai cửa sổ | Boundary và sai số |
-| Token bucket | Cho burst có giới hạn, refill theo thời gian | Burst, refill, clock và parallel request |
-| Leaky bucket | Làm phẳng tốc độ xử lý | Queue growth, latency và overflow |
+| Fixed window | Counts per fixed window; vulnerable to boundary bursts | Send near the end and start of two adjacent windows |
+| Sliding window log | More accurate yet tracks per-request timestamps | Memory/cleanup under load |
+| Sliding window counter | Approximates using two windows | Boundaries and approximation error |
+| Token bucket | Allows bounded bursts, refills over time | Burst, refill, clocks, and parallel requests |
+| Leaky bucket | Smooths processing rate | Queue growth, latency, and overflow |
 
-### 5.1. Boundary test
+### 5.1. Boundary tests
 
-Với limit N trong T giây, kiểm tra:
-- N request trong cửa sổ được xử lý theo policy.
-- Request N+1 bị throttle.
-- Hết cửa sổ thì quota phục hồi đúng.
-- Request gửi đúng tại ranh giới không tạo gấp đôi quota.
-- Clock skew không làm counter reset sớm.
-- Retry không làm tăng counter sai semantics.
-- Nhiều instance không cấp N quota riêng cho mỗi instance nếu policy là global.
+For a limit of N in T seconds, test:
+- N requests within the window are processed per policy.
+- Request N+1 is throttled.
+- Quota recovers properly once the window elapses.
+- Requests right on the window boundary do not yield double quota.
+- Clock skew does not reset counters prematurely.
+- Retries do not increment counters inconsistently with semantics.
+- Multiple instances do not each grant N separate quota if the policy is global.
 
-### 5.2. Atomicity và race condition
+### 5.2. Atomicity and race conditions
 
-Hai request đồng thời có thể đọc cùng counter rồi cùng ghi N+1, khiến limit bị vượt. Dùng atomic increment/transaction hoặc script phù hợp trong shared store.
+Two concurrent requests can read the same counter and both write N+1, allowing limits to be bypassed. Use atomic increments/transactions or appropriate scripts in shared stores.
 
-Kiểm thử:
-1. Đặt counter ở N-1.
-2. Gửi nhiều request đồng thời.
-3. Xác minh chỉ request được policy cho phép vượt qua.
-4. Đối chiếu counter trong store và event.
-5. Lặp lại qua nhiều instance/region.
+Test:
+1. Set counter to N-1.
+2. Fire multiple concurrent requests.
+3. Verify only the policy-allowed number passes.
+4. Reconcile store counters and emitted events.
+5. Repeat across multiple instances/regions.
 
-Không chỉ test tuần tự vì race condition thường chỉ xuất hiện khi concurrency cao.
+Never test only sequentially, as race conditions typically surface under high concurrency.
 
-### 5.3. Distributed limiter
+### 5.3. Distributed limiters
 
-Nếu mỗi application instance giữ counter riêng, tổng limit có thể nhân với số instance. Distributed limiter cần consistency và failure behavior rõ.
+If each application instance tracks its own counter, total limits multiply by instance count. Distributed limiters require clear consistency and failure behavior.
 
-Kiểm tra:
-- Nhiều instance dùng chung state.
-- Region replication delay.
-- Store timeout.
-- Atomic script failure.
-- Failover và lost counter.
+Test:
+- Multiple instances sharing state.
+- Cross-region replication lag.
+- Store timeouts.
+- Atomic script failures.
+- Failover and lost counters.
 - Counter eviction.
 - Clock drift.
-- Retry sau timeout không rõ kết quả.
+- Retries after ambiguous timeouts.
 
-Nếu limiter unavailable, không tự động bỏ mọi limit trên login endpoint. Có thể dùng emergency local cap rất thấp hoặc từ chối tạm thời theo policy; phải đo và cảnh báo.
+If the limiter is unavailable, never drop all limits on login endpoints automatically. Apply a very low emergency local cap or fail temporarily closed per policy; measure and alert.
 
-## 6. Brute force, spraying và credential stuffing tests
+## 6. Brute force, spraying, and credential stuffing tests
 
 ### 6.1. Brute force
 
-Dùng synthetic account trong test:
-- Thử số lượng password sai dưới limit.
-- Thử vượt limit.
-- Thử đúng password sau các lần sai.
-- Kiểm tra delay/lockout và recovery.
-- Kiểm tra counter theo account và network.
-- Kiểm tra attacker không thể khóa account lâu dài chỉ bằng failed request từ bên ngoài.
+Using synthetic test accounts:
+- Send wrong passwords below the limit.
+- Exceed the limit.
+- Submit the right password after failed attempts.
+- Test delays/lockouts and recovery.
+- Verify per-account and network counters.
+- Verify attackers cannot lock accounts long-term solely via external failed attempts.
 
 Expected result:
-- Request bị throttle theo policy.
-- Không tạo session từ credential sai.
-- Response không tiết lộ account state.
-- Người dùng hợp lệ có đường đăng nhập/recovery an toàn.
-- Security event và metric được ghi đúng.
+- Requests are throttled per policy.
+- No session created from wrong credentials.
+- Responses do not leak account state.
+- Legitimate users have a safe login/recovery path.
+- Security events and metrics record accurately.
 
 ### 6.2. Password spraying
 
-Mô phỏng một vài password giả trên nhiều synthetic account:
-- Phân tán theo account nhưng dùng chung network/client.
-- Thử từ nhiều network test được phép.
-- Kiểm tra detection theo pattern tổng thể.
-- Kiểm tra không chỉ khóa từng account khi chưa có bằng chứng đủ.
-- Kiểm tra global limit và alert.
+Simulate a few fake passwords across many synthetic accounts:
+- Distributed across accounts while sharing a network/client.
+- Test across multiple authorized test networks.
+- Verify detection on aggregate patterns.
+- Avoid locking individual accounts prematurely without sufficient evidence.
+- Verify global limits and alerts.
 
-Không sử dụng password phổ biến thật hoặc credential của người dùng. Mục tiêu là xác minh detection logic với fixture được tạo cho test.
+Never use real common passwords or real user credentials. The objective is verifying detection logic using test-created fixtures.
 
 ### 6.3. Credential stuffing
 
-Mô phỏng cặp identifier/password tổng hợp với tỷ lệ thành công được kiểm soát. Kiểm tra:
-- Rate limit theo account, IP/network và client.
-- Breached-password signal nếu có.
+Simulate synthetic identifier/password pairs with controlled hit rates. Verify:
+- Rate limits by account, IP/network, and client.
+- Breached-password signals if enabled.
 - Risk-based step-up.
-- Session creation anomaly.
-- Device/key enrollment sau login bất thường.
-- Notification và revoke behavior.
-- False positive với người dùng hợp lệ.
+- Session creation anomalies.
+- Device/key enrollment after unusual logins.
+- Notifications and revocation behavior.
+- False positives on legitimate users.
 
-Không tải hoặc replay danh sách credential bị rò rỉ thật. Dùng synthetic corpus có account/password giả và kết quả đã biết.
+Never download or replay real leaked credential dumps. Use synthetic corpora with fake accounts/passwords and known outcomes.
 
 ### 6.4. Lockout DoS
 
-Attacker có thể gửi nhiều password sai nhắm vào account của nạn nhân để khóa họ. Kiểm thử:
-- Temporary lockout có thời hạn.
-- Progressive delay.
-- Step-up thay vì khóa cứng.
-- Rate limit theo nhiều dimension.
-- Recovery không dễ bị abuse tiếp.
-- Thông báo không tiết lộ trạng thái account cho attacker.
-- Người dùng hợp lệ có cách lấy lại quyền truy cập.
+Attackers can flood wrong passwords targeting victims' accounts to lock them out. Test:
+- Time-bounded temporary lockouts.
+- Progressive delays.
+- Step-up challenges instead of hard locks.
+- Multi-dimensional rate limits.
+- Recovery resistant to secondary abuse.
+- Notifications without exposing account status to attackers.
+- Paths for legitimate users to regain access.
 
-Không tạo lockout vĩnh viễn chỉ vì failed attempts do người khác gửi.
+Never impose permanent lockouts solely from externally submitted failed attempts.
 
 ## 7. Account enumeration tests
 
-Enumeration có thể xảy ra qua login, registration, password reset, resend verification, MFA recovery, account linking và SSO discovery.
+Enumeration can occur via login, registration, password reset, verification resends, MFA recovery, account linking, and SSO discovery.
 
-Kiểm thử các identifier synthetic:
-- Account tồn tại với password sai.
-- Account không tồn tại.
-- Account disabled.
-- Account pending verification.
-- Account locked/temporarily throttled.
-- Account yêu cầu MFA.
-- Account liên kết IdP khác.
+Test synthetic identifiers:
+- Existing account with wrong password.
+- Non-existent account.
+- Disabled account.
+- Pending-verification account.
+- Locked/temporarily throttled account.
+- Account requiring MFA.
+- Account linked to an external IdP.
 
-So sánh:
+Compare:
 - HTTP status.
-- Response body và length.
-- Header.
-- Redirect.
+- Response body and length.
+- Headers.
+- Redirects.
 - Timing distribution.
 - UI behavior.
-- Email/SMS delivery side effect.
-- Rate-limit response.
+- Email/SMS delivery side effects.
+- Rate-limit responses.
 
-Expected result là thông tin bên ngoài không tạo oracle dễ khai thác. Không cần phản hồi byte-for-byte giống nhau nếu có khác biệt kỹ thuật không nhạy cảm, nhưng không được tiết lộ trạng thái account qua một nhánh dễ đoán.
+Expected result: external information must not form an easily exploitable oracle. Responses need not be byte-for-byte identical if non-sensitive technical differences exist, yet must never expose account state through predictable branches.
 
-### 7.1. Timing test
+### 7.1. Timing tests
 
-Thu nhiều mẫu ở cùng điều kiện test, so sánh median và percentile giữa identifier tồn tại/không tồn tại. Kiểm soát network noise, warm cache và password hash cost. Không kết luận từ một request đơn lẻ.
+Collect multiple samples under identical test conditions; compare medians and percentiles between existing and non-existent identifiers. Control for network noise, warm caches, and password hash costs. Never draw conclusions from a single request.
 
-Nếu có khác biệt đáng kể, xem lại fake verifier, lookup path, MFA lookup, cache và notification side effect.
+If significant divergence appears, inspect dummy verifiers, lookup paths, MFA lookups, caches, and notification side effects.
 
-## 8. MFA và OTP abuse tests
+## 8. MFA and OTP abuse tests
 
-MFA có thể bị lạm dụng để gây chi phí, spam hoặc ép người dùng chấp thuận.
+MFA can be abused to incur costs, spam users, or pressure users into approving prompts.
 
 ### 8.1. OTP guessing
 
-Kiểm tra:
-- Số lần thử trên mỗi challenge.
-- Số lần thử theo account và network.
-- OTP hết hạn.
-- OTP đã dùng không thể dùng lại.
-- Challenge mới có invalidation behavior rõ.
-- Code sai không làm lộ thông tin factor.
-- Concurrent verification chỉ cho một lần consume.
-- Clock skew và TOTP window theo policy.
+Verify:
+- Attempts per challenge.
+- Attempts per account and network.
+- OTP expiration.
+- Used OTPs cannot be replayed.
+- Clear invalidation behavior when issuing a new challenge.
+- Wrong codes leak no factor details.
+- Concurrent verification allows only one consumption.
+- Clock skew and TOTP windows match policy.
 
 ### 8.2. SMS/email bombing
 
-Dùng sandbox provider để kiểm tra:
-- Resend cooldown.
-- Per-account và per-destination limit.
-- Global provider budget.
-- Idempotency của resend.
-- Không gửi tới destination chưa xác minh ngoài flow hợp lệ.
-- Response không xác nhận destination/account tồn tại.
-- Queue có bounded capacity và retry có giới hạn.
+Using sandbox providers, verify:
+- Resend cooldowns.
+- Per-account and per-destination limits.
+- Global provider budgets.
+- Resend idempotency.
+- Never send to unverified destinations outside valid flows.
+- Responses do not confirm destination/account existence.
+- Bounded queues and finite retries.
 
-Đo cả delivery success, queue lag, provider cost estimate và legitimate user impact.
+Measure delivery success, queue lag, estimated provider cost, and legitimate-user impact.
 
 ### 8.3. Push fatigue
 
-Mô phỏng nhiều challenge đến synthetic device:
-- Giới hạn số push prompt.
-- Hiển thị context đủ để người dùng nhận ra giao dịch.
-- Có deny/report action.
-- Không tự approve khi timeout.
-- Không tạo challenge mới vô hạn khi client retry.
-- Alert khi prompt rate tăng.
-- Có thể tạm dừng push và yêu cầu phương thức khác sau ngưỡng.
+Simulate multiple challenges to a synthetic device:
+- Push prompt limits.
+- Sufficient context displayed so users recognize transactions.
+- Deny/report actions available.
+- Never auto-approve on timeout.
+- Never create infinite challenges on client retries.
+- Alerts when prompt rates spike.
+- Ability to pause push and require alternate methods past thresholds.
 
 ### 8.4. MFA downgrade
 
-Kiểm thử attacker chọn fallback yếu hơn:
-- Phishing-resistant factor bị bỏ qua để dùng SMS.
-- TOTP được chấp nhận ở action yêu cầu passkey.
-- Device credential bị ghi nhận nhầm là biometric.
-- Recovery bypass MFA mà không có proofing.
-- Factor vừa bị revoke vẫn được chấp nhận.
+Test attackers choosing weaker fallbacks:
+- Phishing-resistant factor bypassed in favor of SMS.
+- TOTP accepted on actions requiring passkeys.
+- Device credential misrecorded as biometric.
+- Recovery bypassing MFA without proofing.
+- Recently revoked factor still accepted.
 
-Expected result phải khớp assurance policy của action. Không âm thầm downgrade khi provider lỗi.
+Expected results must match the action's assurance policy. Never silently downgrade when providers fail.
 
-## 9. Password reset và account recovery abuse
+## 9. Password reset and account recovery abuse
 
-Recovery là đường chiếm account phổ biến nếu token hoặc flow yếu.
+Recovery is a common account-takeover vector when tokens or flows are weak.
 
-Kiểm tra:
-- Reset request response không tiết lộ account existence.
-- Token có entropy đủ, expiry và one-time use.
-- Token gắn đúng account, purpose và transaction.
-- Token bị consume atomically.
-- Resend có cooldown và giới hạn.
-- Token cũ bị vô hiệu theo policy khi token mới phát hành.
-- Password reset revoke session/refresh token phù hợp.
-- MFA reset yêu cầu proofing/step-up phù hợp.
-- Recovery contact change có notification tới kênh cũ.
-- Support override có approval, audit và delay khi cần.
-- Recovery endpoint có chống bot và resource exhaustion.
+Verify:
+- Reset request responses do not reveal account existence.
+- Tokens have sufficient entropy, expiry, and one-time use.
+- Tokens bind to the right account, purpose, and transaction.
+- Tokens are consumed atomically.
+- Resends have cooldowns and limits.
+- Old tokens are invalidated per policy when new tokens issue.
+- Password resets revoke sessions/refresh tokens appropriately.
+- MFA resets require appropriate proofing/step-up.
+- Recovery contact changes notify the old channel.
+- Support overrides require approval, audit, and delays when needed.
+- Recovery endpoints defend against bots and resource exhaustion.
 
-### 9.1. Token replay và concurrent redemption
+### 9.1. Token replay and concurrent redemption
 
-Tạo một reset token test hợp lệ rồi gửi hai request redeem đồng thời. Chỉ một request được phép thành công. Request thứ hai phải bị từ chối mà không tạo side effect thứ hai.
+Create a valid test reset token and fire two concurrent redemption requests. Only one request may succeed. The second request must be rejected with zero secondary side effects.
 
-Tương tự kiểm tra magic link, email verification token, enrollment token và invitation token.
+Test magic links, email verification tokens, enrollment tokens, and invitation tokens similarly.
 
-### 9.2. Recovery abuse không được làm lộ dữ liệu
+### 9.2. Recovery abuse must not leak data
 
-Không trả thông báo “email không tồn tại” hoặc “account đã có MFA”. Dùng response chung, destination masking phù hợp và delivery status chỉ hiển thị sau khi người dùng chứng minh quyền kiểm soát.
+Never return messages like “email not found” or “account already has MFA.” Use generic responses, proper destination masking, and show delivery status only after users prove control.
 
-## 10. Session và token abuse tests
+## 10. Session and token abuse tests
 
-Kiểm thử session/token lifecycle:
-- Session ID rotation sau login và privilege elevation.
-- Session fixation: session trước authentication không được giữ làm session authenticated nếu policy yêu cầu rotate.
-- Logout local và server-side revoke.
-- Revoke all sessions sau password/MFA reset theo policy.
-- Expired token bị từ chối.
-- Revoked token bị từ chối trong SLA.
-- Wrong issuer/audience/token type bị từ chối.
-- Refresh token rotation và reuse detection.
-- Concurrent refresh race.
-- Device-bound/sender-constrained token không dùng từ key khác.
-- JWT key rotation và unknown kid.
-- Cookie Secure/HttpOnly/SameSite và CSRF behavior.
-- Session idle/absolute timeout.
+Test session/token lifecycles:
+- Session ID rotation after login and privilege elevation.
+- Session fixation: pre-authentication sessions must not remain authenticated sessions if policy requires rotation.
+- Local logout and server-side revocation.
+- Revoking all sessions after password/MFA resets per policy.
+- Expired tokens rejected.
+- Revoked tokens rejected within SLA.
+- Wrong issuer/audience/token type rejected.
+- Refresh token rotation and reuse detection.
+- Concurrent refresh races.
+- Device-bound/sender-constrained tokens unusable with other keys.
+- JWT key rotation and unknown `kid`.
+- Cookie `Secure`/`HttpOnly`/`SameSite` and CSRF behavior.
+- Session idle/absolute timeouts.
 
 ### 10.1. Refresh token reuse
 
-Nếu refresh token rotation được bật, reuse token cũ có thể báo hiệu token theft. Kiểm thử:
-1. Refresh token R1 được dùng và đổi thành R2.
-2. Gửi lại R1.
-3. Xác minh server phát hiện reuse theo policy.
-4. Kiểm tra token family có bị revoke đúng phạm vi không.
-5. Đảm bảo retry race hợp lệ được phân biệt nếu protocol/client hỗ trợ.
-6. Ghi event không chứa raw token.
+When refresh token rotation is enabled, reusing an old token may signal token theft. Test:
+1. Refresh token R1 is used and rotated to R2.
+2. Resend R1.
+3. Verify the server detects reuse per policy.
+4. Check whether the token family is revoked within the right scope.
+5. Ensure legitimate retry races are distinguished if supported by the protocol/client.
+6. Log events without raw tokens.
 
-### 10.2. Session fixation và hijack signal
+### 10.2. Session fixation and hijack signals
 
-Dùng test session để xác minh ID thay đổi sau login, MFA step-up hoặc privilege elevation theo policy. Kiểm tra cookie không bị ghi vào log và session bị revoke sau sự kiện compromise.
+Use test sessions to confirm IDs change after login, MFA step-up, or privilege elevation per policy. Verify cookies are never logged and sessions revoke after compromise events.
 
-Không dùng một session ID thật của người dùng hoặc cố chiếm phiên production trong bài test.
+Never use a real user's session ID or attempt to hijack production sessions in tests.
 
-## 11. Passkey, WebAuthn và certificate abuse tests
+## 11. Passkey, WebAuthn, and certificate abuse tests
 
-Passkey giảm phishing nhưng enrollment và recovery vẫn có thể bị lạm dụng.
+Passkeys mitigate phishing, yet enrollment and recovery remain abusable.
 
-Kiểm thử:
-- Registration challenge one-time.
-- Authentication challenge one-time.
-- Challenge hết hạn và replay.
-- Origin/RP ID mismatch.
-- Signature invalid.
-- Credential ID không thuộc account.
-- User verification requirement.
-- Attestation policy nếu được sử dụng.
-- Credential revoke/deletion.
-- Sign counter/backup state theo semantics authenticator, không giả định mọi authenticator tăng counter giống nhau.
-- Account linking không tự động chỉ dựa email.
-- Enrollment mới cần authentication context phù hợp.
+Verify:
+- One-time registration challenges.
+- One-time authentication challenges.
+- Expired and replayed challenges.
+- Origin/RP ID mismatches.
+- Invalid signatures.
+- Credential IDs not belonging to the account.
+- User verification requirements.
+- Attestation policies if enabled.
+- Credential revocation/deletion.
+- Sign counter/backup state interpreted per authenticator semantics without assuming identical counter increments across all authenticators.
+- Account linking never automatic solely on email.
+- New enrollment requires an appropriate authentication context.
 
-Với certificate/client authentication:
-- Certificate hết hạn.
-- Certificate revoked.
-- Wrong SAN/subject mapping.
-- Wrong trust chain.
-- Private key mismatch.
-- Key rotation overlap.
-- mTLS identity không được phép dùng API.
-- Revocation service unavailable theo failure policy.
+For certificates/client authentication:
+- Expired certificates.
+- Revoked certificates.
+- Wrong SAN/subject mappings.
+- Wrong trust chains.
+- Private key mismatches.
+- Key rotation overlaps.
+- Unauthorized mTLS identities calling APIs.
+- Revocation service unavailability per failure policy.
 
-Không coi certificate hợp lệ về chữ ký là quyền truy cập tự động. Authorization vẫn phải kiểm tra principal, client, audience, tenant và action.
+Never treat a cryptographically valid certificate as automatic access. Authorization must still check principal, client, audience, tenant, and action.
 
-## 12. API và service-to-service abuse tests
+## 12. API and service-to-service abuse tests
 
-Không chỉ kiểm thử login UI. Attacker có thể gọi endpoint trực tiếp, bỏ qua frontend validation hoặc gateway nếu origin backend exposed.
+Do not test only the login UI. Attackers can invoke endpoints directly, bypassing frontend validation or gateways if origin backends are exposed.
 
-Kiểm tra:
-- Authentication middleware áp dụng trên mọi route cần bảo vệ.
-- Rate limit theo route/action và principal/client.
+Verify:
+- Authentication middleware covers every protected route.
+- Rate limits per route/action and principal/client.
 - Scope/audience/object-level authorization.
 - Tenant isolation.
-- Idempotency cho side effect.
-- Request signing và nonce nếu API dùng HMAC.
-- Webhook signature và replay protection.
-- Header spoofing như X-User, X-Role, X-Tenant.
-- Service identity và workload permission.
-- Bulk export và pagination abuse.
-- Expensive search/filter parameter.
-- GraphQL batching/depth nếu có.
-- Upload/body size và parsing limits.
+- Idempotency for side effects.
+- Request signing and nonces if APIs use HMAC.
+- Webhook signatures and replay protection.
+- Header spoofing such as `X-User`, `X-Role`, `X-Tenant`.
+- Service identities and workload permissions.
+- Bulk export and pagination abuse.
+- Expensive search/filter parameters.
+- GraphQL batching/depth if applicable.
+- Upload/body size and parsing limits.
 
 ### 12.1. Gateway bypass
 
-Thử truy cập backend trực tiếp trong staging qua network path được phép. Expected result:
-- Backend vẫn xác minh identity hoặc chỉ nhận traffic từ gateway đã authenticate.
-- Header identity do client tự gửi bị strip/ignore.
-- Internal route không public ngoài ý muốn.
-- Rate limit và authorization không chỉ tồn tại ở frontend.
+Attempt direct backend access in staging over authorized network paths. Expected result:
+- Backend still verifies identity or accepts traffic only from authenticated gateways.
+- Client-supplied identity headers are stripped/ignored.
+- Internal routes are not unintentionally public.
+- Rate limits and authorization do not reside solely in the frontend.
 
 ### 12.2. Business logic abuse
 
-Một request có thể authenticated và authorized ở cấp route nhưng vẫn lạm dụng workflow:
-- Tạo quá nhiều recovery request.
-- Liên kết nhiều external identity.
-- Thêm/xóa MFA factor liên tục.
-- Gửi quá nhiều invitation.
-- Revoke session của user khác.
-- Thực hiện action lặp bằng retry.
-- Đổi destination sau step-up.
+A request can be authenticated and authorized at the route level yet still abuse workflows:
+- Creating excessive recovery requests.
+- Linking excessive external identities.
+- Rapidly adding/removing MFA factors.
+- Sending excessive invitations.
+- Revoking another user's sessions.
+- Repeating actions via retries.
+- Swapping destinations after step-up.
 
-Test phải kiểm tra quota, ownership, state transition và transaction binding.
+Tests must verify quotas, ownership, state transitions, and transaction bindings.
 
-## 13. Bot mitigation và challenge
+## 13. Bot mitigation and challenges
 
-CAPTCHA, proof-of-work, device signal hoặc behavioral detection có thể tăng chi phí automation, nhưng không phải bằng chứng danh tính và không thay authentication.
+CAPTCHAs, proof-of-work, device signals, or behavioral detection can raise automation costs, yet are not identity proofs and do not replace authentication.
 
-Kiểm thử:
-- Challenge chỉ xuất hiện theo policy.
-- Challenge response gắn với session/action và expiry.
-- Token challenge one-time.
-- Replay bị từ chối.
-- Provider timeout không được coi là pass.
-- Accessibility alternative có sẵn.
-- Challenge không làm lộ account existence.
-- Attacker không thể dùng một challenge token cho nhiều account/action.
-- Challenge service outage có degraded policy.
-- False positive không chặn quá mức người dùng hợp lệ.
+Test:
+- Challenges appear only per policy.
+- Challenge responses bind to sessions/actions and expiry.
+- Challenge tokens are one-time use.
+- Replays are rejected.
+- Provider timeouts are never treated as passes.
+- Accessibility alternatives exist.
+- Challenges do not disclose account existence.
+- Attackers cannot reuse one challenge token across multiple accounts/actions.
+- Challenge service outages follow degraded policies.
+- False positives do not overly block legitimate users.
 
-Không đặt CAPTCHA ở mọi login chỉ vì có thể; đo conversion, abandonment, accessibility và abuse reduction. Challenge phải có owner, expiry và telemetry.
+Do not place CAPTCHAs on every login simply because you can; measure conversion, abandonment, accessibility, and abuse reduction. Challenges need owners, expiry, and telemetry.
 
-## 14. Resource exhaustion và resilience
+## 14. Resource exhaustion and resilience
 
-Authentication có thể tiêu tốn CPU do password hashing, network do IdP/MFA, database do account lookup và storage do challenge/session. Abuse prevention test cần đánh giá hệ thống khi tải cao.
+Authentication consumes CPU for password hashing, network for IdPs/MFA, database for lookups, and storage for challenges/sessions. Abuse prevention tests must evaluate systems under heavy load.
 
-Theo dõi:
-- Request rate và concurrency.
-- Password hash CPU/memory.
-- Thread/connection pool.
+Monitor:
+- Request rates and concurrency.
+- Password hashing CPU/memory.
+- Thread/connection pools.
 - Database latency.
 - Redis/session store latency.
-- MFA provider queue/cost.
-- Email/SMS send rate.
-- Challenge queue.
+- MFA provider queues/costs.
+- Email/SMS send rates.
+- Challenge queues.
 - Token introspection/JWKS latency.
-- Error rate và legitimate login success.
+- Error rates and legitimate login success.
 - p95/p99 latency.
 
-### 14.1. Load test an toàn
+### 14.1. Safe load testing
 
-Dùng synthetic account và test provider. Tăng tải theo bước, có giới hạn và stop condition. Kiểm tra hệ thống giữ rate limit, không fail-open, không tạo retry storm và vẫn phục vụ traffic hợp lệ ở mức capacity đã định.
+Use synthetic accounts and test providers. Ramp load in steps with caps and stop conditions. Verify the system holds rate limits, avoids fail-open behavior, avoids retry storms, and continues serving legitimate traffic within capacity targets.
 
-Không tạo load test lên SMS/email thật hoặc IdP bên ngoài nếu không có test tenant/quota được chấp thuận.
+Never load-test real SMS/email providers or external IdPs without approved test tenants/quotas.
 
-### 14.2. Backpressure và bounded queue
+### 14.2. Backpressure and bounded queues
 
-Khi provider chậm, queue không được tăng vô hạn. Kiểm thử:
-- Queue max size.
+When providers slow down, queues must not grow unbounded. Test:
+- Maximum queue size.
 - Rejection behavior.
 - Retry/backoff.
 - Dead-letter handling.
 - Expired challenge cleanup.
-- Per-account send budget.
-- Circuit breaker.
-- Recovery khi provider phục hồi.
+- Per-account send budgets.
+- Circuit breakers.
+- Recovery when providers come back online.
 
-### 14.3. Fail-open regression
+### 14.3. Fail-open regressions
 
-Dependency outage có thể vô hiệu hóa abuse controls. Test session store, rate-limit store, risk engine, CAPTCHA provider và MFA provider khi không phản hồi. Unknown/missing decision không được biến thành permit hoặc challenge success.
+Dependency outages can silently disable abuse controls. Test unresponsive session stores, rate-limit stores, risk engines, CAPTCHA providers, and MFA providers. Unknown/missing decisions must never turn into permits or challenge passes.
 
-## 15. Observability và security signal
+## 15. Observability and security signals
 
-Mỗi test cần xác định expected telemetry:
-- Event type.
-- Result/reason code.
-- Counter/histogram.
-- Alert.
-- Correlation reference.
-- Owner/runbook.
+Each test must define expected telemetry:
+- Event types.
+- Result/reason codes.
+- Counters/histograms.
+- Alerts.
+- Correlation references.
+- Owners/runbooks.
 
-Metric có thể gồm:
-- auth_attempts_total theo outcome/method/client class.
-- auth_rate_limited_total theo reason class.
-- credential_stuffing_signal_total.
-- account_enumeration_probe_total.
-- mfa_challenge_sent_total và mfa_challenge_denied_total.
-- otp_verification_failed_total.
-- recovery_request_total và recovery_throttled_total.
-- refresh_token_reuse_total.
-- session_revoked_request_total.
-- challenge_provider_latency_seconds.
-- password_verifier_duration_seconds.
-- legitimate_login_success_ratio.
+Metrics may include:
+- `auth_attempts_total` by outcome/method/client class.
+- `auth_rate_limited_total` by reason class.
+- `credential_stuffing_signal_total`.
+- `account_enumeration_probe_total`.
+- `mfa_challenge_sent_total` and `mfa_challenge_denied_total`.
+- `otp_verification_failed_total`.
+- `recovery_request_total` and `recovery_throttled_total`.
+- `refresh_token_reuse_total`.
+- `session_revoked_request_total`.
+- `challenge_provider_latency_seconds`.
+- `password_verifier_duration_seconds`.
+- `legitimate_login_success_ratio`.
 
-Không dùng raw email, password, OTP, token, session ID hoặc IP làm metric label. Dùng enum, aggregate và pseudonymous references ở audit store.
+Never use raw emails, passwords, OTPs, tokens, session IDs, or IPs as metric labels. Use enums, aggregates, and pseudonymous references in audit stores.
 
-### 15.1. Detection và response
+### 15.1. Detection and response
 
-Detection rule cần có:
-- Baseline.
-- Threshold và minimum sample.
-- Window.
-- Grouping dimension.
-- False positive handling.
-- Severity.
-- Owner.
-- Runbook.
+Detection rules require:
+- Baselines.
+- Thresholds and minimum sample sizes.
+- Windows.
+- Grouping dimensions.
+- False-positive handling.
+- Severities.
+- Owners.
+- Runbooks.
 
-Không tự động khóa account chỉ dựa một tín hiệu như IP mới. Kết hợp failed attempts, device trust, successful login, MFA result, recovery event và action risk.
+Never automatically lock accounts based on a single signal like a new IP. Correlate failed attempts, device trust, successful logins, MFA results, recovery events, and action risk.
 
-## 16. False positive và user impact
+## 16. False positives and user impact
 
-Một control chống abuse tốt không chỉ chặn attacker mà còn phải giảm tác động lên người dùng hợp lệ.
+Strong anti-abuse controls must block attackers while minimizing friction for legitimate users.
 
-Theo dõi:
+Track:
 - Legitimate login success ratio.
 - False lockout rate.
 - MFA challenge completion.
@@ -636,83 +636,83 @@ Theo dõi:
 - CAPTCHA abandonment.
 - Support ticket rate.
 - Time to regain account access.
-- Thời gian từ throttle đến tự phục hồi.
-- Tỷ lệ user bị challenge do network/shared NAT.
+- Time from throttling to self-recovery.
+- Proportion of users challenged due to shared networks/NATs.
 
-Kiểm tra nhóm:
-- Người dùng dùng VPN/corporate NAT.
-- Người dùng chuyển mạng mobile/Wi-Fi.
-- Thiết bị mới hoặc app reinstall.
-- Người dùng có accessibility needs.
-- Service account/workload autoscaling.
-- Khu vực có network latency cao.
+Test cohorts:
+- VPN/corporate NAT users.
+- Users switching between mobile/Wi-Fi networks.
+- New devices or app reinstalls.
+- Users with accessibility needs.
+- Autoscaling service accounts/workloads.
+- High-latency regions.
 
-Không hạ control chỉ vì có false positive; điều chỉnh dimension, threshold, progressive challenge và recovery path dựa trên dữ liệu.
+Never lower controls merely because false positives occur; tune dimensions, thresholds, progressive challenges, and recovery paths using data.
 
-## 17. Privacy và dữ liệu trong abuse testing
+## 17. Privacy and data in abuse testing
 
-Abuse testing có thể tạo identifier, IP, device signal và security event. Dùng dữ liệu tổng hợp và kiểm soát telemetry.
+Abuse testing can generate identifiers, IPs, device signals, and security events. Use synthetic data and govern telemetry.
 
-Nguyên tắc:
-- Không dùng account/credential thật.
-- Không log password, OTP, token hoặc reset link.
-- Dùng test run ID và synthetic principal reference.
-- Giới hạn retention test data.
-- Không gửi test notification tới người dùng thật.
-- Mask destination và không thu thập biometric.
-- Dọn test account, session, key và challenge sau test.
-- Phân biệt test traffic với production security event.
-- Kiểm soát export và quyền đọc test evidence.
+Principles:
+- Never use real accounts/credentials.
+- Never log passwords, OTPs, tokens, or reset links.
+- Use test run IDs and synthetic principal references.
+- Limit test data retention.
+- Never send test notifications to real users.
+- Mask destinations and do not collect biometrics.
+- Clean up test accounts, sessions, keys, and challenges afterward.
+- Distinguish test traffic from production security events.
+- Control exports and read permissions for test evidence.
 
-Nếu cần kiểm thử trên production bằng canary account, phải có phạm vi, thời gian, rate cap, owner, kill switch và notification plan được phê duyệt.
+If canary testing in production is required, obtain approved scope, time windows, rate caps, owners, kill switches, and notification plans.
 
-## 18. Test matrix tổng hợp
+## 18. Comprehensive test matrix
 
-| Nhóm | Test case | Kết quả mong đợi |
+| Group | Test case | Expected result |
 | --- | --- | --- |
-| Password | Brute force vượt ngưỡng | Throttle/delay theo policy, không tạo session |
-| Password | Spraying trên nhiều account | Detection theo pattern, global limit và alert |
-| Password | Credential stuffing synthetic corpus | Abuse controls hoạt động, false positive được đo |
-| Lockout | Attacker cố khóa account nạn nhân | Không có permanent lockout dễ bị kích hoạt từ ngoài |
-| Enumeration | Account tồn tại/không tồn tại | Không có response/timing oracle dễ khai thác |
-| Rate limit | N request trong window | Boundary đúng theo algorithm |
-| Rate limit | N+1 request | Throttle đúng |
-| Rate limit | Concurrent request tại N-1 | Atomic limit, không vượt ngoài policy |
-| Rate limit | Nhiều instance/region | Limit đúng trên toàn phạm vi |
-| Rate limit | Forwarded IP spoofing | Không bypass trusted proxy model |
-| MFA | OTP brute force | Attempt limit, expiry và one-time use |
-| MFA | OTP replay | Từ chối |
-| MFA | Push fatigue | Prompt throttling, deny/report và alert |
-| MFA | Provider timeout | Không coi là approval |
-| MFA | Fallback downgrade | Chỉ factor được policy chấp nhận |
-| Recovery | Reset request unknown account | Response chung |
-| Recovery | Reset token replay | Chỉ một lần redeem |
-| Recovery | Concurrent redemption | Atomic consume, một success |
-| Recovery | Resend flood | Cooldown, budget và queue bounded |
-| Session | Session fixation | ID rotation sau login/privilege change |
-| Session | Logout/revoke | Session không còn được chấp nhận theo SLA |
-| Token | Refresh token reuse | Detection và family action theo policy |
-| Token | Wrong issuer/audience | Từ chối |
-| Token | Revoked token | Từ chối |
-| Passkey | Challenge replay | Từ chối |
-| Passkey | Wrong origin/RP ID | Từ chối |
-| Certificate | Expired/revoked/wrong SAN | Từ chối |
-| API | Gateway bypass | Backend vẫn enforce authentication/authorization |
-| API | Tenant/resource ID tampering | Từ chối object/tenant mismatch |
-| API | Duplicate side effect | Idempotency và transaction state đúng |
-| Bot | Challenge replay | Từ chối |
-| Bot | Challenge provider outage | Degraded policy, không fail-open |
-| Resilience | Rate-limit store outage | Không bỏ giới hạn ngoài fallback đã duyệt |
-| Resilience | Password DB/MFA outage | Không tạo authenticated session giả |
-| Resilience | Queue saturation | Backpressure, bounded retry và alert |
-| Privacy | Log/trace/metric scan | Không có secret hoặc raw identifier ngoài policy |
-| UX | Shared NAT/VPN | False positive được kiểm soát |
-| Recovery | Factor reset | Proofing, notification và audit |
-| Cleanup | Kết thúc test | Synthetic state được dọn theo policy |
+| Password | Brute force above threshold | Throttled/delayed per policy, no session created |
+| Password | Spraying across accounts | Pattern detection, global limits, and alerts |
+| Password | Synthetic credential stuffing corpus | Abuse controls trigger, false positives measured |
+| Lockout | Attacker tries locking victim account | No easy permanent external lockout |
+| Enumeration | Existing/non-existent accounts | No easily exploitable response/timing oracle |
+| Rate limit | N requests in window | Exact boundary per algorithm |
+| Rate limit | N+1 request | Properly throttled |
+| Rate limit | Concurrent requests at N-1 | Atomic limit, never exceeds policy |
+| Rate limit | Multi-instance/region | Global limit enforced consistently |
+| Rate limit | Spoofed forwarded IPs | Trusted proxy model not bypassed |
+| MFA | OTP brute force | Attempt limits, expiry, and one-time use |
+| MFA | OTP replay | Rejected |
+| MFA | Push fatigue | Prompt throttling, deny/report, and alerts |
+| MFA | Provider timeout | Never treated as approval |
+| MFA | Fallback downgrade | Only policy-accepted factors permitted |
+| Recovery | Unknown-account reset request | Generic response |
+| Recovery | Reset token replay | Single redemption only |
+| Recovery | Concurrent redemption | Atomic consume, one success |
+| Recovery | Resend flood | Cooldowns, budgets, and bounded queues |
+| Session | Session fixation | ID rotation after login/privilege change |
+| Session | Logout/revocation | Session rejected within SLA |
+| Token | Refresh token reuse | Detection and family action per policy |
+| Token | Wrong issuer/audience | Rejected |
+| Token | Revoked token | Rejected |
+| Passkey | Challenge replay | Rejected |
+| Passkey | Wrong origin/RP ID | Rejected |
+| Certificate | Expired/revoked/wrong SAN | Rejected |
+| API | Gateway bypass | Backend enforces authentication/authorization |
+| API | Tenant/resource ID tampering | Object/tenant mismatch rejected |
+| API | Duplicate side effects | Proper idempotency and transaction state |
+| Bot | Challenge replay | Rejected |
+| Bot | Challenge provider outage | Degraded policy, no fail-open |
+| Resilience | Rate-limit store outage | Never drop limits outside approved fallbacks |
+| Resilience | Password DB/MFA outage | No fake authenticated sessions created |
+| Resilience | Queue saturation | Backpressure, bounded retries, and alerts |
+| Privacy | Log/trace/metric scan | No secrets or raw identifiers outside policy |
+| UX | Shared NAT/VPN | False positives controlled |
+| Recovery | Factor reset | Proofing, notification, and audit |
+| Cleanup | End of test | Synthetic state cleaned up per policy |
 
-## 19. Ví dụ: kiểm thử login abuse theo nhiều lớp
+## 19. Example: multi-layer login abuse testing
 
-Một ứng dụng web có password login, TOTP, session cookie và password recovery. Nhóm test tạo các synthetic account A, B, C và test client được phép.
+A web application uses password login, TOTP, session cookies, and password recovery. The test team provisions synthetic accounts A, B, C and authorized test clients.
 
 ~~~mermaid
 flowchart TD
@@ -727,114 +727,114 @@ flowchart TD
     I --> J[Cleanup and report]
 ~~~
 
-Kịch bản:
-1. Đo baseline login success và latency.
-2. Gửi số lần password sai dưới limit, rồi vượt limit.
-3. Chạy spraying simulation với password giả trên account A/B/C.
-4. Kiểm tra response không tiết lộ account state.
-5. Gửi reset/resend request trong sandbox và xác minh cooldown.
-6. Gửi OTP sai, hết hạn, đã dùng và request song song.
-7. Thử session cũ sau logout và refresh token đã rotate.
-8. Làm rate-limit store timeout trong staging.
-9. Kiểm tra không có fail-open và queue không tăng vô hạn.
-10. Kiểm tra alert, audit, redaction và false positive.
-11. Dọn account, session, challenge và test data.
-12. Ghi kết quả theo test run ID và policy version.
+Scenario:
+1. Measure baseline login success and latency.
+2. Send wrong passwords below, then above the limit.
+3. Run spraying simulations with fake passwords across accounts A/B/C.
+4. Verify responses do not disclose account states.
+5. Send reset/resend requests in the sandbox and verify cooldowns.
+6. Send wrong, expired, used OTPs and parallel requests.
+7. Test old sessions post-logout and rotated refresh tokens.
+8. Induce rate-limit store timeouts in staging.
+9. Verify zero fail-open behavior and bounded queues.
+10. Inspect alerts, audits, redaction, and false positives.
+11. Clean up accounts, sessions, challenges, and test data.
+12. Record results by test run ID and policy version.
 
-### 19.1. Kết quả cần báo cáo
+### 19.1. Reporting results
 
-Report nên nêu:
-- Scope và môi trường.
+Reports should document:
+- Scope and environment.
 - Policy/config version.
-- Test case và synthetic identity set.
-- Request volume/concurrency/time window.
-- Expected vs actual behavior.
-- Control bypass hoặc false positive.
-- Latency, availability và resource impact.
+- Test cases and synthetic identity sets.
+- Request volumes/concurrency/time windows.
+- Expected vs. actual behavior.
+- Control bypasses or false positives.
+- Latency, availability, and resource impact.
 - Telemetry/alert evidence.
 - Data cleanup status.
-- Owner, severity và remediation.
+- Owner, severity, and remediation.
 
-Không đính kèm password, OTP, token hoặc session cookie trong report.
+Never attach passwords, OTPs, tokens, or session cookies in reports.
 
 ## 20. Release criteria
 
-Một thay đổi abuse prevention chỉ nên phát hành khi:
-- Các abuse case critical có test và kết quả rõ.
-- Rate limit atomic và hoạt động trên nhiều instance.
-- Account enumeration không có oracle dễ khai thác.
-- Lockout không tạo DoS dễ dàng.
-- OTP/reset/session/token replay bị từ chối.
-- MFA fallback không downgrade ngoài policy.
-- Dependency outage không tạo fail-open ngoài degraded mode đã duyệt.
-- False positive và legitimate user impact nằm trong ngưỡng chấp nhận.
-- Metrics, logs và alerts có đủ tín hiệu nhưng không chứa secret.
-- Recovery và support path được kiểm thử.
-- Rollback/kill switch và runbook sẵn sàng.
-- Synthetic test state được cleanup.
+Abuse prevention changes should ship only when:
+- Critical abuse cases have clear tests and outcomes.
+- Rate limits are atomic and work across multiple instances.
+- Account enumeration has no easily exploitable oracle.
+- Lockouts do not create easy DoS.
+- OTP/reset/session/token replays are rejected.
+- MFA fallbacks do not downgrade outside policy.
+- Dependency outages do not fail-open beyond approved degraded modes.
+- False positives and legitimate-user impact remain within thresholds.
+- Metrics, logs, and alerts carry sufficient signals without secrets.
+- Recovery and support paths are tested.
+- Rollbacks/kill switches and runbooks are ready.
+- Synthetic test state is cleaned up.
 
-Nếu còn bypass có thể dẫn tới account takeover, token/session reuse hoặc privilege abuse, không đánh dấu control là đạt chỉ vì dashboard có alert. Cần xử lý finding theo severity và risk acceptance có owner.
+If bypasses remain that allow account takeover, token/session reuse, or privilege abuse, never mark a control passing simply because a dashboard fires alerts. Address findings by severity and formal owner-backed risk acceptance.
 
-## 21. Checklist review
+## 21. Review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Signs of good design |
 | --- | --- |
-| Threat model có đầy đủ? | Brute force, spraying, stuffing, enumeration, MFA/recovery/session/API |
-| Scope test có an toàn? | Synthetic accounts, staging, rate cap và kill switch |
-| Rate limit có nhiều dimension? | Account, network, client/device, endpoint và global budget |
-| Counter có atomic/distributed? | Boundary và concurrency tests |
-| Lockout có chống DoS? | Progressive delay, expiry và recovery |
-| Enumeration được kiểm tra? | Response, timing, redirect và side effect |
-| MFA có abuse controls? | OTP attempts, resend, push fatigue và downgrade |
-| Recovery có one-time semantics? | Expiry, purpose binding và atomic consume |
-| Session/token có replay tests? | Rotation, revoke, issuer/audience và nonce |
-| Passkey/certificate được kiểm tra? | Origin/RP ID, challenge, signature, expiry/revoke |
-| API có backend enforcement? | Không phụ thuộc UI/gateway duy nhất |
-| Bot challenge có giới hạn? | One-time, expiry, accessibility và outage policy |
-| Resource exhaustion được đo? | Hash CPU, DB, queue, provider cost và p99 |
-| False positive được đo? | Legitimate login/recovery completion |
-| Privacy được bảo vệ? | Không credential thật hoặc secret trong telemetry |
-| Alert có owner/runbook? | Threshold, sample size, severity và response |
-| Fault injection có thực hiện? | Store, IdP, MFA, risk engine và queue |
-| Cleanup hoàn tất? | Account/session/challenge/key test được dọn |
-| Release criteria đạt? | Critical findings xử lý hoặc risk acceptance chính thức |
+| Is the threat model complete? | Brute force, spraying, stuffing, enumeration, MFA/recovery/session/API |
+| Is test scope safe? | Synthetic accounts, staging, rate caps, and kill switches |
+| Are rate limits multi-dimensional? | Account, network, client/device, endpoint, and global budgets |
+| Are counters atomic/distributed? | Boundary and concurrency tests |
+| Are lockouts DoS-resistant? | Progressive delays, expiry, and recovery |
+| Is enumeration tested? | Responses, timing, redirects, and side effects |
+| Does MFA have abuse controls? | OTP attempts, resends, push fatigue, and downgrades |
+| Does recovery have one-time semantics? | Expiry, purpose binding, and atomic consumption |
+| Do sessions/tokens have replay tests? | Rotation, revocation, issuer/audience, and nonces |
+| Are passkeys/certificates checked? | Origin/RP ID, challenges, signatures, expiry/revocation |
+| Do APIs enforce backend checks? | No sole reliance on UI/gateways |
+| Are bot challenges bounded? | One-time, expiry, accessibility, and outage policies |
+| Is resource exhaustion measured? | Hash CPU, DB, queues, provider costs, and p99 |
+| Are false positives measured? | Legitimate login/recovery completion |
+| Is privacy protected? | No real credentials or secrets in telemetry |
+| Do alerts have owners/runbooks? | Thresholds, sample sizes, severities, and responses |
+| Is fault injection executed? | Stores, IdPs, MFA, risk engines, and queues |
+| Is cleanup complete? | Test accounts/sessions/challenges/keys purged |
+| Are release criteria met? | Critical findings resolved or formally accepted |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** Login endpoint chỉ rate limit theo IP. Có đủ để chống credential stuffing không?
+**Scenario 1:** A login endpoint rate-limits only by IP. Is that enough against credential stuffing?
 
-**Trả lời:** Không. Attacker có thể phân tán IP; cần kết hợp account, client/device, network và global resource budget, đồng thời tránh khóa nhầm người dùng chung NAT.
+**Answer:** No. Attackers distribute across IPs; combine account, client/device, network, and global resource budgets while avoiding locking out shared-NAT users.
 
-**Tình huống 2:** Hệ thống khóa account sau một số lần password sai. Attacker có thể gửi password sai cho account của nạn nhân. Rủi ro là gì?
+**Scenario 2:** The system locks accounts after several wrong passwords. Attackers send wrong passwords to victims' accounts. What is the risk?
 
-**Trả lời:** Lockout DoS. Cần progressive delay, temporary throttling, risk-based challenge và recovery an toàn; không để người ngoài khóa account lâu dài dễ dàng.
+**Answer:** Lockout DoS. Use progressive delays, temporary throttling, risk-based challenges, and safe recovery; never make accounts easy to lock long-term externally.
 
-**Tình huống 3:** OTP provider timeout. Có thể coi challenge là thành công để người dùng tiếp tục không?
+**Scenario 3:** The OTP provider times out. Can the challenge count as successful so users can proceed?
 
-**Trả lời:** Không. Timeout không phải proof. Cần retry có giới hạn hoặc factor thay thế đã đăng ký và được policy chấp nhận.
+**Answer:** No. Timeouts are not proof. Use bounded retries or an alternate registered factor accepted by policy.
 
-**Tình huống 4:** Hai request redeem cùng reset token cùng lúc. Kết quả đúng là gì?
+**Scenario 4:** Two requests redeem the same reset token simultaneously. What is the right outcome?
 
-**Trả lời:** Token phải được consume atomically; chỉ một request thành công và request còn lại bị từ chối.
+**Answer:** The token must be consumed atomically; only one request succeeds and the other is rejected.
 
-**Tình huống 5:** Một request gửi header X-Forwarded-For với IP tùy ý. Rate limiter có nên tin header đó?
+**Scenario 5:** A request sends an `X-Forwarded-For` header with an arbitrary IP. Should the rate limiter trust it?
 
-**Trả lời:** Chỉ tin forwarded header từ proxy nằm trong trusted proxy configuration và đã ghi đè giá trị client gửi.
+**Answer:** Trust forwarded headers only from proxies inside the trusted proxy configuration that overwrite client-supplied values.
 
-**Tình huống 6:** Một test phát hiện refresh token reuse nhưng cũng có client retry do timeout. Có nên revoke mọi session ngay không?
+**Scenario 6:** A test detects refresh token reuse alongside client retries caused by timeouts. Should all sessions be revoked immediately?
 
-**Trả lời:** Cần phân tích token family, rotation state và retry semantics. Reuse là tín hiệu mạnh nhưng policy phải phân biệt race hợp lệ; không bỏ qua detection hoặc revoke diện rộng không căn cứ.
+**Answer:** Analyze the token family, rotation state, and retry semantics. Reuse is a strong signal, yet policies must distinguish legitimate races; neither ignore detection nor revoke broadly without basis.
 
-**Tình huống 7:** CAPTCHA provider lỗi. Có nên bỏ challenge cho mọi request không?
+**Scenario 7:** The CAPTCHA provider fails. Should challenges be dropped for all requests?
 
-**Trả lời:** Không mặc định. Áp dụng degraded policy theo action/risk; hạn chế request nhạy cảm hoặc dùng phương thức thay thế được phê duyệt, không biến provider outage thành allow.
+**Answer:** Not by default. Apply a degraded policy based on action/risk; restrict sensitive requests or use approved alternatives rather than turning provider outages into `allow`.
 
-**Tình huống 8:** Dashboard ghi nhận nhiều failed login. Có thể kết luận credential stuffing không?
+**Scenario 8:** The dashboard shows a spike in failed logins. Can we conclude it is credential stuffing?
 
-**Trả lời:** Chưa. Cần kết hợp pattern theo account, network, client, password reuse signal nếu có, success anomaly và các event khác. Một spike cũng có thể do deployment hoặc client lỗi.
+**Answer:** Not yet. Correlate patterns across accounts, networks, clients, password-reuse signals if available, success anomalies, and other events. A spike could also stem from a bad deployment or broken client.
 
-## 22. Ghi nhớ
+## 22. Key takeaways
 
-**Abuse prevention test xác minh các kiểm soát authentication chịu được hành vi tự động, request phân tán, concurrency và dependency failure mà vẫn bảo vệ người dùng hợp lệ.** Kiểm thử cần bao phủ brute force, password spraying, credential stuffing, enumeration, lockout DoS, OTP/MFA fatigue, recovery abuse, token/session replay, passkey/certificate và API business logic.
+**Abuse prevention testing verifies that authentication controls withstand automation, distributed requests, concurrency, and dependency failures while protecting legitimate users.** Testing must cover brute force, password spraying, credential stuffing, enumeration, lockout DoS, OTP/MFA fatigue, recovery abuse, token/session replay, passkeys/certificates, and API business logic.
 
-Rate limit phải xét nhiều dimension, có atomicity và hoạt động đúng trên nhiều instance. Lockout, CAPTCHA và risk scoring cần đo false positive; timeout hoặc missing signal không được coi là authentication success. Test bằng synthetic account trong môi trường có phạm vi, rate cap và kill switch. Kết hợp metrics, audit, privacy checks, fault injection và cleanup để chứng minh control có hiệu lực trước khi release.
+Rate limits must span multiple dimensions, preserve atomicity, and work across multiple instances. Lockouts, CAPTCHAs, and risk scoring require false-positive tracking; timeouts or missing signals never equal authentication success. Test using synthetic accounts in scoped environments with rate caps and kill switches. Combine metrics, audits, privacy checks, fault injection, and cleanup to prove controls work before release.

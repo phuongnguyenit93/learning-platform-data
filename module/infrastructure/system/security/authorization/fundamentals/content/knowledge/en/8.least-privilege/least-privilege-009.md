@@ -1,219 +1,219 @@
-# Review privilege creep — Rà soát quyền tích lũy vượt nhu cầu
+# Reviewing privilege creep — Auditing accumulated permissions beyond current need
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, nguyên tắc **least privilege** yêu cầu mỗi chủ thể chỉ có những quyền cần thiết để thực hiện nhiệm vụ, trên đúng tài nguyên, trong đúng phạm vi và thời gian cần dùng. Bài **Review privilege creep**, thuộc chương **Least privilege**, tập trung vào việc phát hiện và xử lý **quyền tích lũy qua thời gian**, ngay cả khi từng lần cấp quyền ban đầu đều hợp lệ.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, the principle of **least privilege** requires each subject to hold only the permissions needed to perform their duties, on the right resources, within the right scope and duration. **Reviewing privilege creep**, in the **Least privilege** chapter, focuses on detecting and remediating **permissions accumulated over time**, even when each individual grant was legitimate at the time it was issued.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích privilege creep và phân biệt với leo thang quyền (*privilege escalation*) hoặc cấp quyền quá rộng ngay từ đầu.
-2. Rà soát quyền hiệu lực từ **RBAC**, nhóm lồng nhau, ACL trực tiếp, ABAC, quyền theo đối tượng, tenant, service principal và ủy quyền.
-3. Xây dựng danh sách rà soát có nguồn cấp, chủ sở hữu nghiệp vụ, mục đích, phạm vi, thời hạn, dấu vết sử dụng và mức độ rủi ro.
-4. Lựa chọn giữ, thu hẹp, chuyển sang quyền tạm thời hoặc thu hồi, rồi kiểm tra hiệu lực thực tế qua server.
-5. Thiết kế quy trình chứng thực quyền, kiểm toán và kiểm thử phát hiện BOLA/IDOR, truy cập chéo tenant, quyền cũ qua token/cache và các trường hợp cấp quyền gián tiếp.
+1. Explain privilege creep and distinguish it from privilege escalation or initial over-provisioning.
+2. Audit effective permissions across **RBAC**, nested groups, direct ACLs, ABAC, object-level grants, tenants, service principals, and delegation.
+3. Build a review inventory with grant source, business owner, justification, scope, expiration, usage evidence, and risk tier.
+4. Choose among keeping, reducing, converting to time-bound access, or revoking permissions, and verify actual enforcement through the server.
+5. Design access certification workflows, auditing, and tests that catch BOLA/IDOR, cross-tenant access, stale permissions via tokens/caches, and indirect grant paths.
 
-## 1. Privilege creep là gì?
+## 1. What is privilege creep?
 
-**Privilege creep** là tình trạng tập quyền của một principal tăng dần hoặc không được thu hẹp khi nhu cầu công việc thay đổi. Kết quả là chủ thể còn có khả năng thực hiện các hành động không cần thiết cho nhiệm vụ hiện tại.
+**Privilege creep** is the condition where a principal's permission set grows over time or fails to shrink when job needs change. As a result, the subject retains the ability to perform actions unnecessary for their current duties.
 
-Ví dụ: Lan ban đầu chỉ cần đọc báo cáo tại tenant A. Khi tham gia dự án mới, Lan được thêm quyền xuất dữ liệu và chỉnh sửa tài liệu. Sau khi chuyển bộ phận, các quyền cũ không được thu hồi. Sáu tháng sau Lan lại được thêm vào nhóm quản trị dự án khác. Mỗi lần cấp quyền có thể từng được phê duyệt, nhưng **tập quyền hiện tại** đã rộng hơn nhu cầu.
+Example: Lan initially only needed to read reports in tenant A. When joining a new project, Lan received data export and document editing permissions. After transferring departments, those old permissions were never revoked. Six months later, Lan was added to another project's admin group. Each grant may have been approved at the time, yet **the current permission set** is far broader than needed.
 
-| Hiện tượng | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Quyền được cấp hợp lệ** | Có nhu cầu cụ thể tại thời điểm cấp | Xuất báo cáo của dự án đã được phê duyệt |
-| **Privilege creep** | Quyền tiếp tục tồn tại sau khi nhiệm vụ thay đổi hoặc tăng dần thiếu rà soát | Dự án kết thúc nhưng vẫn còn quyền xuất dữ liệu |
-| **Privilege escalation** | Có được quyền cao hơn ngoài quy trình được phép | Giả mạo role hoặc khai thác lỗi phân quyền để thành admin |
-| **Excessive permission** | Quyền rộng hơn nhiệm vụ, có thể ngay từ khi cấp | Worker chỉ đọc dữ liệu nhưng được cấp quyền xóa mọi bản ghi |
-| **Standing privilege** | Quyền có hiệu lực thường trực, dù chỉ cần trong thời gian ngắn | Quyền triển khai production hoạt động 24/7 |
+| Phenomenon | Meaning | Example |
+|---|---|---|
+| **Legitimately granted permission** | Needed for a specific purpose when granted | Exporting reports for an approved project |
+| **Privilege creep** | Permissions persist after duties change or grow without review | Project ended, yet export permission remains |
+| **Privilege escalation** | Obtaining higher rights outside authorized workflows | Forging a role or exploiting an AuthZ bug to become admin |
+| **Excessive permission** | Permissions broader than the task, possibly from initial grant | Read-only worker granted delete permission on all records |
+| **Standing privilege** | Permanently active privilege even when needed only briefly | Production deploy rights active 24/7 |
 
-Privilege creep có thể phát sinh mà không có kẻ tấn công. Tuy nhiên, nó mở rộng hậu quả nếu một user, service principal, token hoặc workload bị xâm nhập.
+Privilege creep can arise without any attacker. However, it greatly expands the blast radius if a user, service principal, token, or workload is compromised.
 
-## 2. Vì sao quyền tích lũy khó nhận ra?
+## 2. Why is accumulated privilege hard to spot?
 
-Quyền không chỉ nằm ở một cột role. Principal có thể nhận quyền trực tiếp và qua nhiều lớp quan hệ.
+Permissions do not live in a single role column. A principal can receive permissions directly and through multiple layers of relationships.
 
 ~~~mermaid
 flowchart TD
     U["User: usr-42"] --> G["Group: engineering"]
-    U --> R["Role trực tiếp: project-editor"]
-    U --> A["ACL đối tượng: doc-84"]
+    U --> R["Direct role: project-editor"]
+    U --> A["Object ACL: doc-84"]
     U --> T["Membership tenant-a"]
-    G --> N["Group lồng: platform-admin"]
+    G --> N["Nested group: platform-admin"]
     N --> P1["Permission: deployment.write"]
     R --> P2["Permission: document.update"]
     A --> P3["Permission: document.read"]
     T --> P4["Role tenant-viewer"]
 ~~~
 
-| Nguồn phát sinh | Ví dụ | Dấu hiệu cần review |
-| --- | --- | --- |
-| Đổi vị trí công việc | Nhân viên chuyển bộ phận nhưng vẫn giữ role cũ | Role không còn phù hợp nhiệm vụ hiện tại |
-| Nhiều tenant | User chuyển từ tenant A sang B nhưng vẫn là admin tại A | Quyền quản trị ở tổ chức cũ |
-| Nhóm lồng nhau | Group kỹ thuật được thêm vào nhóm platform-admin | Quyền hiệu lực mở rộng mà membership trực tiếp không đổi |
-| ACL cấp đối tượng | Tài liệu được chia sẻ cho một user rồi không thu hồi | Grant cũ không có thời hạn hoặc owner |
-| Thay đổi role/policy | Role editor mới được thêm quyền xóa | Tất cả thành viên role nhận quyền mới |
-| Quyền khẩn cấp | Cấp quyền production để xử lý sự cố rồi để mãi | Grant tạm thời trở thành thường trực |
-| Service principal dùng chung | Worker mới tái sử dụng service account toàn quyền | Không tách nhu cầu theo workload |
-| Token/delegation | Ứng dụng tiếp tục giữ scope sau khi tích hợp kết thúc | Ủy quyền cũ còn hiệu lực |
-| Resource hierarchy | Thư mục được chuyển sang cha có quyền kế thừa rộng | Quyền hiệu lực tăng mà không thêm ACL trực tiếp |
+| Source | Example | Signal requiring review |
+|---|---|---|
+| Job role change | Employee moves teams while keeping old roles | Role no longer matches current duties |
+| Multiple tenants | User moves from tenant A to B while remaining admin in A | Administrative privileges in a former organization |
+| Nested groups | Engineering group added to platform-admin group | Effective permissions expand without direct membership changes |
+| Object-level ACLs | Document shared with a user and never revoked | Stale grant without expiration or owner |
+| Role/policy edits | Delete permission added to the `editor` role | Every member of the role inherits the new permission |
+| Emergency access | Production rights granted for an incident and left active | Temporary grant turned into standing access |
+| Shared service principals | New worker reuses a full-privilege service account | Workload needs are not isolated |
+| Tokens/delegation | App retains scopes after integration ends | Old delegation remains valid |
+| Resource hierarchy | Folder moved under a parent with broad inherited rights | Effective access expands without adding direct ACLs |
 
-Vì thế, chỉ liệt kê những tài khoản có role **admin** sẽ bỏ sót quyền trực tiếp, kế thừa, quyền cấp đối tượng và quyền máy.
+Consequently, simply listing accounts with the **admin** role misses direct grants, inherited access, object-level grants, and machine identities.
 
-## 3. Quyền được gán, quyền hiệu lực và quyền đã sử dụng
+## 3. Assigned grants, effective permissions, and observed usage
 
-Ba khái niệm cần được phân biệt:
+Three concepts must be distinguished:
 
-- **Assigned grants:** những role, group, ACL, scope và quan hệ đã được cấu hình.
-- **Effective permissions:** hành động thực sự có thể được cho phép sau khi xét tenant, role/group inheritance, resource, ABAC và các điều kiện chính sách.
-- **Observed usage:** những hành động có dấu vết đã sử dụng trong một khoảng thời gian.
+- **Assigned grants:** configured roles, groups, ACLs, scopes, and relationships.
+- **Effective permissions:** actions that can actually be permitted after evaluating tenant boundaries, role/group inheritance, resources, ABAC, and policy conditions.
+- **Observed usage:** actions with recorded usage traces over a period of time.
 
 ~~~text
 Assigned grants + role/group inheritance + object relations
        + policy + tenant + context
             -> Effective permissions
-                 -> Observed usage (nếu có request và telemetry)
+                 -> Observed usage (when requests and telemetry exist)
 ~~~
 
-**Quyền được gán không luôn bằng quyền hiệu lực.** Một grant đọc tài liệu có thể bị policy ABAC từ chối khi dữ liệu được phân loại nhạy cảm. Role ở tenant A không áp dụng cho tenant B. Chính sách **deny overrides**, nếu được định nghĩa, có thể khiến một ALLOW trực tiếp không còn hiệu lực.
+**Assigned grants do not always equal effective permissions.** A document read grant may be denied by an ABAC policy when data is classified as sensitive. A role in tenant A does not apply in tenant B. **Deny-overrides** policies, when defined, can render a direct ALLOW ineffective.
 
-**Quyền không dùng gần đây không luôn là quyền thừa.** Quyền xử lý sự cố có thể cần nhưng ít được sử dụng. Ngược lại, quyền rộng có dấu vết sử dụng thường xuyên vẫn có thể cần giảm scope hoặc chuyển sang cấp quyền đúng thời điểm.
+**Recently unused permissions are not always unnecessary.** Incident-recovery permissions may be needed yet rarely used. Conversely, broad permissions with frequent usage traces may still need scope reduction or conversion to just-in-time access.
 
-Khi đánh giá một quyền, cần làm rõ: **principal** là ai, **action** nào được phép, **resource** và tenant nào bị ảnh hưởng, **context** nào áp dụng, ai chịu trách nhiệm và nhu cầu đó có còn tồn tại hay không.
+When evaluating a permission, clarify: who is the **principal**, which **action** is allowed, which **resource** and tenant are affected, what **context** applies, who is accountable, and whether the business need still exists.
 
 ~~~text
 authorize(principal, action, resource, context) -> ALLOW | DENY
 
-Không có bằng chứng ALLOW hợp lệ -> DENY
-Không đủ thuộc tính đáng tin để đánh giá -> fail closed
+No valid ALLOW evidence -> DENY
+Insufficient trusted attributes to evaluate -> fail closed
 ~~~
 
-Không được tính effective permissions bằng cách hợp tất cả permission rồi mặc nhiên coi là ALLOW; còn phải xét từ chối tường minh, quy tắc kết hợp, điều kiện ABAC và ranh giới tenant.
+Never compute effective permissions by unioning all permissions and assuming ALLOW; you must still evaluate explicit denies, combining rules, ABAC conditions, and tenant boundaries.
 
-## 4. Chuẩn bị dữ liệu cho một đợt rà soát
+## 4. Preparing data for a review cycle
 
-Chọn phạm vi review: một hệ thống, tenant, loại principal, action nhạy cảm hoặc tập tài nguyên. Ví dụ: tất cả quyền **invoice.export** tại tenant **north**, tất cả service principal production hoặc các grant admin được cấp trong một chiến dịch khẩn cấp.
+Choose the review scope: a system, tenant, principal type, sensitive action, or resource set. For example: all **invoice.export** grants in tenant **north**, all production service principals, or admin grants issued during an emergency response.
 
-| Trường dữ liệu | Ví dụ | Mục đích |
-| --- | --- | --- |
-| principalId, principalType | usr-42, human | Nhận diện user/service/workload |
-| sourceType, sourceId | group, grp-finance | Biết quyền đến từ đâu để chỉnh đúng nguồn |
-| tenantId, resourceScope | north, project-72/* | Xác định phạm vi |
-| action | invoice.export | Xác định thao tác thực tế |
-| effect, conditions | ALLOW, yêu cầu MFA | Hiểu điều kiện hiệu lực |
-| grantedAt, expiresAt | Thời điểm cấp và hết hạn | Phân biệt quyền tạm hoặc đã quá hạn |
-| grantedBy, approver | Người cấp và người duyệt | Truy vết trách nhiệm |
-| businessOwner, justification | Chủ nghiệp vụ và lý do | Đánh giá nhu cầu hiện tại |
-| lastUsedAt, usageCoverage | Lần dùng cuối, mức đầy đủ log | Tín hiệu sử dụng và độ tin cậy |
-| policyVersion | policy-v18 | Biết phiên bản policy đã được rà soát |
-| riskTier | high | Ưu tiên review quyền nhạy cảm |
+| Data field | Example | Purpose |
+|---|---|---|
+| principalId, principalType | usr-42, human | Identify user/service/workload |
+| sourceType, sourceId | group, grp-finance | Know where access originates to fix the right source |
+| tenantId, resourceScope | north, project-72/* | Identify scope |
+| action | invoice.export | Identify actual operation |
+| effect, conditions | ALLOW, requires MFA | Understand validity conditions |
+| grantedAt, expiresAt | Grant and expiration timestamps | Distinguish temporary or expired grants |
+| grantedBy, approver | Grantor and approver | Trace accountability |
+| businessOwner, justification | Business owner and reason | Assess current need |
+| lastUsedAt, usageCoverage | Last used time, log completeness | Usage signal and confidence level |
+| policyVersion | policy-v18 | Know which policy version was reviewed |
+| riskTier | high | Prioritize review of sensitive permissions |
 
-Trường thiếu cần được ghi **cần xác minh**; không tự tạo lý do nghiệp vụ cho một grant chỉ để danh sách trông đầy đủ.
+Missing fields should be marked **needs verification**; never invent a business justification for a grant just to make an inventory look complete.
 
-### 4.1. Thu thập mọi đường cấp quyền
+### 4.1. Collect every grant path
 
-Một bản kiểm kê cần xét:
+An inventory should inspect:
 
-1. Role trực tiếp, quyền phát sinh từ role và mọi thay đổi quyền của role.
-2. Group lồng nhau, role cấp cho group và quan hệ kế thừa.
-3. ACL trực tiếp, chia sẻ tài nguyên, quyền từ cây tài nguyên hoặc quan hệ sở hữu.
-4. Membership của từng tenant và đặc quyền quản trị tại tenant cũ.
-5. Service principal, API credential, OAuth scope, delegated grants và các quyền khẩn cấp có hạn.
-6. Điều kiện ABAC, trạng thái tài khoản, phân loại resource và các rule DENY liên quan.
-7. Dấu vết sử dụng và các sự kiện chuyển bộ phận, kết thúc dự án, đổi owner hoặc tắt workload.
+1. Direct roles, permissions derived from roles, and any changes made to role permissions.
+2. Nested groups, roles assigned to groups, and inheritance relationships.
+3. Direct ACLs, resource shares, permissions from resource hierarchies, or ownership relationships.
+4. Per-tenant memberships and administrative privileges in former tenants.
+5. Service principals, API credentials, OAuth scopes, delegated grants, and time-bound emergency rights.
+6. ABAC conditions, account status, resource classification, and relevant DENY rules.
+7. Usage traces and events such as team transfers, project completions, owner changes, or workload shutdowns.
 
-Nếu một permission xuất phát từ đường **user → group → role → permission**, hồ sơ review nên giữ được **chuỗi nguồn** đó. Xóa ACL trực tiếp không giúp thu hồi nếu group vẫn cấp cùng permission.
+If a permission comes through **user → group → role → permission**, the review record should preserve that **source chain**. Deleting a direct ACL will not revoke access if a group still grants the same permission.
 
-### 4.2. Chất lượng telemetry
+### 4.2. Telemetry quality
 
-Không nhìn thấy một hành động trong log **không chứng minh hành động chưa từng xảy ra**. Sự kiện có thể đến từ GraphQL, batch API, object storage, signed URL, job queue hoặc dịch vụ đại diện user. Cần ghi mức độ đầy đủ telemetry như **complete**, **partial**, **unknown**.
+Not seeing an action in logs **does not prove the action never occurred**. Events might originate from GraphQL, batch APIs, object storage, signed URLs, job queues, or services acting on behalf of users. Record telemetry completeness as **complete**, **partial**, or **unknown**.
 
-Khoảng **90 ngày** thường tiện cho minh họa phát hiện quyền lâu không dùng, nhưng không phải một ngưỡng bắt buộc. Chọn thời gian review theo mức rủi ro, chu kỳ nghiệp vụ và mục đích quyền.
+A **90-day** window is convenient for illustrating stale-permission detection, not a mandatory threshold. Choose review intervals based on risk, business cycles, and the purpose of the permission.
 
-## 5. Ví dụ quyền tích lũy xuyên tenant
+## 5. Example of cross-tenant accumulated privilege
 
-Minh (usr-42) từng phụ trách tài chính tại tenant **north**, sau đó chuyển sang quản lý nội dung ở **south**.
+Minh (usr-42) previously handled finance in tenant **north**, then transferred to content management in **south**.
 
-| Nguồn | Scope | Action | Đánh giá ban đầu |
-| --- | --- | --- | --- |
-| Role invoice_viewer | north | invoice.read | Có thể không còn nhu cầu |
-| Group finance-export | north | invoice.export | Quyền nhạy cảm cần xác minh |
-| ACL trực tiếp trên invoice-501 | north / invoice-501 | invoice.update | Dấu vết một sự cố cũ |
-| Role content_editor | south | document.update | Có thể là nhu cầu hiện tại |
-| Role tenant_admin của user khác | north | tenant.admin | Không thuộc phạm vi review của Minh |
+| Source | Scope | Action | Initial assessment |
+|---|---|---|---|
+| Role invoice_viewer | north | invoice.read | Likely no longer needed |
+| Group finance-export | north | invoice.export | Sensitive permission requiring verification |
+| Direct ACL on invoice-501 | north / invoice-501 | invoice.update | Leftover from a past incident |
+| Role content_editor | south | document.update | Likely current need |
+| Another user's tenant_admin role | north | tenant.admin | Out of scope for Minh's review |
 
-Nếu chỉ xóa role invoice_viewer, Minh có thể vẫn được export qua group và update thông qua ACL trực tiếp. Nếu chỉ kiểm tra role ở south, toàn bộ các quyền tại north bị bỏ sót.
+Removing only `invoice_viewer` may leave Minh able to export via the group and update via the direct ACL. Checking only roles in `south` misses all remaining access in `north`.
 
-Báo cáo review phải hiển thị **tenant thực của mỗi resource** và membership có hiệu lực của Minh ở tenant đó. **Editor ở south không làm hợp lệ quyền admin tại north.**
+A review report must show **the actual tenant of each resource** and Minh's active membership in that tenant. **Being an editor in south does not validate admin rights in north.**
 
-## 6. Quy trình rà soát và thu hẹp quyền
+## 6. Review and privilege-narrowing workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn phạm vi review"] --> B["Tổng hợp grant và nguồn gốc"]
-    B --> C["Tính effective permissions và xếp mức rủi ro"]
-    C --> D["Gửi cho business owner / reviewer"]
-    D --> E{"Quyền còn cần thiết?"}
-    E -->|"Đúng phạm vi"| F["Keep và xác nhận lại thời hạn"]
-    E -->|"Quá rộng"| G["Reduce action / resource / tenant"]
-    E -->|"Chỉ cần dùng tạm"| H["Time-bound / JIT"]
-    E -->|"Không còn cần"| I["Revoke đúng nguồn cấp"]
-    E -->|"Thiếu dữ liệu"| J["Investigate và xử lý theo mức rủi ro"]
-    G --> K["Verify qua PDP/PEP"]
+    A["Select review scope"] --> B["Aggregate grants and sources"]
+    B --> C["Compute effective permissions and assign risk tier"]
+    C --> D["Send to business owner / reviewer"]
+    D --> E{"Is permission still needed?"}
+    E -->|"Right scope"| F["Keep and re-confirm expiration"]
+    E -->|"Too broad"| G["Reduce action / resource / tenant"]
+    E -->|"Needed only temporarily"| H["Time-bound / JIT"]
+    E -->|"No longer needed"| I["Revoke at exact grant source"]
+    E -->|"Missing data"| J["Investigate and handle per risk tier"]
+    G --> K["Verify via PDP/PEP"]
     H --> K
     I --> K
-    F --> L["Ghi audit và lịch review tiếp"]
+    F --> L["Record audit and next review schedule"]
     J --> L
     K --> L
 ~~~
 
-### Bước 1 — Lấy snapshot đáng tin
+### Step 1 — Capture a trustworthy snapshot
 
-Ghi thời điểm trích xuất, version role/policy, ACL và membership. Quyền có thể đổi trong lúc review, nên trước khi thực thi kết luận cần so sánh phiên bản hoặc truy vấn lại quyền hiện hành. Không thu hồi theo một bảng cũ mà bỏ qua grant mới đã được phê duyệt.
+Record the extraction timestamp, role/policy versions, ACLs, and memberships. Permissions can change during a review, so before applying decisions, compare versions or re-query live permissions. Never revoke based on a stale table while overriding newly approved grants.
 
-### Bước 2 — Xếp ưu tiên rủi ro
+### Step 2 — Prioritize by risk
 
-Ưu tiên grant có hậu quả lớn: **tenant.admin**, **identity.manage**, **policy.update**, **invoice.export**, **secret.read**, **production.deploy**, **resource.delete** và các quyền đọc dữ liệu nhạy cảm.
+Prioritize high-impact grants: **tenant.admin**, **identity.manage**, **policy.update**, **invoice.export**, **secret.read**, **production.deploy**, **resource.delete**, and sensitive data reads.
 
-Không giả định mọi quyền đọc đều rủi ro thấp. Đọc dữ liệu cá nhân, báo cáo tài chính hoặc bí mật có thể nhạy cảm hơn sửa một tài nguyên thử nghiệm.
+Do not assume every read permission is low risk. Reading personal data, financial reports, or secrets can be far more sensitive than modifying a test resource.
 
-### Bước 3 — Chọn reviewer đủ thẩm quyền
+### Step 3 — Choose authorized reviewers
 
-Người review có thể là business owner, quản lý hệ thống hoặc chủ tài nguyên, có phối hợp của security. Không nên để người đang có đặc quyền nhạy cảm là người **duy nhất tự xác nhận** rằng mình cần giữ đặc quyền đó.
+Reviewers may be business owners, system managers, or resource owners, alongside security oversight. Do not allow the holder of a sensitive privilege to be the **sole self-certifier** deciding whether they keep it.
 
-Bản thân hệ thống review phải phân quyền ở server: quyền xem grant, quyền chứng thực, quyền sửa policy và quyền thu hồi là những action khác nhau. Không cấp quyền đọc nội dung tài liệu nhạy cảm chỉ để reviewer xem metadata phân quyền.
+The review system itself must enforce server-side authorization: viewing grants, certifying access, editing policies, and revoking permissions are distinct actions. Do not grant read access to sensitive document contents merely so a reviewer can inspect authorization metadata.
 
-### Bước 4 — Đưa ra kết luận cụ thể
+### Step 4 — Record specific decisions
 
-| Kết luận | Khi nào phù hợp | Hành động |
-| --- | --- | --- |
-| **Keep** | Nhu cầu hiện tại có bằng chứng và scope phù hợp | Lưu owner, justification, người duyệt, kỳ review tiếp |
-| **Reduce** | Vẫn cần quyền nhưng phạm vi rộng | Giảm action, resource, tenant hoặc hạn mức |
-| **Time-bound / JIT** | Chỉ cần cho một thời điểm hoặc sự kiện | Cấp tạm có hạn, phê duyệt và tự thu hồi |
-| **Revoke** | Không còn nhiệm vụ hoặc không có cơ sở giữ | Thu hồi đúng nguồn grant, xác minh mất quyền |
-| **Investigate** | Thiếu owner, bằng chứng hoặc không rõ ảnh hưởng | Chuyển xử lý; nếu rủi ro cao có thể hạn chế tạm theo chính sách |
+| Decision | When appropriate | Action |
+|---|---|---|
+| **Keep** | Current need is evidenced and scope fits | Record owner, justification, approver, next review date |
+| **Reduce** | Permission still needed, but scope is too broad | Narrow action, resource, tenant, or quota |
+| **Time-bound / JIT** | Needed only for a specific window or event | Grant temporarily with approval and auto-expiration |
+| **Revoke** | Duty ended or no basis to keep | Revoke at exact grant source; verify access loss |
+| **Investigate** | Missing owner, evidence, or unclear impact | Escalate; if high-risk, restrict temporarily per policy |
 
-Không biến “reviewer chưa phản hồi” thành **mặc định giữ vĩnh viễn**. Phải có quy tắc xử lý quá hạn dựa trên rủi ro và tác động nghiệp vụ. Quyền vận hành thiết yếu có thể cần phương án thay thế trước khi thu hồi.
+Never turn "reviewer did not respond" into **keep forever by default**. Define overdue escalation rules based on risk and business impact. Essential operational privileges may require putting a replacement in place before revocation.
 
-### Bước 5 — Remediation có kiểm soát
+### Step 5 — Controlled remediation
 
-Một principal có thể nhận cùng quyền từ nhiều đường. Cần kiểm tra **effective permissions sau thay đổi**, không chỉ sự tồn tại của một dòng grant.
+A principal may receive the same permission from multiple paths. Verify **effective permissions after the change**, not merely the presence or absence of one grant row.
 
-Với role hoặc group dùng chung, tránh sửa permission toàn cục khi chưa biết có bao nhiêu principal bị ảnh hưởng. Có thể tạo role scope hẹp hơn và chuyển từng workload/user sang role mới. Bảo toàn các nhiệm vụ hợp lệ, đồng thời loại bỏ quyền dư.
+For shared roles or groups, avoid modifying global permissions without knowing how many principals are affected. You can create a narrower role and migrate individual workloads/users onto it—preserving legitimate duties while eliminating excess access.
 
-### Bước 6 — Verify, audit và đóng đợt review
+### Step 6 — Verify, audit, and close the review cycle
 
-Sau revoke/reduce, gọi lại PDP hoặc API thực tế với cùng **principal, action, resource, tenant, context**. Xác nhận action không còn được ALLOW; đồng thời kiểm tra những action cần thiết vẫn hoạt động.
+After revoking or reducing access, test against the PDP or real API with the same **principal, action, resource, tenant, and context**. Confirm the action is no longer ALLOWed while necessary actions still work.
 
-Đừng coi một grant được đánh dấu inactive trong DB là bằng chứng đã hoàn tất: token, cache, quyền qua group, session và job có thể vẫn còn hiệu lực. Review kết thúc khi **quyền hiệu lực** đã được kiểm chứng theo chính sách.
+Never treat marking a grant inactive in the DB as proof of completion: tokens, caches, group-inherited rights, sessions, and queued jobs may remain active. A review finishes only when **effective permissions** are verified against policy.
 
-## 7. Ví dụ PostgreSQL: phát hiện grant cần review
+## 7. PostgreSQL example: finding candidate grants for review
 
-Giả sử có bảng **authorization_grants** với id, principal_id, tenant_id, action, resource_scope, source_type, created_at, expires_at, active; bảng **grant_usage** có grant_id và last_used_at (được ghi bởi đường thực thi quyền).
+Suppose `authorization_grants` has `id`, `principal_id`, `tenant_id`, `action`, `resource_scope`, `source_type`, `created_at`, `expires_at`, and `active`; `grant_usage` has `grant_id` and `last_used_at` (recorded by the enforcement path).
 
-Truy vấn PostgreSQL dưới đây lấy **ứng viên** đã quá hạn hoặc lâu không thấy dấu vết sử dụng:
+The PostgreSQL query below fetches **candidates** that have expired or show no recent usage trace:
 
 ~~~sql
--- Ngưỡng 90 ngày chỉ để minh họa, không tự động thu hồi.
+-- The 90-day threshold is illustrative only; do not auto-revoke.
 WITH review_candidates AS (
     SELECT
         g.id AS grant_id,
@@ -251,13 +251,13 @@ ORDER BY
     tenant_id, principal_id, grant_id;
 ~~~
 
-**Giới hạn:** Truy vấn mới xét grant trực tiếp trong bảng minh họa. Nó chưa phát hiện quyền qua group lồng, role hierarchy, ACL kế thừa, tenant membership, policy ABAC hoặc scope OAuth lưu ở hệ thống khác. Cần hợp nhất các nguồn để có bức tranh quyền hiệu lực.
+**Limitations:** This query inspects only direct grants in the illustrative table. It does not detect permissions from nested groups, role hierarchies, inherited ACLs, tenant memberships, ABAC policies, or OAuth scopes stored elsewhere. Merge all sources to build an accurate effective-permission view.
 
-**last_used_at rỗng không đồng nghĩa chắc chắn chưa dùng.** Có thể telemetry thiếu. Một grant đã hết hạn nhưng vẫn active trong database cũng chưa chắc còn quyền hiệu lực: PDP có thể đã chặn theo expires_at; cần kiểm tra lại qua server.
+**An empty `last_used_at` does not prove a permission was never used.** Telemetry may be incomplete. Likewise, an expired grant still marked active in the database is not necessarily effective: the PDP may already block it by `expires_at`; verify through the server.
 
-## 8. Ví dụ TypeScript: sinh ứng viên mà chưa tự thu hồi
+## 8. TypeScript example: generating candidates without auto-revoking
 
-Giả sử baseline là tập action được business owner xác nhận là phù hợp với công việc hiện tại tại từng tenant. Hàm dưới đây chỉ tạo **review findings**, không tự thay đổi quyền.
+Suppose `baseline` is the set of actions confirmed by the business owner as matching current duties in each tenant. The function below only produces **review findings**, without modifying permissions automatically.
 
 ~~~typescript
 type Action =
@@ -341,7 +341,7 @@ function findReviewCandidates(
 }
 ~~~
 
-Ví dụ dùng hàm:
+Usage example:
 
 ~~~typescript
 const baseline: ReviewedBaseline = {
@@ -355,77 +355,77 @@ const findings = findReviewCandidates(
   grants, baseline, new Date(), 90
 );
 
-// findings cần owner xác nhận trước khi remediation.
-// KHÔNG tự động chuyển các grant thành inactive ở bước này.
+// findings require owner confirmation before remediation.
+// DO NOT automatically set grants inactive at this step.
 ~~~
 
-Code minh họa không xác nhận toàn bộ quyền hiệu lực: chưa tính DENY, ABAC, role hierarchy, group lồng, grant theo từng object và các điều kiện context. Baseline ở mức action/tenant chưa mô tả được resource scope chi tiết. Trong production, cần đối chiếu findings với policy engine và entitlement graph có thẩm quyền.
+This illustrative code does not evaluate full effective permissions: it omits DENY rules, ABAC, role hierarchies, nested groups, object-level grants, and contextual conditions. An action/tenant baseline alone does not capture fine-grained resource scopes. In production, reconcile findings against the authoritative policy engine and entitlement graph.
 
-## 9. Review service principal, JIT và quyền khẩn cấp
+## 9. Reviewing service principals, JIT, and emergency permissions
 
-### 9.1. Quyền của dịch vụ
+### 9.1. Service permissions
 
-Service principal thường có quyền rộng nhưng ít người nhìn thấy. Rà soát cần hỏi:
+Service principals often hold broad privileges while receiving little visibility. Reviews should ask:
 
-- Workload nào sử dụng danh tính? Có owner và môi trường production/staging rõ ràng không?
-- Service thực sự cần action gì, trên tenant và resource nào?
-- Có dùng chung tài khoản quản trị cho nhiều job không?
-- Có credential tồn tại lâu, API key không rõ owner hoặc OAuth scope không còn dùng không?
-- Có tác vụ ủy quyền thay mặt user không? Quyền của actor service, effective principal và delegated scope còn đúng không?
-- Khi thay role hoặc thu hồi grant, token/cache của workload còn hiệu lực bao lâu?
+- Which workload uses this identity? Are its owner and production/staging environment clear?
+- Which exact actions, tenants, and resources does the service actually need?
+- Is one administrative account shared across multiple jobs?
+- Are there long-lived credentials, ownerless API keys, or unused OAuth scopes?
+- Are there delegated tasks acting on behalf of users? Are service actor, effective principal, and delegated scope still accurate?
+- When roles change or grants are revoked, how long do the workload's tokens or caches stay valid?
 
-Ví dụ **report-exporter** chỉ cần report.read ở tenant A nhưng được cấp thêm report.delete và tenant.admin qua role dùng chung. Cần chuyển service sang role nhỏ nhất đáp ứng nhiệm vụ, sau đó xác minh job đọc báo cáo còn chạy được và xóa báo cáo bị DENY.
+For example, **report-exporter** only needs `report.read` in tenant A, yet holds `report.delete` and `tenant.admin` via a shared role. Move the service to the smallest role needed for its job, then verify that report-reading jobs still succeed and report deletion is DENYed.
 
-### 9.2. Just-in-time và time-bound
+### 9.2. Just-in-time and time-bound access
 
-**JIT (just-in-time)** cho phép kích hoạt quyền khi có nhu cầu, sau phê duyệt và trong khoảng thời gian giới hạn. Ví dụ người vận hành chỉ được production.deploy trong cửa sổ phát hành. Hết hạn phải được thực thi bởi PDP/PEP và quy tắc token/cache phù hợp, không chỉ hiển thị trạng thái expired trên giao diện.
+**JIT (just-in-time)** activates permissions when needed, after approval and for a bounded duration. For example, an operator receives `production.deploy` only during a release window. Expiration must be enforced by the PDP/PEP and appropriate token/cache rules—never merely displayed as "expired" in the UI.
 
 ### 9.3. Break-glass
 
-**Break-glass** là cơ chế cấp quyền đặc biệt khi xảy ra sự cố, có điều kiện kích hoạt rõ, phạm vi, thời hạn, MFA hoặc kiểm soát tương đương, nhật ký đầy đủ và review sau sự kiện.
+**Break-glass** is an emergency privilege mechanism with explicit activation conditions, scope, time limit, MFA or equivalent controls, full logging, and post-incident review.
 
-Quyền break-glass ít dùng không mặc nhiên là privilege creep. Cần đánh giá **nhu cầu dự phòng, phạm vi quyền, chủ sở hữu, cơ chế kích hoạt và thu hồi**, tránh biến quyền khẩn cấp thành role admin thường trực.
+Rarely used break-glass access is not automatically privilege creep. Evaluate **contingency need, privilege scope, ownership, activation mechanism, and revocation** so emergency rights never turn into a standing admin role.
 
-## 10. Thu hồi quyền phải đi qua các lớp thực thi
+## 10. Revocation must propagate across enforcement layers
 
 ~~~mermaid
 flowchart LR
-    A["Revoke được phê duyệt"] --> B["Gỡ đúng grant/group/role"]
-    B --> C["Đồng bộ policy và membership"]
-    C --> D["Invalidate cache quyết định"]
-    D --> E["Xử lý token/session/job còn hạn"]
-    E --> F["Verify qua PEP/PDP và audit"]
+    A["Revocation approved"] --> B["Remove exact grant/group/role"]
+    B --> C["Sync policies and memberships"]
+    C --> D["Invalidate decision caches"]
+    D --> E["Handle active tokens/sessions/jobs"]
+    E --> F["Verify via PEP/PDP and audit"]
 ~~~
 
-| Lớp | Nguy cơ nếu bỏ qua | Biện pháp |
-| --- | --- | --- |
-| Role/group/ACL | Có đường cấp quyền khác vẫn ALLOW | Tính lại mọi đường cấp và quyền hiệu lực |
-| PDP/cache | Kết quả ALLOW cũ vẫn được tái sử dụng | Cache key đầy đủ principal/action/resource/tenant/policy, invalidation/TTL |
-| JWT/session | Role hoặc scope cũ còn đến khi token hết hạn | TTL, refresh/revocation, kiểm tra grant hiện hành khi cần |
-| Service credential | Workload cũ vẫn xác thực được | Thu hồi credential/grant theo owner, xoay vòng khi cần |
-| Tác vụ bất đồng bộ | Job đã xếp lịch tiếp tục dùng quyền cũ | Quy tắc kiểm tra lại quyền hoặc delegation có hạn tại lúc thực thi |
-| API phụ | Chặn route chính nhưng download, batch hoặc signed URL còn dùng | Kiểm thử mọi đường truy cập dữ liệu |
+| Layer | Risk if skipped | Mitigation |
+|---|---|---|
+| Role/group/ACL | Another grant path still ALLOWs | Recompute all grant paths and effective permissions |
+| PDP/cache | Stale ALLOW decision is reused | Full cache key (principal/action/resource/tenant/policy), invalidation/TTL |
+| JWT/session | Old roles or scopes persist until token expiry | Short TTL, refresh/revocation, live grant checks when needed |
+| Service credential | Old workload still authenticates | Revoke credential/grant by owner, rotate when needed |
+| Async tasks | Queued jobs continue using old permissions | Re-check permissions or use time-limited delegation at execution time |
+| Secondary APIs | Main route blocked while download, batch, or signed URLs still work | Test every data access path |
 
-Khi thu hồi quyền đồng thời với request ghi, cần xác định thời điểm revoke có hiệu lực và xử lý **TOCTOU** bằng transaction/lock/versioning thích hợp. Khi PDP/PIP không thể xác định quyền, nguyên tắc **fail closed** phải được áp dụng đối với thao tác cần bảo vệ.
+When revocation happens concurrently with a write request, define when revocation takes effect and handle **TOCTOU** using appropriate transactions, locks, or versioning. When the PDP/PIP cannot resolve permissions, apply **fail closed** for protected operations.
 
-## 11. SoD: tổ hợp quyền cũng cần review
+## 11. SoD: combinations of permissions also require review
 
-**Separation of Duties (SoD)** là nguyên tắc tách những nhiệm vụ có thể xung đột. Mỗi permission riêng lẻ có thể hợp lệ, nhưng kết hợp chúng lại có thể tạo rủi ro mới.
+**Separation of Duties (SoD)** separates conflicting responsibilities. Individual permissions may each be valid, yet combining them introduces new risk.
 
-| Tổ hợp | Rủi ro |
-| --- | --- |
-| vendor.create + payment.approve | Một người có thể tự tạo đối tác và duyệt thanh toán |
-| invoice.edit + invoice.approve | Một người có thể chỉnh và duyệt cùng chứng từ |
-| policy.edit + policy.publish | Thiếu bước duyệt độc lập trước khi phát hành policy |
-| user.grant_admin + self-approve | Người dùng có thể tự mở rộng đặc quyền |
+| Combination | Risk |
+|---|---|
+| `vendor.create` + `payment.approve` | One person can create a vendor and approve payments to it |
+| `invoice.edit` + `invoice.approve` | One person can edit and approve the same invoice |
+| `policy.edit` + `policy.publish` | Lacks independent review before publishing policies |
+| `user.grant_admin` + `self-approve` | User can expand their own privileges |
 
-Không có một quy tắc cấm chung cho mọi hệ thống. Một số chính sách cho phép cùng người có hai quyền nhưng **không được thực hiện cả hai action trên cùng resource**. Đây là điều kiện RBAC/ABAC và context cần được xét ở server.
+There is no single universal ban for every system. Some policies allow one person to hold both permissions, provided they **cannot perform both actions on the same resource**. That is an RBAC/ABAC and context condition enforced on the server.
 
-Review privilege creep nên phát hiện **tổ hợp quyền mới** do thêm group, role, thay đổi policy hoặc điều chuyển nhiệm vụ, kể cả khi không có grant nào riêng lẻ trông bất thường.
+Privilege creep reviews should detect **newly formed permission combinations** caused by group additions, role assignments, policy changes, or duty transfers—even when no single grant looks unusual on its own.
 
-## 12. Audit, chỉ số và chu kỳ rà soát
+## 12. Auditing, metrics, and review cadence
 
-Một kết quả review phải trả lời được **ai có quyền, quyền nào, phạm vi gì, nguồn cấp nào, ai xét, quyết định ra sao và đã kiểm tra sau remediation chưa**.
+A review outcome must answer **who holds access, which permission, what scope, which source, who reviewed it, what decision was made, and whether post-remediation verification succeeded**.
 
 ~~~json
 {
@@ -444,82 +444,82 @@ Một kết quả review phải trả lời được **ai có quyền, quyền n
 }
 ~~~
 
-Đây là dữ liệu minh họa. Hồ sơ thật còn cần timestamp, owner, tham chiếu bằng chứng, cách thức remediation và danh tính actor nếu có worker thực thi. Không ghi token, private key, mật khẩu hay nội dung nhạy cảm vào log. Hệ thống review cũng cần phân quyền vì có thể tiết lộ cấu trúc đặc quyền.
+This is illustrative data. Real records also need timestamps, owners, evidence references, remediation method, and worker actor identity if automated execution applies changes. Never log tokens, private keys, passwords, or sensitive contents. The review system itself requires access control because it exposes privilege structures.
 
-| Chỉ số | Ý nghĩa | Giới hạn |
-| --- | --- | --- |
-| Review coverage | Tỷ lệ grant/principal trong phạm vi đã có kết luận | Chưa phản ánh chất lượng |
-| Overdue reviews | Các mục trễ theo lịch kiểm soát | Phân theo risk tier |
-| Excess grants confirmed | Số quyền xác nhận vượt nhu cầu | Phụ thuộc chất lượng kiểm kê |
-| Remediation completion | Tỷ lệ giảm/thu hồi đã áp dụng và verify | Không tính chỉ thao tác phê duyệt |
-| Time-to-revoke | Thời gian từ kết luận đến khi quyền hết hiệu lực | Token/cache có thể khác trạng thái DB |
-| Temporary grant expiry success | Grant có hạn thực sự mất quyền sau hạn | Cần kiểm thử qua PEP |
+| Metric | Meaning | Limitation |
+|---|---|---|
+| Review coverage | Share of in-scope grants/principals with decisions | Does not reflect review quality |
+| Overdue reviews | Items past control schedule | Break down by risk tier |
+| Excess grants confirmed | Grants confirmed unnecessary | Depends on inventory accuracy |
+| Remediation completion | Share of reductions/revocations applied and verified | Exclude mere approval clicks |
+| Time-to-revoke | Time from decision to actual loss of effective access | Tokens/caches may lag DB state |
+| Temporary grant expiry success | Bounded grants actually lose access after expiry | Must test through the PEP |
 
-Ngoài chu kỳ cố định dựa trên rủi ro, cần review theo sự kiện: chuyển bộ phận, kết thúc dự án, đổi owner, xóa workload, mở rộng role, phát hiện chia sẻ diện rộng hoặc cấp quyền khẩn cấp. **Chu kỳ review phải phù hợp với nghiệp vụ và rủi ro**, không có số ngày mặc định chung cho mọi tổ chức.
+Alongside fixed risk-based cycles, run event-driven reviews: team transfers, project completion, owner changes, workload decommissioning, role expansion, detection of broad sharing, or emergency privilege grants. **Review cadence must match business needs and risk**, with no single universal day count for every organization.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
-| --- | --- | --- |
-| Chỉ xem role trực tiếp | Bỏ sót group, ACL, kế thừa | Dựng chuỗi nguồn và tính effective permissions |
-| Chỉ hỏi user đang có quyền | Dễ tự xác nhận giữ quyền rộng | Reviewer độc lập là business owner/chủ tài nguyên phù hợp |
-| Tự giữ các mục quá hạn | Privilege creep kéo dài | Quy định xử lý quá hạn theo rủi ro |
-| Đồng nhất lastUsedAt rỗng với chưa dùng | Thu hồi sai vì thiếu logging | Đánh dấu chất lượng telemetry |
-| Gỡ một grant nhưng còn đường cấp khác | Quyền vẫn ALLOW | Tính lại effective permission và kiểm thử |
-| Không xét tenant/object | Quyền từ tenant cũ bị bỏ sót | Báo cáo riêng từng tenant và scope |
-| Sửa role dùng chung thiếu kiểm tra impact | Nhiều user/service mất quyền hợp lệ | Đánh giá phụ thuộc và triển khai có kiểm soát |
-| Chỉ thay trạng thái grant ở database | Token/cache/job còn đặc quyền | Kiểm tra quyền thực thi, xử lý thời hạn hiệu lực |
-| Chỉ kiểm tra giao diện | API vẫn cho truy cập trực tiếp | Verify qua server cho mọi action |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Checking only direct roles | Misses groups, ACLs, inheritance | Trace source chains and compute effective permissions |
+| Asking only the user who holds access | Easy self-certification of broad rights | Require independent reviewers (business/resource owners) |
+| Keeping overdue items automatically | Privilege creep persists | Define risk-based overdue handling rules |
+| Equating empty `lastUsedAt` with unused | Wrongful revocation due to missing logging | Track telemetry quality |
+| Removing one grant while another path remains | Access still ALLOWed | Recompute effective permissions and verify |
+| Ignoring tenant/object scope | Legacy tenant access is overlooked | Report per tenant and scope separately |
+| Editing shared roles without impact checks | Users/services lose legitimate access | Assess dependencies and roll out safely |
+| Updating grant status only in the DB | Tokens/caches/jobs retain privileges | Verify enforcement and handle active lifetimes |
+| Checking only in the UI | APIs remain directly callable | Verify every action through the server |
 
-## 14. Ma trận kiểm thử
+## 14. Test matrix
 
-Thiết lập ít nhất hai principal, hai tenant, các role/nhóm, một ACL trực tiếp và một service principal. Kết quả cần được kiểm tra ở backend/PDP/PEP theo chính sách thực tế.
+Set up at least two principals, two tenants, roles/groups, a direct ACL, and a service principal. Verify results against the backend/PDP/PEP under real policy rules.
 
-| Tình huống | Kết quả mong đợi |
-| --- | --- |
-| User đổi bộ phận nhưng role cũ còn active | Bị phát hiện là ứng viên review ngoài baseline |
-| User có quyền tại cả tenant A và B | Báo cáo tách riêng phạm vi hai tenant |
-| Xóa role trực tiếp nhưng quyền còn qua group | Không coi revoke hoàn tất, vẫn tìm được đường cấp |
-| User còn ACL đọc một invoice | ACL cấp đối tượng xuất hiện trong review |
-| Role editor được bổ sung quyền delete | Review phát hiện effective permission tăng cho thành viên |
-| Service staging có grant production | Đánh dấu phạm vi bất thường và kiểm tra quyền thực |
-| Grant ít dùng nhưng log không đầy đủ | Ghi unknown/investigate, không tự kết luận bỏ |
-| Grant tạm hết hạn nhưng token còn cũ | Verify hành động theo chính sách thu hồi, không chỉ xem DB |
-| Worker thay mặt user có delegated scope cũ | Kiểm tra cả service, user, scope và tenant |
-| Sau revoke vẫn tải được file qua URL phụ | Phát hiện đường bypass, chưa đóng review |
-| User thiếu quyền access.review gọi API approve | Server phải DENY |
-| Role thay đổi trong lúc reviewer đang duyệt | Phát hiện version change và đánh giá lại |
-| Đã giảm từ invoice.export xuống invoice.read | Quyền đọc hợp lệ vẫn ALLOW; export phải DENY |
+| Scenario | Expected outcome |
+|---|---|
+| User changes teams while old role stays active | Flagged as review candidate outside baseline |
+| User holds access in both tenant A and B | Report separates the two tenant scopes |
+| Direct role removed while permission remains via group | Revocation not treated as complete; remaining path detected |
+| User retains an ACL to read one invoice | Object-level ACL appears in the review |
+| Delete permission added to `editor` role | Review detects increased effective permissions for members |
+| Staging service holds production grant | Flagged as anomalous scope and real access tested |
+| Rarely used grant with incomplete logs | Marked unknown/investigate rather than auto-removed |
+| Temporary grant expired while old token remains valid | Action verified against revocation policy, not just DB state |
+| Worker acts on user's behalf with stale delegated scope | Checks service, user, scope, and tenant |
+| File remains downloadable via secondary URL after revocation | Bypass path detected; review stays open |
+| User lacking `access.review` calls approve API | Server must DENY |
+| Role changes while reviewer is approving | Version change detected and re-evaluated |
+| Narrowed from `invoice.export` to `invoice.read` | Valid read stays ALLOW; export must DENY |
 
-## 15. Bài tập tình huống: dự án kết thúc nhưng quyền còn đó
+## 15. Case study exercise: the project ended, the access stayed
 
-**Bối cảnh:** Một SaaS có tenant **atlas** và **nova**.
+**Context:** A SaaS platform has tenants **atlas** and **nova**.
 
-- An (usr-11) hiện là viewer tại nova, trước đây là project_admin tại atlas.
-- Group atlas-export cấp report.export; An vẫn nằm trong group dù dự án đã kết thúc.
-- An còn ACL document.update trên doc-atlas-90.
-- Service sync-worker-prod có tenant_admin tại atlas, nhưng chỉ cần đọc một số tài liệu đồng bộ.
-- Role project_editor vừa được thêm document.delete; chưa review lại các thành viên.
-- Một kỹ sư được cấp production.deploy để hỗ trợ sự cố, nhưng grant không có thời hạn.
+- An (usr-11) is currently a `viewer` in nova, and was formerly `project_admin` in atlas.
+- Group `atlas-export` grants `report.export`; An remains in the group even though the project has ended.
+- An still has a `document.update` ACL on `doc-atlas-90`.
+- Service `sync-worker-prod` has `tenant_admin` in atlas, though it only needs to read a subset of synced documents.
+- Role `project_editor` recently had `document.delete` added; members have not yet been reviewed.
+- An engineer was granted `production.deploy` for an incident, with no expiration date.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Những quyền nào cần review? Đã đủ bằng chứng để tự động thu hồi tất cả chưa?
-2. Nếu chỉ xóa role project_admin của An tại atlas, các đường quyền nào vẫn có thể tồn tại?
-3. Vì sao phải review lại thành viên project_editor dù không ai được gán role mới?
-4. Có thể thu hẹp quyền của sync-worker-prod như thế nào?
-5. Quyền production.deploy nên chuyển sang hình thức gì?
-6. Sau khi thu hồi report.export của An, kiểm chứng kết quả ra sao?
+1. Which permissions need review? Is there enough evidence to auto-revoke all of them?
+2. If only An's `project_admin` role in atlas is removed, which access paths may still remain?
+3. Why must `project_editor` members be reviewed even though nobody was assigned a new role?
+4. How can `sync-worker-prod`'s privileges be narrowed?
+5. What model should `production.deploy` move to?
+6. After revoking An's `report.export`, how do you verify the result?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Role cũ, group export, ACL trực tiếp, role rộng của worker, quyền delete mới và quyền deploy không hạn đều là ứng viên. Muốn kết luận thu hồi phải kiểm tra owner, nhiệm vụ hiện tại, tác động và chính sách, không chỉ dựa vào ngày sử dụng.
-2. Membership group atlas-export, ACL doc-atlas-90 hoặc grant gián tiếp khác vẫn có thể tạo ALLOW. Phải tìm đủ nguồn.
-3. Permission của role thay đổi làm effective permissions của mọi thành viên tăng mà role assignment không đổi.
-4. Thay tenant_admin bằng quyền document.read theo đúng tenant và danh sách tài liệu cần đồng bộ; gắn owner và thời hạn phù hợp; kiểm tra job còn hoạt động.
-5. Dùng JIT/time-bound grant có phê duyệt, audit và thu hồi sau cửa sổ tác vụ; break-glass có quy trình riêng.
-6. Gỡ grant đúng nguồn, xử lý cache/token/session/job theo chính sách, gọi endpoint export qua PEP với đúng An/tenant/resource để xác nhận DENY; bảo đảm không có đường cấp quyền khác.
+1. The old role, export group, direct ACL, overly broad worker role, newly added delete permission, and unbounded deploy permission are all candidates. Concluding revocation requires checking owners, current duties, impact, and policies—not just last-used dates.
+2. `atlas-export` group membership, the `doc-atlas-90` ACL, or other indirect grants can still yield ALLOW. All sources must be identified.
+3. Changing the role's permissions increases effective permissions for all members without changing role assignments.
+4. Replace `tenant_admin` with `document.read` scoped to the exact tenant and list of documents needing sync; assign an owner and appropriate lifetime; verify the job still works.
+5. Use a JIT/time-bound grant with approval, auditing, and revocation after the task window; break-glass follows its own workflow.
+6. Remove the grant at the exact source, handle caches/tokens/sessions/jobs per policy, call the export endpoint through the PEP as An for the target tenant/resource to confirm DENY, and confirm no alternate grant path remains.
 
-## Ghi nhớ
+## Key takeaways
 
-**Review privilege creep là đối chiếu quyền hiệu lực hiện tại với nhiệm vụ hiện tại, tìm đủ nguồn cấp và xác minh kết quả giảm hoặc thu hồi.** Rà soát phải xét **principal, action, resource, context**, RBAC/ABAC, quyền cấp đối tượng, tenant, service principal và phạm vi ủy quyền. Quyền ít dùng là **tín hiệu**; quyết định giữ hay thu hồi cần bằng chứng, owner và phạm vi rõ ràng. Sau thay đổi, phải kiểm thử ở server và tính đến token, cache, job đang chạy. Chỉ khi quyền hiệu lực được xác nhận đúng mục tiêu mới coi remediation hoàn tất.
+**Reviewing privilege creep means comparing current effective permissions against current duties, tracing every grant source, and verifying reductions or revocations.** Reviews must examine **principal, action, resource, context**, RBAC/ABAC, object-level grants, tenants, service principals, and delegation scopes. Low usage is a **signal**; decisions to keep or revoke require evidence, ownership, and clear scope. After changes, test on the server and account for active tokens, caches, and running jobs. Remediation is complete only when effective permissions match the target policy.

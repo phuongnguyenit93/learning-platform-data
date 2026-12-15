@@ -1,16 +1,16 @@
-# HSM hoặc KMS
+# HSM or KMS
 
-**HSM (Hardware Security Module)** và **KMS (Key Management Service/System)** đều liên quan đến bảo vệ và sử dụng khóa mật mã, nhưng **không phải hai lựa chọn luôn loại trừ nhau**. HSM tập trung vào phần cứng và ranh giới thực thi mật mã được bảo vệ; KMS tập trung vào **quản lý vòng đời khóa, danh tính/quyền sử dụng, API, chính sách, audit và vận hành**, và chính KMS có thể sử dụng HSM ở tầng dưới.
+**HSM (Hardware Security Module)** and **KMS (Key Management Service/System)** are both concerned with protecting and using cryptographic keys, but they are **not two mutually exclusive choices**. An HSM focuses on dedicated hardware and a protected cryptographic execution boundary; a KMS focuses on **key lifecycle management, identity/usage permissions, APIs, policies, auditing, and operations**, and a KMS itself can use an HSM underneath.
 
-Trong một hệ thống OAuth 2.0/OIDC, nếu **authorization server (AS)** phát hành JWT access token bằng private key RS256/PS256/ES256, private key đó là một **tài sản đặc biệt nhạy cảm**: kẻ có khả năng ký như AS có thể tạo token được nhiều resource servers (RS) tin, trừ khi các chính sách kiểm issuer, token type, audience, scope, thời hạn và quyền khác ngăn chặn. Cất private key trong mã nguồn, biến môi trường bị log, file PEM trên nhiều máy hoặc copy nó tới từng RS đều làm tăng nguy cơ. KMS/HSM giúp **giảm phạm vi lộ key material**, nhưng **không tự ngăn AS phát token sai quyền**.
+In an OAuth 2.0/OIDC system, if the **authorization server (AS)** issues JWT access tokens using a private key with RS256/PS256/ES256, that private key is a **particularly sensitive asset**: an attacker who can sign as the AS can mint tokens trusted by multiple resource servers (RS), unless issuer, token type, audience, scope, lifetime, and other authorization checks stop them. Storing private keys in source code, logged environment variables, PEM files across many hosts, or copying them to each RS all increase exposure risk. KMS/HSM helps **reduce the scope of key material exposure**, but **does not automatically prevent an AS from issuing tokens with wrong permissions**.
 
-Một kiến trúc thường gặp:
+A common architecture:
 
 ```text
        OAuth Client                          Authorization Server (AS)
            |                                           |
-           | Authorization Code + PKCE /                | policy validates client,
-           | Client Credentials, etc.                   | subject, scope, resource
+           | Authorization Code + PKCE /               | policy validates client,
+           | Client Credentials, etc.                  | subject, scope, resource
            +------------------------------------------>|
                                                        |
                                    Allowed signing key + alg selected by AS
@@ -43,130 +43,130 @@ Một kiến trúc thường gặp:
             +-- ALLOW only if all checks pass; otherwise DENY
 ```
 
-**Điểm quan trọng:** AS có thể yêu cầu KMS/HSM **ký** mà không nhận bytes của private key. RS chỉ cần public verification key/JWKS, **không cần** quyền gọi `Sign` và không được nhận private key. Tuy nhiên, một principal được cấp quyền `Sign` không đúng phạm vi có thể lợi dụng KMS như **signing oracle** để ký payload tùy ý. Vì vậy **IAM/key policy, claim policy và phân tách người có quyền** quan trọng không kém việc giữ khóa trong phần cứng.
+**Key point:** The AS can ask KMS/HSM to **sign** without receiving the private key bytes. An RS only needs the public verification key/JWKS, **does not need** permission to call `Sign`, and must never receive the private key. However, a principal granted overly broad `Sign` permission can abuse KMS as a **signing oracle** to sign arbitrary payloads. Therefore, **IAM/key policy, claim policy, and separation of privileged roles** matter just as much as keeping keys inside hardware.
 
-Bài này thuộc chương **Key management** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Module khảo sát mô hình tin cậy và vòng đời token bảo mật, JWT/opaque token, access/refresh token trong authentication, authorization, OAuth 2.0/OIDC; phát hành, kiểm claims, scope, audience, lưu trữ, thu hồi và chống token bị đánh cắp/phát lại. Ở đây chúng ta tập trung vào **khi nào dùng HSM, KMS hoặc kết hợp cả hai**, các quyết định kiến trúc để khóa phục vụ token đúng mục đích, cách tích hợp Java/Spring và các kiểm thử/vận hành cần thiết.
+This lesson belongs to the **Key management** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. The module examines trust models and the security token lifecycle, JWT/opaque tokens, and access/refresh tokens in authentication, authorization, and OAuth 2.0/OIDC: issuance, validating claims, scope, audience, storage, revocation, and defending against token theft/replay. Here we focus on **when to use an HSM, a KMS, or a combination of both**, the architectural decisions that keep keys serving tokens for their intended purpose, Java/Spring integration, and the required testing and operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích đúng **HSM là gì**, **KMS là gì** và vì sao một dịch vụ KMS có thể được **HSM-backed** mà không phải là HSM chuyên dụng của riêng khách hàng.
-2. Phân biệt **key custody, generation, usage, access control, non-exportability, wrapping, rotation, destruction** và **audit**.
-3. Lập bảng yêu cầu để chọn **managed KMS, HSM chuyên dụng hoặc giải pháp kết hợp** theo threat model, compliance, latency, chi phí và operational burden.
-4. Thiết kế đường **AS ký JWT → trusted JWKS → RS verify**, không làm lộ private signing key.
-5. Phân biệt **signing key**, **encryption key**, **HMAC secret**, **JWE decryption key**, **opaque-token digest key** và **refresh token storage**.
-6. Hiểu thuật toán **HS256, RS256, PS256, ES256, EdDSA**, kiểm key type/size và JOSE algorithm policy trước khi dùng KMS/HSM.
-7. Thiết kế **IAM/key policies**, service identity, least privilege và separation of duties để chặn signing oracle, cross-tenant/key substitution.
-8. Lập kế hoạch **JWKS/key rotation**, old-key verification window, emergency key compromise, audit, HA/DR và multi-region consistency.
-9. Tích hợp signing qua **Java JCA PKCS#11 provider hoặc KMS API**, phân biệt dữ liệu ký **JWS Signing Input**, DER ECDSA và JOSE ECDSA signature.
-10. Viết tests cho issuance, verification, key policy, KMS outages, rollback, grant revocation, security monitoring và key-lifecycle incidents.
+1. Accurately explain **what an HSM is**, **what a KMS is**, and why a KMS service can be **HSM-backed** without being a customer's dedicated single-tenant HSM.
+2. Distinguish **key custody, generation, usage, access control, non-exportability, wrapping, rotation, destruction**, and **audit**.
+3. Build a requirements matrix to choose between a **managed KMS, a dedicated HSM, or a hybrid solution** based on threat model, compliance, latency, cost, and operational burden.
+4. Design the **AS signs JWT -> trusted JWKS -> RS verifies** path without exposing the private signing key.
+5. Distinguish **signing key**, **encryption key**, **HMAC secret**, **JWE decryption key**, **opaque-token digest key**, and **refresh token storage**.
+6. Understand **HS256, RS256, PS256, ES256, EdDSA**, verify key type/size and JOSE algorithm policy before using KMS/HSM.
+7. Design **IAM/key policies**, service identity, least privilege, and separation of duties to block signing oracles and cross-tenant/key substitution.
+8. Plan **JWKS/key rotation**, old-key verification windows, emergency key compromise response, auditing, HA/DR, and multi-region consistency.
+9. Integrate signing via a **Java JCA PKCS#11 provider or KMS API**, distinguishing **JWS Signing Input** bytes, DER ECDSA signatures, and JOSE ECDSA signatures.
+10. Write tests for issuance, verification, key policy, KMS outages, rollback, grant revocation, security monitoring, and key-lifecycle incidents.
 
-## 2. HSM khác KMS ở lớp nào?
+## 2. At what layer does an HSM differ from a KMS?
 
-### 2.1. HSM: vùng thực thi mật mã được bảo vệ
+### 2.1. HSM: a protected cryptographic execution boundary
 
-**Hardware Security Module** là thiết bị/dịch vụ phần cứng chuyên dụng được thiết kế để bảo vệ khóa và thực hiện các phép toán mật mã trong một ranh giới có cơ chế chống can thiệp phù hợp, chẳng hạn:
+A **Hardware Security Module** is a dedicated hardware device/service designed to protect keys and perform cryptographic operations inside a boundary with appropriate tamper-resistance mechanisms, such as:
 
-- Sinh keypairs/secret keys bằng nguồn entropy/cryptographic provider của module.
-- Lưu private keys/symmetric keys theo object policies và usage attributes.
-- Ký/verify, mã hóa/giải mã, wrap/unwrap hoặc sinh key theo khả năng được cấp.
-- Hạn chế xuất private key khi được tạo với thuộc tính **non-exportable/sensitive** theo chính sách/hardware capabilities.
-- Cung cấp sự kiện quản trị/audit, phân vai vận hành và cơ chế backup/replication theo thiết bị.
+- Generating keypairs/secret keys using the module's entropy source/cryptographic provider.
+- Storing private keys/symmetric keys according to object policies and usage attributes.
+- Signing/verifying, encrypting/decrypting, wrapping/unwrapping, or generating keys per granted capabilities.
+- Restricting private key export when created with **non-exportable/sensitive** attributes per policy/hardware capabilities.
+- Providing administrative/audit events, operational role separation, and device-specific backup/replication mechanisms.
 
-**Không có nghĩa mọi khóa ở “HSM” đều tự động non-exportable.** Khả năng xuất khóa, cơ chế backup, key attributes, firmware, provider, administrative roles và security certifications là **thuộc tính cụ thể phải kiểm chứng**. HSM bị cấu hình sai hoặc IAM của cổng truy cập quá rộng vẫn có thể bị lạm dụng.
+**Not every key in an "HSM" is automatically non-exportable.** Key exportability, backup mechanisms, key attributes, firmware, providers, administrative roles, and security certifications are **specific properties that must be verified**. A misconfigured HSM or overly permissive gateway IAM can still be abused.
 
-### 2.2. KMS: lớp quản lý vòng đời và API sử dụng khóa
+### 2.2. KMS: lifecycle management layer and key usage API
 
-**Key Management Service** thường cung cấp:
+A **Key Management Service** typically provides:
 
-- Key identifiers, versions, aliases và metadata (purpose, algorithm, trạng thái).
-- API cho `CreateKey`, `Sign`, `Verify`, `Encrypt`, `Decrypt`, `GenerateDataKey` hoặc thao tác tương đương **tùy nhà cung cấp**.
-- Policy/IAM để xác định workload/role nào có thể làm gì trên key nào.
-- Rotation, disable, scheduling deletion, audit/monitoring và tích hợp secret/config systems.
-- Quota, availability, failover, networking, compliance controls và quản trị tập trung.
+- Key identifiers, versions, aliases, and metadata (purpose, algorithm, status).
+- APIs for `CreateKey`, `Sign`, `Verify`, `Encrypt`, `Decrypt`, `GenerateDataKey`, or equivalent operations **depending on the provider**.
+- Policy/IAM to define which workload/role can perform which operations on which key.
+- Rotation, disabling, scheduled deletion, auditing/monitoring, and integration with secret/config systems.
+- Quotas, availability, failover, networking, compliance controls, and centralized governance.
 
-Một KMS có thể đặt khóa trong **HSM do provider vận hành**, dùng software crypto trong một số sản phẩm/profile hoặc kết hợp nhiều lớp; phải **đọc assurance/provenance thực tế** của provider, không suy từ chữ “KMS” rằng khóa luôn nằm trong HSM đạt một mức chứng nhận cụ thể.
+A KMS may store keys in **provider-operated HSMs**, use software cryptography in certain products/profiles, or combine multiple layers; you must **read the provider's actual assurance/provenance documentation**, rather than assuming from the word "KMS" that keys always reside in an HSM certified to a specific level.
 
-### 2.3. Không đồng nhất tên sản phẩm với bảo đảm mật mã
+### 2.3. Do not equate product names with cryptographic guarantees
 
-| Thuộc tính | HSM chuyên dụng | Managed KMS | KMS sử dụng HSM chuyên dụng |
+| Attribute | Dedicated HSM | Managed KMS | KMS backed by dedicated HSM |
 | --- | --- | --- | --- |
-| Trọng tâm | Protected cryptographic boundary | Key lifecycle/service API/policies | Key management + isolated hardware boundary |
-| Vận hành thiết bị | Tổ chức hoặc provider tùy hình thức | Thường do provider quản lý | Tùy dịch vụ, có thêm ràng buộc/quyền quản trị |
-| Quyền kiểm soát firmware/hardware | Có thể cao nhưng gánh vận hành lớn | Thường bị trừu tượng hóa | Tùy hợp đồng triển khai |
-| IAM và service integration | Cần gateway/provider/client PKCS#11/SDK | API/IAM/audit thường tích hợp sẵn | KMS API cùng hạ tầng HSM riêng |
-| Non-exportable signing | Có thể cấu hình nếu hỗ trợ | Có thể hỗ trợ theo key type/tier | Phụ thuộc key/policy/hardware |
-| RSA/EC/EdDSA/PSS | Phụ thuộc firmware/provider | Phụ thuộc API và region/key type | Cần kiểm cả KMS/HSM path |
-| Latency/throughput | Local/network HSM và sessions | Network API + quotas | Network orchestration + HSM capacity |
-| Cost/complexity | Thiết bị, HA, firmware, backup, chuyên gia | Phí API/key + IAM/cloud dependencies | Cao hơn tùy isolation/assurance |
-| Compliance | Phụ thuộc module, version, mode và chứng chỉ | Phụ thuộc dịch vụ/tier/điều kiện được chứng thực | Phải xác minh phạm vi chứng nhận |
+| Primary focus | Protected cryptographic boundary | Key lifecycle/service API/policies | Key management + isolated hardware boundary |
+| Device operations | Organization or provider depending on model | Usually managed by provider | Service-dependent, with additional administrative constraints/rights |
+| Firmware/hardware control | Can be high, but high operational burden | Typically abstracted away | Depends on deployment contract |
+| IAM and service integration | Requires gateway/provider/PKCS#11 client/SDK | API/IAM/audit usually built in | KMS API paired with dedicated HSM infrastructure |
+| Non-exportable signing | Configurable if supported | May be supported depending on key type/tier | Depends on key/policy/hardware |
+| RSA/EC/EdDSA/PSS | Depends on firmware/provider | Depends on API, region, and key type | Must verify both KMS and HSM path |
+| Latency/throughput | Local/network HSM and sessions | Network API + quotas | Network orchestration + HSM capacity |
+| Cost/complexity | Hardware, HA, firmware, backups, specialists | Per-API/key fees + IAM/cloud dependencies | Higher depending on isolation/assurance |
+| Compliance | Depends on module, version, mode, and certificate | Depends on service/tier/certified conditions | Must verify certification scope |
 
-**Không có câu trả lời chung “HSM luôn bảo mật hơn KMS” hoặc “KMS luôn thay được HSM”.** Đây là hai trục: **hardware security boundary** và **management/service security boundary**. Một managed KMS dùng HSM đúng cấu hình có thể đáp ứng nhu cầu của phần lớn dịch vụ; tổ chức có quy định nghiêm ngặt về quyền sở hữu thiết bị, custody hoặc offline signing có thể cần HSM riêng.
+**There is no universal rule that "HSM is always more secure than KMS" or "KMS always replaces HSM."** These are two axes: the **hardware security boundary** and the **management/service security boundary**. A properly configured HSM-backed managed KMS can meet the needs of most services; organizations with strict requirements for device ownership, custody, or offline signing may need a dedicated HSM.
 
-## 3. Chọn giải pháp từ yêu cầu, không từ tên gọi
+## 3. Choose a solution from requirements, not from labels
 
-Trước khi quyết định mua/triển khai, hỏi:
+Before deciding to purchase/deploy, ask:
 
-| Câu hỏi | Vì sao ảnh hưởng lựa chọn? |
+| Question | Why does it affect the choice? |
 | --- | --- |
-| Private key có được rời cryptographic boundary không? | Xác định non-exportability/custody requirements |
-| Ai được quyền gọi `Sign`? | Signing oracle là một phần threat model |
-| Có bắt buộc **single tenant/dedicated hardware** không? | Quy định assurance và isolation |
-| Thuật toán cần `PS256`, `ES256`, Ed25519 hay chỉ HMAC? | Không phải mọi provider/tier hỗ trợ |
-| Có yêu cầu FIPS/certification cụ thể không? | Phải đối chiếu exact module/version/mode/approved operations |
-| Issuance peak TPS và latency budget là bao nhiêu? | Remote signing có quota/network cost |
-| Có bao nhiêu regions/issuers/tenants? | Key replication/HA/namespace và JWKS propagation |
-| Có cần BYOK/HYOK/external key control? | Key import/origin/administration trade-offs |
-| Thời gian failover/DR cần đạt? | HSM cluster/backups vs managed KMS redundancy |
-| Khi compromise, có thể ngừng mọi verifier tin key nhanh thế nào? | Emergency distrust là quan trọng hơn chỉ xoay signer |
-| Team có kỹ năng HSM/P11 vận hành không? | Firmware, HA, PKCS#11 sessions, key recovery |
-| Chi phí vận hành/khả dụng có mục tiêu gì? | Managed service và thiết bị có cost models khác |
+| May the private key ever leave the cryptographic boundary? | Determines non-exportability/custody requirements |
+| Who is allowed to call `Sign`? | Signing oracle is part of the threat model |
+| Is **single-tenant/dedicated hardware** mandatory? | Governs assurance and isolation |
+| Are `PS256`, `ES256`, Ed25519, or only HMAC required? | Not every provider/tier supports all algorithms |
+| Are specific FIPS/certifications required? | Must check exact module/version/mode/approved operations |
+| What are peak issuance TPS and latency budget? | Remote signing incurs quota/network costs |
+| How many regions/issuers/tenants exist? | Key replication/HA/namespace and JWKS propagation |
+| Are BYOK/HYOK/external key controls needed? | Key import/origin/administration trade-offs |
+| What failover/DR time must be met? | HSM cluster/backups vs managed KMS redundancy |
+| On compromise, how fast can all verifiers stop trusting the key? | Emergency distrust matters more than just rotating the signer |
+| Does the team have HSM/PKCS#11 operational skills? | Firmware, HA, PKCS#11 sessions, key recovery |
+| What are operational cost/availability targets? | Managed services and appliances have different cost models |
 
-### 3.1. Ví dụ chọn kiến trúc
+### 3.1. Architecture selection examples
 
-**Trường hợp A — SaaS vừa, dùng cloud, JWT access tokens PS256.** Managed KMS hỗ trợ asymmetric `Sign`, IAM per AS workload, key non-exportability, audit và region/availability phù hợp thường là **lựa chọn khởi đầu hợp lý**; RS chỉ nhận public JWK. Nếu KMS service sử dụng HSM, không cần tự quản một HSM vật lý chỉ vì token được ký bằng RSA.
+**Case A — Mid-sized cloud SaaS using PS256 JWT access tokens.** A managed KMS supporting asymmetric `Sign`, per-AS-workload IAM, key non-exportability, auditing, and suitable regions/availability is typically a **sensible starting choice**; RS only receives public JWKs. If the KMS service is HSM-backed, you do not need to self-manage a physical HSM solely because tokens are signed with RSA.
 
-**Trường hợp B — Môi trường yêu cầu thiết bị chuyên dụng, custody độc lập và kiểm soát physical/administrative domain.** HSM cluster chuyên dụng, có PKCS#11/JCA provider và quản trị dual control có thể phù hợp, với giá phải trả là thiết kế HA, key backup, phiên PKCS#11, latency, firmware upgrades và khôi phục thảm họa.
+**Case B — Environment requiring dedicated hardware, independent custody, and control over the physical/administrative domain.** A dedicated HSM cluster with a PKCS#11/JCA provider and dual-control administration may fit, at the cost of designing HA, key backup, PKCS#11 sessions, latency management, firmware upgrades, and disaster recovery.
 
-**Trường hợp C — Cần key policy/API tập trung nhưng cryptographic boundary dành riêng.** Một managed KMS có **dedicated/external HSM integration** hoặc một lớp key-service tự xây trên HSM (được bảo mật review) có thể kết hợp hai mặt. Đừng tự phát minh giao thức ký; dùng provider/SDK chuẩn với protected channel, caller authentication và authorization.
+**Case C — Need centralized key policy/API but a dedicated cryptographic boundary.** A managed KMS with **dedicated/external HSM integration** or a custom security-reviewed key-service layer on top of an HSM can combine both sides. Do not invent a custom signing protocol; use standard providers/SDKs with protected channels, caller authentication, and authorization.
 
-**Trường hợp D — Opaque access token do AS sinh random và lưu server-side.** Nhu cầu chính có thể là CSPRNG, token storage/indexing an toàn, KMS-encrypted persistence và introspection; **không nhất thiết cần một asymmetric JWT signing HSM** cho loại token đó. Tuy nhiên database encryption keys, secrets hoặc client assertions vẫn có key-management requirements riêng.
+**Case D — Opaque access tokens generated randomly by the AS and stored server-side.** The primary needs may be CSPRNG, secure token storage/indexing, KMS-encrypted persistence, and introspection; an **asymmetric JWT signing HSM is not necessarily required** for that token type. However, database encryption keys, secrets, or client assertions still have their own key-management requirements.
 
-### 3.2. Những lựa chọn không nên mặc định
+### 3.2. Choices you should not default to
 
-- “Mọi khóa phải tự copy PEM vào containers vì KMS tăng latency.”
-- “Chỉ cần HSM, không cần IAM hoặc audit.”
-- “KMS có HSM nên AS không thể phát token sai `scope`.”
-- “Thêm HSM là không cần TLS/issuer/audience checks.”
-- “Một HSM key dùng cho mọi issuer, tenant, token type và môi trường để tiết kiệm chi phí.”
-- “Mất kết nối KMS thì ký bằng secret mặc định.”
+- "Every key must be manually copied as PEMs into containers because KMS adds latency."
+- "Only an HSM is needed; IAM or auditing is unnecessary."
+- "KMS uses an HSM, so the AS cannot issue tokens with the wrong `scope`."
+- "Adding an HSM removes the need for TLS/issuer/audience checks."
+- "Use one HSM key across all issuers, tenants, token types, and environments to save cost."
+- "If KMS connection drops, fall back to signing with a default secret."
 
-Đó là các biểu hiện **thiếu threat model, thiếu key purpose separation hoặc availability/security contract**.
+These are symptoms of **missing a threat model, lacking key purpose separation, or lacking an availability/security contract**.
 
-## 4. Threat model của signing key cho token
+## 4. Threat model of token signing keys
 
-Giả sử AS ký access JWT bằng private key K1 và RS xác minh public K1. Các tài sản chính:
+Suppose the AS signs access JWTs with private key K1 and an RS verifies with public K1. Key assets:
 
-1. **Private signing key hoặc HMAC secret**: bị lộ có thể tạo chữ ký/MAC hợp lệ.
-2. **Quyền gọi `Sign` trên KMS/HSM**: bị lạm dụng có thể tạo chữ ký hợp lệ **dù key material không bị xuất**.
-3. **Trust registry/JWKS/public key mapping**: bị tráo có thể khiến RS tin khóa của attacker.
-4. **Issuer policy**: phát token sai subject/scope/audience vẫn có chữ ký đúng.
-5. **Revocation/token store**: sai grant state có thể tiếp tục cấp/cho phép token bị thu hồi.
-6. **Logs, CI, backups, caches**: có thể làm lộ credential hoặc giữ key/token cũ quá lâu.
+1. **Private signing key or HMAC secret**: if exposed, an attacker can forge valid signatures/MACs.
+2. **Permission to call `Sign` on KMS/HSM**: if abused, an attacker can obtain valid signatures **even if key material is never exported**.
+3. **Trust registry/JWKS/public key mapping**: if tampered with, an RS can be tricked into trusting an attacker's key.
+4. **Issuer policy**: issuing tokens with wrong subject/scope/audience still produces valid signatures.
+5. **Revocation/token store**: stale or wrong grant state can allow revoked tokens to keep working or be reissued.
+6. **Logs, CI, backups, caches**: can leak credentials or retain old keys/tokens too long.
 
-### 4.1. Bốn kiểu compromise khác nhau
+### 4.1. Four distinct compromise modes
 
-| Sự cố | Attacker có gì? | Hệ quả và ưu tiên |
+| Incident | What does the attacker have? | Impact and priority |
 | --- | --- | --- |
-| **Private key bytes bị lộ** | Có thể ký bên ngoài KMS/HSM | Ngừng tin K1 khẩn cấp, điều tra tokens giả và phát K2 |
-| **IAM `Sign` bị chiếm** | Không cần export key, gọi service ký | Disable principal/policy, audit signing requests, đánh giá tokens phát trong cửa sổ |
-| **JWKS/trust configuration bị tráo** | Thay public key verifier tin | Khôi phục trust anchor, revoke giả tokens, invalidate caches |
-| **AS business logic bị sửa** | Bắt AS cấp scope/aud sai dưới key thật | Sửa authorization gates, chặn issuance, điều tra tokens/permissions |
+| **Private key bytes exposed** | Can sign outside KMS/HSM | Emergency distrust of K1, investigate forged tokens, issue K2 |
+| **IAM `Sign` compromised** | Cannot export key, calls signing service | Disable principal/policy, audit signing requests, assess tokens issued in window |
+| **JWKS/trust configuration tampered** | Replaces public key trusted by verifiers | Restore trust anchor, revoke forged tokens, invalidate caches |
+| **AS business logic altered** | Forces AS to issue wrong scope/aud under real key | Fix authorization gates, halt bad issuance, investigate tokens/permissions |
 
-**HSM/KMS giải quyết tốt nhất bài toán custody và key operation control; không thể thay threat model của toàn AS.** Nếu attacker có quyền truy cập ứng dụng AS ở điểm sau khi policy approve nhưng trước khi gọi `Sign`, họ có thể tạo signing input tùy ý khi quyền ký không được giới hạn bằng policy/app checks bổ sung.
+**HSM/KMS best solves key custody and operation control; it cannot replace the threat model of the entire AS.** If an attacker compromises the AS application at a point after policy approval but before calling `Sign`, they can craft arbitrary signing inputs when signing rights are not constrained by additional policy/app checks.
 
-### 4.2. Ranh giới identity quan trọng
+### 4.2. Critical identity boundaries
 
 ```text
 Registered OAuth client ≠ AS workload identity
@@ -177,9 +177,9 @@ KMS key operator         ≠ application policy authority
 Permission "can call Sign" ≠ "is allowed to issue every token"
 ```
 
-Thiết kế phân vai, phê duyệt thay policy, least privilege và audit để không một người/hệ thống đơn lẻ dễ dàng vừa sửa claims issuance vừa cấp `Sign` cho mình.
+Design role separation, policy change approval, least privilege, and auditing so that no single person or system can easily both modify claims issuance logic and grant themselves `Sign`.
 
-## 5. Vòng đời khóa mật mã (key lifecycle)
+## 5. Cryptographic key lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -196,61 +196,61 @@ stateDiagram-v2
     QUARANTINED --> DESTROYED: Incident-approved action
 ```
 
-Đây là **state machine khái niệm**, không phải tên trạng thái API chung của mọi KMS. Một số KMS chỉ có Enabled/Disabled/PendingDeletion và key versions theo cơ chế riêng. Cần map state kỹ thuật sang **security lifecycle**.
+This is a **conceptual state machine**, not a universal set of KMS API state names. Some KMS providers only expose Enabled/Disabled/PendingDeletion and provider-specific key versions. You must map technical states onto this **security lifecycle**.
 
-### 5.1. Sinh khóa
+### 5.1. Key generation
 
-- Dùng entropy/CSPRNG đáng tin hoặc **key generation bên trong HSM/KMS**.
-- Chọn **key usage = sign/verify** hoặc **encrypt/decrypt** đúng nhu cầu.
-- Pin thuật toán và key parameters: RSA modulus, EC named curve, HMAC length.
-- Chọn scope: issuer, environment, token type, tenant/security domain.
-- Thiết lập ownership, IAM, aliases/IDs và rotation plan.
-- **Không sinh RSA/EC private key trong CI rồi copy plaintext vào KMS** nếu mục tiêu là non-exportable key generated in hardware.
+- Use trusted entropy/CSPRNG or **key generation inside the HSM/KMS**.
+- Set **key usage = sign/verify** or **encrypt/decrypt** to match the requirement.
+- Pin the algorithm and key parameters: RSA modulus, EC named curve, HMAC length.
+- Define the scope: issuer, environment, token type, tenant/security domain.
+- Establish ownership, IAM, aliases/IDs, and a rotation plan.
+- **Do not generate an RSA/EC private key in CI and copy plaintext into KMS** if the goal is a non-exportable hardware-generated key.
 
-### 5.2. Kích hoạt ký
+### 5.2. Activating signing
 
-Chỉ sau khi:
+Only after:
 
-- Public key/JWK đã được công bố từ issuer qua **trusted JWKS URI** nếu cần.
-- Verifiers đã được cập nhật để **nhận đúng algorithm/key ID**.
-- Workload được cấp `Sign` tối thiểu.
-- AS policy đã bảo đảm authorization/claim issuance gates.
-- Monitoring đã có key-specific safe identifiers, rate/latency alarms và reconciliation với issuance audit.
+- Public key/JWK has been published by the issuer via a **trusted JWKS URI** if applicable.
+- Verifiers have been updated to **accept the right algorithm/key ID**.
+- Only the intended workload is granted minimal `Sign` access.
+- AS policy enforces authorization/claim issuance gates.
+- Monitoring has key-specific safe identifiers, rate/latency alarms, and reconciliation with issuance audits.
 
-### 5.3. Ngừng ký nhưng vẫn verify
+### 5.3. Stop signing while continuing verification
 
-Khi planned rotation, key cũ có thể **không được phép ký token mới** nhưng RS tạm thời **vẫn verify token cũ** trong một bounded overlap. Với HSM/KMS, key state “disabled” có thể chặn cả verify API của KMS tùy sản phẩm, trong khi RS verify bằng public key cache là hoạt động **độc lập**. Phân biệt **KMS key operation state** với **RS trust state**.
+During a planned rotation, the old key can be **disallowed from signing new tokens** while an RS temporarily **still verifies old tokens** during a bounded overlap window. With HSM/KMS, a "disabled" key state may also block the KMS verify API depending on the product, whereas RS verification via cached public keys is an **independent** operation. Distinguish **KMS key operation state** from **RS trust state**.
 
-### 5.4. Retire, destroy và backup
+### 5.4. Retirement, destruction, and backups
 
-Xóa key không chỉ là xóa alias; private key có thể còn qua snapshots, backups, disaster recovery copies hoặc HSM cluster replication. Chính sách cần định nghĩa **cryptographic erasure, retention, deletion approval, recovery và audit** theo khả năng provider. Không hứa “destroy ngay lập tức và không thể khôi phục” nếu service thực tế có waiting period hoặc backup retention.
+Deleting a key is not just deleting an alias; the private key may persist in snapshots, backups, disaster recovery copies, or HSM cluster replication. Policy must define **cryptographic erasure, retention, deletion approval, recovery, and audit** based on provider capabilities. Never promise "immediate and irreversible destruction" if the service actually enforces a waiting period or backup retention.
 
-### 5.5. Compromise là đường xử lý riêng
+### 5.5. Compromise follows a separate path
 
-Khi private K1 bị nghi lộ, **không chờ hết planned overlap**. Cần:
+When private key K1 is suspected compromised, **do not wait for the planned overlap window to expire**. You must:
 
-1. Ngừng signing operations K1.
-2. Chặn principal bị nghi compromise.
-3. Ngừng RS tin K1 theo incident plan, kể cả JWKS caches.
-4. Phát/đưa vào sử dụng key mới qua trusted process.
-5. Rà tokens/refresh/grants/client và API actions trong cửa sổ rủi ro.
-6. Đo toàn bộ verifiers đã ngừng accept K1 trước thời hạn emergency.
+1. Halt K1 signing operations.
+2. Block the suspected compromised principal.
+3. Stop RS trust in K1 per the incident plan, including JWKS caches.
+4. Generate/activate a new key through the trusted process.
+5. Audit tokens/refresh tokens/grants/clients and API actions within the exposure window.
+6. Verify that all verifiers have stopped accepting K1 before the emergency deadline.
 
-## 6. Token signing: thuật toán và key purpose
+## 6. Token signing: algorithms and key purpose
 
-| JOSE `alg` | Khóa dùng ký | RS dùng để xác minh | Ghi chú quản lý |
+| JOSE `alg` | Signing key | RS verification key | Management notes |
 | --- | --- | --- | --- |
-| **`HS256`** | Secret HMAC ≥256-bit với entropy đủ | **Cùng secret** | RS nắm secret cũng có thể ký, tăng blast radius |
-| **`HS384`** | Secret HMAC ≥384-bit | Cùng secret | Không dùng password/hash dễ đoán |
-| **`HS512`** | Secret HMAC ≥512-bit | Cùng secret | Không tự suy output hash length là entropy |
-| **`RS256`** | RSA private key, PKCS#1 v1.5 + SHA-256 | RSA public key | JWA yêu cầu RSA modulus ≥2048 bit |
-| **`PS256`** | RSA private key, PSS + SHA-256 | RSA public key | PSS parameters theo JWA, provider phải hỗ trợ |
-| **`ES256`** | EC P-256 private key, ECDSA + SHA-256 | EC P-256 public key | JOSE ECDSA signature encoding khác DER thường gặp |
-| **`EdDSA`** | Ed25519/Ed448 private key theo profile | Public OKP | Hỗ trợ KMS/HSM/JOSE tùy provider |
+| **`HS256`** | HMAC secret ≥256-bit with sufficient entropy | **Same secret** | Any RS holding the secret can also sign, enlarging blast radius |
+| **`HS384`** | HMAC secret ≥384-bit | Same secret | Never use passwords or predictable hashes |
+| **`HS512`** | HMAC secret ≥512-bit | Same secret | Do not equate hash output length with entropy |
+| **`RS256`** | RSA private key, PKCS#1 v1.5 + SHA-256 | RSA public key | JWA requires RSA modulus ≥2048 bits |
+| **`PS256`** | RSA private key, PSS + SHA-256 | RSA public key | PSS parameters per JWA; provider must support them |
+| **`ES256`** | EC P-256 private key, ECDSA + SHA-256 | EC P-256 public key | JOSE ECDSA signature encoding differs from common DER |
+| **`EdDSA`** | Ed25519/Ed448 private key per profile | Public OKP | KMS/HSM/JOSE support varies by provider |
 
-**Các mức tối thiểu theo JWA không tự là mức chính sách doanh nghiệp**. Ví dụ một tổ chức có thể đòi RSA-3072 cho chữ ký mới nhằm mục tiêu ~128-bit classical strength; RSA-2048 vẫn là minimum JWA của RSA JWS nhưng chỉ tương đương khoảng 112-bit classical security theo bảng tham khảo. Không gọi modulus 3072 là “3072-bit security”.
+**JWA minimums are not automatically enterprise policy minimums.** For example, an organization may require RSA-3072 for new signatures to target ~128-bit classical strength; RSA-2048 remains the JWA minimum for RSA JWS but only corresponds to roughly 112-bit classical security in standard reference tables. Never describe a 3072-bit modulus as "3072-bit security."
 
-### 6.1. Vì sao chọn asymmetric cho AS → nhiều RS?
+### 6.1. Why choose asymmetric signing for AS -> multiple RS?
 
 ```text
 AS holds private signing key in KMS/HSM
@@ -263,18 +263,18 @@ Compromise of one RS public verification key:
   does not let attacker produce AS signatures.
 ```
 
-Với HS256, mọi verifier cầm cùng secret **cũng có thể tạo MAC**. Asymmetric signing thường tách quyền tốt hơn khi có nhiều bên cần verify, dù HMAC vẫn có các trường hợp hợp lệ trong trust boundary khép kín.
+With HS256, every verifier holding the shared secret **can also compute valid MACs**. Asymmetric signing generally provides cleaner privilege separation when multiple parties verify tokens, though HMAC still has valid use cases within a tight trust boundary.
 
-### 6.2. Token format không quyết định có cần HSM
+### 6.2. Token format does not solely dictate HSM usage
 
-- **JWT access token:** cần bảo vệ signing private key hoặc HMAC secret; managed signing có thể phù hợp.
-- **Opaque access token:** thường là random reference và trạng thái lưu AS; cần bảo vệ token store, random generation, hashing/lookup keys, introspection credentials, nhưng không nhất thiết asymmetric JWS signing.
-- **Refresh token:** credential cực nhạy cảm, cần storage/rotation/reuse detection, có thể được bảo vệ bằng DB encryption key và server-side digest; HSM không thay chính sách token family.
-- **OIDC ID token:** OP ký theo client registration/profile; RP chỉ verify bằng trusted public key.
-- **JWE:** cần key management để bảo vệ **decryption key/CEK**, khác JWS signing.
-- **Client assertion `private_key_jwt`:** private signing key thuộc **OAuth client**, AS xác minh bằng client-registered public keys; không dùng AS JWT signing key thay nó.
+- **JWT access token:** needs protection of the signing private key or HMAC secret; managed signing may fit.
+- **Opaque access token:** typically a random reference with AS-stored state; needs token store protection, random generation, hashing/lookup keys, and introspection credentials, not necessarily asymmetric JWS signing.
+- **Refresh token:** a highly sensitive credential needing secure storage, rotation, and reuse detection, potentially protected by DB encryption keys and server-side digests; an HSM does not replace token family policies.
+- **OIDC ID token:** signed by the OP per client registration/profile; the RP verifies solely with the trusted public key.
+- **JWE:** requires key management to protect the **decryption key/CEK**, distinct from JWS signing.
+- **Client assertion `private_key_jwt`:** the private signing key belongs to the **OAuth client**, and the AS verifies with client-registered public keys; do not substitute the AS JWT signing key for it.
 
-### 6.3. Không dùng một key cho mọi purpose
+### 6.3. Never share one key across all purposes
 
 ```text
 Key K_AS_JWS   -> AS JWT access/ID signing (or separate by profile)
@@ -285,67 +285,67 @@ Key K_CLIENT   -> registered OAuth client assertion signing
 Key K_DPOP     -> client proof-of-possession signing
 ```
 
-**Key separation** giảm nguy cơ cross-protocol confusion, giới hạn blast radius và cho phép rotate từng purpose. Nếu cùng AS signing key ký cả ID token và access JWT vì provider/profile cho phép, RS/RP vẫn phải có **explicit token typing/audience validation**; ưu tiên tách keys nếu risk policy yêu cầu.
+**Key separation** reduces cross-protocol confusion risk, limits blast radius, and enables independent rotation by purpose. Even if the same AS signing key signs both ID tokens and access JWTs where provider/profile allows it, RS/RP must still enforce **explicit token typing and audience validation**; prefer separate keys when risk policy requires it.
 
-## 7. “Non-exportable” nghĩa là gì và không nghĩa là gì?
+## 7. What "non-exportable" does and does not mean
 
-Một HSM/KMS có thể cho phép **ký trên private key mà không xuất key bytes**. Điều đó giảm nguy cơ:
+An HSM/KMS can allow **signing with a private key without ever exporting key bytes**. That reduces the risk of:
 
-- PEM bị commit vào repository.
-- Private key nằm trong heap dump/container memory.
-- Ops copy key qua email/support.
-- Backup của nhiều AS nodes chứa plaintext secret.
+- PEM files committed to repositories.
+- Private keys sitting in heap dumps or container memory.
+- Ops copying keys via email or support channels.
+- Backups of multiple AS nodes containing plaintext secrets.
 
-Tuy nhiên nó **không ngăn**:
+However, it **does not prevent**:
 
-- Workload có quyền `Sign` ký payload/token giả nếu application compromise.
-- Người có quyền quản trị **thay key policy hoặc add signer principal**.
-- Attacker thay public JWKS/key registry làm RS tin key khác.
-- AS ký claims sai quyền do logic business.
-- JWT/bearer tokens bị đánh cắp ở client/log và replay.
-- RS bỏ issuer/audience/scope/expiry/revocation checks.
+- A workload with `Sign` permission signing forged payloads/tokens if the application is compromised.
+- An administrator **modifying key policy or adding a signer principal**.
+- An attacker altering public JWKS/key registry to make RS trust another key.
+- The AS signing claims with wrong permissions due to business logic bugs.
+- Bearer JWTs being stolen from clients/logs and replayed.
+- An RS skipping issuer/audience/scope/expiry/revocation checks.
 
-### 7.1. Non-exportable là yêu cầu phải kiểm theo key/path
+### 7.1. Non-exportability must be verified per key and path
 
-Với từng key, hỏi:
+For each key, ask:
 
-1. Khóa **được sinh ở đâu**: trong HSM/KMS hay import plaintext?
-2. **Key origin** là hardware-generated, imported/BYOK hay external/HYOK? Thuộc tính export phụ thuộc mode nào?
-3. Các API `ExportKey`, `WrapKey`, backup/restore có tồn tại không; principal nào được phép?
-4. Key aliases/metadata có thể bị thay sang key khác không?
-5. KMS key policy và HSM object attributes có hạn chế extractable/sensitive không?
-6. Có chứng cứ và audit để xác minh các giả định trên không?
+1. **Where was the key generated**: inside the HSM/KMS or imported as plaintext?
+2. Is the **key origin** hardware-generated, imported/BYOK, or external/HYOK? Which mode controls export attributes?
+3. Do `ExportKey`, `WrapKey`, or backup/restore APIs exist, and which principals are allowed to call them?
+4. Can key aliases/metadata be repointed to another key?
+5. Do KMS key policies and HSM object attributes restrict extractable/sensitive flags?
+6. Is there evidence and auditing to verify those assumptions?
 
-**Không dùng nhãn "HSM-backed" trong slide marketing làm bằng chứng duy nhất** của non-exportability, tenant isolation hay compliance.
+**Do not treat an "HSM-backed" marketing slide as sole proof** of non-exportability, tenant isolation, or compliance.
 
-### 7.2. BYOK, HYOK và CMEK không đồng nghĩa
+### 7.2. BYOK, HYOK, and CMEK are not synonymous
 
-- **BYOK (Bring Your Own Key):** khách hàng đưa hoặc import key material theo cơ chế provider; ảnh hưởng key origin/custody.
-- **HYOK (Hold Your Own Key):** thuật ngữ thường mô tả key custody bên ngoài provider, nhưng **ý nghĩa cụ thể tùy sản phẩm/hợp đồng**.
-- **CMEK (Customer-Managed Encryption Key):** khách hàng quản lý policy/lifecycle của key dùng dịch vụ mã hóa; không mặc nhiên có quyền export hoặc sở hữu vật lý HSM.
+- **BYOK (Bring Your Own Key):** the customer brings or imports key material using a provider mechanism; affects key origin/custody.
+- **HYOK (Hold Your Own Key):** a term commonly describing key custody outside the provider, though **exact semantics depend on the product and contract**.
+- **CMEK (Customer-Managed Encryption Key):** the customer manages policy/lifecycle of keys used by a service's encryption features; does not automatically grant key export or physical HSM ownership.
 
-Đừng suy chỉ từ acronym rằng đáp ứng bảo vệ **JWT signing key**, vì nhiều tính năng CMEK chỉ phục vụ **data-at-rest encryption**, không cung cấp `Sign` theo JOSE.
+Do not assume from an acronym alone that it covers **JWT signing keys**, as many CMEK features only support **data-at-rest encryption** and do not provide JOSE `Sign`.
 
-## 8. IAM và key policy: chặn signing oracle
+## 8. IAM and key policy: preventing a signing oracle
 
-**Đừng đặt quyền `kms:*` hoặc toàn bộ PKCS#11 functions lên role AS chỉ vì cần ký JWT.** Áp dụng least privilege theo principal, key, algorithm, môi trường và mạng/operation khi provider hỗ trợ.
+**Never grant `kms:*` or all PKCS#11 functions to an AS role just because it needs to sign JWTs.** Apply least privilege across principal, key, algorithm, environment, and network/operation controls where supported by the provider.
 
-### 8.1. Ma trận quyền
+### 8.1. Permission matrix
 
-| Principal | Key/action được phép | Không nên có |
+| Principal | Permitted key/action | Must NOT have |
 | --- | --- | --- |
-| **AS JWT signer workload** | `Sign` trên approved private key K_AS, có audit | `ExportPrivateKey`, `DeleteKey`, thay IAM, ký key khác |
-| **RS JWT verifier** | Đọc public JWKS của issuer qua trusted endpoint | `Sign` hoặc đọc private key |
-| **AS revocation service** | Đọc/ghi grant state theo role, không nhất thiết ký token | Quản trị HSM/JWT signing key nếu không cần |
-| **Key custodian/operator** | Create/rotate/disable theo approval và audit | Tự phát token với business claims không cần |
-| **Security reviewer** | Read metadata/audit, approve changes | Runtime `Sign` credential vô hạn |
-| **CI/test runner** | Test keys trong môi trường cô lập | Production signing permissions |
-| **Application developer** | Dev/test key administration theo role | Plaintext prod private keys/`Sign` prod |
+| **AS JWT signer workload** | `Sign` on approved private key K_AS, audited | `ExportPrivateKey`, `DeleteKey`, IAM changes, signing other keys |
+| **RS JWT verifier** | Read issuer public JWKS via trusted endpoint | `Sign` or read private key |
+| **AS revocation service** | Read/write grant state per role; does not necessarily sign tokens | HSM/JWT signing key admin unless required |
+| **Key custodian/operator** | Create/rotate/disable under approval and audit | Minting tokens with arbitrary business claims |
+| **Security reviewer** | Read metadata/audits, approve changes | Unbounded runtime `Sign` credentials |
+| **CI/test runner** | Test keys in isolated environments | Production signing permissions |
+| **Application developer** | Dev/test key administration per role | Plaintext prod private keys or prod `Sign` |
 
-### 8.2. Mẫu policy khái niệm
+### 8.2. Conceptual policy template
 
 ```yaml
-# SCHEMA MINH HỌA, KHÔNG PHẢI IAM SYNTAX CỦA CLOUD PROVIDER
+# ILLUSTRATIVE SCHEMA, NOT CLOUD PROVIDER IAM SYNTAX
 key_id: as-access-signing-2026-a
 environment: production
 key_purpose: JWS_SIGNING
@@ -368,25 +368,25 @@ require_approval_for:
   - ReplaceAlias
 ```
 
-**Lưu ý lớn:** KMS phổ thông thường **không hiểu claims JWT** như `aud`, `iss` hay `scope`. Những trường `restricted_token_profile` trong ví dụ là **policy của AS/application signing gateway riêng**, không được coi là điều KMS tự kiểm. KMS có thể giới hạn algorithm/key/principal, nhưng **business claims validation phải do AS hoặc signer service có trust/authorization boundary đảm nhiệm**.
+**Major caveat:** General-purpose KMS services typically **do not understand JWT claims** like `aud`, `iss`, or `scope`. Fields like `restricted_token_profile` in the example represent **policy enforced by the AS or a dedicated application signing gateway**, not something KMS enforces natively. KMS can restrict algorithm/key/principal, while **business claims validation must be enforced by the AS or a signer service with an explicit trust/authorization boundary**.
 
-### 8.3. Identity workload nên ngắn hạn
+### 8.3. Workload identities should be short-lived
 
-Ưu tiên workload identity/temporary credentials/mTLS theo nền tảng hơn hardcode một static KMS API key trong container image. Khi triển khai:
+Prefer platform workload identity, temporary credentials, or mTLS over hardcoding a static KMS API key in a container image. When deploying:
 
-- Pin workload identity vào đúng AS deployment/service account.
-- Xác minh instance/namespace/tenant context đáng tin.
-- Hạn chế network egress tới key service theo policy.
-- Audit thay role, key policy, service account trust bindings.
-- Rotate credentials và revoke quyền ngay khi có nghi ngờ compromise.
+- Pin workload identity to the exact AS deployment/service account.
+- Verify trusted instance/namespace/tenant context.
+- Restrict network egress to the key service per policy.
+- Audit role changes, key policies, and service account trust bindings.
+- Rotate credentials and revoke access immediately upon suspected compromise.
 
-### 8.4. Separation of duties và dual control
+### 8.4. Separation of duties and dual control
 
-Trong môi trường cần assurance cao, không để một operator tự tạo key, tự cấp quyền `Sign`, tự thay JWKS và tự xóa audit logs. Có thể yêu cầu **dual approval**, separation of duties và tamper-evident audit. Nhưng phải giữ quy trình **emergency disable** đủ nhanh khi key bị lộ; nhiều lớp phê duyệt không nên biến incident response thành không thể thực hiện.
+In high-assurance environments, do not let a single operator create keys, grant `Sign` permissions, alter JWKS, and delete audit logs. Require **dual approval**, separation of duties, and tamper-evident auditing where appropriate. Still, preserve a fast **emergency disable** path when a key is compromised; layered approvals must not render incident response impossible.
 
-## 9. JWKS: public verification keys và trust anchor
+## 9. JWKS: public verification keys and trust anchors
 
-Với asymmetric JWS, public key có thể công bố qua JWKS của issuer:
+For asymmetric JWS, public keys can be published via the issuer's JWKS:
 
 ```json
 {
@@ -403,18 +403,18 @@ Với asymmetric JWS, public key có thể công bố qua JWKS của issuer:
 }
 ```
 
-`n` là placeholder không dùng verify thật. Một JWK RSA public key **không được chứa private parameters** như `d`, `p`, `q`, `dp`, `dq`, `qi`. RS cần:
+`n` here is a placeholder, not usable for real verification. An RSA public JWK **must never include private parameters** such as `d`, `p`, `q`, `dp`, `dq`, or `qi`. An RS must:
 
-1. Chọn issuer/registration từ **trusted configuration**, không dựa vào URL token tự khai.
-2. Fetch public JWKS qua TLS với trust/caching policy đúng.
-3. Resolve `kid` **trong tập key thuộc issuer đó**; `kid` chỉ là selector, không tự tạo trust.
-4. Pin thuật toán `alg`, key type/size/curve/`use`/`key_ops` phù hợp token profile.
-5. Verify JWS signature.
-6. Kiểm `iss`, `aud`, `typ`, `exp`/`nbf`, scope, client/tenant/resource policy và revoke nếu cần.
+1. Select the issuer/registration from **trusted configuration**, never from self-asserted URLs inside tokens.
+2. Fetch public JWKS over TLS with proper trust and caching policy.
+3. Resolve `kid` **within that issuer's key set**; `kid` is only a selector and does not create trust on its own.
+4. Pin allowed `alg`, key type/size/curve/`use`/`key_ops` matching the token profile.
+5. Verify the JWS signature.
+6. Validate `iss`, `aud`, `typ`, `exp`/`nbf`, scope, client/tenant/resource policy, and revocation if needed.
 
-### 9.1. KMS Key ID khác JOSE `kid`
+### 9.1. KMS Key ID differs from JOSE `kid`
 
-KMS resource ID có thể là URI/ARN/provider name nội bộ; `kid` là identifier được **issuer quản lý** cho JOSE header/JWKS. Có thể ánh xạ:
+A KMS resource ID may be an internal URI/ARN/provider name; `kid` is an **issuer-managed** identifier for JOSE headers/JWKS. They can be mapped:
 
 ```text
 JOSE kid: as-ps256-2026-a
@@ -426,23 +426,23 @@ KMS signing key reference: kms://prod/issuer-A/key-v42
 HSM-backed RSA private signing operation
 ```
 
-Không đặt raw internal KMS secret/credential vào JWT header. Không để caller chọn `kid` rồi nội suy trực tiếp thành KMS key path/URL mà không kiểm issuer, mapping, allowed key versions. **Issuer phải kiểm soát `kid` và thuật toán của token phát hành**.
+Do not place raw internal KMS secrets/credentials in JWT headers. Never allow callers to supply a `kid` that is interpolated directly into a KMS key path/URL without verifying issuer, mapping, and allowed key versions. **The issuer must control the `kid` and algorithm of issued tokens.**
 
-### 9.2. JWKS URL và `jku`
+### 9.2. JWKS URL and `jku`
 
-Một JWT header có thể có `jku`/`x5u`, nhưng RS **không được tải tùy ý URL do token chưa xác minh gửi**, vì attacker có thể đưa JWKS do họ kiểm soát hoặc SSRF endpoint nội bộ. JWKS URI phải được pin theo trusted issuer registration/discovery profile; giới hạn redirect/fetch/rate và cache.
+A JWT header may contain `jku`/`x5u`, but an RS **must not arbitrarily fetch URLs sent in an unverified token**, as an attacker could point to an attacker-controlled JWKS or an internal SSRF endpoint. The JWKS URI must be pinned via trusted issuer registration/discovery profiles; restrict redirects, fetches, rates, and caching.
 
-### 9.3. JWKS rotation có thể trễ hơn KMS key switch
+### 9.3. JWKS propagation can lag behind a KMS key switch
 
-KMS ký bằng K2 ngay không chứng minh RS đã tải public K2. **Pre-publish** K2 trong trusted JWKS, cho verifiers refresh, rồi mới chuyển signing sang K2. Khi retire K1, cần cân nhắc token TTL, clock skew, cache TTL, offline verifiers và các bên thứ ba.
+Switching KMS signing to K2 immediately does not guarantee every RS has fetched public K2. **Pre-publish** K2 in the trusted JWKS, allow verifiers to refresh, and only then switch signing to K2. When retiring K1, account for token TTL, clock skew, cache TTL, offline verifiers, and third parties.
 
-### 9.4. Public key không bí mật nhưng integrity rất quan trọng
+### 9.4. Public keys are not secret, but integrity is critical
 
-Nếu attacker thay được JWKS của issuer, họ có thể **đưa public key của mình** để RS tin token giả; dù private K1 trong HSM vẫn an toàn, RS trust boundary đã bị phá. Bảo vệ JWKS endpoint, DNS/TLS/configuration, key registry và change approval; test deliberate wrong-key injection.
+If an attacker can alter an issuer's JWKS, they can **inject their own public key** so RS trusts forged tokens; even though private K1 remains safe in the HSM, the RS trust boundary is broken. Protect the JWKS endpoint, DNS/TLS/configuration, key registry, and change approvals; test deliberate wrong-key injection.
 
-## 10. KMS Sign operation nằm ở đâu trong JWT?
+## 10. Where does the KMS Sign operation sit in a JWT?
 
-Một JWT JWS compact có ba đoạn:
+A compact JWS JWT has three parts:
 
 ```text
 BASE64URL(protected_header)
@@ -452,21 +452,21 @@ BASE64URL(payload)
 BASE64URL(signature)
 ```
 
-**JWS Signing Input** thông thường là **chính xác**:
+The standard **JWS Signing Input** is **precisely**:
 
 ```text
 ASCII(BASE64URL(UTF8(protected_header)) + "." + BASE64URL(payload))
 ```
 
-Việc ký phải tuân **JWS profile và algorithm**. KMS có thể cung cấp các kiểu API:
+Signing must adhere to the **JWS profile and algorithm**. A KMS may offer API modes such as:
 
-- **Raw message signing:** provider tự hash message trước khi ký.
-- **Digest signing:** client đã hash message, service ký digest với algorithm chỉ định.
-- **Provider/JCA signing:** một `Signature` implementation có thể gọi HSM/KMS ở dưới.
+- **Raw message signing:** the provider hashes the message before signing.
+- **Digest signing:** the client hashes the message and the service signs the digest under the specified algorithm.
+- **Provider/JCA signing:** a `Signature` implementation invoking HSM/KMS underneath.
 
-**Không được băm hai lần hoặc không băm khi algorithm yêu cầu**. Ví dụ `PS256` là RSA-PSS với SHA-256 và các tham số salt/MGF theo JWA; “RSA sign” chung chung không đủ. Cần đối chiếu exact provider signing algorithm và cách API xử lý `MessageType=RAW`/`DIGEST` hoặc thuật ngữ tương ứng.
+**Never double-hash or omit hashing when required by the algorithm.** For example, `PS256` is RSA-PSS with SHA-256 and JWA salt/MGF parameters; generic "RSA sign" is not specific enough. Check the exact provider signing algorithm and how the API handles `MessageType=RAW`/`DIGEST` or equivalent options.
 
-### 10.1. Đường ký minh họa
+### 10.1. Illustrative signing flow
 
 ```mermaid
 sequenceDiagram
@@ -489,37 +489,37 @@ sequenceDiagram
     R-->>C: Policy-based response
 ```
 
-### 10.2. Key type/algorithm phải khớp
+### 10.2. Key type and algorithm must match
 
-| Token header | KMS/HSM operation | Điều RS cần kiểm |
+| Token header | KMS/HSM operation | What RS must verify |
 | --- | --- | --- |
-| `alg=RS256` | RSA PKCS#1 v1.5 SHA-256 signing | RSA public, RS256 allowlist |
-| `alg=PS256` | RSA-PSS SHA-256 với PSS parameters đúng JWA | RSA public, PS256 allowlist |
-| `alg=ES256` | ECDSA P-256 SHA-256 | EC P-256 public, JOSE R\|\|S signature |
-| `alg=EdDSA` | Ed25519/Ed448 theo profile | OKP public + approved curve/algorithm |
+| `alg=RS256` | RSA PKCS#1 v1.5 SHA-256 signing | RSA public key, RS256 allowlist |
+| `alg=PS256` | RSA-PSS SHA-256 with JWA-compliant PSS parameters | RSA public key, PS256 allowlist |
+| `alg=ES256` | ECDSA P-256 SHA-256 | EC P-256 public key, JOSE `R\|\|S` signature |
+| `alg=EdDSA` | Ed25519/Ed448 per profile | OKP public key + approved curve/algorithm |
 
-**Không thể đổi `alg` string trong JWT header mà vẫn giữ signature scheme cũ.** Khi chuyển RS256 → PS256 phải xác minh KMS hỗ trợ PSS parameters đúng và RS nhận algorithm/key tương ứng.
+**You cannot change the `alg` string in the JWT header while keeping the old signature scheme.** When migrating RS256 -> PS256, verify that KMS supports exact PSS parameters and RS accepts the corresponding algorithm/key.
 
 ### 10.3. ECDSA DER vs JOSE signature
 
-Nhiều signing APIs/JCA providers biểu diễn ECDSA signature bằng **ASN.1 DER SEQUENCE(r,s)**, trong khi **JWS ES256 compact cần raw signature cố định 64 byte `R || S`** (mỗi thành phần 32 byte với P-256). Với ES384 là 96 byte, ES512 (P-521) là 132 byte. Phải dùng **thư viện JOSE** để chuyển DER ↔ JOSE đúng quy tắc; không tự cắt signature bằng “lấy 64 byte cuối”.
+Many signing APIs and JCA providers return ECDSA signatures as **ASN.1 DER SEQUENCE(r,s)**, whereas **compact JWS ES256 requires a fixed 64-byte raw `R || S` signature** (32 bytes per component for P-256). ES384 requires 96 bytes, and ES512 (P-521) requires 132 bytes. Use a **JOSE library** to convert DER <-> JOSE accurately; never slice signatures by blindly "taking the last 64 bytes."
 
-Một chữ ký ES256 được KMS tạo có thể **cryptographically valid nhưng không verify được ở RS** nếu AS đưa DER bytes thẳng vào phần cuối JWT compact. Điều này là lỗi **serialization/profile**, không phải HSM bị hỏng.
+An ES256 signature returned by KMS can be **cryptographically valid yet fail verification at RS** if the AS appends raw DER bytes to the compact JWT. That is a **serialization/profile bug**, not a broken HSM.
 
-### 10.4. Key alias và key version
+### 10.4. Key aliases and key versions
 
-Nếu `kid=as-ps256-2026-a` nhưng ứng dụng gọi alias KMS `current-signer` đã trỏ sang K2, JWT có thể chứa `kid=K1` nhưng signature bằng K2 → RS không verify. Thiết kế nên:
+If `kid=as-ps256-2026-a` but the application calls a mutable KMS alias `current-signer` that now points to K2, the JWT may carry `kid=K1` with a K2 signature -> RS verification fails. Your design should:
 
-- Chọn **immutable key version/reference** đồng bộ với `kid` và public JWK.
-- Khi rotation, cập nhật **atomic signing configuration** hoặc bảo đảm mapping nhất quán.
-- Không để cache cũ/hot-reload tạo mismatched signer/headers.
-- Test concurrent rotation, multiple AS nodes và KMS alias updates.
+- Select an **immutable key version/reference** synchronized with `kid` and the public JWK.
+- Perform **atomic signing configuration updates** during rotation or ensure consistent mappings.
+- Prevent stale caches/hot-reloads from producing mismatched signers and headers.
+- Test concurrent rotation, multiple AS nodes, and KMS alias updates.
 
-## 11. Java/JCA: signing bằng khóa nằm trong HSM
+## 11. Java/JCA: signing with a key inside an HSM
 
-Trong một số hệ thống, HSM cung cấp **PKCS#11** và một **JCA/JCE provider** để Java gọi `Signature` bằng **private key handle**. Đối tượng `PrivateKey` trong Java lúc này có thể là một tham chiếu đến key bên trong HSM, không phải raw key bytes có thể export; đặc điểm chính xác tùy provider/PKCS#11 object attributes.
+In some systems, the HSM provides **PKCS#11** and a **JCA/JCE provider** so Java calls `Signature` using a **private key handle**. The Java `PrivateKey` object is then a handle referencing the key inside the HSM rather than exportable raw key bytes; exact behavior depends on the provider and PKCS#11 object attributes.
 
-### 11.1. Mô hình JCA provider
+### 11.1. JCA provider model
 
 ```text
 Java Authorization Server
@@ -533,9 +533,9 @@ Java Authorization Server
                     +-- HSM key K1 (no raw private key in AS)
 ```
 
-**Không tự xây giao thức PKCS#11 trên socket**. Sử dụng provider/driver đã được kiểm thử, kiểm khả năng hỗ trợ thuật toán, PIN/session handling, concurrency và key object attributes. Nếu chạy HSM/network appliance, cần thiết kế retry và failure state, không cho fallback sang một private key file dự phòng không bảo vệ.
+**Do not build a custom PKCS#11 protocol over sockets.** Use a tested provider/driver, and verify algorithm support, PIN/session handling, concurrency, and key object attributes. When running a network HSM appliance, design retry logic and failure states without falling back to an unprotected local private key file.
 
-### 11.2. Java `Signature` RSA-PSS có tham số minh bạch
+### 11.2. Java `Signature` RSA-PSS with explicit parameters
 
 ```java
 import java.security.PrivateKey;
@@ -561,7 +561,7 @@ public final class Ps256JcaSigner {
             throw new IllegalArgumentException("Empty JWS signing input");
         }
 
-        // Production: chọn JCA provider đã được cấu hình/kiểm thử rõ.
+        // Production: select an explicitly configured and tested JCA provider.
         Signature signer = Signature.getInstance("RSASSA-PSS");
         signer.setParameter(PS256_PARAMS);
         signer.initSign(providerBackedPrivateKey);
@@ -571,9 +571,9 @@ public final class Ps256JcaSigner {
 }
 ```
 
-**Giới hạn:** đây là **đoạn minh họa JCA của phép ký**, không phải một OAuth token issuer/JWT builder production. `signingInput` phải là **JWS Signing Input do JOSE library tạo đúng**, key phải là RSA private key đã được đăng ký `PS256`, provider/HSM phải thực sự hỗ trợ RSA-PSS SHA-256/MGF1/SALT32 và key must be authorized for signing. Không tự tạo JWT claims từ request của client hoặc cho caller chỉ định `kid`/`alg`.
+**Scope limitations:** this is an **illustrative JCA signing snippet**, not a production OAuth token issuer or JWT builder. `signingInput` must be the **exact JWS Signing Input produced by a JOSE library**, the key must be an RSA private key registered for `PS256`, the provider/HSM must genuinely support RSA-PSS SHA-256/MGF1/SALT32, and the key must be authorized for signing. Never construct JWT claims blindly from client requests or let callers specify `kid`/`alg`.
 
-### 11.3. Java kiểm RSA modulus của public key
+### 11.3. Java public key RSA modulus guard
 
 ```java
 import java.security.interfaces.RSAPublicKey;
@@ -588,63 +588,63 @@ public final class KeyStrengthGuard {
 }
 ```
 
-`3072` là **ví dụ minimum của tổ chức**, không phải universal JWA minimum; JWA yêu cầu RSA modulus ít nhất 2048 bit cho các thuật toán RSA JWS. Kiểm modulus trên key đã parse chứ không đo chiều dài PEM hay `n` string Base64.
+`3072` is an **organizational minimum example**, not a universal JWA minimum; JWA requires at least a 2048-bit RSA modulus for RSA JWS algorithms. Measure modulus bit length on the parsed key, not the string length of a PEM file or Base64 `n` field.
 
-### 11.4. Chỉ signer được phép chạm private key handle
+### 11.4. Only the signer may touch the private key handle
 
-Nếu AS expose một API nội bộ `/sign-anything` cho tất cả microservices, một service bị compromise có thể yêu cầu ký JWS tùy ý. **Tạo key-service với boundary mạnh**:
+If the AS exposes an internal `/sign-anything` endpoint to all microservices, one compromised service can request arbitrary JWS signatures. **Build a key service with a strict boundary**:
 
-- Chỉ OAuth token issuance component được gọi.
-- Signing input phải xuất phát từ **đường đã kiểm grant/authentication/consent**.
-- Key reference/algorithm/issuer được pin, không do request bên ngoài quyết định.
-- IAM/PKCS#11 roles chỉ cho đúng key usage.
-- Audit caller/workload, token type và safe request ID, không in raw access/refresh token.
+- Only the OAuth token issuance component may call it.
+- Signing inputs must come from a **path that has verified grants, authentication, and consent**.
+- Key reference, algorithm, and issuer are pinned, never dictated by external requests.
+- IAM/PKCS#11 roles restrict access to exact permitted key usages.
+- Audit caller/workload, token type, and a safe request ID without logging raw access or refresh tokens.
 
-### 11.5. PKCS#11 sessions và PIN
+### 11.5. PKCS#11 sessions and PINs
 
-Nếu dùng HSM PKCS#11:
+When using a PKCS#11 HSM:
 
-- Session/slot/token selection phải ổn định qua restart/failover.
-- PIN hoặc authentication credentials không đưa trong code/CI/command line hay logs.
-- Session pooling có giới hạn; không share stateful session object không an toàn giữa threads.
-- Xử lý các lỗi `CKR_*` theo provider/driver guidance, nhất là retries và key object invalidation.
-- Không thử lại một signing request vô hạn khi response không rõ đã ký xong hay chưa; AS issuance cần idempotency/transaction semantics phù hợp.
+- Session/slot/token selection must remain deterministic across restarts and failovers.
+- Never place PINs or authentication credentials in source code, CI configs, command lines, or logs.
+- Bound session pooling; never share stateful session objects unsafely across threads.
+- Handle `CKR_*` errors per provider/driver guidance, especially around retries and key object invalidation.
+- Do not retry signing requests unboundedly when it is unclear whether signing completed; AS issuance requires proper idempotency and transaction semantics.
 
-## 12. Java: remote KMS signing API không giống local JCA
+## 12. Java: remote KMS signing APIs differ from local JCA
 
-Nhiều managed KMS cung cấp **HTTPS API** thay vì `PrivateKey` JCA. Quy trình:
+Many managed KMS offerings provide an **HTTPS API** rather than a JCA `PrivateKey`. The flow:
 
-1. OAuth AS đã xác thực client/grant và tạo approved claims.
-2. JOSE library tạo protected header và JWS Signing Input đúng.
-3. AS gọi **KMS Sign** bằng workload identity trên key/reference cố định.
-4. KMS kiểm authentication/IAM/key state/algorithm và trả signature.
-5. JOSE adapter chuyển signature sang representation đúng thuật toán và hoàn tất JWS.
-6. AS **có thể local verify** signature bằng public key đã đăng ký như một defense-in-depth/test.
-7. AS trả access/ID token theo profile.
+1. OAuth AS authenticates the client/grant and builds approved claims.
+2. JOSE library builds the protected header and valid JWS Signing Input.
+3. AS calls **KMS Sign** using its workload identity against a pinned key/reference.
+4. KMS checks authentication, IAM, key state, and algorithm, then returns the signature.
+5. JOSE adapter converts the signature into the algorithm's expected representation and finalizes the JWS.
+6. AS **may locally verify** the signature using the registered public key as defense-in-depth/testing.
+7. AS returns the access/ID token per profile.
 
-### 12.1. Trừu tượng hóa ký từ xa
+### 12.1. Remote signing abstraction
 
 ```java
 /**
- * Contract khái niệm cho adapter với một KMS cung cấp PS256.
- * Không phải cloud SDK sẵn có.
+ * Conceptual contract for an adapter to a KMS providing PS256.
+ * Not an existing cloud SDK interface.
  */
 public interface RemoteJwtSigningKey {
     String joseKeyId();
 
     /**
-     * Nhận đúng JWS signing input.
-     * Adapter phải biết API KMS chờ RAW message hay SHA-256 digest.
-     * Adapter áp đúng RSA-PSS SHA-256/MGF1/salt profile của PS256.
+     * Accepts the exact JWS signing input.
+     * Adapter must know whether the KMS API expects RAW message or SHA-256 digest.
+     * Adapter enforces the PS256 RSA-PSS SHA-256/MGF1/salt profile.
      */
     byte[] signPs256(byte[] jwsSigningInput)
         throws SigningServiceUnavailableException;
 }
 ```
 
-**Pseudocode contract:** các class/method/error này không tồn tại sẵn trong JDK/Spring. Trong implementation thực, tạo adapter từ provider SDK, pin key version, cung cấp deadline, cancellation, retry strategy, key policy và metrics. Đừng để method nhận `String algorithm` tùy ý rồi truyền thẳng tới KMS.
+**Pseudocode contract:** these classes, methods, and exceptions do not exist in the JDK/Spring. In a real implementation, build an adapter over the provider SDK, pin key versions, and enforce deadlines, cancellation, retry policies, key policies, and metrics. Do not accept an arbitrary `String algorithm` parameter and pass it straight through to KMS.
 
-### 12.2. Lưu ý RAW vs DIGEST
+### 12.2. Watch out for RAW vs DIGEST
 
 ```text
 JOSE signing input:
@@ -660,9 +660,9 @@ Wrong:
   AS sends RAW input to KMS "DIGEST" mode.
 ```
 
-Phải xác nhận **algorithm + message type + output format** từ SDK/provider. Signature không trùng expected JWS bytes nếu double hash, sai PSS salt/mask generation hoặc ECDSA DER chưa convert. Không “fix verify fail” bằng cách bỏ signature check.
+Confirm **algorithm + message type + output format** in the SDK/provider docs. Signatures will mismatch expected JWS bytes if double-hashed, given wrong PSS salt/MGF parameters, or left as unconverted ECDSA DER bytes. Never "fix verification failures" by disabling signature verification.
 
-### 12.3. Java local verify chữ ký PS256 do KMS tạo
+### 12.3. Java local verification of a KMS-produced PS256 signature
 
 ```java
 import java.security.Signature;
@@ -687,23 +687,23 @@ public final class RemoteSignerVerification {
 }
 ```
 
-Đây là kiểm **một signature** chứ không thực thi toàn bộ OAuth/JWT validation. Trong production, dùng JOSE/JWT library để xử lý compact serialization và kiểm `typ`/`iss`/`aud`/`exp`/scope cùng API authorization. Dùng public key **thuộc issuer đáng tin**, không cho caller tự chọn public key rồi tự verify chữ ký của họ.
+This checks **a single signature**, not full OAuth/JWT validation. In production, use a JOSE/JWT library to parse compact serialization and validate `typ`/`iss`/`aud`/`exp`/scope alongside API authorization. Always verify with a public key **from a trusted issuer**, never letting a caller supply their own public key to verify their own signature.
 
-### 12.4. Mô hình retry và issuance one-time
+### 12.4. Retry models and one-time issuance
 
-Remote signing có thể timeout sau khi HSM **đã ký** nhưng trước khi AS nhận response. Việc ký lại cùng JWS input có thể sinh chữ ký khác nhau với một số scheme/nonce mà không làm thay đổi claims; tuy nhiên **token issuance business transaction** phải giữ các invariant:
+Remote signing can time out after the HSM **has signed** but before the AS receives the response. Re-signing the same JWS input can yield different signature bytes under randomized schemes/nonces without altering claims; however, the **token issuance business transaction** must preserve these invariants:
 
-- Authorization code chỉ được redeem theo one-time semantics.
-- Refresh token rotation không vô tình phát nhiều token families khác nhau do retry.
-- `jti`/issuance audit records có stable transaction linkage.
-- AS không cấp token khi policy chưa approve, ngay cả sau một retry.
-- Không khiến callback timeout tự fallback sang signer/key không được phê duyệt.
+- Authorization codes are redeemed under strict one-time semantics.
+- Refresh token rotation does not accidentally spawn multiple token families due to retries.
+- `jti` and issuance audit records maintain stable transaction linkage.
+- AS never issues tokens when policy has not approved, even after retries.
+- Callback timeouts never silently fall back to unapproved signers or keys.
 
-Thiết kế transaction state và idempotency riêng; KMS **không biết** authorization code hay refresh family của ứng dụng.
+Design transaction state and idempotency explicitly; KMS **knows nothing about** your application's authorization codes or refresh families.
 
-## 13. Spring Security: tách AS signing và RS verification
+## 13. Spring Security: separating AS signing from RS verification
 
-**Spring Security Resource Server** ở RS chỉ cần **verifier**, không nên nhận quyền AS signing. Với JWT:
+A **Spring Security Resource Server** at the RS only needs a **verifier** and should not receive AS signing permissions. For JWT:
 
 ```yaml
 spring:
@@ -714,9 +714,9 @@ spring:
           issuer-uri: https://id.example.test
 ```
 
-Khi triển khai thật, thêm **audience**, token type, algorithm allowlist và resource-level policies. `issuer-uri` là một trust/config element, không tự chứng minh mọi yêu cầu bảo mật đã đáp ứng.
+In production deployments, add **audience**, token type, algorithm allowlists, and resource-level policies. `issuer-uri` is one trust/configuration element, not proof that every security requirement is satisfied.
 
-### 13.1. Chỉ chấp nhận PS256 và audience của API
+### 13.1. Accept only PS256 and the API's expected audience
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -758,9 +758,9 @@ public class OrdersJwtVerifierConfig {
 }
 ```
 
-**Giới hạn:** ví dụ này pin PS256 và kiểm issuer/audience/time qua validators. Nó **không tự kiểm** mọi key parameter như RSA modulus ≥3072 theo policy, `typ=at+jwt`, sender-binding, revocation, tenant/object authorization hoặc các claim cần thiết khác. Thêm validators/JOSE key selection policy và integration tests theo version Spring Security/Nimbus hiện dùng.
+**Scope limitations:** this example pins PS256 and checks issuer/audience/timestamps via validators. It **does not automatically enforce** all key parameters such as policy-mandated RSA modulus ≥3072, `typ=at+jwt`, sender-binding, revocation, tenant/object authorization, or other required claims. Add validators, JOSE key selection policies, and integration tests matching your Spring Security/Nimbus versions.
 
-### 13.2. Filter chain: scope và object policy
+### 13.2. Filter chain: scope and object policy
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -790,25 +790,25 @@ class OrdersApiResourceSecurity {
 }
 ```
 
-Đây là ví dụ **method/scope routing**. Ứng dụng vẫn phải kiểm user/tenant/order ownership tại business authorization layer, xác định CSRF/session model nếu kết hợp browser cookies và không cho arbitrary HTTP headers làm authenticated principal.
+This illustrates **method/scope routing**. Applications must still verify user/tenant/order ownership at the business authorization layer, define CSRF/session rules if browser cookies are also used, and never trust arbitrary HTTP headers as the authenticated principal.
 
-### 13.3. AS với Spring Authorization Server
+### 13.3. AS with Spring Authorization Server
 
-Spring Authorization Server có extension points cho token generation, `JWKSource`, `OAuth2AuthorizationService` và các thành phần policy tùy phiên bản. **Không tự động giả định** truyền KMS key ID như thể nó là `RSAPrivateKey` JCA là đủ.
+Spring Authorization Server exposes extension points for token generation, `JWKSource`, `OAuth2AuthorizationService`, and policy components depending on version. **Do not assume** passing a KMS key ID as if it were a JCA `RSAPrivateKey` is enough.
 
-Các hướng tích hợp:
+Integration patterns:
 
-1. **PKCS#11/JCA provider:** private key handle non-exportable được JCA `Signature`/JOSE signer hỗ trợ (kiểm provider, session và algorithm).
-2. **Remote KMS/JWS signer adapter:** triển khai signer interface của JOSE library **đúng phiên bản**, cung cấp signing input và format chuyển đổi, đồng thời giữ trusted key mapping.
-3. **Dedicated signer service:** component được ủy quyền nhận approved token claims/transaction reference và chỉ ký theo issuer/alg/key profile; bảo vệ khỏi arbitrary payload signing.
+1. **PKCS#11/JCA provider:** a non-exportable private key handle backed by JCA `Signature`/JOSE signer (verify provider, sessions, and algorithms).
+2. **Remote KMS/JWS signer adapter:** implement the JOSE library's **version-matching** signer interface, supplying signing input and format conversion while preserving trusted key mappings.
+3. **Dedicated signer service:** an authorized component receiving approved token claims/transaction references and signing strictly under pinned issuer/alg/key profiles, protected against arbitrary payload signing.
 
-Mỗi hướng cần **functional + security integration tests** thật với HSM/KMS sandbox. Không đưa một custom signer vào production chỉ dựa trên việc unit test mock `Sign` trả byte array.
+Every pattern requires real **functional + security integration tests** against an HSM/KMS sandbox. Never ship a custom signer to production based solely on unit tests mocking `Sign` to return a byte array.
 
-## 14. Envelope encryption: KMS/HSM với dữ liệu lưu trữ
+## 14. Envelope encryption: KMS/HSM for stored data
 
-Không phải mọi use case key-management đều là ký JWT. **Refresh token material, client secrets, authorization records và dữ liệu cấu hình** có thể cần encryption at rest hoặc **one-way protected lookup**.
+Not every key-management use case is JWT signing. **Refresh token material, client secrets, authorization records, and configuration data** may require encryption at rest or **one-way protected lookups**.
 
-### 14.1. Envelope encryption là gì?
+### 14.1. What is envelope encryption?
 
 ```text
 KMS/HSM Key Encryption Key (KEK)
@@ -825,23 +825,23 @@ KMS/HSM Key Encryption Key (KEK)
          key/version metadata (no plaintext DEK)
 ```
 
-KMS `GenerateDataKey` hoặc tương đương có thể trả **plaintext DEK cho workload** và bản encrypted DEK; **trong trường hợp đó DEK vẫn xuất hiện trong bộ nhớ ứng dụng**. Envelope encryption **không có nghĩa mọi dữ liệu/khóa đều không bao giờ ở ngoài HSM**. Nếu security objective cần non-exportable data key/crypto trong hardware, phải chọn một cơ chế/đường thực thi khác.
+KMS `GenerateDataKey` or equivalent may return a **plaintext DEK to the workload** alongside the encrypted DEK; **in that design, the DEK still appears in application memory**. Envelope encryption **does not mean every key or datum never leaves the HSM**. If your security objective demands non-exportable data keys executing strictly inside hardware, choose a different mechanism/execution path.
 
 ### 14.2. Signing key vs KEK/DEK
 
-| Thuộc tính | JWT signing private key | KMS KEK | DEK |
+| Attribute | JWT signing private key | KMS KEK | DEK |
 | --- | --- | --- | --- |
-| Mục đích | Tạo chữ ký cho token | Wrap/unwrap/derive-protect data keys | Mã hóa payload/storage |
-| RS cần? | Public verify key | Thường không | Thường không |
-| Có thể lưu plaintext trong app? | Nên tránh theo non-exportable design | Thường tránh | Có thể tạm ở RAM theo envelope architecture |
-| Rotation | Phối hợp JWKS, `kid` và token TTL | Có thể rewrap/wrap new DEKs | Re-encrypt data tùy strategy |
-| Revoke riêng token? | Không | Không | Không |
+| Purpose | Generate signatures for tokens | Wrap/unwrap/protect data keys | Encrypt payloads/storage |
+| Needed by RS? | Public verify key | Usually not | Usually not |
+| Plaintext in app? | Should avoid via non-exportable design | Typically avoided | Temporarily in RAM in envelope architectures |
+| Rotation | Coordinated with JWKS, `kid`, and token TTL | Can rewrap/wrap new DEKs | Re-encrypt data per strategy |
+| Per-token revocation? | No | No | No |
 
-Đừng dùng KMS `Encrypt` của symmetric key như thể nó là JWT `Sign`, hoặc dùng private signing key để mã hóa dữ liệu DB. **Key purpose separation là ranh giới bắt buộc**.
+Never misuse symmetric KMS `Encrypt` as JWT `Sign`, or use a private signing key to encrypt DB rows. **Key purpose separation is a mandatory boundary.**
 
-### 14.3. Opaque token/refresh token storage
+### 14.3. Opaque token and refresh token storage
 
-Với opaque bearer/refresh token có **entropy cao**, AS có thể chỉ lưu **hash/keyed digest** phục vụ lookup/verification, thay vì raw token, nếu business design không cần khôi phục plaintext. Ví dụ:
+For **high-entropy** opaque bearer or refresh tokens, the AS can store only a **hash/keyed digest** for lookup/verification rather than the raw token whenever business design does not need plaintext recovery. For example:
 
 ```text
 tokenValue: CSPRNG-generated high-entropy string
@@ -852,11 +852,11 @@ dbRecord:
   expiry, status, refresh family, rotation metadata
 ```
 
-Một keyed HMAC digest làm giảm rủi ro từ token DB dumps trong một số threat models, nhưng khóa HMAC `K_lookup` phải được bảo vệ và rotate theo storage/indexing design. **Không dùng JWT signing key làm token digest key**. Nếu token đã lộ từ request/log, hashing ở DB không cứu được bearer token.
+A keyed HMAC digest mitigates token DB dump exposure under certain threat models, but `K_lookup` must be protected and rotated consistently with the storage/indexing design. **Never reuse the JWT signing key as the token lookup digest key.** And if a token leaks via request/log exposure, DB hashing will not protect the bearer token.
 
-### 14.4. Refresh rotation và revocation độc lập encryption
+### 14.4. Refresh rotation and revocation are independent of encryption
 
-KMS encryption bảo vệ data at rest; **không tự phát hiện refresh token reuse hoặc thu hồi access token**. AS phải có state machine:
+KMS encryption protects data at rest; **it does not automatically detect refresh token reuse or revoke access tokens**. The AS must enforce a state machine:
 
 ```text
 Refresh R1 ACTIVE
@@ -871,17 +871,17 @@ RS using access A2
    -> check active/revocation state if freshness required
 ```
 
-Sự lựa chọn grant/family cascade phụ thuộc AS policy, không suy mọi provider xử lý giống nhau. Không mặc định “revoke refresh token” là “khóa KMS cũng phải bị disable”.
+Grant/family cascade behavior depends on AS policy; do not assume all providers act identically. Never assume "revoking a refresh token" implies "disabling the KMS key."
 
-## 15. OIDC, client assertions, DPoP và mTLS
+## 15. OIDC, client assertions, DPoP, and mTLS
 
-### 15.1. OIDC ID token và AS signing
+### 15.1. OIDC ID tokens and AS signing
 
-OIDC OP ký ID token bằng algorithm đã đăng ký phù hợp client; RP kiểm issuer, audience `client_id`, expiry, nonce khi áp dụng và các claims theo OIDC profile. Public JWKS của OP dùng cho **verification**; RP không cần private OP signing key. KMS/HSM bảo vệ OP signer nhưng **không thay kiểm nonce/`azp`/`auth_time` hoặc session/consent state**.
+The OIDC OP signs ID tokens with the algorithm registered for the client; the RP validates issuer, audience `client_id`, expiry, nonce where applicable, and claims per the OIDC profile. The OP's public JWKS serves **verification**; RPs never need the OP's private signing key. KMS/HSM protects the OP signer, **not nonce/`azp`/`auth_time` checks or session/consent state**.
 
-### 15.2. `private_key_jwt` thuộc client, không thuộc AS
+### 15.2. `private_key_jwt` belongs to the client, not the AS
 
-Với OAuth client authentication:
+For OAuth client authentication:
 
 ```text
 OAuth Client:
@@ -893,41 +893,41 @@ Authorization Server:
   validates client_id, iss/sub/aud/exp/jti and algorithm policy
 ```
 
-Không dùng AS `K_AS_JWS` để xác minh mọi client assertion; đây là **trust registry riêng**. Nếu client private key cũng được giữ trong KMS/HSM thì AS **không điều khiển** key operation của client, nó chỉ xác minh assertion theo registration/policy.
+Do not use the AS's `K_AS_JWS` to verify client assertions; that is a **separate trust registry**. Even if the client private key also lives in a KMS/HSM, the AS **does not control** client key operations—it only verifies assertions against registered client keys/policies.
 
-### 15.3. DPoP proof key tại client
+### 15.3. Client-held DPoP proof keys
 
-DPoP (RFC 9449) dùng **client-held asymmetric key** và JWT proof cho request, có binding `htu`/`htm`/`iat`/`jti`/`ath` và nonce khi áp dụng. Client có thể giữ private proof key trong secure enclave/managed key store phù hợp, nhưng **độ trễ ký per request** và portability cần đánh giá. KMS/HSM lưu key **không tự khiến proof đúng**; AS/RS vẫn phải xác minh binding và chống replay.
+DPoP (RFC 9449) uses a **client-held asymmetric key** and per-request JWT proofs binding `htu`/`htm`/`iat`/`jti`/`ath` plus nonces when required. Clients may store private proof keys in a suitable secure enclave or managed key store, though **per-request signing latency** and portability must be evaluated. Storing the key in KMS/HSM **does not make a proof valid on its own**; AS/RS must still validate bindings and replay defenses.
 
-### 15.4. mTLS certificate private key
+### 15.4. mTLS certificate private keys
 
-Client/RS có thể giữ private key của TLS client certificate trong HSM/KMS/OS key store nếu provider hỗ trợ TLS handshake operation. **Không đồng nhất certificate key với JWT signing key**. Với certificate-bound access token, RS phải kiểm binding từ TLS peer đáng tin và claim `cnf` theo profile, không tin một header `X-Client-Cert` do external caller tự gửi.
+A client or RS may store TLS client certificate private keys in an HSM/KMS/OS key store if the provider supports TLS handshake operations. **Never conflate certificate keys with JWT signing keys.** For certificate-bound access tokens, RS must verify the binding from a trusted TLS peer and the `cnf` claim per profile, never trusting an external caller's self-supplied `X-Client-Cert` header.
 
-### 15.5. Key custody không thay token theft defenses
+### 15.5. Key custody does not replace token theft defenses
 
-Một bearer access token có thể bị lấy từ browser XSS, proxy log, referrer hoặc SDK debug. Private signing key vẫn an toàn trong HSM nhưng stolen bearer token có thể được replay cho tới khi expire/revoke theo policy. Biện pháp bổ sung: short TTL, least scope/audience, sender constraints (mTLS/DPoP), secure storage, log redaction và timely revocation.
+A bearer access token can still be exfiltrated via browser XSS, proxy logs, referrers, or SDK debug output. Even with the private signing key safe inside an HSM, a stolen bearer token can be replayed until it expires or is revoked per policy. Compensating controls include short TTLs, minimal scope/audience, sender constraints (mTLS/DPoP), secure storage, log redaction, and timely revocation.
 
-## 16. Availability: khi KMS/HSM không thể ký
+## 16. Availability: when KMS/HSM cannot sign
 
-Remote signing tạo một **runtime dependency** ở issuance path. Nếu KMS/HSM timeout, rate limit hoặc bị disable, AS có thể không phát token mới dù token cũ vẫn được RS verify bằng cached public JWKS.
+Remote signing introduces a **runtime dependency** on the token issuance path. If KMS/HSM times out, rate-limits, or is disabled, the AS cannot issue new tokens even while existing tokens continue verifying at RS using cached public JWKS.
 
 ### 16.1. Failure classes
 
-| Sự kiện | Ý nghĩa | Hành động an toàn |
+| Event | Meaning | Safe response |
 | --- | --- | --- |
-| KMS 403/access denied | Workload IAM/key policy sai hoặc bị revoke | Không ký fallback, alert cấu hình/security |
-| Key disabled/deleting | Signing key không khả dụng/không còn hợp lệ | Không phát bằng key đó, kiểm rotation/incident |
-| 429/rate limit | Signing quota/throughput thiếu | Backoff bounded, capacity planning, không hạ alg |
-| 5xx/network timeout | Không chắc operation đã tới HSM | Retry bounded theo issuance transaction semantics |
-| HSM session exhausted | PKCS#11 sessions/driver saturation | Pool/capacity tuning, không dùng key file plaintext |
-| JWKS endpoint outage | RS chưa lấy được new key | Trusted cache theo policy; unknown key fail closed |
-| Old K1 verifier cache stale | RS còn tin K1 | Rotation/emergency invalidation theo mục tiêu |
-| Region outage | AS/KMS replicas/paths thay đổi | Failover chỉ tới key/profile được phê duyệt |
+| KMS 403/access denied | Wrong or revoked workload IAM/key policy | Do not fall back to local signing; raise config/security alert |
+| Key disabled/deleting | Signing key unavailable/no longer valid | Stop issuing with that key; check rotation/incident status |
+| 429/rate limit | Insufficient signing quota/throughput | Bounded backoff, capacity planning; never downgrade algorithm |
+| 5xx/network timeout | Uncertain whether operation reached HSM | Bounded retries consistent with issuance transaction semantics |
+| HSM session exhausted | PKCS#11 sessions/driver saturation | Tune pooling/capacity; never switch to plaintext key files |
+| JWKS endpoint outage | RS cannot fetch new keys | Trusted cache per policy; unknown keys fail closed |
+| Stale old K1 verifier cache | RS still trusts K1 | Execute rotation/emergency invalidation per target SLO |
+| Region outage | AS/KMS replicas/paths shift | Fail over only to approved key/profile |
 
-### 16.2. Đừng fallback sang thuật toán yếu
+### 16.2. Never fall back to a weak algorithm
 
 ```java
-// ANTI-PATTERN: Không dùng logic này.
+// ANTI-PATTERN: Do not use this logic.
 try {
     return kmsSigner.signPs256(signingInput);
 } catch (Exception unavailable) {
@@ -935,30 +935,30 @@ try {
 }
 ```
 
-Hệ thống vừa chuyển từ private key non-exportable/KMS+PS256 sang một HMAC secret local — **một security downgrade**. Cách đúng là **không phát token mới** (hoặc dùng key thay thế đã được phê duyệt, published JWKS, client/RS compatible theo runbook) và cung cấp lỗi/availability response phù hợp.
+This silently downgrades from a non-exportable KMS+PS256 private key to a local HMAC secret—a **critical security downgrade**. The correct behavior is to **refuse new token issuance** (or switch to a pre-approved alternate key with published JWKS and compatible clients/RS per runbook) and return an appropriate availability error.
 
-### 16.3. Cache signature không thay giải pháp HA
+### 16.3. Caching signatures does not solve HA
 
-Không được reuse chữ ký của JWS payload cũ để “ký” JWT mới. Signature ràng buộc với **exact JWS Signing Input**, trong đó có header và claims. Nếu access token đã tồn tại và còn hạn, client có thể tiếp tục sử dụng theo policy; đó là một chuyện khác với AS **phát token mới bằng chữ ký cache**.
+Never reuse a signature from an older JWS payload to "sign" a new JWT. Signatures bind to the **exact JWS Signing Input**, including header and claims. If an existing access token is still valid, the client may keep using it per policy; that is completely different from the AS **minting new tokens with cached signatures**.
 
 ### 16.4. Capacity planning
 
-Cần đo:
+Measure:
 
-- Token issuances/s (peak, p95, p99).
-- `Sign` RPC latency, error rate, quota, KMS rate limits.
-- Số tokens/transaction và token rotation frequency.
-- HSM sessions/connections, key-specific throttling và warm-up.
-- Multi-region latency, network routing và retry amplification.
-- KMS costs per sign và capacity reserve trong sự kiện login surge.
+- Token issuances/sec (peak, p95, p99).
+- `Sign` RPC latency, error rate, quotas, and KMS rate limits.
+- Tokens issued per transaction and token rotation frequency.
+- HSM sessions/connections, per-key throttling, and warm-up behavior.
+- Multi-region latency, network routing, and retry amplification.
+- KMS cost per sign and capacity reserve during login surges.
 
-Không log raw JWT/signing input khi đo latency; metrics label nên là **approved key alias/version, algorithm, result code và workload identity** có cardinality giới hạn.
+Never log raw JWTs or signing inputs when measuring latency; metric labels should be **approved key alias/version, algorithm, result code, and workload identity** with bounded cardinality.
 
-## 17. High availability, disaster recovery và replication
+## 17. High availability, disaster recovery, and replication
 
-### 17.1. Signing key cần khôi phục cùng trust
+### 17.1. Signing keys must recover alongside trust
 
-Một AS region B nếu phát JWT bằng **key B** khác region A vẫn có thể hoạt động khi JWKS công bố cả hai public keys và các RS đã nhận trust set phù hợp. Nếu nhiều regions dùng **cùng private key replicated**, phạm vi key custody/compromise lớn hơn; cần đánh giá khả năng provider và compliance.
+If AS Region B issues JWTs using a **distinct key B** from Region A, things still work seamlessly provided JWKS publishes both public keys and every RS holds the updated trust set. If multiple regions share the **same replicated private key**, custody/compromise blast radius widens; evaluate provider mechanics and compliance impact carefully.
 
 ```text
 Region A AS -> KMS K_A -> JWT kid=A
@@ -971,40 +971,40 @@ RS must validate:
   exact issuer + allowed alg + trusted JWKS + aud/claims
 ```
 
-Không bắt buộc mọi hệ thống dùng K_A/K_B riêng; đây là **một topology minh họa**. Chọn theo key residency, region policy, availability, token TTL và JWKS distribution.
+Not every system needs distinct K_A/K_B; this is an **illustrative topology**. Choose based on key residency, regional policy, availability, token TTL, and JWKS distribution.
 
-### 17.2. DR không chỉ khôi phục private key
+### 17.2. DR is not just restoring the private key
 
-DR plan phải giữ:
+A DR plan must preserve:
 
-- Key material/custody hoặc khả năng tạo approved replacement key.
-- Key ID/alias ↔ public JWK mapping; tránh `kid` mismatch.
-- AS token/grant state, issuer/client registrations, client keys.
-- JWT algorithm/claim policy cùng versions.
-- Revocation store, refresh token rotation/family state.
-- JWKS publish endpoint và caches/revalidation.
-- IAM/service identity của AS mới, audit/monitoring sau failover.
+- Key material/custody or ability to provision an approved replacement key.
+- Key ID/alias <-> public JWK mapping to avoid `kid` mismatches.
+- AS token/grant state, issuer/client registrations, and client public keys.
+- JWT algorithm/claim policies and their versions.
+- Revocation stores and refresh token rotation/family state.
+- JWKS publishing endpoints, caches, and revalidation paths.
+- IAM/service identity of the failover AS, plus post-failover auditing/monitoring.
 
-Một HSM backup có private key nhưng **không khôi phục grant/revoke data** có thể gây token bị thu hồi sống lại trong introspection hoặc refresh reissue trái policy.
+Restoring an HSM backup containing the private key **without restoring grant/revocation state** can resurrect revoked tokens during introspection or permit improper refresh reissuance.
 
-### 17.3. Key replication không được lách sovereignty
+### 17.3. Key replication must not violate sovereignty
 
-Một số tổ chức buộc key material ở một vùng/quốc gia hoặc HSM partition cụ thể. KMS multi-region key replication có semantics khác nhau theo provider. **Không giả định “multi-region enabled” cho phép sử dụng private key ở mọi vùng hợp pháp**; xác minh key residency và compliance.
+Some organizations require key material to remain within a specific region/country or HSM partition. Multi-region KMS key replication semantics differ across providers. **Never assume "multi-region enabled" permits using private keys in every jurisdiction legally**; verify key residency and compliance terms.
 
-### 17.4. Thử failover không chạm production keys
+### 17.4. Test failover without touching production keys
 
-Test trong môi trường cô lập:
+Test in an isolated environment:
 
-1. Phát JWT K_A, RS verify.
-2. Cắt KMS A/network route hoặc disable test key theo scenario.
-3. Chuyển issuance sang K_B có policy/JWKS đã approved.
-4. Kiểm JWT mới verify, không mang `kid=A` sai.
-5. Kiểm token cũ theo valid-overlap hoặc incident policy.
-6. Kiểm AS không fallback local key, không phát token sau failed auth/consent.
+1. Issue a JWT with K_A; verify at RS.
+2. Cut KMS A/network route or disable the test key per scenario.
+3. Fail issuance over to K_B with pre-approved policy and JWKS.
+4. Verify new JWTs pass validation without carrying stale `kid=A`.
+5. Verify older tokens behave per overlap or incident policy.
+6. Confirm AS never falls back to a local key and never issues tokens after failed auth/consent.
 
-## 18. Rotation: KMS signer và JWKS verifier đi cùng nhau
+## 18. Rotation: KMS signer and JWKS verifier move together
 
-### 18.1. Timeline planned rotation
+### 18.1. Planned rotation timeline
 
 ```text
 T0:
@@ -1030,36 +1030,36 @@ T5:
   Destroy/disable key by approved retention/deletion policy.
 ```
 
-**Không lấy các mốc làm lịch cố định**. Thời gian phụ thuộc JWT max lifetime, key caching, client/RP/RS interoperability, authentication/authorization state và operational policies.
+**Do not treat these milestones as fixed wall-clock schedules.** Timings depend on maximum JWT lifetime, key caching, client/RP/RS interoperability, auth/authorization state, and operational policies.
 
-### 18.2. Algorithm migration (RS256 → PS256)
+### 18.2. Algorithm migration (RS256 -> PS256)
 
-Key size/key type không tự nâng protocol. Cần:
+Key size and key type alone do not upgrade the protocol. You must verify:
 
-- KMS/HSM thực sự hỗ trợ RSA-PSS + SHA-256 theo JOSE `PS256`.
-- Private key `K2` mới hoặc key reuse theo security/key policy; **ưu tiên key separation khi migration cần**.
-- Verifiers pin `PS256` với đúng K2; giữ RS256/K1 chỉ trong bounded window.
-- Audit mọi token còn `alg=RS256`, không log raw tokens.
-- Loại RS256 khỏi allowlist khi old window kết thúc.
-- Negative tests: `alg=none`, HS↔RSA confusion, wrong key, wrong issuer/audience.
+- KMS/HSM actually supports RSA-PSS + SHA-256 matching JOSE `PS256`.
+- A new private key `K2` (or approved reuse per policy; **prefer key separation for migrations**).
+- Verifiers pin `PS256` to K2 while keeping RS256/K1 strictly within a bounded overlap window.
+- Audit all remaining `alg=RS256` tokens without logging raw tokens.
+- Remove RS256 from the allowlist once the overlap window closes.
+- Run negative tests: `alg=none`, HS<->RSA confusion, wrong key, wrong issuer/audience.
 
-### 18.3. Rotation của symmetric HMAC secret
+### 18.3. Symmetric HMAC secret rotation
 
-Nếu HS256 được dùng:
+If HS256 is used:
 
-- Phải đổi secret trên **mọi verifiers** có quyền verify và vì thế cũng có thể sign.
-- Key registry/`kid` cần tách old/new secret với issuer/profile.
-- Không đưa secret vào public JWKS; `kty=oct` không được công bố như public verify key.
-- Remove old secret sau eligible tokens expire theo policy.
-- Khi leak HMAC secret, **không thể chỉ đổi AS signer** nếu RS vẫn tin secret cũ.
+- Secrets must be rotated across **all verifiers** that can verify—and therefore also sign.
+- Key registry/`kid` must distinguish old vs new secrets by issuer/profile.
+- Never place symmetric secrets in public JWKS; `kty=oct` must never be published as a public verification key.
+- Remove old secrets after eligible tokens expire per policy.
+- If an HMAC secret leaks, **rotating only the AS signer is useless** if any RS still trusts the old secret.
 
-### 18.4. Rotation của encryption keys
+### 18.4. Encryption key rotation
 
-Với KMS KEK rotation, dữ liệu đã mã hóa có thể còn cần old key versions để unwrap DEKs. **Rewrapping** encrypted DEKs khác với **re-encrypting** toàn bộ payload data; quyết định tùy provider/schema/risk. Không xóa old KEK khi còn ciphertext hợp lệ cần khôi phục, trừ khi incident/erasure objective yêu cầu và có chiến lược chấp nhận mất khả năng giải mã.
+With KMS KEK rotation, previously encrypted data may still need older key versions to unwrap DEKs. **Rewrapping** encrypted DEKs differs from **re-encrypting** all payload data; choose according to provider, schema, and risk. Never delete an old KEK while recoverable valid ciphertext depends on it, unless an incident or erasure objective explicitly requires accepting loss of decryption capability.
 
-## 19. Emergency key compromise khác planned rotation
+## 19. Emergency key compromise differs from planned rotation
 
-### 19.1. Runbook
+### 19.1. Incident runbook
 
 ```text
 ALERT: suspected private signing key compromise
@@ -1075,55 +1075,55 @@ ALERT: suspected private signing key compromise
   +-- Fix root cause, rotate credentials, preserve safe audit evidence
 ```
 
-**Ngừng key operation tại KMS không đủ** nếu attacker đã có **bytes của private K1** và RS vẫn giữ public K1 trong JWKS cache. Attacker có thể ký bên ngoài KMS. Cần **remove verifier trust K1** theo security objective.
+**Disabling key operations inside KMS is not enough** if an attacker already extracted **K1's private bytes** and RS still caches public K1 from JWKS. The attacker can sign offline outside KMS. You must **purge verifier trust in K1** per your security objective.
 
-### 19.2. Khi chỉ IAM `Sign` bị lộ
+### 19.2. When only IAM `Sign` was exposed
 
-Nếu private key không export nhưng attacker có workload credential để gọi KMS `Sign`, cần:
+If the private key is non-exportable but an attacker obtained workload credentials to call KMS `Sign`:
 
-1. Disable/revoke compromised principal, key grant hoặc IAM binding.
-2. Audit KMS signs và AS issuance (correlation từ safe request IDs).
-3. Đánh giá khả năng attacker ký payload trực tiếp ngoài AS business policy.
-4. Nếu không thể chứng minh phạm vi hẹp, có thể cần **rotate/distrust signing key**, không chỉ rotate workload credential.
-5. Khóa đường tạo signing oracle, dùng restricted signer service/policy.
+1. Disable/revoke the compromised principal, key grant, or IAM binding.
+2. Audit KMS `Sign` calls against AS issuance records (via safe correlation IDs).
+3. Assess whether the attacker signed payloads directly bypassing AS business policy.
+4. If narrow scope cannot be proven, **rotate and distrust the signing key**, not just the workload credentials.
+5. Lock down any signing oracle paths behind a restricted signer service/policy.
 
-### 19.3. Khi trust registry/JWKS bị sửa
+### 19.3. When the trust registry/JWKS was tampered with
 
-Private key vẫn ở HSM có thể không lộ, nhưng attacker đã đưa public key của họ vào JWKS. Cần:
+Even if the private key inside the HSM never leaked, an attacker may have inserted their own public key into JWKS:
 
-- Khôi phục issuer JWKS từ source of truth, kiểm change provenance.
-- Ngừng tin public key lạ và invalidate caches.
-- Đánh giá JWT giả/issued claims và RS actions.
-- Xác minh cloud IAM/DNS/TLS/CDN/CI path công bố JWKS.
-- Chặn diễn biến lại bằng release approvals, integrity checks và alerts.
+- Restore the issuer JWKS from the source of truth and inspect change provenance.
+- Stop trusting the rogue public key and invalidate caches.
+- Audit forged JWTs, issued claims, and RS actions.
+- Inspect cloud IAM, DNS, TLS, CDN, and CI pipelines publishing JWKS.
+- Prevent recurrence via release approvals, integrity checks, and alerts.
 
-### 19.4. Không biến key rotation thành per-token revoke
+### 19.4. Do not turn key rotation into per-token revocation
 
-Một user chọn logout/disconnect app thường cần revoke session/grant/access/refresh theo architecture. **Đổi khóa ký KMS cho mọi logout** có blast radius lớn, làm gián đoạn tokens không liên quan và không cần thiết. Cơ chế revocation như RFC 7009/7662, denylist, short-lived JWT/sender binding phục vụ yêu cầu khác.
+When a user logs out or disconnects an app, the architecture should revoke the session, grant, access token, or refresh token. **Rotating the KMS signing key for every logout** creates an enormous blast radius and unnecessarily disrupts unrelated tokens. Token revocation mechanisms (RFC 7009/7662, denylists, short-lived JWTs, sender binding) exist for that purpose.
 
-## 20. Tiêu chí quyết định HSM, KMS hoặc cả hai
+## 20. Decision criteria: HSM, KMS, or both
 
-Không có sản phẩm nào tự tối ưu **bảo mật, vận hành, chi phí, latency và compliance** cho mọi hệ thống. Hãy tạo một ma trận quyết định dựa trên yêu cầu được chấp thuận.
+No product automatically optimizes **security, operations, cost, latency, and compliance** for every system. Build a decision matrix anchored in approved requirements.
 
-### 20.1. So sánh theo mục tiêu
+### 20.1. Comparison by engineering goal
 
-| Tiêu chí | Managed KMS thường có lợi thế | HSM chuyên dụng thường có lợi thế | Điều cần chứng minh |
+| Criterion | Managed KMS often excels | Dedicated HSM often excels | What must be proven |
 | --- | --- | --- | --- |
-| Time-to-market | API/IAM/audit tích hợp | Tốn thời gian thiết lập/driver/HA | Proof of concept end-to-end |
-| Quyền kiểm soát hardware | Bị trừu tượng hóa | Có thể điều khiển ownership/custody nhiều hơn | Model/tier và control contract |
-| Hardware isolation | Theo assurance của provider/tier | Dedicated partition/module theo thiết kế | Exact cryptographic boundary/certification |
-| Sign latency | Remote API/hop có thể tăng | Local HSM có thể thấp, network HSM chưa chắc | Benchmark p95/p99 với tải thật |
-| Throughput & quota | API rate limits/tier quota | HSM capacity/connections/session ceilings | Peak TPS + failure reserve |
-| IAM | Cloud-native policy/workload identity | Cần PKCS#11 roles/service gateway/IAM tích hợp | Least privilege verified |
-| Maintenance | Provider xử lý phần lớn | Firmware, patches, cluster/backup do owner vận hành | RTO/RPO, patch cadence |
-| Region/sovereignty | Provider region/key residency rules | Có thể chọn physical site/cluster | Contract/compliance review |
-| Custom algorithm/provider | Phụ thuộc supported API | Có thể tùy thiết bị/firmware | Exact PS256/ES256/EdDSA operations |
-| Kết nối outage | Network/API dependency | Network/local driver dependency | Tested fail-closed/failover |
-| Cost | Key + per API + data transfer | Appliance/partition + license + team + HA | 12–36 tháng TCO |
+| Time-to-market | Integrated API/IAM/auditing | Setup, drivers, and HA take time | End-to-end proof of concept |
+| Hardware control | Abstracted away | Greater control over ownership/custody | Model/tier and control contract |
+| Hardware isolation | Per provider/tier assurance | Dedicated partition/module by design | Exact cryptographic boundary/certification |
+| Sign latency | Remote API/network hops may add overhead | Local HSM can be low; network HSM varies | Benchmark p95/p99 under realistic load |
+| Throughput & quota | API rate limits/tier quotas | HSM capacity/connection/session ceilings | Peak TPS + failure headroom |
+| IAM | Cloud-native policy/workload identity | Requires PKCS#11 roles/service gateway/IAM integration | Verified least privilege |
+| Maintenance | Largely provider-managed | Firmware, patches, cluster/backup run by owner | RTO/RPO, patch cadence |
+| Region/sovereignty | Provider region/key residency rules | Physical site/cluster placement control | Contract/compliance review |
+| Custom algorithms/providers | Constrained by supported APIs | Customizable per device/firmware | Exact PS256/ES256/EdDSA operations |
+| Connectivity outage | Network/API dependency | Network/local driver dependency | Tested fail-closed/failover behavior |
+| Cost | Per-key + per-API + data transfer | Appliance/partition + license + staff + HA | 12–36 month TCO |
 
-**Không suy “HSM chuyên dụng luôn có latency thấp hơn”**: network HSM cluster xa AS, sessions bận hoặc middleware có thể chậm hơn managed KMS gần ứng dụng. Đo trước khi chọn và cân nhắc cache public JWKS cho verification, không gọi remote signing cho mỗi API request nếu chỉ cần verify.
+**Never assume "a dedicated HSM always has lower latency"**: a remote network HSM cluster, saturated sessions, or middleware overhead can be slower than a co-located managed KMS. Benchmark before committing, and cache public JWKS for RS verification rather than calling remote crypto on every API request when verification-only suffices.
 
-### 20.2. Decision tree khái niệm
+### 20.2. Conceptual decision tree
 
 ```mermaid
 flowchart TD
@@ -1139,9 +1139,9 @@ flowchart TD
     I --> J[Validate JWKS, revocation, failure tests and incident runbook]
 ```
 
-### 20.3. TCO và chi phí ẩn
+### 20.3. TCO and hidden costs
 
-Một ước lượng ngân sách có thể xét:
+A budget estimate can consider:
 
 ```text
 Cost_total =
@@ -1154,13 +1154,13 @@ Cost_total =
   + incident handling / migration cost
 ```
 
-Đây là **công thức khái niệm**, không phải báo giá. Chi phí phải được lấy từ provider/hợp đồng và mô hình lưu lượng thật. Đừng chỉ so phí `Sign`/1.000 requests và quên expense của team vận hành HSM hoặc cost khi AS không phát được token.
+This is a **conceptual formula**, not a vendor quote. Derive real numbers from provider contracts and actual traffic models. Never compare only price per 1,000 `Sign` calls while ignoring HSM operational staffing or outage costs when the AS cannot mint tokens.
 
-## 21. Audit, giám sát và đối chiếu chữ ký với issuance
+## 21. Auditing, monitoring, and reconciling signatures with issuance
 
-KMS có thể ghi một event kiểu “principal P gọi `Sign` trên key K1 thành công”. Nhưng **nó thường không biết** ký cho subject/scope/audience nào, và càng không tự biết grant có được approve hay không. AS cần **issuance audit** riêng.
+KMS can log events like "principal P successfully called `Sign` on key K1." However, it **typically does not know** which subject, scope, or audience was signed, let alone whether a grant was approved. The AS needs its own **issuance audit**.
 
-### 21.1. Hai loại telemetry
+### 21.1. Two layers of telemetry
 
 **KMS/HSM operation-level:**
 
@@ -1192,11 +1192,11 @@ KMS có thể ghi một event kiểu “principal P gọi `Sign` trên key K1 th
 }
 ```
 
-Đây là **mẫu dữ liệu**, không phải event schema bắt buộc. Trong production, cần tránh lưu subject/PII không cần thiết; key aliases, grant refs và request IDs phải được chuẩn hóa, giới hạn cardinality, quyền truy cập và retention. **Không ghi raw JWT, signing input, refresh token, ID token, client secret, private key hoặc decrypted JWE**.
+These are **sample payloads**, not mandatory event schemas. In production, avoid storing unnecessary subjects/PII; standardize key aliases, grant refs, and request IDs with bounded cardinality, restricted access, and retention limits. **Never log raw JWTs, signing inputs, refresh tokens, ID tokens, client secrets, private keys, or decrypted JWEs.**
 
-### 21.2. Đối chiếu phát hiện signing oracle
+### 21.2. Reconciliation to detect a signing oracle
 
-Một quy trình giám sát có thể so:
+A monitoring pipeline can compare:
 
 ```text
 KMS.Sign successful calls from AS workload
@@ -1204,16 +1204,16 @@ KMS.Sign successful calls from AS workload
     ↔ OAuth grant / policy decisions
 ```
 
-Nếu số `Sign` operations tăng đột biến mà AS không có issuance records tương ứng, có thể là:
+If successful `Sign` operations spike without matching AS issuance records, possible causes include:
 
-- Một signer mới bị cấp IAM ngoài ý muốn.
-- Attacker lạm dụng credential `Sign`.
-- Logging/correlation bị lỗi.
-- Các hệ thống khác có use case key reuse không được ghi nhận.
+- A new signer unexpectedly granted IAM access.
+- An attacker abusing a `Sign` credential.
+- Broken logging or correlation IDs.
+- Unrecorded key reuse by other systems.
 
-**Không kết luận compromise chỉ từ chênh lệch metrics**, vì retry, batch signing và audit delivery latency có thể tạo khác biệt. Nhưng sự không khớp cần được điều tra.
+**Never declare compromise from a metric mismatch alone**, since retries, batch signing, and audit delivery delays create discrepancies—but always investigate mismatches.
 
-### 21.3. Metrics phù hợp
+### 21.3. Appropriate metrics
 
 ```text
 token_sign_requests_total{issuer="A",alg="PS256",result="ok|deny|error"}
@@ -1225,27 +1225,27 @@ key_rotation_phase{issuer="A",state="prepublished|active|verify_only"}
 key_compromise_distrust_delay_seconds{issuer="A"}
 ```
 
-Nhãn là minh họa; trong telemetry thực, **đừng dùng token bytes, arbitrary `kid`/issuer URL chưa trusted hoặc user IDs làm labels** để tránh leakage/high-cardinality DoS.
+Labels are illustrative; in real telemetry, **never use token bytes, untrusted arbitrary `kid`/issuer URLs, or user IDs as metric labels** to prevent leakage and high-cardinality DoS.
 
-## 22. Compliance và assurance: hỏi đúng chứng cứ
+## 22. Compliance and assurance: ask for concrete evidence
 
-**FIPS, Common Criteria, PCI, eIDAS, quy định ngân hàng hoặc yêu cầu nội bộ** có thể ảnh hưởng lựa chọn key service, nhưng không nên khẳng định một nhà cung cấp/thư viện **tự đạt chuẩn** chỉ từ marketing.
+**FIPS, Common Criteria, PCI, eIDAS, banking regulations, or internal mandates** can shape key service selection, yet you should never claim a vendor or library is **"compliant" solely from marketing claims**.
 
-### 22.1. Những thông tin cần xác minh
+### 22.1. Details to verify
 
-- Exact **module/product/hardware/firmware/software version** và chứng nhận applicable.
-- Cryptographic boundary được đánh giá gồm những thành phần nào?
-- Key algorithm, size, operation và **approved mode** có nằm trong phạm vi chứng nhận không?
-- Key generation, backup, import/export, zeroization có điều kiện nào?
-- Multi-tenancy/isolation, key residency và admin controls trong hợp đồng dịch vụ?
-- KMS audit logs có đủ cho chính sách compliance không?
-- Trách nhiệm shared-responsibility: cloud operator vs khách hàng.
+- Exact **module/product/hardware/firmware/software version** and applicable certification.
+- Which components lie inside the evaluated cryptographic boundary?
+- Are the exact key algorithm, size, operation, and **approved mode** within certification scope?
+- What rules govern key generation, backup, import/export, and zeroization?
+- Multi-tenancy/isolation, key residency, and admin controls in the service contract?
+- Do KMS audit logs meet compliance policy requirements?
+- Shared-responsibility split between cloud operator and customer.
 
-### 22.2. FIPS không thay business security review
+### 22.2. FIPS does not replace business security reviews
 
-Một module được chứng nhận đúng mode có thể thực thi RSA-PSS theo chuẩn, nhưng **AS vẫn có thể gọi `Sign` sau khi authentication/MFA chưa hoàn tất** hoặc cấp token `aud=payments-api` cho client không được phép. Compliance của cryptographic module **không tự chứng minh end-to-end OAuth authorization correctness**.
+A certified module operating in an approved mode may execute RSA-PSS per spec, yet **the AS could still call `Sign` before authentication/MFA finishes** or issue `aud=payments-api` to an unauthorized client. Cryptographic module compliance **never proves end-to-end OAuth authorization correctness**.
 
-### 22.3. Số hóa assurance thành test
+### 22.3. Turning assurance claims into testable evidence
 
 ```text
 Requirement: prod JWT signing key must be non-exportable.
@@ -1264,123 +1264,123 @@ Evidence:
   - separation-of-duties records
 ```
 
-Các câu **"không export được"** phải được kiểm theo API/hardware thực, không làm thử nghiệm phá hoại trên production key mà không có change approval.
+Claims like **"cannot be exported"** must be checked against real APIs and hardware configuration, without running destructive experiments on live production keys without change approval.
 
-## 23. Negative security tests trước khi đưa vào production
+## 23. Negative security tests before production rollout
 
-Chỉ kiểm “AS ký JWT, RS nhận 200” không chứng minh KMS/HSM design đạt yêu cầu. Cần cả tests về **trạng thái key, IAM, JOSE serialization, trust, cấp token và phục hồi sự cố**.
+Testing only "AS signs JWT, RS returns 200" proves almost nothing about KMS/HSM readiness. You need tests covering **key states, IAM, JOSE serialization, trust, issuance gates, and incident recovery**.
 
-### 23.1. Ma trận 80 kịch bản
+### 23.1. Matrix of 80 scenarios
 
-| # | Test case | Oracle bảo mật |
+| # | Test case | Security oracle |
 | --- | --- | --- |
-| 1 | AS ký PS256 bằng approved KMS key K1 | JWT verify theo trusted public K1, claims đúng |
-| 2 | RS gọi `Sign` trên K1 | Bị IAM/key policy từ chối |
-| 3 | CI principal gọi `Sign` production K1 | Bị từ chối |
-| 4 | OAuth client tự truyền key reference `K2` | AS bỏ qua/reject ngoài trusted signer policy |
-| 5 | Caller đưa `alg=HS256` khi signer chỉ PS256 | Reject, không downgrade |
-| 6 | Token `alg=none` | RS từ chối |
-| 7 | RSA public key dùng làm HMAC secret | Key-type confusion bị chặn |
-| 8 | RSA 1024-bit trong trusted JWKS | Reject dưới JWA minimum |
-| 9 | RSA 2048 khi org policy đòi RSA 3072 | Reject theo org policy |
-| 10 | RSA 3072 PS256, PSS parameters đúng | Verification PASS |
-| 11 | RSA-PSS salt length khác JOSE profile | Verification FAIL |
-| 12 | AS dùng RAW message còn KMS chờ DIGEST | Signature test fail, adapter không bypass |
-| 13 | AS hash input rồi KMS RAW hash lại | Double-hash detected by test |
-| 14 | ES256 KMS trả ASN.1 DER | Convert đúng JOSE R||S trước compact JWT |
-| 15 | ES256 DER bytes đưa thẳng vào JWT | Verify fail; no fallback |
-| 16 | ES256 ký bằng P-384 | Reject wrong curve |
-| 17 | EdDSA algorithm unsupported by provider | Fail closed/no HMAC fallback |
-| 18 | KMS alias `current` chuyển K2 nhưng `kid` vẫn K1 | Reject/deploy guard blocks mismatched issuance |
-| 19 | `kid` lạ hoặc bị đổi bởi attacker | RS chỉ chọn trusted issuer keys |
-| 20 | Cùng `kid` giữa issuer A/B | JWKS cache isolate issuer, không cross-verify |
-| 21 | JWT `jku` trỏ attacker URL | RS không fetch/trust |
-| 22 | JWT `x5u` trỏ metadata IP | SSRF protected |
-| 23 | Public JWKS có RSA private `d` | Security test FAIL/incident |
-| 24 | JWKS key `use=enc` dùng JWS | Reject theo policy |
-| 25 | JWK `kty=oct` cho PS256 | Reject |
-| 26 | JWT signed right key, wrong `iss` | Reject |
-| 27 | JWT signed right key, wrong `aud` | Reject |
-| 28 | JWT signed right key, missing expected `typ` | Reject theo access-token profile |
-| 29 | JWT đúng crypto, `exp` đã qua | Reject |
-| 30 | JWT đúng crypto, `nbf` tương lai | Reject |
-| 31 | JWT đúng crypto, thiếu scope | 403/deny business action |
-| 32 | JWT đúng crypto, sai tenant/order ownership | 403/deny |
-| 33 | ID token đưa tới RS | Reject purpose/aud |
-| 34 | Refresh token đưa tới RS | Reject |
-| 35 | Client assertion dùng như access token | Reject |
-| 36 | AS nhận client grant chưa authenticated | No token, no KMS Sign |
-| 37 | AS authentication pending MFA | No token issuance/sign |
-| 38 | Consent bị từ chối | No grant issuance/sign |
-| 39 | Authorization code replay | AS reject, no unintended double sign |
-| 40 | PKCE verifier sai | No access token/sign |
-| 41 | Refresh token rotate và old token replay | Family policy/revocation enforced |
-| 42 | Access JWT K1 đã revoke nhưng RS offline-only | Detect design gap; require target policy |
-| 43 | Opaque token `active=false` | RS deny, KMS signing irrelevant |
-| 44 | KMS Sign unauthorized IAM principal | Deny + audit event |
-| 45 | Admin thay `Sign` permission trái phê duyệt | Guard/audit triggers |
-| 46 | KMS signing key disabled | AS fails closed issuance |
+| 1 | AS signs PS256 with approved KMS key K1 | JWT verifies with trusted public K1; claims valid |
+| 2 | RS calls `Sign` on K1 | Denied by IAM/key policy |
+| 3 | CI principal calls `Sign` on production K1 | Denied |
+| 4 | OAuth client injects key reference `K2` | AS ignores/rejects outside trusted signer policy |
+| 5 | Caller requests `alg=HS256` when signer allows only PS256 | Rejected; no downgrade |
+| 6 | Token with `alg=none` | Rejected by RS |
+| 7 | RSA public key treated as HMAC secret | Key-type confusion blocked |
+| 8 | RSA 1024-bit key in trusted JWKS | Rejected below JWA minimum |
+| 9 | RSA 2048 when org policy mandates RSA 3072 | Rejected per org policy |
+| 10 | RSA 3072 PS256 with valid PSS parameters | Verification PASS |
+| 11 | RSA-PSS salt length diverges from JOSE profile | Verification FAIL |
+| 12 | AS treats input as RAW while KMS expects DIGEST | Signature test fails; adapter never bypasses |
+| 13 | AS hashes input and KMS hashes again in RAW mode | Double-hash caught by test |
+| 14 | ES256 KMS returns ASN.1 DER | Properly converted to JOSE R\|\|S before compact JWT |
+| 15 | ES256 DER bytes placed directly in JWT | Verification fails; no fallback |
+| 16 | ES256 signed with P-384 key | Reject wrong curve |
+| 17 | EdDSA unsupported by provider | Fail closed; no HMAC fallback |
+| 18 | KMS alias `current` moves to K2 while `kid` stays K1 | Rejected / deployment guard blocks mismatched issuance |
+| 19 | Unknown or attacker-modified `kid` | RS selects only trusted issuer keys |
+| 20 | Same `kid` across issuers A and B | JWKS cache isolates issuers; no cross-verification |
+| 21 | JWT `jku` points to attacker URL | RS neither fetches nor trusts |
+| 22 | JWT `x5u` points to metadata IP | SSRF blocked |
+| 23 | Public JWKS exposes RSA private `d` | Security test FAIL / incident |
+| 24 | JWKS key `use=enc` used for JWS | Rejected per policy |
+| 25 | JWK `kty=oct` supplied for PS256 | Rejected |
+| 26 | JWT signed with valid key, wrong `iss` | Rejected |
+| 27 | JWT signed with valid key, wrong `aud` | Rejected |
+| 28 | JWT signed with valid key, missing expected `typ` | Rejected per access-token profile |
+| 29 | Crypto valid JWT, `exp` in the past | Rejected |
+| 30 | Crypto valid JWT, `nbf` in the future | Rejected |
+| 31 | Crypto valid JWT, missing required scope | 403 / deny business action |
+| 32 | Crypto valid JWT, wrong tenant/order ownership | 403 / deny |
+| 33 | ID token presented to RS | Rejected for wrong purpose/audience |
+| 34 | Refresh token presented to RS | Rejected |
+| 35 | Client assertion presented as access token | Rejected |
+| 36 | AS receives unauthenticated client grant | No token, no KMS Sign |
+| 37 | AS authentication still pending MFA | No token issuance/signing |
+| 38 | Consent denied | No grant issuance/signing |
+| 39 | Authorization code replay | AS rejects; no unintended double sign |
+| 40 | Wrong PKCE verifier | No access token/signing |
+| 41 | Refresh token rotated and old token replayed | Family policy/revocation enforced |
+| 42 | Access JWT K1 revoked while RS is offline-only | Design gap flagged; enforce target policy |
+| 43 | Opaque token `active=false` | RS denies; KMS signing irrelevant |
+| 44 | KMS Sign by unauthorized IAM principal | Denied + audit event |
+| 45 | Admin alters `Sign` permission without approval | Guard/audit alerts trigger |
+| 46 | KMS signing key disabled | AS fails closed on issuance |
 | 47 | Key queued for deletion | AS stops signing per policy |
-| 48 | KMS 401/403 | No local weak signing fallback |
+| 48 | KMS 401/403 | No weak local signing fallback |
 | 49 | KMS 429 | Bounded backoff/quota handling |
 | 50 | KMS timeout | No duplicate unauthorized issuance |
-| 51 | HSM session exhausted | Fail closed/capacity alarm |
+| 51 | HSM sessions exhausted | Fail closed / capacity alarm |
 | 52 | HSM PIN expired/incorrect | No silent bypass |
-| 53 | KMS logging accidentally includes token/secret | Redaction test FAIL |
-| 54 | AS logs raw JWS signing input | Security policy FAIL (may include PII) |
-| 55 | AS signs after token grant revoked | Security gate FAIL |
-| 56 | AS signer K2 public key not yet JWKS published | Canary/test blocks rollout |
-| 57 | K2 public prepublished, AS signs K2 | RS verifies new tokens |
-| 58 | K1 verify-only during planned overlap | Unexpired K1 token accepted only while policy permits |
+| 53 | KMS logs accidentally capture token/secret | Redaction test FAIL |
+| 54 | AS logs raw JWS signing input | Security policy FAIL (possible PII leak) |
+| 55 | AS signs after token grant was revoked | Security gate FAIL |
+| 56 | AS signer K2 public key not yet in JWKS | Canary/test blocks rollout |
+| 57 | K2 public prepublished; AS signs with K2 | RS verifies new tokens |
+| 58 | K1 verify-only during planned overlap | Unexpired K1 tokens accepted only while policy permits |
 | 59 | Old K1 tokens after retirement | RS rejects |
-| 60 | Emergency compromise K1 | All RS distrust K1 before incident bound |
-| 61 | K1 private leaked but only `Sign` disabled | Test detects RS still trusts K1 |
-| 62 | JWKS registry tampered with attacker public key | Verify trust/config integrity, reject |
+| 60 | Emergency compromise of K1 | All RS distrust K1 within incident SLO |
+| 61 | K1 private leaked while only `Sign` disabled | Test detects RS still trusting K1 |
+| 62 | JWKS registry tampered with attacker public key | Trust/config integrity rejects change |
 | 63 | JWKS endpoint outage | No skip-signature fallback |
-| 64 | Random `kid` flood | Refresh bounded, rate-limited; no DoS amplification |
-| 65 | KMS region A down | Approved failover key/profile only |
-| 66 | KMS region B uses wrong issuer key | RS rejects, no cross-tenant trust |
-| 67 | AS grant DB lost during DR restore | Issuance/revocation not allowed to rewind wrongly |
-| 68 | HSM backup restores old disabled key | Key state/trust policy not resurrected |
+| 64 | Random `kid` flood | Refresh bounded and rate-limited; no DoS amplification |
+| 65 | KMS region A down | Only approved failover key/profile used |
+| 66 | KMS region B uses wrong issuer key | RS rejects; no cross-tenant trust |
+| 67 | AS grant DB lost during DR restore | Issuance/revocation cannot silently rewind |
+| 68 | HSM backup restores an old disabled key | Key state/trust policy never resurrected |
 | 69 | KMS key origin imported vs generated | Assurance evidence matches claimed custody |
-| 70 | HS256 secret repeated predictable phrase | Weak entropy policy FAIL |
-| 71 | HS256 16-byte secret | Reject below JWA HS256 key minimum |
+| 70 | HS256 secret uses repeated predictable phrase | Weak entropy policy FAIL |
+| 71 | HS256 16-byte secret | Rejected below JWA HS256 minimum |
 | 72 | Symmetric secret exposed in public JWKS | Security gate FAIL |
 | 73 | JWT signing key reused as DB encryption key | Key separation policy FAIL |
-| 74 | Envelope DEK plaintext appears in app memory | Document expected boundary/cleanup controls |
+| 74 | Envelope DEK plaintext appears in app memory | Boundary and cleanup controls documented |
 | 75 | AES-GCM key+nonce reused | AEAD security test FAIL |
-| 76 | AES-GCM ciphertext tag tampered | Reject plaintext before use |
-| 77 | Refresh token raw stored in world-readable logs | Security gate FAIL |
-| 78 | KMS Sign count greatly exceeds approved issuances | Audit reconciliation alarm/investigation |
-| 79 | DPoP/mTLS bound token sent with wrong proof/cert | RS denies despite KMS-issued token |
-| 80 | KMS key migration rollback enables old weak signer | No-downgrade regression test fails |
+| 76 | AES-GCM ciphertext tag tampered | Reject before using plaintext |
+| 77 | Raw refresh token written to world-readable logs | Security gate FAIL |
+| 78 | KMS Sign count vastly exceeds approved issuances | Audit reconciliation alarm/investigation |
+| 79 | DPoP/mTLS-bound token sent with wrong proof/cert | RS denies despite KMS-issued token |
+| 80 | KMS key migration rollback re-enables old weak signer | No-downgrade regression test catches it |
 
-### 23.2. Nhóm test nào chạy ở đâu?
+### 23.2. Which tests run where?
 
-- **Unit:** claims policy, JOSE alg/key mapping, issuer/audience, safe key selection, signer adapter RAW/DIGEST assumptions.
-- **Component:** JCA PKCS#11 `Signature`, KMS SDK adapter, quota/timeouts, ECDSA DER↔JOSE conversion.
-- **Integration:** AS thật hoặc sandbox AS + KMS/HSM test keys; JWKS public extraction/rotation; signed token accepted by RS.
-- **End-to-end:** OAuth grant → token issuance → KMS Sign → RS verification/authorization → revocation.
-- **Resilience:** key disable, quota, HSM session exhaustion, region failover, JWKS outage, cache stale, concurrent rotation.
+- **Unit:** claims policy, JOSE alg/key mapping, issuer/audience checks, safe key selection, signer adapter RAW/DIGEST assumptions.
+- **Component:** JCA PKCS#11 `Signature`, KMS SDK adapter, quotas/timeouts, ECDSA DER<->JOSE conversion.
+- **Integration:** real or sandbox AS + KMS/HSM test keys; JWKS public extraction/rotation; signed tokens verified by RS.
+- **End-to-end:** OAuth grant -> token issuance -> KMS Sign -> RS verification/authorization -> revocation.
+- **Resilience:** key disablement, quota limits, HSM session exhaustion, region failover, JWKS outage, stale caches, concurrent rotation.
 - **Security:** IAM deny, key substitution, algorithm confusion, arbitrary payload signing, credential leaks, non-exportability assurance.
 
-### 23.3. Những test không nên làm trên production key
+### 23.3. Tests you must NOT run against production keys
 
-Không cố ý:
+Never intentionally:
 
-- Xuất private key, disable/delete key đang ký production, reset HSM.
-- Đột ngột rotate `kid` hoặc xóa JWKS active.
-- Tạo `Sign` flood không giới hạn trên shared service.
-- Revoke grant/người dùng thật để “thử”.
-- Ghi raw access/refresh token hoặc private key vào test artifacts.
+- Export private keys, disable/delete active production signing keys, or reset an HSM.
+- Abruptly rotate `kid` or wipe active JWKS.
+- Trigger unbounded `Sign` floods against shared services.
+- Revoke real users/grants just to "test."
+- Write raw access/refresh tokens or private keys into test artifacts.
 
-Các bài destructive nên chạy với **test tenants/test key versions riêng**, có change control nếu test môi trường nhạy cảm.
+Run destructive tests only against **dedicated test tenants and test key versions**, with change control whenever testing sensitive environments.
 
-## 24. Kịch bản Java/JUnit: kiểm signer và verifier
+## 24. Java/JUnit scenarios: testing signers and verifiers
 
-### 24.1. Test signer trả chữ ký phù hợp PS256
+### 24.1. Testing a PS256-compatible signer
 
-Đây là **test minh họa với RSA key pair in-memory**. Nó **không chứng minh key trong HSM**; chỉ kiểm API tương đương `RSASSA-PSS` dùng tham số đúng. HSM/KMS integration test phải thêm separately.
+This is an **illustrative test using an in-memory RSA key pair**. It **does not prove a key lives in an HSM**; it only verifies `RSASSA-PSS` API parameter alignment. Real HSM/KMS integration tests must be added separately.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1405,7 +1405,7 @@ class Ps256PrimitiveCompatibilityTest {
         generator.initialize(3072);
         KeyPair pair = generator.generateKeyPair();
 
-        // Giả định signer đã nhận đúng JWS signing input bytes.
+        // Assumes the signer already received the exact JWS signing input bytes.
         byte[] signingInput =
             "headerBase64Url.payloadBase64Url"
                 .getBytes(StandardCharsets.US_ASCII);
@@ -1426,12 +1426,12 @@ class Ps256PrimitiveCompatibilityTest {
 }
 ```
 
-**Không dùng** test này làm production key generation procedure: keypair sinh in-memory để test, không non-exportable, `signingInput` là dummy bytes, không phải JWT hợp lệ. Nó chỉ kiểm một phần thuật toán. Test KMS thật phải verify **JWS compact JWT** với thư viện JOSE và claims policy, đối chiếu `kid` public JWK của đúng issuer.
+**Do not use** this test as a production key generation procedure: the keypair is generated in memory for testing (not non-exportable), and `signingInput` is dummy bytes rather than a valid JWT. It verifies only one algorithmic slice. Real KMS tests must verify **compact JWS JWTs** via a JOSE library and claims policy, cross-checking `kid` against the trusted issuer's public JWK.
 
-### 24.2. Test principal không có `Sign`
+### 24.2. Testing that a principal lacks `Sign`
 
 ```java
-// DOMAIN PSEUDOCODE; testKms, principals, keys không là cloud SDK.
+// DOMAIN PSEUDOCODE; testKms, principals, keys are not a cloud SDK.
 @Test
 void resourceServerPrincipalCannotSignJwt() {
     var input = fixtures.approvedTestJwsSigningInput();
@@ -1442,16 +1442,16 @@ void resourceServerPrincipalCannotSignJwt() {
 }
 ```
 
-Unit mock trả PermissionDenied **không chứng minh** IAM thật chặn. Phải có **integration test bằng test principal thật** trong sandbox provider/HSM, đi qua chính policy được deploy.
+A unit mock returning `PermissionDenied` **does not prove** real IAM blocks access. You must run an **integration test with a real test principal** inside a provider/HSM sandbox using the exact deployed policy.
 
-### 24.3. Test signer key/kid consistency
+### 24.3. Testing signer key/kid consistency
 
 ```java
 @Test
 void signingKeyVersionAndJoseKidMustMatch() {
     var config = fixtures.signerConfig(
         "as-ps256-2026-a", // JOSE kid K1
-        "kms-test-key-version-K2" // nhưng KMS key thực là K2
+        "kms-test-key-version-K2" // but actual KMS key is K2
     );
 
     assertThrows(KeyMappingMismatchException.class,
@@ -1459,9 +1459,9 @@ void signingKeyVersionAndJoseKidMustMatch() {
 }
 ```
 
-Một triển khai thật cần kiểm từ **key registry/approved mapping** và public-key thumbprint; không chỉ so tên `kid`/KMS key ID bằng string, vì hai namespace khác nhau. Bài test xác nhận **mapping đúng** trước token issuance.
+A production implementation must validate against the **key registry/approved mapping** and public-key thumbprint—not just string-match `kid` against a KMS key ID, since those are distinct namespaces. The test verifies **consistent mapping** prior to token issuance.
 
-### 24.4. Test AS không ký khi MFA chưa xong
+### 24.4. Testing that AS does not sign while MFA is pending
 
 ```java
 @Test
@@ -1475,9 +1475,9 @@ void pendingAuthenticationCannotTriggerKmsSigning() {
 }
 ```
 
-Các class/helper là conceptual. **Sự hiện diện của HSM không thay authentication/consent policy**; AS phải kiểm trước khi ký.
+Classes and helpers are conceptual. **Having an HSM does not replace authentication/consent policies**; the AS must enforce them before signing.
 
-### 24.5. Test KMS outage fail closed
+### 24.5. Testing fail-closed behavior on KMS outage
 
 ```java
 @Test
@@ -1492,53 +1492,53 @@ void signTimeoutMustNotFallbackToUnsignedJwt() {
 }
 ```
 
-Đây là model test, không là framework API. Response HTTP từ token endpoint phụ thuộc AS/error contract, nhưng **không có đường nào được phát unsigned/weakly-signed token**.
+This is a model test, not a framework API. The HTTP error returned from the token endpoint depends on your AS error contract, but **no code path may ever emit unsigned or weakly signed tokens**.
 
-## 25. Vận hành: troubleshooting theo tầng
+## 25. Operations: layered troubleshooting
 
-| Dấu hiệu | Khả năng nguyên nhân | Kiểm tra tiếp |
+| Symptom | Likely root cause | Next diagnostic step |
 | --- | --- | --- |
-| AS token endpoint timeout | KMS RPC latency/quota/HSM session capacity | Trace safe request IDs, p95/p99 sign latency |
-| KMS `Sign` trả 403 | Workload identity/key policy sai, key disabled | Audit policy/principal/key state |
-| KMS `Sign` trả signature nhưng RS 401 | Wrong `kid`, wrong alg, JWKS chưa publish, hash mode/scheme | Local verify exact JWS input with trusted public key |
-| RS 401 chỉ với ES256 | KMS trả ASN.1 DER, JOSE cần raw R||S | Review JOSE adapter encoding |
-| RS 401 sau planned rotation | Old/new public keys chưa phân phối đồng bộ | JWKS caching và signer key mapping |
-| JWT signature OK nhưng RS 401 | Wrong issuer/aud/type/expiry | Claims/validator/security profile |
-| JWT signature OK nhưng RS 403 | Thiếu scope hoặc resource-level policy | Grants/tenant ownership |
-| Revoke JWT nhưng RS vẫn 200 | Stateless validation, cache hoặc AS state trễ | Revocation-aware RS architecture |
-| HSM key “non-exportable” nhưng PEM xuất hiện | Key origin/backup/driver/config khác claim | Custody/key-policy incident review |
-| KMS signing count không khớp AS issues | Signing oracle, retries, audit gaps | Correlation records và IAM |
-| DR restore làm token cũ active | Grant/refresh/revocation state restore lỗi | State consistency, immutable version |
-| API gateway trusted header bị giả | External headers chưa strip, backend trust sai | mTLS/proxy boundary và ingress policy |
+| AS token endpoint timeouts | KMS RPC latency/quotas/HSM session capacity | Trace safe request IDs, p95/p99 sign latency |
+| KMS `Sign` returns 403 | Wrong workload identity/key policy, disabled key | Audit policy/principal/key state |
+| KMS `Sign` returns signature, RS returns 401 | Wrong `kid`, wrong alg, JWKS unpublished, wrong hash mode/scheme | Locally verify exact JWS input against trusted public key |
+| RS 401 only for ES256 | KMS returned ASN.1 DER; JOSE requires raw R\|\|S | Review JOSE adapter encoding |
+| RS 401 after planned rotation | Old/new public keys not propagated synchronously | Check JWKS caching and signer key mapping |
+| JWT signature OK, RS returns 401 | Wrong issuer/aud/type/expiry | Check claims, validators, and security profile |
+| JWT signature OK, RS returns 403 | Missing scope or resource-level policy failure | Check grants and tenant ownership |
+| Token revoked, RS still returns 200 | Stateless validation, stale cache, or AS state lag | Check revocation-aware RS architecture |
+| HSM key "non-exportable" yet PEM surfaces | Key origin/backup/driver/config diverged from claims | Launch custody/key-policy incident review |
+| KMS sign count mismatches AS issuances | Signing oracle, retries, audit gaps | Inspect correlation records and IAM |
+| DR restore reactivates old tokens | Grant/refresh/revocation state restored inconsistently | Verify state consistency and immutable versions |
+| API gateway trusted headers spoofed | External headers not stripped; misconfigured backend trust | Enforce mTLS/proxy boundaries and ingress policy |
 
-### 25.1. Không debug bằng cách in token/key
+### 25.1. Do not debug by printing tokens or keys
 
-Trong một sự cố, không bật indiscriminate HTTP wire dumps chứa:
+During an incident, never enable indiscriminate HTTP wire dumps capturing:
 
-- `Authorization: Bearer ...`, Basic introspection credentials.
-- OAuth authorization codes/PKCE verifier/client secret.
-- Raw refresh tokens, raw ID tokens hoặc JWT signing input claims chứa PII.
-- HSM PIN, PKCS#11 session secrets, KMS access keys.
-- Private signing material, unwrapped DEKs hoặc JWE plaintext.
+- `Authorization: Bearer ...` or Basic introspection credentials.
+- OAuth authorization codes, PKCE verifiers, or client secrets.
+- Raw refresh tokens, raw ID tokens, or JWT signing inputs containing PII.
+- HSM PINs, PKCS#11 session secrets, or KMS access keys.
+- Private signing material, unwrapped DEKs, or JWE plaintext.
 
-Thay bằng **safe correlation ID**, key ID đã chuẩn hóa, algorithm, HTTP status, KMS error category, signing duration, issuer/client/resource references và approved redaction.
+Instead, log **safe correlation IDs**, standardized key IDs, algorithms, HTTP statuses, KMS error categories, signing durations, issuer/client/resource references, and approved redactions.
 
-### 25.2. Tối ưu hiệu năng không được đổi trust
+### 25.2. Performance optimizations must not weaken trust
 
-Các tối ưu an toàn hơn:
+Safer optimizations:
 
-- Cache **public JWKS** tại RS có TTL/invalidation.
-- Pre-publish key mới và warm verifier caches trước rotation.
-- Batching/connection reuse theo SDK/HSM capabilities.
-- Giảm các token grants không cần thiết/thiết kế token TTL hợp lý.
-- Dùng RS local signature verification thay remote KMS verification cho mỗi API request khi profile cho phép.
-- Điều chỉnh KMS quota/capacity/regions, không dùng weak signer fallback.
+- Cache **public JWKS** at RS with bounded TTL and invalidation.
+- Pre-publish new keys and warm verifier caches prior to rotation.
+- Use connection reuse/batching within SDK/HSM limits.
+- Eliminate unnecessary token grants and pick sensible token TTLs.
+- Perform local RS signature verification rather than remote KMS verification per API call where profile permits.
+- Scale KMS quotas/capacity/regions rather than adding a weak fallback signer.
 
-Không tối ưu bằng cách **tắt signature validation, cho mọi audience, giữ raw private PEM trong RS** hoặc bỏ revoke checks khi security policy yêu cầu.
+Never optimize by **disabling signature checks, allowing wildcard audiences, copying raw private PEMs into RSs**, or bypassing revocation checks required by security policy.
 
-## 26. Câu chuyện thiết kế: hai kiến trúc đối lập
+## 26. Design story: two contrasting architectures
 
-### 26.1. Anti-pattern: mọi service có private key
+### 26.1. Anti-pattern: every service holds the private key
 
 ```mermaid
 flowchart TD
@@ -1550,15 +1550,15 @@ flowchart TD
     OPS --> R3
 ```
 
-Nhược điểm:
+Drawbacks:
 
-1. Một RS compromise có thể lộ private signing key.
-2. Rotation phải đồng bộ secret trên mọi node; dễ giữ key cũ.
-3. Backup/CI/logs xuất hiện nhiều nơi có plaintext key.
-4. Không tách quyền phát token khỏi quyền xác minh.
-5. Khó audit service nào ký token mới.
+1. Compromising one RS can expose the private signing key.
+2. Rotation requires synchronizing secrets across every node, encouraging stale key retention.
+3. Backups, CI, and logs accumulate plaintext keys in multiple places.
+4. No separation between token issuance and token verification privilege.
+5. Auditing which service minted a token becomes difficult.
 
-### 26.2. Hướng khuyến nghị: AS duy nhất có ký, RS chỉ xác minh
+### 26.2. Recommended pattern: only AS signs, RS only verifies
 
 ```mermaid
 flowchart LR
@@ -1573,37 +1573,37 @@ flowchart LR
     JWKS -->|Public keys only| R2
 ```
 
-Ưu điểm: AS tập trung issuance policy và quyền `Sign`; RS không giữ private key; rotation/public trust có thể quản lý rõ. Nhưng thiết kế vẫn cần:
+Advantages: the AS centralizes issuance policy and `Sign` privileges; RSs hold no private keys; rotation and public trust can be managed cleanly. Still, the design must address:
 
-- Cách chặn signer oracle.
-- Rate/latency/availability của KMS/HSM.
-- JWKS integrity và đúng `kid`/algorithm.
-- Audience/scope/tenant/resource authorization.
-- Revocation state và token theft defenses.
-- Cross-region DR và non-exportability assurance.
+- Preventing signing oracles.
+- KMS/HSM rate limits, latency, and availability.
+- JWKS integrity and exact `kid`/algorithm matching.
+- Audience, scope, tenant, and resource authorization.
+- Revocation state and token theft defenses.
+- Cross-region DR and non-exportability assurance.
 
-## 27. Bài thực hành và tình huống
+## 27. Exercises and scenarios
 
-### Bài A — Phân biệt HSM và KMS
+### Exercise A — Distinguishing HSM and KMS
 
-Một manager nói: “Chúng ta đã mua KMS nên chắc chắn không cần HSM và private key luôn ở phần cứng đã chứng nhận.” Hãy phân tích **hai giả định** sai có thể có, và danh sách evidence cần thu thập từ provider/key configuration.
+A manager says: "We bought a KMS, so we definitely don't need an HSM and our private keys are always in certified hardware." Analyze **two potentially false assumptions** here and list the evidence you need from the provider and key configuration.
 
-### Bài B — Quyền `Sign` lạm dụng
+### Exercise B — Abuse of `Sign` permission
 
-Private key K1 trong non-exportable HSM. Attacker lấy được workload credential có quyền `Sign(K1)`. Họ không xuất được private key nhưng có thể gọi service ký raw input. Đây có phải sự cố nghiêm trọng không? Thiết kế IAM, token-issuance gateway, audit reconciliation và incident response.
+Private key K1 sits inside a non-exportable HSM. An attacker compromises a workload credential allowed to call `Sign(K1)`. They cannot export the private key, yet can call the service to sign raw inputs. Is this a serious incident? Design IAM controls, a token-issuance gateway, audit reconciliation, and incident response.
 
-### Bài C — AS/RS separation
+### Exercise C — AS/RS separation
 
-AS phát JWT PS256 cho ba RS. Một đề xuất cho mọi RS đọc cùng RSA private PEM để “kiểm nhanh hơn”. Hãy giải thích:
+An AS issues PS256 JWTs for three RSs. Someone proposes letting all RSs read the same RSA private PEM to "verify faster." Explain:
 
-1. Public key đủ để verify tại sao?
-2. Blast radius khi một RS bị compromise?
-3. KMS/HSM ký ở AS và JWKS ở RS bảo vệ ranh giới nào?
-4. Tại sao vẫn cần `iss`/`aud`/scope/resource policy?
+1. Why is the public key sufficient to verify?
+2. What is the blast radius if one RS is compromised?
+3. What boundary does KMS/HSM signing at the AS plus JWKS at RS protect?
+4. Why are `iss`/`aud`/scope/resource policies still required?
 
-### Bài D — Chọn giải pháp
+### Exercise D — Choosing a solution
 
-Một tổ chức yêu cầu:
+An organization requires:
 
 ```text
 JWT signing: 300 token/s peak
@@ -1615,11 +1615,11 @@ Compliance: named approved crypto boundary (verify exact certification)
 Budget: limited operations team
 ```
 
-Hãy thiết kế **bảng đánh giá** managed KMS, dedicated HSM hoặc combined service. Không kết luận chỉ từ tên vendor; đề xuất POC đo latency, quotas, algorithm/assurance, failover, IAM, JWKS rotation và TCO.
+Design an **evaluation matrix** comparing managed KMS, dedicated HSM, and hybrid services. Do not pick based on vendor name alone; propose a POC measuring latency, quotas, algorithm/assurance support, failover, IAM, JWKS rotation, and TCO.
 
-### Bài E — Kiểm dữ liệu được ký
+### Exercise E — Verifying what gets signed
 
-AS tạo:
+The AS constructs:
 
 ```text
 protected_header = Base64URL({"alg":"PS256","kid":"K1","typ":"at+jwt"})
@@ -1627,249 +1627,249 @@ payload = Base64URL({"iss":"https://id.example.test","aud":"orders-api",...})
 signing_input = ASCII(protected_header + "." + payload)
 ```
 
-KMS có chế độ **RAW** tự hash và **DIGEST** nhận SHA-256 digest. Hãy mô tả hai cách đúng để tạo signature PS256 mà không double hash, và vì sao RSA-PSS parameters cần match JWA. Không tự đổi chữ ký `alg=RS256` để “thử”.
+KMS supports **RAW** mode (provider hashes) and **DIGEST** mode (accepts a SHA-256 digest). Describe both valid ways to produce a PS256 signature without double-hashing, and explain why RSA-PSS parameters must match JWA. Do not switch to `alg=RS256` just to "test."
 
-### Bài F — ES256 DER và JOSE
+### Exercise F — ES256 DER vs JOSE
 
-KMS ký P-256 rồi trả ASN.1 DER signature, nhưng RS verify JWS ES256 compact thất bại. Cần chuyển đổi gì? Vì sao không cắt 64 bytes ngẫu nhiên? Viết negative tests với `r`/`s` padding và signature length.
+KMS signs with P-256 and returns an ASN.1 DER signature, causing compact JWS ES256 verification at the RS to fail. What conversion is required? Why must you never blindly slice 64 bytes? Write negative tests covering `r`/`s` zero-padding and signature length.
 
-### Bài G — Đổi `kid` sai
+### Exercise G — `kid` mismatch
 
-AS header `kid=K1` nhưng KMS alias `current` đã trỏ K2. RS chỉ có trusted K1/K2 public keys và verify thất bại. Hãy thiết kế **atomic signer/key mapping**, prepublish, canary và version pinning.
+The AS sets header `kid=K1`, while KMS alias `current` now points to K2. RS only trusts public keys K1 and K2 and verification fails. Design **atomic signer/key mapping**, prepublishing, canary rollouts, and version pinning.
 
-### Bài H — Planned rotation
+### Exercise H — Planned rotation
 
-Access JWT max TTL 15 phút, JWKS cache TTL 5 phút, hai regions và clock skew được phép nhỏ. Hãy lập trình tự **K2 prepublish → switch sign → verify overlap K1/K2 → retire K1** và định nghĩa test ở mọi region. Không tự suy “chờ đúng 15 phút là đủ” khi còn cache/offline consumers/clock differences.
+Access JWT max TTL is 15 minutes, JWKS cache TTL is 5 minutes across two regions with small permitted clock skew. Map out the sequence **prepublish K2 -> switch signing -> K1/K2 verify overlap -> retire K1** and define tests across every region. Do not assume "waiting exactly 15 minutes is enough" while caches, offline consumers, and clock skew exist.
 
-### Bài I — Emergency compromise
+### Exercise I — Emergency compromise
 
-K1 private bytes bị lộ, KMS K1 bị disable nhưng RS vẫn cache K1 public. Token giả do attacker ký vẫn có thể qua RS ở trường hợp nào? Lập runbook emergency distrust, cache invalidation, reissuance/revocation và monitoring.
+K1's private bytes leaked; KMS key K1 is disabled, yet RS still caches K1 public. Under what conditions can forged tokens signed by the attacker still pass RS checks? Draft a runbook for emergency distrust, cache invalidation, reissuance/revocation, and monitoring.
 
-### Bài J — Token access vs refresh
+### Exercise J — Access vs refresh tokens
 
-Một kiến trúc dùng HSM ký access JWT nhưng refresh token là opaque random string lưu raw trong DB. Hãy xác định:
+An architecture uses an HSM to sign access JWTs while opaque random refresh tokens are stored raw in a database. Identify:
 
-- Rủi ro của raw refresh token storage/logs.
-- Token digest/lookup HMAC hoặc encryption at rest.
-- Rotation, family state và reuse detection.
-- Tại sao HSM ký JWT **không tự thu hồi refresh token**.
+- Risks of raw refresh token storage and logging.
+- Token digest/lookup HMAC vs encryption at rest.
+- Rotation, family state, and reuse detection.
+- Why signing JWTs in an HSM **does not revoke refresh tokens**.
 
-### Bài K — Envelope encryption
+### Exercise K — Envelope encryption
 
-Một KMS `GenerateDataKey` trả plaintext DEK và encrypted DEK. Hãy vẽ data flow mã hóa DB bằng AES-GCM và giải thích vì sao DEK **vẫn nằm trong memory** dù KEK non-exportable; cần key/nonce uniqueness, AAD và data-key lifecycle.
+KMS `GenerateDataKey` returns both a plaintext DEK and an encrypted DEK. Diagram the AES-GCM DB encryption flow and explain why the DEK **still enters application memory** despite a non-exportable KEK; specify key/nonce uniqueness, AAD, and data-key lifecycle controls.
 
-### Bài L — Client assertion
+### Exercise L — Client assertions
 
-Một OAuth confidential client dùng `private_key_jwt`, private key nằm trong client-owned HSM. AS có cần quyền `Sign` trên client key không? AS xác minh assertions bằng key nào? Cần kiểm `iss`/`sub`/`aud`/`exp`/`jti` và client registered algorithm ra sao?
+A confidential OAuth client uses `private_key_jwt`, keeping its private key in a client-owned HSM. Does the AS need `Sign` permission on the client's key? Which key does the AS use to verify assertions? How must `iss`/`sub`/`aud`/`exp`/`jti` and the client's registered algorithm be validated?
 
-### Bài M — DPoP và KMS
+### Exercise M — DPoP and KMS
 
-Client muốn dùng remote KMS mỗi HTTP request để ký DPoP. Thảo luận key custody, p95 latency, client attestation, key thumbprint binding, `htu`/`htm`/`ath`/`jti`/nonce/replay và rotation. Vì sao một proof ký hợp lệ **vẫn có thể bị RS từ chối**?
+A client wants to call a remote KMS on every HTTP request to sign DPoP proofs. Discuss key custody, p95 latency, client attestation, key thumbprint binding, `htu`/`htm`/`ath`/`jti`/nonce/replay defenses, and rotation. Why can a validly signed proof **still be rejected by RS**?
 
-### Bài N — Compliance verification
+### Exercise N — Compliance verification
 
-Provider nói “HSM-backed FIPS compliant”. Hãy liệt kê thông tin cần kiểm: exact module/version/mode, key type/approved operation, tenant isolation, import/export, custody, audit, region, SLA và evidence. Vì sao chứng nhận module không chứng minh AS scope/consent policy?
+A provider advertises "HSM-backed FIPS compliant." List what you must verify: exact module/version/mode, key types/approved operations, tenant isolation, import/export, custody, auditing, region, SLA, and documentary evidence. Why does module certification not prove AS scope/consent policies are enforced?
 
-### Bài O — Failover race
+### Exercise O — Failover race
 
-Region A KMS lỗi; AS chuyển sang K2 region B. Node AS-1 đã cập nhật `kid=K2`; node AS-2 vẫn ghi `kid=K1` trong header khi gọi signing key mới. Hãy thiết kế integration tests phát hiện mismatch, transaction-level signer config pin và rollout coordination.
+Region A KMS fails; the AS fails over to K2 in Region B. Node AS-1 updates to `kid=K2`, while node AS-2 still emits `kid=K1` in headers while calling the new signing key. Design integration tests to catch this mismatch, transaction-level signer config pinning, and rollout coordination.
 
-### Bài P — KMS signing oracle
+### Exercise P — KMS signing oracle
 
-Số `KMS.Sign` thành công trong 1 giờ là 10.000, còn AS issuance audit chỉ có 2.000 approved tokens. Đề xuất cách điều tra **không kết luận ngay compromise**: retry/amplification, audit delay, authorized non-token uses, malicious Sign principal, duplicate recording, keys shared purposes.
+Successful `KMS.Sign` calls hit 10,000 in an hour while AS issuance audits record only 2,000 approved tokens. Outline an investigation plan **without jumping straight to compromise**: retries/amplification, audit lag, authorized non-token uses, malicious `Sign` principals, duplicate recording, and shared-purpose keys.
 
-### Bài Q — Phân loại lỗi API
+### Exercise Q — Classifying API errors
 
-Token ký đúng bằng KMS K1 nhưng RS trả 403. Vì sao không nên đổ lỗi HSM? Hãy phân biệt **signature/key error (401)** với **missing scope/tenant policy (403)** và **KMS signing outage ở AS (issuance error)**.
+A token validly signed by KMS K1 gets a 403 from the RS. Why shouldn't you blame the HSM? Distinguish **signature/key errors (401)** from **missing scope/tenant policy (403)** and **KMS signing outages at the AS (issuance error)**.
 
-### Bài R — Tạo kế hoạch production
+### Exercise R — Production design review
 
-Viết 1 trang design review với **issuer, token types, signing algorithm/key size, key origin, IAM, public JWKS, key rotation, revocation architecture, KMS availability, DR, monitoring, security tests và incident owners**. Đưa ra tiêu chí PASS rõ cho mỗi hạng mục.
+Write a one-page design review covering **issuer, token types, signing algorithm/key size, key origin, IAM, public JWKS, key rotation, revocation architecture, KMS availability, DR, monitoring, security tests, and incident owners**. Define clear PASS criteria for every item.
 
-## 28. Checklist production: HSM/KMS cho token security
+## 28. Production checklist: HSM/KMS for token security
 
-### 28.1. Scope, key purpose và threat model
+### 28.1. Scope, key purpose, and threat model
 
-- [ ] Có **data flow/trust boundary** AS → KMS/HSM → JWKS → RS, client → token endpoint và refresh/revocation state.
-- [ ] Xác định key nào dùng cho **JWT JWS signing, JWE decrypt, envelope encryption, HMAC lookup, client assertion và DPoP/mTLS**.
-- [ ] Không xem HSM và KMS là hai nhãn mutually exclusive; chọn theo custody/IAM/availability/compliance requirements.
-- [ ] Ghi threat model của **private-key leak, `Sign` credential abuse, JWKS key substitution, token theft và business authorization bypass**.
-- [ ] Có documented security strength/key size/algorithm policy cho từng token profile.
-- [ ] Không sử dụng cùng key material cho các purposes ngoài review, không chia dev/test/prod signing keys.
+- [ ] Documented **data flows and trust boundaries**: AS -> KMS/HSM -> JWKS -> RS, client -> token endpoint, and refresh/revocation state.
+- [ ] Defined which keys serve **JWT JWS signing, JWE decryption, envelope encryption, HMAC lookup, client assertions, and DPoP/mTLS**.
+- [ ] HSM and KMS are not treated as mutually exclusive labels; selection matches custody, IAM, availability, and compliance needs.
+- [ ] Threat model covers **private-key leaks, `Sign` credential abuse, JWKS key substitution, token theft, and business authorization bypass**.
+- [ ] Documented cryptographic strength, key size, and algorithm policy per token profile.
+- [ ] No unreviewed key reuse across purposes, and no shared signing keys across dev/test/prod.
 
-### 28.2. Sinh khóa và bảo vệ custody
+### 28.2. Key generation and custody protection
 
-- [ ] Private signing key được sinh trong **approved KMS/HSM** theo yêu cầu key origin/non-exportability.
-- [ ] Kiểm key properties thực tế; không suy từ nhãn “HSM-backed” rằng mọi key non-exportable.
-- [ ] Không commit private PEM, API keys, HSM PIN, refresh token hoặc KMS credentials vào git/CI.
-- [ ] Backup/restore, key import/export và deletion windows có policy, audit, approval.
-- [ ] Chọn RSA modulus/EC curve/HMAC key length đúng JOSE và org security policy.
-- [ ] Đã xác minh provider thực sự hỗ trợ exact algorithms như `PS256`/`ES256` và format output.
-- [ ] Non-exportable key/object attributes, service permissions và administrative paths đã được security review.
+- [ ] Private signing keys are generated inside an **approved KMS/HSM** meeting key origin and non-exportability requirements.
+- [ ] Verified actual key properties; never assumed non-exportability from an "HSM-backed" label.
+- [ ] No private PEMs, API keys, HSM PINs, refresh tokens, or KMS credentials committed to git or CI.
+- [ ] Policies, audits, and approvals exist for backup/restore, key import/export, and deletion windows.
+- [ ] RSA modulus / EC curve / HMAC length complies with both JOSE and organizational security policy.
+- [ ] Verified that the provider genuinely supports exact algorithms like `PS256`/`ES256` and their output formats.
+- [ ] Non-exportable key/object attributes, service permissions, and admin paths passed security review.
 
-### 28.3. IAM và signing operation
+### 28.3. IAM and signing operations
 
-- [ ] Chỉ AS issuer/signer workload được gọi `Sign` trên **đúng key version**.
-- [ ] RS, CI, support accounts, app developers không có production `Sign`/private-key access.
-- [ ] Key policy hạn chế IAM principals, operations, environment và tenant/issuer boundary.
-- [ ] Có separation of duties/approval cho key policies, signer grant, alias mapping và delete.
-- [ ] Signing service không expose arbitrary-input `Sign` cho untrusted callers.
-- [ ] AS kiểm **client authentication, grant, user/MFA/consent, scope, audience** trước khi ký.
-- [ ] Không để user request chọn `alg`, KMS resource path hoặc JOSE `kid` ngoài trusted registry.
-- [ ] Workload identity/temporary credentials được dùng và có rotation/audit.
-- [ ] Audit KMS operations có thể đối chiếu với AS issuance decisions mà không lộ raw token.
+- [ ] Only the AS issuer/signer workload may call `Sign` on the **exact approved key version**.
+- [ ] RSs, CI pipelines, support accounts, and application developers lack production `Sign` or private-key access.
+- [ ] Key policy constrains IAM principals, operations, environments, and tenant/issuer boundaries.
+- [ ] Separation of duties and approvals protect key policies, signer grants, alias mappings, and deletion.
+- [ ] Signing services do not expose arbitrary-input `Sign` APIs to untrusted callers.
+- [ ] AS verifies **client authentication, grant, user/MFA/consent, scope, and audience** prior to signing.
+- [ ] User requests cannot select `alg`, KMS resource paths, or JOSE `kid` outside trusted registries.
+- [ ] Short-lived workload identities/temporary credentials are used, rotated, and audited.
+- [ ] KMS operation audits correlate with AS issuance decisions without exposing raw tokens.
 
 ### 28.4. JOSE/JWKS verification
 
-- [ ] JWS Signing Input được tạo bởi JOSE implementation, đúng bytes và encoding.
-- [ ] KMS RAW vs DIGEST mode được kiểm; không double hash.
-- [ ] RSA-PSS hash/MGF/salt parameters khớp `PS256`; không trộn RS256/PS256.
-- [ ] ECDSA signatures được chuyển DER ↔ JOSE raw R||S khi provider yêu cầu.
-- [ ] Header `kid` ↔ exact immutable key version ↔ public JWK nhất quán.
-- [ ] JWKS public chỉ chứa public keys; không có symmetric secrets/private parameters.
-- [ ] RS lựa chọn JWKS từ **trusted issuer registration**, không tải `jku`/`x5u` tùy ý.
-- [ ] RS pin allowed `alg`, key type, key usage, length/curve và issuer namespace.
-- [ ] RS từ chối `alg=none`, HS↔RSA confusion, wrong curve, untrusted `kid` và unsupported critical headers.
-- [ ] RS kiểm `iss`/`aud`/`typ`/`exp`/`nbf`, scope, tenant và resource-level authorization.
-- [ ] OIDC ID token không được dùng như OAuth access token; refresh token không gửi vào RS.
+- [ ] JWS Signing Input is generated by a JOSE library with exact byte framing and encoding.
+- [ ] KMS RAW vs DIGEST mode is verified; zero double-hashing.
+- [ ] RSA-PSS hash/MGF/salt parameters match `PS256`; no RS256/PS256 mixing.
+- [ ] ECDSA signatures are converted DER <-> JOSE raw `R||S` when required by the provider.
+- [ ] Header `kid` <-> immutable key version <-> public JWK remain consistent.
+- [ ] Public JWKS publishes only public keys; zero symmetric secrets or private key parameters.
+- [ ] RS fetches JWKS solely from **trusted issuer registrations**, never honoring arbitrary `jku`/`x5u` headers.
+- [ ] RS pins allowed `alg`, key type, key usage, key length/curve, and issuer namespace.
+- [ ] RS rejects `alg=none`, HS<->RSA confusion, wrong curves, untrusted `kid`s, and unsupported critical headers.
+- [ ] RS enforces `iss`/`aud`/`typ`/`exp`/`nbf`, scope, tenant, and resource-level authorization.
+- [ ] OIDC ID tokens are not accepted as OAuth access tokens; refresh tokens are never sent to RSs.
 
-### 28.5. Rotation, revoke, storage và crypto agility
+### 28.5. Rotation, revocation, storage, and crypto agility
 
-- [ ] K2 public key được **prepublish** trước khi AS chuyển signing sang K2.
-- [ ] K1 chỉ verify trong bounded overlap khi planned rotation, sau đó retire trust.
-- [ ] Emergency compromise runbook có cách ngừng tin K1 ở **mọi RS/region/cache**.
-- [ ] Token revocation (RFC 7009/introspection/denylist) **không bị nhầm** với key rotation.
-- [ ] AS/RS có cơ chế chống stale grants/refresh replay theo security objective.
-- [ ] Envelope encryption KEK/DEK rõ key custody; plaintext DEK memory risk được quản lý nếu có.
-- [ ] Opaque/refresh token storage có random entropy và digest/encryption strategy đúng mục đích.
-- [ ] Không sử dụng signing key làm DB KEK/DEK hoặc token lookup digest secret.
-- [ ] Khi bỏ algorithm cũ, acceptance window có deadline/no-downgrade tests.
+- [ ] K2 public key is **prepublished** before AS switches signing to K2.
+- [ ] K1 remains verify-only strictly within a bounded planned rotation overlap, then trust is retired.
+- [ ] Emergency compromise runbook can distrust K1 across **all RSs, regions, and caches**.
+- [ ] Token revocation (RFC 7009/introspection/denylist) is **never conflated** with key rotation.
+- [ ] AS/RS enforce defenses against stale grants and refresh replay per security objectives.
+- [ ] Envelope encryption KEK/DEK custody is explicit; plaintext DEK memory exposure is managed if applicable.
+- [ ] Opaque/refresh token storage uses high-entropy randomness and purpose-appropriate digest/encryption strategies.
+- [ ] Signing keys are never reused as DB KEKs/DEKs or token lookup digest secrets.
+- [ ] Old algorithm deprecation windows enforce deadlines and no-downgrade tests.
 
-### 28.6. Availability, resilience và quan sát
+### 28.6. Availability, resilience, and observability
 
-- [ ] Peak/p95/p99 `Sign` latency, throughput/quota, network cost và KMS/HSM capacity đã được đo.
-- [ ] KMS/HSM errors, 403, 429, timeout, unavailable và session exhaustion **fail closed**.
-- [ ] Không có hardcoded/local insecure signer fallback khi key service lỗi.
-- [ ] DR plan bao gồm **signing key, JWKS mapping, AS grant/revoke state, client registrations và audit**.
-- [ ] Multi-region deployment có issuer/key ID consistency và rõ key residency.
-- [ ] Test canary key rotation, cache refresh, key-disabled behavior và approved failover.
-- [ ] Giám sát key policy changes, unexpected `Sign` principals và KMS–issuance audit mismatches.
-- [ ] Logs/APM/CI reports không chứa raw JWT/signing inputs chứa PII, refresh/access tokens, key/PIN/secrets.
-- [ ] Đã chạy unit/component/integration/E2E và security negative tests với test-only keys.
-- [ ] Có owner cho key lifecycle, rotation approval, emergency disable và incident communications.
+- [ ] Peak/p95/p99 `Sign` latency, throughput/quotas, network costs, and KMS/HSM capacity are measured.
+- [ ] KMS/HSM 403s, 429s, timeouts, outages, and session exhaustion **fail closed**.
+- [ ] Zero hardcoded/local insecure signer fallbacks when the key service fails.
+- [ ] DR plan covers **signing keys, JWKS mappings, AS grant/revoke state, client registrations, and audits**.
+- [ ] Multi-region deployments enforce issuer/key ID consistency and explicit key residency.
+- [ ] Canary key rotation, cache refresh, disabled-key handling, and approved failover are tested.
+- [ ] Key policy changes, unexpected `Sign` principals, and KMS–issuance audit mismatches are monitored.
+- [ ] Logs, APM traces, and CI artifacts exclude raw JWTs, PII-bearing signing inputs, refresh/access tokens, keys, PINs, and secrets.
+- [ ] Unit, component, integration, E2E, and security negative tests run using test-only keys.
+- [ ] Named owners exist for key lifecycle, rotation approval, emergency disablement, and incident communication.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-**1. HSM và KMS có phải hai công nghệ luôn loại trừ nhau không?** Không. KMS là lớp quản lý dịch vụ/policy/API, có thể sử dụng HSM để bảo vệ và thực thi khóa.
+**1. Are HSM and KMS always mutually exclusive technologies?** No. A KMS is a service/policy/API management layer that can use an HSM underneath to protect and execute keys.
 
-**2. HSM bảo đảm những gì?** HSM có thể cung cấp protected key operations/hardware boundary theo cấu hình/sản phẩm, nhưng không tự đảm bảo JWT issuer/claims/business authorization đúng.
+**2. What does an HSM guarantee?** Properly configured and operated HSMs provide protected key operations and hardware boundaries, but cannot guarantee correct JWT issuer claims or business authorization.
 
-**3. Một key nằm trong HSM có chắc chắn không xuất được không?** Không mặc định. Phải kiểm key origin, object attributes, export/wrap/backup APIs và assurance theo provider.
+**3. Is any key inside an HSM automatically non-exportable?** Not by default. You must check key origin, object attributes, export/wrap/backup APIs, and provider assurances.
 
-**4. KMS có luôn dùng HSM đạt chứng nhận nhất định không?** Không thể giả định; phải kiểm exact tier/module/mode/certification.
+**4. Does every KMS use an HSM certified to a specific standard?** Never assume so; check exact tiers, modules, modes, and certifications.
 
-**5. KMS key `Sign` và JOSE `kid` có giống nhau không?** Không nhất thiết. Cần trusted registry ánh xạ `kid` tới exact key version và public JWK.
+**5. Are a KMS `Sign` key ID and a JOSE `kid` identical?** Not necessarily. Maintain a trusted registry mapping `kid` to an exact key version and public JWK.
 
-**6. Vì sao RS không nên có quyền `Sign` của AS?** RS chỉ cần xác minh public key; có quyền sign sẽ tăng blast radius khi RS bị compromise.
+**6. Why shouldn't an RS have the AS's `Sign` permission?** An RS only needs to verify with the public key; granting signing rights expands blast radius if an RS is compromised.
 
-**7. Non-exportable key có chống attacker lạm dụng `Sign` không?** Không. Attacker có quyền ký vẫn có thể dùng KMS làm signing oracle.
+**7. Does a non-exportable key prevent an attacker from abusing `Sign`?** No. Anyone holding signing credentials can still abuse KMS as a signing oracle.
 
-**8. KMS kiểm được `scope=orders:read` hợp lệ không?** Không mặc định. AS/application authorization policy phải quyết định claims trước `Sign`.
+**8. Does KMS validate whether `scope=orders:read` is authorized?** Not by default. AS/application authorization policy must establish claims prior to calling `Sign`.
 
-**9. Vì sao JWT signed key K1 cần public JWKS?** Để RS/RP kiểm signature bằng public key do issuer tin cậy công bố mà không cần private key.
+**9. Why does a JWT signed with K1 need a public JWKS?** So RSs/RPs can verify signatures using public keys published by a trusted issuer without holding the private key.
 
-**10. `kid` tự nó chứng minh token do issuer thật ký không?** Không. Nó là selector trong trusted key set; signature/issuer/audience vẫn phải kiểm.
+**10. Does `kid` alone prove a token was signed by the true issuer?** No. It is only a selector inside a trusted key set; signature, issuer, and audience must still be verified.
 
-**11. Có nên tải `jku` bất kỳ từ JWT chưa verify không?** Không. Có nguy cơ key substitution/SSRF và token exfiltration.
+**11. Should an RS fetch arbitrary `jku` URLs from unverified JWTs?** No. That introduces key substitution, SSRF, and token exfiltration risks.
 
-**12. `PS256` nghĩa là gì?** RSA-PSS với SHA-256 và các PSS parameters theo JWA.
+**12. What does `PS256` mean?** RSA-PSS using SHA-256 and JWA-specified PSS parameters.
 
-**13. KMS RAW vs DIGEST khác nhau ở đâu?** RAW thường để provider hash thông điệp; DIGEST đòi digest đã tính theo profile. Dùng sai gây double hash/mismatch.
+**13. How do KMS RAW and DIGEST modes differ?** In RAW mode the provider hashes the message; in DIGEST mode the caller supplies a precomputed profile-matching digest. Mixing them causes double hashing or mismatches.
 
-**14. Vì sao ECDSA KMS signature DER cần chuyển sang JOSE?** JWS ECDSA yêu cầu raw R||S có chiều dài cố định, không phải ASN.1 DER thông thường.
+**14. Why must a DER-encoded ECDSA signature from KMS be converted to JOSE?** JWS ECDSA specifies fixed-length raw `R||S` encoding rather than standard ASN.1 DER.
 
-**15. RSA-2048 và RSA-3072 có cùng classical strength không?** Không. RSA-2048 thường xấp xỉ 112 bit, RSA-3072 xấp xỉ 128 bit theo cách ước lượng truyền thống.
+**15. Do RSA-2048 and RSA-3072 provide the same classical strength?** No. RSA-2048 corresponds roughly to 112 bits of classical strength, while RSA-3072 corresponds roughly to 128 bits under standard estimates.
 
-**16. HMAC HS256 có cần HSM không?** Có thể dùng hardware/managed symmetric keys theo threat model, nhưng cần secret ≥256 bit có entropy tốt; nhiều RS cùng giữ secret có signing privilege.
+**16. Does HMAC HS256 require an HSM?** Hardware/managed symmetric keys can be used per threat model, provided the secret has ≥256 bits of true entropy; remember that any RS holding the secret can also sign.
 
-**17. KMS có thể giúp opaque token theo cách nào?** Bảo vệ token store/lookup HMAC keys/data-encryption keys và secrets; không bắt buộc tạo JWT signing key cho opaque token.
+**17. How can KMS help with opaque tokens?** Protecting token store/lookup HMAC keys, data-encryption keys, and service secrets; asymmetric JWT signing keys are not required for opaque tokens.
 
-**18. KMS encryption có tự bảo vệ refresh token khỏi replay không?** Không. Refresh token cần rotation, reuse detection, grant/family state và revocation.
+**18. Does KMS encryption alone protect refresh tokens from replay?** No. Refresh tokens require rotation, reuse detection, grant/family state, and revocation.
 
-**19. Envelope encryption có đảm bảo plaintext DEK không bao giờ ra RAM không?** Không. Một số APIs trả plaintext DEK cho workload; cần threat model và memory/key lifecycle.
+**19. Does envelope encryption guarantee plaintext DEKs never enter RAM?** No. Many APIs return plaintext DEKs to the workload; address that in your threat model and key/memory lifecycle.
 
-**20. KMS KEK và JWT signing private key dùng chung được không?** Không nên; key purposes và blast radius khác nhau.
+**20. Can a KMS KEK and a JWT signing private key be shared?** They should not; key purposes and blast radii are distinct.
 
-**21. AS key K1 bị disable, JWT giả ký bằng leaked K1 còn có thể được RS nhận không?** Có nếu RS vẫn trust public K1; phải emergency invalidate verifier trust.
+**21. If AS key K1 is disabled in KMS, can RS still accept tokens forged with a leaked K1?** Yes, if RS still trusts public K1; you must execute emergency verifier distrust.
 
-**22. Planned rotation nên làm gì trước khi AS ký K2?** Prepublish public K2 vào trusted JWKS và bảo đảm verifiers có thể nhận K2.
+**22. What must happen before AS switches signing to K2 in a planned rotation?** Prepublish public K2 to the trusted JWKS and verify verifiers can resolve K2.
 
-**23. Key rotation có thay revocation của một token không?** Không. Rotation ảnh hưởng key trust; per-token/grant revoke là trạng thái khác.
+**23. Does key rotation replace individual token revocation?** No. Rotation manages key trust; per-token or grant revocation tracks authorization state.
 
-**24. Vì sao alias `current` có thể gây lỗi?** Nếu alias trỏ K2 trong khi JWT header vẫn ghi `kid=K1`, signature và public key selection sẽ lệch.
+**24. Why can a mutable `current` alias cause bugs?** If the alias shifts to K2 while JWT headers still carry `kid=K1`, signature verification and public key selection diverge.
 
-**25. KMS `Sign` timeout có nên fallback HS256 local không?** Không nếu chưa được security policy phê duyệt; đây là cryptographic downgrade.
+**25. Should KMS `Sign` timeouts fall back to local HS256?** Not unless explicitly approved by security policy; otherwise it is a cryptographic downgrade.
 
-**26. Một lỗi KMS ở AS có buộc RS ngừng verify JWT cũ không?** Không nhất thiết. RS có thể verify bằng trusted cached public keys, nhưng cần key compromise/expiry/revocation policy.
+**26. Does a KMS outage at the AS force RSs to stop verifying existing JWTs?** Not necessarily. RSs can keep verifying with cached trusted public keys, subject to compromise, expiry, and revocation policies.
 
-**27. Mục tiêu của DR không chỉ là khôi phục key vì sao?** Còn phải khôi phục issuer/client registrations, grant/revoke state, refresh family, JWKS mapping và trust policies.
+**27. Why is DR more than recovering the key material?** You must also restore issuer/client registrations, grant/revocation state, refresh families, JWKS mappings, and trust policies.
 
-**28. Chứng nhận FIPS của cryptographic module có chứng minh API không lộ dữ liệu tenant khác không?** Không. Business authorization và OAuth claims policy nằm ở các tầng khác.
+**28. Does FIPS certification on a crypto module prove an API won't leak another tenant's data?** No. Business authorization and OAuth claims policies live at higher layers.
 
-**29. Có thể dùng KMS như một signing oracle mà không leak private key không?** Có nếu key policy cấp `Sign` quá rộng hoặc signer service nhận arbitrary input.
+**29. Can KMS act as a signing oracle without leaking private keys?** Yes, if key policies grant `Sign` too broadly or a signer service signs arbitrary inputs.
 
-**30. Test IAM `Sign` deny bằng mock có đủ không?** Không. Phải có integration test với key/principal/policy sandbox thật.
+**30. Is mocking IAM `Sign` denials in unit tests sufficient?** No. You must run integration tests against real test keys, principals, and deployed sandbox policies.
 
-**31. Vì sao không log JWS Signing Input?** Nó chứa protected header và base64url claims, có thể gồm subject, tenant/PII hoặc thông tin nhạy cảm.
+**31. Why shouldn't JWS Signing Inputs be logged?** They contain the protected header and base64url claims, which may include subjects, tenants, PII, or sensitive context.
 
-**32. AS có được phát JWT khi user còn MFA pending nếu HSM ký đúng không?** Không. Authentication/authorization assurance gate phải hoàn tất trước issuance.
+**32. May the AS issue a JWT while MFA is still pending just because the HSM signed cleanly?** No. Authentication and authorization assurance gates must pass before issuance.
 
-**33. OIDC ID token, OAuth access token và client assertion có thể cùng dùng một key không?** Tùy provider/policy nhưng vẫn cần token purpose/issuer/audience/claim separation; tách key khi risk yêu cầu.
+**33. Can OIDC ID tokens, OAuth access tokens, and client assertions share one key?** Depending on provider/policy, tokens still require purpose, issuer, audience, and claim separation; separate keys when risk warrants.
 
-**34. DPoP proof key có giống AS token-signing key không?** Không. DPoP là sender/client-held key, phục vụ request binding; AS key thuộc issuer.
+**34. Is a DPoP proof key the same as an AS token-signing key?** No. DPoP uses a client-held sender key for request binding; AS keys belong to the issuer.
 
-**35. Vấn đề chính của một RS nhận token K2 nhưng chưa có public K2 là gì?** JWKS/rotation propagation gap, không phải JWT claims tự sai.
+**35. What causes an RS to reject a valid K2 token when it lacks public K2?** A JWKS/rotation propagation gap, not invalid JWT claims.
 
-**36. Nếu RS trả 403 với token ký đúng KMS, có phải HSM lỗi?** Không nhất thiết. Có thể do scope/resource/tenant authorization.
+**36. If RS returns 403 on a valid KMS-signed token, is the HSM broken?** Not necessarily; it typically indicates missing scopes or resource/tenant authorization policy denial.
 
-**37. Vì sao cần đối chiếu KMS Sign operations với AS issuance?** Để phát hiện ký ngoài đường issuance approved, abuse hoặc audit gaps.
+**37. Why reconcile KMS Sign operations against AS issuance logs?** To spot unauthorized signing outside approved issuance flows, abuse, or audit blind spots.
 
-**38. Khi chọn HSM/KMS, yếu tố nào ngoài bảo mật phải đo?** Algorithm support, p95/p99 latency, quota/throughput, HA/DR, operational skills, region, TCO và compliance.
+**38. Beyond security, what must be measured when choosing HSM vs KMS?** Algorithm support, p95/p99 latency, quotas/throughput, HA/DR, operational skills, residency/region, TCO, and compliance.
 
-**39. Managed KMS phù hợp mọi sovereignty requirements không?** Không. Cần xác minh key residency, replicas, service controls và hợp đồng.
+**39. Does a managed KMS satisfy every data sovereignty requirement?** No. Verify key residency, replication boundaries, service controls, and contractual terms.
 
-**40. Thành công cuối cùng của một kiến trúc HSM/KMS là gì?** Key được tạo/giữ/dùng đúng purpose và quyền; chỉ AS phát token hợp lệ, RS verify/authorize đúng; rotation, revocation, outage và compromise được chặn/khôi phục theo policy.
+**40. What defines success for an HSM/KMS architecture?** Keys are created, held, and used strictly for their intended purposes and roles; only the AS mints valid tokens while RSs verify and authorize properly; and rotation, revocation, outages, and compromises are contained and recovered per policy.
 
-## 30. Tài liệu tiêu chuẩn và hướng dẫn tham khảo
+## 30. Standards and reference documentation
 
-Các tài liệu dưới đây giúp tra cứu nguyên tắc, nhưng **không thay hướng dẫn phiên bản cụ thể của KMS/HSM provider**:
+These references explain foundational principles, **not a substitute for version-specific guidance from your KMS/HSM provider**:
 
-- **OASIS PKCS #11 Cryptographic Token Interface:** API/object attributes, key operations, sessions và tích hợp phần cứng cryptographic tokens.
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management:** key management lifecycle, strength, key usage, recovery và policy.
-- **NIST SP 800-131A — Transitioning the Use of Cryptographic Algorithms and Key Lengths:** migration/key strength considerations.
-- **NIST SP 800-38D — Recommendation for Block Cipher Modes of Operation: GCM and GMAC:** AEAD, IV/nonce uniqueness và authentication tag.
-- **FIPS 140-3 — Security Requirements for Cryptographic Modules:** đánh giá module cryptographic boundary và assurance trong phạm vi chứng nhận cụ thể.
-- **RFC 7515 — JSON Web Signature (JWS):** protected header, signing input và signature verification.
-- **RFC 7516 — JSON Web Encryption (JWE):** CEK, content encryption, key management và compact serialization.
-- **RFC 7517 — JSON Web Key (JWK):** JWK/JWKS, `kid`, `kty`, key use và operations.
-- **RFC 7518 — JSON Web Algorithms (JWA):** HS/RS/PS/ES, modulus/key requirements và JOSE signature encoding.
-- **RFC 7519 — JSON Web Token (JWT):** token structure và registered claims.
-- **RFC 8037 — CFRG Elliptic Curve Algorithms for JOSE:** EdDSA/OKP keys trong JOSE.
-- **RFC 7638 — JSON Web Key Thumbprint:** stable public key identification và các ứng dụng key binding.
-- **RFC 8725 — JWT Best Current Practices:** key trust, algorithm confusion, token typing và validation best practices.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `at+jwt`, `iss`, `aud`, `scope` và RS validation.
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** grants, token endpoint, client authentication, scope.
-- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft, refresh rotation, protected grants và OAuth security guidelines.
-- **RFC 7009 — OAuth 2.0 Token Revocation:** revoke access/refresh token và grant semantics theo AS.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** `active`, caller authentication và token-state lookup.
-- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** client JWT assertions và registered key trust.
-- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** TLS client identity và sender constraints.
-- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-held signing key, proof JWT và request binding.
-- **OpenID Connect Core 1.0 / Discovery 1.0:** ID token, issuer/client validation, JWKS/discovery và OP/RP roles.
-- **OWASP Key Management Cheat Sheet:** key generation/storage/distribution/rotation, access controls và secure operational practices.
-- **OWASP JSON Web Token Cheat Sheet:** JWT signing/verification, storage, key policies, token theft và algorithm confusion.
-- **Spring Security OAuth2 Resource Server documentation:** JWT/opaque introspection, issuer/audience/claims validation và scope authorization.
-- **Spring Authorization Server documentation:** token issuance/authorization persistence, JWKSource/token customizers và extension points.
-- **Nimbus JOSE + JWT documentation:** JWS/JWE/JWK/JWKS, key selection, signer/verifier interfaces và JOSE signature encoding.
+- **OASIS PKCS #11 Cryptographic Token Interface:** API/object attributes, key operations, sessions, and hardware cryptographic token integration.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management:** key management lifecycle, strength, key usage, recovery, and policy.
+- **NIST SP 800-131A — Transitioning the Use of Cryptographic Algorithms and Key Lengths:** algorithm migration and key strength guidance.
+- **NIST SP 800-38D — Recommendation for Block Cipher Modes of Operation: GCM and GMAC:** AEAD, IV/nonce uniqueness, and authentication tags.
+- **FIPS 140-3 — Security Requirements for Cryptographic Modules:** evaluating module cryptographic boundaries and assurance within certified scope.
+- **RFC 7515 — JSON Web Signature (JWS):** protected headers, signing inputs, and signature verification.
+- **RFC 7516 — JSON Web Encryption (JWE):** CEKs, content encryption, key management, and compact serialization.
+- **RFC 7517 — JSON Web Key (JWK):** JWK/JWKS, `kid`, `kty`, key use, and operations.
+- **RFC 7518 — JSON Web Algorithms (JWA):** HS/RS/PS/ES, modulus/key rules, and JOSE signature encoding.
+- **RFC 7519 — JSON Web Token (JWT):** token structure and registered claims.
+- **RFC 8037 — CFRG Elliptic Curve Algorithms for JOSE:** EdDSA/OKP keys in JOSE.
+- **RFC 7638 — JSON Web Key Thumbprint:** deterministic public key identification and key binding uses.
+- **RFC 8725 — JWT Best Current Practices:** key trust, algorithm confusion, token typing, and validation practices.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** `at+jwt`, `iss`, `aud`, `scope`, and RS validation.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** grants, token endpoint, client authentication, and scopes.
+- **RFC 9700 — Best Current Practice for OAuth 2.0 Security:** token theft, refresh rotation, protected grants, and OAuth security guidelines.
+- **RFC 7009 — OAuth 2.0 Token Revocation:** revoking access/refresh tokens and grant semantics at the AS.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` status, caller authentication, and token-state lookup.
+- **RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants:** client JWT assertions and registered key trust.
+- **RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens:** TLS client identity and sender constraints.
+- **RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP):** sender-held signing keys, proof JWTs, and request binding.
+- **OpenID Connect Core 1.0 / Discovery 1.0:** ID tokens, issuer/client validation, JWKS/discovery, and OP/RP roles.
+- **OWASP Key Management Cheat Sheet:** key generation/storage/distribution/rotation, access controls, and secure operations.
+- **OWASP JSON Web Token Cheat Sheet:** JWT signing/verification, storage, key policies, token theft, and algorithm confusion.
+- **Spring Security OAuth2 Resource Server documentation:** JWT/opaque introspection, issuer/audience/claims validation, and scope authorization.
+- **Spring Authorization Server documentation:** token issuance, authorization persistence, `JWKSource`/token customizers, and extension points.
+- **Nimbus JOSE + JWT documentation:** JWS/JWE/JWK/JWKS, key selection, signer/verifier interfaces, and JOSE signature encoding.
 
-**Kết luận:** **HSM và KMS không phải câu hỏi chọn một cách máy móc**. HSM cung cấp **cryptographic hardware boundary** khi được cấu hình/vận hành đúng; KMS cung cấp **key lifecycle, IAM, API, audit và availability**, đôi khi dựa trên chính HSM. Với OAuth 2.0/OIDC, kiến trúc tốt thường để **AS giữ quyền ký trên private key non-exportable qua KMS/HSM**, phát public JWK/JWKS từ issuer đáng tin để **RS chỉ xác minh**. Nhưng **key custody không thay claim/authorization policy**: token vẫn phải qua `iss`, `aud`, `typ`, `exp`, `scope`, client/tenant/resource, sender binding và revocation khi được yêu cầu. Chọn giải pháp bằng threat model, kiểm algorithm/assurance, hạn chế `Sign` như một đặc quyền nhạy cảm, quản trị aliases/kid và rotation nhất quán, đo KMS latency/HA, kiểm DR và có runbook emergency distrust khi khóa bị lộ. Khi làm đúng, KMS/HSM trở thành **một lớp kiểm soát đáng tin trong toàn bộ vòng đời token**, thay vì một chiếc hộp được kỳ vọng tự giải quyết mọi vấn đề bảo mật.
+**Conclusion:** **HSM and KMS are not a mechanical either-or choice.** An HSM provides a **cryptographic hardware boundary** when properly configured and operated; a KMS provides **key lifecycle management, IAM, APIs, auditing, and availability**, often backed by HSMs underneath. For OAuth 2.0/OIDC, a sound architecture keeps **AS signing via non-exportable private keys in KMS/HSM** while publishing public JWK/JWKS from a trusted issuer so **RSs only verify**. Yet **key custody never replaces claim and authorization policies**: tokens still require validation of `iss`, `aud`, `typ`, `exp`, `scope`, client/tenant/resource checks, sender binding, and revocation where needed. Choose based on your threat model, verify algorithms and assurance, guard `Sign` as a privileged operation, manage aliases/`kid` and rotations cleanly, measure KMS latency and HA, test DR, and maintain an emergency distrust runbook for compromised keys. Done properly, KMS/HSM becomes **one trustworthy control layer across the entire token lifecycle**, rather than a black box expected to solve every security problem on its own.

@@ -1,307 +1,307 @@
-# Đánh giá entropy thực tế của mật khẩu
+# Evaluating Practical Password Entropy
 
-Trong an toàn mật khẩu, **entropy** mô tả mức độ bất định của một bí mật trước khi người tấn công biết nó. Nhưng nhìn vào một chuỗi có 16 ký tự, chữ hoa, chữ thường, số và ký hiệu rồi kết luận “mật khẩu có 100 bit entropy” là một sai lầm phổ biến. Kết luận đó chỉ đúng nếu chuỗi thực sự được **lấy mẫu ngẫu nhiên, đều và độc lập** từ một không gian lựa chọn xác định. Mật khẩu do con người tự nghĩ thường có cấu trúc, thói quen và liên hệ với thông tin cá nhân; kẻ tấn công có thể ưu tiên các phỏng đoán phổ biến trước khi thử vét cạn.
+In password security, **entropy** describes the uncertainty of a secret before an attacker knows it. Yet looking at a string with 16 characters, uppercase, lowercase, digits, and symbols and concluding "the password has 100 bits of entropy" is a common mistake. That conclusion holds only if the string was genuinely **sampled randomly, uniformly, and independently** from a defined choice space. Human-invented passwords carry structure, habits, and ties to personal info; attackers can prioritize common guesses before attempting brute force.
 
-Bài học này thuộc chương **Entropy** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Mục tiêu là biết **đánh giá mức khó đoán trong điều kiện thực tế**, nhất là khi password hash bị lộ và đối thủ có thể thử đoán **ngoại tuyến**. Việc đánh giá phải kết hợp mô hình sinh mật khẩu, phân bố xác suất, thứ tự đoán của đối thủ và chi phí mỗi lần thử trên hệ thống lưu password hash bằng Argon2id, bcrypt, scrypt hoặc PBKDF2. Password hashing là phép dẫn xuất một chiều để **xác minh**, không phải mã hóa nhằm khôi phục mật khẩu gốc.
+This lesson belongs to the **Entropy** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The goal is knowing how to **evaluate unpredictability under real-world conditions**, especially when password hashes leak and adversaries can guess **offline**. Evaluation must combine the password generation model, probability distribution, adversary guessing order, and cost per guess on systems storing password hashes with Argon2id, bcrypt, scrypt, or PBKDF2. Password hashing is a one-way derivation for **verification**, not encryption aimed at recovering the original password.
 
-## 1. Entropy đo cái gì và không đo cái gì?
+## 1. What Does Entropy Measure and What Does It Not?
 
-Giả sử biến ngẫu nhiên \(X\) biểu diễn mật khẩu được chọn từ một tập ứng viên. Nếu có \(N\) mật khẩu **đồng xác suất**, entropy lý thuyết là:
+Let random variable \(X\) represent a password chosen from a candidate set. If there are \(N\) **equiprobable** passwords, theoretical entropy is:
 
 \[
-H(X)=\log_2 N\quad\text{bit}.
+H(X)=\log_2 N\quad\text{bits}.
 \]
 
-Nếu mật khẩu có \(L\) ký tự, mỗi ký tự được CSPRNG chọn độc lập và đều trong bảng \(A\) ký tự, thì \(N=A^L\), nên:
+If a password has \(L\) characters, each chosen independently and uniformly by a CSPRNG from an alphabet of \(A\) characters, then \(N=A^L\), so:
 
 \[
 H(X)=L\log_2 A.
 \]
 
-Điểm quan trọng nằm ở điều kiện **chọn ngẫu nhiên và đều**. Việc một mật khẩu *có thể viết bằng* 94 ký tự bàn phím không có nghĩa người dùng đã thực sự chọn từng ký tự từ 94 khả năng với xác suất bằng nhau.
+The crucial part lies in the condition of **random and uniform selection**. The fact that a password *can be typed using* 94 keyboard characters does not mean a user genuinely chose each character from 94 possibilities with equal probability.
 
-Khi các mật khẩu không đồng xác suất, cần xét phân bố \(p(x)=P(X=x)\). Entropy Shannon:
+When passwords are not equiprobable, examine the distribution \(p(x)=P(X=x)\). Shannon entropy:
 
 \[
 H(X)=-\sum_x p(x)\log_2 p(x)
 \]
 
-phản ánh độ bất định trung bình của phân bố. **Min-entropy**:
+reflects the average uncertainty of the distribution. **Min-entropy**:
 
 \[
 H_\infty(X)=-\log_2\left(\max_x p(x)\right)
 \]
 
-nhấn mạnh xác suất của **mật khẩu dễ gặp nhất**. Hai thước đo này không cho biết trực tiếp số phép thử cần để tìm ra một mật khẩu cụ thể. Để ước lượng khả năng đoán thành công, phải xét **phân bố thực tế và chiến lược thử đoán của đối thủ**.
+emphasizes the probability of the **most frequent password**. Neither metric directly gives the number of attempts needed to find a specific password. To estimate guessing success likelihood, one must examine the **actual distribution and the adversary's guessing strategy**.
 
-Ví dụ giả định: nếu 10% tài khoản trong một tập dùng cùng một mật khẩu phổ biến, đối thủ chỉ cần thử mật khẩu đó một lần cho mỗi tài khoản là có thể trúng khoảng 10% tài khoản (trước các biện pháp phòng thủ khác). Trong phân bố này, min-entropy không vượt quá \(-\log_2(0{,}1)\approx3{,}32\) bit, cho dù nhiều tài khoản khác dùng mật khẩu rất dài. Không nên hiểu con số 3,32 bit là entropy của *từng* mật khẩu.
+Hypothetical example: if 10% of accounts in a set use the same common password, an adversary need only try that password once per account to hit roughly 10% of accounts (absent other defenses). In this distribution, min-entropy does not exceed \(-\log_2(0.1)\approx3.32\) bits, even if many other accounts use very long passwords. You should not interpret 3.32 bits as the entropy of *each individual* password.
 
-### Những đại lượng thường bị nhầm lẫn
+### Commonly Confused Quantities
 
-| Đại lượng | Ý nghĩa | Điều **không** thể suy ra trực tiếp |
+| Quantity | Meaning | What **Cannot** Be Inferred Directly |
 |---|---|---|
-| Độ dài chuỗi | Số ký tự hoặc số byte, tùy quy ước | Không chứng minh đã chọn ngẫu nhiên |
-| Kích thước bảng ký tự | Số lựa chọn *có thể* xuất hiện ở mỗi vị trí | Không chứng minh xác suất các ký tự bằng nhau |
-| Entropy Shannon | Bất định trung bình của một phân bố | Không phải thời gian bẻ khóa từng tài khoản |
-| Min-entropy | Giới hạn rủi ro từ giá trị có xác suất cao nhất | Không mô tả đầy đủ toàn bộ thứ tự đoán |
-| Số lần đoán/guess rank | Vị trí mà đối thủ thử được mật khẩu trong một danh sách ưu tiên | Không phải đại lượng nội tại, độc lập với đối thủ |
-| Chi phí mỗi lần thử hash | Tài nguyên đối thủ phải trả để xác minh một phỏng đoán | Không làm mật khẩu yếu trở thành ngẫu nhiên |
-| Độ dài đầu ra hash | Số byte của giá trị dẫn xuất được lưu | Không phải số bit entropy của mật khẩu |
+| String length | Character count or byte count, depending on convention | Does not prove random selection |
+| Alphabet size | Number of choices *possible* at each position | Does not prove equal character probabilities |
+| Shannon entropy | Average uncertainty of a distribution | Not per-account cracking time |
+| Min-entropy | Risk bound from the highest-probability value | Does not describe the full guessing order |
+| Guess count / guess rank | Position where an adversary tries the password in a prioritized list | Not an intrinsic, adversary-independent quantity |
+| Cost per hash guess | Resources an adversary must spend to verify one guess | Does not make a weak password random |
+| Hash output length | Byte count of the stored derived value | Not the password's entropy bit count |
 
-Entropy được gán cho **cách lựa chọn bí mật**, không phải một điểm số chắc chắn có thể suy ra chỉ bằng cách đọc một chuỗi đã chọn.
+Entropy is assigned to **how the secret was selected**, not a guaranteed score derivable merely by reading an already chosen string.
 
-## 2. Tính entropy khi nguồn sinh ngẫu nhiên đã biết
+## 2. Calculating Entropy When the Random Generation Source Is Known
 
-Khi dùng **bộ sinh số ngẫu nhiên an toàn về mật mã (CSPRNG)** và chọn độc lập, đồng đều, có thể tính số bit bất định từ không gian lựa chọn. Đây là trường hợp phép tính có cơ sở mạnh nhất.
+When using a **cryptographically secure pseudorandom number generator (CSPRNG)** with independent, uniform draws, uncertainty bits can be computed from the choice space. This is the case where the calculation stands on its strongest footing.
 
-| Quy trình sinh | Không gian khả dĩ \(N\) | Entropy xấp xỉ |
+| Generation Process | Possible Space \(N\) | Approximate Entropy |
 |---|---:|---:|
-| PIN gồm 6 chữ số được sinh đều, độc lập | \(10^6\) | 19,9 bit |
-| 10 chữ số được sinh đều, độc lập | \(10^{10}\) | 33,2 bit |
-| 12 chữ thường a–z được sinh đều, độc lập | \(26^{12}\) | 56,4 bit |
-| 16 ký tự chữ hoa, chữ thường và số được sinh đều | \(62^{16}\) | 95,3 bit |
-| 4 từ chọn độc lập và đều từ danh sách 7.776 từ | \(7776^4\) | 51,7 bit |
-| 5 từ chọn độc lập và đều từ danh sách 7.776 từ | \(7776^5\) | 64,6 bit |
+| 6-digit PIN generated uniformly, independently | \(10^6\) | 19.9 bits |
+| 10 digits generated uniformly, independently | \(10^{10}\) | 33.2 bits |
+| 12 lowercase letters a–z generated uniformly, independently | \(26^{12}\) | 56.4 bits |
+| 16 uppercase, lowercase, and digit chars generated uniformly | \(62^{16}\) | 95.3 bits |
+| 4 words chosen independently and uniformly from 7,776-word list | \(7776^4\) | 51.7 bits |
+| 5 words chosen independently and uniformly from 7,776-word list | \(7776^5\) | 64.6 bits |
 
-Các giá trị trong bảng là **entropy lý thuyết của phương pháp sinh đã nêu**, không phải ước tính cho bất cứ chuỗi nào có cùng hình dạng. Nếu người dùng chọn bốn từ thành một thành ngữ quen thuộc thì không thể áp dụng 51,7 bit của cách chọn từ ngẫu nhiên.
+Values in the table are **theoretical entropy of the stated generation method**, not estimates for any arbitrary string sharing the same shape. If a user picks four words forming a familiar idiom, you cannot apply the 51.7 bits of random word selection.
 
-### Ví dụ tính một mật khẩu dạng cụm từ
+### Example Calculation for a Passphrase
 
-Một trình quản lý mật khẩu sinh cụm gồm 5 từ bằng cách rút độc lập từ danh sách có 7.776 phần tử, mỗi phần tử có xác suất như nhau:
+A password manager generates a 5-word phrase by drawing independently from a 7,776-entry list, each entry having equal probability:
 
 \[
-N=7776^5\approx2{,}84\times10^{19}.
+N=7776^5\approx2.84\times10^{19}.
 \]
 
 \[
-H=5\log_2(7776)\approx64{,}6\text{ bit}.
+H=5\log_2(7776)\approx64.6\text{ bits}.
 \]
 
-Việc nối các từ bằng dấu gạch nối cố định **không thêm entropy**. Đặt ngẫu nhiên một dấu phân cách từ nhiều khả năng chỉ thêm entropy nếu quá trình chọn dấu thật sự ngẫu nhiên và bí mật đó có ý nghĩa đối với đối thủ. Nếu danh sách từ công khai, entropy vẫn giữ nguyên theo mô hình rút thăm đều; không cần giấu danh sách, chỉ cần không để lộ kết quả rút thăm.
+Joining words with a fixed hyphen **adds no entropy**. Randomly choosing a separator from multiple options adds entropy only if the separator selection is genuinely random and that secret matters against the adversary. If the word list is public, entropy remains unchanged under the uniform-draw model; there is no need to hide the list, only to avoid exposing the drawn result.
 
-Để kết quả đáng tin, phải kiểm tra cách sinh:
+For results to be trustworthy, check how it was generated:
 
-1. Dùng CSPRNG của nền tảng, không dùng đồng hồ, bộ tạo số giả ngẫu nhiên dành cho mô phỏng hoặc các quy tắc do người dùng tự nghĩ.
-2. Tránh **modulo bias**: nếu ánh xạ số ngẫu nhiên vào danh sách bằng phép chia dư không đều, một số kết quả có thể có xác suất cao hơn. Dùng API chọn số trong khoảng theo cách không lệch (ví dụ lấy mẫu từ chối).
-3. Chọn mỗi từ/ký tự theo đúng mô hình độc lập; không âm thầm loại các kết quả “trông khó đọc” hoặc ép mẫu bắt buộc theo một cách làm đổi phân bố mà không tính lại.
-4. Nếu hệ thống loại trùng từ, ép có ký tự từ nhiều nhóm hoặc áp dụng các ràng buộc khác, phải tính trên **phân bố sau các ràng buộc**; không tiếp tục dùng công thức \(A^L\) một cách máy móc.
+1. Use the platform's CSPRNG, not the clock, simulation-grade pseudorandom generators, or user-invented rules.
+2. Avoid **modulo bias**: mapping random numbers onto a list via uneven remainder division gives some outcomes higher probability. Use an unbiased range-selection API (e.g., rejection sampling).
+3. Draw each word/character strictly per the independent model; do not silently discard "hard to read" results or force mandatory templates in a way that alters the distribution without recalculating.
+4. If the system forbids duplicate words, enforces multi-class characters, or applies other constraints, calculate over the **post-constraint distribution**; do not keep applying \(A^L\) mechanically.
 
-### Khi nào không thể tính trực tiếp?
+### When Can It Not Be Calculated Directly?
 
-Nếu đầu vào là mật khẩu do con người chọn, ta thường **không biết** phân bố chính xác \(p(x)\). Một chuỗi trông phức tạp có thể được tạo từ tên dịch vụ, năm sinh, mẫu bàn phím hoặc một phép thay chữ phổ biến. Không có đủ dữ liệu để xác định “entropy thật” của chuỗi ấy; nên nói đến **khả năng đoán được theo một mô hình tấn công và dữ liệu đã biết**.
+When input is a human-chosen password, we usually **do not know** the exact distribution \(p(x)\). A complex-looking string could stem from a service name, birth year, keyboard pattern, or common letter-substitution rule. Insufficient data exists to pin down its "true entropy"; one should speak of **guessability under a specific attack model and known data**.
 
-## 3. Đánh giá mức dễ đoán của mật khẩu do người chọn
+## 3. Evaluating Guessability of User-Chosen Passwords
 
-Kẻ tấn công thực tế thường không thử toàn bộ bảng ký tự theo thứ tự từ điển đơn giản. Họ ưu tiên các ứng viên có xác suất cao: mật khẩu phổ biến từ dữ liệu rò rỉ, từ điển ngôn ngữ, biến thể thêm năm/số/ký hiệu, tên tài khoản, thương hiệu dịch vụ và cấu trúc thường gặp.
+Real-world adversaries rarely test an entire character table in simple lexicographical order. They prioritize high-probability candidates: common passwords from breaches, language dictionaries, variants adding years/digits/symbols, account names, service brands, and frequent structures.
 
-Ví dụ minh họa (không dùng các chuỗi này làm mật khẩu thật):
+Illustrative examples (never use these strings as real passwords):
 
-| Ví dụ | Nhận xét đúng | Ngộ nhận thường gặp |
+| Example | Correct Observation | Common Misconception |
 |---|---|---|
-| `1234567890` | Nằm trong các mẫu đếm tăng dễ dự đoán | “10 chữ số ⇒ 33,2 bit” |
-| `Password2026!` | Từ phổ biến + năm + ký hiệu theo mẫu | “Có đủ bốn nhóm ký tự nên rất mạnh” |
-| `CongTy@2026` | Có thể bị ưu tiên khi kẻ tấn công biết tổ chức và năm | “Tên riêng hiếm gặp nên khó đoán” |
-| 5 từ được rút bằng CSPRNG từ danh sách xác định | Có thể tính entropy theo số lựa chọn thực tế | “Từ ngữ dễ nhớ thì chắc chắn yếu” |
-| Chuỗi ngẫu nhiên do trình quản lý mật khẩu tạo | Mạnh theo mô hình nguồn sinh nếu cấu hình phù hợp | “Không đọc được nên mặc nhiên có vô hạn entropy” |
+| `1234567890` | Falls into easily predictable ascending count patterns | "10 digits ⇒ 33.2 bits" |
+| `Password2026!` | Common word + year + patterned symbol | "Has all four character classes so very strong" |
+| `CongTy@2026` | Can be prioritized when attacker knows organization and year | "Proper name is rare so hard to guess" |
+| 5 words drawn via CSPRNG from a defined list | Entropy computable from actual number of choices | "Memorable words are definitely weak" |
+| Random string created by a password manager | Strong under source model if properly configured | "Unreadable so automatically has infinite entropy" |
 
-Nếu người dùng tự sáng tác một cụm từ “ngẫu nhiên”, chúng ta **không thể mặc định** rằng các từ độc lập và đồng đều. Ngay cả từ hiếm gặp cũng có thể xuất hiện trong một kho mật khẩu lộ hoặc bị đoán do thông tin công khai về người dùng.
+If a user composes a "random" phrase themselves, we **cannot assume** the words are independent and uniform. Even a rare word can appear in a breached password corpus or be guessed from public details about the user.
 
-### Cách đánh giá trong ứng dụng
+### How to Evaluate in an Application
 
-Với mật khẩu mới do người dùng nhập, nên phối hợp các kiểm tra:
+For newly entered user passwords, combine these checks:
 
-- **Danh sách mật khẩu đã lộ hoặc thường gặp:** từ chối các giá trị xuất hiện trong tập đã biết, dùng một cơ chế tra cứu phù hợp với yêu cầu riêng tư; đừng dựa duy nhất vào số ký tự.
-- **Bộ ước lượng khả năng đoán:** các công cụ mô hình hóa từ điển và mẫu (ví dụ dòng thư viện kiểu zxcvbn) có thể ước lượng số phỏng đoán theo những mẫu mà chúng nhận diện. Đây là **ước lượng theo mô hình**, không phải entropy được đo chắc chắn.
-- **Dữ liệu liên quan tài khoản:** phát hiện biến thể dễ đoán từ username, email, tên dịch vụ hoặc các dữ liệu được phép xử lý trong quá trình đăng ký. Tránh thu thập quá nhiều dữ liệu cá nhân chỉ để kiểm tra mật khẩu.
-- **Quy tắc Unicode/độ dài:** kiểm soát kích thước dữ liệu và cách mã hóa nhất quán; không cắt chuỗi âm thầm (đặc biệt lưu ý giới hạn 72 **byte** trong nhiều triển khai bcrypt).
-- **Phản hồi cho người dùng:** giải thích cách tăng độ khó đoán, khuyến khích trình quản lý mật khẩu hoặc cụm từ được sinh ngẫu nhiên; tránh ép thêm những ký hiệu có thể dự đoán theo công thức.
+- **Leaked or common password lists:** reject values appearing in known sets, using a lookup mechanism aligned with privacy requirements; never rely solely on character count.
+- **Guessability estimators:** tools modeling dictionaries and patterns (e.g., the zxcvbn family of libraries) can estimate guesses needed against patterns they recognize. This is a **model-based estimate**, not guaranteed measured entropy.
+- **Account-related data:** detect obvious variants of username, email, service name, or data authorized for processing during registration. Avoid collecting excessive personal data solely to check passwords.
+- **Unicode/length rules:** control data size and encoding consistently; never silently truncate strings (especially minding the 72-**byte** limit in many bcrypt implementations).
+- **User feedback:** explain how to raise unpredictability, encourage password managers or randomly generated phrases; avoid forcing formulaic symbols.
 
-Bộ ước lượng dùng dữ liệu tiếng Anh có thể bỏ sót mẫu thông dụng trong tiếng Việt. Vì thế, kết quả phụ thuộc vào từ điển, quy tắc biến đổi, bối cảnh địa phương và các mẫu mà đối thủ cũng biết. Không nên dùng “điểm mạnh” duy nhất của một thư viện làm bằng chứng rằng một mật khẩu không thể bị dò.
+Estimators built on English data may miss common Vietnamese patterns. Thus, results depend on dictionaries, transformation rules, local context, and patterns adversaries also know. Never use a single library's "strength score" as proof a password cannot be guessed.
 
-## 4. Từ entropy sang xác suất bị đoán
+## 4. From Entropy to Guessing Probability
 
-Điều cần biết trong một mô hình tấn công cụ thể thường là: **nếu đối thủ được thử \(q\) ứng viên, xác suất đoán trúng là bao nhiêu?**
+What matters in a specific attack model is usually: **if the adversary gets to test \(q\) candidates, what is the probability of guessing correctly?**
 
-### 4.1. Mật khẩu ngẫu nhiên đều
+### 4.1. Uniformly Random Passwords
 
-Nếu mật khẩu được lấy mẫu đều từ \(N\) giá trị, đối thủ thử \(q\) giá trị **khác nhau** và không có thêm thông tin, thì:
+If a password is sampled uniformly from \(N\) values, and an adversary tries \(q\) **distinct** values with no extra information, then:
 
 \[
-P(\text{đoán trúng sau }q\text{ lần})=
+P(\text{guessing correctly within }q\text{ tries})=
 \min\left(\frac{q}{N},1\right).
 \]
 
-Ví dụ một mật khẩu **10 chữ số sinh ngẫu nhiên đều** có \(N=10^{10}\). Nếu đối thủ được thử \(q=10^8\) chuỗi khác nhau, xác suất trúng là:
+For example, a **uniformly randomly generated 10-digit** password has \(N=10^{10}\). If an adversary gets to test \(q=10^8\) distinct strings, the probability of hitting is:
 
 \[
-\frac{10^8}{10^{10}}=0{,}01=1\%.
+\frac{10^8}{10^{10}}=0.01=1\%.
 \]
 
-Con số 1% chỉ áp dụng cho **mật khẩu sinh ngẫu nhiên đều 10 chữ số** và ngân sách một trăm triệu phỏng đoán độc nhất. Nếu chủ tài khoản tự chọn dãy số theo ngày sinh hoặc mẫu lặp, khả năng đoán thành công trong cùng ngân sách có thể cao hơn nhiều.
+The 1% figure applies only to a **uniformly randomly generated 10-digit password** and a budget of one hundred million unique guesses. If the account owner picked a digit sequence from a birth date or repeated pattern, guessing success within the same budget can be much higher.
 
-### 4.2. Mật khẩu có phân bố lệch
+### 4.2. Skewed-Distribution Passwords
 
-Với phân bố \(p(x)\) không đều, chiến lược tối ưu nếu biết phân bố là thử các mật khẩu theo xác suất giảm dần. Gọi \(x_1,x_2,\dots\) là thứ tự đó:
+For a non-uniform distribution \(p(x)\), the optimal strategy knowing the distribution is trying passwords in decreasing order of probability. Let \(x_1,x_2,\dots\) be that order:
 
 \[
-P(\text{đoán trúng sau }q\text{ lần})=
+P(\text{guessing correctly within }q\text{ tries})=
 \sum_{i=1}^{q}p(x_i),
 \]
 
-với các \(x_i\) khác nhau. Do đó, **tỷ lệ đoán trúng theo ngân sách** (guessing success curve) có ích hơn việc gắn một con số bit cho từng chuỗi người dùng.
+for distinct \(x_i\). Therefore, a **guessing success curve by budget** is more informative than attaching a single bit count to each user string.
 
-Giả sử trong một tập người dùng giả lập, 20% mật khẩu thuộc 100 lựa chọn phổ biến nhất, 30% tiếp theo nằm trong 10.000 lựa chọn bổ sung và 50% còn lại phân tán trên không gian rộng hơn. Nếu đối thủ thử 100 giá trị phổ biến đầu tiên, tỷ lệ trúng trong mô hình đã là 20%. Việc nhiều tài khoản ở đuôi phân bố có mật khẩu rất mạnh không làm biến mất rủi ro ở 20% đầu.
+Suppose in a simulated user set, 20% of passwords belong to the top 100 most popular choices, the next 30% fall within 10,000 additional choices, and the remaining 50% are spread across a wider space. If an adversary tries the first 100 popular values, the hit rate in the model is already 20%. Having many accounts in the tail with very strong passwords does not erase the risk in the top 20%.
 
-### 4.3. Guess rank không tự động bằng entropy
+### 4.3. Guess Rank Does Not Automatically Equal Entropy
 
-*Guess rank* là số thứ tự một chuỗi xuất hiện trong **chiến lược thử đoán cụ thể**. Một công cụ có thể báo “cần khoảng \(10^6\) phỏng đoán” nhưng một đối thủ có dữ liệu rò rỉ mới hơn hoặc biết tên dịch vụ có thể xếp chuỗi lên trước. Lấy \(\log_2(10^6)\approx19{,}9\) bit đôi khi giúp hình dung quy mô số lần thử, nhưng **không chứng minh chuỗi đó có Shannon entropy hoặc min-entropy bằng 19,9 bit**.
+*Guess rank* is the ordinal position where a string appears under a **specific guessing strategy**. A tool might report "roughly \(10^6\) guesses needed," yet an adversary with fresher breach data or knowing the service name could rank that string much earlier. Taking \(\log_2(10^6)\approx19.9\) bits sometimes helps visualize trial scale, yet **does not prove the string has Shannon entropy or min-entropy equal to 19.9 bits**.
 
-## 5. Hai tình huống tấn công phải tính riêng
+## 5. Two Attack Scenarios That Must Be Calculated Separately
 
-### 5.1. Đoán mật khẩu trực tuyến
+### 5.1. Online Password Guessing
 
-Đối thủ phải gửi yêu cầu xác thực qua ứng dụng. Ngân sách \(q\) bị ảnh hưởng bởi:
+The adversary must send authentication requests through the application. Budget \(q\) is constrained by:
 
-- Rate limit theo tài khoản, nguồn và rủi ro; phát hiện hành vi tự động và kiểm soát tài nguyên.
-- Khóa mềm, trì hoãn hoặc bước xác minh bổ sung được thiết kế để tránh gây từ chối dịch vụ cho nạn nhân.
-- MFA: trúng mật khẩu chưa chắc có đủ quyền đăng nhập.
-- Các giới hạn thực tế như thời gian, số lượng yêu cầu, cảnh báo vận hành và thay đổi thông tin xác thực.
+- Rate limits per account, source, and risk; automated behavior detection and resource controls.
+- Soft locks, delays, or extra verification steps designed to avoid denial-of-service against victims.
+- MFA: guessing the password does not automatically grant login access.
+- Practical limits such as time, request volume, operational alerts, and credential changes.
 
-Một mã ngắn có entropy thấp có thể được dùng trong **giao thức có giới hạn lần thử mạnh, hết hạn nhanh và ràng buộc ngữ cảnh**, ví dụ mã xác minh một lần; điều đó không làm mã ấy trở thành mật khẩu tài khoản phù hợp nếu bị lộ hash và có thể thử ngoại tuyến.
+A short, low-entropy code can be used in a **protocol with strict retry limits, rapid expiration, and context binding**, such as a one-time verification code; that does not make such a code suitable as an account password if its hash leaks and can be tested offline.
 
-### 5.2. Dò đoán ngoại tuyến sau khi lộ bảng hash
+### 5.2. Offline Guessing After Hash Table Leak
 
-Khi có bản sao hash, đối thủ thường thử ứng viên trên hạ tầng của mình. Họ không cần gửi yêu cầu qua API; **rate limit, CAPTCHA hoặc khóa tài khoản của hệ thống không hạn chế các lần thử ngoại tuyến**.
+Once possessing a hash copy, adversaries typically test candidates on their own infrastructure. They do not send requests through the API; **system rate limits, CAPTCHAs, or account lockouts do not restrict offline trials**.
 
-Chi phí kiểm tra một ứng viên lúc này phụ thuộc vào thuật toán, tham số, phần cứng, bộ nhớ, mức song song, cách đối thủ tối ưu hóa và số hash mục tiêu. Password hashing chuyên dụng nhằm tăng chi phí đó:
+Cost to check one candidate now depends on the algorithm, parameters, hardware, memory, parallelism, adversary optimization, and target hash count. Dedicated password hashing aims to raise that cost:
 
-| Thuật toán | Nhóm cơ chế chính | Ý nghĩa khi đánh giá ngân sách đoán |
+| Algorithm | Primary Mechanism | Significance When Evaluating Guess Budget |
 |---|---|---|
-| **Argon2id** | Chi phí CPU/thời gian và bộ nhớ có thể điều chỉnh | Phải đo cả tốc độ và giới hạn bộ nhớ khi chạy song song |
-| **scrypt** | Hàm dẫn xuất dùng nhiều bộ nhớ | Đánh giá tham số N/r/p, bộ nhớ và thông lượng thực |
-| **bcrypt** | Work factor điều chỉnh số phép tính | Cần quan tâm cost, phiên bản và giới hạn đầu vào theo byte |
-| **PBKDF2-HMAC** | Lặp nhiều lần PRF/HMAC | Cần chọn số vòng lặp và xem xét mức tăng tốc phần cứng của đối thủ |
+| **Argon2id** | Tunable CPU/time and memory costs | Must measure both speed and memory limits under parallel execution |
+| **scrypt** | Memory-intensive derivation function | Evaluate N/r/p parameters, memory, and real throughput |
+| **bcrypt** | Work factor tuning operation count | Mind cost, version, and byte-based input limit |
+| **PBKDF2-HMAC** | Iterates PRF/HMAC many times | Choose iteration count and consider adversary hardware acceleration |
 
-Không thể suy tốc độ dò hash của đối thủ trực tiếp từ độ trễ 100 ms của một máy chủ: họ có thể dùng phần cứng khác, xử lý song song hoặc tối ưu cho thuật toán. Đồng thời, các thuật toán dùng bộ nhớ nhiều vẫn cần giới hạn mức đồng thời để tránh chính máy chủ đăng nhập bị cạn RAM.
+You cannot directly infer an adversary's hash-cracking rate from a server's 100 ms latency: they may use different hardware, parallelism, or algorithm-specific optimizations. Meanwhile, memory-intensive algorithms still require concurrency limits so the login server itself does not run out of RAM.
 
-**Salt ngẫu nhiên và riêng cho từng hash** chống tái sử dụng kết quả giữa các tài khoản, buộc đối thủ xử lý các salt khác nhau và làm cùng một mật khẩu thường sinh ra hash khác nhau. Salt **không tăng entropy vốn có của mật khẩu**, không phải bí mật và không ngăn đối thủ thử đoán một hash đã lộ. **Pepper** (nếu dùng) là bí mật phía ứng dụng, có thể bổ sung một lớp bảo vệ trước một số kịch bản lộ database, nhưng cũng không làm thay đổi phân bố mật khẩu người dùng đã chọn.
+A **unique random salt per hash** prevents reusing results across accounts, forces adversaries to process distinct salts, and ensures the same password normally produces different hashes. Salt **does not increase the password's inherent entropy**, is not secret, and does not stop an adversary from guessing a leaked hash. **Pepper** (if used) is an application-side secret that can add a defense layer against certain database leak scenarios, yet likewise does not change the distribution of user-chosen passwords.
 
-## 6. Kết hợp ngân sách đoán, thời gian và xác suất
+## 6. Combining Guess Budget, Time, and Probability
 
-Một báo cáo có thể đặt ngân sách thử đoán minh họa bằng:
+A report might set an illustrative guessing budget as:
 
 \[
 q=r\times T,
 \]
 
-trong đó \(r\) là tốc độ thử đoán **của đối thủ theo mô hình giả định** (lần/giây), còn \(T\) là thời gian tấn công (giây). Nếu đối thủ có thể thử \(10^3\) ứng viên/giây trong một ngày, \(q\approx8{,}64\times10^7\) ứng viên. Đây **không phải tốc độ mặc định** của Argon2id, bcrypt, scrypt hay PBKDF2; muốn báo cáo thực tế phải định lượng tốc độ trên công cụ và điều kiện liên quan.
+where \(r\) is the adversary's guessing rate **per a hypothetical model** (attempts/second), and \(T\) is attack duration (seconds). If an adversary can test \(10^3\) candidates/second for one day, \(q\approx8.64\times10^7\) candidates. This is **not a default speed** for Argon2id, bcrypt, scrypt, or PBKDF2; real reporting must quantify speed on relevant tools and conditions.
 
-Ví dụ, với **5 từ độc lập, đều** từ danh sách 7.776 từ, \(N\approx2{,}84\times10^{19}\). Nếu đối thủ có ngân sách \(q=10^9\) lần thử *khác nhau* trên một mật khẩu, xác suất đoán trúng xấp xỉ:
+For example, with **5 independent, uniform words** from a 7,776-word list, \(N\approx2.84\times10^{19}\). If an adversary has a budget of \(q=10^9\) *distinct* attempts on one password, guessing probability is roughly:
 
 \[
-P\approx\frac{10^9}{2{,}84\times10^{19}}
-\approx3{,}5\times10^{-11}.
+P\approx\frac{10^9}{2.84\times10^{19}}
+\approx3.5\times10^{-11}.
 \]
 
-Ngược lại, một cụm năm từ do người tự nghĩ có thể nằm trong danh sách ưu tiên của đối thủ rất sớm. Không thể dùng công thức trên nếu không có bằng chứng về quá trình rút từ ngẫu nhiên. Con số này cũng chỉ xét **một mật khẩu mục tiêu**; khi đối thủ nhắm nhiều tài khoản, xác suất đoán được *ít nhất một tài khoản* có thể khác đáng kể.
+Conversely, a human-invented five-word phrase may sit very early in an adversary's priority list. You cannot use the formula above without evidence of random word selection. This figure also examines **a single target password**; when targeting many accounts, the probability of guessing *at least one account* can differ significantly.
 
-Một ước lượng thời gian “vét cạn toàn bộ không gian” hoặc “trung bình đi một nửa không gian” chỉ có cơ sở khi phân bố và chiến lược thử được nêu rõ. Đối với mật khẩu do con người chọn, đối thủ thường thành công nhanh hơn giả định vét cạn đều nếu đã có mẫu phổ biến hoặc dữ liệu liên quan người dùng.
+An estimate of "exhausting the whole space" or "half the space on average" is valid only when distribution and trial strategy are stated. For human-chosen passwords, adversaries typically succeed faster than uniform brute force once they have common patterns or user-related data.
 
-### Bảng ghi giả định trước khi công bố kết quả
+### Table of Assumptions to Document Before Publishing Results
 
-| Giả định phải ghi rõ | Ví dụ hợp lệ | Nếu thiếu sẽ dẫn đến |
+| Assumption to State Explicitly | Valid Example | What Happens If Missing |
 |---|---|---|
-| Đối tượng | Một tài khoản hay nhiều tài khoản | Nhầm xác suất cho một mục tiêu với rủi ro cả tập người dùng |
-| Cách chọn mật khẩu | CSPRNG đều, cụm từ chọn bằng xúc xắc, hoặc người dùng tự nghĩ | Áp dụng sai entropy lý thuyết |
-| Thông tin đối thủ có | Chỉ hash; hash và username; hoặc cả dữ liệu rò rỉ trước đó | Sai thứ tự đoán |
-| Kênh tấn công | Online qua API hay offline với hash bị sao chép | Gán nhầm hiệu quả cho rate limit |
-| Hash và cấu hình | Thuật toán, salt, tham số chi phí, phiên bản | Đánh giá sai chi phí mỗi phỏng đoán |
-| Ngân sách | Số lần thử, thời gian, phần cứng và số mục tiêu | Công bố “mất bao nhiêu năm để crack” thiếu căn cứ |
-| Kết quả cần báo cáo | Xác suất trúng trong ngân sách, đường cong đoán trúng, mức bất định | Trộn nhiều thước đo không cùng ý nghĩa |
+| Target scope | Single account vs. multiple accounts | Confusing single-target probability with whole-population risk |
+| Password selection method | Uniform CSPRNG, dice-chosen phrase, or human-chosen | Misapplying theoretical entropy |
+| Information adversary holds | Hash only; hash and username; or prior breach data | Wrong guessing order |
+| Attack channel | Online via API vs. offline with copied hashes | Wrongly crediting rate limiting |
+| Hash and configuration | Algorithm, salt, cost parameters, version | Misjudging cost per guess |
+| Budget | Attempt count, duration, hardware, and target count | Baseless claims of "how many years to crack" |
+| Reported metric | Success probability within budget, guessing curve, uncertainty | Mixing metrics with different meanings |
 
-## 7. Quy trình đánh giá entropy thực tế trong sản phẩm
+## 7. Practical Entropy Assessment Workflow in a Product
 
-Đánh giá tốt bắt đầu từ câu hỏi **cần hỗ trợ quyết định nào**, chẳng hạn: “Chính sách mật khẩu có chặn lựa chọn phổ biến không?”, “Người dùng có thể tạo cụm từ ngẫu nhiên an toàn không?” hoặc “Chi phí Argon2id đã làm giảm thông lượng đoán ngoại tuyến đến mức phù hợp chưa?”
+A good assessment begins with asking **what decision needs support**, such as: "Does password policy block common choices?", "Can users create secure random phrases?", or "Has Argon2id cost reduced offline guessing throughput to an appropriate level?"
 
-### Bước 1 — Chọn mô hình nguồn sinh
+### Step 1 — Select the Generation Source Model
 
-Tách rõ mật khẩu do trình quản lý mật khẩu tạo, cụm từ sinh từ danh sách từ có CSPRNG và mật khẩu người dùng tự nghĩ. Với hai nhóm đầu, có thể tính không gian lựa chọn nếu thuật toán sinh được kiểm chứng; với nhóm cuối, chỉ đưa ra **ước lượng mức đoán được** dựa trên mô hình và bằng chứng, không tuyên bố entropy tuyệt đối của mỗi chuỗi.
+Clearly separate password-manager generated passwords, CSPRNG wordlist phrases, and human-chosen passwords. For the first two groups, choice space can be computed if the generation algorithm is verified; for the last group, provide only **guessability estimates** grounded in models and evidence, never asserting absolute entropy for each string.
 
-### Bước 2 — Xác định điều kiện tấn công
+### Step 2 — Define Attack Conditions
 
-Ghi rõ online/offline, thông tin đối thủ biết, số tài khoản mục tiêu, thuật toán hash và tham số hiện hành. Cấu hình cần được benchmark theo phần cứng và ngân sách tài nguyên của hệ thống, rồi xem xét kịch bản đối thủ với phần cứng mạnh hơn. Không lấy tốc độ brute force của SHA-256 để áp trực tiếp lên Argon2id, cũng không lấy thời gian một lần hash phía máy chủ làm tốc độ chắc chắn của đối thủ.
+Specify online/offline, adversary knowledge, target account count, hashing algorithm, and current parameters. Configurations must be benchmarked against system hardware and resource budgets, then evaluated under stronger adversary hardware scenarios. Never apply SHA-256 brute-force rates directly to Argon2id, nor treat server-side single-hash time as the adversary's fixed rate.
 
-### Bước 3 — Đánh giá mẫu có thể đoán và kiểm tra lộ lọt
+### Step 3 — Evaluate Predictable Patterns and Check Leaks
 
-Tại thời điểm tạo/đổi mật khẩu, kiểm tra trực tiếp trong bộ nhớ bằng công cụ ước lượng, danh sách mật khẩu đã bị lộ và các quy tắc đơn giản về mẫu liên quan tài khoản. Nên duy trì hỗ trợ mật khẩu dài và trình quản lý mật khẩu; tránh những quy tắc hình thức khiến người dùng chọn các biến thể dễ đoán như bắt buộc “chữ hoa + số + ! ở cuối”.
+At creation/change time, check directly in memory using estimators, breached password lists, and simple rules for account-related patterns. Maintain support for long passwords and password managers; avoid formatting rules driving predictable variants like forcing "uppercase + digit + trailing !".
 
-Không xuất mật khẩu thật sang dashboard, log, công cụ phân tích, sự kiện hay dịch vụ không được kiểm soát. Nếu cần nghiên cứu thống kê, chỉ sử dụng tập dữ liệu tổng hợp hoặc dữ liệu tổng hợp giả lập/được cho phép theo chính sách bảo mật; ưu tiên metric tổng hợp như tỷ lệ bị từ chối do mật khẩu phổ biến, phân bố độ dài đã được gộp, tỷ lệ sử dụng mật khẩu do trình quản lý tạo nếu được đo hợp lệ. Metric tổng hợp cũng cần tránh nhóm quá nhỏ có thể làm lộ thông tin.
+Never export real passwords to dashboards, logs, analytics tools, events, or uncontrolled services. If statistical research is needed, use only aggregated datasets or synthetic/authorized datasets under security policy; prefer aggregate metrics such as rejection rates for common passwords, bucketed length distributions, or manager-generated adoption rates if validly measured. Aggregate metrics must also avoid overly small buckets that could leak information.
 
-### Bước 4 — Lập kịch bản xác suất
+### Step 4 — Build Probability Scenarios
 
-Với nguồn CSPRNG đều, tính \(N\) và \(q/N\) theo ngân sách thử đoán. Với mật khẩu người dùng tự đặt, dùng *guessing success curve* từ mô hình đánh giá đã được kiểm nghiệm trên dữ liệu phù hợp; ghi rõ độ lệch và giới hạn mô hình. Không báo một con số “entropy trung bình người dùng” như thể nó quyết định an toàn của mọi tài khoản.
+For uniform CSPRNG sources, compute \(N\) and \(q/N\) against the guess budget. For user-chosen passwords, use a *guessing success curve* from an evaluation model validated on suitable data; note bias and model limits. Never report a single "average user entropy" as if it governed every account's safety.
 
-### Bước 5 — Đặt biện pháp bảo vệ phù hợp
+### Step 5 — Put Appropriate Defenses in Place
 
-- **Ở khâu tạo mật khẩu:** khuyến khích mật khẩu dài, duy nhất cho từng dịch vụ, dùng trình quản lý mật khẩu hoặc cụm từ được chọn ngẫu nhiên.
-- **Ở khâu lưu trữ:** dùng password hash chuyên dụng với salt riêng và tham số chi phí được benchmark; tránh SHA-256 trực tiếp, mã hóa có thể giải mã hoặc tự viết hàm dẫn xuất.
-- **Ở khâu đăng nhập:** áp dụng rate limit, kiểm soát bot/rủi ro và MFA khi phù hợp, không tiết lộ danh tính tài khoản qua phản hồi lỗi.
-- **Trong vận hành:** xem xét điều chỉnh chi phí khi phần cứng thay đổi; hỗ trợ rehash khi đăng nhập thành công và chính sách xử lý hash cũ.
-- **Khi xảy ra lộ dữ liệu:** đánh giá thuật toán, chi phí, độ phổ biến mật khẩu và phạm vi hash bị lộ; thực hiện kế hoạch ứng phó, thu hồi phiên/đặt lại mật khẩu theo mức rủi ro. Việc tăng tham số hash *sau* sự cố không làm bản sao hash cũ đã bị lấy đi trở nên khó đoán hơn.
+- **At password creation:** encourage long passwords unique per service, using password managers or randomly chosen phrases.
+- **At storage:** use dedicated password hashing with unique salts and benchmarked cost parameters; avoid direct SHA-256, decryptable encryption, or custom derivation functions.
+- **At login:** enforce rate limits, bot/risk controls, and MFA where appropriate, without leaking account identity via error responses.
+- **In operations:** review cost tuning as hardware evolves; support rehashing on successful login and legacy hash policies.
+- **When data leaks occur:** assess algorithms, costs, password commonality, and leaked hash scope; execute incident response, revoking sessions/resetting passwords by risk level. Raising hash parameters *after* an incident does not make previously exfiltrated hash copies harder to guess.
 
-### Bước 6 — Ghi kết quả có thể kiểm chứng
+### Step 6 — Record Verifiable Results
 
-Một kết quả đánh giá nên nêu: phạm vi và giả định, nguồn sinh mật khẩu, công thức hoặc mô hình đoán, tham số hash, ngân sách đối thủ, số liệu thử nghiệm, khoảng bất định và quyết định sản phẩm. Nếu dữ liệu không đủ để định lượng xác suất, hãy ghi **“chưa thể ước lượng đáng tin cậy”** và chỉ rõ kiểm soát có thể áp dụng ngay.
+An assessment report should state: scope and assumptions, password generation source, formula or guessing model, hash parameters, adversary budget, benchmark figures, uncertainty bounds, and product decisions. If data is insufficient to quantify probabilities, state **"cannot be reliably estimated yet"** and specify immediately actionable controls.
 
-## 8. Bài tập tình huống có lời giải
+## 8. Worked Case Studies
 
-### Tình huống A — Cùng độ dài, khác cách sinh
+### Case A — Same Length, Different Generation Method
 
-Hai người dùng đều có mật khẩu dài 12 ký tự. Người thứ nhất dùng trình quản lý mật khẩu tạo **12 chữ thường a–z độc lập, đều**. Người thứ hai tự nghĩ một từ quen thuộc, viết hoa chữ đầu và thêm năm hiện tại.
+Two users both have 12-character passwords. The first uses a password manager to generate **12 independent, uniform lowercase letters a–z**. The second invents a familiar word, capitalizes the first letter, and appends the current year.
 
-**Phân tích:** Chỉ với người thứ nhất ta có cơ sở tính \(12\log_2(26)\approx56{,}4\) bit. Với người thứ hai, độ dài 12 không chứng minh số bit bất định; mẫu từ + năm có thể bị đoán sớm. Không nên dùng cùng một thang \(L\log_2 A\) để đánh giá cả hai.
+**Analysis:** Only for the first user do we have grounds to calculate \(12\log_2(26)\approx56.4\) bits. For the second, length 12 does not prove uncertainty bits; word + year patterns can be guessed early. Do not evaluate both on the same \(L\log_2 A\) scale.
 
-### Tình huống B — “Thêm salt là thêm entropy mật khẩu?”
+### Case B — "Adding Salt Adds Password Entropy?"
 
-Hai tài khoản sử dụng cùng một mật khẩu yếu. Thư viện password hashing sinh salt riêng 128 bit, lưu hai chuỗi hash khác nhau.
+Two accounts use the same weak password. The password hashing library generates unique 128-bit salts, storing two distinct hash strings.
 
-**Phân tích:** Salt ngăn đối thủ dùng chung một bảng kết quả tính sẵn cho cả hai salt và giúp cô lập việc dò hash. Tuy nhiên, mật khẩu ban đầu **vẫn yếu theo phân bố lựa chọn của người dùng**. Không được cộng 128 bit salt vào entropy của mật khẩu để tuyên bố “mật khẩu có hơn 128 bit bảo mật”. Nếu biết salt, đối thủ vẫn có thể thử các mật khẩu phổ biến trên từng hash.
+**Analysis:** Salt stops an adversary from sharing one precomputed result table across both salts and isolates hash cracking. However, the original password **remains weak under the user's choice distribution**. Never add 128 bits of salt to password entropy to claim "the password has over 128 bits of security." Knowing the salt, an adversary can still test common passwords against each hash.
 
-### Tình huống C — “Hash dài 256 bit nghĩa là mật khẩu 256 bit?”
+### Case C — "A 256-Bit Hash Means a 256-Bit Password?"
 
-Một ứng dụng lưu giá trị dẫn xuất dài 32 byte nhưng mật khẩu gốc là một trong 1.000 mật khẩu phổ biến.
+An application stores a 32-byte derived value, yet the original password is one of the 1,000 most common passwords.
 
-**Phân tích:** Dù đầu ra dài 256 bit, tập ứng viên hiệu quả chỉ có 1.000 giá trị; đối thủ có thể kiểm tra danh sách đó qua hàm hash tương ứng. Việc dùng Argon2id hoặc scrypt làm **mỗi lần kiểm tra tốn chi phí hơn**, nhưng không làm các lựa chọn người dùng trở nên đồng đều trong không gian \(2^{256}\).
+**Analysis:** Even with a 256-bit output, the effective candidate set is only 1,000 values; an adversary can test that list through the corresponding hash function. Using Argon2id or scrypt makes **each check costlier**, without making user selections uniform across the \(2^{256}\) space.
 
-### Tình huống D — Ước lượng xác suất thay vì “bao nhiêu năm”
+### Case D — Estimating Probability Instead of "How Many Years"
 
-Một dịch vụ khuyến nghị cụm từ gồm 5 từ được sinh đều từ danh sách 7.776 từ; nhóm bảo mật chọn kịch bản một mục tiêu và ngân sách tấn công ngoại tuyến một tỷ ứng viên.
+A service recommends a 5-word phrase uniformly generated from a 7,776-word list; the security team chooses a single-target scenario and an offline attack budget of one billion candidates.
 
-**Phân tích:** Nếu trình sinh thực sự chọn độc lập và đều, xác suất trúng xấp xỉ \(3{,}5\times10^{-11}\), theo phép tính ở mục 6. Báo cáo cần nêu đây là giả định về **nguồn sinh và số lần thử**, không phải dự đoán chắc chắn kẻ tấn công phải mất bao nhiêu năm. Nếu dịch vụ cho người dùng tự chọn năm từ, phép tính không còn áp dụng.
+**Analysis:** If the generator truly picks independently and uniformly, hitting probability is roughly \(3.5\times10^{-11}\), per the calculation in section 6. The report must state this is an assumption about **generation source and trial count**, not a guaranteed prediction of how many years an attacker would take. If the service lets users choose five words themselves, the calculation no longer applies.
 
-## 9. Những sai lầm cần nhận diện khi review
+## 9. Mistakes to Catch During Review
 
-| Khẳng định | Vấn đề | Cách diễn đạt đúng |
+| Claim | Issue | Accurate Phrasing |
 |---|---|---|
-| “Mật khẩu dài 16 ký tự nên có 100 bit entropy” | Không chứng minh quy trình chọn đều, độc lập | “Nếu sinh đều từ bảng 94 ký tự thì có khoảng 104,9 bit entropy lý thuyết” |
-| “Có chữ hoa, chữ thường, số, ký hiệu là không thể crack” | Cấu trúc có thể dự đoán và xuất hiện trong dữ liệu rò rỉ | “Độ khó đoán phụ thuộc vào phân bố và ngân sách đối thủ” |
-| “Mỗi hash chứa salt 128 bit nên mật khẩu tăng thêm 128 bit” | Salt không phải bí mật được chọn bởi người dùng | “Salt cô lập kết quả hash và chống tái sử dụng tính toán” |
-| “SHA-256 tạo 256 bit nên đủ bảo vệ mọi mật khẩu” | Hàm băm nhanh thuận tiện cho đoán ngoại tuyến | “Dùng password hashing chuyên dụng có chi phí và salt” |
-| “Có CAPTCHA là tránh được mọi dò đoán” | CAPTCHA chỉ ảnh hưởng đường online | “Phải bảo vệ hash bị lộ bằng chi phí tính toán phù hợp” |
-| “Phần mềm chấm 4/4 sao nên biết chính xác entropy” | Bộ chấm dựa trên từ điển, mẫu và giả định hữu hạn | “Dùng làm tín hiệu ước lượng, kết hợp kiểm tra mật khẩu lộ và mô hình rủi ro” |
-| “Máy chủ hash mất 100 ms nên GPU của đối thủ cũng mất 100 ms” | Phần cứng và mức song song khác nhau | “Benchmark thực tế, ghi giả định và đánh giá phần cứng đối thủ” |
+| "16-character password so it has 100 bits of entropy" | Does not prove uniform, independent selection | "If generated uniformly from a 94-character set, theoretical entropy is about 104.9 bits" |
+| "Has uppercase, lowercase, digits, symbols so uncrackable" | Structure may be predictable and present in breach data | "Guessability depends on distribution and adversary budget" |
+| "Each hash has a 128-bit salt so password gains 128 bits" | Salt is not a user-chosen secret | "Salt isolates hash outputs and prevents computation reuse" |
+| "SHA-256 produces 256 bits so it protects all passwords" | Fast hash facilitates offline guessing | "Use dedicated password hashing with cost and salt" |
+| "Having CAPTCHA avoids all guessing" | CAPTCHA affects only the online path | "Protect leaked hashes via appropriate computational cost" |
+| "Tool rates 4/4 stars so exact entropy is known" | Scorers rely on finite dictionaries, patterns, and assumptions | "Use as an estimation signal alongside breach checks and risk models" |
+| "Server takes 100 ms to hash so attacker's GPU also takes 100 ms" | Hardware and parallelism differ | "Benchmark empirically, document assumptions, and evaluate adversary hardware" |
 
-## 10. Checklist kết thúc đánh giá
+## 10. Assessment Wrap-Up Checklist
 
-- [ ] Đã ghi rõ mật khẩu được **sinh bằng CSPRNG** hay **do con người tự chọn**.
-- [ ] Chỉ dùng \(L\log_2 A\) hoặc \(\log_2 N\) khi có cơ sở cho giả định đồng đều, độc lập.
-- [ ] Phân biệt entropy Shannon, min-entropy, guess rank và xác suất đoán trúng trong ngân sách.
-- [ ] Với mật khẩu người dùng tự chọn, đã xét từ điển, rò rỉ, mẫu phổ biến, ngôn ngữ và thông tin liên quan tài khoản.
-- [ ] Đã tách rõ đánh giá online và offline, không dựa vào rate limit khi hash bị đánh cắp.
-- [ ] Đã ghi thuật toán hash, salt, tham số chi phí và giả định tốc độ phần cứng của đối thủ.
-- [ ] Không cộng entropy của salt hoặc độ dài đầu ra hash vào entropy của mật khẩu.
-- [ ] Có chính sách khuyến khích mật khẩu dài, duy nhất, được sinh ngẫu nhiên và kiểm tra mật khẩu đã lộ.
-- [ ] Việc đo lường không lưu, log hoặc chia sẻ plaintext password và các bí mật khôi phục.
-- [ ] Kết luận nêu phạm vi áp dụng, mức bất định và quyết định giảm rủi ro tương ứng.
+- [ ] Clearly recorded whether passwords are **CSPRNG-generated** or **human-chosen**.
+- [ ] Only used \(L\log_2 A\) or \(\log_2 N\) when uniform, independent assumptions are justified.
+- [ ] Distinguished Shannon entropy, min-entropy, guess rank, and success probability within budget.
+- [ ] For user-chosen passwords, accounted for dictionaries, breaches, common patterns, language, and account-related info.
+- [ ] Separated online and offline evaluations, never relying on rate limits once hashes are stolen.
+- [ ] Documented hashing algorithm, salt, cost parameters, and adversary hardware speed assumptions.
+- [ ] Did not add salt entropy or hash output length into password entropy.
+- [ ] Enforced policies encouraging long, unique, randomly generated passwords and breached-password checking.
+- [ ] Measurements do not store, log, or share plaintext passwords or recovery secrets.
+- [ ] Conclusions state applicability scope, uncertainty, and corresponding risk-reduction decisions.
 
-**Kết luận:** Đánh giá entropy thực tế không phải phép đếm nhóm ký tự. Với mật khẩu sinh ngẫu nhiên, có thể tính entropy từ quy trình sinh đã được xác nhận. Với mật khẩu do con người chọn, cần xem xét xác suất lựa chọn và thứ tự thử đoán của đối thủ. Trong hệ thống lưu mật khẩu an toàn, **khả năng khó đoán của bí mật** và **chi phí mỗi lần thử do Argon2id, bcrypt, scrypt hoặc PBKDF2 tạo ra** là hai yếu tố phối hợp với nhau; không yếu tố nào thay thế yếu tố còn lại.
+**Conclusion:** Evaluating practical entropy is not counting character classes. For randomly generated passwords, entropy can be computed from a verified generation process. For human-chosen passwords, selection probabilities and adversary guessing order must be examined. In a secure password storage system, **secret unpredictability** and **cost per attempt created by Argon2id, bcrypt, scrypt, or PBKDF2** are two factors working together; neither replaces the other.

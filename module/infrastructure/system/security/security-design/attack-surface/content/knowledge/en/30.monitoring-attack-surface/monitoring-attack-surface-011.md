@@ -1,249 +1,249 @@
 # Alert prioritization
 
-## Bối cảnh
+## Context
 
-Giám sát bề mặt tấn công tạo ra nhiều tín hiệu: dịch vụ mới xuất hiện trên Internet, cổng quản trị mở công khai, chứng thư sắp hết hạn, bản vá quan trọng chưa được cài, tài khoản đặc quyền có cấu hình bất thường, bản ghi DNS trỏ sai, hoặc một đường truy cập mới nối tài sản ít được bảo vệ với dữ liệu nhạy cảm. Nếu mọi tín hiệu đều được xử lý như nhau, đội bảo mật sẽ nhanh chóng quá tải và có thể bỏ lỡ thay đổi nguy hiểm nhất.
+Attack surface monitoring generates numerous signals: a new service appearing on the Internet, a publicly open management port, an expiring certificate, an unpatched critical update, an abnormally configured privileged account, a mispointed DNS record, or a new access path connecting a weakly protected asset to sensitive data. If every signal is treated equally, the security team quickly becomes overwhelmed and risks missing the most dangerous changes.
 
-Alert prioritization là quá trình chuyển các cảnh báo thành thứ tự xử lý dựa trên rủi ro thực tế, độ tin cậy của bằng chứng, mức độ phơi lộ và tác động kinh doanh. Mục tiêu là đưa cảnh báo quan trọng đến đúng người đủ sớm, cung cấp ngữ cảnh để họ hành động và giữ lại lý do của quyết định. Ưu tiên tốt giúp giảm thời gian tồn tại của điểm yếu có thể khai thác, hạn chế cảnh báo trùng lặp và tránh lãng phí nguồn lực vào tín hiệu ít tác động.
+Alert prioritization is the process of turning alerts into an execution order based on actual risk, evidence confidence, exposure level, and business impact. The goal is to route critical alerts to the right people early enough, provide actionable context, and preserve decision rationale. Good prioritization shrinks the lifetime of exploitable weaknesses, reduces duplicate alerts, and prevents wasting resources on low-impact signals.
 
-Trong quản lý bề mặt tấn công, một cảnh báo đơn lẻ thường chưa đủ để kết luận rủi ro. Một cổng dịch vụ mở có thể là thiết kế được phê duyệt hoặc một giao diện quản trị bị phơi lộ ngoài dự kiến. Một lỗ hổng có điểm kỹ thuật cao có thể nằm trên máy cô lập; một điểm có điểm thấp hơn lại có thể mở đường đến danh tính đặc quyền. Vì vậy, cần kết hợp dữ liệu tài sản, cấu hình, đường tấn công, mối đe dọa và bối cảnh vận hành.
+In attack surface management, a single alert alone is often insufficient to conclude risk. An open service port may reflect an approved design or an unexpectedly exposed management interface. A vulnerability with a high technical score may sit on an isolated host; one with a lower score may open a path to a privileged identity. Therefore, asset data, configurations, attack paths, threats, and operational context must be combined.
 
-## Kết quả cần đạt
+## Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt tín hiệu, phát hiện, cảnh báo và sự cố cần ứng phó.
-- Xây dựng tiêu chí ưu tiên dựa trên mức độ quan trọng của tài sản, khả năng khai thác, phơi lộ và tác động.
-- Làm giàu, tương quan, gộp và loại trùng cảnh báo mà vẫn giữ bằng chứng.
-- Thiết lập mức ưu tiên, người chịu trách nhiệm, thời hạn phản hồi và quy trình nâng cấp.
-- Đánh giá chất lượng hệ thống cảnh báo bằng dữ liệu vận hành và phản hồi của người xử lý.
+- Distinguish signals, findings, alerts, and incidents requiring response.
+- Build prioritization criteria based on asset criticality, exploitability, exposure, and impact.
+- Enrich, correlate, group, and deduplicate alerts while preserving evidence.
+- Establish priority tiers, assignees, response deadlines, and escalation workflows.
+- Evaluate alerting system quality using operational data and responder feedback.
 
-## 1. Từ tín hiệu đến cảnh báo có thể hành động
+## 1. From signals to actionable alerts
 
-Các hệ thống giám sát có thể quan sát cùng một đối tượng từ nhiều nguồn. Ví dụ, scanner phát hiện cổng 8443 mở, công cụ cloud ghi nhận một security group mới cho phép truy cập từ Internet, hệ thống DNS thấy tên miền mới và CMDB xác định máy chủ thuộc môi trường thanh toán. Mỗi nguồn tạo một tín hiệu riêng; khi kết hợp, chúng có thể tạo thành một cảnh báo có ý nghĩa hơn.
+Monitoring systems can observe the same object across multiple sources. For example, a scanner detects open port 8443, a cloud tool records a new security group allowing Internet traffic, DNS sees a new domain name, and the CMDB identifies the host as belonging to the payments environment. Each source emits an individual signal; combined, they form a far more meaningful alert.
 
-Nên phân biệt các khái niệm:
+Distinguish these concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Tín hiệu (signal) | Dữ kiện thô từ một nguồn quan sát | Một cổng TCP vừa phản hồi từ Internet |
-| Phát hiện (finding) | Kết quả đã được chuẩn hóa từ một hoặc nhiều tín hiệu | Dịch vụ quản trị đang lắng nghe trên giao diện công khai |
-| Cảnh báo (alert) | Thông báo cần người hoặc quy trình xem xét theo điều kiện đã định | Dịch vụ quản trị công khai trên tài sản quan trọng |
-| Sự cố (incident) | Sự kiện đã được xác nhận hoặc cần điều phối ứng phó theo quy trình sự cố | Tài khoản quản trị bị chiếm dụng để truy cập máy chủ |
+| Signal | Raw observation from a single source | A TCP port just responded from the Internet |
+| Finding | Normalized output derived from one or more signals | Management service listening on a public interface |
+| Alert | Notification requiring human or workflow review under defined conditions | Public management service on a critical asset |
+| Incident | Confirmed event or one requiring coordinated incident response | Management account compromised to access the host |
 
-Không phải mọi finding đều cần gửi thông báo tức thời. Một số có thể được ghi nhận để theo dõi xu hướng, gom vào báo cáo định kỳ hoặc chỉ nâng thành alert khi xuất hiện thêm điều kiện. Ngược lại, một tín hiệu có độ tin cậy cao và tác động tức thời có thể cần cảnh báo ngay cả khi chưa có đủ dữ liệu làm giàu.
+Not every finding requires an immediate notification. Some can be logged for trend tracking, batched into periodic reports, or promoted to alerts only when additional conditions appear. Conversely, a high-confidence signal with immediate impact may warrant alerting even before full enrichment arrives.
 
-Mỗi alert nên có mã định danh ổn định, thời điểm phát hiện, nguồn, tài sản liên quan, mô tả ngắn, bằng chứng, mức độ tin cậy, mức ưu tiên, người hoặc nhóm nhận xử lý và trạng thái. Không chỉ gửi một dòng thông báo “có rủi ro”; người nhận cần biết điều gì thay đổi, tại sao đáng quan tâm và bước tiếp theo là gì.
+Each alert should have a stable ID, detection timestamp, source, related asset, short description, evidence, confidence level, priority level, assigned person or team, and status. Never send a bare "risk detected" message; recipients need to know what changed, why it matters, and what the next step is.
 
-## 2. Thu thập ngữ cảnh trước khi xếp hạng
+## 2. Gathering context before ranking
 
-Một bộ máy ưu tiên chỉ đáng tin khi dữ liệu đầu vào đủ chính xác và có thể truy nguyên. Tối thiểu cần làm giàu cảnh báo bằng các nhóm ngữ cảnh sau:
+A prioritization engine is only as trustworthy as its underlying data is accurate and traceable. At minimum, enrich alerts with these context categories:
 
-### Danh tính và chủ sở hữu tài sản
+### Asset identity and ownership
 
-Liên kết địa chỉ IP, hostname, cloud resource ID, container, ứng dụng và danh tính với một tài sản trong inventory. Lấy chủ sở hữu kỹ thuật, nhóm vận hành, đơn vị kinh doanh, môi trường, vị trí triển khai và trạng thái vòng đời. Nếu không tìm thấy chủ sở hữu, đây có thể là tín hiệu về khoảng trống kiểm kê cần được xử lý riêng.
+Link IP addresses, hostnames, cloud resource IDs, containers, applications, and identities to an asset in the inventory. Pull technical owner, operations team, business unit, environment, deployment location, and lifecycle status. If no owner is found, that itself signals an inventory gap requiring dedicated resolution.
 
-### Mức độ quan trọng và dữ liệu
+### Criticality and data
 
-Xác định tài sản có phục vụ sản xuất hay không, có xử lý dữ liệu cá nhân, thanh toán, bí mật kinh doanh hoặc thông tin xác thực hay không. Ghi nhận yêu cầu sẵn sàng, phạm vi người dùng và mức thiệt hại khi gián đoạn. Tài sản quan trọng cần được ưu tiên cao hơn khi các điều kiện rủi ro khác tương đương.
+Determine whether the asset serves production and whether it handles personal data, payment data, trade secrets, or authentication credentials. Record availability requirements, user scope, and outage impact. Critical assets must take higher priority when other risk conditions are equal.
 
-### Mức phơi lộ và đường truy cập
+### Exposure and access paths
 
-Xác định tài sản có thể truy cập từ Internet, từ mạng đối tác, từ mạng nội bộ hay chỉ từ một workload cụ thể. Ghi lại cổng, giao thức, danh tính được phép truy cập, cơ chế xác thực và các ranh giới tin cậy đi qua. Một điểm yếu trở nên đáng lo hơn khi nằm trên đường truy cập thực tế từ vùng không tin cậy đến tài sản nhạy cảm.
+Determine whether the asset is reachable from the Internet, partner networks, internal networks, or only a specific workload. Record ports, protocols, permitted identities, authentication mechanisms, and traversed trust boundaries. A weakness becomes far more concerning when situated on a real access path from an untrusted zone to a sensitive asset.
 
-### Khả năng khai thác và hoạt động đe dọa
+### Exploitability and threat activity
 
-Thu thập thông tin về exploit đã biết, dấu hiệu khai thác đang diễn ra, mã khai thác công khai, mức độ dễ khai thác, yêu cầu xác thực và điều kiện cần để tấn công thành công. Phân biệt “có lỗ hổng” với “có bằng chứng đang bị khai thác”. Thông tin tình báo cần có nguồn, thời điểm cập nhật và mức độ tin cậy.
+Gather data on known exploits, indicators of active exploitation, public exploit code, ease of exploitation, authentication prerequisites, and conditions needed for successful attack. Distinguish "vulnerable" from "evidence of active exploitation." Intelligence requires source, update timestamp, and confidence level.
 
-### Độ mới và chất lượng bằng chứng
+### Freshness and evidence quality
 
-Một kết quả scanner cũ có thể không còn đúng sau khi tài sản được thay đổi. Ghi thời gian quan sát, phương pháp phát hiện, lần xác minh gần nhất và các nguồn độc lập hỗ trợ kết luận. Dữ liệu thiếu hoặc mâu thuẫn phải làm giảm độ tin cậy của điểm số và kích hoạt bước xác minh, thay vì tự động nâng hoặc hạ mức độ nghiêm trọng.
+An outdated scanner result may no longer hold true after an asset changes. Record observation time, detection method, latest verification time, and independent corroborating sources. Missing or conflicting data should lower score confidence and trigger verification rather than automatically raising or lowering severity.
 
-## 3. Các yếu tố quyết định mức ưu tiên
+## 3. Factors determining priority
 
-Không nên xếp hạng chỉ dựa trên một con số kỹ thuật. Có thể đánh giá mỗi cảnh báo theo các chiều sau:
+Do not rank solely on a single technical number. Evaluate each alert across these dimensions:
 
-1. **Tác động tài sản:** mức quan trọng của hệ thống, dữ liệu và dịch vụ bị ảnh hưởng.
-2. **Khả năng tiếp cận:** mức độ công khai, số vùng mạng có thể truy cập và điều kiện cần để tới điểm yếu.
-3. **Khả năng khai thác:** độ dễ khai thác, yêu cầu đặc quyền, mức độ trưởng thành của exploit và bằng chứng khai thác thực tế.
-4. **Vị trí trong đường tấn công:** cảnh báo có mở rộng quyền, vượt ranh giới tin cậy hoặc dẫn đến tài sản quan trọng hay không.
-5. **Phạm vi ảnh hưởng:** số tài sản, tài khoản, khách hàng hoặc quy trình có thể bị tác động.
-6. **Độ tin cậy:** mức xác minh của nguồn dữ liệu và khả năng tái hiện phát hiện.
-7. **Tính cấp bách:** tốc độ rủi ro có thể tăng, thời gian phơi lộ và các mốc thay đổi sắp tới.
+1. **Asset impact:** criticality of affected systems, data, and services.
+2. **Reachability:** degree of public exposure, reachable network zones, and prerequisites to reach the weakness.
+3. **Exploitability:** ease of exploitation, privilege requirements, exploit maturity, and real-world exploitation evidence.
+4. **Position in attack paths:** whether the alert expands privileges, crosses trust boundaries, or leads to critical assets.
+5. **Blast radius:** number of assets, accounts, customers, or processes potentially impacted.
+6. **Confidence:** verification strength of data sources and reproducibility of the finding.
+7. **Urgency:** speed at which risk can escalate, exposure duration, and upcoming change milestones.
 
-Ví dụ, một dịch vụ quản trị không có MFA, mở ra Internet và chạy trên máy chủ chứa dữ liệu khách hàng cần ưu tiên cao. Một cổng thử nghiệm đã được xác nhận chỉ tồn tại trong mạng lab, không có đường tới dữ liệu quan trọng, có thể nhận mức thấp hơn và được theo dõi theo lịch. Nếu thông tin về chủ sở hữu hoặc môi trường chưa rõ, hãy tạo nhiệm vụ xác minh tài sản thay vì giả định rằng đó là môi trường thử nghiệm.
+For example, an administrative service lacking MFA, exposed to the Internet, and running on a host storing customer data demands high priority. A test port confirmed to exist only in a lab network with no path to critical data can receive lower priority and scheduled tracking. If owner or environment details are unclear, create an asset-verification task rather than assuming it is a test environment.
 
-## 4. Mô hình chấm điểm thực dụng
+## 4. Pragmatic scoring model
 
-Tổ chức có thể dùng ma trận định tính hoặc điểm số. Một mô hình đơn giản chấm mỗi yếu tố từ 1 đến 5, sau đó tính điểm có trọng số. Ví dụ minh họa:
+Organizations can use qualitative matrices or numerical scores. A simple model rates each factor from 1 to 5 and computes a weighted score. Illustrative example:
 
-| Yếu tố | Trọng số | Câu hỏi đánh giá |
+| Factor | Weight | Assessment question |
 |---|---:|---|
-| Tác động tài sản | 25% | Nếu bị xâm phạm, hậu quả lớn đến đâu? |
-| Phơi lộ và khả năng tiếp cận | 20% | Kẻ tấn công có thể tiếp cận từ đâu? |
-| Khả năng khai thác | 20% | Có exploit thực tế hoặc điều kiện khai thác thuận lợi không? |
-| Đường tấn công và phạm vi ảnh hưởng | 20% | Phát hiện có thể dẫn tới quyền hoặc tài sản nào? |
-| Độ tin cậy và tính cấp bách | 15% | Bằng chứng chắc đến đâu và cần xử lý nhanh đến mức nào? |
+| Asset impact | 25% | If compromised, how severe are the consequences? |
+| Exposure and reachability | 20% | From where can an attacker reach it? |
+| Exploitability | 20% | Are real-world exploits or favorable exploitation conditions present? |
+| Attack path and blast radius | 20% | Which privileges or assets can the finding lead to? |
+| Confidence and urgency | 15% | How solid is the evidence and how fast must it be handled? |
 
-Điểm tổng hợp có thể tính theo công thức:
+Composite score formula:
 
 \[
 P = 0.25A + 0.20E + 0.20X + 0.20B + 0.15C
 \]
 
-Trong đó các biến được chuẩn hóa về thang 1–5: `A` là tác động tài sản, `E` là phơi lộ, `X` là khả năng khai thác, `B` là vị trí đường tấn công và phạm vi ảnh hưởng, `C` là độ tin cậy kết hợp tính cấp bách. Điểm này hỗ trợ sắp thứ tự; nó không thay thế đánh giá chuyên môn hoặc quy trình xử lý sự cố.
+Where variables are normalized on a 1–5 scale: `A` is asset impact, `E` is exposure, `X` is exploitability, `B` is attack path position and blast radius, and `C` is confidence combined with urgency. This score supports ordering; it does not replace expert judgment or incident response procedures.
 
-Ví dụ ngưỡng ban đầu có thể là:
+Initial threshold examples:
 
-| Điểm | Mức ưu tiên | Hướng xử lý |
+| Score | Priority level | Handling direction |
 |---:|---|---|
-| 4.2–5.0 | P1 – Khẩn cấp | Xác nhận ngay, thông báo trực tiếp, áp dụng biện pháp giảm thiểu và theo dõi liên tục |
-| 3.4–4.19 | P2 – Cao | Giao chủ sở hữu trong ca làm việc, lập kế hoạch xử lý có thời hạn ngắn |
-| 2.4–3.39 | P3 – Trung bình | Đưa vào backlog có người phụ trách và ngày hoàn thành |
-| 1.0–2.39 | P4 – Thấp | Theo dõi, xử lý theo chu kỳ hoặc gom với thay đổi liên quan |
+| 4.2–5.0 | P1 – Urgent | Confirm immediately, notify directly, apply mitigations, and monitor continuously |
+| 3.4–4.19 | P2 – High | Assign owner within the shift, plan short-deadline remediation |
+| 2.4–3.39 | P3 – Medium | Enter backlog with assignee and target completion date |
+| 1.0–2.39 | P4 – Low | Monitor, handle periodically, or batch with related changes |
 
-Các ngưỡng trên chỉ là điểm khởi đầu. Hãy hiệu chỉnh theo năng lực đội ngũ, yêu cầu hợp đồng, quy định và lịch sử sự cố. Đặt thêm quy tắc nâng mức bắt buộc cho trường hợp có khai thác đang diễn ra, tài khoản đặc quyền bị xâm phạm hoặc dữ liệu trọng yếu bị phơi lộ. Một điểm số trung bình không được phép che khuất điều kiện nghiêm trọng đã xác nhận.
+These thresholds are only a starting point. Calibrate them against team capacity, contractual obligations, regulations, and incident history. Add mandatory escalation rules for active exploitation, compromised privileged accounts, or exposed critical data. An average score must never mask a confirmed critical condition.
 
-### Ví dụ tính điểm
+### Scoring example
 
-Một giao diện quản trị cloud có thể truy cập từ Internet, yêu cầu mật khẩu nhưng chưa bật MFA. Tài sản thuộc môi trường sản xuất, có quyền thay đổi cấu hình mạng. Nhóm đánh giá `A=5`, `E=5`, `X=4`, `B=5`, `C=4`:
+A cloud management interface is reachable from the Internet, requires a password, yet lacks MFA. The asset is in production and holds permissions to alter network configurations. The team scores `A=5`, `E=5`, `X=4`, `B=5`, `C=4`:
 
 \[
 P = 0.25(5) + 0.20(5) + 0.20(4) + 0.20(5) + 0.15(4) = 4.65
 \]
 
-Kết quả là P1. Cảnh báo cần được xác minh ngay, giao cho nhóm cloud security và chủ sở hữu dịch vụ, đồng thời xem xét giới hạn truy cập mạng hoặc bật cơ chế xác thực mạnh theo quy trình thay đổi khẩn cấp. Nếu xác minh phát hiện đây là địa chỉ IP cũ không còn gắn với dịch vụ, cần lưu bằng chứng và đóng cảnh báo với lý do rõ ràng.
+The result is P1. The alert must be verified immediately, assigned to cloud security and the service owner, and evaluated for restricting network access or enabling strong authentication via emergency change procedures. If verification reveals an old IP address no longer attached to the service, retain evidence and close the alert with a clear reason.
 
-## 5. Tương quan và giảm cảnh báo trùng lặp
+## 5. Correlating and reducing duplicate alerts
 
-Nhiều nguồn có thể báo cùng một vấn đề. Scanner, CSPM, EASM và hệ thống phát hiện xâm nhập có thể cùng phát hiện một dịch vụ công khai. Gửi từng cảnh báo độc lập khiến người xử lý mất thời gian và làm sai lệch số lượng rủi ro.
+Multiple sources can report the same issue. Scanners, CSPM, EASM, and intrusion detection systems may all detect a single public service. Sending each alert independently wastes responder time and distorts risk counts.
 
-Nên chuẩn hóa các trường nhận diện như asset ID, hostname, địa chỉ IP, cổng, giao thức, loại phát hiện và mã lỗ hổng. Dùng khóa tương quan ổn định để gom những bản ghi cùng nguyên nhân. Khi gộp, giữ danh sách nguồn, thời điểm, bằng chứng và lịch sử thay đổi; không xóa dấu vết gốc.
+Normalize identifying fields such as asset ID, hostname, IP address, port, protocol, finding type, and vulnerability ID. Use stable correlation keys to group records sharing a root cause. When grouping, preserve source lists, timestamps, evidence, and change history; never erase original trails.
 
-Phân biệt các trường hợp:
+Distinguish these cases:
 
-- **Trùng lặp:** nhiều nguồn báo cùng một điều kiện trên cùng tài sản.
-- **Liên quan:** nhiều phát hiện khác nhau cùng tạo thành một đường tấn công.
-- **Tái xuất hiện:** vấn đề đã đóng nhưng xuất hiện lại sau một thay đổi.
-- **Phát hiện đã biết:** điều kiện tồn tại có chủ đích, đã được phê duyệt và còn trong thời hạn ngoại lệ.
+- **Duplicate:** multiple sources report the same condition on the same asset.
+- **Related:** multiple distinct findings combine to form an attack path.
+- **Recurring:** a previously closed issue reappears following a change.
+- **Known finding:** an intentional, approved condition within a valid exception window.
 
-Không tự động loại bỏ một cảnh báo chỉ vì tài sản từng có cảnh báo tương tự. Nếu mức phơi lộ, exploit, chủ sở hữu hoặc phạm vi quyền đã thay đổi, phải đánh giá lại. Ngoại lệ cần gắn với tài sản và điều kiện cụ thể, có người phê duyệt, biện pháp bù đắp, ngày hết hạn và lịch tái xác minh.
+Do not automatically dismiss an alert merely because an asset had a similar alert previously. If exposure, exploits, owner, or permission scope changed, re-evaluate. Exceptions must bind to specific assets and conditions, with an approver, compensating controls, expiration date, and re-verification schedule.
 
-## 6. Quy trình xử lý cảnh báo
+## 6. Alert handling workflow
 
-Một quy trình có thể vận hành theo các bước sau:
+A workflow can operate through these steps:
 
-1. **Nhận và chuẩn hóa:** xác thực nguồn, chuẩn hóa thời gian, tài sản và loại phát hiện.
-2. **Làm giàu:** lấy chủ sở hữu, môi trường, mức quan trọng, dữ liệu, quyền và đường truy cập.
-3. **Xác minh:** kiểm tra phát hiện còn đúng, nguồn có đáng tin và có dấu hiệu khai thác hay không.
-4. **Tương quan:** gộp trùng lặp, nối các phát hiện liên quan và xác định phạm vi.
-5. **Xếp hạng:** áp dụng quy tắc bắt buộc và mô hình điểm, ghi rõ lý do.
-6. **Giao xử lý:** chuyển cho nhóm có quyền khắc phục, kèm bằng chứng và thời hạn.
-7. **Theo dõi:** cập nhật trạng thái, nhắc việc, nâng cấp khi quá hạn hoặc rủi ro tăng.
-8. **Đóng và học hỏi:** xác minh biện pháp đã có hiệu lực, ghi nguyên nhân đóng và cập nhật quy tắc nếu cần.
+1. **Ingest and normalize:** validate source, normalize time, asset, and finding type.
+2. **Enrich:** fetch owner, environment, criticality, data, permissions, and access paths.
+3. **Verify:** check whether the finding remains valid, the source is reliable, and indicators of exploitation exist.
+4. **Correlate:** merge duplicates, link related findings, and scope impact.
+5. **Rank:** apply mandatory rules and scoring models, recording clear rationale.
+6. **Assign:** route to a team authorized to remediate, along with evidence and deadlines.
+7. **Track:** update status, send reminders, and escalate if overdue or risk increases.
+8. **Close and learn:** verify controls took effect, record closure reason, and refine rules if needed.
 
 ```mermaid
 flowchart TD
-    A[Thu nhận tín hiệu] --> B[Chuẩn hóa và kiểm tra nguồn]
-    B --> C[Làm giàu ngữ cảnh tài sản]
-    C --> D[Xác minh và tương quan]
-    D --> E{Có điều kiện nâng mức khẩn cấp?}
-    E -- Có --> F[P1/P2: thông báo và xử lý ngay]
-    E -- Không --> G[Chấm điểm và xếp hàng]
-    F --> H[Giao chủ sở hữu và theo dõi]
+    A[Ingest signals] --> B[Normalize and validate source]
+    B --> C[Enrich asset context]
+    C --> D[Verify and correlate]
+    D --> E{Urgent escalation rule triggered?}
+    E -- Yes --> F[P1/P2: notify and act immediately]
+    E -- No --> G[Score and queue]
+    F --> H[Assign owner and track]
     G --> H
-    H --> I{Đã khắc phục và xác minh?}
-    I -- Chưa --> J[Nhắc việc hoặc nâng cấp]
+    H --> I{Remediated and verified?}
+    I -- No --> J[Remind or escalate]
     J --> H
-    I -- Rồi --> K[Đóng, lưu bằng chứng, cải thiện quy tắc]
+    I -- Yes --> K[Close, store evidence, improve rules]
 ```
 
-## 7. Giao việc, thời hạn và nâng cấp
+## 7. Assignment, deadlines, and escalation
 
-Mỗi mức ưu tiên cần có kỳ vọng phản hồi và xử lý được thống nhất. Ví dụ, P1 có thể yêu cầu người trực xác nhận ngay và bắt đầu giảm thiểu trong cùng ca trực; P2 cần được chủ sở hữu nhận trong ngày; P3 có hạn xử lý theo sprint; P4 được rà soát trong chu kỳ định kỳ. Các mốc cụ thể phải phù hợp với hợp đồng dịch vụ, khả năng trực và mức độ rủi ro của tổ chức.
+Each priority tier needs agreed response and resolution expectations. For instance, P1 may require immediate acknowledgment by on-call staff and mitigation within the same shift; P2 requires owner pickup within the day; P3 follows sprint deadlines; P4 is reviewed periodically. Exact milestones must match service agreements, on-call capacity, and organizational risk tolerance.
 
-Một cảnh báo cần có một người hoặc nhóm chịu trách nhiệm chính. Nếu cần nhiều nhóm, chỉ định một đầu mối điều phối và các nhóm hỗ trợ. Không giao cho “Security” chung chung nếu đội đó không có quyền thay đổi tài sản. Ghi rõ hành động mong đợi: xác minh, chặn truy cập, vá lỗi, thu hồi khóa, sửa DNS, cập nhật inventory hay chấp nhận rủi ro có thời hạn.
+Every alert needs one primary accountable person or team. If multiple teams are involved, designate one coordinating lead and supporting teams. Do not assign generically to "Security" if that team lacks permissions to change the asset. State the expected action clearly: verify, block access, patch, revoke keys, fix DNS, update inventory, or accept risk with an expiry.
 
-Nâng cấp khi cảnh báo P1/P2 không được xác nhận đúng hạn, chủ sở hữu không phản hồi, phát hiện tái xuất hiện, phạm vi mở rộng hoặc xuất hiện bằng chứng khai thác. Đường nâng cấp nên chỉ rõ người trực, quản lý dịch vụ và người có quyền quyết định rủi ro. Không dùng việc gửi lại cùng một email như cơ chế nâng cấp duy nhất.
+Escalate when P1/P2 alerts miss acknowledgment deadlines, owners fail to respond, findings recur, scope expands, or exploitation evidence emerges. Escalation paths should identify on-call responders, service managers, and risk decision-makers. Never rely on resending the same email as the sole escalation mechanism.
 
-## 8. Thiết kế thông báo hữu ích
+## 8. Designing useful notifications
 
-Thông báo cần đủ ngắn để đọc nhanh nhưng có thể dẫn tới bằng chứng chi tiết. Một mẫu nội dung nên gồm:
+Notifications must be concise enough to scan quickly while linking to detailed evidence. A message template should include:
 
-- Tiêu đề có mức ưu tiên và tài sản chính.
-- Điều kiện vừa được phát hiện và thời điểm quan sát.
-- Tại sao cảnh báo được xếp mức này: tác động, phơi lộ, exploit hoặc đường tấn công.
-- Bằng chứng và liên kết tới bản ghi nguồn trong hệ thống quản lý.
-- Chủ sở hữu và nhóm được giao.
-- Hành động đầu tiên được đề xuất cùng thời hạn phản hồi.
-- Điều kiện để hạ mức hoặc đóng cảnh báo.
+- Title with priority level and primary asset.
+- Newly detected condition and observation time.
+- Why the alert received this tier: impact, exposure, exploit, or attack path.
+- Evidence and link to the source record in the management system.
+- Owner and assigned team.
+- Recommended first action and response deadline.
+- Criteria to downgrade or close the alert.
 
-Không đưa bí mật, token, dữ liệu cá nhân không cần thiết hoặc chi tiết khai thác nhạy cảm vào kênh thông báo rộng. Phân quyền truy cập tới bằng chứng chi tiết và ghi nhận ai đã xem hoặc thay đổi trạng thái.
+Never include secrets, tokens, unnecessary personal data, or sensitive exploitation details in broad notification channels. Restrict access to detailed evidence and audit who viewed or changed status.
 
-## 9. Ví dụ áp dụng
+## 9. Applied example
 
-Một công cụ giám sát phát hiện ba thay đổi trong cùng một giờ: một bản ghi DNS mới trỏ tới địa chỉ cloud, security group cho phép cổng quản trị từ mọi địa chỉ và scanner phát hiện dịch vụ quản trị chưa bật MFA. Nếu xử lý riêng, ba cảnh báo có thể được giao cho ba nhóm khác nhau và không ai thấy mối liên hệ.
+A monitoring tool detects three changes within the same hour: a new DNS record pointing to a cloud address, a security group permitting a management port from all addresses, and a scanner detecting an administrative service without MFA. Handled separately, three alerts might go to three teams with no one seeing the connection.
 
-Sau khi làm giàu, hệ thống xác định cả ba tín hiệu thuộc cùng một tài sản sản xuất do nhóm nền tảng sở hữu. Đường truy cập từ Internet đã được xác nhận, tài sản có quyền thay đổi hạ tầng và có dữ liệu nhạy cảm. Hệ thống gom các tín hiệu thành một alert tổng hợp, giữ từng bằng chứng, xếp P1 và giao cho nhóm nền tảng cùng người trực bảo mật. Nhóm xử lý giới hạn truy cập quản trị, xác minh cấu hình xác thực, kiểm tra log truy cập trong khoảng thời gian phơi lộ và rà soát thay đổi DNS. Sau khi khắc phục, một lần quét mới xác nhận cổng không còn công khai và chính sách xác thực đã đạt yêu cầu; cảnh báo được đóng với bằng chứng kiểm tra sau xử lý.
+After enrichment, the system determines all three signals belong to the same production asset owned by the platform team. Internet reachability is confirmed, the asset holds infrastructure-modification permissions, and it stores sensitive data. The system groups the signals into one composite alert preserving each piece of evidence, assigns P1, and routes it to the platform team and on-call security. Responders restrict management access, verify authentication settings, inspect access logs over the exposure window, and review the DNS change. After remediation, a fresh scan confirms the port is no longer public and authentication policies meet requirements; the alert closes with post-remediation evidence.
 
-Ví dụ này cho thấy ưu tiên dựa trên quan hệ giữa các phát hiện có thể phản ánh rủi ro chính xác hơn việc cộng số lượng cảnh báo. Nó cũng giúp đội xử lý có một đầu mối và một chuỗi bằng chứng thống nhất.
+This example shows that prioritizing by relationships among findings reflects risk far more accurately than summing alert counts. It also gives responders a single point of contact and a unified evidence chain.
 
-## 10. Kiểm soát chất lượng và hiệu chỉnh
+## 10. Quality control and calibration
 
-Theo dõi các chỉ số sau để biết quy trình có đang giúp giảm rủi ro:
+Track these metrics to verify the workflow reduces risk:
 
-- Thời gian từ phát hiện đến khi có người nhận xử lý (MTTA).
-- Thời gian từ phát hiện đến khi giảm thiểu hoặc khắc phục (MTTR), phân theo mức ưu tiên.
-- Tỷ lệ cảnh báo được xác nhận đúng, cảnh báo sai và cảnh báo trùng lặp.
-- Tỷ lệ cảnh báo có chủ sở hữu hợp lệ và dữ liệu tài sản đầy đủ.
-- Số cảnh báo P1/P2 quá hạn và thời gian tồn tại của điểm phơi lộ nghiêm trọng.
-- Tỷ lệ tái xuất hiện sau khi đóng và tỷ lệ đóng có bằng chứng xác minh.
-- Tỷ lệ cảnh báo bị hạ mức hoặc nâng mức sau triage, kèm lý do.
+- Mean time to acknowledge from detection (MTTA).
+- Mean time to mitigate or remediate from detection (MTTR), segmented by priority.
+- Rate of true positives, false positives, and duplicates.
+- Percentage of alerts with valid owners and complete asset data.
+- Count of overdue P1/P2 alerts and lifespan of critical exposures.
+- Reopen rate after closure and closure rate backed by verification evidence.
+- Rate of alerts downgraded or upgraded after triage, with reasons.
 
-Xem xét mẫu cảnh báo đã đóng cùng người xử lý để phát hiện quy tắc tạo quá nhiều nhiễu, dữ liệu inventory lỗi hoặc ngưỡng ưu tiên chưa phù hợp. Nếu một nhóm liên tục nhận cảnh báo không thuộc quyền kiểm soát, sửa ánh xạ chủ sở hữu. Nếu cảnh báo quan trọng bị hạ mức nhiều lần vì thiếu ngữ cảnh, bổ sung dữ liệu và tiêu chí rõ ràng.
+Review sampled closed alerts with responders to identify noisy rules, stale inventory data, or poorly calibrated thresholds. If a team repeatedly receives alerts outside its control, fix ownership mappings. If critical alerts are repeatedly downgraded for missing context, enrich the data and clarify criteria.
 
-Không tối ưu bằng cách giảm số cảnh báo bằng mọi giá. Một hệ thống ít cảnh báo nhưng bỏ sót dịch vụ công khai nguy hiểm là hệ thống thất bại. Cần đo cả độ bao phủ phát hiện, thời gian xử lý và mức độ chính xác. Thay đổi trọng số hoặc ngưỡng phải được ghi phiên bản, thử nghiệm trên dữ liệu lịch sử và có người phê duyệt.
+Do not optimize by reducing alert volume at all costs. A quiet system that misses dangerous public services is a failed system. Measure detection coverage, handling time, and accuracy together. Changes to weights or thresholds must be versioned, tested on historical data, and approved.
 
-## 11. Sai lầm thường gặp
+## 11. Common mistakes
 
-**Dùng điểm CVSS làm thứ tự xử lý duy nhất.** Điểm kỹ thuật không mô tả đầy đủ mức phơi lộ, giá trị tài sản, exploit đang hoạt động hay đường tấn công. Hãy kết hợp điểm lỗ hổng với ngữ cảnh tài sản và mối đe dọa.
+**Using CVSS scores as the sole ordering criteria.** Technical scores do not capture exposure, asset value, active exploits, or attack paths. Combine vulnerability scores with asset and threat context.
 
-**Tin tuyệt đối vào inventory.** Dữ liệu chủ sở hữu và môi trường có thể cũ. Khi không khớp giữa nguồn quan sát và inventory, tạo nhiệm vụ xác minh và giữ mức thận trọng phù hợp.
+**Trusting inventory blindly.** Owner and environment records can be stale. When observations conflict with inventory, create a verification task and apply appropriate caution.
 
-**Gộp cảnh báo quá rộng.** Hai phát hiện trên cùng IP chưa chắc cùng nguyên nhân hoặc cùng chủ sở hữu. Khóa tương quan cần bao gồm loại phát hiện, cổng, dịch vụ và tài sản ổn định.
+**Grouping alerts too broadly.** Two findings on the same IP do not necessarily share root causes or owners. Correlation keys should include finding type, port, service, and stable asset IDs.
 
-**Đóng cảnh báo ngay khi có ticket.** Việc tạo ticket không chứng minh rủi ro đã giảm. Chỉ đóng sau khi xác minh thay đổi có hiệu lực hoặc ghi rõ lý do chấp nhận rủi ro.
+**Closing alerts as soon as a ticket exists.** Creating a ticket does not prove risk dropped. Close only after verifying the change took effect or recording explicit risk acceptance.
 
-**Không có cơ chế hết hạn ngoại lệ.** Ngoại lệ kéo dài có thể biến điểm yếu tạm thời thành cấu hình vĩnh viễn. Mọi ngoại lệ cần thời hạn, biện pháp bù đắp và lịch rà soát.
+**Lacking exception expiration.** Prolonged exceptions turn temporary weaknesses into permanent configurations. Every exception needs an expiry, compensating controls, and a review schedule.
 
-## 12. Checklist triển khai
+## 12. Implementation checklist
 
-- [ ] Tín hiệu được chuẩn hóa và truy nguyên tới nguồn ban đầu.
-- [ ] Cảnh báo được liên kết với tài sản, môi trường và chủ sở hữu.
-- [ ] Dữ liệu quan trọng, mức phơi lộ, khả năng khai thác và đường tấn công được làm giàu.
-- [ ] Quy tắc nâng mức bắt buộc được định nghĩa cho khai thác đang diễn ra và tài sản trọng yếu.
-- [ ] Mô hình điểm có giải thích, ngưỡng và chủ sở hữu; được hiệu chỉnh theo dữ liệu thực tế.
-- [ ] Cảnh báo trùng lặp được gộp nhưng vẫn giữ bằng chứng và lịch sử nguồn.
-- [ ] Mỗi cảnh báo có một đầu mối, hành động rõ ràng và thời hạn xử lý.
-- [ ] Có cơ chế nhắc việc, nâng cấp và xử lý cảnh báo quá hạn.
-- [ ] Đóng cảnh báo yêu cầu bằng chứng khắc phục hoặc lý do chấp nhận rủi ro có thời hạn.
-- [ ] Chỉ số chất lượng được xem xét định kỳ và thay đổi quy tắc có kiểm soát.
+- [ ] Signals are normalized and traceable to original sources.
+- [ ] Alerts are linked to assets, environments, and owners.
+- [ ] Criticality, exposure, exploitability, and attack paths are enriched.
+- [ ] Mandatory escalation rules are defined for active exploitation and critical assets.
+- [ ] Scoring models have explanations, thresholds, and owners, calibrated against real data.
+- [ ] Duplicate alerts are merged while preserving evidence and source history.
+- [ ] Every alert has one lead, clear action, and resolution deadline.
+- [ ] Reminders, escalation, and overdue-alert handling mechanisms exist.
+- [ ] Alert closure requires remediation evidence or time-bound risk acceptance.
+- [ ] Quality metrics are reviewed periodically and rule changes are controlled.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một tổ chức nhận được năm cảnh báo: (1) lỗ hổng nghiêm trọng trên máy chủ web sản xuất có exploit công khai; (2) cổng thử nghiệm mở trong mạng lab; (3) tài khoản quản trị cloud không bật MFA; (4) chứng thư của API công khai sắp hết hạn; (5) một hostname mới chưa có chủ sở hữu trong inventory.
+An organization receives five alerts: (1) a critical vulnerability on a production web server with a public exploit; (2) a test port open in a lab network; (3) a cloud admin account without MFA enabled; (4) an expiring certificate on a public API; (5) a new hostname with no owner in the inventory.
 
-Hãy thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Chỉ ra dữ liệu cần làm giàu cho từng cảnh báo trước khi chấm điểm.
-2. Chọn yếu tố và trọng số ưu tiên, nêu rõ quy tắc nào có thể nâng mức bất kể điểm tổng.
-3. Xếp thứ tự năm cảnh báo và giải thích giả định về mức quan trọng, phơi lộ, exploit và tác động.
-4. Xác định nhóm chịu trách nhiệm, hành động đầu tiên và thời hạn phản hồi cho từng mức.
-5. Đề xuất cách tương quan nếu hostname mới, chứng thư và máy chủ web cùng thuộc một dịch vụ.
-6. Xác định bằng chứng cần có trước khi đóng từng cảnh báo và chỉ số để đánh giá hiệu quả sau một tháng.
+1. Specify the context data needed to enrich each alert before scoring.
+2. Select prioritization factors and weights, stating which rules can escalate priority regardless of total score.
+3. Order the five alerts and explain assumptions about criticality, exposure, exploits, and impact.
+4. Identify the responsible team, first action, and response deadline for each tier.
+5. Propose how to correlate if the new hostname, certificate, and web server belong to the same service.
+6. Define the evidence required before closing each alert and metrics to evaluate effectiveness after one month.
 
-Kết quả cần thể hiện được lý do ưu tiên, mức độ không chắc chắn và dữ liệu còn thiếu. Nếu thiếu thông tin quan trọng, hãy tạo bước xác minh có người chịu trách nhiệm thay vì tự điền giả định.
+Output should clearly show prioritization rationale, uncertainty levels, and missing data. Where critical data is missing, create an owned verification step rather than filling in assumptions.
 
-## Kết luận
+## Conclusion
 
-Ưu tiên cảnh báo là cầu nối giữa dữ liệu giám sát và hành động giảm rủi ro. Hãy làm giàu tín hiệu bằng ngữ cảnh tài sản, phơi lộ, khả năng khai thác và đường tấn công; áp dụng quy tắc nâng mức rõ ràng; tương quan mà vẫn giữ bằng chứng; rồi giao việc với chủ sở hữu và thời hạn cụ thể. Theo dõi kết quả xử lý và hiệu chỉnh dựa trên dữ liệu thực tế để đội ngũ tập trung vào những cảnh báo có khả năng gây tác động lớn nhất.
+Alert prioritization bridges monitoring data and risk-reducing action. Enrich signals with asset context, exposure, exploitability, and attack paths; apply clear escalation rules; correlate while preserving evidence; and assign work with concrete owners and deadlines. Review outcomes and calibrate using real operational data so teams stay focused on the alerts capable of causing the greatest impact.

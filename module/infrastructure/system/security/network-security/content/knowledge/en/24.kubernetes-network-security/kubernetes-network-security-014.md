@@ -1,101 +1,101 @@
-# Kiểm soát service account khi truy cập service trong Kubernetes
+# Controlling ServiceAccounts When Accessing Services in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **Kubernetes ServiceAccount**, đối tượng **Service** (ClusterIP/NodePort/LoadBalancer), **Kubernetes API server**, **workload identity**, **authentication**, **authorization** và **network policy**.
-2. Giải thích Kubernetes xác thực ServiceAccount khi Pod gọi **Kubernetes API** và vì sao **RBAC không tự quyết định Pod A có được gọi HTTP API của Service B**.
-3. Thiết kế ServiceAccount theo workload/namespace với **least privilege**, tránh phụ thuộc ServiceAccount `default` và giới hạn quyền gắn token.
-4. Hiểu **projected bound ServiceAccount token**, `audience`, `issuer`, `subject`, `expiration`, `TokenRequest`, `TokenReview`, vòng đời token và cách không làm rò credential.
-5. Bảo vệ service-to-service traffic bằng **network segmentation + service identity + mTLS hoặc xác thực token phù hợp + authorization theo tài nguyên/tác vụ**, không nhầm label/IP với danh tính đã được xác thực.
-6. Áp dụng các mẫu **Kubernetes RBAC, ServiceAccount, projected token volume, NetworkPolicy và service-mesh AuthorizationPolicy** một cách có kiểm soát.
-7. Hiểu tích hợp cloud workload identity, ranh giới giữa token Kubernetes và credential cloud, các nguy cơ **token theft, confused deputy, privilege escalation và cross-namespace/cross-cluster**.
-8. Lập ma trận kiểm thử **allow/deny**, quan sát audit/telemetry, điều tra lỗi 401/403/TLS/network và thực hành mô hình Python ngoại tuyến.
+1. Distinguish **Kubernetes ServiceAccount**, **Service** objects (`ClusterIP`/`NodePort`/`LoadBalancer`), **Kubernetes API server**, **workload identity**, **authentication**, **authorization**, and **network policy**.
+2. Explain how Kubernetes authenticates a ServiceAccount when a Pod calls the **Kubernetes API** and why **RBAC does not decide whether Pod A can call Service B's HTTP API**.
+3. Design per-workload/per-namespace ServiceAccounts under **least privilege**, avoiding reliance on the `default` ServiceAccount and restricting token mounting.
+4. Understand **projected bound ServiceAccount tokens**, `audience`, `issuer`, `subject`, `expiration`, `TokenRequest`, `TokenReview`, token lifecycles, and avoiding credential leaks.
+5. Protect service-to-service traffic with **network segmentation + service identity + mTLS or appropriate token authentication + per-resource/action authorization**, without mistaking labels/IPs for verified identity.
+6. Apply patterns for **Kubernetes RBAC, ServiceAccount, projected token volumes, NetworkPolicy, and service-mesh AuthorizationPolicy** in a controlled manner.
+7. Understand cloud workload identity federation, boundaries between Kubernetes tokens and cloud credentials, and risks including **token theft, confused deputy, privilege escalation, and cross-namespace/cross-cluster attacks**.
+8. Build **allow/deny test matrices**, observe audit/telemetry, investigate 401/403/TLS/network failures, and practice an offline Python policy model.
 
-## 1. Đặt vấn đề: “Service account truy cập service” có thể mang nhiều nghĩa
+## 1. Problem Statement: "Service Account Accessing a Service" Can Mean Many Things
 
-Giả sử trong một cluster có hai workloads:
+Suppose a cluster runs two workloads:
 
-- `checkout-api` thuộc namespace `shop`, chạy với ServiceAccount `checkout-sa`.
-- `payment-api` thuộc namespace `billing`, được truy cập qua Kubernetes Service `payment-api.billing.svc.cluster.local`.
+- `checkout-api` in the `shop` namespace, running with ServiceAccount `checkout-sa`.
+- `payment-api` in the `billing` namespace, reached via Kubernetes Service `payment-api.billing.svc.cluster.local`.
 
-Đội vận hành muốn: **chỉ workload checkout đáng tin được phép gọi API thanh toán**, trong khi Pod bất kỳ khác, ngay cả trong cluster, phải bị từ chối.
+Operations wants **only trusted checkout workloads to call the payment API**, while any other Pod—even inside the cluster—must be denied.
 
-Cần tránh ba kết luận sai:
+Avoid three incorrect conclusions:
 
-1. **Pod có ServiceAccount thì mặc định được phép gọi mọi Service** — sai. ServiceAccount chủ yếu là danh tính workload cho Kubernetes API và các cơ chế identity dựa trên token; đường mạng và application authorization là các lớp riêng.
-2. **Đã tạo RoleBinding cho ServiceAccount thì HTTP Service sẽ tự chặn caller không đúng role** — sai. Kubernetes RBAC điều khiển yêu cầu gửi đến **Kubernetes API server**, không tự áp RBAC cho ứng dụng chạy sau Service `payment-api`.
-3. **Có NetworkPolicy cho nguồn `checkout` là đã xác thực ServiceAccount `checkout-sa`** — sai theo Kubernetes NetworkPolicy tiêu chuẩn: selectors là **pod/namespace/IP**, không phải cơ chế xác thực ServiceAccount ở application layer.
+1. **"A Pod with a ServiceAccount is allowed by default to call every Service"** — false. A ServiceAccount is primarily a workload identity for the Kubernetes API and token-based identity systems; network paths and application authorization are separate layers.
+2. **"Creating a RoleBinding for the ServiceAccount makes the HTTP Service reject callers lacking that role"** — false. Kubernetes RBAC governs requests sent to the **Kubernetes API server**, not requests to an application running behind Service `payment-api`.
+3. **"A NetworkPolicy allowing source `checkout` authenticates ServiceAccount `checkout-sa`"** — false under standard Kubernetes NetworkPolicy: selectors match **pod/namespace/IP**, not application-layer ServiceAccount authentication.
 
-Khi nói “kiểm soát service account khi truy cập service”, cần xác định **service nào**:
+When discussing "controlling ServiceAccount access to a service", specify **which service**:
 
-- **Kubernetes API:** yêu cầu tới API server để đọc ConfigMap, tạo Pod, cập nhật Service, xem Secret, v.v. → Kubernetes authentication + RBAC/admission.
-- **Application service trong cluster:** HTTPS/gRPC/DB API phía sau Service hoặc Pod → network policy + TLS/mTLS/JWT + ứng dụng hoặc service mesh thực thi authorization.
-- **Cloud managed service:** object storage, secrets manager, queue, cloud API → cloud workload identity/IAM, OIDC federation/agent của provider và endpoint/network controls.
-- **Control/observability service:** Envoy admin, metrics, cert manager, service discovery → identity và quyền riêng, tránh dùng quyền admin chỉ để đọc số liệu.
+- **Kubernetes API:** requests to the API server to read ConfigMaps, create Pods, update Services, read Secrets, etc. → Kubernetes authentication + RBAC/admission.
+- **In-cluster application service:** HTTPS/gRPC/DB APIs behind a Service or Pod → network policy + TLS/mTLS/JWT + application or service mesh authorization.
+- **Cloud managed service:** object storage, secrets manager, queues, cloud APIs → cloud workload identity/IAM, provider OIDC federation/agents, and endpoint/network controls.
+- **Control/observability service:** Envoy admin, metrics, cert manager, service discovery → dedicated identity and permissions, avoiding admin privileges just to read metrics.
 
-Bài thuộc chương **Bảo mật mạng Kubernetes**, trong module `SECURITY_NETWORK_SECURITY` về phân đoạn, firewall, VPN, IDS/IPS, xác thực kết nối, DNS, wireless, cloud và kiến trúc mạng an toàn. Chủ đề nối kết **Kubernetes RBAC** với **security policy ở tầng network và service identity**.
+This lesson belongs to the **Kubernetes Network Security** chapter in the `SECURITY_NETWORK_SECURITY` module covering segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS, wireless, cloud, and secure network architecture. It bridges **Kubernetes RBAC** with **network-layer and service-identity security policies**.
 
-> **Nguyên tắc:** **ServiceAccount giúp xác định workload theo cơ chế Kubernetes; việc một workload được phép kết nối hoặc thực thi hành động trên service phải được kiểm soát ở đúng điểm thực thi.** Không biến “có token” thành quyền truy cập toàn bộ mạng.
+> **Principle:** **A ServiceAccount identifies a workload via Kubernetes mechanisms; whether a workload may connect or perform operations on a service must be governed at the appropriate enforcement point.** Never turn "holding a token" into blanket network access.
 
-### 1.1. Thuật ngữ cần phân biệt
+### 1.1. Terms to Distinguish
 
-| Thuật ngữ | Vai trò | Không tự cung cấp |
+| Term | Role | What It Does Not Provide Automatically |
 |---|---|---|
-| **ServiceAccount (SA)** | Đối tượng danh tính namespaced cho workloads | Firewall; quyền HTTP business API |
-| **`spec.serviceAccountName`** | Chỉ định SA được Pod sử dụng | Chứng nhận Pod không bị compromise |
-| **Service `ClusterIP`** | Cung cấp stable virtual address/DNS cho backend endpoints | Authorization dựa trên SA caller |
-| **Kubernetes API server** | API quản lý cluster, xác thực caller và kiểm soát RBAC/admission | Tự kiểm soát từng HTTP request đến application Service |
-| **Role/RoleBinding** | Cấp quyền với tài nguyên Kubernetes API trong scope phù hợp | Quyền gọi một ứng dụng qua `/payments` |
-| **NetworkPolicy** | Giới hạn lưu lượng L3/L4 vào/ra các Pods được chọn, nếu CNI thực thi | Xác thực user, JWT hoặc SA nguyên bản |
-| **Service mesh identity** | Danh tính workload được chứng thực qua CA/mTLS theo sản phẩm | Mặc định cho phép mọi API method |
-| **mTLS** | Xác thực hai phía TLS bằng chứng thư | Authorization theo bản ghi thanh toán |
-| **OIDC/JWT token** | Chứa claims để verifier chứng thực theo issuer/audience/signature/lifetime | Không tự chống replay hoặc quyền trái scope |
-| **Workload Identity Federation** | Liên kết danh tính workload với cloud identity theo cấu hình provider | Mặc định cho quyền cloud nhỏ nhất |
-| **AuthorizationPolicy** | Chính sách do mesh/gateway thực thi cho traffic có ngữ cảnh danh tính | Chứng minh backend code không có bug |
-| **Admission policy** | Kiểm soát khai báo tài nguyên được chấp nhận khi tạo/sửa | Tự bảo vệ API ở runtime |
+| **ServiceAccount (SA)** | Namespaced identity object for workloads | Firewall; HTTP business API authorization |
+| **`spec.serviceAccountName`** | Specifies which SA a Pod uses | Guarantee the Pod is uncompromised |
+| **Service `ClusterIP`** | Provides stable virtual IP/DNS for backend endpoints | Authorization based on caller SA |
+| **Kubernetes API server** | Cluster management API authenticating callers and enforcing RBAC/admission | Checking every HTTP request hitting an application Service |
+| **Role/RoleBinding** | Grants Kubernetes API resource permissions within scope | Permission to call `/payments` on an application |
+| **NetworkPolicy** | Restricts L3/L4 traffic to/from selected Pods when CNI enforces | Native authentication of users, JWTs, or SAs |
+| **Service mesh identity** | Workload identity attested via CA/mTLS per product | Blanket permission for every API method |
+| **mTLS** | Mutual TLS authentication using certificates | Record-level payment authorization |
+| **OIDC/JWT token** | Carries claims validated against issuer/audience/signature/lifetime | Protection against replay or over-scoped roles by itself |
+| **Workload Identity Federation** | Links workload identity to cloud identity per provider config | Least-privilege cloud permissions by default |
+| **AuthorizationPolicy** | Policy enforced by mesh/gateway for identity-aware traffic | Proof that backend code is bug-free |
+| **Admission policy** | Controls accepted resource specs at create/update time | Runtime API protection |
 
-## 2. Danh tính ServiceAccount và ranh giới tin cậy
+## 2. ServiceAccount Identity and Trust Boundaries
 
-### 2.1. ServiceAccount là tài nguyên namespaced
+### 2.1. ServiceAccounts Are Namespaced Resources
 
-Kubernetes ServiceAccount có tên theo namespace. Về nguyên tắc, một workload có thể được nhận diện trong Kubernetes API theo dạng:
+Kubernetes ServiceAccounts are scoped per namespace. Conceptually, a workload is identified in the Kubernetes API as:
 
 ```text
 system:serviceaccount:<namespace>:<serviceaccount-name>
 
-Ví dụ:
+Examples:
 system:serviceaccount:shop:checkout-sa
 system:serviceaccount:billing:payment-sa
 ```
 
-Tên `checkout-sa` **không độc nhất trên mọi namespace**, và một namespace cùng tên ở **cluster khác** không mặc định cùng danh tính hoặc cùng trust domain.
+The name `checkout-sa` **is not globally unique across namespaces**, and an identically named namespace in a **different cluster** does not imply the same identity or trust domain.
 
-Một Pod khai:
+A Pod declares:
 
 ```yaml
 spec:
   serviceAccountName: checkout-sa
 ```
 
-Khi được tạo, nó sử dụng ServiceAccount `checkout-sa` trong **namespace của Pod** nếu đối tượng này có sẵn và các quy tắc admission liên quan cho phép.
+When created, it uses the `checkout-sa` ServiceAccount inside the **Pod's namespace** if present and permitted by admission controls.
 
-### 2.2. “Được xác thực là SA” có nghĩa ở đâu?
+### 2.2. Where Does "Authenticated as SA" Hold Meaning?
 
-Một **ServiceAccount bearer token** được Kubernetes hoặc verifier được cấu hình xác minh có thể chứng minh token gắn với danh tính SA, với giới hạn về **issuer, audience, thời hạn và binding**.
+A **ServiceAccount bearer token** verified by Kubernetes or a configured verifier proves the token binds to that SA identity, bounded by **issuer, audience, lifetime, and bindings**.
 
-Tuy nhiên:
+However:
 
-- Một token có thể bị đánh cắp và sử dụng lại cho tới khi hết hiệu lực hoặc bị vô hiệu hóa theo cơ chế tương ứng.
-- SA identity cho biết **tài khoản workload** được cấp token, không tự chứng minh process/caller đang chạy mã đáng tin hoặc request đã được business user phê duyệt.
-- Một backend chỉ đọc header `X-Service-Account: checkout-sa` **không** có bằng chứng danh tính; client có thể tự điền header.
-- Một Pod thuộc namespace `shop` không tự được hưởng quyền của mọi SA trong namespace. Quyền phụ thuộc token/credentials và cách service xác thực.
-- Một ứng dụng có thể chạy bằng SA bị cấp quyền quá rộng, tạo rủi ro nếu token bị lộ.
+- A token can be stolen and replayed until expiration or revocation via applicable mechanisms.
+- SA identity identifies the **workload account** issued the token—it does not prove the calling process runs trusted code or that a business user approved the request.
+- A backend that merely reads `X-Service-Account: checkout-sa` has **zero** proof of identity; clients can forge headers arbitrarily.
+- Running in namespace `shop` does not grant a Pod the rights of every SA in `shop`. Rights depend on tokens/credentials and how services authenticate them.
+- Applications may run with an over-privileged SA, magnifying impact if its token leaks.
 
-### 2.3. Identity khác IP, tag và label
+### 2.3. Identity Differs from IP, Tags, and Labels
 
-Một network policy chọn:
+A network policy matching:
 
 ```yaml
 podSelector:
@@ -103,11 +103,11 @@ podSelector:
     app: checkout
 ```
 
-Nó chọn **Pods có label** `app=checkout` trong phạm vi namespace thích hợp. Điều đó **không bảo đảm Pod thực sự dùng** `serviceAccountName=checkout-sa`, càng không xác minh cryptographic identity.
+selects **Pods labeled** `app=checkout` in the target namespace. That **does not guarantee the Pod actually runs** `serviceAccountName=checkout-sa`, nor does it verify cryptographic identity.
 
-Các labels thường được điều khiển bởi người/controller có quyền tạo/sửa Pods. Quyền thay labels hoặc chọn ServiceAccount cần được quản lý bằng RBAC/admission; nếu không, attacker có quyền deploy Pod có thể tự đưa mình vào nhóm được phép theo network selectors.
+Labels are controlled by principals permitted to create/edit Pods. Permissions to alter labels or pick ServiceAccounts must be constrained by RBAC/admission; otherwise an attacker able to deploy Pods can label themselves into network allowlists.
 
-## 3. Bốn lớp chính sách cần phối hợp
+## 3. Four Policy Layers That Must Work Together
 
 ```mermaid
 flowchart LR
@@ -120,63 +120,63 @@ flowchart LR
     W --> C["Cloud service\\nWorkload identity / IAM"]
 ```
 
-### 3.1. Lớp 1 — Kubernetes API authorization
+### 3.1. Layer 1 — Kubernetes API Authorization
 
-Khi `checkout-api` gọi Kubernetes API để đọc một ConfigMap cụ thể, API server xác thực token rồi kiểm tra **RBAC**. RoleBinding chỉ quyết định các verb/resource nằm trong scope của role.
+When `checkout-api` calls the Kubernetes API to read a specific ConfigMap, the API server authenticates the token and checks **RBAC**. A RoleBinding governs only verbs/resources within the role's scope.
 
-### 3.2. Lớp 2 — Network reachability
+### 3.2. Layer 2 — Network Reachability
 
-Khi `checkout-api` gọi `payment-api.billing.svc.cluster.local:8443`, CNI/network gateway/cloud firewall quyết định gói tin có thể đến đích hay không dựa trên policy và data path.
+When `checkout-api` calls `payment-api.billing.svc.cluster.local:8443`, CNI/network gateways/cloud firewalls decide whether packets reach the target based on policy and datapath.
 
-**NetworkPolicy tiêu chuẩn không có field `serviceAccountName` để quyết định luồng**. Một số CNI/vendor extension có thể cung cấp identity selectors dựa trên ServiceAccount; phải đọc khả năng của sản phẩm và xác minh enforcement, không suy rằng Kubernetes NetworkPolicy API chung hỗ trợ.
+**Standard NetworkPolicy has no `serviceAccountName` field to match flows.** Some CNIs/vendor extensions offer SA-based identity selectors; consult product capabilities and verify enforcement rather than assuming standard Kubernetes NetworkPolicy supports it natively.
 
-### 3.3. Lớp 3 — Service identity và mTLS/token
+### 3.3. Layer 3 — Service Identity and mTLS/Tokens
 
-Một sidecar/gateway hoặc chính ứng dụng có thể xác minh:
+A sidecar/gateway or the application itself verifies:
 
-- Client mang chứng thư mTLS do CA tin cậy cấp cho workload identity nào?
-- Hoặc client trình token có **issuer/audience/signature/expiry/binding** hợp lệ?
-- Các claims có được lấy từ **verifier đã kiểm chứng**, không phải header do client tùy ý khai?
-- Có trust domain hoặc federation khi gọi qua nhiều cluster không?
+- Which workload identity is attested by the client's mTLS certificate from a trusted CA?
+- Or does the client present a token with valid **issuer/audience/signature/expiry/binding**?
+- Were claims extracted from a **trusted verifier**, rather than client-supplied headers?
+- Is a trust domain or federation rule enforced across clusters?
 
-Đây là nơi kết nối **SA identity với quyền gọi service** khi dùng mesh hoặc identity broker phù hợp.
+This links **SA identity to service call authorization** when an appropriate mesh or identity broker is used.
 
-### 3.4. Lớp 4 — Application/business authorization
+### 3.4. Layer 4 — Application/Business Authorization
 
-Dù `checkout-sa` được phép gọi `payment-api`, ứng dụng còn phải xác minh:
+Even when `checkout-sa` is authorized to call `payment-api`, the application must still verify:
 
-- API method/path nào được phép (`POST /charges` khác `GET /admin/export`).
-- Tenant/order/customer nào caller được thao tác.
-- Scope, rate limit, idempotency và dữ liệu đầu vào.
-- End-user identity khi hành động được thực hiện thay người dùng.
-- Audit trail và quyết định deny.
+- Which API method/path is allowed (`POST /charges` vs. `GET /admin/export`).
+- Which tenant/order/customer the caller may operate on.
+- Scopes, rate limits, idempotency, and input validation.
+- End-user identity when acting on behalf of a user.
+- Audit trails and deny verdicts.
 
-**Workload identity không thay thế end-user authorization**. Một service đáng tin có thể bị compromise hoặc bị lợi dụng làm **confused deputy**.
+**Workload identity does not replace end-user authorization.** A trusted service can be compromised or abused as a **confused deputy**.
 
-## 4. ServiceAccount của Pod: tạo, dùng và giới hạn
+## 4. Pod ServiceAccounts: Creation, Usage, and Restrictions
 
-### 4.1. Không dùng mặc định một tài khoản cho mọi workload
+### 4.1. Never Share One Default Account Across All Workloads
 
-Mỗi namespace thường có ServiceAccount tên `default`. Nếu Pod không khai `serviceAccountName`, nó thường sử dụng SA `default` của namespace đó.
+Every namespace typically has a `default` ServiceAccount. If a Pod omits `serviceAccountName`, it normally runs with that namespace's `default` SA.
 
-Một nguyên tắc tốt:
+Good practice:
 
-- Dùng **ServiceAccount riêng cho mỗi workload hoặc nhóm workload có cùng trust requirements**.
-- Đặt tên theo chức năng: `checkout-sa`, `payment-sa`, `metrics-reader-sa`.
-- Không dùng `default` cho workload quan trọng nếu tổ chức yêu cầu định danh cụ thể.
-- Không cấp quyền cao cho `default` ở một namespace đông workloads.
-- Gắn ownership và admission guardrails để ngăn Pod tùy ý chọn SA đặc quyền.
-- Không tạo một SA chung toàn công ty rồi bind quyền cluster-admin.
+- Provision a **dedicated ServiceAccount per workload or group of workloads sharing identical trust requirements**.
+- Name accounts by function: `checkout-sa`, `payment-sa`, `metrics-reader-sa`.
+- Avoid `default` for sensitive workloads where explicit identification is required.
+- Never grant elevated rights to `default` in a multi-workload namespace.
+- Enforce ownership and admission guardrails preventing Pods from arbitrarily selecting privileged SAs.
+- Never create a single org-wide SA bound to `cluster-admin`.
 
-### 4.2. ServiceAccount bản thân không tương đương API token lâu dài
+### 4.2. A ServiceAccount Is Not Inherently a Long-Lived API Token
 
-ServiceAccount là **đối tượng danh tính**, còn token là **một credential** có thể được cấp theo cơ chế khác nhau. Trên Kubernetes hiện đại, token được mount mặc định cho Pod thường là **projected, có thời hạn và được kubelet xoay vòng**, không phải Secret-based token tĩnh tự tạo vô hạn.
+A ServiceAccount is an **identity object**, while a token is a **credential** issuable via different mechanisms. In modern Kubernetes, default Pod tokens are typically **projected, time-bounded, and kubelet-rotated**, not static infinite Secret-based tokens.
 
-Các trường hợp legacy hoặc tạo token Secret thủ công vẫn có thể tồn tại. Không duy trì long-lived ServiceAccount token làm mật khẩu dùng chung nếu có lựa chọn **short-lived bound token, workload identity hoặc mTLS** an toàn hơn.
+Legacy cases or manually created Secret tokens may still exist. Never keep long-lived ServiceAccount tokens as shared passwords when **short-lived bound tokens, workload identity, or mTLS** are available.
 
-### 4.3. Không cần Kubernetes API thì không cần tự động mount API token
+### 4.3. Disable Automounting Kubernetes API Tokens When Unneeded
 
-Ví dụ một ứng dụng chỉ phục vụ HTTP và gọi dịch vụ nội bộ qua mTLS, không cần truy cập Kubernetes API:
+For example, an HTTP service calling internal APIs over mTLS with zero need for the Kubernetes API:
 
 ```yaml
 apiVersion: v1
@@ -211,27 +211,27 @@ spec:
               containerPort: 8080
 ```
 
-**Chỉ là manifest minh họa**: digest chưa hợp lệ, namespace/registry/app phải do tổ chức cấp. Không deploy nguyên xi.
+**Illustrative manifest only**: placeholder digest; org must supply namespace/registry/app. Do not deploy verbatim.
 
-Ý nghĩa:
+Meaning:
 
-- `serviceAccountName` cho Pod một danh tính SA ổn định về mặt cấu hình.
-- `automountServiceAccountToken: false` tránh Kubernetes API token được mount tự động ở những workload không cần.
-- Một **service mesh có thể cấp credential workload qua cơ chế riêng**; không giả định việc tắt mount token sẽ phá hoặc luôn không ảnh hưởng mọi mesh/identity integration.
-- SA vẫn tồn tại và vẫn có thể là subject của RBAC; không mount token chỉ giảm một đường truy cập credential, không tự xóa mọi quyền.
-- Pod có quyền tạo **explicit projected token volume** theo thiết kế khác vẫn có thể nhận token, nên phải review mọi volumes.
+- `serviceAccountName` assigns the Pod a stable SA identity in config.
+- `automountServiceAccountToken: false` prevents automatically mounting the default Kubernetes API token when unneeded.
+- A **service mesh may issue workload credentials via its own mechanism**; do not assume disabling token automount leaves every mesh/identity integration untouched or broken without testing.
+- The SA still exists and can appear in RBAC subjects; suppressing token mounts removes one credential exposure path without stripping all RBAC rights.
+- Pods allowed to declare **explicit projected token volumes** can still receive tokens, so review all Pod volumes.
 
-### 4.4. Precedence của automount
+### 4.4. Automount Precedence
 
-PodSpec và ServiceAccount cùng có thuộc tính `automountServiceAccountToken`. Khi được đặt ở **PodSpec**, giá trị tại Pod thường có ưu tiên so với thuộc tính ở SA.
+Both `PodSpec` and `ServiceAccount` expose `automountServiceAccountToken`. When specified on the **`PodSpec`**, the Pod-level setting generally takes precedence over the SA's setting.
 
-Do đó, một tổ chức không nên chỉ bật `automountServiceAccountToken: false` ở SA rồi mặc định mọi Pod được bảo vệ: cần xét **manifest thực, admission policy và những projected volumes được khai báo**.
+Therefore, setting `automountServiceAccountToken: false` solely on the SA does not guarantee protection across all Pods: inspect **actual manifests, admission policies, and declared projected volumes**.
 
-## 5. RBAC: cấp quyền Kubernetes API với phạm vi nhỏ nhất
+## 5. RBAC: Least-Privilege Permissions for the Kubernetes API
 
-### 5.1. Ví dụ: chỉ đọc một ConfigMap theo tên
+### 5.1. Example: Reading One Named ConfigMap Only
 
-Một workload cần đọc ConfigMap `checkout-public-config` trong namespace `shop`. Có thể dùng namespaced Role:
+Suppose a workload needs to read ConfigMap `checkout-public-config` in namespace `shop`. A namespaced Role can limit access:
 
 ```yaml
 apiVersion: v1
@@ -266,91 +266,91 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Điều này **chỉ cấp quyền GET ConfigMap với đúng tên**, không cấp quyền `list` hoặc `watch` tùy tiện, không cho đọc Secrets và không cấp quyền truy cập business API của `payment-api`.
+This **permits only `GET` on the exact named ConfigMap**, omitting broad `list` or `watch`, denying Secret reads, and conferring zero authorization for `payment-api`'s business API.
 
-### 5.2. Tránh các quyền quá rộng
+### 5.2. Avoid Overly Broad Permissions
 
-| Sai lầm | Tác động | Cách đúng |
+| Mistake | Impact | Right Practice |
 |---|---|---|
-| `cluster-admin` cho SA ứng dụng | Có thể quản trị gần như toàn cluster | Role nhỏ theo resource/verb |
-| `secrets get/list` toàn namespace | Lộ credential các workloads khác | Hạn chế access; tốt nhất không cho nếu không cần |
-| `pods create` hoặc quyền thay controllers tùy ý | Có thể deploy workload dùng SA/volumes có quyền khác | Admission, policy và tách namespace/roles |
-| `roles/rolebindings bind/escalate` không được kiểm soát | Có thể nâng quyền API | Chặn quyền RBAC escalation |
-| Một SA dùng chung tất cả microservices | Khó phân biệt audit, blast radius lớn | SA riêng theo service |
-| Tự cấp `impersonate` rộng | Giả danh subject khác tại API | Phân quyền đặc biệt, audit |
-| Public-facing app có quyền mutate Service/NetworkPolicy | Có thể thay network boundary sau compromise | Không cấp quyền không cần |
-| Namespace admin tự do mount token SA đặc quyền | Token theft/misuse | Admission và ownership policy |
+| `cluster-admin` on app SAs | Nearly full cluster takeover if token leaks | Narrow Role per resource/verb |
+| Namespace-wide `secrets get/list` | Leaks credentials of sibling workloads | Restrict access; omit entirely if unneeded |
+| Unrestricted `pods create` or controller edits | Attacker deploys Pods claiming privileged SAs/volumes | Admission, policies, and namespace/role separation |
+| Ungoverned `roles`/`rolebindings` `bind`/`escalate` | API privilege escalation | Block RBAC escalation verbs |
+| Shared SA across all microservices | Poor audit attribution, wide blast radius | Distinct SA per service |
+| Broad `impersonate` grants | Impersonate other API subjects | Tight administrative scoping and audit |
+| Public-facing app allowed to mutate `Service`/`NetworkPolicy` | Can alter network boundaries post-compromise | Grant zero unneeded write permissions |
+| Namespace admins freely mounting privileged SA tokens | Token theft/misuse | Admission and ownership policies |
 
-**“Least privilege” không chỉ là quyền `get` thay vì `list`**. Quyền tạo workload, exec, đọc Secret, thay RoleBinding hay gán SA có thể gián tiếp tạo access lớn hơn.
+**"Least privilege" goes beyond `get` vs. `list`.** Rights to create workloads, `exec`, read Secrets, edit RoleBindings, or assign SAs can indirectly yield broader access.
 
-### 5.3. RoleBinding và ClusterRoleBinding
+### 5.3. `RoleBinding` and `ClusterRoleBinding`
 
-- `Role` xác định permissions trong namespace.
-- `RoleBinding` gắn subject với Role hoặc ClusterRole để cấp quyền trong **namespace của binding**, theo phạm vi tài nguyên.
-- `ClusterRole` có thể mô tả quyền trên cluster-scoped resources hoặc tập permissions tái sử dụng.
-- `ClusterRoleBinding` thường có phạm vi cluster, đặc biệt nhạy cảm.
-- ServiceAccount subject phải ghi đúng **namespace** trong binding.
+- `Role` defines permissions inside a namespace.
+- `RoleBinding` binds subjects to a `Role` or `ClusterRole` granting permissions within the **binding's namespace**, per resource scope.
+- `ClusterRole` defines cluster-scoped permissions or reusable permission sets.
+- `ClusterRoleBinding` operates cluster-wide and is highly sensitive.
+- ServiceAccount subjects must specify the exact **namespace** in the binding.
 
-**Không dùng ClusterRoleBinding chỉ vì workload sống trong nhiều namespaces**; cân nhắc bindings rõ theo namespace và scope cần thiết.
+**Do not reach for `ClusterRoleBinding` merely because workloads span several namespaces**; prefer explicit per-namespace bindings within required scope.
 
-### 5.4. RBAC không phải chính sách HTTP của Service
+### 5.4. RBAC Is Not a Service's HTTP Policy
 
-Nếu `checkout-sa` có Role `get configmaps`, nó không được Kubernetes API server “phê duyệt” riêng khi mở kết nối TCP tới `payment-api:8443`. K8s Service routing vẫn có thể cho packet đến destination nếu network path cho phép.
+Giving `checkout-sa` a Role to `get configmaps` does not cause the Kubernetes API server to "approve" TCP connections to `payment-api:8443`. Kubernetes Service routing can still deliver packets if network paths allow.
 
-Muốn payment chỉ chấp nhận checkout, phải cấu hình thêm **identity verification và authorization** tại payment app, API gateway hoặc mesh.
+To ensure payment accepts only checkout, add **identity verification and authorization** at the payment app, API gateway, or service mesh.
 
-## 6. ServiceAccount token: cấu trúc và rủi ro
+## 6. ServiceAccount Tokens: Structure and Risks
 
-### 6.1. Khái niệm token hiện đại
+### 6.1. Modern Token Concepts
 
-Một token dành cho ServiceAccount thường là JWT có một số claims chính:
+A ServiceAccount token is typically a JWT with key claims:
 
-| Claim/thuộc tính | Ý nghĩa khi xác minh |
+| Claim / Attribute | Verification Meaning |
 |---|---|
-| `iss` | Token issuer: ai phát hành |
-| `sub` | Subject, thường biểu diễn ServiceAccount identity |
-| `aud` | Audience: những relying parties mà token dành cho |
-| `exp` | Thời điểm hết hạn |
-| `nbf`/`iat` | Thời điểm chưa có hiệu lực / được phát hành khi có |
-| Kubernetes private claims | Thông tin SA/namespace/Pod binding tùy phiên bản và loại token |
-| Signature/`kid` | Giúp verifier chọn khóa phù hợp và kiểm tra tính xác thực |
-| Bound object | Có thể liên kết token với Pod/đối tượng cụ thể, hạn chế lifetime theo object |
+| `iss` | Token issuer: who signed/issued it |
+| `sub` | Subject, typically representing the ServiceAccount identity |
+| `aud` | Audience: intended relying parties |
+| `exp` | Expiration timestamp |
+| `nbf`/`iat` | Not-before / issued-at timestamps where present |
+| Kubernetes private claims | SA/namespace/Pod binding details depending on version and token type |
+| Signature / `kid` | Selects verification key and proves cryptographic authenticity |
+| Bound object | Optionally binds the token to a Pod/object, tying lifetime to that object |
 
-**Không phải mọi token đều chứa đúng cùng tập claims**: version, issuer và cơ chế cấp token quan trọng. JWT có thể *decode* công khai nhưng chưa được *verify*; chỉ đọc payload Base64 **không** chứng minh token hợp lệ.
+**Not every token carries identical claims**: version, issuer, and issuance path matter. Anyone can base64-*decode* a JWT without *verifying* it; reading decoded payloads **never** proves a token valid.
 
-### 6.2. TokenRequest và projected bound token
+### 6.2. `TokenRequest` and Projected Bound Tokens
 
-Kubernetes `TokenRequest` API có thể cấp token ngắn hạn theo `audiences`, `expirationSeconds` và tùy cơ chế binding. Kubelet có thể quản lý việc refresh **projected ServiceAccount token** trong Pod.
+The Kubernetes `TokenRequest` API issues short-lived tokens scoped to `audiences`, `expirationSeconds`, and optional object bindings. Kubelet manages refreshing **projected ServiceAccount tokens** inside Pods.
 
-Lợi ích so với token tĩnh:
+Advantages over static tokens:
 
-- Giới hạn **thời gian hiệu lực**.
-- Giới hạn **audience** nếu verifier thực thi.
-- Có thể gắn với vòng đời Pod/ServiceAccount và thông tin binding phù hợp.
-- Giảm nhu cầu sao chép token lâu dài vào Secret hoặc repo.
-- Tạo danh tính workload để tích hợp token federation/identity gateway khi được cấu hình.
+- Limits **validity lifetime**.
+- Limits **audience** when enforced by verifiers.
+- Ties lifetime to Pod/ServiceAccount lifecycle and binding metadata.
+- Reduces copying long-lived tokens into Secrets or repositories.
+- Provides workload identities for token federation/identity gateways when configured.
 
-**Token ngắn hạn không tự là token một lần dùng**. Nếu bị đánh cắp, attacker có thể sử dụng lại trong phạm vi issuer/audience/expiry và khả năng revoke/binding được verifier thực thi.
+**Short-lived tokens are not single-use tokens.** If stolen, an attacker can replay them within the issuer/audience/expiry window subject to binding/revocation checks enforced by the verifier.
 
-### 6.3. Một token cho Kubernetes API khác token cho application service
+### 6.3. Tokens for Kubernetes API vs. Tokens for Application Services
 
-Một Pod có thể có:
+A single Pod may hold:
 
-- Token với audience dành cho **Kubernetes API** (nếu workload cần).
-- Token **projected riêng** với audience `payments-api` dành cho một relying party được cấu hình xác minh audience đó.
-- Credential do mesh cấp (chứng thư mTLS/workload identity) theo trust domain.
+- A token whose audience targets the **Kubernetes API** (if needed).
+- A **separate projected token** with audience `payments-api` meant strictly for a relying party configured to verify that audience.
+- Mesh-issued credentials (mTLS certificates/workload identities) within a trust domain.
 
-**Không gửi token Kubernetes API mặc định tới mọi service**. Relying party có thể không nên chấp nhận token dành cho API server, và việc gửi bearer token sang nơi không tin cậy tăng rủi ro bị lộ.
+**Never forward the default Kubernetes API token to every service.** Relying parties should reject API-server tokens, and sending bearer tokens to untrusted targets risks credential theft.
 
-## 7. Projected token dùng cho một service cụ thể
+## 7. Projected Tokens Scoped to a Specific Service
 
-### 7.1. Mẫu triển khai với audience riêng
+### 7.1. Dedicated-Audience Pattern
 
-Ứng dụng cần trình ServiceAccount token cho một identity-aware gateway được kiểm soát, với audience `payments-api`.
+An application presents a ServiceAccount token to a controlled identity-aware gateway configured for audience `payments-api`.
 
 ```yaml
-# ILLUSTRATIVE DEPLOYMENT: không có app thực để chạy và không
-# thay thế thiết kế TokenReview/OIDC validator phía payment.
+# ILLUSTRATIVE DEPLOYMENT: contains no real runnable app and does not
+# replace TokenReview/OIDC verification design on the payment side.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -392,53 +392,53 @@ spec:
                   expirationSeconds: 3600
 ```
 
-Với cấu hình phù hợp, kubelet quản lý tệp token tại `/var/run/identity/payment-token`. Giới hạn cần hiểu:
+Under appropriate config, kubelet maintains `/var/run/identity/payment-token`. Key boundaries:
 
-1. `automountServiceAccountToken: false` chặn **mount mặc định**; `projected` volume được khai **tường minh** vẫn có thể nhận token.
-2. Token phải được đọc qua **file**, tránh in vào logs, environment hoặc trace.
-3. Ứng dụng cần đọc lại token sau khi kubelet thay tệp, không cache bearer token mãi.
-4. `expirationSeconds` là yêu cầu có thể chịu giới hạn/chính sách của API server; không coi đúng 3600 giây là bảo đảm trên mọi cluster.
-5. `audience: payments-api` chỉ hữu ích nếu relying party **thực sự kiểm tra audience** và issuer; đây không phải secret.
-6. Token cho payment **không nên** được dùng làm Kubernetes API credential nếu audience không phù hợp.
-7. Không mount cùng credential vào sidecar/init container không cần; thực tế volumes của Pod có thể được mount theo từng container nên cần review cụ thể.
-8. Không tin một Pod **tự khai** `serviceAccountName` làm chứng cứ danh tính trong HTTP; phải verify token/credential.
+1. `automountServiceAccountToken: false` blocks the **default mount**; explicitly declared `projected` volumes still supply tokens.
+2. Read tokens from **files**, never printing them into logs, environment variables, or traces.
+3. Applications must reload the file after kubelet rotates it, never caching bearer tokens forever.
+4. `expirationSeconds` is a requested duration subject to API-server bounds/policies; never hardcode an assumption of exactly 3600s on every cluster.
+5. `audience: payments-api` only protects if the relying party **validates audience** and issuer; `audience` is not a secret.
+6. Payment tokens **must not** work as Kubernetes API credentials when audiences differ.
+7. Never mount credentials into unneeded sidecar/init containers; volumes are attached per container and need explicit review.
+8. Never trust a Pod **self-declaring** `serviceAccountName` over HTTP; validate tokens/credentials cryptographically.
 
-### 7.2. Caller gửi token thế nào?
+### 7.2. How Callers Present the Token
 
-Ví dụ logic ở phía application client:
+Logical client flow:
 
 ```text
-1. Đọc /var/run/identity/payment-token tại thời điểm dùng.
-2. Kết nối HTTPS tới payment gateway với certificate verification.
-3. Gửi Authorization: Bearer <short-lived-token> qua kênh bảo vệ.
-4. Gateway xác minh token và gắn verified identity vào context nội bộ.
-5. Authorization policy quyết định SA checkout-sa có được gọi action này?
-6. Backend còn kiểm tra tenant, order ID, end-user context và nghiệp vụ.
+1. Read /var/run/identity/payment-token at request time.
+2. Connect over HTTPS to payment gateway with certificate verification.
+3. Send Authorization: Bearer <short-lived-token> over the protected channel.
+4. Gateway verifies token and populates internal verified-identity context.
+5. Authorization policy checks if SA checkout-sa may invoke this action.
+6. Backend also checks tenant, order ID, end-user context, and business logic.
 ```
 
-**Không ghi token thực vào tài liệu, command-line lịch sử shell, proxy access logs hoặc SIEM**. Payload JWT có thể chứa thông tin nội bộ và token bearer là credential.
+**Never record real tokens in documentation, shell histories, proxy access logs, or SIEM events.** JWT payloads may expose internal metadata and bearer tokens are active credentials.
 
-## 8. Xác minh token ở phía service: không chỉ decode JWT
+## 8. Verifying Tokens Service-Side: Beyond Decoding JWTs
 
-### 8.1. Hai nhóm cách xác minh
+### 8.1. Two Verification Approaches
 
-**Cách A — Kubernetes TokenReview:** một verifier đáng tin gọi Kubernetes API `TokenReview` để kiểm tra token và audience theo API server. Phù hợp những hệ muốn để Kubernetes xác nhận credential và các ràng buộc của nó.
+**Approach A — Kubernetes `TokenReview`:** a trusted verifier calls the Kubernetes `TokenReview` API to validate token and audience against the API server. Fits architectures wanting Kubernetes itself to validate token validity and object bindings.
 
-**Cách B — OIDC/JWT validation:** một relying party tự kiểm tra chữ ký từ issuer/JWKS được tin, issuer, audience, expiry và claims, cộng thêm những kiểm tra vòng đời/binding/revocation cần thiết theo threat model.
+**Approach B — OIDC/JWT validation:** a relying party validates signatures via trusted issuer/JWKS, issuer, audience, expiry, and claims, alongside lifecycle/binding/revocation checks suited to the threat model.
 
-Khác biệt quan trọng:
+Key differences:
 
-- Offline signature/claim validation **không nhất thiết phát hiện kịp token đã mất hiệu lực do Pod/ServiceAccount bị xóa**, vì có thể không biết trạng thái object hiện tại.
-- TokenReview có thể cung cấp kiểm tra ngữ cảnh Kubernetes theo API server và phù hợp việc xác thực token cấp bởi cluster, nhưng tạo dependency lên API server cùng quyền verifier.
-- Relying party không được tự chấp nhận token từ issuer bất kỳ chỉ vì có một JWT hình thức đúng.
-- Phải áp **audience allowlist**, không lấy `aud` từ token làm một lý do tự động chấp nhận.
-- Một identity có thể tồn tại ở nhiều cluster với cùng namespace/name; cần **cluster issuer/trust domain** trong identity policy.
+- Offline signature/claim checks **may miss tokens invalidated when a Pod/ServiceAccount was deleted**, lacking live object state.
+- `TokenReview` queries live cluster context from the API server, introducing an API-server dependency and requiring verifier permissions.
+- Relying parties must reject tokens from arbitrary issuers regardless of syntactic JWT validity.
+- Enforce an **audience allowlist**, never blindly trusting whatever `aud` appears inside the incoming token.
+- Identical namespace/SA names can exist across multiple clusters; bind **cluster issuer/trust domain** into identity policies.
 
-### 8.2. Mẫu TokenReview request mang tính minh họa
+### 8.2. Illustrative `TokenReview` Request
 
 ```yaml
 # Kubernetes authentication.k8s.io/v1 TokenReview example.
-# Không điền token thực vào tài liệu hoặc file không được bảo vệ.
+# Never insert real tokens into docs or unprotected files.
 apiVersion: authentication.k8s.io/v1
 kind: TokenReview
 spec:
@@ -447,83 +447,83 @@ spec:
     - payments-api
 ```
 
-Sau khi API server trả kết quả, verifier phải kiểm tra **`status.authenticated`, identity, audience và lỗi**, không suy mỗi HTTP 200 từ TokenReview API nghĩa là credential hợp lệ.
+After the API server responds, the verifier must inspect **`status.authenticated`, identity, audiences, and errors**—never infer validity merely from an HTTP 200 on the `TokenReview` call.
 
-Bản thân verifier muốn tạo TokenReview thường cần quyền API thích hợp; **không cấp quyền tạo TokenReview rộng cho mọi workload hoặc client**. Khả năng xác thực token nên nằm ở một **gateway/identity service được bảo vệ**.
+Verifiers creating `TokenReview` objects require appropriate API permissions; **never grant broad `TokenReview` creation to arbitrary workloads or clients**. Token verification belongs in a **hardened gateway/identity service**.
 
-### 8.3. Các bước xác minh tối thiểu của relying party
+### 8.3. Minimum Verification Steps for a Relying Party
 
-1. Chỉ lấy token qua TLS channel đã xác thực hoặc kênh được bảo vệ tương đương.
-2. Kiểm tra **issuer/trust domain** thuộc allowlist.
-3. Kiểm tra signature theo thuật toán/keys được cấu hình tin cậy; không tin thuật toán theo đề xuất tự do từ token.
-4. Kiểm tra `aud` phù hợp resource verifier.
-5. Kiểm tra `exp`, `nbf`, clock skew hợp lý và token binding/lifecycle cần thiết.
-6. Kiểm tra `sub`, namespace, ServiceAccount và cluster identity hợp lệ.
-7. Map verified identity thành **roles/actions** theo policy được duyệt.
-8. Reject claims thiếu, token lỗi, token hết hạn hoặc policy không match.
-9. Log **decision và identity**, tuyệt đối không log raw token.
-10. Thử cả positive/negative/replay/expired/wrong audience/wrong issuer ở môi trường được phép.
+1. Accept tokens solely over authenticated TLS or equivalent protected channels.
+2. Verify **issuer/trust domain** against an allowlist.
+3. Verify cryptographic signatures using pinned trusted algorithms/keys; reject token-chosen algorithms.
+4. Verify `aud` matches the verifier resource.
+5. Check `exp`, `nbf`, reasonable clock skew, and required token binding/lifecycle rules.
+6. Validate `sub`, namespace, ServiceAccount, and cluster identity.
+7. Map verified identity to **roles/actions** per approved policy.
+8. Reject missing claims, malformed tokens, expired tokens, or non-matching policies.
+9. Log **decision and identity**, never logging raw tokens.
+10. Test positive, negative, replay, expired, wrong-audience, and wrong-issuer cases in authorized labs.
 
-**Token signature hợp lệ nhưng sai audience vẫn phải bị từ chối.** Không dùng `decode` hoặc việc thấy `sub=checkout-sa` làm phép thử authn.
+**A validly signed token with the wrong audience must still be rejected.** Never equate `decode` showing `sub=checkout-sa` with authentication.
 
-## 9. Chính sách “ai được gọi service nào?” dưới góc workload identity
+## 9. "Who May Call Which Service?" From a Workload Identity View
 
-### 9.1. Ma trận quyền mẫu
+### 9.1. Sample Authorization Matrix
 
-| Caller identity đã verify | Destination | Action | Expected |
+| Verified Caller Identity | Destination | Action | Expected |
 |---|---|---|---|
-| `shop/checkout-sa` | `billing/payment-api` | `POST /charges` | ALLOW theo business policy |
+| `shop/checkout-sa` | `billing/payment-api` | `POST /charges` | ALLOW per business policy |
 | `shop/checkout-sa` | `billing/payment-api` | `GET /admin/export` | DENY |
 | `shop/catalog-sa` | `billing/payment-api` | `POST /charges` | DENY |
-| `billing/payment-sa` | `billing/payment-api` | `GET /health` | Có thể ALLOW theo health design |
-| `monitoring/metrics-sa` | `billing/payment-api` | `GET /metrics` | ALLOW read-only nếu được duyệt |
+| `billing/payment-sa` | `billing/payment-api` | `GET /health` | May ALLOW per health design |
+| `monitoring/metrics-sa` | `billing/payment-api` | `GET /metrics` | Read-only ALLOW if approved |
 | `monitoring/metrics-sa` | `billing/payment-api` | `POST /charges` | DENY |
 | Anonymous/unknown | `billing/payment-api` | Any sensitive action | DENY |
-| Wrong issuer/audience token | `billing/payment-api` | Any | DENY trước authorization |
+| Wrong issuer/audience token | `billing/payment-api` | Any | DENY prior to authorization |
 
-**Danh tính caller là kết quả đã verify**, không phải tên trong một request header tự khai.
+**Caller identity must come from verified authentication**, never a self-asserted request header.
 
-### 9.2. Authorization nên nằm ở đâu?
+### 9.2. Where Should Authorization Live?
 
-- **Ứng dụng đích:** quyền theo resource, business tenant, giao dịch; dễ hiểu context nghiệp vụ nhất.
-- **API gateway/identity proxy:** tiền kiểm token/mTLS, rate limits, allowlist theo route; cần chặn đường bypass gateway.
-- **Service mesh:** chính sách L4/L7 dựa trên mTLS workload principal khi traffic thực qua data plane của mesh.
-- **Cloud IAM:** API của cloud managed service thường dùng federation/role; không dùng RoleBinding Kubernetes để cấp quyền cloud.
+- **Target application:** resource, business tenant, and transaction rules; closest to business context.
+- **API gateway/identity proxy:** pre-verifies tokens/mTLS, enforces rate limits and route allowlists; bypass paths must be blocked.
+- **Service mesh:** L4/L7 policies based on mTLS workload principals when traffic traverses the mesh dataplane.
+- **Cloud IAM:** cloud managed service APIs rely on federation/IAM roles; never expect Kubernetes RoleBindings to grant cloud permissions.
 
-Phối hợp theo mô hình **deny by default ở điểm nhạy cảm**. Nếu gateway là policy enforcement point nhưng PodIP/NodePort cho caller gọi thẳng backend, authorization có thể bị bypass trừ khi backend cũng bảo vệ.
+Layer controls with **deny by default at sensitive points**. If a gateway acts as PEP yet PodIP/NodePort lets callers hit the backend directly, authorization can be bypassed unless the backend also enforces checks.
 
-### 9.3. Workload identity không phải end-user identity
+### 9.3. Workload Identity Is Not End-User Identity
 
-Một payment API nhận request từ `checkout-sa` vẫn cần biết hành động đang thực hiện thay **user/tenant/order nào**; quyền workload chỉ cho phép hệ thống checkout gọi API, không mặc định tất cả đơn hàng đều được xử lý.
+A payment API accepting requests from `checkout-sa` must still know **which user/tenant/order** triggered the call; workload identity lets the checkout service talk to the API, not process arbitrary customer orders unchecked.
 
-Nếu một service thay mặt người dùng gọi tiếp service khác, phải kiểm soát **delegation**, token exchange hoặc end-user claims theo kiến trúc, tránh gửi một bearer token đặc quyền chung qua mọi hop.
+When one service calls another on behalf of a user, govern **delegation**, token exchange, or verified end-user claims architecturally instead of forwarding one omnipotent bearer token across every hop.
 
-## 10. Service mesh mTLS và identity xuất phát từ ServiceAccount
+## 10. Service Mesh mTLS and ServiceAccount-Derived Identity
 
-### 10.1. SPIFFE-style identity
+### 10.1. SPIFFE-Style Identity
 
-Một số service mesh dùng danh tính dạng SPIFFE URI dựa trên cluster trust domain, namespace và ServiceAccount, ví dụ:
+Some service meshes express workload identity as SPIFFE URIs built from trust domain, namespace, and ServiceAccount, for example:
 
 ```text
 spiffe://cluster.local/ns/shop/sa/checkout-sa
 spiffe://cluster.local/ns/billing/sa/payment-sa
 ```
 
-Đây là ví dụ theo kiểu danh tính của các mesh tương thích, **không phải định dạng bắt buộc của mọi Kubernetes cluster**. `cluster.local` là trust domain ví dụ; cần kiểm tra cấu hình thực và quy tắc federation.
+This illustrates a compatible mesh's identity format, **not a mandatory format for all Kubernetes clusters**. `cluster.local` is an illustrative trust domain; inspect your live config and federation rules.
 
-Trong mesh phù hợp:
+In a supporting mesh:
 
-1. Control plane xác minh workload đủ điều kiện nhận identity.
-2. Certificate/credential ngắn hạn được cấp cho proxy/workload tương ứng.
-3. Client proxy và server proxy thực hiện **mTLS** và xác minh chain/workload identity.
-4. Authorization policy kiểm tra **authenticated principal** và hành động.
-5. Ứng dụng nhận traffic đã qua policy, nhưng vẫn cần bảo vệ nghiệp vụ.
+1. The control plane verifies a workload's eligibility for an identity.
+2. Short-lived certificates/credentials are issued to the proxy/workload.
+3. Client and server proxies negotiate **mTLS**, verifying cert chains and workload identities.
+4. Authorization policies inspect the **authenticated principal** and requested operation.
+5. Applications receive policy-approved traffic while still enforcing business-level rules.
 
-**Đừng coi một header `X-SPIFFE-ID` do client gửi là bằng chứng mTLS.** Chỉ tin identity do proxy/PEP đã xác thực và có kênh bảo vệ tới backend.
+**Never treat a client-supplied `X-SPIFFE-ID` header as proof of mTLS.** Trust only identity verified by a secured proxy/PEP over a protected backend channel.
 
-### 10.2. Istio: buộc mTLS cho payment workloads
+### 10.2. Istio: Enforcing mTLS for Payment Workloads
 
-Ví dụ **phụ thuộc Istio và cấu hình mesh đã cài**, không phải Kubernetes Native NetworkPolicy:
+Example **specific to Istio and active mesh config**, not native Kubernetes NetworkPolicy:
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -539,9 +539,9 @@ spec:
     mode: STRICT
 ```
 
-`STRICT` nhằm yêu cầu mTLS tại workload được chọn trong data path Istio tương ứng. Nó không tự thay NetworkPolicy, và cần xác minh traffic thực được mesh tiếp nhận (không có bypass do sidecar exclusion/hostNetwork/ambient enrollment hay cấu hình khác).
+`STRICT` requires mTLS for selected workloads along Istio's datapath. It does not replace NetworkPolicy, and you must verify traffic actually enters the mesh (checking for sidecar exclusions, `hostNetwork`, ambient enrollment quirks, or alternate routes).
 
-### 10.3. Istio: chỉ cho checkout principal gọi payment
+### 10.3. Istio: Allowing Only the Checkout Principal to Call Payment
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -566,28 +566,28 @@ spec:
             ports: ["8443"]
 ```
 
-Các điểm cần hiểu:
+Key subtleties:
 
-- `principals` ở ví dụ là **workload principal có mTLS xác minh**, không phải một chuỗi tự khai.
-- Với workload được policy chọn, khi có ALLOW policies áp dụng, những requests không match các quy tắc ALLOW sẽ bị từ chối theo ngữ nghĩa authorization của Istio; **các chính sách khác, DENY/CUSTOM và thứ tự xử lý vẫn có thể tác động**.
-- `methods`/`paths` cần HTTP parsing trong mesh; với TCP thuần chỉ có thể áp điều kiện L4 thích hợp.
-- `ports` là **cổng đích mà policy engine quan sát** ở điểm phù hợp, cần kiểm tra container/service target port và proxy.
-- `/charges` là path ví dụ; xử lý path normalization, query strings, gRPC method naming và route thực theo sản phẩm.
-- Nếu ingress gateway kết thúc mTLS rồi tự mở connection tới payment, principal mà payment thấy có thể là **identity của gateway**, không phải end-user hoặc client trước gateway. Cần thiết kế propagation/delegation riêng.
-- Một SA khác có cùng tên ở cluster khác không tự được tin nếu trust domain/issuer không được federation đúng.
-- **No-policy behavior** của mesh có thể cho phép traffic; policy phải được áp và xác minh deny từ caller khác.
+- `principals` in this example matches an **mTLS-verified workload principal**, not a freeform string.
+- Once ALLOW policies select a workload, unmatched requests are rejected under Istio authorization semantics; **sibling policies, DENY/CUSTOM rules, and evaluation order still interact**.
+- `methods`/`paths` require L7 HTTP parsing in the mesh; raw TCP permits only L4 conditions.
+- `ports` refers to the **destination port seen by the policy engine** at its hook; inspect container/service target ports and proxy interception.
+- `/charges` is illustrative; verify path normalization, query strings, gRPC method names, and exact routing per product.
+- If an ingress gateway terminates mTLS and opens a fresh connection to payment, payment sees the **gateway's identity**, not the downstream client or end-user. Design identity propagation/delegation explicitly.
+- An identically named SA in another cluster is untrusted unless trust domain/issuer federation permits it.
+- Mesh **no-policy defaults** often permit traffic; apply policies explicitly and run negative tests from unauthorized callers.
 
-### 10.4. Không phải mọi cluster đều dùng Istio
+### 10.4. Not Every Cluster Uses Istio
 
-Alternative implementations gồm service proxies, service mesh khác, API gateway và application-native mTLS. Không áp mẫu Istio AuthorizationPolicy lên một cluster chỉ có Calico/Cilium NetworkPolicy và kỳ vọng nó tự chạy.
+Alternatives include other service meshes, proxies, API gateways, and application-native mTLS. Do not deploy Istio `AuthorizationPolicy` YAML onto a cluster running only Calico/Cilium NetworkPolicy expecting it to enforce.
 
-Nếu CNI/vendor policy hỗ trợ ServiceAccount identity matching riêng, cần **xem CRD/API và enforcement cụ thể**. Đây **không** phải thuộc tính chung của `networking.k8s.io/v1 NetworkPolicy`.
+If a CNI/vendor policy supports SA identity matching natively, consult **specific CRDs/APIs and verify enforcement**. It is **not** a standard property of `networking.k8s.io/v1 NetworkPolicy`.
 
-## 11. NetworkPolicy: giới hạn “ai reach được” trước service identity
+## 11. NetworkPolicy: Limiting "Who Can Reach" Ahead of Service Identity
 
-### 11.1. Topology hai namespaces
+### 11.1. Two-Namespace Topology
 
-Giả sử:
+Suppose:
 
 ```text
 Namespace shop
@@ -599,7 +599,7 @@ Namespace billing
   Service payment-api -> Pods(app=payment-api, SA=payment-sa)
 ```
 
-Một ingress NetworkPolicy chọn payment Pods và chỉ cho Pods checkout từ namespace `shop`:
+An ingress NetworkPolicy selecting payment Pods and allowing only `checkout` Pods from `shop`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -626,44 +626,44 @@ spec:
           port: 8443
 ```
 
-Điều này chỉ **lọc theo namespace/pod labels + destination port**, không kiểm tra SA cryptographically.
+This filters strictly by **namespace/pod labels + destination port**, not cryptographic SA checks.
 
-### 11.2. Tương tác với authorization
+### 11.2. Interaction With Authorization
 
-Ngay cả khi network policy ở trên cho traffic từ một Pod có `app=checkout`, payment vẫn nên yêu cầu **workload identity `checkout-sa`** qua token/mTLS và kiểm tra action.
+Even when network policy allows traffic from `app=checkout` Pods, payment must still demand **workload identity `checkout-sa`** via token/mTLS and check actions.
 
-Nếu attacker có quyền tạo Pod gắn label `app=checkout` nhưng dùng SA khác, NetworkPolicy tiêu chuẩn có thể vẫn cho **kết nối mạng**; mesh/application authorization sẽ từ chối nếu identity khác.
+If an attacker can create a Pod labeled `app=checkout` running under a different SA, standard NetworkPolicy may allow **network reachability**, while mesh/application authorization denies the mismatched identity.
 
-Ngược lại, một Pod thật sự mang SA checkout nhưng không có label/network access phù hợp có thể bị chặn trước khi tới điểm xác thực. **Cả network selectors và identity policy phải được triển khai nhất quán**.
+Conversely, a legitimate Pod holding `checkout-sa` but missing the expected label/network rule gets dropped before reaching authentication. **Network selectors and identity policies must align.**
 
-### 11.3. Egress của checkout cũng cần cho phép
+### 11.3. Checkout Egress Also Needs Allowance
 
-Nếu namespace `shop` có egress isolation, cần policy cho checkout đi tới payment TCP/8443; nếu không, dù payment ingress cho phép thì kết nối vẫn có thể timeout.
+If namespace `shop` enforces egress isolation, checkout needs an egress policy to payment TCP/8443; otherwise connections time out even when payment ingress allows them.
 
-Các dependencies khác cần đánh giá:
+Check companion dependencies:
 
-- DNS resolver để resolve `payment-api.billing.svc.cluster.local`.
-- Workload certificate/mesh control plane khi cấp identity.
-- Secrets/identity token federation service nếu dùng.
-- Telemetry/logging và time sync theo kiến trúc.
+- DNS resolver for `payment-api.billing.svc.cluster.local`.
+- Workload certificate/mesh control plane for issuing identities.
+- Secrets/identity token federation endpoints if used.
+- Telemetry/logging and time sync per architecture.
 
-Đừng mở egress `0.0.0.0/0` cho toàn namespace chỉ để sửa một luồng cần thiết.
+Never open namespace-wide `0.0.0.0/0` egress merely to fix one required dependency.
 
-### 11.4. Giới hạn của Kubernetes NetworkPolicy tiêu chuẩn
+### 11.4. Limits of Standard Kubernetes NetworkPolicy
 
-1. Các rules **additive allow**; policy khác chọn cùng Pod có thể mở thêm flow.
-2. Không có built-in `serviceAccountName` selector trong schema NetworkPolicy chuẩn.
-3. Không lọc HTTP method/path hoặc JWT claims.
-4. Cần **CNI hỗ trợ thực thi**; manifest thành công không tự bảo đảm.
-5. Traffic node/hostNetwork, Service VIP DNAT, NAT/gateway và NetworkPolicy order có thể có ngoại lệ/khác biệt theo datapath.
-6. IP/CIDR rules không tự tương đương FQDN/URL policy.
-7. NetworkPolicy không bảo vệ trực tiếp **Kubernetes API RBAC** hoặc quyền IAM cloud.
+1. Rules are **additive allows**; another policy selecting the same Pod can widen access.
+2. No native `serviceAccountName` selector in the standard schema.
+3. No HTTP method/path or JWT claim filtering.
+4. Requires a **supporting, enforcing CNI**; applying the manifest does not guarantee runtime filtering.
+5. Node/`hostNetwork` traffic, Service VIP DNAT, NAT/gateways, and rule ordering vary by datapath.
+6. IP/CIDR blocks are not equivalent to FQDN/URL policies.
+7. NetworkPolicy does not govern **Kubernetes API RBAC** or cloud IAM roles directly.
 
-## 12. API gateway và application-native identity
+## 12. API Gateways and Application-Native Identity
 
-### 12.1. Khi không có service mesh
+### 12.1. Without a Service Mesh
 
-Một API gateway có thể nhận request HTTPS từ caller mang projected token dành cho audience payment, dùng **TokenReview** hoặc OIDC validator được tin để xác minh SA. Gateway sau đó áp allowlist:
+An API gateway can accept HTTPS calls carrying a payment-audience projected token, verifying the SA via **`TokenReview`** or trusted OIDC validation, then enforcing an allowlist:
 
 ```text
 verified subject: system:serviceaccount:shop:checkout-sa
@@ -673,47 +673,47 @@ requested action: POST /charges
 decision: ALLOW
 ```
 
-Tất cả thành phần này phải do gateway lấy từ **verified token/authn context**, không từ client-supplied headers.
+Every attribute here must come from the **verified token/authn context**, never client-supplied headers.
 
-### 12.2. Ngăn bypass gateway
+### 12.2. Preventing Gateway Bypass
 
-Nếu Payment Pod/Service vẫn mở cho mọi namespace gọi trực tiếp, một caller có thể né gateway. Cần:
+If the Payment Pod/Service remains directly reachable from other namespaces, callers can sidestep the gateway. Enforce:
 
-- NetworkPolicy chỉ cho phép nguồn gateway được duyệt tới payment service, hoặc payment application **tự verify identity**.
-- TLS/mTLS cho hop gateway→backend.
-- Authorization ở backend đối với hành động nhạy cảm.
-- Giới hạn direct PodIP/NodePort/Ingress paths, IPv4/IPv6.
-- Không trust `X-Authenticated-User` hay `X-Service-Account` đến từ nguồn chưa chứng thực; gateway phải strip/overwrite theo trust boundary.
+- NetworkPolicy permitting only approved gateway sources to reach payment, or payment **directly verifying identity itself**.
+- TLS/mTLS on the gateway→backend hop.
+- Backend authorization for sensitive actions.
+- Blocking direct PodIP/NodePort/alternate Ingress paths across IPv4/IPv6.
+- Stripping/overwriting untrusted client headers like `X-Authenticated-User` or `X-Service-Account` at trust boundaries.
 
-### 12.3. Dùng JWT đúng mục đích
+### 12.3. Using JWTs Appropriately
 
-Trước khi chọn token Kubernetes làm app credential, cân nhắc:
+Before adopting Kubernetes SA tokens as application credentials, consider:
 
-- App có thể nên dùng **purpose-built OAuth2 access token** từ identity provider/STS với scopes phù hợp thay vì SA token trực tiếp.
-- Relying party có hiểu issuer/audience và binding với cluster không?
-- Token có rủi ro lộ qua debug logs, URL query hoặc proxy headers không?
-- Token TTL/rotation có tương thích connection pooling, retries và offline service không?
-- Cross-cluster trust và revocation được xử lý như thế nào?
-- Có nguy cơ token dùng cho API server bị một service không đáng tin nhận rồi tái sử dụng không?
+- Should the app instead obtain a **purpose-built OAuth2 access token** with scoped claims from an IdP/STS?
+- Does the relying party understand cluster issuer, audience, and bindings?
+- Could tokens leak into debug logs, URL queries, or proxy headers?
+- Are token TTL/rotation compatible with connection pooling, retries, and offline consumers?
+- How are cross-cluster trust and revocation handled?
+- Could an API-server token sent externally be replayed by an untrusted recipient?
 
-**Kubernetes SA token là credential có scope cụ thể**, không phải chìa khóa chung để vượt qua mọi service authorization.
+**A Kubernetes SA token is a purpose-scoped credential**, not a universal skeleton key across all services.
 
-## 13. Cloud workload identity và truy cập dịch vụ bên ngoài
+## 13. Cloud Workload Identity and Accessing External Services
 
-### 13.1. Kubernetes RBAC không thay cloud IAM
+### 13.1. Kubernetes RBAC Does Not Replace Cloud IAM
 
-Một workload có thể không cần Kubernetes API quyền nào, nhưng cần gọi cloud object storage/secrets/queue. Nếu copy cloud access key vào Pod Secret, một compromise có thể làm lộ credential lâu dài.
+A workload may need zero Kubernetes API access while needing access to cloud object storage, secrets, or queues. Copying static cloud access keys into Pod Secrets risks long-lived credential exposure on compromise.
 
-Các provider hỗ trợ các mô hình **federation/identity agent** khác nhau để chuyển từ danh tính workload thành cloud permissions với credential ngắn hạn:
+Cloud providers offer **federation/identity agent** models exchanging workload identity for short-lived cloud credentials:
 
-- **AWS EKS IRSA**: liên kết Kubernetes ServiceAccount với IAM role thông qua OIDC trust; cần kiểm issuer/audience/subject trong trust policy và permissions role.
-- **AWS EKS Pod Identity**: dùng thành phần/agent và trust flow khác IRSA; không mặc định áp chính xác cơ chế IRSA cho mọi EKS setup.
-- **GKE Workload Identity Federation for GKE**: liên kết Kubernetes workloads với Google Cloud IAM theo cơ chế/provider hiện hành.
-- **Azure Workload Identity trên AKS**: sử dụng identity federation theo cấu hình Azure/Kubernetes service account, token audience và application identity phù hợp.
+- **AWS EKS IRSA:** links Kubernetes ServiceAccounts to IAM roles via OIDC trust; verify issuer/audience/subject in trust policies and IAM permissions.
+- **AWS EKS Pod Identity:** uses a different agent and trust flow from IRSA; do not assume identical mechanics across every EKS setup.
+- **Workload Identity Federation for GKE:** links Kubernetes workloads to Google Cloud IAM per current provider mechanisms.
+- **Microsoft Entra Workload ID on AKS:** uses federated identity per Azure/Kubernetes SA config, token audiences, and app identities.
 
-Chi tiết annotation, webhook, agent, token path và trust claim phụ thuộc **dịch vụ/phiên bản**. Luôn đối chiếu tài liệu provider đang dùng.
+Exact annotations, webhooks, agents, token paths, and claims vary by **provider and version**. Always consult current vendor documentation.
 
-### 13.2. Mô hình trust federation
+### 13.2. Federation Trust Model
 
 ```mermaid
 sequenceDiagram
@@ -729,103 +729,102 @@ sequenceDiagram
     R-->>P: Cloud IAM authorization result
 ```
 
-Sơ đồ minh họa federation. EKS Pod Identity/mesh có thể sử dụng **local agent, socket hoặc metadata service** thay vì trực tiếp trao đổi token từ ứng dụng theo mọi bước. Không giả định một đường data flow chung.
+This diagram illustrates federation. EKS Pod Identity or meshes may invoke **local agents, sockets, or metadata endpoints** rather than direct token exchange from app code at every step. Never assume one universal data flow.
 
-### 13.3. Rủi ro khi trust policy quá rộng
+### 13.3. Risks of Overly Broad Trust Policies
 
-- Tin mọi SA trong namespace chỉ vì prefix wildcard.
-- Cho SA trong cluster staging assumable production role.
-- Cho IAM role quyền `*` trên bucket/secret resources.
-- Cho developer tùy ý thay ServiceAccount annotations hoặc IAM binding.
-- Không giới hạn audience/issuer trong federation trust.
-- Sử dụng một shared SA cho tất cả Pods ở nhiều môi trường.
-- Không có cloud audit về workload identity/STS role assumption.
+- Trusting every SA in a namespace via prefix wildcards.
+- Letting staging cluster SAs assume production cloud roles.
+- Granting IAM roles `*` permissions across buckets/secrets.
+- Letting developers freely edit ServiceAccount annotations or IAM bindings.
+- Omitting audience/issuer constraints in federation trusts.
+- Reusing one shared SA across Pods and environments.
+- Missing cloud audit visibility into workload identity / STS role assumptions.
 
-**Quyền cloud phải được cấp theo danh tính và resource cloud**, không chỉ do Pod có thể reach HTTPS endpoint của cloud API.
+**Cloud access must be governed by cloud identity and resource policies**, not merely Pod network reachability to cloud HTTPS endpoints.
 
-## 14. Token theft, replay và confused deputy
+## 14. Token Theft, Replay, and Confused Deputy
 
-### 14.1. Những cách token có thể bị lộ
+### 14.1. How Tokens Leak
 
-- Application log hoặc debug endpoint in header `Authorization`.
-- Đưa token vào environment variable rồi in crash dump.
-- ServiceAccount token volume được mount vào container/sidecar không cần.
-- Container bị RCE và process đọc được volume token.
-- Secret/backup/repo chứa token lâu hạn.
-- CI/job copy token ra artifact hoặc gửi qua chat.
-- API gateway forward token sang upstream không đáng tin.
-- Khả năng `exec`/debug/privileged container quá rộng giúp đọc filesystem/credential.
-- Admission/Pod creation privilege cho phép dùng SA quyền cao trong namespace.
+- Application logs or debug endpoints printing `Authorization` headers.
+- Passing tokens in environment variables dumped in crash reports.
+- Mounting SA token volumes into unneeded containers or sidecars.
+- RCE inside a container reading mounted token files.
+- Backups, Secrets, or repos storing static long-lived tokens.
+- CI jobs copying tokens to artifacts or chat.
+- API gateways forwarding tokens to untrusted upstreams.
+- Overly permissive `exec`/debug/privileged containers reading mounted credentials.
+- Admission/Pod-create rights letting attackers select privileged SAs in the namespace.
 
-### 14.2. Những biện pháp chính
+### 14.2. Core Controls
 
-1. **Không automount** API token nếu workload không cần.
-2. Dùng **short-lived, audience-restricted, bound tokens** nơi áp dụng.
-3. Phân tách SA theo workload và tenant; không cấp RBAC/cloud role rộng.
-4. Hạn chế ai có quyền **tạo Pod hoặc chỉ định SA** trong namespace nhạy cảm.
-5. Hạn chế `pods/exec`, `pods/ephemeralcontainers`, Secret access và mount permissions.
-6. Không log raw token; redact Authorization/Cookie headers ở proxy, traces, SIEM.
-7. Dùng mTLS/workload identity hoặc gateway authentication có kiểm chứng.
-8. Áp network policy/egress restriction để giảm nơi attacker có thể gửi token.
-9. Theo dõi unusual API verbs, TokenReview/federation issuance và cross-service requests.
-10. Có quy trình revoke/replace identity, delete/rotate Pods và credentials khi compromise.
+1. **Disable automounting** API tokens whenever unneeded.
+2. Enforce **short-lived, audience-restricted, bound tokens** where supported.
+3. Isolate SAs per workload and tenant; avoid broad RBAC/cloud roles.
+4. Restrict who can **create Pods or assign SAs** in sensitive namespaces.
+5. Restrict `pods/exec`, `pods/ephemeralcontainers`, Secret reads, and mounts.
+6. Never log raw tokens; redact `Authorization`/`Cookie` headers in proxies, traces, and SIEMs.
+7. Enforce mTLS/workload identity or verified gateway authentication.
+8. Apply egress network policies limiting where attackers can send stolen tokens.
+9. Monitor unusual API verbs, `TokenReview`/federation calls, and cross-service anomalies.
+10. Maintain revocation/rotation runbooks replacing compromised Pods and credentials.
 
-### 14.3. Confused deputy
+### 14.3. Confused Deputy
 
-Giả sử `checkout-sa` được phép gọi `payment-api`, nhưng một người dùng chỉ có quyền xem giỏ hàng có thể gửi request khiến checkout lập lệnh thanh toán cho **đơn hàng của người khác**.
+Suppose `checkout-sa` is authorized to call `payment-api`, yet a cart-viewer user crafts a request making checkout issue a charge against **someone else's order**.
 
-Dù mesh mTLS xác minh đúng `checkout-sa`, đây vẫn là vấn đề **application-level authorization/delegation**. Payment cần kiểm tra end-user/tenant/order context được truyền an toàn và bảo đảm checkout không dùng quyền workload để vượt quyền người dùng.
+Even though mesh mTLS cleanly verified `checkout-sa`, this remains an **application-level authorization/delegation flaw**. Payment must verify securely propagated end-user/tenant/order context so checkout never uses workload authority to bypass user permissions.
 
-### 14.4. Token bị đánh cắp: không mặc định chỉ xóa file
+### 14.4. Stolen Tokens: Deleting One File Is Not Enough
 
-Xóa một tệp token trong Pod không chứng minh bản sao ở nơi khác đã bị vô hiệu hóa. Cần kiểm tra:
+Deleting a token file inside a Pod does not invalidate copies exfiltrated elsewhere. Check:
 
-- Credential là short-lived bound token hay Secret/static token?
-- Token còn hạn, còn Pod/SA binding và audience nào?
-- TokenReview/issuer có ghi nhận token còn valid không?
-- RBAC/roles/cloud federation có bị dùng trái phép không?
-- Có cần xóa/recreate Pod, revoke IAM role/session hoặc đổi trust policy?
-- Có long-lived caches hoặc credential đã được đổi sang cloud token độc lập không?
+- Is the credential a short-lived bound token or a static Secret token?
+- What are its remaining expiry, Pod/SA bindings, and audiences?
+- Does `TokenReview`/issuer still treat it as valid?
+- Were RBAC roles or cloud federation abused?
+- Must Pods be deleted/recreated, IAM roles/sessions revoked, or trust policies changed?
+- Were long-lived caches or independent cloud STS tokens already exchanged?
 
-**Revocation thực tế phụ thuộc credential type và verifier**; thay token Pod có thể không thu hồi ngay cloud temporary credentials đã cấp qua STS.
+**Real revocation depends on credential type and verifier behavior**; rotating Pod tokens may not immediately revoke already-minted cloud STS temporary credentials.
 
-## 15. RBAC, admission và chính sách lựa chọn ServiceAccount
+## 15. RBAC, Admission, and ServiceAccount Selection Governance
 
-### 15.1. Ai được gán ServiceAccount đặc quyền?
+### 15.1. Who May Bind a Privileged ServiceAccount?
 
-Một Pod có thể khai `spec.serviceAccountName` trong namespace. Nếu người dùng/controller có quyền tạo Pod, cần đánh giá liệu họ có thể **gán SA đặc quyền** hay khai volumes/containers gây rò token.
+A Pod specifies `spec.serviceAccountName` inside its namespace. Anyone allowed to create Pods should be audited for whether they can **attach a high-privilege SA** or mount volumes exposing tokens.
 
-Kubernetes RBAC chuẩn không cung cấp một quyền “use ServiceAccount” độc lập áp dụng tự động như một cơ chế authorization cho Pod selection ở mọi cluster. Vì vậy, tổ chức thường dùng:
+Standard Kubernetes RBAC does not provide a standalone built-in "use ServiceAccount" verb enforced automatically on Pod creation across clusters. Organizations therefore combine:
 
-- Tách namespace và workload owners theo trust boundary.
-- Admission controllers (ValidatingAdmissionPolicy, Kyverno, Gatekeeper hoặc công cụ phù hợp).
-- Quy định allowed ServiceAccounts theo owner/deployment.
-- Giới hạn ai được sửa SA, Role/RoleBinding, Deployments và Pods.
-- Không cho user thường tạo workloads trong namespace chứa SA quyền cao.
-- Audit Pod/Deployment changes và unexpected serviceAccountName.
+- Namespace and workload-owner separation along trust boundaries.
+- Admission controllers (`ValidatingAdmissionPolicy`, Kyverno, Gatekeeper, or equivalent).
+- Allowed-ServiceAccount mappings per owner/deployment.
+- Tight controls on editing SAs, Roles/RoleBindings, Deployments, and Pods.
+- Keeping regular users out of namespaces housing privileged SAs.
+- Auditing Pod/Deployment changes and unexpected `serviceAccountName` values.
 
-**Admission là lớp bổ sung**; không thay workload runtime security hoặc đánh giá quyền indirect escalation qua controller.
+**Admission is an additive layer**; it does not replace runtime security or indirect escalation via controllers.
 
-### 15.2. Quy tắc admission gợi ý
+### 15.2. Recommended Admission Rules
 
-| Chính sách | Lý do |
+| Policy | Rationale |
 |---|---|
-| Workloads production phải khai `serviceAccountName` cụ thể | Tránh dùng default chung |
-| Default ServiceAccount không có cluster-scoped privileges | Giảm blast radius |
-| Automount Kubernetes API token tắt khi không cần | Giảm credential exposure |
-| Chỉ workloads được duyệt dùng SA có quyền Secrets/Pod mutation | Giảm privilege escalation |
-| Pod không được chuyển sang SA khác qua override trái phép | Bảo vệ identity binding |
-| Namespaces nhạy cảm hạn quyền tạo Pod/Job/ephemeral container | Tránh trích xuất token |
-| Không dùng hostNetwork/privileged/capabilities không cần | Giảm bypass/isolation risk |
-| SA dùng cloud federation phải match approved workload/subject | Ngăn assumable cloud role |
-| Sidecar được cấp token riêng theo nhu cầu | Giảm lộ token chéo container |
-| Policy thay đổi đều có review/audit và rollout | Chống drift |
+| Production workloads must declare an explicit `serviceAccountName` | Avoid shared `default` |
+| `default` ServiceAccount holds zero cluster-scoped privileges | Shrinks blast radius |
+| Kubernetes API token automount disabled unless required | Shrinks credential exposure |
+| Only approved workloads may use SAs holding Secret or Pod-mutation rights | Prevents privilege escalation |
+| Pods cannot switch SAs via unauthorized overrides | Protects identity binding |
+| Sensitive namespaces restrict Pod/Job/ephemeral container creation | Prevents token harvesting |
+| Disallow unneeded `hostNetwork`/`privileged`/capabilities | Reduces bypass/isolation risks |
+| SAs using cloud federation match approved workload/subject rules | Prevents unauthorized cloud role assumptions |
+| Sidecars receive only scoped tokens if genuinely required | Prevents cross-container leakage |
+| Policy changes require review, audit, and staged rollout | Prevents drift |
 
-### 15.3. Mẫu pseudo policy-as-code
+### 15.3. Pseudo Policy-as-Code Example
 
 ```yaml
-# PSEUDOCODE minh họa security intent, không phải Kyverno/OPA
-# policy có thể triển khai trực tiếp.
+# PSEUDOCODE illustrating security intent, NOT an executable Kyverno/OPA policy.
 policy: workload-service-identity-v1
 namespace: billing
 requirements:
@@ -843,71 +842,71 @@ requirements:
   log_authorization_decision: true
 ```
 
-Một CI/admission service phải biến các điều kiện này thành **kiểm soát có thể thực thi**. Không coi file YAML pseudo là chính sách đang chạy.
+CI/admission tooling must compile these requirements into **enforceable policies**. Never mistake a pseudocode intent file for active enforcement.
 
-## 16. Kiểm soát quyền truy cập giữa namespace và cluster
+## 16. Controlling Access Across Namespaces and Clusters
 
-### 16.1. Namespace là ranh giới quản trị tương đối
+### 16.1. Namespaces Are Relative Governance Boundaries
 
-Namespace giúp nhóm tài nguyên và RBAC scope, nhưng **không tự là firewall**. Theo cấu hình mặc định của nhiều clusters, Pod trong namespace A vẫn có thể mở kết nối tới Service namespace B nếu network routing cho phép.
+Namespaces group resources and RBAC scopes, **not act as firewalls**. Under common cluster defaults, Pods in namespace A can connect to Services in namespace B if routing allows.
 
-Cần phối hợp:
+Combine:
 
-- NetworkPolicy hoặc kiểm soát network thực thi để giới hạn source/destination.
-- Service authentication và authorization theo verified principal.
-- RBAC/admission để không dễ tạo Pod mang SA/label đáng tin.
-- Mesh trust domain và certificate/key rotation nếu dùng mTLS.
-- Secrets isolation và per-tenant credentials.
+- Enforced NetworkPolicy or network controls restricting sources/destinations.
+- Service authentication and authorization by verified principal.
+- RBAC/admission preventing unauthorized Pods from claiming trusted SAs or labels.
+- Mesh trust domains and cert/key rotation for mTLS.
+- Secrets isolation and per-tenant credentials.
 
-### 16.2. Cross-cluster collision và trust domain
+### 16.2. Cross-Cluster Collisions and Trust Domains
 
-`shop/checkout-sa` có thể tồn tại ở cluster staging và production. Nếu payment service chỉ so `sub=system:serviceaccount:shop:checkout-sa` mà không kiểm **issuer/trust domain**, có nguy cơ chấp nhận token/identity từ cluster không được tin.
+`shop/checkout-sa` may exist in both staging and production clusters. If payment checks only `sub=system:serviceaccount:shop:checkout-sa` without verifying **issuer/trust domain**, staging tokens/identities could impersonate production.
 
-Trong multi-cluster:
+In multi-cluster setups:
 
-1. Xác định mỗi cluster có **issuer/trust domain** thế nào.
-2. Lập danh sách federation/cross-cluster identities được phép.
-3. Không cho production chấp nhận tất cả staging identities mặc định.
-4. Kiểm tra certificate trust chain và signed JWT issuer/aud.
-5. Test wrong-cluster identity phải **DENY**.
-6. Ghi cluster origin trong audit, tránh chỉ lưu SA name.
+1. Explicitly document each cluster's **issuer/trust domain**.
+2. Maintain an explicit allowlist of federated/cross-cluster identities.
+3. Never trust staging identities in production by default.
+4. Validate cert trust chains alongside signed JWT `iss` and `aud`.
+5. Test that wrong-cluster identities receive **DENY**.
+6. Record cluster origin in audit logs, never just SA names.
 
-### 16.3. Service DNS và routing không xác thực identity
+### 16.3. Service DNS and Routing Do Not Authenticate Identity
 
-`payment-api.billing.svc.cluster.local` là tên DNS/service discovery, không chứng minh server đáng tin nếu client bỏ TLS verification. Ingress/Gateway cần xác định FQDN/SNI đúng; internal client phải xác minh certificate/trust hoặc bảo vệ kênh theo kiến trúc.
+`payment-api.billing.svc.cluster.local` is a DNS/service-discovery name; it never proves server identity if clients skip TLS verification. Ingress/Gateways need accurate FQDN/SNI config, and internal clients must verify server certificates/trust anchors or run over secured mesh channels.
 
-**ServiceAccount của caller và TLS identity của destination là hai thành phần khác nhau**, đều cần thiết trong mô hình mutual trust phù hợp.
+**Caller ServiceAccount identity and destination TLS identity are separate halves** of mutual trust.
 
-## 17. Gắn workload identity với ingress, egress và gateway
+## 17. Tying Workload Identity to Ingress, Egress, and Gateways
 
-### 17.1. Không xác thực source chỉ bằng IP hoặc label
+### 17.1. Never Authenticate Sources Solely by IP or Label
 
-Một backend có thể nhìn thấy:
+Backends may sit behind multiple topologies:
 
 ```text
 Client Pod checkout
   -> Kubernetes Service
   -> payment Pod
 
-Hoặc:
+Or:
 Client Pod checkout
   -> shared ingress gateway
   -> Kubernetes Service
   -> payment Pod
 ```
 
-Trường hợp qua gateway, payment Pod có thể thấy **địa chỉ IP và mTLS principal của gateway**, không phải checkout trực tiếp. Nếu payment policy chỉ cho source principal `checkout-sa` trong khi kiến trúc kết thúc mTLS tại gateway, legitimate request có thể bị deny.
+Behind a gateway, the payment Pod often sees the **gateway's IP and mTLS principal**, not `checkout` directly. If payment allows only principal `checkout-sa` while the gateway terminates mTLS, legitimate calls get denied.
 
-Cần thiết kế rõ:
+Design explicitly:
 
-- **Điểm xác minh caller identity**: sidecar, gateway hay chính payment app?
-- **Identity nào được xác minh ở từng hop**: caller, gateway, mesh service account?
-- **Dữ liệu identity nào được chuyển tiếp**: signed assertion/token exchange hay header?
-- **Ai được tin để phát hành identity assertion**: IdP/STS/proxy nào?
-- **Đường bypass**: caller có thể gửi request thẳng PodIP/NodePort mà không qua gateway không?
-- **Service authorization cuối**: backend có kiểm business tenant/role hay chỉ tin gateway?
+- **Where caller identity is verified:** sidecar, gateway, or payment app?
+- **Which identity is checked at each hop:** caller, gateway, or mesh SA?
+- **Which identity data is propagated:** signed assertion/token exchange or headers?
+- **Who is trusted to mint identity assertions:** which IdP/STS/proxy?
+- **Bypass paths:** can callers hit PodIP/NodePort directly skipping the gateway?
+- **Final service authorization:** does the backend still check tenant/role or blindly trust the gateway?
 
-### 17.2. Mô hình gateway đáng tin
+### 17.2. Trusted Gateway Pattern
 
 ```mermaid
 sequenceDiagram
@@ -922,118 +921,118 @@ sequenceDiagram
     G-->>C: Response
 ```
 
-Khi gateway xác minh client rồi truyền thông tin tới backend:
+When a gateway authenticates clients and forwards identity upstream:
 
-1. Gateway phải loại bỏ/ghi đè những headers identity do client tự đưa tới.
-2. Backend phải xác thực **kết nối từ gateway** và chỉ tin những identity attributes được truyền qua kênh có bảo vệ.
-3. Không để Pod/Service backend trực tiếp được caller không tin cậy truy cập.
-4. Nếu có signed token/identity assertion nội bộ, kiểm issuer, audience và lifetime.
-5. Chỉ chuyển tiếp claims cần thiết, tránh log bearer token hoặc thông tin riêng không cần.
+1. The gateway must strip/overwrite any identity headers supplied directly by the client.
+2. The backend must authenticate the **connection from the gateway** and trust attributes only over that protected channel.
+3. Untrusted callers must never reach backend Pods/Services directly.
+4. Internal signed tokens/assertions must validate issuer, audience, and lifetime.
+5. Forward only minimal necessary claims; avoid logging bearer tokens or excess PII.
 
-### 17.3. Authorization cho HTTP và TCP không giống nhau
+### 17.3. Authorization Differs Between HTTP and Raw TCP
 
-- HTTP/gRPC có thể xác định method, path, headers và thậm chí resource ID ở application layer.
-- TCP raw database protocol thường không thể lọc “POST /charges” vì không có HTTP request.
-- Một số mesh chỉ thấy traffic mã hóa mà không terminate/inspect L7 được; policy khi đó có thể chỉ dựa trên L4/identity.
-- Một Service có nhiều ports (app, metrics, admin) cần policy riêng từng port; **allow một SA tới app port** không tự cấp quyền debug/admin.
-- TLS với serverAuth và clientAuth phải được xác minh theo certificate profile phù hợp.
+- HTTP/gRPC exposes methods, paths, headers, and resource IDs at L7.
+- Raw TCP database protocols cannot filter HTTP "`POST /charges`".
+- Meshes passing encrypted traffic through without L7 termination/inspection enforce primarily L4/identity policies.
+- Multi-port Services (app, metrics, admin) require per-port policies; **allowing an SA to the app port** must never unlock debug/admin ports.
+- TLS `serverAuth` and `clientAuth` profiles must be verified properly.
 
-Vì vậy, không dùng chung một rule “SA-A gọi được Service-B” cho mọi endpoint và mọi tác vụ nếu mức nhạy cảm khác nhau.
+Never share a single coarse "`SA-A` can call `Service-B`" rule across endpoints of differing sensitivity.
 
-## 18. Egress và service identity: chặn đi đâu, không chỉ chặn ai
+## 18. Egress and Service Identity: Control Destinations, Not Only Callers
 
-### 18.1. Một workload có identity tốt vẫn có thể egress sai
+### 18.1. A Properly Identified Workload Can Still Exfiltrate via Egress
 
-ServiceAccount `checkout-sa` có thể được phép gọi payment, nhưng nếu Pod bị compromise và egress mở toàn bộ Internet, attacker có thể cố:
+`checkout-sa` may be authorized to call payment, yet if its Pod is compromised with wide-open Internet egress, an attacker can:
 
-- Gửi token/credential tới endpoint không được duyệt.
-- Gọi dịch vụ nội bộ khác ngoài danh mục nghiệp vụ.
-- Truy cập metadata/control plane theo những đường đang reachable.
-- Sử dụng DNS/HTTPS làm kênh truyền dữ liệu ra ngoài.
-- Gọi API cloud bằng credential được cấp cho workload ngoài mục đích.
+- Exfiltrate tokens/credentials to unapproved endpoints.
+- Probe unintended internal services.
+- Access metadata/control-plane routes still reachable.
+- Use DNS/HTTPS as covert exfiltration channels.
+- Abuse workload cloud credentials against unintended APIs.
 
-**Authorization ở payment không ngăn token bị gửi đến bên khác**. Giải pháp là egress segmentation kết hợp token scope, IAM, secret hygiene và telemetry.
+**Authorization on payment does not stop checkout from sending its tokens elsewhere.** Combine egress segmentation with narrow token scopes, IAM, secret hygiene, and telemetry.
 
-### 18.2. Danh mục egress của checkout
+### 18.2. Checkout Egress Inventory
 
-| Đích | Purpose | Network policy | Service identity/auth |
+| Destination | Purpose | Network Policy | Service Identity / Auth |
 |---|---|---|---|
-| `payment-api:8443` | Tạo giao dịch | Cho checkout Pods tới payment | mTLS/token, allow `POST /charges` |
-| Cluster DNS UDP/TCP 53 | Resolve service name | Chỉ tới resolver được duyệt | DNS security policy theo tổ chức |
-| Identity/mesh controller | Lấy/đổi credential | Chỉ endpoint cần thiết | TLS và workload identity |
-| Approved audit collector | Ghi log giao dịch | Chỉ telemetry endpoints | Auth/secure transport |
-| Unknown Internet host | Không có nhu cầu | Deny | Không dùng “auth app” để bù egress |
-| Kubernetes API | Không cần cho checkout nếu dùng projected payment token | Không cấp network/API quyền không cần | Kubernetes RBAC tối thiểu |
-| Cloud secret manager | Chỉ khi nghiệp vụ cần | Private endpoint/egress gateway | Federated cloud IAM role hẹp |
+| `payment-api:8443` | Create transactions | Checkout Pods to payment | mTLS/token, allow `POST /charges` |
+| Cluster DNS UDP/TCP 53 | Resolve service names | Approved resolvers only | Organizational DNS security policy |
+| Identity/mesh controller | Fetch/rotate credentials | Required endpoints only | TLS and workload identity |
+| Approved audit collector | Record transaction audit | Telemetry endpoints only | Authenticated/encrypted transport |
+| Unknown Internet hosts | Unneeded | Deny | Never rely on "app auth" to replace egress blocks |
+| Kubernetes API | Unneeded if using projected payment token | Grant zero unneeded network/API access | Minimal Kubernetes RBAC |
+| Cloud secrets manager | Only if required | Private endpoint/egress gateway | Narrow federated cloud IAM role |
 
-**Kubernetes API traffic qua Pod network** có thể được xử lý đặc biệt theo CNI/provider và cluster configuration; cần xác minh nơi policy thực sự enforce, thay vì chỉ ghi deny trên giấy.
+**Kubernetes API traffic over Pod networks** may receive special handling depending on CNI/provider and cluster config; verify live enforcement instead of assuming YAML denies hold universally.
 
-### 18.3. Destination-side isolation
+### 18.3. Destination-Side Isolation
 
-Ở payment:
+At payment:
 
-- NetworkPolicy chỉ cho payment traffic từ nguồn hợp lệ hoặc trusted gateway.
-- Mesh AuthorizationPolicy xác minh client identity.
-- App kiểm tra business action và resource.
-- Metrics/admin/cert debug endpoints tách port và permission.
-- Cloud SG/host firewall chỉ cho traffic qua đường được phê duyệt.
-- Monitoring ghi cả **network denies** và **application auth denies**.
+- NetworkPolicy allows traffic solely from authorized callers or trusted gateways.
+- Mesh `AuthorizationPolicy` validates client identity.
+- Application validates business actions and resources.
+- Metrics/admin/cert-debug endpoints sit on separate ports with distinct auth.
+- Cloud SGs/host firewalls admit traffic only over approved paths.
+- Telemetry records both **network denies** and **application auth denies**.
 
-Dùng defense-in-depth nhưng không tạo mạng policy quá rộng chỉ vì payment đã dùng mTLS.
+Use defense in depth—never widen network policy casually merely because payment uses mTLS.
 
-## 19. ServiceAccount cho Job, CronJob, controller và monitoring
+## 19. ServiceAccounts for Jobs, CronJobs, Controllers, and Monitoring
 
-### 19.1. Batch Jobs có danh tính riêng
+### 19.1. Batch Jobs Need Dedicated Identities
 
-Một Job chạy migration database không nên dùng cùng SA production web API nếu nó có quyền schema migration hoặc đọc secrets khác.
+A database schema-migration Job must not reuse the production web API's SA if it holds schema-change privileges or broader Secrets.
 
-- Tạo SA riêng `db-migration-sa` với thời gian/quyền phù hợp.
-- Giới hạn ai có quyền tạo Job sử dụng SA đó.
-- Mạng egress chỉ tới DB và các dependencies cần.
-- RoleBinding/Cloud IAM không giữ admin quyền sau khi migration kết thúc.
-- Ghi audit run ID, ticket, SA, target và result.
-- Không để Pod lâu dài dùng credential của Job đã kết thúc.
+- Create a dedicated `db-migration-sa` with tight temporal/permission scope.
+- Restrict who may launch Jobs binding that SA.
+- Restrict network egress solely to the DB and required dependencies.
+- Ensure RoleBindings/cloud IAM do not leave active admin rights permanently attached after jobs finish.
+- Log run ID, ticket, SA, target, and result.
+- Prevent long-running Pods from reusing finished Jobs' credentials.
 
-### 19.2. Controller có quyền cluster-scoped
+### 19.2. Cluster-Scoped Controllers
 
-Ingress controller, cert manager, CNI/controller và operator thường cần quyền Kubernetes API mạnh hơn ứng dụng business bình thường.
+Ingress controllers, cert managers, CNI controllers, and operators require broader Kubernetes API rights than business apps.
 
-Giảm rủi ro:
+Reduce risk:
 
-- SA controller riêng, không dùng để chạy ứng dụng khác.
-- Quyền `get/list/watch` hoặc mutate đúng resources và namespaces theo thiết kế.
-- Không dùng quyền cluster-admin mặc định nếu controller có bộ role hẹp chính thức.
-- Admission/namespace isolation cho control-plane Pods.
-- Restrict controller admin ports và egress tới API server/cert issuer.
-- Audit controller-origin API calls, secret reads và config changes.
-- Không dựa vào tên ServiceAccount `controller` để phân biệt hàng loạt controller khác nhau.
+- Isolate controller SAs strictly from application workloads.
+- Scope `get/list/watch` and mutations precisely to needed resources/namespaces.
+- Never assign `cluster-admin` by default if official minimal roles exist.
+- Isolate control-plane Pods via admission and dedicated namespaces.
+- Restrict controller admin ports and egress to the API server/cert issuers.
+- Audit controller-originated API calls, Secret reads, and config changes.
+- Never lump diverse controllers under a single generic `controller` ServiceAccount.
 
-### 19.3. Monitoring reader
+### 19.3. Monitoring Readers
 
-Monitoring có thể cần hai loại quyền khác nhau:
+Monitoring typically needs two distinct access types:
 
-1. **Kubernetes API read:** xem Pods/Endpoints/metrics metadata bằng SA với RBAC đọc hạn chế.
-2. **Application metrics:** scrape `/metrics` của workloads bằng mTLS/HTTP auth/network policy riêng.
+1. **Kubernetes API reads:** list Pods/Endpoints/metadata via an SA with read-only RBAC.
+2. **Application metrics:** scrape workload `/metrics` using mTLS, HTTP auth, and dedicated network policies.
 
-Nếu metrics endpoint là read-only nhưng exporter được cấp service account quyền tạo Pod/đọc Secrets toàn namespace, quyền đã quá rộng. **Không dùng admin token cho monitoring nếu chỉ cần counters**.
+If a read-only metrics exporter runs with an SA allowed to create Pods or read namespace Secrets, privileges are far too broad. **Never grant admin tokens to monitoring just to read counters.**
 
-### 19.4. Debug và ephemeral containers
+### 19.4. Debug and Ephemeral Containers
 
-Người có quyền debug/exec có thể tiếp cận tiến trình, volumes hoặc networking trong Pod tùy security context và khả năng runtime. Không giả định ephemeral container luôn nhận cùng mount/token, nhưng cũng không xem debug access vô hại.
+Authorized `exec`/debug users may inspect processes, volumes, or Pod networking depending on `securityContext` and runtime support. Neither assume ephemeral containers automatically get every mount/token nor assume debug access is benign.
 
-Kiểm soát:
+Controls:
 
-- RBAC `pods/exec`, `pods/attach`, `pods/ephemeralcontainers`.
-- Audit ai sử dụng quyền và khi nào.
-- Không để debug logs/shell history vô tình in token.
-- Không tạo Pod privileged/hostNetwork trong namespace nhạy cảm để “test network” ngoài quy trình.
-- Nếu cần forensics, dùng quy trình incident đã phê duyệt để bảo toàn chứng cứ.
+- Strictly restrict RBAC for `pods/exec`, `pods/attach`, and `pods/ephemeralcontainers`.
+- Audit who invokes debug subresources and when.
+- Prevent debug logs/shell histories from dumping tokens.
+- Never spin up privileged/`hostNetwork` debug Pods inside sensitive namespaces ad hoc.
+- Use approved incident workflows when forensic evidence must be preserved.
 
-## 20. Cổng Kubernetes Service, RBAC và NetworkPolicy: ví dụ end-to-end
+## 20. Kubernetes Service Ports, RBAC, and NetworkPolicy: End-to-End Example
 
-### 20.1. Giả định
+### 20.1. Assumptions
 
-Hệ thống checkout gọi payment:
+Checkout calling payment:
 
 ```text
 shop namespace:
@@ -1047,13 +1046,13 @@ billing namespace:
   Kubernetes NetworkPolicy: allow shop/checkout Pods -> billing/payment Pods 8443
 ```
 
-Cấu trúc này tạo **ba điều kiện độc lập**:
+This creates **three independent gates**:
 
-- **Network:** caller có route và được CNI cho phép đến Pod 8443.
-- **Authentication:** payment mesh/gateway xác minh principal của caller.
-- **Authorization:** principal có quyền gọi operation mục tiêu; app kiểm tenant/order.
+- **Network:** caller has a route and CNI allowance to Pod port 8443.
+- **Authentication:** payment mesh/gateway verifies caller principal.
+- **Authorization:** principal is allowed to perform the target operation; app checks tenant/order.
 
-### 20.2. Kubernetes Service không có field allowServiceAccount
+### 20.2. Kubernetes Service Has No `allowServiceAccount` Field
 
 ```yaml
 apiVersion: v1
@@ -1072,106 +1071,106 @@ spec:
       protocol: TCP
 ```
 
-Service này định nghĩa **routing/port selection**; nó **không chứa allowlist service account** và không bật auth chỉ vì tên port là `https`.
+This Service defines **routing/port mapping**; it **contains no ServiceAccount allowlist** and does not enable TLS/auth merely because the port is named `https`.
 
-Ứng dụng/mesh vẫn phải thật sự terminate TLS ở listener phù hợp. Tên `https` không tự khiến ứng dụng phục vụ HTTPS.
+The app or mesh must actually terminate TLS on the listener. Naming a port `https` never makes an app serve HTTPS by itself.
 
-### 20.3. NetworkPolicy + mesh policy vẫn cần test
+### 20.3. NetworkPolicy + Mesh Policy Still Require Testing
 
-Ở staging, thực hiện positive/negative cases:
+In staging, run positive/negative tests:
 
-| Caller | Đường | Expected |
+| Caller | Path | Expected |
 |---|---|---|
-| `shop/checkout-sa` + label checkout | payment TCP/8443, `POST /charges` | Network allow, identity allow, app policy allow |
-| `shop/checkout-sa` + label checkout | payment `GET /admin/export` | Network allow, L7 deny |
-| `shop/catalog-sa` với Pod label checkout | payment TCP/8443 | Network có thể allow, identity deny |
-| `shop/checkout-sa` nhưng label không match CNI selector | payment TCP/8443 | Network deny nếu không có policy khác |
+| `shop/checkout-sa` + `checkout` label | payment TCP/8443, `POST /charges` | Network allow, identity allow, app policy allow |
+| `shop/checkout-sa` + `checkout` label | payment `GET /admin/export` | Network allow, L7 deny |
+| `shop/catalog-sa` with `checkout` Pod label | payment TCP/8443 | Network may allow, identity deny |
+| `shop/checkout-sa` lacking CNI-matched label | payment TCP/8443 | Network deny unless another policy allows |
 | `marketing/campaign-sa` | payment TCP/8443 | Network deny |
-| Unauthenticated Pod | payment TCP/8443 | Network/mesh deny tùy path |
-| Gateway with verified checkout assertion | payment upstream | Allow nếu gateway architecture phê duyệt |
+| Unauthenticated Pod | payment TCP/8443 | Network/mesh deny depending on path |
+| Gateway with verified checkout assertion | payment upstream | Allow if gateway architecture approves |
 | Wrong-cluster checkout identity | payment TCP/8443 | Identity deny |
 | Expired/mismatched token | payment | Authentication deny |
-| Monitoring SA | payment `/metrics` | Theo metrics-only policy, không được `POST /charges` |
+| Monitoring SA | payment `/metrics` | Allowed per metrics policy, denied on `POST /charges` |
 
-Nếu một caller có đúng SA nhưng CNI deny, đó là lỗi **network path/policy** chứ không chứng minh SA token sai. Ngược lại, network allow mà app trả 403 có thể là **authorization hoạt động đúng**.
+If a caller holds the right SA yet CNI drops packets, that is a **network path/policy failure**, not proof the SA token is bad. Conversely, network allow followed by HTTP 403 indicates **authorization working properly**.
 
-## 21. Kiểm tra trước phát hành: declared, observed, enforced
+## 21. Pre-Release Checks: Declared, Observed, Enforced
 
-### 21.1. Trạng thái khai báo
+### 21.1. Declared State
 
-Đọc manifests/IaC và ghi:
+Inspect manifests/IaC and document:
 
-- `serviceAccountName` của từng Deployment/Job/Pod.
-- ServiceAccounts nào tự động mount token.
-- Explicit projected token volumes, `audience` và hạn token.
+- `serviceAccountName` for every Deployment/Job/Pod.
+- Which ServiceAccounts automount tokens.
+- Explicit projected token volumes, `audience`s, and TTLs.
 - Roles, ClusterRoles, RoleBindings, ClusterRoleBindings.
-- IAM role/cloud workload federation mapping.
-- NetworkPolicy/CNI vendor policies, Ingress/Gateway, cloud firewall.
-- Mesh mTLS/AuthorizationPolicy và trust-domain configuration.
-- App gateway token validator, issuer/audience allowlists, application roles.
-- Sidecar/agent/telemetry access và secret handling.
+- Cloud IAM role / workload federation mappings.
+- NetworkPolicy/CNI vendor policies, Ingress/Gateway, cloud firewalls.
+- Mesh mTLS/`AuthorizationPolicy` and trust-domain settings.
+- App/gateway token validators, issuer/audience allowlists, app roles.
+- Sidecar/agent/telemetry access and secret handling.
 
-### 21.2. Trạng thái thực thi
+### 21.2. Enforced Runtime State
 
-Kiểm tra ở runtime:
+Verify at runtime:
 
-- Pod **thực sự dùng SA nào** sau admission/mutation và rollout?
-- Policy selectors có chọn đúng Pods không?
-- Container có mount token mặc định hoặc explicit token volume ngoài dự kiến?
-- RoleBinding effective rights có vượt so với thiết kế không?
-- Cloud role có được assume bởi SA không được phép không?
-- CNI data path có enforce và service mesh có thực sự bật mTLS?
-- Có gateway/NodePort/PodIP/direct route bypass auth?
-- Token/cert issuer, audience, trust domain có khớp intent?
-- Logs có principal và deny reasons thay vì chỉ source IP?
+- Which **actual SA does the Pod run under** post-admission/mutation and rollout?
+- Do policy selectors match the intended Pods?
+- Do containers receive unexpected default mounts or explicit token volumes?
+- Do effective RoleBinding rights exceed design?
+- Can an unauthorized SA assume the cloud role?
+- Does the CNI enforce NetworkPolicies and does the mesh actually enforce mTLS?
+- Can gateway/NodePort/PodIP/direct routes bypass authentication?
+- Do token/cert issuers, audiences, and trust domains match design?
+- Do logs record principals and deny reasons rather than source IPs alone?
 
-### 21.3. Xác minh bằng kiểm thử
+### 21.3. Verification by Testing
 
-- **Positive:** checkout được phép gọi đúng payment operation.
-- **Negative workload identity:** catalog dùng SA khác nhưng cùng network/label, request bị identity policy deny.
-- **Negative network:** Pod ngoài trust zone không reach payment.
-- **Negative action:** checkout không được gọi admin/export operation.
-- **Negative token:** wrong audience/expired/wrong issuer bị authn deny.
-- **Kubernetes API:** checkout chỉ GET ConfigMap tên cho phép, không đọc secrets.
-- **Cloud:** checkout chỉ dùng cloud role được duyệt, không đọc dữ liệu tài khoản khác.
-- **Resilience:** token rotation/mTLS cert renewal không phá legitimate traffic.
-- **Audit:** identity và authorization decisions hiện trên telemetry phù hợp.
+- **Positive:** checkout successfully performs intended payment operations.
+- **Negative workload identity:** `catalog` using a different SA under matching network/labels gets rejected by identity policy.
+- **Negative network:** Pods outside trust zones cannot reach payment.
+- **Negative action:** checkout cannot invoke admin/export operations.
+- **Negative token:** wrong audience, expired, or wrong issuer gets rejected at authn.
+- **Kubernetes API:** checkout can `GET` only the named ConfigMap and cannot read Secrets.
+- **Cloud:** checkout assumes only its approved cloud role and cannot read other accounts' data.
+- **Resilience:** token rotation and mTLS cert renewal keep legitimate traffic working.
+- **Audit:** identity and authorization verdicts appear in the right telemetry streams.
 
-## 22. Lệnh quan sát chỉ đọc trong cluster được cấp quyền
+## 22. Read-Only Observation Commands in Authorized Clusters
 
-### 22.1. Xem ServiceAccount được gán thật
+### 22.1. Check Actual Assigned ServiceAccounts
 
 ```bash
-# Chỉ chạy trên cluster/namespace mà bạn được cấp quyền đọc.
+# Run only on clusters/namespaces where you have read authorization.
 kubectl get serviceaccounts -n shop
 
-# Xem tài khoản gắn với các Pod, tránh in token hay Secrets.
+# Inspect Pod ServiceAccounts without printing tokens or Secrets.
 kubectl get pods -n shop \
   -o custom-columns=NAME:.metadata.name,SA:.spec.serviceAccountName,PHASE:.status.phase
 
-# Xem cấu hình Deployment theo tên cụ thể.
+# Inspect a specific Deployment configuration.
 kubectl get deployment checkout -n shop -o yaml
 ```
 
-Output deployment YAML có thể chứa thông tin environment/Secret references; không đưa nguyên file ra log công khai. Kiểm tra **effective Pod spec** nếu admission webhook thay cấu hình giữa khai báo và thực chạy.
+Deployment YAML output can include env vars or Secret references; redact before sharing externally. Check the **effective running Pod spec** in case mutating admission webhooks alter fields at admission time.
 
-### 22.2. Xem RBAC ở scope cần thiết
+### 22.2. Inspect RBAC Within Scope
 
 ```bash
 kubectl get roles,rolebindings -n shop
 kubectl describe role checkout-config-reader -n shop
 kubectl describe rolebinding checkout-read-config -n shop
 
-# Kiểm tra quyền của identity hiện tại.
+# Check permissions of current kubeconfig identity.
 kubectl auth can-i get configmaps -n shop
 ```
 
-**`kubectl auth can-i` mặc định kiểm tra identity của kubeconfig đang dùng**, không tự chuyển sang identity của `checkout-sa`.
+**`kubectl auth can-i` defaults to checking your current kubeconfig identity**, not `checkout-sa`.
 
-Trong môi trường quản trị được cấp **impersonation privilege**, có thể kiểm tra giả lập authorization API cho một SA:
+In admin environments granting **impersonation privileges**, simulate Kubernetes API authorization for an SA:
 
 ```bash
-# CHỈ với quyền quản trị/impersonate đã được phê duyệt:
+# ONLY with approved admin/impersonate permissions:
 kubectl auth can-i get configmaps \
   --resource-name=checkout-public-config \
   --as=system:serviceaccount:shop:checkout-sa \
@@ -1182,11 +1181,11 @@ kubectl auth can-i get secrets \
   -n shop
 ```
 
-Mong đợi: truy vấn ConfigMap được cấp **yes**, truy vấn Secrets trả **no** theo ví dụ Role/RoleBinding ở mục 5, **nếu không có role khác cấp thêm quyền**.
+Expected: querying the named ConfigMap returns **`yes`**, while querying Secrets returns **`no`** under Section 5's Role/RoleBinding—**assuming no other bindings grant extra rights**.
 
-**Lưu ý:** `--as` cần caller có quyền impersonate; thiếu quyền đó có thể báo lỗi, không chứng minh SA bị deny. Kết quả authorization cũng không tự chứng minh network path đến application Service.
+**Note:** `--as` requires the caller to hold impersonation rights; lacking impersonation errors out without proving the SA lacks permission. API RBAC answers also never prove network reachability to an application Service.
 
-### 22.3. Xem traffic policies
+### 22.3. Inspect Traffic Policies
 
 ```bash
 kubectl get services -n billing
@@ -1196,36 +1195,36 @@ kubectl get networkpolicies -n billing
 kubectl describe networkpolicy payment-ingress -n billing
 ```
 
-Cần kiểm tra cả policies **ở namespace nguồn** và CNI đang dùng. `kubectl get` trả về resource không đồng nghĩa CNI đã enforce packet filtering.
+Inspect policies in **source namespaces too**, alongside the active CNI. `kubectl get` returning a policy object does not prove CNI packet filtering is enforcing.
 
-Nếu sử dụng Istio hoặc mesh khác, xem custom policy resource với quyền read-only tương ứng; không suy từ tồn tại CRD rằng mọi Pods được enroll vào mesh.
+When using Istio or another mesh, inspect custom policy CRDs read-only; never infer from CRD presence alone that every Pod is enrolled in the mesh.
 
-### 22.4. Những lệnh không nên dùng làm bài kiểm tra mặc định
+### 22.4. Commands Never to Use as Default Checks
 
-- Không in token thật bằng `cat /var/run/secrets/.../token` vào terminal/log.
-- Không `kubectl get secrets -o yaml` rồi copy lên ticket để “xem SA đã có token chưa”.
-- Không tự phát token lâu hạn hay tạo TokenRequest mới nếu chỉ cần kiểm quyền cấu hình.
-- Không tạo Pod đặc quyền/hostNetwork hoặc dùng `exec` vào Pod production ngoài quy trình.
-- Không dùng request với `--insecure` để tuyên bố TLS/mTLS đúng.
-- Không chạy port scanner trên toàn cluster để chứng minh network isolation; dùng **đúng nguồn và đích lab được duyệt**.
+- Never print real tokens to terminals/logs with `cat /var/run/secrets/.../token`.
+- Never run `kubectl get secrets -o yaml` and paste into tickets just to "check if an SA has a token".
+- Never manually mint long-lived tokens or extra `TokenRequest`s merely to verify RBAC configs.
+- Never spin up privileged/`hostNetwork` Pods or `exec` into production Pods outside approved procedures.
+- Never use `--insecure` requests and declare TLS/mTLS verified.
+- Never run cluster-wide port scanners to prove network isolation; test **exact approved lab sources and targets**.
 
-## 23. Quan sát telemetry và audit danh tính
+## 23. Telemetry and Identity Audit Observation
 
-### 23.1. Nguồn tín hiệu theo lớp
+### 23.1. Signal Sources by Layer
 
-| Nguồn | Câu hỏi có thể trả lời | Giới hạn |
+| Source | Questions It Answers | Limitations |
 |---|---|---|
-| **Kubernetes API audit** | SA identity nào gọi verb/resource API nào, kết quả ra sao? | Không theo dõi HTTP business API nếu không qua API server |
-| **RBAC inventory** | SA được bind quyền gì? | Không chứng minh Pod có token hoặc app service reach |
-| **TokenReview verifier log** | Token có xác thực/audience/subject không? | Không log raw token; không tự là business authorization |
-| **Mesh/gateway auth telemetry** | mTLS principal nào gọi service/method/route, allow/deny? | Phụ thuộc data plane enrollment và log coverage |
-| **CNI/network flow logs** | IP/port/pod/namespace nào được allow/deny? | Có thể không có cryptographic SA identity |
-| **Application audit log** | Tenant/user/resource nào được xử lý? | Thiếu context network policy và cluster identity nếu không correlate |
-| **Cloud IAM/STS logs** | Workload/role/federation nào dùng credential cloud? | Độ chi tiết phụ thuộc provider và cách liên kết |
-| **Admission audit** | Ai tạo Pod dùng SA đặc quyền hoặc thay policy? | Cấu hình accepted không bảo đảm runtime enforce |
-| **Secrets/endpoint logs** | Có hành vi truy cập credential bất thường không? | Logging raw secrets là nguy cơ mới |
+| **Kubernetes API audit** | Which SA invoked which API verb/resource, and outcome? | Does not see HTTP business APIs outside the API server |
+| **RBAC inventory** | Which permissions are bound to an SA? | Does not prove Pods hold tokens or can reach app Services |
+| **`TokenReview` verifier logs** | Did the token verify with valid audience/subject? | Never log raw tokens; not business authorization by itself |
+| **Mesh/gateway auth telemetry** | Which mTLS principal called which service/method/route, allow/deny? | Depends on dataplane enrollment and log coverage |
+| **CNI/network flow logs** | Which IP/port/pod/namespace was allowed/denied? | Often lacks cryptographic SA identity |
+| **Application audit logs** | Which tenant/user/resource was processed? | Lacks network policy and cluster context unless correlated |
+| **Cloud IAM/STS logs** | Which workload/role/federation used cloud credentials? | Granularity depends on provider and session tags |
+| **Admission audit** | Who launched a Pod using a privileged SA or edited policies? | Accepted config does not prove runtime enforcement |
+| **Secrets/endpoint logs** | Any anomalous credential reads? | Risk of accidentally logging raw secrets |
 
-### 23.2. Event authorization mẫu
+### 23.2. Sample Authorization Event
 
 ```json
 {
@@ -1247,42 +1246,42 @@ Nếu sử dụng Istio hoặc mesh khác, xem custom policy resource với quy�
 }
 ```
 
-Đây là sự kiện giả lập; không phải log schema mặc định của Kubernetes/Istio. **Chỉ lưu `authenticated_principal` khi thực sự được xác minh**; không biến một client-supplied string thành field verified.
+This is a synthetic event, not a built-in Kubernetes/Istio log schema. **Record `authenticated_principal` only after cryptographic verification**; never store a client-supplied string as a verified field.
 
-### 23.3. Những cảnh báo đáng ưu tiên
+### 23.3. High-Priority Alerts
 
-- Pod production đột ngột đổi sang SA có RBAC mạnh hơn.
-- Tạo RoleBinding/ClusterRoleBinding cấp quyền Secrets, Pod mutation, impersonation hoặc cluster-admin bất thường.
-- SA ứng dụng chưa từng dùng Kubernetes API nay liên tục gọi token/Secret/resource management endpoints.
-- Một token sai audience/wrong issuer được gửi tới payment nhiều lần.
-- Một SA identity bắt đầu gọi API methods ngoài allowlist.
-- Mesh traffic tới workload nhạy cảm không có mTLS dù yêu cầu STRICT.
-- Unknown principal truy cập cross-namespace hoặc cross-cluster.
-- ServiceAccount từ staging assume cloud role production.
-- Nhiều TokenReview requests bất thường từ verifier mới/không tin cậy.
-- Pod sử dụng token/cert quá thời hạn hoặc identity rotation thất bại.
-- Token/raw Authorization header xuất hiện trong logs hoặc bug reports.
-- NetworkPolicy cho permit traffic nhưng service authentication repeatedly denies, gợi ý policy rộng hoặc abuse.
+- A production Pod suddenly switches to an SA with stronger RBAC rights.
+- Unusual RoleBindings/ClusterRoleBindings granting Secret reads, Pod mutations, impersonation, or `cluster-admin`.
+- An application SA that never uses the Kubernetes API starts hammering token/Secret/resource management endpoints.
+- Repeated tokens with wrong audience or wrong issuer hitting payment.
+- An SA identity invokes API methods outside its allowlist.
+- Mesh traffic to sensitive workloads arrives without mTLS despite `STRICT` mode.
+- Unknown principals probing cross-namespace or cross-cluster.
+- A staging ServiceAccount attempts assuming a production cloud role.
+- Spikes in `TokenReview` calls from unrecognized/untrusted verifiers.
+- Pods running with expired tokens/certs or failing identity rotation.
+- Raw tokens or `Authorization` headers appearing in logs or bug reports.
+- NetworkPolicy permits flows that service auth repeatedly denies—signaling overly broad network rules or probing.
 
-Không xem mọi 403 là attack: credential hết hạn, service rollout hoặc policy drift có thể gây nhiều legitimate denies. Cần tương quan với change events và cluster status.
+Do not treat every 403 as an attack: expired credentials, rollouts, or policy drift cause legitimate denies. Correlate with change logs and cluster health.
 
-## 24. Lab Python ngoại tuyến: quyết định service authorization
+## 24. Offline Python Lab: Service Authorization Decision Model
 
-Lab dùng **dữ liệu mô phỏng đã giả định được identity verifier chứng thực**. Mã không mở network, không gọi TokenReview, không thực hiện xác minh chữ ký JWT, không đọc token thật và không tương tác Kubernetes API.
+This lab uses **simulated data assumed already verified by an identity verifier**. The code opens no sockets, calls no `TokenReview`, performs no JWT signature crypto, reads no live tokens, and touches no Kubernetes API.
 
-### 24.1. Bài toán
+### 24.1. Problem Spec
 
-Policy thanh toán:
+Payment policy:
 
-- Chỉ trusted issuer `cluster-a`.
-- Chỉ audience `payments-api`.
-- Chỉ SA `shop/checkout-sa` được gọi `POST /charges`.
-- `monitoring/metrics-sa` chỉ có `GET /metrics`.
-- Token hết hạn hoặc `verified=false` → DENY.
-- `shop/catalog-sa` dù có cùng namespace vẫn bị DENY.
-- `checkout-sa` không được `GET /admin/export`.
+- Allow only trusted issuer `cluster-a`.
+- Require audience `payments-api`.
+- Allow only SA `shop/checkout-sa` to call `POST /charges`.
+- Allow `monitoring/metrics-sa` only `GET /metrics`.
+- Expired token or `verified=false` → DENY.
+- `shop/catalog-sa` even in the same namespace → DENY.
+- `checkout-sa` must not call `GET /admin/export`.
 
-### 24.2. Mã Python mô phỏng
+### 24.2. Simulated Python Code
 
 ```python
 from dataclasses import dataclass
@@ -1304,8 +1303,8 @@ class AuthenticatedContext:
     namespace: str
     service_account: str
     expires_at: int
-    # Ngữ cảnh này PHẢI đến từ trusted verifier trong hệ thống thật,
-    # không nhận thẳng từ HTTP client dưới dạng JSON/header.
+    # In a real system this context MUST come from a trusted verifier,
+    # never parsed directly from unverified client JSON/headers.
 
 def authorize(ctx, method, path, now):
     if not ctx.verified:
@@ -1362,375 +1361,375 @@ for ctx, method, path, now, expected in cases:
     print(ctx.namespace + "/" + ctx.service_account, result)
 ```
 
-Kỳ vọng: **9 assertions đạt** nếu chạy mã này trong môi trường Python phù hợp. Đây là kiểm tra **logic quyết định**; không chứng minh TLS, token signature, Kubernetes SA binding, Cloud IAM, network reachability hoặc mesh policy thực tế.
+Expected: **9 assertions pass** when executed in an appropriate Python environment. This validates **policy decision logic**; it does not prove TLS, token signatures, Kubernetes SA binding, cloud IAM, network reachability, or live mesh enforcement.
 
-### 24.3. Vì sao không tự viết JWT verifier từ đầu?
+### 24.3. Why Never Roll Your Own JWT Verifier From Scratch?
 
-Vì JWT validation đòi kiểm soát **issuer/JWKS/key rotation, signature algorithm, audience, expiry/clock skew, binding, replay và trust boundaries**. Một đoạn mã tự decode JWT rồi tin `sub` rất dễ tạo lỗ hổng.
+Because JWT validation requires enforcing **issuer/JWKS/key rotation, allowed signature algorithms, audience, expiry/clock skew, bindings, replay defenses, and trust boundaries**. Decoding a JWT manually and trusting `sub` easily creates critical vulnerabilities.
 
-Trong production, ưu tiên **thư viện xác minh tiêu chuẩn, TokenReview được kiểm soát hoặc identity-aware gateway/service mesh**, cùng positive/negative tests.
+In production, prefer **standard verification libraries, governed `TokenReview`, or identity-aware gateways/service meshes**, backed by positive and negative tests.
 
-### 24.4. Bài tập mở rộng
+### 24.4. Extension Exercises
 
-1. Thêm `cluster_id` vào trusted identity, không chỉ `issuer` text.
-2. Thêm `trust_domain` khi dùng mTLS principal.
-3. Thêm điều kiện `tenant_id` của request phải khớp authorized tenant.
-4. Thêm JWT `nbf`/clock skew khi mô hình input đã verify.
-5. Thêm policy cho `checkout-sa` chỉ được gọi một nhóm operations ngoài giờ bảo trì.
-6. Thêm monitoring-only service không nhận token dành cho `payments-api`.
-7. Thêm giả định Pod đã bị xóa nhưng token signature còn cryptographically valid: cần TokenReview/binding check nào?
-8. Thêm cloud role mapping chỉ đọc bucket theo resource name.
-9. Thêm network policy source Pod label trái với SA identity và phân biệt deny layers.
-10. Thêm role “incident-read-only” có expiry được phê duyệt.
-11. Thêm hai SA cùng tên từ cluster A/B: vì sao chỉ so subject là lỗi?
-12. Thêm audit log quyết định **không chứa raw token**.
+1. Add `cluster_id` to trusted identity beyond a plain `issuer` text check.
+2. Add `trust_domain` checks for mTLS principals.
+3. Require request `tenant_id` to match an authorized tenant list.
+4. Add JWT `nbf`/clock skew checks on verified context inputs.
+5. Restrict `checkout-sa` from calling specific maintenance-sensitive operations outside maintenance windows.
+6. Ensure a monitoring-only service rejects tokens minted for `payments-api`.
+7. Model a Pod deleted while its token signature stays valid: what `TokenReview`/binding checks are needed?
+8. Add cloud role mappings permitting reads solely on named buckets.
+9. Model a network policy Pod label mismatch against SA identity and separate the deny layers.
+10. Add an `"incident-read-only"` role with an approved expiry timestamp.
+11. Model two identically named SAs from clusters A and B: explain why matching `subject` alone fails.
+12. Emit decision audit logs **containing zero raw tokens**.
 
-## 25. Troubleshooting theo lớp: network, identity và authorization
+## 25. Layered Troubleshooting: Network, Identity, and Authorization
 
-### 25.1. Quy trình chẩn đoán
+### 25.1. Diagnostic Flow
 
-Giả sử checkout không gọi được payment:
+Suppose `checkout` cannot call `payment`:
 
-1. Xác định đúng **caller Pod, namespace, SA thực tế, image/config revision**.
-2. Xác định **Service DNS, endpoints, targetPort, TLS listener** của payment.
-3. Xác minh caller có đường mạng tới service theo CNI/NetworkPolicy/cloud rules.
-4. Kiểm tra DNS A/AAAA, Service routing, IPv4/IPv6 và mesh path.
-5. Xác minh TLS server identity, mTLS handshake nếu bắt buộc.
-6. Kiểm tra token audience/issuer/lifetime hoặc mTLS principal theo verifier.
-7. Kiểm tra AuthorizationPolicy/gateway/app allow rule và method/path.
-8. Kiểm tra business auth (tenant/order/user), không chỉ workload principal.
-9. Xem logs/audit ở **CNI, mesh, gateway, app, Kubernetes API** đúng lớp.
-10. Sửa rule tối thiểu, chạy lại tests allow/deny, ghi change evidence.
+1. Confirm the **caller Pod, namespace, live SA, and image/config revision**.
+2. Confirm payment's **Service DNS, endpoints, `targetPort`, and TLS listener**.
+3. Verify the caller has a network path through CNI/NetworkPolicy/cloud rules.
+4. Check DNS A/AAAA records, Service routing, IPv4/IPv6, and mesh datapath.
+5. Check TLS server identity and mTLS handshake where required.
+6. Verify token audience/issuer/lifetime or mTLS principal at the verifier.
+7. Check `AuthorizationPolicy`/gateway/app allow rules and method/path.
+8. Check business auth (tenant/order/user), not merely workload principal.
+9. Inspect logs/audits across **CNI, mesh, gateway, app, and Kubernetes API** at each layer.
+10. Apply the minimal fix, re-run allow/deny tests, and record change evidence.
 
-### 25.2. Bảng triệu chứng
+### 25.2. Symptom Table
 
-| Triệu chứng | Giải thích có thể | Điều cần kiểm |
+| Symptom | Possible Explanation | What to Check |
 |---|---|---|
-| DNS resolve fail | Egress policy chặn DNS, resolver/service không khỏe | DNS UDP/TCP 53, NodeLocalDNS, CoreDNS |
-| TCP timeout | CNI deny, Service endpoints, route/cloud firewall | Pod/source network, NetworkPolicy, flow logs |
-| TCP connection refused | App không listen, targetPort sai, backend restart | Process/Service endpoints/readiness |
-| TLS handshake failure | CA/trust/clock/algorithm/SNI sai hoặc client cert thiếu | TLS/mTLS config và certificate lifecycle |
-| HTTP 401 | Token thiếu, hết hạn, issuer/audience sai, validator fail | Authn logs, TokenReview, key rotation |
-| HTTP 403 | Authenticated nhưng role/action/tenant bị từ chối | AuthorizationPolicy, app RBAC và request |
-| Kubernetes API `Forbidden` | SA không có RBAC API verb/resource | Role/RoleBinding và effective rights |
-| Cloud API `AccessDenied` | Federation/cloud IAM trust hoặc role policy sai | Cloud STS, resource policy, mapping |
-| SA name đúng nhưng request deny | Principal khác do gateway hop, cert/trust-domain | Verified identity at enforcement point |
-| SA name đúng nhưng network timeout | Network policy chọn label khác, egress deny | CNI/NetworkPolicy/route |
-| SA label match nhưng app deny | Label không phải verified identity | mTLS/token subject, expected auth deny |
-| Sidecar không inject | Mesh enrollment/injection config sai | Namespace labels/ambient enrollment, proxy health |
-| Token rotated, client 401 | Ứng dụng cache token cũ | Đọc projected file mới, retry logic |
-| Sai environment | Prod/staging issuer/trust domain lẫn nhau | Expected issuer/audience, cluster identity |
-| Policy YAML tồn tại nhưng traffic vẫn qua | CNI không enforce, policy khác allow, bypass | Datapath, additive policies, hostNetwork |
-| Metrics thiếu sau policy | Egress collector, cert hoặc monitoring SA sai | Read-only role, scrape auth và route |
-| Access denied chỉ một endpoint | Method/path/business auth | API authorization, không mở network rộng |
+| DNS resolution fails | Egress policy blocks DNS or resolver/service unhealthy | DNS UDP/TCP 53, NodeLocalDNS, CoreDNS |
+| TCP timeout | CNI deny, missing Service endpoints, routing/cloud firewall | Pod/source network, NetworkPolicy, flow logs |
+| TCP connection refused | App not listening, wrong `targetPort`, backend restarting | Process/Service endpoints/readiness |
+| TLS handshake failure | CA/trust/clock/cipher/SNI mismatch or missing client cert | TLS/mTLS config and certificate lifecycle |
+| HTTP 401 | Missing/expired token, wrong issuer/audience, validator failure | Authn logs, `TokenReview`, key rotation |
+| HTTP 403 | Authenticated yet denied by role/action/tenant rule | `AuthorizationPolicy`, app RBAC, and request context |
+| Kubernetes API `Forbidden` | SA lacks RBAC API verb/resource | Roles/RoleBindings and effective permissions |
+| Cloud API `AccessDenied` | Federation/cloud IAM trust or role policy mismatch | Cloud STS, resource policies, role mapping |
+| Correct SA name yet denied | Gateway hop swapped principal, cert/trust-domain mismatch | Verified identity at enforcement point |
+| Correct SA name yet network timeout | NetworkPolicy matches different labels, egress blocked | CNI/NetworkPolicy/routes |
+| SA-named label matches yet app denies | Labels are not verified cryptographic identity | mTLS/token subject, expected auth deny |
+| Sidecar missing injection | Mesh enrollment/injection labels misconfigured | Namespace labels/ambient enrollment, proxy health |
+| Token rotated, client hits 401 | App caches stale token in memory | Reload projected token file, refresh/retry logic |
+| Wrong environment | Prod/staging issuers/trust domains crossed | Expected issuer/audience, cluster identity |
+| Policy YAML exists yet traffic passes | CNI not enforcing, additive allow policy, bypass path | Datapath, additive policies, `hostNetwork` |
+| Metrics missing after policy change | Egress collector, cert, or monitoring SA broken | Read-only role, scrape auth, and routes |
+| Access denied on one endpoint only | Method/path/business authorization | API authorization—do not widen network rules |
 
-### 25.3. Những hành động không nên dùng để “sửa”
+### 25.3. Actions Never to Use as "Fixes"
 
-- Không tự đổi sang `default` SA có quyền cao hơn.
-- Không bind `cluster-admin` để thử rồi quên gỡ.
-- Không bật wildcard `AuthorizationPolicy` ALLOW toàn bộ vì một API 403.
-- Không tắt mTLS/hostname verification để che lỗi chứng thư.
-- Không copy token production sang Postman/chat/log.
-- Không mở NetworkPolicy egress `0.0.0.0/0` để tránh DNS timeout.
-- Không tăng quyền Pod privileged/hostNetwork ngoài yêu cầu được duyệt.
-- Không tin header `X-Service-Account` do client gửi.
-- Không kết luận SA bị deny chỉ vì `kubectl auth can-i --as` thất bại khi caller thiếu quyền impersonate.
+- Never switch a workload to the `default` SA just to borrow higher rights.
+- Never bind `cluster-admin` "to test" and forget to remove it.
+- Never create a wildcard ALLOW `AuthorizationPolicy` because one route returned 403.
+- Never disable mTLS/hostname verification to silence certificate errors.
+- Never paste production tokens into Postman, chat, or logs.
+- Never open NetworkPolicy egress `0.0.0.0/0` to cure a DNS timeout.
+- Never grant `privileged`/`hostNetwork` beyond approved requirements.
+- Never trust client-sent `X-Service-Account` headers.
+- Never conclude an SA lacks permission just because `kubectl auth can-i --as` failed due to your own missing impersonation rights.
 
-## 26. Runbook khi ServiceAccount credential hoặc quyền bị lộ
+## 26. Runbook When a ServiceAccount Credential or Privilege Is Exposed
 
-### Giai đoạn A — Xác nhận phạm vi
+### Phase A — Scope Confirmation
 
-1. Xác định namespace, SA, Pods/Jobs/Deployments gắn SA đó.
-2. Phân loại credential: **bound projected token, legacy Secret token, mesh certificate, cloud temporary credential**.
-3. Thu thập audit events, RoleBindings, cloud federation trust và service auth logs; **không đưa raw token vào ticket**.
-4. Kiểm tra issued issuer/aud/expiry/binding và nơi token có thể đã bị sao chép.
-5. Tìm quyền trực tiếp/gián tiếp: Secrets, Pod creation/exec, RoleBinding, cloud roles, service-to-service actions.
-6. Đánh giá traffic từ SA, cross-namespace/cross-cluster và những dịch vụ bị chạm tới.
-7. Phân biệt **suspicious use, confirmed credential exposure và confirmed compromise**.
+1. Identify namespace, SA, and Pods/Jobs/Deployments bound to that SA.
+2. Classify the credential: **bound projected token, legacy Secret token, mesh certificate, or cloud temporary credential**.
+3. Collect audit events, RoleBindings, cloud federation trusts, and service auth logs; **never put raw tokens into tickets**.
+4. Inspect issued issuer/aud/expiry/binding and where copies could reside.
+5. Map direct and indirect rights: Secrets, Pod create/`exec`, RoleBindings, cloud roles, service-to-service APIs.
+6. Assess SA traffic, cross-namespace/cross-cluster calls, and touched services.
+7. Distinguish **suspicious usage, confirmed credential exposure, and confirmed compromise**.
 
-### Giai đoạn B — Containment có kiểm soát
+### Phase B — Controlled Containment
 
-8. Hạn khả năng credential được dùng bằng **RBAC/authorization/cloud IAM/network restrictions đúng scope**.
-9. Với compromised workload, cô lập/recreate Pods hoặc đổi workload identity theo quy trình incident; kiểm tra Pod binding.
-10. Với long-lived token, revoke/delete credential theo loại token và policy; không coi xóa một Pod là đủ cho mọi loại credential.
-11. Revoke/limit cloud roles hoặc STS sessions khi provider hỗ trợ; kiểm tra credential cloud đã phát hành còn hạn.
-12. Thu hẹp service authorization policy, chặn unwanted calls nhưng giữ service critical theo plan.
-13. Kiểm tra các trust policies wildcard issuer/audience/subject quá rộng.
-14. Bảo toàn evidence và logs, thông báo owners bị ảnh hưởng.
-15. Không rotate tất cả credentials ngẫu nhiên nếu việc đó làm mất telemetry/khả năng khôi phục và chưa có kế hoạch.
+8. Constrain usable privileges via **scoped RBAC, authorization policies, cloud IAM, and network restrictions**.
+9. For compromised workloads, isolate/recreate Pods or rotate workload identity per incident procedure; check Pod bindings.
+10. For long-lived tokens, revoke/delete credentials per token type and policy; never assume deleting one Pod invalidates all credential types.
+11. Revoke/restrict cloud roles or active STS sessions where provider-supported; audit still-valid issued cloud credentials.
+12. Tighten service authorization policies, blocking unwanted calls while protecting critical services per plan.
+13. Audit overly broad wildcard issuer/audience/subject trust policies.
+14. Preserve evidence and logs; notify affected service owners.
+15. Never rotate every credential blindly without a plan if doing so breaks telemetry or recovery paths.
 
-### Giai đoạn C — Khôi phục và hậu kiểm
+### Phase C — Recovery and Post-Incident Review
 
-16. Cấp lại credential/token theo cơ chế ngắn hạn và least privilege.
-17. Khôi phục chính xác luồng network và service roles hợp lệ.
-18. Test Kubernetes API RBAC deny, app service allow/deny, wrong audience/issuer, TLS.
-19. Test cloud IAM/STS permissions và kiểm tra các tokens cũ không còn usable theo cơ chế thực.
-20. Rà CI/admission policy, rò token qua logs/sidecars, image/container mounts.
-21. Ghi timeline, root cause, owners, lessons learned, alert improvements và evidence.
-22. Đưa vào kiểm tra định kỳ các SA mồ côi, RBAC bindings rộng và credential exceptions lâu hạn.
+16. Reissue short-lived least-privilege credentials/tokens.
+17. Restore exact legitimate network flows and service roles.
+18. Verify Kubernetes API RBAC denies, app service allow/deny, wrong-audience/issuer rejects, and TLS.
+19. Verify cloud IAM/STS permissions and confirm old tokens fail via live checks.
+20. Audit CI/admission policies, token leaks in logs/sidecars, and image/container mounts.
+21. Document timeline, root cause, owners, lessons learned, alert improvements, and evidence.
+22. Schedule periodic reviews of orphan SAs, broad RBAC bindings, and long-lived credential exceptions.
 
-**Không có một nút “revoke ServiceAccount” duy nhất ngắt được mọi Kubernetes API token, mesh certificate và cloud temporary credential ngay lập tức.** Incident response phải nhận diện từng verifier và hệ cấp phát.
+**There is no single "revoke ServiceAccount" button that instantly kills every Kubernetes API token, mesh certificate, and cloud temporary credential.** Incident response must target each verifier and issuing authority.
 
-## 27. Ma trận nghiệm thu kỹ thuật
+## 27. Technical Acceptance Matrix
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected Result |
 |---|---|---|
-| T01 | Pod không khai SA trong workload nhạy cảm | Admission reject hoặc explicit exception |
-| T02 | Workload chỉ phục vụ HTTP, không cần API token | `automountServiceAccountToken: false` và không có token mặc định |
-| T03 | Workload cần projected audience token | Volume đúng audience/TTL và không lộ token |
-| T04 | Pod dùng SA khác manifest do mutation | Phát hiện drift, xác minh owner |
-| T05 | SA `default` được bind role đặc quyền ngoài policy | BLOCK |
-| T06 | Checkout SA GET ConfigMap đúng tên | API RBAC ALLOW |
-| T07 | Checkout SA LIST tất cả ConfigMaps | API RBAC DENY nếu không có quyền khác |
-| T08 | Checkout SA GET Secrets | API RBAC DENY |
-| T09 | Checkout SA CREATE Pods | API RBAC DENY nếu không cần |
-| T10 | Checkout SA CREATE RoleBinding | API RBAC DENY |
-| T11 | Untrusted user cố tạo Pod gắn SA privileged | Admission/RBAC DENY |
-| T12 | TokenRequest token ngắn hạn | Xác minh expiry/binding phù hợp |
-| T13 | Relying party nhận wrong-audience token | Authentication DENY |
-| T14 | Relying party nhận wrong-issuer token | Authentication DENY |
-| T15 | Relying party nhận expired token | Authentication DENY |
-| T16 | Relying party nhận malformed/unsigned token | Authentication DENY |
-| T17 | TokenReview trả authenticated=false | Reject request |
-| T18 | Offline JWT validation gặp token từ Pod đã xóa | Không suy token vẫn hợp lệ; xử lý binding/revocation |
-| T19 | App cố log raw bearer token | Security logging test FAIL / redact |
-| T20 | Checkout SA→payment `POST /charges` | Network + mTLS + business policy ALLOW |
-| T21 | Checkout SA→payment `GET /admin/export` | Authorization DENY |
-| T22 | Catalog SA có cùng network label checkout | Network có thể reach, workload identity DENY |
-| T23 | Wrong namespace SA cùng tên checkout-sa | Authorization DENY |
-| T24 | Wrong-cluster SA cùng namespace/name | Issuer/trust-domain DENY |
-| T25 | Untrusted namespace→payment | NetworkPolicy DENY theo path |
-| T26 | Checkout Pods→payment TCP/8443 | NetworkPolicy ALLOW |
-| T27 | Checkout Pods→DB direct | Network deny nếu không có business need |
-| T28 | Checkout egress tới approved DNS UDP/TCP 53 | ALLOW theo DNS policy |
-| T29 | Checkout egress tới Internet không phê duyệt | DENY |
-| T30 | App dùng bearer token dành cho Kubernetes API ở payment gateway | DENY nếu sai audience |
-| T31 | Mesh payment mTLS STRICT | Plaintext caller bị từ chối ở datapath được bảo vệ |
-| T32 | Mesh AuthorizationPolicy chọn payment Pods | Deny/allow khớp principal và method |
-| T33 | Mesh không inject vào một payment Pod | Phát hiện unprotected workload, BLOCK release |
-| T34 | Gateway terminate mTLS rồi gọi payment | Principal thực được hiểu và auth context được truyền an toàn |
-| T35 | Client giả `X-Service-Account` | Không nâng quyền |
-| T36 | Direct PodIP/NodePort bypass gateway | DENY hoặc app tự authenticate |
-| T37 | Monitoring SA→metrics | Read-only ALLOW |
-| T38 | Monitoring SA→mutation API | DENY |
-| T39 | Migration Job có SA riêng | Scope/time đúng, audit |
-| T40 | Kubernetes exec/debug access trái policy | RBAC DENY |
-| T41 | Stage SA thử assume prod cloud role | Cloud IAM/STS DENY |
-| T42 | Approved cloud SA federation | Nhận role/permission tối thiểu |
-| T43 | Token cache sau kubelet rotation | Client reload/retry thành công |
-| T44 | SA token hết hạn mà service cần renew | Không mất traffic ngoài SLO; alert nếu lỗi |
-| T45 | DNS A/AAAA và IPv4/IPv6 traffic | Security policy tương đương |
-| T46 | CNI policy file có nhưng engine không enforce | BLOCK |
-| T47 | Policy khác mở toàn ingress theo additive rule | Phát hiện và khắc phục |
-| T48 | Certificate renewal/trust root change | mTLS handshake và identity validation PASS |
-| T49 | API authorization theo tenant/order | Caller không được thao tác tenant khác |
-| T50 | Namespace/SA bị xóa, cleanup | Token/role/metrics inventory được đối chiếu |
-| T51 | Token theft incident drill | Revoke/contain theo loại credential và kiểm chứng |
-| T52 | HA/DR và second cluster | Trust domain/roles/policies nhất quán nhưng không mở quá mức |
-| T53 | Telemetry/Audit | Có identity, action, policy, decision, UTC mà không log secrets |
-| T54 | IaC/admission review | Desired và runtime SA/RBAC/mesh/CNI phù hợp |
-| T55 | Deny test timeout nhưng payment unhealthy | INCONCLUSIVE, không PASS giả |
-| T56 | Canary rollout policy mới | SLO, errors, identity rotation và negative tests PASS |
+| T01 | Pod omits explicit SA in sensitive workload | Admission reject or explicit exception |
+| T02 | HTTP-only workload needing no API token | `automountServiceAccountToken: false` and no default token |
+| T03 | Workload needing projected audience token | Volume matches audience/TTL with zero token leakage |
+| T04 | Running Pod SA differs from manifest due to mutation | Drift detected, owner verified |
+| T05 | `default` SA bound to out-of-policy privileged role | BLOCK |
+| T06 | Checkout SA `GET`s named ConfigMap | API RBAC ALLOW |
+| T07 | Checkout SA `LIST`s all ConfigMaps | API RBAC DENY absent other grants |
+| T08 | Checkout SA `GET`s Secrets | API RBAC DENY |
+| T09 | Checkout SA `CREATE`s Pods | API RBAC DENY if unneeded |
+| T10 | Checkout SA `CREATE`s RoleBindings | API RBAC DENY |
+| T11 | Untrusted user tries launching Pod with privileged SA | Admission/RBAC DENY |
+| T12 | Short-lived `TokenRequest` token | Expiry and binding verified |
+| T13 | Relying party receives wrong-audience token | Authentication DENY |
+| T14 | Relying party receives wrong-issuer token | Authentication DENY |
+| T15 | Relying party receives expired token | Authentication DENY |
+| T16 | Relying party receives malformed/unsigned token | Authentication DENY |
+| T17 | `TokenReview` returns `authenticated=false` | Reject request |
+| T18 | Offline JWT validation receives token from deleted Pod | Do not treat as indefinitely valid; enforce binding/revocation |
+| T19 | App tries logging raw bearer token | Security logging check FAIL / redacts |
+| T20 | Checkout SA → payment `POST /charges` | Network + mTLS + business policy ALLOW |
+| T21 | Checkout SA → payment `GET /admin/export` | Authorization DENY |
+| T22 | Catalog SA carrying `checkout` network label | Network may reach, workload identity DENY |
+| T23 | Wrong-namespace SA also named `checkout-sa` | Authorization DENY |
+| T24 | Wrong-cluster SA sharing namespace/name | Issuer/trust-domain DENY |
+| T25 | Untrusted namespace → payment | NetworkPolicy DENY per path |
+| T26 | Checkout Pods → payment TCP/8443 | NetworkPolicy ALLOW |
+| T27 | Checkout Pods → DB direct | Network deny absent business need |
+| T28 | Checkout egress to approved DNS UDP/TCP 53 | ALLOW per DNS policy |
+| T29 | Checkout egress to unapproved Internet host | DENY |
+| T30 | App presents Kubernetes API token to payment gateway | DENY for wrong audience |
+| T31 | Mesh payment mTLS `STRICT` | Plaintext callers denied on protected datapath |
+| T32 | Mesh `AuthorizationPolicy` on payment Pods | Allow/deny aligns with principal and method |
+| T33 | One payment Pod lacks mesh injection | Unprotected workload detected, release BLOCKED |
+| T34 | Gateway terminates mTLS then calls payment | Actual principal recognized and auth context securely propagated |
+| T35 | Client spoofs `X-Service-Account` | Grants zero elevation |
+| T36 | Direct PodIP/NodePort bypasses gateway | DENY or app authenticates directly |
+| T37 | Monitoring SA → `/metrics` | Read-only ALLOW |
+| T38 | Monitoring SA → mutation API | DENY |
+| T39 | Migration Job uses dedicated SA | Bounded scope/lifetime, audited |
+| T40 | Out-of-policy Kubernetes `exec`/debug access | RBAC DENY |
+| T41 | Staging SA tries assuming prod cloud role | Cloud IAM/STS DENY |
+| T42 | Approved cloud SA federation | Receives minimal role/permissions |
+| T43 | Token cache after kubelet rotation | Client reloads/retries cleanly |
+| T44 | SA token nears expiration needing renewal | Traffic stays within SLO; alerts fire on failure |
+| T45 | DNS A/AAAA and IPv4/IPv6 traffic | Equivalent security policy |
+| T46 | NetworkPolicy YAML exists yet CNI does not enforce | BLOCK |
+| T47 | Another policy opens broad ingress via additive rule | Detected and remediated |
+| T48 | Certificate renewal / trust root rotation | mTLS handshake and identity checks PASS |
+| T49 | Per-tenant/order API authorization | Caller blocked from other tenants' records |
+| T50 | Namespace/SA deleted, cleanup | Tokens/roles/metrics reconciled |
+| T51 | Token theft incident drill | Revoked/contained per credential type and verified |
+| T52 | HA/DR and secondary cluster | Consistent trust domains/roles/policies without over-granting |
+| T53 | Telemetry/Audit | Captures identity, action, policy, decision, UTC without raw secrets |
+| T54 | IaC/admission review | Declared and runtime SA/RBAC/mesh/CNI match |
+| T55 | Deny test times out while payment is unhealthy | INCONCLUSIVE, never fake PASS |
+| T56 | Canary rollout of new policy | SLOs, errors, identity rotation, and negative tests PASS |
 
-Ma trận là **bộ test tham khảo**, không bắt buộc mọi sản phẩm có cùng 56 use cases. Những mục không áp dụng phải ghi **N/A có lý do**, không tự đánh PASS.
+This matrix is a **reference test suite**, not a requirement that every platform have all 56 cases. Unapplicable items must record **N/A with justification**, never auto-mark PASS.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 |---|---|---|
-| Cho rằng ServiceAccount là Kubernetes firewall identity mặc định | Pod bất kỳ có thể reach Service nếu policy mạng cho | NetworkPolicy/CNI + service identity |
-| Dùng RoleBinding để bảo vệ `POST /charges` | RBAC không được app Service tự đọc | Mesh/gateway/app authz |
-| Chỉ dùng Pod label làm authentication | Label có thể bị gán sai/mạo danh theo quyền deploy | Cryptographic token/mTLS identity |
-| Cấp cluster-admin cho mọi app SA | Cluster compromise nếu token lộ | Least-privilege Role/Binding |
-| Gắn quyền rộng cho `default` SA | Pods trong namespace hưởng identity/quyền không cần | SA riêng và admission |
-| Cho mọi Pod tự chọn SA đặc quyền | Workload privilege escalation | Quyền tạo Pod/admission restrictions |
-| Tự động mount token dù app không cần | Tăng bề mặt đánh cắp token | Disable automount, explicit minimal token |
-| Dùng token Secret tĩnh lâu hạn cho nhiều service | Khó revoke, blast radius lớn | Bound short-lived tokens/federation |
-| Chỉ Base64 decode JWT | Không xác minh chữ ký/issuer/aud/exp | Trusted validator/TokenReview |
-| Bỏ kiểm tra audience | Token dùng nhầm service | Exact audience validation |
-| Chỉ so ServiceAccount name | Sai namespace/cluster issuer | Full verified identity và trust domain |
-| Log token để debug 401 | Credential leakage | Log error codes, claims tối thiểu, redact |
-| Dùng token Kubernetes API gửi đến đối tác | Lộ token sai purpose | Purpose-built credential hoặc federation |
-| Xem mTLS success là business authorization | Caller có cert vẫn có thể vượt quyền | Per-resource action/tenant checks |
-| Cho payment tin user header do client khai | Spoof identity | Trusted proxy/verified context |
-| Chỉ apply NetworkPolicy ingress | Egress caller hoặc DNS có thể sai | Kiểm tra hai hướng và dependencies |
-| Tin NetworkPolicy tự match SA | API chuẩn chỉ có selectors L3/L4 | Mesh app auth hoặc vendor policy |
-| Quên policy additive | Một policy khác mở rộng mạng | Effective policies + negative tests |
-| Quên NodePort/PodIP/hostNetwork | Bypass gateway authn | Endpoint inventory + CNI/cloud controls |
-| Quên gateway tạo identity ở hop mới | Backend thấy gateway principal | Explicit delegation/propagation |
-| Federation wildcard SA subject | Staging có thể assume prod role | Tight issuer/aud/subject IAM trust |
-| Thay SA token nhưng không thu hồi cloud credential | STS tokens còn sử dụng được | Revoke/expire theo provider |
-| Quá tin HTTP 403 là “mạng chặn” | App deny khác CNI deny | Correlate layer-specific logs |
-| Dùng `kubectl auth can-i --as` không đủ quyền rồi suy SA deny | Sai kết luận impersonation | Xem lỗi/permissions chính xác |
-| Dùng `curl -k` làm mTLS test | Bỏ kiểm danh tính server | CA/hostname verification |
-| Chỉ test một cluster | Cross-cluster issuer collision | Multi-cluster trust tests |
-| Đóng incident sau khi xóa Pod | Bound/static/cloud tokens có lifecycle khác | Credential-specific response |
+| Treating ServiceAccount as a default Kubernetes firewall identity | Any Pod can reach Services if network policy allows | NetworkPolicy/CNI + service identity |
+| Using RoleBindings to protect `POST /charges` | Application Services do not read K8s RBAC natively | Mesh/gateway/app authz |
+| Using Pod labels alone as authentication | Labels can be misassigned/spoofed by deployers | Cryptographic token/mTLS identity |
+| Granting `cluster-admin` to every app SA | Full cluster compromise if token leaks | Least-privilege Roles/Bindings |
+| Attaching broad rights to `default` SA | Pods inherit unneeded identity/rights | Dedicated SAs and admission |
+| Letting any Pod pick any privileged SA | Workload privilege escalation | Pod-create RBAC/admission restrictions |
+| Automounting tokens when app needs none | Larger token-theft surface | Disable automount, explicit minimal tokens |
+| Sharing static long-lived Secret tokens across services | Hard to revoke, wide blast radius | Bound short-lived tokens / federation |
+| Base64-decoding JWTs without verification | Ignores signature, issuer, audience, expiry | Trusted validator / `TokenReview` |
+| Skipping audience validation | Token replayed across wrong services | Exact audience allowlist |
+| Comparing ServiceAccount names alone | Namespace/cluster issuer collisions | Full verified identity and trust domain |
+| Logging tokens to debug 401s | Credential leakage | Log error codes, minimal claims, redact |
+| Sending Kubernetes API tokens to external partners | Wrong-purpose token exposure | Purpose-built credentials or federation |
+| Equating mTLS success with business authorization | Cert-holding caller can still abuse records | Per-resource action/tenant checks |
+| Letting payment trust client-supplied user headers | Identity spoofing | Trusted proxy / verified context |
+| Applying ingress NetworkPolicy only | Caller egress or DNS may still fail/leak | Check both directions and dependencies |
+| Assuming NetworkPolicy matches SAs natively | Standard API offers L3/L4 selectors only | Mesh app auth or vendor identity policy |
+| Forgetting additive policy semantics | Sibling policy widens network access | Effective policies + negative tests |
+| Ignoring NodePort/PodIP/`hostNetwork` | Bypasses gateway authn | Endpoint inventory + CNI/cloud controls |
+| Forgetting gateways re-originate identity on new hops | Backend sees gateway principal | Explicit delegation/propagation |
+| Wildcarding SA subjects in cloud federation | Staging assumes prod roles | Tight issuer/aud/subject IAM trusts |
+| Rotating SA tokens without revoking cloud STS sessions | Exchanged STS tokens remain usable | Revoke/expire per provider |
+| Assuming HTTP 403 means "network blocked" | App denies differ from CNI denies | Correlate layer-specific logs |
+| Assuming SA is denied when `kubectl auth can-i --as` lacks impersonation | Misread impersonation failure | Inspect exact error and caller rights |
+| Testing mTLS with `curl -k` | Skips server identity verification | Enforce CA and hostname validation |
+| Testing only a single cluster | Cross-cluster issuer collisions | Multi-cluster trust tests |
+| Closing incidents immediately after deleting a Pod | Bound/static/cloud tokens outlive Pods differently | Credential-specific containment |
 
-## 29. Câu hỏi ôn tập và đáp án
+## 29. Review Questions and Answers
 
-**Câu 1 — Kubernetes API hay ứng dụng?** `checkout-sa` có RoleBinding cho `get configmaps`. Liệu điều này cho phép tự động `POST /charges` ở payment API?
+**Question 1 — Kubernetes API vs. Application?** `checkout-sa` has a RoleBinding to `get configmaps`. Does this automatically allow calling `POST /charges` on payment API?
 
-**Đáp án:** Không. Kubernetes RBAC điều khiển **Kubernetes API**; payment HTTP authorization cần gateway/mesh/app policy độc lập.
+**Answer:** No. Kubernetes RBAC governs the **Kubernetes API**; payment HTTP authorization requires independent gateway/mesh/app policy.
 
-**Câu 2 — Default SA.** Pod không khai `serviceAccountName` thì thường dùng account nào?
+**Question 2 — Default SA.** When a Pod omits `serviceAccountName`, which account does it normally use?
 
-**Đáp án:** ServiceAccount `default` trong namespace tương ứng. Không nên bind quyền rộng cho account chung này.
+**Answer:** The `default` ServiceAccount in its namespace. Avoid binding broad permissions to this shared account.
 
-**Câu 3 — Pod identity.** Pod khai `serviceAccountName: checkout-sa`. Có chắc client thực sử dụng token đúng SA chưa?
+**Question 3 — Pod identity.** A Pod declares `serviceAccountName: checkout-sa`. Does that prove the live client actually uses that SA's token?
 
-**Đáp án:** Chưa. Phải kiểm runtime/admission, token/cert verification và ngữ cảnh caller, không chỉ đọc YAML.
+**Answer:** Not yet. Verify runtime/admission state, token/cert validation, and caller context rather than reading YAML alone.
 
-**Câu 4 — Automount.** Nếu tắt `automountServiceAccountToken`, Pod còn có thể nhận projected token explicit không?
+**Question 4 — Automount.** With `automountServiceAccountToken: false`, can a Pod still receive an explicit projected token?
 
-**Đáp án:** Có thể. Thuộc tính đó kiểm soát mount mặc định; volumes `projected.serviceAccountToken` khai tường minh cần được rà riêng.
+**Answer:** Yes. That setting controls the default mount; explicitly declared `projected.serviceAccountToken` volumes must be audited separately.
 
-**Câu 5 — Service routing.** Kubernetes Service `payment-api` có `ClusterIP`. Liệu Kubernetes tự cho phép chỉ SA checkout kết nối?
+**Question 5 — Service routing.** Kubernetes Service `payment-api` has a `ClusterIP`. Does Kubernetes automatically allow only checkout's SA to connect?
 
-**Đáp án:** Không. Service định tuyến traffic; không có allowlist SA chuẩn trong ServiceSpec.
+**Answer:** No. Services route traffic; there is no standard SA allowlist in `ServiceSpec`.
 
-**Câu 6 — Standard NetworkPolicy.** Có field `serviceAccountName` để chọn caller trong API `networking.k8s.io/v1 NetworkPolicy` không?
+**Question 6 — Standard NetworkPolicy.** Does `networking.k8s.io/v1 NetworkPolicy` have a `serviceAccountName` peer selector?
 
-**Đáp án:** Không. Chọn Pods/namespaces/IP/ports; vendor CRD hoặc service mesh có thể bổ sung identity-based policy ngoài API chuẩn.
+**Answer:** No. It selects Pods/namespaces/IPs/ports; vendor CRDs or service meshes may offer identity-based policies outside the standard API.
 
-**Câu 7 — Label spoofing.** Pod với SA catalog nhưng label `app=checkout` gọi payment. Điều gì có thể xảy ra?
+**Question 7 — Label spoofing.** A Pod using SA `catalog` but labeled `app=checkout` calls payment. What happens?
 
-**Đáp án:** NetworkPolicy chọn labels có thể cho traffic, nhưng mTLS/token identity-based authorization phải **deny SA catalog** nếu không được phép.
+**Answer:** Label-based NetworkPolicy may permit the TCP connection, while mTLS/token identity authorization must **deny SA `catalog`** unless authorized.
 
-**Câu 8 — Role scope.** Role cho phép `get` một ConfigMap theo `resourceNames` có tự cho phép `list secrets` không?
+**Question 8 — Role scope.** Does a Role granting `get` on one ConfigMap via `resourceNames` grant `list secrets`?
 
-**Đáp án:** Không. Quyền phụ thuộc resource, verb, namespace, name và mọi bindings khác.
+**Answer:** No. Permissions depend on resource, verb, namespace, name, and all applicable bindings.
 
-**Câu 9 — Token audience.** Token ký đúng nhưng `aud=kubernetes` được gửi tới relying party `payments-api`. Có nên chấp nhận?
+**Question 9 — Token audience.** A validly signed token with `aud=kubernetes` is sent to relying party `payments-api`. Should it be accepted?
 
-**Đáp án:** Không, nếu audience không khớp policy được cấu hình.
+**Answer:** No, if audience does not match the configured policy.
 
-**Câu 10 — Decode JWT.** Việc đọc được `sub=system:serviceaccount:shop:checkout-sa` chứng minh token hợp lệ không?
+**Question 10 — Decoding JWTs.** Does decoding `sub=system:serviceaccount:shop:checkout-sa` prove a token is valid?
 
-**Đáp án:** Không. JWT có thể decode không cần chữ ký hợp lệ; phải verify issuer/keys/aud/expiry và binding cần thiết.
+**Answer:** No. Anyone can decode a JWT without a valid signature; verify issuer/keys/audience/expiry and required bindings.
 
-**Câu 11 — TokenReview.** HTTP 200 từ API khi tạo TokenReview có nghĩa token được kiểm hợp lệ chưa?
+**Question 11 — TokenReview.** Does HTTP 200 from creating a `TokenReview` mean the token passed authentication?
 
-**Đáp án:** Chưa. Phải xem `status.authenticated`, xác minh audiences/identity, errors và mapping quyền.
+**Answer:** No. Inspect `status.authenticated`, verified audiences/identity, errors, and role mappings.
 
-**Câu 12 — JWT offline.** Signature vẫn valid sau khi Pod bị xóa. Có chắc token vẫn được dùng không?
+**Question 12 — Offline JWTs.** A token's signature stays valid after its Pod is deleted. Is the token guaranteed usable?
 
-**Đáp án:** Không thể suy. Token binding/lifecycle có thể cần TokenReview hoặc cơ chế revocation/validation tương ứng; offline signature check có giới hạn.
+**Answer:** You cannot assume so. Token binding/lifecycle may require `TokenReview` or revocation mechanisms; offline signature validation has limits.
 
-**Câu 13 — mTLS.** Mesh xác minh principal checkout. Có đủ để checkout cập nhật giao dịch của bất kỳ tenant nào không?
+**Question 13 — mTLS.** The mesh authenticates principal `checkout`. Is that enough for checkout to update any tenant's transactions?
 
-**Đáp án:** Không. Payment vẫn phải kiểm business authorization/tenant/role của request.
+**Answer:** No. Payment must still verify business authorization, tenant, and caller/user roles.
 
-**Câu 14 — Gateway.** Khi ingress gateway dùng mTLS tới payment, payment nhìn thấy principal nào?
+**Question 14 — Gateway.** When an ingress gateway uses mTLS to reach payment, which principal does payment see?
 
-**Đáp án:** Có thể là **gateway workload identity**, không phải checkout; cần thiết kế delegation/verified assertion và policy theo hop.
+**Answer:** Typically the **gateway workload identity**, not `checkout`; explicit delegation/verified assertions and per-hop policies are required.
 
-**Câu 15 — AuthorizationPolicy.** Istio ALLOW rule theo principal/method có giống Kubernetes RBAC RoleBinding không?
+**Question 15 — AuthorizationPolicy.** Is an Istio ALLOW rule matching principal/method equivalent to a Kubernetes RBAC RoleBinding?
 
-**Đáp án:** Không. AuthorizationPolicy là chính sách dịch vụ do mesh thực thi; RBAC là quyền Kubernetes API.
+**Answer:** No. `AuthorizationPolicy` is a mesh-enforced service policy; RBAC governs Kubernetes API permissions.
 
-**Câu 16 — ServiceAccount và cloud.** Có thể chỉ dùng RoleBinding để truy cập cloud object storage không?
+**Question 16 — ServiceAccount and Cloud.** Can a RoleBinding alone grant access to cloud object storage?
 
-**Đáp án:** Không. Cloud API cần cloud IAM/federation hoặc credential được quản lý, ngoài Kubernetes RBAC.
+**Answer:** No. Cloud APIs require cloud IAM/federation or managed credentials outside Kubernetes RBAC.
 
-**Câu 17 — Cross-cluster.** Hai clusters có `shop/checkout-sa`. Chỉ so namespace/name đã đủ chưa?
+**Question 17 — Cross-cluster.** Both clusters contain `shop/checkout-sa`. Is matching namespace/name sufficient?
 
-**Đáp án:** Chưa. Cần issuer/trust domain và chính sách federation, để staging không giả làm production.
+**Answer:** No. Enforce issuer/trust-domain checks and explicit federation so staging cannot impersonate production.
 
-**Câu 18 — Network deny.** Checkout có token hợp lệ nhưng kết nối payment TCP timeout. Có chứng minh token sai không?
+**Question 18 — Network deny.** Checkout has a valid token yet connections to payment time out over TCP. Does that prove the token is invalid?
 
-**Đáp án:** Không. Kiểm tra Service endpoints, DNS, NetworkPolicy, cloud firewall và routing trước khi kết luận authn.
+**Answer:** No. Check Service endpoints, DNS, NetworkPolicy, cloud firewalls, and routing before blaming authentication.
 
-**Câu 19 — 403.** Payment trả HTTP 403 cho `GET /admin/export` từ checkout. Đây có thể là kết quả đúng không?
+**Question 19 — 403.** Payment returns HTTP 403 to `GET /admin/export` from checkout. Could this be desired behavior?
 
-**Đáp án:** Có, nếu payment đã xác thực checkout và business/mesh authorization cố ý từ chối operation đó.
+**Answer:** Yes, when payment authenticated checkout and mesh/business authorization intentionally denied that operation.
 
-**Câu 20 — Token lifecycle.** Kubelet xoay projected token nhưng ứng dụng giữ token cũ trong RAM mãi. Hậu quả?
+**Question 20 — Token lifecycle.** Kubelet rotates the projected token while the app keeps the initial token cached in RAM forever. Outcome?
 
-**Đáp án:** Sau khi token hết hạn, request có thể bị 401; ứng dụng cần đọc lại tệp token hoặc tích hợp client library xử lý refresh.
+**Answer:** Once the cached token expires, requests fail with 401; apps must re-read the token file or use refresh-capable client libraries.
 
-**Câu 21 — Egress.** Payment chỉ xác thực checkout, vậy checkout có thể mở Internet egress toàn bộ không?
+**Question 21 — Egress.** Since payment authenticates checkout anyway, can checkout keep full Internet egress open?
 
-**Đáp án:** Không mặc định. Egress nên theo dependencies, giảm rủi ro C2/exfiltration và gửi token sai đích.
+**Answer:** Not by default. Restrict egress to dependencies to shrink C2/exfiltration and token-leakage risk.
 
-**Câu 22 — Default deny.** NetworkPolicy ingress default-deny của payment có chặn tuyệt đối mọi traffic nếu policy khác allow không?
+**Question 22 — Default deny.** Does a default-deny ingress NetworkPolicy on payment block all traffic unconditionally if another policy adds allows?
 
-**Đáp án:** Không. Standard NetworkPolicy có additive allow semantics; cần xem tập policies hiệu lực.
+**Answer:** No. Standard NetworkPolicies combine additively; inspect all effective policies.
 
-**Câu 23 — Monitoring.** SA metrics có Kubernetes API read-only nhưng có thể gọi payment mutation endpoint vì chung bridge. Sửa ở đâu?
+**Question 23 — Monitoring.** A metrics SA holds read-only Kubernetes API RBAC yet can hit a payment mutation endpoint over the same network. Where to fix?
 
-**Đáp án:** Network policy/mesh/app authorization phải chặn mutation; Kubernetes API RBAC read-only không tự bảo vệ payment business API.
+**Answer:** Network policy, mesh, and app authorization must block mutations; read-only Kubernetes API RBAC does not protect application business APIs.
 
-**Câu 24 — Incident.** Xóa checkout Pod sau khi token bị lộ đã đủ đóng sự cố không?
+**Question 24 — Incident.** Is deleting the `checkout` Pod after a token leak enough to close the incident?
 
-**Đáp án:** Chưa thể khẳng định. Xác định token type, binding, cloud STS credentials, logs, authorizations và verifier behavior rồi kiểm chứng revoke/contain.
+**Answer:** Never assume so. Determine token type, bindings, cloud STS sessions, audit logs, authorizations, and verifier behavior, then verify containment/revocation.
 
-## 30. Checklist triển khai và nghiệm thu
+## 30. Implementation and Acceptance Checklist
 
-- [ ] Biết rõ **service là Kubernetes API, application API, cloud service hay admin interface**.
-- [ ] Mỗi workload có ServiceAccount/namespace/owner rõ ràng, không dùng chung quyền vô tội vạ.
-- [ ] Workloads nhạy cảm khai `serviceAccountName` cụ thể; SA `default` không có quyền rộng.
-- [ ] Pod chỉ dùng Kubernetes API token khi thật sự cần; automount được kiểm soát.
-- [ ] Explicit projected tokens được kiểm audience, TTL, binding và quyền mount.
-- [ ] Không tồn tại long-lived static tokens không có owner/justification.
-- [ ] Role/RoleBinding cấp **verbs/resources/resourceNames** tối thiểu.
-- [ ] ClusterRoleBinding/cluster-admin, Secrets access, Pod/RoleBinding mutation được rà đặc biệt.
-- [ ] Quyền tạo Pod, exec, debug, gán ServiceAccount có admission/RBAC kiểm soát.
-- [ ] Kubernetes Service/Endpoint/Ingress không bị nhầm là lớp xác thực danh tính SA.
-- [ ] NetworkPolicy/CNI thực thi ingress/egress cho caller/destination đúng scope.
-- [ ] Standard NetworkPolicy không bị dùng như thể có native ServiceAccount selector.
-- [ ] Pod/namespace labels do principal có quyền quản lý, không cho gán nhãn tin cậy tùy ý.
-- [ ] Service mesh/gateway/app xác minh **caller identity bằng token/mTLS**.
-- [ ] Verifier kiểm issuer, signature/trust, audience, expiry, binding/revocation theo yêu cầu.
-- [ ] TokenReview gateway có API quyền riêng, không cấp đại trà cho Pods.
-- [ ] Client không gửi default API server token đến unrelated services.
-- [ ] RBAC Kubernetes và service authorization có test độc lập.
-- [ ] App kiểm business method, tenant, resource và end-user delegation sau workload authn.
-- [ ] Istio/mesh policies được xác minh theo version, mTLS/data-plane enrollment và trust domain.
-- [ ] Gateway strip/overwrite untrusted identity headers; backend không bypass auth.
-- [ ] Không có đường PodIP/NodePort/hostNetwork/direct route bỏ qua enforcement.
-- [ ] Cloud workload identity/STS trust policy match đúng SA/issuer/audience/environment.
-- [ ] Cloud IAM resource/role least privilege, không rộng vì SA có thể assume role.
-- [ ] Cross-cluster trust domain/federation chỉ cho identities được duyệt.
-- [ ] DNS, telemetry, secrets, token refresh và cert renewal vẫn có network access cần thiết.
-- [ ] Egress Internet/private/metadata có hạn chế theo threat model.
-- [ ] TLS server hostname/trust và mTLS client identity được verify; không dùng trust-all.
-- [ ] Không log raw JWT, secret token, Authorization headers hoặc private key.
-- [ ] Auditing có verified principal, policy, action, decision, resource và UTC.
-- [ ] Kiểm tra actual Pod SA, effective RBAC, NetworkPolicy và mesh/ingress runtime.
-- [ ] Negative tests bao gồm wrong SA, namespace, cluster, issuer, audience, expiry và action.
-- [ ] Positive tests đảm bảo legitimate service flow, authentication và app SLO.
-- [ ] Token/cert rotation được kiểm thử, không cache credential quá hạn.
-- [ ] Incident runbook xử lý SA token, mesh cert và cloud temporary credential theo từng lifecycle.
-- [ ] Không đóng một finding quan trọng chỉ dựa timeout/HTTP 200 hoặc một file YAML PASS.
-- [ ] Mọi thay đổi có owner, change ticket, revision, review và rollback plan.
-- [ ] Content QA chuyên môn được thực hiện ở giai đoạn riêng trước khi xuất bản.
+- [ ] Clearly distinguish **Kubernetes API, application API, cloud service, and admin interface** targets.
+- [ ] Every workload has an explicit ServiceAccount, namespace, and owner without careless privilege sharing.
+- [ ] Sensitive workloads declare an explicit `serviceAccountName`; `default` SA has no broad privileges.
+- [ ] Pods receive Kubernetes API tokens only when genuinely required; automounting is restricted.
+- [ ] Explicit projected tokens enforce scoped audience, TTL, binding, and mount review.
+- [ ] No ownerless or unjustified long-lived static tokens remain.
+- [ ] Roles/RoleBindings grant minimal **verbs/resources/`resourceNames`**.
+- [ ] Specially audit ClusterRoleBindings/`cluster-admin`, Secret reads, and Pod/RoleBinding mutations.
+- [ ] Guard Pod creation, `exec`, debug, and SA assignment via admission/RBAC.
+- [ ] Never mistake Kubernetes Service/Endpoint/Ingress for SA identity authentication.
+- [ ] Enforce ingress/egress NetworkPolicy/CNI scoped to intended callers and destinations.
+- [ ] Do not write standard NetworkPolicies assuming native ServiceAccount selectors exist.
+- [ ] Protect Pod/namespace label control against unauthorized edits.
+- [ ] Service mesh/gateway/app authenticates **caller identity via tokens/mTLS**.
+- [ ] Verifiers check issuer, trusted keys/signatures, audience, expiry, and binding/revocation per requirements.
+- [ ] `TokenReview` gateways run with dedicated minimal API permissions, never granted broadly to all Pods.
+- [ ] Clients never forward default Kubernetes API server tokens to unrelated services.
+- [ ] Test Kubernetes RBAC and application service authorization independently.
+- [ ] Backends verify business methods, tenants, resources, and end-user delegation post workload authn.
+- [ ] Validate Istio/mesh policies against version, dataplane/mTLS enrollment, and trust domains.
+- [ ] Gateways strip/overwrite untrusted identity headers; direct bypass to backends is blocked.
+- [ ] Eliminate PodIP/NodePort/`hostNetwork`/direct-route bypasses around enforcement points.
+- [ ] Align cloud workload identity/STS trusts strictly to exact SA, issuer, audience, and environment.
+- [ ] Keep cloud IAM roles/resource policies least-privilege even when bound to SAs.
+- [ ] Permit cross-cluster trust domains/federation strictly for approved identities.
+- [ ] Maintain required network paths for DNS, telemetry, secrets, token refresh, and cert renewal.
+- [ ] Constrain Internet/private/metadata egress according to threat model.
+- [ ] Enforce TLS server hostname/trust verification and mTLS client identity checks; never use trust-all.
+- [ ] Never log raw JWTs, secret tokens, `Authorization` headers, or private keys.
+- [ ] Audit records capture verified principal, policy, action, decision, resource, and UTC timestamp.
+- [ ] Verify runtime Pod SA, effective RBAC, NetworkPolicy, and live mesh/ingress behavior.
+- [ ] Run negative tests for wrong SA, namespace, cluster, issuer, audience, expiry, and action.
+- [ ] Run positive tests confirming legitimate service flows, authentication, and app SLOs.
+- [ ] Test token/cert rotation to rule out stale credential caching.
+- [ ] Maintain incident playbooks handling SA tokens, mesh certs, and cloud temporary credentials separately.
+- [ ] Never close critical findings solely on timeouts, HTTP 200s, or a passing YAML manifest.
+- [ ] Require owner, change ticket, revision, review, and rollback plan for every change.
+- [ ] Perform specialized technical content QA prior to publishing.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
-- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): khái niệm ServiceAccount, Pod identity và token.
-- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): `serviceAccountName`, automount, projected service account tokens.
-- [Kubernetes — ServiceAccount Token Volume Projection](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#serviceaccount-token-volume-projection): audience, expiration và token volume.
-- [Kubernetes — TokenRequest API](https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-request-v1/): yêu cầu cấp ServiceAccount token.
-- [Kubernetes — TokenReview API](https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-review-v1/): xác minh token qua API server.
-- [Kubernetes — RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): Roles, RoleBindings, ClusterRoles và least privilege.
-- [Kubernetes — Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/): người dùng/service accounts, JWT và authentication.
-- [Kubernetes — Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/): enforcement khi tài nguyên được tạo/sửa.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): selectors, additive rules, ingress/egress và CNI limitations.
-- [Kubernetes — Service](https://kubernetes.io/docs/concepts/services-networking/service/): định tuyến Service và endpoints.
-- [SPIFFE — Overview](https://spiffe.io/docs/latest/spiffe-about/overview/): workload identity và SPIFFE IDs.
-- [SPIRE — Concepts](https://spiffe.io/docs/latest/spire-about/spire-concepts/): cấp SVID/workload attestation.
-- [Istio — Security Authorization](https://istio.io/latest/docs/concepts/security/#authorization): thực thi policy theo mTLS identity.
-- [Istio — PeerAuthentication](https://istio.io/latest/docs/reference/config/security/peer_authentication/): mTLS mode và workload selector.
-- [Istio — AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/): principals, operations và policy matching.
-- [AWS EKS — IAM roles for service accounts](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html): IRSA và trust từ ServiceAccount.
-- [AWS EKS — Pod Identities](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html): mô hình EKS Pod Identity.
-- [Google Cloud — Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/concepts/workload-identity): workload federation với Google Cloud IAM.
-- [Microsoft Learn — Microsoft Entra Workload ID for AKS](https://learn.microsoft.com/en-us/azure/aks/workload-identity-overview): identity federation cho AKS.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): authentication/authorization theo tài nguyên, không mặc định tin vì vị trí mạng.
-- [NIST SP 800-190 — Application Container Security Guide](https://csrc.nist.gov/pubs/sp/800/190/final): bảo mật workload/orchestration/container networks.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims, issuer, audience và expiration.
-- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): metadata của authorization server khi áp dụng.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): xác thực kênh và TLS.
-- **Tài liệu về CNI, service mesh, cloud IAM/STS, API gateway và Kubernetes phiên bản tổ chức đang sử dụng:** kiểm tra hành vi thực tế, default, CRDs và trust config trước khi áp ví dụ lên production.
+- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): ServiceAccount concepts, Pod identity, and tokens.
+- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): `serviceAccountName`, automounting, and projected service account tokens.
+- [Kubernetes — ServiceAccount Token Volume Projection](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#serviceaccount-token-volume-projection): audience, expiration, and token volumes.
+- [Kubernetes — TokenRequest API](https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-request-v1/): requesting ServiceAccount tokens.
+- [Kubernetes — TokenReview API](https://kubernetes.io/docs/reference/kubernetes-api/authentication-resources/token-review-v1/): verifying tokens via the API server.
+- [Kubernetes — RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): Roles, RoleBindings, ClusterRoles, and least privilege.
+- [Kubernetes — Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/): users/service accounts, JWTs, and authentication.
+- [Kubernetes — Admission Controllers](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/): enforcement when creating/modifying resources.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): selectors, additive rules, ingress/egress, and CNI limitations.
+- [Kubernetes — Service](https://kubernetes.io/docs/concepts/services-networking/service/): Service routing and endpoints.
+- [SPIFFE — Overview](https://spiffe.io/docs/latest/spiffe-about/overview/): workload identity and SPIFFE IDs.
+- [SPIRE — Concepts](https://spiffe.io/docs/latest/spire-about/spire-concepts/): issuing SVIDs and workload attestation.
+- [Istio — Security Authorization](https://istio.io/latest/docs/concepts/security/#authorization): enforcing policy on mTLS identity.
+- [Istio — PeerAuthentication](https://istio.io/latest/docs/reference/config/security/peer_authentication/): mTLS modes and workload selectors.
+- [Istio — AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/): principals, operations, and policy matching.
+- [AWS EKS — IAM roles for service accounts](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html): IRSA and trust from ServiceAccounts.
+- [AWS EKS — Pod Identities](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html): EKS Pod Identity model.
+- [Google Cloud — Workload Identity Federation for GKE](https://cloud.google.com/kubernetes-engine/docs/concepts/workload-identity): workload federation with Google Cloud IAM.
+- [Microsoft Learn — Microsoft Entra Workload ID for AKS](https://learn.microsoft.com/en-us/azure/aks/workload-identity-overview): identity federation for AKS.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): per-resource authentication/authorization rather than implicit trust from network location.
+- [NIST SP 800-190 — Application Container Security Guide](https://csrc.nist.gov/pubs/sp/800/190/final): securing workloads, orchestration, and container networks.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims, issuer, audience, and expiration.
+- [RFC 8414 — OAuth 2.0 Authorization Server Metadata](https://www.rfc-editor.org/rfc/rfc8414): authorization server metadata where applicable.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): channel authentication and TLS.
+- **Documentation for your organization's exact CNI, service mesh, cloud IAM/STS, API gateway, and Kubernetes versions:** verify actual runtime behavior, defaults, CRDs, and trust configurations before applying examples to production.
 
-**Ghi nhớ:** **ServiceAccount là danh tính namespaced của Kubernetes workload, không phải bộ lọc HTTP hay firewall tự động cho mọi Service.** Quyền truy cập **Kubernetes API** dựa vào API authentication và RBAC; quyền gọi **application Service** cần network reachability được giới hạn, **xác thực workload identity đã kiểm chứng** bằng mTLS/token phù hợp và **authorization theo hành động/dữ liệu**; cloud service còn cần federation/IAM. Bảo vệ token, issuer/audience, admission, multi-cluster trust, log/audit và kiểm thử cả allow/deny mới tạo thành một ranh giới an ninh tin cậy.
+**Remember:** **A ServiceAccount is a namespaced Kubernetes workload identity, not an HTTP filter or automatic firewall for every Service.** **Kubernetes API** access relies on API authentication and RBAC; **application Service** calls need constrained network reachability, **cryptographically verified workload identity** via mTLS/appropriate tokens, and **action/data-level authorization**; cloud services additionally require federation/IAM. Only by protecting tokens, issuers/audiences, admission, multi-cluster trusts, logging/auditing, and testing both allows and denies do you establish a trustworthy security boundary.

@@ -1,66 +1,66 @@
-# Provider delivery rate — Đo tỷ lệ giao thông điệp của nhà cung cấp
+# Provider delivery rate — Measuring provider message delivery rate
 
-## 1. “Gửi được” đang có nghĩa gì?
+## 1. What does “delivered” actually mean?
 
-Một người dùng mất điện thoại và bắt đầu khôi phục MFA. Backend yêu cầu nhà cung cấp gửi email hoặc SMS chứa thử thách khôi phục. API trả thành công, nhưng thông điệp có thể vẫn đang chờ, bị từ chối ở tuyến sau hoặc đến khi thử thách đã hết hiệu lực.
+A user loses their phone and starts MFA recovery. The backend asks a provider to send an email or SMS containing a recovery challenge. The API returns success, yet the message may still be queued, rejected downstream, or arrive after the challenge has already expired.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, provider delivery rate giúp đánh giá một mắt xích của luồng khôi phục: **những thông điệp được nhà cung cấp nhận xử lý có bao nhiêu thông điệp đạt mốc giao được định nghĩa cho kênh đó?**
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, the provider delivery rate helps evaluate one link in the recovery chain: **among messages accepted for processing by a provider, how many reach the delivery milestone defined for that channel?**
 
-Đây là chỉ số của việc chuyển phát, không phải bằng chứng xác minh danh tính. Một SMS được báo delivered không chứng minh người cầm điện thoại là chủ tài khoản, cũng không cấp quyền đổi mật khẩu, gỡ MFA hoặc gắn passkey mới.
+This is a delivery metric, not proof of identity verification. An SMS reported as delivered does not prove the person holding the phone is the account owner, nor does it grant authority to change a password, remove MFA, or bind a new passkey.
 
-Bài thuộc chương Metrics, tập trung vào cách chọn đơn vị đếm, diễn giải trạng thái nhà cung cấp và xử lý dữ liệu bất định. Các cửa sổ thời gian, tên trường và ngưỡng minh họa không phải tiêu chuẩn bắt buộc cho mọi dịch vụ.
+This lesson belongs to the Metrics chapter and focuses on choosing counting units, interpreting provider statuses, and handling uncertain data. Illustrative time windows, field names, and thresholds are not mandatory standards for every service.
 
-## 2. Tách các mốc của hành trình thông điệp
+## 2. Separate milestones in the message journey
 
-| Mốc | Điều hệ thống biết | Chưa được kết luận |
+| Milestone | What the system knows | What is not yet concluded |
 | --- | --- | --- |
-| Quyết định gửi | Chính sách cho phép tạo thông điệp | Nhà cung cấp đã nhận |
-| API nhận yêu cầu | Có bằng chứng nhà cung cấp nhận xử lý | Thông điệp đã được giao |
-| Chuyển cho tuyến sau | Một hệ thống trung gian đã nhận | Đích cuối đã nhận |
-| Delivery được xác nhận | Đạt nghĩa delivery của provider và channel | Người dùng hợp pháp đã đọc |
-| Thử thách được kiểm tra | Backend kiểm tra bằng chứng người yêu cầu đưa vào | Toàn bộ recovery đã hoàn tất |
-| Recovery hoàn tất | Đạt điều kiện nghiệp vụ và kiểm soát bắt buộc | Mọi thông điệp khác đều đã được giao |
+| Send decision | Policy permits creating the message | Provider has accepted it |
+| API accepted request | Evidence exists that provider accepted processing | Message was delivered |
+| Handed off downstream | An intermediary system received it | Final destination received it |
+| Delivery confirmed | Met provider and channel delivery meaning | Legitimate user read it |
+| Challenge verified | Backend verified evidence submitted by requester | Entire recovery completed |
+| Recovery completed | Met business criteria and mandatory controls | Every other message was delivered |
 
-Các mốc này cần sự kiện riêng. Nếu dùng HTTP 200 của send API làm delivery, dashboard có thể luôn xanh dù người dùng không nhận được mã.
+These milestones require separate events. Using HTTP 200 from a send API as delivery can keep a dashboard green even when users never receive codes.
 
-### 2.1. Ví dụ SMS: sent khác delivered
+### 2.1. SMS example: `sent` differs from `delivered`
 
-Tài liệu Twilio Programmable Messaging mô tả `sent` là nhà mạng ở tuyến trên đã chấp nhận thông điệp; `delivered` là Twilio nhận xác nhận giao từ nhà mạng và, khi có, từ thiết bị đích. Đây là ý nghĩa theo sản phẩm và kênh cụ thể, không phải xác nhận danh tính người đọc. [Nguồn: Twilio — Message Status values](https://www.twilio.com/docs/messaging/api/message-resource).
+Twilio Programmable Messaging documentation describes `sent` as the upstream carrier having accepted the message, while `delivered` means Twilio received confirmation of delivery from the carrier and, where available, the destination device. This is a product- and channel-specific meaning, not confirmation of the reader’s identity. [Source: Twilio — Message Status values](https://www.twilio.com/docs/messaging/api/message-resource).
 
-Vì vậy, adapter không nên chuyển mọi trạng thái có chữ “sent” thành `CONFIRMED_DELIVERED`.
+Therefore, an adapter must not map every status containing the word “sent” to `CONFIRMED_DELIVERED`.
 
-Một sản phẩm khác của cùng nhà cung cấp cũng có thể có taxonomy khác. Không dùng một bảng mapping cho mọi API chỉ vì chúng cùng thương hiệu.
+Another product from the same provider may also have a different taxonomy. Do not apply one mapping table across all APIs just because they share a brand.
 
-### 2.2. Ví dụ email: mail server nhận chưa có nghĩa vào inbox
+### 2.2. Email example: mail server acceptance does not mean inbox placement
 
-Amazon SES phân biệt `SEND` với `DELIVERY`: mốc thứ nhất cho biết yêu cầu gửi thành công và SES sẽ thử chuyển phát; mốc thứ hai là giao đến mail server của người nhận. SES cũng có sự kiện delay, bounce, reject và rendering failure. [Nguồn: Amazon SES — EventDestination](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_EventDestination.html).
+Amazon SES distinguishes `SEND` from `DELIVERY`: the first indicates the send request succeeded and SES will attempt delivery; the second indicates delivery to the recipient’s mail server. SES also has delay, bounce, reject, and rendering failure events. [Source: Amazon SES — EventDestination](https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_EventDestination.html).
 
-Theo cách hiểu đó, delivery đến mail server không tự chứng minh thư nằm trong inbox, đã được mở hoặc người đọc là chủ tài khoản.
+Under that meaning, delivery to a mail server does not prove the message landed in the inbox, was opened, or that the reader is the account owner.
 
-Không thay delivery bằng open hoặc click. Các mốc tương tác trả lời câu hỏi khác và không phải bằng chứng backend đã xác minh thử thách.
+Do not substitute open or click for delivery. Interaction milestones answer different questions and are not proof that the backend verified the challenge.
 
-### 2.3. Hợp đồng chuẩn hóa phải giữ lại giới hạn bằng chứng
+### 2.3. Normalization contracts must preserve evidence boundaries
 
-Một bảng mapping nội bộ có thể mô tả:
+An internal mapping table might describe:
 
-| Dữ kiện nguồn | Trạng thái chuẩn hóa minh họa | Loại bằng chứng |
+| Source fact | Illustrative normalized state | Evidence type |
 | --- | --- | --- |
-| API chấp nhận và tạo resource | `ACCEPTED` | Nhận xử lý |
-| Handoff hoặc đang retry | `IN_PROGRESS` | Trung gian |
-| Delivery receipt hợp lệ | `CONFIRMED_DELIVERED` | Theo mốc giao đã công bố |
-| Kết quả không giao cuối cùng | `CONFIRMED_NON_DELIVERY` | Theo taxonomy của provider |
-| Không có kết quả cuối trong cửa sổ | `NO_FINAL_RECEIPT` | Chưa xác định |
-| Dữ kiện mâu thuẫn chưa giải quyết | `CONFLICT` | Chất lượng dữ liệu chưa đạt |
+| API accepted and created resource | `ACCEPTED` | Processing acceptance |
+| Handed off or retrying | `IN_PROGRESS` | Intermediate |
+| Valid delivery receipt | `CONFIRMED_DELIVERED` | Per published delivery milestone |
+| Terminal non-delivery outcome | `CONFIRMED_NON_DELIVERY` | Per provider taxonomy |
+| No terminal outcome within window | `NO_FINAL_RECEIPT` | Undetermined |
+| Unresolved conflicting facts | `CONFLICT` | Data quality unmet |
 
-Bảng này là mô hình nội bộ, không phải tên enum dùng chung của mọi provider.
+This table is an internal model, not a shared enum across all providers.
 
-Mỗi mapping cần gắn provider, sản phẩm, channel, phiên bản hợp đồng và khả năng báo receipt của tuyến. Không đoán ý nghĩa một error code chỉ từ chuỗi mô tả ngắn.
+Each mapping must bind to the provider, product, channel, contract version, and route receipt capability. Never guess the meaning of an error code solely from a short description string.
 
-## 3. Một yêu cầu recovery có thể tạo nhiều thông điệp
+## 3. One recovery request can generate multiple messages
 
-### 3.1. Phân biệt các định danh
+### 3.1. Distinguish the identifiers
 
-Một mô hình quan hệ hữu ích là:
+A useful relational model is:
 
 ```text
 recovery_attempt_id
@@ -71,42 +71,42 @@ recovery_attempt_id
             └─ provider_message_ref B
 ```
 
-`recovery_attempt_id` đại diện cho lần khôi phục. `logical_notification_id` đại diện cho một nhu cầu thông báo, chẳng hạn gửi thử thách cho lần thử đó.
+`recovery_attempt_id` represents the recovery attempt. `logical_notification_id` represents a notification need, such as sending a challenge for that attempt.
 
-Một submission đại diện cho một lần gửi logic đến một provider. Nó liên kết với resource do provider tạo sau khi có bằng chứng nhận xử lý.
+A submission represents one logical dispatch to a provider. It links to the provider-created resource once acceptance evidence arrives.
 
-Nếu fallback tạo thông điệp khác qua provider B, đó là một submission khác. Cả hai vẫn có thể phục vụ cùng một logical notification.
+If a fallback creates another message via provider B, that is a separate submission. Both can still serve the same logical notification.
 
-Trong bài, mỗi thông điệp recovery hướng tới một người nhận. Nếu một API có thể gửi nhiều recipient, phải chuẩn hóa đến đơn vị message–recipient; không lấy số resource nhiều người nhận làm mẫu số cho số receipt theo người nhận.
+In this lesson, each recovery message targets one recipient. If an API supports multiple recipients, normalize to the message–recipient unit; do not use multi-recipient resource counts as the denominator for per-recipient receipts.
 
-### 3.2. HTTP retry không phải lúc nào cũng là một thông điệp mới
+### 3.2. HTTP retries are not always new messages
 
-Nếu provider có cơ chế idempotency phù hợp và hệ thống dùng đúng hợp đồng của nó, nhiều HTTP request có thể cùng trỏ tới một resource.
+If a provider offers a proper idempotency mechanism and the system uses its contract correctly, multiple HTTP requests can point to one resource.
 
-Nếu provider không bảo đảm điều đó, một timeout rồi retry có thể tạo hai thông điệp thực. Không được gộp chúng thành một chỉ vì cùng nội dung hoặc cùng người nhận.
+If the provider does not guarantee that, a timeout followed by a retry can create two real messages. Do not merge them into one just because they share the same content or recipient.
 
-Cần lưu submission trước khi gọi provider và giữ bằng chứng liên kết với resource bên ngoài. Khi phát hiện nhiều resource thực, mô hình phải thể hiện chúng để đối soát, tính chi phí và xử lý nguy cơ gửi trùng.
+Persist the submission before calling the provider and retain the link evidence to the external resource. When multiple real resources are detected, the model must represent them for reconciliation, cost tracking, and duplicate-send risk management.
 
-### 3.3. Tách chỉ số provider khỏi chỉ số logical notification
+### 3.3. Separate provider metrics from logical notification metrics
 
-Giả sử một logical notification tạo hai thông điệp:
+Suppose one logical notification generates two messages:
 
 ```text
-Provider A: đã nhận xử lý, sau đó báo không giao được
-Provider B: đã nhận xử lý, sau đó báo giao được
+Provider A: accepted processing, then reported non-delivery
+Provider B: accepted processing, then reported delivery
 ```
 
-Theo đơn vị provider message, có một success trong hai thông điệp. Theo đơn vị logical notification, có một nhu cầu thông báo được đáp ứng.
+At the provider-message unit, there is one success out of two messages. At the logical-notification unit, one notification need was fulfilled.
 
-Hai kết quả đều có thể hữu ích, nhưng không được dùng lẫn mẫu số.
+Both results can be useful, but their denominators must never be mixed.
 
-Nếu một recovery attempt còn cần thêm thông báo sau thay MFA, việc giao thử thách ban đầu cũng chưa có nghĩa mọi thông điệp bắt buộc của attempt đã được giao.
+If a recovery attempt also requires a post-MFA-change notification, delivering the initial challenge does not mean every required message for the attempt was delivered.
 
-## 4. Định nghĩa tỷ lệ có thể tính lại được
+## 4. Define a recomputable rate
 
-### 4.1. Chọn phạm vi trước khi biết kết quả
+### 4.1. Choose scope before outcomes are known
 
-Ví dụ một hợp đồng chỉ số:
+Example metric contract:
 
 ```text
 metric_definition_id = provider_confirmed_delivery_v2
@@ -120,50 +120,50 @@ environment = production
 scope_policy = recovery_challenge_messages_v3
 ```
 
-Cửa sổ 30 phút là giả định đo lường trong bài. Nó không phải TTL đề xuất cho OTP và không phải cam kết delivery của một provider.
+The 30-minute window is a measurement assumption in this lesson. It is neither a recommended OTP TTL nor a provider delivery SLA.
 
-`submission_started_at` là thời điểm backend bắt đầu submission được lưu bền vững. Cửa sổ bắt đầu ở mốc này để không bỏ qua thời gian chờ trước khi xác nhận acceptance.
+`submission_started_at` is when the backend begins a durably persisted submission. The window starts at this boundary so wait time before acceptance confirmation is not omitted.
 
-Bằng chứng acceptance xác định thông điệp có thuộc mẫu số provider hay không. Nguồn bằng chứng có thể là phản hồi API hoặc dữ kiện provider đã được đối chiếu; không suy ra acceptance chỉ từ việc ứng dụng đã gọi hàm gửi.
+Acceptance evidence determines whether a message belongs to the provider denominator. Evidence may come from API responses or reconciled provider facts; do not infer acceptance merely because the application invoked a send function.
 
-Phạm vi receipt phải được xác định theo cấu hình tuyến và hợp đồng đã biết, không theo việc từng thông điệp có callback thành công hay không.
+Receipt scope must be determined by known route configuration and contracts, not by whether an individual message had a successful callback.
 
-### 4.2. Mẫu số chính là các message đã được nhận xử lý
+### 4.2. The primary denominator is accepted messages
 
-Chọn một cohort submission bắt đầu trong `[a, b)` và cùng phạm vi.
+Select a cohort of submissions starting in `[a, b)` within the same scope.
 
-Gọi `A` là số message–recipient canonical:
+Let `A` be the number of canonical message–recipients that:
 
-1. Có bằng chứng nhà cung cấp nhận xử lý.
-2. Thuộc cohort và hợp đồng delivery đang đo.
-3. Đã đủ thời gian quan sát và điều kiện dữ liệu cho cửa sổ H.
+1. Have evidence of provider acceptance.
+2. Belong to the cohort and delivery contract being measured.
+3. Have completed the observation horizon and data conditions for window H.
 
-Trong tập này, gọi:
+Within this set, let:
 
-- `D`: xác nhận delivery trong H.
-- `F`: xác nhận không giao trong H.
-- `U`: chưa có kết quả cuối đủ điều kiện tại H.
-- `Q`: dữ kiện delivery và non-delivery mâu thuẫn, chưa giải quyết.
+- `D`: confirmed delivery within H.
+- `F`: confirmed non-delivery within H.
+- `U`: no eligible terminal outcome at H.
+- `Q`: unresolved conflicting delivery and non-delivery facts.
 
-Với cách phân loại loại trừ lẫn nhau:
+Under a mutually exclusive classification:
 
 ```text
 A = D + F + U + Q
 ```
 
-Tỷ lệ chính:
+Primary rate:
 
 ```text
 provider_confirmed_delivery_rate(H) = D / A
 ```
 
-Khi `A = 0`, kết quả là không có dữ liệu, không phải 0% hoặc 100%.
+When `A = 0`, the result is no data, not 0% or 100%.
 
-Tên “confirmed” nhấn mạnh rằng chỉ số đếm bằng chứng delivery theo hợp đồng. Nó không đo trực tiếp mọi thông điệp thực tế đã đến người dùng.
+The word “confirmed” emphasizes that the metric counts delivery evidence per contract. It does not directly measure every message that physically reached a user.
 
-### 4.3. Luôn hiển thị độ đầy đủ của kết quả
+### 4.3. Always display outcome completeness
 
-Để biết số đo đang có bao nhiêu dữ kiện quyết định, dùng thêm:
+To show how much decisive evidence the measurement rests on, also include:
 
 ```text
 decisive_receipt_coverage = (D + F) / A
@@ -171,142 +171,142 @@ decisive_receipt_coverage = (D + F) / A
 delivery_rate_among_resolved = D / (D + F)
 ```
 
-Phép chia thứ hai chỉ có nghĩa khi `D + F > 0`. Nó là tỷ lệ trong tập đã có kết quả quyết định, không thay thế tỷ lệ chính.
+The second division is only defined when `D + F > 0`. It is the rate within the decisively resolved subset and does not replace the primary rate.
 
-Nếu bỏ U và Q khỏi mẫu số rồi chỉ công bố tỷ lệ trong tập resolved, provider có nhiều dữ liệu thiếu có thể trông tốt hơn thực tế quan sát được.
+If you drop `U` and `Q` from the denominator and publish only the resolved rate, a provider with heavy missing data can look better than actually observed.
 
-Không gọi U là failure. Chưa có receipt có thể do thiếu hỗ trợ, pipeline lỗi, callback chậm hoặc message vẫn đang được xử lý.
+Do not call `U` a failure. Missing receipts can stem from lack of support, pipeline bugs, delayed callbacks, or messages still in flight.
 
-Q cũng phải được thấy trên dashboard. Không xóa các dòng mâu thuẫn khỏi dataset để làm tỷ lệ sạch hơn.
+`Q` must also remain visible on dashboards. Never delete conflicting rows from the dataset to make the rate look cleaner.
 
-### 4.4. Receipt không được hỗ trợ cần một cách trình bày riêng
+### 4.4. Unsupported receipts require separate presentation
 
-Nếu một nhóm tuyến không cung cấp loại receipt đang đo, báo `NOT_OBSERVABLE` cho nhóm đó và công bố quy mô traffic tương ứng.
+If a route group does not provide the measured receipt type, report `NOT_OBSERVABLE` for that group and publish its corresponding traffic volume.
 
-Không đưa nhóm này vào phép so sánh chất lượng delivery như thể nó có cùng khả năng quan sát. Cũng không được âm thầm bỏ nó khỏi báo cáo tổng mà không cho biết mức bao phủ của phạm vi đo.
+Do not include this group in delivery quality comparisons as if it had identical observability. Likewise, never silently exclude it from aggregate reports without disclosing measurement scope coverage.
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
 ```text
 measurement_scope_coverage
-  Bao nhiêu traffic thuộc hợp đồng có thể đo?
+  How much in-contract traffic is measurable?
 
 decisive_receipt_coverage
-  Trong phạm vi đo, bao nhiêu message đã có kết quả quyết định?
+  Within measurable scope, how many messages have a decisive outcome?
 ```
 
-Một provider có receipt coverage cao trong một phần rất nhỏ traffic chưa chắc cung cấp bức tranh đầy đủ cho toàn hệ thống.
+A provider showing high receipt coverage on a tiny sliver of traffic may not provide a complete picture for the whole system.
 
-## 5. Ví dụ số: ba tỷ lệ từ cùng một đợt gửi
+## 5. Numeric example: three ratios from the same send batch
 
-Giả sử một đợt có 1.000 submission đã đủ thời gian đối soát, mỗi submission hướng tới một người nhận:
+Suppose a batch has 1,000 submissions with sufficient reconciliation time, each targeting one recipient:
 
-| Kết quả nhận xử lý | Số submission |
+| Acceptance outcome | Submissions |
 | --- | ---: |
-| Có bằng chứng provider nhận | 900 |
-| Provider từ chối, không tạo message được nhận xử lý | 60 |
-| Chưa xác định provider đã nhận hay chưa | 40 |
-| Tổng | 1.000 |
+| Evidence of provider acceptance | 900 |
+| Provider rejected; no accepted message created | 60 |
+| Undetermined whether provider accepted | 40 |
+| Total | 1,000 |
 
-Trong 900 message đã nhận và thuộc cùng phạm vi receipt:
+Among the 900 accepted messages within the same receipt scope:
 
-| Kết quả trong H | Số message |
+| Outcome within H | Messages |
 | --- | ---: |
-| D: xác nhận delivery | 810 |
-| F: xác nhận non-delivery | 45 |
-| U: chưa có kết quả cuối | 45 |
-| Q: mâu thuẫn chưa giải quyết | 0 |
-| Tổng A | 900 |
+| `D`: confirmed delivery | 810 |
+| `F`: confirmed non-delivery | 45 |
+| `U`: no terminal outcome | 45 |
+| `Q`: unresolved conflict | 0 |
+| Total `A` | 900 |
 
-Kết quả:
+Results:
 
 ```text
 Provider confirmed delivery = 810 / 900 = 90%
 
 Decisive receipt coverage = (810 + 45) / 900 = 95%
 
-Delivery among resolved = 810 / 855 ≈ 94,74%
+Delivery among resolved = 810 / 855 ≈ 94.74%
 ```
 
-Nếu chỉ công bố 94,74%, người xem không thấy 45 message chưa có kết quả.
+Publishing only 94.74% hides the 45 messages lacking outcomes.
 
-Nếu xem toàn đợt submission, có 810 bằng chứng delivery trên 1.000 submission, tức 81%. Đây là chỉ số bao phủ delivery từ đầu vào gửi, không phải cùng chỉ số provider có mẫu số 900.
+Across the full submission batch, there are 810 delivery proofs out of 1,000 submissions, or 81%. That is an end-to-end send-intake delivery coverage metric, not the same provider metric whose denominator is 900.
 
-40 submission chưa rõ acceptance phải được giữ thành nhóm riêng để đối soát. Không được coi chúng là bị từ chối chỉ vì request timeout; provider có thể đã tạo resource trước khi kết nối bị ngắt.
+The 40 submissions with unknown acceptance must stay in a separate bucket for reconciliation. Do not treat them as rejected merely because the request timed out; the provider may have created the resource before the connection dropped.
 
-Nếu sau đối soát phát hiện một submission đã được nhận, mẫu số của cohort cũ có thể cần điều chỉnh. Báo cáo phải cho phép restatement có phiên bản và giải thích nguồn thay đổi.
+If reconciliation later reveals a submission was accepted, the old cohort’s denominator may need adjustment. Reports must support versioned restatement and explain the source of change.
 
-## 6. Cửa sổ delivery khác thời hạn có ích của thử thách
+## 6. Delivery window differs from challenge useful lifetime
 
-### 6.1. Delivery muộn vẫn có thể vô ích cho recovery
+### 6.1. Late delivery can still be useless for recovery
 
-Giả sử:
+Suppose:
 
 ```text
-09:00:00  Phát hành thử thách
-09:00:10  Bắt đầu submission
-09:05:00  Thử thách hết hiệu lực
-09:12:00  Provider báo đã giao
+09:00:00  Challenge issued
+09:00:10  Submission started
+09:05:00  Challenge expired
+09:12:00  Provider reports delivered
 ```
 
-Thông điệp có thể thuộc delivery trong cửa sổ đo 30 phút nhưng đến sau thời hạn của thử thách.
+The message can qualify as delivered within a 30-minute measurement window yet arrive after the challenge expired.
 
-Do đó, cần hai chỉ số riêng:
+Hence, keep two separate metrics:
 
 ```text
 confirmed_delivery_within_H
 timely_confirmed_delivery_before_challenge_invalid
 ```
 
-Với chỉ số thứ hai, ngoài điều kiện delivery trong H, cần biết thông điệp được giao trước khi thử thách hết hiệu lực hoặc bị vô hiệu hóa.
+For the second metric, beyond delivery within H, you must know the message was delivered before the challenge expired or was invalidated.
 
-Đừng kéo dài TTL chỉ để tăng tỷ lệ timely delivery. TTL thuộc chính sách bảo mật; dữ liệu delivery giúp nhận diện vấn đề, không tự thay thế quyết định đó.
+Never lengthen TTLs just to raise timely delivery rates. TTL belongs to security policy; delivery data helps diagnose issues, not replace security decisions.
 
-### 6.2. Resend có thể làm thử thách cũ mất hiệu lực
+### 6.2. Resending can invalidate the old challenge
 
-Trong một thiết kế chỉ cho phép một thử thách hiện hành, phát hành thử thách mới có thể vô hiệu thử thách cũ.
+In a design allowing only one active challenge, issuing a new challenge may invalidate the prior one.
 
-Nếu SMS cũ đến sau thời điểm đó, việc provider báo delivered không làm thử thách cũ sống lại.
+If the old SMS arrives afterward, a provider `delivered` report does not bring the old challenge back to life.
 
-Một điều kiện minh họa:
+An illustrative condition:
 
 ```text
 delivery_time < valid_until
 
-valid_until = min(expires_at, invalidated_at nếu có)
+valid_until = min(expires_at, invalidated_at if present)
 ```
 
-Bài dùng mốc hết hiệu lực loại trừ: đúng tại `valid_until` thì không còn hợp lệ. Quy tắc này phải nhất quán với verifier.
+This lesson uses an exclusive expiration boundary: at `valid_until`, it is no longer valid. This rule must match the verifier.
 
-Dữ kiện provider có độ chính xác thời gian hạn chế cần được gắn cờ. Nếu không xác định được thông điệp đến trước hay sau mốc vô hiệu hóa, không tự kết luận là timely.
+Provider facts with coarse timestamp precision must be flagged. If you cannot determine whether a message arrived before or after invalidation, do not automatically classify it as timely.
 
-### 6.3. Delivered trước TTL vẫn không chứng minh người dùng hoàn tất
+### 6.3. Delivered before TTL still does not prove user completion
 
-Thông điệp có thể đến sớm nhưng người dùng không đọc, không còn kiểm soát địa chỉ nhận hoặc không vượt qua các bước tiếp theo.
+A message can arrive promptly while the user never reads it, no longer controls the destination address, or fails later steps.
 
-Vì vậy, xem đồng thời:
+Therefore, monitor together:
 
-- Tỷ lệ provider nhận xử lý.
-- Tỷ lệ delivery và receipt coverage.
-- Thời gian từ phát hành tới delivery.
-- Tỷ lệ kiểm tra thử thách thành công.
-- Tỷ lệ recovery hoàn tất theo chính sách.
+- Provider acceptance rate.
+- Delivery rate and receipt coverage.
+- Time from issuance to delivery.
+- Challenge verification success rate.
+- Policy-compliant recovery completion rate.
 
-Các chỉ số mô tả các đoạn khác nhau của hành trình; không thay thế chúng bằng một “success rate” chung.
+These metrics describe different segments of the journey; do not collapse them into one generic “success rate.”
 
-## 7. Dữ liệu thời gian và cohort cần được bảo toàn
+## 7. Timestamps and cohorts must be preserved
 
-### 7.1. Không chia delivery hôm nay cho send hôm nay
+### 7.1. Do not divide today’s deliveries by today’s sends
 
-Một message gửi hôm qua có thể nhận receipt hôm nay. Nếu chia số receipt hôm nay cho số submission hôm nay, tử số và mẫu số không cùng một cohort.
+A message sent yesterday can receive its receipt today. Dividing today’s receipts by today’s submissions puts numerator and denominator in different cohorts.
 
-Báo cáo chính nên gắn mỗi receipt về message canonical và thời điểm submission của nó. Sau đó mới tính delivery trong H cho cùng nhóm gửi.
+Primary reporting should tie every receipt back to its canonical message and submission timestamp, then compute delivery within H for that send cohort.
 
-Số receipt theo thời gian nhận vẫn hữu ích để giám sát pipeline, nhưng cần nhãn riêng.
+Receipt counts by receipt-arrival time remain useful for pipeline monitoring, but need a distinct label.
 
-### 7.2. Tách các timestamp
+### 7.2. Separate the timestamps
 
-Một bản ghi có thể có:
+A record may hold:
 
 ```text
 submission_started_at
@@ -317,122 +317,122 @@ normalized_at
 warehouse_ingested_at
 ```
 
-Các trường không đồng nghĩa. Callback có thể đến trước khi worker gửi kịp lưu phản hồi API; vì vậy, không lấy thứ tự ghi nhận cục bộ làm thứ tự nghiệp vụ duy nhất.
+These fields are not synonymous. A callback can arrive before the sending worker saves the API response; thus, do not treat local write order as the sole business order.
 
-Ngay cả `provider_event_at` cũng cần có nguồn, độ chính xác và quy tắc xử lý clock skew. Không trộn thời gian provider với thời gian backend mà không đánh giá sai số.
+Even `provider_event_at` requires tracking source, precision, and clock-skew rules. Never mix provider clocks with backend clocks without assessing skew.
 
-Nếu chỉ có thời gian receipt được nhận, có thể đo “xác nhận nhận được trong H”. Không tự đặt tên là “thực tế giao trong H” khi không có bằng chứng về thời gian giao.
+If only receipt-arrival time is available, you can measure “receipt received within H.” Do not name it “physically delivered within H” without delivery-time evidence.
 
-### 7.3. Chờ đủ thời gian quan sát và độ trễ dữ liệu
+### 7.3. Wait for full observation horizon and data latency
 
-Một message mới gửi được hai phút chưa nên bị kết luận không giao trong cửa sổ 30 phút.
+A message sent two minutes ago should not yet be judged undelivered in a 30-minute window.
 
-Để đánh giá cohort hoàn chỉnh, cần thời gian submission cộng H nằm trước mốc dữ liệu đủ hoàn chỉnh của các nguồn bắt buộc.
+To evaluate a complete cohort, submission time plus H must precede the data-completeness watermark across required sources.
 
-Receipt đến muộn nhưng cho biết delivery thực sự trong H có thể làm cập nhật kết quả cũ. Ngược lại, delivery thực sự xảy ra sau H vẫn nằm ngoài tử số của chỉ số trong H, dù callback đến rất nhanh.
+A late-arriving receipt showing delivery actually occurred within H can update historical results. Conversely, delivery occurring after H stays outside the within-H numerator even if the callback arrived immediately.
 
-Bản báo cáo cần giữ `report_as_of`, `data_complete_through`, nguồn snapshot và phiên bản mapping. Chỉ lưu một phần trăm không đủ để tái lập phép tính.
+Reports must retain `report_as_of`, `data_complete_through`, snapshot source, and mapping version. Storing a bare percentage is insufficient to reproduce the calculation.
 
-## 8. Pipeline nhận callback phải bảo vệ tính đúng của chỉ số
+## 8. Callback ingestion pipelines must protect metric integrity
 
-### 8.1. Callback là dữ liệu từ bên ngoài cần được xác thực
+### 8.1. Callbacks are external inputs requiring authentication
 
-Một endpoint nhận `message_ref` và `status=delivered` không thể tin payload chỉ vì nó có hình dạng giống provider.
+An endpoint receiving `message_ref` and `status=delivered` cannot trust a payload merely because it looks like a provider’s format.
 
-Twilio khuyến nghị dùng thư viện kiểm tra chữ ký trong SDK, lưu ý tập tham số webhook có thể thay đổi và cách xác thực phụ thuộc dạng request. Tích hợp cần theo đúng hợp đồng hiện hành của provider. [Nguồn: Twilio — Secure webhooks](https://www.twilio.com/docs/usage/webhooks/webhooks-security).
+Twilio recommends using signature-verification libraries in its SDKs, noting that webhook parameter sets can vary and validation depends on request format. Integrations must follow the provider’s current contract. [Source: Twilio — Secure webhooks](https://www.twilio.com/docs/usage/webhooks/webhooks-security).
 
-Trong kiến trúc minh họa, luồng nhận gồm:
+In an illustrative architecture, the ingestion flow comprises:
 
-1. Kiểm tra request theo cơ chế xác thực webhook đã cấu hình.
-2. Xác định provider account và cấu hình tích hợp từ nguồn backend đáng tin.
-3. Lưu sự kiện vào inbox bền vững với khóa chống trùng.
-4. Trả phản hồi theo hợp đồng webhook sau khi đã nhận bền vững.
-5. Chuẩn hóa và liên kết sự kiện với message canonical bằng worker.
+1. Verify the request using the configured webhook authentication mechanism.
+2. Resolve the provider account and integration config from a trusted backend source.
+3. Persist the event into a durable inbox with a deduplication key.
+4. Return the response per webhook contract only after durable persistence.
+5. Normalize and link the event to the canonical message via a worker.
 
-Không tự viết lại thuật toán xác thực của provider trong một ví dụ business logic. Proxy, URL công khai, raw body và dạng mã hóa request đều có thể ảnh hưởng cách kiểm tra; cần dùng tài liệu và công cụ tương ứng với sản phẩm đang tích hợp.
+Do not re-implement a provider’s verification algorithm inside a business-logic example. Proxies, public URLs, raw bodies, and request encodings all affect validation; use documentation and tools matching the integrated product.
 
-### 8.2. Không tin tenant do payload tự khai
+### 8.2. Never trust self-declared tenant fields in payloads
 
-Khóa liên kết nên có phạm vi, ví dụ:
+Linking keys should be scoped, for example:
 
 ```text
 integration_id
 provider_account_ref
 provider_product
 provider_message_ref
-recipient_unit_ref nếu API có nhiều recipient
+recipient_unit_ref if the API supports multiple recipients
 ```
 
-Từ mapping được backend lưu khi gửi mới suy ra tenant, logical notification và attempt.
+Derive tenant, logical notification, and attempt strictly from the mapping stored by the backend at send time.
 
-Không tìm message chỉ bằng một provider ID không có phạm vi, cũng không cho một field `tenantId` trong callback tự quyết định nơi ghi dữ liệu.
+Do not look up a message using an unscoped provider ID alone, and never let a `tenantId` field inside a callback dictate where data is written.
 
-Nếu message chưa được liên kết, đưa sự kiện vào nhóm chờ đối soát. Không ghép bằng email, số điện thoại hoặc thời điểm gần nhất: một người nhận có thể có nhiều lần gửi khác nhau.
+If a message cannot be linked yet, put the event in a pending-reconciliation queue. Do not match by email, phone number, or closest timestamp: one recipient may have multiple distinct sends.
 
-### 8.3. Có thể nhận callback trước phản hồi send API
+### 8.3. Callbacks can arrive before the send API response
 
-Provider có thể xử lý nhanh trong khi worker gửi còn chờ phản hồi hoặc đang gặp timeout. Khi callback đến, mapping resource có thể chưa được lưu.
+A provider may process quickly while the sending worker is waiting on a response or timing out. When the callback arrives, the resource mapping may not yet be persisted.
 
-Thiết kế inbox giúp giữ bằng chứng cho tới khi có đủ liên kết. Sau khi mapping được hoàn tất, một tác vụ idempotent có thể xử lý lại sự kiện.
+An inbox pattern preserves the evidence until linking info is ready. Once the mapping completes, an idempotent job can reprocess the event.
 
-Cần theo dõi tuổi và số lượng sự kiện chưa liên kết. Không để chúng nằm im vô hạn rồi công bố delivery rate như thể không có dữ liệu thiếu.
+Track the age and count of unlinked events. Never let them sit indefinitely while publishing delivery rates as if no data were missing.
 
-Chính sách giữ payload phải xét dữ liệu cá nhân trong callback. Có thể lưu tập trường cần thiết và bản raw có bảo vệ trong thời gian phù hợp để điều tra, thay vì nhân bản mọi nội dung sang nhiều log.
+Payload retention policies must account for personal data inside callbacks. Store essential fields and protected raw copies for an appropriate investigative window rather than duplicating full payloads across every log.
 
-### 8.4. Callback delivery không được trở thành lệnh xác thực
+### 8.4. Delivery callbacks must never become authentication commands
 
-Dù callback là thật và message được liên kết đúng, nó chỉ bổ sung bằng chứng chuyển phát.
+Even when a callback is genuine and properly linked, it adds only delivery evidence.
 
-Không dùng `CONFIRMED_DELIVERED` để tự động:
+Never use `CONFIRMED_DELIVERED` to automatically:
 
-- Đánh dấu OTP đã được nhập đúng.
-- Chuyển claimant thành chủ tài khoản đã xác minh.
-- Cho thay recovery address.
-- Gỡ MFA hoặc tạo session đăng nhập đầy đủ.
+- Mark an OTP as correctly entered.
+- Promote a claimant to verified account owner.
+- Allow changing a recovery address.
+- Remove MFA or create a full login session.
 
-Quyền thực hiện recovery vẫn phải đi qua verifier và chính sách kiểm soát độc lập.
+Recovery authorization must still pass through independent verifiers and control policies.
 
-## 9. Xử lý trùng, sai thứ tự và dữ kiện mâu thuẫn
+## 9. Handling duplicates, out-of-order events, and conflicting facts
 
-### 9.1. Không dùng thứ tự callback đến để thay lịch sử
+### 9.1. Do not use callback arrival order to overwrite history
 
-Twilio nêu rằng callback có thể không đến theo thứ tự gửi do độ trễ mạng khác nhau. Handler cần tính đến đặc điểm này. [Nguồn: Twilio — Track outbound message status](https://www.twilio.com/docs/messaging/guides/track-outbound-message-status).
+Twilio notes that callbacks may arrive out of send order due to varying network latencies; handlers must account for this. [Source: Twilio — Track outbound message status](https://www.twilio.com/docs/messaging/guides/track-outbound-message-status).
 
-Giả sử thứ tự nhận là:
+Suppose arrival order is:
 
 ```text
 10:00:03  delivered
 10:00:05  sent
-10:00:07  delivered, bản gửi lại
+10:00:07  delivered, redelivery
 ```
 
-Nếu cứ ghi trạng thái bằng callback mới nhất, message có thể bị lùi từ delivered về sent. Nếu tăng counter theo mọi callback delivered, một message có thể bị đếm hai lần.
+If you blindly overwrite state with the latest callback, the message can regress from `delivered` back to `sent`. If you increment a counter on every `delivered` callback, one message gets counted twice.
 
-Trong thiết kế này, lưu sự kiện nguồn và tạo projection theo quy tắc chuyển trạng thái đã phiên bản hóa. Callback trung gian đến muộn không tự xóa một kết quả cuối đã được chấp nhận.
+In this design, persist source events and build projections using versioned state-transition rules. Late intermediate callbacks must not erase an accepted terminal outcome.
 
-### 9.2. Chống trùng có hai tầng
+### 9.2. Two layers of deduplication
 
-Tầng inbox nhận biết cùng một sự kiện provider được phát lại. Nếu provider có ID sự kiện ổn định, dùng ID đó trong phạm vi tích hợp.
+The inbox layer detects replayed provider events. If the provider gives a stable event ID, use it scoped to the integration.
 
-Nếu sản phẩm không có ID sự kiện riêng, adapter phải có quy tắc xác định khóa chống trùng phù hợp với hợp đồng. Không dùng `message_ref` làm khóa duy nhất cho mọi callback, vì một message có nhiều sự kiện hợp lệ.
+If a product lacks a distinct event ID, the adapter must define deduplication key rules fitting the contract. Never use `message_ref` as the sole unique key for all callbacks, since one message has multiple valid events.
 
-Tầng projection bảo đảm một message canonical chỉ đóng góp một đơn vị vào mỗi kết quả của phép đo.
+The projection layer ensures one canonical message contributes one unit to each measurement outcome.
 
-Một ràng buộc inbox không tự bảo đảm counter nghiệp vụ đúng. Nếu cập nhật counter trước rồi lưu inbox sau, tiến trình lỗi giữa hai thao tác vẫn có thể tạo số đếm trùng.
+An inbox constraint alone does not guarantee accurate business counters. If you increment a counter first and write the inbox afterward, a crash between the two still double-counts.
 
-### 9.3. Không giải quyết mâu thuẫn bằng một thứ tự ưu tiên tùy ý
+### 9.3. Do not resolve conflicts with arbitrary precedence
 
-Có trường hợp dữ kiện nguồn cần đối soát, chẳng hạn cùng message được chuẩn hóa thành cả delivered lẫn terminal non-delivery trong cùng cửa sổ.
+Sometimes source facts need reconciliation—for example, the same message normalized to both `delivered` and `terminal non-delivery` within the same window.
 
-Trước hết xem mapping có đang gộp khác recipient, khác resource hoặc khác loại sự kiện không. Một sự kiện complaint sau delivery không phải đơn giản là “email chưa từng được giao”.
+First inspect whether mapping merged different recipients, resources, or event types. A complaint event after delivery does not simply mean “the email was never delivered.”
 
-Không mặc định “delivered luôn thắng” hoặc “callback cuối luôn thắng” cho mọi provider. Cần quy tắc giải thích được theo sản phẩm, bằng chứng nguồn và lịch sử hiệu chỉnh.
+Do not assume “delivered always wins” or “last callback wins” across all providers. You need explainable rules per product, source evidence, and revision history.
 
-Khi chưa giải quyết, phân loại Q và giữ message trong mẫu số. Cảnh báo chất lượng dữ liệu thay vì ép nó về success hoặc failure.
+While unresolved, classify as `Q` and keep the message in the denominator. Raise data-quality alerts rather than forcing it into success or failure.
 
-### 9.4. Sửa projection cần có dấu vết
+### 9.4. Projection corrections require an audit trail
 
-Nếu reconciliation hoặc sửa mapping làm thay đổi kết quả cũ, lưu:
+If reconciliation or mapping fixes alter past outcomes, store:
 
 ```text
 previous_outcome
@@ -444,13 +444,13 @@ changed_at
 reason_category
 ```
 
-Chỉ số tổng hợp có thể được tính lại từ projection canonical. Không nên cần sửa thủ công nhiều counter rời rạc mà không biết message nào tạo ra chênh lệch.
+Aggregate metrics can be recomputed from canonical projections. You should not need to manually patch scattered counters without knowing which messages caused the delta.
 
-## 10. Ví dụ Java tổng hợp kết quả đã chuẩn hóa
+## 10. Java example aggregating normalized outcomes
 
-Đoạn code sau chỉ tính trên snapshot đã được lọc đúng provider, channel, phạm vi receipt và cohort trưởng thành. Mỗi dòng đại diện cho một message–recipient canonical đã có bằng chứng acceptance.
+The code below computes strictly over a snapshot already filtered to the right provider, channel, receipt scope, and mature cohort. Each row represents one canonical message–recipient with acceptance evidence.
 
-`OutcomeAtDeadline` phải được adapter và bộ dựng snapshot xác định từ sự kiện đáng tin. Đây không phải enum mà client được phép gửi để cập nhật kết quả.
+`OutcomeAtDeadline` must be determined by the adapter and snapshot builder from trusted events. It is not an enum clients are permitted to send to update outcomes.
 
 ```java
 import java.util.HashSet;
@@ -548,24 +548,24 @@ final class ProviderDeliveryCalculator {
 }
 ```
 
-Ví dụ đầu vào tổng hợp 810 delivered, 45 non-delivery, 45 unknown và không có conflict sẽ tạo tỷ lệ chính 0,9 và coverage 0,95.
+An aggregate input of 810 delivered, 45 non-delivery, 45 unknown, and zero conflicts yields a primary rate of 0.9 and coverage of 0.95.
 
-Những giới hạn cần giữ rõ:
+Keep these limitations clear:
 
-- Code không xác thực webhook hoặc quyết định bảng mapping.
-- Code không tự suy ra maturity từ thời gian hiện tại.
-- Code không biết provider có hỗ trợ receipt hay không; phạm vi đã được xác định trước.
-- Code không xử lý acceptance chưa rõ; nhóm đó được báo ở lớp gửi.
-- `OptionalDouble.empty()` biểu thị không có mẫu số.
-- Các ID canonical phải có phạm vi đầy đủ, không trùng giữa tenant hoặc provider account.
+- The code does not verify webhooks or decide mapping tables.
+- The code does not infer maturity from wall-clock time.
+- The code does not know whether the provider supports receipts; scope was pre-filtered.
+- The code does not process unknown acceptance; that group is reported at the send layer.
+- `OptionalDouble.empty()` denotes a missing denominator.
+- Canonical IDs must be fully scoped so they do not collide across tenants or provider accounts.
 
-Trong triển khai lớn, có thể tổng hợp tại kho dữ liệu thay vì tải toàn bộ snapshot vào bộ nhớ. Đoạn code là minh họa bài học, không phải bằng chứng hệ thống đã được build hoặc kiểm thử.
+In large deployments, aggregate in the data warehouse rather than loading full snapshots into memory. This snippet is a lesson illustration, not evidence that a system has been built or tested.
 
-## 11. Retry, fallback và đối soát acceptance chưa rõ
+## 11. Retries, fallbacks, and reconciling unknown acceptance
 
-### 11.1. Timeout không phải bằng chứng provider chưa nhận
+### 11.1. A timeout is not proof the provider did not accept
 
-Một luồng gửi có thể xảy ra như sau:
+A send flow can unfold as follows:
 
 ```mermaid
 sequenceDiagram
@@ -574,181 +574,181 @@ sequenceDiagram
     participant I as Webhook inbox
     participant C as Reconciliation
 
-    R->>P: Yêu cầu gửi
-    P->>P: Tạo message resource
-    Note over R,P: Kết nối mất trước khi nhận phản hồi
-    R->>R: Ghi acceptance chưa rõ
-    P-->>I: Callback cho resource
-    I->>I: Xác thực và lưu bền vững
-    C->>I: Đọc bằng chứng chưa liên kết
-    C->>R: Liên kết submission và resource
-    R->>R: Cập nhật acceptance có bằng chứng
+    R->>P: Send request
+    P->>P: Create message resource
+    Note over R,P: Connection drops before response arrives
+    R->>R: Record unknown acceptance
+    P-->>I: Callback for resource
+    I->>I: Authenticate and persist durably
+    C->>I: Read unlinked evidence
+    C->>R: Link submission and resource
+    R->>R: Update acceptance with evidence
 ```
 
-Nếu retry ngay bằng một request tạo mới không có idempotency, hệ thống có thể gửi trùng. Chỉ số delivery có thể tăng số message trong khi trải nghiệm người dùng xấu hơn.
+Retrying immediately with a non-idempotent creation request can send duplicates. Delivery metrics may show more messages while user experience worsens.
 
-Cần chính sách đối soát dựa vào khả năng thực tế của provider. Không giả định mọi send API đều có thể truy vấn bằng idempotency key hoặc đều hỗ trợ hủy message.
+Reconciliation policies must reflect actual provider capabilities. Do not assume every send API supports querying by idempotency key or canceling messages.
 
-### 11.2. Retry phải có giới hạn và hiểu nguyên nhân lỗi
+### 11.2. Retries must be bounded and error-aware
 
-Có thể retry lỗi tạm thời theo chính sách, nhưng không lặp vô hạn với mọi mã lỗi.
+Transient errors may be retried per policy, but never loop infinitely across all error codes.
 
-Một trạng thái địa chỉ không hợp lệ, bị suppression hoặc bị chặn theo chính sách không nên được xử lý giống một timeout mạng.
+An invalid address status, suppression, or policy block should not be treated the same as a network timeout.
 
-Theo dõi số submission trên mỗi logical notification, chi phí gửi và số lần resend mà người dùng tạo. Provider delivery rate riêng lẻ không cho biết hệ thống đang gửi quá nhiều thông điệp.
+Track submissions per logical notification, sending cost, and user-initiated resends. Provider delivery rate alone does not reveal whether the system is over-sending messages.
 
-### 11.3. Fallback không được làm suy yếu recovery
+### 11.3. Fallbacks must not weaken recovery
 
-Nếu provider A gặp sự cố, lựa chọn provider B cùng kênh có thể liên quan tới routing. Chuyển sang một kênh xác minh khác lại có thể thay đổi mức bảo đảm và cần chính sách riêng.
+If provider A has an outage, choosing provider B on the same channel may be a routing concern. Switching to a different verification channel can change assurance level and requires its own policy.
 
-Không gửi thử thách tới địa chỉ mới do claimant tự nhập chỉ vì tuyến cũ đang lỗi. Không bỏ qua MFA hoặc các bằng chứng bổ sung để đạt tỷ lệ giao tốt hơn.
+Never send challenges to a new address entered by a claimant simply because the existing route is failing. Never skip MFA or supplementary proof to achieve a better delivery rate.
 
-Mỗi fallback cần giữ liên kết với logical notification, challenge version và người nhận được phép. Nếu phát sinh thử thách mới, phải áp dụng quy tắc vô hiệu hóa và kiểm tra token tương ứng.
+Every fallback must preserve linkage to the logical notification, challenge version, and authorized recipient. If a new challenge is generated, enforce corresponding invalidation and token-checking rules.
 
-### 11.4. Hai provider cùng delivered không tạo hai quyền khôi phục
+### 11.4. Two providers both delivering do not grant two recovery rights
 
-Một thông điệp từ A đến muộn sau khi B đã giao là tình huống cần dự liệu.
+A delayed message from A arriving after B already delivered is a scenario to anticipate.
 
-Nếu hai thông điệp mang cùng token, verifier vẫn phải kiểm soát hiệu lực và tính dùng một lần. Nếu chúng mang hai token khác nhau, chính sách phải xác định token nào còn hiệu lực và trạng thái toàn attempt.
+If both messages carry the same token, the verifier must still enforce validity and single-use guarantees. If they carry different tokens, policy must define which token stays valid and the overall attempt state.
 
-Delivery callback không được tự cấp một quyền recovery mới. Sau khi attempt kết thúc hoặc bị hủy, receipt đến muộn chỉ cập nhật dữ liệu chuyển phát theo quy tắc, không mở lại workflow.
+Delivery callbacks must never grant a new recovery right. Once an attempt ends or is cancelled, late receipts update delivery records per rules without reopening the workflow.
 
-## 12. So sánh provider cần cùng cơ sở quan sát
+## 12. Provider comparisons require a shared observation basis
 
-### 12.1. Không so hai mốc delivery khác nhau như cùng một chất lượng
+### 12.1. Do not compare different delivery milestones as equal quality
 
-Một tỷ lệ email đến mail server và một tỷ lệ SMS có xác nhận của carrier không đo cùng mốc kỹ thuật.
+An email rate to mail servers and a carrier-confirmed SMS rate do not measure the same technical milestone.
 
-Ngay trong một kênh, các tuyến có thể khác khả năng receipt, độ trễ, vùng địa lý và cơ cấu người nhận.
+Even within one channel, routes can differ in receipt capability, latency, geography, and recipient mix.
 
-Báo cáo so sánh cần nêu ít nhất:
+Comparison reports must state at least:
 
-| Thuộc tính | Vì sao cần giữ nhất quán hoặc công bố? |
+| Attribute | Why keep consistent or disclose? |
 | --- | --- |
-| Provider product và channel | Cùng thương hiệu chưa chắc cùng semantics |
-| Phạm vi receipt | Tránh so có quan sát với không quan sát |
-| Cohort và H | Tránh cho một bên thêm thời gian |
-| Mốc bắt đầu cửa sổ | Không bỏ queue time ở một bên |
-| Loại thông điệp | Thử thách và cảnh báo có hành vi khác nhau |
-| Routing policy | Tuyến khó có thể dồn vào một provider |
-| Acceptance chưa rõ | Không để API timeout biến mất khỏi báo cáo gửi |
-| Mapping version | Thay chuẩn hóa có thể làm đổi kết quả |
+| Provider product and channel | Same brand need not share semantics |
+| Receipt scope | Avoid comparing observable against unobservable |
+| Cohort and H | Avoid giving one side extra time |
+| Window start boundary | Do not omit queue time on one side |
+| Message type | Challenges and alerts behave differently |
+| Routing policy | Hard routes may concentrate on one provider |
+| Unknown acceptance | Do not let API timeouts vanish from send reports |
+| Mapping version | Normalization changes can alter outcomes |
 
-Một provider có 99% trong tập resolved nhưng chỉ 20% decisive coverage không thể được đánh giá tương đương provider có coverage 99% mà không phân tích dữ liệu thiếu.
+A provider with 99% among resolved yet only 20% decisive coverage cannot be rated equivalent to a provider with 99% coverage without analyzing missing data.
 
-### 12.2. Cẩn thận với traffic được định tuyến không ngẫu nhiên
+### 12.2. Beware non-randomly routed traffic
 
-Hệ thống có thể gửi tuyến dễ cho A, còn B chỉ nhận các trường hợp fallback sau thất bại. So sánh tỷ lệ thô sẽ bất lợi cho B ngay từ đầu.
+The system might send easy routes to A while B receives only fallbacks after failures. Comparing raw rates inherently penalizes B from the start.
 
-Nên phân tích theo những nhóm đủ tương đồng và giữ nhãn vai trò `PRIMARY` hoặc `FALLBACK` tại thời điểm gửi.
+Analyze sufficiently comparable groups and preserve `PRIMARY` or `FALLBACK` role labels at send time.
 
-Nếu đánh giá thay đổi routing, cần một thiết kế phân bổ phù hợp với yêu cầu an toàn và điều kiện vận hành. Không đổi provider dựa trên vài receipt đầu tiên rồi gọi đó là thử nghiệm có kết luận.
+When evaluating a routing change, use an assignment design compatible with safety requirements and operational constraints. Do not switch providers based on the first few receipts and call it a conclusive experiment.
 
-### 12.3. Tỷ lệ tổng phải được tổng hợp từ số đếm
+### 12.3. Aggregate rates must be summed from counts
 
-Khi các nhóm thực sự cùng định nghĩa, tỷ lệ gộp là:
+When groups genuinely share the same definition, the pooled rate is:
 
 ```text
 sum(delivered) / sum(accepted_mature)
 ```
 
-Không lấy trung bình cộng các phần trăm có mẫu số khác nhau.
+Do not take the simple arithmetic mean of percentages with different denominators.
 
-Nếu một provider xử lý rất ít message, công bố số đếm cạnh tỷ lệ. Một kết quả 100% từ ba message không đủ để suy ra độ tin cậy cho khối lượng lớn.
+If a provider handles very few messages, publish counts alongside the rate. A 100% result across three messages is insufficient to infer reliability at high volume.
 
-Chi phí, latency và sai sót gửi trùng cũng cần đặt cạnh delivery. Chọn tuyến chỉ vì một tỷ lệ đơn lẻ có thể tạo tăng chi phí hoặc tăng rủi ro lạm dụng.
+Cost, latency, and duplicate-send incidents also belong next to delivery. Picking a route solely on one ratio can raise costs or increase abuse risk.
 
-## 13. Thiết kế dashboard và cảnh báo cho recovery
+## 13. Designing dashboards and alerts for recovery
 
-### 13.1. Một nhóm chỉ số cần đi cùng nhau
+### 13.1. A set of metrics that belong together
 
-Một dashboard nội bộ có thể trình bày:
+An internal dashboard can present:
 
 ```text
-Scope và mapping version
-Submission bắt đầu
-Acceptance đã xác nhận / bị từ chối / chưa rõ
-Provider confirmed delivery trong H
+Scope and mapping version
+Submissions started
+Acceptance confirmed / rejected / unknown
+Provider confirmed delivery within H
 Decisive receipt coverage
-Unknown và conflict
-Timely confirmed delivery trước khi challenge mất hiệu lực
-Tuổi của callback chưa liên kết
-Độ trễ webhook và kho dữ liệu
-Số message trên logical notification
+Unknown and conflict
+Timely confirmed delivery before challenge invalidation
+Age of unlinked callbacks
+Webhook and data-warehouse latency
+Messages per logical notification
 ```
 
-Không biến mọi chiều thành label của hệ thống time series. Các ID như attempt, notification, message, số điện thoại và email nên nằm trong kho điều tra có quyền truy cập phù hợp, không nằm trong label metric công khai.
+Do not turn every dimension into a time-series label. IDs such as attempt, notification, message, phone number, and email belong in access-controlled investigative stores, not public metric labels.
 
-Các phân nhóm provider, channel, route và mã lỗi cần có tập giá trị được kiểm soát. Phân tích chi tiết theo từng message thuộc tầng dữ liệu sự kiện.
+Provider, channel, route, and error-code groupings need controlled value sets. Per-message drill-down belongs in the event data layer.
 
-### 13.2. Phân biệt lỗi delivery với lỗi khả năng quan sát
+### 13.2. Distinguish delivery failures from observability failures
 
-| Dấu hiệu | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to check |
 | --- | --- |
-| Acceptance giảm, API error tăng | Lỗi gọi provider, hạn mức hoặc cấu hình |
-| Acceptance ổn, non-delivery tăng | Vấn đề tuyến, người nhận hoặc chính sách lọc |
-| Acceptance ổn, unknown tăng đột ngột | Callback chậm, mất liên kết hoặc mất hỗ trợ receipt |
-| Delivery ổn, timely delivery giảm | Queue hoặc tuyến bị trễ so với thời hạn thử thách |
-| Provider báo nhiều delivery, kho nội bộ ít | Lỗi ingest, mapping hoặc projection |
-| Giao tốt nhưng recovery không hoàn tất | Trở ngại hoặc từ chối ở bước sau chuyển phát |
+| Acceptance drops, API errors rise | Provider call error, quota, or configuration |
+| Acceptance steady, non-delivery rises | Route, recipient, or filtering policy issue |
+| Acceptance steady, unknown spikes | Delayed callbacks, broken linking, or lost receipt support |
+| Delivery steady, timely delivery drops | Queue or route delayed past challenge TTL |
+| Provider reports high delivery, internal store low | Ingest, mapping, or projection bug |
+| Good delivery yet recovery incomplete | Friction or denial in post-delivery steps |
 
-Mỗi hàng là giả thuyết, không phải kết luận. Unknown tăng có thể đi cùng sự cố thực ở tuyến delivery hoặc sự cố webhook; cần bằng chứng để tách.
+Each row is a hypothesis, not a conclusion. Rising unknowns may coincide with an actual route outage or a webhook failure; evidence is needed to separate them.
 
-Không chuyển toàn bộ traffic sang fallback chỉ vì một callback endpoint nội bộ bị lỗi, nếu việc chuyển đó không giải quyết được nguyên nhân.
+Do not shift all traffic to a fallback merely because an internal callback endpoint broke, if switching does not address the root cause.
 
-### 13.3. Cảnh báo phải xét quy mô và tuổi cohort
+### 13.3. Alerts must consider volume and cohort age
 
-Có thể dùng cảnh báo nhanh trên API errors, backlog và độ trễ callback để phát hiện vận hành. Báo cáo delivery theo cohort dùng cửa sổ H để đánh giá kết quả.
+You can use rapid alerts on API errors, backlogs, and callback lag for operational detection. Cohort delivery reports use window H to evaluate outcomes.
 
-Không đợi một cửa sổ dài kết thúc mới phát hiện send API đã ngừng hoạt động. Cũng không kết luận cohort vừa tạo là thất bại vì nó chưa có đủ receipt.
+Do not wait for a long window to finish before detecting that a send API is down. Likewise, do not declare a newly created cohort failed before it has had time to collect receipts.
 
-Ngưỡng cần dựa vào baseline của channel, tuyến, mức traffic và yêu cầu vận hành. Bài không đặt một ngưỡng 95% hay 99% làm chuẩn chung.
+Thresholds must reflect channel, route, traffic volume, and operational baselines. This lesson does not prescribe 95% or 99% as a universal standard.
 
-Nếu dữ liệu mapping hoặc reconciliation có sự cố nghiêm trọng, dashboard phải biểu thị chất lượng dữ liệu thay vì tiếp tục công bố xếp hạng provider như bình thường.
+If mapping or reconciliation data suffers a severe outage, dashboards must signal degraded data quality rather than continuing to publish normal provider rankings.
 
-## 14. Bảo vệ thông tin tài khoản và dữ liệu đo lường
+## 14. Protecting account information and measurement data
 
-### 14.1. Dashboard chi tiết không đồng nghĩa với API công khai chi tiết
+### 14.1. Detailed dashboards do not mean detailed public APIs
 
-Một người chưa được xác minh không nên biết tài khoản nào có recovery address, địa chỉ nào bị bounce hoặc nhà cung cấp đã giao được mã cho ai.
+An unverified caller must not learn which accounts have a recovery address, which addresses bounce, or to whom a provider successfully delivered a code.
 
-Phản hồi công khai cần theo chính sách chống dò tài khoản của dịch vụ. Dữ kiện điều tra nội bộ có thể chi tiết hơn nhưng phải nằm sau quyền truy cập phù hợp.
+Public responses must follow the service’s anti-enumeration policy. Internal investigative records can be more detailed, provided they sit behind proper access controls.
 
-Không gắn nguyên nhân nội bộ vào thông báo kiểu “email này tồn tại nhưng bị suppression” khi người gọi chưa có quyền biết thông tin đó.
+Never embed internal causes into public messages like “this email exists but is suppressed” when the caller lacks authority to know that fact.
 
-### 14.2. Không đưa secret vào sự kiện hoặc callback URL
+### 14.2. Do not put secrets in events or callback URLs
 
-OTP, recovery code và reset token không cần xuất hiện trong metric event.
+OTPs, recovery codes, and reset tokens never need to appear in metric events.
 
-Không gắn token recovery vào callback URL để tiện liên kết. Dùng định danh correlation không mang quyền xác thực, rồi resolve qua mapping backend.
+Do not append recovery tokens to callback URLs for easy linking. Use non-privileged correlation identifiers and resolve them through backend mappings.
 
-Payload provider có thể chứa địa chỉ nhận hoặc nội dung thông điệp. Cần kiểm soát log, truy cập, mã hóa và vòng đời dữ liệu; không sao chép raw payload sang mọi dashboard.
+Provider payloads may contain recipient addresses or message content. Control logging, access, encryption, and data lifecycles; do not replicate raw payloads into every dashboard.
 
-### 14.3. Delivery evidence có thể phục vụ điều tra nhưng không thay proof
+### 14.3. Delivery evidence aids investigation but does not replace proof
 
-Một địa chỉ được provider báo delivered có thể không còn thuộc chủ tài khoản. Ngược lại, không có receipt chưa chứng minh địa chỉ đó không tồn tại.
+An address reported as delivered by a provider may no longer belong to the account owner. Conversely, a missing receipt does not prove the address does not exist.
 
-Trong khôi phục tài khoản, bằng chứng kênh chuyển phát và bằng chứng người yêu cầu kiểm soát thử thách là hai lớp khác nhau. Cần giữ ranh giới này cả trong code lẫn cách diễn giải chỉ số.
+In account recovery, channel-delivery evidence and evidence that the requester controls the challenge are two distinct layers. Preserve this boundary in both code and metric interpretation.
 
-## 15. Những điều kiện cần kiểm chứng trước khi dùng chỉ số
+## 15. Conditions to verify before relying on the metric
 
-| Điều kiện | Sai lệch nếu thiếu |
+| Condition | Skew if missing |
 | --- | --- |
-| Phân biệt acceptance và delivery | HTTP success bị tính thành giao thành công |
-| Một đơn vị canonical theo message–recipient | Multi-recipient hoặc retry làm lệch số đếm |
-| Mapping riêng theo sản phẩm và kênh | Sent bị chuyển nhầm thành delivered |
-| Phạm vi receipt được xác định trước kết quả | Thiếu callback bị loại để làm đẹp tỷ lệ |
-| Unknown và conflict vẫn được công bố | Tỷ lệ resolved bị trình bày như toàn bộ traffic |
-| Callback được xác thực và ràng buộc đúng tích hợp | Payload giả hoặc sai tenant làm đổi chỉ số |
-| Inbox và projection có tính idempotent | Callback phát lại tạo success trùng |
-| Sự kiện sai thứ tự không làm mất lịch sử | Callback cũ ghi đè kết quả mới |
-| Delivery gắn về cohort submission | Receipt hôm nay chia cho send hôm nay |
-| Thời gian giao tách khỏi thời gian nhận callback | Độ trễ pipeline bị hiểu thành độ trễ tuyến |
-| Receipt và challenge validity được liên kết | Thông điệp tới sau khi token vô hiệu vẫn bị coi là có ích |
-| Acceptance chưa rõ có quy trình đối soát | Timeout bị coi nhầm là chưa gửi |
-| Fallback có chính sách và giới hạn | Gửi trùng, tăng chi phí hoặc giảm mức bảo đảm |
-| Snapshot và mapping version được lưu | Không giải thích được kết quả lịch sử |
+| Separate acceptance from delivery | HTTP success counted as successful delivery |
+| One canonical unit per message–recipient | Multi-recipient or retries skew counts |
+| Separate mapping per product and channel | `sent` misclassified as `delivered` |
+| Receipt scope defined before outcomes | Missing callbacks dropped to inflate rates |
+| Unknown and conflict remain published | Resolved rate presented as all traffic |
+| Callbacks authenticated and bound to integration | Forged payloads or wrong tenant alter metrics |
+| Inbox and projection are idempotent | Replayed callbacks create duplicate successes |
+| Out-of-order events do not erase history | Stale callback overwrites newer outcome |
+| Delivery tied back to submission cohort | Today’s receipts divided by today’s sends |
+| Delivery time separated from callback arrival time | Pipeline lag mistaken for route latency |
+| Receipt linked with challenge validity | Message arriving after token expiry treated as useful |
+| Unknown acceptance has reconciliation | Timeouts misclassified as unsent |
+| Fallbacks have policies and limits | Duplicate sends, higher cost, or weaker assurance |
+| Snapshots and mapping versions stored | Historical results cannot be explained |
 
-Đây là các điều kiện thiết kế và kiểm chứng cho một triển khai, không phải báo cáo đã kiểm thử hệ thống hiện có.
+These are design and verification conditions for an implementation, not a report claiming an existing system has been tested.
 
-Khi dùng provider delivery rate để ra quyết định, cần biết chính xác **provider xác nhận đã giao tới đâu, đơn vị nào được đếm và dữ liệu chưa biết đang nằm ở đâu**. Sau đó mới liên hệ kết quả chuyển phát với thời hạn thử thách, khả năng hoàn tất recovery và các điều kiện chống chiếm đoạt tài khoản.
+When using provider delivery rate for decisions, know exactly **how far the provider confirms delivery, which unit is counted, and where undetermined data sits**. Only then should you connect delivery outcomes to challenge lifetimes, recovery completion, and anti-takeover safeguards.

@@ -1,12 +1,12 @@
-# Sinh jti bằng nguồn ngẫu nhiên phù hợp khi cần định danh token
+# Generating jti from an Appropriate Random Source When Token Identification Is Needed
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Cấp phát token. Nội dung áp dụng cho hệ thống JWT nói chung, không phụ thuộc ngôn ngữ lập trình, nền tảng hay framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Token Issuance. This content applies to JWT systems in general, independent of programming language, platform, or framework.
 
-## 1. jti là gì và khi nào cần dùng?
+## 1. What Is jti and When Is It Needed?
 
-`jti` (JWT ID) là registered claim dùng để cung cấp **định danh duy nhất cho một JWT**. Theo RFC 7519, giá trị `jti` là chuỗi phân biệt chữ hoa/chữ thường; issuer cần bảo đảm giá trị được tạo ra không vô tình trùng với một JWT khác trong phạm vi mà hệ thống yêu cầu. Bên nhận có thể sử dụng định danh này để chống phát lại (replay), thu hồi token, theo dõi sự kiện hoặc liên kết token với bản ghi quản lý phía máy chủ.
+`jti` (JWT ID) is a registered claim used to provide a **unique identifier for a JWT**. Under RFC 7519, the `jti` value is a case-sensitive string; the issuer must ensure the generated value does not accidentally collide with another JWT within the scope required by the system. Recipients can use this identifier for replay protection, token revocation, event tracking, or associating the token with server-side management records.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -19,89 +19,89 @@ Ví dụ:
 }
 ~~~
 
-`jti` là mã nhận diện token trong ví dụ. Nó không phải danh tính người dùng, không phải quyền truy cập và cũng không phải một bằng chứng xác thực độc lập.
+`jti` is the token identifier in this example. It is not a user identity, not an access permission, and not standalone authentication evidence.
 
-**Không phải mọi JWT đều bắt buộc có `jti`.** Chỉ thêm claim này khi profile token hoặc nghiệp vụ cần định danh từng token. Nếu hệ thống cần thu hồi riêng từng token, phát hiện sử dụng lại, xử lý token dùng một lần hoặc truy vết phát hành, `jti` thường hữu ích. Với một token tự chứa đơn giản, không có nhu cầu định danh riêng và không có trạng thái liên quan ở phía máy chủ, việc thêm `jti` có thể không đem lại lợi ích đáng kể.
+**Not every JWT must have a `jti`.** Add this claim only when the token profile or business logic requires identifying individual tokens. If the system needs per-token revocation, reuse detection, single-use token handling, or issuance tracing, `jti` is often useful. For a simple self-contained token with no need for individual identification and no server-side state associated with it, adding `jti` may yield little benefit.
 
-Trước khi quyết định, hãy trả lời ba câu hỏi:
+Before deciding, answer three questions:
 
-1. Hệ thống cần nhận diện **từng token cụ thể** hay chỉ cần nhận diện subject/session/grant?
-2. Định danh sẽ được dùng cho mục đích nào: audit, denylist, replay detection, one-time use hay correlation?
-3. Có thành phần nào lưu và kiểm tra trạng thái của `jti` không? Nếu không, claim này chỉ là một nhãn định danh được ký cùng token.
+1. Does the system need to identify **each specific token**, or only the subject/session/grant?
+2. For what purpose will the identifier be used: audit, denylist, replay detection, one-time use, or correlation?
+3. Is any component storing and checking the state of `jti`? If not, this claim is merely an identifier label signed with the token.
 
-## 2. Phân biệt jti với các giá trị thường bị nhầm lẫn
+## 2. Distinguishing jti from Commonly Confused Values
 
-| Giá trị | Vai trò | Khác biệt với `jti` |
+| Value | Role | Difference from `jti` |
 | --- | --- | --- |
-| `sub` | Định danh chủ thể mà token đại diện | Nhiều token của cùng chủ thể có thể có cùng `sub` |
-| `sid` hoặc session ID | Định danh phiên đăng nhập theo profile/thiết kế | Một phiên có thể phát hành nhiều JWT với các `jti` khác nhau |
-| `jti` | Định danh một token cụ thể | Thay đổi mỗi lần phát hành một JWT mới |
-| Nonce | Giá trị dùng một lần hoặc giá trị thách thức để liên kết/chống phát lại trong một giao thức | Ngữ nghĩa và vòng đời phụ thuộc giao thức; không mặc định tương đương `jti` |
-| CSRF state | Liên kết yêu cầu khởi tạo và callback trong một luồng | Dùng cho giao dịch/luồng cụ thể, không phải ID chung của JWT |
-| Idempotency key | Định danh một yêu cầu nghiệp vụ để xử lý retry an toàn | Không tự động là ID của token hoặc bằng chứng chống replay |
-| `kid` | Gợi ý chọn khóa ký trong JOSE header | Định danh khóa, không định danh token |
+| `sub` | Identifies the subject represented by the token | Multiple tokens for the same subject can share the same `sub` |
+| `sid` or session ID | Identifies the login session per profile/design | One session can issue many JWTs with different `jti` values |
+| `jti` | Identifies one specific token | Changes every time a new JWT is issued |
+| Nonce | One-time or challenge value to bind/prevent replay in a protocol | Semantics and lifecycle depend on the protocol; not equivalent to `jti` by default |
+| CSRF state | Links initiation request and callback in a flow | Used for a specific transaction/flow, not a general JWT ID |
+| Idempotency key | Identifies a business operation to safely handle retries | Not automatically a token ID or anti-replay proof |
+| `kid` | Hint for selecting the signing key in the JOSE header | Identifies a key, not a token |
 
-Mỗi JWT được phát hành mới nên có một `jti` mới nếu hệ thống sử dụng claim này. Không tái sử dụng `jti` chỉ vì token mới có cùng subject, audience hoặc scope. Một token được refresh, reissue hoặc trao đổi thành token khác là một lần phát hành mới và cần định danh riêng.
+Every newly issued JWT should have a new `jti` if the system uses this claim. Never reuse a `jti` simply because the new token shares the same subject, audience, or scope. A refreshed, reissued, or exchanged token is a new issuance and requires its own identifier.
 
-## 3. Tính duy nhất và tính khó đoán là hai thuộc tính khác nhau
+## 3. Uniqueness and Unpredictability Are Two Different Properties
 
-Khi thiết kế `jti`, cần phân biệt:
+When designing `jti`, distinguish:
 
-- **Uniqueness (tính duy nhất):** hai token khác nhau không nhận cùng định danh trong phạm vi cần quản lý.
-- **Unpredictability (tính khó đoán):** người ngoài không dễ dự đoán giá trị của một định danh chưa được phát hành.
+- **Uniqueness:** two distinct tokens do not receive the same identifier within the managed scope.
+- **Unpredictability:** outsiders cannot easily predict the value of an unissued identifier.
 
-Hai thuộc tính này có mục đích khác nhau. Một bộ đếm tăng dần có thể tạo giá trị duy nhất nếu được quản lý tập trung, nhưng giá trị dễ đoán và có thể làm lộ số lượng token đã phát hành. Một giá trị ngẫu nhiên mạnh vừa có xác suất va chạm rất thấp, vừa khó dự đoán.
+These two properties serve different purposes. A monotonically increasing counter can produce unique values if centrally managed, but its values are predictable and can reveal the volume of issued tokens. A strong random value both keeps collision probability extremely low and resists prediction.
 
-`jti` không phải bí mật theo định nghĩa: claim thường hiển thị trong payload JWT đã mã hóa Base64URL và người có token có thể đọc nó. Tuy vậy, **định danh khó đoán** có ích khi token ID được dùng trong các luồng quản lý trạng thái, tham chiếu bản ghi hoặc chống đoán định danh. Không được xem tính khó đoán của `jti` là biện pháp bảo vệ bearer token.
+`jti` is not a secret by definition: the claim is typically visible inside the Base64URL-encoded JWT payload, and anyone holding the token can read it. Still, **unpredictable identifiers** are valuable when token IDs are used in state-management flows, record references, or preventing identifier guessing. Never treat the unpredictability of `jti` as a protection mechanism for a bearer token.
 
-Khuyến nghị thực tế cho đa số hệ thống là dùng một giá trị ngẫu nhiên có đủ entropy từ **nguồn sinh số ngẫu nhiên mật mã (CSPRNG)**. Nếu nghiệp vụ chỉ cần tính duy nhất và dùng bộ cấp phát ID có bảo đảm, vẫn phải đánh giá việc lộ quy mô, khả năng đoán và phạm vi duy nhất trước khi chọn.
+The practical recommendation for most systems is to use a random value with sufficient entropy from a **cryptographically secure pseudorandom number generator (CSPRNG)**. If a use case only requires uniqueness and uses a guaranteed ID allocator, scale exposure, predictability, and uniqueness scope must still be evaluated before selecting it.
 
-## 4. Chọn nguồn ngẫu nhiên phù hợp
+## 4. Choosing an Appropriate Random Source
 
-### 4.1. CSPRNG và nguồn ngẫu nhiên của hệ điều hành
+### 4.1. CSPRNG and Operating System Random Sources
 
-CSPRNG (Cryptographically Secure Pseudorandom Number Generator) là bộ sinh số giả ngẫu nhiên được thiết kế cho mục đích bảo mật. Nó sử dụng trạng thái được khởi tạo và quản lý bằng nguồn entropy phù hợp; người quan sát không thể dễ dàng dự đoán đầu ra tiếp theo chỉ từ những đầu ra trước đó.
+A CSPRNG (Cryptographically Secure Pseudorandom Number Generator) is a pseudorandom generator designed for security purposes. It uses state initialized and maintained with an appropriate entropy source; an observer cannot easily predict subsequent outputs solely from previous outputs.
 
-Nên dùng:
+Prefer using:
 
-- API sinh byte ngẫu nhiên mật mã được hệ điều hành hoặc nền tảng cung cấp;
-- thư viện mật mã đã được kiểm chứng, sử dụng CSPRNG chuẩn của môi trường;
-- cơ chế DRBG được triển khai theo tiêu chuẩn phù hợp, với quy trình khởi tạo, reseed và quản lý trạng thái đúng cách.
+- Cryptographic random byte APIs provided by the operating system or platform;
+- Vetted cryptographic libraries using the environment's standard CSPRNG;
+- DRBG mechanisms implemented per appropriate standards, with proper initialization, reseeding, and state management.
 
-Ứng dụng nên gọi API cấp cao đã được nền tảng cung cấp. Không tự viết bộ sinh số ngẫu nhiên cho mục đích bảo mật.
+Applications should call high-level APIs provided by the platform. Never write custom random number generators for security purposes.
 
-### 4.2. Những nguồn không phù hợp
+### 4.2. Unsuitable Sources
 
-Không dùng các nguồn sau để tạo `jti` trong bối cảnh bảo mật:
+Do not use the following sources to generate `jti` in security contexts:
 
-- hàm random thông thường không cam kết an toàn mật mã;
-- thời gian hiện tại, timestamp hoặc số mili giây;
-- bộ đếm đơn giản, số thứ tự bản ghi hoặc ID tăng dần nếu cần tính khó đoán;
-- PID, hostname, địa chỉ IP, MAC address hoặc thông tin môi trường;
-- hash của username, email, subject hoặc tổ hợp dữ liệu công khai;
-- giá trị lấy từ request, header hoặc client tự gửi;
-- chuỗi ngẫu nhiên tự chế bằng cách ghép các ký tự hoặc chọn từ danh sách nhỏ.
+- standard random functions with no cryptographic security guarantees;
+- current time, timestamps, or millisecond counts;
+- simple counters, record sequence numbers, or incrementing IDs when unpredictability is needed;
+- PID, hostname, IP address, MAC address, or environment details;
+- hashes of username, email, subject, or combinations of public data;
+- values taken from requests, headers, or client submissions;
+- DIY random strings built by concatenating characters or picking from small lists.
 
-Các giá trị này có thể trùng, dự đoán được, rò rỉ thông tin hoặc bị điều khiển từ bên ngoài. Ghép timestamp với một số ngẫu nhiên yếu cũng không tự động tạo thành ID an toàn.
+Such values can collide, be predicted, leak information, or be externally manipulated. Combining a timestamp with a weak random number does not automatically produce a secure ID either.
 
-### 4.3. Không fallback sang nguồn yếu khi CSPRNG lỗi
+### 4.3. Never Fall Back to a Weak Source When CSPRNG Fails
 
-Nếu API ngẫu nhiên mật mã không khả dụng hoặc báo lỗi, không được chuyển sang timestamp, counter hay random thông thường để tiếp tục phát hành token. Hành vi phù hợp là:
+If the cryptographic random API is unavailable or errors out, never switch to timestamps, counters, or standard random generators to continue issuing tokens. The proper behavior is:
 
-1. Dừng việc tạo token cần `jti`.
-2. Ghi nhận lỗi vận hành mà không để lộ dữ liệu nhạy cảm.
-3. Báo lỗi an toàn và thử lại theo cơ chế được thiết kế.
-4. Điều tra tình trạng entropy, nguồn ngẫu nhiên hoặc thư viện mật mã.
+1. Halt creation of tokens requiring `jti`.
+2. Log the operational error without exposing sensitive data.
+3. Return a safe error and retry per the designed mechanism.
+4. Investigate entropy availability, the random source, or the cryptographic library.
 
-**Một lần phát hành token thất bại an toàn tốt hơn một token có định danh dễ đoán hoặc trùng lặp.**
+**A safely failed token issuance is better than a token with a predictable or duplicate identifier.**
 
-## 5. Chọn độ dài và entropy
+## 5. Choosing Length and Entropy
 
-Entropy đo mức độ khó đoán của một giá trị. Với một ID ngẫu nhiên đồng đều gồm `b` bit, có `2^b` khả năng khác nhau.
+Entropy measures how unpredictable a value is. For a uniformly random ID of `b` bits, there are `2^b` distinct possibilities.
 
-Một lựa chọn phổ biến là lấy **16 byte ngẫu nhiên (128 bit)** cho mỗi `jti`. Có thể mã hóa thành Base64URL không padding, thường dài 22 ký tự, hoặc biểu diễn bằng hex (32 ký tự). Việc mã hóa chỉ thay đổi cách biểu diễn; entropy vẫn là 128 bit nếu 16 byte ban đầu được sinh ngẫu nhiên đồng đều.
+A common choice is **16 random bytes (128 bits)** per `jti`. It can be encoded as unpadded Base64URL, typically 22 characters long, or represented in hex (32 characters). Encoding only changes representation; entropy remains 128 bits if the original 16 bytes were generated uniformly at random.
 
-Ví dụ:
+Example:
 
 ~~~text
 16 random bytes
@@ -116,61 +116,61 @@ Base64URL without padding
 n9Wq7XrQv0d5aYh3c2Lk8A
 ~~~
 
-Một lựa chọn khác là UUID phiên bản 4 được tạo bằng API chuẩn: UUIDv4 có 122 bit ngẫu nhiên do một số bit được dành cho version và variant. Cần dùng bộ tạo UUIDv4 dựa trên nguồn ngẫu nhiên mật mã của nền tảng, không tự lắp byte theo cách tùy ý.
+Another option is UUID version 4 generated via standard APIs: UUIDv4 has 122 random bits because several bits are reserved for version and variant. Use a UUIDv4 generator backed by the platform's cryptographic random source; never assemble bytes ad hoc.
 
-Độ dài cần được chọn theo số lượng token dự kiến, vòng đời hệ thống, phạm vi duy nhất và mức rủi ro. 128 bit ngẫu nhiên thường là điểm khởi đầu thực tế tốt; hệ thống có quy mô hoặc yêu cầu đặc biệt có thể chọn mức cao hơn theo đánh giá kỹ thuật. Không nên rút ngắn ID chỉ để tiết kiệm vài byte nếu điều đó làm tăng đáng kể nguy cơ va chạm hoặc đoán được.
+Length should be selected based on expected token volume, system lifecycle, uniqueness scope, and risk level. 128 random bits is generally a solid practical baseline; systems with special scale or requirements may choose higher levels based on engineering evaluation. Do not shorten IDs just to save a few bytes if doing so significantly increases collision or prediction risks.
 
-### 5.1. Xác suất va chạm
+### 5.1. Collision Probability
 
-Với `n` giá trị được sinh độc lập, đồng đều từ không gian `2^b`, xác suất có ít nhất một cặp trùng gần đúng theo birthday bound:
+With `n` values generated independently and uniformly from a `2^b` space, the probability of at least one duplicate pair is approximated by the birthday bound:
 
 \[
 P(\text{collision}) \approx \frac{n(n-1)}{2^{b+1}}
 \]
 
-Khi xác suất còn nhỏ, công thức gần đúng này hữu ích để đánh giá quy mô. Ví dụ với `b = 128` và `n = 10^{12}` token được tạo trong cùng phạm vi duy nhất, xác suất va chạm xấp xỉ `1.47 \times 10^{-15}`. Con số này rất nhỏ nhưng không bằng không.
+When the probability is small, this approximation helps evaluate scale. For example, with `b = 128` and `n = 10^{12}` tokens generated in the same uniqueness scope, collision probability is approximately `1.47 \times 10^{-15}`. This number is tiny, yet not zero.
 
-Điều cần nhớ:
+Things to keep in mind:
 
-- Tính toán dựa trên giả định đầu ra CSPRNG độc lập và phân bố đồng đều.
-- Nếu bộ sinh ngẫu nhiên bị lỗi, entropy thấp hoặc trạng thái bị nhân bản, công thức birthday bound không còn phản ánh rủi ro thực.
-- Phạm vi `n` phải là phạm vi mà hệ thống yêu cầu duy nhất, không phải chỉ số token trên một máy nếu issuer chạy nhiều node.
-- Với hệ thống yêu cầu duy nhất tuyệt đối, có thể thêm unique constraint trong kho trạng thái để phát hiện va chạm; không chỉ dựa vào xác suất.
+- The calculation assumes independent and uniformly distributed CSPRNG output.
+- If the random generator is flawed, entropy is low, or state is duplicated, the birthday bound formula no longer reflects actual risk.
+- The volume `n` must cover the entire scope where the system requires uniqueness, not just tokens on one machine if the issuer runs across multiple nodes.
+- For systems requiring strict uniqueness, add a unique constraint in the state store to detect collisions; do not rely solely on probability.
 
-## 6. Phạm vi duy nhất trong hệ thống phân tán
+## 6. Uniqueness Scope in Distributed Systems
 
-Một hệ thống có thể có nhiều instance, vùng triển khai hoặc issuer cùng phát hành token. Thiết kế `jti` phải xác định rõ miền duy nhất:
+A system may have multiple instances, deployment regions, or issuers simultaneously issuing tokens. `jti` design must clearly define the uniqueness domain:
 
-- **Theo issuer:** `jti` duy nhất trong tập token do một issuer phát hành.
-- **Toàn hệ thống:** mọi issuer dùng chung namespace và phải bảo đảm không trùng giữa các issuer.
-- **Theo loại token hoặc giao dịch:** chỉ áp dụng khi nghiệp vụ định nghĩa rõ khóa nhận diện gồm những thành phần nào.
+- **Per issuer:** `jti` is unique across the set of tokens issued by one issuer.
+- **System-wide:** all issuers share a namespace and must ensure no collisions across issuers.
+- **Per token type or transaction:** applies only when the business logic clearly defines which components compose the identifying key.
 
-Trong nhiều hệ thống, khóa lưu trạng thái phù hợp là cặp `(iss, jti)`. Khi đó, hai issuer khác nhau có thể có cùng chuỗi `jti` mà không gây xung đột vì issuer là một phần của namespace. Nếu kho dữ liệu dùng `jti` làm khóa toàn cục, phải bảo đảm tính duy nhất trên toàn bộ các issuer và node.
+In many systems, the appropriate state storage key is the pair `(iss, jti)`. Then two different issuers can share the same `jti` string without conflict because the issuer is part of the namespace. If the data store uses `jti` as a global key, uniqueness must be guaranteed across all issuers and nodes.
 
-Các cách triển khai:
+Implementation approaches:
 
-1. **Random ID đủ entropy:** mỗi node dùng CSPRNG độc lập đã được khởi tạo đúng cách; không cần đồng bộ counter giữa node.
-2. **ID allocator tập trung:** cấp ID duy nhất từ một dịch vụ có kiểm soát; cần đánh giá tính sẵn sàng, khả năng lộ thứ tự và việc phân vùng.
-3. **Namespace kết hợp:** định danh issuer hoặc vùng được kết hợp với thành phần ngẫu nhiên; cần quy tắc chuẩn hóa và so sánh thống nhất.
+1. **Sufficient-entropy random IDs:** each node uses an independent, properly initialized CSPRNG; no counter synchronization across nodes is needed.
+2. **Centralized ID allocator:** issues unique IDs from a controlled service; must evaluate availability, sequence exposure, and partitioning.
+3. **Combined namespace:** issuer or region identifier combined with a random component; requires consistent normalization and comparison rules.
 
-Không nhân bản trạng thái PRNG đã khởi tạo giữa các tiến trình hoặc máy ảo theo cách khiến chúng phát ra cùng chuỗi giá trị. Khi môi trường được snapshot/restore, clone hoặc fork, cần dùng cơ chế ngẫu nhiên của nền tảng để tránh tái sử dụng trạng thái sinh số.
+Never clone initialized PRNG state across processes or virtual machines in a way that causes them to emit the same sequence of values. When environments are snapshotted/restored, cloned, or forked, use platform randomness facilities to avoid reusing generator state.
 
-## 7. Tạo và gắn jti vào JWT
+## 7. Generating and Attaching jti to JWTs
 
-`jti` phải được tạo ở phía issuer trong quy trình phát hành. Client có thể yêu cầu một luồng hoặc resource, nhưng không được tự quyết định định danh của JWT mà issuer sẽ ký.
+`jti` must be generated on the issuer side during the issuance process. A client may request a flow or resource, but must never dictate the identifier of a JWT that the issuer will sign.
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Xác định loại token/profile có yêu cầu hoặc có lợi khi dùng `jti`.
-2. Lấy byte ngẫu nhiên từ CSPRNG.
-3. Mã hóa thành chuỗi ổn định, không padding nếu định dạng đã chọn yêu cầu.
-4. Kiểm tra giới hạn chiều dài và tập ký tự theo hợp đồng dữ liệu.
-5. Tạo payload, gắn `jti` cùng các claim được máy chủ kiểm soát.
-6. Nếu có kho trạng thái chống replay/thu hồi, đăng ký định danh theo thao tác nguyên tử và quy tắc nghiệp vụ.
-7. Ký JWT bằng khóa và thuật toán đã cấu hình.
-8. Ghi sự kiện audit cần thiết mà không ghi toàn bộ token.
+1. Determine whether the token type/profile requires or benefits from `jti`.
+2. Obtain random bytes from a CSPRNG.
+3. Encode into a stable string, unpadded if required by the chosen format.
+4. Check length bounds and character set per the data contract.
+5. Build the payload, attaching `jti` along with server-controlled claims.
+6. If a replay-protection/revocation state store exists, register the identifier atomically per business rules.
+7. Sign the JWT with the configured key and algorithm.
+8. Record necessary audit events without logging the full token.
 
-Mã giả độc lập công nghệ:
+Technology-agnostic pseudocode:
 
 ~~~text
 function createJti():
@@ -199,30 +199,30 @@ function issueJwt(context):
     return configuredJwtSigner.sign(claims)
 ~~~
 
-Mã giả minh họa 16 byte đầu ra CSPRNG, sau đó mã hóa Base64URL không padding. Việc kiểm tra chiều dài chỉ là kiểm tra định dạng, không chứng minh chất lượng entropy; chất lượng đến từ nguồn ngẫu nhiên và cách triển khai API.
+The pseudocode illustrates 16 bytes of CSPRNG output followed by unpadded Base64URL encoding. Checking length is only a format validation, not proof of entropy quality; quality comes from the random source and API implementation.
 
-## 8. jti không tự động ngăn replay
+## 8. jti Does Not Automatically Prevent Replay
 
-Đây là điểm dễ hiểu sai nhất: **có `jti` không đồng nghĩa token không thể bị phát lại**.
+This is the easiest point to misunderstand: **having `jti` does not mean a token cannot be replayed**.
 
-Một bearer JWT hợp lệ có thể được gửi nhiều lần trong thời hạn hiệu lực. `jti` chỉ cung cấp định danh để hệ thống có thể phát hiện các lần sử dụng hoặc đánh dấu token đã bị thu hồi. Nếu resource server chỉ xác minh chữ ký, `iss`, `aud` và `exp` mà không lưu hoặc kiểm tra trạng thái `jti`, cùng một token vẫn có thể được sử dụng nhiều lần.
+A valid bearer JWT can be sent multiple times during its validity lifetime. `jti` merely provides an identifier so the system can detect repeated uses or mark a token as revoked. If the resource server only verifies the signature, `iss`, `aud`, and `exp` without storing or checking `jti` state, the exact same token can still be used repeatedly.
 
-Các cách sử dụng `jti`:
+Ways to use `jti`:
 
-### 8.1. Denylist để thu hồi token
+### 8.1. Denylist for Token Revocation
 
-Khi cần thu hồi một JWT cụ thể trước `exp`:
+When a specific JWT must be revoked before `exp`:
 
-- Lưu cặp `(iss, jti)` vào denylist.
-- Resource server kiểm tra định danh token sau khi xác minh token.
-- Bản ghi denylist chỉ cần tồn tại đến khi token hết hạn (có thể cộng biên thời gian xử lý theo chính sách).
-- Khi token hết hạn, bản ghi có thể được dọn tự động.
+- Store the `(iss, jti)` pair in a denylist.
+- The resource server checks the token identifier after verifying the token.
+- Denylist records only need to persist until the token expires (optionally adding a processing margin per policy).
+- Once the token expires, the record can be automatically purged.
 
-Cách này cho phép thu hồi token riêng lẻ nhưng thêm một bước truy cập trạng thái. Nếu cache hoặc replica không đồng bộ, token bị thu hồi có thể vẫn được chấp nhận ở một node. Phải thiết kế mức nhất quán phù hợp với rủi ro.
+This approach allows revoking individual tokens but adds a stateful lookup step. If caches or replicas are out of sync, a revoked token might still be accepted at a node. Consistency levels must be designed according to risk.
 
-### 8.2. Chống phát lại với token dùng một lần
+### 8.2. Replay Protection for Single-Use Tokens
 
-Với token xác nhận một hành động hoặc assertion chỉ được dùng một lần, resource server có thể đánh dấu `jti` đã sử dụng:
+For tokens confirming an action or assertions meant for single use, the resource server can mark `jti` as used:
 
 ~~~text
 function consumeOnce(verifiedClaims):
@@ -239,53 +239,53 @@ function consumeOnce(verifiedClaims):
     continueProtectedOperation()
 ~~~
 
-Thao tác `insertIfAbsentAtomically` phải nguyên tử trên toàn bộ các node. Nếu hai request đồng thời cùng dùng một token, chỉ một request được phép chuyển trạng thái từ chưa sử dụng sang đã sử dụng.
+The `insertIfAbsentAtomically` operation must be atomic across all nodes. If two concurrent requests use the same token, only one request may transition the state from unused to used.
 
-Đối với giao dịch nghiệp vụ, cần phối hợp việc đánh dấu đã dùng và thực hiện giao dịch trong một mô hình nhất quán. Nếu đánh dấu thành công nhưng xử lý giao dịch thất bại, client retry có thể bị từ chối dù giao dịch chưa hoàn thành. Có thể cần idempotency key hoặc state machine nghiệp vụ riêng; không nên dùng `jti` để giải quyết mọi vấn đề retry.
+For business transactions, coordinate marking as used and executing the transaction within a consistent model. If marking succeeds while transaction processing fails, client retries could be rejected even though the transaction never completed. A separate idempotency key or business state machine may be needed; `jti` should not be used to solve every retry problem.
 
-### 8.3. Phát hiện replay cho assertion hoặc proof
+### 8.3. Replay Detection for Assertions or Proofs
 
-Một số giao thức dùng JWT làm assertion hoặc proof cho một yêu cầu cụ thể. Trong trường hợp này, `jti` có thể là khóa tra cứu để từ chối proof đã thấy trước đó trong khoảng thời gian hiệu lực. Bên xác minh phải tuân thủ chính xác profile, phạm vi audience, thời hạn và quy tắc replay của giao thức.
+Some protocols use JWTs as assertions or proofs for a specific request. In such cases, `jti` can serve as a lookup key to reject previously seen proofs within the validity window. Verifiers must strictly follow the protocol's exact profile, audience scope, lifetime, and replay rules.
 
-### 8.4. Kết hợp với sender-constrained token
+### 8.4. Combining with Sender-Constrained Tokens
 
-Với bearer token, ai sở hữu token có thể trình token. Sender-constrained token (ví dụ ràng buộc với khóa của client hoặc bằng chứng sở hữu) yêu cầu thêm bằng chứng rằng bên gửi có quyền kiểm soát khóa tương ứng. `jti` vẫn có thể được dùng trong cơ chế replay detection của proof, nhưng không thay thế việc xác minh bằng chứng sở hữu.
+With bearer tokens, whoever holds the token can present it. Sender-constrained tokens (e.g., bound to a client key or proof of possession) additionally require proof that the sender controls the corresponding key. `jti` can still be used in the proof's replay detection mechanism, but does not replace verifying proof of possession.
 
-## 9. Lưu trữ và tra cứu jti an toàn
+## 9. Storing and Looking Up jti Safely
 
-Nếu `jti` được dùng cho denylist, replay detection hoặc one-time use, cần thiết kế kho trạng thái:
+If `jti` is used for a denylist, replay detection, or one-time use, design the state store carefully:
 
-| Thuộc tính | Yêu cầu |
+| Attribute | Requirement |
 | --- | --- |
-| Khóa | Thường dùng `(iss, jti)`; bổ sung loại token/audience nếu chính sách cần namespace riêng |
-| Tính nguyên tử | Insert-if-absent hoặc chuyển trạng thái phải nguyên tử để tránh hai node cùng chấp nhận |
-| Thời hạn bản ghi | Không ngắn hơn khoảng thời gian token/proof có thể còn hợp lệ |
-| Tính nhất quán | Phù hợp với yêu cầu chống replay/thu hồi; eventual consistency có thể tạo cửa sổ chấp nhận lại |
-| Phân vùng | Có thể phân vùng theo issuer hoặc hash của định danh để mở rộng quy mô |
-| Quyền truy cập | Chỉ thành phần cần thiết được đọc/ghi trạng thái; bảo vệ dữ liệu khi truyền và lưu |
-| Giám sát | Theo dõi lỗi ghi, timeout, duplicate, tăng trưởng dung lượng và độ trễ đồng bộ |
+| Key | Typically `(iss, jti)`; add token type/audience if policy requires separate namespaces |
+| Atomicity | Insert-if-absent or state transition must be atomic to prevent two nodes from both accepting |
+| Record retention | No shorter than the window in which the token/proof can remain valid |
+| Consistency | Matches anti-replay/revocation requirements; eventual consistency can create a re-acceptance window |
+| Partitioning | Can partition by issuer or hash of the identifier for scaling |
+| Access permissions | Only required components may read/write state; protect data in transit and at rest |
+| Monitoring | Track write errors, timeouts, duplicates, storage growth, and sync lag |
 
-Khi lưu `jti`, có thể cân nhắc lưu hash của định danh thay vì giá trị nguyên bản để giảm khả năng lộ trực tiếp ID trong bản sao dữ liệu. Việc này không biến `jti` thành bí mật và không thay thế kiểm soát truy cập kho dữ liệu. Nếu hash được dùng làm khóa, phải chuẩn hóa chuỗi nhất quán và dùng hàm băm phù hợp; không được cắt ngắn hash tùy tiện đến mức làm tăng va chạm.
+When storing `jti`, consider storing a hash of the identifier rather than the raw value to reduce direct ID exposure in data backups. This does not turn `jti` into a secret and does not replace data-store access controls. If hashing is used as a key, normalize strings consistently and use a suitable hash function; never truncate hashes arbitrarily to the point of increasing collisions.
 
-Không ghi toàn bộ JWT vào log để tiện tra cứu. Audit thường chỉ cần issuer, jti, subject ở dạng được phép, audience, thời điểm, kết quả và mã tương quan. Cần cân nhắc quyền riêng tư, thời gian lưu và quyền truy cập log.
+Do not log full JWTs just for lookup convenience. Audits typically only need issuer, jti, subject in an allowed form, audience, timestamp, outcome, and correlation ID. Consider privacy, retention duration, and log access permissions.
 
-## 10. Xử lý va chạm, lỗi và retry
+## 10. Handling Collisions, Errors, and Retries
 
-Xác suất va chạm với ID ngẫu nhiên đủ dài rất thấp, nhưng hệ thống vẫn nên có hành vi xác định:
+Collision probability with sufficiently long random IDs is very low, yet the system should still have deterministic behavior:
 
-1. Nếu kho dữ liệu có unique constraint và phát hiện khóa `(iss, jti)` đã tồn tại, không ghi đè bản ghi cũ.
-2. Sinh một `jti` mới bằng cùng CSPRNG và thử lại với giới hạn số lần nhỏ.
-3. Ghi metric/cảnh báo nếu có va chạm; nhiều va chạm có thể chỉ ra lỗi nguồn ngẫu nhiên, lỗi mã hóa hoặc trạng thái PRNG bị lặp.
-4. Nếu vẫn thất bại, dừng phát hành token và báo lỗi vận hành an toàn.
-5. Không trả lại token có `jti` trùng với token đã tồn tại.
+1. If the data store enforces a unique constraint and detects an existing `(iss, jti)` key, do not overwrite the existing record.
+2. Generate a new `jti` using the same CSPRNG and retry up to a small bounded limit.
+3. Emit metrics/alerts on collisions; repeated collisions may indicate a random source bug, encoding bug, or duplicated PRNG state.
+4. If failures persist, halt token issuance and report a safe operational error.
+5. Never return a token whose `jti` collides with an existing token.
 
-Không nên retry vô hạn vì có thể che giấu lỗi nghiêm trọng hoặc làm cạn tài nguyên. Việc retry cũng phải được thiết kế sao cho không phát hành token trước khi việc đăng ký trạng thái bắt buộc hoàn tất.
+Do not retry indefinitely, as that can mask serious bugs or exhaust resources. Retries must also be designed so a token is never issued before mandatory state registration completes.
 
-Nếu hệ thống không lưu `jti` và chỉ dựa trên xác suất va chạm, có thể không cần truy vấn kho dữ liệu cho mỗi lần phát hành. Tuy nhiên, nếu nghiệp vụ yêu cầu duy nhất tuyệt đối, phải có cơ chế phát hiện va chạm hoặc allocator có bảo đảm.
+If the system does not persist `jti` and relies solely on collision probability, querying a data store on every issuance may be unnecessary. However, if business requirements demand absolute uniqueness, a collision-detection mechanism or guaranteed allocator is required.
 
-## 11. Ví dụ: thu hồi và chống sử dụng lại token
+## 11. Example: Revoking and Preventing Token Reuse
 
-Một API thanh toán nhận access token cho phép thực hiện thao tác nhạy cảm. Token có:
+A Payments API receives an access token authorizing a sensitive operation. The token contains:
 
 ~~~json
 {
@@ -299,51 +299,50 @@ Một API thanh toán nhận access token cho phép thực hiện thao tác nh�
 }
 ~~~
 
-**Tình huống A — Thu hồi token:** phát hiện credential của workload bị lộ. Hệ thống ghi `(iss, jti)` vào denylist. Payments API xác minh chữ ký và claim, sau đó tra denylist; token bị từ chối dù `exp` chưa đến.
+**Scenario A — Token revocation:** workload credentials are discovered to be compromised. The system writes `(iss, jti)` to the denylist. The Payments API verifies signature and claims, then checks the denylist; the token is rejected even though `exp` has not arrived.
 
-**Tình huống B — Token dùng một lần:** một proof JWT được phát hành cho giao dịch cụ thể. Lần đầu `jti` được chấp nhận và đánh dấu đã dùng nguyên tử. Lần thứ hai cùng proof được gửi lại, kho replay trả về trạng thái đã tồn tại và yêu cầu bị từ chối.
+**Scenario B — Single-use token:** a proof JWT is issued for a specific transaction. On the first call, `jti` is accepted and atomically marked as used. On the second call submitting the same proof, the replay store reports already present and the request is rejected.
 
-**Tình huống C — Token bearer thông thường:** nếu API không tra denylist, không ghi nhận replay và không yêu cầu proof ràng buộc người gửi, token có thể được dùng nhiều lần đến khi hết hạn. Chỉ thêm `jti` vào payload không thay đổi hành vi này.
+**Scenario C — Standard bearer token:** if the API neither checks a denylist, records replays, nor requires sender-constrained proof, the token can be used multiple times until expiration. Merely adding `jti` to the payload does not change this behavior.
 
-## 12. Kiểm thử và vận hành
+## 12. Testing and Operations
 
-Các kiểm thử quan trọng:
+Key tests:
 
-- **Nguồn ngẫu nhiên:** xác minh đường gọi sử dụng API CSPRNG; lỗi nguồn ngẫu nhiên phải làm phát hành thất bại an toàn.
-- **Định dạng:** `jti` có đúng kiểu chuỗi, chiều dài, encoding và không chứa ký tự không được hợp đồng cho phép.
-- **Không tái sử dụng:** mỗi lần phát hành mới tạo định danh mới; refresh/reissue không sao chép `jti` cũ.
-- **Phân tán:** nhiều node phát hành đồng thời không tạo va chạm quan sát được; không dùng chung trạng thái PRNG đã clone.
-- **Va chạm mô phỏng:** ép kho dữ liệu trả duplicate để kiểm tra regenerate, giới hạn retry và fail-safe.
-- **Denylist:** token đã thu hồi bị từ chối trên tất cả node trong thời gian đồng bộ được yêu cầu.
-- **One-time use:** hai request đồng thời cùng `jti` chỉ có một request thắng thao tác consume.
-- **Replay:** gửi lại token/proof theo giao thức và xác minh hệ thống chỉ chặn khi cơ chế replay state được bật.
-- **Logging:** log không chứa JWT nguyên vẹn, credential hoặc dữ liệu nhạy cảm không cần thiết; jti chỉ được ghi theo chính sách audit.
+- **Random source:** verify the code path uses a CSPRNG API; random source failures must cause issuance to fail safely.
+- **Format:** `jti` has the expected string type, length, encoding, and contains no characters disallowed by contract.
+- **No reuse:** every new issuance produces a new identifier; refresh/reissue does not copy old `jti` values.
+- **Distributed behavior:** multiple nodes issuing concurrently produce no observable collisions; no cloned PRNG state is shared.
+- **Simulated collision:** force the data store to return duplicate to verify regeneration, retry bounds, and fail-safe behavior.
+- **Denylist:** revoked tokens are rejected across all nodes within the required sync window.
+- **One-time use:** out of two concurrent requests with the same `jti`, only one wins the consume operation.
+- **Replay:** re-submit a protocol token/proof and verify the system blocks it only when replay state enforcement is active.
+- **Logging:** logs contain no raw JWTs, credentials, or unnecessary sensitive data; `jti` is logged only per audit policy.
 
-Nên có metric về số lượng ID được tạo, lỗi CSPRNG, duplicate, số lần retry, số lần replay bị chặn, độ trễ truy cập kho trạng thái và số lượng bản ghi denylist. Không log đầu ra ngẫu nhiên ở mức debug trong các hệ thống nhạy cảm nếu không có lý do vận hành rõ ràng.
+Collect metrics on IDs generated, CSPRNG errors, duplicates, retry counts, blocked replays, state-store access latency, and denylist record counts. Do not log random outputs at debug level in sensitive systems without a clear operational reason.
 
-## 13. Những sai lầm cần tránh
+## 13. Mistakes to Avoid
 
-- Dùng timestamp hoặc counter làm `jti` trong khi cần ID khó đoán.
-- Dùng random thông thường hoặc tự viết thuật toán sinh số.
-- Tạo `jti` từ subject, email, username, IP hoặc dữ liệu client.
-- Tái sử dụng `jti` giữa access token, refresh token hoặc token mới được phát hành.
-- Cho rằng `jti` là bí mật hoặc là một cơ chế xác thực.
-- Cho rằng chỉ cần thêm `jti` thì bearer token không thể replay.
-- Dùng `jti` làm idempotency key cho giao dịch mà không phân biệt vòng đời token với vòng đời yêu cầu nghiệp vụ.
-- Không xác định phạm vi duy nhất khi có nhiều issuer hoặc nhiều node.
-- Ghi đè bản ghi khi phát hiện va chạm.
-- Dùng kho replay eventual consistency cho thao tác cần chống replay nghiêm ngặt.
-- Fallback sang nguồn ngẫu nhiên yếu khi CSPRNG lỗi.
-- Lưu JWT nguyên vẹn vào log hoặc cơ sở dữ liệu chỉ để tra cứu `jti`.
+- Using timestamps or counters as `jti` when unpredictable IDs are required.
+- Using standard random functions or writing custom number generation algorithms.
+- Deriving `jti` from subject, email, username, IP, or client data.
+- Reusing `jti` across access tokens, refresh tokens, or newly issued tokens.
+- Assuming `jti` is a secret or an authentication mechanism.
+- Assuming merely adding `jti` makes a bearer token immune to replay.
+- Using `jti` as a transaction idempotency key without distinguishing token lifecycle from business request lifecycle.
+- Failing to define uniqueness scope across multiple issuers or multiple nodes.
+- Overwriting existing records when a collision is detected.
+- Using an eventually consistent replay store for operations requiring strict anti-replay protection.
+- Falling back to weak random sources when CSPRNG fails.
+- Storing raw JWTs in logs or databases solely to look up `jti`.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): định nghĩa registered claim `jti` và yêu cầu định danh duy nhất trong phạm vi issuer.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): các thực hành bảo mật khi sử dụng và xác minh JWT.
-- [RFC 4086 — Randomness Requirements for Security](https://www.rfc-editor.org/rfc/rfc4086): yêu cầu về nguồn ngẫu nhiên trong các ứng dụng bảo mật.
-- [NIST SP 800-90A Rev. 1 — Recommendation for Random Number Generation Using Deterministic Random Bit Generators](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final): khuyến nghị về DRBG.
-- [RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): sử dụng `jti` trong assertion và kiểm soát phát lại.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): định danh proof và yêu cầu phát hiện phát lại trong cơ chế DPoP.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): definition of registered claim `jti` and uniqueness requirement within issuer scope.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): security best practices when using and validating JWTs.
+- [RFC 4086 — Randomness Requirements for Security](https://www.rfc-editor.org/rfc/rfc4086): randomness requirements in security applications.
+- [NIST SP 800-90A Rev. 1 — Recommendation for Random Number Generation Using Deterministic Random Bit Generators](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final): DRBG recommendations.
+- [RFC 7523 — JSON Web Token (JWT) Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): using `jti` in assertions and replay control.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): proof identifiers and replay detection requirements in DPoP.
 
-**Ghi nhớ:** `jti` giúp định danh một JWT cụ thể. Khi cần, hãy sinh nó bằng CSPRNG với entropy đủ lớn, xác định namespace duy nhất và quản lý trạng thái nguyên tử nếu dùng để thu hồi hoặc chống replay. `jti` tự nó không làm bearer token hết khả năng bị phát lại; hiệu quả bảo vệ chỉ xuất hiện khi issuer và bên nhận thực thi đúng cơ chế dựa trên định danh đó.
-
+**Remember:** `jti` uniquely identifies a specific JWT. When needed, generate it using a CSPRNG with sufficient entropy, define a unique namespace, and manage state atomically if used for revocation or replay protection. `jti` alone does not prevent a bearer token from being replayed; effective protection arises only when both issuer and recipient enforce mechanisms built on that identifier.

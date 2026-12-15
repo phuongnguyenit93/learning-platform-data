@@ -1,216 +1,215 @@
-# Khác biệt secret và key
+# Differences Between Secrets and Keys
 
-Trong một hệ thống, mật khẩu cơ sở dữ liệu, API token, khóa mã hóa và khóa ký số đều cần được bảo vệ. Vì chúng thường được gọi chung là “thông tin bí mật”, đội phát triển đôi khi lưu tất cả vào cùng một nơi và áp dụng một quy trình quản lý giống nhau. Cách làm này dễ tạo ra lỗ hổng: mật khẩu người dùng cần được băm để xác minh, API token cần được thu hồi khi bị lộ, còn khóa mã hóa phải được quản lý theo vòng đời mật mã để dữ liệu đã mã hóa vẫn có thể được giải mã khi cần.
+In a system, database passwords, API tokens, encryption keys, and signing keys all require protection. Because they are often collectively referred to as "confidential information", development teams sometimes store all of them in the same place and apply the same management process. This approach easily creates vulnerabilities: user passwords need to be hashed for verification, API tokens need to be revoked when exposed, and encryption keys must be managed according to a cryptographic lifecycle so that encrypted data can still be decrypted when needed.
 
-**Secret** và **key** có liên quan nhưng không đồng nghĩa. Secret mô tả tính chất cần giữ kín của một giá trị. Key mô tả vai trò của vật liệu mật mã trong một thuật toán hoặc giao thức. Một key có thể là secret, nhưng không phải mọi secret đều là key và không phải mọi key đều cần giữ bí mật.
+**Secret** and **key** are related but not synonymous. Secret describes the property of a value that must be kept confidential. Key describes the role of cryptographic material in an algorithm or protocol. A key can be a secret, but not every secret is a key, and not every key needs to be kept secret.
 
-## 1. Secret và key trả lời hai câu hỏi khác nhau
+## 1. Secrets and Keys Answer Two Different Questions
 
-### Secret là gì?
+### What Is a Secret?
 
-Secret là thông tin mà hệ thống phải hạn chế người hoặc thành phần không được phép biết, vì việc tiết lộ có thể giúp kẻ tấn công mạo danh, vượt qua kiểm soát truy cập, truy cập dữ liệu hoặc thực hiện hành động trái phép.
+A secret is information that a system must restrict from unauthorized people or components, because its disclosure could enable an attacker to impersonate an entity, bypass access control, access data, or perform unauthorized actions.
 
-Một secret thường được dùng để chứng minh danh tính hoặc quyền truy cập. Ví dụ:
+A secret is typically used to prove identity or access rights. For example:
 
-- Mật khẩu người dùng.
-- API token hoặc bearer token.
-- Mật khẩu tài khoản dịch vụ.
-- Chuỗi kết nối cơ sở dữ liệu có chứa thông tin xác thực.
-- Client secret dùng trong một luồng xác thực.
-- Khóa riêng (private key) dùng để ký hoặc giải mã.
-- Khóa đối xứng dùng để mã hóa dữ liệu.
+- User passwords.
+- API tokens or bearer tokens.
+- Service account passwords.
+- Database connection strings containing authentication credentials.
+- Client secrets used in an authentication flow.
+- Private keys used for signing or decryption.
+- Symmetric keys used for encrypting data.
 
-Secret được xác định chủ yếu bởi mức độ nhạy cảm và hậu quả khi bị tiết lộ. Giá trị đó có thể là một chuỗi ký tự, một tệp, một cấu hình hoặc vật liệu mật mã.
+A secret is defined primarily by its sensitivity and the consequences of disclosure. That value can be a character string, a file, a configuration, or cryptographic material.
 
-Không phải mọi thành phần trong một cấu hình đều là secret. Ví dụ, địa chỉ máy chủ, tên cơ sở dữ liệu và số cổng thường không cần giữ kín. Mật khẩu hoặc token nằm trong cùng chuỗi kết nối mới là phần secret. Việc phân loại theo từng trường giúp tránh che giấu quá mức những dữ liệu vốn không nhạy cảm, đồng thời bảo vệ đúng phần có thể cấp quyền truy cập.
+Not every component in a configuration is a secret. For instance, server addresses, database names, and port numbers typically do not need to be kept confidential. The password or token inside the same connection string is the secret part. Field-level classification avoids over-hiding non-sensitive data while properly protecting the parts that can grant access.
 
-### Key là gì?
+### What Is a Key?
 
-Key, trong phạm vi quản lý khóa mật mã, là một giá trị hoặc vật liệu mật mã được thuật toán sử dụng để thực hiện một phép toán như mã hóa, giải mã, tạo chữ ký, xác minh chữ ký hoặc thiết lập bí mật chung.
+A key, within the scope of cryptographic key management, is a value or cryptographic material used by an algorithm to perform an operation such as encryption, decryption, signature generation, signature verification, or shared secret establishment.
 
-Ví dụ:
+For example:
 
-- Khóa AES dùng để mã hóa và giải mã dữ liệu.
-- Khóa riêng RSA có thể dùng để ký số hoặc giải mã tùy scheme; khóa riêng EC có thể dùng để ký số hoặc thiết lập bí mật chung tùy thuật toán và giao thức.
-- Khóa công khai dùng để xác minh chữ ký hoặc mã hóa cho chủ sở hữu khóa riêng.
-- Data Encryption Key (DEK) dùng để mã hóa dữ liệu.
-- Key Encryption Key (KEK) dùng để bảo vệ hoặc bọc DEK.
-- Khóa dùng trong MAC hoặc một cơ chế dẫn xuất khóa.
+- An AES key used to encrypt and decrypt data.
+- An RSA private key usable for digital signing or decryption depending on the scheme; an EC private key usable for digital signing or shared secret establishment depending on the algorithm and protocol.
+- A public key used to verify signatures or encrypt data for the private key owner.
+- A Data Encryption Key (DEK) used to encrypt data.
+- A Key Encryption Key (KEK) used to protect or wrap DEKs.
+- A key used in a MAC or a key derivation mechanism.
 
-Một key có ý nghĩa nhờ thuật toán, mục đích sử dụng, độ dài, định dạng và các tham số liên quan. Key không đơn thuần là một chuỗi cần che giấu. Hệ thống phải quản lý cả cách tạo, phân phối, sử dụng, phiên bản, thời hạn, thu hồi, sao lưu và hủy key.
+A key derives its meaning from its algorithm, intended usage, length, format, and associated parameters. A key is not simply a string to be hidden. Systems must manage how keys are generated, distributed, used, versioned, expired, revoked, backed up, and destroyed.
 
-### Mối quan hệ giữa hai khái niệm
+### Relationship Between the Two Concepts
 
-Có thể phân biệt bằng hai câu hỏi:
+They can be distinguished by two questions:
 
-1. Giá trị này có cần được giữ kín để ngăn truy cập trái phép không? Nếu có, nó có thuộc nhóm secret không?
-2. Giá trị này có được một thuật toán mật mã sử dụng như vật liệu khóa không? Nếu có, nó có phải key không?
+1. Does this value need to be kept confidential to prevent unauthorized access? If yes, does it belong to the secret category?
+2. Is this value used by a cryptographic algorithm as key material? If yes, is it a key?
 
-Một khóa AES thường trả lời “có” cho cả hai câu hỏi: đó là key và cũng là secret. Một API token thông thường là secret nhưng không phải key mật mã. Một public key là key nhưng không cần giữ bí mật; điều quan trọng là xác minh được nguồn gốc và tính toàn vẹn của nó.
+An AES key typically answers "yes" to both questions: it is a key and also a secret. A typical API token is a secret, not a cryptographic key. A public key is a key, but does not need to be kept secret; what matters is verifying its origin and integrity.
 
-## 2. Các trường hợp thường gặp
+## 2. Common Cases
 
-| Đối tượng | Là secret? | Là key mật mã? | Điều cần bảo vệ |
+| Object | Is a Secret? | Is a Cryptographic Key? | What Needs Protection |
 |---|---|---|---|
-| Mật khẩu người dùng | Có | Không | Không để lộ mật khẩu; lưu bộ xác minh bằng hàm băm mật khẩu có salt |
-| API token dạng bearer | Có | Thông thường không | Giữ kín token, giới hạn quyền, thời hạn và khả năng thu hồi |
-| Mật khẩu tài khoản dịch vụ | Có | Không | Lưu trữ an toàn, phân phối có kiểm soát và luân chuyển |
-| Khóa AES | Có | Có | Bí mật khóa, giới hạn phép toán, quản lý phiên bản và khả năng phục hồi |
-| Khóa riêng dùng để ký | Có | Có | Bí mật khóa, kiểm soát quyền ký, kiểm toán và bảo vệ tính toàn vẹn |
-| Khóa công khai dùng để xác minh | Không nhất thiết | Có | Xác thực đúng chủ thể, nguồn phân phối và trạng thái tin cậy |
-| Chứng thư số | Thông thường không | Không phải key | Xác minh chữ ký chứng thư, danh tính, thời hạn và trạng thái thu hồi |
-| DEK đã được bọc bằng KEK | Bản rõ là secret | Có | Bảo vệ bản rõ; bảo vệ bản mã và khả năng truy cập KEK |
-| Tệp cấu hình có mật khẩu DB | Có, ở phần thông tin xác thực | Không nhất thiết | Tách và bảo vệ trường nhạy cảm; tránh ghi toàn bộ cấu hình vào log |
+| User password | Yes | No | Do not expose the password; store a verifier using a salted password hashing function |
+| Bearer API token | Yes | Typically no | Keep token confidential, restrict privileges, expiration, and revocation capability |
+| Service account password | Yes | No | Secure storage, controlled distribution, and rotation |
+| AES key | Yes | Yes | Key confidentiality, operation restrictions, version management, and recoverability |
+| Private signing key | Yes | Yes | Key confidentiality, signing permission controls, auditing, and integrity protection |
+| Public verification key | Not necessarily | Yes | Authenticate the right principal, distribution source, and trust status |
+| Digital certificate | Typically no | Not a key | Verify certificate signature, identity, validity period, and revocation status |
+| DEK wrapped by a KEK | Plaintext is a secret | Yes | Protect plaintext; protect ciphertext and access to the KEK |
+| Configuration file with DB password | Yes, for the credential fields | Not necessarily | Separate and protect sensitive fields; avoid logging the entire configuration |
 
-Bảng này cho thấy tên gọi trong ứng dụng không quyết định bản chất. Một API token có thể là chuỗi ngẫu nhiên dài, nhưng chỉ vì nó có entropy cao không có nghĩa nó là khóa mã hóa. Ngược lại, một public key vẫn là key dù nó có thể được công bố rộng rãi.
+This table shows that application naming does not determine nature. An API token may be a long random string, but simply having high entropy does not make it an encryption key. Conversely, a public key remains a key even though it can be published widely.
 
-### Vì sao public key vẫn là key dù không bí mật?
+### Why Is a Public Key Still a Key Even If Not Secret?
 
-Trong mật mã bất đối xứng, một cặp khóa gồm public key và private key có quan hệ toán học với nhau, nhưng có chức năng khác nhau:
+In asymmetric cryptography, a key pair consists of a public key and a private key that are mathematically related, yet serve different functions:
 
-- Private key được chủ sở hữu bảo vệ. Nó có thể dùng để ký dữ liệu, giải mã hoặc tham gia thiết lập bí mật chung, tùy thuật toán và giao thức.
-- Public key được chia sẻ cho bên khác. Nó có thể dùng để xác minh chữ ký hoặc mã hóa dữ liệu gửi cho chủ sở hữu.
+- The private key is protected by the owner. It can be used to sign data, decrypt, or participate in establishing a shared secret, depending on the algorithm and protocol.
+- The public key is shared with other parties. It can be used to verify signatures or encrypt data sent to the owner.
 
-Public key không cần bí mật, nhưng cần được gắn đúng với danh tính hoặc chủ thể. Nếu kẻ tấn công thay public key hợp lệ bằng public key của họ, bên gửi có thể mã hóa dữ liệu cho nhầm người hoặc bên nhận có thể xác minh chữ ký sai danh tính. Vì vậy, với public key, yêu cầu trọng tâm là tính xác thực và toàn vẹn, không phải tính bí mật.
+A public key does not need secrecy, but it must be bound correctly to an identity or principal. If an attacker replaces a legitimate public key with their own, senders may encrypt data for the wrong party or receivers may verify signatures under the wrong identity. Therefore, for public keys, the primary requirement is authenticity and integrity, not confidentiality.
 
-Chứng thư số thường chứa public key cùng thông tin nhận dạng và chữ ký của tổ chức phát hành chứng thư. Chứng thư không phải private key và thường không cần giữ kín. Private key tương ứng phải được lưu riêng, với quyền truy cập chặt chẽ.
+A digital certificate typically contains a public key along with identifying information and the signature of a certificate authority. The certificate is not a private key and usually does not need to be kept confidential. The corresponding private key must be stored separately with strict access controls.
 
-## 3. Vì sao không nên quản lý mọi secret và key theo cùng một cách?
+## 3. Why Shouldn't All Secrets and Keys Be Managed the Same Way?
 
-Cả secret lẫn key đều cần kiểm soát truy cập, mã hóa khi lưu trữ, phân phối có kiểm soát và ghi nhận hoạt động. Tuy nhiên, cách sử dụng và vòng đời của chúng khác nhau.
+Both secrets and keys require access control, encryption at rest, controlled distribution, and activity logging. However, their usage and lifecycles differ.
 
-### Mật khẩu người dùng cần được băm, còn credential ứng dụng thường cần được lấy lại
+### User Passwords Should Be Hashed, While Application Credentials Often Need to Be Retrieved
 
-Khi hệ thống xác minh mật khẩu đăng nhập, nó không cần khôi phục mật khẩu gốc. Hệ thống nên lưu bộ xác minh được tạo bằng thuật toán băm mật khẩu chuyên dụng, có salt riêng cho từng mật khẩu và tham số chi phí phù hợp. Khi người dùng đăng nhập, hệ thống tính toán và so sánh kết quả xác minh.
+When a system verifies a login password, it does not need to recover the original password. The system should store a verifier generated by a dedicated password hashing algorithm with a unique salt per password and appropriate cost parameters. When a user logs in, the system computes and compares the verification result.
 
-Với API token hoặc mật khẩu tài khoản dịch vụ, ứng dụng thường cần lấy giá trị gốc để gửi tới dịch vụ đích. Những secret loại này cần được lưu trong kho secret có kiểm soát, thường được mã hóa khi lưu trữ và chỉ cấp cho workload được phép. Không thể thay thế việc lưu credential có thể truy xuất bằng cách chỉ lưu một giá trị băm nếu ứng dụng cần gửi chính credential đó đi xác thực.
+For API tokens or service account passwords, applications often need to retrieve the original value to send to a target service. Such secrets must be stored in a controlled secret store, typically encrypted at rest and issued only to authorized workloads. You cannot replace retrievable credential storage by storing only a hash if the application must send that exact credential for authentication.
 
-Không nên nhầm việc băm mật khẩu với mã hóa khóa. Băm mật khẩu là cách lưu bộ xác minh một chiều; mã hóa dữ liệu bằng key là phép biến đổi có thể đảo ngược khi có khóa phù hợp.
+Do not confuse password hashing with key encryption. Password hashing is a one-way way to store a verifier; encrypting data with a key is a reversible transformation when the appropriate key is available.
 
-### Key cần được quản lý theo mục đích mật mã
+### Keys Need to Be Managed by Cryptographic Purpose
 
-Key phải được tạo bằng nguồn ngẫu nhiên phù hợp và thuật toán được chấp nhận. Hệ thống cần xác định rõ key dùng để làm gì, thuật toán nào được phép sử dụng, thành phần nào được phép gọi phép toán và dữ liệu nào phụ thuộc vào key.
+Keys must be generated using an appropriate randomness source and approved algorithm. The system must clearly define what the key is used for, which algorithms are permitted, which components may invoke operations, and which data depends on the key.
 
-Đối với key quan trọng, KMS (Key Management Service) hoặc HSM (Hardware Security Module) có thể đảm nhiệm việc tạo, lưu giữ và thực hiện phép toán mật mã trong môi trường được kiểm soát. Một số thiết kế cho phép ứng dụng gọi KMS để mã hóa, giải mã hoặc ký mà không cần xuất vật liệu khóa thô ra khỏi ranh giới bảo vệ.
+For critical keys, a KMS (Key Management Service) or HSM (Hardware Security Module) can handle generation, storage, and cryptographic operations inside a controlled environment. Some designs allow applications to call a KMS to encrypt, decrypt, or sign without exporting raw key material outside the protection boundary.
 
-Khi key được dùng để bảo vệ dữ liệu lâu dài, việc vô hiệu hóa hoặc hủy key có thể khiến dữ liệu không thể giải mã. Vì vậy, quản lý key phải xét đến các bản sao lưu, phiên bản key, thời gian lưu trữ dữ liệu và yêu cầu khôi phục.
+When a key protects long-lived data, disabling or destroying the key can render the data undecryptable. Therefore, key management must account for backups, key versions, data retention periods, and recovery requirements.
 
-## 4. Secret Manager, KMS và HSM giải quyết những nhu cầu nào?
+## 4. What Needs Do Secret Managers, KMS, and HSMs Solve?
 
-Các sản phẩm có thể đặt tên và phân chia tính năng khác nhau, nhưng có thể hiểu vai trò phổ biến như sau:
+Products may name and divide features differently, but their common roles can be understood as follows:
 
-| Thành phần | Vai trò chính | Ví dụ dữ liệu hoặc thao tác |
+| Component | Primary Role | Example Data or Operations |
 |---|---|---|
-| Secret Manager | Lưu trữ, phân phối và luân chuyển các secret mà ứng dụng cần truy xuất | API token, mật khẩu DB, client secret |
-| KMS | Quản lý vòng đời key và cung cấp API thực hiện phép toán mật mã | Tạo key, mã hóa/giải mã, bọc/mở khóa DEK, ký/xác minh |
-| HSM | Bảo vệ vật liệu khóa và thực hiện phép toán mật mã trong phần cứng chuyên dụng | Tạo và giữ private key, ký số, thao tác với key nhạy cảm |
+| Secret Manager | Stores, distributes, and rotates secrets that applications need to retrieve | API tokens, DB passwords, client secrets |
+| KMS | Manages key lifecycles and provides APIs to perform cryptographic operations | Key creation, encryption/decryption, DEK wrapping/unwrapping, signing/verification |
+| HSM | Protects key material and performs cryptographic operations in dedicated hardware | Generating and holding private keys, digital signing, operations with sensitive keys |
 
-Secret Manager phù hợp khi ứng dụng cần lấy một giá trị bí mật để kết nối hoặc xác thực với dịch vụ khác. KMS phù hợp khi hệ thống cần quản lý key và thực hiện các thao tác mật mã theo chính sách. HSM có thể là nền tảng phần cứng bên dưới KMS hoặc được ứng dụng sử dụng trực tiếp khi yêu cầu bảo vệ khóa cao hơn.
+A Secret Manager is suitable when an application needs to retrieve a secret value to connect or authenticate to another service. A KMS is suitable when the system needs to manage keys and perform cryptographic operations under policy. An HSM can serve as the underlying hardware backing a KMS or be used directly by applications when higher key protection is required.
 
-Ranh giới sản phẩm không phải lúc nào cũng tuyệt đối. Một số Secret Manager cho phép lưu chuỗi chứa PEM hoặc key material; một số KMS cho phép nhập key material hoặc quản lý nhiều loại key. Do đó, cần xem xét khả năng thực tế của dịch vụ, cách nó bảo vệ dữ liệu và trách nhiệm vận hành, thay vì chỉ dựa vào tên sản phẩm.
+Product boundaries are not always absolute. Some Secret Managers allow storing PEM strings or key material; some KMS platforms allow importing key material or managing multiple key types. Therefore, examine the actual capabilities of the service, how it protects data, and operational responsibilities rather than relying solely on product names.
 
-Một nguyên tắc thiết kế hữu ích là để ứng dụng lấy credential từ Secret Manager khi cần xác thực, còn yêu cầu mã hóa hoặc ký được chuyển tới KMS/HSM khi có thể. Cách này giới hạn số thành phần có khả năng đọc vật liệu khóa thô.
+A useful design principle is to have applications retrieve credentials from a Secret Manager when authentication is needed, while offloading encryption or signing requests to a KMS/HSM whenever possible. This limits the number of components capable of reading raw key material.
 
-## 5. Khác biệt trong vòng đời và vận hành
+## 5. Differences in Lifecycle and Operations
 
-| Hoạt động | Secret | Key |
+| Activity | Secret | Key |
 |---|---|---|
-| Tạo | Sinh token, cấp credential hoặc tạo thông tin xác thực | Sinh key theo thuật toán, độ dài và nguồn ngẫu nhiên phù hợp |
-| Lưu trữ | Lưu giá trị có thể truy xuất trong kho secret được bảo vệ; mật khẩu người dùng thường lưu bộ xác minh đã băm | Lưu trong KMS/HSM hoặc kho key được bảo vệ; cân nhắc key không thể xuất |
-| Cấp quyền | Cho phép workload hoặc người dùng được phép đọc secret | Cho phép gọi đúng thao tác trên key; hạn chế đọc hoặc xuất vật liệu khóa |
-| Sử dụng | Gửi credential tới dịch vụ để xác thực hoặc cấp quyền | Đưa key vào thuật toán để mã hóa, giải mã, ký, xác minh hoặc dẫn xuất |
-| Xoay vòng | Cấp credential mới, cập nhật nơi tiêu thụ, kiểm tra hoạt động rồi vô hiệu hóa credential cũ | Tạo phiên bản key mới; xác định dữ liệu mới dùng key nào và dữ liệu cũ cần key nào để giải mã hoặc xác minh |
-| Thu hồi | Vô hiệu hóa token, mật khẩu hoặc tài khoản liên quan | Vô hiệu hóa key hoặc giới hạn thao tác; đánh giá tác động đến dữ liệu và chữ ký hiện có |
-| Hủy | Xóa giá trị và các bản sao theo chính sách lưu giữ | Hủy vật liệu khóa theo quy trình có kiểm soát; xác nhận ảnh hưởng tới khả năng giải mã hoặc xác minh |
-| Kiểm toán | Theo dõi ai hoặc workload nào đọc secret, vào thời điểm nào | Theo dõi ai gọi thao tác nào trên key, với tài nguyên và phiên bản nào |
+| Generation | Generate tokens, issue credentials, or create authentication info | Generate keys according to appropriate algorithm, length, and randomness source |
+| Storage | Store retrievable values in a protected secret store; user passwords typically store hashed verifiers | Store in KMS/HSM or protected key store; consider non-exportable keys |
+| Access Granting | Allow authorized workloads or users to read the secret | Allow invoking specific operations on the key; restrict reading or exporting key material |
+| Usage | Send credential to a service for authentication or authorization | Feed key into an algorithm to encrypt, decrypt, sign, verify, or derive |
+| Rotation | Issue new credential, update consumers, verify operation, then invalidate old credential | Create new key version; determine which key new data uses and which key old data needs for decryption or verification |
+| Revocation | Invalidate the token, password, or associated account | Disable the key or restrict operations; assess impact on existing data and signatures |
+| Destruction | Delete value and copies per retention policy | Destroy key material via controlled procedure; confirm impact on decryption or verification capability |
+| Auditing | Track who or which workload read which secret and when | Track who invoked which operation on which key, resource, and version |
 
-### Xoay vòng secret thường gắn với việc thay credential ở hai đầu
+### Rotating a Secret Often Involves Changing Credentials at Both Ends
 
-Giả sử một ứng dụng dùng mật khẩu tài khoản dịch vụ để kết nối cơ sở dữ liệu. Khi xoay vòng, hệ thống cần cấp mật khẩu mới, cập nhật nơi lưu secret, bảo đảm ứng dụng đã dùng giá trị mới, sau đó vô hiệu hóa mật khẩu cũ. Nếu vô hiệu hóa quá sớm, ứng dụng đang chạy có thể mất kết nối. Nếu giữ credential cũ quá lâu, cửa sổ rủi ro khi credential bị lộ sẽ kéo dài.
+Suppose an application uses a service account password to connect to a database. During rotation, the system must provision a new password, update the secret store, ensure the application uses the new value, and then invalidate the old password. If invalidated too early, running applications may drop connections. If the old credential is kept too long, the exposure window if compromised is extended.
 
-API token cũng cần quy trình tương tự: phát hành token mới với phạm vi quyền phù hợp, cập nhật workload tiêu thụ, xác minh hoạt động rồi thu hồi token cũ. Với token có hỗ trợ nhiều phiên bản đồng thời, có thể triển khai chuyển đổi theo từng bước.
+API tokens require a similar workflow: issue a new token with appropriate scopes, update consuming workloads, verify operation, and revoke the old token. For tokens supporting multiple concurrent versions, a phased cutover can be deployed.
 
-### Xoay vòng key cần tính đến dữ liệu đã được bảo vệ
+### Rotating a Key Must Account for Already Protected Data
 
-Giả sử hệ thống dùng một DEK để mã hóa các tệp. Khi tạo DEK mới, dữ liệu được ghi sau thời điểm chuyển đổi có thể dùng key mới. Nhưng các tệp cũ vẫn cần key cũ để giải mã, trừ khi hệ thống thực hiện giải mã rồi mã hóa lại dữ liệu bằng key mới.
+Suppose a system uses a DEK to encrypt files. When a new DEK is generated, data written after the cutover can use the new key. However, older files still require the old key to decrypt, unless the system decrypts and re-encrypts the data using the new key.
 
-Nếu DEK được bọc bởi một KEK, có thể thay KEK và bọc lại các DEK mà không phải mã hóa lại toàn bộ dữ liệu lớn, tùy kiến trúc và khả năng của KMS. Điều này thường giảm chi phí chuyển đổi, nhưng hệ thống vẫn phải giữ khả năng truy cập phiên bản KEK cần thiết trong thời gian dữ liệu cũ còn tồn tại.
+If DEKs are wrapped by a KEK, the KEK can be rotated and the DEKs re-wrapped without re-encrypting large datasets, depending on the architecture and KMS capabilities. This typically reduces transition overhead, but the system must still retain access to the required KEK version for as long as older data exists.
 
-Vì vậy, “xoay vòng key” có thể chỉ là chuyển sang phiên bản key mới cho dữ liệu mới, hoặc có thể bao gồm việc mã hóa lại dữ liệu cũ. Hai thao tác có chi phí và tác động khác nhau; chính sách cần nói rõ hệ thống đang thực hiện loại nào.
+Therefore, "key rotation" may mean only switching to a new key version for new data, or it may include re-encrypting existing data. These two operations have different costs and impacts; policies should clearly state which type the system performs.
 
-### Thu hồi và hủy key có thể ảnh hưởng đến tính sẵn sàng dữ liệu
+### Key Revocation and Destruction Can Affect Data Availability
 
-Khi một API token bị lộ, thu hồi token thường ngăn việc sử dụng token đó trong các yêu cầu tiếp theo. Khi một key mã hóa bị nghi ngờ lộ, đội vận hành phải đánh giá dữ liệu nào đã được mã hóa bằng key đó, có cần mã hóa lại hay không và key mới sẽ được triển khai thế nào.
+When an API token is exposed, revoking the token typically prevents its use in subsequent requests. When an encryption key is suspected of compromise, operations teams must evaluate which data was encrypted with that key, whether re-encryption is needed, and how a new key will be deployed.
 
-Hủy key là hành động có thể không đảo ngược. Nếu bản sao lưu chỉ chứa ciphertext và key cần thiết đã bị hủy, dữ liệu có thể không thể khôi phục. Nếu key dùng để ký số bị hủy, chữ ký đã tạo trước đó vẫn có thể được xác minh nếu public key và thông tin tin cậy còn tồn tại; tuy nhiên, hệ thống sẽ không thể tạo chữ ký mới bằng private key đã hủy. Cần phân biệt việc ngừng sử dụng, vô hiệu hóa tạm thời, thu hồi và hủy vật liệu khóa.
+Key destruction can be irreversible. If backups contain only ciphertext and the required key has been destroyed, the data may be unrecoverable. If a signing key is destroyed, previously generated signatures can still be verified if the public key and trust information persist; however, the system will no longer be able to create new signatures with the destroyed private key. Distinguish between retirement, temporary disabling, revocation, and destruction of key material.
 
-## 6. Ví dụ: ứng dụng dùng secret để kết nối và key để mã hóa
+## 6. Example: Application Using a Secret to Connect and a Key to Encrypt
 
-Một dịch vụ xử lý đơn hàng có thể cần hai nhóm tài nguyên bảo vệ:
+An order-processing service may require two groups of protected resources:
 
-- Mật khẩu hoặc token để kết nối tới cơ sở dữ liệu.
-- Key để mã hóa dữ liệu nhạy cảm trước khi lưu.
+- A password or token to connect to the database.
+- A key to encrypt sensitive data before storage.
 
-Ứng dụng lấy credential từ Secret Manager khi cần kết nối. Khi mã hóa dữ liệu, ứng dụng gọi KMS để lấy DEK mới cho đối tượng dữ liệu hoặc yêu cầu KMS thực hiện thao tác mật mã. Với mô hình envelope encryption, KMS bảo vệ DEK bằng KEK. Ứng dụng sử dụng bản rõ DEK trong phạm vi cần thiết để mã hóa dữ liệu, còn bản DEK đã được bọc được lưu cùng ciphertext.
+The application retrieves the credential from a Secret Manager when it needs to connect. When encrypting data, the application calls the KMS to obtain a new DEK for the data object or asks the KMS to perform cryptographic operations. In an envelope encryption model, the KMS protects the DEK with a KEK. The application uses the plaintext DEK within the required scope to encrypt the data, while the wrapped DEK is stored alongside the ciphertext.
 
 ~~~mermaid
 flowchart TD
-    A[Ứng dụng] -->|Đọc credential có quyền| B[Secret Manager]
-    B -->|Mật khẩu DB hoặc API token| A
-    A -->|Yêu cầu tạo hoặc sử dụng DEK| C[KMS]
-    C -->|DEK bản rõ và DEK đã bọc| A
-    A -->|Mã hóa dữ liệu bằng DEK| D[Ciphertext]
-    A -->|Lưu DEK đã bọc| E[Kho dữ liệu]
+    A[Application] -->|Authorized credential read| B[Secret Manager]
+    B -->|DB password or API token| A
+    A -->|Request to generate or use DEK| C[KMS]
+    C -->|Plaintext DEK and wrapped DEK| A
+    A -->|Encrypt data with DEK| D[Ciphertext]
+    A -->|Store wrapped DEK| E[Data store]
     D --> E
-    C --- F[KEK được bảo vệ trong KMS hoặc HSM]
+    C --- F[KEK protected in KMS or HSM]
 ~~~
 
-Trong luồng này, credential và key có mục đích khác nhau:
+In this flow, the credential and the key serve different purposes:
 
-1. Credential cho phép ứng dụng chứng minh quyền truy cập tới cơ sở dữ liệu hoặc API.
-2. DEK thực hiện phép mã hóa dữ liệu.
-3. KEK bảo vệ DEK để DEK có thể được lưu trữ hoặc truyền đi dưới dạng đã bọc.
-4. KMS kiểm soát quyền sử dụng KEK và ghi nhận các thao tác liên quan.
+1. The credential allows the application to prove access rights to the database or API.
+2. The DEK performs the data encryption operation.
+3. The KEK protects the DEK so the DEK can be stored or transmitted in wrapped form.
+4. The KMS controls permissions to use the KEK and audits related operations.
 
-Không nên ghi credential, DEK bản rõ hoặc key material vào log. Khi có thể, ứng dụng nên giải phóng bản rõ DEK sau khi hoàn thành công việc và hạn chế thời gian, phạm vi mà nó xuất hiện trong bộ nhớ. Cần lưu ý rằng việc xóa dữ liệu khỏi bộ nhớ trong môi trường runtime có thể chịu ảnh hưởng của bản sao bộ nhớ, garbage collector, dump và cơ chế của hệ điều hành; thiết kế giảm tiếp xúc vẫn cần đi kèm kiểm soát dump, quyền truy cập máy chủ và quy trình xử lý sự cố.
+Never log credentials, plaintext DEKs, or key material. Whenever possible, the application should release the plaintext DEK after completing the work and minimize the time and scope it remains in memory. Note that clearing data from memory in runtime environments can be affected by memory copies, garbage collectors, dumps, and OS mechanisms; exposure-minimization designs must still be paired with dump controls, host access restrictions, and incident response procedures.
 
-## 7. Những nhầm lẫn dễ tạo ra rủi ro
+## 7. Confusions That Easily Create Risk
 
-**Coi mọi chuỗi ngẫu nhiên là key.** Một token ngẫu nhiên có thể khó đoán nhưng nếu nó được dịch vụ đích dùng như bearer credential thì nó là secret xác thực. Không nên tự dùng token đó làm khóa mã hóa nếu không có thiết kế mật mã và dẫn xuất khóa phù hợp.
+**Treating every random string as a key.** A random token may be hard to guess, but if the target service uses it as a bearer credential, it is an authentication secret. Do not use that token directly as an encryption key without proper cryptographic design and key derivation.
 
-**Coi mọi key đều phải được giữ bí mật.** Public key được thiết kế để chia sẻ. Cần bảo vệ tính xác thực và toàn vẹn của public key, chẳng hạn bằng chứng thư số hoặc một kênh phân phối tin cậy.
+**Treating every key as needing confidentiality.** Public keys are designed to be shared. You must protect the authenticity and integrity of public keys, such as via digital certificates or a trusted distribution channel.
 
-**Lưu mật khẩu người dùng dưới dạng mã hóa có thể giải ngược.** Đăng nhập thông thường chỉ cần xác minh mật khẩu. Lưu bộ xác minh bằng thuật toán băm mật khẩu chuyên dụng giúp giảm hậu quả nếu cơ sở dữ liệu xác thực bị lộ. Cách này khác với việc lưu mật khẩu dịch vụ mà ứng dụng phải truy xuất để kết nối.
+**Storing user passwords using reversible encryption.** Standard login only requires verifying the password. Storing verifiers using a dedicated password hashing algorithm reduces impact if the authentication database is leaked. This differs from storing service passwords that an application must retrieve to connect.
 
-**Đặt key mã hóa trong cùng kho credential mà mọi ứng dụng đều có thể đọc.** Điều này có thể làm tăng số workload có khả năng lấy vật liệu khóa. Nên giới hạn quyền sử dụng key qua KMS/HSM và chỉ cho phép đúng thao tác cần thiết.
+**Placing encryption keys in the same credential store readable by every application.** This can increase the number of workloads capable of extracting key material. Restrict key usage via KMS/HSM and allow only the specific operations required.
 
-**Xoay vòng key nhưng không giữ khả năng đọc dữ liệu cũ.** Nếu dữ liệu cũ vẫn phụ thuộc vào phiên bản key trước, xóa hoặc hủy phiên bản đó có thể làm mất khả năng giải mã. Cần lập bản đồ phụ thuộc giữa ciphertext, DEK, KEK, phiên bản key và thời hạn lưu giữ.
+**Rotating keys without preserving the ability to read old data.** If legacy data still depends on a previous key version, deleting or destroying that version can cause loss of decryption capability. Map dependencies across ciphertext, DEKs, KEKs, key versions, and retention periods.
 
-**Ghi secret hoặc key vào log khi xử lý lỗi.** Log thường được sao chép sang nhiều hệ thống và được nhiều người truy cập. Chỉ ghi định danh secret/key, phiên bản, mã lỗi và thông tin kiểm toán cần thiết; không ghi giá trị secret, key material hoặc dữ liệu bản rõ nhạy cảm.
+**Writing secrets or keys into logs during error handling.** Logs are often replicated across many systems and accessed by many people. Log only the secret/key identifier, version, error code, and necessary audit details; do not log secret values, key material, or sensitive plaintext.
 
-**Nhầm chứng thư số với private key.** Chứng thư thường có thể phân phối công khai. Private key tương ứng cần được bảo vệ riêng. Sao chép một tệp chứng thư không đồng nghĩa đã sao chép private key, dù một gói định dạng như PKCS#12 có thể chứa cả chứng thư lẫn private key được bảo vệ bằng mật khẩu.
+**Confusing a digital certificate with a private key.** Certificates can typically be distributed publicly. The corresponding private key must be protected separately. Copying a certificate file does not mean copying the private key, although a bundle format such as PKCS#12 can contain both a certificate and a password-protected private key.
 
-## 8. Cách quyết định nên quản lý một giá trị như secret hay key
+## 8. How to Decide Whether to Manage a Value as a Secret or a Key
 
-Khi thiết kế một hệ thống, có thể dùng trình tự sau:
+When designing a system, you can follow this sequence:
 
-1. Xác định giá trị được dùng để làm gì. Nó chứng minh quyền truy cập, hay tham gia trực tiếp vào phép toán mật mã?
-2. Nếu nó là credential, xác định liệu ứng dụng có cần đọc lại giá trị gốc hay chỉ cần xác minh. Mật khẩu người dùng thường cần bộ xác minh băm; API token và mật khẩu dịch vụ thường cần được truy xuất có kiểm soát.
-3. Nếu nó là key, xác định thuật toán, mục đích, chủ thể sở hữu, phiên bản, thời hạn, quyền được phép và dữ liệu phụ thuộc vào key.
-4. Chọn nơi quản lý dựa trên thao tác cần thực hiện. Secret Manager phục vụ phân phối secret; KMS/HSM phục vụ quản lý key và phép toán mật mã. Nếu một dịch vụ hỗ trợ cả hai vai trò, cần đánh giá quyền truy cập và ranh giới bảo vệ cụ thể.
-5. Xây dựng quy trình tạo, cấp phát, sử dụng, xoay vòng, thu hồi, sao lưu và hủy tương ứng với loại tài nguyên.
-6. Kiểm tra log, bản sao lưu, biến môi trường, tệp cấu hình, bộ nhớ và pipeline triển khai để tìm nơi giá trị nhạy cảm có thể bị lộ.
+1. Determine what the value is used for. Does it prove access rights, or does it participate directly in a cryptographic operation?
+2. If it is a credential, determine whether the application needs to read back the original value or only verify it. User passwords typically require hashed verifiers; API tokens and service passwords typically require controlled retrieval.
+3. If it is a key, determine the algorithm, purpose, owner, version, lifetime, permitted privileges, and data depending on the key.
+4. Choose the management location based on the required operations. Secret Managers serve secret distribution; KMS/HSM serve key management and cryptographic operations. If a service supports both roles, evaluate specific access permissions and protection boundaries.
+5. Build generation, provisioning, usage, rotation, revocation, backup, and destruction workflows corresponding to the asset type.
+6. Inspect logs, backups, environment variables, configuration files, memory, and deployment pipelines to identify places where sensitive values could be exposed.
 
-Có thể phân loại nhanh như sau:
+A quick classification can be applied as follows:
 
-- Nếu giá trị cấp quyền truy cập khi được trình bày cho một dịch vụ, hãy xem nó là secret xác thực.
-- Nếu giá trị được thuật toán mật mã dùng làm vật liệu khóa, hãy xem nó là key.
-- Nếu một giá trị vừa cấp quyền vừa tham gia phép toán mật mã, áp dụng đồng thời yêu cầu bảo vệ của cả hai vai trò.
-- Nếu giá trị là public key hoặc chứng thư công khai, tập trung vào xác thực nguồn gốc, tính toàn vẹn và trạng thái tin cậy.
+- If a value grants access when presented to a service, treat it as an authentication secret.
+- If a value is used by a cryptographic algorithm as key material, treat it as a key.
+- If a value both grants access and participates in a cryptographic operation, apply the protection requirements of both roles simultaneously.
+- If a value is a public key or public certificate, focus on authenticating origin, integrity, and trust status.
 
-## 9. Kết luận
+## 9. Conclusion
 
-Secret là khái niệm rộng về thông tin cần giữ kín; key là vật liệu có vai trò cụ thể trong thuật toán mật mã. Một key đối xứng hoặc private key thường vừa là key vừa là secret. API token và mật khẩu dịch vụ thường là secret nhưng không phải key. Public key là key nhưng không cần bí mật; nó cần được xác thực để tránh bị thay thế.
+Secret is a broad concept for information that must be kept confidential; key is material with a specific role in a cryptographic algorithm. A symmetric key or private key is usually both a key and a secret. API tokens and service passwords are usually secrets, not keys. A public key is a key, not a secret; it must be authenticated to prevent substitution.
 
-Phân biệt đúng hai khái niệm giúp chọn cách lưu trữ và kiểm soát phù hợp: băm mật khẩu người dùng để xác minh, dùng kho secret để phân phối credential, và dùng KMS/HSM để quản lý key cùng các phép toán mật mã. Khi xây dựng vòng đời riêng cho từng loại tài nguyên, hệ thống giảm nguy cơ lộ thông tin xác thực, hạn chế quyền sử dụng khóa và duy trì khả năng giải mã hoặc xác minh trong suốt thời gian dữ liệu cần được bảo vệ.
-
+Properly distinguishing the two concepts helps select appropriate storage and controls: hash user passwords for verification, use a secret store to distribute credentials, and use KMS/HSM to manage keys and cryptographic operations. By establishing distinct lifecycles for each resource type, systems reduce the risk of credential exposure, restrict key usage privileges, and maintain decryption or verification capabilities for as long as the data requires protection.

@@ -1,256 +1,256 @@
-# Review và loại bỏ quyền dư
+# Reviewing and Removing Excessive Permissions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Least privilege**, review quyền là quá trình xác nhận một danh tính còn cần những khả năng nào để hoàn thành công việc. Loại bỏ quyền dư là thực hiện và xác minh các thay đổi để quyền thực tế trở về phạm vi cần thiết.
+In the **Least privilege** chapter, permission review is the process of confirming which capabilities an identity still needs to complete its work. Removing excessive permissions means applying and verifying changes so actual permissions return to the required scope.
 
-Trong phạm vi **Privileged Access Management (PAM)**, đối tượng rà soát gồm tài khoản quản trị, tài khoản dịch vụ, workload và những đường nhận quyền trên hạ tầng nhạy cảm. Cần xem cả phạm vi tài nguyên, thời gian, credential, phiên và khả năng cấp quyền tiếp.
+Within **Privileged Access Management (PAM)**, review subjects include admin accounts, service accounts, workloads, and paths that obtain permissions on sensitive infrastructure. Resource scope, time, credentials, sessions, and delegation capabilities must all be examined.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt quyền dư, quyền chưa được sử dụng và quyền chưa đủ bằng chứng để quyết định.
-- Đánh giá quyền hiệu lực thay vì chỉ xem danh sách role được cấp trực tiếp.
-- Tổ chức review với chủ sở hữu, bằng chứng và quyết định có thể truy vết.
-- Chọn biện pháp thu hồi, thu hẹp hoặc chuyển sang JIT/JEA.
-- Xác minh rằng quyền đã giảm ở hệ thống đích và tác vụ hợp lệ vẫn hoạt động.
+- Distinguish excessive permissions, unused permissions, and permissions lacking enough evidence to decide.
+- Evaluate effective permissions rather than viewing only directly assigned role lists.
+- Run reviews with owners, evidence, and traceable decisions.
+- Choose remediation via revocation, narrowing, or migrating to JIT/JEA.
+- Verify permissions decreased on target systems while legitimate tasks still work.
 
-## 1. Quyền dư là gì?
+## 1. What Are Excessive Permissions?
 
-**Quyền dư là khả năng vượt quá nhu cầu được chấp nhận của chủ thể về hành động, tài nguyên, thời gian hoặc điều kiện sử dụng.**
+**Excessive permissions are capabilities exceeding the subject's accepted need in action, resource, time, or usage condition.**
 
-Một quyền có thể dư theo nhiều chiều:
+A permission can be excessive along several dimensions:
 
-| Chiều | Ví dụ |
+| Dimension | Example |
 | --- | --- |
-| Hành động | Người chỉ chẩn đoán được cấp quyền sửa IAM |
-| Tài nguyên | Job của ứng dụng A đọc được bí mật của cả ứng dụng B |
-| Môi trường | Người chỉ làm thử nghiệm có quyền quản trị production |
-| Thời gian | Quyền migration vẫn tồn tại nhiều tháng sau đợt phát hành |
-| Chủ thể | Người đã chuyển đội vẫn nằm trong nhóm quản trị cũ |
-| Điều kiện | Pipeline không được bảo vệ vẫn nhận được role phát hành |
-| Cấp quyền tiếp | Role vận hành có thể tự gán quyền quản trị tổng quát |
+| Action | Diagnostic-only user holds IAM edit permissions |
+| Resource | Job for app A can read secrets of app B too |
+| Environment | Testing-only user holds production admin rights |
+| Time | Migration permissions still exist months after release |
+| Subject | Person who changed teams stays in old admin group |
+| Condition | Unprotected pipeline still receives release role |
+| Delegation | Operational role can self-grant general admin rights |
 
-Một tài khoản chỉ có một role vẫn có thể có nhiều quyền dư. Ngược lại, có nhiều role không tự chứng minh quyền quá rộng nếu từng role phục vụ nhu cầu hợp lệ và tổng quyền được kiểm soát.
+An account with a single role can still have many excessive permissions. Conversely, holding multiple roles does not prove permissions are too broad if each serves a valid need and total privilege is controlled.
 
-Mục tiêu không phải làm số role nhỏ nhất. Mục tiêu là để khả năng thực tế phù hợp với nhiệm vụ và mức rủi ro được chấp nhận.
+The goal is not minimizing role count. The goal is aligning actual capabilities with tasks and accepted risk.
 
-## 2. Phân biệt những trạng thái dễ bị gộp chung
+## 2. Distinguishing States Often Lumped Together
 
-| Trạng thái | Ý nghĩa | Hướng xử lý |
+| State | Meaning | Handling direction |
 | --- | --- | --- |
-| Quyền đã xác nhận dư | Không còn nhu cầu hoặc vượt phạm vi cần thiết | Lập thay đổi để loại bỏ, thu hẹp hoặc giới hạn thời gian |
-| Quyền chưa thấy sử dụng | Không có sự kiện sử dụng trong phạm vi quan sát | Kiểm tra nhu cầu và độ đầy đủ của dữ liệu trước khi kết luận |
-| Quyền không rõ chủ sở hữu | Chưa xác định bên chịu trách nhiệm | Tìm chủ sở hữu, đánh giá rủi ro và áp dụng xử lý theo chính sách |
-| Quyền có nhu cầu hiếm gặp | Dùng cho chu kỳ dài, phục hồi hoặc sự cố | Xem xét JIT, điều kiện kích hoạt và khả năng truy cập khẩn cấp |
-| Quyền cần thiết nhưng quá rộng | Có nhu cầu hợp lệ nhưng role hoặc scope vượt mức | Thiết kế quyền hẹp hơn, không chỉ chọn giữ hoặc xóa toàn bộ |
-| Quyền đang được miễn trừ tạm thời | Chưa thể thu hẹp ngay với lý do được chấp nhận | Có chủ sở hữu, giới hạn, biện pháp bù đắp và thời hạn xem xét |
+| Confirmed excessive permission | No longer needed or exceeds required scope | Plan change to remove, narrow, or time-bound |
+| Unused observed permission | No usage events within observation window | Check need and data completeness before concluding |
+| Unowned permission | No accountable party identified | Find owner, assess risk, and handle per policy |
+| Rarely needed permission | Used for long cycles, recovery, or incidents | Consider JIT, activation conditions, and emergency access |
+| Needed yet overly broad permission | Legitimate need exists while role or scope exceeds need | Design narrower permission rather than binary keep-or-delete |
+| Temporarily exempted permission | Cannot be narrowed immediately for accepted reason | Assign owner, limits, compensating controls, and review deadline |
 
-Không có log sử dụng chưa đủ để kết luận quyền dư. Dữ liệu có thể thiếu vì:
+Absence of usage logs is insufficient to conclude a permission is excessive. Data can be missing because:
 
-- Chỉ thu thập một số giao thức hoặc hành động.
-- Log bắt đầu sau thời điểm quyền được dùng.
-- Công việc xảy ra theo chu kỳ dài hơn khoảng quan sát.
-- Tài khoản có đường nhận role khác nên sự kiện xuất hiện dưới principal khác.
-- Quyền phục hồi chỉ được dùng trong tình huống hiếm.
-- Hệ thống không ghi đủ chi tiết để phân biệt từng khả năng.
+- Only certain protocols or actions are collected.
+- Logs started after the permission was used.
+- Work occurs on cycles longer than the observation window.
+- Account has another path to assume roles so events appear under another principal.
+- Recovery permissions are only exercised in rare situations.
+- System lacks granular logging to distinguish capabilities.
 
-Ngược lại, quyền đã từng được dùng không có nghĩa nó vẫn cần thiết. Việc sử dụng có thể thuộc nhiệm vụ cũ hoặc chính là hành vi ngoài nhu cầu.
+Conversely, a permission having been used does not mean it remains necessary. Usage may belong to an old task or represent out-of-need activity itself.
 
-## 3. Review phải dựa trên nhu cầu công việc
+## 3. Reviews Must Be Grounded in Work Needs
 
-Một người được cấp quyền không nên chỉ trả lời “vẫn cần admin”. Cần làm rõ:
+A permission holder should not merely answer "still need admin." Clarify:
 
-1. Chủ thể thực hiện nhiệm vụ gì?
-2. Trên tài nguyên và môi trường nào?
-3. Cần những hành động nào?
-4. Tần suất và thời điểm sử dụng ra sao?
-5. Có cần quyền thường trực hay có thể cấp theo nhiệm vụ?
-6. Có phương án hẹp hơn nhưng vẫn hoàn thành công việc không?
-7. Ai có trách nhiệm xác nhận nhu cầu và chấp nhận giới hạn còn lại?
+1. Which task does the subject perform?
+2. On which resources and environments?
+3. Which actions are required?
+4. What is the frequency and timing of use?
+5. Is permanent permission needed or can it be task-granted?
+6. Is there a narrower alternative that still completes the work?
+7. Who is accountable for confirming need and accepting residual limits?
 
-Ví dụ:
+Example:
 
-> Tài khoản dịch vụ A cần ghi kết quả xử lý vào kho dữ liệu A, không cần đọc bí mật triển khai, quản lý tài khoản hoặc truy cập kho dữ liệu B.
+> Service account A needs to write processing results to data store A; it does not need to read deployment secrets, manage accounts, or access data store B.
 
-Mô tả này tạo cơ sở để đánh giá quyền, thay vì giữ một role tổng quát vì ứng dụng “đã chạy như vậy từ trước”.
+This description provides a basis for evaluation, instead of keeping a generic role because the app "has always run that way."
 
-Với quyền khẩn cấp, nhu cầu không được đo chỉ bằng số lần đăng nhập. Cần xác nhận mục đích phục hồi, điều kiện sử dụng, người chịu trách nhiệm và khả năng dùng được khi cần.
+For emergency permissions, need is not measured solely by login counts. Confirm recovery purpose, activation conditions, owner, and usability when needed.
 
-## 4. Đánh giá quyền hiệu lực và các đường nhận quyền
+## 4. Evaluating Effective Permissions and Granting Paths
 
-Review danh sách cấp trực tiếp là cần thiết nhưng chưa đủ.
+Reviewing direct-assignment lists is necessary yet insufficient.
 
 ```text
-Danh tính được rà soát
+Identity under review
         |
-        +--> Role hoặc quyền trực tiếp
+        +--> Direct roles or permissions
         |
-        +--> Nhóm, nhóm lồng nhau và kế thừa
+        +--> Groups, nested groups, and inheritance
         |
-        +--> Role đủ điều kiện kích hoạt
+        +--> Eligible roles for activation
         |
-        +--> Chính sách tài nguyên và quan hệ tin cậy
+        +--> Resource policies and trust relationships
         |
-        +--> Quyền quản lý credential hoặc principal khác
+        +--> Permissions to manage credentials or other principals
         |
-        +--> Khả năng sửa workload, mã hoặc chính sách mạnh hơn
+        +--> Ability to edit stronger workloads, code, or policies
                          |
                          v
-              Tập khả năng thực tế cần đánh giá
+              Actual capability set to evaluate
 ```
 
-Mỗi nền tảng có quy tắc đánh giá riêng. Không nên mặc định quyền hiệu lực chỉ là hợp đơn giản của mọi role.
+Each platform has its own evaluation rules. Do not assume effective permissions equal a simple union of all roles.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Xóa một binding có làm mất khả năng hay role khác vẫn cho phép?
-- Người dùng có thể nhận principal khác để làm cùng việc không?
-- Có credential độc lập không đi qua hệ thống danh tính trung tâm không?
-- Quyền đọc bí mật có mở đường đến credential mạnh hơn không?
-- Quyền sửa pipeline hoặc workload có thể được dùng dưới danh tính đặc quyền không?
-- Ai có thể tự sửa điều kiện cấp quyền?
+- Does removing a binding remove capability or does another role still allow it?
+- Can the user assume another principal to do the same job?
+- Are there standalone credentials bypassing the central identity system?
+- Does reading secrets open paths to stronger credentials?
+- Can editing pipelines or workloads be leveraged under a privileged identity?
+- Who can alter grant conditions themselves?
 
-### Thu hồi sai đối tượng có thể không đạt mục tiêu
+### Revoking the Wrong Target Can Miss the Goal
 
-Ví dụ, người A được cấp quyền qua nhóm và qua một role trực tiếp. Xóa role trực tiếp có thể không thay đổi khả năng của A.
+For instance, user A holds permissions via a group and via a direct role. Removing the direct role may leave A's capabilities unchanged.
 
-Ngược lại, sửa định nghĩa role dùng chung để xử lý riêng người A có thể ảnh hưởng mọi chủ thể đang dùng role đó. Cần phân biệt:
+Conversely, editing a shared role definition to fix user A alone can disrupt every subject using that role. Distinguish:
 
-- Xóa một quan hệ gán quyền.
-- Thay scope của quan hệ gán.
-- Đổi thành viên nhóm.
-- Sửa định nghĩa role.
-- Xóa principal hoặc credential.
+- Removing a permission binding.
+- Changing a binding's scope.
+- Changing group membership.
+- Editing a role definition.
+- Deleting a principal or credential.
 
-Đây là các thay đổi có phạm vi tác động khác nhau.
+These changes carry different impact scopes.
 
-## 5. Ai tham gia và chịu trách nhiệm?
+## 5. Who Participates and Owns Accountability?
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary responsibility |
 | --- | --- |
-| Chủ sở hữu công việc hoặc dịch vụ | Giải thích nhu cầu, phụ thuộc và tác động vận hành |
-| Chủ sở hữu tài nguyên hoặc quyền | Xác nhận phạm vi truy cập phù hợp |
-| Người quản lý hoặc người bảo trợ | Xác nhận quan hệ công việc, vị trí và thời hạn |
-| Nhóm IAM/PAM hoặc nền tảng | Phân tích quyền hiệu lực, cơ chế cấp và thu hồi |
-| Người thực hiện thay đổi | Áp dụng đúng thay đổi đã được chấp nhận |
-| Người xác nhận kết quả | Kiểm tra quyền thực tế và tác vụ hợp lệ |
-| Đội bảo mật hoặc ứng phó | Tham gia khi có dấu hiệu lạm dụng, credential bị lộ hoặc rủi ro cao |
+| Task or service owner | Explain needs, dependencies, and operational impact |
+| Resource or permission owner | Confirm appropriate access scope |
+| Manager or sponsor | Confirm work relationship, position, and duration |
+| IAM/PAM or platform team | Analyze effective permissions, grant and revocation mechanics |
+| Change implementer | Apply exact accepted changes |
+| Outcome verifier | Test actual permissions and legitimate tasks |
+| Security or response team | Engage upon abuse indicators, leaked credentials, or high risk |
 
-Một người có thể đảm nhiệm nhiều vai trò theo quy mô tổ chức. Với quyền nhạy cảm, cần áp dụng mức xem xét độc lập phù hợp.
+One person may wear multiple hats depending on organization size. For sensitive permissions, apply appropriate independent review.
 
-Không nên để một người chỉ dựa vào tên role rồi chấp nhận hàng loạt. Người xác nhận nhu cầu cần đủ ngữ cảnh, còn phân tích kỹ thuật phải giải thích được role thực sự cho phép những gì.
+Do not let anyone bulk-approve solely from role names. Need confirmers require context, while technical analysis must explain what the role actually allows.
 
-## 6. Chuẩn bị một đợt review có bằng chứng
+## 6. Preparing an Evidence-Backed Review Cycle
 
-### 6.1. Xác định phạm vi và mốc dữ liệu
+### 6.1. Define Scope and Data Snapshot
 
-Cần nêu:
+Specify:
 
-- Những hệ thống, môi trường và loại danh tính được bao phủ.
-- Thời điểm chụp trạng thái cấp quyền.
-- Nguồn và khoảng thời gian quan sát sử dụng.
-- Những hành động hoặc đường truy cập chưa có dữ liệu.
-- Người chịu trách nhiệm và thời hạn của đợt review.
+- Covered systems, environments, and identity types.
+- Timestamp of the entitlement snapshot.
+- Usage observation sources and time range.
+- Actions or access paths lacking telemetry.
+- Accountable owners and review deadline.
 
-Trong môi trường thay đổi nhanh, kết quả có thể không còn đúng nếu role hoặc tài nguyên thay đổi giữa lúc phân tích và áp dụng. Cần nhận diện sai lệch và xác nhận lại thay đổi liên quan.
+In fast-changing environments, findings can go stale if roles or resources change between analysis and remediation. Detect drift and re-verify affected changes.
 
-### 6.2. Thu thập thông tin tối thiểu cần thiết
+### 6.2. Collect Minimum Required Information
 
-| Nhóm bằng chứng | Nội dung |
+| Evidence group | Contents |
 | --- | --- |
-| Danh tính | Loại chủ thể, trạng thái, chủ sở hữu, người bảo trợ |
-| Cấp quyền | Role, nhóm, scope, điều kiện, thời hạn và nguồn cấp |
-| Công việc | Nhiệm vụ, tài nguyên, lịch chạy, đợt thay đổi hoặc tình huống phục hồi |
-| Sử dụng | Hành động, tài nguyên, phiên, kết quả, nguồn audit |
-| Credential | Loại, vòng đời, đường phân phối, bên phụ thuộc |
-| Thay đổi | Lịch sử chuyển vị trí, tạo role, mở rộng scope hoặc ngoại lệ |
-| Thu hồi | Khả năng chặn cấp mới, xử lý credential và phiên đang tồn tại |
+| Identity | Subject type, status, owner, sponsor |
+| Grants | Roles, groups, scope, conditions, duration, and grant source |
+| Work | Tasks, resources, schedules, change windows, or recovery scenarios |
+| Usage | Actions, resources, sessions, results, audit sources |
+| Credentials | Type, lifecycle, distribution path, dependents |
+| Changes | History of transfers, role creations, scope expansions, or exceptions |
+| Revocation | Ability to block new grants, handle existing credentials and sessions |
 
-Không đưa mật khẩu, token hoặc khóa riêng vào hồ sơ review. Thông tin về credential nên dùng định danh tham chiếu và dữ liệu vòng đời phù hợp.
+Do not include passwords, tokens, or private keys in review records. Credential info should use reference IDs and relevant lifecycle metadata.
 
-### 6.3. Đánh dấu độ tin cậy của kết luận
+### 6.3. Mark Conclusion Confidence
 
-Có thể phân biệt:
+Distinguish:
 
-- Đã có nhu cầu và bằng chứng đủ rõ.
-- Có dấu hiệu dư nhưng cần xác nhận chủ sở hữu.
-- Không đủ dữ liệu sử dụng.
-- Có phụ thuộc chưa rõ.
-- Có rủi ro cần xử lý khẩn cấp theo quy trình sự cố.
+- Clear need and evidence.
+- Signs of excess requiring owner confirmation.
+- Insufficient usage data.
+- Unclear dependencies.
+- High risk needing urgent incident handling.
 
-Cách phân loại này giúp tránh biến sự thiếu thông tin thành một kết luận chắc chắn.
+This classification prevents turning missing information into false certainty.
 
-## 7. Ưu tiên quyền nào trước?
+## 7. Which Permissions to Prioritize First?
 
-Có thể ưu tiên theo kết hợp của khả năng gây tác động, đường bị lạm dụng và mức thiếu kiểm soát.
+Prioritize by combining potential impact, abuse paths, and lack of controls.
 
-Những nhóm thường cần được xem xét sớm:
+Groups typically needing early review:
 
-- Quyền quản lý IAM, cấp role hoặc thay quan hệ tin cậy.
-- Quyền quản trị rộng trên production.
-- Quyền đọc bí mật dùng chung hoặc quản lý credential của principal khác.
-- Quyền thay audit, bản sao lưu hoặc cơ chế phục hồi.
-- Tài khoản không có chủ sở hữu hoặc thuộc người đã hết quan hệ công việc.
-- Credential dài hạn được dùng chung.
-- Role phát hành mà workload không được tin cậy cũng có thể nhận.
-- Quyền tạm thời đã quá điều kiện hoặc thời hạn được chấp nhận.
+- Permissions managing IAM, granting roles, or altering trust relationships.
+- Broad admin rights in production.
+- Reading shared secrets or managing other principals' credentials.
+- Modifying audits, backups, or recovery mechanisms.
+- Unowned accounts or accounts of departed personnel.
+- Shared long-lived credentials.
+- Release roles assumable by untrusted workloads.
+- Temporary permissions past accepted conditions or durations.
 
-Đây là cách ưu tiên phân tích, không phải quy tắc xóa tự động mọi quyền trong các nhóm này.
+This is an analysis prioritization guide, not a rule to blindly delete everything in these categories.
 
-Nếu có dấu hiệu đang bị lạm dụng, không nên chờ hết một đợt review định kỳ. Cần chuyển sang quy trình ứng phó, bảo toàn bằng chứng và hạn chế tác động theo mức khẩn cấp.
+If abuse indicators appear, do not wait for a periodic review cycle. Escalate to incident response, preserve evidence, and contain impact per urgency.
 
-## 8. Chọn quyết định: không chỉ giữ hoặc xóa
+## 8. Choosing Decisions: Beyond Keep or Delete
 
-| Quyết định | Khi phù hợp | Điều cần xác nhận |
+| Decision | When suitable | What to verify |
 | --- | --- | --- |
-| Giữ có lý do | Quyền đúng nhu cầu và giới hạn phù hợp | Chủ sở hữu, phạm vi và lần xem xét tiếp |
-| Thu hồi | Không còn nhu cầu hoặc chủ thể không còn được phép | Phụ thuộc, đường cấp khác và phiên còn hiệu lực |
-| Thu hẹp hành động | Có nhiệm vụ nhưng role cho nhiều khả năng hơn cần thiết | Tác vụ hợp lệ vẫn thực hiện được |
-| Thu hẹp tài nguyên | Quyền áp dụng quá nhiều môi trường hoặc đối tượng | Nguồn, đích và tài nguyên phụ thuộc đều được xét |
-| Giảm thời gian | Chỉ cần trong một nhiệm vụ hoặc khoảng thời gian | Cơ chế cấp, hết hạn, thu hồi và phiên |
-| Chuyển sang JIT/JEA | Nhu cầu có thể được đáp ứng bằng cấp theo tác vụ | Điều kiện kích hoạt và khả năng sửa chính ranh giới kiểm soát |
-| Tách danh tính | Một principal phục vụ nhiều mục đích hoặc chủ thể | Chuyển đổi credential, audit và trách nhiệm |
-| Ngoại lệ có thời hạn | Chưa thể thu hẹp ngay với lý do được chấp nhận | Biện pháp bù đắp, chủ sở hữu, hạn xử lý và quyết định gia hạn |
+| Keep with justification | Matches need with proper bounds | Owner, scope, and next review date |
+| Revoke | No longer needed or subject ineligible | Dependencies, other grant paths, and active sessions |
+| Narrow actions | Task exists while role allows more than needed | Legitimate tasks still succeed |
+| Narrow resources | Applies to too many environments or objects | Source, target, and dependent resources checked |
+| Reduce duration | Needed only for a task or interval | Grant, expiration, revocation, and session mechanics |
+| Move to JIT/JEA | Need can be served via task-based grants | Activation conditions and protection of control boundaries |
+| Separate identities | One principal serves multiple purposes or subjects | Credential migration, audit, and accountability |
+| Time-bounded exception | Cannot narrow immediately for valid reason | Compensating controls, owner, deadline, and renewal decision |
 
-### JIT không xóa mọi rủi ro của quyền rộng
+### JIT Does Not Erase All Broad-Permission Risks
 
-Nếu tài khoản luôn có thể tự nhận lại role quản trị rộng, việc role có thời hạn chưa chắc giới hạn đủ khả năng sử dụng.
+If an account can always self-activate a broad admin role, role expiration may not sufficiently constrain usage.
 
-Cần xem cả quyền đủ điều kiện kích hoạt, điều kiện phê duyệt và những quyền có thể tạo ra trong lúc role còn hiệu lực.
+Examine eligibility to activate, approval conditions, and permissions that can be created while the role is active.
 
-### JEA cần giới hạn thực chất
+### JEA Needs Substantive Limits
 
-Một công cụ tác vụ hẹp nhưng cho sửa mã, đích hoặc tham số thực thi tùy ý có thể vẫn tạo quyền rộng. Chuyển quyền sang một công cụ như vậy chưa phải thu hẹp hiệu quả.
+A narrow task tool allowing arbitrary edits to code, targets, or execution arguments can still grant broad privileges. Migrating permissions to such a tool is not effective narrowing.
 
-## 9. Ví dụ xuyên suốt: quyền dư của một pipeline
+## 9. End-to-End Example: A Pipeline's Excessive Permissions
 
-Một pipeline của ứng dụng A có role với các khả năng:
+A pipeline for application A holds a role with capabilities to:
 
-- Cập nhật dịch vụ A trên production.
-- Sửa tài nguyên của các ứng dụng khác.
-- Đọc nhiều bí mật không phục vụ triển khai A.
-- Quản lý một số binding IAM.
-- Thay cấu hình audit.
+- Update service A in production.
+- Modify resources of other applications.
+- Read many secrets unrelated to deploying A.
+- Manage several IAM bindings.
+- Change audit configurations.
 
-Chủ sở hữu xác nhận pipeline chỉ cần phát hành ứng dụng A. Dữ liệu sử dụng cho thấy các lần chạy gần đây tập trung vào triển khai A, nhưng không được dùng làm căn cứ duy nhất.
+The owner confirms the pipeline only needs to release application A. Usage data shows recent runs focused on deploying A, though it must not be used as sole basis.
 
-### Phân tích
+### Analysis
 
-| Khả năng | Nhu cầu đã xác nhận | Hướng xử lý |
+| Capability | Confirmed need | Handling direction |
 | --- | --- | --- |
-| Cập nhật dịch vụ A | Cần cho phát hành | Giữ với scope và điều kiện phù hợp |
-| Sửa ứng dụng khác | Không thuộc nhiệm vụ | Loại khỏi quyền của pipeline A |
-| Đọc bí mật không liên quan | Không thuộc nhiệm vụ | Thu hẹp đường lấy bí mật và quyền ở đích |
-| Quản lý binding IAM | Không cần cho phát hành thông thường | Loại bỏ hoặc chuyển thành nhiệm vụ riêng nếu có nhu cầu hợp lệ |
-| Thay audit | Không thuộc nhiệm vụ | Loại khỏi role phát hành |
+| Update service A | Needed for release | Keep with matching scope and conditions |
+| Modify other apps | Not part of task | Remove from pipeline A's permissions |
+| Read unrelated secrets | Not part of task | Narrow secret-retrieval paths and target rights |
+| Manage IAM bindings | Unneeded for normal releases | Remove or move to separate task if valid need exists |
+| Change audit | Not part of task | Remove from release role |
 
-Trước khi đổi, cần kiểm tra role có được workload khác dùng không. Nếu có, không nên sửa role dùng chung theo cách làm hỏng các nhiệm vụ hợp lệ của bên khác.
+Before editing, check whether other workloads use the role. If so, avoid changing a shared role in ways that break others' legitimate tasks.
 
-Một phương án là tạo hoặc sử dụng tập quyền hẹp cho pipeline A, chuyển đúng binding, xác nhận hoạt động rồi thu hồi binding rộng cũ.
+One approach is creating or adopting a narrow permission set for pipeline A, moving the exact binding, verifying operation, then revoking the old broad binding.
 
-### Hồ sơ quyết định minh họa
+### Illustrative Decision Record
 
-Đây là **mô tả hồ sơ review, không phải cấu hình của một công cụ**:
+This is a **review record description, not a specific tool configuration**:
 
 ```yaml
 review_item:
@@ -279,197 +279,197 @@ completion:
   session_and_credential_handling: required
 ```
 
-Hồ sơ nên tham chiếu bằng chứng được bảo vệ thay vì sao chép credential hoặc toàn bộ dữ liệu nhạy cảm vào quyết định.
+Records should reference protected evidence rather than copying credentials or full sensitive data into decisions.
 
-## 10. Thu hồi có kiểm soát
+## 10. Controlled Revocation
 
-Một thay đổi quyền cần có mục tiêu cụ thể, ví dụ:
+A permission change needs a concrete target, for example:
 
-> Pipeline A không còn khả năng quản trị tài nguyên ngoài ứng dụng A, không còn quản lý IAM hoặc audit từ role phát hành.
+> Pipeline A can no longer administer resources outside app A, nor manage IAM or audits from its release role.
 
-Từ đó lập kế hoạch:
+From there, build the plan:
 
-1. Xác định đúng binding, role, nhóm hoặc policy cần đổi.
-2. Kiểm tra bên phụ thuộc và phạm vi ảnh hưởng.
-3. Chuẩn bị quyền thay thế nếu vẫn có nhiệm vụ hợp lệ.
-4. Xác định thời điểm, người thực hiện và cách xác nhận.
-5. Áp dụng thay đổi qua luồng được kiểm soát.
-6. Xử lý credential hoặc phiên còn mang quyền cũ theo cơ chế nền tảng.
-7. Kiểm tra khả năng cần giữ và khả năng cần loại bỏ.
-8. Ghi kết quả, ngoại lệ và công việc còn lại.
+1. Identify exact bindings, roles, groups, or policies to alter.
+2. Check dependents and blast radius.
+3. Prepare replacement permissions if legitimate tasks remain.
+4. Define timing, implementer, and verification steps.
+5. Apply changes through controlled workflows.
+6. Handle credentials or sessions still carrying old permissions per platform mechanics.
+7. Verify capabilities to retain and capabilities to remove.
+8. Log outcomes, exceptions, and remaining tasks.
 
-### Phương án khôi phục không nên mở lại quyền rộng vô thời hạn
+### Rollback Plans Must Not Reopen Broad Access Indefinitely
 
-Nếu có lỗi do thiếu quyền thực sự cần, cần xác định hành động và resource còn thiếu để bổ sung phù hợp.
+If an error occurs due to a genuinely needed missing permission, identify the missing action and resource to add appropriately.
 
-Trong tình huống phải khôi phục quyền cũ để duy trì dịch vụ, nên ghi rõ lý do, phạm vi, thời hạn và hướng xử lý tiếp theo. Nếu mỗi lỗi đều dẫn tới cấp lại quản trị toàn hệ thống vĩnh viễn, review sẽ không tạo giảm quyền bền vững.
+When reverting old permissions to maintain service, record reason, scope, duration, and follow-up actions. If every error permanently restores system-wide admin, reviews yield no lasting reduction.
 
-### Không thay đổi cấu hình dùng chung mà chưa hiểu tác động
+### Do Not Change Shared Configs Without Understanding Impact
 
-Sửa một role, nhóm hoặc chính sách dùng chung có thể ảnh hưởng nhiều chủ thể. Cần kiểm tra ai đang dùng và liệu họ có cùng nhu cầu hay không.
+Modifying a shared role, group, or policy can affect many subjects. Check who uses it and whether they share identical needs.
 
-Thu hẹp một binding cụ thể hoặc tách nhiệm vụ có thể phù hợp hơn việc thay định nghĩa chung cho tất cả.
+Narrowing a specific binding or splitting tasks may be better than altering a shared definition for everyone.
 
-## 11. Credential, phiên và quyền phát sinh sau thu hồi
+## 11. Credentials, Sessions, and Post-Revocation Derived Permissions
 
-Cần phân biệt bốn lớp:
+Distinguish four layers:
 
 ```text
-Quyền được cấp / điều kiện nhận quyền
+Granted permissions / eligibility conditions
                   |
                   v
-Credential đã phát hành hoặc đã lấy
+Issued or retrieved credentials
                   |
                   v
-Phiên / kết nối đang hoạt động
+Active sessions / connections
                   |
                   v
-Quyền, credential hoặc cấu hình mới đã tạo trước đó
+Previously created permissions, credentials, or configs
 ```
 
-Xử lý lớp đầu không tự bảo đảm mọi lớp sau đã hết hiệu lực.
+Handling the first layer does not ensure subsequent layers have lost validity.
 
-Ví dụ:
+For example:
 
-- Xóa thành viên nhóm có thể không vô hiệu hóa ngay một token đã phát hành.
-- Chặn lấy bí mật từ vault không thu hồi bản sao credential đã lấy.
-- Đổi mật khẩu có thể không kết thúc phiên hiện tại.
-- Thu hồi role ban đầu không xóa principal hoặc khóa đã được tạo bằng role đó.
-- Vô hiệu hóa danh tính nguồn có thể không xử lý mọi phiên ở hệ thống đích.
+- Removing group membership may not immediately invalidate an issued token.
+- Blocking vault secret retrieval does not revoke already-copied credentials.
+- Changing a password may not close current sessions.
+- Revoking an initial role does not delete principals or keys created using that role.
+- Disabling a source identity may not handle all sessions on target systems.
 
-Hành vi cụ thể phụ thuộc nền tảng và cơ chế xác thực. Kế hoạch cần xác định cách chặn cấp mới, xử lý quyền đã cấp và xác nhận kết quả.
+Exact behavior depends on platform and authentication mechanisms. Plans must specify blocking new grants, handling existing grants, and confirming outcomes.
 
-Với credential bị nghi lộ, ngoài giảm quyền còn cần xử lý sự cố, luân chuyển hoặc thu hồi phù hợp. Không nên coi review là thay thế cho điều tra các tác động đã phát sinh.
+For suspected leaked credentials, beyond reducing permissions, conduct incident response, rotation, or proper revocation. Never treat review as a substitute for investigating effects already caused.
 
-## 12. Xác minh thế nào mới được coi là đã xử lý?
+## 12. When Is Remediation Considered Complete?
 
-Một quyết định “thu hồi” trong hồ sơ chưa chứng minh quyền đã mất ở hệ thống đích.
+A "revoked" decision in a record does not prove permissions are gone at target systems.
 
-Cần xác nhận ba nhóm:
+Confirm three areas:
 
-| Nhóm xác nhận | Câu hỏi |
+| Confirmation area | Question |
 | --- | --- |
-| Thay đổi được áp dụng | Đúng binding, role, nhóm hoặc policy đã được xử lý chưa? |
-| Khả năng hiệu lực | Chủ thể còn đường khác để làm điều cần loại bỏ không? |
-| Công việc hợp lệ | Nhiệm vụ cần giữ có hoạt động đúng với quyền mới không? |
+| Change applied | Were the exact bindings, roles, groups, or policies updated? |
+| Effective capability | Does the subject retain other paths to perform the removed action? |
+| Legitimate work | Do retained tasks operate properly under new permissions? |
 
-Ví dụ cho pipeline A:
+Example for pipeline A:
 
-- Phát hành A qua luồng được chấp nhận vẫn hoạt động.
-- Không còn quyền thay tài nguyên B theo mục tiêu thiết kế.
-- Không còn quyền quản lý IAM hoặc audit từ danh tính phát hành.
-- Không còn credential hoặc phiên cũ tiếp tục cho quyền rộng ngoài chính sách.
-- Nguồn audit đủ để đối chiếu những kết luận này.
+- Releasing A via approved workflow still works.
+- No longer holds rights to modify resource B per design goal.
+- No longer holds rights to manage IAM or audits from release identity.
+- No legacy credentials or sessions continue granting broad out-of-policy access.
+- Audit sources suffice to substantiate these conclusions.
 
-Cách xác nhận phải phù hợp với hệ thống và mức tác động. Không cần thực hiện một thao tác phá hủy trên production để chứng minh nó bị cấm; có thể dùng cơ chế đánh giá quyền hoặc môi trường xác nhận phù hợp nếu nền tảng hỗ trợ.
+Verification methods must fit the system and impact level. No need to run destructive actions in production to prove they are forbidden; use policy evaluation tools or appropriate test environments if supported.
 
-Nếu còn khoảng trống dữ liệu hoặc quyền đang chờ hết hạn theo cơ chế nền tảng, cần ghi trạng thái đó. Không nên đóng mục review chỉ vì lệnh cập nhật chính sách đã trả thành công.
+If telemetry gaps remain or permissions are awaiting platform expiration, record that status. Do not close review items merely because a policy update command returned success.
 
-## 13. Quản lý ngoại lệ và nhu cầu hiếm gặp
+## 13. Managing Exceptions and Rare Needs
 
-Một ngoại lệ nên có:
+An exception should specify:
 
-- Quyền và scope chưa thu hẹp được.
-- Nhu cầu hoặc hạn chế kỹ thuật cụ thể.
-- Chủ sở hữu chịu trách nhiệm.
-- Rủi ro còn lại và quyết định chấp nhận theo thẩm quyền.
-- Biện pháp bù đắp.
-- Thời hạn và điều kiện xem xét lại.
-- Công việc cần hoàn thành để kết thúc ngoại lệ.
+- Permissions and scope not yet narrowed.
+- Specific business need or technical constraint.
+- Accountable owner.
+- Residual risk and authorized acceptance decision.
+- Compensating controls.
+- Expiration and re-review conditions.
+- Work needed to retire the exception.
 
-Biện pháp bù đắp có thể gồm thời gian truy cập ngắn hơn, cảnh báo, hạn chế ngữ cảnh, giám sát hoặc quy trình tác vụ riêng. Chúng không nên được mô tả là đã loại bỏ quyền dư nếu quyền rộng vẫn tồn tại.
+Compensating controls can include shorter access windows, alerts, context limits, monitoring, or dedicated task procedures. They must not be described as having removed excessive permissions while broad access still exists.
 
-Đối với phục hồi và công việc hiếm gặp, có thể giữ một đường nhận quyền được kiểm soát thay vì giữ đặc quyền thường trực. Cần xác nhận đường đó khả dụng trong tình huống mà nó được thiết kế phục vụ.
+For recovery and rare work, keep a controlled activation path rather than permanent privileges. Confirm that path works in the scenarios it was built for.
 
-Không đặt thời hạn lưu log hoặc ngưỡng “không dùng bao lâu thì xóa” như quy tắc chung cho mọi hệ thống. Các giá trị phải dựa trên công việc, chu kỳ, mức rủi ro và yêu cầu áp dụng.
+Do not set generic log retention or "delete if unused for N days" rules across all systems. Thresholds must reflect work cycles, risk levels, and applicable requirements.
 
-## 14. Bằng chứng và chỉ số theo dõi
+## 14. Evidence and Tracking Metrics
 
-### Bằng chứng của một mục review
+### Evidence of a Review Item
 
-Nên liên kết được:
+Should connect:
 
-1. Trạng thái quyền trước thay đổi.
-2. Nhu cầu được xác nhận và nguồn dữ liệu sử dụng.
-3. Giới hạn quan sát hoặc phụ thuộc chưa rõ.
-4. Người quyết định, lý do và thời điểm.
-5. Thay đổi được áp dụng.
-6. Kết quả xác minh ở đích.
-7. Ngoại lệ hoặc việc còn lại.
+1. Permission state prior to change.
+2. Confirmed need and usage data sources.
+3. Observation limits or unclear dependencies.
+4. Decision-maker, rationale, and timestamp.
+5. Applied change.
+6. Verification result at target.
+7. Exceptions or remaining tasks.
 
-Bằng chứng cần được bảo vệ khỏi sửa hoặc xóa trái phép, đồng thời giới hạn người xem vì có thể tiết lộ cấu trúc quyền và tài nguyên nhạy cảm.
+Protect evidence against unauthorized edits or deletion while restricting viewers, since it can reveal permission structures and sensitive resources.
 
-### Chỉ số không nên chỉ đếm số nút “đã duyệt”
+### Metrics Should Not Count "Approved" Clicks Alone
 
-Các chỉ số hữu ích có thể gồm:
+Useful metrics may include:
 
-- Tỷ lệ chủ thể trong phạm vi đã được review với bằng chứng đủ.
-- Số phát hiện đã có quyết định nhưng chưa áp dụng.
-- Số phát hiện đã áp dụng nhưng chưa xác minh.
-- Số ngoại lệ quá thời hạn.
-- Thời gian từ khi xác nhận quyền dư đến khi xử lý và xác minh.
-- Số đường quyền rộng tái xuất hiện sau khi đã xử lý.
+- Percentage of in-scope subjects reviewed with sufficient evidence.
+- Findings decided yet unapplied.
+- Findings applied yet unverified.
+- Overdue exceptions.
+- Time from confirming excess to remediation and verification.
+- Re-emerged broad permission paths after remediation.
 
-Cần định nghĩa đơn vị đo nhất quán. Đếm role, binding, capability và danh tính lẫn nhau có thể tạo tỷ lệ gây hiểu nhầm.
+Define consistent measurement units. Mixing counts of roles, bindings, capabilities, and identities can distort ratios.
 
-Ví dụ, trong một đợt có **12 phát hiện đã xác nhận cần giảm quyền**:
+For example, in a cycle with **12 confirmed findings needing reduction**:
 
-- 5 phát hiện được thu hồi và xác minh.
-- 4 phát hiện được thu hẹp hoặc chuyển sang cơ chế theo nhiệm vụ, đã xác minh.
-- 3 phát hiện còn ngoại lệ hoặc chờ xử lý.
+- 5 findings revoked and verified.
+- 4 findings narrowed or moved to task-based mechanisms, verified.
+- 3 findings remain exempted or pending.
 
-Tỷ lệ xử lý đã xác minh của tập phát hiện đó là **9/12 = 75%**. Không nên tính ba ngoại lệ thành đã loại bỏ quyền dư chỉ vì đã có người chấp nhận.
+The verified remediation rate of that set is **9/12 = 75%**. Do not count the three exceptions as eliminated excessive permissions just because someone approved them.
 
-Tỷ lệ này không đo mức giảm rủi ro tổng thể: một phát hiện quản trị toàn tổ chức có thể quan trọng hơn nhiều phát hiện phạm vi nhỏ.
+This rate does not measure overall risk reduction: one organization-wide admin finding can outweigh many small-scope findings.
 
-## 15. Duy trì kết quả sau đợt review
+## 15. Sustaining Results After Review Cycles
 
-Quyền có thể tăng trở lại khi:
+Permissions can creep back when:
 
-- Người dùng đổi vị trí nhưng giữ quyền cũ.
-- Pipeline hoặc ứng dụng mới dùng role có sẵn quá rộng.
-- Sự cố dẫn tới quyền tạm thời không được thu hồi.
-- Nhãn, nhóm hoặc phạm vi cha thay đổi.
-- Một role dùng chung được bổ sung khả năng mới.
-- Tài nguyên mới tự nằm trong phạm vi wildcard hoặc kế thừa.
+- Users change roles while keeping old permissions.
+- New pipelines or apps reuse existing overly broad roles.
+- Incidents leave temporary permissions unrevoked.
+- Labels, groups, or parent scopes change.
+- Shared roles gain new capabilities.
+- New resources automatically fall under wildcards or inheritance.
 
-Vì vậy, ngoài review theo lịch còn cần xem xét theo sự kiện như chuyển vị trí, kết thúc dự án, đổi chủ sở hữu, thay role hoặc thay quan hệ tin cậy.
+Therefore, beyond scheduled reviews, run event-driven reviews for role transfers, project completions, ownership changes, role updates, or trust-relationship edits.
 
-Có thể tự động hóa việc tập hợp dữ liệu, phát hiện thay đổi và nhắc xử lý. Quyết định tự động cần dựa trên quy tắc đủ rõ và được chấp nhận; không nên biến dữ liệu “last used” thiếu ngữ cảnh thành cơ chế xóa quyền hàng loạt.
+Data gathering, drift detection, and follow-up reminders can be automated. Automated decisions require clear, approved rules; never turn contextless "last used" fields into bulk permission-deletion engines.
 
-## 16. Tình huống tự đánh giá
+## 16. Self-Assessment Scenario
 
-Một tổ chức định thu hồi mọi quyền không có log sử dụng trong một khoảng quan sát. Danh sách gồm:
+An organization plans to revoke every permission lacking usage logs within an observation window. The list includes:
 
-- Quyền production cũ của người đã chuyển đội.
-- Quyền phục hồi khẩn cấp chưa từng dùng trong khoảng đó.
-- Role của job chạy theo chu kỳ dài hơn thời gian quan sát.
-- Một role không thấy dùng trực tiếp nhưng chủ thể có thể nhận role khác.
-- Credential lấy từ vault trước đây vẫn còn hiệu lực ở đích.
+- Old production permissions of someone who switched teams.
+- Emergency recovery permissions unused during that interval.
+- Role of a job running on cycles longer than the observation window.
+- A role unused directly while the subject can assume another role.
+- Credentials fetched earlier from vault that remain valid at targets.
 
-### Phân tích
+### Analysis
 
-**Người đã chuyển đội:** cần xác nhận nhu cầu hiện tại; quyền cũ có thể đã dư nhưng vẫn phải xử lý đúng binding, credential và phiên.
+**Team switcher:** confirm current need; old permissions may be excessive yet still require proper handling of bindings, credentials, and sessions.
 
-**Quyền phục hồi:** thiếu sử dụng không chứng minh không cần; cần đánh giá đường khẩn cấp, chủ sở hữu và điều kiện kích hoạt.
+**Recovery permissions:** lack of usage does not prove lack of need; evaluate emergency path, owner, and activation conditions.
 
-**Job theo chu kỳ dài:** khoảng quan sát chưa đủ đại diện; cần lịch công việc và bằng chứng bổ sung.
+**Long-cycle job:** observation window is unrepresentative; examine job schedule and supplementary evidence.
 
-**Đường nhận role khác:** không thể chỉ dựa vào thống kê role trực tiếp; cần phân tích quan hệ tin cậy và principal đích.
+**Path to assume another role:** cannot rely purely on direct-role stats; analyze trust relationships and target principals.
 
-**Credential đã lấy:** thu hồi quyền truy cập vault không tự thu hồi quyền sử dụng credential ở đích.
+**Retrieved credentials:** revoking vault access does not revoke credential validity at targets.
 
-### Hướng xử lý
+### Handling Direction
 
-Phân nhóm theo mức chắc chắn và rủi ro, xác nhận nhu cầu với chủ sở hữu, chọn giữ, thu hẹp, chuyển sang quyền theo nhiệm vụ hoặc thu hồi. Mỗi thay đổi cần có kết quả xác minh và ngoại lệ rõ ràng.
+Group by confidence and risk, confirm needs with owners, and decide to keep, narrow, move to task-based access, or revoke. Every change needs verification results and explicit exceptions.
 
-Kết quả review có chất lượng phải giải thích được vì sao quyền được giữ hoặc thay đổi, thay vì chỉ dựa vào một trường dữ liệu.
+High-quality review outcomes explain why permissions were kept or changed, rather than relying on a single data field.
 
-## 17. Những điểm cần ghi nhớ
+## 17. Key Takeaways
 
-- Quyền dư là quyền vượt nhu cầu về hành động, tài nguyên, thời gian hoặc điều kiện; không đồng nghĩa mọi quyền chưa thấy dùng.
-- Review cần kết hợp nhiệm vụ, quyền hiệu lực, bằng chứng sử dụng và giới hạn quan sát.
-- Phải xem cả kế thừa, nhóm, điều kiện nhận role và đặc quyền gián tiếp.
-- Biện pháp có thể là thu hồi, thu hẹp, tách danh tính hoặc chuyển sang JIT/JEA; không chỉ giữ hay xóa.
-- Credential và phiên có vòng đời riêng. Quyết định thu hồi chưa đủ nếu quyền vẫn dùng được ở đích.
-- Chỉ coi một phát hiện đã xử lý khi **thay đổi được áp dụng, quyền thực tế phù hợp và tác vụ hợp lệ được xác nhận**.
+- Excessive permissions exceed need in action, resource, time, or condition; they are not synonymous with every unobserved permission.
+- Reviews must combine tasks, effective permissions, usage evidence, and observation limits.
+- Account for inheritance, groups, role eligibility, and indirect privileges.
+- Actions include revocation, narrowing, identity separation, or migrating to JIT/JEA—not solely keep or delete.
+- Credentials and sessions have separate lifecycles. A revocation decision is incomplete if permissions remain usable at targets.
+- Consider a finding closed only when **changes are applied, actual permissions align, and legitimate tasks are verified**.

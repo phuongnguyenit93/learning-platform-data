@@ -1,119 +1,119 @@
-# Chặn client trong ứng phó sự cố HMAC Request Authentication
+# Blocking a client in HMAC Request Authentication incident response
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong hệ thống xác thực HTTP request bằng **HMAC (Hash-based Message Authentication Code)**, mỗi client sử dụng một shared secret để ký canonical request theo hợp đồng đã thống nhất. Canonical request có thể bao gồm HTTP method, URI, những header được chọn, timestamp, nonce và digest của body. Server kiểm tra chữ ký để xác định request có được ký bằng secret tương ứng và các thành phần đã ký có bị sửa đổi hay không. Timestamp và nonce giúp giới hạn replay; cơ chế phân quyền vẫn phải được thực hiện riêng sau bước xác thực.
+In an HTTP request authentication system using **HMAC (Hash-based Message Authentication Code)**, each client uses a shared secret to sign a canonical request according to an agreed contract. The canonical request may include the HTTP method, URI, selected headers, timestamp, nonce, and a body digest. The server verifies the signature to confirm the request was signed with the corresponding secret and that the signed components were not modified. Timestamps and nonces bound replay; authorization policies must still execute separately after the authentication step.
 
-Khi một secret bị lộ hoặc một client có hành vi nguy hiểm, đội vận hành cần khả năng **chặn client** để ngăn request mới gây tác động đến hệ thống. Đây là thao tác ứng phó sự cố có phạm vi, thời hạn và cơ chế khôi phục rõ ràng, không đơn thuần là thêm địa chỉ IP vào danh sách cấm.
+When a secret leaks or a client exhibits dangerous behavior, operations needs the ability to **block a client** to prevent new requests from impacting the system. This is an incident response action with an explicit scope, duration, and recovery mechanism—not simply adding an IP address to a blocklist.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt chặn client, thu hồi khóa HMAC, giới hạn tốc độ và từ chối một thao tác nghiệp vụ.
-- Nhận diện tín hiệu đủ tin cậy để chặn, đồng thời tránh chặn nhầm do giả mạo client ID hoặc lỗi canonicalization.
-- Thiết kế điểm thực thi chính sách chặn trên gateway, Spring Security và dịch vụ xác thực.
-- Thực hiện quy trình phát hiện, cô lập, kiểm tra hiệu lực, cấp lại credential và mở chặn.
-- Kiểm thử hành vi trên nhiều instance, proxy/gateway và trong giai đoạn key rotation.
+- Distinguish client blocking, HMAC key revocation, rate limiting, and rejecting a business operation.
+- Identify reliable signals for blocking while avoiding false blocks caused by spoofed client IDs or canonicalization bugs.
+- Design enforcement points for block policies across gateways, Spring Security, and authentication services.
+- Execute the workflow of detection, isolation, effectiveness verification, credential re-issuance, and unblocking.
+- Test behavior across multiple instances, proxies/gateways, and during key rotation windows.
 
-**Tình huống xuyên suốt:** Client tích hợp tên giả định **partner-demo** ký các request bằng HMAC-SHA256. Hệ thống phát hiện nhiều request đã ký hợp lệ đang gọi một API nhạy cảm ngoài mức sử dụng thông thường. Đội ứng phó phải xác minh nguồn tín hiệu, hạn chế tác động, điều tra khả năng lộ secret, rồi quyết định chặn theo client, theo key hoặc theo endpoint.
+**Running scenario:** An integrating client hypothetically named **partner-demo** signs requests with HMAC-SHA256. The system detects numerous validly signed requests calling a sensitive API beyond normal usage patterns. Responders must verify the signal source, contain impact, investigate potential secret exposure, and decide whether to block by client, by key, or by endpoint.
 
-## 2. "Chặn client" có thể có nhiều nghĩa
+## 2. "Blocking a client" can mean several things
 
-Một client có thể sở hữu nhiều khóa đang hoạt động để phục vụ key rotation; nhiều client có thể đi ra cùng một NAT/proxy; một client có thể được phép gọi nhiều API khác nhau. Vì vậy **đối tượng chặn** phải được biểu diễn rõ ràng.
+One client may hold multiple active keys for key rotation; multiple clients may egress through the same NAT/proxy; one client may be permitted to call multiple different APIs. Therefore, the **blocking target** must be represented explicitly.
 
-| Biện pháp | Đối tượng bị ảnh hưởng | Trường hợp phù hợp | Giới hạn cần nhớ |
+| Measure | Affected target | Suitable scenario | Limitations to remember |
 | --- | --- | --- | --- |
-| **Thu hồi key HMAC** | Một `keyId` hoặc phiên bản secret | Key đã lộ hoặc cần ngừng sử dụng khẩn cấp | Nếu client có key khác còn hợp lệ, client có thể vẫn gửi request |
-| **Chặn client ID** | Toàn bộ credential thuộc một danh tính client đã xác thực | Client bị chiếm quyền, mất khả năng kiểm soát hoặc phải tạm đình chỉ | Ảnh hưởng toàn bộ luồng tích hợp của client đó |
-| **Chặn route/quyền** | Một nhóm API hoặc hành động nhất định | Chỉ một chức năng bị lạm dụng, cần giảm phạm vi ảnh hưởng | Không thay thế việc thu hồi key bị lộ |
-| **Rate limit / quota** | Client đã xác thực, IP, mạng hoặc route | Tăng tải bất thường, nghi ngờ bot hoặc DoS | Chỉ làm chậm, không chắc chắn ngăn được request có hại |
-| **WAF/network block** | IP/CIDR/ASN hoặc dấu hiệu lớp mạng | Flood từ nguồn mạng đã được xác minh | IP có thể dùng chung, thay đổi hoặc bị giả mạo trong header |
+| **Revoke HMAC key** | A single `keyId` or secret version | Key leaked or requires emergency retirement | If the client has another valid key, the client can still send requests |
+| **Block client ID** | All credentials belonging to an authenticated client identity | Client hijacked, out of control, or must be temporarily suspended | Impacts all integration flows for that client |
+| **Block route/permission** | A specific API group or action | Only one function is abused; need to minimize blast radius | Does not substitute for revoking an exposed key |
+| **Rate limit / quota** | Authenticated client, IP, network, or route | Unusual load surge, suspected bot or DoS | Only throttles; does not reliably stop malicious requests |
+| **WAF/network block** | IP/CIDR/ASN or network-layer signature | Flood from verified network source | IPs can be shared, dynamic, or spoofed in headers |
 
-Ví dụ, nếu secret của **partner-demo** bị rò rỉ, việc chặn IP máy chủ tích hợp cũ chưa đủ: kẻ tấn công có thể ký request từ IP khác. Cần **thu hồi key bị lộ**; tùy mức độ chắc chắn và ảnh hưởng, chặn luôn client cho đến khi xác minh được chủ sở hữu và cấp lại credential. Ngược lại, nếu chỉ có một endpoint bị gọi quá nhanh nhưng chữ ký vẫn hợp lệ, rate limit hoặc giới hạn quyền tại endpoint có thể là biện pháp tạm thời phù hợp hơn.
+For example, if **partner-demo**'s secret leaked, blocking the old integration server's IP is insufficient: an attacker can sign requests from a different IP. You must **revoke the exposed key**; depending on certainty and impact, block the client as well until ownership is verified and credentials are reissued. Conversely, if only one endpoint is called too fast with valid signatures, rate limiting or restricting permissions on that endpoint may be a more proportional temporary measure.
 
-Nên định nghĩa các trạng thái độc lập:
+Define independent statuses:
 
-- **Credential**: active, rotating, revoked. Một key đã revoked không được chấp nhận lại chỉ vì client được mở chặn.
-- **Client**: active, temporarily blocked, suspended. Chính sách client có thể phủ lên mọi key của client đó.
-- **Access policy**: quyền đối với route, method hoặc hành động. Đây là **phân quyền**, không phải kết quả xác minh HMAC.
+- **Credential**: active, rotating, revoked. A revoked key must never be re-accepted merely because the client is unblocked.
+- **Client**: active, temporarily blocked, suspended. Client policy can override all keys of that client.
+- **Access policy**: permissions for routes, methods, or actions. This is **authorization**, not HMAC verification outcome.
 
-## 3. Khi nào cần chặn và bằng chứng nào đủ mạnh?
+## 3. When to block and what evidence is strong enough?
 
-Một tỷ lệ lỗi chữ ký cao tự nó chưa chứng minh secret của client bị lộ. Lỗi có thể phát sinh do đồng hồ lệch, thay đổi URL ở reverse proxy, chuẩn hóa query không nhất quán, xử lý body khác nhau hoặc key rotation chưa đồng bộ.
+A high signature error rate alone does not prove a client's secret leaked. Errors can stem from clock skew, reverse proxy URL rewrites, inconsistent query normalization, differing body handling, or unsynchronized key rotation.
 
-| Tín hiệu | Cách kiểm tra | Hành động ban đầu có thể áp dụng |
+| Signal | How to verify | Possible initial action |
 | --- | --- | --- |
-| Có bằng chứng secret/key đã lộ, hoặc request độc hại với **HMAC hợp lệ** | Đối chiếu key ID đã xác thực, trace, hoạt động nghiệp vụ và thông tin từ chủ sở hữu | Thu hồi key khẩn cấp; chặn client nếu chưa khống chế được toàn bộ credential |
-| Nhiều request dùng lại cùng cặp timestamp/nonce và signature | Kiểm tra nonce store, retry từ gateway và khả năng lặp do gửi lại hợp lệ | Từ chối replay, giới hạn nguồn tấn công, điều tra; leo thang nếu xuất hiện tín hiệu chiếm quyền |
-| Nhiều HMAC sai nhưng header tự khai một client ID | Xác định key ID/client ID **chưa được xác thực**, kiểm tra địa chỉ nguồn tin cậy và lỗi canonical | Rate limit lớp mạng; **không tự động khóa chủ sở hữu client ID bị khai báo** |
-| Request hợp lệ nhưng gọi API ngoài quyền được cấp | Kiểm tra quyền gắn với principal, thay đổi cấu hình và nhật ký `403` | Từ chối theo authorization; đánh giá có cần tạm đình chỉ client hay không |
-| Chữ ký sai hàng loạt sau thay đổi gateway | So canonical input ở hai đầu, host/path/query, encoding, body digest, clock skew | Khôi phục hoặc sửa cấu hình proxy; tránh quy kết nhầm là sự cố client |
+| Evidence secret/key leaked, or malicious requests with **valid HMAC** | Correlate authenticated key ID, traces, business activity, and owner confirmation | Emergency key revocation; block client if full credential scope is uncontained |
+| Many requests reusing the same timestamp/nonce and signature | Check nonce store, gateway retries, and valid retransmission possibilities | Reject replays, throttle attack source, investigate; escalate if compromise signals appear |
+| Many invalid HMACs self-declaring a client ID in headers | Treat key ID/client ID as **unauthenticated**, check trusted source address and canonical errors | Network-layer rate limit; **do not automatically lock the declared client ID's owner** |
+| Valid request calling APIs beyond granted permissions | Inspect principal permissions, config changes, and `403` logs | Reject at authorization; assess whether client suspension is warranted |
+| Mass signature mismatches after gateway change | Compare canonical inputs at both ends, host/path/query, encoding, body digest, clock skew | Roll back or fix proxy config; avoid misattributing as a client incident |
 
-**Nguyên tắc chống chặn oan:** `clientId`, `keyId`, `X-Forwarded-For` hoặc bất kỳ header nào do request mang đến ban đầu đều có thể bị giả mạo. Một kẻ tấn công có thể gửi hàng nghìn chữ ký sai với `clientId` của đối thủ để cố tình khiến đối thủ bị khóa. Quyết định tự động chặn một danh tính cần dựa trên bằng chứng đã xác thực hoặc quy trình điều tra có kiểm soát.
+**Anti-false-block principle:** `clientId`, `keyId`, `X-Forwarded-For`, or any header initially carried by a request can be forged. An attacker can send thousands of invalid signatures bearing a competitor's `clientId` to deliberately get the competitor locked out. Automatic blocking decisions on an identity must rely on authenticated evidence or a controlled investigation process.
 
-Ngay cả khi HMAC hợp lệ, điều đó chỉ chứng minh bên gửi **có khả năng sử dụng secret**. Nó không chứng minh request được chủ sở hữu hợp pháp chủ ý gửi; secret có thể đã bị đánh cắp. Do đó phải kết hợp dữ liệu nghiệp vụ, hành vi, lịch sử cấp quyền và phản hồi từ chủ sở hữu khi cần.
+Even when HMAC is valid, that only proves the sender **was able to use the secret**. It does not prove the legitimate owner intentionally sent the request; the secret may have been stolen. Combine business data, behavior, permission history, and owner confirmation as needed.
 
-## 4. Luồng thực thi chính sách chặn
+## 4. Block policy enforcement flow
 
-Hệ thống nên phân tách lớp chặn lưu lượng độc hại, lớp xác thực HMAC, lớp chính sách client và lớp phân quyền. Một luồng tham khảo:
+The system should separate malicious traffic blocking, HMAC authentication, client policy, and authorization layers. Reference flow:
 
 ~~~mermaid
 flowchart TD
-    A[HTTP request đến gateway] --> B{Flood hoặc vi phạm<br/>rate limit lớp mạng?}
-    B -- Có --> C[429 hoặc drop tại gateway]
-    B -- Không --> D[Đọc keyId và metadata chưa tin cậy]
-    D --> E{Key đã bị thu hồi?}
-    E -- Có --> F[401 với thông báo chung]
-    E -- Không --> G[Xác thực canonical request,<br/>HMAC, timestamp và nonce]
-    G -- Thất bại --> H[401; ghi nhận lý do nội bộ]
-    G -- Thành công --> I{Chính sách đang chặn<br/>client hoặc key?}
-    I -- Có --> J[403; ghi audit sự cố]
-    I -- Không --> K[Phân quyền theo route và hành động]
-    K --> L{Có quyền?}
-    L -- Không --> M[403 theo authorization]
-    L -- Có --> N[Xử lý nghiệp vụ]
+    A[HTTP request arrives at gateway] --> B{Flood or network<br/>rate-limit violation?}
+    B -- Yes --> C[429 or drop at gateway]
+    B -- No --> D[Read untrusted keyId and metadata]
+    D --> E{Key already revoked?}
+    E -- Yes --> F[401 with generic message]
+    E -- No --> G[Verify canonical request,<br/>HMAC, timestamp, and nonce]
+    G -- Fail --> H[401; record internal reason]
+    G -- Pass --> I{Policy currently blocking<br/>client or key?}
+    I -- Yes --> J[403; record incident audit]
+    I -- No --> K[Authorize by route and action]
+    K --> L{Permitted?}
+    L -- No --> M[403 per authorization]
+    L -- Yes --> N[Execute business logic]
 ~~~
 
-Lưu ý khi triển khai:
+Implementation notes:
 
-1. **Tra cứu key bị thu hồi** có thể diễn ra sớm theo `keyId` nhằm loại bỏ request và tiết kiệm tài nguyên. Tuy nhiên `keyId` trước xác thực chỉ là một chỉ dấu tra cứu; kết quả phải trả thông báo lỗi chung, không dùng nó làm bằng chứng quy trách nhiệm cho client.
-2. **HMAC verification** phải dùng đúng hợp đồng canonicalization, so sánh MAC theo thời gian không phụ thuộc vào vị trí byte sai, kiểm tra timestamp có giới hạn và dùng thao tác ghi nonce nguyên tử để chống replay. Nonce được ràng buộc với định danh key/client và giữ ít nhất đủ cho cửa sổ chấp nhận timestamp cùng sai lệch đồng hồ đã cho phép.
-3. **Client block** nên được kiểm tra dựa trên principal đã xác thực, hoặc dựa trên credential mapping nội bộ có độ tin cậy tương đương. Thực thi trước khi xử lý nghiệp vụ và trước khi phát sinh side effect.
-4. **Authorization** tiếp tục chạy với request không bị chặn. HMAC hợp lệ và không thuộc blocklist không đồng nghĩa có quyền thực hiện hành động.
-5. **HTTP status** tham khảo: `401 Unauthorized` cho chữ ký/credential không hợp lệ hoặc key bị thu hồi; `403 Forbidden` cho client đã xác thực nhưng đang bị chặn hoặc không đủ quyền; `429 Too Many Requests` cho rate limit. Một số WAF có thể drop request mà không trả HTTP response.
+1. **Revoked-key lookup** may happen early by `keyId` to drop requests and save resources. However, `keyId` before authentication is only a lookup hint; return a generic error message and do not use it as proof attributing the client.
+2. **HMAC verification** must follow the canonicalization contract, compare MACs in time independent of mismatch byte position, enforce bounded timestamp checks, and atomically reserve nonces against replay. Nonces bind to key/client identity and persist at least long enough for the timestamp acceptance window plus allowed clock skew.
+3. **Client blocking** should be checked against the authenticated principal, or an equally trusted internal credential mapping. Execute before business processing and before any side effects occur.
+4. **Authorization** continues for unblocked requests. Valid HMAC and absence from blocklists do not mean permission to perform an action.
+5. **Reference HTTP statuses**: `401 Unauthorized` for invalid signatures/credentials or revoked keys; `403 Forbidden` for an authenticated client that is blocked or lacks permissions; `429 Too Many Requests` for rate limits. Some WAFs may drop requests without returning an HTTP response.
 
-Nếu client đã bị thu hồi key, request có thể bị từ chối `401` trước khi tới bước client block. Vì vậy kiểm thử không nên mặc định mọi request của một client bị đình chỉ đều phải trả cùng một mã. Phản hồi cho phía ngoài cần ít chi tiết, trong khi log nội bộ phải phân biệt được `INVALID_SIGNATURE`, `REPLAY`, `KEY_REVOKED`, `CLIENT_BLOCKED` và `AUTHORIZATION_DENIED`.
+If a client's key was revoked, requests may be rejected with `401` before reaching the client-block check. Therefore tests should not assume every request from a suspended client returns the exact same code. External responses should reveal minimal detail, while internal logs must distinguish `INVALID_SIGNATURE`, `REPLAY`, `KEY_REVOKED`, `CLIENT_BLOCKED`, and `AUTHORIZATION_DENIED`.
 
-### Điểm chặn khi có gateway và nhiều service
+### Blocking points with a gateway and multiple services
 
-Với kiến trúc gateway xác thực tập trung, gateway có thể kiểm tra block policy và chuyển danh tính client đã xác minh cho downstream. Backend chỉ được tin metadata này nếu kênh gateway → backend được bảo vệ (ví dụ mTLS hoặc cơ chế chứng thực nội bộ), và gateway **xóa các header định danh do client bên ngoài tự gửi** trước khi tạo metadata mới. Nếu từng service tự xác thực HMAC thì mọi service phải nhận được chính sách block nhất quán.
+In an architecture with centralized gateway authentication, the gateway can enforce block policies and forward verified client identity downstream. Backends may trust this metadata only if the gateway → backend channel is protected (e.g., mTLS or internal auth) and the gateway **strips client-supplied identity headers from outside** before attaching its own metadata. If individual services verify HMAC themselves, every service must receive consistent block policies.
 
-Không lấy `X-Forwarded-For` từ request công khai làm danh tính đáng tin; chỉ sử dụng dữ liệu proxy forwarding từ proxy được cấu hình là trusted. Đặc biệt kiểm thử các biến đổi path, percent-encoding, query và body trên đường truyền, vì chúng ảnh hưởng đến canonical request nhưng không được làm vô hiệu hóa cơ chế chặn.
+Never treat `X-Forwarded-For` from public requests as trusted identity; use proxy forwarding data only from proxies explicitly configured as trusted. Specifically test path transformations, percent-encoding, queries, and bodies along the path, since they affect canonical requests and must not disable blocking.
 
-## 5. Runbook: từ phát hiện đến cô lập
+## 5. Runbook: from detection to isolation
 
-### Bước 1 — Ghi nhận sự cố và mức độ ảnh hưởng
+### Step 1 — Record incident and impact scope
 
-Tạo mã incident, xác định thời điểm bắt đầu, client/key/route liên quan, nhóm người trực xử lý và nguồn cảnh báo. Lưu các bằng chứng tối thiểu: request ID, timestamp, key ID, client ID **nếu đã xác thực**, route, kết quả xác thực, trạng thái nonce, mã HTTP, nguồn mạng đã được gateway xác nhận, số request và hậu quả nghiệp vụ.
+Create an incident ID, determine start time, involved clients/keys/routes, on-call responders, and alert source. Preserve minimum evidence: request ID, timestamp, key ID, client ID **if authenticated**, route, auth result, nonce state, HTTP code, gateway-confirmed network source, request counts, and business impact.
 
-Không đưa shared secret, Authorization header chứa bí mật, bản sao private credential hoặc toàn bộ body nhạy cảm vào ticket/log. Signature có thể là thông tin nhạy cảm khi kết hợp với request đã ký và timestamp, nên chỉ lưu khi thật sự cần điều tra, được phân quyền truy cập và có chính sách lưu giữ phù hợp.
+Never put shared secrets, secret-bearing `Authorization` headers, private credential copies, or full sensitive bodies into tickets/logs. Signatures can become sensitive when paired with signed requests and timestamps, so store them only when strictly needed for investigation, under access controls and proper retention.
 
-### Bước 2 — Xác minh chủ thể và phân loại sự cố
+### Step 2 — Verify subject and classify incident
 
-Đối chiếu key ID với kho credential, kết quả HMAC verifier, phiên bản key đang được phép sử dụng, cảnh báo từ owner và thay đổi mới ở gateway/SDK. Tách các tình huống:
+Correlate key IDs against the credential store, HMAC verifier results, allowed key versions, owner alerts, and recent gateway/SDK changes. Separate scenarios:
 
-- **Confirmed compromise**: có bằng chứng key lộ hoặc request hợp lệ mang hành vi chiếm quyền.
-- **Suspected abuse**: có hành vi bất thường nhưng chưa xác minh được nguồn.
-- **Integration failure**: lỗi ký, canonicalization, clock skew hoặc cấu hình giao tiếp.
+- **Confirmed compromise**: evidence of leaked key or valid requests exhibiting hijacked behavior.
+- **Suspected abuse**: anomalous behavior whose source is not yet verified.
+- **Integration failure**: signing, canonicalization, clock skew, or communication configuration errors.
 
-Mức độ xác thực của bằng chứng quyết định phạm vi hành động. Một key bị lộ rõ ràng cần thu hồi ngay; số lượng lớn chữ ký sai có thể chỉ cần giới hạn lưu lượng trong thời gian điều tra.
+Evidence confidence determines action scope. A clearly leaked key requires immediate revocation; high volumes of bad signatures may warrant only traffic throttling during investigation.
 
-### Bước 3 — Chọn phạm vi và thời gian chặn
+### Step 3 — Choose block scope and duration
 
-Đối với key bị lộ, đặt trạng thái **revoked** ngay trong kho xác thực, vô hiệu mọi bản sao key tương ứng, sau đó quyết định có đình chỉ cả client để ngăn các key khác tiếp tục bị sử dụng hay không. Đối với lạm dụng một chức năng, cân nhắc chặn route hoặc giới hạn quyền với mức tác động nhỏ nhất có thể.
+For an exposed key, set state to **revoked** immediately in the authentication store, invalidate all copies of that key, then decide whether to suspend the entire client to stop other keys from being used. For single-function abuse, consider blocking the route or restricting permissions with the smallest feasible blast radius.
 
-Mỗi block policy nên có tối thiểu: loại đối tượng và định danh, lý do nội bộ, mã incident, người/tác vụ ra quyết định, thời điểm bắt đầu, thời điểm hết hạn hoặc lịch rà soát, phiên bản chính sách và trạng thái hiện hành. Không dùng bản ghi cấm vĩnh viễn không có chủ sở hữu hay cơ chế rà soát.
+Every block policy should include at minimum: target type and identifier, internal reason, incident ID, deciding actor/task, start time, expiry or review schedule, policy version, and current state. Never create permanent blocks lacking owners or review mechanisms.
 
-Ví dụ **dữ liệu minh họa** cho một quyết định chặn tạm thời:
+**Illustrative data** example for a temporary block decision:
 
 ~~~yaml
 incidentId: INC-EXAMPLE-001
@@ -127,35 +127,35 @@ decidedBy: security-oncall
 policyVersion: 107
 ~~~
 
-Đây là mô hình của hệ thống quản lý block policy, **không phải metadata YAML của bài học**. Nếu có khóa bị lộ, việc lưu policy `CLIENT` không tự động thay thế thao tác `KEY_REVOKED` trong credential store.
+This is a block-policy management data model, **not lesson YAML metadata**. When a key is exposed, saving a `CLIENT` policy does not automatically replace the `KEY_REVOKED` action in the credential store.
 
-### Bước 4 — Phát lệnh chặn và xác nhận lan truyền
+### Step 4 — Issue block command and verify propagation
 
-Phát lệnh qua kênh quản trị được xác thực và phân quyền, ghi audit bất biến hoặc chống sửa đổi; tránh thao tác trực tiếp trên từng node mà không có nguồn sự thật chung. Đối với nhiều instance/region:
+Issue commands via authenticated, authorized admin channels with immutable or tamper-evident auditing; avoid mutating individual nodes without a shared source of truth. Across multiple instances/regions:
 
-- Ghi policy vào nguồn dữ liệu tập trung có version hoặc revision.
-- Phát sự kiện invalidate cache/đồng bộ trạng thái, hoặc dùng polling với TTL hữu hạn và mục tiêu thời gian cập nhật được định nghĩa.
-- Kiểm tra dữ liệu tại gateway và **mọi** verifier/service có thể chấp nhận key hoặc client đó.
-- Xem xét kết nối đang mở, request đã vào hàng đợi và job bất đồng bộ; chặn HTTP request mới không tự hủy các tác vụ đã được chấp nhận trước đó.
-- Nếu chặn khẩn cấp, cân nhắc tạm dừng luồng ghi hoặc hành động nghiệp vụ rủi ro cao trong thời gian đồng bộ.
+- Write policies to a versioned/revisioned centralized data source.
+- Emit cache invalidation/state sync events, or poll with bounded TTLs and defined update latency targets.
+- Verify data at the gateway and **every** verifier/service able to accept that key or client.
+- Account for open connections, queued requests, and asynchronous jobs; blocking new HTTP requests does not automatically cancel previously accepted tasks.
+- For emergency blocks, consider pausing write paths or high-risk business actions during synchronization.
 
-Cần phân biệt **thời điểm policy được lưu** với **thời điểm nó thực sự có hiệu lực ở mọi đường xử lý**. Một node còn cache chính sách cũ có thể tiếp nhận request dù bảng điều khiển đã hiển thị client bị chặn. Thiết kế phải xác định rõ giới hạn độ trễ đồng bộ và cách xử lý khi kho policy không sẵn sàng. Với nghiệp vụ rủi ro cao, trạng thái không thể xác minh nên dẫn tới từ chối hoặc giảm quyền theo chính sách đã định; tránh biến một sự cố cache thành sự cố từ chối dịch vụ toàn hệ thống một cách vô ý.
+Distinguish **when a policy is saved** from **when it actually takes effect on every processing path**. A node caching old policy can accept requests even when the console shows the client blocked. Designs must specify sync latency bounds and behavior when the policy store is unavailable. For high-risk operations, unverifiable state should result in denial or privilege reduction per policy—while avoiding accidentally turning a cache issue into a system-wide denial of service.
 
-### Bước 5 — Kiểm tra biện pháp chặn và tiếp tục điều tra
+### Step 5 — Verify blocking measures and continue investigation
 
-Từ môi trường kiểm thử có kiểm soát, gửi request mới được ký hợp lệ bằng key/client đã bị chặn, quan sát từ chối trước khi thực thi nghiệp vụ và xác nhận có audit event. Kiểm tra client khác vẫn hoạt động, route không liên quan vẫn tuân theo policy, và mọi vùng triển khai đã cập nhật.
+From a controlled test environment, send a fresh validly signed request using the blocked key/client, observe rejection before business execution, and confirm an audit event is emitted. Verify other clients continue working, unrelated routes obey policy, and all deployment regions updated.
 
-Tiếp tục điều tra nguồn lộ secret, phạm vi truy cập dữ liệu, hành động đã được thực hiện và khả năng cần rollback hoặc khắc phục dữ liệu. Chặn thành công chỉ cô lập đường truy cập mới; nó không tự đảo ngược giao dịch đã thực hiện.
+Continue investigating the secret leak source, data access scope, executed actions, and potential need for rollback or data remediation. Successful blocking only isolates new access paths; it does not automatically reverse executed transactions.
 
-### Bước 6 — Cấp lại credential và mở chặn có điều kiện
+### Step 6 — Reissue credentials and conditionally unblock
 
-Xác minh chủ sở hữu client qua kênh độc lập. Tạo secret mới bằng bộ sinh ngẫu nhiên mật mã, phân phối qua kênh bí mật được phê duyệt và cập nhật `keyId`. Không tái sử dụng secret đã xác định bị lộ, kể cả sau khi mở chặn. Nếu xoay khóa có giai đoạn chấp nhận song song, **key đã compromised phải bị loại khỏi tập được chấp nhận ngay**, không giữ grace period thông thường cho key đó.
+Verify the client owner via an independent channel. Generate a new secret with a CSPRNG, distribute via an approved secret channel, and update `keyId`. Never reuse a secret confirmed exposed, even after unblocking. If key rotation uses an overlap period, **the compromised key must be removed immediately**, with no normal grace period granted.
 
-Chỉ mở chặn sau khi nguồn rủi ro đã được xử lý, key mới đã kiểm tra, owner xác nhận khả năng vận hành và có quyết định được ghi nhận. Khôi phục theo từng bước: cho phép một luồng kiểm thử giới hạn, giám sát phản hồi/hoạt động nghiệp vụ, rồi mới phục hồi toàn bộ phạm vi. Block đã hết hạn theo TTL cũng cần tạo sự kiện audit; không mặc nhiên suy ra credential cũ có thể được dùng lại.
+Unblock only after risk sources are resolved, the new key is tested, the owner confirms readiness, and the decision is recorded. Recover incrementally: allow a limited test flow, monitor responses/business activity, then restore full scope. TTL-expired blocks should also emit audit events; never implicitly assume old credentials can be reused.
 
-## 6. Ví dụ triển khai trong Java và Spring Security
+## 6. Implementation example in Java and Spring Security
 
-Đoạn dưới đây minh họa một **filter kiểm tra client block sau khi HMAC đã xác thực thành công**, trước bước authorization và controller. Giả định ứng dụng đã có `HmacPrincipal` chứa `clientId()`, `keyId()` từ verifier, cùng `ClientBlockRegistry` truy vấn policy hiện hành. Đây là các kiểu giao diện của ví dụ, cần ánh xạ sang mô hình ứng dụng thật.
+The snippet below illustrates a **filter checking client blocks after HMAC authentication succeeds**, before authorization and controllers. It assumes the application has `HmacPrincipal` containing `clientId()`, `keyId()` from the verifier, and `ClientBlockRegistry` querying active policies. These are example interface types to map to your actual application model.
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -187,7 +187,7 @@ public final class HmacClientBlockFilter extends OncePerRequestFilter {
         Authentication authentication =
                 SecurityContextHolder.getContext().getAuthentication();
 
-        // HmacPrincipal phải do HMAC verifier đáng tin cậy tạo ra.
+        // HmacPrincipal must be created by a trusted HMAC verifier.
         if (authentication == null
                 || !authentication.isAuthenticated()
                 || !(authentication.getPrincipal() instanceof HmacPrincipal)) {
@@ -200,7 +200,7 @@ public final class HmacClientBlockFilter extends OncePerRequestFilter {
                 principal.clientId(),
                 principal.keyId(),
                 clock.instant())) {
-            // Ghi audit nội bộ: incidentId, traceId, policyVersion, subjectId.
+            // Emit internal audit: incidentId, traceId, policyVersion, subjectId.
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setHeader("Cache-Control", "no-store");
             response.setContentType("application/problem+json;charset=UTF-8");
@@ -214,69 +214,69 @@ public final class HmacClientBlockFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Trong cấu hình Spring Security, phải bảo đảm thứ tự: **HMAC authentication → client block filter → authorization**. Một filter chạy trước khi có principal đã xác thực sẽ không thể kiểm tra client ID một cách đáng tin cậy. Ứng dụng dùng Spring WebFlux cần cách triển khai tương đương qua `WebFilter` và reactive context, không áp dụng trực tiếp `OncePerRequestFilter` của Servlet.
+In Spring Security configuration, enforce the order: **HMAC authentication → client block filter → authorization**. A filter running before an authenticated principal exists cannot check client ID reliably. Applications using Spring WebFlux need an equivalent `WebFilter` and reactive context implementation rather than Servlet's `OncePerRequestFilter`.
 
-Các phần cần hiện thực bên ngoài ví dụ:
+Components needed outside this example:
 
-- Registry kiểm tra được cả phạm vi `CLIENT` và `KEY`, trạng thái `ACTIVE`, expiry và phiên bản policy; có quy tắc rõ ràng khi datastore/cache lỗi.
-- HMAC verifier từ chối `KEY_REVOKED` trước khi tạo authenticated principal; khống chế replay bằng nonce store nguyên tử và ký đúng canonical contract.
-- Audit được phát ra ở nhánh block nhưng không lưu secret, body nhạy cảm hoặc signature thô.
-- Endpoint quản trị policy có authentication, authorization, audit và kiểm soát cạnh tranh khi đồng thời có lệnh block/unblock.
+- Registry checking both `CLIENT` and `KEY` scopes, `ACTIVE` state, expiry, and policy version, with clear rules when datastore/cache fails.
+- HMAC verifier rejecting `KEY_REVOKED` before creating an authenticated principal, enforcing anti-replay with an atomic nonce store and exact canonical signing contract.
+- Audits emitted on the block branch without storing secrets, sensitive bodies, or raw signatures.
+- Admin policy endpoints with authentication, authorization, auditing, and concurrency control for simultaneous block/unblock commands.
 
-Ví dụ không triển khai toàn bộ verifier vì thuật toán canonicalization phải được ràng buộc bởi hợp đồng ký cụ thể của module. Kiểm tra MAC thành công không thay thế logic kiểm soát quyền của Spring Security.
+The example does not implement the full verifier because canonicalization must bind to the module's specific signing contract. Passing MAC verification never replaces Spring Security authorization logic.
 
-## 7. Tính nhất quán, key rotation và chống bypass
+## 7. Consistency, key rotation, and anti-bypass
 
-**Key rotation:** Một client có thể có key cũ và key mới cùng hoạt động trong giai đoạn chuyển đổi bình thường. Block theo `KEY` chỉ cấm một key cụ thể; block theo `CLIENT` phải áp dụng cho cả hai key. Nếu key cũ đã lộ, cần thu hồi key đó ngay, bất kể cửa sổ overlap còn thời gian. Tránh dùng `keyId` trùng hoặc tái sử dụng để ngăn chính sách cũ bị hiểu nhầm sau rotation.
+**Key rotation:** A client may have active old and new keys during normal transition. Blocking by `KEY` bans only a specific key; blocking by `CLIENT` must apply to both keys. If an old key leaked, revoke it immediately regardless of remaining overlap time. Avoid duplicate or reused `keyId` values to prevent misinterpreting old policies post-rotation.
 
-**Chính sách theo thời gian:** So sánh thời điểm hiệu lực và hết hạn bằng clock được chuẩn hóa (UTC), kiểm thử lệch đồng hồ và đổi phiên bản policy theo thứ tự nhất quán. Nếu cache miss rồi truy vấn nguồn trung tâm, phải có timeout và cách xử lý lỗi. Những node đã nhận revision mới không được ghi đè bằng sự kiện cũ đến muộn.
+**Time-based policies:** Compare effective and expiry times using a standardized clock (UTC), test clock skew, and sequence policy versions consistently. When cache misses query the central store, enforce timeouts and error handling. Nodes on newer revisions must never be overwritten by late-arriving older events.
 
-**Cạnh tranh block/unblock:** Một lệnh unblock dựa trên incident đã cũ không được vô hiệu hóa block mới hơn cho cùng client. Có thể sử dụng version check hoặc compare-and-set, đồng thời ghi người phê duyệt, lý do và sự kiện chuyển trạng thái. Nếu có nhiều incident độc lập, một client chỉ trở lại hoạt động khi **mọi chính sách block còn hiệu lực** cho client đó đã được gỡ/hết hạn.
+**Block/unblock races:** An unblock command tied to an older incident must never clear a newer block for the same client. Use version checks or compare-and-set, recording approver, reason, and transition events. Across multiple independent incidents, a client resumes only when **all active block policies** for that client are lifted/expired.
 
-**Bypass qua kiến trúc:** Đối chiếu tất cả đường vào như API gateway công khai, internal ingress, endpoint cũ và consumer xử lý tác vụ bất đồng bộ. Một đường bypass không xác thực lại principal hoặc không nhận policy sẽ làm biện pháp chặn mất hiệu lực. Nếu downstream chỉ tin header do gateway tạo, bảo vệ chặt kết nối nội bộ và không chấp nhận header giả từ Internet.
+**Architectural bypasses:** Audit all entry paths such as public API gateways, internal ingresses, legacy endpoints, and async task consumers. A bypass path skipping re-authentication or missing policy sync defeats blocking. If downstream trusts gateway-generated headers, lock down internal networking and reject forged headers from the Internet.
 
-**Khả năng quan sát:** Nên theo dõi số request bị từ chối theo nhóm lý do, số block policy active, độ trễ lan truyền, tỷ lệ lỗi xác thực, số replay và số request vẫn được tiếp nhận sau mốc policy có hiệu lực. Với metrics, tránh đưa client ID/key ID vào label có cardinality cao; lưu định danh đã kiểm soát trong audit/log truy cập hạn chế và tương quan bằng trace ID. Alert khi có request **đã xác thực và được xử lý nghiệp vụ** sau khi block đáng lẽ có hiệu lực.
+**Observability:** Track rejected request counts by reason group, active block policies, propagation latency, authentication failure rates, replays, and requests still accepted after policy effective timestamps. In metrics, avoid high-cardinality client ID/key ID labels; store controlled identifiers in restricted access logs/audits and correlate via trace ID. Alert whenever an **authenticated request executes business logic** after a block should have taken effect.
 
-## 8. Bảng kiểm thử các trường hợp bắt buộc
+## 8. Mandatory test matrix
 
-| Ca kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test case | Input | Expected result |
 | --- | --- | --- |
-| Client bình thường | HMAC hợp lệ, timestamp/nonce mới, client active, có quyền | Request qua authentication, block check và authorization |
-| Client bị block | HMAC hợp lệ, nonce mới, policy `CLIENT` active | `403`, không chạy logic nghiệp vụ, có audit |
-| Một key bị revoked | Request ký bằng key đã thu hồi | `401`, kể cả khi client có key mới vẫn active |
-| Nhiều key của client | Client có key A và B; block theo client | Cả A và B đều bị từ chối |
-| Chặn riêng key A | Key A revoked, key B active, client không bị block | A bị từ chối; B có thể tiếp tục sau các kiểm tra còn lại |
-| Replay | Gửi lại timestamp/nonce/signature đã được sử dụng | Verifier từ chối theo chính sách replay; không thực hiện side effect lần hai |
-| Giả mạo client ID | Hàng loạt request ký sai, tự khai client ID của client tốt | Không tự động đình chỉ client tốt chỉ dựa vào header khai báo |
-| Gateway biến đổi URI/body | Cấu hình proxy tạo canonical input khác đầu gửi | Báo lỗi xác thực và xác định nguyên nhân; không kết luận tự động credential bị lộ |
-| Policy lan truyền đa vùng | Chặn ở nguồn policy, gửi request đến từng instance/region | Tất cả instance từ chối trong giới hạn thời gian đã cam kết |
-| Hết hạn/gỡ block | Policy không còn active nhưng key vẫn revoked | Client hết block; key revoked vẫn không được dùng lại |
-| Race block/unblock | Sự kiện version thấp đến sau version cao | Trạng thái mới không bị ghi đè; còn block độc lập thì vẫn từ chối |
-| Phân quyền | HMAC hợp lệ, client không block, thiếu quyền route | `403` theo authorization; reason nội bộ phân biệt với block |
-| Rate limit | Vượt quota của client/nguồn theo cấu hình | `429` hoặc kết quả của WAF tương ứng, không tự ý revoke credential |
+| Normal client | Valid HMAC, fresh timestamp/nonce, active client, permitted | Request passes authentication, block check, and authorization |
+| Blocked client | Valid HMAC, fresh nonce, active `CLIENT` policy | `403`, business logic does not run, audit emitted |
+| Single revoked key | Request signed with revoked key | `401`, even when client has another active new key |
+| Multiple client keys | Client holds keys A and B; blocked by client | Both A and B rejected |
+| Block key A only | Key A revoked, key B active, client unblocked | A rejected; B proceeds subject to remaining checks |
+| Replay | Resend used timestamp/nonce/signature | Verifier rejects per replay policy; no duplicate side effects |
+| Spoofed client ID | Flood of badly signed requests claiming good client ID | Good client not automatically suspended based on declared header |
+| Gateway URI/body transform | Proxy config produces different canonical input from sender | Auth errors reported and root cause identified; do not auto-assume compromise |
+| Multi-region policy propagation | Block at policy source, probe each instance/region | All instances reject within committed time SLA |
+| Expiry/unblock | Policy inactive while key remains revoked | Client unblocked; revoked key still unusable |
+| Block/unblock race | Lower-version event arrives after higher-version event | Newer state not overwritten; other independent blocks still deny |
+| Authorization | Valid HMAC, unblocked client, missing route permission | `403` from authorization; internal reason distinct from block |
+| Rate limit | Exceeds configured client/source quota | `429` or corresponding WAF outcome; do not blindly revoke credential |
 
-Khi thực hiện kiểm thử end-to-end, kiểm tra cả **không có side effect**: không phát sinh giao dịch, không ghi dữ liệu, không enqueue job sau khi request đáng lẽ đã bị chặn. Ngoài mã HTTP, xác nhận audit có đúng incident/policy version và không rò thông tin nhạy cảm trong response.
+When running end-to-end tests, verify **no side effects**: no transactions created, no data written, no jobs enqueued after a request should have been blocked. Beyond HTTP status, confirm audits show the right incident/policy version and responses leak no sensitive data.
 
-## 9. Sai lầm thường gặp và cách tránh
+## 9. Common mistakes and how to avoid them
 
-1. **Khóa client dựa trên header chưa xác thực.** Kẻ tấn công giả mạo định danh khiến đối thủ bị khóa. Chỉ quy trách nhiệm cho principal đã xác thực hoặc bằng chứng độc lập.
-2. **Chỉ chặn IP khi secret bị lộ.** Secret vẫn ký được từ mạng khác. Thu hồi key tại nguồn xác thực và xác nhận mọi verifier không còn chấp nhận.
-3. **Chặn ở API gateway nhưng bỏ quên đường nội bộ.** Endpoint trực tiếp hoặc consumer có thể tiếp tục xử lý. Kiểm kê toàn bộ ingress và nơi thực thi nghiệp vụ.
-4. **Xem kết quả HMAC là quyền truy cập.** Request đã ký hợp lệ vẫn có thể vượt quyền hoặc gây tác hại. Chạy authorization sau authentication và block check.
-5. **Cache blocklist quá lâu hoặc fail-open không kiểm soát.** Node nhận policy chậm tạo cửa sổ bypass. Đặt mục tiêu propagation, version, invalidation và chiến lược xử lý datastore lỗi theo mức rủi ro.
-6. **Mở chặn đồng thời kích hoạt key cũ.** Mở client policy không được tự động phục hồi key đã thu hồi. Credential mới phải được cấp riêng sau xác minh.
-7. **Coi mọi request replay là tấn công có chủ ý.** Retry do lỗi mạng hoặc proxy có thể tái gửi request. Vẫn từ chối replay theo hợp đồng, nhưng điều tra tín hiệu trước khi khóa cả client.
+1. **Locking clients from unauthenticated headers.** Attackers spoof identities to lock out competitors. Attribute only to authenticated principals or independent evidence.
+2. **Blocking only IPs when secrets leak.** Secrets still sign from other networks. Revoke keys at the authentication source and verify no verifier accepts them.
+3. **Blocking at the API gateway while forgetting internal paths.** Direct endpoints or consumers keep processing. Inventory every ingress and business execution point.
+4. **Treating HMAC pass as access permission.** Validly signed requests can still exceed permissions or cause harm. Run authorization after authentication and block checks.
+5. **Overly long blocklist caches or uncontrolled fail-open.** Slow policy propagation creates bypass windows. Set propagation targets, versioning, invalidation, and risk-aligned datastore error handling.
+6. **Unblocking while re-enabling old keys.** Lifting a client policy must never restore revoked keys. New credentials must be issued separately after verification.
+7. **Treating every replay as an intentional attack.** Network or proxy retries can resend requests. Still reject replays per contract, yet investigate signals before locking the whole client.
 
-## 10. Checklist cho ca trực incident response
+## 10. Incident response on-call checklist
 
-- [ ] Incident có chủ sở hữu, mức độ ưu tiên, phạm vi dữ liệu và bằng chứng tối thiểu.
-- [ ] Đã tách client/key ID được xác thực với các giá trị do request tự khai báo.
-- [ ] Đã chọn phạm vi chặn theo `KEY`, `CLIENT`, `ROUTE` hoặc nguồn mạng và nêu rõ lý do.
-- [ ] Nếu nghi lộ secret, đã thu hồi key có nguy cơ, không giữ grace period cho key compromised.
-- [ ] Policy có thời điểm hiệu lực, hạn kết thúc/rà soát, version, actor và audit.
-- [ ] Đã xác nhận policy tại gateway, verifier, service và các region; đánh giá request/job đang chạy.
-- [ ] Đã kiểm thử request hợp lệ bị chặn, request bình thường không bị ảnh hưởng và không phát sinh side effect.
-- [ ] Đã kiểm tra khả năng chặn nhầm do canonical request, timestamp, nonce và proxy.
-- [ ] Khi khôi phục, đã xác minh owner, cấp key an toàn, thực hiện unblock có kiểm soát và giám sát tái phát.
+- [ ] Incident has owner, priority, data scope, and minimum evidence.
+- [ ] Authenticated client/key IDs separated from self-declared request values.
+- [ ] Selected block scope (`KEY`, `CLIENT`, `ROUTE`, or network source) with documented rationale.
+- [ ] If secret exposure suspected, at-risk keys revoked with no grace period for compromised keys.
+- [ ] Policy includes effective time, expiry/review date, version, actor, and audit.
+- [ ] Verified policy across gateways, verifiers, services, and regions; assessed in-flight requests/jobs.
+- [ ] Tested that valid requests are blocked, normal clients unaffected, and zero side effects occur.
+- [ ] Checked for false blocks caused by canonical requests, timestamps, nonces, and proxies.
+- [ ] Upon recovery, verified owner, issued safe key, unblocked controllably, and monitored recurrence.
 
-Chặn client hiệu quả đòi hỏi **đúng danh tính, đúng phạm vi và đúng thời điểm có hiệu lực**. Trong kiến trúc HMAC, biện pháp này phải đi cùng thu hồi shared secret, bảo vệ khỏi replay, quản trị key rotation, quan sát được trạng thái đa vùng và phân quyền tách biệt; khi đó đội vận hành mới có thể cô lập sự cố mà vẫn duy trì khả năng khôi phục an toàn cho client hợp pháp.
+Effective client blocking requires **the right identity, right scope, and right effective timing**. In HMAC architectures, it must pair with shared secret revocation, replay protection, key rotation governance, multi-region observability, and separate authorization so operations can isolate incidents while preserving safe recovery for legitimate clients.

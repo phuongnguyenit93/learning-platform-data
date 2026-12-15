@@ -1,66 +1,66 @@
-# Client-side validation không đủ: bảo vệ JavaScript, DOM và API tại đúng trust boundary
+# Client-side validation is not enough: protecting JavaScript, the DOM, and APIs at the right trust boundary
 
-## 1. Thông điệp quan trọng nhất
+## 1. The most important message
 
-**Client-side validation** là kiểm tra dữ liệu trong trình duyệt trước khi gửi tới server: HTML `required`, `minlength`, `pattern`, kiểm tra JavaScript/TypeScript, thông báo lỗi tức thời hoặc vô hiệu hóa một nút bấm. Đây là công cụ **cải thiện trải nghiệm**, giúp người dùng sửa lỗi nhanh và giảm số request sai thông thường.
+**Client-side validation** checks data in the browser before sending it to the server: HTML `required`, `minlength`, `pattern`, JavaScript/TypeScript checks, instant error messages, or disabling a button. This is a **UX-improvement tool** helping users fix mistakes quickly and reducing ordinary invalid requests.
 
-Tuy nhiên, **trình duyệt thuộc môi trường do người gọi kiểm soát**. API không thể lấy việc form đã kiểm tra thành bằng chứng rằng dữ liệu thực sự hợp lệ, người gọi có quyền hoặc một chuỗi không thể gây injection. Người gọi có thể gửi HTTP request bằng ứng dụng khác, thay đổi payload, bỏ qua giao diện, dùng client đã sửa hoặc gửi dữ liệu vào một endpoint/job không đi qua form ban đầu.
+However, **the browser belongs to a caller-controlled environment**. An API cannot treat form validation as proof that data is genuinely valid, the caller is authorized, or a string cannot cause injection. Callers can send HTTP requests from other applications, modify payloads, bypass the UI, use a modified client, or submit data to endpoints/jobs that never went through the original form.
 
-Vì vậy:
+Therefore:
 
-> **Mọi dữ liệu nhận từ client vẫn là untrusted input tại server.** Validation phía client hỗ trợ người dùng; validation, authentication, authorization và bảo vệ interpreter phía server quyết định độ an toàn.
+> **All data received from the client remains untrusted input on the server.** Client-side validation assists users; server-side validation, authentication, authorization, and interpreter protection determine security.
 
-Trong module **Injection Prevention**, điều này đặc biệt quan trọng khi dữ liệu đi tới những điểm có cú pháp riêng: SQL, NoSQL filter, shell command, LDAP/XPath, template engine và HTML/DOM. Một trường đã được JavaScript kiểm tra bằng regex không tự trở thành **SQL parameter**, **HTML-safe content** hay **lệnh hệ điều hành an toàn**.
+In the **Injection Prevention** module, this is especially vital when data reaches interpreters with distinct syntax: SQL, NoSQL filters, shell commands, LDAP/XPath, template engines, and HTML/DOM. A field checked in JavaScript via regex does not automatically become a **SQL parameter**, **HTML-safe content**, or a **safe OS command**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao `required`, `pattern`, JavaScript validation và disabled controls không phải security boundary.
-2. Phân biệt **client-side UX validation**, **server-side input contract**, **authentication**, **object authorization** và **output protection**.
-3. Thiết kế API chỉ tin dữ liệu sau khi parse và validate bằng schema ở **mỗi điểm vào**.
-4. Nhận diện DOM-based XSS từ `location`, fragment, message hoặc API result tới `innerHTML` và các DOM sinks.
-5. Phòng ngừa injection bằng parameterization, output encoding, allowlist và API có cấu trúc theo từng interpreter.
-6. Viết negative tests cho request bypass UI, mass assignment, cross-tenant access, URL/DOM và luồng dữ liệu không đồng bộ.
+1. Explain why `required`, `pattern`, JavaScript validation, and disabled controls are not security boundaries.
+2. Distinguish **client-side UX validation**, **server-side input contracts**, **authentication**, **object authorization**, and **output protection**.
+3. Design APIs that trust data only after parsing and schema validation at **every entry point**.
+4. Identify DOM-based XSS from `location`, fragments, messages, or API results to `innerHTML` and other DOM sinks.
+5. Prevent injection using parameterization, output encoding, allowlists, and structured APIs tailored to each interpreter.
+6. Write negative tests for UI-bypassing requests, mass assignment, cross-tenant access, URLs/DOM, and asynchronous data flows.
 
-## 2. Trust boundary: Browser kiểm tra không có nghĩa server được phép tin
+## 2. Trust boundary: browser checks do not mean the server may trust
 
-Một luồng xử lý form:
+A form processing flow:
 
 ```mermaid
 flowchart TD
-    U["Người dùng / thiết bị / browser"] --> C["HTML + JavaScript validation"]
+    U["User / device / browser"] --> C["HTML + JavaScript validation"]
     C --> R["HTTP request"]
-    X["Client khác / script / API caller"] --> R
-    R --> S["Server: parse và validate schema"]
+    X["Other client / script / API caller"] --> R
+    R --> S["Server: parse and validate schema"]
     S --> A["Authentication + authorization"]
-    A --> B["Business rules và canonicalization đúng context"]
+    A --> B["Business rules and context-proper canonicalization"]
     B --> Q["DB / search / shell / template / service"]
-    Q --> O["Response có output encoding"]
-    O --> D["Browser: render bằng DOM API an toàn"]
+    Q --> O["Response with output encoding"]
+    O --> D["Browser: render with safe DOM API"]
 ```
 
-Điểm đáng chú ý là đường **client khác → HTTP request** không cần chạy JavaScript của trang web. Ngay cả một browser hợp lệ cũng có thể chạy extension, devtools, script automation hoặc phiên bản frontend cũ chưa cập nhật. Server chỉ có thể kiểm soát những gì nó **tự xác minh**.
+Notably, the **other client → HTTP request** path never needs to run the webpage's JavaScript. Even a legitimate browser can run extensions, DevTools, automation scripts, or an outdated cached frontend version. The server can only rely on what it **independently verifies**.
 
-| Lớp | Trách nhiệm chính | Không thể làm thay |
+| Layer | Primary responsibility | Cannot replace |
 | --- | --- | --- |
-| HTML input constraints | Hỗ trợ người dùng nhập đúng kiểu/độ dài | Xác thực quyền, ngăn request được tạo ngoài form |
-| JavaScript/TypeScript validation | Phản hồi sớm, đồng bộ UX và schema dự kiến | Chứng minh client gửi đúng giá trị hoặc không bị thay đổi |
-| API schema validation | Parse kiểu, cấu trúc, giới hạn, format và loại trường | Chứng minh người gọi có quyền trên đối tượng |
-| Authentication | Xác định principal theo session/token hợp lệ | Cho phép mọi action hoặc tài nguyên mà principal yêu cầu |
-| Authorization | Kiểm tra principal + action + resource + tenant | Loại bỏ injection ở SQL/shell/HTML |
-| Parameterization / encoding / safe API | Giữ dữ liệu khỏi cú pháp của interpreter | Thay thế toàn bộ business validation hoặc quyền nghiệp vụ |
-| Monitoring / rate limit | Phát hiện abuse, giới hạn tải | Chứng minh một request đã được phép |
+| HTML input constraints | Helps users enter right types/lengths | Authenticating privileges, blocking requests crafted outside forms |
+| JavaScript/TypeScript validation | Early feedback, UX alignment with expected schema | Proving the client sent valid or unmodified values |
+| API schema validation | Parses types, structure, limits, formats, strips unexpected fields | Proving the caller holds rights to the object |
+| Authentication | Identifies principal via valid session/token | Granting every action or resource requested by principal |
+| Authorization | Checks principal + action + resource + tenant | Preventing injection in SQL/shell/HTML |
+| Parameterization / encoding / safe APIs | Keeps data separate from interpreter syntax | Replacing all business validation or permissions |
+| Monitoring / rate limits | Detects abuse, caps load | Proving a request was authorized |
 
-**Bảo vệ nhiều lớp** không có nghĩa kiểm tra giống hệt nhau ở mọi nơi mà không rõ mục tiêu. Mỗi tầng cần kiểm tra **điều mà nó có thẩm quyền xác minh**.
+**Defense in depth** does not mean repeating identical checks everywhere without clear purpose. Each layer must verify **what it has authority to verify**.
 
-## 3. Vì sao các ràng buộc HTML không đủ?
+## 3. Why are HTML constraints insufficient?
 
-Ví dụ một form tạo tài khoản:
+Example account creation form:
 
 ```html
 <form id="register">
-  <label for="username">Tên đăng nhập</label>
+  <label for="username">Username</label>
   <input
     id="username"
     name="username"
@@ -70,20 +70,20 @@ Ví dụ một form tạo tài khoản:
     maxlength="24"
     pattern="[A-Za-z0-9_-]{3,24}"
   />
-  <button type="submit">Đăng ký</button>
+  <button type="submit">Register</button>
 </form>
 ```
 
-Các thuộc tính trên có giá trị cho **constraint validation trong browser**, nhưng:
+These attributes help **browser constraint validation**, yet:
 
-- Browser không chứng minh rằng request cuối cùng có trường `username` theo pattern.
-- Một client API có thể gửi body hoàn toàn không giống form, gồm object, array, null hoặc giá trị rất dài.
-- Một frontend cũ hoặc luồng nhập khác có thể không dùng thuộc tính HTML này.
-- Attribute `maxlength` không phải giới hạn HTTP body size hoặc database value size tại server.
-- Pattern chỉ kiểm soát **hình thức**, không kiểm tra username đã tồn tại, đang bị cấm, có thuộc tenant hoặc có quyền đăng ký.
-- Client có thể gửi các field khác ngoài UI như `role`, `isAdmin`, `tenantId` hoặc `price`.
+- The browser does not prove the final request has `username` matching the pattern.
+- An API client can send a body completely unlike the form, including objects, arrays, `null`, or huge strings.
+- Older frontends or alternative entry paths might not use these HTML attributes.
+- `maxlength` is not an HTTP body size limit or database column limit on the server.
+- Patterns only check **shape**, not whether the username already exists, is banned, belongs to a tenant, or is authorized to register.
+- Clients can send fields absent from the UI such as `role`, `isAdmin`, `tenantId`, or `price`.
 
-Chẳng hạn body sau không được tự động tin chỉ vì form **không có** trường `role`:
+For instance, the following body must not be automatically trusted merely because the form **has no** `role` field:
 
 ```json
 {
@@ -93,17 +93,17 @@ Chẳng hạn body sau không được tự động tin chỉ vì form **không 
 }
 ```
 
-Nếu backend chép toàn bộ object từ request vào entity, nó có thể mắc **mass assignment/overposting**. Đây không nhất thiết là lỗi injection vào parser, nhưng là ví dụ cùng gốc: **cho dữ liệu client kiểm soát thuộc tính đáng lẽ do server quyết định**.
+If the backend copies the entire request object into an entity, it can suffer **mass assignment/overposting**. This is not strictly a parser injection bug, yet shares the same root: **letting client data control properties the server ought to decide**.
 
-### Disabled và hidden fields chỉ là UI
+### Disabled and hidden fields are purely UI
 
-Một ô input có `disabled` có thể không được submit trong quá trình submit form thông thường; một `hidden` input không được nhìn thấy trực tiếp; một button bị disable bằng JS có thể ngăn thao tác qua UI. **Không cơ chế nào chứng minh quyền.** Backend không được dựa vào việc “nút xóa đã bị ẩn cho user thường” để bỏ kiểm tra quyền xóa.
+A `disabled` input may be omitted during normal form submission; a `hidden` input is not directly visible; a JS-disabled button can prevent clicking through the UI. **None of these mechanisms prove authorization.** The backend must never skip delete-permission checks just because "the delete button was hidden from normal users".
 
-Tương tự, `readonly` chỉ ảnh hưởng cách browser hỗ trợ sửa giá trị. Một trường `orderTotal` không được phép thay từ UI vẫn có thể được gửi với giá trị khác; server phải **tự tính tổng tiền từ bảng giá/cấu hình có thẩm quyền**.
+Likewise, `readonly` only affects how the browser lets users edit values. An `orderTotal` field disallowed from UI edits can still be submitted with a modified value; the server must **compute totals itself from authoritative pricing tables/configs**.
 
-## 4. Minh họa sự khác biệt: frontend đúng nhưng API vẫn sai
+## 4. Illustrating the gap: frontend right, API still wrong
 
-Giả sử một frontend React kiểm tra số lượng hàng hóa chỉ trong khoảng 1–10:
+Suppose a React frontend restricts item quantity to 1–10:
 
 ```tsx
 import { useState } from "react";
@@ -113,7 +113,7 @@ function QuantityForm() {
 
   async function submit() {
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) {
-      alert("Số lượng phải từ 1 đến 10");
+      alert("Quantity must be between 1 and 10");
       return;
     }
     await fetch("/api/orders", {
@@ -124,26 +124,26 @@ function QuantityForm() {
   }
 
   return (
-    <button onClick={submit}>Tạo đơn với số lượng {quantity}</button>
+    <button onClick={submit}>Create order with quantity {quantity}</button>
   );
 }
 ```
 
-Frontend làm đúng một phần nhiệm vụ UX: nó không gửi những giá trị sai phạm vi **qua handler của chính nó**. Nhưng API `POST /api/orders` vẫn phải tự xử lý request trực tiếp từ một client khác, giá trị dạng string thay number, số âm, số quá lớn hoặc body với những field không được chấp nhận.
+The frontend handles part of its UX job properly: it avoids sending out-of-range values **through its own handler**. Yet `POST /api/orders` must still handle direct requests from other clients, strings instead of numbers, negative numbers, huge numbers, or bodies with disallowed fields.
 
-### Anti-pattern phía server
+### Server-side anti-pattern
 
 ```js
-// KHÔNG AN TOÀN: giả định frontend đã validate.
+// UNSAFE: assumes frontend already validated.
 app.post("/api/orders", async (req, res) => {
   const order = await db.orders.create(req.body);
   res.json(order);
 });
 ```
 
-Đoạn này có nguy cơ nhận những field mà người dùng không được phép điều khiển, ví dụ `ownerId`, `unitPrice`, `discount` hoặc `status`, tùy ORM/model. **Schema validation** và chỉ định rõ từng field được phép ghi là cần thiết; giá và chủ sở hữu phải lấy từ server.
+This risks accepting fields users must not control—such as `ownerId`, `unitPrice`, `discount`, or `status`—depending on ORM/model. **Schema validation** and explicitly specifying writable fields are required; prices and ownership must come from the server.
 
-### Bản sửa theo hướng dữ liệu có kiểu và quyền nghiệp vụ
+### Fix using typed data and business permissions
 
 ```ts
 import { z } from "zod";
@@ -153,8 +153,8 @@ const CreateOrder = z.object({
   quantity: z.number().int().min(1).max(10),
 }).strict();
 
-// Pseudocode controller: req.user do middleware xác thực tạo,
-// db là service repository có kiểm tra quyền và transaction phù hợp.
+// Pseudocode controller: req.user created by auth middleware,
+// db is a service repository with proper auth checks and transactions.
 app.post("/api/orders", requireAuth, async (req, res, next) => {
   const result = CreateOrder.safeParse(req.body);
   if (!result.success) {
@@ -167,7 +167,7 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: "PRODUCT_NOT_FOUND" });
     }
 
-    // Giá và chủ đơn hàng là nguồn do server quyết định.
+    // Price and order owner come from server-authoritative sources.
     const order = await db.orders.create({
       ownerId: req.user.id,
       productId: product.id,
@@ -181,31 +181,31 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
 });
 ```
 
-Ví dụ giả định các service, kiểu request và authentication middleware đã được ứng dụng định nghĩa; chưa phải một chương trình chạy độc lập. Trong production còn cần kiểm tra tồn kho, các hạn mức khác, pricing consistency, CSRF nếu dùng cookie auth và idempotency/transaction nếu tạo đơn thanh toán. Mục tiêu chính: **server chọn tập field, giá và principal, không lấy mọi thứ từ body**.
+The example assumes application-defined services, request types, and authentication middleware; it is not a standalone runnable program. Production also requires checking inventory, other quotas, pricing consistency, CSRF if using cookie auth, and idempotency/transactions for payment orders. Key point: **the server selects fields, pricing, and principal, rather than taking everything from the body**.
 
-## 5. Validate kiểu dữ liệu, định dạng và ý nghĩa nghiệp vụ khác nhau
+## 5. Type validation, format validation, and business semantics differ
 
-Một trường hợp lệ về JavaScript type chưa chắc hợp lệ về business contract, càng không chứng minh quyền:
+A value valid by JavaScript type is not necessarily valid by business contract, much less authorized:
 
-| Trường | Kiểm tra cú pháp/kiểu | Kiểm tra nghiệp vụ/nguồn thẩm quyền |
+| Field | Syntax/type check | Business/authoritative check |
 | --- | --- | --- |
-| `quantity` | Integer, 1–10 | Còn hàng, quota người dùng, chính sách bán |
-| `username` | Đúng format, độ dài, encoding | Tính duy nhất, reserved names, trạng thái account |
-| `documentId` | UUID/string theo contract | Document có tồn tại và caller có quyền đọc/sửa |
-| `redirectUrl` | URL parse được | Host/scheme được phép, tránh open redirect |
-| `sortBy` | Enum một số cột | Cột đó có được expose cho vai trò hiện tại không |
-| `price` | Numeric đúng định dạng | **Không tin giá từ client**; tra từ nguồn giá server |
-| `role` | Có thể là string thuộc enum | **Không cho user thường quyết định role của chính mình** |
-| `htmlBody` | String, giới hạn bytes | Rich HTML có được phép, sanitizer và sink phù hợp |
-| `searchTerm` | String, độ dài giới hạn | Query phải được tham số hóa và chi phí bị giới hạn |
+| `quantity` | Integer, 1–10 | Stock availability, user quotas, sales policy |
+| `username` | Proper format, length, encoding | Uniqueness, reserved names, account state |
+| `documentId` | UUID/string per contract | Does document exist and can caller read/edit it? |
+| `redirectUrl` | Parseable URL | Allowed host/scheme, avoiding open redirects |
+| `sortBy` | Enum of specific columns | Is that column exposed to the current role? |
+| `price` | Properly formatted numeric | **Never trust client price**; look up server pricing source |
+| `role` | Possibly string in enum | **Never let regular users set their own role** |
+| `htmlBody` | String, byte limit | Whether rich HTML is allowed, sanitizer, and proper sink |
+| `searchTerm` | String, length limit | Query must be parameterized and cost-bounded |
 
-Không nên viết “validate input là loại hết các ký tự nguy hiểm”. Một bình luận có dấu `<`, một bài học về SQL chứa dấu nháy hoặc một tên file chứa dấu cách **có thể hoàn toàn hợp lệ**. Cách bảo vệ injection chủ yếu là **không cho dữ liệu trở thành cú pháp thực thi**, còn input validation xác định **những giá trị nào thuộc contract**.
+Do not write "input validation means stripping all dangerous characters". A comment containing `<`, an SQL lesson containing quotes, or a filename containing spaces **can be completely valid**. Primary injection defense is **preventing data from becoming executable syntax**, whereas input validation defines **which values fit the contract**.
 
-## 6. JavaScript và TypeScript validation có những giới hạn riêng
+## 6. JavaScript and TypeScript validation have their own limits
 
-JavaScript là ngôn ngữ động. Frontend có thể kiểm tra `typeof`, dùng thư viện như Zod hoặc kiểm tra form. Tuy vậy, **kiểm tra kiểu trên client không có tính ràng buộc đối với HTTP server**.
+JavaScript is dynamically typed. Frontends can check `typeof`, use libraries like Zod, or validate forms. However, **client-side type checking is not binding on the HTTP server**.
 
-### TypeScript không validate JSON lúc chạy
+### TypeScript does not validate JSON at runtime
 
 ```ts
 type Profile = {
@@ -213,11 +213,11 @@ type Profile = {
   age: number;
 };
 
-// KHÔNG AN TOÀN như một biện pháp runtime validation:
+// UNSAFE as a runtime validation control:
 const profile = (await response.json()) as Profile;
 ```
 
-Toán tử `as Profile` chỉ là một **type assertion đối với TypeScript compiler**; nó không kiểm tra JSON thực tế. Bất kỳ JSON parser nào cũng có thể trả object thiếu field, sai type hoặc chứa field lạ. Khi dữ liệu đi qua network, storage, DOM hoặc message channel, hãy **parse và validate tại runtime** ở đúng ranh giới sử dụng.
+The `as Profile` operator is purely a **compile-time TypeScript assertion**; it inspects nothing in real JSON. Any JSON parser can return objects missing fields, holding wrong types, or carrying extra fields. Whenever data crosses network, storage, DOM, or message channels, **parse and validate at runtime** at the usage boundary.
 
 ```ts
 import { z } from "zod";
@@ -231,115 +231,115 @@ const raw: unknown = await response.json();
 const profile = ProfileSchema.parse(raw);
 ```
 
-Ở đây schema giúp frontend kiểm tra dữ liệu API để hiển thị có kiểm soát; **backend vẫn phải validate request của nó**. Validation response từ server ở client có giá trị chống lỗi dữ liệu/contract, nhưng không ngăn kẻ tấn công gửi request trực tiếp tới server.
+Here the schema helps the frontend validate API data for controlled display; **the backend must still validate its own requests**. Validating server responses on the client protects against data/contract bugs, yet never prevents attackers from sending direct requests to the server.
 
-### `Number()`, `parseInt()` và ép kiểu không thay contract
+### `Number()`, `parseInt()`, and type coercion do not replace contracts
 
-Một số phép ép kiểu có thể dẫn tới hành vi không như mong đợi:
+Type coercions can yield unexpected behaviors:
 
-| Input | Điều cần lưu ý |
+| Input | Watch out for |
 | --- | --- |
-| `"10"` | String không phải JSON number; backend phải quy định có cho chuyển kiểu không |
-| `"10abc"` | Một số hàm parse chấp nhận tiền tố số rồi bỏ phần đuôi |
-| `""` / chuỗi toàn khoảng trắng | Một số phép chuyển kiểu có thể trả kết quả bất ngờ |
-| `null` / `undefined` | Ý nghĩa khác nhau, đặc biệt với JSON và optional fields |
-| `NaN` / `Infinity` | Không phải JSON number hợp lệ; cần chặn trong các luồng JS nội bộ nếu dùng số |
-| Số rất lớn | Vượt giới hạn kiểu/độ chính xác, nhất là với integer trong JavaScript |
+| `"10"` | String, not a JSON number; backend must decide whether coercion is permitted |
+| `"10abc"` | Some parsers accept the numeric prefix and drop the trailing part |
+| `""` / whitespace-only string | Some coercions return unexpected results |
+| `null` / `undefined` | Different meanings, especially in JSON and optional fields |
+| `NaN` / `Infinity` | Not valid JSON numbers; block in internal JS numeric flows |
+| Very large numbers | Exceed type/precision limits, especially JavaScript integers |
 
-Chẳng hạn, khi nhận số tiền, dùng đơn vị integer nhỏ nhất hoặc decimal type phù hợp thay vì float không kiểm soát, và **giá/thuế/khuyến mãi có thẩm quyền không được lấy từ client**.
+For instance, when handling money, use smallest integer units or proper decimal types rather than unchecked floats, and **authoritative prices/taxes/discounts must never come from the client**.
 
-### Regex ở frontend không bảo đảm backend diễn giải giống hệt
+### Frontend regexes do not guarantee identical backend interpretation
 
-Biểu thức chính quy trong HTML `pattern`, JavaScript và một ngôn ngữ backend khác có thể khác nhau về anchor, Unicode, case folding hoặc flag. Không nên xây một “validation security contract” chỉ dựa vào một regex được duy trì riêng trên frontend. Có thể dùng **schema chung để cải thiện đồng nhất UX**, nhưng server phải độc lập xác minh và có tests cho encoding, độ dài, normalization và các giá trị biên.
+Regular expressions in HTML `pattern`, JavaScript, and a backend language can differ in anchoring, Unicode, case folding, or flags. Never build a "validation security contract" around a regex maintained only on the frontend. **Shared schemas** can improve UX consistency, yet the server must independently verify and test encoding, length, normalization, and boundary values.
 
-## 7. Server-side validation cần thiết, nhưng riêng nó vẫn chưa đủ để ngăn injection
+## 7. Server-side validation is necessary, yet alone still insufficient against injection
 
-Giả sử API xác nhận một chuỗi `searchTerm` đúng kiểu và không quá 100 ký tự. Nếu sau đó backend vẫn nối chuỗi đó vào SQL hoặc shell source, lỗ hổng injection **có thể vẫn tồn tại**.
+Suppose an API verifies a `searchTerm` string is valid type and at most 100 characters. If the backend then concatenates that string into SQL or shell source, injection vulnerabilities **can still exist**.
 
 ```js
-// KHÔNG AN TOÀN, kể cả khi searchTerm là string <= 100 ký tự.
+// UNSAFE, even when searchTerm is a string <= 100 chars.
 const sql = "SELECT * FROM products WHERE name = '" + searchTerm + "'";
 await db.query(sql);
 ```
 
-Thay bằng parameterization của database driver:
+Replace with database driver parameterization:
 
 ```js
-// Cú pháp placeholder minh họa theo PostgreSQL.
+// Placeholder syntax illustrated in PostgreSQL style.
 const result = await db.query(
   "SELECT id, name FROM products WHERE name = $1",
   [searchTerm]
 );
 ```
 
-Một giá trị chứa dấu nháy vẫn là **dữ liệu của parameter**, không trở thành một phần SQL syntax. Tương tự:
+A value containing quotes remains **parameter data**, never becoming part of SQL syntax. Similarly:
 
-- **SQL/NoSQL:** dùng binding/query builder đúng dialect; kiểm soát operator, identifier và field động theo allowlist.
-- **OS command:** tránh shell string, dùng executable cố định + argument list; vẫn kiểm tra command option injection.
-- **LDAP/XPath:** dùng escaping/parameterization đúng ngôn ngữ và vị trí, không ghép raw expression.
-- **Template:** template source phải đáng tin; input là context value, không compile string từ user.
-- **HTML/DOM:** dùng text node/HTML escaping cho text; sanitizer chuyên dụng khi cho phép rich HTML.
-- **LLM/tool:** coi nội dung bên ngoài là dữ liệu, không để nó quyết định tool action/permission không được backend xác minh.
+- **SQL/NoSQL:** use dialect-proper bindings/query builders; control operators, identifiers, and dynamic fields via allowlists.
+- **OS command:** avoid shell strings, use fixed executables + argument lists; still guard against command option injection.
+- **LDAP/XPath:** use language- and position-proper escaping/parameterization, never concatenating raw expressions.
+- **Templates:** template source must be trusted; inputs are context values, never compiled from user strings.
+- **HTML/DOM:** use text nodes/HTML escaping for text; dedicated sanitizers when rich HTML is permitted.
+- **LLM/tools:** treat external content as data, never letting it decide unverified tool actions/permissions.
 
-**Validation xác định dữ liệu hợp lệ; parameterization và contextual encoding xác định dữ liệu không được trở thành lệnh.** Cả hai cần tồn tại ở những nơi thích hợp.
+**Validation defines valid data; parameterization and contextual encoding ensure data cannot become commands.** Both belong in their proper places.
 
-## 8. DOM-based XSS: dữ liệu có thể bị biến thành HTML ngay trong browser
+## 8. DOM-based XSS: data can become HTML right inside the browser
 
-Một số ứng dụng ít render HTML phía server mà sử dụng JavaScript để đọc URL fragment, query string, `localStorage`, API response hoặc `postMessage` rồi cập nhật DOM. Đây là điểm cần chú ý: **server có thể trả một trang HTML cố định nhưng DOM-based XSS vẫn xảy ra ở phía client** nếu JavaScript đưa dữ liệu vào HTML parser.
+Some apps render little HTML on the server and use JavaScript to read URL fragments, query strings, `localStorage`, API responses, or `postMessage` to update the DOM. Note this: **a server can return a completely static HTML page yet DOM-based XSS still occurs client-side** if JavaScript passes data into an HTML parser.
 
-Ví dụ một trang hiển thị tiêu đề từ URL:
+Example of a page displaying a title from the URL:
 
 ```js
-// KHÔNG AN TOÀN nếu dữ liệu trong URL không đáng tin.
+// UNSAFE if URL data is untrusted.
 const titleFromUrl = new URLSearchParams(location.search).get("title") || "";
 document.querySelector("#page-title").innerHTML = titleFromUrl;
 ```
 
-`innerHTML` biến chuỗi thành **HTML fragment** để browser parse. Nếu mục đích chỉ là hiển thị tiêu đề, không có lý do cho input được quyết định DOM structure.
+`innerHTML` turns the string into an **HTML fragment** for the browser to parse. If the goal is simply displaying a title, there is no reason for input to dictate DOM structure.
 
-Sửa bằng text sink:
+Fix with a text sink:
 
 ```js
 const titleFromUrl = new URLSearchParams(location.search).get("title") || "";
 const title = document.querySelector("#page-title");
 
 if (title instanceof HTMLElement) {
-  title.textContent = titleFromUrl; // Dữ liệu không được parse thành HTML.
+  title.textContent = titleFromUrl; // Data is not parsed as HTML.
 }
 ```
 
-Trong ví dụ, `titleFromUrl` là dữ liệu do URL quyết định; sử dụng `textContent` tạo text node phù hợp. Người dùng có thể nhập các ký tự như `<`, `>`, dấu nháy và chúng vẫn được hiển thị như text, không cần blacklist.
+Here `titleFromUrl` is URL-controlled data; `textContent` creates an appropriate text node. Users can enter `<`, `>`, quotes and see them displayed as text without needing a blacklist.
 
-### Những source thường bị bỏ qua
+### Frequently overlooked sources
 
-| Source JavaScript | Vì sao vẫn là untrusted? |
+| JavaScript source | Why is it still untrusted? |
 | --- | --- |
-| `location.search`, `location.hash`, `location.pathname` | URL có thể do người khác tạo hoặc người dùng sửa |
-| `document.referrer` | Thông tin nguồn điều hướng không phải quyền cấp dữ liệu |
-| `localStorage` / `sessionStorage` | Dữ liệu có thể bị thay đổi bởi script/chương trình trong ngữ cảnh liên quan |
-| API response | Backend có thể trả dữ liệu do user khác, CMS hoặc đối tác tạo |
-| `postMessage` | Message phải kiểm tra `origin`, `source` và schema phù hợp |
-| DOM attributes / dataset | Có thể được tạo từ dữ liệu chưa tin cậy hoặc component khác |
-| WebSocket / SSE | Channel không tự biến payload thành HTML an toàn |
-| Markdown/editor output | Nội dung đã format có thể mang raw HTML hoặc URL ngoài policy |
+| `location.search`, `location.hash`, `location.pathname` | URLs can be crafted by others or edited by users |
+| `document.referrer` | Navigation origin info is not data authorization |
+| `localStorage` / `sessionStorage` | Data can be altered by scripts/programs in related contexts |
+| API responses | Backend can return data created by other users, CMS, or partners |
+| `postMessage` | Messages require checking `origin`, `source`, and matching schema |
+| DOM attributes / `dataset` | May be produced from untrusted data or other components |
+| WebSocket / SSE | Channels do not automatically make payloads HTML-safe |
+| Markdown/editor output | Formatted content can carry raw HTML or off-policy URLs |
 
-### Những sink cần review
+### Sinks needing review
 
-| DOM/JS sink | Rủi ro nếu giá trị chưa tin cậy |
+| DOM/JS sink | Risk if value is untrusted |
 | --- | --- |
-| `innerHTML`, `outerHTML`, `insertAdjacentHTML` | Chèn chuỗi như HTML fragment |
-| `document.write` | Đưa chuỗi vào HTML parser trong những bối cảnh phù hợp |
-| `eval`, `Function`, timers nhận string code | Đưa chuỗi vào JavaScript interpreter |
-| `setAttribute("on...", value)` | Event handler attribute mang ngữ nghĩa code |
-| URL-bearing attributes như `href`, `src` | Scheme, destination, redirect và tài nguyên cần kiểm soát |
-| Framework raw HTML directives | Bỏ mặc định render text/escape của framework |
-| Template source compiler | Có thể tạo template/expression injection ở tầng client/server |
+| `innerHTML`, `outerHTML`, `insertAdjacentHTML` | Inserts string as HTML fragment |
+| `document.write` | Feeds string to HTML parser in applicable contexts |
+| `eval`, `Function`, string-code timers | Feeds string to JavaScript interpreter |
+| `setAttribute("on...", value)` | Event handler attributes carry code semantics |
+| URL-bearing attributes like `href`, `src` | Scheme, destination, redirects, and resources need control |
+| Framework raw HTML directives | Bypasses framework default text rendering/escaping |
+| Template source compilers | Can cause client/server template/expression injection |
 
-Không phải mọi lần dùng một API trong bảng đều tự động là lỗ hổng; nguy cơ phụ thuộc **nguồn dữ liệu, cách xử lý, ngữ cảnh và quyền**. Cần truy vết từ source tới sink.
+Not every use of an API in the table is automatically a vulnerability; risk depends on **data source, processing, context, and privileges**. Trace from source to sink.
 
-## 9. HTML, URL và JavaScript contexts cần kiểm soát khác nhau
+## 9. HTML, URL, and JavaScript contexts need distinct controls
 
-### Plain text: ưu tiên text node và framework interpolation
+### Plain text: prefer text nodes and framework interpolation
 
 ```tsx
 function Comment({ content }: { content: string }) {
@@ -347,11 +347,11 @@ function Comment({ content }: { content: string }) {
 }
 ```
 
-React mặc định render chuỗi trong JSX interpolation theo cơ chế text, không parse chuỗi đó thành markup. Tương tự, Vue `{{ text }}` và những binding text phù hợp giúp giảm nhu cầu gọi raw HTML APIs. Đừng thay bằng `dangerouslySetInnerHTML`, `v-html`, Svelte `{@html}` hoặc `|safe` khi chỉ cần hiển thị chữ.
+React renders strings inside JSX interpolation as text by default, never parsing them as markup. Similarly, Vue `{{ text }}` and proper text bindings reduce the need for raw HTML APIs. Never swap in `dangerouslySetInnerHTML`, `v-html`, Svelte `{@html}`, or `|safe` when only displaying text.
 
-### HTML rich text: sanitizer, không phải “frontend đã validate”
+### HTML rich text: sanitizer, not "frontend validated"
 
-Nếu nội dung có định dạng HTML, cần sanitizer được duy trì, cấu hình **tag/attribute/URL allowlist** và kiểm thử theo DOM/browser thật. Ví dụ dùng DOMPurify trong ứng dụng frontend có môi trường DOM phù hợp:
+If content uses HTML formatting, apply a maintained sanitizer configured with a **tag/attribute/URL allowlist** and test against real DOM/browsers. Example using DOMPurify in a frontend with a suitable DOM environment:
 
 ```js
 import DOMPurify from "dompurify";
@@ -366,11 +366,11 @@ function renderRichText(container, untrustedHtml) {
 }
 ```
 
-Đây là ví dụ minh họa chính sách comment đơn giản, **không phải cấu hình bảo đảm mọi trường hợp**. Cần kiểm tra URL schemes, browser environment, sanitizer version, Markdown/editor plugins và không nối raw HTML vào fragment đã được làm sạch sau đó. Nếu dùng CSP Trusted Types, DOM sink có thể cần loại `TrustedHTML` được tạo theo policy riêng; không bypass enforcement bằng một policy chỉ trả nguyên input.
+This illustrates a simple comment policy, **not a guarantee for every scenario**. Verify URL schemes, browser environments, sanitizer versions, Markdown/editor plugins, and never concatenate raw HTML onto sanitized fragments later. When using CSP Trusted Types, DOM sinks may require `TrustedHTML` created by a dedicated policy; never bypass enforcement with a passthrough policy.
 
-### URL không được xác minh chỉ bằng HTML escaping
+### URLs are not verified by HTML escaping alone
 
-Một URL có thể hợp lệ về cú pháp nhưng chứa scheme/destination không được phép. Với một liên kết tài liệu cố định theo host:
+A URL can be syntactically valid yet carry a disallowed scheme/destination. For a host-pinned documentation link:
 
 ```js
 const ALLOWED_HOSTS = new Set(["docs.example.org"]);
@@ -394,26 +394,26 @@ function showDocsLink(parent, rawUrl, label) {
 }
 ```
 
-Đây là **policy minh họa** cho một host tài liệu, không phải allowlist phổ quát. Nếu backend tự tải URL, còn phải kiểm soát IP/DNS, redirects, port và network egress theo nguy cơ SSRF. Không dùng HTML escaping làm bằng chứng rằng URL `javascript:`, đường dẫn tới tenant khác hoặc link ngoài chính sách đã được ngăn.
+This is an **illustrative policy** for a documentation host, not a universal allowlist. If the backend fetches URLs itself, also control IP/DNS, redirects, ports, and network egress for SSRF risks. Never treat HTML escaping as proof that `javascript:` URLs, cross-tenant paths, or off-policy links were prevented.
 
-### JavaScript/attribute/CSS không phải HTML text
+### JavaScript/attributes/CSS are not HTML text
 
-Không ghép input vào JavaScript source, event handler attributes hoặc chuỗi CSS rồi nghĩ rằng HTML escaping sẽ giải quyết mọi vấn đề. Khi đưa dữ liệu vào script block, dùng serializer/helper phù hợp **đúng ngữ cảnh nhúng** (bao gồm xử lý chuỗi đóng thẻ script khi cần), hoặc tránh nhúng source bằng cách dùng data binding. Với màu/font-size, nhận enum/range và để code xây DOM style phù hợp thay vì cho user viết CSS/JS tự do.
+Do not concatenate input into JavaScript source, event handler attributes, or CSS strings assuming HTML escaping solves everything. When embedding data in script blocks, use context-proper serializers/helpers (handling closing script tags when needed), or avoid embedding source by using data binding. For colors/font sizes, accept enums/ranges and let code build DOM styles instead of letting users write arbitrary CSS/JS.
 
-## 10. `postMessage`: nguồn nhận hợp lệ không chứng minh payload hợp lệ
+## 10. `postMessage`: valid sender origin does not prove valid payload
 
-Các trang web có thể giao tiếp giữa iframe, popup hoặc cửa sổ qua `window.postMessage`. Một listener lỏng lẻo có thể nhận message từ nguồn ngoài dự định, rồi dùng nội dung để cập nhật DOM, điều hướng hoặc thực hiện hành động.
+Webpages communicate across iframes, popups, or windows via `window.postMessage`. A loose listener can accept messages from unintended sources and use their content to update the DOM, navigate, or trigger actions.
 
 Anti-pattern:
 
 ```js
-// KHÔNG AN TOÀN: không xác minh người gửi, cũng dùng HTML sink.
+// UNSAFE: neither verifies sender nor protects HTML sink.
 window.addEventListener("message", event => {
   document.querySelector("#notice").innerHTML = event.data.html;
 });
 ```
 
-Ở đây có **hai vấn đề khác nhau**: xác minh nguồn/loại message và bảo vệ DOM sink. Sửa chỉ một trong hai là chưa đủ. Ví dụ cho một kênh message chỉ dùng để gửi thông báo văn bản:
+Here there are **two distinct flaws**: verifying sender/message type and protecting the DOM sink. Fixing only one is insufficient. Example for a message channel used solely to send text notices:
 
 ```js
 const TRUSTED_ORIGIN = "https://widgets.example.org";
@@ -439,28 +439,28 @@ window.addEventListener("message", event => {
 });
 ```
 
-Giả định URL của iframe được ứng dụng cấu hình đáng tin, không lấy tùy ý từ người dùng. `event.origin` cần so sánh origin chính xác theo policy, `event.source` xác nhận đúng cửa sổ kỳ vọng, còn schema bảo đảm loại/độ dài. Với message gửi đi, đặt `targetOrigin` cụ thể thay vì `"*"` khi dữ liệu cần được giới hạn người nhận.
+Assuming the iframe URL is app-configured as trusted rather than user-chosen. `event.origin` requires exact origin matching per policy, `event.source` confirms the expected window, and schema guarantees type/length. For outgoing messages, set specific `targetOrigin` instead of `"*"` when recipients must be restricted.
 
-Ngay cả khi message đến từ một origin tin cậy, payload vẫn có thể chứa dữ liệu chưa tin cậy do **widget nhận từ người dùng khác hoặc API đối tác**. Do đó giá trị `data.text` tiếp tục được render bằng `textContent`, và **hành động backend không được cấp quyền chỉ dựa vào event message**.
+Even when a message comes from a trusted origin, the payload can still contain untrusted data **received by the widget from other users or partner APIs**. Therefore `data.text` still renders via `textContent`, and **backend actions must never be authorized solely on an event message**.
 
-## 11. Không dùng trạng thái giao diện làm chứng cứ authorization
+## 11. Never use UI state as proof of authorization
 
-Frontend có thể ẩn một nút nếu `role !== "admin"`, dùng route guards, hoặc đặt `isAdmin` trong state. Các kiểm tra này giúp UX, nhưng không thay thế **server authorization**.
+The frontend can hide a button if `role !== "admin"`, use route guards, or store `isAdmin` in state. These checks assist UX, yet never replace **server authorization**.
 
 ```tsx
 function AdminPanel({ canDelete }: { canDelete: boolean }) {
   return (
     <div>
-      {canDelete && <button>Xóa tài nguyên</button>}
+      {canDelete && <button>Delete resource</button>}
     </div>
   );
 }
 ```
 
-Điều kiện ở trên chỉ quyết định **nút có được hiển thị không**. Backend `DELETE /api/documents/:id` vẫn cần xác định principal từ thông tin đăng nhập đáng tin và kiểm tra tài liệu thuộc phạm vi được phép:
+That condition only decides **whether the button renders**. Backend `DELETE /api/documents/:id` still needs to resolve the principal from trusted credentials and verify the document belongs within permitted scope:
 
 ```ts
-// Pseudocode minh họa: auth middleware và repository do app cung cấp.
+// Illustrative pseudocode: auth middleware and repository supplied by app.
 app.delete("/api/documents/:id", requireAuth, async (req, res) => {
   const id = req.params.id;
   if (!isValidDocumentId(id)) {
@@ -482,69 +482,69 @@ app.delete("/api/documents/:id", requireAuth, async (req, res) => {
 });
 ```
 
-Phương thức `deleteByIdWithPolicy` đại diện cho thao tác persistence có kiểm tra quyền/ràng buộc tại thời điểm ghi, tránh chỉ dựa vào kết quả đọc trước đó khi tài nguyên có thể thay đổi đồng thời. Với hệ đa tenant, chính sách cần kiểm tra **principal + action + tài nguyên + tenant + trạng thái**, không tin `tenantId` do client tự gửi. Khi cần, dùng transaction, atomic predicate hoặc row-level security để tránh race condition giữa kiểm tra quyền và cập nhật.
+`deleteByIdWithPolicy` represents a persistence operation verifying permissions/constraints at write time, avoiding relying solely on an earlier read when resources can change concurrently. In multi-tenant systems, policies must verify **principal + action + resource + tenant + state**, never trusting client-sent `tenantId`. Where needed, use transactions, atomic predicates, or row-level security to prevent race conditions between authorization checks and updates.
 
-### ID hợp lệ vẫn có thể không được phép
+### A syntactically valid ID can still be unauthorized
 
-Một UUID có cú pháp hoàn hảo không mang thông tin rằng người gọi được phép xem hoặc xóa object đó. Đây là nguyên nhân thường gặp của **broken object-level authorization (BOLA/IDOR)**. Đừng coi lỗi này là “thiếu validation regex”; phải sửa **authorization dựa trên dữ liệu và principal có thẩm quyền**.
+A syntactically flawless UUID carries zero information on whether the caller may read or delete that object. This is the classic cause of **broken object-level authorization (BOLA/IDOR)**. Never treat this flaw as "missing validation regex"; fix **authorization grounded in authoritative data and principal**.
 
-### CORS không phải access control của API
+### CORS is not API access control
 
-**CORS** điều khiển khả năng browser đọc response cross-origin trong những trường hợp phù hợp và hành vi preflight; nó **không xác thực người dùng** và không ngăn mọi request được gửi từ client khác. Không dùng “chỉ cho phép origin của frontend” như căn cứ bỏ xác thực/phân quyền API.
+**CORS** governs browser cross-origin response reading and preflight checks where applicable; it **does not authenticate users** and does not stop requests sent from other clients. Never use "only allow frontend origin" as grounds to omit API authentication/authorization.
 
-Với endpoint thay đổi trạng thái dùng cookie authentication, cần xem xét **CSRF**: SameSite cookies, anti-CSRF token hoặc kiểm tra Origin/Referer theo kiến trúc và chính sách, cùng xác thực/ủy quyền trên server. Bảo vệ CSRF **không** làm thay parameter binding, output encoding hoặc kiểm tra quyền trên tài nguyên.
+For state-changing endpoints using cookie authentication, evaluate **CSRF**: SameSite cookies, anti-CSRF tokens, or Origin/Referer checks per architecture and policy, alongside server authentication/authorization. CSRF protection **does not** replace parameter binding, output encoding, or resource authorization.
 
-## 12. Hidden input, localStorage, JWT payload và dữ liệu do client tự tuyên bố
+## 12. Hidden inputs, localStorage, JWT payloads, and client-asserted data
 
-Những nguồn sau thường gây nhầm lẫn:
+These sources commonly cause confusion:
 
-| Dữ liệu | Điều server có thể tin? | Thiết kế đúng |
+| Data | What can the server trust? | Correct design |
 | --- | --- | --- |
-| Hidden field `ownerId` | **Không**; giá trị do client gửi | Lấy owner từ session/principal |
-| Disabled `price` | **Không**; client có thể gửi giá khác | Lấy từ catalogue/pricing service |
-| `localStorage.role` | **Không**; storage do môi trường client kiểm soát | Server xác định quyền từ principal/policy |
-| JWT claims ở frontend | Chỉ là dữ liệu đọc được ở client | Server **xác minh chữ ký, issuer, audience, hạn dùng, policy** trước khi tin token |
-| `tenantId` trong request | Không tự có thẩm quyền | Check quyền tenant và liên hệ với tài nguyên |
-| `approved=true` trong body | Không có giá trị phê duyệt | Approval do actor/cơ chế có thẩm quyền quyết định |
-| `clientValidated=true` | Không chứng minh đã validate | Server tự validate |
-| Field `htmlSafe=true` | Không chứng minh đã sanitize | Sanitizer và HTML sink policy do ứng dụng quyết định |
+| Hidden field `ownerId` | **Nothing**; value sent by client | Take owner from session/principal |
+| Disabled `price` | **Nothing**; client can send another price | Fetch from catalog/pricing service |
+| `localStorage.role` | **Nothing**; storage controlled by client environment | Server resolves roles from principal/policy |
+| JWT claims on frontend | Only readable data on client | Server **verifies signature, issuer, audience, expiry, policy** before trusting token |
+| `tenantId` in request | Carries no inherent authority | Check tenant permissions and resource link |
+| `approved=true` in body | Carries no approval authority | Approval decided by authoritative actor/workflow |
+| `clientValidated=true` | Proves no validation occurred | Server validates itself |
+| Field `htmlSafe=true` | Proves no sanitization occurred | Sanitizer and HTML sink policy decided by app |
 
-**Lưu ý JWT:** việc giải mã payload JWT ở client hoặc ở server **không phải xác minh chữ ký**. Server chỉ được dựa vào claim sau khi xác thực token theo cơ chế được triển khai và kiểm tra các điều kiện cần thiết; ngoài ra quyền còn có thể thay đổi sau lúc token được phát. Không dùng một claim chỉ do JSON body khai báo để thay thế token đã được kiểm chứng.
+**JWT note:** decoding a JWT payload on the client or server **is not signature verification**. The server may rely on claims only after verifying the token under the deployed mechanism and checking required conditions; moreover, permissions can change after token issuance. Never use a plain JSON-body claim to replace a verified token.
 
-### Không tin browser state ngay cả khi state ban đầu do server gửi
+### Never trust browser state even if initially server-sent
 
-Một SPA có thể khởi tạo state từ server, nhưng state sống trong môi trường client có thể bị sửa. Nó phù hợp để hiển thị nút/chế độ làm việc, **không phải nguồn phê duyệt cuối** cho thanh toán, xóa dữ liệu hay cấp quyền.
+An SPA may initialize state from the server, yet state living in the client environment can be modified. It is appropriate for displaying buttons/modes, **not as final approval** for payments, deletions, or privilege grants.
 
-## 13. Canonicalization và parser mismatch: validate sai biểu diễn vẫn nguy hiểm
+## 13. Canonicalization and parser mismatch: validating the wrong representation stays dangerous
 
-Một request có thể được parse qua nhiều lớp: URL decoding, JSON parsing, Unicode normalization, business validation, database driver, HTML encoder và browser parser. Một hệ thống có thể mắc lỗi khi **validate một biểu diễn nhưng sử dụng biểu diễn khác**:
+A request may pass through multiple layers: URL decoding, JSON parsing, Unicode normalization, business validation, database drivers, HTML encoders, and browser parsers. A system can break when **validating one representation while using another**:
 
 ```text
 Client input
   → URL decode
   → API parser
-  → Normalize/canonicalize theo contract
-  → Validate kiểu và semantic constraints
-  → Sử dụng qua API phù hợp với interpreter
-  → Output encode đúng browser context
+  → Normalize/canonicalize per contract
+  → Validate type and semantic constraints
+  → Pass via interpreter-appropriate API
+  → Output encode for exact browser context
 ```
 
-Không nên coi sơ đồ là lý do “decode càng nhiều lần càng tốt”. **Double decoding** hoặc canonicalization sai thứ tự có thể tạo biến thể input mới sau khi validation. Cần xác định rõ ở ranh giới nào chuỗi được giải mã và đảm bảo các bước sau **không tự thay đổi ý nghĩa mà bỏ qua kiểm tra trước đó**.
+Do not read this diagram as "decode as many times as possible". **Double decoding** or misordered canonicalization can produce new input variants after validation. Clearly establish at which boundary strings are decoded and ensure later steps **do not alter meaning while bypassing prior checks**.
 
-### Ví dụ path và Unicode
+### Path and Unicode example
 
-Nếu API nhận tên file, frontend có thể chặn ký tự `/` hoặc `..`, nhưng server vẫn phải:
+If an API accepts filenames, the frontend might block `/` or `..`, yet the server still must:
 
-- Không nhận raw filesystem path từ client khi có thể; dùng ID nội bộ.
-- Xác định root/workspace và kiểm tra quyền trên file thực tế.
-- Xem xét URL decoding, separator theo hệ điều hành, Unicode normalization, symlink và race condition.
-- Không chỉ dựa vào regex dành cho browser để ngăn path traversal ở backend.
+- Avoid accepting raw filesystem paths from clients whenever possible; use internal IDs.
+- Define roots/workspaces and verify permissions on real files.
+- Account for URL decoding, OS-specific separators, Unicode normalization, symlinks, and race conditions.
+- Never rely on browser-oriented regexes alone to prevent backend path traversal.
 
-Với username, một hệ thống có thể cần chuẩn hóa case/Unicode để tránh tài khoản trùng; chính sách canonicalization phải **nhất quán giữa tạo, đăng nhập, tra cứu và phân quyền**, đồng thời tránh làm mất những khác biệt cần thiết trong dữ liệu.
+For usernames, a system might normalize case/Unicode to prevent lookalike accounts; canonicalization policies must remain **consistent across creation, login, lookup, and authorization**, without erasing meaningful data distinctions.
 
-### Parser mismatch và injection
+### Parser mismatch and injection
 
-Ví dụ một frontend chỉ cho phép ký tự alphanumeric trong `sortBy`, nhưng backend dùng `sortBy` để tạo SQL identifier. Regex alphanumeric vẫn có thể cho một cột không được phép, ví dụ cột nội bộ. Cần **mapping allowlist từ enum nghiệp vụ sang identifier literal của code**, không đưa một string “trông sạch” vào query structure.
+For example, a frontend allows only alphanumeric characters in `sortBy`, yet the backend interpolates `sortBy` as an SQL identifier. An alphanumeric regex can still expose an unauthorized column, such as an internal column. Use an **allowlist mapping from business enums to code-literal identifiers**, never putting a "clean-looking" string straight into query structure.
 
 ```ts
 const SORT_COLUMNS = {
@@ -564,37 +564,37 @@ function resolveSortColumn(untrustedKey: unknown) {
 }
 ```
 
-Ở đây ứng dụng chỉ có thể chọn **ba identifier do code kiểm soát**; query builder/driver vẫn phải được dùng đúng cách. Nếu cột cần thay đổi theo vai trò hoặc dữ liệu tenant, phải áp thêm authorization policy. Không cho rằng kiểm tra chuỗi ở frontend có thể thay thế mapping ở backend.
+Here the application can select only **three code-controlled identifiers**; the query builder/driver must still be used properly. If columns vary by role or tenant data, add authorization policies. Never assume frontend string checks replace backend mapping.
 
-## 14. File upload và dữ liệu lớn: frontend chọn file không bảo vệ backend
+## 14. File uploads and large data: frontend file pickers do not protect the backend
 
-Một form upload có thể có `accept="image/png,image/jpeg"`, giới hạn file size bằng JavaScript hoặc chỉ hiển thị nút upload khi user có quyền. **Đây đều không phải bằng chứng đủ về nội dung file hoặc quyền thao tác.**
+An upload form may have `accept="image/png,image/jpeg"`, cap file size in JavaScript, or show the upload button only to authorized users. **None of these are sufficient proof of file contents or upload permission.**
 
 ```html
 <input type="file" accept="image/png,image/jpeg" />
 ```
 
-Thuộc tính `accept` hỗ trợ lựa chọn tệp trong UI, nhưng một client khác vẫn có thể gửi bytes bất kỳ với tên file hoặc `Content-Type` tùy chọn. Server cần xem **metadata và dữ liệu thực tế** theo contract.
+The `accept` attribute assists file selection in the UI, yet another client can still send arbitrary bytes with any chosen filename or `Content-Type`. The server must inspect **actual bytes and metadata** per contract.
 
-### Luồng xử lý upload an toàn hơn
+### Safer upload processing flow
 
-1. Xác thực người gọi, kiểm tra action upload và quota/tài nguyên đích.
-2. Giới hạn **request bytes, số lượng file, thời gian đọc và concurrency** ở gateway/server, không chờ đọc toàn bộ file vào RAM mới kiểm tra.
-3. Kiểm tra content-type theo policy nhưng **không tin chỉ MIME do client cung cấp**; kiểm tra file signature/parse bằng thư viện phù hợp với định dạng được phép.
-4. Lưu bằng **tên/ID do server sinh**, trong vùng không tự thực thi mã và quyền filesystem phù hợp; tên file gốc chỉ là metadata.
-5. Nếu tạo thumbnail, giải nén, chuyển định dạng hoặc đọc metadata bằng tool ngoài, giới hạn process, filesystem/network và bảo vệ command/argument injection.
-6. Nếu file trở thành HTML, Markdown, SVG, PDF hoặc template được browser xem, xác định cách **serve và sanitize/encode** phù hợp; tránh để nội dung upload trở thành script của cùng origin ứng dụng.
-7. Khi file độc hại hay sai policy, không trả raw parser exception hoặc chuyển sang parser quyền cao như fallback.
+1. Authenticate caller, verify upload action, and check quotas/target resource.
+2. Cap **request bytes, file count, read timeout, and concurrency** at gateway/server without buffering entire files into RAM first.
+3. Check content-type per policy, yet **never trust client-supplied MIME alone**; inspect file signatures/parse using libraries suited for allowed formats.
+4. Store under **server-generated names/IDs**, in non-executable locations with proper filesystem permissions; keep original filenames strictly as metadata.
+5. If generating thumbnails, extracting archives, converting formats, or reading metadata via external tools, isolate processes, restrict filesystem/network, and prevent command/argument injection.
+6. If files become browser-viewed HTML, Markdown, SVG, PDF, or templates, define appropriate **serving and sanitization/encoding**; prevent uploaded content from running scripts on the application's origin.
+7. When files are malicious or violate policy, never return raw parser exceptions or fall back to higher-privilege parsers.
 
-**Đừng đồng nhất file extension với file type.** Một đường dẫn `photo.png` và HTTP header `image/png` vẫn có thể mang nội dung sai, quá lớn hoặc cấu trúc khiến parser có lỗi. Với loại định dạng phức tạp (archive, SVG, office), cần chính sách riêng về parser, macro/script, embedded content, decomposition bomb và egress. Frontend validation chỉ giúp tránh các file sai thông thường trước khi upload.
+**Never equate file extension with file type.** A `photo.png` path and `image/png` header can still carry invalid, oversized, or parser-exploiting contents. For complex formats (archives, SVG, office docs), enforce dedicated policies on parsers, macros/scripts, embedded content, decompression bombs, and egress. Frontend validation merely catches ordinary mistakes prior to upload.
 
-### Tên file cũng là untrusted text
+### Filenames are also untrusted text
 
-Tên file từ upload có thể được hiển thị trong dashboard, lưu DB, gửi email hoặc đưa vào dòng lệnh xử lý. Không dùng tên này làm HTML raw, shell argument với option parsing không kiểm soát hoặc filesystem path tùy ý. Một giá trị có thể được lưu bằng prepared SQL nhưng tạo **second-order injection** khi worker dùng nó về sau.
+Uploaded filenames can be displayed in dashboards, stored in DBs, emailed, or passed to processing command lines. Never use them as raw HTML, shell arguments with unchecked option parsing, or arbitrary filesystem paths. A value stored safely via prepared SQL can still trigger **second-order injection** when a worker uses it later.
 
-## 15. Worker, queue và third-party API: validation phải đặt tại mọi điểm vào có thẩm quyền
+## 15. Workers, queues, and third-party APIs: validate at every authoritative entry point
 
-Nhiều hệ thống có frontend, backend và worker:
+Many systems span frontend, backend, and workers:
 
 ```mermaid
 flowchart LR
@@ -607,89 +607,89 @@ flowchart LR
     F --> G["HTML / email / PDF / storage"]
 ```
 
-Backend phải validate request trước khi chấp nhận nó. Nhưng worker cũng không được cho rằng mọi message trong queue đều có provenance đáng tin, nhất là khi:
+The backend must validate requests before accepting them. Yet workers must not assume every queue message has trusted provenance either, especially when:
 
-- Queue nhận dữ liệu từ webhook/đối tác hoặc nhiều service có quyền khác nhau.
-- Một bản ghi đã được lưu từ nhiều phiên bản frontend/backend.
-- Database có thể chứa nội dung do người dùng khác hoặc admin nhập.
-- Worker tái sử dụng một trường trong context mới, chẳng hạn tên file được đưa vào shell hoặc text đưa vào template source.
-- Authorization có thể thay đổi kể từ lúc message được tạo.
+- Queues receive data from webhooks/partners or multiple services with varying privileges.
+- Records were stored by older frontend/backend versions.
+- Databases contain content entered by other users or admins.
+- Workers reuse a field in a new context—e.g., filename passed to a shell or text passed to a template source.
+- Authorization changed since the message was queued.
 
-Worker cần **hợp đồng message**, xác thực provenance nếu kiến trúc yêu cầu, version/schema, quyền tác vụ và giới hạn tài nguyên. Khi gọi một interpreter mới, phải kiểm soát ranh giới của interpreter đó. Việc API đã validate chuỗi `description` là text không giúp gì nếu worker lại coi `description` là code template.
+Workers need **message contracts**, provenance authentication where architecture requires, schema versioning, task authorization, and resource limits. Whenever invoking a new interpreter, guard that interpreter's boundary. The API validating `description` as a string helps nothing if a worker treats `description` as template code.
 
-### Tránh xem dữ liệu lấy từ chính server là trusted HTML
+### Avoid treating data fetched from your own server as trusted HTML
 
-Một API nội bộ có thể trả comment lưu trong DB. Frontend nhận qua `fetch` rồi dùng `innerHTML`: lỗ hổng DOM XSS xảy ra khi client render, dù server đã kiểm tra rằng `comment` là string dài tối đa 1.000 ký tự. Cần **text rendering hoặc HTML sanitizer**, không chỉ backend string schema.
+An internal API can return a comment stored in the DB. The frontend receives it via `fetch` and uses `innerHTML`: DOM XSS occurs at client rendering even though the server verified `comment` was a string of at most 1,000 characters. **Text rendering or an HTML sanitizer** is needed, not just a backend string schema.
 
-Vì vậy câu đầy đủ là:
+Thus the complete statement is:
 
-> **Client-side validation không thay server validation, và server validation cũng không thay output encoding/authorization tại nơi sử dụng.**
+> **Client-side validation does not replace server validation, and server validation does not replace output encoding/authorization at the point of use.**
 
-## 16. Xử lý lỗi, quota và retry: không “nới” quy tắc để request chạy được
+## 16. Error handling, quotas, and retries: never "loosen" rules so requests succeed
 
-Khi input không hợp lệ hoặc backend không thể xác minh quyền, hệ thống nên trả lỗi rõ ràng, không đổi sang một chế độ bỏ qua kiểm tra.
+When input is invalid or the backend cannot verify permissions, the system should return clear errors rather than switching to a check-bypassing mode.
 
-| Sự cố | Hành vi phù hợp | Anti-pattern |
+| Failure | Appropriate behavior | Anti-pattern |
 | --- | --- | --- |
-| JSON body sai kiểu hoặc field lạ | `400`/`422` theo API contract, không xử lý tiếp | Tự ép object thành string và chấp nhận |
-| Chưa xác thực | `401` theo cơ chế auth | Dựa vào `isLoggedIn=true` ở client |
-| Không có quyền tài nguyên | `403` hoặc không tiết lộ tài nguyên theo policy | “Frontend đã ẩn nút nên server không check” |
-| Object không tồn tại | `404` khi phù hợp | Dùng ID từ user để truy vấn không giới hạn |
-| File quá lớn | `413` hoặc lỗi quota phù hợp | Đọc toàn file vào memory rồi mới giới hạn |
-| Backend phụ thuộc lỗi/timeout | Báo lỗi dịch vụ có kiểm soát | Cho phép thao tác mà không cần authz |
-| HTML sanitizer bị lỗi | Render plain text hoặc reject theo contract | Render raw HTML để tránh mất nội dung |
-| Query chạy quá tốn tài nguyên | Limit, timeout, rate limit | Bỏ mọi giới hạn khi client retry |
+| Mistyped JSON body or extra fields | `400`/`422` per API contract, halt processing | Coercing object to string and accepting |
+| Unauthenticated | `401` per auth mechanism | Relying on `isLoggedIn=true` on client |
+| Unauthorized for resource | `403` or hiding resource existence per policy | "Frontend hid button so server skips check" |
+| Object does not exist | `404` when appropriate | Using user ID for unbounded queries |
+| File too large | `413` or quota error | Reading entire file into memory before checking |
+| Dependency error/timeout | Controlled service error | Allowing operation without authz |
+| HTML sanitizer error | Render plain text or reject per contract | Rendering raw HTML to preserve formatting |
+| Expensive query | Limits, timeouts, rate limits | Dropping all limits on client retries |
 
-**Rate limiting** nên áp dụng tại server/gateway theo danh tính, IP hoặc chính sách phù hợp để giảm abuse; bộ đếm chỉ đặt trong JavaScript có thể bị bỏ qua. Với thao tác ghi nhạy cảm, cân nhắc idempotency key và transaction để retry không tạo side effect trùng. Tuy nhiên idempotency key do client gửi **không tự cấp quyền** và phải được scope theo principal/resource.
+**Rate limiting** should be enforced at the server/gateway by identity, IP, or appropriate policy to curb abuse; counters placed solely in JavaScript can be bypassed. For sensitive writes, consider idempotency keys and transactions so retries do not create duplicate side effects. Yet client-sent idempotency keys **grant no privileges** and must be scoped by principal/resource.
 
-### Tránh gửi diagnostic nhạy cảm tới frontend
+### Avoid sending sensitive diagnostics to the frontend
 
-Response lỗi nên dùng mã ổn định và có thể có correlation ID, thay vì trả raw SQL, LDAP, shell stderr, stack trace, đường dẫn nội bộ hoặc dữ liệu người dùng khác. Client có thể hiển thị thông báo hữu ích theo mã lỗi. Các log server cũng cần hạn chế PII, token, raw HTML/script và những chuỗi có thể gây log forging.
+Error responses should use stable error codes and optional correlation IDs instead of raw SQL, LDAP, shell stderr, stack traces, internal paths, or other users' data. Clients can display helpful messages mapped from error codes. Server logs must also restrict PII, tokens, raw HTML/scripts, and strings enabling log forging.
 
-### Client UX vẫn nên tốt
+### Client UX should still remain good
 
-Không cần loại bỏ frontend validation. Nó có lợi cho trải nghiệm, giảm request lỗi và hỗ trợ accessibility khi triển khai đúng. Hãy dùng cùng định nghĩa contract được chia sẻ nếu phù hợp, nhưng **đừng đặt bất kỳ quyết định quyền cuối cùng nào trong browser**. Server luôn có cơ chế xác minh độc lập.
+There is no need to remove frontend validation. It improves UX, reduces failed requests, and aids accessibility when implemented cleanly. Share contract definitions where appropriate, yet **never place any final privilege decision in the browser**. The server always verifies independently.
 
-## 17. Ma trận kiểm thử: bypass UI và kiểm tra bảo vệ tại sink
+## 17. Testing matrix: bypassing UI and checking sink protections
 
-Một bộ kiểm thử hiệu quả cần **gửi request trực tiếp tới API** và kiểm tra side effects, không chỉ thử thao tác với form. Phân biệt ba nhóm: **input contract**, **authorization/business invariant** và **interpreter/output safety**.
+Effective testing must **send requests directly to APIs** and inspect side effects, rather than merely clicking through forms. Distinguish three groups: **input contracts**, **authorization/business invariants**, and **interpreter/output safety**.
 
-| Kịch bản | Đầu vào/điều kiện | Kết quả mong đợi |
+| Scenario | Input/condition | Expected result |
 | --- | --- | --- |
-| Form gửi dữ liệu hợp lệ | Username hoặc số lượng đúng contract | Thành công nếu đủ quyền |
-| Request trực tiếp bỏ qua JS | Body không qua form | Backend vẫn validate đầy đủ |
-| Field bắt buộc bị thiếu | Không có `productId` | Reject trước DB write |
-| Sai JSON type | `quantity = "3"` khi schema đòi number | Reject hoặc parse theo contract rõ, không tin TS type |
-| Số ngoài miền | `quantity = -1` hoặc rất lớn | Reject tại backend |
-| Field lạ | `isAdmin = true`, `unitPrice = 0` | Strict schema/explicit assignment; không lưu field lạ |
-| Hidden field bị thay | `ownerId` khác principal | Server sử dụng identity đáng tin |
-| Disabled action được gọi trực tiếp | User thường gửi request xóa | Authorization deny, không xóa |
-| UUID tài nguyên khác tenant | ID hợp lệ nhưng sai owner | Deny/no data leakage |
-| Sort field không được phép | `sortBy = internalSecret` | Mapping allowlist từ backend |
-| Text chứa ký tự SQL | Dấu nháy, dấu chấm phẩy | Được xử lý như data; query parameterization |
-| Text chứa HTML | `<b>Sample</b>` | Render như text nếu không có rich HTML feature |
-| DOM source từ URL | `title` chứa HTML-like text | `textContent` không tạo element ngoài ý định |
-| Message sai origin | `postMessage` từ origin lạ | Handler bỏ qua |
-| Message đúng origin, sai schema | `text` là object hoặc quá dài | Reject trước DOM update |
-| URL không được phép | Scheme/host ngoài policy | Không gắn vào navigation/link sink |
-| Uploaded file type sai | Header nói image nhưng bytes không phù hợp | Server không tin MIME/extension |
-| File vượt giới hạn | Body rất lớn | Quota áp dụng ngay ở streaming/gateway |
-| Content từ DB/queue | Raw user text được đọc lại sau đó | Không nâng thành template/shell/HTML source |
-| Backend lỗi sanitizer | Rich HTML không được làm sạch | Không fallback raw HTML |
-| Server lỗi xác thực/phân quyền | Dependency timeout | Không chuyển thành ALLOW |
-| JSON có Unicode/encoding lạ | Chuỗi đã qua các bước normalize | Không validate trước rồi decode thành giá trị khác |
-| API thành công nhưng side effect sai | DB ghi owner/price ngoài policy | Test fail khi có ghi trái quyền |
-| Frontend thiếu validation | Browser cũ hoặc disabled JS | Backend vẫn bảo vệ được tất cả đường quan trọng |
+| Form submits valid data | Username or quantity fits contract | Succeeds if authorized |
+| Direct request bypassing JS | Body skips form | Backend still validates completely |
+| Missing required field | No `productId` | Rejected before DB write |
+| Wrong JSON type | `quantity = "3"` when schema requires number | Rejected or coerced per explicit contract; never trust TS types |
+| Out-of-range number | `quantity = -1` or huge | Rejected at backend |
+| Extra field | `isAdmin = true`, `unitPrice = 0` | Strict schema/explicit assignment; extra fields never saved |
+| Tampered hidden field | `ownerId` differs from principal | Server uses trusted identity |
+| Disabled action called directly | Normal user sends delete request | Authorization denies, nothing deleted |
+| Cross-tenant UUID | Valid ID, wrong owner | Denied/no data leakage |
+| Disallowed sort field | `sortBy = internalSecret` | Backend allowlist mapping |
+| Text with SQL chars | Quotes, semicolons | Treated as data; parameterized query |
+| Text with HTML | `<b>Sample</b>` | Rendered as text if no rich HTML feature |
+| DOM source from URL | `title` contains HTML-like text | `textContent` creates no unintended elements |
+| Message from wrong origin | `postMessage` from foreign origin | Handler ignores |
+| Message valid origin, bad schema | `text` is object or too long | Rejected before DOM update |
+| Disallowed URL | Out-of-policy scheme/host | Never assigned to navigation/link sinks |
+| Wrong uploaded file type | Header says image, bytes mismatch | Server distrusts MIME/extension |
+| Oversized file | Huge body | Quotas applied immediately at streaming/gateway |
+| Content from DB/queue | Raw user text read back later | Never elevated to template/shell/HTML source |
+| Backend sanitizer failure | Rich HTML uncleaned | Never falls back to raw HTML |
+| Server auth/authz failure | Dependency timeout | Never defaults to ALLOW |
+| Weird Unicode/encoding JSON | Strings normalized across steps | Never validate before decoding into different value |
+| API succeeds yet wrong side effect | DB records off-policy owner/price | Test fails on unauthorized writes |
+| Frontend lacks validation | Legacy browser or disabled JS | Backend still protects all critical paths |
 
-### Test các response theo ngữ cảnh
+### Context-aware response testing
 
-Một API có thể trả data đúng schema, nhưng frontend dùng `innerHTML` thì vẫn nguy hiểm. Hãy có **browser integration tests** xác nhận DOM cuối cùng không chứa element hoặc event handler ngoài ý định. Đồng thời test từ server rằng request không hợp lệ không khiến database ghi, queue publish, gửi email hoặc gọi shell/DB query nguy hiểm.
+An API can return schema-valid data yet remain dangerous if the frontend uses `innerHTML`. Include **browser integration tests** verifying the final DOM contains no unintended elements or event handlers. Simultaneously test server-side that rejected requests never trigger DB writes, queue publishes, emails, or dangerous shell/DB queries.
 
-## 18. Viết regression tests thực tế
+## 18. Writing practical regression tests
 
-### 18.1. Unit test contract của server, không chỉ validation UI
+### 18.1. Unit-testing server contracts, not just UI validation
 
-Một test unit nhỏ với Node.js + Zod cho thấy **request body do client tạo không được tin**:
+A small unit test with Node.js + Zod demonstrating **client-built request bodies must not be trusted**:
 
 ```ts
 import assert from "node:assert/strict";
@@ -703,13 +703,13 @@ const CreateOrder = z.object({
 
 const id = "912c18e3-89a3-437c-9f0f-a7b74aa0d3c1";
 
-test("chấp nhận body đúng contract", () => {
+test("accepts contract-valid body", () => {
   assert.equal(CreateOrder.safeParse({
     productId: id, quantity: 2,
   }).success, true);
 });
 
-test("không tin field khác dù frontend không gửi", () => {
+test("rejects extra fields even if frontend never sends them", () => {
   assert.equal(CreateOrder.safeParse({
     productId: id,
     quantity: 2,
@@ -717,7 +717,7 @@ test("không tin field khác dù frontend không gửi", () => {
   }).success, false);
 });
 
-test("không chấp nhận giá trị sai type/range", () => {
+test("rejects mistyped/out-of-range values", () => {
   assert.equal(CreateOrder.safeParse({
     productId: id, quantity: "2",
   }).success, false);
@@ -727,14 +727,14 @@ test("không chấp nhận giá trị sai type/range", () => {
 });
 ```
 
-Test này xác minh **schema**, chưa chứng minh kiểm tra quyền trên product/owner, giá từ server hoặc DB transaction. Để kiểm chứng những điều đó, cần test controller/service với principal và repository tương ứng.
+This tests **schema**, not yet verifying product/owner permissions, server pricing, or DB transactions. To verify those, test controllers/services with matching principals and repositories.
 
-### 18.2. API integration test: gọi trực tiếp và không có side effect
+### 18.2. API integration test: direct calls and zero side effects
 
-Ví dụ cấu trúc bài test với một HTTP test client như Supertest (pseudocode phụ thuộc app):
+Illustrative test structure using an HTTP test client like Supertest (app-dependent pseudocode):
 
 ```ts
-// Pseudocode: app và testDb/testAuth được khởi tạo ở test harness.
+// Pseudocode: app and testDb/testAuth initialized in test harness.
 const response = await request(app)
   .post("/api/orders")
   .set("Authorization", "Bearer " + testUserToken)
@@ -749,17 +749,17 @@ assert.equal(response.status, 400);
 assert.equal(await testDb.orders.count(), 0);
 ```
 
-Điểm chính là test gửi **payload mà form không bao giờ tạo**, yêu cầu backend từ chối field lạ và xác minh **không có đơn hàng bị ghi**. Nếu policy của API chọn “bỏ qua field lạ” thay vì reject, test phải xác nhận `unitPrice` và `ownerId` **không bao giờ được lưu theo giá trị do client gửi**; lựa chọn strict/reject hay strip phụ thuộc contract, nhưng không được vô tình ghi giá/owner ngoài chính sách.
+The key point is sending a **payload the form would never generate**, requiring the backend to reject extra fields and verifying **zero orders were written**. If the API's contract chooses to "strip extra fields" rather than reject, tests must assert `unitPrice` and `ownerId` are **never saved with client-supplied values**; strict/reject vs strip depends on contract, yet off-policy prices/owners must never be saved accidentally.
 
-Với authorization, tạo hai tài khoản test: user A sở hữu document A, user B sở hữu document B; gọi endpoint sửa/xóa B bằng credential của A, sau đó kiểm tra database không đổi. Một lỗi API trả `403` nhưng đã sửa DB trước đó vẫn là test thất bại.
+For authorization, create two test accounts: user A owns document A, user B owns document B; call update/delete on B using A's credentials, then assert the database remained untouched. An API returning `403` after already mutating the DB is still a failing test.
 
-### 18.3. DOM test với dữ liệu giống HTML
+### 18.3. DOM test with HTML-like data
 
-Ví dụ JavaScript chạy trong browser test:
+JavaScript running inside a browser test:
 
 ```js
 const target = document.createElement("div");
-const untrusted = "<strong>Xin chào</strong>";
+const untrusted = "<strong>Hello</strong>";
 
 target.textContent = untrusted;
 
@@ -771,137 +771,137 @@ if (target.querySelector("strong") !== null) {
 }
 ```
 
-Một test tương tự có thể chạy trên component React/Vue/Svelte bằng DOM assertions, bảo đảm nội dung của user hiển thị như text. Với rich HTML, cần test sanitizer theo policy và **DOM sau khi browser parse**; không chỉ so sánh một chuỗi đã sanitize.
+Similar tests can run on React/Vue/Svelte components using DOM assertions, ensuring user content displays as text. For rich HTML, test sanitizers per policy and **DOM after browser parsing**, rather than comparing sanitized strings alone.
 
-### 18.4. Kiểm tra luồng dữ liệu bằng spy
+### 18.4. Spying on data flows
 
-Khi handler server sử dụng một repository, query builder, command runner hoặc template renderer, dùng spy/fake để xác minh:
+When server handlers invoke repositories, query builders, command runners, or template renderers, use spies/fakes to verify:
 
-- Request thiếu quyền **không gọi** thao tác ghi.
-- Text từ client chỉ được chuyển thành **parameter/value** cho SQL, không nội suy vào query structure.
-- Một tên file từ upload không điều khiển executable/flags/working directory.
-- User comment không đi vào **template source** hoặc HTML raw sink chưa sanitize.
-- Message sai origin/schema không kích hoạt DOM update hoặc network request.
-- Khi dependency lỗi, kết quả authorization là ERROR/deny theo policy, **không mặc định ALLOW**.
+- Unauthorized requests **never invoke** write operations.
+- Client text is passed solely as SQL **parameters/values**, never interpolated into query structure.
+- Uploaded filenames never control executables, flags, or working directories.
+- User comments never enter **template source** or unsanitized raw HTML sinks.
+- Wrong-origin/wrong-schema messages trigger no DOM updates or network requests.
+- When dependencies fail, authorization evaluates to ERROR/deny per policy, **never defaulting to ALLOW**.
 
-Test không nên thực hiện lệnh phá hoại hoặc đọc secret thật để “chứng minh” injection. Với parser và sandbox cần kiểm tra đặc tính sâu, dùng test fixture cô lập và payload vô hại; ưu tiên bằng chứng **data flow + side effects** thay vì một chuỗi tấn công cụ thể.
+Tests should never execute destructive commands or read real secrets to "prove" injection. For parsers and sandboxes needing deep verification, use isolated test fixtures and harmless payloads; prioritize **data flow + side effects** evidence over specific exploit strings.
 
-## 19. Những quan niệm sai thường gặp
+## 19. Common misconceptions
 
-| Quan niệm | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| “Form có `required` và `pattern` nên request đáng tin.” | Những thuộc tính này chỉ điều khiển UX trong browser |
-| “Đã tắt nút Delete thì user không xóa được.” | Server phải kiểm tra quyền tại API; UI không phải authorization |
-| “Role lưu trong localStorage do app tạo nên đáng tin.” | Client state có thể bị sửa; server xác minh principal/policy |
-| “TypeScript đã khai báo type nên JSON luôn đúng.” | TypeScript compile-time không validate runtime input |
-| “CORS chặn API caller không hợp lệ.” | CORS không thay xác thực/phân quyền và không ngăn mọi HTTP client |
-| “Backend đã check string nên không thể SQL/XSS injection.” | Kiểu string không tách dữ liệu khỏi cú pháp interpreter |
-| “Có parameterized SQL rồi thì comment an toàn để dùng `innerHTML`.” | SQL safety không bảo vệ browser DOM sink |
-| “Dữ liệu từ API nội bộ luôn là HTML trusted.” | API có thể trả dữ liệu do user/đối tác khác tạo |
-| “MIME/extension đã đúng ở frontend thì file an toàn.” | Server phải kiểm soát bytes/format/quota và tác vụ xử lý |
-| “UUID hợp lệ nghĩa là user được phép truy cập.” | Cần object-level authorization |
-| “Server validation đủ cho DOM XSS.” | Browser vẫn phải dùng safe DOM APIs và output handling |
-| “Chặn vài ký tự đặc biệt là xong injection.” | Phòng vệ phải theo parser/context, không chỉ blacklist |
-| “Sanitize HTML một lần rồi dùng ở mọi nơi.” | HTML fragment không tự an toàn cho JavaScript/CSS/URL contexts |
-| “WAF/rate limit sửa lỗi validation.” | Đó là những lớp hỗ trợ, không thay server contract và safe sink |
-| “Request đi qua queue nên worker không cần kiểm tra.” | Nội dung vẫn có thể không tin cậy và được dùng trong context mới |
+| "Form has `required` and `pattern` so requests are trusted." | Those attributes only drive browser UX |
+| "Delete button is disabled so users cannot delete." | Server must check permissions at the API; UI is not authorization |
+| "Role saved in `localStorage` by app is trusted." | Client state can be modified; server verifies principal/policy |
+| "TypeScript declared types so JSON is always valid." | Compile-time TypeScript does not validate runtime input |
+| "CORS blocks invalid API callers." | CORS does not replace auth/authz and cannot block non-browser HTTP clients |
+| "Backend checked the string so SQL/XSS injection is impossible." | String type does not separate data from interpreter syntax |
+| "Using parameterized SQL means comments are safe in `innerHTML`." | SQL safety does not protect browser DOM sinks |
+| "Data from internal APIs is always trusted HTML." | APIs can return data created by other users/partners |
+| "MIME/extension matched on frontend so file is safe." | Server must verify bytes/format/quotas and processing steps |
+| "Valid UUID means user is authorized to access." | Object-level authorization is required |
+| "Server validation is enough for DOM XSS." | Browsers still need safe DOM APIs and output handling |
+| "Blocking a few special characters solves injection." | Defenses must fit each parser/context, not rely on blacklists |
+| "Sanitize HTML once and reuse everywhere." | HTML fragments are not automatically safe for JS/CSS/URL contexts |
+| "WAF/rate limits fix validation bugs." | Those are supporting layers, not replacing server contracts and safe sinks |
+| "Request went through a queue so workers need no checks." | Content can still be untrusted and enter new contexts |
 
-### Sai lầm “chỉ cần dùng cùng schema ở frontend/backend”
+### Pitfall: "Just share the same schema across frontend and backend"
 
-Chia sẻ schema là cách tốt để giảm khác biệt UX và tiết kiệm bảo trì. Nhưng ngay cả khi frontend và backend cùng dùng Zod/JSON Schema:
+Sharing schemas is great for reducing UX drift and maintenance overhead. Yet even when frontend and backend share Zod/JSON Schema:
 
-- Backend vẫn phải **thực sự chạy validation** trước khi sử dụng dữ liệu.
-- Authentication và authorization không được thay bằng schema.
-- Giá, role, owner, trạng thái nghiệp vụ vẫn phải lấy từ nguồn có thẩm quyền.
-- SQL/HTML/shell/template sinks vẫn phải áp dụng API an toàn theo ngữ cảnh.
-- Các luồng khác như webhook/queue/file vẫn cần bảo đảm input contract.
+- The backend must still **actually execute validation** before using data.
+- Authentication and authorization cannot be replaced by schemas.
+- Prices, roles, owners, and business states must still come from authoritative sources.
+- SQL/HTML/shell/template sinks must still apply context-safe APIs.
+- Other ingress paths like webhooks/queues/files still require input contracts.
 
-Schema là một công cụ quan trọng, không phải **giấy chứng nhận toàn bộ request có quyền và không thể gây injection**.
+A schema is an important tool, not a **certificate that the entire request is authorized and injection-proof**.
 
-## 20. Tình huống tự đánh giá
+## 20. Self-assessment scenarios
 
-### Tình huống A — Ẩn nút xóa là đủ?
+### Scenario A — Is hiding the delete button enough?
 
-Frontend chỉ hiển thị nút xóa khi `user.role === "admin"`. Backend nhận `DELETE /api/items/:id` mà không kiểm tra role hoặc quyền sở hữu.
+Frontend shows the delete button only when `user.role === "admin"`. Backend handles `DELETE /api/items/:id` without checking role or ownership.
 
-**Phân tích:** User có thể gọi trực tiếp API mà không cần nút. Cần server authentication và authorization cho action/tài nguyên, kiểm tra hiệu lực tại thời điểm ghi. Frontend role guard chỉ là UX.
+**Analysis:** Users can call the API directly without the button. Server authentication and authorization on action/resource, verified at write time, are required. Frontend role guards are purely UX.
 
-### Tình huống B — Regex frontend đã loại dấu nháy
+### Scenario B — Frontend regex stripped quotes
 
-Form tìm kiếm không cho nhập dấu nháy, backend vẫn ghép tên sản phẩm vào SQL source rồi query.
+A search form disallows entering quotes, while the backend still concatenates product names into SQL source and queries.
 
-**Phân tích:** Client khác có thể gửi dấu nháy hoặc một chuỗi làm thay đổi query. Ngay cả nếu server giữ regex, nối chuỗi vào SQL vẫn là anti-pattern. Dùng **parameterized query** và validate kích thước/contract riêng.
+**Analysis:** Other clients can send quotes or strings altering the query. Even if the server kept the regex, SQL string concatenation remains an anti-pattern. Use **parameterized queries** and validate size/contract separately.
 
-### Tình huống C — API validate body nhưng lưu mọi field
+### Scenario C — API validates body yet saves all fields
 
-Server kiểm tra `username` có 3–24 ký tự, sau đó gọi repository với `req.body` nguyên vẹn. Request có `role="admin"`.
+Server checks `username` is 3–24 characters, then passes intact `req.body` to the repository. The request includes `role="admin"`.
 
-**Phân tích:** Validation chỉ kiểm tra một field nhưng chưa giới hạn **những field nào có quyền ghi**. Dùng strict schema hoặc mapping rõ ràng, và chỉ service có thẩm quyền mới được thay role.
+**Analysis:** Validation checked one field without restricting **writable fields**. Use strict schemas or explicit field mappings, and allow only authoritative services to modify roles.
 
-### Tình huống D — Trang nhận API data rồi dùng `innerHTML`
+### Scenario D — Page receives API data and uses `innerHTML`
 
-Backend trả JSON `{"message":"<strong>Hello</strong>"}`; frontend chèn `message` vào `innerHTML` để hiển thị tiêu đề.
+Backend returns JSON `{"message":"<strong>Hello</strong>"}`; frontend inserts `message` into `innerHTML` to display a heading.
 
-**Phân tích:** Dữ liệu API có thể bị người khác kiểm soát. Nếu chỉ là tiêu đề, dùng `textContent` hoặc framework interpolation. Không cần xóa dấu ngoặc nhọn hay cấm toàn bộ HTML input tại API để sửa vấn đề hiển thị này.
+**Analysis:** API data can be controlled by others. If only a heading, use `textContent` or framework interpolation. There is no need to strip angle brackets or ban all HTML characters at the API to fix this display issue.
 
-### Tình huống E — Validation đặt trong React Hook
+### Scenario E — Validation placed in a React Hook
 
-React kiểm tra upload chỉ cho ảnh nhỏ hơn 2 MB, nhưng endpoint nhận multipart không giới hạn size hoặc type và gửi file cho một image converter.
+React restricts uploads to images under 2 MB, yet the multipart endpoint enforces no size or type limits and feeds files to an image converter.
 
-**Phân tích:** Một client khác có thể tải bytes bất kỳ. Cần server quota/streaming limit, kiểm tra định dạng, lưu an toàn và cô lập converter. HTML `accept` và frontend file size check chỉ là lớp UX.
+**Analysis:** Another client can upload arbitrary bytes. Enforce server quotas/streaming limits, inspect actual formats, store safely, and isolate converters. HTML `accept` and frontend size checks are only UX layers.
 
-### Tình huống F — Token được decode ở browser
+### Scenario F — Token decoded in browser
 
-Frontend decode JWT rồi lưu `isAdmin` trong state, gửi `{"approved":true}` cho server để thực hiện thao tác đặc quyền.
+Frontend decodes a JWT, stores `isAdmin` in state, and sends `{"approved":true}` to the server to perform a privileged operation.
 
-**Phân tích:** Backend không được tin state/field do browser đưa ra. Nó phải xác minh token và kiểm tra quyền thực tế trên action/resource; không dựa vào việc frontend đã decode một claim.
+**Analysis:** Backend must never trust state/fields asserted by the browser. It must verify the token and check real permissions on the action/resource, never relying on client-decoded claims.
 
-### Tình huống G — Message từ iframe tin cậy
+### Scenario G — Message from a trusted iframe
 
-Một iframe đúng origin gửi `{"type":"notice","text":"<b>Xin chào</b>"}`. Parent page đã xác minh origin, nhưng dùng `innerHTML` với `text`.
+A valid-origin iframe sends `{"type":"notice","text":"<b>Hello</b>"}`. The parent page verified origin, yet passes `text` to `innerHTML`.
 
-**Phân tích:** Kiểm tra origin chưa biến payload thành HTML đáng tin; widget có thể chuyển tiếp dữ liệu từ user. Parent nên kiểm tra schema và dùng `textContent` vì contract là text. Nếu chủ động cho rich HTML, cần sanitizer và policy riêng.
+**Analysis:** Origin verification does not turn payloads into trusted HTML; widgets can forward user data. Parent should validate schema and use `textContent` since the contract is text. If intentionally allowing rich HTML, apply a dedicated sanitizer and policy.
 
-### Tình huống H — Worker đọc dữ liệu đã “được validate”
+### Scenario H — Worker reads "already validated" data
 
-API validate tên tệp là string dài tối đa 100, lưu vào DB. Worker lấy tên đó rồi nối vào shell command xử lý file.
+API validates filename as a string of max 100 chars and saves to DB. A worker reads that name and concatenates it into a shell command processing files.
 
-**Phân tích:** Server schema validation không bảo vệ shell parser. Worker cần dùng file ID/path đã cấp quyền, executable/argv cố định và kiểm soát option/path. Đây là trường hợp **dữ liệu đổi ngữ cảnh** sau khi lưu.
+**Analysis:** Server schema validation does not protect shell parsers. Workers should use authorized file IDs/paths, fixed executables/argv, and option/path controls. This is a case of **data changing context** after storage.
 
-## 21. Checklist triển khai và review
+## 21. Implementation and review checklist
 
-1. Mọi endpoint HTTP, WebSocket, webhook, message queue, file import và worker đều có **input contract server-side** phù hợp chưa?
-2. Frontend validation có được xem là **UX**, không phải bằng chứng quyền hay điều kiện bypass backend không?
-3. Backend có parse JSON/multipart/query/path theo schema, type, format, length/bytes và quota trước khi dùng không?
-4. Field lạ hoặc field do server quản lý (`role`, `ownerId`, `price`, `status`) có bị từ chối/bỏ qua có chủ đích thay vì mass assignment không?
-5. Principal có đến từ session/token được server xác minh, không lấy từ form/localStorage/body không?
-6. Có kiểm tra **action + resource + tenant + trạng thái**, và có giải quyết race giữa check và write không?
-7. Dynamic SQL/NoSQL operator/identifier, shell options, template source và expression/LDAP/XPath đều được kiểm soát theo parser cụ thể không?
-8. Plain text có dùng escaping/framework interpolation/`textContent` thay vì raw HTML sink không?
-9. HTML rich text có sanitizer, tag/attribute/URL allowlist, browser test và không bị nối raw input sau sanitize không?
-10. URL trong `href`, navigation, fetch hoặc redirect có schema/host/scheme policy và egress nếu backend truy cập không?
-11. `postMessage` listener có kiểm tra `origin`, `source`, type/schema, và đưa text vào DOM an toàn không?
-12. CORS, CSRF, CSP và Trusted Types có được hiểu là **lớp hỗ trợ có mục đích riêng**, không thay authentication/authorization/sanitizer không?
-13. File upload có kiểm tra byte size, format thực tế, filename/path, quyền và xử lý converter/archive an toàn không?
-14. Unicode/URL decoding/normalization có nhất quán giữa validation và sử dụng, tránh double decoding không?
-15. API lỗi, dependency timeout hoặc sanitizer failure có **fail closed**, không fallback tới quyền rộng hơn hoặc raw rendering không?
-16. Rate limit/resource quotas và giới hạn request/output có thực thi phía server/gateway không?
-17. Integration tests có **gọi API không qua UI** với field lạ, sai kiểu, sai quyền, cross-tenant, file lớn và HTML-like text không?
-18. Browser tests có kiểm tra **DOM sau render**, không chỉ response body hoặc HTML source không?
-19. Negative tests có xác minh **không có DB write, job publish, email, shell call hoặc mutation trái phép** khi request bị từ chối không?
-20. Dữ liệu đọc lại từ DB, queue, external API hoặc AI có được coi là untrusted tại mỗi interpreter/sink không?
-21. Logs và lỗi công khai có tránh raw secret, stack trace, query internals, token và dữ liệu cá nhân không?
+1. Does every HTTP endpoint, WebSocket, webhook, message queue, file import, and worker have an appropriate **server-side input contract**?
+2. Is frontend validation treated strictly as **UX**, never as proof of privilege or grounds to bypass backend checks?
+3. Does the backend parse JSON/multipart/query/path against schema, types, formats, lengths/bytes, and quotas prior to use?
+4. Are unexpected or server-managed fields (`role`, `ownerId`, `price`, `status`) intentionally rejected/ignored instead of mass-assigned?
+5. Does the principal come from a server-verified session/token rather than forms/`localStorage`/body?
+6. Are **action + resource + tenant + state** checked, and check-then-write races addressed?
+7. Are dynamic SQL/NoSQL operators/identifiers, shell options, template sources, and LDAP/XPath expressions controlled per specific parser?
+8. Does plain text use escaping/framework interpolation/`textContent` instead of raw HTML sinks?
+9. Does rich HTML use a sanitizer, tag/attribute/URL allowlist, browser tests, and avoid appending raw input post-sanitization?
+10. Do URLs in `href`, navigation, `fetch`, or redirects have schema/host/scheme policies and egress controls for backend fetches?
+11. Do `postMessage` listeners check `origin`, `source`, type/schema, and insert text safely into the DOM?
+12. Are CORS, CSRF, CSP, and Trusted Types treated as **purpose-built supporting layers**, not replacing authentication/authorization/sanitizers?
+13. Do file uploads check byte sizes, actual formats, filenames/paths, permissions, and handle converters/archives safely?
+14. Are Unicode/URL decoding/normalization consistent between validation and usage, avoiding double decoding?
+15. Do API errors, dependency timeouts, or sanitizer failures **fail closed**, never falling back to broader permissions or raw rendering?
+16. Are rate limits/resource quotas and request/output bounds enforced at the server/gateway?
+17. Do integration tests **call APIs bypassing the UI** with extra fields, wrong types, missing authz, cross-tenant IDs, large files, and HTML-like text?
+18. Do browser tests inspect the **post-render DOM**, not merely response bodies or HTML source?
+19. Do negative tests assert **zero DB writes, job publishes, emails, shell calls, or unauthorized mutations** when requests are rejected?
+20. Is data read back from DB, queues, external APIs, or AI treated as untrusted at every interpreter/sink?
+21. Do logs and public errors avoid raw secrets, stack traces, query internals, tokens, and personal data?
 
-## 22. Tổng kết
+## 22. Summary
 
-**Client-side validation không đủ vì browser không phải security boundary của backend.** HTML constraints, React/Vue/Angular validation, TypeScript type hay một nút bị ẩn chỉ tác động tới trải nghiệm và luồng giao diện bình thường. Mọi HTTP client khác vẫn có thể gửi payload tùy ý tới API.
+**Client-side validation is not enough because the browser is not a backend security boundary.** HTML constraints, React/Vue/Angular validation, TypeScript types, or hidden buttons affect only UX and normal UI flows. Any HTTP client can still send arbitrary payloads straight to the API.
 
-Một thiết kế vững chắc yêu cầu:
+A solid design requires:
 
-- **Client:** validation để hỗ trợ người dùng; render text bằng safe DOM APIs, tránh JavaScript/HTML injection sinks không kiểm soát.
-- **Server:** schema validation và giới hạn tài nguyên; principal được xác thực; authorization trên từng action và object; không tin field do client tự khẳng định.
-- **Interpreter:** SQL parameterization, command argv, query/filter builder, trusted template source và contextual output encoding theo nơi sử dụng.
-- **Downstream:** queue, database, worker, external services, email và PDF tiếp tục giữ trust boundary khi dữ liệu đổi ngữ cảnh.
-- **Tests:** request trực tiếp bỏ qua UI, negative tests cho quyền và dữ liệu, kiểm tra side effects và DOM sau render.
+- **Client:** validation to assist users; render text via safe DOM APIs, avoiding uncontrolled JavaScript/HTML injection sinks.
+- **Server:** schema validation and resource limits; authenticated principals; per-action and per-object authorization; never trusting client-asserted fields.
+- **Interpreters:** SQL parameterization, command argv, query/filter builders, trusted template sources, and context-appropriate output encoding at point of use.
+- **Downstream:** queues, databases, workers, external services, emails, and PDFs continue enforcing trust boundaries whenever data changes context.
+- **Tests:** direct UI-bypassing requests, negative permission and data tests, inspecting side effects and post-render DOM.
 
-**Ghi nhớ:** *Frontend validation giúp người dùng gửi dữ liệu đúng; backend và từng sink mới quyết định dữ liệu có được phép và có thể được diễn giải thế nào.* Khi kết hợp server-side validation, authorization và phòng vệ injection theo ngữ cảnh, hệ thống không còn phụ thuộc vào việc một trình duyệt cụ thể đã chạy JavaScript validation hay chưa.
+**Remember:** *Frontend validation helps users submit valid data; the backend and each sink decide which data is permitted and how it may be interpreted.* By combining server-side validation, authorization, and context-aware injection defenses, the system no longer depends on whether a particular browser ran JavaScript validation.

@@ -1,120 +1,120 @@
-# Department – dữ liệu phòng ban trong vòng đời danh tính IAM
+# Department – department data in the IAM identity lifecycle
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **Department (phòng ban/đơn vị tổ chức)** là dữ liệu gì trong nguồn nhân sự và vì sao IAM cần dùng nó.
-2. Phân biệt **mã phòng ban ổn định**, tên hiển thị, cấp cha trong cơ cấu tổ chức, cost center, team, legal entity và location.
-3. Thiết kế ánh xạ dữ liệu Department từ **HRIS/nguồn tổ chức có thẩm quyền** vào identity, IdP, ứng dụng và chính sách quyền.
-4. Mô tả tác động của Department ở từng giai đoạn **Joiner–Mover–Leaver (JML)**, đặc biệt khi nhân viên chuyển đơn vị.
-5. Áp dụng Department vào **RBAC/ABAC** một cách có kiểm soát, tránh suy luận quyền chỉ từ tên phòng ban.
-6. Nhận diện các vấn đề dữ liệu như đổi tên, sáp nhập, nhiều phòng ban đồng thời, sự kiện đến muộn, sai lệch giữa HR và IdP.
-7. Thiết kế đối soát, kiểm toán và thu hồi quyền tồn dư sau khi Department thay đổi.
+1. Explain what **Department (department / organizational unit)** data is in HR sources and why IAM needs to use it.
+2. Distinguish a **stable department code**, display name, parent level in the org chart, cost center, team, legal entity, and location.
+3. Design mappings for Department data from an **HRIS / authoritative organizational source** into identities, IdP, applications, and access policies.
+4. Describe the impact of Department across each **Joiner–Mover–Leaver (JML)** stage, especially when employees transfer units.
+5. Apply Department in **RBAC/ABAC** in a controlled manner, avoiding inferring permissions solely from a department name.
+6. Identify data issues such as renames, mergers, concurrent multiple departments, late events, and drift between HR and the IdP.
+7. Design reconciliation, auditing, and revocation of residual access after Department changes.
 
-## 1. Department là gì và nằm ở đâu trong IAM?
+## 1. What is Department and where does it sit in IAM?
 
-Trong quản trị nguồn dữ liệu nhân sự, **Department** là thuộc tính hoặc một thực thể tham chiếu thể hiện đơn vị mà một người được phân công làm việc theo cơ cấu tổ chức. Ví dụ: Khối Công nghệ, Phòng Tài chính, Bộ phận Kế toán nội bộ hoặc Nhóm Vận hành.
+In HR data source governance, **Department** is an attribute or reference entity representing the organizational unit to which a person is assigned in the organizational structure. Examples include Technology Division, Finance Department, Internal Accounting Unit, or Operations Team.
 
-Đối với **Identity and Access Management (IAM)**, Department là một **nguồn ngữ cảnh cho chính sách danh tính và truy cập**. Nó giúp xác định đơn vị chịu trách nhiệm, quy trình phê duyệt, các nhóm quyền thông thường và phạm vi được phép xử lý thông tin. Tuy nhiên, Department **không phải identity**, **không phải credential**, và **không tự cấp quyền** nếu chính sách truy cập chưa cho phép.
+For **Identity and Access Management (IAM)**, Department is a **source of context for identity and access policies**. It helps determine accountable units, approval chains, typical permission groups, and authorized scopes for handling information. However, Department **is not an identity**, **is not a credential**, and **does not grant access by itself** if access policies have not authorized it.
 
-Ví dụ:
+For example:
 
-- HRIS ghi nhân viên Minh thuộc Department có mã `D-240`, tên hiển thị “Tài chính”.
-- Hệ thống identity liên kết `personId` của Minh với `departmentId = D-240`.
-- Chính sách IAM xác định Minh *có thể đủ điều kiện* được yêu cầu role `expense-reviewer` trong ứng dụng chi phí.
-- Quyền thực tế chỉ xuất hiện sau khi đáp ứng các điều kiện bổ sung: trạng thái nhân sự đang hoạt động, nhiệm vụ công việc phù hợp, phê duyệt và kiểm tra xung đột nhiệm vụ.
+- HRIS records employee Minh belonging to Department code `D-240`, display name "Finance."
+- The identity system links Minh's `personId` with `departmentId = D-240`.
+- IAM policy determines Minh *may be eligible* to request the `expense-reviewer` role in the expense application.
+- Actual access appears only after satisfying additional conditions: active personnel status, appropriate job duties, approval, and Segregation of Duties checks.
 
-Một giá trị `department = Finance` xuất hiện trên token hoặc trong IdP chưa chứng minh người dùng có quyền phê duyệt mọi hóa đơn.
+A value `department = Finance` appearing in a token or IdP does not prove the user is authorized to approve every invoice.
 
-### 1.1. Department khác những khái niệm tổ chức nào?
+### 1.1. Which organizational concepts differ from Department?
 
-| Thuộc tính | Ý nghĩa chính | Ví dụ | Rủi ro nếu dùng thay Department |
+| Attribute | Primary meaning | Example | Risk if used instead of Department |
 |---|---|---|---|
-| **Department** | Đơn vị tổ chức chịu trách nhiệm trực tiếp hoặc nơi nhân sự được phân công | `D-240`: Tài chính | Cần biết quy tắc xác định khi có nhiều phân công |
-| **Business unit / Division** | Khối kinh doanh hoặc cấp tổ chức rộng hơn | Khối Dịch vụ doanh nghiệp | Có thể gom nhiều department với quyền khác nhau |
-| **Team / Squad** | Nhóm thực thi công việc, có thể hoạt động theo dự án | Team Thu hồi công nợ | Thường thay đổi nhanh; không luôn trùng sơ đồ HR |
-| **Cost center** | Mã trung tâm chi phí phục vụ hạch toán | `CC-7105` | Một cost center có thể bao phủ nhiều đơn vị |
-| **Legal entity** | Pháp nhân/công ty sử dụng lao động | Công ty A Việt Nam | Không đủ xác định bộ phận và nhiệm vụ |
-| **Location** | Vị trí, nơi làm việc hoặc đơn vị địa lý | TP.HCM | Người cùng địa điểm có quyền khác nhau |
-| **Job title / Job code** | Chức danh/vai trò công việc | Chuyên viên kế toán | Cùng chức danh có thể ở các department khác nhau |
-| **Manager / Reporting line** | Quan hệ quản lý nhân sự | `managerPersonId` | Không nhất thiết tương ứng department hoặc quyền truy cập |
+| **Department** | Directly accountable organizational unit or unit to which worker is assigned | `D-240`: Finance | Must know rules for determining primary when multiple assignments exist |
+| **Business unit / Division** | Business block or broader organizational tier | Enterprise Services Division | May aggregate multiple departments with different permissions |
+| **Team / Squad** | Execution group, often project-based | Collections Squad | Often changes rapidly; does not always align with HR org chart |
+| **Cost center** | Cost accounting code | `CC-7105` | One cost center can span multiple units |
+| **Legal entity** | Employing company / legal entity | Company A Vietnam | Insufficient to determine department and duties |
+| **Location** | Site, workplace, or geographic unit | Ho Chi Minh City | People at the same location have different permissions |
+| **Job title / Job code** | Job title / work role | Accounting Specialist | Same job title can exist in different departments |
+| **Manager / Reporting line** | HR management relationship | `managerPersonId` | Does not necessarily correspond to department or access rights |
 
-Các thuật ngữ này có thể có quan hệ, nhưng **không nên gộp làm một trường dữ liệu**. Tổ chức có thể sử dụng tên “Department” cho đơn vị hành chính hoặc đơn vị chức năng tùy nghiệp vụ; IAM cần tiếp nhận định nghĩa được hệ thống nguồn công nhận.
+These terms may relate to one another, but **should not be collapsed into a single data field**. An organization may use "Department" for administrative or functional units depending on business operations; IAM must consume the definition recognized by the source system.
 
-### 1.2. Department là dữ liệu tham chiếu và là quan hệ nhân sự
+### 1.2. Department as reference data and as a personnel relationship
 
-Có hai loại dữ liệu cần phân biệt:
+Two data types must be distinguished:
 
-**Bản ghi danh mục phòng ban (department master):**
+**Department master record (department catalog):**
 
-- Department có mã riêng, tên và trạng thái hoạt động.
-- Có thể có `parentDepartmentId`, đơn vị cấp trên, hiệu lực, chủ sở hữu và lịch sử thay đổi.
-- Có thể được HRIS hoặc hệ thống quản trị cơ cấu tổ chức duy trì.
+- A Department has its own code, name, and active status.
+- It may have a `parentDepartmentId`, upper unit, effective period, owner, and change history.
+- It may be maintained by the HRIS or an organizational structure management system.
 
-**Quan hệ phân công một người vào phòng ban (person–department assignment):**
+**Person–department assignment relationship:**
 
-- Một `personId` được phân công vào một `departmentId`.
-- Quan hệ có `effectiveFrom`, có thể có `effectiveTo`, loại phân công chính/phụ và nguồn xác nhận.
-- Người đó có thể được chuyển qua department khác mà **identityId vẫn giữ nguyên**.
+- A `personId` is assigned to a `departmentId`.
+- The relationship has `effectiveFrom`, possibly `effectiveTo`, primary/secondary assignment type, and confirmation source.
+- That person can transfer to another department while their **identityId remains unchanged**.
 
-Việc tách hai loại dữ liệu giúp xử lý chính xác khi chỉ **đổi tên phòng ban** nhưng không có nhân viên nào thực sự chuyển đơn vị.
+Separating these two data types ensures accurate handling when a department is merely **renamed** without any employee actually changing units.
 
-## 2. Ai là nguồn dữ liệu có thẩm quyền?
+## 2. Who is the authoritative data source?
 
-Trong doanh nghiệp, **HRIS (Human Resource Information System)** thường là nguồn có thẩm quyền cho việc một nhân viên đang được phân công vào department nào. Tuy nhiên, danh mục department có thể được quản lý bởi một hệ thống cấu trúc tổ chức khác như HR organization master hoặc ERP. Quyền sở hữu nguồn chuẩn phải xác định **theo từng thuộc tính**.
+In an enterprise, the **HRIS (Human Resource Information System)** is typically the authoritative source for which department an employee is assigned to. However, the department catalog may be managed by another org-structure system such as an HR organization master or ERP. Canonical source ownership must be defined **per attribute**.
 
-Ví dụ về phân công trách nhiệm:
+Example responsibility allocation:
 
-| Dữ liệu | Nguồn có thẩm quyền thường gặp | Hệ thống sử dụng |
+| Data | Common authoritative source | Consuming systems |
 |---|---|---|
-| `personId`, trạng thái hợp đồng, ngày hiệu lực | HRIS hoặc hệ thống quản lý nhà thầu | IAM/IGA, IdP |
-| Department ID, tên và cấu trúc tổ chức | HR organization master / HRIS | IAM, ứng dụng báo cáo |
-| Phân công person–department | HRIS / nguồn quản lý phân công được phê duyệt | IAM, IGA, IdP |
-| Identity ID nội bộ | Identity registry/IAM | Các hệ thống kết nối |
-| Account ID tại ứng dụng | Chính ứng dụng đích hoặc IdP | IAM correlation |
-| Role/entitlement được phê duyệt | IGA/IAM, chủ tài nguyên, policy owner | IdP và ứng dụng đích |
-| Trạng thái cấp/thu hồi quyền thực tế | IdP và ứng dụng đích | Đối soát, kiểm toán |
+| `personId`, contract status, effective dates | HRIS or contractor management system | IAM/IGA, IdP |
+| Department ID, name, and org structure | HR organization master / HRIS | IAM, reporting applications |
+| Person–department assignment | HRIS / approved assignment management source | IAM, IGA, IdP |
+| Internal Identity ID | Identity registry / IAM | Connected systems |
+| Application Account ID | Target application itself or IdP | IAM correlation |
+| Approved roles/entitlements | IGA/IAM, resource owners, policy owners | IdP and target applications |
+| Actual grant/revoke state | IdP and target applications | Reconciliation, auditing |
 
-Một thuộc tính Department trong IdP thường là **bản sao đồng bộ** từ nguồn HR. Nếu người dùng tự sửa Department trong hồ sơ ứng dụng, thao tác đó không nên trở thành bằng chứng HR có thẩm quyền cho việc cấp quyền nhạy cảm.
+A Department attribute in the IdP is usually a **synchronized copy** from the HR source. If a user self-edits Department in an application profile, that action must not become authoritative HR evidence for granting sensitive access.
 
-**Câu hỏi quan trọng:** Khi HR và IdP khác nhau, hệ thống nào được phép quyết định? Thiết kế thông thường là HRIS/organization master quyết định cấu trúc và phân công, còn IAM tổ chức đồng bộ và theo dõi sai lệch; nhưng chính sách doanh nghiệp có thể chỉ định nguồn riêng cho nhà thầu hoặc nhân sự của đối tác.
+**Key question:** When HR and the IdP disagree, which system decides? Typical design gives HRIS/organization master authority over structure and assignments, while IAM orchestrates synchronization and tracks drift; enterprise policy may designate separate sources for contractors or partner personnel.
 
-## 3. Biểu diễn Department sao cho ổn định
+## 3. Representing Department stably
 
-### 3.1. Không dùng tên hiển thị làm khóa
+### 3.1. Do not use display names as keys
 
-Tên department dễ thay đổi:
+Department names change easily:
 
-- “Accounting” đổi thành “Finance Operations”.
-- “Kinh doanh miền Nam” đổi thành “Sales South”.
-- Hai công ty con đều có “IT” nhưng là hai department độc lập.
-- Công ty sáp nhập có nhiều tên giống nhau ở các pháp nhân khác nhau.
+- "Accounting" changes to "Finance Operations."
+- "Southern Sales" changes to "Sales South."
+- Two subsidiaries both have "IT," yet they are two independent departments.
+- Merged companies have identical names across different legal entities.
 
-Nếu dùng chuỗi tên làm khóa cấp quyền, đổi tên có thể gây mất quyền ngoài ý muốn hoặc cấp quyền nhầm. Nên ưu tiên một mã **department ID ổn định**, được hệ thống có thẩm quyền quản lý và không tái sử dụng tùy tiện.
+If name strings are used as authorization keys, renames can cause unintended loss of access or erroneous grants. Prefer a **stable department ID**, managed by an authoritative system and not arbitrarily reused.
 
-Ví dụ:
+Example:
 
-| Trường | Giá trị minh họa | Mục đích |
+| Field | Illustrative value | Purpose |
 |---|---|---|
-| `departmentId` | `D-240` | Khóa tham chiếu ổn định trong phạm vi tổ chức đã định |
-| `departmentName` | `Tài chính` | Tên hiển thị cho người dùng |
-| `departmentCode` | `FIN-HCM` | Mã nghiệp vụ nếu nguồn có cung cấp |
-| `parentDepartmentId` | `D-200` | Đơn vị cấp trên |
-| `legalEntityId` | `LE-VN-01` | Phân biệt đơn vị thuộc các pháp nhân |
-| `active` | `true` | Department còn hiệu lực |
-| `validFrom` / `validTo` | Ngày hiệu lực | Truy vết thay đổi cơ cấu |
+| `departmentId` | `D-240` | Stable reference key within the defined organizational scope |
+| `departmentName` | `Finance` | Display name for users |
+| `departmentCode` | `FIN-HCM` | Business code if provided by source |
+| `parentDepartmentId` | `D-200` | Parent organizational unit |
+| `legalEntityId` | `LE-VN-01` | Distinguish units across legal entities |
+| `active` | `true` | Whether Department is still active |
+| `validFrom` / `validTo` | Effective dates | Trace structural changes |
 
-**Lưu ý:** Mã Department cũng có thể bị thay đổi khi hệ thống HR được thay thế hoặc có hoạt động tái tổ chức lớn. IAM cần cơ chế mapping/migration có kiểm chứng, không giả định mọi mã bên ngoài bất biến vĩnh viễn.
+**Note:** Department codes can also change when HR systems are replaced or during major reorganizations. IAM needs controlled mapping/migration mechanisms rather than assuming external codes are immutable forever.
 
-### 3.2. Khóa person, identity và department phải được phân biệt
+### 3.2. Person, identity, and department keys must stay distinct
 
-Một mô hình liên kết thông thường là:
+A typical linking model:
 
 ```mermaid
 flowchart LR
     HR["HRIS: personId"]
-    ASS["Assignment: personId + departmentId + hiệu lực"]
+    ASS["Assignment: personId + departmentId + effective time"]
     DEP["Department master: departmentId"]
     IDM["IAM: identityId"]
     IDP["IdP account: accountId"]
@@ -122,24 +122,24 @@ flowchart LR
 
     HR --> ASS
     DEP --> ASS
-    HR -->|"Đối soát theo khóa nguồn"| IDM
-    ASS -->|"Thuộc tính có hiệu lực"| IDM
+    HR -->|"Reconcile by source key"| IDM
+    ASS -->|"Effective attributes"| IDM
     IDM --> IDP
     IDM --> APP
 ```
 
-Không nên dùng `departmentId` làm identity ID: nhiều người cùng một department. Không nên dùng email làm khóa để liên kết với Department: email có thể thay đổi hoặc được tái sử dụng.
+Do not use `departmentId` as an identity ID: many people share one department. Do not use email as a key to link with Department: email can change or be reused.
 
-### 3.3. Ví dụ schema dữ liệu
+### 3.3. Sample data schema
 
-Đây là cấu trúc JSON **minh họa cho lớp chuẩn hóa nội bộ**, không phải schema chuẩn của SCIM hay một HRIS cụ thể:
+This JSON structure **illustrates the internal normalization layer**, not a standard schema of SCIM or a specific HRIS:
 
 ```json
 {
   "department": {
     "departmentId": "D-240",
     "departmentCode": "FIN-HCM",
-    "departmentName": "Tài chính",
+    "departmentName": "Finance",
     "parentDepartmentId": "D-200",
     "legalEntityId": "LE-VN-01",
     "active": true
@@ -157,52 +157,52 @@ Không nên dùng `departmentId` làm identity ID: nhiều người cùng một 
 }
 ```
 
-Trong hệ thống có nhiều phân công, một person có thể có **mảng các assignment**, với một assignment chính cho nghiệp vụ HR và những assignment khác cho nhiệm vụ thứ cấp. Đừng gán tất cả quyền từ mọi assignment nếu chính sách chưa nêu rõ điều kiện.
+In systems with multiple assignments, a person may have an **array of assignments**, with one primary assignment for HR purposes and others for secondary duties. Do not grant all permissions from all assignments unless policy explicitly defines the conditions.
 
-## 4. Department trong mô hình Joiner–Mover–Leaver
+## 4. Department in the Joiner–Mover–Leaver model
 
-Cùng một Department có thể được dùng trong cả ba giai đoạn vòng đời của danh tính, nhưng mục đích và rủi ro khác nhau.
+The same Department may be used in all three identity lifecycle stages, with different purposes and risks.
 
-| Giai đoạn | Đầu vào liên quan Department | Xử lý identity/IAM | Kết quả truy cập cần kiểm tra |
+| Stage | Department-related input | Identity/IAM processing | Access outcome to verify |
 |---|---|---|---|
-| **Joiner** | Người mới thuộc department nào, ngày hiệu lực | Xác minh phân công HR, tạo/liên kết identity, tính quyền khởi tạo | Account và quyền tối thiểu theo vai trò được phê duyệt |
-| **Mover** | `departmentId` thay đổi, đổi nhiệm vụ hoặc thay đơn vị cấp trên | Cập nhật thuộc tính có thẩm quyền, tính lại tập quyền mong muốn | Quyền cũ bị thu hồi; quyền mới chỉ được cấp khi đủ điều kiện |
-| **Leaver** | Người rời tổ chức hoặc kết thúc quyền làm việc | Xác định trạng thái leaver từ nguồn nhân sự, **không suy ra chỉ từ Department** | Vô hiệu hóa account, token, session, entitlement và đường truy cập liên quan |
+| **Joiner** | Which department the newcomer belongs to, effective date | Verify HR assignment, create/link identity, compute initial access | Account and least-privilege access per approved role |
+| **Mover** | `departmentId` changes, role changes, or parent unit changes | Update authoritative attribute, recompute desired access | Old access revoked; new access granted only when eligible |
+| **Leaver** | Person leaves organization or working rights end | Determine leaver status from HR source, **never infer from Department alone** | Disable account, tokens, sessions, entitlements, and related access paths |
 
-Một nhân viên có `departmentId` rỗng không tự động đồng nghĩa đã nghỉ việc. Đó có thể là dữ liệu chưa hoàn tất, hồ sơ đang chờ phân công hoặc lỗi đồng bộ. Quyết định Leaver phải dựa trên **trạng thái và mốc kết thúc có thẩm quyền**, không chỉ từ thuộc tính Department.
+An employee with an empty `departmentId` does not automatically mean they have left. It could be incomplete data, a record awaiting assignment, or a sync error. Leaver decisions must rely on **authoritative status and end milestones**, not solely on the Department attribute.
 
-### 4.1. Joiner: dữ liệu phòng ban phải sẵn sàng trước khi tính quyền
+### 4.1. Joiner: department data must be ready before computing access
 
-Ví dụ nhân viên mới có ngày bắt đầu làm việc 01/08 và Department Tài chính:
+For example, a new employee starts on 01/08 in the Finance Department:
 
-1. HR xác nhận hồ sơ nhân viên và `departmentId` hợp lệ.
-2. IAM tạo hoặc liên kết identity với khóa nhân sự ổn định.
-3. Workflow xác định các quyền cơ sở và quyền gắn với nhiệm vụ đã được phê duyệt; Department chỉ là **một điều kiện**.
-4. Hệ thống cấp phát IdP account, account ứng dụng và entitlement qua connector/SCIM/API.
-5. IAM đọc lại trạng thái thực tế ở đích để xác nhận các quyền hợp lệ đã được áp dụng.
-6. Quyền nhạy cảm có thể yêu cầu người quản lý, chủ hệ thống hoặc bộ phận kiểm soát phê duyệt riêng.
+1. HR confirms the employee record and valid `departmentId`.
+2. IAM creates or links the identity with a durable HR key.
+3. Workflow determines baseline permissions and approved task-related permissions; Department is only **one condition**.
+4. System provisions the IdP account, application accounts, and entitlements via connector/SCIM/API.
+5. IAM reads back actual state at the target to confirm valid permissions were applied.
+6. Sensitive permissions may require separate approval from managers, system owners, or control teams.
 
-Không nên tự gán `Finance-Admin` cho bất kỳ người mới nào thuộc Department Tài chính chỉ vì tên bộ phận trùng nhau.
+Do not automatically assign `Finance-Admin` to every newcomer in the Finance Department just because the unit name matches.
 
-### 4.2. Mover: Department là tín hiệu thay đổi quyền quan trọng
+### 4.2. Mover: Department is a critical access-change signal
 
-Khi `departmentId` đổi từ `D-110` (Kinh doanh) sang `D-240` (Tài chính), IAM cần đánh giá **quyền được giữ, quyền phải bỏ và quyền được phép bổ sung**. Trình tự tổng quát:
+When `departmentId` changes from `D-110` (Sales) to `D-240` (Finance), IAM must evaluate **permissions to keep, permissions to remove, and permissions eligible to add**. General sequence:
 
 ```mermaid
 flowchart TD
-    E["HR: assignment mới có hiệu lực"]
-    V{"Xác minh personId, departmentId,<br/>thời điểm hiệu lực, thứ tự sự kiện"}
-    I["Cập nhật identity và lịch sử assignment"]
-    D["Tính quyền mục tiêu từ vai trò, department,<br/>approval, SoD và ngoại lệ"]
-    R["Xác định quyền cũ không còn hợp lệ"]
-    G["Yêu cầu/cấp quyền mới được phép"]
-    X["Thực thi thu hồi, cập nhật group/role/account"]
-    C["Readback + đối soát tại các hệ thống đích"]
-    A["Audit, cảnh báo lệch, xử lý lỗi"]
-    Q["Quarantine / xác minh dữ liệu"]
+    E["HR: new assignment takes effect"]
+    V{"Verify personId, departmentId,<br/>effective time, event order"}
+    I["Update identity and assignment history"]
+    D["Compute target access from role, department,<br/>approval, SoD, and exceptions"]
+    R["Identify invalid old permissions"]
+    G["Request/grant permitted new permissions"]
+    X["Execute revocation, update groups/roles/accounts"]
+    C["Readback + reconcile at target systems"]
+    A["Audit, drift alerts, error handling"]
+    Q["Quarantine / data verification"]
     E --> V
-    V -->|"Hợp lệ"| I
-    V -->|"Mơ hồ"| Q
+    V -->|"Valid"| I
+    V -->|"Ambiguous"| Q
     I --> D
     D --> R
     R --> X
@@ -212,23 +212,23 @@ flowchart TD
     C --> A
 ```
 
-Thứ tự triển khai thực tế phụ thuộc chính sách nghiệp vụ, thời gian hiệu lực và mức rủi ro. Với quyền nhạy cảm, có thể ưu tiên cắt quyền cũ trước khi kích hoạt quyền mới để tránh xung đột hoặc **quyền cộng dồn**. Các yêu cầu duy trì truy cập tạm thời phải có người phê duyệt và thời hạn rõ.
+Actual execution order depends on business policy, effective time, and risk level. For sensitive permissions, cutting old permissions before activating new ones may be prioritized to avoid conflicts or **privilege accumulation**. Temporary access retention requests must have an explicit approver and expiration.
 
-### 4.3. Leaver: không dùng Department làm dấu hiệu duy nhất
+### 4.3. Leaver: do not use Department as the sole signal
 
-Leaver có thể bị bỏ sót nếu workflow chỉ quan sát `departmentId`. HR có thể giữ phòng ban của người đã nghỉ để phục vụ báo cáo lịch sử. Hệ thống nên kết hợp event kết thúc quan hệ làm việc, mốc hiệu lực và các quan hệ truy cập:
+Leavers can be missed if workflows only watch `departmentId`. HR may retain the departed person's department for historical reporting. Systems should combine termination events, effective dates, and access relationships:
 
-- Khóa hoặc vô hiệu hóa đăng nhập theo chính sách.
-- Thu hồi quyền ở từng ứng dụng dù trường Department trong HR không đổi.
-- Kiểm tra account local, account đặc quyền, nhóm ứng dụng và các credential khác ngoài IdP.
-- Kiểm tra token/session còn sống, personal access token và quyền chia sẻ do người đó nắm giữ.
-- Ghi bằng chứng đã thực thi và đã đối soát, không chỉ ghi rằng sự kiện được gửi.
+- Lock or disable sign-in per policy.
+- Revoke permissions in each application even if HR's Department field did not change.
+- Check local accounts, privileged accounts, application groups, and non-IdP credentials.
+- Check live tokens/sessions, personal access tokens, and shared permissions held by the person.
+- Record evidence of execution and reconciliation, not just that an event was sent.
 
-Department vẫn hữu ích để xác định người quản lý hoặc đầu mối tiếp nhận tài nguyên khi nhân viên rời tổ chức, nhưng **không thay thế điều kiện chấm dứt tài khoản**.
+Department remains useful for identifying the manager or point of contact to take over resources when an employee departs, but it **does not replace account termination conditions**.
 
-## 5. Chuẩn hóa và đồng bộ Department từ HRIS
+## 5. Normalizing and synchronizing Department from HRIS
 
-Luồng chuẩn hóa có thể có nhiều nguồn:
+The normalization flow may involve multiple sources:
 
 ```mermaid
 sequenceDiagram
@@ -237,34 +237,34 @@ sequenceDiagram
     participant I as IAM / Identity Registry
     participant P as Policy / IGA
     participant D as IdP / Directory
-    participant A as Ứng dụng đích
+    participant A as Target applications
     participant U as Audit / Reconciliation
 
-    H->>N: Department master + assignment / sự kiện hiệu lực
-    N->>N: Xác thực nguồn, mã, quan hệ, thời gian, phiên bản
-    N->>I: Upsert assignment theo personId / identityId
-    I->>P: Thuộc tính đã xác minh + thay đổi
-    P->>P: Tính quyền mục tiêu, approval / SoD
-    P->>D: Cập nhật thuộc tính và group nếu cần
-    P->>A: Provision / deprovision quyền và account
-    D-->>U: Trạng thái thực tế
-    A-->>U: Trạng thái thực tế
-    U->>I: Sai lệch, bằng chứng và cảnh báo
+    H->>N: Department master + assignment / effective event
+    N->>N: Validate source, code, relation, time, version
+    N->>I: Upsert assignment by personId / identityId
+    I->>P: Verified attributes + changes
+    P->>P: Compute target access, approval / SoD
+    P->>D: Update attributes and groups if needed
+    P->>A: Provision / deprovision permissions and accounts
+    D-->>U: Actual state
+    A-->>U: Actual state
+    U->>I: Discrepancies, evidence, and alerts
 ```
 
-### 5.1. Các bước kiểm soát khi ingest
+### 5.1. Control steps during ingestion
 
-1. **Kiểm tra nguồn:** kết nối có đáng tin, event có thể truy vết đến HRIS/organization master không?
-2. **Kiểm tra định danh:** `personId` tồn tại; `departmentId` nằm trong danh mục được phép và đúng scope pháp nhân khi áp dụng.
-3. **Kiểm tra hiệu lực:** xử lý `effectiveFrom` và `effectiveTo` theo múi giờ/quy ước của HR; không tự coi ngày nhận event là ngày hiệu lực.
-4. **Kiểm tra phiên bản:** bỏ qua bản ghi cũ nếu đã có sự kiện mới hơn; xử lý được trường hợp event gửi lặp.
-5. **Chuẩn hóa:** map mã department nguồn về ID nội bộ/canonical, bảo toàn raw source ID để đối soát.
-6. **Xuất thay đổi có kiểm soát:** chỉ phát các thuộc tính cần thiết cho IdP/app, quyết định quyền theo policy được phê duyệt.
-7. **Readback:** đọc thực tế từ IdP/app và ghi nhận trạng thái trễ, lỗi hoặc ngoại lệ.
+1. **Source validation:** is the connection trustworthy, and can the event be traced to the HRIS/organization master?
+2. **Identity validation:** does `personId` exist; is `departmentId` in the authorized catalog and within the right legal entity scope where applicable?
+3. **Effective validation:** process `effectiveFrom` and `effectiveTo` per HR time zone/conventions; do not assume event receipt date is effective date.
+4. **Version validation:** ignore stale records if a newer event already exists; handle duplicate event deliveries.
+5. **Normalization:** map source department codes to internal/canonical IDs while preserving raw source IDs for reconciliation.
+6. **Controlled output:** emit only necessary attributes to IdP/apps, determining access per approved policy.
+7. **Readback:** read actual state from IdP/apps and log latency, errors, or exceptions.
 
-### 5.2. Ví dụ sự kiện HR
+### 5.2. Sample HR event
 
-Payload sau là **ví dụ nghiệp vụ**, không phải một giao thức HR tiêu chuẩn:
+The following payload is a **business example**, not a standard HR protocol:
 
 ```json
 {
@@ -280,39 +280,39 @@ Payload sau là **ví dụ nghiệp vụ**, không phải một giao thức HR t
 }
 ```
 
-Sự kiện được ghi nhận **trước** ngày có hiệu lực; IAM cần hiểu sự khác biệt giữa `recordedAt` và `effectiveAt`. Có tổ chức cho phép chuẩn bị account/quyền trước ngày chuyển đơn vị nhưng chỉ kích hoạt khi đến thời điểm được phép. Cần quy định rõ quyền cũ hết hạn khi nào, quyền mới bắt đầu khi nào, và xử lý thế nào nếu chuyển đổi xảy ra ngoài giờ làm việc.
+The event is recorded **before** its effective date; IAM must understand the difference between `recordedAt` and `effectiveAt`. Some organizations allow preparing accounts/access ahead of the transfer date but activate them only at the authorized time. Policy must clearly define when old permissions expire, when new ones start, and how transfers occurring outside working hours are handled.
 
-### 5.3. Idempotency và thứ tự sự kiện
+### 5.3. Idempotency and event ordering
 
-Giả sử hệ thống nhận:
+Suppose the system receives:
 
-- Event phiên bản 17: chuyển sang Department Kinh doanh.
-- Event phiên bản 18: chuyển sang Department Tài chính.
-- Sau đó event 17 bị gửi lại vì retry.
+- Event version 17: transfer to Sales Department.
+- Event version 18: transfer to Finance Department.
+- Subsequently, event 17 is redelivered due to a retry.
 
-Nếu không kiểm tra `sourceVersion` hoặc hiệu lực, event cũ có thể ghi đè dữ liệu mới và cấp lại quyền Kinh doanh. Hệ thống nên đặt quy tắc **idempotent upsert**, phát hiện event lỗi thứ tự, ghi log và đưa trường hợp mơ hồ vào đối soát thủ công.
+Without checking `sourceVersion` or effective time, the old event could overwrite newer data and re-grant Sales access. Systems should establish **idempotent upsert** rules, detect out-of-order events, log them, and route ambiguous cases to manual reconciliation.
 
-Chỉ dựa vào đồng hồ nhận event cũng có thể sai khi các nguồn có độ trễ khác nhau. Cần một quy tắc thứ tự và mức tin cậy nhất quán theo hợp đồng dữ liệu với HR.
+Relying solely on event receipt clocks can also fail when sources have different latencies. A consistent ordering and trust rule is needed per the HR data contract.
 
-## 6. Department đi qua IdP, SSO và SCIM ra sao?
+## 6. How does Department flow through IdP, SSO, and SCIM?
 
-Department thường được đồng bộ từ HR vào IdP/directory như một thuộc tính người dùng. Sau đó nó có thể được truyền đến ứng dụng qua **provisioning** hoặc thông tin token/claim. Hai đường này có ý nghĩa khác nhau.
+Department is typically synced from HR to the IdP/directory as a user attribute. From there it may be passed to applications via **provisioning** or token/claim data. These two paths carry different meanings.
 
-| Cơ chế | Department xuất hiện thế nào? | Giới hạn cần nhớ |
+| Mechanism | How does Department appear? | Limitations to remember |
 |---|---|---|
-| **Directory / IdP profile** | Thuộc tính hồ sơ người dùng do HR đồng bộ | Có thể bị stale; phải biết nguồn và thời điểm cập nhật |
-| **SSO (SAML/OIDC)** | Attribute/claim trong assertion hoặc ID token nếu được cấu hình | Claim có thể được cache trong phiên/token; không tự thay đổi entitlement tại đích |
-| **SCIM provisioning** | Trường thuộc tính user hoặc extension; cập nhật qua connector | Sync thuộc tính không đồng nghĩa role/group tại đích đã thay đổi |
-| **Dynamic groups** | Rule tính membership từ thuộc tính department | Rule sai hoặc mapping trễ làm membership sai |
-| **App-local roles/ACL** | Application lấy Department làm điều kiện hoặc mapping | Cần xác định quyền nào là do app quản trị và cách thu hồi |
+| **Directory / IdP profile** | User profile attribute synced from HR | Can become stale; must know source and update time |
+| **SSO (SAML/OIDC)** | Attribute/claim in assertion or ID token if configured | Claims can be cached in sessions/tokens; does not automatically change target entitlements |
+| **SCIM provisioning** | User or extension attribute field; updated via connector | Syncing an attribute does not mean roles/groups at the target changed |
+| **Dynamic groups** | Rules compute membership from department attribute | Flawed rules or delayed mapping cause wrong membership |
+| **App-local roles/ACL** | Application uses Department as condition or mapping | Must identify which permissions are app-managed and how to revoke them |
 
-### 6.1. Department trong SCIM Enterprise User extension
+### 6.1. Department in the SCIM Enterprise User extension
 
-**SCIM 2.0** có resource `User` trong core schema; trường `department` thường nằm ở **Enterprise User extension** với URN:
+**SCIM 2.0** defines the `User` resource in its core schema; the `department` field typically resides in the **Enterprise User extension** with URN:
 
 `urn:ietf:params:scim:schemas:extension:enterprise:2.0:User`
 
-Ví dụ gửi thông tin người dùng tới hệ thống hỗ trợ extension:
+Example sending user info to a system supporting the extension:
 
 ```http
 POST /scim/v2/Users
@@ -327,55 +327,55 @@ Content-Type: application/scim+json
   "userName": "minh@example.org",
   "active": true,
   "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User": {
-    "department": "Tài chính"
+    "department": "Finance"
   }
 }
 ```
 
-Các điểm cần chú ý:
+Points to note:
 
-- `department` trong extension này là **chuỗi biểu diễn phòng ban**, không mặc định chứa ID ổn định và lịch sử phân công như mô hình nội bộ ở trên.
-- Muốn đồng bộ `departmentId` riêng có thể cần **custom schema, mapping connector hoặc API riêng**, tùy khả năng sản phẩm đích.
-- Ứng dụng có thể không hỗ trợ Enterprise extension; không tự giả định mọi SCIM server đều chấp nhận payload.
-- Trường `externalId` ở đây minh họa khóa mapping do phía client quản lý cho user, **không phải department ID**.
-- Khi Department thay đổi, cần cập nhật thuộc tính và đồng thời xử lý **Group membership/entitlement** nếu đó là cách hệ thống phân quyền.
+- `department` in this extension is a **string representing the department**, not containing a stable ID and assignment history by default like the internal model above.
+- Synchronizing a separate `departmentId` may require a **custom schema, connector mapping, or dedicated API**, depending on target product capabilities.
+- Applications may not support the Enterprise extension; do not assume every SCIM server accepts the payload.
+- `externalId` here illustrates the client-managed mapping key for the user, **not the department ID**.
+- When Department changes, update the attribute and simultaneously handle **Group membership/entitlements** if that is how the system authorizes access.
 
-Đối với SCIM, thao tác cập nhật thuộc tính ở đích chỉ thành công về mặt IAM khi **readback đã phản ánh giá trị mong muốn**. Nếu department mới đã hiện nhưng role cũ vẫn tồn tại, workflow Mover chưa hoàn tất.
+For SCIM, updating an attribute at the target only succeeds from an IAM standpoint when **readback reflects the desired value**. If the new department appears while the old role persists, the Mover workflow is incomplete.
 
-### 6.2. Department trong SSO claim
+### 6.2. Department in SSO claims
 
-Ví dụ token ứng dụng có thể chứa claim tùy biến `department` hoặc `department_id`. Nhưng một số chính sách triển khai chỉ gửi tên phòng ban; IdP có thể chưa nhận thông tin mới và token đã phát hành vẫn còn hiệu lực một khoảng thời gian.
+For example, an application token may carry a custom `department` or `department_id` claim. However, some deployments only send the department name; the IdP might not have received new info yet, and issued tokens remain valid for some duration.
 
-Đối với quyền có rủi ro cao, cần cân nhắc:
+For high-risk permissions, consider:
 
-- Token được ký bởi issuer tin cậy và có audience hợp lệ hay không?
-- Department claim đến từ nguồn HR đã xác minh hay cho phép người dùng tự sửa?
-- Token/phiên có thể cũ so với một quyết định thu hồi quyền mới?
-- Ứng dụng có kiểm tra authorization ở mỗi request hay giữ quyền tĩnh từ lần đăng nhập đầu?
-- Có cần cơ chế revocation, session invalidation, đánh giá chính sách trực tiếp hoặc token ngắn hạn không?
+- Is the token signed by a trusted issuer with a valid audience?
+- Does the department claim come from a verified HR source or allow user self-editing?
+- Could the token/session be stale relative to a recent revocation decision?
+- Does the application check authorization on every request or cache static permissions from initial login?
+- Are revocation mechanisms, session invalidation, real-time policy evaluation, or short-lived tokens needed?
 
-Không nên đưa Department nhạy cảm vào mọi token nếu ứng dụng không có nhu cầu sử dụng; **data minimization** làm giảm việc phát tán thông tin cơ cấu nội bộ.
+Do not put sensitive Department attributes into every token if applications have no need for them; **data minimization** reduces exposure of internal org structures.
 
-## 7. Sử dụng Department trong RBAC và ABAC
+## 7. Using Department in RBAC and ABAC
 
-Department chỉ nên là **một input được quản trị cho chính sách**. Quyền thực tế cần xét nhiều yếu tố: trạng thái identity, job function, role được phê duyệt, scope tài nguyên, SoD, thời gian hiệu lực và bối cảnh truy cập.
+Department should only be **one governed input to policy**. Actual permissions must consider multiple factors: identity status, job function, approved roles, resource scope, SoD, effective time, and access context.
 
-### 7.1. RBAC: Department tham gia gán role
+### 7.1. RBAC: Department participates in role assignment
 
-**Role-Based Access Control (RBAC)** có thể dùng Department để xác định vai trò cơ sở:
+**Role-Based Access Control (RBAC)** can use Department to determine baseline roles:
 
-| Điều kiện đã xác minh | Role mục tiêu minh họa | Quyền thực tế |
+| Verified condition | Illustrative target role | Actual permissions |
 |---|---|---|
-| Nhân viên đang hoạt động, `departmentId = D-240`, công việc tài chính | `finance-staff` | Truy cập cổng nghiệp vụ tài chính ở mức cơ bản |
-| `departmentId = D-240` và có approval cụ thể | `expense-reviewer` | Xem/xử lý chứng từ được phân công |
-| `departmentId = D-110`, chức năng bán hàng | `crm-sales-user` | CRM theo khu vực và trách nhiệm |
-| Department chưa rõ hoặc đang chuyển tiếp | Không tự động cấp role nhạy cảm | Yêu cầu xác minh dữ liệu và người phê duyệt |
+| Active employee, `departmentId = D-240`, finance function | `finance-staff` | Basic access to finance business portal |
+| `departmentId = D-240` with specific approval | `expense-reviewer` | View/process assigned vouchers |
+| `departmentId = D-110`, sales function | `crm-sales-user` | CRM per region and responsibility |
+| Department unknown or in transition | Do not auto-grant sensitive roles | Require data verification and approver |
 
-Đây là **quy tắc minh họa**, không phải role chuẩn của một hệ thống. Phòng Tài chính không mặc nhiên đồng nghĩa có quyền điều chỉnh sổ cái hoặc chuyển tiền.
+These are **illustrative rules**, not standard roles of any specific system. Being in Finance does not automatically grant permission to adjust ledgers or transfer funds.
 
-### 7.2. ABAC: Department giới hạn phạm vi hành động
+### 7.2. ABAC: Department scopes allowed actions
 
-**Attribute-Based Access Control (ABAC)** sử dụng thuộc tính principal, tài nguyên, hành động và ngữ cảnh. Ví dụ một nhân viên chỉ được đọc báo cáo dành cho department của mình nếu cũng có role phù hợp.
+**Attribute-Based Access Control (ABAC)** uses principal, resource, action, and context attributes. For instance, an employee may only read reports belonging to their department if they also hold the right role.
 
 ```text
 ALLOW(user, action, report) WHEN
@@ -388,95 +388,95 @@ ALLOW(user, action, report) WHEN
     AND NOT user.hasAccessRestriction(report)
 ```
 
-Đây là pseudocode minh họa, không phải cú pháp của một policy engine cụ thể. Trường `isVerified` phải được IAM tính từ **bằng chứng nguồn có thẩm quyền**, không lấy trực tiếp từ dữ liệu do người dùng tự khai.
+This is illustrative pseudocode, not the syntax of a specific policy engine. `isVerified` must be computed by IAM from **authoritative source evidence**, not taken directly from self-asserted user data.
 
-Trong mô hình này, Department ID của **tài nguyên** cũng cần được xác lập đúng. Nếu tài liệu được gán nhầm ownerDepartmentId, policy dù viết đúng vẫn có thể cho kết quả sai.
+In this model, the Department ID of the **resource** must also be accurately established. If a document is assigned the wrong `ownerDepartmentId`, even a correctly written policy can yield wrong results.
 
-### 7.3. Department không thay thế phân tách nhiệm vụ
+### 7.3. Department does not replace Segregation of Duties
 
-Một người thuộc Tài chính có thể đồng thời yêu cầu tạo nhà cung cấp và phê duyệt thanh toán. Quy tắc **Segregation of Duties (SoD)** có thể cấm một người giữ cả hai quyền trong cùng phạm vi dù Department phù hợp.
+Someone in Finance might request both vendor creation and payment approval. **Segregation of Duties (SoD)** rules may prohibit one person from holding both permissions in the same scope even if their Department matches.
 
-Quyết định cấp quyền nên xét:
+Access decisions should evaluate:
 
-1. Điều kiện tổ chức: Department có hiệu lực.
-2. Điều kiện vai trò: Job function hoặc nhiệm vụ đã phê duyệt.
-3. Điều kiện phạm vi: Legal entity, khu vực, resource owner.
-4. Điều kiện bảo mật: SoD, MFA/độ mạnh xác thực, trạng thái rủi ro.
-5. Điều kiện thời gian: ngày bắt đầu/kết thúc, quyền tạm thời và thời hạn exception.
+1. Organizational condition: effective Department.
+2. Role condition: job function or approved duties.
+3. Scope condition: legal entity, region, resource owner.
+4. Security condition: SoD, MFA/authentication strength, risk status.
+5. Time condition: start/end dates, temporary access, and exception expiration.
 
-### 7.4. Không cho mặc định kế thừa mọi quyền từ department cha
+### 7.4. Do not inherit all permissions from parent departments by default
 
-Cơ cấu tổ chức có thể là cây:
+The organizational structure can be a tree:
 
 ```text
-Khối Dịch vụ doanh nghiệp (D-200)
-├── Phòng Tài chính (D-240)
-│   ├── Kế toán phải trả (D-241)
-│   └── Kế toán phải thu (D-242)
-└── Phòng Nhân sự (D-250)
+Enterprise Services Division (D-200)
+├── Finance Department (D-240)
+│   ├── Accounts Payable (D-241)
+│   └── Accounts Receivable (D-242)
+└── HR Department (D-250)
 ```
 
-Một nhân viên thuộc `D-241` không nên tự động có **mọi quyền** của `D-240`, và càng không có quyền của đơn vị khác dưới `D-200`. Việc kế thừa quyền theo cây phòng ban phải là **quy tắc policy được phê duyệt rõ**, có trường hợp loại trừ và kiểm thử.
+An employee in `D-241` should not automatically get **all permissions** of `D-240`, and certainly not those of sibling units under `D-200`. Permission inheritance along a department tree must be an **explicitly approved policy rule**, with exclusions and testing.
 
-## 8. Tình huống Mover chi tiết: chuyển từ Kinh doanh sang Tài chính
+## 8. Detailed Mover scenario: transferring from Sales to Finance
 
-Giả sử nhân viên Lan có:
+Suppose employee Lan has:
 
-- `identityId = IDN-LAN-01` và `personId = P-5310`.
-- Department trước chuyển: `D-110` – Kinh doanh.
-- Department mới: `D-240` – Tài chính, hiệu lực ngày 01/07.
-- Account: IdP, CRM, cổng nhân sự và ứng dụng chi phí.
-- Quyền hiện hữu: `crm-sales-editor`, `employee-self-service`.
+- `identityId = IDN-LAN-01` and `personId = P-5310`.
+- Previous department: `D-110` – Sales.
+- New department: `D-240` – Finance, effective 01/07.
+- Accounts: IdP, CRM, HR portal, and expense application.
+- Existing permissions: `crm-sales-editor`, `employee-self-service`.
 
-**Bước 1 – HR phát sự kiện:** HR xác nhận phân công mới kèm Department ID, mốc hiệu lực và người phê duyệt thay đổi nhân sự.
+**Step 1 – HR emits event:** HR confirms the new assignment with Department ID, effective time, and personnel change approver.
 
-**Bước 2 – IAM xác định identity:** Hệ thống dùng `personId` hoặc mapping đã xác minh để cập nhật **identity đang tồn tại**. Không tạo identity mới vì tên phòng ban đã thay đổi.
+**Step 2 – IAM resolves identity:** The system uses `personId` or verified mappings to update the **existing identity**. Do not create a new identity just because the department changed.
 
-**Bước 3 – Tính quyền mục tiêu:** `employee-self-service` vẫn cần; `crm-sales-editor` cần thu hồi; role `finance-expense-entry` có thể cấp sau khi xác nhận nhiệm vụ và approval.
+**Step 3 – Compute target access:** `employee-self-service` is still needed; `crm-sales-editor` must be revoked; role `finance-expense-entry` may be granted after confirming duties and approval.
 
-**Bước 4 – Kiểm tra an toàn:** Nếu có quyền tài chính đòi hỏi tách nhiệm vụ, hệ thống kiểm tra xung đột. Nếu ngày hiệu lực trong tương lai, workflow lưu yêu cầu chờ thực thi đúng mốc.
+**Step 4 – Safety checks:** If finance permissions require Segregation of Duties, the system checks for conflicts. If the effective date is in the future, the workflow queues the request to execute at the exact milestone.
 
-**Bước 5 – Provision/deprovision:** IAM cập nhật Department trong IdP/app, thu hồi group CRM không còn hợp lệ và cấp role tài chính đã được duyệt. Cần xem xét session/token nếu quyền cũ nhạy cảm hoặc app sử dụng claim được cache.
+**Step 5 – Provision/deprovision:** IAM updates Department in IdP/apps, revokes invalid CRM groups, and grants approved finance roles. Consider sessions/tokens if old permissions are sensitive or apps use cached claims.
 
-**Bước 6 – Đối soát:** IAM đọc trực tiếp danh sách group và entitlement thực tế. Nếu CRM vẫn cho Lan sửa khách hàng, đây là **quyền tồn dư**, dù IdP đã hiển thị Department mới.
+**Step 6 – Reconciliation:** IAM reads actual group lists and entitlements directly. If CRM still lets Lan edit customers, that is **residual access**, even though the IdP shows the new Department.
 
-**Bước 7 – Audit:** Lưu dữ liệu nguồn, quyền trước/sau, lý do, approval, kết quả connector và thông tin lỗi nếu có.
+**Step 7 – Audit:** Record source data, before/after permissions, reason, approval, connector results, and error info if any.
 
-| Đối tượng | Trước chuyển | Trạng thái mong muốn sau chuyển |
+| Object | Before transfer | Desired state after transfer |
 |---|---|---|
-| Identity | `IDN-LAN-01`, đang hoạt động | Giữ nguyên identity ID và trạng thái hoạt động |
-| Department assignment | `D-110` | `D-240` tại mốc hiệu lực |
-| IdP department | Kinh doanh | Tài chính |
-| CRM entitlement | `crm-sales-editor` | Thu hồi nếu không còn nhiệm vụ hợp lệ |
-| Cổng nhân sự | `employee-self-service` | Giữ quyền cơ sở |
-| Ứng dụng chi phí | Không có role tài chính | Thêm role tối thiểu khi đủ điều kiện và approval |
-| Phiên/token | Có thể mang claim cũ | Xử lý theo rủi ro và khả năng thu hồi của hệ thống |
+| Identity | `IDN-LAN-01`, active | Keep same identity ID and active status |
+| Department assignment | `D-110` | `D-240` at effective milestone |
+| IdP department | Sales | Finance |
+| CRM entitlement | `crm-sales-editor` | Revoked if no valid duty remains |
+| HR portal | `employee-self-service` | Retain baseline access |
+| Expense app | No finance role | Add minimal role upon eligibility and approval |
+| Sessions/tokens | May hold old claims | Handle per risk and system revocation capability |
 
-**Điểm quan trọng:** Không được áp dụng cách “gắn thêm nhóm mới và giữ nguyên nhóm cũ” vô thời hạn. Mover cần so sánh **desired entitlements** với **actual entitlements** và xử lý chênh lệch.
+**Key point:** Never adopt an "append new groups and keep old groups" approach indefinitely. Mover requires comparing **desired entitlements** with **actual entitlements** and resolving the delta.
 
-## 9. Trường hợp phức tạp trong dữ liệu Department
+## 9. Complex cases in Department data
 
-### 9.1. Đổi tên department
+### 9.1. Renaming a department
 
-Nếu `D-240` đổi tên “Tài chính” thành “Tài chính và Kế hoạch” nhưng cùng department ID và phạm vi trách nhiệm, đây thường là **đổi nhãn hiển thị**. IAM cần cập nhật dữ liệu trình bày nhưng không tự động gỡ/cấp lại quyền theo tên.
+If `D-240` changes its name from "Finance" to "Finance and Planning" while keeping the same department ID and scope of responsibility, this is usually a **display label change**. IAM should update presentation data without automatically stripping/re-granting permissions by name.
 
-Nếu policy dùng tên chuỗi `Finance`, chính sách có thể hỏng khi đổi nhãn hoặc đổi ngôn ngữ. Hãy dùng ID được quản trị và có cơ chế mapping rõ.
+If a policy uses the string name `Finance`, the policy can break upon renaming or translation. Use governed IDs with clear mapping mechanisms.
 
-### 9.2. Sáp nhập, chia tách, giải thể department
+### 9.2. Merging, splitting, and dissolving departments
 
-Khi `D-240` được chia thành `D-241` và `D-242`, không thể coi đây chỉ là rename. Cần:
+When `D-240` splits into `D-241` and `D-242`, this cannot be treated merely as a rename. It requires:
 
-- Có quyết định hiệu lực và mapping source–target được HR phê duyệt.
-- Xác định nhân sự nào chuyển về từng department mới.
-- Xem xét chính sách truy cập trên ứng dụng, dữ liệu và tài nguyên của department cũ.
-- Rà soát quyền kế thừa, tài khoản dịch vụ và shared mailbox nếu được gắn với đơn vị cũ.
-- Giữ lịch sử tham chiếu để phục vụ audit và báo cáo trong quá khứ.
+- An effective decision and HR-approved source–target mapping.
+- Identifying which personnel move to each new department.
+- Reviewing access policies on applications, data, and resources of the old department.
+- Reviewing inherited permissions, service accounts, and shared mailboxes tied to the old unit.
+- Preserving reference history for audits and historical reporting.
 
-Trường hợp sáp nhập cũng có rủi ro tương tự: hai nhóm có quyền khác nhau không mặc nhiên được gộp mọi entitlement.
+Mergers carry similar risks: two groups with different permissions must not automatically merge all entitlements.
 
-### 9.3. Một người làm việc cho nhiều department
+### 9.3. One person working for multiple departments
 
-Có nhân sự được biệt phái, làm việc theo ma trận hoặc nhận vai trò kiêm nhiệm:
+Some personnel are seconded, work in a matrix structure, or hold concurrent roles:
 
 ```json
 {
@@ -496,53 +496,53 @@ Có nhân sự được biệt phái, làm việc theo ma trận hoặc nhận v
 }
 ```
 
-`allocationPercent` là thông tin phân công nghiệp vụ, **không đồng nghĩa tỷ lệ quyền truy cập**. Không dùng cách nối chuỗi tên phòng ban thành “Finance,IT” rồi so khớp thô trong policy. Cần định nghĩa quyền nào dựa vào primary assignment, quyền nào từ nhiệm vụ được phê duyệt và thời điểm assignment hết hiệu lực.
+`allocationPercent` is business allocation data, **not synonymous with access ratio**. Do not concatenate department names into "Finance,IT" and do crude string matching in policies. Define which permissions derive from the primary assignment, which come from approved duties, and when assignments expire.
 
-### 9.4. Nhà thầu và đối tác không có Department giống nhân viên
+### 9.4. Contractors and partners without employee-like Departments
 
-Một nhà thầu có thể không thuộc department theo HRIS như nhân viên chính thức. Thay thế bằng department tự khai của nhà thầu có thể sai. Nên xác định **sponsor department** hoặc **business owner** như quan hệ riêng, kèm loại danh tính, hợp đồng và ngày hết hạn.
+A contractor may not belong to an HRIS department like a regular employee. Substituting a self-declared contractor department can be wrong. Define a **sponsor department** or **business owner** as a separate relationship, accompanied by identity type, contract, and expiration date.
 
-Quyền truy cập của nhà thầu cần chính sách riêng, không gắn ngang với mọi quyền của nhân viên trong department bảo trợ.
+Contractor access requires dedicated policies rather than inheriting every employee right of the sponsoring department.
 
-### 9.5. Dữ liệu Department rỗng, sai hoặc chưa đến ngày hiệu lực
+### 9.5. Empty, invalid, or not-yet-effective Department data
 
-Có thể xảy ra:
+Possible situations:
 
-- Nhân viên mới chưa được HR phân công.
-- Department ID được gửi nhưng chưa xuất hiện trong danh mục cơ cấu tổ chức.
-- Department ngừng hiệu lực nhưng assignment vẫn trỏ vào đó.
-- Hai nguồn cùng nhận là authoritative nhưng gửi giá trị khác nhau.
-- Sự kiện Mover có hiệu lực ngày mai nhưng đồng bộ hôm nay.
+- New employee not yet assigned by HR.
+- Department ID sent before appearing in the org structure catalog.
+- Department deactivated while assignments still point to it.
+- Two sources both claiming authority send different values.
+- Mover event effective tomorrow synced today.
 
-Không nên tự gán Department mặc định có quyền cao hoặc suy từ email, tên manager, địa điểm. Khi dữ liệu chưa đáng tin, **tạm chặn các quyền phụ thuộc vào Department và tạo luồng xác minh**, trong khi những quyền cơ sở không phụ thuộc Department vẫn có thể hoạt động theo chính sách riêng.
+Do not assign a default high-privilege Department or infer from email, manager name, or location. When data is untrusted, **block Department-dependent permissions and open a verification workflow**, while baseline permissions not dependent on Department may proceed per separate policy.
 
-## 10. Chính sách dữ liệu và kiểm toán
+## 10. Data policy and auditing
 
-Department không phải lúc nào cũng là dữ liệu nhạy cảm, nhưng có thể tiết lộ cơ cấu tổ chức, vai trò công tác hoặc nhóm nghiệp vụ đặc biệt. IAM cần quy định **ai được đọc, ai được sửa, ai được đồng bộ và ai được xem lịch sử**.
+Department is not always sensitive data, yet it can reveal organizational structure, job roles, or special business units. IAM must define **who can read, modify, sync, and view history**.
 
-### 10.1. Phân loại dữ liệu theo mục đích
+### 10.1. Data classification by purpose
 
-| Nhóm thông tin | Cần cho IAM | Lưu ý |
+| Information group | Needed for IAM | Notes |
 |---|---|---|
-| Department ID hiện hành | Thường cần | Dùng ID canonical và nguồn có thẩm quyền |
-| Department name | Hỗ trợ giao diện và tìm kiếm | Không nên làm khóa policy duy nhất |
-| Quan hệ person–department | Cần để đánh giá quyền | Chỉ chia sẻ với hệ thống có mục đích |
-| Lịch sử chuyển department | Cần cho audit và điều tra quyền | Giới hạn thời hạn lưu theo quy định |
-| Cơ cấu chi tiết và cost allocation | Có thể chỉ cần cho HR/ERP | Không phát toàn bộ cho ứng dụng không dùng |
-| Người quản lý/phê duyệt | Phục vụ workflow quyền | Kiểm tra quan hệ hiện hành và quyền phê duyệt |
+| Current Department ID | Usually needed | Use canonical ID and authoritative source |
+| Department name | UI and search support | Should not be sole policy key |
+| Person–department relationship | Needed for access evaluation | Share only with systems having a purpose |
+| Department transfer history | Needed for audit and access investigation | Limit retention per regulations |
+| Detailed structure & cost allocation | May only be needed for HR/ERP | Do not broadcast everything to unused apps |
+| Manager/approver | Supports access workflows | Verify active relationship and approval authority |
 
-### 10.2. Bằng chứng audit cho một thay đổi Department
+### 10.2. Audit evidence for a Department change
 
-Một bản ghi audit nên giúp trả lời:
+An audit record should help answer:
 
-1. **Ai** là identity bị tác động? Khóa `personId` và `identityId` là gì?
-2. **Điều gì thay đổi?** Department cũ, mới, nguồn, ngày hiệu lực và version?
-3. **Ai xác nhận?** Nguồn HR, người phê duyệt nghiệp vụ, owner policy và các ngoại lệ?
-4. **Quyền nào thay đổi?** Group, role, entitlement, tài nguyên hoặc phạm vi?
-5. **Thực thi khi nào và ở đâu?** IdP/ứng dụng/connector, thời điểm gửi và phản hồi?
-6. **Đã hoàn tất chưa?** Kết quả readback, sai lệch và ticket xử lý?
+1. **Who** is the affected identity? What are `personId` and `identityId`?
+2. **What changed?** Old/new Department, source, effective date, and version?
+3. **Who confirmed?** HR source, business approver, policy owner, and exceptions?
+4. **Which permissions changed?** Groups, roles, entitlements, resources, or scope?
+5. **When and where was it executed?** IdP/app/connector, dispatch time, and response?
+6. **Is it complete?** Readback results, discrepancies, and remediation tickets?
 
-Ví dụ log **minh họa**, không chứa credential:
+**Illustrative** log example without credentials:
 
 ```json
 {
@@ -574,55 +574,55 @@ Ví dụ log **minh họa**, không chứa credential:
 }
 ```
 
-Ví dụ này thể hiện hai trạng thái **thực thi** và **xác minh**. Trong thực tế, cần lưu thêm lỗi, phê duyệt và correlation ID để nối log giữa các hệ thống; tránh lưu token, mật khẩu hoặc dữ liệu HR ngoài nhu cầu audit.
+This example shows both **execution** and **verification** states. In practice, also record errors, approvals, and correlation IDs to join logs across systems; avoid storing tokens, passwords, or HR data beyond audit needs.
 
-## 11. Đối soát và đo lường chất lượng
+## 11. Reconciliation and quality measurement
 
-Department dễ bị lệch giữa HRIS, identity registry, IdP và ứng dụng vì đồng bộ có độ trễ, mapping lỗi hoặc thay đổi thủ công. **Reconciliation** giúp kiểm tra cả thuộc tính lẫn quyền phát sinh từ thuộc tính.
+Department easily drifts between HRIS, identity registry, IdP, and applications due to sync lag, mapping errors, or manual edits. **Reconciliation** checks both attributes and permissions derived from those attributes.
 
-### 11.1. Quy tắc đối soát mẫu
+### 11.1. Sample reconciliation rules
 
-| Phát hiện | Rủi ro | Xử lý gợi ý |
+| Finding | Risk | Suggested remediation |
 |---|---|---|
-| HR `D-240`, IdP `D-110` sau mốc hiệu lực | Claim/policy có thể dùng phòng ban cũ | Kiểm tra connector, đồng bộ lại và đọc lại |
-| HR ghi chuyển sang `D-240`, app vẫn có role CRM của `D-110` | Quyền tồn dư sau Mover | Thu hồi nếu không có ngoại lệ đã phê duyệt |
-| Department ID không có trong catalog | Mapping sai hoặc master chưa cập nhật | Xác minh nguồn, chặn cấp quyền phụ thuộc |
-| Department đã inactive nhưng còn nhiều assignment active | Dữ liệu cơ cấu và phân công không nhất quán | Làm rõ kế hoạch chuyển đổi với HR |
-| App tự sửa `department` khác HR | Source-of-truth bị vượt qua | Khôi phục dữ liệu đúng và điều tra quyền sai |
-| Một người có hai primary department xung đột | Không rõ điều kiện phân quyền | Xử lý theo quy tắc HR, không chọn ngẫu nhiên |
-| Role đã REVOKE nhưng còn token/phiên sử dụng được | Chưa thu hồi hết đường truy cập | Kiểm tra session/token, policy runtime và log |
+| HR `D-240`, IdP `D-110` past effective date | Claims/policies may use old department | Check connector, resync, and read back |
+| HR shows transfer to `D-240`, app still holds CRM role for `D-110` | Residual access after Mover | Revoke if no approved exception exists |
+| Department ID missing from catalog | Wrong mapping or un-updated master | Verify source, block dependent access grants |
+| Department inactive yet active assignments remain | Inconsistent org structure and assignment data | Clarify transition plan with HR |
+| App self-edited `department` differs from HR | Source of truth bypassed | Restore accurate data and investigate wrong permissions |
+| Person has two conflicting primary departments | Unclear authorization conditions | Resolve per HR rules, never pick randomly |
+| Role REVOKED yet token/session still works | Not all access paths revoked | Inspect sessions/tokens, runtime policy, and logs |
 
-### 11.2. Chỉ số vận hành
+### 11.2. Operational metrics
 
-Một nhóm IAM có thể theo dõi:
+An IAM team can track:
 
-- **Department assignment coverage:** tỷ lệ identity trong phạm vi cần quản trị có assignment hợp lệ từ nguồn được tin cậy.
-- **Department mapping accuracy:** tỷ lệ `departmentId` tại IAM/IdP khớp dữ liệu nguồn sau khi tới mốc hiệu lực và hết cửa sổ đồng bộ.
-- **Mover completion latency:** thời gian từ hiệu lực chuyển department đến lúc các thay đổi quyền được xác minh.
-- **Residual access count:** số quyền còn tồn tại dù không còn trong tập quyền mục tiêu do Mover.
-- **Reconciliation exception age:** thời gian sai lệch chưa được xử lý.
-- **Orphaned department references:** số assignment hoặc policy tham chiếu department không còn hợp lệ.
-- **Approval exception rate:** tỷ lệ quyền phải xử lý ngoại lệ vì Department chưa đủ làm căn cứ.
+- **Department assignment coverage:** percentage of in-scope identities holding a valid assignment from a trusted source.
+- **Department mapping accuracy:** percentage of `departmentId` values in IAM/IdP matching source data after effective time and sync window.
+- **Mover completion latency:** time from department transfer effective time until access changes are verified.
+- **Residual access count:** permissions still existing though no longer in the Mover target access set.
+- **Reconciliation exception age:** how long discrepancies remain unresolved.
+- **Orphaned department references:** assignments or policies referencing invalid departments.
+- **Approval exception rate:** percentage of permissions requiring exception handling because Department alone was insufficient.
 
-Các chỉ số cần công bố rõ **phạm vi hệ thống, mẫu số, cửa sổ đồng bộ cho phép và tiêu chí “đã xác minh”**. Nếu chỉ tính IdP mà bỏ qua tài khoản ứng dụng, rủi ro quyền tồn dư có thể bị đánh giá thấp.
+Metrics must clearly state **system scope, denominator, allowed sync window, and "verified" criteria**. Measuring only the IdP while ignoring application accounts understates residual access risk.
 
-## 12. Thiết kế quy trình quyền dựa trên Department an toàn
+## 12. Designing a safe Department-based access workflow
 
-Một quy trình tốt không bắt đầu bằng việc ánh xạ `departmentName → admin role`, mà bằng **mô hình trạng thái mong muốn**.
+A good workflow does not start by mapping `departmentName → admin role`, but with a **desired-state model**.
 
-### 12.1. Dữ liệu đầu vào
+### 12.1. Input data
 
-- Identity và person ID được liên kết đúng.
-- Trạng thái nhân sự, loại quan hệ làm việc và mốc hiệu lực.
-- Department ID hợp lệ và assignment có nguồn xác minh.
-- Job function, legal entity, phạm vi dữ liệu và manager/sponsor nếu chính sách cần.
-- Chính sách RBAC/ABAC, SoD, approval và exception có thời hạn.
+- Properly linked identity and person ID.
+- Employment status, worker type, and effective milestone.
+- Valid Department ID and verified-source assignment.
+- Job function, legal entity, data scope, and manager/sponsor if policy requires.
+- RBAC/ABAC policies, SoD, approvals, and time-bound exceptions.
 
-### 12.2. Tính desired access
+### 12.2. Computing desired access
 
-Hệ thống tính các quyền hợp lệ từ dữ liệu đã xác minh; các quyền cấp thủ công hợp lệ và exception được mô hình hóa riêng để không vô tình xóa nhưng cũng không bị quên.
+The system computes valid permissions from verified data; valid manual grants and exceptions are modeled separately so they are neither accidentally deleted nor forgotten.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 function desiredAccess(identity, assignment, approvals, policies):
@@ -647,90 +647,90 @@ function desiredAccess(identity, assignment, approvals, policies):
     return base UNION scoped
 ```
 
-Đây chỉ là mô tả logic. Trong sản phẩm thật cần định nghĩa rõ chính sách cho trạng thái lỗi, thời điểm chuyển tiếp và quyền ngoại lệ. Không nên để chính sách “không đọc được Department” mặc định trả về quyền cao nhất.
+This only describes logic. In production, clearly define policies for error states, transition periods, and exception rights. Never let an "unreadable Department" policy default to returning the highest privilege.
 
-### 12.3. So sánh desired và actual access
+### 12.3. Comparing desired and actual access
 
 ```text
-desired = quyền được chính sách/phê duyệt cho phép
-actual  = quyền đã đọc từ hệ thống đích
+desired = access allowed by policy/approvals
+actual  = access read back from target systems
 
 toGrant  = desired - actual
 toRevoke = actual - desired - approvedExceptions
 
-Thực thi các thay đổi đã phê duyệt
-→ đọc lại quyền tại đích
-→ ghi kết quả VERIFIED hoặc EXCEPTION/FAILED
+Execute approved changes
+→ read back permissions at target
+→ record VERIFIED or EXCEPTION/FAILED
 ```
 
-Công thức chỉ là mô hình khái niệm; quyền trực tiếp, quyền kế thừa qua nhóm và quyền đặc quyền có thể cần xử lý theo cơ chế riêng. Một access review chỉ có giá trị khi các quyết định “thu hồi” được áp dụng thật sự.
+The formula is a conceptual model; direct permissions, group-inherited permissions, and privileged rights may require separate handling mechanisms. An access review is only valuable when "revoke" decisions are genuinely enforced.
 
-## 13. Các lỗi thiết kế phổ biến
+## 13. Common design mistakes
 
-### 13.1. Dùng tên Department làm policy key
+### 13.1. Using Department name as a policy key
 
-Rule như `if department == "IT" then Admin` vừa mơ hồ vừa nguy hiểm. “IT” có thể là nhiều đơn vị khác nhau và không phải mọi nhân viên IT đều cần quyền quản trị. Dùng department ID, job function, approval và scope cụ thể; tối thiểu hóa quyền.
+Rules like `if department == "IT" then Admin` are both ambiguous and dangerous. "IT" may cover multiple different units, and not every IT employee needs admin privileges. Use department IDs, job functions, approvals, and specific scopes; minimize privilege.
 
-### 13.2. Chỉ đồng bộ Department ở IdP
+### 13.2. Syncing Department only in the IdP
 
-IdP đã hiển thị Department mới nhưng ứng dụng SaaS vẫn giữ group cũ; API token phát trước khi chuyển vẫn có claim cũ. IAM phải biết ứng dụng nào dùng **provisioning attribute**, ứng dụng nào dùng **token claims**, và ứng dụng nào lưu **app-local permissions**.
+The IdP displays the new Department, yet the SaaS app keeps old groups; API tokens issued before the transfer still carry old claims. IAM must know which apps use **provisioning attributes**, which use **token claims**, and which store **app-local permissions**.
 
-### 13.3. Bỏ qua ngày hiệu lực
+### 13.3. Ignoring effective dates
 
-Đổi department có hiệu lực trong tương lai nhưng cấp quyền mới ngay lập tức có thể tạo truy cập trước thời hạn. Ngược lại, chờ xử lý trễ sau ngày có hiệu lực làm người dùng giữ quyền không còn hợp lệ.
+A future-effective department change whose new permissions are granted immediately creates premature access. Conversely, delaying processing past the effective date lets users retain invalid permissions.
 
-### 13.4. Đồng nhất thay department với leaver
+### 13.4. Equating department change with leaver
 
-Người chuyển phòng ban vẫn là cùng identity. Xóa account rồi tạo lại không cần thiết có thể làm mất lịch sử, dữ liệu thuộc sở hữu và liên kết. Chỉ các quyết định leaver hợp lệ mới kích hoạt thu hồi toàn bộ danh tính theo policy.
+A person transferring departments remains the same identity. Unnecessarily deleting and recreating accounts can lose history, owned data, and linkages. Only valid leaver decisions trigger full identity revocation per policy.
 
-### 13.5. Xem HR Department là điều kiện duy nhất
+### 13.5. Treating HR Department as the sole condition
 
-Với tài khoản dịch vụ, department có thể phản ánh **owner team hoặc sponsoring unit** nhưng không có `personId` giống nhân viên. Không nên đưa service account vào workflow theo Department người dùng mà không có mô hình sở hữu riêng. Cần owner, purpose, quyền tối thiểu, credential lifecycle và lịch rà soát.
+For service accounts, department may reflect the **owner team or sponsoring unit**, but lacks an employee-like `personId`. Do not put service accounts into user-Department workflows without a dedicated ownership model. They need an owner, purpose, least privilege, credential lifecycle, and review schedule.
 
-### 13.6. Tin dữ liệu không có nguồn gốc rõ ràng
+### 13.6. Trusting data without clear provenance
 
-Một HTTP request có header `X-Department: Finance` do client tự đặt **không phải bằng chứng** nhân viên thuộc Tài chính. Authorization phải dựa trên thuộc tính nhận từ IAM/IdP nguồn tin cậy đã xác thực hoặc dữ liệu nội bộ được quản trị.
+An HTTP request carrying a client-set `X-Department: Finance` header **is not proof** an employee belongs to Finance. Authorization must rely on attributes received from a trusted, authenticated IAM/IdP source or governed internal data.
 
-## 14. Bài tập tình huống
+## 14. Case study exercise
 
-**Tình huống:** Sau một đợt tái tổ chức, công ty sáp nhập Phòng Kế toán (mã `D-310`) và Phòng Ngân sách (mã `D-320`) thành Phòng Tài chính mới (mã `D-400`). HR cập nhật catalog, chuyển các assignment có hiệu lực đầu tháng sau. Một ứng dụng kế toán vẫn có rule cấp `ledger-admin` cho mọi người có `departmentName = Finance`. Nhân viên Hà thuộc `D-310`, đồng thời còn có quyền điều chỉnh dữ liệu từ hệ thống cũ.
+**Scenario:** Following a reorganization, the company merges the Accounting Department (code `D-310`) and Budget Department (code `D-320`) into the new Finance Department (code `D-400`). HR updates the catalog and moves assignments effective the first of next month. An accounting application still has a rule granting `ledger-admin` to everyone with `departmentName = Finance`. Employee Ha belonged to `D-310` and also holds data-adjustment rights from the legacy system.
 
-Hãy phân tích:
+Analyze:
 
-1. Sự khác nhau giữa **đổi tên department** và **sáp nhập tạo department mới** là gì?
-2. Vì sao tự cấp `ledger-admin` cho toàn bộ `D-400` có thể gây rủi ro?
-3. Những dữ liệu nguồn nào phải được kiểm tra trước khi đổi quyền của Hà?
-4. Quyền nào cần đối soát sau mốc sáp nhập?
-5. Nếu IdP hiển thị `D-400` nhưng ứng dụng vẫn có role cũ, workflow đã hoàn tất chưa?
+1. What is the difference between **renaming a department** and **merging to create a new department**?
+2. Why is auto-granting `ledger-admin` to all of `D-400` risky?
+3. Which source data must be checked before changing Ha's permissions?
+4. Which permissions must be reconciled after the merger milestone?
+5. If the IdP displays `D-400` while the application still shows the old role, is the workflow complete?
 
-**Gợi ý xử lý:**
+**Solution hints:**
 
-- Việc tạo `D-400` cần mapping được HR phê duyệt cho từng assignment; không coi đơn thuần là đổi chuỗi `departmentName`.
-- `ledger-admin` là quyền đặc quyền, phải căn cứ job function, nhiệm vụ, phạm vi ledger, approval và SoD; Department một mình không đủ.
-- Cần xem `personId`, identity mapping, mốc hiệu lực, assignment mới, nguồn HR, catalog department và các exception còn hạn.
-- So sánh toàn bộ role kế toán/Ngân sách, app-local entitlement, quyền trực tiếp, nhóm IdP và đường truy cập còn tồn tại; xác định những quyền đã hết nhu cầu để thu hồi.
-- Nếu ứng dụng chưa thay đổi quyền đúng policy thì **chưa hoàn tất**. Phải tiếp tục xử lý connector, quyền cũ và đọc lại trạng thái tại đích.
+- Creating `D-400` requires HR-approved mappings for each assignment; do not treat it merely as changing the `departmentName` string.
+- `ledger-admin` is a privileged right that must rely on job function, duties, ledger scope, approval, and SoD; Department alone is insufficient.
+- Check `personId`, identity mapping, effective timestamp, new assignment, HR source, department catalog, and non-expired exceptions.
+- Compare all Accounting/Budget roles, app-local entitlements, direct permissions, IdP groups, and remaining access paths; identify permissions no longer needed to revoke.
+- If the application has not updated permissions per policy, it is **not complete**. Continue processing connectors, old permissions, and reading back target state.
 
-### 14.1. Câu hỏi tự kiểm tra
+### 14.1. Self-assessment questions
 
-1. Tại sao nên sử dụng `departmentId` thay vì `departmentName` làm tham chiếu policy?
-2. Department có thể thay đổi mà identity ID không đổi không? Vì sao?
-3. Một Department trong SCIM Enterprise extension có tự mang toàn bộ lịch sử assignment không?
-4. Tại sao điều kiện `department = Finance` không đủ cho quyền `approve-payment`?
-5. Khi nhân viên Leaver, Department trong HR vẫn có giá trị thì có tiếp tục cho phép đăng nhập không?
-6. Nếu quyền đã bị xóa khỏi IdP group nhưng token và app-local role còn hiệu lực, có thể xác nhận thu hồi thành công chưa?
+1. Why should `departmentId` be used rather than `departmentName` as a policy reference?
+2. Can Department change while the identity ID remains unchanged? Why?
+3. Does a Department field in the SCIM Enterprise extension automatically carry full assignment history?
+4. Why is `department = Finance` insufficient for the `approve-payment` permission?
+5. When an employee is a Leaver, if Department in HR still has a value, should login continue to be allowed?
+6. If access was removed from an IdP group while tokens and app-local roles remain valid, can revocation be confirmed successful?
 
-**Gợi ý đáp án:** (1) Tên dễ đổi/trùng; ID có ánh xạ và kiểm soát. (2) Có, Mover thay thuộc tính/assignment của cùng identity. (3) Không, `department` là một thuộc tính chuỗi, dữ liệu lịch sử/ID có thể cần nguồn riêng. (4) Còn cần chức năng, approval, SoD và scope. (5) Không; leaver dựa trạng thái nhân sự và chính sách thu hồi. (6) Chưa; phải đối soát mọi đường truy cập liên quan.
+**Answer hints:** (1) Names easily change/collide; IDs have mappings and controls. (2) Yes, Mover changes attributes/assignments of the same identity. (3) No, `department` is a string attribute; history/ID data may need a separate source. (4) Function, approval, SoD, and scope are also required. (5) No; leaver relies on HR status and revocation policy. (6) Not yet; all related access paths must be reconciled.
 
-## 15. Nguyên tắc cần ghi nhớ
+## 15. Principles to remember
 
-1. **Department là dữ liệu nguồn nhân sự phục vụ quản trị IAM**, không phải identity hoặc quyền truy cập.
-2. **Phân biệt Department master và assignment của một người vào Department**; hai loại có vòng đời và nguồn thẩm quyền khác nhau.
-3. **Dùng khóa Department có kiểm soát và lưu lịch sử**, tránh phụ thuộc chuỗi tên dễ đổi hoặc trùng.
-4. **Nguồn có thẩm quyền phải rõ theo từng thuộc tính**; IdP và ứng dụng thường là nơi nhận bản sao để sử dụng.
-5. **Joiner** dùng Department để hỗ trợ tính quyền ban đầu; **Mover** tính lại và thu hồi quyền cũ; **Leaver** phải dựa vào trạng thái kết thúc hợp lệ và thu hồi toàn bộ truy cập.
-6. **SSO/SCIM đồng bộ thuộc tính không tự bảo đảm authorization đúng**. Cần rà soát group, role, app-local account, token và session ở các đích có liên quan.
-7. **RBAC/ABAC phải kết hợp Department với nhiệm vụ, phê duyệt, SoD và phạm vi tài nguyên**; không tự gán quyền nhạy cảm từ tên phòng ban.
-8. **Đối soát và kiểm toán hoàn tất vòng đời**: đo kết quả đã thực thi và xác minh tại hệ thống đích, đặc biệt sau những đợt tái tổ chức hoặc Mover hàng loạt.
+1. **Department is HR source data for IAM governance**, not an identity or access right.
+2. **Distinguish Department master from a person's assignment to a Department**; the two have different lifecycles and authoritative sources.
+3. **Use controlled Department keys and keep history**, avoiding reliance on mutable or colliding name strings.
+4. **Authoritative sources must be clear per attribute**; IdP and applications typically receive copies for consumption.
+5. **Joiner** uses Department to assist initial access calculation; **Mover** recalculates and revokes old access; **Leaver** must rely on valid termination status and revoke all access.
+6. **SSO/SCIM attribute sync does not automatically guarantee correct authorization**. Review groups, roles, app-local accounts, tokens, and sessions at relevant targets.
+7. **RBAC/ABAC must combine Department with duties, approvals, SoD, and resource scope**; never auto-assign sensitive permissions from department names.
+8. **Reconcile and audit lifecycle completion**: measure executed and verified outcomes at target systems, especially after reorganizations or bulk Movers.
 
-Khi Department được chuẩn hóa từ HRIS, liên kết ổn định với identity và dùng đúng trong chính sách quyền, doanh nghiệp có thể tự động hóa JML đáng tin cậy hơn, giảm sai lệch IdP/ứng dụng và hạn chế **quyền truy cập tồn dư** sau thay đổi tổ chức.
+When Department is normalized from the HRIS, stably linked to identities, and properly applied in access policies, enterprises can automate JML more reliably, reduce IdP/application drift, and curb **residual access** after organizational changes.

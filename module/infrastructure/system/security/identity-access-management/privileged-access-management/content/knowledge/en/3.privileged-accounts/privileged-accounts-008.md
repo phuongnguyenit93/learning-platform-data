@@ -1,341 +1,341 @@
 # Temporary privileged account
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong chương **Tài khoản đặc quyền**, *temporary privileged account* là tài khoản đặc quyền có vòng đời được giới hạn để phục vụ một nhiệm vụ hoặc khoảng thời gian xác định. Tài khoản có thể được tạo khi cần và được vô hiệu hóa, thu hồi quyền hoặc xóa theo cơ chế đã thiết kế sau khi nhiệm vụ kết thúc.
+In the **Privileged Accounts** chapter, a *temporary privileged account* is a privileged account with a bounded lifecycle serving a defined task or time window. The account can be created when needed and disabled, stripped of permissions, or deleted via a designed mechanism once the task ends.
 
-Đây là một cách giảm số tài khoản quản trị tồn tại lâu dài trên hạ tầng nhạy cảm. Tuy nhiên, tạo tài khoản nhanh chỉ là bước đầu. PAM cần kiểm soát toàn bộ vòng đời: ai yêu cầu, tài khoản thuộc về ai, quyền gì được cấp, credential được phân phối thế nào, hoạt động nào đã diễn ra và việc kết thúc có thực sự chặn truy cập hay chưa.
+This is one way to reduce long-lived administrative accounts on sensitive infrastructure. However, creating accounts quickly is only the first step. PAM must control the entire lifecycle: who requests, who owns the account, which permissions are granted, how credentials are distributed, what activities occurred, and whether termination genuinely blocked access.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt tài khoản tạm thời, quyền tạm thời, credential ngắn hạn và phiên có thời hạn.
-- Thiết kế một bản cấp tài khoản gắn với nhiệm vụ và người hoặc workload chịu trách nhiệm.
-- Áp dụng least privilege, JIT/JEA, vault và kiểm soát phiên vào vòng đời tài khoản.
-- Nhận diện lỗi cấp phát, tài khoản bị bỏ quên và quyền còn sót sau thu hồi.
-- Lưu bằng chứng mà vẫn dọn dẹp được danh tính không còn nhu cầu.
+- Distinguish temporary accounts, temporary permissions, short-lived credentials, and time-bound sessions.
+- Design an account provisioning record bound to a task and an accountable person or workload.
+- Apply least privilege, JIT/JEA, vaulting, and session controls into the account lifecycle.
+- Identify provisioning failures, forgotten accounts, and leftover permissions after revocation.
+- Retain evidence while still cleaning up identities no longer needed.
 
-## 2. Tài khoản đặc quyền tạm thời là gì?
+## 2. What is a temporary privileged account?
 
-### 2.1. Hai đặc tính phải có
+### 2.1. Two mandatory characteristics
 
-Một tài khoản thuộc nhóm này cần được xem xét theo hai đặc tính:
+An account in this category must be evaluated by two characteristics:
 
-1. **Có đặc quyền:** nó thực hiện được một hoặc nhiều hành động nhạy cảm trên tài nguyên được giao.
-2. **Có vòng đời tạm thời:** mục đích, điều kiện bắt đầu và điều kiện kết thúc được xác định và có cơ chế thực thi.
+1. **Privileged:** it can perform one or more sensitive actions on assigned resources.
+2. **Temporary lifecycle:** purpose, start conditions, and end conditions are defined with an enforcement mechanism.
 
-Ví dụ, một kỹ sư hỗ trợ được cấp tài khoản riêng trên hệ thống đích để chẩn đoán và khởi động lại đúng một dịch vụ trong một cửa sổ bảo trì. Khi công việc hoàn thành hoặc hết hạn, khả năng truy cập phải kết thúc và tài khoản được xử lý theo chính sách.
+For example, a support engineer is granted a dedicated account on a target system to diagnose and restart exactly one service during a maintenance window. Once the work completes or expires, access capability must end and the account be handled per policy.
 
-Tài khoản không trở thành tạm thời chỉ vì tên có chữ “temp”, vì có ngày hết hạn ghi trong ticket hoặc vì người tạo dự định sẽ xóa nó sau này. Cần có người chịu trách nhiệm, cơ chế kết thúc và cách phát hiện khi cơ chế đó thất bại.
+An account does not become temporary merely because its name contains "temp", because an expiration date sits in a ticket, or because its creator intends to delete it later. An accountable owner, a termination mechanism, and a way to detect when that mechanism fails are required.
 
-### 2.2. Bốn lớp thời hạn khác nhau
+### 2.2. Four distinct duration layers
 
-| Lớp | Điều được giới hạn | Điều chưa được bảo đảm chỉ từ giới hạn đó |
+| Layer | What is restricted | What is not guaranteed by that limit alone |
 | --- | --- | --- |
-| Tài khoản tạm thời | Vòng đời hoặc khả năng sử dụng của tài khoản | Phiên cũ và quyền phát sinh có thể cần xử lý riêng |
-| Quyền tạm thời | Thời gian một vai trò hoặc quyền có hiệu lực | Tài khoản có thể vẫn tồn tại và có quyền từ nguồn khác |
-| Credential ngắn hạn | Thời gian phương tiện xác thực được chấp nhận | Tài khoản hoặc quyền không nhất thiết đã bị xóa |
-| Phiên có thời hạn | Khoảng tồn tại của một kết nối hoặc phiên | Có thể còn phương tiện để mở phiên mới qua đường khác |
+| Temporary account | Lifecycle or usability of the account | Old sessions and generated permissions may need separate handling |
+| Temporary permissions | How long a role or permission remains effective | Account may still exist and hold permissions from other sources |
+| Short-lived credential | How long authentication material is accepted | Account or permissions are not necessarily deleted |
+| Time-bound session | Lifetime of a connection or session | Means may still exist to open a new session via other paths |
 
-Những lớp này thường phối hợp với nhau nhưng không đồng nhất. Đặc biệt, **mật khẩu hết hạn** có thể chỉ buộc đổi mật khẩu ở một số nền tảng, không đồng nghĩa tài khoản đã bị vô hiệu hóa hoặc mọi truy cập đã kết thúc.
+These layers often work together but are not identical. In particular, **password expiration** may only force a password change on some platforms rather than meaning the account is disabled or all access has ended.
 
-Khi thiết kế, phải gọi đúng tên cơ chế đang dùng và xác định nó được thực thi ở đâu.
+When designing, name the exact mechanism in use and identify where it is enforced.
 
-### 2.3. Quan hệ với JIT và JEA
+### 2.3. Relationship to JIT and JEA
 
-JIT giới hạn thời điểm quyền được cấp hoặc kích hoạt. Tài khoản tạm thời là một cách có thể hiện thực JIT, nhưng JIT cũng có thể áp dụng bằng cách kích hoạt quyền trên một tài khoản đã tồn tại.
+JIT restricts when permissions are granted or activated. Temporary accounts are one way to realize JIT, yet JIT can also be applied by activating permissions on an already existing account.
 
-JEA giới hạn khả năng quản trị đủ cho nhiệm vụ. Một tài khoản chỉ tồn tại 30 phút nhưng có toàn quyền trên mọi máy chủ vẫn chưa đạt mục tiêu giới hạn hành động. Ngược lại, một tài khoản có quyền hẹp vẫn cần được kết thúc khi hết nhiệm vụ.
+JEA restricts administrative capability to just enough for the task. An account existing for only 30 minutes yet holding full privileges on all servers still fails the goal of limiting actions. Conversely, an account with narrow permissions still needs termination when the task finishes.
 
-Các con số thời lượng trong bài chỉ minh họa tình huống. Không có một thời hạn duy nhất phù hợp với mọi công việc và nền tảng.
+Duration figures in this lesson illustrate scenarios only. No single timeout suits every task and platform.
 
-## 3. Khi nào phù hợp và khi nào nên cân nhắc cách khác?
+## 3. When is it appropriate and when to consider alternatives?
 
-Những tình huống có thể phù hợp gồm hỗ trợ kỹ thuật có thời hạn, bảo trì theo đợt, một lần chuyển đổi hệ thống hoặc một tác vụ tự động cần danh tính riêng trong thời gian chạy.
+Suitable scenarios include time-bound technical support, scheduled maintenance windows, one-time system migrations, or an automated task needing a dedicated identity during execution.
 
-Tuy nhiên, không phải nhiệm vụ ngắn nào cũng cần tạo một tài khoản mới. Nếu hệ thống hỗ trợ danh tính cá nhân với quyền kích hoạt theo nhiệm vụ và có thể quy trách nhiệm rõ ràng, cấp quyền tạm thời trên danh tính đó có thể đáp ứng nhu cầu mà không thêm tài khoản tại đích.
+However, not every short task requires creating a new account. If the system supports personal identities with task-activated permissions and clear accountability, granting temporary permissions on that identity can meet the need without adding target accounts.
 
-| Nhu cầu | Cách tiếp cận cần đánh giá |
+| Need | Approach to evaluate |
 | --- | --- |
-| Kỹ sư nội bộ cần quyền ngắn hạn | Kích hoạt vai trò trên danh tính cá nhân hoặc cấp tài khoản tạm thời nếu nền tảng yêu cầu |
-| Chuyên gia bên ngoài hỗ trợ một lần | Danh tính riêng có thể quy trách nhiệm, phạm vi rõ và cửa sổ sử dụng được kiểm soát |
-| Một lần chạy tự động | Danh tính workload phù hợp, có quyền và credential gắn với lần chạy nếu nền tảng hỗ trợ |
-| Nhiệm vụ dịch vụ chạy thường xuyên | Danh tính dịch vụ có chủ sở hữu và vòng đời phù hợp; tránh liên tục tạo tài khoản tạm mà không quản lý |
-| Phục hồi khi PAM hoặc hệ thống danh tính ngừng hoạt động | Đường khẩn cấp đã được chuẩn bị, không phụ thuộc vào việc phải tạo tài khoản qua chính hệ thống đang hỏng |
+| Internal engineer needing short-term access | Activate role on personal identity or issue temporary account if platform requires |
+| External specialist providing one-time support | Dedicated attributable identity, clear scope, and controlled usage window |
+| Single automated run | Suitable workload identity with permissions and credentials bound to the run if platform supports |
+| Recurring service task | Service identity with owner and proper lifecycle; avoid repeatedly creating unmanaged temporary accounts |
+| Recovery when PAM or identity system is down | Prepared emergency path not depending on creating accounts through the broken system itself |
 
-Tạo nhiều tài khoản ngắn hạn không tự động làm hệ thống an toàn hơn. Nếu cấp phát và thu hồi không đáng tin cậy, số tài khoản bị bỏ quên có thể tăng cùng số lần tạo.
+Creating many short-lived accounts does not automatically make systems safer. If provisioning and revocation are unreliable, forgotten accounts can grow along with creation volume.
 
-## 4. Gắn tài khoản với chủ thể, nhiệm vụ và hệ thống đích
+## 4. Binding the account to subject, task, and target system
 
-### 4.1. Có người chịu trách nhiệm rõ ràng
+### 4.1. Clear accountability
 
-Với người dùng, tài khoản tại đích cần gắn với một cá nhân đã được nhận diện hoặc một phiên được ràng buộc rõ với cá nhân đó. Dùng một tài khoản tạm chung cho cả nhóm vẫn làm yếu khả năng quy trách nhiệm.
+For humans, the target account should tie to an identified individual or a session explicitly bound to that individual. Using one shared temporary account for an entire team still weakens accountability.
 
-Với workload, phải biết tác vụ nào sử dụng, ai sở hữu tác vụ, nguồn nào được phép yêu cầu cấp và ai có quyền sửa mã hoặc cấu hình thực thi.
+For workloads, know which task uses it, who owns the task, which source is authorized to request provisioning, and who can modify execution code or configuration.
 
-Chủ sở hữu tài khoản không chỉ là người tạo nó. Cần có người xác nhận nhu cầu nghiệp vụ và người chịu trách nhiệm xử lý khi cấp hoặc thu hồi lỗi.
+Account ownership goes beyond who created it. Someone must validate business need and be accountable when provisioning or revocation fails.
 
-### 4.2. Không nhận diện chỉ bằng tên
+### 4.2. Do not identify solely by name
 
-Tên có thể được tái sử dụng sau khi một tài khoản bị xóa. Tài khoản mới cùng tên có thể là một chủ thể khác trong mô hình định danh của hệ thống.
+A name can be reused after an account is deleted. A new account with the same name may be a different subject in the system's identity model.
 
-Mỗi lần cấp nên được liên kết bằng mã yêu cầu, mã lần cấp và định danh tài khoản thực tế tại đích. Khi điều tra, cần phân biệt các thế hệ tài khoản có cùng tên, tránh gán nhầm hành động của một lần cấp cho người của lần khác.
+Each grant should be linked by request ID, grant ID, and actual account identifier at the target. During investigation, distinguish generations of identically named accounts to avoid misattributing actions from one grant to someone from another.
 
-Nếu tài khoản được tạo trên nhiều đích, phải theo dõi từng bản cấp tại từng hệ thống. Thành công trên một máy không chứng minh các máy còn lại đã được tạo đúng hoặc thu hồi xong.
+If accounts are created across multiple targets, track each grant on each system. Success on one host does not prove remaining hosts were properly created or fully revoked.
 
-### 4.3. Bản ghi cấp tài khoản tối thiểu
+### 4.3. Minimum account provisioning record
 
-| Trường | Nội dung cần lưu |
+| Field | Content to store |
 | --- | --- |
-| Mã yêu cầu và mã lần cấp | Liên kết nhiệm vụ với lần tạo cụ thể |
-| Chủ thể nhận quyền | Cá nhân hoặc workload; nguồn xác thực tương ứng |
-| Chủ sở hữu và người quyết định | Ai xác nhận nhu cầu, ai chịu trách nhiệm vòng đời |
-| Tài nguyên, môi trường | Đích thực tế, ranh giới quản trị và phạm vi |
-| Chức năng | Những hành động đặc quyền cần thực hiện |
-| Tài khoản tại đích | Định danh thực tế, tên hiển thị và trạng thái |
-| Nguồn quyền | Vai trò, nhóm, chính sách hoặc quyền trực tiếp đã gán |
-| Thời gian | Điều kiện bắt đầu, thời lượng, hạn kết thúc tuyệt đối |
-| Phương tiện xác thực | Loại credential và tham chiếu quản lý, không chứa bí mật |
-| Kết thúc | Cách thu hồi, xử lý phiên, tài nguyên liên quan và bằng chứng |
-| Lỗi tồn tại | Phần cấp hoặc thu hồi chưa hoàn thành và người xử lý |
+| Request ID and grant ID | Link task to specific creation instance |
+| Receiving subject | Individual or workload; corresponding authentication source |
+| Owner and decision-maker | Who confirms need, who owns lifecycle |
+| Resource, environment | Actual target, administrative boundary, and scope |
+| Function | Privileged actions required |
+| Target account | Actual identifier, display name, and status |
+| Permission source | Assigned roles, groups, policies, or direct permissions |
+| Timing | Start condition, duration, absolute end deadline |
+| Authentication factor | Credential type and management reference, containing no secrets |
+| Termination | Revocation method, session handling, related resources, and evidence |
+| Remaining errors | Unfinished provisioning or revocation parts and assignee |
 
-## 5. Vòng đời: từ yêu cầu đến dọn dẹp
+## 5. Lifecycle: from request to cleanup
 
-### 5.1. Yêu cầu và phê duyệt
+### 5.1. Request and approval
 
-Yêu cầu cần chỉ rõ công việc, tài nguyên, môi trường, hành động và thời gian. Quyền được phê duyệt phải khớp với nội dung đó.
+Requests must specify work, resource, environment, actions, and duration. Approved permissions must match that content.
 
-Tùy chính sách, quyết định có thể do người có thẩm quyền đưa ra hoặc do quy tắc tự động đánh giá một tác vụ đã được cho phép. Không nhất thiết phải có phê duyệt thủ công cho từng lần gọi của workload, nhưng luôn cần kiểm tra danh tính và điều kiện cấp.
+Depending on policy, decisions may be made by an authorized person or automated rules evaluating an already-allowed task. Manual approval is not strictly needed for every workload invocation, yet identity and grant conditions always require checking.
 
-Nếu yêu cầu thay đổi đáng kể về đích, quyền hoặc thời gian sau phê duyệt, cần được đánh giá lại. Một phê duyệt cũ không nên trở thành giấy phép tạo bất kỳ tài khoản nào.
+If the request changes significantly in target, permissions, or duration after approval, re-evaluate it. An old approval must not become a blank check to create arbitrary accounts.
 
-### 5.2. Cấp phát trong trạng thái được kiểm soát
+### 5.2. Provisioning in a controlled state
 
-Bộ cấp phát xác định đúng đích, tạo tài khoản và gắn quyền theo mẫu đã được cho phép. Khi nền tảng hỗ trợ, có thể chuẩn bị tài khoản trong trạng thái chưa cho phép sử dụng cho đến khi các bước bắt buộc hoàn thành.
+The provisioner identifies the exact target, creates the account, and attaches permissions per an allowed template. Where the platform supports it, the account can be prepared in a disabled/unusable state until mandatory steps finish.
 
-Nếu tạo tài khoản thành công nhưng gán quyền hoặc thiết lập thời hạn thất bại, không nên thông báo rằng việc cấp đã hoàn tất. Cần xử lý phần đã tạo, ghi nhận trạng thái lỗi và kiểm tra tài khoản có khả năng đăng nhập ngoài dự kiến hay không.
+If account creation succeeds while role assignment or expiration setup fails, do not report provisioning as completed. Handle what was created, log the error state, and check whether the account can log in unexpectedly.
 
-Việc thử lại cũng cần đối chiếu trạng thái thực tế. Nếu phản hồi bị mất sau khi hệ thống đích đã tạo tài khoản, thử lại thiếu kiểm soát có thể tạo nhiều tài khoản hoặc làm mất dấu đối tượng cần thu hồi.
+Retries must also reconcile actual state. If a response is lost after the target system already created the account, uncontrolled retries can create duplicate accounts or lose track of objects requiring revocation.
 
-### 5.3. Kích hoạt và phân phối phương tiện truy cập
+### 5.3. Activation and access factor distribution
 
-Chỉ cho phép sử dụng khi các điều kiện đã được xác nhận: danh tính nhận quyền, phạm vi, thời hạn và đường truy cập. Không gửi mật khẩu hay token qua ticket hoặc đầu ra tác vụ không được bảo vệ.
+Permit usage only after conditions are confirmed: receiving identity, scope, duration, and access paths. Never send passwords or tokens via tickets or unprotected job outputs.
 
-Vault hoặc broker có thể hỗ trợ cấp và sử dụng credential theo chính sách. Nếu người dùng phải nhận bí mật trực tiếp, cần ghi nhận việc truy xuất và có cơ chế xử lý sau sử dụng phù hợp với loại credential.
+Vaults or brokers can issue and use credentials per policy. If users must receive secrets directly, log retrieval and have post-use handling mechanisms appropriate to the credential type.
 
-Một trạng thái “đã cấp” ở bộ điều phối chưa đủ. Cần xác nhận phù hợp rằng tài khoản và quyền thực sự ở trạng thái được dự định tại hệ thống đích.
+A "granted" state in the orchestrator is insufficient. Confirm appropriately that the account and permissions are genuinely in the intended state on the target system.
 
-### 5.4. Sử dụng và theo dõi
+### 5.4. Usage and tracking
 
-Hoạt động cần gắn với lần cấp, nhiệm vụ và danh tính thực thi. Với phiên tương tác, có thể dùng dữ liệu phiên cùng log tại đích. Với API hoặc tự động hóa, cần log hành động và lần chạy tương ứng.
+Activity must tie to the grant, task, and executing identity. For interactive sessions, use session data alongside target logs. For APIs or automation, log corresponding actions and runs.
 
-Trong quá trình dùng, phải ngăn việc mở rộng ngoài phạm vi được duyệt theo khả năng của nền tảng. Nếu tài khoản có thể tự gán thêm quyền hoặc tạo tài khoản khác, thời hạn của nó không tự bảo đảm rằng quyền phát sinh cũng sẽ kết thúc.
+During usage, prevent expansion beyond approved scope according to platform capabilities. If the account can self-assign additional permissions or create other accounts, its own expiration does not guarantee resulting permissions will also end.
 
-### 5.5. Kết thúc và xác nhận thu hồi
+### 5.5. Termination and revocation verification
 
-Điều kiện kết thúc có thể là hết thời gian, hoàn thành sớm, hủy yêu cầu, tác vụ dừng hoặc sự kiện an ninh. Hệ thống cần ngừng cho phép truy cập mới và xử lý các phương tiện đã cấp.
+Termination conditions may include timeout, early completion, request cancellation, task stop, or security events. The system must stop allowing new access and handle issued factors.
 
-Các phần cần kiểm tra gồm quyền, trạng thái tài khoản, credential, token, phiên và kết nối. Khả năng thực thi khác nhau giữa các nền tảng; cần nêu rõ phần nào kết thúc tại chỗ, phần nào còn độ trễ và cách phát hiện lỗi.
+Items to verify include permissions, account status, credentials, tokens, sessions, and connections. Enforcement capability varies across platforms; state clearly which parts terminate immediately, which carry latency, and how failures are detected.
 
-Không coi việc gửi một lệnh vô hiệu hóa là bằng chứng đã thu hồi thành công. Nếu hệ thống đích không phản hồi hoặc kết quả chưa rõ, yêu cầu vẫn cần được theo dõi.
+Do not treat sending a disable command as proof of successful revocation. If the target system does not respond or the outcome is unclear, the request must remain tracked.
 
-### 5.6. Dọn dẹp và đóng bản ghi
+### 5.6. Cleanup and closing records
 
-Sau khi chặn khả năng truy cập, tài khoản có thể được xóa hoặc tiếp tục ở trạng thái không sử dụng được trong một khoảng thời gian theo chính sách và khả năng nền tảng. Việc xóa cần phối hợp với nhu cầu bằng chứng và các tham chiếu còn tồn tại.
+After blocking access capability, the account may be deleted or left unusable for a period per policy and platform capabilities. Deletion must coordinate with evidence requirements and remaining references.
 
-Chỉ đóng bản ghi khi kết quả đã được xác nhận và các lỗi còn lại có cách xử lý rõ. Một báo cáo “đã xóa” trong khi còn tài khoản trên một đích khác là trạng thái sai, dù nhiệm vụ nghiệp vụ đã hoàn thành.
+Close the record only when outcomes are verified and remaining errors have clear handling. Reporting "deleted" while an account still remains on another target is a false state, even if the business task finished.
 
-## 6. Thời hạn phải được định nghĩa chính xác
+## 6. Expiration must be defined precisely
 
-### 6.1. Ba thời điểm dễ bị nhầm
+### 6.1. Three timestamps easily confused
 
-Cần phân biệt thời điểm tạo tài khoản, thời điểm tài khoản được phép sử dụng và thời điểm kết thúc. Nếu tạo sớm để chuẩn bị, tài khoản không nên vô tình có thể đăng nhập trước cửa sổ được duyệt.
+Distinguish account creation time, time the account is allowed to be used, and end time. If created early for preparation, the account should not accidentally allow login before the approved window.
 
-Một cách tính giới hạn minh họa:
+An illustrative limit calculation:
 
 ```text
-kết_thúc_hiệu_lực = thời_điểm_sớm_nhất_trong(
-    lúc_kích_hoạt + thời_lượng_được_duyệt,
-    hạn_kết_thúc_tuyệt_đối,
-    giới_hạn_theo_chính_sách
+effective_end = earliest_of(
+    activation_time + approved_duration,
+    absolute_end_deadline,
+    policy_limit
 )
 ```
 
-Ví dụ, cửa sổ được duyệt kết thúc lúc 14:45, thời lượng tối đa là 30 phút. Nếu kích hoạt lúc 14:05, thời điểm kết thúc là 14:35. Nếu kích hoạt lúc 14:30, quyền chỉ kéo dài đến 14:45, không tự vượt cửa sổ để đủ 30 phút.
+For example, the approved window ends at 14:45, and maximum duration is 30 minutes. If activated at 14:05, the end time is 14:35. If activated at 14:30, access lasts only until 14:45 rather than extending past the window to get a full 30 minutes.
 
-Nếu phê duyệt chỉ có giá trị để bắt đầu trong một khoảng thời gian, cần có thêm điều kiện hạn chót kích hoạt. Yêu cầu đã được duyệt từ lâu không nên dùng để tạo tài khoản vào bất kỳ lúc nào trong tương lai.
+If an approval is valid only to start within a timeframe, add an activation cutoff condition. An approval granted long ago should not be usable to spin up an account at any arbitrary future time.
 
-### 6.2. Gia hạn là quyết định mới về quyền
+### 6.2. Renewal is a new permission decision
 
-Gia hạn cần xác nhận nhiệm vụ còn hợp lệ, phạm vi có thay đổi không và thời lượng mới có nằm trong chính sách không. Cần lưu người hoặc quy tắc ra quyết định cùng lý do.
+Renewal requires confirming the task remains valid, whether scope changed, and whether the new duration complies with policy. Record the decision-maker or rule alongside rationale.
 
-Tự gia hạn chỉ vì một cửa sổ còn mở hoặc tác vụ chưa báo hoàn thành có thể khiến tài khoản tạm thời trở thành tài khoản hoạt động liên tục. Khi nhiệm vụ thường xuyên vượt thời hạn, nên xem lại thiết kế công việc thay vì kéo dài vô hạn.
+Auto-renewing simply because a window remains open or a job has not reported completion can turn a temporary account into a continuously active account. When tasks routinely exceed limits, review work design rather than extending indefinitely.
 
-### 6.3. Thực thi không được chỉ dựa vào giao diện
+### 6.3. Enforcement must not rely solely on the UI
 
-Hệ thống thực thi cần có nguồn thời gian tin cậy và cơ chế phù hợp với thời hạn. Đồng hồ trên máy người dùng hoặc một bộ đếm ở trang web không đủ làm căn cứ thu hồi ở đích.
+Enforcement systems require a trusted time source and mechanisms aligned with expiration. Clocks on user machines or timers on web pages are insufficient bases for target revocation.
 
-Nếu thu hồi phụ thuộc vào một bộ điều phối trung tâm, cần xác định điều gì xảy ra khi bộ điều phối hoặc đường mạng bị gián đoạn. Có thể cần kết hợp cơ chế hết hạn tại đích với đối chiếu và xử lý sau đó, tùy những gì nền tảng hỗ trợ.
+If revocation depends on a central orchestrator, determine what happens when the orchestrator or network is disrupted. Combining target-side expiration mechanisms with subsequent reconciliation and handling may be needed, depending on platform support.
 
-## 8. Least privilege và bảo vệ bộ cấp phát
+## 8. Least privilege and protecting the provisioner
 
-### 8.1. Cấp đủ cho chức năng, không cấp theo nhãn chung
+### 8.1. Grant enough for the function, not by generic label
 
-Nhu cầu “hỗ trợ dịch vụ A” cần được cụ thể hóa. Người hỗ trợ có thể chỉ cần xem tập dữ liệu chẩn đoán được phép và khởi động lại dịch vụ đó, không cần đọc mọi bí mật, thay chính sách truy cập hoặc quản trị các dịch vụ khác.
+Needs like "support service A" must be made concrete. Support staff may only need to view allowed diagnostic data and restart that service, without reading all secrets, altering access policies, or administering other services.
 
-Cần kiểm tra cả quyền trực tiếp và quyền kế thừa. Một tài khoản mới vẫn có thể nhận quyền rộng do được thêm vào nhóm mặc định không phù hợp hoặc do chính sách đích áp dụng cho một tập tài khoản lớn.
+Check both direct and inherited permissions. A new account can still receive broad permissions from being added to an inappropriate default group or from target policies applying to a large account set.
 
-### 8.2. Tài khoản tạm không tự ngăn tạo quyền lâu dài
+### 8.2. Temporary accounts do not automatically prevent creating lasting permissions
 
-Nếu tài khoản có quyền tạo người dùng, cấp vai trò hoặc sửa cơ chế xác thực, nó có thể tạo thêm khả năng truy cập sống lâu hơn bản thân tài khoản. Việc xóa tài khoản gốc sẽ không tự thu hồi mọi thay đổi đó.
+If the account holds permissions to create users, assign roles, or modify authentication mechanisms, it can create additional access outliving the account itself. Deleting the original account will not automatically revoke all those changes.
 
-Do đó, cần giới hạn các hành động quản lý quyền nếu nhiệm vụ không cần. Nếu công việc thực sự yêu cầu thay đổi quyền, phải lưu những đối tượng phát sinh và kiểm tra chúng trong bước kết thúc hoặc rà soát sau sự kiện.
+Therefore, restrict permission-management actions if the task does not need them. If work genuinely requires permission changes, record generated objects and inspect them during termination or post-event review.
 
-### 8.3. Danh tính của bộ cấp phát cũng là đặc quyền
+### 8.3. The provisioner's identity is also privileged
 
-Bộ cấp phát có khả năng tạo tài khoản hoặc gán vai trò nên chính nó cần được kiểm soát bằng PAM. Không nên để nó chấp nhận tùy ý mọi tên vai trò, đích hoặc tham số từ người yêu cầu.
+A provisioner capable of creating accounts or assigning roles must itself be controlled by PAM. It should not arbitrarily accept any role name, target, or parameter from requesters.
 
-Cần ràng buộc các mẫu được phép, nguồn yêu cầu, phạm vi đích và quyền của danh tính thực thi. Ai được sửa quy trình cấp phát hoặc mẫu quyền cũng có thể ảnh hưởng đến quyền của các tài khoản được tạo sau này.
+Constrain allowed templates, request sources, target scopes, and execution identity permissions. Anyone permitted to modify provisioning workflows or permission templates can affect permissions of accounts created later.
 
-Bằng chứng của bộ cấp phát cần giúp đối chiếu yêu cầu với thao tác tại đích, nhưng không được ghi giá trị credential vào log.
+Provisioner evidence should help correlate requests with target operations, without logging credential values.
 
-## 9. Thu hồi chưa kết thúc nếu còn tài nguyên phụ thuộc
+## 9. Revocation is incomplete if dependent resources remain
 
-### 9.1. Phiên, token và kết nối
+### 9.1. Sessions, tokens, and connections
 
-Vô hiệu hóa tài khoản có thể chặn lần xác thực mới nhưng không bảo đảm mọi phiên cũ kết thúc ngay. Một số hệ thống kiểm tra quyền theo yêu cầu, hệ thống khác có thể giữ trạng thái trong token hoặc phiên.
+Disabling an account can block new authentications yet does not guarantee all old sessions end immediately. Some systems evaluate permissions per request, while others retain state inside tokens or sessions.
 
-Cần xác định cơ chế cụ thể và các cách kết thúc được hỗ trợ. Nếu không thể thu hồi tức thì, phải nhận diện khoảng thời gian còn hiệu lực và giới hạn nó trong thiết kế, thay vì chỉ ghi “đã hết hạn”.
+Identify concrete mechanisms and supported termination methods. If instantaneous revocation is impossible, identify remaining validity windows and bound them in design rather than merely labeling "expired".
 
-### 9.2. Tác vụ, dữ liệu và quyền sở hữu
+### 9.2. Tasks, data, and ownership
 
-Tài khoản có thể đã tạo tác vụ định kỳ, tệp, đối tượng dữ liệu, khóa hoặc tham chiếu quyền. Xóa tài khoản có thể để lại tài nguyên không có người quản lý hoặc gây lỗi cho công việc còn cần giữ.
+An account may have created scheduled tasks, files, data objects, keys, or permission references. Deleting the account can leave unowned resources or break work that must persist.
 
-Không nên dọn bằng cách xóa hàng loạt mọi thứ gắn với tài khoản mà không phân loại. Cần xác định tài nguyên nào phải thu hồi, tài nguyên nào là kết quả nghiệp vụ hợp lệ cần chuyển quyền sở hữu và tài nguyên nào phải lưu phục vụ điều tra.
+Do not clean up by bulk-deleting everything tied to the account without classification. Identify which resources must be revoked, which are legitimate business outputs requiring ownership transfer, and which must be retained for investigation.
 
-Cách xử lý tham chiếu đến tài khoản đã xóa khác nhau giữa các hệ thống. Nếu tái sử dụng tên, cũng phải kiểm tra cơ chế ánh xạ quyền để tránh gắn nhầm đối tượng cũ cho một chủ thể mới.
+Handling references to deleted accounts varies across systems. If names are reused, also check permission-mapping mechanisms to avoid accidentally attaching old objects to a new subject.
 
-### 9.3. Giữ bằng chứng độc lập với sự tồn tại của tài khoản
+### 9.3. Preserving evidence independent of account existence
 
-Nhật ký cần lưu đủ định danh và mối liên hệ để vẫn hiểu được hoạt động sau khi tài khoản đã bị xóa. Không nên chỉ dựa vào việc tra tên hiện tại trong danh mục người dùng.
+Logs must store enough identifiers and relationships to remain intelligible after the account is deleted. Do not rely solely on looking up current names in a user directory.
 
-Có thể giữ mã lần cấp, định danh tài khoản tại thời điểm sử dụng, người nhận quyền, đích và dấu thời gian. Việc giữ metadata phục vụ kiểm toán không đòi hỏi giữ credential đã hết nhu cầu trong báo cáo hoặc ticket.
+Retain grant IDs, target account identifiers at usage time, recipients, targets, and timestamps. Keeping metadata for audits does not require keeping unneeded credentials in reports or tickets.
 
-## 10. Ví dụ xuyên suốt: hỗ trợ dịch vụ sản xuất
+## 10. End-to-end example: supporting a production service
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Một chuyên gia hỗ trợ được phép kiểm tra dữ liệu chẩn đoán đã xác định và khởi động lại dịch vụ A trên máy chủ sản xuất. Công việc có cửa sổ kết thúc lúc 14:45, thời lượng sử dụng tối đa 30 phút. Nền tảng đích yêu cầu một tài khoản riêng tại máy để thực hiện các chức năng được giao.
+A support specialist is authorized to inspect defined diagnostic data and restart service A on a production server. The work has a window ending at 14:45 and a maximum usage duration of 30 minutes. The target platform requires an individual account on the host to perform the assigned functions.
 
-Tài khoản được gắn với chính người hỗ trợ đó, một mã sự cố và một đích cụ thể. Tài khoản không cần quyền quản trị toàn máy hay khả năng tạo tài khoản khác.
+The account is bound to that exact specialist, an incident ID, and a specific target. The account needs neither full-host administrative permissions nor the ability to create other accounts.
 
-### 10.2. Diễn biến mẫu
+### 10.2. Sample progression
 
-| Thời điểm hoặc giai đoạn | Trạng thái mong muốn | Bằng chứng cần có |
+| Time or stage | Desired state | Required evidence |
 | --- | --- | --- |
-| Phê duyệt | Chưa có khả năng truy cập ngoài phạm vi chuẩn bị | Người nhận, nhiệm vụ, đích, quyền và thời hạn |
-| Tạo trước cửa sổ sử dụng | Tài khoản đã được chuẩn bị nhưng chưa cho sử dụng | Định danh tại đích, quyền, trạng thái và kết quả tạo |
-| 14:05, kích hoạt | Có quyền đến 14:35 theo giới hạn được duyệt | Xác nhận kích hoạt, phương tiện và mã phiên hoặc lần cấp |
-| Trong nhiệm vụ | Chỉ thực hiện các chức năng được giao | Hành động, đích, kết quả và liên kết người thực hiện |
-| Hoàn thành sớm hoặc 14:35 | Bắt đầu kết thúc khả năng sử dụng | Lý do kết thúc và các thao tác thu hồi |
-| Sau đối chiếu | Tài khoản và phương tiện không còn dùng ngoài chính sách | Kết quả tại đích, xử lý phiên, tài nguyên và bản ghi đóng |
+| Approval | No access capability beyond preparation scope | Recipient, task, target, permissions, and duration |
+| Pre-window creation | Account prepared but not yet usable | Target identifier, permissions, status, and creation outcome |
+| 14:05, activation | Permissions active until 14:35 per approved limit | Activation confirmation, factor, and session or grant ID |
+| During task | Performs only assigned functions | Actions, target, outcomes, and actor linkage |
+| Early finish or 14:35 | Begins ending usage capability | Termination reason and revocation operations |
+| Post-reconciliation | Account and factors no longer usable out of policy | Target result, session handling, resources, and closure record |
 
-Nếu người hỗ trợ bắt đầu muộn lúc 14:30, giới hạn tuyệt đối 14:45 sẽ rút ngắn lần sử dụng còn 15 phút. Muốn vượt giới hạn phải có quyết định gia hạn hợp lệ, không được âm thầm tính lại cửa sổ.
+If the specialist starts late at 14:30, the absolute 14:45 cutoff shortens usage to 15 minutes. Exceeding the limit requires a valid renewal decision rather than silently recalculating the window.
 
-### 10.3. Logic điều phối minh họa
+### 10.3. Illustrative orchestration logic
 
-Mã giả dưới đây mô tả trách nhiệm của bộ điều phối, không phải mã có thể chạy trực tiếp:
+The pseudocode below describes orchestrator responsibilities, not directly runnable code:
 
 ```text
-cấp_tài_khoản(yêu_cầu):
-    kiểm_tra danh_tính, phê_duyệt, phạm_vi và thời_hạn
-    đối_chiếu mã_yêu_cầu để tránh tạo_trùng khi thử_lại
-    tạo hoặc xác_nhận tài_khoản đúng lần_cấp tại đích
-    gán quyền theo mẫu_đã_cho_phép
-    thiết_lập giới_hạn và phương_tiện_truy_cập
-    xác_nhận trạng_thái_thực_tế
-    nếu có lỗi:
-        chặn khả_năng_sử_dụng phần đã_tạo nếu có_thể
-        ghi phần_lỗi và theo_dõi đến khi xử_lý_xong
+provision_account(request):
+    verify identity, approval, scope, and duration
+    reconcile request_id to avoid duplicate_creation on retry
+    create or verify account matching grant on target
+    assign permissions per approved_template
+    configure limits and access_factors
+    verify_actual_state
+    if error:
+        block usability_of created_parts if_possible
+        log failed_parts and track until resolved
 
-kết_thúc(lần_cấp):
-    ngừng cho_phép truy_cập_mới theo lần_cấp
-    xử_lý quyền, tài_khoản, credential và phiên liên_quan
-    đối_chiếu tài_nguyên hoặc quyền phát_sinh
-    xác_nhận kết_quả_tại_đích
-    nếu chưa_xác_nhận:
-        giữ trạng_thái_chờ_xử_lý và cảnh_báo
-    nếu hoàn_tất:
-        lưu bằng_chứng và đóng lần_cấp
+terminate(grant):
+    stop allowing new_access under grant
+    handle related permissions, account, credentials, and sessions
+    reconcile generated resources or permissions
+    verify_outcome_at_target
+    if unverified:
+        keep pending_state and alert
+    if complete:
+        save evidence and close grant
 ```
 
-Khi yêu cầu bị hủy đồng thời với cấp phát, cần kiểm tra trạng thái trước khi cho sử dụng và xử lý phần đã tạo. Một bản ghi “đã hủy” ở cổng không đủ nếu tài khoản vẫn được tạo xong ở phía đích sau đó.
+When a request is canceled concurrently with provisioning, verify state before allowing use and handle created artifacts. A "canceled" record at the portal is insufficient if the account finishes creating on the target side afterward.
 
-## 11. Giám sát và xử lý lỗi vòng đời
+## 11. Monitoring and handling lifecycle errors
 
-### 11.1. Các trạng thái cần phân biệt
+### 11.1. States to distinguish
 
-Có thể dùng các trạng thái như yêu cầu, đã duyệt, đang cấp, đang hoạt động, đang thu hồi, thu hồi lỗi và đã đóng. Tên cụ thể tùy hệ thống, nhưng phải phân biệt được ý định nghiệp vụ với kết quả kỹ thuật.
+States such as requested, approved, provisioning, active, revoking, revocation-failed, and closed can be used. Exact names depend on the system, yet business intent must be separated from technical outcome.
 
-Đến hạn nghĩa là không còn được phép dùng theo chính sách. Đã thu hồi nghĩa là cơ chế thực thi đã đạt kết quả được xác nhận. Hai sự kiện có thể cách nhau một khoảng thời gian, và khoảng đó cần được theo dõi.
+Expired means no longer allowed for use under policy. Revoked means enforcement mechanisms reached a verified outcome. Time may separate these two events, and that interval must be tracked.
 
-### 11.2. Những trường hợp cần phát hiện
+### 11.2. Cases requiring detection
 
-| Tình huống | Ý nghĩa cần kiểm tra |
+| Situation | What needs checking |
 | --- | --- |
-| Tài khoản tồn tại sau hạn nhưng không có bản ghi xử lý | Có thể đã bị bỏ quên hoặc mất đồng bộ kiểm kê |
-| Có truy cập mới sau thời hạn | Thu hồi chưa hiệu lực, có đường khác hoặc cấu hình thời gian sai |
-| Cấp thành công ở một số đích, lỗi ở đích khác | Cần xử lý trạng thái từng đích, không đóng theo kết quả tổng quát |
-| Tài khoản bị hủy nhưng vẫn kích hoạt | Có thể có lỗi phối hợp giữa quyết định và thao tác tại đích |
-| Nhiều lần gia hạn nối tiếp | Nhu cầu thực tế hoặc giới hạn đang bị hiểu sai |
-| Tài khoản tự tạo thêm quyền, khóa hoặc danh tính | Cần kiểm tra phạm vi thay đổi và khả năng duy trì truy cập |
-| Bộ thu hồi lỗi hoặc không chạy | Cần đối chiếu tồn dư và cơ chế xử lý thay thế |
+| Account exists past deadline with no handling record | May have been forgotten or lost inventory sync |
+| New access occurs after deadline | Revocation ineffective, alternate path exists, or wrong time config |
+| Provisioning succeeds on some targets, fails on others | Handle per-target state; do not close based on aggregate outcome |
+| Canceled account still activates | Possible coordination failure between decision and target operation |
+| Multiple consecutive renewals | Actual need or limits are misunderstood |
+| Account self-creates permissions, keys, or identities | Check change scope and persistence capability |
+| Revocation job fails or does not run | Reconcile leftovers and use fallback handling mechanism |
 
-Không nên giải quyết lỗi thu hồi bằng cách tự gia hạn để báo cáo không còn quá hạn. Cần giữ đúng sự kiện hết hạn, ghi phần chưa thu hồi và theo dõi đến khi xử lý.
+Do not resolve revocation failures by auto-renewing so reports no longer show overdue items. Preserve the true expiration event, record unrevoked parts, and track until resolved.
 
-Khi có dấu hiệu credential bị lộ hoặc tài khoản bị chiếm đoạt, phải xử lý như một sự cố truy cập đặc quyền. Ngoài việc vô hiệu hóa tài khoản, cần xem phiên, quyền và thay đổi đã phát sinh trong thời gian ảnh hưởng.
+When signs point to exposed credentials or account takeover, handle it as a privileged access incident. Beyond disabling the account, inspect sessions, permissions, and changes generated during the affected window.
 
-## 12. Bằng chứng và chỉ số có ích
+## 12. Useful evidence and metrics
 
-Một chuỗi bằng chứng đầy đủ cần nối được:
+A complete evidence chain must connect:
 
-> Nhu cầu → người hoặc workload nhận quyền → phê duyệt → tài khoản tại đích → quyền được cấp → hoạt động → thu hồi và dọn dẹp.
+> Need → receiving person or workload → approval → target account → granted permissions → activity → revocation and cleanup.
 
-Không ghi mật khẩu, token hoặc khóa vào chuỗi này. Có thể dùng mã định danh credential và tham chiếu quản lý cùng kết quả cấp hoặc thu hồi.
+Do not record passwords, tokens, or keys in this chain. Credential identifiers and management references alongside grant or revocation outcomes can be used.
 
-Một số số liệu hữu ích gồm số tài khoản tạm đang hoạt động, số đã quá hạn chưa xác nhận thu hồi, độ trễ kết thúc truy cập, tỷ lệ cấp lỗi một phần, số tài khoản không có chủ sở hữu và số lần gia hạn. Thời gian cấp nhanh là một đặc tính vận hành; nó không thay thế được chất lượng giới hạn quyền và thu hồi.
+Useful metrics include active temporary accounts, overdue accounts lacking verified revocation, access-termination latency, partial provisioning failure rate, unowned accounts, and renewal counts. Fast provisioning time is an operational trait; it does not replace permission restriction and revocation quality.
 
-Cũng cần đối chiếu tồn tại thực tế tại đích với bản ghi điều phối. Nếu chỉ đếm yêu cầu đã đóng, hệ thống có thể bỏ sót tài khoản được tạo nhưng mất dấu do lỗi giữa chừng.
+Also reconcile actual existence at targets against orchestration records. Counting only closed requests can miss accounts created and orphaned due to mid-flight errors.
 
-## 13. Sai lầm thường gặp
+## 13. Common mistakes
 
-| Nhầm lẫn | Cách hiểu cần dùng |
+| Misconception | Understanding to use |
 | --- | --- |
-| Có ngày hết hạn trong ticket là đủ | Thời hạn cần được thực thi và có kết quả xác nhận |
-| Tài khoản tạm thì có thể cấp toàn quyền | Giới hạn thời gian vẫn cần đi cùng giới hạn hành động và tài nguyên |
-| Mật khẩu hết hạn đồng nghĩa tài khoản ngừng dùng | Cơ chế có thể chỉ yêu cầu đổi mật khẩu; cần kiểm tra nền tảng |
-| Xóa tài khoản sẽ xóa mọi quyền và thay đổi nó tạo ra | Quyền hoặc tài nguyên phát sinh có thể còn tồn tại |
-| Tài khoản đã bị vô hiệu hóa thì phiên cũ chắc chắn kết thúc | Phiên, token và kết nối có thể có cơ chế riêng |
-| Dùng chung một tài khoản tạm cho nhiều người là đủ truy vết | Cần ràng buộc người thực hiện với từng lần sử dụng |
-| Có thể tái dùng tên mà không cần mã lần cấp | Tên không đủ phân biệt các thế hệ tài khoản |
-| Tác vụ dọn dẹp chạy là đã thu hồi thành công | Phải đối chiếu kết quả thực tế và xử lý phần lỗi |
-| Đóng nhiệm vụ nghiệp vụ thì có thể bỏ qua dọn dẹp | Vòng đời truy cập còn phải kết thúc và có bằng chứng |
+| Having an expiration date in a ticket is enough | Expiration must be enforced with verified outcomes |
+| Temporary accounts can be granted full privileges | Time limits still require action and resource limits |
+| Password expiration means the account stops being usable | Mechanisms may only prompt for password change; verify platform |
+| Deleting the account deletes all permissions and changes it created | Resulting permissions or resources may persist |
+| Disabled account means old sessions certainly ended | Sessions, tokens, and connections may have separate mechanisms |
+| Sharing one temporary account among multiple people gives enough traceability | Actor must be bound to each usage instance |
+| Names can be reused without grant IDs | Names alone cannot distinguish account generations |
+| Cleanup job ran means revocation succeeded | Reconcile actual outcomes and handle failed parts |
+| Closing the business task means skipping cleanup | Access lifecycle must still end with evidence |
 
-## 14. Bài tập vận dụng
+## 14. Practice exercise
 
-Một nhà cung cấp được cấp tài khoản quản trị tạm trong 48 giờ để bảo trì. Ngày kết thúc chỉ nằm trong ticket. Mật khẩu được gửi qua một kênh không được quản lý và tài khoản dùng chung cho hai kỹ sư. Sau công việc, bộ phận vận hành xóa tài khoản nhưng không kiểm tra phiên còn hoạt động, tác vụ định kỳ hoặc quyền đã tạo.
+A vendor is granted a temporary administrative account for 48 hours for maintenance. The end date sits only in a ticket. The password is sent over an unmanaged channel and shared by two engineers. After the work, operations deletes the account without checking active sessions, scheduled tasks, or created permissions.
 
-Hãy phân tích:
+Analyze:
 
-1. Những lớp thời hạn nào chưa được xác định và thực thi?
-2. Vì sao không thể quy trách nhiệm đầy đủ chỉ từ tên tài khoản tại đích?
-3. Cần thay đổi cách cấp credential và giới hạn quyền như thế nào?
-4. Cần kiểm tra những gì trước và sau khi xóa tài khoản?
-5. Bản ghi nào phải được giữ để điều tra sau khi tài khoản không còn tồn tại?
+1. Which duration layers were neither defined nor enforced?
+2. Why is full accountability impossible solely from the target account name?
+3. How must credential issuance and permission restrictions change?
+4. What must be checked before and after deleting the account?
+5. Which records must be kept for investigation after the account no longer exists?
 
-**Định hướng trả lời:** cần gắn tài khoản hoặc phiên với từng cá nhân, xác định giới hạn và cơ chế thực thi, quản lý phương tiện xác thực và giảm quyền theo nhiệm vụ. Kết thúc phải xử lý phiên, credential, quyền phát sinh và tài nguyên phụ thuộc. Bằng chứng cần giữ định danh tại đích, mã lần cấp, người nhận quyền, các hành động và kết quả thu hồi, thay vì chỉ giữ tên tài khoản đã bị xóa.
+**Answer guidance:** bind the account or session to each individual, define limits and enforcement mechanisms, manage authentication factors, and reduce permissions by task. Termination must handle sessions, credentials, generated permissions, and dependent resources. Evidence must retain target identifier, grant ID, permission recipient, actions, and revocation outcome rather than only a deleted account name.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Temporary privileged account là một đối tượng có vòng đời quản lý, không chỉ là một tài khoản được tạo nhanh và dự định xóa sớm. Tính tạm thời chỉ có ý nghĩa khi điều kiện kết thúc được thực thi và kết quả có thể xác nhận.
+A temporary privileged account is an object with a managed lifecycle, not merely an account created fast with intentions to delete soon. Temporariness is meaningful only when termination conditions are enforced and outcomes are verifiable.
 
-Hãy quản lý đồng thời chủ thể nhận quyền, tài khoản tại đích, phạm vi quyền, credential, phiên và tài nguyên phát sinh. Kết hợp least privilege, JIT/JEA, vault và bằng chứng xuyên suốt giúp giảm tài khoản tồn dư và giữ được khả năng kiểm toán, ứng phó sự cố sau khi tài khoản đã kết thúc vòng đời.
+Manage receiving subject, target account, permission scope, credentials, sessions, and generated resources together. Combining least privilege, JIT/JEA, vaulting, and end-to-end evidence reduces leftover accounts while preserving audit and incident-response capability after the account ends its lifecycle.

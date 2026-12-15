@@ -1,50 +1,50 @@
-# Service account và machine identity
+# Service Accounts and Machine Identity
 
-## 1. Vì sao dịch vụ cần một danh tính riêng?
+## 1. Why Does a Service Need Its Own Identity?
 
-Trong hệ thống phân tán, không chỉ con người mới truy cập tài nguyên được bảo vệ. Một tiến trình xử lý đơn hàng gọi API kho, một job chạy mỗi đêm ghi báo cáo, một workload Kubernetes truy cập cơ sở dữ liệu hoặc một thiết bị IoT gửi dữ liệu đều cần trả lời:
+In distributed systems, humans are not the only ones accessing protected resources. An order-processing worker calling an inventory API, a nightly job writing reports, a Kubernetes workload accessing a database, or an IoT device sending telemetry all need answers to:
 
-1. **Ai đang gọi?** Đó là tiến trình, dịch vụ, workload hay thiết bị nào?
-2. **Bên gọi chứng minh danh tính bằng gì?** Secret, khóa riêng, chứng chỉ, token gắn với workload hay cơ chế khác?
-3. **Được quyền làm gì?** Truy cập API/tài nguyên nào, scope nào, tenant nào, trong bao lâu?
-4. **Danh tính và quyền sẽ bị thu hồi ra sao?** Khi workload bị xóa, credential lộ hoặc nhiệm vụ kết thúc, hệ thống ngăn việc sử dụng tiếp như thế nào?
+1. **Who is calling?** Which process, service, workload, or device is it?
+2. **How does the caller prove its identity?** Secret, private key, certificate, workload-bound token, or another mechanism?
+3. **What is it authorized to do?** Which APIs/resources, scopes, tenants, and for how long?
+4. **How are identity and permissions revoked?** When a workload is deleted, a credential leaks, or a task ends, how does the system prevent further use?
 
-Các câu hỏi này thuộc phần **Authentication** của nền tảng token security. Trong OAuth 2.0/OIDC, một machine identity có thể được authorization server (AS) xác thực rồi cấp **access token** để gọi resource server. Khả năng đăng nhập của máy và quyền truy cập mà token thể hiện cần được quản lý tách biệt.
+These questions belong to the **Authentication** portion of token security fundamentals. In OAuth 2.0/OIDC, a machine identity can be authenticated by an authorization server (AS) and issued an **access token** to call a resource server. Machine login capability and the access permissions represented by tokens must be managed separately.
 
-**Tình huống xuyên suốt:** Dịch vụ `orders-worker` cần đọc tồn kho từ `inventory-api`. Yêu cầu đúng là token dành cho `inventory-api`, có quyền `inventory.read`, thời hạn ngắn và gắn với danh tính `orders-worker`. Không nên dùng tài khoản cá nhân của nhân viên hay access token của một người dùng ngẫu nhiên để chạy tác vụ tự động.
+**Running scenario:** The `orders-worker` service needs to read stock levels from `inventory-api`. The right requirement is a token intended for `inventory-api`, carrying `inventory.read`, short-lived, and bound to the `orders-worker` identity. Never use an employee's personal account or a random user's access token to run automated tasks.
 
-## 2. Phân biệt service account, machine identity và các loại credential
+## 2. Distinguishing Service Accounts, Machine Identities, and Credential Types
 
-### 2.1. Các thuật ngữ dễ nhầm
+### 2.1. Easily confused terms
 
-| Thuật ngữ | Ý nghĩa | Ví dụ | Lưu ý |
+| Term | Meaning | Example | Notes |
 | --- | --- | --- | --- |
-| **Machine identity / workload identity** | Danh tính phi con người của phần mềm, tiến trình, thiết bị hoặc workload | `spiffe://prod.example/ns/orders/sa/orders-worker` | Danh tính là chủ thể được tin; không nhất thiết là một tài khoản trong cơ sở dữ liệu |
-| **Service account** | Bản ghi/tài khoản được hệ thống dùng để biểu diễn một dịch vụ hoặc workload | `orders-worker` trong IAM/Kubernetes | Một cách cụ thể để định danh máy; ý nghĩa và khả năng khác nhau theo nền tảng |
-| **Principal** | Chủ thể được chính sách xác thực và phân quyền đánh giá | `client_id=orders-worker` | Có thể là user, service, role hoặc workload |
-| **Credential** | Bằng chứng để chứng minh danh tính | Client secret, private key, certificate, workload assertion | Phải được bảo vệ và xoay vòng |
-| **Access token** | Quyền truy cập được cấp cho client để gọi resource server | Bearer JWT hoặc opaque token | Phải đúng audience, scope, thời hạn và chính sách |
-| **ID token** | Thông tin xác thực về end-user cho OIDC client | OIDC JWT với `aud` là client ID | Không dùng thay access token để gọi API |
-| **Refresh token** | Credential để xin access token mới theo grant được hỗ trợ | Chuỗi cấp cùng một số luồng OAuth | Thông thường không cần và không được cấp trong client credentials flow |
+| **Machine identity / workload identity** | Non-human identity of software, process, device, or workload | `spiffe://prod.example/ns/orders/sa/orders-worker` | Identity is the trusted subject; not necessarily a row in a user database |
+| **Service account** | Record/account used by a system to represent a service or workload | `orders-worker` in IAM/Kubernetes | One concrete way to identify a machine; semantics and capabilities vary by platform |
+| **Principal** | Subject evaluated by authentication and authorization policies | `client_id=orders-worker` | Can be a user, service, role, or workload |
+| **Credential** | Evidence used to prove identity | Client secret, private key, certificate, workload assertion | Must be protected and rotated |
+| **Access token** | Granted access permission for a client to call a resource server | Bearer JWT or opaque token | Must have right audience, scope, lifetime, and policy |
+| **ID token** | End-user authentication information for an OIDC client | OIDC JWT with client ID as `aud` | Never substitute for an access token to call APIs |
+| **Refresh token** | Credential to obtain new access tokens per supported grants | String issued in certain OAuth flows | Typically unnecessary and should not be issued in client credentials flow |
 
-**Machine identity không đồng nghĩa với access token.** Danh tính `orders-worker` có thể tồn tại lâu dài theo vòng đời dịch vụ, trong khi mỗi access token đại diện cho quyền ngắn hạn của dịch vụ đó đối với **một resource cụ thể**. Một service account cũng có thể sở hữu nhiều loại credential; sự hiện diện của credential không tự chứng minh quyền gọi mọi API.
+**Machine identity is not synonymous with an access token.** The `orders-worker` identity may exist long-term over the service's lifecycle, whereas each access token represents short-lived access rights for that service to **a specific resource**. A service account may also possess multiple credential types; having a credential does not automatically grant permission to call every API.
 
-### 2.2. Người dùng và máy khác nhau ở điểm nào?
+### 2.2. How do humans and machines differ?
 
-| Khía cạnh | Danh tính con người | Danh tính máy |
+| Aspect | Human identity | Machine identity |
 | --- | --- | --- |
-| Chủ thể | Nhân viên, khách hàng | Dịch vụ, cron job, container, thiết bị |
-| Cách xác thực thường gặp | Mật khẩu, passkey, MFA, đăng nhập liên kết | Private key, mTLS, client secret, workload federation |
-| OAuth flow hay gặp | Authorization Code + PKCE, OIDC login | Client Credentials; JWT assertion; token exchange theo kiến trúc |
-| Vòng đời | Tạo/ngừng tài khoản, phiên đăng nhập của người dùng | Triển khai, scale, thay instance, rotate credential, xóa workload |
-| Quyền | Theo vai trò và ngữ cảnh người dùng | Theo nhiệm vụ và môi trường của service |
-| Rủi ro nổi bật | Chiếm tài khoản và phiên | Lộ secret/token, giả mạo workload, quyền quá rộng, identity tồn tại sau khi service ngừng |
+| Subject | Employees, customers | Services, cron jobs, containers, devices |
+| Common authentication methods | Passwords, passkeys, MFA, federated login | Private keys, mTLS, client secrets, workload federation |
+| Common OAuth flows | Authorization Code + PKCE, OIDC login | Client Credentials; JWT assertions; token exchange per architecture |
+| Lifecycle | Account creation/termination, user login sessions | Deployment, scaling, instance replacement, credential rotation, workload deletion |
+| Permissions | Based on user role and context | Based on service task and environment |
+| Prominent risks | Account and session takeover | Secret/token leaks, workload spoofing, overly broad permissions, identities persisting after service retirement |
 
-Một dịch vụ **có thể thực hiện yêu cầu thay mặt người dùng**. Khi đó cần mô hình ủy quyền/chuyển tiếp danh tính phù hợp; không được mặc định rằng token cấp cho chính dịch vụ cũng bao hàm quyền của mọi người dùng. Phần này sẽ được phân biệt rõ ở mục 9.
+A service **may perform requests on behalf of a user**. In that case, an appropriate delegation/identity-propagation model is needed; never assume a token issued to the service itself encompasses every user's permissions. This distinction is clarified in section 9.
 
-## 3. Chuỗi tin cậy khi máy gọi API
+## 3. Chain of Trust When a Machine Calls an API
 
-Danh tính máy đi qua hai ranh giới: **xác thực client ở authorization server** và **xác minh access token ở resource server**.
+Machine identity crosses two boundaries: **client authentication at the authorization server** and **access token verification at the resource server**.
 
 ~~~mermaid
 sequenceDiagram
@@ -52,39 +52,39 @@ sequenceDiagram
     participant W as orders-worker (machine identity)
     participant AS as Authorization Server
     participant API as inventory-api (resource server)
-    W->>AS: Chứng minh danh tính (secret / key / mTLS / assertion)
-    AS->>AS: Xác thực client và chính sách cấp quyền
+    W->>AS: Prove identity (secret / key / mTLS / assertion)
+    AS->>AS: Authenticate client and evaluate issuance policy
     AS-->>W: Access token (aud=inventory-api, scope=inventory.read)
     W->>API: GET /inventory + Bearer access token
-    API->>API: Tin issuer/JWKS hoặc introspection endpoint đã cấu hình
-    API->>API: Kiểm tra aud, exp, scope, tenant và quyền tài nguyên
-    API-->>W: 200 hoặc từ chối 401/403
+    API->>API: Trust configured issuer/JWKS or introspection endpoint
+    API->>API: Validate aud, exp, scope, tenant, and resource permissions
+    API-->>W: 200 or reject 401/403
 ~~~
 
-Những thành phần cần được phân biệt:
+Components to keep distinct:
 
-- **Issuer/AS tin cậy:** Nguồn có thẩm quyền phát hành token mà resource server được cấu hình để chấp nhận.
-- **Credential chứng minh machine identity:** Dùng ở bước xin token; ví dụ private key của `orders-worker`. Không tự động mang credential này sang resource server.
-- **Access token:** Kết quả cấp quyền ngắn hạn, dùng khi gọi `inventory-api`. Resource server phải kiểm tra token dành cho mình, ngay cả khi chữ ký hợp lệ.
-- **Chính sách phân quyền của API:** `inventory.read` có thể cho phép đọc tồn kho; nó không mặc nhiên cho phép thay đổi số lượng hoặc truy cập mọi tenant.
+- **Trusted issuer/AS:** Authoritative source of tokens that the resource server is configured to accept.
+- **Credential proving machine identity:** Used when requesting a token; e.g., `orders-worker`'s private key. Never automatically forward this credential to the resource server.
+- **Access token:** Short-lived authorization outcome used when calling `inventory-api`. The resource server must check that the token is intended for it, even when the signature is valid.
+- **API authorization policy:** `inventory.read` may permit reading inventory; it does not automatically permit altering stock counts or accessing all tenants.
 
-Resource server không thể dựa vào việc client tự khai `client_id` trong HTTP header. Nó phải nhận danh tính/quyền đã được AS xác minh qua token tin cậy hoặc một cơ chế xác thực trực tiếp được thiết kế riêng.
+A resource server cannot rely on a client self-declaring `client_id` in an HTTP header. It must receive identity/permissions verified by the AS via a trusted token or a purpose-built direct authentication mechanism.
 
-## 4. Máy chứng minh danh tính bằng cách nào?
+## 4. How Do Machines Prove Identity?
 
 ### 4.1. Shared secret / OAuth client secret
 
-Client được đăng ký tại AS với `client_id` và `client_secret`. Khi xin token, client cung cấp secret để AS xác thực.
+The client is registered at the AS with `client_id` and `client_secret`. When requesting a token, the client supplies the secret for the AS to verify.
 
-**Ưu điểm:** dễ tích hợp cho dịch vụ máy chủ truyền thống. **Nhược điểm:** một bản sao secret bị lộ có thể bị dùng để giả mạo client; việc phân phối và xoay vòng secret khó khi số instance lớn. Secret cần được lưu trong secret manager hoặc cơ chế quản lý bí mật phù hợp, truyền qua TLS, không đưa vào source code, image, log hay file cấu hình công khai.
+**Advantages:** easy integration for traditional server applications. **Disadvantages:** a single leaked copy can be used to impersonate the client; distributing and rotating secrets becomes hard at high instance counts. Secrets must be stored in a secret manager or suitable secret store, transmitted over TLS, and never placed into source code, images, logs, or public config files.
 
-Secret không phải access token. Không truyền `client_secret` đến `inventory-api` thay cho `Authorization: Bearer ...`.
+A secret is not an access token. Never send `client_secret` to `inventory-api` instead of `Authorization: Bearer ...`.
 
-### 4.2. Khóa riêng và JWT client assertion
+### 4.2. Private keys and JWT client assertions
 
-Thay cho shared secret, client có thể ký một **client assertion** bằng private key của mình, còn AS kiểm tra bằng public key được đăng ký. Ví dụ OAuth `private_key_jwt` (theo cơ chế JWT client authentication) đưa assertion ngắn hạn tới token endpoint.
+Instead of a shared secret, a client can sign a **client assertion** with its private key, and the AS verifies it with the registered public key. For instance, OAuth `private_key_jwt` (under JWT client authentication mechanisms) submits a short-lived assertion to the token endpoint.
 
-Một assertion điển hình có các claims như:
+A typical assertion contains claims such as:
 
 ~~~json
 {
@@ -97,66 +97,66 @@ Một assertion điển hình có các claims như:
 }
 ~~~
 
-Giá trị thời gian và địa chỉ ở trên chỉ nhằm minh họa cấu trúc. Ở cơ chế này `aud` của **client assertion** thường là token endpoint/định danh AS theo hợp đồng, **khác** với `aud` của **access token** được cấp cho `inventory-api`. Assertion chứng minh client kiểm soát private key; AS vẫn quyết định cấp quyền và scope nào. Cần xác minh chữ ký, issuer/subject, audience, thời gian và chống sử dụng lại assertion theo chính sách AS. Private key phải được bảo vệ bằng KMS/HSM hoặc secret store thích hợp khi có thể.
+Timestamps and addresses above merely illustrate structure. In this mechanism, the `aud` of the **client assertion** is normally the token endpoint/AS identifier per contract, **different** from the `aud` of the **access token** issued for `inventory-api`. The assertion proves the client controls the private key; the AS still decides which permissions and scopes to grant. Signature, issuer/subject, audience, timestamps, and assertion replay protections must be verified per AS policy. Private keys should be protected by KMS/HSM or an appropriate secret store whenever possible.
 
 ### 4.3. Mutual TLS (mTLS)
 
-Client trình chứng chỉ trong bắt tay TLS; AS (hoặc API được cấu hình xác thực trực tiếp) xác minh chuỗi chứng chỉ và ánh xạ danh tính. OAuth 2.0 có cơ chế xác thực client bằng mTLS và access token ràng buộc với chứng chỉ (RFC 8705).
+The client presents a certificate during the TLS handshake; the AS (or an API configured for direct authentication) verifies the certificate chain and maps the identity. OAuth 2.0 defines mTLS client authentication and certificate-bound access tokens (RFC 8705).
 
-Với **certificate-bound access token**, chỉ người cầm token là chưa đủ: bên gọi còn phải chứng minh quyền sở hữu private key tương ứng với chứng chỉ. Đây là cách giảm rủi ro token bearer bị sao chép, nhưng tất cả thành phần cần hỗ trợ xác minh ràng buộc này.
+With **certificate-bound access tokens**, simply holding the token is insufficient: the caller must also prove possession of the private key corresponding to the certificate. This reduces the risk of copied bearer tokens, though all participating components must support verifying the binding.
 
-### 4.4. Workload identity và federation
+### 4.4. Workload identity and federation
 
-Nhiều nền tảng có thể chứng thực một workload đang chạy bằng bằng chứng ngắn hạn do nền tảng quản lý:
+Many platforms can attest a running workload using short-lived platform-managed evidence:
 
-- Kubernetes service account token được chiếu vào Pod theo scope/audience và thời hạn.
-- Identity của cloud workload được cấp thông qua cơ chế của nhà cung cấp và/hoặc token exchange.
-- SPIFFE/SPIRE cấp danh tính workload với X.509-SVID hoặc JWT-SVID cho môi trường hỗ trợ.
+- Kubernetes service account tokens projected into Pods with specific scope/audience and expiration.
+- Cloud workload identities issued via provider mechanisms and/or token exchange.
+- SPIFFE/SPIRE issuing workload identities as X.509-SVIDs or JWT-SVIDs in supported environments.
 
-Một **Security Token Service (STS)** hoặc AS có thể tin issuer của nền tảng, xác minh assertion từ workload và **đổi lấy access token đích** với audience/scope phù hợp (mô hình token exchange RFC 8693 khi được hỗ trợ). Cách này giảm nhu cầu đưa secret dài hạn vào container, nhưng phải cấu hình chặt quan hệ tin cậy: issuer nào, namespace/service account nào, audience nào và workload nào được impersonate role nào.
+A **Security Token Service (STS)** or AS can trust the platform issuer, verify the workload assertion, and **exchange it for a target access token** with appropriate audience/scopes (the RFC 8693 token exchange model where supported). This reduces the need to put long-lived secrets in containers, yet trust relationships must be tightly configured: which issuer, which namespace/service account, which audience, and which workload may impersonate which role.
 
-**Điểm then chốt:** Không phải token nào mang nhãn “service account” cũng là OAuth access token mà mọi API phải nhận. Token chỉ có ý nghĩa đối với **bên xác minh đã được thiết lập tin cậy** và mục đích/audience tương ứng.
+**Key takeaway:** Not every token labeled "service account" is an OAuth access token that every API must accept. A token has meaning only to **a verifier with an established trust relationship** and for the matching purpose/audience.
 
-## 5. OAuth 2.0 Client Credentials: luồng máy gọi máy
+## 5. OAuth 2.0 Client Credentials: Machine-to-Machine Flow
 
-Grant `client_credentials` của OAuth 2.0 (RFC 6749, `4.4) thường được dùng khi **confidential client** truy cập tài nguyên bằng quyền của chính client hoặc quyền đã được thỏa thuận trước, không cần người dùng tương tác.
+OAuth 2.0's `client_credentials` grant (RFC 6749, section 4.4) is commonly used when a **confidential client** accesses resources using its own permissions or pre-agreed permissions, without interactive user involvement.
 
-### 5.1. Từng bước
+### 5.1. Step by step
 
-1. Đăng ký `orders-worker` làm OAuth client tại AS, xác định cơ chế xác thực client và quyền được cấp.
-2. Khi cần làm việc, client xác thực với token endpoint của AS và xin scope `inventory.read`, có thể kèm resource indicator/audience theo cách AS hỗ trợ.
-3. AS kiểm tra credential cùng chính sách, sau đó phát hành access token ngắn hạn cho `inventory-api`.
-4. Client gửi access token đến API bằng header `Authorization: Bearer <token>` qua HTTPS.
-5. API xác minh token (JWT/JWKS hoặc opaque/introspection), audience, scope và quyền tài nguyên.
-6. Khi token hết hạn, client xác thực lại với AS để xin access token mới. Theo RFC 6749, **refresh token không nên được cấp cho client credentials grant**.
+1. Register `orders-worker` as an OAuth client at the AS, specifying client authentication mechanism and granted permissions.
+2. When work is needed, the client authenticates with the AS's token endpoint and requests scope `inventory.read`, optionally with resource indicator/audience as supported by the AS.
+3. The AS validates credentials and policy, then issues a short-lived access token for `inventory-api`.
+4. The client sends the access token to the API via the `Authorization: Bearer <token>` header over HTTPS.
+5. The API validates the token (JWT/JWKS or opaque/introspection), audience, scope, and resource permissions.
+6. When the token expires, the client re-authenticates with the AS to request a new access token. Per RFC 6749, **refresh tokens should not be issued for the client credentials grant**.
 
-Ví dụ request cấp token bằng HTTP Basic client authentication:
+Example token request using HTTP Basic client authentication:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
 Host: auth.example.test
-Authorization: Basic <base64-cua-client-id-va-client-secret-da-ma-hoa-dung-quy-tac>
+Authorization: Basic <base64-of-properly-encoded-client-id-and-client-secret>
 Content-Type: application/x-www-form-urlencoded
 
 grant_type=client_credentials&scope=inventory.read
 ~~~
 
-HTTP Basic chỉ mã hóa biểu diễn thông tin; **Base64 không bảo mật secret**. Giao tiếp phải dùng HTTPS. Đây là ví dụ request: tên endpoint, cơ chế chọn audience và danh sách scope phụ thuộc AS thực tế.
+HTTP Basic only encodes credentials for representation; **Base64 does not secure secrets**. Communication must use HTTPS. This is an example request: actual endpoint path, audience selection mechanism, and scopes depend on the specific AS.
 
-Phản hồi có thể là:
+The response might be:
 
 ~~~json
 {
-  "access_token": "<chuoi-access-token>",
+  "access_token": "<access-token-string>",
   "token_type": "Bearer",
   "expires_in": 300,
   "scope": "inventory.read"
 }
 ~~~
 
-`expires_in=300` nghĩa là token có thời hạn 300 giây tính từ khi được cấp. Chuỗi access token có thể là JWT hoặc opaque; **client không được tự suy đoán quyền từ hình thức chuỗi**. Một số AS trả thêm metadata, một số AS dùng resource indicator theo RFC 8707 để nhắm token tới API.
+`expires_in=300` means the token is valid for 300 seconds from issuance. The access token string may be JWT or opaque; **clients must not guess permissions from the string format**. Some AS implementations return additional metadata, and some use resource indicators per RFC 8707 to target tokens to an API.
 
-API được gọi bằng:
+The API is called with:
 
 ~~~http
 GET /v1/inventory/sku-123 HTTP/1.1
@@ -164,18 +164,18 @@ Host: inventory.example.test
 Authorization: Bearer <access-token>
 ~~~
 
-Không gửi client secret, private key hay refresh token trong request này. Một access token dành cho `inventory-api` không được tái sử dụng tùy ý tại `billing-api`.
+Never send the client secret, private key, or refresh token in this request. An access token meant for `inventory-api` must not be arbitrarily reused at `billing-api`.
 
-### 5.2. Những điều client credentials **không** chứng minh
+### 5.2. What client credentials **do not** prove
 
-- Token không tự có “người dùng hiện tại”; `sub` có thể biểu diễn client/service theo profile của AS, hoặc có ngữ nghĩa khác được AS quy định.
-- Không có bước người dùng đồng ý trên mỗi request. Vì vậy quyền của service account phải được giới hạn ngay từ cấu hình IAM/AS.
-- Không phải OIDC ID token để đăng nhập người dùng. **OIDC ≠ mọi OAuth token đều là ID token**.
-- Không tự động cho phép thao tác nhạy cảm với mọi bản ghi. API vẫn phải kiểm tra policy, tenant và quyền trên tài nguyên.
+- The token does not automatically represent a "current human user"; `sub` may represent the client/service per AS profile, or carry other AS-defined semantics.
+- There is no per-request user consent step. Service account permissions must therefore be tightly scoped right in IAM/AS configuration.
+- It is not an OIDC ID token for user login. **OIDC != every OAuth token is an ID token**.
+- It does not automatically permit sensitive actions on every record. APIs must still enforce policy, tenant, and resource permissions.
 
-## 6. Resource server xác minh machine access token
+## 6. Resource Server Validation of Machine Access Tokens
 
-Giả sử AS đã cấp JWT access token sau:
+Suppose the AS issued the following JWT access token:
 
 ~~~json
 {
@@ -190,29 +190,29 @@ Giả sử AS đã cấp JWT access token sau:
 }
 ~~~
 
-Payload chỉ minh họa claims; một payload JSON thuần **không phải token hợp lệ** nếu chưa được ký và xác minh theo profile. Resource server không lấy `sub`, `client_id`, `scope` hoặc `aud` từ JSON do client gửi ngoài kênh token tin cậy.
+The payload merely illustrates claims; raw JSON **is not a valid token** unless signed and verified per profile. Resource servers never read `sub`, `client_id`, `scope`, or `aud` from client-supplied JSON outside a trusted token channel.
 
-Đối với **JWT access token**, API cần:
+For a **JWT access token**, the API must:
 
-1. Chỉ tin issuer `https://auth.example.test` đã cấu hình; lấy public keys qua JWKS được issuer đó công bố và xác minh thuật toán/chữ ký bằng thư viện uy tín.
-2. Bắt buộc `iss` khớp issuer, `aud` chứa `inventory-api`, `exp` chưa hết hạn, `nbf`/`iat` và token profile hợp lệ khi áp dụng. Không xem `kid` hay URL `jku` trong token là nguồn tin cậy độc lập.
-3. Kiểm tra đây là **access token** dành cho resource server, không nhầm ID token của OIDC client hoặc JWT client assertion với access token.
-4. Đọc `scope` theo profile/hợp đồng của AS và yêu cầu `inventory.read` cho endpoint đọc; áp dụng thêm tenant, account và policy của hệ thống.
+1. Trust only the configured issuer `https://auth.example.test`; fetch public keys via the JWKS published by that issuer and verify algorithm/signature using a reputable library.
+2. Require `iss` to match the issuer, `aud` to contain `inventory-api`, `exp` to be unexpired, and `nbf`/`iat` and token profile to be valid where applicable. Never treat `kid` or a `jku` URL inside the token as an independent trust source.
+3. Verify this is an **access token** intended for a resource server, not confusing an OIDC ID token or a JWT client assertion for an access token.
+4. Read `scope` per AS profile/contract and require `inventory.read` for read endpoints; enforce additional tenant, account, and system policies.
 
-Với **opaque access token**, API gọi **introspection endpoint được cấu hình của AS có thẩm quyền** qua TLS với credential của resource server, kiểm tra `active` cùng ràng buộc resource/audience/scope và các điều kiện chính sách. `active: true` không tự động cho phép đọc mọi tài nguyên. Khi introspection lỗi hoặc không xác minh được, API phải **fail closed**.
+For an **opaque access token**, the API calls the **configured introspection endpoint of the authoritative AS** over TLS using resource server credentials, checking `active` along with resource/audience/scope bindings and policy conditions. `active: true` does not automatically authorize reading all resources. When introspection fails or cannot verify, the API must **fail closed**.
 
-**Phân biệt hai quyết định:**
+**Distinguishing two decisions:**
 
-| Kiểm tra | Ví dụ câu hỏi | Nếu không đạt |
+| Check | Example question | On failure |
 | --- | --- | --- |
-| Authentication/validation | Token có do AS tin cậy phát hành, còn hiệu lực và dành cho API này không? | Từ chối token, thường HTTP 401 |
-| Authorization | Machine identity này có scope và quyền đọc SKU của tenant hiện tại không? | Từ chối thao tác, thường HTTP 403 |
+| Authentication/validation | Was the token issued by a trusted AS, still valid, and intended for this API? | Reject token, typically HTTP 401 |
+| Authorization | Does this machine identity hold the scope and permission to read SKUs of the current tenant? | Reject operation, typically HTTP 403 |
 
-Quy ước status HTTP còn phụ thuộc nguyên nhân và RFC 6750; khi lỗi hạ tầng introspection, cần phân biệt lỗi dịch vụ với token bị từ chối để giám sát, nhưng tuyệt đối không cấp quyền mặc định.
+Exact HTTP status conventions depend on root cause and RFC 6750; when introspection infrastructure errors occur, distinguish service outages from rejected tokens for monitoring, yet never grant access by default.
 
-## 7. Ví dụ Kubernetes service account và workload token
+## 7. Kubernetes Service Account and Workload Token Example
 
-Một Kubernetes **ServiceAccount** là danh tính cho các tiến trình chạy trong Pod khi tương tác với Kubernetes API và các tích hợp tin issuer của Kubernetes. Có thể khai báo:
+A Kubernetes **ServiceAccount** is an identity for processes running inside a Pod when interacting with the Kubernetes API and integrations that trust the Kubernetes issuer. It can be declared as:
 
 ~~~yaml
 apiVersion: v1
@@ -223,7 +223,7 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-`automountServiceAccountToken: false` hạn chế tự động mount token mặc định; với workload cần token mục đích cụ thể, có thể yêu cầu **projected service account token**:
+`automountServiceAccountToken: false` prevents automatically mounting the default token; for workloads needing purpose-specific tokens, request a **projected service account token**:
 
 ~~~yaml
 apiVersion: v1
@@ -251,32 +251,32 @@ spec:
               expirationSeconds: 3600
 ~~~
 
-Đây là ví dụ cấu hình minh họa; `workload-federation` phải khớp audience mà **bên nhận assertion** (ví dụ STS) đã cấu hình. Token nằm tại `/var/run/workload-identity/token` bên trong container, và kubelet có thể làm mới projected token trước khi hết hạn. Ứng dụng/SDK phải đọc lại token khi cần, tránh giữ bản sao token cũ vô thời hạn.
+This is an illustrative configuration; `workload-federation` must match the audience configured by the **assertion recipient** (e.g., STS). The token resides at `/var/run/workload-identity/token` inside the container, and kubelet refreshes projected tokens prior to expiration. Applications/SDKs must re-read the token as needed and avoid holding stale token copies indefinitely.
 
-Luồng dùng token này để gọi API ngoài Kubernetes:
+Flow using this token to call APIs outside Kubernetes:
 
 ~~~mermaid
 flowchart LR
     P["Pod: orders-worker"] -->|"Projected SA assertion"| STS["STS / Authorization Server"]
-    STS -->|"Xác minh issuer + namespace/SA + aud"| POLICY["Workload federation policy"]
-    POLICY -->|"Cấp access token aud=inventory-api"| P
+    STS -->|"Verify issuer + namespace/SA + aud"| POLICY["Workload federation policy"]
+    POLICY -->|"Issue access token aud=inventory-api"| P
     P -->|"Bearer access token"| API["inventory-api"]
-    API -->|"JWT validation hoặc introspection"| AS["Nguồn token đã được tin"]
+    API -->|"JWT validation or introspection"| AS["Trusted token source"]
 ~~~
 
-**Tránh hiểu nhầm:** Service account token có audience dành cho Kubernetes API hoặc STS **không mặc nhiên được** `inventory-api` chấp nhận. API chỉ nhận token trực tiếp nếu đã **chủ động tin issuer, profile, audience và chính sách** của loại token đó. Một ứng dụng có thể chỉ cần token exchange để nhận access token chuẩn của AS mà API đã tin.
+**Avoid this misconception:** A service account token with an audience meant for the Kubernetes API or STS **is not automatically accepted** by `inventory-api`. An API only accepts tokens directly if it **explicitly trusts the issuer, profile, audience, and policy** of that token type. An application may simply need token exchange to get a standard AS access token that the API already trusts.
 
-Không tạo các service account token Secret dài hạn chỉ vì “dễ sử dụng”; ưu tiên TokenRequest/projected short-lived tokens khi nền tảng và tích hợp hỗ trợ. Một ServiceAccount không tự được quyền quản trị Kubernetes: quyền Kubernetes API đến từ RBAC binding tương ứng.
+Avoid creating long-lived service account token Secrets merely for "convenience"; prefer TokenRequest/projected short-lived tokens when platform and integrations support them. A ServiceAccount does not automatically possess Kubernetes admin rights: Kubernetes API permissions come from corresponding RBAC bindings.
 
-### 7.1. Vai trò của SPIFFE/SPIRE
+### 7.1. Role of SPIFFE/SPIRE
 
-Trong hệ thống mesh hoặc môi trường đa nền tảng, SPIFFE ID như `spiffe://prod.example/ns/orders/sa/orders-worker` có thể làm định danh workload. SPIRE hoặc một hệ thống tương đương xác thực workload và cấp SVID theo cơ chế thích hợp. Hai dạng thường gặp là **X.509-SVID** cho mTLS và **JWT-SVID** để trình bằng chứng JWT cho bên nhận có thỏa thuận tin cậy.
+In service meshes or multi-platform environments, a SPIFFE ID such as `spiffe://prod.example/ns/orders/sa/orders-worker` can serve as a workload identifier. SPIRE or an equivalent system attests workloads and issues SVIDs via appropriate mechanisms. Two common forms are **X.509-SVID** for mTLS and **JWT-SVID** for presenting JWT proof to recipients with a trust agreement.
 
-Không xem JWT-SVID là OAuth access token một cách tự động; nếu dùng để gọi API OAuth, hệ thống cần ánh xạ và cấp token theo mô hình đã thiết kế. Bên xác minh phải kiểm tra trust domain, audience, thời hạn và bằng chứng đúng profile.
+Never automatically treat a JWT-SVID as an OAuth access token; if calling an OAuth API, the system must map and issue tokens per the designed model. Verifiers must check trust domain, audience, expiration, and profile-compliant evidence.
 
-## 8. Java/Spring: cấu hình client credentials cho service
+## 8. Java/Spring: Configuring Client Credentials for a Service
 
-Trong Spring Boot/Spring Security, ứng dụng đóng vai trò **OAuth2 client** để tự xin access token trước khi gọi API khác. Ví dụ cấu hình dưới đây giả sử AS đã đăng ký client `orders-worker` và cấp scope `inventory.read`:
+In Spring Boot/Spring Security, an application acts as an **OAuth2 client** to obtain access tokens before calling another API. The example below assumes the AS registered client `orders-worker` and granted scope `inventory.read`:
 
 ~~~yaml
 spring:
@@ -296,9 +296,9 @@ spring:
             scope: inventory.read
 ~~~
 
-Biến `ORDERS_WORKER_CLIENT_SECRET` là **ví dụ cách tham chiếu secret**, không nên hardcode giá trị thật. Secret manager, cơ chế inject secret và phân quyền truy cập secret phải được cấu hình phù hợp môi trường. Khi triển khai federation/mTLS/private_key_jwt, sử dụng client authentication phù hợp thay cho shared secret.
+The variable `ORDERS_WORKER_CLIENT_SECRET` is an **example of referencing a secret**, never hardcode real values. Secret managers, secret injection, and secret access controls must be configured for each environment. When using federation/mTLS/`private_key_jwt`, configure the corresponding client authentication instead of a shared secret.
 
-Ví dụ Java sử dụng authorized client manager để lấy/cập nhật access token theo client credentials:
+Java example using an authorized client manager to obtain/refresh an access token via client credentials:
 
 ~~~java
 @Bean
@@ -317,7 +317,7 @@ OAuth2AuthorizedClientManager authorizedClientManager(
     return manager;
 }
 
-// Trong service gọi inventory-api:
+// Inside the service calling inventory-api:
 OAuth2AuthorizeRequest authRequest = OAuth2AuthorizeRequest
         .withClientRegistrationId("inventory")
         .principal("orders-worker")
@@ -325,7 +325,7 @@ OAuth2AuthorizeRequest authRequest = OAuth2AuthorizeRequest
 
 OAuth2AuthorizedClient client = authorizedClientManager.authorize(authRequest);
 if (client == null || client.getAccessToken() == null) {
-    throw new IllegalStateException("Khong lay duoc access token");
+    throw new IllegalStateException("Failed to obtain access token");
 }
 
 String accessToken = client.getAccessToken().getTokenValue();
@@ -336,134 +336,134 @@ String inventory = restClient.get()
         .body(String.class);
 ~~~
 
-Đoạn code minh họa cách dùng trong bean/lớp ứng dụng, giả định đã cấu hình `restClient` và import các lớp Spring Security cần thiết. `principal("orders-worker")` là khóa ngữ cảnh mà client manager dùng để quản lý authorized client; nó **không tự xác thực hoặc tạo danh tính**. AS xác thực client từ cơ chế cấu hình token endpoint. Cần lưu ý đồng bộ refresh/retry khi nhiều request song song và chỉ lưu access token trong bộ nhớ/cache được bảo vệ theo chính sách.
+This snippet illustrates usage inside a bean/application class, assuming `restClient` is configured and required Spring Security classes are imported. `principal("orders-worker")` is the context key used by the client manager to track the authorized client; it **does not by itself authenticate or create an identity**. The AS authenticates the client via the configured token endpoint mechanism. Synchronize refresh/retry under concurrent requests and keep access tokens only in memory/caches protected per policy.
 
-Ở phía `inventory-api`, Spring Security resource server cần xác thực bearer token bằng `issuer-uri`/JWKS hoặc introspection URI đã tin. Phải thêm validation audience `inventory-api`, kiểm tra scope và quy tắc nghiệp vụ. Cấu hình OAuth2 client ở `orders-worker` **không thay thế** việc xác minh token ở API đích.
+On the `inventory-api` side, Spring Security resource server must validate bearer tokens using a trusted `issuer-uri`/JWKS or introspection URI. Add audience validation for `inventory-api`, scope checks, and business rules. OAuth2 client configuration in `orders-worker` **does not replace** token validation at the target API.
 
-## 9. Service identity khác với “thay mặt người dùng”
+## 9. Service Identity vs. “On Behalf of a User”
 
-Xét ba tình huống:
+Consider three scenarios:
 
-| Tình huống | Chủ thể cần phân quyền | Cách suy nghĩ |
+| Scenario | Subject needing authorization | How to reason |
 | --- | --- | --- |
-| Job mỗi đêm tổng hợp tồn kho | Chính service/job | Client credentials với scope nghiệp vụ phù hợp |
-| User Alice bấm “xem đơn hàng”, frontend gọi backend | Alice và client đang thao tác | User-delegated access token, kiểm tra `sub` và quyền của Alice |
-| Backend A gọi backend B để hoàn thành tác vụ của Alice | Có thể cần cả Alice lẫn identity của A | Dùng mô hình delegation/token exchange được AS và API hỗ trợ; giữ thông tin actor, subject và audience khi cần |
+| Nightly job aggregating stock | The service/job itself | Client credentials with appropriate business scope |
+| User Alice clicks "view order"; frontend calls backend | Alice and the operating client | User-delegated access token; verify `sub` and Alice's permissions |
+| Backend A calls backend B to fulfill Alice's task | May need both Alice and A's identity | Use delegation/token exchange supported by AS and API; preserve actor, subject, and audience where needed |
 
-**Không được lấy service token có quyền lớn để bỏ qua quyền của Alice.** Nếu backend nhận request từ Alice rồi dùng service token để tải đơn hàng, backend vẫn phải kiểm tra Alice có quyền với đơn hàng đó trước khi thao tác, hoặc sử dụng một mô hình ủy quyền chuẩn có thể kiểm chứng ở backend B.
+**Never use a high-privilege service token to bypass Alice's permissions.** If backend A receives a request from Alice and uses a service token to fetch orders, backend A must still verify Alice has permission for that order before acting, or use a standard delegation model verifiable by backend B.
 
-Ngược lại, không nên dùng access token của nhân viên hệ thống để chạy batch job lâu dài. Khi nhân viên nghỉ việc, thay MFA hoặc hết phiên, hệ thống vận hành sẽ hỏng; nghiêm trọng hơn là dấu vết audit bị gán cho cá nhân thay vì service thực sự.
+Conversely, never use an employee's access token to run long-lived batch jobs. When the employee leaves, changes MFA, or their session expires, operations break; worse, audit trails get attributed to an individual instead of the actual service.
 
-## 10. Vòng đời của machine identity và token
+## 10. Lifecycle of Machine Identities and Tokens
 
-Một thiết kế an toàn quản lý cả **identity lâu dài** và **credential/token ngắn hạn**:
+A secure design manages both **long-lived identity** and **short-lived credentials/tokens**:
 
-| Giai đoạn | Hành động | Điểm kiểm soát |
+| Stage | Action | Control points |
 | --- | --- | --- |
-| 1. Đăng ký | Tạo identity riêng cho `orders-worker` theo môi trường/tenant | Owner, mục đích, nhãn môi trường, người chịu trách nhiệm |
-| 2. Gán quyền | Cho phép scope `inventory.read` và audience `inventory-api` | Least privilege, không dùng wildcard nếu không cần |
-| 3. Bootstrap | Cấp secret/khóa/chứng chỉ hoặc tạo quan hệ tin cậy federation | Chỉ workload đúng mới lấy được credential |
-| 4. Xác thực | Workload chứng minh danh tính với AS/STS | Kiểm tra credential, issuer, assertion, mTLS hoặc attestation theo cơ chế |
-| 5. Cấp token | AS phát hành access token ngắn hạn | Ràng buộc audience/scope, TTL, chủ thể, sender khi hỗ trợ |
-| 6. Sử dụng | Client gửi token đến đúng API | TLS; API xác minh issuer, trạng thái, audience và authorization |
-| 7. Gia hạn | Xin token mới khi gần hết hạn | Re-authenticate/re-exchange; cache có kiểm soát; không giả định refresh token |
-| 8. Xoay vòng/thu hồi | Rotate secret/key, revoke credential và token khi hỗ trợ | Kịch bản khẩn cấp, kiểm tra JWKS/introspection cache |
-| 9. Ngừng sử dụng | Xóa workload, hủy binding và xóa identity/credential không còn cần | Kiểm toán identity mồ côi, hủy quyền tại AS/IAM |
+| 1. Registration | Create distinct identity for `orders-worker` per environment/tenant | Owner, purpose, environment label, accountable person |
+| 2. Permission assignment | Grant scope `inventory.read` and audience `inventory-api` | Least privilege; avoid wildcards unless necessary |
+| 3. Bootstrap | Issue secret/key/cert or establish federation trust | Only the right workload can obtain the credential |
+| 4. Authentication | Workload proves identity to AS/STS | Verify credential, issuer, assertion, mTLS, or attestation per mechanism |
+| 5. Token issuance | AS issues short-lived access token | Bind audience/scope, TTL, subject, sender when supported |
+| 6. Usage | Client sends token to intended API | TLS; API validates issuer, status, audience, and authorization |
+| 7. Renewal | Request new token near expiry | Re-authenticate/re-exchange; controlled caching; do not assume refresh tokens |
+| 8. Rotation/revocation | Rotate secrets/keys, revoke credentials and tokens when supported | Emergency playbooks, check JWKS/introspection cache |
+| 9. Decommissioning | Delete workload, remove bindings, delete unused identity/credentials | Audit orphan identities, revoke rights at AS/IAM |
 
-**Thu hồi credential ≠ thu hồi access token đã phát hành.** Nếu một secret bị lộ rồi được rotate, token JWT đã cấp trước đó có thể còn hợp lệ tới `exp` nếu API xác minh ngoại tuyến và không có denylist/introspection bổ sung. Cần hiểu rõ giới hạn của từng AS và resource server.
+**Revoking a credential != revoking already-issued access tokens.** If a secret leaks and is rotated, previously issued JWTs may remain valid until `exp` if the API validates offline without an additional denylist/introspection check. Understand the limitations of each AS and resource server.
 
-Với opaque token, introspection có thể phản ánh trạng thái thu hồi sớm hơn, nhưng cache phản hồi `active: true` tạo một cửa sổ chấp nhận token đã bị rút. Với JWT, chọn TTL ngắn và chiến lược key rotation/denylist tùy mức rủi ro. Với credential dạng chứng chỉ, rotation còn liên quan đến trust anchor và hiệu lực chứng chỉ.
+For opaque tokens, introspection can reflect revocation status sooner, though caching `active: true` responses creates an acceptance window for revoked tokens. For JWTs, pick short TTLs and key rotation/denylist strategies based on risk. For certificate-based credentials, rotation also involves trust anchors and certificate validity.
 
-### 10.1. Thời hạn và nơi lưu
+### 10.1. Lifetimes and storage locations
 
-- **Client secret/private key:** lưu trong thành phần bí mật chuyên dụng, giới hạn quyền đọc, audit truy cập và rotate theo lịch/biến cố. Với private key, tránh xuất khóa ra khỏi KMS/HSM nếu kiến trúc cho phép.
-- **Access token:** hạn chế lưu lâu, ưu tiên bộ nhớ hoặc cache bảo vệ, không đưa vào URL, log, crash report, metrics label hoặc hệ thống theo dõi có nhiều người truy cập.
-- **Projected workload token:** chỉ mount vào container cần dùng, giữ audience hẹp và hỗ trợ đọc lại khi nền tảng rotate.
-- **Backup/CI/CD:** không đóng gói secret vào Docker image, artifact hay repository; bảo vệ cả pipeline và quyền deploy vì chúng có thể mint hoặc truy cập token.
+- **Client secrets/private keys:** store in dedicated secret management, restrict read access, audit access, and rotate on schedule/incidents. For private keys, avoid exporting keys outside KMS/HSM if architecture permits.
+- **Access tokens:** avoid long-term persistence, prefer memory or protected caches, keep out of URLs, logs, crash reports, metrics labels, or broadly accessible observability tools.
+- **Projected workload tokens:** mount only into containers that need them, keep audience narrow, and support re-reading when rotated by the platform.
+- **Backups/CI/CD:** never bake secrets into Docker images, artifacts, or repositories; protect pipelines and deploy permissions because they can mint or access tokens.
 
-## 11. Mối đe dọa thực tế và phòng thủ
+## 11. Real-World Threats and Defenses
 
-| Mối đe dọa | Điều có thể xảy ra | Biện pháp |
+| Threat | What can happen | Controls |
 | --- | --- | --- |
-| **Secret bị commit vào Git** | Bên khác giả mạo client để xin token | Secret scanning, revoke/rotate ngay, secret manager, audit những token đã cấp |
-| **Access token trong log** | Bên đọc log dùng token như bearer | Redact header, tránh log token, TTL ngắn, audience hẹp, giám sát |
-| **Quyền service account quá rộng** | Compromise một job dẫn đến thao tác chéo hệ thống | Tách identity cho từng service/môi trường, scope/role tối thiểu |
-| **Lạm dụng metadata endpoint** | SSRF hoặc process bị chiếm lấy credential của workload/cloud | Chặn SSRF, hạn chế egress, bảo vệ metadata service, ràng buộc workload identity |
-| **Giả mạo workload assertion** | Kẻ khác đổi assertion lấy token quyền cao | Kiểm tra issuer, chữ ký, audience, namespace, service account, subject và binding |
-| **Dùng token sai audience** | Token từ API A bị đem gọi API B | API B kiểm tra audience của chính nó, không chỉ kiểm tra chữ ký |
-| **Phát lại bearer token** | Token bị chép có thể dùng lại tới khi hết hạn | mTLS/DPoP sender constraint khi hỗ trợ; TTL ngắn, TLS, giảm lộ token |
-| **Identity mồ côi** | Tác vụ đã xóa nhưng secret/role vẫn hiệu lực | Kiểm kê định kỳ, tự động deprovision, hết hạn credential |
-| **Xác minh chữ ký không gắn issuer** | Token tự ký được chấp nhận vì khóa lấy từ URL trong token | JWKS/issuer allowlist, kiểm tra `alg`, `iss`, `aud` và profile |
-| **Cache trạng thái quá lâu** | Token đã revoke vẫn được API dùng | TTL cache theo mức rủi ro, không vượt `exp`, hỗ trợ invalidation khi cần |
+| **Secret committed to Git** | Others impersonate the client to request tokens | Secret scanning, immediate revoke/rotate, secret manager, audit issued tokens |
+| **Access token in logs** | Anyone reading logs uses the token as bearer | Redact headers, avoid logging tokens, short TTL, narrow audience, monitoring |
+| **Overly broad service account permissions** | Compromising one job enables cross-system actions | Separate identities per service/environment, minimal scopes/roles |
+| **Metadata endpoint abuse** | SSRF or compromised process steals cloud/workload credentials | Block SSRF, restrict egress, protect metadata service, bind workload identity |
+| **Forged workload assertion** | Attacker swaps assertions for high-privilege tokens | Verify issuer, signature, audience, namespace, service account, subject, and binding |
+| **Wrong-audience token usage** | Token for API A is sent to API B | API B validates its own audience, not just signature |
+| **Bearer token replay** | Copied token can be replayed until expiry | mTLS/DPoP sender constraints when supported; short TTL, TLS, minimize exposure |
+| **Orphan identities** | Deleted job still has active secrets/roles | Periodic inventory, automated deprovisioning, credential expiry |
+| **Signature validation without issuer binding** | Self-signed token accepted because key is fetched from token URL | JWKS/issuer allowlist, validate `alg`, `iss`, `aud`, and profile |
+| **Overly long status cache** | Revoked token continues to be accepted by API | Risk-aligned cache TTL, never exceed `exp`, support invalidation when needed |
 
-**Bearer token là quyền theo người cầm token**: không có gì trong một bearer token tự động chứng minh người gửi hiện tại chính là workload đã được cấp token. DPoP (RFC 9449) hoặc certificate-bound token (RFC 8705), khi được tích hợp và xác minh đúng, giúp giảm khả năng sử dụng token đánh cắp bằng cách ràng buộc token với khóa/chứng chỉ.
+**Bearer tokens grant access to the holder**: nothing in a pure bearer token automatically proves the current sender is the workload that was issued the token. DPoP (RFC 9449) or certificate-bound tokens (RFC 8705), when properly integrated and verified, reduce stolen-token usability by binding tokens to keys/certificates.
 
-Một trường `jti` độc nhất trong JWT hoặc access token **không tự chống replay**. Để phát hiện tái sử dụng, bên xác minh phải thực sự lưu trạng thái/áp dụng chính sách replay, hoặc dùng một cơ chế proof-of-possession thích hợp.
+A unique `jti` field inside a JWT or access token **does not by itself prevent replay**. To detect reuse, the verifier must actually persist state/enforce replay policy, or use an appropriate proof-of-possession mechanism.
 
-## 12. Thiết kế theo ba kịch bản
+## 12. Designing Across Three Scenarios
 
-### Kịch bản A: Worker truyền thống gọi inventory API
+### Scenario A: Traditional worker calling inventory API
 
-**Yêu cầu:** Job chạy trong máy chủ VM, chỉ cần đọc tồn kho, AS hỗ trợ client credentials và secret manager.
+**Requirement:** Job runs on a VM, only needs to read inventory; AS supports client credentials and a secret manager.
 
-**Thiết kế:** Đăng ký OAuth client `orders-worker-prod`; lấy secret từ secret manager; dùng `client_credentials` với scope `inventory.read`; AS cấp token `aud=inventory-api` TTL ngắn; `inventory-api` xác minh token và kiểm tra quyền. Tách client `orders-worker-dev` khỏi production để tránh dùng credential chéo môi trường.
+**Design:** Register OAuth client `orders-worker-prod`; retrieve secret from secret manager; use `client_credentials` with scope `inventory.read`; AS issues short-TTL token with `aud=inventory-api`; `inventory-api` validates token and checks permissions. Separate client `orders-worker-dev` from production to prevent cross-environment credential use.
 
-**Kiểm tra lỗi:** Nếu đổi `aud` sang `billing-api`, request đọc inventory bị từ chối dù token ký hợp lệ.
+**Failure test:** If `aud` is changed to `billing-api`, inventory read requests are rejected even if the token signature is valid.
 
-### Kịch bản B: Pod Kubernetes gọi API cloud
+### Scenario B: Kubernetes Pod calling a cloud API
 
-**Yêu cầu:** Có nhiều Pod scale liên tục; không muốn gắn một client secret dài hạn vào mọi Pod.
+**Requirement:** Many Pods scale continuously; avoid embedding a long-lived client secret in every Pod.
 
-**Thiết kế:** Dùng service account riêng và projected token audience dành cho STS; STS tin issuer Kubernetes và binding của namespace/service account; STS đổi assertion lấy token dành cho cloud API. Pod đọc lại projected token sau rotation; thu hẹp quyền ở cả Kubernetes RBAC, federation policy và API IAM.
+**Design:** Use a dedicated service account and projected token with audience for the STS; STS trusts the Kubernetes issuer and namespace/service account binding; STS exchanges the assertion for a cloud API token. Pods re-read the projected token after rotation; narrow permissions in Kubernetes RBAC, federation policy, and API IAM.
 
-**Kiểm tra lỗi:** Assertion từ namespace khác hoặc sai audience phải bị STS từ chối, kể cả hai workload cùng cluster.
+**Failure test:** An assertion from a different namespace or wrong audience must be rejected by the STS, even if both workloads share the same cluster.
 
-### Kịch bản C: API xử lý yêu cầu của end-user qua nhiều service
+### Scenario C: API handling an end-user request across multiple services
 
-**Yêu cầu:** Alice được phép đọc đơn hàng của mình; service A cần gọi service B.
+**Requirement:** Alice is allowed to read her own orders; service A must call service B.
 
-**Thiết kế:** Giữ ranh giới quyền user và service: dùng user delegation/token exchange khi được hỗ trợ, hoặc kiểm tra quyền của Alice trước khi service A thực hiện thao tác có đặc quyền ở B. API B chỉ tin access token dành cho mình, đồng thời áp dụng chính sách actor/subject nếu có.
+**Design:** Maintain boundaries between user and service permissions: use user delegation/token exchange when supported, or verify Alice's permissions before service A performs privileged operations on B. API B trusts only access tokens intended for itself while enforcing actor/subject policies if present.
 
-**Kiểm tra lỗi:** User Bob không được đọc đơn hàng Alice chỉ vì backend có service token mạnh hơn.
+**Failure test:** User Bob must not be able to read Alice's orders merely because the backend holds a stronger service token.
 
-## 13. Checklist vận hành và tự kiểm tra
+## 13. Operations Checklist and Self-Check
 
-Trước khi đưa một machine identity vào production, kiểm tra:
+Before putting a machine identity into production, verify:
 
-1. **Identity:** Có identity riêng cho dịch vụ, môi trường, tenant và owner rõ ràng chưa? Có tránh dùng tài khoản nhân viên không?
-2. **Bootstrap trust:** AS/STS kiểm tra đúng credential, issuer, key, chứng chỉ, namespace/SA và audience của assertion chưa?
-3. **Token:** Token có thời hạn ngắn, đúng scope và audience, và đúng loại access token chưa? Có dùng refresh token sai mô hình không?
-4. **Resource server:** Có xác minh issuer, chữ ký hoặc introspection, thời hạn, audience, scope và chính sách nghiệp vụ không?
-5. **Secret và replay:** Credential/token có được bảo vệ khỏi log, source code, metadata SSRF và đọc trái phép không? Có cân nhắc sender constraint khi cần không?
-6. **Vòng đời:** Có rotation, thu hồi khẩn cấp, deprovision, kiểm toán identity mồ côi và giám sát token issuance/401/403 không?
+1. **Identity:** Is there a distinct identity per service, environment, tenant, and clear owner? Have employee accounts been avoided?
+2. **Bootstrap trust:** Does the AS/STS check the right credential, issuer, key, certificate, namespace/SA, and assertion audience?
+3. **Token:** Is the token short-lived, properly scoped and audienced, and of the right access token type? Is a refresh token misused?
+4. **Resource server:** Does it verify issuer, signature or introspection, expiration, audience, scope, and business policy?
+5. **Secrets and replay:** Are credentials/tokens protected from logs, source code, metadata SSRF, and unauthorized reads? Are sender constraints considered where needed?
+6. **Lifecycle:** Are rotation, emergency revocation, deprovisioning, orphan-identity audits, and token issuance/401/403 monitoring in place?
 
-**Câu hỏi 1:** Service account của Kubernetes có tự động là OAuth client đã đăng ký ở AS bên ngoài không?
+**Question 1:** Is a Kubernetes ServiceAccount automatically a registered OAuth client at an external AS?
 
-**Trả lời:** Không. Cần cơ chế trust/federation hoặc đăng ký client cụ thể. Một projected service account token có thể làm assertion tại STS nếu STS tin issuer, subject và audience tương ứng.
+**Answer:** No. Explicit trust/federation mechanisms or client registration are needed. A projected service account token can act as an assertion at an STS if the STS trusts the corresponding issuer, subject, and audience.
 
-**Câu hỏi 2:** API có nên chấp nhận access token chỉ vì JWT có chữ ký đúng và `scope=inventory.read` không?
+**Question 2:** Should an API accept an access token merely because the JWT has a valid signature and `scope=inventory.read`?
 
-**Trả lời:** Không. API còn phải tin issuer/key source, kiểm tra token profile, `aud=inventory-api`, thời hạn và quyền theo tài nguyên/tenant.
+**Answer:** No. The API must also trust the issuer/key source, verify token profile, `aud=inventory-api`, expiration, and resource/tenant permissions.
 
-**Câu hỏi 3:** Rotate `client_secret` có làm tất cả JWT access token đã cấp trước đó vô hiệu ngay không?
+**Question 3:** Does rotating `client_secret` immediately invalidate all previously issued JWT access tokens?
 
-**Trả lời:** Không nhất thiết. Việc thu hồi access token còn tùy AS, cơ chế token, TTL và quy trình resource server kiểm tra trạng thái/denylist.
+**Answer:** Not necessarily. Access token revocation depends on the AS, token mechanism, TTL, and resource server state/denylist checks.
 
-**Câu hỏi 4:** Khi job không có người dùng đăng nhập, có cần ID token hoặc refresh token để gọi API không?
+**Question 4:** When a job has no logged-in human user, does it need an ID token or refresh token to call an API?
 
-**Trả lời:** Thông thường chỉ cần access token thông qua client credentials hoặc token exchange phù hợp. ID token phục vụ OIDC authentication của người dùng; refresh token nhìn chung không được cấp với client credentials grant.
+**Answer:** Typically only an access token obtained via client credentials or appropriate token exchange is needed. ID tokens serve OIDC user authentication; refresh tokens are generally not issued with the client credentials grant.
 
-## Tài liệu chuẩn tham khảo
+## Standards References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749), mục `4.4`: client credentials và refresh token.
-- [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền access token và xử lý lỗi.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749), section `4.4`: client credentials and refresh tokens.
+- [RFC 6750 — Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): transmitting access tokens and error handling.
 - [RFC 7523 — JWT Profile for OAuth 2.0 Client Authentication and Authorization Grants](https://www.rfc-editor.org/rfc/rfc7523): JWT assertions.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh opaque token và trạng thái `active`.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): đổi assertion/token qua STS.
-- [RFC 8705 — OAuth 2.0 mTLS](https://www.rfc-editor.org/rfc/rfc8705) và [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): yêu cầu token dành cho resource cụ thể.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), [RFC 9068 — JWT Access Token Profile](https://www.rfc-editor.org/rfc/rfc9068): kiểm tra JWT và access token đúng mục đích.
-- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) và [Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/): workload identity/token projection.
-- [SPIFFE — Overview](https://spiffe.io/docs/latest/spiffe-about/overview/): danh tính workload và SVID.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque tokens and `active` state.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): exchanging assertions/tokens via STS.
+- [RFC 8705 — OAuth 2.0 mTLS](https://www.rfc-editor.org/rfc/rfc8705) and [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): requesting tokens for specific resources.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725), [RFC 9068 — JWT Access Token Profile](https://www.rfc-editor.org/rfc/rfc9068): validating JWTs and purpose-specific access tokens.
+- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) and [Projected Volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/): workload identity/token projection.
+- [SPIFFE — Overview](https://spiffe.io/docs/latest/spiffe-about/overview/): workload identity and SVIDs.
 
-**Kết luận:** Service account là một cách biểu diễn **machine identity**, credential là bằng chứng để xác thực identity, còn **access token** là quyền truy cập được cấp cho API trong phạm vi và thời hạn xác định. Thiết kế an toàn yêu cầu tin đúng issuer/STS, xác minh audience và scope, bảo vệ credential, thu hồi quyền và quản lý toàn bộ vòng đời workload.
+**Conclusion:** A service account is one way to represent a **machine identity**, credentials are evidence to authenticate that identity, and an **access token** represents granted API access within a defined scope and timeframe. Secure design requires trusting the right issuer/STS, validating audience and scope, protecting credentials, revoking privileges, and managing the entire workload lifecycle.

@@ -1,57 +1,57 @@
-# Job scheduler
+# Job Scheduler
 
-Job scheduler là thành phần lập lịch, khởi chạy và theo dõi các tác vụ tự động theo thời gian, sự kiện hoặc điều kiện. Tác vụ có thể là cron job trên máy chủ, Kubernetes CronJob, cloud scheduler, workflow orchestration, batch processing hoặc enterprise job scheduler. Các job thường chạy với quyền đọc/ghi dữ liệu, gọi API, truy cập object storage, thực hiện backup, đồng bộ dữ liệu, tạo báo cáo hoặc triển khai công việc vận hành.
+A job scheduler is a component that schedules, launches, and tracks automated tasks based on time, events, or conditions. Tasks can be cron jobs on servers, Kubernetes CronJobs, cloud schedulers, workflow orchestrations, batch processing, or enterprise job schedulers. Jobs typically run with permissions to read/write data, call APIs, access object storage, perform backups, synchronize data, generate reports, or execute operational tasks.
 
-Trong quản lý admin và operations attack surface, job scheduler là một control plane có khả năng khởi chạy code tự động và lặp lại với identity được cấp. Một job bị sửa có thể thực thi lệnh ngoài dự kiến, đọc secret, truy cập mạng nội bộ, trích xuất dữ liệu hoặc gây tải định kỳ. Một scheduler bị chiếm quyền có thể tạo job mới, thay lịch, thay image/script, đổi service account hoặc chạy lại một tác vụ đã hoàn thành. Vì vậy, cần kiểm soát cả định nghĩa job, trigger, execution identity, artifact, runtime, network, secret, output và lịch sử thực thi.
+In managing the admin and operations attack surface, a job scheduler is a control plane capable of launching code automatically and repeatedly under granted identities. A modified job can execute unintended commands, read secrets, access internal networks, exfiltrate data, or generate recurring load. A compromised scheduler can create new jobs, alter schedules, swap images/scripts, change service accounts, or replay completed tasks. Therefore, job definitions, triggers, execution identities, artifacts, runtimes, networks, secrets, outputs, and execution histories must all be controlled.
 
-Mục tiêu là kiểm kê scheduler, job, workflow, trigger, owner, command/image, identity, secret reference, network path và execution history; giới hạn quyền tạo/sửa/chạy job; cô lập môi trường thực thi; bảo vệ artifact và input; kiểm soát retry/concurrency; và giám sát thay đổi. Inventory cần liên kết từng job với ứng dụng, environment, business purpose, schedule, execution identity, resource scope, dependencies, timeout, retry policy, data classification và bằng chứng xác minh.
+The goal is to inventory schedulers, jobs, workflows, triggers, owners, commands/images, identities, secret references, network paths, and execution histories; restrict permissions to create/edit/run jobs; isolate execution environments; protect artifacts and inputs; control retries/concurrency; and monitor changes. The inventory must link each job to its application, environment, business purpose, schedule, execution identity, resource scope, dependencies, timeouts, retry policies, data classification, and verification evidence.
 
-## 1. Job scheduler là gì?
+## 1. What is a job scheduler?
 
-Job scheduler nhận định nghĩa tác vụ và quyết định khi nào, ở đâu, bằng identity nào và với tham số nào tác vụ được chạy. Scheduler có thể chỉ kích hoạt một command hoặc điều phối workflow nhiều bước có dependency, retry, timeout và trạng thái.
+A job scheduler takes task definitions and decides when, where, under which identity, and with which parameters tasks execute. A scheduler may merely trigger a single command or orchestrate multi-step workflows with dependencies, retries, timeouts, and state.
 
-Các dạng phổ biến:
+Common forms:
 
-- **Time-based scheduler:** chạy theo lịch cố định hoặc biểu thức cron.
-- **Event-driven scheduler:** khởi chạy khi nhận event, message hoặc webhook.
-- **Queue-based worker:** lấy job từ queue và thực thi theo năng lực worker.
-- **Workflow orchestrator:** điều phối nhiều task, dependency, approval và retry.
-- **Kubernetes CronJob/Job:** tạo Pod để chạy tác vụ theo lịch hoặc một lần.
-- **Cloud scheduler:** gọi HTTP endpoint, function, container job hoặc workflow.
-- **OS scheduler:** cron, systemd timer hoặc Task Scheduler trên máy chủ.
-- **Enterprise scheduler:** quản lý batch job xuyên nhiều hệ thống và môi trường.
+- **Time-based schedulers:** run on fixed schedules or cron expressions.
+- **Event-driven schedulers:** launch upon receiving events, messages, or webhooks.
+- **Queue-based workers:** pull jobs from queues and execute based on worker capacity.
+- **Workflow orchestrators:** coordinate multiple tasks, dependencies, approvals, and retries.
+- **Kubernetes CronJobs/Jobs:** create Pods to run tasks on schedule or once.
+- **Cloud schedulers:** invoke HTTP endpoints, functions, container jobs, or workflows.
+- **OS schedulers:** cron, systemd timers, or Task Scheduler on servers.
+- **Enterprise schedulers:** manage batch jobs across multiple systems and environments.
 
-Một job có thể chạy dưới dạng process trên VM, container, function, Kubernetes Pod hoặc remote agent. Mỗi loại có cách quản lý identity, filesystem, network, secret và log khác nhau. Cần inventory theo cả scheduler và runtime thực tế.
+A job may run as a process on a VM, container, function, Kubernetes Pod, or remote agent. Each type manages identities, filesystems, networks, secrets, and logs differently. Inventory both the scheduler and the actual runtime.
 
-## 2. Job scheduler nằm ở đâu trong admin/operations attack surface?
+## 2. Where does a job scheduler sit in the admin/operations attack surface?
 
-Scheduler kết nối control plane, hệ thống nguồn, worker và các dịch vụ mà job sử dụng:
+A scheduler connects the control plane, source systems, workers, and services used by jobs:
 
-| Thành phần | Vai trò | Rủi ro cần xem xét |
+| Component | Role | Risks to consider |
 |---|---|---|
-| Scheduler control plane | Tạo/sửa/xóa job và lịch | Unauthorized job creation/change |
-| Job definition | Command, script, image, arguments và environment | Command injection, malicious code |
-| Trigger | Cron, event, webhook hoặc queue | Trigger spoofing, schedule abuse |
-| Execution agent/worker | Chạy tác vụ | Host/container compromise |
-| Service account/IAM role | Identity khi job truy cập tài nguyên | Overprivilege, credential reuse |
-| Secret manager | Cấp credential cho job | Secret exposure, rotation gap |
-| Artifact registry | Lưu image, package, script | Supply-chain compromise |
-| Input/data source | Cung cấp tham số và dữ liệu | Injection, poisoned message |
-| Output/storage | Lưu kết quả, log và file | Data leakage, unsafe output |
-| Network layer | Cho phép job kết nối dependency | Lateral movement, SSRF, egress abuse |
-| Retry/dead-letter system | Xử lý job lỗi | Retry storm, replay, duplicate effects |
-| Admin console/API | Quản trị và điều phối | Privileged access, audit gap |
+| Scheduler control plane | Create/edit/delete jobs and schedules | Unauthorized job creation/changes |
+| Job definition | Commands, scripts, images, arguments, and environment | Command injection, malicious code |
+| Trigger | Cron, event, webhook, or queue | Trigger spoofing, schedule abuse |
+| Execution agent/worker | Runs tasks | Host/container compromise |
+| Service account/IAM role | Identity when jobs access resources | Overprivilege, credential reuse |
+| Secret manager | Supplies credentials to jobs | Secret exposure, rotation gaps |
+| Artifact registry | Stores images, packages, scripts | Supply-chain compromise |
+| Input/data source | Supplies parameters and data | Injection, poisoned messages |
+| Output/storage | Stores results, logs, and files | Data leakage, unsafe output |
+| Network layer | Allows jobs to reach dependencies | Lateral movement, SSRF, egress abuse |
+| Retry/dead-letter system | Handles failed jobs | Retry storms, replays, duplicate effects |
+| Admin console/API | Administration and orchestration | Privileged access, audit gaps |
 
-Một job chạy mỗi đêm có thể có quyền truy cập nhiều database và bucket hơn một ứng dụng online. Nếu job definition hoặc scheduler identity bị compromise, attacker có thể khai thác quyền tự động đó mà không cần tương tác trực tiếp với người dùng.
+A nightly job may hold permissions to access more databases and buckets than an online application. If a job definition or scheduler identity is compromised, attackers can exploit those automated privileges without interacting directly with users.
 
-## 3. Control plane và execution plane
+## 3. Control plane and execution plane
 
-Nên phân biệt:
+Distinguish between:
 
-- **Control plane:** API/console quản lý scheduler, job definition, schedule, trigger, approval, identity mapping và policy.
-- **Execution plane:** agent, worker, Pod, container, VM hoặc function thực thi job và truy cập tài nguyên.
+- **Control plane:** APIs/consoles managing the scheduler, job definitions, schedules, triggers, approvals, identity mappings, and policies.
+- **Execution plane:** agents, workers, Pods, containers, VMs, or functions executing jobs and accessing resources.
 
-Control plane quyết định code và tham số nào được chạy; execution plane cung cấp quyền và network path để code hoạt động. Tách hai plane giúp hạn chế tác động khi một worker bị compromise hoặc một tài khoản chỉ cần xem trạng thái.
+The control plane determines which code and parameters run; the execution plane provides privileges and network paths for the code to operate. Separating the two planes limits impact when a worker is compromised or an account only needs to view status.
 
 ```mermaid
 flowchart TD
@@ -67,286 +67,286 @@ flowchart TD
     W --> L
 ```
 
-Không cấp quyền quản trị scheduler cho job runtime chỉ vì job cần đọc trạng thái của chính nó. Không dùng một execution identity có quyền sửa job definition hoặc tạo job khác nếu không có yêu cầu được phê duyệt.
+Do not grant scheduler admin privileges to a job runtime merely because the job needs to read its own status. Never give an execution identity permission to edit job definitions or spawn other jobs without an approved requirement.
 
-## 4. Job definition và command execution
+## 4. Job definitions and command execution
 
-Job definition có thể chứa command, script, container image, entrypoint, arguments, environment variable, working directory, resource limit và dependency. Đây là một đơn vị triển khai code và cần được quản lý tương tự ứng dụng.
+A job definition may contain commands, scripts, container images, entrypoints, arguments, environment variables, working directories, resource limits, and dependencies. It is a code deployment unit and must be managed like an application.
 
-Rà soát:
+Review:
 
-- Command/script được lấy từ source repository nào?
-- Ai có thể sửa definition hoặc tham số runtime?
-- Có shell invocation hoặc dynamic command construction không?
-- Image/package có được pin version hoặc digest không?
-- Environment có chứa secret hoặc dữ liệu nhạy cảm không?
-- Working directory và filesystem permission có giới hạn không?
-- Job có quyền chạy với user/root hoặc capability nào?
-- Definition có được review, test và version hóa không?
-- Có thể xác định commit/artifact đã tạo ra một lần execution không?
+- From which source repository are commands/scripts sourced?
+- Who can edit definitions or runtime parameters?
+- Are shell invocations or dynamic command constructions used?
+- Are images/packages pinned by version or digest?
+- Does the environment contain secrets or sensitive data?
+- Are working directories and filesystem permissions restricted?
+- With which user/root privileges or capabilities does the job run?
+- Are definitions reviewed, tested, and versioned?
+- Can each execution be traced back to the commit/artifact that produced it?
 
-Không cho phép user nhập command tùy ý nếu chức năng chỉ cần chọn một loại tác vụ. Dùng job template có tham số được validate, allowlist command/action và giới hạn execution identity.
+Never allow users to enter arbitrary commands if the feature only needs to select a task type. Use job templates with validated parameters, allowlisted commands/actions, and bounded execution identities.
 
-## 5. Command injection và tham số đầu vào
+## 5. Command injection and input parameters
 
-Job có thể nhận input từ API, event, queue, database, file hoặc người vận hành. Nếu input được ghép vào shell command, SQL, script expression hoặc template, dữ liệu có thể thay đổi cấu trúc lệnh.
+Jobs may accept inputs from APIs, events, queues, databases, files, or operators. If inputs are concatenated into shell commands, SQL, script expressions, or templates, data can alter command structure.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Nối tên file hoặc path vào shell command.
-- Ghép tenant ID, report name hoặc date range vào SQL string.
-- Dùng shell expansion hoặc eval với giá trị từ queue.
-- Tạo URL hoặc command-line option từ input không được kiểm tra.
-- Dùng template engine có khả năng thực thi expression.
-- Truyền dữ liệu không tin cậy vào script interpreter.
+- Concatenating filenames or paths into shell commands.
+- Interpolating tenant IDs, report names, or date ranges into SQL strings.
+- Using shell expansion or `eval` with queue-supplied values.
+- Constructing URLs or command-line options from unvalidated inputs.
+- Using template engines capable of executing expressions.
+- Passing untrusted data into script interpreters.
 
-Biện pháp:
+Measures:
 
-- Ưu tiên API/library và argument array thay vì shell string.
-- Validate type, length, range, enum và format theo schema.
-- Dùng allowlist cho command, subcommand, file path và destination.
-- Không gọi eval hoặc dynamic code execution với input.
-- Dùng parameterized query cho database.
-- Canonicalize path và kiểm tra path traversal.
-- Không để input điều khiển executable hoặc interpreter.
-- Tách data khỏi command và không serialize input vào shell script.
+- Prefer APIs/libraries and argument arrays over shell strings.
+- Validate types, lengths, ranges, enums, and formats against schemas.
+- Enforce allowlists for commands, subcommands, file paths, and destinations.
+- Never invoke `eval` or dynamic code execution on inputs.
+- Use parameterized queries for databases.
+- Canonicalize paths and check for path traversal.
+- Prevent inputs from controlling executables or interpreters.
+- Separate data from commands and never serialize inputs into shell scripts.
 
-Nếu cần shell, truyền tham số riêng biệt và dùng quoting phù hợp với shell cụ thể; kiểm thử cả ký tự đặc biệt và encoding. Không giả định escape một chuỗi là an toàn trong mọi context.
+If a shell is unavoidable, pass parameters separately and apply shell-specific quoting; test special characters and encodings. Never assume escaping a string is safe across all contexts.
 
-## 6. Trigger, schedule và event source
+## 6. Triggers, schedules, and event sources
 
-Job có thể được kích hoạt bởi cron expression, timer, message, webhook, file arrival, database event hoặc thao tác thủ công. Mỗi trigger có thể tạo đường thực thi mới.
+Jobs can be triggered by cron expressions, timers, messages, webhooks, file arrivals, database events, or manual actions. Each trigger can introduce a new execution path.
 
-Rà soát:
+Review:
 
-- Trigger nào có thể khởi chạy job?
-- Ai có quyền tạo hoặc thay đổi trigger?
-- Event producer có được xác thực không?
-- Webhook trigger có signature và replay protection không?
-- Queue trigger có thể nhận message giả hoặc độc hại không?
-- File trigger có kiểm tra nguồn, path và loại file không?
-- Manual run có yêu cầu role/approval không?
-- Trigger có thể chạy dồn dập hoặc tạo vòng lặp không?
-- Job có thể bị kích hoạt đồng thời bởi nhiều trigger không?
+- Which triggers can launch the job?
+- Who can create or modify triggers?
+- Are event producers authenticated?
+- Do webhook triggers enforce signatures and replay protection?
+- Can queue triggers receive spoofed or malicious messages?
+- Do file triggers validate sources, paths, and file types?
+- Do manual runs require roles/approvals?
+- Can triggers fire rapidly or form loops?
+- Can a job be triggered concurrently by multiple triggers?
 
-Không xem event nội bộ là đáng tin tuyệt đối. Xác thực producer, schema, event identity và quyền trên resource trước khi thực hiện side effect.
+Never treat internal events as unconditionally trusted. Verify producer, schema, event identity, and resource permissions before executing side effects.
 
-## 7. Cron expression, timezone và daylight saving time
+## 7. Cron expressions, timezones, and daylight saving time
 
-Schedule dựa trên thời gian có thể sai lệch khi timezone, daylight saving time (DST), đồng hồ hệ thống hoặc cấu hình lịch thay đổi.
+Time-based schedules can drift or misbehave when timezones, daylight saving time (DST), system clocks, or schedule configs change.
 
-Các câu hỏi:
+Questions:
 
-- Schedule dùng UTC hay timezone địa phương?
-- DST có thể làm một giờ bị bỏ qua hoặc chạy hai lần không?
-- Khi scheduler downtime, job bị miss có được catch up không?
-- Cron expression có bị hiểu khác nhau giữa provider và runtime không?
-- Có schedule trùng nhau giữa các environment không?
-- Lịch có được review khi đổi timezone hoặc region không?
-- Thời gian chạy có thể ảnh hưởng đến backup, settlement hoặc batch window không?
+- Do schedules use UTC or local timezones?
+- Could DST cause an hour to be skipped or executed twice?
+- During scheduler downtime, are missed jobs caught up?
+- Are cron expressions interpreted differently across providers and runtimes?
+- Do schedules collide across environments?
+- Are schedules reviewed when changing timezones or regions?
+- Could run times impact backups, settlements, or batch windows?
 
-Ưu tiên UTC cho job hạ tầng và đồng bộ dữ liệu nếu nghiệp vụ cho phép. Nếu lịch gắn với giờ địa phương, ghi rõ timezone và định nghĩa hành vi DST. Kiểm thử các mốc chuyển giờ và tránh giả định một cron expression có semantics giống nhau trên mọi scheduler.
+Prefer UTC for infrastructure and data-sync jobs where business logic permits. If schedules tie to local time, state the timezone explicitly and define DST behavior. Test clock transitions and avoid assuming identical cron semantics across all schedulers.
 
-## 8. Retry, backoff và misfire handling
+## 8. Retries, backoff, and misfire handling
 
-Retry giúp job phục hồi khi dependency tạm thời lỗi. Tuy nhiên, retry không giới hạn hoặc catch-up quá nhiều job bị miss có thể tạo tải đột biến và lặp lại side effect.
+Retries help jobs recover from transient dependency failures. However, unlimited retries or catching up too many missed runs can create load spikes and repeat side effects.
 
-Policy nên xác định:
+Policies should define:
 
-- Số lần retry tối đa.
-- Exponential backoff và jitter.
-- Lỗi nào được retry và lỗi nào cần dừng.
-- Thời hạn tối đa của job và tổng thời gian retry.
-- Cách xử lý job bị miss khi scheduler downtime.
-- Có catch up tất cả lần chạy bị bỏ lỡ hay chỉ chạy một lần mới nhất?
-- Dead-letter queue hoặc failed state có owner xử lý không?
-- Manual retry có audit và authorization không?
+- Maximum retry attempts.
+- Exponential backoff and jitter.
+- Which errors are retryable vs. terminal.
+- Maximum job duration and total retry window.
+- Handling of missed runs during scheduler downtime.
+- Whether to catch up all missed runs or execute only the latest one.
+- Whether dead-letter queues or failed states have an accountable owner.
+- Whether manual retries require auditing and authorization.
 
-Không retry vô hạn hoặc retry ngay lập tức theo vòng lặp. Một job lỗi có thể tạo tải lớn lên database, API hoặc queue; cần circuit breaker, quota và alert.
+Never retry indefinitely or in tight loops. Failing jobs can hammer databases, APIs, or queues; enforce circuit breakers, quotas, and alerts.
 
-## 9. Idempotency, duplicate execution và side effects
+## 9. Idempotency, duplicate execution, and side effects
 
-Job có thể chạy hai lần do scheduler failover, worker timeout, ack bị mất hoặc operator bấm run lại. Nếu tác vụ không idempotent, duplicate execution có thể tạo thanh toán trùng, gửi email lặp, ghi dữ liệu nhiều lần hoặc xóa nhầm tài nguyên.
+Jobs can run twice due to scheduler failovers, worker timeouts, lost acks, or operators clicking run again. If a task is not idempotent, duplicate execution can issue duplicate payments, send repeated emails, write duplicate records, or delete the wrong resources.
 
-Thiết kế:
+Design:
 
-- Gán execution ID ổn định cho mỗi lần chạy logic.
-- Dùng idempotency key cho side effect như payment, provisioning hoặc external API.
-- Dùng transaction, unique constraint hoặc deduplication record khi phù hợp.
-- Phân biệt job ID, schedule occurrence ID và attempt ID.
-- Ghi trạng thái trước/sau từng bước quan trọng.
-- Có lock/lease để ngăn execution đồng thời khi cần.
-- Xác định rõ job có thể chạy lại từ đầu hay resume từ checkpoint.
-- Manual rerun phải hiển thị tác động và yêu cầu xác nhận phù hợp.
+- Assign a stable execution ID to each logical run.
+- Use idempotency keys for side effects such as payments, provisioning, or external APIs.
+- Use transactions, unique constraints, or deduplication records where appropriate.
+- Distinguish job ID, schedule occurrence ID, and attempt ID.
+- Record before/after state for critical steps.
+- Use locks/leases to prevent concurrent execution when needed.
+- Define explicitly whether jobs restart from the beginning or resume from checkpoints.
+- Manual reruns must display impact and require appropriate confirmation.
 
-Không giả định scheduler bảo đảm exactly-once. Phần lớn hệ thống cần thiết kế cho at-least-once hoặc execution có thể lặp; idempotency phải được thực hiện ở tầng nghiệp vụ.
+Do not assume schedulers guarantee exactly-once delivery. Most systems must be designed for at-least-once or potentially repeated execution; idempotency must be implemented at the business logic layer.
 
-## 10. Concurrency, overlap và distributed lock
+## 10. Concurrency, overlap, and distributed locks
 
-Một schedule mới có thể kích hoạt trong khi lần chạy trước chưa hoàn tất. Nhiều worker hoặc scheduler replica cũng có thể tranh chấp cùng một job.
+A new schedule occurrence may fire before the previous run finishes. Multiple workers or scheduler replicas may also contend for the same job.
 
-Các lựa chọn:
+Options:
 
-- **Allow overlap:** cho phép nhiều execution đồng thời khi tác vụ độc lập.
-- **Forbid overlap:** bỏ qua lần chạy mới nếu job cũ còn chạy.
-- **Replace/cancel:** dừng lần chạy cũ trước khi bắt đầu lần mới, nếu thao tác an toàn.
-- **Queue:** xếp các lần chạy vào hàng đợi.
-- **Distributed lock/lease:** chỉ một worker giữ quyền thực thi trong thời gian xác định.
+- **Allow overlap:** permit concurrent executions when tasks are independent.
+- **Forbid overlap:** skip new runs while an older job is still running.
+- **Replace/cancel:** stop the old run before starting the new one, if safe.
+- **Queue:** enqueue runs sequentially.
+- **Distributed lock/lease:** allow only one worker to hold execution rights for a defined period.
 
-Rà soát:
+Review:
 
-- Có giới hạn concurrency toàn hệ thống, theo job và theo tenant không?
-- Lock có TTL, renewal và fencing token phù hợp không?
-- Worker chết có giải phóng lock không?
-- Lock expiry có thể khiến hai worker cùng chạy không?
-- Job có thể ghi đè output của lần chạy khác không?
-- Tài nguyên dùng chung có transaction hoặc compare-and-swap không?
+- Are concurrency limits set system-wide, per job, and per tenant?
+- Do locks have appropriate TTLs, renewals, and fencing tokens?
+- Does a dead worker release its lock?
+- Could lock expiry let two workers run simultaneously?
+- Could jobs overwrite outputs from other runs?
+- Do shared resources use transactions or compare-and-swap?
 
-Không dùng lock đơn giản không có lease/ownership check cho tác vụ phân tán. Cần xử lý worker pause, network partition và lock hết hạn trong lúc tác vụ vẫn đang chạy.
+Do not use simple locks lacking lease/ownership checks for distributed tasks. Handle worker pauses, network partitions, and lock expirations while a task is still running.
 
-## 11. Execution identity và least privilege
+## 11. Execution identity and least privilege
 
-Mỗi job nên chạy với identity riêng hoặc identity theo nhóm tác vụ có cùng mức tin cậy. Identity đó quyết định job có thể đọc dữ liệu, gọi API, truy cập storage hoặc thay đổi hạ tầng nào.
+Each job should run under its own identity or an identity scoped to tasks sharing the same trust level. That identity determines which data the job can read, APIs it can call, storage it can access, or infrastructure it can alter.
 
-Nguyên tắc:
+Principles:
 
-- Tách execution identity khỏi scheduler administrator.
-- Dùng service account, workload identity hoặc IAM role ngắn hạn khi hỗ trợ.
-- Cấp quyền chỉ trên resource cần thiết và trong thời gian cần thiết.
-- Tách quyền read, write, delete, deploy, export và administrative action.
-- Không dùng tài khoản cá nhân hoặc shared admin account cho job định kỳ.
-- Không chạy mọi job bằng cùng một role có quyền toàn hệ thống.
-- Hạn chế quyền assume-role hoặc impersonate identity khác.
-- Review service account và role binding định kỳ.
-- Thu hồi identity của job đã retired.
+- Separate execution identities from scheduler administrators.
+- Use dedicated service accounts, workload identities, or short-lived IAM roles where supported.
+- Grant permissions strictly on needed resources for needed durations.
+- Separate read, write, delete, deploy, export, and administrative actions.
+- Never use personal accounts or shared admin accounts for recurring jobs.
+- Never run all jobs under one system-wide privileged role.
+- Restrict permissions to assume roles or impersonate other identities.
+- Periodically review service accounts and role bindings.
+- Revoke identities of retired jobs.
 
-Job backup có thể cần quyền đọc database và ghi backup bucket nhưng không cần quyền xóa database. Job report có thể cần read-only dataset và không cần quyền quản trị scheduler.
+A backup job may need database read access and backup bucket write access without permission to delete the database. A reporting job may need a read-only dataset without scheduler admin rights.
 
-## 12. Secret và credential trong job
+## 12. Secrets and credentials in jobs
 
-Job thường cần API token, database credential, certificate, cloud role hoặc SSH key. Credential có thể bị lộ qua job definition, environment, command-line argument, log, artifact hoặc output.
+Jobs often require API tokens, database credentials, certificates, cloud roles, or SSH keys. Credentials can leak via job definitions, environments, command-line arguments, logs, artifacts, or outputs.
 
-Biện pháp:
+Measures:
 
-- Lưu secret trong secret manager/vault.
-- Cấp secret vào runtime qua identity ngắn hạn hoặc mount được kiểm soát.
-- Tách secret theo job, environment và mục đích.
-- Không đặt secret trong command line, URL, source code hoặc container image.
-- Không log toàn bộ environment hoặc command có credential.
-- Giới hạn worker chỉ đọc secret cần thiết.
-- Rotation và revoke phải có quy trình cập nhật job.
-- Không ghi secret vào retry payload hoặc dead-letter message.
-- Quét repository, pipeline log và artifact để tìm secret exposure.
+- Store secrets in a secret manager/vault.
+- Deliver secrets at runtime via short-lived identities or controlled mounts.
+- Separate secrets by job, environment, and purpose.
+- Never place secrets in command lines, URLs, source code, or container images.
+- Never log full environments or credential-bearing commands.
+- Restrict workers to reading only required secrets.
+- Rotation and revocation must include job update procedures.
+- Never write secrets into retry payloads or dead-letter messages.
+- Scan repositories, pipeline logs, and artifacts for secret exposure.
 
-Nếu job cần credential lâu dài do giới hạn hệ thống, dùng secret riêng, scope hẹp, owner rõ và ngày rotation. Không tái sử dụng credential của operator hoặc ứng dụng online.
+If a job requires long-lived credentials due to system limits, use a dedicated, narrowly scoped secret with a clear owner and rotation date. Never reuse operator or online application credentials.
 
-## 13. Execution isolation và sandbox
+## 13. Execution isolation and sandboxing
 
-Job nên được thực thi trong môi trường có giới hạn để code của một tác vụ không thể truy cập tùy ý host hoặc job khác.
+Jobs should execute in bounded environments so one task's code cannot arbitrarily access the host or other jobs.
 
-Rà soát:
+Review:
 
-- Job chạy trong process, container, VM hay function?
-- Có chạy bằng root hoặc privileged mode không?
-- Filesystem có read-only ở nơi phù hợp không?
-- Có giới hạn Linux capabilities, seccomp, AppArmor/SELinux hoặc sandbox tương đương không?
-- Có giới hạn CPU, memory, process count, file descriptor và disk không?
-- Có thể truy cập host filesystem, container runtime socket hoặc node credential không?
-- Temporary directory có permission và cleanup phù hợp không?
-- Worker có được tái sử dụng giữa tenant hoặc trust domain khác nhau không?
+- Does the job run in a process, container, VM, or function?
+- Does it run as root or in privileged mode?
+- Is the filesystem read-only where appropriate?
+- Are Linux capabilities, seccomp, AppArmor/SELinux, or equivalent sandboxes enforced?
+- Are CPU, memory, process count, file descriptor, and disk limits set?
+- Can it access the host filesystem, container runtime socket, or node credentials?
+- Do temporary directories have proper permissions and cleanup?
+- Are workers reused across different tenants or trust domains?
 
-Ưu tiên execution environment ephemeral cho job không tin cậy hoặc job có nhiều tenant. Không mount Docker/container runtime socket vào job thông thường; không cấp hostPath hoặc host network nếu không có lý do được phê duyệt.
+Prefer ephemeral execution environments for untrusted or multi-tenant jobs. Never mount Docker/container runtime sockets into ordinary jobs; never grant `hostPath` or host networking without an approved justification.
 
-## 14. Container image, package và script supply chain
+## 14. Container image, package, and script supply chain
 
-Job thường thực thi image, package hoặc script được tải từ registry/repository. Nếu artifact bị thay đổi, scheduler có thể tự động chạy code độc hại theo lịch.
+Jobs typically execute images, packages, or scripts pulled from registries/repositories. If artifacts are tampered with, the scheduler may automatically execute malicious code on schedule.
 
-Kiểm soát:
+Controls:
 
-- Dùng registry/repository được phê duyệt.
-- Pin image bằng digest hoặc artifact version bất biến khi phù hợp.
-- Verify signature, provenance và build source nếu hệ sinh thái hỗ trợ.
-- Quét dependency và image trước khi deploy.
-- Hạn chế quyền push/tag/delete artifact production.
-- Không tải script từ URL không kiểm soát tại runtime.
-- Không dùng latest tag cho job quan trọng.
-- Review dependency update và lockfile.
-- Ghi lại artifact digest/commit cho từng execution.
-- Có quy trình revoke artifact và rebuild worker khi compromise.
+- Use approved registries/repositories.
+- Pin images by digest or immutable artifact versions where appropriate.
+- Verify signatures, provenance, and build sources if supported by the ecosystem.
+- Scan dependencies and images prior to deployment.
+- Restrict push/tag/delete permissions on production artifacts.
+- Never download scripts from uncontrolled URLs at runtime.
+- Never use `latest` tags for critical jobs.
+- Review dependency updates and lockfiles.
+- Record artifact digests/commits for every execution.
+- Maintain procedures to revoke artifacts and rebuild workers upon compromise.
 
-Một job chạy hàng ngày có thể tiếp tục sử dụng image cũ chứa lỗ hổng. Inventory cần ghi version/digest và trạng thái hỗ trợ của runtime.
+A daily job may keep running an outdated image containing vulnerabilities. Inventories must track runtime versions/digests and support status.
 
-## 15. Network access, egress và SSRF
+## 15. Network access, egress, and SSRF
 
-Job có thể cần gọi API hoặc storage bên ngoài. Nếu script hoặc tham số cho phép URL tùy ý, worker có thể bị lợi dụng để truy cập internal service, cloud metadata hoặc management endpoint.
+Jobs may need to call external APIs or storage. If scripts or parameters permit arbitrary URLs, workers can be abused to access internal services, cloud metadata, or management endpoints.
 
-Rà soát:
+Review:
 
-- Job có network access đến subnet, VPC/VNet hoặc cluster nào?
-- Egress có bị giới hạn theo hostname, IP, port hoặc proxy không?
-- Có thể truy cập metadata endpoint không?
-- Có thể truy cập Kubernetes API, node management, database admin hoặc internal dashboard không?
-- URL từ input có được parse, resolve và validate không?
-- Redirect có bị tắt hoặc validate lại không?
-- DNS rebinding có được xét đến không?
-- Network policy có tách worker theo trust level không?
-- Flow log có ghi nhận destination bất thường không?
+- Which subnets, VPCs/VNets, or clusters can the job reach?
+- Is egress restricted by hostname, IP, port, or proxy?
+- Can it reach metadata endpoints?
+- Can it reach the Kubernetes API, node management, database admin, or internal dashboards?
+- Are input URLs parsed, resolved, and validated?
+- Are redirects disabled or re-validated?
+- Is DNS rebinding accounted for?
+- Do network policies isolate workers by trust level?
+- Do flow logs capture anomalous destinations?
 
-Áp dụng default-deny egress khi phù hợp. Job cần truy cập Internet không đồng nghĩa cần truy cập mạng quản trị nội bộ. Nếu job fetch URL từ user input, áp dụng SSRF protection ở application và network layer.
+Enforce default-deny egress where appropriate. A job needing Internet access does not automatically need access to internal management networks. If jobs fetch user-supplied URLs, enforce SSRF protections at both application and network layers.
 
-## 16. Input file, path và archive handling
+## 16. Input files, paths, and archive handling
 
-Batch job thường xử lý CSV, ZIP, XML, JSON, PDF hoặc file do user/đối tác tải lên. File có thể chứa path traversal, archive bomb, malformed document hoặc payload kích hoạt parser vulnerability.
+Batch jobs often process CSV, ZIP, XML, JSON, PDF, or user/partner-uploaded files. Files can contain path traversal, archive bombs, malformed documents, or payloads triggering parser vulnerabilities.
 
-Biện pháp:
+Measures:
 
-- Xác minh nguồn, content type và file signature; không tin extension.
-- Giới hạn file size, record count, archive expansion ratio và nesting depth.
-- Giải nén vào thư mục riêng, không cho path thoát khỏi working directory.
-- Không ghi đè file hệ thống hoặc file của job khác.
-- Chạy parser trong sandbox với resource limit.
-- Cập nhật thư viện xử lý file.
-- Quét malware khi phù hợp với threat model.
-- Tách file input khỏi executable/script path.
-- Xóa file tạm theo retention và bảo vệ output.
+- Verify source, content type, and file signatures; never trust extensions.
+- Limit file sizes, record counts, archive expansion ratios, and nesting depths.
+- Extract into isolated directories, preventing paths from escaping the working directory.
+- Never overwrite system files or another job's files.
+- Run parsers inside sandboxes with resource limits.
+- Keep file-processing libraries updated.
+- Scan for malware when aligned with the threat model.
+- Separate input files from executable/script paths.
+- Delete temporary files per retention and protect outputs.
 
-Không xử lý file upload bằng quyền root hoặc mount toàn bộ filesystem. Job nên chỉ đọc vùng input và ghi vùng output được cấp.
+Never process uploaded files as root or mount the entire filesystem. Jobs should only read designated input areas and write designated output areas.
 
-## 17. Scheduler API và quyền tạo job
+## 17. Scheduler APIs and job-creation permissions
 
-Scheduler API/console có thể tạo, sửa, pause, resume, trigger hoặc xóa job. Một principal có quyền tạo job tùy ý thường có thể thực thi code với identity của worker.
+Scheduler APIs/consoles can create, edit, pause, resume, trigger, or delete jobs. A principal able to create arbitrary jobs can often execute code under the worker's identity.
 
-Rà soát:
+Review:
 
-- Ai có quyền create/update/delete job?
-- Ai có thể sửa command, image, schedule, environment hoặc service account?
-- Ai có thể manual trigger hoặc replay job?
-- API token có scope project/namespace/job cụ thể không?
-- Có approval cho job production hoặc destructive action không?
-- Có giới hạn loại runtime/image/command được phép không?
-- Có thể tạo job mới để impersonate service account khác không?
-- Có audit cho thay đổi và thao tác run không?
+- Who can create/update/delete jobs?
+- Who can alter commands, images, schedules, environments, or service accounts?
+- Who can manually trigger or replay jobs?
+- Are API tokens scoped to specific projects/namespaces/jobs?
+- Are approvals required for production or destructive jobs?
+- Are permitted runtime/image/command types restricted?
+- Can new jobs be created to impersonate other service accounts?
+- Are changes and run operations audited?
 
-Không cấp quyền sửa schedule đồng nghĩa quyền sửa code nếu hệ thống có thể tách hai quyền đó. Tách operator chỉ được pause/resume khỏi author có thể thay definition và admin quản lý worker.
+Do not equate permission to adjust a schedule with permission to alter code if the system can separate them. Separate operators who only pause/resume from authors who change definitions and admins who manage workers.
 
-## 18. Kubernetes Job và CronJob security
+## 18. Kubernetes Job and CronJob security
 
-Kubernetes Job/CronJob tạo Pod để thực thi tác vụ. Quyền tạo hoặc sửa CronJob có thể dẫn đến thực thi code trong namespace và với service account được chọn.
+Kubernetes Jobs/CronJobs spawn Pods to run tasks. Permission to create or edit a CronJob can lead to code execution within that namespace and under the chosen ServiceAccount.
 
-Rà soát:
+Review:
 
-- Namespace và service account nào được dùng?
-- Pod template có image pin bằng digest không?
-- SecurityContext có runAsNonRoot, readOnlyRootFilesystem và drop capabilities phù hợp không?
-- Có privileged mode, hostNetwork, hostPID, hostIPC hoặc hostPath không?
-- Service account token có cần thiết không; có thể tắt automount không?
-- Resource requests/limits, activeDeadlineSeconds và backoffLimit có phù hợp không?
-- ConcurrencyPolicy, startingDeadlineSeconds và successful/failed history limit có được cấu hình?
-- Pod có network policy và egress restriction không?
-- Ai có quyền create/update CronJob, Job, Pod và pods/exec?
-- Admission policy có kiểm tra workload template không?
+- Which namespace and service account are used?
+- Does the Pod template pin images by digest?
+- Does `securityContext` enforce `runAsNonRoot`, `readOnlyRootFilesystem`, and capability drops?
+- Are privileged mode, `hostNetwork`, `hostPID`, `hostIPC`, or `hostPath` enabled?
+- Is the service account token needed; can automounting be disabled?
+- Are resource requests/limits, `activeDeadlineSeconds`, and `backoffLimit` appropriate?
+- Are `concurrencyPolicy`, `startingDeadlineSeconds`, and success/failed history limits configured?
+- Does the Pod have network policies and egress restrictions?
+- Who can create/update CronJobs, Jobs, Pods, and `pods/exec`?
+- Do admission policies validate workload templates?
 
-Ví dụ cấu hình tối thiểu mang tính minh họa:
+Illustrative minimal configuration example:
 
 ```yaml
 apiVersion: batch/v1
@@ -388,184 +388,184 @@ spec:
                   memory: "512Mi"
 ```
 
-Manifest chỉ là ví dụ. Cần kiểm tra trường hỗ trợ theo phiên bản Kubernetes và policy cluster; image, namespace, service account, schedule và resource limit phải phù hợp môi trường thực tế.
+This manifest is illustrative only. Verify supported fields against the Kubernetes version and cluster policies; images, namespaces, service accounts, schedules, and resource limits must fit the live environment.
 
-## 19. Cloud scheduler và managed job service
+## 19. Cloud schedulers and managed job services
 
-Cloud provider có thể cung cấp scheduler, batch service, function, container task hoặc workflow orchestration. Provider quản lý hạ tầng nền tảng nhưng khách hàng vẫn phải kiểm soát IAM, target, network, payload, secret và log.
+Cloud providers offer schedulers, batch services, functions, container tasks, or workflow orchestration. Providers manage underlying infrastructure, while customers remain responsible for IAM, targets, networks, payloads, secrets, and logs.
 
-Rà soát:
+Review:
 
-- Scheduler rule có thể gọi service/function/job nào?
-- IAM role của scheduler có thể invoke resource ngoài scope không?
-- Execution role của target có quyền gì?
-- Event payload có thể chứa input do user kiểm soát không?
-- Dead-letter queue và retry policy có được cấu hình?
-- Cross-account target hoặc event bus có được phép không?
-- Network/VPC connector có mở rộng reachability không?
-- Cloud audit log có ghi create/update/disable/run không?
-- Encryption và retention cho payload/output có phù hợp không?
-- Service-linked role có quyền vượt nhu cầu không?
+- Which services/functions/jobs can scheduler rules invoke?
+- Can the scheduler's IAM role invoke out-of-scope resources?
+- What permissions do target execution roles hold?
+- Can event payloads contain user-controlled inputs?
+- Are dead-letter queues and retry policies configured?
+- Are cross-account targets or event buses permitted?
+- Do network/VPC connectors expand reachability?
+- Do cloud audit logs record create/update/disable/run events?
+- Are payload/output encryption and retention appropriate?
+- Do service-linked roles hold permissions exceeding need?
 
-Không giả định managed service tự động giới hạn target hoặc execution role. Xác minh policy thực tế, account boundary và resource policy của từng target.
+Never assume managed services automatically constrain targets or execution roles. Verify actual policies, account boundaries, and resource policies on each target.
 
-## 20. Job dependencies và workflow orchestration
+## 20. Job dependencies and workflow orchestration
 
-Workflow nhiều bước có thể gồm task đọc dữ liệu, transform, export, upload và notify. Một bước bị compromise có thể làm sai dữ liệu hoặc truyền dữ liệu sang bước tiếp theo.
+Multi-step workflows may include tasks to read data, transform, export, upload, and notify. One compromised step can corrupt data or pass poisoned data to the next step.
 
-Rà soát:
+Review:
 
-- Dependency graph và thứ tự thực thi có được kiểm soát?
-- Mỗi task có identity riêng hay workflow dùng một role chung?
-- Output của task trước có được validate trước khi task sau sử dụng?
-- Retry của một bước có lặp side effect của bước khác không?
-- Có thể skip hoặc manually override một bước không?
-- Approval gate có thể bị bypass bởi identity nào?
-- Artifact hoặc intermediate file có được bảo vệ?
-- Workflow có timeout và compensation/rollback?
-- Secret có được truyền qua state payload hoặc execution history không?
+- Are the dependency graph and execution order controlled?
+- Does each task have its own identity or does the workflow share one role?
+- Are outputs from prior steps validated before subsequent steps consume them?
+- Can retrying one step repeat side effects in another?
+- Can steps be skipped or manually overridden?
+- Which identities can bypass approval gates?
+- Are intermediate artifacts or files protected?
+- Does the workflow enforce timeouts and compensation/rollback?
+- Are secrets passed through state payloads or execution histories?
 
-Tách task theo quyền khi có thể. Không truyền credential qua workflow state hoặc output; dùng secret reference và identity federation. Validate output ở mỗi trust boundary.
+Separate tasks by privilege where possible. Never pass credentials through workflow state or outputs; use secret references and identity federation. Validate outputs at every trust boundary.
 
-## 21. Data access, export và destructive job
+## 21. Data access, exports, and destructive jobs
 
-Job có thể đọc hoặc thay đổi lượng lớn dữ liệu trong một lần chạy. Các job export, purge, migration, retention cleanup hoặc reconciliation cần được phân loại rủi ro cao.
+Jobs can read or modify massive datasets in a single run. Export, purge, migration, retention cleanup, or reconciliation jobs must be classified as high risk.
 
-Kiểm soát:
+Controls:
 
-- Xác định dataset, tenant và resource scope.
-- Tách read-only khỏi write/delete role.
-- Giới hạn batch size, row count và output destination.
-- Yêu cầu approval cho destructive hoặc bulk export.
-- Có dry-run và preview khi phù hợp.
-- Dùng checkpoint, transaction hoặc rollback strategy.
-- Ghi audit actor, job version, input scope và số lượng record.
-- Bảo vệ output bucket/file và đặt retention.
-- Xác minh quyền xóa theo policy và retention/legal hold.
+- Define dataset, tenant, and resource scope.
+- Separate read-only roles from write/delete roles.
+- Limit batch sizes, row counts, and output destinations.
+- Require approval for destructive or bulk export jobs.
+- Provide dry-runs and previews where appropriate.
+- Use checkpoints, transactions, or rollback strategies.
+- Audit actor, job version, input scope, and record counts.
+- Protect output buckets/files and set retention.
+- Verify deletion rights against policies and retention/legal holds.
 
-Không cấp quyền xóa toàn bộ bucket hoặc database cho job chỉ cần xử lý một partition. Tác vụ cleanup phải có allowlist resource, điều kiện bảo vệ và khả năng dừng.
+Never grant bucket-wide or database-wide delete permissions to a job that only cleans one partition. Cleanup tasks require resource allowlists, safeguards, and kill/stop controls.
 
-## 22. Environment separation và promotion
+## 22. Environment separation and promotion
 
-Job dev, staging và production có thể dùng cùng code nhưng khác data, credential, schedule và execution role.
+Dev, staging, and production jobs may run identical code while differing in data, credentials, schedules, and execution roles.
 
-Rà soát:
+Review:
 
-- Production job có chạy từ artifact đã promote qua staging không?
-- Dev identity có thể trigger hoặc sửa production job không?
-- Secret và service account có tách theo environment không?
-- Job test có thể truy cập production database hoặc bucket không?
-- Schedule có bị bật nhầm khi deploy staging không?
-- Output và queue có tách môi trường không?
-- Có quy trình promotion và rollback không?
+- Do production jobs run artifacts promoted from staging?
+- Can dev identities trigger or modify production jobs?
+- Are secrets and service accounts separated by environment?
+- Can test jobs reach production databases or buckets?
+- Are schedules accidentally enabled when deploying staging?
+- Are outputs and queues separated by environment?
+- Are promotion and rollback procedures defined?
 
-Không dựa vào biến tên môi trường để giới hạn quyền. Dùng account/project/namespace, IAM policy và network segmentation riêng khi phù hợp.
+Do not rely on environment name variables to enforce permissions. Use separate accounts/projects/namespaces, IAM policies, and network segmentation where appropriate.
 
-## 23. Logging, output và sensitive data
+## 23. Logging, outputs, and sensitive data
 
-Job có thể ghi log command, arguments, environment, input file, query result, exception và output. Những dữ liệu này có thể chứa secret hoặc thông tin nghiệp vụ nhạy cảm.
+Jobs may log commands, arguments, environments, input files, query results, exceptions, and outputs. This data can contain secrets or sensitive business details.
 
-Nên ghi:
+Record:
 
-- Job ID, definition version, schedule occurrence và execution ID.
-- Actor/trigger source và execution identity.
-- Start/end time, duration, status và attempt count.
-- Artifact digest, worker/node và environment.
-- Dependency status và error category.
-- Resource usage, timeout và retry.
-- Output reference và record count.
-- Manual run, cancel, pause và override.
+- Job ID, definition version, schedule occurrence, and execution ID.
+- Actor/trigger source and execution identity.
+- Start/end times, duration, status, and attempt count.
+- Artifact digest, worker/node, and environment.
+- Dependency status and error category.
+- Resource usage, timeouts, and retries.
+- Output reference and record count.
+- Manual runs, cancellations, pauses, and overrides.
 
-Không log secret, token, connection string, toàn bộ environment hoặc payload nhạy cảm. Redact command argument có credential; giới hạn quyền truy cập log và output; đặt retention phù hợp. Với job xử lý PII, ưu tiên log metadata và số lượng thay vì record content.
+Never log secrets, tokens, connection strings, full environments, or sensitive payloads. Redact credential-bearing command arguments; restrict access to logs and outputs; set appropriate retention. For jobs processing PII, prefer logging metadata and counts rather than record contents.
 
-## 24. Audit, monitoring và alerting
+## 24. Auditing, monitoring, and alerting
 
-Audit phải liên kết được ai thay đổi job, ai kích hoạt execution, code nào được chạy, identity nào được dùng và tài nguyên nào bị tác động.
+Audits must link who changed a job, who triggered an execution, which code ran, which identity was used, and which resources were impacted.
 
-Sự kiện nên theo dõi:
+Events to monitor:
 
-- Job/trigger create, update, delete, enable và disable.
-- Schedule, timezone, command, image, argument và environment change.
-- Service account/IAM role change.
-- Secret reference và permission change.
-- Manual run, rerun, cancel và replay.
-- Artifact publish, tag change và deployment.
-- Worker join/leave, agent version và configuration change.
-- Job timeout, failure, retry storm và concurrency spike.
-- Egress destination và access bất thường.
-- Output export, bulk delete hoặc data volume bất thường.
+- Job/trigger creation, updates, deletion, enabling, and disabling.
+- Schedule, timezone, command, image, argument, and environment changes.
+- Service account/IAM role changes.
+- Secret reference and permission changes.
+- Manual runs, reruns, cancellations, and replays.
+- Artifact publishing, tag changes, and deployments.
+- Worker joins/leaves, agent versions, and configuration changes.
+- Job timeouts, failures, retry storms, and concurrency spikes.
+- Anomalous egress destinations and access.
+- Unusual output exports, bulk deletes, or data volumes.
 
 Metrics:
 
-- Success/failure rate theo job và environment.
-- Duration, queue age và schedule lag.
-- Retry count, duplicate execution và dead-letter volume.
-- Concurrent execution và worker saturation.
-- Secret access, IAM assumption và authorization failure.
-- Resource usage và egress volume.
-- Job definition change ngoài change window.
-- Job không có owner hoặc quá hạn review.
+- Success/failure rates by job and environment.
+- Durations, queue ages, and schedule lag.
+- Retry counts, duplicate executions, and dead-letter volumes.
+- Concurrent executions and worker saturation.
+- Secret accesses, IAM assumptions, and authorization failures.
+- Resource usage and egress volumes.
+- Job definition changes outside change windows.
+- Jobs lacking owners or overdue for review.
 
-Alert khi một identity lạ sửa job production, một job mới yêu cầu quyền rộng, image digest thay đổi ngoài pipeline, job truy cập destination mới hoặc output volume tăng đột biến.
+Alert when unfamiliar identities edit production jobs, new jobs request broad privileges, image digests change outside pipelines, jobs reach new destinations, or output volumes surge unexpectedly.
 
-## 25. High availability và scheduler failover
+## 25. High availability and scheduler failover
 
-Scheduler có thể chạy nhiều replica hoặc phụ thuộc database/queue để lưu trạng thái. Failover có thể tạo duplicate trigger, miss schedule hoặc thực thi job trùng.
+Schedulers may run multiple replicas or depend on databases/queues for state. Failovers can cause duplicate triggers, missed schedules, or duplicate job runs.
 
-Rà soát:
+Review:
 
-- Scheduler state có được lưu bền vững và backup?
-- Leader election/lease có được cấu hình đúng?
-- Khi node chết, job đang chạy được đánh dấu thế nào?
-- Failover có thể trigger lại cùng occurrence không?
-- Queue visibility timeout có phù hợp với job duration không?
-- Clock synchronization có được giám sát?
-- Scheduler outage có catch-up job quá hạn không?
-- Recovery có thể tạo burst execution không?
+- Is scheduler state durably stored and backed up?
+- Are leader election/leases configured properly?
+- When a node dies, how are in-flight jobs marked?
+- Can failover re-trigger the same occurrence?
+- Are queue visibility timeouts matched to job durations?
+- Is clock synchronization monitored?
+- Does scheduler recovery catch up overdue jobs?
+- Could recovery trigger an execution burst?
 
-Thiết kế cho duplicate execution và misfire. Sau outage, không tự động chạy tất cả job bị miss nếu chúng có thể tạo side effect hoặc tải đột biến; dùng policy catch-up theo từng job.
+Design for duplicate execution and misfires. After outages, do not automatically fire all missed jobs if they could cause side effects or load spikes; define per-job catch-up policies.
 
-## 26. IaC, versioning và configuration drift
+## 26. IaC, versioning, and configuration drift
 
-Scheduler, job definition, IAM, trigger, queue và network policy có thể được quản lý bằng IaC hoặc pipeline. Thay đổi thủ công có thể làm runtime khác source of truth.
+Schedulers, job definitions, IAM, triggers, queues, and network policies can be managed via IaC or pipelines. Manual changes can make runtime diverge from the source of truth.
 
-Biện pháp:
+Measures:
 
-- Quản lý job definition, schedule, identity và policy bằng IaC khi phù hợp.
-- Review code/script và schedule trước production.
-- Pin artifact version/digest và lưu provenance.
-- Bảo vệ state file, pipeline token và repository.
-- Dùng policy-as-code để chặn privileged container, broad IAM, public egress hoặc missing timeout.
-- Phát hiện drift giữa desired state và runtime.
-- Giới hạn console mutation và ghi nhận emergency change.
-- Version hóa job definition và có rollback.
-- Tự động gắn owner, purpose, environment và expiry.
+- Manage job definitions, schedules, identities, and policies via IaC where appropriate.
+- Review code/scripts and schedules before production.
+- Pin artifact versions/digests and preserve provenance.
+- Protect state files, pipeline tokens, and repositories.
+- Use policy-as-code to block privileged containers, broad IAM, public egress, or missing timeouts.
+- Detect drift between desired state and runtime.
+- Restrict console mutations and record emergency changes.
+- Version job definitions and maintain rollbacks.
+- Automatically enforce owner, purpose, environment, and expiry metadata.
 
-IaC không thay thế kiểm tra runtime. Cần xác minh execution identity, network path, secret và artifact thực tế mà worker đã dùng.
+IaC does not replace runtime checks. Verify actual execution identities, network paths, secrets, and artifacts used by workers.
 
-## 27. Inventory cho job scheduler
+## 27. Inventory for job schedulers
 
-Inventory cần ghi scheduler và từng job cụ thể. Một scheduler có thể điều phối nhiều tác vụ với owner, identity và mức tác động khác nhau.
+Inventories must record both schedulers and individual jobs. One scheduler may coordinate many tasks with differing owners, identities, and impact levels.
 
-| Nhóm trường | Trường gợi ý | Mục đích |
+| Field group | Suggested fields | Purpose |
 |---|---|---|
-| Định danh | Scheduler ID, job ID, workflow ID, environment | Xác định tài sản |
-| Ownership | Business owner, technical owner, on-call team | Giao trách nhiệm |
-| Purpose | Business task, operational task, data processing | Phân loại tác động |
-| Trigger | Cron/event/queue/manual, timezone, source identity | Hiểu đường kích hoạt |
-| Definition | Command, script, image digest, args, version | Truy vết code |
-| Execution | Worker type, namespace, node pool, sandbox | Đánh giá cô lập |
-| Identity | Service account, IAM role, DB role | Quản lý quyền |
-| Secrets | Secret reference, scope, rotation date | Bảo vệ credential |
-| Network | Allowed destinations, egress zone, proxy | Giới hạn reachability |
-| Data | Input/output source, classification, retention | Bảo vệ dữ liệu |
-| Reliability | Timeout, retry, concurrency, idempotency | Kiểm soát vận hành |
-| Governance | Approval, change ticket, IaC source, rollback | Truy vết thay đổi |
-| Monitoring | Audit, metrics, alert, last execution | Phát hiện bất thường |
-| Lifecycle | Active, paused, deprecated, expiry, review date | Quản lý vòng đời |
-| Evidence | Config source, test date, observed_at | Xác minh |
+| Identification | Scheduler ID, job ID, workflow ID, environment | Identify assets |
+| Ownership | Business owner, technical owner, on-call team | Assign accountability |
+| Purpose | Business task, operational task, data processing | Classify impact |
+| Trigger | Cron/event/queue/manual, timezone, source identity | Understand activation paths |
+| Definition | Command, script, image digest, args, version | Trace code |
+| Execution | Worker type, namespace, node pool, sandbox | Assess isolation |
+| Identity | Service account, IAM role, DB role | Manage privileges |
+| Secrets | Secret references, scopes, rotation dates | Protect credentials |
+| Network | Allowed destinations, egress zones, proxies | Bound reachability |
+| Data | Input/output sources, classification, retention | Protect data |
+| Reliability | Timeout, retry, concurrency, idempotency | Operational control |
+| Governance | Approval, change ticket, IaC source, rollback | Trace changes |
+| Monitoring | Auditing, metrics, alerts, last execution | Detect anomalies |
+| Lifecycle | Active, paused, deprecated, expiry, review date | Manage lifecycle |
+| Evidence | Config source, test date, `observed_at` | Verification |
 
-Ví dụ bản ghi:
+Sample record:
 
 ```yaml
 job_id: nightly-invoice-report
@@ -607,168 +607,168 @@ lifecycle:
   review_date: recorded-in-evidence
 ```
 
-Các giá trị chỉ minh họa. Không lưu password, token, private key, raw payload hoặc dữ liệu khách hàng vào inventory; dùng reference đến secret manager và data catalog.
+Values are illustrative only. Never store passwords, tokens, private keys, raw payloads, or customer data in the inventory; use references to secret managers and data catalogs.
 
-## 28. Kiểm thử job scheduler có phạm vi
+## 28. Scoped job scheduler testing
 
-Kiểm thử cần xác định scheduler, job, environment, trigger, execution identity, artifact, input và output. Dùng job test, dữ liệu giả lập và destination do nhóm kiểm soát.
+Testing must define schedulers, jobs, environments, triggers, execution identities, artifacts, inputs, and outputs. Use test jobs, synthetic data, and team-controlled destinations.
 
-Kế hoạch nên ghi:
+Plans should document:
 
-- Scheduler ID, project/account/cluster và environment.
-- Job/workflow ID và owner.
-- Trigger type, schedule và event source.
-- Command/image/script version và artifact digest.
-- Execution identity và quyền tài nguyên.
-- Secret reference được phép dùng, không sao chép secret vào bằng chứng.
-- Network source, destination và egress scope.
-- Giới hạn runtime, concurrency, retry và output size.
-- Thao tác destructive hoặc production bị loại trừ.
-- Điều kiện dừng, người liên hệ và rollback.
-- Audit reference và nơi lưu kết quả.
+- Scheduler ID, project/account/cluster, and environment.
+- Job/workflow ID and owner.
+- Trigger type, schedule, and event source.
+- Command/image/script version and artifact digest.
+- Execution identity and resource permissions.
+- Permitted secret references, never copying secrets into evidence.
+- Network sources, destinations, and egress scope.
+- Runtime, concurrency, retry, and output size limits.
+- Excluded destructive or production operations.
+- Stopping criteria, contacts, and rollback.
+- Audit references and result storage locations.
 
-Các bước xác minh an toàn:
+Safe verification steps:
 
-1. Đối chiếu inventory với scheduler runtime, IaC và artifact registry.
-2. Kiểm tra ai có quyền create/update/delete/trigger job.
-3. Xác minh command, arguments, image digest và nguồn script.
-4. Kiểm tra execution identity chỉ có quyền cần thiết.
-5. Xác minh secret được cấp qua secret manager và không xuất hiện trong log.
-6. Kiểm tra sandbox, user, filesystem, capability và resource limits.
-7. Xác minh egress policy chặn destination ngoài scope.
-8. Kiểm tra input validation, path handling và command construction bằng fixture.
-9. Kiểm tra retry, duplicate, idempotency, overlap và misfire trong môi trường thử nghiệm.
-10. Kiểm tra timezone/DST và catch-up behavior.
-11. Đối chiếu audit log, output retention và alert.
-12. Sau khắc phục, lặp lại test và cập nhật inventory.
+1. Reconcile the inventory with scheduler runtime, IaC, and artifact registries.
+2. Check who can create/update/delete/trigger jobs.
+3. Verify commands, arguments, image digests, and script sources.
+4. Verify execution identities hold only necessary permissions.
+5. Verify secrets come from the secret manager and do not appear in logs.
+6. Inspect sandboxing, users, filesystems, capabilities, and resource limits.
+7. Verify egress policies block out-of-scope destinations.
+8. Test input validation, path handling, and command construction using fixtures.
+9. Test retries, duplicates, idempotency, overlap, and misfires in a test environment.
+10. Verify timezone/DST and catch-up behavior.
+11. Reconcile audit logs, output retention, and alerts.
+12. After remediation, repeat tests and update the inventory.
 
-Không chạy job destructive, bulk export, stress test hoặc trigger hàng loạt trên production trong kiểm thử thông thường. Không dùng input chứa secret hoặc dữ liệu thật nếu fixture giả lập đủ để xác minh.
+Do not run destructive jobs, bulk exports, stress tests, or mass triggers on production during routine testing. Do not use inputs containing real secrets or customer data if synthetic fixtures suffice.
 
-## 29. Ứng phó khi scheduler hoặc job bị compromise
+## 29. Responding when a scheduler or job is compromised
 
-Khi phát hiện job lạ, command/image bị đổi, execution identity bất thường hoặc dữ liệu bị xuất trái phép, cần xác định scheduler, job definition và các lần chạy liên quan.
+When unfamiliar jobs, altered commands/images, anomalous execution identities, or unauthorized data exports are detected, identify affected schedulers, job definitions, and runs.
 
-Quy trình xử lý:
+Response process:
 
-1. Xác định scheduler, job ID, environment, worker, execution ID và owner.
-2. Bảo toàn audit log, job definition version, artifact digest, queue metadata và network flow.
-3. Pause trigger hoặc disable job theo incident plan để ngăn lần chạy mới.
-4. Kiểm tra execution đang chạy; cancel hoặc isolate worker theo mức tác động.
-5. Thu hồi scheduler token, execution credential và secret có thể bị lộ.
-6. Xác định command/image/script, input, destination và resource đã truy cập.
-7. Kiểm tra output, object storage, database và external API để đánh giá dữ liệu bị đọc/sửa/xóa.
-8. Kiểm tra retry queue và dead-letter queue để ngăn job cũ tiếp tục chạy.
-9. Rebuild worker từ artifact đã xác minh và khôi phục job definition từ source tin cậy.
-10. Xác minh identity, egress, schedule và alert trước khi resume.
-11. Cập nhật inventory, access policy, detection và incident finding.
+1. Identify scheduler, job ID, environment, worker, execution ID, and owner.
+2. Preserve audit logs, job definition versions, artifact digests, queue metadata, and network flows.
+3. Pause triggers or disable the job per incident plan to stop new runs.
+4. Check running executions; cancel or isolate workers based on impact.
+5. Revoke scheduler tokens, execution credentials, and potentially exposed secrets.
+6. Determine commands/images/scripts, inputs, destinations, and accessed resources.
+7. Inspect outputs, object storage, databases, and external APIs to assess read/modified/deleted data.
+8. Inspect retry queues and dead-letter queues to prevent old runs from resuming.
+9. Rebuild workers from verified artifacts and restore job definitions from trusted sources.
+10. Verify identities, egress, schedules, and alerts before resuming.
+11. Update inventories, access policies, detections, and incident findings.
 
-Không chỉ xóa job definition nếu trigger, queue hoặc workflow state vẫn còn execution pending. Cần kiểm tra toàn bộ đường kích hoạt và các bản sao artifact/output liên quan.
+Do not merely delete a job definition while triggers, queues, or workflow states still hold pending executions. Check all activation paths and related artifact/output copies.
 
-## 30. Ưu tiên rủi ro và chỉ số quản lý
+## 30. Risk prioritization and management metrics
 
-Ưu tiên dựa trên quyền execution, dữ liệu mà job truy cập, mức độ tin cậy của artifact/input và tác động của schedule/retry.
+Prioritize based on execution privileges, data accessed by jobs, artifact/input trustworthiness, and schedule/retry impact.
 
-| Yếu tố | Câu hỏi đánh giá |
+| Factor | Evaluation questions |
 |---|---|
-| Privilege | Job chạy với identity có quyền đọc, ghi, xóa hoặc quản trị gì? |
-| Code integrity | Script/image/package có nguồn và digest được xác minh không? |
-| Trigger trust | Ai có thể kích hoạt job và event có được xác thực không? |
-| Input | Có dữ liệu user/partner được đưa vào command, query hoặc path không? |
-| Isolation | Worker có thể truy cập host, metadata hoặc job khác không? |
-| Network | Egress có giới hạn và destination có được kiểm soát không? |
-| Data impact | Job đọc/xuất/xóa dữ liệu nào và có approval không? |
-| Reliability | Retry, concurrency, idempotency và misfire có an toàn không? |
-| Governance | Production change có review, audit và rollback không? |
-| Confidence | Runtime identity, artifact và network path đã được xác minh chưa? |
+| Privilege | What read, write, delete, or admin permissions does the job identity hold? |
+| Code integrity | Do scripts/images/packages have verified sources and digests? |
+| Trigger trust | Who can trigger the job and are events authenticated? |
+| Input | Is user/partner data passed into commands, queries, or paths? |
+| Isolation | Can workers reach hosts, metadata, or other jobs? |
+| Network | Is egress bounded and are destinations controlled? |
+| Data impact | Which data does the job read/export/delete, and is it approved? |
+| Reliability | Are retries, concurrency, idempotency, and misfires safe? |
+| Governance | Do production changes have reviews, audits, and rollbacks? |
+| Confidence | Have runtime identities, artifacts, and network paths been verified? |
 
-Các trường hợp thường cần ưu tiên cao:
+High-priority scenarios typically include:
 
-- Job chạy bằng root, cluster-admin hoặc cloud-admin không cần thiết.
-- User có thể sửa command/image hoặc tạo job với service account đặc quyền.
-- Script hoặc image được tải từ nguồn không xác minh.
-- Job nhận URL/path/command từ input không tin cậy.
-- Worker có thể truy cập metadata, internal admin network hoặc database không liên quan.
-- Job export hoặc delete dữ liệu lớn không có approval và audit.
-- Retry/catch-up có thể tạo side effect hoặc tải đột biến.
-- Secret được đặt trong command line, log hoặc artifact.
-- Job production không có owner hoặc không có lịch review.
+- Jobs running unnecessarily as root, `cluster-admin`, or cloud admin.
+- Users able to edit commands/images or spawn jobs with privileged service accounts.
+- Scripts or images pulled from unverified sources.
+- Jobs accepting URLs/paths/commands from untrusted inputs.
+- Workers able to reach metadata, internal admin networks, or unrelated databases.
+- Jobs exporting or deleting large datasets without approvals and audits.
+- Retries/catch-ups capable of causing duplicate side effects or load spikes.
+- Secrets placed in command lines, logs, or artifacts.
+- Production jobs lacking owners or review schedules.
 
-Chỉ số có thể theo dõi:
+Trackable metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tỷ lệ job có owner, purpose và review date | Đo governance |
-| Tỷ lệ job dùng identity riêng và least privilege | Đo quyền thực thi |
-| Số job chạy privileged/root ngoài exception | Phát hiện rủi ro runtime |
-| Tỷ lệ artifact pin digest và có provenance | Đo supply-chain integrity |
-| Tỷ lệ job có timeout/resource limit | Đo execution control |
-| Tỷ lệ job có idempotency và retry policy | Đo độ an toàn vận hành |
-| Số job không rõ nguồn hoặc không có IaC | Phát hiện shadow automation |
-| Số lần execution ngoài schedule/approval | Phát hiện trigger abuse |
-| Tỷ lệ job có audit và egress monitoring | Đo khả năng truy vết |
-| Số secret exposure trong definition/log | Theo dõi credential hygiene |
-| Thời gian pause/revoke job khi incident | Đo hiệu quả containment |
+| Percentage of jobs with owner, purpose, and review date | Measures governance |
+| Percentage of jobs using dedicated least-privilege identities | Measures execution privilege |
+| Count of jobs running privileged/root outside exceptions | Detects runtime risk |
+| Percentage of artifacts pinned by digest with provenance | Measures supply-chain integrity |
+| Percentage of jobs with timeouts/resource limits | Measures execution controls |
+| Percentage of jobs with idempotency and retry policies | Measures operational safety |
+| Count of jobs with unknown sources or no IaC | Detects shadow automation |
+| Count of executions outside schedules/approvals | Detects trigger abuse |
+| Percentage of jobs with auditing and egress monitoring | Measures traceability |
+| Count of secret exposures in definitions/logs | Tracks credential hygiene |
+| Time to pause/revoke jobs during incidents | Measures containment effectiveness |
 
-Mỗi chỉ số cần định nghĩa phạm vi, mẫu số, nguồn dữ liệu và chu kỳ. Không đánh giá an toàn chỉ bằng tỷ lệ job thành công; cần xét quyền, code, input, data access và behavior khi lỗi.
+Each metric needs a defined scope, denominator, data source, and cadence. Do not gauge safety solely by job success rate; inspect privileges, code, inputs, data access, and failure behavior.
 
-## 31. Ví dụ thực hành: job xuất báo cáo hóa đơn hằng đêm
+## 31. Practical example: nightly invoice report job
 
-Một nền tảng billing chạy job container lúc 02:00 UTC để đọc invoice, tạo file báo cáo và ghi vào object storage. Job được kích hoạt bởi Kubernetes CronJob, dùng service account có quyền đọc database và ghi bucket. Khi rà soát, nhóm phát hiện job chạy bằng root, image dùng tag latest, command nhận tên bucket từ một ConfigMap có thể sửa trực tiếp và retry không có idempotency key.
+A billing platform runs a container job at 02:00 UTC to read invoices, generate report files, and write to object storage. Triggered by a Kubernetes CronJob, the job uses a service account permitted to read the database and write to buckets. During review, the team found the job ran as root, used the `latest` image tag, read the target bucket name from an editable ConfigMap, and lacked an idempotency key on retries.
 
-| Quan sát | Rủi ro | Hướng xử lý |
+| Observation | Risk | Remediation direction |
 |---|---|---|
-| Container chạy root | Tăng tác động nếu parser hoặc dependency bị khai thác | Chạy non-root và drop capabilities |
-| Image tag latest | Code có thể đổi mà không qua review | Pin digest và kiểm tra provenance |
-| Bucket name lấy từ config mutable | Có thể chuyển dữ liệu đến bucket ngoài dự kiến | Allowlist destination và quản lý config qua review |
-| Service account có quyền rộng | Compromise job có thể đọc dữ liệu khác | Tách role read dataset và write bucket cụ thể |
-| Retry không idempotent | Tạo báo cáo trùng hoặc ghi đè | Stable execution ID và output version |
+| Container runs as root | Increases impact if parsers or dependencies are exploited | Run non-root and drop capabilities |
+| Image tag `latest` | Code can change without review | Pin digest and verify provenance |
+| Bucket name from mutable config | Data can be diverted to unintended buckets | Allowlist destinations and manage configs via review |
+| Broad service account permissions | Compromised job can read other data | Separate roles strictly for dataset read and specific bucket write |
+| Non-idempotent retries | Duplicate or overwritten reports | Stable execution ID and output versioning |
 
-Nhóm tạo image digest bất biến, giới hạn service account, chuyển bucket allowlist vào policy được quản lý, đặt non-root/read-only filesystem/resource limits và thêm idempotency key. Job có timeout, retry/backoff và concurrencyPolicy phù hợp. Kiểm thử trong namespace staging xác nhận input path không thoát working directory, egress chỉ đến dependency đã duyệt, retry không tạo side effect trùng và audit truy được về commit.
+The team created immutable image digests, scoped down the service account, moved bucket allowlists into managed policy, enforced non-root/read-only filesystem/resource limits, and added idempotency keys. The job received appropriate timeouts, retries/backoff, and `concurrencyPolicy`. Staging tests verified input paths cannot escape the working directory, egress reaches only approved dependencies, retries cause no duplicate side effects, and audits trace back to commits.
 
-Ví dụ cho thấy một job định kỳ có thể là đường truy cập dữ liệu quan trọng. Bảo vệ scheduler cần bao gồm artifact, identity, input, runtime, network và output.
+This example illustrates that recurring jobs can be critical data-access pathways. Securing a scheduler must encompass artifacts, identities, inputs, runtimes, networks, and outputs.
 
-## 32. Sai lầm thường gặp
+## 32. Common mistakes
 
-- **Coi job là script nhỏ không cần review:** job có thể chạy với quyền rộng và tự động lặp lại.
-- **Dùng chung execution identity:** một job bị compromise ảnh hưởng nhiều hệ thống.
-- **Cho developer quyền tạo job tùy ý:** có thể biến scheduler thành cơ chế thực thi code.
-- **Chạy container bằng root hoặc privileged:** tăng khả năng thoát khỏi isolation.
-- **Dùng image latest hoặc tải script runtime:** khó truy vết code đã thực thi.
-- **Ghép input vào shell command:** tạo command injection.
-- **Không giới hạn network egress:** job có thể truy cập metadata hoặc internal service.
-- **Đặt secret trong command/environment/log:** mở rộng nơi credential có thể bị lộ.
-- **Retry vô hạn hoặc catch-up mọi lần miss:** tạo retry storm và side effect lặp.
-- **Không có idempotency:** duplicate execution có thể gây thanh toán, export hoặc delete lặp.
-- **Bỏ qua timezone/DST:** job chạy sai thời điểm hoặc hai lần.
-- **Không kiểm tra workflow output:** dữ liệu không tin cậy có thể truyền sang bước đặc quyền.
-- **Không audit manual run và definition change:** khó xác định ai khởi chạy code.
-- **Chỉ xóa job mà quên queue pending:** worker vẫn có thể thực thi lần chạy cũ.
-- **Không cleanup job cũ:** tạo shadow automation và credential không còn owner.
+- **Treating jobs as small scripts needing no review:** jobs can run with broad privileges repeatedly.
+- **Sharing execution identities:** one compromised job affects many systems.
+- **Letting developers create arbitrary jobs:** turns the scheduler into an arbitrary code execution mechanism.
+- **Running containers as root or privileged:** increases container escape impact.
+- **Using `latest` tags or downloading scripts at runtime:** impairs tracing of executed code.
+- **Concatenating inputs into shell commands:** introduces command injection.
+- **Leaving network egress unrestricted:** jobs can access metadata or internal services.
+- **Placing secrets in commands/environments/logs:** expands credential exposure surfaces.
+- **Unlimited retries or catching up all missed runs:** causes retry storms and repeated side effects.
+- **Lacking idempotency:** duplicate executions can repeat payments, exports, or deletes.
+- **Ignoring timezones/DST:** jobs run at the wrong time or twice.
+- **Not validating workflow outputs:** untrusted data flows into privileged steps.
+- **Not auditing manual runs and definition changes:** obscures who launched code.
+- **Deleting jobs while forgetting pending queues:** workers can still run queued executions.
+- **Not cleaning up old jobs:** leaves shadow automation and ownerless credentials.
 
-## 33. Checklist quản lý job scheduler
+## 33. Job scheduler management checklist
 
-- [ ] Đã kiểm kê scheduler, job, workflow, trigger, owner và environment.
-- [ ] Mỗi job có purpose, data classification, dependency và review date.
-- [ ] Job definition, script và image được version hóa, review và truy vết.
-- [ ] Artifact dùng nguồn tin cậy, digest/provenance và quy trình cập nhật.
-- [ ] Command/arguments không ghép input không tin cậy vào shell hoặc interpreter.
-- [ ] Trigger/event producer được xác thực và có replay protection phù hợp.
-- [ ] Schedule có timezone rõ, xử lý DST, misfire và catch-up được định nghĩa.
-- [ ] Execution identity riêng, least privilege và tách khỏi scheduler admin.
-- [ ] Secret lấy từ secret manager, scope hẹp, rotation và không xuất hiện trong log.
-- [ ] Worker/container chạy non-root, sandbox và resource limit phù hợp.
-- [ ] Filesystem, input path, archive và temporary output được giới hạn.
-- [ ] Network egress chỉ đến dependency được phê duyệt; metadata/admin access bị chặn khi không cần.
-- [ ] Retry, backoff, timeout, concurrency và idempotency được xác định.
-- [ ] Destructive/export job có approval, dry-run hoặc rollback khi phù hợp.
-- [ ] Kubernetes CronJob/Cloud scheduler/OS scheduler có RBAC và policy riêng.
-- [ ] Workflow task tách identity và validate output giữa các bước.
-- [ ] Output, queue, DLQ và log có encryption, access control và retention.
-- [ ] Audit bao phủ definition, trigger, manual run, identity, artifact và output.
-- [ ] IaC, policy-as-code, drift detection và approval bao phủ cấu hình quan trọng.
-- [ ] Có runbook pause/cancel, revoke secret và xử lý pending execution.
-- [ ] Kiểm thử có scope, fixture, giới hạn runtime và điều kiện dừng.
-- [ ] Job stale, orphan hoặc không owner được review và retire.
-- [ ] Inventory có evidence, review date, exception và lifecycle status.
+- [ ] Schedulers, jobs, workflows, triggers, owners, and environments are inventoried.
+- [ ] Every job has a purpose, data classification, dependencies, and review date.
+- [ ] Job definitions, scripts, and images are versioned, reviewed, and traceable.
+- [ ] Artifacts use trusted sources, digests/provenance, and update procedures.
+- [ ] Commands/arguments never concatenate untrusted inputs into shells or interpreters.
+- [ ] Triggers/event producers are authenticated with appropriate replay protection.
+- [ ] Schedules define explicit timezones, DST handling, misfire rules, and catch-up behavior.
+- [ ] Execution identities are dedicated, least-privilege, and separated from scheduler admins.
+- [ ] Secrets come from a secret manager, are narrowly scoped, rotated, and absent from logs.
+- [ ] Workers/containers run non-root with sandboxing and appropriate resource limits.
+- [ ] Filesystems, input paths, archives, and temporary outputs are restricted.
+- [ ] Network egress reaches only approved dependencies; metadata/admin access is blocked when unneeded.
+- [ ] Retries, backoff, timeouts, concurrency, and idempotency are defined.
+- [ ] Destructive/export jobs have approvals, dry-runs, or rollbacks where appropriate.
+- [ ] Kubernetes CronJobs/cloud schedulers/OS schedulers have dedicated RBAC and policies.
+- [ ] Workflow tasks separate identities and validate outputs between steps.
+- [ ] Outputs, queues, DLQs, and logs have encryption, access controls, and retention.
+- [ ] Auditing covers definitions, triggers, manual runs, identities, artifacts, and outputs.
+- [ ] IaC, policy-as-code, drift detection, and approvals cover critical configurations.
+- [ ] Runbooks exist to pause/cancel, revoke secrets, and handle pending executions.
+- [ ] Testing uses scoped fixtures, runtime limits, and stopping criteria.
+- [ ] Stale, orphaned, or ownerless jobs are reviewed and retired.
+- [ ] Inventory tracks evidence, review dates, exceptions, and lifecycle statuses.
 
-Job scheduler là cơ chế thực thi tự động có thể mang theo quyền truy cập và network reachability của workload. Khi tổ chức quản lý job definition như code, tách execution identity, cô lập worker, kiểm soát input và artifact, giới hạn retry/concurrency, bảo vệ secret và audit mọi lần chạy, scheduler có thể hỗ trợ vận hành đáng tin cậy mà không trở thành đường thực thi code hoặc truy cập dữ liệu ngoài ý muốn.
+A job scheduler is an automated execution mechanism carrying workload access privileges and network reachability. When organizations manage job definitions as code, separate execution identities, isolate workers, control inputs and artifacts, bound retries/concurrency, protect secrets, and audit every run, schedulers support reliable operations without becoming unintended code execution or data access paths.

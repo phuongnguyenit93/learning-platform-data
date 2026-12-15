@@ -1,444 +1,444 @@
-# Kiểm tra tính năng experimental, preview và deprecated
+# Auditing Experimental, Preview, and Deprecated Features
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một hệ thống Keycloak có thể đang chạy ổn định nhưng vẫn phụ thuộc vào một tính năng preview, một phiên bản feature cũ hoặc một option đã deprecated. Rủi ro thường chỉ xuất hiện khi nâng cấp: tên cũ không còn được nhận, hành vi mặc định thay đổi, dữ liệu không có đường chuyển đổi phù hợp hoặc client vẫn gọi một khả năng đã bị tắt.
+A Keycloak system may run smoothly today while quietly depending on a preview feature, an older feature version, or a deprecated option. Risks often surface only during an upgrade: old names are no longer recognized, default behaviors shift, data lacks a clean migration path, or clients still call a disabled capability.
 
-Kiểm tra các trạng thái này giúp trả lời ba câu hỏi: **hệ thống đang dựa vào điều gì, release đích còn bảo đảm điều gì, và cần chuyển đổi thế nào trước khi nâng cấp?** Kết quả cần là danh sách phụ thuộc và hành động có bằng chứng, thay vì một danh sách flag nhìn có vẻ sạch.
+Auditing these states answers three questions: **what does the system currently rely on, what does the target release still guarantee, and how must we transition before upgrading?** The output must be an evidence-backed inventory of dependencies and actions, rather than a list of flags that merely looks tidy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mức trưởng thành của tính năng, trạng thái deprecated và trạng thái bật/tắt.
-- Tìm tính năng được bật rõ ràng, được bật mặc định hoặc đã nằm trong artifact build.
-- Đối chiếu trạng thái theo đúng release nguồn và đích.
-- Nhận diện rủi ro của feature không ghi phiên bản và nhóm bật toàn bộ preview.
-- Thiết kế việc giữ, thay thế hoặc loại bỏ một phụ thuộc cùng tiêu chí kiểm chứng.
-- Đánh giá tác động lên xác thực, phân quyền, phiên, nhiều tenant và phục hồi.
+- Distinguish feature maturity levels, deprecation status, and enabled/disabled state.
+- Locate features enabled explicitly, enabled by default, or baked into build artifacts.
+- Cross-reference status against exact source and target releases.
+- Spot risks of unversioned feature names and enabling the entire `preview` group.
+- Plan retaining, replacing, or removing a dependency with verification criteria.
+- Assess impacts on authentication, authorization, sessions, multi-tenancy, and recovery.
 
-Nội dung thuộc chương **Sao lưu và nâng cấp**, áp dụng cho Keycloak làm nền tảng danh tính tập trung với realm, client, người dùng, role, group, OIDC/SAML, MFA và federation. Các ví dụ là về quản trị danh tính và vận hành chung, độc lập ngôn ngữ/framework ứng dụng.
+This content belongs to the **Backup and Upgrades** chapter and applies to Keycloak as a centralized identity platform with realms, clients, users, roles, groups, OIDC/SAML, MFA, and federation. Examples address general identity management and operations, independent of application languages/frameworks.
 
-## 1. Bốn thông tin cần tách riêng
+## 1. Four Dimensions to Separate
 
-### 1.1. Một nhãn không mô tả toàn bộ rủi ro
+### 1.1. One Label Does Not Describe the Entire Risk
 
-Khi kiểm kê một khả năng, ghi riêng:
+When inventorying a capability, record separately:
 
-| Trục thông tin | Câu hỏi | Ví dụ câu trả lời |
+| Dimension | Question | Example Answers |
 |---|---|---|
-| Mức trưởng thành | Khả năng này được mô tả ở mức nào trong release đang xét? | Experimental, preview, supported |
-| Vòng đời | Phiên bản/cách dùng này còn được duy trì hay đang được loại bỏ? | Đang duy trì, deprecated, removed |
-| Cấu hình hiệu lực | Server có đưa khả năng đó vào hoạt động không? | Bật rõ ràng, bật mặc định, tắt |
-| Mức sử dụng | Ai thực sự phụ thuộc vào nó? | Tenant, client, flow, automation hoặc chưa có người dùng |
+| Maturity level | At what level is this capability described in the examined release? | Experimental, preview, supported |
+| Lifecycle | Is this version/usage maintained or being phased out? | Maintained, deprecated, removed |
+| Effective state | Does the server actually activate this capability? | Explicitly enabled, enabled by default, disabled |
+| Actual usage | Who actually depends on it? | Tenant, client, flow, automation, or unused |
 
-Một tính năng supported có thể không được bật. Một phiên bản deprecated vẫn có thể đang được dùng. Một flag đã bật có thể chưa có client sử dụng, nhưng vẫn là phần cấu hình cần đánh giá.
+A supported feature may be disabled. A deprecated version may still be in active use. An enabled flag might currently have zero clients using it, yet still belongs to configuration needing evaluation.
 
-Đặc biệt, “không thấy traffic hôm nay” không chứng minh không có phụ thuộc: có thể tính năng chỉ chạy khi người dùng khôi phục tài khoản, khi đồng bộ theo lịch hoặc trong một tình huống failover.
+Notably, "saw no traffic today" does not prove zero dependency: the feature might trigger only during account recovery, scheduled syncs, or failover scenarios.
 
-### 1.2. Phạm vi của trạng thái cũng phải rõ
+### 1.2. Status Scope Must Also Be Clear
 
-Một nhãn có thể áp dụng cho:
+A label can apply to:
 
-- Cả một khả năng lớn.
-- Một phiên bản feature, trong khi phiên bản khác có mức khác.
-- Một API, option, chế độ triển khai hoặc thành phần tích hợp.
-- Một cách dùng cụ thể của tính năng.
+- An entire major capability.
+- One version of a feature, while another version holds a different level.
+- A specific API, option, deployment mode, or integration component.
+- One particular usage pattern of a feature.
 
-Vì vậy, câu “token exchange được hỗ trợ” hay “cơ chế phân quyền đó đã deprecated” chưa đủ nếu không xác định tên, phiên bản và phạm vi. Không gộp những thành phần có tên gần nhau thành cùng một hợp đồng tương thích.
+Thus, statements like "token exchange is supported" or "that authorization mechanism is deprecated" are insufficient without specifying exact names, versions, and scope. Do not merge similarly named components under a single compatibility assumption.
 
-Cũng không coi mọi deprecation đều có một flag để tắt. Một option cấu hình cũ, endpoint cũ hoặc chế độ giao thức cũ có thể được thông báo trong migration notes thay vì danh mục feature flags.
+Also, do not assume every deprecation has a toggleable feature flag. A legacy config option, endpoint, or protocol mode may be announced in migration notes rather than the feature flag catalog.
 
-## 2. Hiểu ý nghĩa các trạng thái
+## 2. Understanding Status Meanings
 
-### 2.1. Experimental, preview và supported
+### 2.1. Experimental, Preview, and Supported
 
-Chính sách phát hành upstream mô tả experimental dành cho đánh giá và có thể chưa đầy đủ chức năng; preview đã hoàn chỉnh về phạm vi chức năng nhưng chưa sẵn sàng cho production và không bảo đảm nâng cấp liền mạch; supported có các bảo đảm tương thích/migration theo chính sách của dự án. Xem [Keycloak Releases: Feature Lifecycle](https://github.com/keycloak/keycloak/blob/main/RELEASES.md#feature-lifecycle).
+Upstream release policy describes experimental features as meant for evaluation and potentially incomplete; preview features are functionally complete yet not production-ready and carry no seamless upgrade guarantees; supported features carry compatibility/migration guarantees per project policy. See [Keycloak Releases: Feature Lifecycle](https://github.com/keycloak/keycloak/blob/main/RELEASES.md#feature-lifecycle).
 
-Về quản trị rủi ro, có thể đặt các câu hỏi sau:
+For risk governance, ask the following questions:
 
-| Trạng thái | Điều phải làm rõ trước khi phụ thuộc |
+| Status | What Must Be Clarified Before Depending on It |
 |---|---|
-| Experimental | Mục tiêu đánh giá, môi trường thử, dữ liệu có thể bỏ và cách kết thúc thử nghiệm |
-| Preview | Giới hạn được công bố, tác động khi đổi release, yêu cầu hỗ trợ và khả năng di chuyển dữ liệu |
-| Supported | Phạm vi được hỗ trợ, điều kiện triển khai và các thay đổi trong khoảng nâng cấp |
+| Experimental | Evaluation goal, test environment, disposable data, and how to conclude the trial |
+| Preview | Published limitations, impact across releases, support terms, and data migration ability |
+| Supported | Supported scope, deployment conditions, and changes across the upgrade span |
 
-Đây không phải thang điểm chất lượng bảo mật. Nhãn supported không chứng minh cấu hình của tổ chức đã an toàn; nhãn experimental cũng không tự mô tả một lỗ hổng cụ thể. Mỗi trường hợp vẫn cần đánh giá ranh giới tin cậy, cấu hình và phép thử phù hợp.
+This is not a security quality score. A `supported` label does not prove an organization's configuration is secure; an `experimental` label does not inherently describe a specific vulnerability. Every case still requires evaluating trust boundaries, configuration, and appropriate tests.
 
-Tài liệu phát triển feature nêu experimental có thể thay đổi mà không cần cam kết tương thích hay hỗ trợ migration. Điều đó lý giải vì sao dữ liệu thử nghiệm không nên tự trở thành nguồn danh tính bắt buộc của production. Xem [Developing Features for Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/features.md#experimental).
+Feature development docs note experimental features may change without compatibility commitments or migration support. That explains why experimental data should not silently become an essential production identity source. See [Developing Features for Keycloak](https://github.com/keycloak/keycloak/blob/main/docs/features.md#experimental).
 
-### 2.2. Preview không phải cam kết sẽ ổn định ở bản kế tiếp
+### 2.2. Preview Is Not a Guarantee of Stability in the Next Release
 
-Khi một preview được dùng để thử nghiệp vụ, nhóm phải chấp nhận khả năng thay đổi và có kế hoạch thay thế. Không đặt lịch production chỉ dựa trên kỳ vọng “chắc bản sau sẽ supported”.
+When a preview feature is used to trial business logic, teams must accept potential breaking changes and prepare a fallback. Never schedule production commitments solely on the assumption that "it will probably become supported next release."
 
-Tài liệu vận hành [Enabling and disabling features](https://www.keycloak.org/server/features) nêu preview mặc định bị tắt và không được khuyến nghị dùng cho production. Nếu tổ chức dùng bản phân phối có chính sách khác, phải đối chiếu chính sách đúng sản phẩm và release; một ngoại lệ nội bộ không làm thay đổi trạng thái do nhà cung cấp công bố.
+Operational docs on [Enabling and disabling features](https://www.keycloak.org/server/features) note preview features are disabled by default and not recommended for production. If an organization uses a distribution with different policies, cross-check that exact product and release; an internal exception never alters vendor-published support status.
 
-Một thử nghiệm có thể thành công về chức năng mà vẫn chưa đủ điều kiện trở thành phụ thuộc dài hạn. Cần biết ai xử lý nếu đường nâng cấp không giữ được dữ liệu hoặc hành vi cũ.
+A trial can succeed functionally yet still be unqualified as a long-term dependency. You must know who handles remediation if the upgrade path does not preserve old data or behavior.
 
-### 2.3. Deprecated là việc cần lên kế hoạch xử lý
+### 2.3. Deprecated Means Action Planning Is Required
 
-Deprecated báo rằng một khả năng hoặc cách dùng đang đi tới loại bỏ. Cần tìm hướng thay thế và các mốc do release notes/migration guide công bố.
+Deprecated signals that a capability or usage is heading toward removal. Identify the replacement path and milestones published in release notes/migration guides.
 
-Không diễn giải deprecated thành “đã biến mất ngay”. Nhưng cũng không diễn giải việc vẫn chạy được thành “có thể giữ vô hạn”. Nếu tài liệu chưa có mốc loại bỏ cụ thể, ghi “chưa có mốc xác minh”, tiếp tục theo dõi và đặt thời hạn xử lý nội bộ phù hợp.
+Do not interpret `deprecated` as "already gone today." Yet do not interpret "still runs" as "safe to keep forever." If docs list no specific removal version, mark "removal milestone unverified," continue tracking, and set an internal target deadline.
 
-Trạng thái này thường tạo ra một khoản việc kỹ thuật: sửa cấu hình, nâng client, đổi flow, chuyển quyền hoặc xây lại một thành phần. Phải gắn nó với người phụ trách và tiêu chí hoàn tất.
+This status normally creates engineering work: updating configs, upgrading clients, altering flows, migrating permissions, or rebuilding a component. Assign an owner and completion criteria.
 
-### 2.4. Removed là điều kiện kỹ thuật phải giải quyết
+### 2.4. Removed Is a Technical Blocker to Resolve
 
-Nếu đích đã loại bỏ thứ hệ thống đang dùng, không thể chỉ chép cấu hình cũ sang rồi bỏ qua cảnh báo. Cần có đường thay thế, bỏ phụ thuộc hoặc chọn lại kế hoạch nâng cấp.
+If the target removes something the system relies on, you cannot merely copy old configuration over and ignore warnings. You need a replacement path, dependency removal, or a revised upgrade plan.
 
-Trường hợp một tên cũ bị đổi tên cần được phân biệt với việc chức năng bị loại bỏ. Tên mới chưa chắc nhận mọi giá trị, dữ liệu hoặc quyền cũ theo cách tương đương.
+Distinguish a renamed identifier from removed functionality. A new name does not automatically accept old values, data, or permissions identically.
 
-## 3. Đối chiếu trạng thái theo release
+## 3. Cross-Referencing Status by Release
 
-### 3.1. Không dùng một danh sách cố định cho mọi thời điểm
+### 3.1. Do Not Use a Static List for All Time
 
-Một tính năng có thể chuyển trạng thái giữa các release. Tên feature, phiên bản mặc định và điều kiện sử dụng cũng có thể thay đổi. [Release Notes của Keycloak](https://www.keycloak.org/docs/latest/release_notes/index.html) ghi nhận những thay đổi như tính năng được nâng mức hỗ trợ hoặc có phiên bản mới.
+A feature can change status across releases. Feature names, default versions, and usage conditions can also shift. [Keycloak Release Notes](https://www.keycloak.org/docs/latest/release_notes/index.html) document changes such as promoted support levels or newly introduced versions.
 
-Khi chuẩn bị nâng từ S lên T, lập hai cột trạng thái. Đọc thêm các thay đổi trong khoảng S–T để không bỏ qua việc đổi tên, migration hoặc loại bỏ ở một release trung gian.
+When planning an upgrade from S to T, build a two-column status table. Also read changes across the S–T span so you do not miss renames, migrations, or removals in intermediate releases.
 
 ```text
-Tên khả năng và tên kỹ thuật:
-Feature version nếu có:
-Release nguồn S và trạng thái ở S:
-Release đích T và trạng thái ở T:
-Default ở mỗi phía:
-Cách bật/tắt được hỗ trợ ở mỗi phía:
-Migration notes liên quan:
-Nguồn tài liệu, phiên bản tài liệu và ngày đối chiếu:
+Capability and technical name:
+Feature version if applicable:
+Source release S and status at S:
+Target release T and status at T:
+Default state on each side:
+Supported enable/disable syntax on each side:
+Related migration notes:
+Doc source, doc version, and verification date:
 ```
 
-### 3.2. Phân biệt tài liệu release với tài liệu phát triển
+### 3.2. Distinguish Release Docs from Development Docs
 
-Trang có `latest` hoặc nhánh `main` có thể cập nhật về sau. Một hướng dẫn phát triển giúp hiểu chủ đích lifecycle, nhưng quyết định triển khai còn phải dựa trên tài liệu vận hành và migration của release thực tế.
+Pages under `latest` or the `main` branch can update later. Development guides explain lifecycle intent, whereas deployment decisions must rest on operational and migration docs for the exact release.
 
-Nếu thấy cách diễn đạt về mức hỗ trợ khác nhau giữa nguồn tài liệu, không chọn câu thuận tiện nhất để hợp thức hóa kế hoạch. Xác định phạm vi sản phẩm, release, đối tượng tài liệu và nguồn hỗ trợ áp dụng. Khi chưa giải quyết được, ghi điểm chưa rõ và dùng phạm vi hạn chế hơn trong kế hoạch vận hành cho đến khi có căn cứ.
+If wording on support levels differs across sources, never pick the most convenient phrasing to justify a plan. Check product scope, release, target audience, and applicable support channels. When unresolved, note the ambiguity and adopt the more conservative scope in operations until verified.
 
-Ảnh chụp một bảng feature không đủ nếu không còn biết bảng đó thuộc release nào.
+A screenshot of a feature table is insufficient if it no longer shows which release that table belonged to.
 
-## 4. Lập inventory từ cấu hình có hiệu lực đến cách sử dụng
+## 4. Inventorying from Effective Config to Actual Usage
 
-### 4.1. Tìm ở cả nguồn build và triển khai
+### 4.1. Check Both Build and Deployment Sources
 
-Tính năng có thể được chọn khi tạo optimized build, từ tham số hoặc cấu hình được quy trình triển khai cấp. Chỉ tìm một biến environment trên pod hiện tại có thể bỏ sót lựa chọn đã đóng vào artifact.
+Features can be selected during an optimized build, via CLI flags, or via deployment-injected configs. Inspecting only an environment variable on a running pod can miss choices baked into the artifact.
 
-Kiểm kê các nguồn tổ chức thực sự dùng:
+Inventory the sources your organization actually uses:
 
-- Build pipeline, Containerfile và các tham số build.
-- Cấu hình server được quản lý bằng mã.
-- Environment và CLI do deployment/entrypoint đưa vào.
-- Helm values, Operator resource hoặc công cụ triển khai tương ứng nếu có.
-- Các override theo môi trường, tenant hay đợt xử lý sự cố.
-- Artifact đang chạy và metadata giúp truy về cấu hình build.
+- Build pipelines, Containerfiles, and build arguments.
+- Code-managed server configuration.
+- Environment variables and CLI args injected by deployment/entrypoints.
+- Helm values, Operator resources, or equivalent deployment tooling.
+- Per-environment, per-tenant, or incident-response overrides.
+- Running artifacts and metadata tracing back to build config.
 
-Tài liệu [Configuring Keycloak](https://www.keycloak.org/server/configuration) phân biệt build options với cấu hình lúc chạy và mô tả thứ tự nguồn cấu hình. Khi một option xuất hiện ở nhiều nơi, phải xác định giá trị có hiệu lực; nhìn thấy một dòng trong file chưa đủ chứng minh server đang dùng dòng đó.
+[Configuring Keycloak](https://www.keycloak.org/server/configuration) distinguishes build options from runtime configuration and defines precedence order. When an option appears in multiple places, determine its effective value; seeing a line in a file does not prove the server uses it.
 
-Trong inventory, ghi tham chiếu tới secret khi cần. Không gom toàn bộ environment, token hoặc khóa vào báo cáo chỉ để tìm feature flags.
+In the inventory, record references to secrets where needed. Never dump all environment variables, tokens, or keys into a report just to locate feature flags.
 
-### 4.2. Tìm cả mặc định và những gì đã bị tắt
+### 4.2. Capture Defaults and Explicitly Disabled Items Too
 
-Không khai báo `features` không có nghĩa server không có tính năng hoạt động. Cần lấy tập mặc định của release và kết hợp với lựa chọn bật/tắt thực tế.
+Not declaring `features` does not mean the server has no active features. Obtain the release's default set and combine it with explicit enable/disable settings.
 
-Những thứ bị tắt cũng đáng ghi: có thể tổ chức đã chủ động giảm bề mặt sử dụng hoặc tránh một hành vi. Nếu mất cấu hình tắt khi nâng cấp, thiết kế vận hành có thể đổi ngoài ý định.
+Disabled items are also worth recording: the organization may have intentionally reduced attack surface or avoided a behavior. Losing a disable flag during an upgrade can alter operational design unintentionally.
 
-Ví dụ inventory:
+Example inventory:
 
-| Khả năng | Nguồn cấu hình | Hiệu lực đã xác minh | Phụ thuộc sử dụng | Chủ sở hữu |
+| Capability | Config Source | Verified Effective State | Dependent Usage | Owner |
 |---|---|---|---|---|
-| F1 phiên bản cũ | Build revision B | Đang bật | Automation quản trị client | Nhóm IAM |
-| F2 preview | Environment do deployment cấp | Đang bật ở môi trường thử | Một dự án thử giao thức | Nhóm tích hợp |
-| F3 mặc định | Tài liệu release và artifact | Đang hoạt động | Flow đăng nhập đại diện | Nhóm nền tảng |
-| F4 đã tắt | Cấu hình triển khai | Không được đưa vào sử dụng | Chưa có phụ thuộc được phê duyệt | Nhóm bảo mật |
+| F1 legacy version | Build revision B | Enabled | Client admin automation | IAM team |
+| F2 preview | Deployment env var | Enabled in test env | Protocol trial project | Integration team |
+| F3 default | Release docs and artifact | Active | Representative login flow | Platform team |
+| F4 disabled | Deployment config | Inactive | No approved dependency | Security team |
 
-F1–F4 là ký hiệu giả định. Không dùng bảng ví dụ này như danh mục feature thật của một release.
+F1–F4 are hypothetical symbols. Never treat this example table as a real feature catalog for any release.
 
-### 4.3. Từ “được bật” tới “được dùng”
+### 4.3. From "Enabled" to "In Use"
 
-Tìm bằng chứng ở realm/client configuration, authentication flow, permission policy, automation, tài liệu tích hợp và traffic/log được phép quan sát. Kết hợp nhiều nguồn vì mỗi nguồn có điểm mù.
+Look for evidence in realm/client configs, authentication flows, permission policies, automation, integration docs, and permitted traffic/logs. Combine multiple sources since each has blind spots.
 
-Cần nhận diện cả các luồng ít chạy:
+Also identify infrequent flows:
 
-| Luồng ít xuất hiện | Vì sao dễ bỏ sót |
+| Infrequent Flow | Why Easily Missed |
 |---|---|
-| Đăng ký hoặc khôi phục MFA | Người dùng thường ngày đã có credential |
-| First broker login | Chỉ xảy ra khi liên kết tài khoản lần đầu |
-| Provisioning client mới | Automation không chạy liên tục |
-| Offline access | Chu kỳ sử dụng có thể dài hơn cửa sổ quan sát |
-| Thao tác quản trị ủy quyền | Chỉ một số tenant hoặc người quản trị dùng |
-| Failover và phục hồi | Môi trường ổn định không phát sinh thường xuyên |
+| MFA enrollment or recovery | Regular users already hold credentials |
+| First broker login | Occurs only upon initial account linking |
+| New client provisioning | Automation does not run continuously |
+| Offline access | Usage cycle may exceed observation window |
+| Delegated admin actions | Used only by specific tenants or admins |
+| Failover and recovery | Stable environments rarely trigger it |
 
-Nếu chưa xác minh được chủ sở hữu một phụ thuộc, đánh dấu chưa rõ. Tắt nó ngay để “xem có ai báo lỗi” không phải phương pháp kiểm kê phù hợp với nền tảng danh tính.
+If a dependency's owner cannot be confirmed, mark it undetermined. Disabling it immediately "to see who complains" is not an acceptable discovery method for an identity platform.
 
-## 5. Kiểm tra feature flags và feature version
+## 5. Checking Feature Flags and Feature Versions
 
-### 5.1. Đọc cú pháp từ đúng binary/release
+### 5.1. Verify Syntax Against the Exact Binary/Release
 
-Tài liệu feature mô tả lựa chọn theo danh sách `--features`, danh sách tắt `--features-disabled` và, ở các release có hỗ trợ, option riêng `--feature-<name>`. Không đặt cùng một feature vào cả danh sách bật và tắt. Xem [Enabling and disabling features](https://www.keycloak.org/server/features).
+Feature docs describe selection via `--features`, `--features-disabled`, and—on supported releases—individual `--feature-<name>` options. Never place the same feature in both enable and disable lists. See [Enabling and disabling features](https://www.keycloak.org/server/features).
 
-Các mẫu sau chỉ biểu diễn cú pháp; phần trong dấu `<...>` phải được thay bằng tên/version có thật trong release đang dùng:
+The patterns below illustrate syntax only; `<...>` placeholders must be replaced with real names/versions in your release:
 
 ```text
 bin/kc.sh build --features="<feature>:<version>"
 bin/kc.sh build --features-disabled="<feature>"
 ```
 
-Trên Windows dùng script tương ứng và quy tắc quoting của shell. Xác minh lựa chọn có trong trợ giúp/tài liệu release trước khi biến mẫu thành bước triển khai.
+On Windows, use the corresponding script and shell quoting rules. Confirm option names in your release's help/docs before turning examples into deployment steps.
 
-Việc một tên không còn hợp lệ là tín hiệu phải đọc thay đổi, không phải lý do chuyển sang một option gần giống cho đến khi process chạy.
+An unrecognized feature name is a signal to read release changes—not a reason to tweak the option name blindly until the process starts.
 
-### 5.2. Tên không kèm phiên bản có thể chọn khác sau nâng cấp
+### 5.2. Unversioned Names May Resolve Differently After Upgrade
 
-Với feature có nhiều phiên bản, tên có hậu tố phiên bản yêu cầu đúng phiên bản còn tồn tại trong runtime. Tên không có hậu tố có thể chọn phiên bản khác theo quy tắc ưu tiên của release. Xem phần [Versioning](https://www.keycloak.org/server/features#_versioning).
+For multi-versioned features, a version-suffixed name requires that exact version in the runtime. An unversioned name may resolve to a different version per the release's precedence rules. See [Versioning](https://www.keycloak.org/server/features#_versioning).
 
-Hệ quả cần kiểm tra:
+Implications to check:
 
-- Cùng chuỗi cấu hình cũ có thể dẫn đến lựa chọn hiệu lực khác khi binary thay đổi.
-- Ghim một phiên bản giúp nêu rõ ý định, nhưng không giữ được phiên bản đã bị loại bỏ.
-- Giữ nguyên phiên bản cũ có thể kéo dài phụ thuộc deprecated.
-- Chuyển sang phiên bản mới cần xem dữ liệu, quyền và tích hợp, không chỉ thay hậu tố.
+- The same config string can yield a different effective feature version when the binary changes.
+- Pinning a version states intent clearly, yet cannot preserve a version that was removed.
+- Keeping an old version pinned can prolong deprecated dependencies.
+- Switching to a new version requires reviewing data, permissions, and integrations—not just editing a suffix.
 
-Không có quy tắc “luôn bỏ version để tự nâng” hoặc “ghim mãi version cũ” phù hợp mọi trường hợp. Cần chọn theo hợp đồng tương thích và kế hoạch chuyển đổi đã kiểm chứng.
+No blanket rule like "always omit version to auto-upgrade" or "pin old versions forever" fits every case. Decide based on compatibility contracts and verified transition plans.
 
-### 5.3. Nhóm `preview` có thể mở rộng phạm vi
+### 5.3. The `preview` Group Can Expand Scope
 
-Tùy chọn `--features="preview"` được tài liệu mô tả là bật toàn bộ preview. Với nền tảng danh tính, cần biết chính xác tập khả năng mà nhóm này đưa vào artifact ở release đang xét.
+The `--features="preview"` option is documented as enabling all preview features. For an identity platform, you must know the exact set of capabilities that group pulls into the artifact on the release in question.
 
-Nếu chỉ cần đánh giá một khả năng, dùng lựa chọn cụ thể phù hợp tài liệu giúp phạm vi rõ hơn. Khi nâng release, đối chiếu lại tập hiệu lực thay vì cho rằng chuỗi `preview` giữ nguyên có nghĩa tập tính năng giữ nguyên.
+If you only need to evaluate one capability, enabling it specifically per docs keeps scope clearer. When upgrading releases, re-verify the effective set instead of assuming the unchanged string `preview` implies an unchanged feature set.
 
-Không coi nhóm này là danh sách cố định do tổ chức sở hữu. Nếu thay nhóm bằng danh sách chọn lọc, vẫn phải xác minh các tính năng thực sự cần và quan hệ phụ thuộc của chúng.
+Never treat this group as a fixed, organization-owned list. If replacing the group with explicit selections, verify which features are truly needed and their interdependencies.
 
-### 5.4. Tính năng được bật ở build cần artifact tương ứng
+### 5.4. Build-Time Features Require Matching Artifacts
 
-Với optimized image, build options được lưu trong artifact; thay một biến lúc chạy không phải cách chung để sửa build đã tạo. Tài liệu cấu hình mô tả việc build lại khi cần đổi giá trị build option, còn [Running Keycloak in a container](https://www.keycloak.org/server/containers) hướng dẫn đưa bước build vào quá trình tạo image.
+With optimized images, build options are persisted in the artifact; changing a runtime environment variable is not a general way to alter a built artifact. Config docs explain rebuilding when changing build options, and [Running Keycloak in a container](https://www.keycloak.org/server/containers) guides putting the build step into image creation.
 
-Kế hoạch thay đổi feature phải chỉ rõ artifact mới, revision cấu hình và cách xác nhận hiệu lực. Không xây một image rồi dùng nhiều cấu hình mâu thuẫn để giả định có các tập feature khác nhau trong cùng artifact.
+A feature change plan must specify the new artifact, config revision, and how effective state is verified. Never build one image and supply conflicting runtime configs assuming different feature sets coexist inside that same artifact.
 
-Nếu thay đổi feature ảnh hưởng khả năng các node cũ/mới cùng tồn tại, còn phải xác minh chiến lược cập nhật; không suy chỉ từ số release giữ nguyên rằng luôn rolling được.
+If a feature change affects whether old and new nodes can coexist, you must also verify the update strategy; never assume rolling updates work just because the server version stays unchanged.
 
-## 6. Lập bản đồ chuyển trạng thái
+## 6. Mapping Status Transitions
 
-### 6.1. Không chỉ tìm ba từ trong danh sách
+### 6.1. Look Beyond Just Three Keywords
 
-Các tình huống cần đánh giá gồm:
+Scenarios to evaluate include:
 
-| Từ nguồn sang đích | Câu hỏi bắt buộc |
+| Source to Target | Mandatory Questions |
 |---|---|
-| Experimental → experimental/preview | API, dữ liệu và cấu hình thử có thay đổi không? |
-| Preview → supported | Tên, phiên bản, default và dữ liệu có cần chuyển đổi không? |
-| Supported phiên bản cũ → deprecated | Có phiên bản thay thế nào và còn phụ thuộc gì vào bản cũ? |
-| Deprecated → removed | Đã bỏ hoặc chuyển mọi phụ thuộc trước đích chưa? |
-| Tên cũ → tên mới | Đây là rename, thay thế một phần hay cơ chế khác? |
-| Mặc định tắt → mặc định bật | Bề mặt hành vi mới có phù hợp ý định triển khai không? |
-| Cấu hình bật → cấu hình tắt | Client/flow/data hiện có phản ứng thế nào? |
+| Experimental → experimental/preview | Did trial APIs, data, or configs change? |
+| Preview → supported | Do names, versions, defaults, or data require conversion? |
+| Old supported version → deprecated | What replacement exists and what still depends on the old version? |
+| Deprecated → removed | Have all dependencies been dropped or migrated before target? |
+| Old name → new name | Is this a rename, partial replacement, or different mechanism? |
+| Disabled by default → enabled by default | Does the newly exposed surface fit deployment intent? |
+| Configured enabled → configured disabled | How do existing clients/flows/data react? |
 
-Đây là ma trận câu hỏi, không khẳng định mọi chuyển trạng thái đều xảy ra hoặc đều có công cụ tự động.
+This is a question matrix, not an assertion that every transition happens or provides automated tooling.
 
-### 6.2. Preview thành supported không chứng minh dữ liệu cũ đã được chuyển
+### 6.2. Preview Becoming Supported Does Not Prove Old Data Migrated
 
-Việc trưởng thành về sản phẩm và việc chuyển một hệ thống cụ thể là hai công việc khác nhau. Bản supported có thể dùng tên, representation hoặc phiên bản khác. Phải tìm hướng dẫn áp dụng cho dữ liệu và cấu hình đang có.
+Product maturity and migrating a specific deployment are two different tasks. The supported version may use a different name, representation, or version. Locate applicable guidance for existing data and configuration.
 
-Cần làm rõ:
+Clarify:
 
 ```text
-Đọc được dữ liệu cũ hay cần migration?
-Migration tự động hay có bước thủ công?
-Có thể giữ hai cách dùng cùng lúc không?
-Quyền, trust relationship và endpoint có đổi không?
-Client nào phải đổi trước/sau server?
-Dữ liệu mới có còn dùng được nếu quay lại không?
+Can existing data be read or is migration required?
+Is migration automatic or are manual steps needed?
+Can both modes coexist simultaneously?
+Do permissions, trust relationships, and endpoints change?
+Which clients must update before/after the server?
+Will new data remain usable if rolling back?
 ```
 
-Nếu không có thông tin migration được xác nhận, không dùng suy luận “cùng chức năng nên chắc tương thích” để nối hai phía.
+Without confirmed migration guidance, never bridge two sides by assuming "same function probably means compatible."
 
-### 6.3. Deprecated cần kế hoạch thoát phụ thuộc
+### 6.3. Deprecated Requires a Deprecation Exit Plan
 
-Một kế hoạch đủ cụ thể gồm:
+A concrete plan specifies:
 
-1. Khả năng/phiên bản/cách dùng sẽ bỏ.
-2. Chủ sở hữu từng client, tenant hoặc flow phụ thuộc.
-3. Cơ chế thay thế và mức đáp ứng nghiệp vụ.
-4. Thứ tự chuyển cấu hình, dữ liệu và ứng dụng.
-5. Phép thử hợp lệ, phép thử bị từ chối và dấu hiệu quan sát.
-6. Điều kiện kết thúc và thời hạn xem lại.
+1. Capability/version/usage to retire.
+2. Owner of each dependent client, tenant, or flow.
+3. Replacement mechanism and functional coverage.
+4. Ordering across configuration, data, and application changes.
+5. Positive tests, negative tests, and observability signals.
+6. Exit criteria and review deadline.
 
-Khi có một phiên bản mới, đừng mặc định chỉ thay tên trong flag là hoàn tất. Đặc biệt với phân quyền quản trị, mô hình quyền cũ và mới cần được đối chiếu bằng thao tác cụ thể.
+When a new version arrives, never assume changing a flag name finishes the job. Especially for admin authorization, old and new permission models must be reconciled through concrete operations.
 
-## 7. Tắt feature không phải xóa dữ liệu hay thu hồi mọi quyền
+## 7. Disabling a Feature Does Not Wipe Data or Revoke All Access
 
-### 7.1. Tách cấu hình server khỏi trạng thái realm/client
+### 7.1. Separate Server Config from Realm/Client State
 
-Một server feature cung cấp khả năng ở cấp triển khai. Realm/client/flow có thể chứa cấu hình đang sử dụng khả năng đó. Khi tắt, các tham chiếu có thể cần xử lý theo hướng dẫn, thay vì tự biến mất đúng cách.
+A server feature provides capability at the deployment level. Realms/clients/flows may hold configurations using that capability. When disabled, stale references may require cleanup per guidance rather than vanishing cleanly.
 
-Không giả định tắt flag sẽ:
+Never assume turning off a flag will:
 
-- Xóa mọi dữ liệu cũ hoặc cấu hình liên quan.
-- Chuyển policy sang cơ chế thay thế.
-- Xóa role/grant đã cấp ở mọi hệ thống.
-- Thu hồi token đang được API xác minh độc lập.
-- Dừng mọi tác vụ ở hệ thống ngoài.
+- Delete all legacy data or related configs.
+- Migrate policies to the replacement mechanism.
+- Remove granted roles/grants across external systems.
+- Revoke tokens verified independently by APIs.
+- Halt all tasks in external systems.
 
-Các kết quả này phải được đánh giá và thử riêng theo cơ chế thực tế.
+These outcomes must be evaluated and tested individually per actual mechanism.
 
-### 7.2. Kiểm tra cả luồng cũ và luồng mới
+### 7.2. Test Both Old and New Flows
 
-Giả sử tắt một cơ chế cấp token cũ. Cần xác định endpoint/client nào còn gọi, token đã cấp còn được bên nhận chấp nhận đến khi nào, có refresh/offline grant liên quan không và cơ chế mới có giới hạn quyền tương đương hay chặt hơn không.
+Suppose you turn off a legacy token-issuance mechanism. Determine which endpoints/clients still call it, how long previously issued tokens remain accepted by consumers, whether refresh/offline grants are affected, and whether the new mechanism enforces equivalent or stricter permissions.
 
-Ví dụ khác: chuyển cơ chế phân quyền quản trị. Thử đọc realm thành công chưa đủ. Cần thử tạo/sửa đối tượng thuộc phạm vi được phép, từ chối thao tác ngoài phạm vi và kiểm tra hành vi ở tenant khác.
+Another example: switching admin authorization mechanisms. Testing a successful realm read is not enough. Test creating/updating objects within permitted scope, rejecting operations outside scope, and checking behavior in another tenant.
 
-Nếu một phép thử bị lỗi quyền, việc cấp quyền toàn cục để job chạy lại có thể che sai lệch chuyển đổi. Phải giải thích quyền nào là cần thiết trước khi thay đổi.
+If a permission test fails, granting global permissions to make the job pass hides migration mismatches. Explain which permissions are truly required before adjusting them.
 
-### 7.3. Trạng thái feature không thay kiểm soát truy cập
+### 7.3. Feature Status Does Not Replace Access Control
 
-Bật một khả năng không có nghĩa mọi client nên được sử dụng nó. Tắt một khả năng cũng không thay thế thiết kế phân quyền trong phần còn lại của hệ thống.
+Enabling a capability does not mean every client should use it. Disabling a capability also does not replace authorization design across the rest of the system.
 
-Với mỗi phụ thuộc quan trọng, ghi rõ ai được gọi, điều kiện nào phải đúng, tài nguyên/tenant nào bị giới hạn và bằng chứng từ chối truy cập sai. Nhờ vậy việc kiểm tra lifecycle luôn gắn với chức năng an ninh thực tế.
+For each critical dependency, record who may call it, which conditions must hold, which resources/tenants are restricted, and evidence of invalid-access rejection. That ties lifecycle checks directly to real security behavior.
 
-## 8. Kiểm chứng trong môi trường phù hợp
+## 8. Verifying in a Suitable Environment
 
-### 8.1. Chuẩn bị một baseline so sánh được
+### 8.1. Prepare a Comparable Baseline
 
-Trước khi thay feature, ghi trạng thái hiệu lực và tập phép thử ở nguồn. Sau đó dùng đúng artifact/cấu hình dự kiến cho đích trong môi trường cách ly phù hợp.
+Before changing features, record effective state and test results at the source. Then deploy the exact target artifact/configuration in an isolated environment.
 
-Với dữ liệu production dùng để diễn tập, bảo vệ credential, thông tin cá nhân và quan hệ tin cậy. Kiểm soát egress và các luồng có thể gửi email hoặc ghi về directory thật. Một thử nghiệm chức năng có thể gây tác động bên ngoài nếu chỉ cách ly giao diện truy cập.
+When using production data for rehearsal, protect credentials, personal data, and trust relationships. Restrict egress and flows that could send emails or write to live directories. A functional test can still trigger external side effects if only UI access is isolated.
 
-Không thực hiện thay đổi đầu tiên trực tiếp trên production để tìm xem tenant nào đang dùng tính năng.
+Never make an untested feature change directly in production to see which tenant complains.
 
-### 8.2. Ma trận kiểm chứng theo mức ảnh hưởng
+### 8.2. Verification Matrix by Impact Area
 
-| Khu vực | Phép thử cần có nếu liên quan |
+| Area | Tests Needed if Relevant |
 |---|---|
-| Đăng nhập | Local login, broker login, first login và các flow tùy chỉnh |
-| MFA | Enrollment, challenge, recovery, điều kiện bắt buộc theo policy |
-| OIDC | Authorization, token/refresh, scope, audience, claim và logout |
-| SAML | Login/logout, metadata, chữ ký/trust và ánh xạ danh tính |
-| Phân quyền | Role/group, policy quản trị, thao tác bị cấm và tenant isolation |
-| Provisioning | Tạo mới, cập nhật và xóa theo API/automation cần dùng |
-| Phiên | Session cũ/mới, refresh, offline access và hành vi khi chuyển node |
-| Vận hành | Startup, cảnh báo, health, audit và failover theo topology |
-| Dữ liệu | Đối tượng trước migration và đối tượng tạo sau migration |
-| Phục hồi | Hành vi sau restore với artifact/feature set phù hợp |
+| Login | Local login, broker login, first login, and custom flows |
+| MFA | Enrollment, challenge, recovery, mandatory policy conditions |
+| OIDC | Authorization, token/refresh, scopes, audience, claims, and logout |
+| SAML | Login/logout, metadata, signatures/trust, and identity mapping |
+| Authorization | Roles/groups, admin policies, forbidden ops, and tenant isolation |
+| Provisioning | Create, update, and delete via required APIs/automation |
+| Sessions | Pre/post sessions, refresh, offline access, and node failover |
+| Operations | Startup, warnings, health, audit, and topology failover |
+| Data | Pre-migration objects and post-migration created objects |
+| Recovery | Behavior after restore with matching artifact/feature set |
 
-Không cần chạy mọi phép thử trong bảng cho một feature không liên quan. Cần giải thích phạm vi đã chọn dựa trên dependency inventory, rồi thực hiện đủ các trường hợp có tác động.
+You do not need to run every row for an unrelated feature. Justify selected scope from your dependency inventory, then execute all impacted cases.
 
-### 8.3. Cảnh báo là bằng chứng cần phân loại
+### 8.3. Warnings Are Evidence Requiring Triage
 
-Log có thể cho biết preview đang dùng, cấu hình deprecated hoặc tên không hợp lệ. Tuy nhiên, không có warning không chứng minh không có phụ thuộc: nó có thể chỉ xuất hiện ở build, chỉ xuất hiện khi gọi luồng hiếm hoặc không được log theo cách nhóm đang thu thập.
+Logs may reveal active preview usage, deprecated configs, or invalid names. However, no warnings does not prove zero dependency: warnings may emit only at build time, only on rare runtime paths, or outside current log collection.
 
-Khi gặp cảnh báo, ghi nguồn phát sinh, release, thành phần, hành động và điều kiện đóng. Không lọc bỏ thông báo chỉ để dashboard sạch trước khi biết ý nghĩa của nó.
+When encountering a warning, log its source, release, component, action, and closure condition. Never filter out messages just to make dashboards look clean before understanding their meaning.
 
-Không đưa access token, OTP, client secret hoặc khóa vào báo cáo kiểm chứng. Lưu tham chiếu và kết quả đã giảm dữ liệu nhạy cảm phù hợp nhu cầu phân tích.
+Never include access tokens, OTPs, client secrets, or keys in verification reports. Store references and redacted results suited to analysis needs.
 
-## 9. Backup và phục hồi khi đổi feature
+## 9. Backup and Recovery When Changing Features
 
-### 9.1. Giữ bộ phần mềm, cấu hình và dữ liệu tương thích
+### 9.1. Keep Software, Configuration, and Data Compatible
 
-Tài liệu [Keycloak Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/index.html) nêu giới hạn quay lại schema cũ sau nâng cấp và yêu cầu chuẩn bị backup phù hợp. Điều đó cũng quan trọng khi feature mới tạo hoặc thay đổi trạng thái dữ liệu.
+The [Keycloak Upgrading Guide](https://www.keycloak.org/docs/latest/upgrading/index.html) notes limitations reverting schemas post-upgrade and requires proper backup prep. This equally matters when new features create or alter data state.
 
-Bộ phục hồi cần xác định:
+The recovery set must define:
 
-- Release và artifact với tập feature đã build.
-- Cấu hình có hiệu lực, provider/theme và phụ thuộc ngoài.
-- Điểm dữ liệu trước chuyển đổi và cách restore đã kiểm chứng.
-- Khóa/secret/trust relationship cần có hoặc cần cấp lại.
-- Dữ liệu và quyết định an ninh phát sinh sau điểm backup.
+- Release and artifact with the built feature set.
+- Effective configuration, providers/themes, and external dependencies.
+- Pre-change data point and verified restore procedure.
+- Keys/secrets/trust relationships needed or requiring reissuance.
+- Data and security decisions occurring after the backup point.
 
-Chỉ đổi lại flag cũ không phải phương án quay lại chung cho dữ liệu đã migration. Chỉ giữ image cũ cũng không đủ nếu database hoặc trạng thái bên ngoài đã đổi.
+Simply flipping a flag back is not a universal rollback for migrated data. Keeping only the old image is also insufficient if the database or external state changed.
 
-### 9.2. Đánh giá những gì có thể bị hồi sinh
+### 9.2. Assess What Might Be Resurrected
 
-Khi restore điểm cũ, quyền đã thu hồi, tài khoản đã vô hiệu hóa hoặc cấu hình trust đã đổi có thể trở lại trạng thái trước đó nếu nằm trong bộ dữ liệu khôi phục. Cần đối chiếu các thay đổi nhạy cảm trước khi mở dịch vụ.
+Restoring an older point can revert revoked permissions, disabled accounts, or updated trust configs if captured in the restored dataset. Reconcile sensitive changes before reopening service.
 
-Nếu thử nghiệm đã phát hành credential hoặc token ra ngoài, xóa môi trường thử không tự thu hồi chúng ở bên nhận. Kế hoạch kết thúc thử nghiệm phải xét thời hạn, revoke/rotation và quyền ở các hệ thống liên quan.
+If testing issued credentials or tokens externally, deleting the test environment does not revoke them at relying parties. Test teardown must account for lifetimes, revocation/rotation, and permissions across connected systems.
 
-### 9.3. Thay đổi feature có thể ảnh hưởng chiến lược cập nhật
+### 9.3. Feature Changes Can Impact Update Strategy
 
-Các node của một cluster cần bộ cấu hình tương thích trong giai đoạn chuyển đổi. Dùng tài liệu release và công cụ kiểm tra phù hợp để đánh giá rolling/recreate khi thay feature set; không chỉ nhìn số phiên bản server.
+Cluster nodes require compatible configurations during rollout. Use release docs and compatibility tools to assess rolling vs. recreate when changing feature sets—never look only at server version numbers.
 
-Nếu không được hỗ trợ chạy trộn cấu hình, phải tổ chức chuyển đổi theo chiến lược được hỗ trợ. Không dùng một tenant production làm canary bằng cách đưa request của họ tới node có cấu hình không tương thích trong cùng cluster.
+If mixed configs are unsupported, transition using a supported strategy. Never treat a production tenant as a canary by routing their requests to an incompatible node inside the same cluster.
 
-## 10. Quyết định cho từng phụ thuộc
+## 10. Decisions for Each Dependency
 
-### 10.1. Bốn kết quả có thể hành động
+### 10.1. Four Actionable Outcomes
 
-| Quyết định | Điều kiện để quyết định có giá trị |
+| Decision | Conditions for a Valid Decision |
 |---|---|
-| Giữ ở phạm vi đã chấp nhận | Có lý do, trạng thái xác minh, chủ sở hữu và thời điểm xem lại |
-| Thay thế/chuyển phiên bản | Có đường chuyển, artifact, thứ tự và phép thử |
-| Loại bỏ | Đã chứng minh không còn phụ thuộc và xử lý trạng thái còn lại |
-| Tạm dừng nâng cấp liên quan | Có điểm bắt buộc chưa giải quyết, người xử lý và điều kiện mở lại |
+| Keep within accepted scope | Rationale, verification status, owner, and review date |
+| Replace / change version | Transition path, artifacts, ordering, and tests |
+| Remove | Proven zero remaining dependencies and leftover state cleaned |
+| Pause related upgrade | Open mandatory blocker, assigned owner, and reopen criteria |
 
-Không cần coi mọi deprecated là sự cố khẩn cấp cùng mức. Ưu tiên theo thời điểm loại bỏ, phạm vi danh tính, đường migration, mức phơi bày và hậu quả gián đoạn. Nhưng mọi mục còn giữ đều cần một quyết định có chủ sở hữu.
+Not every deprecation is an equal-severity emergency. Prioritize by removal timeline, identity scope, migration path, exposure, and outage impact. Yet every retained item requires an owned decision.
 
-### 10.2. Mẫu hồ sơ feature
+### 10.2. Feature Record Template
 
-Đây là mẫu tài liệu quản lý của nhóm, không phải schema cấu hình Keycloak:
+This is a team management template, not a Keycloak configuration schema:
 
 ```yaml
 capabilityId: example-auth-capability
 identity:
-  technicalName: "<ten-chinh-xac>"
-  featureVersion: "<phien-ban-hoac-khong-ap-dung>"
+  technicalName: "<exact-name>"
+  featureVersion: "<version-or-not-applicable>"
 source:
-  keycloakRelease: "<release-nguon>"
-  documentedStatus: "<trang-thai-da-doi-chieu>"
-  effectiveStateEvidenceRef: "<artifact-va-cau-hinh>"
+  keycloakRelease: "<source-release>"
+  documentedStatus: "<verified-status>"
+  effectiveStateEvidenceRef: "<artifact-and-config>"
 target:
-  keycloakRelease: "<release-dich>"
-  documentedStatus: "<trang-thai-o-dich>"
-  migrationNotesRef: "<muc-tai-lieu-lien-quan>"
+  keycloakRelease: "<target-release>"
+  documentedStatus: "<target-status>"
+  migrationNotesRef: "<relevant-doc-section>"
 usage:
-  dependentClientsRef: "<inventory-client-tenant-flow>"
-  ownerRef: "<chu-so-huu>"
+  dependentClientsRef: "<client-tenant-flow-inventory>"
+  ownerRef: "<owner>"
 decision:
-  action: "<giu-thay-the-loai-bo-hoac-cho-xu-ly>"
-  replacementRef: "<co-che-thay-the-neu-co>"
-  deadlineOrReviewRef: "<moc-xu-ly>"
+  action: "<keep-replace-remove-or-pending>"
+  replacementRef: "<replacement-mechanism-if-any>"
+  deadlineOrReviewRef: "<milestone>"
 validation:
-  positiveAndNegativeTestsRef: "<bao-cao-kiem-chung>"
-  recoveryEvidenceRef: "<ke-hoach-va-ket-qua-phuc-hoi>"
-  unresolvedItemsRef: "<cac-diem-chua-ro>"
+  positiveAndNegativeTestsRef: "<verification-report>"
+  recoveryEvidenceRef: "<recovery-plan-and-results>"
+  unresolvedItemsRef: "<open-unknowns>"
 ```
 
-Tránh điền “không sử dụng” chỉ vì chưa tìm thấy request. Ghi bằng chứng đã khảo sát và khoảng quan sát để người đọc hiểu giới hạn kết luận.
+Avoid writing "unused" simply because no requests turned up. Document the evidence surveyed and observation window so readers understand conclusion limits.
 
-## 11. Ví dụ chuyển đổi trước nâng cấp
+## 11. Pre-Upgrade Transition Example
 
-Một tổ chức có ba realm cho ba tenant. Build pipeline dùng nhóm preview từ một thử nghiệm cũ. Trong đó, tenant A đã dùng một khả năng F để automation; tenant B không dùng F nhưng có flow MFA riêng; tenant C chưa được khảo sát. Release đích có cơ chế F mới được hỗ trợ, còn cách dùng cũ được thông báo deprecated.
+An organization runs three realms for three tenants. The build pipeline enables the `preview` group from an earlier experiment. Tenant A uses a capability F for automation; Tenant B does not use F yet has a custom MFA flow; Tenant C has not been surveyed. The target release provides a new supported mechanism F while deprecating the old usage.
 
-F là ký hiệu giả định. Bài toán không giả định F mới tự đọc được dữ liệu F cũ.
+F is a hypothetical symbol. The scenario does not assume the new F can automatically read old F's data.
 
-Quy trình xử lý:
+Handling procedure:
 
-1. Xác định release/digest và feature set nguồn; tìm tập được nhóm preview bật ở đúng release đó.
-2. Đối chiếu tập hiệu lực đích, không chỉ so sánh chuỗi cấu hình.
-3. Kiểm kê cách dùng F ở cả ba tenant, kể cả provisioning và thao tác quản trị hiếm.
-4. Tìm hướng dẫn chuyển F cũ sang F mới; xác định dữ liệu, quyền và automation phải đổi.
-5. Tạo artifact đích với lựa chọn có chủ ý, giữ revision cấu hình và kế hoạch phục hồi.
-6. Diễn tập dữ liệu cũ, tạo đối tượng mới và thử quyền được phép/bị cấm ở từng tenant.
-7. Thử MFA của tenant B để phát hiện tác động gián tiếp từ các feature khác thay đổi trong build.
-8. Đóng việc khảo sát tenant C trước khi kết luận toàn hệ thống sẵn sàng.
-9. Sau chuyển đổi, chứng minh không còn phụ thuộc F cũ và cập nhật inventory/runbook.
+1. Identify source release/digest and feature set; list what `preview` enabled in that exact release.
+2. Cross-reference the target's effective set rather than comparing config strings alone.
+3. Inventory F usage across all three tenants, including provisioning and rare admin actions.
+4. Locate migration guidance from old F to new F; identify data, permissions, and automation needing updates.
+5. Build the target artifact with deliberate feature choices, retaining config revisions and recovery plans.
+6. Rehearse existing data, create new objects, and test allowed/forbidden permissions per tenant.
+7. Test Tenant B's MFA to catch indirect effects from other features changing in the build.
+8. Close Tenant C's survey before declaring the whole system ready.
+9. After transition, prove zero remaining dependence on old F and update inventories/runbooks.
 
-Kết quả tốt không phải chỉ là mất warning deprecated. Kết quả cần chứng minh tính năng nghiệp vụ còn đúng, quyền được giới hạn đúng và cấu hình cũ không còn là điều kiện bí mật để hệ thống hoạt động.
+A good result is not merely clearing deprecation warnings. It proves business functionality remains accurate, permissions stay properly scoped, and legacy settings are no longer a hidden crutch.
 
-## 12. Bài tập áp dụng
+## 12. Applied Exercise
 
-Bạn nhận một hồ sơ nâng cấp với các kết luận:
+You receive an upgrade record stating:
 
-- Không có `KC_FEATURES` trên pod nên không dùng feature tùy chọn.
-- Một tính năng từng preview nay supported nên chỉ cần bỏ flag cũ.
-- Một option deprecated vẫn chạy nên có thể bỏ qua trong mọi đợt nâng cấp tới.
-- Tắt feature là đã thu hồi toàn bộ token và xóa dữ liệu thử.
-- Build ở môi trường thử dùng `preview`; production sẽ dùng image khác nhưng giữ nguyên kết quả kiểm chứng.
-- Một realm login thành công nên mọi tenant đã sẵn sàng.
+- There is no `KC_FEATURES` on the pod, so no optional features are used.
+- A former preview feature is now supported, so we just drop the old flag.
+- A deprecated option still works, so it can be ignored across all upcoming upgrades.
+- Turning off a feature already revoked all tokens and wiped trial data.
+- Test builds use `preview`; production will use a different image yet keep the same verification results.
+- One realm logged in fine, so all tenants are ready.
 
-**Yêu cầu:** sửa từng kết luận thành một việc kiểm tra có bằng chứng.
+**Task:** Rewrite each conclusion into an evidence-based verification step.
 
-**Hướng phân tích:**
+**Analysis Guide:**
 
-1. Kiểm tra cả artifact build, default và các nguồn cấu hình có hiệu lực; không chỉ environment của pod.
-2. Đối chiếu tên/version, migration và dữ liệu của hai cơ chế, thử client cũ lẫn mới.
-3. Tìm thông báo loại bỏ/thay thế, gắn chủ sở hữu và thời hạn xử lý; không tự bịa mốc chưa công bố.
-4. Đánh giá riêng dữ liệu còn lại, grant/token, bên nhận và hệ thống ngoài.
-5. Dùng đúng artifact/cấu hình dự kiến hoặc xác định lại phần kiểm chứng bị thay đổi.
-6. Thử các tenant/flow khác nhau theo inventory và các trường hợp truy cập phải bị từ chối.
+1. Inspect built artifacts, defaults, and all effective config sources—not just pod environment variables.
+2. Check names/versions, migration notes, and data formats of both mechanisms; test both old and new clients.
+3. Locate removal/replacement notices, assign an owner and remediation deadline; never invent unannounced timelines.
+4. Assess leftover data, grants/tokens, relying parties, and external systems separately.
+5. Test with the exact planned artifact/config or re-scope verification for differences.
+6. Test different tenants/flows per inventory alongside negative access-denial cases.
 
-Một lần kiểm tra lifecycle đạt yêu cầu phải nối được **trạng thái do release công bố**, **cấu hình có hiệu lực**, **phụ thuộc sử dụng** và **bằng chứng chuyển đổi**. Khi bốn phần này rõ ràng, experimental/preview trở thành phạm vi thử nghiệm có kiểm soát, còn deprecated trở thành công việc có kế hoạch trước khi nó chặn một đợt nâng cấp cần thiết.
+A solid lifecycle audit links **release-published status**, **effective configuration**, **usage dependencies**, and **transition evidence**. When these four pieces are clear, experimental/preview features stay bounded within controlled trials, and deprecations become planned engineering work before blocking an essential upgrade.

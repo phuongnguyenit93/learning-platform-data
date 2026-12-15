@@ -1,95 +1,95 @@
-# Alert khi key bị lạm dụng
+# Alerting on key abuse
 
-Alert khi key bị lạm dụng là cơ chế phát hiện và thông báo kịp thời những hành vi sử dụng khóa mật mã khác với mục đích, phạm vi hoặc nhịp hoạt động đã được phê duyệt. Mục tiêu là nhận ra việc truy cập trái phép, lạm dụng quyền hợp lệ, rò rỉ key material, thay đổi policy đáng ngờ và thao tác có thể làm mất khả năng giải mã hoặc xác minh dữ liệu.
+Alerting on key abuse is the mechanism for timely detection and notification of cryptographic key usage deviating from approved purposes, scopes, or operational rhythms. Its objective is to detect unauthorized access, abuse of legitimate privileges, key material leakage, suspicious policy changes, and operations capable of breaking data decryption or verification.
 
-Một lần gọi KMS thành công chưa chắc là an toàn. Attacker có thể chiếm workload identity hợp lệ rồi dùng quyền `Decrypt` hoặc `Sign` đúng API nhưng sai mục đích. Vì vậy, phát hiện cần kết hợp audit event từ KMS/HSM, identity provider, ứng dụng, control plane và hạ tầng; sau đó so sánh principal, key, operation, context, thời điểm, nguồn gọi và mức độ lệch khỏi baseline.
+A successful KMS call is not automatically safe. An attacker can hijack a valid workload identity and invoke `Decrypt` or `Sign` through legitimate APIs for illicit purposes. Therefore, detection must combine audit events from KMS/HSM, identity providers, applications, control planes, and infrastructure; then compare principal, key, operation, context, timing, caller origin, and baseline deviations.
 
-Trong quản lý khóa mật mã, alerting phải giúp đội vận hành trả lời được: ai đã dùng key, dùng key nào, thực hiện operation gì, kết quả ra sao, request đến từ đâu, có khớp workload/purpose/tenant không và cần containment nào. Alert phải đủ thông tin để triage nhưng không chứa password, plaintext, DEK, KEK, private key hoặc dữ liệu nhạy cảm.
+In cryptographic key management, alerting must help operations teams answer: who used the key, which key was used, what operation ran, what the outcome was, where the request originated, whether it matches workload/purpose/tenant, and what containment is needed. Alerts must contain enough detail for triage without including passwords, plaintext, DEKs, KEKs, private keys, or sensitive data.
 
-## 1. Vì sao cần alert cho hành vi sử dụng key?
+## 1. Why alert on key usage behavior?
 
-Key là tài sản có thể bảo vệ lượng dữ liệu lớn hoặc đại diện cho một danh tính có thẩm quyền. Một key bị lạm dụng có thể dẫn đến:
+A key can protect vast volumes of data or represent an authoritative identity. An abused key can result in:
 
-- Giải mã dữ liệu trái phép hoặc lấy plaintext DEK.
-- Ký artifact, giao dịch hoặc thông điệp giả mạo.
-- Tạo wrapped key ngoài tenant hoặc purpose được phép.
-- Lạm dụng HMAC/MAC để tạo message authentication giả.
-- Thay policy, tạo grant hoặc mở rộng quyền cho principal khác.
-- Disable key, thay alias hoặc lên lịch xóa khiến dịch vụ mất khả năng hoạt động.
-- Thử nhiều operation để dò key ID, kiểm tra quyền hoặc tìm đường truy cập.
-- Dùng workload identity bị chiếm quyền để thực hiện operation hợp lệ về mặt API nhưng bất thường về nghiệp vụ.
+- Unauthorized data decryption or retrieval of plaintext DEKs.
+- Signing forged artifacts, transactions, or messages.
+- Generating wrapped keys outside permitted tenants or purposes.
+- Abusing HMAC/MAC to forge message authentication codes.
+- Modifying policies, creating grants, or expanding permissions for other principals.
+- Disabling keys, swapping aliases, or scheduling deletion to disrupt services.
+- Probing multiple operations to enumerate key IDs, test permissions, or locate access paths.
+- Using a hijacked workload identity to perform API-valid yet business-anomalous operations.
 
-Authorization policy ngăn nhiều request trái phép trước khi operation xảy ra. Alerting phát hiện cả những hành vi vượt qua authorization, những thay đổi control plane và các bất thường trong hành vi principal được cấp quyền. Hai lớp này bổ sung cho nhau.
+Authorization policies stop many unauthorized requests before operations execute. Alerting catches behaviors that bypass authorization, control-plane changes, and anomalies within authorized principals' behavior. Both layers complement each other.
 
-## 2. Định nghĩa “key bị lạm dụng”
+## 2. Defining "key abuse"
 
-Key abuse là việc key hoặc quyền sử dụng key bị dùng ngoài mục đích, phạm vi, điều kiện hay mức hoạt động được chấp thuận. Nó không chỉ có nghĩa key material đã bị export.
+Key abuse is the use of a key or key-usage permissions outside approved purposes, scopes, conditions, or activity levels. It does not mean only that key material was exported.
 
-| Dạng lạm dụng | Ví dụ | Tín hiệu có thể quan sát |
+| Abuse type | Example | Observable signals |
 |---|---|---|
-| Unauthorized access attempt | Principal thử decrypt key ngoài scope | Access denied, policy violation, unknown principal |
-| Credential compromise | Attacker dùng workload identity bị đánh cắp | Principal hợp lệ nhưng source, device, region hoặc thời điểm bất thường |
-| Excessive decrypt | Một service decrypt nhiều hơn baseline | Số operation, bytes hoặc số DEK tăng đột biến |
-| Signing abuse | Signing key ký ngoài release window hoặc artifact lạ | Sign volume, caller, digest metadata, approval reference |
-| Key export/extraction | Yêu cầu export hoặc thao tác có thể làm lộ key | Export request, unwrap, key retrieval, HSM attribute change |
-| Policy tampering | Thay key policy, grant, role hoặc alias | Control-plane change event |
-| Destructive operation | Disable, schedule deletion hoặc destroy key | State transition, deletion schedule, unusual actor |
-| Cross-tenant use | Dùng key/context của tenant khác | Encryption context mismatch, resource/context inconsistency |
-| Reconnaissance | Liệt kê key, describe metadata, thử nhiều alias | Metadata read burst, nhiều access denied, key enumeration pattern |
-| Availability abuse | Gọi KMS dồn dập làm cạn quota | Throttling, latency, request rate, error burst |
+| Unauthorized access attempt | Principal attempts to decrypt out-of-scope key | Access denied, policy violation, unfamiliar principal |
+| Credential compromise | Attacker uses stolen workload identity | Valid principal yet unusual source, device, region, or time |
+| Excessive decrypt | Service decrypts far above baseline | Sudden jump in operation count, bytes, or DEKs |
+| Signing abuse | Signing key signs outside release window or unknown artifact | Sign volume, caller, digest metadata, approval reference |
+| Key export/extraction | Export request or action capable of exposing key | Export request, unwrap, key retrieval, HSM attribute change |
+| Policy tampering | Altering key policies, grants, roles, or aliases | Control-plane change events |
+| Destructive operation | Disabling, scheduling deletion, or destroying key | State transitions, deletion schedules, unusual actor |
+| Cross-tenant use | Using another tenant's key/context | Encryption context mismatch, resource/context inconsistency |
+| Reconnaissance | Listing keys, describing metadata, probing aliases | Metadata read bursts, repeated access denied, key enumeration patterns |
+| Availability abuse | Flooding KMS calls to exhaust quotas | Throttling, latency, request rates, error bursts |
 
-Không phải mọi bất thường đều là tấn công. Một đợt backfill, rotation, disaster recovery hoặc deployment mới có thể làm tăng operation hợp lệ. Alert cần có context và quy trình xác minh thay vì tự động kết luận compromise.
+Not every anomaly is an attack. A backfill, rotation, disaster recovery, or new deployment can legitimately raise operations. Alerts require context and verification workflows rather than jumping straight to compromise conclusions.
 
-## 3. Nguồn dữ liệu cần thu thập
+## 3. Data sources to collect
 
-Một hệ thống alerting tốt kết hợp nhiều nguồn. Audit của KMS/HSM cho biết operation đã được yêu cầu và thực hiện; dữ liệu ứng dụng giải thích nghiệp vụ; identity và deployment metadata giúp xác minh caller.
+A good alerting system combines multiple sources. KMS/HSM audits tell what operations were requested and executed; application data explains business intent; identity and deployment metadata help verify callers.
 
-| Nguồn | Sự kiện cần lấy | Mục đích |
+| Source | Events to collect | Purpose |
 |---|---|---|
-| KMS audit/control plane | Encrypt, Decrypt, Sign, GenerateDataKey, Wrap/Unwrap, key state, policy, grant, rotation, deletion | Nguồn chính cho key operation và thay đổi quản trị |
-| HSM audit | Login, session, mechanism, key object, sign/decrypt, backup/restore, tamper/status | Xác minh operation trong hardware security boundary |
-| IAM/identity provider | Role assumption, token issue/revoke, service identity, MFA, failed authentication | Liên kết operation với principal và credential lifecycle |
-| Application audit | Business purpose, tenant, record class, approval, request ID | Phân biệt operation đúng nghiệp vụ với lạm dụng quyền hợp lệ |
-| Network/security telemetry | Source IP, VPC/subnet, private endpoint, proxy, egress, device/workload location | Phát hiện nguồn gọi bất thường và truy cập ngoài boundary |
-| Deployment/CI/CD | Release, rollout, job identity, maintenance window, config/policy change | Giảm false positive và phát hiện thay đổi không được duyệt |
-| Certificate/PKI | Certificate issuance, renewal, revocation, signing profile | Theo dõi private key và trust change |
-| Data platform | Tenant, data volume, access pattern, object/record count | Phát hiện decrypt/sign lệch với nghiệp vụ |
+| KMS audit/control plane | Encrypt, Decrypt, Sign, GenerateDataKey, Wrap/Unwrap, key state, policies, grants, rotation, deletion | Primary source for key operations and administrative changes |
+| HSM audit | Login, session, mechanism, key objects, sign/decrypt, backup/restore, tamper/status | Verify operations inside hardware security boundary |
+| IAM/identity provider | Role assumptions, token issue/revoke, service identities, MFA, failed authentication | Link operations to principals and credential lifecycles |
+| Application audit | Business purpose, tenant, record class, approval, request ID | Distinguish legitimate business ops from abuse of valid permissions |
+| Network/security telemetry | Source IP, VPC/subnet, private endpoint, proxy, egress, device/workload location | Detect unusual callers and out-of-boundary access |
+| Deployment/CI/CD | Releases, rollouts, job identities, maintenance windows, config/policy changes | Reduce false positives and catch unapproved changes |
+| Certificate/PKI | Certificate issuance, renewal, revocation, signing profiles | Track private keys and trust changes |
+| Data platform | Tenants, data volume, access patterns, object/record counts | Detect decrypt/sign deviating from business activity |
 
-Thu thập dữ liệu theo nguyên tắc tối thiểu cần thiết. Không đưa plaintext, raw key, password, PIN, bearer token hoặc payload đầy đủ vào SIEM chỉ để tăng khả năng tìm kiếm.
+Collect data following least-necessary principles. Never send plaintext, raw keys, passwords, PINs, bearer tokens, or full payloads into the SIEM merely to improve searchability.
 
-## 4. Chuẩn hóa audit event
+## 4. Normalizing audit events
 
-Các nguồn thường dùng tên field và schema khác nhau. Trước khi tạo detection rule, chuẩn hóa event về một schema chung để so sánh được giữa KMS, HSM, IAM và ứng dụng.
+Sources typically use different field names and schemas. Before writing detection rules, normalize events into a common schema so KMS, HSM, IAM, and application events can be compared.
 
-Các trường nên có:
+Recommended fields:
 
-| Field | Ý nghĩa | Ghi chú |
+| Field | Meaning | Notes |
 |---|---|---|
-| `event_time` | Thời điểm xảy ra operation | Giữ timestamp gốc và timezone; đồng bộ clock |
-| `ingest_time` | Thời điểm hệ thống nhận event | Dùng đo độ trễ ingest |
-| `actor_id` | Principal/workload đã xác thực | Dùng stable ID, không chỉ display name |
-| `actor_type` | User, role, workload, service principal | Hỗ trợ phân nhóm detection |
-| `source` | KMS, HSM, IAM, application, control plane | Giữ nguồn gốc event |
-| `action` | Operation chuẩn hóa | Ví dụ `DECRYPT`, `SIGN`, `PUT_KEY_POLICY` |
-| `key_id` | Định danh key bất biến | Không chỉ dùng alias |
-| `key_version` | Version/material version nếu có | Phân biệt rotation và lịch sử |
-| `key_purpose` | Encrypt, sign, MAC, wrap, CA | Enrich từ inventory tin cậy |
-| `result` | Success, denied, error, throttled | Không gộp tất cả lỗi thành một loại |
-| `request_id` | Correlation ID từ KMS/HSM | Hỗ trợ tra cứu provider logs |
-| `source_ip` | Địa chỉ nguồn nếu có | Kết hợp private endpoint/network metadata |
-| `region` | Region/partition | Dùng phát hiện truy cập ngoài vị trí dự kiến |
-| `workload_id` | Workload identity/deployment | Enrich từ IAM hoặc orchestrator |
-| `environment` | Production, staging, development | Lấy từ inventory/deployment authority |
-| `tenant_ref` | Tenant reference nếu được phép | Pseudonymize khi cần |
-| `encryption_context_ref` | Context đã chuẩn hóa hoặc fingerprint | Không ghi secret/PII không cần thiết |
-| `approval_ref` | Change/incident/release approval | Dùng xác minh thao tác đặc quyền |
-| `bytes_or_items` | Khối lượng xử lý nếu nguồn cung cấp | Tránh ghi payload; dùng count/size metadata |
+| `event_time` | Operation occurrence timestamp | Keep original timestamp and timezone; synchronize clocks |
+| `ingest_time` | Timestamp system received event | Used to measure ingest latency |
+| `actor_id` | Authenticated principal/workload | Use stable ID, not display name alone |
+| `actor_type` | User, role, workload, service principal | Supports grouping detections |
+| `source` | KMS, HSM, IAM, application, control plane | Preserve event origin |
+| `action` | Normalized operation | E.g., `DECRYPT`, `SIGN`, `PUT_KEY_POLICY` |
+| `key_id` | Immutable key identifier | Never rely on alias alone |
+| `key_version` | Version/material version if available | Distinguish rotations and history |
+| `key_purpose` | Encrypt, sign, MAC, wrap, CA | Enrich from trusted inventory |
+| `result` | Success, denied, error, throttled | Avoid collapsing all errors into one type |
+| `request_id` | Correlation ID from KMS/HSM | Aids looking up vendor logs |
+| `source_ip` | Source address if available | Combine with private endpoint/network metadata |
+| `region` | Region/partition | Used to detect out-of-region access |
+| `workload_id` | Workload identity/deployment | Enrich from IAM or orchestrator |
+| `environment` | Production, staging, development | Obtain from inventory/deployment authority |
+| `tenant_ref` | Tenant reference if permitted | Pseudonymize when needed |
+| `encryption_context_ref` | Normalized context or fingerprint | Exclude unnecessary secrets/PII |
+| `approval_ref` | Change/incident/release approval | Used to verify privileged operations |
+| `bytes_or_items` | Processed volume if provided by source | Avoid logging payloads; use count/size metadata |
 
-Không phải provider nào cũng phát mọi trường. Khi thiếu dữ liệu, giữ giá trị `unknown`/null và đưa vào quality metric; không tự suy đoán principal, tenant hoặc key purpose. Nên lưu raw event gốc trong kho audit được bảo vệ, còn detection dùng schema đã chuẩn hóa và enrichment có nguồn tin cậy.
+Not every provider supplies all fields. When missing, retain `unknown`/null and feed into quality metrics; never guess principals, tenants, or key purposes. Store raw original events in a protected audit store, while detections evaluate normalized schemas with trusted enrichment.
 
-## 5. Kiến trúc alerting end-to-end
+## 5. End-to-end alerting architecture
 
-Pipeline điển hình nhận audit event, chuẩn hóa, enrich, áp detection rule và chuyển alert tới đúng nhóm xử lý.
+A typical pipeline ingests audit events, normalizes, enriches, applies detection rules, and routes alerts to the right responders.
 
 ```mermaid
 flowchart LR
@@ -109,131 +109,131 @@ flowchart LR
     M --> N[Incident record + feedback]
 ```
 
-Pipeline phải giữ được event identity và correlation ID từ nguồn tới alert. Nếu collector drop event, timestamp sai hoặc enrichment dùng inventory cũ, detection có thể bỏ sót hoặc tạo false positive. Cần giám sát cả pipeline alerting, không chỉ operation mật mã.
+Pipelines must preserve event identity and correlation IDs from source to alert. If collectors drop events, timestamps skew, or enrichment uses stale inventory, detections can miss attacks or trigger false positives. Monitor the alerting pipeline itself, not only cryptographic operations.
 
-## 6. Những tín hiệu cần phát hiện
+## 6. Signals to detect
 
-Không có một rule duy nhất nhận ra mọi loại key abuse. Nên xây detection theo nhiều nhóm và kết hợp các tín hiệu liên quan.
+No single rule catches all forms of key abuse. Build detections across multiple categories and combine related signals.
 
-### 6.1. Tần suất operation bất thường
+### 6.1. Anomalous operation frequency
 
-- `Decrypt` tăng mạnh so với baseline của key/principal.
-- Một workload gọi `GenerateDataKey` với số lượng lớn bất thường.
-- `Sign` tăng đột biến hoặc xuất hiện ngoài release window.
-- Một key nhận operation từ nhiều workload mới trong thời gian ngắn.
-- Số bytes/items được xử lý vượt xa khối lượng nghiệp vụ dự kiến.
+- Sharp `Decrypt` surge compared to key/principal baseline.
+- Workload calling `GenerateDataKey` in unusually high numbers.
+- `Sign` spikes or occurrences outside release windows.
+- A key receiving operations from multiple new workloads in a short window.
+- Bytes/items processed far exceeding expected business volume.
 
-### 6.2. Principal hoặc nguồn gọi bất thường
+### 6.2. Unfamiliar principal or caller origin
 
-- Principal mới dùng key production lần đầu.
-- User role hoặc workload identity hiếm khi dùng key nhưng đột nhiên gọi operation nhạy cảm.
-- Source IP, network, region hoặc private endpoint khác baseline.
-- Workload identity gọi KMS từ namespace, cluster hoặc account không được phê duyệt.
-- Một session/credential mới thực hiện operation trên nhiều key không liên quan.
+- New principal using a production key for the first time.
+- User role or workload identity that rarely uses keys suddenly invoking sensitive operations.
+- Source IP, network, region, or private endpoint deviating from baseline.
+- Workload identity calling KMS from an unapproved namespace, cluster, or account.
+- A new session/credential operating across multiple unrelated keys.
 
-### 6.3. Operation bất thường theo purpose
+### 6.3. Operations deviating from key purpose
 
-- Signing key bị dùng để decrypt hoặc operation không đúng key type/purpose.
-- Key CA bị dùng ngoài certificate issuance workflow.
-- KEK nhận `Encrypt`/`Decrypt` trực tiếp cho payload lớn thay vì wrap/unwrap DEK theo thiết kế.
-- Key decrypt-only hoặc verify-only bị dùng để tạo dữ liệu mới.
-- `ExportKey`, `GetPrivateKey` hoặc thao tác nhạy cảm tương đương xuất hiện.
+- Signing key used for decryption or an operation violating key type/purpose.
+- CA key used outside certificate issuance workflows.
+- KEK receiving direct `Encrypt`/`Decrypt` calls on large payloads instead of wrap/unwrap DEKs per design.
+- Decrypt-only or verify-only key used to create new data.
+- Appearance of `ExportKey`, `GetPrivateKey`, or equivalent sensitive operations.
 
-### 6.4. Thay đổi control plane
+### 6.4. Control-plane modifications
 
-- Key policy bị sửa ngoài change window.
-- Grant hoặc role binding mới được tạo cho principal không thuộc inventory.
-- Alias chuyển sang key khác ngoài rotation workflow.
-- Key được enable/disable hoặc schedule deletion không có approval.
-- Key attribute như extractable/sensitive/use flags thay đổi bất thường.
-- Logging/audit trail bị tắt, đổi destination hoặc retention bị rút ngắn.
+- Key policy edited outside change windows.
+- New grant or role binding created for a principal absent from inventory.
+- Alias repointed to another key outside rotation workflows.
+- Key enabled/disabled or scheduled for deletion without approval.
+- Key attributes such as extractable/sensitive/use flags altered unexpectedly.
+- Logging/audit trails disabled, destination changed, or retention shortened.
 
-### 6.5. Lỗi và dấu hiệu dò quyền
+### 6.5. Failures and permission probing
 
-- Nhiều `AccessDenied` trên nhiều key hoặc action trong thời gian ngắn.
-- Một principal thử nhiều alias/key ID liên tiếp.
-- Một workload gọi action ngoài allowlist của nó.
-- Login/token issuance thất bại rồi có operation thành công bất thường.
-- Throttling hoặc lỗi tăng đồng thời với lượng request lớn.
+- Repeated `AccessDenied` across multiple keys or actions in a short span.
+- Principal probing multiple aliases/key IDs sequentially.
+- Workload calling actions outside its allowlist.
+- Failed logins/token issuance followed by anomalous successful operations.
+- Throttling or errors rising alongside heavy request bursts.
 
-### 6.6. Sai lệch tenant hoặc context
+### 6.6. Tenant or context mismatches
 
-- `tenant_ref` trong request không khớp owner của key.
-- Encryption context thiếu field bắt buộc hoặc thay đổi đột ngột.
-- Một workload dùng context của nhiều tenant ngoài scope được giao.
-- Wrapped DEK được unwrap bởi service không thuộc data domain.
+- `tenant_ref` in request mismatches the key's owner.
+- Encryption context missing required fields or changing abruptly.
+- Workload using contexts of multiple tenants outside assigned scope.
+- Wrapped DEKs unwrapped by a service outside the data domain.
 
-## 7. Phân loại detection theo mức độ
+## 7. Classifying detections by severity
 
-Severity nên phản ánh tác động tiềm tàng, độ tin cậy của tín hiệu và khả năng cần hành động ngay. Không nên đánh severity chỉ dựa trên một tên operation.
+Severity should reflect potential impact, signal confidence, and urgency of response. Do not assign severity solely by operation name.
 
-| Mức | Ví dụ | Xử lý gợi ý |
+| Level | Example | Recommended handling |
 |---|---|---|
-| Critical | Private key export, policy mở quyền rộng, key deletion không được duyệt, decrypt lớn từ principal có dấu hiệu compromise | Page SOC/on-call ngay; bắt đầu incident response và containment theo playbook |
-| High | Decrypt/sign bất thường trên key nhạy cảm; principal production mới; grant lạ; cross-tenant context | Điều tra khẩn, xác minh owner/approval, cân nhắc revoke session/grant |
-| Medium | Access denied burst, volume tăng vừa phải, operation ngoài giờ nhưng có thể là job hợp lệ | Tạo alert điều tra, đối chiếu deployment/maintenance và baseline |
-| Low/Informational | Thay đổi định kỳ đã được phê duyệt, rotation thành công, event baseline | Dashboard, audit review hoặc thông báo change owner |
+| Critical | Private key export, broad policy expansion, unapproved key deletion, heavy decryption from compromised-looking principal | Page SOC/on-call immediately; initiate incident response and containment per playbook |
+| High | Anomalous decrypt/sign on sensitive key; new production principal; unfamiliar grant; cross-tenant context | Urgent investigation, verify owner/approval, consider revoking session/grant |
+| Medium | Access denied burst, moderate volume increase, off-hours operation possibly from valid job | Create investigation alert, cross-check deployments/maintenance and baselines |
+| Low/Informational | Approved routine changes, successful rotations, baseline events | Dashboards, audit reviews, or notice to change owner |
 
-Mỗi tổ chức cần định nghĩa severity theo data classification, key purpose, blast radius, độ trễ ingest và khả năng phản ứng. Ví dụ `Decrypt` burst trên key chứa dữ liệu sức khỏe có thể cần severity cao hơn cùng mức tăng trên key test.
+Each organization must define severity based on data classification, key purpose, blast radius, ingestion latency, and response capability. For instance, a `Decrypt` burst on a healthcare data key may require higher severity than the same spike on a test key.
 
-## 8. Thiết lập baseline cho từng key và principal
+## 8. Establishing baselines per key and principal
 
-Baseline mô tả hoạt động bình thường theo key, principal, action, environment và thời gian. Một baseline toàn account thường quá thô: service batch và service interactive có nhịp hoạt động khác nhau.
+Baselines describe normal activity by key, principal, action, environment, and time. An account-wide baseline is normally too coarse: batch services and interactive services exhibit very different rhythms.
 
-Nên theo dõi các chiều:
+Dimensions to track:
 
-- Operation count theo 5 phút/1 giờ/1 ngày.
-- Số bytes, record hoặc data key được xử lý nếu có metadata đáng tin cậy.
-- Số principal, source IP, region và workload mới.
-- Tỷ lệ success/denied/error/throttled.
-- Giờ hoạt động theo lịch service, batch và release.
-- Phân bố operation theo key purpose và tenant.
-- Số policy/grant/alias changes và người phê duyệt.
-- Latency và quota utilization.
+- Operation counts per 5 minutes / 1 hour / 1 day.
+- Bytes, records, or data keys processed where reliable metadata exists.
+- Counts of new principals, source IPs, regions, and workloads.
+- Success/denied/error/throttled ratios.
+- Active hours aligned with service, batch, and release schedules.
+- Operation distribution by key purpose and tenant.
+- Counts of policy/grant/alias changes and approvers.
+- Latency and quota utilization.
 
-Baseline nên được xây dựng từ giai đoạn vận hành đã được xác minh là bình thường, loại trừ incident và test noise. Khi thay đổi lịch batch hoặc workload, cập nhật baseline qua change process có audit; không tự động học mọi thay đổi mới như hành vi hợp lệ vì attacker có thể đầu độc baseline.
+Baselines should be built from verified normal operational windows, excluding incidents and test noise. When batch schedules or workloads change, update baselines through an audited change process; never auto-learn all new changes as legitimate, as attackers can poison baselines.
 
-## 9. Rule threshold và anomaly detection
+## 9. Threshold rules vs. anomaly detection
 
-Kết hợp rule xác định (deterministic) với anomaly detection. Rule xác định dễ giải thích và phù hợp sự kiện nguy hiểm rõ ràng; anomaly model phát hiện thay đổi khó mô tả bằng một ngưỡng cố định.
+Combine deterministic rules with anomaly detection. Deterministic rules are easy to explain and suit unambiguously dangerous events; anomaly models catch shifts hard to express as static thresholds.
 
-Ví dụ rule xác định:
+Deterministic rule examples:
 
-- Alert ngay khi `ScheduleDeletion` hoặc `PutKeyPolicy` xuất hiện ngoài approved change window.
-- Alert khi principal không nằm trong allowlist thực hiện `Decrypt` hoặc `Sign` trên production key.
-- Alert khi có request `ExportKey` đối với key được policy đánh dấu non-exportable.
-- Alert khi một workload truy cập key của tenant khác.
-- Alert khi audit logging bị tắt hoặc event delivery bị gián đoạn.
+- Alert immediately when `ScheduleDeletion` or `PutKeyPolicy` occurs outside approved change windows.
+- Alert when a non-allowlisted principal executes `Decrypt` or `Sign` on a production key.
+- Alert on `ExportKey` requests against keys marked non-exportable by policy.
+- Alert when a workload accesses another tenant's key.
+- Alert when audit logging is disabled or event delivery stops.
 
-Ví dụ anomaly:
+Anomaly examples:
 
-- `Decrypt` count cao hơn nhiều lần median theo cùng giờ/ngày trong baseline.
-- Số key distinct mà principal truy cập tăng đột ngột.
-- Operation rate lệch khỏi chu kỳ batch thông thường.
-- Principal dùng key từ region hoặc network segment chưa từng thấy.
-- Tỷ lệ AccessDenied tăng nhanh rồi chuyển sang Success.
+- `Decrypt` count far above the same hour/day median in the baseline.
+- Distinct key count accessed by a principal jumps sharply.
+- Operation rate diverges from normal batch cycles.
+- Principal uses a key from a never-before-seen region or network segment.
+- `AccessDenied` rate climbs sharply and then flips to `Success`.
 
-Không dùng một threshold chung như “100 decrypt/giờ” cho mọi key. Ngưỡng phải dựa trên baseline, sensitivity, throughput, tenant size, batch schedule và khả năng xử lý alert. Các con số trong ví dụ rule chỉ để minh họa cách viết điều kiện; cần hiệu chỉnh bằng dữ liệu vận hành.
+Never apply one universal threshold like "100 decrypts/hour" across all keys. Thresholds must reflect baseline, sensitivity, throughput, tenant size, batch schedules, and alert capacity. Numbers in example rules only illustrate rule structure; tune them using operational data.
 
-## 10. Correlation: kết hợp nhiều tín hiệu
+## 10. Correlation: combining multiple signals
 
-Một tín hiệu riêng lẻ có thể không đủ để kết luận. Correlation tăng độ tin cậy bằng cách ghép các event có cùng principal, key, session, request ID hoặc khoảng thời gian.
+An isolated signal may be inconclusive. Correlation boosts confidence by joining events sharing principal, key, session, request ID, or time window.
 
-Ví dụ chuỗi đáng ngờ:
+Suspicious sequence example:
 
-1. Một workload identity nhận token từ source IP chưa từng xuất hiện.
-2. Principal thử `DescribeKey` trên nhiều key.
-3. Nhiều request `Decrypt` bị deny.
-4. Một request `Decrypt` thành công trên key production.
-5. Số bytes/DEK được xử lý tăng mạnh.
+1. A workload identity obtains a token from a never-seen source IP.
+2. Principal attempts `DescribeKey` across multiple keys.
+3. Multiple `Decrypt` requests are denied.
+4. A `Decrypt` request succeeds on a production key.
+5. Processed bytes/DEKs surge rapidly.
 
-Từng event có thể có giải thích riêng; chuỗi này tạo tín hiệu compromise mạnh hơn. Một chuỗi khác là thay key policy, tạo grant mới, rồi dùng grant đó để decrypt hoặc sign. Detection cần giữ quan hệ giữa actor thực hiện thay đổi và actor dùng key sau đó.
+Individual events might each have benign explanations; together, the sequence signals probable compromise. Another sequence is editing a key policy, creating a new grant, and then using that grant to decrypt or sign. Detections must preserve links between the actor altering permissions and the actor subsequently using the key.
 
-Correlation phải xử lý event đến trễ, trùng lặp và clock skew. Dùng event time cho phân tích hành vi, ingest time để đo độ trễ; deduplicate theo event ID/request ID khi nguồn hỗ trợ.
+Correlation must handle delayed events, duplicates, and clock skew. Use event time for behavioral analysis, ingest time for latency measurement, and deduplicate by event ID/request ID where supported by sources.
 
-## 11. Ví dụ rule cấu hình
+## 11. Example rule configuration
 
-YAML sau mô tả detection logic ở mức khái niệm, không phải schema của SIEM cụ thể:
+The YAML below expresses conceptual detection logic, not a specific SIEM schema:
 
 ```yaml
 rules:
@@ -282,11 +282,11 @@ rules:
       - notify_key_custodian
 ```
 
-Detection engine cần hiểu semantics của `missing`, null và giá trị không được ingest. Không coi trường approval bị thiếu do pipeline lỗi là bằng chứng chắc chắn không có approval; có thể tạo alert về data quality đồng thời nâng cấp điều tra.
+Detection engines must understand semantics of `missing`, null, and un-ingested fields. Never treat an approval field missing due to pipeline lag as proof of missing approval; raise a data-quality alert while escalating investigation.
 
-## 12. Ví dụ truy vấn SIEM dạng giả lập
+## 12. Example pseudo-SQL SIEM queries
 
-Truy vấn sau minh họa cách tìm principal có số lần decrypt tăng bất thường trong cửa sổ 10 phút. Cú pháp là pseudo-SQL, cần chuyển đổi sang SPL/KQL/SQL của hệ thống thực tế.
+The query below illustrates finding principals with anomalous decryption spikes over a 10-minute window. Syntax is pseudo-SQL and must be adapted to your SIEM's SPL/KQL/SQL dialect.
 
 ```sql
 SELECT
@@ -303,9 +303,9 @@ HAVING COUNT(*) > baseline_decrypt_count(key_id, actor_id, '10m') * 5
    OR COUNT(DISTINCT source_ip) > 3;
 ```
 
-Hệ số `5` và source count `3` chỉ là ví dụ minh họa, không phải ngưỡng production. Hàm `baseline_decrypt_count` cũng là hàm giả lập; hệ thống thực cần lưu baseline theo khung giờ, ngày trong tuần, environment và workload schedule. Tránh alert chỉ dựa trên `COUNT(*)` khi một retry hợp lệ có thể tạo nhiều event.
+Multiplier `5` and source count `3` are purely illustrative, not production thresholds. `baseline_decrypt_count` is also a placeholder function; production systems must store baselines by hour, day of week, environment, and workload schedules. Avoid alerting solely on `COUNT(*)` when valid retries can generate multiple events.
 
-Một truy vấn khác tìm thay đổi policy hoặc grant ngoài change window:
+Another query finds policy or grant modifications outside change windows:
 
 ```sql
 SELECT event_time, actor_id, action, key_id, request_id
@@ -315,159 +315,159 @@ WHERE action IN ('PUT_KEY_POLICY', 'CREATE_GRANT', 'UPDATE_GRANT')
   AND approved_change_ref IS NULL;
 ```
 
-Nếu approval metadata đến từ hệ thống khác, cần join bằng change ID đã xác thực và xử lý event đến trễ. Không bỏ qua event chỉ vì approval chưa kịp ingest; có thể đưa vào trạng thái pending correlation trong khoảng thời gian giới hạn rồi nâng severity nếu không xác minh được.
+If approval metadata arrives from another system, join via verified change ID and handle delayed events. Never ignore an event simply because approval has not landed yet; hold in a pending-correlation state for a bounded window and escalate severity if unverified.
 
-## 13. Alert về policy, grant và thay đổi key state
+## 13. Alerting on policies, grants, and key state changes
 
-Thay đổi control plane thường có tác động lớn vì nó thay đổi ai có thể dùng key trong tương lai.
+Control-plane changes carry high impact because they alter who can use a key in the future.
 
-Nên cảnh báo khi:
+Alert when:
 
-- Key policy thêm principal mới hoặc mở rộng resource/action wildcard.
-- Grant mới cấp `Decrypt`, `Sign`, `UnwrapKey` hoặc operation nhạy cảm.
-- Principal tự cấp quyền cho chính mình hoặc thay policy để mở đường truy cập.
-- Alias trỏ sang key khác không khớp rotation plan.
-- Key chuyển sang enabled/disabled ngoài change window.
-- Key được schedule deletion hoặc deletion window bị thay đổi.
-- Key attributes thay đổi theo hướng exportable hoặc mở thêm usage.
-- Audit trail, retention hoặc event destination bị sửa/tắt.
+- A key policy adds new principals or widens wildcard resources/actions.
+- A new grant confers `Decrypt`, `Sign`, `UnwrapKey`, or sensitive operations.
+- A principal grants permissions to itself or alters policy to open access paths.
+- An alias repoints to another key outside a rotation plan.
+- A key toggles enabled/disabled outside change windows.
+- A key is scheduled for deletion or its deletion window is shortened/changed.
+- Key attributes shift toward exportable or expanded usage.
+- Audit trails, retention, or event destinations are altered/disabled.
 
-Alert nên chứa diff đã được làm sạch: principal thêm/bớt, action thay đổi, resource scope, policy version và approval reference. Không đưa credential hoặc secret trong policy document vào notification.
+Alerts should contain sanitized diffs: added/removed principals, changed actions, resource scope, policy version, and approval reference. Never expose credentials or secrets from policy documents inside notifications.
 
-## 14. Alert về signing key
+## 14. Alerting on signing keys
 
-Signing key có thể được dùng để tạo artifact hoặc transaction mà consumer tin cậy. Một signing key bị lạm dụng có thể gây thiệt hại dù private key chưa bao giờ được export.
+Signing keys can produce artifacts or transactions trusted by consumers. An abused signing key can cause damage even if the private key was never exported.
 
-Detection cần quan sát:
+Detections should monitor:
 
-- Số lần ký theo release pipeline, repository, project hoặc tenant.
-- Principal và workload identity gọi `Sign`.
-- Artifact type, digest reference hoặc approval reference đã được kiểm soát.
-- Thời điểm ký so với release schedule.
-- Key version/certificate serial được dùng.
-- Signing request bị deny hoặc sử dụng algorithm/parameter ngoài profile.
-- Key được dùng từ region/runner chưa được phê duyệt.
+- Signature counts by release pipeline, repository, project, or tenant.
+- Principal and workload identity calling `Sign`.
+- Artifact type, digest reference, or controlled approval reference.
+- Signing timing relative to release schedules.
+- Key version/certificate serial used.
+- Denied signing requests or use of out-of-profile algorithms/parameters.
+- Key used from an unapproved region/runner.
 
-Không nhất thiết lưu nội dung artifact trong SIEM. Dùng artifact ID, digest reference hoặc build provenance đã được phân loại. Nếu ký giao dịch, cần correlation với transaction ID và approval system.
+Artifact contents need not be stored in the SIEM. Use classified artifact IDs, digest references, or build provenance. For transaction signing, correlate with transaction IDs and approval systems.
 
-## 15. Alert về decrypt và envelope encryption
+## 15. Alerting on decryption and envelope encryption
 
-Với envelope encryption, KMS audit có thể cho biết thao tác `Decrypt`/`UnwrapKey` trên KEK nhưng không nhất thiết biết record hoặc tenant cuối cùng nếu context không được gửi hoặc audit không ghi nhận.
+With envelope encryption, KMS audits show `Decrypt`/`UnwrapKey` on the KEK, yet may not reveal the end record or tenant if context was omitted or not logged.
 
-Để phát hiện lạm dụng:
+To detect abuse:
 
-- Bắt buộc application gửi encryption context có purpose/resource/tenant theo schema.
-- Ghi wrapped DEK reference và key ID/version trong application audit, không ghi plaintext DEK.
-- So sánh `Decrypt`/`UnwrapKey` count với số record đọc hoặc job được phê duyệt.
-- Phát hiện một workload unwrap nhiều DEK thuộc nhiều tenant ngoài scope.
-- Theo dõi decrypt từ key version đã retire hoặc ngoài decrypt-only window.
-- Phát hiện KMS operation không có request ID tương ứng trong application audit.
-- Correlate KMS request ID với application request ID nếu SDK/API hỗ trợ metadata.
+- Require applications to pass encryption context with purpose/resource/tenant per schema.
+- Record wrapped DEK references and key ID/version in application audits without logging plaintext DEKs.
+- Compare `Decrypt`/`UnwrapKey` counts against records read or approved jobs.
+- Detect a workload unwrapping DEKs across many out-of-scope tenants.
+- Track decryptions against retired key versions or outside decrypt-only windows.
+- Detect KMS operations lacking matching request IDs in application audits.
+- Correlate KMS request IDs with application request IDs where supported by SDK/API metadata.
 
-Không phải mọi KMS đều ghi encryption context đầy đủ vào audit event; có thể cần fingerprint hoặc application-side reference. Nếu context chứa PII, pseudonymize hoặc chỉ ghi trường cần thiết.
+Not every KMS logs full encryption context into audit events; fingerprints or application-side references may be needed. If context contains PII, pseudonymize or log only essential fields.
 
-## 16. Alert về HSM
+## 16. Alerting on HSMs
 
-HSM có thể phát ra audit event riêng về login, session, mechanism và key object. Những event cần chú ý:
+HSMs can emit dedicated audit events for logins, sessions, mechanisms, and key objects. Events to watch:
 
-- Login thất bại lặp lại, PIN lock hoặc login từ host/session mới.
-- Thao tác sign/decrypt ngoài workload hoặc application allowlist.
-- Key object thay đổi attribute như sensitive, extractable hoặc usage flags.
-- Key import/export, backup/restore hoặc cloning ngoài ceremony đã duyệt.
-- HSM partition, security domain, quorum hoặc role thay đổi.
-- Tamper alarm, device reset, firmware update hoặc audit logging interruption.
-- Session count, operation rate hoặc latency bất thường.
+- Repeated login failures, PIN lockouts, or logins from new hosts/sessions.
+- Sign/decrypt operations outside workload or application allowlists.
+- Key object attribute changes such as sensitive, extractable, or usage flags.
+- Key import/export, backup/restore, or cloning outside approved ceremonies.
+- Changes to HSM partitions, security domains, quorum, or roles.
+- Tamper alarms, device resets, firmware updates, or audit logging interruptions.
+- Unusual session counts, operation rates, or latency.
 
-Tên event và mức độ chi tiết phụ thuộc vendor/firmware. Chuẩn hóa event nhưng giữ raw vendor code để điều tra. Không giả định HSM luôn phát hiện được việc ứng dụng lạm dụng một operation hợp lệ; cần correlate identity và business context bên ngoài thiết bị.
+Event names and granularity depend on vendor/firmware. Normalize events while keeping raw vendor codes for investigation. Do not assume an HSM always detects an application abusing an otherwise authorized operation; correlate identity and business context outside the device.
 
-## 17. Alert delivery và chống alert fatigue
+## 17. Alert delivery and preventing alert fatigue
 
-Alert không có người nhận, không có owner hoặc bị lặp quá nhiều sẽ mất giá trị. Mỗi rule cần xác định owner, severity, channel, SLA, runbook và điều kiện đóng.
+Alerts without recipients, without owners, or firing excessively lose value. Every rule must define owner, severity, channel, SLA, runbook, and closure criteria.
 
-| Thành phần | Cách thiết kế |
+| Component | Design approach |
 |---|---|
-| Routing | Theo key owner, service owner, severity và environment |
-| Deduplication | Gom event cùng key/principal/rule trong cửa sổ thời gian |
-| Suppression | Chỉ suppress khi có change/maintenance reference hợp lệ và expiry |
-| Escalation | Tăng cấp khi không acknowledge trong SLA hoặc có thêm tín hiệu compromise |
-| Enrichment | Thêm key purpose, owner, data class, workload, change reference và runbook link |
-| Notification | Pager cho critical/high; ticket/chat/dashboard cho mức thấp hơn theo policy |
-| Closure | Ghi disposition: true positive, benign change, false positive hoặc data-quality issue |
+| Routing | Route by key owner, service owner, severity, and environment |
+| Deduplication | Aggregate events with same key/principal/rule inside a time window |
+| Suppression | Suppress only with valid change/maintenance reference and expiry |
+| Escalation | Escalate if unacknowledged within SLA or extra compromise signals appear |
+| Enrichment | Attach key purpose, owner, data class, workload, change reference, and runbook link |
+| Notification | Pager for critical/high; tickets/chat/dashboards for lower tiers per policy |
+| Closure | Record disposition: true positive, benign change, false positive, or data-quality issue |
 
-Không suppress toàn bộ operation trong maintenance window. Giới hạn suppression theo principal, key, action và thời gian; vẫn alert nếu có hành vi ngoài scope hoặc key state destructive.
+Never suppress all operations during a maintenance window. Scope suppressions by principal, key, action, and time; keep alerting on out-of-scope behaviors or destructive key states.
 
-## 18. False positive và tuning rule
+## 18. False positives and rule tuning
 
-False positive thường đến từ rotation, backfill, batch job, disaster recovery, release, scale-out hoặc thay đổi network. Cần enrich detection với lịch hoạt động và change management.
+False positives frequently stem from rotations, backfills, batch jobs, disaster recovery, releases, scale-outs, or network changes. Enrich detections with operational schedules and change management.
 
-Quy trình tuning:
+Tuning workflow:
 
-1. Thu thập mẫu event và xác định baseline bình thường.
-2. Gắn owner và purpose cho key/principal.
-3. Kiểm tra change/release/batch schedule.
-4. Tách rule theo key class và workload type.
-5. Dùng threshold động hoặc nhiều tín hiệu thay vì một ngưỡng cố định.
-6. Suppress có thời hạn và scope hẹp cho hoạt động đã duyệt.
-7. Theo dõi false-positive rate và missed detection từ exercise.
-8. Review rule sau mỗi thay đổi key policy, architecture hoặc KMS provider.
+1. Collect sample events and establish normal baselines.
+2. Assign owners and purposes to keys/principals.
+3. Cross-check change/release/batch schedules.
+4. Split rules by key class and workload type.
+5. Use dynamic thresholds or multi-signal rules instead of static cutoffs.
+6. Apply time-bounded, narrowly scoped suppressions for approved work.
+7. Track false-positive rates and missed detections from exercises.
+8. Review rules after every key policy, architecture, or KMS provider change.
 
-Không hạ severity chỉ để giảm số alert. Nếu một rule tạo quá nhiều false positive, cải thiện enrichment hoặc điều kiện; giữ alert critical cho event có impact lớn như key deletion ngoài phê duyệt.
+Never downgrade severity solely to cut alert counts. If a rule generates excessive false positives, improve enrichment or conditions; keep critical alerts for high-impact events like unapproved key deletion.
 
-## 19. Triage khi nhận alert
+## 19. Alert triage
 
-Người nhận alert cần có thông tin đủ để xác minh nhanh mà không phải tìm thủ công qua nhiều hệ thống.
+Alert recipients need sufficient context to verify quickly without manually searching across disparate systems.
 
-Các câu hỏi đầu tiên:
+First questions:
 
-- Key này bảo vệ dữ liệu hoặc danh tính nào? Owner và data class là gì?
-- Principal thực tế là ai? Workload/session/token được tạo khi nào?
-- Operation nào, trên key ID/version nào, thành công hay bị deny?
-- Request đến từ source IP, region, network và deployment nào?
-- Có release, batch, rotation, backup, recovery hoặc change approval liên quan không?
-- Đây có phải pattern bình thường của principal/key trong cùng time window không?
-- Có event policy/grant/alias change trước đó không?
-- Có operation tương tự trên key/tenant khác không?
-- Có bằng chứng raw key material bị export hoặc plaintext đã bị truy cập không?
+- What data or identity does this key protect? What are its owner and data class?
+- Who is the actual principal? When was the workload/session/token issued?
+- Which operation, on which key ID/version, succeeded or denied?
+- Which source IP, region, network, and deployment sent the request?
+- Is there a related release, batch, rotation, backup, recovery, or change approval?
+- Is this a normal pattern for that principal/key in the same time window?
+- Were there prior policy/grant/alias changes?
+- Are similar operations happening on other keys/tenants?
+- Is there evidence raw key material was exported or plaintext was accessed?
 
-Không kết luận false positive chỉ vì principal hợp lệ. Credential hợp lệ có thể bị chiếm; cần xác minh session, source, workload integrity và business request.
+Never dismiss an alert as a false positive solely because the principal is valid. Valid credentials can be stolen; verify sessions, origins, workload integrity, and business requests.
 
-## 20. Runbook containment khi nghi ngờ key abuse
+## 20. Containment runbook for suspected key abuse
 
-Containment cần cân bằng giữa ngăn attacker và giữ khả năng giải mã/khôi phục. Không tự động disable mọi key khi thấy một anomaly chưa xác minh.
+Containment must balance stopping attackers against preserving decryption/recovery capability. Never auto-disable every key upon an unverified anomaly.
 
-1. **Preserve evidence:** giữ KMS/HSM/IAM audit, request ID, policy version, identity event và application correlation trong kho được bảo vệ.
-2. **Validate scope:** xác định key, principal, operation, tenant, thời gian và data class bị ảnh hưởng.
-3. **Contain identity:** revoke session/token, disable workload identity hoặc thu hồi grant khi có bằng chứng compromise.
-4. **Block operation:** thu hẹp policy hoặc explicit deny operation đáng ngờ theo incident plan; xác minh propagation.
-5. **Protect key state:** cân nhắc disable key nếu có nguy cơ tiếp tục bị lạm dụng và đã đánh giá ảnh hưởng tới decrypt/verify/backup.
-6. **Rotate/recover:** tạo key mới, thay certificate/credential hoặc rewrap/re-encrypt dữ liệu tùy loại key và mức compromise.
-7. **Check downstream:** rà soát plaintext, artifact, signature, wrapped DEK, backup và consumer đã bị truy cập.
-8. **Hunt:** tìm cùng principal/session/source trên key khác và các operation liên quan.
-9. **Restore safely:** chỉ mở lại quyền theo policy đã review, key version đã xác minh và workload sạch.
-10. **Document:** ghi timeline, impact, decision, owner, false-positive/true-positive và action khắc phục.
+1. **Preserve evidence:** retain KMS/HSM/IAM audits, request IDs, policy versions, identity events, and application correlations in protected storage.
+2. **Validate scope:** identify affected keys, principals, operations, tenants, timeframes, and data classes.
+3. **Contain identity:** revoke sessions/tokens, disable workload identities, or revoke grants once compromise evidence exists.
+4. **Block operations:** tighten policies or add explicit denies for suspicious operations per incident plan; verify propagation.
+5. **Protect key state:** consider disabling the key if ongoing abuse risk exists and impact to decrypt/verify/backups has been assessed.
+6. **Rotate/recover:** create new keys, replace certificates/credentials, or rewrap/re-encrypt data depending on key type and compromise level.
+7. **Check downstream:** inspect potentially accessed plaintext, artifacts, signatures, wrapped DEKs, backups, and consumers.
+8. **Hunt:** search for the same principal/session/source across other keys and related operations.
+9. **Restore safely:** restore access only under reviewed policies, verified key versions, and clean workloads.
+10. **Document:** record timeline, impact, decisions, owners, true/false-positive disposition, and corrective actions.
 
-Nếu raw key material đã bị lộ, revoke quyền sử dụng trong KMS không thu hồi được bản sao attacker đã lấy. Cần xử lý như key compromise, rotate/revoke và đánh giá re-encryption hoặc certificate trust. Nếu chỉ một workload bị chiếm nhưng key non-exportable, vẫn phải thu hồi identity/operation permission vì attacker có thể tiếp tục gọi key.
+If raw key material leaked, revoking usage rights in the KMS does not revoke copies the attacker already holds. Handle as a key compromise, rotate/revoke, and evaluate re-encryption or certificate trust. If only a workload was breached while the key remained non-exportable, you must still revoke identity/operation permissions because the attacker can continue invoking the key.
 
-## 21. Tự động phản ứng: khi nào nên và không nên
+## 21. Automated response: when to use and avoid
 
-Một số action có thể tự động hóa an toàn hơn, ví dụ tạo ticket, enrich owner, revoke một short-lived session theo policy hoặc tạm dừng job đã xác định. Các action phá hủy như disable key, schedule deletion hoặc rotate key hàng loạt có thể gây outage hoặc mất khả năng giải mã.
+Some actions can be automated more safely—such as filing tickets, enriching owners, revoking short-lived sessions per policy, or pausing identified jobs. Destructive actions like disabling keys, scheduling deletion, or mass-rotating keys can cause outages or data decryption loss.
 
-| Action | Mức tự động hóa gợi ý | Điều kiện |
+| Action | Suggested automation level | Conditions |
 |---|---|---|
-| Tạo alert/ticket và enrich | Tự động | Không làm thay đổi quyền/key state |
-| Thu thập audit evidence | Tự động | Kho lưu trữ bảo vệ integrity/access |
-| Revoke short-lived session | Có thể tự động | Identity đã xác minh, playbook được duyệt, rollback rõ |
-| Tạm dừng CI job hoặc release | Có thể tự động | Correlation với pipeline ID và policy |
-| Tạo explicit deny tạm thời | Thận trọng | Scope nhỏ, expiry, dual control hoặc approval theo severity |
-| Disable key | Thường cần incident authority | Đánh giá tác động decrypt/verify và recovery |
-| Schedule deletion/destroy | Không tự động từ anomaly đơn lẻ | Approval, dual control, retention/recovery review |
-| Rotate/re-encrypt dữ liệu | Theo runbook | Đã xác định key compromise và consumer impact |
+| Create alert/ticket and enrich | Automated | Does not alter permissions/key state |
+| Collect audit evidence | Automated | Storage protects integrity/access |
+| Revoke short-lived session | Can be automated | Verified identity, approved playbook, clear rollback |
+| Pause CI job or release | Can be automated | Correlated with pipeline ID and policy |
+| Add temporary explicit deny | Cautious | Narrow scope, expiry, dual control or approval per severity |
+| Disable key | Usually needs incident authority | Impact to decrypt/verify and recovery assessed |
+| Schedule deletion/destroy | Never auto-trigger from single anomaly | Approval, dual control, retention/recovery review |
+| Rotate/re-encrypt data | Per runbook | Confirmed key compromise and consumer impact |
 
-Không để anomaly model tự ý xóa key hoặc rotate toàn bộ key chỉ dựa trên điểm số. Tự động hóa cần idempotency, audit, timeout, expiry và cơ chế dừng khi dữ liệu detection không đầy đủ.
+Never let an anomaly model autonomously delete keys or rotate all keys solely from a score. Automation requires idempotency, auditing, timeouts, expirations, and circuit breakers when detection data is incomplete.
 
-## 22. Ví dụ Java: audit event an toàn cho key operation
+## 22. Java example: safe audit event for key operations
 
-Ứng dụng có thể phát business audit event để bổ sung ngữ cảnh mà KMS không biết. Event chỉ chứa metadata được phép, không chứa key material hoặc plaintext.
+Applications can emit business audit events adding context unknown to the KMS. Events carry only permitted metadata, never key material or plaintext.
 
 ```java
 import java.time.Instant;
@@ -487,7 +487,7 @@ public record KeyOperationEvent(
 ) {}
 ```
 
-Ví dụ tạo event sau operation:
+Example creating an event after an operation:
 
 ```java
 KeyOperationEvent event = new KeyOperationEvent(
@@ -507,15 +507,15 @@ KeyOperationEvent event = new KeyOperationEvent(
 auditPublisher.publish(event);
 ```
 
-Các biến phải đến từ nguồn đã xác minh. Không lấy `actorId`, `tenantRef`, `keyId` hoặc `approvalRef` trực tiếp từ request body mà không kiểm tra. `auditPublisher` cần gửi tới pipeline có authentication, retry, integrity và monitoring; nếu audit bắt buộc cho operation nhạy cảm, định nghĩa hành vi khi audit sink unavailable trước khi triển khai.
+Variables must come from verified sources. Never take `actorId`, `tenantRef`, `keyId`, or `approvalRef` straight from unvalidated request bodies. `auditPublisher` must ship to a pipeline with authentication, retries, integrity, and monitoring; if auditing is mandatory for sensitive operations, define behavior when the audit sink is unavailable before deployment.
 
-`Instant.now()` lấy thời gian từ clock của process; hệ thống phân tán cần đồng bộ clock và ưu tiên timestamp từ KMS/HSM audit cho thời điểm operation. Nên giữ cả source event ID và request ID để correlate.
+`Instant.now()` reads the local process clock; distributed systems need clock synchronization and should prefer timestamps from KMS/HSM audits for operation timing. Preserve both source event IDs and request IDs for correlation.
 
-## 23. Ví dụ Java: phát hiện volume tăng theo cửa sổ
+## 23. Java example: sliding-window volume spike detection
 
-Ví dụ sau minh họa cách đếm operation thành công theo key và principal trong một cửa sổ thời gian. Production detection thường chạy trong stream processor/SIEM, không nên giữ toàn bộ state trong một JVM instance nếu có nhiều replica.
+The following illustrates counting successful operations per key and principal in a time window. Production detection usually runs inside a stream processor/SIEM; never hold full state inside a single JVM instance when running multiple replicas.
 
-Ví dụ dùng Java record (Java 16 trở lên) và các collection chuẩn.
+This example uses Java records (Java 16 or newer) and standard collections.
 
 ```java
 import java.time.Duration;
@@ -553,111 +553,111 @@ final class DecryptWindowCounter {
 }
 ```
 
-Đây là ví dụ giáo dục. Nó giả định event đến theo thứ tự thời gian; production phải xử lý out-of-order event, duplicate, event time vs ingest time, state eviction, memory bound, partitioning và clock skew. Cần đếm riêng success/denied/error; không trộn các result thành một metric.
+This is an educational example. It assumes events arrive in chronological order; production must handle out-of-order events, duplicates, event time vs. ingest time, state eviction, memory bounds, partitioning, and clock skew. Count success/denied/error separately; never mix results into one metric.
 
-Không đặt một ngưỡng cố định trong class này. Detection service cần lấy threshold/baseline theo key class, principal, time-of-day, environment và business schedule. Khi vượt ngưỡng, phát signal có evidence thay vì tự disable key.
+Never hardcode a static threshold inside this class. Detection services should look up thresholds/baselines by key class, principal, time-of-day, environment, and business schedules. When breached, emit an evidence-backed signal rather than auto-disabling keys.
 
-## 24. Metrics để đánh giá hiệu quả alerting
+## 24. Metrics to measure alerting effectiveness
 
-Alerting cần được đo lường như một hệ thống vận hành:
+Alerting must be measured as an operational system:
 
-| Metric | Ý nghĩa | Cách dùng |
+| Metric | Meaning | Usage |
 |---|---|---|
-| Event ingestion delay | Độ trễ từ event time tới ingest | Phát hiện pipeline chậm hoặc mất event |
-| Event coverage | Tỷ lệ operation/key có audit event | Tìm nguồn chưa bật audit hoặc thiếu permission |
-| Detection latency | Thời gian từ event tới alert | Đánh giá khả năng phát hiện kịp thời |
-| Mean time to acknowledge (MTTA) | Thời gian người nhận xác nhận alert | Đo khả năng trực và routing |
-| Mean time to contain (MTTC) | Thời gian containment | Đo hiệu quả runbook/authority |
-| True-positive rate | Alert đúng trên tổng alert đã xác minh | Đánh giá chất lượng rule |
-| False-positive rate | Alert sai trên tổng alert đã xác minh | Hướng tuning/enrichment |
-| Missed detection | Hành vi trong exercise/incident không tạo alert | Tìm gap detection |
-| Alert volume per owner | Số alert mỗi key/service owner | Phát hiện alert fatigue |
-| Audit completeness | Tỷ lệ event có actor/action/key/result đầy đủ | Kiểm soát chất lượng evidence |
+| Event ingestion delay | Latency from event time to ingest | Detect slow pipelines or lost events |
+| Event coverage | Share of operations/keys with audit events | Spot un-audited sources or missing permissions |
+| Detection latency | Time from event to alert | Evaluate detection timeliness |
+| Mean time to acknowledge (MTTA) | Time until responder acknowledges alert | Measure on-call responsiveness and routing |
+| Mean time to contain (MTTC) | Time to containment | Measure runbook/authority effectiveness |
+| True-positive rate | Confirmed true alerts over verified alerts | Evaluate rule quality |
+| False-positive rate | False alerts over verified alerts | Guide tuning/enrichment |
+| Missed detection | Exercise/incident activity failing to alert | Find detection gaps |
+| Alert volume per owner | Alerts per key/service owner | Detect alert fatigue |
+| Audit completeness | Share of events with full actor/action/key/result | Control evidence quality |
 
-Không tối ưu chỉ để giảm false positive; điều đó có thể làm tăng missed detection. Đánh giá theo use case và impact, đồng thời chạy purple-team/tabletop exercise để kiểm tra rule.
+Do not optimize solely to cut false positives; that can raise missed detections. Evaluate by use case and impact, and run purple-team/tabletop exercises to validate rules.
 
-## 25. Kiểm thử detection và diễn tập
+## 25. Detection testing and exercises
 
-Detection rule cần được kiểm tra với event mô phỏng và hành vi hợp lệ.
+Detection rules must be tested against both simulated attacks and valid behaviors.
 
-- **Positive tests:** decrypt burst, principal mới, policy tampering, grant bất thường, key deletion ngoài approval, cross-tenant context.
-- **Negative tests:** batch job đã duyệt, rotation, backup/restore, release signing, disaster recovery và retry bình thường.
+- **Positive tests:** decrypt bursts, new principals, policy tampering, anomalous grants, unapproved key deletions, cross-tenant contexts.
+- **Negative tests:** approved batch jobs, rotations, backups/restores, release signing, disaster recovery, and normal retries.
 - **Correlation tests:** identity anomaly + denied burst + successful decrypt; policy change + grant + sign.
-- **Pipeline tests:** duplicate event, delayed event, missing field, malformed event, collector outage và clock skew.
-- **Response tests:** alert routing, escalation, runbook link, session revoke, key owner notification và evidence preservation.
-- **Recovery tests:** xác minh key không bị disable/xóa ngoài ý muốn; restore và decrypt lịch sử vẫn hoạt động.
+- **Pipeline tests:** duplicate events, delayed events, missing fields, malformed events, collector outages, and clock skew.
+- **Response tests:** alert routing, escalation, runbook links, session revocation, key owner notification, and evidence preservation.
+- **Recovery tests:** verify keys were not inadvertently disabled/deleted; restores and historical decryption still work.
 
-Chỉ dùng test key và dữ liệu giả trong exercise. Không tạo hành vi destructive trên production key thật để chứng minh alert. Nếu cần kiểm tra production pipeline, dùng test principal/key được cô lập, scope và approval rõ.
+Use only test keys and synthetic data in exercises. Never run destructive actions against real production keys to prove alerting works. When testing production pipelines, use isolated test principals/keys with explicit scope and approval.
 
-## 26. Tình huống thực tế: workload bị chiếm và decrypt bất thường
+## 26. Real-world scenario: breached workload and anomalous decryption
 
-Một dịch vụ Orders có quyền `Decrypt` trên KEK dùng để unwrap DEK cho dữ liệu giao dịch. Attacker khai thác SSRF và lấy được quyền gọi metadata endpoint, sau đó sử dụng workload identity của `orders-api` để gọi KMS. Vì principal hợp lệ và policy cho phép `Decrypt`, KMS không từ chối request.
+An Orders service holds `Decrypt` permission on a KEK used to unwrap DEKs for transaction data. An attacker exploits an SSRF bug to query the metadata endpoint and steals `orders-api`'s workload identity to call the KMS. Because the principal is valid and policy permits `Decrypt`, the KMS allows the requests.
 
-Hệ thống alert phát hiện ba tín hiệu: source network mới, số lượng `Decrypt` thành công cao hơn baseline của workload và số tenant context distinct tăng mạnh. Correlation engine liên kết request với một session vừa được cấp từ source bất thường. Alert High được gửi tới SOC và owner Orders, kèm key ID/version, operation IDs, workload identity, time window và runbook.
+The alerting system spots three signals: a new source network, successful `Decrypt` volume exceeding the workload's baseline, and a sharp rise in distinct tenant contexts. The correlation engine links the calls to a session just issued from an anomalous origin. A High alert fires to SOC and the Orders owner with key ID/version, operation IDs, workload identity, time window, and runbook.
 
-Đội phản ứng bảo toàn audit, revoke session/workload credential, thu hẹp quyền decrypt trong thời gian điều tra và xác minh các DEK/tenant bị truy cập. Họ không xóa KEK ngay vì dữ liệu lịch sử vẫn phụ thuộc key; sau khi xác định phạm vi compromise, nhóm rotate workload identity, đánh giá DEK/ciphertext bị lộ và triển khai key/policy mới. Negative test được bổ sung để phát hiện source network mới và tenant fan-out bất thường.
+Responders preserve audits, revoke the session/workload credential, narrow decrypt permissions during investigation, and identify accessed DEKs/tenants. They do not immediately delete the KEK because historical data depends on it; after scoping the compromise, the team rotates the workload identity, evaluates exposed DEKs/ciphertexts, and deploys new keys/policies. Negative and positive tests are added to catch new source networks and unusual tenant fan-outs.
 
-Tình huống cho thấy authorization hợp lệ không thay thế behavior monitoring. Alert cần nhận ra một principal đang dùng đúng API nhưng sai bối cảnh và khối lượng.
+This scenario shows that valid authorization never replaces behavioral monitoring. Alerts must catch a principal invoking legitimate APIs in the wrong context or volume.
 
-## 27. Lỗi thường gặp khi xây dựng alert key abuse
+## 27. Common mistakes when building key abuse alerts
 
-- **Chỉ alert AccessDenied:** bỏ sót attacker dùng credential hợp lệ và operation thành công.
-- **Chỉ theo dõi volume toàn account:** không nhận ra lệch baseline của từng key/principal.
-- **Không có inventory key owner/purpose:** alert không biết operation nào là bất thường.
-- **Không correlate IAM và application event:** thiếu context về session, tenant và business request.
-- **Ngưỡng cố định cho mọi key:** gây false positive hoặc bỏ sót workload có baseline khác.
-- **Tin mọi event có approval là an toàn:** approval có thể sai scope hoặc bị compromise.
-- **Không phát hiện control-plane change:** attacker mở quyền trước rồi mới dùng key.
-- **Không giám sát audit pipeline:** mất event nhưng dashboard vẫn trông bình thường.
-- **Tự động disable key từ anomaly đơn lẻ:** có thể gây outage hoặc mất khả năng giải mã.
-- **Alert không có owner/runbook:** không ai biết cần xử lý thế nào.
-- **Suppress quá rộng:** maintenance window che cả hành vi ngoài scope.
-- **Ghi secret vào alert:** notification nhân bản key material tới email/chat/ticket.
-- **Không xử lý event đến trễ/trùng:** tạo đếm sai và correlation sai.
-- **Không diễn tập:** rule tồn tại nhưng không ai xác nhận routing và containment hoạt động.
+- **Alerting only on AccessDenied:** misses attackers using stolen valid credentials with successful operations.
+- **Monitoring only account-wide volume:** fails to notice per-key/principal baseline deviations.
+- **Lacking key owner/purpose inventory:** alerts cannot tell which operations are anomalous.
+- **Not correlating IAM and application events:** lacks session, tenant, and business request context.
+- **Static threshold across all keys:** causes false positives or misses workloads with differing baselines.
+- **Trusting every event bearing an approval:** approvals may be mis-scoped or compromised.
+- **Not detecting control-plane changes:** attackers expand permissions before using keys.
+- **Not monitoring the audit pipeline:** events drop while dashboards appear calm.
+- **Auto-disabling keys from a single anomaly:** can cause outages or loss of decryption.
+- **Alerts without owners/runbooks:** nobody knows how to respond.
+- **Overly broad suppressions:** maintenance windows hide out-of-scope abuse.
+- **Putting secrets in alerts:** notifications replicate key material into email/chat/tickets.
+- **Not handling delayed/duplicate events:** causes miscounts and broken correlation.
+- **Skipping exercises:** rules exist on paper while routing and containment remain unverified.
 
-## 28. Checklist triển khai alert khi key bị lạm dụng
+## 28. Key abuse alerting implementation checklist
 
-- [ ] KMS/HSM audit được bật cho operation và control-plane event quan trọng.
-- [ ] IAM, workload identity, application, deployment và network event được correlate.
-- [ ] Event schema có actor, action, key ID/version, result, timestamp và request ID.
-- [ ] Inventory có owner, purpose, environment, data class và principal allowlist.
-- [ ] Detection theo dõi decrypt/sign/wrap/unwrap/generate volume và operation ngoài purpose.
-- [ ] Detection theo dõi principal/source/region/workload mới và cross-tenant context.
-- [ ] Policy, grant, alias, key state, attribute và audit configuration changes được alert.
-- [ ] Có baseline riêng theo key, principal, action, environment và lịch workload.
-- [ ] Rule threshold được hiệu chỉnh bằng dữ liệu và có owner phê duyệt.
-- [ ] Correlation xử lý event trễ, trùng, clock skew và missing fields.
-- [ ] Severity, routing, deduplication, suppression và escalation được định nghĩa.
-- [ ] Alert chứa đủ metadata và runbook nhưng không chứa secret/plaintext/key material.
-- [ ] Runbook có preserve evidence, validate scope, contain identity, block operation và recovery.
-- [ ] Tự động hóa không disable/delete key từ anomaly đơn lẻ nếu chưa có policy rõ.
-- [ ] Event ingestion, coverage, detection latency, MTTA/MTTC và false positive được đo.
-- [ ] Positive/negative/correlation/pipeline/response tests đã chạy.
-- [ ] Tabletop hoặc purple-team exercise xác minh detection và containment.
-- [ ] Alert disposition và feedback được dùng để cải thiện rule, không đầu độc baseline tự động.
+- [ ] KMS/HSM auditing enabled for critical operations and control-plane events.
+- [ ] IAM, workload identity, application, deployment, and network events correlated.
+- [ ] Event schema includes actor, action, key ID/version, result, timestamp, and request ID.
+- [ ] Inventory tracks owner, purpose, environment, data class, and principal allowlists.
+- [ ] Detections monitor decrypt/sign/wrap/unwrap/generate volumes and out-of-purpose operations.
+- [ ] Detections monitor new principals/sources/regions/workloads and cross-tenant contexts.
+- [ ] Changes to policies, grants, aliases, key state, attributes, and audit configs trigger alerts.
+- [ ] Separate baselines maintained by key, principal, action, environment, and workload schedules.
+- [ ] Rule thresholds tuned with real data and approved by owners.
+- [ ] Correlation handles delayed events, duplicates, clock skew, and missing fields.
+- [ ] Severity, routing, deduplication, suppression, and escalation defined.
+- [ ] Alerts include adequate metadata and runbooks without exposing secrets/plaintext/key material.
+- [ ] Runbooks cover preserving evidence, validating scope, containing identity, blocking operations, and recovery.
+- [ ] Automation never disables/deletes keys from a single anomaly without clear policy.
+- [ ] Event ingestion, coverage, detection latency, MTTA/MTTC, and false positives measured.
+- [ ] Positive/negative/correlation/pipeline/response tests executed.
+- [ ] Tabletop or purple-team exercises verify detection and containment.
+- [ ] Alert dispositions and feedback improve rules without poisoning baselines automatically.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-1. Key abuse khác với việc raw key material bị export như thế nào?
-2. Vì sao một operation KMS thành công vẫn có thể là hành vi lạm dụng?
-3. Những nguồn event nào cần kết hợp để phát hiện key abuse?
-4. Một normalized key event cần những trường nào?
-5. Những pattern nào có thể chỉ ra decrypt hoặc sign bất thường?
-6. Vì sao cần alert control-plane changes như key policy, grant và alias?
-7. Baseline nên được phân tách theo những chiều nào?
-8. Khi nào dùng deterministic rule và khi nào dùng anomaly detection?
-9. Vì sao không nên áp dụng một threshold chung cho mọi key?
-10. Correlation giữa identity anomaly, denied burst và successful decrypt giúp gì?
-11. Làm sao phát hiện cross-tenant misuse trong envelope encryption?
-12. Những event HSM nào có thể báo hiệu key object hoặc security boundary bị thay đổi?
-13. Severity nên dựa trên những yếu tố nào?
-14. Deduplication và suppression khác nhau ra sao?
-15. Khi nhận alert High, cần xác minh những gì trước khi containment?
-16. Vì sao không nên tự động disable key từ anomaly score đơn lẻ?
-17. Khi private key đã bị export, revoke quyền KMS có giải quyết được không?
-18. Metrics nào phản ánh chất lượng alerting và pipeline audit?
-19. Làm sao kiểm thử detection mà không gây ảnh hưởng production key?
-20. Một alert hữu ích cần chứa metadata gì và phải tránh dữ liệu nào?
+1. How does key abuse differ from raw key material export?
+2. Why can a successful KMS operation still represent abuse?
+3. Which event sources should be combined to detect key abuse?
+4. Which fields belong in a normalized key event?
+5. Which patterns may signal anomalous decryption or signing?
+6. Why must control-plane changes such as key policies, grants, and aliases trigger alerts?
+7. Along which dimensions should baselines be segmented?
+8. When should deterministic rules be used versus anomaly detection?
+9. Why should one common threshold not apply to all keys?
+10. How does correlating identity anomalies, denied bursts, and successful decrypts help?
+11. How do you detect cross-tenant misuse in envelope encryption?
+12. Which HSM events may indicate altered key objects or security boundaries?
+13. Which factors should determine alert severity?
+14. How do deduplication and suppression differ?
+15. Upon receiving a High alert, what must be verified before containment?
+16. Why should keys not be auto-disabled solely from a single anomaly score?
+17. Once a private key has been exported, does revoking KMS permissions resolve it?
+18. Which metrics reflect alerting and audit pipeline quality?
+19. How do you test detections without impacting production keys?
+20. What metadata should a useful alert carry, and what data must it avoid?
 
-Alert khi key bị lạm dụng cần phát hiện cả request bị từ chối lẫn operation thành công nhưng lệch khỏi purpose, principal, context hoặc baseline. Khi audit event được chuẩn hóa, enrichment dựa trên inventory tin cậy, detection kết hợp rule và baseline, alert có owner/runbook và containment được diễn tập, tổ chức có thể nhận ra sớm việc lạm dụng key mà vẫn giữ được khả năng giải mã, xác minh và phục hồi dịch vụ.
+Alerting on key abuse must catch both denied requests and successful operations that deviate from approved purpose, principal, context, or baseline. When audit events are normalized, enriched from trusted inventory, evaluated with rules and baselines, routed with clear owners/runbooks, and backed by rehearsed containment, organizations can detect key abuse early while preserving decryption, verification, and service recovery capabilities.

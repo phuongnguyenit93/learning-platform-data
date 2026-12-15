@@ -1,85 +1,85 @@
 # Device code reuse
 
-Trong **OAuth 2.0 Device Authorization Grant (RFC 8628)**, một thiết bị khó nhập liệu hoặc không có trình duyệt đầy đủ (TV thông minh, máy in, thiết bị IoT hoặc CLI) có thể đăng nhập bằng cách hiển thị **mã người dùng** để chủ sở hữu mở một trình duyệt khác và phê duyệt quyền. Thiết bị nhận một **`device_code`** bí mật từ authorization server (AS), dùng mã này **lặp lại có kiểm soát** khi hỏi token endpoint xem người dùng đã hoàn tất xác thực/ủy quyền chưa.
+In the **OAuth 2.0 Device Authorization Grant (RFC 8628)**, an input-constrained or browserless device (smart TV, printer, IoT device, or CLI) can sign in by displaying a **user code** for its owner to open a separate browser and approve permissions. The device receives a secret **`device_code`** from the authorization server (AS) and uses it **repeatedly in a controlled manner** when asking the token endpoint whether the user has finished authenticating/authorizing.
 
-Vậy **device code reuse** là đúng hay sai? Câu trả lời phụ thuộc vào **trạng thái giao dịch**. Trong khi phiên đang chờ phê duyệt, gửi nhiều yêu cầu polling với **cùng `device_code`** là cách giao thức được thiết kế. Nhưng khi code đã được **đổi thành token, hết hạn, bị từ chối hoặc hủy**, việc tiếp tục dùng code ấy để lấy token mới không được cho phép. Việc phân biệt **polling hợp lệ**, **replay**, **dùng lại `user_code`** và **device-code phishing** là thiết yếu.
+So is **device code reuse** right or wrong? The answer depends on **transaction state**. While a session awaits approval, sending multiple polling requests with **the same `device_code`** is how the protocol is designed. However, once the code has been **exchanged for tokens, expired, denied, or cancelled**, continuing to use that code to obtain new tokens is disallowed. Distinguishing **valid polling**, **replay**, **reusing `user_code`**, and **device-code phishing** is essential.
 
-Bài **“Device code reuse”** thuộc chương **Device authorization** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung kết nối vòng đời device authorization với mô hình tin cậy OAuth 2.0/OIDC, access/refresh token, JWT/opaque token, issuer, audience, scope, lưu trữ, thu hồi và các biện pháp phòng chống code/token theft hoặc phát lại.
+The **"Device code reuse"** lesson belongs to the **Device authorization** chapter of the `SECURITY_TOKEN_SECURITY_FUNDAMENTALS` module. It links the device authorization lifecycle with OAuth 2.0/OIDC trust models, access/refresh tokens, JWT/opaque tokens, issuer, audience, scope, storage, revocation, and defenses against code/token theft or replay.
 
-> **Quy tắc cốt lõi:** **Reuse cùng `device_code` khi `authorization_pending` là polling hợp lệ; reuse sau một lần đổi code thành công không được phát thêm token.** AS phải ràng buộc code với giao dịch/client, áp thời hạn, polling rate limit và bảo đảm chuyển trạng thái cuối cùng một cách nguyên tử.
+> **Core rule:** **Reusing the same `device_code` during `authorization_pending` is valid polling; reusing it after a successful exchange must not issue additional tokens.** The AS must bind the code to the transaction/client, enforce expiry and polling rate limits, and perform terminal state transitions atomically.
 
-## 1. Đặt device authorization vào đúng vai trò OAuth 2.0
+## 1. Placing device authorization in the right OAuth 2.0 roles
 
-Device Authorization Grant có bốn vai trò OAuth logic:
+The Device Authorization Grant has four logical OAuth roles:
 
-| Vai trò | Ví dụ | Trách nhiệm |
+| Role | Example | Responsibility |
 | --- | --- | --- |
-| **Resource owner** | Người dùng sở hữu tài khoản | Dùng trình duyệt thuận tiện để đăng nhập, xét consent |
-| **OAuth client (device)** | TV/CLI/thiết bị đầu cuối | Xin `device_code`, hiển thị `user_code`, polling token endpoint |
-| **Authorization server (AS/OP)** | Hệ thống cấp token/OIDC Provider | Phát cặp mã, xác thực user, xét grant, cấp token một lần |
-| **Resource server (RS)** | API phát video, quản lý tài khoản | Xác minh access token và quyền truy cập tài nguyên |
+| **Resource owner** | User owning the account | Uses a convenient browser to sign in and review consent |
+| **OAuth client (device)** | TV/CLI/terminal device | Requests `device_code`, displays `user_code`, polls token endpoint |
+| **Authorization server (AS/OP)** | Token-issuing system/OIDC Provider | Issues code pair, authenticates user, evaluates grant, issues tokens once |
+| **Resource server (RS)** | Video streaming API, account management | Validates access tokens and resource access permissions |
 
-**Client thiết bị** thường là **public client**: việc nhúng client secret vào firmware/app chạy trên phần cứng người dùng không biến nó thành bí mật. Tuy nhiên, một số client triển khai trong môi trường bảo vệ có thể là **confidential client** và phải xác thực theo registration.
+**The device client** is usually a **public client**: embedding a client secret in firmware/apps running on user hardware does not make it confidential. However, some clients deployed in protected environments can be **confidential clients** and must authenticate per registration.
 
-**Không đồng nhất thiết bị với người dùng:** một TV chưa có user session chỉ đang **yêu cầu phê duyệt**. Không có quyền API cho đến khi AS cấp access token, và resource server kiểm tra token đúng mục đích.
+**Never equate the device with the user:** a TV without a user session is merely **requesting approval**. It holds no API privileges until the AS issues an access token and the resource server validates the token for its exact purpose.
 
-## 2. Hai mã `device_code` và `user_code` không giống nhau
+## 2. The two codes `device_code` and `user_code` are not alike
 
-AS thường phát hai giá trị tương ứng với **một phiên authorization**:
+The AS typically issues two values corresponding to **one authorization session**:
 
-| Trường | Ai giữ/sử dụng? | Mục đích | Mức độ nhạy cảm |
+| Field | Who holds/uses it? | Purpose | Sensitivity level |
 | --- | --- | --- | --- |
-| **`device_code`** | Device client; gửi tới **token endpoint** | Xác định giao dịch để polling/đổi lấy token | **Credential bí mật**; không hiển thị, không log |
-| **`user_code`** | Hiển thị cho user; nhập tại **verification URI** | Tìm giao dịch mà user muốn phê duyệt | Có thể hiển thị, nhưng cần chống đoán/phishing |
-| **`verification_uri`** | Người dùng mở trên thiết bị thứ hai | Trang AS xác thực và nhận user code | Phải là origin AS tin cậy |
-| **`verification_uri_complete`** | Link/QR đầy đủ khi AS hỗ trợ | Hỗ trợ không cần nhập thủ công code | Không thay xác thực/consent; phải xem xét phishing |
-| **`expires_in`** | Client và AS | Giới hạn thời gian giao dịch | Không kéo dài bởi polling |
-| **`interval`** | Device client | Khoảng cách tối thiểu giữa các lần polling | Phải tôn trọng, có thể tăng nếu `slow_down` |
+| **`device_code`** | Device client; sent to **token endpoint** | Identifies transaction when polling/exchanging for tokens | **Secret credential**; never display, never log |
+| **`user_code`** | Shown to user; entered at **verification URI** | Locates transaction the user wants to approve | Can be displayed, yet needs anti-guessing/phishing protection |
+| **`verification_uri`** | User opens on second device | AS page authenticating user and accepting user code | Must be a trusted AS origin |
+| **`verification_uri_complete`** | Full link/QR if AS supports | Helps skip manual code entry | Does not replace auth/consent; must consider phishing |
+| **`expires_in`** | Client and AS | Limits transaction duration | Not extended by polling |
+| **`interval`** | Device client | Minimum spacing between polls | Must honor; can increase on `slow_down` |
 
-**Không dùng `user_code` để gọi token endpoint** thay `device_code`. Ngược lại, không gửi `device_code` cho người dùng để họ nhập trong trình duyệt. Tách biệt hai mã giúp mã người dùng dễ nhập mà không phải công khai credential polling dài, khó đoán.
+**Never use `user_code` to call the token endpoint** in place of `device_code`. Conversely, never give `device_code` to users to type into a browser. Separating the two codes makes the human code easy to enter without exposing the long, unpredictable polling credential.
 
-### 2.1. Tại sao `user_code` ngắn hơn?
+### 2.1. Why is `user_code` shorter?
 
-Người dùng TV có thể phải gõ mã bằng điện thoại; do đó user code thường tương đối ngắn, dễ đọc và tránh ký tự dễ nhầm. AS phải bù cho không gian mã nhỏ hơn bằng:
+TV users often have to type the code on a phone; therefore, user codes are relatively short, legible, and avoid look-alike characters. The AS must compensate for the smaller code space by:
 
-- Sinh ngẫu nhiên đủ entropy theo threat model;
-- Giới hạn số lần đoán tại verification endpoint;
-- Hết hạn ngắn, one-time approval, chống enumeration;
-- Không tiết lộ tài khoản, thiết bị hoặc grant khi code sai;
-- Giám sát hành vi gửi nhiều code bất thường.
+- Generating randomly with sufficient entropy per threat model;
+- Limiting guessing attempts at the verification endpoint;
+- Enforcing short expiry, single-use approval, and anti-enumeration;
+- Never disclosing accounts, devices, or grants on wrong codes;
+- Monitoring abnormal bursts of code submissions.
 
-**Không dùng `user_code` làm mật khẩu đăng nhập.** Việc biết user code chỉ xác định giao dịch đang chờ; người dùng vẫn phải xác thực với AS và tự xét quyền.
+**Never treat `user_code` as a login password.** Knowing the user code only locates a pending transaction; the user must still authenticate with the AS and review permissions themselves.
 
-## 3. Luồng thiết bị theo RFC 8628
+## 3. Device flow per RFC 8628
 
 ~~~mermaid
 sequenceDiagram
     autonumber
     participant D as TV / Device client
     participant AS as Authorization server
-    actor U as Người dùng
-    participant B as Browser trên điện thoại
+    actor U as User
+    participant B as Phone Browser
     participant API as Resource server
     D->>AS: POST device_authorization (client_id, scope)
     AS-->>D: device_code, user_code, verification_uri, expires_in, interval
-    D-->>U: Hiển thị URI, user_code và thời gian còn lại
+    D-->>U: Display URI, user_code, and remaining time
     D->>AS: POST token endpoint, device_code (poll 1)
     AS-->>D: authorization_pending
-    U->>B: Mở đúng trang AS, nhập user_code
-    B->>AS: Login và consent cho yêu cầu của thiết bị
-    AS->>AS: Ràng buộc phê duyệt với đúng giao dịch
-    D->>AS: POST token endpoint, cùng device_code (poll 2)
-    AS-->>D: Access token (và token khác nếu policy cấp)
-    D->>D: Dừng polling, đánh dấu giao dịch hoàn tất
+    U->>B: Open exact AS page, enter user_code
+    B->>AS: Login and consent for device request
+    AS->>AS: Bind approval to exact transaction
+    D->>AS: POST token endpoint, same device_code (poll 2)
+    AS-->>D: Access token (and other tokens if policy issues)
+    D->>D: Stop polling, mark transaction complete
     D->>API: Authorization Bearer access token
-    API->>API: Validate token và quyền tài nguyên
+    API->>API: Validate token and resource permissions
 ~~~
 
-**Điểm đáng chú ý:** Poll 1 và Poll 2 dùng **cùng một `device_code`**. Đây **không phải** lỗi triển khai. AS không được đánh dấu code “đã tiêu thụ” chỉ vì một lần polling khi user chưa hoàn tất authorization.
+**Note:** Poll 1 and Poll 2 use **the same `device_code`**. This is **not** an implementation bug. The AS must not mark the code "consumed" merely because of a poll while the user has not completed authorization.
 
 ### 3.1. Device authorization request
 
-URL thực tế do AS công bố/đăng ký, ví dụ `https://auth.example.com/oauth2/device_authorization`. Request minh họa:
+The actual URL is published/registered by the AS, e.g., `https://auth.example.com/oauth2/device_authorization`. Illustrative request:
 
 ~~~http
 POST /oauth2/device_authorization HTTP/1.1
@@ -90,9 +90,9 @@ Accept: application/json
 client_id=tv-player&scope=openid%20profile%20media.read
 ~~~
 
-Ở đây `client_id` định danh client đã đăng ký. Nếu là confidential client theo registration, AS yêu cầu **client authentication** phù hợp; public client không giữ secret an toàn chỉ vì có client ID.
+Here `client_id` identifies the registered client. If confidential per registration, the AS requires proper **client authentication**; a public client does not securely hold a secret merely by having a client ID.
 
-### 3.2. Phản hồi phát cặp mã
+### 3.2. Code-pair issuance response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -109,33 +109,33 @@ Cache-Control: no-store
 }
 ~~~
 
-Đây là các giá trị **minh họa**. Theo RFC 8628, `verification_uri_complete` và `interval` là tùy chọn; nếu không có `interval`, client dùng **5 giây** làm khoảng polling mặc định. `expires_in` và `device_code`/`user_code`/verification URI là dữ liệu quan trọng phải được client xử lý chính xác.
+These are **illustrative** values. Per RFC 8628, `verification_uri_complete` and `interval` are optional; if `interval` is omitted, the client uses **5 seconds** as its default polling interval. `expires_in`, `device_code`, `user_code`, and verification URI are critical fields the client must process accurately.
 
-**Không log response này nguyên vẹn.** `device_code` là credential đủ để polling; `user_code` và complete URI có thể hỗ trợ phishing nếu lộ hoặc bị kẻ khác gửi cho người dùng.
+**Never log this response verbatim.** `device_code` is a credential sufficient for polling; `user_code` and the complete URI can aid phishing if leaked or sent by someone else to a user.
 
-### 3.3. Màn hình thiết bị nên hiển thị gì?
+### 3.3. What should the device screen display?
 
-Ví dụ:
+Example:
 
 ~~~text
-KẾT NỐI TÀI KHOẢN
+CONNECT ACCOUNT
 
-Trên điện thoại/máy tính, truy cập:
+On your phone/computer, visit:
   https://auth.example.com/activate
 
-Nhập mã:
+Enter code:
   WBJD-HQPK
 
-Hết hạn trong: 10 phút
+Expires in: 10 minutes
 
-Chỉ phê duyệt nếu chính bạn đang đăng nhập trên thiết bị này.
+Only approve if you are signing in on this device yourself.
 ~~~
 
-Không hiển thị `device_code`, `client_secret`, access token hoặc refresh token trong UI/logs. Nếu dùng QR của `verification_uri_complete`, vẫn phải kiểm tra domain AS và bảo đảm user nhận biết mình đang phê duyệt **đúng client/thiết bị**.
+Never show `device_code`, `client_secret`, access tokens, or refresh tokens in UI/logs. If using QR for `verification_uri_complete`, still verify the AS domain and ensure the user recognizes they are approving **the right client/device**.
 
-## 4. Token polling: reuse hợp lệ trong trạng thái PENDING
+## 4. Token polling: valid reuse in PENDING state
 
-Device client polling đến token endpoint:
+The device client polls the token endpoint:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -148,9 +148,9 @@ grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code
 &client_id=tv-player
 ~~~
 
-Request body trên được xuống dòng chỉ để đọc; form thực tế phải encode đúng. Confidential client có thể phải gửi **Basic/JWT assertion/mTLS authentication** theo registration. `grant_type` là giá trị chuẩn `urn:ietf:params:oauth:grant-type:device_code`, **không phải** `authorization_code` hoặc `client_credentials`.
+The request body is wrapped across lines for readability only; actual form bodies must be properly encoded. Confidential clients may need to send **Basic/JWT assertion/mTLS authentication** per registration. `grant_type` is the standard value `urn:ietf:params:oauth:grant-type:device_code`, **not** `authorization_code` or `client_credentials`.
 
-Khi user chưa phê duyệt:
+Before the user approves:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -160,73 +160,73 @@ Cache-Control: no-store
 {"error":"authorization_pending"}
 ~~~
 
-Client **không xin device code mới sau mỗi `authorization_pending`**. Nó chờ đúng khoảng `interval`, rồi lặp lại **cùng device code**. Tạo device code mới liên tục sẽ sinh nhiều giao dịch chờ, gây quá tải, làm UI/code không khớp và mở thêm bề mặt phishing.
+The client **does not request a new device code after every `authorization_pending`**. It waits the full `interval` and repeats **the same device code**. Continuously creating new device codes spawns many pending transactions, causes overload, breaks UI/code alignment, and widens the phishing surface.
 
-### 4.1. Polling khác replay ra sao?
+### 4.1. How polling differs from replay
 
-| Hoạt động | Trạng thái AS | Hành vi đúng |
+| Activity | AS state | Right behavior |
 | --- | --- | --- |
-| Polling lần đầu | PENDING | Trả `authorization_pending` |
-| Polling lần hai sau `interval` | PENDING | Tiếp tục trả `authorization_pending` |
-| Polling quá nhanh | PENDING | Có thể trả `slow_down`/rate-limit theo policy |
-| Polling khi đã APPROVED | APPROVED, chưa consume | **Một** lần exchange thành công, AS consume grant/code |
-| Polling lại sau exchange thành công | CONSUMED | **Không cấp thêm access/refresh token** |
-| Polling sau khi user từ chối | DENIED | Không cấp token; terminal error |
-| Polling sau hết hạn | EXPIRED | Không cấp token; thường `expired_token` |
-| Polling bằng code bị hủy | CANCELLED/REVOKED | Không cấp token, báo lỗi theo contract |
+| First poll | PENDING | Return `authorization_pending` |
+| Second poll after `interval` | PENDING | Continue returning `authorization_pending` |
+| Polling too fast | PENDING | May return `slow_down`/rate-limit per policy |
+| Poll once APPROVED | APPROVED, unconsumed | **One** successful exchange; AS consumes grant/code |
+| Polling again after successful exchange | CONSUMED | **Issue no further access/refresh tokens** |
+| Polling after user denies | DENIED | Issue no tokens; terminal error |
+| Polling after expiration | EXPIRED | Issue no tokens; typically `expired_token` |
+| Polling with cancelled code | CANCELLED/REVOKED | Issue no tokens, return contract error |
 
-**Sai lầm cần tránh:** Một hệ thống anti-replay đơn giản `if device_code đã thấy => reject` sẽ **phá hỏng giao thức**, bởi nó từ chối lần polling thứ hai hợp lệ khi user còn đang xác thực.
+**Mistake to avoid:** A naive anti-replay rule `if device_code already seen => reject` will **break the protocol**, because it rejects the legitimate second poll while the user is still authenticating.
 
-## 5. State machine: device code được dùng đến khi nào?
+## 5. State machine: how long may a device code be used?
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING: AS phát device_code và user_code
-    PENDING --> PENDING: Polling hợp lệ, authorization_pending
-    PENDING --> APPROVED: User xác thực và phê duyệt
-    PENDING --> DENIED: User từ chối
-    PENDING --> EXPIRED: expires_in kết thúc
-    PENDING --> CANCELLED: Client/AS hủy theo policy
-    APPROVED --> CONSUMED: Một exchange thành công
-    APPROVED --> EXPIRED: Chưa exchange đến khi hết hạn
+    [*] --> PENDING: AS issues device_code and user_code
+    PENDING --> PENDING: Valid poll, authorization_pending
+    PENDING --> APPROVED: User authenticates and approves
+    PENDING --> DENIED: User denies
+    PENDING --> EXPIRED: expires_in elapses
+    PENDING --> CANCELLED: Client/AS cancels per policy
+    APPROVED --> CONSUMED: One successful exchange
+    APPROVED --> EXPIRED: Unexchanged until expiry
     DENIED --> [*]
     EXPIRED --> [*]
     CANCELLED --> [*]
     CONSUMED --> [*]
 ~~~
 
-Sơ đồ là **mô hình triển khai tham khảo**; RFC 8628 không bắt buộc các tên enum trong database. Những bất biến cần giữ:
+This diagram is a **reference implementation model**; RFC 8628 does not mandate exact database enum names. Invariants to preserve:
 
-1. `device_code` liên kết **duy nhất với một authorization transaction**, client registration, scopes/resource và expiry.
-2. `user_code` chỉ tìm được **đúng transaction** và không thể tái gắn sang client/thiết bị khác.
-3. Polling khi PENDING **không tiêu thụ** code.
-4. Khi APPROVED, tối đa **một** exchange thành công được quyền phát token từ transaction.
-5. DENIED/EXPIRED/CANCELLED/CONSUMED là các trạng thái **không còn cấp token** từ device code.
-6. Mọi chuyển trạng thái phải chịu kiểm tra **expiry tại thời điểm quyết định**, không dựa vào đồng hồ hiển thị trên TV.
-7. User code và device code cần **hết hiệu lực cùng transaction** theo contract; không hồi sinh một transaction cũ bằng request mới.
+1. `device_code` binds **uniquely to one authorization transaction**, client registration, scopes/resource, and expiry.
+2. `user_code` locates only **that exact transaction** and cannot be reattached to another client/device.
+3. Polling while PENDING **does not consume** the code.
+4. Once APPROVED, at most **one** successful exchange may issue tokens from the transaction.
+5. DENIED/EXPIRED/CANCELLED/CONSUMED are states **that never issue further tokens** from the device code.
+6. Every state transition must check **expiry at decision time**, never trusting the clock displayed on the TV.
+7. User code and device code must **expire together with the transaction** per contract; never revive an old transaction with a new request.
 
-### 5.1. Approval không đồng nghĩa code đã tiêu thụ
+### 5.1. Approval does not mean the code is already consumed
 
-User nhập `user_code` và nhấn Đồng ý → AS đánh dấu transaction đã **APPROVED**. Nhưng thiết bị có thể chưa polling lần tiếp theo; nếu AS chuyển sang CONSUMED ngay ở bước browser approval, thiết bị sẽ không đổi được token. **Consume xảy ra tại token exchange thành công**, không phải ngay tại nút Approve.
+The user enters `user_code` and clicks Agree → the AS marks the transaction **APPROVED**. Yet the device may not have sent its next poll; if the AS jumped straight to CONSUMED during browser approval, the device could never exchange for tokens. **Consumption occurs upon successful token exchange**, not immediately at the Approve button.
 
-### 5.2. Dùng lại code sau CONSUMED không phải refresh
+### 5.2. Reusing a code after CONSUMED is not refreshing
 
-Nếu device client cần token mới sau khi access token hết hạn, nó sử dụng **refresh token grant nếu AS đã cấp refresh token và policy cho phép**, hoặc bắt đầu **device authorization mới**. Không được dùng lại `device_code` đã hoàn tất như một refresh token.
+If the device client needs fresh tokens after the access token expires, it uses the **refresh token grant if the AS issued a refresh token and policy permits**, or starts a **new device authorization**. A completed `device_code` must never be reused as a refresh token.
 
-## 6. Xử lý các polling errors theo RFC 8628
+## 6. Handling polling errors per RFC 8628
 
-RFC 8628 định nghĩa các kết quả quan trọng cho token endpoint:
+RFC 8628 defines critical token endpoint outcomes:
 
-| `error` | Ý nghĩa | Client nên làm gì? |
+| `error` | Meaning | What should the client do? |
 | --- | --- | --- |
-| **`authorization_pending`** | User chưa hoàn thành authorization | Chờ tối thiểu `interval` trước khi poll lại |
-| **`slow_down`** | Client polling quá nhanh hoặc AS yêu cầu giảm tần suất | **Tăng interval ít nhất 5 giây** cho lần hiện tại và những lần sau |
-| **`access_denied`** | User từ chối yêu cầu | **Dừng polling**; báo từ chối, không dùng lại code |
-| **`expired_token`** | Device code đã hết hạn | **Dừng polling**, yêu cầu flow mới nếu user muốn |
-| **`invalid_client`** | Client authentication thất bại | Dừng/giải quyết cấu hình credential, không retry nóng |
-| **`invalid_grant`** hoặc lỗi khác | Code/grant không hợp lệ, đã dùng hoặc lỗi chính sách tùy AS | Không cố phát lại vô hạn; dừng theo xử lý lỗi |
+| **`authorization_pending`** | User has not completed authorization | Wait at least `interval` before polling again |
+| **`slow_down`** | Client polling too fast or AS requests reduced cadence | **Increase interval by at least 5 seconds** for current and subsequent polls |
+| **`access_denied`** | User denied request | **Stop polling**; report denial, never reuse code |
+| **`expired_token`** | Device code expired | **Stop polling**, require new flow if user wishes |
+| **`invalid_client`** | Client authentication failed | Stop/fix credential config, avoid hot retries |
+| **`invalid_grant`** or other error | Code/grant invalid, already used, or policy error per AS | Never replay infinitely; stop per error handling |
 
-Ví dụ `slow_down`:
+Example `slow_down`:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -235,11 +235,11 @@ Content-Type: application/json
 {"error":"slow_down"}
 ~~~
 
-Nếu interval ban đầu 5 giây, sau `slow_down` client phải tăng thành **ít nhất 10 giây** cho lần polling này và các lần tiếp theo. Nếu AS lại yêu cầu `slow_down`, tăng thêm ít nhất 5 giây nữa theo RFC.
+If the initial interval is 5 seconds, after `slow_down` the client must raise it to **at least 10 seconds** for this and all subsequent polls. If the AS emits `slow_down` again, add at least another 5 seconds per RFC.
 
-### 6.1. Không poll ngay sau `authorization_pending`
+### 6.1. Never poll immediately after `authorization_pending`
 
-Sai:
+Wrong:
 
 ~~~text
 while true:
@@ -247,7 +247,7 @@ while true:
     if authorization_pending: retry immediately
 ~~~
 
-Đúng theo ý tưởng:
+Conceptually right:
 
 ~~~text
 interval = interval_from_AS_or_5_seconds
@@ -265,19 +265,19 @@ while transaction_is_pending_and_not_expired:
         stop_and_report_terminal_error()
 ~~~
 
-Với **network timeout/connection failure**, RFC 8628 còn khuyến nghị **giảm tần suất polling**, ví dụ exponential backoff; không tăng tải AS khi kết nối không ổn định. Retry sau timeout có thể xảy ra khi AS đã xử lý yêu cầu nhưng response bị mất: vì vậy **AS phải chống cấp token trùng khi device code đã CONSUMED**.
+On **network timeouts/connection failures**, RFC 8628 also recommends **reducing polling frequency**, e.g., exponential backoff; never raise load on the AS during unstable connectivity. Retrying after a timeout can hit when the AS already processed the request and the response was lost: hence **the AS must block duplicate token issuance once `device_code` is CONSUMED**.
 
-### 6.2. `interval` không được làm reset `expires_in`
+### 6.2. `interval` must never reset `expires_in`
 
-`expires_in=600` nghĩa là thời gian sống của giao dịch tại thời điểm phát mã. Polling hay `slow_down` **không tự kéo dài** deadline. Client cần dừng khi hết thời gian, kể cả đang chờ response.
+`expires_in=600` means the transaction's lifetime at code issuance. Polling or `slow_down` **does not extend** the deadline. The client must stop when time expires, even while awaiting a response.
 
-### 6.3. Các mã lỗi HTTP không chỉ dựa vào status
+### 6.3. HTTP status codes alone are insufficient for error handling
 
-Token endpoint thường trả **HTTP 400 + JSON `error`** cho những kết quả đang chờ hoặc bị từ chối. Client phải parse **OAuth error code**, không coi mọi HTTP 400 là lỗi cấu hình cần xin device code mới, và không coi HTTP 200 là thành công nếu response JSON thiếu các trường token cần thiết.
+The token endpoint typically returns **HTTP 400 + JSON `error`** for pending or denied results. Clients must parse the **OAuth error code**, rather than treating any HTTP 400 as a configuration error requiring a new device code, or treating HTTP 200 as success if required token fields are missing from the JSON response.
 
-## 7. Reuse nguy hiểm: cùng `device_code` sau khi đổi token
+## 7. Dangerous reuse: same `device_code` after token exchange
 
-Sau khi user approve, một poll thành công có thể trả:
+After user approval, a successful poll can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -292,21 +292,21 @@ Cache-Control: no-store
 }
 ~~~
 
-Nếu AS trả cả refresh token, điều đó phụ thuộc **grant, consent và chính sách**; RFC 8628 không yêu cầu mọi device authorization response có refresh token.
+Whether the AS also returns a refresh token depends on **grant, consent, and policy**; RFC 8628 does not require every device authorization response to include a refresh token.
 
-Lúc này:
+At this moment:
 
-- AS **đánh dấu device transaction đã tiêu thụ**;
-- Device client dừng polling và bảo vệ token;
-- `device_code` không còn quyền xin token khác;
-- `user_code` không thể dùng lại để phê duyệt phiên mới;
-- Quyền API phụ thuộc **access token thực tế** được cấp, không phụ thuộc user code từng hiển thị.
+- The AS **marks the device transaction consumed**;
+- The device client stops polling and protects the tokens;
+- `device_code` no longer carries authority to request more tokens;
+- `user_code` cannot be reused to approve a new session;
+- API permissions depend on the **actual issued access token**, not the previously displayed user code.
 
-**Nếu token response bị mất trên mạng:** client có thể vô tình gửi lại cùng device code. AS phải **không tạo một token set mới** từ code đã tiêu thụ. Client nên xử lý thất bại an toàn và khởi tạo device flow mới khi cần; không tự xem một response retry là chắc chắn idempotent nếu AS không có contract cụ thể.
+**If the token response is lost on the network:** the client may inadvertently resend the same device code. The AS must **not generate a fresh token set** from an already-consumed code. The client should handle the failure safely and start a new device flow when needed; never assume a retried response is automatically idempotent unless the AS specifies an explicit contract.
 
-### 7.1. Hai pollers tranh nhau token
+### 7.1. Two pollers racing for the token
 
-Một lỗi dễ gặp khi app có **hai threads, hai browser tabs, hai instances hoặc retry queue** đều polling cùng code:
+A common bug when an app has **two threads, two browser tabs, two instances, or a retry queue** all polling the same code:
 
 ~~~mermaid
 sequenceDiagram
@@ -314,29 +314,29 @@ sequenceDiagram
     participant P1 as Poller A
     participant AS as Authorization server
     participant P2 as Poller B
-    Note over AS: device_code D ở APPROVED
+    Note over AS: device_code D is APPROVED
     P1->>AS: POST /token D
-    P2->>AS: POST /token D gần đồng thời
+    P2->>AS: POST /token D nearly simultaneously
     AS->>AS: Atomic claim/consume D
     AS-->>P1: 200 + token set
-    AS-->>P2: Từ chối: D đã consumed
+    AS-->>P2: Reject: D already consumed
 ~~~
 
-Không được tạo tình huống cả A và B đều nhận **hai token sets khác nhau** từ cùng device code. Tính one-time phải được enforce **ở AS**, không chỉ bằng UI device hoặc `synchronized` trong một JVM.
+Never create a situation where both A and B receive **two distinct token sets** from the same device code. Single-use must be enforced **at the AS**, not solely in device UI or via `synchronized` inside a single JVM.
 
-### 7.2. Điều AS cần làm khi thấy code đã dùng
+### 7.2. What should the AS do upon seeing a used code?
 
-AS nên trả lỗi phù hợp với trạng thái và contract (ví dụ `invalid_grant` với code đã tiêu thụ), **không rò token set đã phát**, refresh token hay thông tin chủ tài khoản trong lỗi. Cần audit và có thể cảnh báo nếu observed replay patterns bất thường.
+The AS should return an error aligned with its state and contract (e.g., `invalid_grant` for a consumed code), **without leaking the previously issued token set**, refresh token, or account owner details in the error. Audit and optionally alert if observed replay patterns look anomalous.
 
-**Chú ý:** Lặp lại polling khi PENDING là hợp lệ; chỉ khi đi vào trạng thái terminal, việc lặp lại không được cấp thêm quyền.
+**Note:** Repeating polls while PENDING is valid; only once terminal state is reached must repetition issue no further privileges.
 
-## 8. Atomic consumption ở Authorization Server
+## 8. Atomic consumption at the Authorization Server
 
-AS cần tránh TOCTOU (*time-of-check to time-of-use*): hai request cùng đọc `APPROVED` rồi đều phát token trước khi đặt `CONSUMED`.
+The AS must prevent TOCTOU (*time-of-check to time-of-use*): two requests both reading `APPROVED` and both issuing tokens before setting `CONSUMED`.
 
-### 8.1. Bản ghi transaction tối thiểu
+### 8.1. Minimum transaction record
 
-Một mô hình dữ liệu khái niệm:
+A conceptual data model:
 
 ~~~text
 DeviceGrant:
@@ -356,11 +356,11 @@ DeviceGrant:
   last_poll_at
 ~~~
 
-Đây **không phải schema bắt buộc** của RFC 8628. Nếu lưu code dưới dạng hash/HMAC, phải tránh để lookup và logs lộ secret; user code entropy thấp cần **rate limit** ngay cả khi được hash.
+This is **not a mandatory RFC 8628 schema**. When storing codes as hashes/HMACs, prevent lookups and logs from leaking secrets; low-entropy user codes require **rate limiting** even when hashed.
 
-### 8.2. Transaction/row lock để phát token một lần
+### 8.2. Transaction/row lock to issue tokens once
 
-Pseudocode SQL, cố ý lược bỏ cú pháp phụ thuộc database:
+SQL pseudocode, intentionally omitting database-specific syntax:
 
 ~~~sql
 BEGIN;
@@ -370,11 +370,11 @@ FROM device_grants
 WHERE device_code_hash = :lookup_hash
 FOR UPDATE;
 
--- Ứng dụng kiểm tra dưới cùng transaction:
--- 1. client_id/client auth khớp registration;
+-- Application verifies within the same transaction:
+-- 1. client_id/client auth matches registration;
 -- 2. expires_at > current DB time;
 -- 3. status = APPROVED;
--- 4. subject, scopes, audience và grant policy hợp lệ.
+-- 4. subject, scopes, audience, and grant policy valid.
 
 UPDATE device_grants
 SET status = 'CONSUMED', consumed_at = CURRENT_TIMESTAMP
@@ -382,53 +382,53 @@ WHERE device_code_hash = :lookup_hash
   AND status = 'APPROVED'
   AND expires_at > CURRENT_TIMESTAMP;
 
--- Yêu cầu affected_rows = 1.
--- Tạo/lưu kết quả cấp grant/token phù hợp,
--- duy trì tính nhất quán khi transaction commit.
+-- Require affected_rows = 1.
+-- Generate/persist grant/token issuance outcome accordingly,
+-- preserving consistency on transaction commit.
 
 COMMIT;
 ~~~
 
-Đoạn này minh họa **atomic state transition**, chưa phải hệ thống token issuer hoàn chỉnh. Trong hệ thống thật, phải thiết kế thứ tự **persist authorization grant/token issuance** và commit sao cho failure không làm code bị consume mà không thể phục hồi theo chính sách. Không gửi token ra mạng trước khi trạng thái giao dịch đã được commit bền vững.
+This illustrates **atomic state transition**, not a complete token-issuer system. In real systems, design the ordering of **persisting authorization grant/token issuance** and commit so failures do not leave a code consumed without policy-compliant recovery. Never transmit tokens over the network before transaction state is durably committed.
 
-### 8.3. Nếu dùng Redis hoặc nhiều AS nodes
+### 8.3. When using Redis or multiple AS nodes
 
-Đối với một **device grant**, thao tác claim `APPROVED → CONSUMED` cần atomic (ví dụ database transaction, compare-and-set hoặc script Redis bảo đảm nguyên tử). Nếu Redis có failover/replication async, cần tính đến durability, duplicate processing khi failover; **một lock TTL đơn giản không tự bảo đảm exactly-once token issuance**.
+For a **device grant**, claiming `APPROVED → CONSUMED` must be atomic (e.g., database transaction, compare-and-set, or an atomic Redis script). If Redis uses async replication/failover, account for durability and duplicate processing during failover; **a simple TTL lock alone does not guarantee exactly-once token issuance**.
 
-Các invariants quan trọng:
+Key invariants:
 
-- Cùng device code không thể được claim thành công **hai lần**.
-- Không cấp token khi giao dịch chưa approved hoặc đã expired.
-- Client ID/client authentication phải khớp **client gắn với code**.
-- Khi có token được cấp, trạng thái tiêu thụ phải bền vững và có audit.
-- Nếu user deny/AS revoke, không có đường quay lại approved chỉ nhờ poll cũ.
+- The same device code can never be successfully claimed **twice**.
+- Never issue tokens when the transaction is unapproved or expired.
+- Client ID/client authentication must match **the client bound to the code**.
+- Once tokens are issued, consumed state must be durable and audited.
+- Once the user denies or AS revokes, there is no path back to approved via an old poll.
 
-## 9. User code reuse: phê duyệt lặp lại có nguy hiểm không?
+## 9. User code reuse: is repeated approval dangerous?
 
-`user_code` được nhập trên trang AS để tìm **một** device authorization transaction. Nó **không phải token** và không đủ để tự lấy access token ở token endpoint. Nhưng thiết kế sai có thể làm mã này bị dùng lại để phê duyệt nhiều giao dịch hoặc dùng code đã expired.
+`user_code` is entered on the AS page to find **one** device authorization transaction. It is **not a token** and cannot itself retrieve access tokens at the token endpoint. Still, flawed designs can let the code be reused to approve multiple transactions or exploit expired codes.
 
-### 9.1. Trạng thái trang verify nên xử lý
+### 9.1. States the verify page should handle
 
-| User nhập code | Trạng thái transaction | Phản ứng an toàn |
+| User enters code | Transaction state | Safe reaction |
 | --- | --- | --- |
-| Code đúng, giao dịch đang PENDING | PENDING | Hiển thị client/scopes/device context, yêu cầu login/consent |
-| User submit consent lần hai ngay trước poll | APPROVED | Không tạo grant/phê duyệt khác; UI có thể thông báo đã xử lý |
-| Code đã đổi token xong | CONSUMED | Không cấp token thêm, không cho reuse |
-| Code bị từ chối | DENIED | Không bật lại session; cần flow mới |
-| Code hết hạn | EXPIRED | Không phê duyệt; yêu cầu thiết bị tạo mã mới |
-| Code không tồn tại hoặc không khớp | Không hợp lệ | Thông báo chung và rate limit, tránh enumeration |
+| Valid code, transaction PENDING | PENDING | Display client/scopes/device context, require login/consent |
+| User submits consent twice right before poll | APPROVED | Do not create another grant/approval; UI can say already processed |
+| Code already exchanged for tokens | CONSUMED | Issue no more tokens, disallow reuse |
+| Code denied | DENIED | Do not re-enable session; require a new flow |
+| Code expired | EXPIRED | Do not approve; tell device to get a new code |
+| Non-existent or mismatched code | Invalid | Generic message and rate limit, avoid enumeration |
 
-**Đừng dùng user code làm key cho một global “đã đăng nhập” flag** có thể ảnh hưởng một device khác. Mọi approval phải được ràng buộc với **đúng transaction và client**; khi code hết hạn không được chuyển kết quả sang mã khác.
+**Never use `user_code` as the key for a global "signed in" flag** that could affect another device. Every approval must bind to **the exact transaction and client**; once expired, never carry the outcome over to another code.
 
-### 9.2. Có thể phát lại cùng `user_code` cho transaction mới không?
+### 9.2. Can the same `user_code` be reissued for a new transaction?
 
-Không nên **tái sử dụng có chủ đích** một user code còn có thể được người dùng/thiết bị ghi nhớ hoặc nằm trong cửa sổ hiệu lực. AS nên sinh code ngẫu nhiên mới, kiểm tra collision trong **tập active codes**, áp timeout/cooldown theo threat model, không để một code trỏ tới hai transactions đồng thời.
+Do not **intentionally reuse** a user code while users or devices could still remember it or within its validity window. The AS should generate fresh random codes, check collisions in the **active code set**, apply cooldowns per threat model, and never point one code at two concurrent transactions.
 
-Vì user code ngắn, về mặt xác suất **không thể bảo đảm không bao giờ trùng mã trong suốt nhiều năm**. Mục tiêu là không tạo nhầm lẫn hoặc chuyển authorization giữa **các giao dịch đang có thể được chấp nhận**, đồng thời hạn chế phishing và đoán mã.
+Because user codes are short, probabilistically you **cannot guarantee zero collisions across many years**. The goal is preventing confusion or cross-authorization among **currently acceptable transactions**, while curbing phishing and code guessing.
 
-## 10. Client binding: một device code không thể đổi cho client khác
+## 10. Client binding: one device code cannot be redeemed by another client
 
-AS cần gắn device code với **OAuth client registration** khi phát hành. Nếu attacker lấy device code của `tv-player` rồi thử:
+The AS must bind the device code to **the OAuth client registration** at issuance. If an attacker steals `tv-player`'s device code and tries:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -440,147 +440,147 @@ grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code
 &client_id=attacker-app
 ~~~
 
-AS phải từ chối vì **client không khớp giao dịch**, kể cả user đã approve. Với confidential client, token endpoint còn phải xác thực secret/key/certificate của **đúng client**.
+The AS must reject because **the client does not match the transaction**, even if the user approved. For confidential clients, the token endpoint must also authenticate **that exact client's** secret/key/certificate.
 
-`client_id` do public client gửi là định danh, **không phải secret**. Device code là credential bí mật của một giao dịch, nhưng **không tự biến public client thành confidential client**. Bảo vệ device code, client binding, thời hạn và approval/consent cùng nhau.
+A `client_id` sent by a public client is an identifier, **not a secret**. A device code is a transaction's secret credential, yet **does not turn a public client into a confidential client**. Protect device code, client binding, lifetime, and approval/consent together.
 
-### 10.1. Scope và resource không được thay khi polling
+### 10.1. Scope and resource cannot be changed during polling
 
-AS không cho caller thêm `scope=admin` hoặc `resource=payments-api` trong token polling để mở rộng grant ban đầu. Scopes và resource audience đã được xin/chấp nhận theo AS policy và approval tương ứng.
+The AS must not let callers inject `scope=admin` or `resource=payments-api` during token polling to expand the original grant. Scopes and resource audience are requested/approved per AS policy and matching consent.
 
-Client đăng ký `media.read`, được user approve `media.read`, thì access token chỉ được cấp quyền tương ứng. Nếu token audience là Media API, Orders API phải từ chối token đó dù cùng issuer.
+If a client registers `media.read` and the user approves `media.read`, the access token carries only those permissions. If the token audience is Media API, Orders API must reject it even with the same issuer.
 
-## 11. Expiry, clock và mã sống lâu bất thường
+## 11. Expiry, clocks, and abnormally long-lived codes
 
-Vì device code là một credential có thể bị đánh cắp, **thời hạn ngắn** giảm cửa sổ tấn công. `expires_in` trong response là số giây còn hiệu lực; AS phải lưu expiry và kiểm tra **theo thời gian đáng tin của server**.
+Because a device code is a stealable credential, **short lifetimes** shrink the attack window. `expires_in` in the response is valid seconds; the AS must store expiry and check **against trusted server time**.
 
-Ví dụ:
+Example:
 
 ~~~text
-12:00:00  AS phát D, expires_in=600
-12:05:00  User chưa approve, device tiếp tục poll
-12:09:55  User approve
-12:10:01  Device poll -> từ chối vì D đã hết hạn
+12:00:00  AS issues D, expires_in=600
+12:05:00  User hasn't approved yet, device keeps polling
+12:09:55  User approves
+12:10:01  Device polls -> rejected because D expired
 ~~~
 
-Đừng cho phép `APPROVED` “vượt” `expires_at` rồi cấp token sau hạn, trừ khi profile/hợp đồng quy định khác một cách có kiểm soát. Với thiết kế cơ bản, expiry phải được kiểm tra ở cả bước user approval **và** token exchange.
+Do not let `APPROVED` "outrun" `expires_at` and issue tokens after expiry, unless a controlled profile/contract explicitly states otherwise. In standard designs, expiry must be checked at both user approval **and** token exchange.
 
-**Polling không gia hạn deadline**; request mới phải bắt đầu một device authorization transaction **mới**, không đổi `expires_in` của code đã cấp.
+**Polling does not extend the deadline**; a new request must start a **new** device authorization transaction, without altering `expires_in` of an already-issued code.
 
-### 11.1. Clock skew phía thiết bị
+### 11.1. Device-side clock skew
 
-Client chỉ cần dùng **monotonic elapsed time** để dừng polling theo `expires_in`; không cần đồng hồ thiết bị khớp tuyệt đối giờ thế giới. AS chịu trách nhiệm quyết định code hết hạn dựa trên hệ thống thời gian đáng tin. Tránh dùng `Date.now()` bị chỉnh sửa giữa chừng làm căn cứ duy nhất cho bảo mật của AS.
+The client only needs **monotonic elapsed time** to stop polling per `expires_in`; its wall clock need not match global time precisely. The AS owns deciding code expiration using trusted server time. Avoid relying on mutable `Date.now()` as the sole security basis on the AS.
 
-### 11.2. Không để mã “lửng” không bao giờ kết thúc
+### 11.2. Never leave "dangling" codes that never expire
 
-Nếu AS không dọn `PENDING` và không enforce expiry khi query, attacker có thể tích lũy mã, khiến hệ thống thành nơi lưu vô hạn và mở bề mặt phishing. Dùng TTL cleanup, validation tại mỗi endpoint và giới hạn số giao dịch pending theo client/user/device theo policy.
+If the AS fails to purge `PENDING` records and fails to enforce expiry on queries, attackers can accumulate codes, creating unbounded storage and a wide phishing surface. Use TTL cleanup, endpoint-level checks, and per-client/user/device pending transaction limits per policy.
 
-## 12. Device-code phishing: reuse theo nghĩa social engineering
+## 12. Device-code phishing: reuse in the social engineering sense
 
-**Device authorization có một rủi ro đặc biệt:** attacker **tự khởi tạo một device code thật** cho app/thiết bị do attacker kiểm soát, rồi lừa người dùng hợp lệ nhập **user code của attacker** trên trang AS thật. Khi người dùng đăng nhập và phê duyệt, attacker có thể polling device code do chính mình giữ để nhận token theo scope được cấp.
+**Device authorization carries a special risk:** an attacker **initiates a real device code themselves** for an attacker-controlled app/device, then tricks a legitimate user into entering **the attacker's user code** on the real AS page. Once the user signs in and approves, the attacker can poll their own device code to obtain tokens for the granted scopes.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant X as Attacker/device của attacker
+    participant X as Attacker / attacker's device
     participant AS as Authorization server
-    actor U as Người dùng
-    X->>AS: Xin device_code D_x và user_code U_x
+    actor U as User
+    X->>AS: Request device_code D_x and user_code U_x
     AS-->>X: D_x, U_x, verification_uri
-    X-->>U: Lừa nhập U_x để nhận quà hoặc sửa lỗi
-    U->>AS: Mở trang AS thật, nhập U_x
-    AS->>U: Hiển thị client, scope, yêu cầu consent
-    U->>AS: Nếu bị lừa, phê duyệt yêu cầu của X
+    X-->>U: Trick into entering U_x for reward or fix
+    U->>AS: Open real AS page, enter U_x
+    AS->>U: Display client, scope, consent prompt
+    U->>AS: If fooled, approve X's request
     X->>AS: Poll D_x
-    AS-->>X: Access token nếu grant được cấp
+    AS-->>X: Access token if grant approved
 ~~~
 
-**Điều đáng sợ:** attack có thể dùng **trang AS thật, TLS thật và một mã hoàn toàn hợp lệ**. Đây không nhất thiết là lỗi RNG, code collision hay AS cấp trùng device code. Vấn đề là người dùng phê duyệt **nhầm giao dịch của attacker**, thường vì attacker dẫn dắt họ ngoài ngữ cảnh.
+**The scary part:** the attack can use **the real AS page, valid TLS, and a completely legitimate code**. This is not necessarily an RNG bug, code collision, or duplicate `device_code` issuance. The flaw is the user approving **the wrong (attacker's) transaction**, usually guided out of context.
 
-### 12.1. Biện pháp giảm rủi ro
+### 12.1. Risk mitigations
 
-**Tại AS/OP:**
+**At the AS/OP:**
 
-- Hiển thị rõ **tên client đã xác minh**, thiết bị/loại thiết bị nếu có nguồn đáng tin, scopes và tài nguyên được yêu cầu.
-- Nêu rõ: *“Chỉ phê duyệt nếu chính bạn vừa yêu cầu đăng nhập trên thiết bị đó.”*
-- Dùng consent có ý nghĩa và yêu cầu xác nhận khi scope nhạy cảm; không silent-approve chỉ vì user đã đăng nhập SSO.
-- Không để user code có thể được đoán hàng loạt, giới hạn tốc độ và giám sát tín hiệu bất thường.
-- Cân nhắc ràng buộc thông tin hiển thị/confirmation UX với device transaction; tránh tạo trải nghiệm một-click quá dễ bị dụ.
-- Kiểm tra chính sách user/service, app verification và mức rủi ro trước khi cấp refresh token dài hạn.
+- Clearly show the **verified client name**, device/device type if from a trusted source, requested scopes, and resources.
+- State clearly: *"Only approve if you just requested signing in on that device yourself."*
+- Use meaningful consent and require confirmation for sensitive scopes; never silent-approve merely from an SSO session.
+- Prevent bulk guessing of user codes, rate-limit, and monitor anomalous signals.
+- Consider binding display info/confirmation UX to the device transaction; avoid one-click UX easily abused by social engineering.
+- Verify user/service policies, app verification, and risk level before issuing long-lived refresh tokens.
 
-**Tại client/device:**
+**At the client/device:**
 
-- Hiển thị code và verification URI **trực tiếp trên chính thiết bị đang cần login**; không gửi mã đăng nhập qua tin nhắn tùy tiện.
-- Nêu tên ứng dụng và thời hạn để user biết chính xác giao dịch nào đang được yêu cầu.
-- Nếu dùng QR, nhắc người dùng kiểm tra domain và thông tin giao dịch ở AS.
+- Display the code and verification URI **directly on the device needing login**; never send login codes via arbitrary messages.
+- Show the app name and lifetime so the user knows exactly which transaction is requested.
+- When using QR, remind users to verify the domain and transaction details at the AS.
 
-**Tại người dùng/quy trình hỗ trợ:**
+**For users/support workflows:**
 
-- Không nhập mã được người lạ gửi qua chat/email/điện thoại, dù họ nói là nhân viên hỗ trợ.
-- Không phê duyệt device login khi mình **không chủ động đăng nhập trên một thiết bị khác**.
-- Nếu lỡ phê duyệt: thu hồi session/grant/token, kiểm tra thiết bị đã liên kết và audit hoạt động theo khả năng hệ thống.
+- Never enter codes sent by strangers over chat/email/phone, even if they claim to be support staff.
+- Never approve a device login when you are **not actively signing in on another device**.
+- If accidentally approved: revoke the session/grant/token, inspect linked devices, and audit activity per system capabilities.
 
-**PKCE không mặc nhiên giải quyết device-code phishing**: attacker sở hữu device code của **chính giao dịch attacker tạo**, nên đã có đúng credential để polling sau khi nạn nhân approve.
+**PKCE does not inherently solve device-code phishing**: the attacker holds the device code of **the transaction they created themselves**, so they already possess the right credential to poll after the victim approves.
 
-## 13. Attacker đánh cắp `device_code` khi giao dịch đang pending
+## 13. Attacker steals `device_code` while transaction is pending
 
-Khác với phishing ở mục trước, ở đây attacker **lấy được `device_code` gốc của thiết bị hợp lệ** từ log/debug/traffic hoặc bộ nhớ. Vì device code là credential polling, attacker có thể thử gọi token endpoint bằng code đó khi user approve.
+Unlike the phishing scenario above, here the attacker **extracts the legitimate device's original `device_code`** from logs/debug/traffic or memory. Because device code is the polling credential, the attacker can try calling the token endpoint with it once the user approves.
 
-| Điều kiện | Nguy cơ |
+| Condition | Risk |
 | --- | --- |
-| Attacker chỉ có `user_code` | Chưa thể trực tiếp poll token; có thể lợi dụng social engineering, thử approval |
-| Attacker chỉ có `device_code` của public client | Có thể cạnh tranh polling; rủi ro chiếm token nếu code được approve |
-| Attacker có `device_code` nhưng không có confidential client credential | Client authentication có thể chặn việc đổi token nếu AS enforce đúng |
-| Attacker có device code và secret của confidential client | Có thể cạnh tranh polling nếu giao dịch được approve |
-| Attacker có Bearer access token đã phát | Có thể replay token tới RS nếu không sender-constrained |
-| Attacker có refresh token | Có thể xin token mới đến khi bị revoke/rotation detection, tùy profile |
+| Attacker has only `user_code` | Cannot poll token directly; can leverage social engineering, attempt approval |
+| Attacker has only a public client's `device_code` | Can race polling; risks hijacking token once code is approved |
+| Attacker has `device_code` yet lacks confidential client credentials | Client authentication can block token exchange if properly enforced by AS |
+| Attacker has device code and confidential client secret | Can race polling if transaction is approved |
+| Attacker has issued Bearer access token | Can replay token at RS if not sender-constrained |
+| Attacker has refresh token | Can mint new tokens until revoked/rotation detected, per profile |
 
-**Đừng coi `device_code` như chuỗi vô hại chỉ vì không phải access token.** Nó là một secret dùng để đổi token sau approval; cần HTTPS, entropy, client binding, TTL và logging redaction.
+**Never treat `device_code` as harmless just because it is not an access token.** It is a secret used to exchange for tokens after approval; it requires HTTPS, entropy, client binding, TTL, and log redaction.
 
-### 13.1. “Ai poll trước thì thắng” là vấn đề thật
+### 13.1. "First to poll wins" is a real issue
 
-Nếu AS phát token cho poll đầu tiên hợp lệ sau approval, attacker có bản sao code có thể **đua** với thiết bị thật. One-time consumption ngăn cấp token trùng nhưng **không tự bảo đảm người thắng là thiết bị thật**. Vì vậy phòng **rò device code** và dùng client authentication/sender constraints khi phù hợp cũng quan trọng như atomic consumption.
+If the AS issues tokens to the first valid poll after approval, an attacker holding a copy of the code can **race** the genuine device. One-time consumption stops double token issuance, yet **does not guarantee the winner is the real device**. Preventing **device code leaks** and using client authentication/sender constraints where applicable are just as critical as atomic consumption.
 
-### 13.2. Device code khác DPoP-bound access token
+### 13.2. Device code differs from a DPoP-bound access token
 
-DPoP/mTLS có thể ràng buộc **access token đã phát** với khóa/chứng chỉ, giúp giảm replay ở RS. Nhưng điều đó không tự chứng minh một `device_code` chưa bị lấy. Nếu muốn bảo vệ bước exchange thêm nữa, phải thiết kế cơ chế binding được AS hỗ trợ rõ (client authentication, device attestation/profile có bảo vệ), không tự mặc định DPoP bảo vệ toàn bộ Device Authorization Grant.
+DPoP/mTLS can bind **issued access tokens** to a key/certificate, curbing replay at the RS. That does not prove a `device_code` wasn't stolen beforehand. To further protect the exchange step, explicitly design AS-supported binding mechanisms (client authentication, protected device attestation/profiles) rather than assuming DPoP protects the entire Device Authorization Grant by default.
 
-## 14. Brute-force và reuse `user_code`: yêu cầu ở verification endpoint
+## 14. Brute-forcing and reusing `user_code`: verification endpoint requirements
 
-Một code hiển thị ngắn đủ dễ nhập có thể dễ **đoán** hơn một device code ngẫu nhiên dài. Attacker không nhất thiết biết token nào cần đánh cắp; họ có thể thử nhiều `user_code` để phát hiện một giao dịch đang chờ. Bảo vệ phải được đặt **ở AS**, không chỉ tại giao diện thiết bị.
+A short displayed code easy enough to type can be easier to **guess** than a long random device code. Attackers don't even need to know which token to steal; they can probe many `user_code`s to find any pending transaction. Defenses must sit **on the AS**, not just in device UI.
 
-### 14.1. Các lớp phòng thủ
+### 14.1. Defense layers
 
-1. **Entropy mã:** dùng generator mật mã; chọn alphabet và độ dài đủ khó đoán theo lưu lượng, thời hạn và rate limits.
-2. **Uniqueness trong active set:** không có hai pending transactions cùng `user_code`.
-3. **Rate limiting:** giới hạn attempts theo IP/device/network, account/session và rủi ro; không dựa vào IP duy nhất.
-4. **Response không tiết lộ quá mức:** code không tồn tại/hết hạn không trả tên tài khoản, client secret, device code hoặc scopes nhạy cảm.
-5. **User authentication bắt buộc:** biết `user_code` không cho phép tự phê duyệt thay resource owner.
-6. **Explicit approval:** user phải thấy rõ client và phạm vi trước khi grant; tránh CSRF trên trang phê duyệt.
-7. **Expiration/cancellation:** hết hạn và denied là terminal, không revive bằng repeated submissions.
-8. **Audit:** ghi attempt category, client/transaction alias và kết quả mà không log secret/code thực tế.
+1. **Code entropy:** use a cryptographic generator; choose alphabet and length resilient to traffic volume, lifetime, and rate limits.
+2. **Uniqueness within active set:** no two pending transactions share the same `user_code`.
+3. **Rate limiting:** limit attempts across IP/device/network, account/session, and risk; do not rely on IP alone.
+4. **Minimal error disclosure:** non-existent/expired codes must not return account names, client secrets, device codes, or sensitive scopes.
+5. **Mandatory user authentication:** knowing `user_code` never permits self-approving on behalf of a resource owner.
+6. **Explicit approval:** user clearly sees client and scopes before granting; prevent CSRF on approval page.
+7. **Expiration/cancellation:** expired and denied are terminal, never revived by repeated submissions.
+8. **Audit:** record attempt category, client/transaction alias, and outcome without logging actual secrets/codes.
 
-### 14.2. Verification endpoint là một điểm khác token endpoint
+### 14.2. Verification endpoint is distinct from the token endpoint
 
 ~~~text
 Browser/phone:
   verification_uri + user_code
-  -> xác thực user + consent
+  -> user authentication + consent
 
 Device/TV:
   token_endpoint + device_code
-  -> authorization_pending/slow_down hoặc token
+  -> authorization_pending/slow_down or token
 ~~~
 
-Không cho `user_code` tự đóng vai `device_code` ở token endpoint. Không trả full `device_code` về browser sau khi user nhập mã; browser không phải bên được thiết kế để poll.
+Never let `user_code` act as `device_code` at the token endpoint. Never return the full `device_code` to the browser after code entry; the browser is not the party designed to poll.
 
-### 14.3. Nếu client cancel một giao dịch và tạo code mới
+### 14.3. When the client cancels a transaction and generates a new code
 
-Thiết bị có thể mất màn hình, restart hoặc user chủ động hủy. Khi có một flow mới, code cũ phải được **expire/cancel** theo contract nếu có API hủy hoặc server cleanup. Nếu không có endpoint hủy theo chuẩn, thiết bị phải ngừng dùng mã cũ và AS vẫn enforce TTL; không được chuyển approval cũ sang transaction mới.
+A device may lose its screen, restart, or the user may actively cancel. When a new flow starts, the old code should be **expired/cancelled** per contract if a cancel API or server cleanup exists. Without a standard cancel endpoint, the device must stop using the old code and the AS still enforces TTL; never transfer an old approval onto a new transaction.
 
-## 15. Java 17: bộ polling có kiểm soát
+## 15. Java 17: controlled poller
 
-Ví dụ sau tập trung vào **state machine của polling**. Hàm HTTP/token parser được tách thành interface `TokenEndpoint` để không trộn logic timing với TLS, client authentication, JSON parsing hoặc secret storage. Trong thực tế, implementation của interface cần gửi **POST form** đến trusted token endpoint, kiểm tra TLS và xử lý JSON `error` theo RFC.
+The example below focuses on the **polling state machine**. HTTP/token parsing is isolated behind `TokenEndpoint` so timing logic is not entangled with TLS, client authentication, JSON parsing, or secret storage. In practice, implementations of the interface must send **POST forms** to a trusted token endpoint, validate TLS, and parse JSON `error` values per RFC.
 
 ~~~java
 import java.io.IOException;
@@ -597,8 +597,8 @@ public final class DeviceGrantPoller {
         OTHER_ERROR
     }
 
-    // accessToken chỉ được set khi SUCCESS;
-    // tokenType và dữ liệu khác cần validation theo AS contract.
+    // accessToken is set only on SUCCESS;
+    // tokenType and other fields need validation per AS contract.
     public record Reply(
             Kind kind,
             String accessToken,
@@ -625,7 +625,7 @@ public final class DeviceGrantPoller {
             throw new IllegalArgumentException("Invalid device grant");
         }
 
-        // RFC 8628: nếu AS không trả interval, client dùng 5 giây.
+        // RFC 8628: if AS omits interval, client uses 5 seconds.
         long delaySeconds = intervalSeconds > 0 ? intervalSeconds : 5;
         long deadline = System.nanoTime()
             + TimeUnit.SECONDS.toNanos(expiresInSeconds);
@@ -649,17 +649,17 @@ public final class DeviceGrantPoller {
             try {
                 reply = Objects.requireNonNull(endpoint.poll(deviceCode));
             } catch (IOException networkFailure) {
-                // Backoff khi mạng lỗi; không retry nóng.
+                // Backoff on network error; never hot-retry.
                 delaySeconds = Math.min(delaySeconds * 2, 60);
                 continue;
             }
 
             switch (reply.kind()) {
                 case AUTHORIZATION_PENDING -> {
-                    // Cùng device code, đợi interval ở vòng sau.
+                    // Same device code, wait interval on next iteration.
                 }
                 case SLOW_DOWN -> {
-                    // RFC 8628: cộng ít nhất 5 giây.
+                    // RFC 8628: add at least 5 seconds.
                     delaySeconds += 5;
                 }
                 case SUCCESS -> {
@@ -669,7 +669,7 @@ public final class DeviceGrantPoller {
                         throw new IllegalStateException(
                             "Malformed token response");
                     }
-                    // Dừng polling ngay; token lưu an toàn ở caller.
+                    // Stop polling immediately; caller stores token safely.
                     return reply;
                 }
                 case ACCESS_DENIED, EXPIRED_TOKEN, OTHER_ERROR -> {
@@ -683,20 +683,20 @@ public final class DeviceGrantPoller {
 }
 ~~~
 
-**Phạm vi và điều kiện của ví dụ:**
+**Scope and caveats of the example:**
 
-- `expiresInSeconds` đến từ response AS đã parse và validate; `intervalSeconds` là giá trị `interval`, hoặc 0 khi AS không trả.
-- `System.nanoTime()` được dùng để đo khoảng thời gian **monotonic** của transaction; không dùng làm server timestamp.
-- Client phải xử lý **cancellation**, interruption, ứng dụng thoát/chạy lại và network reconnect theo kiến trúc.
-- `Thread.sleep` (qua `TimeUnit.sleep`) ở đây là mẫu synchronous worker; ứng dụng UI nên dùng scheduler/coroutine async, không chặn UI thread.
-- Nếu mạng lỗi, ví dụ backoff đến 60 giây; trong production phải bảo đảm **không giảm dưới interval mà AS yêu cầu**, xét jitter/backpressure và các hướng dẫn của nhà cung cấp.
-- Response từ token endpoint cần parse lỗi `authorization_pending`, `slow_down`, `access_denied`, `expired_token` chính xác, giới hạn response size và không gửi raw token/log.
-- Bộ poller chỉ được chạy bởi **một task chủ sở hữu của transaction**. AS vẫn phải enforce one-time grant độc lập với client.
-- Khi thành công, caller phải validate `token_type` theo profile được phép (ví dụ `Bearer`), audience/scope khi phù hợp và bảo vệ token. Code này **không xác thực** JWT hay được dùng để gọi API trực tiếp.
+- `expiresInSeconds` comes from a parsed and validated AS response; `intervalSeconds` is `interval`, or 0 when omitted by the AS.
+- `System.nanoTime()` measures **monotonic** elapsed duration for the transaction; never use it as a server timestamp.
+- Clients must handle **cancellation**, interruption, app shutdown/restart, and network reconnects per architecture.
+- `Thread.sleep` (via `TimeUnit.sleep`) is a synchronous worker pattern; UI apps should use async schedulers/coroutines without blocking UI threads.
+- On network error, the example caps backoff at 60 seconds; production must ensure it **never drops below the AS-requested interval**, accounting for jitter/backpressure and provider guidance.
+- Token endpoint responses must accurately parse `authorization_pending`, `slow_down`, `access_denied`, and `expired_token`, cap response sizes, and omit raw tokens from logs.
+- The poller must run under **a single owning task per transaction**. The AS still must enforce one-time grants independently of the client.
+- On success, callers must validate `token_type` per allowed profile (e.g., `Bearer`), audience/scope as appropriate, and protect the token. This code **does not validate** JWTs or call APIs directly.
 
-### 15.1. Một poller cho một transaction
+### 15.1. One poller per transaction
 
-Không chỉ để `awaitToken` chạy trong nhiều tasks cùng device code. Có thể quản lý một transaction object:
+Never let `awaitToken` run in multiple tasks for the same device code. You can manage a transaction object:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -726,63 +726,63 @@ final class DeviceGrantSession {
 }
 ~~~
 
-Ví dụ chỉ chống duplicate poller **trong một process**. Nếu nhiều instances cùng giữ transaction, cần shared ownership/lease và retry policy; nhưng **AS one-time consumption mới là đường bảo vệ cuối** chống hai lần cấp token.
+This prevents duplicate pollers **within a single process**. If multiple instances hold the transaction, shared ownership/leasing and retry policies are needed; ultimately, **AS one-time consumption is the final line of defense** against double issuance.
 
-### 15.2. Java HTTP adapter cần làm gì?
+### 15.2. What must a Java HTTP adapter do?
 
-Một implementation `TokenEndpoint.poll(deviceCode)` cần:
+A `TokenEndpoint.poll(deviceCode)` implementation must:
 
-1. Dùng token endpoint cố định từ **trusted issuer metadata/config**.
-2. Gửi POST với `grant_type`, `device_code`, `client_id` hoặc client authentication theo registration.
-3. Áp timeout và **không tự forward credentials khi redirect cross-origin**.
-4. Đọc `Content-Type`, HTTP status và JSON `error` có giới hạn kích thước.
-5. Phân biệt success token response và `authorization_pending`/terminal errors.
-6. Không log `device_code`, Basic/client assertion, access/refresh token hoặc response body.
-7. Giữ TLS certificate/hostname verification, không bật trust-all SSL context.
+1. Use a fixed token endpoint from **trusted issuer metadata/config**.
+2. Send POST with `grant_type`, `device_code`, `client_id` or client authentication per registration.
+3. Enforce timeouts and **never auto-forward credentials across cross-origin redirects**.
+4. Read `Content-Type`, HTTP status, and JSON `error` with bounded size.
+5. Distinguish successful token responses from `authorization_pending`/terminal errors.
+6. Never log `device_code`, Basic/client assertions, access/refresh tokens, or response bodies.
+7. Keep TLS certificate/hostname verification enabled; never install trust-all SSL contexts.
 
-Không lấy token endpoint URL từ `verification_uri_complete` hay input do user nhập; URL AS phải được cấu hình/discover một cách đáng tin.
+Never take the token endpoint URL from `verification_uri_complete` or user input; AS URLs must be configured/discovered reliably.
 
-## 16. Java/Spring: triển khai ở phía Authorization Server
+## 16. Java/Spring: Authorization Server-side implementation
 
-**Spring Security OAuth2 Resource Server** dùng để xác minh access token tại API, **không phải** tự động biến ứng dụng Java thành một AS hỗ trợ device authorization. Một authorization server cần implementation/version hỗ trợ Device Authorization Grant và state handling rõ ràng.
+**Spring Security OAuth2 Resource Server** validates access tokens at APIs; it **does not** automatically turn a Java app into an AS supporting device authorization. An authorization server needs an implementation/version supporting the Device Authorization Grant and explicit state handling.
 
-Kiến trúc tham khảo phía AS:
+Reference AS-side architecture:
 
 ~~~mermaid
 flowchart TD
     A["POST /device_authorization"] --> B["Validate client, grant, scope/resource"]
-    B --> C["CSPRNG tạo device_code và user_code"]
-    C --> D["Lưu transaction PENDING + TTL"]
+    B --> C["CSPRNG generates device_code and user_code"]
+    C --> D["Store PENDING transaction + TTL"]
     D --> E["User verification endpoint"]
     E --> F{"User login + consent"}
-    F -->|Approve| G["APPROVED gắn subject/grant"]
+    F -->|Approve| G["APPROVED bound to subject/grant"]
     F -->|Deny| H["DENIED"]
     D --> I["POST /token device_code polling"]
-    I --> J{"Đúng client, TTL, state?"}
+    I --> J{"Valid client, TTL, state?"}
     J -->|Pending| K["authorization_pending / slow_down"]
-    J -->|Approved| L["Atomic consume và cấp token"]
-    J -->|Terminal| M["Từ chối"]
+    J -->|Approved| L["Atomic consume and issue tokens"]
+    J -->|Terminal| M["Reject"]
     G --> J
 ~~~
 
-### 16.1. Các trách nhiệm nên tách lớp
+### 16.1. Responsibilities to separate cleanly
 
-| Thành phần | Nhiệm vụ |
+| Component | Duty |
 | --- | --- |
-| `DeviceAuthorizationController` | Nhận request, validate client/scopes và phát response chuẩn |
-| `DeviceGrantService` | Sinh code, lưu transaction, expiry và state transitions |
-| `UserVerificationController` | Xác thực user, hiển thị client/scopes, xử lý consent và CSRF |
-| `DeviceTokenGrantProvider` | Kiểm tra token polling, interval, client binding, atomic consumption |
-| `TokenIssuer` | Phát JWT/opaque access token, refresh token theo policy |
-| `Audit/RateLimitService` | Chống brute force user code, flooding và replay, logs đã lọc |
+| `DeviceAuthorizationController` | Accepts request, validates client/scopes, emits standard response |
+| `DeviceGrantService` | Generates codes, stores transactions, enforces expiry and state transitions |
+| `UserVerificationController` | Authenticates user, displays client/scopes, handles consent and CSRF |
+| `DeviceTokenGrantProvider` | Checks token polling, interval, client binding, atomic consumption |
+| `TokenIssuer` | Issues JWT/opaque access tokens, refresh tokens per policy |
+| `Audit/RateLimitService` | Defends against user-code brute force, flooding, and replay; filtered logs |
 
-Các tên class là **gợi ý kiến trúc**, không phải APIs bảo đảm tồn tại nguyên tên trong Spring Authorization Server. Luôn kiểm tra version/framework và integration test ở **đúng endpoint thực**.
+Class names are **architectural suggestions**, not APIs guaranteed to exist verbatim in Spring Authorization Server. Always verify framework versions and write integration tests against **the real endpoints**.
 
-### 16.2. Kiểm tra state khi approval
+### 16.2. State checks upon approval
 
-Một POST `/activate/approve` có user session cookie phải có **CSRF protection**; user phải được xác thực và hiểu grant đang phê duyệt. Nếu `user_code` ở trạng thái EXPIRED/DENIED/CONSUMED, không thể đưa về APPROVED chỉ bằng gửi lại POST.
+A POST `/activate/approve` carrying a user session cookie must enforce **CSRF protection**; the user must be authenticated and understand the grant they are approving. If `user_code` is EXPIRED/DENIED/CONSUMED, resubmitting POST must never restore it to APPROVED.
 
-Ví dụ logic:
+Logic example:
 
 ~~~text
 approve(user_code, user_session, requested_action):
@@ -796,33 +796,33 @@ approve(user_code, user_session, requested_action):
   atomic_update(grant, PENDING -> APPROVED, subject=user_session.user)
 ~~~
 
-**Không mặc định user_code là đủ để duyệt**. User phải đăng nhập và thực hiện consent theo chính sách AS; approvals phải được ràng buộc với transaction gốc và user session.
+**Never assume `user_code` alone is enough to approve.** The user must sign in and complete consent per AS policy; approvals must bind to the original transaction and user session.
 
-## 17. Access token sau device flow: không nhầm với device code
+## 17. Access tokens after device flow: do not confuse with device code
 
-Khi device flow hoàn tất, **AS phát access token** cho client. Resource server có thể thấy token JWT đã ký hoặc token opaque và phải kiểm tra:
+Once the device flow completes, **the AS issues an access token** to the client. The resource server may see a signed JWT or an opaque token and must verify:
 
-| Kiểm tra tại RS | JWT access token | Opaque access token |
+| Check at RS | JWT access token | Opaque access token |
 | --- | --- | --- |
-| Nguồn tin cậy | Verify chữ ký/JWS algorithm/key và `iss` | Introspection/lookup với AS đã tin |
-| Audience | `aud` phải khớp API | Metadata resource/audience phải phù hợp |
-| Thời hạn | `exp`, `nbf`, profile | `active`, `exp`/trạng thái theo hợp đồng |
-| Scope | Scope thực tế được cấp | Scope introspection trả về |
-| Principal | `sub`, `client_id` theo issuer profile | Metadata subject/client theo AS |
+| Trust source | Verify signature/JWS algorithm/key and `iss` | Introspection/lookup with trusted AS |
+| Audience | `aud` must match API | Resource/audience metadata must match |
+| Lifetime | `exp`, `nbf`, profile | `active`, `exp`/status per contract |
+| Scope | Actual granted scope | Scope returned by introspection |
+| Principal | `sub`, `client_id` per issuer profile | Subject/client metadata per AS |
 | Resource policy | Tenant, ownership, entitlement | Tenant, ownership, entitlement |
-| Sender constraint | DPoP/mTLS khi có | DPoP/mTLS binding khi có |
+| Sender constraint | DPoP/mTLS when present | DPoP/mTLS binding when present |
 
-**Device flow không cấp một “vé truy cập vĩnh viễn” chỉ vì user đã nhập mã.** Token được cấp có scope/audience/hạn theo chính sách; thiết bị không được dùng token Media API cho Payments API.
+**The device flow does not grant a "permanent access pass" just because the user typed a code.** Issued tokens carry scoped, audience-bound, time-limited privileges; a device cannot use a Media API token against the Payments API.
 
-### 17.1. Token không đồng nghĩa session của user trên thiết bị khác
+### 17.1. Token is not synonymous with the user's session on another device
 
-Người dùng xác thực bằng trình duyệt điện thoại, nhưng **TV thường nhận access token/refresh token theo grant dành cho TV**, không phải cookie session của browser điện thoại. Không sao chép browser session cookie hoặc ID token sang TV tùy tiện.
+The user authenticated in a phone browser, yet **the TV receives an access token/refresh token for the TV's grant**, not the phone browser's session cookie. Never carelessly copy browser session cookies or ID tokens onto the TV.
 
-Với OIDC, `openid` có thể dẫn đến ID token theo profile của AS/OP. **ID token dành cho OIDC client**, không dùng thay access token ở resource server.
+With OIDC, `openid` may result in an ID token per the AS/OP's profile. **ID tokens are for OIDC clients**, never used in place of access tokens at resource servers.
 
-### 17.2. Refresh token khác tái sử dụng device code
+### 17.2. Refresh tokens differ from reusing a device code
 
-Nếu AS cấp refresh token:
+If the AS issues a refresh token:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -832,267 +832,267 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<refresh-token>
 ~~~
 
-Đây là một **grant khác**, có client authentication/sender constraint nếu AS yêu cầu. Thiết bị không dùng lại:
+This is a **different grant**, carrying client authentication/sender constraints if required by the AS. The device does not reuse:
 
 ~~~text
 grant_type=urn:ietf:params:oauth:grant-type:device_code
 device_code=<old-consumed-device-code>
 ~~~
 
-để xin token mới sau 30 ngày. Refresh token phải được lưu an toàn (OS secure storage/keystore khi phù hợp), có rotation/reuse detection hoặc sender constraint theo policy. Nếu refresh token bị revoke hoặc không được cấp, client bắt đầu **device authorization flow mới** khi cần.
+to obtain fresh tokens 30 days later. Refresh tokens must be stored securely (OS secure storage/keystore where appropriate), using rotation/reuse detection or sender constraints per policy. If the refresh token is revoked or omitted, the client initiates a **new device authorization flow** when needed.
 
-### 17.3. Reuse refresh token và reuse device code là hai lỗi khác nhau
+### 17.3. Refresh token reuse and device code reuse are two different bugs
 
-| Giá trị | Reuse hợp lệ | Reuse nguy hiểm |
+| Value | Valid reuse | Dangerous reuse |
 | --- | --- | --- |
-| `device_code` | Poll nhiều lần khi còn PENDING | Xin token lần hai sau CONSUMED/EXPIRED/DENIED |
-| `user_code` | Hiển thị/nhập để phê duyệt đúng transaction | Dùng để đổi sang transaction khác hoặc reapprove flow cũ |
-| Access token Bearer | Gọi nhiều API requests hợp lệ trước hạn | Bản sao bị attacker replay ở API |
-| Refresh token rotation | Dùng **refresh token mới nhất** theo policy | Phát lại refresh token cũ đã được rotation |
-| DPoP proof `jti` | Proof mới cho request mới | Phát lại proof đã dùng trong replay window |
+| `device_code` | Polling multiple times while PENDING | Requesting tokens a second time after CONSUMED/EXPIRED/DENIED |
+| `user_code` | Displaying/entering to approve exact transaction | Switching to another transaction or re-approving old flow |
+| Bearer access token | Calling multiple valid API requests before expiry | Stolen copy replayed by attacker at API |
+| Refresh token rotation | Using **latest refresh token** per policy | Replaying an old already-rotated refresh token |
+| DPoP proof `jti` | Fresh proof per new request | Replaying an already-used proof within replay window |
 
-Một hệ thống có thể xử lý từng loại “reuse” bằng **cơ chế khác nhau**, không thể áp một rule chung `mã nào thấy lần hai đều sai`.
+A system handles each kind of "reuse" via **distinct mechanisms**, never a blanket rule `seeing any code twice is always wrong`.
 
-## 18. Bảo vệ giao dịch device authorization trong vận hành
+## 18. Protecting device authorization transactions in operations
 
-### 18.1. Secrets và dữ liệu được phép hiển thị
+### 18.1. Secrets and displayable data
 
-| Dữ liệu | Có thể hiển thị user? | Có nên log plaintext? |
+| Data | Can show to user? | Should log in plaintext? |
 | --- | --- | --- |
-| `verification_uri` | Có | Có thể log domain/route theo policy |
-| `user_code` | Có, trên device và form AS | **Không**, trừ audit policy đặc biệt có kiểm soát |
-| `verification_uri_complete` | Có, có thể dùng QR | **Không log toàn link** vì chứa user code |
-| `device_code` | **Không** | **Không** |
-| Client ID/public name | Có, sau verify registration | Có thể log alias theo policy |
-| Authorization code/user approval context | Chỉ phần UX cần thiết | Không log consent secrets, token/code |
-| Access token / refresh token | **Không** | **Không** |
-| Device code hash/HMAC fingerprint | Không cần | Chỉ theo audit policy, không làm metric label công khai |
+| `verification_uri` | Yes | May log domain/route per policy |
+| `user_code` | Yes, on device and AS form | **No**, except strictly controlled special audit policy |
+| `verification_uri_complete` | Yes, can use QR | **Never log full link** since it contains user code |
+| `device_code` | **No** | **No** |
+| Client ID/public name | Yes, after verifying registration | May log alias per policy |
+| Authorization code/user approval context | Only needed UX portions | Never log consent secrets, tokens/codes |
+| Access token / refresh token | **No** | **No** |
+| Device code hash/HMAC fingerprint | Unnecessary | Audit policy only, never public metric labels |
 
-AS nên hỗ trợ tracing bằng **transaction ID nội bộ** không thể dùng đổi token, thay vì log device code hoặc user code. Ẩn nguyên body/headers nhạy cảm ở reverse proxy, WAF, API gateway, APM và support tools.
+The AS should support tracing via an **internal transaction ID** unusable for exchanging tokens, instead of logging `device_code` or `user_code`. Strip sensitive bodies/headers at reverse proxies, WAFs, API gateways, APMs, and support tools.
 
 ### 18.2. Replay detection metrics
 
-Có thể giám sát:
+Monitor:
 
-- Số transactions PENDING/APPROVED/DENIED/EXPIRED/CONSUMED theo client alias;
-- Số `authorization_pending`, `slow_down`, token successes, terminal errors;
-- Số attempts dùng code đã CONSUMED, sai client, code hết hạn;
-- Số duplicate user-code submissions, brute-force verification attempts;
-- Độ trễ từ phát mã → approval → token exchange;
-- Rate/token issuance theo client/thiết bị và bất thường theo network/region.
+- Counts of PENDING/APPROVED/DENIED/EXPIRED/CONSUMED transactions per client alias;
+- Counts of `authorization_pending`, `slow_down`, token successes, terminal errors;
+- Attempts presenting already-CONSUMED codes, wrong clients, or expired codes;
+- Duplicate user-code submissions and brute-force verification attempts;
+- Latency from code issuance → approval → token exchange;
+- Token issuance rate by client/device and regional/network anomalies.
 
-Không thêm raw token/code vào metrics labels, log queries hoặc tracing baggage. Tránh cardinality bùng nổ do mỗi code thành một label.
+Never include raw tokens/codes in metric labels, log queries, or tracing baggage. Avoid cardinality explosions from putting every code into a label.
 
-### 18.3. Cache và database retention
+### 18.3. Cache and database retention
 
-Transaction phải hết hạn và được dọn khỏi active storage, nhưng **dọn TTL không thay kiểm tra expiry khi request tới**. AS có thể lưu audit summary đã lọc (result, timestamp, client alias) theo retention, không giữ mã plaintext hoặc token không cần thiết mãi.
+Transactions must expire and be purged from active storage, yet **TTL eviction does not replace checking expiry when requests arrive**. The AS can keep sanitized audit summaries (result, timestamp, client alias) per retention policy without retaining plaintext codes or unneeded tokens forever.
 
-**Tối ưu hiệu năng không được làm mất atomic one-time semantics.** Khi cache phân tán/Redis failover, cần test duplicate exchange và bảo đảm kết quả sau restart/replica promotion.
+**Performance optimizations must never sacrifice atomic one-time semantics.** Across distributed caches or Redis failovers, test duplicate exchanges and verify correctness after restarts/replica promotions.
 
-## 19. Khi thiết bị mất mạng, tắt nguồn hoặc restart
+## 19. When the device loses network, powers off, or restarts
 
-### 19.1. Đang PENDING rồi mất kết nối
+### 19.1. Loses connectivity while PENDING
 
-Client có thể tạm dừng polling, sau đó tiếp tục dùng **cùng device code** nếu transaction còn hạn và storage bảo vệ có thể phục hồi. Khi restart, nếu không còn verifier/device code và không thể phục hồi an toàn, **tạo flow mới**, không cố lấy user code từ màn hình cũ để biến thành device code.
+The client may pause polling and later resume with **the same device code** if the transaction remains unexpired and protected storage can recover it. On restart, if the verifier/device code is gone or cannot be recovered safely, **start a new flow** rather than trying to read the old user code off the screen as a device code.
 
-### 19.2. Token đã cấp nhưng response bị mất
+### 19.2. Tokens issued yet response lost
 
-AS có thể đã consume code và phát token, nhưng thiết bị không nhận HTTP response. Một retry cùng code **không được làm AS cấp token set thứ hai**. Client cần thông báo login chưa hoàn tất ở phía thiết bị, dừng retry vô hạn và khởi tạo flow mới hoặc sử dụng cơ chế khôi phục **được AS thiết kế có bảo đảm an toàn**, không tự suy ra idempotent recovery.
+The AS may have consumed the code and issued tokens while the device missed the HTTP response. Retrying the same code **must not make the AS issue a second token set**. The client should tell the user sign-in did not finish on the device, stop infinite retries, and start a new flow or use a **safe recovery mechanism designed by the AS**, never assuming idempotent recovery automatically.
 
-### 19.3. Thiết bị đổi owner hoặc được factory reset
+### 19.3. Device changes owner or factory resets
 
-Đừng lưu `device_code`, access/refresh token và user session lâu hơn vòng đời cần thiết. Khi reset/transfer owner:
+Do not retain `device_code`, access/refresh tokens, and user sessions longer than necessary. On reset/ownership transfer:
 
-- Xóa token và transaction còn lưu trên thiết bị;
-- Thu hồi session/device grant/refresh token phía AS nếu API và policy hỗ trợ;
-- Xác thực lại khi chủ mới dùng;
-- Không “reuse” user code/device code của chủ cũ để kết nối tài khoản chủ mới.
+- Wipe stored tokens and transactions on the device;
+- Revoke sessions/device grants/refresh tokens on the AS if APIs and policies support it;
+- Re-authenticate when the new owner uses it;
+- Never "reuse" the previous owner's user code/device code to link the new owner's account.
 
-### 19.4. Nhiều thiết bị dùng cùng một tài khoản
+### 19.4. Multiple devices using one account
 
-Một user có thể phê duyệt **nhiều device transactions khác nhau** cho nhiều TV. Mỗi transaction phải có code riêng, client/device context và audit riêng. **Không gom mọi device đang chờ thành một mã duy nhất của user**, vì sẽ làm việc revoke/consent và ranh giới thiết bị trở nên mơ hồ.
+A single user can approve **multiple distinct device transactions** across multiple TVs. Each transaction needs its own codes, client/device context, and audit trail. **Never merge all pending devices into one user-wide code**, which blurs revocation/consent and device boundaries.
 
-## 20. Error-handling matrix: lỗi ở bước nào?
+## 20. Error-handling matrix: where did it fail?
 
-| Biểu hiện | Nơi xảy ra | Ý nghĩa và hành động |
+| Symptom | Where it occurs | Meaning and action |
 | --- | --- | --- |
-| Device authorization endpoint trả `invalid_client` | AS | Client auth sai; không có code hợp lệ để poll |
-| Device authorization endpoint trả `invalid_scope` | AS | Scope không hợp lệ; sửa registration/permission |
-| Token endpoint trả `authorization_pending` | AS | **Tiếp tục poll cùng code** sau interval |
-| Token endpoint trả `slow_down` | AS | Tăng interval ít nhất 5 giây |
-| Token endpoint trả `access_denied` | AS | User từ chối; dừng transaction |
-| Token endpoint trả `expired_token` | AS | Device code hết hạn; dừng và bắt đầu flow mới nếu muốn |
-| Token endpoint trả `invalid_grant` sau success | AS | Code không còn hợp lệ/đã tiêu thụ theo policy; không cấp lại |
-| Token endpoint trả `invalid_client` khi polling | AS | Device client auth fail; dừng, sửa cấu hình |
-| Token endpoint trả 5xx hoặc network timeout | AS/network | Backoff, giới hạn retry, kiểm tra deadline; không poll nóng |
-| User verification UI báo code sai | AS/browser | Không tiết lộ transaction khác; rate limit |
-| AS approval thành công nhưng TV không nhận token | Client/AS | Kiểm tra poller, TTL, duplicate processing/response loss |
-| API trả `401 invalid_token` sau khi login | RS | Token sai issuer/audience/hạn/signature/active |
-| API trả `403 insufficient_scope` | RS | Access token thiếu quyền endpoint |
-| API trả `403` hoặc `404` cho bản ghi khác tenant | RS | Object-level authorization phải được giữ |
+| Device authorization endpoint returns `invalid_client` | AS | Bad client auth; no valid code to poll |
+| Device authorization endpoint returns `invalid_scope` | AS | Invalid scope; fix registration/permissions |
+| Token endpoint returns `authorization_pending` | AS | **Keep polling same code** after interval |
+| Token endpoint returns `slow_down` | AS | Increase interval by at least 5 seconds |
+| Token endpoint returns `access_denied` | AS | User denied; stop transaction |
+| Token endpoint returns `expired_token` | AS | Device code expired; stop and start new flow if desired |
+| Token endpoint returns `invalid_grant` after success | AS | Code invalid/already consumed per policy; do not re-issue |
+| Token endpoint returns `invalid_client` during polling | AS | Device client auth failed; stop, fix config |
+| Token endpoint returns 5xx or network timeout | AS/network | Back off, cap retries, watch deadline; no hot polling |
+| User verification UI says code invalid | AS/browser | Leak no other transactions; rate-limit |
+| AS approval succeeded yet TV gets no token | Client/AS | Check poller, TTL, duplicate processing/response loss |
+| API returns `401 invalid_token` after login | RS | Wrong issuer/audience/expiry/signature/`active` state |
+| API returns `403 insufficient_scope` | RS | Access token lacks endpoint privilege |
+| API returns `403` or `404` for cross-tenant record | RS | Object-level authorization must hold |
 
-**Không sửa lỗi `expired_token` bằng cách kéo dài hạn server cho mã cũ hoặc cấp token từ code đã tiêu thụ.** Đó là thay đổi chính sách bảo mật, không phải xử lý lỗi UX.
+**Never "fix" `expired_token` by extending server expiry for old codes or issuing tokens from consumed codes.** That alters security policy rather than fixing UX.
 
-## 21. Các sai lầm và ngộ nhận phổ biến
+## 21. Common mistakes and misconceptions
 
-### 21.1. “Device code chỉ được gửi một lần”
+### 21.1. "A device code may only be sent once"
 
-**Sai với Device Authorization Grant.** Thiết bị cần lặp polling cùng `device_code` trong trạng thái PENDING theo interval.
+**Wrong for Device Authorization Grant.** The device must repeatedly poll the same `device_code` during PENDING state according to `interval`.
 
-### 21.2. “Cứ thấy mã lần thứ hai là replay attack”
+### 21.2. "Seeing any code a second time is a replay attack"
 
-**Sai.** Cần kết hợp trạng thái transaction, client binding, hạn và khoảng polling; chỉ terminal reuse mới không được cấp lại token.
+**Wrong.** Combine transaction state, client binding, expiry, and polling interval; only terminal reuse must be blocked from issuing tokens.
 
-### 21.3. “Đã user approve là chuyển code thành CONSUMED”
+### 21.3. "User approval moves the code to CONSUMED"
 
-**Sai.** APPROVED là user đã phê duyệt; CONSUMED là khi token exchange thành công.
+**Wrong.** APPROVED means the user approved; CONSUMED occurs when the token exchange succeeds.
 
-### 21.4. “Phê duyệt cùng user code hai lần sẽ cấp hai token sets”
+### 21.4. "Approving the same user code twice issues two token sets"
 
-**Sai thiết kế.** User-code approval gắn với một transaction; AS chỉ cấp tối đa một lần khi device code exchange.
+**Flawed design.** User-code approval binds to one transaction; the AS issues at most once during device code exchange.
 
-### 21.5. “`interval=5` nghĩa là poll mỗi 100 ms để login nhanh”
+### 21.5. "`interval=5` means poll every 100 ms for fast login"
 
-**Sai.** Tôn trọng minimum interval, tăng khi `slow_down` và backoff khi lỗi mạng.
+**Wrong.** Honor the minimum interval, add on `slow_down`, and back off on network errors.
 
-### 21.6. “Device code đã cấp token thì dùng như refresh token”
+### 21.6. "Once a device code issues tokens, use it like a refresh token"
 
-**Sai.** Device code là credential giao dịch ngắn hạn. Sau login dùng refresh token grant nếu được cấp hoặc bắt đầu flow mới.
+**Wrong.** Device code is a short-lived transaction credential. After login, use the refresh token grant if issued or start a new flow.
 
-### 21.7. “Trang đăng nhập AS thật nên device-code phishing không thể xảy ra”
+### 21.7. "The AS login page is real, so device-code phishing cannot happen"
 
-**Sai.** Attacker có thể tự lấy mã thật rồi lừa user approve giao dịch của attacker trên trang AS thật.
+**Wrong.** Attackers can obtain real codes themselves and trick users into approving the attacker's transaction on the real AS page.
 
-### 21.8. “Atomic consumption đủ để ngăn kẻ lấy device code”
+### 21.8. "Atomic consumption alone stops someone who stole `device_code`"
 
-**Không đủ.** Atomicity ngăn **phát token hai lần**, nhưng kẻ lấy code có thể đua để nhận **token duy nhất** trước thiết bị thật.
+**Insufficient.** Atomicity prevents **issuing tokens twice**, yet a thief holding the code can race to claim **the single token** before the real device.
 
-### 21.9. “Device flow xác thực user xong nên API cho mọi quyền”
+### 21.9. "Once the device flow authenticates the user, APIs allow everything"
 
-**Sai.** RS vẫn phải xác minh token đúng issuer/audience/scope, tenant và ownership.
+**Wrong.** The RS must still verify token issuer/audience/scope, tenant, and ownership.
 
-### 21.10. “Dùng lại code cũ sau khi factory reset giúp đăng nhập tiện hơn”
+### 21.10. "Reusing an old code after factory reset makes login easier"
 
-**Sai.** Chủ mới cần phiên/grant mới; mã cũ và token của chủ trước phải được xóa/thu hồi.
+**Wrong.** The new owner needs a new session/grant; the previous owner's old codes and tokens must be wiped/revoked.
 
-## 22. Các tình huống thực tế và cách phân tích
+## 22. Real-world scenarios and analysis
 
-**Tình huống A — TV poll liên tục và nhận `authorization_pending`.**
+**Scenario A — TV keeps polling and gets `authorization_pending`.**
 
-Thiết bị gửi cùng `device_code` sau mỗi 5 giây, user chưa vào verification URI. **Đây là hành vi đúng**, không phải replay. Thiết bị cần giữ interval và dừng đúng deadline.
+The device sends the same `device_code` every 5 seconds while the user hasn't opened the verification URI yet. **This is expected behavior**, not replay. The device should maintain the interval and stop at the deadline.
 
-**Tình huống B — Pollers A/B cùng nhận 200 và hai access tokens.**
+**Scenario B — Pollers A/B both receive 200 and two access tokens.**
 
-Hai AS instances cùng đọc APPROVED rồi phát token trước khi đánh dấu CONSUMED. **Lỗi race condition ở AS**; cần row lock/compare-and-set/transaction bền vững để chỉ một lần exchange thành công.
+Two AS instances read APPROVED concurrently and both issued tokens before marking CONSUMED. **AS race-condition bug**; requires row locks/compare-and-set/durable transactions so only one exchange succeeds.
 
-**Tình huống C — User nhập lại `user_code` đã dùng sau một ngày.**
+**Scenario C — User re-enters a day-old used `user_code`.**
 
-AS phải từ chối vì transaction hết hạn/đã consumed. **Không chuyển approval cũ** sang một device mới, dù cùng user và client.
+The AS must reject because the transaction expired/was consumed. **Never transfer an old approval** onto a new device, even for the same user and client.
 
-**Tình huống D — Nhân viên được gửi mã “kiểm tra bảo mật” qua chat.**
+**Scenario D — Employee receives a "security check" code via chat.**
 
-Attacker tự khởi tạo device flow và gửi user code cho nạn nhân. Nạn nhân mở AS thật và bị lừa approve. **Device-code phishing**, không phải lỗi token signature. Cần UX xác minh request được chủ động tạo, giáo dục và audit/revoke.
+An attacker starts a device flow themselves and sends the user code to the victim. The victim visits the real AS and is tricked into approving. **Device-code phishing**, not a token signature flaw. Requires UX verifying user-initiated requests, training, and auditing/revocation.
 
-**Tình huống E — Token response bị mất và client retry.**
+**Scenario E — Token response is lost and client retries.**
 
-AS đã phát token nhưng gói tin phản hồi mất. Retry device code bị từ chối vì CONSUMED; đó là **an toàn**. Thiết bị phải có recovery UX, không yêu cầu AS phát bộ token thứ hai vô điều kiện.
+The AS already issued tokens, yet the response packet dropped. Retrying the device code gets rejected because it is CONSUMED; that is **safe**. The device needs recovery UX rather than demanding the AS unconditionally issue a second token set.
 
-**Tình huống F — Thiết bị dùng device code để đổi access token sau 30 ngày.**
+**Scenario F — Device uses a device code to get an access token 30 days later.**
 
-Code đã hết hạn từ lâu. Không thể refresh qua device grant cũ; dùng refresh token (nếu được cấp, còn hợp lệ và được bảo vệ) hoặc authorization flow mới.
+The code expired long ago. It cannot refresh via the old device grant; use a refresh token (if issued, valid, and protected) or a new authorization flow.
 
-**Tình huống G — Kẻ khác lấy `device_code` từ log TV.**
+**Scenario G — Someone grabs `device_code` from TV logs.**
 
-Attacker poll trước khi TV nhận token. Code bị dùng đúng một lần nhưng **token có thể tới attacker**. Cần bảo vệ logs/storage/device, client binding và giới hạn/thông báo/revoke grant theo policy.
+The attacker polls before the TV receives tokens. The code is used strictly once, yet **the tokens go to the attacker**. Protect logs/storage/device, enforce client binding, and apply limits/alerts/grant revocation per policy.
 
-**Tình huống H — Login xong, Media API cho phép xem video của tenant khác.**
+**Scenario H — After login, Media API allows viewing another tenant's videos.**
 
-Đây là **object-level authorization failure**, không phải lỗi device code reuse. Token phải được RS kiểm tra đúng tenant/entitlement/ownership.
+This is an **object-level authorization failure**, not a device-code reuse bug. Tokens must be validated by the RS against tenant/entitlement/ownership.
 
-## 23. Ma trận kiểm thử an toàn
+## 23. Security test matrix
 
-| Test case | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| AS phát device authorization response hợp lệ | Có device_code, user_code, verification_uri, expires_in |
-| `interval` không được AS trả | Client mặc định poll không nhanh hơn 5 giây |
-| Client polling lần 1 khi PENDING | `authorization_pending` |
-| Client polling lần 2 cùng code khi PENDING | Vẫn có thể `authorization_pending`, không bị false replay |
-| Polling dưới interval | AS áp `slow_down`/rate limit đúng policy |
-| AS trả `slow_down` một lần | Client tăng interval ít nhất 5 giây |
-| AS trả `slow_down` nhiều lần | Interval tăng cộng dồn, không reset |
-| Timeout mạng khi polling | Backoff, không busy loop |
-| Client tiếp tục polling sau `expires_in` | Dừng local; AS từ chối |
-| User approve đúng user code trước expiry | Transaction chuyển APPROVED |
-| User approve mã đã expired/consumed | AS không duyệt lại |
-| User deny | Token endpoint trả terminal denial, không cấp token |
-| Device poll lần đầu sau approval | Đổi thành công tối đa một lần |
-| Device poll lại sau success | Không cấp thêm token |
-| Hai pollers đồng thời lúc APPROVED | Tối đa một exchange thành công |
-| AS multi-node/Redis failover cùng code | Atomic consumption bền vững theo threat model |
-| Device code sai/không tồn tại | Từ chối không lộ transaction |
-| Device code đúng nhưng `client_id` khác | Từ chối |
-| Confidential device client thiếu authentication | Từ chối |
-| User code dễ đoán được thử hàng loạt | Rate limit, hạn chế enumeration |
-| Hai pending transactions có cùng user code | Không được mapping mơ hồ |
-| User code cũ trùng một flow mới | Không chuyển consent/grant nhầm |
-| User code gửi qua phishing chat | Kiểm thử UX/cảnh báo/consent, audit |
-| Device code bị log qua WAF/APM | Kiểm thử security thất bại; phải redact |
-| Token response bị mất sau AS consume | Retry không phát token set mới |
-| Thiết bị restart khi PENDING còn hạn | Resume đúng transaction nếu có storage an toàn, hoặc flow mới |
-| Device code được dùng làm refresh token | Từ chối |
-| Refresh token rotation reuse | Xử lý theo refresh token policy, không nhầm device polling |
-| Device JWT access token sai issuer/audience | RS từ chối |
-| Opaque access token `active=false` | RS từ chối |
-| Token đủ scope nhưng sai tenant/owner | RS từ chối |
-| DPoP/mTLS-bound token thiếu sender proof | RS từ chối |
-| Factory reset/chuyển chủ | Xóa transaction/token cũ, revoke grant khi cần |
+| AS issues valid device authorization response | Contains `device_code`, `user_code`, `verification_uri`, `expires_in` |
+| `interval` omitted by AS | Client defaults to polling no faster than 5 seconds |
+| Client's 1st poll while PENDING | `authorization_pending` |
+| Client's 2nd poll with same code while PENDING | Still `authorization_pending`, no false-positive replay block |
+| Polling faster than interval | AS enforces `slow_down`/rate limit per policy |
+| AS returns `slow_down` once | Client increases interval by at least 5 seconds |
+| AS returns `slow_down` repeatedly | Interval increases cumulatively, never resets |
+| Network timeout during polling | Backoff, no busy loop |
+| Client keeps polling after `expires_in` | Stops locally; AS rejects |
+| User approves right user code before expiry | Transaction transitions to APPROVED |
+| User approves already expired/consumed code | AS rejects re-approval |
+| User denies | Token endpoint returns terminal denial, issues no tokens |
+| Device's first poll after approval | Exchanges successfully at most once |
+| Device polls again after success | No further tokens issued |
+| Two concurrent pollers while APPROVED | At most one exchange succeeds |
+| Multi-node AS / Redis failover with same code | Durable atomic consumption per threat model |
+| Wrong/non-existent device code | Rejects without leaking transaction details |
+| Valid device code with different `client_id` | Rejects |
+| Confidential device client lacks authentication | Rejects |
+| Easily guessed user codes submitted in bulk | Rate limits, stops enumeration |
+| Two pending transactions share same user code | Ambiguous mapping prevented |
+| Old user code collides with a new flow | Never cross-applies consent/grant |
+| User code sent via phishing chat | Tests UX/warnings/consent and audits |
+| Device code logged via WAF/APM | Security test fails; must redact |
+| Token response lost after AS consume | Retry does not mint fresh token set |
+| Device restarts while PENDING is unexpired | Resumes exact transaction if safe storage exists, or starts fresh flow |
+| Device code used as refresh token | Rejected |
+| Refresh token rotation reuse | Handled per refresh token policy, never confused with device polling |
+| Device JWT access token has wrong issuer/audience | RS rejects |
+| Opaque access token `active=false` | RS rejects |
+| Token has right scope yet wrong tenant/owner | RS rejects |
+| DPoP/mTLS-bound token lacks sender proof | RS rejects |
+| Factory reset / ownership transfer | Wipes old transactions/tokens, revokes grant when needed |
 
-### 23.1. Tầng kiểm thử
+### 23.1. Test layers
 
-**Unit tests:** interval defaults/`slow_down`, monotonic deadline, state transition, error mapping, không log secret.
+**Unit tests:** `interval` defaults/`slow_down`, monotonic deadlines, state transitions, error mapping, no secret logging.
 
 **AS integration tests:** issue/poll/approve/deny/expire/consume, client binding, user-code rate limits, token issuance atomicity.
 
-**Concurrency tests:** nhiều polling requests đồng thời và nhiều AS instances; xác nhận không có hai lần issuance.
+**Concurrency tests:** multiple simultaneous polling requests across multiple AS instances; assert no double issuance.
 
-**End-to-end device tests:** TV UI hiển thị URI/user code, người dùng mở browser đúng domain, xác thực/consent, TV nhận token đúng một lần.
+**End-to-end device tests:** TV UI shows URI/user code, user opens right domain in browser, authenticates/consents, TV gets tokens exactly once.
 
-**Security/abuse tests:** device-code phishing simulation có kiểm soát, user-code enumeration, log leakage, wrong audience, stolen device code và revocation.
+**Security/abuse tests:** controlled device-code phishing simulation, user-code enumeration, log leakage, wrong audience, stolen device code, and revocation.
 
-Không dùng code/token production trong fixtures, screenshots, support tickets hoặc CI artifacts.
+Never put production codes/tokens in test fixtures, screenshots, support tickets, or CI artifacts.
 
-## 24. Checklist triển khai production
+## 24. Production implementation checklist
 
-1. **Đúng RFC 8628:** phát `device_code`, `user_code`, `verification_uri`, `expires_in` và `interval` khi có.
-2. **Phân biệt hai mã:** device code bí mật dùng polling; user code dễ nhập chỉ dùng verification UI.
-3. **Sinh bằng CSPRNG:** entropy và uniqueness phù hợp, không tạo code đoán được từ timestamp/user ID.
-4. **Ràng buộc transaction:** client registration, scopes/resource, trạng thái, expiry và user approval.
-5. **Polling có kiểm soát:** reuse cùng device code khi PENDING, tôn trọng `interval`, `slow_down` và network backoff.
-6. **Dừng ở terminal state:** denied/expired/cancelled/consumed không tiếp tục xin token bằng code cũ.
-7. **Consume nguyên tử:** tối đa một exchange thành công, kể cả hai AS nodes và retry sau network timeout.
-8. **Không dùng device code làm refresh token:** dùng grant/rotation/revocation riêng hoặc khởi tạo flow mới.
-9. **Chống user-code guessing:** rate limit, TTL, anti-enumeration và uniqueness ở tập active.
-10. **Chống device-code phishing:** UI client/scope rõ ràng, user tự khởi tạo login, consent và cảnh báo mã lạ.
-11. **Bảo vệ device code:** HTTPS, memory/storage theo thiết bị, không log/QR/hiển thị code bí mật.
-12. **Client binding:** đúng client ID và client authentication nếu confidential; không cho chuyển code giữa clients.
-13. **Giới hạn quyền token:** issuer, audience, scope, user/service principal, tenant và ownership theo policy.
-14. **Bảo vệ access/refresh token:** TTL, secure storage, refresh token rotation/sender constraints và revoke khi cần.
-15. **Theo dõi an toàn:** metrics không lộ code, audit state transitions, replay/abuse alerts.
-16. **Kiểm thử failure/restart:** lost response, multi-poller, AS outage, code expired/denied và factory reset.
+1. **Follow RFC 8628:** return `device_code`, `user_code`, `verification_uri`, `expires_in`, and `interval` when present.
+2. **Separate the two codes:** secret device code for polling; easy-to-enter user code solely for verification UI.
+3. **Generate with CSPRNG:** adequate entropy and uniqueness, never predictable from timestamps/user IDs.
+4. **Bind transactions:** client registration, scopes/resources, state, expiry, and user approval.
+5. **Controlled polling:** reuse the same device code while PENDING, respect `interval`, `slow_down`, and network backoff.
+6. **Stop on terminal states:** denied/expired/cancelled/consumed never keep requesting tokens with old codes.
+7. **Atomic consumption:** at most one successful exchange, even across two AS nodes and retries after network timeouts.
+8. **Never use device code as refresh token:** use dedicated grant/rotation/revocation or start a new flow.
+9. **Defend against user-code guessing:** rate limits, TTLs, anti-enumeration, and uniqueness within active set.
+10. **Defend against device-code phishing:** clear client/scope UI, user-initiated login, consent, and stranger-code warnings.
+11. **Protect device codes:** HTTPS, device-appropriate memory/storage, never log/QR/display the secret code.
+12. **Client binding:** exact client ID and client authentication if confidential; never transfer codes across clients.
+13. **Scope token privileges:** issuer, audience, scope, user/service principal, tenant, and ownership per policy.
+14. **Protect access/refresh tokens:** TTLs, secure storage, refresh token rotation/sender constraints, and revocation when needed.
+15. **Safe observability:** code-free metrics, state transition audits, replay/abuse alerts.
+16. **Test failures/restarts:** lost responses, multi-poller races, AS outages, expired/denied codes, and factory resets.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): device/user codes, polling, `authorization_pending`, `slow_down`, `access_denied`, `expired_token` và phishing/security considerations.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client roles, token endpoint, access/refresh tokens và client authentication.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): giảm rủi ro token theft/replay, refresh token protection và OAuth threat model.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): truyền access token và rủi ro Bearer replay.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh opaque token và metadata `active`.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi access/refresh token hoặc grant theo AS policy.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token validation tại resource server.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): yêu cầu resource/audience khi AS hỗ trợ.
-- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): proof-of-possession và giảm replay access token.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS](https://www.rfc-editor.org/rfc/rfc8705): client certificate authentication và certificate-bound access tokens.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): phân biệt ID token, access token và OIDC client semantics.
-- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): quyền trên tài nguyên vẫn cần được RS kiểm tra.
+- [RFC 8628 — OAuth 2.0 Device Authorization Grant](https://www.rfc-editor.org/rfc/rfc8628): device/user codes, polling, `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, and phishing/security considerations.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client roles, token endpoint, access/refresh tokens, and client authentication.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): mitigating token theft/replay, refresh token protection, and OAuth threat models.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): passing access tokens and Bearer replay risks.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque tokens and `active` metadata.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking access/refresh tokens or grants per AS policy.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token validation at the resource server.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): requesting resource/audience when supported by AS.
+- [RFC 9449 — OAuth 2.0 DPoP](https://www.rfc-editor.org/rfc/rfc9449): proof-of-possession and curbing access token replay.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS](https://www.rfc-editor.org/rfc/rfc8705): client certificate authentication and certificate-bound access tokens.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): distinguishing ID tokens, access tokens, and OIDC client semantics.
+- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): resource permissions still must be checked by the RS.
 
-**Ghi nhớ:** **Device code reuse chỉ sai khi hiểu nhầm hoặc bỏ qua vòng đời giao dịch.** Trong **RFC 8628**, client được **poll nhiều lần với cùng `device_code` khi chưa có quyết định**, tuân `interval` và `slow_down`. Sau khi user phê duyệt, **tối đa một token exchange thành công** được phép; DENIED/EXPIRED/CONSUMED không được hồi sinh hoặc dùng làm refresh token. Hãy bảo vệ **cả device code và user code**, chống phỏng đoán/phishing, enforce client binding và atomic consumption; sau khi nhận token, API vẫn xác minh **issuer, audience, scope, thời hạn và quyền trên dữ liệu**.
+**Remember:** **Device code reuse is only wrong when the transaction lifecycle is misunderstood or ignored.** In **RFC 8628**, a client may **poll repeatedly with the same `device_code` before a decision**, honoring `interval` and `slow_down`. Once the user approves, **at most one successful token exchange** is allowed; DENIED/EXPIRED/CONSUMED states must never be revived or used like a refresh token. Protect **both device codes and user codes**, defeat guessing/phishing, enforce client binding and atomic consumption; after obtaining tokens, APIs still validate **issuer, audience, scope, lifetime, and data permissions**.

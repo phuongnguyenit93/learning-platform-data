@@ -1,511 +1,511 @@
-# Quyền sở hữu và rà soát chính sách khôi phục tài khoản
+# Ownership and Review of Account Recovery Policies
 
-Một luồng khôi phục tài khoản không chỉ là chức năng gửi email đặt lại mật khẩu. Nó quyết định ai được cấp lại quyền truy cập khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Quyết định ấy có thể làm thay đổi chủ thể đang kiểm soát tài khoản, nên cần một chính sách có người chịu trách nhiệm rõ ràng và được rà soát trong suốt vòng đời sản phẩm.
+An account recovery flow is not merely a password reset email feature. It determines who is re-granted access when a user loses a password, MFA, passkey, or authentication device. That decision can change the principal controlling the account, so it requires a policy with clear accountability that is reviewed throughout the product lifecycle.
 
-Trong chương **Recovery Policy** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, bài học này tập trung vào **Policy ownership and review**: ai sở hữu chính sách, ai được thay đổi nó, bằng chứng nào dùng để đánh giá và điều gì phải xảy ra khi chính sách không còn phù hợp.
+In the **Recovery Policy** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, this lesson focuses on **Policy ownership and review**: who owns the policy, who is authorized to change it, what evidence is used to evaluate it, and what must happen when the policy is no longer fit for purpose.
 
-Các tình huống, vai trò và ngưỡng trong bài là ví dụ thiết kế. Tổ chức cần điều chỉnh theo tài sản, năng lực vận hành và mức rủi ro của mình; chúng không phải một bộ yêu cầu áp dụng giống nhau cho mọi dịch vụ.
+The scenarios, roles, and thresholds in this lesson are design examples. Organizations must adapt them to their assets, operational capabilities, and risk levels; they are not a uniform set of requirements applicable to every service.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt người chịu trách nhiệm về chính sách với người triển khai và người xử lý yêu cầu recovery.
-- Lập phạm vi, ma trận trách nhiệm và quy trình thay đổi chính sách.
-- Thiết kế lịch rà soát cùng các tác nhân kích hoạt rà soát ngoài lịch.
-- Quản lý ngoại lệ có thời hạn mà không biến hỗ trợ khách hàng thành đường bỏ qua kiểm soát.
-- Đối chiếu tài liệu, cấu hình và hành vi thực tế để phát hiện chính sách bị thực thi sai.
+- Distinguish the person accountable for the policy from those who implement it and those who handle recovery requests.
+- Establish the scope, responsibility matrix, and policy change workflow.
+- Design a review schedule along with out-of-band review triggers.
+- Manage time-bound exceptions without turning customer support into a control bypass path.
+- Reconcile documentation, configuration, and actual behavior to detect policy drift.
 
-## 1. Vì sao chính sách recovery cần một chủ sở hữu?
+## 1. Why Does a Recovery Policy Need an Owner?
 
-Hãy xét một dịch vụ có ba thay đổi diễn ra độc lập:
+Consider a service where three changes happen independently:
 
-1. Nhóm phát triển bổ sung passkey và coi đây là phương thức đăng nhập ưu tiên.
-2. Nhóm hỗ trợ vẫn dùng hướng dẫn cũ: nhận email từ đúng địa chỉ là đủ để xóa mọi yếu tố xác thực.
-3. Nhóm vận hành tăng thời hạn token recovery để giảm số yêu cầu gửi lại thư.
+1. The engineering team adds passkeys and treats them as the primary sign-in method.
+2. The support team still follows old instructions: receiving an email from the right address is sufficient to remove all authentication factors.
+3. The operations team increases the recovery token lifetime to reduce resend requests.
 
-Mỗi nhóm có thể đang giải quyết một vấn đề có thật. Nhưng khi kết hợp, dịch vụ có thể cho phép người kiểm soát hộp thư bỏ qua passkey, đồng thời kéo dài khoảng sử dụng token. Không ai chủ động phê duyệt toàn bộ mức rủi ro mới.
+Each team may be solving a real problem. However, combined together, the service may allow someone who controls the mailbox to bypass passkeys while simultaneously extending the token usage window. Nobody intentionally approved the entire new risk posture.
 
-Thiếu ownership thường biểu hiện ở những câu nói như:
+A lack of ownership often surfaces in statements such as:
 
-- “Đó là quy tắc trong hệ thống cũ.”
-- “Nhóm hỗ trợ vẫn xử lý như vậy từ trước.”
-- “Chỉ thay cấu hình, không thay chính sách.”
-- “Nhóm bảo mật đã góp ý rồi, chắc họ chịu trách nhiệm.”
-- “Cần khôi phục tài khoản trước, hồ sơ ngoại lệ bổ sung sau.”
+- “That is the rule from the legacy system.”
+- “Support has always handled it this way.”
+- “It is just a configuration change, not a policy change.”
+- “The security team already gave feedback, so they must be responsible.”
+- “Recover the account first; file the exception record later.”
 
-Một chủ sở hữu rõ ràng giúp biến các quyết định rời rạc thành một chính sách thống nhất. Tuy nhiên, có tên chủ sở hữu trong tài liệu chưa đủ; người đó phải có thẩm quyền quyết định, cơ chế phối hợp và trách nhiệm theo dõi việc thực thi.
+A clear owner helps turn fragmented decisions into a coherent policy. However, having an owner's name in a document is not enough; that person must have decision-making authority, coordination mechanisms, and responsibility for monitoring enforcement.
 
-### Ownership không có nghĩa là một người tự quyết mọi việc
+### Ownership Does Not Mean One Person Decides Everything Alone
 
-Người sở hữu chính sách chịu trách nhiệm cuối cùng về việc chính sách đầy đủ, nhất quán, có người vận hành và được cập nhật đúng hạn. Họ vẫn cần các vai trò khác xác nhận những phần thuộc chuyên môn và thẩm quyền của mình.
+The policy owner holds ultimate accountability for ensuring the policy is complete, consistent, operated by designated people, and updated on time. They still rely on other roles to validate parts within their respective expertise and authority.
 
-Ví dụ, chủ sở hữu không thể đơn phương tuyên bố hệ thống đã thu hồi mọi refresh token nếu nhóm kỹ thuật chưa có khả năng thực hiện điều đó. Người chấp nhận rủi ro cũng phải nằm trong cấp thẩm quyền được tổ chức xác lập, thay vì được suy ra từ việc người đó viết tài liệu.
+For example, the owner cannot unilaterally declare that the system revokes all refresh tokens if the engineering team does not yet have the capability to do so. The risk acceptor must also sit within the authority level established by the organization, rather than being inferred from the fact that someone wrote the document.
 
-## 2. Phân biệt chính sách, tiêu chuẩn kỹ thuật và runbook
+## 2. Distinguishing Policy, Technical Standards, and Runbooks
 
-Ba loại tài liệu này liên quan nhưng không thay thế nhau.
+These three document types are related, but they do not replace one another.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ trong recovery |
+| Component | Question to Answer | Example in Recovery |
 |---|---|---|
-| Chính sách | Điều gì được phép, bị cấm, cần bằng chứng gì và ai có quyền quyết định? | Không xóa yếu tố xác thực mạnh chỉ dựa vào email khi phân khúc tài khoản đòi hỏi bằng chứng độc lập |
-| Tiêu chuẩn hoặc thiết kế kỹ thuật | Hệ thống phải thực hiện quy tắc bằng cơ chế nào? | Token ràng buộc đúng mục đích, giới hạn thời gian, dùng một lần bằng thao tác nguyên tử |
-| Runbook vận hành | Nhân viên hoặc trực vận hành xử lý một tình huống cụ thể như thế nào? | Các bước tiếp nhận người dùng mất MFA, thu thập bằng chứng được phép và chuyển cấp khi không đủ điều kiện |
-| Cấu hình triển khai | Giá trị và nhánh hành vi nào đang có hiệu lực? | Ngưỡng giới hạn tần suất, loại bằng chứng chấp nhận, thời gian chờ theo từng nhóm tài khoản |
+| Policy | What is permitted, prohibited, what evidence is required, and who has decision authority? | Do not remove strong authentication factors based solely on email when the account segment requires independent evidence |
+| Technical standard or design | Through what mechanism must the system enforce the rule? | Purpose-bound, time-limited, single-use tokens enforced via atomic operations |
+| Operational runbook | How do staff or on-call operators handle a specific situation? | Steps for intaking a user who lost MFA, collecting permitted evidence, and escalating when requirements are not met |
+| Deployment configuration | Which values and behavioral branches are currently active? | Rate-limiting thresholds, accepted evidence types, and waiting periods per account group |
 
-Chính sách nên đủ cụ thể để đưa ra quyết định, nhưng không cần chép toàn bộ mã nguồn hay hướng dẫn thao tác.
+A policy should be specific enough to drive decisions without copying the entire source code or step-by-step operational instructions.
 
-Ngược lại, một cấu hình có thể làm thay đổi chính sách trên thực tế. Giảm yêu cầu bằng chứng, cho phép bỏ MFA qua hỗ trợ hoặc mở rộng quyền của recovery session đều cần được đánh giá theo tác động, kể cả khi không sửa tài liệu có tên “policy”.
+Conversely, a configuration change can alter the effective policy in practice. Lowering evidence requirements, allowing MFA removal through support, or expanding the permissions of a recovery session all require impact assessment, even if no document titled “policy” is edited.
 
-Một cấu trúc dễ duy trì là:
+A maintainable structure is:
 
-> Quy tắc chính sách → kiểm soát kỹ thuật hoặc vận hành → bằng chứng kiểm tra → người chịu trách nhiệm.
+> Policy rule → technical or operational control → verification evidence → accountable owner.
 
-Ví dụ:
+For example:
 
-> Chỉ dùng token recovery một lần → kiểm tra và tiêu thụ nguyên tử → kiểm thử hai yêu cầu đồng thời và sự kiện sử dụng token → chủ sở hữu triển khai xác thực.
+> Recovery tokens are single-use only → atomic check-and-consume → concurrency tests with two simultaneous requests and token consumption events → authentication implementation owner.
 
-Liên kết này giúp người rà soát biết cần tìm bằng chứng ở đâu, thay vì chỉ đọc một tuyên bố chung rằng “recovery phải an toàn”.
+This linkage helps reviewers know where to look for evidence instead of reading a generic statement that “recovery must be secure.”
 
-## 3. Xác lập phạm vi trước khi phân trách nhiệm
+## 3. Establishing Scope Before Assigning Responsibilities
 
-Một chính sách chỉ nói “khôi phục tài khoản” dễ bỏ sót những đường vào khác nhau. Phạm vi cần liệt kê rõ:
+A policy that only says “account recovery” easily misses different entry paths. The scope must explicitly list:
 
-- Đặt lại mật khẩu.
-- Mất MFA hoặc mã dự phòng.
-- Mất passkey, thiết bị chứa passkey hoặc quyền truy cập tài khoản đồng bộ liên quan.
-- Mất hoặc thay email, số điện thoại và kênh recovery.
-- Khôi phục qua hỗ trợ, quản trị viên hoặc một cổng tự phục vụ khác.
-- Đăng ký yếu tố mới, xử lý yếu tố cũ và session sau recovery.
-- Tranh chấp quyền sở hữu hoặc nghi ngờ tài khoản đã bị chiếm đoạt.
+- Password reset.
+- Loss of MFA or backup codes.
+- Loss of a passkey, a device holding a passkey, or access to the associated sync account.
+- Loss or change of email, phone number, and recovery channels.
+- Recovery through support, administrators, or another self-service portal.
+- Enrollment of new factors, handling of old factors, and post-recovery sessions.
+- Ownership disputes or suspected account takeover.
 
-Cũng cần phân biệt loại tài khoản và hành động. Tài khoản quản trị, tài khoản khách hàng thông thường và tài khoản do tổ chức quản lý có thể có yêu cầu khác nhau.
+Account types and actions must also be distinguished. Administrative accounts, regular consumer accounts, and organization-managed accounts may have different requirements.
 
-Nếu xác thực do nhà cung cấp danh tính bên ngoài thực hiện, cần chỉ rõ trách nhiệm ở ranh giới liên kết: bên nào khôi phục danh tính, bên nào gán lại quyền trong ứng dụng, bên nào thông báo và thu hồi session cục bộ. Không mặc định việc nhà cung cấp đã recovery một tài khoản đồng nghĩa mọi quyết định cấp quyền của ứng dụng đều đã được xử lý.
+If authentication is performed by an external identity provider, responsibilities at the federation boundary must be specified: which party recovers the identity, which party reassigns application permissions, and which party notifies and revokes local sessions. Do not assume that because the provider recovered an account, all application authorization decisions have already been addressed.
 
-### Đặt câu hỏi theo kết quả quyền hạn
+### Asking Questions by Resulting Privilege
 
-Với từng nhánh, hãy ghi rõ:
+For each branch, specify clearly:
 
-1. Người yêu cầu cần chứng minh điều gì?
-2. Bằng chứng nào được chấp nhận và chúng có độc lập với yếu tố đã mất không?
-3. Sau khi đạt điều kiện, họ được thay đổi gì?
-4. Khi nào được tạo session, session có quyền gì?
-5. Yếu tố và quyền truy cập tồn tại trước đó được xử lý ra sao?
-6. Ai có quyền xử lý trường hợp không đủ bằng chứng?
-7. Dấu vết nào cần lưu để có thể giải thích quyết định?
+1. What must the requester prove?
+2. What evidence is accepted, and is it independent of the lost factor?
+3. Once conditions are met, what are they allowed to change?
+4. When may a session be created, and what permissions does that session have?
+5. How are pre-existing factors and access rights handled?
+6. Who is authorized to handle cases with insufficient evidence?
+7. What audit trail must be stored so the decision can be explained?
 
-Phạm vi kết thúc ở việc cấp lại quyền và xử lý hậu quả, không chỉ ở màn hình thông báo “đặt lại mật khẩu thành công”.
+The scope ends with re-granting access and handling post-recovery effects, not merely at the “password reset successful” screen.
 
-## 4. Các vai trò cần có và thẩm quyền tương ứng
+## 4. Required Roles and Corresponding Authority
 
-Tên chức danh có thể khác nhau giữa tổ chức. Điều cần giữ là trách nhiệm và quyền quyết định không bị bỏ trống.
+Job titles may vary across organizations. What must be preserved is that responsibilities and decision-making authority are not left unowned.
 
-| Vai trò | Trách nhiệm chính | Giới hạn cần rõ |
+| Role | Primary Responsibilities | Boundaries to Clarify |
 |---|---|---|
-| Chủ sở hữu chính sách | Duy trì phạm vi, tổ chức rà soát, điều phối thay đổi và theo dõi vấn đề chưa xử lý | Không tự xác nhận mọi kiểm soát kỹ thuật hoặc nhận thay mọi thẩm quyền chấp nhận rủi ro |
-| Chủ sở hữu kỹ thuật | Chuyển quy tắc thành thiết kế, cấu hình, kiểm thử và cơ chế giám sát | Không âm thầm hạ yêu cầu bằng chứng để làm luồng chạy được |
-| Đại diện an ninh | Đánh giá mô hình đe dọa, tính độc lập của bằng chứng và nguy cơ chiếm đoạt | Không thay thế trách nhiệm sản phẩm và vận hành chỉ bằng một lần góp ý |
-| Chủ sở hữu vận hành hỗ trợ | Duy trì runbook, đào tạo, phân quyền và chất lượng xử lý thủ công | Không tự tạo một hình thức xác minh ngoài chính sách |
-| Chủ sở hữu sản phẩm hoặc dịch vụ | Đánh giá tác động người dùng, khả năng tiếp cận và nhu cầu phục hồi | Không lấy tỷ lệ recovery thành công làm tiêu chí duy nhất |
-| Người có thẩm quyền chấp nhận rủi ro | Quyết định chấp nhận rủi ro còn lại trong phạm vi được giao | Phải ghi rõ phạm vi, lý do và thời hạn khi cần |
-| Đại diện dữ liệu, quyền riêng tư hoặc pháp chế khi liên quan | Đánh giá việc thu thập bằng chứng danh tính, truy cập và lưu giữ dữ liệu | Chỉ tham gia theo vấn đề thực tế; không biến mọi recovery thành thu thập tài liệu nhạy cảm |
-| Vận hành hệ thống hoặc ứng phó sự cố | Theo dõi triển khai, xử lý lỗi và kích hoạt cơ chế khẩn cấp | Không mở một đường cấp quyền yếu hơn chỉ để khôi phục độ sẵn sàng |
+| Policy owner | Maintain scope, organize reviews, coordinate changes, and track open issues | Do not self-certify all technical controls or assume all risk-acceptance authority |
+| Technical owner | Translate rules into design, configuration, testing, and monitoring mechanisms | Do not silently lower evidence requirements just to make a flow work |
+| Security representative | Assess threat models, evidence independence, and takeover risks | Do not replace product and operational accountability with a one-time review comment |
+| Support operations owner | Maintain runbooks, training, permissions, and manual handling quality | Do not invent a verification method outside the policy |
+| Product or service owner | Assess user impact, accessibility, and recovery needs | Do not use recovery completion rate as the sole criterion |
+| Risk-acceptance authority | Decide whether to accept residual risk within delegated scope | Must specify scope, rationale, and expiration when required |
+| Data, privacy, or legal representative when relevant | Assess identity evidence collection, access, and data retention | Participate only on real issues; do not turn every recovery into sensitive document collection |
+| System operations or incident response | Monitor deployment, handle failures, and trigger emergency mechanisms | Do not open a weaker privilege-granting path merely to restore availability |
 
-Ở nhóm nhỏ, một người có thể kiêm nhiều vai trò. Cần ghi nhận việc kiêm nhiệm và bố trí người kiểm tra độc lập cho thay đổi nhạy cảm khi phù hợp, thay vì tạo cảm giác có nhiều lớp xét duyệt trong khi tất cả đều do một người thực hiện.
+In small teams, one person may hold multiple roles. Role combination must be documented, and an independent reviewer should be arranged for sensitive changes where appropriate, rather than creating the illusion of multi-layer review when one person performs every step.
 
-### Ví dụ ma trận RACI
+### Example RACI Matrix
 
-Trong ma trận dưới đây:
+In the matrix below:
 
-- **A — Accountable:** vai trò chịu trách nhiệm cuối cùng cho kết quả của hoạt động.
-- **R — Responsible:** vai trò trực tiếp thực hiện.
-- **C — Consulted:** vai trò được tham vấn.
-- **I — Informed:** vai trò được thông báo.
+- **A — Accountable:** the role ultimately accountable for the outcome of the activity.
+- **R — Responsible:** the role directly executing the work.
+- **C — Consulted:** the role providing input.
+- **I — Informed:** the role kept updated.
 
-Mỗi hàng xác định một A để tránh trách nhiệm cuối cùng bị phân tán. Thẩm quyền của từng A phải phù hợp với cơ chế quản trị thực tế.
+Each row designates one A to prevent diffused final accountability. The authority of each A must align with real governance mechanisms.
 
-| Hoạt động | Chủ chính sách | Kỹ thuật | An ninh | Hỗ trợ | Sản phẩm | Thẩm quyền rủi ro |
+| Activity | Policy Owner | Engineering | Security | Support | Product | Risk Authority |
 |---|---|---|---|---|---|---|
-| Duy trì phạm vi và lịch rà soát | A/R | C | C | C | C | I |
-| Đánh giá nguy cơ của thay đổi | A | R | R | C | C | C |
-| Xác nhận triển khai đáp ứng quy tắc | C | A/R | C | C | I | I |
-| Cập nhật runbook và đào tạo | C | C | C | A/R | I | I |
-| Phê duyệt chấp nhận rủi ro vượt giới hạn thông thường | R | C | C | C | C | A |
-| Công bố phiên bản chính sách đã đủ phê duyệt | A/R | C | C | C | I | I |
-| Thực hiện rà soát định kỳ | A/R | R | R | R | C | C |
+| Maintain scope and review schedule | A/R | C | C | C | C | I |
+| Assess risk of a change | A | R | R | C | C | C |
+| Verify implementation meets rules | C | A/R | C | C | I | I |
+| Update runbooks and training | C | C | C | A/R | I | I |
+| Approve risk acceptance beyond normal thresholds | R | C | C | C | C | A |
+| Publish approved policy version | A/R | C | C | C | I | I |
+| Conduct periodic review | A/R | R | R | R | C | C |
 
-Ma trận này không có nghĩa một dấu A tự thay thế mọi cổng phê duyệt. Ví dụ, chủ chính sách chịu trách nhiệm công bố nhưng vẫn phải có quyết định chấp nhận rủi ro bắt buộc trước khi công bố.
+This matrix does not mean a single A replaces all approval gates. For example, the policy owner is accountable for publishing, yet still must obtain mandatory risk-acceptance sign-off before publication.
 
-## 5. Hồ sơ tối thiểu của một chính sách recovery
+## 5. Minimum Record of a Recovery Policy
 
-Một hồ sơ hữu ích cần đủ thông tin để người khác tiếp quản mà không phải suy đoán ý định ban đầu.
+A useful policy record needs enough information for someone else to take over without guessing the original intent.
 
-| Trường | Nội dung cần ghi |
+| Field | Required Content |
 |---|---|
-| Định danh và phiên bản | Mã ổn định của chính sách, phiên bản nội dung và trạng thái |
-| Mục tiêu bảo vệ | Tài sản, hành động và rủi ro chiếm đoạt cần kiểm soát |
-| Phạm vi | Dịch vụ, loại tài khoản, kênh và nhánh recovery |
-| Chủ sở hữu và người thay thế | Vai trò có thẩm quyền, cách liên hệ và người tiếp nhận khi vắng mặt |
-| Quy tắc quyết định | Bằng chứng, hạn chế, thời gian chờ nếu có và điều kiện từ chối |
-| Quyền phê duyệt | Ai được phê duyệt thay đổi, ngoại lệ và rủi ro còn lại |
-| Liên kết thực thi | Cấu hình, thiết kế, runbook và kiểm thử liên quan |
-| Bằng chứng rà soát | Quyết định, phát hiện, hành động và kết quả kiểm tra |
-| Hiệu lực | Thời điểm bắt đầu áp dụng và cách xử lý hồ sơ đang chạy |
-| Lịch rà soát | Hạn tiếp theo, tác nhân kích hoạt và người tổ chức |
-| Lịch sử thay đổi | Nội dung thay đổi, lý do, người phê duyệt và phạm vi ảnh hưởng |
+| Identifier and version | Stable policy ID, content version, and status |
+| Protection objective | Assets, actions, and takeover risks to control |
+| Scope | Services, account types, channels, and recovery branches |
+| Owner and delegate | Accountable role, contact method, and backup when absent |
+| Decision rules | Evidence, restrictions, waiting periods if any, and denial conditions |
+| Approval authority | Who may approve changes, exceptions, and residual risk |
+| Execution links | Related configuration, design docs, runbooks, and tests |
+| Review evidence | Decisions, findings, action items, and verification results |
+| Effective status | Start time of enforcement and handling of in-flight cases |
+| Review schedule | Next due date, review triggers, and organizer |
+| Change history | Summary of changes, rationale, approver, and impact scope |
 
-### Ví dụ một hồ sơ rút gọn
+### Example of a Compact Policy Record
 
 ~~~text
 Policy ID: AR-POL-01
-Tên: Khôi phục quyền truy cập khi mất yếu tố xác thực
-Phạm vi: Tài khoản cá nhân; tự phục vụ và hỗ trợ
-Chủ sở hữu: Vai trò phụ trách nền tảng danh tính
-Chủ triển khai: Vai trò phụ trách dịch vụ Authentication
-Chủ vận hành: Vai trò phụ trách hỗ trợ tài khoản
-Trạng thái: Bản đề xuất, chưa có hiệu lực
+Name: Access recovery upon loss of authentication factor
+Scope: Consumer accounts; self-service and support
+Owner: Role responsible for identity platform
+Implementation Owner: Role responsible for Authentication service
+Operations Owner: Role responsible for account support
+Status: Proposed draft, not yet in effect
 
-Quy tắc:
-- Email proof không tự cấp quyền xóa mọi MFA/passkey.
-- Hành động nhạy cảm cần đúng tập bằng chứng được phê duyệt.
-- Recovery context có quyền hạn thấp và gắn với đúng hồ sơ.
-- Có quyết định cụ thể cho session và yếu tố cũ sau recovery.
+Rules:
+- Email proof does not by itself authorize removal of all MFA/passkeys.
+- Sensitive actions require the exact approved evidence set.
+- Recovery context has low privilege and is bound to the exact case.
+- Explicit decisions apply to post-recovery sessions and old factors.
 
-Ngoại lệ:
-- Chỉ theo phạm vi và cấp phê duyệt đã xác định.
-- Có thời hạn, biện pháp bù và điều kiện kết thúc.
+Exceptions:
+- Only within defined scope and approval authority.
+- Must have an expiration, compensating controls, and closure criteria.
 
-Rà soát:
-- Theo lịch phù hợp với mức rủi ro.
-- Ngoài lịch khi đổi yếu tố xác thực, có sự cố hoặc phát hiện bypass.
+Review:
+- On a schedule commensurate with risk level.
+- Out-of-band upon factor changes, incidents, or discovered bypasses.
 ~~~
 
-Đây là khung hồ sơ minh họa, không phải chính sách đủ để triển khai ngay. Những câu như “đúng tập bằng chứng được phê duyệt” phải được thay bằng quy tắc cụ thể hoặc liên kết tới ma trận quyết định đã có chủ sở hữu.
+This is an illustrative record skeleton, not a policy ready for immediate deployment. Phrases such as “exact approved evidence set” must be replaced with concrete rules or links to an owned decision matrix.
 
-## 6. Biến chính sách thành các quyết định có thể kiểm chứng
+## 6. Turning Policy into Verifiable Decisions
 
-Một chính sách viết “xác minh kỹ trước khi khôi phục” khó triển khai và cũng khó rà soát. Nên mô tả quy tắc theo tình huống, bằng chứng và quyền được cấp.
+A policy stating “verify thoroughly before recovering” is hard to implement and equally hard to review. Rules should be described by scenario, evidence, and granted privileges.
 
-| Tình huống minh họa | Câu hỏi chính sách phải trả lời | Bằng chứng thực thi nên tìm |
+| Illustrative Scenario | Question the Policy Must Answer | Implementation Evidence to Inspect |
 |---|---|---|
-| Mất mật khẩu nhưng còn passkey | Passkey được dùng để cho phép hành động nào? | Luồng đã triển khai, quyết định API và kiểm thử phạm vi quyền |
-| Mất MFA, vẫn đọc email | Email có đủ không; nếu chưa đủ thì cần bằng chứng nào? | Ma trận quyết định và nhánh từ chối hoặc chuyển cấp |
-| Hộp thư bị nghi xâm nhập | Có còn được gửi bí mật và xác minh qua kênh ấy không? | Nhánh đánh giá rủi ro, kênh độc lập và runbook hỗ trợ |
-| Mất mọi yếu tố | Có đường xác minh phù hợp hay phải chưa cấp lại quyền? | Quy tắc chuyển cấp và hồ sơ quyết định |
-| Token đã dùng hoặc hết hạn | Có trường hợp nào được bỏ kiểm tra không? | Kiểm tra phía máy chủ, xử lý cạnh tranh và cấu hình thực tế |
-| Recovery đã hoàn tất | Session, mã dự phòng và quyền tồn tại được xử lý thế nào? | Cơ chế thu hồi, sự kiện xử lý và kiểm thử hiệu lực |
-| Nhân viên muốn xóa MFA thủ công | Ai có thẩm quyền và bằng chứng nào là bắt buộc? | Quyền công cụ hỗ trợ, hồ sơ phê duyệt và nhật ký thao tác |
+| Lost password but still holds passkey | Which actions is the passkey allowed to authorize? | Implemented flow, API authorization decisions, and scope tests |
+| Lost MFA, still has email access | Is email sufficient; if not, what evidence is required? | Decision matrix and denial or escalation branches |
+| Mailbox suspected compromised | May secrets still be sent and verified via that channel? | Risk evaluation branch, independent channel, and support runbook |
+| Lost all factors | Is there an eligible verification path, or must access remain ungranted? | Escalation rules and decision records |
+| Token already used or expired | Are there any cases where checks are skipped? | Server-side validation, concurrency handling, and live configuration |
+| Recovery completed | How are sessions, backup codes, and existing permissions handled? | Revocation mechanisms, processing events, and enforcement tests |
+| Agent wants to remove MFA manually | Who has authority and what evidence is mandatory? | Support tool permissions, approval records, and action logs |
 
-Cần chỉ ra các bất biến. Ví dụ:
+Invariants must be identified. For example:
 
-- Một token email không được dùng sai mục đích để xóa yếu tố xác thực.
-- Không cấp session đầy đủ chỉ vì một recovery context đã được tạo.
-- Không dùng yếu tố mới do chính người yêu cầu vừa đăng ký để chứng minh họ có quyền thực hiện recovery trước đó.
-- Không coi hai lần gửi mã vào cùng một hộp thư là hai nguồn bằng chứng độc lập.
-- Không cho phép hỗ trợ vượt qua điều kiện bắt buộc bằng một nút thao tác không có kiểm soát.
+- An email token must not be misused to remove authentication factors.
+- Do not grant a full session simply because a recovery context was created.
+- Do not use a newly enrolled factor registered by the requester to prove they were authorized to perform the preceding recovery.
+- Do not treat sending a code twice to the same mailbox as two independent evidence sources.
+- Do not allow support to bypass mandatory conditions with an uncontrolled action button.
 
-Bất biến giúp đánh giá một thay đổi mà không phụ thuộc tên màn hình hay cách tổ chức mã nguồn. Nếu cùng một quyền có thể đạt qua API quản trị, quy tắc vẫn phải được áp dụng.
+Invariants help evaluate a change independently of screen names or source code structure. If the same privilege can be obtained through an administrative API, the rule must still apply.
 
-Cũng cần nhận diện giới hạn: khi dịch vụ chỉ có email và không có bằng chứng độc lập, chính sách không thể tuyên bố đã phân biệt chắc chắn người dùng thật với người kiểm soát hộp thư. Ownership bao gồm việc công khai mức bảo đảm thực tế và chuyển quyết định chấp nhận rủi ro đến đúng thẩm quyền.
+Limitations must also be recognized: when a service only has email and lacks independent evidence, the policy cannot claim to reliably distinguish the legitimate user from someone controlling the mailbox. Ownership includes disclosing the actual assurance level and routing risk-acceptance decisions to the proper authority.
 
 
-## 7. Rà soát theo lịch và theo sự kiện
+## 7. Scheduled and Event-Driven Reviews
 
-Rà soát định kỳ giúp phát hiện sự thay đổi tích lũy. Rà soát theo sự kiện giúp phản ứng trước những thay đổi không thể chờ đến kỳ tiếp theo.
+Periodic reviews uncover accumulated drift. Event-driven reviews enable responses to changes that cannot wait for the next cycle.
 
-### Chọn lịch theo mức rủi ro
+### Choosing a Cadence Based on Risk
 
-Tần suất nên xét:
+Review frequency should consider:
 
-- Độ nhạy cảm của dữ liệu và quyền sau recovery.
-- Quy mô và tốc độ thay đổi của dịch vụ.
-- Tỷ lệ xử lý thủ công và mức phụ thuộc vào nhà cung cấp.
-- Số ngoại lệ, vấn đề tồn đọng và mức độ quan sát được hành vi thực tế.
-- Mức thiệt hại nếu chính sách sai hoặc người dùng không thể khôi phục.
+- Sensitivity of data and privileges accessible after recovery.
+- Scale and rate of change of the service.
+- Proportion of manual handling and dependency on third-party providers.
+- Number of exceptions, open issues, and observability of actual behavior.
+- Potential damage if the policy is flawed or users cannot recover.
 
-Ví dụ, một tổ chức có thể chọn rà soát hàng quý cho luồng đang thay đổi nhanh và một chu kỳ dài hơn cho luồng ổn định. Đây là lựa chọn minh họa; không thể suy ra rằng hoàn thành đủ số cuộc họp trong năm đồng nghĩa chính sách đã an toàn.
+For example, an organization might choose quarterly reviews for a rapidly changing flow and a longer cadence for a stable one. This is an illustrative choice; completing a set number of meetings per year does not imply the policy is secure.
 
-Mỗi kỳ cần có ngày đến hạn, người tổ chức và bộ bằng chứng đầu vào. “Rà soát khi có thời gian” không phải một kế hoạch có thể theo dõi.
+Each cycle needs a due date, an organizer, and an input evidence package. “Review when time permits” is not a trackable plan.
 
-### Những sự kiện nên kích hoạt rà soát ngoài lịch
+### Events That Should Trigger an Out-of-Band Review
 
-| Sự kiện | Điều cần xem lại |
+| Event | What Needs to Be Re-examined |
 |---|---|
-| Bổ sung passkey hoặc thay mô hình MFA | Recovery có làm giảm bảo đảm của yếu tố mới không? |
-| Sửa nhánh mất mọi thiết bị | Bằng chứng thay thế, quyền hỗ trợ và điều kiện từ chối |
-| Có vụ chiếm đoạt hoặc trường hợp gần xảy ra | Quy tắc nào bị vượt qua, khoảng trống thực thi và phạm vi ảnh hưởng |
-| Thay nhà cung cấp email, SMS hoặc danh tính | Ranh giới trách nhiệm, thời gian trễ, lỗi và phương án dự phòng |
-| Tăng mạnh tỷ lệ từ chối hoặc bỏ dở | Chính sách có chặn nhầm người dùng thật, giao diện có gây nhầm lẫn không? |
-| Nhiều yêu cầu ngoại lệ cùng loại | Có nhu cầu hợp lệ bị bỏ sót hay một đường bypass đang hình thành? |
-| Thay đổi loại dữ liệu hoặc nhóm người dùng | Mức rủi ro, khả năng tiếp cận và bằng chứng có còn phù hợp không? |
-| Thay công cụ hoặc quyền hỗ trợ | Có quyền mới cho phép đổi email, xóa yếu tố hoặc tạo session không? |
-| Chủ sở hữu chuyển nhóm hoặc nghỉ việc | Ai nhận trách nhiệm, lịch rà soát và vấn đề tồn đọng? |
-| Phát hiện cấu hình lệch tài liệu | Hành vi nào đang có hiệu lực và cần khống chế rủi ro ra sao? |
+| Adding passkeys or changing MFA models | Does recovery undermine the assurance of the new factor? |
+| Modifying the all-devices-lost branch | Alternative evidence, support permissions, and denial conditions |
+| Account takeover incident or near-miss | Which rule was bypassed, enforcement gaps, and impact scope |
+| Changing email, SMS, or identity providers | Responsibility boundaries, latency, failure modes, and fallbacks |
+| Sharp rise in denials or drop-offs | Is the policy blocking legitimate users or is the UI confusing? |
+| Repeated exceptions of the same type | Is a legitimate need unmet, or is a bypass path forming? |
+| Change in data classification or user base | Are risk level, accessibility, and evidence still appropriate? |
+| Changes to support tools or permissions | Do new permissions allow changing email, removing factors, or minting sessions? |
+| Owner changes teams or leaves | Who assumes accountability, review schedule, and open issues? |
+| Configuration drift from documentation detected | Which behavior is actually live and how must risk be contained? |
 
-Tác nhân kích hoạt không nhất thiết buộc phải viết lại toàn bộ chính sách. Có thể rà soát đúng phạm vi bị ảnh hưởng, nhưng cần ghi rõ vì sao phần còn lại không cần thay đổi.
+A trigger does not necessarily require rewriting the entire policy. Only the affected scope may be reviewed, provided the rationale for leaving the rest unchanged is documented.
 
-### Khi kỳ rà soát bị quá hạn
+### When a Review Becomes Overdue
 
-Không nên tự động vô hiệu mọi recovery chỉ vì quá hạn tài liệu; điều đó có thể gây khóa tài khoản hàng loạt mà không giảm đúng rủi ro.
+Do not automatically disable all recovery solely because documentation is overdue; that can cause mass account lockouts without accurately reducing risk.
 
-Thay vào đó, cần chuyển cấp theo cơ chế đã định, đánh giá mức rủi ro hiện tại, giao người chịu trách nhiệm và đặt hạn xử lý. Nếu phải hạn chế một nhánh nguy hiểm, quyết định đó cần có phạm vi và phương án hỗ trợ cụ thể.
+Instead, escalate through the defined mechanism, assess current risk, assign an owner, and set a remediation deadline. If a dangerous branch must be restricted, that decision requires a defined scope and a concrete support plan.
 
-Chính sách quá hạn cũng không tự trở thành “đã được chấp nhận rủi ro”. Việc chấp nhận phải do đúng thẩm quyền quyết định và được ghi nhận.
+An overdue policy also does not automatically become “risk accepted.” Acceptance must be decided by the proper authority and formally recorded.
 
-## 8. Quy trình rà soát từ bằng chứng đến hành động
+## 8. Review Workflow from Evidence to Action
 
-Một kỳ rà soát có thể thực hiện theo sáu bước.
+A review cycle can be carried out in six steps.
 
-### Bước 1: Xác nhận phạm vi và phiên bản đang áp dụng
+### Step 1: Confirm Scope and Active Versions
 
-Tập hợp phiên bản chính sách, cấu hình quan trọng, nhánh API, runbook và nhà cung cấp liên quan. Xác định có nhiều phiên bản cùng chạy theo vùng, nhóm tài khoản hoặc thời điểm triển khai hay không.
+Gather the policy version, critical configurations, API branches, runbooks, and relevant providers. Determine whether multiple versions are running concurrently across regions, account cohorts, or rollout stages.
 
-Nếu tài liệu ghi thời gian chờ là một giá trị nhưng cấu hình đang dùng giá trị khác, chưa thể kết luận luồng tuân thủ chỉ dựa trên tài liệu.
+If documentation states one waiting period while configuration enforces another, compliance cannot be concluded from documentation alone.
 
-### Bước 2: Thu thập bằng chứng có giới hạn
+### Step 2: Collect Scoped Evidence
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Sơ đồ quyết định và mô hình đe dọa hiện hành.
-- Kết quả kiểm thử các thuộc tính quan trọng của recovery.
-- Dữ liệu sự kiện và số liệu đã tổng hợp.
-- Mẫu hồ sơ hỗ trợ được lấy theo tiêu chí đã xác định.
-- Danh sách quyền công cụ hỗ trợ và thao tác quản trị.
-- Ngoại lệ còn hiệu lực, đã hết hạn và hành động chưa hoàn tất.
-- Sự cố, phản hồi người dùng và vấn đề khả năng tiếp cận.
+- Current decision diagrams and threat models.
+- Test results for critical recovery properties.
+- Event data and aggregated metrics.
+- Support case samples drawn using defined criteria.
+- Lists of support tool permissions and administrative actions.
+- Active exceptions, expired exceptions, and unfinished action items.
+- Incidents, user feedback, and accessibility issues.
 
-Không cần sao chép mọi token hoặc tài liệu danh tính vào gói rà soát. Dùng định danh hồ sơ, dữ liệu che bớt và quyền truy cập theo nhu cầu. Đánh giá chính sách không phải lý do để tạo thêm một kho bí mật recovery.
+There is no need to copy raw tokens or identity documents into the review package. Use case IDs, redacted data, and need-to-know access. Policy review is not a justification for creating another store of recovery secrets.
 
-### Bước 3: Đối chiếu quy tắc với hành vi thực tế
+### Step 3: Reconcile Rules Against Actual Behavior
 
-Với mỗi quy tắc quan trọng, xác định:
+For each critical rule, determine:
 
-1. Nó được thực thi tại đâu?
-2. Ai có thể thay đổi hoặc bỏ qua?
-3. Có đường tự phục vụ, hỗ trợ hay quản trị nào cho cùng kết quả nhưng dùng yêu cầu yếu hơn không?
-4. Bằng chứng nào xác nhận kiểm soát đang có hiệu lực?
-5. Khi một thành phần lỗi, hệ thống chuyển sang hành vi nào?
+1. Where is it enforced?
+2. Who can alter or bypass it?
+3. Is there any self-service, support, or administrative path yielding the same outcome with weaker requirements?
+4. What evidence confirms the control is effective?
+5. When a component fails, what behavior does the system fall back to?
 
-Không chỉ kiểm tra đường thành công. Cần xem token hết hạn, yêu cầu đồng thời, bằng chứng không đủ, timeout nhà cung cấp, thu hồi session lỗi và tranh chấp recovery.
+Do not inspect only the happy path. Check expired tokens, concurrent requests, insufficient evidence, provider timeouts, failed session revocations, and recovery disputes.
 
-### Bước 4: Đánh giá đồng thời an toàn và khả năng phục hồi
+### Step 4: Evaluate Security and Recoverability Together
 
-Một hệ thống từ chối mọi người dùng có thể giảm số vụ recovery bị lạm dụng nhưng không đạt mục đích phục hồi. Một hệ thống chấp nhận mọi yêu cầu có thể đạt tỷ lệ hoàn tất cao nhưng làm tăng chiếm đoạt.
+A system that rejects every user may reduce recovery abuse, yet fails its recovery purpose. A system that approves every request may achieve high completion rates, yet increases takeovers.
 
-Cần phân tích nhóm người dùng bị ảnh hưởng: người mất thiết bị, người không còn số điện thoại, người sử dụng công nghệ hỗ trợ và người có tài khoản bị xâm nhập. Khó khăn thực tế nên dẫn đến cải tiến phương án dự phòng, không tự động dẫn đến bỏ bằng chứng.
+Analyze affected user groups: users who lost devices, users who no longer have their phone number, users relying on assistive technologies, and users with compromised accounts. Real usability difficulties should drive improvements in fallback options, not automatic removal of evidence checks.
 
-### Bước 5: Ghi quyết định và phân công hành động
+### Step 5: Record Decisions and Assign Actions
 
-Kết quả cần thuộc một trong các dạng rõ ràng:
+Outcomes must fall into clear categories:
 
-- Tiếp tục chính sách hiện hành vì bằng chứng cho thấy vẫn phù hợp.
-- Sửa chính sách hoặc cách thực thi, kèm người phụ trách và hạn hoàn thành.
-- Chấp nhận một rủi ro còn lại trong phạm vi được phê duyệt.
-- Hạn chế hoặc dừng một nhánh recovery, kèm phương án xử lý người dùng bị ảnh hưởng.
-- Yêu cầu thêm bằng chứng trước khi kết luận.
+- Continue the current policy because evidence shows it remains appropriate.
+- Amend the policy or its enforcement, with an assigned owner and due date.
+- Accept a specific residual risk within an approved scope.
+- Restrict or halt a recovery branch, accompanied by a plan for affected users.
+- Request additional evidence before concluding.
 
-“Đã thảo luận” chưa phải kết quả. Một phát hiện cũng chưa được đóng chỉ vì đã tạo yêu cầu công việc.
+“Discussed” is not an outcome. A finding is also not closed merely because a work ticket was created.
 
-### Bước 6: Kiểm tra việc khắc phục và đóng kỳ rà soát
+### Step 6: Verify Remediation and Close the Review
 
-Người chịu trách nhiệm xác nhận thay đổi đã có hiệu lực, runbook đã được cập nhật và bằng chứng kiểm tra phù hợp đã tồn tại.
+The accountable person verifies that the change is live, runbooks are updated, and appropriate verification evidence exists.
 
-Ví dụ, phát hiện “nhân viên có thể xóa MFA không cần hồ sơ phê duyệt” chỉ được đóng khi quyền công cụ và quy trình thực tế đã thay đổi, không phải khi một đoạn hướng dẫn được bổ sung vào tài liệu.
+For example, a finding that “agents can remove MFA without an approval record” is only closed once tool permissions and actual workflow have changed—not when a paragraph of guidance is added to a document.
 
-Hồ sơ đóng kỳ cần ghi những vấn đề còn tồn đọng. Không được dùng việc kết thúc kỳ rà soát để làm biến mất rủi ro chưa xử lý.
+The closing record must list remaining open items. Ending a review cycle must not be used to make unresolved risks disappear.
 
-## 9. Đọc số liệu mà không tạo động lực sai
+## 9. Reading Metrics Without Creating Wrong Incentives
 
-Số liệu giúp tìm vấn đề nhưng không thay thế phân tích quyết định.
+Metrics help surface problems, but they do not replace decision analysis.
 
-| Chỉ số | Cách dùng | Điều dễ hiểu sai |
+| Metric | Intended Use | Common Misinterpretation |
 |---|---|---|
-| Tỷ lệ hoàn tất recovery | Theo dõi khả năng phục hồi theo nhánh và nhóm người dùng | Tăng tỷ lệ bằng cách bỏ yếu tố xác minh có thể làm chính sách yếu đi |
-| Tỷ lệ bỏ dở hoặc bị từ chối | Tìm bước gây khó khăn và bằng chứng không phù hợp | Không phải mọi lần thất bại đều là người dùng thật bị chặn |
-| Thời gian hoàn tất theo phân vị | Phát hiện chậm trễ, phân biệt thời gian chờ có chủ đích và lỗi | Một giá trị trung bình che khuất nhóm phải chờ rất lâu |
-| Số vụ chiếm đoạt được xác nhận liên quan recovery | Đánh giá hậu quả và đường tấn công | Không có báo cáo không chứng minh không có sự cố; xác nhận thường có độ trễ |
-| Tần suất và tuổi ngoại lệ | Nhận diện lối xử lý tạm trở thành thường trực | Đóng hồ sơ hành chính chưa chắc đã thu hồi quyền ngoại lệ |
-| Tỷ lệ chuyển cấp và mở lại hồ sơ hỗ trợ | Tìm quy tắc không rõ hoặc quyết định thiếu nhất quán | Cần xem mẫu hồ sơ; con số riêng lẻ chưa giải thích nguyên nhân |
-| Sai lệch cấu hình và kết quả thu hồi session | Kiểm tra độ tin cậy của thực thi | Một sự kiện “đã gửi lệnh thu hồi” chưa chứng minh token cũ hết quyền |
+| Recovery completion rate | Track recoverability by branch and user cohort | Raising the rate by dropping verification steps can weaken the policy |
+| Abandonment or denial rate | Locate friction points and mismatched evidence | Not every failure represents a legitimate user being blocked |
+| Completion time by percentile | Spot delays; distinguish intentional waiting periods from failures | An average hides cohorts experiencing extreme waits |
+| Confirmed recovery-related takeovers | Assess impact and attack paths | Zero reports does not prove zero incidents; confirmation often lags |
+| Exception frequency and age | Detect temporary workarounds becoming permanent | Closing an administrative ticket does not guarantee exception access was revoked |
+| Support escalation and reopen rate | Find unclear rules or inconsistent decisions | Cases must be sampled; standalone counts do not explain root cause |
+| Configuration drift and session revocation outcomes | Verify enforcement reliability | A “revocation command sent” event does not prove old tokens lost access |
 
-Khi báo cáo tỷ lệ, cần nêu mẫu số và đơn vị đếm. Một người có thể tạo nhiều yêu cầu; “100 lần gửi email” khác với “100 tài khoản cần recovery”. Cũng cần xác định khoảng đo, độ trễ ghi nhận sự cố và mức bao phủ của dữ liệu.
+When reporting rates, state the denominator and counting unit. One person can generate multiple requests; “100 emails sent” differs from “100 accounts needing recovery.” Measurement windows, incident reporting lag, and data coverage must also be specified.
 
-Nên phân tách theo nhánh, loại tài khoản và phiên bản chính sách khi có đủ dữ liệu. Nếu chỉ nhìn toàn bộ hệ thống, một nhánh hỗ trợ nhỏ nhưng nguy hiểm có thể bị che bởi lượng lớn yêu cầu đặt lại mật khẩu thông thường.
+Segment by branch, account type, and policy version when sufficient data exists. Looking only at system-wide totals can mask a small but dangerous support branch beneath high volumes of ordinary password resets.
 
-Các ngưỡng cảnh báo nên xuất phát từ rủi ro, năng lực vận hành và dữ liệu nền. Không đặt một con số tùy ý rồi dùng nó để tự động hạ bằng chứng hoặc gắn mọi người dùng vào diện gian lận.
+Alert thresholds should derive from risk, operational capacity, and baseline data. Do not pick an arbitrary number and use it to automatically lower evidence checks or flag all users as fraudulent.
 
-## 10. Quản lý thay đổi và phiên bản chính sách
+## 10. Change Management and Policy Versioning
 
-Một thay đổi cần được theo dõi từ đề xuất tới hành vi đang chạy.
+A change must be tracked from proposal to live runtime behavior.
 
 ~~~mermaid
 flowchart LR
-    A["Đề xuất và lý do"] --> B["Đánh giá tác động và rủi ro"]
-    B --> C["Phê duyệt đúng thẩm quyền"]
-    C --> D["Triển khai và kiểm chứng"]
-    D --> E["Kích hoạt phiên bản"]
-    E --> F["Theo dõi kết quả"]
-    F --> G["Rà soát hoặc thay thế"]
-    B --> H["Yêu cầu chỉnh sửa"]
+    A["Proposal and rationale"] --> B["Impact and risk assessment"]
+    B --> C["Proper authority approval"]
+    C --> D["Implementation and verification"]
+    D --> E["Version activation"]
+    E --> F["Outcome monitoring"]
+    F --> G["Review or supersede"]
+    B --> H["Revision requested"]
     H --> A
 ~~~
 
-### Nội dung một đề xuất thay đổi
+### Contents of a Change Proposal
 
-Đề xuất nên có:
+A proposal should include:
 
-- Vấn đề cụ thể và nhóm người dùng hoặc tài sản bị ảnh hưởng.
-- Quy tắc trước và sau thay đổi.
-- Tác động tới bằng chứng, quyền hỗ trợ, session và kênh recovery.
-- Nguy cơ mới, biện pháp giảm thiểu và rủi ro còn lại.
-- Kế hoạch cập nhật cấu hình, API, runbook, đào tạo và thông báo khi cần.
-- Điều kiện kích hoạt, tiêu chí theo dõi và cách quay lui an toàn.
-- Cách xử lý những hồ sơ recovery đang chạy.
+- The specific problem and affected user groups or assets.
+- Rules before and after the change.
+- Impact on evidence, support permissions, sessions, and recovery channels.
+- New risks, mitigations, and residual risk.
+- Plans to update configuration, APIs, runbooks, training, and user communications where needed.
+- Activation criteria, monitoring criteria, and safe rollback procedures.
+- Handling of in-flight recovery cases.
 
-Không gộp thay đổi rủi ro cao vào một mô tả chung như “cải thiện trải nghiệm”. Ví dụ, giảm số bước là thay đổi giao diện; bỏ yêu cầu passkey là thay đổi mức bằng chứng, dù cả hai cùng làm biểu mẫu ngắn hơn.
+Do not bundle high-risk changes under generic descriptions like “improve user experience.” For example, reducing screen steps is a UI change; removing a passkey requirement changes the evidence level, even though both shorten the form.
 
-### Phân loại theo tác động, không theo kích thước bản sửa
+### Classify by Impact, Not Patch Size
 
-Sửa lỗi chính tả không cần cùng quy trình với việc cho hỗ trợ xóa MFA. Nhưng một dòng cấu hình chuyển điều kiện từ “email và bằng chứng độc lập” thành “email” có thể là thay đổi rất lớn.
+Fixing a typo does not need the same workflow as allowing support to remove MFA. Conversely, a single configuration line changing a condition from “email plus independent evidence” to “email” can be a major change.
 
-Tổ chức nên xác lập trước loại thay đổi nào cần các phê duyệt nào. Mục tiêu là đặt kiểm soát đúng chỗ, không tạo một chuỗi xét duyệt giống nhau cho mọi thao tác.
+Organizations should define upfront which change categories require which approvals. The goal is placing controls where they matter, not forcing every edit through the same review chain.
 
-### Gắn phiên bản với quyết định và cấu hình
+### Bind Versions to Decisions and Configurations
 
-Một hồ sơ recovery nên có khả năng truy ra:
+A recovery record should be traceable to:
 
-- Phiên bản chính sách và tập quy tắc đã dùng.
-- Phiên bản cấu hình hoặc quyết định triển khai liên quan.
-- Bằng chứng và thời điểm đánh giá.
-- Các thay đổi quyền đã được chấp nhận.
+- The policy version and rule set applied.
+- The relevant configuration version or deployment decision.
+- The evidence and timestamp of evaluation.
+- Any accepted privilege changes.
 
-Chỉ ghi “policy v2” trong khi cấu hình thay đổi độc lập mà không có dấu vết sẽ không đủ để giải thích một quyết định quá khứ.
+Recording only “policy v2” while configuration changes independently without a trail is insufficient to explain a past decision.
 
-### Hồ sơ đang chạy cần quy tắc chuyển tiếp
+### In-Flight Cases Need Transition Rules
 
-Giả sử một phiên bản mới yêu cầu thêm bằng chứng do phát hiện bypass. Hồ sơ đang chờ không được mặc nhiên hoàn tất theo quy tắc yếu chỉ vì nó khởi tạo trước thời điểm phát hiện.
+Suppose a new version requires additional evidence due to a discovered bypass. Pending cases must not automatically complete under the weak rule simply because they were initiated before discovery.
 
-Mặt khác, áp dụng quy tắc mới cũng không nên âm thầm đặt lại mọi thời gian chờ hoặc tạo một chuỗi yêu cầu vô tận cho người dùng thật.
+On the other hand, applying new rules should not silently reset all waiting periods or trap legitimate users in an endless loop of demands.
 
-Cần quyết định rõ hồ sơ nào:
+Explicitly decide which cases:
 
-- Được tiếp tục theo quyết định cũ trong phạm vi chấp nhận được.
-- Phải đánh giá lại hoặc bổ sung bằng chứng.
-- Bị hủy vì điều kiện nền đã không còn an toàn.
-- Cần hỗ trợ chuyển tiếp do sự khác biệt phiên bản.
+- May continue under the previous decision within an acceptable boundary.
+- Must be re-evaluated or provide additional evidence.
+- Must be canceled because baseline conditions are no longer safe.
+- Need transition support due to version differences.
 
-Thay đổi ảnh hưởng người dùng cần được giải thích phù hợp mà không tiết lộ chi tiết có thể giúp lạm dụng.
+User-facing changes should be explained appropriately without exposing details that aid abuse.
 
-### Quay lui không đồng nghĩa khôi phục lỗ hổng
+### Rollback Does Not Mean Restoring a Vulnerability
 
-Nếu phiên bản mới gây lỗi, khôi phục toàn bộ cấu hình cũ có thể mở lại đường recovery đã biết là không an toàn.
+If a new version causes errors, reverting the entire old configuration may reopen a recovery path known to be unsafe.
 
-Phương án quay lui có thể là tạm hạn chế nhánh lỗi, dùng kênh dự phòng đã được phê duyệt hoặc giữ kiểm soát mới trong khi sửa trải nghiệm. Điều kiện quay lui cần được chuẩn bị trước khi kích hoạt thay đổi.
+A rollback plan may involve temporarily restricting the faulty branch, using an approved fallback channel, or keeping the new control while fixing the UX issue. Rollback criteria should be prepared before activating the change.
 
-## 11. Ngoại lệ, tình huống khẩn cấp và ranh giới của hỗ trợ
+## 11. Exceptions, Emergencies, and Support Boundaries
 
-Cần phân biệt hai trường hợp:
+Two cases must be distinguished:
 
-- **Xử lý thủ công trong chính sách:** nhân viên thực hiện một nhánh đã có điều kiện, bằng chứng và thẩm quyền rõ.
-- **Ngoại lệ chính sách:** đề xuất lệch khỏi quy tắc hiện hành; cần quyết định riêng theo cơ chế ngoại lệ.
+- **Manual handling within policy:** an agent executes a branch whose conditions, evidence, and authority are already clearly defined.
+- **Policy exception:** a proposal to deviate from active rules; requires a separate decision under the exception mechanism.
 
-Nếu quy trình đã cho phép nhân viên xác minh bằng mã dự phòng hợp lệ, việc làm đó không tự là ngoại lệ. Ngược lại, bỏ yêu cầu bằng chứng độc lập vì người yêu cầu “rất gấp” là thay đổi đáng kể, không phải một thao tác hỗ trợ thông thường.
+If the workflow already allows an agent to verify using a valid backup code, doing so is not an exception. Conversely, dropping independent evidence because the requester says it is “urgent” is a significant deviation, not routine support work.
 
-### Hồ sơ ngoại lệ cần có gì?
+### What Must an Exception Record Contain?
 
-| Nội dung | Mục đích |
+| Element | Purpose |
 |---|---|
-| Quy tắc muốn lệch và lý do | Biết chính xác điều gì bị bỏ hoặc thay |
-| Phạm vi tài khoản, hành động và hệ thống | Tránh ngoại lệ lan sang trường hợp khác |
-| Đánh giá nguy cơ và rủi ro còn lại | Thể hiện hậu quả có thể xảy ra |
-| Người đề xuất và người phê duyệt | Bảo đảm đúng thẩm quyền và khả năng truy cứu |
-| Biện pháp bù | Giảm rủi ro theo cơ chế có hiệu quả thực tế |
-| Thời điểm bắt đầu và hết hạn | Ngăn giải pháp tạm tồn tại vô thời hạn |
-| Cơ chế kết thúc hoặc thu hồi | Bảo đảm quyền ngoại lệ thực sự bị loại bỏ |
-| Người kiểm tra kết quả | Xác nhận ngoại lệ đã được đóng đúng nghĩa |
+| Deviated rule and rationale | Know precisely what is being waived or altered |
+| Scope of accounts, actions, and systems | Prevent the exception from spreading to unintended cases |
+| Threat assessment and residual risk | Document potential consequences |
+| Requester and approver | Ensure proper authority and accountability |
+| Compensating controls | Reduce risk through mechanisms that are genuinely effective |
+| Start and expiration times | Prevent temporary workarounds from existing indefinitely |
+| Closure or revocation mechanism | Ensure exception privileges are actually removed |
+| Outcome verifier | Confirm the exception was genuinely closed |
 
-Một cảnh báo email bổ sung không phải biện pháp bù đủ mạnh nếu rủi ro đang xét là đối thủ kiểm soát chính hộp thư đó. Thời gian chờ cũng không tự tạo bằng chứng danh tính mới.
+An extra email alert is not a sufficient compensating control if the risk under consideration is an adversary controlling that exact mailbox. A waiting period also does not create new identity evidence on its own.
 
-Một số rủi ro có thể nằm ngoài mức cho phép ngoại lệ. Khi không đủ thẩm quyền hoặc không có biện pháp phù hợp, phải chưa cấp quyền thay vì mặc định mọi ngoại lệ đều có thể được duyệt.
+Some risks may fall outside acceptable exception tolerances. When sufficient authority or suitable controls are lacking, access must remain ungranted rather than assuming every exception can be approved.
 
-### Ví dụ: nhà cung cấp MFA bị gián đoạn
+### Example: MFA Provider Outage
 
-Giả sử người dùng không thể nhận một loại OTP vì nhà cung cấp gặp lỗi. Một phản ứng nguy hiểm là tạm cho mọi tài khoản xóa MFA bằng email.
+Suppose users cannot receive a certain OTP type because a provider is down. A dangerous reaction is temporarily allowing all accounts to remove MFA via email.
 
-Cách xử lý cần bắt đầu từ phương án dự phòng đã phê duyệt: dùng yếu tố độc lập khác còn hợp lệ, giới hạn đúng nhóm bị ảnh hưởng hoặc chuyển sang hỗ trợ theo cùng yêu cầu bằng chứng. Nếu không có đường đủ an toàn, có thể phải trì hoãn recovery của một số tài khoản.
+Handling should start with pre-approved fallbacks: use another valid independent factor, limit scope strictly to the affected cohort, or route to support under the same evidence requirements. If no sufficiently safe path exists, recovery for certain accounts may have to be delayed.
 
-Quy trình khẩn cấp cần có người có thẩm quyền trực, phạm vi thay đổi, hạn hiệu lực, giám sát và rà soát sau sự kiện. “Khẩn cấp” không tự chứng minh người yêu cầu là chủ tài khoản.
+An emergency procedure needs an on-call authority, change scope, expiration limit, monitoring, and post-incident review. “Emergency” does not prove the requester is the account owner.
 
-Ngoại lệ lặp đi lặp lại là đầu vào của kỳ rà soát. Có thể chính sách chưa đáp ứng nhu cầu hợp lệ, hoặc có người đang dùng ngoại lệ để né kiểm soát. Cần tìm nguyên nhân trước khi biến cách làm tạm thành mặc định.
+Repeated exceptions are input for the review cycle. Either the policy fails to meet a legitimate need, or someone is using exceptions to skirt controls. Find the root cause before turning a temporary workaround into the default.
 
-## 12. Bàn giao ownership và phát hiện chính sách lệch thực tế
+## 12. Ownership Handover and Detecting Policy Drift
 
-Ownership phải gắn với một vai trò bền vững, đồng thời có người đang đảm nhiệm và người thay thế. Một địa chỉ nhóm không có người nhận trách nhiệm cụ thể chưa giải quyết được vấn đề.
+Ownership must be tied to a durable role, with both a current incumbent and a designated backup. A group mailing alias with no named accountable person does not solve the problem.
 
-Khi bàn giao, cần chuyển tối thiểu:
+During handover, transfer at minimum:
 
-- Phạm vi, phiên bản có hiệu lực và các điểm tích hợp.
-- Lịch rà soát, ngoại lệ và rủi ro còn lại.
-- Phát hiện chưa đóng, hạn xử lý và người phụ trách.
-- Thẩm quyền thay đổi, liên hệ kỹ thuật và đầu mối hỗ trợ.
-- Cách truy cập bằng chứng và bảng giám sát theo quyền cần thiết.
+- Scope, active versions, and integration points.
+- Review schedule, active exceptions, and residual risks.
+- Open findings, due dates, and assigned owners.
+- Change approval authority, engineering contacts, and support points of contact.
+- Access to evidence and monitoring dashboards with appropriate permissions.
 
-Người mới cần xác nhận đã nhận trách nhiệm. Việc cập nhật tên trong tài liệu nhưng bỏ lại các ngoại lệ không ai theo dõi là một bàn giao chưa hoàn tất.
+The incoming owner must confirm acceptance of responsibility. Updating a name in a document while leaving orphaned exceptions behind is an incomplete handover.
 
-### Dấu hiệu policy drift
+### Signs of Policy Drift
 
-Policy drift là khoảng cách giữa quy tắc được công bố và hành vi có hiệu lực. Ví dụ:
+Policy drift is the gap between published rules and effective runtime behavior. Examples:
 
-- Tài liệu yêu cầu token dùng một lần nhưng hai yêu cầu đồng thời đều thành công.
-- Chính sách yêu cầu bằng chứng độc lập nhưng công cụ hỗ trợ có nút bỏ qua.
-- Runbook yêu cầu thu hồi session nhưng ứng dụng vẫn chấp nhận refresh token cũ.
-- Tập quy tắc đã thay nhưng hồ sơ recovery không ghi được phiên bản quyết định.
-- Một cờ cấu hình tạm cho sự cố chưa được trả về sau khi sự cố kết thúc.
+- Documentation requires single-use tokens, yet two concurrent requests both succeed.
+- Policy requires independent evidence, yet the support tool has a bypass button.
+- Runbooks require session revocation, yet the application still accepts old refresh tokens.
+- Rule sets changed, yet recovery records do not capture the decision version.
+- A temporary incident configuration flag was never reverted after the incident ended.
 
-Có thể phát hiện drift qua so sánh cấu hình, kiểm thử thuộc tính quan trọng, kiểm tra quyền quản trị và lấy mẫu hồ sơ. Biện pháp tự động cần bổ sung việc đọc quyết định thực tế, đặc biệt với recovery thủ công.
+Drift can be detected through configuration comparison, testing of critical properties, administrative permission audits, and case sampling. Automated checks should be complemented by reviewing real decisions, especially for manual recovery.
 
-Khi phát hiện drift, phải xác định hành vi nào đang chạy, phạm vi ảnh hưởng và nhu cầu hạn chế khẩn cấp. Chỉ sửa tài liệu cho giống một hành vi yếu hơn không phải cách khắc phục đầy đủ.
+When drift is detected, determine which behavior is actually live, the impact scope, and whether emergency containment is needed. Simply rewriting documentation to match weaker runtime behavior is not a complete fix.
 
-## 13. Ví dụ xuyên suốt: triển khai passkey nhưng quên cập nhật recovery
+## 13. End-to-End Example: Deploying Passkeys Without Updating Recovery
 
-Một dịch vụ bổ sung passkey để bảo vệ đăng nhập. Người dùng có thể mất thiết bị, nên nhóm hỗ trợ vẫn cần hỗ trợ recovery.
+A service adds passkeys to protect sign-in. Users may lose devices, so support still needs to assist with recovery.
 
-Trong kỳ rà soát, nhóm phát hiện:
+During a review, the team discovers:
 
-- Đăng nhập tự phục vụ yêu cầu passkey theo chính sách mới.
-- Công cụ hỗ trợ cũ cho phép xóa mọi passkey sau khi người yêu cầu trả lời email.
-- Các tài khoản vừa recovery nhận session đầy đủ ngay lập tức.
-- Hồ sơ hỗ trợ không ghi phiên bản chính sách hoặc bằng chứng đã dùng.
+- Self-service sign-in requires a passkey under the new policy.
+- The legacy support tool allows deleting all passkeys after the requester replies to an email.
+- Newly recovered accounts receive a full session immediately.
+- Support tickets do not record the policy version or evidence used.
 
-Đây không chỉ là lỗi đào tạo nhân viên. Quy tắc, quyền công cụ và cơ chế tạo session đang cho phép một đường yếu hơn.
+This is not merely an agent training error. Rules, tool permissions, and session issuance are collectively enabling a weaker path.
 
-Một kế hoạch xử lý có ownership rõ ràng có thể là:
+A remediation plan with clear ownership might look like:
 
-| Việc cần làm | Vai trò phụ trách | Bằng chứng hoàn tất |
+| Action Item | Accountable Role | Completion Evidence |
 |---|---|---|
-| Xác định chính sách cho mất passkey và mất mọi thiết bị | Chủ chính sách cùng an ninh, sản phẩm | Ma trận quyết định đã được phê duyệt |
-| Hạn chế nhánh xóa passkey chỉ bằng email | Chủ kỹ thuật và chủ hỗ trợ | Quyền công cụ, kiểm tra API và runbook khớp nhau |
-| Tách recovery context khỏi session tài khoản đầy đủ | Chủ kỹ thuật | Kiểm tra phạm vi quyền và điều kiện cấp session |
-| Quyết định xử lý session, yếu tố cũ và hồ sơ đang chạy | Chủ chính sách cùng kỹ thuật | Quy tắc chuyển tiếp và kế hoạch thu hồi có hiệu lực |
-| Xử lý nhu cầu của người mất hết yếu tố | Chủ hỗ trợ và sản phẩm | Đường chuyển cấp rõ; không hứa recovery khi chưa đủ bằng chứng |
-| Kiểm tra tác động và đóng phát hiện | Chủ chính sách | Bằng chứng triển khai, kết quả theo dõi và vấn đề còn lại |
+| Define policy for lost passkeys and loss of all devices | Policy owner with Security and Product | Approved decision matrix |
+| Restrict email-only passkey deletion branch | Technical owner and Support owner | Aligned tool permissions, API checks, and runbooks |
+| Separate recovery context from full account sessions | Technical owner | Scope checks and session issuance criteria tests |
+| Decide handling of sessions, old factors, and in-flight cases | Policy owner with Engineering | Active transition rules and revocation plan |
+| Address needs of users who lost all factors | Support owner and Product | Clear escalation path; no promised recovery without sufficient evidence |
+| Verify impact and close findings | Policy owner | Deployment evidence, monitoring results, and residual items |
 
-Nếu biện pháp tạm làm một nhóm người dùng chưa thể recovery, tác động đó cần được ghi nhận và theo dõi. Không nên báo cáo thành công chỉ vì số vụ lạm dụng giảm, trong khi vấn đề phục hồi bị chuyển hết sang hàng chờ hỗ trợ.
+If temporary containment prevents a user cohort from recovering immediately, that impact must be recorded and tracked. Do not report success simply because abuse dropped while recoverability problems were shifted entirely into the support queue.
 
-## 14. Câu hỏi dùng trong một buổi rà soát
+## 14. Questions for a Review Session
 
-Những câu hỏi sau giúp kiểm tra chất lượng quản trị mà không chỉ kiểm tra việc có tài liệu hay không:
+The following questions evaluate governance quality rather than merely checking whether documentation exists:
 
-1. Ai có trách nhiệm cuối cùng nếu chính sách cho phép chiếm đoạt tài khoản? Người đó có thẩm quyền sửa vấn đề không?
-2. Những đường recovery nào tồn tại ngoài giao diện người dùng thông thường?
-3. Bằng chứng nào vẫn có giá trị khi email hoặc thiết bị đã bị xâm nhập?
-4. Mỗi hành động nhạy cảm có điều kiện rõ, hay một lần xác minh mở khóa mọi hành động?
-5. Quyền hỗ trợ thực tế có thể làm nhiều hơn runbook cho phép không?
-6. Một thay đổi cấu hình có thể hạ yêu cầu xác minh mà không qua quy trình phù hợp không?
-7. Phiên bản chính sách nào được dùng cho một hồ sơ cụ thể, và có thể chứng minh điều đó không?
-8. Khi nhà cung cấp lỗi, hệ thống dùng phương án dự phòng nào? Có tự hạ yêu cầu bằng chứng không?
-9. Ngoại lệ nào đang có hiệu lực, ai theo dõi và điều gì bảo đảm chúng kết thúc?
-10. Những người dùng thật nào đang khó recovery, và giải pháp có giữ được mức xác minh cần thiết không?
-11. Phát hiện từ kỳ trước đã được sửa trong hệ thống hay mới được đóng trong công cụ quản lý công việc?
-12. Nếu chủ sở hữu vắng mặt hoặc rời nhóm hôm nay, ai nhận lịch rà soát và các quyết định còn mở?
+1. Who holds ultimate accountability if the policy enables account takeover? Does that person have authority to fix the issue?
+2. Which recovery paths exist outside the standard user interface?
+3. What evidence remains valid when email or a device has already been compromised?
+4. Does each sensitive action have explicit conditions, or does one verification unlock every action?
+5. Can actual support permissions do more than what the runbook allows?
+6. Can a configuration change lower verification requirements without going through the proper process?
+7. Which policy version was applied to a specific case, and can that be proven?
+8. When a provider fails, what fallback does the system use? Does it silently lower evidence requirements?
+9. Which exceptions are currently active, who tracks them, and what ensures they expire?
+10. Which legitimate users are struggling to recover, and does the solution preserve required verification?
+11. Were findings from the last cycle fixed in the system, or only closed in the issue tracker?
+12. If the owner is absent or leaves the team today, who takes over the review schedule and open decisions?
 
-Một chính sách được quản lý tốt phải trả lời được cả hai mặt: **vì sao hệ thống cho phép cấp lại quyền**, và **ai chịu trách nhiệm chứng minh quy tắc đó vẫn phù hợp, đang được thực thi và sẽ được sửa khi điều kiện thay đổi**.
+A well-governed policy must answer both sides: **why the system permits re-granting access**, and **who is accountable for proving that the rule remains appropriate, is actively enforced, and will be updated when conditions change**.

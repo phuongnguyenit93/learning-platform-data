@@ -1,133 +1,133 @@
-# System of record trong kiểm kê dữ liệu
+# System of record in data inventory
 
-**System of record (SoR)** là hệ thống được tổ chức xác định là **nguồn ghi nhận có thẩm quyền** cho một tập thông tin nghiệp vụ trong phạm vi đã định. Hệ thống này chịu trách nhiệm quản lý các thay đổi hợp lệ và cung cấp hoặc xác nhận trạng thái được xem là chính thức khi các hệ thống khác cần đối chiếu.
+A **System of record (SoR)** is a system designated by the organization as the **authoritative source** for a specific set of business information within a defined scope. This system is responsible for managing valid changes and supplying or confirming the status treated as official when other systems need to reconcile.
 
-Ví dụ: hệ thống quản lý đơn hàng có thể là SoR của mã đơn, các dòng hàng và trạng thái đơn; hệ thống quản lý danh tính là SoR của trạng thái tài khoản; hệ thống vận chuyển có thể là SoR của lần quét giao nhận mới nhất. Dashboard, bộ nhớ đệm hoặc kho dữ liệu phân tích có thể hiển thị các giá trị đó nhưng không vì thế trở thành nơi có thẩm quyền sửa chúng.
+For example, an order management system may be the SoR for order IDs, line items, and order statuses; an identity management system is the SoR for account status; a shipping system may be the SoR for the latest delivery scan. Dashboards, caches, or analytics warehouses may display those values, yet that does not make them authorized to modify them.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, xác định SoR là một bước quan trọng của **inventory dữ liệu**: biết dữ liệu xuất phát từ đâu, ai chịu trách nhiệm, bản nào được cập nhật chính thức và bản nào chỉ là bản sao. Từ bản đồ này, tổ chức có thể gắn nhãn nhạy cảm, giới hạn thu thập và chia sẻ, áp dụng masking, xác định retention, xóa dữ liệu và bảo vệ log, backup, dữ liệu kiểm thử trên toàn bộ vòng đời.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, identifying the SoR is a key step of **data inventory**: knowing where data originates, who is accountable, which copy receives authoritative updates, and which are merely replicas. From this map, the organization can apply sensitivity labels, limit collection and sharing, apply masking, define retention, delete data, and protect logs, backups, and test data across the entire lifecycle.
 
-## 1. Vì sao cần xác định System of record?
+## 1. Why identify the System of record?
 
-Một hệ thống hiện đại thường phân phối thông tin qua API, message broker, data warehouse, search index, cache và công cụ báo cáo. Nếu không biết hệ thống nào có thẩm quyền, có thể xảy ra các vấn đề:
+Modern systems distribute information across APIs, message brokers, data warehouses, search indexes, caches, and reporting tools. Without knowing which system holds authority, several problems occur:
 
-- Hai nơi cùng sửa địa chỉ khách hàng và tạo ra giá trị mâu thuẫn.
-- Nhóm vận hành không biết yêu cầu chỉnh sửa dữ liệu phải gửi đến đâu.
-- Hệ thống phân tích sử dụng dữ liệu cũ và báo cáo sai trạng thái.
-- Bản sao dữ liệu cá nhân được giữ ở nhiều hệ thống dù mục đích sử dụng đã hết.
-- Yêu cầu xóa được thực hiện ở ứng dụng chính nhưng còn dữ liệu trong index, bản xuất, log hoặc môi trường thử nghiệm.
-- Dữ liệu gốc đã được phân loại là nhạy cảm nhưng bản sao lại được cấp quyền đọc rộng hơn.
+- Two places edit a customer address simultaneously and produce conflicting values.
+- Operations does not know where to route data correction requests.
+- Analytics consumes stale data and reports inaccurate statuses.
+- Personal data copies persist across multiple systems even after the usage purpose has ended.
+- Deletion requests are executed in the primary app while data lingers in indexes, exports, logs, or test environments.
+- Source data is classified as sensitive, yet a copy receives broader read permissions.
 
-SoR giúp trả lời các câu hỏi nền tảng:
+An SoR helps answer foundational questions:
 
-1. **Đâu là bản ghi được thừa nhận?** Khi hai bản khác nhau, nguồn nào quyết định giá trị chính thức?
-2. **Ai có quyền thay đổi?** Hệ thống hoặc quy trình nào được tạo, cập nhật, sửa sai và kết thúc vòng đời bản ghi?
-3. **Ai chịu trách nhiệm?** Data owner nào quyết định ý nghĩa, chất lượng, phân loại và chính sách?
-4. **Dữ liệu đi về đâu?** Những hệ thống nào sao chép, biến đổi, lập chỉ mục, ghi log hoặc lưu trữ dữ liệu?
-5. **Khi dữ liệu thay đổi hoặc cần xóa, hệ thống nào phải được cập nhật?**
+1. **Which record is authoritative?** When two copies differ, which source decides the official value?
+2. **Who is permitted to modify?** Which system or workflow may create, update, correct, and end the lifecycle of a record?
+3. **Who is accountable?** Which data owner decides meaning, quality, classification, and policy?
+4. **Where does data go?** Which systems copy, transform, index, log, or archive the data?
+5. **When data changes or must be deleted, which systems must be updated?**
 
-Định danh SoR không tự động giải quyết những vấn đề trên. Nó tạo ra **ranh giới trách nhiệm** để thiết kế quy trình, API, quyền truy cập và kiểm soát vòng đời.
+Designating an SoR does not automatically solve these issues. It establishes an **accountability boundary** for designing workflows, APIs, permissions, and lifecycle controls.
 
-## 2. Phân biệt những khái niệm dễ nhầm
+## 2. Distinguishing commonly confused concepts
 
-| Khái niệm | Ý nghĩa | Khác biệt cần ghi nhớ |
+| Concept | Meaning | Key difference to remember |
 | --- | --- | --- |
-| **System of record (SoR)** | Hệ thống có thẩm quyền ghi nhận và quản lý thông tin trong phạm vi cụ thể. | Trả lời hệ thống nào có quyền quyết định trạng thái nghiệp vụ. |
-| **Source of truth** | Nguồn được tin dùng để trả lời một câu hỏi hoặc đối chiếu một giá trị. | Trong nhiều trường hợp trùng với SoR; có thể là một phép tính/view được quản trị từ nhiều SoR. Cần định nghĩa ngữ cảnh thay vì dùng hai thuật ngữ tùy tiện. |
-| **Master data management (MDM)** | Phương pháp/quy trình đồng bộ và quản trị dữ liệu chủ như khách hàng, sản phẩm, tổ chức. | Một hub MDM có thể giữ bản chuẩn hóa hoặc danh tính hợp nhất; không mặc định là SoR cho mọi thuộc tính nguồn. |
-| **Operational data store (ODS)** | Kho tập hợp dữ liệu phục vụ truy vấn vận hành, thường lấy từ nhiều nguồn. | Có thể là bản dữ liệu dẫn xuất và không có quyền sửa giá trị chính thức. |
-| **Data warehouse/lake** | Kho phục vụ phân tích hoặc lưu dữ liệu ở quy mô lớn. | Thường chứa snapshot, lịch sử hoặc dữ liệu biến đổi; độ mới và mục đích khác SoR nghiệp vụ. |
-| **Cache/read replica/search index** | Bản sao để tăng tốc truy cập hoặc tìm kiếm. | Được tái tạo hoặc đồng bộ từ nguồn; thường không là nơi ghi nghiệp vụ có thẩm quyền. |
-| **Data inventory/catalog** | Danh mục tài sản, chủ sở hữu, vị trí, mục đích, mức nhạy cảm và luồng dữ liệu. | Catalog **mô tả** SoR và các bản sao, không nhất thiết chứa dữ liệu nghiệp vụ gốc. |
+| **System of record (SoR)** | System with authority to record and manage information within a specific scope. | Answers which system holds authority over business state. |
+| **Source of truth** | Source trusted to answer a question or verify a value. | Often overlaps with SoR; may be a governed calculation/view across multiple SoRs. Define context rather than using the two terms arbitrarily. |
+| **Master data management (MDM)** | Method/process to synchronize and govern master data such as customers, products, organizations. | An MDM hub may hold standardized records or merged identities; not automatically the SoR for every source attribute. |
+| **Operational data store (ODS)** | Repository aggregating data for operational queries, typically from multiple sources. | Often holds derived data and lacks authority to alter official values. |
+| **Data warehouse/lake** | Store built for analytics or large-scale retention. | Commonly contains snapshots, history, or transformed data; freshness and purpose differ from operational SoRs. |
+| **Cache/read replica/search index** | Copies used to accelerate access or search. | Rebuilt or synced from a source; usually not an authoritative write location. |
+| **Data inventory/catalog** | Directory of assets, owners, locations, purposes, sensitivity levels, and data flows. | The catalog **describes** SoRs and copies; it does not necessarily hold raw business data. |
 
-Một tổ chức có thể gọi một nguồn là “single source of truth”, nhưng điều đó chỉ hữu ích khi có **phạm vi và quy tắc giải quyết xung đột cụ thể**. “Hệ thống CRM là SoR của khách hàng” có thể quá rộng: CRM quản lý người liên hệ và kênh tiếp thị, hệ thống định danh quản lý trạng thái đăng nhập, còn hệ thống thanh toán quản lý thông tin hóa đơn.
+An organization may call a source its "single source of truth," but that helps only when paired with **specific scope and conflict resolution rules**. "The CRM system is the SoR for customers" can be overly broad: CRM may manage contacts and marketing channels, identity management governs login state, while billing manages invoice details.
 
-## 3. SoR phải có phạm vi rõ ràng
+## 3. An SoR must have a clear scope
 
-SoR không nhất thiết là một cơ sở dữ liệu duy nhất cho toàn doanh nghiệp. Thẩm quyền thường được xác định theo **thực thể, thuộc tính, nghiệp vụ và thời điểm**.
+An SoR need not be a single enterprise-wide database. Authority is typically scoped by **entity, attribute, business process, and point in time**.
 
-Ví dụ một nền tảng bán hàng:
+Example in a retail platform:
 
-| Thông tin | SoR minh họa | Hệ thống tiêu thụ/bản sao | Ai được thay đổi chính thức? |
+| Information | Illustrative SoR | Consuming systems/copies | Who performs official updates? |
 | --- | --- | --- | --- |
-| Trạng thái kích hoạt tài khoản | Identity service | Web app, admin UI, cache | Luồng quản lý tài khoản trong identity service |
-| Email nhận thông báo đơn hàng | Customer preference service | Order service, notification worker | Khách hàng hoặc quy trình cập nhật được ủy quyền |
-| Dòng hàng, giá tại thời điểm đặt | Order service | Reporting warehouse, hỗ trợ khách hàng | Quy trình tạo/điều chỉnh đơn có kiểm soát |
-| Trạng thái thanh toán được xác nhận | Payment service | Order service, dashboard | Payment service qua quy trình đối soát hợp lệ |
-| Lần quét giao nhận của kiện hàng | Logistics service | Order view, tracking page | Hệ thống vận chuyển được ủy quyền |
-| Nội dung ticket hỗ trợ | Support service | Search index, hệ thống phân tích | Quy trình xử lý ticket được cấp quyền |
+| Account activation status | Identity service | Web app, admin UI, cache | Account lifecycle flows inside identity service |
+| Order notification email | Customer preference service | Order service, notification worker | Customer or authorized update flow |
+| Line items, price at checkout | Order service | Reporting warehouse, customer support | Controlled order creation/adjustment flow |
+| Confirmed payment status | Payment service | Order service, dashboard | Payment service via valid reconciliation flow |
+| Parcel delivery scan | Logistics service | Order view, tracking page | Authorized shipping system |
+| Support ticket content | Support service | Search index, analytics system | Authorized ticket handling workflow |
 
-Ví dụ trên minh họa **mô hình phân quyền**, không khẳng định một hệ thống cụ thể luôn là SoR trong mọi doanh nghiệp. Một tổ chức có thể thiết kế khác, miễn là ranh giới thẩm quyền được ghi rõ.
+This example illustrates a **responsibility allocation model**, not a claim that a given system is always the SoR in every enterprise. An organization may design differently, provided authority boundaries are documented explicitly.
 
-### Những đặc điểm của một SoR được quản trị tốt
+### Characteristics of a well-governed SoR
 
-- Có **định nghĩa dữ liệu và quy tắc nghiệp vụ** rõ ràng, ví dụ trạng thái nào hợp lệ và ai được chuyển trạng thái.
-- Có **quyền ghi được kiểm soát**; hệ thống tiêu thụ không được tùy tiện sửa dữ liệu gốc.
-- Có **định danh ổn định và cơ chế đối soát**, ví dụ orderId và phiên bản thay đổi.
-- Có **chủ sở hữu dữ liệu**, người vận hành hệ thống và quy trình xử lý sai lệch.
-- Có **quy tắc công bố thay đổi**, hợp đồng API hoặc event cho các bản sao.
-- Có **chính sách phân loại, truy cập, retention và xóa** gắn với dữ liệu trong phạm vi của nó.
+- Clear **data definitions and business rules**, e.g., which states are valid and who may transition states.
+- **Controlled write permissions**; consuming systems cannot arbitrarily modify source data.
+- **Stable identifiers and reconciliation mechanisms**, e.g., `orderId` and change versions.
+- Designated **data owner**, system operators, and discrepancy resolution processes.
+- **Change publication rules**, API contracts, or events for downstream copies.
+- **Classification, access, retention, and deletion policies** bound to data in its scope.
 
-SoR có thể do một service, một database hoặc một quy trình nhiều thành phần thực hiện. Điều quan trọng là **nơi đặt thẩm quyền nghiệp vụ và cách quản lý thay đổi**, không phải tên công nghệ lưu trữ.
+An SoR can be implemented by a service, a database, or a multi-component workflow. What matters is **where business authority sits and how changes are governed**, not the storage technology name.
 
-## 4. Quan hệ giữa SoR và bản đồ luồng dữ liệu
+## 4. Relationship between SoR and data flow maps
 
-Một bản ghi có thể được nhập vào SoR, xử lý qua nhiều service và nhân bản sang nhiều nơi. Việc chỉ ghi tên database chính trong inventory là chưa đủ.
+A record can enter an SoR, pass through services, and replicate across multiple places. Recording only the main database name in the inventory is insufficient.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / nghiệp vụ"] --> API["API kiểm tra quyền và validation"]
-    API --> SOR["Order service + SoR đơn hàng"]
-    SOR --> EV["Event thay đổi đơn hàng"]
-    EV --> VIEW["Read model / cache trạng thái"]
+    U["User / business action"] --> API["API checking auth and validation"]
+    API --> SOR["Order service + Order SoR"]
+    SOR --> EV["Order change event"]
+    EV --> VIEW["Read model / status cache"]
     EV --> SEARCH["Search index"]
-    EV --> DW["Kho phân tích"]
-    SOR --> BACKUP["Backup phục hồi"]
-    SOR --> LOG["Log / audit event"]
-    VIEW --> WEB["Giao diện trạng thái"]
-    SEARCH --> CS["Nhân viên hỗ trợ"]
-    DW --> REPORT["Báo cáo tổng hợp"]
+    EV --> DW["Analytics warehouse"]
+    SOR --> BACKUP["Recovery backup"]
+    SOR --> LOG["Logs / audit events"]
+    VIEW --> WEB["Status UI"]
+    SEARCH --> CS["Support agents"]
+    DW --> REPORT["Aggregated reports"]
 ~~~
 
-Trong sơ đồ, SoR quản lý thông tin chính thức của đơn hàng. Các nhánh VIEW, SEARCH và DW có thể tối ưu cho những mục đích khác nhau. **Không có nghĩa** mọi bản sao cần tất cả các trường từ SoR.
+In the diagram, the SoR manages authoritative order details. The VIEW, SEARCH, and DW branches may be optimized for different purposes. **That does not mean** every copy needs all fields from the SoR.
 
-Một inventory đủ hữu ích cần mô tả:
+A sufficiently useful inventory must document:
 
-1. **Nguồn phát sinh và SoR có thẩm quyền:** dữ liệu được tạo ở đâu, ai duyệt thay đổi.
-2. **Đích tiêu thụ và mục đích:** người hoặc dịch vụ nào cần dữ liệu, để làm gì.
-3. **Kiểu đồng bộ:** API trực tiếp, event, CDC, batch, export thủ công hay snapshot.
-4. **Trường được chuyển:** đúng cột và mức chi tiết; có mã hóa, masking hoặc biến đổi hay không.
-5. **Độ trễ và trạng thái nhất quán:** bản sao cập nhật tức thời hay có thể chậm.
-6. **Quyền truy cập và retention của đích:** hệ thống nào có thể đọc, sửa, xuất và xóa.
-7. **Dòng thay đổi/xóa:** SoR phát thông tin nào để các nơi sao chép cập nhật đúng.
+1. **Origin and authoritative SoR:** where data is created and who approves changes.
+2. **Consuming targets and purpose:** which people or services need the data and why.
+3. **Sync mechanism:** direct API, events, CDC, batch, manual export, or snapshots.
+4. **Transferred fields:** exact columns and granularity; whether encrypted, masked, or transformed.
+5. **Latency and consistency:** whether copies update near real time or lag.
+6. **Destination access rights and retention:** which systems can read, edit, export, and delete.
+7. **Change/deletion propagation:** what the SoR emits so replicas update accurately.
 
-### Không nhầm “có dữ liệu mới nhất” với “có thẩm quyền”
+### Do not confuse "freshest data" with "authoritative"
 
-Một cache vừa cập nhật có thể chứa trạng thái mới hơn một báo cáo batch, nhưng vẫn chỉ là bản sao. Một hệ thống thu thập sự kiện theo thời gian thực cũng có thể chứa tín hiệu thô mà SoR chưa xác minh. Khi dữ liệu mâu thuẫn, cần dựa trên **quy tắc thẩm quyền và đối soát** đã thiết kế, không mặc định chọn bản có timestamp mới nhất.
+A newly updated cache may hold a newer state than a batch report, yet remain merely a copy. A real-time event collector might also hold raw signals unverified by the SoR. When copies conflict, rely on **designed authority and reconciliation rules**, rather than blindly picking the newest timestamp.
 
-## 5. Cách lập inventory cho System of record
+## 5. How to inventory a System of record
 
-Nên kiểm kê hai cấp: **tài sản dữ liệu** và **thuộc tính/luồng dữ liệu quan trọng**. Một bảng inventory có thể có các trường:
+Inventory at two levels: **data assets** and **critical data attributes/flows**. An inventory table can include:
 
-| Nhóm metadata | Nội dung cần ghi | Ví dụ |
+| Metadata group | Information to record | Example |
 | --- | --- | --- |
-| Định danh tài sản | assetId, thực thể, mô tả | orders_core, “Đơn hàng đã được xác nhận” |
-| Vai trò của tài sản | SoR, bản sao đọc, dữ liệu dẫn xuất, archive | SoR |
-| Phạm vi thẩm quyền | Thực thể và thuộc tính thuộc trách nhiệm hệ thống | orderId, items, orderStatus |
-| Owner và steward | Bộ phận chịu trách nhiệm nghiệp vụ, người duy trì metadata | Order Operations / Data Steward |
-| Hệ thống và môi trường | Service, kho lưu trữ, production/test | order-service, database production |
-| Phân loại | Nhãn mức tài sản và mức trường khi cần | CONFIDENTIAL cho dữ liệu đơn gắn với cá nhân |
-| Mục đích, căn cứ xử lý | Dùng để làm gì, căn cứ và nghĩa vụ nào áp dụng | Xử lý đơn, giao hàng, hỗ trợ |
-| Người tiêu thụ | API, service, đối tác, báo cáo | support-service, reporting |
-| Luồng và phương thức chia sẻ | API/event/CDC, trường, điều kiện nhận | order-status event |
-| Retention và xóa | Chính sách, thời điểm, bản sao liên quan | ORDER_RETENTION_POLICY |
-| Kiểm soát | Phân quyền, mã hóa phù hợp, che dữ liệu, audit | Quyền chỉ đọc theo vai trò |
-| Chất lượng và đối soát | ID, version, độ trễ, cảnh báo sai lệch | orderId, version tăng dần |
+| Asset identification | assetId, entity, description | orders_core, "Confirmed customer orders" |
+| Asset role | SoR, read replica, derived data, archive | SoR |
+| Authority scope | Entities and attributes under system responsibility | orderId, items, orderStatus |
+| Owner and steward | Accountable business unit, metadata maintainer | Order Operations / Data Steward |
+| System and environment | Service, data store, production/test | order-service, production database |
+| Classification | Asset-level and field-level labels where needed | CONFIDENTIAL for personal-linked order data |
+| Purpose, processing basis | Usage purpose, applicable basis and obligations | Order fulfillment, delivery, support |
+| Consumers | APIs, services, partners, reports | support-service, reporting |
+| Flows and sharing method | API/event/CDC, fields, receiving conditions | order-status event |
+| Retention and deletion | Policy, timing, related copies | ORDER_RETENTION_POLICY |
+| Controls | Access permissions, appropriate encryption, masking, audit | Role-based read-only access |
+| Quality and reconciliation | ID, version, latency, drift alerts | orderId, monotonically increasing version |
 
-Metadata nên được lưu dưới dạng có thể cập nhật và kiểm tra được, ví dụ trong data catalog hoặc registry của tổ chức. Không nên đưa dữ liệu cá nhân hoặc khóa bí mật thực vào bản ghi catalog chỉ để mô tả tài sản.
+Metadata should be stored in an updatable, auditable format, such as an organizational data catalog or registry. Do not embed real personal data or secret keys inside catalog entries merely to describe an asset.
 
-### Ví dụ bản ghi catalog dạng YAML
+### Example catalog record in YAML
 
-Đây là mô hình metadata minh họa, không phải cú pháp được mọi công cụ catalog hỗ trợ:
+This is an illustrative metadata model, not a syntax supported by every catalog tool:
 
 ~~~yaml
 assetId: order_core
@@ -149,10 +149,10 @@ classification: CONFIDENTIAL
 fieldPolicies:
   orderId:
     classification: INTERNAL
-    note: "Có thể nhạy cảm hơn khi ghép với tài khoản"
+    note: "May become more sensitive when joined with accounts"
   shippingAddress:
     classification: CONFIDENTIAL
-    note: "Thẩm quyền cần xác định riêng cho trường địa chỉ"
+    note: "Authority must be determined separately for address field"
 purposes:
   - order_fulfilment
   - customer_support
@@ -172,48 +172,48 @@ reviewTriggers:
   - retention_change
 ~~~
 
-Ví dụ trên cố ý để trường shippingAddress có ghi chú “thẩm quyền cần xác định riêng”. **Không nên suy luận** rằng mọi trường nằm trong database order đều thuộc quyền quản lý chính thức của order service. Một trường có thể là dữ liệu sao chép từ hồ sơ khách hàng hoặc từ hệ thống giao vận. Nếu chưa rõ, inventory phải ghi trạng thái cần làm rõ và chủ sở hữu chịu trách nhiệm giải quyết.
+The example intentionally leaves `shippingAddress` with a note "authority must be determined separately." **Never assume** every column inside the order database falls under the order service's authoritative ownership. A field could be copied from customer profiles or logistics systems. When unclear, the inventory must mark it as needing clarification and assign an owner to resolve it.
 
-## 6. Xác định SoR khi dữ liệu bị sao chép hoặc mâu thuẫn
+## 6. Determining the SoR when data is replicated or conflicting
 
-Quy trình nhận diện SoR nên dựa trên **thẩm quyền nghiệp vụ**, không dựa đơn thuần vào nơi có nhiều dữ liệu nhất:
+The process for identifying an SoR should rely on **business authority**, not simply where the most data sits:
 
-1. **Xác định câu hỏi nghiệp vụ:** “Trạng thái thanh toán chính thức của đơn là gì?” khác với “Trang web nên hiển thị trạng thái gì trong vài giây tiếp theo?”.
-2. **Liệt kê các nguồn đang giữ giá trị:** database giao dịch, event stream, read model, bảng hỗ trợ, kho phân tích, file xuất.
-3. **Truy nguyên nơi được phép thay đổi:** API hoặc quy trình nào tạo ra giá trị mới được chấp nhận; ai có quyền sửa sai?
-4. **Đối chiếu quy tắc xung đột:** khi hai hệ thống bất đồng, quy trình nào quyết định bản chuẩn và khắc phục sai lệch?
-5. **Ghi nhận phạm vi thẩm quyền và người duyệt:** theo thực thể/thuộc tính; phân biệt trạng thái nghiệp vụ với trạng thái hiển thị.
-6. **Xác minh bằng luồng thực tế:** xem thay đổi được phát đi, nhận và áp dụng thế nào, có điểm ghi trái phép hay không.
-7. **Duy trì catalog và lịch rà soát:** thay đổi kiến trúc, tích hợp và quy trình nghiệp vụ có thể làm thay đổi SoR.
+1. **Frame the business question:** "What is the official payment status of the order?" differs from "What status should the webpage display in the next few seconds?".
+2. **List sources holding values:** transactional databases, event streams, read models, support tables, analytics warehouses, export files.
+3. **Trace authorized write paths:** which API or workflow produces accepted new values; who has authority to correct errors?
+4. **Check conflict rules:** when two systems disagree, which process determines the canonical value and fixes drift?
+5. **Document authority scope and approvers:** per entity/attribute; distinguish business state from display state.
+6. **Verify against live flows:** trace how changes are emitted, received, and applied, and check for unauthorized writers.
+7. **Maintain catalog and review schedule:** architectural, integration, and business process changes can shift the SoR.
 
-Nếu nhiều hệ thống được phép sửa cùng một thuộc tính, cần có **quy tắc điều phối, thứ tự ưu tiên hoặc giải quyết xung đột**. Không nên ghi “cả hai cùng là SoR” rồi bỏ ngỏ việc giá trị nào thắng.
+If multiple systems are allowed to modify the same attribute, establish **orchestration, precedence, or conflict resolution rules**. Do not record "both are SoRs" and leave winner selection undefined.
 
-### Ví dụ xử lý dữ liệu không đồng nhất
+### Example of handling inconsistent data
 
-Một ticket hỗ trợ hiển thị “đã giao”, nhưng ứng dụng vận chuyển hiển thị “đang giao”. Cách xử lý không phải lấy trạng thái mới nhất theo thời gian máy của hai service. Trước hết cần biết **hệ thống nào có thẩm quyền xác nhận giao hàng**, ý nghĩa mỗi trạng thái, có sự kiện nào bị trễ và cơ chế phát lại. Sau khi SoR xác nhận, các bản sao cần được cập nhật hoặc đánh dấu chờ đối soát.
+A support ticket shows "delivered," while the courier app shows "in transit." The fix is not picking whichever service has the newer wall-clock timestamp. First verify **which system has authority to confirm delivery**, what each status means, whether any events were delayed, and replay mechanisms. Once the SoR confirms, copies must be updated or flagged for reconciliation.
 
-## 7. SoR liên hệ thế nào với data classification?
+## 7. How does SoR relate to data classification?
 
-SoR là một đầu mối tốt để xác định **ngữ nghĩa, chủ sở hữu và mức phân loại ban đầu** của dữ liệu. Tuy nhiên, nhãn phải được đánh giá theo **nội dung và bối cảnh nơi sử dụng**, đặc biệt khi bản sao được ghép thêm dữ liệu khác.
+The SoR is a good anchor to establish **semantics, ownership, and initial classification** of data. Still, labels must be evaluated by **content and context at each place of use**, especially when copies are enriched with other data.
 
-| Trường hợp | Ảnh hưởng đối với classification |
+| Case | Impact on classification |
 | --- | --- |
-| Order service lưu địa chỉ giao hàng đầy đủ | Có thể thuộc mức CONFIDENTIAL theo chính sách minh họa. |
-| Cache lưu địa chỉ đầy đủ từ SoR | Cần bảo vệ tương ứng, dù chỉ tồn tại trong thời gian ngắn. |
-| Search index ghép địa chỉ với email, tên, lịch sử giao hàng | Rủi ro có thể tăng vì dữ liệu dễ truy vấn và liên kết. |
-| Dashboard chỉ chứa số đơn theo tháng ở nhóm đủ lớn | Có thể cân nhắc mức thấp hơn sau khi đánh giá khả năng suy luận, quyền công bố và mục đích. |
-| Backup của database order | Vẫn chứa dữ liệu gốc; mã hóa backup không làm tự giảm nhãn. |
-| Log vô tình ghi access token | Phải xem như tài sản chứa bí mật nhạy cảm và xử lý sự cố theo chính sách. |
+| Order service stores full delivery address | May fall under CONFIDENTIAL in illustrative policy. |
+| Cache stores full address from SoR | Requires commensurate protection, even if short-lived. |
+| Search index joins address with email, name, delivery history | Risk may increase because data is easily queryable and linkable. |
+| Dashboard shows only monthly order counts in large groups | A lower level may be considered after assessing inference risk, publishing rights, and purpose. |
+| Order database backup | Still holds source data; encrypting backups does not automatically lower the label. |
+| Logs accidentally record access tokens | Must be treated as holding sensitive secrets and handled as an incident per policy. |
 
-Các mức PUBLIC, INTERNAL, CONFIDENTIAL và RESTRICTED chỉ là **mô hình tham khảo**. Tên nhãn, tiêu chí xếp mức và quy tắc thực thi phải theo chính sách cụ thể của tổ chức.
+Levels like PUBLIC, INTERNAL, CONFIDENTIAL, and RESTRICTED are **reference models only**. Label names, tier criteria, and enforcement rules must follow the organization's specific policy.
 
-Phân loại có thể ở cấp dữ liệu, trường, tệp, tài sản, event hoặc bản xuất. Nếu một tập dữ liệu kết hợp các trường với mức khác nhau, **quyền truy cập thực tế vào tập đó** cần xét đến trường nhạy cảm nhất mà người dùng có thể đọc.
+Classification can apply at dataset, field, file, asset, event, or export levels. If a dataset mixes fields of different levels, **actual access permissions to that set** must account for the most sensitive field a user can read.
 
-## 8. SoR liên hệ với data minimization và phạm vi chia sẻ
+## 8. SoR, data minimization, and sharing scope
 
-Biết SoR giúp tránh thu thập lại thông tin không cần thiết. Thay vì yêu cầu người dùng nhập lại email hoặc sao chép toàn bộ hồ sơ giữa các service, một chức năng có thể tra cứu **đúng trường cần thiết** theo quyền hạn và mục đích đã được phê duyệt.
+Knowing the SoR avoids re-collecting unnecessary information. Rather than asking users to re-enter emails or copying entire profiles across services, a feature can look up **exact required fields** under approved permissions and purposes.
 
-Ví dụ một màn hình theo dõi giao hàng chỉ cần:
+For example, a delivery tracking screen needs only:
 
 ~~~json
 {
@@ -223,22 +223,22 @@ Ví dụ một màn hình theo dõi giao hàng chỉ cần:
 }
 ~~~
 
-Thông tin trên có thể được trả về bởi một read model đồng bộ từ SoR. Màn hình đó thường không cần email, số điện thoại, toàn bộ địa chỉ, giá trị thanh toán hoặc nội dung trao đổi hỗ trợ.
+This information can come from a read model synced from the SoR. That screen normally does not need emails, phone numbers, full addresses, payment details, or support chat transcripts.
 
-### Các cách hạn chế dữ liệu sao chép
+### Ways to limit replicated data
 
-- **Query theo nhu cầu:** chỉ đọc những trường và bản ghi cần cho một tác vụ; truy vấn phải kiểm tra quyền trên tài nguyên.
-- **DTO hoặc API chuyên biệt:** response theo vai trò và mục đích; không lộ toàn bộ entity hoặc database schema.
-- **Event tối thiểu:** chỉ công bố định danh tham chiếu và thông tin thay đổi cần thiết; subscriber muốn thêm dữ liệu phải có quyền riêng.
-- **Giảm độ chi tiết:** dùng số lượng, phân loại, cờ đúng/sai, mã tham chiếu hoặc masking khi vẫn đáp ứng được mục tiêu.
-- **Thời gian lưu ngắn:** đặt TTL và chính sách xóa cho cache, bản xuất, queue, index và dữ liệu trung gian.
-- **Kiểm soát mục đích mới:** mỗi consumer mới phải được đánh giá trường nào cần, điều kiện truy cập và lưu giữ.
+- **Need-based queries:** read only fields and rows required for a task; queries must enforce resource authorization.
+- **Dedicated DTOs or APIs:** responses tailored by role and purpose; avoid exposing full entities or database schemas.
+- **Minimal events:** publish reference identifiers and required change fields; subscribers needing extra data must hold separate authorization.
+- **Reduced granularity:** use counts, categories, booleans, reference IDs, or masking when objectives are still met.
+- **Short retention:** set TTLs and deletion policies on caches, exports, queues, indexes, and intermediate data.
+- **Gate new purposes:** every new consumer must be assessed for required fields, access conditions, and retention.
 
-Giảm bản sao không có nghĩa **mọi consumer phải truy cập trực tiếp database SoR**. Kiến trúc vẫn có thể cần cache hoặc read model để bảo đảm hiệu năng, tính sẵn sàng và tách biệt tải. Mục tiêu là **giữ đúng dữ liệu, đúng thời gian và có quyền phù hợp**, không phải cấm mọi bản sao.
+Reducing copies does not mean **every consumer must query the SoR database directly**. Architectures may still need caches or read models for performance, availability, and load isolation. The goal is **keeping the right data, for the right duration, under proper permissions**—not banning all copies.
 
-### Ví dụ thiết kế event ít dữ liệu
+### Example of designing a minimal event
 
-**Event quá rộng:**
+**Overly broad event:**
 
 ~~~json
 {
@@ -252,7 +252,7 @@ Giảm bản sao không có nghĩa **mọi consumer phải truy cập trực ti�
 }
 ~~~
 
-**Event chỉ phục vụ cập nhật trạng thái:**
+**Status-update-only event:**
 
 ~~~json
 {
@@ -265,26 +265,26 @@ Giảm bản sao không có nghĩa **mọi consumer phải truy cập trực ti�
 }
 ~~~
 
-Event thứ hai giảm dữ liệu chia sẻ và có version giúp consumer phát hiện sự kiện cũ hoặc nhận không đúng thứ tự. Tuy nhiên, mã đơn và eventId vẫn có thể liên kết với cá nhân trong hệ thống khác; cần phân loại và bảo vệ phù hợp. Khi cần dữ liệu mở rộng, consumer nên có một luồng truy cập riêng được xác thực và ủy quyền.
+The second event reduces shared data and adds `version` so consumers detect stale or out-of-order events. Still, `orderId` and `eventId` can link back to individuals in other systems and require suitable classification and protection. When extended details are needed, consumers should use a separate authenticated and authorized access flow.
 
-## 9. Đồng bộ thay đổi và bảo vệ dữ liệu qua bản sao
+## 9. Syncing changes and protecting data across copies
 
-**SoR có thẩm quyền cập nhật** không có nghĩa mọi bản sao luôn đồng bộ tức thời. Các kiến trúc event-driven hoặc batch có thể có **eventual consistency**. Inventory phải mô tả độ trễ chấp nhận được và cách phát hiện bản sao lỗi thời.
+Having an **authoritative SoR for updates** does not mean all replicas stay synchronously up to date. Event-driven or batch architectures exhibit **eventual consistency**. The inventory must document acceptable lag and how stale copies are detected.
 
-Những tình huống cần tính đến:
+Scenarios to address:
 
-| Tình huống | Rủi ro | Cơ chế xử lý |
+| Scenario | Risk | Handling mechanism |
 | --- | --- | --- |
-| Event đến trễ | Người dùng thấy trạng thái cũ | Công bố thời điểm cập nhật, SLO độ trễ, đối soát định kỳ. |
-| Event đến lặp | Consumer xử lý hai lần | Dùng eventId, idempotency và lưu dấu đã xử lý phù hợp. |
-| Event đến sai thứ tự | Bản sao quay về trạng thái cũ | Kiểm tra version/sequence theo thực thể trước khi áp dụng. |
-| Consumer ngừng hoạt động | Bỏ lỡ thay đổi hoặc yêu cầu xóa | Retry, dead-letter queue được bảo vệ, khả năng replay và đối soát. |
-| Thay đổi schema | Dữ liệu mới bị hiểu sai hoặc trường nhạy cảm bị phát tán | Quản lý phiên bản schema và kiểm tra phạm vi field khi triển khai. |
-| Kết nối đối tác lỗi | Đối tác giữ dữ liệu quá hạn hoặc dùng bản cũ | Hợp đồng trao đổi, xác nhận cập nhật/xóa và quy trình khắc phục. |
+| Delayed events | Users see stale status | Expose last-updated timestamps, latency SLOs, periodic reconciliation. |
+| Duplicate events | Consumer processes twice | Use `eventId`, idempotency, and appropriate deduplication state. |
+| Out-of-order events | Copy reverts to older state | Check per-entity version/sequence before applying. |
+| Consumer downtime | Missed updates or deletion requests | Retries, protected dead-letter queues, replay capability, reconciliation. |
+| Schema changes | New data misinterpreted or sensitive fields leaked | Schema versioning and field-scope checks on deployment. |
+| Broken partner sync | Partner keeps expired or stale data | Exchange contracts, update/deletion confirmations, remediation workflow. |
 
-Cơ chế phát event cần tránh tình huống **ghi SoR thành công nhưng phát event thất bại rồi bị quên**. Có thể cân nhắc transactional outbox hoặc giải pháp tương đương trong hệ thống phù hợp. Consumer phải xử lý retry và kiểm tra idempotency; không thể suy ra event sẽ đến đúng một lần hay đúng thứ tự trong mọi hạ tầng.
+Event publication must avoid **succeeding at the SoR write while failing and losing event emission**. Consider transactional outbox or equivalent patterns where suitable. Consumers must handle retries and idempotency; never assume exactly-once or ordered delivery across every infrastructure layer.
 
-### Ví dụ logic consumer với version
+### Example consumer logic with version check
 
 ~~~text
 on OrderStatusChanged(event):
@@ -302,89 +302,89 @@ on OrderStatusChanged(event):
     acknowledge()
 ~~~
 
-Đây là **mã giả** minh họa chính sách hạn chế field và kiểm tra phiên bản. Hệ thống thực cần xử lý cập nhật nguyên tử theo version, sự kiện thiếu phiên bản, tính xác thực của nguồn gửi, schema validation và các lỗi hạ tầng.
+This **pseudocode** illustrates field restriction and version checks. Production systems must handle atomic version updates, missing versions, sender authenticity, schema validation, and infrastructure failures.
 
-## 10. Retention và xóa dữ liệu khi có SoR
+## 10. Retention and data deletion with an SoR
 
-Một lợi ích lớn của việc xác định SoR là có thể bắt đầu yêu cầu **chỉnh sửa, xóa hoặc kết thúc vòng đời** ở đúng nơi có thẩm quyền. Tuy nhiên, chỉ xóa bản ghi tại SoR chưa đủ để kết luận dữ liệu không còn tồn tại ở hệ thống khác.
+A major benefit of identifying the SoR is knowing the exact authoritative system where **correction, deletion, or end-of-lifecycle** begins. However, deleting a record at the SoR alone is insufficient to conclude data no longer exists elsewhere.
 
-Giả sử khách hàng yêu cầu xóa một hồ sơ và yêu cầu đó hợp lệ theo chính sách, sau khi đã xét các nghĩa vụ lưu giữ:
+Suppose a customer requests profile deletion and the request is valid under policy after considering retention obligations:
 
-1. **Tiếp nhận và xác minh yêu cầu:** kiểm tra danh tính, phạm vi dữ liệu, quyền hoặc căn cứ xử lý áp dụng.
-2. **Xác định phạm vi SoR:** những thuộc tính nào có thể xóa, những thuộc tính nào cần giữ vì nghĩa vụ cụ thể và ai phê duyệt.
-3. **Thực hiện tại nguồn có thẩm quyền:** xóa, ẩn, vô hiệu hóa hoặc tách phần phải lưu theo quyết định được duyệt.
-4. **Thông báo các consumer và bản sao:** read model, search index, cache, data warehouse, nhà cung cấp dịch vụ, bản xuất và những hệ thống đã nhận dữ liệu.
-5. **Xử lý log và backup:** xem xét dữ liệu tồn tại trong log, bản sao lưu bất biến, archive và lịch luân chuyển; kiểm soát khả năng khôi phục khiến dữ liệu xuất hiện lại.
-6. **Theo dõi kết quả và lỗi:** ghi trạng thái xử lý ở từng đích, retry, đối soát và xử lý ngoại lệ.
-7. **Giữ bằng chứng tối thiểu:** ghi nhận yêu cầu và kết quả xử lý ở mức đủ để chứng minh, theo thời hạn riêng phù hợp.
+1. **Intake and verify request:** verify identity, data scope, rights, or applicable processing basis.
+2. **Determine SoR scope:** which attributes can be deleted, which must be retained due to specific obligations, and who approves.
+3. **Execute at authoritative source:** delete, hide, disable, or separate retained portions per approved decision.
+4. **Notify consumers and copies:** read models, search indexes, caches, data warehouses, service providers, exports, and systems that received data.
+5. **Handle logs and backups:** account for data in logs, immutable backups, archives, and rotation schedules; control restore paths so deleted data does not reappear.
+6. **Track outcomes and errors:** record processing status per target, retries, reconciliation, and exception handling.
+7. **Retain minimal evidence:** log the request and outcome sufficiently to demonstrate compliance, under its own appropriate retention period.
 
 ~~~mermaid
 flowchart TD
-    R["Yêu cầu xóa / hết retention"] --> V["Xác minh phạm vi và nghĩa vụ"]
-    V --> O["SoR xử lý dữ liệu thuộc thẩm quyền"]
-    O --> P["Phát thay đổi / yêu cầu xử lý bản sao"]
-    P --> C["Cache, read model, index"]
-    P --> W["Warehouse / bản xuất / đối tác"]
-    P --> B["Archive, log, backup theo chính sách"]
-    C --> Q["Đối soát trạng thái"]
+    R["Deletion request / retention expired"] --> V["Verify scope and obligations"]
+    V --> O["SoR processes authoritative data"]
+    O --> P["Propagate changes / copy handling requests"]
+    P --> C["Caches, read models, indexes"]
+    P --> W["Warehouse / exports / partners"]
+    P --> B["Archives, logs, backups per policy"]
+    C --> Q["Reconcile status"]
     W --> Q
     B --> Q
-    Q --> X{"Có đích chưa xử lý?"}
-    X -->|Có| Y["Retry / xử lý ngoại lệ"]
+    Q --> X{"Any unprocessed target?"}
+    X -->|Yes| Y["Retry / handle exceptions"]
     Y --> Q
-    X -->|Không| Z["Ghi nhận hoàn tất trong phạm vi đã xác minh"]
+    X -->|No| Z["Record completion within verified scope"]
 ~~~
 
-**Không tự động xóa mọi loại dữ liệu chỉ vì một thực thể bị xóa khỏi SoR.** Dữ liệu kế toán, bằng chứng giao dịch hoặc audit log có thể có nghĩa vụ lưu giữ riêng; cần xét căn cứ hợp lệ, phạm vi và thời hạn. Ngược lại, không nên lấy lý do có một bản sao backup để giữ vô thời hạn các bản dữ liệu phục vụ mục đích đã kết thúc.
+**Do not automatically delete every category of data merely because an entity is deleted from the SoR.** Accounting records, transaction evidence, or audit logs may carry separate retention obligations; assess valid basis, scope, and duration. Conversely, never use the existence of a backup copy as an excuse to retain operational data indefinitely once its purpose has ended.
 
-Với bản sao lưu bất biến, chính sách có thể cần vòng đời hết hạn/luân chuyển thay vì xóa từng bản ghi ngay lập tức, cùng biện pháp ngăn dữ liệu đã xóa bị khôi phục trở lại môi trường hoạt động. Việc báo “đã hoàn tất” phải phản ánh phạm vi đã thực sự xử lý và các ngoại lệ được công bố rõ trong quy trình nội bộ.
+For immutable backups, policies may require lifecycle expiration/rotation rather than immediate per-record deletion, combined with controls preventing deleted data from being restored into live operations. Reporting "completed" must reflect actually processed scope and clearly state documented exceptions in internal procedures.
 
-## 11. SoR, log, backup và dữ liệu kiểm thử
+## 11. SoR, logs, backups, and test data
 
-Các bản sao ngoài dòng nghiệp vụ chính thường bị bỏ sót khi kiểm kê:
+Copies outside the main business path are often missed during inventory:
 
-| Bản sao hoặc dữ liệu phát sinh | Cần ghi nhận trong inventory | Kiểm soát quan trọng |
+| Copy or generated data | What to record in inventory | Critical controls |
 | --- | --- | --- |
-| **Log và trace** | Hệ thống phát, trường dữ liệu có thể xuất hiện, nơi nhận, quyền đọc, retention | Không ghi token, mật khẩu, payload thừa; giới hạn event fields và quyền export. |
-| **Backup** | Nguồn được sao lưu, phạm vi dữ liệu, lịch tạo, nơi lưu, ngày hết hạn, quy trình restore | Bảo vệ phù hợp với dữ liệu nguồn, kiểm tra quyền khôi phục và vòng đời. |
-| **Cache/read model** | Trường được sao chép, TTL, độ trễ, cơ chế invalidation | Giới hạn field, kiểm tra quyền đọc và xử lý khi SoR thay đổi/xóa. |
-| **Search index** | Trường có thể tìm kiếm, khả năng liên kết, quyền query/export | Không index trường nhạy cảm không cần, bảo vệ index theo nội dung. |
-| **Data warehouse** | Bảng nguồn, phép biến đổi, quyền dùng, độ chi tiết, retention | Ưu tiên dữ liệu tổng hợp, hạn chế liên kết cá nhân khi không cần. |
-| **Test/staging** | Có dùng dữ liệu thật hay không, nguồn tạo dữ liệu, vòng đời | Ưu tiên dữ liệu giả; khi cần ngoại lệ phải được duyệt và bảo vệ tương ứng. |
-| **File export** | Người tạo, nơi nhận, mục đích, thời điểm, trường dữ liệu | Bảo vệ kênh truyền, hạn chế chia sẻ, đặt thời hạn xóa. |
+| **Logs and traces** | Emitting system, possible fields, receiver, read permissions, retention | Do not log tokens, passwords, excess payloads; restrict event fields and exports. |
+| **Backups** | Backed-up source, data scope, schedule, storage location, expiration date, restore process | Protect commensurate with source data; verify restore permissions and lifecycle. |
+| **Cache/read model** | Copied fields, TTL, lag, invalidation mechanism | Limit fields, enforce read permissions, handle SoR updates/deletions. |
+| **Search index** | Searchable fields, linkability, query/export rights | Do not index unnecessary sensitive fields; protect index per contents. |
+| **Data warehouse** | Source tables, transformations, usage rights, granularity, retention | Prefer aggregated data; limit individual linking when unneeded. |
+| **Test/staging** | Whether real data is used, data generation source, lifecycle | Prefer dummy data; any exception must be approved and protected equivalently. |
+| **File exports** | Creator, recipient, purpose, timestamp, fields | Protect transfer channels, restrict sharing, set deletion deadlines. |
 
-Một bản sao production sang test **không tự trở thành dữ liệu ít nhạy cảm** vì nằm trong môi trường thử nghiệm. Masking hoặc bút danh hóa cũng không mặc nhiên biến dữ liệu thành ẩn danh: cần xem khả năng tái nhận diện và dữ liệu ánh xạ vẫn tồn tại hay không.
+Copying production to test **does not make the data less sensitive** simply because it sits in a test environment. Masking or pseudonymization also does not automatically render data anonymous: evaluate re-identification risk and whether mapping data still exists.
 
-Đối với logging, chỉ ghi **metadata sự kiện thực sự cần thiết** như mã tương quan, loại hành động, trạng thái và thời lượng. Nếu log vô tình chứa bí mật hoặc hồ sơ nhạy cảm, cần chặn việc phát sinh mới, đánh giá nơi dữ liệu đã lan đến và xử lý theo quy trình sự cố.
+For logging, record only **strictly necessary event metadata** such as correlation IDs, action types, statuses, and durations. If logs accidentally capture secrets or sensitive profiles, stop new emission, assess where data propagated, and handle via incident response.
 
-## 12. Trách nhiệm quản trị và những sai lầm thường gặp
+## 12. Governance responsibilities and common mistakes
 
-### Ai làm gì?
+### Who does what?
 
-- **Data owner:** chịu trách nhiệm định nghĩa nghiệp vụ, phạm vi SoR, quyết định phân loại, mục đích, chia sẻ và retention.
-- **Technical owner:** triển khai API, kiểm soát ghi, vận hành dữ liệu gốc, bảo đảm công bố thay đổi đáng tin cậy.
-- **Data steward:** duy trì metadata, dữ liệu tham chiếu, quy tắc chất lượng, theo dõi sai lệch và lịch rà soát.
-- **Consumer owner:** chứng minh nhu cầu lấy dữ liệu, bảo vệ và xóa dữ liệu bản sao theo chính sách được duyệt.
-- **Bảo mật/quyền riêng tư:** góp phần đánh giá rủi ro, nhãn nhạy cảm, phạm vi truy cập, chia sẻ và nghĩa vụ xử lý.
-- **Vận hành/khôi phục:** quản lý backup, log, đối soát, sự cố và quy trình khôi phục.
+- **Data owner:** accountable for business definitions, SoR scope, classification, purpose, sharing, and retention decisions.
+- **Technical owner:** implements APIs, write controls, source operations, and reliable change publication.
+- **Data steward:** maintains metadata, reference data, quality rules, drift tracking, and review schedules.
+- **Consumer owner:** justifies data retrieval needs, protects and deletes copied data per approved policy.
+- **Security/privacy:** assists in assessing risk, sensitivity labels, access/sharing scope, and processing obligations.
+- **Operations/recovery:** manages backups, logs, reconciliation, incidents, and restore workflows.
 
-Một người hoặc nhóm có thể đảm nhiệm nhiều vai trò, nhưng trách nhiệm phải được chỉ rõ.
+One person or team may hold multiple roles, provided responsibilities are explicitly assigned.
 
-### Sai lầm cần tránh
+### Mistakes to avoid
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Một database là SoR cho tất cả.” | Bỏ qua quyền sở hữu từng thuộc tính hoặc nguồn được đồng bộ từ bên khác. | Ghi SoR theo thực thể/trường và nghiệp vụ. |
-| “Hệ thống nào có dữ liệu mới nhất là SoR.” | Nhầm bản sao tức thời hoặc bản ghi chưa xác minh với dữ liệu chính thức. | Dùng quy tắc thẩm quyền và đối soát được phê duyệt. |
-| “Có SoR thì không cần inventory các bản sao.” | Bỏ sót index, warehouse, log, backup và dữ liệu đối tác. | Ghi lineage và đích tiêu thụ theo từng luồng. |
-| “Mọi consumer được lấy toàn bộ entity.” | Tăng dữ liệu thừa, nguy cơ lộ và chi phí vận hành. | Hợp đồng API/event chỉ đưa trường cần cho mục đích. |
-| “Xóa ở SoR nghĩa là đã xóa xong.” | Bản sao tồn tại, bị khôi phục hoặc tiếp tục xuất qua hệ thống khác. | Theo dõi propagation, đối soát, backup lifecycle và ngoại lệ. |
-| “Backup, log và test không cần phân loại.” | Dữ liệu nhạy cảm bị chuyển sang môi trường có quyền rộng. | Phân loại theo nội dung và mục đích tại mọi nơi lưu. |
-| “SoR được xác định một lần rồi không thay đổi.” | Sơ đồ trách nhiệm lỗi thời khi tái cấu trúc hệ thống. | Rà soát khi thêm field, luồng tích hợp, mục đích hoặc dịch chuyển service. |
+| "One database is the SoR for everything." | Ignores per-attribute ownership or externally synced sources. | Record SoR per entity/field and business process. |
+| "Whichever system has the newest data is the SoR." | Confuses real-time copies or unverified records with official data. | Use approved authority and reconciliation rules. |
+| "With an SoR, we don't need to inventory copies." | Misses indexes, warehouses, logs, backups, and partner data. | Record lineage and consumers for every flow. |
+| "Every consumer can fetch the entire entity." | Increases excess data, exposure risk, and ops cost. | API/event contracts expose only fields needed for purpose. |
+| "Deleting at the SoR means deletion is finished." | Copies persist, get restored, or keep exporting elsewhere. | Track propagation, reconciliation, backup lifecycle, and exceptions. |
+| "Backups, logs, and tests don't need classification." | Sensitive data moves into broadly accessible environments. | Classify by actual content and purpose everywhere stored. |
+| "SoRs are identified once and never change." | Accountability maps rot during system refactoring. | Review when adding fields, integrations, purposes, or migrating services. |
 
-## 13. Bài tập tình huống: inventory dữ liệu khách hàng
+## 13. Case exercise: customer data inventory
 
-Một nhóm phụ trách hệ thống bán hàng phát hiện các tài sản sau:
+A team operating a retail system finds the following assets:
 
 ~~~text
 identity-db: accountId, loginStatus
@@ -392,40 +392,40 @@ customer-profile-db: accountId, contactEmail, notificationPreference
 orders-db: orderId, accountId, items, status
 support-search-index: ticketId, accountId, contactEmail, message
 analytics-csv: accountId, orderId, deliveryStatus, contactEmail
-backup-archive: snapshot của orders-db và customer-profile-db
-test-db: bản sao đã xử lý một phần từ production
+backup-archive: snapshot of orders-db and customer-profile-db
+test-db: partially processed copy from production
 ~~~
 
-Nhóm kinh doanh yêu cầu xây dựng dashboard: **“Số đơn giao thành công theo tuần”** và muốn đọc tất cả các tài sản trên để “đảm bảo đầy đủ”.
+The business team asks to build a dashboard: **"Weekly successfully delivered orders"** and wants read access to all seven assets "to ensure completeness."
 
-### Yêu cầu
+### Requirements
 
-1. Tài sản nào có thể là SoR cho trạng thái tài khoản, thông tin liên hệ và trạng thái đơn?
-2. Những tài sản nào nhiều khả năng là bản sao/dữ liệu dẫn xuất? Ai cần chịu trách nhiệm phân loại và retention cho chúng?
-3. Dashboard thực sự cần những trường nào? Có cần email, nội dung ticket hoặc thông tin đăng nhập không?
-4. Nếu có yêu cầu sửa email liên hệ, hệ thống nào được thay đổi chính thức và hệ thống nào cần được cập nhật?
-5. Nếu có yêu cầu xóa hợp lệ đối với một khách hàng, những đích nào phải được đánh giá theo chính sách?
+1. Which assets are likely the SoR for account status, contact information, and order status?
+2. Which assets are likely copies/derived data? Who must own their classification and retention?
+3. Which fields does the dashboard actually need? Does it need emails, ticket contents, or login status?
+4. When a contact email update arrives, which system performs the official change and which systems must be updated?
+5. Upon a valid deletion request for a customer, which targets must be evaluated under policy?
 
-### Gợi ý lời giải
+### Suggested solution
 
-**Câu 1.** Với kiến trúc minh họa, identity-db có thể giữ thẩm quyền trạng thái tài khoản; customer-profile-db có thể giữ email và ưu tiên nhận thông báo; orders-db có thể giữ thông tin chính thức về đơn. Cần xác minh nơi tiếp nhận và duyệt thay đổi thay vì kết luận chỉ từ tên database.
+**Question 1.** In this illustrative architecture, `identity-db` likely holds authority for account status; `customer-profile-db` likely holds email and notification preferences; `orders-db` likely holds official order info. Verify where changes are accepted and approved rather than concluding solely from database names.
 
-**Câu 2.** Search index, file CSV, archive và test-db nhiều khả năng là bản sao hoặc dữ liệu dẫn xuất. Chúng vẫn cần người phụ trách, mục đích, nhãn, quyền truy cập và vòng đời lưu giữ riêng. Riêng log/backup có thể chứa dữ liệu nguồn với độ nhạy cảm tương ứng.
+**Question 2.** The search index, CSV file, archive, and `test-db` are likely copies or derived data. They still require accountable owners, purposes, labels, access permissions, and distinct retention lifecycles. Logs/backups in particular may retain source data at matching sensitivity levels.
 
-**Câu 3.** Để đếm đơn giao thành công theo tuần, quá trình tổng hợp có thể cần ngày/tuần, trạng thái và cách đếm đơn duy nhất. Đầu ra chỉ cần tuần và số lượng. Email, nội dung ticket, tình trạng đăng nhập và ảnh đính kèm không đóng góp cho mục đích đó. Nên có biện pháp chống đếm trùng và kiểm soát nhóm thống kê nhỏ khi cần.
+**Question 3.** To count weekly successfully delivered orders, aggregation may need date/week, status, and a deduplicated order count. The output needs only week and count. Emails, ticket messages, login status, and attachments contribute nothing to that goal. Apply duplicate-counting safeguards and small-group suppression checks where needed.
 
-**Câu 4.** Thay đổi email ở nơi có thẩm quyền với thuộc tính contactEmail, sau đó cập nhật consumer được phép nhận. Search index hoặc CSV không phải nơi phù hợp để người dùng sửa email chính thức. Bản sao chỉ nên giữ email nếu đã có mục đích được phê duyệt.
+**Question 4.** Update the email at the authoritative SoR for `contactEmail`, then notify authorized consumers. The search index or CSV are not appropriate places for users to edit official emails. Copies should retain emails only when backed by an approved purpose.
 
-**Câu 5.** Cần đánh giá SoR tương ứng, search index, CSV đã xuất, cache nếu có, archive/backup, log và dữ liệu kiểm thử, cũng như các đối tác đã nhận dữ liệu. Không được bỏ qua nghĩa vụ lưu giữ hoặc cơ chế sao lưu bất biến; phải ghi nhận giới hạn và kết quả thực tế.
+**Question 5.** Evaluate the corresponding SoRs, search index, exported CSVs, caches if any, archives/backups, logs, and test data, as well as partners that received data. Do not bypass retention obligations or immutable backup mechanics; document actual scope, limits, and outcomes.
 
-### Checklist tự đánh giá
+### Self-assessment checklist
 
-- Tôi có thể chỉ ra **SoR theo từng thực thể/thuộc tính** và giải thích lý do nghiệp vụ?
-- Tôi biết **ai có quyền ghi** và hệ thống tiêu thụ lấy dữ liệu bằng cách nào?
-- Inventory có ghi đủ **bản sao, mục đích, người nhận, trường dữ liệu, mức phân loại và retention**?
-- Hợp đồng API/event có loại bỏ **trường không phục vụ mục đích**?
-- Có cơ chế **đồng bộ, đối soát, xử lý lỗi và xóa lan truyền** khi dữ liệu gốc thay đổi?
-- Log, backup, export và test được **bảo vệ theo nội dung thực**?
-- Đã có owner và sự kiện kích hoạt rà soát khi **luồng dữ liệu, quy trình hoặc kiến trúc** đổi khác?
+- Can I pinpoint the **SoR per entity/attribute** and explain the business rationale?
+- Do I know **who holds write authority** and how consuming systems obtain data?
+- Does the inventory document **copies, purposes, recipients, fields, classification, and retention**?
+- Do API/event contracts exclude **fields not serving the purpose**?
+- Are **sync, reconciliation, error handling, and cascading deletion** defined when source data changes?
+- Are logs, backups, exports, and test data **protected per actual content**?
+- Are owners and review triggers set when **data flows, workflows, or architectures** change?
 
-**Kết quả học tập mong đợi:** người học xác định được System of record với phạm vi thẩm quyền chính xác, phân biệt SoR với bản sao và nguồn dữ liệu dẫn xuất, lập inventory thể hiện lineage, dùng nhãn phân loại và nguyên tắc tối thiểu hóa để giới hạn trường dữ liệu chia sẻ, đồng thời quản lý thay đổi, retention và xóa xuyên suốt các hệ thống tiêu thụ.
+**Expected learning outcome:** learners accurately identify Systems of record with clear authority boundaries, distinguish SoRs from copies and derived sources, build inventories capturing lineage, use classification labels and minimization principles to restrict shared fields, and govern updates, retention, and deletion across consuming systems.

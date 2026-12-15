@@ -1,20 +1,20 @@
-# XML encoder: Mã hóa dữ liệu đúng ngữ cảnh khi tạo XML để ngăn injection
+# XML Encoder: Context-Aware Data Encoding When Generating XML to Prevent Injection
 
-## 1. XML encoder giải quyết vấn đề gì?
+## 1. What Problem Does an XML Encoder Solve?
 
-XML (*Extensible Markup Language*) là một ngôn ngữ đánh dấu có cú pháp riêng. Một tài liệu XML dùng dấu `<` và `>` để phân biệt element tags, `&` để mở đầu entity/reference, dấu nháy để bao attribute values, cùng những quy tắc khác cho CDATA, comment, processing instruction và namespace.
+XML (*Extensible Markup Language*) is a markup language with its own syntax. An XML document uses `<` and `>` to delimit element tags, `&` to start entities/references, quotes to wrap attribute values, plus additional rules for CDATA, comments, processing instructions, and namespaces.
 
-Một ứng dụng có thể tạo XML từ:
-- Tên khách hàng được gửi từ biểu mẫu.
-- Mô tả sản phẩm hoặc nội dung ghi chú.
-- Giá trị được xuất sang SOAP, RSS, Atom, SVG hoặc file cấu hình.
-- Metadata của tài liệu, invoice, đơn hàng hay bản ghi từ queue.
-- Dữ liệu truy vấn database rồi gửi cho một hệ thống đối tác.
+An application may generate XML from:
+- Customer names submitted from a form.
+- Product descriptions or note contents.
+- Values exported to SOAP, RSS, Atom, SVG, or configuration files.
+- Metadata for documents, invoices, orders, or queue records.
+- Database query results sent to a partner system.
 
-Ví dụ **không an toàn** khi nối raw input vào XML:
+An **unsafe** example concatenating raw input into XML:
 
 ```python
-# KHÔNG NÊN: untrusted_name có thể chứa cú pháp XML.
+# AVOID: untrusted_name may contain XML syntax.
 xml_document = (
     "<customer><name>"
     + untrusted_name
@@ -22,34 +22,34 @@ xml_document = (
 )
 ```
 
-Nếu `untrusted_name` chứa các ký tự có ý nghĩa cấu trúc như `<` hoặc `&`, nội dung được tạo có thể không còn là **một node text thuần**. Parser phía nhận có thể hiểu dữ liệu thành element/entity syntax khác, hoặc từ chối tài liệu không hợp lệ.
+If `untrusted_name` contains structurally meaningful characters such as `<` or `&`, the generated content may no longer be a **pure text node**. The receiving parser may interpret the data as different element/entity syntax, or reject the malformed document.
 
-**XML encoder** là cơ chế chuyển đổi ký tự dữ liệu thành một biểu diễn hợp lệ trong **vị trí cụ thể của tài liệu XML** để chúng không bị parser hiểu thành markup. Cách ưu tiên là **XML serializer / DOM / streaming writer**: đưa dữ liệu vào API cho **text content** hoặc **attribute value**, để thư viện viết cú pháp và escaping đúng.
+An **XML encoder** is a mechanism that converts data characters into a valid representation for a **specific position in an XML document** so the parser does not interpret them as markup. The preferred approach is an **XML serializer / DOM / streaming writer**: pass data into an API for **text content** or **attribute values**, letting the library emit the proper syntax and escaping.
 
-Bài thuộc chương **Output encoding** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi; các chủ đề bao gồm SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Ở đây **sink** là **XML generator**, nơi dữ liệu có thể bị hiểu nhầm thành **cú pháp XML**.
+This lesson belongs to the **Output encoding** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module explores injection when untrusted data is interpreted as commands, queries, or executable syntax; topics include SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defense. Here the **sink** is the **XML generator**, where data could be mistaken for **XML syntax**.
 
-> **Mục tiêu của XML encoding là giữ dữ liệu là dữ liệu trong XML context đã chọn.** Nó không tự biến mọi XML document thành an toàn, không cấp quyền truy cập và không thay cơ chế bảo vệ ở các parser hoặc hành động sau đó.
+> **The goal of XML encoding is to keep data as data within the chosen XML context.** It does not automatically make every XML document safe, does not grant access permissions, and does not replace defenses at downstream parsers or actions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích sự khác biệt giữa **XML text escaping**, **attribute escaping** và **XML serialization**.
-2. Nhận diện những ký tự `&`, `<`, `>`, `"`, `'` và tình huống `]]>`.
-3. Biết vì sao XML 1.0 **không cho phép mọi Unicode code point**, ngay cả khi dùng numeric character reference.
-4. Sử dụng đúng XML builder/serializer trong Python, Java, .NET, JavaScript và Go.
-5. Phân biệt element text, attribute value, CDATA, comment, processing instruction, element/attribute names và namespace.
-6. Tránh lỗi **double encoding**, decode lại sau encoding, và encoding sai vị trí.
-7. Hiểu XML encoding **không sửa XPath/XQuery injection**, XXE, XSLT injection hay XML signature wrapping.
-8. Thiết kế validation, schema enforcement, content-type, size/depth limits và authorization.
-9. Kiểm thử bằng **parse round-trip** và negative cases cho các ký tự đặc biệt, invalid characters và malformed contexts.
-10. Review luồng dữ liệu qua SOAP/XML, file export, RSS/SVG hoặc XML-based integration một cách có hệ thống.
+1. Explain the differences between **XML text escaping**, **attribute escaping**, and **XML serialization**.
+2. Recognize `&`, `<`, `>`, `"`, `'`, and the `]]>` edge case.
+3. Know why XML 1.0 **forbids certain Unicode code points**, even when written as numeric character references.
+4. Use proper XML builders/serializers in Python, Java, .NET, JavaScript, and Go.
+5. Distinguish element text, attribute values, CDATA, comments, processing instructions, element/attribute names, and namespaces.
+6. Avoid **double encoding**, decoding after encoding, and encoding in the wrong slot.
+7. Understand that XML encoding **does not fix XPath/XQuery injection**, XXE, XSLT injection, or XML signature wrapping.
+8. Design validation, schema enforcement, content types, size/depth limits, and authorization.
+9. Test using **parse round-trips** and negative cases for special characters, invalid characters, and malformed contexts.
+10. Systematically review data flows across SOAP/XML, file exports, RSS/SVG, or XML-based integrations.
 
-## 2. XML là một parser context, không phải một kiểu string trung tính
+## 2. XML Is a Parser Context, Not a Neutral String Type
 
-XML có ít nhất hai lớp ý nghĩa:
+XML carries at least two layers of meaning:
 
-**Cấu trúc tài liệu:**
+**Document structure:**
 
 ```xml
 <order>
@@ -59,22 +59,22 @@ XML có ít nhất hai lớp ý nghĩa:
 </order>
 ```
 
-**Giá trị dữ liệu:**
-- Element `order`, `customer`, `name`.
+**Data values:**
+- Elements `order`, `customer`, `name`.
 - Attribute `id`.
-- Text values `C-42` và `Lan`.
+- Text values `C-42` and `Lan`.
 
-Nếu dữ liệu từ người dùng được đặt trực tiếp vào phần cú pháp, parser có thể bị đánh lừa về **ranh giới giữa markup và content**.
+If user-supplied data is placed directly into syntax positions, the parser can be misled about the **boundary between markup and content**.
 
-### 2.1. Ví dụ text từ người dùng
+### 2.1. Example of User-Supplied Text
 
-Người dùng nhập:
+User enters:
 
 ```text
 Tea & Coffee <Premium>
 ```
 
-Đặt vào node text XML bằng encoding phù hợp:
+Placed into an XML text node with proper encoding:
 
 ```xml
 <product>
@@ -82,112 +82,112 @@ Tea & Coffee <Premium>
 </product>
 ```
 
-Khi XML parser đọc tài liệu, **giá trị text logic** trở lại:
+When the XML parser reads the document, the **logical text value** is restored:
 
 ```text
 Tea & Coffee <Premium>
 ```
 
-Đây là mục đích của escaping: **thay đổi representation trong XML source**, không thay đổi ý nghĩa dữ liệu mà ứng dụng muốn lưu/truyền.
+That is the purpose of escaping: **changing the representation in XML source** without altering the meaning of the data the application wants to store or transmit.
 
-### 2.2. Không nhầm XML encoding với URL encoding, HTML encoding hay SQL parameters
+### 2.2. Do Not Confuse XML Encoding with URL Encoding, HTML Encoding, or SQL Parameters
 
-| Ranh giới | Dấu hiệu dữ liệu thành cú pháp | Phòng vệ đúng |
+| Boundary | Signs of Data Becoming Syntax | Proper Defense |
 | --- | --- | --- |
-| XML element text/attribute | `<`, `&`, quote/delimiter | XML writer hoặc escape theo XML context |
-| HTML/DOM | HTML tags, attributes, JS/CSS contexts | DOM text APIs, HTML output encoding theo context |
+| XML element text/attribute | `<`, `&`, quotes/delimiters | XML writer or XML context-specific escaping |
+| HTML/DOM | HTML tags, attributes, JS/CSS contexts | DOM text APIs, context-aware HTML output encoding |
 | URL query/path | `?`, `&`, `#`, `/`, percent-encoding | URL parser/builder + component encoding |
-| XPath/XQuery expression | Dấu nháy, predicate/operator | XPath/XQuery variables, fixed expressions |
+| XPath/XQuery expression | Quotes, predicates/operators | XPath/XQuery variables, fixed expressions |
 | SQL query | Quotes, comments, SQL operators | Prepared statements/bind parameters |
-| OS command | Shell metacharacters/options | Tránh shell, argument array + option policy |
-| XML parser đọc input | DTD, entity, external resources | Secure parser configuration + resource limits |
+| OS command | Shell metacharacters/options | Avoid shell, argument array + option policy |
+| XML parser reading input | DTD, entities, external resources | Secure parser configuration + resource limits |
 | XSLT processor | Stylesheet/program syntax | Trusted stylesheet, secure processing, parameter binding |
 
-**Một chuỗi XML-escaped không mặc nhiên an toàn cho XPath, SQL, HTML, shell, URL hay XSLT.** Mỗi parser có ngôn ngữ và ranh giới riêng.
+**An XML-escaped string is not automatically safe for XPath, SQL, HTML, shells, URLs, or XSLT.** Every parser has its own language and boundaries.
 
-## 3. Năm thực thể định nghĩa sẵn trong XML
+## 3. Five Predefined Entities in XML
 
-XML có năm predefined entity references:
+XML defines five predefined entity references:
 
-| Ký tự dữ liệu | Entity reference | Thường dùng trong |
+| Data Character | Entity Reference | Commonly Used In |
 | --- | --- | --- |
-| `&` | `&amp;` | Text và attribute |
-| `<` | `&lt;` | Text và attribute |
-| `>` | `&gt;` | Text khi cần, đặc biệt tránh `]]>` |
-| `"` | `&quot;` | Attribute bao bằng nháy kép |
-| `'` | `&apos;` | Attribute bao bằng nháy đơn |
+| `&` | `&amp;` | Text and attributes |
+| `<` | `&lt;` | Text and attributes |
+| `>` | `&gt;` | Text when needed, especially to avoid `]]>` |
+| `"` | `&quot;` | Double-quoted attributes |
+| `'` | `&apos;` | Single-quoted attributes |
 
-Ví dụ:
+Example:
 
 ```xml
 <message>Tom &amp; Jerry &lt;example&gt;</message>
 ```
 
-XML parser tái tạo text logic:
+The XML parser reconstructs the logical text:
 
 ```text
 Tom & Jerry <example>
 ```
 
-### 3.1. Khi nào phải escape `&`?
+### 3.1. When Must `&` Be Escaped?
 
-Trong element text, `&` bắt đầu một reference, do đó một ký tự ampersand dữ liệu thường phải biểu diễn thành `&amp;`.
+Inside element text, `&` starts a reference, so a literal data ampersand must generally be represented as `&amp;`.
 
-Ví dụ sai:
+Invalid example:
 
 ```xml
 <company>Research & Development</company>
 ```
 
-Đó không phải XML well-formed vì `&` không tạo reference hợp lệ.
+This is not well-formed XML because `&` does not form a valid reference.
 
-Ví dụ đúng:
+Valid example:
 
 ```xml
 <company>Research &amp; Development</company>
 ```
 
-**Ngoại lệ về nguyên lý:** XML source có thể chứa entity/reference hợp lệ như `&lt;`, `&#38;` hoặc `&#x26;`. Tuy nhiên, khi nhận **untrusted input làm dữ liệu**, đừng cố nhận diện và giữ nguyên các chuỗi trông như entity. Đưa raw input vào writer để nó quyết định escaping. Nếu người dùng thực sự nhập text `&amp;`, giá trị logic phải vẫn là năm ký tự `&`, `a`, `m`, `p`, `;`.
+**Principle exception:** XML source can contain valid entities/references such as `&lt;`, `&#38;`, or `&#x26;`. However, when accepting **untrusted input as data**, never try to detect and preserve strings that look like entities. Pass raw input to the writer and let it handle escaping. If a user genuinely enters the text `&amp;`, the logical value must stay those five characters: `&`, `a`, `m`, `p`, `;`.
 
-### 3.2. Khi nào phải escape `<`?
+### 3.2. When Must `<` Be Escaped?
 
-`<` bắt đầu markup. Khi nó là dữ liệu trong text/attribute, phải được encode.
+`<` starts markup. Whenever it appears as data in text or attributes, it must be encoded.
 
-Ví dụ:
+Example:
 
 ```text
 5 < 10
 ```
 
-Nguồn XML an toàn:
+Safe XML source:
 
 ```xml
 <comparison>5 &lt; 10</comparison>
 ```
 
-### 3.3. `>` có thể xuất hiện trực tiếp nhưng cần chú ý `]]>`
+### 3.3. `>` Can Appear Directly, Yet Watch `]]>`
 
-XML 1.0 cho phép nhiều trường hợp `>` xuất hiện trực tiếp trong character data. Tuy nhiên, chuỗi `]]>` **không được phép xuất hiện nguyên văn trong character data** vì có ý nghĩa kết thúc CDATA.
+XML 1.0 permits `>` directly in many character data positions. However, the sequence `]]>` **is forbidden literally inside character data** because it marks the end of a CDATA section.
 
-Ví dụ input text:
+Example input text:
 
 ```text
 payload ends with ]]>
 ```
 
-Nguồn XML an toàn có thể là:
+Safe XML source can be:
 
 ```xml
 <note>payload ends with ]]&gt;</note>
 ```
 
-**Thực hành dễ review:** XML writer có thể encode `>` thành `&gt;` khi cần hoặc luôn encode nó nếu chính sách serializer chọn vậy. Không tự tuyên bố mọi ký tự `>` trong text đều bắt buộc escape; yêu cầu cốt lõi là nguồn XML phải hợp lệ và giữ nguyên logical text.
+**Auditable practice:** An XML writer may encode `>` as `&gt;` when needed or unconditionally if serializer policy dictates. Do not claim every `>` in text must be escaped; the core requirement is that XML source is well-formed and preserves the logical text.
 
-### 3.4. Quote trong element text và attribute khác nhau
+### 3.4. Quotes Differ Between Element Text and Attributes
 
-Trong **element text**, dấu `"` và `'` thường được phép xuất hiện trực tiếp. Trong **attribute** bao bằng nháy kép, ký tự `"` bên trong phải được escape; với attribute bao nháy đơn, ký tự `'` phải được escape.
+Inside **element text**, `"` and `'` are normally allowed directly. Inside a **double-quoted attribute**, `"` must be escaped; inside a **single-quoted attribute**, `'` must be escaped.
 
-Ví dụ an toàn:
+Safe example:
 
 ```xml
 <note title="Lan &quot;VIP&quot; &amp; friends">
@@ -195,26 +195,26 @@ Ví dụ an toàn:
 </note>
 ```
 
-Đừng dùng một hàm “escape XML” tự viết mà không xác định nó đang dùng cho **text** hay **attribute**.
+Never write a custom "escape XML" function without specifying whether it targets **text** or **attributes**.
 
-## 4. Element text: để XML writer tạo content
+## 4. Element Text: Let the XML Writer Generate Content
 
-Element text là nội dung giữa một start tag và end tag:
+Element text is the content between a start tag and an end tag:
 
 ```xml
 <description>Data here</description>
 ```
 
-Một XML writer nên nhận:
-- Element name do **mã ứng dụng cố định**.
-- Data string do client/user cung cấp.
-- Yêu cầu “ghi giá trị như **text node**”.
+An XML writer should accept:
+- Element names **fixed in application code**.
+- Data strings supplied by clients/users.
+- An instruction to "write the value as a **text node**."
 
-Writer sẽ encode những ký tự cấu trúc để dữ liệu không trở thành markup.
+The writer encodes structural characters so data cannot become markup.
 
-### 4.1. Dùng DOM/text node thay nối chuỗi
+### 4.1. Use DOM/Text Nodes Instead of String Concatenation
 
-Mô hình tốt:
+Good model:
 
 ```text
 Untrusted value
@@ -225,66 +225,66 @@ Untrusted value
     -> same logical value
 ```
 
-Mô hình lỗi:
+Broken model:
 
 ```text
 Untrusted value
     -> string concatenation into "<name>" + value + "</name>"
-    -> markup injection hoặc malformed XML
+    -> markup injection or malformed XML
 ```
 
-### 4.2. Encoding không phải lọc bỏ nội dung người dùng
+### 4.2. Encoding Does Not Mean Filtering User Content
 
-Một chuỗi chứa chữ `<example>` có thể là tên sản phẩm hoặc đoạn mô tả **hợp lệ**. Không cần loại bỏ chữ `<` để ngăn XML injection; cần đảm bảo khi xuất XML, nó trở thành data.
+A string containing `<example>` may be a **valid** product name or description. You do not need to strip `<` to prevent XML injection; you need to ensure that when emitted to XML, it stays data.
 
-Ngược lại, các domain rules khác vẫn có thể từ chối:
-- Trường quá dài.
-- Control characters không được phép.
-- Một ID chứa dấu slash ngoài grammar.
-- Text vi phạm chính sách sản phẩm.
+Conversely, other domain rules may still reject inputs:
+- Overly long fields.
+- Disallowed control characters.
+- An ID containing slashes outside its grammar.
+- Text violating product content policy.
 
-**Validation quyết định giá trị hợp lệ về nghiệp vụ; XML encoding quyết định cách biểu diễn giá trị khi đi vào XML.**
+**Validation decides whether a value is business-valid; XML encoding decides how the value is represented when emitted into XML.**
 
-## 5. Attribute values: phải biết ký tự bao quanh
+## 5. Attribute Values: Know the Delimiting Quote
 
-Hai dạng attribute value hợp lệ:
+Two valid attribute value forms:
 
 ```xml
 <item name="A &amp; B"/>
 <item name='Alice &apos;Example&apos;'/>
 ```
 
-Nếu chọn attribute bao bằng `"`, encoder phải bảo vệ dấu `"`. Nếu bao bằng `'`, phải bảo vệ dấu `'`. Dùng **XML writer API** giúp không cần tự quản lý quote policy.
+If an attribute is wrapped in `"`, the encoder must protect `"`. If wrapped in `'`, it must protect `'`. Using an **XML writer API** avoids managing quote policies by hand.
 
-Một ví dụ raw concatenation nguy hiểm:
+Dangerous raw concatenation example:
 
 ```python
-# KHÔNG NÊN.
+# AVOID.
 xml_document = '<item name="' + user_name + '"/>'
 ```
 
-Nếu user_name có ký tự quote, cấu trúc attribute có thể bị thay đổi. XML serializer giải quyết bằng cách escape theo context.
+If `user_name` contains quotes, attribute structure can break. An XML serializer resolves this by escaping per context.
 
-### 5.1. Whitespace normalization của XML attribute
+### 5.1. XML Attribute Whitespace Normalization
 
-Attribute values có xử lý whitespace riêng theo XML parser và DTD type semantics. Đặc biệt, các ký tự **tab, carriage return và line feed** xuất hiện trực tiếp trong attribute source có thể được chuẩn hóa trong quá trình đọc.
+Attribute values undergo special whitespace normalization per XML parsers and DTD type semantics. In particular, literal **tab, carriage return, and line feed** characters appearing directly in attribute source can be normalized during reading.
 
-Ví dụ một giá trị logic chứa line break không thể luôn được round-trip bằng cách chép nguyên line break vào attribute quoted string. Nếu cần bảo toàn chính xác ký tự whitespace:
-- Ưu tiên **element text** khi dữ liệu có nhiều dòng.
-- Hoặc dùng writer/serializer hiểu attribute rules và numeric character references cho các ký tự cần bảo toàn.
-- Test **parse round-trip** thay vì chỉ nhìn XML source.
+For example, a logical value containing line breaks cannot always round-trip if pasted literally into a quoted attribute string. When exact whitespace must be preserved:
+- Prefer **element text** for multiline data.
+- Or use a writer/serializer aware of attribute rules and numeric character references for preserved whitespace.
+- Test **parse round-trips** instead of merely inspecting XML source.
 
-Một số writer có thể xuất `&#xA;`, `&#xD;` hoặc `&#x9;` trong attributes để giữ các ký tự này. Đừng tự viết XML source rồi giả định raw newline và reference được XML processor xử lý y hệt nhau.
+Some writers emit `&#xA;`, `&#xD;`, or `&#x9;` inside attributes to preserve these characters. Never hand-write XML source assuming raw newlines and character references behave identically across XML processors.
 
-### 5.2. Attribute không phải vị trí cho mọi cấu trúc dữ liệu
+### 5.2. Attributes Are Not Suitable for Every Data Structure
 
-Nếu giá trị chứa nhiều dòng, nhiều paragraphs, blob lớn hoặc rich content, một text element/child elements có thể phù hợp hơn attribute. Không ép mọi thông tin vào attribute rồi cố sửa bằng một hàm escape phức tạp.
+If a value spans multiple lines, multiple paragraphs, a large blob, or rich content, a text element or child elements fit better than an attribute. Do not force everything into an attribute and then try to patch it with complex escaping.
 
-## 6. XML 1.0 không cho phép mọi Unicode character
+## 6. XML 1.0 Does Not Permit Every Unicode Character
 
-Một điểm thường bị bỏ quên: **escape các dấu `<`/`&` chưa đủ để tạo XML well-formed**. XML 1.0 có **tập ký tự hợp lệ**. Một số code points như `U+0000` hoặc isolated surrogate code points không được dùng trong XML 1.0 document.
+An often-overlooked rule: **escaping `<` and `&` is not enough to guarantee well-formed XML**. XML 1.0 defines a **valid character set**. Certain code points such as `U+0000` or isolated surrogate code points cannot appear in an XML 1.0 document.
 
-Theo `Char` production của XML 1.0 (phiên bản phổ biến, Fifth Edition), dải code point hợp lệ về cơ bản là:
+Under XML 1.0's `Char` production (commonly Fifth Edition), the valid code point range is essentially:
 
 ```text
 #x9 | #xA | #xD |
@@ -293,35 +293,35 @@ Theo `Char` production của XML 1.0 (phiên bản phổ biến, Fifth Edition),
 [#x10000-#x10FFFF]
 ```
 
-Điều này có nghĩa:
-- `U+0009` (tab), `U+000A` (LF) và `U+000D` (CR) được phép.
-- `U+0000` (NUL) không được phép.
-- Nhiều control characters thấp hơn `U+0020` không hợp lệ.
-- Surrogate code points `U+D800–U+DFFF` không được phép.
-- `U+FFFE` và `U+FFFF` không thuộc dải được phép.
-- Những noncharacters/controls khác có thể cần chính sách hạn chế hơn tùy nghiệp vụ/profiles, dù `Char` production rộng hơn.
+This means:
+- `U+0009` (tab), `U+000A` (LF), and `U+000D` (CR) are permitted.
+- `U+0000` (NUL) is forbidden.
+- Many control characters below `U+0020` are invalid.
+- Surrogate code points `U+D800–U+DFFF` are forbidden.
+- `U+FFFE` and `U+FFFF` are outside the permitted range.
+- Other noncharacters/controls may need stricter policies per business/profile needs, even where `Char` is broader.
 
-**Không thể biến U+0000 thành XML 1.0 hợp lệ chỉ bằng ghi `&#x0;`.** Một numeric character reference đến ký tự bị cấm vẫn không phải lối thoát hợp lệ.
+**You cannot make U+0000 valid in XML 1.0 simply by writing `&#x0;`.** A numeric character reference to a forbidden character is still invalid.
 
-### 6.1. XML 1.1 khác XML 1.0
+### 6.1. XML 1.1 Differs from XML 1.0
 
-XML 1.1 có quy tắc về một số control characters và character references khác XML 1.0. Không dùng XML 1.1 như một cách “cho phép mọi binary bytes”; không phải mọi ký tự đều hợp lệ và phía nhận phải hỗ trợ XML 1.1.
+XML 1.1 has different rules for certain control characters and character references than XML 1.0. Never adopt XML 1.1 as a way to "allow arbitrary binary bytes"; not every character is valid, and receivers must support XML 1.1.
 
-Đối với API thông thường, **chọn XML 1.0 trừ khi có lý do tương thích rõ**, xác định encoding (thường UTF-8) và validate XML 1.0 characters.
+For standard APIs, **stick to XML 1.0 unless there is an explicit compatibility requirement**, specify the encoding (typically UTF-8), and validate XML 1.0 characters.
 
-### 6.2. Không tự thay ký tự invalid bằng cách im lặng
+### 6.2. Do Not Silently Strip Invalid Characters
 
-Có thể có những chính sách hợp lệ:
-- Từ chối request hoặc record.
-- Thông báo field nào không hợp lệ.
-- Thay ký tự bằng `U+FFFD` theo hợp đồng dữ liệu.
-- Chuyển binary content thành base64 ở một element chuyên biệt.
+Valid policies include:
+- Rejecting the request or record.
+- Reporting which field is invalid.
+- Substituting `U+FFFD` per data contract.
+- Encoding binary content as Base64 inside a dedicated element.
 
-Nhưng **đừng âm thầm cắt bỏ invalid chars** trong mã định danh, chữ ký hoặc dữ liệu có tính toàn vẹn cao. Việc thay đổi nội dung có thể tạo collision hoặc làm mất chứng cứ.
+**Never silently strip invalid chars** from identifiers, signatures, or high-integrity data. Modifying content silently can create collisions or destroy evidence.
 
-## 7. Python: ưu tiên `xml.etree.ElementTree`
+## 7. Python: Prefer `xml.etree.ElementTree`
 
-Thay vì ghép raw strings, tạo tree bằng API:
+Instead of concatenating raw strings, build the tree via an API:
 
 ```python
 from xml.etree import ElementTree as ET
@@ -342,15 +342,15 @@ xml_bytes = make_customer_xml(
 print(xml_bytes.decode("utf-8"))
 ```
 
-`ElementTree` xử lý việc escape text và attribute theo XML grammar thay vì nối chuỗi thủ công. Thực tế XML source có thể khác các ví dụ do writer chọn cách quote/serialize; **điểm quan trọng là dữ liệu logic được giữ nguyên khi parser đọc lại**.
+`ElementTree` handles escaping text and attributes per XML grammar rather than manual string concatenation. Exact XML source formatting may vary depending on how the writer chooses quotes/serialization; **what matters is that logical data is preserved when parsed back**.
 
-### 7.1. XML serializer chưa chắc tự từ chối mọi invalid char
+### 7.1. XML Serializers Do Not Always Reject Every Illegal Character
 
-Không nên suy rằng mọi serializer đều kiểm tra đầy đủ XML `Char` production trước khi xuất. Một số thư viện có thể tạo bytes chứa ký tự cấm và để lỗi xuất hiện khi parser phía nhận đọc lại.
+Never assume every serializer validates the full XML `Char` production before emitting output. Some libraries emit bytes containing forbidden characters and leave the error to surface when the receiving parser reads them.
 
-Nên xác định rõ validation policy hoặc kiểm tra round-trip trong thử nghiệm; với untrusted input, có thể dùng một hàm kiểm tra XML 1.0 code points trước khi serialize.
+Define an explicit validation policy or verify round-trips in tests; for untrusted input, validate XML 1.0 code points before serialization.
 
-Ví dụ validation không tự sửa dữ liệu:
+Example validation without mutating data:
 
 ```python
 def xml10_char_allowed(char: str) -> bool:
@@ -375,9 +375,9 @@ def require_xml10_text(value: object) -> str:
     return value
 ```
 
-Hàm trên kiểm tra **char legality theo XML 1.0** và một giới hạn độ dài giả định, nhưng **không kiểm tra nghiệp vụ** như email, ID, quyền xem dữ liệu hay loại tài liệu. Các Unicode noncharacters khác có thể được hạn chế thêm theo profile/interoperability policy.
+This function checks **XML 1.0 character legality** and an illustrative length cap, yet **does not check business rules** such as email format, ID structure, data permissions, or document type. Other Unicode noncharacters can be further restricted per profile/interoperability policy.
 
-### 7.2. Kết hợp validator với writer
+### 7.2. Combining Validator and Writer
 
 ```python
 from xml.etree import ElementTree as ET
@@ -386,7 +386,7 @@ def build_customer(customer_id: str, name: str) -> bytes:
     checked_id = require_xml10_text(customer_id)
     checked_name = require_xml10_text(name)
 
-    # Schema/ID rule cụ thể cần được kiểm tra riêng.
+    # Specific schema/ID rules must be validated separately.
     root = ET.Element("customer")
     root.set("id", checked_id)
     ET.SubElement(root, "name").text = checked_name
@@ -398,17 +398,17 @@ def build_customer(customer_id: str, name: str) -> bytes:
     )
 ```
 
-Tất cả **element names và attribute names** do server quyết định; user chỉ điều khiển **values**.
+All **element names and attribute names** are decided by the server; users control **values** only.
 
-### 7.3. Không lưu giá trị đã escape làm dữ liệu gốc
+### 7.3. Do Not Store Escaped Values as Canonical Data
 
-Ví dụ bạn lưu text `Research &amp; Development` vào database với ý định nó đã “an toàn XML”. Khi hiển thị trong HTML hoặc xuất CSV, dữ liệu có thể bị double-encoding hoặc được hiểu sai.
+Suppose you save `Research &amp; Development` in the database thinking it is "XML-safe." When rendered in HTML or exported to CSV, the data can suffer double encoding or misinterpretation.
 
-**Lưu dữ liệu nguyên bản đã qua domain validation. Encode khi ghi vào từng output context.**
+**Store domain-validated original data. Encode when writing to each output context.**
 
-## 8. `xml.sax.saxutils.escape`: chỉ dùng khi đúng context
+## 8. `xml.sax.saxutils.escape`: Use Only in the Right Context
 
-Python có các hàm hỗ trợ escape XML:
+Python provides XML escaping helpers:
 
 ```python
 from xml.sax.saxutils import escape, quoteattr
@@ -419,21 +419,21 @@ print(escape(text_value))
 
 attribute_value = 'Lan "VIP" & friends'
 print(quoteattr(attribute_value))
-# Trả về chuỗi đã bao bởi kiểu quote phù hợp.
+# Returns a string wrapped in matching quotes.
 ```
 
-Phân biệt:
-- `escape` mặc định escape một số ký tự cần cho **XML character data**, không tự bao giá trị bằng quote delimiter.
-- `quoteattr` tạo XML attribute value **bao gồm dấu quote phù hợp**, xử lý escape/whitespace theo API của nó.
-- Không dùng `escape` cho dynamic attribute rồi tự nối quote nếu chưa kiểm tra đúng context.
-- Không dùng `quoteattr` như một encoder cho XPath expression hoặc HTML/JavaScript.
-- Kiểm tra XML 1.0 valid characters và domain validation riêng.
+Distinctions:
+- `escape` by default escapes characters needed for **XML character data**, without wrapping the value in quote delimiters.
+- `quoteattr` emits an XML attribute value **including matching quotes**, handling escaping/whitespace per its API.
+- Never use `escape` for a dynamic attribute and concatenate quotes yourself without verifying context.
+- Never use `quoteattr` as an encoder for XPath expressions or HTML/JavaScript.
+- Enforce XML 1.0 valid character checks and domain validation separately.
 
-**Nếu đang xây cả một document**, ưu tiên `ElementTree`/XML writer hơn việc lắp ráp start/end tags bằng nhiều đoạn text đã escaped.
+**When building a whole document**, prefer `ElementTree`/an XML writer over assembling start/end tags from escaped fragments.
 
-## 9. Java: `XMLStreamWriter` (StAX) cho XML text và attribute
+## 9. Java: `XMLStreamWriter` (StAX) for XML Text and Attributes
 
-Java có streaming XML writers để tạo output mà không phải nối markup thô. Ví dụ:
+Java provides streaming XML writers to produce output without concatenating raw markup. Example:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -474,30 +474,30 @@ public final class CustomerXml {
 }
 ```
 
-Điểm cốt lõi:
-- `writeStartElement("customer")` chọn tên element do server quyết định.
-- `writeAttribute("id", customerId)` đặt untrusted string ở **attribute value**.
-- `writeCharacters(customerName)` đặt untrusted string ở **text content**.
-- Writer tự tạo markup và escaping theo context.
+Key points:
+- `writeStartElement("customer")` sets a server-determined element name.
+- `writeAttribute("id", customerId)` places the untrusted string in an **attribute value**.
+- `writeCharacters(customerName)` places the untrusted string in **text content**.
+- The writer emits markup and context-appropriate escaping automatically.
 
-**Lưu ý API/implementation:** Writer implementations có thể khác về cách validate illegal XML chars, auto-escaping, DTD và namespaces. Kiểm tra XML 1.0 character rules, lỗi serialize và parse round-trip với implementation/runtime thực tế. Mã là minh họa cho StAX và chưa kiểm soát field lengths/schema/business authorization.
+**API/implementation note:** Writer implementations can differ on illegal XML char validation, auto-escaping, DTDs, and namespaces. Verify XML 1.0 character rules, serialization errors, and parse round-trips on your real implementation/runtime. The code illustrates StAX and omits field length, schema, and business authorization checks.
 
-### 9.1. Đừng dùng `writeRaw` hoặc tự viết markup cho dữ liệu
+### 9.1. Never Use `writeRaw` or Hand-Write Markup for Data
 
-Nhiều thư viện có helper cho phép raw XML hoặc unescaped output. Chỉ dùng chúng cho markup đã được developer kiểm soát và hiểu rõ parser context.
+Many libraries provide helpers for raw XML or unescaped output. Use them only for markup controlled by developers who fully understand the parser context.
 
-Ví dụ chống mẫu:
+Anti-pattern example:
 
 ```java
-// KHÔNG NÊN (minh họa một API ghi source thô):
+// AVOID (illustrates a raw source-writing API):
 // rawWriter.writeRaw("<name>" + userName + "</name>");
 ```
 
-Nếu cần chèn **XML subtree**, parse một cấu trúc đã xác minh rồi thêm nodes qua DOM/streaming API có kiểm soát. Không coi text input là “trusted XML” chỉ vì nó có thể parse được.
+If an **XML subtree** must be inserted, parse a verified structure and append nodes via a controlled DOM/streaming API. Never treat text input as "trusted XML" simply because it parses cleanly.
 
-## 10. .NET: `XmlWriter` và `XmlWriterSettings`
+## 10. .NET: `XmlWriter` and `XmlWriterSettings`
 
-Trong .NET, `XmlWriter` cung cấp những phương thức tách cú pháp và dữ liệu:
+In .NET, `XmlWriter` provides methods separating syntax from data:
 
 ```csharp
 using System;
@@ -537,17 +537,17 @@ public static class CustomerXml
 }
 ```
 
-Các API như `WriteString`, `WriteElementString` và `WriteAttributeString` xử lý escaping đúng vị trí. `CheckCharacters = true` yêu cầu writer kiểm tra tính hợp lệ của XML characters trong phạm vi implementation.
+APIs like `WriteString`, `WriteElementString`, and `WriteAttributeString` apply context-accurate escaping. `CheckCharacters = true` instructs the writer to validate XML character legality within implementation scope.
 
-Đây là **tạo XML**, không phải **parse XML từ nguồn chưa tin cậy**. Khi parse, phải cấu hình `XmlReaderSettings` riêng để giới hạn DTD/external entities/resource use.
+This is **XML generation**, not **parsing untrusted XML**. When parsing, configure `XmlReaderSettings` separately to restrict DTDs, external entities, and resource usage.
 
-### 10.1. Không dùng `WriteRaw` cho user input
+### 10.1. Never Pass User Input to `WriteRaw`
 
-`XmlWriter.WriteRaw` ghi raw markup, nên không được truyền chuỗi từ user nếu muốn nó là text/attribute value. Chỉ một đoạn `WriteRaw` có nguồn dữ liệu sai cũng có thể phá các bước dùng `WriteString` an toàn trước đó.
+`XmlWriter.WriteRaw` emits raw markup, so never pass user strings intended as text or attribute values. Even a single `WriteRaw` call with tainted data can undo safe `WriteString` calls around it.
 
-## 11. JavaScript: DOM và `XMLSerializer`
+## 11. JavaScript: DOM and `XMLSerializer`
 
-Trong môi trường có DOM APIs (ví dụ trình duyệt), có thể xây XML document bằng nodes:
+In environments with DOM APIs (such as browsers), construct XML documents using nodes:
 
 ```javascript
 function buildCustomerXml(customerId, customerName) {
@@ -569,30 +569,30 @@ function buildCustomerXml(customerId, customerName) {
 }
 ```
 
-Ở đây:
-- `createElement("name")` dùng tên element do developer chọn.
-- `textContent` ghi logical text thay vì parse markup.
-- `setAttribute` ghi value theo DOM semantics.
-- `XMLSerializer` chuyển DOM tree thành XML source, xử lý escaping.
+Here:
+- `createElement("name")` uses a developer-chosen element name.
+- `textContent` writes logical text without parsing markup.
+- `setAttribute` writes the value per DOM semantics.
+- `XMLSerializer` serializes the DOM tree to XML source with escaping.
 
-**Không nhầm:** Browser DOM APIs không sẵn có trong Node.js runtime mặc định; ở server-side JavaScript cần thư viện DOM/XML builder được review và biết rõ mode XML. Nên kiểm thử runtime thật.
+**Do not confuse runtimes:** Browser DOM APIs are absent in the default Node.js runtime; in server-side JavaScript, use a reviewed DOM/XML builder library and verify its XML mode. Test on the actual runtime.
 
-### 11.1. XML trong DOM không phải HTML trong DOM
+### 11.1. XML in DOM Is Not HTML in DOM
 
-Một DOM `XMLDocument` và một HTML `Document` có parser/serialization semantics khác nhau. Một thao tác `innerHTML` trong HTML context không được coi như XML-safe writer. Dùng text node/attribute setter để tránh việc input trở thành markup.
+A DOM `XMLDocument` and an HTML `Document` have different parser and serialization semantics. An `innerHTML` operation in HTML context is never a substitute for an XML-safe writer. Use text nodes and attribute setters so input never becomes markup.
 
-### 11.2. Tên element động vẫn là vấn đề khác
+### 11.2. Dynamic Element Names Remain a Separate Concern
 
-Không dùng raw user input làm `createElement(userType)` hoặc namespace/attribute name tùy ý. Ngay cả khi API có validation về XML Names, ứng dụng vẫn có thể tạo một **structure không hợp business schema**.
+Never pass raw user input to `createElement(userType)` or as arbitrary namespace/attribute names. Even if the API validates XML Names, the application could still emit a **structure violating the business schema**.
 
-Tốt hơn:
-- Element/attribute names được code chọn.
-- Nếu cần dynamic type, dùng **allowlist** map từ business enum sang node names đã duyệt.
-- Dữ liệu của user chỉ đi vào text/attribute value.
+Better approach:
+- Element/attribute names are chosen by code.
+- If dynamic types are needed, use an **allowlist** mapping business enums to approved node names.
+- User data goes exclusively into text or attribute values.
 
-## 12. Go: `encoding/xml` với struct tags cố định
+## 12. Go: `encoding/xml` with Fixed Struct Tags
 
-Go có package `encoding/xml`:
+Go provides the `encoding/xml` package:
 
 ```go
 package main
@@ -623,47 +623,47 @@ func main() {
 }
 ```
 
-Ở ví dụ này:
-- Struct tags `xml:"customer"`, `xml:"id,attr"`, `xml:"name"` do developer kiểm soát.
-- `encoding/xml` serialize values theo XML rules.
-- `xml.Marshal` có thể trả lỗi với dữ liệu không được hỗ trợ.
-- Không dùng raw string concatenation để ghép element tags.
+In this example:
+- Struct tags `xml:"customer"`, `xml:"id,attr"`, and `xml:"name"` are developer-controlled.
+- `encoding/xml` serializes values per XML rules.
+- `xml.Marshal` can return an error for unsupported values.
+- Never use raw string concatenation to assemble element tags.
 
-Cần thêm domain validation, field limits và policy về XML name/namespaces nếu dữ liệu đầu vào có cấu trúc phức tạp.
+Add domain validation, field limits, and XML name/namespace policies if input structures are complex.
 
-## 13. Bảng so sánh API theo ngôn ngữ
+## 13. Cross-Language API Comparison Table
 
-| Ngôn ngữ/runtime | API ưu tiên | Dữ liệu text | Dữ liệu attribute |
+| Language/Runtime | Preferred API | Text Data | Attribute Data |
 | --- | --- | --- | --- |
 | Python | `ElementTree` | `element.text = value` | `element.set("name", value)` |
-| Python | `xml.sax.saxutils` | `escape(value)` khi cần | `quoteattr(value)` |
+| Python | `xml.sax.saxutils` | `escape(value)` when needed | `quoteattr(value)` |
 | Java | `XMLStreamWriter` | `writeCharacters(value)` | `writeAttribute(name, value)` |
 | .NET | `XmlWriter` | `WriteString(value)` | `WriteAttributeString(name, value)` |
 | Browser JS | DOM + `XMLSerializer` | `textContent = value` | `setAttribute(name, value)` |
 | Go | `encoding/xml` | Struct field/tag | `xml:"field,attr"` |
 
-**Chọn API hiểu context thay vì tự nhớ bảng ký tự.** Bảng entity ở mục 3 hữu ích để phân tích hoặc review, nhưng production XML generation nên do thư viện serializer/writer đảm nhiệm.
+**Pick context-aware APIs instead of memorizing character tables.** The entity table in section 3 helps with analysis and code reviews, but production XML generation should be handled by a serializer/writer library.
 
-## 14. XML names, namespace và prefix không phải text value
+## 14. XML Names, Namespaces, and Prefixes Are Not Text Values
 
-Đây là một ranh giới riêng. Ví dụ:
+This is a distinct boundary. Example:
 
 ```xml
 <customer tier="gold"/>
 ```
 
-`customer`, `tier` là **names**. Không thể bảo vệ tên element tùy ý bằng cách dùng text escaping `&lt;`/`&amp;`; chúng phải tuân quy tắc **XML Name/QName** và cấu trúc của schema.
+`customer` and `tier` are **names**. You cannot make an arbitrary element name safe using text escaping `&lt;`/`&amp;`; names must obey **XML Name/QName** rules and schema structure.
 
-Sai về thiết kế:
+Flawed design:
 
 ```python
-# KHÔNG NÊN: user quyết định cú pháp XML tag.
+# AVOID: user dictates XML tag syntax.
 markup = "<" + user_tag + ">" + data + "</" + user_tag + ">"
 ```
 
-Với XML builder, một giá trị không phải XML Name có thể bị từ chối hoặc tạo document sai; nhưng ngay cả XML Name hợp lệ vẫn có thể chọn node **không được phép trong business protocol**.
+With an XML builder, non-XML-Name values may be rejected or yield invalid documents; even a valid XML Name can still pick a node **disallowed by the business protocol**.
 
-### 14.1. Allowlist cho dynamic element names
+### 14.1. Allowlist for Dynamic Element Names
 
 ```python
 ALLOWED_FIELDS = {
@@ -680,48 +680,48 @@ def field_element_from_key(root, key: str, value: str):
     ET.SubElement(root, tag).text = value
 ```
 
-Tên `name`/`department` do server xác định. User chọn **business key** trong allowlist, không chọn raw XML syntax.
+`name`/`department` are server-defined. The user selects a **business key** from an allowlist, not raw XML syntax.
 
-### 14.2. Namespace URI và prefix
+### 14.2. Namespace URIs and Prefixes
 
-XML namespace có **URI identity** và prefix/qualified name mappings. Nếu untrusted input được dùng làm namespace URI, prefix hoặc QName, có thể tạo tài liệu hợp cú pháp nhưng sai schema/semantics, làm sai signature verification hoặc hệ thống routing downstream.
+XML namespaces carry **URI identity** and prefix/qualified-name mappings. If untrusted input supplies a namespace URI, prefix, or QName, it can yield a syntactically valid document with distorted schema/semantics, breaking signature verification or downstream routing.
 
-Nên:
-- Namespace URI/prefix cố định theo protocol.
-- Dùng namespace-aware XML APIs.
-- Tách display data khỏi schema control fields.
-- Test trường hợp default namespace, prefix rebinding và các attributes được khai báo ở namespace khác.
+Best practices:
+- Fix namespace URIs/prefixes per protocol.
+- Use namespace-aware XML APIs.
+- Separate display data from schema control fields.
+- Test default namespaces, prefix rebinding, and attributes declared in other namespaces.
 
-**XML escape không chứng minh namespace hoặc element identity an toàn.**
+**XML escaping does not guarantee safe namespace or element identity.**
 
-## 15. CDATA không phải biện pháp “khỏi cần encode”
+## 15. CDATA Does Not Mean "No Encoding Needed"
 
-CDATA cho phép chứa nhiều ký tự markup như text mà không cần entity escaping trong phạm vi CDATA section:
+CDATA allows many markup characters as text without entity escaping inside the CDATA section:
 
 ```xml
 <note><![CDATA[5 < 10 & keep going]]></note>
 ```
 
-Nhưng **CDATA vẫn có delimiter đặc biệt**: `]]>` kết thúc CDATA. Nếu raw input chứa chuỗi ấy, một phép nối:
+Yet **CDATA still has a special closing delimiter**: `]]>` ends CDATA. If raw input contains that sequence, concatenation:
 
 ```python
-# KHÔNG NÊN: user value có thể đóng CDATA.
+# AVOID: user value can close CDATA.
 xml_document = "<note><![CDATA[" + value + "]]></note>"
 ```
 
-có thể tạo XML không hợp lệ hoặc làm lệch structure.
+can produce invalid XML or corrupt document structure.
 
-### 15.1. Phòng vệ
+### 15.1. Defenses
 
-- **Ưu tiên regular text nodes** và XML writer.
-- Nếu protocol bắt buộc CDATA, dùng API CDATA của writer có xử lý/splitting an toàn theo implementation.
-- Không tự “thay dấu ngoặc” bằng regex thiếu kiểm thử.
-- Test input chứa `]]>` và các invalid XML characters.
-- Không suy rằng CDATA bảo vệ các sink tiếp theo (HTML/SQL/XPath).
+- **Prefer regular text nodes** and an XML writer.
+- If the protocol mandates CDATA, use the writer's CDATA API that handles splitting safely per implementation.
+- Never "swap brackets" with an untested regex.
+- Test inputs containing `]]>` and invalid XML characters.
+- Never assume CDATA protects downstream sinks (HTML/SQL/XPath).
 
-Giá trị đọc ra từ CDATA vẫn là dữ liệu logic, không có “nhãn trusted” đặc biệt.
+A value read out of CDATA remains ordinary logical data with no special "trusted" label.
 
-## 16. Comments và processing instructions có delimiter riêng
+## 16. Comments and Processing Instructions Have Their Own Delimiters
 
 XML comment:
 
@@ -729,108 +729,108 @@ XML comment:
 <!-- Application note -->
 ```
 
-Theo XML grammar, **comment content không được chứa chuỗi `--`** và không được kết thúc bằng `-` trước delimiter đóng. Do đó XML text escaping không phải công cụ chung để chèn user text vào comment.
+Under XML grammar, **comment content must not contain `--`** and must not end with `-` right before the closing delimiter. Thus XML text escaping is not a general tool for inserting user text into comments.
 
-Tương tự, processing instruction:
+Similarly, a processing instruction:
 
 ```xml
 <?target instruction-data?>
 ```
 
-có delimiter `?>` và quy tắc tên target. Không dùng raw input làm PI target/data.
+has the `?>` delimiter and target naming rules. Never pass raw input as a PI target or data.
 
-**Phòng vệ thực tế:**
-- Không đưa dữ liệu user vào XML comment hoặc PI nếu không cần.
-- Nếu protocol yêu cầu, dùng XML writer API chuyên biệt và validate theo grammar comment/PI.
-- Không đặt secrets/PII trong comments vì chúng vẫn hiện diện trong XML source và logs.
-- Đừng nghĩ `&lt;`/`&amp;` sẽ xử lý được mọi delimiter ở mọi context.
+**Practical defenses:**
+- Keep user data out of XML comments and PIs unless required.
+- If required by protocol, use a dedicated XML writer API and validate against comment/PI grammar.
+- Never place secrets/PII in comments since they remain in XML source and logs.
+- Never assume `&lt;`/`&amp;` handles every delimiter in every context.
 
-## 17. XML entities và double encoding
+## 17. XML Entities and Double Encoding
 
-Đầu vào user có thể chứa chuỗi ký tự:
+User input may literally contain the string:
 
 ```text
 Already wrote &amp; in a text field
 ```
 
-Nếu ứng dụng nhận đó là **data**, output XML text nên trông như:
+If the application treats this as **data**, the XML text output should look like:
 
 ```xml
 <note>Already wrote &amp;amp; in a text field</note>
 ```
 
-XML parser đọc lại thành **chính chuỗi gốc**:
+When read back by an XML parser, it yields **the exact original string**:
 
 ```text
 Already wrote &amp; in a text field
 ```
 
-Đây **không phải lỗi double encoding** nếu user cố tình nhập literal `&amp;`. Lỗi xảy ra khi ứng dụng:
-1. Pre-escape giá trị thành XML source fragment.
-2. Lưu pre-escaped value như data.
-3. Đưa nó vào writer khiến `&` được escape thêm.
-4. Phía nhận thấy text `&amp;` khi nghiệp vụ muốn ký tự `&`.
+This is **not a double-encoding bug** if the user intentionally entered literal `&amp;`. A bug occurs when the application:
+1. Pre-escapes the value into an XML source fragment.
+2. Stores that pre-escaped value as data.
+3. Passes it into a writer, causing `&` to be escaped again.
+4. Receivers see literal `&amp;` when business logic meant `&`.
 
-### 17.1. Quy tắc tránh double encoding
+### 17.1. Rule to Prevent Double Encoding
 
-**Lưu, truyền trong model và xử lý business dưới dạng dữ liệu logic; encode đúng một lần khi serialize sang XML source.**
+**Store, pass through models, and process business logic using logical data; encode exactly once when serializing to XML source.**
 
-Đừng:
-- Dùng `html.escape` trước rồi truyền vào `ElementTree`.
-- Tự thay `&` thành `&amp;` rồi gọi `WriteString`.
-- Decode XML entity sau khi đã XML-escape theo cách làm thay meaning.
-- Xây chuỗi XML rồi đưa qua một XML encoder thứ hai mà không xác định nó là text hay markup.
+Avoid:
+- Calling `html.escape` first and then passing to `ElementTree`.
+- Manually replacing `&` with `&amp;` before calling `WriteString`.
+- Decoding XML entities after XML escaping in a way that alters meaning.
+- Building an XML string and feeding it through a second XML encoder without tracking text vs. markup.
 
-### 17.2. Có nên “bỏ qua entity đã tồn tại” khi escape không?
+### 17.2. Should Escaping "Skip Already-Existing Entities"?
 
-Một hàm cố giữ nguyên `&lt;` nhưng escape `&other;` phải phân biệt entity references thật với user text. Khi user dữ liệu có literal `&lt;`, giữ nguyên như syntax sẽ làm thay đổi logical value.
+A function trying to leave `&lt;` untouched while escaping `&other;` must guess between real entity references and user text. When user data genuinely contains literal `&lt;`, leaving it raw alters the logical value.
 
-Tốt hơn: **không tự detect entity trong raw data**. Một writer có thể bảo vệ đúng data mà không cần đoán chuỗi nào “đã encoded”.
+Better rule: **never auto-detect entities in raw data**. A writer protects data accurately without guessing which strings are "already encoded."
 
-## 18. XML encoding và XML parsing là hai mối đe dọa khác nhau
+## 18. XML Encoding and XML Parsing Are Two Different Threat Surfaces
 
-Một service có thể vừa **xuất XML** vừa **nhận XML**. Hai đường này cần kiểm soát khác nhau:
+A service may both **emit XML** and **ingest XML**. These two paths require different controls:
 
-- **Xuất XML:** bảo vệ text/attribute/context bằng writer.
-- **Nhận XML:** cấu hình parser, DTD, entity expansion, external resource access, size/depth limits.
+- **Emitting XML:** protect text/attributes/contexts with a writer.
+- **Ingesting XML:** configure parser limits for DTDs, entity expansion, external resource access, size, and depth.
 
-### 18.1. XXE không được ngăn bằng XML encoder
+### 18.1. XXE Is Not Prevented by an XML Encoder
 
-**XML External Entity (XXE)** xảy ra khi một parser chấp nhận các cơ chế entity/DTD hoặc external references theo cấu hình không an toàn và xử lý tài nguyên bên ngoài ngoài ý định.
+**XML External Entity (XXE)** occurs when a parser permits entity/DTD mechanisms or external references under an unsafe configuration and accesses external resources unintentionally.
 
-Một XML writer an toàn **không sửa parser XXE** ở dịch vụ khác nếu dịch vụ đó nhận cả một XML document do người dùng cung cấp.
+A safe XML writer **does not fix parser XXE** in another service if that service ingests user-supplied XML documents.
 
-Khi parse untrusted XML:
-- Disable hoặc giới hạn DTD nếu nghiệp vụ không cần.
-- Disable external general/parameter entities và external DTD loading theo parser.
-- Không cho resolver tự đọc file/network ngoài policy.
-- Hạn entity expansion, document bytes, depth và processing time.
-- Review XInclude/schema imports/references nếu có.
-- Dùng parser APIs có secure defaults đã kiểm tra theo phiên bản.
+When parsing untrusted XML:
+- Disable or restrict DTDs unless required by business logic.
+- Disable external general/parameter entities and external DTD loading per parser.
+- Prevent resolvers from reading local files or network resources outside policy.
+- Bound entity expansion, document bytes, nesting depth, and processing time.
+- Review XInclude/schema imports/references if present.
+- Use parser APIs with secure defaults verified for your version.
 
-**Không dùng XML escaping như một biện pháp “sanitize XML document trước khi parse”.** Escaping toàn bộ tài liệu sẽ biến markup thành text, còn giữ lại markup có chọn lọc là một bài toán parser/sanitizer/phân quyền hoàn toàn khác.
+**Never use XML escaping as a way to "sanitize an XML document before parsing."** Escaping a whole document turns markup into text, whereas selectively keeping safe markup is an entirely separate parser/sanitizer/authorization problem.
 
-### 18.2. XML bombs và availability
+### 18.2. XML Bombs and Availability
 
-Ngay cả khi không có external file access, các cơ chế entities, nesting, attributes hoặc documents rất lớn vẫn có thể tiêu tốn CPU/RAM. Thiết lập size/depth/resource limits và test các parser implementations trong môi trường được phép.
+Even without external file access, entities, deep nesting, excessive attributes, or huge documents can exhaust CPU/RAM. Enforce size/depth/resource limits and test parser implementations in an authorized environment.
 
-## 19. XML encoding không ngăn XPath injection
+## 19. XML Encoding Does Not Prevent XPath Injection
 
-XPath là ngôn ngữ dùng để chọn nodes hoặc đánh giá biểu thức trên XML document. XPath có **ngữ pháp riêng** cho string literals, predicates, path expressions và functions.
+XPath is a language for selecting nodes or evaluating expressions over an XML document. XPath has its **own grammar** for string literals, predicates, path expressions, and functions.
 
-Một lỗi thường gặp:
+Common mistake:
 
 ```python
-# KHÔNG NÊN: user_id thành một phần của XPath expression.
+# AVOID: user_id becomes part of the XPath expression.
 expression = "//customer[@id='" + user_id + "']"
 matches = document.xpath(expression)
 ```
 
-Dù `user_id` được XML-escape, điều đó **không bảo đảm XPath expression vẫn giữ nguyên cấu trúc**. XML escaping giải quyết dấu `<`/`&` ở XML source; XPath string literal sử dụng quote/delimiter theo cú pháp XPath.
+Even if `user_id` is XML-escaped, that **does not preserve XPath expression structure**. XML escaping addresses `<`/`&` in XML source; XPath string literals use quotes/delimiters per XPath syntax.
 
-### 19.1. Dùng XPath variables
+### 19.1. Use XPath Variables
 
-Trong Python `lxml`, một ví dụ dùng binding giá trị:
+In Python `lxml`, an example binding values safely:
 
 ```python
 from lxml import etree
@@ -845,73 +845,73 @@ def find_customer_by_id(root: etree._Element, user_id: str):
     )
 ```
 
-**Phân biệt hai trách nhiệm:**
-- XPath expression `".//customer[@id = $wanted]"` do server viết cố định.
-- Biến `wanted` nhận untrusted string như **giá trị**, không bị nối thành XPath syntax.
+**Separate two responsibilities:**
+- The XPath expression `".//customer[@id = $wanted]"` is fixed in server code.
+- The `wanted` variable binds the untrusted string as a **value**, never concatenated into XPath syntax.
 
-Còn phải:
-- Parse XML an toàn nếu nguồn XML không tin cậy.
-- Xác minh `root` là đúng document/scope.
-- Kiểm tra quyền truy cập từng customer/tenant.
-- Giới hạn số nodes và kết quả.
-- Không cho input quyết định XPath expression tự do.
+Still required:
+- Parse XML safely if the XML source is untrusted.
+- Verify `root` is the intended document/scope.
+- Check authorization per customer/tenant.
+- Bound node count and result size.
+- Never let input dictate freeform XPath expressions.
 
-### 19.2. Dynamic XPath selectors
+### 19.2. Dynamic XPath Selectors
 
-Nếu user được phép chọn trường để filter:
+If users may pick a field to filter by:
 
 ```text
 "name" -> XPath field name
 "id"   -> XPath field id
 ```
 
-đừng tự ghép một arbitrary field selector từ raw input. Sử dụng **allowlist** ánh xạ business field name sang những XPath expressions đã duyệt.
+never concatenate an arbitrary field selector from raw input. Use an **allowlist** mapping business field names to approved XPath expressions.
 
-**XML-escape tên field không làm nó thành XPath name hợp lệ hay được phép.**
+**XML-escaping a field name does not make it a valid or authorized XPath name.**
 
-## 20. XML encoding không ngăn XQuery hoặc XSLT injection
+## 20. XML Encoding Does Not Prevent XQuery or XSLT Injection
 
-### 20.1. XQuery có ngôn ngữ riêng
+### 20.1. XQuery Has Its Own Language
 
-Nếu ứng dụng ghép raw input vào XQuery source, input có thể thay đổi biểu thức. XML writer không tự biến giá trị đó thành XQuery data.
+If an application concatenates raw input into XQuery source, input can alter the expression. An XML writer does not turn that value into XQuery data.
 
-Hướng đúng:
-- Giữ XQuery program cố định.
-- Dùng external variables hoặc parameter APIs của processor.
-- Giới hạn dynamic query templates.
-- Không truyền raw field/path expression từ người dùng.
-- Kiểm tra query cost và quyền dữ liệu.
+Right approach:
+- Keep the XQuery program fixed.
+- Use external variables or processor parameter APIs.
+- Restrict dynamic query templates.
+- Never pass raw field/path expressions from users.
+- Enforce query cost limits and data authorization.
 
-### 20.2. XSLT là một chương trình xử lý XML
+### 20.2. XSLT Is an XML Processing Program
 
-XSLT stylesheet có templates, expressions và tùy processor có thể truy cập external resources. Nếu ứng dụng cho client cung cấp một stylesheet tùy ý, **XML encoding data input không giải quyết quyền của stylesheet**.
+XSLT stylesheets contain templates, expressions, and—depending on the processor—can access external resources. If an app lets clients supply an arbitrary stylesheet, **XML-encoding data inputs does not constrain stylesheet privileges**.
 
-Hướng phòng vệ:
-- Stylesheet/template do server quản lý.
-- Không chấp nhận raw XSLT của user trừ khi có sandbox policy rõ.
-- Disable/giới hạn external document access và extension functions.
-- Dùng XSLT parameter binding khi chèn dữ liệu.
-- Hạn thời gian xử lý, bộ nhớ và output size.
-- Không thực thi XSLT trong process có filesystem/network secrets quá rộng.
-- Kiểm thử trên đúng processor/version.
+Defenses:
+- Server-managed stylesheets/templates only.
+- Never accept raw user XSLT without an explicit sandbox policy.
+- Disable/restrict external document access and extension functions.
+- Use XSLT parameter binding when injecting data.
+- Cap processing time, memory, and output size.
+- Never run XSLT inside a process holding broad filesystem/network secrets.
+- Test on the exact processor/version.
 
-Một stylesheet đúng cú pháp XML vẫn có thể **thực hiện hành vi mà ứng dụng không muốn**. Well-formed XML không đồng nghĩa an toàn khi thực thi.
+A syntactically valid XML stylesheet can still **perform actions the application never intended**. Well-formed XML does not mean safe execution.
 
-## 21. XML được nhúng trong SVG, RSS và tài liệu active content
+## 21. XML Embedded in SVG, RSS, and Active-Content Documents
 
-XML thường được dùng làm **container syntax** cho một định dạng có hành vi riêng.
+XML frequently serves as **container syntax** for formats with distinct behaviors.
 
-Ví dụ:
-- **SVG**: có URL attributes, external references và trong một số môi trường có script/event handlers.
-- **RSS/Atom**: có descriptions, links, embedded HTML.
-- **XHTML**: markup có thể được trình duyệt diễn giải thành DOM.
-- **Office-like XML packages**: nhiều XML parts, relationships, metadata và references.
-- **SOAP**: XML envelope với body/header mang ý nghĩa nghiệp vụ.
-- **SAML/XML signatures**: tài liệu XML có claims, IDs và chữ ký số.
+Examples:
+- **SVG**: has URL attributes, external references, and in some environments scripts/event handlers.
+- **RSS/Atom**: has descriptions, links, and embedded HTML.
+- **XHTML**: markup browsers can interpret into a live DOM.
+- **Office-like XML packages**: multiple XML parts, relationships, metadata, and references.
+- **SOAP**: XML envelope with body/headers carrying business semantics.
+- **SAML/XML signatures**: XML documents with claims, IDs, and digital signatures.
 
-### 21.1. XML-encoded text không làm mọi URI attribute an toàn
+### 21.1. XML-Encoded Text Does Not Make URI Attributes Safe
 
-Giả sử một ứng dụng tạo SVG:
+Suppose an app generates an SVG:
 
 ```xml
 <svg xmlns="http://www.w3.org/2000/svg">
@@ -921,207 +921,207 @@ Giả sử một ứng dụng tạo SVG:
 </svg>
 ```
 
-Nếu URL có thể do client cung cấp, XML writer chỉ bảo vệ dấu quote/ampersand **ở attribute syntax**. Nó **không tự kiểm tra protocol, origin, redirect hay behavior của SVG viewer**.
+If the URL can be client-supplied, the XML writer only protects quotes/ampersands **at the attribute syntax level**. It **does not verify protocol, origin, redirects, or SVG viewer behavior**.
 
-Với URL-bearing attributes:
-1. Parse URL theo URL grammar.
-2. Allowlist schemes/origins hoặc asset IDs theo nghiệp vụ.
-3. Từ chối control characters/credentials/unsupported schemes.
-4. Dùng XML writer để ghi attribute value.
-5. Áp browser/CSP/sandbox policy khi file được hiển thị trong browser.
-6. Không để untrusted SVG active content được phục vụ dưới quyền origin nhạy cảm nếu không có isolation.
+For URL-bearing attributes:
+1. Parse the URL per URL grammar.
+2. Allowlist schemes/origins or asset IDs per business rules.
+3. Reject control characters, credentials, and unsupported schemes.
+4. Use the XML writer to emit the attribute value.
+5. Apply browser/CSP/sandbox policies when rendered in browsers.
+6. Never serve untrusted active SVG content under sensitive origins without isolation.
 
-**Mã hóa XML và kiểm tra URL phải là hai bước riêng.**
+**XML encoding and URL validation must be two separate steps.**
 
-### 21.2. RSS/Atom có thể mang HTML dưới dạng text
+### 21.2. RSS/Atom Can Carry HTML as Text
 
-Một feed description có thể cần chứa literal HTML markup dưới dạng text hoặc một loại rich content được protocol cho phép. Nếu user text không phải trusted markup:
-- XML serializer đưa nó vào text node.
-- Nếu client sẽ render text thành HTML, **client vẫn phải dùng safe DOM/text APIs**.
-- Nếu nghiệp vụ thật sự cho rich HTML, cần HTML sanitization/allowlist riêng ở nơi đưa HTML vào DOM, không chỉ XML escaping.
+A feed description may need literal HTML markup as text or a protocol-permitted rich content type. When user text is not trusted markup:
+- The XML serializer puts it in a text node.
+- If the client renders that text into HTML, **the client must still use safe DOM/text APIs**.
+- If business logic permits rich HTML, apply separate HTML sanitization/allowlisting where HTML enters the DOM, not just XML escaping.
 
-Không hiểu nhầm việc feed trả `&lt;p&gt;` là “nội dung HTML đã an toàn trong mọi ngữ cảnh”.
+Never mistake a feed returning `&lt;p&gt;` for "HTML content already safe in every context."
 
-## 22. XML trong HTTP: charset, headers và dữ liệu
+## 22. XML Over HTTP: Charset, Headers, and Data
 
-Một HTTP response trả XML nên khai báo content type phù hợp:
+An HTTP response returning XML should declare an appropriate content type:
 
 ```http
 Content-Type: application/xml; charset=utf-8
 ```
 
-Trong XML document, declaration có thể ghi:
+Inside the XML document, the declaration may state:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 ```
 
-### 22.1. Encoding characters khác output escaping
+### 22.1. Character Encoding vs. Output Escaping
 
-**UTF-8** là character encoding dùng để biến Unicode thành bytes. **XML escaping** biến những ký tự có ý nghĩa cấu trúc thành entity/character references trong XML source.
+**UTF-8** is a character encoding turning Unicode into bytes. **XML escaping** turns structurally meaningful characters into entity/character references inside XML source.
 
-Hai việc độc lập:
-- UTF-8 không làm `<` mất nghĩa markup.
-- XML escaping không tự sửa charset mismatch.
-- XML declaration và actual bytes nên thống nhất.
+Two independent concerns:
+- UTF-8 does not strip markup meaning from `<`.
+- XML escaping does not fix a charset mismatch.
+- The XML declaration and actual transmitted bytes must match.
 
-Dùng serializer xuất thẳng bytes đúng encoding, không tạo chuỗi với declaration UTF-8 rồi gửi bytes encoding khác.
+Use a serializer that writes bytes directly in the declared encoding rather than emitting a UTF-8 declaration with differently encoded bytes.
 
-### 22.2. HTTP header không được bảo vệ bằng XML escaping
+### 22.2. HTTP Headers Are Not Protected by XML Escaping
 
-Một filename trong `Content-Disposition` hoặc response header khác phải được xây bằng API HTTP phù hợp, chống CRLF/header injection theo ngữ cảnh header. XML-escaping filename rồi nội suy nó vào header **không phải cách phòng vệ chuẩn**.
+Filenames in `Content-Disposition` or other response headers must be constructed via an HTTP header API blocking CRLF/header injection for the header context. XML-escaping a filename and interpolating it into a header **is not a valid defense**.
 
-### 22.3. XML response và browser sniffing
+### 22.3. XML Responses and Browser Sniffing
 
-Khi xuất file/download từ input người dùng:
-- Chọn content type theo nghiệp vụ.
-- Áp `X-Content-Type-Options: nosniff` khi phù hợp.
-- Không phục vụ raw XML/SVG active content dưới origin có credential nếu không cần.
-- Dùng CSP/sandbox/attachment disposition theo mục tiêu hiển thị.
-- Không cho user tự đặt header values.
+When exporting/downloading user-influenced files:
+- Pick the Content-Type matching business requirements.
+- Apply `X-Content-Type-Options: nosniff` where appropriate.
+- Avoid serving raw active XML/SVG under credentialed origins unnecessarily.
+- Use CSP/sandbox/`Content-Disposition: attachment` per display goal.
+- Never let users set raw header values.
 
-Encoding chỉ xử lý **XML data grammar**, không thay chính sách **phân phối content**.
+Encoding handles **XML data grammar** only, not **content delivery policy**.
 
-## 23. XML Digital Signature và canonicalization không phải XML encoding
+## 23. XML Digital Signatures and Canonicalization Are Not XML Encoding
 
-Trong XML Digital Signature, canonicalization (*C14N*) giúp tạo một biểu diễn ổn định cho phần XML được ký/xác minh. Nó có thể xử lý namespace declarations, attribute order và những chi tiết cú pháp theo thuật toán được lựa chọn.
+In XML Digital Signatures, canonicalization (*C14N*) creates a deterministic representation of the signed/verified XML fragment. It handles namespace declarations, attribute ordering, and syntactic details per the chosen algorithm.
 
-**C14N không phải sanitizer.** Nó không làm attacker-controlled data thành trusted, không xác nhận người gửi có quyền và không đảm bảo một ứng dụng chọn đúng signed node.
+**C14N is not a sanitizer.** It does not make attacker-controlled data trusted, verify sender authorization, or guarantee an application selects the right signed node.
 
-### 23.1. Tại sao `escape` và `canonicalize` khác nhau?
+### 23.1. Why Do `escape` and `canonicalize` Differ?
 
-- **XML escape:** bảo vệ text/attribute values khỏi bị hiểu thành markup khi serialize.
-- **XML canonicalization:** chuẩn hóa biểu diễn của một node-set/XML fragment theo canonicalization algorithm phục vụ so sánh/chữ ký.
-- **Signature validation:** xác minh cryptographic signature và references theo policy.
-- **Business authorization:** quyết định signed assertion/document có được phép thực hiện hành động nào.
+- **XML escape:** keeps text/attribute values from being parsed as markup during serialization.
+- **XML canonicalization:** normalizes a node-set/XML fragment per canonicalization algorithm for comparison/signing.
+- **Signature validation:** verifies the cryptographic signature and references per policy.
+- **Business authorization:** decides which actions a signed assertion/document is permitted to trigger.
 
-### 23.2. XML signature wrapping
+### 23.2. XML Signature Wrapping
 
-Trong một số luồng SAML/SOAP/XML security, ứng dụng có thể:
-1. Xác minh chữ ký của một XML element hợp lệ.
-2. Sau đó lấy **element khác** có cùng tên/chức năng để sử dụng claims/authorization.
+In SAML/SOAP/XML security flows, an application may:
+1. Verify the signature on one valid XML element.
+2. Then extract **another element** with the same name/role to read claims/authorization.
 
-Đây là kiểu rủi ro **signature wrapping / signed-node selection confusion**, không phải vấn đề chỉ cần `&lt;`/`&amp;` escaping.
+This is a **signature wrapping / signed-node selection confusion** risk, not something solved by `&lt;`/`&amp;` escaping.
 
-Phòng vệ:
-- Xác minh chính xác referenced/signed element.
-- Liên kết node dùng để thực hiện hành động với node đã được signature-verified.
-- Kiểm tra ID uniqueness và duplicate IDs.
-- Hạn algorithms/references/transforms theo policy.
-- Không cho external reference resolution ngoài nhu cầu.
-- Không tự sửa hoặc reserialize signed content theo cách khiến verification và sử dụng nhìn vào representations khác nhau.
-- Dùng thư viện chữ ký đã được review và test các trường hợp node selection ambiguity.
+Defenses:
+- Verify the exact referenced/signed element.
+- Bind the node used for business actions directly to the signature-verified node.
+- Enforce ID uniqueness and reject duplicate IDs.
+- Restrict algorithms, references, and transforms per policy.
+- Disable unneeded external reference resolution.
+- Never modify or re-serialize signed content such that verification and consumption inspect different representations.
+- Use a reviewed signature library and test for node selection ambiguity.
 
-**Một XML document vừa well-formed vừa có chữ ký hợp lệ vẫn có thể không được phép về nghiệp vụ nếu issuer/audience/tenant/expiry không đúng.**
+**An XML document that is both well-formed and validly signed can still be unauthorized if issuer, audience, tenant, or expiry is wrong.**
 
-## 24. XML Schema (XSD) validation bổ trợ, không thay XML encoder
+## 24. XML Schema (XSD) Validation Complements, Not Replaces, XML Encoders
 
-XSD/schema validation có thể xác định:
-- Element/attribute names được phép.
-- Thứ tự và cardinality của elements.
-- Data types, required fields và enumerations.
-- Min/max lengths, facets và cấu trúc document.
+XSD/schema validation verifies:
+- Allowed element/attribute names.
+- Element order and cardinality.
+- Data types, required fields, and enumerations.
+- Min/max lengths, facets, and document structure.
 
-Ví dụ một protocol có element `<order>` với `<id>` và `<status>` cố định. Dùng XML writer giúp values không đổi markup; schema validation giúp xác nhận document đúng **business schema**.
+For example, a protocol defines `<order>` with fixed `<id>` and `<status>`. Using an XML writer prevents values from altering markup; schema validation confirms the document obeys the **business schema**.
 
-### 24.1. XSD không tự chống XXE hoặc injection ở downstream
+### 24.1. XSD Does Not Automatically Prevent XXE or Downstream Injection
 
-Một XML document hợp XSD vẫn có thể:
-- Chứa resource ID của tenant khác.
-- Chứa một URL không được phép backend fetch.
-- Chứa text nguy hiểm nếu client render nó thành HTML.
-- Được dùng trong XPath expression nối chuỗi.
-- Vượt resource budget nếu schema/processor cho phép cấu trúc rất lớn.
+An XSD-valid XML document can still:
+- Contain another tenant's resource ID.
+- Contain a disallowed URL that the backend later fetches.
+- Contain dangerous text if the client renders it as HTML.
+- Be passed into a concatenated XPath expression.
+- Exhaust resources if the schema/processor permits massive structures.
 
-Cần cấu hình XSD validator để không tự tải external schemas/resources từ `schemaLocation` do client đưa ngoài policy. Có thể dùng schema đã lưu/trusted catalog và giới hạn resolution.
+Configure the XSD validator not to fetch external schemas/resources from client-supplied `schemaLocation` values outside policy. Use pre-stored schemas or a trusted catalog with restricted resolution.
 
-### 24.2. Validate output theo schema khi nghiệp vụ cần
+### 24.2. Validate Output Against Schema When Required
 
-Quy trình:
-1. Validate dữ liệu đầu vào theo contract.
-2. Dựng XML bằng writer/DOM.
-3. Kiểm tra well-formedness và XSD/schema khi cần.
-4. Đảm bảo parser/validator có secure settings.
-5. Gửi đúng bytes/headers.
+Workflow:
+1. Validate input data against contract.
+2. Build XML via writer/DOM.
+3. Verify well-formedness and XSD/schema if needed.
+4. Ensure parser/validator uses secure settings.
+5. Emit matching bytes and headers.
 
-**Không bao giờ dùng XML schema validation làm thay thế XML escaping ở quá trình serialize**; nếu raw input làm hỏng cấu trúc trước validation, hậu quả có thể xảy ra từ chính cách tài liệu được dựng.
+**Never substitute XML schema validation for XML escaping during serialization**; if raw input corrupts structure prior to validation, damage can already arise from how the document was constructed.
 
-## 25. Tính đúng đắn của whitespace và encoding
+## 25. Correctness of Whitespace and Encoding
 
-Những lỗi tinh vi không phải lúc nào cũng làm hỏng XML:
-- Spaces bị `trim()` trước khi ghi.
-- Text line breaks bị normalize theo document/attribute context.
-- Unicode NFC/NFD bị thay đổi và gây sai ID.
-- Ampersand bị encode hai lần.
-- Attribute values được split qua template engine.
-- Charset declaration không khớp bytes.
-- Một hệ thống trung gian decode/re-encode làm mất biểu diễn ban đầu.
+Subtle bugs do not always produce malformed XML:
+- Spaces stripped by `trim()` before writing.
+- Text line breaks normalized differently across document/attribute contexts.
+- Unicode NFC/NFD altered, causing ID mismatches.
+- Ampersands double-encoded.
+- Attribute values split across template engine layers.
+- Charset declarations disagreeing with raw bytes.
+- Intermediate systems decoding/re-encoding and losing the original representation.
 
-### 25.1. Đừng áp XML text policy cho mọi dữ liệu
+### 25.1. Do Not Apply One XML Text Policy to All Data
 
-**Identifier:** có thể cho phép ASCII hẹp, không trim ngầm, giữ leading zeros.
+**Identifiers:** may permit narrow ASCII only, never silently trimmed, preserving leading zeros.
 
-**Tên người:** thường cần Unicode và dấu câu; có thể cần normalization theo business contract, nhưng không loại mọi `<` chỉ vì đây là ký tự markup.
+**Personal names:** often need Unicode and punctuation; may follow a business normalization contract, yet never reject `<` simply because it is a markup character.
 
-**Free text:** có thể cần newline và tab; element text thường phù hợp hơn attribute.
+**Free text:** may need newlines and tabs; element text usually fits better than attributes.
 
-**Binary:** nên được mã hóa bằng base64 hoặc dùng attachment format phù hợp thay vì nhét raw bytes vào XML string.
+**Binary data:** encode as Base64 or use a proper attachment format rather than stuffing raw bytes into XML strings.
 
-**Cryptographic signed text:** thay đổi whitespace/canonicalization có thể phá chữ ký hoặc identity, cần protocol-specific handling.
+**Cryptographically signed text:** altering whitespace or canonicalization can break signatures or identity; apply protocol-specific handling.
 
-### 25.2. XML 1.0 vs 1.1 trong trao đổi liên hệ thống
+### 25.2. XML 1.0 vs. 1.1 in Inter-System Exchange
 
-Nếu đối tác chỉ hỗ trợ XML 1.0:
-- Không phát tài liệu XML 1.1.
-- Không kỳ vọng numeric references cho ký tự XML 1.0 bị cấm được đối tác chấp nhận.
-- Dùng explicit version trong contract.
-- Test parser compatibility với UTF-8 và Unicode ngoài BMP.
+If a partner only supports XML 1.0:
+- Never emit XML 1.1 documents.
+- Never expect numeric references to XML-1.0-forbidden characters to be accepted.
+- Declare the explicit version in the contract.
+- Test parser compatibility with UTF-8 and non-BMP Unicode.
 
-Đừng dùng “serializer của tôi không báo lỗi” để kết luận protocol tương thích; cần kiểm tra **parser của bên nhận** trong integration environment.
+Never assume "my serializer didn't error" proves protocol compatibility; test against the **receiver's parser** in an integration environment.
 
-## 26. Encoding đúng một lần tại điểm xuất
+## 26. Encode Exactly Once at the Point of Emission
 
-Một pipeline an toàn:
+A safe pipeline:
 
 ```mermaid
 flowchart TD
-    A["HTTP/DB/queue value chưa tin cậy"] --> B["Validate domain + XML Char legality"]
-    B --> C["Typed model dữ liệu logic"]
+    A["Untrusted HTTP/DB/queue value"] --> B["Validate domain + XML Char legality"]
+    B --> C["Typed logical data model"]
     C --> D["XML builder / serializer"]
     D --> E["Element text / attribute writer"]
     E --> F["UTF-8 XML bytes"]
-    F --> G["Parser hoặc HTTP integration"]
-    G --> H["Schema + permission + consumer-specific policy"]
-    I["Không pre-escape vào model"] --- C
-    J["Không string-concat XML source"] --- D
+    F --> G["Parser or HTTP integration"]
+    G --> H["Schema + permissions + consumer-specific policy"]
+    I["No pre-escaping in model"] --- C
+    J["No string-concatenated XML source"] --- D
 ```
 
-Điểm cần phân biệt:
+Points to keep distinct:
 
-- Input validation: value có hợp đồng với field không?
-- XML encoding: value được thể hiện trong XML source như data ra sao?
-- Parsing: XML source có well-formed, bị XXE/resource abuse không?
-- Business semantics: thông tin đó có được phép dùng không?
-- Downstream injection: nếu value đi vào XPath/SQL/HTML/URL, có phòng vệ đúng sink chưa?
+- Input validation: does the value match the field contract?
+- XML encoding: how is the value represented as data inside XML source?
+- Parsing: is the XML source well-formed and guarded against XXE/resource abuse?
+- Business semantics: is the data authorized for use?
+- Downstream injection: if the value continues into XPath/SQL/HTML/URLs, are sink-specific defenses applied?
 
-### 26.1. Khi nào một chuỗi encoded được coi là raw markup?
+### 26.1. When Is an Encoded String Treated as Raw Markup?
 
-Hầu hết trường hợp **không nên**. Nếu người dùng thực sự cần gửi một XML fragment:
-1. Xác định protocol cho phép subset markup nào.
-2. Parse fragment bằng secure parser trong boundary kiểm soát.
-3. Validate schema/allowlist nodes/attributes.
-4. Loại bỏ features không được phép (DTD/PI/comments/URLs tùy policy).
-5. Tạo một XML subtree từ nodes đã duyệt.
-6. Gắn subtree vào document qua DOM/streaming API.
-7. Kiểm tra authorization và limits.
+Almost **never**. If a user genuinely needs to submit an XML fragment:
+1. Define which markup subset the protocol permits.
+2. Parse the fragment with a secure parser inside a controlled boundary.
+3. Validate against a schema/allowlist of nodes and attributes.
+4. Strip disallowed features (DTD/PI/comments/URLs per policy).
+5. Build a new XML subtree from approved nodes.
+6. Attach the subtree to the document via DOM/streaming APIs.
+7. Enforce authorization and resource limits.
 
-Đó là một bài toán **structured XML input** chứ không phải “cho writer biết đừng escape”.
+That is a **structured XML input** problem, not "telling the writer to skip escaping."
 
-## 27. Unit tests Python: round-trip element text và attribute
+## 27. Python Unit Tests: Element Text and Attribute Round-Trips
 
-Một cách kiểm tra thiết thực là **xuất XML, parse nó trở lại và so sánh logical values**. Đây là phép thử giá trị dữ liệu không làm thay cấu trúc XML.
+A practical verification technique is **generating XML, parsing it back, and comparing logical values**. This tests that data values do not alter XML structure.
 
-Sử dụng hàm `build_customer` ở mục 7:
+Using `build_customer` from section 7:
 
 ```python
 import pytest
@@ -1153,18 +1153,18 @@ def test_xml_round_trip_text_and_attribute(value):
     assert len(list(parsed)) == 1
 ```
 
-**Quan trọng:**
-- Đầu vào `"&amp;"` là **literal text** do user nhập, nên sau round-trip vẫn là `"&amp;"`, không phải `"&"`.
-- `"ends with ]]>"` không được tạo raw `]]>` trong character data làm parser lỗi.
-- Quotes trong attribute không được làm xuất hiện attribute thứ hai.
-- Newline/tab/CR round-trip qua attribute phụ thuộc serializer dùng character references đúng; test trên implementation thực tế.
-- Unicode ngoài BMP phải đi qua UTF-8 mà không thành surrogate text bị lỗi.
+**Important:**
+- Input `"&amp;"` is **literal text** entered by the user, so after round-tripping it stays `"&amp;"`, not `"&"`.
+- `"ends with ]]>"` must not emit raw `]]>` in character data causing a parser error.
+- Quotes in attributes must not spawn a second attribute.
+- Newline/tab/CR round-tripping through attributes depends on the serializer emitting proper character references; test on your real implementation.
+- Non-BMP Unicode must pass through UTF-8 without producing broken surrogate text.
 
-Những tests này kiểm tra **serializer behavior**, không xác minh quyền user hoặc schema business.
+These tests verify **serializer behavior**, not user authorization or business schemas.
 
-### 27.1. Kiểm tra source và parsed structure
+### 27.1. Checking Source and Parsed Structure
 
-Có thể kiểm tra thêm:
+Additional check:
 
 ```python
 def test_xml_writer_does_not_create_extra_elements():
@@ -1179,11 +1179,11 @@ def test_xml_writer_does_not_create_extra_elements():
     assert parsed.find("admin") is None
 ```
 
-Đây là payload minh họa vô hại để test **markup giữ nguyên là data**. Không cần payload đọc file, network hoặc thực thi lệnh.
+This is a harmless illustrative payload testing that **markup remains data**. No file-reading, network, or command-execution payload is needed.
 
-## 28. Unit tests: invalid XML characters và kích thước
+## 28. Unit Tests: Invalid XML Characters and Size Limits
 
-Một XML 1.0 writer có thể reject input chứa ký tự không được phép từ trước.
+An XML 1.0 writer should reject inputs containing forbidden characters upfront.
 
 ```python
 import pytest
@@ -1216,17 +1216,17 @@ def test_xml_field_wrong_type():
         require_xml10_text(42)
 ```
 
-**Vì sao reject `\x00` thay vì encode thành `&#0;`?** Vì XML 1.0 không cho phép ký tự ấy trong document, kể cả dùng numeric reference. Encoding không thay đổi tính hợp pháp của code point theo XML `Char` rules.
+**Why reject `\x00` instead of encoding it as `&#0;`?** Because XML 1.0 forbids that character anywhere in a document, even via numeric character references. Encoding never changes code point legality under XML `Char` rules.
 
-### 28.1. Test XML 1.1 nếu thực sự dùng
+### 28.1. Test XML 1.1 If Actually Used
 
-Nếu hệ thống hỗ trợ XML 1.1, phải có test riêng về restricted characters và cách dùng character references theo XML 1.1, thay vì giả định test XML 1.0 áp nguyên.
+If the system supports XML 1.1, write dedicated tests for its restricted characters and character reference rules rather than assuming XML 1.0 tests apply verbatim.
 
-### 28.2. Một test thất bại vì parser không hỗ trợ là tín hiệu quan trọng
+### 28.2. A Test Failing Due to Parser Incompatibility Is an Important Signal
 
-Nếu serializer tạo output nhưng parser bên nhận từ chối, hệ thống vẫn không đạt integration contract. Đừng sửa test bằng cách bỏ qua parser round-trip rồi cho rằng output “hợp lệ” chỉ vì XML file nhìn đẹp.
+If your serializer emits output that the receiving parser rejects, the system fails its integration contract. Never "fix" a test by dropping parser round-trips and declaring output "valid" merely because the XML file looks nice.
 
-## 29. Test XML attribute whitespace và entity literal
+## 29. Testing XML Attribute Whitespace and Entity Literals
 
 ```python
 from xml.etree import ElementTree as ET
@@ -1252,116 +1252,116 @@ def test_multiline_attribute_is_preserved_by_writer():
     assert result.get("id") == value
 ```
 
-**Lưu ý:** một writer hỗ trợ attribute preservation có thể encode line breaks/tabs qua numeric references. Nếu writer không giữ được các ký tự này, phải thay API/cách lưu hoặc chuyển dữ liệu sang **element text** theo protocol, không sửa bằng việc nối một attribute string thủ công.
+**Note:** a writer preserving attribute whitespace encodes line breaks/tabs using numeric references. If a writer cannot preserve them, change the API/storage or move the data into **element text** per protocol rather than concatenating an attribute string manually.
 
-## 30. Test cross-language và XML parser settings
+## 30. Cross-Language Testing and XML Parser Settings
 
-Một service Python xuất XML để hệ thống Java/.NET đọc. Unit tests ở phía Python chỉ là bước đầu.
+A Python service emits XML for a Java/.NET system to ingest. Python unit tests alone are only the first step.
 
-### 30.1. Integration test đầu cuối
+### 30.1. End-to-End Integration Testing
 
-1. Client gửi data có `&`, `<`, quote, Unicode và line breaks.
-2. Server validate dữ liệu theo domain.
-3. XML writer tạo UTF-8 XML 1.0 bytes.
-4. Bên nhận parse bằng **secure XML parser settings**.
-5. Data values giữ nguyên nghĩa.
-6. Schema validation pass với đúng element/attribute names.
-7. Không xuất hiện element/attribute ngoài schema vì user input.
-8. Không tự fetch external resources khi parse.
-9. Authorization và business action chỉ dùng đúng dữ liệu được phép.
-10. Memory/time/size budgets được áp dụng.
+1. Client sends data with `&`, `<`, quotes, Unicode, and line breaks.
+2. Server validates domain constraints.
+3. XML writer emits UTF-8 XML 1.0 bytes.
+4. Receiver parses using **secure XML parser settings**.
+5. Data values preserve their exact meaning.
+6. Schema validation passes with expected element/attribute names.
+7. No out-of-schema elements/attributes arise from user input.
+8. No external resources are fetched automatically during parsing.
+9. Authorization and business actions operate solely on permitted data.
+10. Memory/time/size budgets are enforced.
 
-### 30.2. Test parser behavior theo version
+### 30.2. Test Parser Behavior per Version
 
-Không dựa vào một assertion “có `&amp;` trong source” rồi cho rằng mọi thứ đúng. Writer có thể chọn numeric character reference hoặc escaping tương đương. **Parse rồi so sánh logical values** thường mạnh hơn so sánh XML byte-for-byte.
+Never rely on asserting "contains `&amp;` in source" as complete proof. Writers may choose numeric character references or equivalent escaping. **Parsing and comparing logical values** is far stronger than byte-for-byte XML comparison.
 
-Ngoại lệ: nếu protocol **ký số, canonicalize hoặc yêu cầu byte stability**, cần test về exact bytes/canonicalization theo profile đã chỉ định.
+Exception: when the protocol **signs, canonicalizes, or requires byte stability**, test exact bytes/canonicalization per the specified profile.
 
-### 30.3. Test các kích thước bất thường
+### 30.3. Test Unusual Sizes
 
-- Text vài kilobytes và tới max size.
-- Attribute values dài theo giới hạn.
-- Nhiều elements/lists.
-- XML nesting sâu.
-- Input Unicode nhiều code points.
-- Tệp source hoặc compressed message lớn.
-- Dữ liệu lặp lại nhiều lần.
-- Errors/rollback khi writer bị ngắt giữa chừng.
+- Text of several kilobytes up to the max size.
+- Attribute values up to their length limits.
+- High element/list counts.
+- Deep XML nesting.
+- Inputs with many Unicode code points.
+- Large source files or compressed messages.
+- Heavily repeated data.
+- Errors/rollbacks when the writer is interrupted mid-stream.
 
-Tránh xây toàn bộ output vào memory nếu business cần streaming và lượng dữ liệu có thể lớn.
+Avoid buffering entire outputs in memory when business volume requires streaming.
 
-## 31. Ma trận kiểm thử XML encoder
+## 31. XML Encoder Test Matrix
 
-| Input/tình huống | XML context | Kỳ vọng |
-| --- | --- | --- |
-| `Tom & Jerry` | Text | XML well-formed, round-trip nguyên nghĩa |
-| `5 < 10` | Text | `<` không trở thành markup |
-| `A > B` | Text | Hợp lệ, giữ nguyên logic |
-| `]]>` | Text | Không xuất raw delimiter bất hợp lệ |
-| `Alice "VIP"` | Attribute double-quoted | Quote không đóng attribute |
-| `Bob 'VIP'` | Attribute single-quoted | Quote được xử lý theo writer |
-| `&lt;tag&gt;` (literal text) | Text | Parse lại vẫn là literal spelling |
-| `&amp;` (literal text) | Text | Không bị hiểu thành entity dữ liệu |
-| CR/LF/tab | Attribute | Giữ đúng data hoặc từ chối theo contract |
-| `U+0000` | XML 1.0 | Từ chối |
-| Isolated surrogate | XML 1.0 | Từ chối |
-| `U+FFFE`/`U+FFFF` | XML 1.0 | Từ chối |
-| Emoji ngoài BMP | UTF-8 XML | Parse round-trip nếu hợp lệ |
-| Trên max length | Field limit | Từ chối trước serialize |
-| Invalid attribute name | XML structure | Tên do server chọn, không cho raw user name |
-| Dynamic element name | XML structure | Allowlist business-to-tag |
-| User-controlled namespace | QName/namespace | Giới hạn theo protocol |
-| Data chứa `--` | Comment | Không đặt raw vào comment |
-| Data chứa `?>` | Processing instruction | Không đặt raw vào PI |
-| Data chứa `]]>` | CDATA | Writer split hoặc dùng text nodes |
-| User XML fragment | Structural markup | Không append raw; parse/validate nếu cần |
-| URL attribute không hợp policy | SVG/XML URL sink | URL policy độc lập |
-| XPath filter có quotes | XPath sink | Variable binding, không string concat |
-| XQuery expression dynamic | XQuery sink | Fixed query + variables |
-| XSLT stylesheet do user cung cấp | Transformation | Không tự chạy stylesheet ngoài policy |
-| DTD/external entity từ input | XML parse | Secure parser chặn/giới hạn |
-| XSD `schemaLocation` ngoài | Schema validation | Không tự tải resource ngoài |
-| XML signed node duplication | Signature | Verify referenced node và dùng đúng node |
-| XML response charset mismatch | HTTP/bytes | Đồng nhất declaration và bytes |
-| Headers chứa newline | HTTP header | HTTP serializer/policy riêng |
-| Feed content render sang HTML | HTML sink | DOM text/HTML encoding riêng |
-| Dùng raw XML literal chứa untrusted text | Code review | Thay bằng XML writer |
-| Writer được gọi sau pre-escape | Double encoding | Dùng raw data model |
-| Large XML document | Availability | Streaming/size/depth quota |
-| Two-tenant XML data | Authorization | Không lộ data tenant khác |
-| Thay XML library version | Regression | Chạy lại unit + integration tests |
+| Input / Scenario | XML Context | Expected Result |
+|---|---|---|
+| `Tom & Jerry` | Text | Well-formed XML, exact logical round-trip |
+| `5 < 10` | Text | `<` does not become markup |
+| `A > B` | Text | Valid, preserves logic |
+| `]]>` | Text | No invalid raw delimiter emitted |
+| `Alice "VIP"` | Double-quoted attribute | Quotes do not close attribute |
+| `Bob 'VIP'` | Single-quoted attribute | Quotes handled by writer |
+| `&lt;tag&gt;` (literal text) | Text | Parses back as literal spelling |
+| `&amp;` (literal text) | Text | Not treated as a data entity |
+| CR/LF/tab | Attribute | Preserved or rejected per contract |
+| `U+0000` | XML 1.0 | Rejected |
+| Isolated surrogate | XML 1.0 | Rejected |
+| `U+FFFE`/`U+FFFF` | XML 1.0 | Rejected |
+| Non-BMP emoji | UTF-8 XML | Parses round-trip cleanly if valid |
+| Over max length | Field limit | Rejected before serialization |
+| Invalid attribute name | XML structure | Server-chosen names; no raw user names |
+| Dynamic element name | XML structure | Business-to-tag allowlist |
+| User-controlled namespace | QName/namespace | Restricted per protocol |
+| Data containing `--` | Comment | Never placed raw inside comments |
+| Data containing `?>` | Processing instruction | Never placed raw inside PIs |
+| Data containing `]]>` | CDATA | Writer splits or uses text nodes |
+| User XML fragment | Structural markup | Never appended raw; parse/validate if allowed |
+| Off-policy URL attribute | SVG/XML URL sink | Independent URL policy |
+| XPath filter with quotes | XPath sink | Variable binding, no string concatenation |
+| Dynamic XQuery expression | XQuery sink | Fixed query + variables |
+| User-supplied XSLT stylesheet | Transformation | Never execute off-policy stylesheets |
+| DTD/external entity in input | XML parse | Secure parser blocks/restricts |
+| External XSD `schemaLocation` | Schema validation | Never fetches external resources |
+| Duplicated XML signed node | Signature | Verify referenced node and bind exact node |
+| XML response charset mismatch | HTTP/bytes | Declaration and bytes match |
+| Headers containing newlines | HTTP header | Separate HTTP serializer/policy |
+| Feed content rendered to HTML | HTML sink | Separate DOM text/HTML encoding |
+| Raw XML literal with untrusted text | Code review | Replace with XML writer |
+| Writer called after pre-escape | Double encoding | Pass raw data model |
+| Large XML document | Availability | Streaming/size/depth quotas |
+| Two-tenant XML data | Authorization | Never leak cross-tenant data |
+| XML library version upgrade | Regression | Rerun unit + integration tests |
 
-**Một kiểm thử tốt phải có positive và negative**: dữ liệu có ký tự `<` hoặc `&` được chấp nhận như text hợp lệ, còn những code points bất hợp lệ và cấu trúc không được phép phải bị từ chối.
+**A good test suite includes both positive and negative cases**: data containing `<` or `&` is accepted as valid text, while illegal code points and disallowed structures are rejected.
 
-## 32. Anti-pattern và thay thế
+## 32. Anti-Patterns and Replacements
 
-| Anti-pattern | Vì sao sai? | Cách làm phù hợp |
-| --- | --- | --- |
-| `"<name>" + user + "</name>"` | User thay đổi XML markup | Text node/writer |
-| `"<item id=\"" + user + "\">"` | Quote phá attribute | Attribute writer |
-| XML escape một lần rồi dùng cho mọi nơi | Contexts khác nhau | Encoder theo sink |
-| Dùng HTML escape cho mọi XML values | HTML entities/semantics khác XML | XML writer/serializer |
-| Lưu `&amp;` vào DB như data gốc | Dễ double encoding | Lưu logical text |
-| Giữ nguyên entity-looking strings | Thay đổi meaning của user text | Writer escape literal ampersand |
-| Chặn mọi `<` trong tên người | Làm mất data hợp lệ | XML text encoding |
-| Đổi `U+0000` thành `&#0;` | XML 1.0 vẫn cấm | Reject hoặc business transform rõ |
-| Đưa input vào CDATA bằng concat | `]]>` đóng section | Text node hoặc CDATA writer đã test |
-| Đưa user text vào XML comment | `--` vi phạm grammar | Tránh, hoặc validate chuyên biệt |
-| Dùng XML escape cho XPath filter | XPath syntax khác XML | XPath variables |
-| Dùng XML escape để chống XXE | XXE là parser configuration | Secure XML parser |
-| Dùng XML escape để chống XSLT injection | Stylesheet là chương trình | Trusted XSLT + sandbox |
-| XML-encode URL nhưng không kiểm tra scheme | URL behavior vẫn nguy hiểm | URL validation + egress |
-| Dynamic tag/namespace từ raw input | XML names không là text | Allowlist schema nodes |
-| Tự tin XML parse được là dữ liệu đúng quyền | Well-formedness khác authz | Principal/resource checks |
-| XML signature verify rồi lấy node khác | Signature wrapping confusion | Bind verified node to business action |
-| Tắt tất cả escaping để giữ HTML | Markup injection | Structured allowlist hoặc text |
-| Không giới hạn output size | Memory/CPU/network pressure | Streaming/quotas |
-| So khớp từng byte XML source | Serializer có thể chọn encoding tương đương | Round-trip parsed values, trừ signed protocol |
-| Log raw XML chứa PII | Lộ dữ liệu | Structured redacted logs |
+| Anti-Pattern | Why It Is Wrong | Better Practice |
+|---|---|---|
+| `"<name>" + user + "</name>"` | User alters XML markup | Text node/writer |
+| `"<item id=\"" + user + "\">"` | Quotes break attribute | Attribute writer |
+| XML-escape once and reuse everywhere | Contexts differ | Encode per sink |
+| HTML-escape for all XML values | HTML entities/semantics differ from XML | XML writer/serializer |
+| Store `&amp;` in DB as canonical data | Causes double encoding | Store logical text |
+| Preserve entity-looking strings raw | Alters user's literal text | Writer escapes literal ampersands |
+| Ban `<` in personal names | Corrupts legitimate data | XML text encoding |
+| Convert `U+0000` to `&#0;` | Still forbidden in XML 1.0 | Reject or explicit business transform |
+| Concatenate input into CDATA | `]]>` terminates section | Text node or tested CDATA writer |
+| Put user text into XML comments | `--` violates grammar | Avoid, or dedicated validation |
+| XML-escape XPath filters | XPath syntax differs from XML | XPath variables |
+| XML-escape to prevent XXE | XXE is parser configuration | Secure XML parser |
+| XML-escape to prevent XSLT injection | Stylesheets are programs | Trusted XSLT + sandbox |
+| XML-encode URLs without scheme checks | URL behavior stays dangerous | URL validation + egress controls |
+| Dynamic tags/namespaces from raw input | XML names are not text | Allowlist schema nodes |
+| Assume valid XML implies authorized data | Well-formedness differs from authz | Principal/resource checks |
+| Verify XML signature then read another node | Signature wrapping confusion | Bind verified node to business action |
+| Disable all escaping to keep HTML | Markup injection | Structured allowlist or text |
+| Unbounded output size | Memory/CPU/network pressure | Streaming/quotas |
+| Byte-for-byte comparison on XML source | Serializers choose equivalent escapes | Round-trip parsed values, except signed protocols |
+| Log raw XML containing PII | Data exposure | Structured redacted logs |
 
-## 33. Tình huống thực tế: xuất đơn hàng sang hệ thống đối tác
+## 33. Practical Scenario: Exporting Orders to a Partner System
 
-Một nền tảng xuất đơn hàng dưới dạng XML:
+A platform exports orders in XML format:
 
 ```xml
 <order id="O-42">
@@ -1372,12 +1372,12 @@ Một nền tảng xuất đơn hàng dưới dạng XML:
 </order>
 ```
 
-Các trường `id`, `name`, `note` có thể đến từ database hoặc API. Một số trường có text chứa dấu câu, ký tự Unicode, quote, ampersand và line break.
+`id`, `name`, and `note` may come from a database or API. Fields can contain punctuation, Unicode, quotes, ampersands, and line breaks.
 
-### 33.1. Thiết kế ban đầu không an toàn
+### 33.1. Unsafe Initial Design
 
 ```python
-# KHÔNG NÊN: raw values được nối vào XML source.
+# AVOID: raw values concatenated into XML source.
 def export_order(order):
     return (
         '<order id="' + order["id"] + '">'
@@ -1387,19 +1387,19 @@ def export_order(order):
     )
 ```
 
-Các vấn đề:
-1. Quote trong ID có thể phá attribute.
-2. Ampersand làm XML malformed.
-3. Dấu `<` trong tên hoặc note có thể trở thành markup.
-4. `]]>` có thể tạo invalid character data.
-5. NUL/invalid XML code points vẫn còn.
-6. Không có XML schema/domain checks.
-7. Không có authorization đối với order/tenant.
-8. Mã truyền qua SOAP/RSS/HTTP có thể bị diễn giải sai charset.
-9. Một phần dữ liệu có thể đã được XML-escaped từ trước rồi bị double-encoded.
-10. Không giới hạn output bytes và batch size.
+Problems:
+1. Quotes in `id` break the attribute.
+2. Ampersands produce malformed XML.
+3. `<` in `name` or `note` can become markup.
+4. `]]>` can produce invalid character data.
+5. NUL/invalid XML code points remain unhandled.
+6. No XML schema or domain checks.
+7. No authorization checks on the order/tenant.
+8. Transmission over SOAP/RSS/HTTP may suffer charset mismatches.
+9. Pre-XML-escaped values could be double-encoded.
+10. No limits on output bytes or batch size.
 
-### 33.2. Thiết kế đề xuất
+### 33.2. Proposed Design
 
 ```python
 from xml.etree import ElementTree as ET
@@ -1409,10 +1409,10 @@ def export_order_xml(order: dict) -> bytes:
     customer_name = require_xml10_text(order["name"])
     note = require_xml10_text(order["note"])
 
-    # Domain validation khác chạy ở business layer:
-    # - order_id hợp lệ/đã được cấp quyền export
-    # - đúng tenant và đối tác nhận
-    # - giới hạn số orders và data fields
+    # Other domain validation runs at the business layer:
+    # - order_id is valid / authorized for export
+    # - correct tenant and receiving partner
+    # - bounds on order count and data fields
 
     root = ET.Element("order")
     root.set("id", order_id)
@@ -1428,14 +1428,14 @@ def export_order_xml(order: dict) -> bytes:
     )
 ```
 
-**Dữ liệu chỉ được đặt vào values**; mọi element/attribute names do code xác định.
+**Data enters values only**; all element and attribute names are chosen by code.
 
-### 33.3. Security layers của export pipeline
+### 33.3. Security Layers of the Export Pipeline
 
 ```mermaid
 flowchart TD
-    A["Request export orderId"] --> B["Authn + quyền export của tenant"]
-    B --> C["Load order bằng query tham số hóa"]
+    A["Request export orderId"] --> B["Authn + tenant export permission"]
+    B --> C["Load order via parameterized query"]
     C --> D["Select allowed fields + schema validation"]
     D --> E["Validate Unicode/XML 1.0 characters"]
     E --> F["XML serializer (text/attribute)"]
@@ -1443,117 +1443,115 @@ flowchart TD
     G --> H["Partner integration / secure parser"]
     I["Batch/result/time limits"] --> C
     J["No raw XML concatenation"] --- F
-    K["Logs redacted + correlation ID"] --- H
+    K["Redacted logs + correlation ID"] --- H
 ```
 
-### 33.4. Những điểm vẫn phải bảo vệ dù XML encode đúng
+### 33.4. Protections Still Required Even with Correct XML Encoding
 
-- Request export không được lấy đơn hàng tenant khác.
-- Bảng order được đọc qua query parameters.
-- Các file/tài liệu đính kèm có ACL riêng.
-- Partner endpoint không được user chọn arbitrary URL nếu service sẽ fetch.
-- Nếu có XML signatures, ký đúng node và verify đúng reference.
-- Nếu đối tác parse với DTD/external references, họ vẫn cần secure parser.
-- Batch lớn phải stream/giới hạn bytes.
-- Nếu XML chứa dữ liệu sau này hiển thị HTML, frontend phải encode đúng HTML context.
+- Export requests must never pull orders belonging to another tenant.
+- The `order` table is queried with bound parameters.
+- Attached files/documents enforce their own ACLs.
+- Partner endpoints cannot be arbitrarily chosen by users if the service fetches them.
+- If XML signatures are used, sign the exact node and verify the exact reference.
+- If partners parse with DTDs/external references, they still need a secure parser.
+- Large batches must stream and cap bytes.
+- If the XML carries data later rendered into HTML, the frontend must encode for the HTML context.
 
-### 33.5. Bộ kiểm thử tối thiểu
+### 33.5. Minimum Test Suite
 
-1. Positive test với tên thường.
-2. Tên có `&`, `<`, `>` và quote được giữ nguyên sau parse.
-3. Note chứa `]]>` không làm tạo markup.
-4. Invalid XML chars bị từ chối trước serialize.
-5. Thuộc tính ID có newline được giữ đúng hoặc từ chối theo policy.
-6. Output chỉ có các elements/attributes trong schema.
-7. Order của tenant khác không được export.
-8. Mã UTF-8 và declaration nhất quán.
-9. Đối tác parse và schema-validate thành công trong staging.
-10. File lớn/batch lớn bị giới hạn.
-11. Không log raw PII và external URLs do user kiểm soát.
-12. Regression sau khi thay XML writer/parser library.
+1. Positive test with ordinary names.
+2. Names with `&`, `<`, `>`, and quotes preserved after parsing.
+3. Notes containing `]]>` do not create markup.
+4. Invalid XML chars rejected prior to serialization.
+5. ID attributes with newlines preserved or rejected per policy.
+6. Output contains only schema-defined elements/attributes.
+7. Orders belonging to another tenant cannot be exported.
+8. UTF-8 bytes and XML declaration match.
+9. Partner successfully parses and schema-validates in staging.
+10. Oversized files/batches are bounded.
+11. Raw PII and user-controlled external URLs are kept out of logs.
+12. Regression tests run after changing XML writer/parser libraries.
 
-## 34. Checklist code review: XML encoder
+## 34. Code Review Checklist: XML Encoder
 
-1. **Source:** input đến từ HTTP, DB, queue, file, SOAP, webhook hay XML fragment?
-2. **Sink:** dữ liệu được đặt vào element text, attribute, CDATA, comment, PI, tag name hay XPath/XQuery?
-3. **Writer:** có dùng DOM/serializer/streaming XML writer thay vì string concatenation?
-4. **Element names:** được code cố định hoặc allowlist business names?
-5. **Attributes:** dùng attribute writer, không tự nối quote?
-6. **Escaping:** ampersand, less-than và `]]>` được xử lý đúng?
-7. **XML character policy:** có reject invalid XML 1.0 code points?
-8. **XML version:** XML 1.0 hay 1.1, bên nhận có hỗ trợ không?
-9. **Charset:** UTF-8 bytes/declaration/HTTP charset nhất quán?
-10. **Whitespace:** CR/LF/tab trong attribute có round-trip đúng yêu cầu?
-11. **Data model:** có lưu logical value, không lưu pre-escaped fragments?
-12. **Double encoding:** có tránh pre-escape trước khi gọi writer?
-13. **Entities:** entity-looking text từ user có được coi là literal data?
-14. **CDATA:** có tránh raw interpolation và test `]]>`?
-15. **Comments/PI:** có tránh user-controlled delimiter data?
-16. **Namespaces:** URIs/prefixes có theo protocol allowlist?
-17. **XML fragments:** nếu cho phép, có secure parse và schema/sanitization riêng?
-18. **XPath/XQuery:** có variable binding và fixed queries?
-19. **XSLT:** stylesheet/extension functions/external resources được giới hạn?
-20. **XXE:** parser đầu vào có DTD/entity/external access policy?
-21. **XSD:** schemaLocation/imports có bị fetch ngoài chính sách?
-22. **XML Signature:** có dùng đúng signed node/ID unique/reference?
-23. **SVG/RSS:** có policy cho URL/HTML/active content ngoài XML encoding?
-24. **Authorization:** principal/action/resource/tenant được kiểm tra?
-25. **Downstream:** SQL/URL/path/HTML/shell có đúng encoder/builder riêng?
-26. **Limits:** XML bytes/depth/element count/attribute length/time?
-27. **Tests:** có parse round-trip cho text + attribute + Unicode?
-28. **Negative tests:** invalid characters, malformed sources, CDATA/comment/PI?
-29. **Cross-language:** parser đối tác có tương thích với serializer?
-30. **Operations:** logging redaction, tracing, rate quotas và incident handling?
+1. **Source:** Does input arrive from HTTP, DB, queue, file, SOAP, webhook, or XML fragment?
+2. **Sink:** Is data placed in element text, an attribute, CDATA, a comment, a PI, a tag name, or XPath/XQuery?
+3. **Writer:** Is a DOM/serializer/streaming XML writer used instead of string concatenation?
+4. **Element names:** Are they fixed in code or mapped via a business allowlist?
+5. **Attributes:** Is an attribute writer used rather than manual quote concatenation?
+6. **Escaping:** Are ampersands, less-than, and `]]>` handled accurately?
+7. **XML character policy:** Are illegal XML 1.0 code points rejected?
+8. **XML version:** Is XML 1.0 or 1.1 used, and does the receiver support it?
+9. **Charset:** Are UTF-8 bytes, XML declaration, and HTTP charset consistent?
+10. **Whitespace:** Do CR/LF/tabs in attributes round-trip as required?
+11. **Data model:** Are logical values stored rather than pre-escaped fragments?
+12. **Double encoding:** Is pre-escaping avoided before calling the writer?
+13. **Entities:** Is entity-looking user text treated as literal data?
+14. **CDATA:** Is raw interpolation avoided and `]]>` tested?
+15. **Comments/PIs:** Are user-controlled delimiter strings kept out?
+16. **Namespaces:** Do URIs/prefixes adhere to the protocol allowlist?
+17. **XML fragments:** If allowed, is secure parsing plus dedicated schema/sanitization enforced?
+18. **XPath/XQuery:** Are variable binding and fixed queries used?
+19. **XSLT:** Are stylesheets, extension functions, and external resources restricted?
+20. **XXE:** Does the input parser enforce DTD/entity/external-access policies?
+21. **XSD:** Is external fetching of `schemaLocation`/imports blocked?
+22. **XML Signature:** Are exact signed nodes, unique IDs, and references verified?
+23. **SVG/RSS:** Are URL/HTML/active-content policies enforced beyond XML encoding?
+24. **Authorization:** Are principal/action/resource/tenant checks enforced?
+25. **Downstream:** Do SQL/URL/path/HTML/shell sinks use their own encoders/builders?
+26. **Limits:** Are XML bytes, depth, element count, attribute length, and time bounded?
+27. **Tests:** Are there parse round-trip tests for text + attributes + Unicode?
+28. **Negative tests:** Are invalid characters, malformed sources, and CDATA/comment/PI cases tested?
+29. **Cross-language:** Is the partner parser verified compatible with the serializer?
+30. **Operations:** Are log redaction, tracing, rate quotas, and incident handling in place?
 
-**Một XML output chỉ đúng về cú pháp chưa chắc đúng về bảo mật.** Reviewer cần biết ai kiểm soát node names, writer nào escape data, XML parser phía nhận xử lý features gì, và dữ liệu được dùng vào hành động nào.
+**Syntactically valid XML output is not automatically secure output.** Reviewers must verify who controls node names, which writer escapes data, which features the receiving parser enables, and what actions consume the data.
 
-## 35. Câu hỏi tự đánh giá
+## 35. Self-Assessment Questions
 
-1. XML encoder khác UTF-8 character encoding như thế nào?
-2. Vì sao `&` phải escape trong XML text?
-3. Dấu `<` trong tên sản phẩm phải được xử lý thế nào?
-4. Vì sao `>` có thể xuất hiện trực tiếp trong text nhưng `]]>` bị cấm nguyên văn?
-5. XML có năm predefined entities nào?
-6. Khi dùng attribute bao bằng `"`, ký tự nào cần escape riêng?
-7. Attribute whitespace normalization có thể gây khác biệt gì?
-8. Vì sao XML attribute chứa newline cần test round-trip?
-9. `&#x0;` có làm U+0000 hợp lệ trong XML 1.0 không?
-10. Những Unicode code point classes nào XML 1.0 không cho phép?
-11. `ElementTree` giúp gì so với string concatenation?
-12. `xml.sax.saxutils.escape` khác `quoteattr` ra sao?
-13. `writeCharacters` trong StAX khác `writeRaw` thế nào?
-14. `XmlWriter.WriteString` trong .NET dùng ở context nào?
-15. `XMLSerializer` làm gì trong Browser DOM?
-16. Struct tags của Go `encoding/xml` nên đến từ đâu?
-17. Vì sao không cho user tự chọn element/attribute names?
-18. CDATA có phải loại dữ liệu không bao giờ cần validation không?
-19. Tại sao `]]>` quan trọng với CDATA?
-20. Comment và processing instruction có delimiter riêng nào?
-21. Khi user nhập literal `&amp;`, round-trip mong đợi là gì?
-22. Vì sao pre-escape trước XML writer dễ gây double encoding?
-23. XML encoding có sửa XPath injection không? Giải pháp đúng là gì?
-24. XSLT có thể thực hiện logic ngoài việc “hiển thị dữ liệu” không?
-25. XML writer có tự vô hiệu hóa XXE của parser khác không?
-26. XSD validation và authorization giải quyết những câu hỏi khác nhau thế nào?
-27. Vì sao C14N khác XML escaping?
-28. XML signature wrapping liên quan chọn node nào?
-29. Một URL đã XML-escape có an toàn cho backend fetch không?
-30. Khi output SVG được hiển thị trong browser, còn cần chính sách nào?
-31. Vì sao HTTP Content-Type/charset phải khớp với bytes thật?
-32. Một XML document well-formed có thể vẫn làm lộ dữ liệu tenant khác không?
-33. Khi kiểm thử, vì sao parse round-trip mạnh hơn so sánh chuỗi XML source?
-34. Nếu service Python xuất XML cho Java đọc, test nào cần chạy?
-35. Phương pháp nào giúp không phải viết XML escape logic cho từng trường?
-36. Điểm nào cần kiểm tra khi thay XML writer/parsing library hoặc XML version?
+1. How does an XML encoder differ from UTF-8 character encoding?
+2. Why must `&` be escaped inside XML text?
+3. How should `<` inside a product name be handled?
+4. Why can `>` appear directly in text while `]]>` is forbidden literally?
+5. What are the five predefined entities in XML?
+6. When using a `"`-delimited attribute, which character needs special escaping?
+7. What difference can attribute whitespace normalization cause?
+8. Why do XML attributes containing newlines require round-trip tests?
+9. Does `&#x0;` make U+0000 valid in XML 1.0?
+10. Which Unicode code point classes are disallowed by XML 1.0?
+11. How does `ElementTree` improve on string concatenation?
+12. How does `xml.sax.saxutils.escape` differ from `quoteattr`?
+13. How does `writeCharacters` in StAX differ from `writeRaw`?
+14. In which context is `XmlWriter.WriteString` in .NET used?
+15. What does `XMLSerializer` do in Browser DOM?
+16. Where should struct tags in Go `encoding/xml` come from?
+17. Why should users not choose element/attribute names freely?
+18. Is CDATA a data context that never requires validation?
+19. Why does `]]>` matter for CDATA?
+20. Which delimiters apply specifically to comments and processing instructions?
+21. When a user enters literal `&amp;`, what is the expected round-trip result?
+22. Why does pre-escaping before an XML writer easily cause double encoding?
+23. Does XML encoding fix XPath injection? What is the right solution?
+24. Can XSLT execute logic beyond merely "displaying data"?
+25. Does an XML writer automatically disable XXE in another parser?
+26. How do XSD validation and authorization answer different questions?
+27. Why does C14N differ from XML escaping?
+28. Which node-selection mistake causes XML signature wrapping?
+29. Is an XML-escaped URL safe for a backend fetch?
+30. When SVG output is rendered in a browser, what additional policies are needed?
+31. Why must HTTP `Content-Type`/charset match actual bytes?
+32. Can a well-formed XML document still leak another tenant's data?
+33. When testing, why are parse round-trips stronger than comparing XML source strings?
+34. If a Python service emits XML consumed by Java, what tests must run?
+35. What approach avoids writing XML escaping logic per field?
+36. What should be re-checked after upgrading an XML writer/parser library or XML version?
 
-## 36. Tổng kết
+## 36. Summary
 
-**XML encoder** giữ **dữ liệu chưa tin cậy là dữ liệu** khi tạo XML, thay vì để ký tự như `&`, `<`, dấu quote hoặc `]]>` đổi cấu trúc của tài liệu. Điều quan trọng nhất là **đúng ngữ cảnh**: element text, attribute, CDATA, comment, PI và XML names đều có quy tắc riêng. Thay vì ghép source strings, hãy dùng **XML serializer/DOM/streaming writer** như Python `ElementTree`, Java `XMLStreamWriter`, .NET `XmlWriter`, Browser DOM `XMLSerializer` hoặc Go `encoding/xml`.
+An **XML encoder** keeps **untrusted data as data** when generating XML, preventing characters such as `&`, `<`, quotes, or `]]>` from altering document structure. The key rule is **context**: element text, attributes, CDATA, comments, PIs, and XML names each follow distinct rules. Rather than concatenating source strings, use an **XML serializer/DOM/streaming writer** such as Python `ElementTree`, Java `XMLStreamWriter`, .NET `XmlWriter`, Browser DOM `XMLSerializer`, or Go `encoding/xml`.
 
-XML encoding không sửa mọi vấn đề dữ liệu. Phải kiểm tra **XML 1.0 valid characters**, giới hạn độ dài/depth, giữ logical values trước khi serialize, và test parse round-trip, đặc biệt với ampersand, quote, CR/LF, Unicode và literal entity-looking strings. Nếu một giá trị đi tiếp vào XPath, XQuery, SQL, HTML, URL hoặc shell, **phải dùng variable binding, output encoding hay API phù hợp với parser tiếp theo**. XML parser nhận untrusted documents còn cần bảo vệ XXE, entity expansion, XInclude, schema import và các giới hạn tài nguyên.
+XML encoding does not solve every data problem. Enforce **XML 1.0 valid character checks**, length/depth limits, canonical logical values prior to serialization, and parse round-trip tests—especially for ampersands, quotes, CR/LF, Unicode, and literal entity-looking strings. If a value continues into XPath, XQuery, SQL, HTML, URLs, or shells, **apply variable binding, output encoding, or APIs tailored to the next parser**. XML parsers ingesting untrusted documents also require defenses against XXE, entity expansion, XInclude, schema imports, and resource exhaustion.
 
-Cuối cùng, **well-formed XML không tự chứng minh authorization, nguồn gốc dữ liệu hay chữ ký số**. Với SOAP, SAML, SVG, RSS và XML signatures, hãy bảo vệ cả schema, namespace, node identity, signed references, URL behaviors và principal/action/resource permissions.
+Finally, **well-formed XML does not prove authorization, data provenance, or digital signature validity**. Across SOAP, SAML, SVG, RSS, and XML signatures, protect schema, namespaces, node identity, signed references, URL behaviors, and principal/action/resource permissions.
 
-**Câu hỏi code review cốt lõi:** “Giá trị người dùng được đưa qua **XML writer trong đúng context**, hay đang bị ghép thành **XML source**; XML parser và business consumer phía sau còn những ranh giới **quyền, syntax và tài nguyên** nào cần bảo vệ?”
-
-
+**Core code review question:** "Is the user value passed through an **XML writer in the right context**, or concatenated into **XML source**; and which **authorization, syntax, and resource boundaries** remain at the downstream XML parser and business consumer?"

@@ -1,158 +1,158 @@
-# Dữ liệu tài chính
+# Financial Data
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Phân loại dữ liệu**, dữ liệu tài chính cần được đánh giá theo cả khả năng làm lộ thông tin và khả năng gây sai lệch tài sản, nghĩa vụ thanh toán hoặc quyết định kinh doanh. Một số dư bị sửa có thể gây hậu quả nghiêm trọng dù không ai đọc trộm dữ liệu. Một lệnh thanh toán bị xử lý lặp có thể làm mất tiền dù đường truyền đã được mã hóa.
+In the **Data Classification** chapter, financial data must be evaluated for both information disclosure potential and the potential to cause discrepancies in assets, payment obligations, or business decisions. A tampered balance can cause severe consequences even if no one steals data by reading it. A duplicated payment instruction can lose money even when the transport channel is encrypted.
 
-Bài học tập trung vào thiết kế yêu cầu bảo mật: nhận diện dữ liệu tài chính, đánh giá rủi ro, xác định ranh giới kiến trúc và viết yêu cầu cụ thể, đo được, có thể kiểm chứng trong vòng đời phát triển. Sau bài học, người học có thể:
+This lesson focuses on security requirements design: identifying financial data, assessing risks, defining architectural boundaries, and writing concrete, measurable, verifiable requirements across the development lifecycle. After this lesson, learners can:
 
-- Phân biệt các nhóm dữ liệu tài chính và tài sản liên quan.
-- Phân loại theo bí mật, toàn vẹn, sẵn sàng và tác động nghiệp vụ.
-- Đặc tả kiểm soát xác thực, phân quyền, xử lý giao dịch, bảo vệ dữ liệu, logging và phục hồi.
-- Liên kết yêu cầu với rủi ro, chủ sở hữu, thành phần thực thi và tiêu chí kiểm thử.
+- Distinguish categories of financial data and related assets.
+- Classify by confidentiality, integrity, availability, and business impact.
+- Specify controls for authentication, authorization, transaction processing, data protection, logging, and recovery.
+- Link requirements to risks, owners, enforcement components, and test criteria.
 
-## 1. Nhận diện đúng dữ liệu tài chính
+## 1. Identifying financial data properly
 
-### 1.1. Khái niệm và phạm vi
+### 1.1. Concept and scope
 
-**Dữ liệu tài chính** là thông tin phản ánh hoặc hỗ trợ xác lập giá trị, tài sản, nghĩa vụ, dòng tiền và hoạt động thanh toán của cá nhân hoặc tổ chức. Dữ liệu này có thể là bản ghi nghiệp vụ, tài liệu, thông điệp trao đổi, tập báo cáo hoặc thông tin phân tích.
+**Financial data** is information that reflects or supports establishing value, assets, obligations, cash flows, and payment activities of individuals or organizations. This data can take the form of business records, documents, exchanged messages, report sets, or analytical information.
 
-Các ví dụ thường gặp:
+Common examples:
 
-- Số dư tài khoản, hạn mức, khoản phải thu, khoản phải trả.
-- Lệnh chuyển tiền, giao dịch thanh toán, hoàn tiền và kết quả xử lý.
-- Hóa đơn, đơn giá, chiết khấu, hợp đồng và thông tin thanh toán.
-- Bảng lương, thưởng, khấu trừ và tài khoản nhận lương.
-- Doanh thu, chi phí, ngân sách, dự báo và kế hoạch tài chính.
-- Bút toán, sổ giao dịch, hồ sơ đối soát và bằng chứng phê duyệt.
-- Thông tin người thụ hưởng, tài khoản ngân hàng và mã tham chiếu giao dịch.
+- Account balances, limits, accounts receivable, accounts payable.
+- Transfer instructions, payment transactions, refunds, and processing results.
+- Invoices, unit prices, discounts, contracts, and payment details.
+- Payroll, bonuses, deductions, and salary receiving accounts.
+- Revenue, expenses, budgets, forecasts, and financial plans.
+- Journal entries, transaction ledgers, reconciliation records, and approval evidence.
+- Beneficiary information, bank accounts, and transaction reference IDs.
 
-Không phải mọi dữ liệu trong hệ thống tài chính đều có cùng tính chất. Mã tiền tệ công khai khác với số dư khách hàng; báo cáo đã được phép công bố khác với dự báo chưa công bố.
+Not all data in a financial system shares the same properties. Public currency codes differ from customer balances; approved public reports differ from unpublished forecasts.
 
-Một tập dữ liệu cũng có thể đồng thời là dữ liệu tài chính, dữ liệu cá nhân và dữ liệu kinh doanh nhạy cảm. Khi các nhãn chồng lấn, cần đáp ứng những yêu cầu áp dụng cho từng khía cạnh, thay vì chọn một nhãn để bỏ qua các khía cạnh còn lại.
+A dataset can also simultaneously be financial data, personal data, and sensitive business data. When labels overlap, satisfy the requirements applicable to every dimension rather than picking one label and ignoring the rest.
 
-### 1.2. Phân biệt dữ liệu nghiệp vụ với bí mật cấp quyền
+### 1.2. Distinguishing business data from privilege-granting secrets
 
-Số tài khoản và mã giao dịch thường là thông tin định danh hoặc tham chiếu. Chúng không nên được dùng như bằng chứng rằng người gọi có quyền truy cập hay yêu cầu chuyển tiền.
+Account numbers and transaction IDs are typically identifying or reference information. They should not be used as proof that a caller has permission to access data or request money transfers.
 
-Mật khẩu, token truy cập, khóa API, khóa ký và bí mật xác thực của kết nối thanh toán là nhóm tài sản liên quan nhưng có chức năng khác: chúng có thể cấp quyền đọc dữ liệu hoặc thực hiện hành động tài chính. Phải phân loại và bảo vệ riêng, đồng thời ghi rõ chúng cho phép tác động tới dữ liệu nào.
+Passwords, access tokens, API keys, signing keys, and payment-connection authentication secrets are a related asset group with a different function: they can grant permission to read data or execute financial actions. Classify and protect them separately, and state clearly which data they permit acting upon.
 
-Ví dụ, việc che số tài khoản trên giao diện không bù được một token quản trị có quyền xuất toàn bộ lịch sử giao dịch.
+For example, masking an account number in the UI does not compensate for an administrative token capable of exporting the entire transaction history.
 
-## 2. Các nhóm dữ liệu và tác động điển hình
+## 2. Data categories and typical impacts
 
-| Nhóm dữ liệu | Ví dụ | Rủi ro nổi bật |
+| Data category | Examples | Prominent risks |
 | --- | --- | --- |
-| Giá trị và trạng thái tài chính | Số dư, hạn mức, số tiền đã thanh toán | Thay đổi trái phép làm sai tài sản hoặc quyền chi tiêu |
-| Chỉ dẫn thanh toán | Số tiền, tiền tệ, người nhận, tài khoản đích | Đổi người nhận, tăng số tiền, gửi lặp hoặc gửi sai thời điểm |
-| Lịch sử giao dịch | Thời gian, nội dung, đối tác, kết quả | Lộ hoạt động cá nhân hoặc kinh doanh; sửa dấu vết để che gian lận |
-| Hồ sơ kế toán và đối soát | Bút toán, chênh lệch, chứng từ | Báo cáo sai, bỏ sót giao dịch, không giải thích được chênh lệch |
-| Tài chính nhân sự | Lương, thưởng, khấu trừ | Lộ thu nhập cá nhân; sửa tài khoản nhận lương |
-| Tài chính doanh nghiệp chưa công bố | Dự báo, ngân sách, kế hoạch mua bán | Lộ chiến lược hoặc thông tin có giá trị cạnh tranh |
-| Dữ liệu báo cáo đã công bố | Báo cáo được chủ sở hữu cho phép phát hành | Cần bảo vệ bản chính thức khỏi bị thay thế hoặc giả mạo |
-| Dữ liệu truy cập dịch vụ tài chính | Token, khóa kết nối, bí mật xác thực | Đọc hoặc thực hiện giao dịch trái phép trong phạm vi quyền |
+| Financial values and state | Balances, limits, paid amounts | Unauthorized modification alters assets or spending rights |
+| Payment instructions | Amount, currency, payee, destination account | Changing payee, inflating amount, duplicate or mistimed submission |
+| Transaction history | Timestamp, memo, counterparty, result | Exposure of personal or business activity; altering trails to conceal fraud |
+| Accounting and reconciliation records | Journal entries, discrepancies, vouchers | Wrong reports, missed transactions, unexplained variances |
+| Personnel finance | Salary, bonuses, deductions | Exposure of personal income; tampering with salary bank account |
+| Unpublished corporate finance | Forecasts, budgets, M&A plans | Exposure of strategy or competitively valuable information |
+| Published reporting data | Reports approved by owner for release | Must protect official version from replacement or spoofing |
+| Financial service access data | Tokens, connection keys, auth secrets | Unauthorized reads or transactions within granted scope |
 
-Thông tin thanh toán có thể chịu yêu cầu chuyên biệt tùy phương thức thanh toán, hợp đồng và khu vực áp dụng. Nhóm thiết kế phải xác định nghĩa vụ thực tế với đơn vị phụ trách tương ứng. Không mặc định một yêu cầu pháp lý, thời hạn lưu giữ hay tiêu chuẩn cụ thể áp dụng cho mọi tập dữ liệu tài chính.
+Payment information may carry specialized requirements depending on payment method, contracts, and applicable regions. Design teams must verify actual obligations with the responsible units. Do not assume a single legal requirement, retention period, or specific standard applies to all financial datasets.
 
-## 3. Phân loại theo bí mật, toàn vẹn và sẵn sàng
+## 3. Classifying by confidentiality, integrity, and availability
 
-### 3.1. Tính bí mật
+### 3.1. Confidentiality
 
-Đặt câu hỏi: nếu dữ liệu bị người không có quyền biết được, họ có thể suy ra hoặc khai thác điều gì?
+Ask: if unauthorized parties learn this data, what can they infer or exploit?
 
-- Lịch sử giao dịch có thể cho thấy thu nhập, thói quen, nhà cung cấp và quan hệ kinh doanh.
-- Bảng lương có thể bộc lộ thông tin nhạy cảm của từng nhân viên.
-- Dự báo doanh thu chưa công bố có thể ảnh hưởng chiến lược và đàm phán.
-- Tập giao dịch đủ lớn có thể hỗ trợ lừa đảo có chủ đích ngay cả khi từng bản ghi có vẻ ít nhạy cảm.
+- Transaction history can reveal income, habits, suppliers, and business relationships.
+- Payroll can expose sensitive details about individual employees.
+- Unpublished revenue forecasts can affect strategy and negotiations.
+- A sufficiently large transaction set can aid targeted fraud even if individual records seem low-sensitivity.
 
-Mã khách hàng thay cho tên chưa bảo đảm dữ liệu đã vô danh. Thời điểm, số tiền, nội dung chuyển khoản hoặc tập thuộc tính hiếm vẫn có thể giúp liên kết lại danh tính.
+Replacing names with customer IDs does not guarantee data is anonymous. Timestamps, amounts, transfer memos, or rare attribute combinations can still enable identity linking.
 
-### 3.2. Tính toàn vẹn
+### 3.2. Integrity
 
-Đặt câu hỏi: nếu dữ liệu bị sửa, thêm, xóa, tráo hoặc xử lý lặp, tài sản và quyết định nào bị ảnh hưởng?
+Ask: if data is modified, inserted, deleted, swapped, or processed repeatedly, which assets and decisions are affected?
 
-Với dữ liệu tài chính, toàn vẹn bao gồm cả:
+For financial data, integrity also encompasses:
 
-- Đúng số tiền và tiền tệ.
-- Đúng người trả, người nhận và tài khoản đích.
-- Đúng trạng thái và thứ tự chuyển trạng thái.
-- Đúng quan hệ giữa yêu cầu, phê duyệt, thực hiện và đối soát.
-- Không ghi nhận hoặc thực hiện lặp một hành động ngoài ý định nghiệp vụ.
-- Truy vết được các điều chỉnh hợp lệ.
+- Correct amount and currency.
+- Correct payer, payee, and destination account.
+- Correct state and state transition sequence.
+- Correct linkage among request, approval, execution, and reconciliation.
+- No unintended duplicate recording or execution of a business action.
+- Traceability of valid adjustments.
 
-Một bản ghi có cấu trúc hợp lệ vẫn có thể sai về nghiệp vụ. Ví dụ, số tiền dương và tài khoản đích tồn tại không chứng minh người dùng được phép trả khoản đó.
+A structurally valid record can still be invalid in business terms. For example, a positive amount and an existing destination account do not prove the user is permitted to pay that item.
 
-### 3.3. Tính sẵn sàng
+### 3.3. Availability
 
-Đặt câu hỏi: khi dữ liệu hoặc dịch vụ xử lý dữ liệu không sẵn sàng, điều gì bị trì hoãn và trong bao lâu có thể chấp nhận?
+Ask: when data or data-processing services are unavailable, what is delayed and for how long is acceptable?
 
-- Không đọc được số dư có thể ngăn người dùng ra quyết định hoặc thực hiện giao dịch.
-- Không xử lý được thanh toán có thể ảnh hưởng khách hàng và dòng tiền.
-- Không truy cập được dữ liệu đối soát có thể kéo dài thời gian phát hiện chênh lệch.
-- Không truy cập được báo cáo lịch sử có thể ít khẩn cấp hơn ngừng hệ thống thanh toán, tùy nghiệp vụ.
+- Inability to read balances can block users from making decisions or transactions.
+- Inability to process payments can impact customers and cash flow.
+- Inability to access reconciliation data can prolong variance detection.
+- Inability to access historical reports may be less urgent than a payment outage, depending on operations.
 
-Sẵn sàng không có nghĩa phải tiếp tục thanh toán khi không biết giao dịch trước đã thành công hay chưa. Trong trạng thái bất định, giữ giao dịch chờ xử lý và đối soát có thể phù hợp hơn việc tự gửi lại.
+Availability does not mean continuing payments when it is unknown whether a prior transaction succeeded. Under uncertain state, holding the transaction pending reconciliation may be preferable to automatically resending it.
 
-### 3.4. Ví dụ ma trận phân loại
+### 3.4. Example classification matrix
 
-| Tập dữ liệu | Bí mật | Toàn vẹn | Sẵn sàng | Căn cứ chính |
+| Dataset | Confidentiality | Integrity | Availability | Primary rationale |
 | --- | --- | --- | --- | --- |
-| Lệnh thanh toán đang chờ thực hiện | Cao | Rất cao theo thang nội bộ minh họa | Cao | Sai người nhận hoặc xử lý lặp có thể gây mất tiền |
-| Bảng lương chi tiết | Cao | Cao | Theo kỳ trả lương | Lộ thu nhập hoặc sửa người nhận ảnh hưởng nhân viên |
-| Sổ giao dịch dùng để xác lập nghĩa vụ | Cao theo phạm vi người đọc | Rất cao theo thang nội bộ minh họa | Cao | Sai lệch gây ảnh hưởng dây chuyền tới số dư và đối soát |
-| Dự báo tài chính chưa công bố | Cao | Cao | Theo thời hạn ra quyết định | Lộ hoặc sai dữ liệu làm ảnh hưởng kế hoạch kinh doanh |
-| Báo cáo được phép công bố | Giá trị công bố không cần giữ bí mật | Cao | Theo cam kết cung cấp | Cần bảo đảm người đọc nhận đúng bản chính thức |
+| Pending payment instructions | High | Very high per illustrative internal scale | High | Wrong payee or duplicate execution can cause monetary loss |
+| Detailed payroll | High | High | Per pay cycle | Income exposure or payee tampering affects employees |
+| Transaction ledger establishing obligations | High per reader scope | Very high per illustrative internal scale | High | Discrepancies cascade into balances and reconciliation |
+| Unpublished financial forecast | High | High | Per decision deadline | Exposure or inaccuracy disrupts business plans |
+| Approved public report | Published values need not be secret | High | Per delivery commitment | Must ensure readers receive the exact official version |
 
-Các nhãn trên là ví dụ học tập. Tổ chức cần có thang tác động và tiêu chí nhất quán, dựa trên mức thiệt hại, số đối tượng bị ảnh hưởng, khả năng sửa sai và thời gian phục hồi. Không suy mức phân loại chỉ từ tên bảng hoặc đuôi tệp.
+These labels are study examples. Organizations need a consistent impact scale and criteria based on damage magnitude, affected parties, correctability, and recovery time. Never infer classification solely from table names or file extensions.
 
-## 4. Phân loại theo ngữ cảnh và mức tổng hợp
+## 4. Classification by context and aggregation level
 
-### 4.1. Phân loại đến mức cần thực thi
+### 4.1. Classifying to the enforceable level
 
-Một bảng có thể chứa cả mã tham chiếu ít nhạy cảm và nội dung thanh toán nhạy cảm. Có thể cần phân loại ở nhiều mức:
+A table may contain both low-sensitivity reference IDs and sensitive payment details. Classification may be needed at several levels:
 
-- **Tập dữ liệu:** toàn bộ sổ giao dịch, bảng lương hoặc báo cáo.
-- **Bản ghi:** giao dịch của một khách hàng hoặc một đơn vị.
-- **Trường dữ liệu:** tài khoản đích, số tiền, nội dung, người phê duyệt.
-- **Đầu ra:** màn hình, API, tệp xuất và báo cáo tổng hợp.
-- **Hành động:** xem, sửa, phê duyệt, thực hiện, tải xuống hoặc chia sẻ.
+- **Dataset:** entire transaction ledger, payroll, or report set.
+- **Record:** transaction of one customer or entity.
+- **Data field:** destination account, amount, memo, approver.
+- **Output:** screen, API, export file, and aggregate report.
+- **Action:** view, edit, approve, execute, download, or share.
 
-Phân loại chi tiết có ích khi nó dẫn tới quy tắc thực thi rõ ràng. Nếu chưa có cơ chế tách trường an toàn, cần bảo vệ toàn bộ đối tượng theo mức phù hợp với trường nhạy cảm trong đó.
+Granular classification is useful when it leads to clear enforcement rules. Without safe field-separation mechanisms, protect the entire object at a level matching its sensitive fields.
 
-### 4.2. Tổng hợp và suy luận
+### 4.2. Aggregation and inference
 
-Một số tiền riêng lẻ có thể không nhận diện ai, nhưng chuỗi giao dịch theo thời gian có thể nhận diện một người hoặc phản ánh bí mật kinh doanh.
+A single amount may identify no one, yet a time series of transactions can identify a person or reflect business secrets.
 
-Báo cáo tổng hợp cũng không tự động an toàn. Một nhóm chỉ có một nhân viên có thể làm lộ thu nhập dù không hiển thị tên. Hai báo cáo có bộ lọc gần giống nhau có thể cho phép tính ra giá trị của một đối tượng bằng phép trừ.
+Aggregate reports are also not automatically safe. A group with only one employee can expose income even without displaying names. Two reports with nearly identical filters can allow deducing an individual value by subtraction.
 
-Yêu cầu bảo vệ báo cáo cần xác định:
+Report protection requirements must specify:
 
-- Ai được xem nhóm dữ liệu nào.
-- Những bộ lọc và chiều phân tích được phép.
-- Điều kiện che nhóm quá nhỏ hoặc hạn chế truy vấn.
-- Cách đánh giá khả năng liên kết và suy luận từ nhiều đầu ra.
+- Who may view which data groups.
+- Permitted filters and analytical dimensions.
+- Conditions for suppressing overly small groups or restricting queries.
+- How to assess linkability and inference across multiple outputs.
 
-Không nên chỉ dựa vào thao tác xóa tên rồi coi dữ liệu đã được phép chia sẻ rộng rãi.
+Do not rely solely on deleting names and assume data is safe to share broadly.
 
-## 5. Lập hồ sơ dữ liệu phục vụ yêu cầu bảo mật
+## 5. Profiling data for security requirements
 
-Một hồ sơ dữ liệu tài chính cần đủ để xác định phạm vi kiểm soát mà không đưa dữ liệu thật vào tài liệu thiết kế.
+A financial data record must be sufficient to scope controls without placing real data into design documentation.
 
-| Thông tin | Câu hỏi cần trả lời |
+| Field | Questions to answer |
 | --- | --- |
-| Tên và mục đích | Tập dữ liệu hỗ trợ nghiệp vụ gì? |
-| Chủ sở hữu | Ai quyết định mục đích, quyền truy cập và mức tác động? |
-| Chủ thể và phạm vi | Dữ liệu thuộc khách hàng, nhân viên, pháp nhân hay đơn vị nào? |
-| Trường nhạy cảm | Có số tiền, tài khoản đích, nội dung thanh toán, dữ liệu cá nhân không? |
-| Nguồn và nguồn có thẩm quyền | Dữ liệu đến từ đâu, bản nào xác lập trạng thái chính thức? |
-| Nhãn và lý do | Tác động bí mật, toàn vẹn, sẵn sàng là gì? |
-| Luồng và bản sao | Đi qua API, hàng đợi, kho dữ liệu, báo cáo và bản sao lưu nào? |
-| Quyền và hành động | Ai được xem, sửa, phê duyệt, thực hiện và xuất? |
-| Lưu giữ và xử lý cuối đời | Giữ vì mục đích gì, khi nào đánh giá, xóa hoặc chuyển lưu trữ? |
-| Phục hồi và đối soát | Phục hồi trạng thái nhất quán như thế nào, ai xử lý chênh lệch? |
-| Rủi ro và bằng chứng | Yêu cầu nào xử lý rủi ro nào, kiểm chứng ở đâu? |
+| Name and purpose | What business workflow does the dataset support? |
+| Owner | Who decides purpose, access rights, and impact level? |
+| Subjects and scope | Which customers, employees, legal entities, or units does data belong to? |
+| Sensitive fields | Are there amounts, destination accounts, payment details, or personal data? |
+| Source and authoritative source | Where does data originate, and which record establishes official state? |
+| Labels and rationale | What are confidentiality, integrity, and availability impacts? |
+| Flows and copies | Which APIs, queues, data stores, reports, and backups does it traverse? |
+| Permissions and actions | Who may view, edit, approve, execute, and export? |
+| Retention and end-of-life | Why is it kept, and when is it reviewed, deleted, or archived? |
+| Recovery and reconciliation | How is consistent state recovered, and who handles discrepancies? |
+| Risks and evidence | Which requirements mitigate which risks, and where is verification? |
 
-Ví dụ hồ sơ rút gọn:
+Abbreviated example record:
 
 ```yaml
 dataAssetId: payment-instructions-production
@@ -183,407 +183,407 @@ riskReferences:
   - R-FIN-03
 ```
 
-Đây là mẫu mô tả, không phải cấu hình của một sản phẩm. Tham chiếu chính sách lưu giữ phải được giải quyết thành quy tắc thực tế trước triển khai, thay vì để thành một tên không có người chịu trách nhiệm.
+This is a descriptive template, not a product configuration. Retention policy references must resolve to concrete rules before implementation, rather than remaining a label with no accountable owner.
 
-## 6. Theo dõi dữ liệu qua toàn bộ vòng đời
+## 6. Tracking data across the entire lifecycle
 
-Một kiểm soát chỉ có tác dụng tại nơi nó thực thi. Mã hóa cơ sở dữ liệu không ngăn được người có quyền ứng dụng tải một tệp CSV chứa toàn bộ giao dịch.
+A control works only where it is enforced. Database encryption does not stop an application-authorized user from downloading a CSV file containing all transactions.
 
 ```text
-Người dùng hoặc hệ thống nguồn
+User or source system
              |
              v
-API tiếp nhận -> Xác thực, phân quyền, kiểm tra nghiệp vụ
+Ingestion API -> Auth, authorization, business validation
              |
              v
-Bản ghi giao dịch -> Phê duyệt -> Thực hiện thanh toán
+Transaction record -> Approval -> Payment execution
              |                         |
              |                         v
-             +-----------------> Đối soát kết quả
+             +-----------------> Result reconciliation
              |
-             +-> Hàng đợi, sự kiện, hàng đợi lỗi
-             +-> Báo cáo, kho phân tích, tệp xuất
-             +-> Log, trace, công cụ hỗ trợ
-             +-> Bản sao lưu và môi trường phục hồi
+             +-> Queues, events, dead-letter queues
+             +-> Reports, analytics stores, exports
+             +-> Logs, traces, support tools
+             +-> Backups and recovery environments
 ```
 
-Tại mỗi điểm, cần hỏi:
+At every point, ask:
 
-1. Trường dữ liệu nào thực sự cần thiết?
-2. Danh tính nào có thể đọc hoặc thay đổi?
-3. Có bản sao mới nào được tạo ra?
-4. Mức bảo vệ có tương xứng với dữ liệu gốc không?
-5. Bản sao được giữ bao lâu và xóa bằng cách nào?
-6. Có đủ bằng chứng khi xảy ra lộ dữ liệu hoặc sai giao dịch không?
+1. Which data fields are truly needed?
+2. Which identities can read or modify?
+3. Are any new copies created?
+4. Is protection commensurate with source data?
+5. How long are copies kept and how are they deleted?
+6. Is evidence sufficient if data leaks or a transaction goes wrong?
 
-Các vị trí dễ bị bỏ sót gồm tệp xuất trên máy người dùng, nội dung thông báo lỗi, tham số URL, dữ liệu trong hệ thống hỗ trợ, hàng đợi xử lý lỗi và bản sao dùng cho phân tích.
+Commonly missed locations include export files on user devices, error message payloads, URL parameters, data in support systems, error-handling queues, and analytics replicas.
 
-Môi trường phát triển hoặc kiểm thử không tự làm giảm độ nhạy cảm của dữ liệu production được chép sang. Nên dùng dữ liệu tổng hợp hoặc bộ dữ liệu đã được xử lý và đánh giá phù hợp với mục đích kiểm thử.
+Development or test environments do not automatically reduce the sensitivity of copied production data. Prefer synthetic data or datasets processed and evaluated appropriately for test purposes.
 
-## 7. Xác thực, phân quyền và tách nhiệm vụ
+## 7. Authentication, authorization, and separation of duties
 
-### 7.1. Phân quyền theo đối tượng và hành động
+### 7.1. Object- and action-level authorization
 
-Một vai trò chung như “nhân viên tài chính” thường chưa đủ. Quyền có thể phụ thuộc vào:
+A generic role like "finance staff" is usually insufficient. Permissions may depend on:
 
-- Pháp nhân, đơn vị, khách hàng hoặc danh mục tài khoản.
-- Hành động cụ thể: xem, tạo, sửa, duyệt, thực hiện, đối soát, xuất dữ liệu.
-- Số tiền, tiền tệ, loại giao dịch và trạng thái.
-- Quan hệ giữa người lập và người duyệt.
-- Mức xác thực và điều kiện phiên làm việc.
-- Thời điểm hiệu lực hoặc thời gian ủy quyền.
+- Legal entity, unit, customer, or account portfolio.
+- Specific action: view, create, edit, approve, execute, reconcile, export.
+- Amount, currency, transaction type, and state.
+- Relationship between preparer and approver.
+- Authentication strength and session conditions.
+- Effective time or delegation period.
 
-Kiểm tra phải diễn ra ở phía thực thi tin cậy. Ẩn nút “phê duyệt” trên giao diện không thay thế kiểm tra quyền tại API.
+Checks must execute on the trusted enforcement side. Hiding an "approve" button in the UI does not replace API authorization checks.
 
-Với hệ thống nhiều khách hàng, việc biết mã giao dịch không cho phép đọc giao dịch đó. Truy vấn và thao tác phải được ràng buộc với phạm vi chủ thể đã xác thực.
+In multi-tenant systems, knowing a transaction ID must not grant read access to that transaction. Queries and operations must be bound to the authenticated subject's scope.
 
-### 7.2. Tách người lập và người duyệt
+### 7.2. Separating preparer and approver
 
-Tách nhiệm vụ giúp giảm rủi ro một người tự tạo rồi hợp thức hóa một khoản chi. Đặc tả cần nêu:
+Separation of duties reduces the risk of one person creating and authorizing a payout by themselves. Specifications must state:
 
-- Những loại giao dịch hoặc ngưỡng nào cần người duyệt độc lập.
-- Những vai trò nào không được đồng thời thực hiện một chuỗi hành động.
-- Cách xử lý ủy quyền, thay người và tài khoản khẩn cấp.
-- Cách ngăn một cá nhân dùng nhiều tài khoản để tự đáp ứng điều kiện.
-- Bằng chứng cho thấy đúng nội dung đã được phê duyệt.
+- Which transaction types or thresholds require an independent approver.
+- Which roles cannot simultaneously execute a chain of actions.
+- How delegation, substitutions, and emergency accounts are handled.
+- How to prevent one individual from using multiple accounts to satisfy the rule alone.
+- Evidence showing the exact content that was approved.
 
-Không chỉ so sánh hai tên đăng nhập rồi mặc định có hai người độc lập. Quan hệ giữa danh tính và người chịu trách nhiệm cần được quản lý.
+Do not simply compare two usernames and assume two independent people. The relationship between identities and accountable individuals must be managed.
 
-### 7.3. Phê duyệt phải gắn với nội dung cụ thể
+### 7.3. Approvals must bind to exact content
 
-Giả sử người duyệt chấp thuận 12 triệu đồng cho người nhận A. Nếu người lập có thể đổi thành 120 triệu đồng hoặc người nhận B mà vẫn giữ trạng thái “đã duyệt”, quy trình đã mất ý nghĩa bảo mật.
+Suppose an approver authorizes 12 million VND for payee A. If the preparer can change it to 120 million VND or payee B while keeping the "approved" status, the workflow loses its security meaning.
 
-Yêu cầu nên quy định:
+Requirements should stipulate:
 
-- Phê duyệt gắn với một phiên bản chỉ dẫn thanh toán.
-- Phiên bản chứa các trường trọng yếu như số tiền, tiền tệ, người nhận và tài khoản đích.
-- Thay trường trọng yếu làm mất hiệu lực phê duyệt cũ và yêu cầu phê duyệt lại.
-- Thành phần thực hiện chỉ dùng phiên bản đã được phê duyệt.
-- Kiểm tra trạng thái và thực hiện chuyển trạng thái phải chống tình huống thay đổi đồng thời.
+- Approval binds to a specific version of the payment instruction.
+- The version covers critical fields such as amount, currency, payee, and destination account.
+- Modifying critical fields invalidates the prior approval and requires re-approval.
+- The execution component uses only the approved version.
+- State checks and transitions must protect against concurrent modification races.
 
-Có thể dùng định danh phiên bản và cơ chế kiểm soát đồng thời phù hợp. Chỉ lưu mã băm của dữ liệu không tự tạo ra phê duyệt hợp lệ nếu người có quyền sửa dữ liệu cũng có thể thay mã băm và dấu vết phê duyệt.
+Version identifiers and suitable concurrency controls can be used. Storing a hash of the data alone does not establish valid approval if someone with data-edit rights can also alter both the hash and the approval trail.
 
-## 8. Bảo vệ toàn vẹn xử lý giao dịch
+## 8. Protecting transaction processing integrity
 
-### 8.1. Biểu diễn số tiền đúng
+### 8.1. Representing monetary amounts accurately
 
-Yêu cầu cần chỉ rõ:
+Requirements must specify:
 
-- Số tiền luôn gắn với tiền tệ.
-- Dùng kiểu biểu diễn có độ chính xác và phạm vi phù hợp với nghiệp vụ.
-- Xác định quy tắc làm tròn tại từng bước cần làm tròn.
-- Xác định đơn vị lưu, đơn vị hiển thị và cách quy đổi.
-- Từ chối giá trị ngoài miền cho phép.
+- Amounts always bind to a currency.
+- Use representations with precision and range matching business needs.
+- Define rounding rules at every step requiring rounding.
+- Define storage units, display units, and conversion rules.
+- Reject values outside permitted domains.
 
-Số thực nhị phân dấu phẩy động thường không phù hợp để biểu diễn chính xác các giá trị tiền thập phân cần đối chiếu. Có thể dùng số nguyên theo đơn vị nhỏ nhất hoặc kiểu thập phân chính xác, tùy mô hình. Không mặc định mọi tiền tệ đều có hai chữ số thập phân.
+Binary floating-point numbers are typically unsuitable for accurately representing decimal money values requiring reconciliation. Integers in minor units or exact decimal types may be used, depending on the model. Do not assume all currencies have two decimal places.
 
-Thời gian cũng cần được đặc tả: thời điểm sự kiện, múi giờ, ngày nghiệp vụ và kỳ đối soát không luôn đồng nghĩa. Một giao dịch đi qua thời điểm chốt ngày cần được xếp đúng kỳ theo quy tắc đã công bố.
+Time must also be specified: event timestamp, timezone, business date, and reconciliation period are not always synonymous. A transaction crossing daily cutoff must be assigned to the proper period per published rules.
 
-### 8.2. Chống xử lý lặp
+### 8.2. Preventing duplicate processing
 
-Khách hàng có thể gửi lại yêu cầu khi mất kết nối. Hàng đợi cũng có thể giao lại thông điệp. Một lần gọi bị timeout không chứng minh giao dịch chưa được thực hiện.
+Clients may retry requests on disconnect. Queues may redeliver messages. A timed-out call does not prove a transaction was not executed.
 
-Yêu cầu về tính lũy đẳng cần quy định:
+Idempotency requirements must specify:
 
-- Cách định danh một ý định nghiệp vụ.
-- Phạm vi của khóa lũy đẳng, chẳng hạn theo tổ chức và loại hành động.
-- Thời hạn giữ thông tin chống lặp.
-- Cách xử lý cùng khóa nhưng khác nội dung.
-- Tính nhất quán khi nhiều yêu cầu trùng đến đồng thời.
+- How a business intent is identified.
+- Scope of the idempotency key, e.g., by organization and action type.
+- Retention window for anti-replay records.
+- Handling when the same key arrives with different content.
+- Consistency when multiple duplicate requests arrive concurrently.
 
-Ví dụ: cùng một ý định thanh toán hợp lệ được gửi lại phải trả về cùng tham chiếu xử lý hoặc trạng thái hiện tại, thay vì tạo thêm khoản thanh toán. Nếu cùng khóa lũy đẳng nhưng thay người nhận hoặc số tiền, hệ thống phải từ chối theo quy tắc đã định.
+For example: retrying the same valid payment intent must return the same processing reference or current state rather than creating an additional payment. If the same idempotency key arrives with a changed payee or amount, the system must reject it per defined rules.
 
-Không nên hứa “đúng một lần” cho toàn bộ hệ thống phân tán chỉ vì có một trường chống lặp. Cam kết cần gắn với từng bước, kho lưu trạng thái, cơ chế gửi lại và giao diện của bên thanh toán.
+Do not promise "exactly once" across an entire distributed system solely because an idempotency field exists. Commitments must tie to specific steps, state stores, retry mechanisms, and payment-partner interfaces.
 
-### 8.3. Trạng thái và đối soát
+### 8.3. State and reconciliation
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```text
-Nháp -> Đã gửi duyệt -> Đã duyệt -> Đang thực hiện
-                                        |
-                                        +-> Thành công
-                                        +-> Thất bại xác định
-                                        +-> Chưa xác định kết quả -> Đối soát
+Draft -> Submitted -> Approved -> Executing
+                                     |
+                                     +-> Succeeded
+                                     +-> Confirmed failed
+                                     +-> Undetermined outcome -> Reconcile
 ```
 
-Không cho phép mọi trạng thái chuyển tự do sang mọi trạng thái khác. Nếu chưa biết kết quả từ đối tác, việc tự đánh dấu thất bại rồi tạo giao dịch mới có thể gây chi hai lần.
+Never allow arbitrary transitions from any state to any other state. If the outcome from a partner is unknown, marking it failed and creating a new transaction can cause double payment.
 
-Đối soát phải phát hiện chênh lệch giữa ý định nội bộ, bản ghi thực hiện và kết quả bên ngoài. Việc sửa chênh lệch cần có người chịu trách nhiệm, lý do và dấu vết. Không tự sửa số dư để “khớp báo cáo” mà không có nghiệp vụ điều chỉnh được phê duyệt.
+Reconciliation must detect variances between internal intent, execution records, and external results. Resolving variances needs an accountable owner, reason, and audit trail. Never edit balances directly to "match reports" without an approved adjustment workflow.
 
-Các bản ghi tài chính đã chốt thường cần được điều chỉnh qua nghiệp vụ có truy vết thay vì sửa trực tiếp không để dấu vết. Cách điều chỉnh cụ thể phụ thuộc mô hình nghiệp vụ; không phải mọi hệ thống đều là một sổ kế toán tổng hợp.
+Finalized financial records typically require traceable adjustment entries rather than untracked direct edits. Exact adjustment mechanics depend on the business model; not every system is a general ledger.
 
-## 9. Bảo vệ tính bí mật và giảm bản sao
+## 9. Protecting confidentiality and minimizing copies
 
-### 9.1. Mã hóa và quản lý quyền dùng khóa
+### 9.1. Encryption and key-usage permission management
 
-Cần xác định dữ liệu nào được bảo vệ khi truyền, khi lưu và ở các bản sao. Mã hóa phải đi cùng quản lý khóa và phân quyền; người có quyền giải mã vẫn có thể đọc dữ liệu.
+Identify which data is protected in transit, at rest, and in copies. Encryption must be paired with key management and authorization; anyone permitted to decrypt can still read data.
 
-Các yêu cầu cần làm rõ:
+Requirements must clarify:
 
-- Thành phần nào được phép giải mã và vì mục đích gì.
-- Cách tách môi trường, khách hàng hoặc miền dữ liệu khi cần.
-- Nơi bản rõ xuất hiện, bao gồm bộ nhớ, tệp tạm và công cụ chẩn đoán.
-- Cách phục hồi khóa cùng dữ liệu trong thời hạn giữ.
-- Cách phát hiện hoặc điều tra truy cập bất thường.
+- Which components may decrypt and for what purpose.
+- How environments, customers, or data domains are isolated when needed.
+- Where plaintext appears, including memory, temporary files, and diagnostic tools.
+- How keys are recovered alongside data throughout retention.
+- How anomalous access is detected or investigated.
 
-Không tự thiết kế thuật toán mã hóa. Yêu cầu thiết kế nên chỉ ra cơ chế được phê duyệt và cách kiểm chứng việc tích hợp.
+Do not invent custom encryption algorithms. Design requirements should specify approved mechanisms and how integration is verified.
 
-### 9.2. Che hiển thị, thay thế định danh và dữ liệu tổng hợp
+### 9.2. UI masking, identifier replacement, and aggregated data
 
-| Biện pháp | Mục đích | Giới hạn cần nhớ |
+| Measure | Purpose | Limitations to remember |
 | --- | --- | --- |
-| Che hiển thị | Chỉ hiện một phần tài khoản hoặc trường nhạy cảm | Không bảo vệ bản đầy đủ nếu API vẫn trả về |
-| Phân quyền theo trường | Chỉ cung cấp trường cần cho hành động | Phải áp dụng trên đường API và xuất dữ liệu |
-| Token hóa | Thay giá trị gốc bằng tham chiếu được kiểm soát | Kho ánh xạ hoặc dịch vụ đổi ngược vẫn là tài sản nhạy cảm |
-| Mã hóa | Bảo vệ nội dung đối với người không có khả năng giải mã | Không thay thế kiểm soát người dùng và quyền ứng dụng |
-| Tổng hợp | Giảm mức chi tiết theo mục đích báo cáo | Vẫn có thể làm lộ qua nhóm nhỏ hoặc nhiều truy vấn |
-| Dữ liệu tổng hợp cho kiểm thử | Giảm việc dùng dữ liệu thật | Phải bảo đảm không vô tình tái tạo hoặc chứa dữ liệu thật |
+| UI masking | Display only part of an account or sensitive field | Does not protect the full value if the API still returns it |
+| Field-level authorization | Supply only fields needed for the action | Must apply across API and export paths |
+| Tokenization | Replace raw values with controlled references | Mapping store or reverse-lookup service remains a sensitive asset |
+| Encryption | Protect content against parties lacking decryption capability | Does not replace user controls and application permissions |
+| Aggregation | Reduce granularity for reporting purposes | Can still leak via small groups or multiple queries |
+| Synthetic data for testing | Reduce use of real data | Must ensure real data is not accidentally regenerated or included |
 
-Băm một số tài khoản hoặc một tập giá trị dễ đoán không tự làm nó vô danh. Nếu kẻ tấn công có thể thử các giá trị ứng viên hoặc liên kết với nguồn khác, khả năng nhận diện vẫn có thể còn.
+Hashing account numbers or a predictable value set does not make it anonymous. If attackers can test candidate values or link with other sources, identifiability may remain.
 
-### 9.3. Kiểm soát xuất dữ liệu
+### 9.3. Controlling data exports
 
-Quyền xem một giao dịch không mặc nhiên bao gồm quyền tải mọi giao dịch. Với tệp xuất cần đặc tả:
+Permission to view a transaction does not implicitly include permission to download all transactions. For export files, specify:
 
-- Phạm vi bản ghi và trường cho từng vai trò.
-- Điều kiện phê duyệt với xuất hàng loạt khi phù hợp.
-- Danh tính và thời hạn truy cập tệp.
-- Cơ chế thu hồi hoặc hết hạn đường tải.
-- Nhật ký ai xuất, phạm vi nào và bao nhiêu bản ghi.
-- Quy tắc giữ và xóa bản sao được quản lý.
+- Record and field scope per role.
+- Approval conditions for bulk exports when appropriate.
+- Identity and access lifetime for the file.
+- Revocation or expiration mechanisms for download paths.
+- Logs of who exported, what scope, and how many records.
+- Rules for retaining and deleting managed copies.
 
-Đường tải có thời hạn không đủ nếu ai lấy được liên kết đều có thể tải. Cần xác định rõ khả năng chia sẻ và điều kiện xác thực tương ứng.
+Time-limited download links are insufficient if anyone obtaining the link can download. Explicitly define sharing capability and corresponding authentication conditions.
 
-## 10. Logging và bằng chứng kiểm toán
+## 10. Logging and audit evidence
 
-### 10.1. Tách nội dung giao dịch khỏi log kỹ thuật
+### 10.1. Separating transaction content from technical logs
 
-Một sự kiện kiểm toán giao dịch có thể cần:
+A transaction audit event may need:
 
-- Chủ thể thực hiện, vai trò và phạm vi được cấp.
-- Mã giao dịch, phiên bản và mã liên kết yêu cầu.
-- Hành động, trạng thái trước và sau, kết quả.
-- Thời gian và nguồn hệ thống.
-- Người phê duyệt, lý do điều chỉnh và tham chiếu nghiệp vụ.
+- Actor subject, role, and granted scope.
+- Transaction ID, version, and request correlation ID.
+- Action, before-and-after states, result.
+- Timestamp and source system.
+- Approver, adjustment reason, and business reference.
 
-Không cần ghi toàn bộ tài khoản ngân hàng, nội dung chuyển khoản hoặc token vào mọi dòng log để đạt khả năng truy vết. Có thể dùng định danh tham chiếu để người được ủy quyền tra cứu dữ liệu gốc qua đường kiểm soát riêng.
+It is unnecessary to log full bank accounts, transfer memos, or tokens in every log line to achieve traceability. Reference IDs can be used so authorized personnel look up original data through a separately controlled path.
 
-Sổ giao dịch dùng làm nguồn nghiệp vụ và log kỹ thuật có mục đích khác nhau. Một dòng “HTTP 200” không chứng minh đã thanh toán thành công; một bản ghi nghiệp vụ cũng không tự cung cấp đầy đủ bằng chứng về người đã đổi chính sách truy cập.
+Transaction ledgers serving as the business source of truth and technical logs serve different purposes. An "HTTP 200" log line does not prove a payment succeeded; a business record likewise does not supply complete evidence of who changed an access policy.
 
-### 10.2. Bảo vệ dấu vết
+### 10.2. Protecting audit trails
 
-Yêu cầu cần chỉ rõ ai được đọc, ai được ghi và ai có thể quản trị nơi lưu bằng chứng. Ứng dụng xử lý giao dịch không nên tự ý xóa dấu vết để che hành động của chính nó.
+Requirements must state who can read, who can write, and who can administer the evidence store. Transaction-processing applications should not unilaterally delete trails to conceal their own actions.
 
-Cần xác định:
+Specify:
 
-- Những sự kiện bắt buộc phải có và cách đối chiếu tính đầy đủ.
-- Mức bảo vệ khỏi sửa hoặc xóa trái phép.
-- Cách quản lý thời gian và liên kết sự kiện giữa các thành phần.
-- Cảnh báo khi log bị gián đoạn hoặc xuất dữ liệu bất thường.
-- Thời hạn lưu giữ theo mục đích và nghĩa vụ thực tế.
-- Hành vi khi không ghi được bằng chứng bắt buộc đối với từng hành động.
+- Mandatory events and completeness reconciliation methods.
+- Protection against unauthorized modification or deletion.
+- Time synchronization and cross-component event correlation.
+- Alerts when logging is interrupted or anomalous exports occur.
+- Retention period per purpose and actual obligations.
+- Behavior when mandatory evidence cannot be written for each action.
 
-Không áp dụng một câu “luôn tiếp tục” hoặc “luôn dừng” cho mọi lỗi log. Với một thao tác tài chính trọng yếu, cần quyết định rõ có chặn, đưa vào hàng chờ hay dùng cơ chế lưu bằng chứng dự phòng; tiêu chí phải được kiểm thử theo mức tác động.
+Do not apply a blanket "always proceed" or "always halt" rule to every logging failure. For critical financial operations, decide explicitly whether to block, queue, or use an approved fallback evidence store; criteria must be tested according to impact level.
 
-## 11. Chuyển rủi ro thành yêu cầu có thể kiểm chứng
+## 11. Translating risks into verifiable requirements
 
-### 11.1. Công thức đặc tả
+### 11.1. Specification formula
 
-Một yêu cầu tốt có thể viết theo cấu trúc:
+A good requirement can follow this structure:
 
-> Đối tượng + điều kiện áp dụng + hành vi bắt buộc + giới hạn hoặc quy tắc + bằng chứng chấp nhận.
+> Subject + applicable condition + mandatory behavior + limit or rule + acceptance evidence.
 
-Câu chưa đủ rõ:
+Insufficiently clear statement:
 
-> Dữ liệu tài chính phải được bảo vệ nghiêm ngặt.
+> Financial data must be strictly protected.
 
-Câu rõ hơn:
+Clearer statement:
 
-> API đọc giao dịch phải xác định phạm vi tổ chức từ danh tính đã xác thực, kiểm tra quyền trên giao dịch và chỉ trả các trường được vai trò đó cho phép. Thay mã giao dịch hoặc tham số tổ chức không được làm mở rộng phạm vi truy cập.
+> The transaction read API must determine organizational scope from the authenticated identity, verify permission on the transaction, and return only fields permitted for that role. Altering transaction IDs or organization parameters must not expand access scope.
 
-Từ yêu cầu này cần lập ca kiểm thử cho người hợp lệ, người không có quyền, giao dịch khác tổ chức và trường dữ liệu bị hạn chế.
+From this requirement, construct test cases for valid users, unauthorized users, cross-organization transactions, and restricted fields.
 
-### 11.2. Bộ yêu cầu minh họa
+### 11.2. Illustrative requirement set
 
-Bối cảnh: hệ thống thanh toán nhà cung cấp có người lập, người duyệt độc lập, dịch vụ thực hiện và kết nối đối tác. Các ngưỡng thời gian dưới đây là **giả định học tập**, cần được chủ sở hữu chấp thuận và điều chỉnh theo thiết kế thực tế.
+Context: a supplier payment system with preparers, independent approvers, an execution service, and partner connections. The time thresholds below are **study assumptions**, needing owner approval and adjustment to actual design.
 
-| ID | Rủi ro | Yêu cầu | Tiêu chí chấp nhận |
+| ID | Risk | Requirement | Acceptance criteria |
 | --- | --- | --- | --- |
-| FIN-REQ-01 | R-FIN-01: đọc giao dịch ngoài phạm vi | Mọi API đọc, tìm kiếm và xuất giao dịch phải kiểm tra tổ chức từ danh tính tin cậy và quyền trên tài sản | Đổi ID, tham số tổ chức hoặc bộ lọc không trả dữ liệu của tổ chức khác; ca hợp lệ vẫn thành công |
-| FIN-REQ-02 | R-FIN-02: tự tạo và tự duyệt khoản chi | Giao dịch thuộc diện kiểm soát phải được người độc lập với người lập phê duyệt; quyền duyệt gắn với phạm vi và hạn mức | Người lập không tự duyệt được; người không đủ hạn mức và danh tính không hợp lệ bị từ chối |
-| FIN-REQ-03 | R-FIN-03: sửa nội dung sau phê duyệt | Phê duyệt phải gắn với phiên bản; thay số tiền, tiền tệ hoặc tài khoản đích làm mất hiệu lực phê duyệt | Thay trường trọng yếu rồi gọi thực hiện bị chặn cho đến khi duyệt lại; thử cả hai yêu cầu đồng thời |
-| FIN-REQ-04 | R-FIN-04: xử lý lặp | Một ý định thanh toán có định danh lũy đẳng phải chỉ tạo một bản ghi thực hiện nội bộ trong phạm vi và thời hạn thiết kế; nội dung khác với cùng định danh bị từ chối | Gửi tuần tự, đồng thời và gửi lại sau timeout không tạo thêm ý định thực hiện; hành vi bên ngoài được kiểm tra riêng |
-| FIN-REQ-05 | R-FIN-05: sai giá trị tiền | Số tiền và tiền tệ phải được kiểm tra miền giá trị, độ chính xác, giới hạn và quy tắc làm tròn trước khi chuyển sang trạng thái có thể thực hiện | Ca biên, tiền tệ có độ chính xác khác nhau, giá trị quá lớn và sai định dạng được xử lý đúng quy tắc |
-| FIN-REQ-06 | R-FIN-06: lộ dữ liệu qua đường phụ | Log, trace và lỗi API không được chứa token, tài khoản đầy đủ hoặc nội dung thanh toán ngoài danh sách trường được duyệt | Dùng dữ liệu đánh dấu trong ca thành công và lỗi; kiểm tra các đầu ra thuộc phạm vi không có giá trị bị cấm |
-| FIN-REQ-07 | R-FIN-07: xuất hàng loạt trái phép | Tệp xuất chỉ chứa bản ghi và trường trong quyền được duyệt; đường tải ràng buộc với người yêu cầu và hết hạn sau 15 phút | Người khác, yêu cầu ngoài phạm vi và liên kết hết hạn không tải được; log có phạm vi và số bản ghi |
-| FIN-REQ-08 | R-FIN-08: thiếu hoặc bị sửa dấu vết | Tạo, sửa, duyệt, thực hiện, điều chỉnh và đổi quyền phải có sự kiện kiểm toán; danh tính runtime không có quyền sửa hoặc xóa sự kiện đã lưu | Đối chiếu ca kiểm thử với sự kiện; thử quyền runtime không sửa hoặc xóa được bằng chứng |
-| FIN-REQ-09 | R-FIN-09: bỏ sót trạng thái bất định | Giao dịch chưa rõ kết quả từ đối tác phải có trạng thái riêng, không tự gửi một khoản mới, và được đưa vào đối soát trong 5 phút | Mô phỏng đối tác xử lý thành công nhưng phản hồi bị mất; không phát sinh khoản mới và xuất hiện mục đối soát đúng hạn |
-| FIN-REQ-10 | R-FIN-10: phục hồi gây sai hoặc lặp giao dịch | Sau phục hồi, hệ thống phải đối chiếu trạng thái đã gửi và kết quả đối tác trước khi cho phép gửi lại giao dịch bất định | Diễn tập với giao dịch dở dang chứng minh không tự trả lại trạng thái có thể gửi mới khi chưa xử lý chênh lệch |
-| FIN-REQ-11 | R-FIN-10: dịch vụ ngừng quá lâu | Trong kịch bản mất vùng đã thiết kế, phục hồi khả năng truy cập bộ dữ liệu ưu tiên trong RTO 60 phút, RPO 5 phút; xử lý phần chênh lệch theo quy trình trước khi mở lại chức năng chi tiền | Đo thời gian, mốc dữ liệu và kết quả đối soát; không suy rằng phục hồi bản sao là đủ để mở thanh toán |
-| FIN-REQ-12 | R-FIN-11: quyền tồn dư | Khi nhận sự kiện thu hồi quyền đã được xác nhận, quyền duyệt và xuất dữ liệu của chủ thể bị thu hồi phải hết hiệu lực trong 10 phút trên các đường thuộc phạm vi | Thử phiên đang tồn tại, token và tác vụ xuất chưa hoàn tất theo chính sách; không tiếp tục hành động ngoài quyền sau thời hạn |
+| FIN-REQ-01 | R-FIN-01: out-of-scope transaction read | Every API reading, searching, and exporting transactions must verify organization from trusted identity and asset-level permissions | Swapping IDs, organization params, or filters returns no data from other organizations; valid cases still succeed |
+| FIN-REQ-02 | R-FIN-02: self-creating and self-approving payouts | Controlled transactions must be approved by someone independent of the preparer; approval rights bind to scope and limits | Preparer cannot self-approve; insufficient limits and invalid identities are rejected |
+| FIN-REQ-03 | R-FIN-03: editing content after approval | Approvals must bind to versions; changing amount, currency, or destination account invalidates approval | Altering critical fields then invoking execution is blocked until re-approved; test concurrent requests too |
+| FIN-REQ-04 | R-FIN-04: duplicate processing | A payment intent with an idempotency ID must create only one internal execution record within design scope and lifetime; different content with the same ID is rejected | Sequential retries, concurrent calls, and retries after timeout create no extra execution intent; external behavior tested separately |
+| FIN-REQ-05 | R-FIN-05: wrong monetary values | Amount and currency must be validated for domain, precision, limits, and rounding rules before transitioning to executable state | Boundary cases, currencies with differing precisions, oversized values, and bad formats follow rules |
+| FIN-REQ-06 | R-FIN-06: leakage via side paths | Logs, traces, and API errors must not contain tokens, full accounts, or payment details outside the approved field list | Seed marker data across success and error cases; inspect in-scope outputs for absence of prohibited values |
+| FIN-REQ-07 | R-FIN-07: unauthorized bulk export | Exports contain only records and fields within approved permissions; download path binds to requester and expires after 15 minutes | Other users, out-of-scope requests, and expired links cannot download; logs record scope and record count |
+| FIN-REQ-08 | R-FIN-08: missing or tampered trails | Create, edit, approve, execute, adjust, and permission-change actions must emit audit events; runtime identity lacks rights to edit or delete stored events | Reconcile test cases against events; verify runtime privileges cannot alter or delete evidence |
+| FIN-REQ-09 | R-FIN-09: missed undetermined state | Transactions with unknown partner outcome must enter a dedicated state, never auto-submit a new payout, and enter reconciliation within 5 minutes | Simulate partner success with lost response; no new payout created and reconciliation item appears on time |
+| FIN-REQ-10 | R-FIN-10: recovery causes wrong or duplicate transactions | Post-recovery, the system must reconcile sent states and partner results before allowing resends of undetermined transactions | Drill with in-flight transactions proves they do not revert to re-sendable state prior to discrepancy resolution |
+| FIN-REQ-11 | R-FIN-10: excessive outage | In the designed region-loss scenario, restore access to priority dataset within RTO 60 minutes, RPO 5 minutes; process discrepancies per procedure before reopening payout functions | Measure times, data milestones, and reconciliation results; do not assume restoring a replica suffices to open payments |
+| FIN-REQ-12 | R-FIN-11: residual permissions | Upon receiving a confirmed permission revocation event, approval and export rights of the revoked subject must expire within 10 minutes across in-scope paths | Test active sessions, tokens, and unfinished export jobs per policy; no out-of-scope actions continue past deadline |
 
-Để FIN-REQ-04 đầy đủ khi triển khai, phải xác định thời hạn giữ thông tin chống lặp và cách xử lý gửi lại ngoài thời hạn. Với FIN-REQ-11, RPO 5 phút không phải cam kết rằng có thể bỏ qua 5 phút giao dịch tài chính; giao dịch có thể đã hoàn tất bên ngoài phải được đối chiếu và xử lý trước khi tiếp tục.
+For FIN-REQ-04 to be complete upon implementation, specify anti-replay retention window and handling for retries past expiration. For FIN-REQ-11, a 5-minute RPO is not a license to ignore 5 minutes of financial transactions; transactions that may have completed externally must be reconciled and resolved before proceeding.
 
-Mỗi yêu cầu cần có chủ sở hữu và thành phần thực thi. Ví dụ, FIN-REQ-01 liên quan tới cổng API và dịch vụ nghiệp vụ; FIN-REQ-03 liên quan tới kho trạng thái và dịch vụ thực hiện; FIN-REQ-10 liên quan cả vận hành, dữ liệu và kết nối đối tác.
+Each requirement needs an owner and enforcement components. For instance, FIN-REQ-01 involves the API gateway and business service; FIN-REQ-03 involves the state store and execution service; FIN-REQ-10 involves operations, data, and partner integration.
 
-## 12. Lưu giữ, xóa và phục hồi
+## 12. Retention, deletion, and recovery
 
-### 12.1. Chính sách lưu giữ theo mục đích
+### 12.1. Purpose-driven retention policy
 
-Không nên chọn một thời hạn cho mọi dữ liệu chỉ vì cùng thuộc nhóm tài chính. Cần phân biệt:
+Do not pick one retention period for all data merely because it is financial. Distinguish:
 
-- Chứng từ và bản ghi cần để xác lập, đối soát hoặc điều tra giao dịch.
-- Tệp xuất tạm, bản cache và dữ liệu trung gian.
-- Log kỹ thuật và sự kiện kiểm toán.
-- Dữ liệu dùng cho phân tích.
-- Bản sao lưu và bản sao phục hồi.
+- Vouchers and records needed to establish, reconcile, or investigate transactions.
+- Temporary exports, caches, and intermediate data.
+- Technical logs and audit events.
+- Data used for analytics.
+- Backups and recovery copies.
 
-Mỗi nhóm cần có mục đích, thời hạn hoặc điều kiện kết thúc, người chịu trách nhiệm và cách xử lý ngoại lệ. Nghĩa vụ giữ dữ liệu hoặc yêu cầu tạm giữ phục vụ một vụ việc phải được xác định qua quy trình có thẩm quyền.
+Each group needs a purpose, duration or ending condition, accountable owner, and exception handling. Data retention obligations or hold requests for an incident must be established through an authorized workflow.
 
-Tệp xuất tạm không cần được giữ lâu chỉ vì nguồn gốc là dữ liệu tài chính. Ngược lại, không được xóa bản ghi cần giữ chỉ để đơn giản hóa yêu cầu xóa ở một hệ thống khác.
+Temporary export files need not be kept long merely because their source is financial data. Conversely, never delete records requiring retention just to simplify deletion requirements in another system.
 
-### 12.2. Xóa phải xét các bản sao
+### 12.2. Deletion must consider copies
 
-Xóa bản ghi chính không tự xóa dữ liệu trong kho phân tích, tệp xuất, hệ thống hỗ trợ và bản sao lưu. Đặc tả cần chỉ rõ:
+Deleting primary records does not automatically delete data in analytics warehouses, exports, support systems, and backups. Specifications must clarify:
 
-- Những bản sao nào có thể xóa ngay.
-- Những bản sao nào hết hạn theo chu kỳ có kiểm soát.
-- Cách hạn chế truy cập trong thời gian còn giữ.
-- Cách xử lý dữ liệu đã xóa khi phục hồi bản sao cũ.
-- Bằng chứng hoàn thành trong phạm vi quản lý.
+- Which copies can be deleted immediately.
+- Which copies expire on a controlled cycle.
+- How access is restricted while retained.
+- How deleted data is handled when restoring older backups.
+- Evidence of completion within managed scope.
 
-Nếu dùng kỹ thuật xóa bằng mật mã, phải đánh giá đầy đủ quan hệ khóa, bản sao khóa và bản rõ còn lại. Không coi việc xóa một tham chiếu khóa là chứng minh mọi dữ liệu đã không thể khôi phục.
+If using cryptographic erasure, fully evaluate key relationships, key copies, and remaining plaintext copies. Never treat deleting a key reference as proof that all data is unrecoverable.
 
-### 12.3. Phục hồi nhất quán theo nghiệp vụ
+### 12.3. Business-consistent recovery
 
-**RTO** là mục tiêu thời gian khôi phục; **RPO** là mục tiêu mức mất dữ liệu chấp nhận được, thường biểu diễn bằng khoảng thời gian. Các mục tiêu này phải gắn với kịch bản, phạm vi và mốc đo.
+**RTO** is the recovery time objective; **RPO** is the acceptable data loss objective, typically expressed as a time interval. These objectives must tie to scenarios, scope, and measurement milestones.
 
-Đối với thanh toán, phục hồi cơ sở dữ liệu chưa đủ. Cần phục hồi hoặc đối chiếu:
+For payments, restoring the database is insufficient. Also recover or reconcile:
 
-- Ý định đã phê duyệt và phiên bản được phép thực hiện.
-- Giao dịch đã gửi nhưng chưa có phản hồi.
-- Kết quả ở bên thanh toán.
-- Sự kiện còn trong hàng đợi và thông tin chống lặp.
-- Bằng chứng kiểm toán, khóa giải mã và quyền cần cho phục hồi.
+- Approved intents and versions authorized for execution.
+- Transactions sent without responses yet.
+- Outcomes at the payment partner.
+- Events remaining in queues and anti-replay records.
+- Audit evidence, decryption keys, and permissions needed for recovery.
 
-Mở lại dịch vụ với trạng thái cũ có thể khiến giao dịch đã hoàn tất bên ngoài bị gửi lại. Quy trình phục hồi phải bao gồm điều kiện mở lại chức năng thay đổi tài sản, không chỉ điều kiện ứng dụng khởi động thành công.
+Reopening service with stale state can cause externally completed transactions to be resent. Recovery procedures must include criteria for reopening asset-altering functions, not merely verifying the application starts up.
 
-## 13. Tình huống thực hành: đổi tài khoản sau khi duyệt
+## 13. Practice scenario: changing bank account after approval
 
-Một hệ thống cho phép nhân viên lập khoản thanh toán cho nhà cung cấp. Người quản lý đã duyệt số tiền và người nhận. Sau đó, người lập sửa tài khoản đích trong hồ sơ nhà cung cấp. Dịch vụ thực hiện đọc tài khoản mới nhất và chuyển tiền mà không yêu cầu duyệt lại.
+A system lets staff prepare a supplier payout. The manager approves the amount and payee. Afterward, the preparer edits the destination account on the supplier profile. The execution service reads the latest account and transfers funds without requiring re-approval.
 
-### 13.1. Phân tích rủi ro
+### 13.1. Risk analysis
 
-- Dữ liệu trọng yếu là tài khoản đích, phiên bản chỉ dẫn và bằng chứng phê duyệt.
-- Ranh giới bị vi phạm là giữa nội dung đã duyệt và nội dung thực sự được thực hiện.
-- Xác thực mạnh và mã hóa đường truyền không ngăn lỗi này vì người dùng có thể vẫn dùng quyền hợp lệ.
-- Nhật ký chỉ ghi “đã thanh toán” không đủ để giải thích tài khoản nào đã được duyệt.
+- Critical data items are destination account, instruction version, and approval evidence.
+- The violated boundary lies between approved content and actually executed content.
+- Strong authentication and transport encryption do not prevent this flaw because the user may still act within valid permissions.
+- A log stating only "paid" is insufficient to explain which account was approved.
 
-### 13.2. Yêu cầu cần bổ sung
+### 13.2. Requirements to add
 
-1. Tài khoản đích của khoản chi phải được xác định trong phiên bản chỉ dẫn trình duyệt.
-2. Thay đổi hồ sơ nhà cung cấp không tự thay nội dung của khoản chi đã duyệt.
-3. Nếu nghiệp vụ cần cập nhật tài khoản đích của khoản chi, phê duyệt cũ phải hết hiệu lực.
-4. Dịch vụ thực hiện phải kiểm tra phiên bản và trạng thái tại thời điểm nhận quyền thực hiện.
-5. Dấu vết phải liên kết người lập, người duyệt, phiên bản và tài khoản đích thực tế bằng tham chiếu được bảo vệ.
-6. Các thay đổi thông tin thụ hưởng phải có kiểm soát riêng theo mức rủi ro.
+1. The payout's destination account must be captured inside the instruction version submitted for approval.
+2. Changing the supplier profile must not automatically alter content of an already-approved payout.
+3. If business requires updating the payout's destination account, the prior approval must expire.
+4. The execution service must verify version and state at execution authorization time.
+5. Audit trails must link preparer, approver, version, and actual destination account via protected references.
+6. Changes to beneficiary details must carry separate controls commensurate with risk.
 
-### 13.3. Tiêu chí kiểm thử
+### 13.3. Test criteria
 
-- Duyệt khoản chi rồi đổi tài khoản nhà cung cấp: khoản chi không âm thầm chuyển sang tài khoản mới.
-- Sửa trực tiếp phiên bản khoản chi sau duyệt: phải yêu cầu duyệt lại hoặc bị từ chối.
-- Gửi đồng thời yêu cầu sửa và thực hiện: không thực hiện nội dung chưa được duyệt.
-- Kiểm tra bằng chứng: truy được nội dung đã duyệt và nội dung thực hiện mà không công khai tài khoản đầy đủ cho mọi người đọc log.
+- Approve payout then change supplier account: payout does not silently transfer to the new account.
+- Edit the payout version directly after approval: must require re-approval or be rejected.
+- Send concurrent edit and execute requests: unapproved content is never executed.
+- Inspect evidence: able to trace approved content and executed content without exposing full accounts to everyone reading logs.
 
-## 14. Những lỗi phân loại và đặc tả thường gặp
+## 14. Common classification and specification errors
 
-| Lỗi | Hậu quả | Cách cải thiện |
+| Error | Consequence | Improvement |
 | --- | --- | --- |
-| Chỉ coi dữ liệu tài chính là vấn đề bí mật | Bỏ sót gian lận, sửa số dư và thanh toán lặp | Đánh giá độc lập bí mật, toàn vẹn, sẵn sàng |
-| Gắn nhãn theo tên bảng | Bỏ sót trường nhạy cảm trong bảng dùng chung | Theo dõi dữ liệu, đầu ra và hành động thực tế |
-| Dùng mã giao dịch làm quyền truy cập | Người biết hoặc đoán ID đọc được dữ liệu khác | Kiểm tra chủ thể và quyền trên từng đối tượng |
-| Chỉ kiểm soát nút giao diện | Có thể gọi API trực tiếp để vượt quy trình | Thực thi phân quyền và trạng thái ở phía tin cậy |
-| Mã hóa nhưng cấp quyền đọc quá rộng | Người dùng hoặc dịch vụ hợp lệ vẫn lấy quá nhiều dữ liệu | Giới hạn quyền theo phạm vi và mục đích |
-| Coi mọi timeout là thất bại | Gửi lại giao dịch đã hoàn tất | Có trạng thái bất định và cơ chế đối soát |
-| Duyệt rồi cho sửa nội dung tùy ý | Thanh toán khác với ý định được duyệt | Gắn phê duyệt với phiên bản và trường trọng yếu |
-| Ghi toàn bộ yêu cầu vào log | Tạo thêm kho dữ liệu tài chính không được kiểm soát | Lọc trường và kiểm tra cả đường lỗi |
-| Sao chép production để kiểm thử | Mở rộng phạm vi lộ dữ liệu | Dùng dữ liệu tổng hợp hoặc bộ dữ liệu được xử lý phù hợp |
-| Khôi phục dữ liệu rồi mở ngay thanh toán | Có thể gửi lặp hoặc bỏ sót giao dịch | Đối soát trạng thái nội bộ và bên ngoài trước khi mở lại |
+| Treating financial data purely as a confidentiality issue | Misses fraud, balance tampering, and duplicate payments | Independently evaluate confidentiality, integrity, and availability |
+| Labeling by table name | Misses sensitive fields in shared tables | Track actual data, outputs, and actions |
+| Using transaction ID as access permission | Anyone knowing or guessing the ID reads others' data | Verify subject and permissions on each object |
+| Controlling only UI buttons | APIs can be called directly to bypass workflows | Enforce authorization and state on the trusted side |
+| Encrypting yet granting overly broad read rights | Valid users or services still pull excessive data | Restrict permissions by scope and purpose |
+| Treating every timeout as a failure | Resends completed transactions | Have an undetermined state and reconciliation mechanism |
+| Approving then allowing arbitrary edits | Payout differs from approved intent | Bind approval to version and critical fields |
+| Logging full requests | Creates another uncontrolled financial data store | Filter fields and test error paths too |
+| Copying production for testing | Expands data exposure surface | Use synthetic data or suitably processed datasets |
+| Restoring data and immediately reopening payments | Can duplicate or drop transactions | Reconcile internal and external state before reopening |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-### Bài tập 1: phân loại một tập dữ liệu
+### Exercise 1: classifying a dataset
 
-Một báo cáo gồm mã nhân viên, phòng ban, lương thực nhận, tài khoản ngân hàng và tổng chi phí theo phòng. Hãy xác định:
+A report contains employee ID, department, net salary, bank account, and total cost per department. Determine:
 
-- Trường nào cần giữ bí mật và với ai.
-- Trường nào có mức toàn vẹn cao.
-- Đầu ra nào được phép cung cấp cho quản lý từng phòng.
-- Rủi ro khi một phòng chỉ có một nhân viên.
-- Những bản sao cần đưa vào phạm vi kiểm soát.
+- Which fields require confidentiality and from whom.
+- Which fields have high integrity sensitivity.
+- Which outputs may be provided to department managers.
+- Risks when a department has only one employee.
+- Which copies must be brought into control scope.
 
-**Gợi ý:** tổng hợp theo phòng không tự loại bỏ khả năng suy ra lương cá nhân. Tài khoản nhận lương và số tiền cần được kiểm soát cả khi xem và khi thay đổi. Tệp xuất và log tạo báo cáo cũng phải được xét.
+**Hint:** departmental aggregation does not automatically eliminate individual salary inference. Salary receiving accounts and amounts need control for both viewing and modifying. Export files and report-generation logs must also be examined.
 
-### Bài tập 2: viết lại yêu cầu chung chung
+### Exercise 2: rewriting a vague requirement
 
-Viết lại câu:
+Rewrite the statement:
 
-> Chỉ người có quyền mới được sử dụng dữ liệu thanh toán.
+> Only authorized people may use payment data.
 
-Một câu trả lời có thể kiểm chứng cần chỉ ra người nào, phạm vi tổ chức nào, hành động nào, trường dữ liệu nào, trạng thái nào và bằng chứng từ chối.
+A verifiable answer must specify who, which organizational scope, which action, which fields, which states, and denial evidence.
 
-**Gợi ý:** tách quyền xem, xuất, sửa người nhận, phê duyệt và thực hiện. Một người được xem dữ liệu không mặc nhiên có tất cả các quyền còn lại.
+**Hint:** separate permissions for viewing, exporting, editing payees, approving, and executing. Someone permitted to view data does not automatically hold all remaining permissions.
 
-### Bài tập 3: xử lý kết quả bất định
+### Exercise 3: handling undetermined results
 
-Ứng dụng gửi lệnh chuyển tiền, sau đó hết thời gian chờ. Đối tác có thể đã xử lý nhưng ứng dụng chưa biết. Có nên tự tạo một giao dịch mới không?
+An application sends a transfer instruction and then times out. The partner may have processed it, yet the application does not know. Should it automatically create a new transaction?
 
-**Gợi ý:** cần dựa vào tham chiếu giao dịch, cơ chế chống lặp và giao diện tra cứu của đối tác. Giữ trạng thái bất định, truy vấn hoặc đối soát theo quy trình; không suy từ timeout rằng tiền chưa được chuyển.
+**Hint:** rely on transaction references, anti-replay mechanisms, and partner lookup interfaces. Maintain undetermined state, query, or reconcile per procedure; never infer from a timeout that money was not transferred.
 
-## 16. Mẫu hồ sơ yêu cầu sau phân loại
+## 16. Post-classification requirement profile template
 
 ```text
-Tài sản dữ liệu:
-  Chỉ dẫn thanh toán nhà cung cấp trong production.
+Data asset:
+  Supplier payment instructions in production.
 
-Mục tiêu:
-  Chỉ thực hiện đúng nội dung đã được người có thẩm quyền phê duyệt.
-  Không làm lộ chi tiết thanh toán ngoài phạm vi cần thiết.
-  Phục hồi và đối soát được khi trạng thái xử lý bất định.
+Objectives:
+  Execute only exact content approved by an authorized person.
+  Avoid exposing payment details outside necessary scope.
+  Enable recovery and reconciliation when processing state is undetermined.
 
-Phân loại:
-  Bí mật: cao theo phạm vi tổ chức.
-  Toàn vẹn: trọng yếu vì có thể thay đổi tài sản.
-  Sẵn sàng: theo thời hạn thanh toán và kịch bản phục hồi.
+Classification:
+  Confidentiality: high per organizational scope.
+  Integrity: critical because it can alter assets.
+  Availability: per payment deadlines and recovery scenarios.
 
-Rủi ro:
-  R-FIN-01: đọc dữ liệu ngoài phạm vi.
-  R-FIN-03: đổi nội dung sau phê duyệt.
-  R-FIN-04: thực hiện lặp.
-  R-FIN-10: phục hồi trạng thái không nhất quán.
+Risks:
+  R-FIN-01: reading data out of scope.
+  R-FIN-03: changing content after approval.
+  R-FIN-04: duplicate execution.
+  R-FIN-10: inconsistent state recovery.
 
-Thành phần thực thi:
-  API và dịch vụ phân quyền.
-  Kho phiên bản chỉ dẫn và bằng chứng phê duyệt.
-  Dịch vụ thực hiện, hàng đợi và kết nối đối tác.
-  Hệ thống kiểm toán và quy trình đối soát.
+Enforcement components:
+  API and authorization service.
+  Instruction version store and approval evidence.
+  Execution service, queues, and partner integration.
+  Audit system and reconciliation workflow.
 
-Yêu cầu liên kết:
+Linked requirements:
   FIN-REQ-01, FIN-REQ-03, FIN-REQ-04, FIN-REQ-08, FIN-REQ-10.
 
-Bằng chứng:
-  Kiểm thử truy cập khác tổ chức.
-  Kiểm thử sửa sau duyệt và yêu cầu đồng thời.
-  Kiểm thử gửi lại và mất phản hồi.
-  Diễn tập phục hồi có đối soát với bên ngoài.
+Evidence:
+  Cross-organization access tests.
+  Post-approval edit and concurrency tests.
+  Retry and lost-response tests.
+  Recovery drill with external reconciliation.
 
-Chủ sở hữu:
-  Chủ sở hữu nghiệp vụ thanh toán và nhóm nền tảng liên quan.
+Owners:
+  Payment business owner and relevant platform teams.
 
-Điều kiện chấp nhận:
-  Đạt tiêu chí của từng yêu cầu.
-  Các giới hạn và rủi ro còn lại được ghi nhận, có người chịu trách nhiệm.
+Acceptance conditions:
+  Meet criteria for each requirement.
+  Limits and residual risks are recorded with accountable owners.
 ```
 
-Một kết quả phân loại hữu ích phải dẫn tới quyết định thực thi: ai được làm gì với dữ liệu nào, những bất biến nào phải được giữ, hệ thống phải hành xử ra sao khi lỗi và bằng chứng nào chứng minh các yêu cầu đó được đáp ứng.
+A useful classification result must lead to actionable decisions: who may do what with which data, which invariants must hold, how the system must behave on failure, and what evidence proves those requirements are met.

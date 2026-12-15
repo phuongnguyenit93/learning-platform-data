@@ -1,90 +1,90 @@
-# Thu thập claims từ các nguồn dữ liệu được tin cậy
+# Collecting Claims from Trusted Data Sources
 
-> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chương:** Cấp phát token. Bài học áp dụng cho hệ thống bảo mật JWT nói chung, không phụ thuộc ngôn ngữ lập trình, thư viện hay framework.
+> **Module:** `SECURITY_TOKEN_SECURITY_JWT` — **Security - JSON Web Token (JWT)**. **Chapter:** Token Issuance. This lesson applies to JWT security systems in general, independent of programming language, library, or framework.
 
-## 1. Claims là gì và tại sao nguồn dữ liệu quan trọng?
+## 1. What Are Claims and Why Do Data Sources Matter?
 
-**Claim** là một phát biểu về chủ thể hoặc ngữ cảnh liên quan, được biểu diễn bằng cặp tên–giá trị trong payload của JWT. Chẳng hạn:
+A **claim** is a statement about a subject or related context, represented as a name–value pair in the JWT payload. For example:
 
-- `sub`: chủ thể mà token nói tới;
-- `iss`: tổ chức hoặc dịch vụ phát hành token;
-- `aud`: bên dự kiến nhận token;
-- `exp`: thời điểm token hết hạn;
-- `scope`, `roles`, `tenant_id`: những claim có thể mang thông tin quyền hoặc ngữ cảnh theo thiết kế của hệ thống.
+- `sub`: the subject the token refers to;
+- `iss`: the organization or service issuing the token;
+- `aud`: the intended recipient of the token;
+- `exp`: the timestamp when the token expires;
+- `scope`, `roles`, `tenant_id`: claims that may carry permission or context information depending on system design.
 
-Khi ký JWT, **issuer chịu trách nhiệm về những claim đã phát hành**. Chữ ký chỉ giúp bên nhận biết payload có bị thay đổi và xác minh nguồn ký. Chữ ký **không biến thông tin đầu vào sai, cũ hoặc không được phép cấp thành sự thật**. Vì vậy, quá trình chuẩn bị payload phải xác định claim được lấy từ đâu, ai có thẩm quyền xác nhận nó và nó còn hợp lệ tại thời điểm cấp token hay không.
+When signing a JWT, **the issuer is responsible for the claims issued**. The signature only enables recipients to detect whether the payload was altered and verify the signing source. The signature **does not turn false, stale, or unauthorized input data into truth**. Therefore, payload preparation must establish where each claim comes from, who has authority to assert it, and whether it remains valid at the time of token issuance.
 
-Phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Nguồn dữ liệu đáng tin cậy:** hệ thống hoặc bằng chứng đã được xác minh về tính xác thực, tính toàn vẹn, phạm vi thẩm quyền và độ mới đối với một loại claim cụ thể.
-- **Nguồn dữ liệu có thể truy cập:** hệ thống trả về dữ liệu, kể cả cơ sở dữ liệu nội bộ, header HTTP, request body hoặc một JWT nhận được từ bên ngoài. Chỉ truy cập được nguồn **không có nghĩa** dữ liệu đủ điều kiện để đưa thẳng vào JWT.
+- **Trusted data source:** a system or evidence verified for authenticity, integrity, scope of authority, and freshness for a specific claim type.
+- **Accessible data source:** any system returning data, including internal databases, HTTP headers, request bodies, or an externally received JWT. Merely being able to access a source **does not mean** the data is eligible to be placed directly into a JWT.
 
-**Nguyên tắc cốt lõi:** Mỗi claim phải có **nguồn có thẩm quyền (authoritative source)** và **quy tắc phát hành** rõ ràng. Một nguồn có thể đáng tin cho tên hiển thị nhưng không có thẩm quyền cấp quyền quản trị.
+**Core principle:** Every claim must have a clear **authoritative source** and **issuance rule**. A source may be trusted for a display name while having no authority to grant administrative privileges.
 
-## 2. Xác định nguồn có thẩm quyền theo từng claim
+## 2. Identifying the Authoritative Source per Claim
 
-Không có một danh sách nguồn nào đúng cho mọi hệ thống. Bảng sau minh họa cách phân chia trách nhiệm:
+No single source list fits every system. The following table illustrates how responsibilities are divided:
 
-| Nguồn | Dữ liệu có thể cung cấp | Điều kiện tin cậy và giới hạn |
+| Source | Data It Can Provide | Trust Conditions and Limitations |
 | --- | --- | --- |
-| Hệ thống danh tính nội bộ | Định danh ổn định, trạng thái tài khoản, loại chủ thể | Đã xác thực hoặc có bằng chứng hợp lệ; ánh xạ đúng bản ghi và tenant |
-| Nhà cung cấp danh tính liên kết (IdP/SSO) | Định danh bên ngoài, thời điểm và phương thức xác thực | Kiểm tra đúng issuer, chữ ký, audience, thời hạn, nonce/state nếu giao thức yêu cầu; chỉ dùng các thuộc tính mà IdP có thẩm quyền xác nhận |
-| Client registry / máy chủ ủy quyền | Client identity, grant được phép, audience và scope được cho phép | Quyết định từ cấu hình máy chủ; không tin client tự khai quyền |
-| Hệ thống phân quyền (IAM/Policy Engine) | Quyền hiệu lực, scope được cấp, vai trò theo tài nguyên/tenant | Kiểm tra chính sách, ngữ cảnh yêu cầu, trạng thái grant; không sao chép mù quáng danh sách role |
-| Directory, hệ thống tổ chức hoặc quản lý tenant | Tư cách thành viên, đơn vị, trạng thái tổ chức | Kiểm tra bản ghi còn hiệu lực và ràng buộc chính xác với chủ thể/tenant |
-| Dịch vụ nghiệp vụ | Thuộc tính nghiệp vụ cần thiết cho resource server | Chỉ sử dụng nếu dịch vụ đó là nguồn chuẩn cho thuộc tính và bên nhận thật sự cần |
-| Chính dịch vụ phát hành token | `iss`, `iat`, `exp`, `nbf`, `jti`, loại token, chính sách ký | Dùng cấu hình và đồng hồ đáng tin cậy của issuer |
-| Client gửi yêu cầu | Scope/audience mong muốn, lựa chọn tenant, tham số luồng | **Chỉ là đề xuất/đầu vào yêu cầu**; luôn xác minh và giới hạn bởi chính sách |
+| Internal identity system | Stable identifier, account status, subject type | Authenticated or backed by valid evidence; mapped to the exact record and tenant |
+| Federated identity provider (IdP/SSO) | External identifier, authentication time and method | Verify exact issuer, signature, audience, lifetime, and nonce/state if required by protocol; use only attributes the IdP has authority to assert |
+| Client registry / authorization server | Client identity, allowed grants, permitted audience and scope | Determined from server configuration; never trust client self-asserted permissions |
+| Authorization system (IAM/Policy Engine) | Effective permissions, granted scopes, resource/tenant roles | Check policy, request context, and grant status; do not blindly copy role lists |
+| Directory, organization system, or tenant management | Membership, organizational unit, organization status | Verify record is active and accurately bound to the subject/tenant |
+| Business service | Business attributes needed by the resource server | Use only if that service is the canonical source for the attribute and the recipient genuinely needs it |
+| Token issuance service itself | `iss`, `iat`, `exp`, `nbf`, `jti`, token type, signing policy | Use the issuer's trusted configuration and clock |
+| Requesting client | Desired scope/audience, tenant selection, flow parameters | **Strictly a request proposal/input**; always verify and constrain by policy |
 
-Một hệ thống có thể triển khai nhiều vai trò trong cùng một dịch vụ hoặc phân tán qua nhiều hệ thống. **Nơi đặt dữ liệu không tự quyết định mức tin cậy**; cần xác định ai được quyền đưa ra sự thật cho mỗi claim.
+A system may implement multiple roles within one service or distribute them across many systems. **Where data is stored does not determine its trustworthiness**; you must define who holds authority to state the truth for each claim.
 
-### 2.1. Nhận diện chủ thể đã được xác minh
+### 2.1. Identifying the Verified Subject
 
-Không gán `sub` chỉ dựa vào `username`, email hoặc `user_id` do bên gọi tự gửi. Quy trình thông dụng là:
+Do not assign `sub` based solely on a caller-supplied `username`, email, or `user_id`. The standard flow is:
 
-1. Một cơ chế xác thực phù hợp (phiên đăng nhập đã xác minh, chứng thư, grant đã được kiểm tra, assertion hợp lệ, v.v.) tạo ra **ngữ cảnh danh tính đã xác thực**.
-2. Hệ thống ánh xạ danh tính ấy tới một định danh ổn định trong miền issuer; ví dụ dựa vào cặp **(external issuer, external subject)** khi dùng liên kết danh tính.
-3. Kiểm tra trạng thái của chủ thể, ràng buộc tenant và quyền sử dụng luồng phát hành.
-4. Chỉ sau đó lấy định danh đã chuẩn hóa để tạo `sub`.
+1. An appropriate authentication mechanism (verified login session, certificate, validated grant, valid assertion, etc.) establishes an **authenticated identity context**.
+2. The system maps that identity to a stable identifier within the issuer's domain; for example, using the pair **(external issuer, external subject)** in federated identity scenarios.
+3. Verify the subject's status, tenant binding, and permission to use the issuance flow.
+4. Only then use the normalized identifier to construct `sub`.
 
-Email và tên hiển thị có thể đổi theo thời gian hoặc trùng giữa các tổ chức; không nên mặc định chúng là khóa danh tính duy nhất. Với token dịch vụ–dịch vụ, chủ thể có thể là **client hoặc workload**, không phải một người dùng.
+Emails and display names can change over time or collide across organizations; they should not be assumed to be unique identity keys. For service-to-service tokens, the subject may be a **client or workload**, rather than a human user.
 
-### 2.2. Danh tính đáng tin không đồng nghĩa quyền đáng tin
+### 2.2. A Trusted Identity Does Not Imply Trusted Permissions
 
-Một IdP có thể được tin để xác nhận “chủ thể A vừa đăng nhập” nhưng chưa chắc được phép quyết định “A là quản trị viên của tenant B”. Tương tự, ứng dụng có thể nhận nhóm người dùng từ directory nhưng cần một policy engine để chuyển nhóm thành quyền truy cập thực tế.
+An IdP may be trusted to assert "subject A just logged in" without necessarily being authorized to decide "A is an administrator of tenant B." Similarly, an application might retrieve user groups from a directory but still require a policy engine to translate groups into actual access permissions.
 
-Ví dụ, hệ thống chỉ được đưa `orders:refund` vào `scope` khi đồng thời thỏa mãn các yếu tố liên quan: quyền hiệu lực của chủ thể, quyền của client, audience, grant, tenant và chính sách nghiệp vụ. Claim `role=admin` trong một request hay một token bên ngoài **không tự động trở thành role nội bộ**.
+For example, the system must only include `orders:refund` in `scope` when all relevant factors are simultaneously satisfied: the subject's effective permissions, client permissions, audience, grant, tenant, and business policy. A `role=admin` claim in a request or external token **does not automatically become an internal role**.
 
-## 3. Thiết kế hợp đồng dữ liệu cho claims
+## 3. Designing a Data Contract for Claims
 
-Trước khi viết mã thu thập dữ liệu, nên có **claim mapping contract** (hợp đồng ánh xạ) mô tả tối thiểu:
+Before writing claim-collection code, establish a **claim mapping contract** describing at minimum:
 
-- **Tên và ngữ nghĩa:** claim dùng để mô tả điều gì; có phải claim chuẩn của JWT, claim của một profile giao thức hay claim riêng?
-- **Nguồn có thẩm quyền:** hệ thống nào được quyết định giá trị; bằng chứng nào chứng minh đã lấy từ đúng nguồn?
-- **Định danh liên kết:** giá trị thuộc về chủ thể, client, tenant, phiên hay tài nguyên nào?
-- **Biến đổi:** quy tắc chuẩn hóa kiểu, mã giá trị, lọc thuộc tính, hợp nhất và xử lý mâu thuẫn.
-- **Độ mới:** giá trị có thể cũ tối đa bao lâu; khi nào phải tra cứu lại hoặc từ chối?
-- **Quy tắc phát hành:** loại token và audience nào có thể nhận claim; claim bắt buộc hay tùy chọn; giới hạn kích thước và độ nhạy cảm.
-- **Khi lỗi:** không cấp token, bỏ claim tùy chọn hay dùng cache còn hiệu lực theo chính sách nào.
+- **Name and semantics:** what the claim represents; whether it is a standard JWT claim, a protocol-profile claim, or a custom claim?
+- **Authoritative source:** which system determines the value; what evidence proves it came from the right source?
+- **Binding identifier:** which subject, client, tenant, session, or resource the value belongs to?
+- **Transformation:** type normalization rules, value encoding, attribute filtering, merging, and conflict resolution.
+- **Freshness:** how stale a value may be at most; when to re-fetch or reject?
+- **Issuance rules:** which token types and audiences may receive the claim; whether the claim is required or optional; size and sensitivity limits.
+- **On failure:** fail token issuance, omit optional claims, or use a valid cached value under which policy.
 
-Ví dụ hợp đồng rút gọn cho **access token dành cho API đơn hàng**:
+Abbreviated contract example for an **access token for the Orders API**:
 
-| Claim | Nguồn có thẩm quyền | Xử lý trước khi phát hành |
+| Claim | Authoritative Source | Pre-Issuance Processing |
 | --- | --- | --- |
-| `iss` | Cấu hình issuer | Chọn hằng số đã cấu hình, không nhận từ request |
-| `sub` | Kho danh tính + ngữ cảnh đã xác thực | Ánh xạ ra định danh ổn định nội bộ |
-| `aud` | Client registry + chính sách audience | Chỉ chọn API mà client được phép gọi |
-| `tenant_id` | Hệ thống thành viên tổ chức | Xác minh chủ thể còn thuộc tenant được chọn |
-| `scope` | Máy chủ ủy quyền/Policy Engine | Tính tập quyền hiệu lực trong grant, client, audience và tenant |
-| `iat`, `exp` | Đồng hồ và chính sách issuer | Dùng mốc thời gian NumericDate (giây từ Unix epoch), giới hạn TTL |
-| `jti` | Bộ tạo định danh của issuer (nếu sử dụng) | Sinh giá trị khó trùng, không lấy từ client |
-| `display_name` | Profile service (nếu cần) | Chỉ thêm cho bên nhận có nhu cầu; cân nhắc thay bằng tra cứu profile |
+| `iss` | Issuer configuration | Select configured constant; never accept from request |
+| `sub` | Identity store + authenticated context | Map to stable internal identifier |
+| `aud` | Client registry + audience policy | Select only APIs the client is permitted to call |
+| `tenant_id` | Organization membership system | Verify the subject still belongs to the selected tenant |
+| `scope` | Authorization server/Policy Engine | Compute effective permissions within grant, client, audience, and tenant |
+| `iat`, `exp` | Issuer clock and policy | Use NumericDate timestamps (seconds since Unix epoch), enforce TTL limit |
+| `jti` | Issuer identifier generator (if used) | Generate collision-resistant value; never take from client |
+| `display_name` | Profile service (if needed) | Add only for recipients that need it; consider profile lookup instead |
 
-**Không nhất thiết đưa tất cả claim lên mọi token.** Ví dụ `scope` thường có ích cho access token theo OAuth, nhưng nhiều access token khác dùng cấu trúc quyền khác. ID token dành cho client xác thực danh tính có ngữ nghĩa và tập claim khác; không sao chép cùng payload cho mọi loại token.
+**Not every claim needs to appear on every token.** For instance, `scope` is commonly useful for OAuth access tokens, whereas many other access tokens use different permission structures. ID tokens meant for client identity verification have different semantics and claim sets; do not copy the same payload across all token types.
 
-### 3.1. Phân biệt đầu vào do client yêu cầu và dữ kiện đã được phép cấp
+### 3.1. Distinguishing Client-Requested Input from Authorized Facts
 
-Giả sử yêu cầu chứa:
+Suppose a request contains:
 
 ~~~json
 {
@@ -95,123 +95,123 @@ Giả sử yêu cầu chứa:
 }
 ~~~
 
-Không có trường nào tự động chứng minh rằng client được phép hoạt động ở `tenant-b` hoặc rằng người dùng có quyền hoàn tiền. Hệ thống có thể dùng `requested_tenant` và `requested_scope` làm **điều kiện đầu vào để tính quyền**, còn `user_id` và `role` phải lấy từ ngữ cảnh/nguồn đã được xác minh hoặc bị bỏ qua.
+None of these fields automatically proves that the client is allowed to operate in `tenant-b` or that the user has refund permissions. The system may use `requested_tenant` and `requested_scope` as **input criteria for computing permissions**, while `user_id` and `role` must come from verified context/sources or be ignored.
 
-## 4. Quy trình thu thập và quyết định phát hành
+## 4. Collection and Issuance Decision Pipeline
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu cấp JWT"] --> B["Xác minh bằng chứng và client / grant"]
-    B --> C{"Ngữ cảnh tin cậy hợp lệ?"}
-    C -- "Không" --> X["Từ chối phát hành"]
-    C -- "Có" --> D["Ánh xạ subject, client, tenant"]
-    D --> E["Truy vấn các nguồn có thẩm quyền"]
-    E --> F["Kiểm tra nguồn, ràng buộc và độ mới"]
-    F --> G{"Dữ liệu bắt buộc hợp lệ?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Chuẩn hóa và giải quyết mâu thuẫn"]
-    H --> I["Áp dụng chính sách audience, scope, privacy"]
-    I --> J{"Claims đủ và đúng quyền?"}
-    J -- "Không" --> X
-    J -- "Có" --> K["Tạo claims hệ thống: iss, iat, exp..."]
-    K --> L["Kiểm tra payload cuối; ký JWT; trả an toàn"]
+    A["JWT issuance request"] --> B["Verify evidence and client / grant"]
+    B --> C{"Trust context valid?"}
+    C -- "No" --> X["Reject issuance"]
+    C -- "Yes" --> D["Map subject, client, tenant"]
+    D --> E["Query authoritative sources"]
+    E --> F["Check source, bindings, and freshness"]
+    F --> G{"Required data valid?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Normalize and resolve conflicts"]
+    H --> I["Apply audience, scope, privacy policies"]
+    I --> J{"Claims sufficient and authorized?"}
+    J -- "No" --> X
+    J -- "Yes" --> K["Generate system claims: iss, iat, exp..."]
+    K --> L["Final payload check; sign JWT; return securely"]
 ~~~
 
-**Bước A — Xây dựng ngữ cảnh đã xác thực.** Đầu vào để thu thập claim phải gồm chủ thể đã xác minh, client/grant đã kiểm tra, loại token và mục tiêu sử dụng. Nếu chứng cứ đến từ hệ thống liên kết, xác minh assertion hoặc token nhận vào theo **đúng giao thức** trước khi lấy giá trị.
+**Step A — Build the authenticated context.** The inputs to claim collection must include the verified subject, validated client/grant, token type, and intended usage. If evidence comes from a federated system, verify the incoming assertion or token according to the **exact protocol** before extracting values.
 
-**Bước B — Truy vấn theo định danh gắn chặt với ngữ cảnh.** Tra cứu bằng khóa chuẩn, ràng buộc cả subject lẫn tenant. Không dùng tham số do client tự khai để chọn bản ghi của người khác.
+**Step B — Query by context-bound identifiers.** Look up records using canonical keys, binding both subject and tenant. Never use client-supplied parameters to select another user's record.
 
-**Bước C — Kiểm tra thẩm quyền, toàn vẹn, tính mới.** Xác minh nguồn được cấu hình cho loại claim đó, kết quả thuộc đúng chủ thể, không bị thu hồi/quá hạn và có mức tin cậy phù hợp. Với nguồn liên kết, kiểm tra chữ ký, issuer, audience, expiry và các ràng buộc liên quan; với dịch vụ nội bộ, bảo vệ đường truyền/xác thực dịch vụ và xác minh quyền truy cập dữ liệu.
+**Step C — Verify authority, integrity, and freshness.** Verify that the source is configured for that claim type, the result belongs to the right subject, is neither revoked nor expired, and meets the required trust level. For federated sources, check signature, issuer, audience, expiry, and related constraints; for internal services, protect the transport/service authentication and authorize data access.
 
-**Bước D — Chuẩn hóa/hợp nhất theo hợp đồng.** Chuyển đổi về kiểu dữ liệu và ý nghĩa đã thống nhất, xử lý nguồn mâu thuẫn, giới hạn danh sách quyền và bỏ các trường không có trong allowlist.
+**Step D — Normalize/merge per contract.** Convert to agreed data types and semantics, resolve conflicting sources, constrain permission lists, and drop any fields not on the allowlist.
 
-**Bước E — Áp dụng chính sách trước khi ký.** Chọn claim theo audience, token type, mục đích sử dụng, mức tin cậy đạt được và yêu cầu tối thiểu về dữ liệu cá nhân. Sinh claim hệ thống rồi kiểm tra payload lần cuối trước thao tác ký.
+**Step E — Apply pre-signing policies.** Select claims according to audience, token type, intended purpose, achieved assurance level, and personal data minimization requirements. Generate system claims and perform a final payload check before signing.
 
-## 5. Kiểm tra nguồn dữ liệu trước khi tin claims
+## 5. Verifying Data Sources Before Trusting Claims
 
-### 5.1. Nguồn liên kết: xác minh bằng chứng, không chỉ giải mã
+### 5.1. Federated Sources: Verify Evidence, Do Not Merely Decode
 
-Khi đọc claim từ ID token, assertion hoặc một JWT bên ngoài:
+When reading claims from an ID token, assertion, or external JWT:
 
-1. Chỉ chấp nhận issuer và giao thức đã được thiết lập quan hệ tin cậy.
-2. Xác minh chữ ký bằng khóa gắn với issuer và **thuật toán cho phép**, chống nhầm lẫn thuật toán/khóa.
-3. Kiểm tra đối tượng nhận (`aud`), thời hạn (`exp`), thời điểm hiệu lực (`nbf` nếu áp dụng), và các ràng buộc giao thức như `nonce` khi yêu cầu.
-4. Kiểm tra token hoặc assertion có đúng **loại và mục đích** làm bằng chứng đầu vào; ID token không tự động là access token cho API khác.
-5. Chỉ trích xuất những claim mà issuer bên ngoài **có thẩm quyền cung cấp**; áp dụng ánh xạ nội bộ và chính sách trước khi phát hành JWT mới.
+1. Accept only issuers and protocols with an established trust relationship.
+2. Verify the signature using keys bound to the issuer and an **allowed algorithm**, preventing algorithm/key confusion.
+3. Validate audience (`aud`), expiration (`exp`), validity start time (`nbf` if applicable), and protocol bindings such as `nonce` when required.
+4. Verify the token or assertion has the right **type and purpose** to serve as input evidence; an ID token is not automatically an access token for another API.
+5. Extract only claims the external issuer has **authority to provide**; apply internal mapping and policy before issuing a new JWT.
 
-**Lưu ý:** Việc token hợp lệ về chữ ký và thời gian không bảo đảm vai trò hoặc trạng thái tổ chức trong đó có thể được dùng cho authorization nội bộ.
+**Note:** A token being valid in signature and timestamps does not guarantee that roles or organization statuses within it can be used for internal authorization.
 
-### 5.2. Nguồn nội bộ: vẫn phải kiểm chứng tính đúng đắn
+### 5.2. Internal Sources: Correctness Still Must Be Verified
 
-Một response đến từ dịch vụ nội bộ cũng có thể sai, cũ hoặc bị truy vấn nhầm bản ghi:
+A response from an internal service can still be wrong, stale, or fetched for the wrong record:
 
-- Xác thực dịch vụ gọi và dịch vụ trả dữ liệu; bảo vệ kênh truyền và bí mật truy cập.
-- Phân quyền chính dịch vụ phát hành được đọc những thuộc tính cần thiết.
-- Dùng định danh chuẩn kết hợp tenant; không tra cứu quyền của tenant A rồi gắn vào token tenant B.
-- Kiểm tra schema, kiểu dữ liệu, trạng thái bản ghi, phiên bản/cập nhật gần nhất khi cần.
-- Tôn trọng vùng thẩm quyền: một service profile có thể trả `display_name` nhưng không được “đè” lên kết quả `scope` của policy engine.
-- Giới hạn số lượng claim, độ dài chuỗi và số phần tử trong danh sách; không tin JSON hoặc dữ liệu động ở dạng không kiểm soát.
+- Authenticate both the calling service and the data-returning service; protect transport channels and access credentials.
+- Authorize the issuance service itself to read the required attributes.
+- Use canonical identifiers combined with tenant; never look up permissions in tenant A and attach them to a token for tenant B.
+- Validate schema, data types, record status, and version/last-updated timestamp when needed.
+- Respect authority boundaries: a profile service may return `display_name` but must never "override" the `scope` result from the policy engine.
+- Limit claim count, string lengths, and list sizes; never trust uncontrolled JSON or dynamic data.
 
-## 6. Chuẩn hóa, hợp nhất và xử lý mâu thuẫn
+## 6. Normalization, Merging, and Conflict Resolution
 
-### 6.1. Định nghĩa rõ kiểu và miền giá trị
+### 6.1. Define Clear Types and Value Domains
 
-- **`sub`:** dùng định danh ổn định, đúng namespace của issuer. Không tự động lower-case hay cắt ký tự nếu việc đó có thể thay đổi danh tính.
-- **`aud`:** chuỗi hoặc mảng đối tượng nhận theo cấu trúc JWT; chỉ gồm các audience được cấp phép.
-- **`iat`, `nbf`, `exp`:** là NumericDate (số giây kể từ Unix epoch), không nhầm mili giây với giây.
-- **`scope`:** theo profile áp dụng có thể là chuỗi phân cách bởi dấu cách; không tự ý thay định dạng mà bên nhận không hiểu.
-- **`roles`, `permissions`:** nếu dùng claim riêng, quy định rõ namespace, loại dữ liệu, phạm vi tenant và ý nghĩa; không mặc định danh sách nhóm trong directory tương đương vai trò được cấp.
-- **Claim riêng:** chọn tên tránh va chạm với registered/public claims, thiết kế namespace rõ ràng cho những claim dùng giữa nhiều hệ thống.
+- **`sub`:** use a stable identifier within the issuer's exact namespace. Do not automatically lower-case or truncate characters if doing so could alter identity.
+- **`aud`:** string or array of recipient identifiers per JWT structure; include only authorized audiences.
+- **`iat`, `nbf`, `exp`:** NumericDate (seconds since Unix epoch); do not confuse milliseconds with seconds.
+- **`scope`:** depending on the applied profile, may be a space-delimited string; do not arbitrarily change the format to one the recipient does not understand.
+- **`roles`, `permissions`:** if using custom claims, clearly specify namespace, data type, tenant scope, and semantics; do not assume directory group lists equal granted roles.
+- **Custom claims:** choose names that avoid colliding with registered/public claims, and design clear namespaces for claims shared across multiple systems.
 
-Đối với trường chưa hợp lệ, **không cố ép kiểu để tạo ra quyền**. Ví dụ `"admin"` không được tự động chuyển thành `true` khi chính sách yêu cầu boolean đã xác minh.
+For invalid fields, **do not force type coercion to produce permissions**. For example, `"admin"` must not automatically convert to `true` when policy requires a verified boolean.
 
-### 6.2. Quy tắc ưu tiên và xung đột
+### 6.2. Precedence and Conflict Rules
 
-Nếu hai nguồn báo thông tin khác nhau, không dùng quy tắc “nguồn nào trả về sau thì thắng”. Cần ưu tiên theo **loại claim và chính sách đã thống nhất**:
+If two sources report differing information, do not use a "last-writer-wins" rule. Prioritize according to **claim type and agreed policy**:
 
-| Tình huống | Cách xử lý phù hợp |
+| Situation | Appropriate Handling |
 | --- | --- |
-| Profile service báo `role=admin`, policy engine báo chỉ có quyền xem | Dùng quyết định phân quyền của policy engine; không nâng quyền từ profile |
-| IdP trả email cũ, hồ sơ nội bộ đã đổi email | Chọn nguồn chuẩn của email theo hợp đồng; không mặc định email làm khóa định danh |
-| Directory ghi user thuộc tenant X, nguồn thành viên chuẩn ghi đã rời X | Không cấp claim quyền tenant X; xác minh trạng thái tại nguồn chuẩn |
-| Cache quyền còn hiệu lực theo TTL nhưng có tín hiệu thu hồi | Ưu tiên tín hiệu thu hồi; không phát hành token mang quyền đã bị rút |
-| Một claim bắt buộc thiếu/không thể xác minh | Dừng phát hành loại token yêu cầu claim đó |
-| Claim tùy chọn thiếu/không còn đủ tin cậy | Bỏ claim nếu hợp đồng cho phép, không suy đoán giá trị |
+| Profile service reports `role=admin`, policy engine reports read-only | Use the policy engine's authorization decision; do not escalate privileges from profile |
+| IdP returns old email, internal profile has updated email | Choose the canonical source for email per contract; do not default to email as identity key |
+| Directory lists user in tenant X, canonical membership source shows user left X | Do not issue tenant X permission claims; verify status at canonical source |
+| Permission cache is within TTL but a revocation signal exists | Prioritize the revocation signal; do not issue a token carrying revoked permissions |
+| A required claim is missing/unverifiable | Halt issuance for the token type requiring that claim |
+| Optional claim is missing/no longer sufficiently trusted | Omit the claim if the contract allows; do not guess values |
 
-Khi có nhiều nguồn cùng thẩm quyền, cần một quy tắc hợp nhất **xác định và kiểm thử được**; với dữ liệu cấp quyền nhạy cảm, mâu thuẫn thường phải giải quyết trước khi cấp token.
+When multiple sources share authority, a **deterministic and testable** merge rule is required; for sensitive privilege-granting data, conflicts typically must be resolved before issuing a token.
 
-## 7. Độ mới, cache và thay đổi quyền
+## 7. Freshness, Caching, and Permission Changes
 
-JWT thường cho phép bên nhận tự xác minh chữ ký mà không gọi issuer mỗi lần. Điều này hữu ích cho hiệu năng nhưng làm nảy sinh một bài toán: **quyền hoặc trạng thái tài khoản có thể đổi ngay sau khi JWT được phát hành**.
+JWTs typically allow recipients to verify signatures independently without calling the issuer every time. This benefits performance but introduces a challenge: **permissions or account status can change right after a JWT is issued**.
 
-Khi thu thập claims, nên xác định:
+When collecting claims, define:
 
-- **Độ mới tối đa theo claim:** trạng thái khóa tài khoản và quyền nhạy cảm thường cần dữ liệu mới hơn tên hiển thị hoặc ngôn ngữ giao diện.
-- **TTL của cache:** cache phải gắn với đúng khóa subject–tenant–client/tài nguyên; TTL phải phù hợp mức rủi ro và chính sách; khi có thể, dùng sự kiện thay đổi/thu hồi để vô hiệu hóa cache.
-- **Xử lý khi nguồn chậm/lỗi:** claim bắt buộc phục vụ quyết định quyền phải có chiến lược an toàn như từ chối phát hành hoặc chỉ dùng dữ liệu cache được chính sách cho phép và còn hiệu lực. Không tự nâng quyền dựa trên giá trị mặc định.
-- **Thời gian sống của JWT:** token càng lâu hết hạn, quyền lưu trong token càng dễ trở nên lỗi thời. Có thể chọn access token ngắn hạn và cơ chế tra cứu/introspection, thu hồi hoặc chính sách kiểm soát khác khi cần phản ứng nhanh.
-- **Kiểm tra khi sử dụng:** resource server vẫn phải xác minh token và phân quyền với tài nguyên cụ thể; claim hợp lệ tại thời điểm cấp không thay cho mọi kiểm tra ở thời điểm truy cập.
+- **Maximum freshness per claim:** account lock status and sensitive permissions typically require fresher data than display names or UI language.
+- **Cache TTL:** caches must be keyed accurately by subject–tenant–client/resource; TTL must match risk level and policy; when possible, use change/revocation events to invalidate cache.
+- **Handling slow/failing sources:** required claims used for authorization decisions must have a safe strategy such as denying issuance or using only policy-permitted, still-valid cached data. Never elevate permissions based on default values.
+- **JWT lifetime:** the longer a token's expiration, the more easily permissions stored in the token become stale. Short-lived access tokens combined with lookup/introspection, revocation, or other controls can be chosen when rapid response is needed.
+- **Checks at time of use:** the resource server must still validate the token and authorize against the specific resource; valid claims at issuance time do not replace all checks at access time.
 
-Ví dụ: quyền `orders:refund` bị thu hồi lúc 10:05, nhưng JWT cấp lúc 10:00 có `exp` lúc 11:00. Nếu resource server chỉ nhìn scope trong JWT và không có cơ chế thu hồi/đánh giá quyền động, quyền ấy có thể còn được chấp nhận cho đến khi token hết hạn. Thiết kế phát hành cần tính tới giới hạn này.
+Example: permission `orders:refund` is revoked at 10:05, while a JWT issued at 10:00 has `exp` at 11:00. If the resource server only looks at `scope` in the JWT and lacks revocation/dynamic permission evaluation, that permission may still be accepted until the token expires. Issuance design must account for this limitation.
 
-## 8. Ví dụ: thu thập claim cho API đơn hàng đa tenant
+## 8. Example: Collecting Claims for a Multi-Tenant Orders API
 
-**Bối cảnh:** Người dùng truy cập bảng điều khiển, đã xác thực qua IdP liên kết, yêu cầu access token để đọc đơn hàng tại `tenant-a`.
+**Context:** A user accesses the dashboard, has authenticated via a federated IdP, and requests an access token to read orders in `tenant-a`.
 
-Các nguồn đã được cấu hình:
+Configured sources:
 
-| Bước | Nguồn và dữ kiện | Điều kiện / quyết định |
+| Step | Source and Facts | Condition / Decision |
 | --- | --- | --- |
-| 1 | IdP trả định danh ngoài `ext-73` | Chỉ nhận sau khi xác minh assertion đúng issuer, audience, chữ ký, thời gian và ràng buộc giao thức |
-| 2 | Identity mapping ánh xạ `(idp-1, ext-73) → usr-84` | Xác định `sub=usr-84` của issuer nội bộ |
-| 3 | Tenant membership ghi `usr-84` đang hoạt động ở `tenant-a` | Cho phép giữ ngữ cảnh `tenant_id=tenant-a` |
-| 4 | Client registry cho phép `dashboard` yêu cầu `orders-api` | Chọn audience đúng API và client hiện tại |
-| 5 | Policy engine cho phép `orders:read`, từ chối `orders:refund` | Chỉ phát hành quyền đọc, dù request xin cả hai |
-| 6 | Issuer tạo metadata và ký | Sinh `iss`, `iat`, `exp`, `jti` theo cấu hình; không đưa dữ liệu bí mật vào payload |
+| 1 | IdP returns external identifier `ext-73` | Accept only after verifying assertion issuer, audience, signature, timestamps, and protocol bindings |
+| 2 | Identity mapping maps `(idp-1, ext-73) → usr-84` | Determine internal issuer's `sub=usr-84` |
+| 3 | Tenant membership shows `usr-84` active in `tenant-a` | Permit retaining `tenant_id=tenant-a` context |
+| 4 | Client registry allows `dashboard` to request `orders-api` | Select audience matching the API and current client |
+| 5 | Policy engine allows `orders:read`, denies `orders:refund` | Issue only read permission, even though the request asked for both |
+| 6 | Issuer creates metadata and signs | Generate `iss`, `iat`, `exp`, `jti` per config; do not place secret data in payload |
 
-Payload **minh họa** trước khi ký (giá trị thời gian là ví dụ, không phải token dùng thực tế):
+**Illustrative** pre-signing payload (timestamps are examples, not a real token):
 
 ~~~json
 {
@@ -227,16 +227,16 @@ Payload **minh họa** trước khi ký (giá trị thời gian là ví dụ, kh
 }
 ~~~
 
-Những claim này chỉ có ý nghĩa nếu dịch vụ nhận token biết cách kiểm tra chúng theo hợp đồng chung. `tenant_id` và `client_id` ở đây là **claim riêng theo profile thiết kế**, không phải claim bắt buộc của mọi JWT; `jti` ví dụ chỉ minh họa định danh, triển khai thực tế cần sinh giá trị phù hợp chính sách.
+These claims are meaningful only if the receiving service knows how to validate them under a shared contract. Here `tenant_id` and `client_id` are **custom claims per design profile**, not mandatory claims for every JWT; the example `jti` merely illustrates an identifier, and actual implementations must generate values per policy.
 
-**Nếu thay đổi dữ kiện đầu vào:**
+**If input facts change:**
 
-- Request gửi `tenant-b` trong khi người dùng không thuộc tenant đó → từ chối phát hành token cho `tenant-b`.
-- Một hồ sơ người dùng trả về `role=owner` nhưng policy engine không cấp quyền hoàn tiền → không phát hành `orders:refund`.
-- Policy engine không phản hồi và hệ thống không có dữ liệu quyền còn hiệu lực được phép dùng → từ chối cấp token cần quyền ấy; không tự thêm scope.
-- Email đã đổi nhưng định danh nội bộ `usr-84` giữ nguyên → tiếp tục dùng `sub` ổn định, không tạo hai danh tính dựa trên email.
+- Request sends `tenant-b` while the user does not belong to that tenant → deny issuing a token for `tenant-b`.
+- A user profile returns `role=owner` but the policy engine does not grant refund permission → do not issue `orders:refund`.
+- Policy engine fails to respond and the system has no valid usable permission data → deny issuing the token requiring that permission; do not add scopes automatically.
+- Email changed while internal identifier `usr-84` stays unchanged → continue using the stable `sub`; do not create two identities based on email.
 
-## 9. Mã giả triển khai độc lập công nghệ
+## 9. Technology-Agnostic Implementation Pseudocode
 
 ~~~text
 function collectClaimsForAccessToken(request, verifiedContext):
@@ -292,47 +292,47 @@ function issueToken(request, verifiedContext):
     return deliverSecurely(token)
 ~~~
 
-Hàm giả định tầng xác thực đã tạo `verifiedContext` đáng tin cậy. Thực tế phải xử lý lỗi phụ thuộc, timeout, giới hạn tài nguyên và nhất quán trạng thái; chính sách fail-safe là một phần của hàm `require`/`claimPolicy`. Ví dụ trên minh họa **thu thập và kiểm soát nguồn claim**, không đặc tả một giao thức ủy quyền cụ thể.
+The function assumes the authentication layer produced a trustworthy `verifiedContext`. In practice, dependency failures, timeouts, resource limits, and state consistency must be handled; fail-safe policy is part of `require`/`claimPolicy`. The example above illustrates **claim collection and source control**, not the specification of a particular authorization protocol.
 
-## 10. Bảo mật và quyền riêng tư khi đưa dữ liệu vào JWT
+## 10. Security and Privacy When Putting Data into JWTs
 
-1. **Tối thiểu hóa:** chỉ thêm claim mà đối tượng nhận cần để quyết định xử lý; ưu tiên ID ổn định hoặc tham chiếu thay cho cả hồ sơ. Tránh đặt mật khẩu, OTP, khóa bí mật, số giấy tờ hoặc dữ liệu nhạy cảm không cần thiết trong JWT.
-2. **Không nhầm ký với mã hóa:** JWS ký thông thường không bảo mật nội dung payload; người giữ token có thể giải mã các phần Base64URL. Chỉ dùng claim nhạy cảm khi thật sự cần và có biện pháp thích hợp (ví dụ mã hóa, token tham chiếu hoặc truy vấn backend).
-3. **Giới hạn chia sẻ:** scope, role và tenant có thể tiết lộ cấu trúc nội bộ; mỗi audience nên nhận tập claim riêng theo quyền cần biết.
-4. **Chống chèn claim:** dùng allowlist, schema đã khai báo và API dựng payload kiểm soát. Không gộp tự động toàn bộ JSON profile, header hoặc request body vào payload; không cho dữ liệu ngoài ghi đè `iss`, `sub`, `aud`, `exp`.
-5. **Theo dõi nguồn gốc:** ghi nội bộ phiên bản chính sách, mã nguồn dữ liệu, thời điểm xác minh và ID tương quan phục vụ điều tra. Không nhất thiết đưa provenance nội bộ vào JWT; tránh log toàn bộ token hoặc bí mật.
-6. **Ràng buộc tenant:** tách rõ chủ thể và tổ chức. Quyền và membership phải cùng tenant với claim đã cấp; không trộn cache hoặc role giữa các tenant.
-7. **Kiểm soát kích thước:** token được gửi trong HTTP header/cookie hoặc các kênh khác có giới hạn. Claim quá nhiều còn tăng nguy cơ rò rỉ; xem xét lưu quyền phức tạp ở máy chủ thay vì đóng gói toàn bộ.
+1. **Minimization:** include only claims the intended recipient needs for processing decisions; prefer stable IDs or references over entire profiles. Avoid placing passwords, OTPs, secret keys, ID document numbers, or unnecessary sensitive data in JWTs.
+2. **Do not confuse signing with encryption:** standard signed JWSs do not keep payload contents confidential; anyone holding the token can decode the Base64URL segments. Use sensitive claims only when genuinely necessary and protected appropriately (e.g., encryption, reference tokens, or backend lookups).
+3. **Limit sharing:** scopes, roles, and tenants can reveal internal structure; each audience should receive a tailored claim set on a need-to-know basis.
+4. **Prevent claim injection:** use allowlists, declared schemas, and controlled payload-building APIs. Never automatically merge entire profile JSONs, headers, or request bodies into payloads; never allow external data to overwrite `iss`, `sub`, `aud`, or `exp`.
+5. **Provenance tracking:** internally record policy version, data source ID, verification timestamp, and correlation ID for investigation. It is not necessary to embed internal provenance inside the JWT; avoid logging full tokens or secrets.
+6. **Tenant binding:** clearly separate subject and organization. Permissions and membership must belong to the same tenant as the issued claims; never mix caches or roles across tenants.
+7. **Size control:** tokens sent in HTTP headers/cookies or other channels face size limits. Excessive claims also increase leakage risk; consider storing complex permissions server-side instead of packing everything in.
 
-## 11. Các lỗi thường gặp và cách phòng ngừa
+## 11. Common Mistakes and Prevention
 
-| Sai lầm | Hậu quả | Cách phòng ngừa |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Sao chép trực tiếp `role` từ request | Nâng quyền trái phép | Dựa trên policy engine; client chỉ nêu yêu cầu |
-| Dùng mọi claim của ID token ngoài hệ thống làm quyền nội bộ | Tin sai phạm vi thẩm quyền của IdP | Kiểm chứng token đầu vào, định nghĩa claim mapping và chủ thể nội bộ |
-| Dùng email làm `sub` mà không có hợp đồng định danh | Mất liên kết khi email đổi, nhầm chủ thể | Dùng ID ổn định, ràng buộc với issuer |
-| Lấy claim từ cache mà không ràng buộc tenant | Rò rỉ hoặc cấp nhầm quyền giữa tổ chức | Cache key đầy đủ và kiểm tra membership |
-| Gộp dữ liệu theo kiểu “nguồn trả sau ghi đè” | Quyền phụ thuộc thứ tự gọi dịch vụ | Xác định nguồn có thẩm quyền và quy tắc xung đột |
-| Nguồn quyền bị lỗi thì giữ nguyên quyền mặc định cao | Fail-open, vượt quyền | Fail-safe, quản lý freshness và TTL |
-| Đưa toàn bộ profile vào JWT | Lộ dữ liệu, token lớn, dữ liệu cũ | Tối thiểu hóa theo audience, chỉ phát hành claim cần thiết |
-| Giả định quyền trong token luôn mới | Quyền đã thu hồi vẫn có thể được dùng | TTL phù hợp, thu hồi/introspection/kiểm tra khi truy cập theo nhu cầu |
+| Copying `role` directly from the request | Unauthorized privilege escalation | Rely on policy engine; client only states requests |
+| Using all claims from an external ID token as internal permissions | Mistakenly trusting the IdP's scope of authority | Validate input tokens, define claim mapping and internal subjects |
+| Using email as `sub` without an identity contract | Broken linkage when email changes, subject confusion | Use stable IDs bound to the issuer |
+| Fetching claims from cache without tenant binding | Cross-organization data leakage or misassigned permissions | Full cache keys and membership verification |
+| Merging data via "last source wins" | Permissions depend on service call order | Define authoritative sources and conflict rules |
+| Retaining high default privileges when permission source fails | Fail-open, excessive privileges | Fail-safe, manage freshness and TTL |
+| Putting the entire profile into the JWT | Data exposure, bloated tokens, stale data | Minimize by audience, issue only necessary claims |
+| Assuming permissions in a token are always fresh | Revoked permissions may still be usable | Appropriate TTL, revocation/introspection/access-time checks as needed |
 
-## 12. Checklist kiểm thử khâu thu thập claims
+## 12. Testing Checklist for Claim Collection
 
-- **Nguồn:** nguồn đúng nhưng trả sai subject; nguồn không có thẩm quyền trả role; assertion bên ngoài sai audience/chữ ký → không phát hành claim sai.
-- **Định danh:** người dùng hai tenant có cùng email; thay đổi email; external subject trùng giữa hai IdP → vẫn ánh xạ đúng chủ thể và tenant.
-- **Quyền:** request yêu cầu scope cao; client không được phép audience; policy engine chỉ cấp một phần quyền → payload không vượt quyền.
-- **Thời gian và trạng thái:** membership bị thu hồi; bản ghi stale; cache quá TTL; nguồn quyền timeout → quyết định theo chính sách an toàn.
-- **Dữ liệu:** nguồn trả null, sai kiểu, danh sách quyền dài bất thường, trùng claim hoặc trường lạ → normalize, loại bỏ hoặc từ chối theo hợp đồng.
-- **Riêng tư:** claim không cần thiết không xuất hiện; payload không chứa mật khẩu/OTP; log không lưu token hoặc credential nguyên vẹn.
-- **Tính đúng đắn:** mọi claim đã phát hành có nguồn và quy tắc ánh xạ; `iss`, `aud`, `iat`, `exp` từ dữ liệu tin cậy; access token đúng định dạng mà bên nhận mong đợi.
+- **Source:** right source returning wrong subject; non-authoritative source returning role; external assertion with wrong audience/signature → no invalid claims issued.
+- **Identity:** users in two tenants sharing the same email; email change; external subject collision between two IdPs → still map to the right subject and tenant.
+- **Permissions:** request asks for elevated scope; client disallowed for audience; policy engine grants partial permissions → payload does not exceed privileges.
+- **Time and status:** revoked membership; stale record; expired cache TTL; permission source timeout → safe policy decision.
+- **Data:** source returns null, wrong type, abnormally long permission list, duplicate claims, or unknown fields → normalize, drop, or reject per contract.
+- **Privacy:** unnecessary claims absent; payload contains no passwords/OTPs; logs do not store raw tokens or credentials.
+- **Correctness:** every issued claim has a source and mapping rule; `iss`, `aud`, `iat`, `exp` come from trusted data; access token matches the format expected by the recipient.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): mô hình claim, registered claim names và NumericDate.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): xác thực issuer/audience, kiểm tra thuật toán và tách mục đích token.
-- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): claim và profile của JWT access token theo OAuth 2.0.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): các lưu ý bảo mật mới cho luồng cấp quyền và token.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): xác thực liên kết và quy tắc kiểm chứng ID token.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claim model, registered claim names, and NumericDate.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): issuer/audience validation, algorithm verification, and separating token purposes.
+- [RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): claims and profile for OAuth 2.0 JWT access tokens.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current security considerations for authorization and token flows.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): federated authentication and ID token verification rules.
 
-**Ghi nhớ:** Thu thập claims là quá trình **kiểm chứng nguồn, ánh xạ danh tính, tính quyền, xử lý tính mới và giới hạn dữ liệu** trước khi issuer ký JWT. Mỗi claim phải có người chịu trách nhiệm về tính đúng đắn, đúng đối tượng và đúng thời điểm; token ký hợp lệ không thể sửa được lỗi tin sai nguồn dữ liệu.
+**Remember:** Collecting claims is a process of **verifying sources, mapping identities, computing permissions, handling freshness, and limiting data** before the issuer signs the JWT. Every claim must have someone accountable for its accuracy, right target, and right timing; a validly signed token cannot fix the mistake of trusting the wrong data source.

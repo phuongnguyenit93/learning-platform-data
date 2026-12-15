@@ -1,231 +1,231 @@
-# Tra cứu username trong quá trình khôi phục tài khoản
+# Username Lookup During Account Recovery
 
-Trong chương **Identifier Handling** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, **username lookup during recovery** là việc xử lý tên đăng nhập để tìm đúng tài khoản hoặc giúp chủ tài khoản lấy lại thông tin đăng nhập đã quên.
+In the **Identifier Handling** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, **username lookup during recovery** refers to handling usernames to find the right account or help the account owner retrieve forgotten login information.
 
-Người dùng có thể còn mật khẩu, MFA hoặc passkey nhưng không nhớ username. Ngược lại, một người yêu cầu có thể biết chính xác username mà chưa kiểm soát bất kỳ phương thức xác thực nào. Hai tình huống này cần những cách xử lý khác nhau.
+Users may still have their password, MFA, or passkey, yet forget their username. Conversely, a requester may know an exact username without controlling any authentication factor. These two situations require different handling.
 
-Mục tiêu của bài học là tìm đúng tài khoản trong khi giữ giới hạn tiết lộ dữ liệu và quyền khôi phục. Biết username không chứng minh quyền sở hữu; tìm được username cũng không tự cấp quyền đặt lại mật khẩu, gỡ MFA hay tạo phiên đăng nhập.
+The goal of this lesson is to locate the correct account while maintaining boundaries on data disclosure and recovery privileges. Knowing a username does not prove ownership; finding a username does not automatically grant permission to reset a password, remove MFA, or create a login session.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt username, định danh tài khoản nội bộ, tên hiển thị và kênh khôi phục.
-- Tách tra cứu tài khoản bằng username khỏi hành trình quên username.
-- Thiết kế tra cứu chính xác, nhất quán với quy tắc đăng ký và đăng nhập.
-- Xử lý đổi tên, bí danh, tái sử dụng username và nhiều phạm vi tổ chức.
-- Ngăn biểu mẫu tra cứu trở thành công cụ dò tài khoản hoặc liên kết email với danh tính.
-- Cấp quyền tìm thông tin đăng nhập theo phạm vi, không gộp với quyền khôi phục toàn bộ tài khoản.
+- Distinguish between a username, an internal account identifier, a display name, and a recovery channel.
+- Separate account lookup by username from the forgotten-username journey.
+- Design lookups that are accurate and consistent with registration and login rules.
+- Handle username renames, aliases, username reuse, and multiple organization scopes.
+- Prevent lookup forms from becoming an account enumeration tool or linking emails to identities.
+- Grant credential-discovery permissions with a narrow scope, without conflating them with full account recovery privileges.
 
-## 2. Username có vai trò gì?
+## 2. What Role Does a Username Play?
 
-Username là một định danh mà sản phẩm cho phép sử dụng để nhận diện tài khoản trong một ngữ cảnh. Nó thường không phải bí mật xác thực.
+A username is an identifier that a product allows for identifying an account within a given context. It is usually not an authentication secret.
 
-| Thành phần | Ví dụ minh họa | Vai trò |
+| Component | Illustrative Example | Role |
 | --- | --- | --- |
-| Username | an.nguyen | Tên đăng nhập theo quy tắc sản phẩm |
-| Định danh nội bộ | account-482 | Liên kết ổn định giữa giao dịch, credential và tài khoản |
-| Tên hiển thị | An Nguyễn | Nội dung giao diện; có thể trùng giữa nhiều người |
-| Email liên hệ | an@example.test | Địa chỉ nhận thông tin; chỉ là kênh khôi phục khi được thiết lập phù hợp |
-| Định danh tại bên quản lý danh tính | Một tham chiếu do bên quản lý cung cấp | Liên kết với danh tính ngoài theo mô hình tích hợp |
+| Username | an.nguyen | Login name following product rules |
+| Internal identifier | account-482 | Stable link across transactions, credentials, and the account |
+| Display name | An Nguyễn | UI content; may collide across multiple people |
+| Contact email | an@example.test | Address for receiving messages; only a recovery channel when properly configured |
+| Identity provider identifier | A reference provided by the provider | Link to an external identity according to the integration model |
 
-Không nên dùng tên hiển thị làm căn cứ duy nhất để quyết định tài khoản đích. Cũng không nên coi mọi email trong hồ sơ là tên đăng nhập hoặc kênh được phép nhận quyền khôi phục.
+A display name should not be used as the sole basis to determine the target account. Likewise, not every email in a profile should be treated as a login name or an authorized channel for receiving recovery privileges.
 
-Username có thể công khai trên hồ sơ nhưng mối liên hệ giữa username và email, số điện thoại, tổ chức hoặc trạng thái bảo mật vẫn có thể cần được bảo vệ.
+A username may be public on a profile, yet the association between that username and an email address, phone number, organization, or security status may still need protection.
 
-### Hai nghĩa của việc tra cứu
+### Two Meanings of Lookup
 
-**Tra cứu bằng username:** người dùng nhập username để hệ thống xác định nội bộ tài khoản cần khôi phục.
+**Lookup by username:** the user enters a username so the system can internally identify the account to recover.
 
-**Tìm lại username:** người dùng quên username và sử dụng một đường phù hợp để biết lại thông tin đăng nhập của mình.
+**Recovering a forgotten username:** the user forgets their username and uses an appropriate path to retrieve their login information.
 
-Ở nghĩa thứ nhất, hệ thống cần tránh tiết lộ kết quả tra cứu cho người chưa có quyền. Ở nghĩa thứ hai, hệ thống cần xác minh căn cứ cho việc tiết lộ thông tin đăng nhập. Không được dùng một API công khai trả danh sách username cho bất kỳ ai biết một email.
+In the first case, the system must avoid disclosing the lookup result to an unauthorized requester. In the second case, the system must verify the basis for disclosing the login information. A public API must never return a list of usernames to anyone who knows an email address.
 
-## 3. Xác định trước phạm vi tra cứu
+## 3. Determine Lookup Scope in Advance
 
-Một chuỗi username có thể chỉ duy nhất trong một tổ chức, không duy nhất trên toàn sản phẩm. Cần biết phạm vi nào đang áp dụng trước khi tìm tài khoản.
+A username string may only be unique within a single organization, not across the entire product. The applicable scope must be known before searching for an account.
 
-Ví dụ, tổ chức A và tổ chức B đều có username “an”. Không được tìm toàn hệ thống rồi lấy bản ghi đầu tiên, hoặc chọn theo ngày tạo tài khoản gần nhất.
+For example, Organization A and Organization B both have the username “an”. The system must not search across the whole system and pick the first record, or select the most recently created account.
 
-Một khóa tra cứu có thể được hiểu về mặt khái niệm là:
+A lookup key can be understood conceptually as:
 
 ~~~text
-khóa_tra_cứu = phạm_vi + loại_định_danh + giá_trị_theo_quy_tắc_sản_phẩm
+lookup_key = scope + identifier_type + value_per_product_rules
 ~~~
 
-Phạm vi cần được xác định qua ngữ cảnh mà sản phẩm hỗ trợ, chẳng hạn điểm đăng nhập của tổ chức hoặc lựa chọn phù hợp. Dữ liệu do client gửi vẫn phải được máy chủ kiểm tra; một trường “tenantId” không tự là quyền tác động tới tổ chức đó.
+The scope must be determined via a context supported by the product, such as an organization's login endpoint or an appropriate selection. Client-submitted data must still be validated by the server; a “tenantId” field does not by itself grant permission to act on that organization.
 
-Việc yêu cầu người dùng chỉ rõ phạm vi cũng cần tránh làm lộ thêm thông tin. Không nên gợi ý danh sách mọi tổ chức có người dùng trùng email cho một người chưa được phép biết.
+Asking the user to specify a scope must also avoid leaking additional information. You should not suggest a list of all organizations that have a user with a matching email to someone not yet authorized to know.
 
-### Quyền khôi phục phải giữ tài khoản đích ổn định
+### Recovery Privileges Must Keep the Target Account Stable
 
-Sau khi xác định tài khoản, giao dịch nên liên kết với định danh nội bộ và phạm vi tổ chức. Không chỉ lưu username rồi tra cứu lại tên đó tại bước đổi credential.
+Once the account is identified, the transaction should bind to the internal identifier and organization scope. Do not store only the username and re-lookup that name at the credential-change step.
 
-Nếu username đổi hoặc được cấp cho người khác trong lúc giao dịch đang diễn ra, một quyền đã phát hành cho tài khoản cũ không được chuyển sang tài khoản mới.
+If the username changes or is reassigned to someone else while a transaction is in progress, a privilege issued for the old account must not carry over to the new account.
 
-## 4. Chuẩn hóa phải nhất quán với đăng ký và đăng nhập
+## 4. Normalization Must Be Consistent with Registration and Login
 
-Tra cứu khôi phục cần sử dụng cùng quy tắc so sánh định danh đã được sản phẩm xác định. Nếu đăng nhập và khôi phục hiểu một chuỗi khác nhau, người dùng có thể bị đưa nhầm tài khoản.
+Recovery lookup must use the same identifier comparison rules defined by the product. If login and recovery interpret a string differently, users may be routed to the wrong account.
 
-Những quyết định cần ghi rõ gồm:
+Decisions that must be explicitly documented include:
 
-- Username có phân biệt chữ hoa và chữ thường không?
-- Khoảng trắng ở đầu hoặc cuối được từ chối hay được xử lý theo quy tắc nào?
-- Những ký tự nào được chấp nhận?
-- Nếu hỗ trợ ký tự Unicode, cách chuẩn hóa và so sánh được định nghĩa ra sao?
-- Bí danh nào được chấp nhận và do đâu thiết lập?
-- Khi quy tắc thay đổi, dữ liệu cũ và các trường hợp xung đột được xử lý thế nào?
+- Is the username case-sensitive or case-insensitive?
+- Are leading or trailing spaces rejected or handled according to a specific rule?
+- Which characters are accepted?
+- If Unicode characters are supported, how are normalization and comparison defined?
+- Which aliases are accepted and where are they configured?
+- When rules change, how are legacy data and conflict cases handled?
 
-Không tự chuyển mọi username thành chữ thường nếu sản phẩm cho phép hai tên khác nhau theo chữ hoa. Không xóa dấu chấm, khoảng trắng bên trong hoặc ký tự phân cách chỉ vì muốn tìm được nhiều kết quả hơn.
+Do not automatically lowercase all usernames if the product allows two distinct names differing by case. Do not strip dots, internal spaces, or separator characters just to find more matches.
 
-Ví dụ, “an.nguyen” và “annguyen” chỉ được xem là cùng tên khi quy tắc sản phẩm thật sự định nghĩa như vậy. Sự giống nhau khi nhìn không tự tạo ra quan hệ sở hữu.
+For example, “an.nguyen” and “annguyen” are considered the same name only if the product rules genuinely define them that way. Visual similarity does not establish an ownership relationship.
 
-### Không dùng tìm gần đúng để tự chọn tài khoản
+### Do Not Use Fuzzy Matching to Automatically Select an Account
 
-Tìm gần đúng có thể phù hợp với một số chức năng tìm kiếm nội dung, nhưng không nên tự quyết định tài khoản khôi phục.
+Fuzzy matching may fit certain content search features, but it should not automatically decide the recovery account.
 
-Những cách như chọn tên gần nhất, tìm theo tiền tố rồi lấy kết quả đầu hoặc coi ký tự trông giống nhau là tương đương có thể tạo sai tài khoản đích.
+Approaches such as picking the closest name, prefix matching and taking the first result, or treating visually similar characters as equivalent can target the wrong account.
 
-Nếu người dùng không nhớ đủ username, cần chuyển sang đường tìm lại thông tin đăng nhập được thiết kế riêng, thay vì mở rộng truy vấn cho đến khi có một tài khoản khớp.
+If the user cannot remember enough of their username, route them to a dedicated login-discovery path instead of broadening the query until an account matches.
 
-### Tránh xung đột giữa các thành phần
+### Avoid Conflicts Across Components
 
-Quy tắc ở giao diện, dịch vụ xác thực, cơ sở dữ liệu và cache phải nhất quán. Một thành phần phân biệt chữ hoa còn thành phần khác không phân biệt có thể tạo kết quả khác nhau.
+Rules across the UI, authentication service, database, and cache must be consistent. One component being case-sensitive while another is case-insensitive can produce divergent results.
 
-Có thể lưu phiên bản quy tắc để quản lý thay đổi và điều tra. Tuy nhiên, thêm phiên bản không giải quyết xung đột nếu hai bản ghi cùng trở thành một khóa theo quy tắc mới. Việc chuyển đổi cần phát hiện xung đột và xử lý trước khi dùng kết quả để cấp quyền.
+You may store the rule version to manage changes and investigations. However, adding a version does not resolve conflicts if two records collapse into the same key under the new rule. Migrations must detect conflicts and resolve them before using the result to grant privileges.
 
-## 5. Tra cứu bằng username mà không công khai kết quả
+## 5. Lookup by Username Without Disclosing the Result Publicly
 
-Một luồng công khai có thể nhận username, xác định tài khoản nội bộ rồi xử lý theo chính sách. Nó không cần trả ngay tài khoản có tồn tại hay không.
+A public flow can accept a username, identify the internal account, and then process it according to policy. It does not need to immediately return whether the account exists.
 
-Ví dụ phản hồi:
+Example response:
 
-> Nếu thông tin phù hợp với một tài khoản và đường khôi phục được hỗ trợ, hướng dẫn sẽ được gửi.
+> If the information matches an account and a supported recovery path is available, instructions will be sent.
 
-Phản hồi này không được ngầm hứa rằng có thể gửi tới bất kỳ địa chỉ người yêu cầu nhập thêm. Đích nhận phải đến từ đường đã được thiết lập và đủ điều kiện phía máy chủ.
+This response must not implicitly promise delivery to any additional address the requester enters. The destination must come from a channel already established and eligible on the server.
 
-| Hành vi dễ tiết lộ | Thông tin có thể bị suy ra |
+| Disclosing Behavior | Information That Can Be Inferred |
 | --- | --- |
-| “Không tìm thấy username” đối lập với “Đã gửi email” | Sự tồn tại của tài khoản |
-| Chỉ username thật mới chuyển sang màn hình MFA | Cấu hình xác thực |
-| Hiển thị ảnh đại diện hoặc tên thật ngay sau tra cứu | Liên hệ giữa định danh và hồ sơ |
-| Trả email hoặc số điện thoại được che bớt | Mối liên hệ với thông tin liên hệ |
-| Khác mã phản hồi, đường chuyển trang hoặc thời gian rõ rệt | Kết quả tra cứu dù câu chữ giống nhau |
-| API gửi lại trả chi tiết khác với API ban đầu | Kết quả có thể bị dò qua một đường khác |
+| “Username not found” vs. “Email sent” | Account existence |
+| Only real usernames proceed to the MFA screen | Authentication configuration |
+| Showing profile picture or real name right after lookup | Link between identifier and profile |
+| Returning masked email or phone number | Association with contact information |
+| Different status codes, redirect paths, or noticeable timing differences | Lookup outcome despite identical wording |
+| Resend API returns different details than the initial API | Outcome can be probed through a secondary path |
 
-Che bớt email hoặc số điện thoại không tự làm thông tin phù hợp để công khai. Độ dài, miền email, đuôi số và số lượng lựa chọn vẫn có thể hỗ trợ suy luận.
+Masking an email or phone number does not automatically make it safe to expose publicly. Length, email domain, trailing digits, and the number of options can still aid inference.
 
-Thông tin nhạy cảm cũng không nên được gửi xuống HTML ẩn hoặc dữ liệu API rồi chỉ che bằng giao diện. Giới hạn tiết lộ phải được thực thi phía máy chủ.
+Sensitive information should also not be sent down in hidden HTML or API payloads and only masked in the UI. Disclosure boundaries must be enforced server-side.
 
-### Kết quả nội bộ có thể chi tiết hơn phản hồi công khai
+### Internal Results Can Be More Detailed Than Public Responses
 
-Nội bộ có thể cần phân biệt không tìm thấy, sai phạm vi, định danh đã ngừng dùng, tài khoản không đủ điều kiện hoặc lỗi tải dữ liệu. Những kết quả này phục vụ xử lý và kiểm toán.
+Internally, the system may need to distinguish between not found, wrong scope, retired identifier, ineligible account, or data-loading error. These outcomes serve processing and auditing.
 
-Chúng không mặc nhiên được trả toàn bộ cho người chưa xác minh. Một lỗi vận hành cũng không nên bị xử lý thành quyền tiếp tục trên một tài khoản chưa xác định rõ.
+They must not be returned in full to an unverified requester by default. An operational error must also not be treated as permission to proceed on an unconfirmed account.
 
-## 6. Hành trình người dùng quên username
+## 6. The Forgotten-Username User Journey
 
-Khi người dùng quên username, một đường minh họa là sử dụng kênh khôi phục đã thiết lập để nhận hướng dẫn hoặc hoàn thành xác minh có phạm vi.
+When a user forgets their username, an illustrative path is to use an established recovery channel to receive instructions or complete a scoped verification.
 
-Các bước có thể gồm:
+The steps may include:
 
-1. Người dùng chọn “quên tên đăng nhập”.
-2. Hệ thống nhận thông tin liên hệ theo định dạng được hỗ trợ.
-3. Máy chủ tra cứu trong phạm vi phù hợp và áp dụng điều kiện tài khoản, kênh cùng kiểm soát lạm dụng.
-4. Phần công khai trả phản hồi chung, không hiển thị danh sách tài khoản.
-5. Nếu có đường đủ điều kiện, hệ thống gửi hướng dẫn tới kênh hợp lệ do máy chủ xác định.
-6. Người yêu cầu hoàn tất bước xác minh được thiết kế.
-7. Hệ thống chỉ tiết lộ thông tin đăng nhập được phép cho mục đích này.
+1. The user selects “forgot username”.
+2. The system accepts contact information in a supported format.
+3. The server performs a lookup within the appropriate scope and applies account eligibility, channel eligibility, and abuse controls.
+4. The public endpoint returns a generic response without displaying a list of accounts.
+5. If an eligible path exists, the system sends instructions to a valid channel determined by the server.
+6. The requester completes the designed verification step.
+7. The system discloses only the login information permitted for this purpose.
 
 ~~~mermaid
 flowchart TD
-    A[Quên username] --> B[Nhập thông tin theo đường được hỗ trợ]
-    B --> C[Tiếp nhận với phản hồi công khai phù hợp]
-    C --> D[Tra cứu và kiểm tra điều kiện nội bộ]
-    D --> E{Có đường đủ điều kiện?}
-    E -- Có --> F[Gửi hướng dẫn tới kênh đã thiết lập]
-    E -- Không --> G[Không tiết lộ kết quả tra cứu; hướng dẫn đường khác nếu được phép]
-    F --> H[Xác minh bằng chứng có phạm vi]
-    H --> I{Đủ điều kiện tiết lộ thông tin đăng nhập?}
-    I -- Có --> J[Hiển thị thông tin tối thiểu được phép]
-    I -- Chưa --> K[Không cấp thêm quyền; xử lý theo chính sách]
-    J --> L[Tiếp tục đăng nhập với các yêu cầu còn áp dụng]
+    A[Forgot username] --> B[Enter info via supported path]
+    B --> C[Accept with appropriate public response]
+    C --> D[Lookup and internal eligibility checks]
+    D --> E{Eligible path available?}
+    E -- Yes --> F[Send instructions to established channel]
+    E -- No --> G[Do not disclose lookup result; guide to other path if allowed]
+    F --> H[Verify scoped proof]
+    H --> I{Eligible to disclose login info?}
+    I -- Yes --> J[Display minimum permitted info]
+    I -- Not yet --> K[Grant no extra privilege; handle per policy]
+    J --> L[Continue login with remaining requirements]
 ~~~
 
-Đây là một thiết kế minh họa, không phải mọi sản phẩm phải có đường email. Một tài khoản không có kênh phù hợp có thể cần authenticator khác, phiên còn đủ tin cậy hoặc quy trình hỗ trợ được thiết kế trước.
+This is an illustrative design; not every product must have an email path. An account without a suitable channel may require another authenticator, a sufficiently trusted existing session, or a pre-designed support workflow.
 
-### Gửi username trực tiếp hay gửi đường dẫn xác minh?
+### Send Username Directly or Send a Verification Link?
 
-Sản phẩm có thể cân nhắc hai lựa chọn:
+A product can weigh two options:
 
-- Gửi thông tin đăng nhập được phép trực tiếp tới kênh đã thiết lập.
-- Gửi hướng dẫn hoặc đường dẫn tới một bước xác minh rồi hiển thị thông tin theo phạm vi.
+- Send the permitted login information directly to the established channel.
+- Send instructions or a link to a verification step, then display the scoped information.
 
-Lựa chọn thứ nhất đơn giản hơn nhưng thông tin có thể nằm lâu trong hộp thư hoặc xuất hiện trên bản xem trước. Lựa chọn thứ hai có thể kiểm soát phạm vi và thời hạn tốt hơn nếu được triển khai đúng, nhưng thêm bước cho người dùng.
+The first option is simpler, though the information may sit in an inbox for a long time or appear in message previews. The second option can better control scope and expiration if implemented properly, though it adds a step for the user.
 
-Dù chọn cách nào, cần tránh đưa thông tin tài khoản không cần thiết vào tiêu đề, thông báo đẩy hoặc nội dung có thể bị xem trên thiết bị dùng chung. Kênh nhận phải đủ điều kiện cho mục đích tiết lộ, không chỉ là một địa chỉ có trong hồ sơ.
+Regardless of the choice, avoid putting unnecessary account details in email subjects, push notifications, or content that might be viewed on a shared device. The receiving channel must be eligible for disclosure purposes, not merely an address present in the profile.
 
-## 7. Khi một kênh liên hệ gắn với nhiều tài khoản
+## 7. When One Contact Channel Is Linked to Multiple Accounts
 
-Một email hoặc số điện thoại có thể được liên kết hợp lệ với nhiều tài khoản trong mô hình sản phẩm. Điều đó không cho phép API công khai trả mọi username và tổ chức liên quan.
+An email address or phone number may legitimately be linked to multiple accounts under the product model. That does not permit a public API to return every associated username and organization.
 
-Cần xác định chính sách cho ba vấn đề:
+Policy must be defined for three questions:
 
-- Phạm vi nào người yêu cầu đang muốn tìm.
-- Bằng chứng nào cho phép tiết lộ từng mối liên hệ.
-- Thông tin nào thật sự cần cho bước đăng nhập tiếp theo.
+- Which scope the requester is trying to search.
+- What proof authorizes disclosing each association.
+- What information is strictly needed for the next login step.
 
-Không tự chọn một tài khoản theo thứ tự tạo hoặc theo lần hoạt động gần nhất nếu lựa chọn đó có thể sai. Cũng không tự gộp các tài khoản chỉ vì cùng email.
+Do not automatically pick an account by creation order or most recent activity if that choice could be wrong. Likewise, do not automatically merge accounts just because they share an email.
 
-Sau khi người yêu cầu đạt điều kiện thích hợp, sản phẩm có thể cung cấp lựa chọn tối thiểu trong phạm vi được phép. Cần tránh kéo theo dữ liệu của những tổ chức hoặc hồ sơ ngoài phạm vi giao dịch.
+Once the requester satisfies the appropriate conditions, the product may present minimal choices within the permitted scope. Avoid pulling in data from organizations or profiles outside the transaction scope.
 
-### Tài khoản liên kết và tài khoản không dùng username cục bộ
+### Federated Accounts and Accounts Without Local Usernames
 
-Một ứng dụng có thể có tài khoản chỉ đăng nhập qua bên quản lý danh tính hoặc qua phương thức không cần nhập username theo giao diện hiện tại.
+An application may have accounts that only sign in via an identity provider or via methods that do not require entering a username in the current UI.
 
-Không nên tự tạo username hoặc mật khẩu cục bộ chỉ để biểu mẫu quên username có kết quả. Hành trình phải phản ánh đúng mô hình đăng nhập đã được hỗ trợ.
+Do not invent a local username or password just so the forgot-username form returns a result. The journey must accurately reflect the supported login model.
 
-Nếu việc hướng dẫn sử dụng bên quản lý danh tính làm lộ quan hệ với tổ chức, mức tiết lộ cũng cần được xem xét theo quyền của người yêu cầu.
+If guiding the user to an identity provider reveals an association with an organization, that level of disclosure must also be evaluated against the requester's authorization.
 
-## 8. Đổi tên, bí danh và tái sử dụng username
+## 8. Renames, Aliases, and Username Reuse
 
-### 8.1. Username đã đổi
+### 8.1. Renamed Usernames
 
-Sản phẩm cần quyết định tên cũ còn được chấp nhận trong thời gian nào, cho mục đích nào và có được dùng để bắt đầu khôi phục không.
+The product must decide how long an old name remains accepted, for what purpose, and whether it can be used to initiate recovery.
 
-Một tên cũ có thể được lưu cho kiểm toán nhưng không còn là bí danh đăng nhập. Không nên coi mọi tên từng tồn tại đều là khóa khôi phục đang có hiệu lực.
+An old name may be retained for audit purposes without remaining a login alias. Not every historical name should be treated as an active recovery key.
 
-Nếu hỗ trợ tên cũ, nó cần ánh xạ rõ ràng tới đúng tài khoản và được kiểm tra theo chính sách hiện tại. Không suy luận chủ tài khoản từ lịch sử văn bản tự do.
+If old names are supported, they must map unambiguously to the exact account and be checked against current policy. Do not infer account ownership from free-text history.
 
-### 8.2. Username được cấp lại
+### 8.2. Reassigned Usernames
 
-Giả sử “an.nguyen” từng thuộc tài khoản A rồi được cấp hợp lệ cho B. Một token được phát hành cho A không được tác động tới B chỉ vì token chứa chuỗi username đó.
+Suppose “an.nguyen” once belonged to account A and was later legitimately assigned to B. A token issued for A must not affect B just because the token contains that username string.
 
-Quyền khôi phục phải liên kết với định danh tài khoản ổn định, phạm vi, hành động và giao dịch. Username trong thông báo hoặc giao diện chỉ là thông tin trình bày, không được trở thành nguồn quyết định lại tài khoản đích.
+Recovery privileges must bind to the stable account identifier, scope, action, and transaction. A username in a notification or UI is strictly presentational and must never become the source for re-determining the target account.
 
-### 8.3. Bí danh có trạng thái riêng
+### 8.3. Aliases Have Their Own States
 
-Một bí danh có thể đang hoạt động, chỉ giữ cho lịch sử hoặc đã ngừng dùng. Bộ tra cứu cần biết trạng thái nào được phép cho hành động hiện tại.
+An alias may be active, retained only for history, or retired. The lookup mechanism must know which states are permitted for the current action.
 
-Nếu dữ liệu có nhiều bản ghi xung đột, kết quả phải được xử lý như tình trạng cần giải quyết nội bộ. Không chọn tùy một tài khoản để tiếp tục cấp quyền.
+If the data contains multiple conflicting records, the outcome must be handled as a condition requiring internal resolution. Do not arbitrarily pick one account and proceed to grant privileges.
 
-### 8.4. Tài khoản đã đóng hoặc xóa
+### 8.4. Closed or Deleted Accounts
 
-Tìm được tên trong dữ liệu cũ không chứng minh tài khoản còn đủ điều kiện khôi phục. Trạng thái vòng đời và chính sách hiện tại vẫn phải được áp dụng.
+Finding a name in legacy data does not prove the account is still eligible for recovery. Lifecycle state and current policy must still be enforced.
 
-Một tài khoản mới dùng lại cùng username hoặc email không kế thừa quyền của tài khoản đã xóa. Đường tìm thông tin đăng nhập không được tự trở thành đường tái tạo danh tính cũ.
+A new account reusing the same username or email does not inherit privileges from a deleted account. The login-discovery path must not become a way to resurrect an old identity.
 
-## 9. Mô hình tra cứu phía máy chủ
+## 9. Server-Side Lookup Model
 
-Một mô hình khái niệm có thể tách:
+A conceptual model can separate:
 
-- Tài khoản nội bộ và phạm vi tổ chức.
-- Bản ghi username hoặc bí danh theo loại, khóa so sánh và trạng thái.
-- Kênh được phép dùng cho tìm thông tin đăng nhập.
-- Giao dịch có mục đích riêng cho việc tiết lộ định danh.
-- Kết quả xác minh và phạm vi quyền đã cấp.
+- Internal account and organization scope.
+- Username or alias records by type, comparison key, and state.
+- Channels permitted for login-information discovery.
+- Transactions scoped specifically for identifier disclosure.
+- Verification results and granted privilege scope.
 
-Một truy vấn minh họa:
+An illustrative query:
 
 ~~~sql
 SELECT account_id
@@ -236,11 +236,11 @@ WHERE tenant_id = :tenant_id
   AND state = 'ACTIVE';
 ~~~
 
-Các tham số phải được truyền bằng cơ chế tham số hóa phù hợp. Không ghép trực tiếp chuỗi người dùng vào truy vấn.
+Parameters must be passed via proper parameterization mechanisms. Never concatenate raw user strings into the query.
 
-Cơ sở dữ liệu và mô hình ứng dụng cần bảo đảm quy tắc duy nhất phù hợp với phạm vi. Nếu phát hiện nhiều tài khoản cho một khóa vốn phải duy nhất, không dùng “lấy bản ghi đầu tiên” để che vấn đề.
+The database and application model must enforce uniqueness rules appropriate to the scope. If multiple accounts are found for a key that should be unique, do not use “take the first record” to mask the issue.
 
-Kết quả có thể được xử lý nội bộ như sau:
+Results can be handled internally as follows:
 
 ~~~text
 lookupRecoveryTarget(input, allowedScope):
@@ -274,157 +274,157 @@ lookupRecoveryTarget(input, allowedScope):
     )
 ~~~
 
-Các kết quả nội bộ này không phải hợp đồng phản hồi công khai. Lớp tiếp nhận cần chuyển chúng thành phản hồi đúng với quyền hiện tại của người yêu cầu.
+These internal results are not a public response contract. The ingestion layer must translate them into responses appropriate to the requester's current authorization.
 
-### Không dựa vào kết quả cache như quyền cuối cùng
+### Do Not Rely on Cache Results as Final Authority
 
-Cache có thể chứa tên cũ, trạng thái cũ hoặc ánh xạ vừa được thay. Nếu dùng cache cho hiệu năng, cần xác định cách giữ nhất quán và kiểm tra lại dữ liệu ảnh hưởng đến quyền.
+Caches may hold stale names, outdated states, or recently changed mappings. If caching is used for performance, define how consistency is maintained and re-verify data that affects authorization.
 
-Tìm đúng một bản ghi trong cache không đồng nghĩa đã xác minh người yêu cầu. Trước khi cấp quyền hoặc thực hiện thay đổi nhạy cảm, phải kiểm tra các điều kiện cần thiết từ trạng thái có thẩm quyền.
+Finding a single record in a cache does not mean the requester has been verified. Before granting privileges or performing sensitive changes, required conditions must be checked against authoritative state.
 
-## 10. Quyền tìm username phải có phạm vi riêng
+## 10. Username Discovery Privileges Must Have Their Own Scope
 
-Một token hoặc kết quả xác minh dùng để tìm username nên có mục đích rõ. Ví dụ về mặt khái niệm:
+A token or verification outcome used to discover a username should have an explicit purpose. Conceptual example:
 
 ~~~text
 purpose: DISCOVER_LOGIN_IDENTIFIER
-account: định danh tài khoản đã cố định
-scope: phạm vi tổ chức được phép
-transaction: giao dịch tìm thông tin đăng nhập
-validity: thời hạn theo chính sách
-permissions: chỉ tiết lộ thông tin được phép cho mục đích này
+account: fixed account identifier
+scope: permitted organization scope
+transaction: login-identifier discovery transaction
+validity: lifetime per policy
+permissions: disclose only information permitted for this purpose
 ~~~
 
-Đây là ví dụ mô hình quyền, không phải yêu cầu dùng một định dạng token cụ thể.
+This is a privilege-model example, not a requirement to use a specific token format.
 
-Quyền này không được API đặt lại mật khẩu hoặc gỡ MFA chấp nhận chỉ vì nó có chữ ký hợp lệ. Mục đích, tài khoản, giao dịch, thời hạn và trạng thái sử dụng vẫn phải được kiểm tra.
+This privilege must not be accepted by password-reset or MFA-removal APIs simply because it bears a valid signature. Purpose, account, transaction, expiration, and consumption state must still be verified.
 
-Nếu người dùng tìm được username rồi tiếp tục quên mật khẩu, bước tiếp theo cần đường cấp quyền tương ứng. Không tự tạo phiên đăng nhập đầy đủ sau khi hiển thị tên đăng nhập.
+If a user retrieves their username and then proceeds with forgot-password, the next step requires its corresponding authorization path. Do not automatically create a full login session after displaying the login name.
 
-Khi dùng mã hoặc liên kết dùng một lần, trạng thái tiêu thụ phải được kiểm soát nhất quán. Giao dịch đã hủy, hết hạn hoặc mất điều kiện không được tiếp tục chỉ vì chuỗi token còn đúng cấu trúc.
+When using single-use codes or links, consumption state must be controlled consistently. A canceled, expired, or newly ineligible transaction must not continue simply because the token string remains structurally valid.
 
-### Thay đổi dữ liệu giữa lúc phát hành và sử dụng
+### Data Changes Between Issuance and Use
 
-Trong lúc người dùng chờ mở hướng dẫn, username, kênh, trạng thái tài khoản hoặc chính sách có thể thay đổi.
+While the user waits to open instructions, the username, channel, account state, or policy may change.
 
-Hệ thống cần quy tắc cho việc hiển thị thông tin hiện tại hoặc yêu cầu thực hiện lại. Tuyệt đối không tra lại username trong token rồi chuyển sang tài khoản mới đang dùng tên đó.
+The system needs rules on whether to display current information or require starting over. Never re-lookup the username inside a token and switch to a new account currently using that name.
 
-Nếu kênh bị thu hồi hoặc được xác định không còn đủ điều kiện, cần kiểm tra tác động đến quyền đã phát hành. Việc gửi thông báo trước đó không tạo quyền vĩnh viễn.
+If the channel is revoked or determined to be no longer eligible, evaluate the impact on issued privileges. Sending an earlier notification does not create a permanent entitlement.
 
-## 11. Chống dò và chống lạm dụng
+## 11. Anti-Enumeration and Anti-Abuse
 
-Tra cứu username có thể bị dùng để dò danh sách tài khoản, liên kết email với danh tính hoặc tạo nhiều thông báo. Cần bảo vệ cả đường tra cứu, gửi hướng dẫn, xác minh và truy vấn trạng thái.
+Username lookup can be abused to enumerate account lists, link emails to identities, or trigger message floods. Protections must cover the lookup path, instruction delivery, verification, and status queries.
 
-Những kiểm soát có thể cần gồm:
+Controls that may be needed include:
 
-- Giới hạn phù hợp theo nguồn, đích nhận, giao dịch và bối cảnh.
-- Kiểm soát thử sai cho mã xác minh.
-- Giới hạn gửi lại để tránh quấy rối.
-- Theo dõi yêu cầu tìm theo tiền tố hoặc biến thể định danh hàng loạt.
-- Xử lý thống nhất các phản hồi mà người chưa xác minh quan sát được.
-- Cơ chế thử lại khi thành phần phụ thuộc lỗi mà không hạ điều kiện cấp quyền.
+- Appropriate rate limits by source, destination, transaction, and context.
+- Brute-force controls for verification codes.
+- Resend throttling to prevent harassment.
+- Monitoring for bulk prefix lookups or identifier variations.
+- Uniform handling of responses observable by unverified callers.
+- Retry mechanisms when dependencies fail, without relaxing authorization conditions.
 
-Chỉ thêm một khoảng trễ ngẫu nhiên không tự loại bỏ chênh lệch thời gian có thể đo lặp lại. Có thể tách tiếp nhận khỏi xử lý và gửi, nhưng toàn bộ đường công khai vẫn cần được đánh giá về thông tin tiết lộ.
+Simply adding a random delay does not eliminate timing differences that can be measured repeatedly. Ingestion can be decoupled from processing and delivery, yet the entire public path must still be evaluated for information leakage.
 
-Một bộ đếm chỉ tăng với username có thật rồi trả thông báo giới hạn khác biệt cũng có thể làm lộ kết quả. Giới hạn lạm dụng cần được thiết kế cùng chính sách phản hồi.
+A counter that increments only for real usernames and then returns a distinct rate-limit message can also leak the lookup result. Abuse limits must be designed alongside the response policy.
 
-Yêu cầu tra cứu chưa xác minh không nên tự khóa mọi hoạt động, thu hồi phiên hoặc hủy mọi giao dịch của chủ tài khoản. Nếu không, đối thủ có thể dùng biểu mẫu hỗ trợ để gây mất quyền truy cập.
+Unverified lookup requests should not automatically lock all account activity, revoke sessions, or cancel all transactions of the account owner. Otherwise, an adversary could use the support form to cause denial of access.
 
-## 12. Hỗ trợ và người dùng không còn kênh phù hợp
+## 12. Support and Users Without an Eligible Channel
 
-Người dùng có thể không nhớ username và không truy cập được email hoặc số điện thoại đã thiết lập. Sản phẩm cần mô tả các đường thực sự hỗ trợ, chẳng hạn:
+Users may forget their username and lose access to their configured email or phone number. The product must document the paths it genuinely supports, such as:
 
-- Dùng authenticator hoặc phiên còn đáp ứng yêu cầu của chính sách.
-- Dùng bằng chứng khôi phục đã được cấp từ trước.
-- Đi qua quy trình xem xét nếu có căn cứ và thẩm quyền phù hợp.
-- Kết thúc chưa đủ căn cứ khi không có đường khả thi.
+- Using an authenticator or an existing session that meets policy requirements.
+- Using previously issued recovery proof.
+- Going through a review workflow if there is an adequate basis and proper authority.
+- Concluding with insufficient basis when no viable path exists.
 
-Không nên yêu cầu một loạt thông tin công khai rồi coi trả lời đúng là đủ để tiết lộ mọi tài khoản. Ngày sinh, tên hiển thị, một phần email hoặc lịch sử mà người yêu cầu kể lại có thể đã bị biết.
+Do not ask for a series of public details and treat correct answers as enough to disclose any account. Date of birth, display name, partial email, or account history recited by the caller may already be known.
 
-Giấy tờ cũng không tự gắn một người với một username nếu sản phẩm không có căn cứ đối chiếu phù hợp. Thu thập thêm dữ liệu nhạy cảm mà không giải quyết được quan hệ sở hữu không làm đường khôi phục mạnh hơn.
+Documents also do not automatically tie a person to a username if the product lacks an adequate basis for comparison. Collecting more sensitive data without resolving ownership does not make the recovery path stronger.
 
-Nhân viên hỗ trợ chỉ nên xem và tiết lộ thông tin cần cho quy trình được giao. Không đọc ra dần các ký tự để người gọi đoán cho đến khi đúng, vì chính cuộc trao đổi có thể trở thành công cụ dò.
+Support staff should only view and disclose information needed for their assigned workflow. Do not read out characters bit by bit for callers to guess until right, as the conversation itself can become an enumeration tool.
 
-## 13. Dữ liệu, thông báo và quan sát vận hành
+## 13. Data, Notifications, and Operational Observability
 
-Một bản ghi vận hành có thể cần mã sự kiện, mục đích, phạm vi, trạng thái xử lý và lý do nội bộ. Không nhất thiết phải ghi nguyên username, email hoặc số điện thoại ở mọi tầng log.
+An operational log record may require event code, purpose, scope, processing status, and internal reason. It is not necessary to log raw usernames, emails, or phone numbers at every logging layer.
 
-Những dữ liệu cần hạn chế đặc biệt gồm:
+Data requiring special restriction includes:
 
-- Token, OTP, mã dự phòng và cookie.
-- Liên kết xác minh còn sử dụng được.
-- Danh sách đầy đủ các tài khoản gắn với một kênh.
-- Thông tin định danh không cần thiết trong URL, sự kiện phân tích hoặc dữ liệu gửi cho bên khác.
-- Nội dung thông báo chứa nhiều hơn mục đích tìm thông tin đăng nhập cần.
+- Tokens, OTPs, backup codes, and cookies.
+- Still-usable verification links.
+- Full lists of accounts attached to a channel.
+- Unnecessary identifier details in URLs, analytics events, or data sent to third parties.
+- Notification content containing more than what is needed for login-identifier discovery.
 
-Băm email hoặc username không tự biến chúng thành dữ liệu vô danh; các giá trị dễ đoán có thể bị thử và đối chiếu. Cần lựa chọn cách bảo vệ, quyền truy cập và thời hạn lưu phù hợp, đồng thời giảm dữ liệu được thu thập.
+Hashing emails or usernames does not automatically make them anonymous data; predictable values can be guessed and matched. Appropriate protections, access controls, and retention periods must be chosen while minimizing collected data.
 
-Các chỉ số hữu ích có thể gồm tỷ lệ hoàn tất đường quên username, lỗi gửi, số ca không còn kênh phù hợp, kết quả mơ hồ và dấu hiệu dò hàng loạt. Chúng giúp cải thiện hành trình mà không cần công khai dữ liệu tài khoản.
+Useful metrics can include forgotten-username completion rate, delivery errors, cases with no eligible channel, ambiguous results, and signs of bulk enumeration. These help improve the journey without exposing account data.
 
-Kết quả tra cứu cũng không được dùng lại như bằng chứng danh tính trong hỗ trợ hoặc phân tích rủi ro. “Người yêu cầu biết username” chỉ cho thấy họ biết một định danh, không chứng minh quyền kiểm soát tài khoản.
+Lookup results must also not be reused as identity proof in support or risk analysis. “The requester knows the username” only shows they know an identifier, not that they control the account.
 
-## 14. Những tình huống minh họa
+## 14. Illustrative Scenarios
 
-### Tình huống A: Quên username nhưng còn email đã thiết lập
+### Scenario A: Forgot Username but Still Has Configured Email
 
-An nhập email vào đường quên username. Phần công khai không trả tên đăng nhập hoặc xác nhận tài khoản tồn tại.
+An enters an email into the forgot-username path. The public endpoint does not return the login name or confirm account existence.
 
-Nếu email đáp ứng điều kiện, hệ thống gửi hướng dẫn theo chính sách. Sau bước được thiết kế, An nhận thông tin đăng nhập trong phạm vi cho phép rồi tiếp tục xác thực bằng mật khẩu, MFA hoặc phương thức còn áp dụng.
+If the email meets eligibility criteria, the system sends instructions according to policy. After the designed step, An receives the login information within the permitted scope and then continues authenticating with password, MFA, or applicable factors.
 
-**Giới hạn:** việc biết lại username không tự tạo phiên đăng nhập và không tự gỡ MFA.
+**Boundary:** retrieving the username does not automatically create a login session and does not remove MFA.
 
-### Tình huống B: Cùng username trong hai tổ chức
+### Scenario B: Same Username in Two Organizations
 
-Hai tài khoản cùng có username “binh” nhưng ở hai tổ chức khác nhau. Người dùng bắt đầu từ một phạm vi đăng nhập đã được xác định.
+Two accounts share the username “binh” in two different organizations. The user starts from an already-determined login scope.
 
-Hệ thống tra trong phạm vi phù hợp, không tìm toàn bộ rồi chọn một tài khoản tùy ý. Quyền của giao dịch được gắn với đúng tài khoản và tổ chức.
+The system queries within the appropriate scope rather than searching globally and picking an arbitrary account. Transaction privileges bind to the exact account and organization.
 
-**Giới hạn:** không tiết lộ rằng cùng người hoặc cùng email có tài khoản ở tổ chức khác nếu chưa có căn cứ cho việc tiết lộ đó.
+**Boundary:** do not disclose that the same person or same email has an account in another organization without proper authorization for that disclosure.
 
-### Tình huống C: Username đổi sau khi quyền được phát hành
+### Scenario C: Username Renamed After Privilege Issuance
 
-Chi nhận một quyền tìm thông tin đăng nhập. Sau đó username cũ được đổi theo chính sách, và tên cũ có thể được sử dụng trong một ngữ cảnh khác.
+Chi receives a login-identifier discovery privilege. Afterwards, the old username is changed per policy, and the old name may be used in another context.
 
-Giao dịch vẫn gắn với định danh tài khoản của Chi. Máy chủ áp dụng quy tắc hiện tại để hiển thị hoặc yêu cầu tiếp tục phù hợp, không chuyển quyền theo tên cũ.
+The transaction remains bound to Chi's account identifier. The server applies current rules to display info or require appropriate continuation, without transferring privileges by the old name.
 
-**Giới hạn:** username có thể thay đổi, nhưng quyền đã phát hành không được đổi chủ theo chuỗi tên.
+**Boundary:** a username may change, but an issued privilege must not change owners based on the name string.
 
-### Tình huống D: Biết username nhưng không còn bằng chứng
+### Scenario D: Knows Username but Has No Proof
 
-Một người nhập đúng username của Dung và yêu cầu gửi tên đăng nhập cùng liên kết đặt lại tới email mới họ cung cấp.
+Someone enters Dung's exact username and requests sending the login name and a reset link to a new email they provide.
 
-Việc nhập đúng username không đủ để chấp nhận đích nhận mới. Hệ thống chỉ sử dụng đường đã được thiết lập hoặc quy trình khác được phép.
+Entering the exact username is not sufficient to accept a new destination. The system uses only an established path or another permitted workflow.
 
-**Giới hạn:** đường tìm định danh không được trở thành đường thay kênh và tiếp quản tài khoản.
+**Boundary:** the identifier-discovery path must not become a channel-swap and account-takeover path.
 
-## 15. Các lỗi thiết kế cần tránh
+## 15. Design Pitfalls to Avoid
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Pitfall | Consequence | Remediation |
 | --- | --- | --- |
-| Trả ngay danh sách username theo email | Lộ mối liên hệ giữa kênh và tài khoản | Tiết lộ qua đường có bằng chứng và phạm vi phù hợp |
-| Lấy tài khoản đầu tiên khi tên trùng | Khôi phục sai tài khoản | Giữ đúng phạm vi và xử lý kết quả mơ hồ |
-| Dùng tên hiển thị làm định danh duy nhất | Nhầm những người có cùng tên | Dùng định danh được thiết lập và khóa tra cứu phù hợp |
-| Tự sửa gần đúng username | Gộp hoặc chọn nhầm danh tính | Áp dụng quy tắc nhất quán, không tự suy đoán |
-| Chuẩn hóa khác nhau giữa đăng nhập và khôi phục | Kết quả tra cứu không nhất quán | Dùng cùng quy tắc định danh của sản phẩm |
-| Gắn token chỉ với username | Quyền có thể bị chuyển khi tên đổi hoặc được cấp lại | Gắn với tài khoản nội bộ, phạm vi và giao dịch |
-| Chấp nhận token tìm username để gỡ MFA | Vượt phạm vi quyền | Kiểm tra mục đích và hành động tại từng API |
-| Gửi tới email tùy ý người yêu cầu nhập | Đưa thông tin hoặc quyền cho đối thủ | Máy chủ kiểm tra đường và xác định đích nhận được phép |
-| Chỉ giữ câu chữ giống nhau | Các API phụ, thời gian hoặc chuyển trang vẫn làm lộ kết quả | Bảo vệ toàn bộ hành vi công khai |
-| Hỗ trợ tiết lộ dần ký tự để người gọi đoán | Biến hỗ trợ thành công cụ dò | Xác minh trước, tiết lộ tối thiểu theo quy trình |
+| Immediately returning a list of usernames by email | Leaks association between channel and accounts | Disclose via a path with appropriate proof and scope |
+| Picking the first account on name collision | Recovers the wrong account | Enforce scope and handle ambiguous outcomes |
+| Using display name as a unique identifier | Confuses people with the same name | Use established identifiers and proper lookup keys |
+| Fuzzy auto-correcting usernames | Merges or selects the wrong identity | Apply consistent rules; do not guess |
+| Different normalization between login and recovery | Inconsistent lookup outcomes | Use the same product identifier rules |
+| Binding tokens only to username | Privileges may transfer if renamed or reassigned | Bind to internal account, scope, and transaction |
+| Accepting a username-discovery token to remove MFA | Exceeds privilege scope | Check purpose and action at every API |
+| Sending to an arbitrary email supplied by the requester | Hands information or privileges to an adversary | Server validates path and determines permitted destination |
+| Keeping only identical wording | Secondary APIs, timing, or redirects still leak outcomes | Protect all observable public behavior |
+| Support revealing characters incrementally for callers to guess | Turns support into an enumeration tool | Verify first; disclose minimally per workflow |
 
-## 16. Danh sách kiểm tra khi thiết kế
+## 16. Design Checklist
 
-Một đặc tả tra cứu username đủ rõ cần trả lời được:
+A clear username lookup specification should answer:
 
-- Đây là tìm tài khoản bằng username hay giúp người dùng tìm lại username?
-- Username có duy nhất trong phạm vi nào?
-- Quy tắc chuẩn hóa có thống nhất với đăng ký, đăng nhập và cơ sở dữ liệu không?
-- Tên cũ, bí danh ngừng dùng và username được cấp lại được xử lý thế nào?
-- Giao dịch có giữ tài khoản đích và tổ chức ổn định không?
-- Người chưa xác minh có thể suy ra kết quả qua nội dung, API phụ hoặc hành vi không?
-- Nếu tìm lại username qua kênh liên hệ, kênh đó đã được thiết lập và đủ điều kiện chưa?
-- Quyền tìm định danh có bị dùng nhầm cho đặt lại mật khẩu, gỡ MFA hoặc đăng nhập không?
-- Người dùng không còn kênh phù hợp có đường thực tế nào được hỗ trợ?
-- Log, thông báo và nhân viên hỗ trợ có giữ đúng giới hạn dữ liệu không?
+- Is this looking up an account by username or helping the user recover a forgotten username?
+- Within what scope is a username unique?
+- Are normalization rules consistent across registration, login, and the database?
+- How are old names, retired aliases, and reassigned usernames handled?
+- Does the transaction keep the target account and organization stable?
+- Can an unverified requester infer outcomes via content, secondary APIs, or behavior?
+- If recovering a username via a contact channel, is that channel established and eligible?
+- Could the identifier-discovery privilege be misused for password reset, MFA removal, or login?
+- What practical supported paths exist for users who no longer have an eligible channel?
+- Do logs, notifications, and support staff maintain proper data boundaries?
 
-Tra cứu username an toàn phải tìm đúng tài khoản và tiết lộ đúng phạm vi. Định danh giúp định tuyến yêu cầu; bằng chứng mới quyết định quyền; còn mọi thay đổi credential hoặc phiên đăng nhập vẫn phải đi qua điều kiện riêng.
+Secure username lookup must locate the right account and disclose within the right scope. An identifier routes the request; proof decides the privilege; and any credential or session change must still pass its own conditions.

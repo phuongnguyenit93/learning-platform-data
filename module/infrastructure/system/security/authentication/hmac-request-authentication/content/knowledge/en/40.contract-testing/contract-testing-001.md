@@ -1,26 +1,26 @@
-# Signature contract: kiểm thử hợp đồng chữ ký HMAC giữa client, gateway và server
+# Signature contract: testing the HMAC signature contract across client, gateway, and server
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Trong chương **Contract testing**, bài **Signature contract** tập trung vào một câu hỏi quan trọng: **client và server có đang ký, truyền, tái tạo và xác minh chính xác cùng một dãy byte hay không?** HMAC-SHA256 là một thuật toán đã được chuẩn hóa, nhưng việc dùng thuật toán đúng không bảo đảm hai hệ thống có cùng cách hiểu về method, URI, signed headers, body, timestamp hoặc key.
+In the **Contract testing** chapter, the **Signature contract** lesson focuses on one critical question: **are the client and server signing, transmitting, reconstructing, and verifying the exact same byte sequence?** HMAC-SHA256 is a standardized algorithm, yet using the right algorithm does not guarantee that two systems share the same interpretation of method, URI, signed headers, body, timestamp, or key.
 
-Bài thuộc mô-đun `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`: thiết kế xác thực HTTP request bằng **HMAC với shared secret** và **canonical request** gồm phương thức, URI, header và/hoặc body theo hợp đồng ký. Hệ thống phải xác minh chữ ký, chống replay bằng timestamp/nonce, hỗ trợ key rotation, tương thích proxy/gateway và phân biệt **authentication** với **authorization**.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module: designing HTTP request authentication using **HMAC with a shared secret** and a **canonical request** consisting of the method, URI, headers, and/or body according to a signing contract. The system must verify the signature, prevent replay with timestamp/nonce, support key rotation, remain compatible with proxies/gateways, and distinguish **authentication** from **authorization**.
 
-**Contract testing** ở đây không chỉ là kiểm tra API trả HTTP 200 hay 401. Nó xác định một giao kèo có thể kiểm chứng giữa các bên triển khai độc lập, bao gồm:
+**Contract testing** here goes beyond checking whether an API returns HTTP 200 or 401. It defines a verifiable agreement between independent implementations, covering:
 
-- Cách chọn dữ liệu nào **được đưa vào MAC** và dữ liệu nào không.
-- Quy tắc biểu diễn từng trường thành **byte**, bao gồm UTF-8/ASCII, xuống dòng, percent-encoding và thứ tự.
-- Cách xử lý body rỗng, JSON khác whitespace, duplicate headers/query parameters, query encoding và request-target.
-- Định dạng algorithm, signature, `clientId`/`keyId`, timestamp, nonce và version.
-- Quy tắc server kiểm key, MAC, độ mới, replay, quyền và phản hồi lỗi.
-- Những phép biến đổi gateway được phép thực hiện trước/sau điểm verify.
-- Bộ **golden vectors**, negative vectors và integration tests chạy ở cả client/server để phát hiện thay đổi phá vỡ hợp đồng.
+- How to choose which data **is included in the MAC** and which data is not.
+- Rules for representing each field as **bytes**, including UTF-8/ASCII, line breaks, percent-encoding, and ordering.
+- How to handle empty bodies, JSON with differing whitespace, duplicate headers/query parameters, query encoding, and request-target.
+- Formatting of algorithm, signature, `clientId`/`keyId`, timestamp, nonce, and version.
+- Server rules for checking keys, MAC, freshness, replay, permissions, and error responses.
+- Which transformations a gateway is permitted to perform before or after the verification point.
+- A suite of **golden vectors**, negative vectors, and integration tests run on both client and server to detect contract-breaking changes.
 
-Sau bài, người học có thể viết một bản đặc tả `HMAC-V1` đủ rõ để client Java, client ngôn ngữ khác và verifier Spring Security có thể cùng thực thi; thiết kế vector cố định và test xuyên proxy; đồng thời phát hiện trường hợp test “xanh giả” do hai phía dùng chung đoạn mã canonicalizer lỗi.
+After this lesson, learners will be able to write an `HMAC-V1` specification clear enough for a Java client, a client in another language, and a Spring Security verifier to implement consistently; design fixed vectors and cross-proxy tests; and detect "false green" tests caused by both sides sharing a buggy canonicalizer implementation.
 
-## 2. Signature contract khác API schema như thế nào?
+## 2. How does a signature contract differ from an API schema?
 
-API contract thông thường có thể mô tả:
+A typical API contract might describe:
 
 ```http
 POST /api/v1/orders?source=partner
@@ -29,49 +29,49 @@ Content-Type: application/json
 {"sku":"P100","quantity":2}
 ```
 
-Một kiểm thử REST thông thường xác nhận endpoint nhận JSON và trả phản hồi phù hợp. **Signature contract** còn phải trả lời:
+A standard REST test verifies that the endpoint accepts JSON and returns an appropriate response. A **signature contract** must also answer:
 
-1. `POST` có bắt buộc viết hoa trong canonical bytes không?
-2. String được ký là `/api/v1/orders?source=partner` hay đường dẫn đã được URL-decode?
-3. Header `Content-Type` có được ký không; `application/json` khác `application/json; charset=utf-8` ra sao?
-4. Body digest được tính trên **raw byte HTTP entity** hay object JSON đã deserialize/serialize lại?
-5. Ký `Host`, authority TLS hoặc giá trị host do proxy chuyển tiếp như thế nào?
-6. Header nào chứa key ID, timestamp và nonce; các trường này có bắt buộc được MAC bảo vệ không?
-7. Có newline cuối canonical request không? Các phần tử được nối bằng LF (`0x0A`) hay CRLF (`0x0D 0x0A`)?
-8. MAC có được Base64 chuẩn với padding hay hex; signature tag có đúng 32 byte không?
-9. Khi một upstream rewrite path, phía verifier xác minh **public target** hay target đã rewrite?
-10. Khi kết quả chữ ký đúng, replay hoặc thiếu quyền sẽ được xử lý ở bước nào?
+1. Must `POST` be uppercase in the canonical bytes?
+2. Is the signed string `/api/v1/orders?source=partner` or a URL-decoded path?
+3. Is the `Content-Type` header signed; how does `application/json` differ from `application/json; charset=utf-8`?
+4. Is the body digest computed over the **raw HTTP entity bytes** or a deserialized/re-serialized JSON object?
+5. How are `Host`, TLS authority, or proxy-forwarded host values signed?
+6. Which headers carry key ID, timestamp, and nonce; must these fields be protected by the MAC?
+7. Is there a trailing newline at the end of the canonical request? Are elements joined with LF (`0x0A`) or CRLF (`0x0D 0x0A`)?
+8. Is the MAC standard Base64 with padding or hex; is the signature tag exactly 32 bytes?
+9. When an upstream rewrites the path, does the verifier validate the **public target** or the rewritten target?
+10. When the signature is valid, at which step are replay or missing permissions handled?
 
-Chỉ một bất đồng nhỏ, chẳng hạn có/không có LF cuối hoặc encode khoảng trắng `%20` thành dấu `+`, cũng có thể khiến MAC của hai bên khác nhau. Contract testing biến những quy tắc dễ bị ngầm hiểu thành các đầu vào/đầu ra **cố định, versioned và kiểm chứng tự động**.
+Even a minor discrepancy—such as the presence or absence of a trailing LF, or encoding spaces as `%20` versus `+`—can cause the two sides' MACs to diverge. Contract testing turns easily assumed rules into **fixed, versioned, and automatically verifiable** inputs and outputs.
 
-## 3. Thiết kế hợp đồng HMAC-V1 minh họa
+## 3. Designing an illustrative HMAC-V1 contract
 
-Để bài học có thể kiểm thử cụ thể, ta định nghĩa một hợp đồng **tự thiết kế** tên `HMAC-V1`. Đây là ví dụ giáo dục, **không phải định dạng HMAC mặc định của Spring Security hoặc một chuẩn chung cho mọi API**. Một dịch vụ thật phải công bố đúng phiên bản của mình, threat model và các dữ liệu cần bảo vệ.
+To make this lesson concretely testable, we define a **custom-designed** contract named `HMAC-V1`. This is an educational example, **not Spring Security's default HMAC format or a universal standard for every API**. A real service must publish its own exact version, threat model, and the data that requires protection.
 
-### 3.1. Đầu vào của request
+### 3.1. Request inputs
 
-| Trường | Nguồn | Quy tắc V1 minh họa |
+| Field | Source | Illustrative V1 rule |
 | --- | --- | --- |
-| Version | Header `X-Hmac-Version` | Chính xác `HMAC-V1`. Phải có một giá trị duy nhất. |
-| Method | HTTP request method | ASCII uppercase; `POST` trong vector ví dụ. Không dùng header `X-HTTP-Method-Override` để đổi ngầm method. |
-| Public request-target | URI nhìn tại điểm xác minh đã định | Origin-form ASCII `/path?query`, bao gồm dấu `?` khi có query, không bao gồm fragment; không decode/re-encode tại bước ký. |
-| Public authority | Host/`:authority` tại ingress được tin cậy | Giá trị canonical được allowlist, lowercase; trong vector `api.example.test` không có port. |
-| Content-Type | Header HTTP | Với endpoint ví dụ, chỉ `application/json`, không có tham số hoặc khoảng trắng dư. |
-| Client ID | `X-Client-Id` | Đúng một giá trị, grammar ASCII có giới hạn. Chỉ là **gợi ý tra credential** trước verify. |
-| Key ID | `X-Key-Id` | Đúng một giá trị, scope theo client/tenant và key lifecycle. |
-| Timestamp | `X-Timestamp` | UTC dạng `yyyy-MM-dd'T'HH:mm:ss'Z'`; chính xác giây, không offset khác hoặc phần thập phân. |
-| Nonce | `X-Nonce` | Chuỗi ASCII ngẫu nhiên đủ uniqueness, đúng một giá trị, giới hạn độ dài. |
-| Body | HTTP entity bytes | Byte body sau transfer framing, **trước bất kỳ parse/serialize JSON**; V1 chỉ nhận content-encoding identity. |
-| Body hash | Tự tính | Lowercase hex của SHA-256 trên byte body thực sự được gửi. |
-| Signature | `X-Signature` | Base64 tiêu chuẩn có padding của **32 byte HMAC-SHA256**; bản thân signature không nằm trong canonical request. |
+| Version | `X-Hmac-Version` header | Exactly `HMAC-V1`. Must have a single value. |
+| Method | HTTP request method | ASCII uppercase; `POST` in the example vector. Do not use `X-HTTP-Method-Override` to implicitly switch methods. |
+| Public request-target | URI observed at the designated verification point | Origin-form ASCII `/path?query`, including `?` when a query is present, excluding fragments; do not decode/re-encode at the signing step. |
+| Public authority | Host/`:authority` at trusted ingress | Allowlisted canonical value, lowercase; `api.example.test` with no port in the vector. |
+| Content-Type | HTTP header | For the example endpoint, strictly `application/json`, with no parameters or extra whitespace. |
+| Client ID | `X-Client-Id` | Exactly one value, restricted ASCII grammar. Serves only as a **credential lookup hint** prior to verification. |
+| Key ID | `X-Key-Id` | Exactly one value, scoped by client/tenant and key lifecycle. |
+| Timestamp | `X-Timestamp` | UTC in `yyyy-MM-dd'T'HH:mm:ss'Z'` format; whole-second precision, no other offsets or fractional seconds. |
+| Nonce | `X-Nonce` | Random ASCII string with sufficient uniqueness, exactly one value, length-bounded. |
+| Body | HTTP entity bytes | Body bytes after transfer framing, **before any JSON parsing/serialization**; V1 accepts only `identity` content-encoding. |
+| Body hash | Self-computed | Lowercase hex of SHA-256 over the actual transmitted body bytes. |
+| Signature | `X-Signature` | Standard Base64 with padding of **32-byte HMAC-SHA256**; the signature itself is not included in the canonical request. |
 
-Trong ví dụ, `Content-Type`/`authority` được ký; hệ thống sử dụng GET/empty body phải định nghĩa riêng sự hiện diện của Content-Type và không nên tự ý bỏ dòng canonical tương ứng. Để tránh trường hợp “header có hoặc không tùy thư viện”, V1 demo cố ý chọn một endpoint JSON có `Content-Type: application/json` bắt buộc.
+In this example, `Content-Type`/`authority` are signed; a system using GET/empty bodies must separately define the presence of `Content-Type` and should not arbitrarily omit the corresponding canonical line. To avoid cases where a "header may or may not exist depending on the library", the V1 demo intentionally chooses a JSON endpoint where `Content-Type: application/json` is mandatory.
 
-**Không tự suy rằng mọi hệ thống bắt buộc ký đúng danh sách trên.** Phạm vi signed fields phải được quyết định dựa trên điều gì ảnh hưởng đến routing, danh tính, quyền và ý nghĩa nghiệp vụ. Ví dụ nếu API ký query nhưng không ký method, kẻ tấn công có thể thử đổi phương thức mà không làm thay đổi tag; nếu body không nằm trong phạm vi ký, tính toàn vẹn payload không được bảo vệ bởi HMAC.
+**Do not assume every system must sign this exact list.** The scope of signed fields must be decided based on what affects routing, identity, permissions, and business semantics. For instance, if an API signs the query but not the method, an attacker can attempt to swap the method without altering the tag; if the body is outside the signed scope, payload integrity is not protected by HMAC.
 
-### 3.2. Cú pháp canonical request ở cấp byte
+### 3.2. Byte-level canonical request syntax
 
-Hợp đồng quy định **10 dòng**, nối bằng byte LF `0x0A`, không có khoảng trắng đầu/cuối và **không có LF cuối**:
+The contract specifies **10 lines**, joined by an LF byte `0x0A`, with no leading/trailing whitespace and **no trailing LF**:
 
 ```text
 HMAC-V1
@@ -86,57 +86,57 @@ x-nonce:8f247364-7d4b-479e-8c36-b640f1ad39a0
 body-sha256:<lowercase hex SHA-256(body bytes)>
 ```
 
-Cấu trúc gồm một dòng version, một dòng method, một dòng request-target và bảy dòng trường `authority`, `content-type`, `x-client-id`, `x-key-id`, `x-timestamp`, `x-nonce`, `body-sha256`. **Serializer phải xuất đúng 10 dòng như block**; một dòng bị thêm hoặc thiếu đều làm thay đổi HMAC.
+The structure consists of one version line, one method line, one request-target line, and seven field lines: `authority`, `content-type`, `x-client-id`, `x-key-id`, `x-timestamp`, `x-nonce`, and `body-sha256`. **The serializer must emit the exact 10 lines shown in the block**; adding or omitting a single line changes the HMAC.
 
-Cần làm rõ thêm:
+Further clarifications:
 
-- Byte `LF` chỉ dùng **giữa** các dòng; không thêm CRLF hoặc newline sau dòng cuối.
-- Tên của bảy trường có ký tự lowercase ASCII đúng như block; thứ tự cố định.
-- Các giá trị ký là ASCII theo grammar của V1. Với request-target, mọi byte ngoài ASCII phải được percent-encode theo URL contract trước khi ký; không ký ký tự Unicode thô trong path/query.
-- `body-sha256` chứa **64 ký tự hex lowercase**, không phải Base64 hay string Java mặc định của `byte[]`.
-- Không có dấu `: ` (colon + space) sau tên dòng trường; dùng đúng một dấu `:` rồi giá trị.
-- Mọi giá trị bị thiếu, duplicate hoặc chứa CR/LF, control chars và whitespace không hợp lệ phải bị từ chối **trước khi ký/xác minh**, thay vì parser tự chọn một giá trị.
-- Bytes canonical là `UTF8(canonicalText)`. Vì ví dụ giới hạn tất cả phần text về ASCII, mỗi ký tự hợp lệ tương ứng một byte; phần body có thể chứa UTF-8 đa byte và được hash **riêng từ raw bytes**.
+- The `LF` byte is used only **between** lines; do not add CRLF or a newline after the final line.
+- The seven field names use lowercase ASCII characters exactly as in the block; their order is fixed.
+- Signed values are ASCII according to V1's grammar. For request-target, any non-ASCII bytes must be percent-encoded per the URL contract before signing; do not sign raw Unicode characters in path/query.
+- `body-sha256` contains **64 lowercase hex characters**, not Base64 or Java's default `byte[]` string representation.
+- There is no `: ` (colon + space) after a field line name; use exactly one `:` followed by the value.
+- Any missing, duplicate, or invalid values containing CR/LF, control chars, or disallowed whitespace must be rejected **before signing/verification**, rather than having a parser pick one value.
+- Canonical bytes are `UTF8(canonicalText)`. Since the example restricts all text parts to ASCII, each valid character maps to one byte; the body may contain multi-byte UTF-8 and is hashed **separately from raw bytes**.
 
-**Không copy một canonical request đã “trông giống đúng” từ log để làm golden vector.** Cần xác định từng byte, đặc biệt LF, hex encoding, percent escapes và việc có LF cuối.
+**Do not copy a canonical request that "looks right" from logs to serve as a golden vector.** Every byte must be verified—especially LF, hex encoding, percent escapes, and whether a trailing LF is present.
 
-### 3.3. Empty body, JSON và encoding
+### 3.3. Empty body, JSON, and encoding
 
-Body là **mảng byte**, không phải object JSON. Ví dụ:
+The body is a **byte array**, not a JSON object. For example:
 
 ```json
 {"sku":"P100","quantity":2}
 ```
 
-và:
+and:
 
 ```json
 { "quantity": 2, "sku": "P100" }
 ```
 
-có cùng ý nghĩa dữ liệu trong nhiều trường hợp nhưng **khác byte**, nên SHA-256 body khác và chữ ký theo V1 phải khác.
+have the same data meaning in many cases but **different bytes**, so their body SHA-256 differs and their V1 signatures must differ.
 
-Với body rỗng thực sự (0 byte), SHA-256 hex chuẩn là:
+For a truly empty body (0 bytes), the standard SHA-256 hex is:
 
 ```text
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 ```
 
-Body rỗng **khác** body chứa `{}`, `null`, một dấu xuống dòng hay chuỗi rỗng JSON `""`. Contract phải chỉ rõ endpoint có cho phép body rỗng không. Trong V1 demo, endpoint POST orders yêu cầu JSON body, nên empty body sau bước xác minh có thể bị validation từ chối; body digest rỗng vẫn cần được xác định nhất quán để kiểm signature ở các endpoint khác.
+An empty body **differs** from a body containing `{}`, `null`, a single newline, or an empty JSON string `""`. The contract must specify whether an endpoint permits an empty body. In the V1 demo, the POST orders endpoint requires a JSON body, so an empty body may be rejected by validation after verification; the empty body digest still needs to be defined consistently for signature checks on other endpoints.
 
-V1 minh họa yêu cầu `Content-Encoding` không có hoặc có giá trị `identity` theo grammar được cho phép; không hỗ trợ gzip. Nếu cần gzip, phải ban hành quy tắc rõ **ký byte nén hay byte đã giải nén**, kiểm thử proxy có nén/giải nén và phân biệt transport framing (chunked/Content-Length) với entity bytes. Không bỏ qua header encoding vì “proxy tự xử lý”.
+The illustrative V1 requires `Content-Encoding` to be absent or set to `identity` per the allowed grammar; gzip is not supported. If gzip is needed, a clear rule must be published specifying **whether compressed or decompressed bytes are signed**, testing whether proxies compress/decompress, and distinguishing transport framing (chunked/Content-Length) from entity bytes. Never ignore the encoding header assuming "the proxy handles it".
 
-## 4. URI, query và authority: những chỗ dễ bất đồng
+## 4. URI, query, and authority: common sources of disagreement
 
-### 4.1. Raw target hay normalized target?
+### 4.1. Raw target or normalized target?
 
-Với hợp đồng này, client ký **origin-form request-target** đúng như URI được gửi tại điểm xác minh, ví dụ:
+Under this contract, the client signs the **origin-form request-target** exactly as sent at the verification point, for example:
 
 ```text
 /api/v1/orders?source=partner&tag=a%20b
 ```
 
-Các chuỗi sau **không được tự coi là tương đương trong signature contract**:
+The following strings **must not be automatically treated as equivalent in the signature contract**:
 
 ```text
 /api/v1/orders?tag=a%20b&source=partner
@@ -144,62 +144,62 @@ Các chuỗi sau **không được tự coi là tương đương trong signature
 /api/v1/orders?source=partner&tag=a%20b
 ```
 
-Hai dòng khác nhau ở thứ tự query hoặc ký hiệu encode khoảng trắng. Với V1 demo **không sort query**, không decode rồi encode lại. Bất cứ thay đổi byte nào trong raw target có thể khiến HMAC sai, dù tầng ứng dụng cho rằng tham số tương đương.
+The first two lines differ in query parameter order or space-encoding notation. Under the V1 demo, **queries are not sorted**, and values are not decoded and re-encoded. Any byte-level change in the raw target can invalidate the HMAC, even if the application layer considers the parameters equivalent.
 
-Có thể xây hợp đồng ký **normalized query** với thứ tự sắp xếp và percent-encoding xác định rõ, nhưng khi đó phải test duplicate keys, empty values, `+`, `%20`, upper/lower percent escapes và Unicode. Không được lấy `Map<String, String>` rồi mất tham số trùng trước khi ký mà vẫn tuyên bố đã ký “toàn bộ query”.
+It is possible to build a contract that signs a **normalized query** with well-defined sorting and percent-encoding, but doing so requires testing duplicate keys, empty values, `+`, `%20`, uppercase/lowercase percent escapes, and Unicode. You must never collect parameters into a `Map<String, String>` and drop duplicate parameters before signing while still claiming to have signed "the entire query".
 
-### 4.2. Ràng buộc HTTP/1.1, HTTP/2 và proxy
+### 4.2. HTTP/1.1, HTTP/2, and proxy constraints
 
-Trong HTTP/1.1, `Host` là header; trong HTTP/2, `:authority` là pseudo-header. Demo sử dụng dòng canonical `authority:api.example.test` từ **public authority được edge/ingress đáng tin xác định**, không bắt client ký nguyên vẹn một header chuyển tiếp không rõ nguồn gốc.
+In HTTP/1.1, `Host` is a header; in HTTP/2, `:authority` is a pseudo-header. The demo uses the canonical line `authority:api.example.test` derived from the **public authority determined by a trusted edge/ingress**, rather than forcing the client to sign an untrusted forwarded header verbatim.
 
-Nếu gateway terminate TLS, rewrite path hoặc chuyển `Host: api.example.test` thành `Host: orders.internal`, backend **không thể** tự lấy internal host/path rồi mong tag client vẫn khớp. Cần chọn một phương án theo trust boundary:
+If a gateway terminates TLS, rewrites paths, or changes `Host: api.example.test` to `Host: orders.internal`, the backend **cannot** simply read the internal host/path and expect the client's tag to match. One approach must be chosen according to the trust boundary:
 
-1. **Backend verify:** giữ đúng public target/authority cần ký, hoặc đưa metadata đã được gateway xác thực qua kênh an toàn; backend phải chỉ chấp nhận metadata từ proxy được xác thực, không từ request client trực tiếp.
-2. **Gateway verify trước rewrite:** gateway dùng public URI/authority, kiểm MAC/timestamp/nonce, rồi chuyển assertion về principal đã xác minh cho backend qua mTLS hoặc cơ chế service authentication tương đương; backend vẫn kiểm quyền.
-3. **TLS passthrough:** backend trực tiếp thấy kết nối TLS/request, nhưng các proxy TCP vẫn có ảnh hưởng ở routing và cần được test theo topology thực tế.
+1. **Backend verification:** preserve the exact public target/authority to be signed, or pass gateway-authenticated metadata over a secure channel; the backend must accept metadata only from an authenticated proxy, never directly from client requests.
+2. **Gateway verification before rewrite:** the gateway uses the public URI/authority, checks MAC/timestamp/nonce, and forwards an assertion of the verified principal to the backend via mTLS or an equivalent service-authentication mechanism; the backend still enforces authorization.
+3. **TLS passthrough:** the backend directly observes the TLS connection/request, though TCP proxies still affect routing and must be tested according to the actual topology.
 
-Header `Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto` và `X-Original-URI` **không đáng tin chỉ vì tên của chúng**. Nếu client có thể tự gửi mà backend dùng làm canonical input, attacker có thể tạo ambiguity hoặc giả mạo metadata. Gateway phải strip/overwrite chúng; backend chỉ tin nguồn đã được xác thực.
+`Forwarded`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and `X-Original-URI` headers **are not trustworthy merely because of their names**. If a client can send them directly and the backend uses them as canonical input, an attacker can create ambiguity or spoof metadata. The gateway must strip/overwrite them; the backend must trust only an authenticated source.
 
-### 4.3. Duplicate header, case, OWS và smuggling
+### 4.3. Duplicate headers, casing, OWS, and smuggling
 
-Theo HTTP, tên header là case-insensitive, nhưng nhiều thư viện có thể chuyển giá trị nhiều header cùng tên theo cách khác nhau. V1 demo quy định:
+According to HTTP, header names are case-insensitive, yet different libraries may handle multiple headers with the same name differently. The V1 demo specifies:
 
-- Mỗi signed header application chỉ có **đúng một giá trị**; multiple instances hoặc comma-combined ambiguity bị từ chối.
-- Tên header canonical viết lowercase ASCII theo danh sách cố định.
-- Giá trị phải tuân grammar, không có leading/trailing optional whitespace ngoài hợp đồng; không chấp nhận CR/LF hoặc control characters.
-- Không dùng logic “lấy giá trị đầu tiên nếu có nhiều” trên một tầng và “lấy cuối cùng” ở tầng khác.
-- Content-Type phải là `application/json` trong endpoint demo; `application/json;charset=UTF-8` không tự động tương đương về chữ ký.
+- Each signed application header has **exactly one value**; multiple instances or comma-combined ambiguity are rejected.
+- Canonical header names are written in lowercase ASCII per a fixed list.
+- Values must obey the grammar, with no leading/trailing optional whitespace outside the contract; CR/LF or control characters are rejected.
+- Do not use "take the first value if multiple exist" at one layer and "take the last" at another.
+- `Content-Type` must be `application/json` in the demo endpoint; `application/json;charset=UTF-8` is not automatically signature-equivalent.
 
-Sự bất đồng về cách parse có thể nguy hiểm hơn một MAC mismatch thông thường: nếu proxy và backend hiểu header/path khác nhau, request được ký theo một nghĩa nhưng handler thực thi theo nghĩa khác. Contract tests phải đi qua **cùng chuỗi parser, gateway và runtime** dùng ở production.
+Disagreements in parsing can be more dangerous than an ordinary MAC mismatch: if a proxy and backend interpret headers or paths differently, a request is signed under one meaning while the handler executes under another. Contract tests must pass through the **same parser chain, gateway, and runtime** used in production.
 
-## 5. Key, version và định dạng MAC là một phần của hợp đồng
+## 5. Key, version, and MAC format are part of the contract
 
-Client không chỉ biết một thuật toán HMAC. Nó cần biết cách chọn credential và định dạng dữ liệu:
+A client needs to know more than just an HMAC algorithm. It must know how to select credentials and format data:
 
-| Thành phần | V1 demo | Tình huống sai cần test |
+| Component | V1 demo | Failure scenarios to test |
 | --- | --- | --- |
-| Algorithm | `HmacSHA256`, tag 32 byte | Bên gửi dùng SHA-1/SHA-512 hoặc tag bị cắt. |
-| Secret | Byte secret do credential store cấp, không nhầm chuỗi hex với byte giải mã | Client ký “text hex” trong khi server dùng bytes decoded hex. |
-| Client ID | `partner-a`, đã được MAC bảo vệ | Đổi client ID sau ký hoặc dùng key tenant B để mạo danh A. |
-| Key ID | `key-a-2026-11`, gắn đúng client/tenant | Unknown, revoked, verify-only ngoài thời hạn. |
-| Signature | Base64 chuẩn có padding, đúng 32 byte sau decode | URL-safe Base64, whitespace, thiếu/sai padding, tag sai kích thước. |
-| Version | `HMAC-V1` trong header và dòng đầu canonical | Client ký V1 nhưng khai V2 hoặc server fallback V1 không an toàn. |
-| Timestamp | UTC giây nguyên được MAC bảo vệ | Thiếu, sai format, lệch giờ quá hạn/tương lai. |
-| Nonce | Giá trị đơn nhất được MAC bảo vệ | Replay cùng nonce, collision giữa nhiều node. |
+| Algorithm | `HmacSHA256`, 32-byte tag | Sender uses SHA-1/SHA-512 or truncates the tag. |
+| Secret | Secret bytes provisioned by credential store; do not confuse hex strings with decoded bytes | Client signs "hex text" while server uses hex-decoded bytes. |
+| Client ID | `partner-a`, MAC-protected | Swapping client ID after signing or using tenant B's key to impersonate A. |
+| Key ID | `key-a-2026-11`, bound to the right client/tenant | Unknown, revoked, or verify-only outside its grace period. |
+| Signature | Standard Base64 with padding, exactly 32 bytes after decoding | URL-safe Base64, whitespace, missing/invalid padding, wrong tag length. |
+| Version | `HMAC-V1` in header and first canonical line | Client signs V1 but declares V2, or server unsafely falls back to V1. |
+| Timestamp | Whole-second UTC, MAC-protected | Missing, invalid format, clock skew expired/future. |
+| Nonce | Single value, MAC-protected | Replay of same nonce, collisions across nodes. |
 
-**Phân biệt encoding secret:** nếu hai phía nhận cấu hình `aabbcc`, đây có thể là 6 byte ASCII của text `aabbcc` hoặc 3 byte hex `0xAA 0xBB 0xCC`. Một hợp đồng production phải quy định rõ key material storage/transport format. Không ghi secret vào test report/log; chỉ dùng secret giả không có quyền thật.
+**Distinguishing secret encoding:** if both sides receive the config `aabbcc`, this could be 6 ASCII bytes of the text `aabbcc` or 3 hex bytes `0xAA 0xBB 0xCC`. A production contract must explicitly specify key material storage/transport format. Never write secrets to test reports/logs; use only synthetic secrets with no real privileges.
 
-**Version negotiation:** server chỉ chấp nhận phiên bản có trong allowlist và được công bố, dùng đúng canonicalization/algorithm tương ứng. Không tự thử V1, rồi V2, rồi bỏ body/hash cho tới khi một tag khớp. Cách “chấp nhận nhiều cách ký” thiếu giới hạn có thể mở ra downgrade hoặc request confusion.
+**Version negotiation:** the server accepts only published, allowlisted versions, applying the corresponding canonicalization and algorithm. Do not try V1, then V2, then omit body/hash until a tag happens to match. Permissive "accept multiple signing styles" behavior can open downgrade or request confusion vulnerabilities.
 
-**Rotation:** một key có thể ở trạng thái `ACTIVE`, `VERIFY_ONLY` hoặc `REVOKED` theo chính sách; verify-only có thể được chấp nhận trong thời hạn chuyển tiếp, revoked luôn bị từ chối. Version của **signature protocol** và version của **HMAC secret/key** là hai khái niệm khác nhau; đổi key không nhất thiết phải đổi `HMAC-V1`.
+**Rotation:** a key may be in `ACTIVE`, `VERIFY_ONLY`, or `REVOKED` state per policy; `VERIFY_ONLY` may be accepted during a transition window, while `REVOKED` is always rejected. **Signature protocol** version and **HMAC secret/key** version are two distinct concepts; rotating a key does not necessarily require changing `HMAC-V1`.
 
-## 6. Contract test suite phải chứng minh điều gì?
+## 6. What must a contract test suite prove?
 
-Một bộ contract tests tốt gồm nhiều tầng, mỗi tầng trả lời một câu hỏi riêng:
+A solid contract test suite has multiple layers, each answering a specific question:
 
 ```mermaid
 flowchart TD
-    S["Signature contract HMAC-V1"] --> G["Golden vectors cố định"]
+    S["Signature contract HMAC-V1"] --> G["Fixed golden vectors"]
     S --> N["Negative / mutation vectors"]
     S --> P["Property + boundary tests"]
     S --> I["Cross-implementation interoperability"]
@@ -215,61 +215,61 @@ flowchart TD
 
 ### 6.1. Golden vectors
 
-Golden vector là một **bộ dữ liệu cố định**:
+A golden vector is a **fixed dataset**:
 
-- Key giả, client/key ID và key encoding được chỉ rõ.
+- Synthetic key, client/key ID, and explicitly specified key encoding.
 - Method, public target/authority, signed headers, timestamp, nonce.
-- **Body dưới dạng byte** (UTF-8 string/hex hoặc base64 để không mơ hồ).
-- **Canonical byte sequence** kỳ vọng, tốt nhất được lưu/so sánh ở dạng hex ngoài cách xem text.
-- SHA-256 body kỳ vọng.
-- Tag HMAC 32 byte kỳ vọng (hex và/hoặc Base64).
-- Outcome kỳ vọng của verifier tại một `Clock` cố định, có replay store reset.
+- **Body as bytes** (UTF-8 string/hex or base64 to eliminate ambiguity).
+- Expected **canonical byte sequence**, ideally stored/compared in hex in addition to text view.
+- Expected body SHA-256.
+- Expected 32-byte HMAC tag (hex and/or Base64).
+- Expected verifier outcome at a fixed `Clock`, with a reset replay store.
 
-Golden vector nên được tính hoặc đối chiếu bằng **một triển khai độc lập** với production verifier, và được review như dữ liệu contract. Nếu client test gọi production `canonicalize()` để tạo canonical expected thì cùng một lỗi có thể xuất hiện ở cả actual/expected và làm test xanh giả.
+Golden vectors should be computed or cross-checked by an **implementation independent** of the production verifier and reviewed as contract data. If the test client calls production `canonicalize()` to generate the expected canonical value, the same bug can appear in both actual and expected, producing a false green test.
 
 ### 6.2. Positive / negative / mutation vectors
 
-| ID | Thay đổi so với request có chữ ký đúng | Kỳ vọng |
+| ID | Change from a validly signed request | Expectation |
 | --- | --- | --- |
-| `P01` | Byte canonical y hệt fixture, key đang active, nonce mới | MAC đúng; authentication thành công nếu timestamp còn hiệu lực. |
-| `P02` | Body rỗng trên endpoint hỗ trợ empty body | Digest là SHA-256 của 0 byte; MAC đúng. |
-| `P03` | Unicode/UTF-8 đa byte trong body | MAC đúng trên **byte UTF-8 thực gửi**, không trên ký tự/DTO. |
-| `N01` | Đổi một byte body sau ký | Chữ ký sai, thường 401; handler không chạy. |
-| `N02` | Đổi method nhưng route tương ứng vẫn được xử lý | MAC sai nếu method được ký. |
-| `N03` | Đổi raw query hoặc thứ tự tham số sau ký | MAC sai theo hợp đồng raw target V1. |
-| `N04` | Đổi `X-Client-Id` hoặc `X-Key-Id` | Không thể mạo danh principal/key khác. |
-| `N05` | Đổi timestamp hoặc nonce nhưng giữ tag cũ | MAC sai; không coi là test “timestamp expired” thuần. |
-| `N06` | Signature thiếu/sai Base64/sai 32-byte length | Từ chối định dạng; không chạy phép MAC compare hợp lệ. |
-| `N07` | Hai signed headers trùng tên hoặc giá trị gộp nhập nhằng | Từ chối theo grammar, không tự chọn một. |
-| `N08` | Body vẫn có nghĩa JSON tương đương nhưng khác whitespace | Digest khác; MAC cũ sai. |
-| `N09` | Key không tồn tại, revoked hoặc thuộc tenant khác | Authentication bị từ chối, không thử mọi secret. |
-| `N10` | MAC đúng nhưng timestamp được ký thật đã quá hạn | Thất bại freshness; không nhầm với signature mismatch. |
-| `N11` | Cùng signed request gửi lần thứ hai | Replay store từ chối; không thực thi lại nghiệp vụ. |
-| `N12` | Hai request cùng nonce đến hai verifier đồng thời | Nhiều nhất một lần reserve thành công. |
-| `N13` | MAC đúng nhưng principal thiếu authority | Authentication thành công, authorization 403. |
-| `N14` | Gateway rewrite path/header/body làm thay đổi thành phần được ký | Kết quả theo contract verify point; không âm thầm bỏ trường ký. |
-| `N15` | Unsupported `HMAC-V2` hoặc header version bị sửa | Không fallback sang V1 hoặc thuật toán yếu hơn. |
+| `P01` | Exact canonical bytes as fixture, active key, fresh nonce | MAC valid; authentication succeeds if timestamp is valid. |
+| `P02` | Empty body on an endpoint supporting empty bodies | Digest is SHA-256 of 0 bytes; MAC valid. |
+| `P03` | Multi-byte Unicode/UTF-8 in body | MAC valid over **actual transmitted UTF-8 bytes**, not characters/DTO. |
+| `N01` | Modify one body byte after signing | Invalid signature, typically 401; handler does not execute. |
+| `N02` | Change method while route remains valid | MAC invalid if method is signed. |
+| `N03` | Change raw query or parameter order after signing | MAC invalid per V1 raw target contract. |
+| `N04` | Alter `X-Client-Id` or `X-Key-Id` | Cannot impersonate another principal/key. |
+| `N05` | Alter timestamp or nonce while keeping old tag | MAC invalid; do not treat as a pure "timestamp expired" test. |
+| `N06` | Missing/malformed Base64 signature or wrong 32-byte length | Format rejected; do not run valid MAC comparison. |
+| `N07` | Duplicate signed headers or ambiguous merged values | Rejected per grammar; do not pick one automatically. |
+| `N08` | Semantically equivalent JSON body with different whitespace | Different digest; old MAC invalid. |
+| `N09` | Non-existent, revoked, or cross-tenant key | Authentication rejected; do not try all secrets. |
+| `N10` | Valid MAC over an actually signed expired timestamp | Freshness failure; do not confuse with signature mismatch. |
+| `N11` | Identical signed request sent a second time | Replay store rejects; business logic does not re-execute. |
+| `N12` | Two requests with the same nonce hitting two verifiers concurrently | At most one reservation succeeds. |
+| `N13` | Valid MAC but principal lacks authority | Authentication succeeds, authorization returns 403. |
+| `N14` | Gateway rewrites path/header/body altering signed component | Outcome follows verify-point contract; do not silently drop signed fields. |
+| `N15` | Unsupported `HMAC-V2` or tampered version header | No fallback to V1 or weaker algorithm. |
 
-**Chi tiết quan trọng:** `N10` phải được tạo bởi **signer hợp lệ ký chính timestamp đã hết hạn**, không tạo MAC mới ở hiện tại rồi chỉ sửa header timestamp. Trường hợp sửa header chứng minh MAC mismatch, **không** chứng minh expiration check.
+**Important detail:** `N10` must be generated by a **valid signer signing the expired timestamp itself**, not by generating a MAC at the current time and only editing the timestamp header. Editing the header afterward proves a MAC mismatch, **not** an expiration check.
 
-### 6.3. Property-based và fuzz contract testing
+### 6.3. Property-based and fuzz contract testing
 
-Bên cạnh dữ liệu cố định, sinh các input hợp lệ và không hợp lệ để kiểm:
+Alongside fixed vectors, generate valid and invalid inputs to verify:
 
-- Canonicalization là **deterministic**: cùng đầu vào hợp lệ → cùng byte output.
-- Header names viết khác hoa/thường trong HTTP nhưng đi qua parser hợp lệ phải ra cùng canonical names theo policy; duplicate signed header bị reject.
-- Với raw-target V1, query order/percent escapes khác byte phải được phân biệt; parser không tự gộp.
-- 0-byte, 1-byte, Unicode UTF-8 đa byte, JSON whitespace, data binary (nếu endpoint hỗ trợ).
-- CR/LF injection, NUL/control chars, header quá dài, invalid percent encoding, nhiều query params.
-- Đúng biên `now - maxPast` và `now + maxFuture`; ngoài biên một giây bị từ chối.
-- Nonce uniqueness theo nhiều luồng, key lookup tenant isolation, concurrent replay atomicity.
-- Header `Content-Type` được ký đúng; thay type/charset/trimming không tự tạo một chữ ký mới.
+- Canonicalization is **deterministic**: identical valid inputs -> identical byte output.
+- Header names with differing case in HTTP passing through a valid parser must yield the same canonical names per policy; duplicate signed headers are rejected.
+- For raw-target V1, different query ordering or percent escapes must be distinguished; the parser does not merge them automatically.
+- 0-byte, 1-byte, multi-byte UTF-8 Unicode, JSON whitespace, binary data (if supported by endpoint).
+- CR/LF injection, NUL/control chars, oversized headers, invalid percent-encoding, many query params.
+- Exact boundaries `now - maxPast` and `now + maxFuture`; one second past the boundary is rejected.
+- Multi-threaded nonce uniqueness, tenant isolation in key lookup, concurrent replay atomicity.
+- `Content-Type` header is signed properly; changing type/charset/trimming does not implicitly produce a valid signature.
 
-Property test không thể khẳng định “mọi thay đổi byte đều làm tag khác” như một định lý tuyệt đối vì MAC có không gian tag hữu hạn, dù collision là cực kỳ khó xảy ra với HMAC-SHA256. Khi dùng mutation test, **assert verifier từ chối các mutation có chủ đích** thay vì đặt một giả thiết toán học tuyệt đối cho mọi input có thể sinh.
+Property tests cannot assert "every byte change alters the tag" as an absolute theorem because a MAC has a finite tag space, even though collisions are astronomically unlikely with HMAC-SHA256. When using mutation tests, **assert that the verifier rejects deliberate mutations** rather than making an absolute mathematical assumption across arbitrary generated inputs.
 
-## 7. Một manifest vector và nguyên tắc độc lập
+## 7. A vector manifest and the independence principle
 
-Ví dụ cách mô tả test vector bằng YAML **ngay trong tài liệu** (không phải một file khác cần tạo):
+Example of describing a test vector in YAML **directly inside documentation** (not a separate file to be created):
 
 ```yaml
 contract: HMAC-V1
@@ -289,8 +289,8 @@ request:
   bodyUtf8: '{"sku":"P100","quantity":2}'
 expected:
   canonicalVersion: HMAC-V1
-  # Điền các giá trị này từ công cụ thứ hai độc lập;
-  # sau đó khóa chúng lại bằng review/CI:
+  # Populate these values from an independent second tool;
+  # then lock them via review/CI:
   canonicalHex: '<REVIEWED_CANONICAL_BYTES_HEX>'
   bodySha256Hex: '<REVIEWED_SHA256_HEX>'
   signatureBase64: '<REVIEWED_HMAC_BASE64>'
@@ -298,21 +298,21 @@ expected:
   outcome: ACCEPTED
 ```
 
-Các trường `<REVIEWED_...>` là **placeholder có chủ đích**, không phải kết quả cryptographic đã được tính. Trước khi đưa manifest vào CI, bắt buộc thay chúng bằng những byte/tag **đã được tính độc lập và review**; test không được tự động lấy giá trị expected bằng cách gọi chính production signer. Một manifest dùng placeholder mà vẫn được coi là PASS là lỗi quy trình test.
+The `<REVIEWED_...>` fields are **intentional placeholders**, not computed cryptographic outputs. Before bringing the manifest into CI, they must be replaced with **independently computed and reviewed** bytes/tags; tests must never automatically populate expected values by calling the production signer itself. Treating a manifest with placeholders as PASS is a test process failure.
 
-Để tránh ngẫu nhiên và flakiness:
+To avoid randomness and flakiness:
 
-- Chọn secret **giả** cố định chỉ dùng test; không lấy secret trong repository production.
-- Dùng `Clock.fixed(...)` hoặc tương đương để timestamp/nonce có outcome dự kiến.
-- Cô lập replay store hoặc namespace theo vector/suite và reset có kiểm soát; không dùng dữ liệu nonce từ suite khác.
-- Định nghĩa canonical bytes trong manifest theo encoding rõ ràng; có thể so sánh hex toàn chuỗi để kiểm LF/no trailing LF.
-- Có ít nhất hai bên có **implementation độc lập**, ví dụ signer Java và signer Node/Python, hoặc client SDK và verifier service không chia sẻ canonicalization code.
+- Choose a fixed **synthetic** secret for testing only; do not pull secrets from a production repository.
+- Use `Clock.fixed(...)` or equivalent so timestamp/nonce have deterministic outcomes.
+- Isolate or namespace the replay store per vector/suite with controlled resets; do not share nonce data from other suites.
+- Define canonical bytes in the manifest with explicit encoding; compare full-string hex to check LF and no trailing LF.
+- Maintain at least two **independent implementations**, e.g., a Java signer and a Node/Python signer, or a client SDK and a verifier service that share no canonicalization code.
 
-Nếu chỉ có một codebase, vẫn có thể viết **reference implementation nhỏ trong test** dựa trên đặc tả và golden bytes đã review, rồi kiểm production implementation chống lại nó. Tuy nhiên “hai lớp Java gọi cùng một method chung” không đủ tính độc lập.
+If only one codebase exists, you can still write a **small reference implementation in tests** based on the specification and reviewed golden bytes, then test the production implementation against it. However, "two Java classes calling the same shared method" does not provide independence.
 
-## 8. Java: biểu diễn canonical request chính xác
+## 8. Java: exact canonical request representation
 
-Ví dụ helper **chỉ phục vụ minh họa contract V1**, viết theo danh sách và thứ tự cố định. Các giá trị đã được kiểm grammar trước khi đi tới đây. Đối với ứng dụng production, kiểm header trùng và raw URI phải xảy ra ở lớp HTTP parser/verifier phù hợp, không thể chỉ tin các chuỗi đầu vào trong record.
+The helper example below **serves only to illustrate the V1 contract**, written with a fixed field list and order. Values are assumed to have already passed grammar checks before reaching this point. For a production application, duplicate header checks and raw URI extraction must occur in the appropriate HTTP parser/verifier layer; you cannot simply trust input strings in a record.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -354,7 +354,7 @@ final class ReferenceContractV1 {
             "x-nonce:" + r.nonce(),
             "body-sha256:" + bodyHex
         );
-        // String.join không thêm LF sau dòng cuối.
+        // String.join does not append LF after the last line.
         return canonical.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -368,11 +368,11 @@ final class ReferenceContractV1 {
 }
 ```
 
-Đoạn code trên giả định `method`, `publicTarget`, `authority` và các header đã đạt grammar: nếu đưa chuỗi chứa CR/LF, chữ Unicode không được phép hoặc duplicate header vào thẳng record, nó không tự reject. **Không** dùng reference helper này thay cho input validation của server.
+This snippet assumes `method`, `publicTarget`, `authority`, and headers already satisfy the grammar: if strings containing CR/LF, disallowed Unicode, or duplicate headers are passed directly into the record, it will not reject them on its own. **Do not** use this reference helper in place of server input validation.
 
-### 8.1. Test canonical byte fixture, không tính expected từ actual
+### 8.1. Testing canonical byte fixtures without deriving expected from actual
 
-Một test Java nên so sánh từng phần:
+A Java test should verify each component:
 
 ```java
 @Test
@@ -404,18 +404,18 @@ void canonicalContractHasExactlySpecifiedLineBreaks()
 }
 ```
 
-Các assertions này kiểm một số tính chất **cụ thể** (10 dòng, no trailing LF, body hash rỗng) nhưng chưa thay thế so sánh **toàn bộ canonicalHex và signatureBase64** với manifest gold đã review. Cần thêm phép `assertArrayEquals(expectedCanonicalBytes, actual)` và `assertEquals(expectedTagBase64, ...)` khi vector độc lập đã hoàn chỉnh.
+These assertions check **specific properties** (10 lines, no trailing LF, empty body hash) but do not replace comparing the **entire `canonicalHex` and `signatureBase64`** against a reviewed golden manifest. Add `assertArrayEquals(expectedCanonicalBytes, actual)` and `assertEquals(expectedTagBase64, ...)` once the independent vector is finalized.
 
-### 8.2. Kiểm primitive bằng vector mật mã độc lập
+### 8.2. Verifying the primitive with an independent cryptographic vector
 
-Để xác định vấn đề nằm ở HMAC primitive hay ở canonicalizer, dùng một vector HMAC-SHA256 chuẩn đã được đối chiếu độc lập. Ví dụ vector HMAC-SHA256 phổ biến với key gồm **20 byte `0x0b`**, message ASCII `Hi There` và expected tag:
+To determine whether an issue lies in the HMAC primitive or in the canonicalizer, use a standard independently verified HMAC-SHA256 vector. For example, the well-known HMAC-SHA256 vector with a **20-byte `0x0b`** key, ASCII message `Hi There`, and expected tag:
 
 ```text
 b0344c61d8db38535ca8afceaf0bf12b
 881dc200c9833da726e9376c2e32cff7
 ```
 
-Hai dòng chỉ là cách xuống dòng hiển thị; ghép chúng thành **64 ký tự hex** liên tục. Test:
+The two lines are only for display wrapping; concatenate them into a continuous **64-hex-character** string. Test:
 
 ```java
 @Test
@@ -437,15 +437,15 @@ void hmacSha256PrimitiveMatchesKnownVector()
 }
 ```
 
-Đây là test cho **HMAC-SHA256 primitive**, không phải golden vector của `HMAC-V1`. Test này có thể thành công ngay cả khi canonicalization của client và server hoàn toàn sai. Kết hợp cả hai loại vector mới hữu ích.
+This tests the **HMAC-SHA256 primitive**, not an `HMAC-V1` golden vector. This test can pass even if both client and server canonicalization are completely broken. Combining both kinds of vectors is what makes the suite effective.
 
-## 9. Java: kiểm thử signer độc lập với verifier Spring Security
+## 9. Java: testing an independent signer against a Spring Security verifier
 
-Trong một ứng dụng Spring Security, nên coi verifier là **hộp đen** ở tầng integration. Client test dựng HTTP request thật bằng signer fixture; verifier phải đi qua security filter và trả kết quả theo contract.
+In a Spring Security application, treat the verifier as a **black box** at the integration layer. The test client constructs real HTTP requests using the signer fixture; the verifier must pass through the security filter and return results according to the contract.
 
-### 9.1. Một kịch bản MockMvc
+### 9.1. A MockMvc scenario
 
-Giả sử một endpoint test `POST /api/v1/orders?source=partner` dùng HMAC-V1, trả HTTP `201` khi đã xác thực và có authority `orders:write`. Spring Boot test phải nạp đúng `SecurityFilterChain`, credential repository fixture và replay store cô lập; nếu không, việc `MockMvc` trả 201 chưa chứng minh HMAC đã được kiểm.
+Suppose a test endpoint `POST /api/v1/orders?source=partner` uses HMAC-V1, returning HTTP `201` when authenticated and authorized with `orders:write`. The Spring Boot test must load the real `SecurityFilterChain`, credential repository fixture, and an isolated replay store; otherwise, `MockMvc` returning 201 does not prove HMAC was checked.
 
 ```java
 @SpringBootTest
@@ -454,7 +454,7 @@ class HmacContractMvcTest {
 
     @Autowired MockMvc mvc;
 
-    // Chỉ là khóa giả dành cho môi trường test.
+    // Synthetic key for test environment only.
     private final byte[] testKey =
         "TEST_ONLY_SHARED_SECRET_NOT_FOR_PRODUCTION"
             .getBytes(StandardCharsets.UTF_8);
@@ -494,13 +494,13 @@ class HmacContractMvcTest {
 }
 ```
 
-**Điều kiện fixture bắt buộc:** backend phải dùng `Clock` test cố định gần `2026-11-28T03:00:00Z`; nếu chạy tại ngày thực khác, timestamp sẽ hết hạn và test phải trả 401. Một test đáng tin dùng clock inject cả phía fixture/verifier hoặc đặt fixture time dựa trên một clock test do suite quản lý. Request phải có authority public đúng contract, route cần tồn tại và có quyền `orders:write` theo credential fixture.
+**Mandatory fixture condition:** the backend must use a fixed test `Clock` near `2026-11-28T03:00:00Z`; if run on a different real date, the timestamp will be expired and the test must return 401. A reliable test injects the clock into both fixture and verifier, or derives the fixture timestamp from a suite-managed test clock. The request must carry the contract-compliant public authority, the route must exist, and the credential fixture must hold `orders:write`.
 
-Đoạn code không bao gồm import/JUnit setup đầy đủ vì tập trung vào **contract boundary**; `ReferenceContractV1` trong bài là reference implementation minh họa cho test, không phải production verifier. Trong bộ test chính thức, ngoài việc gửi request thành công, cần so sánh signature test signer với golden tag **được tính độc lập**.
+This snippet omits full imports/JUnit setup to focus on the **contract boundary**; `ReferenceContractV1` here is an illustrative test reference implementation, not a production verifier. In the full test suite, in addition to sending a successful request, compare the test signer's signature against an **independently computed** golden tag.
 
-### 9.2. WebFlux dùng WebTestClient
+### 9.2. WebFlux with WebTestClient
 
-Đối với Spring WebFlux, dùng `WebTestClient` với application context có `SecurityWebFilterChain` hoặc dùng `bindToServer()` trên server thật:
+For Spring WebFlux, use `WebTestClient` with an application context containing the `SecurityWebFilterChain` or `bindToServer()` against a real server:
 
 ```java
 WebTestClient.ResponseSpec result = webTestClient.post()
@@ -519,36 +519,36 @@ WebTestClient.ResponseSpec result = webTestClient.post()
 result.expectStatus().isCreated();
 ```
 
-`request` và `signatureBase64` được chuẩn bị bởi cùng fixture client-side theo contract. Với reactive body, filter HMAC không được tiêu thụ `Flux<DataBuffer>` rồi khiến handler nhận body rỗng; cần một body decorator/cache có giới hạn và quản lý pooled buffer. Test phải vừa assert MAC được chấp nhận, vừa assert handler nhận đúng payload.
+`request` and `signatureBase64` are prepared by the same client-side fixture per the contract. With a reactive body, the HMAC filter must not consume `Flux<DataBuffer>` and leave the handler with an empty body; a bounded body decorator/cache with proper pooled buffer management is required. Tests must assert both that the MAC is accepted and that the handler receives the exact payload.
 
-**Không dùng `mockUser`/`mockAuthentication` trong test nhằm chứng minh chữ ký**: các helper đó có thể bỏ qua việc xác minh HMAC. Chúng hữu ích cho unit test phân quyền riêng, nhưng không chứng minh API công khai yêu cầu signature hợp lệ.
+**Do not use `mockUser`/`mockAuthentication` in tests intended to prove signature verification**: those helpers can bypass HMAC verification. They are useful for separate authorization unit tests, not for proving the public API enforces valid signatures.
 
-### 9.3. Mutation test có giá trị hơn việc chỉ kiểm 401
+### 9.3. Mutation tests are more valuable than checking 401 alone
 
-Một test từ chối chữ ký cần quan sát:
+A signature rejection test should observe:
 
-- Input HMAC ban đầu đã được xác nhận hợp lệ trong **một request khác với nonce mới**.
-- Mutation chỉ thay đổi **một trường đã ký**.
-- Route/method hợp lệ để request thực sự tới verifier; nếu server trả 404/405 trước bước HMAC, test không chứng minh chữ ký bị phát hiện sai.
-- Response là authentication failure theo contract.
-- Handler hoặc service nghiệp vụ **không được gọi**; database/side effects không thay đổi.
-- Nếu dùng metric nội bộ, failure được phân loại `SIGNATURE_INVALID` khi thực sự so sánh MAC, không gộp `KEY_NOT_ACCEPTED` hoặc `NONCE_REPLAY`.
+- The base HMAC inputs were already confirmed valid in **a separate request with a fresh nonce**.
+- The mutation modifies only **one signed field**.
+- The route/method is valid so the request actually reaches the verifier; if the server returns 404/405 before the HMAC step, the test does not prove an invalid signature was detected.
+- The response matches the contract's authentication failure.
+- The business handler or service **is not invoked**; database/side effects remain unchanged.
+- If internal metrics are used, the failure is classified as `SIGNATURE_INVALID` when MAC comparison actually runs, not conflated with `KEY_NOT_ACCEPTED` or `NONCE_REPLAY`.
 
-Nếu gửi tag mới đúng với body đã sửa, request mới có thể hợp lệ và đó **không phải tamper test**. Để test toàn vẹn body, ký body A rồi gửi body B **mà giữ tag cũ**.
+If a new valid tag is generated for the modified body, the new request may succeed and it is **not a tamper test**. To test body integrity, sign body A and send body B **while keeping the original tag**.
 
-## 10. Timestamp, nonce và anti-replay thuộc signature contract
+## 10. Timestamp, nonce, and anti-replay belong to the signature contract
 
-MAC đúng vẫn chưa đủ để tạo `Authentication`. Hợp đồng còn phải định nghĩa freshness và nonce semantics, vì kẻ có request đã ký có thể phát lại y nguyên trong cửa sổ thời gian hợp lệ.
+A valid MAC alone is not enough to establish `Authentication`. The contract must also define freshness and nonce semantics, because an attacker possessing a signed request can replay it verbatim within the valid time window.
 
-Ví dụ V1:
+V1 example:
 
-- `X-Timestamp` UTC giây nguyên, được ký; verifier chấp nhận khoảng `now - 300s` đến `now + 30s`, **bao gồm hai biên**, theo `Clock` server.
-- `X-Nonce` được ký và đủ ngẫu nhiên/unique trong scope client + key; server chỉ chấp nhận nonce chưa được ghi.
-- Nonce store dùng chung tất cả verifier node, thao tác **insert-if-absent nguyên tử** với TTL đủ bao phủ cửa sổ freshness và clock margin.
-- Chỉ reserve nonce **sau khi** MAC, key state và freshness hợp lệ. Store không sẵn sàng thì **fail closed** theo error semantics.
-- Request ký đúng nhưng bị replay phải bị từ chối, ngay cả khi hai request dùng hai TLS session khác nhau.
+- `X-Timestamp` is whole-second UTC, signed; the verifier accepts `[now - 300s, now + 30s]`, **inclusive at both boundaries**, per server `Clock`.
+- `X-Nonce` is signed and sufficiently random/unique within the client + key scope; the server accepts only previously unrecorded nonces.
+- The nonce store is shared across all verifier nodes, performing an **atomic insert-if-absent** operation with a TTL covering the freshness window and clock margin.
+- Reserve the nonce **only after** the MAC, key state, and freshness are valid. If the store is unavailable, **fail closed** per error semantics.
+- A validly signed but replayed request must be rejected, even when the two requests arrive over different TLS sessions.
 
-Ví dụ logic flow:
+Example logic flow:
 
 ```mermaid
 sequenceDiagram
@@ -582,198 +582,198 @@ sequenceDiagram
     end
 ```
 
-### 10.1. Test thời gian và định dạng
+### 10.1. Testing time and format
 
-Sử dụng `Clock.fixed(...)` để test:
+Use `Clock.fixed(...)` to test:
 
-| Case | Với `now = 03:00:00Z` | Outcome freshness |
+| Case | With `now = 03:00:00Z` | Freshness outcome |
 | --- | --- | --- |
-| `02:54:59Z` | 301 giây trước | EXPIRED |
-| `02:55:00Z` | Đúng biên 300 giây trước | VALID |
-| `03:00:00Z` | Hiện tại | VALID |
-| `03:00:30Z` | Đúng biên 30 giây sau | VALID |
-| `03:00:31Z` | 31 giây tương lai | TOO_FAR_IN_FUTURE |
-| `03:00:00.000Z` | Phần thập phân không thuộc grammar V1 | MALFORMED |
-| `10:00:00+07:00` | Cùng instant nhưng biểu diễn không hợp đồng | MALFORMED |
+| `02:54:59Z` | 301 seconds ago | EXPIRED |
+| `02:55:00Z` | Exact boundary 300 seconds ago | VALID |
+| `03:00:00Z` | Present | VALID |
+| `03:00:30Z` | Exact boundary 30 seconds ahead | VALID |
+| `03:00:31Z` | 31 seconds in the future | TOO_FAR_IN_FUTURE |
+| `03:00:00.000Z` | Fractional seconds outside V1 grammar | MALFORMED |
+| `10:00:00+07:00` | Same instant but non-contract representation | MALFORMED |
 
-Test expired/future phải **ký trên chính giá trị expired/future** để cô lập freshness. Nếu chỉ thay timestamp sau ký, HMAC trở nên sai và không thể khẳng định timestamp policy đã hoạt động.
+Expired/future tests must **sign the expired/future value itself** to isolate freshness. If you merely change the timestamp after signing, the HMAC becomes invalid and cannot confirm that the timestamp policy works.
 
-### 10.2. Concurrent replay qua nhiều node
+### 10.2. Concurrent replay across multiple nodes
 
-Hai request có cùng MAC, timestamp và nonce gửi tuần tự giúp kiểm “seen before”, nhưng **không** kiểm tính nguyên tử khi hai verifier xử lý cùng lúc. Contract test cần một kịch bản gửi đồng thời qua nhiều backend cùng replay store:
+Sending two requests with the same MAC, timestamp, and nonce sequentially verifies "seen before", but does **not** test atomicity when two verifiers process them simultaneously. Contract tests need a concurrent scenario across multiple backends sharing a replay store:
 
-1. Tạo một request đã ký với nonce cố định trong môi trường test.
-2. Phát hai bản sao tới hai node gần đồng thời, đảm bảo đều đi tới điểm verify.
-3. Assert **nhiều nhất một** request được đánh dấu xác thực thành công và có side effect nghiệp vụ.
-4. Inject timeout/redis failover theo kịch bản riêng để chứng minh fail closed.
-5. Đánh giá TTL khi timestamp có thể hơi ở tương lai, không để nonce bị xóa trong khi request vẫn còn hợp lệ.
+1. Construct a signed request with a fixed nonce in the test environment.
+2. Dispatch two copies to two nodes nearly simultaneously, ensuring both reach the verification point.
+3. Assert **at most one** request is marked authenticated and produces business side effects.
+4. Inject timeouts/Redis failover in a dedicated scenario to prove fail-closed behavior.
+5. Evaluate TTL when timestamps can be slightly in the future, ensuring nonces are not evicted while the request is still valid.
 
-Nonce **không phải idempotency key**: hai request có nonce khác nhau và chữ ký hợp lệ vẫn có thể gây hai giao dịch. API có side effect phải thiết kế idempotency nghiệp vụ độc lập.
+A nonce **is not an idempotency key**: two requests with different nonces and valid signatures can still trigger two transactions. APIs with side effects must design independent business idempotency.
 
-## 11. Error semantics: kiểm thử cả status và nguồn lỗi
+## 11. Error semantics: testing both status and failure source
 
-Một signature contract nên quy định phản hồi công khai, nhưng cũng phân loại nguyên nhân nội bộ có thể kiểm thử:
+A signature contract should define public responses while also classifying testable internal causes:
 
-| Nguyên nhân | Authentication / authorization | HTTP gợi ý |
+| Cause | Authentication / authorization | Suggested HTTP |
 | --- | --- | --- |
-| Thiếu/malformed header HMAC, unsupported version, bad tag | Authentication chưa thành công | 401 trong custom HMAC scheme minh họa. |
-| MAC mismatch khi đã có key và tag đúng grammar | Authentication thất bại | 401 Unauthorized. |
-| Timestamp ngoài cửa sổ hoặc nonce replay | Authentication thất bại | 401 Unauthorized. |
-| Unknown/revoked key, key sai client/tenant | Authentication thất bại | 401 Unauthorized. |
-| HMAC hợp lệ nhưng thiếu authority | Authentication đạt, **authorization** thất bại | 403 Forbidden. |
-| Body quá hạn mức | Request limit | 413 Content Too Large. |
-| Replay store không khả dụng | Lỗi hạ tầng chống replay | Fail closed; ví dụ 503 Service Unavailable. |
-| Body JSON sai nhưng MAC đúng | Codec/validation sau authentication | 400 Bad Request theo API. |
+| Missing/malformed HMAC header, unsupported version, bad tag | Authentication did not succeed | 401 in the illustrative custom HMAC scheme. |
+| MAC mismatch when key exists and tag matches grammar | Authentication failed | 401 Unauthorized. |
+| Timestamp outside window or nonce replay | Authentication failed | 401 Unauthorized. |
+| Unknown/revoked key, key from wrong client/tenant | Authentication failed | 401 Unauthorized. |
+| Valid HMAC but missing authority | Authentication succeeded, **authorization** failed | 403 Forbidden. |
+| Body exceeds limit | Request limit | 413 Content Too Large. |
+| Replay store unavailable | Anti-replay infrastructure failure | Fail closed; e.g., 503 Service Unavailable. |
+| Invalid JSON body with valid MAC | Codec/validation after authentication | 400 Bad Request per API. |
 
-Một hệ thống có thể chọn 400 cho một số lỗi định dạng request. Điểm quan trọng là **hợp đồng phải chọn và test nhất quán**, không coi mọi lỗi là signature mismatch. Trả về một thông điệp chung cho lỗi credential thường giúp tránh lộ sự tồn tại của key/client ID, trong khi telemetry nội bộ vẫn phân biệt `MISSING_SIGNATURE`, `SIGNATURE_INVALID`, `TIMESTAMP_EXPIRED`, `NONCE_REPLAY` và `STORE_UNAVAILABLE`.
+A system may choose 400 for certain request-format errors. The key is that **the contract chooses consistently and tests it**, rather than treating every error as a signature mismatch. Returning a generic message for credential errors helps avoid leaking key/client ID existence, while internal telemetry still distinguishes `MISSING_SIGNATURE`, `SIGNATURE_INVALID`, `TIMESTAMP_EXPIRED`, `NONCE_REPLAY`, and `STORE_UNAVAILABLE`.
 
-Nếu trả HTTP `401`, cần tuân HTTP authentication semantics và challenge header `WWW-Authenticate` khi áp dụng; một custom scheme dùng các header `X-*` cần tài liệu hóa rõ cơ chế challenge, không tự tuyên bố một scheme chuẩn chưa được định nghĩa.
+When returning HTTP `401`, adhere to HTTP authentication semantics and include a `WWW-Authenticate` challenge header where applicable; a custom scheme using `X-*` headers must clearly document its challenge mechanism rather than claiming an undefined standard scheme.
 
-## 12. Contract testing qua TLS termination, gateway và proxy
+## 12. Contract testing across TLS termination, gateways, and proxies
 
-Một unit test trên canonicalizer hoặc `MockMvc` không tái hiện tất cả các biến đổi của HTTP stack. HMAC hoạt động trên byte và ý nghĩa routing mà **gateway có thể thay đổi**.
+A unit test on a canonicalizer or `MockMvc` does not reproduce all HTTP stack transformations. HMAC operates on bytes and routing semantics that a **gateway can alter**.
 
-| Gateway/proxy case | Thay đổi quan sát được | Cần assert |
+| Gateway/proxy case | Observable change | Must assert |
 | --- | --- | --- |
-| Strip path prefix | `/public/api` → `/api` | Verify point nhận public target đúng hợp đồng hoặc gateway verify trước rewrite. |
-| Query order/encoding | `a=1&b=2` → `b=2&a=1`; `+` ↔ `%20` | Signature outcome nhất quán với raw target policy, không normalize ngầm. |
-| HTTP/2 → HTTP/1.1 | `:authority` thành `Host` | Canonical public authority nhất quán, không tin giá trị client giả mạo. |
-| TLS termination rồi upstream HTTP/HTTPS | Backend thấy scheme/host nội bộ | Không ký nhầm internal authority/scheme thay cho public contract. |
-| Duplicate signed headers | Proxy gộp/chọn giá trị khác server | Từ chối ambiguity, không cho signing confusion. |
-| Body encoding | Gzip/decompress, JSON format, charset | V1 identity-only hoặc có policy rõ; hash đúng byte body được ký. |
-| Chunked/Content-Length | Transfer framing thay đổi | Không ký framing nếu không có đặc tả riêng; hash entity bytes. |
-| Retry sau upstream timeout | Gửi cùng request đã ký lần hai | Anti-replay/idempotency đúng; không thực hiện side effect lần hai. |
-| Forged `Forwarded`/`X-Original-URI` | Client tự điền metadata gốc | Gateway strip/overwrite; backend chỉ tin proxy đã xác thực. |
-| Direct-backend access | Bypass public gateway | Không bỏ authentication nhờ header do client tự đặt. |
+| Strip path prefix | `/public/api` → `/api` | Verify point receives the contract-defined public target or gateway verifies before rewrite. |
+| Query order/encoding | `a=1&b=2` → `b=2&a=1`; `+` ↔ `%20` | Signature outcome consistent with raw-target policy; no silent normalization. |
+| HTTP/2 → HTTP/1.1 | `:authority` becomes `Host` | Consistent canonical public authority; do not trust forged client values. |
+| TLS termination then upstream HTTP/HTTPS | Backend sees internal scheme/host | Do not mistakenly sign internal authority/scheme instead of public contract. |
+| Duplicate signed headers | Proxy merges/picks different value than server | Reject ambiguity; disallow signing confusion. |
+| Body encoding | Gzip/decompress, JSON format, charset | V1 identity-only or explicit policy; hash exact signed body bytes. |
+| Chunked/Content-Length | Transfer framing changes | Do not sign framing unless specified; hash entity bytes. |
+| Retry after upstream timeout | Same signed request sent twice | Anti-replay/idempotency enforced; no duplicate side effects. |
+| Forged `Forwarded`/`X-Original-URI` | Client injects original metadata | Gateway strips/overwrites; backend trusts only authenticated proxy. |
+| Direct-backend access | Bypass public gateway | Authentication cannot be bypassed via client-supplied headers. |
 
-### 12.1. Cách sắp xếp test suite
+### 12.1. Structuring the test suite
 
-Chia hợp đồng thành ba mức:
+Organize the contract into three levels:
 
-1. **Pure byte/vector tests**: JUnit/reference client, không cần HTTP server; phát hiện format/encoding/canonicalization regression nhanh.
-2. **Spring integration**: `MockMvc` hoặc `WebTestClient` có security chain, credential fixture, body reader và nonce store; phát hiện lỗi filter order, handler bypass, body consumption.
-3. **Real HTTP gateway tests**: gửi qua TLS host, ingress, reverse proxy, multiple backend nodes và replay store; phát hiện path rewrite, forwarded-header confusion, body transform, mTLS/trust boundary.
+1. **Pure byte/vector tests**: JUnit/reference client, no HTTP server needed; catch formatting/encoding/canonicalization regressions quickly.
+2. **Spring integration**: `MockMvc` or `WebTestClient` with security chain, credential fixture, body reader, and nonce store; catch filter ordering, handler bypass, and body consumption bugs.
+3. **Real HTTP gateway tests**: send requests through TLS host, ingress, reverse proxy, multiple backend nodes, and replay store; catch path rewrites, forwarded-header confusion, body transforms, and mTLS/trust boundary bugs.
 
-Khi backend verify sau rewrite, test phải xác định rõ **public target** theo contract được bảo toàn bằng cách nào. Không được lấy giá trị `X-Original-URI` từ client bất kỳ rồi coi là nguồn canonical đáng tin. Một kiến trúc có thể chuyển verify đến gateway để sử dụng request chưa bị rewrite, nhưng backend vẫn phải xác thực danh tính gateway và authority của assertion.
+When the backend verifies after a rewrite, tests must explicitly specify how the **public target** per the contract is preserved. Never take `X-Original-URI` from an arbitrary client as a trusted canonical source. An architecture may move verification to the gateway to operate on the un-rewritten request, yet the backend must still authenticate the gateway's identity and assertion authority.
 
-## 13. Compatibility, versioning và phát hành hợp đồng
+## 13. Compatibility, versioning, and contract releases
 
-Signature contract là một phần **giao thức giữa client và server**. Thay đổi một byte trong canonicalization có thể làm mọi client cũ bị 401, dù JSON API schema không thay đổi.
+A signature contract is part of the **client–server protocol**. Changing a single byte in canonicalization can cause all existing clients to receive 401, even if the JSON API schema has not changed.
 
-### 13.1. Phân loại thay đổi
+### 13.1. Classifying changes
 
-| Thay đổi | Tác động | Hướng phát hành |
+| Change | Impact | Release path |
 | --- | --- | --- |
-| Thêm signed header bắt buộc hoặc đổi thứ tự dòng canonical | MAC của client cũ sẽ khác. | Version mới hoặc kế hoạch migration có kiểm thử song song rõ ràng. |
-| Đổi raw target sang normalized target | Thay đổi input signature, có thể gây bất đồng ở proxy. | Version mới, golden vectors và gateway tests mới. |
-| Đổi format timestamp hoặc nonce grammar | Client cũ có thể bị reject ngay trước MAC. | Cần hợp đồng/version và thời hạn chuyển đổi. |
-| Đổi signature Base64 sang hex | Wire format không tương thích. | Version mới hoặc negotiation được thiết kế rõ. |
-| Rotate shared secret, đổi key ID | Không nhất thiết đổi canonical protocol. | Credential lifecycle, active/verify-only/revoke theo key scope. |
-| Tối ưu code mà **canonical bytes không đổi** | Không đổi contract. | Regression/golden vectors phải tiếp tục PASS. |
-| Tăng/giảm cửa sổ timestamp | Thay đổi security semantics/freshness. | Review threat model, replay TTL, client clock và rollout. |
-| Đổi nơi verify từ backend sang gateway | Trust boundary và source public URI thay đổi. | Integration + security architecture review, staged rollout. |
+| Add required signed header or reorder canonical lines | Existing clients' MACs will differ. | New version or migration plan with explicit parallel testing. |
+| Switch from raw target to normalized target | Changes signature input; risks proxy disagreement. | New version, new golden vectors, and new gateway tests. |
+| Change timestamp format or nonce grammar | Existing clients may be rejected before MAC. | Requires contract/version and transition period. |
+| Change Base64 signature to hex | Incompatible wire format. | New version or explicitly designed negotiation. |
+| Rotate shared secret, change key ID | Does not necessarily change canonical protocol. | Credential lifecycle: active/verify-only/revoke per key scope. |
+| Code optimization where **canonical bytes are unchanged** | No contract change. | Regression/golden vectors must continue to PASS. |
+| Widen/narrow timestamp window | Changes security/freshness semantics. | Review threat model, replay TTL, client clocks, and rollout. |
+| Move verification from backend to gateway | Changes trust boundary and public URI source. | Integration + security architecture review, staged rollout. |
 
-**Không thay đổi signature contract âm thầm** qua một refactor như `URI.normalize()`, `ObjectMapper` config, framework upgrade hoặc “sort query params cho dễ cache”. Những thay đổi có thể phá tương thích hoặc vô tình mở request confusion.
+**Never alter the signature contract silently** via a refactor such as `URI.normalize()`, `ObjectMapper` config changes, framework upgrades, or "sorting query params for easier caching". Such changes can break compatibility or inadvertently open request confusion vulnerabilities.
 
 ### 13.2. Contract CI gate
 
-Một chu trình phát hành mẫu:
+A sample release pipeline:
 
 ```mermaid
 flowchart LR
-    A["Đề xuất thay đổi"] --> B["Cập nhật đặc tả versioned"]
+    A["Proposed change"] --> B["Update versioned spec"]
     B --> C["Independent golden vectors"]
     C --> D["Client SDK contract tests"]
     D --> E["Verifier contract tests"]
     E --> F["Spring full-chain integration"]
     F --> G["TLS gateway tests"]
     G --> H{"Compatibility PASS?"}
-    H -->|Không| I["Block release / revise"]
-    H -->|Có| J["Staged rollout + observability"]
+    H -->|No| I["Block release / revise"]
+    H -->|Yes| J["Staged rollout + observability"]
 ```
 
-Đối với nhiều client, có thể dùng **consumer-driven contract testing**: từng client/SDK chạy test vectors và yêu cầu hành vi mà provider công bố; provider chạy cùng vectors và kết quả lỗi tương ứng. Tuy nhiên việc mỗi client “tự nói tôi ký đúng” không đủ: cần golden bytes/tag được review và kiểm nghiệm bởi implementation độc lập.
+For multiple clients, **consumer-driven contract testing** can be used: each client/SDK runs test vectors and declares expected behavior published by the provider; the provider runs those same vectors and corresponding failure expectations. Still, each client "claiming I sign correctly" is insufficient: reviewed golden bytes/tags verified by an independent implementation are mandatory.
 
-Trong giai đoạn chuyển từ V1 sang V2, server có thể hỗ trợ đồng thời **các phiên bản được allowlist** trong một thời hạn rõ, nhưng mỗi request phải được xử lý bằng **một** contract do phiên bản khai báo hợp lệ chọn. Không thử fallback mọi format cho đến khi một chữ ký tình cờ khớp. Đo mức sử dụng V1/V2 bằng metric có nhãn **version hữu hạn**, không log secret, full signature, nonce hoặc raw body.
+During a V1-to-V2 migration, the server may concurrently support **allowlisted versions** for a defined window, yet each request must be processed using the **single** contract selected by the valid declared version. Never try falling back through all formats until a signature happens to match. Track V1/V2 usage with metrics carrying **bounded version labels**, without logging secrets, full signatures, nonces, or raw bodies.
 
-## 14. Một số failure mode contract testing phải bắt được
+## 14. Failure modes contract testing must catch
 
-### 14.1. Dùng chung một lỗi giữa signer và verifier
+### 14.1. Sharing the same bug between signer and verifier
 
-Ví dụ cả client test và server cùng gọi `CanonicalRequest.toString()` chứa LF cuối ngoài hợp đồng. Test gửi request hợp lệ và server trả 200, nhưng **client bên thứ ba** ký đúng đặc tả không thể tương tác.
+For example, both test client and server call `CanonicalRequest.toString()` containing an off-spec trailing LF. Tests send valid requests and the server returns 200, yet **third-party clients** signing strictly per spec cannot interoperate.
 
-**Khắc phục:** golden vectors có canonical bytes/tag được duyệt độc lập; cross-language implementation; mutation test ở từng trường.
+**Fix:** golden vectors with independently reviewed canonical bytes/tags; cross-language implementations; per-field mutation tests.
 
-### 14.2. “Sửa” signature failure bằng cách bỏ bớt trường ký
+### 14.2. "Fixing" signature failures by dropping signed fields
 
-Gateway rewrite path khiến HMAC sai, team quyết định **bỏ URI khỏi canonical string**. Tỷ lệ 401 có thể giảm, nhưng request có thể bị đổi đích mà HMAC vẫn đúng.
+Gateway path rewrites break HMAC, so the team decides to **remove the URI from the canonical string**. The 401 rate drops, but requests can now be retargeted while keeping a valid HMAC.
 
-**Khắc phục:** sửa trust boundary, vị trí verify hoặc quy tắc canonical URI. Bất kỳ thay đổi signed fields nào cần threat model, version mới và regression tests.
+**Fix:** fix the trust boundary, verification point, or canonical URI rule. Any change to signed fields requires a threat model, new version, and regression tests.
 
-### 14.3. Chỉ test JSON semantic equality
+### 14.3. Testing only JSON semantic equality
 
-Hai client cùng gửi object JSON nhưng serializer khác thứ tự field. Nếu signer tính SHA body trên object đã serialize một kiểu còn client HTTP gửi kiểu khác, tag sẽ lệch.
+Two clients send JSON objects whose serializers output different field orders. If the signer computes the body SHA over an object serialized one way while the HTTP client sends another, the tag mismatches.
 
-**Khắc phục:** ký trên **byte[] payload cuối cùng**; truyền chính byte đó qua HTTP client, sau đó mới deserialize khi authentication thành công.
+**Fix:** sign the **final `byte[]` payload**; transmit those exact bytes via the HTTP client, and deserialize only after authentication succeeds.
 
-### 14.4. Timestamp test thực chất chỉ là signature test
+### 14.4. Timestamp tests that are actually signature tests
 
-Test ký timestamp mới rồi thay thành timestamp cũ **mà giữ MAC cũ**. API trả 401; test kết luận expiration pass, nhưng thực tế verifier có thể không hề kiểm thời gian.
+A test signs a current timestamp and swaps it for an old timestamp **while keeping the old MAC**. The API returns 401; the test concludes expiration works, even though the verifier may not check timestamps at all.
 
-**Khắc phục:** signer ký thật trên timestamp expired; `Clock.fixed` trong verifier; test biên.
+**Fix:** have the signer genuinely sign an expired timestamp; inject `Clock.fixed` in the verifier; test boundaries.
 
-### 14.5. Replay test chỉ tuần tự hoặc store riêng từng node
+### 14.5. Replay tests that are only sequential or use per-node stores
 
-Một test gửi lại nonce tuần tự trên một node được 401, nhưng hai node dùng hai local set có thể **cùng chấp nhận** một signed request.
+A test resends a nonce sequentially against one node and gets 401, yet two nodes using separate local sets can **both accept** the same signed request.
 
-**Khắc phục:** atomic insert-if-absent trên shared store, concurrency test qua nhiều instance và kiểm side effects.
+**Fix:** atomic insert-if-absent on a shared store, multi-instance concurrency tests, and side-effect assertions.
 
-### 14.6. Proxy/header dẫn đến request-target confusion
+### 14.6. Proxy/header handling leading to request-target confusion
 
-Client ký `/public/api/orders`; gateway đổi `/api/orders`; backend dùng `X-Original-URI` do client tự gửi để tái tạo public path. Attacker có thể lợi dụng thông tin không tin cậy để khiến verifier và handler thấy hai đích khác nhau.
+Client signs `/public/api/orders`; gateway rewrites it to `/api/orders`; backend uses a client-supplied `X-Original-URI` to reconstruct the public path. An attacker can exploit untrusted inputs to make verifier and handler observe two different targets.
 
-**Khắc phục:** xác thực nguồn metadata, strip/overwrite ở gateway, ràng buộc routing và ký đúng URI có hiệu lực.
+**Fix:** authenticate metadata sources, strip/overwrite at the gateway, bind routing, and sign the effective URI.
 
-## 15. Checklist nghiệm thu signature contract
+## 15. Signature contract acceptance checklist
 
-- [ ] Hợp đồng nêu rõ tên/phiên bản thuật toán, cách biểu diễn secret, Base64/hex của tag và độ dài tag.
-- [ ] Dữ liệu ký gồm đúng method, public URI/query, authority, header và body digest đã được threat model lựa chọn.
-- [ ] Có grammar cho header đơn/duplicate, OWS/CRLF, URI percent-encoding, query order, empty values, body empty/UTF-8/Content-Encoding.
-- [ ] Canonical byte format quy định chính xác LF/CRLF, thứ tự dòng, lowercase header names và trailing newline.
-- [ ] Client/SDK ký **byte payload sẽ gửi thật**, không ký DTO rồi serialize lại theo cách khác.
-- [ ] Timestamp, nonce, key ID, client ID và protocol version được MAC bảo vệ theo contract.
-- [ ] Credential lookup ràng buộc client/tenant; key revoked bị từ chối; key rotation có thời hạn rõ.
-- [ ] Nonce store shared/atomic/TTL phù hợp cửa sổ timestamp và fail closed khi dependency lỗi.
-- [ ] Authentication failure 401 được tách khỏi authorization failure 403; codec error/body limit và store outage có semantics rõ.
-- [ ] Có golden vectors **độc lập** với canonical bytes, body SHA và HMAC expected đã review; không dùng placeholder trong CI.
-- [ ] Có test body tampering, signed URI/header mutation, malformed/duplicate headers, empty body và Unicode.
-- [ ] Có test expired/future timestamp ký đúng, nonce replay tuần tự và đồng thời, cross-tenant key và key rotation.
-- [ ] Spring MVC/WebFlux integration đi qua security chain thật và assert handler không chạy khi chữ ký sai.
-- [ ] Proxy/gateway integration kiểm TLS termination, path rewrite, query encoding, authority/Forwarded, body transform và direct-backend bypass.
-- [ ] CI ngăn thay đổi canonical contract không được version/review; metric theo version giúp theo dõi migration.
-- [ ] Log/test artifacts không chứa production shared secret, full signature, canonical request nhạy cảm hoặc body thật.
+- [ ] The contract specifies algorithm name/version, secret representation, tag Base64/hex format, and tag length.
+- [ ] Signed data includes the exact method, public URI/query, authority, headers, and body digest selected by the threat model.
+- [ ] Grammars exist for single/duplicate headers, OWS/CRLF, URI percent-encoding, query ordering, empty values, and empty/UTF-8/Content-Encoding bodies.
+- [ ] Canonical byte format specifies exact LF/CRLF, line ordering, lowercase header names, and trailing newline behavior.
+- [ ] Client/SDK signs the **actual payload bytes sent**, rather than signing a DTO and re-serializing differently.
+- [ ] Timestamp, nonce, key ID, client ID, and protocol version are MAC-protected per contract.
+- [ ] Credential lookup binds client/tenant; revoked keys are rejected; key rotation has clear grace periods.
+- [ ] Nonce store is shared/atomic with TTL matching the timestamp window and fails closed on dependency errors.
+- [ ] Authentication failure (401) is separated from authorization failure (403); codec errors/body limits and store outages have clear semantics.
+- [ ] **Independent** golden vectors exist with reviewed canonical bytes, body SHA, and expected HMAC; no placeholders in CI.
+- [ ] Tests cover body tampering, signed URI/header mutations, malformed/duplicate headers, empty bodies, and Unicode.
+- [ ] Tests cover genuinely signed expired/future timestamps, sequential and concurrent nonce replay, cross-tenant keys, and key rotation.
+- [ ] Spring MVC/WebFlux integration tests traverse the real security chain and assert handlers do not run on invalid signatures.
+- [ ] Proxy/gateway integration verifies TLS termination, path rewrites, query encoding, authority/Forwarded headers, body transforms, and direct-backend bypasses.
+- [ ] CI prevents unversioned/unreviewed canonical contract changes; version-labeled metrics track migration.
+- [ ] Logs and test artifacts contain no production shared secrets, full signatures, sensitive canonical requests, or real bodies.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-assessment questions
 
-1. Tại sao hai bên cùng dùng HMAC-SHA256 vẫn có thể cho chữ ký khác nhau?
-2. Contract phải quy định những byte nào trong canonical request ngoài danh sách field cần ký?
-3. Vì sao `/orders?a=1&b=2` và `/orders?b=2&a=1` có thể không tương đương theo V1 raw-target?
-4. Hash của body rỗng có giống hash của `{}` không?
-5. Một JSON có cùng dữ liệu nhưng khác whitespace/order field sẽ ảnh hưởng `body-sha256` thế nào?
-6. Vì sao không nên dùng `Map<String,String>` để canonicalize query có duplicate keys khi hợp đồng là raw-target?
-7. Trong HTTP/2, canonical authority cần tương thích với `:authority` và reverse proxy thế nào?
-8. Trường hợp nào khiến `X-Forwarded-Host` không đáng tin và có thể tạo request confusion?
-9. Nếu test signer và verifier gọi cùng một canonicalizer lỗi, bộ kiểm thử có thể “xanh giả” vì sao?
-10. Golden vector phải chứa những dữ liệu nào để so sánh **cấp byte**?
-11. Test HMAC primitive với message `Hi There` đã đủ kiểm `HMAC-V1` chưa?
-12. Để test timestamp expired, vì sao phải ký lại request trên timestamp cũ?
-13. Hai request cùng nonce tới hai node đồng thời cần được kiểm bằng cách nào?
-14. Vì sao khóa HMAC ở trạng thái `REVOKED` không được xác thực dù MAC tính đúng?
-15. Key rotation và signature contract versioning khác nhau ở đâu?
-16. Chữ ký đúng nhưng principal thiếu authority trả 401 hay 403?
-17. Khi gateway rewrite URI có thành phần được ký, nên thay đổi vị trí verify hay âm thầm bỏ URI khỏi MAC?
-18. Vì sao cần kiểm handler không chạy và database không đổi trong các tamper tests?
-19. Một PR đổi normalized query hoặc thêm LF cuối canonical string cần đi qua những contract test và release gate nào?
-20. Trong quá trình migrate V1 → V2, vì sao verifier không nên thử lần lượt mọi thuật toán/canonicalization cho tới khi một tag khớp?
+1. Why can two parties both using HMAC-SHA256 still produce different signatures?
+2. Which bytes in the canonical request must the contract specify beyond the list of signed fields?
+3. Why may `/orders?a=1&b=2` and `/orders?b=2&a=1` not be equivalent under V1 raw-target?
+4. Is the hash of an empty body the same as the hash of `{}`?
+5. How does JSON with the same data but differing whitespace or field order affect `body-sha256`?
+6. Why should `Map<String,String>` not be used to canonicalize queries with duplicate keys under a raw-target contract?
+7. In HTTP/2, how must canonical authority align with `:authority` and reverse proxies?
+8. Under what circumstances is `X-Forwarded-Host` untrusted and able to cause request confusion?
+9. If test signer and verifier call the same buggy canonicalizer, why can the test suite produce a "false green"?
+10. What data must a golden vector contain for **byte-level** comparison?
+11. Is testing the HMAC primitive with the message `Hi There` sufficient to verify `HMAC-V1`?
+12. To test an expired timestamp, why must the request be re-signed over the old timestamp itself?
+13. How should two requests with the same nonce arriving at two nodes simultaneously be tested?
+14. Why must an HMAC key in the `REVOKED` state fail authentication even when the MAC computes validly?
+15. How do key rotation and signature contract versioning differ?
+16. Does a valid signature where the principal lacks authority return 401 or 403?
+17. When a gateway rewrites a URI containing signed components, should you adjust the verification point or silently drop the URI from the MAC?
+18. Why must tamper tests verify that handlers did not run and the database remained unchanged?
+19. Which contract tests and release gates must a PR pass if it switches to normalized queries or adds a trailing LF to the canonical string?
+20. During a V1 → V2 migration, why should the verifier not try every algorithm/canonicalization sequentially until a tag matches?
 
-**Ghi nhớ:** **Signature contract** là giao kèo **ở cấp byte và hành vi bảo mật** giữa mọi bên tham gia HTTP request HMAC. Nó quy định chính xác canonical request, tag encoding, key/version, timestamp/nonce, nơi verify và error semantics. Test mạnh phải dựa trên **golden vectors độc lập**, negative/mutation tests, full Spring Security integration và HTTP gateway tests; chỉ một request trả 200 từ hai thành phần dùng chung code ký chưa đủ chứng minh tương thích. Giữ nguyên hợp đồng hoặc version hóa thay đổi, chống replay nguyên tử và kiểm quyền riêng là điều kiện để hệ thống vừa tương tác được vừa an toàn.
+**Remember:** A **signature contract** is a **byte-level and security-behavior agreement** between all participants in HTTP request HMAC authentication. It specifies exact canonical requests, tag encoding, key/version rules, timestamps/nonces, verification points, and error semantics. Strong testing relies on **independent golden vectors**, negative/mutation tests, full Spring Security integration, and HTTP gateway tests; a single 200 response from two components sharing signing code is not enough to prove interoperability. Preserving the contract or versioning changes, enforcing atomic anti-replay, and separating authorization ensure the system is both interoperable and secure.

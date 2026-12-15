@@ -1,248 +1,248 @@
-# Patch hệ điều hành: quản lý bản vá OS và chứng minh mức độ khắc phục rủi ro
+# Operating System Patching: Managing OS Patches and Proving Risk Remediation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **patch hệ điều hành** và phân biệt cập nhật **kernel, gói hệ thống, thư viện, dịch vụ OS, driver, firmware, bản vá bảo mật và nâng cấp phiên bản** với các hình thức giảm thiểu tạm thời.
-2. Xác định đúng **population tài sản** phải vá: máy vật lý, máy ảo, hệ điều hành khách, node Kubernetes, container host, máy chủ quản trị, máy trạm, hệ thống offline và các golden images.
-3. Tiếp nhận thông báo bảo mật, ánh xạ bản vá tới **OS version, package/build, component và mức độ phơi nhiễm**, rồi ưu tiên theo rủi ro thay vì chỉ dựa vào điểm CVSS.
-4. Thiết kế quy trình **inventory → advisory intake → applicability → risk decision → staging/test → approval → rollout → reboot/activation → verification → evidence → follow-up**.
-5. Áp dụng cách triển khai khác nhau cho **Linux, Windows và macOS**, đồng thời hiểu giới hạn của package manager, management agents, live patching và các tín hiệu “update installed”.
-6. Phân tích **availability, compatibility, rollback, backup, cluster quorum, workload draining, immutable replacement** và xử lý khẩn cấp khi có khai thác đang diễn ra.
-7. Viết **security requirements có thể kiểm thử**, thiết kế negative/failure-path tests và kiểm chứng hệ thống **thực sự chạy bản đã vá**, không chỉ có lệnh cài đặt thành công.
-8. Xây dựng **assurance evidence**, phân biệt trạng thái PASS/FAIL/UNKNOWN/EXCEPTION, đo coverage có mẫu số đúng, và tổ chức cải tiến patch management liên tục.
+1. Explain **OS patching** and distinguish updates to the **kernel, system packages, libraries, OS services, drivers, firmware, security patches, and version upgrades** from temporary mitigations.
+2. Accurately identify the **asset population** requiring patches: physical servers, VMs, guest OSes, Kubernetes nodes, container hosts, bastion/admin servers, workstations, offline systems, and golden images.
+3. Intake security advisories, map patches to **OS version, package/build, component, and exposure level**, and prioritize by risk rather than solely by CVSS score.
+4. Design a workflow covering **inventory → advisory intake → applicability → risk decision → staging/test → approval → rollout → reboot/activation → verification → evidence → follow-up**.
+5. Apply distinct deployment approaches for **Linux, Windows, and macOS**, while understanding the limits of package managers, management agents, live patching, and "update installed" signals.
+6. Analyze **availability, compatibility, rollback, backup, cluster quorum, workload draining, immutable replacement**, and emergency handling during active exploitation.
+7. Write **testable security requirements**, design negative/failure-path tests, and verify that systems **actually run the patched build**, not just that an install command succeeded.
+8. Build **assurance evidence**, distinguish PASS/FAIL/UNKNOWN/EXCEPTION statuses, measure coverage with a valid denominator, and organize continuous patch management improvement.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là xây dựng cách **đánh giá có bằng chứng** rằng hệ thống đáp ứng những mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls tới kiểm thử, audit và khắc phục findings. Chủ đề **Patch hệ điều hành** thuộc chương **Patch management** đặt câu hỏi: **Với những tài sản có nguy cơ bị khai thác, bằng chứng nào chứng minh bản sửa lỗi thích hợp đã được triển khai, được kích hoạt và vẫn đang vận hành an toàn trong đúng phạm vi?**
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is to establish an **evidence-based evaluation** that a system meets security objectives, from risk analysis, requirements, and security controls to testing, auditing, and finding remediation. The **OS Patching** topic in the **Patch management** chapter asks: **For assets at risk of exploitation, what evidence proves the appropriate fix has been deployed, activated, and continues operating safely within the defined scope?**
 
-> **Nguyên tắc cốt lõi:** “Đã chạy công cụ update” khác với “đã vá và hết phơi nhiễm”. Một máy có thể tải bản vá nhưng chưa khởi động lại, một node có thể khởi động nhưng quay lại image cũ, một thư viện có thể được cập nhật trên đĩa nhưng tiến trình vẫn giữ bản cũ, hoặc một máy ngoài inventory hoàn toàn chưa được xử lý. Assurance cần kiểm tra **applicability, trạng thái thực thi, phiên bản hiệu lực, độ bao phủ, bằng chứng và rủi ro còn lại**.
+> **Core Principle:** "Ran the update tool" differs from "patched and no longer exposed". A machine may have downloaded a patch without rebooting, a node may reboot back into an old image, a library may be updated on disk while processes hold the old version in memory, or an uninventoried machine may be completely untouched. Assurance must verify **applicability, execution state, effective version, coverage, evidence, and residual risk**.
 
-## 1. Patch hệ điều hành là gì và bảo vệ cái gì?
+## 1. What Is OS Patching and What Does It Protect?
 
-**Operating system patching** là việc áp dụng những thay đổi được nhà cung cấp hoặc nguồn phân phối được tổ chức tin cậy phát hành nhằm sửa lỗi bảo mật, lỗi chức năng hoặc ổn định của các thành phần OS; sau đó xác minh thay đổi đã có hiệu lực và không làm vi phạm những yêu cầu vận hành/bảo mật khác.
+**Operating system patching** is the application of changes released by a vendor or an organization-trusted distribution source to fix security vulnerabilities, functional defects, or stability issues in OS components, followed by verifying that the changes are effective and do not violate other operational or security requirements.
 
-Trong bối cảnh security assurance, cần phân biệt:
+In a security assurance context, distinguish:
 
-| Loại thay đổi | Ví dụ | Điểm kiểm chứng |
+| Change Type | Example | Verification Point |
 |---|---|---|
-| **Security patch** | Sửa lỗi leo thang đặc quyền, xử lý gói mạng hoặc service của OS | Advisory, applicability, fixed version, effective state |
-| **Kernel update** | Cập nhật kernel package/build | Kernel đang chạy, trạng thái reboot/livepatch |
-| **Userspace system package** | Cập nhật thư viện crypto, SSH daemon, systemd hoặc runtime OS | Package version và tiến trình/dịch vụ đang dùng thư viện |
-| **Windows cumulative/security update** | Bản cập nhật Windows theo sản phẩm/build/KB | Update applicability, installed build/KB, reboot pending |
-| **macOS system/security update** | Bản cập nhật hệ điều hành, cơ chế bảo vệ tích hợp | OS build/version, policy compliance, restart trạng thái |
-| **Driver update** | Network/storage driver ảnh hưởng kernel | Tính tương thích, driver version có hiệu lực |
+| **Security patch** | Fixing privilege escalation, packet handling, or OS service flaws | Advisory, applicability, fixed version, effective state |
+| **Kernel update** | Updating the kernel package/build | Running kernel, reboot/livepatch status |
+| **Userspace system package** | Updating crypto libraries, SSH daemon, systemd, or OS runtimes | Package version and processes/services using the library |
+| **Windows cumulative/security update** | Windows update by product/build/KB | Update applicability, installed build/KB, pending reboot |
+| **macOS system/security update** | OS updates, built-in protection mechanisms | OS build/version, policy compliance, restart state |
+| **Driver update** | Network/storage drivers affecting the kernel | Compatibility, effective driver version |
 | **Firmware/UEFI/microcode** | BIOS, CPU microcode, platform firmware | Platform vendor policy, effective firmware/microcode version |
-| **Major/minor OS upgrade** | Đổi nhánh hoặc release của hệ điều hành | Support lifecycle, application compatibility, migration |
-| **Configuration mitigation** | Tắt dịch vụ yếu, giới hạn cổng, giảm quyền | Effective config và khả năng giảm rủi ro trong khi chờ patch |
-| **Image replacement** | Tạo VM/container-host image mới rồi thay node | Running instance image/digest, kernel và config thực |
+| **Major/minor OS upgrade** | Changing OS branch or release | Support lifecycle, application compatibility, migration |
+| **Configuration mitigation** | Disabling weak services, restricting ports, reducing privileges | Effective config and risk reduction while awaiting a patch |
+| **Image replacement** | Creating a new VM/container-host image and replacing nodes | Running instance image/digest, kernel, and actual config |
 
-**Không gộp tất cả vào một thao tác “cập nhật hệ thống”.** Một CVE có thể được sửa ở **package backport** với số phiên bản upstream trông “cũ”; hoặc bản vá kernel được cài nhưng kernel hiện chạy vẫn chưa thay. Cần dựa vào **vendor advisory và release metadata** của distribution/OS tương ứng, không chỉ so version string chung.
+**Do not lump everything into a single "system update" action.** A CVE may be fixed in a **package backport** whose upstream version number looks "old"; or a kernel patch may be installed while the currently running kernel has not changed. Rely on **vendor advisories and release metadata** of the respective distribution/OS, not just generic version string comparisons.
 
-### 1.1. Các mục tiêu bảo mật
+### 1.1. Security Objectives
 
-Patch OS có thể giảm:
+OS patching can reduce:
 
-- **Confidentiality risk:** lỗ hổng cho phép đọc bộ nhớ, files hoặc credentials trái phép.
-- **Integrity risk:** leo thang quyền từ user thường tới root/SYSTEM, sửa dữ liệu hoặc policy.
-- **Availability risk:** kernel panic, remote crash hoặc DoS qua network stack.
-- **Isolation risk:** thoát container/VM, phá namespace, hypervisor/guest boundary.
-- **Supply-chain risk:** update lấy từ nguồn không đáng tin, bị thay package, mirror hoặc signing keys.
-- **Assurance gap:** không biết tài sản đang chạy gì, có đúng trạng thái được tuyên bố hay không.
+- **Confidentiality risk:** vulnerabilities allowing unauthorized reading of memory, files, or credentials.
+- **Integrity risk:** privilege escalation from standard user to root/SYSTEM, modifying data or policies.
+- **Availability risk:** kernel panic, remote crash, or DoS via the network stack.
+- **Isolation risk:** container/VM escape, breaking namespaces, hypervisor/guest boundaries.
+- **Supply-chain risk:** updates pulled from untrusted sources, tampered packages, mirrors, or signing keys.
+- **Assurance gap:** not knowing what assets are running or whether they match declared states.
 
-Patch management **không thay thế** hardening, least privilege, firewall, EDR, backup, monitoring và secure architecture. Một hệ điều hành mới vá vẫn có thể có cấu hình quản trị yếu hoặc credentials bị chiếm.
+Patch management **does not replace** hardening, least privilege, firewalls, EDR, backups, monitoring, and secure architecture. A newly patched OS can still suffer from weak administrative configurations or compromised credentials.
 
-### 1.2. OS patch khác application patch
+### 1.2. OS Patching Differs from Application Patching
 
-Đường trách nhiệm thường đan xen:
+Lines of responsibility often intersect:
 
-- Host OS kernel, libc, SSH, system services do **OS/platform team** quản lý.
-- Application libraries nằm trong build artifact hoặc container image có thể do **app team** quản lý.
-- Node OS của managed service có thể do **cloud provider** quản lý một phần.
-- Guest OS trong VM có thể vẫn do **khách hàng** quản lý dù hypervisor do cloud provider vận hành.
-- Embedded/OT devices có quy trình vendor firmware đặc thù.
+- Host OS kernel, libc, SSH, and system services are managed by the **OS/platform team**.
+- Application libraries inside build artifacts or container images may be managed by the **app team**.
+- Node OSes in managed services may be partially managed by the **cloud provider**.
+- Guest OSes inside VMs may still be managed by the **customer** even when the cloud provider operates the hypervisor.
+- Embedded/OT devices follow specialized vendor firmware workflows.
 
-Không được tự suy “cloud đã vá” nghĩa là **guest OS, container host, container base image và ứng dụng** đều đã được cập nhật. Cần có responsibility matrix từng lớp.
+Never assume "the cloud patched it" means **guest OSes, container hosts, container base images, and applications** are all updated. Maintain a layer-by-layer responsibility matrix.
 
-### 1.3. Patch, compensating control và risk acceptance
+### 1.3. Patching, Compensating Controls, and Risk Acceptance
 
-Một bản vá có thể chưa sẵn hoặc chưa an toàn để triển khai tức thì. Khi đó:
+A patch may not yet be available or safe to deploy immediately. In that case:
 
-1. **Mitigation tạm thời:** chặn đường khai thác, tắt chức năng có rủi ro, isolate endpoint, giảm quyền.
-2. **Detection/monitoring:** phát hiện exploitation attempts hoặc dấu hiệu compromise.
-3. **Risk decision:** owner và thời hạn được phê duyệt.
-4. **Remediation plan:** triển khai patch/replacement khi đáp ứng điều kiện.
-5. **Retest:** xác minh bản vá và gỡ mitigation tạm theo quy trình.
+1. **Temporary mitigation:** block exploit paths, disable risky features, isolate endpoints, reduce privileges.
+2. **Detection/monitoring:** detect exploitation attempts or signs of compromise.
+3. **Risk decision:** approved owner and expiry timeframe.
+4. **Remediation plan:** deploy the patch/replacement once conditions are met.
+5. **Retest:** verify the patch and remove temporary mitigations per process.
 
-**Mitigated ≠ patched.** Một exception có compensating controls không được báo cáo như thể package/kernel đã được vá.
+**Mitigated ≠ patched.** An exception with compensating controls must not be reported as though the package/kernel has been patched.
 
-## 2. Những đối tượng nào thuộc phạm vi patch OS?
+## 2. Which Targets Fall Under OS Patching Scope?
 
-### 2.1. Phân nhóm tài sản
+### 2.1. Asset Grouping
 
-| Nhóm tài sản | Điểm dễ bỏ sót | Control owner điển hình |
+| Asset Group | Easily Missed Items | Typical Control Owner |
 |---|---|---|
-| **Physical servers** | Firmware, driver, out-of-band management | Infrastructure/platform |
+| **Physical servers** | Firmware, drivers, out-of-band management | Infrastructure/platform |
 | **Virtual machines** | Guest OS, snapshots, stopped VMs, templates | VM/platform owner |
-| **Cloud VMs** | Auto scaling instances, OS images, orphaned disks | Cloud/platform owner |
+| **Cloud VMs** | Auto-scaling instances, OS images, orphaned disks | Cloud/platform owner |
 | **Kubernetes workers** | Node OS, kernel, container runtime, CNI, rolling replacement | Cluster/node owner |
-| **Containerized workloads** | Base image/userspace là artifact riêng, host kernel dùng chung | App image owner + cluster owner |
-| **Bastions và jump hosts** | Tài sản ít nhưng có đặc quyền cao | Identity/infrastructure owner |
-| **Domain controllers / identity servers** | Reboot, replication và authentication dependencies | Directory/identity owner |
+| **Containerized workloads** | Base image/userspace is a separate artifact; host kernel is shared | App image owner + cluster owner |
+| **Bastions and jump hosts** | Few assets, but high privilege | Identity/infrastructure owner |
+| **Domain controllers / identity servers** | Reboot, replication, and authentication dependencies | Directory/identity owner |
 | **Security infrastructure** | Vulnerability scanners, log collectors, EDR management, KMS connectors | Security operations/platform |
-| **Developer laptops/workstations** | Offline devices, local privilege, device posture | Endpoint/IT owner |
-| **Golden images/templates** | Máy mới tạo lại bị lỗi cũ | Image factory owner |
-| **Offline/isolated nodes** | Không nhận advisory, update agent và telemetry thường xuyên | Asset/business owner |
-| **Vendor/managed devices** | Không có quyền patch trực tiếp | Vendor manager + risk owner |
+| **Developer laptops/workstations** | Offline devices, local privileges, device posture | Endpoint/IT owner |
+| **Golden images/templates** | Newly provisioned machines reintroduce old flaws | Image factory owner |
+| **Offline/isolated nodes** | Do not regularly receive advisories, update agents, or telemetry | Asset/business owner |
+| **Vendor/managed devices** | No direct patching access | Vendor manager + risk owner |
 
-### 2.2. Asset inventory phải trả lời được gì?
+### 2.2. What Must the Asset Inventory Answer?
 
-Mỗi tài sản cần tối thiểu:
+Every asset requires at minimum:
 
-- **Asset ID ổn định**, owner và môi trường: production/staging/dev.
+- **Stable Asset ID**, owner, and environment: production/staging/dev.
 - OS family, edition, release, architecture, build, distribution/channel.
-- Vai trò nghiệp vụ, criticality, dữ liệu, user exposure và network accessibility.
-- Patch/update source, management group, agent health và quyền áp update.
+- Business role, criticality, data sensitivity, user exposure, and network accessibility.
+- Patch/update source, management group, agent health, and update permissions.
 - Baseline/version policy, support/end-of-support state.
-- Kernel/OS build đang chạy, package versions liên quan.
+- Running kernel/OS build and relevant package versions.
 - HA group, cluster, maintenance window, reboot/replacement policy.
-- Image/template lineage và deployment method.
+- Image/template lineage and deployment method.
 - Last scan/inventory check, last verified patch state, evidence reference.
-- Reason của **excluded, unsupported, unreachable hoặc unknown** assets.
+- Reason for **excluded, unsupported, unreachable, or unknown** assets.
 
-**Inventory là mẫu số của coverage.** Nếu không biết tổng số VMs, endpoints, worker nodes và stopped images, không thể kết luận “đã vá 100%”.
+**Inventory is the denominator of coverage.** Without knowing the total count of VMs, endpoints, worker nodes, and stopped images, you cannot conclude "100% patched".
 
-### 2.3. Phân biệt các trạng thái tài sản
+### 2.3. Distinguishing Asset States
 
-| Trạng thái | Ý nghĩa | Có thuộc population không? |
+| State | Meaning | Included in Population? |
 |---|---|---|
-| **Running and managed** | Đang hoạt động, agent/telemetry kết nối | Có |
-| **Running but unmanaged** | Đang chạy, không có update pipeline đủ | Có và là gap |
-| **Stopped but retained** | VM/tài sản có thể được bật lại | Cần policy về patch trước khi chạy |
-| **Ephemeral instance** | Có thể biến mất/tạo lại trong thời gian ngắn | Cần kiểm tra image factory và running fleet |
-| **Template/golden image** | Dùng tạo tài sản mới | Cần quản lý freshness và lifecycle |
-| **Unsupported/EOL OS** | Không còn nhận bảo vệ như mục tiêu yêu cầu | Risk finding/migration; không mặc định N/A |
-| **Isolated/offline** | Không kết nối patch service | Vẫn phải có quy trình, owner và chứng cứ |
-| **Provider-managed** | Một số lớp do vendor chịu trách nhiệm | Cần boundary và provider evidence |
-| **Unknown OS/build** | Không xác định được applicability | Không được coi compliant |
-| **Decommissioned and verified** | Đã ngừng dùng theo bằng chứng đáng tin | Có thể loại khỏi mẫu số sau quyết định |
+| **Running and managed** | Active, agent/telemetry connected | Yes |
+| **Running but unmanaged** | Active, lacking adequate update pipeline | Yes, and is a gap |
+| **Stopped but retained** | VM/asset that can be powered back on | Requires patch-before-run policy |
+| **Ephemeral instance** | Can disappear/recreate within short windows | Check image factory and running fleet |
+| **Template/golden image** | Used to provision new assets | Manage freshness and lifecycle |
+| **Unsupported/EOL OS** | No longer receives protections meeting objectives | Risk finding/migration; not N/A by default |
+| **Isolated/offline** | Not connected to patch services | Still requires process, owner, and evidence |
+| **Provider-managed** | Certain layers owned by vendor | Requires boundaries and provider evidence |
+| **Unknown OS/build** | Applicability cannot be determined | Cannot be considered compliant |
+| **Decommissioned and verified** | Retired based on trustworthy evidence | May be removed from denominator after decision |
 
-### 2.4. Reconcile nhiều nguồn inventory
+### 2.4. Reconciling Multiple Inventory Sources
 
-CMDB, cloud API, hypervisor, Kubernetes control plane, MDM, vulnerability scanner, EDR và patch agents **không tự động có cùng population**.
+CMDB, cloud APIs, hypervisors, Kubernetes control planes, MDM, vulnerability scanners, EDR, and patch agents **do not automatically contain the same population**.
 
-Một quy trình hợp lý:
+A sound process:
 
-1. Thu thập assets từ nguồn hạ tầng/runtime.
-2. So với CMDB, patch agent roster và vulnerability scans.
-3. Tìm assets không có owner, không chạy agent hoặc scan đã quá cũ.
-4. Phân loại host đã xóa, stopped, ephemeral hoặc không truy cập được.
-5. Giao owner làm rõ phần chênh lệch; lưu đối chiếu và thời gian.
+1. Collect assets from infrastructure/runtime sources.
+2. Compare against CMDB, patch agent rosters, and vulnerability scans.
+3. Identify assets lacking owners, missing agents, or with stale scans.
+4. Classify deleted, stopped, ephemeral, or unreachable hosts.
+5. Assign owners to clarify discrepancies; record reconciliations and timestamps.
 
-Với auto scaling và container hosts, cần tính cả **image đã dùng để tạo node**, vì vá từng node nhưng để image cũ sẽ khiến lỗi tái xuất hiện khi scale out.
+For auto-scaling and container hosts, include **the images used to launch nodes**, because patching individual nodes while leaving an old image causes vulnerabilities to reappear on scale-out.
 
-## 3. Từ thông báo lỗ hổng đến xác định patch applicability
+## 3. From Vulnerability Advisory to Determining Patch Applicability
 
-### 3.1. Các nguồn thông tin cần đối chiếu
+### 3.1. Information Sources to Cross-Check
 
-Thông tin thường đến từ:
+Information typically comes from:
 
-- **OS/vendor security advisories** và update catalogs chính thức.
-- Distribution security notices và package changelogs liên quan.
-- Vulnerability scanner/asset detection/EDR findings.
-- CVE database và các thông tin kỹ thuật có căn cứ.
-- Thông tin khai thác trong thực tế, chẳng hạn **CISA Known Exploited Vulnerabilities (KEV)** khi áp dụng.
-- Các tín hiệu ưu tiên như **CVSS, EPSS**, threat intelligence và incident reports.
-- Product/asset inventory, service dependency và network exposure.
+- **OS/vendor security advisories** and official update catalogs.
+- Distribution security notices and relevant package changelogs.
+- Vulnerability scanners/asset detection/EDR findings.
+- CVE databases and substantiated technical details.
+- Real-world exploitation info, such as **CISA Known Exploited Vulnerabilities (KEV)** where applicable.
+- Prioritization signals like **CVSS, EPSS**, threat intelligence, and incident reports.
+- Product/asset inventory, service dependencies, and network exposure.
 
-Lưu ý những danh sách/tín hiệu này **không cùng chức năng**:
+Note that these lists/signals **do not serve the same function**:
 
-| Tín hiệu | Ý nghĩa | Giới hạn |
+| Signal | Meaning | Limitation |
 |---|---|---|
-| **CVE** | ID cho một lỗ hổng được công bố | Chưa nói asset này có bị ảnh hưởng không |
-| **Vendor advisory** | Product versions, affected/fixed builds, mitigations | Phải chọn đúng vendor/product/distribution |
-| **CVSS** | Mức độ nghiêm trọng theo đặc tính scoring | Không tự đo xác suất khai thác ở môi trường này |
-| **EPSS** | Tín hiệu dự đoán xác suất lỗ hổng bị khai thác trong khoảng dự báo của mô hình | Là ước lượng, không phải bằng chứng asset bị exploit |
-| **KEV** | Danh mục những CVE được biết đã bị khai thác ngoài thực tế | Không liệt kê trong KEV không đồng nghĩa an toàn |
-| **Scanner finding** | Công cụ nhận diện dấu hiệu asset chịu ảnh hưởng | Có thể sai, thiếu credential, backport không được nhận |
-| **Asset exposure** | Dịch vụ có thể bị truy cập bởi attacker nào | Cần kiểm tra thực tế network và trust boundaries |
-| **Compensating controls** | Đường tấn công nào tạm bị giảm? | Không đồng nghĩa lỗ hổng đã được vá |
+| **CVE** | Identifier for a published vulnerability | Does not say whether this asset is affected |
+| **Vendor advisory** | Product versions, affected/fixed builds, mitigations | Must select the exact vendor/product/distribution |
+| **CVSS** | Severity per scoring rubric characteristics | Does not measure exploitation probability in this environment |
+| **EPSS** | Predictive signal of likelihood a CVE will be exploited within a model's forecast horizon | Is an estimate, not proof the asset is exploited |
+| **KEV** | Catalog of CVEs known to be exploited in the wild | Absence from KEV does not mean safe |
+| **Scanner finding** | Tool detects indicators an asset is affected | May err, lack credentials, or miss backports |
+| **Asset exposure** | Which attackers can reach the service | Must verify actual network and trust boundaries |
+| **Compensating controls** | Which attack paths are temporarily reduced? | Does not mean the vulnerability is patched |
 
-**Không tự biến “CVSS cao” thành deadline cố định** cho mọi tài sản. Thời hạn xử lý cần tuân theo policy được phê duyệt, tình hình khai thác và business risk.
+**Do not automatically convert "high CVSS" into a fixed deadline** for all assets. Remediation timelines must follow approved policies, exploitation status, and business risk.
 
-### 3.2. Applicability có ít nhất ba lớp
+### 3.2. Applicability Has at Least Three Layers
 
-1. **Vulnerable product/component:** OS/package/driver có thuộc affected range theo vendor không?
-2. **Vulnerable code present and active:** Thành phần bị lỗi có được cài, kích hoạt hoặc có trong runtime không? Với kernel, phải nhìn vào phiên bản đang boot và điều kiện ảnh hưởng.
-3. **Attack path/exposure:** Attacker có khả năng tiếp cận những điều kiện khai thác trong môi trường này không?
+1. **Vulnerable product/component:** is the OS/package/driver within the vendor-defined affected range?
+2. **Vulnerable code present and active:** is the flawed component installed, enabled, or present in runtime? For kernels, inspect the booted version and affected conditions.
+3. **Attack path/exposure:** can an attacker reach the exploit preconditions in this environment?
 
-Chỉ cần hai điều đầu thường đủ để **lập kế hoạch khắc phục lỗ hổng**; điều thứ ba giúp ưu tiên rủi ro, không phải lý do tự động miễn vá. Một service hiện không internet-facing vẫn có thể bị khai thác sau lateral movement hoặc qua nội bộ.
+The first two are usually sufficient to **plan vulnerability remediation**; the third helps prioritize risk, not serve as an automatic waiver from patching. A service not currently Internet-facing can still be exploited after lateral movement or internally.
 
-### 3.3. Distribution backport và version confusion
+### 3.3. Distribution Backports and Version Confusion
 
-Trong Linux doanh nghiệp, vendor có thể **backport bản sửa lỗi** vào package vẫn giữ số upstream version trông cũ. Vì vậy:
+In enterprise Linux, vendors may **backport a fix** into a package while retaining an older-looking upstream version number. Therefore:
 
-- Không so sánh máy móc `upstream-version < fixed-version` rồi kết luận vulnerable.
-- Xác minh package release/build của **distribution và patch channel đúng**.
-- Dùng vendor advisory, package metadata và scanner có hỗ trợ distro backport.
-- Nếu tool báo conflicting result, đánh dấu **needs investigation** và lưu tài liệu mapping.
+- Do not mechanically compare `upstream-version < fixed-version` and conclude vulnerable.
+- Verify the package release/build for the **exact distribution and patch channel**.
+- Use vendor advisories, package metadata, and scanners supporting distro backports.
+- If tools report conflicting results, mark **needs investigation** and document the mapping.
 
-Tương tự, Windows có các cumulative updates/supersedence; không phải lúc nào thiếu một KB cũ cũng có nghĩa máy chưa nhận **bản cumulative mới hơn có chứa fix**. Phải xét **sản phẩm/build/KB applicability và supersedence**.
+Similarly, Windows uses cumulative updates/supersedence; missing an older KB does not always mean a machine lacks **a newer cumulative update containing the fix**. Evaluate **product/build/KB applicability and supersedence**.
 
-### 3.4. Trường hợp không có patch
+### 3.4. When No Patch Exists
 
-Với lỗ hổng chưa có fix:
+For vulnerabilities without a fix yet:
 
-- Lập danh sách assets và attack surfaces cụ thể.
-- Áp mitigations từ nguồn đáng tin khi phù hợp.
-- Giảm exposure, loại bỏ dịch vụ dễ khai thác, theo dõi IOC/detection.
-- Ghi risk owner, review cadence và điều kiện chuyển sang patch ngay khi có.
-- Kiểm tra hiệu quả mitigation bằng config/runtime tests.
+- Inventory specific affected assets and attack surfaces.
+- Apply mitigations from trusted sources when appropriate.
+- Reduce exposure, disable exploitable services, and monitor IOCs/detections.
+- Record risk owner, review cadence, and criteria to switch to patching immediately when available.
+- Verify mitigation effectiveness via config/runtime tests.
 
-Không đặt trạng thái **PATCHED** cho những assets chỉ giảm thiểu tạm thời.
+Do not set status to **PATCHED** for assets with only temporary mitigations.
 
-## 4. Ưu tiên bản vá theo rủi ro
+## 4. Risk-Based Patch Prioritization
 
-### 4.1. Các yếu tố ra quyết định
+### 4.1. Decision Factors
 
-Một triage record nên xét:
+A triage record should evaluate:
 
-- **Exploit evidence:** Đã bị khai thác rộng rãi, khai thác có xác nhận hoặc chỉ mới proof-of-concept?
-- **Exploit preconditions:** Network access, authentication, user interaction, privileges, local/remote?
-- **Asset criticality:** Identity infrastructure, production data, Internet-facing gateway, admin workstation?
-- **Data sensitivity và impact:** Confidentiality, integrity, availability, regulatory exposure?
-- **Reachability/exposure:** Public endpoint, partner-facing, internal privileged network, disconnected device?
-- **Prevalence:** Bao nhiêu máy/hệ thống, có reusable image hoặc shared dependency?
-- **Mitigations:** Có controls đã xác minh đủ giảm attack path không?
-- **Patch availability/reliability:** Vendor fix, compatibility warnings, prerequisites, observed regressions?
-- **Operational impact:** Reboot duration, failover, cluster quorum, maintenance windows, testing complexity?
-- **Compromise suspicion:** Có dấu hiệu exploitation đòi hỏi incident response song song không?
+- **Exploit evidence:** widespread exploitation, confirmed exploitation, or proof-of-concept only?
+- **Exploit preconditions:** network access, authentication, user interaction, privileges, local/remote?
+- **Asset criticality:** identity infrastructure, production data, Internet-facing gateway, admin workstation?
+- **Data sensitivity and impact:** confidentiality, integrity, availability, regulatory exposure?
+- **Reachability/exposure:** public endpoint, partner-facing, internal privileged network, disconnected device?
+- **Prevalence:** how many machines/systems, reusable images, or shared dependencies?
+- **Mitigations:** are verified controls sufficiently reducing the attack path?
+- **Patch availability/reliability:** vendor fix, compatibility warnings, prerequisites, observed regressions?
+- **Operational impact:** reboot duration, failover, cluster quorum, maintenance windows, testing complexity?
+- **Compromise suspicion:** are there signs of exploitation requiring parallel incident response?
 
-### 4.2. Minh họa mô hình ưu tiên
+### 4.2. Illustrative Prioritization Model
 
-| Trường hợp | Tín hiệu | Hướng xử lý thường hợp lý |
+| Case | Signal | Typically Reasonable Handling |
 |---|---|---|
-| Network service có exploit thực tế, exposed ra Internet | Khả năng khai thác và tác động cao | Khẩn cấp: isolate/mitigate, patch/cutover nhanh theo phê duyệt |
-| Kernel local privilege escalation trên bastion dùng nhiều admin | Tác động tới quyền đặc biệt | Ưu tiên cao, kiểm tra reboot và actual kernel |
-| Thư viện yếu trên tài sản offline không có đường khai thác hiện tại | Exposure thấp nhưng vẫn vulnerable | Kế hoạch theo policy, kiểm chứng isolation và reconsider khi exposure đổi |
-| Bản vá có regression trên cluster critical | Availability risk đáng kể | Canary/test/rolling; mitigation và exception có hạn nếu cần |
-| OS hết hỗ trợ, không còn vendor fix | Không có đường vá đáng tin | Migration/isolation và risk decision, không coi compliant |
-| CVE được scanner phát hiện sai do distro backport | Công cụ thiếu release mapping | Verification bằng vendor advisory; ghi false-positive disposition có chứng cứ |
+| Network service with active exploit, Internet-exposed | High exploitability and impact | Urgent: isolate/mitigate, patch/cutover rapidly per approval |
+| Kernel local privilege escalation on multi-admin bastion | Impact on privileged access | High priority; verify reboot and actual kernel |
+| Vulnerable library on offline asset with no current exploit path | Low exposure, still vulnerable | Plan per policy; verify isolation and reconsider if exposure changes |
+| Patch causes regression on critical cluster | Significant availability risk | Canary/test/rolling; mitigation and time-bound exception if needed |
+| End-of-support OS, no vendor fix remaining | No reliable patch path | Migration/isolation and risk decision; do not count compliant |
+| Scanner misflags CVE due to distro backport | Tool lacks release mapping | Verify via vendor advisory; record false-positive disposition with evidence |
 
-### 4.3. Không gắn nhãn “critical” là tự động “cài ngay không kiểm thử”
+### 4.3. Do Not Equate "Critical" with "Install Immediately Without Testing"
 
-Rủi ro khai thác và rủi ro gián đoạn **cùng cần được quản lý**. Trong tình huống emergency:
+Exploitation risk and disruption risk **must both be managed**. In emergencies:
 
-- Rút ngắn hoặc thay phương pháp test nhưng không bỏ **preflight và safe rollout** nếu có thể.
-- Cô lập/phòng ngừa exploitation ngay trong lúc chuẩn bị.
-- Dùng canary hoặc blue/green nếu kiến trúc hỗ trợ.
-- Có rollback/fail-forward decision và monitoring rõ.
-- Chỉ sử dụng exception theo thẩm quyền.
+- Shorten or adapt testing methods, but do not skip **preflight and safe rollout** if feasible.
+- Isolate/prevent exploitation immediately while preparing.
+- Use canary or blue/green if architecture supports it.
+- Define clear rollback/fail-forward decisions and monitoring.
+- Use exceptions only under proper authority.
 
-Không duy trì một server Internet-facing đang bị khai thác chỉ vì chưa đến lịch patch định kỳ; đồng thời cũng không vô tổ chức làm sập toàn bộ cluster bằng reboot hàng loạt.
+Do not leave an actively exploited Internet-facing server exposed just because the scheduled patch window has not arrived; equally, do not chaotically crash an entire cluster via mass simultaneous reboots.
 
-## 5. Vòng đời patch management và trạng thái
+## 5. Patch Management Lifecycle and States
 
-### 5.1. Luồng công việc
+### 5.1. Workflow
 
 ~~~mermaid
 flowchart TD
@@ -267,579 +267,579 @@ flowchart TD
     P --> A
 ~~~
 
-### 5.2. Không nhầm trạng thái “đã cài” với “đã khắc phục”
+### 5.2. Do Not Confuse "Installed" with "Remediated"
 
-| Trạng thái tài sản | Ý nghĩa | Có thể coi verified patched? |
+| Asset State | Meaning | Can Be Considered Verified Patched? |
 |---|---|---|
-| **DISCOVERED** | Đã thấy asset nhưng chưa triage | Không |
-| **NOT_APPLICABLE** | Có căn cứ vendor/asset cho thấy không chịu ảnh hưởng | Không phải patched; loại khỏi mẫu affected có lý do |
-| **AFFECTED_PENDING** | Bị ảnh hưởng, chưa xử lý | Không |
-| **MITIGATED_ONLY** | Có biện pháp tạm, chưa cài/activate fix | Không |
-| **SCHEDULED** | Đã đặt lịch và owner | Không |
-| **DOWNLOAD/INSTALL_STARTED** | Đang tải/cài | Không |
-| **INSTALLED_PENDING_REBOOT** | Bản vá cài nhưng chưa active đầy đủ | Không, trừ claim đặc thù được chứng minh |
-| **REBOOTED_UNVERIFIED** | Có reboot nhưng chưa xác minh phiên bản/health | Không |
-| **VERIFIED_PATCHED** | Fixed state đang hiệu lực, coverage và health đã kiểm tra | Có, trong scope/version/time |
-| **FAILED** | Cài đặt/boot/health/test thất bại | Không |
-| **EXCEPTION_ACTIVE** | Có exception còn hiệu lực và mitigations | Không |
-| **UNREACHABLE/UNKNOWN** | Không đủ telemetry để xác minh | Không |
-| **REPLACED/DECOMMISSIONED** | Asset không còn hoạt động sau cutover có evidence | Xử lý theo inventory policy, không gọi “patched” máy cũ |
+| **DISCOVERED** | Asset seen, not yet triaged | No |
+| **NOT_APPLICABLE** | Vendor/asset basis shows unaffected | Not patched; excluded from affected denominator with reason |
+| **AFFECTED_PENDING** | Affected, unhandled | No |
+| **MITIGATED_ONLY** | Temporary controls in place, fix not installed/activated | No |
+| **SCHEDULED** | Schedule and owner assigned | No |
+| **DOWNLOAD/INSTALL_STARTED** | Downloading/installing | No |
+| **INSTALLED_PENDING_REBOOT** | Patch installed, not yet fully active | No, unless specific proven claim |
+| **REBOOTED_UNVERIFIED** | Rebooted, version/health not yet verified | No |
+| **VERIFIED_PATCHED** | Fixed state active, coverage and health checked | Yes, within scope/version/time |
+| **FAILED** | Installation/boot/health/test failed | No |
+| **EXCEPTION_ACTIVE** | Valid exception active with mitigations | No |
+| **UNREACHABLE/UNKNOWN** | Insufficient telemetry to verify | No |
+| **REPLACED/DECOMMISSIONED** | Old asset inactive post-cutover with evidence | Handle per inventory policy; do not call old machine "patched" |
 
-### 5.3. Quy tắc đóng một finding
+### 5.3. Rules for Closing a Finding
 
-Một finding “OS có lỗ hổng X” có thể được đóng sau khi:
+A finding "OS has vulnerability X" may be closed once:
 
-1. Đúng asset/product/version được xác định.
-2. Fix/mitigation được chấp thuận cho tình huống này.
-3. Fix **đã triển khai và active**, hoặc asset đã được loại bỏ/không còn affected theo bằng chứng phù hợp.
-4. Scanner/vendor evidence và runtime state được đối chiếu; false positive được giải thích.
-5. Không còn regression trái yêu cầu bảo mật/vận hành.
-6. Verification result, reviewer, thời điểm và scope được ghi.
+1. Exact asset/product/version is identified.
+2. Fix/mitigation is approved for the scenario.
+3. Fix is **deployed and active**, or the asset is retired/no longer affected with proper evidence.
+4. Scanner/vendor evidence and runtime state are reconciled; false positives explained.
+5. No regressions violating security/operational requirements remain.
+6. Verification result, reviewer, timestamp, and scope are recorded.
 
-Nếu dùng exception: để **exception tracked** và ghi residual risk, không báo “bản vá PASS”. Nếu finding có nhiều tài sản, không đóng toàn bộ chỉ vì một máy đã được cài.
+If using an exception: keep **exception tracked** and record residual risk; do not report "patch PASS". If a finding spans multiple assets, do not close the entire finding just because one machine was updated.
 
-## 6. Preflight trước khi vá
+## 6. Preflight Before Patching
 
-### 6.1. Điều kiện sẵn sàng
+### 6.1. Readiness Conditions
 
-Trước maintenance window, cần xác nhận:
+Before a maintenance window, confirm:
 
-1. **Asset identity:** Không thao tác nhầm máy, region, tenant, environment hoặc cluster.
-2. **Package/update source:** Update repository, package signature và vendor/channel được phê duyệt.
-3. **Applicability:** Build/OS edition, architecture, prerequisites và dependency được kiểm tra.
-4. **Change approval:** Change ID, scope, owner, approver và emergency route nếu áp dụng.
-5. **Workload impact:** Services, SLO, khả năng failover, database/queue draining, dependencies.
-6. **Capacity:** CPU/RAM/disk cho download/install, backup và swap/boot partition.
-7. **Backup/recovery:** Có bản backup/snapshot phù hợp và **đã biết cách restore**; có người chịu trách nhiệm.
-8. **Rollback/fail-forward:** Có phương án thực sự khả thi cho từng loại update.
-9. **Monitoring:** Health checks, metrics, log pipeline và người trực theo dõi sẵn sàng.
-10. **Credentials:** Automation có least privilege, không ghi mật khẩu/key vào scripts hoặc log.
-11. **Communication:** Thông báo downtime/rủi ro và escalation theo business requirements.
-12. **Security invariants:** Sau patch phải giữ IAM, firewall, encryption, audit, attestation và policy.
+1. **Asset identity:** not operating on the wrong machine, region, tenant, environment, or cluster.
+2. **Package/update source:** update repository, package signatures, and vendor/channel are approved.
+3. **Applicability:** build/OS edition, architecture, prerequisites, and dependencies verified.
+4. **Change approval:** change ID, scope, owner, approver, and emergency route if applicable.
+5. **Workload impact:** services, SLOs, failover capability, database/queue draining, dependencies.
+6. **Capacity:** CPU/RAM/disk for download/install, backups, and swap/boot partitions.
+7. **Backup/recovery:** appropriate backup/snapshot exists and **restore procedure is verified**; responsible person assigned.
+8. **Rollback/fail-forward:** genuinely feasible recovery path per update type.
+9. **Monitoring:** health checks, metrics, log pipelines, and on-call observers ready.
+10. **Credentials:** automation uses least privilege; no passwords/keys logged or hardcoded in scripts.
+11. **Communication:** downtime/risk notifications and escalations per business requirements.
+12. **Security invariants:** IAM, firewalls, encryption, auditing, attestation, and policies must hold post-patch.
 
-### 6.2. Kiểm tra compatibility
+### 6.2. Compatibility Checks
 
-Chính sách kiểm thử nên xét:
+Testing policies should examine:
 
-- Thay kernel có làm ảnh hưởng driver storage/network, eBPF, EDR/observability agents, kernel modules hoặc GPU không?
-- Bản vá crypto library có thay behavior TLS, certificate, cipher policies hoặc FIPS-related constraints không?
-- OS service manager thay có ảnh hưởng startup order, daemon sockets hoặc permissions?
-- Update có thay defaults, config file hoặc quyền truy cập tài nguyên?
-- Database/storage drivers có tương thích kernel/firmware mới?
-- Application dependencies có cần restart dù package manager báo completed?
-- Patch có yêu cầu **multi-step upgrade** hoặc prerequisites trước khi nhận fix?
-- Với Windows, có servicing stack/build prerequisites, edition và servicing channel phù hợp?
+- Will kernel changes affect storage/network drivers, eBPF, EDR/observability agents, kernel modules, or GPUs?
+- Do crypto library patches alter TLS behavior, certificates, cipher policies, or FIPS-related constraints?
+- Do OS service manager updates affect startup order, daemon sockets, or permissions?
+- Do updates overwrite defaults, config files, or resource permissions?
+- Are database/storage drivers compatible with the new kernel/firmware?
+- Do application dependencies require restarts even if the package manager reports completed?
+- Does the patch require a **multi-step upgrade** or prerequisites before receiving the fix?
+- For Windows, are servicing stack/build prerequisites, edition, and servicing channel appropriate?
 
-Một bản vá có thể sửa CVE nhưng làm gãy **bảo đảm bảo mật** nếu audit agent không khởi động, disk encryption không unlock hoặc policy trở về giá trị mặc định.
+A patch can fix a CVE while breaking **security assurance** if the audit agent fails to start, disk encryption fails to unlock, or policies reset to defaults.
 
-### 6.3. Backup không đồng nghĩa rollback hoàn chỉnh
+### 6.3. Backups Do Not Equal Complete Rollback
 
-Một VM snapshot có thể có hạn chế:
+A VM snapshot has limitations:
 
-- Consistency của ứng dụng/database không được bảo đảm chỉ nhờ snapshot.
-- Rollback OS có thể làm không khớp schema, external state hoặc security keys.
-- Snapshot lâu tồn tại chứa secrets/data nhạy cảm hoặc OS version vulnerable.
-- Restore có thể gây duplicate transactions/old permissions.
-- Không phải hệ thống nào cũng cho rollback package/kernel dễ dàng.
+- Application/database consistency is not guaranteed by a snapshot alone.
+- OS rollback may mismatch schemas, external state, or security keys.
+- Long-lived snapshots hold sensitive secrets/data or vulnerable OS versions.
+- Restores can cause duplicate transactions/old permissions.
+- Not every system supports easy package/kernel rollback.
 
-Vì thế cần **recovery plan theo workload**: rollback bản vá khi supported, boot vào kernel trước theo quy trình, restore VM/image, recreate node từ golden image, hoặc **fail-forward**. Mọi phương án phải xem xét **state consistency, security consequences và downtime**.
+Therefore, prepare **workload-specific recovery plans**: roll back the patch where supported, boot into the prior kernel per procedure, restore VM/image, recreate nodes from golden images, or **fail-forward**. Every option must weigh **state consistency, security consequences, and downtime**.
 
-### 6.4. Đặc biệt với cụm HA
+### 6.4. Special Considerations for HA Clusters
 
-Với load-balanced services:
+For load-balanced services:
 
-1. Xác nhận đủ capacity khi rút một node.
-2. Drain traffic và long-running requests đúng policy.
-3. Vá/cập nhật node canary.
-4. Reboot/replace, kiểm tra OS version và service functionality.
-5. Đưa node trở lại pool khi health/security gates PASS.
-6. Tiến hành lần lượt các node còn lại theo budget đã phê duyệt.
+1. Confirm sufficient capacity when removing a node.
+2. Drain traffic and long-running requests per policy.
+3. Patch/update the canary node.
+4. Reboot/replace, verify OS version and service functionality.
+5. Return the node to the pool once health/security gates PASS.
+6. Proceed through remaining nodes within the approved disruption budget.
 
-Với các hệ thống có **quorum** (database cluster, consensus store, domain controllers), việc reboot đồng thời quá nhiều nodes có thể làm mất khả dụng hoặc dữ liệu. Cần biết **quorum threshold và replication lag**, không dùng một kịch bản rolling chung cho mọi topology.
+For systems with **quorum** (database clusters, consensus stores, domain controllers), rebooting too many nodes concurrently can cause unavailability or data loss. Know the **quorum threshold and replication lag**; never apply a single generic rolling script across all topologies.
 
-## 7. Xây các đợt rollout và maintenance policy
+## 7. Designing Rollout Waves and Maintenance Policies
 
-### 7.1. Canary, wave và kiểm soát blast radius
+### 7.1. Canary, Waves, and Blast-Radius Control
 
-Một cách triển khai theo làn:
+A wave-based deployment approach:
 
-| Wave | Mục tiêu | Điều kiện đi tiếp |
+| Wave | Objective | Advancement Criteria |
 |---|---|---|
-| **Lab/test image** | Xác minh bản vá, dependencies và test tự động | Build/install/boot/test PASS |
-| **Canary representative** | Kiểm chứng trên một subset nhỏ đại diện production | Security + functional + telemetry gates |
-| **Noncritical production** | Kiểm tra tương tác fleet và scaling | Không có regression trọng yếu, coverage đối chiếu |
-| **Critical services theo HA group** | Rolling patch có draining/failover | SLO/quorum/health và OS state đạt |
-| **Remote/offline/special assets** | Áp quy trình riêng cho tài sản khó tiếp cận | Approved plan/evidence, không bỏ sót |
-| **Closure/reconciliation** | Đối chiếu tất cả affected assets | Verified state, findings và exceptions |
+| **Lab/test image** | Verify patch, dependencies, and automated tests | Build/install/boot/tests PASS |
+| **Canary representative** | Validate on a small subset representative of production | Security + functional + telemetry gates |
+| **Noncritical production** | Check fleet interactions and scaling | No major regressions, reconciled coverage |
+| **Critical services by HA group** | Rolling patch with draining/failover | SLO/quorum/health and OS state pass |
+| **Remote/offline/special assets** | Apply dedicated workflow for hard-to-reach assets | Approved plan/evidence, nothing missed |
+| **Closure/reconciliation** | Reconcile all affected assets | Verified states, findings, and exceptions |
 
-**Canary “đã cài được” chưa đủ:** Phải kiểm tra reboot/activation, runtime kernel, network, storage, authentication, monitoring, encryption và chức năng nghiệp vụ liên quan.
+**Canary "installed cleanly" is not enough:** check reboot/activation, runtime kernel, network, storage, authentication, monitoring, encryption, and relevant business functions.
 
-### 7.2. Admission gates
+### 7.2. Admission Gates
 
-Chỉ tiếp tục rollout nếu:
+Proceed with rollout only if:
 
-- Bản vá đúng source và target OS/package.
-- Cài đặt không gặp lỗi ảnh hưởng scope.
-- Đã reboot/restart/recreate khi cần.
-- Kernel/build/package **đang hiệu lực** thuộc fixed state theo vendor.
-- Dịch vụ và dependencies quan trọng khỏe; security invariants còn áp dụng.
-- Monitoring không phát hiện regression/incident.
-- Bằng chứng canary đủ để đối chiếu cùng release/config.
+- Patch matches approved source and target OS/package.
+- Installation encountered no scope-affecting errors.
+- Reboot/restart/recreation executed where required.
+- **Effective** kernel/build/package matches vendor fixed state.
+- Critical services and dependencies are healthy; security invariants hold.
+- Monitoring shows no regression/incident.
+- Canary evidence suffices to reconcile against release/config.
 
-Nếu gate FAIL: **dừng wave**, phân tích rollback/fail-forward và ghi finding. Không bỏ qua test chỉ vì dashboard “install success rate” đẹp.
+If a gate FAILS: **halt the wave**, analyze rollback/fail-forward, and log a finding. Do not skip tests just because the "install success rate" dashboard looks green.
 
-### 7.3. Maintenance window không phải lý do bỏ deadline
+### 7.3. Maintenance Windows Are Not an Excuse to Miss Deadlines
 
-Một lịch patch cố định giúp quản trị availability, nhưng:
+A fixed patch schedule helps manage availability, but:
 
-- Lỗ hổng khai thác tích cực có thể cần xử lý ngoài lịch.
-- Asset không thể reboot ngay cần approved mitigation, exception và kế hoạch rõ.
-- Patch có dependency tới reboot có thể phải đặt khoảng thời gian riêng.
-- Tránh “infinite defer” khiến máy luôn nằm trong `pending reboot`.
+- Actively exploited vulnerabilities may require out-of-band handling.
+- Assets unable to reboot immediately need approved mitigations, exceptions, and clear plans.
+- Reboot-dependent patches may require dedicated windows.
+- Avoid "infinite defer" leaving machines perpetually in `pending reboot`.
 
-Định nghĩa **ngày bắt đầu và deadline** theo một mốc rõ: vendor disclosure, vulnerability detection, policy assignment hoặc risk decision? Đảm bảo metrics không bị thao túng bằng cách đổi mốc khi quá hạn.
+Define **start date and deadline** from a clear anchor: vendor disclosure, vulnerability detection, policy assignment, or risk decision? Ensure metrics cannot be gamed by resetting anchors when overdue.
 
-### 7.4. Immutable infrastructure và image factory
+### 7.4. Immutable Infrastructure and Image Factories
 
-Với fleet ephemeral:
+For ephemeral fleets:
 
-1. Build **golden image** từ approved base.
-2. Cài các OS patches cần thiết từ verified source.
-3. Test security/functional/boot và ghi image identifier.
-4. Rollout instances mới từ image đã phê duyệt.
-5. Drain và thay instances chạy image cũ.
-6. Xác minh **runtime fleet** không còn affected image.
-7. Chặn auto scaling quay lại image cũ và cập nhật launch templates/node pools.
+1. Build a **golden image** from an approved base.
+2. Install required OS patches from verified sources.
+3. Run security/functional/boot tests and record the image identifier.
+4. Roll out new instances from the approved image.
+5. Drain and replace instances running old images.
+6. Verify the **runtime fleet** no longer runs affected images.
+7. Prevent auto-scaling from reverting to old images by updating launch templates/node pools.
 
-Điểm quan trọng: **golden image đã vá không chứng minh fleet đã vá** nếu nodes cũ chưa được thay. Ngược lại, vá nodes tại chỗ nhưng image factory chưa cập nhật sẽ khiến rủi ro tái xuất hiện khi scale/recovery.
+Key point: **a patched golden image does not prove the fleet is patched** until old nodes are replaced. Conversely, patching nodes in-place without updating the image factory causes the vulnerability to reappear on scale/recovery.
 
-## 8. Triển khai patch trên Linux
+## 8. Deploying Patches on Linux
 
-### 8.1. Xác định đúng distribution và package manager
+### 8.1. Identify the Exact Distribution and Package Manager
 
-Các hệ sinh thái phổ biến:
+Common ecosystems:
 
-- Debian/Ubuntu thường dùng **APT/dpkg**.
-- Fedora/RHEL-compatible thường dùng **DNF/RPM** (phụ thuộc release; hệ cũ có thể dùng công cụ khác).
-- SUSE family thường dùng **zypper/RPM**.
-- Immutable/image-based systems có thể sử dụng **rpm-ostree, transactional updates, image replacement hoặc vendor mechanism**.
+- Debian/Ubuntu typically use **APT/dpkg**.
+- Fedora/RHEL-compatible systems typically use **DNF/RPM** (release-dependent; older systems may use other tools).
+- SUSE family typically uses **zypper/RPM**.
+- Immutable/image-based systems may use **rpm-ostree, transactional updates, image replacement, or vendor mechanisms**.
 
-Lệnh phải được chọn theo **distribution/release đang chạy và chính sách quản trị**. Không sao chép một lệnh Linux sang tất cả OS.
+Commands must match the **running distribution/release and governance policy**. Never copy one Linux command blindly across all OSes.
 
-### 8.2. Lệnh kiểm tra minh họa
+### 8.2. Illustrative Inspection Commands
 
-**Linux – xác định OS và kernel đang chạy:**
+**Linux – identify running OS and kernel:**
 
 ~~~bash
-# Ví dụ thao tác đọc trên Linux; không tự chạy ngoài quy trình được phép.
+# Read-only inspection examples on Linux; do not run outside authorized workflows.
 cat /etc/os-release
 uname -r
 uname -m
 date -u
 ~~~
 
-**APT-based systems – kiểm tra trước khi thực hiện:**
+**APT-based systems – inspect before acting:**
 
 ~~~bash
-# Chạy trong môi trường có quyền và lịch kiểm soát phù hợp.
+# Run in an environment with appropriate privileges and controlled schedules.
 sudo apt-get update
 apt list --upgradable
 apt-cache policy openssh-server
 
-# Việc áp dụng update cần quyết định rõ scope.
+# Applying updates requires explicit scope decisions.
 # sudo apt-get upgrade
 # sudo apt-get dist-upgrade
 ~~~
 
-`apt-get update` cập nhật metadata, **không cài security patches**. `upgrade` và `dist-upgrade/full-upgrade` có phạm vi/khả năng thay dependencies khác nhau; phải xem danh sách package, package removal và vendor guidance trước khi chạy.
+`apt-get update` refreshes metadata; it **does not install security patches**. `upgrade` and `dist-upgrade/full-upgrade` differ in dependency-changing scope; review package lists, package removals, and vendor guidance before running.
 
-**DNF-based systems – kiểm tra metadata/update:**
+**DNF-based systems – inspect metadata/updates:**
 
 ~~~bash
-# Ví dụ cho distribution có DNF và advisory metadata phù hợp.
+# Example for distributions with DNF and appropriate advisory metadata.
 cat /etc/os-release
 uname -r
 sudo dnf check-update
 sudo dnf updateinfo list security
 
-# Một số distribution hỗ trợ lọc security advisories:
+# Some distributions support filtering security advisories:
 # sudo dnf upgrade --security
 ~~~
 
-`dnf check-update` có thể dùng **mã exit khác zero để báo có update**, nên không được đọc tất cả nonzero như thất bại. `updateinfo` / `--security` phụ thuộc advisory metadata/repository; nếu metadata thiếu, “không có security advisories” không đồng nghĩa OS đã được vá. Phải đối chiếu vendor notices và package state.
+`dnf check-update` may return a **nonzero exit code to indicate updates are available**, so do not treat all nonzero codes as failures. `updateinfo` / `--security` relies on repository advisory metadata; if metadata is missing, "no security advisories" does not mean the OS is patched. Cross-check vendor notices and package states.
 
-**SUSE family – ví dụ discovery:**
+**SUSE family – discovery example:**
 
 ~~~bash
-# Các tùy chọn cụ thể phụ thuộc release và repository setup.
+# Specific options depend on release and repository setup.
 zypper patches
 zypper list-updates
 ~~~
 
-Mục đích những ví dụ trên là **biết công cụ có thể quan sát điều gì**, không phải lệnh triển khai hàng loạt. Automation production cần có runbook, rollback và safety gates riêng.
+These examples show **what tools can observe**, not mass-deployment commands. Production automation requires separate runbooks, rollback, and safety gates.
 
-### 8.3. Kiểm chứng package đã cài
+### 8.3. Verifying Installed Packages
 
-Với package bị ảnh hưởng:
+For affected packages:
 
-- Xác định package name/architecture/repository.
-- Xem **installed full package version/release**.
-- Đối chiếu vendor fixed version/backport advisory.
-- Kiểm tra service/package thực sử dụng component đó.
-- Nếu service dùng thư viện cũ đang giữ trong memory, lên kế hoạch restart phù hợp.
+- Identify package name/architecture/repository.
+- Inspect the **installed full package version/release**.
+- Cross-check vendor fixed version/backport advisories.
+- Check which services/packages actually use that component.
+- If a service holds an old library in memory, schedule an appropriate restart.
 
-Để inspect:
+To inspect:
 
 ~~~bash
-# APT/dpkg-based: kiểm tra gói đã cài.
+# APT/dpkg-based: check installed package.
 dpkg-query -W openssh-server
 
-# RPM-based: thay tên package bằng gói có trong hệ thống.
+# RPM-based: replace package name with one present on the system.
 rpm -q openssh-server
 
-# Kernel đang chạy:
+# Running kernel:
 uname -r
 ~~~
 
-Không áp dụng câu lệnh vô điều kiện nếu package không có mặt. Nếu dùng shell parser/tooling, cần escape values và không lấy untrusted package text làm command.
+Do not apply commands unconditionally if the package is absent. If using shell parsers/tooling, escape values properly and never execute untrusted package text as commands.
 
-### 8.4. Kernel cài mới nhưng chưa boot
+### 8.4. New Kernel Installed but Not Booted
 
-Một trạng thái rất hay gặp:
+A very common state:
 
-1. Package manager cài kernel mới.
-2. Files trên disk đã được cập nhật.
-3. Máy vẫn chạy kernel cũ.
-4. Scanner có thể báo fixed package nhưng kernel vẫn còn attack surface cũ.
+1. Package manager installs the new kernel.
+2. Files on disk are updated.
+3. The machine still runs the old kernel.
+4. Scanners may report a fixed package while the kernel retains the old attack surface.
 
-Assurance phải phân biệt:
+Assurance must distinguish:
 
 - **Installed kernel package**.
 - **Bootloader/default kernel**.
-- **Running kernel** từ `uname -r`.
-- **Reboot/activation status** và livepatch state nếu có.
-- **Security feature health** sau boot: drivers, modules, EDR/audit, encryption, network.
+- **Running kernel** from `uname -r`.
+- **Reboot/activation status** and livepatch state if present.
+- **Security feature health** post-boot: drivers, modules, EDR/audit, encryption, network.
 
-Không coi lệnh reboot trả về thành công là bằng chứng kernel mới đang chạy; cần **kết nối trở lại, kiểm tra thực tế và xác nhận service khỏe**.
+Do not treat a successful reboot command return as proof the new kernel is running; **reconnect, inspect actual state, and confirm service health**.
 
-### 8.5. Userspace library restart
+### 8.5. Userspace Library Restarts
 
-Một process có thể tiếp tục dùng bản thư viện đã load trước khi cập nhật. Cần xác định:
+A process may continue using library code loaded before an update. Determine:
 
-- Dịch vụ nào dùng vulnerable package?
-- Có cần restart services hoặc reboot toàn máy?
-- Có tooling/vendor guidance xác định processes cần restart?
-- Restart có ảnh hưởng sessions, queues hoặc data consistency?
-- Có phiên bản process thực đang dùng thư viện mới chưa?
+- Which services use the vulnerable package?
+- Are service restarts or a full machine reboot required?
+- Is there tooling/vendor guidance identifying processes needing restart?
+- Will restarts impact sessions, queues, or data consistency?
+- Is the running process actually using the new library version?
 
-**Package installed** và **process vulnerable code no longer running** là hai claim khác nhau. Đối với network daemon hoặc crypto library quan trọng, test phải quan sát **process lifecycle/health** sau restart.
+**Package installed** and **vulnerable process code no longer running** are two different claims. For critical network daemons or crypto libraries, testing must observe **process lifecycle/health** post-restart.
 
-### 8.6. Live patching: hữu ích nhưng có giới hạn
+### 8.6. Live Patching: Useful but Limited
 
-Kernel livepatch/hotpatch có thể sửa **một số lỗ hổng kernel khi đang chạy** mà không reboot ngay. Tuy nhiên:
+Kernel livepatching/hotpatching can fix **certain kernel vulnerabilities at runtime** without an immediate reboot. However:
 
-- Không phải mọi CVE/kernel/component đều được livepatch hỗ trợ.
-- Livepatch coverage phụ thuộc vendor, kernel build và subscription/channel.
-- Có điều kiện về activation, conflicts và reboot sau này.
-- Không tự xử lý userspace, firmware, bootloader và mọi driver.
-- Cần kiểm tra **effective livepatch applied và CVE coverage**, không chỉ agent “installed”.
+- Not all CVEs/kernels/components are supported by livepatch.
+- Livepatch coverage depends on vendor, kernel build, and subscription/channel.
+- Activation conditions, conflicts, and eventual reboots still apply.
+- It does not handle userspace, firmware, bootloaders, or all drivers.
+- Verify **effective livepatch applied and CVE coverage**, not just that the agent is "installed".
 
-Nếu policy cho phép livepatch như một fixed state cho một CVE cụ thể, hãy lưu **vendor coverage mapping + active state evidence**. Không áp nhãn “kernel đã được cập nhật hoàn toàn” chỉ vì có livepatch client.
+If policy permits livepatch as a fixed state for a specific CVE, store **vendor coverage mapping + active state evidence**. Never label "kernel fully updated" solely because a livepatch client is present.
 
-## 9. Triển khai patch trên Windows
+## 9. Deploying Patches on Windows
 
-### 9.1. Windows patch workflow
+### 9.1. Windows Patch Workflow
 
-Windows servers/endpoints thường được quản lý qua cơ chế Windows Update, chính sách doanh nghiệp, WSUS hoặc dịch vụ quản lý thiết bị/cloud tùy hạ tầng. Quy trình cần kiểm tra:
+Windows servers/endpoints are typically managed via Windows Update, enterprise policies, WSUS, or device/cloud management services depending on infrastructure. Workflows must verify:
 
-- OS edition, build, servicing channel và supported lifecycle.
-- Update source/policy, approved deployment rings và maintenance windows.
-- Applicable security/cumulative updates và dependencies.
-- Device compliance, disk space, servicing health và agent connectivity.
-- Pending reboot, restart policies và khả năng active fix.
-- Business applications, security agents, services và failover.
+- OS edition, build, servicing channel, and supported lifecycle.
+- Update source/policy, approved deployment rings, and maintenance windows.
+- Applicable security/cumulative updates and prerequisites.
+- Device compliance, disk space, servicing health, and agent connectivity.
+- Pending reboots, restart policies, and fix activation feasibility.
+- Business applications, security agents, services, and failover.
 
-Không phải mọi KB phát hành đều áp cho mọi Windows build. Bản cumulative mới có thể bao gồm sửa lỗi từ bản trước; đánh giá phải dựa vào **vendor applicability/supersedence**.
+Not every released KB applies to every Windows build. Newer cumulative updates may supersede prior fixes; assessments must rely on **vendor applicability/supersedence**.
 
-### 9.2. Kiểm tra thông tin phiên bản – ví dụ đọc
+### 9.2. Inspecting Version Info – Read-Only Examples
 
 ~~~powershell
-# Ví dụ quan sát; không thay quy trình quản lý patch doanh nghiệp.
+# Observational example; does not replace enterprise patch management workflows.
 Get-ComputerInfo |
     Select-Object WindowsProductName, WindowsVersion, OsBuildNumber
 
-# Danh sách một số hotfix được ghi nhận qua giao diện này:
+# List some hotfixes recorded via this interface:
 Get-HotFix | Sort-Object InstalledOn -Descending
 ~~~
 
-**Giới hạn:** `Get-HotFix` có thể không phản ánh đầy đủ tất cả loại update hoặc trạng thái hiệu lực, tùy Windows/release và nguồn thông tin. Để chứng minh một CVE đã được xử lý, cần đối chiếu **Windows build, applicable KB/update history, vendor metadata và pending reboot**, không chỉ “thấy một KB trong danh sách”.
+**Limitation:** `Get-HotFix` may not reflect all update types or effective state depending on Windows release and update source. To prove a CVE is remediated, cross-check **Windows build, applicable KB/update history, vendor metadata, and pending reboot**, not just "saw a KB in a list".
 
-### 9.3. Restart và domain/cluster dependencies
+### 9.3. Restarts and Domain/Cluster Dependencies
 
-Windows Server có thể mang nhiều vai trò nhạy cảm:
+Windows Servers often hold sensitive roles:
 
-- Domain controller/identity services.
-- Certificate services hoặc management server.
-- File server, failover cluster, Hyper-V host.
-- Database node, business critical legacy application.
+- Domain controllers/identity services.
+- Certificate services or management servers.
+- File servers, failover clusters, Hyper-V hosts.
+- Database nodes, business-critical legacy applications.
 
-Runbook phải xét **replication/quorum, service dependencies, authentication availability, backup integrity và reboot sequencing**. Cần kiểm tra sự hồi phục của service sau restart, không chỉ ping được máy.
+Runbooks must account for **replication/quorum, service dependencies, authentication availability, backup integrity, and reboot sequencing**. Verify service recovery after restart, not just ICMP ping reachability.
 
-### 9.4. Endpoint compliance và roaming devices
+### 9.4. Endpoint Compliance and Roaming Devices
 
-Với laptops/remote devices:
+For laptops/remote devices:
 
-- MDM/reporting agents có thể báo **last seen** rất cũ.
-- User có thể trì hoãn reboot, ngủ máy hoặc ở ngoài mạng.
-- Device posture có thể báo “update installed” trước activation.
-- Disk encryption và EDR cần tiếp tục hoạt động sau update.
-- Không nên xóa assets offline khỏi mẫu số chỉ để đạt KPI.
+- MDM/reporting agents may report a very stale **last seen** timestamp.
+- Users may defer reboots, sleep machines, or stay off-network.
+- Device posture may report "update installed" before activation.
+- Disk encryption and EDR must continue functioning post-update.
+- Do not remove offline assets from the denominator just to hit KPIs.
 
-Tách **managed**, **offline/unreachable**, **pending reboot**, **verified patched** và **exception**. Device quay lại mạng cần được đánh giá lại trước khi truy cập tài nguyên nhạy cảm nếu policy yêu cầu.
+Separate **managed**, **offline/unreachable**, **pending reboot**, **verified patched**, and **exception**. Returning devices should be re-evaluated before accessing sensitive resources if required by policy.
 
-## 10. Patch trên macOS và các thiết bị quản trị tập trung
+## 10. Patching macOS and Centrally Managed Devices
 
-### 10.1. Các lớp cần quan sát
+### 10.1. Layers to Observe
 
-Với macOS, cần theo dõi:
+For macOS, track:
 
-- OS version/build và thiết bị/phần cứng tương thích.
-- Update availability và trạng thái cài đặt từ công cụ/MDM.
-- Những bản cập nhật bảo mật ứng với phiên bản đang dùng.
-- Restart/activation hoặc điều kiện user interaction khi hệ điều hành yêu cầu.
+- OS version/build and hardware compatibility.
+- Update availability and installation status from system tools/MDM.
+- Security updates applicable to the running version.
+- Restart/activation or user interaction requirements enforced by the OS.
 - Policy compliance/MDM check-in freshness.
-- Các bảo vệ nền tảng và security agents vẫn hoạt động.
-- Trạng thái support lifecycle và khả năng nâng cấp sang OS release được hỗ trợ.
+- Platform protections and security agents remaining active.
+- Support lifecycle status and upgrade paths to supported OS releases.
 
-**Được MDM quản lý** không chứng minh đã cài mọi patch hoặc không còn vulnerability. MDM command có thể gửi thành công nhưng máy offline, user trì hoãn hoặc update thất bại.
+**MDM-managed** does not prove all patches are installed or vulnerabilities resolved. MDM commands may send successfully while the machine is offline, the user defers, or installation fails.
 
-### 10.2. Ví dụ lệnh quan sát
+### 10.2. Observational Command Examples
 
 ~~~bash
-# macOS: phiên bản và build hiện tại.
+# macOS: current version and build.
 sw_vers
 
-# Liệt kê các bản cập nhật mà công cụ hệ thống nhìn thấy.
+# List updates visible to the system update tool.
 softwareupdate --list
 ~~~
 
-Quy trình cài và bắt buộc cập nhật qua MDM có thể thay đổi theo release/hardware/policy; cần sử dụng hướng dẫn của vendor và xác minh **actual device build** sau cập nhật. Không cố áp cùng một lệnh noninteractive cho mọi thiết bị.
+Installation and enforcement via MDM vary by release/hardware/policy; follow vendor guidance and verify the **actual device build** post-update. Do not force a single noninteractive command across all devices.
 
-### 10.3. Các nhóm khó xử lý
+### 10.3. Hard-to-Handle Groups
 
-- Thiết bị offline trong nhiều tuần.
-- Thiết bị không còn được OS vendor hỗ trợ.
-- Người dùng có quyền trì hoãn reboot.
-- Máy có công cụ developer/security phụ thuộc phiên bản kernel/system extension.
-- Máy có policy requiring cryptographic/bootstrap escrow.
+- Devices offline for weeks.
+- Devices no longer supported by the OS vendor.
+- Users with permission to defer reboots.
+- Machines with developer/security tools tied to kernel/system extension versions.
+- Machines with policies requiring cryptographic/bootstrap escrow.
 
-Mỗi nhóm cần **owner, exception/mitigation, deadline và evidence**. Tránh coi user “đã nhận thông báo cập nhật” là proof of patch.
+Each group needs an **owner, exception/mitigation, deadline, and evidence**. Avoid treating "user received update notification" as proof of patching.
 
-## 11. Cloud, Kubernetes, container và firmware
+## 11. Cloud, Kubernetes, Containers, and Firmware
 
-### 11.1. Shared responsibility của OS
+### 11.1. Shared Responsibility for the OS
 
-Với cloud và managed services, hãy phân biệt:
+For cloud and managed services, distinguish:
 
-| Lớp | Câu hỏi về patch | Evidence gợi ý |
+| Layer | Patching Question | Suggested Evidence |
 |---|---|---|
-| **Physical host / hypervisor** | Provider hay khách hàng sở hữu patch? | Responsibility agreement và provider assurance phù hợp |
-| **Guest OS trong IaaS VM** | Ai update Windows/Linux VM và reboot? | Guest OS scan, running build, patch job |
-| **Managed node OS** | Node image/OS channel nào, ai thay? | Node pool/image version, rollout và runtime fleet |
-| **Container host kernel** | Kernel/node runtime do ai bảo trì? | Host image/kubelet/kernel evidence |
-| **Container base image** | Ai rebuild image ứng dụng khi OS packages thay? | Base digest, image SBOM/scan, deployed digest |
-| **Serverless/PaaS runtime** | Provider xử lý những lớp nào; app dependencies ai xử lý? | Service boundary và vendor/customer evidence |
-| **Appliance/embedded OS** | Vendor phát firmware hay OS bundle nào? | Model/version, advisory và maintenance evidence |
+| **Physical host / hypervisor** | Does provider or customer own patching? | Responsibility agreement and appropriate provider assurance |
+| **Guest OS in IaaS VM** | Who updates the Windows/Linux VM and reboots? | Guest OS scan, running build, patch jobs |
+| **Managed node OS** | Which node image/OS channel is used, and who rotates it? | Node pool/image version, rollout, and runtime fleet |
+| **Container host kernel** | Who maintains the host kernel/node runtime? | Host image/kubelet/kernel evidence |
+| **Container base image** | Who rebuilds app images when OS packages change? | Base digest, image SBOM/scan, deployed digest |
+| **Serverless/PaaS runtime** | Which layers does provider handle vs. app dependencies? | Service boundary and vendor/customer evidence |
+| **Appliance/embedded OS** | Which firmware or OS bundle does the vendor ship? | Model/version, advisory, and maintenance evidence |
 
-**Một container image được cập nhật không vá kernel host**, vì containers chia sẻ host kernel theo mô hình thường gặp. Ngược lại, host đã vá vẫn không làm mới libraries cũ trong image ứng dụng. Cần phân công owner cho cả hai lớp.
+**Updating a container image does not patch the host kernel**, as containers typically share the host kernel. Conversely, patching the host does not refresh old libraries inside application images. Assign owners to both layers.
 
-### 11.2. Kubernetes worker patching
+### 11.2. Kubernetes Worker Patching
 
-Để vá OS ở các node Kubernetes, thiết kế thường dựa trên **node/image replacement hoặc controlled in-place patch**. Những điểm cần xét:
+Patching Kubernetes node OSes typically relies on **node/image replacement or controlled in-place patching**. Considerations:
 
-1. Xác định node pool, OS image, node role, cluster control plane compatibility.
-2. Kiểm tra workload replicas, disruption budgets, node affinity/anti-affinity và capacity.
-3. Tạo node mới từ approved image hoặc cordon/drain node đang chạy theo plan.
-4. Chờ workloads được schedule và readiness/liveness/functional gates ổn định.
-5. Xác minh **runtime kernel/OS image, kubelet và security agents**.
-6. Rút node cũ khỏi fleet; đối chiếu tất cả nodes đang serving workloads.
-7. Cập nhật launch templates/node images để auto scaling không sinh node cũ.
+1. Identify node pool, OS image, node role, and cluster control plane compatibility.
+2. Check workload replicas, disruption budgets, node affinity/anti-affinity, and capacity.
+3. Provision new nodes from approved images or cordon/drain running nodes per plan.
+4. Wait for workloads to reschedule and readiness/liveness/functional gates to stabilize.
+5. Verify **runtime kernel/OS image, kubelet, and security agents**.
+6. Retire old nodes from the fleet; reconcile all nodes serving workloads.
+7. Update launch templates/node images so auto-scaling does not spawn old nodes.
 
-**Lưu ý:** Cordon/drain là thao tác vận hành có thể làm gián đoạn workloads; không gọi lệnh trực tiếp lên cluster khi chưa có authority, dự phòng capacity và rollback plan.
+**Note:** Cordon/drain are operational actions that can disrupt workloads; do not run them directly against a cluster without authority, capacity headroom, and a rollback plan.
 
-### 11.3. Container base image và userspace
+### 11.3. Container Base Image and Userspace
 
-Đây là điểm thường nhầm:
+A frequent source of confusion:
 
-- CVE trong **host kernel** → patch/replace host node.
-- CVE trong **image userspace package** → rebuild và redeploy image ứng dụng từ approved base.
-- CVE trong **application dependency** → application supply-chain/dependency patch, không được giải quyết chỉ bằng host patch.
-- CVE trong **container runtime** → cập nhật runtime theo vendor, kiểm tra tương thích với Kubernetes/OS.
+- CVE in **host kernel** → patch/replace host node.
+- CVE in **image userspace package** → rebuild and redeploy application image from an approved base.
+- CVE in **application dependency** → application supply-chain/dependency patch, not solved by host patching alone.
+- CVE in **container runtime** → update runtime per vendor, checking Kubernetes/OS compatibility.
 
-Tại thời điểm verify, cần kiểm tra **running image digest và node OS/kernel**, không chỉ tag/manifest trong repository. Một golden image hoặc container tag “latest” là nguồn không đủ mạnh nếu deployment vẫn chạy digest cũ.
+At verification time, inspect **running image digest and node OS/kernel**, not just repository tags/manifests. A golden image or `"latest"` tag is weak evidence if deployments still run an old digest.
 
-### 11.4. Cloud snapshots và rollback ảnh hưởng trạng thái
+### 11.4. Cloud Snapshots and State-Impacting Rollbacks
 
-Rollback VM/AMI có thể khôi phục OS nhanh nhưng chứa:
+VM/AMI rollback can restore an OS quickly, but may involve:
 
-- Authentication tokens, certificates và keys đã được rotate.
-- Dữ liệu ứng dụng cũ so với database/queue hiện tại.
-- Policy/agent configuration phiên bản cũ.
-- Security vulnerabilities mà bản vá vừa khắc phục.
+- Rotated authentication tokens, certificates, and keys.
+- Application data out of sync with current databases/queues.
+- Outdated policy/agent configurations.
+- Security vulnerabilities that the patch had just fixed.
 
-Vì vậy trong runbook nên có **post-rollback security verification**: kernel/build, IAM, credentials, audit, network controls, data consistency và threat exposure. Nếu rollback tái mở một CVE đang bị khai thác, cần compensating controls và risk decision tức thời.
+Runbooks should therefore include **post-rollback security verification**: kernel/build, IAM, credentials, audit, network controls, data consistency, and threat exposure. If a rollback reopens an actively exploited CVE, apply immediate compensating controls and a risk decision.
 
-### 11.5. Firmware, microcode và driver
+### 11.5. Firmware, Microcode, and Drivers
 
-Một số lỗi nền tảng không được giải quyết chỉ bằng package manager:
+Some platform flaws are not fixed by the OS package manager alone:
 
-- UEFI/BIOS hoặc quản lý boot.
-- CPU microcode và platform mitigations.
-- Storage controller/network adapter driver/firmware.
+- UEFI/BIOS or boot management.
+- CPU microcode and platform mitigations.
+- Storage controller/network adapter drivers/firmware.
 - BMC/out-of-band management.
 
-Phải chọn **đúng phần cứng, model, revision, vendor procedure**, kiểm tra power/recovery conditions và compatibility. Evidence có thể gồm firmware version sau reboot, effective mitigations, device health và vendor bulletin mapping. Không flash firmware đại trà như chạy một lệnh OS patch chung.
+Select the **exact hardware, model, revision, and vendor procedure**, verifying power/recovery conditions and compatibility. Evidence can include post-reboot firmware version, effective mitigations, device health, and vendor bulletin mapping. Never flash firmware en masse like a generic OS patch command.
 
-### 11.6. Unsupported/EOL systems
+### 11.6. Unsupported/EOL Systems
 
-Nếu OS không còn được hỗ trợ bởi vendor hoặc không có kênh phát fix phù hợp:
+If an OS is no longer supported by the vendor or lacks an approved fix channel:
 
-1. Ghi rõ lifecycle state và assets.
-2. Đánh giá các CVE/risk, dữ liệu và exposure.
-3. Phân tích nâng cấp/migration hoặc thay thế tài sản.
-4. Cô lập/giảm quyền/giới hạn traffic trong thời gian chuyển tiếp.
-5. Theo dõi risk owner, deadline và exception có hạn.
-6. Xác minh sau migration không có asset cũ quay lại hoạt động.
+1. Record lifecycle state and affected assets.
+2. Assess CVEs/risks, data sensitivity, and exposure.
+3. Analyze upgrade/migration or asset replacement.
+4. Isolate/reduce privileges/restrict traffic during transition.
+5. Track risk owner, deadline, and time-bound exception.
+6. Verify post-migration that old assets do not return to service.
 
-Đánh dấu `NOT_APPLICABLE` vì “không còn patch” là sai: đây có thể là **rủi ro lớn hơn**, không phải được miễn kiểm soát.
+Marking `NOT_APPLICABLE` because "no patch exists" is wrong: this may be a **higher risk**, not an exemption from control.
 
-## 12. Xử lý khẩn cấp khi có khai thác hoặc zero-day
+## 12. Emergency Handling for Active Exploitation or Zero-Days
 
-### 12.1. Từ thông tin khai thác tới hành động
+### 12.1. From Exploitation Intel to Action
 
-Khi nhận cảnh báo một lỗi OS có khả năng bị khai thác:
+When alerted to a potentially exploited OS flaw:
 
-1. Xác thực advisory/threat signal và phạm vi ảnh hưởng.
-2. Tìm assets đúng OS, package, build và exposure.
-3. Kiểm tra dấu hiệu compromise hiện có, nếu có phải phối hợp incident response.
-4. Quyết định **containment** ngay: lọc network, disable feature, giới hạn service, isolate host nếu phù hợp.
-5. Xác định vendor patch, hotfix hoặc mitigations.
-6. Điều phối emergency maintenance, test tối thiểu nhưng có mục tiêu và staged deployment.
-7. Xác minh runtime patch + security/functional health, cùng detection hậu kiểm.
-8. Rà soát rủi ro còn lại, assets unreachable, lessons learned và update baseline.
+1. Validate the advisory/threat signal and affected scope.
+2. Locate assets by exact OS, package, build, and exposure.
+3. Check for signs of existing compromise; if found, coordinate incident response.
+4. Execute immediate **containment**: network filtering, feature disable, service restriction, host isolation if appropriate.
+5. Identify vendor patch, hotfix, or mitigations.
+6. Coordinate emergency maintenance, targeted minimal testing, and staged deployment.
+7. Verify runtime patch + security/functional health, plus post-check detections.
+8. Review residual risks, unreachable assets, lessons learned, and baseline updates.
 
-**Patching không tự làm sạch host đã bị compromise.** Nếu attacker đã lấy credentials hoặc cài persistence, cần điều tra, containment, credential rotation và recovery đáng tin song song.
+**Patching does not clean an already compromised host.** If an attacker stole credentials or established persistence, parallel investigation, containment, credential rotation, and trusted recovery are required.
 
-### 12.2. Khi không có bản vá
+### 12.2. When No Patch Exists
 
-Một **zero-day mitigation record** cần:
+A **zero-day mitigation record** requires:
 
-| Trường | Ví dụ nội dung |
+| Field | Example Content |
 |---|---|
-| Affected assets | Server IDs, OS builds, exposure và business owners |
+| Affected assets | Server IDs, OS builds, exposure, and business owners |
 | Threat condition | Public exploit signal, required preconditions |
-| Temporary controls | Tắt vulnerable feature, ACL/WAF, isolation, reduce privilege |
-| Verified efficacy | Network/access negative tests và runtime config |
-| Detection | SIEM/EDR rules, logs và owner theo dõi |
-| Business tradeoff | Features bị giảm, availability impact |
+| Temporary controls | Disable vulnerable feature, ACL/WAF, isolation, privilege reduction |
+| Verified efficacy | Network/access negative tests and runtime config |
+| Detection | SIEM/EDR rules, logs, and monitoring owner |
+| Business tradeoff | Reduced features, availability impact |
 | Exception | Risk owner, approval, duration, review cadence |
-| Final remediation | Vendor fix/replacement và test plan |
+| Final remediation | Vendor fix/replacement and test plan |
 | Closure | Runtime fixed state + post-mitigation review |
 
-Một mitigation “đã viết trong ticket” không đủ: phải chứng minh rule đã **có hiệu lực trên affected attack path**.
+A mitigation "written in a ticket" is insufficient: prove the rule is **effective on the affected attack path**.
 
-### 12.3. Emergency change phải được quản trị
+### 12.3. Emergency Changes Must Still Be Governed
 
-Trong emergency, có thể rút ngắn approval process theo quy định, nhưng vẫn cần:
+In emergencies, approval steps may be streamlined per policy, but still require:
 
-- Identity và authority rõ.
-- Scope assets và patch source xác minh.
-- Impact/rollback plan phù hợp.
-- Timed communication và change ID.
-- Audit của lệnh/automation thực hiện.
-- Post-change review và retest.
+- Clear identity and authority.
+- Verified asset scope and patch source.
+- Appropriate impact/rollback plan.
+- Timed communication and change ID.
+- Audit trail of commands/automation executed.
+- Post-change review and retesting.
 
-Không mặc định “khẩn cấp” cho phép dùng bản vá từ link không chính thức, tắt signature verification hoặc cho tool toàn quyền mà không có kiểm soát.
+Never let "emergency" justify using patches from unofficial links, disabling signature verification, or granting unrestricted automation privileges without controls.
 
-### 12.4. Tài sản không thể vá ngay
+### 12.4. Assets That Cannot Be Patched Immediately
 
-Nếu cần giữ dịch vụ thiết yếu:
+If an essential service must stay running:
 
-- Tách service khỏi Internet hoặc giới hạn những inbound/outbound paths cụ thể.
-- Hạn chế quyền tài khoản/service, giảm local attack surface.
-- Sử dụng detection và access review chặt hơn.
-- Ưu tiên thay node ở maintenance window ngắn được chấp thuận.
-- Theo dõi exposure và điều kiện tăng mức khẩn cấp.
+- Remove from the Internet or restrict specific inbound/outbound paths.
+- Restrict account/service privileges, reducing local attack surface.
+- Tighten detection and access reviews.
+- Prioritize node replacement in an approved short maintenance window.
+- Monitor exposure and escalation triggers.
 
-**Một compensating control chỉ giải quyết threat path được kiểm chứng.** Ví dụ WAF không thể bảo vệ một lỗi kernel local privilege escalation nếu attacker đã có foothold nội bộ.
+**A compensating control only addresses the verified threat path.** For instance, a WAF cannot protect against a kernel local privilege escalation flaw if an attacker already has an internal foothold.
 
-## 13. Rollback, fail-forward và khôi phục sau patch lỗi
+## 13. Rollback, Fail-Forward, and Recovery After a Faulty Patch
 
-### 13.1. Phân loại lỗi hậu vá
+### 13.1. Classifying Post-Patch Failures
 
-| Lỗi | Ví dụ | Phản ứng |
+| Failure | Example | Response |
 |---|---|---|
-| **Install failure** | Hết disk, package conflict, corrupt update metadata | Dừng, sửa prerequisite và retry có kiểm soát |
-| **Boot failure** | Kernel/driver không boot | Out-of-band access, boot recovery, restore/fail-forward |
-| **Service regression** | App không tương thích TLS/lib mới | Cô lập canary, triage dependency, quyết định rollback |
-| **Security regression** | Audit/EDR/firewall không hoạt động | Không đánh dấu healthy, restore security control |
-| **Data integrity risk** | Restart giữa transaction, stale state | Quiesce/restore/consistency checks |
-| **Cluster availability risk** | Reboot đồng thời mất quorum | Dừng wave, phục hồi membership và review orchestration |
-| **Rollback re-exposes CVE** | Trở về kernel vulnerable | Mitigation/exception và patch plan mới |
+| **Install failure** | Out of disk space, package conflict, corrupt metadata | Stop, fix prerequisites, and retry under control |
+| **Boot failure** | Kernel/driver fails to boot | Out-of-band access, boot recovery, restore/fail-forward |
+| **Service regression** | App incompatible with new TLS/library | Isolate canary, triage dependency, decide rollback |
+| **Security regression** | Audit/EDR/firewall stops working | Do not mark healthy; restore security control |
+| **Data integrity risk** | Restart mid-transaction, stale state | Quiesce/restore/consistency checks |
+| **Cluster availability risk** | Simultaneous reboots lose quorum | Halt wave, restore membership, review orchestration |
+| **Rollback re-exposes CVE** | Reverting to vulnerable kernel | Mitigation/exception and new patch plan |
 
-### 13.2. Rollback không phải luôn tốt hơn fail-forward
+### 13.2. Rollback Is Not Always Better Than Fail-Forward
 
-Quyết định phụ thuộc:
+Decisions depend on:
 
-- Vendor có hỗ trợ uninstall/revert bản vá không?
-- Có kernel trước và có bootloader recovery an toàn không?
-- Có image/VM snapshot **app-consistent** và phù hợp business continuity?
-- Các thay đổi dữ liệu/config sau patch có tương thích version cũ?
-- Rủi ro phục hồi bản vulnerable state có chấp nhận được không?
-- Có alternate fix/revised image nhanh hơn không?
+- Does the vendor support uninstalling/reverting the patch?
+- Is the prior kernel present with safe bootloader recovery?
+- Is there an **app-consistent** image/VM snapshot suitable for business continuity?
+- Are post-patch data/config changes compatible with the older version?
+- Is restoring the vulnerable state an acceptable risk?
+- Is an alternate fix/revised image faster?
 
-Một **rollback decision record** phải nêu risk tradeoff và post-action checks. Nếu phải quay lại bản vulnerable, không báo hệ thống đã khắc phục CVE.
+A **rollback decision record** must document the risk tradeoff and post-action checks. If reverting to a vulnerable build, do not report the system as CVE-remediated.
 
-### 13.3. Tiêu chí kiểm chứng sau rollback
+### 13.3. Post-Rollback Verification Criteria
 
-- OS/kernel/build đúng target recovery plan.
-- Service health, replication, dữ liệu và user workflows hoạt động.
-- Firewall/IAM/EDR/audit/encryption còn đúng baseline.
-- Credentials/tokens không bị hồi sinh sai trạng thái.
-- Vulnerability posture được đánh giá lại.
-- Compensating controls và exception được bật khi cần.
-- Owner quyết định thời điểm thử patch lại và test plan cập nhật.
+- OS/kernel/build matches target recovery plan.
+- Service health, replication, data, and user workflows operate properly.
+- Firewall/IAM/EDR/audit/encryption match baseline.
+- Credentials/tokens are not resurrected in an invalid state.
+- Vulnerability posture is reassessed.
+- Compensating controls and exceptions are activated where needed.
+- Owner sets timeline for retry and updated test plan.
 
-### 13.4. Tránh retry vô hạn
+### 13.4. Avoid Infinite Retries
 
-Nếu install bị lỗi, automation không nên:
+If installation fails, automation must not:
 
-- Reboot liên tục làm gián đoạn sản xuất.
-- Cài cùng package nhiều lần không phân tích dependencies.
-- Trả trạng thái SUCCESS chỉ vì command được gọi.
-- Bỏ qua disk/boot health sau update.
-- Tự động rollback làm hồi sinh rủi ro mà không báo.
+- Reboot repeatedly, disrupting production.
+- Reinstall the same package endlessly without dependency analysis.
+- Return SUCCESS merely because a command was invoked.
+- Ignore disk/boot health post-update.
+- Auto-rollback and resurrect risk silently without alerting.
 
-Thiết kế retries có **giới hạn, backoff, trạng thái FAILED/BLOCKED, escalation và idempotency** khi workflow hỗ trợ.
+Design retries with **limits, backoff, FAILED/BLOCKED states, escalation, and idempotency** where supported.
 
-## 14. Security invariants phải giữ qua reboot và failover
+## 14. Security Invariants That Must Survive Reboots and Failovers
 
-### 14.1. Bản vá đã chạy nhưng bảo mật sau đó có thể giảm
+### 14.1. A Patch Can Run While Security Degrades
 
-Review sau update cần đảm bảo:
+Post-update reviews must verify:
 
-- **Identity:** AuthN/authorization và service principals hoạt động đúng.
-- **Network:** Firewall, host policies, service bindings và exposure không bị mở rộng.
-- **Data protection:** Disk encryption, KMS access, certificates và secrets vẫn hoạt động.
-- **Logging:** Audit logs/EDR/monitoring agents khởi động và gửi event.
-- **Kernel/security:** SELinux/AppArmor policies, secure boot/TPM hoặc security modules nếu được dùng.
-- **Availability:** HA/quorum, service readiness và backup schedules ổn.
-- **Integrity:** Không mất state hoặc tạo duplicate business events khi restart.
-- **Configuration:** OS hardening baseline chưa drift sau package upgrade.
+- **Identity:** AuthN/authorization and service principals function properly.
+- **Network:** Firewalls, host policies, service bindings, and exposure have not widened.
+- **Data protection:** Disk encryption, KMS access, certificates, and secrets remain functional.
+- **Logging:** Audit logs/EDR/monitoring agents start and ship events.
+- **Kernel/security:** SELinux/AppArmor policies, secure boot/TPM, or security modules if used.
+- **Availability:** HA/quorum, service readiness, and backup schedules remain intact.
+- **Integrity:** No lost state or duplicate business events on restart.
+- **Configuration:** OS hardening baseline has not drifted after package upgrades.
 
-Một host `uname -r` đúng nhưng firewall bị reset hoặc audit bị tắt **không thể được đánh dấu đầy đủ về bảo đảm kiểm soát** nếu các điều kiện đó thuộc acceptance criteria.
+A host with the right `uname -r` whose firewall reset or audit stopped **cannot be marked fully control-assured** when those conditions are part of acceptance criteria.
 
-### 14.2. Mẫu post-patch verification
+### 14.2. Post-Patch Verification Template
 
 ~~~text
 Asset identity         : Verified against inventory / change scope
@@ -857,56 +857,56 @@ Residual exceptions    : Reviewed; not counted as patched
 Change evidence        : IDs, time, operator/job, approval, reviewer
 ~~~
 
-Đây là **checklist kết quả** chứ không phải một bản test đã thực thi. Với asset headless hoặc provider-managed, các cách lấy evidence có thể khác nhưng phải chứng minh được claim trong phạm vi đã giao.
+This is an **outcome checklist**, not an executed test log. For headless or provider-managed assets, evidence collection methods may differ, but must still prove the claim within the assigned scope.
 
-## 15. Viết security requirements và hồ sơ patch có cấu trúc
+## 15. Writing Testable Security Requirements and Structured Patch Records
 
-### 15.1. Các requirements có thể kiểm thử
+### 15.1. Testable Requirements
 
-| Requirement ID | Security property | Acceptance focus |
+| Requirement ID | Security Property | Acceptance Focus |
 |---|---|---|
-| **OS-PATCH-01** | Tài sản thuộc phạm vi phải được nhận diện và phân công owner | Cloud/CMDB/agent reconciliation, unowned assets |
-| **OS-PATCH-02** | Advisory áp dụng phải được triage theo vendor OS/build và mức độ rủi ro | Fixed-version mapping và ưu tiên có căn cứ |
-| **OS-PATCH-03** | Bản cập nhật phải đến từ source/channel được phê duyệt và xác minh integrity | Repo/package signing/config/integrity controls |
-| **OS-PATCH-04** | High-risk affected assets phải được khắc phục/giảm thiểu theo deadline do policy xác định | Effective patch/mitigation, risk decisions |
-| **OS-PATCH-05** | Patch phải qua preflight và staged rollout phù hợp criticality | Canary, rollback, approval và quality gates |
-| **OS-PATCH-06** | Fix được cài phải được kích hoạt theo yêu cầu vendor | Running kernel/build, reboot/service restart |
-| **OS-PATCH-07** | Security controls và business health phải đạt sau patch | Audit/EDR/IAM/KMS, service smoke tests |
-| **OS-PATCH-08** | Golden image và runtime fleet phải đồng bộ trạng thái patch | Image version + running instance population |
-| **OS-PATCH-09** | Exception hoặc unsupported OS phải có owner, scope, expiry và remediation | No exception counted as verified patched |
-| **OS-PATCH-10** | Failures/unknown/pending reboot phải tạo findings hoặc escalation | Negative/fault tests + evidence |
-| **OS-PATCH-11** | Kết quả patch phải truy vết tới asset, advisory, effective state và verification | Protected audit và test artifacts |
-| **OS-PATCH-12** | Thay asset/image/OS build hoặc có advisory mới phải kích hoạt reassessment | Drift and change-triggered tests |
+| **OS-PATCH-01** | In-scope assets must be identified and assigned owners | Cloud/CMDB/agent reconciliation, unowned assets |
+| **OS-PATCH-02** | Applicable advisories must be triaged by vendor OS/build and risk | Fixed-version mapping and substantiated priority |
+| **OS-PATCH-03** | Updates must originate from approved sources/channels with verified integrity | Repo/package signing/config/integrity controls |
+| **OS-PATCH-04** | High-risk affected assets must be remediated/mitigated by policy deadlines | Effective patch/mitigation, risk decisions |
+| **OS-PATCH-05** | Patches must pass preflight and staged rollout matching criticality | Canary, rollback, approval, and quality gates |
+| **OS-PATCH-06** | Installed fixes must be activated per vendor requirements | Running kernel/build, reboot/service restart |
+| **OS-PATCH-07** | Security controls and business health must pass post-patch | Audit/EDR/IAM/KMS, service smoke tests |
+| **OS-PATCH-08** | Golden images and runtime fleet must stay patch-synchronized | Image versions + running instance population |
+| **OS-PATCH-09** | Exceptions or unsupported OSes must have owner, scope, expiry, and remediation | No exception counted as verified patched |
+| **OS-PATCH-10** | Failures/unknown/pending reboots must generate findings or escalation | Negative/fault tests + evidence |
+| **OS-PATCH-11** | Patch results must trace to asset, advisory, effective state, and verification | Protected audit and test artifacts |
+| **OS-PATCH-12** | Asset/image/OS build changes or new advisories must trigger reassessment | Drift and change-triggered tests |
 
-### 15.2. Ví dụ requirement chi tiết: kernel update
+### 15.2. Detailed Requirement Example: Kernel Update
 
-> **OS-PATCH-06 — Kích hoạt bản vá kernel:** Với các Linux hosts nằm trong population chịu ảnh hưởng của advisory đã được tổ chức phê duyệt, sau khi cài fix, hệ thống quản lý patch phải xác minh **kernel đang chạy** hoặc **effective vendor-supported livepatch coverage** đã xử lý đúng lỗ hổng, trong thời gian và điều kiện do patch policy quy định; host còn chạy kernel vulnerable hoặc không có evidence phải giữ trạng thái pending/unknown, không được ghi verified patched.
-
-**Acceptance criteria:**
-
-1. Host có kernel mới cài nhưng chưa reboot → không được PASS theo đường reboot.
-2. Sau reboot, `uname -r`/kernel build trùng fixed state phù hợp distribution → có thể tiếp tục kiểm tra health.
-3. Host restart nhưng boot vào kernel cũ → FAIL/PENDING, không đóng finding.
-4. Livepatch chỉ được chấp nhận khi vendor xác nhận fix coverage cho kernel/CVE đó và trạng thái active được chứng minh.
-5. EDR/audit/network và service health phải đạt acceptance gate sau activation.
-6. Host offline hoặc scanner không truy được → UNKNOWN, không suy thành patched.
-7. Bằng chứng gồm asset ID, OS/kernel, advisory/version mapping, reboot/livepatch logs, runtime measurement, health results, owner và reviewer.
-
-### 15.3. Ví dụ requirement: cluster rolling patch
-
-> **OS-PATCH-HA-01:** Với cluster sản xuất có yêu cầu high availability, hoạt động cập nhật OS phải được triển khai theo kế hoạch có giới hạn disruption/quorum đã phê duyệt; từng node chỉ được đưa trở lại phục vụ khi OS fix đã active và các health/security checks đạt; rollout phải dừng khi gate thất bại hoặc cluster không còn điều kiện quorum/capacity.
+> **OS-PATCH-06 — Kernel Patch Activation:** For Linux hosts within the affected population of an organization-approved advisory, after installing the fix, the patch management system must verify that the **running kernel** or **effective vendor-supported livepatch coverage** addresses the vulnerability within policy timeframes and conditions; hosts still running a vulnerable kernel or lacking evidence must remain pending/unknown and must not be recorded as verified patched.
 
 **Acceptance criteria:**
 
-- Canary node patch/reboot và vào lại pool thành công.
-- Cluster vẫn đáp ứng quorum/replica capacity đã được xác nhận.
-- Không đồng thời lấy quá nhiều nodes ra khỏi service.
-- Node chưa verify không được tự động đánh dấu healthy.
-- Khi fault-injection health check FAIL, controller dừng wave và mở finding.
+1. Host with new kernel installed but not rebooted → cannot PASS via reboot path.
+2. Post-reboot, `uname -r`/kernel build matches distribution fixed state → eligible to proceed to health checks.
+3. Host restarts but boots into old kernel → FAIL/PENDING, do not close finding.
+4. Livepatch accepted only when vendor confirms fix coverage for that kernel/CVE and active state is proven.
+5. EDR/audit/network and service health must pass acceptance gates post-activation.
+6. Offline host or unreachable scanner → UNKNOWN, never inferred patched.
+7. Evidence includes asset ID, OS/kernel, advisory/version mapping, reboot/livepatch logs, runtime measurement, health results, owner, and reviewer.
 
-### 15.4. YAML minh họa cho một chiến dịch vá OS
+### 15.3. Requirement Example: Cluster Rolling Patch
 
-Mẫu bên dưới chỉ để học cách thiết kế **evidence-backed patch campaign**, không phải cấu hình có thể chạy trực tiếp trong Ansible/SCCM/Intune hoặc một nền tảng khác:
+> **OS-PATCH-HA-01:** For production clusters requiring high availability, OS updates must execute under an approved disruption/quorum-bounded plan; each node may return to service only after the OS fix is active and health/security checks pass; rollout must halt if any gate fails or the cluster loses required quorum/capacity.
+
+**Acceptance criteria:**
+
+- Canary node patches/reboots and rejoins the pool cleanly.
+- Cluster maintains confirmed quorum/replica capacity.
+- Never remove too many nodes from service concurrently.
+- Unverified nodes are never automatically marked healthy.
+- When a fault-injection health check FAILS, the controller halts the wave and opens a finding.
+
+### 15.4. Illustrative YAML for an OS Patch Campaign
+
+The template below is only for learning how to design an **evidence-backed patch campaign**, not a runnable configuration for Ansible/SCCM/Intune or other platforms:
 
 ~~~yaml
 osPatchCampaign:
@@ -994,17 +994,17 @@ osPatchCampaign:
     - change-in-exposure-or-risk-scope
 ~~~
 
-**Những điểm cần hiểu đúng:**
+**Points to understand correctly:**
 
-- `status: planned` và `result: NOT_ASSESSED` cho thấy campaign **chưa chạy hoặc chưa có evidence**, không phải đã vá.
-- References tới SLA/baseline/backup là **trường yêu cầu liên kết**, không chứng minh source thực tồn tại.
-- Một CVE ID ở ví dụ là placeholder, không được dùng để báo cáo sự cố thật.
-- Phạm vi phải được chốt bằng **asset inventory có chứng cứ**; mới có tên nhóm thì chưa đủ.
-- Một host PASS sau patch vẫn cần **change-triggered reassessment** nếu bị rebuild từ image cũ hoặc OS rollback.
+- `status: planned` and `result: NOT_ASSESSED` show the campaign **has not run or lacks evidence**, not that it is patched.
+- References to SLA/baseline/backup are **required link fields**, not proof the actual sources exist.
+- Example CVE IDs are placeholders and must never be used to report real incidents.
+- Scope must be anchored by an **evidenced asset inventory**; a group name alone is insufficient.
+- A host that PASSES post-patch still needs **change-triggered reassessment** if rebuilt from an old image or OS-rolled back.
 
-### 15.5. Kết quả verification record riêng
+### 15.5. Separate Verification Run Record
 
-Không ghi đè `planned acceptance criteria` bằng “đã làm” nếu chưa có test results. Giữ hồ sơ run riêng:
+Do not overwrite `planned acceptance criteria` with "done" without test results. Keep a separate run record:
 
 ~~~yaml
 patchVerificationRecord:
@@ -1035,11 +1035,11 @@ patchVerificationRecord:
     followUpReference: CHANGE-REBOOT-017
 ~~~
 
-**Câu hỏi cho reviewer:** Với kết quả này, host đã được vá chưa? **Chưa**, vì kernel đang chạy không được chứng minh có fix. Đây là tình huống **cài đặt thành công nhưng security objective chưa đạt**.
+**Question for reviewers:** Based on this record, is the host patched? **No**, because the running kernel is not proven to contain the fix. This is a case of **installation succeeded, but the security objective is not yet met**.
 
-## 16. Gherkin: kiểm thử cả đường thành công và lỗi
+## 16. Gherkin: Testing Both Success and Failure Paths
 
-Các scenario được viết để xác minh **security requirements**, không phải test đã được thực thi. Fixtures phải giả lập hoặc dùng environment được cấp phép.
+Scenarios are written to verify **security requirements**, not executed tests. Fixtures must be synthetic or run in authorized environments.
 
 ~~~gherkin
 Feature: Evidence-based operating system patch assurance
@@ -1144,82 +1144,82 @@ Feature: Evidence-based operating system patch assurance
     And installation, activation and security health evidence must be traceable
 ~~~
 
-### 16.1. Positive tests chưa đủ
+### 16.1. Positive Tests Are Not Enough
 
-Một canary đã được cài và khởi động thành công cho thấy **một đường happy path** hoạt động. Cần thêm các tình huống:
+A canary that installs and boots cleanly shows **one happy path** works. Also test scenarios such as:
 
-- Một asset ngoài agent roster nhưng có trong cloud inventory.
-- Kernel boot về phiên bản cũ.
-- Service bị lỗi sau patch.
-- KMS/EDR/audit agents không hoạt động sau reboot.
-- OS update source bị thay hoặc chữ ký package không hợp lệ.
-- Golden image patch nhưng fleet vẫn chạy image cũ.
-- Vulnerability scanner không hiểu distro backport.
-- Automation bị mất kết nối và đánh dấu SUCCESS sai.
-- Exception hết hạn nhưng host chưa vá.
+- An asset outside the agent roster but present in cloud inventory.
+- Kernel booting into an older version.
+- Service failing post-patch.
+- KMS/EDR/audit agents failing post-reboot.
+- Altered OS update source or invalid package signature.
+- Patched golden image while fleet still runs old images.
+- Vulnerability scanner failing to recognize distro backports.
+- Automation losing connection and falsely reporting SUCCESS.
+- Expired exception on an unpatched host.
 
-Mục tiêu là chứng minh **đúng kết quả bảo mật**, không phải đếm lệnh update đã chạy.
+The objective is to prove the **right security outcome**, not count update commands run.
 
-### 16.2. Test oracle phải độc lập
+### 16.2. Test Oracles Must Be Independent
 
-Một sai lầm là:
+A common mistake:
 
-> Agent trả `install_success=true` → test mong đợi `install_success=true` → test PASS → dashboard ghi máy đã vá.
+> Agent returns `install_success=true` → test expects `install_success=true` → test PASSES → dashboard marks machine patched.
 
-Oracle phải bắt nguồn từ **vendor fixed state + approved security requirement**:
+The oracle must stem from **vendor fixed state + approved security requirements**:
 
-1. Đây có phải product/OS build bị ảnh hưởng?
-2. Fixed package/build cho distribution này là gì?
-3. Fix đã được cài và **đang active** chưa?
-4. Business/security health đã đạt chưa?
-5. Evidence có đúng asset/version/time không?
+1. Is this an affected product/OS build?
+2. What is the fixed package/build for this distribution?
+3. Is the fix installed and **currently active**?
+4. Have business/security health checks passed?
+5. Does evidence match the exact asset/version/timestamp?
 
-Khi test điều kiện “không còn affected”, cần kiểm tra **đường runtime và exposure**, không chỉ một status do agent trả.
+When testing "no longer affected", verify **runtime paths and exposure**, not just a single status returned by an agent.
 
-### 16.3. Kiểm thử fail-safe của automation
+### 16.3. Testing Automation Fail-Safes
 
-Những lỗi cần mô phỏng khi phù hợp:
+Failures to simulate where appropriate:
 
-| Failure injection | Expected behavior |
+| Failure Injection | Expected Behavior |
 |---|---|
-| Package source timeout | Không bỏ integrity checks; retry có giới hạn |
-| Package signature invalid | Reject/untrusted, alert và không tính patched |
-| Download complete nhưng install fail | Status FAILED, không gắn verified |
-| Install thành công nhưng reboot chưa hoàn tất | Pending activation, có follow-up |
-| Node mất kết nối sau reboot | UNKNOWN/INCIDENT cho tới khi có health/runtime evidence |
-| Canary audit agent không hoạt động | Dừng rollout theo security gate |
-| Quorum thấp hơn dự kiến | Không reboot thêm node trước khi phục hồi capacity |
-| Scanner disagree với vendor backport | Mở investigation, không tự xóa finding |
-| Patch exception quá hạn | Escalate/reassess, không tự renew vô hạn |
-| Auto scaling tạo node cũ | Detect image drift và chặn/replace theo policy |
+| Package source timeout | Do not bypass integrity checks; bounded retries |
+| Invalid package signature | Reject/untrusted, alert, and do not count patched |
+| Download completes but install fails | Status FAILED, do not mark verified |
+| Install succeeds but reboot incomplete | Pending activation, tracked follow-up |
+| Node loses connectivity post-reboot | UNKNOWN/INCIDENT until health/runtime evidence arrives |
+| Canary audit agent inactive | Halt rollout per security gate |
+| Quorum lower than expected | Do not reboot additional nodes until capacity recovers |
+| Scanner disagrees with vendor backport | Open investigation; do not auto-delete finding |
+| Patch exception overdue | Escalate/reassess; do not auto-renew indefinitely |
+| Auto-scaling spawns old node | Detect image drift and block/replace per policy |
 
-## 17. Chỉ số và cách tính patch compliance có căn cứ
+## 17. Metrics and Substantiated Patch Compliance Calculations
 
-### 17.1. Định nghĩa đúng mẫu số
+### 17.1. Define the Right Denominator
 
-Một báo cáo “tỷ lệ máy đã vá” chỉ có ý nghĩa khi nêu:
+A "patched percentage" report is meaningful only when stating:
 
-- **Population:** Những assets nào, production hay tất cả environments? Có laptop, stopped VM, autoscaling instance?
-- **Advisory/requirement:** Đã vá cho CVE cụ thể, baseline tháng này hay mọi patch có sẵn?
-- **Time window:** Ảnh chụp lúc nào, cutoff deadline nào?
-- **Eligibility:** Assets nào thực sự affected, NOT_APPLICABLE có căn cứ?
-- **Evidence bar:** Chỉ “installed” hay phải **active fixed state + health gates**?
-- **Missing data:** Unknown, unreachable, pending reboot, EOL, exceptions được xử lý riêng?
-- **Refresh cadence:** Asset được tạo mới hoặc thay đổi OS build sau snapshot có được tính lại?
+- **Population:** Which assets, production or all environments? Includes laptops, stopped VMs, autoscaling instances?
+- **Advisory/requirement:** Patched for a specific CVE, this month's baseline, or all available patches?
+- **Time window:** Snapshot timestamp, cutoff deadline?
+- **Eligibility:** Which assets are truly affected, with substantiated NOT_APPLICABLE?
+- **Evidence bar:** Only "installed" or **active fixed state + health gates**?
+- **Missing data:** Are unknown, unreachable, pending reboot, EOL, and exceptions handled separately?
+- **Refresh cadence:** Are newly created assets or post-snapshot OS build changes recalculated?
 
-Không nên dùng `patched / scanned hosts` nếu scanner bỏ qua assets không có agent. **Scanned** có thể là một population nhỏ hơn **tổng affected assets**, đặc biệt khi có máy offline và auto scaling.
+Do not use `patched / scanned hosts` if the scanner skips agentless assets. **Scanned** may be smaller than **total affected assets**, especially with offline machines and auto-scaling.
 
-### 17.2. Ví dụ tính toán
+### 17.2. Calculation Example
 
-Giả sử đã xác minh **120 Linux hosts thực sự chịu ảnh hưởng** của một vendor advisory trong môi trường production:
+Suppose **120 production Linux hosts are verified truly affected** by a vendor advisory:
 
-- **86 VERIFIED_PATCHED**: kernel/binary fixed state đang hiệu lực, health gates PASS.
+- **86 VERIFIED_PATCHED**: fixed kernel/binary state active, health gates PASS.
 - **12 INSTALLED_PENDING_REBOOT**.
-- **8 FAILED** do boot/service regression.
-- **6 EXCEPTION_ACTIVE** với mitigation tạm.
+- **8 FAILED** due to boot/service regressions.
+- **6 EXCEPTION_ACTIVE** with temporary mitigations.
 - **8 UNREACHABLE/UNKNOWN**.
 
-Tổng: 86 + 12 + 8 + 6 + 8 = 120.
+Total: 86 + 12 + 8 + 6 + 8 = 120.
 
 ~~~text
 Affected population = 120
@@ -1234,37 +1234,37 @@ Unreachable or unknown (not patched) = 8
 Unverified or not yet patched = 34
 ~~~
 
-**Không báo (86 + 12 + 6) / 120 = 86,67% compliant.** Bản vá chờ reboot và exception không đáp ứng claim **effective patch active**. Cũng không bỏ 8 assets unknown khỏi mẫu số nếu chúng đã được xác định là affected.
+**Do not report (86 + 12 + 6) / 120 = 86.67% compliant.** Pending-reboot patches and exceptions do not satisfy the **effective patch active** claim. Also do not drop the 8 unknown assets from the denominator once identified as affected.
 
-### 17.3. Phân biệt coverage nhiều lớp
+### 17.3. Distinguishing Multi-Layer Coverage
 
-| Metric | Tử số | Mẫu số | Ý nghĩa |
+| Metric | Numerator | Denominator | Meaning |
 |---|---|---|---|
-| **Inventory coverage** | Assets có owner + OS identity được xác minh | Assets trong independent discovery population | Nhìn thấy fleet tới đâu |
-| **Applicability assessment coverage** | Assets được xác minh affected/N/A | Assets cần xét advisory | Có biết nên vá ai không |
-| **Patch installation coverage** | Assets cài đúng fix trên disk | Affected assets | Đã cài trên disk tới đâu |
-| **Activation coverage** | Assets đang dùng fixed state/livepatch hợp lệ | Affected assets | Security fix thực sự có hiệu lực tới đâu |
-| **Verified remediation coverage** | Assets active fix + acceptance checks đạt | Affected assets | Bằng chứng đủ theo requirement |
-| **On-time verified remediation** | Affected assets verified trước deadline | Affected assets đến hạn theo policy | Kịp thời hay quá hạn |
-| **Pending reboot aging** | Assets pending quá ngưỡng | Assets pending reboot hoặc affected set theo định nghĩa | Debt sau install |
-| **Exception exposure** | Affected assets có exception còn hiệu lực | Affected assets | Rủi ro chưa vá nhưng đã có quyết định |
-| **EOL OS exposure** | Unsupported assets còn vận hành | Assets trong scope | Rủi ro không có nguồn fix đáng tin |
-| **Golden image freshness** | Approved images đạt baseline và đang được dùng | Images/templates thuộc scope | Tránh tạo lại máy vulnerable |
-| **Scan/evidence freshness** | Assets có evidence đủ mới | Assets cần verified | Kết luận có còn đại diện hiện tại? |
+| **Inventory coverage** | Assets with verified owner + OS identity | Assets in independent discovery population | Visibility into fleet |
+| **Applicability assessment coverage** | Assets verified affected/N/A | Assets needing advisory review | Know whom to patch |
+| **Patch installation coverage** | Assets with right fix installed on disk | Affected assets | How far disk installation reached |
+| **Activation coverage** | Assets running fixed state/valid livepatch | Affected assets | How far security fix is truly effective |
+| **Verified remediation coverage** | Assets with active fix + passing acceptance checks | Affected assets | Sufficient evidence per requirement |
+| **On-time verified remediation** | Affected assets verified before deadline | Affected assets due per policy | Timely vs. overdue |
+| **Pending reboot aging** | Assets pending beyond threshold | Pending-reboot assets or affected set per definition | Post-install debt |
+| **Exception exposure** | Affected assets with valid exceptions | Affected assets | Unpatched risk with approved decisions |
+| **EOL OS exposure** | Unsupported assets still operating | In-scope assets | Risk lacking reliable fix sources |
+| **Golden image freshness** | Approved images meeting baseline and in use | In-scope images/templates | Prevent recreating vulnerable machines |
+| **Scan/evidence freshness** | Assets with sufficiently recent evidence | Assets requiring verification | Does conclusion still reflect current state? |
 
-Tỷ lệ “đã cài patch” và “đã xác minh fix active” **có thể khác nhau lớn**. Nếu tổ chức chọn metric tổng hợp, phải công bố tiêu chí cấu thành, không gộp các trạng thái trái nghĩa.
+"Patch installed" and "verified active fix" rates **can diverge sharply**. If an organization uses a composite metric, publish its component criteria and never merge contradictory states.
 
-### 17.4. Time-to-remediate và độ lệch của phép đo
+### 17.4. Time-to-Remediate and Measurement Skew
 
-**Time-to-remediate (TTR)** có nhiều mốc:
+**Time-to-remediate (TTR)** has multiple milestones:
 
-- Vendor công bố advisory.
-- Tổ chức nhận thông báo.
-- Asset bị phát hiện affected.
-- Patch được phê duyệt/triển khai.
-- Fix active và verification PASS.
+- Vendor publishes advisory.
+- Organization receives notice.
+- Asset detected as affected.
+- Patch approved/deployed.
+- Fix active and verification PASSES.
 
-Ví dụ metric:
+Example metric:
 
 ~~~text
 Verified remediation duration =
@@ -1272,178 +1272,178 @@ Verified remediation duration =
     - timestamp_of_initial_applicability_detection
 ~~~
 
-**Mốc phải thống nhất** giữa teams và báo cáo. Nếu lấy ngày cài package thay vì ngày fix active, TTR có thể “đẹp” giả. Nếu reset ngày phát hiện sau mỗi lần scanner chạy, deadline có thể bị kéo dài vô ý.
+**Milestones must be consistent** across teams and reports. Using package install date instead of active fix date makes TTR look artificially better. Resetting detection dates on every scanner run can inadvertently stretch deadlines.
 
-Nên báo thêm **oldest open findings, median/percentile TTR theo risk tier, quá hạn, pending reboot aging và active exploitation exposures**. Không chỉ dùng average vì một vài tài sản rất trễ có thể bị che.
+Report **oldest open findings, median/percentile TTR by risk tier, overdue counts, pending reboot aging, and active exploitation exposures**. Do not rely solely on averages, which hide severely overdue assets.
 
-### 17.5. Compliance score không thay risk decision
+### 17.5. Compliance Scores Do Not Replace Risk Decisions
 
-Hai teams có cùng verified coverage 90% nhưng rủi ro rất khác:
+Two teams both have 90% verified coverage, but vastly different risk:
 
-- Team A còn 10% trên lab assets isolated không có dữ liệu nhạy cảm.
-- Team B còn 10% trên Internet-facing identity gateways đang có exploit thực tế.
+- Team A's remaining 10% are isolated lab assets with no sensitive data.
+- Team B's remaining 10% are Internet-facing identity gateways under active exploitation.
 
-Đánh giá cần thêm:
+Assessments must also weigh:
 
-- Risk severity và exploit evidence.
-- Internet exposure, privilege và data sensitivity.
-- Asset criticality và business consequences.
-- Những control bù đã có evidence.
-- Deadline/overdue và owner.
-- Nếu asset compromise nghi ngờ, incident status.
+- Risk severity and exploit evidence.
+- Internet exposure, privileges, and data sensitivity.
+- Asset criticality and business consequences.
+- Compensating controls backed by evidence.
+- Deadlines/overdue status and owners.
+- Incident status if compromise is suspected.
 
-**Không dùng KPI để khuyến khích loại máy khó vá khỏi inventory**, chuyển trạng thái UNKNOWN thành N/A hoặc đóng finding mà không có evidence.
+**Never let KPIs incentivize removing hard-to-patch machines from inventory**, flipping UNKNOWN to N/A, or closing findings without evidence.
 
-## 18. Assurance case: từ lệnh cập nhật tới kết luận có giới hạn
+## 18. Assurance Case: From Update Command to Bounded Conclusion
 
-### 18.1. Các mức bằng chứng khác nhau
+### 18.1. Different Evidence Levels
 
-**Mức 1 — Đã lên kế hoạch:** Có change ticket và danh sách host.
+**Level 1 — Planned:** Change ticket and host list exist.
 
-**Mức 2 — Đã chạy lệnh:** Automation trả exit code 0.
+**Level 2 — Command executed:** Automation returned exit code 0.
 
-**Mức 3 — Đã cài:** Package/update metadata cho thấy fix nằm trên disk.
+**Level 3 — Installed:** Package/update metadata shows fix on disk.
 
-**Mức 4 — Đã kích hoạt:** Runtime kernel/build, livepatch/daemon process phù hợp.
+**Level 4 — Activated:** Running kernel/build, livepatch/daemon process matches.
 
-**Mức 5 — Đã xác minh security + business health:** Active fixed state, service, IAM, EDR/audit và network controls đạt.
+**Level 5 — Security + business health verified:** Active fixed state, services, IAM, EDR/audit, and network controls pass.
 
-**Mức 6 — Đã đối soát fleet:** Mọi affected asset trong inventory có kết quả phù hợp hoặc gap/exception minh bạch.
+**Level 6 — Fleet reconciled:** Every affected asset in inventory has a valid outcome or transparent gap/exception.
 
-Một **exit code 0** có thể hỗ trợ khẳng định lệnh đã thành công, nhưng **không chứng minh level 6**. Bằng chứng phải đi cùng chính claim định đưa ra.
+An **exit code 0** supports that the command succeeded, but **does not prove Level 6**. Evidence must align with the exact claim made.
 
-### 18.2. Evidence package
+### 18.2. Evidence Package
 
-| Câu hỏi assurance | Evidence gợi ý | Giới hạn |
+| Assurance Question | Suggested Evidence | Limitation |
 |---|---|---|
-| Asset inventory có đầy đủ? | Cloud/CMDB/agent reconciliations, timestamp, owner | Orphaned/unreachable may remain |
-| CVE/patch có áp dụng? | Vendor advisory, OS/build/package map, scanner findings | Scanner có thể sai với backport |
-| Nguồn patch đáng tin? | Package repository/source settings, signature verification/audit | Source compromise vẫn cần threat model |
-| Patch đã cài? | Agent/package manager/install logs, package versions | Chưa chắc active |
-| Fix đã active? | Running kernel/build, service restart/livepatch coverage, post-boot evidence | Có thể có component khác chưa được vá |
-| Cluster vẫn healthy? | Quorum/capacity, smoke tests, monitoring và logs | Một canary không đại diện mọi topology |
-| Security controls còn hoạt động? | AuthN/IAM, EDR/audit, firewall, encryption checks | Test mới chỉ một subset |
-| Patch closure đúng? | Per-asset verification result, owner, reviewer, finding dispositions | Dựa vào population đã xác định |
-| Exception/risk được quản trị? | Risk approval, expiry, mitigations, review history | Không đồng nghĩa patched |
-| Control hiệu quả trong kỳ? | Runtime sampling, drift alerts, patch history, incidents | Mẫu/time-window phải công bố |
+| Is asset inventory complete? | Cloud/CMDB/agent reconciliations, timestamp, owner | Orphaned/unreachable may remain |
+| Does CVE/patch apply? | Vendor advisory, OS/build/package map, scanner findings | Scanners may err on backports |
+| Is the patch source trusted? | Package repo/source settings, signature verification/audit | Source compromise still requires threat modeling |
+| Is the patch installed? | Agent/package manager/install logs, package versions | Not necessarily active |
+| Is the fix active? | Running kernel/build, service restart/livepatch coverage, post-boot evidence | Other components may remain unpatched |
+| Is the cluster still healthy? | Quorum/capacity, smoke tests, monitoring, and logs | One canary does not represent every topology |
+| Do security controls still work? | AuthN/IAM, EDR/audit, firewall, encryption checks | Tests cover only a subset |
+| Is patch closure valid? | Per-asset verification result, owner, reviewer, finding dispositions | Relies on the defined population |
+| Are exceptions/risks governed? | Risk approval, expiry, mitigations, review history | Does not mean patched |
+| Is the control effective over the period? | Runtime sampling, drift alerts, patch history, incidents | Sample/time-window must be disclosed |
 
-### 18.3. Dạng verification record tối thiểu
+### 18.3. Minimum Verification Record Format
 
-Mỗi máy hoặc group cần có:
+Each machine or group needs:
 
-- Asset ID, hostname/instance ID, environment, owner và criticality.
-- OS edition/distribution/release/architecture và observed build.
-- Advisory/CVE IDs, affected/fixed mapping và source version.
-- Patch job ID, operator/automation identity và change/approval ID.
+- Asset ID, hostname/instance ID, environment, owner, and criticality.
+- OS edition/distribution/release/architecture and observed build.
+- Advisory/CVE IDs, affected/fixed mapping, and source version.
+- Patch job ID, operator/automation identity, and change/approval ID.
 - Start/install/reboot/verification timestamps.
-- Installed package/KB/build và **effective running state**.
+- Installed package/KB/build and **effective running state**.
 - Health/acceptance tests: expected, actual, PASS/FAIL/UNKNOWN.
-- Backup/rollback decision và evidence nếu xảy ra.
-- Scanner retest result hoặc mapping giải thích false positive.
-- Evidence integrity/provenance, reviewer, retention và limitations.
-- Exception/finding IDs và next verification trigger.
+- Backup/rollback decisions and evidence if executed.
+- Scanner retest result or mapping explaining false positives.
+- Evidence integrity/provenance, reviewer, retention, and limitations.
+- Exception/finding IDs and next verification trigger.
 
-**Không lưu credentials, private keys, full endpoint tokens hoặc PII thật** vào evidence để “cho đủ chi tiết”. Log phải được bảo vệ quyền truy cập/tính toàn vẹn.
+**Never store credentials, private keys, full endpoint tokens, or real PII** in evidence just for "completeness". Logs must be protected for access and integrity.
 
 ### 18.4. Claim–Argument–Evidence–Limitations
 
-Một claim được giới hạn:
+A bounded claim:
 
-> **Claim:** Trong phạm vi 86 production Linux hosts thuộc nhóm Invoice Workers được xác minh ngày đánh giá, advisory kernel được áp dụng đã có fixed state hiệu lực; các kiểm tra service readiness và security telemetry bắt buộc sau reboot đạt.
+> **Claim:** Within the scope of 86 production Linux hosts in the Invoice Workers group verified on the assessment date, the applicable kernel advisory has reached an active fixed state; mandatory post-reboot service readiness and security telemetry checks passed.
 >
-> **Argument:** Danh sách affected hosts được xác định từ nguồn inventory độc lập; phiên bản được đánh giá theo distro advisory; sau update hệ thống kiểm tra running kernel hoặc effective livepatch coverage và health gates; kết quả được đối chiếu per host.
+> **Argument:** The affected host list was established from independent inventory sources; versions were evaluated against distro advisories; post-update checks verified running kernels or effective livepatch coverage and health gates; results were reconciled per host.
 >
-> **Evidence:** Inventory snapshot, vendor mapping, signed/trusted package metadata, patch job/reboot records, runtime kernel checks, service/audit/EDR tests và verified outcome records.
+> **Evidence:** Inventory snapshot, vendor mapping, signed/trusted package metadata, patch job/reboot records, runtime kernel checks, service/audit/EDR tests, and verified outcome records.
 >
-> **Limitations:** Claim chỉ nói về **86 hosts đã verify**, không kết luận 34 affected hosts còn pending/failed/exception/unknown được vá. Chưa bao phủ những assets ngoài inventory hoặc advisories khác.
+> **Limitations:** The claim covers only the **86 verified hosts** and does not assert the remaining 34 affected hosts (pending/failed/exception/unknown) are patched. Uninventoried assets or other advisories are excluded.
 
-Đây là ví dụ về cấu trúc assurance, **không phải kết quả thực sự** của một tổ chức cụ thể. Muốn đưa ra claim thật phải có evidence từ environment đang đánh giá.
+This illustrates assurance structure, **not actual results** of a specific organization. Real claims require evidence from the assessed environment.
 
-### 18.5. Khi scanner và OS vendor không đồng ý
+### 18.5. When Scanner and OS Vendor Disagree
 
-Một scanner báo CVE còn tồn tại dù OS package đã được backport, hoặc ngược lại.
+A scanner reports a CVE present despite an OS package backport, or vice versa.
 
-Không giải quyết bằng cách:
+Do not resolve by:
 
-- Tin scanner tuyệt đối.
-- Tin team vận hành tuyệt đối.
-- Tắt rule scanner để dashboard xanh.
+- Blindly trusting the scanner.
+- Blindly trusting the operations team.
+- Disabling the scanner rule to turn the dashboard green.
 
-Thay vào đó:
+Instead:
 
-1. Xác định product, distro, package release/build.
-2. Kiểm tra vendor advisory và fixed package/release mapping.
-3. Kiểm tra **running process/kernel** nếu bản sửa yêu cầu activation.
-4. Phân tích scanner detection method, credential coverage, false-positive/false-negative possibility.
-5. Nếu còn bất định, ghi **UNKNOWN/INVESTIGATE** và owner.
-6. Lưu evidence và quyết định reviewer để kết quả kiểm chứng lại được.
+1. Identify product, distro, and package release/build.
+2. Check vendor advisory and fixed package/release mapping.
+3. Inspect the **running process/kernel** if the fix requires activation.
+4. Analyze scanner detection method, credential coverage, and false-positive/false-negative possibilities.
+5. If uncertainty persists, record **UNKNOWN/INVESTIGATE** with an owner.
+6. Retain evidence and reviewer disposition so results are reproducible.
 
-### 18.6. Bằng chứng chống “asset biến mất”
+### 18.6. Evidence Against "Disappearing Assets"
 
-Một VM đã được patch nhưng sau đó auto scaling xóa nó; reporting chỉ thấy machines còn chạy có thể bỏ qua:
+A VM is patched and later terminated by auto-scaling; reporting only currently running machines can hide:
 
-- Image factory vẫn vulnerable.
-- Stopped VMs sẽ bật lại.
-- Replacement nodes dùng template cũ.
-- Newly created nodes chưa vào scanner roster.
+- An image factory that is still vulnerable.
+- Stopped VMs that will boot back up.
+- Replacement nodes using old templates.
+- Newly spawned nodes not yet in the scanner roster.
 
-Do đó ngoài per-host verification còn cần **image version, launch template, runtime fleet scan và change-triggered reconciliation**. Assurance phải chịu được tính động của cloud fleet.
+Hence, beyond per-host verification, maintain **image versions, launch templates, runtime fleet scans, and change-triggered reconciliation**. Assurance must withstand cloud fleet dynamism.
 
-## 19. Case study: vá kernel cho cụm dịch vụ hóa đơn
+## 19. Case Study: Kernel Patching for an Invoice Service Cluster
 
-### 19.1. Bối cảnh hệ thống
+### 19.1. System Context
 
-Tổ chức giả định **InvoiceHub** có một cụm dịch vụ hóa đơn quan trọng:
+Hypothetical organization **InvoiceHub** runs a critical invoice service cluster:
 
-- 3 availability zones phục vụ production API/Export Workers.
-- Linux VM và Kubernetes workers kết hợp trong môi trường cloud.
-- Autoscaling dùng golden image do Image Factory tạo.
-- Một số node chỉ xử lý batch jobs, một số node chạy API nhạy cảm.
-- Log collector, EDR và KMS clients phải tiếp tục vận hành sau reboot.
-- Patch automation có dashboard “successfully installed”.
-- Hệ thống có change/incident/risk management và maintenance policy.
+- 3 availability zones serving production API/Export Workers.
+- Combined Linux VMs and Kubernetes workers in a cloud environment.
+- Auto-scaling uses golden images built by an Image Factory.
+- Some nodes handle batch jobs only; others run sensitive APIs.
+- Log collectors, EDR, and KMS clients must keep operating post-reboot.
+- Patch automation displays a "successfully installed" dashboard.
+- Change/incident/risk management and maintenance policies exist.
 
-Nhóm bảo mật nhận được vendor advisory về một lỗi kernel ảnh hưởng đến những bản build đang sử dụng. Không có dữ liệu thực nào được cung cấp ở bài học này; đây là **tình huống mô phỏng** để thực hành lập luận.
+The security team receives a vendor advisory for a kernel flaw affecting running builds. No real data is provided in this lesson; this is a **simulated scenario** to practice reasoning.
 
-### 19.2. Bước 1 — Xác định đúng risk và affected assets
+### 19.2. Step 1 — Identify Risk and Affected Assets
 
-Nhóm rà soát:
+The team reviews:
 
-1. Vendor affected/fixed kernel builds theo distribution release.
-2. Exploit prerequisites và threat intelligence.
-3. Cloud inventory, Kubernetes node list, OS/EDR/vulnerability scanner data.
-4. Business criticality, Internet exposure, workload privileges, tenant data.
-5. Golden images, stopped instances và auto scaling templates.
+1. Vendor affected/fixed kernel builds per distribution release.
+2. Exploit preconditions and threat intelligence.
+3. Cloud inventory, Kubernetes node list, and OS/EDR/vulnerability scanner data.
+4. Business criticality, Internet exposure, workload privileges, and tenant data.
+5. Golden images, stopped instances, and auto-scaling templates.
 6. Maintenance and HA constraints.
 
-Kết quả đối chiếu giả định: **120 production Linux hosts chịu ảnh hưởng** của advisory; ngoài ra Image Factory có một template cũ cần cập nhật, nhưng template là **control artifact** được theo dõi riêng để tránh đếm trùng cùng một host.
+Hypothetical reconciliation result: **120 production Linux hosts affected** by the advisory; additionally, the Image Factory holds an old template needing update, tracked separately as a **control artifact** to avoid double-counting against hosts.
 
-### 19.3. Bước 2 — Threat scenarios
+### 19.3. Step 2 — Threat Scenarios
 
-| Risk ID | Mô tả | Security implication |
+| Risk ID | Description | Security Implication |
 |---|---|---|
-| **R-KRN-01** | Exploit lỗi kernel trên host có workload quyền cao | Local privilege escalation / isolation risk |
-| **R-REBOOT-02** | Install fix không reboot; vulnerable kernel vẫn chạy | False assurance, attack path còn tồn tại |
-| **R-HA-03** | Reboot quá nhiều nodes cùng lúc | Mất quorum/capacity và availability |
-| **R-AGENT-04** | EDR/audit agent không tương thích kernel mới | Mất detection/accountability |
-| **R-IMAGE-05** | Auto scaling tạo nodes từ template cũ | Vulnerability quay lại sau rollout |
-| **R-ROLLBACK-06** | Rollback không kiểm soát làm host vulnerable trở lại | Rủi ro khai thác tái diễn |
-| **R-INVENTORY-07** | Offline/orphan nodes bị bỏ khỏi agent list | Coverage sai và remediation thiếu |
+| **R-KRN-01** | Kernel flaw exploited on host with privileged workloads | Local privilege escalation / isolation risk |
+| **R-REBOOT-02** | Fix installed without reboot; vulnerable kernel still running | False assurance; attack path remains open |
+| **R-HA-03** | Too many nodes rebooted simultaneously | Loss of quorum/capacity and availability |
+| **R-AGENT-04** | EDR/audit agent incompatible with new kernel | Loss of detection/accountability |
+| **R-IMAGE-05** | Auto-scaling spawns nodes from old template | Vulnerability returns after rollout |
+| **R-ROLLBACK-06** | Uncontrolled rollback restores vulnerable host state | Recurring exploitation risk |
+| **R-INVENTORY-07** | Offline/orphan nodes omitted from agent list | Skewed coverage and incomplete remediation |
 
-### 19.4. Bước 3 — Yêu cầu kiểm thử
+### 19.4. Step 3 — Testing Requirements
 
-| Requirement | Câu trả lời bắt buộc |
+| Requirement | Mandatory Question |
 |---|---|
-| **CR-01** | Có inventory 120 affected hosts đủ owner và OS/build evidence? |
-| **CR-02** | Patch source đúng distro và package fixed state? |
-| **CR-03** | Đã kiểm tra compatibility, backup/recovery và HA/quorum gates? |
-| **CR-04** | Mỗi affected host có running kernel/livepatch coverage phù hợp? |
-| **CR-05** | EDR/audit/KMS/functional health còn đạt sau activation? |
-| **CR-06** | Golden image và auto scaling template đã được cập nhật? |
-| **CR-07** | Pending reboot, failed, exceptions và unreachable được report riêng? |
-| **CR-08** | Hậu kiểm, owner, risk decision và retest có bằng chứng? |
+| **CR-01** | Is there an inventory of 120 affected hosts with owners and OS/build evidence? |
+| **CR-02** | Does the patch source match the distro and fixed package state? |
+| **CR-03** | Were compatibility, backup/recovery, and HA/quorum gates checked? |
+| **CR-04** | Does each affected host have verified running kernel/livepatch coverage? |
+| **CR-05** | Do EDR/audit/KMS/functional health checks pass post-activation? |
+| **CR-06** | Were golden images and auto-scaling templates updated? |
+| **CR-07** | Are pending reboot, failed, exceptions, and unreachable reported separately? |
+| **CR-08** | Do post-checks, owners, risk decisions, and retests have evidence? |
 
-### 19.5. Bước 4 — Kế hoạch rollout theo wave
+### 19.5. Step 4 — Wave-Based Rollout Plan
 
 ~~~mermaid
 flowchart TD
@@ -1460,22 +1460,22 @@ flowchart TD
     K --> L["Remediation, risk decisions, retest and continuous monitoring"]
 ~~~
 
-### 19.6. Bước 5 — Phát hiện trong lần triển khai giả định
+### 19.6. Step 5 — Findings During the Hypothetical Rollout
 
-Sau các waves, dashboard ban đầu báo phần lớn nodes “installed successfully”. Nhưng reviewer tách:
+After the waves, the initial dashboard reported most nodes "installed successfully". However, the reviewer separated:
 
-| Nhóm | Số asset | Bằng chứng |
+| Group | Asset Count | Evidence |
 |---|---:|---|
-| Verified fixed state và health PASS | 86 | Runtime kernel/advisory match và post-patch tests |
-| Kernel mới trên disk, chưa reboot | 12 | Patch logs đúng nhưng running kernel cũ |
-| Install/boot/health FAIL | 8 | Boot issue hoặc security agent regression |
-| Exception + mitigation tạm | 6 | Approved controls/risk decision, chưa patched |
-| Unknown/unreachable | 8 | Không có telemetry xác minh phù hợp |
-| **Tổng affected hosts** | **120** | Đã đối chiếu inventory giả định |
+| Verified fixed state and health PASS | 86 | Runtime kernel/advisory match and post-patch tests |
+| New kernel on disk, not yet rebooted | 12 | Patch logs clean, but old kernel running |
+| Install/boot/health FAIL | 8 | Boot failure or security agent regression |
+| Exception + temporary mitigation | 6 | Approved controls/risk decision, unpatched |
+| Unknown/unreachable | 8 | Insufficient verification telemetry |
+| **Total affected hosts** | **120** | Reconciled hypothetical inventory |
 
-Ngoài 120 hosts, Image Factory vẫn tham chiếu một image có kernel cũ; nếu không sửa, **new nodes có thể tái tạo phơi nhiễm**.
+Beyond the 120 hosts, the Image Factory still referenced an image with the old kernel; if unfixed, **new nodes could recreate exposure**.
 
-**Kết luận không được dùng:** “Cơ bản đã vá 100% vì update job hoàn tất”. Dữ liệu thực tế giả định chỉ hỗ trợ:
+**Disallowed conclusion:** "Basically 100% patched because update jobs finished". Hypothetical actual data only supports:
 
 ~~~text
 Verified patched hosts = 86
@@ -1485,256 +1485,256 @@ Remaining nonverified = 34
 Golden image finding = OPEN
 ~~~
 
-### 19.7. Bước 6 — Hành động theo finding
+### 19.7. Step 6 — Actions by Finding
 
-**Nhóm 12 pending reboot:**
+**12 pending reboot:**
 
-- Lập maintenance windows theo HA group.
-- Reboot tuần tự, kiểm tra active kernel và service/security health.
-- Không tự xác nhận trước reboot.
+- Schedule maintenance windows by HA group.
+- Reboot sequentially; verify active kernel and service/security health.
+- Do not pre-confirm before reboot.
 
-**Nhóm 8 failed:**
+**8 failed:**
 
-- Cô lập affected canary/host nếu nguy cơ khai thác và regression đáng kể.
-- Phân tích driver/agent/disk/boot logs.
-- Sửa compatibility issue, rebuild/replace hoặc rollback có risk decision.
-- Retest đúng version, không tái dùng PASS của build khác.
+- Isolate affected canary/hosts if exploit and regression risk are significant.
+- Analyze driver/agent/disk/boot logs.
+- Fix compatibility issue, rebuild/replace, or roll back with a risk decision.
+- Retest the exact version; never reuse a PASS from another build.
 
-**Nhóm 6 exceptions:**
+**6 exceptions:**
 
-- Kiểm chứng mitigation, risk owner approval, scope/expiry và review trigger.
-- Lập kế hoạch cố định để vá/migrate, không chuyển thành PASS.
+- Verify mitigations, risk owner approval, scope/expiry, and review triggers.
+- Set a firm plan to patch/migrate; never convert to PASS.
 
-**Nhóm 8 unknown:**
+**8 unknown:**
 
-- Reconcile cloud/Kubernetes/agent inventory và tìm nguyên nhân inaccessible.
-- Nếu không xác minh, giữ trạng thái unknown và escalation.
-- Kiểm tra assets có thể đã bị xóa/thay, tránh đếm trùng.
+- Reconcile cloud/Kubernetes/agent inventories and investigate unreachability.
+- If unverifiable, keep unknown status and escalate.
+- Check for deleted/replaced assets to prevent double-counting.
 
 **Golden image:**
 
-- Rebuild image, test runtime kernel/agents.
-- Cập nhật launch template/node pool theo approved image.
-- Reconcile các nodes sinh mới từ image đó.
+- Rebuild image; test runtime kernel/agents.
+- Update launch templates/node pools to the approved image.
+- Reconcile newly spawned nodes from that image.
 
-### 19.8. Bước 7 — Assurance claim trước và sau khắc phục
+### 19.8. Step 7 — Assurance Claim Before and After Remediation
 
-**Claim hợp lệ ở lần đánh giá đầu:**
+**Valid claim at initial assessment:**
 
-> Trong phạm vi 120 Linux hosts thuộc production InvoiceHub được xác minh affected bởi vendor advisory, 86 hosts đã có fixed state đang chạy và đạt health/security gates; 34 hosts còn lại chưa đủ điều kiện hoặc bằng chứng để tính verified patched. Golden image có một finding riêng cần xử lý.
+> Within the scope of 120 InvoiceHub production Linux hosts verified affected by the vendor advisory, 86 hosts have the fixed state running and passed health/security gates; the remaining 34 hosts lack sufficient conditions or evidence to count as verified patched. The golden image has a separate open finding requiring remediation.
 
-**Evidence:** Inventory, vendor mapping, update jobs, running kernel, security agent/health checks, exception approvals và image factory configuration.
+**Evidence:** Inventory, vendor mapping, update jobs, running kernels, security agent/health checks, exception approvals, and image factory configuration.
 
-**Limitations:** Không kết luận về các cloud resources chưa vào inventory, các lỗ hổng khác hoặc tài sản vendor-managed không nằm trong scope. Claim không có nghĩa không xảy ra compromise trước khi vá.
+**Limitations:** Makes no claims regarding uninventoried cloud resources, other vulnerabilities, or vendor-managed assets outside scope. The claim does not mean no compromise occurred prior to patching.
 
-Sau remediation:
+Post-remediation:
 
-- Cập nhật verification run cho từng host.
-- Xác nhận golden image và fleet không tái tạo vulnerable nodes.
-- Đóng finding chỉ khi có **đủ runtime/effective-state evidence**.
-- Lưu thời điểm, release, reviewer và các exceptions còn lại.
+- Update verification runs per host.
+- Confirm golden images and fleet do not recreate vulnerable nodes.
+- Close findings only with **sufficient runtime/effective-state evidence**.
+- Record timestamp, release, reviewer, and any remaining exceptions.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách cải thiện |
+| Mistake | Why Is It Dangerous? | Improvement |
 |---|---|---|
-| “Đã chạy `apt-get update` là đã vá” | Chỉ cập nhật package metadata | Kiểm tra installed packages và runtime |
-| “Install success = fixed” | Kernel/daemon còn chạy version cũ | Kiểm tra reboot/restart/activation |
-| Dựa vào `uname -r` mà không xem distro advisory | Không biết fixed build/backport | Vendor-specific applicability mapping |
-| So version upstream đơn giản | Distro backport có thể không đổi upstream number | Full package release và advisory evidence |
-| Windows thiếu một KB cũ = vulnerable | Cumulative newer update có thể supersede | Build/KB applicability/supersedence |
-| Không vá assets offline vì scanner không thấy | Missing inventory tạo coverage giả | Reconcile independent sources |
-| Đánh dấu stopped VM N/A mặc định | Khi bật lại có thể vulnerable | Policy patch-before-activation |
-| Chỉ vá running VMs, không cập nhật image | Scale-out làm xuất hiện máy cũ | Image factory và runtime fleet checks |
-| Patch container image thay host kernel | Containers thường dùng shared host kernel | Phân tách OS host vs image dependencies |
-| Patch host thay container libraries | OS userspace trong image vẫn cũ | Rebuild/redeploy image và verify digest |
-| “Cloud provider lo hết OS patch” | Guest OS thường thuộc khách hàng | Responsibility mapping từng lớp |
-| Dùng livepatch client là coi kernel sạch | Coverage không đầy đủ và cần activation | Verify advisory-specific livepatch |
-| Chạy update từ repo không được phê duyệt | Package integrity/supply-chain risk | Trusted source và signature verification |
-| Reboot toàn cluster cùng lúc | Quorum/capacity bị mất | Rolling wave + disruption gates |
-| Canary chỉ ping thành công | Audit/KMS/EDR/app có thể hỏng | Security invariants và smoke/integration tests |
-| Không có rollback plan | Patch regression kéo dài outage | Preflight, backup và recovery drill |
-| Rollback về vulnerable image mà vẫn ghi PASS | Rủi ro CVE quay lại | Reclassify affected + mitigation/exception |
-| Bỏ qua CVE vì score thấp | Có thể exploited trong môi trường cụ thể | Threat/exposure/risk-based triage |
-| Hoãn patch exploited CVE đến kỳ sau | Cửa sổ tấn công kéo dài | Emergency triage và interim controls |
-| “Có WAF” = lỗi kernel được vá | WAF không chặn mọi attack path | Scope mitigation và verify efficacy |
-| Scanner false positive bị xóa không có evidence | Che findings thật | Vendor mapping và reviewer disposition |
-| Cộng exceptions vào verified patched | Compliance giả | Trạng thái riêng + risk owner/expiry |
-| Patch job thành công là kết thúc quy trình | Chưa đối chiếu host, kernel, security health | End-to-end evidence |
-| Chỉ xét OS runtime, không firmware/drivers | Một số vulnerabilities ở lớp khác | Platform vendor advisory responsibility |
-| Đóng ticket khi đã tạo change request | Remediation chưa thực hiện | Closure sau verified state/retest |
-| Giữ audit logs chứa secrets | Evidence thành nguồn rò rỉ | Data minimization và access controls |
-| Không kiểm tra EOL OS | Có thể không còn fix | Migration/isolation và explicit risk treatment |
-| Metrics chỉ đếm hosts có agent | Unmanaged/unreachable bị loại | Independent population reconciliation |
+| "Ran `apt-get update` so it's patched" | Only updates package metadata | Inspect installed packages and runtime |
+| "Install success = fixed" | Kernel/daemon still runs old version | Check reboot/restart/activation |
+| Relying on `uname -r` without distro advisory | Unknown fixed build/backport | Vendor-specific applicability mapping |
+| Naive upstream version comparison | Distro backports may not change upstream number | Full package release and advisory evidence |
+| Windows missing an old KB = vulnerable | Newer cumulative update may supersede | Build/KB applicability/supersedence |
+| Skipping offline assets because scanner misses them | Missing inventory yields fake coverage | Reconcile independent sources |
+| Marking stopped VMs N/A by default | May be vulnerable when powered on | Patch-before-activation policy |
+| Patching running VMs without updating image | Scale-out spawns old machines | Image factory and runtime fleet checks |
+| Patching container image instead of host kernel | Containers typically share the host kernel | Separate host OS vs. image dependencies |
+| Patching host instead of container libraries | OS userspace inside image stays old | Rebuild/redeploy image and verify digest |
+| "Cloud provider handles all OS patches" | Guest OS usually belongs to customer | Layer-by-layer responsibility mapping |
+| Installing livepatch client means clean kernel | Incomplete coverage and needs activation | Verify advisory-specific livepatch |
+| Running updates from unapproved repos | Package integrity/supply-chain risk | Trusted sources and signature verification |
+| Rebooting whole cluster simultaneously | Quorum/capacity lost | Rolling waves + disruption gates |
+| Canary judged by ping success alone | Audit/KMS/EDR/app may be broken | Security invariants and smoke/integration tests |
+| No rollback plan | Patch regression prolongs outage | Preflight, backups, and recovery drills |
+| Rollback to vulnerable image while keeping PASS | CVE risk returns | Reclassify affected + mitigation/exception |
+| Ignoring CVE due to low score | May be exploited in specific environment | Threat/exposure/risk-based triage |
+| Deferring exploited CVE to next cycle | Extended attack window | Emergency triage and interim controls |
+| "Have WAF" = kernel bug patched | WAF does not block all attack paths | Scope mitigation and verify efficacy |
+| Deleting scanner false positives without evidence | Hides real findings | Vendor mapping and reviewer disposition |
+| Adding exceptions to verified patched | Fake compliance | Separate state + risk owner/expiry |
+| Patch job success ends the workflow | Host, kernel, and security health unreconciled | End-to-end evidence |
+| Checking OS runtime only, skipping firmware/drivers | Vulnerabilities exist in lower layers | Platform vendor advisory responsibility |
+| Closing ticket upon creating change request | Remediation not executed | Closure after verified state/retest |
+| Storing secrets inside audit logs | Evidence becomes a leak vector | Data minimization and access controls |
+| Ignoring EOL OSes | Fixes may no longer exist | Migration/isolation and explicit risk treatment |
+| Metrics counting only agent-installed hosts | Unmanaged/unreachable excluded | Independent population reconciliation |
 
-## 21. Bài tập thực hành
+## 21. Practical Exercises
 
-### Bài tập 1 — Xây asset inventory để quản lý OS patch
+### Exercise 1 — Building an Asset Inventory for OS Patch Management
 
-Một tổ chức có Linux VMs, Windows domain controllers, Kubernetes nodes, nhân viên dùng laptops, 3 golden images và 2 thiết bị vendor-managed. CMDB có 150 assets, EDR thấy 160, cloud API thấy 165 và patch agent chỉ thấy 142.
+An organization has Linux VMs, Windows domain controllers, Kubernetes nodes, employee laptops, 3 golden images, and 2 vendor-managed devices. The CMDB lists 150 assets, EDR sees 160, cloud API sees 165, and the patch agent sees only 142.
 
-**Yêu cầu:** Thiết kế quy trình **inventory reconciliation**; nêu asset ID, OS/build, owner, criticality, environment, update channel, runtime state, last seen và source-of-truth. Phân loại những assets **unknown/unreachable/stopped/provider-managed** và định nghĩa mẫu số coverage.
+**Task:** Design an **inventory reconciliation** workflow; specify asset ID, OS/build, owner, criticality, environment, update channel, runtime state, last seen, and source-of-truth. Classify **unknown/unreachable/stopped/provider-managed** assets and define the coverage denominator.
 
-**Tự kiểm tra:** Không lấy 142 agent-managed assets làm toàn bộ fleet mà bỏ qua chênh lệch giữa các nguồn.
+**Self-check:** Do not treat the 142 agent-managed assets as the entire fleet while ignoring source discrepancies.
 
-### Bài tập 2 — Applicability và distro backport
+### Exercise 2 — Applicability and Distro Backports
 
-Một scanner báo package Linux có upstream version thấp hơn bản ghi CVE fixed version. Nhưng distribution vendor cho biết package release đã có backported fix.
+A scanner reports a Linux package with an upstream version lower than the CVE fixed version. However, the distribution vendor states the package release includes a backported fix.
 
-**Yêu cầu:** Liệt kê những thông tin cần thu thập (OS release, package full version/release, advisory, installed state, runtime state), viết verification decision record và lý do cần/không cần retest. Đưa ra cách xử lý khi scanner vẫn báo affected.
+**Task:** List the data to collect (OS release, full package version/release, advisory, installed state, runtime state), write a verification decision record, and explain when retesting is/isn't needed. Describe how to handle a scanner that keeps reporting affected.
 
-**Tự kiểm tra:** Không báo false positive chỉ vì operator nói “đã backport” mà không có vendor evidence.
+**Self-check:** Do not mark false positive solely because an operator says "it was backported" without vendor evidence.
 
-### Bài tập 3 — Từ threat intelligence tới patch prioritization
+### Exercise 3 — From Threat Intelligence to Patch Prioritization
 
-Ba lỗ hổng OS:
+Three OS vulnerabilities:
 
-- A: Kernel privilege escalation trên bastion production dùng bởi admin.
-- B: Remote service vulnerability với exploitation evidence trên Internet-facing gateway.
-- C: Vulnerability có cùng điểm severity cao nhưng nằm trên isolated offline lab host.
+- A: Kernel privilege escalation on a production bastion used by admins.
+- B: Remote service vulnerability with exploitation evidence on an Internet-facing gateway.
+- C: Vulnerability with the same high severity score on an isolated offline lab host.
 
-**Yêu cầu:** Lập bảng CVE/advisory, exploit preconditions, exposure, criticality, impact, mitigations, vendor fix và decision owner. Đề xuất thứ tự ưu tiên và phương án emergency/normal rollout **không tự bịa deadline**.
+**Task:** Build a table of CVE/advisory, exploit preconditions, exposure, criticality, impact, mitigations, vendor fix, and decision owner. Propose priority order and emergency/normal rollout options **without inventing deadlines**.
 
-**Tự kiểm tra:** Không dùng điểm CVSS làm yếu tố duy nhất, không đánh đồng “không Internet-facing” với “không rủi ro”.
+**Self-check:** Do not use CVSS score as the sole factor, and do not equate "not Internet-facing" with "zero risk".
 
-### Bài tập 4 — Kernel đã cài nhưng chưa reboot
+### Exercise 4 — Kernel Installed but Not Rebooted
 
-Một host cài kernel fixed package thành công ngày thứ Hai; đến thứ Năm `uname -r` vẫn trả kernel cũ. Dashboard cài đặt báo 100% SUCCESS.
+A host installed a fixed kernel package on Monday; by Thursday `uname -r` still returns the old kernel. The installation dashboard reports 100% SUCCESS.
 
-**Yêu cầu:** Xác định vì sao claim “đã vá” sai, viết một requirement cụ thể cho activation, positive/negative test và evidence. Xây follow-up plan để reboot theo HA group.
+**Task:** Explain why the "patched" claim is false, write a specific activation requirement, positive/negative tests, and evidence. Build a follow-up plan to reboot by HA group.
 
-**Tự kiểm tra:** Có phân biệt installed, pending reboot, running kernel, livepatch coverage và security health.
+**Self-check:** Distinguish installed, pending reboot, running kernel, livepatch coverage, and security health.
 
-### Bài tập 5 — Rolling patch cho cluster 5 nodes
+### Exercise 5 — Rolling Patch for a 5-Node Cluster
 
-Một dịch vụ critical có 5 nodes và các điều kiện quorum/capacity chưa được cung cấp. Một thay đổi kernel cần reboot từng node.
+A critical service has 5 nodes whose quorum/capacity constraints are not yet provided. A kernel change requires rebooting each node.
 
-**Yêu cầu:** Đề xuất **những câu hỏi bắt buộc trước khi triển khai** về quorum, replicas, max unavailable, stateful traffic và recovery; sau đó thiết kế canary/rollout gates và stop conditions. Không tự quyết định an toàn khi reboot 2 nodes cùng lúc nếu không có cluster topology.
+**Task:** Propose **mandatory pre-deployment questions** on quorum, replicas, max unavailable, stateful traffic, and recovery; then design canary/rollout gates and stop conditions. Do not assume rebooting 2 nodes simultaneously is safe without cluster topology.
 
-**Tự kiểm tra:** Không xem số lượng 5 nodes là đủ thông tin để kết luận quorum/safe parallelism.
+**Self-check:** Do not treat "5 nodes" as sufficient info to determine quorum/safe parallelism.
 
-### Bài tập 6 — Windows cumulative update
+### Exercise 6 — Windows Cumulative Updates
 
-Một Windows Server không thấy KB cũ trong kết quả `Get-HotFix` nhưng hiển thị build mới hơn. Scanner báo missing KB.
+A Windows Server lacks an older KB in `Get-HotFix` output, yet displays a newer build. A scanner flags the missing KB.
 
-**Yêu cầu:** Viết quy trình kiểm tra OS edition/build, vendor advisory, supersedence, update history/pending reboot và scanner evidence. Mô tả khi nào kết luận verified, false-positive hoặc UNKNOWN.
+**Task:** Write a workflow to inspect OS edition/build, vendor advisory, supersedence, update history/pending reboot, and scanner evidence. Describe when to conclude verified, false-positive, or UNKNOWN.
 
-**Tự kiểm tra:** Không dựa riêng vào `Get-HotFix` hoặc một KB identifier.
+**Self-check:** Do not rely solely on `Get-HotFix` or a single KB identifier.
 
-### Bài tập 7 — Cloud VM và golden image
+### Exercise 7 — Cloud VMs and Golden Images
 
-Auto scaling group có 40 VMs; 35 được update tại chỗ, 5 bị thay thế. Tuy nhiên launch template còn trỏ tới image cũ và một node mới xuất hiện sau patch window.
+An auto-scaling group has 40 VMs; 35 were updated in-place and 5 replaced. However, the launch template still points to the old image, and a new node spawns after the patch window.
 
-**Yêu cầu:** Thiết kế remediation cho **golden image → launch template → runtime fleet**. Viết negative test phát hiện node dùng image cũ, kiểm tra runtime kernel và cách tính coverage khi fleet size biến động.
+**Task:** Design remediation for **golden image → launch template → runtime fleet**. Write a negative test detecting nodes using old images, inspect runtime kernels, and explain how to compute coverage when fleet size fluctuates.
 
-**Tự kiểm tra:** Không chỉ báo image factory đã build patch hoặc 35 VM đã cài là xong.
+**Self-check:** Do not report completion just because the image factory built the patch or 35 VMs installed it.
 
-### Bài tập 8 — KMS/EDR sau OS patch
+### Exercise 8 — KMS/EDR After OS Patch
 
-Canary Linux node đã boot kernel mới nhưng EDR không gửi telemetry; KMS client timeout, khiến ứng dụng không decrypt được dữ liệu.
+A canary Linux node booted the new kernel, but EDR stopped sending telemetry; the KMS client times out, preventing the application from decrypting data.
 
-**Yêu cầu:** Định nghĩa security/functional acceptance gate, severity theo business impact, stop rollout, phương án rollback/fail-forward, cách giữ security invariants và retest. Viết một Gherkin scenario về canary gate failure.
+**Task:** Define security/functional acceptance gates, severity by business impact, rollout stop, rollback/fail-forward options, preserving security invariants, and retesting. Write one Gherkin scenario for canary gate failure.
 
-**Tự kiểm tra:** Không đánh dấu canary PASS vì OS version đúng; kiểm tra cả end-to-end service và security monitoring.
+**Self-check:** Do not mark the canary PASS just because the OS version is right; verify both end-to-end services and security monitoring.
 
-### Bài tập 9 — Zero-day chưa có fix
+### Exercise 9 — Zero-Day Without a Fix
 
-Một network service trong OS có lỗ hổng bị khai thác. Vendor chưa có bản vá; service đang dùng ở production và không thể tắt ngay.
+An OS network service has an actively exploited vulnerability. The vendor has no patch yet; the service runs in production and cannot be shut down immediately.
 
-**Yêu cầu:** Viết **temporary mitigation plan** có asset scope, network reachability, detection, change owner, exception authority, review cadence và condition chuyển sang patch. Đề xuất phép kiểm chứng mitigation trên đúng attack path.
+**Task:** Write a **temporary mitigation plan** covering asset scope, network reachability, detection, change owner, exception authority, review cadence, and criteria to transition to patching. Propose tests verifying the mitigation on the exact attack path.
 
-**Tự kiểm tra:** Không đổi status thành PATCHED khi chỉ có firewall mitigation; không quên incident investigation nếu có dấu hiệu compromised host.
+**Self-check:** Do not flip status to PATCHED with only a firewall mitigation; do not forget incident investigation if compromise signs exist.
 
-### Bài tập 10 — Tính coverage đúng trạng thái
+### Exercise 10 — Calculating Status-Accurate Coverage
 
-Một campaign có 120 affected hosts: 86 verified, 12 pending reboot, 8 failed, 6 exceptions và 8 unreachable. Một báo cáo đề xuất gộp verified + pending + exception thành “cơ bản compliant”.
+A campaign has 120 affected hosts: 86 verified, 12 pending reboot, 8 failed, 6 exceptions, and 8 unreachable. A report proposes combining verified + pending + exception as "essentially compliant".
 
-**Yêu cầu:** Tính verified coverage, phân loại 34 assets còn lại, nêu risk và next action mỗi nhóm. Viết assurance claim có scope và limitations; chỉ ra vì sao cách cộng đề xuất sai.
+**Task:** Calculate verified coverage, classify the remaining 34 assets, and state risks and next actions per group. Write a scoped assurance claim with limitations; explain why the proposed summation is invalid.
 
-**Tự kiểm tra:** Không biến exception thành PASS, không loại unknown khỏi mẫu số khi chúng được biết là affected.
+**Self-check:** Do not turn exceptions into PASS, and do not exclude unknown assets from the denominator once known to be affected.
 
-### Bài tập 11 — Rollback và rủi ro tái phơi nhiễm
+### Exercise 11 — Rollback and Re-Exposure Risk
 
-Sau bản vá kernel, driver của một storage controller gây lỗi. Nhóm vận hành định rollback toàn bộ VM về image cũ.
+After a kernel patch, a storage controller driver fails. Operations intends to roll back all VMs to the old image.
 
-**Yêu cầu:** So sánh rollback, fail-forward, image replacement, vendor workaround và workload migration. Định nghĩa data consistency, downtime, credential/audit checks và cách quản lý CVE risk nếu quay về vulnerable kernel.
+**Task:** Compare rollback, fail-forward, image replacement, vendor workarounds, and workload migration. Define data consistency, downtime, credential/audit checks, and how to manage CVE risk if returning to a vulnerable kernel.
 
-**Tự kiểm tra:** Không coi snapshot restore là đảm bảo khôi phục nhất quán mọi giao dịch hoặc giữ nguyên security state.
+**Self-check:** Do not treat snapshot restore as guaranteeing consistent transaction recovery or unchanged security state.
 
-### Bài tập 12 — Thiết kế patch assurance chương trình liên tục
+### Exercise 12 — Designing a Continuous Patch Assurance Program
 
-Tổ chức muốn một dashboard patch management cho nhiều OS/distributions, cloud accounts, endpoints và managed services. Hiện dashboard chỉ nhận “install success” từ agent.
+An organization wants a patch management dashboard spanning multiple OSes/distributions, cloud accounts, endpoints, and managed services. Currently the dashboard only ingests "install success" from agents.
 
-**Yêu cầu:** Thiết kế trạng thái, inventory sources, advisory mapping, risk tiers, activation/health evidence, metric với mẫu số và change-triggered reassessment. Đề xuất cơ chế xử lý **stale scan, EOL OS, golden-image drift, exceptions và revoked patches**.
+**Task:** Design statuses, inventory sources, advisory mappings, risk tiers, activation/health evidence, metrics with denominators, and change-triggered reassessment. Propose mechanisms for **stale scans, EOL OSes, golden-image drift, exceptions, and revoked patches**.
 
-**Tự kiểm tra:** Kết quả phải hỗ trợ **quyết định có evidence**, không chỉ đưa ra tỷ lệ cài đặt thành công.
+**Self-check:** Outputs must support **evidence-based decisions**, not just installation success rates.
 
-## 22. Checklist đánh giá Patch hệ điều hành
+## 22. OS Patching Assessment Checklist
 
-### 22.1. Phạm vi và rủi ro
+### 22.1. Scope and Risk
 
-- **Asset inventory:** Đã kiểm kê đủ physical, VM, cloud, cluster nodes, laptops, templates, offline và vendor-managed assets?
-- **Owner:** Mỗi asset/OS layer có business/system/patch execution owner?
-- **OS lifecycle:** Có xác định OS release/build, support status, architecture và patch channel?
-- **Population:** Có đối chiếu CMDB/cloud/EDR/patch agent/scanner để phát hiện chênh lệch?
-- **Threat intelligence:** Có vendor advisories, CVE, exploitation signals và risk triage?
-- **Applicability:** Affected/fixed build được xác định đúng OS/distribution/backport/supersedence?
-- **Exposure:** Network, user privileges, data, dependencies và isolation đã được xem xét?
-- **Deadline:** Có SLA/priority từ policy/risk owner, không tự suy bằng điểm CVSS?
-- **No fix:** Mitigations/monitoring và risk owner có rõ, không đếm là patched?
-- **Unsupported:** Có migration/isolation/risk decision cho EOL OS?
+- **Asset inventory:** Are physical, VM, cloud, cluster nodes, laptops, templates, offline, and vendor-managed assets inventoried?
+- **Owner:** Does each asset/OS layer have a business/system/patch execution owner?
+- **OS lifecycle:** Are OS release/build, support status, architecture, and patch channel identified?
+- **Population:** Are CMDB/cloud/EDR/patch agent/scanner reconciled to detect gaps?
+- **Threat intelligence:** Are vendor advisories, CVEs, exploitation signals, and risk triage active?
+- **Applicability:** Are affected/fixed builds determined per exact OS/distribution/backport/supersedence?
+- **Exposure:** Are network, user privileges, data, dependencies, and isolation reviewed?
+- **Deadlines:** Are SLAs/priorities derived from policy/risk owners rather than CVSS score alone?
+- **No fix:** Are mitigations/monitoring and risk owners clear, without counting as patched?
+- **Unsupported:** Are migration/isolation/risk decisions established for EOL OSes?
 
-### 22.2. Kiểm soát trước triển khai
+### 22.2. Pre-Deployment Controls
 
-- **Trusted source:** Update catalog/repo/signature/vendor channel đã được phê duyệt?
-- **Preconditions:** Có kiểm tra disk, dependencies, package conflict, kernel/driver/agent compatibility?
-- **Change approval:** Có change ID, scope, owner và emergency authority?
-- **Backups:** Có recovery/restore plan được xác minh theo workload, không chỉ snapshot tên gọi?
-- **Fail-forward/rollback:** Có lựa chọn và giới hạn, không tái mở exposure mà không quản lý?
-- **HA/quorum:** Có phân tích capacity, disruption budget, replication và trình tự reboot?
-- **Canary:** Có test subset đại diện production với security/functional gates?
-- **Maintenance:** Có communication, incident escalation, maintenance window và stop conditions?
-- **Least privilege:** Automation credentials, logging và secrets được kiểm soát?
+- **Trusted source:** Are update catalog/repo/signatures/vendor channels approved?
+- **Preconditions:** Were disk space, dependencies, package conflicts, and kernel/driver/agent compatibility checked?
+- **Change approval:** Are change ID, scope, owner, and emergency authority documented?
+- **Backups:** Are recovery/restore plans verified per workload, not just nominal snapshots?
+- **Fail-forward/rollback:** Are options and limits clear, without unmanaged re-exposure?
+- **HA/quorum:** Were capacity, disruption budgets, replication, and reboot sequencing analyzed?
+- **Canary:** Is a production-representative subset tested with security/functional gates?
+- **Maintenance:** Are communications, incident escalation, maintenance windows, and stop conditions defined?
+- **Least privilege:** Are automation credentials, logging, and secrets controlled?
 
-### 22.3. Kiểm chứng triển khai và trạng thái hiệu lực
+### 22.3. Deployment and Effective-State Verification
 
-- **Installed package:** Đúng package/KB/build/advisory mapping theo vendor?
-- **Reboot:** Nếu yêu cầu, đã reboot đúng và chứng minh OS/kernel đang chạy phiên bản mới?
-- **Livepatch:** Đã kiểm tra coverage/cài đặt/activation cho CVE cụ thể, không chỉ client installed?
-- **Service restart:** Userspace process đã load phiên bản library fixed?
-- **Functional health:** API, batch, data workflows, storage, network và cluster service đạt?
-- **Security health:** Firewall, IAM, EDR, audit, KMS, encryption, policy vẫn đúng?
-- **Cloud/image:** Golden image, launch templates, node pools và running instances đồng bộ?
-- **Container host:** Host kernel và userspace base image được xét tách biệt?
-- **Firmware:** Có review những advisories cần update driver, microcode, boot/firmware?
-- **Failure:** Những install failures/reboot issues/quorum violations không bị đánh dấu PASS?
+- **Installed package:** Does it match vendor package/KB/build/advisory mapping?
+- **Reboot:** Where required, did reboot succeed and is the running OS/kernel verified on the new version?
+- **Livepatch:** Were coverage/install/activation verified for the specific CVE, not just client presence?
+- **Service restart:** Have userspace processes loaded the fixed library version?
+- **Functional health:** Do APIs, batch jobs, data workflows, storage, network, and cluster services pass?
+- **Security health:** Are firewalls, IAM, EDR, audit, KMS, encryption, and policies intact?
+- **Cloud/image:** Are golden images, launch templates, node pools, and running instances synchronized?
+- **Container host:** Are host kernel and userspace base images evaluated separately?
+- **Firmware:** Are advisories requiring driver, microcode, or boot/firmware updates reviewed?
+- **Failures:** Are install failures/reboot issues/quorum violations prevented from being marked PASS?
 
-### 22.4. Assurance và báo cáo
+### 22.4. Assurance and Reporting
 
-- **States:** Có phân biệt DISCOVERED, PENDING, INSTALLED, REBOOT, VERIFIED, FAILED, EXCEPTION và UNKNOWN?
-- **Evidence:** Asset ID, vendor mapping, package state, running state, health và reviewer đầy đủ?
-- **Negative tests:** Có test pending reboot, wrong kernel, stale image, trust source, rollback và offline host?
-- **Population integrity:** Có kiểm tra assets mất agent, stopped instances, auto scaling và legacy nodes?
-- **Metrics:** Đã công bố mẫu số, denominator assumptions, cutoff, coverage và evidence freshness?
-- **On-time:** Đánh giá theo thời điểm **verified fixed state**, không chỉ install timestamp?
-- **Exceptions:** Có risk owner, expiry, mitigation test và remediation schedule?
-- **Findings:** Có root cause, owner, risk, closure criteria và retest evidence?
-- **Security incident:** Khi nghi compromise đã phối hợp điều tra, containment và credentials rotation?
-- **Audit:** Patch change/reboot/failure records được bảo vệ, không chứa secrets không cần thiết?
-- **Continuous:** Có re-evaluate khi advisory, OS release, image, cluster, vendor hoặc exposure thay đổi?
-- **Claims:** Kết luận chỉ bao gồm OS/fleet/advisory/time window đã được kiểm chứng?
+- **States:** Are DISCOVERED, PENDING, INSTALLED, REBOOT, VERIFIED, FAILED, EXCEPTION, and UNKNOWN separated?
+- **Evidence:** Are asset ID, vendor mapping, package state, running state, health, and reviewer complete?
+- **Negative tests:** Are pending reboot, wrong kernel, stale image, trusted source, rollback, and offline host tested?
+- **Population integrity:** Are missing-agent assets, stopped instances, auto-scaling, and legacy nodes checked?
+- **Metrics:** Are denominators, denominator assumptions, cutoffs, coverage, and evidence freshness published?
+- **On-time:** Measured against **verified fixed state** timestamp, not just install timestamp?
+- **Exceptions:** Do they have risk owners, expiries, mitigation tests, and remediation schedules?
+- **Findings:** Do they have root causes, owners, risk, closure criteria, and retest evidence?
+- **Security incidents:** When compromise is suspected, are investigation, containment, and credential rotation coordinated?
+- **Audit:** Are patch change/reboot/failure records protected and free of unnecessary secrets?
+- **Continuous:** Are re-evaluations triggered when advisories, OS releases, images, clusters, vendors, or exposure change?
+- **Claims:** Do conclusions cover only verified OSes/fleets/advisories/time windows?
 
-## 23. Tổng kết
+## 23. Summary
 
-Với mỗi advisory ảnh hưởng đến hệ điều hành, security assurance cần trả lời tuần tự:
+For every advisory affecting an operating system, security assurance must answer sequentially:
 
-1. **Ai bị ảnh hưởng?** Asset identity, OS/build, package/kernel và exposure đã được đối chiếu từ inventory tin cậy chưa?
-2. **Fix nào phù hợp?** Vendor advisory, fixed version/backport, dependencies và nguồn update đã được xác minh?
-3. **Rủi ro và thời hạn?** Tình hình khai thác, business impact, deadline hoặc exception theo authority nào?
-4. **Triển khai có an toàn?** Canary, maintenance, HA/quorum, backup và rollback/fail-forward được chuẩn bị?
-5. **Bản vá có hiệu lực chưa?** Package/KB đã cài có cần reboot/restart/livepatch, và runtime thực sự đã chuyển sang fixed state?
-6. **Hệ thống còn an toàn và hoạt động không?** Service health, IAM, KMS, audit, EDR và data integrity có đạt?
-7. **Toàn bộ population được xử lý thế nào?** Có unknown, pending, failed, EOL, exception hoặc golden images còn vulnerable?
-8. **Bằng chứng và follow-up?** Test logs, policy versions, reviewer, risk owner, finding closure và reassessment triggers đã có?
+1. **Who is affected?** Have asset identity, OS/build, packages/kernels, and exposure been reconciled from trusted inventories?
+2. **Which fix applies?** Have vendor advisories, fixed versions/backports, dependencies, and update sources been verified?
+3. **Risk and deadline?** What are the exploitation status, business impact, and deadline or exception under proper authority?
+4. **Is deployment safe?** Are canary, maintenance, HA/quorum, backups, and rollback/fail-forward prepared?
+5. **Is the patch effective?** Do installed packages/KBs require reboots/restarts/livepatches, and has runtime actually transitioned to the fixed state?
+6. **Is the system still secure and operational?** Do service health, IAM, KMS, audit, EDR, and data integrity pass?
+7. **How is the full population handled?** Are there unknown, pending, failed, EOL, exception, or still-vulnerable golden images?
+8. **Evidence and follow-up?** Are test logs, policy versions, reviewers, risk owners, finding closures, and reassessment triggers in place?
 
-**Điều cần ghi nhớ:** **Patch hệ điều hành** không đơn thuần là chạy công cụ cập nhật. Nó là quy trình quản lý **rủi ro bảo mật và tính sẵn sàng** có thể kiểm chứng, từ **advisory → affected inventory → trusted fix → staged deployment → activation → runtime/security verification → evidence → remediation/retest**. Trong **security assurance**, chỉ được khẳng định “đã vá” khi **fixed state đã có hiệu lực trong phạm vi được xác định**, những bảo vệ bắt buộc vẫn hoạt động và **mẫu số tài sản cùng các trường hợp chưa đủ bằng chứng** được công bố trung thực.
+**Key takeaway:** **OS patching** is not merely running an update tool. It is a verifiable process for managing **security risk and availability**, from **advisory → affected inventory → trusted fix → staged deployment → activation → runtime/security verification → evidence → remediation/retest**. In **security assurance**, "patched" may be claimed only when the **fixed state is active within a defined scope**, mandatory protections remain operational, and **the asset denominator and cases lacking sufficient evidence** are disclosed honestly.

@@ -1,86 +1,86 @@
 # Digital identity
 
-Một ứng dụng cần biết ai đang đăng nhập, một API cần biết dịch vụ nào đang gọi và một quản trị viên cần biết quyền nào phải thu hồi khi nhân viên nghỉ việc. Cả ba bài toán đều bắt đầu từ **digital identity — danh tính số**: cách hệ thống biểu diễn một thực thể để nhận diện, xác thực, cấp quyền và ghi nhận hoạt động của thực thể đó trong một ngữ cảnh cụ thể.
+An application needs to know who is signing in, an API needs to know which service is calling, and an administrator needs to know which permissions must be revoked when an employee leaves. All three problems begin with **digital identity**: how a system represents an entity to identify, authenticate, authorize, and record the activities of that entity within a specific context.
 
-Danh tính số không chỉ là tên đăng nhập, địa chỉ email hay một hàng trong bảng người dùng. Nó liên quan đến định danh, thuộc tính, nguồn dữ liệu, bằng chứng và vòng đời. Khi những thành phần này không rõ ràng, hệ thống có thể xác thực đúng credential nhưng gắn với sai người, cấp quyền từ thuộc tính không đáng tin hoặc tiếp tục cho truy cập sau khi quan hệ với tổ chức đã chấm dứt.
+A digital identity is not merely a username, an email address, or a row in a user table. It involves identifiers, attributes, data sources, evidence, and lifecycle. When these components are unclear, a system may authenticate the right credential yet bind it to the wrong person, grant permissions from untrusted attributes, or continue allowing access after the relationship with the organization has ended.
 
-Trong nền tảng IAM, mô hình danh tính số giúp kết nối quản lý tài khoản, MFA, phiên, SSO, OAuth/OIDC, RBAC, ABAC, danh tính workload và kiểm toán. Bài học này tập trung vào mô hình chung để các cơ chế đó cùng nói về đúng một chủ thể trong đúng phạm vi.
+Within an IAM platform, the digital identity model connects account management, MFA, sessions, SSO, OAuth/OIDC, RBAC, ABAC, workload identities, and auditing. This lesson focuses on the common model so that all of those mechanisms refer to the exact same subject within the exact right scope.
 
-## 1. Danh tính số biểu diễn điều gì?
+## 1. What does a digital identity represent?
 
-### 1.1. Thực thể và biểu diễn của thực thể
+### 1.1. Entities and their representations
 
-**Thực thể** là đối tượng mà hệ thống cần nhận diện. Thực thể có thể là một con người, tổ chức, thiết bị, ứng dụng, dịch vụ hoặc workload đang chạy.
+An **entity** is an object that a system needs to identify. An entity can be a person, an organization, a device, an application, a service, or a running workload.
 
-**Danh tính số** là biểu diễn của thực thể trong một miền hoặc ngữ cảnh, thông qua những định danh và thuộc tính mà hệ thống sử dụng. Biểu diễn này thường chỉ chứa phần thông tin cần cho mục đích của hệ thống.
+A **digital identity** is the representation of an entity within a domain or context, through the identifiers and attributes that the system uses. This representation typically contains only the portion of information needed for the system's purposes.
 
-Ví dụ, với cùng một người tên Lan:
+For example, for the same person named Lan:
 
-- Hệ thống nhân sự quan tâm mã nhân viên, đơn vị và trạng thái làm việc.
-- Ứng dụng hóa đơn quan tâm account nội bộ, tenant và quyền xử lý hóa đơn.
-- Ứng dụng mua sắm cá nhân quan tâm tài khoản khách hàng và thông tin giao nhận.
-- Diễn đàn kỹ thuật có thể chỉ cần biệt danh và địa chỉ liên hệ đã được xác nhận.
+- The HR system cares about employee ID, department, and employment status.
+- The invoicing application cares about the internal account, tenant, and invoice-processing permissions.
+- A personal shopping app cares about the customer account and shipping details.
+- A technical forum may only need a nickname and a confirmed contact address.
 
-Không có lý do để bốn hệ thống phải có cùng tập thuộc tính, cùng mức xác minh hoặc cùng định danh công khai.
+There is no reason for all four systems to share the same attribute set, the same level of verification, or the same public identifier.
 
-Một danh tính số cũng không mặc nhiên tương đương với một danh tính pháp lý đã được xác minh. Có dịch vụ cho phép dùng biệt danh; có dịch vụ cần xác minh mối quan hệ lao động; có quy trình yêu cầu chứng minh danh tính ở mức cao hơn. Mức xác minh phải phù hợp mục đích và rủi ro của dịch vụ.
+Nor is a digital identity automatically equivalent to a verified legal identity. Some services allow nicknames; some require verifying an employment relationship; some workflows require a higher level of identity proofing. The verification level must fit the purpose and risk of the service.
 
-### 1.2. Danh tính luôn có ngữ cảnh
+### 1.2. Identity always has context
 
-Ngữ cảnh có thể là:
+Context can be:
 
-- Một tổ chức hoặc miền quản lý.
-- Một tenant trong hệ thống nhiều tổ chức.
-- Một nhà cung cấp danh tính.
-- Một ứng dụng hoặc nhóm ứng dụng.
-- Một môi trường vận hành, như thử nghiệm hoặc sản xuất.
+- An organization or management domain.
+- A tenant in a multi-tenant system.
+- An identity provider.
+- An application or group of applications.
+- An operating environment, such as staging or production.
 
-Chuỗi `lan` chỉ có ý nghĩa khi biết nó thuộc miền nào. Hai tài khoản có cùng username ở hai tổ chức không nhất thiết đại diện cho cùng một người.
+The string `lan` only has meaning when you know which domain it belongs to. Two accounts with the same username in two organizations do not necessarily represent the same person.
 
-Ngược lại, cùng một người có thể có nhiều danh tính số được tách biệt có chủ đích. Tài khoản làm việc và tài khoản quản trị của Lan có thể cần hai biểu diễn riêng để tách quyền, điều kiện truy cập và dấu vết kiểm toán.
+Conversely, the same person can have multiple deliberately separated digital identities. Lan's work account and administrator account may require two distinct representations to separate permissions, access conditions, and audit trails.
 
-> Danh tính số là biểu diễn trong một ngữ cảnh, không phải hồ sơ toàn diện về một con người.
+> A digital identity is a representation within a context, not a comprehensive dossier on a human being.
 
-### 1.3. Không phải lúc nào cũng biết người thật phía sau
+### 1.3. The real person behind it is not always known
 
-Một diễn đàn có thể nhận diện ổn định tài khoản `member-872` mà không biết tên pháp lý của người sử dụng. Hệ thống vẫn có thể quản lý phiên, giới hạn hành vi và gán quyền cho danh tính đó.
+A forum can stably identify the account `member-872` without knowing the user's legal name. The system can still manage sessions, restrict behavior, and assign permissions to that identity.
 
-Đây là danh tính có biệt danh hoặc định danh thay thế. Nó không đồng nghĩa với ẩn danh tuyệt đối: nhà cung cấp dịch vụ vẫn có thể liên kết các hoạt động với nhau hoặc có dữ liệu cho phép nhận diện người sử dụng.
+This is a pseudonymous identity or one using a substitute identifier. It is not synonymous with absolute anonymity: the service provider may still be able to correlate activities with each other or hold data that enables identifying the user.
 
-Vì vậy, cần tách hai câu hỏi:
+Therefore, two questions must be separated:
 
-1. Hệ thống có phân biệt ổn định được chủ thể này với các chủ thể khác không?
-2. Hệ thống đã xác minh được những sự thật nào về chủ thể đó?
+1. Can the system stably distinguish this subject from other subjects?
+2. What facts has the system verified about that subject?
 
-Câu trả lời cho câu thứ nhất không tự quyết định câu trả lời cho câu thứ hai.
+The answer to the first question does not automatically determine the answer to the second.
 
-## 2. Phân biệt những thành phần thường bị gọi chung là “user”
+## 2. Distinguishing components commonly lumped together as "user"
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| Thực thể | Đối tượng được biểu diễn | Lan, dịch vụ xuất báo cáo |
-| Danh tính số | Biểu diễn của thực thể trong một ngữ cảnh | Danh tính nhân viên Lan trong tổ chức A |
-| Identifier | Giá trị dùng để nhận diện hoặc tham chiếu trong một phạm vi | `identity-7a2`, mã nhân viên |
-| Attribute | Đặc tính gắn với thực thể hoặc quan hệ của nó | Phòng ban, loại chủ thể, trạng thái nhân sự |
-| Account | Bản ghi được một hệ thống quản lý để phục vụ quan hệ và truy cập | Tài khoản nội bộ của Lan trên ứng dụng hóa đơn |
-| Credential hoặc authenticator | Bằng chứng hay phương tiện tham gia xác thực theo cơ chế được dùng | Mật khẩu, khóa bảo mật, khóa riêng |
-| Principal | Danh tính mà cơ chế bảo mật nhận diện để xử lý yêu cầu hoặc chính sách | Principal của Lan trong yêu cầu API |
-| Session | Ngữ cảnh truy cập được duy trì qua nhiều tương tác | Phiên trình duyệt sau đăng nhập |
-| Entitlement | Quyền hoặc khả năng truy cập được cấp trong phạm vi cụ thể | Quyền đọc hóa đơn tại tenant A |
+| Entity | Object being represented | Lan, report-export service |
+| Digital identity | Representation of an entity within a context | Lan's employee identity in organization A |
+| Identifier | Value used to identify or reference within a scope | `identity-7a2`, employee ID |
+| Attribute | Characteristic attached to an entity or its relationships | Department, subject type, employment status |
+| Account | Record managed by a system to support relationship and access | Lan's internal account on the invoicing application |
+| Credential or authenticator | Evidence or means to participate in authentication under the mechanism used | Password, security key, private key |
+| Principal | Identity recognized by a security mechanism to process a request or policy | Lan's principal in an API request |
+| Session | Access context maintained across multiple interactions | Browser session after sign-in |
+| Entitlement | Permission or access capability granted within a specific scope | Permission to read invoices in tenant A |
 
-Các khái niệm này liên quan nhưng không có quan hệ một–một bắt buộc trong mọi hệ thống.
+These concepts are related, but they do not have a mandatory one-to-one relationship in every system.
 
-Ví dụ, một danh tính nhân viên có thể được cấp tài khoản trên nhiều ứng dụng. Một account có thể hỗ trợ nhiều phương thức xác thực. Một phiên có thể được chấm dứt mà không xóa account. Thay khóa bảo mật không nhất thiết thay identifier của danh tính.
+For example, an employee identity may be provisioned with accounts across multiple applications. An account may support multiple authentication methods. A session can be terminated without deleting the account. Replacing a security key does not necessarily change the identity's identifier.
 
-Đặc biệt, **credential không phải danh tính**. Credential giúp chứng minh quyền kiểm soát một phương tiện xác thực hoặc tham gia xác thực một danh tính theo quy trình. Nếu credential bị đánh cắp, kẻ khác có thể sử dụng nó; sự tồn tại của credential không bảo đảm người đang cầm nó luôn là chủ thể dự kiến.
+In particular, **a credential is not an identity**. A credential helps prove control over an authentication factor or participate in authenticating an identity according to a workflow. If a credential is stolen, someone else can use it; the existence of a credential does not guarantee the person holding it is always the intended subject.
 
-## 3. Một mô hình danh tính số cần những thông tin nào?
+## 3. What information does a digital identity model need?
 
-### 3.1. Identifier ổn định
+### 3.1. Stable identifier
 
-Identifier nội bộ nên nhận diện ổn định một bản ghi trong phạm vi thiết kế. Khi người dùng đổi tên hoặc email, các quan hệ quyền và lịch sử vẫn phải tham chiếu đúng thực thể.
+An internal identifier should stably identify a record within the scope of the design. When a user changes their name or email, permission relationships and history must still reference the correct entity.
 
-Ví dụ:
+For example:
 
 ```text
 identity_id: identity-7a2
@@ -88,142 +88,142 @@ display_name: Nguyễn Lan
 email: lan@example.test
 ```
 
-Trong mô hình này:
+In this model:
 
-- `identity_id` là định danh nội bộ.
-- `display_name` phục vụ hiển thị.
-- `email` phục vụ mục đích liên hệ hoặc đăng nhập nếu hệ thống cho phép.
+- `identity_id` is the internal identifier.
+- `display_name` is used for display.
+- `email` is used for contact or sign-in if the system allows it.
 
-Không dùng việc trùng tên hiển thị để hợp nhất danh tính. Cũng không mặc định email luôn bất biến, duy nhất giữa mọi nguồn và không bao giờ được tái cấp.
+Do not use matching display names to merge identities. Nor should you assume an email is always immutable, unique across all sources, and never reassigned.
 
-Khi một account bị xóa rồi một người khác đăng ký cùng email, người mới không được tự động kế thừa identifier cùng các quyền của người cũ.
+When an account is deleted and someone else registers with the same email, the new person must not automatically inherit the old person's identifier and permissions.
 
-### 3.2. Loại chủ thể và phạm vi quản lý
+### 3.2. Subject type and management scope
 
-Loại chủ thể cho biết hệ thống đang nói về con người, dịch vụ, thiết bị hay loại thực thể khác.
+Subject type indicates whether the system is referring to a human, service, device, or other entity type.
 
-Phạm vi quản lý cho biết bên nào quản lý bản ghi và các quy tắc áp dụng. Một mã nội bộ duy nhất trong tenant A có thể trùng với mã ở tenant B. Nếu thiết kế dùng identifier theo tenant, mọi phép tra cứu và liên kết cần đi kèm tenant tương ứng.
+Management scope indicates which party manages the record and which rules apply. An internal code that is unique within tenant A may collide with a code in tenant B. If the design uses tenant-scoped identifiers, every lookup and binding must include the corresponding tenant.
 
-Không nên suy ra loại chủ thể từ cách đặt tên, chẳng hạn thấy username kết thúc bằng `-bot` thì coi là dịch vụ. Đây phải là thông tin được quản lý rõ ràng.
+Subject type should not be inferred from naming conventions, such as treating a username ending in `-bot` as a service. This must be explicitly managed information.
 
-### 3.3. Thuộc tính và quan hệ
+### 3.3. Attributes and relationships
 
-Thuộc tính có thể gồm phòng ban, chức danh, trạng thái nhân sự hoặc mức xác minh liên hệ. Quan hệ có thể gồm membership trong tenant, người quản lý, nhóm hoặc liên kết với một danh tính ngoài.
+Attributes may include department, job title, employment status, or contact verification level. Relationships may include membership in a tenant, manager, groups, or links to an external identity.
 
-Không phải dữ liệu nào cũng nên lưu như một thuộc tính phẳng của danh tính. Ví dụ:
+Not all data should be stored as a flat attribute on the identity. For example:
 
 ```text
-Lan là người duyệt hóa đơn tại tenant A
-Lan là người chỉ xem tại tenant B
+Lan is an invoice approver in tenant A
+Lan is a viewer only in tenant B
 ```
 
-Nếu chỉ lưu `role=approver` trên hồ sơ toàn cục, ứng dụng có thể áp dụng sai quyền sang tenant B. Membership và việc gán role cần giữ được phạm vi của chúng.
+If you only store `role=approver` on the global profile, the application might wrongly apply permissions to tenant B. Membership and role assignments must preserve their scope.
 
-Tương tự, “chủ sở hữu workload” là quan hệ quản trị. Nó không đồng nghĩa workload được thừa hưởng mọi quyền cá nhân của chủ sở hữu.
+Similarly, "workload owner" is an administrative relationship. It does not mean the workload inherits all personal permissions of its owner.
 
-### 3.4. Nguồn gốc và mức độ xác minh
+### 3.4. Provenance and verification level
 
-Một thuộc tính có giá trị chưa đủ; cần biết thông tin đó đến từ đâu và được xác minh ra sao.
+Having an attribute value is not enough; you need to know where that information came from and how it was verified.
 
-Ví dụ:
+For example:
 
-| Thuộc tính | Nguồn | Có thể kết luận gì? |
+| Attribute | Source | What can be concluded? |
 |---|---|---|
-| Tên hiển thị do người dùng nhập | Tự khai báo | Người dùng muốn được hiển thị bằng tên đó |
-| Email đã hoàn tất thử thách xác nhận | Quy trình xác nhận liên hệ | Có bằng chứng kiểm soát địa chỉ tại thời điểm xác nhận |
-| Trạng thái nhân viên | Hệ thống nhân sự có thẩm quyền | Có căn cứ về quan hệ lao động theo quy trình của tổ chức |
-| Phòng ban gửi trong request body | Client tự gửi | Chưa đủ căn cứ dùng để cấp quyền |
-| Danh tính workload từ nền tảng thực thi được tin cậy | Cơ chế cấp danh tính workload | Có thể ánh xạ workload theo quan hệ tin cậy đã cấu hình |
+| Display name entered by user | Self-asserted | The user wants to be displayed by that name |
+| Email that completed a confirmation challenge | Contact confirmation workflow | There is evidence of address control at the time of confirmation |
+| Employee status | Authoritative HR system | There is a basis for the employment relationship under organizational processes |
+| Department sent in request body | Client-submitted | Not sufficient basis to grant permissions |
+| Workload identity from a trusted execution platform | Workload identity issuance mechanism | The workload can be mapped according to the configured trust relationship |
 
-Xác nhận email không tự chứng minh tên pháp lý, quyền đại diện công ty hoặc quyền quản trị. Mỗi bằng chứng chỉ hỗ trợ một kết luận trong phạm vi của nó.
+Confirming an email does not by itself prove a legal name, authority to represent a company, or administrative privileges. Each piece of evidence supports a conclusion only within its scope.
 
-### 3.5. Trạng thái và thời gian
+### 3.5. State and time
 
-Dữ liệu danh tính có thể đúng ở thời điểm thu thập nhưng không còn đúng khi cấp quyền.
+Identity data may be accurate at the time of collection yet no longer accurate at the time of authorization.
 
-Những mốc hữu ích có thể gồm:
+Useful timestamps may include:
 
-- Thời điểm tạo hoặc đăng ký.
-- Thời điểm xác minh một thuộc tính.
-- Thời điểm nguồn có thẩm quyền cập nhật.
-- Thời điểm ứng dụng đồng bộ gần nhất.
-- Ngày hết hạn quan hệ hợp đồng hoặc membership.
-- Thời điểm vô hiệu hóa hoặc thu hồi.
+- Creation or registration time.
+- Time an attribute was verified.
+- Time of update from an authoritative source.
+- Time of the application's most recent synchronization.
+- Expiration date of a contract relationship or membership.
+- Time of deactivation or revocation.
 
-Không bắt buộc mọi mô hình đều có cùng bộ field. Tuy nhiên, hệ thống phải có cách giải thích nguồn, độ mới và vòng đời của dữ liệu được dùng cho quyết định bảo mật.
+Not every model is required to have the exact same set of fields. However, the system must have a way to interpret the source, freshness, and lifecycle of data used for security decisions.
 
-## 4. Nhận diện, xác minh danh tính, xác thực và cấp quyền
+## 4. Identification, identity proofing, authentication, and authorization
 
-Bốn công việc này có thể nằm trong cùng một hành trình người dùng nhưng trả lời các câu hỏi khác nhau.
+These four tasks may occur within the same user journey, yet they answer different questions.
 
-### 4.1. Nhận diện: đang đề cập tới danh tính nào?
+### 4.1. Identification: which identity is being referred to?
 
-Người dùng nhập email hoặc username để hệ thống tìm danh tính được khai báo.
-
-```text
-“Tôi muốn đăng nhập với tài khoản lan@example.test.”
-```
-
-Ở bước này, hệ thống chưa có đủ căn cứ kết luận người gửi là người được phép sử dụng account đó.
-
-### 4.2. Xác minh danh tính: có căn cứ cho sự liên hệ nào?
-
-Identity proofing là quá trình kiểm tra bằng chứng nhằm thiết lập mức tin cậy rằng người đăng ký tương ứng với danh tính được khai báo, theo mục tiêu và mức bảo đảm của quy trình.
-
-Tùy ngữ cảnh, tổ chức còn cần xác minh các quan hệ hoặc thuộc tính cụ thể, như việc người đó là nhân viên đang làm việc hay được phép đại diện một đơn vị. Không nên coi một lần kiểm tra quan hệ là đã chứng minh mọi sự thật về con người.
-
-Không phải ứng dụng nào cũng cần quy trình xác minh danh tính thực ở mức cao. Yêu cầu thu thập thêm dữ liệu phải có mục đích cụ thể, thay vì xem đây là điều kiện mặc định để tạo mọi tài khoản.
-
-### 4.3. Xác thực: bên truy cập chứng minh điều gì?
-
-Authentication kiểm tra bằng chứng theo phương thức được hỗ trợ để thiết lập danh tính của bên truy cập trong ngữ cảnh của hệ thống.
-
-Ví dụ:
-
-- Kiểm tra mật khẩu của account.
-- Kiểm tra bằng chứng sở hữu khóa đã đăng ký.
-- Tiếp nhận và kiểm tra kết quả xác thực từ nhà cung cấp danh tính đáng tin cậy.
-- Xác thực workload dựa trên danh tính do nền tảng cấp theo quan hệ tin cậy.
-
-MFA kết hợp các yếu tố xác thực theo chính sách. Nó giúp tăng mức bảo đảm xác thực, nhưng không tự sửa một liên kết account đã bị tạo sai hoặc tự xác minh lại mọi thuộc tính hồ sơ.
-
-### 4.4. Cấp quyền: được làm gì trong hoàn cảnh này?
-
-Authorization quyết định liệu chủ thể có được thực hiện một hành động trên tài nguyên cụ thể hay không.
+The user enters an email or username so the system can look up the claimed identity.
 
 ```text
-Danh tính đã xác thực
-+ trạng thái và membership hiện hành
-+ quyền được cấp
-+ tài nguyên và ngữ cảnh
-→ quyết định cho phép hoặc từ chối
+"I want to sign in with the account lan@example.test."
 ```
 
-Lan có thể xác thực hợp lệ nhưng vẫn bị từ chối vì đã chuyển phòng ban, membership hết hạn hoặc yêu cầu hướng tới tài nguyên của tenant khác.
+At this step, the system does not yet have sufficient grounds to conclude that the sender is authorized to use that account.
 
-Chất lượng xác minh danh tính, mức bảo đảm xác thực và phạm vi quyền là các chiều riêng. Không nên gộp chúng thành một nhãn mơ hồ như `trusted_user=true` rồi dùng nhãn đó để cho phép mọi hành động.
+### 4.2. Identity proofing: what grounds exist for the association?
 
-## 5. Nguồn dữ liệu có thẩm quyền và ranh giới tin cậy
+Identity proofing is the process of checking evidence to establish a level of confidence that the registrant corresponds to the claimed identity, aligned with the process's objective and assurance level.
 
-### 5.1. Không có một nguồn đúng cho mọi thuộc tính
+Depending on the context, an organization also needs to verify specific relationships or attributes, such as whether the person is an active employee or authorized to represent a unit. A single relationship check should not be treated as having proven every fact about the person.
 
-Nguồn có thẩm quyền là nguồn được tổ chức giao trách nhiệm xác lập hoặc quản lý một loại thông tin trong phạm vi nhất định.
+Not every application needs a high-assurance real-world identity proofing process. Requirements to collect additional data must have a specific purpose, rather than being treated as the default requirement for creating every account.
 
-Ví dụ:
+### 4.3. Authentication: what does the accessing party prove?
 
-- Hệ thống nhân sự quản lý trạng thái làm việc.
-- Hệ thống quản lý nhà thầu quản lý đơn vị bảo trợ và ngày hết hạn hợp đồng.
-- Nhà cung cấp danh tính quản lý phương thức đăng nhập và kết quả xác thực.
-- Ứng dụng hóa đơn quản lý quyền duyệt hóa đơn tại từng tenant.
-- Nền tảng chạy workload quản lý các thuộc tính kỹ thuật dùng để cấp danh tính cho workload đó.
+Authentication verifies evidence according to a supported method to establish the identity of the accessing party within the system's context.
 
-Một nhà cung cấp danh tính có thể tập hợp thuộc tính từ nhiều nguồn. Việc thuộc tính xuất hiện trong kết quả đăng nhập không làm nó trở thành nguồn gốc có thẩm quyền đối với mọi nghiệp vụ.
+For example:
 
-### 5.2. Claim là lời khẳng định, cần được đặt trong quan hệ tin cậy
+- Verifying the account's password.
+- Verifying proof of possession of a registered key.
+- Receiving and verifying an authentication result from a trusted identity provider.
+- Authenticating a workload based on a platform-issued identity under a trust relationship.
 
-Claim là thông tin mà một bên khẳng định về chủ thể, phiên hoặc ngữ cảnh. Claim có thể được truyền trong token hoặc thông điệp của một giao thức.
+MFA combines authentication factors according to policy. It increases authentication assurance, but does not automatically fix an account link that was created incorrectly or re-verify all profile attributes.
 
-Ví dụ:
+### 4.4. Authorization: what is allowed in this situation?
+
+Authorization decides whether a subject is permitted to perform an action on a specific resource.
+
+```text
+Authenticated identity
++ current status and membership
++ granted permissions
++ resource and context
+→ allow or deny decision
+```
+
+Lan can authenticate validly yet still be denied because she changed departments, her membership expired, or the request targets a resource in another tenant.
+
+Identity proofing quality, authentication assurance level, and permission scope are separate dimensions. They should not be collapsed into a vague label like `trusted_user=true` and then used to allow every action.
+
+## 5. Authoritative data sources and trust boundaries
+
+### 5.1. There is no single source of truth for all attributes
+
+An authoritative source is a source designated by the organization with responsibility for establishing or managing a type of information within a given scope.
+
+For example:
+
+- The HR system manages employment status.
+- The contractor management system manages sponsoring unit and contract expiration date.
+- The identity provider manages sign-in methods and authentication results.
+- The invoicing application manages invoice-approval permissions in each tenant.
+- The workload execution platform manages technical attributes used to issue an identity for that workload.
+
+An identity provider may aggregate attributes from multiple sources. The fact that an attribute appears in a sign-in result does not make the identity provider the authoritative origin for every business domain.
+
+### 5.2. A claim is an assertion that must be placed within a trust relationship
+
+A claim is information that a party asserts about a subject, session, or context. Claims can be transmitted in a token or protocol message.
+
+For example:
 
 ```json
 {
@@ -233,46 +233,46 @@ Ví dụ:
 }
 ```
 
-Đây chỉ là minh họa dữ liệu, không phải token hoàn chỉnh và không đủ để xác thực một yêu cầu.
+This is only a data illustration, not a complete token and not sufficient to authenticate a request.
 
-Để sử dụng claim, ứng dụng cần biết:
+To use a claim, the application needs to know:
 
-1. Ai phát hành và cơ chế nào chứng minh nguồn phát hành?
-2. Thông điệp hoặc token có dành cho ứng dụng hoặc API này không?
-3. Nó có hợp lệ trong luồng, thời điểm và mục đích đang xử lý không?
-4. Issuer có được tin để khẳng định thuộc tính đó không?
-5. Thuộc tính được ánh xạ sang dữ liệu nội bộ và chính sách theo quy tắc nào?
+1. Who issued it and what mechanism proves the issuer?
+2. Is the message or token intended for this application or API?
+3. Is it valid for the flow, time, and purpose being processed?
+4. Is the issuer trusted to assert that attribute?
+5. By what rules is the attribute mapped to internal data and policies?
 
-Chữ ký hợp lệ hỗ trợ xác minh nguồn phát hành và tính toàn vẹn theo cơ chế được dùng. Nó không tự bảo đảm issuer có thẩm quyền cấp quyền quản trị trên ứng dụng nhận.
+A valid signature supports verifying the issuer and integrity under the mechanism used. It does not by itself guarantee that the issuer has authority to grant administrative privileges on the receiving application.
 
-### 5.3. Phân biệt nguồn khai báo và nguồn quyết định
+### 5.3. Distinguishing declared sources from decision sources
 
-Client có thể gửi tenant đang muốn truy cập. Đây là dữ liệu chọn ngữ cảnh; server vẫn phải kiểm tra membership và tenant của tài nguyên.
+A client can send the tenant it wants to access. This is context-selection data; the server must still verify membership and the resource's tenant.
 
-Người dùng có thể cập nhật tên hiển thị. Đây có thể là dữ liệu hồ sơ hợp lệ nhưng không nhất thiết là dữ liệu dùng để xác minh người lao động.
+A user can update their display name. This may be valid profile data, yet not necessarily data used to verify an employee.
 
-Một token có thể chứa role từ bên ngoài. Ứng dụng chỉ nên áp dụng role đó nếu đã định nghĩa quan hệ tin cậy, ý nghĩa, phạm vi và quy tắc ánh xạ tương ứng. Không tự động coi chuỗi `admin` từ mọi nguồn là quyền quản trị nội bộ.
+A token may contain a role from an external source. The application should apply that role only if it has defined the corresponding trust relationship, meaning, scope, and mapping rules. Do not automatically treat the string `admin` from every source as an internal administrative privilege.
 
-### 5.4. Xử lý khác biệt và dữ liệu cũ
+### 5.4. Handling discrepancies and stale data
 
-Giả sử hồ sơ nội bộ ghi Lan thuộc phòng tài chính, còn hệ thống nhân sự đã chuyển Lan sang bộ phận vận hành.
+Suppose the internal profile lists Lan in the finance department, while the HR system has already moved Lan to operations.
 
-Một quy trình rõ ràng cần xác định:
+A clear process needs to define:
 
-- Nguồn nào quyết định giá trị chính thức.
-- Đồng bộ theo sự kiện hay theo chu kỳ.
-- Lần cập nhật nào mới hơn.
-- Quyền nào phụ thuộc vào thuộc tính đã thay đổi.
-- Khi đồng bộ lỗi, quyết định nào có thể dùng dữ liệu cũ và trong bao lâu.
-- Khi không đủ căn cứ, hành động nào phải bị từ chối hoặc yêu cầu xử lý bổ sung.
+- Which source determines the official value.
+- Event-driven synchronization or periodic synchronization.
+- Which update is newer.
+- Which permissions depend on the changed attribute.
+- When synchronization fails, which decisions may use stale data and for how long.
+- When grounds are insufficient, which actions must be denied or require additional handling.
 
-Không dùng quy tắc “bản ghi nào được ghi sau cùng luôn thắng” cho mọi nguồn. Một cập nhật mới từ nguồn không có thẩm quyền vẫn không nên thay trạng thái chính thức từ nguồn có thẩm quyền.
+Do not apply a "last write wins" rule across all sources. A newer update from an unauthoritative source still must not replace the official state from an authoritative source.
 
-## 6. Ví dụ mô hình danh tính cho ứng dụng hóa đơn
+## 6. Example identity model for an invoicing application
 
-### 6.1. Hồ sơ danh tính và liên kết đăng nhập
+### 6.1. Identity profile and login links
 
-Xét ứng dụng nhiều tenant có SSO doanh nghiệp. Một mô hình minh họa có thể gồm:
+Consider a multi-tenant application with enterprise SSO. An illustrative model might include:
 
 ```json
 {
@@ -307,11 +307,11 @@ Xét ứng dụng nhiều tenant có SSO doanh nghiệp. Một mô hình minh h�
 }
 ```
 
-Các tên field và giá trị trên là lựa chọn minh họa, không phải schema IAM bắt buộc. Trạng thái `active` của hồ sơ cũng cần có nghĩa vận hành rõ ràng trong hệ thống thực tế.
+The field names and values above are illustrative choices, not a mandatory IAM schema. The profile's `active` status also needs a clear operational meaning in a real system.
 
-Bản ghi này không chứa mật khẩu, token phiên hay khóa riêng. Nó biểu diễn danh tính và nguồn tham chiếu, không thay thế kho quản lý credential hoặc cơ chế xác thực.
+This record does not contain passwords, session tokens, or private keys. It represents the identity and source references, rather than replacing a credential store or authentication mechanism.
 
-Thông tin membership có thể được quản lý riêng:
+Membership information can be managed separately:
 
 ```json
 {
@@ -323,230 +323,230 @@ Thông tin membership có thể được quản lý riêng:
 }
 ```
 
-Tách membership giúp ứng dụng quản lý việc Lan tham gia tenant A mà không đồng nhất quan hệ đó với toàn bộ danh tính của Lan.
+Separating membership helps the application manage Lan's participation in tenant A without conflating that relationship with Lan's entire identity.
 
-### 6.2. Ánh xạ danh tính ngoài vào hồ sơ nội bộ
+### 6.2. Mapping external identities to internal profiles
 
-Với OIDC, ứng dụng thường liên kết người dùng bên ngoài qua cặp issuer và subject, được biểu diễn bởi `iss` và `sub`, sau khi kiểm tra kết quả đăng nhập đúng quy trình.
+With OIDC, applications typically link external users via the issuer and subject pair, represented by `iss` and `sub`, after verifying the sign-in result properly.
 
 ```text
 (issuer, subject)
-      ↓ tra cứu liên kết đã được kiểm soát
-identity_id nội bộ
-      ↓ tìm account và membership phù hợp
-ngữ cảnh truy cập của ứng dụng
+      ↓ controlled link lookup
+internal identity_id
+      ↓ find corresponding account and membership
+application access context
 ```
 
-Cần tránh ba suy luận sai:
+Three false inferences must be avoided:
 
-- Hai issuer trả cùng một chuỗi `sub` thì đó là cùng một người.
-- Hai kết quả đăng nhập có cùng email thì phải gộp account.
-- Đăng nhập thành công ở issuer thì đương nhiên có quyền tại mọi tenant của ứng dụng.
+- Two issuers returning the same `sub` string means it is the same person.
+- Two sign-in results having the same email means the accounts must be merged.
+- Successfully signing in at the issuer naturally grants access to every tenant in the application.
 
-Subject có thể có giá trị khác nhau giữa các ngữ cảnh client theo cách issuer cấu hình, chẳng hạn subject dạng pairwise. Vì thế, việc liên kết nhiều ứng dụng hay nhiều nguồn danh tính cần quy trình rõ ràng, không dựa vào giả định về chuỗi định danh.
+Subjects can have different values across client contexts depending on how the issuer is configured, such as pairwise subjects. Therefore, linking across multiple applications or identity sources requires an explicit process, not assumptions about identifier strings.
 
-Nếu chưa có liên kết, hệ thống có thể từ chối, tạo account theo chính sách cấp phát khi đăng nhập hoặc đưa người dùng vào quy trình đăng ký. Lựa chọn đó phải được thiết kế trước; không có một hành vi mặc định đúng cho mọi ứng dụng.
+If no link exists yet, the system may deny access, create an account under a sign-in provisioning policy, or direct the user into a registration workflow. That choice must be designed upfront; there is no single default behavior that is right for every application.
 
-### 6.3. Luồng xử lý từ dữ liệu tới quyền truy cập
+### 6.3. Processing flow from data to access permissions
 
 ```mermaid
 flowchart TD
-    A[Nguồn nhân sự có thẩm quyền] --> B[Hồ sơ danh tính nội bộ]
-    C[Kết quả đăng nhập SSO đã kiểm tra] --> D[Tra cứu liên kết issuer và subject]
+    A[Authoritative HR source] --> B[Internal identity profile]
+    C[Verified SSO sign-in result] --> D[Issuer and subject link lookup]
     D --> B
-    B --> E[Kiểm tra trạng thái danh tính và account]
-    E --> F[Xác định membership theo tenant]
-    F --> G[Thiết lập principal và ngữ cảnh yêu cầu]
-    G --> H[Đánh giá quyền với hành động và tài nguyên]
-    H --> I[Ghi nhận quyết định kiểm toán]
+    B --> E[Check identity and account status]
+    E --> F[Resolve tenant membership]
+    F --> G[Establish principal and request context]
+    G --> H[Evaluate permissions for action and resource]
+    H --> I[Record audit decision]
 ```
 
-Sơ đồ này mô tả một cách triển khai, không yêu cầu mọi ứng dụng phải có cùng số tầng hoặc cùng bảng dữ liệu.
+This diagram illustrates one implementation approach, not a requirement that every application have the same number of layers or the same data tables.
 
-Mấu chốt là dữ liệu từ client hoặc token phải đi qua các bước kiểm tra và ánh xạ phù hợp trước khi trở thành dữ liệu tin cậy cho chính sách.
+The key point is that data from the client or token must pass through appropriate validation and mapping steps before becoming trusted input for policy.
 
-## 7. Vòng đời danh tính số
+## 7. Digital identity lifecycle
 
-Danh tính số không kết thúc ở bước tạo account. Nó cần được quản lý trong suốt thời gian thực thể có quan hệ với hệ thống.
+Digital identity does not end at account creation. It must be managed throughout the entire time the entity has a relationship with the system.
 
-### 7.1. Đăng ký và khởi tạo
+### 7.1. Registration and initialization
 
-Ở bước đầu, hệ thống cần xác định loại chủ thể, phạm vi quản lý, dữ liệu tối thiểu và quy trình xác minh cần thiết.
+At the initial step, the system needs to determine the subject type, management scope, minimum data, and required verification workflow.
 
-Với nhân viên, danh tính có thể được khởi tạo từ nguồn nhân sự. Với khách hàng, quá trình có thể bắt đầu bằng đăng ký tự phục vụ. Với workload, danh tính có thể được thiết lập từ cấu hình triển khai và quan hệ tin cậy của nền tảng.
+For employees, the identity can be initialized from the HR source. For customers, the process may begin with self-service registration. For workloads, the identity can be established from deployment configuration and the platform's trust relationship.
 
-Không nên cho một nguồn đăng ký tự phục vụ tự khai báo rằng chủ thể là nhân viên đang làm việc hoặc quản trị viên.
+A self-service registration source should not be allowed to self-assert that the subject is an active employee or an administrator.
 
-### 7.2. Liên kết phương thức xác thực
+### 7.2. Binding authentication methods
 
-Hệ thống liên kết phương tiện xác thực hoặc danh tính ngoài với hồ sơ phù hợp.
+The system binds authentication factors or external identities to the appropriate profile.
 
-Đây là thời điểm quan trọng: nếu liên kết nhầm khóa bảo mật, số điện thoại hoặc tài khoản SSO vào hồ sơ của người khác, các lần xác thực sau có thể hoàn toàn hợp lệ về kỹ thuật nhưng dẫn tới sai danh tính nội bộ.
+This is a critical moment: if a security key, phone number, or SSO account is mistakenly bound to someone else's profile, subsequent authentications may be completely valid technically yet lead to the wrong internal identity.
 
-Đổi hoặc khôi phục phương thức xác thực cũng cần kiểm soát tương xứng. Độ mạnh của lần đăng nhập thường ngày không bù được một quy trình khôi phục cho phép chiếm quyền điều khiển account quá dễ dàng.
+Changing or recovering authentication methods also requires commensurate controls. The strength of everyday sign-in cannot compensate for a recovery workflow that allows account takeover too easily.
 
-### 7.3. Cấp phát account và quyền
+### 7.3. Account and permission provisioning
 
-Một danh tính mới không nhất thiết được cấp ngay mọi tài khoản hoặc role.
+A new identity does not necessarily get every account or role immediately.
 
-Cần xác định:
+It is necessary to determine:
 
-- Ứng dụng nào cần được cấp account.
-- Membership nào cần được tạo.
-- Role nào có thể cấp theo chính sách.
-- Quyền nào cần phê duyệt, thời hạn hoặc điều kiện bổ sung.
-- Ai chịu trách nhiệm đối với quyền đặc biệt.
+- Which applications need an account provisioned.
+- Which memberships need to be created.
+- Which roles can be granted by policy.
+- Which permissions require approval, expiration, or additional conditions.
+- Who is accountable for privileged access.
 
-Danh tính trả lời “đang nói về ai”; quyền trả lời “được phép làm gì”. Tách hai lớp này giúp áp dụng nguyên tắc ít quyền nhất.
+Identity answers "who are we talking about"; authorization answers "what are they allowed to do." Separating these two layers helps enforce the principle of least privilege.
 
-### 7.4. Thay đổi và rà soát
+### 7.4. Changes and reviews
 
-Khi Lan chuyển phòng ban, cần cập nhật thuộc tính và xem xét các quyền phụ thuộc vào vị trí cũ.
+When Lan changes departments, attributes must be updated and permissions dependent on her previous position must be reviewed.
 
-Không chỉ cộng quyền mới rồi để nguyên toàn bộ quyền cũ. Sự tích lũy này làm phạm vi truy cập tăng dần dù công việc thực tế đã thay đổi.
+Do not simply add new permissions while leaving all old permissions intact. This accumulation causes access scope to creep upward even though actual job duties have changed.
 
-Đối với nhà thầu, ngày kết thúc hợp đồng và người bảo trợ cần được xem xét. Đối với workload, thay đổi chủ sở hữu, môi trường chạy hoặc mục đích sử dụng cũng có thể làm chính sách truy cập cần thay đổi.
+For contractors, contract end dates and sponsors need to be reviewed. For workloads, changes in owner, execution environment, or intended purpose can also require changing access policies.
 
-### 7.5. Vô hiệu hóa, thu hồi và lưu giữ
+### 7.5. Deactivation, revocation, and retention
 
-Khi quan hệ chấm dứt, cần xem xét đồng thời:
+When a relationship ends, the following must be considered simultaneously:
 
-- Khả năng xác thực và phát hành phiên mới.
-- Các session đang hoạt động.
-- Refresh token và các token truy cập đã phát hành.
-- Account tại ứng dụng liên kết.
-- Membership, role assignment và credential còn tồn tại.
-- Bản sao dữ liệu danh tính hoặc quyền trong cache và hệ thống khác.
+- Ability to authenticate and issue new sessions.
+- Active sessions.
+- Refresh tokens and issued access tokens.
+- Accounts at connected applications.
+- Remaining memberships, role assignments, and credentials.
+- Copies of identity or permission data in caches and other systems.
 
-Đổi trạng thái trong một bảng không tự bảo đảm mọi hệ thống đã ngừng chấp nhận truy cập. Cơ chế thu hồi và thời gian lan truyền cần được thiết kế, đặc biệt với các thành phần dùng dữ liệu hoặc token có thời hạn riêng.
+Changing a status in one table does not automatically guarantee all systems have stopped accepting access. Revocation mechanisms and propagation delays must be designed, especially for components using data or tokens with their own lifetimes.
 
-Vô hiệu hóa truy cập cũng không đồng nghĩa phải xóa ngay mọi dữ liệu nhận diện. Hệ thống có thể cần giữ các tham chiếu phục vụ kiểm toán theo chính sách lưu giữ, đồng thời hạn chế dữ liệu và chấm dứt khả năng sử dụng quyền.
+Disabling access does not mean all identifying data must be deleted immediately. The system may need to retain references for auditing under a retention policy, while restricting data and ending the ability to use permissions.
 
-Nếu người dùng quay lại, việc khôi phục hay tạo mới danh tính phải dựa trên quy trình xác minh và chính sách rõ ràng. Không tự động phục hồi toàn bộ quyền cũ chỉ vì cùng một email xuất hiện.
+If a user returns, restoring or creating a new identity must follow an explicit verification process and policy. Do not automatically restore all previous permissions just because the same email appears.
 
-## 8. Danh tính con người và danh tính phi con người
+## 8. Human identities and non-human identities
 
-Các loại danh tính có thể dùng chung một số nguyên tắc nhưng cần cách quản lý khác nhau.
+Identity types may share some principles but require different management approaches.
 
-| Loại | Đặc điểm cần quan tâm | Sai lầm thường gặp |
+| Type | Characteristics to care about | Common mistake |
 |---|---|---|
-| Nhân viên | Nguồn nhân sự, chuyển vị trí, nghỉ việc, tài khoản đặc quyền | Chỉ thêm quyền khi chuyển vị trí |
-| Nhà thầu hoặc đối tác | Người bảo trợ, phạm vi hợp tác, ngày hết hạn | Không có ai chịu trách nhiệm gia hạn hoặc thu hồi |
-| Khách hàng | Đăng ký, khôi phục account, dữ liệu cá nhân, liên kết đăng nhập | Thu thập quá nhiều dữ liệu mà không phục vụ mục đích |
-| Workload hoặc dịch vụ | Mục đích, chủ sở hữu, môi trường chạy, credential hoặc quan hệ tin cậy | Dùng credential cá nhân của lập trình viên cho tác vụ nền |
-| Thiết bị | Quản lý thiết bị, liên kết khóa, trạng thái và quyền của thiết bị | Coi tên thiết bị hoặc địa chỉ mạng là bằng chứng xác thực đầy đủ |
+| Employee | HR source, role transfer, offboarding, privileged accounts | Only adding permissions when transferring roles |
+| Contractor or partner | Sponsor, collaboration scope, expiration date | No one accountable for renewal or revocation |
+| Customer | Registration, account recovery, personal data, login links | Collecting excessive data that serves no purpose |
+| Workload or service | Purpose, owner, runtime environment, credential or trust relationship | Using a developer's personal credential for background jobs |
+| Device | Device management, key binding, device state and permissions | Treating device name or network address as sufficient authentication evidence |
 
-Một dịch vụ xuất báo cáo cần danh tính riêng, quyền phù hợp với tác vụ và cơ chế quản lý credential hoặc danh tính nền tảng. Khi người viết dịch vụ nghỉ việc, hệ thống vẫn cần biết workload đó là gì và ai tiếp quản nó.
+A report-export service needs its own identity, permissions tailored to its task, and a dedicated credential management or platform identity mechanism. When the developer who wrote the service leaves, the system still needs to know what that workload is and who takes over ownership.
 
-Cũng cần phân biệt danh tính logic của dịch vụ với các instance đang chạy. Nhiều instance có thể dùng cùng danh tính logic được kiểm soát; nếu cần truy vết chi tiết, log có thể bổ sung định danh instance. Không nên tự tạo một account tồn tại vĩnh viễn cho từng tiến trình ngắn hạn nếu điều đó không phù hợp mô hình vận hành.
+It is also necessary to distinguish a service's logical identity from its running instances. Multiple instances can share the same controlled logical identity; if fine-grained tracing is needed, logs can include an instance identifier. Do not automatically create a permanent account for each short-lived process if that does not fit the operational model.
 
-Khi dịch vụ gọi thay người dùng, có thể cần giữ cả danh tính người được đại diện và danh tính ứng dụng thực hiện lời gọi. Nếu chỉ lưu một trường `user`, hệ thống dễ mất thông tin về ủy quyền và trách nhiệm.
+When a service calls on behalf of a user, it may be necessary to preserve both the represented user's identity and the calling application's identity. Storing only a single `user` field easily loses information about delegation and accountability.
 
-## 9. Tối thiểu hóa dữ liệu và khả năng liên kết hoạt động
+## 9. Data minimization and activity linkability
 
-### 9.1. Chỉ thu thập thông tin phục vụ mục đích
+### 9.1. Collect only information that serves a purpose
 
-Một ứng dụng cần biết người dùng thuộc tenant nào không có nghĩa nó cần ngày sinh, địa chỉ nhà hoặc giấy tờ nhận diện của người đó.
+Just because an application needs to know which tenant a user belongs to does not mean it needs their date of birth, home address, or identity documents.
 
-Với mỗi thuộc tính, nên xác định:
+For each attribute, it should be specified:
 
-- Mục đích sử dụng.
-- Nguồn cung cấp.
-- Bên được phép đọc hoặc thay đổi.
-- Mức xác minh cần thiết.
-- Thời gian lưu.
-- Điều gì xảy ra khi thuộc tính thiếu hoặc thay đổi.
+- Intended purpose.
+- Providing source.
+- Parties permitted to read or modify it.
+- Required verification level.
+- Retention period.
+- What happens when the attribute is missing or changes.
 
-Thu thập nhiều dữ liệu hơn không tự làm danh tính đáng tin hơn. Một hồ sơ có nhiều trường tự khai báo vẫn có thể có mức bảo đảm thấp đối với quyết định quan trọng.
+Collecting more data does not automatically make an identity more trustworthy. A profile with many self-asserted fields can still have low assurance for critical decisions.
 
-### 9.2. Không truyền toàn bộ hồ sơ trong token và log
+### 9.2. Do not pass the entire profile in tokens and logs
 
-Token hoặc ngữ cảnh phiên chỉ nên chứa thông tin cần thiết cho cơ chế tương ứng. Không đưa toàn bộ hồ sơ nhân sự vào token chỉ để mọi ứng dụng “tiện dùng”.
+Tokens or session contexts should contain only the information required by the corresponding mechanism. Do not pack the entire HR profile into a token merely for every application's "convenience."
 
-Điều này giúp giảm dữ liệu bị lộ nếu token xuất hiện ngoài dự kiến và giảm phụ thuộc vào các thuộc tính có thể trở nên lỗi thời.
+This reduces exposed data if a token appears unexpectedly and reduces reliance on attributes that can become stale.
 
-Log cần đủ để giải thích hành động nhưng không nên chứa mật khẩu, private key, cookie phiên hoặc toàn bộ bearer token. Với thông tin nhạy cảm, phải xác định rõ mục đích ghi nhận và quyền truy cập.
+Logs need to be sufficient to explain actions, yet should not contain passwords, private keys, session cookies, or full bearer tokens. For sensitive information, the recording purpose and access permissions must be clearly defined.
 
-### 9.3. Identifier cũng có thể là dữ liệu nhạy cảm
+### 9.3. Identifiers can also be sensitive data
 
-Một mã ngẫu nhiên không trực tiếp chứa tên người vẫn có thể dùng để liên kết hoạt động của người đó qua nhiều hệ thống.
+A random code that does not directly contain a person's name can still be used to correlate that person's activity across multiple systems.
 
-Do đó:
+Therefore:
 
-- Không coi việc thay tên bằng mã là đã loại bỏ mọi rủi ro riêng tư.
-- Không công khai identifier nội bộ nếu ứng dụng chỉ cần một mã tham chiếu khác.
-- Cân nhắc phạm vi identifier và nhu cầu liên kết giữa các hệ thống.
-- Kiểm soát việc xuất dữ liệu chứa các quan hệ ánh xạ danh tính.
+- Do not assume replacing names with codes eliminates all privacy risks.
+- Do not expose internal identifiers if an application only needs a different reference code.
+- Consider identifier scope and cross-system correlation needs.
+- Control data exports containing identity-mapping relationships.
 
-Giảm khả năng liên kết không có nghĩa bỏ khả năng kiểm toán. Có thể giới hạn bên được phép truy cập ánh xạ, trong khi vẫn giữ các tham chiếu ổn định cần thiết cho điều tra có thẩm quyền.
+Reducing linkability does not mean abandoning auditability. Access to mappings can be restricted while still retaining the stable references needed for authorized investigations.
 
-## 10. Ví dụ xuyên suốt: Lan chuyển bộ phận
+## 10. End-to-end example: Lan transfers departments
 
-Lan đang làm ở phòng tài chính và có quyền đọc hóa đơn tại tenant A. Sau đó Lan chuyển sang bộ phận vận hành, đổi email công việc và không còn nhiệm vụ xử lý hóa đơn.
+Lan works in the finance department and has permission to read invoices in tenant A. Later, Lan transfers to operations, changes her work email, and no longer has invoice-processing duties.
 
-### 10.1. Trước thay đổi
+### 10.1. Before the change
 
 ```text
-Danh tính nội bộ: identity-7a2
-Liên kết đăng nhập: issuer X + subject Y
-Account ứng dụng: account-31f
-Phòng ban: finance, từ hệ thống nhân sự
-Membership tenant A: active
-Role tại tenant A: invoice_viewer
+Internal identity: identity-7a2
+Login link: issuer X + subject Y
+Application account: account-31f
+Department: finance, from HR system
+Tenant A membership: active
+Role in tenant A: invoice_viewer
 ```
 
-### 10.2. Khi có sự kiện chuyển bộ phận
+### 10.2. When the department transfer event occurs
 
-Một quy trình phù hợp có thể thực hiện:
+An appropriate workflow might execute:
 
-1. Nhận thay đổi từ nguồn nhân sự có thẩm quyền.
-2. Cập nhật thuộc tính phòng ban và dữ liệu liên hệ theo nguồn tương ứng.
-3. Giữ identifier của danh tính nếu vẫn là cùng người và cùng quan hệ được quản lý.
-4. Đánh giá lại quyền phát sinh từ nhiệm vụ ở phòng tài chính.
-5. Thu hồi role không còn phù hợp và cấp quyền mới nếu có căn cứ.
-6. Xác định ảnh hưởng tới phiên, token và dữ liệu quyền đã được lưu ở các nơi khác.
-7. Ghi nhận sự thay đổi và nguồn gây ra thay đổi.
+1. Receive the change from the authoritative HR source.
+2. Update the department attribute and contact data according to their respective sources.
+3. Preserve the identity's identifier if it is still the same person and the same managed relationship.
+4. Re-evaluate permissions derived from the finance department role.
+5. Revoke roles that are no longer appropriate and grant new permissions if justified.
+6. Determine the impact on sessions, tokens, and permission data stored elsewhere.
+7. Record the change and the source that triggered it.
 
-Không cần tạo một danh tính mới chỉ vì email đổi. Đồng thời, không được giữ quyền hóa đơn chỉ vì account cũ vẫn tồn tại.
+There is no need to create a new identity just because the email changed. At the same time, invoice permissions must not be kept just because the old account still exists.
 
-### 10.3. Khi Lan tiếp tục đăng nhập
+### 10.3. When Lan continues signing in
 
-Lan có thể vẫn xác thực thành công qua SSO. Điều đó phù hợp nếu Lan vẫn là nhân viên và được phép dùng các dịch vụ khác.
+Lan may still authenticate successfully via SSO. That is appropriate if Lan remains an employee and is allowed to use other services.
 
-Tuy nhiên, yêu cầu đọc hóa đơn phải được đánh giá bằng trạng thái và quyền phù hợp sau thay đổi. Nếu quyền đã được thu hồi, ứng dụng cần từ chối theo cơ chế và giới hạn thời gian cập nhật đã thiết kế.
+However, a request to read invoices must be evaluated using the post-change status and appropriate permissions. If the permission has been revoked, the application needs to deny the request according to its designed mechanism and update time bounds.
 
-Ví dụ này cho thấy:
+This example shows:
 
-- Danh tính có thể liên tục dù thuộc tính thay đổi.
-- Phương thức xác thực có thể không đổi.
-- Quyền có thể bị thu hồi độc lập.
-- Việc thu hồi phải lan tới nơi ra quyết định cấp quyền.
+- An identity can remain continuous even when attributes change.
+- The authentication method may remain unchanged.
+- Permissions can be revoked independently.
+- Revocation must propagate to the point where authorization decisions are made.
 
-### 10.4. Khi email cũ được tái cấp
+### 10.4. When the old email is reassigned
 
-Nếu email cũ của Lan được cấp cho người khác, hệ thống không được dựa vào email đó để liên kết người mới với `identity-7a2`.
+If Lan's old email is assigned to someone else, the system must not rely on that email to link the new person to `identity-7a2`.
 
-Người mới phải có danh tính hoặc account được thiết lập theo quy trình của họ. Các liên kết, quyền sở hữu và lịch sử của Lan vẫn phải tham chiếu đúng thực thể cũ.
+The new person must have an identity or account established through their own onboarding process. Lan's bindings, ownership, and history must continue referencing the original entity.
 
-## 11. Các tình huống giúp kiểm tra mô hình
+## 11. Scenarios to test the model
 
-### 11.1. Hai người có cùng tên hiển thị
+### 11.1. Two people with the same display name
 
-Hai nhân viên cùng tên Nguyễn Lan đăng nhập vào cùng ứng dụng.
+Two employees both named Nguyễn Lan sign in to the same application.
 
-**Cách xử lý:** mỗi người có identifier riêng và liên kết nguồn riêng. Tên hiển thị giúp con người đọc giao diện nhưng không được dùng làm khóa cấp quyền hoặc khóa hợp nhất.
+**Handling:** each person has a distinct identifier and distinct source bindings. Display names help humans read the UI, but must not be used as authorization keys or merge keys.
 
-### 11.2. Hai nhà cung cấp danh tính có cùng email
+### 11.2. Two identity providers with the same email
 
-Một tổ chức cho phép đăng nhập từ hai issuer. Cả hai gửi cùng email trong kết quả đăng nhập.
+An organization allows sign-in from two issuers. Both send the same email in the sign-in result.
 
-**Cách xử lý:** trước hết vẫn coi đây là hai danh tính ngoài riêng biệt. Việc ánh xạ chúng vào cùng account cần bằng chứng và quy trình liên kết được kiểm soát. Không chỉ dựa vào chuỗi email trùng nhau.
+**Handling:** first treat these as two separate external identities. Mapping them to the same account requires evidence and a controlled linking process. Do not rely solely on matching email strings.
 
-Nếu chính sách cho phép tự động liên kết trong một miền được quản lý, chính sách phải xác định rõ nguồn nào có thẩm quyền, điều kiện xác minh và phạm vi áp dụng. Đây là một quyết định tin cậy cụ thể, không phải quy tắc chung cho mọi issuer.
+If policy allows automatic linking within a managed domain, the policy must clearly specify which source is authoritative, the verification conditions, and the applicable scope. This is a specific trust decision, not a general rule for all issuers.
 
-### 11.3. Client tự gửi phòng ban
+### 11.3. Client self-submits department
 
-Một request có nội dung:
+A request contains:
 
 ```json
 {
@@ -555,57 +555,57 @@ Một request có nội dung:
 }
 ```
 
-**Cách xử lý:** `department` do client gửi chưa phải thuộc tính danh tính đáng tin để cấp quyền. Server lấy dữ liệu cần thiết từ ngữ cảnh đã xác thực hoặc nguồn có thẩm quyền, rồi kiểm tra quyền với tài nguyên và tenant thực tế.
+**Handling:** `department` submitted by the client is not a trustworthy identity attribute for granting permissions. The server retrieves the needed data from the authenticated context or authoritative source, then checks permissions against the actual resource and tenant.
 
-### 11.4. Tác vụ nền sử dụng credential cá nhân
+### 11.4. Background job using personal credentials
 
-Một lập trình viên dùng credential của mình để tác vụ đêm xuất báo cáo. Khi người đó nghỉ việc, tác vụ ngừng chạy hoặc credential vẫn bị giữ lại để tránh gián đoạn.
+A developer uses their own credentials for a nightly report-export job. When that person leaves, the job stops running or the credentials are kept to avoid disruption.
 
-**Cách xử lý:** thiết lập danh tính workload phù hợp, có chủ sở hữu vận hành, quyền tối thiểu và cơ chế quản lý credential hoặc quan hệ tin cậy riêng. Người chịu trách nhiệm workload là quan hệ quản trị; không nên biến account cá nhân thành danh tính chạy dịch vụ lâu dài.
+**Handling:** establish an appropriate workload identity with an operational owner, least-privilege permissions, and a dedicated credential management mechanism or trust relationship. Workload accountability is an administrative relationship; personal accounts should not be turned into long-lived service execution identities.
 
-### 11.5. Tài khoản đã khóa nhưng token còn hạn
+### 11.5. Account is locked but token is still valid
 
-Hồ sơ nội bộ bị vô hiệu hóa, nhưng API vẫn chấp nhận token cũ.
+The internal profile is deactivated, yet the API still accepts the old token.
 
-**Cách xử lý:** xem lại cách trạng thái danh tính và account ảnh hưởng tới quyết định truy cập. Cần thiết kế kiểm tra trạng thái, thu hồi, thời hạn, làm mới hoặc biện pháp phù hợp với kiến trúc. Không thể suy ra ngừng truy cập chỉ từ một field trạng thái đã đổi.
+**Handling:** review how identity and account status affect access decisions. Status checks, revocation, lifetimes, refresh, or other measures suited to the architecture must be designed. Termination of access cannot be inferred simply from one changed status field.
 
-## 12. Những lỗi mô hình phổ biến
+## 12. Common modeling mistakes
 
-| Lỗi | Tác động | Cách cải thiện |
+| Mistake | Impact | Improvement |
 |---|---|---|
-| Đồng nhất danh tính với email | Thay hoặc tái cấp email làm sai liên kết | Dùng identifier ổn định, quản lý email như thuộc tính |
-| Không ghi phạm vi identifier | Trộn chủ thể từ các tenant hoặc nguồn khác nhau | Giữ namespace, issuer hoặc miền tương ứng |
-| Coi mọi thuộc tính hồ sơ đều đã được xác minh | Chính sách dựa trên dữ liệu tự khai báo | Ghi rõ nguồn, ý nghĩa xác minh và thẩm quyền |
-| Coi SSO thành công là đủ quyền | Truy cập ngoài membership hoặc nhiệm vụ | Kiểm tra trạng thái, tài nguyên và quyền nội bộ |
-| Để role toàn cục thay cho quan hệ theo tenant | Rò rỉ quyền giữa các tổ chức | Gắn việc cấp quyền với phạm vi cụ thể |
-| Chỉ thêm quyền khi đổi vị trí | Tích lũy quyền không còn cần thiết | Đánh giá và thu hồi quyền cũ |
-| Chia sẻ một danh tính giữa nhiều người | Không quy trách nhiệm được cho cá nhân | Dùng danh tính riêng và nhóm/role phù hợp |
-| Không có chủ sở hữu danh tính workload | Không ai chịu trách nhiệm rà soát và thu hồi | Quản lý chủ sở hữu, mục đích và thời hạn liên quan |
-| Thu thập toàn bộ dữ liệu có thể lấy | Tăng mức lộ lọt và liên kết không cần thiết | Tối thiểu hóa dữ liệu theo mục đích |
-| Xóa hoặc tái sử dụng mã định danh tùy tiện | Mất lịch sử hoặc trao nhầm quyền cũ | Có chính sách vòng đời và bảo toàn tham chiếu |
+| Equating identity with email | Changing or reassigning email breaks links | Use a stable identifier; manage email as an attribute |
+| Omitting identifier scope | Mixing subjects from different tenants or sources | Preserve the corresponding namespace, issuer, or domain |
+| Treating all profile attributes as verified | Policies rely on self-asserted data | Record source, verification semantics, and authority |
+| Treating successful SSO as sufficient permission | Access outside membership or duties | Check status, resource, and internal permissions |
+| Letting global roles replace tenant-scoped relationships | Permission leakage across organizations | Bind permission grants to a specific scope |
+| Only adding permissions on role change | Accumulation of unneeded privileges | Review and revoke old permissions |
+| Sharing one identity across multiple people | Cannot attribute accountability to individuals | Use individual identities and appropriate groups/roles |
+| Having no owner for a workload identity | No one responsible for review and revocation | Manage owner, purpose, and related lifetimes |
+| Collecting every available piece of data | Increases exposure and unnecessary correlation | Minimize data according to purpose |
+| Deleting or reusing identifiers arbitrarily | Loss of history or misgranting old permissions | Maintain a lifecycle policy and preserve references |
 
-## 13. Câu hỏi thiết kế cần trả lời được
+## 13. Design questions that must be answered
 
-Khi xây dựng mô hình danh tính cho một ứng dụng, nhóm phát triển nên trả lời cụ thể những câu hỏi sau:
+When building an identity model for an application, the development team should concretely answer the following questions:
 
-1. **Biểu diễn ai?** Các loại chủ thể nào được hỗ trợ, và trong phạm vi nào?
-2. **Nhận diện bằng gì?** Identifier nào ổn định, identifier nào có thể thay đổi, và chúng duy nhất trong miền nào?
-3. **Tin dữ liệu từ đâu?** Nguồn nào có thẩm quyền với từng thuộc tính hoặc quan hệ?
-4. **Đã chứng minh điều gì?** Quy trình xác minh và xác thực cho phép đưa ra những kết luận nào?
-5. **Ánh xạ ra sao?** Danh tính ngoài liên kết với hồ sơ và account nội bộ bằng quy tắc nào?
-6. **Quyền thuộc phạm vi nào?** Membership, role và quyền gắn với tenant, tài nguyên và điều kiện nào?
-7. **Thay đổi lan đi thế nào?** Khi chuyển vị trí, hết hợp đồng hoặc khóa account, dữ liệu và quyền được cập nhật tại đâu?
-8. **Thu hồi mất bao lâu?** Những phiên, token hoặc cache nào có thể còn chấp nhận trạng thái cũ?
-9. **Ai chịu trách nhiệm?** Ai quản lý nguồn dữ liệu, phê duyệt liên kết và rà soát danh tính workload?
-10. **Có cần lưu dữ liệu này không?** Mục đích, quyền truy cập và thời gian lưu của từng loại dữ liệu là gì?
-11. **Có giải thích được quyết định không?** Log có giúp xác định chủ thể, actor nếu có, tenant, hành động, tài nguyên và nguồn dữ liệu liên quan không?
+1. **Who is represented?** Which subject types are supported, and within what scope?
+2. **How are they identified?** Which identifiers are stable, which can change, and in which domain are they unique?
+3. **Where is data trusted from?** Which source is authoritative for each attribute or relationship?
+4. **What has been proven?** What conclusions do verification and authentication processes allow?
+5. **How is mapping performed?** By what rules do external identities link to internal profiles and accounts?
+6. **What is the permission scope?** Which tenants, resources, and conditions are memberships, roles, and permissions bound to?
+7. **How do changes propagate?** When changing roles, ending contracts, or locking accounts, where are data and permissions updated?
+8. **How long does revocation take?** Which sessions, tokens, or caches might still accept old state?
+9. **Who is accountable?** Who manages data sources, approves bindings, and reviews workload identities?
+10. **Does this data need to be stored?** What are the purpose, access permissions, and retention period for each data type?
+11. **Are decisions explainable?** Do logs help identify the subject, actor if any, tenant, action, resource, and relevant data sources?
 
-Câu trả lời nên trở thành quy tắc dữ liệu và hành vi của hệ thống, thay vì chỉ nằm trong cách hiểu riêng của từng lập trình viên.
+The answers should become data rules and system behavior, rather than remaining only in each developer's private understanding.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-Danh tính số biểu diễn một thực thể trong một ngữ cảnh bằng identifier, thuộc tính và quan hệ phù hợp. Nó không tự đồng nghĩa với danh tính pháp lý đã xác minh, không phải credential và không phải quyền truy cập.
+A digital identity represents an entity within a context using appropriate identifiers, attributes, and relationships. It is not automatically synonymous with a verified legal identity, is not a credential, and is not an access permission.
 
-Một mô hình dùng được cho IAM cần giữ rõ phạm vi định danh, nguồn gốc dữ liệu, mức xác minh, độ mới và vòng đời. Xác thực thành công chỉ thiết lập một phần căn cứ cho xử lý yêu cầu; cấp quyền vẫn phải đánh giá chủ thể, hành động, tài nguyên và điều kiện thực tế.
+A usable IAM model must keep identifier scope, data provenance, verification level, freshness, and lifecycle clear. Successful authentication establishes only part of the basis for handling a request; authorization must still evaluate the subject, action, resource, and actual conditions.
 
-Khi danh tính được mô hình hóa rõ ràng, việc triển khai MFA, SSO, RBAC, ABAC, quản lý phiên, danh tính workload và kiểm toán có thể dựa trên cùng một hệ quy chiếu, đồng thời giữ quyền ở mức cần thiết và thu hồi đúng lúc.
+When identity is modeled clearly, implementing MFA, SSO, RBAC, ABAC, session management, workload identities, and auditing can rely on the same frame of reference, while keeping permissions at the necessary level and revoking them on time.

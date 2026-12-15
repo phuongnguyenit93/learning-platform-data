@@ -1,137 +1,137 @@
-# Multi-factor authentication — Xác thực đa yếu tố
+# Multi-factor authentication — Multi-Factor Authentication
 
-## 1. MFA bảo vệ điều gì?
+## 1. What does MFA protect?
 
-**Multi-factor authentication (MFA)** yêu cầu bằng chứng từ ít nhất hai loại yếu tố xác thực khác nhau. Mục tiêu là làm cho việc biết hoặc đánh cắp một bí mật không đủ để hoàn tất xác thực.
+**Multi-factor authentication (MFA)** requires evidence from at least two different authentication factor categories. The goal is to ensure that knowing or stealing a single secret is not enough to complete authentication.
 
-Ví dụ, An dùng mật khẩu để đăng nhập cổng nhân sự. Nếu mật khẩu bị lộ ở một dịch vụ khác, kẻ tấn công có thể thử nó trên cổng này. Khi cổng còn yêu cầu bằng chứng từ authenticator mà An kiểm soát, chỉ có mật khẩu chưa đủ để truy cập.
+For example, An uses a password to log in to the HR portal. If that password is leaked at another service, an attacker might try it on this portal. When the portal also requires evidence from an authenticator An controls, having only the password is insufficient for access.
 
-OWASP phân biệt ba nhóm yếu tố cơ bản: điều người dùng biết, thứ người dùng có và đặc điểm của người dùng. Hai bí mật cùng thuộc một nhóm không tự tạo thành MFA. [OWASP Multifactor Authentication Cheat Sheet — Introduction](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#introduction).
+OWASP distinguishes three basic factor categories: something you know, something you have, and something you are. Two secrets from the same category do not automatically form MFA. [OWASP Multifactor Authentication Cheat Sheet — Introduction](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#introduction).
 
-MFA giảm nguy cơ chiếm tài khoản, nhưng hiệu quả phụ thuộc phương thức và toàn bộ vòng đời. Một màn hình nhập OTP không bảo vệ được hệ thống nếu API cho phép bỏ qua nó hoặc helpdesk có thể tùy tiện tắt yêu cầu MFA.
+MFA reduces the risk of account takeover, but its effectiveness depends on the method and the entire lifecycle. An OTP entry screen does not protect the system if an API allows bypassing it or if a helpdesk can arbitrarily disable MFA requirements.
 
-## 2. Phân biệt yếu tố với số bước và số thiết bị
+## 2. Distinguishing factors from steps and devices
 
-| Nhóm yếu tố | Ý nghĩa | Ví dụ |
+| Factor category | Meaning | Examples |
 |---|---|---|
-| Something you know | Bí mật mà người dùng biết | Mật khẩu, PIN dùng đúng vai trò |
-| Something you have | Quyền kiểm soát authenticator hoặc khóa | Thiết bị TOTP, khóa bảo mật, phương tiện giữ khóa riêng |
-| Something you are | Đặc điểm được so khớp bằng cơ chế sinh trắc học | Vân tay hoặc khuôn mặt trong cơ chế phù hợp |
+| Something you know | A secret the user knows | Password, PIN used in its proper role |
+| Something you have | Control of an authenticator or key | TOTP device, security key, medium holding a private key |
+| Something you are | Characteristic matched via biometrics | Fingerprint or face within an appropriate mechanism |
 
-Ba khái niệm cần tách rõ:
+Three concepts must be kept distinct:
 
-- **Số bước:** có bao nhiêu lần người dùng thao tác.
-- **Số thiết bị:** có bao nhiêu vật thể tham gia.
-- **Số loại yếu tố:** có những loại bằng chứng nào thực sự được xác minh.
+- **Number of steps:** how many interactions the user performs.
+- **Number of devices:** how many physical objects participate.
+- **Number of factor types:** which categories of evidence are actually verified.
 
-Trong ví dụ học tập, mật khẩu rồi PIN trên cùng website là hai bước nhưng đều thuộc nhóm “biết”. Hai mật khẩu khác nhau cũng không tự tạo hai loại yếu tố. Ngược lại, một authenticator có thể kết hợp quyền kiểm soát khóa với PIN hoặc sinh trắc học để thực hiện một sự kiện xác thực đa yếu tố.
+In an educational example, a password followed by a PIN on the same website is two steps, yet both belong to the “know” category. Two different passwords do not create two factor types either. Conversely, a single authenticator can combine key possession with a PIN or biometric to perform a multi-factor authentication event.
 
-NIST SP 800-63B-4 cho phép một multi-factor authenticator hoặc tổ hợp các yếu tố riêng theo yêu cầu của mức áp dụng. Tín hiệu rủi ro như IP hoặc vị trí không thay thế một yếu tố xác thực. [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
+NIST SP 800-63B-4 permits a multi-factor authenticator or a combination of single-factor authenticators according to the requirements of the applicable assurance level. Risk signals such as IP or location do not replace an authentication factor. [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/).
 
-Không suy ra MFA chỉ từ giao diện có hai ô nhập. Cần theo dõi bằng chứng được tạo thế nào, verifier kiểm tra điều gì và bằng chứng được gắn với tài khoản nào.
+Do not infer MFA solely from a UI with two input fields. Trace how the evidence is generated, what the verifier checks, and which account the evidence is bound to.
 
-## 3. Các cách triển khai thường gặp
+## 3. Common implementation approaches
 
-| Phương thức kết hợp minh họa | Cách người dùng chứng minh | Điểm cần đánh giá |
+| Illustrative combination | How the user proves identity | Points to evaluate |
 |---|---|---|
-| Mật khẩu + TOTP | Biết mật khẩu và có khả năng tạo mã từ seed | Bảo vệ seed, thời gian, số lần thử và chống dùng lại |
-| Mật khẩu + mã SMS | Biết mật khẩu và nhận mã tại số đã đăng ký | Rủi ro chiếm số, hạ tầng gửi và phương án thay thế |
-| Mật khẩu + phê duyệt push | Biết mật khẩu và phản hồi từ thiết bị đã gắn | Ràng buộc yêu cầu, chống phê duyệt nhầm và gửi dồn dập |
-| Mật khẩu + khóa mật mã | Biết mật khẩu và tạo proof bằng khóa đã gắn | Giao thức, nguồn khóa, yêu cầu hiện diện hoặc xác minh người dùng |
-| Passkey với user verification phù hợp | Dùng khóa và kích hoạt bằng PIN hoặc sinh trắc học | Kiểm tra kết quả user verification và yêu cầu của profile |
+| Password + TOTP | Knows password and can generate codes from seed | Seed protection, time sync, attempt limits, and replay prevention |
+| Password + SMS code | Knows password and receives code at registered number | SIM swap/number hijacking risk, delivery infrastructure, and alternatives |
+| Password + push approval | Knows password and responds from bound device | Request binding, preventing accidental approvals, and push fatigue |
+| Password + cryptographic key | Knows password and creates proof with bound key | Protocol, key source, presence or user verification requirements |
+| Passkey with appropriate user verification | Uses key unlocked by PIN or biometric | Checking user verification result and profile requirements |
 
-Bảng dùng để định hướng phân tích, không kết luận mọi cấu hình trong một hàng đều đáp ứng cùng mức bảo đảm. CISA lưu ý các dạng MFA không có mức chống tấn công giống nhau; phishing, push bombing và chiếm số điện thoại ảnh hưởng các phương thức khác nhau. [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf).
+This table guides analysis rather than concluding that every configuration in a row achieves the same assurance level. CISA notes that forms of MFA do not share identical resistance to attacks; phishing, push bombing, and phone number hijacking affect methods differently. [CISA — Implementing Phishing-Resistant MFA](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf).
 
-### 3.1. TOTP không phải mã do máy chủ gửi qua SMS
+### 3.1. TOTP is not a server-sent SMS code
 
-TOTP tạo mã từ shared secret và yếu tố thời gian; thiết bị sinh mã không cần nhận một SMS mới cho mỗi lần đăng nhập. Verifier có dữ liệu cần thiết để tính và kiểm tra mã theo cơ chế. [RFC 6238 — Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238.html).
+TOTP generates codes from a shared secret and a time factor; the code-generating device does not need to receive a new SMS for each login. The verifier has the necessary data to compute and verify codes under the mechanism. [RFC 6238 — Time-Based One-Time Password Algorithm](https://www.rfc-editor.org/rfc/rfc6238.html).
 
-QR dùng lúc đăng ký TOTP thường mang thông tin cần để thiết lập seed. Nếu ảnh QR bị lộ, kẻ khác có thể có cùng cơ sở tạo mã. Quét được QR không tự chứng minh yếu tố đã được gắn an toàn; quy trình còn cần xác nhận và chuyển trạng thái đúng.
+The QR code used during TOTP enrollment typically carries the information needed to set up the seed. If the QR image is exposed, someone else can have the same basis for generating codes. Scanning a QR code does not prove the factor is safely bound; the workflow also needs confirmation and proper state transitions.
 
-### 3.2. Passkey có thể gộp trải nghiệm mà vẫn dùng nhiều yếu tố
+### 3.2. Passkeys can unify the experience while still using multiple factors
 
-FIDO giải thích passkey có thể kết hợp quyền kiểm soát khóa với PIN hoặc sinh trắc học khi RP yêu cầu user verification. Thông tin sinh trắc học trong cơ chế xác minh cục bộ không cần được gửi cho website như một ảnh vân tay hoặc khuôn mặt. [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/).
+FIDO explains that passkeys can combine key control with a PIN or biometric when the RP requires user verification. Biometric information in a local verification mechanism does not need to be sent to the website as a fingerprint or face image. [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/).
 
-Một thao tác chạm để xác nhận hiện diện không tự chứng minh đã có user verification. Phía máy chủ phải kiểm tra kết quả mà giao thức cung cấp theo policy. Cũng không nên suy ra “không nhập mật khẩu” đồng nghĩa “chỉ có một yếu tố”.
+A touch to confirm user presence does not by itself prove user verification occurred. The server must check the result provided by the protocol according to policy. Likewise, do not infer that “no password entered” equals “only a single factor”.
 
-## 4. Tính độc lập và giới hạn của bằng chứng
+## 4. Independence and limits of evidence
 
-MFA nhằm tránh việc một bí mật bị lộ là đủ để truy cập. Tuy nhiên, các yếu tố có thể cùng bị ảnh hưởng bởi một sự cố.
+MFA aims to prevent a single leaked secret from being sufficient for access. However, factors can still be affected together by a single incident.
 
-Ví dụ, nếu mật khẩu và bản sao seed TOTP đều nằm trong một kho mà kẻ tấn công đã kiểm soát hoàn toàn, chúng có thể bị lấy cùng lúc. Điều này không biến mọi cách dùng chung thiết bị thành không phải MFA; nó cho thấy cần đánh giá nguồn thỏa hiệp chung, khả năng bảo vệ và cách phục hồi.
+For instance, if both the password and a copy of the TOTP seed reside in the same vault that an attacker fully compromises, both can be obtained simultaneously. This does not make every shared-device usage non-MFA; it shows the need to assess common compromise points, protection capabilities, and recovery paths.
 
-Sinh trắc học cũng cần được hiểu trong cơ chế cụ thể. NIST không coi một đặc điểm sinh trắc học tự thân là authenticator độc lập; việc sử dụng gắn với physical authenticator và các yêu cầu liên quan. [NIST SP 800-63B-4 — AAL2 Permitted Authenticator Types](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal2).
+Biometrics must also be understood within their concrete mechanism. NIST does not treat a biometric characteristic by itself as a standalone authenticator; its use is tied to a physical authenticator and related requirements. [NIST SP 800-63B-4 — AAL2 Permitted Authenticator Types](https://pages.nist.gov/800-63-4/sp800-63b/aal/#aal2).
 
-Trong thiết kế, hãy hỏi: nếu một thành phần bị chiếm, kẻ tấn công có lấy được cả hai bằng chứng không? Nếu điện thoại mất, còn đường nào để người dùng hợp lệ lấy lại quyền truy cập? Nếu bộ phận hỗ trợ bị lừa, họ có thể thay mọi yếu tố không?
+In design, ask: if one component is compromised, can the attacker obtain both pieces of evidence? If a phone is lost, what path remains for the legitimate user to regain access? If support is socially engineered, can they replace every factor?
 
-## 5. Đăng ký và gắn yếu tố là một thao tác bảo mật
+## 5. Enrollment and factor binding are security operations
 
-Authenticator binding là việc thiết lập liên kết giữa authenticator và tài khoản. NIST yêu cầu quản lý bản ghi yếu tố đã gắn, đặc tính của chúng và các sự kiện vòng đời; bổ sung authenticator cần điều kiện xác thực tương ứng và thông báo theo quy trình. [NIST SP 800-63B-4 — Authenticator Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+Authenticator binding establishes the link between an authenticator and an account. NIST requires managing records of bound authenticators, their characteristics, and lifecycle events; adding an authenticator requires corresponding authentication conditions and procedural notifications. [NIST SP 800-63B-4 — Authenticator Binding](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Với TOTP, một luồng minh họa có thể gồm:
+For TOTP, an illustrative flow might include:
 
-1. Xác định đúng tài khoản và quyền thực hiện đăng ký.
-2. Tạo thông tin thiết lập cho authenticator mới ở trạng thái chờ.
-3. Người dùng thiết lập ứng dụng và cung cấp mã xác nhận.
-4. Máy chủ kiểm tra mã bằng cơ chế phù hợp.
-5. Chỉ sau thành công mới đánh dấu yếu tố là hoạt động.
-6. Cung cấp hướng dẫn dự phòng và thông báo cần thiết.
+1. Identify the correct account and authorization to perform enrollment.
+2. Create setup details for the new authenticator in a pending state.
+3. The user configures the app and provides a confirmation code.
+4. The server verifies the code using an appropriate mechanism.
+5. Only after success mark the factor as active.
+6. Provide backup instructions and necessary notifications.
 
-Đây là ví dụ thiết kế, không phải thuật toán bắt buộc cho mọi loại authenticator. Với khóa công khai, đăng ký có giao thức khác và cần kiểm tra kết quả theo giao thức đó.
+This is a design example, not a mandatory algorithm for all authenticator types. For public-key credentials, registration follows a different protocol and requires checking outcomes per that protocol.
 
-Không cho rằng một session bất kỳ là đủ để thay toàn bộ phương tiện xác thực. Nếu session đã bị đánh cắp, kẻ tấn công có thể gắn yếu tố của mình và khóa người dùng thật ở ngoài. Đường bổ sung sau enrollment cần được thiết kế khác với bootstrap của một tài khoản mới chưa có yếu tố.
+Do not assume any arbitrary session is enough to replace all authenticators. If a session is stolen, an attacker can bind their own factor and lock out the real user. Post-enrollment factor addition must be designed differently from bootstrapping a brand-new account that has no factors yet.
 
-Bản ghi chưa xác nhận không nên tự xuất hiện như phương thức đủ điều kiện hoàn tất MFA. Ngược lại, nếu người dùng hủy đăng ký, dữ liệu thiết lập đang chờ phải được xử lý theo policy để tránh bỏ lại một đường kích hoạt ngoài dự kiến.
+An unconfirmed record should not automatically appear as an eligible method to satisfy MFA. Conversely, if a user cancels enrollment, pending setup data must be handled per policy to avoid leaving behind an unintended activation path.
 
-## 6. Backend phải phân biệt trạng thái chưa hoàn tất và hoàn tất
+## 6. Backend must distinguish pending and completed states
 
-Xét ứng dụng yêu cầu mật khẩu cùng TOTP cho An. Một chuỗi trạng thái minh họa là:
+Consider an application requiring a password plus TOTP for An. An illustrative state sequence is:
 
 ```text
 ANONYMOUS
-  → Mật khẩu hợp lệ
+  → Valid password
 MFA_PENDING
-  → TOTP hợp lệ, đúng subject, đúng giao dịch và còn hiệu lực
+  → Valid TOTP, right subject, right transaction, and unexpired
 AUTHENTICATED_FOR_POLICY
 ```
 
-Tên trạng thái là do ví dụ đặt. Điểm quan trọng là quyền trong `MFA_PENDING` phải được giới hạn. Nó có thể cho phép tiếp tục challenge hoặc hủy, nhưng không tự được đọc hồ sơ vốn yêu cầu hoàn tất MFA.
+State names are chosen for the example. The key point is that privileges in `MFA_PENDING` must be restricted. It may allow continuing the challenge or canceling, but must not permit reading profiles that require completed MFA.
 
-Giao dịch chờ cần được ràng buộc với subject, mục đích, thời hạn và tiến trình xác thực. Client không được đổi `subjectId` tùy ý hoặc gửi `mfaComplete=true` để thay bằng chứng.
+Pending transactions must be bound to subject, purpose, expiration, and authentication progress. Clients must not arbitrarily swap `subjectId` or send `mfaComplete=true` to substitute for evidence.
 
-Ví dụ, request thứ nhất kiểm tra mật khẩu của An, nhưng request OTP lại gửi `userId=Binh`. Nếu máy chủ lấy user từ field mới mà không ràng buộc với giao dịch, hai bước có thể bị ghép sai. Từng bằng chứng đúng riêng lẻ cũng không tạo thành xác thực đúng cho cùng một chủ thể.
+For example, the first request verifies An's password, but the OTP request sends `userId=Binh`. If the server pulls the user from the new field without transaction binding, the two steps can be mismatched. Individually valid proofs do not form valid authentication for the same subject.
 
-Trong kiến trúc nhiều instance, trạng thái giao dịch và việc tiêu thụ proof dùng một lần cần được phối hợp. Không chỉ lưu cờ trong bộ nhớ của một instance rồi giả định request sau luôn đến đúng instance đó.
+In multi-instance architectures, transaction state and one-time proof consumption must be coordinated. Do not merely store flags in one instance's memory and assume the next request always hits that same instance.
 
-## 7. OTP và push cần kiểm soát vượt ra ngoài phép so khớp
+## 7. OTP and push require controls beyond matching
 
-NIST đưa ra yêu cầu theo từng loại authenticator, gồm chống thử đoán, giới hạn hiệu lực và chống replay khi áp dụng. Yêu cầu OTP hoặc out-of-band cần được triển khai theo đúng cơ chế; không dùng chung một phép so chuỗi cho mọi loại proof. [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
+NIST specifies requirements per authenticator type, including throttling against guessing, validity limits, and replay resistance where applicable. OTP or out-of-band requirements must be implemented according to the proper mechanism; do not reuse one plain string comparison for every proof type. [NIST SP 800-63B-4 — Authenticator and Verifier Requirements](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/).
 
-Trong một bộ test TOTP, cần kiểm tra mã sai, mã ngoài cửa sổ cho phép, mã đã dùng và hai request đồng thời. Đồng hồ phía client không được tùy ý quyết định thời gian mà verifier tin cậy.
+In a TOTP test suite, test wrong codes, codes outside the allowed window, already-used codes, and two concurrent requests. Client clocks must not arbitrarily dictate the time trusted by the verifier.
 
-Với push, phản hồi phê duyệt phải được liên kết với yêu cầu thích hợp. Người dùng cần đủ ngữ cảnh để không phê duyệt một yêu cầu do người khác khởi tạo. Gửi lại vô hạn các prompt có thể biến mệt mỏi hoặc thao tác nhầm thành lần chấp nhận.
+With push, approval responses must be linked to the appropriate request. Users need enough context so they do not approve a request initiated by someone else. Unlimited prompt resends can turn fatigue or misclicks into an acceptance.
 
-CISA mô tả number matching là biện pháp giảm nguy cơ phê duyệt mù và push fatigue. Nó không làm mọi cơ chế push trở thành phishing-resistant. [CISA — Implementing Number Matching in MFA Applications](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implement-number-matching-in-mfa-applications-508c.pdf).
+CISA describes number matching as a mitigation against blind approvals and push fatigue. It does not make every push mechanism phishing-resistant. [CISA — Implementing Number Matching in MFA Applications](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implement-number-matching-in-mfa-applications-508c.pdf).
 
-Không ghi OTP, seed, private key hoặc recovery code vào log. Metric vận hành nên dùng kết quả, loại phương thức và mã giao dịch đã được xử lý phù hợp, thay vì giá trị bí mật.
+Do not log OTPs, seeds, private keys, or recovery codes. Operational metrics should use outcomes, method types, and appropriately handled transaction IDs rather than secret values.
 
-## 8. MFA không đồng nghĩa chống phishing trong mọi trường hợp
+## 8. MFA does not mean phishing-resistant in all cases
 
-Một mã ngắn được người dùng nhập thủ công có thể bị lấy qua trang giả và chuyển tiếp ngay tới dịch vụ thật. Tính “dùng một lần” ngăn một số kiểu replay sau sử dụng, nhưng không tự ngăn việc dùng mã lần đầu bởi kẻ tấn công.
+A short code entered manually by a user can be captured via a fake site and immediately forwarded to the real service. Being “one-time” prevents certain post-use replays, but does not by itself prevent first-time use of the code by an attacker.
 
-CISA phân biệt các phương thức có khả năng chống phishing với OTP hoặc push thông thường. Rủi ro chiếm số ảnh hưởng SMS/voice, còn push bombing khai thác việc phê duyệt prompt; các nguy cơ không giống nhau. [CISA — Threats to MFA](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf).
+CISA distinguishes phishing-resistant methods from conventional OTP or push. Number hijacking risks affect SMS/voice, while push bombing exploits prompt approvals; the threats are not identical. [CISA — Threats to MFA](https://www.cisa.gov/sites/default/files/publications/fact-sheet-implementing-phishing-resistant-mfa-508c.pdf).
 
-Ví dụ, một thông báo tự nhận “bộ phận IT” yêu cầu An đọc mã TOTP qua điện thoại. Nếu An cung cấp mã đúng lúc, kẻ có mật khẩu có thể hoàn tất đăng nhập. Đây không phải lỗi do thuật toán TOTP sinh mã sai; bằng chứng đã được chuyển cho bên không được phép.
+For example, a message claiming to be from “IT support” asks An to read a TOTP code over the phone. If An provides the code in time, an attacker who has the password can complete login. This is not a bug in the TOTP generation algorithm; the evidence was relayed to an unauthorized party.
 
-Vì vậy, hướng dẫn người dùng, kênh hỗ trợ và lựa chọn phương thức phải đi cùng nhau. Không khẳng định “đã bật MFA nên mọi phishing đều thất bại”.
+Therefore, user guidance, support channels, and method selection must go together. Do not claim “MFA is enabled so every phishing attack fails”.
 
-## 9. Phiên, step-up và các đường đăng nhập khác
+## 9. Sessions, step-up, and alternate login paths
 
-Sau một sự kiện xác thực, session giúp duy trì tương tác mà không lặp lại mọi yếu tố ở mỗi request. Session secret và việc tái xác thực có vòng đời riêng. [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
+After an authentication event, a session maintains interaction without repeating every factor on each request. Session secrets and reauthentication have their own lifecycles. [NIST SP 800-63B-4 — Session Management](https://pages.nist.gov/800-63-4/sp800-63b/session/).
 
-Một ứng dụng có thể yêu cầu step-up khi thực hiện thao tác nhạy cảm. Ví dụ, An đã đăng nhập để đọc hồ sơ nhưng khi thay phương tiện recovery, policy yêu cầu xác thực lại với mức và độ mới phù hợp.
+An application can require step-up when performing sensitive actions. For instance, An is already logged in to view profiles, but when changing recovery options, policy requires reauthenticating with an appropriate level and freshness.
 
-Bản ghi ngữ cảnh nội bộ có thể tách như sau. Đây là schema minh họa, không phải claim chuẩn:
+An internal context record might split fields like this. This is an illustrative schema, not a standard claim set:
 
 ```yaml
 subjectId: subject-an
@@ -148,78 +148,77 @@ authorizationContext:
     - CUSTOMER
 ```
 
-Không suy ra một AAL cụ thể chỉ từ mảng tên phương thức. Cần đánh giá toàn bộ authenticator, verifier, giao thức và policy theo tiêu chuẩn áp dụng. Dấu thời gian cũng cần có ý nghĩa rõ: thời điểm phát token không luôn là thời điểm người dùng thực hiện lại MFA.
+Do not infer a specific AAL solely from an array of method names. You must evaluate the complete authenticator, verifier, protocol, and policy under the applicable standard. Timestamps must also carry clear semantics: token issuance time is not always the time the user actively performed MFA again.
 
-Nếu dùng IdP, RP cần nhận và kiểm tra thông tin tin cậy đủ cho policy của mình. Một redirect thành công không tự chứng minh phương thức hoặc độ mới mong muốn. Cách diễn giải kết quả phải được thống nhất với IdP; thiếu dữ liệu không nên bị coi là đã đáp ứng.
+If using an IdP, the RP must receive and verify trusted information sufficient for its policy. A successful redirect does not by itself prove the desired method or freshness. Result interpretation must be agreed upon with the IdP; missing data should not be treated as satisfied.
 
-Đồng thời, kiểm kê web, mobile, API cũ, local login dự phòng và recovery. Một tài khoản được đánh dấu “MFA enabled” không có nghĩa mọi đường đi thực tế đều thực thi MFA.
+Also inventory web, mobile, legacy APIs, fallback local logins, and recovery paths. An account marked “MFA enabled” does not mean every actual entry path enforces MFA.
 
-## 10. Khôi phục và thu hồi phải được thiết kế trước khi mất yếu tố
+## 10. Recovery and revocation must be designed before factor loss
 
-Mất điện thoại, hỏng khóa hoặc thay thiết bị là các tình huống vận hành bình thường. NIST phân biệt các sự kiện binding, mất, bị đánh cắp, compromise và recovery; phương pháp khôi phục cần đáp ứng điều kiện của tài khoản và mức áp dụng. [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+Losing a phone, breaking a key, or replacing a device are normal operational events. NIST distinguishes binding, loss, theft, compromise, and recovery events; recovery methods must meet the conditions of the account and applicable level. [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Trong ví dụ doanh nghiệp, An có một phương tiện dự phòng đã đăng ký hoặc mã recovery được bảo vệ riêng. Khi mất điện thoại, hệ thống dùng quy trình phù hợp để khôi phục và gắn authenticator mới. Không được tự coi việc An biết tên, phòng ban hoặc mã nhân viên công khai là đủ để tắt MFA.
+In an enterprise example, An has a registered backup authenticator or separately protected recovery codes. When the phone is lost, the system uses an appropriate workflow to recover and bind a new authenticator. Knowing An's name, department, or public employee ID must not automatically suffice to turn off MFA.
 
-Cần phân biệt reset mật khẩu với khôi phục một yếu tố bị mất. Nếu reset chỉ được phép thay mật khẩu, nó không tự được xóa yếu tố TOTP đang bắt buộc. Nếu quy trình recovery cho phép thay yếu tố, phải xác định bằng chứng, thẩm quyền, thông báo và trạng thái sau thay đổi.
+Distinguish password reset from recovering a lost factor. If reset is only meant to change the password, it must not automatically delete a required TOTP factor. If a recovery flow allows replacing a factor, define the required evidence, authority, notifications, and post-change state.
 
-Khi authenticator cũ bị báo mất hoặc compromise, hệ thống cần xử lý khả năng sử dụng của nó theo quy trình. Với sự cố chiếm tài khoản, còn phải xem các phiên đang tồn tại và thay đổi recovery do kẻ tấn công đã tạo; chỉ đặt mật khẩu mới có thể chưa lấy lại toàn bộ quyền kiểm soát.
+When an old authenticator is reported lost or compromised, the system must address its usability per procedure. In an account takeover incident, you must also examine existing sessions and recovery changes created by the attacker; merely setting a new password may not restore full control.
 
-Không để phương án dự phòng trở thành lựa chọn yếu tùy ý ở mọi lần đăng nhập. Ngoại lệ hỗ trợ cần được ghi nhận và có phạm vi rõ ràng; nhân viên hỗ trợ không nên tự chọn một đường bỏ qua mà hệ thống không kiểm soát.
+Do not let backup options become an arbitrary weak choice on every login. Support exceptions must be logged and clearly scoped; support staff should not invent an uncontrolled bypass path.
 
-## 11. Một ví dụ quyết định truy cập đầy đủ
+## 11. A complete access decision example
 
-Ứng dụng quản lý chi trả giả định có ba điều kiện cho việc sửa nơi nhận tiền: đã hoàn tất policy MFA yêu cầu, xác thực còn đủ mới và có quyền sửa tài khoản chi trả đích.
+A hypothetical payout management application has three conditions for editing payout recipients: completing the required MFA policy, sufficiently fresh authentication, and permission to edit the target payout account.
 
-An đăng nhập bằng mật khẩu, chưa nhập TOTP rồi gửi request sửa tài khoản nhận tiền. Backend phải từ chối hoặc yêu cầu hoàn tất bước còn thiếu, dù giao diện đã hiển thị tên An.
+An logs in with a password, has not yet entered TOTP, and sends a request to edit a payout recipient. The backend must deny or require completing the missing step, even if the UI already displays An's name.
 
-Sau khi An hoàn tất MFA, một request nhắm vào tài khoản thuộc tenant khác vẫn phải bị từ chối vì thiếu quyền. MFA chứng minh về xác thực, không tạo quyền sở hữu mọi tài nguyên.
+After An completes MFA, a request targeting an account in a different tenant must still be denied due to lack of authorization. MFA proves authentication, not ownership of all resources.
 
-Nếu session của An đã cũ so với policy của thao tác, ứng dụng yêu cầu bước tái xác thực thích hợp. Đây là quyết định của policy có tài liệu, không phải việc hỏi OTP lại theo cảm tính ở một số màn hình.
+If An's session is too old under the operation's policy, the application requires an appropriate reauthentication step. This is a documented policy decision, not an ad-hoc OTP prompt on certain screens.
 
-Kết quả cần nối được với subject, tài nguyên, policy và sự kiện xác thực. Một cờ `mfa=true` không có nguồn gốc hoặc thời điểm rõ ràng rất khó dùng để giải thích những quyết định này.
+Decisions must trace back to subject, resource, policy, and authentication events. A flag like `mfa=true` without clear provenance or timestamp is hard to use when explaining such decisions.
 
-## 12. Những ca kiểm thử giúp phát hiện đường bỏ qua
+## 12. Test cases that uncover bypass paths
 
-Các ca dưới đây là bộ gợi ý cho ứng dụng thử nghiệm, không phải checklist chứng nhận một tiêu chuẩn:
+The cases below are suggestions for a test application, not a certification checklist for a standard:
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 |---|---|
-| Đúng mật khẩu và đúng yếu tố bổ sung | Hoàn tất đúng policy cho đúng subject |
-| Chỉ đúng mật khẩu | Không truy cập chức năng yêu cầu MFA đầy đủ |
-| Nhảy thẳng tới endpoint hoàn tất | Không chấp nhận khi thiếu trạng thái và proof trước đó |
-| OTP của giao dịch A gửi cho giao dịch B | Không ghép proof sai phạm vi |
-| Mã hết hạn hoặc đã dùng | Không có lần chấp nhận mới trái cơ chế |
-| Hai request cùng tiêu thụ proof | Kết quả không bị chấp nhận lặp do race |
-| Đổi field user hoặc tenant ở bước sau | Không đổi chủ thể của giao dịch xác thực |
-| Gọi API cũ hoặc ứng dụng mobile | Thực thi đúng yêu cầu của đường đi |
-| Thêm yếu tố bằng session không đủ điều kiện | Không gắn yếu tố ngoài policy |
-| Reset mật khẩu trên tài khoản có MFA | Không tự bỏ yếu tố còn bắt buộc |
-| Dịch vụ MFA timeout hoặc lỗi | Không tự hạ yêu cầu để cho qua |
-| Authenticator đã bị thu hồi | Không sử dụng lại chỉ vì proof mật mã còn kiểm tra được |
+| Correct password and valid additional factor | Completes the right policy for the right subject |
+| Only password correct | Cannot access functionality requiring full MFA |
+| Jump straight to completion endpoint | Rejected when prior state and proof are missing |
+| OTP from transaction A sent to transaction B | Does not mix proof across scopes |
+| Expired or already-used code | No new acceptance violating mechanism |
+| Two requests consuming the proof concurrently | Result not repeatedly accepted due to race |
+| Changing user or tenant field in later step | Does not switch the subject of the authentication transaction |
+| Calling legacy API or mobile app | Enforces requirements of the path properly |
+| Adding factor via an ineligible session | Cannot bind factor outside policy |
+| Resetting password on an MFA-enabled account | Does not automatically remove still-required factors |
+| MFA service timeout or error | Does not automatically downgrade requirements to let through |
+| Revoked authenticator | Not reused merely because cryptographic proof still verifies |
 
-Kiểm thử cần có ca thành công để bảo đảm các ca âm không pass chỉ vì toàn bộ cấu hình MFA đang hỏng. Phân biệt test validator, test trạng thái backend và test đầu-cuối; một mock luôn trả thành công không chứng minh phương tiện MFA thật đã được kiểm tra.
+Testing must include positive cases so negative tests do not pass merely because the entire MFA setup is broken. Separate validator tests, backend state tests, and end-to-end tests; a mock that always returns success does not prove real MFA mechanisms are checked.
 
-Ở môi trường vận hành, theo dõi thay đổi yếu tố, thất bại sau khi mật khẩu đúng, lượng push bất thường và tỷ lệ recovery. Dữ liệu này cần được bảo vệ và tối thiểu hóa; không thu thập bí mật để phục vụ dashboard.
+In production operations, monitor factor changes, failures after a valid password, abnormal push volume, and recovery rates. This data must be protected and minimized; never collect secrets to power dashboards.
 
-## 13. Tự kiểm tra cách hiểu
+## 13. Self-check questions
 
-**Mật khẩu cộng PIN trên cùng website có tự là MFA không?**
+**Does a password plus a PIN on the same website automatically constitute MFA?**
 
-Không. Chúng có thể là hai bước của cùng loại yếu tố “biết”.
+No. They can simply be two steps of the same “something you know” factor category.
 
-**Một lần dùng passkey có thể đáp ứng MFA không?**
+**Can a single passkey use satisfy MFA?**
 
-Có thể, khi cơ chế kết hợp quyền kiểm soát khóa với user verification phù hợp và phía xác minh kiểm tra đúng yêu cầu. Không kết luận từ số màn hình.
+Yes, when the mechanism combines key control with appropriate user verification and the verifier checks the requirement properly. Do not judge from the number of screens.
 
-**TOTP là mã dùng một lần thì có chống mọi phishing không?**
+**Since TOTP is a one-time password, does it resist all phishing?**
 
-Không. Kẻ tấn công có thể lấy và chuyển tiếp mã trước khi người dùng sử dụng tại dịch vụ thật.
+No. An attacker can capture and relay the code before the user uses it on the real service.
 
-**Đã bật MFA trên tài khoản có nghĩa mọi phiên đã hoàn tất MFA không?**
+**Does having MFA enabled on an account mean every session has completed MFA?**
 
-Không. Cấu hình tài khoản và kết quả của từng sự kiện xác thực là hai loại trạng thái khác nhau.
+No. Account configuration and the outcome of each authentication event are two different kinds of state.
 
-**MFA thành công có cho phép bỏ kiểm tra quyền không?**
+**Does successful MFA allow skipping permission checks?**
 
-Không. Tenant, role, tài nguyên và hành động vẫn cần authorization riêng.
-
+No. Tenant, role, resource, and action still require separate authorization.

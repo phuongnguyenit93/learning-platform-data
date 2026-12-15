@@ -1,40 +1,40 @@
 # Key storage
 
-## 1. Vì sao lưu trữ API key là một bài toán bảo mật?
+## 1. Why is API key storage a security problem?
 
-**API key** thường là một bearer credential: bên nào có được giá trị bí mật hợp lệ đều có thể trình nó để gọi API dưới danh nghĩa principal đã được gắn với khóa. Vì vậy, nơi tạo, hiển thị, lưu, sao lưu, sử dụng và ghi log API key đều trở thành một phần của ranh giới tin cậy.
+An **API key** is typically a bearer credential: anyone who obtains the valid secret value can present it to call the API on behalf of the principal bound to the key. Therefore, where API keys are generated, displayed, stored, backed up, used, and logged all become part of the trust boundary.
 
-Một sự cố phổ biến là API key bị đưa vào mã nguồn, file cấu hình, log CI/CD, ảnh chụp màn hình hoặc lịch sử terminal. Khi đó, dù server xác minh khóa bằng thuật toán tốt, người khác vẫn có thể dùng bản sao của khóa cho đến khi khóa bị hạn chế hoặc thu hồi.
+A common incident is an API key being placed into source code, configuration files, CI/CD logs, screenshots, or terminal history. When that happens, even if the server verifies keys using a strong algorithm, others can use the copied key until it is restricted or revoked.
 
-Thiết kế lưu trữ phải trả lời hai câu hỏi khác nhau:
+Storage design must answer two distinct questions:
 
-1. **Dịch vụ phát hành API key cần lưu gì để xác minh khóa người gọi gửi lên?** Với khóa ngẫu nhiên entropy cao, server thường chỉ cần lưu giá trị dẫn xuất một chiều để so khớp; không cần lưu secret ở dạng đọc lại được.
-2. **Ứng dụng khách cần lưu gì để gọi API của bên thứ ba?** Ứng dụng phải lấy lại secret để gửi trong request, nên cần lưu bí mật theo cách có thể giải mã hoặc lấy từ secret manager/HSM; hash một chiều không đáp ứng được nhu cầu này.
+1. **What does the API key issuing service need to store to verify keys sent by callers?** With high-entropy random keys, the server typically only needs to store a one-way derived value for matching; it does not need to store the secret in readable form.
+2. **What does the client application need to store to call a third-party API?** The application must retrieve the secret to send in requests, so it needs to store the secret in a way that can be decrypted or fetched from a secret manager/HSM; one-way hashes cannot meet this need.
 
-Hai vai trò có mục tiêu khác nhau. Nhầm lẫn chúng có thể dẫn tới lưu secret không cần thiết ở server phát hành, hoặc không thể vận hành tích hợp vì đã băm mất khóa mà client cần sử dụng.
+These two roles have different goals. Confusing them can lead to storing unnecessary plaintext secrets on the issuing server, or breaking the integration because the client hashed away the key it needed to use.
 
-## 2. Phân biệt key ID, secret và metadata
+## 2. Distinguishing key ID, secret, and metadata
 
-Một API key có thể có dạng minh họa:
+An API key can take an illustrative form:
 
 ~~~text
 ak_live_<key-id>.<secret>
          |         |
-         |         +-- Giá trị bí mật, chỉ hiển thị khi cấp
-         +------------ Định danh để tra bản ghi, không cấp quyền một mình
+         |         +-- Secret value, shown only upon issuance
+         +------------ Identifier to look up record, grants no permissions alone
 ~~~
 
-- **Key ID:** dùng để tra cứu bản ghi nhanh, nhận diện khóa trong giao diện quản trị và log. Nó không phải secret và không được xem là bằng chứng xác thực.
-- **Secret:** chuỗi ngẫu nhiên có entropy cao, là phần cần bảo vệ như mật khẩu/token bearer.
-- **Metadata:** principal, tenant, scope, môi trường, người tạo, mục đích, ngày tạo, ngày hết hạn, trạng thái thu hồi và thời điểm dùng gần nhất.
+- **Key ID:** used for fast record lookup and identifying the key in admin UIs and logs. It is not a secret and must not be treated as authentication proof.
+- **Secret:** high-entropy random string, the portion that must be protected like a password/bearer token.
+- **Metadata:** principal, tenant, scope, environment, creator, purpose, creation date, expiration date, revocation status, and last-used timestamp.
 
-Không nên lưu toàn bộ secret trong metadata, tên hiển thị hoặc trường ghi chú. Giao diện quản trị chỉ cần hiển thị key ID hoặc vài ký tự cuối để người vận hành phân biệt khóa. Những ký tự này không được dùng thay cho xác minh danh tính hoặc hỗ trợ khôi phục.
+Do not store the full secret in metadata, display names, or notes fields. The management UI only needs to display the key ID or last few characters so operators can tell keys apart. Those characters must not be used in place of identity verification or to support secret recovery.
 
-## 3. Sinh secret và hiển thị một lần
+## 3. Secret generation and show-once display
 
-API key nên được sinh từ **cryptographically secure pseudorandom number generator (CSPRNG)**, không dùng timestamp, ID tăng dần, tên ứng dụng hoặc hàm ngẫu nhiên không dành cho mật mã.
+API keys should be generated from a **cryptographically secure pseudorandom number generator (CSPRNG)**, never using timestamps, incrementing IDs, application names, or non-cryptographic random functions.
 
-Ví dụ Node.js:
+Node.js example:
 
 ~~~ts
 import { randomBytes } from "node:crypto";
@@ -50,54 +50,54 @@ function generateApiKey() {
 }
 ~~~
 
-32 byte ngẫu nhiên tương đương 256 bit entropy trước khi mã hóa Base64URL. Độ dài chuỗi không tự tạo entropy; chất lượng phụ thuộc nguồn ngẫu nhiên. Tiền tố môi trường như `ak_live_` hỗ trợ nhận diện và quét secret, nhưng không phải một cơ chế bảo mật.
+32 random bytes correspond to 256 bits of entropy before Base64URL encoding. String length does not create entropy on its own; quality depends on the randomness source. Environment prefixes like `ak_live_` help with recognition and secret scanning, but are not a security mechanism.
 
-Quy trình phát hành nên:
+The issuance workflow should:
 
-1. Xác minh người yêu cầu có quyền tạo key cho principal/tenant tương ứng.
-2. Chọn scope tối thiểu, mục đích, môi trường và thời hạn.
-3. Sinh key ID và secret bằng CSPRNG.
-4. Lưu metadata cùng giá trị xác minh một chiều ở phía server (nếu đây là API do mình phát hành).
-5. Hiển thị secret **một lần** qua kênh được bảo vệ, cho phép người dùng sao chép ngay vào secret manager.
-6. Không gửi lại secret qua email, log, thông báo hoặc chức năng “show key” sau này.
+1. Verify the requester has permission to create keys for the corresponding principal/tenant.
+2. Select least-privilege scopes, purpose, environment, and expiration.
+3. Generate key ID and secret using a CSPRNG.
+4. Store metadata together with a one-way verification value on the server (if this is an API you issue).
+5. Display the secret **once** over a protected channel, allowing the user to copy it directly into a secret manager.
+6. Never resend the secret via email, logs, notifications, or a later “show key” feature.
 
-Nếu người dùng làm mất secret, quy trình đúng thường là tạo key mới và thu hồi key cũ. Không cần khôi phục plaintext từ database của hệ thống phát hành.
+If a user loses the secret, the proper procedure is usually to create a new key and revoke the old key. There is no need to recover plaintext from the issuing system's database.
 
-## 4. Lưu ở phía server phát hành: hash hay HMAC?
+## 4. Storage on the issuing server: hash or HMAC?
 
-Khi server nhận API key, nó cần xác minh secret được trình có khớp với secret đã cấp không. Vì API key ngẫu nhiên có entropy cao, server có thể lưu **hash mật mã** hoặc **HMAC có khóa bí mật phía server** thay cho secret gốc.
+When the server receives an API key, it needs to verify whether the presented secret matches the issued secret. Because random API keys have high entropy, the server can store a **cryptographic hash** or an **HMAC with a server-side secret key** instead of the original secret.
 
-### 4.1. Hash một chiều cho secret ngẫu nhiên
+### 4.1. One-way hash for random secrets
 
-Server có thể lưu digest của secret ngẫu nhiên, chẳng hạn SHA-256, rồi tính digest của secret nhận được và so sánh. Đây là trường hợp khác với mật khẩu do người dùng tự chọn:
+The server can store a digest of the random secret, such as SHA-256, then compute the digest of the received secret and compare. This differs from user-chosen passwords:
 
-- Mật khẩu con người thường có entropy thấp; cần password hashing chậm, có salt như Argon2id để làm tăng chi phí đoán.
-- API key sinh ngẫu nhiên với entropy cao không dễ bị vét cạn như mật khẩu; hash mật mã phù hợp có thể dùng làm verifier.
+- Human passwords typically have low entropy; they require slow, salted password hashing like Argon2id to raise guessing costs.
+- Randomly generated API keys with high entropy are not easily brute-forced like passwords; an appropriate cryptographic hash can serve as a verifier.
 
-Không dùng quy tắc lưu API key ngẫu nhiên để thay cho quy tắc lưu mật khẩu. Cũng không nên dùng một hash nhanh cho secret có cấu trúc dễ đoán hoặc do con người tự chọn.
+Do not apply rules for storing random API keys to storing passwords. Nor should a fast hash be used for predictable or user-chosen secrets.
 
-### 4.2. HMAC với pepper/secret phía server
+### 4.2. HMAC with a server-side pepper/secret
 
-Một lựa chọn khác là lưu HMAC của secret bằng khóa bí mật phía server (thường gọi là pepper hoặc verifier key). Khóa HMAC được lưu trong KMS/HSM hoặc secret manager, tách khỏi database chứa bản ghi API key.
+Another option is storing the HMAC of the secret using a server-side secret key (often called a pepper or verifier key). The HMAC key is stored in a KMS/HSM or secret manager, separated from the database holding API key records.
 
-Ưu điểm: nếu database bị sao chép nhưng pepper vẫn được bảo vệ, attacker không thể tự tính verifier cho các giá trị đoán được chỉ từ bản ghi database. HMAC cũng giúp quản lý phiên bản khóa xác minh.
+Benefit: if the database is copied while the pepper remains protected, an attacker cannot compute verifiers for guessed values solely from database records. HMAC also helps manage verification key versions.
 
-Giới hạn: nếu cả database và pepper bị lộ, lợi ích bổ sung này mất đi. Pepper cần được bảo vệ, phân quyền truy cập, sao lưu/khôi phục có kiểm soát và xoay vòng theo kế hoạch. Không hard-code pepper trong source code hoặc đặt cùng bảng dữ liệu.
+Limitation: if both the database and pepper are exposed, this additional benefit is lost. The pepper must be protected, access-controlled, backed up/restored under control, and rotated on schedule. Never hard-code the pepper in source code or place it in the same data table.
 
-### 4.3. Bản ghi xác minh minh họa
+### 4.3. Illustrative verification record
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `keyId` | Tra cứu bản ghi mà không cần quét secret. |
-| `secretMac` hoặc `secretHash` | Giá trị xác minh một chiều, không phải secret gốc. |
-| `verifierKeyVersion` | Chọn đúng phiên bản pepper/HMAC key. |
-| `principalId`, `tenantId` | Gắn key với đúng chủ thể và tổ chức. |
-| `scopes`, `resourceConstraints` | Giới hạn quyền. |
-| `createdAt`, `expiresAt`, `revokedAt` | Quản lý vòng đời. |
-| `createdBy`, `purpose`, `environment` | Truy nguyên trách nhiệm và phạm vi sử dụng. |
-| `lastUsedAt`, `lastUsedFrom` | Hỗ trợ giám sát; cần cân nhắc quyền riêng tư và độ chính xác của IP. |
+| `keyId` | Look up the record without scanning secrets. |
+| `secretMac` or `secretHash` | One-way verification value, not the original secret. |
+| `verifierKeyVersion` | Select the right pepper/HMAC key version. |
+| `principalId`, `tenantId` | Bind the key to the right principal and organization. |
+| `scopes`, `resourceConstraints` | Restrict permissions. |
+| `createdAt`, `expiresAt`, `revokedAt` | Manage lifecycle. |
+| `createdBy`, `purpose`, `environment` | Trace accountability and usage scope. |
+| `lastUsedAt`, `lastUsedFrom` | Support monitoring; must weigh privacy and IP accuracy. |
 
-Ví dụ cấu trúc dữ liệu ứng dụng:
+Application data structure example:
 
 ~~~json
 {
@@ -113,11 +113,11 @@ Ví dụ cấu trúc dữ liệu ứng dụng:
 }
 ~~~
 
-Không đưa secret plaintext vào bản ghi này. Cần bảo vệ quyền ghi vì attacker sửa principal, tenant, scope hoặc verifier digest có thể thay đổi quyền mà không cần biết secret gốc.
+Do not place plaintext secrets in this record. Write permissions must be protected because an attacker modifying principal, tenant, scope, or verifier digest can alter privileges without knowing the original secret.
 
-## 5. Ví dụ tạo và xác minh HMAC verifier
+## 5. Example creating and verifying an HMAC verifier
 
-Ví dụ dưới đây minh họa phía **dịch vụ phát hành**. Secret được sinh ngẫu nhiên, chỉ trả cho người dùng lúc tạo. Database lưu HMAC digest và phiên bản pepper.
+The example below illustrates the **issuing service** side. The secret is generated randomly and returned to the user only at creation. The database stores the HMAC digest and pepper version.
 
 ~~~ts
 import {
@@ -128,8 +128,8 @@ import {
 
 type IssuedKey = {
   keyId: string;
-  presentedKey: string; // Chỉ trả về một lần khi cấp
-  secretMacHex: string; // Chỉ lưu phía server
+  presentedKey: string; // Returned only once upon issuance
+  secretMacHex: string; // Stored server-side only
 };
 
 function macSecret(secret: string, pepper: Buffer): Buffer {
@@ -163,163 +163,163 @@ function verifySecret(
 }
 ~~~
 
-Đây là phần lõi minh họa; hệ thống thực tế cần tra bản ghi theo key ID, xác minh định dạng/độ dài, trạng thái thu hồi, thời hạn, principal, tenant và scope. Khi so sánh digest, kiểm tra độ dài trước khi gọi hàm so sánh cố định thời gian. Không dùng phép so sánh chuỗi thông thường cho MAC nếu có thể làm lộ khác biệt thời gian.
+This is an illustrative core; real systems need record lookup by key ID, format/length validation, revocation status, expiration, principal, tenant, and scope checks. When comparing digests, check lengths before calling a constant-time comparison function. Do not use ordinary string comparisons for MACs if timing differences could leak.
 
-Khi phát hành, cần lưu `secretMacHex` cùng phiên bản pepper trong bản ghi. Khi xác minh, server phải tải đúng pepper version từ kho bí mật, không nhận tên phiên bản do client tự chọn. Nếu không tải được pepper hoặc database không thể kiểm tra trạng thái, endpoint nhạy cảm nên từ chối theo nguyên tắc **fail closed**.
+When issuing, store `secretMacHex` alongside the pepper version in the record. When verifying, the server must load the right pepper version from the secret store, never accepting a version name chosen by the client. If the pepper cannot be loaded or the database cannot verify status, sensitive endpoints should reject by following the **fail-closed** principle.
 
-## 6. Lưu API key ở phía ứng dụng khách
+## 6. Storing API keys on the client application side
 
-Một ứng dụng backend gọi API của bên thứ ba cần sử dụng lại secret trong mỗi request. Vì vậy, ứng dụng tiêu thụ phải giữ secret ở một nơi có thể cấp cho workload được phép dùng.
+A backend application calling a third-party API needs to reuse the secret on every request. Therefore, the consuming application must keep the secret somewhere it can be supplied to authorized workloads.
 
-Ưu tiên theo thứ tự phù hợp kiến trúc:
+Prioritize in architectural suitability order:
 
-1. **Secret manager chuyên dụng:** dịch vụ quản lý bí mật có phân quyền theo workload, audit, version, rotation và khả năng cấp secret lúc chạy.
-2. **KMS/HSM hoặc envelope encryption:** ứng dụng lưu ciphertext; khóa mã hóa dữ liệu (DEK) được bảo vệ bởi khóa gốc (KEK) trong KMS/HSM.
-3. **Cơ chế secret của nền tảng chạy:** ví dụ secret store của orchestrator hoặc dịch vụ cloud, với RBAC và audit được cấu hình đúng.
-4. **File cấu hình cục bộ có bảo vệ:** chỉ dùng khi môi trường không có lựa chọn tốt hơn; giới hạn ACL, quyền đọc, backup, thời hạn và người vận hành.
+1. **Dedicated secret manager:** secret management service offering workload-level access control, auditing, versioning, rotation, and runtime secret injection.
+2. **KMS/HSM or envelope encryption:** the application stores ciphertext; the data encryption key (DEK) is protected by a root key (KEK) in KMS/HSM.
+3. **Runtime platform secret mechanism:** such as an orchestrator or cloud service secret store, with RBAC and auditing properly configured.
+4. **Protected local configuration file:** use only when the environment has no better option; restrict ACLs, read permissions, backups, expiration, and operators.
 
-Không nên lưu secret trong source code, file cấu hình được commit, frontend bundle, URL, wiki, ticket, chat hoặc biến môi trường được ghi lại trong log. Biến môi trường có thể thuận tiện cho ứng dụng, nhưng vẫn có thể bị đọc qua process inspection, dump, crash report hoặc quyền quản trị runtime; cần bảo vệ môi trường chạy và giới hạn ai có quyền xem.
+Do not store secrets in source code, committed config files, frontend bundles, URLs, wikis, tickets, chats, or environment variables recorded in logs. Environment variables can be convenient for applications, yet can still be read via process inspection, dumps, crash reports, or runtime administrative privileges; protect the runtime environment and limit who can view them.
 
-### 6.1. Envelope encryption khi phải lưu ciphertext
+### 6.1. Envelope encryption when ciphertext must be stored
 
-Nếu ứng dụng phải lưu API key có thể giải mã để gọi upstream, dùng envelope encryption:
+If an application must store decryptable API keys to call upstream services, use envelope encryption:
 
 ~~~mermaid
 flowchart TD
-    K["KMS/HSM giữ KEK"] --> W["Mở hoặc tạo DEK"]
-    W --> E["DEK mã hóa API key -> ciphertext"]
-    E --> DB["Database lưu ciphertext + wrapped DEK + metadata"]
-    DB --> R["Workload được phép đọc bản ghi"]
+    K["KMS/HSM holds KEK"] --> W["Unwrap or generate DEK"]
+    W --> E["DEK encrypts API key -> ciphertext"]
+    E --> DB["Database stores ciphertext + wrapped DEK + metadata"]
+    DB --> R["Authorized workload reads record"]
     R --> K
-    K --> D["KMS unwrap DEK theo quyền"]
-    D --> P["Giải mã secret trong bộ nhớ tiến trình"]
-    P --> API["Gọi upstream qua TLS"]
+    K --> D["KMS unwraps DEK per permissions"]
+    D --> P["Decrypt secret in process memory"]
+    P --> API["Call upstream over TLS"]
 ~~~
 
-Quy trình cần:
+The workflow must:
 
-- Khóa KEK không nằm trong cùng database với ciphertext.
-- Mỗi workload chỉ được decrypt những secret mà nó cần.
-- Gắn encryption context/AAD với secret ID, tenant và mục đích để ngăn ciphertext bị tráo giữa bản ghi hoặc tenant.
-- Có phiên bản thuật toán và khóa để hỗ trợ rotation/re-encryption.
-- Giới hạn thời gian secret tồn tại trong bộ nhớ, tránh log hoặc ghi ra file tạm.
-- Audit thao tác decrypt, nhưng log chỉ metadata cần thiết chứ không log plaintext.
+- Never keep the KEK in the same database as the ciphertext.
+- Allow each workload to decrypt only the secrets it needs.
+- Bind encryption context/AAD with secret ID, tenant, and purpose to prevent ciphertext swapping across records or tenants.
+- Version algorithms and keys to support rotation/re-encryption.
+- Minimize how long the secret stays in memory; avoid logging or writing to temporary files.
+- Audit decrypt operations, logging only necessary metadata and never plaintext.
 
-Mã hóa lưu trữ không loại bỏ rủi ro khi ứng dụng đang sử dụng secret. Nếu attacker chiếm tiến trình có quyền decrypt, họ có thể lấy secret ở bộ nhớ hoặc gọi KMS dưới danh nghĩa workload. Vì vậy, phân quyền runtime và bảo vệ endpoint vẫn rất quan trọng.
+Encryption at rest does not eliminate risks while the application is actively using the secret. If an attacker compromises a process with decrypt privileges, they can extract the secret from memory or call KMS as the workload. Thus, runtime authorization and endpoint hardening remain critical.
 
-## 7. Quản lý quyền truy cập vào kho secret
+## 7. Managing access permissions to the secret store
 
-Không phải mọi nhân viên hoặc service đều cần đọc mọi API key. Áp dụng **least privilege** ở cả lớp quản trị và runtime:
+Not every employee or service needs to read every API key. Apply **least privilege** at both the management and runtime layers:
 
-| Đối tượng | Quyền nên có |
+| Subject | Recommended Permissions |
 | --- | --- |
-| Người tạo key | Tạo khóa cho principal/tenant được phép; xem secret đúng một lần lúc cấp. |
-| Quản trị tích hợp | Xem metadata, scope và trạng thái; thu hồi hoặc rotate theo quy trình. |
-| Workload tiêu thụ | Đọc đúng secret cần thiết cho chức năng của workload. |
-| Nhân viên hỗ trợ | Xem key ID và metadata hạn chế; không xem plaintext secret. |
-| Security/audit | Xem sự kiện, người cấp, thời điểm và hoạt động truy cập; không cần secret. |
-| Database operator | Quản lý database nhưng không mặc nhiên có quyền truy cập pepper/KEK. |
+| Key creator | Create keys for permitted principals/tenants; view secret exactly once upon issuance. |
+| Integration admin | View metadata, scopes, and status; revoke or rotate per procedure. |
+| Consuming workload | Read only the exact secrets required for the workload's function. |
+| Support staff | View key ID and limited metadata; never view plaintext secrets. |
+| Security/audit | View events, issuer, timestamps, and access activity; no need for secrets. |
+| Database operator | Manage database without implicitly having access to pepper/KEK. |
 
-Tách quyền giữa người có thể tạo key, người phê duyệt quyền cao và người vận hành hệ thống khi rủi ro yêu cầu. Với API key có scope nhạy cảm như thanh toán hoặc quản trị, nên có step-up, phê duyệt độc lập, thời hạn ngắn hơn hoặc ràng buộc môi trường.
+Separate duties between those who can create keys, those who approve elevated permissions, and system operators when risk requires. For API keys with sensitive scopes like billing or administration, add step-up authentication, independent approval, shorter lifetimes, or environment bindings.
 
-Secret manager cần kiểm soát danh tính workload. Tránh một credential quản trị chung được chia sẻ cho nhiều máy; nếu một máy bị chiếm, mọi secret dùng chung có thể bị lộ và khó xác định nguồn sự cố.
+The secret manager must verify workload identity. Avoid sharing a single administrative credential across many machines; if one machine is compromised, every shared secret can be exposed and pinpointing the incident source becomes difficult.
 
-## 8. Không để API key lọt vào log, telemetry và bản sao lưu
+## 8. Preventing API keys from leaking into logs, telemetry, and backups
 
-Các đường lộ thường không nằm trong database chính:
+Leak paths often lie outside the primary database:
 
-- HTTP access log ghi toàn bộ header `Authorization` hoặc `X-API-Key`.
-- Debug log in request object, exception hoặc cấu hình.
-- APM, tracing, crash report và error analytics thu thập header/body.
-- CI/CD log in biến môi trường hoặc command line.
-- Browser history, URL, proxy, shell history và file tạm.
-- Ảnh chụp dashboard hoặc ticket hỗ trợ chứa secret.
-- Backup database, snapshot volume và bản dump được lưu ở tài khoản khác.
+- HTTP access logs recording full `Authorization` or `X-API-Key` headers.
+- Debug logs printing request objects, exceptions, or configurations.
+- APM, tracing, crash reports, and error analytics capturing headers/bodies.
+- CI/CD logs printing environment variables or command lines.
+- Browser history, URLs, proxies, shell history, and temporary files.
+- Dashboard screenshots or support tickets containing secrets.
+- Database backups, volume snapshots, and dumps stored in different accounts.
 
-Kiểm soát nên gồm:
+Controls should include:
 
-1. Redact các header và field chứa credential ở gateway, proxy, application logger và APM.
-2. Không log request/response nguyên bản khi có khả năng chứa secret; dùng allowlist field an toàn.
-3. Quét secret trong repository và pipeline; khi phát hiện key thật, thu hồi/rotate thay vì chỉ xóa chuỗi khỏi commit mới.
-4. Kiểm soát truy cập log, backup và snapshot; mã hóa, audit, thời hạn lưu giữ và quy trình xóa bản sao.
-5. Không đưa secret vào command line vì có thể lộ qua process list hoặc shell history; dùng secret injection phù hợp.
-6. Kiểm tra redirect của HTTP client và không chuyển header xác thực sang origin khác.
+1. Redact credential-bearing headers and fields at gateways, proxies, application loggers, and APM.
+2. Never log raw requests/responses when they may contain secrets; use a safe field allowlist.
+3. Scan for secrets in repositories and pipelines; when a real key is found, revoke/rotate rather than merely deleting the string from a new commit.
+4. Control access to logs, backups, and snapshots; encrypt, audit, set retention limits, and maintain copy-deletion procedures.
+5. Never pass secrets on command lines where they can leak via process lists or shell history; use appropriate secret injection.
+6. Check HTTP client redirects and never forward authentication headers to another origin.
 
-Che secret trên giao diện sau khi tạo chỉ giúp giảm rủi ro nhìn thấy; nó không thu hồi những bản sao đã được copy hoặc ghi ở nơi khác.
+Masking the secret in the UI after creation only reduces visual exposure; it does not revoke copies that were already copied or written elsewhere.
 
-## 9. Rotation, versioning và thu hồi
+## 9. Rotation, versioning, and revocation
 
-Key storage phải hỗ trợ thay khóa mà không tạo khoảng trống bảo mật hoặc làm dịch vụ ngừng hoạt động ngoài kế hoạch.
+Key storage must support replacing keys without creating security gaps or unplanned service outages.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Created: Sinh secret và lưu verifier
-    Created --> Active: Phân phối an toàn
-    Active --> Rotating: Tạo key mới
-    Rotating --> Active: Workload đã chuyển
-    Active --> Revoked: Thu hồi
-    Rotating --> Revoked: Thu hồi key cũ
-    Active --> Expired: Hết hạn
+    [*] --> Created: Generate secret and store verifier
+    Created --> Active: Distribute securely
+    Active --> Rotating: Create new key
+    Rotating --> Active: Workload switched
+    Active --> Revoked: Revoke
+    Rotating --> Revoked: Revoke old key
+    Active --> Expired: Expired
     Expired --> [*]
     Revoked --> [*]
 ~~~
 
-Quy trình rotation có kiểm soát:
+Controlled rotation procedure:
 
-1. Tạo key mới, metadata và scope phù hợp; phân phối qua secret manager.
-2. Cấu hình workload dùng version mới; xác nhận kết nối thành công.
-3. Theo dõi lần sử dụng cuối của key cũ và lỗi xác thực.
-4. Thu hồi key cũ ngay khi đã chuyển đổi xong; không giữ hai key hợp lệ vô thời hạn.
-5. Cập nhật tài liệu, chủ sở hữu và lịch rotation tiếp theo.
+1. Create a new key with appropriate metadata and scopes; distribute via secret manager.
+2. Configure workloads to use the new version; verify connection succeeds.
+3. Monitor the old key's last use and authentication errors.
+4. Revoke the old key as soon as migration completes; never keep two keys valid indefinitely.
+5. Update documentation, owners, and the next rotation schedule.
 
-Nếu key bị lộ, **thu hồi trước rồi điều tra và cấp thay thế** theo quy trình ứng phó. Tìm nơi lộ trong repo, log, CI, backup, máy chạy và ticket; kiểm tra các request bất thường; giới hạn quyền hoặc khóa principal khi cần.
+If a key is leaked, **revoke first, then investigate and issue a replacement** per incident response procedures. Search for leak points across repos, logs, CI, backups, runtime hosts, and tickets; inspect anomalous requests; restrict permissions or lock the principal when needed.
 
-Nếu dùng HMAC pepper hoặc KEK, phải quản lý phiên bản riêng:
+If using an HMAC pepper or KEK, manage versions separately:
 
-- Verifier record lưu phiên bản pepper đã dùng để tạo MAC.
-- Server chỉ tải phiên bản được phép từ secret manager/KMS.
-- Rotation pepper có thể cần giữ nhiều phiên bản trong giai đoạn chuyển tiếp hoặc tính lại verifier nếu có secret plaintext ở nguồn tin cậy; không thể tính HMAC mới từ digest cũ.
-- Rotation KEK có thể rewrap DEK mà không cần giải mã toàn bộ API key, tùy thiết kế envelope encryption.
-- Thu hồi key API và rotation khóa mã hóa là hai quy trình khác nhau; không nhầm một việc với việc còn lại.
+- Verifier records store the pepper version used to create the MAC.
+- The server loads only permitted versions from the secret manager/KMS.
+- Pepper rotation may require keeping multiple versions during a transition period or recomputing verifiers if plaintext secrets exist at a trusted source; a new HMAC cannot be derived from an old digest.
+- KEK rotation can rewrap DEKs without decrypting all API keys, depending on envelope encryption design.
+- API key revocation and encryption key rotation are two distinct processes; do not confuse one with the other.
 
-## 10. Backup, restore và tính sẵn sàng
+## 10. Backup, restore, and availability
 
-Database metadata, verifier HMAC, ciphertext, wrapped DEK và secret manager có yêu cầu backup khác nhau:
+Metadata databases, HMAC verifiers, ciphertexts, wrapped DEKs, and secret managers have different backup requirements:
 
-- **Verifier phía server:** cần backup database và bảo đảm pepper version còn truy cập được để xác minh các key đang hoạt động.
-- **Secret client dạng ciphertext:** cần backup ciphertext, wrapped DEK và metadata; đồng thời bảo đảm KMS/KEK có kế hoạch phục hồi và quyền decrypt được kiểm soát.
-- **Secret manager:** cần dự phòng vùng/region hoặc quy trình khôi phục phù hợp, nhưng không tạo bản sao plaintext tùy tiện.
-- **Trạng thái thu hồi:** restore snapshot cũ không được làm sống lại key đã bị revoke. Cần lưu/đồng bộ trạng thái thu hồi hoặc đối chiếu nhật ký thay đổi sau thời điểm backup.
+- **Server-side verifiers:** back up the database and ensure pepper versions remain accessible to verify active keys.
+- **Client ciphertext secrets:** back up ciphertext, wrapped DEKs, and metadata; also ensure KMS/KEK has a recovery plan and decrypt permissions are controlled.
+- **Secret manager:** provide regional redundancy or appropriate recovery procedures, without creating ad-hoc plaintext copies.
+- **Revocation state:** restoring an old snapshot must not resurrect revoked keys. Persist/synchronize revocation state or reconcile change logs after the backup timestamp.
 
-Kiểm thử restore phải bao gồm việc xác minh một key đã thu hồi vẫn bị từ chối. Nếu sau khi khôi phục backup cũ, key bị lộ trước đó lại hoạt động, quy trình backup/restore đã phá vỡ bảo đảm bảo mật.
+Restore testing must include verifying that a revoked key remains rejected. If a previously compromised key starts working again after restoring an old backup, the backup/restore process has broken security guarantees.
 
-## 11. Ví dụ kiến trúc: API key gọi dịch vụ thanh toán
+## 11. Architecture example: API key calling a payment service
 
-Một backend thương mại điện tử cần dùng API key để gọi nhà cung cấp thanh toán.
+An e-commerce backend needs an API key to call a payment provider.
 
-**Ở nhà cung cấp (issuer/verifier):**
+**At the provider (issuer/verifier):**
 
-- Sinh secret ngẫu nhiên và key ID.
-- Lưu HMAC verifier cùng metadata principal, merchant ID, scope, expiry và revoke state.
-- Chỉ hiển thị secret một lần khi cấp.
-- Mỗi request được xác thực, kiểm tra quyền trên merchant/resource, hạn mức và trạng thái key.
+- Generate a random secret and key ID.
+- Store the HMAC verifier along with principal, merchant ID, scope, expiry, and revocation-state metadata.
+- Display the secret only once upon issuance.
+- Authenticate every request, verifying permissions on the merchant/resource, rate limits, and key status.
 
-**Ở ứng dụng thương mại điện tử (consumer):**
+**At the e-commerce application (consumer):**
 
-- Lưu secret trong secret manager theo workload production.
-- Chỉ service thanh toán được phép đọc secret; nhân viên vận hành chỉ xem metadata.
-- Lấy secret lúc chạy, gửi qua HTTPS theo header nhà cung cấp quy định.
-- Redact header khỏi log và tracing.
-- Rotation bằng cách tạo key mới, deploy secret version mới, kiểm tra request rồi thu hồi key cũ.
+- Store the secret in a secret manager scoped to the production workload.
+- Allow only the payment service to read the secret; operators view metadata only.
+- Fetch the secret at runtime and send over HTTPS in the provider-specified header.
+- Redact the header from logs and tracing.
+- Rotate by creating a new key, deploying the new secret version, verifying requests, and revoking the old key.
 
 ~~~text
 Secret manager
       |
-      | cấp secret cho workload có identity hợp lệ
+      | supplies secret to workload with valid identity
       v
 Payment service
       |
-      | HTTPS + API key trong header
+      | HTTPS + API key in header
       v
 Payment provider
       |
@@ -328,38 +328,38 @@ Payment provider
 Authentication -> Authorization -> Business rules -> Audit
 ~~~
 
-Nếu backend bị chiếm và attacker đọc được secret từ bộ nhớ, HMAC verifier ở phía nhà cung cấp không ngăn attacker sử dụng khóa. Khi đó cần thu hồi/rotate, bảo vệ runtime, giới hạn scope, hạn mức và giám sát. Lưu verifier một chiều bảo vệ database phía issuer; secret manager bảo vệ bản secret cần dùng ở consumer. Hai lớp giải quyết hai rủi ro khác nhau.
+If the backend is compromised and an attacker reads the secret from memory, the provider-side HMAC verifier will not stop the attacker from using the key. At that point, revocation/rotation, runtime hardening, scope limits, rate limits, and monitoring are required. One-way verifier storage protects the issuer's database; the secret manager protects the usable secret at the consumer. Both layers address different risks.
 
-## 12. Những lỗi lưu trữ thường gặp
+## 12. Common storage mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 | --- | --- | --- |
-| Lưu secret plaintext trong database phát hành | Lộ database kéo theo toàn bộ key có thể dùng ngay. | Lưu hash/HMAC verifier với entropy cao; chỉ hiển thị secret lúc cấp. |
-| Lưu pepper cạnh database | Attacker lấy cả verifier và pepper. | Tách pepper vào KMS/HSM/secret manager, phân quyền riêng. |
-| Dùng hash nhanh cho password do người dùng chọn | Dễ bị đoán ngoại tuyến. | Dùng password hashing chậm có salt; phân biệt password với API key ngẫu nhiên. |
-| Chỉ lưu hash ở consumer cần gọi upstream | Không thể khôi phục secret để gửi request. | Lưu ciphertext bằng envelope encryption hoặc dùng secret manager. |
-| Nhúng API key vào frontend hoặc source code | Người dùng hoặc attacker lấy được key. | Dùng backend proxy/ủy quyền người dùng và secret manager. |
-| Ghi key vào URL/log/tracing | Secret lan sang nhiều hệ thống. | Header đúng giao thức, redaction và allowlist logging. |
-| Dùng một key chung cho nhiều service | Khó xác định nguồn lộ và thu hồi riêng. | Key riêng theo workload, tenant, môi trường và mục đích. |
-| Cho nhân viên hỗ trợ xem plaintext key | Mở rộng số người có thể lấy secret. | Hiển thị metadata/key ID; rotate khi mất secret. |
-| Rotation nhưng không thu hồi key cũ | Cửa sổ tấn công kéo dài. | Theo dõi chuyển đổi và revoke theo deadline. |
-| Restore backup làm sống lại key đã thu hồi | Credential bị lộ tiếp tục hoạt động. | Đồng bộ trạng thái revoke và kiểm thử restore. |
+| Storing plaintext secrets in the issuing database | A database breach exposes all immediately usable keys. | Store hash/HMAC verifiers with high entropy; show secrets only at issuance. |
+| Storing pepper alongside the database | Attacker obtains both verifiers and pepper. | Separate pepper into KMS/HSM/secret manager with separate access controls. |
+| Using fast hashes for user-chosen passwords | Vulnerable to offline guessing. | Use slow salted password hashing; distinguish passwords from random API keys. |
+| Storing only a hash at a consumer calling upstream | Cannot recover the secret to send requests. | Store ciphertext via envelope encryption or use a secret manager. |
+| Embedding API keys in frontend or source code | Users or attackers extract the key. | Use a backend proxy/user authorization and a secret manager. |
+| Recording keys in URLs/logs/tracing | Secrets spread across multiple systems. | Protocol-appropriate headers, redaction, and allowlist logging. |
+| Sharing one key across multiple services | Difficult to identify leak source and revoke selectively. | Separate keys per workload, tenant, environment, and purpose. |
+| Allowing support staff to view plaintext keys | Expands the number of people able to obtain secrets. | Show metadata/key ID; rotate when secrets are lost. |
+| Rotating without revoking the old key | Extends the attack window. | Track migration and revoke by deadline. |
+| Restoring backups resurrects revoked keys | Compromised credentials become active again. | Synchronize revocation state and test restores. |
 
-## 13. Checklist thiết kế key storage
+## 13. Key storage design checklist
 
-Trước khi đưa API key vào production, hãy kiểm tra:
+Before deploying API keys to production, check:
 
-1. Đây là hệ thống **phát hành/xác minh key** hay **ứng dụng tiêu thụ key**? Nhu cầu lưu trữ đã được phân biệt rõ chưa?
-2. Secret có được sinh bằng CSPRNG với entropy đủ cao không?
-3. Secret chỉ hiển thị một lần, có key ID riêng và metadata không chứa plaintext không?
-4. Issuer có lưu verifier một chiều phù hợp (hash/HMAC) thay vì secret có thể đọc lại không?
-5. Pepper/HMAC key có nằm ngoài database, được quản lý phiên bản và phân quyền qua KMS/HSM/secret manager không?
-6. Consumer có lưu secret trong vault hoặc envelope encryption, với quyền đọc theo workload không?
-7. Runtime có tránh log, URL, command line, dump, telemetry và file tạm chứa secret không?
-8. Có least privilege, tách quyền tạo/duyệt/đọc secret và audit thao tác decrypt không?
-9. Có expiry, rotation, revoke, cảnh báo sử dụng bất thường và quy trình xử lý lộ key không?
-10. Backup/restore có giữ được trạng thái revoke và khả năng truy cập pepper/KEK mà không làm sống lại key cũ không?
-11. Scope, tenant, principal và môi trường có được kiểm tra sau khi key được xác minh không?
-12. Khi secret manager/KMS/database không khả dụng, endpoint nhạy cảm có fail closed và có quy trình khôi phục không?
+1. Is this a **key issuing/verifying** system or a **key consuming** application? Are storage requirements clearly separated?
+2. Is the secret generated by a CSPRNG with sufficient entropy?
+3. Is the secret displayed only once, with a separate key ID and metadata free of plaintext?
+4. Does the issuer store an appropriate one-way verifier (hash/HMAC) instead of a readable secret?
+5. Is the pepper/HMAC key kept outside the database, versioned, and access-controlled via KMS/HSM/secret manager?
+6. Does the consumer store the secret in a vault or envelope encryption, with workload-scoped read permissions?
+7. Does the runtime keep secrets out of logs, URLs, command lines, dumps, telemetry, and temporary files?
+8. Are least privilege, separation of duties for creating/approving/reading secrets, and decrypt auditing in place?
+9. Are expiry, rotation, revocation, anomalous-usage alerts, and leaked-key response workflows present?
+10. Do backups/restores preserve revocation state and pepper/KEK accessibility without resurrecting old keys?
+11. Are scope, tenant, principal, and environment checked after key verification?
+12. When the secret manager/KMS/database is unavailable, do sensitive endpoints fail closed with a recovery procedure?
 
-**Kết luận:** Lưu trữ API key an toàn bắt đầu bằng việc xác định hệ thống đang phát hành hay đang tiêu thụ khóa. Issuer thường chỉ cần lưu verifier một chiều cho secret ngẫu nhiên và bảo vệ pepper tách biệt; consumer cần một kho bí mật hoặc ciphertext được mã hóa để lấy secret khi gọi upstream. Cả hai phía đều phải kiểm soát quyền truy cập, log, backup, rotation và thu hồi. Một API key chỉ an toàn khi toàn bộ nơi tạo, lưu, sử dụng và vận hành nó được bảo vệ theo đúng vai trò.
+**Conclusion:** Secure API key storage begins by identifying whether a system is issuing or consuming keys. Issuers generally only need to store one-way verifiers for random secrets and protect peppers separately; consumers need a secret vault or encrypted ciphertext to retrieve secrets when calling upstream services. Both sides must control access, logs, backups, rotation, and revocation. An API key is only secure when every place where it is generated, stored, used, and operated is protected according to its role.

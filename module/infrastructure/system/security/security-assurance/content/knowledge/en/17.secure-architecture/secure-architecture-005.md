@@ -1,298 +1,298 @@
-# Secure default: thiết kế trạng thái mặc định an toàn cho hệ thống
+# Secure Default: Designing Safe Default System States
 
-Một nhóm phát triển triển khai API mới để quản lý báo cáo. Trong môi trường local, endpoint chỉ có dữ liệu giả nên nhóm tạm thời cho phép truy cập không cần đăng nhập. Khi cấu hình được đưa lên production, một biến môi trường bị thiếu khiến ứng dụng dùng lại giá trị mặc định `permitAll`. Endpoint hoạt động ổn định, health checks đều xanh, nhưng bất kỳ ai biết URL đều có thể truy cập báo cáo.
+A development team deploys a new API to manage reports. In the local environment, the endpoint holds only mock data, so the team temporarily permits unauthenticated access. When the configuration moves to production, a missing environment variable causes the application to fall back to the default `permitAll`. The endpoint runs smoothly, health checks are all green, yet anyone knowing the URL can access reports.
 
-Không có lỗ hổng phức tạp trong thuật toán mã hóa. Vấn đề xuất phát từ **trạng thái mặc định**: khi cấu hình không được cung cấp, hệ thống chọn cách ít an toàn hơn.
+There is no sophisticated flaw in any cryptographic algorithm. The problem stems from the **default state**: when configuration is omitted, the system selects the less secure behavior.
 
-**Secure default** là nguyên tắc thiết kế trong đó hệ thống khởi đầu ở trạng thái bảo vệ phù hợp: quyền truy cập được giới hạn, tính năng nhạy cảm bị tắt cho đến khi được cấu hình rõ, dữ liệu được bảo vệ theo mặc định và thiếu thông tin quan trọng không dẫn tới việc vô tình mở quyền. Người triển khai có thể điều chỉnh cấu hình theo nhu cầu hợp lệ, nhưng mọi ngoại lệ phải có chủ đích, thẩm quyền và bằng chứng.
+**Secure default** is a design principle in which a system starts in an appropriately protected state: access is restricted, sensitive features remain disabled until explicitly configured, data is protected by default, and missing critical information never causes privileges to open unintentionally. Operators may adjust settings for legitimate needs, yet every exception must be intentional, authorized, and evidenced.
 
-Trong chương **Kiến trúc an toàn** của module `SECURITY_SECURITY_ASSURANCE`, secure default là một nguyên tắc kiến trúc có thể đánh giá được. Cần chứng minh **baseline an toàn đã được thiết kế, được triển khai trong đúng môi trường, không bị vô hiệu hóa bởi cấu hình khác và tiếp tục được giám sát khi hệ thống thay đổi**.
+In the **Secure Architecture** chapter of the `SECURITY_SECURITY_ASSURANCE` module, secure default is an assessable architectural principle. You must prove that **a secure baseline is designed, deployed in the target environment, not overridden by another configuration, and continuously monitored as the system changes**.
 
-> **Nguyên tắc trọng tâm:** Nếu thiếu cấu hình, thiếu danh tính, thiếu quyền, không xác định được tenant hoặc không xác minh được một điều kiện bảo mật quan trọng, hệ thống phải chọn hành vi được chính sách phê duyệt là an toàn. **Không được âm thầm mở quyền chỉ để request tiếp tục chạy.**
+> **Core rule:** If configuration, identity, authority, tenant context, or verification of a critical security condition is missing, the system must choose the behavior approved by policy as safe. **Never silently open permissions just to keep a request running.**
 
-## 1. Secure default là gì?
+## 1. What is Secure Default?
 
-**Secure default** là cách thiết kế cấu hình, hành vi và quyền ban đầu để một hệ thống khi mới cài đặt, khởi động, tạo tài khoản, tạo tài nguyên hoặc gặp dữ liệu cấu hình thiếu vẫn có mức bảo vệ phù hợp với threat model.
+**Secure default** is the design of initial configurations, behaviors, and permissions so that a system—upon fresh install, startup, account creation, resource creation, or missing configuration values—retains protection aligned with its threat model.
 
-Một default an toàn thường có những đặc điểm:
+A secure default typically exhibits these traits:
 
-- **Default deny:** chỉ cho phép hành động khi có quy tắc cho phép rõ ràng.
-- **Least privilege:** tài khoản, workload và người dùng chỉ có quyền tối thiểu cần cho nhiệm vụ.
-- **Safe configuration:** các tùy chọn nhạy cảm được đặt ở trạng thái hạn chế; debug, anonymous access và quyền quản trị không tự bật.
-- **Secure bootstrap:** lần cài đặt đầu không sử dụng mật khẩu mặc định dùng chung hoặc tài khoản quản trị không được bảo vệ.
-- **Fail-safe behavior:** khi kiểm tra quyền hoặc policy thất bại, hệ thống không cấp quyền trái phép.
-- **Data protection by default:** không thu thập, chia sẻ hoặc lưu dữ liệu vượt nhu cầu mặc định.
-- **Explicit opt-in:** tính năng làm tăng bề mặt tấn công chỉ được bật sau khi có cấu hình và quyết định phù hợp.
-- **Observable configuration:** trạng thái bảo mật có thể kiểm tra, audit và so sánh với baseline.
+- **Default deny:** actions are permitted only when an explicit allow rule exists.
+- **Least privilege:** accounts, workloads, and users hold only the minimum permissions required for their tasks.
+- **Safe configuration:** sensitive options stay restricted; debug modes, anonymous access, and admin rights do not enable themselves.
+- **Secure bootstrap:** initial setup avoids shared default passwords or unprotected administrative accounts.
+- **Fail-safe behavior:** when authorization or policy checks fail, the system never grants unauthorized access.
+- **Data protection by default:** do not collect, share, or retain data beyond default necessity.
+- **Explicit opt-in:** features expanding attack surface are turned on only after deliberate configuration and decision.
+- **Observable configuration:** security state can be inspected, audited, and compared against a baseline.
 
-Secure default không có nghĩa mọi tính năng đều phải tắt. Hệ thống vẫn cần hoạt động hữu ích ngay sau cài đặt. Cần phân biệt **chức năng thiết yếu có cấu hình an toàn** với **tính năng nhạy cảm cần được bật có chủ đích**.
+Secure default does not mean every feature must be off. The system still needs to operate usefully out of the box. Distinguish **essential functionality with secure configuration** from **sensitive features requiring deliberate enablement**.
 
-### 1.1. Ví dụ trạng thái mặc định
+### 1.1. Examples of default states
 
-| Thành phần | Mặc định không an toàn | Mặc định an toàn hơn |
+| Component | Insecure default | More secure default |
 |---|---|---|
-| API | Mọi route đều anonymous | Yêu cầu xác thực; route công khai nằm trong allowlist |
-| Authorization | Cho phép nếu không có rule từ chối | Từ chối nếu không có rule cho phép |
-| Admin account | `admin/admin` dùng chung | Bootstrap có kiểm soát, MFA và credential riêng |
-| Database | User ứng dụng là superuser | Role riêng, chỉ quyền cần thiết |
-| CORS | `*` cho mọi origin | Chỉ origin được phê duyệt; không wildcard khi dùng credentials |
-| TLS | Cho phép giao thức/cipher cũ để tương thích | Baseline giao thức và cipher được duyệt |
-| Cookie phiên | Không có thuộc tính bảo vệ | `Secure`, `HttpOnly`, `SameSite` theo luồng |
-| Debug | Bật chi tiết ở production | Tắt mặc định, bật có thời hạn và kiểm soát |
-| Object storage | Public read | Private; cấp quyền truy cập theo nhu cầu |
-| Kubernetes pod | Chạy root, privileged | Non-root, capabilities tối thiểu, filesystem hạn chế |
-| Logs | Ghi toàn bộ request body | Chỉ ghi trường cần thiết, loại secret và dữ liệu nhạy cảm |
-| Feature flag | Tính năng mới tự bật cho mọi người | Mặc định tắt hoặc giới hạn rollout theo approval |
-| Tenant context | Lấy tenant từ query parameter | Lấy từ identity/context đã xác minh |
-| Secret | Giá trị mẫu hoặc hardcode | Secret được cấp từ nguồn quản lý, thiếu secret thì không khởi động chức năng nhạy cảm |
+| API | Every route is anonymous | Authentication required; public routes sit in an allowlist |
+| Authorization | Allow if no deny rule matches | Deny if no allow rule matches |
+| Admin account | Shared `admin/admin` | Controlled bootstrap, MFA, and unique credentials |
+| Database | App user is superuser | Dedicated role with required permissions only |
+| CORS | `*` for all origins | Approved origins only; no wildcard with credentials |
+| TLS | Legacy protocols/ciphers enabled for compatibility | Approved protocol and cipher baseline |
+| Session cookie | Missing protection flags | `Secure`, `HttpOnly`, `SameSite` per flow |
+| Debug | Detailed output enabled in production | Disabled by default; time-bounded and controlled when enabled |
+| Object storage | Public read | Private; access granted per need |
+| Kubernetes pod | Runs as root, privileged | Non-root, minimal capabilities, restricted filesystem |
+| Logs | Records full request bodies | Records only needed fields; strips secrets and sensitive data |
+| Feature flag | New features auto-enabled for everyone | Disabled by default or rolled out under approval |
+| Tenant context | Taken from query parameter | Derived from verified identity/context |
+| Secret | Sample or hardcoded value | Provisioned from secret manager; sensitive features refuse startup if missing |
 
-Bảng này là ví dụ định hướng. Baseline thực tế phải xét kiến trúc, mục đích nghiệp vụ, môi trường và rủi ro; ví dụ một endpoint health liveness tối thiểu có thể công khai trong một mô hình triển khai, nhưng không được để lộ thông tin cấu hình hoặc dữ liệu nghiệp vụ.
+This table is directional. Real baselines must reflect architecture, business purpose, environment, and risk; for example, a minimal liveness health endpoint may be public in a deployment model, provided it leaks no configuration details or business data.
 
-## 2. Secure default liên quan gì tới các nguyên tắc kiến trúc an toàn?
+## 2. How Secure Default Connects to Secure Architecture Principles
 
-Secure default thường được triển khai cùng các nguyên tắc sau:
+Secure default is typically implemented alongside these principles:
 
-| Nguyên tắc | Ý nghĩa | Quan hệ với secure default |
+| Principle | Meaning | Relationship to secure default |
 |---|---|---|
-| **Least privilege** | Cấp quyền tối thiểu | Tài khoản mới không nhận quyền rộng |
-| **Fail-safe defaults** | Mặc định từ chối khi không có căn cứ cho phép | Unknown/undefined policy không được hiểu là permit |
-| **Defense in depth** | Nhiều lớp bảo vệ độc lập | Default an toàn ở gateway, service, database và storage |
-| **Secure by design** | Bảo mật được đưa vào kiến trúc từ đầu | Default là quyết định kiến trúc, không phải thao tác hardening sau release |
-| **Secure by default** | Sản phẩm cài đặt/khởi chạy ở cấu hình an toàn | Người dùng không cần tự tìm và bật từng control cơ bản |
-| **Complete mediation** | Kiểm tra quyền tại mỗi lần truy cập cần bảo vệ | Không chỉ kiểm tra lúc đăng nhập hoặc ở giao diện |
-| **Separation of duties** | Phân tách nhiệm vụ nhạy cảm | Tài khoản bootstrap và operator không tự có toàn quyền |
-| **Minimization** | Giảm dữ liệu, quyền và bề mặt cần bảo vệ | Tính năng thu thập/chia sẻ dữ liệu không cần thiết không tự bật |
-| **Fail securely** | Lỗi bảo mật không tạo đường bypass | Policy service lỗi không chuyển sang anonymous permit |
+| **Least privilege** | Grant minimum permissions | New accounts do not receive broad roles |
+| **Fail-safe defaults** | Deny by default lacking permission basis | Unknown/undefined policies never resolve to permit |
+| **Defense in depth** | Multiple independent protection layers | Safe defaults at gateway, service, database, and storage |
+| **Secure by design** | Security embedded into architecture upfront | Defaults are architectural decisions, not post-release hardening |
+| **Secure by default** | Product installs/starts securely | Deployers need not hunt down every weak toggle manually |
+| **Complete mediation** | Verify authority on every protected access | Not checked solely at login or in the UI |
+| **Separation of duties** | Split sensitive tasks | Bootstrap accounts and operators do not auto-gain total power |
+| **Minimization** | Shrink data, privilege, and exposed surface | Unneeded data collection/sharing does not auto-enable |
+| **Fail securely** | Security errors do not create bypasses | Policy service errors do not fall back to anonymous permit |
 
-### 2.1. Secure by design và secure by default
+### 2.1. Secure by design and secure by default
 
-Hai khái niệm bổ trợ nhau:
+These two concepts complement each other:
 
-- **Secure by design** yêu cầu kiến trúc xử lý rủi ro ngay từ lúc lựa chọn luồng dữ liệu, trust boundary, xác thực, phân quyền và vận hành.
-- **Secure by default** yêu cầu cấu hình ban đầu của thiết kế đó có mức bảo vệ phù hợp mà không cần người triển khai phải tự phát hiện mọi tùy chọn yếu.
+- **Secure by design** requires the architecture to address risks from the moment data flows, trust boundaries, authentication, authorization, and operations are selected.
+- **Secure by default** requires the initial configuration of that design to provide appropriate protection without forcing operators to discover every weak option manually.
 
-Ví dụ: kiến trúc có hỗ trợ tenant authorization là secure-by-design; nếu cấu hình tenant isolation mặc định tắt, mỗi triển khai phải tự nhớ bật, sản phẩm chưa đạt secure-by-default.
+For example, supporting tenant authorization in the architecture is secure-by-design; if tenant isolation defaults to off so each deployment must remember to enable it, the product is not yet secure-by-default.
 
-### 2.2. Default deny và fail-safe defaults
+### 2.2. Default deny and fail-safe defaults
 
-**Default deny** là quy tắc authorization: nếu không tìm thấy một policy cho phép phù hợp, hành động bị từ chối.
+**Default deny** is the authorization rule: if no matching allow policy is found, the action is rejected.
 
-**Fail-safe default** là nguyên tắc rộng hơn: khi thiếu thông tin hoặc một bước kiểm tra bảo mật quan trọng không thể hoàn tất, hệ thống chọn trạng thái không làm suy yếu bảo vệ.
+**Fail-safe default** is the broader principle: when information is missing or an essential security check cannot complete, the system chooses a state that does not weaken protection.
 
-Ví dụ:
+Examples:
 
-- Không có principal đã xác thực → không cho truy cập route yêu cầu đăng nhập.
-- Không có tenant context đáng tin → không truy vấn dữ liệu tenant.
-- Policy engine timeout → không tự cho phép giao dịch nhạy cảm.
-- Không có retention policy rõ → không tự xóa dữ liệu không thể phục hồi.
-- Không có cấu hình TLS hợp lệ → không hạ xuống giao thức yếu chỉ để kết nối.
-- Không lấy được secret ký → không tự dùng private key mẫu trong file.
+- No authenticated principal → deny access to login-required routes.
+- No trusted tenant context → do not query tenant data.
+- Policy engine timeout → do not auto-approve sensitive transactions.
+- No explicit retention policy → do not auto-purge irrecoverable data.
+- No valid TLS config → do not downgrade to weak protocols just to connect.
+- Cannot retrieve signing secret → do not fall back to a sample private key in a file.
 
-**Fail-safe không có nghĩa luôn dừng toàn hệ thống.** Cần xác định hành động nào có thể degraded safely. Ví dụ, hệ thống có thể tiếp tục phục vụ trang thông tin công khai trong khi tạm từ chối thao tác chuyển tiền hoặc ký tài liệu.
+**Fail-safe does not always mean halting the entire system.** Determine which actions can degrade safely. For example, a system may continue serving public information pages while temporarily refusing money transfers or document signing.
 
-## 3. Thiết kế secure baseline theo bối cảnh
+## 3. Designing Context-Aware Secure Baselines
 
-Một baseline là tập cấu hình và hành vi tối thiểu được tổ chức phê duyệt cho một loại workload hoặc môi trường.
+A baseline is the minimum configuration and behavior set approved by the organization for a given workload class or environment.
 
-Không nên dùng cùng một bộ cấu hình cho laptop developer, staging, production, batch worker và hệ thống xử lý dữ liệu nhạy cảm. Nhưng cũng không nên để từng nhóm tự định nghĩa những giá trị bảo mật cốt lõi mà không có kiểm soát.
+Do not apply the exact same configuration set to a developer laptop, staging, production, batch workers, and systems handling sensitive data. Equally, do not let individual teams redefine core security defaults without governance.
 
-### 3.1. Các lớp baseline
+### 3.1. Baseline layers
 
-| Lớp | Phạm vi | Ví dụ baseline |
+| Layer | Scope | Baseline example |
 |---|---|---|
-| **Platform baseline** | OS, runtime, container, Kubernetes, cloud account | Non-root, patch policy, restricted metadata, logging |
-| **Network baseline** | Ingress, egress, segmentation, DNS, TLS | Chỉ mở cổng cần thiết, egress allowlist theo use case |
-| **Identity baseline** | User, service account, workload identity | MFA cho admin, short-lived credential, least privilege |
-| **Application baseline** | API, session, authorization, input validation | Authenticated by default, deny unknown routes |
-| **Data baseline** | Database, object storage, logs, backups | Private storage, encryption, retention, tenant isolation |
-| **Operations baseline** | Monitoring, incident, deployment, backup | Audit logs, alerting, recovery tests |
-| **Privacy baseline** | Data collection, notice, choice, retention | Không bật tracking không cần, schema minimization |
+| **Platform baseline** | OS, runtime, containers, Kubernetes, cloud accounts | Non-root, patch policy, restricted metadata, logging |
+| **Network baseline** | Ingress, egress, segmentation, DNS, TLS | Open only needed ports, egress allowlists per use case |
+| **Identity baseline** | Users, service accounts, workload identities | MFA for admins, short-lived credentials, least privilege |
+| **Application baseline** | APIs, sessions, authorization, input validation | Authenticated by default, deny unknown routes |
+| **Data baseline** | Databases, object storage, logs, backups | Private storage, encryption, retention, tenant isolation |
+| **Operations baseline** | Monitoring, incident response, deployment, backups | Audit logs, alerting, recovery tests |
+| **Privacy baseline** | Data collection, notice, choice, retention | Disable unneeded tracking, schema minimization |
 
-### 3.2. Baseline phải có owner và version
+### 3.2. Baselines must have an owner and version
 
-Một baseline có thể ghi:
+A baseline can record:
 
-- ID và version.
-- Phạm vi áp dụng và các loại workload.
-- Cấu hình bắt buộc và giá trị mặc định.
-- Những trường hợp được phép tùy chỉnh.
-- Owner phê duyệt và người chịu trách nhiệm thực thi.
-- Cách phát hiện drift.
-- Cách kiểm thử.
-- Ngày hiệu lực, ngày review và lịch sử thay đổi.
+- ID and version.
+- Scope of applicability and workload types.
+- Mandatory configurations and default values.
+- Cases permitted for customization.
+- Approving owner and implementation owner.
+- Drift detection methods.
+- Testing methods.
+- Effective date, review date, and change history.
 
-Không chỉ lưu baseline dưới dạng tài liệu. Nên biểu diễn phần có thể tự động hóa bằng **configuration-as-code**, policy-as-code hoặc kiểm tra CI/CD, và giữ liên kết với tài liệu giải thích rationale.
+Do not keep baselines solely as prose documents. Express automatable parts as **configuration-as-code**, policy-as-code, or CI/CD checks, linked back to documentation explaining the rationale.
 
-## 4. Secure default trong authentication và account bootstrap
+## 4. Secure Default in Authentication and Account Bootstrap
 
-### 4.1. Không có tài khoản mặc định dùng chung
+### 4.1. No shared default accounts
 
-Một sản phẩm không nên cài đặt sẵn tài khoản kiểu `admin/admin`, password cố định trong image hoặc một private key dùng chung giữa mọi khách hàng.
+A product must not ship pre-installed accounts like `admin/admin`, hardcoded passwords in images, or a shared private key across all customers.
 
-Quy trình bootstrap an toàn có thể:
+A secure bootstrap workflow may:
 
-1. Tạo một danh tính quản trị ban đầu theo cơ chế triển khai đã xác thực.
-2. Buộc thay credential tạm hoặc hoàn tất enrollment trước khi mở chức năng quản trị.
-3. Yêu cầu MFA hoặc phương thức xác thực mạnh theo chính sách.
-4. Gán quyền tối thiểu cho người bootstrap; quyền đặc biệt được cấp riêng.
-5. Ghi audit event về người tạo, thời điểm, nguồn và phạm vi.
-6. Vô hiệu hóa bootstrap token/secret sau khi hoàn tất.
-7. Có quy trình break-glass riêng, được giám sát và hậu kiểm.
+1. Create an initial administrative identity via an authenticated deployment mechanism.
+2. Require changing temporary credentials or completing enrollment before opening admin functions.
+3. Enforce MFA or strong authentication per policy.
+4. Assign minimal privileges to the bootstrapper; special privileges are granted separately.
+5. Emit audit events capturing creator, timestamp, source, and scope.
+6. Invalidate bootstrap tokens/secrets upon completion.
+7. Maintain a separate, monitored, and post-audited break-glass workflow.
 
-Nếu hệ thống không có người dùng quản trị ban đầu, phải có cơ chế khởi tạo an toàn qua identity provider hoặc deployment control plane; không để giao diện quản trị public tự tạo người đầu tiên chỉ bằng cách truy cập URL.
+If the system starts without an initial admin user, initialize safely through an identity provider or deployment control plane; never let a public admin UI create the first user simply by visiting a URL.
 
-### 4.2. Password và authentication policy
+### 4.2. Password and authentication policy
 
-Secure defaults thường gồm:
+Secure defaults commonly include:
 
-- Không dùng mật khẩu mặc định hoặc credential chung.
-- Không lưu plaintext password; dùng password hashing scheme phù hợp và cấu hình đã được review.
-- MFA cho vai trò nhạy cảm theo risk policy.
-- Giới hạn thử đăng nhập và phát hiện hành vi bất thường mà không tạo lockout dễ bị lạm dụng.
-- Reset/recovery token ngắn hạn, dùng một lần và không lộ qua log/referrer.
-- Không bật authentication bypass chỉ vì môi trường là internal.
-- Phân biệt service identity với human identity.
+- No default passwords or shared credentials.
+- Never store plaintext passwords; use an appropriate password hashing scheme with reviewed parameters.
+- MFA for sensitive roles per risk policy.
+- Login attempt throttling and anomaly detection without creating easily abused lockouts.
+- Short-lived, single-use reset/recovery tokens not leaked via logs or referrers.
+- Never bypass authentication merely because an environment is internal.
+- Separate service identities from human identities.
 
-Chính sách password cụ thể phải phù hợp chuẩn/khuyến nghị đang được tổ chức áp dụng. Không hardcode một độ dài hay chu kỳ thay đổi làm “chuẩn chung” cho mọi hệ thống.
+Specific password rules must align with the standards/guidelines adopted by the organization. Never hardcode a universal length or rotation cadence for every system.
 
-### 4.3. Session và token
+### 4.3. Sessions and tokens
 
-| Thành phần | Mặc định cần xem |
+| Component | Default to verify |
 |---|---|
-| Session cookie | `Secure`, `HttpOnly`, `SameSite` phù hợp; scope domain/path tối thiểu |
-| Session lifetime | Thời hạn idle/absolute phù hợp mức rủi ro |
-| Logout | Hủy hoặc vô hiệu hóa session theo mô hình |
-| Token audience | Chỉ dành cho đúng API/resource |
-| Token expiry | Có thời hạn; refresh/renewal được kiểm soát |
-| CSRF | Bật biện pháp phù hợp với kiểu authentication và request |
-| CORS | Origin cụ thể; không mở rộng wildcard với credential |
-| Recovery | Không làm yếu hơn authentication thông thường |
+| Session cookie | Appropriate `Secure`, `HttpOnly`, `SameSite`; minimal domain/path scope |
+| Session lifetime | Idle/absolute lifetimes matched to risk level |
+| Logout | Destroy or invalidate sessions per model |
+| Token audience | Scoped strictly to the target API/resource |
+| Token expiry | Bounded lifetime; controlled refresh/renewal |
+| CSRF | Protections matched to authentication and request style |
+| CORS | Explicit origins; never wildcard with credentials |
+| Recovery | Never weaker than normal authentication |
 
-Một ứng dụng không nên phát token với quyền admin chỉ vì người dùng vừa hoàn tất đăng nhập. **Authentication xác định danh tính; authorization mới quyết định hành động được phép.**
+An application must not issue admin-level tokens simply because a user completed login. **Authentication establishes identity; authorization decides permitted actions.**
 
-## 5. Secure default trong authorization và tenant isolation
+## 5. Secure Default in Authorization and Tenant Isolation
 
-Đây là một trong những nơi default sai có thể gây hậu quả lớn nhất.
+This is one of the areas where wrong defaults cause the greatest damage.
 
-### 5.1. Không có rule thì deny
+### 5.1. Deny when no rule matches
 
-Một authorization engine cần phân biệt:
+An authorization engine should distinguish:
 
-- **Explicit allow:** policy cụ thể cho phép hành động trên tài nguyên.
-- **Explicit deny:** policy cấm hành động.
-- **No matching rule:** không có căn cứ cho phép; kết quả mặc định là deny.
-- **Unknown/error:** không thể xác định policy; hành động nhạy cảm bị từ chối hoặc đưa vào trạng thái review phù hợp.
+- **Explicit allow:** a specific policy permits the action on the resource.
+- **Explicit deny:** a policy forbids the action.
+- **No matching rule:** no basis to allow; default result is deny.
+- **Unknown/error:** policy cannot be evaluated; sensitive actions are denied or routed to appropriate review.
 
-Không nên dùng logic kiểu `if (policy == null) return true;` hoặc coi exception của policy service là “cho phép tạm thời”.
+Avoid logic like `if (policy == null) return true;` or treating a policy-service exception as “temporarily allowed.”
 
-### 5.2. Tenant context phải đến từ nguồn tin cậy
+### 5.2. Tenant context must come from a trusted source
 
-Giả sử người dùng thuộc tenant A gọi:
+Suppose a tenant A user calls:
 
 ```http
 GET /api/reports?tenantId=tenant-B
 ```
 
-Nếu backend tin `tenantId` trong query parameter, người dùng có thể thử truy cập dữ liệu tenant B. Secure default yêu cầu:
+If the backend trusts `tenantId` from the query parameter, the user can attempt to access tenant B’s data. Secure default requires:
 
-- Tenant context được rút ra từ principal/identity đã xác minh hoặc một delegation có kiểm soát.
-- Tài nguyên được kiểm tra tenant ownership ở server-side.
-- Repository/query luôn gắn tenant scope.
-- Cache key có tenant context.
-- Export, background job và queue consumer mang context đã xác minh.
-- Không có endpoint admin/debug bypass ngoài policy.
-- Unknown tenant hoặc missing context bị từ chối.
+- Deriving tenant context from a verified principal/identity or controlled delegation.
+- Checking resource tenant ownership server-side.
+- Always attaching tenant scope to repositories/queries.
+- Including tenant context in cache keys.
+- Carrying verified context into exports, background jobs, and queue consumers.
+- Exposing no admin/debug bypass endpoints outside policy.
+- Denying unknown tenants or missing context.
 
-Không nên coi việc UI chỉ hiển thị dữ liệu tenant A là tenant isolation. Enforcement phải ở backend/data access boundary.
+Never treat UI filtering showing only tenant A’s data as tenant isolation. Enforcement must happen at the backend/data access boundary.
 
-### 5.3. Quyền mặc định tối thiểu
+### 5.3. Minimal default permissions
 
-Khi tạo user mới, không tự gán `ADMIN` hoặc mọi role để tránh lỗi onboarding. Một số vai trò có thể cần quyền đọc tối thiểu; quyền ghi/xóa/quản trị cần được cấp rõ ràng.
+When creating a new user, never auto-assign `ADMIN` or all roles just to avoid onboarding friction. Some roles may need minimal read access; write/delete/admin privileges must be granted explicitly.
 
-Khi tạo service account/workload mới, mặc định không tự cấp quyền đọc mọi bucket, gọi mọi API hoặc truy cập secrets của toàn namespace. Cần gán permission theo workload purpose.
+When creating a new service account/workload, never grant read access to all buckets, calls to all APIs, or secrets across an entire namespace by default. Assign permissions strictly by workload purpose.
 
-## 6. Secure default cho API, network và browser
+## 6. Secure Default for APIs, Networks, and Browsers
 
 ### 6.1. API exposure
 
-- Route mới cần authentication mặc định.
-- Public route phải được liệt kê tường minh, có owner và rationale.
-- Method nhạy cảm (write/delete/admin/export) cần authorization riêng.
-- Không expose debug, schema explorer, admin console hoặc actuator details public.
-- Không trả stack trace, internal host, SQL, token hay secret trong error response.
-- Rate limit/abuse protection phải có baseline theo loại endpoint.
-- Input size, upload type, timeout và pagination có giới hạn.
-- Không cho phép client tự chỉ định callback URL hoặc outbound target mà không có kiểm soát SSRF phù hợp.
+- New routes require authentication by default.
+- Public routes must be explicitly listed with an owner and rationale.
+- Sensitive methods (write/delete/admin/export) require explicit authorization.
+- Never expose debug, schema explorers, admin consoles, or actuator details publicly.
+- Never return stack traces, internal hosts, SQL, tokens, or secrets in error responses.
+- Rate limits/abuse protections must have baselines per endpoint class.
+- Input sizes, upload types, timeouts, and pagination must have bounds.
+- Never let clients specify arbitrary callback URLs or outbound targets without appropriate SSRF controls.
 
-**Allowlist public endpoints** thường an toàn hơn việc cố liệt kê mọi endpoint cần khóa trong một danh sách deny có thể bị thiếu khi thêm route mới.
+**Allowlisting public endpoints** is far safer than trying to list every route requiring protection on a deny list that becomes incomplete whenever a new route is added.
 
 ### 6.2. CORS
 
-CORS không phải cơ chế authentication. Nó là chính sách trình duyệt quyết định trang web ở origin nào có thể đọc response theo các điều kiện nhất định.
+CORS is not an authentication mechanism. It is a browser policy controlling which web origins may read responses under specific conditions.
 
-Default phù hợp thường là:
+Suitable defaults usually include:
 
-- Không bật CORS rộng khi sản phẩm không cần cross-origin browser access.
-- Khi cần, chỉ định origin cụ thể.
-- Không kết hợp `Access-Control-Allow-Origin: *` với credentials.
-- Giới hạn methods/headers cần thiết.
-- Kiểm tra preflight và origin normalization.
-- Không phản chiếu bất kỳ Origin header nào từ request một cách tự động.
+- Disable broad CORS when cross-origin browser access is unnecessary.
+- Specify explicit origins when required.
+- Never combine `Access-Control-Allow-Origin: *` with credentials.
+- Restrict methods/headers to what is required.
+- Verify preflight and origin normalization.
+- Never blindly reflect any incoming `Origin` header from the request.
 
-### 6.3. TLS và security headers
+### 6.3. TLS and security headers
 
-Baseline thường cần:
+Baselines typically require:
 
-- HTTPS cho các đường truyền có dữ liệu hoặc credential nhạy cảm.
-- Tắt giao thức/cipher yếu theo crypto policy đã phê duyệt.
-- Chứng chỉ được quản lý và gia hạn có giám sát.
-- HSTS khi toàn bộ domain/subdomain và vận hành HTTPS đã sẵn sàng.
-- Content Security Policy phù hợp ứng dụng web.
-- `X-Content-Type-Options: nosniff`, framing policy và Referrer Policy phù hợp.
-- Không đưa secret hoặc dữ liệu nhạy cảm vào URL.
+- HTTPS for paths carrying sensitive data or credentials.
+- Disabling weak protocols/ciphers per approved crypto policy.
+- Managed certificates with monitored renewal.
+- HSTS once full domain/subdomain HTTPS operations are ready.
+- Content Security Policy matched to the web application.
+- `X-Content-Type-Options: nosniff`, framing policy, and Referrer Policy as appropriate.
+- Never putting secrets or sensitive data in URLs.
 
-Không bật `includeSubDomains` hoặc `preload` HSTS một cách máy móc nếu các subdomain chưa hỗ trợ HTTPS. Một header quá rộng có thể làm hỏng dịch vụ hợp lệ; baseline cần được thử trên toàn domain scope.
+Do not blindly enable HSTS `includeSubDomains` or `preload` if subdomains do not yet support HTTPS. An overly broad header can break legitimate services; test baselines across the full domain scope.
 
-## 7. Secure default trong data protection và privacy
+## 7. Secure Default in Data Protection and Privacy
 
-Một hệ thống nên bảo vệ dữ liệu theo mặc định ngay từ lúc tạo record, file, log và event.
+Systems should protect data by default from the moment records, files, logs, and events are created.
 
 ### 7.1. Data minimization
 
-- Chỉ thu trường cần cho mục đích đã xác định.
-- Không bật telemetry/tracking tùy chọn nếu chưa có quyết định phù hợp.
-- Không ghi raw request body, password, token, secret hoặc dữ liệu nhạy cảm vào log.
-- Giới hạn retention; không mặc định lưu vô thời hạn.
-- Dùng dữ liệu tổng hợp hoặc synthetic trong môi trường phát triển khi phù hợp.
-- Hạn chế export, download và sharing mặc định.
+- Collect only fields required for defined purposes.
+- Do not enable optional telemetry/tracking without an explicit decision.
+- Do not log raw request bodies, passwords, tokens, secrets, or sensitive data.
+- Bound retention; never retain indefinitely by default.
+- Use synthetic or artificial data in development environments where suitable.
+- Restrict exports, downloads, and sharing by default.
 
-### 7.2. Encryption và key management
+### 7.2. Encryption and key management
 
-- Dữ liệu nhạy cảm được mã hóa theo policy và threat model.
-- Không dùng khóa mẫu, khóa dùng chung hoặc key mặc định trong production.
-- Key permissions được giới hạn theo service/purpose.
-- Secret không hardcode trong repository hoặc container image.
-- Key rotation và revocation có owner, evidence và quy trình.
-- Không coi encryption là thay thế authorization/retention/disposal.
+- Encrypt sensitive data per policy and threat model.
+- Never use sample, shared, or default keys in production.
+- Scope key permissions by service/purpose.
+- Never hardcode secrets in repositories or container images.
+- Ensure key rotation and revocation have owners, evidence, and procedures.
+- Never treat encryption as a substitute for authorization, retention, or disposal.
 
 ### 7.3. Privacy settings
 
-Nếu một tính năng thu thập dữ liệu không cần thiết cho dịch vụ cốt lõi, không nên bật nó chỉ vì SDK đặt mặc định là enabled. Cần đánh giá mục đích, cơ sở xử lý, lựa chọn áp dụng, nhóm người bị ảnh hưởng và đường thực thi server-side.
+If a data-collection feature is unnecessary for the core service, do not leave it enabled just because an SDK defaults to enabled. Assess purpose, legal basis, opt-in/choice, affected individuals, and server-side enforcement paths.
 
-**Secure default và privacy by default có điểm giao nhau**: giảm dữ liệu, giới hạn quyền và không tự bật hoạt động xâm lấn. Nhưng PIA/privacy assurance vẫn cần đánh giá purpose, necessity, transparency và impact đối với cá nhân.
+**Secure default and privacy by default intersect**: minimizing data, restricting permissions, and avoiding automatic intrusive behavior. Still, privacy impact/assurance assessments must still evaluate purpose, necessity, transparency, and impact on individuals.
 
-## 8. Secure default cho secrets và cấu hình
+## 8. Secure Default for Secrets and Configuration
 
-### 8.1. Secret không có giá trị mặc định
+### 8.1. Secrets have no default values
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 String signingKey = System.getenv().getOrDefault(
         "SIGNING_KEY", "development-secret");
 ```
 
-Nếu biến môi trường bị thiếu ở production, ứng dụng vẫn chạy bằng một secret đã biết. Một default an toàn hơn là **không khởi động chức năng nhạy cảm hoặc không khởi động ứng dụng** khi secret bắt buộc bị thiếu, đồng thời báo lỗi không tiết lộ giá trị.
+If the environment variable is missing in production, the app starts using a well-known secret. A safer default is **refusing to start sensitive features or the application** when a mandatory secret is missing, logging an error without exposing any value.
 
 ```java
 String signingKey = System.getenv("SIGNING_KEY");
@@ -302,79 +302,79 @@ if (signingKey == null || signingKey.isBlank()) {
 }
 ```
 
-Trong production, secret nên được cấp từ secret manager/HSM/KMS theo mô hình phù hợp, có rotation và access audit. Environment variable không tự động là nơi lưu secret an toàn; cần xem cách runtime, orchestrator, crash dump và diagnostics xử lý nó.
+In production, secrets should be supplied by a secret manager/HSM/KMS per an appropriate model with rotation and access auditing. Environment variables are not automatically safe secret stores; examine how runtimes, orchestrators, crash dumps, and diagnostics handle them.
 
-### 8.2. Cấu hình fail-safe
+### 8.2. Fail-safe configuration
 
-Cấu hình nhạy cảm nên phân biệt:
+Sensitive configs should distinguish:
 
-- **Missing:** chưa được cung cấp.
-- **Invalid:** giá trị không hợp lệ.
-- **Explicitly disabled:** người có thẩm quyền chủ động tắt.
-- **Enabled:** đã cấu hình và được duyệt.
-- **Unknown:** không thể xác định trạng thái.
+- **Missing:** not supplied.
+- **Invalid:** malformed or out-of-range value.
+- **Explicitly disabled:** intentionally turned off by authorized personnel.
+- **Enabled:** configured and approved.
+- **Unknown:** state cannot be determined.
 
-Không gộp tất cả thành boolean mặc định `false` nếu điều đó khiến ứng dụng không biết một control bắt buộc chưa được cấu hình. Với một số controls, **missing phải làm startup fail** hoặc chức năng liên quan bị khóa, thay vì silently disabling.
+Do not collapse all of these into a default `false` boolean if that prevents the app from noticing an unconfigured mandatory control. For critical controls, **missing must fail startup** or lock the feature rather than silently disabling it.
 
-Ví dụ, production không được chạy nếu `authorization.defaultDecision` không phải `DENY`, hoặc nếu danh sách public routes chưa được duyệt theo policy.
+For example, production must refuse to run if `authorization.defaultDecision` is not `DENY`, or if the public route list is not approved per policy.
 
 ### 8.3. Configuration precedence
 
-Khi cấu hình đến từ file, environment, command-line, secret manager và remote config, cần biết **nguồn nào ưu tiên**. Nếu một biến môi trường cũ vô tình ghi đè baseline, giá trị an toàn trong file có thể không còn hiệu lực.
+When settings come from files, environment variables, command-line flags, secret managers, and remote configs, you must know **which source wins**. A stale environment variable silently overriding the baseline can render secure file defaults ineffective.
 
-Nên:
+Best practices:
 
-- Tài liệu hóa thứ tự precedence.
-- Validate effective configuration sau khi merge.
-- Phân biệt config thường và secret.
-- Có schema/version và allowed values.
-- Audit thay đổi runtime.
-- Hạn chế ai được sửa remote config/feature flags.
-- Cảnh báo khi production lệch baseline.
+- Document precedence order.
+- Validate effective configuration after merging.
+- Separate ordinary configuration from secrets.
+- Enforce schemas/versions and allowed values.
+- Audit runtime changes.
+- Restrict who can edit remote configs/feature flags.
+- Alert when production drifts from baseline.
 
-## 9. Secure default trong errors, logs và monitoring
+## 9. Secure Default in Errors, Logs, and Monitoring
 
 ### 9.1. Error handling
 
-Mặc định trả thông báo chung cho client, giữ chi tiết kỹ thuật trong kênh log có kiểm soát. Không tiết lộ:
+Return generic messages to clients by default while keeping technical details inside controlled log channels. Never expose:
 
-- Stack traces và internal class names không cần thiết.
-- SQL query, table names, hostnames hoặc topology nhạy cảm.
-- Session ID, access token, API key hoặc secret.
-- Dữ liệu cá nhân trong exception message.
-- Khóa, PIN hoặc thông tin HSM.
+- Unneeded stack traces and internal class names.
+- SQL queries, table names, hostnames, or sensitive topology.
+- Session IDs, access tokens, API keys, or secrets.
+- Personal data inside exception messages.
+- Keys, PINs, or HSM details.
 
-Không nên nuốt exception rồi trả thành công. Lỗi security check cần được phân biệt với lỗi nghiệp vụ và được ghi nhận đủ để điều tra.
+Never swallow exceptions and return success. Security check errors must be distinguished from business errors and logged adequately for investigation.
 
 ### 9.2. Logging
 
-Một baseline log nên xác định:
+A logging baseline should specify:
 
-- Sự kiện authentication/authorization, admin changes, policy changes.
-- Actor/principal, resource/action, outcome, timestamp và correlation ID.
-- Trường nào được phép log và trường nào phải redact.
-- Quyền truy cập log và thời hạn lưu.
-- Cơ chế chống sửa/xóa log trái phép và đồng bộ thời gian.
-- Alert cho hành vi đặc quyền, deny spike, config drift và audit pipeline failure.
+- Authentication/authorization events, admin actions, and policy changes.
+- Actor/principal, resource/action, outcome, timestamp, and correlation ID.
+- Which fields may be logged and which must be redacted.
+- Log access permissions and retention limits.
+- Tamper/deletion protections and time synchronization.
+- Alerts for privileged actions, deny spikes, config drift, and audit pipeline failures.
 
-**Log càng nhiều không đồng nghĩa an toàn hơn.** Log toàn bộ payload có thể tạo thêm kho dữ liệu nhạy cảm và tăng tác động khi bị lộ.
+**More logging does not mean more security.** Logging entire payloads can create extra sensitive data stores and increase compromise impact.
 
-## 10. Secure default trong container, Kubernetes và cloud
+## 10. Secure Default in Containers, Kubernetes, and Cloud
 
 ### 10.1. Container baseline
 
-Một container nên được cấu hình theo mức quyền tối thiểu:
+Containers should run with minimal defaults:
 
-- Chạy non-root khi ứng dụng hỗ trợ.
-- Không dùng privileged mode nếu không có lý do và phê duyệt đặc biệt.
-- Drop Linux capabilities không cần thiết.
-- Dùng read-only root filesystem khi phù hợp.
-- Giới hạn CPU/memory và process count.
-- Không mount host path hoặc Docker socket mặc định.
-- Dùng image tối thiểu, pin digest/version và kiểm tra provenance.
-- Không nhúng secret vào image layer.
+- Run non-root where supported by the application.
+- Avoid privileged mode unless specifically justified and approved.
+- Drop unnecessary Linux capabilities.
+- Use a read-only root filesystem where suitable.
+- Enforce CPU/memory and process limits.
+- Do not mount host paths or Docker sockets by default.
+- Use minimal images, pin digests/versions, and verify provenance.
+- Never bake secrets into image layers.
 
-Ví dụ manifest minh họa:
+Illustrative manifest:
 
 ```yaml
 apiVersion: v1
@@ -405,110 +405,110 @@ spec:
           memory: "512Mi"
 ```
 
-Đây là ví dụ cấu hình, cần điều chỉnh theo image/runtime thực tế. Nếu ứng dụng cần ghi file tạm, mount một volume riêng với quyền và dung lượng phù hợp; không bật lại toàn bộ filesystem writable chỉ để tránh sửa ứng dụng.
+This is an example configuration to adapt to actual images/runtimes. If the application must write temporary files, mount a dedicated volume with appropriate permissions and capacity limits rather than making the entire filesystem writable.
 
-### 10.2. Service account và RBAC
+### 10.2. Service accounts and RBAC
 
-- Không tự động mount Kubernetes API token nếu workload không cần.
-- Service account riêng theo workload/purpose.
-- Không gán `cluster-admin` làm mặc định.
-- Giới hạn quyền tạo pod, exec, secrets, role binding và impersonation.
-- Tách namespace/environment theo trust boundary.
-- Kiểm tra cả quyền của người tạo workload vì họ có thể gắn service account đặc quyền.
-- Có inventory và review định kỳ cho service accounts không còn owner.
+- Do not automount Kubernetes API tokens if the workload does not need them.
+- Dedicate service accounts per workload/purpose.
+- Never grant `cluster-admin` by default.
+- Restrict permissions to create pods, `exec`, read secrets, modify role bindings, and impersonate.
+- Separate namespaces/environments along trust boundaries.
+- Also audit permissions of workload creators, as they might attach privileged service accounts.
+- Maintain an inventory and periodic review to clean up ownerless service accounts.
 
-### 10.3. Network policy và cloud security groups
+### 10.3. Network policies and cloud security groups
 
-Default deny ingress/egress có thể giảm bề mặt mạng, nhưng cần thiết kế các allow rules cho DNS, identity provider, logging, dependencies và health checks cần thiết. Nếu chặn nhầm dependency, đội vận hành có thể mở rộng firewall tạm thời quá mức.
+Default-deny ingress/egress shrinks network attack surface, but explicit allow rules must be designed for required DNS, identity providers, logging, dependencies, and health checks. Accidentally breaking dependencies often tempts ops teams to open overly broad temporary firewalls.
 
-Cần xác minh **network policy engine thực thi thật**, không chỉ manifest được apply. Với Kubernetes, hành vi phụ thuộc CNI/provider; một policy không được hỗ trợ có thể không tạo enforcement như mong đợi.
+Verify that the **network policy engine actually enforces rules**, not merely that manifests apply. In Kubernetes, behavior depends on the CNI/provider; unsupported policies may silently provide zero enforcement.
 
 ### 10.4. Cloud resources
 
-- Object storage private by default.
-- Database không public endpoint trừ khi có kiến trúc và kiểm soát được duyệt.
-- Security group/firewall chỉ mở source/destination cần thiết.
-- IAM role không dùng wildcard `*` nếu không có rationale và scope rõ.
-- Metadata service được bảo vệ khỏi truy cập không phù hợp.
-- Audit trail và encryption được bật theo baseline.
-- Resource mới phải có owner, classification, tags và policy.
+- Object storage is private by default.
+- Databases have no public endpoints unless backed by an approved architecture and controls.
+- Security groups/firewalls open only required sources/destinations.
+- IAM roles avoid `*` wildcards unless backed by clear rationale and scope.
+- Metadata services are protected against improper access.
+- Audit trails and encryption are enabled per baseline.
+- New resources require owner, classification, tags, and policy.
 
-## 11. Secure default cho feature flags và tính năng mới
+## 11. Secure Default for Feature Flags and New Features
 
-Feature flag thường được dùng để kiểm soát rollout, nhưng có thể trở thành một **đường bypass** nếu flag bảo mật được bật sai.
+Feature flags control rollouts, yet can become a **bypass path** if security flags are misconfigured.
 
-Ví dụ:
+Examples:
 
-- `skipAuthorization=true` để test rồi quên tắt.
-- `debugEndpoints=true` trong production.
-- `allowCrossTenant=true` để migration.
-- `disableMfa=true` cho một nhóm người dùng.
-- `legacyTokenValidation=true` không có hạn kết thúc.
+- `skipAuthorization=true` enabled for testing and forgotten.
+- `debugEndpoints=true` in production.
+- `allowCrossTenant=true` left over from a migration.
+- `disableMfa=true` for a user cohort.
+- `legacyTokenValidation=true` with no sunset date.
 
-Nguyên tắc:
+Principles:
 
-1. Không tạo flag bypass security như cách mặc định để ứng dụng hoạt động.
-2. Flag nhạy cảm cần owner, approval, scope, expiry và audit.
-3. Giá trị thiếu hoặc không tải được phải theo hành vi an toàn được định nghĩa.
-4. Flag phải được kiểm tra ở server-side, không chỉ ẩn UI.
-5. Có test khi flag bật/tắt, config service lỗi và cache stale.
-6. Có cơ chế loại bỏ flag cũ, tránh tích tụ đường legacy.
-7. Không cho phép một flag cấp quyền rộng hơn baseline mà không có quyết định rủi ro.
+1. Never create security-bypass flags as a normal way for the application to work.
+2. Sensitive flags need an owner, approval, scope, expiry, and auditing.
+3. Missing or failed flag loads must follow a defined safe behavior.
+4. Flags must be evaluated server-side, never solely by hiding UI elements.
+5. Test flag on/off states, config-service outages, and stale caches.
+6. Enforce cleanup of old flags to avoid accumulating legacy bypasses.
+7. Never allow a flag to grant broader privileges than the baseline without a formal risk decision.
 
-Với feature rollout, mặc định tắt có thể là lựa chọn an toàn, nhưng nếu tính năng là một security fix bắt buộc, cần quy trình rollout/rollback riêng; không để feature flag vô tình vô hiệu hóa biện pháp bảo vệ.
+For feature rollouts, defaulting to off can be safe; however, if the change is a mandatory security fix, handle it through a dedicated rollout/rollback process so feature flags cannot accidentally disable protections.
 
-## 12. Fail-safe behavior và graceful degradation
+## 12. Fail-Safe Behavior and Graceful Degradation
 
-Một câu hỏi thiết kế quan trọng là **điều gì xảy ra khi dependency bảo mật không khả dụng?**
+A critical design question is: **what happens when a security dependency becomes unavailable?**
 
-| Thành phần lỗi | Fallback nguy hiểm | Hành vi an toàn cần cân nhắc |
+| Failing component | Dangerous fallback | Safe behavior to consider |
 |---|---|---|
-| Authorization service | Cho phép mọi request để duy trì uptime | Từ chối hành động nhạy cảm; có thể phục vụ phần công khai |
-| Identity provider | Bỏ xác thực tạm thời | Từ chối login mới; session hợp lệ hiện có xử lý theo policy |
-| KMS/HSM | Dùng key hardcode/software fallback | Hoãn thao tác mật mã nhạy cảm hoặc DR đã được duyệt |
-| Policy/config service | Dùng config mặc định permissive | Dùng last-known-good đã xác minh hoặc deny theo risk policy |
-| Audit pipeline | Tiếp tục thao tác nhạy cảm mà không có audit | Queue có kiểm soát hoặc tạm dừng hành động cần audit bắt buộc |
-| Tenant registry | Dùng tenant mặc định chung | Từ chối truy cập dữ liệu nếu tenant không xác định |
-| Secrets manager | Dùng placeholder secret | Không khởi động chức năng cần secret |
-| Rate limiter | Tắt giới hạn khi service lỗi | Giới hạn cục bộ an toàn hoặc từ chối theo policy |
+| Authorization service | Allow all requests to preserve uptime | Deny sensitive actions; continue serving public parts |
+| Identity provider | Temporarily skip authentication | Reject new logins; handle valid existing sessions per policy |
+| KMS/HSM | Use hardcoded/software fallback keys | Defer sensitive crypto operations or use approved DR |
+| Policy/config service | Use permissive default config | Use verified last-known-good or deny per risk policy |
+| Audit pipeline | Continue sensitive actions without auditing | Controlled queueing or pause actions requiring mandatory audit |
+| Tenant registry | Fall back to a shared default tenant | Deny data access if tenant cannot be determined |
+| Secrets manager | Use placeholder secret | Refuse to start functions needing that secret |
+| Rate limiter | Disable limits on service error | Apply safe local limits or deny per policy |
 
-### 12.1. Fail closed có thể ảnh hưởng availability
+### 12.1. Fail-closed can impact availability
 
-Nếu mọi dependency lỗi đều làm toàn bộ ứng dụng ngừng hoạt động, có thể gây DoS hoặc sự cố vận hành. Vì vậy cần **phân loại hành động**:
+If every dependency failure halts the entire application, it can cause DoS or operational disruption. Therefore, **classify operations**:
 
-- **High-impact:** ký giao dịch, thay quyền, export PII, chuyển tiền → fail closed.
-- **Low-risk/public:** nội dung công khai hoặc health liveness tối thiểu → có thể tiếp tục.
-- **Degraded read-only:** có thể cho phép đọc dữ liệu đã được cache nếu authorization và freshness được đảm bảo.
-- **Recovery/emergency:** có đường break-glass có thẩm quyền, giám sát và hậu kiểm.
+- **High-impact:** transaction signing, privilege changes, PII exports, fund transfers → fail closed.
+- **Low-risk/public:** public content or minimal liveness health → may continue.
+- **Degraded read-only:** may serve cached data if authorization and freshness remain guaranteed.
+- **Recovery/emergency:** authorized, monitored, and post-audited break-glass path.
 
-Không dùng một default chung cho mọi endpoint. Mỗi degraded mode phải có **threat model, phạm vi, owner và test**.
+Do not apply one blanket default to every endpoint. Each degraded mode needs a **threat model, scope, owner, and tests**.
 
 ```mermaid
 flowchart TD
-    A[Request đến] --> B{Principal đã xác thực?}
-    B -- Không --> X[DENY]
-    B -- Có --> C{Tenant và resource đã xác minh?}
-    C -- Không --> X
-    C -- Có --> D{Có policy cho phép rõ ràng?}
-    D -- Không --> X
-    D -- Có --> E{Policy service hoạt động và kết quả hợp lệ?}
-    E -- Không --> F[Fail-safe theo risk policy]
-    E -- Có --> G[Kiểm tra action và scope]
-    G --> H{Được phép?}
-    H -- Không --> X
-    H -- Có --> I[Thực hiện và audit]
+    A[Request arrives] --> B{Principal authenticated?}
+    B -- No --> X[DENY]
+    B -- Yes --> C{Tenant and resource verified?}
+    C -- No --> X
+    C -- Yes --> D{Explicit allow policy?}
+    D -- No --> X
+    D -- Yes --> E{Policy service healthy and result valid?}
+    E -- No --> F[Fail-safe per risk policy]
+    E -- Yes --> G[Check action and scope]
+    G --> H{Permitted?}
+    H -- No --> X
+    H -- Yes --> I[Execute and audit]
 ```
 
-## 13. Secure default trong Java 17: policy mặc định từ chối
+## 13. Secure Default in Java 17: Default-Deny Policy
 
-Ví dụ sau minh họa authorization policy đơn giản. Một request chỉ được phép đọc báo cáo khi:
+The example below illustrates a simple authorization policy. A request is permitted to read a report only when:
 
-- Principal đã được xác thực bởi thành phần tin cậy.
-- Có role `REPORT_READER`.
-- Tenant của principal khớp tenant của tài nguyên.
-- Route nằm trong danh sách được hỗ trợ.
+- The principal was authenticated by a trusted component.
+- It holds the `REPORT_READER` role.
+- The principal’s tenant matches the resource’s tenant.
+- The route is supported.
 
-Mọi trường hợp còn lại bị từ chối. Ví dụ **không thay thế** framework authentication, database row-level security hoặc kiểm tra authorization ở mọi endpoint của ứng dụng thật.
+All other cases are denied. This example **does not replace** framework authentication, database row-level security, or endpoint authorization in a real application.
 
 ```java
 import java.util.Objects;
@@ -562,7 +562,7 @@ final class SecureDefaultPolicy {
 }
 ```
 
-### 13.1. JUnit 5: kiểm thử default deny
+### 13.1. JUnit 5: testing default deny
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -633,21 +633,21 @@ class SecureDefaultPolicyTest {
 }
 ```
 
-Các test này xác nhận một số nhánh logic. Chúng **không chứng minh** `VerifiedPrincipal` được tạo đúng từ token đã xác minh hoặc mọi repository/API đều gọi policy. Cần integration tests cho authentication, route mapping, database tenant filters, cache keys, export và background jobs.
+These tests verify several logic branches. They **do not prove** `VerifiedPrincipal` is constructed properly from verified tokens or that every repository/API invokes the policy. Integration tests are needed for authentication, route mapping, database tenant filters, cache keys, exports, and background jobs.
 
-### 13.2. Không tạo bypass qua exception
+### 13.2. Never create bypasses via exceptions
 
-Một anti-pattern:
+Anti-pattern:
 
 ```java
 try {
     return authorizationService.isAllowed(principal, resource);
 } catch (RuntimeException ex) {
-    return true; // FAIL OPEN: không an toàn
+    return true; // FAIL OPEN: insecure
 }
 ```
 
-Hành vi phù hợp hơn cho một thao tác nhạy cảm:
+Safer behavior for a sensitive operation:
 
 ```java
 try {
@@ -655,15 +655,15 @@ try {
 } catch (RuntimeException ex) {
     securityAudit.recordAuthorizationUnavailable(
             principal.subject(), resource.id());
-    return false; // DENY khi không thể xác minh
+    return false; // DENY when unable to verify
 }
 ```
 
-Trong production cần phân loại lỗi, bảo đảm logging không gây lộ dữ liệu và xử lý trường hợp principal/resource null. Nếu audit service cũng lỗi, phải có chính sách cho hành động nhạy cảm và cơ chế lưu bền vững/alert phù hợp; không được giả định dòng log đơn lẻ đã giải quyết toàn bộ yêu cầu audit.
+In production, categorize failures, ensure logging never leaks sensitive data, and handle null principals/resources. If the audit service also fails, enforce policy for sensitive actions along with durable buffering/alerts; do not assume a single log line satisfies all audit requirements.
 
-## 14. Mẫu secure configuration baseline bằng YAML
+## 14. Sample Secure Configuration Baseline in YAML
 
-Đây là ví dụ cấu hình học tập. Giá trị cần được điều chỉnh theo framework, kiến trúc và policy của tổ chức.
+This is a learning configuration example. Values must be tailored to your framework, architecture, and organizational policy.
 
 ```yaml
 baseline_id: "APP-SECURE-DEFAULT-01"
@@ -729,91 +729,91 @@ change_control:
   review_due: "<date>"
 ```
 
-Không nên copy nguyên YAML vào mọi ứng dụng mà không đánh giá. Ví dụ `/health/live` cần thực sự chỉ trả trạng thái liveness tối thiểu; nếu endpoint tiết lộ version, dependency, database status hoặc topology thì không còn là route public an toàn.
+Do not copy this YAML into every application without review. For example, `/health/live` must genuinely return only minimal liveness status; if it leaks version, dependencies, database status, or topology, it is no longer a safe public route.
 
-## 15. Secure default cho database, storage và messaging
+## 15. Secure Default for Databases, Storage, and Messaging
 
 ### 15.1. Database
 
-- Tài khoản ứng dụng không dùng superuser/root.
-- Role đọc/ghi tách theo use case nếu cần.
-- Tenant scoping được thực thi tại query/data access boundary.
-- Database listener không public mặc định.
-- TLS, encryption at rest và backup theo policy.
-- Migration account tách khỏi runtime account.
-- Không bật debug SQL chứa dữ liệu nhạy cảm ở production.
-- Database error không tiết lộ schema hoặc credentials.
+- Application accounts never use superuser/root.
+- Separate read/write roles per use case if needed.
+- Enforce tenant scoping at query/data access boundaries.
+- Database listeners are non-public by default.
+- TLS, encryption at rest, and backups follow policy.
+- Separate migration accounts from runtime accounts.
+- Disable SQL debug logging containing sensitive data in production.
+- Database errors never expose schemas or credentials.
 
 ### 15.2. Object storage
 
-- Bucket private by default.
-- Public ACL/policy bị tắt nếu không có quyết định rõ.
-- Signed URL ngắn hạn và giới hạn object/method.
-- Versioning, lifecycle và retention được cấu hình theo mục đích.
-- Upload/download có kiểm tra content, size, ownership và authorization.
-- Không để object key có thể đoán được trở thành cơ chế bảo vệ.
+- Buckets are private by default.
+- Public ACLs/policies are disabled unless explicitly decided.
+- Signed URLs are short-lived and scoped by object/method.
+- Versioning, lifecycle, and retention match data purpose.
+- Uploads/downloads enforce content, size, ownership, and authorization checks.
+- Never rely on unguessable object keys as an access control mechanism.
 
-### 15.3. Queue và event bus
+### 15.3. Queues and event buses
 
-- Producer/consumer identity được xác thực.
-- Topic/queue permissions giới hạn theo workload.
-- Message có schema/version và tenant context từ nguồn tin cậy.
-- DLQ/retry retention không vô thời hạn.
-- Replay không bỏ qua authorization hoặc privacy policy.
-- Không ghi payload nhạy cảm vào broker console/log.
-- Consumer lỗi không tự bỏ qua validation để tiếp tục xử lý.
+- Producer/consumer identities are authenticated.
+- Topic/queue permissions are scoped per workload.
+- Messages include schema/version and tenant context from a trusted source.
+- DLQ/retry retention is bounded.
+- Replays never bypass authorization or privacy policies.
+- Sensitive payloads are omitted from broker consoles/logs.
+- Failing consumers never skip validation just to continue processing.
 
-### 15.4. Backup và restore
+### 15.4. Backup and restore
 
-- Backup encryption và access controls theo baseline.
-- Không public snapshot hoặc export.
-- Restore test định kỳ.
-- Deletion/tombstone reconciliation để dữ liệu đã xử lý không hồi sinh ngoài policy.
-- Restore vào môi trường cách ly trước khi mở traffic khi phù hợp.
-- Audit các thao tác restore và quyền operator.
+- Backup encryption and access controls match the baseline.
+- No public snapshots or exports.
+- Periodic restore tests.
+- Deletion/tombstone reconciliation so disposed data does not resurrect out of policy.
+- Restore into an isolated environment before opening traffic where appropriate.
+- Audit restore actions and operator permissions.
 
-## 16. Kiểm thử secure default và configuration drift
+## 16. Testing Secure Defaults and Configuration Drift
 
-Một baseline cần có **positive tests** để chứng minh tính năng hợp lệ vẫn hoạt động và **negative tests** để chứng minh đường ngoài policy bị chặn.
+A baseline requires **positive tests** to prove legitimate features work and **negative tests** to prove out-of-policy paths are blocked.
 
-| Test ID | Kịch bản | Kết quả mong đợi | Evidence |
+| Test ID | Scenario | Expected outcome | Evidence |
 |---|---|---|---|
-| `TEST-SD-01` | Route mới không có rule public | Yêu cầu authentication/authorization | Route inventory + integration test |
-| `TEST-SD-02` | Principal thiếu role | DENY | Authorization test |
-| `TEST-SD-03` | Tenant context không xác định | DENY hoặc review theo policy | Missing-tenant test |
-| `TEST-SD-04` | User tenant A yêu cầu resource tenant B | DENY, không có side effect | Cross-tenant E2E test |
-| `TEST-SD-05` | Authorization service timeout | Không fail-open | Failure injection test |
-| `TEST-SD-06` | Secret bắt buộc bị thiếu | Startup fail hoặc chức năng nhạy cảm bị khóa | Startup/config validation test |
-| `TEST-SD-07` | Debug flag bật ngoài môi trường được duyệt | CI/deployment policy chặn | IaC/config policy test |
-| `TEST-SD-08` | CORS origin không nằm allowlist | Browser không được cấp quyền đọc response | CORS integration test |
-| `TEST-SD-09` | Cookie thiếu Secure/HttpOnly theo policy | Build/release test phát hiện | Header/cookie inspection |
-| `TEST-SD-10` | Storage bucket tạo mới | Private theo baseline | Cloud config scan |
-| `TEST-SD-11` | Container chạy root/privileged | Admission/CI policy từ chối theo baseline | Runtime manifest test |
-| `TEST-SD-12` | Service account không cần Kubernetes API token | Không tự mount token | Manifest/runtime inspection |
-| `TEST-SD-13` | Log nhận password/token/raw sensitive payload | Redaction hoặc loại bỏ | Log inspection with synthetic secrets |
-| `TEST-SD-14` | Default credential còn hoạt động sau bootstrap | Authentication bị từ chối | Bootstrap regression test |
-| `TEST-SD-15` | Config service lỗi hoặc thiếu key security setting | Last-known-good đã xác minh hoặc fail-safe | Config failure test |
-| `TEST-SD-16` | Remote config đổi public route hoặc role | Có approval, audit và alert | Change audit |
-| `TEST-SD-17` | Feature flag security bypass không có owner/expiry | Không được bật hoặc bị cảnh báo/chặn | Flag inventory and policy test |
-| `TEST-SD-18` | Restore backup chứa dữ liệu đã disposal | Reconciliation trước khi phục vụ | Restore test |
-| `TEST-SD-19` | Health endpoint được gọi anonymous | Chỉ trả dữ liệu tối thiểu đã phê duyệt | Response schema test |
-| `TEST-SD-20` | Baseline version mới làm thay đổi hành vi bảo mật | Có impact review, test và rollout approval | Version diff + release evidence |
+| `TEST-SD-01` | New route without public rule | Requires authentication/authorization | Route inventory + integration test |
+| `TEST-SD-02` | Principal missing role | DENY | Authorization test |
+| `TEST-SD-03` | Tenant context undetermined | DENY or policy-defined review | Missing-tenant test |
+| `TEST-SD-04` | Tenant A user requests tenant B resource | DENY, no side effects | Cross-tenant E2E test |
+| `TEST-SD-05` | Authorization service timeout | Does not fail-open | Failure injection test |
+| `TEST-SD-06` | Mandatory secret missing | Startup fails or sensitive feature locked | Startup/config validation test |
+| `TEST-SD-07` | Debug flag enabled outside approved environment | CI/deployment policy blocks | IaC/config policy test |
+| `TEST-SD-08` | CORS origin not in allowlist | Browser not permitted to read response | CORS integration test |
+| `TEST-SD-09` | Cookie missing `Secure`/`HttpOnly` per policy | Build/release test flags | Header/cookie inspection |
+| `TEST-SD-10` | Newly created storage bucket | Private per baseline | Cloud config scan |
+| `TEST-SD-11` | Container running root/privileged | Admission/CI policy rejects per baseline | Runtime manifest test |
+| `TEST-SD-12` | Service account not needing Kubernetes API token | Does not automount token | Manifest/runtime inspection |
+| `TEST-SD-13` | Log receives password/token/raw sensitive payload | Redacted or omitted | Log inspection with synthetic secrets |
+| `TEST-SD-14` | Default credentials still work after bootstrap | Authentication denied | Bootstrap regression test |
+| `TEST-SD-15` | Config service fails or lacks security setting key | Verified last-known-good or fail-safe | Config failure test |
+| `TEST-SD-16` | Remote config alters public route or role | Approval, audit, and alert exist | Change audit |
+| `TEST-SD-17` | Security-bypass feature flag lacks owner/expiry | Disabled or alerted/blocked | Flag inventory and policy test |
+| `TEST-SD-18` | Backup restore contains disposed data | Reconciled before serving | Restore test |
+| `TEST-SD-19` | Health endpoint called anonymously | Returns only minimal approved data | Response schema test |
+| `TEST-SD-20` | New baseline version changes security behavior | Impact review, test, and rollout approval | Version diff + release evidence |
 
 ### 16.1. Configuration drift
 
-**Configuration drift** là tình trạng cấu hình thực tế lệch khỏi baseline được phê duyệt do thay đổi thủ công, IaC, remote config, hotfix, cloud console hoặc lỗi deployment.
+**Configuration drift** is when actual configuration diverges from the approved baseline due to manual edits, IaC changes, remote configs, hotfixes, cloud console tweaks, or deployment errors.
 
-Cần:
+You need to:
 
-1. Xác định **source of truth** và phiên bản baseline.
-2. Thu effective configuration từ môi trường đang chạy.
-3. Chuẩn hóa/loại bỏ secret trước khi so sánh.
-4. Phát hiện khác biệt và phân loại severity.
-5. Gắn owner, lý do và approval của exception.
-6. Remediate hoặc rollback.
-7. Retest và lưu evidence sau sửa.
+1. Identify the **source of truth** and baseline version.
+2. Collect effective configuration from running environments.
+3. Normalize/strip secrets before comparing.
+4. Detect differences and classify severity.
+5. Attach owner, rationale, and exception approval.
+6. Remediate or roll back.
+7. Retest and store post-fix evidence.
 
-Một bản Terraform an toàn không chứng minh cloud resource hiện tại vẫn đúng nếu có người thay đổi thủ công ngoài IaC. Cần kiểm tra **runtime state**.
+A secure Terraform file does not prove current cloud resources remain compliant if someone changed settings manually outside IaC. Always check **runtime state**.
 
 ```mermaid
 flowchart LR
@@ -823,250 +823,250 @@ flowchart LR
     D --> E[Runtime configuration]
     E --> F[Drift detection]
     F --> G{Matches baseline?}
-    G -- Có --> H[Evidence và monitoring]
-    G -- Không --> I[Finding / exception review]
-    I --> J[Remediation hoặc rollback]
+    G -- Yes --> H[Evidence and monitoring]
+    G -- No --> I[Finding / exception review]
+    I --> J[Remediation or rollback]
     J --> E
 ```
 
-## 17. Exceptions: khi nào được thay đổi default?
+## 17. Exceptions: When May Defaults Change?
 
-Có trường hợp nghiệp vụ cần public endpoint, egress rộng hơn, debug tạm thời hoặc một quyền đặc biệt. Không nên giả định mọi ngoại lệ đều trái phép, nhưng ngoại lệ phải được quản lý.
+Business needs sometimes require a public endpoint, broader egress, temporary debugging, or a special privilege. Do not assume every exception is unauthorized, yet every exception must be governed.
 
 ### 17.1. Exception record
 
-| Trường | Nội dung |
+| Field | Contents |
 |---|---|
-| **Exception ID** | Mã duy nhất |
-| **Baseline rule** | Quy tắc mặc định bị thay đổi |
-| **Scope** | Service, environment, tenant, resource và thời gian |
-| **Business rationale** | Nhu cầu cụ thể |
-| **Risk assessment** | Kịch bản, tác động, khả năng và residual risk |
-| **Compensating controls** | Biện pháp thay thế, giới hạn và monitoring |
-| **Approver** | Người có thẩm quyền/risk owner |
-| **Expiry** | Thời hạn hoặc điều kiện kết thúc |
-| **Verification** | Cách kiểm tra exception thực sự giới hạn đúng scope |
-| **Reassessment trigger** | Thay đổi/incident làm exception cần xem lại |
+| **Exception ID** | Unique identifier |
+| **Baseline rule** | Default rule being altered |
+| **Scope** | Service, environment, tenant, resource, and duration |
+| **Business rationale** | Specific need |
+| **Risk assessment** | Scenario, impact, likelihood, and residual risk |
+| **Compensating controls** | Substitute measures, limits, and monitoring |
+| **Approver** | Authorized person/risk owner |
+| **Expiry** | Expiration date or termination condition |
+| **Verification** | How the exception is confirmed bounded to scope |
+| **Reassessment trigger** | Change/incident requiring re-review |
 
-### 17.2. Không để exception thành default thứ hai
+### 17.2. Never let exceptions become a second default
 
-- Không dùng exception không thời hạn.
-- Không áp dụng một ngoại lệ cho nhiều service không liên quan.
-- Không để người yêu cầu tự phê duyệt khi policy yêu cầu độc lập.
-- Có cảnh báo trước ngày hết hạn.
-- Tự động quay lại baseline nếu khả thi và an toàn.
-- Ghi exception vào inventory và báo cáo audit.
-- Không dùng exception nội bộ để vượt yêu cầu bắt buộc.
+- Never issue open-ended exceptions.
+- Never apply one exception across unrelated services.
+- Never let the requester self-approve when policy requires independence.
+- Alert before expiration dates.
+- Automatically revert to baseline when feasible and safe.
+- Track exceptions in an inventory and audit reports.
+- Never use internal exceptions to override mandatory obligations.
 
-Một hệ thống có hàng trăm exception tồn tại lâu có thể cho thấy baseline không phù hợp hoặc governance yếu. Cần xem **root cause và thiết kế lại baseline**, thay vì chỉ gia hạn từng exception.
+Hundreds of long-lived exceptions signal an ill-fitting baseline or weak governance. Examine the **root cause and redesign the baseline** instead of endlessly renewing exceptions.
 
-## 18. Secure default và backward compatibility
+## 18. Secure Default and Backward Compatibility
 
-Một thay đổi default có thể làm ứng dụng cũ ngừng hoạt động. Ví dụ bật authentication cho route trước đây public hoặc bỏ quyền superuser khỏi database account. Đây là vấn đề cần quản lý có kế hoạch, không phải lý do để giữ mặc định yếu vô thời hạn.
+Changing a default can break legacy clients—for example, enabling authentication on a previously public route or stripping superuser privileges from a database account. Manage this transition deliberately rather than keeping weak defaults indefinitely.
 
-Quy trình thay đổi:
+Change workflow:
 
-1. **Inventory:** tìm service, client, integration và tenant chịu ảnh hưởng.
-2. **Impact analysis:** xác định dependency đang dựa vào behavior cũ.
-3. **Migration path:** cung cấp cách chuyển sang cơ chế an toàn.
-4. **Versioning:** phân biệt config/schema cũ và mới.
-5. **Rollout:** canary hoặc phased deployment nếu phù hợp.
-6. **Telemetry:** theo dõi client cũ và lỗi tương thích.
-7. **Deadline:** đặt ngày kết thúc legacy mode.
-8. **Removal:** xóa fallback/flag và kiểm tra không còn đường bypass.
+1. **Inventory:** identify affected services, clients, integrations, and tenants.
+2. **Impact analysis:** pinpoint dependencies relying on legacy behavior.
+3. **Migration path:** provide a clean transition to the secure mechanism.
+4. **Versioning:** distinguish old and new configs/schemas.
+5. **Rollout:** canary or phased deployment where suitable.
+6. **Telemetry:** monitor legacy clients and compatibility errors.
+7. **Deadline:** set a sunset date for legacy mode.
+8. **Removal:** delete fallbacks/flags and verify no bypass remains.
 
-Nếu buộc giữ tương thích tạm thời, dùng **scoped exception có hạn** và compensating controls. Không giữ `allowAnonymous=true` toàn hệ thống chỉ vì một tích hợp cũ chưa cập nhật.
+If compatibility must be kept temporarily, use a **time-bounded scoped exception** with compensating controls. Never leave `allowAnonymous=true` system-wide just because one old integration has not updated.
 
-## 19. Threat modeling secure default
+## 19. Threat Modeling Secure Defaults
 
-| Threat scenario | Nguyên nhân default yếu | Tác động | Control/assessment |
+| Threat scenario | Cause of weak default | Impact | Control/assessment |
 |---|---|---|---|
-| **Anonymous access** | Route mới public nếu không cấu hình | Lộ dữ liệu hoặc thao tác trái phép | Authenticated-by-default, route allowlist |
-| **Privilege escalation** | Role mới nhận quyền admin mặc định | Chiếm quyền quản trị | Default least privilege, approval, role tests |
-| **Cross-tenant disclosure** | Tenant lấy từ request hoặc thiếu filter | Lộ dữ liệu tenant khác | Trusted tenant context, row-level tests |
-| **Credential compromise** | Default password/secret trong image | Chiếm tài khoản/dịch vụ | Secure bootstrap, secret scan, rotation |
-| **Debug exposure** | Debug/admin endpoints bật mặc định | Lộ topology, secret hoặc dữ liệu | Production baseline, admission/config tests |
-| **Network exposure** | Port/security group mở rộng | Tăng attack surface | Deny-by-default network, egress allowlist |
-| **Policy outage bypass** | Authorization exception dẫn tới permit | Truy cập trái quyền khi dependency lỗi | Fail-safe, timeout/failure tests |
-| **Supply-chain abuse** | Image/tag không pin, runtime chạy privileged | Code độc hại có quyền rộng | Image provenance, non-root, admission policy |
-| **Sensitive logging** | Request body được ghi toàn bộ | Tạo thêm bản sao dữ liệu nhạy cảm | Log schema allowlist/redaction |
-| **Stale exception** | Temporary override không expiry | Bypass tồn tại lâu dài | Exception inventory, expiry alert and retest |
+| **Anonymous access** | New routes default to public if unconfigured | Data disclosure or unauthorized actions | Authenticated-by-default, route allowlist |
+| **Privilege escalation** | New roles receive admin permissions by default | Administrative takeover | Default least privilege, approvals, role tests |
+| **Cross-tenant disclosure** | Tenant read from request or filter omitted | Exposure of another tenant’s data | Trusted tenant context, row-level tests |
+| **Credential compromise** | Default password/secret in image | Account/service takeover | Secure bootstrap, secret scanning, rotation |
+| **Debug exposure** | Debug/admin endpoints enabled by default | Topology, secret, or data leakage | Production baseline, admission/config tests |
+| **Network exposure** | Broadly open ports/security groups | Expanded attack surface | Deny-by-default networking, egress allowlists |
+| **Policy outage bypass** | Authorization exception returns permit | Unauthorized access during dependency failure | Fail-safe, timeout/failure tests |
+| **Supply-chain abuse** | Unpinned images/tags, privileged runtime | Malicious code gains broad rights | Image provenance, non-root, admission policies |
+| **Sensitive logging** | Entire request bodies logged | Creates extra sensitive data copies | Log schema allowlists/redaction |
+| **Stale exception** | Temporary override lacks expiry | Long-lived bypass | Exception inventory, expiry alerts and retests |
 
-Secure default giảm khả năng cấu hình sai vô tình, nhưng không thay thế threat modeling cho các hành vi lạm dụng có chủ đích hoặc lỗi logic nghiệp vụ.
+Secure defaults curb accidental misconfigurations, but do not replace threat modeling for deliberate abuse or business-logic flaws.
 
-## 20. Mapping từ risk tới control và assurance evidence
+## 20. Mapping Risks to Controls and Assurance Evidence
 
 | Risk ID | Security requirement | Control | Evidence/test |
 |---|---|---|---|
-| `RISK-SD-01`: route public ngoài ý muốn | `REQ-SD-01`: route yêu cầu auth trừ allowlist được duyệt | `CTRL-SD-01`: authenticated-by-default | Route inventory, anonymous route tests |
-| `RISK-SD-02`: cấp quyền quá rộng | `REQ-SD-02`: no matching rule phải deny | `CTRL-SD-02`: default-deny authorization | Policy config, missing-role tests |
-| `RISK-SD-03`: cross-tenant | `REQ-SD-03`: tenant context phải từ nguồn tin cậy | `CTRL-SD-03`: tenant-aware enforcement | Cross-tenant E2E tests, query review |
-| `RISK-SD-04`: default credential | `REQ-SD-04`: không có shared default credential | `CTRL-SD-04`: secure bootstrap | Bootstrap tests, secret scans |
-| `RISK-SD-05`: config thiếu làm yếu security | `REQ-SD-05`: mandatory settings phải validate | `CTRL-SD-05`: fail-safe config validation | Startup failure/config tests |
-| `RISK-SD-06`: debug/network exposure | `REQ-SD-06`: chỉ expose interface được duyệt | `CTRL-SD-06`: secure deployment baseline | IaC scan, runtime config snapshot |
-| `RISK-SD-07`: secret/sensitive data lộ trong log | `REQ-SD-07`: log phải minimize/redact | `CTRL-SD-07`: secure logging defaults | Synthetic secret test, log inspection |
-| `RISK-SD-08`: exception tồn tại lâu | `REQ-SD-08`: override có owner và expiry | `CTRL-SD-08`: exception governance | Exception inventory, expiry and audit test |
+| `RISK-SD-01`: unintended public route | `REQ-SD-01`: routes require auth except approved allowlist | `CTRL-SD-01`: authenticated-by-default | Route inventory, anonymous route tests |
+| `RISK-SD-02`: over-broad grants | `REQ-SD-02`: no matching rule must deny | `CTRL-SD-02`: default-deny authorization | Policy config, missing-role tests |
+| `RISK-SD-03`: cross-tenant access | `REQ-SD-03`: tenant context must come from trusted source | `CTRL-SD-03`: tenant-aware enforcement | Cross-tenant E2E tests, query review |
+| `RISK-SD-04`: default credentials | `REQ-SD-04`: no shared default credentials | `CTRL-SD-04`: secure bootstrap | Bootstrap tests, secret scans |
+| `RISK-SD-05`: missing config weakens security | `REQ-SD-05`: mandatory settings must validate | `CTRL-SD-05`: fail-safe config validation | Startup failure/config tests |
+| `RISK-SD-06`: debug/network exposure | `REQ-SD-06`: expose only approved interfaces | `CTRL-SD-06`: secure deployment baseline | IaC scans, runtime config snapshots |
+| `RISK-SD-07`: secrets/sensitive data in logs | `REQ-SD-07`: logs must minimize/redact | `CTRL-SD-07`: secure logging defaults | Synthetic secret tests, log inspection |
+| `RISK-SD-08`: lingering exceptions | `REQ-SD-08`: overrides require owner and expiry | `CTRL-SD-08`: exception governance | Exception inventory, expiry and audit tests |
 
-Các ID chỉ là ví dụ để xây control traceability. Tổ chức cần map với risk register và catalogue chính thức của mình.
+These IDs are examples for building control traceability. Organizations must map them to their official risk registers and control catalogs.
 
-## 21. Claim – Argument – Evidence cho secure default
+## 21. Claim – Argument – Evidence for Secure Default
 
-Một assurance claim nên giới hạn rõ **sản phẩm, version, environment, baseline, workload và thời kỳ**.
+An assurance claim should explicitly bound **product, version, environment, baseline, workloads, and period**.
 
-| Thành phần | Ví dụ |
+| Element | Example |
 |---|---|
-| **Claim** | Dịch vụ báo cáo production trong release đã đánh giá khởi động theo baseline secure default; truy cập yêu cầu principal có quyền và tenant hợp lệ; cấu hình thiếu hoặc policy lỗi không mở quyền trái phép |
-| **Argument** | Baseline được version hóa; route/role/config được kiểm soát; runtime config được đối chiếu; negative tests chứng minh deny; exceptions có owner/expiry |
+| **Claim** | The production reporting service in the evaluated release boots under the secure default baseline; access requires an authorized principal and valid tenant; missing configuration or policy errors do not open unauthorized access |
+| **Argument** | Baseline is versioned; routes/roles/configs are controlled; runtime configs are reconciled; negative tests prove denial; exceptions carry owners/expiry |
 | **Evidence: design** | Architecture, threat model, baseline rationale, route/data inventory |
-| **Evidence: implementation** | IaC, Spring/security config, container manifest, IAM and network policies |
+| **Evidence: implementation** | IaC, Spring/security config, container manifests, IAM and network policies |
 | **Evidence: testing** | Missing config, wrong tenant, unknown route, policy outage, default credential tests |
-| **Evidence: operations** | Runtime config snapshot, drift reports, access logs, exception reviews, alerts |
-| **Assumptions** | Identity provider, platform enforcement và source-of-truth config được bảo vệ theo control liên quan |
-| **Limitations** | Một legacy worker chưa chuyển baseline; một số cloud settings chưa có runtime evidence |
-| **Conclusion** | PASS/FAIL/INCONCLUSIVE theo scope; residual risk và điều kiện cần xử lý |
+| **Evidence: operations** | Runtime config snapshots, drift reports, access logs, exception reviews, alerts |
+| **Assumptions** | Identity provider, platform enforcement, and source-of-truth config are protected by related controls |
+| **Limitations** | One legacy worker has not migrated to the baseline; several cloud settings lack runtime evidence |
+| **Conclusion** | PASS/FAIL/INCONCLUSIVE within scope; residual risks and items requiring remediation |
 
-### 21.1. Ba mức hiệu lực
+### 21.1. Three tiers of effectiveness
 
-- **Design effectiveness:** baseline có giảm đúng risk scenarios không? Default deny, least privilege, safe bootstrap và fail-safe có được thiết kế đầy đủ?
-- **Implementation effectiveness:** cấu hình/code/manifest/policy đã được triển khai trên đúng environment và đúng version chưa?
-- **Operating effectiveness:** baseline có được duy trì qua thời gian, drift được phát hiện, exceptions được review và các lỗi được xử lý không?
+- **Design effectiveness:** does the baseline mitigate the right risk scenarios? Are default deny, least privilege, safe bootstrap, and fail-safe adequately designed?
+- **Implementation effectiveness:** have configs/code/manifests/policies been deployed in the right environment at the right version?
+- **Operating effectiveness:** is the baseline sustained over time, with drift detected, exceptions reviewed, and defects remediated?
 
-Một test unit pass không chứng minh cloud security group production đúng. Một file YAML đúng không chứng minh remote config không ghi đè. Một policy document có chữ ký không chứng minh runtime đang dùng policy đó.
+A passing unit test does not prove the production cloud security group is right. A valid YAML file does not prove remote config is not overriding it. A signed policy document does not prove runtime is enforcing that policy.
 
-## 22. Audit secure default: kiểm tra từ population đến runtime
+## 22. Auditing Secure Default: From Population to Runtime
 
-### 22.1. Xác định population
+### 22.1. Defining the population
 
-Auditor nên đối chiếu:
+Auditors should reconcile:
 
-- Toàn bộ services/routes và public interfaces.
-- Tất cả environment và deployment profiles.
-- Identity providers, roles, service accounts và privileged paths.
-- Cloud accounts, databases, buckets, security groups và clusters.
-- Feature flags, remote configs và exceptions.
-- Secrets sources, debug endpoints, health/actuator endpoints.
-- Các phiên bản baseline và release đang hoạt động.
+- All services/routes and public interfaces.
+- All environments and deployment profiles.
+- Identity providers, roles, service accounts, and privileged paths.
+- Cloud accounts, databases, buckets, security groups, and clusters.
+- Feature flags, remote configs, and exceptions.
+- Secret sources, debug endpoints, health/actuator endpoints.
+- Active baseline and release versions.
 
-Nếu chỉ audit một service mẫu, không thể kết luận mọi sản phẩm đều secure-by-default. Cần xác định cách lấy mẫu và giới hạn suy rộng.
+Auditing a single sample service cannot support claims that all products are secure-by-default. Document the sampling method and limits on generalization.
 
-### 22.2. Kiểm tra thực tế
+### 22.2. Practical checks
 
-1. Tạo môi trường sạch theo hướng dẫn triển khai chính thức.
-2. Không cung cấp một số cấu hình bảo mật bắt buộc; xác minh hệ thống fail safely.
-3. Thử truy cập route mới/unknown, resource sai tenant và thao tác đặc quyền.
-4. Kiểm tra effective config sau khi merge file/env/remote config.
-5. Đối chiếu runtime với IaC/baseline.
-6. Thử dependency failure trong môi trường được phép.
-7. Kiểm tra exceptions và expiry.
-8. Kiểm tra logs/alerts cho các hành động bị từ chối và config drift.
-9. Ghi version, timestamp, environment, principal và kết quả.
-10. Xác minh finding sau remediation bằng release/config thực tế.
+1. Provision a clean environment following official deployment instructions.
+2. Omit selected mandatory security settings; verify the system fails safely.
+3. Attempt access to new/unknown routes, cross-tenant resources, and privileged actions.
+4. Inspect effective configuration after merging files, environment variables, and remote configs.
+5. Reconcile runtime against IaC/baselines.
+6. Test dependency failures in authorized environments.
+7. Inspect exceptions and expirations.
+8. Verify logs/alerts for denied actions and configuration drift.
+9. Record versions, timestamps, environments, principals, and results.
+10. Verify findings post-remediation against actual releases/configs.
 
 ### 22.3. Sampling
 
-Ví dụ một nền tảng có 40 service thuộc scope, auditor kiểm tra 10 service và phát hiện 2 service có anonymous route không nằm trong allowlist. Có thể kết luận **2/10 service được chọn có sai lệch**. Không tự kết luận 20% toàn bộ 40 service có lỗi nếu sampling không được thiết kế để hỗ trợ suy rộng.
+Suppose a platform has 40 services in scope; an auditor inspects 10 services and finds 2 with anonymous routes omitted from the allowlist. You can conclude **2/10 sampled services exhibit deviations**. Do not assert 20% of all 40 services are flawed unless the sampling design supports extrapolation.
 
-Quan trọng hơn, nếu inventory route/service thiếu, mẫu được chọn từ danh sách không đầy đủ sẽ không đại diện. **Completeness của population là một phần của assurance.**
+Even more critically, if the route/service inventory is incomplete, samples drawn from an incomplete list are not representative. **Population completeness is part of assurance.**
 
-### 22.4. Finding mẫu: authorization fail-open khi policy service timeout
+### 22.4. Sample finding: authorization fail-open on policy service timeout
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | **Finding ID** | `FND-SD-005` |
-| **Criteria** | `REQ-SD-02` và `REQ-SD-05`: khi không xác minh được policy, thao tác nhạy cảm phải theo fail-safe default đã duyệt |
-| **Condition** | Khi policy service timeout, một nhánh exception trả `ALLOW` để tránh gián đoạn request |
-| **Evidence** | Code path, failure-injection test, request trace và runtime configuration |
-| **Risk** | Người dùng hoặc workload có thể thực hiện hành động trái quyền trong thời gian dependency lỗi |
-| **Root cause cần xác minh** | Availability objective được ưu tiên mà không phân loại hành động và residual risk |
-| **Owner** | Application owner và IAM/platform owner |
-| **Khắc phục (remediation)** | Từ chối thao tác nhạy cảm khi policy không xác minh được; xác định rõ hành động read-only/public có thể degraded safely; thêm alert và bounded retry |
-| **Verification** | Test timeout, partial outage, stale cache và recovery; kiểm tra không có side effect trước khi DENY; xác minh cấu hình đã triển khai |
-| **Residual risk** | Availability impact khi policy service ngừng hoạt động; cần HA/DR và runbook phù hợp |
+| **Criteria** | `REQ-SD-02` and `REQ-SD-05`: when policy cannot be verified, sensitive operations must follow the approved fail-safe default |
+| **Condition** | On policy service timeout, an exception branch returns `ALLOW` to avoid disrupting requests |
+| **Evidence** | Code path, failure-injection test, request trace, and runtime configuration |
+| **Risk** | Users or workloads can perform unauthorized actions during dependency outages |
+| **Root cause to verify** | Availability objective prioritized without classifying actions or residual risk |
+| **Owner** | Application owner and IAM/platform owner |
+| **Remediation** | Deny sensitive operations when policy cannot be verified; define read-only/public actions safe to degrade; add alerts and bounded retries |
+| **Verification** | Test timeout, partial outage, stale cache, and recovery; verify zero side effects before DENY; confirm deployed configuration |
+| **Residual risk** | Availability impact during policy service outage; requires appropriate HA/DR and runbooks |
 
-Không đóng finding chỉ vì nhánh `catch` đã đổi thành `return false`. Cần kiểm tra các đường gọi khác, cache policy, background jobs và release thực tế để xác nhận không còn fail-open path.
+Never close this finding just because the `catch` block changed to `return false`. Inspect other call paths, cache policies, background jobs, and live releases to ensure no fail-open path remains.
 
-## 23. Metrics và quản trị baseline
+## 23. Metrics and Baseline Governance
 
-| Metric | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 |---|---|---|
-| **Baseline adoption** | Workloads thuộc scope áp dụng baseline version được duyệt | Áp dụng baseline không chứng minh runtime không drift |
-| **Secure config validation pass rate** | Config được validate thành công / config cần validate | Cần xem severity và phạm vi |
-| **Unknown route count** | Route không có explicit classification/rule | Số 0 không chứng minh route inventory đầy đủ |
-| **Public exposure exceptions** | Số ngoại lệ mở public interface | Cần xem risk và thời hạn |
-| **Privileged default grant count** | Tài khoản/workload nhận quyền đặc biệt mặc định | Cần đối chiếu mọi nguồn quyền |
-| **Configuration drift age** | Thời gian config lệch baseline chưa xử lý | Phân loại theo mức tác động |
-| **Expired exceptions still active** | Override quá hạn vẫn còn | Nên là chỉ số cần escalation |
-| **Fail-safe test coverage** | Các đường lỗi bảo mật có test | Coverage không chứng minh test đúng/thực tế |
-| **Runtime evidence freshness** | Snapshot/test còn phù hợp version hiện tại | Không thay kiểm tra completeness |
-| **Repeat configuration findings** | Lỗi default tái diễn sau remediation | Dùng để tìm root cause trong template/process |
+| **Baseline adoption** | In-scope workloads running an approved baseline version | Adoption does not prove runtime has not drifted |
+| **Secure config validation pass rate** | Configs passing validation / configs needing validation | Must weigh severity and scope |
+| **Unknown route count** | Routes lacking explicit classification/rules | Zero does not prove route inventory is complete |
+| **Public exposure exceptions** | Number of exceptions exposing public interfaces | Must inspect risk and expiry |
+| **Privileged default grant count** | Accounts/workloads granted special privileges by default | Must reconcile all grant sources |
+| **Configuration drift age** | Duration configs remain drifted from baseline | Segment by impact |
+| **Expired exceptions still active** | Overdue overrides remaining active | Should trigger escalation |
+| **Fail-safe test coverage** | Security error paths covered by tests | Coverage does not prove tests are accurate/realistic |
+| **Runtime evidence freshness** | Snapshots/tests valid for current version | Does not replace completeness checks |
+| **Repeat configuration findings** | Default flaws recurring post-remediation | Use to find root causes in templates/processes |
 
-Không báo “100% secure” từ một tỷ lệ baseline adoption. Cần tách **design, config deployment, runtime drift, negative test và exception status**.
+Never report “100% secure” from a baseline adoption rate. Separate **design, config deployment, runtime drift, negative testing, and exception status**.
 
-### 23.1. Quản trị baseline
+### 23.1. Baseline governance
 
-Một nhóm quản trị nên chịu trách nhiệm:
+A governance group should be accountable for:
 
-- Định nghĩa baseline và threat assumptions.
-- Phê duyệt thay đổi default.
-- Review compatibility và migration.
-- Duy trì test suite/policy-as-code.
-- Theo dõi drift và exception.
-- Ghi lại phiên bản, owner và ngày đánh giá.
-- Đảm bảo baseline được cập nhật khi framework, runtime, cloud platform hoặc threat landscape đổi.
+- Defining baselines and threat assumptions.
+- Approving changes to defaults.
+- Reviewing compatibility and migrations.
+- Maintaining test suites and policy-as-code.
+- Tracking drift and exceptions.
+- Recording versions, owners, and review dates.
+- Updating baselines when frameworks, runtimes, cloud platforms, or the threat landscape evolve.
 
-## 24. Bài tập tình huống
+## 24. Scenario Exercise
 
-Một nền tảng Java Spring Boot đa tenant chuẩn bị release phiên bản mới. Nhóm triển khai ghi nhận:
+A multi-tenant Java Spring Boot platform is preparing a new release. The deployment team notes:
 
-- Endpoint `/api/admin/export` không có annotation authorization vì developer cho rằng gateway đã kiểm tra.
-- Một cấu hình thiếu `AUTHZ_MODE` làm ứng dụng chuyển sang `DISABLED`.
-- Kubernetes pod chạy root và tự động mount service account token.
-- CORS phản chiếu bất kỳ Origin header nào.
-- Storage bucket mới được tạo với public read để tiện demo.
-- Khi policy service timeout, code trả về `ALLOW`.
-- Feature flag `skipTenantCheck` vẫn bật cho một tenant từ giai đoạn migration.
-- Báo cáo assurance chỉ đính kèm file Helm values, không có runtime snapshot.
+- Endpoint `/api/admin/export` lacks an authorization annotation because developers assumed the gateway checked it.
+- A config missing `AUTHZ_MODE` switches the application to `DISABLED`.
+- Kubernetes pods run as root and automount service account tokens.
+- CORS reflects any incoming `Origin` header.
+- A new storage bucket was created with public read access for an easy demo.
+- When the policy service times out, code returns `ALLOW`.
+- Feature flag `skipTenantCheck` remains enabled for one tenant from migration.
+- The assurance report attaches only the Helm values file, with no runtime snapshot.
 
-**Hãy thực hiện:**
+**Tasks:**
 
-1. Phân loại các vấn đề theo **default deny, least privilege, fail-safe, secure bootstrap và configuration drift**.
-2. Xác định ít nhất sáu risk scenarios và ảnh hưởng tới confidentiality, integrity hoặc availability.
-3. Viết baseline mong muốn cho API, tenant, container, CORS, storage, policy service và feature flag.
-4. Đề xuất negative tests cho route không có rule, tenant thiếu, policy timeout, CORS origin lạ và config thiếu.
-5. Xác định những nguồn runtime evidence cần thu để kiểm tra Helm/IaC so với thực tế.
-6. Thiết kế exception record cho `skipTenantCheck`, bao gồm owner, scope, expiry, approval và retest.
-7. Viết một **Claim–Argument–Evidence** có giới hạn; không kết luận secure default chỉ từ manifest.
-8. Đề xuất remediation theo mức độ rủi ro và cách xác minh sau deployment.
+1. Classify the issues across **default deny, least privilege, fail-safe, secure bootstrap, and configuration drift**.
+2. Identify at least six risk scenarios and their impacts on confidentiality, integrity, or availability.
+3. Draft the desired baseline for APIs, tenants, containers, CORS, storage, policy service, and feature flags.
+4. Propose negative tests for unconfigured routes, missing tenants, policy timeouts, unknown CORS origins, and missing configs.
+5. Identify runtime evidence sources needed to reconcile Helm/IaC with reality.
+6. Design an exception record for `skipTenantCheck`, including owner, scope, expiry, approval, and retesting.
+7. Write a bounded **Claim–Argument–Evidence**; do not conclude secure default solely from manifests.
+8. Propose risk-prioritized remediation and post-deployment verification.
 
-**Gợi ý đối chiếu:** các vấn đề trọng yếu gồm endpoint thiếu authorization, policy timeout fail-open, public bucket và CORS reflection. Cần khóa tenant ở backend, loại bỏ flag bypass hoặc giới hạn có thời hạn, sửa baseline container/network/storage, validate cấu hình lúc startup và kiểm tra runtime. Nếu chưa có runtime evidence, kết luận phù hợp có thể là **INCONCLUSIVE**.
+**Self-check guidance:** critical issues include the unguarded admin endpoint, policy timeout fail-open, public bucket, and CORS reflection. Lock down tenants backend-side, remove bypass flags or strictly time-bound them, fix container/network/storage baselines, validate config at startup, and inspect runtime. Without runtime evidence, the appropriate conclusion is **INCONCLUSIVE**.
 
-## 25. Checklist đánh giá secure default
+## 25. Secure Default Evaluation Checklist
 
-- [ ] Baseline có ID, version, owner, scope, environment và ngày review.
-- [ ] API yêu cầu authentication mặc định; public routes có allowlist và rationale.
-- [ ] Authorization dùng default deny; unknown principal/resource/tenant không được permit.
-- [ ] Least privilege áp dụng cho user, service account, workload, database và cloud role.
-- [ ] Secure bootstrap không dùng default/shared credentials; admin enrollment được bảo vệ.
-- [ ] MFA và privileged access controls áp dụng theo risk policy.
-- [ ] Session, cookie, token audience/expiry và CSRF được cấu hình phù hợp.
-- [ ] CORS chỉ cho origin cần thiết; không phản chiếu Origin tùy ý.
-- [ ] TLS/security headers có baseline và được kiểm tra tương thích.
-- [ ] Secrets không có giá trị mặc định yếu; missing mandatory secret không dẫn tới fallback insecure.
-- [ ] Effective configuration được validate sau khi merge các nguồn.
-- [ ] Debug/admin endpoints không public mặc định; lỗi không lộ stack trace/secret.
-- [ ] Logs minimize/redact dữ liệu nhạy cảm và có integrity/retention.
-- [ ] Data collection/sharing/retention không bật vượt mục đích mặc định.
-- [ ] Database/storage private; quyền, tenant và object scope được enforcement server-side.
-- [ ] Container chạy non-root, không privileged và capabilities tối thiểu theo baseline.
-- [ ] Kubernetes token/RBAC/service account được cấp theo nhu cầu.
-- [ ] Network ingress/egress có allow rules rõ và được xác minh enforcement.
-- [ ] Feature flags bảo mật có owner, approval, expiry và audit; không tạo bypass vô hạn.
-- [ ] Dependency outage có fail-safe behavior được phân loại theo impact và availability.
-- [ ] CI/IaC/admission kiểm tra baseline trước deployment.
-- [ ] Runtime drift được phát hiện, phân loại, remediate và retest.
-- [ ] Exceptions có rationale, scope, compensating controls, approver, expiry và reassessment.
-- [ ] Migration/backward compatibility có kế hoạch loại bỏ insecure legacy behavior.
-- [ ] Evidence gắn với release, environment, baseline version và nguồn runtime.
-- [ ] Kết luận assurance phân biệt design, implementation, operating effectiveness và residual risk.
+- [ ] Baseline has an ID, version, owner, scope, environment, and review date.
+- [ ] APIs require authentication by default; public routes sit on an allowlist with rationale.
+- [ ] Authorization uses default deny; unknown principals/resources/tenants are never permitted.
+- [ ] Least privilege applies to users, service accounts, workloads, databases, and cloud roles.
+- [ ] Secure bootstrap eliminates default/shared credentials; admin enrollment is protected.
+- [ ] MFA and privileged access controls apply per risk policy.
+- [ ] Sessions, cookies, token audience/expiry, and CSRF are properly configured.
+- [ ] CORS permits only needed origins; never reflects arbitrary `Origin` headers.
+- [ ] TLS/security headers have baselines and compatibility checks.
+- [ ] Secrets carry no weak default values; missing mandatory secrets never fall back insecurely.
+- [ ] Effective configuration is validated after merging all sources.
+- [ ] Debug/admin endpoints are not public by default; errors do not leak stack traces or secrets.
+- [ ] Logs minimize/redact sensitive data and enforce integrity/retention.
+- [ ] Data collection/sharing/retention do not enable beyond default purpose.
+- [ ] Databases/storage are private; permissions, tenants, and object scope are enforced server-side.
+- [ ] Containers run non-root, non-privileged, with minimal capabilities per baseline.
+- [ ] Kubernetes tokens/RBAC/service accounts are granted strictly by need.
+- [ ] Network ingress/egress have explicit allow rules and verified enforcement.
+- [ ] Security feature flags have owners, approvals, expiry, and audit; never permanent bypasses.
+- [ ] Dependency outages have fail-safe behavior classified by impact and availability.
+- [ ] CI/IaC/admission check baselines prior to deployment.
+- [ ] Runtime drift is detected, classified, remediated, and retested.
+- [ ] Exceptions carry rationale, scope, compensating controls, approver, expiry, and reassessment.
+- [ ] Migrations/backward compatibility include plans to retire insecure legacy behavior.
+- [ ] Evidence is tied to releases, environments, baseline versions, and runtime sources.
+- [ ] Assurance conclusions distinguish design, implementation, operating effectiveness, and residual risk.
 
-**Ghi nhớ:** **Secure default** làm cho trạng thái khởi đầu của hệ thống có mức bảo vệ phù hợp: **không cấp quyền khi thiếu căn cứ, không mở tính năng nhạy cảm vô tình, không dùng credential mặc định yếu và không fail-open khi kiểm tra bảo mật thất bại**. Trong `SECURITY_SECURITY_ASSURANCE`, một kết luận đáng tin phải nối **baseline → cấu hình thực tế → kiểm thử positive/negative → runtime monitoring → exception/remediation → reassessment**. Chỉ khi các trạng thái mặc định được kiểm chứng trên đúng release và môi trường, tổ chức mới có cơ sở tuyên bố kiến trúc đang vận hành theo nguyên tắc secure default.
+**Takeaway:** **Secure default** ensures a system’s starting state provides appropriate protection: **granting no access without basis, never opening sensitive features accidentally, avoiding weak default credentials, and never failing open when security checks fail**. In `SECURITY_SECURITY_ASSURANCE`, a credible conclusion links **baseline → effective configuration → positive/negative testing → runtime monitoring → exceptions/remediation → reassessment**. Only when default states are verified on the exact release and environment does an organization have a basis to claim its architecture operates under secure default.

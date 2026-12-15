@@ -1,8 +1,8 @@
-# Không cấp quyền từ claim chưa được xác minh trong Spring Security
+# Do Not Grant Permissions from Unverified Claims in Spring Security
 
-## 1. Vấn đề: một claim chứa quyền không đồng nghĩa người gọi có quyền
+## 1. Problem: A Claim Containing Permissions Does Not Mean the Caller Is Authorized
 
-Xét một API đơn hàng nhận Bearer access token. Client gửi một chuỗi trông giống JWT, trong đó có thông tin:
+Consider an orders API accepting Bearer access tokens. A client sends a JWT-like string containing:
 
 ~~~json
 {
@@ -12,63 +12,63 @@ Xét một API đơn hàng nhận Bearer access token. Client gửi một chuỗ
 }
 ~~~
 
-Nếu backend chỉ giải mã Base64 phần payload rồi tạo `GrantedAuthority("ROLE_ADMIN")` hoặc `GrantedAuthority("SCOPE_orders:write")`, người gửi có thể tự tạo một chuỗi khác với scope/role cao hơn và giả mạo quyền truy cập. **Đọc được claim không chứng minh claim được cấp bởi nguồn đáng tin.**
+If the backend merely Base64-decodes the payload and creates `GrantedAuthority("ROLE_ADMIN")` or `GrantedAuthority("SCOPE_orders:write")`, a sender can craft another string with higher scopes/roles and spoof access rights. **Being able to read a claim does not prove it was issued by a trusted source.**
 
-Trong Spring Security, nguyên tắc cơ bản là:
+In Spring Security, the core principle is:
 
-> **Chỉ tạo quyền dùng để phân quyền từ dữ liệu đã đi qua quy trình xác thực token đầy đủ, đúng issuer, đúng audience, đúng loại token và đúng chính sách của tài nguyên. Sau đó vẫn phải kiểm quyền trên hành động và đối tượng dữ liệu.**
+> **Create authorization-grade authorities only from data that has passed complete token verification—right issuer, right audience, right token type, and matching resource policy. Even then, still verify permissions on the specific action and data object.**
 
-Bài học thuộc chương **Spring Security authorities** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, có phạm vi tìm hiểu mô hình tin cậy và vòng đời token, JWT/opaque token, access token/refresh token, OAuth 2.0/OpenID Connect (OIDC), kiểm tra claims/scope/audience, thu hồi token và chống token bị đánh cắp hoặc phát lại.
+This lesson belongs to the **Spring Security authorities** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, covering trust models and token lifecycles, JWT/opaque tokens, access/refresh tokens, OAuth 2.0/OpenID Connect (OIDC), validating claims/scopes/audiences, token revocation, and defending against stolen or replayed tokens.
 
-Các ví dụ tập trung vào **Spring Security 6, Spring Boot 3, Java và OAuth 2.0 Resource Server dùng Servlet**. Một vài extension point và chính sách token có thể khác theo phiên bản hoặc Authorization Server; triển khai thực tế cần đối chiếu hợp đồng của issuer.
+Examples focus on **Spring Security 6, Spring Boot 3, Java, and Servlet-based OAuth 2.0 Resource Servers**. Certain extension points and token policies may vary by version or Authorization Server; production implementations must align with the issuer's contract.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **parse/decode**, **verify** và **authorize**.
-2. Liệt kê những bước cần kiểm tra trước khi sử dụng JWT claims để tạo `Authentication` và `GrantedAuthority`.
-3. Nhận biết claim có chữ ký hợp lệ nhưng **không phù hợp để cấp quyền** do audience, mục đích, nguồn dữ liệu hoặc semantics sai.
-4. Cấu hình `JwtDecoder`, validators, `JwtAuthenticationConverter` và rule `hasAuthority` đúng ranh giới trách nhiệm.
-5. Phân biệt xác thực JWT và introspection opaque token; không dùng ID token/refresh token làm access token.
-6. Phân tích rủi ro cấp quyền nhầm qua header gateway, dữ liệu client tự khai, multi-issuer, tenant và cache.
-7. Kiểm thử riêng quá trình xác thực token, ánh xạ authority và phân quyền trên tài nguyên cụ thể.
+1. Distinguish **parse/decode**, **verify**, and **authorize**.
+2. List the checks required before using JWT claims to construct `Authentication` and `GrantedAuthority`.
+3. Recognize claims with valid signatures that are **still unsuitable for granting permissions** due to wrong audience, purpose, data source, or semantics.
+4. Configure `JwtDecoder`, validators, `JwtAuthenticationConverter`, and `hasAuthority` rules with proper responsibility boundaries.
+5. Distinguish JWT verification from opaque token introspection; never use ID tokens or refresh tokens as access tokens.
+6. Analyze risks of misgranting permissions via gateway headers, client-supplied data, multi-issuer setups, tenants, and caching.
+7. Test token verification, authority mapping, and resource-specific authorization separately.
 
-## 2. Ba bước khác nhau: decode, verify và authorize
+## 2. Three Distinct Steps: Decode, Verify, and Authorize
 
-| Bước | Câu hỏi | Ví dụ | Nếu bỏ qua |
+| Step | Question | Example | If Skipped |
 |---|---|---|---|
-| **Decode/parse** | Chuỗi có thể đọc thành header/payload không? | Base64URL decode JWT để lấy `scope`. | Chỉ có dữ liệu do người gửi cung cấp; **chưa có bằng chứng tin cậy**. |
-| **Verify/validate** | Token có được issuer được phép phát hành, còn hiệu lực và dành cho API này không? | Kiểm chữ ký, thuật toán, key, `iss`, `exp`, `nbf`, `aud`, token purpose, revocation nếu cần. | Có thể chấp nhận token giả, hết hạn hoặc cấp cho dịch vụ khác. |
-| **Authorize** | Caller đã xác thực được phép gọi thao tác và đối tượng cụ thể không? | Kiểm `SCOPE_orders:read` và owner/tenant của đơn hàng. | Người có token hợp lệ có thể đọc dữ liệu ngoài phạm vi được cấp. |
+| **Decode/parse** | Can the string be parsed into header/payload? | Base64URL-decode a JWT to read `scope`. | Yields only sender-provided data; **no proof of trust**. |
+| **Verify/validate** | Was the token issued by an allowed issuer, still valid, and meant for this API? | Check signature, algorithm, key, `iss`, `exp`, `nbf`, `aud`, token purpose, revocation if needed. | Accepts forged tokens, expired tokens, or tokens issued for other services. |
+| **Authorize** | Is the authenticated caller permitted to invoke the operation on the specific object? | Check `SCOPE_orders:read` and order owner/tenant. | Callers with valid tokens can read data beyond their grant. |
 
-**JWT được mã hóa Base64URL để mang dữ liệu, không phải được bảo vệ bằng Base64URL.** Với JWT ký (JWS), chữ ký cùng quy tắc khóa/thuật toán mới giúp phát hiện chỉnh sửa token. Đối với JWT mã hóa (JWE) hoặc nested JWT, ứng dụng phải dùng pipeline giải mã/xác thực đúng kiểu token; không tự suy ra độ tin cậy từ việc parse ra JSON.
+**JWTs are Base64URL-encoded for transport, not protected by Base64URL.** For signed JWTs (JWS), only the signature alongside key/algorithm rules detects tampering. For encrypted JWTs (JWE) or nested JWTs, the application must use the proper decryption/verification pipeline; never infer trustworthiness merely because JSON parses cleanly.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận Bearer token] --> B{Đúng định dạng và cơ chế xác thực?}
-    B -- Không --> U[401: token không hợp lệ]
-    B -- Có --> C{Chữ ký / introspection và issuer đáng tin?}
-    C -- Không --> U
-    C -- Có --> D{Hạn dùng, audience và mục đích hợp lệ?}
-    D -- Không --> U
-    D -- Có --> E[Ánh xạ claims được tin cậy thành GrantedAuthority]
-    E --> F[Authentication trong SecurityContext]
-    F --> G{Authority phù hợp hành động?}
-    G -- Không --> H[403: thiếu quyền]
-    G -- Có --> I{Ownership, tenant, business policy hợp lệ?}
-    I -- Không --> J[403 hoặc 404 theo chính sách]
-    I -- Có --> K[Thực hiện nghiệp vụ]
+    A[Receive Bearer token] --> B{Valid format and auth mechanism?}
+    B -- No --> U[401: invalid token]
+    B -- Yes --> C{Signature / introspection and issuer trusted?}
+    C -- No --> U
+    C -- Yes --> D{Lifetime, audience, and purpose valid?}
+    D -- No --> U
+    D -- Yes --> E[Map trusted claims to GrantedAuthority]
+    E --> F[Authentication in SecurityContext]
+    F --> G{Authority fits action?}
+    G -- No --> H[403: insufficient permission]
+    G -- Yes --> I{Ownership, tenant, business policy valid?}
+    I -- No --> J[403 or 404 per policy]
+    I -- Yes --> K[Execute business logic]
 ~~~
 
-Một lỗi trong bước **xác thực** thường cần trả 401; thiếu quyền sau xác thực thường là 403. Quyết định dùng 404 để không lộ sự tồn tại tài nguyên thuộc chính sách nghiệp vụ, không thay thế việc kiểm quyền.
+Failures during **authentication** typically require returning 401; missing permissions post-authentication typically return 403. Returning 404 to conceal resource existence is a business policy choice and does not replace permission checks.
 
-## 3. Ví dụ phản diện: cấp quyền từ payload chưa xác minh
+## 3. Anti-Pattern Example: Granting Authorities from an Unverified Payload
 
-Đoạn sau minh họa một **anti-pattern**, không dùng trong production:
+The snippet below illustrates an **anti-pattern**—do not use in production:
 
 ~~~java
-// SAI: mã minh họa lỗi, không sử dụng trong hệ thống thật.
+// WRONG: illustrative buggy code, never use in real systems.
 String token = authorizationHeader.substring("Bearer ".length());
 String payload = token.split("\\.")[1];
 String json = new String(
@@ -76,7 +76,7 @@ String json = new String(
     StandardCharsets.UTF_8
 );
 
-// Giả sử parse json và lấy claim roles do người gửi tự cung cấp.
+// Suppose json is parsed and a sender-supplied roles claim is read.
 List<GrantedAuthority> granted = List.of(
     new SimpleGrantedAuthority("ROLE_ADMIN")
 );
@@ -86,43 +86,43 @@ Authentication auth = new UsernamePasswordAuthenticationToken(
 SecurityContextHolder.getContext().setAuthentication(auth);
 ~~~
 
-Đoạn mã không hề biết chuỗi token có bị sửa không, chữ ký hợp lệ không, ai phát hành, dành cho API nào hay đã hết hạn chưa. Kẻ tấn công có thể tạo payload giống `{"roles":["ADMIN"]}` mà không cần được Authorization Server cấp quyền.
+This code has no idea whether the token was tampered with, whether its signature is valid, who issued it, which API it targets, or whether it expired. An attacker can craft a payload like `{"roles":["ADMIN"]}` without any grant from the Authorization Server.
 
-**Đặc biệt nguy hiểm:** constructor `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` tạo authentication được coi là đã xác thực trong nhiều luồng xử lý. Đặt nó vào `SecurityContextHolder` dựa trên claim chưa kiểm tra là tự cấp quyền cho dữ liệu đầu vào không đáng tin.
+**Especially dangerous:** the `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` constructor produces an `Authentication` treated as already authenticated across many pipelines. Placing it into `SecurityContextHolder` from unverified claims grants privileges to untrusted input.
 
-Đừng dùng các phương pháp như sau để xác minh quyền:
+Never use approaches such as:
 
-- `Base64.getUrlDecoder()` rồi parse JSON thủ công.
-- Phương thức chỉ đọc claims của thư viện JWT mà **không xác minh signature**.
-- Lấy `sub`, `scope`, `roles`, `tenant_id` trực tiếp từ query string/body/header request.
-- Đọc `Authorization` bằng regex rồi gán `SecurityContextHolder` mà bỏ qua `AuthenticationProvider` và validators.
-- Tin vào JWT trên chỉ vì trình duyệt đã “đăng nhập” hoặc một endpoint public trước đó trả thành công.
+- `Base64.getUrlDecoder()` followed by manual JSON parsing.
+- JWT library methods that read claims **without verifying signatures**.
+- Taking `sub`, `scope`, `roles`, or `tenant_id` directly from query strings, request bodies, or headers.
+- Parsing `Authorization` with regex and setting `SecurityContextHolder` while bypassing `AuthenticationProvider` and validators.
+- Trusting such a JWT merely because the browser "logged in" or an earlier public endpoint succeeded.
 
-Có thể parse JWT để làm **telemetry không nhạy cảm** hoặc định tuyến sơ bộ nếu kiến trúc yêu cầu, nhưng kết quả đó vẫn phải được coi là **untrusted** cho tới khi verify. Thông tin đọc trước xác thực tuyệt đối không được làm căn cứ cấp quyền hoặc chọn khóa/issuer không qua allowlist.
+You may parse a JWT for **non-sensitive telemetry** or preliminary routing if architecture demands it, provided that result remains strictly **untrusted** until verified. Pre-verification data must never be used to grant authorities or select keys/issuers outside an allowlist.
 
-## 4. Những điều kiện làm claim trở nên đáng tin cậy cho một Resource Server
+## 4. What Makes Claims Trustworthy for a Resource Server?
 
-Một JWT có chữ ký hợp lệ **chưa đủ** để lấy mọi claim làm quyền. Resource Server cần xác định rõ hợp đồng tin cậy với từng issuer.
+A validly signed JWT is **not enough** to treat every claim as a permission. The Resource Server must establish a clear trust contract with each issuer.
 
-### 4.1. Chữ ký, khóa và thuật toán phải được kiểm soát
+### 4.1. Signature, Keys, and Algorithms Must Be Controlled
 
-- Chấp nhận **đúng các thuật toán được cho phép** và khóa đáng tin cho issuer; không để header `alg` tự quyết định một thuật toán ngoài allowlist.
-- Lấy JWK từ JWKS endpoint đã cấu hình/đã khám phá theo issuer tin cậy, không tùy tiện đi đến địa chỉ `jku`, `x5u` do token tự đề xuất.
-- `kid` chỉ là gợi ý chọn khóa **bên trong tập khóa tin cậy**, không phải bằng chứng rằng khóa hoặc issuer đã an toàn.
-- Không chấp nhận `alg=none` cho access token có yêu cầu chữ ký; chống nhầm khóa đối xứng/bất đối xứng khi cấu hình thư viện.
-- Hỗ trợ key rotation theo chính sách; khi cache JWKS, vẫn giữ giới hạn issuer và thuật toán được phép.
+- Accept **only allowlisted algorithms** and trusted keys for the issuer; never let the `alg` header dictate an algorithm outside the allowlist.
+- Fetch JWKs from a configured/discovered JWKS endpoint for the trusted issuer rather than arbitrarily following `jku` or `x5u` addresses suggested by the token.
+- `kid` is merely a hint for selecting a key **within a trusted key set**, not proof that the key or issuer is safe.
+- Reject `alg=none` for access tokens requiring signatures; guard against symmetric/asymmetric key confusion when configuring libraries.
+- Support key rotation per policy; when caching JWKS, maintain issuer and allowed-algorithm constraints.
 
-**Lưu ý:** xác minh signature chứng minh token được ký bởi khóa tin cậy trong phạm vi cấu hình, không tự chứng minh mọi trường trong token có ý nghĩa cấp quyền cho ứng dụng của bạn.
+**Note:** signature verification proves the token was signed by a trusted key under your configuration; it does not automatically prove every field inside carries authorization semantics for your app.
 
-### 4.2. Issuer phải được chấp nhận
+### 4.2. The Issuer Must Be Accepted
 
-Claim `iss` chỉ có ý nghĩa khi được kiểm tra với Authorization Server mà Resource Server tin cậy. Token được ký bởi **issuer B** không được cấp quyền của **issuer A** chỉ vì có cùng `sub` hay `scope`.
+The `iss` claim is meaningful only when checked against Authorization Servers trusted by the Resource Server. A token signed by **issuer B** must not grant **issuer A's** permissions merely because `sub` or `scope` matches.
 
-Trong hệ thống nhiều issuer, cần chính sách theo từng issuer về JWKS, audience, claim mapping và semantics của role. Tuyệt đối không nhận mọi issuer do token tự nêu mà không có allowlist hoặc trust configuration rõ ràng.
+In multi-issuer systems, maintain per-issuer policies for JWKS, audience, claim mapping, and role semantics. Never accept arbitrary issuers self-asserted by tokens without an explicit allowlist or trust configuration.
 
-### 4.3. Audience phải đúng tài nguyên
+### 4.3. Audience Must Match the Target Resource
 
-Ví dụ một Authorization Server phát token:
+Suppose an Authorization Server issues a token:
 
 ~~~json
 {
@@ -134,48 +134,48 @@ Ví dụ một Authorization Server phát token:
 }
 ~~~
 
-Dù signature và `scope` đúng cú pháp, **`orders-api` không được dùng token dành cho `catalog-api`**. Resource Server phải kiểm `aud` theo API, tránh token bị sử dụng chéo tài nguyên (cross-resource token substitution).
+Even with a valid signature and syntactically matching `scope`, **`orders-api` must not accept a token issued for `catalog-api`**. The Resource Server must enforce `aud` per API to prevent cross-resource token substitution.
 
-`scope` không thể sửa chữa `aud` sai. Việc gán `SCOPE_orders:read` từ token sai audience có thể gây nhầm lẫn trong mã hoặc policy. Hãy từ chối token ở bước xác thực, trước khi phân quyền.
+`scope` cannot fix a wrong `aud`. Creating `SCOPE_orders:read` from a wrong-audience token introduces bugs in code and policy. Reject the token at authentication before authorization runs.
 
-### 4.4. Thời hạn, thời điểm có hiệu lực và trạng thái thu hồi
+### 4.4. Lifetime, Validity Window, and Revocation State
 
-- `exp` xác định thời điểm token hết hạn; không chấp nhận token đã hết hạn ngoài độ lệch đồng hồ được cho phép.
-- `nbf` xác định thời điểm token bắt đầu có hiệu lực; cũng cần áp dụng quy tắc clock skew hợp lý.
-- `iat` có thể phục vụ chính sách tuổi token; không tự suy ra token còn được phép nếu thiếu `exp` hoặc thời hạn do hệ thống quy định.
-- JWT xác thực offline không tự phát hiện **token đã bị thu hồi**; nếu yêu cầu thu hồi sớm, cần session version, denylist, introspection hoặc giải pháp khác phù hợp.
-- Access token bị đánh cắp có thể bị phát lại khi còn hiệu lực; scope/role prefix không chống replay. Bảo vệ token trong client, dùng TTL ngắn và sender-constrained token như DPoP/mTLS khi phù hợp.
+- `exp` defines expiration time; reject expired tokens beyond allowed clock skew.
+- `nbf` defines not-before time; apply bounded clock-skew rules as well.
+- `iat` can support token-age policies; never assume a token is allowed if `exp` or system-mandated lifetimes are absent.
+- Offline JWT verification does not automatically detect **revoked tokens**; if early revocation is required, implement session versions, denylists, introspection, or equivalent mechanisms.
+- Stolen bearer access tokens can be replayed while valid; scope/role prefixes do not stop replay. Protect tokens on clients, use short TTLs, and apply sender-constrained tokens like DPoP/mTLS where appropriate.
 
-### 4.5. Đúng loại token và mục đích sử dụng
+### 4.5. Right Token Type and Intended Purpose
 
-OAuth access token dành cho Resource Server phải được phân biệt với:
+OAuth access tokens meant for Resource Servers must be distinguished from:
 
-| Loại | Mục đích chính | Có nên dùng làm Bearer access token của API? |
+| Type | Primary Purpose | Usable as API Bearer Access Token? |
 |---|---|---|
-| **Access token** | Client truy cập tài nguyên theo scope/audience được cấp. | Có, sau khi qua validation phù hợp. |
-| **Refresh token** | Client xin access token mới tại token endpoint của Authorization Server. | Không. |
-| **OIDC ID token** | Client nhận thông tin về kết quả xác thực người dùng. | Không mặc nhiên; thường không dành cho Resource Server. |
-| **JWT của nghiệp vụ khác** | Vé nội bộ, email verification, reset password, v.v. | Không, trừ khi có một giao thức xác thực riêng rõ ràng và đúng purpose. |
+| **Access token** | Client accesses resources per granted scope/audience. | Yes, after passing proper validation. |
+| **Refresh token** | Client requests new access tokens at the AS token endpoint. | No. |
+| **OIDC ID token** | Client receives authentication event details for the user. | Not by default; normally not for Resource Servers. |
+| **Other business JWTs** | Internal tickets, email verification, password resets, etc. | No, unless under a dedicated, explicit protocol matching purpose. |
 
-Nếu issuer dùng `typ: at+jwt` theo JWT Access Token Profile hoặc claim `token_use: access` theo hợp đồng riêng, cấu hình xác minh tương ứng. Không phải mọi Authorization Server dùng cùng tên trường. Điều quan trọng là **API chỉ chấp nhận token đúng mục đích**, không lấy token bất kỳ có chữ ký đúng để tạo `GrantedAuthority`.
+If the issuer uses `typ: at+jwt` per the JWT Access Token Profile or a custom `token_use: access` claim, configure matching validation. Not all Authorization Servers use identical field names. What matters is that **the API accepts only tokens of the intended purpose**, never turning arbitrary validly signed tokens into `GrantedAuthority` instances.
 
-### 4.6. Claim được ký vẫn có thể không đủ thẩm quyền
+### 4.6. Signed Claims Can Still Lack Authority
 
-Đây là một nhầm lẫn tinh vi. Một Authorization Server có thể đưa vào JWT các trường người dùng tự sửa như `display_name`, `nickname`, `department_note` hoặc một số metadata đến từ client. Những trường này **đã nằm trong JWT có chữ ký**, nhưng không nhất thiết là nguồn sự thật cho role/permission.
+This is a subtle mistake. An Authorization Server might embed user-editable fields into a JWT such as `display_name`, `nickname`, `department_note`, or client-supplied metadata. These fields **sit inside a signed JWT**, yet are not authoritative sources of truth for roles/permissions.
 
-Để biến `roles`, `permissions` hoặc `tenant_id` thành authority, cần trả lời:
+Before turning `roles`, `permissions`, or `tenant_id` into authorities, answer:
 
-1. Ai tạo và kiểm soát giá trị claim? Người dùng có tự chỉnh được không?
-2. Issuer có bảo đảm claim thuộc **đúng audience và đúng domain quyền** không?
-3. Claim được cập nhật/tái xác nhận như thế nào nếu quyền người dùng bị thu hồi?
-4. Claim là thông tin hồ sơ hay quyết định được phép thực hiện hành động?
-5. Nếu có nhiều tenant/issuer, giá trị claim được gắn với namespace nào?
+1. Who generates and controls the claim value? Can users edit it themselves?
+2. Does the issuer guarantee the claim applies to **the right audience and permission domain**?
+3. How is the claim updated or revalidated if user permissions are revoked?
+4. Is the claim profile info, or an authoritative decision permitting an action?
+5. With multiple tenants/issuers, which namespace does the claim belong to?
 
-Một claim signed nhưng được sinh từ dữ liệu tự khai vẫn có thể gây **privilege escalation** nếu được coi là vai trò do quản trị viên cấp.
+A signed claim derived from self-asserted input can still cause **privilege escalation** if treated as an admin-granted role.
 
-## 5. Spring Security đặt ranh giới tin cậy ở đâu?
+## 5. Where Does Spring Security Place the Trust Boundary?
 
-Với ứng dụng Servlet dùng Spring Security OAuth 2.0 Resource Server, đường xử lý phổ biến:
+In a Servlet app using Spring Security OAuth 2.0 Resource Server, the standard pipeline is:
 
 ~~~mermaid
 sequenceDiagram
@@ -189,43 +189,43 @@ sequenceDiagram
     participant R as Controller / Service
 
     C->>F: Authorization: Bearer token
-    F->>P: Yêu cầu xác thực
-    P->>D: Decode + verify chữ ký + validate claims
-    alt Token không hợp lệ
+    F->>P: Authentication request
+    P->>D: Decode + verify signature + validate claims
+    alt Invalid token
         D-->>P: JwtException / invalid token
-        P-->>F: Xác thực thất bại
+        P-->>F: Authentication failed
         F-->>C: 401
-    else Token hợp lệ
-        D-->>P: Jwt đã xác minh
+    else Valid token
+        D-->>P: Verified Jwt
         P->>M: convert(jwt)
         M-->>P: JwtAuthenticationToken + GrantedAuthorities
-        P-->>F: Authentication đã xác thực
-        F->>X: Lưu Authentication trong SecurityContext
-        F->>A: Tiếp tục request
-        A->>X: Đọc authorities
-        alt Đủ quyền
-            A->>R: Thực thi, còn kiểm nghiệp vụ
-        else Thiếu quyền
+        P-->>F: Authenticated Authentication
+        F->>X: Store Authentication in SecurityContext
+        F->>A: Continue request
+        A->>X: Read authorities
+        alt Sufficient permissions
+            A->>R: Execute, plus business checks
+        else Insufficient permissions
             A-->>C: 403
         end
     end
 ~~~
 
-Trong kiến trúc mặc định:
+In the default architecture:
 
-- `JwtDecoder` xử lý xác minh signature và validator token theo cấu hình.
-- `JwtAuthenticationProvider` chỉ dùng `JwtAuthenticationConverter` sau khi decoder trả về `Jwt` hợp lệ.
-- `JwtGrantedAuthoritiesConverter` thường ánh xạ `scope` hoặc `scp` của JWT đã xác minh thành authority có tiền tố `SCOPE_`.
-- `JwtAuthenticationToken` được đưa vào `SecurityContext` cho request hiện tại; method security và controller có thể dựa vào authorities đó.
-- Khi request kết thúc, security context được dọn đúng vòng đời; không dùng nó làm biến toàn cục hay cache xác thực cho request sau.
+- `JwtDecoder` performs signature verification and configured token validators.
+- `JwtAuthenticationProvider` invokes `JwtAuthenticationConverter` only after the decoder returns a valid `Jwt`.
+- `JwtGrantedAuthoritiesConverter` typically maps `scope` or `scp` from the verified JWT into `SCOPE_`-prefixed authorities.
+- `JwtAuthenticationToken` is placed in `SecurityContext` for the current request; method security and controllers rely on those authorities.
+- When the request ends, the security context is cleared per lifecycle; never treat it as a global variable or cache authentication across subsequent requests.
 
-**Quy tắc quan trọng:** Converter chỉ ánh xạ quyền; **converter không chịu trách nhiệm làm token trở nên đáng tin**. Để code chạy đúng, phải đảm bảo decoder và validators được cấu hình trước khi dùng kết quả converter.
+**Core rule:** Converters only map permissions; **converters are not responsible for making tokens trustworthy**. Ensure decoders and validators are configured before using converter output.
 
-## 6. Ví dụ cấu hình Resource Server: xác thực trước, ánh xạ sau
+## 6. Resource Server Configuration Example: Validate First, Map Second
 
-Giả sử `orders-api` tin một issuer và chỉ nhận JWT access token có audience `orders-api`.
+Suppose `orders-api` trusts one issuer and accepts only JWT access tokens with audience `orders-api`.
 
-### 6.1. Cấu hình filter chain
+### 6.1. Filter Chain Configuration
 
 ~~~java
 @Configuration
@@ -252,16 +252,16 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-Ví dụ giả định API chỉ xác thực bằng **Bearer token trong header**, không dựa vào cookie/session do browser tự gửi. Vì vậy phần ví dụ tắt CSRF; với ứng dụng dùng cookie hoặc credential được browser tự đính kèm, phải cấu hình chống CSRF phù hợp, không sao chép `csrf.disable()`.
+This example assumes the API authenticates solely via **Bearer tokens in headers**, not browser-attached cookies/sessions. That is why CSRF is disabled in the sample; in apps using cookies or credentials auto-attached by browsers, configure CSRF defenses appropriately rather than copying `csrf.disable()`.
 
-`SessionCreationPolicy.STATELESS` không có nghĩa request không có `SecurityContext`; context vẫn tồn tại trong quá trình xử lý request. Nó cho biết API không dùng HTTP session làm cách nhớ trạng thái xác thực cho những request tiếp theo.
+`SessionCreationPolicy.STATELESS` does not mean requests lack a `SecurityContext`; the context exists throughout request processing. It indicates the API does not use HTTP sessions to remember authentication across subsequent requests.
 
-### 6.2. JWT decoder kết hợp issuer, audience và thời hạn
+### 6.2. JWT Decoder Combining Issuer, Audience, and Expiration
 
 ~~~java
 @Bean
 JwtDecoder jwtDecoder() {
-    // Ba giá trị này phải đến từ cấu hình triển khai được kiểm soát.
+    // These three values must come from controlled deployment config.
     String trustedIssuer = "https://auth.example.test";
     String trustedJwkSetUri = "https://auth.example.test/oauth2/jwks";
     String requiredAudience = "orders-api";
@@ -271,7 +271,7 @@ JwtDecoder jwtDecoder() {
         .jwsAlgorithm(SignatureAlgorithm.RS256)
         .build();
 
-    // Kiểm tra tiêu chuẩn, gồm issuer và điều kiện thời gian token.
+    // Standard checks, including issuer and token timestamp constraints.
     OAuth2TokenValidator<Jwt> defaults =
         JwtValidators.createDefaultWithIssuer(trustedIssuer);
 
@@ -295,13 +295,13 @@ JwtDecoder jwtDecoder() {
 }
 ~~~
 
-Các import được lược bỏ: `JwtDecoder`, `NimbusJwtDecoder`, `SignatureAlgorithm`, `Jwt`, `JwtValidators`, `OAuth2TokenValidator`, `OAuth2TokenValidatorResult`, `DelegatingOAuth2TokenValidator`, `OAuth2Error` và Spring `@Bean`.
+Imports omitted: `JwtDecoder`, `NimbusJwtDecoder`, `SignatureAlgorithm`, `Jwt`, `JwtValidators`, `OAuth2TokenValidator`, `OAuth2TokenValidatorResult`, `DelegatingOAuth2TokenValidator`, `OAuth2Error`, and Spring `@Bean`.
 
-Trong triển khai thật, thay chuỗi ví dụ bằng cấu hình tin cậy tại môi trường; dùng JWKS URI thuộc issuer đã được xác minh, thuật toán đúng hợp đồng và cơ chế key rotation phù hợp. Nếu issuer cho phép nhiều thuật toán, chỉ thêm từng thuật toán **đã thỏa thuận và đánh giá** vào allowlist. Không đọc JWKS URI tùy ý từ `jku` trong JWT hoặc từ request của client.
+In production, replace example strings with trusted environment configuration; use the JWKS URI belonging to the verified issuer, contract-aligned algorithms, and proper key rotation. If the issuer allows multiple algorithms, allowlist only **agreed and evaluated** algorithms. Never read an arbitrary JWKS URI from `jku` inside a JWT or from client requests.
 
-`JwtValidators.createDefaultWithIssuer` kết hợp các kiểm tra tiêu chuẩn và issuer. Validator audience được **kết hợp** với các điều kiện đó; không vô ý thay thế toàn bộ validator mặc định chỉ bằng phép kiểm audience. Ví dụ này cũng từ chối khi không có audience phù hợp. Nếu hợp đồng hệ thống **bắt buộc phải có** `exp`, `nbf`, token type, `token_use`, `client_id`/`azp`, `jti` hoặc kiểm thu hồi, hãy bổ sung validator rõ ràng cho các điều kiện bắt buộc đó trước khi xem token đủ tin cậy; không mặc nhiên suy ra mọi claim đều đã được yêu cầu có mặt chỉ từ validator mặc định.
+`JwtValidators.createDefaultWithIssuer` combines standard checks and issuer validation. The audience validator is **composed** with those checks; do not accidentally overwrite the entire default validator with only an audience check. This example also rejects tokens lacking a matching audience. If system contract **mandates** `exp`, `nbf`, token type, `token_use`, `client_id`/`azp`, `jti`, or revocation checks, add explicit validators for those mandatory conditions before treating tokens as trusted; never assume default validators mandate every claim's presence.
 
-### 6.3. Chỉ dùng authorities đã được tạo qua pipeline xác thực
+### 6.3. Use Only Authorities Created by the Authentication Pipeline
 
 ~~~java
 @RestController
@@ -312,7 +312,7 @@ public class OrderController {
     public List<OrderSummary> listOrders(
             JwtAuthenticationToken authentication) {
 
-        // authentication do Spring Security tạo trong request đã xác thực.
+        // authentication was created by Spring Security in an authenticated request.
         String subject = authentication.getToken().getSubject();
 
         boolean canRead = authentication.getAuthorities().stream()
@@ -323,28 +323,28 @@ public class OrderController {
             throw new AccessDeniedException("Insufficient scope");
         }
 
-        // Chỉ trả các đơn hàng mà subject này được phép nhìn thấy.
+        // Return only orders this subject is permitted to see.
         return orderService.findVisibleOrders(subject);
     }
 }
 ~~~
 
-Đoạn mã minh họa; `orderService` và `OrderSummary` là thành phần nghiệp vụ do ứng dụng định nghĩa, cần inject tương ứng. Với API thật, quyền thường nên kiểm ở filter chain, method security và policy service theo kiến trúc, tránh lặp logic; phần kiểm trong controller giúp thấy rõ dữ liệu phải lấy từ `JwtAuthenticationToken`, **không lấy từ header tự khai**.
+Illustrative code; `orderService` and `OrderSummary` are app-defined business components to inject accordingly. In real APIs, permissions are usually checked at filter chain, method security, and policy services per architecture to avoid duplication; checking inside the controller illustrates that data must come from `JwtAuthenticationToken`, **not from self-asserted headers**.
 
-Nếu Resource Server hỗ trợ nhiều issuer, đừng coi mỗi `sub` là duy nhất trên toàn hệ thống; mô hình subject thường cần namespace theo `(issuer, subject)`. Quan trọng hơn, `findVisibleOrders` cần thực thi kiểm ownership/tenant ở tầng dữ liệu theo actor đã chuẩn hóa.
+If the Resource Server supports multiple issuers, never treat `sub` alone as globally unique; subject models generally require namespacing by `(issuer, subject)`. More importantly, `findVisibleOrders` must enforce ownership/tenant checks at the data layer for the normalized actor.
 
-## 7. Custom role converter: có chữ ký vẫn cần đúng semantics
+## 7. Custom Role Converter: Valid Signatures Still Require Correct Semantics
 
-Spring Security JWT Resource Server thông thường chuyển `scope`/`scp` thành `SCOPE_...`. Claim `roles` hoặc `permissions` không tự trở thành `ROLE_...` hay `PERM_...`. Nếu muốn ánh xạ role tùy chỉnh, phải biết **nguồn cấp role và quyền quản trị của claim**.
+Spring Security JWT Resource Server typically converts `scope`/`scp` into `SCOPE_...`. Claims like `roles` or `permissions` do not automatically become `ROLE_...` or `PERM_...`. To map custom roles, you must know **the role issuance source and claim governance**.
 
-Giả sử hợp đồng với Authorization Server quy định:
+Suppose the contract with the Authorization Server specifies:
 
-- Issuer đáng tin phát JWT cho `orders-api`, không cho user/client tự sửa claim `app_roles`.
-- `app_roles` là những role **của chính orders-api** và chỉ có `SUPPORT` hoặc `OPS`.
-- Các giá trị nằm ngoài allowlist sẽ không được cấp authority quản trị.
-- Nếu role bị thu hồi, có cơ chế TTL/revocation phù hợp mức bảo đảm.
+- The trusted issuer emits JWTs for `orders-api` and does not let users/clients edit `app_roles`.
+- `app_roles` are roles **specific to orders-api** and may only be `SUPPORT` or `OPS`.
+- Values outside the allowlist must never receive administrative authorities.
+- If a role is revoked, TTL/revocation mechanisms match the required assurance level.
 
-Có thể định nghĩa converter:
+You can define a converter:
 
 ~~~java
 @Bean
@@ -377,7 +377,7 @@ JwtAuthenticationConverter jwtAuthenticationConverter() {
 }
 ~~~
 
-Và trong cấu hình JWT thay dòng mặc định bằng:
+And in the JWT configuration replace the default line with:
 
 ~~~java
 .oauth2ResourceServer(oauth -> oauth
@@ -385,23 +385,23 @@ Và trong cấu hình JWT thay dòng mặc định bằng:
         .jwtAuthenticationConverter(jwtAuthenticationConverter())))
 ~~~
 
-Các import liên quan là `JwtAuthenticationConverter`, `JwtGrantedAuthoritiesConverter`, `GrantedAuthority`, `SimpleGrantedAuthority`, `Set`, `HashSet` và `Collection`. Đây là mẫu ánh xạ **sau khi decoder xác thực JWT**; nó không phải bộ kiểm chữ ký.
+Relevant imports are `JwtAuthenticationConverter`, `JwtGrantedAuthoritiesConverter`, `GrantedAuthority`, `SimpleGrantedAuthority`, `Set`, `HashSet`, and `Collection`. This pattern maps **after the decoder validates the JWT**; it is not a signature verifier.
 
-**Điều kiện tiên quyết:** claim `app_roles` phải thực sự thuộc quyền kiểm soát của issuer và được định nghĩa cho audience này. Nếu user có thể sửa một trường profile tên `app_roles` rồi Authorization Server ký lại vào JWT, converter trên vẫn tạo `ROLE_SUPPORT`/`ROLE_OPS` từ dữ liệu tự khai. Khi đó phải sửa **nguồn cấp claim**, policy quản lý role hoặc lấy quyền từ hệ thống đáng tin khác, chứ không chỉ thêm allowlist.
+**Prerequisite:** the `app_roles` claim must genuinely be governed by the issuer and defined for this audience. If users can edit a profile field named `app_roles` and the Authorization Server signs it into the JWT, the converter above still creates `ROLE_SUPPORT`/`ROLE_OPS` from self-asserted data. In that case, fix the **claim issuance source**, role management policy, or fetch permissions from another trusted system rather than merely adding an allowlist.
 
-Trong hệ thống có nhiều issuer, nên phân tách converter và policy theo issuer/tenant hoặc tạo actor đã chuẩn hóa; không áp dụng một claim role của issuer A cho issuer B nếu chưa có trust mapping rõ ràng.
+In multi-issuer setups, separate converters and policies per issuer/tenant or build a normalized actor; never apply a role claim from issuer A to issuer B without an explicit trust mapping.
 
-### Vấn đề chữ hoa và role namespace
+### Casing and Role Namespace Concerns
 
-`hasRole("SUPPORT")` theo quy ước thông thường kiểm `ROLE_SUPPORT`. Trong khi đó `hasAuthority("SCOPE_orders:read")` kiểm chính xác scope authority. Không tự động coi `SCOPE_admin` tương đương `ROLE_ADMIN`. Hai nguồn quyền này có semantics khác nhau.
+`hasRole("SUPPORT")` checks `ROLE_SUPPORT` under standard conventions. Meanwhile `hasAuthority("SCOPE_orders:read")` checks the exact scope authority. Never automatically treat `SCOPE_admin` as `ROLE_ADMIN`. Both permission sources have different semantics.
 
-Nếu có role `ADMIN` trong ứng dụng tài chính, role đó không tự dùng được trong ứng dụng đơn hàng. Token cần đúng audience và phép ánh xạ chỉ những role được chấp nhận trong Resource Server này.
+Holding an `ADMIN` role in a finance app does not make it usable in an orders app. Tokens must match the audience and map only roles recognized inside this Resource Server.
 
-## 8. Opaque access token: tránh nhầm kết quả introspection
+## 8. Opaque Access Tokens: Do Not Misread Introspection Results
 
-Với opaque token, Resource Server không giải mã JWT claims. Thay vào đó, nó gửi token tới **introspection endpoint đáng tin** của Authorization Server và nhận metadata theo RFC 7662 hoặc hợp đồng hệ thống.
+With opaque tokens, the Resource Server does not decode JWT claims. Instead, it sends the token to the Authorization Server's **trusted introspection endpoint** and receives metadata per RFC 7662 or system contract.
 
-Ví dụ phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -415,21 +415,21 @@ Ví dụ phản hồi minh họa:
 }
 ~~~
 
-Trong Spring Security, `OpaqueTokenIntrospector` và provider tương ứng xác thực token/metadata để tạo `BearerTokenAuthentication`, và các scope thường được chuyển thành `SCOPE_...`. Tuy nhiên, không coi `active=true` là bằng chứng đủ cho tất cả ứng dụng:
+In Spring Security, `OpaqueTokenIntrospector` and its provider validate token/metadata to create `BearerTokenAuthentication`, and scopes are typically converted to `SCOPE_...`. However, do not treat `active=true` as sufficient proof for every application:
 
-- Chỉ gọi introspection endpoint **đã cấu hình từ nguồn tin cậy** qua TLS, dùng client authentication phù hợp.
-- Xác định response đã được Authorization Server đáng tin cung cấp, không nhận “introspection” JSON do client tự gửi.
-- Kiểm token có đúng API, client/purpose/issuer và audience theo hợp đồng. Response introspection không phải lúc nào cũng chứa mọi claim, nên phải định nghĩa policy rõ ràng; khi thiếu điều kiện bắt buộc, nên từ chối.
-- Tính toán cache introspection so với mức yêu cầu phát hiện token bị thu hồi. Cache quá lâu làm token đã revoke có thể vẫn được chấp nhận đến khi cache hết hạn.
-- Không chuyển arbitrary metadata thành role quản trị nếu nguồn đó không có quyền quyết định permission.
+- Call only the **configured trusted introspection endpoint** over TLS with proper client authentication.
+- Ensure responses come from the trusted Authorization Server, never accepting client-supplied "introspection" JSON.
+- Verify the token matches the right API, client/purpose/issuer, and audience per contract. Introspection responses do not always include every claim, so define clear policies; reject when mandatory conditions are missing.
+- Size introspection caches against revocation-detection requirements. Caching too long lets revoked tokens keep working until cache expiry.
+- Never map arbitrary metadata into admin roles if that source lacks permission-governance authority.
 
-JWT và opaque token là **cách biểu diễn access token**. Dù loại nào, Resource Server chỉ dùng thông tin đã được xác thực và có ngữ nghĩa thích hợp để tạo authorities.
+JWT and opaque tokens are **access token representations**. Regardless of format, the Resource Server uses only verified data with proper semantics to create authorities.
 
-## 9. Nguồn claim giả và việc truyền danh tính qua gateway
+## 9. Spoofed Claim Sources and Identity Propagation via Gateways
 
-Một API gateway có thể xác thực token, rồi chuyển thông tin user/role xuống backend bằng header. Đây là mẫu kiến trúc hợp lệ **chỉ khi backend tin được gateway và bảo vệ đường truyền**.
+An API gateway can validate tokens and forward user/role details to backends via headers. This architecture is valid **only when the backend can trust the gateway and the channel is protected**.
 
-Ví dụ request trực tiếp từ internet:
+Example direct request from the Internet:
 
 ~~~http
 GET /api/orders/42 HTTP/1.1
@@ -439,50 +439,50 @@ X-User-Roles: ADMIN
 X-Authenticated-Scope: orders:write
 ~~~
 
-Những header này chỉ là dữ liệu HTTP mà client có thể tự gửi. **Backend không được biến `X-User-Roles: ADMIN` thành `ROLE_ADMIN` trừ khi gateway/proxy đã xác thực và có ranh giới truyền dữ liệu đáng tin.**
+These headers are merely HTTP data any client can send. **The backend must never turn `X-User-Roles: ADMIN` into `ROLE_ADMIN` unless the gateway/proxy authenticated it over a trusted transmission boundary.**
 
-Yêu cầu khi hệ thống chọn mô hình gateway làm nơi xác thực:
+Requirements when choosing a gateway-authentication model:
 
-1. Không cho client bên ngoài truy cập trực tiếp backend với giao diện tin header nội bộ.
-2. Gateway xóa mọi header danh tính/quyền đầu vào từ internet, rồi tự tạo lại thông tin sau khi xác thực token.
-3. Bảo vệ đường truyền gateway → backend (ví dụ mTLS, policy mạng, danh tính workload) và kiểm tra chỉ gateway được phép gửi thông tin tin cậy.
-4. Ràng buộc user, tenant, issuer và scope với request thực tế; không nhận một header “authenticated” do caller khai.
-5. Quy định chính xác backend được ủy quyền tin gì ở gateway và vẫn phải kiểm business policy/ownership.
-6. Nếu có yêu cầu thu hồi hoặc revocation, định nghĩa nơi kiểm và độ trễ tối đa của cache.
+1. Block external clients from reaching the backend directly on interfaces that trust internal headers.
+2. Have the gateway strip all incoming identity/permission headers from the Internet, then populate fresh headers after verifying the token.
+3. Protect the gateway → backend channel (e.g., mTLS, network policy, workload identity) and verify only the gateway can send trusted info.
+4. Bind user, tenant, issuer, and scope to the actual request; never accept a caller-asserted "authenticated" header.
+5. Specify exactly what the backend delegates to the gateway while still enforcing business policies/ownership.
+6. If revocation is required, define where checks happen and maximum cache lag.
 
-Phương án khác là **backend tự xác thực Bearer token** bằng Spring Security Resource Server, giảm phụ thuộc vào header danh tính tự chế. Dù chọn phương án nào, tránh cấu hình đồng thời hai nguồn quyền với mức tin cậy không rõ ràng.
+An alternative is **having the backend verify Bearer tokens directly** with Spring Security Resource Server, reducing reliance on custom identity headers. Whichever approach is chosen, avoid mixing two permission sources with unclear trust levels.
 
-### Khi Authorization Server nhận dữ liệu từ client
+### When the Authorization Server Accepts Client Data
 
-Một issuer có thể ký JWT chứa metadata do người dùng hoặc client khai từ trước. Chữ ký bảo vệ **tính toàn vẹn của JWT**, nhưng chưa chứng minh metadata đó được quản trị viên xác nhận. Ví dụ:
+An issuer may sign a JWT containing metadata previously supplied by a user or client. The signature protects **the JWT's integrity**, not whether that metadata was vetted by an administrator. For example:
 
-- Claim `preferred_username` tự do không nên dùng như khóa role.
-- Claim `tenant_id` không mặc nhiên đủ để cho phép đọc mọi bản ghi trong tenant đó.
-- Claim `groups` đồng bộ từ nguồn chưa xác thực không tự trở thành `ROLE_ADMIN`.
-- Claim `scope` đã cấp cũng cần kiểm được phát hành cho **đúng client, đúng audience và chính sách consent/policy**.
+- A free-form `preferred_username` claim should not act as a role key.
+- A `tenant_id` claim alone is not sufficient to allow reading every record in that tenant.
+- A `groups` claim synced from an unverified source does not automatically become `ROLE_ADMIN`.
+- A granted `scope` claim must also be checked for issuance to **the right client, right audience, and consent/policy**.
 
-Cần định nghĩa **nguồn sự thật của quyền**: Authorization Server, dịch vụ quản lý quyền có kiểm soát, hoặc policy engine; kiểm tra cách dữ liệu đi vào claim trước khi cho phép converter dùng nó.
+Define the **source of truth for permissions**: the Authorization Server, a governed entitlement service, or a policy engine; trace how data enters claims before allowing a converter to consume it.
 
-## 10. Các tình huống tấn công và bài học
+## 10. Attack Scenarios and Lessons
 
-| Tình huống | Điểm yếu | Biện pháp |
+| Scenario | Weakness | Mitigation |
 |---|---|---|
-| Tự sửa JWT payload từ `scope=read` thành `scope=admin` | Backend chỉ parse token. | Bắt buộc verify chữ ký và validator trước khi tạo authentication. |
-| Gửi JWT có `alg=none` hoặc thuật toán không mong muốn | Thư viện/cấu hình tin header thuật toán thiếu kiểm soát. | Allowlist thuật toán và khóa từ issuer tin cậy. |
-| Đưa `jku` trỏ tới JWKS của attacker | Backend lấy khóa từ URL do token đề xuất. | Chỉ dùng JWKS từ issuer/allowlist đã cấu hình. |
-| Token đúng chữ ký nhưng `aud` là API khác | Thiếu kiểm audience. | Kiểm `aud` tại decoder/introspector trước khi phân quyền. |
-| Dùng ID token thay access token | Nhầm loại/mục đích token. | Kiểm token type/purpose/audience theo hợp đồng issuer. |
-| Claim `roles=ADMIN` có chữ ký nhưng bắt nguồn từ user profile tự chỉnh | Tin sai semantics nguồn dữ liệu. | Role phải từ nguồn quản trị quyền đáng tin, mapping có policy. |
-| Gateway chuyển `X-User-Roles` do client tự gửi | Header spoofing. | Xóa/ghi đè header, xác thực gateway, khóa đường backend. |
-| Token issuer B trùng `sub` với issuer A | Identity namespace mix-up. | Ánh xạ issuer + subject, trust policy theo issuer. |
-| Token `SCOPE_orders:read` truy cập đơn hàng tenant khác | Thiếu kiểm business ownership. | Authorization trên đối tượng, tenant và dữ liệu thực. |
-| JWT bị revoke vẫn có `exp` trong tương lai | Chỉ validate offline. | Thiết kế revocation/TTL, session version hoặc introspection. |
-| Cùng Bearer token bị sao chép và phát lại | Không ràng buộc token với sender, lưu trữ lỏng lẻo. | Bảo vệ credential, TTL ngắn, sender-constrained token khi phù hợp. |
-| Test giả lập authorities được coi là test signature | Test bỏ qua decoder. | Tách unit authorization tests và integration token-verification tests. |
+| Tampering JWT payload from `scope=read` to `scope=admin` | Backend only parses token. | Mandate signature and validator checks before creating authentication. |
+| Sending JWT with `alg=none` or unexpected algorithm | Library/config blindly trusts algorithm header. | Allowlist algorithms and keys from trusted issuers. |
+| Pointing `jku` to attacker's JWKS | Backend fetches keys from token-suggested URL. | Use JWKS solely from configured trusted issuers/allowlist. |
+| Validly signed token with `aud` for another API | Missing audience check. | Enforce `aud` in decoder/introspector before authorization. |
+| Using ID token instead of access token | Token type/purpose confusion. | Enforce token type/purpose/audience per issuer contract. |
+| Signed `roles=ADMIN` claim originating from user-editable profile | Trusting wrong claim provenance semantics. | Derive roles from governed permission sources with policy-driven mapping. |
+| Gateway forwards client-supplied `X-User-Roles` | Header spoofing. | Strip/overwrite headers, authenticate gateway, isolate backend path. |
+| Issuer B token shares `sub` with Issuer A | Identity namespace mix-up. | Map issuer + subject; enforce per-issuer trust policies. |
+| `SCOPE_orders:read` token accesses another tenant's order | Missing business ownership check. | Enforce object, tenant, and live-data authorization. |
+| Revoked JWT still has future `exp` | Offline-only validation. | Design revocation/TTL, session versions, or introspection. |
+| Same Bearer token copied and replayed | No sender binding, loose storage. | Protect credentials, short TTLs, sender-constrained tokens where appropriate. |
+| Mocked-authority tests treated as signature tests | Tests bypass decoder. | Separate unit authorization tests from integration token-verification tests. |
 
-## 11. Kiểm thử ranh giới tin cậy đúng cách
+## 11. Testing Trust Boundaries Properly
 
-### 11.1. Test converter chỉ kiểm **mapping**, không kiểm chữ ký
+### 11.1. Converter Tests Verify **Mapping**, Not Signatures
 
 ~~~java
 Jwt jwt = Jwt.withTokenValue("fixture-only")
@@ -500,9 +500,9 @@ assertTrue(authorities.contains(
     new SimpleGrantedAuthority("SCOPE_orders:read")));
 ~~~
 
-Đối tượng `Jwt` dựng thủ công **chưa qua verify**. Việc converter trả ra `SCOPE_orders:read` ở unit test không nói rằng một token mạng có `scope=orders:read` đã được xác thực. Kết quả chỉ chứng minh chức năng chuyển đổi chuỗi scope thành authority.
+A manually constructed `Jwt` object **has not passed verification**. Getting `SCOPE_orders:read` from a converter unit test does not prove a network token with `scope=orders:read` was authenticated. It proves only the string-to-authority conversion logic.
 
-### 11.2. Test `jwt()` trong MockMvc cũng không chứng minh decoder
+### 11.2. MockMvc `jwt()` Tests Do Not Prove the Decoder Either
 
 ~~~java
 mockMvc.perform(get("/api/orders/42")
@@ -516,54 +516,54 @@ mockMvc.perform(get("/api/orders/42")
     .andExpect(status().isForbidden());
 ~~~
 
-Đây là ví dụ cho endpoint được fixture trả thành công khi đúng quyền và đúng ownership; cần dựng repository/service stub phù hợp. `jwt()` từ Spring Security Test đưa authentication giả lập vào test, **bỏ qua đường xác minh chữ ký/issuer/audience**. Nó phù hợp kiểm authorization rule, chưa đủ để chứng minh token validation an toàn.
+This example relies on fixtures returning success when permissions and ownership match; build appropriate repository/service stubs. `jwt()` from Spring Security Test injects mock authentication into the test, **bypassing signature/issuer/audience verification**. It is suitable for testing authorization rules, not sufficient to prove safe token validation.
 
-### 11.3. Integration test với decoder thật
+### 11.3. Integration Tests with a Real Decoder
 
-Bộ test cần một issuer/JWKS test được kiểm soát, token ký thực bằng khóa test và request đi qua filter chain. Thử:
+Tests need a controlled test issuer/JWKS, genuinely test-signed tokens, and requests flowing through the filter chain. Test:
 
-| Test case | Kết quả mong đợi |
-|---|---|
-| JWT đúng chữ ký, issuer, thời hạn, audience và scope | Authentication hợp lệ; scope được map đúng; API kiểm ownership. |
-| Chỉ Base64URL-decode được nhưng signature sai | 401; không tạo authentication được dùng để cấp quyền. |
-| Header `alg` sai hoặc không được cho phép | 401. |
-| Header `jku` chỉ tới endpoint do attacker kiểm soát | Backend không lấy khóa tùy ý; token bị từ chối nếu không khớp khóa tin cậy. |
-| JWT từ issuer khác với cùng `sub` | 401 nếu issuer chưa được tin cậy; nếu multi-issuer thì policy phân vùng đúng. |
-| JWT đúng chữ ký nhưng `aud=catalog-api` | 401 ở orders-api. |
-| JWT hết hạn hoặc `nbf` chưa tới | 401 theo clock skew cấu hình. |
-| ID token hoặc refresh token được gửi tới Resource Server | Từ chối theo token purpose/type policy. |
-| JWT hợp lệ thiếu `SCOPE_orders:read` | 403 với endpoint cần scope này. |
-| JWT có scope nhưng đơn hàng của user khác | 403 hoặc 404 theo chính sách. |
-| JWT hợp lệ có claim `app_roles` từ nguồn không đáng tin | Không tạo authority quản trị; kiểm dữ liệu từ nguồn cấp claim. |
-| Access token đã thu hồi | Kết quả đúng mức bảo đảm revocation (ngay hoặc giới hạn bằng TTL). |
-| Opaque token bị introspection trả `active=false` | Không được cấp authentication. |
-| Header `X-User-Roles: ADMIN` gửi trực tiếp từ client | Bị bỏ qua/từ chối theo trust boundary, không tạo role. |
+| Test Case | Expected Outcome |
+| --- | --- |
+| JWT with valid signature, issuer, lifetime, audience, and scope | Valid authentication; scopes mapped properly; API checks ownership. |
+| Base64URL-decodable yet invalid signature | 401; no authentication created for granting permissions. |
+| Wrong or disallowed `alg` header | 401. |
+| `jku` header pointing to attacker-controlled endpoint | Backend does not fetch arbitrary keys; rejects token failing trusted keys. |
+| JWT from another issuer with same `sub` | 401 if issuer untrusted; if multi-issuer, policies stay partitioned. |
+| Valid signature yet `aud=catalog-api` | 401 at `orders-api`. |
+| Expired JWT or before `nbf` | 401 per configured clock skew. |
+| ID token or refresh token sent to Resource Server | Rejected per token purpose/type policy. |
+| Valid JWT lacking `SCOPE_orders:read` | 403 on endpoint requiring that scope. |
+| JWT has scope yet order belongs to another user | 403 or 404 per policy. |
+| Valid JWT carrying `app_roles` from untrusted source | Does not create admin authority; test claim provenance checks. |
+| Revoked access token | Outcome matches revocation guarantees (immediate or TTL-bounded). |
+| Opaque token introspection returns `active=false` | No authentication granted. |
+| `X-User-Roles: ADMIN` sent directly by client | Ignored/rejected per trust boundary; creates no role. |
 
-Nếu logic cấp role từ claim phụ thuộc dịch vụ quyền khác, cần test cả nguồn dữ liệu và thời điểm đồng bộ quyền. Không giả lập role đã có rồi kết luận rằng **đường cấp quyền** đúng.
+If claim-based role granting depends on another entitlement service, test both the data source and synchronization timing. Never mock a role as already present and conclude the **granting path** is secure.
 
-## 12. Quy tắc fail closed và xử lý lỗi
+## 12. Fail-Closed Rules and Error Handling
 
-Một hệ thống an toàn cần xác định hành vi nếu thiếu điều kiện bắt buộc:
+A secure system must define behavior when mandatory conditions are missing:
 
-- Không có khóa xác minh phù hợp hoặc JWKS endpoint không truy cập được theo cơ chế cần thiết: **không tự chuyển sang chấp nhận payload unsigned**.
-- Không có `aud` trong JWT khi chính sách bắt buộc audience: **từ chối token**; đừng mặc nhiên chấp nhận vì `scope` có mặt.
-- Claim `roles` sai kiểu, không nằm trong allowlist hoặc đến từ issuer không được phép: **không cấp role**; có thể từ chối toàn token nếu contract yêu cầu.
-- Introspection gặp lỗi mạng: không tự coi token là `active=true`.
-- Token hết hạn hoặc bị revoke: không giữ `SecurityContext` cũ để bỏ qua xác thực request mới.
-- Converter không lấy được scope: nên trả tập authority rỗng theo contract hoặc từ chối token nếu scope bắt buộc; không tự thêm quyền mặc định rộng.
-- Kiểm phân quyền gặp lỗi policy store: từ chối thao tác nhạy cảm theo chính sách, không mặc định “allow”.
+- No matching verification key or JWKS endpoint unreachable as required: **never fall back to accepting unsigned payloads**.
+- Missing `aud` in JWT when policy mandates audience: **reject the token**; never accept implicitly because `scope` is present.
+- Mistyped `roles` claim, out-of-allowlist value, or disallowed issuer: **grant no roles**; reject the entire token if contract requires.
+- Introspection network error: never assume `active=true`.
+- Expired or revoked token: never retain an old `SecurityContext` to skip authenticating new requests.
+- Converter finds no scopes: return empty authorities per contract or reject if scopes are required; never add broad default permissions.
+- Authorization check hits policy-store error: deny sensitive operations per policy rather than defaulting to "allow".
 
-### Lỗi phản hồi và dữ liệu log
+### Error Responses and Log Data
 
-Khi token sai, API thường trả **401** và có thể có `WWW-Authenticate: Bearer` phù hợp. Khi token đã xác thực nhưng thiếu scope/permission, trả **403** theo policy. Không công bố token gốc, key, bearer credential hoặc dữ liệu nhạy cảm trong exception/log. Có thể ghi correlation ID, loại lỗi, issuer/subject đã chuẩn hóa với nguyên tắc bảo vệ dữ liệu để hỗ trợ điều tra.
+When a token is invalid, APIs typically return **401** and may include an appropriate `WWW-Authenticate: Bearer`. When authenticated yet lacking scope/permission, return **403** per policy. Never disclose raw tokens, keys, bearer credentials, or sensitive data in exceptions/logs. Log correlation IDs, error categories, and normalized issuer/subject following data-protection rules to aid investigation.
 
-**Từ chối phải có tính nhất quán:** nếu SecurityContext không có authentication hợp lệ, tầng controller/service không được có đường “fallback” lấy user ID trực tiếp từ request rồi tiếp tục thao tác.
+**Denials must be consistent:** if `SecurityContext` holds no valid authentication, controllers/services must have no "fallback" reading a user ID directly from the request and continuing.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-### Tình huống A: JWT hợp lệ về signature nhưng sai audience
+### Scenario A: JWT with Valid Signature Yet Wrong Audience
 
-Token của client có:
+A client's token contains:
 
 ~~~json
 {
@@ -575,60 +575,60 @@ Token của client có:
 }
 ~~~
 
-`orders-api` tin cùng issuer và JWKS nhưng quên audience validation. Resource Server tạo `SCOPE_orders:read` và trả dữ liệu đơn hàng.
+`orders-api` trusts the same issuer and JWKS yet forgot audience validation. The Resource Server creates `SCOPE_orders:read` and returns order data.
 
-**Câu hỏi:** Vì sao đây là lỗi dù chữ ký đúng? Nên sửa ở decoder hay thêm `hasAuthority`? Token sai audience nên trả 401 hay 403?
+**Question:** Why is this a bug despite a valid signature? Should it be fixed in the decoder or by adding `hasAuthority`? Should wrong-audience tokens return 401 or 403?
 
-**Hướng giải:** Token được cấp cho `catalog-api`, nên `orders-api` phải từ chối ở bước **xác thực** bằng kiểm `aud` (thường 401). `hasAuthority` chỉ kiểm scope sau xác thực, không cứu được token dùng sai đối tượng nhận.
+**Solution:** The token was issued for `catalog-api`, so `orders-api` must reject it at **authentication** via `aud` validation (typically 401). `hasAuthority` only checks scopes post-authentication and cannot fix a token used against the wrong target.
 
-### Tình huống B: role được ký nhưng người dùng tự sửa được
+### Scenario B: Signed Role Editable by the User
 
-Authorization Server đồng bộ claim `roles` từ trang profile cho phép người dùng tự nhập giá trị. JWT được ký chuẩn và có audience đúng. API ánh xạ `roles=["ADMIN"]` thành `ROLE_ADMIN`.
+The Authorization Server syncs a `roles` claim from a profile page where users can type arbitrary values. The JWT is properly signed with the right audience. The API maps `roles=["ADMIN"]` to `ROLE_ADMIN`.
 
-**Câu hỏi:** Chữ ký có đủ để tin role này không? Khắc phục ở đâu?
+**Question:** Is the signature enough to trust this role? Where must the fix happen?
 
-**Hướng giải:** Không. Signature chứng minh **issuer đã ký**, nhưng không bảo đảm claim là kết quả quyết định quyền. Phải đổi pipeline cấp claim để lấy role từ nguồn quản trị đáng tin, kiểm soát quyền sửa và mapping tương ứng tại Resource Server.
+**Solution:** No. A signature proves **the issuer signed it**, not that the claim reflects an authorization decision. Fix the claim-issuance pipeline to source roles from a trusted governance store, restrict edit permissions, and enforce matching mapping at the Resource Server.
 
-### Tình huống C: gateway tin header từ internet
+### Scenario C: Gateway Trusts Headers from the Internet
 
-Một request gửi `X-Authenticated-User: ceo` và `X-Authenticated-Roles: ADMIN` trực tiếp tới backend. Ứng dụng tự đặt `Authentication` với `ROLE_ADMIN` mà không xác thực token.
+A request sends `X-Authenticated-User: ceo` and `X-Authenticated-Roles: ADMIN` directly to the backend. The app constructs an `Authentication` with `ROLE_ADMIN` without validating a token.
 
-**Câu hỏi:** Điều kiện nào cần thỏa nếu backend muốn tin dữ liệu danh tính từ gateway? Khi điều kiện không có, phải làm gì?
+**Question:** What conditions must hold if the backend wants to trust identity data from a gateway? When those conditions are absent, what must be done?
 
-**Hướng giải:** Gateway phải xác thực credential, loại header do client gửi, tự tạo header đáng tin và có kênh mạng/identity giữa gateway với backend; backend không được truy cập trực tiếp hoặc phải xác thực nguồn tin. Nếu thiếu ranh giới này, bỏ qua header và tự kiểm token ở Resource Server.
+**Solution:** The gateway must validate credentials, strip client-supplied headers, emit trusted headers itself, and use a protected network/identity channel to the backend; the backend must block direct access or authenticate the source. Without this boundary, ignore headers and validate tokens directly at the Resource Server.
 
-### Tình huống D: token bị đánh cắp sau khi đã xác minh
+### Scenario D: Token Stolen After Being Verified
 
-Access token JWT còn hạn đã bị sao chép. Token vẫn có signature, audience và scope hợp lệ, nhưng chủ sở hữu đã logout.
+An unexpired JWT access token is copied. The token still has a valid signature, audience, and scope, yet the owner has logged out.
 
-**Câu hỏi:** Kiểm chữ ký và `SCOPE_` có tự vô hiệu token cũ không? Có những lựa chọn giảm rủi ro nào?
+**Question:** Do signature checks and `SCOPE_` automatically invalidate the old token? What options reduce the risk?
 
-**Hướng giải:** Không. Phải có chính sách giới hạn TTL, lưu trữ/bảo vệ token, xác thực theo sender nếu phù hợp và cơ chế kiểm thu hồi/denylist/session version/introspection khi cần vô hiệu sớm.
+**Solution:** No. Enforce short TTLs, secure token storage/handling, sender binding where appropriate, and revocation/denylist/session-version/introspection checks when early invalidation is needed.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Access token được lấy từ vị trí Bearer hợp lệ, không lấy identity/role từ header tùy ý.
-- [ ] JWT được xác minh chữ ký bằng khóa/thuật toán thuộc allowlist và issuer tin cậy.
-- [ ] Validator kiểm `iss`, thời hạn, `aud`, token type/purpose và điều kiện riêng bắt buộc.
-- [ ] Opaque token được introspect tại Authorization Server tin cậy; `active` và audience/semantic được xử lý theo contract.
-- [ ] `GrantedAuthority` chỉ được tạo từ claims/attributes sau xác thực và có **ngữ nghĩa cấp quyền hợp lệ**.
-- [ ] Scope `SCOPE_...`, role `ROLE_...` và permission của ứng dụng có namespace và nguồn cấp rõ ràng.
-- [ ] User profile hoặc dữ liệu client tự khai không thể làm role quản trị chỉ nhờ được đóng gói vào JWT.
-- [ ] SecurityContext được đặt và dọn qua Spring Security; không tự tạo authenticated token từ claims unverified.
-- [ ] Rule endpoint/method security kiểm scope/role; service kiểm quyền với **đối tượng và tenant cụ thể**.
-- [ ] Cơ chế TTL, revocation và chống token replay phù hợp với yêu cầu an toàn.
-- [ ] Unit test converter, integration test decoder/filter chain, test audience, issuer, token type và ownership đều có.
-- [ ] Đường truyền gateway và các header danh tính nội bộ có trust boundary kiểm chứng được.
+- [ ] Access tokens are extracted from valid Bearer locations, never taking identity/roles from arbitrary headers.
+- [ ] JWTs undergo signature verification using allowlisted algorithms/keys and trusted issuers.
+- [ ] Validators check `iss`, lifetime, `aud`, token type/purpose, and mandatory custom conditions.
+- [ ] Opaque tokens are introspected at a trusted Authorization Server; `active`, audience, and semantics follow contract.
+- [ ] `GrantedAuthority` is created solely from post-verification claims/attributes with **valid authorization semantics**.
+- [ ] Scopes `SCOPE_...`, roles `ROLE_...`, and application permissions have clear namespaces and issuance sources.
+- [ ] User profiles or client-supplied inputs cannot become admin roles merely by being packaged into a JWT.
+- [ ] `SecurityContext` is populated and cleared by Spring Security; never build authenticated tokens from unverified claims.
+- [ ] Endpoint/method security rules check scope/role; services verify permissions on **specific objects and tenants**.
+- [ ] TTL, revocation, and token-replay defenses match security requirements.
+- [ ] Converter unit tests, decoder/filter-chain integration tests, audience, issuer, token type, and ownership tests all exist.
+- [ ] Gateway channels and internal identity headers have verifiable trust boundaries.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `Base64URL decode` một JWT không phải là xác minh JWT?
-2. Một JWT có chữ ký hợp lệ từ issuer A nhưng audience dành cho API B: API C có được lấy scope làm quyền không?
-3. Vì sao claim `roles=ADMIN` được ký có thể vẫn không đủ tin cậy?
-4. `JwtGrantedAuthoritiesConverter` có tự xác minh JWT signature không?
-5. Phân biệt 401 vì token sai và 403 vì token đã xác thực nhưng thiếu authority.
-6. Vì sao `jwt()` trong Spring Security Test không đủ để chứng minh hệ thống từ chối token giả?
-7. Vì sao scope hợp lệ chưa chứng minh người dùng sở hữu đơn hàng được yêu cầu?
-8. Khi opaque introspection trả `active=true` nhưng không có audience bắt buộc, API nên xử lý ra sao?
+1. Why is `Base64URL decoding` a JWT not JWT verification?
+2. A JWT has a valid signature from Issuer A yet carries an audience meant for API B: can API C use its scope as permissions?
+3. Why might a signed `roles=ADMIN` claim still be untrustworthy?
+4. Does `JwtGrantedAuthoritiesConverter` verify JWT signatures automatically?
+5. Distinguish a 401 due to an invalid token from a 403 due to an authenticated token lacking an authority.
+6. Why is `jwt()` in Spring Security Test insufficient to prove the system rejects forged tokens?
+7. Why does a valid scope not prove the user owns the requested order?
+8. When opaque introspection returns `active=true` without a required audience, how should the API respond?
 
-**Ghi nhớ:** **Không cấp quyền từ claim chưa được xác minh.** Ngay cả sau khi xác thực chữ ký, hãy kiểm issuer, audience, mục đích sử dụng, thời hạn và semantics của từng claim trước khi ánh xạ thành `GrantedAuthority`. Sau đó tiếp tục kiểm quyền trên hành động, người dùng, tenant và tài nguyên thực tế; dùng cơ chế thu hồi/chống replay riêng cho vòng đời token.
+**Key takeaway:** **Never grant permissions from unverified claims.** Even after verifying signatures, validate issuer, audience, intended purpose, lifetime, and per-claim semantics before mapping to `GrantedAuthority`. Then enforce permissions on the specific action, user, tenant, and actual resource; use dedicated revocation/anti-replay mechanisms for the token lifecycle.

@@ -1,278 +1,278 @@
-# Incident Response là gì? Từ phát hiện đến phục hồi và cải tiến Security Assurance
+# What Is Incident Response? From Detection to Recovery and Security Assurance Improvement
 
-## 1. Tổng quan: Incident Response giải quyết vấn đề gì?
+## 1. Overview: What Problem Does Incident Response Solve?
 
-**Incident Response (IR) — ứng phó sự cố an ninh mạng** là quá trình có tổ chức nhằm **phát hiện, phân tích, điều phối, giới hạn tác động, loại bỏ nguyên nhân, khôi phục hoạt động và rút kinh nghiệm** khi một sự kiện đe dọa hoặc vi phạm an ninh ảnh hưởng tới hệ thống, dữ liệu hay hoạt động kinh doanh.
+**Incident Response (IR)** is the organized process of **detecting, analyzing, coordinating, limiting impact, eliminating root causes, restoring operations, and learning lessons** when a threatening event or security violation affects systems, data, or business operations.
 
-Khi bảo mật vận hành đúng, nhiều hành vi trái phép có thể bị ngăn chặn. Nhưng không hệ thống nào có thể mặc định mọi biện pháp phòng ngừa sẽ luôn hiệu quả. Tài khoản có thể bị lộ, dependency có thể tồn tại lỗ hổng chưa được vá, quyền cloud có thể bị cấu hình sai hoặc nhân sự có thể gửi nhầm dữ liệu. IR nhằm giảm thiểu **thời gian kẻ tấn công duy trì khả năng tác động, quy mô thiệt hại, gián đoạn kinh doanh và nguy cơ tái diễn**, đồng thời bảo vệ chứng cứ để xác định điều thực sự đã xảy ra.
+When security operates properly, many unauthorized actions can be prevented. However, no system can assume every preventive measure will always be effective. Accounts can be compromised, dependencies may have unpatched vulnerabilities, cloud permissions may be misconfigured, or personnel may misdirect data. IR aims to minimize **the time an attacker retains the ability to cause impact, the scale of damage, business disruption, and the risk of recurrence**, while preserving evidence to determine what actually happened.
 
-Trong chương **Incident response** của module **SECURITY_SECURITY_ASSURANCE**, IR không đơn thuần là dập một cảnh báo. Đây là **nguồn bằng chứng thực tế về hiệu quả của các security controls**. Quá trình xử lý sự cố phải trả lời:
+In the **Incident response** chapter of the **SECURITY_SECURITY_ASSURANCE** module, IR is not merely about silencing an alert. It is a **source of real-world evidence on the effectiveness of security controls**. The incident handling process must answer:
 
-- Rủi ro hoặc security objective nào bị đe dọa?
-- Control nào đã ngăn chặn, phát hiện, hạn chế hoặc không hoạt động như mong đợi?
-- Bằng chứng nào chứng minh phạm vi, nguyên nhân, tác động và trạng thái khôi phục?
-- Những phát hiện nào phải chuyển thành remediation, test, audit finding hoặc cập nhật risk register?
-- Sau khi sửa, hệ thống đã được **kiểm tra lại** ra sao để tăng mức assurance trong phát triển và vận hành?
+- Which risks or security objectives were threatened?
+- Which controls prevented, detected, limited, or failed to operate as expected?
+- What evidence proves the scope, root cause, impact, and recovery state?
+- Which findings must be turned into remediation, tests, audit findings, or risk register updates?
+- After remediation, how was the system **retested** to increase assurance in development and operations?
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt security event, alert, security incident, vulnerability và problem.
-2. Mô tả vòng đời IR và mối quan hệ giữa chuẩn bị, phát hiện, phân tích, containment, eradication, recovery và lessons learned.
-3. Thiết kế một quy trình triage có mức độ ưu tiên, điều kiện escalation và quyền ra quyết định.
-4. Hiểu trách nhiệm của Incident Commander, SOC, SRE, AppSec, người sở hữu dữ liệu, pháp chế và truyền thông.
-5. Lưu giữ log, timeline, artifact và **chain of custody** để quyết định có thể kiểm chứng.
-6. Vận dụng quy trình vào tình huống nghi lộ credential của workload cloud.
-7. Xác định tiêu chí đóng sự cố, chỉ số đo hiệu quả và cải tiến assurance sau sự cố.
+1. Distinguish between a security event, alert, security incident, vulnerability, and operational problem.
+2. Describe the IR lifecycle and the relationship between preparation, detection, analysis, containment, eradication, recovery, and lessons learned.
+3. Design a triage workflow with priority levels, escalation conditions, and decision-making authority.
+4. Understand the responsibilities of the Incident Commander, SOC, SRE, AppSec, data owners, legal, and communications.
+5. Preserve logs, timelines, artifacts, and **chain of custody** so that decisions are verifiable.
+6. Apply the process to a scenario involving suspected credential exposure of a cloud workload.
+7. Define incident closure criteria, effectiveness metrics, and post-incident assurance improvements.
 
-## 2. Những khái niệm dễ nhầm
+## 2. Commonly Confused Concepts
 
-### 2.1. Event, alert, incident, vulnerability và finding
+### 2.1. Event, Alert, Incident, Vulnerability, and Finding
 
-| Thuật ngữ | Ý nghĩa | Ví dụ | Hành động thường gặp |
+| Term | Meaning | Example | Typical Action |
 |---|---|---|---|
-| **Security event** | Một quan sát liên quan bảo mật, chưa tự nó chứng minh điều bất thường | Đăng nhập thành công; thay đổi quyền IAM; lỗi xác thực | Thu thập, ghi nhận, phân tích theo ngữ cảnh |
-| **Alert** | Tín hiệu do rule, hệ thống giám sát hoặc con người tạo ra khi có điều kiện đáng chú ý | 15 lần đăng nhập thất bại trong 3 phút | Triage, xác minh, bổ sung ngữ cảnh |
-| **Security incident** | Sự kiện hoặc chuỗi sự kiện đáp ứng tiêu chí của tổ chức về vi phạm, ảnh hưởng hoặc đe dọa đáng kể cần kích hoạt ứng phó | Workload identity bị dùng trái phép để xuất dữ liệu | Kích hoạt IR, điều phối, giảm tác động, phục hồi |
-| **Vulnerability** | Điểm yếu có thể bị khai thác, dù chưa có dấu hiệu bị khai thác | API thiếu kiểm tra quyền theo đối tượng | Đánh giá rủi ro, sửa lỗi, retest |
-| **Security finding** | Kết quả kiểm tra/đánh giá về control hoặc rủi ro, có thể là vấn đề cần xử lý | Audit phát hiện log admin bị thiếu | Triage, remediation, quản lý ngoại lệ |
-| **Operational problem** | Nguyên nhân sâu xa của một hoặc nhiều sự cố vận hành | Quy trình rollout liên tục làm mất rule logging | Root cause analysis và sửa hệ thống |
+| **Security event** | A security-related observation that does not by itself prove an anomaly | Successful login; IAM permission change; authentication error | Collect, record, analyze in context |
+| **Alert** | A signal generated by a rule, monitoring system, or human when a notable condition occurs | 15 failed logins within 3 minutes | Triage, verify, enrich context |
+| **Security incident** | An event or chain of events meeting the organization's criteria for a violation, impact, or significant threat requiring response activation | A workload identity used without authorization to export data | Activate IR, coordinate, reduce impact, recover |
+| **Vulnerability** | A weakness that could be exploited, even without signs of exploitation | An API missing object-level authorization checks | Assess risk, fix defect, retest |
+| **Security finding** | An inspection/assessment result regarding a control or risk that may require handling | An audit discovers missing admin logs | Triage, remediation, exception management |
+| **Operational problem** | The underlying root cause of one or more operational incidents | A rollout process repeatedly drops logging rules | Root cause analysis and systemic fix |
 
-**Không phải mọi alert đều là incident**; một alert có thể là false positive hoặc hành vi vận hành hợp lệ. Ngược lại, **một incident có thể xảy ra khi không có alert**: đối tác báo dữ liệu lộ, người dùng nhận thấy tài khoản bất thường hoặc nhóm vận hành phát hiện dấu vết từ kiểm tra thủ công.
+**Not every alert is an incident**; an alert may be a false positive or legitimate operational behavior. Conversely, **an incident can occur without an alert**: a partner reports exposed data, a user notices unusual account activity, or operations discovers traces during a manual check.
 
-Một vulnerability nghiêm trọng chưa có bằng chứng khai thác thường đi vào quản lý lỗ hổng; nếu có dấu hiệu khai thác và hậu quả, tổ chức có thể đồng thời mở incident. Việc phân biệt giúp tránh “mở IR cho mọi CVE” hoặc bỏ qua dấu hiệu xâm nhập chỉ vì scanner không báo lỗi.
+A critical vulnerability with no evidence of exploitation usually enters vulnerability management; if there are signs of exploitation and consequences, the organization may open an incident concurrently. Distinguishing them avoids "opening IR for every CVE" or ignoring signs of intrusion simply because a scanner reported no findings.
 
-### 2.2. An ninh, an toàn và tính liên tục
+### 2.2. Security, Safety, and Continuity
 
-Security incident có thể tác động tới ba mục tiêu bảo mật cốt lõi:
+A security incident can affect three core security objectives:
 
-- **Confidentiality:** dữ liệu bị xem, xuất hoặc tiết lộ ngoài quyền.
-- **Integrity:** dữ liệu, code, log, cấu hình hoặc giao dịch bị sửa trái phép.
-- **Availability:** dịch vụ bị gián đoạn, bị mã hóa phá hoại hoặc không thể phục hồi.
+- **Confidentiality:** data is viewed, exported, or disclosed without authorization.
+- **Integrity:** data, code, logs, configurations, or transactions are modified without authorization.
+- **Availability:** services are disrupted, destructively encrypted, or unrecoverable.
 
-Ngoài ra cần xem khả năng truy vết (accountability), quyền riêng tư, yêu cầu pháp lý/hợp đồng và độ tin cậy của quyết định quản trị. Một sự cố mất availability do lỗi phần cứng có thể thuộc quy trình incident vận hành; nếu có dấu hiệu tấn công hoặc control bị vi phạm, quy trình IR bảo mật có thể được kích hoạt đồng thời. Tổ chức cần định nghĩa rõ cách phối hợp để tránh tranh chấp quyền chỉ huy.
+Additionally, accountability, privacy, legal/contractual requirements, and the reliability of governance decisions must be considered. An availability outage caused by hardware failure may belong to operational incident management; if there are signs of attack or control violation, security IR may be activated concurrently. Organizations must clearly define coordination to avoid command conflicts.
 
-### 2.3. IR, Digital Forensics và Disaster Recovery
+### 2.3. IR, Digital Forensics, and Disaster Recovery
 
-- **Incident Response:** điều phối xử lý rủi ro và tác động của sự cố từ đầu đến kết thúc.
-- **Digital Forensics:** thu thập, bảo quản, phân tích artifact để tái dựng sự kiện, nguồn và phạm vi với tính toàn vẹn phù hợp; có thể là một nhánh chuyên môn trong IR.
-- **Disaster Recovery (DR):** phục hồi nền tảng, dữ liệu hoặc dịch vụ theo kịch bản gián đoạn và mục tiêu RPO/RTO.
-- **Business Continuity (BC):** duy trì hoạt động kinh doanh quan trọng trong thời gian có gián đoạn.
+- **Incident Response:** coordinates handling of incident risk and impact from start to finish.
+- **Digital Forensics:** collects, preserves, and analyzes artifacts to reconstruct events, sources, and scope with appropriate integrity; this may be a specialized branch within IR.
+- **Disaster Recovery (DR):** restores platforms, data, or services according to disruption scenarios and RPO/RTO targets.
+- **Business Continuity (BC):** maintains critical business operations during disruption.
 
-Chúng có thể diễn ra song song. Một vụ xâm nhập phá dữ liệu vừa cần giới hạn attacker, điều tra phạm vi, vừa cần DR để đưa dịch vụ trở lại. Khôi phục backup mà không xử lý credential đã bị đánh cắp có thể khiến kẻ tấn công tiếp tục phá hệ thống sau khi khôi phục.
+These can occur in parallel. A destructive data intrusion requires containing the attacker and investigating scope while also executing DR to restore the service. Restoring backups without addressing stolen credentials can allow the attacker to compromise the system again after recovery.
 
-## 3. Mục tiêu và nguyên tắc của ứng phó sự cố
+## 3. Objectives and Principles of Incident Response
 
-IR cân bằng nhiều mục tiêu thường xung đột:
+IR balances several often-conflicting objectives:
 
-1. **An toàn con người và hoạt động trọng yếu:** tránh hành động khiến hệ thống điều khiển, y tế hoặc dịch vụ trọng yếu gặp rủi ro không chấp nhận được.
-2. **Giảm thiểu tác động:** cô lập đường tấn công, ngăn phát tán hoặc thay đổi dữ liệu thêm.
-3. **Giữ khả năng điều tra:** bảo tồn chứng cứ trước khi chúng bị mất do reboot, log rotation hoặc thay đổi hạ tầng.
-4. **Khôi phục hoạt động an toàn:** đưa dịch vụ trở lại khi có căn cứ đã kiểm soát đường xâm nhập, không chỉ “server đã lên”.
-5. **Đáp ứng nghĩa vụ thông báo:** phối hợp pháp chế, privacy, khách hàng, đối tác hoặc cơ quan có thẩm quyền theo nghĩa vụ thực sự áp dụng.
-6. **Cải tiến kiểm soát:** tìm nguyên nhân có thể hành động và xác minh việc sửa để giảm tái diễn.
+1. **Human safety and critical operations:** avoid actions that place control systems, healthcare, or critical services at unacceptable risk.
+2. **Impact minimization:** isolate attack paths and prevent further spread or data modification.
+3. **Investigative capability:** preserve evidence before it is lost to reboots, log rotation, or infrastructure changes.
+4. **Safe operational recovery:** bring services back when there is evidence the intrusion path is controlled, not merely when "the server is up."
+5. **Notification obligations:** coordinate with legal, privacy, customers, partners, or competent authorities based on actually applicable obligations.
+6. **Control improvement:** identify actionable causes and verify fixes to reduce recurrence.
 
-IR phải **dựa trên bằng chứng nhưng vẫn kịp thời**. Không phải lúc nào cũng chờ xác minh hoàn hảo mới được containment: với rủi ro lớn và bằng chứng đủ tin cậy, có thể cần hành động giảm thiệt hại trước khi biết đầy đủ nguyên nhân. Quyết định cần được ghi rõ *điều đã biết, điều còn nghi ngờ, tác động dự kiến, người phê duyệt và cách hoàn tác*.
+IR must be **evidence-based yet timely**. One cannot always wait for perfect verification before containment: with high risk and sufficiently credible evidence, damage-mitigation actions may be needed before the full cause is known. Decisions should explicitly record *what is known, what is suspected, expected impact, the approver, and how to roll back*.
 
-**Nguyên tắc cần nhớ:** bảo vệ chứng cứ không có nghĩa để attacker tự do tiếp tục hoạt động; hạn chế tác động không có nghĩa xóa sạch artifact trước khi điều tra. Kế hoạch phải đánh đổi có ý thức theo mức nghiêm trọng và điều kiện môi trường.
+**Principle to remember:** preserving evidence does not mean letting the attacker operate freely; limiting impact does not mean wiping artifacts before investigation. Plans must make conscious trade-offs based on severity and environmental conditions.
 
-## 4. Vòng đời Incident Response
+## 4. The Incident Response Lifecycle
 
-Nhiều tài liệu đào tạo mô tả các bước **Preparation → Detection & Analysis → Containment → Eradication → Recovery → Lessons Learned**. Đây là một mô hình giải thích thuận tiện, không phải chuỗi cứng và cũng không phải khẳng định rằng tất cả framework hiện đại đều trình bày đúng sáu giai đoạn này. Trong vận hành, các bước **lặp lại và chồng lấn**: đang phục hồi vẫn có thể phát hiện tài khoản khác bị ảnh hưởng và quay lại containment.
+Many training materials describe the steps **Preparation → Detection & Analysis → Containment → Eradication → Recovery → Lessons Learned**. This is a convenient explanatory model, not a rigid sequence, nor an assertion that all modern frameworks present these exact six phases. In operations, steps **iterate and overlap**: during recovery, another affected account may be discovered, returning the team to containment.
 
 ```mermaid
 flowchart TD
-    A["Chuẩn bị: playbook, con người, công cụ, quyền"] --> B["Phát hiện và phân tích dấu hiệu"]
-    B --> C{"Đủ cơ sở kích hoạt IR?"}
-    C -->|Chưa| D["Triage thêm, giám sát hoặc đóng alert có lý do"]
+    A["Preparation: playbooks, people, tools, permissions"] --> B["Detection and signal analysis"]
+    B --> C{"Sufficient basis to activate IR?"}
+    C -->|Not yet| D["Further triage, monitor, or close alert with rationale"]
     D --> B
-    C -->|Có| E["Khai báo incident, phân công điều phối"]
-    E --> F["Containment: hạn chế tác động và giữ chứng cứ"]
-    F --> G["Eradication: loại bỏ đường xâm nhập/nguyên nhân"]
-    G --> H["Recovery: khôi phục và giám sát tăng cường"]
-    H --> I{"Đạt tiêu chí phục hồi và phạm vi kiểm tra?"}
-    I -->|Chưa| B
-    I -->|Đạt| J["Lessons learned và cải tiến controls"]
+    C -->|Yes| E["Declare incident, assign coordination"]
+    E --> F["Containment: limit impact and preserve evidence"]
+    F --> G["Eradication: eliminate intrusion path / cause"]
+    G --> H["Recovery: restore and heighten monitoring"]
+    H --> I{"Recovery criteria and verification scope met?"}
+    I -->|Not yet| B
+    I -->|Met| J["Lessons learned and control improvements"]
     J --> A
 ```
 
-### 4.1. Preparation — chuẩn bị trước sự cố
+### 4.1. Preparation — Pre-Incident Readiness
 
-Chuẩn bị gồm **con người, tài liệu, công cụ và quyền thực thi**:
+Preparation covers **people, documentation, tools, and execution permissions**:
 
-- Incident response policy: thế nào là incident, khi nào kích hoạt, cấp độ, thẩm quyền và nghĩa vụ báo cáo.
-- Playbook theo tình huống: account compromise, cloud key leak, ransomware, data exposure, CI/CD compromise, service abuse.
-- Danh bạ khẩn cấp, cơ chế trực/on-call, người thay thế, kênh giao tiếp ngoài hạ tầng có thể bị xâm nhập.
-- Asset inventory, service ownership, data classification, dependency map và business impact.
-- Logging, monitoring, SIEM/EDR, cloud audit, thời gian đồng bộ, quyền truy cập bằng chứng.
-- Công cụ truy vấn read-only, bộ cách ly có giới hạn và kịch bản rollback; quyền break-glass được bảo vệ và audit.
-- Bản sao lưu, phương án DR, diễn tập restore và kiểm tra account/key cần để khôi phục.
-- Tabletop/purple-team exercises, training và thỏa thuận với pháp chế/đối tác liên quan.
+- Incident response policy: what constitutes an incident, when to activate, severity levels, authority, and reporting obligations.
+- Scenario playbooks: account compromise, cloud key leak, ransomware, data exposure, CI/CD compromise, service abuse.
+- Emergency contacts, on-call/shift mechanisms, backups/alternates, and communication channels outside potentially compromised infrastructure.
+- Asset inventory, service ownership, data classification, dependency maps, and business impact.
+- Logging, monitoring, SIEM/EDR, cloud audit, time synchronization, and evidence access permissions.
+- Read-only query tools, scoped isolation mechanisms, and rollback scripts; break-glass access that is protected and audited.
+- Backups, DR plans, restore drills, and verification of accounts/keys required for recovery.
+- Tabletop/purple-team exercises, training, and agreements with legal/relevant partners.
 
-**Bằng chứng assurance:** playbook có owner và phiên bản; diễn tập có mục tiêu, kết quả và hành động; log quan trọng có event mẫu thực sự đi qua pipeline; quyền kích hoạt containment đã được xác minh trong môi trường thử.
+**Assurance evidence:** playbooks have owners and versions; exercises have objectives, outcomes, and action items; critical logs have sample events actually traversing the pipeline; containment trigger permissions have been verified in a test environment.
 
-### 4.2. Detection & Analysis — phát hiện và hiểu sự cố
+### 4.2. Detection & Analysis — Detecting and Understanding the Incident
 
-Các tín hiệu có thể đến từ SIEM, EDR, cloud alert, khách hàng, nhân viên, bug bounty, audit, nhà cung cấp hoặc threat intelligence. Triage phải làm rõ:
+Signals can come from SIEM, EDR, cloud alerts, customers, employees, bug bounty, audits, vendors, or threat intelligence. Triage must clarify:
 
-1. Tín hiệu có thật, đúng tài sản và thời gian không?
-2. Actor/principal nào có liên quan? Có bị nhầm tài khoản máy, dịch vụ hoặc người dùng?
-3. Hành vi được phê duyệt hay không? Có change ticket, test đã được lên lịch hoặc thao tác vận hành?
-4. Có chỉ dấu ảnh hưởng tới confidentiality, integrity, availability hay không?
-5. Tài sản và dữ liệu nào có thể bị ảnh hưởng; phạm vi hiện chắc chắn và giả định nào chưa kiểm?
-6. Có cần containment ngay không; hành động nào gây gián đoạn tối thiểu?
+1. Is the signal genuine, and for the right asset and time?
+2. Which actor/principal is involved? Is a machine, service, or user account being confused?
+3. Was the behavior authorized? Is there a change ticket, scheduled test, or operational task?
+4. Are there indicators of impact on confidentiality, integrity, or availability?
+5. Which assets and data could be affected; what is the confirmed scope versus untested assumptions?
+6. Is immediate containment needed; which action causes minimal disruption?
 
-**Không suy luận quá mức:** một IP lạ chưa chứng minh credential bị đánh cắp; một lần đọc object không chứng minh exfiltration toàn bộ dataset; không có alert không chứng minh không có compromise.
+**Do not over-infer:** an unfamiliar IP does not prove credentials were stolen; a single object read does not prove exfiltration of an entire dataset; the absence of alerts does not prove there is no compromise.
 
-### 4.3. Containment — giới hạn tác động
+### 4.3. Containment — Limiting Impact
 
-Containment nhằm **ngăn sự cố phát triển thêm** trong khi duy trì khả năng điều tra và phục vụ hoạt động trọng yếu. Các hành động tùy tình huống:
+Containment aims to **prevent the incident from growing further** while preserving investigative capability and critical operations. Scenario-dependent actions include:
 
-- Vô hiệu hóa hoặc hạn chế credential/token đang bị nghi lạm dụng và theo dõi phiên hiện có.
-- Thu hẹp quyền IAM, tạm dừng một API, chặn nguồn truy cập đã được đánh giá đủ căn cứ.
-- Cách ly workload/host hoặc workload identity theo quy trình được duyệt.
-- Hạn chế outbound network, tách vùng dữ liệu/backup để giảm phát tán.
-- Đóng băng thay đổi không cấp thiết và bảo vệ audit log khỏi xóa sửa.
+- Disabling or restricting credentials/tokens suspected of abuse and monitoring existing sessions.
+- Narrowing IAM permissions, pausing an API, or blocking access sources where sufficiently justified.
+- Isolating workloads/hosts or workload identities per approved procedures.
+- Restricting outbound network traffic and isolating data/backup zones to reduce spread.
+- Freezing non-essential changes and protecting audit logs from deletion or modification.
 
-**Không áp dụng máy móc:** cách ly host ngay lập tức có thể làm mất dữ liệu volatile trong RAM; thu hồi một service identity dùng chung có thể khiến nhiều dịch vụ không chạy; chặn egress có thể ảnh hưởng backup/health check. Incident Commander cân nhắc **lợi ích, tác động và khả năng rollback**, có thể thu thập chứng cứ volatile trước nếu an toàn và kịp thời.
+**Do not apply mechanically:** immediately isolating a host may lose volatile data in RAM; revoking a shared service identity may break multiple services; blocking egress may impact backups/health checks. The Incident Commander weighs **benefits, impact, and rollback capability**, potentially collecting volatile evidence first if safe and timely.
 
-### 4.4. Eradication — loại bỏ khả năng tiếp tục xâm nhập
+### 4.4. Eradication — Eliminating the Ability to Continue Intrusion
 
-Sau containment, cần xử lý **cơ chế gây sự cố**, không chỉ biểu hiện:
+After containment, address the **mechanism that caused the incident**, not just the symptoms:
 
-- Thu hồi và thay thế credential đã lộ; sửa trust policy và cách cấp quyền.
-- Vá lỗ hổng bị khai thác; áp dụng authorization/server-side checks.
-- Loại bỏ persistence hoặc artifact độc hại sau khi xác minh, xây dựng lại từ image/artifact đáng tin khi phù hợp.
-- Sửa cấu hình cloud, CI/CD secrets, quyền registry hoặc IAM quá rộng.
-- Kiểm tra các tài nguyên cùng mẫu rủi ro; xem kẻ tấn công đã mở đường truy cập thay thế chưa.
+- Revoke and replace exposed credentials; fix trust policies and provisioning mechanisms.
+- Patch exploited vulnerabilities; enforce authorization/server-side checks.
+- Remove persistence or malicious artifacts after verification; rebuild from trusted images/artifacts where appropriate.
+- Fix cloud configurations, CI/CD secrets, registry permissions, or overly broad IAM.
+- Check resources sharing the same risk pattern; verify whether the attacker established alternate access paths.
 
-Nếu chưa xác định đủ nguyên nhân, cần ghi **giả thuyết** và áp dụng control giảm thiểu; không ghi “eradicated” chỉ vì một máy đã được restart hoặc một IP bị chặn.
+If the full cause is not yet determined, record **hypotheses** and apply mitigating controls; do not mark "eradicated" simply because a machine was restarted or an IP was blocked.
 
-### 4.5. Recovery — khôi phục an toàn
+### 4.5. Recovery — Safe Restoration
 
-Recovery cần xác định **điều kiện đưa dịch vụ trở lại**, ví dụ:
+Recovery requires defining **conditions for bringing the service back**, for example:
 
-- Workload được xây từ image/backup đáng tin, hash/digest và build revision rõ ràng.
-- Credential/key/permission đã được thay và xác minh với những tài khoản trong scope.
-- Security tests cần thiết (authorization, config, malware indicators, smoke/regression) đã đạt.
-- Telemetry và alerting hoạt động, có giám sát tăng cường cho dấu hiệu tái xâm nhập.
-- Dữ liệu được đối chiếu tính toàn vẹn; mục tiêu RPO/RTO được đo và chấp thuận theo kịch bản.
-- Service owner và Incident Commander hoặc cấp có thẩm quyền phê duyệt chuyển trạng thái.
+- Workloads are built from trusted images/backups with clear hashes/digests and build revisions.
+- Credentials/keys/permissions have been rotated and verified across in-scope accounts.
+- Required security tests (authorization, config, malware indicators, smoke/regression) pass.
+- Telemetry and alerting are active, with heightened monitoring for signs of re-intrusion.
+- Data integrity is reconciled; RPO/RTO targets are measured and accepted per the scenario.
+- The service owner and Incident Commander or authorized role approve the state transition.
 
-“HTTP 200 trở lại” chỉ chứng minh ứng dụng có phản hồi, không chứng minh kiểm soát đã được khôi phục hoặc attacker mất quyền.
+"HTTP 200 is back" only proves the application responds; it does not prove controls are restored or the attacker lost access.
 
-### 4.6. Lessons Learned — học từ sự cố và cải tiến
+### 4.6. Lessons Learned — Learning from Incidents and Improving
 
-Một cuộc review không nhằm tìm người đổ lỗi mà nhằm xác định **cơ chế lỗi và quyết định cải thiện có thể kiểm chứng**:
+A review is not aimed at blaming individuals, but at identifying **failure mechanisms and verifiable improvement decisions**:
 
-- Vì sao phòng ngừa không chặn được? Có thiếu yêu cầu, lỗi triển khai hoặc ngoại lệ kéo dài?
-- Vì sao detection đến sớm/muộn hoặc không đến? Data source, parser, rule, coverage, routing hay con người?
-- Quyết định containment nào hữu hiệu, hành động nào tạo tác động ngoài ý muốn?
-- Runbook, quyền truy cập, backup và liên lạc có phù hợp?
-- Control và test nào sẽ thay đổi, ai phụ trách và bao giờ retest?
+- Why did prevention fail to block it? Were there missing requirements, implementation defects, or lingering exceptions?
+- Why did detection arrive early, late, or not at all? Data source, parser, rule, coverage, routing, or human factors?
+- Which containment decisions were effective, and which actions caused unintended impact?
+- Were runbooks, access rights, backups, and communications adequate?
+- Which controls and tests will change, who owns them, and when will they be retested?
 
-**Đóng ticket lessons learned không phải đóng vòng assurance** nếu thay đổi chưa được triển khai và chưa được xác minh. Cần liên kết action item với evidence khắc phục và tiêu chí chấp nhận cụ thể.
+**Closing a lessons-learned ticket does not close the assurance loop** if changes have not been implemented and verified. Action items must link to remediation evidence and specific acceptance criteria.
 
-## 5. Quy trình quyết định: từ tín hiệu đến incident được quản lý
+## 5. Decision Process: From Signal to Managed Incident
 
-Một quy trình IR cần giải thích **khi nào chuyển từ quan sát sang điều phối sự cố**, không để mỗi người tự suy luận.
+An IR process must explain **when to transition from observation to incident coordination**, rather than leaving each person to guess.
 
-### 5.1. Triage có cấu trúc
+### 5.1. Structured Triage
 
-| Bước | Câu hỏi | Kết quả phải ghi |
+| Step | Question | Required Record |
 |---|---|---|
-| **Xác thực tín hiệu** | Event/alert có nguồn đáng tin, đúng thời gian/resource? | Alert ID, source, observed behavior, giả thuyết ban đầu |
-| **Kiểm tra hợp lệ** | Có change hoặc bài test được ủy quyền? | Approval reference hoặc lý do chưa xác định |
-| **Đánh giá tác động** | Hệ thống/dữ liệu nào có thể bị ảnh hưởng? | Asset, data class, business service, phạm vi chắc chắn/nghi vấn |
-| **Đánh giá tính khẩn** | Attacker có còn active, dữ liệu còn có nguy cơ không? | Containment urgency, dependency, thẩm quyền |
-| **Quyết định kích hoạt** | Có đáp ứng incident declaration criteria không? | Decision, người quyết định, thời điểm, rationale |
-| **Chọn playbook** | Thuộc account compromise, data leak, malware hay outage? | Incident type, playbook version, owner |
-| **Cập nhật liên tục** | Bằng chứng mới làm thay đổi phạm vi/severity? | Timeline, severity revision, lý do và phê duyệt |
+| **Validate signal** | Does the event/alert come from a trusted source with accurate time/resource? | Alert ID, source, observed behavior, initial hypothesis |
+| **Check legitimacy** | Is there an authorized change or test? | Approval reference or reason undetermined |
+| **Assess impact** | Which systems/data may be affected? | Asset, data class, business service, confirmed/suspected scope |
+| **Assess urgency** | Is the attacker still active, is data still at risk? | Containment urgency, dependencies, authority |
+| **Activation decision** | Does it meet incident declaration criteria? | Decision, decision-maker, timestamp, rationale |
+| **Select playbook** | Is it account compromise, data leak, malware, or outage? | Incident type, playbook version, owner |
+| **Continuous update** | Does new evidence change scope/severity? | Timeline, severity revision, rationale and approval |
 
-Triage có thể xảy ra lặp lại. Nếu chỉ có một alert thiếu bằng chứng, trạng thái “đang điều tra” hợp lý hơn việc khẳng định compromise. Với dấu hiệu rõ ràng về tác động đang diễn ra, tổ chức có thể khai báo incident trước khi biết nguyên nhân đầy đủ.
+Triage can occur iteratively. If there is only a single alert lacking evidence, an "under investigation" status is more appropriate than asserting compromise. With clear signs of ongoing impact, the organization may declare an incident before knowing the full cause.
 
-### 5.2. Severity và Priority khác nhau
+### 5.2. Severity and Priority Are Different
 
-**Severity** phản ánh mức tác động và phạm vi sự cố theo khung nội bộ; **priority** phản ánh độ khẩn của hành động cụ thể, gồm mức đe dọa đang diễn ra và khả năng xử lý. Một vấn đề chưa gây thiệt hại lớn nhưng có thể nhanh chóng lan rộng có thể cần xử lý khẩn.
+**Severity** reflects the incident's impact and scope under the internal framework; **priority** reflects the urgency of specific actions, including active threat level and response capacity. An issue that has not yet caused major damage but could spread rapidly may require urgent handling.
 
-Ví dụ minh họa, **không phải chuẩn bắt buộc**:
+Illustrative example, **not a mandatory standard**:
 
-| Mức | Dấu hiệu gợi ý | Ví dụ cách điều phối |
+| Level | Indicative Signs | Coordination Example |
 |---|---|---|
-| **SEV1 — Critical** | Dữ liệu nhạy cảm bị lộ quy mô lớn, quyền quản trị bị chiếm, hoạt động trọng yếu bị tấn công và lan rộng | Kích hoạt nhóm liên chức năng và lãnh đạo khẩn cấp; cập nhật thường xuyên |
-| **SEV2 — High** | Compromise đã xác nhận nhưng phạm vi giới hạn, hệ thống quan trọng có rủi ro đáng kể | Incident Commander và chủ hệ thống ưu tiên containment |
-| **SEV3 — Moderate** | Hành vi vi phạm có tác động giới hạn hoặc đã được ngăn chặn nhưng cần điều tra | Xử lý theo playbook và SLA |
-| **SEV4 — Low / Observation** | Chưa có bằng chứng đủ để xác định incident, mức tác động thấp | Triage, theo dõi, đóng hoặc mở finding có lý do |
+| **SEV1 — Critical** | Large-scale sensitive data exposure, admin privilege takeover, critical operations under active spreading attack | Mobilize cross-functional team and leadership urgently; frequent updates |
+| **SEV2 — High** | Confirmed compromise with limited scope, critical system at significant risk | Incident Commander and system owner prioritize containment |
+| **SEV3 — Moderate** | Policy-violating behavior with limited impact or already blocked, requiring investigation | Handle per playbook and SLA |
+| **SEV4 — Low / Observation** | Insufficient evidence to confirm incident, low impact level | Triage, monitor, close or open finding with rationale |
 
-Mức phân loại thực phải do tổ chức phê duyệt, có tiêu chí rõ về dữ liệu, tác động kinh doanh, tính liên tục, nghĩa vụ pháp lý và phạm vi hệ thống. **SEV4 không nhất thiết là security incident** trong mọi quy trình; có thể chỉ là trạng thái quan sát.
+Actual classification levels must be approved by the organization with clear criteria on data, business impact, continuity, legal obligations, and system scope. **SEV4 is not necessarily a security incident** in every process; it may simply be an observation state.
 
-### 5.3. Escalation và thời hạn
+### 5.3. Escalation and Timeframes
 
-Escalation xảy ra khi sự cố vượt thẩm quyền/kiến thức người đang xử lý, có dấu hiệu lan rộng, liên quan dữ liệu nhạy cảm hoặc thời gian phản ứng không đáp ứng mục tiêu. Quy trình cần biết:
+Escalation occurs when an incident exceeds the handler's authority/expertise, shows signs of spreading, involves sensitive data, or misses response time targets. The process must define:
 
-- Kênh nội bộ khẩn cấp và người dự phòng.
-- Khi nào cần pháp chế, privacy, compliance, lãnh đạo hoặc bên thứ ba.
-- Tiêu chí thay đổi mức nghiêm trọng và lịch cập nhật tình hình.
-- Trường hợp phải sử dụng kênh liên lạc **ngoài hệ thống có khả năng bị xâm nhập**.
+- Internal emergency channels and backup personnel.
+- When legal, privacy, compliance, leadership, or third parties are needed.
+- Criteria for changing severity levels and the status update cadence.
+- Cases requiring communication channels **outside potentially compromised systems**.
 
-Hạn thông báo pháp lý/hợp đồng khác nhau theo địa bàn, loại dữ liệu và quan hệ giữa các bên. Không đặt con số giờ chung cho mọi incident; phải tham khảo yêu cầu thực sự áp dụng và lời khuyên của bộ phận chuyên trách.
+Legal/contractual notification deadlines vary by jurisdiction, data type, and party relationships. Do not set a single universal hour count for all incidents; consult actually applicable requirements and guidance from specialized teams.
 
-## 6. Con người, trách nhiệm và cơ chế chỉ huy
+## 6. People, Responsibilities, and Command Structure
 
-Một sự cố phức tạp không thể chỉ do một analyst xử lý. Cần **Incident Commander (IC)** hoặc người điều phối được phân quyền để giữ một cái nhìn chung và ra quyết định trong giới hạn trách nhiệm.
+A complex incident cannot be handled by a single analyst alone. An **Incident Commander (IC)** or authorized coordinator is needed to maintain a unified view and make decisions within defined responsibilities.
 
-| Vai trò | Trách nhiệm khi sự cố diễn ra | Bằng chứng/kết quả |
+| Role | Responsibilities During an Incident | Evidence / Deliverables |
 |---|---|---|
-| **Incident Commander** | Phân công, đặt ưu tiên, phê duyệt hoặc trình containment, giữ nhịp cập nhật, quản lý quyết định | Incident log, decision records, status, điều kiện chuyển giai đoạn |
-| **SOC / SecOps** | Nhận cảnh báo, triage, hunting, cập nhật chỉ dấu và rule | Alert disposition, hunting queries, detection changes |
-| **Forensics / DFIR** | Thu thập/bảo quản artifact, timeline, phân tích phạm vi và cơ chế xâm nhập | Evidence register, hashes, chain of custody, findings |
-| **SRE / Platform / Cloud Ops** | Cách ly, giới hạn IAM/network, khôi phục dịch vụ, theo dõi telemetry | Change IDs, runtime states, rollback/recovery tests |
-| **AppSec / Developers** | Phân tích code, nguyên nhân ứng dụng, xây bản sửa, regression tests | Fix commits, test reports, security control verification |
-| **Data / Service Owner** | Xác định tài sản, phân loại dữ liệu, tác động nghiệp vụ, xác nhận chức năng | Asset impact scope, recovery acceptance |
-| **Privacy / Legal / Compliance** | Đánh giá nghĩa vụ thông báo, bảo quản chứng cứ, yêu cầu quy định và hợp đồng | Decision records và thông báo được phê duyệt |
-| **Communications / Leadership** | Thông điệp nhất quán tới nội bộ, khách hàng, đối tác khi cần | Approved updates, stakeholder plan |
-| **Risk Owner** | Chấp thuận rủi ro tồn dư và ngoại lệ theo thẩm quyền | Risk acceptance, điều kiện và thời hạn rà soát |
+| **Incident Commander** | Assign tasks, set priorities, approve or escalate containment, maintain update cadence, manage decisions | Incident log, decision records, status, phase transition criteria |
+| **SOC / SecOps** | Receive alerts, triage, hunt, update indicators and rules | Alert disposition, hunting queries, detection changes |
+| **Forensics / DFIR** | Collect/preserve artifacts, timeline, analyze scope and intrusion mechanism | Evidence register, hashes, chain of custody, findings |
+| **SRE / Platform / Cloud Ops** | Isolate, restrict IAM/network, restore services, monitor telemetry | Change IDs, runtime states, rollback/recovery tests |
+| **AppSec / Developers** | Analyze code, application root cause, build fixes, regression tests | Fix commits, test reports, security control verification |
+| **Data / Service Owner** | Identify assets, data classification, business impact, confirm functionality | Asset impact scope, recovery acceptance |
+| **Privacy / Legal / Compliance** | Assess notification obligations, evidence preservation, regulatory and contractual requirements | Decision records and approved notifications |
+| **Communications / Leadership** | Consistent messaging internally and to customers/partners when needed | Approved updates, stakeholder plan |
+| **Risk Owner** | Accept residual risk and exceptions within authority | Risk acceptance, conditions, and review deadline |
 
-Với tổ chức nhỏ, một người có thể kiêm nhiều vai trò, nhưng **quyền quyết định** vẫn cần được ghi rõ để không có tình huống hai nhóm cùng sửa firewall hoặc cùng thông báo khách hàng với nội dung mâu thuẫn.
+In small organizations, one person may hold multiple roles, but **decision-making authority** must still be documented so two teams do not simultaneously modify firewalls or send conflicting customer communications.
 
-### 6.1. “Single source of truth” cho sự cố
+### 6.1. "Single Source of Truth" for the Incident
 
-Nên có một hồ sơ incident có access control phù hợp, ghi:
+Maintain an incident record with appropriate access controls recording:
 
-- Incident ID, người điều phối, mức hiện tại, tình trạng và mục tiêu xử lý.
-- Timeline các sự kiện **quan sát được**, giả thuyết, quyết định và hành động.
-- Danh sách tài sản/identity/dữ liệu **confirmed** và **suspected** riêng.
-- Link bằng chứng đã bảo vệ, ticket thay đổi, kết quả validation và người phụ trách.
-- Lịch cập nhật tình hình, stakeholder updates và kết luận trạng thái.
+- Incident ID, coordinator, current severity, status, and response objectives.
+- Timeline of **observed** events, hypotheses, decisions, and actions.
+- Separate lists of **confirmed** and **suspected** assets/identities/data.
+- Links to preserved evidence, change tickets, validation results, and owners.
+- Status update schedule, stakeholder updates, and status conclusions.
 
-Tránh phân tán thông tin chính thức trên nhiều group chat không được lưu trữ. Tuy nhiên, không đưa credential, dữ liệu cá nhân, forensic dump hoặc thông tin đặc biệt nhạy cảm vào một kênh rộng chỉ để mọi người cùng xem.
+Avoid scattering official information across unarchived group chats. However, do not post credentials, personal data, forensic dumps, or highly sensitive information into a broad channel merely for visibility.
 
-## 7. Bảo toàn bằng chứng và điều tra có thể kiểm chứng
+## 7. Evidence Preservation and Verifiable Investigation
 
-Trong **Security Assurance**, chất lượng IR phụ thuộc lớn vào bằng chứng: có thể biết chuyện gì đã xảy ra, kiểm tra chéo, xác định giới hạn kết luận và đưa ra quyết định phù hợp không?
+In **Security Assurance**, IR quality depends heavily on evidence: can we know what happened, cross-verify it, define the limits of conclusions, and make appropriate decisions?
 
-### 7.1. Nguồn chứng cứ thường gặp
+### 7.1. Common Evidence Sources
 
-| Nguồn | Giá trị điều tra | Giới hạn |
+| Source | Investigative Value | Limitations |
 |---|---|---|
-| **Identity/IdP logs** | Đăng nhập, MFA, refresh/revoke, grant permissions | Có thể thiếu session context hoặc log đã hết retention |
-| **Cloud audit events** | Ai gọi API thay IAM, storage, network, key, log | Management events và data access events có thể cần bật riêng |
-| **Application logs/traces** | Endpoint, correlation ID, business action, authz result | Logging level, data minimization và clock drift ảnh hưởng |
-| **Host/EDR telemetry** | Process, network, persistence, file events | Không phải host nào cũng có agent; EDR có thể bị vô hiệu hóa |
-| **Network/DNS/proxy logs** | Outbound activity, domain, session metadata | Không luôn cho thấy payload hoặc actor chính xác |
-| **Registry/CI/CD audit** | Build, push/deploy, artifact digest, service credentials | Dễ nhầm tag mutable với digest đang chạy |
-| **Storage/DB audit** | Đọc, ghi, xóa, export và permission changes | Có thể có sampling, không bật data events hoặc log bị thiếu |
-| **Volatile memory/process state** | Session/process tạm thời, một số dấu vết xâm nhập | Thường mất khi reboot; thu thập phức tạp, cần thẩm quyền |
-| **Screenshots/chat/ticket** | Timeline và quyết định của con người | Dễ thiếu ngữ cảnh và chưa chắc chứng minh runtime behavior |
+| **Identity/IdP logs** | Logins, MFA, refresh/revoke, permission grants | May lack session context or have passed retention |
+| **Cloud audit events** | Who called APIs to change IAM, storage, network, keys, logs | Management events and data access events may require separate enablement |
+| **Application logs/traces** | Endpoints, correlation IDs, business actions, authz results | Affected by logging level, data minimization, and clock drift |
+| **Host/EDR telemetry** | Processes, network, persistence, file events | Not every host has an agent; EDR can be disabled |
+| **Network/DNS/proxy logs** | Outbound activity, domains, session metadata | Do not always show payload or exact actor |
+| **Registry/CI/CD audit** | Builds, push/deploy, artifact digests, service credentials | Easy to confuse mutable tags with running digests |
+| **Storage/DB audit** | Reads, writes, deletes, exports, and permission changes | May have sampling, disabled data events, or missing logs |
+| **Volatile memory/process state** | Ephemeral sessions/processes, certain intrusion traces | Usually lost on reboot; complex collection requiring authority |
+| **Screenshots/chat/tickets** | Human timeline and decisions | Easily lack context and do not necessarily prove runtime behavior |
 
-**Không tìm được log ≠ không có hành vi.** Cần kiểm tra logging coverage, thời gian thu thập, quyền truy cập, trạng thái pipeline và retention trước khi kết luận.
+**Not finding a log ≠ the behavior did not occur.** Check logging coverage, collection window, access permissions, pipeline health, and retention before concluding.
 
-### 7.2. Chain of custody là gì?
+### 7.2. What Is Chain of Custody?
 
-**Chain of custody (chuỗi quản lý chứng cứ)** ghi lại **ai thu thập, xử lý, chuyển giao, lưu và truy cập artifact khi nào, bằng phương pháp nào**. Nó hỗ trợ đánh giá tính toàn vẹn và sự phù hợp của bằng chứng với yêu cầu nội bộ hoặc pháp lý, nhưng không bảo đảm mọi artifact tự động đủ giá trị pháp lý.
+**Chain of custody** documents **who collected, handled, transferred, stored, and accessed an artifact, when, and by what method**. It supports evaluating evidence integrity and suitability for internal or legal requirements, though it does not guarantee every artifact automatically holds legal admissibility.
 
-Một evidence record có thể chứa:
+An evidence record may contain:
 
 ```yaml
 evidence_id: IR-EV-EXAMPLE-001
@@ -304,158 +304,158 @@ limitations:
   - "Only configured audit event types available"
 ```
 
-Đây là **mẫu hư cấu**, với giá trị hash placeholder. Khi làm thật, hash phải tính trên **bytes của artifact cụ thể**, bản gốc và bản đã redact có hash riêng. Nên giữ dữ liệu gốc ở nơi hạn chế quyền, có audit hoặc cơ chế chống sửa; bản chia sẻ cho reviewer được tối thiểu hóa dữ liệu.
+This is a **fictional sample** with a placeholder hash value. In real work, hashes must be computed over **the exact bytes of the specific artifact**, with separate hashes for originals and redacted copies. Originals should be kept in a restricted-access location with auditing or tamper-resistance; copies shared with reviewers should be data-minimized.
 
-### 7.3. Tạo timeline không nhầm thời gian
+### 7.3. Building a Timeline Without Time Confusion
 
-Phân biệt:
+Distinguish between:
 
-- **Event time:** lúc hành vi xảy ra theo nguồn.
-- **Ingest/collection time:** lúc log vào hệ thống hoặc được thu thập.
-- **Detection/alert time:** lúc rule cảnh báo.
-- **Decision/action time:** lúc đội IR quyết định và thực hiện.
+- **Event time:** when the behavior occurred according to the source.
+- **Ingest/collection time:** when the log entered the system or was collected.
+- **Detection/alert time:** when the rule fired an alert.
+- **Decision/action time:** when the IR team decided and acted.
 
-Sử dụng timezone nhất quán (thường UTC) và ghi clock skew khi biết. Không nối log từ hai hệ thống có đồng hồ lệch thành quan hệ nguyên nhân-kết quả chắc chắn nếu chưa kiểm chứng.
+Use a consistent timezone (usually UTC) and record clock skew when known. Do not link logs from two systems with skewed clocks into a definitive cause-and-effect chain without verification.
 
-### 7.4. Xử lý dữ liệu nhạy cảm trong bằng chứng
+### 7.4. Handling Sensitive Data in Evidence
 
-Ảnh chụp RAM, packet capture hoặc log thô có thể chứa **password, token, PII, khóa riêng và bí mật nghiệp vụ**. Chỉ nhân sự có quyền mới thu thập, truy cập hoặc chia sẻ. Với các yêu cầu pháp lý/forensic, phải phối hợp bộ phận chuyên trách để không làm mất bằng chứng hoặc vi phạm hạn chế quyền riêng tư.
+RAM captures, packet captures, or raw logs may contain **passwords, tokens, PII, private keys, and business secrets**. Only authorized personnel may collect, access, or share them. For legal/forensic requirements, coordinate with specialized teams so evidence is not lost and privacy restrictions are not violated.
 
-Một checksum giúp phát hiện thay đổi so với giá trị đối chiếu đáng tin, **không** chứng minh sự kiện là thật hay người đã tạo dữ liệu. Chất lượng chứng cứ còn phụ thuộc nguồn, phương pháp, quyền, trạng thái hệ thống và những điều chưa quan sát.
+A checksum helps detect modification relative to a trusted reference value; it does **not** prove an event is authentic or who created the data. Evidence quality also depends on source, method, permissions, system state, and unobserved gaps.
 
-## 8. Playbook và runbook: phân biệt để phối hợp đúng
+## 8. Playbook and Runbook: Distinguishing Them for Proper Coordination
 
-**Playbook** mô tả cách ứng phó cho **loại sự cố** — mục tiêu, quyết định, dữ liệu cần thu, lựa chọn containment, vai trò, escalation và tiêu chí phục hồi. **Runbook** thường là thủ tục kỹ thuật cụ thể để thực hiện một thao tác, ví dụ khóa một service principal, lấy cloud audit snapshot hoặc rollback deployment.
+A **playbook** describes how to respond to an **incident type** — objectives, decisions, data to collect, containment options, roles, escalation, and recovery criteria. A **runbook** is typically a specific technical procedure to perform an action, such as disabling a service principal, taking a cloud audit snapshot, or rolling back a deployment.
 
 | Playbook | Runbook |
 |---|---|
-| “Ứng phó nghi lộ cloud credential” | “Thu hồi token test theo provider A và xác minh API denies” |
-| Có cây quyết định dựa trên impact và độ tin cậy | Có bước thao tác, precondition, expected result, rollback |
-| Phân công IC, DFIR, SRE, legal và comms | Xác định quyền cần có, script/tool, người thực thi |
-| Bao quát điều tra, containment, recovery, lessons learned | Tập trung một thủ tục có thể kiểm tra |
+| "Respond to suspected cloud credential exposure" | "Revoke test token in provider A and verify API denies" |
+| Contains decision trees based on impact and confidence | Contains operational steps, preconditions, expected result, rollback |
+| Assigns IC, DFIR, SRE, legal, and comms | Specifies required permissions, scripts/tools, executor |
+| Covers investigation, containment, recovery, lessons learned | Focuses on a single testable procedure |
 
-**Playbook không nên là danh sách lệnh thiếu điều kiện.** Ví dụ “disable account” có thể ngăn attacker nhưng cũng ngắt hàng trăm service; người thực hiện phải biết phụ thuộc, approval, đường thay thế và cách khôi phục. Những lệnh có tác động cao nên được diễn tập trước trong sandbox.
+**A playbook should not be a list of unconditional commands.** For example, "disable account" may stop an attacker but also break hundreds of services; operators must know dependencies, approvals, alternate paths, and recovery steps. High-impact commands should be rehearsed beforehand in a sandbox.
 
-### 8.1. Mẫu cấu trúc một playbook
+### 8.1. Sample Playbook Structure
 
 ```text
 Playbook: Suspicious workload credential use
-Trigger: Alert hoặc báo cáo có bằng chứng nghi lạm dụng
-Scope: Cloud accounts/workloads cụ thể
+Trigger: Alert or report with evidence of suspected abuse
+Scope: Specific cloud accounts/workloads
 Incident owner: Incident Commander / Cloud owner
 
-1. Triage: xác định actor, resource, timeframe, indicators, confidence
-2. Evidence: snapshot audit logs, config, token metadata theo quyền
-3. Containment options: hạn quyền, revoke session/key, chặn route
-4. Decision: ai phê duyệt, impact, rollback, tiêu chí khẩn cấp
-5. Eradication: sửa cơ chế lộ key, least privilege, redeploy
+1. Triage: identify actor, resource, timeframe, indicators, confidence
+2. Evidence: snapshot audit logs, config, token metadata per permissions
+3. Containment options: restrict permissions, revoke session/key, block route
+4. Decision: who approves, impact, rollback, emergency criteria
+5. Eradication: fix key exposure mechanism, least privilege, redeploy
 6. Recovery: verify service + unauthorized access denied + monitoring
 7. Communication: stakeholders, legal/privacy triggers
 8. Closure: criteria, residual risks, after-action review
 ```
 
-Các bước có thể được thực hiện song song hoặc điều chỉnh dựa trên diễn biến; không coi playbook là lý do từ chối quyết định khẩn cấp có căn cứ.
+Steps can run in parallel or be adjusted based on developments; do not treat a playbook as a reason to refuse a justified emergency decision.
 
-## 9. Ví dụ xuyên suốt: nghi lộ credential của workload cloud
+## 9. End-to-End Example: Suspected Cloud Workload Credential Exposure
 
-### 9.1. Bối cảnh bài toán
+### 9.1. Problem Context
 
-Một ứng dụng `order-api` chạy trên nền tảng cloud dùng **workload identity** để đọc một số object phục vụ đơn hàng. Nhóm phát hiện một token hoặc key có khả năng bị lộ trong một job CI/CD; sau đó hệ thống giám sát ghi nhận truy cập storage bất thường từ một vị trí ngoài quy trình triển khai.
+An `order-api` application running on a cloud platform uses a **workload identity** to read certain objects for orders. The team discovers a token or key may have been exposed in a CI/CD job; monitoring subsequently records unusual storage access from a location outside the deployment workflow.
 
-Giả định trong **môi trường lab được cấp phép**:
+Assumptions in an **authorized lab environment**:
 
-- `SERVICE_ORDER` là danh tính ứng dụng; không phải tài khoản con người.
-- `LAB_BUCKET_A` chứa các object canary không có dữ liệu khách hàng thật.
-- Audit events có thời điểm UTC, actor, action, resource, kết quả và request ID.
-- CI job có lịch sử thay đổi và credential metadata được phép kiểm tra.
-- Có thể thu hồi/rotate identity thử nghiệm mà không gây gián đoạn production.
+- `SERVICE_ORDER` is an application identity, not a human account.
+- `LAB_BUCKET_A` contains canary objects with no real customer data.
+- Audit events include UTC timestamp, actor, action, resource, outcome, and request ID.
+- The CI job has change history and inspectable credential metadata.
+- The test identity can be revoked/rotated without disrupting production.
 
-**Không mặc định credential chắc chắn đã bị đánh cắp** chỉ vì có dấu hiệu log bất thường; giả thuyết cần được xác minh. Ví dụ dưới đây là hư cấu nhằm dạy phương pháp IR và evidence, không mô tả một cuộc tấn công thực tế.
+**Do not assume the credential was definitely stolen** simply because of unusual log signs; hypotheses must be verified. The example below is fictional to teach IR and evidence methodology, not a description of a real attack.
 
-### 9.2. Giai đoạn phát hiện và triage
+### 9.2. Detection and Triage Phase
 
-Hệ thống SIEM tạo alert `ALERT-LAB-771`: `SERVICE_ORDER` phát sinh chuỗi `GetObject` ngoài cửa sổ triển khai thông thường. Analyst cần:
+The SIEM generates alert `ALERT-LAB-771`: `SERVICE_ORDER` generates a sequence of `GetObject` calls outside the normal deployment window. The analyst needs to:
 
-1. Xác nhận log nguồn thật, đúng account/region, không phải replay hoặc dashboard mock.
-2. Đối chiếu principal, phiên hoặc credential ID với metadata và cơ chế xác thực của provider.
-3. Kiểm tra IP/đường truy cập, thay đổi CI, workload rollout và các tác vụ backup/export hợp lệ.
-4. Xác minh resource nào đã bị truy cập và có phản hồi thành công hay chỉ bị từ chối.
-5. Đánh giá nguy cơ hiện tại: credential còn hiệu lực, phạm vi quyền, dữ liệu nằm trong ranh giới đó.
-6. Phân biệt **sự kiện đã xác nhận** với **giả thuyết** (ví dụ “key lộ ở CI”) đang điều tra.
+1. Confirm the source log is genuine, from the right account/region, not a replay or mock dashboard.
+2. Correlate the principal, session, or credential ID with provider metadata and authentication mechanisms.
+3. Check the IP/access path, CI changes, workload rollouts, and legitimate backup/export tasks.
+4. Verify which resources were accessed and whether responses succeeded or were only denied.
+5. Assess current risk: whether the credential is still valid, its permission scope, and data within that boundary.
+6. Distinguish **confirmed events** from **hypotheses** (e.g., "key exposed in CI") under investigation.
 
-### 9.3. Lập timeline từ chứng cứ
+### 9.3. Building an Evidence-Based Timeline
 
-| UTC — giả lập | Quan sát / hành động | Loại thông tin | Evidence reference |
+| UTC — Simulated | Observation / Action | Information Type | Evidence Reference |
 |---|---|---|---|
-| 01:02 | CI job thay đổi cấu hình và chạy bước build | Quan sát | `CI-LOG-LAB-01` |
-| 01:15 | Audit log ghi thao tác đọc canary bằng `SERVICE_ORDER` từ nguồn không thường gặp | Quan sát | `CLOUD-EVENT-801` |
-| 01:18 | SIEM tạo alert về access pattern | Quan sát | `ALERT-LAB-771` |
-| 01:22 | Analyst xác định resource, principal và alert không nằm trong test đã được khai báo | Kết quả triage | `TRIAGE-LAB-01` |
-| 01:25 | IC được chỉ định; incident `IR-LAB-001` được khai báo | Quyết định | `INCIDENT-LOG-001` |
-| 01:29 | Thu snapshot các audit events và cấu hình identity theo quyền read-only | Hành động bảo toàn | `IR-EV-01..03` |
-| 01:34 | IC phê duyệt vô hiệu credential thử nghiệm và chuyển ứng dụng sang identity an toàn | Quyết định containment | `DECISION-004` |
-| 01:37 | Credential cũ bị từ chối ở kiểm thử negative control | Kết quả containment | `TEST-REVOKE-01` |
-| 02:05 | Tìm thấy một bước CI không phù hợp policy đã xuất credential ra log | Phát hiện về nguyên nhân | `CI-FINDING-02` |
-| 02:40 | Sửa bước build, rotate secret và giới hạn role; deploy lại từ artifact tin cậy | Hành động eradication/recovery | `CHANGE-081` |
-| 03:05 | Smoke test pass, credential cũ bị từ chối, monitoring hoạt động | Bằng chứng recovery | `RETEST-09` |
-| Ngày tiếp theo | Review phạm vi, hoàn thiện risk và action items | Lessons learned | `AAR-IR-LAB-001` |
+| 01:02 | CI job changes configuration and runs build step | Observation | `CI-LOG-LAB-01` |
+| 01:15 | Audit log records canary reads by `SERVICE_ORDER` from an unusual source | Observation | `CLOUD-EVENT-801` |
+| 01:18 | SIEM generates alert on access pattern | Observation | `ALERT-LAB-771` |
+| 01:22 | Analyst identifies resource, principal, and confirms alert is not part of a declared test | Triage result | `TRIAGE-LAB-01` |
+| 01:25 | IC designated; incident `IR-LAB-001` declared | Decision | `INCIDENT-LOG-001` |
+| 01:29 | Capture snapshots of audit events and identity config using read-only permissions | Preservation action | `IR-EV-01..03` |
+| 01:34 | IC approves disabling test credential and migrating application to a secure identity | Containment decision | `DECISION-004` |
+| 01:37 | Old credential denied in negative control test | Containment result | `TEST-REVOKE-01` |
+| 02:05 | Non-compliant CI step found printing credential to logs | Cause finding | `CI-FINDING-02` |
+| 02:40 | Fix build step, rotate secret, and restrict role; redeploy from trusted artifact | Eradication/recovery action | `CHANGE-081` |
+| 03:05 | Smoke tests pass, old credential denied, monitoring active | Recovery evidence | `RETEST-09` |
+| Next day | Review scope, finalize risks and action items | Lessons learned | `AAR-IR-LAB-001` |
 
-Timeline phải chỉ rõ **sự kiện xảy ra**, **thời điểm được phát hiện**, **quyết định** và **hành động**. Không gán `CI-LOG-LAB-01` là nguyên nhân chắc chắn ở phút 01:02 khi thời điểm đó chưa có bằng chứng kết nối với credential; thông tin kết luận từ điều tra sau được ghi như finding có thời gian phát hiện riêng.
+The timeline must clearly separate **when an event occurred**, **when it was detected**, **decisions**, and **actions**. Do not label `CI-LOG-LAB-01` as the confirmed cause at minute 01:02 when no evidence connected it to the credential at that moment; conclusions from later investigation are recorded as findings with their own discovery timestamps.
 
-### 9.4. Quyết định containment có đánh đổi
+### 9.4. Containment Decisions with Trade-offs
 
-Ba phương án có thể được bàn:
+Three options may be discussed:
 
-| Phương án | Lợi ích | Rủi ro vận hành | Điều kiện áp dụng |
+| Option | Benefit | Operational Risk | Application Conditions |
 |---|---|---|---|
-| Thu hồi credential/token đang nghi lộ | Giảm khả năng tiếp tục dùng quyền cũ | Nếu cùng credential được nhiều service dùng, có thể gây lỗi | Có phương án chuyển identity, rollback và giám sát |
-| Thu hẹp policy IAM xuống resource cần thiết | Giảm blast radius | Có thể làm hỏng job hợp lệ chưa được inventory | Xác nhận quyền tối thiểu, test service workflow |
-| Tạm hạn chế đường truy cập storage/egress | Giảm tiếp cận dữ liệu ngay | Có thể ngắt backup, ứng dụng hoặc logging | Đánh giá tác động, xác định scope và thời hạn |
+| Revoke/disable suspected exposed credential/token | Reduces ability to continue using old permissions | If multiple services share the credential, may cause outages | Identity migration path, rollback, and monitoring ready |
+| Narrow IAM policy to required resources | Reduces blast radius | May break legitimate uninventoried jobs | Confirm least privilege, test service workflows |
+| Temporarily restrict storage/egress access path | Immediately reduces data reachability | May break backups, applications, or logging | Impact assessment, defined scope and duration |
 
-Không nên chọn “xóa mọi log CI rồi đổi tên token” vì xóa bằng chứng và không giải quyết bản chất. Với hệ thống sản xuất, cần cân nhắc **thu thập volatile evidence trước hoặc song song** khi an toàn; nếu nghi có khai thác đang diễn ra, containment có thể được ưu tiên để chặn thiệt hại.
+Do not choose "delete all CI logs and rename the token" because that destroys evidence and fails to address the root issue. For production systems, consider **collecting volatile evidence before or in parallel** when safe; if active exploitation is suspected, containment may take priority to stop damage.
 
-### 9.5. Eradication: sửa nguyên nhân chứ không chỉ biểu hiện
+### 9.5. Eradication: Fix the Cause, Not Just the Symptom
 
-Giả sử điều tra xác nhận bước CI chạy lệnh có thể vô tình in credential vào log. Hành động khắc phục:
+Suppose the investigation confirms a CI step running a command could inadvertently print credentials to logs. Remediation actions:
 
-- Thay cơ chế cấp quyền cho CI bằng identity/token ngắn hạn khi có thể, hạn chế scope.
-- Loại bỏ việc ghi secret từ job, kiểm tra pipeline steps và cách mask/redact.
-- Thu hồi credential cũ và kiểm tra quyền còn hiệu lực qua session/token cơ chế provider.
-- Kiểm tra lịch sử log/artifact, các bản copy liên quan, actor có quyền đọc log và nhu cầu xử lý exposure.
-- Xác định những tài nguyên đã có access bằng credential đó trong khoảng thời gian liên quan; ghi **phạm vi chắc chắn** và những khoảng log chưa có.
-- Bổ sung security tests cho CI và rule phát hiện sử dụng credential bất thường.
+- Replace CI credential provisioning with short-lived identities/tokens where possible, with scoped permissions.
+- Eliminate secret printing from jobs; inspect pipeline steps and masking/redaction mechanisms.
+- Revoke old credentials and verify active permissions across provider session/token mechanisms.
+- Inspect log/artifact history, related copies, actors with log-read permissions, and exposure-handling needs.
+- Identify resources accessed with that credential during the relevant window; record **confirmed scope** and any log gaps.
+- Add security tests for CI and detection rules for anomalous credential usage.
 
-**Đổi secret không làm dữ liệu đã bị đọc tự động “chưa từng bị đọc”.** Nếu có khả năng dữ liệu đã bị truy cập, phần privacy/legal và impact assessment vẫn phải được thực hiện.
+**Rotating a secret does not automatically make already-read data "unread."** If data may have been accessed, privacy/legal and impact assessments must still be conducted.
 
-### 9.6. Recovery và negative control
+### 9.6. Recovery and Negative Controls
 
-Không chỉ xác nhận ứng dụng hoạt động. Thử lại:
+Do not merely confirm the application works. Re-test:
 
 | Test | Expected |
 |---|---|
-| Service mới đọc object được phép | Thành công với identity mới và phạm vi đúng |
-| Credential cũ truy cập object canary | Bị từ chối theo đúng revocation semantics |
-| Identity mới đọc object ngoài phạm vi | Bị từ chối |
-| CI job mới chạy | Thành công, không đưa secret vào log/artifact |
-| Audit event cho thử nghiệm mới | Tới log destination, đúng actor/action, không làm lộ token |
-| Detection rule cho access pattern bất thường | Tạo tín hiệu trong thử nghiệm có phép |
-| Bộ smoke/regression test chính | Không mất chức năng nghiệp vụ quan trọng |
+| Updated service reads permitted objects | Succeeds with new identity and proper scope |
+| Old credential accesses canary object | Denied according to revocation semantics |
+| New identity reads out-of-scope object | Denied |
+| New CI job runs | Succeeds without writing secrets to logs/artifacts |
+| Audit event for new test | Reaches log destination with accurate actor/action, without leaking tokens |
+| Detection rule for anomalous access pattern | Generates signal in authorized test |
+| Core smoke/regression test suite | No loss of critical business functionality |
 
-Nếu credential cũ vẫn còn phiên hợp lệ theo cơ chế của provider, phải xử lý đúng cơ chế thu hồi session và ghi kết quả thực tế, **không mặc định rotate key luôn vô hiệu hóa mọi session ngay lập tức**.
+If the old credential still has valid sessions under provider semantics, handle session revocation properly and record actual results; **do not assume rotating a key immediately invalidates all sessions**.
 
-### 9.7. Kết luận assurance có giới hạn
+### 9.7. Scoped Assurance Conclusion
 
-Một kết luận được bằng chứng hỗ trợ có thể là:
+An evidence-backed conclusion might read:
 
-> “Trong lab, quyền sử dụng credential `SERVICE_ORDER` cũ đã bị từ chối ở các phép thử xác định; pipeline CI được sửa và kiểm tra không còn xuất secret qua đường đã phát hiện; quyền identity mới được giới hạn, ứng dụng hoạt động và logging đã được kiểm chứng. Việc credential có bị lạm dụng ở các hệ thống ngoài scope vẫn chưa được kết luận.”
+> "In the lab, use of the old `SERVICE_ORDER` credential was denied in defined tests; the CI pipeline was fixed and verified to no longer output secrets via the discovered path; the new identity's permissions were scoped, the application operates properly, and logging was verified. Whether the credential was abused in out-of-scope systems remains inconclusive."
 
-**Không viết:** “Toàn bộ cloud đã an toàn và không có dữ liệu nào bị lộ” chỉ dựa trên việc credential cũ không dùng được nữa.
+**Do not write:** "The entire cloud is safe and no data was leaked" based solely on the old credential no longer working.
 
-## 10. Hồ sơ incident và giao tiếp trong quá trình xử lý
+## 10. Incident Records and Communication During Response
 
-Trong sự cố, thông tin thiếu, thay đổi nhanh và có thể chưa chắc chắn. Cần **một kênh ghi nhận quyết định** thống nhất để tránh người thực thi hành động trái nhau.
+During an incident, information is incomplete, fast-changing, and potentially uncertain. **One unified channel for recording decisions** is needed to prevent responders from taking conflicting actions.
 
-### 10.1. Mẫu incident record
+### 10.1. Sample Incident Record
 
 ```yaml
 incident_id: IR-LAB-001
@@ -494,66 +494,66 @@ communication:
   legal_or_privacy_review: "not applicable to synthetic lab data"
 ```
 
-Mẫu hư cấu chỉ nhằm học cách ghi thông tin. Không sao chép giá trị severity hoặc “not applicable” cho incident thật; trong môi trường có dữ liệu cá nhân, nghĩa vụ pháp lý/hợp đồng cần được đánh giá bằng dữ kiện thực tế.
+This fictional template is solely for learning how to record information. Do not copy the severity value or "not applicable" to real incidents; in environments with personal data, legal/contractual obligations must be assessed using actual facts.
 
-### 10.2. Mẫu cập nhật tình hình
+### 10.2. Status Update Template
 
-Một status update tốt trả lời ngắn gọn:
+A good status update concisely answers:
 
-- **Trạng thái:** đang điều tra, containment, recovery hay theo dõi hậu sự cố?
-- **Điều đã xác nhận:** bằng chứng nào, hệ thống nào và tác động nào?
-- **Điều chưa rõ:** phạm vi còn nghi ngờ và điều kiện cần xác minh?
-- **Hành động đã thực hiện:** ai, lúc nào, thay đổi nào, kết quả?
-- **Rủi ro còn lại và bước kế tiếp:** owner, tiêu chí hoàn thành, thời điểm cập nhật kế tiếp.
+- **Status:** investigating, containment, recovery, or post-incident monitoring?
+- **Confirmed:** what evidence, which systems, and what impact?
+- **Unknown:** suspected scope and conditions needing verification?
+- **Actions taken:** who, when, what change, what outcome?
+- **Remaining risks and next steps:** owner, completion criteria, next update time.
 
-Ví dụ:
+Example:
 
-> “Đã xác nhận các request bất thường sử dụng workload identity trên tài nguyên thử nghiệm A. Nhóm đang bảo quản audit logs và xác minh liệu credential có bị lộ từ job CI. Đã giảm quyền theo quyết định của Incident Commander; ứng dụng vẫn hoạt động theo smoke test. Chưa đủ bằng chứng kết luận phạm vi bên ngoài tài sản đã kiểm.”
+> "Confirmed unusual requests using a workload identity on test resource A. The team is preserving audit logs and verifying whether the credential was exposed from a CI job. Permissions were reduced per the Incident Commander's decision; the application remains operational per smoke tests. Insufficient evidence to conclude scope beyond inspected assets."
 
-Không sử dụng ngôn ngữ khẳng định rò rỉ dữ liệu nếu chỉ có tín hiệu bất thường chưa được kiểm chứng. Đồng thời tránh giấu mức độ chưa rõ: người quyết định cần biết **điều không biết** để đánh giá rủi ro.
+Do not use language asserting a data breach if there are only unverified anomalous signals. At the same time, avoid hiding uncertainty: decision-makers need to know **what is unknown** to assess risk.
 
-### 10.3. Phối hợp truyền thông và báo cáo
+### 10.3. Coordinating Communications and Reporting
 
-Đối tượng và chi tiết cần thông báo phụ thuộc severity, khách hàng bị ảnh hưởng, hợp đồng, quy định áp dụng và thông tin đã kiểm chứng. Nhóm pháp chế/privacy cùng bộ phận truyền thông phê duyệt thông điệp khi cần. Không đưa timeline forensic, kỹ thuật phòng vệ hoặc dữ liệu nhạy cảm vào kênh công khai nếu không có lý do và quyền phù hợp.
+Audiences and details to communicate depend on severity, affected customers, contracts, applicable regulations, and verified information. Legal/privacy and communications approve messaging when needed. Do not put forensic timelines, defensive techniques, or sensitive data into public channels without justification and proper authorization.
 
-**Không đặt một hạn thông báo chung cho mọi sự cố.** Yêu cầu pháp lý có thể khác nhau theo quốc gia, ngành, loại dữ liệu và vai trò bên xử lý; IR playbook phải chỉ ra ai chịu trách nhiệm xác định hạn thật và kích hoạt quy trình kịp thời.
+**Do not set a single fixed notification deadline for all incidents.** Legal requirements vary by jurisdiction, industry, data type, and processing role; the IR playbook must identify who is responsible for determining actual deadlines and triggering workflows promptly.
 
-## 11. Khôi phục: điều kiện đóng sự cố và rủi ro tồn dư
+## 11. Recovery: Incident Closure Criteria and Residual Risk
 
-### 11.1. Khi nào có thể chuyển sang monitoring?
+### 11.1. When to Transition to Monitoring?
 
-Việc chuyển từ ứng phó khẩn cấp sang giám sát tăng cường hoặc hậu kiểm nên dựa trên **exit criteria**:
+Transitioning from emergency response to heightened monitoring or post-incident review should rely on **exit criteria**:
 
-1. Hành vi tấn công đã được ngăn hoặc giảm xuống mức rủi ro được chấp thuận.
-2. Các credential, tài khoản, đường truy cập hoặc persistence thuộc scope đã được xử lý và kiểm tra lại.
-3. Dịch vụ phục hồi theo yêu cầu, các test chức năng và security regression cần thiết đã đạt.
-4. Bằng chứng quan trọng đã được bảo quản, điểm mù logging và phạm vi không rõ được ghi nhận.
-5. Chủ hệ thống, IC và các bên có thẩm quyền chấp thuận trạng thái mới.
-6. Các remediation còn lại có owner, SLA, biện pháp bù trừ và cơ chế theo dõi.
+1. Attack behavior has been stopped or reduced to an accepted risk level.
+2. In-scope credentials, accounts, access paths, or persistence have been handled and rechecked.
+3. Services are restored as required, with functional and needed security regression tests passing.
+4. Critical evidence is preserved; logging blind spots and unknown scope are documented.
+5. System owners, IC, and authorized parties approve the new state.
+6. Remaining remediations have owners, SLAs, compensating controls, and tracking mechanisms.
 
-**Một sự cố có thể đóng về mặt điều phối khẩn cấp trong khi risk remediation vẫn còn mở.** Khi đó phải nêu rõ nguy cơ tồn dư, ticket và điều kiện tái mở nếu xuất hiện bằng chứng mới.
+**An incident can be closed in terms of emergency coordination while risk remediation remains open.** In that case, residual risks, tickets, and reopen conditions if new evidence emerges must be explicitly stated.
 
-### 11.2. Kiểm tra nguồn phục hồi có đáng tin không?
+### 11.2. Verifying Whether Recovery Sources Are Trusted
 
-| Thành phần | Cần xác minh | Nếu bỏ qua |
+| Component | Must Verify | If Skipped |
 |---|---|---|
-| **Image / artifact** | Digest/build provenance từ nguồn được duyệt, không chứa artifact bị nghi compromise | Đưa lại mã hoặc cấu hình độc hại |
-| **Backup / snapshot** | Thời điểm trước thay đổi độc hại, restore test, key/permission cần thiết | Khôi phục dữ liệu sai/hỏng hoặc không đọc được |
-| **Identity / secrets** | Token đã rotate/revoke, role giới hạn theo policy, session cũ được kiểm tra | Kẻ tấn công dùng lại quyền |
-| **Network / IAM** | Đường truy cập ngoài quyền bị chặn, luồng hợp lệ vẫn hoạt động | Chặn quá rộng hoặc để nguyên bề mặt tấn công |
-| **Application controls** | Security regression và negative controls đạt | Lỗi nguyên nhân vẫn tồn tại |
-| **Logging / monitoring** | Events, alerts và routing khôi phục, có test canary nếu phù hợp | Không biết sự cố tái diễn |
-| **Data integrity** | Bản dữ liệu phục hồi khớp tiêu chí nghiệp vụ, ghi nhận phần không xác minh | Dữ liệu bị sửa trái phép vẫn tồn tại |
+| **Image / artifact** | Digest/build provenance from approved sources, free of suspected compromised artifacts | Reintroduces malicious code or configuration |
+| **Backup / snapshot** | Timestamp prior to malicious change, restore test, required keys/permissions | Restores corrupted/wrong data or unreadable backups |
+| **Identity / secrets** | Tokens rotated/revoked, roles scoped per policy, old sessions checked | Attacker reuses permissions |
+| **Network / IAM** | Unauthorized access paths blocked, legitimate flows operational | Over-blocking or leaving attack surface open |
+| **Application controls** | Security regression and negative controls pass | Root-cause defect persists |
+| **Logging / monitoring** | Events, alerts, and routing restored, with canary test if appropriate | Blind to incident recurrence |
+| **Data integrity** | Restored data matches business criteria; unverified portions documented | Unauthorized data modifications persist |
 
-### 11.3. Đóng sự cố có phải đồng nghĩa không còn rủi ro?
+### 11.3. Does Closing an Incident Mean Zero Risk Remains?
 
-Không. Một số câu hỏi có thể chưa giải đáp đầy đủ (ví dụ log thời gian trước đã hết hạn). Nhóm có thể kết thúc giai đoạn phản ứng sau khi đã kiểm soát hiện tại, ghi **giới hạn điều tra** và quản lý risk acceptance, remediation và monitoring. Không nên nói “không có exfiltration” khi chỉ có thể nói “chưa tìm thấy bằng chứng exfiltration trong log còn truy cập được”.
+No. Some questions may remain partially unanswered (for instance, older logs have expired). The team may conclude the response phase after controlling the current state, recording **investigation limitations**, and managing risk acceptance, remediation, and monitoring. Do not state "no exfiltration occurred" when you can only state "no evidence of exfiltration was found in accessible logs."
 
-## 12. IR kết nối như thế nào với Security Assurance?
+## 12. How Does IR Connect to Security Assurance?
 
-Security Assurance hướng tới **đánh giá có bằng chứng** hệ thống đáp ứng mục tiêu bảo mật. Incident là phép thử không được lên lịch trước của các giả định về nguy cơ, control và khả năng ứng phó.
+Security Assurance aims for **evidence-based assessment** that systems meet security objectives. An incident is an unscheduled test of assumptions regarding threats, controls, and response capability.
 
-### 12.1. Hai chiều phản hồi
+### 12.1. Two-Way Feedback
 
 ```mermaid
 flowchart TD
@@ -562,152 +562,152 @@ flowchart TD
     V --> D["Detection / incident response"]
     D --> E["Incident evidence + timeline + impact"]
     E --> F["Root cause / control effectiveness review"]
-    F --> G["Remediation, acceptance hoặc improvement"]
+    F --> G["Remediation, acceptance, or improvement"]
     G --> H["Retest, audit evidence, assurance decision"]
     H --> R
 ```
 
-Chương trình assurance cung cấp **baseline và security requirements** để xác định incident có nghĩa gì; ngược lại, điều tra sự cố cung cấp chứng cứ về **control thực sự có hoạt động** trong tình huống bất lợi không.
+The assurance program provides **baselines and security requirements** to define what an incident means; conversely, incident investigation provides evidence on whether **controls actually operate** under adverse conditions.
 
-### 12.2. Ví dụ truy vết control
+### 12.2. Control Traceability Example
 
-| Control | Quan sát từ incident | Hành động cải tiến | Bằng chứng đóng vòng |
+| Control | Observation from Incident | Improvement Action | Loop-Closure Evidence |
 |---|---|---|---|
-| `AUTH-01`: service identity được cấp quyền tối thiểu | Credential có thể đọc nhiều bucket không cần thiết | Thu hẹp IAM policy, bổ sung role tests | Effective permissions và negative controls |
-| `CI-SECRET-02`: secret không bị lộ trong build/log | CI step ghi credential ra log | Bảo vệ secret, thay đổi build workflow | CI test, secret scan, log kiểm tra đã redact |
-| `LOG-03`: thao tác storage nhạy cảm có audit event | Một nhóm object không có data events | Bổ sung nguồn log phù hợp và retention | Event canary xuất hiện đúng nơi lưu |
-| `DET-04`: phát hiện hành vi sử dụng identity bất thường | Alert đến sau khi nhiều request đã thực hiện | Sửa detector, data source và routing | Positive/negative detection tests, latency |
-| `IR-05`: containment credential an toàn | Thu hồi gây gián đoạn service khác | Phân tách workload identities và runbook rollback | Diễn tập containment trên lab |
-| `REC-06`: restore an toàn sau incident | Backup có nhưng chưa test khôi phục | Khởi động DR drill, kiểm tra integrity | Restore evidence, thời gian RPO/RTO |
+| `AUTH-01`: service identity granted least privilege | Credential could read unnecessary buckets | Narrow IAM policy, add role tests | Effective permissions and negative controls |
+| `CI-SECRET-02`: secrets not exposed in builds/logs | CI step printed credential to log | Protect secret, change build workflow | CI tests, secret scan, verified redacted logs |
+| `LOG-03`: sensitive storage operations have audit events | One object group lacked data events | Add appropriate log sources and retention | Canary event appears in target destination |
+| `DET-04`: detect anomalous identity usage | Alert arrived after multiple requests executed | Fix detector, data source, and routing | Positive/negative detection tests, latency |
+| `IR-05`: safe credential containment | Revocation disrupted other services | Separate workload identities and rollback runbook | Containment drill in lab |
+| `REC-06`: safe post-incident restore | Backups existed but restore had not been tested | Run DR drill, verify integrity | Restore evidence, RPO/RTO timings |
 
-Một finding chỉ thực sự khép vòng khi **bản sửa, cấu hình hoặc quy trình mới đã được kiểm tra** ở môi trường/bản build phù hợp. Đừng chỉ đóng ticket bằng lý do “đã cập nhật hướng dẫn” nếu control kỹ thuật còn thiếu.
+A finding only truly closes the loop when **the fix, configuration, or new process has been tested** in the appropriate environment/build. Do not close a ticket merely citing "guidelines updated" if technical controls remain missing.
 
-### 12.3. Root cause và contributing factors
+### 12.3. Root Cause and Contributing Factors
 
-Root Cause Analysis (RCA) nên phân biệt:
+Root Cause Analysis (RCA) should distinguish:
 
-- **Direct cause:** cơ chế trực tiếp cho phép truy cập ngoài quyền (ví dụ credential dùng lại).
-- **Contributing factors:** role quá rộng, thiếu secret scanning, logging trễ, quyền xem CI log quá nhiều, thiếu review.
-- **Detection/response gaps:** rule bỏ sót, routing sai, không có người trực, thiếu quyền revoke.
-- **Systemic factors:** asset inventory thiếu, ownership không rõ, ngoại lệ kéo dài, quy trình thay đổi chưa có kiểm tra.
+- **Direct cause:** the immediate mechanism permitting unauthorized access (e.g., reused credential).
+- **Contributing factors:** overly broad role, missing secret scanning, delayed logging, excessive CI log read permissions, missing review.
+- **Detection/response gaps:** missed rules, misrouting, no on-call coverage, missing revoke permissions.
+- **Systemic factors:** incomplete asset inventory, unclear ownership, lingering exceptions, change processes lacking checks.
 
-Nếu chỉ sửa direct cause, tổ chức có thể tái diễn cùng mẫu lỗi ở service khác. Nhưng cũng không nên gán mọi nguyên nhân suy đoán là đã xác nhận; mỗi claim phải gắn evidence hoặc ghi trạng thái *hypothesis*.
+Fixing only the direct cause leaves the organization vulnerable to repeating the same defect pattern in another service. However, do not label every speculative cause as confirmed; every claim must link to evidence or be marked as a *hypothesis*.
 
-### 12.4. Assurance decision sau incident
+### 12.4. Post-Incident Assurance Decision
 
-Một báo cáo tổng kết hữu ích có thể diễn đạt:
+A useful summary report might state:
 
-> “Control `CI-SECRET-02` đã thất bại ở workflow X trong giai đoạn điều tra; credential dùng trong workflow được thay thế, bước log bị loại bỏ và đã có test bảo vệ secret trên build mới. Control `DET-04` phát hiện hành vi nhưng chưa đạt mục tiêu latency. Các tài sản ngoài scope và giai đoạn thiếu audit log vẫn là risk/gap cần theo dõi.”
+> "Control `CI-SECRET-02` failed in workflow X during the investigation period; the credential used in the workflow was replaced, the logging step was removed, and secret-protection tests exist on new builds. Control `DET-04` detected the behavior but missed its latency target. Out-of-scope assets and the window missing audit logs remain risks/gaps to track."
 
-Kết luận có giới hạn như vậy hỗ trợ lãnh đạo quyết định đầu tư, kiểm toán xác minh và developer ưu tiên xử lý hơn câu “incident đã đóng, hệ thống an toàn”.
+Such a scoped conclusion helps leadership make investment decisions, auditors verify controls, and developers prioritize fixes far better than "incident closed, system safe."
 
-## 13. Đo hiệu quả Incident Response
+## 13. Measuring Incident Response Effectiveness
 
-Một chương trình IR tốt không chỉ đo “đã đóng bao nhiêu incident”. Cần đánh giá **khả năng phát hiện, chất lượng quyết định, giới hạn tác động, mức phục hồi và tính hoàn chỉnh của vòng cải tiến**.
+A good IR program does not just measure "how many incidents were closed." It must assess **detection capability, decision quality, impact limitation, recovery level, and improvement-loop completeness**.
 
-### 13.1. Thước đo thời gian và cách định nghĩa
+### 13.1. Time Metrics and Definitions
 
-Giả sử một incident có các mốc:
+Suppose an incident has milestones:
 
 ```text
-t0: Sự kiện gây hại bắt đầu (khi xác định được)
-t1: Hệ thống hoặc con người tạo tín hiệu phát hiện đầu tiên
-t2: Alert được analyst nhận hoặc bắt đầu triage
-t3: Incident được khai báo và phân công điều phối
-t4: Containment có hiệu lực theo tiêu chí
-t5: Khôi phục đáp ứng điều kiện vận hành
-t6: Hậu kiểm và action items được hoàn tất
+t0: Harmful event begins (when determinable)
+t1: System or human generates first detection signal
+t2: Alert is acknowledged by analyst or triage begins
+t3: Incident is declared and coordination assigned
+t4: Containment is effective per criteria
+t5: Recovery meets operational conditions
+t6: Post-incident review and action items completed
 ```
 
-Một số tổ chức dùng:
+Some organizations use:
 
-- **MTTD (Mean Time to Detect):** trung bình từ `t0` đến `t1`, với các incident biết đủ mốc; có thể không đo được chính xác nếu không biết lúc compromise bắt đầu.
-- **MTTA (Mean Time to Acknowledge):** trung bình từ mốc alert được gửi tới mốc analyst xác nhận nhận/đang xử lý; phải công bố hai mốc thực tế vì mỗi tổ chức đặt định nghĩa khác nhau.
-- **Time to contain:** từ mốc đã xác định (ví dụ `t1` hoặc `t3`) đến `t4`; không tự đồng nhất với time to detect.
-- **Time to recover / MTTR:** thời gian đến khi đạt điều kiện phục hồi theo định nghĩa; chữ *R* trong MTTR có thể được các tổ chức dùng cho **respond, remediate, resolve hoặc recover**, vì vậy phải luôn ghi rõ.
-- **Time to close improvement:** từ hậu kiểm đến khi remediation được **xác minh**, khác thời điểm ticket được đóng hành chính.
+- **MTTD (Mean Time to Detect):** average from `t0` to `t1` for incidents with sufficient milestones; may not be accurately measurable if compromise start time is unknown.
+- **MTTA (Mean Time to Acknowledge):** average from when an alert is sent to when an analyst acknowledges receipt/handling; both actual timestamps must be published since organizations define them differently.
+- **Time to contain:** from a defined milestone (e.g., `t1` or `t3`) to `t4`; do not equate this with time to detect.
+- **Time to recover / MTTR:** time until defined recovery conditions are met; the *R* in MTTR may stand for **respond, remediate, resolve, or recover** depending on the organization, so it must always be explicitly stated.
+- **Time to close improvement:** from post-incident review until remediation is **verified**, distinct from administrative ticket closure.
 
-### 13.2. Ví dụ minh họa
+### 13.2. Illustrative Example
 
-Trong một sự cố giả lập:
+In a simulated incident:
 
-- `t0 = 01:15` — truy cập không hợp lệ đầu tiên được xác nhận.
-- `t1 = 01:18` — alert tạo ra.
-- `t3 = 01:25` — incident được khai báo.
-- `t4 = 01:37` — credential cũ bị từ chối trong negative control.
-- `t5 = 03:05` — dịch vụ mới được xác nhận phục hồi theo tiêu chí.
+- `t0 = 01:15` — first unauthorized access confirmed.
+- `t1 = 01:18` — alert generated.
+- `t3 = 01:25` — incident declared.
+- `t4 = 01:37` — old credential denied in negative control.
+- `t5 = 03:05` — new service confirmed recovered per criteria.
 
-Khi đó:
+Then:
 
 \[
-\text{Detection time} = 3\ \text{phút}
+\text{Detection time} = 3\ \text{minutes}
 \]
 
 \[
-\text{Time from declaration to effective containment} = 12\ \text{phút}
+\text{Time from declaration to effective containment} = 12\ \text{minutes}
 \]
 
 \[
-\text{Time from detection to verified recovery} = 107\ \text{phút}
+\text{Time from detection to verified recovery} = 107\ \text{minutes}
 \]
 
-Đây chỉ là **số liệu của một incident giả lập**, không phải các giá trị trung bình MTTD/MTTR của tổ chức. Việc chọn mốc khác nhau sẽ tạo kết quả khác nhau; báo cáo phải mô tả phương pháp, timezone, các incident thiếu timestamp và cách xử lý trường hợp dữ liệu không đủ.
+These are only **metrics from a single simulated incident**, not organizational MTTD/MTTR averages. Choosing different milestones yields different results; reports must describe methodology, timezone, incidents missing timestamps, and how incomplete data is handled.
 
-### 13.3. Các chỉ số chất lượng bổ sung
+### 13.3. Additional Quality Metrics
 
-| Chỉ số | Mục đích | Điều cần tránh |
+| Metric | Purpose | Pitfalls to Avoid |
 |---|---|---|
-| **Incident classification accuracy** | Đánh giá phân loại incident theo review sau xử lý | Coi mọi alert ban đầu bị bác bỏ là “thất bại” |
-| **Evidence completeness** | Tỷ lệ incident có timeline, owner, artifacts, quyết định, recovery evidence | Đủ trường nhưng nội dung không được kiểm chứng vẫn chưa đạt |
-| **Containment verification rate** | Tỷ lệ hành động containment có negative/positive controls phù hợp | Ghi “revoke done” chỉ vì API trả thành công |
-| **Recovery validation coverage** | Tỷ lệ tài sản/dịch vụ phải phục hồi có test đạt | Chỉ kiểm tra một endpoint healthy |
-| **Lessons learned completion** | Tỷ lệ action items có owner, trạng thái, evidence và retest | Đóng ticket khi chỉ cập nhật tài liệu |
-| **Recurrence of root causes** | Theo dõi sự cố có chung cơ chế lỗi | Đếm cùng một incident thành nhiều sự cố |
-| **Escalation effectiveness** | Người có thẩm quyền tham gia đúng lúc | Tối ưu tốc độ mà không tính chất lượng quyết định |
-| **Detection gaps revealed** | Phát hiện thiếu log/rule/coverage sau incident | Che giấu gap để dashboard nhìn tốt |
-| **Business impact** | Downtime, dữ liệu/khách hàng chịu ảnh hưởng, chi phí và rủi ro | Quy đổi mọi sự cố thành severity kỹ thuật mà bỏ tác động nghiệp vụ |
+| **Incident classification accuracy** | Evaluate incident classification via post-handling review | Treating every initially dismissed alert as a "failure" |
+| **Evidence completeness** | Share of incidents with timeline, owner, artifacts, decisions, recovery evidence | Populated fields with unverified content still fail |
+| **Containment verification rate** | Share of containment actions with appropriate negative/positive controls | Recording "revoke done" merely because an API returned success |
+| **Recovery validation coverage** | Share of assets/services requiring recovery with passing tests | Checking only a single healthy endpoint |
+| **Lessons learned completion** | Share of action items with owner, status, evidence, and retest | Closing tickets when only documentation was updated |
+| **Recurrence of root causes** | Track incidents sharing the same failure mechanism | Splitting a single incident into multiple incidents |
+| **Escalation effectiveness** | Authorized personnel engaged at the right time | Optimizing speed without regard to decision quality |
+| **Detection gaps revealed** | Missing logs/rules/coverage uncovered after incidents | Hiding gaps to make dashboards look good |
+| **Business impact** | Downtime, affected data/customers, cost, and risk | Reducing every incident to technical severity while ignoring business impact |
 
-**Cẩn thận với gaming metrics:** rút ngắn thời gian đóng bằng cách bỏ qua điều tra hoặc gọi mọi alert là false positive sẽ cải thiện KPI bề mặt nhưng làm assurance yếu đi. Cần kết hợp số liệu với sample review về bằng chứng, mức tác động và chất lượng quyết định.
+**Beware of gaming metrics:** shortening closure times by skipping investigation or marking every alert a false positive improves surface KPIs while weakening assurance. Metrics must be combined with sample reviews of evidence, impact levels, and decision quality.
 
-## 14. Diễn tập Incident Response: tabletop và kỹ thuật
+## 14. Incident Response Exercises: Tabletop and Technical
 
-Không nên đợi incident thật mới kiểm tra playbook, quyền truy cập và khả năng phối hợp. Diễn tập giúp phát hiện khoảng trống **trước khi hệ thống chịu tổn thất**.
+Do not wait for a real incident to test playbooks, access permissions, and coordination. Exercises uncover gaps **before the system suffers loss**.
 
-### 14.1. Những dạng diễn tập
+### 14.1. Types of Exercises
 
-| Dạng | Mục tiêu | Bằng chứng | Giới hạn |
+| Type | Objective | Evidence | Limitations |
 |---|---|---|---|
-| **Tabletop** | Thảo luận tình huống, quyết định, vai trò, communication và escalation | Biên bản, decision log, gap và action items | Không chứng minh công cụ thực thi hoạt động |
-| **Walkthrough runbook** | Kiểm tra từng thao tác, quyền, prereqs, rollback trên môi trường thử | Kết quả thử, log, người thực hiện | Có thể không phản ánh áp lực sự cố thật |
-| **Technical simulation** | Tạo hành vi vô hại, kiểm tra detection–containment–recovery | Alerts, test IDs, change records, retest | Chỉ đạt những kịch bản đã thử |
-| **Purple-team exercise** | Phối hợp mô phỏng kỹ thuật đe dọa có phê duyệt với detector và defender | Kịch bản, telemetry, kết quả, detection gaps | Không phải phép chứng minh hệ thống không còn tấn công nào |
-| **Backup/DR drill** | Kiểm tra khôi phục trong kịch bản được định nghĩa | Restore outputs, RPO/RTO, phê duyệt | Không thay thế đánh giá attacker persistence |
+| **Tabletop** | Discuss scenarios, decisions, roles, communication, and escalation | Minutes, decision log, gaps, and action items | Does not prove execution tools actually work |
+| **Runbook walkthrough** | Test each step, permission, prerequisite, and rollback in a test environment | Test results, logs, operators | May not reflect real incident pressure |
+| **Technical simulation** | Generate harmless behavior, test detection–containment–recovery | Alerts, test IDs, change records, retests | Only covers tested scenarios |
+| **Purple-team exercise** | Coordinated simulation of approved threat techniques with detectors and defenders | Scenarios, telemetry, results, detection gaps | Not proof that no other attacks exist |
+| **Backup/DR drill** | Test recovery under defined scenarios | Restore outputs, RPO/RTO, approvals | Does not replace assessing attacker persistence |
 
-### 14.2. Kịch bản tabletop ngắn
+### 14.2. Short Tabletop Scenario
 
-**Tình huống:** lúc 09:00 một nhân viên thông báo một URL đến object storage nội bộ xuất hiện trong kênh chia sẻ ngoài tổ chức. Không biết dữ liệu có thể bị truy cập công khai hay chỉ bởi người có tài khoản.
+**Scenario:** at 09:00 an employee reports that a URL to internal object storage appeared in an external sharing channel. It is unknown whether the data is publicly accessible or only accessible to authenticated users.
 
-Người điều phối lần lượt đưa ra các thông tin:
+The facilitator injects updates sequentially:
 
-1. **09:05:** nhóm dữ liệu xác nhận object thuộc nhóm **internal**; chưa biết đường chia sẻ.
-2. **09:12:** một event audit cho thấy đã phát sinh signed URL; chưa rõ thời hạn còn hiệu lực.
-3. **09:18:** ứng dụng vẫn đang cấp URL tương tự theo workflow hiện hành.
-4. **09:25:** chủ hệ thống lo việc chặn endpoint sẽ làm gián đoạn khách hàng.
-5. **09:40:** team audit xác nhận log data access chưa được bật trong một khoảng thời gian.
+1. **09:05:** data team confirms the object is classified **internal**; sharing path unknown.
+2. **09:12:** an audit event shows a signed URL was generated; remaining validity period unknown.
+3. **09:18:** the application is still issuing similar URLs under the current workflow.
+4. **09:25:** the system owner worries blocking the endpoint will disrupt customers.
+5. **09:40:** the audit team confirms data access logs were not enabled for a period of time.
 
-Các câu hỏi cho đội diễn tập:
+Questions for the exercise team:
 
-- Khi nào đủ cơ sở **khai báo incident**? Ai có thẩm quyền?
-- Có thể giảm rủi ro ngay theo cách nào: thu hẹp quyền, ngưng cấp URL, thay signing credential, giới hạn tài nguyên?
-- Loại bằng chứng nào cần lấy trước khi thay đổi cấu hình?
-- Làm sao phân biệt **URL có thể truy cập** với **đã có người đọc dữ liệu**?
-- Không có data access log ảnh hưởng kết luận sự cố như thế nào?
-- Trường hợp nào cần pháp chế/privacy và truyền thông?
-- Negative test và evidence nào chứng minh lỗ hổng chia sẻ đã được khắc phục?
+- When is there sufficient basis to **declare an incident**? Who has authority?
+- How can risk be reduced immediately: narrow permissions, stop issuing URLs, rotate signing credentials, restrict resources?
+- What evidence must be captured before changing configuration?
+- How to distinguish **an accessible URL** from **someone actually reading the data**?
+- How does the absence of data access logs affect incident conclusions?
+- When are legal/privacy and communications required?
+- What negative tests and evidence prove the sharing defect is fixed?
 
-**Kết quả mong đợi:** decision log có thời điểm, giả thuyết, owner; runbook cần bổ sung; việc thiếu log được ghi như **coverage gap**, không tự động kết luận không có truy cập; phương án containment có kiểm soát tác động nghiệp vụ.
+**Expected outcomes:** a decision log with timestamps, hypotheses, and owners; runbook additions; missing logs recorded as a **coverage gap** rather than assuming no access occurred; a containment plan controlling business impact.
 
-### 14.3. Một worksheet diễn tập
+### 14.3. Exercise Worksheet Template
 
 ```markdown
 # Incident Response Exercise Worksheet
@@ -736,38 +736,38 @@ Retest plan and evidence references:
 Reviewer:
 ```
 
-### 14.4. Tiêu chí đạt cho bài tập
+### 14.4. Exercise Pass Criteria
 
-Nhóm học viên phải **đưa ra quyết định có căn cứ thay vì chỉ liệt kê lệnh**, giữ riêng thông tin xác nhận và giả thuyết, phân công người có quyền, xác định rủi ro vận hành của containment, có tiêu chí chứng minh phục hồi và không kết luận vượt quá phạm vi log/test. Action items phải có owner và cách kiểm tra hiệu quả sau sửa.
+Learners must **make evidence-backed decisions rather than merely listing commands**, keep confirmed facts separate from hypotheses, assign authorized owners, identify operational risks of containment, establish criteria proving recovery, and avoid concluding beyond log/test scope. Action items must have owners and post-fix verification methods.
 
-## 15. Những sai lầm phổ biến trong Incident Response
+## 15. Common Mistakes in Incident Response
 
-| Sai lầm | Hậu quả | Thực hành tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Xem mọi alert là incident | Quá tải ứng phó và bỏ sót vụ quan trọng | Định nghĩa declaration criteria và triage có bằng chứng |
-| Dismiss alert vì “không có CVE nghiêm trọng” | Bỏ qua credential abuse, business logic và insider risks | Phân tích hành vi, tài sản và tác động thực tế |
-| Chờ có root cause hoàn hảo mới containment | Kẻ tấn công tiếp tục gây thiệt hại | Quyết định risk-based và ghi rõ độ tin cậy |
-| Cách ly/reboot ngay mà không xét chứng cứ volatile | Mất dữ liệu điều tra quan trọng | Đánh đổi containment–preservation có quyết định và kế hoạch |
-| Thu hồi credential dùng chung không xét phụ thuộc | Làm gián đoạn các dịch vụ khác | Inventory consumers, kế hoạch rotate/rollback, monitor |
-| Khôi phục backup khi đường xâm nhập còn mở | Attacker tái xâm nhập hoặc phá dữ liệu lần nữa | Eradication, identity review và security validation |
-| “Server online” đồng nghĩa recovery an toàn | Bỏ qua integrity, authz, monitoring | Recovery exit criteria và negative controls |
-| Không lưu event ID, source, timestamp và actor | Không tái dựng diễn biến và điều tra độc lập được | Evidence register, timeline, provenance |
-| Xóa log/artifact để “dọn sạch” trước review | Phá chứng cứ và làm mất khả năng học từ sự cố | Thu thập, bảo quản đúng quyền trước khi thay đổi |
-| Kết luận “không có exfiltration” vì không thấy log | Có thể thiếu log hoặc mất telemetry | Công bố logging coverage và giới hạn điều tra |
-| Gửi dump/credential vào group chat rộng | Sinh nguy cơ lộ mới | Phân quyền, redact, kho evidence bảo vệ |
-| Không có Incident Commander | Các nhóm hành động chồng chéo | Phân rõ quyền điều phối, quyết định và cập nhật |
-| Truyền thông khẳng định khi chưa xác minh | Gây hiểu lầm, rủi ro pháp lý và uy tín | Nêu facts, unknowns, người phê duyệt, thời gian cập nhật |
-| Đặt một hạn thông báo cố định cho mọi incident | Có thể sai với nghĩa vụ pháp lý áp dụng | Legal/privacy xác định theo dữ liệu, địa bàn và hợp đồng |
-| Chỉ sửa biểu hiện như IP hoặc một máy chủ | Persistence và nguyên nhân gốc còn tồn tại | Kiểm tra credentials, policies, code, fleet và trust boundary |
-| Đóng incident đồng nghĩa đóng tất cả remediation | Rủi ro tồn dư bị bỏ quên | Incident closure tách với risk/finding follow-up |
-| Postmortem chỉ tìm cá nhân gây lỗi | Hạn chế học hỏi và không sửa quy trình | Phân tích contributing factors, control effectiveness |
-| Tối ưu KPI thời gian đóng ticket | Dễ che giấu phần chưa kiểm | Kết hợp time metrics với evidence và review chất lượng |
-| Không retest sau thay đổi | Chưa biết control có thực sự cải thiện | Gắn finding với fix, validation và owner |
+| Treating every alert as an incident | Response overload and missed critical cases | Define declaration criteria and evidence-based triage |
+| Dismissing alerts because "there is no critical CVE" | Misses credential abuse, business logic, and insider risks | Analyze behavior, assets, and actual impact |
+| Waiting for a perfect root cause before containment | Attacker continues causing damage | Make risk-based decisions and record confidence |
+| Isolating/rebooting immediately without considering volatile evidence | Loss of key investigative data | Conscious containment–preservation trade-off with a plan |
+| Revoking shared credentials without checking dependencies | Disrupts other services | Inventory consumers, rotate/rollback plan, monitor |
+| Restoring backups while the intrusion path remains open | Attacker re-enters or destroys data again | Eradication, identity review, and security validation |
+| "Server online" equals safe recovery | Ignores integrity, authz, monitoring | Recovery exit criteria and negative controls |
+| Not recording event ID, source, timestamp, and actor | Cannot reconstruct events or investigate independently | Evidence register, timeline, provenance |
+| Deleting logs/artifacts to "clean up" before review | Destroys evidence and eliminates learning | Collect and preserve with proper permissions before changes |
+| Concluding "no exfiltration" because no logs were seen | Logs may be missing or telemetry lost | State logging coverage and investigation limitations |
+| Posting dumps/credentials into broad group chats | Creates new exposure risk | Access control, redaction, protected evidence repository |
+| No Incident Commander | Teams take overlapping or conflicting actions | Clearly assign coordination, decision, and update authority |
+| Making definitive statements before verification | Misleading, legal and reputational risks | State facts, unknowns, approver, next update time |
+| Setting one fixed notification deadline for all incidents | May violate applicable legal obligations | Legal/privacy determines based on data, jurisdiction, and contracts |
+| Fixing only symptoms like an IP or single host | Persistence and root cause remain | Check credentials, policies, code, fleet, and trust boundaries |
+| Closing the incident equals closing all remediations | Residual risk gets forgotten | Separate incident closure from risk/finding follow-up |
+| Postmortem only blames an individual | Limits learning and leaves broken processes unfixed | Analyze contributing factors and control effectiveness |
+| Optimizing ticket-closure-time KPIs | Encourages hiding unverified parts | Combine time metrics with evidence and quality reviews |
+| No retesting after changes | Unknown whether controls actually improved | Link findings to fixes, validation, and owners |
 
-## 16. Tổng kết và ghi nhớ
+## 16. Summary and Takeaways
 
-**Incident Response** là năng lực phối hợp cả **con người, quy trình, công nghệ và bằng chứng** để kiểm soát sự cố an ninh từ dấu hiệu ban đầu tới phục hồi và cải tiến. Nó bao gồm chuẩn bị, phát hiện/phân tích, containment, eradication, recovery và lessons learned; các hoạt động có thể chồng lấn, lặp lại và được điều chỉnh theo rủi ro, thẩm quyền và ảnh hưởng kinh doanh.
+**Incident Response** is the capability to coordinate **people, processes, technology, and evidence** to control security incidents from initial signs through recovery and improvement. It encompasses preparation, detection/analysis, containment, eradication, recovery, and lessons learned; activities may overlap, iterate, and adapt to risk, authority, and business impact.
 
-Người làm IR cần liên tục phân biệt **sự kiện — cảnh báo — sự cố**, **điều đã xác nhận — giả thuyết — phần chưa biết**, **giảm tác động — bảo toàn bằng chứng**, và **dịch vụ chạy lại — dịch vụ đã được phục hồi an toàn**. Mọi quyết định quan trọng phải có owner, điều kiện thực hiện, dấu vết và cách kiểm tra.
+IR practitioners must continually distinguish **event — alert — incident**, **confirmed facts — hypotheses — unknowns**, **impact reduction — evidence preservation**, and **service back online — service safely recovered**. Every critical decision must have an owner, execution conditions, an audit trail, and verification methods.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, giá trị lâu dài của IR nằm ở chuỗi **rủi ro → yêu cầu/control → phát hiện → incident evidence → quyết định containment → nguyên nhân/khắc phục → kiểm tra phục hồi → retest → cập nhật threat model, audit và assurance decision**. Mục tiêu cuối cùng không phải “đóng incident nhanh nhất”, mà là **giảm thiệt hại, khôi phục có cơ sở và chứng minh được rằng hệ thống đã trở nên an toàn và có khả năng ứng phó tốt hơn trong phạm vi được kiểm chứng**.
+In **SECURITY_SECURITY_ASSURANCE**, the long-term value of IR lies in the chain **risk → requirements/controls → detection → incident evidence → containment decision → root cause/remediation → recovery verification → retest → updating threat models, audits, and assurance decisions**. The ultimate goal is not to "close incidents fastest," but to **reduce damage, recover with evidence-backed confidence, and prove the system has become more secure and better able to respond within the verified scope**.

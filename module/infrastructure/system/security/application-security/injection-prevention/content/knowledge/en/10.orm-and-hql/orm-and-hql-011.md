@@ -1,141 +1,141 @@
-# Kiểm thử ORM injection — từ truy vấn HQL/JPQL đến SQL thực thi
+# Testing ORM injection — from HQL/JPQL queries to executed SQL
 
-> **Chương:** ORM và HQL  
-> **Chủ đề:** Kiểm thử ORM injection  
-> **Phạm vi:** Application Security — Injection Prevention
+> **Chapter:** ORM and HQL  
+> **Topic:** Testing ORM injection  
+> **Scope:** Application Security — Injection Prevention
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **nguồn dữ liệu không tin cậy** và **điểm diễn giải cú pháp** trong ORM, HQL/JPQL, Criteria API và native SQL.
-2. Phân biệt tình huống **giá trị được bind làm tham số** với tình huống input bị ghép thành biểu thức truy vấn.
-3. Thiết kế ca kiểm thử cho **giá trị lọc, sort, projection, tên thuộc tính, bulk update, native query và dữ liệu được lưu rồi dùng lại**.
-4. Kiểm thử bằng cả **phân tích code**, **unit test**, **integration test dùng database thực** và quan sát query/parameters khi cần.
-5. Xác nhận ORM injection không dẫn tới mở rộng tập bản ghi, vượt quyền tenant, thay đổi dữ liệu ngoài phạm vi hoặc làm lộ lỗi/schema.
-6. Hiểu giới hạn của kiểm thử: câu truy vấn an toàn về cú pháp **không đồng nghĩa** với đúng authorization, an toàn tài nguyên hoặc an toàn khi dữ liệu được đưa tiếp sang HTML, shell hay công cụ AI.
+1. Identify **untrusted data sources** and **syntax-interpretation points** in ORMs, HQL/JPQL, the Criteria API, and native SQL.
+2. Distinguish scenarios where **values are bound as parameters** from scenarios where input is concatenated into query expressions.
+3. Design test cases for **filter values, sorting, projections, property names, bulk updates, native queries, and stored-and-reused data**.
+4. Test via **code analysis**, **unit tests**, **integration tests against a real database**, and query/parameter inspection when needed.
+5. Verify ORM injection cannot widen result sets, bypass tenant authorization, modify out-of-scope data, or leak errors/schema.
+6. Understand testing limits: a syntactically safe query **does not equate** to proper authorization, resource safety, or safety when data moves onward to HTML, shells, or AI tools.
 
-## 1. ORM injection là gì?
+## 1. What is ORM injection?
 
-**ORM (Object–Relational Mapping)** giúp ứng dụng thao tác với dữ liệu quan hệ thông qua entity, model và API truy vấn. Một số hệ ORM cung cấp ngôn ngữ truy vấn riêng, ví dụ **HQL** của Hibernate hoặc **JPQL** của Jakarta Persistence (JPA). Những ngôn ngữ này nói đến **entity và thuộc tính**, thay vì trực tiếp dùng bảng/cột vật lý như SQL.
+An **ORM (Object–Relational Mapping)** lets applications work with relational data through entities, models, and query APIs. Some ORMs expose dedicated query languages, such as Hibernate's **HQL** or Jakarta Persistence (JPA)'s **JPQL**. These languages reference **entities and properties** rather than physical SQL tables and columns directly.
 
-ORM giảm nhu cầu tự nối SQL, nhưng vẫn có thể xuất hiện injection khi:
+ORMs reduce manual SQL concatenation, yet injection can still arise when:
 
-- Ứng dụng nối dữ liệu từ người dùng vào **chuỗi HQL/JPQL**.
-- Sử dụng API **native SQL / raw query** rồi nối giá trị không tin cậy vào SQL.
-- Đưa tên field, path, toán tử, biểu thức sort hay fragment từ bên ngoài vào giao diện dựng truy vấn **không có allowlist**.
-- Dữ liệu được lưu an toàn ở một bước, nhưng khi truy xuất lại bị dùng để dựng chuỗi lệnh hoặc truy vấn ở bước khác (**second-order injection**).
-- Một query builder hoặc thư viện cho phép **literal SQL / raw expression** được sử dụng sai.
+- Applications concatenate user data into **HQL/JPQL strings**.
+- Using **native SQL / raw query** APIs while concatenating untrusted values into SQL.
+- Passing external field names, paths, operators, sort expressions, or fragments into query-building interfaces **without an allowlist**.
+- Data is stored safely at one step, yet when retrieved later is used to build a command or query string at another step (**second-order injection**).
+- A query builder or library exposes **literal SQL / raw expressions** that are misused.
 
-**Không phải cứ sử dụng ORM là có lỗ hổng.** Phần lớn thao tác bình thường như `session.get(Model, id)`, so sánh với thuộc tính model bằng toán tử được thư viện hỗ trợ, hoặc `setParameter` đều có cơ chế giữ dữ liệu và cấu trúc truy vấn tách nhau. Mục tiêu kiểm thử là tìm **đường đi thực tế từ input đến cú pháp truy vấn**, thay vì suy đoán từ việc có ORM.
+**Simply using an ORM does not imply a vulnerability.** Most normal operations—like `session.get(Model, id)`, comparing against model properties using library-supported operators, or `setParameter`—keep data and query structure separate. The goal of testing is tracing **the real path from input to query syntax**, rather than guessing based on the presence of an ORM.
 
-### Một lỗi ORM injection khác một lỗi phân quyền
+### An ORM injection bug differs from an authorization bug
 
-Giả sử truy vấn sau được tham số hóa đúng:
+Suppose the following query is properly parameterized:
 
 ```sql
 SELECT id, email FROM users WHERE id = ?
 ```
 
-Nó có thể **không có SQL injection** nhưng vẫn làm lộ bản ghi của người khác nếu không giới hạn theo người dùng hoặc tenant được xác thực. Kiểm thử bảo mật phải xác nhận **cả an toàn về cú pháp và đúng phạm vi dữ liệu**. Hai phát hiện nên được phân loại riêng để sửa đúng nguyên nhân.
+It may have **no SQL injection** yet still expose someone else's record if not constrained by the authenticated user or tenant. Security testing must verify **both syntactic safety and proper data scope**. Both findings should be classified separately so each root cause is fixed properly.
 
-## 2. Nguồn → ORM API → parser → database
+## 2. Source → ORM API → parser → database
 
-Cùng một input có thể đi vào nhiều tầng:
+The same input can traverse multiple layers:
 
 ```mermaid
 flowchart TD
-    A[HTTP / GraphQL / queue / file / DB / config] --> B[Controller và schema validation]
-    B --> C{Cách lập truy vấn}
-    C -->|HQL/SQL nối chuỗi raw| D[Query parser diễn giải input thành cú pháp]
-    C -->|Criteria / ORM typed / parameter binding| E[Cấu trúc do server quyết định, giá trị được bind]
-    D --> F[Nguy cơ injection]
+    A[HTTP / GraphQL / queue / file / DB / config] --> B[Controller and schema validation]
+    B --> C{Query construction approach}
+    C -->|Raw string-concatenated HQL/SQL| D[Query parser interprets input as syntax]
+    C -->|Criteria / typed ORM / parameter binding| E[Server decides structure, values are bound]
+    D --> F[Injection risk]
     E --> G[Database]
     F --> G
-    G --> H[Authorization, kết quả và tác động cần kiểm thử]
+    G --> H[Authorization, results, and impact to test]
 ```
 
-Trong một đợt kiểm thử, hãy trả lời bốn câu hỏi:
+During a test cycle, answer four questions:
 
-1. **Source:** Ai kiểm soát dữ liệu? Nó có thể đến từ request, một thông điệp queue, database hoặc tệp đã nhập trước đó.
-2. **Query construction:** Input được truyền như **giá trị** hay được dùng để **tạo tên cột/thuộc tính, toán tử hoặc fragment**?
-3. **Sink:** Parser HQL/JPQL, engine SQL, một JSON query DSL hay bộ diễn giải khác thực sự nhận giá trị gì?
-4. **Outcome:** Truy vấn có trả thêm hàng, cập nhật sai bản ghi, phát sinh lỗi làm lộ schema, tiêu tốn tài nguyên bất thường hay đọc dữ liệu ngoài quyền không?
+1. **Source:** Who controls the data? It could come from a request, a queue message, a database record, or a previously imported file.
+2. **Query construction:** Is the input passed as a **value**, or used to **construct column/property names, operators, or fragments**?
+3. **Sink:** What does the HQL/JPQL parser, SQL engine, JSON query DSL, or other interpreter actually receive?
+4. **Outcome:** Does the query return extra rows, update wrong records, throw schema-leaking errors, consume unusual resources, or read unauthorized data?
 
-Kết quả kiểm thử phải bám vào **hành vi quan sát được**, không chỉ dựa trên ký tự đặc biệt có xuất hiện trong log.
+Test conclusions must rest on **observable behavior**, not merely whether special characters appear in a log.
 
-## 3. Bản đồ các điểm cần kiểm thử
+## 3. Map of points to test
 
-| Bề mặt ORM | Kiểu sử dụng có nguy cơ | Bảo vệ ưu tiên | Phương pháp kiểm thử |
+| ORM surface | Risky usage pattern | Primary defense | Testing method |
 | --- | --- | --- | --- |
-| `WHERE` với giá trị lọc | Nối giá trị vào HQL/JPQL/SQL | Named/positional parameter hoặc typed predicate | So sánh kết quả với chuỗi có ký tự cú pháp |
-| `ORDER BY` | Lấy thẳng chuỗi sort từ client | Map khóa lựa chọn sang field/expression cố định | Từ chối field, hướng sắp xếp và fragment lạ |
-| Projection / `SELECT` | Client chọn nguyên biểu thức cột | Danh sách projection được duyệt | Không trả field nhạy cảm dù input đúng cú pháp |
-| Entity, bảng, alias, join path | Nội suy tên từ request | Query/entity mapping tĩnh, allowlist | Input ngoài danh sách bị từ chối trước query |
-| Native SQL | `text(...)`, `createNativeQuery(...)` cộng chuỗi | Parameter binding và fragment tĩnh | Quan sát SQL cuối và bound parameters |
-| `IN` nhiều giá trị | Ghép một dãy literal thành chuỗi | List parameter/expanding bind phù hợp | Item chứa ký tự đặc biệt vẫn là giá trị |
-| `LIKE` / tìm kiếm pattern | Input tác động wildcard | Quy định search semantics, binding và xử lý wildcard phù hợp | Kiểm thử `%`, `_` theo yêu cầu nghiệp vụ |
-| Bulk update/delete | Điều kiện `WHERE` do input điều khiển | Bound values, scope tenant, transaction | Đếm bản ghi sửa/xóa chính xác |
-| Saved filter / report definition | Cấu hình truy vấn do người dùng lưu | DSL có schema/allowlist thay raw HQL | Kiểm thử second-order |
-| Error/observability | Trả hoặc log nguyên lỗi ORM | Error boundary, log có kiểm soát | Không lộ schema, bind values hoặc secret |
+| `WHERE` with filter values | Concatenating values into HQL/JPQL/SQL | Named/positional parameters or typed predicates | Compare results using strings containing syntax characters |
+| `ORDER BY` | Taking raw sort string from client | Map selection keys to fixed fields/expressions | Reject unknown fields, directions, and fragments |
+| Projection / `SELECT` | Client picks raw column expressions | Approved projection list | Never return sensitive fields even if syntactically valid |
+| Entity, table, alias, join path | Interpolating names from requests | Static query/entity mapping, allowlists | Out-of-list inputs rejected before querying |
+| Native SQL | `text(...)`, `createNativeQuery(...)` with concatenation | Parameter binding and static fragments | Inspect final SQL and bound parameters |
+| Multi-value `IN` | Assembling a literal sequence into a string | Appropriate list parameters/expanding binds | Items with special chars remain strictly values |
+| `LIKE` / pattern search | Input affects wildcards | Defined search semantics, binding, and proper wildcard handling | Test `%`, `_` against business requirements |
+| Bulk update/delete | Input-controlled `WHERE` conditions | Bound values, tenant scope, transactions | Assert exact modified/deleted record counts |
+| Saved filters / report definitions | User-saved query configurations | Schema/allowlist DSL instead of raw HQL | Test second-order flows |
+| Errors/observability | Returning or logging raw ORM errors | Error boundaries, controlled logging | Never leak schema, bind values, or secrets |
 
-**Lưu ý:** Một ORM có thể tự báo lỗi khi field không hợp lệ thay vì thực thi raw SQL. Điều đó **không thay thế** việc kiểm tra field nào được phép truy cập và không loại bỏ mọi rủi ro ở các API raw/native khác.
+**Note:** An ORM may raise an error on invalid field names instead of running raw SQL. That **does not replace** verifying which fields are authorized for access, nor remove risks across raw/native APIs.
 
-## 4. Quy trình kiểm thử theo lớp
+## 4. Layered testing workflow
 
-### 4.1. Xác định hợp đồng và mô hình đe dọa
+### 4.1. Define the contract and threat model
 
-Trước khi thử, ghi lại các hành vi được phép:
+Before testing, document permitted behaviors:
 
-- Ai được gọi API, trong phạm vi tenant nào?
-- Client được phép lọc theo field nào, chọn thứ tự nào và xem những cột nào?
-- Có cho phép raw filter, HQL/JPQL fragment hoặc native SQL không?
-- Mảng ID, chuỗi tìm kiếm và số lượng điều kiện có giới hạn không?
-- Database account được cấp những quyền nào?
-- Nếu truy vấn thất bại, thông điệp lỗi nào được phép ra HTTP/GraphQL/UI/log?
+- Who may call the API, and within which tenant scope?
+- Which fields may clients filter by, which sort orders may they choose, and which columns may they view?
+- Are raw filters, HQL/JPQL fragments, or native SQL permitted?
+- Are ID arrays, search strings, and condition counts bounded?
+- Which privileges are granted to the database account?
+- If a query fails, what error messages are allowed in HTTP/GraphQL/UI/logs?
 
-Một API tìm kiếm chỉ cho lọc theo email có tập input hợp lệ khác với ứng dụng dành cho quản trị viên có ngôn ngữ truy vấn được phê duyệt. **Test case phải dựa trên hợp đồng**, không mặc định mọi dấu nháy trong tên là độc hại.
+A search API allowing only email filtering has a very different valid input set than an admin tool with an approved query language. **Test cases must derive from the contract**, never assuming every apostrophe in a name is malicious.
 
-### 4.2. Static review — tìm nơi xây query
+### 4.2. Static review — locate query construction sites
 
-Rà soát các API ORM hoặc framework đang dùng, ví dụ:
+Audit the ORM or framework APIs in use, for example:
 
-- Java/Hibernate: `EntityManager.createQuery`, `createNativeQuery`, `Session.createQuery`, `@Query`, CriteriaBuilder, query builder nội bộ.
-- Python/SQLAlchemy: `text`, `Session.execute`, `Connection.execute`, `where`, `order_by`, các API literal/raw fragment.
-- Django ORM: `raw`, `extra` (ở hệ cũ), `RawSQL`, các API expression được ghép thủ công.
-- Những hàm có tên như `buildWhere`, `buildSort`, `queryFromFilter`, `reportSql`, `dynamicPredicate`.
+- Java/Hibernate: `EntityManager.createQuery`, `createNativeQuery`, `Session.createQuery`, `@Query`, `CriteriaBuilder`, internal query builders.
+- Python/SQLAlchemy: `text`, `Session.execute`, `Connection.execute`, `where`, `order_by`, literal/raw fragment APIs.
+- Django ORM: `raw`, `extra` (in legacy systems), `RawSQL`, manually assembled expression APIs.
+- Functions named like `buildWhere`, `buildSort`, `queryFromFilter`, `reportSql`, `dynamicPredicate`.
 
-**Không kết luận một API nguy hiểm chỉ vì tên gọi.** Mở rộng đường dữ liệu để biết giá trị được bind hay trở thành một phần của cú pháp và liệu ORM/framework có bảo vệ đặc biệt gì.
+**Never conclude an API is dangerous from its name alone.** Trace dataflow to see whether values are bound or become syntax, and whether the ORM/framework provides specific safeguards.
 
-### 4.3. Unit test — kiểm tra chính sách lựa chọn
+### 4.3. Unit tests — verify selection policies
 
-Test allowlist, schema, giới hạn độ dài, kiểm tra kiểu, duplicate parameter và cách dựng fragment cố định. Những test này nhanh nhưng chưa chứng minh query chạy đúng trên database.
+Test allowlists, schemas, length limits, type checks, duplicate parameters, and assembly of fixed fragments. These tests run fast, though they do not yet prove queries execute cleanly against a database.
 
-### 4.4. Integration test — kiểm tra hành vi thật
+### 4.4. Integration tests — verify real behavior
 
-Dùng database thử nghiệm được phép, dữ liệu mẫu của nhiều tenant và driver/phiên bản tương thích production. Tạo các ca hợp lệ, giá trị chứa dấu nháy, lựa chọn cấu trúc ngoài chính sách và tình huống lỗi. Quan sát kết quả, số bản ghi bị thay đổi và quyền dữ liệu.
+Use an authorized test database, multi-tenant fixtures, and drivers/versions matching production. Include valid cases, inputs with apostrophes, out-of-policy structural choices, and error paths. Observe results, affected row counts, and data permissions.
 
-### 4.5. Regression và quan sát
+### 4.5. Regression and monitoring
 
-Đảm bảo mỗi lỗi phát hiện được chuyển thành test tự động. Theo dõi bản thay đổi có thêm raw query, literal expression, endpoint mới hoặc mở rộng projection. Không bật logging raw SQL chứa secret trong production chỉ để kiểm thử.
+Convert every discovered bug into an automated test. Watch changes introducing raw queries, literal expressions, new endpoints, or expanded projections. Never enable raw SQL logging with secrets in production solely for testing.
 
-## 5. HQL/JPQL: ví dụ nguy hiểm và cách sửa
+## 5. HQL/JPQL: dangerous examples and fixes
 
-### 5.1. HQL/JPQL được nối từ dữ liệu người dùng
+### 5.1. HQL/JPQL concatenated from user data
 
-Ví dụ Java (chỉ minh họa điều **không nên** làm):
+Java example (illustrating strictly what **not** to do):
 
 ```java
 String email = request.getParameter("email");
 
-// Không an toàn: email bị ghép vào cú pháp JPQL/HQL.
+// Unsafe: email is concatenated into JPQL/HQL syntax.
 String jpql = "select u from AppUser u where u.email = '" + email + "'";
 List<AppUser> users = entityManager
     .createQuery(jpql, AppUser.class)
     .getResultList();
 ```
 
-Chuỗi được truyền vào `createQuery` là **ngôn ngữ truy vấn**, không phải giá trị dữ liệu. Nếu input có dấu nháy hoặc toán tử, parser HQL/JPQL có thể diễn giải cấu trúc ngoài ý định.
+The string passed to `createQuery` is **query language**, not a data value. If input contains quotes or operators, the HQL/JPQL parser can interpret unintended structure.
 
 ### 5.2. Parameter binding
 
@@ -150,28 +150,28 @@ List<AppUser> users = entityManager.createQuery(
     .getResultList();
 ```
 
-Tên entity `AppUser` và thuộc tính `email` là **cú pháp cố định** do code định nghĩa; `email` từ request được bind làm **giá trị**.
+Entity name `AppUser` and property `email` are **fixed syntax** defined by code; `email` from the request is bound as a **value**.
 
-Cách kiểm thử trọng tâm:
+Core testing steps:
 
-1. Lưu các bản ghi thử hợp lệ với email đặc biệt, có hoặc không có dấu nháy.
-2. Tìm chính xác email, đối chiếu với một truy vấn tham số hóa tương đương.
-3. Gửi một chuỗi test có dạng giống cú pháp SQL/HQL; kết quả phải được tìm như **giá trị nguyên văn**, không nới rộng truy vấn.
-4. Đảm bảo request sai không làm lộ HQL text, tên entity, tên bảng hoặc stack trace.
+1. Seed valid test records with unusual emails, both with and without apostrophes.
+2. Search for the exact email, comparing against an equivalent parameterized query.
+3. Submit a test string resembling SQL/HQL syntax; results must match only as a **literal value**, without widening the query.
+4. Ensure bad requests never expose HQL text, entity names, table names, or stack traces.
 
-**Không cần dựa vào việc engine trả lỗi cú pháp** để chứng minh an toàn. Một truy vấn có lỗi parser không tự chứng minh sự tồn tại hay mức độ khai thác của SQLi; dùng kiểm thử hành vi và review cách dựng query.
+**Do not rely on the engine returning a syntax error** to prove safety. A query failing with a parser error does not by itself prove SQLi presence or exploitability; use behavioral tests and query-construction review.
 
-## 6. HQL động: map sort key sang hằng số
+## 6. Dynamic HQL: map sort keys to constants
 
-Trong HQL/JPQL, placeholder không thay thế tên thuộc tính, tên entity hoặc từ khóa sắp xếp theo cách thông thường. Không dùng:
+In HQL/JPQL, placeholders do not substitute property names, entity names, or sort keywords in the normal way. Never do:
 
 ```java
-// Không an toàn: client có thể đưa biểu thức HQL tùy ý.
+// Unsafe: client can inject arbitrary HQL expressions.
 String sort = request.getParameter("sort");
 String hql = "select u from AppUser u order by " + sort;
 ```
 
-Thay bằng bảng lựa chọn cố định:
+Replace with a fixed lookup table:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -192,13 +192,13 @@ public final class UserQueryService {
 
     public List<AppUser> search(long tenantId, String email, String sortKey) {
         if (tenantId <= 0 || email == null || email.length() > 254) {
-            throw new IllegalArgumentException("Thông tin tìm kiếm không hợp lệ");
+            throw new IllegalArgumentException("Invalid search parameters");
         }
 
-        // sortKey là lựa chọn của client; value trong map là HQL do code duyệt.
+        // sortKey is the client's choice; map value is code-approved HQL.
         String sort = SORTS.get(sortKey);
         if (sort == null) {
-            throw new IllegalArgumentException("Cách sắp xếp không hợp lệ");
+            throw new IllegalArgumentException("Invalid sort option");
         }
 
         String hql =
@@ -215,22 +215,22 @@ public final class UserQueryService {
 }
 ```
 
-Ở đây phần cú pháp thay đổi chỉ đến từ hai hằng số đã được kiểm soát. Input không thể gửi nguyên `u.passwordHash` hoặc biểu thức khác làm khóa sort.
+Here the variable syntax comes solely from two controlled constants. Input cannot pass raw `u.passwordHash` or arbitrary expressions as a sort key.
 
-**Điều kiện tiên quyết:** `tenantId` phải do ngữ cảnh đăng nhập đã xác thực xác định, không lấy tùy ý từ tham số client. `AppUser` là entity minh họa có các thuộc tính `tenantId`, `email`, `displayName`, `createdAt` và `id` tương ứng. Hợp đồng cho phép tìm user theo email và trả entity cần được rà soát quyền dữ liệu.
+**Preconditions:** `tenantId` must be derived from the authenticated login context, never taken arbitrarily from client parameters. `AppUser` is an illustrative entity with `tenantId`, `email`, `displayName`, `createdAt`, and `id` properties. A contract allowing user search by email and returning entities must also be reviewed for data authorization.
 
-### Một sai lầm thường thấy
+### A frequent mistake
 
 ```java
-// Không phải cách parameter hóa tên thuộc tính.
+// Not a valid way to parameterize property names.
 "select u from AppUser u order by :sort"
 ```
 
-Một bind parameter ở đây biểu diễn **giá trị**, không có nghĩa “hãy lấy nội dung chuỗi làm path đến thuộc tính”. Cách hỗ trợ động đúng là map vào các path có sẵn hoặc dùng Criteria API với những thuộc tính được phê duyệt.
+A bind parameter here represents a **value**, not an instruction to "use the string contents as a property path." The right way to support dynamic sorting is mapping to predefined paths or using the Criteria API with approved properties.
 
-## 7. JPA Criteria API: typed predicate và rủi ro còn lại
+## 7. JPA Criteria API: typed predicates and remaining risks
 
-Criteria API cho phép tạo truy vấn thông qua object thay vì ghép chuỗi JPQL. So sánh giá trị bằng predicate có cấu trúc thường an toàn hơn cách tự nối HQL:
+The Criteria API builds queries via objects instead of concatenating JPQL strings. Comparing values with structured predicates is generally safer than assembling HQL manually:
 
 ```java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -258,36 +258,36 @@ List<AppUser> result = entityManager.createQuery(query)
     .getResultList();
 ```
 
-Bộ predicate do code tạo; giá trị `emailFromRequest` không trở thành chuỗi HQL. Tên thuộc tính trong `root.get("email")` là **hằng số từ code**.
+Predicates are constructed by code; `emailFromRequest` does not become an HQL string. The property name inside `root.get("email")` is a **code constant**.
 
-Nhưng Criteria API **không tự bảo đảm quyền của client được chọn field**. Nếu code gọi `root.get(userSuppliedField)` mà không kiểm tra, dù ORM có thể từ chối tên không tồn tại, người dùng vẫn có thể yêu cầu lọc/sort theo một thuộc tính có thật nhưng không được phép.
+Yet the Criteria API **does not automatically enforce client field authorization**. If code calls `root.get(userSuppliedField)` unchecked, even if the ORM rejects non-existent names, a user can still filter/sort by an existing but unauthorized property.
 
-### Map lựa chọn trước khi dựng Criteria
+### Map selections before building Criteria
 
 ```java
 String selected = switch (sortKey) {
     case "name" -> "displayName";
     case "created" -> "createdAt";
-    default -> throw new IllegalArgumentException("sort không hợp lệ");
+    default -> throw new IllegalArgumentException("Invalid sort");
 };
 
-// selected chỉ là tên thuộc tính do code cung cấp.
+// selected is strictly a code-supplied property name.
 query.orderBy(cb.asc(root.get(selected)), cb.asc(root.get("id")));
 ```
 
-Với dự án hỗ trợ static metamodel, có thể dùng các thuộc tính của metamodel thay cho tên chuỗi để tăng khả năng kiểm tra tại compile time. Dù vậy, điều kiện **authorization**, kiểm tra kiểu và giới hạn dữ liệu vẫn cần được thiết kế độc lập.
+In projects supporting the static metamodel, metamodel attributes can replace string names for compile-time checks. Even then, **authorization**, type checks, and data limits must be designed independently.
 
-## 8. ORM vẫn có lối thoát "raw": native SQL và literal fragments
+## 8. ORMs still have "raw" escape hatches: native SQL and literal fragments
 
-Một ứng dụng sử dụng ORM nhưng có thể gọi native SQL:
+An ORM-backed application can still invoke native SQL:
 
 ```java
-// Không an toàn: raw SQL tạo bằng nối chuỗi.
+// Unsafe: raw SQL built by string concatenation.
 String sql = "SELECT id FROM users WHERE email = '" + email + "'";
 var rows = entityManager.createNativeQuery(sql).getResultList();
 ```
 
-Đúng hơn:
+Better:
 
 ```java
 var rows = entityManager.createNativeQuery(
@@ -297,17 +297,17 @@ var rows = entityManager.createNativeQuery(
     .getResultList();
 ```
 
-**Cú pháp binding cho native query** có thể khác giữa các provider và driver; ví dụ named parameter cần được kiểm tra với provider đang dùng. Thực tế test phải chạy trên stack production-compatible.
+**Binding syntax for native queries** can vary across providers and drivers; for example, named parameters must be verified on your active provider. Real tests must run on a production-compatible stack.
 
-Ở SQLAlchemy, anti-pattern tương tự có thể xảy ra khi ứng dụng tạo raw SQL bằng string interpolation rồi đưa vào `text`:
+In SQLAlchemy, the same anti-pattern arises when applications build raw SQL via string interpolation before wrapping it in `text`:
 
 ```python
-# Không an toàn: chuỗi bên ngoài trở thành cú pháp raw SQL.
+# Unsafe: external string becomes raw SQL syntax.
 stmt = text("SELECT id FROM users WHERE email = '" + email + "'")
 session.execute(stmt)
 ```
 
-Nên dùng:
+Prefer:
 
 ```python
 from sqlalchemy import text
@@ -316,15 +316,15 @@ stmt = text("SELECT id FROM users WHERE email = :email")
 rows = session.execute(stmt, {"email": email}).all()
 ```
 
-**Từ khóa `text` không làm câu query tự an toàn**: nó chỉ tạo một đối tượng SQL text. Phải dùng bind parameter cho giá trị, và giữ các phần cấu trúc trong code hoặc được chọn từ allowlist.
+**The `text` helper does not make a query automatically safe**: it simply wraps a SQL text object. Use bind parameters for values, and keep structural parts in code or chosen from allowlists.
 
-Ngoài raw query, các API như SQL literal expression, câu lệnh text trong `order_by`, hoặc custom query generator cần được review riêng. Đừng suy luận an toàn chỉ từ việc ứng dụng gọi qua `Session` hoặc `EntityManager`.
+Beyond raw queries, APIs such as SQL literal expressions, text clauses in `order_by`, or custom query generators need separate review. Never infer safety merely because code goes through `Session` or `EntityManager`.
 
-## 9. SQLAlchemy 2.x: ví dụ tích hợp kiểm thử bằng SQLite
+## 9. SQLAlchemy 2.x: self-contained integration test example with SQLite
 
-Ví dụ bên dưới minh họa một bộ test tự chứa ở mức model/repository. Các câu truy vấn sử dụng **SQLAlchemy expression API**, không nối input vào SQL string. Đây là mẫu kiểm thử khi dùng SQLAlchemy 2.x, không phải bộ test áp dụng y nguyên cho mọi ORM.
+The example below illustrates a self-contained model/repository test suite. Queries use the **SQLAlchemy expression API**, never concatenating input into SQL strings. This is a test pattern for SQLAlchemy 2.x, not a copy-paste suite for every ORM.
 
-### 9.1. Model và repository an toàn
+### 9.1. Safe model and repository
 
 ```python
 from sqlalchemy import Integer, String, create_engine, select
@@ -354,13 +354,13 @@ def find_customers(
     sort: str = "name",
 ) -> list[Customer]:
     if type(tenant_id) is not int or tenant_id <= 0:
-        raise ValueError("tenant_id không hợp lệ")
+        raise ValueError("Invalid tenant_id")
     if email is not None and (
         not isinstance(email, str) or len(email) > 254
     ):
-        raise ValueError("email không hợp lệ")
+        raise ValueError("Invalid email")
     if not isinstance(sort, str) or sort not in SORT_FIELDS:
-        raise ValueError("sort không hợp lệ")
+        raise ValueError("Invalid sort")
 
     statement = select(Customer).where(Customer.tenant_id == tenant_id)
     if email is not None:
@@ -370,14 +370,14 @@ def find_customers(
     return list(session.scalars(statement))
 ```
 
-Trong SQLAlchemy, điều kiện `Customer.email == email` tạo biểu thức SQL và một giá trị để bind; `SORT_FIELDS` chứa **column expression do code quản lý**, không phải raw SQL từ người gọi.
+In SQLAlchemy, `Customer.email == email` produces a SQL expression and a bound value; `SORT_FIELDS` holds **code-managed column expressions**, never raw SQL from callers.
 
-**Giả định mô phỏng:** `tenant_id` được lấy từ danh tính đã xác thực trong production. Ở mẫu test, ta truyền nó trực tiếp để đo tính cô lập giữa các tenant. Một endpoint thực còn phải kiểm tra quyền truy xuất từng khách hàng và giới hạn số kết quả.
+**Simulation assumption:** `tenant_id` comes from the authenticated identity in production. In this test snippet, we pass it directly to measure tenant isolation. A real endpoint must also verify customer read permissions and cap result counts.
 
-### 9.2. Fixture và test hành vi
+### 9.2. Fixtures and behavioral tests
 
 ```python
-# Ví dụ test bằng pytest, dùng lại model/repository bên trên.
+# Pytest example reusing the model/repository above.
 import pytest
 from sqlalchemy.orm import Session
 
@@ -431,11 +431,11 @@ def test_valid_sort_returns_expected_order(engine):
         assert [row.display_name for row in rows] == ["Alice", "Bob"]
 ```
 
-Mục tiêu không phải chứng minh mọi ORM không có SQLi, mà chứng minh **một repository cụ thể** giữ các bất biến: input được xem là dữ liệu, sort chỉ từ allowlist, tenant scope không bị bỏ qua.
+The objective is not proving every ORM is free of SQLi, but proving **a concrete repository** upholds its invariants: input is treated as data, sort comes solely from the allowlist, and tenant scope is never bypassed.
 
-### 9.3. Kiểm tra câu SQL cuối và bind parameters
+### 9.3. Inspecting final SQL and bound parameters
 
-Khi cần xác minh sâu hơn, SQLAlchemy cung cấp event ở mức driver. Chỉ áp dụng trong **test**, với dữ liệu giả và listener ngắn hạn:
+When deeper verification is needed, SQLAlchemy exposes driver-level events. Use **only in tests**, with synthetic data and short-lived listeners:
 
 ```python
 from sqlalchemy import event
@@ -455,8 +455,8 @@ def test_email_is_bound_not_interpolated(engine):
     finally:
         event.remove(engine, "before_cursor_execute", capture)
 
-    assert observed, "Phải có truy vấn được thực thi"
-    # Với SQLite dialect, email là một parameter, không nằm trong SQL text.
+    assert observed, "A query must have executed"
+    # With the SQLite dialect, email is a parameter, absent from SQL text.
     assert all(candidate not in sql for sql, _ in observed)
     assert any(
         candidate in params
@@ -465,24 +465,24 @@ def test_email_is_bound_not_interpolated(engine):
     )
 ```
 
-Không dựa vào **chuỗi SQL đã render dạng literal** trong tài liệu debug để kết luận binding: nhiều ORM có chế độ hiển thị query với parameter đã thay bằng giá trị nhằm phục vụ ghi log, khác với cách truyền dữ liệu thực tế tới driver. Tốt hơn là kiểm tra **statement và parameters ở driver boundary** cùng với hành vi kết quả.
+Do not rely on **literal-rendered SQL strings** in debug documentation to verify binding: many ORMs have a debug display mode that substitutes parameter values into the SQL text for logging, which differs from how values actually reach the driver. Prefer inspecting **statements and parameters at the driver boundary** alongside behavioral results.
 
-**Cảnh báo:** Listener/SQL logging có thể nhìn thấy dữ liệu nhạy cảm. Trong production, không bật cơ chế thu thập bind values đại trà; dùng test fixture giả, hạn chế log và xóa listener sau khi kiểm thử.
+**Warning:** Listeners/SQL logs can observe sensitive data. In production, never enable broad bind-value capture; use synthetic fixtures, restrict logs, and detach listeners after testing.
 
-## 10. HQL `IN` và collection parameter
+## 10. HQL `IN` and collection parameters
 
-Batch query dễ phát sinh lỗi nếu code nối một danh sách ID thành câu HQL/SQL:
+Batch queries easily introduce flaws if code concatenates an ID list into an HQL/SQL string:
 
 ```java
-// Không an toàn nếu chuỗi ID từ client đi thẳng vào HQL.
+// Unsafe if the client ID string flows straight into HQL.
 String idsCsv = request.getParameter("ids");
 String hql = "select u from AppUser u where u.id in (" + idsCsv + ")";
 ```
 
-Đúng hơn, parse IDs thành một collection với type và giới hạn:
+Instead, parse IDs into a typed, bounded collection:
 
 ```java
-List<Long> ids = validatedIds; // Đã kiểm tra kiểu, không rỗng, max size.
+List<Long> ids = validatedIds; // Type-checked, non-empty, max size enforced.
 
 List<AppUser> users = entityManager.createQuery(
         "select u from AppUser u " +
@@ -495,13 +495,13 @@ List<AppUser> users = entityManager.createQuery(
     .getResultList();
 ```
 
-Hỗ trợ collection-valued parameters phụ thuộc provider và loại truy vấn; với Hibernate/JPA phổ biến cần kiểm chứng hành vi ở phiên bản đang dùng. Có thể dùng Criteria API `path.in(collection)` cho trường hợp tương ứng.
+Collection-valued parameter support depends on provider and query type; in common Hibernate/JPA setups, verify behavior on your deployed version. The Criteria API `path.in(collection)` can be used in matching cases.
 
-**Mảng rỗng** là một điểm cần test: nếu nghiệp vụ cho phép danh sách rỗng, thường nên trả kết quả rỗng hoặc từ chối rõ ràng, **không xóa `WHERE` rồi truy vấn toàn bảng**. Cần giới hạn cả số phần tử, độ dài mỗi phần tử và số query phát sinh khi ORM thực thi batch.
+**Empty arrays** are an important test case: if business logic allows an empty list, usually return an empty result or reject explicitly—**never drop `WHERE` and query the entire table**. Bound element count, element length, and the number of queries emitted during ORM batch execution.
 
-## 11. `LIKE`: parameterization không tự vô hiệu hóa wildcard
+## 11. `LIKE`: parameterization does not automatically disable wildcards
 
-Một giá trị bind cho `LIKE` vẫn có ngữ nghĩa **pattern**. Ví dụ `%` và `_` có thể là wildcard theo quy tắc database.
+A value bound to `LIKE` retains **pattern** semantics. For instance, `%` and `_` act as wildcards under database rules.
 
 ```java
 var query = entityManager.createQuery(
@@ -511,25 +511,25 @@ var query = entityManager.createQuery(
 query.setParameter("pattern", userSearch);
 ```
 
-Điều này tránh việc `userSearch` thay đổi **cú pháp HQL**, nhưng nếu nghiệp vụ muốn tìm **chuỗi nguyên văn**, các wildcard cần được xử lý theo hợp đồng và ngữ nghĩa DB/provider đang dùng.
+This prevents `userSearch` from altering **HQL syntax**, yet if business logic wants **literal substring matching**, wildcards must be handled per contract and active DB/provider semantics.
 
-Ca kiểm thử nên phân biệt:
+Test cases should distinguish:
 
-- **Tìm chính xác:** dùng so sánh `=`/`equal` nếu phù hợp, không phải `LIKE`.
-- **Tìm tiền tố/chứa:** ứng dụng chủ động tạo pattern từ giá trị đã xử lý và dùng cơ chế escape wildcard đúng database.
-- **Hạn chế hiệu năng:** pattern bắt đầu bằng wildcard có thể làm query rất đắt; kiểm soát giới hạn và index.
+- **Exact match:** use `=`/`equal` when appropriate, not `LIKE`.
+- **Prefix/contains search:** the application constructs the pattern from processed input using the DB-appropriate wildcard escaping mechanism.
+- **Performance bounds:** leading-wildcard patterns can make queries very expensive; enforce limits and indexes.
 
-Không nhầm **wildcard semantics** với SQL injection: giá trị có wildcard được bind vẫn không phải đoạn SQL tùy ý.
+Do not confuse **wildcard semantics** with SQL injection: a bound value containing wildcards is still not arbitrary SQL.
 
-## 12. Dynamic field/operator/projection: test allowlist thay vì "escape tên"
+## 12. Dynamic fields/operators/projections: test allowlists instead of "escaping names"
 
-Khi client được chọn tiêu chí lọc:
+When clients pick filter criteria:
 
 ```json
 {"field":"email","operator":"eq","value":"alice@example.test"}
 ```
 
-Server nên ánh xạ cặp `(field, operator)` sang biểu thức ORM cố định:
+The server should map `(field, operator)` pairs to fixed ORM expressions:
 
 ```python
 FIELD_OPERATORS = {
@@ -539,18 +539,18 @@ FIELD_OPERATORS = {
 
 def build_filter(field, operator, value):
     if not isinstance(field, str) or not isinstance(operator, str):
-        raise ValueError("Tên tiêu chí không hợp lệ")
+        raise ValueError("Invalid criterion name")
     build_predicate = FIELD_OPERATORS.get((field, operator))
     if build_predicate is None:
-        raise ValueError("Bộ lọc không được hỗ trợ")
+        raise ValueError("Unsupported filter")
     return build_predicate(value)
 ```
 
-Đoạn trên chỉ minh họa map; tầng gọi phải kiểm tra **kiểu của `value` theo field** (ID số nguyên, email chuỗi), quyền tenant và giới hạn truy vấn. Không đưa nguyên field vào raw `text` hoặc nhận toán tử tùy ý từ JSON để gắn trực tiếp vào HQL.
+The snippet above only illustrates the mapping; the caller must validate **`value` type per field** (integer ID, string email), tenant scope, and query limits. Never pass raw fields into `text` or take arbitrary operators from JSON directly into HQL.
 
-Projection cũng vậy: chọn một bộ field trả về **đã được phê duyệt**; không cho request tự liệt kê mọi thuộc tính entity, nhất là password hash, token, metadata riêng hoặc field chỉ dành cho quản trị viên.
+Projections work the same way: pick an **approved** set of return fields; never let requests enumerate arbitrary entity properties, especially password hashes, tokens, private metadata, or admin-only fields.
 
-### Test ví dụ cho chọn field
+### Example test for field selection
 
 ```python
 import pytest
@@ -566,11 +566,11 @@ def test_unapproved_field_operator_is_rejected(field, operator):
         build_filter(field, operator, "value")
 ```
 
-Test tích hợp cũng phải kiểm chứng query **không lộ field nhạy cảm** dù một API ORM vẫn nhận diện được tên thuộc tính đó.
+Integration tests must also prove queries **never expose sensitive fields** even if an ORM API technically recognizes those attribute names.
 
-## 13. Bulk update/delete: test tác động thực, không chỉ response
+## 13. Bulk updates/deletes: test real side effects, not just responses
 
-ORM thường hỗ trợ update/delete hàng loạt, có thể bỏ qua một số cơ chế xử lý từng entity tùy framework. Kiểm thử phải xác nhận **số bản ghi tác động** và **phạm vi quyền**, chứ không chỉ HTTP 200.
+ORMs typically support bulk updates/deletes, which can bypass per-entity lifecycle hooks depending on the framework. Tests must verify **affected record counts** and **authorization scope**, not merely HTTP 200.
 
 ```java
 int updated = entityManager.createQuery(
@@ -584,172 +584,172 @@ int updated = entityManager.createQuery(
     .executeUpdate();
 ```
 
-Ở đây HQL structure cố định và giá trị được bind, nhưng ứng dụng vẫn phải đảm bảo người gọi được quyền sửa `userId`. Trước khi khẳng định an toàn, tạo dữ liệu mẫu gồm bản ghi thuộc tenant hiện tại và tenant khác, chạy thao tác hợp lệ rồi kiểm tra **bản ghi ngoài quyền không đổi**.
+Here the HQL structure is fixed and values are bound, yet the application must still verify the caller is authorized to edit `userId`. Before declaring it safe, seed records for the current tenant and another tenant, execute valid operations, and assert **out-of-scope records remain unchanged**.
 
-Các test cần có:
+Required tests:
 
-1. Chỉ bản ghi dự kiến được cập nhật/xóa.
-2. Tham số có ký tự bất thường không thay đổi điều kiện `WHERE`.
-3. Trường hợp ID không tồn tại/ngoài quyền không sửa dữ liệu khác.
-4. Không có fallback "không filter" khi list rỗng hoặc điều kiện sai.
-5. Transaction rollback, concurrency và idempotency được xử lý theo hợp đồng nghiệp vụ.
+1. Only intended records are updated/deleted.
+2. Parameters with unusual characters do not alter `WHERE` conditions.
+3. Non-existent or out-of-scope IDs modify no other data.
+4. No "unfiltered fallback" occurs on empty lists or invalid conditions.
+5. Transaction rollback, concurrency, and idempotency adhere to the business contract.
 
-Không dùng destructive test trên database thật ngoài phạm vi cho phép.
+Never run destructive tests against real databases outside authorized environments.
 
-## 14. Second-order ORM injection: dữ liệu lưu lại không tự đáng tin
+## 14. Second-order ORM injection: stored data is not inherently trusted
 
-Một trường tìm kiếm hoặc sort rule có thể được **lưu an toàn** vào database rồi một tác vụ nền dùng nó để tạo truy vấn sau:
+A search field or sort rule can be **safely saved** into the database and later used by a background task to construct queries:
 
 ```text
-Người dùng tạo bộ lọc lưu sẵn
+User creates saved filter
     ↓
-ORM INSERT dùng parameter binding (an toàn ở lần ghi)
+ORM INSERT uses parameter binding (safe at write time)
     ↓
-Database lưu giá trị filter/sort
+Database stores filter/sort value
     ↓
-Worker tải cấu hình ra
+Worker loads configuration
     ↓
-Nối filter trực tiếp vào HQL/raw SQL (nguy hiểm)
+Concatenates filter directly into HQL/raw SQL (dangerous)
 ```
 
-Điểm lỗi xảy ra **ở lần sử dụng sau**, không nhất thiết ở lệnh INSERT ban đầu.
+The flaw happens **at reuse time**, not necessarily in the initial INSERT.
 
-Cách kiểm thử:
+How to test:
 
-- Tạo saved filter bằng API hợp lệ với dữ liệu mẫu có ký tự đặc biệt.
-- Kích hoạt báo cáo/tác vụ nền sử dụng saved filter.
-- Xác nhận thành phần xử lý lại dùng **typed schema, allowlist và bound values**.
-- Kiểm tra kết quả đúng tenant, không sửa/xuất dữ liệu ngoài quyền, không trả raw HQL/SQL trong trạng thái job.
+- Create a saved filter via valid APIs using sample data containing special characters.
+- Trigger the report/background task that consumes the saved filter.
+- Confirm the consumer uses **typed schemas, allowlists, and bound values**.
+- Verify results match the tenant, modify/export no out-of-scope data, and never surface raw HQL/SQL in job status.
 
-Nếu một ứng dụng cho lưu **đoạn HQL tự do** để thực thi sau, đó là tính năng cấp quyền thực thi truy vấn và phải có thiết kế phân quyền, giới hạn ngôn ngữ, sandbox, ngân sách và review riêng. Không thể xem nó như một chuỗi dữ liệu thông thường đã "được làm sạch".
+If an application genuinely allows saving **arbitrary HQL fragments** for deferred execution, that is a query-execution capability requiring dedicated authorization, language sandboxing, resource budgets, and security review. It can never be treated as ordinary "sanitized" string data.
 
-## 15. Những kênh quan sát có thể làm lộ ORM injection
+## 15. Observability channels that can leak ORM injection
 
-Lỗi ORM thường chảy qua nhiều lớp:
+ORM errors often propagate through multiple layers:
 
-| Kênh | Nguy cơ | Kiểm tra cần làm |
+| Channel | Risk | Check required |
 | --- | --- | --- |
-| HTTP/REST | Raw exception `QuerySyntaxException`, SQL text hoặc stack trace | Response công khai chỉ chứa mã lỗi ổn định |
-| GraphQL | `errors[].message` hoặc `extensions` chứa query/exception | Error masking theo framework |
-| Log ORM | SQL statement và bind values | Ẩn/redact data nhạy cảm; kiểm soát cấu hình debug |
-| Tracing/APM | `db.statement` và exception attributes | Quyền và chính sách telemetry |
-| Tác vụ nền | Error string lưu vào job status | UI job không được hiển thị query/schema nội bộ |
-| Export/report | Đưa exception vào CSV/PDF/HTML báo cáo | Không xuất stack trace hoặc token |
-| Application UI | Render lỗi ORM không escape HTML | Thông điệp lỗi phù hợp và output encoding |
+| HTTP/REST | Raw `QuerySyntaxException`, SQL text, or stack trace | Public responses return only stable error codes |
+| GraphQL | `errors[].message` or `extensions` containing query/exception | Framework-level error masking |
+| ORM logs | SQL statements and bind values | Redact sensitive data; control debug configs |
+| Tracing/APM | `db.statement` and exception attributes | Telemetry permissions and retention policies |
+| Background tasks | Error strings saved in job status | Job UI never displays internal queries/schemas |
+| Exports/reports | Writing exceptions into CSV/PDF/HTML reports | Never output stack traces or tokens |
+| Application UI | Rendering ORM errors without HTML escaping | Appropriate error messages and output encoding |
 
-Với dữ liệu mẫu trong test, bạn có thể dùng một chuỗi marker vô hại để kiểm tra có bị ghi ra những nơi không mong muốn không. Tuy nhiên, **đừng bật log raw bind values trong production** rồi gọi đó là một bài test bảo mật.
+With synthetic test data, harmless marker strings can check whether values leak to unintended destinations. Still, **never enable raw bind-value logging in production** and call it a security test.
 
-**Ẩn lỗi là lớp bảo vệ riêng:** một ứng dụng trả 500 chung chung vẫn có thể có ORM injection qua **kết quả, thời gian, số hàng hoặc tác động cập nhật**. Kiểm thử không được dừng ở việc không nhìn thấy stack trace.
+**Error hiding is a separate layer:** an application returning a generic HTTP 500 can still harbor ORM injection via **returned results, timing, row counts, or update side effects**. Testing must never stop simply because stack traces are hidden.
 
-## 16. Dữ liệu kiểm thử: đại diện, có kiểm soát và không phá hoại
+## 16. Test data: representative, controlled, and non-destructive
 
-Một tập đầu vào nên bao gồm cả **trường hợp hợp lệ khó** và **trường hợp ngoài hợp đồng**.
+An input suite should include both **tricky valid cases** and **out-of-contract inputs**.
 
-| Nhóm input | Giá trị minh họa | Mục tiêu kiểm thử |
+| Input group | Illustrative value | Testing objective |
 | --- | --- | --- |
-| Giá trị bình thường | `alice@example.test` | Tính đúng đắn của tính năng |
-| Dấu nháy trong giá trị | `O'Neil` | Không phá cú pháp HQL/SQL khi là dữ liệu |
-| Chuỗi gợi cú pháp SQL | `' OR '1'='1` | Không mở rộng `WHERE` hoặc số hàng |
-| Ký tự Unicode | `Nguyễn Thị A`, chuỗi kết hợp | Bảo toàn dữ liệu và so sánh đúng hợp đồng |
-| Input rỗng/`null` | `""`, `null` | Ràng buộc min/type và không gây fallback toàn bảng |
-| Chuỗi dài | Vượt giới hạn tìm kiếm | Từ chối trước truy vấn tốn tài nguyên |
-| Sort ngoài allowlist | `name desc, secret` | Không được tạo fragment HQL mới |
-| Field có thật nhưng ngoài quyền | `passwordHash` | Không được lọc/sort/projection nếu không cho phép |
-| Pattern wildcard | `%` và `_` | Ngữ nghĩa `LIKE` đúng hợp đồng |
-| Dãy ID dài | Hơn giới hạn batch | Không gây quá nhiều parameter/query |
-| Mảng sai kiểu | Object thay vì danh sách ID | Không đi tới raw query |
-| Dữ liệu lưu trước | Một saved filter chứa ký tự đặc biệt | Không trở thành HQL trong worker |
+| Normal value | `alice@example.test` | Functional correctness |
+| Apostrophe in value | `O'Neil` | Does not break HQL/SQL syntax when treated as data |
+| SQL-syntax-like string | `' OR '1'='1` | Does not expand `WHERE` or row counts |
+| Unicode characters | `Nguyễn Thị A`, combining marks | Preserves data and compares per contract |
+| Empty/`null` input | `""`, `null` | Min/type constraints and no full-table fallback |
+| Oversized string | Exceeds search length limit | Rejected before costly queries |
+| Non-allowlisted sort | `name desc, secret` | Never creates new HQL fragments |
+| Real but unauthorized field | `passwordHash` | Disallowed in filter/sort/projection if unpermitted |
+| Wildcard pattern | `%` and `_` | `LIKE` semantics match contract |
+| Long ID sequence | Exceeds batch limit | Prevents excessive parameters/queries |
+| Mistyped array | Object instead of ID list | Never reaches raw queries |
+| Previously stored data | Saved filter with special chars | Never becomes HQL inside workers |
 
-Payload có dạng SQL trong bảng dùng để **xác nhận dữ liệu giữ vai trò literal** ở môi trường test được phép. Không cần sử dụng payload truy xuất bí mật, thay đổi schema hay tác động hệ thống bên ngoài để chứng minh một test cơ bản thất bại.
+SQL-like payloads in the table exist to **confirm data remains strictly literal** in authorized test environments. You do not need payloads that exfiltrate secrets, alter schemas, or impact external systems to prove a baseline test fails.
 
-## 17. Ma trận kiểm thử theo các mức độ
+## 17. Testing matrix across levels
 
-### Unit test
+### Unit tests
 
-- Giá trị sort/field/operator ngoài allowlist bị từ chối.
-- Schema loại bỏ input sai kiểu, quá dài, mảng vượt giới hạn.
-- Giá trị trong map là ORM expression/hằng số do server định nghĩa, không nạp từ request.
-- Không có default nguy hiểm khi bộ lọc rỗng hoặc giá trị `null`.
-- Các trường hợp đã cho phép có hợp đồng rõ, không đột ngột đổi nghĩa vì normalization.
+- Out-of-allowlist sort/field/operator values are rejected.
+- Schemas reject mistyped, oversized, or over-limit arrays.
+- Map values are server-defined ORM expressions/constants, never loaded from requests.
+- No dangerous defaults when filters are empty or `null`.
+- Permitted cases follow explicit contracts without unexpectedly changing meaning due to normalization.
 
-### Integration test
+### Integration tests
 
-- Ký tự đặc biệt trong giá trị được bind và không làm thay đổi tập kết quả ngoài ý định.
-- Tenant A không đọc/cập nhật/xóa dữ liệu của tenant B.
-- Các lựa chọn sort hợp lệ tạo đúng thứ tự, các lựa chọn không hợp lệ không sinh query.
-- Query bulk update/delete chỉ ảnh hưởng số bản ghi thuộc quyền.
-- Saved filter qua luồng background không biến thành cú pháp HQL.
-- Database lỗi không làm lộ tên schema, query hoặc bind values ra response.
+- Special characters in values are bound and do not alter result sets unexpectedly.
+- Tenant A cannot read/update/delete tenant B's data.
+- Valid sort choices yield accurate ordering; invalid choices generate no query.
+- Bulk update/delete queries affect only authorized records.
+- Saved filters processed in background flows never turn into HQL syntax.
+- Database errors never leak schema names, queries, or bind values in responses.
 
-### End-to-end / API test
+### End-to-end / API tests
 
-- Tác nhân không đăng nhập hoặc sai role bị chặn trước truy vấn nhạy cảm.
-- Trùng tham số hoặc JSON object sai schema không tạo hành vi khác giữa gateway và backend.
-- GraphQL errors/REST errors/UI/job status nhất quán với chính sách che lỗi.
-- Các hành động tạo report/export vẫn phân quyền theo tập dữ liệu cuối cùng.
-- Rate limit, query timeout, page size và giới hạn concurrency hoạt động cho các bộ lọc hợp lệ nhưng tốn tài nguyên.
+- Unauthenticated or wrong-role actors are blocked before sensitive queries.
+- Duplicate parameters or malformed JSON objects cause no discrepancy between gateway and backend.
+- GraphQL errors/REST errors/UI/job statuses adhere consistently to error-masking policy.
+- Report/export actions enforce authorization over the final dataset.
+- Rate limits, query timeouts, page sizes, and concurrency limits hold for valid yet expensive filters.
 
-### Test môi trường production-like
+### Production-like environment tests
 
-- Xác nhận **database dialect thật** (ví dụ PostgreSQL, MySQL hoặc Oracle) đối với những phần phụ thuộc parser, `LIKE`, quoting và bind collection.
-- Kiểm tra ORM/provider phiên bản được triển khai, vì HQL/JPQL và generated SQL có thể thay đổi theo version.
-- Kiểm tra mapping entity, migration, index và các filter đa tenant ở đúng cấu hình.
-- Chỉ dùng **dữ liệu mẫu** và quyền được cấp; tách không gian test khỏi dữ liệu người dùng thật.
+- Verify the **real database dialect** (e.g., PostgreSQL, MySQL, or Oracle) for parser-dependent behavior, `LIKE`, quoting, and collection binding.
+- Test the deployed ORM/provider version, as HQL/JPQL and generated SQL can vary across versions.
+- Verify entity mappings, migrations, indexes, and multi-tenant filters under real configuration.
+- Use only **synthetic data** and authorized accounts; keep test spaces isolated from real user data.
 
-## 18. Các sai lầm thường gặp khi kết luận
+## 18. Common faulty conclusions
 
-| Nhận định sai | Cách hiểu đúng |
+| Faulty conclusion | Accurate understanding |
 | --- | --- |
-| "Đã dùng Hibernate/ORM thì không thể có injection." | Raw HQL, JPQL, native SQL hoặc literal fragment vẫn có thể bị ghép input. |
-| "Có `setParameter` ở đâu đó tức mọi phần query đều an toàn." | Chỉ các giá trị được bind mới được tách cú pháp; tên field/sort có thể vẫn nối chuỗi. |
-| "`ORDER BY :sort` sẽ sắp theo cột người dùng chọn." | Bind parameter là giá trị, không biến chuỗi thành tên thuộc tính. |
-| "Criteria API mặc nhiên kiểm tra quyền field." | Criteria giữ cấu trúc nhưng phải có allowlist và authorization riêng. |
-| "Query chạy không báo lỗi nên không có SQLi." | Một truy vấn bị thay đổi logic có thể chạy thành công và lộ dữ liệu. |
-| "Không lộ SQL error nên chắc chắn hết lỗ hổng." | Blind/logic/time-based inference có thể tồn tại; cần test hành vi. |
-| "Từ database đọc ra thì an toàn." | Saved filter hoặc dữ liệu second-order vẫn là nguồn cần đánh giá. |
-| "String test chứa dấu nháy đã chứng minh mọi query an toàn." | Cần rà soát mọi sink: raw query, sort, projection, bulk action, job. |
-| "Không có injection thì không có rò dữ liệu." | Thiếu tenant scope hoặc field authorization vẫn là lỗ hổng. |
-| "Đọc SQL string đã render là đủ xác minh parameter binding." | Chế độ debug có thể nội suy giá trị để hiển thị; cần xem API bind/driver behavior. |
-| "Dùng SQLite in-memory thì đại diện mọi database." | Dialect/driver có khác biệt; test production-like là cần thiết. |
-| "Thêm blacklist dấu `'`/`;` là cách sửa đúng." | Ưu tiên parameter binding và allowlist cấu trúc, không chặn ký tự hợp lệ tùy tiện. |
+| "We use Hibernate/ORM, so injection is impossible." | Raw HQL, JPQL, native SQL, or literal fragments can still concatenate input. |
+| "`setParameter` is used somewhere, so the whole query is safe." | Only bound values are separated from syntax; field/sort names may still be concatenated. |
+| "`ORDER BY :sort` will sort by the user's column." | Bind parameters are values, never turning strings into property names. |
+| "Criteria API checks field permissions automatically." | Criteria preserves structure, yet still needs separate allowlists and authorization. |
+| "The query ran without errors, so there's no SQLi." | A logically altered query can succeed cleanly and leak data. |
+| "No SQL errors leak, so the vulnerability is gone." | Blind/logic/time-based inference may still exist; test behavior. |
+| "Data read from the database is safe." | Saved filters or second-order data still require assessment. |
+| "Testing one apostrophe string proved all queries safe." | Audit every sink: raw queries, sorts, projections, bulk actions, jobs. |
+| "No injection means no data leaks." | Missing tenant scopes or field authorization remain vulnerabilities. |
+| "Reading a rendered SQL string proves parameter binding." | Debug modes can inline values for display; inspect bind APIs/driver behavior. |
+| "In-memory SQLite represents all databases." | Dialects/drivers differ; production-like testing is essential. |
+| "Adding a denylist for `'`/`;` is the right fix." | Prefer parameter binding and structural allowlists instead of blocking valid characters arbitrarily. |
 
-## 19. Tình huống tổng hợp: hệ thống quản lý đơn hàng đa tenant
+## 19. Capstone scenario: multi-tenant order management system
 
-Một dịch vụ có API lọc đơn hàng, phân trang và tạo báo cáo:
+A service exposes APIs to filter orders, paginate, and generate reports:
 
-1. **Input:** `status`, `sort`, `direction`, `customerIds` và `fromDate` đến từ HTTP; báo cáo lưu sẵn có thể đến từ database hoặc queue.
-2. **Validation:** kiểm tra type, enum, giới hạn mảng, range ngày và số tiêu chí lọc trước khi query.
-3. **HQL/Criteria:** dùng entity/thuộc tính cố định; `status`, ID và thời gian được bind; sort key map sang thuộc tính được duyệt.
-4. **Phân quyền:** `tenantId` lấy từ principal đã xác thực, kết quả và projection chỉ gồm trường được phép.
-5. **Bulk action:** nếu cập nhật trạng thái nhiều đơn hàng, test trước/sau ở tenant A và tenant B, kiểm tra số bản ghi được sửa.
-6. **Native query:** các màn hình hiệu năng cao dùng raw SQL vẫn parameterize values và có reviewer kiểm tra fragments động.
-7. **Second-order:** worker tải báo cáo đã lưu nhưng chỉ giải mã theo schema DSL được phép, không đánh giá nguyên HQL string.
-8. **Đầu ra:** API không lộ ORM exception; UI dùng output encoding, công cụ AI nhận bản ghi theo quyền và không coi text báo cáo là chỉ thị ưu tiên.
-9. **Observability:** trace/query logging không xuất secret/bind values; có correlation ID và metric để xác định regression.
-10. **CI:** unit test allowlist, integration test database thật, end-to-end test luồng báo cáo; thêm ca kiểm thử cho mỗi query mới hoặc lỗi đã phát hiện.
+1. **Input:** `status`, `sort`, `direction`, `customerIds`, and `fromDate` arrive via HTTP; saved reports can come from the database or a queue.
+2. **Validation:** verify types, enums, array bounds, date ranges, and filter counts before querying.
+3. **HQL/Criteria:** use fixed entities/properties; bind `status`, IDs, and timestamps; map sort keys to approved properties.
+4. **Authorization:** derive `tenantId` from the authenticated principal; results and projections include only permitted fields.
+5. **Bulk actions:** when updating multiple order statuses, test before/after states in tenant A and tenant B, checking affected row counts.
+6. **Native queries:** high-performance screens using raw SQL still parameterize values and undergo reviewer checks on dynamic fragments.
+7. **Second-order:** workers load saved reports but decode them solely against permitted DSL schemas, never evaluating raw HQL strings.
+8. **Output:** APIs never expose ORM exceptions; UIs use output encoding; AI tools receive authorized records and never treat report text as privileged directives.
+9. **Observability:** traces/query logs omit secrets/bind values; correlation IDs and metrics catch regressions.
+10. **CI:** allowlist unit tests, real-database integration tests, end-to-end report-flow tests; add test cases for every new query or discovered defect.
 
-Mỗi lớp xử lý một rủi ro riêng. **ORM injection testing** phải nhìn xuyên từ **source → query construction → parser → database → quyền và kết quả**, không chỉ kiểm tra một endpoint trả lỗi gì khi gặp dấu nháy.
+Each layer mitigates a distinct risk. **ORM injection testing** must trace end-to-end from **source → query construction → parser → database → permissions and outputs**, rather than merely checking what error an endpoint returns on a single quote.
 
-## 20. Checklist review một thay đổi ORM/HQL
+## 20. Checklist for reviewing an ORM/HQL change
 
-Trước khi chấp nhận thay đổi code, hỏi:
+Before approving a code change, ask:
 
-- [ ] Có chỗ nào lấy request/config/DB value và nối vào HQL/JPQL/native SQL không?
-- [ ] Mọi **giá trị dữ liệu** có được bind hoặc truyền qua typed ORM expression không?
-- [ ] Tên field, entity, sort, operator, projection và join có phải là **hằng số/allowlist** do server kiểm soát?
-- [ ] Query có kiểm tra **tenant/owner/role** từ principal đã xác thực thay vì tin input của client không?
-- [ ] Có giới hạn page size, số ID, độ sâu bộ lọc và thời gian/chi phí truy vấn không?
-- [ ] Bulk update/delete có test kiểm tra **số hàng bị ảnh hưởng** và transaction/rollback không?
-- [ ] Saved filter, worker, job và report có tái dùng data như **cú pháp HQL** ở lần sau không?
-- [ ] Test có ít nhất một trường hợp dữ liệu **đặc biệt nhưng hợp lệ** và một cấu trúc **ngoài allowlist** không?
-- [ ] Có test database production-like và driver/provider tương ứng cho tính năng phụ thuộc dialect không?
-- [ ] Response, log, APM và job status có che SQL/HQL/schema/parameters không?
-- [ ] Khi một test thất bại, có thêm regression test và sửa ở **đường dựng query**, không chỉ ở thông báo lỗi không?
+- [ ] Does any place take request/config/DB values and concatenate them into HQL/JPQL/native SQL?
+- [ ] Are all **data values** bound or passed through typed ORM expressions?
+- [ ] Are field names, entities, sorts, operators, projections, and joins **server-controlled constants/allowlists**?
+- [ ] Does the query check **tenant/owner/role** from the authenticated principal instead of trusting client input?
+- [ ] Are page size, ID count, filter depth, and query execution time/cost bounded?
+- [ ] Do bulk updates/deletes have tests checking **affected row counts** and transaction/rollback behavior?
+- [ ] Could saved filters, workers, jobs, or reports reuse data as **HQL syntax** later?
+- [ ] Do tests include at least one **unusual yet valid** data case and one **out-of-allowlist** structure case?
+- [ ] Are there tests on a production-like database and matching driver/provider for dialect-dependent features?
+- [ ] Do responses, logs, APM, and job statuses omit/redact SQL/HQL/schema/parameters?
+- [ ] When a test fails, are regression tests added and the fix applied at **query construction**, not just the error message?
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-**Kiểm thử ORM injection** không đồng nghĩa với "ném vài chuỗi độc vào form". Cần theo dõi **đường đi dữ liệu không tin cậy qua ORM/HQL/JPQL/native SQL**, phân biệt **giá trị bind** với **cú pháp truy vấn**, rồi xác minh kết quả và phạm vi hành động trên database thử nghiệm.
+**ORM injection testing** does not mean "throwing a few malicious strings at a form." It requires tracing **untrusted data paths through ORM/HQL/JPQL/native SQL**, distinguishing **bound values** from **query syntax**, and verifying results and action scope against a test database.
 
-Ưu tiên **parameter binding**, **Criteria/typed query API**, **allowlist cho cấu trúc động**, **phân quyền tenant/field** và **kiểm thử nhiều cấp**. Kết hợp kiểm tra mã, unit test, integration test và regression test cho giá trị đặc biệt, sort/filter động, bulk action, saved query, error handling và giới hạn tài nguyên.
+Prioritize **parameter binding**, **Criteria/typed query APIs**, **allowlists for dynamic structures**, **tenant/field authorization**, and **multi-layered testing**. Combine code inspection, unit tests, integration tests, and regression tests covering special values, dynamic sorts/filters, bulk actions, saved queries, error handling, and resource limits.
 
-ORM là công cụ có thể giúp giảm lỗi injection, nhưng **chỉ an toàn khi ứng dụng không trao quyền tạo cú pháp thực thi cho nguồn dữ liệu không tin cậy**.
+An ORM is a tool that can reduce injection bugs, yet **it is safe only when the application refuses to grant syntax-authoring authority to untrusted data sources**.

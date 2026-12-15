@@ -1,267 +1,267 @@
-# Viết remediation plan
+# Writing a Remediation Plan
 
-## Bối cảnh
+## Context
 
-Sau khi kiểm kê bề mặt tấn công và đánh giá các phát hiện, tổ chức cần chuyển kết quả thành kế hoạch khắc phục có thể thực hiện, theo dõi và xác minh. Một danh sách lỗ hổng hoặc ticket riêng lẻ chưa đủ để điều phối công việc: nhiều phát hiện có thể cùng xuất phát từ một nguyên nhân, một thay đổi có thể xử lý nhiều điểm phơi lộ, và một biện pháp kỹ thuật có thể phụ thuộc vào chủ sở hữu dịch vụ hoặc nhà cung cấp.
+After inventorying the attack surface and evaluating findings, an organization must translate results into an actionable, trackable, and verifiable remediation plan. A list of vulnerabilities or isolated tickets is insufficient for coordinating work: multiple findings may stem from a single root cause, a single change may close multiple exposures, and a technical fix may depend on service owners or vendors.
 
-Remediation plan là tài liệu mô tả cách giảm hoặc loại bỏ các rủi ro đã xác định. Kế hoạch phải liên kết phát hiện với tài sản, đường tấn công, hành động, người chịu trách nhiệm, thời hạn, phụ thuộc, tiêu chí hoàn thành và bằng chứng xác minh. Nó cũng cần chỉ rõ biện pháp giảm thiểu tạm thời trong lúc chờ sửa triệt để, cách quản lý rủi ro còn lại và cách xử lý khi thay đổi gây ảnh hưởng vận hành.
+A remediation plan is a document describing how to reduce or eliminate identified risks. The plan must connect findings to assets, attack paths, actions, accountable owners, deadlines, dependencies, completion criteria, and verification evidence. It must also specify temporary mitigations while awaiting permanent fixes, how residual risk is managed, and how to handle changes that affect operations.
 
-Trong quản lý bề mặt tấn công, một kế hoạch tốt ưu tiên giảm các điểm truy cập không cần thiết, giới hạn mức phơi lộ, thu hẹp quyền, xử lý điểm yếu và rút ngắn thời gian tồn tại của đường tấn công. Kế hoạch phải phản ánh rủi ro của hệ thống thực tế và được cập nhật khi có bằng chứng hoặc thay đổi mới.
+In attack surface management, a strong plan prioritizes removing unnecessary access points, limiting exposure, narrowing privileges, fixing weaknesses, and shortening the lifetime of attack paths. The plan must reflect the real system's risks and be updated as new evidence or changes emerge.
 
-## Kết quả cần đạt
+## Target Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển phát hiện và attack path thành mục tiêu khắc phục rõ ràng.
-- Xếp thứ tự hành động theo tác động, khả năng khai thác, mức phơi lộ và phụ thuộc.
-- Xây dựng work package có owner, thời hạn, điều kiện tiên quyết và tiêu chí nghiệm thu.
-- Phân biệt remediation, mitigation, workaround và risk acceptance.
-- Lập kế hoạch triển khai, rollback, kiểm thử và xác minh sau khắc phục.
-- Theo dõi rủi ro còn lại, ngoại lệ và hiệu quả của kế hoạch.
+- Turn findings and attack paths into clear remediation objectives.
+- Sequence actions by impact, exploitability, exposure, and dependencies.
+- Build work packages with owners, deadlines, prerequisites, and acceptance criteria.
+- Distinguish remediation, mitigation, workaround, and risk acceptance.
+- Plan rollout, rollback, testing, and post-remediation verification.
+- Track residual risk, exceptions, and plan effectiveness.
 
-## 1. Remediation plan giải quyết vấn đề gì?
+## 1. What Problem Does a Remediation Plan Solve?
 
-Một phát hiện bảo mật mô tả điều kiện có thể gây hại. Remediation plan mô tả cách tổ chức sẽ thay đổi hệ thống hoặc quy trình để giảm điều kiện đó. Kế hoạch cần trả lời:
+A security finding describes a condition that can cause harm. A remediation plan describes how the organization will change systems or processes to reduce that condition. The plan must answer:
 
-1. Tài sản, dữ liệu và ranh giới tin cậy nào bị ảnh hưởng?
-2. Đối thủ có thể sử dụng điểm phơi lộ hoặc điểm yếu nào để đạt mục tiêu?
-3. Rủi ro cần giảm là gì và kết quả mong muốn được đo bằng cách nào?
-4. Những thay đổi nào cần thực hiện, theo thứ tự nào và ai chịu trách nhiệm?
-5. Điều kiện triển khai, phụ thuộc và tác động vận hành là gì?
-6. Làm sao chứng minh biện pháp có hiệu lực và rủi ro còn lại được chấp nhận?
+1. Which assets, data, and trust boundaries are affected?
+2. Which exposures or weaknesses can an adversary exploit to achieve an objective?
+3. What risk must be reduced and how will the desired outcome be measured?
+4. Which changes are required, in what order, and who is accountable?
+5. What are the deployment prerequisites, dependencies, and operational impacts?
+6. How do we prove measures are effective and residual risks are accepted?
 
-Kế hoạch nên tập trung vào nguyên nhân và đường tấn công. Ví dụ, nếu ba máy chủ cùng mở cổng quản trị vì một module cấu hình dùng chung, chỉ tạo ba ticket “đóng cổng” có thể bỏ sót nguyên nhân. Một work package sửa module cấu hình, triển khai lại ba máy chủ và xác minh từ các vùng mạng phù hợp có thể giải quyết gốc vấn đề hiệu quả hơn.
+The plan should target root causes and attack paths. For example, if three servers expose a management port due to a shared configuration module, simply opening three "close port" tickets may miss the root cause. One work package fixing the configuration module, redeploying the three servers, and verifying from relevant network zones addresses the root issue far more effectively.
 
-## 2. Phân biệt các loại xử lý
+## 2. Distinguishing Treatment Types
 
-Các thuật ngữ cần được dùng chính xác để báo cáo không tạo cảm giác rủi ro đã biến mất khi thực tế chỉ được giảm tạm thời.
+Terms must be used precisely so reports never imply a risk has vanished when it was only temporarily reduced.
 
-| Loại xử lý | Ý nghĩa | Ví dụ |
+| Treatment Type | Meaning | Example |
 |---|---|---|
-| Remediation | Loại bỏ nguyên nhân hoặc sửa điểm yếu để đạt trạng thái an toàn mục tiêu | Vá thư viện dễ bị tổn thương, sửa kiểm tra quyền trong API |
-| Mitigation | Giảm khả năng khai thác hoặc tác động trong khi chưa thể sửa gốc | Giới hạn IP truy cập, cô lập workload, tắt chức năng bị ảnh hưởng |
-| Workaround | Cách vận hành thay thế để duy trì dịch vụ trong lúc chờ sửa | Chuyển client sang endpoint đã được bảo vệ |
-| Risk acceptance | Người có thẩm quyền chấp nhận rủi ro còn lại trong phạm vi và thời hạn xác định | Chấp nhận tạm thời một giao thức cũ do phụ thuộc thiết bị, kèm phân đoạn và ngày thay thế |
+| Remediation | Eliminates the root cause or fixes the weakness to reach target secure state | Patching a vulnerable library, fixing authorization checks in an API |
+| Mitigation | Reduces exploitability or impact while awaiting root fix | Restricting source IPs, isolating a workload, disabling an affected feature |
+| Workaround | Alternative operational method to keep service running while awaiting a fix | Routing clients to an already-protected endpoint |
+| Risk acceptance | Authorized decision-maker accepts residual risk within defined scope and timeframe | Temporarily accepting a legacy protocol due to device dependency, with segmentation and replacement date |
 
-Mitigation và workaround không tự động đồng nghĩa remediation đã hoàn tất. Risk acceptance cũng không phải hành động khắc phục; nó là quyết định quản trị về rủi ro còn lại. Mỗi loại cần có trạng thái, người phê duyệt và bằng chứng riêng.
+Mitigation and workaround do not automatically mean remediation is complete. Nor is risk acceptance a remediation action; it is a governance decision about residual risk. Each type requires its own status, approver, and evidence.
 
-## 3. Thu thập đầu vào cho kế hoạch
+## 3. Gathering Inputs for the Plan
 
-Trước khi viết kế hoạch, tập hợp dữ liệu từ inventory, hệ thống quản lý lỗ hổng, công cụ cloud, sơ đồ kiến trúc, log, hồ sơ thay đổi và chủ sở hữu dịch vụ. Mỗi phát hiện nên có:
+Before writing the plan, gather data from inventories, vulnerability management systems, cloud tools, architecture diagrams, logs, change records, and service owners. Each finding should include:
 
-- ID và mô tả phát hiện; nguồn và thời điểm phát hiện.
-- Tài sản, môi trường, owner, dữ liệu và chức năng liên quan.
-- Bằng chứng, mức độ tin cậy và trạng thái xác minh.
-- Severity kỹ thuật, risk theo bối cảnh và mức ưu tiên.
-- Điểm truy cập, ranh giới tin cậy và attack path liên quan.
-- Biện pháp hiện có, ngoại lệ và phụ thuộc vận hành.
-- Điều kiện để xác nhận khắc phục thành công.
+- Finding ID and description; discovery source and timestamp.
+- Affected asset, environment, owner, data, and business function.
+- Evidence, confidence level, and verification status.
+- Technical severity, contextual risk, and priority.
+- Related entry points, trust boundaries, and attack paths.
+- Existing controls, exceptions, and operational dependencies.
+- Conditions to confirm successful remediation.
 
-Gộp các phát hiện cùng nguyên nhân khi có thể, nhưng vẫn giữ liên kết tới từng tài sản và bằng chứng gốc. Không gộp các vấn đề chỉ vì chúng có cùng tên loại lỗ hổng nếu cách khai thác, owner hoặc biện pháp sửa khác nhau.
+Group findings sharing a root cause where possible, while keeping links to each underlying asset and piece of evidence. Do not merge issues merely because they share a vulnerability category if exploitation methods, owners, or fixes differ.
 
-Nếu dữ liệu còn thiếu, ghi rõ giả định và tạo work item xác minh. Không tự đặt owner, mức ảnh hưởng hoặc thời hạn dựa trên thông tin chưa được xác nhận. Với rủi ro cao, có thể lập biện pháp giảm thiểu ngay trong khi tiếp tục thu thập dữ liệu.
+If data is missing, clearly document assumptions and create a verification work item. Never invent owners, impact levels, or deadlines based on unconfirmed facts. For high risks, initiate immediate mitigation while data collection continues.
 
-## 4. Xếp thứ tự công việc
+## 4. Prioritizing Work
 
-Ưu tiên dựa trên rủi ro và khả năng giảm rủi ro, không chỉ dựa trên số lượng phát hiện hoặc điểm scanner. Các yếu tố nên xem xét:
+Prioritize based on risk and risk-reduction potential rather than finding counts or scanner scores alone. Factors to consider:
 
-1. Tác động tới hoạt động kinh doanh, dữ liệu và tài sản trọng yếu.
-2. Khả năng tiếp cận từ Internet, mạng đối tác hoặc đường đi ngang nội bộ.
-3. Khả năng khai thác, exploit đã biết và bằng chứng khai thác thực tế.
-4. Vị trí của phát hiện trong attack path và khả năng mở rộng quyền.
-5. Số tài sản, dịch vụ hoặc người dùng bị ảnh hưởng.
-6. Độ tin cậy của phát hiện và chất lượng bằng chứng.
-7. Thời gian triển khai, phụ thuộc và rủi ro gây gián đoạn.
+1. Impact on business operations, data, and critical assets.
+2. Reachability from the Internet, partner networks, or internal lateral paths.
+3. Exploitability, known exploits, and evidence of active exploitation.
+4. Position of the finding along an attack path and privilege-escalation potential.
+5. Number of affected assets, services, or users.
+6. Finding confidence and evidence quality.
+7. Implementation time, dependencies, and disruption risk.
 
-Có thể dùng các mức P1–P4 theo chính sách nội bộ. Điều kiện bắt buộc như khai thác đang diễn ra, tài khoản đặc quyền bị xâm phạm hoặc dữ liệu trọng yếu đang bị phơi lộ phải có quy tắc nâng cấp rõ ràng. Điểm tổng hợp không được làm giảm mức ưu tiên của tình huống đã xác nhận là nghiêm trọng.
+Priority tiers like P1–P4 can follow internal policy. Mandatory triggers such as active exploitation, compromised privileged accounts, or exposed critical data must have clear escalation rules. Aggregate scores must never downgrade a situation confirmed as critical.
 
-Khi nhiều hành động cùng xử lý một đường tấn công, ưu tiên biện pháp chặn đường đi tới tài sản trọng yếu trước. Ví dụ, thu hồi role cloud quá rộng có thể giảm ngay khả năng di chuyển ngang, trong khi bản vá ứng dụng cần thêm thời gian kiểm thử. Kế hoạch có thể chia thành containment ngắn hạn và remediation dài hạn, với điều kiện xác minh riêng cho mỗi giai đoạn.
+When multiple actions address the same attack path, prioritize measures blocking the path to critical assets first. For example, revoking an overly broad cloud role can immediately curb lateral movement while an application patch undergoes testing. Plans can split into short-term containment and long-term remediation, with distinct verification criteria for each stage.
 
-## 5. Cấu trúc của một remediation plan
+## 5. Structure of a Remediation Plan
 
-Một tài liệu có thể gồm các phần sau:
+A plan document can include these sections:
 
-### Tóm tắt và mục tiêu
+### Executive Summary and Objectives
 
-Nêu vấn đề chính, phạm vi, tác động tiềm tàng, mức ưu tiên cao nhất và kết quả cần đạt. Viết theo ngôn ngữ mà cả chủ sở hữu kỹ thuật và quản lý dịch vụ đều hiểu. Tránh đưa danh sách kỹ thuật dài vào phần tóm tắt.
+State core issues, scope, potential impact, highest priority, and target outcomes. Write in language understood by both technical owners and service managers. Avoid stuffing long technical lists into the summary.
 
-### Phạm vi và tài sản
+### Scope and Assets
 
-Liệt kê hệ thống, môi trường, hostname, resource ID, ứng dụng, dữ liệu và bên thứ ba liên quan. Nêu rõ những thành phần ngoài phạm vi cùng lý do. Ghi lại ranh giới tin cậy và phụ thuộc có thể ảnh hưởng kế hoạch.
+List systems, environments, hostnames, resource IDs, applications, data, and third parties involved. Explicitly note out-of-scope components and rationale. Record trust boundaries and dependencies that may affect the plan.
 
-### Phát hiện và đường tấn công
+### Findings and Attack Paths
 
-Liên kết từng finding với bằng chứng, risk, attack vector và attack path. Mô tả điều kiện để đối thủ đạt mục tiêu, chẳng hạn từ cổng quản trị công khai tới tài khoản đặc quyền rồi tới kho dữ liệu. Điều này giúp người thực hiện hiểu vì sao hành động được yêu cầu.
+Link each finding to evidence, risk, attack vectors, and attack paths. Describe conditions enabling an adversary to reach goals, such as moving from a public management port to a privileged account and then to a data store. This helps implementers understand why actions are required.
 
-### Work package và trách nhiệm
+### Work Packages and Responsibilities
 
-Chia công việc thành các gói có kết quả cụ thể. Mỗi gói cần một accountable owner, người thực hiện, người phối hợp, thời hạn, phụ thuộc và trạng thái. Tránh giao việc cho một nhóm chung chung mà không có đầu mối quyết định.
+Break work into packages with concrete deliverables. Each package needs an accountable owner, implementer, collaborators, deadline, dependencies, and status. Avoid assigning tasks to generic groups without a single decision-making point of contact.
 
-### Lịch triển khai và kiểm soát thay đổi
+### Rollout Schedule and Change Control
 
-Ghi thứ tự, cửa sổ thay đổi, môi trường thử nghiệm, phê duyệt, kế hoạch truyền thông, rollback và điều kiện dừng. Nếu nhiều dịch vụ phụ thuộc, nêu thứ tự triển khai và điểm kiểm tra giữa các giai đoạn.
+Record sequencing, change windows, test environments, approvals, communication plans, rollback, and stop conditions. If multiple services depend on one another, specify deployment order and checkpoints between phases.
 
-### Tiêu chí nghiệm thu và bằng chứng
+### Acceptance Criteria and Evidence
 
-Mô tả phép kiểm tra có thể lặp lại để chứng minh mục tiêu đạt được. Ví dụ: cổng không còn truy cập từ Internet; API từ chối danh tính ngoài scope; phiên bản thư viện đã được cập nhật; scanner xác nhận không còn phát hiện; log chứng minh credential cũ không còn được chấp nhận.
+Describe repeatable checks proving objectives are met. Examples: port is no longer reachable from the Internet; API rejects out-of-scope identities; library version is updated; scanner confirms finding is gone; logs prove legacy credentials are no longer accepted.
 
-### Rủi ro còn lại và ngoại lệ
+### Residual Risk and Exceptions
 
-Ghi nhận phần chưa xử lý, biện pháp bù đắp, người có thẩm quyền chấp nhận, lý do, ngày hết hạn và điều kiện xem xét lại. Ngoại lệ không được tồn tại vô thời hạn hoặc thiếu owner.
+Document unaddressed portions, compensating controls, authorized approver, rationale, expiration date, and review triggers. Exceptions must never exist indefinitely or without an owner.
 
-## 6. Chuyển phát hiện thành hành động cụ thể
+## 6. Turning Findings into Concrete Actions
 
-Một hành động tốt bắt đầu bằng động từ, nêu phạm vi và kết quả kiểm chứng được.
+A good action starts with a verb, specifies scope, and defines a verifiable result.
 
-| Phát hiện chung chung | Hành động có thể nghiệm thu |
+| Generic Finding | Actionable Deliverable |
 |---|---|
-| Cổng quản trị mở công khai | Gỡ rule ingress công khai khỏi security group của resource cụ thể; xác minh từ Internet không còn kết nối và truy cập quản trị qua gateway được phê duyệt vẫn hoạt động |
-| Tài khoản dịch vụ có quyền quá rộng | Tạo policy theo đúng API và resource cần thiết; thay role đang gắn; xác minh các thao tác ngoài phạm vi bị từ chối |
-| API thiếu kiểm tra quyền đối tượng | Thêm kiểm tra quyền ở phía máy chủ theo chủ thể và đối tượng; chạy bộ kiểm thử quyền ngang và quyền dọc trên các vai trò đã định nghĩa |
-| Thư viện có lỗ hổng | Nâng lên phiên bản đã được xác nhận sửa lỗi; build lại artifact; quét dependency và xác minh runtime dùng artifact mới |
-| Endpoint debug không cần thiết | Gỡ route khỏi bản phát hành và cấu hình gateway; xác minh endpoint không còn được công bố trên mọi môi trường |
+| Publicly open management port | Remove the public ingress rule from the specific resource's security group; verify connectivity from the Internet fails and admin access via the approved gateway still works |
+| Overprivileged service account | Create a policy scoped to exact required APIs and resources; replace the attached role; verify out-of-scope actions are denied |
+| API missing object permission checks | Add server-side authorization checks by subject and object; run horizontal and vertical privilege test suites across defined roles |
+| Vulnerable library | Upgrade to a version confirmed to fix the flaw; rebuild artifacts; scan dependencies and verify runtime runs the new artifact |
+| Unnecessary debug endpoint | Remove route from the release build and gateway config; verify the endpoint is no longer exposed across all environments |
 
-Tránh các câu như “tăng cường bảo mật”, “kiểm tra hệ thống” hoặc “vá càng sớm càng tốt”. Chúng không xác định đầu ra, owner hay bằng chứng hoàn thành.
+Avoid phrases like "harden security," "check the system," or "patch ASAP." They define no deliverables, owners, or completion evidence.
 
-## 7. Ví dụ kế hoạch theo giai đoạn
+## 7. Example Phased Plan
 
-Giả sử một cổng quản trị cloud đang truy cập từ Internet, tài khoản quản trị chưa dùng phương thức chống phishing và role của một workload có quyền đọc nhiều bucket. Các phát hiện cùng tạo thành đường tấn công từ điểm truy cập công khai tới dữ liệu nhạy cảm.
+Suppose a cloud management port is reachable from the Internet, admin accounts lack phishing-resistant authentication, and a workload role holds read permissions across multiple buckets. Together these findings form an attack path from a public access point to sensitive data.
 
-Một kế hoạch minh họa:
+An illustrative plan:
 
-| Giai đoạn | Hành động | Owner chính | Ưu tiên | Tiêu chí hoàn thành |
+| Phase | Action | Primary Owner | Priority | Completion Criteria |
 |---|---|---|---|---|
-| Giảm thiểu ngay | Giới hạn cổng quản trị vào access gateway và nhóm nguồn đã phê duyệt | Cloud operations | P1 | Kiểm tra từ Internet bị từ chối; đường quản trị hợp lệ vẫn hoạt động |
-| Gia cố danh tính | Bắt buộc passkey hoặc khóa bảo mật cho nhóm quản trị; rà soát tài khoản khẩn cấp | Identity team | P1 | Tài khoản trong phạm vi không thể đăng nhập bằng phương thức yếu đã bị loại bỏ |
-| Thu hẹp quyền | Tách role workload và chỉ cấp quyền tới bucket cần thiết | Cloud platform | P1/P2 | Kiểm thử quyền hợp lệ thành công, quyền ngoài phạm vi bị từ chối |
-| Sửa cấu hình gốc | Cập nhật module IaC để rule công khai và role rộng không tái xuất hiện | Platform engineering | P2 | Pipeline policy check chặn cấu hình vi phạm; môi trường triển khai đã hội tụ |
-| Xác minh tổng thể | Rà soát attack path và kiểm thử lại các điểm liên quan | Security engineering | P2 | Đường tấn công đã bị chặn; bằng chứng được lưu trong ticket |
-| Duy trì | Thêm cảnh báo drift và review quyền định kỳ | Asset / cloud owner | P3 | Có owner, ngưỡng cảnh báo và lịch rà soát được phê duyệt |
+| Immediate mitigation | Restrict management port to the access gateway and approved source groups | Cloud operations | P1 | Internet probes fail; valid admin path continues working |
+| Identity hardening | Enforce passkeys or security keys for admin group; review emergency accounts | Identity team | P1 | In-scope accounts cannot log in using deprecated weak methods |
+| Privilege reduction | Split workload roles and grant access only to required buckets | Cloud platform | P1/P2 | Valid permission tests pass; out-of-scope permissions are denied |
+| Root config fix | Update IaC modules so public rules and broad roles do not reappear | Platform engineering | P2 | Pipeline policy checks block violating configs; deployed environments converge |
+| End-to-end verification | Re-review attack path and retest related points | Security engineering | P2 | Attack path is blocked; evidence stored in ticket |
+| Maintenance | Add drift alerts and periodic permission reviews | Asset / cloud owner | P3 | Owner, alert thresholds, and review schedule approved |
 
-Thứ tự cụ thể phụ thuộc kiến trúc và tác động thay đổi. Ví dụ, giới hạn truy cập có thể cần chuẩn bị gateway trước để tránh khóa nhầm người vận hành. Kế hoạch phải ghi rõ điều kiện triển khai và người phê duyệt thay đổi.
+Exact sequencing depends on architecture and change impact. For instance, restricting access may require readying the gateway first to avoid locking out operators. Plans must clearly specify deployment prerequisites and change approvers.
 
-## 8. Quản lý phụ thuộc và rủi ro thay đổi
+## 8. Managing Dependencies and Change Risk
 
-Một remediation có thể tác động tới tính sẵn sàng, tương thích, hiệu năng hoặc luồng dữ liệu. Trước khi triển khai, xác định:
+A remediation can impact availability, compatibility, performance, or data flows. Prior to rollout, identify:
 
-- Client, dịch vụ và nhóm người dùng phụ thuộc vào thành phần.
-- Các môi trường cần cập nhật và thứ tự triển khai.
-- Nhà cung cấp hoặc nhóm khác cần thay đổi trước.
-- Thời gian bảo trì, yêu cầu kiểm thử và tiêu chí dừng.
-- Cấu hình hoặc artifact cần lưu để rollback.
-- Cách phát hiện lỗi và người có quyền quyết định rollback.
+- Clients, services, and user groups depending on the component.
+- Environments requiring updates and rollout order.
+- Vendors or other teams that must make changes first.
+- Maintenance windows, test requirements, and stop conditions.
+- Configurations or artifacts to save for rollback.
+- How errors are detected and who holds rollback decision authority.
 
-Rollback phải đưa hệ thống về trạng thái vận hành có kiểm soát mà không khôi phục điểm yếu nguy hiểm. Nếu không thể rollback an toàn, cần phương án forward-fix, cô lập hoặc giảm chức năng. Không đưa bí mật hoặc dữ liệu nhạy cảm vào tài liệu kế hoạch; tham chiếu kho được phân quyền.
+Rollback must return the system to a controlled operating state without restoring dangerous weaknesses. If safe rollback is impossible, prepare a forward-fix, isolation, or graceful degradation plan. Do not put secrets or sensitive data into plan documents; reference permission-controlled stores instead.
 
-Với thay đổi có thể làm gián đoạn dịch vụ trọng yếu, triển khai theo từng đợt hoặc canary khi phù hợp. Xác minh từng đợt trước khi mở rộng. Giữ kênh liên lạc giữa owner, vận hành và bảo mật để xử lý sự cố phát sinh.
+For changes that could disrupt critical services, roll out in waves or canaries where appropriate. Verify each wave before expanding. Maintain communication channels across owners, operations, and security to handle emerging issues.
 
-## 9. Kiểm thử và xác minh sau khắc phục
+## 9. Post-Remediation Testing and Verification
 
-Tiêu chí nghiệm thu cần đo được và liên kết với rủi ro ban đầu. Chọn phép kiểm tra tương ứng:
+Acceptance criteria must be measurable and tied back to original risks. Choose matching checks:
 
-- **Kiểm tra cấu hình:** xác nhận rule mạng, IAM policy, DNS, TLS và setting đã đúng.
-- **Kiểm tra khả năng tiếp cận:** xác minh điểm không còn truy cập từ vùng không được phép.
-- **Kiểm tra xác thực và ủy quyền:** thử danh tính hợp lệ, không hợp lệ và quyền ngoài phạm vi.
-- **Quét lại:** xác nhận finding không còn trên đúng tài sản và phiên bản.
-- **Kiểm tra runtime:** xác minh dịch vụ đang chạy artifact hoặc cấu hình mới.
-- **Kiểm tra log:** xác nhận sự kiện cần thiết được ghi nhận và có thể cảnh báo.
-- **Kiểm tra đường tấn công:** đánh giá lại chuỗi bước để chứng minh mục tiêu không còn đạt được trong phạm vi kiểm thử.
+- **Configuration check:** confirm network rules, IAM policies, DNS, TLS, and settings are accurate.
+- **Reachability check:** verify points are no longer accessible from unauthorized zones.
+- **Authentication and authorization check:** test valid, invalid, and out-of-scope identities/privileges.
+- **Rescan:** confirm findings no longer appear on the exact target assets and versions.
+- **Runtime check:** verify services run the new artifacts or configurations.
+- **Log check:** confirm required events are logged and triggerable as alerts.
+- **Attack path check:** re-evaluate the step sequence to prove the objective is no longer achievable within test scope.
 
-Kiểm thử phải nằm trong phạm vi được phê duyệt, sử dụng tài khoản và dữ liệu thử nghiệm phù hợp. Không dùng một kết quả scanner “không phát hiện” làm bằng chứng duy nhất nếu scanner không có quyền hoặc không bao phủ thành phần liên quan. Ghi công cụ, thời điểm, cấu hình, phạm vi và kết quả.
+Testing must stay within approved scope using appropriate test accounts and data. Never treat a "no findings" scanner result as sole proof if the scanner lacked permissions or skipped relevant components. Record tool, timestamp, configuration, scope, and results.
 
-## 10. Rủi ro còn lại và chấp nhận ngoại lệ
+## 10. Residual Risk and Exception Acceptance
 
-Không phải mọi vấn đề đều có thể sửa ngay. Một hệ thống cũ có thể phụ thuộc giao thức chưa hỗ trợ, một nhà cung cấp có lịch vá riêng hoặc thay đổi cần thời gian kiểm thử. Khi đó, kế hoạch phải chỉ rõ:
+Not every issue can be fixed immediately. A legacy system may depend on an unsupported protocol, a vendor may follow its own patch schedule, or changes may require testing time. In those cases, the plan must specify:
 
-1. Phần rủi ro chưa được xử lý và lý do.
-2. Tác động có thể xảy ra và nhóm tài sản chịu ảnh hưởng.
-3. Biện pháp bù đắp đang hoạt động, cùng cách xác minh.
-4. Người có thẩm quyền chấp nhận rủi ro và ngày phê duyệt.
-5. Ngày hết hạn, mốc xem xét lại và điều kiện hủy ngoại lệ.
-6. Kế hoạch dài hạn để loại bỏ nguyên nhân.
+1. Unaddressed portion of risk and rationale.
+2. Potential impact and affected asset groups.
+3. Active compensating controls and how they are verified.
+4. Authorized risk acceptor and approval date.
+5. Expiration date, review milestones, and exception revocation conditions.
+6. Long-term plan to eliminate the root cause.
 
-Nếu mức rủi ro tăng, exploit mới xuất hiện hoặc biện pháp bù đắp mất hiệu lực, phải đánh giá lại ngay. Chấp nhận rủi ro không phải là giấy phép bỏ qua giám sát.
+If risk increases, new exploits emerge, or compensating controls fail, re-evaluate immediately. Accepting risk is never a license to skip monitoring.
 
-## 11. Theo dõi tiến độ và quản trị kế hoạch
+## 11. Progress Tracking and Plan Governance
 
-Kế hoạch cần có trạng thái thống nhất, ví dụ: Draft, Approved, In progress, Blocked, Mitigated, Remediated, Verified, Accepted risk và Closed. Định nghĩa rõ điều kiện chuyển trạng thái. “Mitigated” chỉ cho biết rủi ro đã giảm tạm thời; “Verified” cần bằng chứng cho mục tiêu đã đạt.
+The plan needs standardized statuses, e.g., Draft, Approved, In progress, Blocked, Mitigated, Remediated, Verified, Accepted risk, and Closed. Define clear state transition criteria. "Mitigated" shows only temporary risk reduction; "Verified" requires evidence that target criteria were met.
 
-Mỗi tuần hoặc theo nhịp quản trị, xem xét:
+Weekly or per governance cadence, review:
 
-- Hành động quá hạn, bị chặn và phụ thuộc chưa giải quyết.
-- Rủi ro mới hoặc bằng chứng khiến mức ưu tiên thay đổi.
-- Tỷ lệ hoàn thành theo owner, hệ thống và mức ưu tiên.
-- Ngoại lệ sắp hết hạn và quyết định cần gia hạn hoặc loại bỏ.
-- Kết quả kiểm thử, lỗi phát sinh và kế hoạch rollback hoặc forward-fix.
+- Overdue actions, blockers, and unresolved dependencies.
+- New risks or evidence shifting priority levels.
+- Completion rates by owner, system, and priority.
+- Expiring exceptions requiring renewal or elimination.
+- Test results, emerging errors, and rollback or forward-fix plans.
 
-Khi phạm vi thay đổi, cập nhật lại kế hoạch và thông báo cho các bên liên quan. Không giữ lịch cũ nếu phát hiện mới cho thấy đường tấn công rộng hơn hoặc biện pháp ban đầu không đủ.
+When scope changes, update the plan and notify stakeholders. Do not stick to an outdated schedule if new findings reveal a broader attack path or show initial measures are insufficient.
 
-## 12. Chỉ số đánh giá hiệu quả
+## 12. Effectiveness Metrics
 
-Theo dõi cả tiến độ và mức giảm rủi ro:
+Track both progress and actual risk reduction:
 
-- Tỷ lệ P1/P2 được giảm thiểu trong thời hạn mục tiêu.
-- Thời gian trung bình từ phát hiện tới containment và remediation.
-- Tỷ lệ hành động hoàn tất có bằng chứng xác minh độc lập.
-- Số đường tấn công trọng yếu bị loại bỏ hoặc bị giới hạn.
-- Số điểm phơi lộ, quyền dư thừa hoặc endpoint không cần thiết đã được loại bỏ.
-- Tỷ lệ phát hiện tái xuất hiện sau khi đóng.
-- Số ngoại lệ còn hiệu lực, quá hạn hoặc không có kế hoạch kết thúc.
-- Tỷ lệ thay đổi remediation gây rollback hoặc gián đoạn ngoài dự kiến.
+- Percentage of P1/P2 items mitigated within target SLAs.
+- Mean time from discovery to containment and remediation.
+- Percentage of completed actions backed by independent verification evidence.
+- Number of critical attack paths eliminated or constrained.
+- Number of exposures, excess permissions, or unnecessary endpoints removed.
+- Rate of findings reopening after closure.
+- Number of active, overdue, or open-ended exceptions.
+- Percentage of remediation changes causing rollbacks or unexpected outages.
 
-Không đánh giá hiệu quả chỉ bằng số ticket đóng. Một kế hoạch có thể đóng nhiều ticket nhưng vẫn để lại cùng một nguyên nhân trong module cấu hình hoặc pipeline. Hãy đo việc giảm khả năng tiếp cận, quyền, thời gian phơi lộ và khả năng thực hiện attack path.
+Do not measure effectiveness solely by closed ticket counts. A plan can close many tickets yet leave the same root cause in a configuration module or pipeline. Measure reductions in reachability, privilege, exposure window, and attack-path feasibility.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-**Chỉ ghi hành động kỹ thuật.** Kế hoạch thiếu owner, phụ thuộc, thời hạn và bằng chứng sẽ khó triển khai và khó kiểm toán.
+**Listing only technical actions.** Plans lacking owners, dependencies, deadlines, and evidence are hard to execute and audit.
 
-**Chọn bản vá mà bỏ qua containment.** Với đường tấn công đang phơi lộ, cần biện pháp giảm thiểu trong lúc chuẩn bị thay đổi dài hạn.
+**Picking patches while skipping containment.** For actively exposed attack paths, mitigations are needed while preparing long-term changes.
 
-**Gộp mọi phát hiện vào một ticket lớn.** Khi không có work package và owner riêng, tiến độ bị che khuất và một phần có thể bị bỏ sót.
+**Dumping all findings into one large ticket.** Without distinct work packages and owners, progress becomes opaque and items get dropped.
 
-**Đánh dấu hoàn tất khi triển khai xong.** Triển khai không chứng minh mục tiêu an toàn đã đạt. Phải kiểm tra cấu hình, runtime và đường tấn công sau thay đổi.
+**Marking complete upon deployment.** Deployment alone does not prove security goals are met. Config, runtime, and attack paths must be verified post-change.
 
-**Chấp nhận rủi ro không thời hạn.** Ngoại lệ thiếu ngày hết hạn có thể trở thành cấu hình vĩnh viễn. Gắn owner, biện pháp bù đắp và mốc xem xét.
+**Open-ended risk acceptance.** Exceptions without expiration dates become permanent configurations. Attach owners, compensating controls, and review milestones.
 
-**Không sửa nguồn tạo cấu hình sai.** Sửa thủ công một tài nguyên nhưng không cập nhật IaC hoặc pipeline khiến vấn đề quay lại ở lần triển khai tiếp theo.
+**Failing to fix the source of misconfiguration.** Manually fixing a resource without updating IaC or pipelines causes the issue to return on the next deployment.
 
-## 14. Mẫu remediation plan
+## 14. Remediation Plan Template
 
-Có thể dùng cấu trúc sau làm bản ghi cơ sở:
+Use the following structure as a baseline record:
 
-| Trường | Nội dung cần điền |
+| Field | Required Content |
 |---|---|
-| Plan ID / phiên bản | Mã kế hoạch, ngày tạo và lịch sử cập nhật |
-| Mục tiêu | Kết quả giảm rủi ro có thể đo lường |
-| Phạm vi | Hệ thống, môi trường, tài sản, dữ liệu và phụ thuộc |
-| Findings | ID, nguồn, bằng chứng, severity, risk và priority |
-| Attack path | Chuỗi bước và mục tiêu đối thủ có thể đạt |
-| Work package | Hành động, đầu ra, owner, người thực hiện và thời hạn |
-| Dependencies | Nhóm, nhà cung cấp, thay đổi hoặc phê duyệt cần trước |
-| Mitigation | Biện pháp tạm thời, thời điểm áp dụng và cách xác minh |
-| Rollback / forward-fix | Điều kiện dừng, phương án khôi phục và người quyết định |
-| Acceptance criteria | Kiểm tra cấu hình, truy cập, runtime và attack path |
-| Residual risk | Rủi ro còn lại, người phê duyệt, hạn ngoại lệ và ngày xem xét |
-| Evidence | Kết quả quét, log, ticket thay đổi, ảnh chụp cấu hình hoặc báo cáo kiểm thử |
-| Closure | Người xác minh, ngày đóng và trạng thái cuối |
+| Plan ID / version | Plan identifier, creation date, and update history |
+| Objective | Measurable risk-reduction outcome |
+| Scope | Systems, environments, assets, data, and dependencies |
+| Findings | ID, source, evidence, severity, risk, and priority |
+| Attack path | Sequence of steps and adversary goal |
+| Work package | Action, deliverable, owner, implementer, and deadline |
+| Dependencies | Teams, vendors, prerequisite changes, or approvals |
+| Mitigation | Temporary measures, activation timing, and verification method |
+| Rollback / forward-fix | Stop criteria, recovery plan, and decision maker |
+| Acceptance criteria | Configuration, access, runtime, and attack-path checks |
+| Residual risk | Remaining risk, approver, exception expiry, and review date |
+| Evidence | Scan results, logs, change tickets, config snapshots, or test reports |
+| Closure | Verifier, closure date, and final status |
 
-## 15. Bài tập áp dụng
+## 15. Applied Exercise
 
-Một nền tảng quản lý khách hàng có ba vấn đề liên quan: cổng quản trị cloud mở ra Internet; API xuất dữ liệu không kiểm tra quyền theo từng khách hàng; pipeline triển khai dùng một service account có quyền quản trị trên nhiều project. Đội vận hành cho biết cổng quản trị cần truy cập từ xa, API phục vụ nhiều ứng dụng và pipeline đang được dùng bởi các nhóm phát triển khác nhau.
+A customer management platform has three related issues: a cloud management port open to the Internet; a data export API lacking per-customer authorization checks; and a deployment pipeline using a service account with admin privileges across multiple projects. Operations reports that the management port requires remote access, the API serves multiple applications, and the pipeline is used by several development teams.
 
-Hãy viết remediation plan gồm:
+Write a remediation plan covering:
 
-1. Tóm tắt rủi ro và mô tả ít nhất một attack path nối ba phát hiện.
-2. Xác định owner, bên phối hợp và dữ liệu cần xác minh thêm.
-3. Chia kế hoạch thành containment, remediation và duy trì.
-4. Xếp thứ tự work package, chỉ rõ phụ thuộc và điều kiện triển khai.
-5. Đặt tiêu chí nghiệm thu cho cổng quản trị, API và service account.
-6. Xác định cách rollback hoặc forward-fix nếu thay đổi ảnh hưởng dịch vụ.
-7. Ghi rủi ro còn lại, người phê duyệt ngoại lệ và ngày xem xét lại.
-8. Chọn chỉ số để chứng minh attack path đã bị loại bỏ hoặc giới hạn.
+1. Risk summary and at least one attack path connecting all three findings.
+2. Accountable owners, collaborators, and additional data needing verification.
+3. Separation into containment, remediation, and ongoing maintenance.
+4. Prioritized work packages specifying dependencies and rollout conditions.
+5. Acceptance criteria for the management port, API, and service account.
+6. Rollback or forward-fix methods if changes disrupt services.
+7. Residual risks, exception approvers, and review dates.
+8. Metrics proving the attack path has been eliminated or constrained.
 
-Kế hoạch tốt cần cân bằng khả năng giảm rủi ro với tính liên tục của dịch vụ. Mỗi hành động phải có đầu ra và bằng chứng; các giả định hoặc phụ thuộc chưa được xác minh phải có người chịu trách nhiệm và thời hạn xử lý.
+A strong plan balances risk reduction with service continuity. Every action must have a deliverable and evidence; unverified assumptions or dependencies must have an assignee and resolution deadline.
 
-## Kết luận
+## Conclusion
 
-Remediation plan biến phát hiện bảo mật thành chương trình thay đổi có thể điều phối và kiểm chứng. Bắt đầu từ tài sản, bằng chứng và attack path; xếp ưu tiên theo rủi ro; chia thành work package có owner, thời hạn và phụ thuộc; rồi triển khai, kiểm thử và xác minh kết quả. Ghi riêng mitigation, remediation và risk acceptance để luôn thấy rõ rủi ro nào đã được loại bỏ, rủi ro nào chỉ giảm tạm thời và rủi ro nào còn được chấp nhận.
+A remediation plan turns security findings into a coordinated, verifiable program of change. Start from assets, evidence, and attack paths; prioritize by risk; divide into work packages with owners, deadlines, and dependencies; then roll out, test, and verify outcomes. Track mitigation, remediation, and risk acceptance separately so it is always clear which risks are eliminated, temporarily reduced, or formally accepted.

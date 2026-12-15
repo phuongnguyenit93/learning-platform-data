@@ -1,166 +1,166 @@
-# Fallback không mở rộng quyền: duy trì an toàn khi phân quyền gặp sự cố
+# Fallbacks Must Not Expand Permissions: Maintaining Safety When Authorization Fails
 
-Khi dịch vụ đánh giá quyền (PDP) bị gián đoạn, ứng dụng có thể muốn dùng bản chính sách cũ, kết quả cấp quyền đã cache hoặc một tuyến xử lý dự phòng (*fallback*) để giảm thời gian ngừng dịch vụ. Nhưng nếu chính sách mới vừa thu hồi quyền truy cập dữ liệu khách hàng mà fallback vẫn chấp nhận `ALLOW` cũ, một giải pháp tăng tính sẵn sàng lại trở thành **đường vượt qua authorization**.
+When the policy evaluation service (PDP) is disrupted, an application may want to use an older policy version, cached grant results, or a backup execution path (*fallback*) to minimize downtime. Yet if a new policy just revoked access to customer data and the fallback still accepts a stale `ALLOW`, an availability solution becomes an **authorization bypass**.
 
-**Fallback không mở rộng quyền** là nguyên tắc: phương án dự phòng **không được cho phép một hành động chỉ vì cơ chế kiểm tra chính gặp lỗi** và không được làm suy yếu các ranh giới bảo mật vốn bắt buộc. Nếu không có đủ căn cứ tin cậy rằng một yêu cầu vẫn được phép, hệ thống cần **chặn thao tác được bảo vệ** thay vì tự động cho qua.
+**Fallbacks must not expand permissions** is the principle that a backup plan **must never allow an action merely because the primary check failed**, nor weaken mandatory security boundaries. Without sufficient trustworthy basis that a request remains permitted, the system should **block the protected operation** rather than letting it through automatically.
 
-Bài học này thuộc chương **Fail-safe** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Ta xét cách bảo toàn quyết định trên mô hình **subject – action – resource – context**, kết hợp RBAC, ABAC, quyền cấp đối tượng và tenant; đồng thời triển khai điểm thực thi ở server, quản trị chính sách, audit và kiểm thử sự cố.
+This lesson belongs to the **Fail-safe** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. We examine how to preserve decisions across the **subject – action – resource – context** model, combining RBAC, ABAC, object-level, and tenant permissions, while implementing server-side enforcement, policy governance, auditing, and failure testing.
 
-> **Phân biệt phạm vi:** Fallback là kế hoạch xử lý khi thành phần chính không khả dụng, không phải một loại permission mới. “Read-only fallback”, “last-known-good policy” hay “cached permit” **không mặc nhiên an toàn**: dữ liệu đọc có thể bí mật và quyền đọc có thể đã bị thu hồi.
+> **Scope distinction:** A fallback is an incident-handling plan when a primary component is unavailable, not a new kind of permission. "Read-only fallback," "last-known-good policy," or "cached permit" **are not inherently safe**: read data may be confidential and read access may have been revoked.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích thế nào là fallback **không tăng tập yêu cầu được cho phép**, và vì sao mọi sự cố kiểm tra quyền không thể mặc định thành `ALLOW`.
-2. Phân loại những giải pháp dự phòng: từ chối an toàn, chức năng công khai độc lập, local evaluator, policy snapshot, permit cache và chế độ vận hành hạn chế.
-3. Chỉ ra rủi ro từ role/ACL/tenant bị thu hồi, policy cũ, thuộc tính ABAC lỗi thời, nghĩa vụ bắt buộc và thao tác không đồng bộ.
-4. Thiết kế nhánh fallback tại **PEP** dùng nguồn dữ liệu tin cậy, kiểm chứng phiên bản và thời hạn, không vượt phạm vi đối tượng hoặc tenant.
-5. Kiểm thử tình huống policy cập nhật giữa lúc lỗi, thử truy cập xuyên tenant, hết hạn cache, dữ liệu thiếu và tác động của fallback lên hệ thống thực.
+1. Explain what it means for a fallback **not to enlarge the set of permitted requests**, and why authorization failures must never default to `ALLOW`.
+2. Classify backup approaches: fail-safe denial, independent public functionality, local evaluators, policy snapshots, permit caches, and degraded operating modes.
+3. Point out risks from revoked roles/ACLs/tenants, old policies, stale ABAC attributes, mandatory obligations, and asynchronous operations.
+4. Design a fallback branch at the **PEP** using trusted data sources, verifying version and expiration, without crossing object or tenant boundaries.
+5. Test scenarios where policies update during outages, cross-tenant access attempts, cache expiration, missing attributes, and fallback impacts on real systems.
 
-## 2. Nguyên tắc an toàn: không tăng tập quyết định PERMIT
+## 2. Safety Principle: Never Enlarge the PERMIT Decision Set
 
-Giả sử `Allow_current` là tập những yêu cầu được **chính sách có thẩm quyền đang có hiệu lực** cho phép, xét đủ chủ thể, hành động, tài nguyên, ngữ cảnh và dữ liệu quyền hiện hành. `Allow_fallback` là tập yêu cầu mà đường dự phòng thực sự cho thực thi.
+Let `Allow_current` be the set of requests permitted by the **authoritative policy currently in effect**, considering full subject, action, resource, context, and current permission data. Let `Allow_fallback` be the set of requests the backup path actually executes.
 
-Mục tiêu bảo mật là:
+The security objective is:
 
 ```text
 Allow_fallback ⊆ Allow_current
 
-Tương đương, với mỗi request r:
+Equivalently, for every request r:
 fallbackPermit(r)  =>  currentPolicyPermit(r)
 ```
 
-Điều này thể hiện yêu cầu **không mở rộng quyền**. Fallback có thể từ chối một số yêu cầu bình thường đáng lẽ được phép — gây giảm tính sẵn sàng — nhưng không được tạo ra quyền mới. **Điểm khó:** khi PDP hoặc nguồn quyền đang hỏng, ta có thể **không biết chính xác** `Allow_current`. Khi không thể chứng minh quan hệ bao hàm bằng dữ liệu còn tin cậy, giải pháp an toàn là **không cấp permit**, chứ không tự khẳng định fallback là tập con.
+This expresses the **no permission expansion** requirement. A fallback may deny some requests that would normally be permitted—reducing availability—yet it must never create new permissions. **The hard part:** when the PDP or permission source is broken, we may **not know `Allow_current` exactly**. Whenever the subset relation cannot be proven from still-trusted data, the safe solution is **issuing no permit**, rather than assuming the fallback is a subset.
 
-### 2.1. Những ví dụ đúng và sai
+### 2.1. Good and Bad Examples
 
-| Phương án khi PDP lỗi | Có bảo toàn quyền không? | Giải thích |
+| Strategy when PDP fails | Preserves permissions? | Explanation |
 | --- | --- | --- |
-| Từ chối mọi thao tác bảo vệ, trả lỗi tạm thời | **Có** về mặt không mở quyền | Tập permit của fallback rỗng |
-| Tiếp tục phục vụ tài liệu hướng dẫn **đã công khai theo cấu hình độc lập** | **Có thể** | Chỉ khi đường public được xác định tin cậy và không phụ thuộc quyền private đang lỗi |
-| Tự động cấp `viewer` cho mọi user đã đăng nhập | **Không** | Một tài khoản hợp lệ vẫn có thể không được đọc tài liệu cụ thể |
-| Dùng role `admin` mặc định khi không truy vấn được membership | **Không** | Thiếu dữ liệu bị biến thành đặc quyền cao |
-| Dùng `PERMIT` trong cache dù user vừa bị thu hồi quyền | **Không** | Cache không còn phản ánh quyền hiện hành |
-| Dùng bản policy cũ mà không biết chính sách mới có rule cấm gì | **Không thể khẳng định an toàn** | Policy mới có thể thu hẹp quyền |
-| Dùng local PDP đã được kiểm chứng, đúng phiên bản, đủ dữ liệu tươi và cùng ranh giới policy | **Có thể**, nếu mọi giả định được bảo đảm | Chỉ thay nơi tính toán, không thay điều kiện cấp quyền |
+| Deny all protected operations, return temporary error | **Yes** regarding not expanding permissions | The fallback permit set is empty |
+| Keep serving help docs **already public under independent config** | **Possibly** | Only when the public path is reliably identified and independent of broken private rights |
+| Auto-grant `viewer` to all signed-in users | **No** | A valid account may still be barred from reading a specific document |
+| Default to role `admin` when membership query fails | **No** | Missing data turns into elevated privileges |
+| Use cached `PERMIT` even after user's access was revoked | **No** | Cache no longer reflects current permissions |
+| Use an old policy without knowing what new policy denies | **Cannot assert safety** | New policy may have narrowed permissions |
+| Use a verified local PDP with right version, fresh data, and identical boundaries | **Possibly**, if all assumptions hold | Only moves where evaluation runs, without changing grant conditions |
 
-**Điều kiện cần nhưng không đủ:** Một fallback chỉ hỗ trợ `read` và không hỗ trợ `write` có vẻ ít quyền hơn, nhưng vẫn **có thể vượt quyền đọc** với dữ liệu riêng tư. Không thể kết luận an toàn chỉ dựa trên HTTP method hoặc tên action.
+**Necessary but insufficient:** A fallback supporting only `read` and not `write` looks less privileged, yet can still **escalate read access** on private data. Safety cannot be concluded from HTTP method or action name alone.
 
-### 2.2. Khác với retry và failover thông thường
+### 2.2. Difference from Standard Retries and Failover
 
-Với nhiều dịch vụ nghiệp vụ, chuyển sang replica khi node chính lỗi chỉ cần bảo đảm dữ liệu nhất quán. Với authorization, **quyền là điều kiện cho phép hành động**: cache hoặc replica dùng chính sách/quyền cũ có thể tạo ra một `PERMIT` sai.
+For many business services, failing over to a replica when the primary node breaks only requires data consistency. For authorization, **permissions gate actions**: a cache or replica holding stale policies/rights can emit a false `PERMIT`.
 
-Do đó, khi chuyển PDP sang replica, sidecar hoặc bản policy dự phòng, cần kiểm chứng **độ tin cậy, thời hạn, phiên bản policy, trạng thái thu hồi và thuộc tính** — không chỉ kiểm tra rằng máy dự phòng trả HTTP 200.
+Therefore, when switching a PDP to a replica, sidecar, or backup policy, verify **trustworthiness, expiration, policy version, revocation status, and attributes**—not merely that the backup returns HTTP 200.
 
-## 3. Các dạng fallback và phạm vi áp dụng
+## 3. Fallback Types and Applicability
 
-### 3.1. Fallback an toàn nhất: không thực thi thao tác bảo vệ
+### 3.1. Safest Fallback: Do Not Execute Protected Operations
 
-PEP (Policy Enforcement Point) chỉ thực thi sau khi có quyết định `PERMIT` hợp lệ. Nếu PDP (Policy Decision Point) không phản hồi, trả kết quả không xác định hoặc không đáp ứng nghĩa vụ bắt buộc, PEP không cấp quyền.
+The PEP (Policy Enforcement Point) executes only after a valid `PERMIT` decision. If the PDP (Policy Decision Point) does not respond, returns an indeterminate outcome, or fails mandatory obligations, the PEP grants nothing.
 
 ```text
-Yêu cầu đã xác thực ──> PDP timeout / lỗi / không có quyết định
+Authenticated request ──> PDP timeout / error / no decision
                                    |
                                    v
-                            PEP không thực thi
+                            PEP does not execute
                                    |
                                    v
-                    Phản hồi lỗi hoặc từ chối phù hợp
+                    Appropriate error or denial response
 ```
 
-Trong nội bộ, nên phân biệt **`DENY` theo policy** với **`INDETERMINATE`/lỗi kỹ thuật** để xử lý sự cố; từ góc độ thực thi, cả hai đều **không phải permit**. API có thể trả `403`, `404` hoặc `503` tùy nguyên nhân và chính sách tiết lộ thông tin. Đừng biến việc hệ thống trả `503` thành lý do bỏ qua authorization ở lần gọi tiếp theo.
+Internally, separate **policy `DENY`** from **`INDETERMINATE`/technical errors** for incident handling; from an execution standpoint, neither is a **permit**. The API may return `403`, `404`, or `503` depending on cause and disclosure policy. Never turn a `503` into an excuse to skip authorization on the next call.
 
-### 3.2. Chức năng công khai hoạt động độc lập
+### 3.2. Independently Operating Public Features
 
-Các endpoint public **được thiết kế sẵn**, chẳng hạn tài liệu hướng dẫn công khai hoặc health check tối giản, có thể tiếp tục phục vụ theo hợp đồng độc lập. Nhưng cần tách rõ đường public khỏi đường private: không để một exception khi gọi PDP biến bất kỳ endpoint nào thành public.
+**Pre-designed** public endpoints, such as public help documentation or minimal health checks, can keep serving under an independent contract. Keep public paths cleanly separated from private paths: never let an exception calling the PDP turn an arbitrary endpoint public.
 
-Nếu một `GET /documents/:id` đôi khi đọc tài liệu công khai và đôi khi đọc tài liệu riêng tư, server vẫn cần nguồn đáng tin cậy để xác minh `visibility = public`. **Không thể coi một tài liệu là công khai chỉ vì không lấy được trường `visibility`.**
+If `GET /documents/:id` sometimes reads public documents and sometimes private ones, the server still needs a trustworthy source verifying `visibility = public`. **Never treat a document as public just because `visibility` failed to load.**
 
-### 3.3. Local PDP hoặc policy snapshot đã kiểm chứng
+### 3.3. Verified Local PDP or Policy Snapshot
 
-Một ứng dụng có thể phân phối policy đã ký/được xác minh tới PDP nội bộ/sidecar để tiếp tục đánh giá khi **remote PDP** lỗi. Phương án này phù hợp khi:
+An application can distribute signed/verified policies to an embedded/sidecar PDP to keep evaluating when the **remote PDP** fails. This fits when:
 
-1. **Policy dùng để đánh giá được xác minh** về tính toàn vẹn, nguồn phát hành và phiên bản được phép sử dụng.
-2. **Tài khoản, membership, ACL, tenant và trạng thái tài nguyên** cần cho quyết định vẫn đến từ nguồn có thẩm quyền và đủ mới.
-3. Có cơ chế xử lý **thay đổi policy và thu hồi quyền**, không sử dụng vô hạn bản từng hợp lệ.
-4. Local evaluator dùng **cùng ngữ nghĩa** kết hợp rule, `deny`, obligation và validation như đường chính; không tự đơn giản hóa ràng buộc.
-5. Nếu một điều kiện bắt buộc không xác minh được, đường local PDP **không cấp `PERMIT`**.
+1. **The evaluated policy is verified** for integrity, issuer, and permitted version.
+2. **Accounts, memberships, ACLs, tenants, and resource states** needed for decisions still come from authoritative, sufficiently fresh sources.
+3. Mechanisms exist for **policy changes and permission revocations**, never running a once-valid snapshot forever.
+4. The local evaluator applies the **same semantics** for rule combining, `deny`, obligations, and validation as the primary path; never simplify constraints away.
+5. If a mandatory condition cannot be verified, the local PDP **issues no `PERMIT`**.
 
-Như vậy fallback chỉ thay **nơi chạy bộ đánh giá**, không phải tạo ngoại lệ cho quyền. Nếu nguồn xác nhận phiên bản hiện hành không khả dụng và policy có thể đã được thu hẹp, không thể bảo đảm tuyệt đối rằng bản snapshot cũ vẫn cho ra kết quả trong `Allow_current`.
+Thus the fallback only moves **where the evaluator runs**, rather than creating permission exceptions. If the source confirming the current version is down and policy may have narrowed, you cannot strictly guarantee an old snapshot stays inside `Allow_current`.
 
-### 3.4. Dùng bản policy last-known-good: cẩn trọng với thu hồi
+### 3.4. Last-Known-Good Policy: Watch Out for Revocations
 
-**Last-known-good (LKG)** là bản policy trước đó đã được kiểm tra và phát hành thành công. LKG hữu ích khi bản phát hành mới bị lỗi cú pháp nhưng **không đồng nghĩa với current-authorized**.
+**Last-known-good (LKG)** is a previous policy verified and released successfully. LKG helps when a new release has syntax errors, yet **does not equal current-authorized**.
 
-Giả sử:
+Suppose:
 
 ```text
-09:00 — Policy v7 cho role analyst xem dữ liệu báo cáo.
-09:10 — Policy v8 thu hồi quyền đọc dữ liệu khách hàng nhạy cảm.
-09:11 — Remote PDP lỗi; API dùng lại v7.
-09:12 — Analyst đọc dữ liệu mà v8 đã cấm.
+09:00 — Policy v7 allows analyst role to read report data.
+09:10 — Policy v8 revokes reading sensitive customer data.
+09:11 — Remote PDP fails; API falls back to v7.
+09:12 — Analyst reads data that v8 forbade.
 ```
 
-Fallback v7 đã **mở rộng quyền so với policy hiện hành v8**, dù v7 từng hợp lệ. Vì thế phải có hợp đồng rõ ràng về việc dùng LKG, bao gồm kiểm chứng **policy epoch/version hiện hành**, kênh thu hồi, cửa sổ lệch cho phép (nếu có và được chấp nhận theo mô hình rủi ro), thời hạn và hành động không được fallback. Với thao tác cần thu hồi tức thời, **không dùng permit từ LKG nếu không xác minh được rằng nó còn hợp lệ**.
+Fallback v7 **expanded permissions compared to active policy v8**, even though v7 was once valid. Hence you need an explicit contract for LKG usage, checking **current policy epoch/version**, revocation channels, allowed skew window (if any and accepted by the risk model), expiration, and non-fallback actions. For actions needing immediate revocation, **never use a permit from LKG without verifying it remains valid**.
 
-### 3.5. Permit cache và signed URL không phải nguồn quyền vĩnh viễn
+### 3.5. Permit Caches and Signed URLs Are Not Permanent Grants
 
-Cache `PERMIT` chỉ là kết quả đã được tính **cho một đầu vào tại thời điểm nhất định**. Nó có thể lỗi thời khi subject đổi tenant, role bị thu hồi, tài liệu chuyển owner, trạng thái khóa đổi, phiên MFA hết hạn hoặc policy thay đổi.
+A cached `PERMIT` is only an outcome computed **for specific inputs at a point in time**. It goes stale when the subject changes tenants, roles are revoked, documents switch owners, lock states change, MFA sessions expire, or policies update.
 
-Tương tự, signed URL cho file private là một **khả năng truy cập mang theo trong URL** (bearer capability); bất kỳ ai cầm được URL có thể dùng nó trong thời gian hiệu lực theo cơ chế storage. Khi không thể thu hồi URL đã cấp, chính sách phải tính đến thời hạn tồn tại của quyền đó. Không nên phát link vô thời hạn như một phương án né lỗi PDP.
+Similarly, a signed URL for a private file is a **bearer capability**; anyone holding the URL can use it while valid under storage rules. When issued URLs cannot be revoked, policy must account for that grant lifetime. Never issue long-lived links as a workaround for PDP outages.
 
-## 4. Bảo toàn ranh giới subject, action, resource, context
+## 4. Preserving Subject, Action, Resource, and Context Boundaries
 
-Fallback an toàn phải giữ các điều kiện của **toàn bộ yêu cầu**, không chỉ một cờ `authenticated=true`.
+A safe fallback must uphold the conditions of the **entire request**, not just an `authenticated=true` flag.
 
-| Thành phần | Tình trạng dễ bị lỗi | Bất biến của fallback |
+| Component | Failure-prone situation | Fallback invariant |
 | --- | --- | --- |
-| **Subject** | Auth service có phiên hợp lệ nhưng user bị khóa | Không cho phép nếu không xác minh được trạng thái cần thiết |
-| **Action** | Endpoint nhạy cảm không có rule trong bản policy cũ | Không tự cấp action mới, nhất là `export`, `share`, `delete`, `role:grant` |
-| **Resource** | Không tải được owner hoặc classification | Không giả định owner là người gọi hay classification là public |
-| **Tenant** | Role ở `T1` bị dùng để truy cập `T2` | Membership phải khớp tenant của tài nguyên |
-| **Environment** | Không đọc được thời điểm MFA hoặc đánh giá rủi ro | Không tự coi MFA mới hoặc thiết bị tin cậy |
-| **Policy** | Bản snapshot không đúng version, sai schema | Không chấp nhận một permit không thể xác minh điều kiện hiệu lực |
-| **Obligation** | Audit bắt buộc hoặc watermark bị lỗi | Không thực thi thao tác nếu policy yêu cầu nghĩa vụ này |
+| **Subject** | Auth service holds valid session while user is locked | Disallow if required status cannot be verified |
+| **Action** | Sensitive endpoint lacks a rule in old policy | Never auto-grant new actions, especially `export`, `share`, `delete`, `role:grant` |
+| **Resource** | Fails to load owner or classification | Never assume caller is owner or classification is public |
+| **Tenant** | Role in `T1` used to access `T2` | Membership must match resource's tenant |
+| **Environment** | Cannot read MFA timestamp or risk score | Never assume recent MFA or trusted device |
+| **Policy** | Snapshot has wrong version or bad schema | Reject any permit whose validity cannot be verified |
+| **Obligation** | Mandatory audit or watermarking fails | Do not execute operation if policy requires this obligation |
 
-Ví dụ, một user role `editor` trong `T1` có thể chỉ được sửa tài liệu của mình chưa khóa. Dù local PDP xác định được role `editor`, nếu database không trả được `ownerId`, kết luận `ALLOW` vẫn là **sai**. Trong fallback, `UNKNOWN` đối với thuộc tính bắt buộc không được biến thành `true`.
+For example, a user with role `editor` in `T1` may only edit their own unlocked documents. Even if a local PDP sees role `editor`, if the database fails to return `ownerId`, concluding `ALLOW` is still **wrong**. In fallbacks, `UNKNOWN` for a mandatory attribute must never become `true`.
 
-## 5. Mô hình quyết định và các nhánh sự cố
+## 5. Decision Model and Failure Branches
 
 ```mermaid
 flowchart TD
-    A[Request tại PEP] --> B[Xác thực và thu thập dữ liệu đáng tin cậy]
-    B --> C{Có đủ dữ liệu bắt buộc?}
-    C -->|Không| X[Không thực thi và báo lỗi]
-    C -->|Có| D[Đánh giá bằng PDP chính]
-    D --> E{Kết quả PDP chính}
+    A[Request at PEP] --> B[Authenticate and collect trusted data]
+    B --> C{All mandatory data present?}
+    C -->|No| X[Do not execute and report error]
+    C -->|Yes| D[Evaluate with primary PDP]
+    D --> E{Primary PDP result}
     E -->|DENY| X
-    E -->|PERMIT| G{Obligation và điều kiện còn hiệu lực?}
-    E -->|Timeout hoặc lỗi| H{Có local PDP dự phòng được phép?}
-    H -->|Không| X
-    H -->|Có| I[Kiểm tra nguồn, policy version và hiệu lực]
-    I --> J{Có thể chứng minh đủ ràng buộc?}
-    J -->|Không| X
-    J -->|Có| K[Local PDP đánh giá toàn bộ policy]
-    K --> L{PERMIT hợp lệ?}
-    L -->|Không| X
-    L -->|Có| G
-    G -->|Không| X
-    G -->|Có| M[PEP thực thi trong phạm vi được cấp]
+    E -->|PERMIT| G{Obligations and conditions still valid?}
+    E -->|Timeout or error| H{Permitted backup local PDP available?}
+    H -->|No| X
+    H -->|Yes| I[Check source, policy version, and validity]
+    I --> J{Sufficient constraints provable?}
+    J -->|No| X
+    J -->|Yes| K[Local PDP evaluates full policy]
+    K --> L{Valid PERMIT?}
+    L -->|No| X
+    L -->|Yes| G
+    G -->|No| X
+    G -->|Yes| M[PEP executes within granted scope]
 ```
 
-**Không gọi fallback để vượt một kết quả `DENY` hợp lệ từ PDP chính.** Fallback được xét cho trường hợp đường đánh giá chính **không khả dụng**, chứ không phải một “đường thử thứ hai” cho tới khi có engine nào đó chấp nhận yêu cầu.
+**Never invoke a fallback to override a valid `DENY` from the primary PDP.** Fallbacks address **unavailability** of the primary path, not a "second try" until some engine accepts the request.
 
-### 5.1. Một policy có thể cho phép chế độ suy giảm chức năng
+### 5.1. Policies Can Permit Degraded Service Modes
 
-Có những sản phẩm xác định trước một **chế độ dịch vụ hạn chế** như chỉ xem trạng thái công việc không nhạy cảm khi backend quản lý quyền không khả dụng. Điều này chỉ phù hợp nếu phạm vi dữ liệu được cấp trong chế độ suy giảm được **chứng minh an toàn độc lập**; không thể đơn giản dùng `GET` làm dấu hiệu ít rủi ro.
+Some products define a **restricted service mode**, such as viewing only non-sensitive job statuses while the permissions backend is down. This is suitable only if the data scope exposed in degraded mode is **proven safe independently**; never use `GET` alone as a low-risk signal.
 
-Ví dụ được phép: trang trạng thái dịch vụ công khai, không chứa dữ liệu tenant và không phụ thuộc vào dữ liệu bảo vệ. Ví dụ không được tự cho phép: trang tổng hợp thông tin tài khoản hoặc danh sách khách hàng với lý do “chỉ đọc thôi”.
+Permitted example: public service status page containing no tenant data and depending on no protected records. Disallowed example: account summary or customer list page justified as "it's read-only."
 
-## 6. Ví dụ TypeScript: PEP có fallback nhưng không tự mở quyền
+## 6. TypeScript Example: PEP with Non-Expanding Fallback
 
-Ví dụ minh họa một API đọc tài liệu trong hệ thống đa tenant. Khi remote PDP lỗi, ứng dụng chỉ thử local PDP nếu có **policy đã được nguồn đáng tin cậy kiểm chứng**, **phiên bản khớp bản hiện hành được xác nhận**, và các thuộc tính subject/resource còn hiệu lực. Những kiểm tra này phải diễn ra ở các thành phần **do server kiểm soát**, không nhận flag như `fallbackAllowed=true` từ client.
+The example illustrates a document-read API in a multi-tenant system. When the remote PDP fails, the app tries the local PDP only if a **trusted-source-verified policy** exists, its **version matches the confirmed current version**, and subject/resource attributes remain valid. These checks must occur in **server-controlled components**, never accepting flags like `fallbackAllowed=true` from clients.
 
 ```ts
 type Action = "document:read" | "document:update" | "document:export";
@@ -183,8 +183,8 @@ type VerifiedDocument = Readonly<{
   locked: boolean;
 }>;
 
-// Các kiểu Verified* chỉ được tạo bằng adapter kiểm chứng nội bộ.
-// TypeScript không tự xác minh chữ ký hoặc độ tươi của dữ liệu runtime.
+// Verified* types may only be created by internal verifying adapters.
+// TypeScript does not verify signatures or runtime data freshness on its own.
 type VerifiedLocalPolicy = Readonly<{
   version: string;
   validUntilMs: number;
@@ -202,7 +202,7 @@ type Query = Readonly<{
   subject: VerifiedSubject;
   action: Action;
   document: VerifiedDocument;
-  nowMs: number; // Đồng hồ server đáng tin cậy
+  nowMs: number; // Trusted server clock
 }>;
 
 type Decision =
@@ -211,7 +211,7 @@ type Decision =
 
 function localReadPolicy(query: Query): boolean {
   const { subject, document, action, nowMs } = query;
-  // Fallback mẫu CHỈ đánh giá document:read.
+  // Sample fallback ONLY evaluates document:read.
   if (action !== "document:read") return false;
   if (!subject.active || !Number.isFinite(nowMs)) return false;
   if (!Number.isFinite(subject.membershipValidUntilMs) ||
@@ -251,8 +251,8 @@ function evaluateLocalFallback(
     return unavailable("POLICY_VERSION_NOT_CURRENT");
   }
 
-  // Một chính sách đầy đủ vẫn phải kiểm tra mọi điều kiện hiện hành.
-  // Ví dụ này chỉ dùng local permit cho document:read với ràng buộc hẹp.
+  // A complete policy must still verify all active conditions.
+  // This example only uses local permit for narrowly constrained document:read.
   if (!localReadPolicy(query)) {
     return { effect: "DENY", reason: "LOCAL_POLICY_REJECTED" };
   }
@@ -277,10 +277,10 @@ async function decideWithSafeFallback(
     const primary = await clients.primary.evaluate(query);
     if (primary === "PERMIT") return { effect: "PERMIT", source: "primary" };
     if (primary === "DENY") return { effect: "DENY", reason: "PRIMARY_DENIED" };
-    // INDETERMINATE không được tự chuyển thành PERMIT.
+    // INDETERMINATE must never automatically become PERMIT.
     return { effect: "INDETERMINATE", reason: "PRIMARY_INDETERMINATE" };
   } catch {
-    // Chỉ thử đường local khi remote không khả dụng, không override DENY.
+    // Only try local path when remote is unavailable; never override DENY.
     try {
       const [policy, fence] = await Promise.all([
         clients.fallback.loadVerifiedPolicy(),
@@ -294,23 +294,23 @@ async function decideWithSafeFallback(
 }
 ```
 
-**Giải thích các bảo đảm và giới hạn:**
+**Explanation of guarantees and limits:**
 
-1. `loadVerifiedPolicy()` phải kiểm tra nguồn/phát hành, chữ ký hoặc cơ chế toàn vẹn tương đương và chỉ trả policy được phép fallback. Một trường boolean `integrityChecked` tự khai **không phải chứng cứ bảo mật**; client không được tạo đối tượng này.
-2. `loadTrustedPolicyFence()` phải cho biết **phiên bản policy có thẩm quyền** theo cơ chế riêng vẫn còn đáng tin cậy trong thời hạn cho phép. Nếu mất cả nguồn xác nhận phiên bản, fallback **không thể giả định policy cũ vẫn đúng**.
-3. `VerifiedSubject`, `VerifiedDocument` phải chứa thuộc tính từ nguồn server đáng tin cậy. Ví dụ ràng buộc `membershipValidUntilMs` không thay thế cơ chế thu hồi membership; muốn bảo đảm thu hồi tức thời, cần kiểm tra **trạng thái thu hồi mới nhất** trước khi permit.
-4. `localReadPolicy()` chỉ là ví dụ minh họa cho một policy đọc hạn chế. **Sự hạn chế này không tự chứng minh nó là tập con của policy hiện hành**: cần có kiểm chứng/test tương đương hoặc chứng minh phù hợp giữa bản local và policy đã phát hành. Nếu policy hiện hành còn yêu cầu MFA, ACL riêng, consent hoặc điều kiện nào khác thì local evaluator phải kiểm tra những điều kiện đó, hoặc từ chối.
-5. Cần timeout cho `primary.evaluate()` và các call fallback. `primary` chỉ được chấp nhận sau khi xác thực nguồn trả lời, schema, policy version và obligation của chính quyết định; giao diện mẫu tập trung vào nhánh lỗi nên chưa thực hiện các kiểm chứng hạ tầng đó.
+1. `loadVerifiedPolicy()` must verify source/issuer, signature, or equivalent integrity mechanism and return only policies approved for fallback. A self-asserted boolean `integrityChecked` **is not security evidence**; clients must never construct this object.
+2. `loadTrustedPolicyFence()` must report via an independent mechanism that the **authoritative policy version** remains trustworthy within its valid window. If the version confirmation source is also lost, fallback **cannot assume old policy stays valid**.
+3. `VerifiedSubject` and `VerifiedDocument` must contain attributes from trusted server sources. For instance, checking `membershipValidUntilMs` does not replace membership revocation; for immediate revocation guarantees, check **latest revocation status** before permitting.
+4. `localReadPolicy()` is just an illustrative restricted read policy. **Being restrictive does not prove it is a subset of current policy**: equivalence/subset verification tests or proofs against published policy are required. If current policy also demands MFA, dedicated ACLs, consent, or other rules, the local evaluator must check them or deny.
+5. Add timeouts to `primary.evaluate()` and fallback calls. `primary` should be accepted only after verifying responder identity, schema, policy version, and decision obligations; the sample interface focuses on the error branch and omits those infrastructure checks.
 
-Ở endpoint thật, **PEP chỉ thực thi khi quyết định `PERMIT` còn tin cậy** và nghĩa vụ bắt buộc đã hoàn thành. `DENY`, `INDETERMINATE`, timeout, exception hoặc policy/fence hết hạn đều không được chuyển thành cho phép. Nếu hệ thống yêu cầu nguồn dữ liệu được kiểm chứng tức thời mà fallback không thể đáp ứng, giải pháp đúng là **không dùng nhánh permit local**.
+At a real endpoint, the **PEP executes only when the `PERMIT` remains trustworthy** and mandatory obligations have finished. `DENY`, `INDETERMINATE`, timeouts, exceptions, or expired policies/fences must never convert to allow. If the system requires instantaneously verified sources that fallback cannot satisfy, the right solution is **not using a local permit branch**.
 
-### 6.1. Một tích hợp PEP tối giản
+### 6.1. A Minimal PEP Integration
 
 ```ts
-// Pseudocode: requireAuthentication, repository và clients là dependency ứng dụng.
+// Pseudocode: requireAuthentication, repository, and clients are app dependencies.
 app.get("/tenants/:tenantId/documents/:id", requireAuthentication,
   async (req, res) => {
-    // Không lấy principal, role hoặc tenant membership từ request body.
+    // Never take principal, role, or tenant membership from request body.
     const subject = await directory.loadVerifiedMembership(
       req.auth.userId, req.params.tenantId,
     );
@@ -323,7 +323,7 @@ app.get("/tenants/:tenantId/documents/:id", requireAuthentication,
 
     const decision = await decideWithSafeFallback({
       subject,
-      action: "document:read", // Action cố định theo endpoint.
+      action: "document:read", // Action fixed by endpoint.
       document,
       nowMs: Date.now(),
     }, policyClients);
@@ -337,54 +337,54 @@ app.get("/tenants/:tenantId/documents/:id", requireAuthentication,
   });
 ```
 
-Đây là pseudocode về trách nhiệm, **không phải ứng dụng chạy độc lập**. Trong triển khai thật, mọi exception khi lấy membership/resource hoặc khi thực thi obligation cũng phải **dừng** yêu cầu trước khi trả dữ liệu. Đối với tài nguyên private, cần xử lý chính sách che giấu sự tồn tại của tài liệu (`404`) phù hợp. Không cho API tự tạo `VerifiedSubject` từ header như `X-Role: admin`.
+This is responsibility pseudocode, **not a standalone runnable app**. In production, any exception fetching membership/resource or enforcing obligations must also **halt** the request before returning data. For private resources, apply existence-hiding policy (`404`) appropriately. Never let the API construct `VerifiedSubject` from headers like `X-Role: admin`.
 
-## 7. Tại sao fallback không được bỏ qua nghĩa vụ và đường thực thi khác?
+## 7. Why Must Fallbacks Not Skip Obligations or Other Execution Paths?
 
-Một quyết định `PERMIT` đôi khi đi kèm **obligation** như ghi audit bắt buộc, áp watermark, ghi lý do nghiệp vụ hoặc xác minh MFA tăng cường. Nếu đường chính thực thi các nghĩa vụ này nhưng đường fallback thì không, hai đường **không còn tương đương về chính sách**.
+A `PERMIT` decision sometimes carries **obligations** like mandatory auditing, watermarking, business justification, or step-up MFA. If the primary path enforces these obligations while the fallback skips them, the two paths are **no longer policy-equivalent**.
 
-Các đường phải được bảo vệ nhất quán:
+Paths requiring consistent protection:
 
-- **API đồng bộ:** không trả dữ liệu chỉ vì đã có session hợp lệ.
-- **Background job:** không dùng `allowed=true` trong payload hàng đợi mà không kiểm tra phạm vi/hiệu lực khi thực thi.
-- **Download/export:** file được tạo khi còn quyền không mặc nhiên được tải sau khi bị thu hồi; cần policy ở thời điểm tải.
-- **CDN/signed URL:** URL đã phát có thể sống lâu hơn quyền; thời hạn và cơ chế revoke phải phù hợp.
-- **Search/cache:** kết quả theo quyền của An không được trả cho Bình, kể cả khi policy service bị lỗi.
-- **Bulk operation:** permission hành động không thay thế việc kiểm tra từng ID và từng tenant.
+- **Synchronous APIs:** never return data just for holding a valid session.
+- **Background jobs:** never trust `allowed=true` in a queue payload without verifying scope/validity at execution.
+- **Downloads/exports:** a file generated while authorized is not automatically downloadable after revocation; check policy at download time.
+- **CDNs/signed URLs:** issued URLs can outlive permissions; lifetimes and revocation controls must match.
+- **Search/caches:** results scoped to An's rights must never be served to Binh, even if the policy service fails.
+- **Bulk operations:** action permission does not replace checking each ID and each tenant.
 
-Với thao tác ghi, còn có rủi ro **time-of-check to time-of-use (TOCTOU)**: giữa lúc kiểm tra và cập nhật, tài liệu bị khóa hoặc chủ thể mất quyền. Fallback không được bỏ qua transaction, cập nhật có điều kiện hoặc kiểm tra lại tại ranh giới commit khi cần.
+For writes, **time-of-check to time-of-use (TOCTOU)** also applies: between check and update, the document gets locked or the subject loses access. Fallbacks must not bypass transactions, conditional updates, or commit-boundary re-checks when needed.
 
-## 8. Triển khai chế độ dự phòng an toàn trong vận hành
+## 8. Deploying Safe Fallbacks in Operations
 
-### 8.1. Thiết kế trước khi xảy ra sự cố
+### 8.1. Design Before Incidents Occur
 
-Không nên đợi đến khi PDP lỗi mới quyết định “tạm cho phép role X”. Hãy có tài liệu điều hành và policy rõ ràng cho từng lớp tài nguyên:
+Never wait until the PDP breaks to decide "temporarily allow role X." Maintain clear operational docs and policies per resource tier:
 
-| Mức độ tài nguyên/thao tác | Ví dụ | Hành vi dự phòng thận trọng |
+| Resource / operation tier | Example | Conservative fallback behavior |
 | --- | --- | --- |
-| **Public độc lập** | Nội dung trợ giúp đã công khai | Tiếp tục nếu không cần dữ liệu private |
-| **Dữ liệu private** | Tài liệu khách hàng, danh sách user | Chỉ dùng PDP/policy còn hiệu lực đầy đủ; nếu không thì chặn |
-| **Thao tác nhạy cảm** | Export, duyệt hóa đơn, cấp role, chuyển tiền | Không fallback từ cached permit cũ; yêu cầu kiểm tra quyền và nghĩa vụ đầy đủ |
-| **Thao tác nội bộ hạn chế** | Xem dashboard vận hành không nhạy cảm | Chỉ khi có chính sách độc lập và dữ liệu được xác định không nhạy cảm |
-| **Đường khẩn cấp (break-glass)** | Khắc phục sự cố đặc biệt | Cơ chế riêng đã được phê duyệt, danh tính mạnh, phạm vi hẹp và audit; không phải “bỏ qua authorization” |
+| **Independent public** | Public help content | Continue if no private data is needed |
+| **Private data** | Customer documents, user lists | Use only fully valid PDP/policy; otherwise block |
+| **Sensitive operations** | Export, invoice approval, role grant, funds transfer | Never fall back to old cached permits; require full checks and obligations |
+| **Restricted internal ops** | Viewing non-sensitive ops dashboard | Only with independent policy and confirmed non-sensitive data |
+| **Emergency path (break-glass)** | Special incident remediation | Dedicated pre-approved mechanism, strong identity, narrow scope, and audit; never "skip authorization" |
 
-### 8.2. Chính sách về phiên bản và thu hồi
+### 8.2. Versioning and Revocation Policies
 
-PAP (Policy Administration Point) nên phát hành policy có **ID, version, thời gian hiệu lực, danh mục action và bản ghi phê duyệt**. Khi policy thay đổi, phải có cơ chế cập nhật hoặc vô hiệu hóa policy snapshot/cache trên các PDP/PEP liên quan.
+The PAP (Policy Administration Point) should publish policies with **ID, version, effective window, action catalog, and approval record**. When policy changes, mechanisms must update or invalidate snapshots/caches across affected PDPs/PEPs.
 
-Nếu yêu cầu **thu hồi ngay lập tức**, đường fallback phải kiểm tra được nguồn thu hồi mới nhất hoặc **không cấp permit**. Nếu tổ chức chấp nhận một **cửa sổ dữ liệu lỗi thời có giới hạn** vì tính sẵn sàng, đó phải là quyết định rủi ro được phê duyệt và đo lường; **không thể khẳng định bất biến không mở rộng quyền tuyệt đối** trong cửa sổ mà chính sách hoặc quyền đã thay đổi nhưng đường fallback chưa biết.
+If **immediate revocation** is required, fallbacks must check the latest revocation source or **issue no permits**. If the organization accepts a **bounded staleness window** for availability, that must be an approved, measured risk decision; **never claim an absolute no-permission-expansion invariant** during windows where policies or permissions changed unknown to the fallback.
 
-### 8.3. Timeout, retry, circuit breaker và phục hồi
+### 8.3. Timeouts, Retries, Circuit Breakers, and Recovery
 
-- Giới hạn timeout của PDP để request không treo quá lâu; khi chưa có permit, trả lỗi/chặn.
-- Có thể retry idempotent, có giới hạn, nhưng **không retry một thao tác ghi đã thực thi một phần** mà thiếu cơ chế kiểm soát trùng lặp.
-- Circuit breaker giúp tránh gây quá tải cho PDP lỗi; khi mạch mở, không tự động mở quyền.
-- Rollback policy phải có thẩm quyền, lịch sử thay đổi và kiểm tra rằng bản rollback không tái cấp quyền đã thu hồi trái chính sách.
-- Giám sát tình trạng policy distribution, độ tươi của thuộc tính, timeout, cache hit và kết quả thực thi thực tế.
+- Bound PDP timeouts so requests do not hang indefinitely; without a permit, fail/block.
+- Bounded idempotent retries are fine, yet **never retry a partially executed write** without duplicate controls.
+- Circuit breakers shield failing PDPs from overload; when open, never auto-open access.
+- Policy rollbacks require authorization, change history, and verification that the rollback does not re-grant revoked rights against policy.
+- Monitor policy distribution health, attribute freshness, timeouts, cache hits, and actual execution outcomes.
 
-## 9. Audit và tín hiệu giám sát
+## 9. Audits and Monitoring Signals
 
-Phải phân biệt **quyết định từ chối theo policy** với **chặn do fallback không đủ căn cứ**, vì cách khắc phục khác nhau. Ví dụ:
+Separate **policy denials** from **blocks due to insufficient fallback grounds**, because remediation differs. Example:
 
 ```json
 {
@@ -402,41 +402,41 @@ Phải phân biệt **quyết định từ chối theo policy** với **chặn d
 }
 ```
 
-Không ghi access token, signed URL còn hiệu lực, mật khẩu, raw cookie hoặc nội dung tài liệu riêng tư vào log. Các tín hiệu vận hành quan trọng gồm: tỷ lệ request vào fallback, tỷ lệ fallback bị chặn, số lần dùng policy version sai, thời gian độ tươi membership/ACL, số trường hợp obligation lỗi, độ trễ thu hồi và **bất kỳ trường hợp fallback permit nhưng đường authoritative từ chối** (dấu hiệu nguy hiểm cần điều tra tức thì).
+Never log access tokens, valid signed URLs, passwords, raw cookies, or private document contents. Permission metadata itself can be sensitive, so logs and dashboards need read access controls. Key operational signals include: fallback invocation rate, fallback block rate, policy version mismatch counts, membership/ACL freshness age, obligation failure counts, revocation lag, and **any instance where fallback permits while the authoritative path denies** (a critical warning requiring immediate investigation).
 
-Không nên dùng số lần `ALLOW` tăng như thước đo fallback thành công: mục tiêu của fallback bảo mật là **không làm tăng truy cập trái quyền**, đồng thời giảm gián đoạn trong phần nghiệp vụ thật sự có thể hoạt động an toàn.
+Never use rising `ALLOW` counts as a metric of fallback success: the goal of a secure fallback is **zero increase in unauthorized access**, while reducing disruption only where business operations can truly run safely.
 
-## 10. Ma trận kiểm thử fallback không mở rộng quyền
+## 10. Non-Expanding Fallback Test Matrix
 
-Cần unit test hàm quyết định lẫn integration/fault-injection test tại PEP, PDP, PIP, policy distribution, cache và storage. Đặc biệt phải thử **policy/quyền thay đổi trong lúc hệ thống lỗi**.
+Include unit tests for decision functions plus integration/fault-injection tests across PEP, PDP, PIP, policy distribution, cache, and storage. Specifically test **policies/permissions changing during outages**.
 
-| Trường hợp | Tình huống giả lập | Kỳ vọng |
+| Case | Simulated scenario | Expected |
 | --- | --- | --- |
-| PDP chính hoạt động, cho phép | Đủ role, tenant, owner và context | Thực thi theo `PERMIT` và obligation |
-| PDP chính từ chối | `DENY` vì sai owner | **Không** thử fallback để override |
-| PDP timeout, không có local PDP | Không nhận permit | Không thực thi, có lỗi dịch vụ phù hợp |
-| Local PDP có policy/current fence hợp lệ | Policy và thuộc tính đã kiểm chứng, đủ điều kiện | Chỉ có thể permit trong phạm vi đã chứng minh |
-| Không có policy fence | Không biết phiên bản hiện hành | Fallback **không** cấp permit |
-| Bản snapshot sai phiên bản | Policy local `v7`, hiện hành `v8` | Fallback **không** cấp permit |
-| Policy hết hạn | `now >= validUntilMs` | Fallback **không** cấp permit |
-| Membership hết hạn | `now >= membershipValidUntilMs` | **DENY**, không gia hạn ngầm |
-| User bị thu hồi quyền | Session còn hợp lệ, role đã bị xóa | Không dùng permit cũ; **DENY** |
-| Dữ liệu thiếu | Không xác minh được tenant, owner, classification | Không mặc định an toàn; **chặn** |
-| Truy cập xuyên tenant | Role `T1`, tài liệu `T2` | **DENY** |
-| Tài liệu riêng tư của người khác | Cùng tenant, không phải owner | **DENY** theo policy minh họa |
-| Chỉ hỗ trợ đọc nhưng dữ liệu restricted | Fallback read-only, resource restricted | **DENY**; read-only không đủ |
-| Action nhạy cảm | `document:export`, `role:grant`, `invoice:approve` | Không vượt qua kiểm tra bắt buộc |
-| Nghĩa vụ bắt buộc lỗi | Audit/watermark theo policy thất bại | PEP không thực thi |
-| Cache cross-user | An và Bình cùng query nhưng khác quyền | Không dùng permit của An cho Bình |
-| Signed URL cũ | Quyền thu hồi sau khi URL được phát | Hành vi phải tuân theo giới hạn revoke/expiry đã thiết kế; không cấp link mới trái quyền |
-| Job nền xử lý muộn | User mất quyền sau khi gửi job | Không thực thi dựa trên flag permit cũ |
-| Policy v8 thu hẹp v7 khi remote PDP lỗi | Local vẫn giữ v7 | **Không** fallback permit v7 khi không chứng minh được tính hợp lệ |
-| Dùng cache với policy cũ | Permit còn TTL nhưng policy/ACL đổi | Cache không vượt yêu cầu thu hồi |
-| API quên PEP | Endpoint tải file không gọi kiểm tra quyền | Integration test phải phát hiện bypass |
+| Primary PDP healthy, allows | Valid role, tenant, owner, and context | Executes per `PERMIT` and obligations |
+| Primary PDP denies | `DENY` due to wrong owner | **Never** tries fallback to override |
+| PDP timeout, no local PDP | No permit received | Not executed, appropriate service error |
+| Local PDP has valid policy/current fence | Policy and attributes verified, conditions met | May permit only within proven scope |
+| Missing policy fence | Current version unknown | Fallback issues **no** permit |
+| Snapshot version mismatch | Local policy `v7`, current `v8` | Fallback issues **no** permit |
+| Policy expired | `now >= validUntilMs` | Fallback issues **no** permit |
+| Membership expired | `now >= membershipValidUntilMs` | **DENY**, no silent renewal |
+| User permission revoked | Session valid, role deleted | Never use stale permit; **DENY** |
+| Missing data | Cannot verify tenant, owner, classification | Never default safe; **block** |
+| Cross-tenant access | Role in `T1`, doc in `T2` | **DENY** |
+| Another user's private document | Same tenant, not owner | **DENY** per illustrative policy |
+| Read-only supported yet data restricted | Read-only fallback, restricted resource | **DENY**; read-only is insufficient |
+| Sensitive actions | `document:export`, `role:grant`, `invoice:approve` | Never bypass mandatory checks |
+| Mandatory obligation fails | Policy-required audit/watermark fails | PEP does not execute |
+| Cross-user cache | An and Binh share query with different rights | Never serve An's permit to Binh |
+| Old signed URL | Permission revoked after URL issued | Behavior obeys designed revoke/expiry limits; never issue new unauthorized links |
+| Delayed background job | User loses permission after submitting job | Does not execute from stale permit flag |
+| Policy v8 narrows v7 while remote PDP fails | Local still holds v7 | **Never** fallback-permit v7 when validity cannot be proven |
+| Cached permit under old policy | Permit within TTL while policy/ACL changed | Cache never overrides revocation requirements |
+| API forgot PEP | File download endpoint skips permission check | Integration tests catch the bypass |
 
-### 10.1. Kiểm thử tính chất bất biến
+### 10.1. Invariant Property Testing
 
-Với một tập request thực tế (đúng tenant, sai tenant, nhiều owner, nhiều role, nhiều trạng thái), hãy chạy **cả policy chính có thẩm quyền lẫn fallback** trong môi trường kiểm thử có dữ liệu đồng nhất:
+Across a realistic request suite (right tenant, wrong tenant, varied owners, varied roles, varied states), run **both authoritative current policy and fallback** in a test environment with consistent facts:
 
 ```text
 for every request r:
@@ -444,21 +444,21 @@ for every request r:
         assert authoritativeCurrentPolicy(r) == PERMIT
 ```
 
-Test này giúp phát hiện việc fallback bỏ sót điều kiện ABAC hoặc cấp action quá rộng. Nhưng **test trên dữ liệu cố định không thể thay thế cơ chế nhận biết thu hồi/quyền hiện hành trong sản xuất**. Bắt buộc bổ sung fault injection: cắt kết nối PDP, làm mất policy fence, đổi role hoặc owner, hết hạn MFA, thay version, giả response bất hợp lệ và kiểm tra rằng **không có dữ liệu bí mật bị trả ra hoặc thay đổi ngoài quyền**.
+This test catches fallbacks that omit ABAC conditions or grant overly broad actions. However, **static-data tests cannot replace live revocation/permission awareness in production**. Always add fault injection: disconnect PDP, drop policy fence, mutate role or owner, expire MFA, bump versions, spoof invalid responses, and assert **no secret data is returned or mutated outside permissions**.
 
-### Bài tập tình huống
+### Case Study Exercise
 
-Lan có role `analyst` tại tenant `T1`. Lúc 09:00 policy `v3` cho Lan đọc báo cáo khách hàng `R-15`; 09:05 policy `v4` thu hồi quyền đó. Đến 09:06 remote PDP lỗi, còn local PDP giữ bản `v3`. Sau đó Lan yêu cầu đọc `R-15`, và một đồng nghiệp ở tenant `T2` thử tải `R-15` bằng ID.
+Lan has role `analyst` in tenant `T1`. At 09:00 policy `v3` allows Lan to read customer report `R-15`; at 09:05 policy `v4` revokes that right. At 09:06 the remote PDP fails while the local PDP holds `v3`. Lan then requests to read `R-15`, and a colleague in tenant `T2` tries fetching `R-15` by ID.
 
-**Câu hỏi:** Local PDP có được trả `PERMIT` từ `v3` không? Điều gì xảy ra với người ở `T2`? Nếu hệ thống vẫn phục vụ trang thông báo bảo trì công khai, có mâu thuẫn với fail-safe không?
+**Question:** May the local PDP return `PERMIT` from `v3`? What happens to the user in `T2`? If the system keeps serving a public maintenance notice page, does that conflict with fail-safe?
 
-**Đáp án:** Local PDP **không được cấp permit từ `v3`** vì policy hiện hành `v4` đã thu hồi quyền; nếu không biết `v4` có tồn tại hay không, cũng không thể khẳng định bản `v3` là tập con của quyền hiện tại. Người ở `T2` phải bị chặn theo ranh giới tenant. Trang bảo trì **được thiết kế công khai và độc lập** có thể tiếp tục hoạt động nếu không đọc dữ liệu bảo vệ và không phụ thuộc vào giả định quyền bị lỗi. Cả ba kết quả đều tuân theo mục tiêu **không tạo thêm quyền truy cập**.
+**Answer:** The local PDP **must not grant permit from `v3`** because active policy `v4` revoked the permission; even without knowing whether `v4` exists, `v3` cannot be proven a subset of current rights. The `T2` user must be blocked by tenant boundaries. An **independently designed public** maintenance page can stay operational if it reads no protected data and does not depend on broken permission assumptions. All three outcomes obey the goal of **creating no extra access**.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Fallback không mở rộng quyền** nghĩa là mọi thao tác được fallback cho phép phải vẫn được cho phép theo chính sách có thẩm quyền hiện hành; nếu không chứng minh được, **không cấp permit**.
-- **Deny by default và fail closed** là nền tảng: `DENY`, `INDETERMINATE`, timeout, lỗi policy hoặc thiếu thuộc tính bắt buộc đều không tự thành `ALLOW`.
-- **Last-known-good, cached permit và read-only mode không mặc nhiên an toàn**. Quyền, ACL, tenant, policy version hoặc ngữ cảnh có thể thay đổi và làm bản fallback lỗi thời.
-- **PEP chỉ thực thi permit đáng tin cậy**, giữ nguyên điều kiện RBAC/ABAC, quyền cấp đối tượng và tenant, obligation và kiểm tra trên mọi đường API, job, cache, download.
-- Có thể duy trì **chức năng public độc lập** hoặc đánh giá bằng **local PDP đủ điều kiện**, nhưng phải có bằng chứng về nguồn, phiên bản, hiệu lực, độ tươi và cơ chế thu hồi tương ứng.
-- **Vận hành và kiểm thử** phải tập trung vào policy drift, thu hồi quyền, thiếu dữ liệu, phiên bản cũ, failover, audit và bất biến rằng fallback không thể tạo thêm truy cập trái quyền.
+- **Fallbacks must not expand permissions** means every operation permitted by a fallback must still be permitted under current authoritative policy; if unprovable, **issue no permit**.
+- **Deny by default and fail closed** are foundational: `DENY`, `INDETERMINATE`, timeouts, policy errors, or missing mandatory attributes never become `ALLOW`.
+- **Last-known-good, cached permits, and read-only modes are not automatically safe**. Permissions, ACLs, tenants, policy versions, or contexts can change and invalidate fallbacks.
+- **The PEP enforces only trustworthy permits**, preserving RBAC/ABAC conditions, object-level and tenant rights, obligations, and checks across all APIs, jobs, caches, and downloads.
+- You may sustain **independent public features** or evaluate via a **qualified local PDP**, provided proof exists for source, version, validity, freshness, and matching revocation controls.
+- **Operations and testing** must target policy drift, permission revocation, missing facts, stale versions, failovers, audits, and the invariant that fallbacks never create extra unauthorized access.

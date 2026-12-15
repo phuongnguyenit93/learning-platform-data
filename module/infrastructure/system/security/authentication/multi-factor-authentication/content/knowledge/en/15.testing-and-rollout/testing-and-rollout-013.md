@@ -1,39 +1,39 @@
-# Kiểm chứng log, thông báo và dữ liệu nhạy cảm không bị lộ
+# Verifying Logs, Notifications, and Sensitive Data Are Not Leaked
 
-## 1. Bài toán kép: đủ quan sát, không biến log thành kho bí mật
+## 1. The Dual Problem: Sufficient Observability Without Turning Logs into a Secret Store
 
-MFA cần dấu vết để phát hiện chiếm quyền, điều tra thay đổi yếu tố và xử lý sự cố. Nhưng chính logging, tracing, notification và ticket hỗ trợ có thể vô tình làm lộ OTP, TOTP seed, mã phục hồi, URL chứa token, thông tin liên hệ, session cookie hoặc dữ liệu sinh trắc học. Bài này thiết kế kiểm thử chứng minh hai yêu cầu cùng đúng: **sự kiện an ninh đủ ngữ cảnh để điều tra** và **dữ liệu xác thực nhạy cảm không bị phát tán**.
+MFA requires audit trails to detect account takeovers, investigate factor changes, and troubleshoot incidents. Yet logging, tracing, notifications, and support tickets themselves can accidentally expose OTPs, TOTP seeds, recovery codes, tokenized URLs, contact info, session cookies, or biometric data. This lesson designs tests proving both requirements hold simultaneously: **security events carry enough context to investigate** and **sensitive authentication data is never leaked**.
 
-Phạm vi bao gồm ứng dụng/IdP, API gateway, worker xử lý SMS/push, SIEM, APM, error reporting, analytics, thông báo email/SMS, help-desk ticket và log build/CI. Không chỉ xét log ở một container vì dữ liệu có thể được sao chép qua nhiều pipeline.
+Scope includes the application/IdP, API gateway, SMS/push workers, SIEM, APM, error reporting, analytics, email/SMS notifications, help-desk tickets, and build/CI logs. Do not check logs in just a single container, as data can be copied across multiple pipelines.
 
-## 2. Phân loại dữ liệu trước khi test
+## 2. Classifying Data Before Testing
 
-**Tuyệt đối không đưa vào log thường:** mật khẩu, mã OTP, seed HOTP/TOTP, mã QR chứa secret, recovery code, private key FIDO/WebAuthn, refresh token, access/ID token nguyên bản, session cookie, signed authentication response, khóa mã hóa và dữ liệu sinh trắc học. Các giá trị có thể xuất hiện trong request/exception object, URI query, debug dump hoặc header mà developer không cố ý ghi.
+**Strictly excluded from routine logs:** passwords, OTP codes, HOTP/TOTP seeds, QR codes containing secrets, recovery codes, FIDO/WebAuthn private keys, refresh tokens, raw access/ID tokens, session cookies, signed authentication responses, encryption keys, and biometric data. Values may surface in request/exception objects, URI query strings, debug dumps, or headers without a developer intending to log them.
 
-**Dữ liệu cần giới hạn và làm mờ:** địa chỉ email, số điện thoại, IP, định danh thiết bị, user-agent, kết quả đánh giá rủi ro, thông tin tài khoản và thời điểm nhạy cảm. Mức xử lý tùy yêu cầu pháp lý và chính sách của tổ chức; không mặc định mọi ID đều công khai.
+**Data requiring restriction and masking:** email addresses, phone numbers, IP addresses, device identifiers, user agents, risk evaluation outputs, account details, and sensitive timestamps. Handling depends on regulatory requirements and organizational policy; never assume all IDs are public.
 
-**Metadata phục vụ điều tra có thể lưu theo kiểm soát:** event type, actor ID nội bộ dạng opaque, target account opaque, tenant, loại yếu tố (không phải secret), kết quả ALLOW/DENY, reason code, policy version, correlation ID, timestamp server và nguồn thực thi. Mọi trường phải có owner và mục đích rõ ràng.
+**Investigative metadata storable under controls:** event type, opaque internal actor ID, opaque target account, tenant, factor type (not secret), ALLOW/DENY decision, reason code, policy version, correlation ID, server timestamp, and execution source. Every field must have a clear owner and purpose.
 
-## 3. Sự kiện audit nào cần tồn tại
+## 3. Audit Events That Must Exist
 
-| Sự kiện | Nội dung tối thiểu | Dữ liệu không được kèm |
+| Event | Minimum content | Data that must not be attached |
 | --- | --- | --- |
-| login_started / login_result | user/tenant opaque, phương thức, kết quả, session attempt ID | Password, OTP, raw token |
-| mfa_challenge_created | challenge opaque ID, purpose, thời hạn, loại factor | Giá trị mã, seed, số điện thoại đầy đủ |
-| mfa_verified / denied | reason code, method, assurance, policy, timestamp | TOTP hiện tại, credential private key |
-| factor_enrollment_started/completed | loại, actor, target, trạng thái | QR secret, recovery code |
-| factor_revoked / replaced | actor, factor opaque ID, lý do, approval | Dữ liệu authenticator nhạy cảm |
-| recovery_requested/completed | flow, verifier, quyết định, owner | Bằng chứng định danh raw không cần thiết |
-| support_override / exception | phê duyệt, thời hạn, policy liên quan | Secret hỗ trợ, mã một lần |
-| provider_failed | loại provider, latency/status, correlation ID | Full message chứa OTP hoặc phone number |
+| `login_started` / `login_result` | opaque user/tenant, method, result, session attempt ID | Password, OTP, raw token |
+| `mfa_challenge_created` | opaque challenge ID, purpose, expiry, factor type | Code value, seed, full phone number |
+| `mfa_verified` / `denied` | reason code, method, assurance, policy, timestamp | Current TOTP, credential private key |
+| `factor_enrollment_started`/`completed` | type, actor, target, state | QR secret, recovery code |
+| `factor_revoked` / `replaced` | actor, opaque factor ID, reason, approval | Sensitive authenticator data |
+| `recovery_requested`/`completed` | flow, verifier, decision, owner | Unnecessary raw identity proof |
+| `support_override` / `exception` | approval, expiry, related policy | Support secret, one-time code |
+| `provider_failed` | provider type, latency/status, correlation ID | Full message containing OTP or phone number |
 
-Không log các trường nội dung raw chỉ vì “sẽ mã hóa file log”. Mã hóa at rest và quản lý quyền vẫn cần, nhưng giảm thiểu dữ liệu ngay từ đầu là biện pháp chủ đạo.
+Do not log raw sensitive fields merely because "log files will be encrypted." Encryption at rest and access controls remain necessary, yet data minimization at the source is the primary defense.
 
-## 4. Thiết kế fixture với canary secrets giả
+## 4. Designing Fixtures with Synthetic Canary Secrets
 
-Để phát hiện rò rỉ, tạo dữ liệu kiểm thử giả có marker dễ nhận biết, ví dụ chuỗi mô phỏng OTP/seed/recovery/token với prefix chỉ dùng ở lab, rồi gửi qua các luồng MFA. Sau đó quét **toàn bộ sink** trong phạm vi: stdout/stderr, log aggregator, trace attributes, exception tracking, notification queue, message dead-letter, mail/SMS sandbox, analytics và ticket system.
+To catch leaks, construct synthetic test data with recognizable markers—such as lab-only prefixed strings simulating OTPs/seeds/recovery codes/tokens—and send them through MFA flows. Then scan **every sink** in scope: stdout/stderr, log aggregators, trace attributes, exception trackers, notification queues, dead-letter queues, mail/SMS sandboxes, analytics, and ticket systems.
 
-Ví dụ manifest:
+Example manifest:
 
 ~~~yaml
 test_identity: synthetic-user-21
@@ -53,50 +53,50 @@ expected:
   audit_events_present: true
 ~~~
 
-Không lấy mẫu token thật rồi gắn prefix. Scanner có thể dùng dấu vết canary và rule phát hiện dạng JWT, otpauth URI, API key, set-cookie header; cần kiểm tra false positive và false negative. Nên giới hạn quyền truy cập vào bằng chứng quét.
+Never take real tokens and prepend a prefix. Scanners can combine canary matchers and pattern rules for JWTs, `otpauth` URIs, API keys, and `set-cookie` headers; evaluate both false positives and false negatives. Restrict access to scan evidence.
 
-## 5. Ma trận test log và xử lý lỗi
+## 5. Log and Error Handling Test Matrix
 
-| ID | Tình huống | Expected |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| L01 | TOTP xác minh thành công | Có audit success, không có mã OTP |
-| L02 | Mã sai, ứng dụng ném exception | Exception không dump request body chứa mã |
-| L03 | Enrollment QR lỗi giữa chừng | Không ghi otpauth URI/secret |
-| L04 | Recovery code bị nhập sai | Không ghi code vào metrics label/log |
-| L05 | Token hết hạn | Không log Authorization/Cookie nguyên văn |
-| L06 | Provider SMS 503 trả lỗi chi tiết | Không copy nguyên request có PII/OTP vào log |
-| L07 | Tracing HTTP tự động | Header nhạy cảm được loại/mask ở mọi span |
-| L08 | User tạo ticket hỗ trợ | Giao diện cảnh báo không gửi OTP; ticket không lưu secret |
-| L09 | Worker retry/dead-letter | Payload ở DLQ bảo vệ, không hiển thị công khai |
-| L10 | Xóa tài khoản/retention expire | Dữ liệu hết thời hạn được xóa/ẩn theo chính sách |
-| L11 | Request chứa ký tự xuống dòng/Unicode | Log có escaping chống injection, không tạo event giả |
-| L12 | Correlation qua nhiều service | Trace liên kết được mà không dùng raw secret làm khóa |
+| L01 | TOTP verifies successfully | Audit success present, no OTP code logged |
+| L02 | Wrong code, app throws exception | Exception does not dump request body containing code |
+| L03 | Enrollment QR fails mid-way | `otpauth` URI/secret not logged |
+| L04 | Wrong recovery code entered | Code not placed in metrics labels/logs |
+| L05 | Expired token | Raw `Authorization`/`Cookie` headers not logged |
+| L06 | SMS provider 503 returns verbose error | Full request with PII/OTP not copied into logs |
+| L07 | Automatic HTTP tracing | Sensitive headers stripped/masked across all spans |
+| L08 | User creates support ticket | Alert UI never sends OTP; ticket stores no secret |
+| L09 | Worker retry/dead-letter | DLQ payload protected, not publicly exposed |
+| L10 | Account deletion/retention expiry | Expired data deleted/anonymized per policy |
+| L11 | Request contains newlines/Unicode | Logs escape against injection; no forged events |
+| L12 | Cross-service correlation | Traces link without using raw secrets as keys |
 
-Các test cần so sánh event schema dự kiến và actual sink data; không chỉ grep log stdout ở một máy.
+Tests must compare expected audit schemas against actual sink outputs rather than merely grepping stdout on one machine.
 
-## 6. Thông báo an toàn và chống giả mạo
+## 6. Safe and Tamper-Resistant Notifications
 
-Thông báo đăng nhập lạ, thêm yếu tố, khôi phục hoặc thay đổi số liên lạc cần đủ chi tiết để người dùng nhận biết hoạt động đáng ngờ, nhưng không tiết lộ OTP hoặc thông tin cá nhân vượt mục đích. Email thông báo “vừa thêm passkey” có thể chứa thời điểm, loại thay đổi và đường dẫn tự truy cập từ ứng dụng; không nên chứa URL một lần có quyền quá rộng hoặc link lấy sẵn session.
+Alerts for unfamiliar logins, added factors, recoveries, or contact changes must be specific enough for users to recognize suspicious activity without leaking OTPs or excessive personal details. A "passkey added" notification email can include timestamp, change type, and guidance to navigate via the app itself; avoid single-click URLs with overly broad permissions or pre-authenticated session links.
 
-Với SMS/Email OTP khi chính sách vẫn dùng, mã được truyền qua kênh vốn có rủi ro; bản ghi vận hành và bản sao gửi hỗ trợ không được lưu nội dung ấy như log thường. Nếu callback có payload chứa message body, cấu hình masking ở lớp tích hợp.
+Where SMS/Email OTP remains permitted by policy, codes transit inherently riskier channels; operational records and support copies must never store that message content as routine logs. If callbacks include message body payloads, configure masking at the integration layer.
 
-Kiểm thử notification không bị gửi sai tenant/account, không làm lộ email/điện thoại người khác, không chứa thông tin vượt nhu cầu qua lock-screen preview, và thao tác “Tôi không thực hiện” dẫn đến quy trình bảo vệ tài khoản thay vì trang thu thập mã bí mật.
+Test that notifications never go to the wrong tenant/account, never expose someone else's email/phone, avoid revealing excessive detail on lock-screen previews, and ensure "I did not do this" leads to an account-protection workflow rather than a credential-harvesting prompt.
 
-## 7. Kiểm thử quyền truy cập và thời hạn lưu
+## 7. Testing Access Controls and Retention Periods
 
-Tạo các vai trò: developer, support agent, SOC analyst, IAM admin, auditor và người dùng thường. Kiểm tra ai có thể xem event, export, tìm kiếm, chỉnh sửa, xóa hoặc tải bản backup. Một support agent không nên cần thấy raw token để chẩn đoán đăng nhập thất bại. Log chống sửa đổi cần cơ chế bảo vệ bằng quyền truy cập và kiểm toán riêng, không chỉ đặt cờ read-only trong UI.
+Create roles: developer, support agent, SOC analyst, IAM admin, auditor, and standard user. Verify who can view, export, search, edit, delete, or download backups of events. A support agent should not need raw tokens to diagnose a failed login. Tamper-resistant logs need access-control enforcement and separate auditing rather than merely a read-only flag in the UI.
 
-Kiểm tra chính sách lưu giữ theo loại dữ liệu và nguồn; đảm bảo retention không bị vô hiệu do backup/export/replica. Định kỳ thực hiện access review và test quyền đã thu hồi. Trong quá trình xử lý sự cố, chế độ thu thập bổ sung phải có owner, phạm vi, thời hạn và lọc dữ liệu nhạy cảm.
+Verify retention policies by data category and source; ensure backups/exports/replicas do not undermine retention limits. Conduct periodic access reviews and test revoked permissions. During incident response, elevated debug collection must have an owner, scope, expiration, and sensitive-data filtering.
 
-## 8. Quan sát và thông tin có thể suy luận
+## 8. Observability and Inferable Information
 
-Không chỉ tìm secret nguyên văn. Một dashboard có thể tiết lộ số lần đăng nhập của người nổi tiếng, vị trí, thời gian làm việc hoặc trạng thái tài khoản cho người không có quyền. Metrics labels không nên dùng email/phone đầy đủ; tránh cardinality cao và rủi ro lộ dữ liệu qua dashboard công khai.
+Do not look solely for literal secret strings. A dashboard might inadvertently reveal login counts of notable individuals, locations, working hours, or account states to unauthorized viewers. Metrics labels must avoid full email/phone values to prevent high cardinality and exposure through shared dashboards.
 
-Dùng rate-limit key được thiết kế riêng (hash/HMAC có secret server khi thích hợp), không lưu API token như key hiển thị. Kiểm tra thông báo lỗi tránh account enumeration: response có thể cung cấp hướng dẫn hữu ích mà không xác nhận tồn tại của email cho người không được xác thực.
+Use purpose-built rate-limit keys (such as server-salted hashes/HMACs where appropriate) rather than exposing API tokens as visible keys. Test error messages against account enumeration: responses can offer helpful instructions without confirming to unauthenticated callers whether an email exists.
 
-## 9. Thực hành kiểm tra tự động
+## 9. Automated Verification Practice
 
-Đặt canary test trong CI/integration environment, thu thập các sink giả và thực thi bộ matcher. Với audit schema, so sánh allowlist trường được phép; với secret leak, thêm denylist pattern và quét thủ công cho trường hợp edge. Hai kiểm tra này bổ sung nhau.
+Run canary tests in CI/integration environments, collect synthetic sink outputs, and run matchers. For audit schemas, check an allowlist of permitted fields; for secret leaks, add denylist patterns and manual checks for edge cases. Both checks complement one another.
 
 ~~~text
 run synthetic MFA scenarios
@@ -108,14 +108,14 @@ assert notification_target == expected_subject
 record evidence hashes and redacted examples
 ~~~
 
-Không đưa raw log chứa secret vào báo cáo lỗi; thay bằng vị trí event, field name, loại secret, mức độ ảnh hưởng và bản chứng cứ đã được che.
+Never include raw logs containing secrets in bug reports; instead document event location, field name, secret type, impact severity, and redacted evidence.
 
-## 10. Bài tập và tiêu chí đạt
+## 10. Exercises and PASS Gate
 
-1. Thiết kế audit schema cho login MFA, đăng ký passkey và recovery; liệt kê field cần thiết và field không được lưu.
-2. Tạo canary TOTP seed giả và mô phỏng exception; tìm mọi nơi có khả năng bị copy vào trace hoặc DLQ.
-3. Phân quyền support/SOC/developer và kiểm tra các query/search API của log aggregator.
-4. Thiết kế thông báo khi người dùng báo “Tôi không tạo yêu cầu này”, không lộ secret hay tạo link dễ phishing.
-5. Viết kế hoạch rà soát retention và backup đối với dữ liệu audit có tính nhạy cảm.
+1. Design an audit schema for MFA login, passkey registration, and recovery; list required fields and prohibited fields.
+2. Create a synthetic TOTP seed canary and simulate an exception; trace everywhere it might be copied into traces or DLQs.
+3. Configure support/SOC/developer permissions and test the log aggregator's query/search APIs.
+4. Design a notification for when a user clicks "I did not make this request" without leaking secrets or creating phishable links.
+5. Write a retention and backup review plan for sensitive audit data.
 
-**Gate PASS:** sự kiện an ninh có thể theo dõi theo correlation ID và policy, dữ liệu bí mật không xuất hiện ở sink ngoài phạm vi cho phép, thông báo đúng người/đúng sự kiện, quyền đọc log theo tối thiểu và vòng đời lưu giữ được kiểm soát.
+**PASS gate:** security events are traceable by correlation ID and policy, secrets never appear in out-of-scope sinks, notifications reach the right person for the right event, log access follows least privilege, and retention lifecycles are controlled.

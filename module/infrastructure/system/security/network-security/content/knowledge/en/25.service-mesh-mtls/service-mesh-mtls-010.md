@@ -1,41 +1,41 @@
-# Certificate rotation trong service mesh
+# Certificate Rotation in a Service Mesh
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY`  
-> **Chương:** Service mesh và mTLS  
-> **Mục tiêu:** Hiểu, thiết kế và vận hành **luân chuyển chứng thư số (certificate rotation)** trong service mesh để duy trì xác thực workload, mã hóa kết nối và tính sẵn sàng của hệ thống. Nội dung liên hệ với network segmentation, firewall, VPN, DNS, IDS/IPS, PKI, Kubernetes và cloud networking.
+> **Module:** `SECURITY_NETWORK_SECURITY`  
+> **Chapter:** Service Mesh and mTLS  
+> **Objective:** Understand, design, and operate **certificate rotation** in a service mesh to maintain workload authentication, encrypted connections, and system availability. Topics connect to network segmentation, firewalls, VPNs, DNS, IDS/IPS, PKI, Kubernetes, and cloud networking.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt chứng thư **workload/leaf**, chứng thư **intermediate CA/issuer**, **root CA/trust anchor** và **trust bundle**; hiểu vì sao mỗi nhóm cần kế hoạch rotation khác nhau.
-2. Diễn giải mTLS handshake, TLS identity validation, X.509 SAN/SPIFFE và vòng đời khóa bí mật.
-3. Giải thích vai trò của control plane, CA, identity provider, service account, xDS/SDS, sidecar proxy và ambient datapath trong phát hành, phân phối và làm mới chứng thư.
-4. Thiết kế **leaf certificate renewal tự động**, sớm hơn thời hạn hết hạn và có buffer cho lỗi, lệch đồng hồ, kết nối tồn tại lâu.
-5. Lập quy trình **root/issuer rotation không gián đoạn** bằng phân phối trust bundle trước, chuyển đổi signer, giữ overlap và thu hồi trust cũ sau khi chứng minh không còn phụ thuộc.
-6. Xử lý những trường hợp cross-cluster/multi-mesh, ingress/egress gateway, workload restart, mạng phân đoạn và control plane/CA outage.
-7. Xây dựng metrics, cảnh báo, runbook và kiểm thử chứng minh mTLS vẫn hoạt động, vẫn xác thực đúng peer và không fail-open thành plaintext.
-8. Phân biệt rotation bình thường với **key compromise/credential incident**, hiểu giới hạn của revocation và kết nối đã bắt tay từ trước.
+1. Distinguish between **workload/leaf** certificates, **intermediate CA/issuer** certificates, **root CA/trust anchor** certificates, and **trust bundles**; understand why each category requires a different rotation plan.
+2. Explain the mTLS handshake, TLS identity validation, X.509 SAN/SPIFFE, and private key lifecycle.
+3. Explain the roles of the control plane, CA, identity provider, service account, xDS/SDS, sidecar proxy, and ambient datapath in certificate issuance, distribution, and renewal.
+4. Design **automated leaf certificate renewal** ahead of expiration with a buffer for failures, clock skew, and long-lived connections.
+5. Build a **zero-downtime root/issuer rotation** procedure by distributing the trust bundle first, switching the signer, maintaining an overlap window, and retiring the old trust anchor once no dependencies remain.
+6. Handle cross-cluster/multi-mesh scenarios, ingress/egress gateways, workload restarts, segmented networks, and control plane/CA outages.
+7. Build metrics, alerts, runbooks, and tests proving that mTLS still works, peer identities are still verified accurately, and the mesh never fails open to plaintext.
+8. Distinguish routine rotation from a **key compromise/credential incident**, and understand the limits of revocation and pre-established connections.
 
-## 1. Vì sao certificate rotation là một vấn đề network security?
+## 1. Why Is Certificate Rotation a Network Security Problem?
 
-Service mesh thường đặt proxy/data plane giữa các workloads để thực thi **mutual TLS (mTLS)**, identity-aware access và telemetry. Khác với một kết nối HTTPS public chỉ xác thực server, mTLS đòi hỏi **cả client và server chứng minh danh tính** bằng vật liệu mật mã phù hợp với chính sách.
+A service mesh typically places proxies/data planes between workloads to enforce **mutual TLS (mTLS)**, identity-aware access, and telemetry. Unlike public HTTPS connections that authenticate only the server, mTLS requires **both client and server to prove their identities** using cryptographic material that matches policy.
 
-Chứng thư không tồn tại vĩnh viễn. Chúng có các trường thời hạn, có thể gắn với CA chain, trust domain và private key. Nếu không được đổi mới đúng lúc:
+Certificates do not live forever. They have validity periods and are bound to a CA chain, a trust domain, and a private key. If they are not renewed in time:
 
-- Proxy từ chối bắt tay mTLS vì **chứng thư hết hạn**.
-- Workload đã đổi issuer nhưng peer **chưa trust CA mới**.
-- Proxy đã nhận chứng thư mới nhưng **chưa nhận trust bundle mới**, hoặc ngược lại.
-- Gateway, sidecar hoặc control plane chỉ tải cert khi khởi động, nên gặp lỗi sau thời gian chạy dài.
-- Một identity đã không còn được phép vẫn có chứng thư chưa hết hạn; policy cần xử lý riêng.
-- Khi CA private key bị lộ, giữ CA cũ trong trust bundle quá lâu tạo rủi ro lớn.
-- Một mạng phân đoạn bị cắt khỏi CA/control plane sẽ không thể renew dù data-plane connections cũ vẫn có thể đang hoạt động.
+- Proxies reject mTLS handshakes because of **expired certificates**.
+- Workloads switch to a new issuer while peers **do not yet trust the new CA**.
+- A proxy receives a new certificate but **has not yet received the new trust bundle**, or vice versa.
+- Gateways, sidecars, or control-plane components only load certificates at startup and fail after running for a long time.
+- An identity that is no longer authorized still holds an unexpired certificate; policy must handle that separately.
+- When a CA private key is compromised, keeping the old CA in the trust bundle for too long creates major risk.
+- A segmented network cut off from the CA/control plane cannot renew even while existing data-plane connections may still remain active.
 
-**Certificate rotation** là quá trình thay đổi có kiểm soát **chứng thư, khóa và/hoặc trust material** trước khi cũ hết hiệu lực hoặc khi có rủi ro, trong khi duy trì **đúng danh tính, đúng quyền và đúng trạng thái mã hóa**.
+**Certificate rotation** is the controlled process of replacing **certificates, keys, and/or trust material** before the old material expires or when risk arises, while maintaining **accurate identity, proper authorization, and encrypted transport**.
 
-Khác với “thay file PEM”, rotation là một bài toán **phân phối cấu hình, đồng bộ trust, thời gian, thất bại từng phần và quan sát datapath**.
+Unlike simply "replacing a PEM file," rotation is a problem of **configuration distribution, trust synchronization, timing, partial failure, and datapath observability**.
 
-## 2. Mô hình mTLS trong service mesh
+## 2. The mTLS Model in a Service Mesh
 
 ```mermaid
 flowchart LR
@@ -57,91 +57,91 @@ flowchart LR
     PROXY1 <-->|"mTLS: verify chain + SAN identity"| PROXY2
 ```
 
-Đường dữ liệu có thể là:
+A data path can look like this:
 
-1. Ứng dụng frontend gửi request đến service payments.
-2. Data plane/proxy thiết lập kênh TLS được xác thực hai phía.
-3. Mỗi peer kiểm chứng chuỗi chứng thư, hạn dùng, ràng buộc CA và **danh tính peer** được phép.
-4. Chính sách authorization quyết định identity của caller có được gọi service/operation không.
-5. Control plane/CA quản lý cấp và làm mới chứng thư theo identity của từng workload.
+1. The frontend application sends a request to the payments service.
+2. The data plane/proxy establishes a mutually authenticated TLS channel.
+3. Each peer verifies the certificate chain, validity period, CA constraints, and the permitted **peer identity**.
+4. Authorization policies decide whether the caller's identity is allowed to call the service/operation.
+5. The control plane/CA manages issuing and renewing certificates according to each workload's identity.
 
-**TLS handshake thành công ≠ business authorization thành công.** Một chứng thư hợp lệ chứng minh một danh tính đã được CA xác nhận; quyền gọi API phải đến từ policy riêng, không phải “có cert = được gọi tất cả services”.
+**A successful TLS handshake ≠ successful business authorization.** A valid certificate proves an identity attested by the CA; permission to call an API must come from a separate policy, not "having a cert = allowed to call all services."
 
-### NetworkPolicy/Firewall vẫn có vai trò
+### NetworkPolicy and Firewalls Still Matter
 
-mTLS không biến một subnet thành an toàn nếu proxy bị bypass. **Firewall, Kubernetes NetworkPolicy, VPN segmentation và egress gateway** giới hạn nơi workload có thể kết nối. mTLS bảo vệ **identity/channel** trên đường được phép. IDS/IPS/NDR cần được đặt đúng vị trí để quan sát metadata và tình trạng mTLS mà không giả định luôn đọc được payload đã mã hóa.
+mTLS does not make a subnet safe if proxies can be bypassed. **Firewalls, Kubernetes NetworkPolicy, VPN segmentation, and egress gateways** restrict where workloads can connect. mTLS protects **identity and the channel** along allowed paths. IDS/IPS/NDR must be positioned properly to observe metadata and mTLS health without assuming encrypted payloads can always be inspected.
 
-## 3. Phân biệt bốn loại vật liệu tin cậy
+## 3. Distinguishing Four Types of Trust Material
 
-| Loại | Vai trò | Rotation thường gặp | Rủi ro riêng |
+| Type | Role | Typical Rotation | Specific Risks |
 |---|---|---|---|
-| **Workload leaf certificate** | Đại diện danh tính Pod/service/proxy, dùng trong handshake | Ngắn hạn, tự gia hạn thường xuyên | Hết hạn, đổi identity sai, mất private key |
-| **Issuing/intermediate CA** | Ký leaf cert theo chain được root tin | Theo kế hoạch issuer rollover | Peer có chain không khớp, signer cũ vẫn hoạt động |
-| **Root CA/trust anchor** | Điểm neo trust để xác minh chain | Ít thường xuyên, độ rủi ro cao | Trust split toàn mesh, root bị lộ |
-| **Trust bundle** | Tập root/intermediate được client chấp nhận theo triển khai | Có thể chứa **cũ và mới** trong giai đoạn overlap | Trust mở rộng không kiểm soát; loại CA cũ quá sớm |
+| **Workload leaf certificate** | Represents the Pod/service/proxy identity, used during handshake | Short-lived, renewed automatically and frequently | Expiration, wrong identity assignment, private key loss |
+| **Issuing/intermediate CA** | Signs leaf certificates under a chain trusted by the root | Planned issuer rollover | Peer chain mismatch, old signer still active |
+| **Root CA/trust anchor** | Trust anchor used to verify certificate chains | Infrequent, high risk | Mesh-wide trust split, root key compromise |
+| **Trust bundle** | Set of root/intermediate CAs accepted by a peer per deployment | Can contain **both old and new** during overlap | Uncontrolled trust expansion; removing old CA too early |
 
-### Hai hướng luân chuyển độc lập
+### Two Independent Rotation Directions
 
-- **Cấp chứng thư mới:** thay cert/khóa được proxy dùng để **trình ra** với peer.
-- **Cập nhật danh sách CA đáng tin:** thay vật liệu mà proxy dùng để **xác minh** chứng thư peer.
+- **Issuing a new certificate:** replacing the certificate/key a proxy **presents** to peers.
+- **Updating the trusted CA list:** replacing the material a proxy uses to **verify** peer certificates.
 
-Một proxy có thể **trình cert mới** nhưng vẫn **trust root cũ**, hoặc **trust cả hai roots** nhưng vẫn trình cert cũ. Vì vậy không thể mô tả rotation chỉ là “restart toàn bộ Pods”.
+A proxy may **present a new cert** while still **trusting the old root**, or **trust both roots** while still presenting an old cert. Therefore, rotation cannot be reduced to "restart all Pods."
 
-### Leaf vs CA signing key
+### Leaf vs. CA Signing Key
 
-Thay leaf key không đồng nghĩa thay root key. Một CA vẫn có thể ký nhiều thế hệ leaf. Khi **issuer key** bị compromise, việc đổi leaf của một vài workloads dưới chính issuer bị lộ có thể **không xử lý hết rủi ro** vì attacker còn khả năng ký giả mạo. Khi **root key** bị compromise, cần kế hoạch migration và loại root trust theo quy trình sự cố.
+Rotating a leaf key is not the same as rotating a root key. A CA can sign many generations of leaf certificates. When an **issuer key** is compromised, rotating leaf certificates for a few workloads under that compromised issuer may **fail to contain the risk** because the attacker can still forge certificates. When a **root key** is compromised, a migration and trust-removal plan under incident procedures is required.
 
-## 4. Chứng thư X.509 và các trường phải đọc
+## 4. X.509 Certificates and Essential Fields to Inspect
 
-Một chứng thư X.509 thường chứa:
+An X.509 certificate typically contains:
 
-- **Subject / SAN:** danh tính được xác nhận. Trong service mesh có thể dùng URI SAN dạng SPIFFE ID.
-- **Issuer:** CA ký chứng thư.
-- **Serial number:** định danh chứng thư do issuer cấp; không phải workload identity.
-- **Not Before / Not After:** khoảng thời gian sử dụng được.
-- **Public key / signature algorithm:** vật liệu khóa công khai và cách CA ký.
-- **Key Usage / Extended Key Usage (EKU):** những mục đích dùng cert được phép theo profile/validator; mTLS client và server roles cần cấu hình tương thích.
-- **Basic Constraints / path length:** phân biệt CA và end-entity cùng giới hạn chain.
-- **Authority Key Identifier / Subject Key Identifier:** trợ giúp liên kết chain tùy profile.
-- **Certificate chain:** leaf → intermediate(s) → root/trust anchor theo cách trust engine xây dựng path.
+- **Subject / SAN:** the asserted identity. In a service mesh, this may use a URI SAN formatted as a SPIFFE ID.
+- **Issuer:** the CA that signed the certificate.
+- **Serial number:** certificate identifier assigned by the issuer; not the workload identity.
+- **Not Before / Not After:** the valid time window.
+- **Public key / signature algorithm:** the public key material and how the CA signed it.
+- **Key Usage / Extended Key Usage (EKU):** permitted certificate uses per profile/validator; mTLS client and server roles require compatible configuration.
+- **Basic Constraints / path length:** distinguishes CA from end-entity certificates and sets chain depth limits.
+- **Authority Key Identifier / Subject Key Identifier:** helps link the chain depending on the profile.
+- **Certificate chain:** leaf → intermediate(s) → root/trust anchor according to how the trust engine builds the path.
 
-**Không phải mọi mesh cùng certificate profile.** Một số mesh dùng URI SAN/SPIFFE, một số có trust domain/certificate policy và identity scheme khác. Hãy lấy schema từ CA/trust domain hiện hành, không ép CN hoặc DNS SAN làm nguồn danh tính duy nhất.
+**Not every mesh uses the same certificate profile.** Some meshes use URI SAN/SPIFFE, while others have different trust domains/certificate policies and identity schemes. Always derive the schema from the active CA/trust domain rather than forcing CN or DNS SAN as the sole identity source.
 
-### Ba phép kiểm tách biệt
+### Three Separate Validation Checks
 
-| Kiểm tra | Mục đích | Ví dụ thất bại |
+| Check | Purpose | Failure Example |
 |---|---|---|
-| **Cryptographic chain** | Chứng thư được ký bởi CA chain đáng tin | Unknown authority / missing intermediate |
-| **Time validity** | Thời gian hiện tại nằm trong khoảng chứng thư hợp lệ | Expired / not yet valid |
-| **Peer identity & authorization** | SAN/URI/identity đúng service được phép | Cert hợp lệ nhưng sai namespace/service account |
+| **Cryptographic chain** | Certificate is signed by a trusted CA chain | Unknown authority / missing intermediate |
+| **Time validity** | Current time falls within the certificate's valid window | Expired / not yet valid |
+| **Peer identity & authorization** | SAN/URI/identity matches an authorized service | Valid cert, wrong namespace/service account |
 
-**Không sửa lỗi hết hạn bằng cách tắt verify hoặc chấp nhận mọi cert.** Làm vậy có thể biến sự cố availability thành rủi ro giả mạo service.
+**Never fix expiration errors by disabling verification or accepting all certificates.** Doing so turns an availability incident into a service spoofing vulnerability.
 
-## 5. SPIFFE ID, trust domain và chính sách danh tính
+## 5. SPIFFE ID, Trust Domains, and Identity Policies
 
-Trong nhiều thiết kế service mesh, workload identity có thể biểu diễn bằng SPIFFE ID:
+In many service mesh designs, workload identity can be represented by a SPIFFE ID:
 
 ```text
 spiffe://cluster.local/ns/payments/sa/payments-api
 spiffe://cluster.local/ns/storefront/sa/frontend
 ```
 
-Các chuỗi trên là **ví dụ**, không khẳng định mọi mesh luôn dùng trust domain `cluster.local` hoặc format path giống nhau. Một SPIFFE ID thường là URI dùng để mô tả một workload principal thuộc trust domain cụ thể.
+These strings are **examples** and do not imply every mesh uses the `cluster.local` trust domain or the same path format. A SPIFFE ID is typically a URI describing a workload principal belonging to a specific trust domain.
 
-### Những câu hỏi xác thực
+### Authentication Questions to Verify
 
-1. **Ai cấp identity?** Control plane/identity provider dựa trên Kubernetes ServiceAccount, token và workload attestation thế nào?
-2. **Ai được phép ký cert cho identity này?** CA có giới hạn tenant/trust domain không?
-3. **Peer chấp nhận trust domain nào?** Local mesh, remote cluster, partner mesh?
-4. **Authorization có phân biệt ServiceAccount/namespace không?** Chỉ tin root CA không bảo đảm caller đúng quyền.
-5. **Có replay/identity reuse trong quá trình rollout không?** Old workloads có thể vẫn có cert valid.
-6. **Khi ServiceAccount bị xóa hoặc đổi tên, cert cũ xử lý thế nào?** Cần TTL ngắn, policy cập nhật và incident process; không kỳ vọng certificate tự biến mất.
+1. **Who issues the identity?** How does the control plane/identity provider rely on Kubernetes ServiceAccounts, tokens, and workload attestation?
+2. **Who is authorized to sign certificates for this identity?** Does the CA restrict tenants/trust domains?
+3. **Which trust domains does a peer accept?** Local mesh, remote cluster, partner mesh?
+4. **Does authorization distinguish ServiceAccount/namespace?** Trusting a root CA alone does not ensure the caller has permission.
+5. **Can replay/identity reuse happen during rollout?** Old workloads may still hold valid certificates.
+6. **When a ServiceAccount is deleted or renamed, how are old certificates handled?** Short TTLs, updated policies, and incident procedures are needed; certificates do not vanish on their own.
 
-### Trust domain thay đổi có thể giống identity migration
+### Trust Domain Changes Can Look Like Identity Migrations
 
-Nếu đổi `spiffe://old-domain/...` sang `spiffe://new-domain/...`, dù CA/trust bundle đã đúng, **authorization policy** có thể vẫn từ chối identity mới. Vì vậy trust-domain rotation cần kiểm **cả cert chain và policy principal matching**.
+If `spiffe://old-domain/...` changes to `spiffe://new-domain/...`, even if the CA/trust bundle is valid, **authorization policies** may still reject the new identity. Therefore, trust-domain rotation must verify **both certificate chains and policy principal matching**.
 
-## 6. Handshake mTLS khi có chứng thư mới
+## 6. mTLS Handshake with Renewed Certificates
 
 ```mermaid
 sequenceDiagram
@@ -162,30 +162,30 @@ sequenceDiagram
     A<-->>B: Encrypted application traffic
 ```
 
-Đây là mô hình **khái niệm** của mTLS, không phải bản tin TLS 1.3 chi tiết. Thứ tự bắt tay thực khác theo phiên bản/protocol; cert cấp bằng cách CA **ký CSR** hoặc control plane phân phối key/cert tùy mesh. Không suy control plane luôn nhìn thấy private key nếu thiết kế dùng khóa sinh cục bộ.
+This is a **conceptual** mTLS model, not a byte-level TLS 1.3 packet trace. Actual handshake message order varies by TLS version/protocol; certificates are issued by having the CA **sign a CSR** or by the control plane distributing keys/certificates depending on the mesh. Never assume the control plane sees the private key when the design generates keys locally.
 
-### Phép kiểm khi rotation
+### Verification Checks During Rotation
 
-- Client trình leaf mới, server có trust chain để xác minh?
-- Server trình leaf mới, client có trust chain để xác minh?
-- Chứng thư chứa SAN/URI identity hợp lệ?
-- mTLS policy có thực sự ở chế độ nghiêm ngặt và không chấp nhận plaintext fallback?
-- Kết nối mới đã dùng cert mới hay connection pool vẫn reuse TLS sessions/connections cũ?
-- Nếu có SNI/TLS origination ở egress gateway, certificate trust store nào được dùng?
+- When the client presents a new leaf certificate, does the server have the trust chain to verify it?
+- When the server presents a new leaf certificate, does the client have the trust chain to verify it?
+- Does the certificate contain a valid SAN/URI identity?
+- Is mTLS policy actually strict and rejecting plaintext fallback?
+- Are new connections using the new certificate, or are connection pools reusing old TLS sessions/connections?
+- If SNI/TLS origination occurs at an egress gateway, which certificate trust store is being used?
 
-**Test phải tạo kết nối TLS mới** (không chỉ đọc HTTP response qua connection cũ) và xem peer certificate/identity từ datapath có quyền quan sát.
+**Tests must open new TLS connections** (not merely read an HTTP response over a pooled connection) and inspect peer certificates/identities from an authorized datapath vantage point.
 
-## 7. Kiến trúc cấp phát và phân phối chứng thư
+## 7. Certificate Issuance and Distribution Architecture
 
-Một service mesh có thể dùng:
+A service mesh may use:
 
-- **CA/root/issuer:** ký CSR hoặc cấp chứng thư cho workload.
-- **Identity attestation:** xác nhận Pod/service account/token/namespace hay workload selector.
-- **Control plane:** phân phối cấu hình và identity-related settings.
-- **xDS/SDS (Secret Discovery Service):** trong một số kiến trúc Envoy, proxy nhận TLS secrets/certificates động qua control plane; cơ chế và tên resource phụ thuộc sản phẩm.
-- **Filesystem/Secret watch:** trong triển khai khác, sidecar/agent đọc cert và key từ filesystem rồi reload.
-- **Agent-based issuance:** node/Pod agent yêu cầu và cấp phát workload identity theo giao thức phù hợp.
-- **Trust-bundle distribution:** đảm bảo peers nhận CA/trust domains mà policy cho phép.
+- **CA/root/issuer:** signs CSRs or issues certificates to workloads.
+- **Identity attestation:** confirms Pod/service account/token/namespace or workload selector.
+- **Control plane:** distributes configuration and identity-related settings.
+- **xDS/SDS (Secret Discovery Service):** in some Envoy-based architectures, proxies dynamically receive TLS secrets/certificates from the control plane; exact mechanisms and resource names are product-dependent.
+- **Filesystem/Secret watch:** in other implementations, a sidecar/agent reads certificates and keys from the filesystem and reloads them.
+- **Agent-based issuance:** a node/Pod agent requests and provisions workload identities using the appropriate protocol.
+- **Trust-bundle distribution:** ensures peers receive the CAs/trust domains permitted by policy.
 
 ```mermaid
 flowchart TD
@@ -209,22 +209,22 @@ flowchart TD
     P2 -. "Active TLS and expiry metrics" .-> MON
 ```
 
-### Đừng đánh đồng control-plane health với certificate health
+### Do Not Equate Control-Plane Health with Certificate Health
 
-Control plane có thể **Running/Ready** nhưng proxy không nhận được cert mới do network policy, certificate errors, SDS subscription, thiếu quyền service account hoặc clock skew. Ngược lại, một số **data-plane connections đang tồn tại** có thể tiếp tục truyền dữ liệu khi CA tạm unavailable; nhưng không được suy rằng **kết nối mới và workload restart** vẫn thành công.
+The control plane may be **Running/Ready** while proxies fail to receive new certificates due to network policy, certificate errors, SDS subscription issues, missing service account permissions, or clock skew. Conversely, some **existing data-plane connections** can keep carrying traffic while the CA is temporarily unavailable; do not infer from that that **new connections and workload restarts** will still succeed.
 
-## 8. Vòng đời leaf certificate
+## 8. Leaf Certificate Lifecycle
 
-Một vòng đời leaf điển hình:
+A typical leaf lifecycle:
 
-1. **Bootstrap:** Pod/sidecar xác thực được identity để yêu cầu chứng thư.
-2. **Issuance:** CA cấp leaf và chain với hạn dùng.
-3. **Active:** proxy sử dụng leaf làm peer identity cho các TLS handshakes.
-4. **Renewal window:** trước khi hết hạn, agent yêu cầu chứng thư mới.
-5. **Validation & activation:** proxy nhận cert mới, xác minh key pair và sử dụng cho **handshakes mới**.
-6. **Overlap:** có thể tồn tại connections/TLS sessions được lập bằng cert cũ; kế hoạch nên xử lý theo TTL/drain.
-7. **Expiry / retirement:** cert cũ không được dùng để khởi tạo handshakes sau `NotAfter`.
-8. **Incident rotation:** nếu key compromise, cần đổi ngay, hạn chế trust/identity và xử lý các sessions hiện có theo policy.
+1. **Bootstrap:** Pod/sidecar attests its identity to request a certificate.
+2. **Issuance:** The CA issues a leaf certificate and chain with a validity window.
+3. **Active:** The proxy uses the leaf certificate as its peer identity for TLS handshakes.
+4. **Renewal window:** Before expiration, the agent requests a new certificate.
+5. **Validation & activation:** The proxy receives the new certificate, verifies the key pair, and activates it for **new handshakes**.
+6. **Overlap:** Connections/TLS sessions established with the old certificate may still exist; planning should handle them via TTL/draining.
+7. **Expiry / retirement:** The old certificate is no longer used to initiate handshakes past `NotAfter`.
+8. **Incident rotation:** Upon key compromise, rotate immediately, restrict trust/identity, and handle existing sessions per policy.
 
 ```mermaid
 stateDiagram-v2
@@ -239,44 +239,44 @@ stateDiagram-v2
     Incident --> Active: Approved recovery and tests pass
 ```
 
-**Không có thời điểm renewal duy nhất áp cho mọi mesh.** Interval, jitter và thao tác khi cert/key đổi phụ thuộc vendor/configuration; đo từ chứng thư thực tế thay vì suy từ một giá trị mặc định cũ.
+**There is no single renewal timestamp applicable to every mesh.** Intervals, jitter, and behavior when certificates/keys change depend on vendor/configuration; measure from real certificates rather than assuming an old default value.
 
-## 9. Leaf rotation tự động: điều kiện thiết kế
+## 9. Automated Leaf Rotation: Design Requirements
 
-Một hệ thống renewal an toàn nên:
+A safe renewal system should:
 
-- Bắt đầu renew **sớm đáng kể** trước khi cert hết hạn.
-- Có **retry với backoff và jitter**, tránh mọi workloads gọi CA đồng thời.
-- Theo dõi clock skew giữa node/CA, không chờ sát `NotAfter`.
-- Đảm bảo identity attestation và CSR được cấp đúng ServiceAccount/trust domain.
-- Sinh hoặc quản lý private key theo profile và nơi lưu được phê duyệt.
-- Kiểm chứng cert mới **khớp key**, chain, SAN, EKU, validity, algorithm policy.
-- Phân phối leaf/cert bundle bằng kênh có authentication và access control.
-- Kích hoạt material mới một cách nhất quán; tránh cert/key **mismatch** khi cập nhật file tách biệt.
-- Giữ policy STRICT và không fallback sang plaintext khi cấp phát lỗi.
-- Có metrics cho **thời điểm đã nhận cert**, **thời điểm có hiệu lực trên proxy**, và **handshake success**.
+- Start renewing **significantly before** certificate expiration.
+- Implement **retry with backoff and jitter**, avoiding thundering herds where all workloads call the CA simultaneously.
+- Account for clock skew between nodes and the CA rather than waiting close to `NotAfter`.
+- Ensure identity attestation and CSR issuance match the proper ServiceAccount/trust domain.
+- Generate or manage private keys according to approved profiles and storage locations.
+- Verify that the new certificate **matches its key**, chain, SAN, EKU, validity, and algorithm policy.
+- Distribute leaf certificates and bundles over channels with authentication and access control.
+- Activate new material atomically/consistently; avoid cert/key **mismatches** when updating separate files.
+- Keep policy STRICT and never fall back to plaintext when issuance fails.
+- Emit metrics for **certificate receipt time**, **proxy activation time**, and **handshake success**.
 
-### Lưu ý với kết nối dài
+### Notes on Long-Lived Connections
 
-TLS thường xác minh chứng thư ở **thời điểm handshake**. Một HTTP/2/gRPC connection có thể sống lâu, sử dụng session đã tạo trước cert rotation. Việc đổi file/cert trong proxy **không tự chấm dứt tất cả connection hiện tại hoặc làm peer xác minh lại**.
+TLS normally verifies certificates at **handshake time**. A long-lived HTTP/2/gRPC connection may keep using a session established before certificate rotation. Swapping files/certificates inside a proxy **does not automatically terminate all existing connections or force peers to re-verify**.
 
-Nếu cần thu hồi nhanh một identity/key bị lộ, phải cân nhắc **drain/terminate connections, policy deny và service account containment** theo tác động, không chỉ đợi chứng thư hết hạn.
+If a compromised identity/key must be revoked quickly, evaluate **connection draining/termination, policy denial, and service account containment** based on impact, rather than simply waiting for certificate expiration.
 
-## 10. Root CA rotation khác leaf rotation ở điểm nào?
+## 10. How Does Root CA Rotation Differ from Leaf Rotation?
 
-Root CA rotation là thay đổi **trust anchor** hoặc root signing key được những proxies dùng để xác minh chains. Đây là thao tác rủi ro cao vì mọi workload có thể đang tin cùng một root cũ.
+Root CA rotation replaces the **trust anchor** or root signing key that proxies use to verify chains. It is a high-risk operation because all workloads may currently rely on the same old root.
 
-Sai lầm nghiêm trọng: **bật issuer mới ký leaf dưới root mới trước khi peers biết/trust root mới**. Các handshakes sẽ lỗi theo hướng phụ thuộc ai đã nhận trust bundle.
+Critical mistake: **switching the issuer to sign leaves under the new root before peers know/trust the new root**. Handshakes will fail asymmetrically depending on who has received the updated trust bundle.
 
-### Quy trình tư duy an toàn
+### Safe Mental Procedure
 
-1. Chuẩn bị root mới `R2` và trust bundle cho phép `R1 + R2` trong giai đoạn migration.
-2. **Phân phối trust bundle trước** cho mọi xác minh liên quan; đo coverage.
-3. Khi peers đều có thể validate chain mới, chuyển issuer/signer để cấp cert mới dưới `R2`.
-4. Renew/rollover leaf ở các workloads/gateways phù hợp; kiểm traffic **mTLS mới**.
-5. Đợi/điều khiển hết vòng đời cert cũ và drain những connections liên quan theo policy.
-6. Khi **không còn chuỗi chứng thư hợp lệ phụ thuộc R1**, loại `R1` khỏi bundle và ngừng issuer cũ.
-7. Kiểm tra không còn authn, TLS error hoặc trust-bundle split; giám sát sau rollout.
+1. Prepare the new root `R2` and a trust bundle permitting `R1 + R2` during migration.
+2. **Distribute the trust bundle first** to all relevant verifiers; measure coverage.
+3. Once peers can validate the new chain, switch the issuer/signer to issue new certificates under `R2`.
+4. Renew/roll over leaf certificates on appropriate workloads and gateways; verify **new mTLS** traffic.
+5. Wait for or manage old certificate expiration and drain affected connections per policy.
+6. Once **no valid certificate chains depend on R1**, remove `R1` from the bundle and decommission the old issuer.
+7. Verify zero authn errors, TLS errors, or trust-bundle splits; monitor post-rollout.
 
 ```mermaid
 flowchart LR
@@ -294,380 +294,380 @@ flowchart LR
     SIGN --> S
 ```
 
-**Trust overlap không phải lý do giữ R1 vĩnh viễn.** Mỗi root được thêm làm tăng tập issuer có thể được chấp nhận. Có owner, deadline và bằng chứng trước khi loại root cũ.
+**Trust overlap is not a reason to keep R1 forever.** Every added root expands the set of acceptable issuers. Establish an owner, a deadline, and evidence before removing the old root.
 
-### Về cross-signing
+### On Cross-Signing
 
-Một số PKI dùng **cross-signing/alternate chain** để hỗ trợ chuyển root; đây là kỹ thuật riêng có điều kiện và không thay thế yêu cầu hiểu **trust path thực**. Không giả định cert dưới R2 tự nhiên được trusted bởi những peers chỉ có R1.
+Some PKIs use **cross-signing/alternate chains** to assist root transitions; this is a specialized technique with strict prerequisites and does not remove the need to understand the **actual trust path**. Never assume certificates under R2 will automatically be trusted by peers that only hold R1.
 
-## 11. Intermediate/issuer rotation và root rotation
+## 11. Intermediate/Issuer Rotation vs. Root Rotation
 
-Nếu root CA giữ nguyên `R1`, nhưng intermediate issuer đổi từ `I1` sang `I2`, cả hai chain có thể cùng xác minh dưới `R1` **nếu** chain, key usage, name constraints, certificate policies và các điều kiện PKI tương ứng hợp lệ.
+If the root CA remains `R1`, while the intermediate issuer switches from `I1` to `I2`, both chains can verify under `R1` **provided that** the chain, key usage, name constraints, certificate policies, and relevant PKI conditions are valid.
 
-### Có thể đơn giản hơn root rotation, nhưng không tự động an toàn
+### Potentially Simpler Than Root Rotation, but Not Automatically Safe
 
-- Workloads cần **đúng intermediate chain** khi trình cert mới.
-- Nếu proxy dùng pin intermediate/issuer identity hoặc custom bundle, cần cập nhật đó trước.
-- Control plane phải có quyền ký/cấu hình với `I2` và ngăn ký leaf không đúng profile.
-- Leaf theo `I1` đang hoạt động có thể còn hợp lệ đến khi hết hạn; issuer bị compromise là trường hợp riêng cần thay khẩn.
-- Không xóa private key/issuer I1 ngay nếu vẫn cần hoạt động khôi phục hoặc chứng minh; nhưng cũng **không để issuer cũ cấp cert mới trái mục tiêu**.
-- Mesh nhiều cluster có thể có issuer I1/I2 khác nhau dù share root; cần kiểm acceptance theo từng trust domain.
+- Workloads must present the **correct intermediate chain** alongside new certificates.
+- If proxies pin an intermediate/issuer identity or custom bundle, update those first.
+- The control plane must have signing permissions/configuration for `I2` and prevent issuing non-compliant leaf profiles.
+- Active leaves under `I1` may remain valid until expiration; a compromised issuer is a separate emergency scenario.
+- Do not immediately delete the `I1` private key/issuer if recovery or verification is still needed; equally, **do not let the old issuer continue signing unintended certificates**.
+- Multi-cluster meshes may use distinct issuers `I1`/`I2` even when sharing a root; verify acceptance per trust domain.
 
-**So sánh:** Leaf rotation thay danh tính/chứng thư workload; issuer rotation thay hệ thống ký; root rotation thay nền tảng trust. Độ rộng tác động và kế hoạch rollback khác nhau.
+**Comparison:** Leaf rotation changes a workload's certificate/identity material; issuer rotation changes the signing system; root rotation changes the trust foundation. Blast radius and rollback plans differ for each.
 
-## 12. Trust bundle overlap: tại sao thứ tự là điều kiện sống còn?
+## 12. Trust Bundle Overlap: Why Ordering Is Vital
 
-Trong Root CA migration bình thường, trust bundle có thể chuyển:
+In a planned Root CA migration, the trust bundle transitions like this:
 
 ```text
-T0: trust = {R1}; signer = issuer dưới R1
-T1: trust = {R1, R2}; signer vẫn dưới R1
-T2: trust = {R1, R2}; signer chuyển dần sang R2
-T3: trust = {R2}; mọi chains đang phục vụ đã chuyển sang R2
+T0: trust = {R1}; signer = issuer under R1
+T1: trust = {R1, R2}; signer still under R1
+T2: trust = {R1, R2}; signer gradually switches to R2
+T3: trust = {R2}; all serving chains have moved to R2
 ```
 
-### Khi migration đi sai thứ tự
+### When Migration Goes Out of Order
 
-| Thứ tự sai | Hệ quả có thể |
+| Wrong Order | Possible Consequence |
 |---|---|
-| Sign leaf mới bằng R2 trước khi trust bundle R2 được phân phối | Peer chỉ tin R1 từ chối cert mới |
-| Gỡ R1 khi workloads vẫn trình leaf/chain R1 | Các TLS handshakes mới lỗi |
-| Tin bundle R1+R2 nhưng quên policy identities | Chain OK nhưng authorization vẫn deny |
-| Roll cert mới nhưng proxy không reload | Workload tiếp tục trình cert cũ và có nguy cơ expire |
-| Có hai trust domains không ánh xạ đúng | Federation/multi-cluster bắt tay hoặc identity check lỗi |
-| Chỉ kiểm một phía TLS | Client kiểm server OK nhưng server không trust client, hoặc ngược lại |
-| Chỉ kiểm connection cũ | New TLS handshakes có thể thất bại mà health endpoint vẫn báo OK |
+| Sign new leaves under R2 before trust bundle R2 is distributed | Peers trusting only R1 reject the new certificates |
+| Remove R1 while workloads still present R1 leaf/chains | New TLS handshakes fail |
+| Trust bundle R1+R2 but forget identity policies | Chain passes, authorization still denies |
+| Roll new certificates but proxies fail to reload | Workloads keep presenting old certs and risk expiration |
+| Two trust domains lack proper mapping | Cross-cluster/federated handshakes or identity checks fail |
+| Test only one direction of TLS | Client verifies server fine, but server rejects client, or vice versa |
+| Check only existing connections | New TLS handshakes fail while pooled health endpoints report OK |
 
-### Đo trạng thái chuyển đổi
+### Measuring Transition State
 
-Theo dõi **số proxy đã nhận bundle R2**, **số proxy đang trình cert dưới R2**, **số luồng còn dùng R1** (nếu có telemetry đủ), và **mTLS handshake failures** ở cả hai chiều. Không chỉ dùng “ConfigMap đã apply” làm bằng chứng.
+Track **how many proxies have received bundle R2**, **how many proxies are presenting certs under R2**, **how many flows still use R1** (where telemetry permits), and **mTLS handshake failures** in both directions. Do not treat "ConfigMap applied" as sufficient evidence.
 
-## 13. Cửa sổ thời gian: tính renewal buffer
+## 13. Time Windows: Calculating the Renewal Buffer
 
-Đặt:
+Let:
 
-- `T`: tổng tuổi thọ leaf certificate.
-- `R`: khoảng thời gian **trước expiry** mà hệ thống bắt đầu renewal.
-- `D`: độ trễ phân phối/activation tệ nhất đã đo được.
-- `O`: độ lệch đồng hồ lớn nhất được chấp nhận giữa các node/CA.
-- `F`: dự phòng cho lỗi control plane/network/retries.
-- `M`: biên an toàn còn lại sau khi renewal.
+- `T`: total leaf certificate lifetime.
+- `R`: lead time **before expiry** when renewal starts.
+- `D`: worst-case measured distribution/activation delay.
+- `O`: maximum acceptable clock skew between nodes and the CA.
+- `F`: contingency buffer for control plane/network outages and retries.
+- `M`: remaining safety margin after renewal.
 
-Một điều kiện thiết kế hữu ích:
+A useful design condition:
 
 ```text
 R > D + O + F + M
 ```
 
-**Đây là bất đẳng thức planning**, không phải guarantee từ RFC hoặc công thức vendor. Thực tế cần safety factor và phân phối xác suất: các sự cố lớn có thể làm `D/F` tăng mạnh.
+**This is a planning inequality**, not an RFC guarantee or vendor formula. Real deployments require safety factors and probability distributions: major incidents can cause `D` and `F` to spike sharply.
 
-### Ví dụ số học
+### Numerical Example
 
-Giả định leaf có lifetime `T=24h`. Muốn bắt đầu renew trước expiry `R=8h`. Thời gian dự phòng:
+Assume leaf lifetime `T=24h`. Renewal begins before expiry at `R=8h`. Buffer components:
 
-- Propagation/reload deadline dự kiến: `D=20 phút`.
-- Clock skew budget: `O=5 phút`.
-- CA/network outage + retry budget: `F=3 giờ`.
-- Biên dự phòng khác: `M=1 giờ`.
+- Expected propagation/reload deadline: `D=20 minutes`.
+- Clock skew budget: `O=5 minutes`.
+- CA/network outage + retry budget: `F=3 hours`.
+- Additional safety margin: `M=1 hour`.
 
-Tổng: `20 phút + 5 phút + 3 giờ + 1 giờ = 4 giờ 25 phút`. Vì `8 giờ > 4 giờ 25 phút`, bài toán **đạt budget giả định**, nhưng không có nghĩa sẽ an toàn trước outage dài hơn 3 giờ. Cần xác minh thời gian thực, percentile latency và các thiết lập rotation mà mesh đang áp.
+Total: `20 minutes + 5 minutes + 3 hours + 1 hour = 4 hours 25 minutes`. Since `8 hours > 4 hours 25 minutes`, the budget **meets the assumed scenario**, though it would not survive an outage exceeding 3 hours. Always verify real timings, latency percentiles, and the actual rotation settings enforced by the mesh.
 
-### Renewal jitter
+### Renewal Jitter
 
-Nếu hàng nghìn Pods renew đúng một mốc, CA có thể bị tải đột ngột. Phân tán requests bằng jitter và capacity planning, **không đồng bộ tất cả Pod restarts** trong một khoảng ngắn mà không có nhu cầu.
+If thousands of Pods renew at the exact same timestamp, the CA can suffer sudden load spikes. Spread requests using jitter and capacity planning, and **avoid synchronizing mass Pod restarts** within a narrow window unless necessary.
 
-## 14. Thời gian hệ thống, NotBefore và NotAfter
+## 14. System Time, NotBefore, and NotAfter
 
-Certificate validity phụ thuộc đồng hồ của phía xác minh:
+Certificate validity depends on the verifier's system clock:
 
-- **Clock skew phía trước:** có thể coi cert hết hạn sớm.
-- **Clock skew phía sau:** có thể coi cert mới `NotBefore` chưa có hiệu lực.
-- **CA issue-time khác node time:** tạo các lỗi không xảy ra đồng đều giữa nodes.
-- **NTP/chrony lỗi trong mạng cô lập:** khiến một số node báo mTLS certificate errors dù cert thực còn hạn.
-- **Host clock** thường ảnh hưởng các containers trên cùng kernel; một container image không có NTP client không nhất thiết có clock độc lập.
+- **Forward clock skew:** may treat a certificate as expired prematurely.
+- **Backward clock skew:** may treat a new certificate's `NotBefore` as not yet valid.
+- **CA issue-time differs from node time:** causes uneven failures across nodes.
+- **NTP/chrony failures in isolated networks:** cause specific nodes to report mTLS certificate errors even though certificates are valid.
+- **Host clock** typically governs containers sharing the kernel; a container image lacking an NTP client does not maintain an independent clock.
 
-### Điều tra
+### Investigation
 
-1. So thời gian UTC trên node/control plane/CA, không lấy log timezone mơ hồ.
-2. Kiểm chứng thực tế `NotBefore`, `NotAfter` và thời điểm proxy activation.
-3. Phân biệt lỗi `certificate expired` với `certificate not yet valid`.
-4. Không “sửa” clock bằng thao tác tùy tiện trên production node; xử lý time synchronization theo change process.
-5. Giám sát mức lệch đồng hồ trước khi có sự cố PKI.
+1. Compare UTC timestamps across nodes, control plane, and CA instead of ambiguous timezone logs.
+2. Inspect actual `NotBefore`, `NotAfter`, and proxy activation timestamps.
+3. Distinguish `certificate expired` from `certificate not yet valid`.
+4. Do not arbitrarily alter production node clocks ad hoc; manage time synchronization via change control.
+5. Monitor clock drift continuously before a PKI incident occurs.
 
-**Không đặt renewal sát expiry rồi hy vọng mọi đồng hồ khớp tuyệt đối.** Thời gian và khả năng phục hồi phải là một phần của thiết kế rotation.
+**Never schedule renewal right against expiry and hope every clock stays perfectly synchronized.** Time and recovery headroom must be built into rotation design.
 
-## 15. Trust-bundle update và workload-certificate update có thể lệch nhau
+## 15. Trust-Bundle Updates and Workload-Certificate Updates Can Drift
 
-Một mesh có thể phân phối các loại TLS secrets độc lập, ví dụ:
+A mesh may distribute TLS secrets independently, for example:
 
-- Workload certificate/chain + private key;
+- workload certificate/chain + private key;
 - validation context/trusted CA bundle;
-- authorization identities và peer matching policy.
+- authorization identities and peer matching policies.
 
-Nếu cập nhật trust bundle và cert trong hai transactions khác nhau, có **khoảng chuyển tiếp**. Điều đó không nhất thiết là lỗi, nếu rollout được thiết kế đúng như root overlap.
+If the trust bundle and certificate update in separate transactions, a **transition gap** exists. That is not necessarily a bug if the rollout is engineered properly like root overlap.
 
-### Cần bảo đảm điều gì?
+### What Must Be Guaranteed?
 
-- Proxy không đọc **cert mới nhưng key cũ** hoặc ngược lại.
-- Certificate validation context không mất CA cũ trước khi migration hoàn tất.
-- Secret distribution channel có authentication và access controls.
-- Khi update lỗi, proxy không dùng “trust-all” hoặc plaintext fallback.
-- Có signal về **last successful SDS/secret update**, không chỉ last attempted update.
-- Cert thực sử dụng tại **handshake mới** được đo thay vì giả định file đã được đọc.
-- If some proxies missed bundle update, migration **phải dừng ở bước trước signer switch**.
+- Proxies never pair a **new certificate with an old key**, or vice versa.
+- The validation context never loses the old CA before migration completes.
+- Secret distribution channels enforce authentication and access controls.
+- On update failure, proxies do not switch to "trust-all" or plaintext fallback.
+- Telemetry signals **last successful SDS/secret update**, not merely last attempted update.
+- Certificates actually presented on **new handshakes** are measured rather than assuming disk files were loaded.
+- If any proxies miss the bundle update, migration **must halt before the signer switch**.
 
-**Phân biệt policy intent và applied state.** Một CRD/ConfigMap mới không bảo đảm mọi proxy đã thay validation context.
+**Distinguish policy intent from applied state.** Applying a CRD/ConfigMap does not guarantee every proxy has updated its validation context.
 
-## 16. Kết nối lâu sống, session reuse và cert rotation
+## 16. Long-Lived Connections, Session Reuse, and Cert Rotation
 
-HTTP/2/gRPC thường duy trì connection lâu. TLS certificate được kiểm tại handshake; một connection đã mở không **tự xác minh lại peer cert mỗi request**. Một ứng dụng có thể tiếp tục hoạt động trên pool connection cũ dù chứng thư hiện trình cho kết nối mới đã lỗi.
+HTTP/2 and gRPC typically keep connections open for long durations. TLS certificates are checked during handshake; an already-open connection does not **automatically re-verify peer certificates on every request**. An application can appear to work over an old pooled connection even while certificates presented to new connections are broken.
 
-### Kiểm thử chính xác
+### Accurate Testing
 
-- Tạo một TLS connection **mới** sau rotation.
-- Tạo connection từ **cả client và server** đại diện các trust domains.
-- Xác minh **peer identity** đang được kiểm đúng; không chỉ HTTP 200.
-- Sau khi rollout R2, drain/close các connections cũ khi cần bảo đảm cắt reliance vào R1.
-- Với cert compromise, cân nhắc terminate sessions và thay keys ngay theo containment policy.
-- Đo sự gia tăng handshake rate khi drain, tránh gây CPU spike hoặc thundering herd.
+- Establish a **new** TLS connection after rotation.
+- Initiate connections from **both client and server** sides representing relevant trust domains.
+- Verify **peer identity** enforcement properly; do not rely solely on HTTP 200.
+- After rolling out R2, drain/close old connections where required to cut reliance on R1.
+- Upon certificate compromise, evaluate terminating active sessions and rotating keys immediately per containment policy.
+- Measure handshake-rate increases during draining to avoid CPU spikes or thundering herds.
 
-### Session resumption
+### Session Resumption
 
-TLS session resumption và proxy implementation có thể khiến một số connections không trải qua đầy đủ việc trao đổi certificate giống fresh handshake. Chi tiết tùy TLS stack. Nếu cần bằng chứng strict identity sau rotation, sử dụng **test harness thực hiện fresh full handshake** hoặc chế độ kiểm thử phù hợp, không chỉ reuse client session cache.
+TLS session resumption and proxy implementations may skip full certificate exchanges on resumed connections compared to fresh handshakes. Details vary by TLS stack. When strict post-rotation identity proof is required, use a **test harness that performs fresh full handshakes** or an appropriate testing mode rather than relying on a client session cache.
 
-## 17. Revocation: certificate rotation không tự xóa quyền ngay
+## 17. Revocation: Certificate Rotation Does Not Instantly Revoke Access
 
-Có nhiều cách quản lý việc một cert không còn được chấp nhận:
+There are several ways to manage a certificate that must no longer be accepted:
 
-- **Expiry tự nhiên:** leaf sống ngắn, không cần indefinite trust.
-- **Authorization deny:** chặn principal/operation trong policy dù cert chưa hết hạn.
-- **Revocation bằng CRL/OCSP:** phụ thuộc profile, CA và TLS implementation; không giả định mesh tự kiểm revocation endpoint.
-- **Remove trust anchor/issuer:** phạm vi rộng, cần xử lý rollout và tác động hệ thống.
-- **Terminate active connections:** cần nếu phải cắt channel đã thiết lập.
-- **Revoke attestation/ServiceAccount/issuer rights:** ngăn cấp cert mới dưới identity không còn hợp lệ.
+- **Natural expiration:** short-lived leaves eliminate indefinite trust.
+- **Authorization deny:** block the principal/operation in policy even while the cert has not yet expired.
+- **CRL/OCSP revocation:** depends on profile, CA, and TLS implementation; never assume a mesh checks revocation endpoints automatically.
+- **Remove trust anchor/issuer:** broad blast radius requiring careful rollout and impact handling.
+- **Terminate active connections:** necessary if already-established channels must be severed.
+- **Revoke attestation/ServiceAccount/issuer rights:** prevent issuing new certificates for an invalidated identity.
 
-### Khi key compromise
+### Upon Key Compromise
 
-Chỉ đợi cert hết hạn có thể không phù hợp. Quy trình thường cần **rotate private key, deny identity/service path, revoke credentials/roles, ngừng issuer bị lộ khi cần, đóng sessions**, và đánh giá ảnh hưởng dữ liệu. Mức độ khẩn phụ thuộc evidence và quyền thực.
+Simply waiting for expiration may be unacceptable. Incident response typically requires **rotating private keys, denying affected identity/service paths, revoking credentials/roles, disabling a compromised issuer where needed, closing sessions**, and assessing data exposure. Urgency depends on evidence and effective privileges.
 
-**Đừng tuyên bố có cơ chế revoke tức mọi kết nối đã tồn tại tự bị hủy.** Điều đó phải được kiểm thử với mesh/TLS stack cụ thể.
+**Never claim a revocation mechanism automatically terminates all existing connections.** That behavior must be verified against the specific mesh and TLS stack.
 
-## 18. Bảo vệ private key trong quá trình rotation
+## 18. Protecting Private Keys During Rotation
 
-Private key là tài sản nhạy cảm nhất của peer identity. Một CA có thể xác minh public key của workload, nhưng nếu private key bị lộ thì attacker có khả năng giả danh trong phạm vi cert/identity và policy cho phép.
+The private key is the most sensitive asset of a peer identity. A CA attests a workload's public key, but if the private key leaks, an attacker can impersonate that workload within the limits of its certificate, identity, and policies.
 
-### Nguyên tắc
+### Principles
 
-- Sinh key trong workload/agent khi thiết kế cho phép, tránh di chuyển private key qua mạng không cần thiết.
-- Nếu mesh/control plane cấp cả key, cần kênh phân phối đã xác thực, TLS, authorization và audit.
-- Hạn chế quyền đọc key file/Secret/memory; không mount vào sidecar/application khác ngoài nhu cầu.
-- Không đưa private keys vào log, support ticket, telemetry, core dump hoặc job artifacts.
-- Không tái sử dụng một private key cho nhiều workload identities.
-- Cân nhắc **key rotation cùng certificate rotation**, tuân thủ CA profile/mesh support; không chỉ thay NotAfter bằng khóa cũ vô hạn.
-- Xác minh thuật toán/kích thước khóa theo chính sách; không downgrade crypto để tăng compatibility ngoài approval.
-- Hủy/thu hồi key cũ sau khi đã hoàn tất migration và không cần khả năng rollback bằng key bị lộ.
+- Generate keys locally in the workload/agent when supported by the design, avoiding unnecessary private key transit over the network.
+- If the mesh/control plane provisions keys too, use an authenticated, TLS-encrypted, authorized, and audited distribution channel.
+- Restrict read access to key files/Secrets/memory; never mount keys into sidecars or applications that do not need them.
+- Never place private keys in logs, support tickets, telemetry, core dumps, or CI/job artifacts.
+- Never reuse one private key across multiple workload identities.
+- Consider **key rotation alongside certificate rotation** in line with CA profile/mesh support rather than extending `NotAfter` indefinitely with the same key.
+- Verify key algorithms and sizes against policy; do not downgrade cryptography for compatibility without approval.
+- Destroy/retire old keys once migration completes and rollback using potentially exposed material is no longer permitted.
 
-### Cert rollover và key rollover
+### Cert Rollover vs. Key Rollover
 
-**Reissuing cert với cùng key** làm thay metadata/thời hạn nhưng không xử lý nguy cơ private key cũ đã bị lộ. **New key pair** giảm thời gian sử dụng cùng khóa; với incident, cần điều tra cả issuer và credential path. Hãy phân biệt cả hai khi báo cáo “rotated successfully”.
+**Reissuing a certificate with the same key** updates metadata/validity but does not mitigate prior exposure of the old private key. A **new key pair** limits the lifetime of a single key; during incidents, investigate both the issuer and credential paths. Distinguish the two before reporting "rotated successfully."
 
-## 19. Identity attestation: Kubernetes ServiceAccount có liên quan gì?
+## 19. Identity Attestation: How Do Kubernetes ServiceAccounts Fit In?
 
-Trong mesh tích hợp Kubernetes, CA/identity controller thường dựa vào thông tin workload do API server/token/agent xác nhận để phát hành cert cho đúng identity.
+In Kubernetes-integrated meshes, the CA/identity controller typically relies on workload metadata validated by the API server, tokens, or node agents before issuing a certificate for a given identity.
 
-### Điều gì cần kiểm?
+### What Must Be Checked?
 
-- ServiceAccount được phép đại diện identity nào?
-- Token được bound theo audience/expiration/Pod khi nền tảng hỗ trợ?
-- CA/controller xác thực token và Kubernetes namespace/serviceAccount thật, không tin user-supplied header?
-- Workload có thể giả mạo identity từ namespace khác nếu có Kubernetes API/RBAC quá rộng không?
-- Xóa ServiceAccount hoặc revoke quyền có ngăn **cấp mới** không?
-- Cert cũ còn sống đến khi hết hạn, nên có cần authorization deny/connection drain không?
-- Agent có quyền truy cập CA/control plane qua network segmentation cho phép không?
+- Which identity is a ServiceAccount allowed to represent?
+- Are tokens bound to audience, expiration, and Pod when supported by the platform?
+- Does the CA/controller validate genuine tokens and Kubernetes namespaces/serviceAccounts rather than trusting user-supplied headers?
+- Could a workload spoof an identity from another namespace via overly broad Kubernetes API/RBAC permissions?
+- Does deleting a ServiceAccount or revoking rights prevent **new issuance**?
+- Old certificates survive until expiry, so are authorization denies or connection drains also required?
+- Can agents reach the CA/control plane across allowed network segmentation?
 
-### Điểm giới hạn
+### Boundaries
 
-NetworkPolicy hạn chế traffic nhưng không xác minh Kubernetes ServiceAccount đúng danh tính. Ngược lại, identity hợp lệ không tự có quyền truy cập mọi service. **Service mesh mTLS + workload RBAC/IAM + namespace policies + application authorization** là các lớp khác nhau.
+NetworkPolicy restricts traffic paths but does not prove Kubernetes ServiceAccount cryptographic identity. Conversely, a valid identity does not automatically grant access to every service. **Service mesh mTLS + workload RBAC/IAM + namespace policies + application authorization** are distinct defense layers.
 
-## 20. Istio/Envoy: khái niệm áp dụng để hiểu rotation
+## 20. Istio/Envoy: Conceptual Application to Rotation
 
-Trong một số triển khai Istio dựa trên Envoy, proxy có thể nhận workload cert và trusted CA information động thông qua cơ chế SDS/xDS. Control plane/CA có trách nhiệm xác minh identity và cấp chứng thư theo cấu hình mesh. Tên endpoint/resource, credential provider và certificate TTL **phụ thuộc phiên bản và deployment profile**.
+In some Istio implementations built on Envoy, proxies can dynamically receive workload certificates and trusted CA information via SDS/xDS mechanisms. The control plane/CA verifies identities and issues certificates according to mesh configuration. Endpoint/resource names, credential providers, and certificate TTLs **depend on version and deployment profile**.
 
-### Bốn câu hỏi quan trọng khi vận hành
+### Four Operational Questions
 
-1. Proxy đã nhận leaf mới qua SDS/secret mechanism chưa?
-2. Proxy đã nhận trust bundle mới chưa?
-3. Những TLS handshakes mới dùng certificate chain nào?
-4. AuthorizationPolicy/PeerAuthentication/DestinationRule có giữ đúng STRICT/mTLS identities không?
+1. Has the proxy received the new leaf certificate via SDS/secret delivery?
+2. Has the proxy received the updated trust bundle?
+3. Which certificate chain are new TLS handshakes using?
+4. Do `AuthorizationPolicy`, `PeerAuthentication`, and `DestinationRule` still preserve strict mTLS and identity rules?
 
-**Không nên suy “Istiod running” = toàn bộ certificates vừa renew**. Đo proxy secret status, cert expiry, last update, handshake errors và chain/identity tại từng nhóm workloads.
+**Do not assume "Istiod running" = all certificates were just renewed.** Measure proxy secret status, certificate expiry, last update timestamps, handshake errors, and chains/identities across workload groups.
 
-### Tại sao cấu hình TLS traffic quan trọng?
+### Why TLS Traffic Mode Matters
 
-Nếu một workload nhận cả mTLS và plaintext trong quá trình rollout, hệ thống có thể vẫn “healthy” dù **mTLS security invariant đã bị hạ cấp**. Với vùng nhạy cảm, cần chính sách mTLS nghiêm ngặt theo mesh capabilities và kiểm tra negative plaintext traffic.
+If a workload accepts both mTLS and plaintext during rollout, the system may look "healthy" even while the **mTLS security invariant has been degraded**. Sensitive zones require strict mTLS policy consistent with mesh capabilities plus negative tests against plaintext traffic.
 
-## 21. Khác biệt hệ sinh thái: Istio, Linkerd, Consul, SPIRE
+## 21. Ecosystem Differences: Istio, Linkerd, Consul, SPIRE
 
-Các triển khai service mesh khác nhau về **identity issuer**, cơ chế root distribution và certificate renewal:
+Service mesh implementations differ in **identity issuers**, root distribution mechanisms, and certificate renewal mechanics:
 
-| Hệ sinh thái | Mô hình ở mức khái niệm | Điều cần kiểm theo phiên bản |
+| Ecosystem | Conceptual Model | Version-Specific Checks |
 |---|---|---|
-| **Istio/Envoy** | Workload identity, mesh CA hoặc external CA, SDS/secret delivery, authorization policies | CA provider, root bundle rollout, cert TTL, proxy status, ambient/sidecar |
-| **Linkerd** | Identity trust anchor và issuer certificates, proxies nhận workload identity | Issuer lifetime, trust anchors, renewal automation, proxy identity metrics |
-| **Consul service mesh** | Connect CA, intentions/identity và sidecar/native integrations | CA provider, root rollover procedures, intentions/peer trust |
-| **SPIFFE/SPIRE** | Workload attestation và SVID issuance, trust bundles cho trust domains | X.509-SVID TTL, Workload API, bundle federation, agent/server renewal |
-| **Cloud-managed mesh** | Provider control plane/CA integration và managed data plane | Ai có quyền thay trust anchor/issuer, SLA, logging, rollback |
+| **Istio/Envoy** | Workload identity, mesh CA or external CA, SDS/secret delivery, authorization policies | CA provider, root bundle rollout, cert TTL, proxy status, ambient/sidecar |
+| **Linkerd** | Identity trust anchors and issuer certificates, proxies receive workload identities | Issuer lifetime, trust anchors, renewal automation, proxy identity metrics |
+| **Consul service mesh** | Connect CA, intentions/identity, and sidecar/native integrations | CA provider, root rollover procedures, intentions/peer trust |
+| **SPIFFE/SPIRE** | Workload attestation and SVID issuance, trust bundles for trust domains | X.509-SVID TTL, Workload API, bundle federation, agent/server renewal |
+| **Cloud-managed mesh** | Provider control plane/CA integration and managed data plane | Who can change trust anchors/issuers, SLAs, logging, rollback |
 
-**Không sao chép tài liệu rotation của sản phẩm A sang sản phẩm B.** Ví dụ `istioctl` không áp cho Linkerd, và cách cập nhật issuer Secret trong Linkerd khác secret delivery của Istio. Khi triển khai, đọc **tài liệu chính thức của phiên bản đang chạy** và xác nhận actual certificates/trust bundles.
+**Never copy rotation instructions from Product A onto Product B.** For example, `istioctl` does not apply to Linkerd, and updating Linkerd's issuer Secret differs from Istio's SDS delivery. Always consult the **official documentation for your running version** and inspect actual certificates and trust bundles.
 
-### Workload identity tiêu chuẩn vs sản phẩm
+### Standard Workload Identity vs. Product Implementations
 
-SPIFFE/SVID mô tả các khái niệm identity, nhưng một mesh cụ thể có thể dùng CA/controller riêng. Một service mesh có thể dùng URI SAN hoặc identity theo phong cách SPIFFE mà không phải mọi API của SPIRE đều sẵn có. Kiểm **khả năng interop thực** thay vì giả định cùng chuỗi SAN nghĩa đã trust nhau.
+SPIFFE/SVID defines identity concepts, but a specific mesh may run its own CA/controller. A service mesh may use URI SANs or SPIFFE-style identities without exposing every SPIRE API. Verify **actual interoperability** rather than assuming identical SAN strings imply mutual trust.
 
-## 22. Multi-cluster, multi-mesh và trust-domain federation
+## 22. Multi-Cluster, Multi-Mesh, and Trust-Domain Federation
 
-Trong một cluster duy nhất, mọi workloads có thể chia sẻ một trust anchor và trust domain. Nhưng khi kết nối **nhiều Kubernetes clusters, vùng địa lý, VPC, đối tác hoặc meshes khác nhau**, hệ thống phải xác định **ai tin ai, ở phạm vi nào và bằng chứng nào**.
+Inside a single cluster, workloads can share one trust anchor and trust domain. When connecting **multiple Kubernetes clusters, regions, VPCs, partners, or different meshes**, the architecture must define **who trusts whom, within what scope, and with what verification**.
 
-### Những hình thức kết nối
+### Connection Patterns
 
-- **Một root CA, nhiều issuers:** các clusters dùng issuing CA riêng nhưng chain lên root chung.
-- **Nhiều roots trong một bundle:** một cluster chấp nhận identity được cấp dưới các roots đã phê duyệt.
-- **Trust-domain federation:** mỗi domain quản lý PKI/identity riêng; peers trao đổi trust bundles và chính sách nhận diện theo trust domain.
-- **Cross-mesh gateway:** traffic đi qua gateway có mTLS ở từng chặng; identity end-to-end có thể bị chuyển đổi/ủy quyền tại gateway.
-- **Third-party API:** client có thể sử dụng TLS public PKI hoặc private enterprise CA khác mesh CA; phải tách trust store/policy.
+- **One root CA, multiple issuers:** clusters operate separate issuing CAs chaining up to a shared root.
+- **Multiple roots in one bundle:** a cluster accepts identities issued under approved roots.
+- **Trust-domain federation:** each domain runs its own PKI/identity system; peers exchange trust bundles and enforce per-domain recognition policies.
+- **Cross-mesh gateways:** traffic traverses gateways with hop-by-hop mTLS; end-to-end identity may be translated or re-authorized at the gateway.
+- **Third-party APIs:** clients may connect using public PKI or an enterprise CA separate from the mesh CA; trust stores and policies must remain segregated.
 
-### Rủi ro khi rotation
+### Rotation Risks
 
-| Kịch bản | Hệ quả |
+| Scenario | Consequence |
 |---|---|
-| Cluster A đã trust R2, cluster B chưa | Kết nối A↔B lỗi theo hướng/role cert được trình |
-| Root R2 được chấp nhận nhưng authz chỉ nhận identity từ old trust domain | Chain OK, request vẫn 403/deny |
-| Gateway A dùng cert mới, gateway B giữ validation context cũ | mTLS handshake failure trên đường liên cluster |
-| Offline cluster bỏ lỡ trust bundle update | Split-brain trust; partial outage |
-| Federation trust bundle nhận thêm CA không đủ giới hạn | Tăng tập issuers/principals có thể được công nhận |
-| Trên Internet dùng public TLS cert nhưng nhầm với workload mesh cert | Sai kỳ vọng về SAN, CA, key usage và policy |
+| Cluster A trusts R2, Cluster B does not yet | A↔B connections fail depending on which cert role is presented |
+| Root R2 is accepted, but authz only recognizes identities from the old trust domain | Chain passes, requests still return 403/deny |
+| Gateway A presents a new cert, Gateway B holds an old validation context | mTLS handshake failure on cross-cluster links |
+| Offline cluster misses a trust bundle update | Split-brain trust; partial outage |
+| Federated trust bundle adds an insufficiently constrained CA | Expands the set of issuers/principals that can be accepted |
+| Public TLS certificates on the Internet confused with mesh workload certs | Wrong expectations on SANs, CAs, key usage, and policy |
 
-### Thực hành đúng
+### Best Practices
 
-1. Inventory **trust domains**, CA roots/issuers, workload identities và cross-cluster traffic flows.
-2. Xây ma trận **trình cert/verify cert** ở từng chặng (source sidecar, local gateway, remote gateway, remote sidecar).
-3. Phân phối trust bundles theo từng domain trước signer migration.
-4. Kiểm namespace/ServiceAccount principal mappings, policy federation, SAN và authorization rules.
-5. Test kết nối **hai chiều**, tạo **fresh handshakes** qua representative paths.
-6. Giám sát mạng phân đoạn, VPN/peering route và kết nối control plane/CA cho mỗi cluster.
-7. Remove roots cũ từ **tất cả clusters và gateways** sau khi có bằng chứng leaf cũ không còn được dùng.
+1. Inventory **trust domains**, CA roots/issuers, workload identities, and cross-cluster traffic flows.
+2. Build a **cert-presented / cert-verified matrix** at every hop (source sidecar, local gateway, remote gateway, remote sidecar).
+3. Distribute trust bundles per domain prior to signer migration.
+4. Verify namespace/ServiceAccount principal mappings, federation policies, SANs, and authorization rules.
+5. Test **bidirectional** connections using **fresh handshakes** across representative paths.
+6. Monitor segmented networks, VPN/peering routes, and control-plane/CA reachability for every cluster.
+7. Remove old roots from **all clusters and gateways** only after proving old leaves are no longer in use.
 
-**Không xem federation là “tin mọi identity thuộc CA đối tác”.** Trust chain chứng minh nguồn cấp identity; policy phải giới hạn caller/service/action phù hợp.
+**Never treat federation as "trust every identity under a partner CA."** A trust chain proves issuer provenance; policy must constrain allowed callers, services, and actions.
 
-## 23. Ingress, egress và certificate rotation là các miền khác nhau
+## 23. Ingress, Egress, and Mesh Certificate Rotation Are Separate Domains
 
-Một mesh có thể đồng thời xử lý nhiều TLS contexts:
+A mesh deployment often manages multiple concurrent TLS contexts:
 
-1. **Service-to-service mTLS nội bộ:** workload certs do mesh CA cấp.
-2. **Ingress edge TLS:** cert cho hostname public của ứng dụng, có thể do public CA/cert-manager/external secret manager cấp.
-3. **Egress origination TLS:** outbound HTTPS tới SaaS, có thể dùng public trust store hoặc client certificate riêng.
-4. **Gateway-to-gateway mTLS:** kết nối giữa clusters hoặc mạng/VPN có chain và authorization riêng.
-5. **Control-plane/webhook serving TLS:** cert cho API/Webhook/control-plane endpoints, có vòng đời khác.
+1. **Internal service-to-service mTLS:** workload certificates issued by the mesh CA.
+2. **Ingress edge TLS:** certificates for public application hostnames, often issued by a public CA, cert-manager, or external secret manager.
+3. **Egress TLS origination:** outbound HTTPS to SaaS, using public trust stores or dedicated client certificates.
+4. **Gateway-to-gateway mTLS:** inter-cluster or VPN/network links with distinct chains and authorization rules.
+5. **Control-plane/webhook serving TLS:** certificates for API/Webhook/control-plane endpoints with independent lifecycles.
 
-### Ma trận nơi cần cập nhật
+### Matrix of Update Locations
 
-| Đường | Cert trình ra | Trust store kiểm | Ai thực thi policy? |
+| Path | Certificate Presented | Trust Store Checked | Policy Enforcer |
 |---|---|---|---|
-| Client sidecar → server sidecar | Workload mesh leaf hai phía | Mesh trust roots/identity policy | Mesh data plane + authz |
-| Browser → ingress gateway | Ingress server certificate | Browser/public CA store | Ingress/LB/WAF và app auth |
-| Ingress gateway → backend sidecar | Gateway workload leaf và backend leaf | Mesh trust store | Mesh mTLS + app authz |
-| Egress gateway → external SaaS | External server cert; client cert nếu cần mTLS | External/webPKI/private partner CA | Egress proxy + SaaS |
-| API server → admission webhook | Webhook server cert | Kubernetes webhook CA bundle | Kubernetes API client/extension |
-| Control plane → data plane config channel | Control-plane serving identity/certs | Mesh-specific mutual trust | xDS/SDS authenticated channel |
+| Client sidecar → server sidecar | Mutual workload mesh leaf certs | Mesh trust roots / identity policy | Mesh data plane + authz |
+| Browser → ingress gateway | Ingress server certificate | Browser / public CA store | Ingress / LB / WAF + app auth |
+| Ingress gateway → backend sidecar | Gateway workload leaf and backend leaf | Mesh trust store | Mesh mTLS + app authz |
+| Egress gateway → external SaaS | External server cert; client cert if mTLS required | External / WebPKI / partner private CA | Egress proxy + SaaS |
+| API server → admission webhook | Webhook server cert | Kubernetes webhook CA bundle | Kubernetes API client / extension |
+| Control plane → data plane config channel | Control-plane serving identity / certs | Mesh-specific mutual trust | xDS / SDS authenticated channel |
 
-**Một chứng thư hết hạn tại ingress** không nhất thiết có liên quan đến mesh leaf CA. Ngược lại, client thấy TLS public endpoint tốt vẫn có thể gặp lỗi mesh-to-backend do root trust mismatch. Phải xác định **chặng bị lỗi**, không đổi CA hàng loạt theo cảm tính.
+**An expired ingress certificate** is not necessarily tied to the mesh leaf CA. Conversely, clients seeing a valid public TLS endpoint may still fail behind the ingress due to a mesh-to-backend root trust mismatch. Pinpoint the **failing hop** instead of rotating CAs blindly.
 
-## 24. Rotation của control plane, webhook và CA API
+## 24. Control Plane, Webhook, and CA API Rotation
 
-Ngoài workload certs, các thành phần điều khiển thường có các chứng thư khác:
+Beyond workload certificates, control components rely on other certificates:
 
-- **Control-plane serving certificate** cho các kênh cấu hình/TLS tùy implementation.
-- **Admission/injection webhook certificate** và `caBundle` mà Kubernetes API server sử dụng để trust webhook.
-- **CA signing certificate/key** để cấp workload certs.
+- **Control-plane serving certificates** for configuration/TLS channels depending on implementation.
+- **Admission/injection webhook certificates** and the `caBundle` used by the Kubernetes API server to trust webhooks.
+- **CA signing certificates/keys** for issuing workload certs.
 - **Agent-to-server mutual authentication credentials**.
-- **Kubernetes API server/etcd certificates** do control plane của nền tảng quản lý, không phải mặc nhiên cùng lifecycle với mesh PKI.
+- **Kubernetes API server/etcd certificates** managed by the platform control plane, which do not necessarily share a lifecycle with mesh PKI.
 
-### Rủi ro riêng của webhook rotation
+### Specific Risk of Webhook Rotation
 
-Nếu webhook server trình cert mới nhưng `caBundle` phía API server chưa chứa CA chain tương ứng, admission có thể thất bại. Nếu cluster cấu hình failure policy nghiêm, workload deployments/updates có thể bị gián đoạn; nếu cấu hình quá mở, có thể phát sinh bypass admission/security guarantees.
+If a webhook server presents a new certificate before the API server's `caBundle` includes the corresponding CA chain, admission requests can fail. With a strict failure policy, workload deployments/updates can stall; with an overly permissive failure policy, admission/security guarantees may be bypassed.
 
-**Đây là hai quyết định cần tách**: service mesh workload mTLS rotation và Kubernetes webhook serving certificate rotation. Tuy cùng dùng X.509, chúng có **client/server khác, CA stores khác, owner khác, blast radius khác**.
+**These are two separate decisions**: service mesh workload mTLS rotation and Kubernetes webhook serving certificate rotation. Although both use X.509, they have **different clients/servers, CA stores, owners, and blast radii**.
 
-### Nguyên tắc
+### Principles
 
-- Inventory certificate purpose, owner, issuer, trust consumer và reload mechanism.
-- Cập nhật trust material tại **consumer** trước khi signer/server chuyển khi cần.
-- Kiểm application protocol, webhook admission và rollout workloads ngoài datapath mTLS.
-- Không “sửa” webhook TLS bằng cách tắt verify hoặc tắt admission security policy mà không có phê duyệt.
-- Có thể có automated controllers chuyên cập nhật webhook CA bundle, nhưng phải xác minh hoạt động/version thực tế.
+- Inventory each certificate's purpose, owner, issuer, trust consumers, and reload mechanism.
+- Update trust material on **consumers** before rotating servers/signers where required.
+- Test application protocols, webhook admission, and workload rollouts alongside the mTLS datapath.
+- Never "fix" webhook TLS errors by disabling verification or turning off admission security policies without approval.
+- Automated controllers may manage webhook CA bundle updates, but verify actual behavior and version behavior.
 
-## 25. External CA, cert-manager và quản lý issuer
+## 25. External CA, cert-manager, and Issuer Management
 
-Một tổ chức có thể sử dụng:
+An organization may run:
 
-- Mesh built-in CA/issuer;
-- Enterprise/private PKI;
-- Kubernetes `cert-manager` cho một số đối tượng certificates/issuers;
-- Cloud certificate management/managed CA;
-- HSM/KMS-backed signing service;
-- SPIRE server hoặc một identity control plane khác.
+- a built-in mesh CA/issuer;
+- an enterprise/private PKI;
+- Kubernetes `cert-manager` for specific certificate/issuer resources;
+- cloud certificate management / managed CAs;
+- HSM/KMS-backed signing services;
+- SPIRE server or another identity control plane.
 
-### Ranh giới cần làm rõ
+### Boundaries to Clarify
 
-`cert-manager` tạo/renew một Kubernetes `Certificate` resource và Secret theo cấu hình khi được dùng, nhưng **không có nghĩa mọi mesh tự động lấy workload mTLS keys từ Secret đó**. Mỗi mesh có **integration point** riêng với CA/external issuer và data-plane certificate distribution.
+`cert-manager` creates and renews Kubernetes `Certificate` resources and Secrets when configured, but that **does not mean every mesh automatically pulls workload mTLS keys from those Secrets**. Each mesh defines specific **integration points** with external CAs/issuers and data-plane certificate distribution.
 
-### Các câu hỏi khi tích hợp
+### Integration Questions
 
-1. Ai thực sự ký **workload leaf** và ai giữ private keys?
-2. Issuer của cert-manager có được mesh dùng trực tiếp hay chỉ cấp cert cho gateway/issuer?
-3. Root/trust bundle được cập nhật tới proxies bằng controller nào?
-4. Ai kiểm tra CSR identity? External CA có biết Kubernetes ServiceAccount không?
-5. Có giới hạn certificate templates, SAN, EKU, lifetime, path constraints và signer permissions?
-6. CA keys có nằm trong Kubernetes Secret? Có encryption-at-rest, RBAC, backups phù hợp?
-7. Nếu automation issuer lỗi, proxy có retry và expiration alert không?
-8. Root rotation có cần thay `Issuer`, `ClusterIssuer`, CA Secret, workload chain hay cả ba?
-9. Có nút rollback an toàn không, nếu cert mới đã được cấp dưới root mới?
-10. Có control chống certificate issuance cho identity vượt namespace/trust domain không?
+1. Who actually signs **workload leaf** certificates and who holds the private keys?
+2. Is a cert-manager Issuer used directly by the mesh, or only for gateway/intermediate issuer certificates?
+3. Which controller pushes updated root/trust bundles to proxies?
+4. Who validates CSR identity? Is the external CA aware of Kubernetes ServiceAccounts?
+5. Are constraints enforced on certificate templates, SANs, EKUs, lifetimes, path constraints, and signer permissions?
+6. Are CA keys stored inside Kubernetes Secrets? Are encryption-at-rest, RBAC, and backups properly secured?
+7. If an issuer automation fails, do proxies retry and emit expiration alerts?
+8. Does root rotation require changing `Issuer`, `ClusterIssuer`, CA Secrets, workload chains, or all of them?
+9. Is there a safe rollback mechanism if new certificates have already been issued under the new root?
+10. Are controls in place to prevent issuing identities across unauthorized namespaces or trust domains?
 
-**Không đưa private key của root/issuer vào ConfigMap hoặc commit Git.** Khi muốn xem tình trạng, ưu tiên certificate metadata công khai hoặc issuer status; không in Secret data.
+**Never place root/issuer private keys into ConfigMaps or commit them to Git.** When checking status, inspect public certificate metadata or issuer status conditions; avoid printing Secret data.
 
-## 26. Cấu hình PKI/profile an toàn
+## 26. Secure PKI / Profile Configuration
 
-Chất lượng certificate rotation phụ thuộc không chỉ thời gian mà còn **profile và quyền cấp phát**.
+Certificate rotation quality depends not only on timing, but also on **certificate profiles and issuance permissions**.
 
-| Thuộc tính | Mục tiêu |
+| Attribute | Goal |
 |---|---|
-| Identity/SAN | Chứng thư chứa đúng workload principal và trust domain |
-| CA constraints | Leaf không có quyền CA; intermediate/root được giới hạn phù hợp |
-| Key Usage/EKU | Hỗ trợ đúng mTLS client/server roles theo verifier |
-| Validity | TTL ngắn vừa đủ với khả năng renewal và outage budget |
-| Key algorithm/size | Theo crypto policy, tương thích clients và CA |
-| Randomness/key storage | Sinh/giữ khóa an toàn, ít quyền |
-| CSR authorization | Không cho Pod yêu cầu identity của Pod khác |
-| Issuer scope | Mỗi issuer chỉ có quyền ký phạm vi cần thiết |
-| Trust distribution | Bundle được phân phối trước migration |
-| Audit | Issuance logs có identity/serial/time nhưng không lộ key |
+| Identity/SAN | Certificate contains exact approved workload principal and trust domain |
+| CA constraints | Leaf certs lack CA privileges; intermediate/root certs have appropriate constraints |
+| Key Usage/EKU | Supports required mTLS client/server roles expected by verifiers |
+| Validity | TTL short enough to limit exposure while matching renewal and outage budgets |
+| Key algorithm/size | Complies with crypto policy, compatible with clients and CAs |
+| Randomness/key storage | Generated and stored securely with least privilege |
+| CSR authorization | Prevents Pods from requesting identities belonging to other Pods |
+| Issuer scope | Each issuer can only sign within its permitted scope |
+| Trust distribution | Bundle distributed ahead of migration |
+| Audit | Issuance logs record identity, serial, and timestamp without exposing keys |
 
-### TTL rất ngắn có luôn tốt hơn không?
+### Is an Ultra-Short TTL Always Better?
 
-TTL ngắn giảm thời gian một cert/key bị đánh cắp còn giá trị, nhưng làm tăng:
+Shorter TTLs reduce the validity window of stolen certs/keys, but they increase:
 
-- Tần suất gọi CA và tải CPU/signing.
-- Số phiên update SDS/secret.
-- Khả năng outage nếu CA/control plane bị gián đoạn.
-- Áp lực time synchronization.
-- Nhu cầu alert và capacity planning.
+- CA request rate and signing/CPU load;
+- frequency of SDS/secret updates;
+- outage risk if the CA or control plane becomes unreachable;
+- sensitivity to clock synchronization drift;
+- alerting and capacity planning demands.
 
-Thiết kế **risk-based TTL**: xét blast radius, quyền identity, khả năng tự động renew, số workloads, thời gian gián đoạn CA cần chịu đựng và SLO. “TTL ngắn nhất có thể” không tự là lựa chọn tốt nhất nếu renewal không đáng tin.
+Design a **risk-based TTL**: weigh blast radius, identity privileges, renewal reliability, workload count, target CA outage tolerance, and SLOs. "Shortest possible TTL" is rarely optimal if renewal paths are fragile.
 
-## 27. Kịch bản root migration theo mốc thời gian
+## 27. Root Migration Scenario by Timeline
 
-Giả định một mesh có root `R1`, muốn chuyển sang `R2` mà không ngắt mTLS cho workloads hiện tại. Đây là **runbook khái niệm**; những bước kỹ thuật cụ thể phải theo mesh/CA version.
+Assume a mesh currently uses root `R1` and plans to migrate to `R2` without disrupting mTLS for active workloads. This is a **conceptual runbook**; exact technical commands depend on your mesh and CA version.
 
 ```mermaid
 sequenceDiagram
@@ -694,61 +694,61 @@ sequenceDiagram
     V-->>O: R2-only steady state verified
 ```
 
-### Điều kiện chuyển giai đoạn
+### Stage Gate Criteria
 
-| Giai đoạn | Điều kiện vào | Điều kiện sang bước tiếp |
+| Stage | Entry Criteria | Exit Criteria |
 |---|---|---|
-| **0. Baseline** | R1 healthy; inventory đầy đủ | Backup/config snapshot; owner & rollback approved |
-| **1. Distribute** | R2 prepared; signer vẫn R1 | Mọi verifier có trust R2, không có significant update failures |
-| **2. Signer switch** | Bundle overlap deployed | Leaf mới dưới R2 được cấp và validate thành công |
-| **3. Workload rollover** | CA/issuance healthy | Các nhóm client/server/gateway đã trình R2, policy identity đúng |
-| **4. Retire R1** | Không còn leaf/session cần R1 theo deadline | R1 removed, new handshakes PASS, no unexpected trust |
-| **5. Steady state** | R2-only evidence OK | Audited closure và continuous monitoring |
+| **0. Baseline** | R1 healthy; inventory complete | Backups/config snapshots; owner & rollback approved |
+| **1. Distribute** | R2 prepared; signer still R1 | All verifiers trust R2, no significant update failures |
+| **2. Signer switch** | Bundle overlap deployed | New leaves under R2 issued and validated cleanly |
+| **3. Workload rollover** | CA/issuance healthy | Client/server/gateway groups present R2, identity policies pass |
+| **4. Retire R1** | No leaves/sessions depend on R1 past deadline | R1 removed, new handshakes PASS, no unexpected trust |
+| **5. Steady state** | R2-only evidence OK | Audited closure and continuous monitoring |
 
-### Rollback theo trạng thái
+### Rollback by State
 
-- **Trước signer switch:** Có thể dừng triển khai, vẫn dùng R1 nhưng cần kiểm trust bundle mới đã được phân phối an toàn.
-- **Trong signer switch:** Rollback signer R1 khi bundle còn trust cả R1/R2 có thể khả thi nếu CA keys chưa bị compromise và policy cho phép; cần kiểm identity/TTL.
-- **Sau khi remove R1:** Đưa R1 trở lại bundle làm **mở rộng trust**, không phải rollback vô hại; với R1 bị compromise đây có thể không chấp nhận được.
-- **Sau key compromise:** Không rollback về khóa/issuer bị lộ chỉ để hồi phục traffic. Ưu tiên containment và danh tính đáng tin.
+- **Before signer switch:** Deployment can pause while staying on R1, though verify the trust bundle distribution state safely.
+- **During signer switch:** Rolling back the signer to R1 while bundles trust both R1/R2 may be feasible if CA keys are uncompromised and policy permits; verify identity/TTL implications.
+- **After removing R1:** Re-adding R1 expands **trust scope** rather than performing a harmless rollback; if R1 was compromised, this may be unacceptable.
+- **After key compromise:** Never roll back to a compromised key or issuer solely to restore traffic. Prioritize containment and trusted identities.
 
-**Không có rollback “miễn phí” trong PKI.** Mỗi lần thêm root cũ làm thay đổi tập identities/chains được chấp nhận.
+**There is no "free" rollback in PKI.** Re-introducing an old root alters the set of trusted identities and chains.
 
-## 28. Khác biệt giữa planned rotation và emergency rotation
+## 28. Planned Rotation vs. Emergency Rotation
 
-| Thuộc tính | Planned rotation | Compromise/emergency rotation |
+| Attribute | Planned Rotation | Compromise / Emergency Rotation |
 |---|---|---|
-| Mục tiêu | Tránh expiry, thay PKI/key theo định kỳ | Loại khả năng giả mạo hoặc truy cập trái phép |
-| Overlap R1+R2 | Thường hữu ích để tránh outage | Có thể phải **rút ngắn hoặc loại bỏ** trust R1 bị lộ |
-| Session draining | Theo migration và capacity | Có thể cần terminate nhanh |
-| Issuer cũ | Có thể tạm giữ để cấp/verify theo phase | Ngừng ký ngay nếu issuer key bị compromise |
-| Backward compatibility | Quan trọng trong giai đoạn chuyển đổi | Có thể ưu tiên security over availability |
+| Objective | Prevent expiry, rotate PKI/keys periodically | Eliminate impersonation or unauthorized access capability |
+| R1+R2 Overlap | Generally helpful to prevent outages | May need to **shorten or drop** compromised R1 trust immediately |
+| Session draining | Follows migration schedule and capacity | May require rapid termination |
+| Old issuer | Kept temporarily to issue/verify by phase | Stop signing immediately if issuer key is compromised |
+| Backward compatibility | Important during transition | May prioritize security over availability |
 | Monitoring | Expiry, handshake rates, rollout coverage | Misissuance, unauthorized identity, data access, abuse |
-| Rollback | Có giới hạn nhưng thường có phương án | Không đưa key/root bị lộ trở lại |
-| Governance | Change request, canary, planned window | Incident command, evidence preservation, containment |
+| Rollback | Constrained, usually has a fallback path | Never reintroduce compromised keys/roots |
+| Governance | Change request, canary, maintenance window | Incident command, evidence preservation, containment |
 
-**Nếu root CA đã bị lộ**, có thể phải loại root cũ trước khi tất cả services đã chuyển, dẫn tới gián đoạn chấp nhận được theo risk decision. Mô hình overlap chuẩn cho rotation định kỳ **không áp một cách máy móc** trong tình huống root compromise.
+**If a root CA is compromised**, you may have to drop the old root before all services finish migrating, accepting controlled disruption as a risk decision. The standard periodic overlap pattern **cannot be applied mechanically** during a root compromise.
 
-### Mô hình đe dọa STRIDE khi luân chuyển chứng thư
+### STRIDE Threat Model for Certificate Rotation
 
-| Nhóm STRIDE | Kịch bản trong service mesh | Kiểm soát chính |
+| STRIDE Category | Service Mesh Scenario | Primary Controls |
 |---|---|---|
-| **Spoofing** | CA/agent cấp nhầm SPIFFE ID hoặc khóa leaf bị lộ, cho phép giả danh workload | Attestation, CSR authorization, identity policy, key rotation và thu hồi quyền |
-| **Tampering** | Trust bundle, CA chain hoặc SDS/secret được thay đổi ngoài quy trình | RBAC, authenticated distribution, integrity checks, GitOps audit |
-| **Repudiation** | Không xác định ai chuyển signer, thêm root mới hoặc sửa policy mTLS | Issuance log, CA fingerprint, change ID, principal và timestamp |
-| **Information Disclosure** | Private key xuất hiện trong logs, dumps hoặc Secret bị cấp quyền đọc rộng | Secret isolation, encryption-at-rest, access audit, redact telemetry |
-| **Denial of Service** | Leaf hết hạn hàng loạt, trust split hoặc CA bị quá tải trong renewal storm | Early renewal, jitter, CA HA, trust-first rollout, synthetic probes |
-| **Elevation of Privilege** | Workload không có quyền được cấp cert mang identity privileged hoặc trust-domain rộng | Least-privilege signers, workload attestation, authorization per principal/action |
+| **Spoofing** | CA/agent issues wrong SPIFFE ID or leaf key leaks, enabling workload impersonation | Attestation, CSR authorization, identity policy, key rotation, and revocation |
+| **Tampering** | Trust bundle, CA chain, or SDS/secrets modified outside approved workflow | RBAC, authenticated distribution, integrity checks, GitOps audit |
+| **Repudiation** | Unable to identify who switched signers, added a root, or altered mTLS policy | Issuance logs, CA fingerprints, change ID, principal, and timestamp |
+| **Information Disclosure** | Private keys appear in logs, dumps, or Secrets with overly broad read RBAC | Secret isolation, encryption-at-rest, access audits, telemetry redaction |
+| **Denial of Service** | Mass leaf expiration, trust split, or CA overload during a renewal storm | Early renewal, jitter, CA HA, trust-first rollout, synthetic probes |
+| **Elevation of Privilege** | Unprivileged workload obtains a cert bearing a privileged identity or broad trust domain | Least-privilege signers, workload attestation, per-principal/action authorization |
 
-**Threat statement mẫu:** Một node agent có quyền đọc service-account token của workload khác, trong khi issuer thiếu kiểm tra quyền ràng buộc CSR với namespace và service account thật. Agent có thể cố yêu cầu chứng thư mang identity không thuộc quyền; rotation bình thường sẽ không sửa được lỗi cấp phát đó. Phải bảo vệ attestation, issuer authorization và quyền đọc token, đồng thời kiểm principal ở dịch vụ đích.
+**Sample threat statement:** A node agent can read another workload's service-account token while the issuer lacks validation binding CSRs to genuine namespaces and service accounts. The agent may attempt to request a certificate bearing an unauthorized identity; normal rotation will not fix this issuance flaw. You must secure attestation, issuer authorization, and token access while verifying principals at destination services.
 
-## 29. Quan sát tình trạng chứng thư: ba nguồn bằng chứng
+## 29. Observing Certificate Health: Three Sources of Evidence
 
-Để khẳng định rotation hoàn thành, cần ít nhất ba lớp:
+To confirm rotation succeeded, gather evidence across at least three layers:
 
-1. **Issuer/CA:** đã cấp cert mới có identity/issuer/expiry đúng?
-2. **Proxy/data plane:** cert và trust bundle mới đã được **nhận và áp dụng**?
-3. **Network/application:** các **mTLS handshakes mới** với identity/authorization đúng có thành công qua routes thật?
+1. **Issuer/CA:** did it issue a new certificate with the expected identity, issuer, and expiry?
+2. **Proxy/data plane:** were the new certificate and trust bundle **received and activated**?
+3. **Network/application:** do **new mTLS handshakes** with valid identities and authorization succeed over live routes?
 
 ```mermaid
 flowchart TD
@@ -769,253 +769,253 @@ flowchart TD
     COR --> SOC
 ```
 
-### Metrics gợi ý
+### Suggested Metrics
 
-| Metric/điều cần đo | Ý nghĩa | Lưu ý |
+| Metric / Signal | Meaning | Notes |
 |---|---|---|
-| **Certificate expiry seconds** | Thời gian đến NotAfter của leaf đang active | Tách current leaf vs file đã lưu |
-| **Trust bundle generation/version** | Proxy đã nhận R2 hay chưa | Không log private key |
-| **Issuer/CA errors** | CSR bị từ chối, signing failure, hết capacity | Nhóm theo identity/cluster |
-| **Certificate update success** | SDS/agent reload thành công | Update attempted ≠ applied |
-| **TLS handshake failures** | Chain mismatch, expired, not yet valid, unknown CA | Xem lỗi cả client/server |
-| **mTLS connection share** | Tỷ lệ kết nối dùng mutual TLS theo telemetry | Định nghĩa khác nhau theo mesh |
-| **Plaintext fallback count** | Phát hiện bất kỳ đường không mã hóa ngoài policy | Có thể là sự cố bảo mật nghiêm trọng |
-| **Peer principal mismatch** | Cert hợp lệ nhưng SAN/identity không đúng | Không bỏ qua vì 403 có thể bình thường ở policy mới |
-| **Time synchronization drift** | Nguy cơ NotBefore/NotAfter sai | Theo node/CA |
-| **Active long-lived connections** | Những connection cũ có thể tồn tại qua cert rollover | Đo drain và new-handshake validation |
+| **Certificate expiry seconds** | Time remaining until `NotAfter` of the active leaf | Separate active leaf vs. file on disk |
+| **Trust bundle generation/version** | Whether the proxy has received R2 | Never log private keys |
+| **Issuer/CA errors** | Rejected CSRs, signing failures, capacity exhaustion | Group by identity/cluster |
+| **Certificate update success** | SDS/agent reload succeeded | Update attempted ≠ applied |
+| **TLS handshake failures** | Chain mismatch, expired, not yet valid, unknown CA | Check both client and server sides |
+| **mTLS connection share** | Fraction of connections using mutual TLS per telemetry | Exact definition varies by mesh |
+| **Plaintext fallback count** | Detects unencrypted paths violating policy | Can indicate a critical security incident |
+| **Peer principal mismatch** | Valid cert, wrong SAN/identity | Do not ignore; 403 may reflect new policy enforcement |
+| **Time synchronization drift** | Risk of `NotBefore`/`NotAfter` errors | Per node / CA |
+| **Active long-lived connections** | Old connections that may outlive cert rollover | Track draining and fresh-handshake checks |
 
-Không sử dụng một metric do mesh/vendor cung cấp mà không đọc định nghĩa. Một số metrics đếm connections, một số đếm HTTP requests hoặc config updates; **cùng tên “mTLS success” chưa chắc cùng đơn vị**.
+Never rely on a mesh/vendor metric without reading its definition. Some metrics count TCP connections, others count HTTP requests or config pushes; **identical names like "mTLS success" do not always share the same unit**.
 
-## 30. Cảnh báo theo thời hạn và renewal budget
+## 30. Deadline-Based Alerting and Renewal Budgets
 
-Một chiến lược alert tốt phân biệt **sự cố sắp tới** với **đã xảy ra**:
+A solid alerting strategy separates **approaching failures** from **active incidents**:
 
-- **Info:** Leaf sắp vào renewal window; renewal được khởi tạo.
-- **Warning:** Nhiều proxy không renew sau một khoảng retry; cert sắp vượt safety buffer.
-- **Critical:** Thời gian còn lại nhỏ hơn tổng thời gian phản ứng + renew + rollout dự kiến; hoặc trust bundle không đồng bộ khi signer migration đang chuẩn bị.
-- **Incident:** Cert đã hết hạn, mTLS handshakes mới lỗi, service SLO ảnh hưởng hoặc xuất hiện plaintext bypass.
+- **Info:** Leaf enters its renewal window; renewal begins.
+- **Warning:** Multiple proxies fail to renew after retry intervals; remaining lifetime approaches the safety buffer.
+- **Critical:** Remaining time falls below estimated response + renewal + rollout duration; or trust bundles are out of sync ahead of a scheduled signer migration.
+- **Incident:** Certificates have expired, new mTLS handshakes fail, service SLOs degrade, or plaintext bypass occurs.
 
-### Ví dụ định ngưỡng
+### Threshold Example
 
-Giả định:
-- Các workloads dùng leaf có TTL khoảng `24h`.
-- Renewal bắt đầu 8 giờ trước expiry.
-- Alert warning nếu còn dưới 4 giờ mà cert active chưa đổi.
-- Critical nếu còn dưới 2 giờ và issuance/activation vẫn lỗi.
-- Root/issuer cần **ngưỡng thời gian dài hơn nhiều**, theo kế hoạch đổi trust toàn mesh, không dùng alert 2 giờ như leaf.
+Assume:
+- Workloads use leaf certificates with roughly a `24h` TTL.
+- Renewal begins 8 hours prior to expiry.
+- Warning fires if fewer than 4 hours remain and the active cert has not changed.
+- Critical fires if fewer than 2 hours remain and issuance/activation still fails.
+- Root/issuer certificates require **far longer lead-time alerts** aligned with mesh-wide trust rollout plans, not 2-hour leaf thresholds.
 
-Đây chỉ là **ví dụ**, phải chỉnh theo TTL thực, CA incident recovery time, số cluster và rollout. Đối với leaf TTL rất ngắn, các con số trên có thể không phù hợp.
+These are **examples only** and must be tuned to actual TTLs, CA incident recovery times, cluster count, and rollout speed. For ultra-short leaf TTLs, these numbers would not apply.
 
-### Một quy tắc hữu ích
+### A Practical Rule
 
-Nếu `remaining_validity < measured_recovery_time + required_safety_margin`, phát cảnh báo **trước khi** dựa vào SLO failure. Với root migration, cần đo **trust-bundle coverage** và **old-chain dependencies**, không chỉ số ngày còn hạn.
+If `remaining_validity < measured_recovery_time + required_safety_margin`, alert **before** waiting for SLO failure. For root migrations, monitor **trust-bundle coverage** and **old-chain dependencies**, not merely days until expiry.
 
-## 31. Synthetic mTLS probes và điều kiện PASS
+## 31. Synthetic mTLS Probes and PASS Criteria
 
-Monitoring `/healthz` qua connection pool có thể báo OK dù cert trình cho **fresh handshake** đã lỗi. Vì vậy cần probes có kiểm soát:
+Monitoring `/healthz` over a connection pool can report OK even when certificates presented to **fresh handshakes** are broken. Controlled probes are essential:
 
-- Tạo **fresh TLS connections** từ workload test có đúng identity.
-- Kiểm xác nhận đúng peer SAN/trust domain/certificate generation.
-- Kiểm **cả hai chiều mTLS** và service authorization.
-- Test mixed generation: client R1 ↔ server R2 trong giai đoạn overlap.
-- Test new connections khi R1 đã bị remove.
-- Test invalid identity/unknown root/expired cert bị **deny**, không fallback.
-- Test multi-cluster/VPN/egress gateway nếu đây là traffic quan trọng.
-- Tạo test **không ảnh hưởng production security endpoints** và giới hạn request rate.
+- Establish **fresh TLS connections** from test workloads carrying valid identities.
+- Verify expected peer SAN, trust domain, and certificate generation.
+- Verify **bidirectional mTLS** and service authorization.
+- Test mixed generations during overlap: client R1 ↔ server R2.
+- Test new connections after R1 removal.
+- Test that invalid identities, unknown roots, and expired certificates are **denied** without fallback.
+- Test multi-cluster, VPN, and egress gateway paths if business-critical.
+- Ensure probes **do not impact production security endpoints** and remain rate-limited.
 
-### Ba điều kiện “thành công”
+### Three Tiers of "Success"
 
-| Cấp | Bằng chứng |
+| Level | Evidence |
 |---|---|
-| **Configuration applied** | SDS/secret/trust bundle status trên proxy có generation đúng |
-| **Cryptographic validity** | Fresh handshake xác minh peer cert/chain, identity và mTLS policy |
-| **Business availability** | Service response hợp lệ, authorization đúng và latency/error SLO đạt |
+| **Configuration applied** | SDS/secret/trust bundle state on proxies reflects target generation |
+| **Cryptographic validity** | Fresh handshake verifies peer cert/chain, identity, and mTLS policy |
+| **Business availability** | Service responds validly, authorization holds, and latency/error SLOs pass |
 
-Chỉ khi cả ba cấp phù hợp mới có thể xác nhận rollout thành công; một service response 200 qua cache/connection cũ là **không đủ**.
+Only when all three tiers align can a rollout be declared successful; an HTTP 200 over a cache or stale pooled connection is **not enough**.
 
-## 32. Runbook planned leaf rotation
+## 32. Planned Leaf Rotation Runbook
 
-### Trước thay đổi
+### Pre-Change
 
-- Xác nhận CA/control plane/agent/secret distribution healthy.
-- Xác nhận workload inventory, identities, TTL và root chain.
-- Kiểm time sync, network reachability từ proxies tới CA/identity control plane.
-- Kiểm channel SDS/xDS và mTLS policy hiện tại có đúng strict expectations.
-- Chuẩn bị test fresh handshake và rollback/incident owner.
+- Confirm CA, control plane, agents, and secret distribution are healthy.
+- Confirm workload inventory, identities, TTLs, and root chain.
+- Verify time sync and network reachability from proxies to the CA/identity control plane.
+- Confirm SDS/xDS channels and mTLS policies match strict expectations.
+- Prepare fresh-handshake tests and identify rollback/incident owners.
 
-### Khi tự động renew
+### During Automated Renewal
 
-1. Theo dõi request issuance, identity/CSR verification và signed cert chain.
-2. Kiểm cert mới có valid NotBefore/NotAfter, đúng URI SAN/EKU/issuer.
-3. Xác minh proxy đã **activate** cert mới và nếu chính sách yêu cầu, đã đổi private key.
-4. Chạy fresh mTLS handshake với representative peers.
-5. Theo dõi handshake errors, authz denials, latency, error budget.
-6. Không restart toàn cluster chỉ để “chắc chắn reload”; xác minh dynamic reload trước.
+1. Monitor issuance requests, identity/CSR checks, and signed cert chains.
+2. Verify new certificates carry valid `NotBefore`/`NotAfter` and correct URI SAN/EKU/issuer.
+3. Confirm proxies **activated** the new certs and rotated private keys if policy requires.
+4. Run fresh mTLS handshakes against representative peers.
+5. Watch handshake errors, authz denials, latency, and error budgets.
+6. Do not restart the entire cluster just to "force a reload"; verify dynamic reload first.
 
-### Sau thay đổi
+### Post-Change
 
-- Số lượng proxy active với cert thế hệ mới đạt mục tiêu.
-- Không còn cert quá hạn hoặc nhóm workload không được renew.
-- Trust bundle vẫn đúng CA đã được phê duyệt.
-- DNS, NetworkPolicy, cloud route, mesh routing và ingress/egress gateways vẫn hoạt động.
-- Ghi policy version, time, owner, metrics snapshot và exceptions.
+- Percentage of proxies actively presenting the new cert generation meets target.
+- Zero expired certificates or neglected workload groups remain.
+- Trust bundles still contain only approved CAs.
+- DNS, NetworkPolicy, cloud routes, mesh routing, and ingress/egress gateways function normally.
+- Record policy version, timestamp, owner, metrics snapshot, and any exceptions.
 
-**Đối với tự động renewal theo giờ/ngày**, runbook nên được triển khai dưới dạng metrics/tests/alerts tự động; không yêu cầu vận hành thủ công từng Pod.
+**For hourly/daily automated renewals**, runbooks should operate as automated telemetry, synthetic tests, and alerts rather than manual per-Pod procedures.
 
-## 33. Runbook root/issuer rotation
+## 33. Root/Issuer Rotation Runbook
 
-### Phase A — Inventory và chuẩn bị
+### Phase A — Inventory and Preparation
 
-1. Xác định old/new CA fingerprint, subject/key IDs, issuer path, trust domains.
-2. Inventory **tất cả consumers**: sidecars, ambient agents, gateways, cross-cluster peers, external integrations, webhook cert nếu liên quan.
-3. Xác định chiến lược signer migration, trust bundle overlap, fallback và sunset deadline.
-4. Kiểm owner phê duyệt, CA key handling, HSM/KMS, audit và backup phù hợp.
-5. Thử root rollover trên staging với **cùng dạng cluster topology**.
+1. Record old/new CA fingerprints, subject/key IDs, issuer paths, and trust domains.
+2. Inventory **all consumers**: sidecars, ambient agents, gateways, cross-cluster peers, external integrations, and webhook certs if applicable.
+3. Define signer migration strategy, trust bundle overlap, fallback bounds, and sunset deadlines.
+4. Verify owner approvals, CA key handling, HSM/KMS controls, audit logging, and backups.
+5. Rehearse root rollover in staging with a **matching cluster topology**.
 
-### Phase B — Trust first
+### Phase B — Trust First
 
-1. Phát hành R2 root/public certificate và trust distribution bundle R1+R2.
-2. Cập nhật proxies/agents/gateways không có quyền trực tiếp đọc root signer.
-3. Đợi telemetry chứng minh **effective trust context** có R2.
-4. Chạy negative tests cho unauthorized roots/identities; đảm bảo thêm R2 không mở quyền ngoài ý muốn.
-5. Dừng rollout nếu có cluster/agent chưa update thành công.
+1. Publish the R2 root/public certificate and distribute the R1+R2 trust bundle.
+2. Update proxies/agents/gateways without granting direct read access to the root signer.
+3. Wait for telemetry confirming **effective trust contexts** contain R2.
+4. Run negative tests for unauthorized roots/identities to ensure adding R2 opens no unintended access.
+5. Halt rollout if any cluster/agent fails to update.
 
-### Phase C — Signing shift
+### Phase C — Signing Shift
 
-1. Chuyển issuer cấp cert mới theo chain R2 khi trust coverage đạt yêu cầu.
-2. Renew leaf có kiểm soát; không dồn mọi workloads/CA requests cùng mốc.
-3. Test fresh mTLS giữa old/new leaf generations, ở cả client/server roles.
-4. Quan sát ServiceAccount identity, authorization policies, source/destination routing.
-5. Nếu signer mới có lỗi, đánh giá rollback trong trust overlap **theo risk model**.
+1. Switch the issuer to sign new certificates chaining to R2 once trust coverage meets threshold.
+2. Renew leaf certificates in controlled waves; avoid hitting the CA from all workloads at once.
+3. Test fresh mTLS across old and new leaf generations in both client and server roles.
+4. Monitor ServiceAccount identities, authorization policies, and source/destination routing.
+5. If the new signer malfunctions, evaluate rollback inside the trust overlap window **against the risk model**.
 
 ### Phase D — Sunset
 
-1. Đảm bảo leaf dưới R1 không còn trong nhóm active cần được chấp nhận.
-2. Drain hoặc terminate các connections cũ theo migration deadline/security requirement.
-3. Loại R1 khỏi trust bundles tại mọi consumers và ngừng khả năng cấp cert mới từ issuer cũ.
-4. Xác minh fresh handshake với R2-only ở tất cả representative paths.
-5. Audit và tiêu hủy/quản lý CA key cũ theo quy định tổ chức; không vô tình giữ key trong backup truy cập rộng.
-6. Cập nhật hồ sơ PKI và lịch certificate rotation tiếp theo.
+1. Ensure leaves under R1 are no longer needed within the active acceptance set.
+2. Drain or terminate old connections per migration deadlines and security requirements.
+3. Remove R1 from trust bundles across all consumers and disable signing on the old issuer.
+4. Verify fresh R2-only handshakes across all representative paths.
+5. Audit and retire/destroy old CA keys per organizational policy; avoid leaving keys in broadly accessible backups.
+6. Update PKI records and schedule the next certificate rotation.
 
-**Chú ý:** Thứ tự cụ thể có thể khác nếu dùng cross-signed chains, federation hoặc provider-managed CA. Luôn kiểm thành phần nào **thực sự kiểm chứng trust path** và những điều kiện preflight trước signer switch.
+**Note:** Exact sequencing can vary when using cross-signed chains, federation, or provider-managed CAs. Always verify which components **actually enforce trust paths** and confirm preflight checks prior to switching signers.
 
-## 34. Sự cố 1 — Leaf hết hạn vì CA/control plane unavailable
+## 34. Incident 1 — Leaf Expiration Due to CA/Control Plane Unavailability
 
-**Bối cảnh giả lập:** Mesh workload cert có lifetime ngắn. Do network policy mới chặn kết nối CA/SDS hoặc control plane outage, một số proxies không nhận leaf mới. Các mTLS connections cũ vẫn tiếp tục hoạt động, nhưng các kết nối mới bắt đầu thất bại.
+**Simulated context:** Mesh workload certs have short lifetimes. Due to a new network policy blocking CA/SDS connectivity or a control plane outage, several proxies fail to fetch new leaves. Existing mTLS connections continue operating, while new connections begin failing.
 
-### Tín hiệu
+### Signals
 
-- Nhiều proxies có `NotAfter` quá gần hoặc đã qua.
-- CA issuance errors, retries hoặc SDS update failures tăng.
-- Error rate tăng khi deployment/connection pool churn.
-- Fresh-handshake probes lỗi, trong khi một số long-lived gRPC streams vẫn sống.
-- Errors phân bố theo node/namespace/network zone.
+- Multiple proxies show `NotAfter` dangerously close or already passed.
+- CA issuance errors, retries, or SDS update failures climb.
+- Error rates spike during deployments or connection-pool churn.
+- Fresh-handshake probes fail even while some long-lived gRPC streams remain up.
+- Errors cluster along specific nodes, namespaces, or network zones.
 
-### Xử lý
+### Response
 
-1. Xác định đây là **leaf expiry** hay root/issuer trust mismatch.
-2. Xác minh thời gian node/CA và signed certificate validity.
-3. Kiểm network path từ affected proxies/agents tới CA/control plane, firewall/CNI policy và DNS.
-4. Khôi phục issuance/reload đúng quyền; **không bật plaintext fallback**.
-5. Kiểm proxy nhận cert mới và fresh handshakes có peer identity hợp lệ.
-6. Quan sát business SLO; tránh restart cluster hàng loạt khi CA còn quá tải.
-7. Review renewal buffer, alert và capacity để phòng lặp lại.
+1. Confirm whether the failure is **leaf expiry** or a root/issuer trust mismatch.
+2. Verify node/CA system clocks and signed certificate validity periods.
+3. Inspect network paths from affected proxies/agents to the CA/control plane, firewall/CNI policies, and DNS.
+4. Restore properly authorized issuance/reloading; **do not enable plaintext fallback**.
+5. Confirm proxies load new certs and fresh handshakes pass with valid peer identities.
+6. Monitor business SLOs; avoid mass Pod restarts while the CA is still overloaded.
+7. Review renewal buffers, alerting thresholds, and capacity to prevent recurrence.
 
-**Không kết luận CA đang bị compromise chỉ vì certificate expiry**; đó có thể là vấn đề reachability hoặc automation.
+**Never conclude the CA is compromised solely from certificate expiration**; it may simply be a reachability or automation failure.
 
-## 35. Sự cố 2 — Root rotation gây trust split
+## 35. Incident 2 — Root Rotation Causing a Trust Split
 
-**Bối cảnh giả lập:** Một phần cluster A có bundle R1+R2; cluster B vẫn R1. Signer đã chuyển sang R2 và một số workloads trình leaf mới. Traffic A↔B thất bại không đối xứng.
+**Simulated context:** Part of Cluster A has the R1+R2 bundle; Cluster B still holds only R1. The signer switched to R2, and some workloads present new leaves. A↔B traffic fails asymmetrically.
 
-### Chẩn đoán
+### Diagnosis
 
-- So signer chain của peer, active roots/trust bundle ở từng proxy/gateway.
-- Tạo fresh handshakes cả A→B và B→A, không chỉ HTTP trên connection cũ.
-- Phân biệt unknown authority từ server/client với SAN principal denied.
-- Kiểm cluster offlining, SDS cache và cross-cluster trust domain federation.
-- Kiểm SNI/ALPN/TLS context nếu có gateway nhiều listener.
+- Compare peer signer chains and active roots/trust bundles across each proxy and gateway.
+- Run fresh handshakes for both A→B and B→A rather than testing HTTP over pooled connections.
+- Distinguish unknown authority errors (client vs. server side) from SAN principal denials.
+- Check offline clusters, SDS caches, and cross-cluster trust-domain federation sync.
+- Inspect SNI, ALPN, and TLS contexts if gateways serve multiple listeners.
 
-### Khôi phục có kiểm soát
+### Controlled Recovery
 
-- Dừng signer migration và thay đổi leaf bổ sung nếu an toàn.
-- Phân phối R2 tới peers còn thiếu, xác nhận applied state.
-- Nếu R1 chưa bị compromise và policy đã phê duyệt rollback, cân nhắc tạm phát leaf dưới R1 trong thời gian cần; không tự kết luận.
-- Chạy probes và theo dõi mTLS failures.
-- Chỉ sau khi toàn bộ dependencies chuyển mới remove R1.
+- Pause signer migration and halt additional leaf changes if safe.
+- Push R2 to missing peers and confirm applied state.
+- If R1 is uncompromised and policy approves rollback, evaluate temporarily issuing leaves under R1 as needed; do not improvise without authorization.
+- Run probes and watch mTLS failure rates.
+- Only remove R1 once all dependencies have migrated.
 
-**Bài học:** “Đã publish R2 vào một ConfigMap” không chứng minh mọi proxies và clusters đã tin R2.
+**Lesson:** "Published R2 to a ConfigMap" does not prove every proxy and cluster trusts R2.
 
-## 36. Sự cố 3 — Identity bị cấp sai hoặc private key bị lộ
+## 36. Incident 3 — Misissued Identity or Compromised Private Key
 
-**Bối cảnh giả lập:** Một issuing policy bị sai, khiến một workload nhận cert mang identity của service khác, hoặc private key của workload bị sao chép ra ngoài nơi được cấp.
+**Simulated context:** A faulty issuance policy allows a workload to receive a certificate bearing another service's identity, or a workload private key is copied outside its authorized boundary.
 
-### Phân biệt hai loại
+### Distinguishing the Two Cases
 
-- **Misissuance:** CA cấp cert có SAN/workload principal không đúng quyền. Có thể do attestation/CSR authorization sai.
-- **Key compromise:** Cert có thể đúng profile, nhưng người khác giữ private key nên có thể giả mạo trong thời gian cert còn valid.
+- **Misissuance:** The CA issued a certificate with an unauthorized SAN/workload principal, typically due to broken attestation or CSR authorization.
+- **Key compromise:** The certificate matches its profile, but an unauthorized party holds the private key and can impersonate the workload until expiry.
 
-### Incident actions
+### Incident Actions
 
-1. Cô lập nguồn cấp sai, đóng kênh cấp chứng thư cho principal/issuer liên quan.
-2. Giữ logs CA signing, CSR identity, ServiceAccount/RBAC, proxy session và chính sách.
-3. Đánh giá quyền của identity, dịch vụ đã truy cập và dữ liệu có khả năng bị ảnh hưởng.
-4. Deny affected principal/service paths và thu hẹp network reachability nếu cần.
-5. Rotate leaf + **private key**, thu hồi/cắt quyền issuer nếu signing key cũng bị lộ.
-6. Terminate/drain existing sessions theo security decision; không giả định expiry tự hủy connection.
-7. Sửa attestation, namespaces/service account permissions và signing policies.
-8. Chạy negative identity tests và khôi phục services theo phê duyệt.
+1. Isolate the misbehaving issuance path and halt certificate issuance for the affected principal/issuer.
+2. Preserve CA signing logs, CSR identities, ServiceAccount/RBAC records, proxy session logs, and policies.
+3. Assess the identity's permissions, accessed services, and potentially exposed data.
+4. Deny affected principals/service paths and narrow network reachability if required.
+5. Rotate leaf certificates **and private keys**, revoking/disabling the issuer if signing keys were also exposed.
+6. Terminate/drain existing sessions per security decision; do not assume expiry severs live connections.
+7. Fix attestation, namespace/service account permissions, and signing policies.
+8. Run negative identity tests and restore services under approval.
 
-**Không đưa root/issuer key bị compromise trở lại trust chain để phục hồi availability.** Phải đánh đổi có kiểm soát và ưu tiên trust mới.
+**Never re-add a compromised root/issuer key to the trust chain merely to restore availability.** Accept controlled downtime and prioritize new trusted material.
 
-## 37. Lệnh quan sát an toàn cho X.509 và Kubernetes
+## 37. Safe Inspection Commands for X.509 and Kubernetes
 
-Các ví dụ sau chỉ đọc **certificate công khai** hoặc Pod metadata trong môi trường được phép. Không dùng để dump private keys, SDS secret payloads hoặc Kubernetes Secrets. Không thực thi trên hệ thống ngoài quyền.
+The following examples inspect only **public certificates** or Pod metadata within authorized environments. Never use them to dump private keys, SDS secret payloads, or Kubernetes Secrets. Never execute against unauthorized systems.
 
-### Xem metadata của file cert được cung cấp hợp lệ
+### Inspecting Metadata of Authorized Certificate Files
 
 ```bash
-# Chỉ xem cert công khai đã được phép xem; không truyền khóa bí mật.
+# Inspect only authorized public certs; never pass private keys.
 openssl x509 -in workload.crt -noout -subject -issuer -dates -serial
 openssl x509 -in workload.crt -noout -ext subjectAltName
 openssl x509 -in issuer.crt -noout -text
 
-# Xem fingerprint để đối chiếu root generations (public cert).
+# Check fingerprints to compare root generations (public cert).
 openssl x509 -in root-r1.crt -noout -fingerprint -sha256
 openssl x509 -in root-r2.crt -noout -fingerprint -sha256
 ```
 
-**Không nhầm certificate fingerprint với secret/token.** Fingerprint giúp xác định cert generation, nhưng không thay chain validation. Nếu file `issuer.crt` có nội dung nhạy cảm ngoài public certificate, xử lý theo policy.
+**Do not confuse certificate fingerprints with secrets or tokens.** Fingerprints help identify certificate generations, but they do not replace chain validation. If `issuer.crt` contains sensitive material beyond public certificates, handle it under policy.
 
-### Kubernetes object inspection — không đụng Secrets
+### Kubernetes Object Inspection — Without Touching Secrets
 
 ```bash
-# Xem mesh workloads, namespace/service-account và trạng thái Pods.
+# Inspect mesh workloads, namespace/service-account bindings, and Pod status.
 kubectl get pods -n payments -o wide
 kubectl get serviceaccounts -n payments
 kubectl get networkpolicy -n payments
 
-# Xem thông số identity liên quan PodSpec, không lấy tokens.
+# Inspect identity fields on PodSpec without retrieving tokens.
 kubectl get pod payments-api-demo -n payments \
   -o jsonpath='{.spec.serviceAccountName}{"\n"}{.spec.nodeName}{"\n"}'
 
-# Kiểm namespace có admission constraints theo policy nào.
+# Check namespace admission constraint labels per policy.
 kubectl get namespace payments --show-labels
 ```
 
-**Chỉ dùng tên Pod/namespace thực tồn tại trong lab.** Không in toàn bộ YAML chứa env vars hoặc token projection paths nhạy cảm vào ticket public.
+**Only reference Pods and namespaces that actually exist in your lab.** Never paste full YAML manifests containing sensitive environment variables or projected token paths into public tickets.
 
-### Về các công cụ mesh chuyên dụng
+### On Mesh-Specific Diagnostic Tools
 
-Các sản phẩm có lệnh xem cert/SDS/proxy status khác nhau; một số lệnh admin có thể phơi **private key, CA bundles hoặc token**. Chỉ dùng lệnh/flags hiển thị metadata như expiry/issuer/SAN mà không xuất raw key, và theo RBAC. **Không chạy dump cấu hình secrets đầy đủ rồi dán vào chat/ticket**.
+Mesh tools provide commands to inspect certs, SDS, and proxy status; some admin flags can expose **private keys, CA bundles, or tokens**. Use only commands/flags showing metadata such as expiry, issuer, and SAN without dumping raw keys, strictly within RBAC limits. **Never dump full secret configs and paste them into chat or tickets**.
 
-## 38. Policy mẫu cho rotation vận hành (trung lập sản phẩm)
+## 38. Sample Policy for Operational Rotation (Vendor-Neutral)
 
-Ví dụ này trình bày **mục tiêu kiểm soát**, không phải manifest nạp trực tiếp vào Istio, Linkerd, Consul, cert-manager, Cilium, Envoy hay Kubernetes.
+This example expresses **control objectives**, not a manifest meant for direct ingestion into Istio, Linkerd, Consul, cert-manager, Cilium, Envoy, or Kubernetes.
 
 ```yaml
 policyId: MESH-MTLS-ROTATION-010
 service: SECURITY_NETWORK_SECURITY
-moduleTopic: "Certificate rotation trong service mesh"
+moduleTopic: "Certificate rotation in a service mesh"
 scope:
   namespaces: ["payments", "frontend"]
   trustDomains: ["cluster.local"]
@@ -1057,11 +1057,11 @@ failureHandling:
   preserveEvidenceAndNotifyOwners: true
 ```
 
-**Thời gian 24h/8h chỉ là ví dụ học tập.** Không dùng làm default vendor; cấu hình thật phải tương thích với CA scale, control-plane availability và incident recovery time.
+**Values like 24h/8h are educational examples only.** Do not treat them as vendor defaults; real values must align with CA scale, control-plane availability, and incident recovery times.
 
-## 39. Ví dụ Istio: chính sách STRICT mTLS là control riêng
+## 39. Istio Example: STRICT mTLS Policy Is a Separate Control
 
-Trong các triển khai Istio hỗ trợ APIs tương ứng, `PeerAuthentication` có thể dùng để yêu cầu inbound mTLS trong phạm vi namespace.
+In Istio deployments supporting these APIs, `PeerAuthentication` can enforce inbound mTLS at the namespace level.
 
 ```yaml
 apiVersion: security.istio.io/v1
@@ -1074,61 +1074,61 @@ spec:
     mode: STRICT
 ```
 
-**Đây là ví dụ khái niệm cấu hình security**, không thực hiện root/leaf rotation và không bảo đảm mọi path của mesh/ambient/gateway đã được kiểm. Cần xác nhận mesh revision/version, chính sách traffic thực, workload injection/ambient membership và proxy reachability.
+**This is a conceptual security configuration example**; it does not execute root/leaf rotation and does not guarantee every mesh/ambient/gateway path has been validated. Verify mesh revision/version, active traffic policies, sidecar injection/ambient enrollment, and proxy reachability.
 
-### Những sai lầm thường gặp
+### Common Mistakes
 
-- Cho rằng STRICT tự phát hành hoặc renew certificates: **không**, đó là cấu hình peer TLS acceptance; renewal thuộc identity/CA lifecycle.
-- Dùng chế độ PERMISSIVE lâu dài để “chữa” cert mismatch mà không có deadline: có thể chấp nhận plaintext ngoài policy.
-- Chỉ kiểm client→server nhưng quên **server xác minh client identity**.
-- Chỉ bật mTLS mà không có AuthorizationPolicy/app authz: CA-trusted identity có thể vẫn được phép kết nối rộng hơn business need.
-- Cho direct service path bỏ qua proxy/PEP: TLS policy ở proxy không bảo vệ đường không được intercept.
+- Assuming STRICT issues or renews certificates: **no**, it governs peer TLS acceptance; renewal belongs to the identity/CA lifecycle.
+- Leaving PERMISSIVE mode enabled long-term as a "fix" for cert mismatches without a sunset deadline: allows unapproved plaintext traffic.
+- Verifying client→server while forgetting **server verification of client identity**.
+- Enabling mTLS without `AuthorizationPolicy`/app authz: any CA-trusted identity may still connect more broadly than business intent allows.
+- Leaving direct Pod paths that bypass proxies/PEPs: proxy TLS policies do not protect unintercepted paths.
 
-### Ý nghĩa của test âm
+### Value of Negative Testing
 
-Một client không có identity phù hợp hoặc dùng CA chưa được trust phải **không** có một con đường thay thế dưới dạng plaintext/direct Pod connection trong vùng được yêu cầu strict. Hãy kiểm bằng lab mock endpoint, không thực hiện probe vào service admin production.
+A client lacking an approved identity or using an untrusted CA must **not** find an alternate plaintext or direct-Pod fallback path inside strict zones. Test against lab mock endpoints rather than probing production admin services.
 
-## 40. Lab an toàn: mô phỏng hai thế hệ Root CA
+## 40. Safe Lab: Simulating Two Root CA Generations
 
-Mục tiêu bài lab là hiểu thứ tự trust update, **không tạo certificate thật cho production**. Các roots, workloads và trust bundles là đối tượng mô phỏng hoặc chứng thư test do tổ chức quản lý.
+The goal of this lab is understanding trust-update ordering, **not generating real production certificates**. Roots, workloads, and trust bundles are simulated objects or test certificates managed by your organization.
 
-### Bối cảnh
+### Context
 
-- Root cũ `R1`; root mới `R2`.
-- Client proxy `C` và server proxy `S` trong cluster lab.
-- Cả C và S có identity URI SAN khác nhau theo test trust domain.
-- TLS strict; không có plaintext fallback.
-- Test harness kiểm CA chain, expiry và principal đúng.
+- Old root `R1`; new root `R2`.
+- Client proxy `C` and server proxy `S` in a lab cluster.
+- Both C and S carry distinct URI SAN identities under a test trust domain.
+- Strict TLS; no plaintext fallback.
+- Test harness verifies CA chain, validity, and expected principal.
 
-### Ma trận trạng thái
+### State Matrix
 
-| Test | C trust | S trust | C trình cert | S trình cert | Kỳ vọng |
+| Test | C Trusts | S Trusts | C Presents | S Presents | Expected Result |
 |---|---|---|---|---|---|
-| A: Baseline | R1 | R1 | R1 | R1 | mTLS PASS nếu identity được phép |
-| B: Trust update | R1+R2 | R1+R2 | R1 | R1 | PASS; chưa dùng R2 |
-| C: New server cert | R1+R2 | R1+R2 | R1 | R2 | PASS nếu cả hai xác thực chain và identity |
+| A: Baseline | R1 | R1 | R1 | R1 | mTLS PASS if identity authorized |
+| B: Trust update | R1+R2 | R1+R2 | R1 | R1 | PASS; R2 not yet used |
+| C: New server cert | R1+R2 | R1+R2 | R1 | R2 | PASS if both verify chain and identity |
 | D: Both new | R1+R2 | R1+R2 | R2 | R2 | PASS |
-| E: Remove R1 too soon | R2 | R1+R2 | R1 | R2 | FAIL một/both phía tùy TLS roles/peer validation |
+| E: Remove R1 too soon | R2 | R1+R2 | R1 | R2 | FAIL on one/both sides depending on TLS roles/peer validation |
 | F: Correct retirement | R2 | R2 | R2 | R2 | PASS |
-| G: Rogue CA | R2 | R2 | Không nằm trong R2 | R2 | FAIL; không có fallback |
-| H: Wrong identity | R2 | R2 | R2 nhưng identity sai | R2 | **Authz DENY** dù chain có thể hợp lệ |
+| G: Rogue CA | R2 | R2 | Not under R2 | R2 | FAIL; no fallback |
+| H: Wrong identity | R2 | R2 | R2 with wrong identity | R2 | **Authz DENY** even if chain validates |
 
-**Tách rõ “TLS verify fail” với “authorization deny”.** Ở test H, implementation có thể từ chối ngay trong identity-aware handshake/connection policy hoặc ở tầng authorization sau TLS; cần gắn bằng chứng đúng lớp.
+**Separate "TLS verify fail" from "authorization deny."** In test H, an implementation may reject inside identity-aware connection policy or at a post-TLS authorization layer; attach evidence to the right layer.
 
-### Thí nghiệm outage
+### Outage Experiments
 
-1. Khi CA/control plane unavailable **trước renewal deadline**, các connections hiện tại có thể vẫn hoạt động.
-2. Xác minh proxy retry và nhận alerts khi cert sắp expiry.
-3. Nếu cert cũ hết hạn, fresh handshakes phải bị từ chối theo certificate validation.
-4. Khi CA phục hồi, cert được renew và active mà **không tắt TLS verification**.
-5. Test traffic SLO và số requests tới CA khi nhiều workloads renew đồng thời.
-6. Rà soát source node time và policy/firewall nếu chỉ một nhóm cluster gặp lỗi.
+1. When the CA/control plane goes unavailable **before the renewal deadline**, existing connections may remain operational.
+2. Verify proxies retry and alerts trigger as expiration approaches.
+3. Once old certificates expire, fresh handshakes must be rejected by certificate validation.
+4. Once the CA recovers, certificates renew and activate **without disabling TLS verification**.
+5. Measure traffic SLOs and CA request volume when many workloads renew concurrently.
+6. Audit source node time and policy/firewalls if failures affect only one cluster subset.
 
-**Không gửi requests vào cloud metadata, kubelet hoặc CA admin endpoint production** để thực hiện bài học. Sử dụng TLS mock service và test CA với identities giả lập.
+**Never send test probes to cloud metadata endpoints, kubelets, or production CA admin endpoints** for lab exercises. Use TLS mock services and test CAs with simulated identities.
 
-## 41. Gherkin — kiểm thử certificate rotation trong service mesh
+## 41. Gherkin — Testing Certificate Rotation in a Service Mesh
 
-Các scenarios dưới đây dành cho **lab/staging được cấp quyền**, với CA/trust bundle mocks hoặc cấu hình mesh test.
+The scenarios below target **authorized lab/staging environments** with mocked CAs/trust bundles or test mesh configurations.
 
 ```gherkin
 Feature: Service mesh certificate rotation preserves mutual TLS and identity
@@ -1237,127 +1237,127 @@ Feature: Service mesh certificate rotation preserves mutual TLS and identity
     And unrelated mesh workload CAs are not rotated without evidence
 ```
 
-### Điều kiện PASS
+### PASS Criteria
 
-- Mỗi cert mới có đúng chain, URI SAN, EKU, time validity và key pair.
-- Trust bundle được active ở **mọi verifier cần thiết** trước signer switch.
-- Fresh handshakes ở cả hai hướng thành công với approved identities.
-- Invalid/expired/untrusted certificates bị deny; không plaintext fallback.
-- Không còn authorized business request bị lỗi sau rollout.
-- Observability có đủ issuer/proxy/datapath/app evidence.
-- No private key hoặc token exposure trong test artifacts.
-- Rollback và emergency procedure không chấp nhận CA bị lộ.
+- Every new certificate has the right chain, URI SAN, EKU, time validity, and key pair.
+- Trust bundles are active on **all required verifiers** prior to signer switch.
+- Fresh handshakes succeed bidirectionally with approved identities.
+- Invalid, expired, and untrusted certificates are denied; zero plaintext fallback.
+- Zero authorized business requests fail post-rollout.
+- Observability covers issuer, proxy, datapath, and application evidence.
+- Zero private key or token exposure in test artifacts.
+- Rollback and emergency procedures never re-accept a compromised CA.
 
-## 42. Những hiểu nhầm thường gặp
+## 42. Common Misconceptions
 
-**“Cert trong mesh được gia hạn thì không cần kiểm TLS.”** Sai. Renewal có thể bị kẹt ở control plane/SDS hoặc không active trên proxy.
+**"Mesh certificates auto-renew so we don't need TLS checks."** False. Renewals can stall in the control plane/SDS or fail to activate on proxies.
 
-**“Cứ tăng TTL lên thật dài là hết vấn đề.”** Sai. Điều này có thể kéo dài rủi ro khi key bị lộ và không sửa identity/authorization.
+**"Just set a very long TTL and the problem disappears."** False. Long TTLs extend exposure windows if keys leak and do not solve identity or authorization bugs.
 
-**“Root rotation chỉ cần thay root Secret một lần.”** Không. Phải cập nhật **trust consumers**, chuyển signer, renew leaves và loại trust cũ có kiểm chứng.
+**"Root rotation just means replacing the root Secret once."** No. You must update **trust consumers**, switch the signer, renew leaves, and verify removal of old trust.
 
-**“Cert trình ra và CA bundle dùng để verify là một thứ.”** Không. Đây là hai nhóm TLS material khác nhau.
+**"Presented certificates and trusted CA bundles are the same thing."** No. They are two distinct categories of TLS material.
 
-**“Sau khi mọi Pod Ready, chắc chắn mesh trust R2.”** Không. Readiness có thể không kiểm fresh TLS handshake/trust generation.
+**"Once every Pod is Ready, the mesh definitely trusts R2."** No. Readiness probes may not check fresh TLS handshakes or trust bundle generations.
 
-**“Thêm R2 vào bundle rồi ký mới ngay là luôn an toàn.”** Chưa chắc. Phải xác nhận **effective distribution** tới mọi proxies/gateways.
+**"Adding R2 to the bundle and immediately signing under it is always safe."** Not guaranteed. You must verify **effective distribution** across all proxies and gateways.
 
-**“Có R1+R2 mãi mãi thì an toàn hơn.”** Không. Trust rộng hơn có thể giữ khả năng chấp nhận issuer cũ không còn mong muốn.
+**"Keeping R1+R2 forever is safer."** No. Broader trust preserves acceptance of an old issuer that should be retired.
 
-**“Leaf rotation luôn tạo private key mới.”** Không mặc định. Hành vi phụ thuộc mesh/CA profile; phải kiểm.
+**"Leaf rotation always generates a new private key."** Not guaranteed by default. Behavior depends on the mesh/CA profile and must be verified.
 
-**“Renew cert bằng key cũ xử lý key compromise.”** Không. Attacker còn có key đã lộ.
+**"Renewing a cert with the old key resolves key compromise."** No. An attacker holding the leaked key can still use it.
 
-**“Hết hạn chứng thư sẽ đóng các gRPC connections đang chạy.”** Không nên giả định. TLS validation thường xảy ra lúc handshake; cần quản lý connection lifecycle.
+**"Certificate expiration automatically closes active gRPC connections."** Never assume this. TLS validation typically happens at handshake time; connection lifecycles must be managed explicitly.
 
-**“CA root bị lộ thì dùng overlap migration bình thường.”** Không phù hợp mọi trường hợp. Emergency rotation có thể ưu tiên loại trust cũ nhanh dù làm gián đoạn.
+**"If a root CA is compromised, run standard overlap migration."** Not always appropriate. Emergency rotation may prioritize rapid trust removal even with controlled disruption.
 
-**“CA của mesh cũng là CA TLS public cho browser.”** Không. Ingress TLS public và workload mTLS thường có trust stores, owners và lifecycle khác.
+**"The mesh CA is also the public TLS CA for browsers."** No. Public ingress TLS and internal workload mTLS normally have separate trust stores, owners, and lifecycles.
 
-**“Cert-manager cài vào cluster nghĩa mọi sidecars dùng cert-manager.”** Không. Cần integration rõ ràng với mesh CA/identity subsystem.
+**"Installing cert-manager in the cluster means all sidecars use cert-manager."** No. Explicit integration with the mesh CA/identity subsystem is required.
 
-**“Một trust anchor hợp lệ chứng minh caller có quyền gọi mọi API.”** Không. Principal authorization vẫn cần.
+**"A valid trust anchor proves the caller can invoke any API."** No. Principal authorization is still mandatory.
 
-**“TLS error luôn là chứng thư hết hạn.”** Không. Có thể chain mismatch, thiếu intermediate, sai SAN, not-yet-valid, client authz, SNI hoặc CA trust.
+**"A TLS error always means an expired certificate."** No. It may be a chain mismatch, missing intermediate, wrong SAN, not-yet-valid window, client authz rejection, SNI mismatch, or CA trust issue.
 
-**“Cứ restart hết Pods là sửa được certificate rotation.”** Không. Có thể tăng CA load và outage; phải xác định certificate distribution state trước.
+**"Restarting all Pods fixes certificate rotation."** No. It can amplify CA load and cause outages; diagnose certificate distribution state first.
 
-**“Control plane Ready có nghĩa leaf rotation hoạt động.”** Không. Reachability, attestation, SDS và proxy activation cần được kiểm độc lập.
+**"Control plane Ready means leaf rotation works."** No. Reachability, attestation, SDS delivery, and proxy activation must be verified independently.
 
-**“Mesh mTLS tự mã hóa mọi byte trong application process.”** Không chắc. Sidecar-based mTLS thường bảo vệ **proxy-to-proxy** chứ không mặc nhiên app-to-sidecar local hop; threat model cần tách.
+**"Mesh mTLS automatically encrypts every byte inside the application process."** Not guaranteed. Sidecar-based mTLS typically secures **proxy-to-proxy** hops rather than app-to-sidecar localhost traffic; threat models must separate those boundaries.
 
-**“mTLS thay firewall/NetworkPolicy.”** Không. mTLS xác thực channel/peer; firewall phân đoạn network reachability.
+**"mTLS replaces firewalls and NetworkPolicy."** No. mTLS authenticates the channel and peer; firewalls segment network reachability.
 
-**“Một HTTPS 200 chứng minh cert mới được sử dụng.”** Không nếu HTTP client reuse TLS session/connection hoặc trả qua cache.
+**"An HTTP 200 proves the new certificate is being used."** Not if the HTTP client reused a TLS session/connection or received a cached response.
 
-**“Một proxy log đủ cho mọi path.”** Không. Mesh bypass, direct node path hoặc external ingress/egress có thể nằm ngoài telemetry.
+**"One proxy log covers every path."** No. Mesh bypasses, direct node paths, or external ingress/egress flows may fall outside proxy telemetry.
 
-## 43. Checklist triển khai certificate rotation an toàn
+## 43. Safe Certificate Rotation Implementation Checklist
 
-- [ ] Inventory leaf, intermediate, root, trust bundle và control-plane/webhook/ingress/gateway certificates theo purpose.
-- [ ] Xác định CA/issuer owner, signer key location, approval và recovery contacts.
-- [ ] Mọi workload certificate có đúng URI SAN/identity, EKU/profile, issuer chain và TTL.
-- [ ] CSR/attestation không cho ServiceAccount yêu cầu identity khác ngoài quyền.
-- [ ] Private key được bảo vệ; không log, export bừa hoặc reuse giữa identities.
-- [ ] Renewal start đủ sớm so với CA outage, network latency, clock skew, retry và rollout budget.
-- [ ] Có jitter và backoff tránh CA signing storm.
-- [ ] Clock synchronization của control plane/nodes/agents được giám sát.
-- [ ] Secret/SDS reload có metrics **applied success**, không chỉ attempted.
-- [ ] Cert/key activation atomic hoặc nhất quán theo implementation.
-- [ ] Proxies không chuyển sang TLS verify disabled, trust-all hoặc plaintext fallback khi renew lỗi.
-- [ ] Root rotation có **trust-first**, bundle overlap và signer switch có gate.
-- [ ] Mỗi proxy/gateway/cluster consumer có bằng chứng đã nhận R2 trước khi R2 ký leaf production.
-- [ ] Mixed leaf generations được kiểm thử fresh handshakes cả client/server trong overlap.
-- [ ] Authorization principal mappings hoạt động sau đổi trust domain/issuer.
-- [ ] Old-chain leaves và long-lived sessions được xử lý trước khi remove R1.
-- [ ] Trust overlap có deadline; R1 bị loại khỏi mọi bundles sau migration được xác minh.
-- [ ] Nếu root/issuer compromised, không rollback về signer hoặc trust bị lộ.
-- [ ] Multi-cluster/federation policies có owner, trust scope và cross-cluster tests.
-- [ ] Ingress TLS, egress SaaS TLS, mesh mTLS và webhook serving cert được phân biệt.
-- [ ] External CA/cert-manager integration được xác minh thực sự cấp cho đúng consumer.
-- [ ] mTLS strict và network segmentation/egress gateway policy vẫn được thực thi.
-- [ ] Kubernetes RBAC, Pod Security, firewall và workload IAM giữ principle of least privilege.
-- [ ] CA/control plane reachable qua DNS/VPN/NetworkPolicy cần thiết, không mở mọi destination.
-- [ ] Synthetic probes luôn tạo fresh TLS handshake và kiểm peer identity.
-- [ ] Có negative tests cho unknown CA, wrong identity, expired cert, NotBefore và plaintext.
-- [ ] CNI/host/mesh telemetry quan sát được các đường có thể bypass.
-- [ ] Alert dựa trên certificate **active**, renewal failures, trust bundle generation và handshake errors.
-- [ ] Threshold có đủ thời gian để recovery trước NotAfter, không copy từ TTL khác.
-- [ ] Phân biệt incident leaf expiry, root trust split, misissuance và private-key compromise.
-- [ ] Có playbook CA outage, time drift, root migration failure và credential incident.
-- [ ] Không thực hiện test với production root keys/metadata/kubelet ngoài quyền được duyệt.
-- [ ] Mọi thay đổi CA/trust bundle qua versioned IaC/GitOps/change review và canary.
-- [ ] Rollback có giới hạn và được security owner phê duyệt, không “mở trust” tùy tiện.
-- [ ] Sau deploy/mesh upgrade, kiểm lại secret distribution, TLS stack, issuer và policy compatibility.
-- [ ] Đánh giá latency, TLS handshake CPU, CA capacity và SLO trong planned rotation.
-- [ ] Có evidence sau rotation: chain mới, root bundle R2-only, fresh handshake, authorization và business success.
+- [ ] Inventory leaf, intermediate, root, trust bundle, and control-plane/webhook/ingress/gateway certificates by purpose.
+- [ ] Identify CA/issuer owners, signer key locations, approvers, and recovery contacts.
+- [ ] Ensure every workload certificate carries the expected URI SAN/identity, EKU/profile, issuer chain, and TTL.
+- [ ] Ensure CSR/attestation prevents ServiceAccounts from claiming unauthorized identities.
+- [ ] Protect private keys; never log, recklessly export, or reuse keys across identities.
+- [ ] Set renewal lead times safely above CA outage, network latency, clock skew, retry, and rollout budgets.
+- [ ] Configure jitter and backoff to prevent CA signing storms.
+- [ ] Monitor clock synchronization across control plane, nodes, and agents.
+- [ ] Track Secret/SDS reloads using **applied success** metrics rather than attempted counts alone.
+- [ ] Ensure cert/key activation is atomic or consistent per implementation.
+- [ ] Confirm proxies never fall back to disabled TLS verification, trust-all, or plaintext on renewal errors.
+- [ ] Enforce **trust-first** root rotation with bundle overlap and gated signer switches.
+- [ ] Collect proof that every proxy/gateway/cluster consumer trusts R2 before R2 signs production leaves.
+- [ ] Test mixed leaf generations using fresh client and server handshakes during overlap.
+- [ ] Verify authorization principal mappings continue working across trust-domain or issuer transitions.
+- [ ] Drain/retire old-chain leaves and long-lived sessions before removing R1.
+- [ ] Enforce deadlines on trust overlap; remove R1 from all bundles once migration is verified.
+- [ ] Never roll back to a compromised signer or trust anchor after root/issuer compromise.
+- [ ] Assign owners, trust scopes, and cross-cluster tests for multi-cluster/federation policies.
+- [ ] Separate ingress TLS, egress SaaS TLS, mesh mTLS, and webhook serving certificate lifecycles.
+- [ ] Verify external CA/cert-manager integrations actually provision the intended consumers.
+- [ ] Keep strict mTLS alongside network segmentation and egress gateway policies enforced.
+- [ ] Maintain least privilege across Kubernetes RBAC, Pod Security, firewalls, and workload IAM.
+- [ ] Restrict CA/control-plane reachability to required DNS/VPN/NetworkPolicy paths instead of allowing all destinations.
+- [ ] Build synthetic probes that always force fresh TLS handshakes and check peer identities.
+- [ ] Include negative tests for unknown CA, wrong identity, expired cert, NotBefore skew, and plaintext.
+- [ ] Ensure CNI, host, and mesh telemetry detect potential bypass paths.
+- [ ] Base alerts on **active** certificates, renewal failures, trust bundle generations, and handshake errors.
+- [ ] Size alert thresholds with recovery margin ahead of `NotAfter` instead of copying thresholds from different TTLs.
+- [ ] Distinguish leaf expiry, root trust splits, misissuance, and private-key compromise incidents.
+- [ ] Maintain playbooks for CA outages, clock drift, failed root migrations, and credential incidents.
+- [ ] Never test against unauthorized production root keys, metadata endpoints, or kubelets.
+- [ ] Manage all CA/trust bundle changes via versioned IaC/GitOps, change review, and canary waves.
+- [ ] Bound rollbacks under security-owner approval rather than arbitrarily broadening trust.
+- [ ] Re-verify secret distribution, TLS stack, issuer, and policy compatibility after deployments or mesh upgrades.
+- [ ] Evaluate latency, TLS handshake CPU overhead, CA capacity, and SLOs during planned rotations.
+- [ ] Collect post-rotation evidence: new chain, R2-only root bundle, fresh handshakes, authorization, and business health.
 
-## 44. Kết luận và tài liệu tham khảo
+## 44. Conclusion and References
 
-**Certificate rotation trong service mesh** là một bài toán đồng thời của **PKI trust, workload identity, TLS session lifecycle, distributed configuration và vận hành mạng**. Một chứng thư còn hạn không chứng minh tất cả các service đang có identity đúng, và một CA root mới được lưu trong cluster không chứng minh mọi proxies đã nhận trust mới.
+**Certificate rotation in a service mesh** sits at the intersection of **PKI trust, workload identity, TLS session lifecycle, distributed configuration, and network operations**. An unexpired certificate does not guarantee every service holds the right identity, and storing a new root CA in a cluster does not guarantee every proxy trusts it yet.
 
-Điểm khác biệt quyết định:
+Decisive distinctions:
 
-- **Leaf rotation** duy trì danh tính từng workload và thường cần automation với thời hạn ngắn, retry/jitter và secret activation an toàn.
-- **Intermediate rotation** đổi issuer nhưng vẫn có thể chain về root cũ nếu chính sách và chain hợp lệ.
-- **Root rotation** thay trust anchor toàn mesh, cần **phân phối trust bundle mới trước khi đổi signer**, giữ overlap hữu hạn, kiểm mixed generations và loại root cũ sau khi hết dependencies.
-- **Compromise rotation** ưu tiên loại issuer/key bị lộ và cắt sessions/quyền thay vì rollback về vật liệu không còn đáng tin.
-- **mTLS** xác thực peers và mã hóa kênh theo phạm vi datapath, nhưng **không thay firewall, Kubernetes NetworkPolicy, VPN segmentation, IDS/IPS, cloud IAM hoặc API authorization**.
+- **Leaf rotation** maintains individual workload identities and typically relies on automation with short lifetimes, retry/jitter, and safe secret activation.
+- **Intermediate rotation** swaps the issuer while still chaining to the existing root if policies and chains stay valid.
+- **Root rotation** replaces the mesh-wide trust anchor, requiring **trust bundle distribution prior to signer switch**, bounded overlap, mixed-generation testing, and old-root removal once dependencies end.
+- **Compromise rotation** prioritizes purging exposed issuers/keys and cutting sessions/access over rolling back to untrusted material.
+- **mTLS** authenticates peers and encrypts traffic along the datapath scope, but **does not replace firewalls, Kubernetes NetworkPolicy, VPN segmentation, IDS/IPS, cloud IAM, or API authorization**.
 
-Một quy trình thành công phải chứng minh **(1) certificate/trust đúng ở issuer**, **(2) material được áp trên proxy**, **(3) fresh TLS handshake và đúng peer identity**, và **(4) traffic nghiệp vụ vẫn bảo mật và đáp ứng SLO**.
+A successful procedure must verify **(1) valid certificate/trust at the issuer**, **(2) material applied on proxies**, **(3) fresh TLS handshakes and exact peer identities**, and **(4) secure business traffic meeting SLOs**.
 
-### Tài liệu học sâu
+### Further Reading
 
-- **RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile:** validity, chain, extensions, revocation concepts.
-- **RFC 8446 — TLS 1.3:** handshake, peer authentication, session semantics và bảo mật kênh.
-- **SPIFFE standards:** workload identity, SPIFFE IDs, X.509-SVID, trust bundles/federation theo phiên bản spec tương ứng.
-- **Envoy documentation:** Secret Discovery Service, dynamic TLS certificates, validation contexts và active connection behavior.
-- **Istio documentation:** security architecture, workload identity, certificate management/CA integration, root CA rotation, PeerAuthentication và AuthorizationPolicy.
-- **Linkerd documentation:** identity trust anchor/issuer lifecycle, certificates, automatic rotation và health checks theo version.
-- **Consul service mesh documentation:** Connect CA providers, intentions và CA root rotation.
-- **cert-manager documentation:** Certificate/Issuer/ClusterIssuer resources, renewals, trust manager integrations nếu được triển khai.
-- **Kubernetes documentation:** Services, NetworkPolicy, ServiceAccounts, RBAC, Secrets, Pod Security và admission webhooks.
+- **RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile:** validity, chains, extensions, and revocation concepts.
+- **RFC 8446 — TLS 1.3:** handshakes, peer authentication, session semantics, and channel security.
+- **SPIFFE standards:** workload identity, SPIFFE IDs, X.509-SVIDs, and trust bundles/federation per relevant specification version.
+- **Envoy documentation:** Secret Discovery Service, dynamic TLS certificates, validation contexts, and active connection behavior.
+- **Istio documentation:** security architecture, workload identity, certificate management/CA integration, root CA rotation, PeerAuthentication, and AuthorizationPolicy.
+- **Linkerd documentation:** identity trust anchor/issuer lifecycle, certificates, automatic rotation, and version-specific health checks.
+- **Consul service mesh documentation:** Connect CA providers, intentions, and CA root rotation.
+- **cert-manager documentation:** Certificate/Issuer/ClusterIssuer resources, renewals, and trust-manager integrations where deployed.
+- **Kubernetes documentation:** Services, NetworkPolicy, ServiceAccounts, RBAC, Secrets, Pod Security, and admission webhooks.
 - **NIST SP 800-57:** key management lifecycle; **NIST SP 800-207:** zero trust workload identity; **NIST SP 800-190:** container security.
-- **Cloud provider managed mesh/PKI documentation:** CA ownership, root rotation procedures, KMS/HSM và log audit cho môi trường sử dụng.
+- **Cloud provider managed mesh/PKI documentation:** CA ownership, root rotation procedures, KMS/HSM usage, and audit logging for your environment.
 
-**Giới hạn áp dụng:** Tên tài nguyên, certificate TTL mặc định, cơ chế secret reload, xDS/SDS support, multi-cluster federation, cert-manager integration và rollback khả dụng **khác theo phiên bản mesh/CNI/cloud provider**. Hãy kiểm chứng trên phiên bản thực bằng staging, synthetic fresh handshakes và applied-state telemetry; không xem bất kỳ YAML hoặc runbook minh họa nào là công thức rollout universal.
+**Applicability limits:** Resource names, default certificate TTLs, secret reload mechanics, xDS/SDS support, multi-cluster federation, cert-manager integrations, and rollback capabilities **vary by mesh, CNI, and cloud provider version**. Always validate against your actual version using staging environments, synthetic fresh handshakes, and applied-state telemetry; never treat an illustrative YAML snippet or conceptual runbook as a universal rollout recipe.

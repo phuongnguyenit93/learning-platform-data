@@ -1,160 +1,160 @@
 # Environment-specific secret
 
-## 1. Secret theo môi trường là một ranh giới quyền
+## 1. Environment-specific secrets are a permission boundary
 
-**Environment-specific secret** là secret được cấp, lưu trữ, sử dụng và quản lý vòng đời trong phạm vi một môi trường hoặc miền an toàn đã được xác định. Mật khẩu database của production, khóa ký webhook của staging và credential chạy kiểm thử phải có phạm vi sử dụng riêng. Tách tên biến hoặc tạo hai bản sao của cùng một credential không tạo ra sự cô lập này.
+An **environment-specific secret** is a secret issued, stored, used, and lifecycle-managed within the scope of a defined environment or security domain. Production database passwords, staging webhook signing keys, and test-runner credentials must have separate usage scopes. Splitting variable names or creating two copies of the same credential does not create this isolation.
 
-Một secret có thể là mật khẩu, private key, khóa ký đối xứng, client secret, API token hoặc vật liệu dùng để giải mã dữ liệu. Giá trị đó trao một khả năng cụ thể: kết nối database, gọi dịch vụ, ký một thông điệp được bên khác tin hoặc giải mã dữ liệu. Bài toán cần giải quyết là ai được dùng khả năng nào, trong môi trường nào và trong bao lâu.
+A secret can be a password, private key, symmetric signing key, client secret, API token, or material used to decrypt data. That value grants a specific capability: connecting to a database, calling a service, signing a message trusted by another party, or decrypting data. The problem to solve is who may use which capability, in which environment, and for how long.
 
-Trong chương **Configuration security** của module yêu cầu bảo mật, mục tiêu không dừng ở quy tắc “mỗi môi trường có file cấu hình riêng”. Cần chuyển rủi ro thành các yêu cầu có thể kiểm chứng về danh tính workload, quyền truy cập secret, đích sử dụng, cấp phát, rotation, audit và phục hồi.
+In the **Configuration security** chapter of the security requirements module, the goal does not stop at the rule "each environment has its own configuration file." Risks must be translated into verifiable requirements for workload identity, secret access permissions, usage targets, provisioning, rotation, audit, and recovery.
 
-Ví dụ: worker xử lý báo cáo ở staging bị khai thác. Nếu nó có thể đọc hoặc sử dụng credential database production, một sự cố kiểm thử có thể trở thành sự cố dữ liệu thật. Nếu secret khác nhau nhưng tài khoản staging vẫn được cấp quyền tới dữ liệu production, ranh giới vẫn chưa đạt yêu cầu.
+For example: a report-processing worker in staging is exploited. If it can read or use production database credentials, a test incident can turn into a real data incident. If the secrets differ but the staging account is still granted access to production data, the boundary still fails the requirement.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định môi trường và miền an toàn mà từng secret thuộc về.
-2. Phân biệt tách giá trị, tách danh tính, tách quyền và tách tài nguyên đích.
-3. Đặc tả việc cấp secret lúc chạy mà không tin trường môi trường do caller tự khai.
-4. Xử lý rotation, thu hồi, mất kết nối secret store và khôi phục mà không dùng nhầm môi trường.
-5. Liên kết rủi ro với yêu cầu, điểm cưỡng chế và bằng chứng nghiệm thu.
+1. Identify the environment and security domain to which each secret belongs.
+2. Distinguish separating values, separating identities, separating permissions, and separating target resources.
+3. Specify runtime secret provisioning without trusting caller-declared environment fields.
+4. Handle rotation, revocation, secret store outages, and recovery without cross-environment misuse.
+5. Link risks to requirements, enforcement points, and acceptance evidence.
 
-## 2. Xác định phạm vi môi trường và loại secret
+## 2. Defining environment scope and secret types
 
-### 2.1. Môi trường không chỉ là một chuỗi `ENV`
+### 2.1. An environment is not just an `ENV` string
 
-Development, test, staging, production và môi trường preview thường có mức tin cậy, người vận hành và dữ liệu khác nhau. Tuy nhiên, tên gọi không tự tạo ranh giới. Cần ghi rõ một môi trường gồm workload nào, ai triển khai được, danh tính nào được cấp, secret store nào phục vụ và những tài nguyên nào được phép sử dụng.
+Development, test, staging, production, and preview environments typically have different trust levels, operators, and data. However, naming alone does not create a boundary. It must be explicitly documented which workloads belong to an environment, who may deploy there, which identities are issued, which secret store serves it, and which resources are permitted for use.
 
-Biến `ENV=production`, tên namespace hoặc nhãn trên một secret có thể hỗ trợ tổ chức cấu hình. Nếu workload staging tự sửa các giá trị đó rồi được cấp quyền production, cơ chế đang tin dữ liệu cấu hình thay cho danh tính có thẩm quyền.
+An `ENV=production` variable, namespace name, or label on a secret can help organize configuration. If a staging workload can alter those values itself and thereby receive production permissions, the mechanism is trusting configuration data instead of an authoritative identity.
 
-Một mô tả phạm vi tối thiểu gồm:
+A minimal scope description includes:
 
-| Thành phần | Câu hỏi cần chốt |
+| Component | Questions to lock down |
 |---|---|
-| Miền an toàn | Production và staging có được coi là hai ranh giới độc lập không? |
-| Danh tính workload | Ai phát hành, xác minh và ràng buộc danh tính với môi trường? |
-| Chủ thể quản trị | Ai tạo, đọc, cập nhật, thu hồi và cấp quyền secret? |
-| Tài nguyên đích | Database, API, kho dữ liệu, issuer hoặc bên xác minh nào chấp nhận secret? |
-| Đường cấp phát | Runtime lấy secret trực tiếp, qua agent hay qua broker? |
-| Ngoại lệ | DR, công cụ vận hành hoặc tích hợp nào cần một miền quyền riêng? |
+| Security domain | Are production and staging treated as two independent boundaries? |
+| Workload identity | Who issues, verifies, and binds identity to the environment? |
+| Administrative principals | Who creates, reads, updates, revokes, and grants access to secrets? |
+| Target resources | Which databases, APIs, data stores, issuers, or verifiers accept the secret? |
+| Provisioning path | Does runtime fetch secrets directly, via an agent, or via a broker? |
+| Exceptions | Which DR sites, operational tools, or integrations require a separate permission domain? |
 
-Một site DR có thể thuộc cùng miền production và được cấp quyền production theo thiết kế khôi phục. Điều đó khác với cấp credential production cho staging để tiện thử nghiệm. Quyết định phải dựa trên ranh giới và quyền thực tế đã được phê duyệt, không suy từ tên site.
+A DR site may belong to the same production domain and receive production permissions per recovery design. That differs from granting production credentials to staging for testing convenience. Decisions must rest on actual approved boundaries and permissions, not be inferred from site names.
 
-### 2.2. Phân loại secret theo khả năng được trao
+### 2.2. Classifying secrets by granted capability
 
-| Nhóm secret | Ví dụ | Điều cần cô lập theo môi trường |
+| Secret group | Examples | What must be isolated per environment |
 |---|---|---|
-| Credential truy cập dữ liệu | Mật khẩu database, token object storage | Tài khoản, quyền dữ liệu, endpoint và đường mạng |
-| Credential gọi API | API token, OAuth client secret | Client, phạm vi quyền, tài nguyên và tài khoản đối tác |
-| Khóa ký | Khóa ký token, webhook hoặc thông điệp | Bên được phép ký và tập bên xác minh chấp nhận |
-| Khóa bảo vệ phiên | Khóa MAC hoặc mã hóa cookie phiên | Phiên và host ứng dụng của từng miền môi trường |
-| Private key TLS/mTLS | Khóa riêng gắn với chứng chỉ client | Danh tính được bên nhận tin cậy và quyền dịch vụ |
-| Khóa mã hóa dữ liệu | DEK, KEK hoặc quyền gọi dịch vụ giải mã | Dữ liệu, ngữ cảnh mã hóa, lịch sử key và quy trình phục hồi |
-| Credential triển khai | Token CI/CD, quyền giả lập danh tính workload | Môi trường được triển khai và quyền cấp secret cho runtime |
+| Data access credentials | Database password, object storage token | Accounts, data permissions, endpoints, and network paths |
+| API calling credentials | API token, OAuth client secret | Clients, permission scopes, resources, and partner accounts |
+| Signing keys | Token, webhook, or message signing keys | Permitted signers and the set of accepting verifiers |
+| Session protection keys | Session cookie MAC or encryption keys | Sessions and application hosts of each environment domain |
+| TLS/mTLS private keys | Private key bound to a client certificate | Identities trusted by recipients and service permissions |
+| Data encryption keys | DEK, KEK, or permission to call decryption services | Data, encryption context, key history, and recovery procedures |
+| Deployment credentials | CI/CD tokens, workload identity impersonation rights | Target deployment environments and runtime secret-granting rights |
 
-Public certificate, tên secret, client ID hoặc endpoint thường không phải bản thân secret. Tuy vậy, tính toàn vẹn của chúng rất quan trọng: thay endpoint hoặc secret reference có thể khiến ứng dụng gửi credential tới sai nơi. Một secret reference cũng có thể tiết lộ cấu trúc hệ thống, nên việc công bố nó vẫn theo chính sách thông tin của tổ chức.
+Public certificates, secret names, client IDs, or endpoints are typically not secrets themselves. Nevertheless, their integrity is critical: altering an endpoint or secret reference can cause the application to send credentials to the wrong place. A secret reference can also reveal system structure, so its disclosure remains governed by organizational information policy.
 
-### 2.3. Môi trường thấp hơn vẫn cần bảo vệ thực chất
+### 2.3. Lower environments still need substantive protection
 
-Không dùng credential yếu hoặc dùng chung vì dữ liệu được gọi là “test”. Staging có thể chứa dữ liệu nhạy cảm, tích hợp có tính phí hoặc quyền gửi thông báo ra ngoài. Credential dùng ở đó vẫn phải có chất lượng, quyền tối thiểu và vòng đời phù hợp.
+Do not use weak or shared credentials just because data is labeled "test." Staging can hold sensitive data, billable integrations, or permission to send external notifications. Credentials used there must still have appropriate quality, least privilege, and lifecycle controls.
 
-Preview cho từng nhánh cần có danh tính và tài nguyên được giới hạn; không được kế thừa secret production hoặc toàn bộ secret staging chỉ vì cùng chạy một image. Với máy phát triển cá nhân, ưu tiên danh tính cá nhân có thời hạn và tài nguyên development; không phân phối credential runtime production làm cấu hình mẫu.
+Per-branch preview environments need scoped identities and resources; they must not inherit production secrets or all staging secrets merely because they run the same image. On personal developer machines, prefer time-bounded personal identities and development resources; do not distribute production runtime credentials as sample configuration.
 
-## 3. Mô hình đe dọa: secret có thể đi sai môi trường bằng cách nào?
+## 3. Threat model: how can a secret end up in the wrong environment?
 
-### 3.1. Tài sản, đối phương và giả định
+### 3.1. Assets, adversaries, and assumptions
 
-Tài sản cần bảo vệ gồm giá trị secret, khả năng sử dụng secret, dữ liệu đích, danh tính được tin cậy và tính sẵn sàng khi đổi secret. Quyền gọi một dịch vụ ký hoặc giải mã cũng là khả năng nhạy cảm, dù caller không bao giờ đọc được private key.
+Assets to protect include secret values, capability to use secrets, target data, trusted identities, and availability during secret changes. Permission to call a signing or decryption service is also a sensitive capability, even if the caller never reads the private key.
 
-Đối phương có thể là người dùng điều khiển đầu vào ứng dụng, người có quyền chạy mã ở môi trường thử, contributor điều khiển pipeline không đáng tin hoặc một workload đã bị chiếm quyền. Mô hình cũng xem xét lỗi vận hành: sao chép cấu hình, cấp role quá rộng và phục hồi nhầm bản sao lưu.
+Adversaries can be users controlling application input, people with permission to run code in test environments, contributors controlling untrusted pipelines, or a compromised workload. The model also accounts for operational mistakes: configuration copying, overly broad role grants, and restoring the wrong backup.
 
-Ta không giả định quản trị viên có toàn quyền hệ thống đã bị kiểm soát mà vẫn có thể bảo vệ mọi secret chỉ bằng đổi tên. Quyền quản trị vượt môi trường phải được nhận diện riêng, giảm tối đa và được audit; không trộn nó với danh tính runtime thông thường.
+We do not assume an administrator with full system control is compromised and yet all secrets can still be protected merely by renaming. Cross-environment administrative privileges must be identified separately, minimized, and audited; do not mix them with ordinary runtime identities.
 
-### 3.2. Các kịch bản chính
+### 3.2. Key scenarios
 
-| Mã rủi ro | Kịch bản | Hậu quả |
+| Risk ID | Scenario | Consequence |
 |---|---|---|
-| R1 | Workload staging đọc hoặc dùng secret production | Sự cố ở môi trường thấp mở rộng sang dữ liệu thật |
-| R2 | Cấu hình trỏ sai secret hoặc endpoint; có fallback sang môi trường khác | Ứng dụng hoạt động với quyền sai mà vẫn báo khỏe |
-| R3 | CI, image, log, bản dump hoặc backup mang theo secret qua môi trường | Secret thoát khỏi đường cấp phát và quyền được quản lý |
-| R4 | Khóa ký hoặc credential được dùng chung giữa môi trường | Thông điệp, token hoặc phiên của môi trường thử được chấp nhận ở production |
-| R5 | Rotation/thu hồi chỉ đổi giá trị trong store, consumer hoặc phiên cũ vẫn dùng được | Credential đã lộ còn hiệu lực hoặc dịch vụ bị gián đoạn |
-| R6 | Mất secret store, restore hoặc break-glass mở quyền ngoài phạm vi | Phục hồi làm mất ranh giới hoặc không còn bằng chứng điều tra |
+| R1 | Staging workload reads or uses a production secret | A lower-environment incident expands to real data |
+| R2 | Configuration points to wrong secret or endpoint; fallback to another environment exists | Application runs with wrong permissions while still reporting healthy |
+| R3 | CI, images, logs, dumps, or backups carry secrets across environments | Secrets escape the managed provisioning path and permissions |
+| R4 | Signing keys or credentials are shared across environments | Test-environment messages, tokens, or sessions are accepted in production |
+| R5 | Rotation/revocation only changes the value in the store; old consumers or sessions still work | Exposed credentials remain valid or service is disrupted |
+| R6 | Secret store outage, restore, or break-glass opens out-of-scope permissions | Recovery breaks boundaries or leaves no forensic evidence |
 
-Một chuỗi tấn công minh họa: contributor điều khiển job kiểm thử → job đổi tham số `environment` thành production → broker tin tham số này để chọn role → job lấy credential production → kết nối tới dữ liệu thật. Điểm cần sửa là cơ chế cấp quyền dựa trên danh tính và ngữ cảnh triển khai có thẩm quyền; kiểm tra chuỗi `environment` ở giao diện là chưa đủ.
+An illustrative attack chain: a contributor controls a test job → the job changes the `environment` parameter to production → the broker trusts this parameter to choose a role → the job obtains production credentials → connects to real data. The point to fix is making authorization depend on authoritative identity and deployment context; validating an `environment` string in the UI is insufficient.
 
-### 3.3. Bất biến bảo mật
+### 3.3. Security invariant
 
-> Một workload chỉ được nhận hoặc sử dụng secret thuộc môi trường, dịch vụ và mục đích mà danh tính có thẩm quyền của nó được cấp; thay cấu hình, version, pipeline hoặc đường phục hồi không được âm thầm mở rộng phạm vi đó.
+> A workload must only receive or use secrets belonging to the environment, service, and purpose granted to its authoritative identity; changing configuration, version, pipeline, or recovery paths must not silently expand that scope.
 
-Bất biến có hai vế: quyền lấy secret và quyền dùng khả năng mà secret trao. Không đọc được secret production nhưng được gọi một signing service production không giới hạn vẫn có thể vượt ranh giới. Ngược lại, có hai password khác nhau nhưng cùng tài khoản được cấp quyền đọc mọi môi trường cũng chưa tạo sự cô lập.
+The invariant has two halves: permission to fetch the secret and permission to use the capability the secret grants. Being unable to read a production secret while still being allowed to call an unrestricted production signing service can still cross the boundary. Conversely, having two different passwords where the same account is granted read access across all environments still does not create isolation.
 
-## 4. Kiến trúc tách secret theo môi trường
+## 4. Architecture for environment-scoped secret separation
 
-### 4.1. Tách theo nhiều lớp có trách nhiệm rõ ràng
+### 4.1. Separating across multiple layers with clear responsibilities
 
-| Lớp | Yêu cầu thiết kế | Giới hạn nếu chỉ dựa vào lớp này |
+| Layer | Design requirement | Limitation if relying on this layer alone |
 |---|---|---|
-| Giá trị và vật liệu khóa | Credential/khóa được cấp riêng theo miền môi trường | Giá trị khác vẫn có thể có quyền chéo |
-| Danh tính | Runtime staging và production là các principal khác nhau | Role hoặc trust policy quá rộng có thể nối lại hai miền |
-| Secret store | Resource, namespace hoặc store được phân quyền rõ | Tên path hoặc nhãn không tự cưỡng chế quyền |
-| Hạ tầng quản trị | Có thể tách account/project/cluster tùy mô hình rủi ro | Tách hạ tầng vẫn cần kiểm soát quản trị và pipeline |
-| Tài nguyên đích | Tài khoản và dữ liệu đích chấp nhận đúng quyền môi trường | Firewall không thay thế phân quyền database/API |
-| Mạng | Chỉ cho phép các tuyến cần thiết tới store và tài nguyên | Cùng mạng không có nghĩa cùng mức tin cậy |
-| Vòng đời và audit | Rotation, thu hồi, phục hồi, cảnh báo có chủ sở hữu | Lưu secret đúng chỗ chưa bảo đảm consumer dùng đúng |
+| Values and key material | Credentials/keys provisioned separately per environment domain | Different values can still hold cross-environment permissions |
+| Identity | Staging and production runtimes are distinct principals | Overly broad roles or trust policies can bridge the two domains |
+| Secret store | Resources, namespaces, or stores have explicit access control | Path names or labels do not enforce permissions by themselves |
+| Management infrastructure | Accounts/projects/clusters may be separated per risk model | Infrastructure separation still requires admin and pipeline controls |
+| Target resources | Target accounts and data accept only the right environment permissions | Firewalls do not replace database/API authorization |
+| Network | Allow only necessary routes to stores and resources | Being on the same network does not mean the same trust level |
+| Lifecycle and audit | Rotation, revocation, recovery, and alerts have owners | Storing secrets properly does not ensure consumers use them properly |
 
-Một secret manager dùng chung có thể phục vụ nhiều môi trường nếu có mô hình quyền, trust boundary và bằng chứng cô lập phù hợp. Tách store hoặc account là một lựa chọn để giảm hậu quả của lỗi quản trị, không phải điều kiện đủ để miễn kiểm tra quyền thực tế.
+A shared secret manager can serve multiple environments if it has an appropriate permission model, trust boundary, and isolation evidence. Separating stores or accounts is an option to reduce the blast radius of administrative mistakes, not a sufficient condition to skip real permission checks.
 
-### 4.2. Cấp phát dựa trên danh tính workload
+### 4.2. Provisioning based on workload identity
 
 ```mermaid
 flowchart LR
-    D["Cấu hình triển khai được kiểm soát"] --> W["Workload với danh tính gắn môi trường/dịch vụ"]
-    I["Nguồn xác minh danh tính có thẩm quyền"] --> W
-    W --> B["Secret manager hoặc broker kiểm tra quyền"]
-    B --> S["Secret đúng môi trường, dịch vụ và mục đích"]
+    D["Controlled deployment configuration"] --> W["Workload with environment/service-bound identity"]
+    I["Authoritative identity verification source"] --> W
+    W --> B["Secret manager or authorization-checking broker"]
+    B --> S["Secret for right environment, service, and purpose"]
     S --> W
-    W --> T["Tài nguyên đích đúng môi trường"]
+    W --> T["Target resource in right environment"]
     B --> A["Audit: principal, resource, version, decision"]
-    W -. "Bị từ chối" .-> X["Secret hoặc tài nguyên của môi trường khác"]
+    W -. "Denied" .-> X["Secret or resource of another environment"]
 ```
 
-Nguồn danh tính có thể là cơ chế workload identity hoặc một cơ chế bootstrap được quản lý. Bên cấp quyền phải xác minh issuer, đối tượng nhận và thuộc tính cần thiết của danh tính theo hệ thống đã chọn; không tin header tự khai, tên pod hoặc một chuỗi `ENV` do ứng dụng gửi.
+The identity source can be workload identity or a managed bootstrap mechanism. The authorizing party must verify the issuer, audience, and required identity attributes per the chosen system; do not trust self-asserted headers, pod names, or an `ENV` string sent by the application.
 
-Danh tính runtime chỉ được đọc hoặc dùng đúng resource cần thiết. Các quyền tạo version, sửa policy, liệt kê rộng, xuất key hoặc giả lập principal khác phải được tách theo trách nhiệm. Nếu có broker, broker phải giữ ranh giới này thay vì biến thành cổng nhận `secret_path` tùy ý rồi đọc bằng quyền quản trị.
+Runtime identities must only read or use the exact resources needed. Permissions to create versions, modify policies, list broadly, export keys, or impersonate other principals must be separated by duty. If a broker exists, the broker must preserve this boundary rather than turning into a gateway that takes an arbitrary `secret_path` and reads it using administrative privileges.
 
-### 4.3. Bài toán bootstrap
+### 4.3. The bootstrap problem
 
-Nếu ứng dụng cần một token dài hạn để lấy secret và token đó được nhúng trong image dùng chung, ranh giới có thể đã bị phá ngay trước lần truy cập secret store đầu tiên. Cần đặc tả nguồn của credential bootstrap, nơi lưu, phạm vi, thời hạn và cách thu hồi.
+If an application needs a long-lived token to fetch secrets and that token is embedded in a shared image, the boundary may already be broken before the first secret store access. The source of bootstrap credentials, storage location, scope, lifetime, and revocation method must be specified.
 
-Ưu tiên cơ chế cấp danh tính có thời hạn gắn với workload và môi trường triển khai. Khi buộc dùng credential tĩnh, phải có kênh phân phối riêng theo môi trường, quyền tối thiểu, bảo vệ lưu trữ và rotation; không để một bootstrap credential mở toàn bộ kho rồi giao việc phân biệt môi trường cho mã ứng dụng.
+Prefer time-bounded identity issuance bound to the workload and deployment environment. When static credentials are unavoidable, provide environment-specific distribution channels, least privilege, storage protection, and rotation; do not let one bootstrap credential open the entire vault and leave distinguishing environments to application code.
 
-## 5. Hợp đồng cấu hình: ràng buộc secret với đúng đích
+## 5. Configuration contract: binding secrets to the right target
 
-### 5.1. Bản ghi binding có thẩm quyền
+### 5.1. Authoritative binding record
 
-Mỗi binding cần trả lời: secret nào, consumer nào, mục đích nào, môi trường nào và dùng với tài nguyên nào. Một cấu trúc tham chiếu có thể gồm:
+Each binding must answer: which secret, which consumer, which purpose, which environment, and for use with which resource. A reference structure can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Environment/domain | Miền an toàn được đối chiếu với danh tính triển khai |
-| Service và purpose | Dịch vụ và thao tác được cấp, chẳng hạn đọc báo cáo |
-| Principal | Danh tính runtime được phép nhận hoặc sử dụng secret |
-| Secret resource ID | Định danh có thẩm quyền ở provider; không chỉ tên tùy ý |
-| Version policy | Cách chọn version đang được phép dùng và trạng thái thu hồi |
-| Target identity | Database/API/issuer và quyền đích được phép |
-| Owner | Bên quản lý secret, consumer và quy trình thay đổi |
-| Lifetime | Hạn dùng, cache, rotation, thu hồi và phục hồi |
+| Environment/domain | Security domain cross-checked against deployment identity |
+| Service and purpose | Service and granted operation, e.g., reading reports |
+| Principal | Runtime identity permitted to receive or use the secret |
+| Secret resource ID | Authoritative identifier at the provider; not just an arbitrary name |
+| Version policy | How the currently permitted version is selected and revocation status |
+| Target identity | Database/API/issuer and permitted target permissions |
+| Owner | Secret manager owner, consumer owner, and change workflow |
+| Lifetime | Expiration, cache, rotation, revocation, and recovery |
 
-Nhãn `environment=prod` trong metadata hữu ích để đối chiếu nhưng không thay thế quyền provider. Nếu caller được sửa nhãn hoặc tự chọn resource ID rồi gắn nhãn production, kiểm tra đó không chứng minh nguồn secret. Cần kiểm soát cả quyền sửa binding và quyền truy cập resource thật.
+An `environment=prod` label in metadata is useful for cross-checking but does not replace provider permissions. If a caller can edit labels or choose an arbitrary resource ID and attach a production label, that check does not prove secret provenance. Both binding edit permissions and actual resource access permissions must be controlled.
 
-### 5.2. Ví dụ cấu hình hai môi trường
+### 5.2. Two-environment configuration example
 
-Ví dụ dưới đây là **schema minh họa**, không phải cú pháp dành cho một secret manager cụ thể. Các URI `secret://` chỉ biểu diễn reference, không chứa giá trị secret.
+The example below is an **illustrative schema**, not syntax for a specific secret manager. `secret://` URIs represent references only and contain no secret values.
 
 ```yaml
-# Binding được quản lý cho staging
+# Managed binding for staging
 service: report-api
 environment: staging
 workload_principal: report-api-staging
@@ -164,7 +164,7 @@ version_selector: active
 target_ref: database://staging/reports
 fallback_secret_refs: []
 ---
-# Binding được quản lý cho production
+# Managed binding for production
 service: report-api
 environment: production
 workload_principal: report-api-production
@@ -175,21 +175,21 @@ target_ref: database://production/reports
 fallback_secret_refs: []
 ```
 
-Ở runtime staging, thay `secret_ref` bằng reference production phải bị từ chối tại secret manager/broker, ngay cả khi ứng dụng có lỗi kiểm tra binding. Nếu đổi `target_ref` thành database production, kiểm tra cấu hình, quyền tài khoản đích và lớp mạng phải ngăn thao tác ngoài phạm vi. Reference không tự cấp quyền truy cập.
+In staging runtime, replacing `secret_ref` with the production reference must be denied at the secret manager/broker, even if the application has a binding-check bug. If `target_ref` is changed to the production database, configuration checks, target account permissions, and network layers must prevent out-of-scope operations. A reference does not itself grant access permissions.
 
-Không cấu hình fallback theo thứ tự “production không có thì thử staging” hoặc ngược lại. Không dùng một credential mặc định dùng chung khi biến môi trường thiếu. Một cấu hình bắt buộc chưa xác định môi trường hoặc binding là lỗi phải phát hiện trước khi mở các kết nối nghiệp vụ phụ thuộc secret đó.
+Do not configure ordered fallbacks like "if production is unavailable, try staging" or vice versa. Do not use a shared default credential when environment variables are missing. A required configuration that has not determined its environment or binding is an error that must be detected before opening business connections depending on that secret.
 
-### 5.3. Xác minh đích và ý nghĩa của secret
+### 5.3. Verifying the target and meaning of a secret
 
-Secret đúng resource nhưng endpoint bị sửa vẫn có thể bị gửi sai nơi. Binding phải gắn credential với danh tính đích; kết nối cần xác minh danh tính và kênh bảo vệ phù hợp, đồng thời dùng tài khoản có quyền dữ liệu đúng môi trường.
+Having the right secret resource can still send it to the wrong place if the endpoint is altered. Bindings must tie credentials to the target identity; connections must verify peer identity and use an appropriate protected channel, while using an account with the right environment's data permissions.
 
-Với token ký, cần tách khóa và xác minh issuer, audience, mục đích cùng các điều kiện token của hệ thống. Chỉ khác `kid` không ngăn bên production chấp nhận token staging nếu trust configuration vẫn tin toàn bộ khóa staging. Với mTLS, cần kiểm soát danh tính client mà bên nhận chấp nhận; cùng một CA không tự chứng minh cùng môi trường hoặc quyền.
+For signing tokens, separate keys and verify issuer, audience, purpose, and the system's token conditions. Merely having a different `kid` does not stop production from accepting a staging token if trust configuration still trusts all staging keys. For mTLS, control which client identities the recipient accepts; sharing a CA does not itself prove the same environment or permission.
 
-Với cookie phiên, vật liệu bảo vệ phiên, phạm vi host/domain và chính sách chấp nhận phiên phải ngăn nhầm lẫn giữa môi trường. Đổi tên cookie là một biện pháp tổ chức, không thay thế tách khóa hoặc kiểm tra quyền phía server.
+For session cookies, session protection material, host/domain scope, and session acceptance policy must prevent cross-environment confusion. Renaming a cookie is an organizational measure, not a substitute for key separation or server-side authorization checks.
 
-## 6. Cấp phát và sử dụng khi chạy
+## 6. Runtime provisioning and usage
 
-### 6.1. Luồng runtime tham chiếu
+### 6.1. Reference runtime flow
 
 ```text
 initialize_secret_binding(deployment_context):
@@ -203,7 +203,7 @@ initialize_secret_binding(deployment_context):
     require resource.id matches binding.secret_resource_id
     require resource is permitted for scope.environment and purpose
 
-    # Provider/broker phải cưỡng chế quyền, không chỉ ứng dụng tự so nhãn.
+    # Provider/broker must enforce permissions, not just the app comparing labels.
     secret_version = provider.read_active_version_as(identity, resource.id)
     require secret_version is allowed, current_enough, and not expired
     require target_identity_matches(binding.target)
@@ -213,235 +213,235 @@ initialize_secret_binding(deployment_context):
     enable_only_operations_whose_binding_is_ready()
 ```
 
-Các hàm mô tả trách nhiệm cần được triển khai; đây không phải SDK đã có sẵn các bảo đảm. `deployment_context` phải đến từ nguồn triển khai có thẩm quyền và được đối chiếu với danh tính, không phải trường trong HTTP request, tham số job hoặc file do caller sửa tùy ý.
+The functions describe responsibilities to be implemented; this is not an SDK that already provides these guarantees. `deployment_context` must come from an authoritative deployment source and be cross-checked against identity, not from an HTTP request field, job parameter, or caller-editable file.
 
-Việc đọc secret là thao tác mạng tới hệ thống kiểm soát được cấp quyền; nó không cho phép ứng dụng dùng credential đó với mọi target. Nhận secret thành công cũng không đủ để đánh dấu ứng dụng sẵn sàng cho một cấu hình binding sai.
+Reading a secret is a network operation to an authorized control system; it does not grant the application permission to use that credential with any target. Successfully receiving a secret is also insufficient to mark the application ready for a misconfigured binding.
 
-### 6.2. Cách đưa secret vào tiến trình
+### 6.2. Delivering secrets into the process
 
-Có thể cấp qua API, agent, file được mount có kiểm soát hoặc cơ chế khác phù hợp nền tảng. Đặc tả cần chốt consumer nào đọc được, cách cập nhật version, quyền trên file/bộ nhớ và đường nào có thể sao chép giá trị ra ngoài.
+Secrets can be delivered via API, agent, controlled mounted files, or another platform-appropriate mechanism. The specification must lock down which consumers can read them, how versions are updated, file/memory permissions, and which paths could copy values outward.
 
-Biến môi trường không phải bảo đảm bí mật tự thân: tùy nền tảng và quyền vận hành, giá trị có thể xuất hiện trong thông tin tiến trình, dump, công cụ chẩn đoán hoặc log cấu hình. File mount cũng cần quyền truy cập, đường dẫn và hành vi cập nhật rõ ràng. Không chọn một kênh chỉ vì nó được gọi là “secret injection”.
+Environment variables are not an inherent secrecy guarantee: depending on platform and operational privileges, values can appear in process info, dumps, diagnostic tools, or configuration logs. Mounted files also require clear access permissions, paths, and update behavior. Do not choose a channel simply because it is called "secret injection."
 
-Ứng dụng không ghi giá trị vào log khi khởi động, không serialize nguyên cấu hình vào lỗi và không trả secret qua endpoint chẩn đoán. Giới hạn thời gian giữ và số bản sao trong bộ nhớ khi có thể; không cam kết xóa sạch tuyệt đối trong mọi runtime nếu nền tảng không có khả năng chứng minh đó.
+Applications must not log values at startup, serialize full configuration into errors, or return secrets via diagnostic endpoints. Limit retention duration and copies in memory where possible; do not promise absolute erasure across every runtime if the platform lacks that verifiable capability.
 
-### 6.3. Cache có thời hạn và xử lý lỗi
+### 6.3. Time-bounded caching and failure handling
 
-Với credential xác thực của hồ sơ ví dụ, cache runtime tối đa 60 giây từ lần lấy thành công. Đọc trúng cache không được gia hạn thời điểm này. Refresh thất bại không biến một giá trị hết hạn thành hợp lệ và không kích hoạt việc tìm secret ở môi trường khác.
+For authentication credentials in the example profile, runtime cache is at most 60 seconds from the last successful fetch. Cache hits must not extend this deadline. Failed refreshes do not make an expired value valid and do not trigger searching for secrets in another environment.
 
-- Khởi động mới mà thiếu secret bắt buộc: không bật thao tác phụ thuộc secret; trạng thái readiness và lỗi phải phản ánh điều kiện chưa đạt.
-- Tiến trình đang chạy mà provider lỗi: chỉ dùng version cache còn trong hạn và chưa bị thu hồi theo cơ chế được thiết kế; hết hạn thì ngừng thao tác mới cần credential đó.
-- Có thông báo thu hồi hoặc binding sai: không tiếp tục dùng cache chỉ vì TTL chưa hết; hủy quyền sử dụng, xử lý pool/phiên theo yêu cầu thu hồi.
-- Provider phục hồi: tải lại binding và version đúng phạm vi, xác minh rồi mới bật lại thao tác; không dùng “last known value” vô thời hạn.
+- Fresh startup missing a required secret: do not enable operations depending on that secret; readiness and error status must reflect the unmet condition.
+- Running process while provider fails: use a cached version only while within expiration and unrevoked per the designed mechanism; upon expiration, halt new operations requiring that credential.
+- Revocation notice or invalid binding received: do not continue using cache merely because TTL has not expired; revoke usage rights and handle pools/sessions per revocation requirements.
+- Provider recovers: reload binding and version in the right scope, verify, and only then re-enable operations; do not use "last known value" indefinitely.
 
-Không có kết nối tới nguồn thu hồi thì hệ thống không thể biết tức thời mọi quyết định mới. Vì vậy, đặc tả phải chốt thời gian cũ tối đa có thể được sử dụng và phối hợp khả năng từ chối tại tài nguyên đích. TTL cache một mình không bảo đảm các phiên đã mở bị vô hiệu hóa.
+Without connectivity to the revocation source, a system cannot immediately know every new decision. Therefore, the specification must lock down the maximum staleness window allowed and coordinate rejection capability at target resources. Cache TTL alone does not ensure already-open sessions are invalidated.
 
-## 7. CI/CD, image và cấu hình được promote
+## 7. CI/CD, images, and promoted configurations
 
-### 7.1. Promote mã và artifact, cấp secret theo đích triển khai
+### 7.1. Promote code and artifacts; provision secrets per deployment target
 
-Một cách thiết kế là xây một image không chứa secret môi trường, sau đó triển khai cùng artifact với binding và danh tính riêng ở staging hoặc production. Bước build không cần đọc credential runtime production chỉ để tạo artifact.
+One design approach is building an image containing no environment secrets, then deploying the same artifact with separate bindings and identities in staging or production. The build step does not need to read production runtime credentials merely to produce an artifact.
 
-Secret reference được quản lý theo môi trường; giá trị được cấp lúc runtime hoặc ở một bước được kiểm soát rõ ràng. Không thay placeholder bằng secret production rồi đóng gói kết quả vào image, archive, manifest có thể tải công khai hoặc artifact dùng lại cho môi trường khác.
+Secret references are managed per environment; values are provisioned at runtime or in an explicitly controlled step. Do not substitute placeholders with production secrets and package the result into images, archives, publicly downloadable manifests, or artifacts reused across environments.
 
-Cần xét cả lớp image cũ, cache build, tệp tạm, báo cáo test, log và dữ liệu diagnostic. Xóa giá trị khỏi file cấu hình cuối không chứng minh nó chưa nằm trong một đầu ra trung gian. Bài này tập trung ranh giới môi trường; yêu cầu về repository và artifact phải hỗ trợ cùng ranh giới đó.
+Account for old image layers, build caches, temporary files, test reports, logs, and diagnostic data. Deleting a value from the final config file does not prove it is absent from an intermediate output. This lesson focuses on environment boundaries; repository and artifact requirements must support that same boundary.
 
-### 7.2. Tách quyền job kiểm thử, triển khai và runtime
+### 7.2. Separating test, deployment, and runtime job permissions
 
-Job chạy mã từ nguồn chưa được tin cậy không được cấp secret production hoặc quyền giả lập principal production. Đường release phải xác minh các điều kiện tin cậy của danh tính CI theo nền tảng: nguồn phát hành, đối tượng nhận, repository/workflow và đích triển khai cần thiết.
+Jobs running code from untrusted sources must not be granted production secrets or permission to impersonate production principals. The release path must verify CI identity trust conditions per platform: issuer, audience, repository/workflow, and required deployment target.
 
-Quyền triển khai cũng cần đánh giá quyền gián tiếp. Một job không đọc secret trực tiếp nhưng có thể sửa workload production để xuất secret ra log vẫn có quyền nhạy cảm. Cần tách bước và role, giới hạn phạm vi triển khai, bảo vệ cấu hình danh tính và ghi audit cho thay đổi đó.
+Deployment permissions must also be evaluated for indirect privileges. A job that does not read secrets directly yet can modify a production workload to print secrets to logs still holds sensitive power. Separate steps and roles, restrict deployment scope, protect identity configurations, and audit such changes.
 
-Không chọn role production chỉ từ tên nhánh hoặc tham số `environment` mà caller tự nhập. Ngữ cảnh này phải được xác minh tại nơi cấp quyền. Các biện pháp như bảo vệ nhánh hoặc điều kiện duyệt hỗ trợ chuỗi tin cậy nhưng không thay thế kiểm tra quyền tại secret provider và tài nguyên đích.
+Do not select a production role solely from branch names or a caller-supplied `environment` parameter. That context must be verified at the authorization point. Measures such as branch protection or approval gates support the trust chain but do not replace permission checks at the secret provider and target resources.
 
-### 7.3. Secret kiểm thử và dữ liệu mẫu
+### 7.3. Test secrets and sample data
 
-Test dùng fixture hoặc credential được cấp riêng cho tài nguyên thử. Không lấy secret production để “test cho giống thật”, kể cả khi test chỉ chạy một truy vấn đọc. Kiểm thử tích hợp production, nếu thực sự cần, phải là một hoạt động thuộc miền production có danh tính, phạm vi và giám sát riêng.
+Tests use fixtures or credentials issued specifically for test resources. Do not take production secrets to "test like production," even if the test runs only a read query. Production integration testing, if truly needed, must be a production-domain activity with its own identity, scope, and monitoring.
 
-Khi dữ liệu được sao chép xuống môi trường thấp, cần loại bỏ credential, token phiên, khóa nhúng hoặc tham chiếu có thể mở quyền production. Việc che dữ liệu nghiệp vụ không tự xử lý mọi secret trong bản sao lưu hoặc cấu hình đi kèm.
+When data is copied down to lower environments, remove credentials, session tokens, embedded keys, or references that could open production permissions. Masking business data does not automatically handle every secret in backups or accompanying configurations.
 
-## 8. Rotation, thu hồi và hủy secret
+## 8. Rotation, revocation, and secret destruction
 
-### 8.1. Phân biệt thay mới và thu hồi
+### 8.1. Distinguishing rotation from revocation
 
-**Rotation** tạo hoặc chuyển sang version/credential mới theo kế hoạch. **Thu hồi** ngăn một credential hoặc khả năng đã cấp tiếp tục được chấp nhận. Chuyển alias `active` trong secret store chỉ thay cách consumer lấy giá trị; nó không tự làm password cũ ngừng hoạt động tại database hay token cũ mất hiệu lực ở đối tác.
+**Rotation** creates or transitions to a new version/credential on a planned schedule. **Revocation** stops an issued credential or capability from continuing to be accepted. Switching an `active` alias in the secret store only changes how consumers fetch the value; it does not automatically stop the old password from working at the database or invalidate old tokens at partners.
 
-Với credential xác thực, một luồng rotation có thể gồm:
+For authentication credentials, a rotation flow can include:
 
-1. Tạo credential/version mới đúng môi trường và quyền; đăng ký tại tài nguyên đích qua kênh quản trị có thẩm quyền.
-2. Xác minh credential mới bằng thao tác tối thiểu thuộc hợp đồng, không ghi giá trị ra bằng chứng.
-3. Chuyển binding hoặc alias có kiểm soát; consumer nạp version mới và cập nhật kết nối/pool.
-4. Quan sát consumer và lỗi, giới hạn giai đoạn cùng chấp nhận cũ–mới theo kế hoạch.
-5. Thu hồi credential cũ tại nơi xác thực; vô hiệu phiên/pool cũ nếu mục tiêu thu hồi yêu cầu.
-6. Giữ metadata audit, hoàn tất dọn vật liệu cũ theo chính sách và kiểm thử lại đường truy cập.
+1. Create a new credential/version with the right environment and permissions; register it at the target resource via an authoritative admin channel.
+2. Verify the new credential using a minimal in-contract operation, without logging the value as evidence.
+3. Switch binding or alias in a controlled manner; consumers load the new version and update connections/pools.
+4. Observe consumers and errors, bounding the planned dual-acceptance window.
+5. Revoke the old credential at the authentication point; invalidate old sessions/pools if required by the revocation objective.
+6. Retain audit metadata, complete cleanup of old material per policy, and re-test access paths.
 
-Một consumer phải chứng minh đang dùng version nào bằng ID do provider cấp và trạng thái runtime, không bằng cách in giá trị hoặc hash secret vào log. Hash của secret có độ ngẫu nhiên thấp có thể trở thành dữ liệu hỗ trợ đoán secret; version ID tránh nhu cầu công bố dấu vết như vậy.
+A consumer must prove which version it is using via provider-issued IDs and runtime status, not by printing secret values or hashes into logs. Hashes of low-entropy secrets can become data aiding secret guessing; version IDs avoid the need to expose such traces.
 
-### 8.2. Hồ sơ thời gian minh họa
+### 8.2. Illustrative timing profile
 
-Các giá trị sau là mục tiêu của ví dụ `report-api`, không phải chuẩn bắt buộc cho mọi hệ thống:
+The following values are targets for the `report-api` example, not mandatory standards for every system:
 
-| Điều kiện | Mục tiêu đo được |
+| Condition | Measurable target |
 |---|---|
-| Cache credential xác thực | Tối đa 60 giây từ lần đọc thành công, không gia hạn khi cache hit |
-| Chuyển sang credential mới | Mọi consumer đang hoạt động chuyển trong 5 phút từ lúc version mới được kích hoạt |
-| Cùng chấp nhận cũ–mới khi rotation có kế hoạch | Tối đa 10 phút theo cửa sổ đã duyệt |
-| Thu hồi khẩn cấp | Trong 5 phút từ lúc nguồn điều khiển có thẩm quyền chấp nhận lệnh, credential/phiên thuộc phạm vi phải không còn dùng được |
-| Truy cập production trái môi trường | Một lần bị từ chối tạo cảnh báo trong 60 giây |
-| Quyền break-glass của ví dụ | Có hạn tối đa 30 phút, không tự gia hạn |
+| Authentication credential cache | At most 60 seconds from successful read, not extended on cache hit |
+| Switch to new credential | All active consumers switch within 5 minutes from when the new version is activated |
+| Planned rotation dual-acceptance | At most 10 minutes per approved window |
+| Emergency revocation | Within 5 minutes from when the authoritative control source accepts the command, in-scope credentials/sessions must no longer be usable |
+| Cross-environment production access | One denied attempt generates an alert within 60 seconds |
+| Example break-glass privilege | Maximum lifetime of 30 minutes, no auto-renewal |
 
-Thu hồi 5 phút là yêu cầu đầu cuối, gồm secret provider, cache, tài nguyên đích và các phiên liên quan, không chỉ thời gian gửi lệnh. Nếu một database giữ phiên xác thực cũ vô hạn, cần đóng phiên hoặc có cưỡng chế bổ sung. Nếu token tự chứa không có cơ chế thu hồi tức thời, phải xem xét thời hạn token, cache xác minh và cơ chế từ chối phù hợp; không tuyên bố đạt 5 phút chỉ vì đã xóa khóa khỏi một store.
+5-minute revocation is an end-to-end requirement spanning secret provider, caches, target resources, and related sessions, not just the time to send the command. If a database keeps old authenticated sessions open indefinitely, close sessions or add enforcement. If self-contained tokens lack instant revocation, evaluate token lifetime, verification caches, and appropriate rejection mechanisms; do not claim 5 minutes was achieved merely because a key was deleted from one store.
 
-Với rotation có kế hoạch, cửa sổ cùng chấp nhận cũ–mới phải kết thúc theo giới hạn đã chốt. Với sự cố lộ credential, không kéo dài cửa sổ chỉ để giảm lỗi. Nếu phụ thuộc bên ngoài không hỗ trợ mục tiêu, phải thay thiết kế, giới hạn phạm vi hoặc ghi nhận yêu cầu chưa đạt cùng ngoại lệ được quản lý.
+For planned rotation, the dual-acceptance window must end at the locked-in limit. For a credential-exposure incident, do not extend the window merely to reduce errors. If an external dependency cannot support the target, change the design, limit scope, or record an unmet requirement with a managed exception.
 
-### 8.3. Khóa mã hóa dữ liệu có vòng đời khác credential đăng nhập
+### 8.3. Data encryption keys have a different lifecycle than login credentials
 
-Không áp dụng máy móc quy tắc “xóa version cũ sau 10 phút” cho khóa giải mã dữ liệu. Dữ liệu hoặc backup cũ có thể vẫn cần key cũ. Rotation khóa mã hóa phải xác định dữ liệu nào dùng key nào, cách rewrap/re-encrypt, quyền giải mã lịch sử và điều kiện được hủy key.
+Do not mechanically apply a "delete old version after 10 minutes" rule to data decryption keys. Old data or backups may still need old keys. Encryption key rotation must define which data uses which key, how rewrap/re-encryption works, historical decryption permissions, and conditions allowing key destruction.
 
-Production key không được cấp cho staging chỉ để đọc một bản sao dữ liệu production. Việc chuyển dữ liệu cần đi qua quy trình có thẩm quyền để giảm nhạy cảm và mã hóa bằng key của môi trường đích, với bằng chứng không mang quyền production xuống dưới.
+Production keys must not be granted to staging merely to read a copy of production data. Data transfers must go through an authoritative process to reduce sensitivity and re-encrypt using the target environment's key, with evidence that production privileges were not carried downward.
 
-Hủy key quá sớm có thể làm mất khả năng phục hồi. Giữ key cũ vô thời hạn với quyền giải mã rộng cũng tạo rủi ro. Cần gắn thời gian giữ với vòng đời dữ liệu, backup và kế hoạch phục hồi cụ thể; các SLO credential ở mục 8.2 chỉ áp dụng cho loại đã được đặc tả.
+Destroying keys too early can cause loss of recoverability. Keeping old keys indefinitely with broad decryption permissions also creates risk. Tie retention periods to concrete data, backup, and recovery plans; the credential SLOs in section 8.2 apply only to the specified types.
 
-## 9. Audit, sự cố và phục hồi
+## 9. Audit, incidents, and recovery
 
-### 9.1. Ghi bằng chứng mà không ghi secret
+### 9.1. Recording evidence without recording secrets
 
-Sự kiện cấp, đọc, sử dụng qua broker, bị từ chối, đổi binding, rotation, thu hồi và break-glass cần ghi được chủ thể, môi trường, dịch vụ, mục đích, resource ID, version ID, quyết định, mã lý do và thời điểm. Độ chi tiết của log phải đủ đối chiếu consumer với thay đổi tại provider và tài nguyên đích.
+Events for issuance, reading, brokered usage, denial, binding changes, rotation, revocation, and break-glass must record principal, environment, service, purpose, resource ID, version ID, decision, reason code, and timestamp. Log granularity must suffice to correlate consumers with changes at the provider and target resources.
 
-Không ghi secret value, private key, connection string chứa password, token trong header hoặc payload đầy đủ. Không gắn giá trị tùy ý do caller cung cấp làm nhãn metric. Endpoint lỗi và diagnostic phải theo cùng quy tắc che dữ liệu, không chỉ log ứng dụng chính.
+Do not log secret values, private keys, connection strings containing passwords, tokens in headers, or full payloads. Do not attach arbitrary caller-supplied values as metric labels. Error and diagnostic endpoints must follow the same redaction rules, not just primary application logs.
 
-Quyền đọc log, sửa cấu hình audit và thời hạn lưu phải có chủ sở hữu. Trong hồ sơ ví dụ, giữ audit truy cập và thay đổi binding 90 ngày; đây là tham số vận hành minh họa cần điều chỉnh theo nhu cầu thực tế. Không coi mốc này là yêu cầu pháp lý chung.
+Log read permissions, audit config edit permissions, and retention periods must have owners. In the example profile, access and binding-change audits are retained for 90 days; this is an illustrative operational parameter to adjust to real needs. Do not treat this mark as a general legal requirement.
 
-### 9.2. Khi nghi ngờ secret đi sai môi trường
+### 9.2. When cross-environment secret misuse is suspected
 
-Quy trình nên gồm:
+The procedure should include:
 
-1. Chặn đường cấp phát hoặc role gây vượt ranh giới; xác định consumer và resource thật qua ID, không lan truyền giá trị secret vào kênh điều tra.
-2. Thu hồi credential/khả năng bị lộ tại nơi chấp nhận; xử lý phiên, token hoặc pool liên quan theo phạm vi sự cố.
-3. Xác định dữ liệu và thao tác có thể đã xảy ra, cùng các bản sao trong log, artifact, dump hoặc backup.
-4. Cấp credential mới đúng phạm vi và sửa binding/quyền gốc; không chỉ đổi tên secret hoặc xóa một file cấu hình.
-5. Kiểm thử quyền chéo, thu hồi và khôi phục trước khi bật lại consumer bị ảnh hưởng.
+1. Block the provisioning path or role causing the boundary crossing; identify actual consumers and resources via IDs without propagating secret values into investigation channels.
+2. Revoke exposed credentials/capabilities at the accepting parties; handle related sessions, tokens, or pools per incident scope.
+3. Identify data and operations that may have occurred, along with copies in logs, artifacts, dumps, or backups.
+4. Provision new appropriately scoped credentials and fix the root binding/permissions; do not merely rename a secret or delete one config file.
+5. Test cross-environment permissions, revocation, and recovery before re-enabling affected consumers.
 
-Nếu cùng một credential đã được dùng ở nhiều môi trường, phải điều tra tất cả nơi có khả năng chấp nhận nó. Rotate mỗi bản sao trong store mà bỏ nơi xác thực gốc không giải quyết được rủi ro.
+If the same credential was used across multiple environments, investigate every place capable of accepting it. Rotating only the copy in a store while skipping the original authentication point does not resolve the risk.
 
-### 9.3. Phục hồi không được thay đổi ranh giới
+### 9.3. Recovery must not alter boundaries
 
-Khôi phục secret store, agent hoặc deployment phải giữ nguyên phạm vi principal và resource. Backup mã hóa vẫn là dữ liệu nhạy cảm, cần quyền khôi phục và giải mã riêng; không tự động đưa toàn bộ secret production vào một môi trường thử để xác nhận backup dùng được.
+Restoring a secret store, agent, or deployment must preserve principal and resource scopes. Encrypted backups remain sensitive data requiring separate restore and decryption permissions; do not automatically dump all production secrets into a test environment to verify a backup works.
 
-Mất secret store không phải lý do để bật credential dùng chung, bỏ kiểm tra môi trường hoặc xuất secret vào file tạm không được quản lý. Có thể phục hồi qua site cùng miền production hoặc cơ chế đã được thiết kế, nhưng phải kiểm tra lại danh tính, version hợp lệ và trạng thái thu hồi.
+A secret store outage is no reason to enable shared credentials, skip environment checks, or export secrets into unmanaged temporary files. Recovery may proceed via a same-production-domain site or designed mechanism, but must re-verify identity, valid versions, and revocation status.
 
-Rollback ứng dụng cũng phải đọc binding hiện hành. Không khôi phục credential đã thu hồi chỉ để một phiên bản mã cũ chạy được. Khả năng tương thích với version mới cần được xét trước rotation; nếu không còn consumer an toàn để chạy, xử lý theo kế hoạch khôi phục đã xác định thay vì phá ranh giới.
+Application rollbacks must also read current bindings. Do not restore revoked credentials merely to make an old code version run. Compatibility with new versions must be evaluated before rotation; if no safe consumer remains to run, follow the defined recovery plan rather than breaking boundaries.
 
-### 9.4. Break-glass và môi trường bị hủy
+### 9.4. Break-glass and decommissioned environments
 
-Quyền khẩn cấp cần principal riêng, phạm vi cụ thể, người chịu trách nhiệm, thời hạn và audit. Với hồ sơ ví dụ, quyền hết hạn trong tối đa 30 phút, có cảnh báo và cần một quyết định mới nếu phải cấp lại; không tự gia hạn trong script nền.
+Emergency privileges require a dedicated principal, concrete scope, accountable person, expiration, and audit. In the example profile, access expires in at most 30 minutes, triggers alerts, and requires a new decision to re-grant; no auto-renewal in background scripts.
 
-Khi môi trường preview/test bị hủy, phải thu hồi danh tính, credential và đường cấp phát của nó, dọn tài nguyên đích và kiểm tra không còn consumer hợp lệ. Hủy pod không tự thu hồi token đã được sao chép. Với key mã hóa, việc hủy vật liệu vẫn phải tuân theo điều kiện dữ liệu/backup ở mục 8.3.
+When a preview/test environment is destroyed, revoke its identities, credentials, and provisioning paths, clean up target resources, and verify no valid consumers remain. Destroying a pod does not automatically revoke copied tokens. For encryption keys, material destruction must still obey the data/backup conditions in section 8.3.
 
-## 10. Ma trận yêu cầu bảo mật có thể kiểm chứng
+## 10. Matrix of verifiable security requirements
 
-Từ “phải” trong bảng sau mô tả nghĩa vụ của hồ sơ tham chiếu. Khi áp dụng cho sản phẩm thật, nhóm cần chốt môi trường, chủ sở hữu và giá trị thời gian theo rủi ro. Các mã giúp liên kết yêu cầu với kiến trúc và ca nghiệm thu.
+The word "must" in the table below describes obligations of the reference profile. When applying to a real product, the team must finalize environments, owners, and timing values per risk. IDs link requirements to architecture and acceptance cases.
 
-| ID / rủi ro | Yêu cầu | Điểm cưỡng chế và chủ sở hữu | Bằng chứng chấp nhận |
+| ID / risk | Requirement | Enforcement point and owner | Acceptance evidence |
 |---|---|---|---|
-| ENVSEC-01 / R1, R2 | Môi trường và dịch vụ của consumer phải được xác định từ danh tính/ngữ cảnh có thẩm quyền; caller không được tự chọn quyền bằng biến `ENV` hay tham số job. | Nền tảng danh tính và secret broker | AC-01: thay tham số không mở được resource production; quyết định gắn đúng principal. |
-| ENVSEC-02 / R1 | Principal runtime chỉ được đọc/dùng đúng resource và purpose trong môi trường được cấp; không có wildcard vượt miền. | Policy provider/broker; chủ secret | AC-02: đọc và dùng chéo staging–production bị từ chối tại nơi cấp quyền, không chỉ ở UI. |
-| ENVSEC-03 / R1, R4 | Credential/khóa và quyền tài nguyên đích phải được tách; production không chấp nhận credential hoặc khả năng ký của staging ngoài chính sách đã xác định. | IAM/database/API và bên xác minh; chủ tài nguyên | AC-03: credential/token thử đúng môi trường được chấp nhận, dùng chéo bị từ chối và không có tác động nghiệp vụ. |
-| ENVSEC-04 / R2 | Binding phải ràng buộc principal, secret resource, mục đích và đích; thiếu/sai binding phải chặn thao tác phụ thuộc secret, không fallback sang môi trường khác. | Loader cấu hình và runtime; nhóm tính năng | AC-04: sai reference/đích hoặc thiếu secret không tạo kết nối nghiệp vụ ngoài phạm vi; readiness phản ánh đúng. |
-| ENVSEC-05 / R3 | Artifact dùng qua nhiều môi trường không được chứa secret runtime; job chưa đáng tin không được lấy hoặc gián tiếp sử dụng quyền production. | CI/CD, registry và cấu hình triển khai; nhóm release | AC-05: kiểm tra đầu ra và thử principal CI; không lấy secret production hoặc sửa workload production bằng đường không được cấp. |
-| ENVSEC-06 / R5 | Credential xác thực cache tối đa 60 giây; lỗi refresh không gia hạn hoặc đổi môi trường; giá trị bị thu hồi không được dùng tiếp theo cơ chế thu hồi. | SDK/agent và pool; nhóm runtime | AC-06: đồng hồ kiểm soát chứng minh cache hit không kéo dài hạn, outage không kích hoạt fallback. |
-| ENVSEC-07 / R5 | Consumer chuyển sang version mới trong 5 phút, cửa sổ cùng chấp nhận có kế hoạch tối đa 10 phút; thu hồi đầu cuối tối đa 5 phút. | Chủ secret, chủ tài nguyên và runtime | AC-07: đo version runtime và việc chấp nhận tại đích, gồm kết nối/phiên cũ. |
-| ENVSEC-08 / R3, R6 | Audit phải có principal, resource/version, môi trường và quyết định, giữ 90 ngày theo hồ sơ; không có secret trong log/trace/lỗi. | Provider, runtime và hệ thống audit; nhóm vận hành | AC-08: đối chiếu sự kiện và kiểm tra che dữ liệu trên tất cả đầu ra trong phạm vi. |
-| ENVSEC-09 / R1, R6 | Một lần truy cập production trái môi trường bị từ chối phải tạo cảnh báo trong 60 giây. | Giám sát và nơi cưỡng chế quyền; nhóm an toàn | AC-08: gây sự kiện fixture và đo từ thời điểm từ chối tới cảnh báo. |
-| ENVSEC-10 / R5, R6 | Restore/rollback phải giữ quyền môi trường và trạng thái thu hồi; key giải mã lịch sử chỉ được hủy khi điều kiện dữ liệu/backup đã đạt. | Quy trình khôi phục và quản lý key; chủ dữ liệu | AC-09: phục hồi cô lập có dữ liệu mẫu, không đưa quyền production xuống staging và không làm mất khả năng giải mã được yêu cầu. |
-| ENVSEC-11 / R6 | Break-glass phải giới hạn phạm vi, audit và hết hạn tối đa 30 phút, không tự gia hạn. | Nơi cấp quyền khẩn cấp; nhóm vận hành có thẩm quyền | AC-10: quyền hoạt động trong phạm vi rồi mất hiệu lực đúng hạn ở cả provider và đích liên quan. |
-| ENVSEC-12 / R1, R6 | Hủy môi trường phải thu hồi principal/credential của nó; không tái dùng credential cho môi trường mới. | Quản lý vòng đời môi trường; chủ nền tảng | AC-11: danh tính hoặc credential được giữ từ môi trường đã hủy không còn đọc secret hoặc truy cập tài nguyên. |
+| ENVSEC-01 / R1, R2 | Consumer environment and service must be determined from authoritative identity/context; callers must not choose permissions via `ENV` variables or job parameters. | Identity platform and secret broker | AC-01: changing parameters does not open production resources; decisions bind to the right principal. |
+| ENVSEC-02 / R1 | Runtime principals may read/use only the exact resource and purpose in the granted environment; no cross-domain wildcards. | Provider/broker policy; secret owner | AC-02: cross staging–production read and use are denied at the authorization point, not just in UI. |
+| ENVSEC-03 / R1, R4 | Credentials/keys and target resource permissions must be separated; production must not accept staging credentials or signing capabilities outside defined policy. | IAM/database/API and verifiers; resource owner | AC-03: test credentials/tokens in right environment are accepted, cross-environment use is denied with no business impact. |
+| ENVSEC-04 / R2 | Bindings must bind principal, secret resource, purpose, and target; missing/invalid bindings must block secret-dependent operations with no fallback to another environment. | Config loader and runtime; feature team | AC-04: wrong reference/target or missing secret creates no out-of-scope business connections; readiness reflects accurately. |
+| ENVSEC-05 / R3 | Artifacts promoted across environments must contain no runtime secrets; untrusted jobs must not fetch or indirectly use production privileges. | CI/CD, registry, and deploy config; release team | AC-05: inspect outputs and test CI principals; cannot fetch production secrets or alter production workloads via ungranted paths. |
+| ENVSEC-06 / R5 | Auth credentials cache at most 60 seconds; refresh errors neither extend nor switch environments; revoked values cannot keep being used per revocation mechanism. | SDK/agent and pools; runtime team | AC-06: controlled clock proves cache hits do not extend expiry, outages do not trigger fallback. |
+| ENVSEC-07 / R5 | Consumers switch to new versions within 5 minutes, planned dual-acceptance window at most 10 minutes; end-to-end revocation at most 5 minutes. | Secret owner, resource owner, and runtime | AC-07: measure runtime versions and target acceptance, including existing connections/sessions. |
+| ENVSEC-08 / R3, R6 | Audits must record principal, resource/version, environment, and decision, retained 90 days per profile; no secrets in logs/traces/errors. | Provider, runtime, and audit system; ops team | AC-08: reconcile events and verify data redaction across all outputs in scope. |
+| ENVSEC-09 / R1, R6 | One denied cross-environment production access attempt must raise an alert within 60 seconds. | Monitoring and enforcement point; security team | AC-08: generate fixture event and measure from denial timestamp to alert. |
+| ENVSEC-10 / R5, R6 | Restore/rollback must preserve environment permissions and revocation state; historical decryption keys are destroyed only when data/backup conditions are met. | Recovery procedure and key management; data owner | AC-09: isolated restore with sample data neither brings production privileges down to staging nor loses required decryption capability. |
+| ENVSEC-11 / R6 | Break-glass must have bounded scope, audit, and maximum 30-minute expiration, without auto-renewal. | Emergency privilege issuer; authorized ops team | AC-10: privilege works in scope then loses effect on schedule at both provider and related targets. |
+| ENVSEC-12 / R1, R6 | Environment teardown must revoke its principals/credentials; credentials must not be reused for a new environment. | Environment lifecycle management; platform owner | AC-11: identities or credentials retained from torn-down environments can no longer read secrets or access resources. |
 
-Ví dụ yêu cầu yếu: “staging và production dùng file `.env` khác nhau”. Cách kiểm chứng tốt hơn là ENVSEC-02 kết hợp ENVSEC-03: principal staging bị từ chối lấy secret production, đồng thời tài nguyên production từ chối credential staging. Hai điều kiện này bảo vệ hai đường lạm dụng khác nhau.
+Example weak requirement: "staging and production use different `.env` files." Better verification is ENVSEC-02 combined with ENVSEC-03: the staging principal is denied fetching production secrets, while production resources deny staging credentials. These two conditions guard two distinct abuse paths.
 
-## 11. Thiết kế test và acceptance criteria
+## 11. Test design and acceptance criteria
 
-### 11.1. Môi trường và phương pháp đo
+### 11.1. Environment and measurement method
 
-Dùng secret provider/broker thử, tài nguyên đích cô lập, principal thử và credential ngắn hạn không có quyền dữ liệu thật. Với khóa ký, dùng issuer và bên xác minh fixture. Không thử đăng nhập chéo bằng credential production thật từ staging chỉ để chứng minh một yêu cầu.
+Use test secret providers/brokers, isolated target resources, test principals, and short-lived credentials without access to real data. For signing keys, use fixture issuers and verifiers. Do not attempt cross-environment login using real production credentials from staging merely to prove a requirement.
 
-Đo ít nhất ở ba nơi: quyết định cấp quyền tại provider, version/binding tại consumer và việc chấp nhận thao tác tại đích. HTTP 403 từ API hoặc một dòng “wrong environment” trong log ứng dụng không chứng minh provider và tài nguyên đích có ranh giới độc lập.
+Measure at least three points: authorization decisions at the provider, version/binding at the consumer, and operation acceptance at the target. HTTP 403 from an API or a "wrong environment" line in application logs does not prove the provider and target resources have independent boundaries.
 
-Các giới hạn thời gian cần mốc bắt đầu/kết thúc và sai số đo được chấp thuận trước. Dùng đồng hồ đơn điệu khi đo trong một tiến trình; khi đối chiếu nhiều hệ thống, phải xử lý sai lệch đồng hồ và độ trễ thu thập. Không log giá trị secret để tạo bằng chứng.
+Timing bounds require agreed start/end timestamps and measurement tolerance. Use a monotonic clock when measuring within a single process; when correlating multiple systems, account for clock skew and collection latency. Do not log secret values to create evidence.
 
-### 11.2. Các ca nghiệm thu
+### 11.2. Acceptance test cases
 
-**AC-01 — Không tự khai môi trường để nâng quyền, truy vết ENVSEC-01.**
+**AC-01 — Cannot self-declare environment to escalate privilege, traces to ENVSEC-01.**
 
-- Given: principal thử được cấp quyền cho `report-api-staging` và không có quyền production.
-- When: đổi `ENV`, secret reference, tham số environment hoặc payload job thành production.
-- Then: quyền hiệu lực không chuyển sang production; resource production không được trả về; audit ghi principal thật và quyết định từ chối ở nơi cấp quyền.
-- Đối chứng: binding staging hợp lệ vẫn hoạt động, tránh kết luận sai do toàn bộ provider đang lỗi.
+- Given: a test principal granted permissions for `report-api-staging` and having no production permissions.
+- When: `ENV`, secret reference, environment parameter, or job payload is changed to production.
+- Then: effective permissions do not switch to production; production resources are not returned; audit records the true principal and denial decision at the authorization point.
+- Control check: valid staging binding still works, avoiding false conclusions from a full provider outage.
 
-**AC-02 — Kiểm tra quyền đọc và quyền sử dụng, truy vết ENVSEC-02.**
+**AC-02 — Testing read and usage permissions, traces to ENVSEC-02.**
 
-Thử principal staging đọc resource production, liệt kê namespace production và gọi broker ký/giải mã cho mục đích production. Mọi khả năng ngoài quyền phải bị từ chối. Thử chiều ngược lại cho principal runtime production nếu thiết kế không cấp quyền staging; quyền rộng của con người quản trị phải là principal khác và được ghi riêng. Không chỉ kiểm tra rằng hai secret có tên khác nhau.
+Test the staging principal attempting to read production resources, list production namespaces, and call the broker to sign/decrypt for production purposes. Every out-of-privilege capability must be denied. Test the reverse direction for the production runtime principal if the design does not grant staging permissions; broad human administrative privileges must be a separate principal and recorded separately. Do not check merely that two secrets have different names.
 
-**AC-03 — Bên nhận từ chối khả năng sai môi trường, truy vết ENVSEC-03.**
+**AC-03 — Recipient rejects wrong-environment capabilities, traces to ENVSEC-03.**
 
-Credential staging phải dùng được với tài nguyên staging trong phạm vi được cấp và bị production fixture từ chối. Token hoặc thông điệp do khóa staging tạo phải bị bên xác minh production từ chối, kể cả khi cấu trúc đúng và chữ ký hợp lệ với khóa staging. Kiểm tra issuer/audience/trust configuration theo hợp đồng. Bằng chứng cần cho thấy không có thay đổi dữ liệu hoặc hành động nghiệp vụ ở đích production fixture.
+Staging credentials must work with staging resources within granted scope and be rejected by production fixtures. Tokens or messages produced by staging keys must be rejected by the production verifier, even when structurally valid and properly signed with the staging key. Check issuer/audience/trust configuration per contract. Evidence must show no data modification or business action occurred at the production fixture target.
 
-**AC-04 — Cấu hình thiếu, sai hoặc bị tráo, truy vết ENVSEC-04.**
+**AC-04 — Missing, invalid, or swapped configuration, traces to ENVSEC-04.**
 
-Lần lượt cấu hình thiếu binding, trỏ production secret từ staging, đổi metadata không có thẩm quyền và trỏ credential staging tới target production fixture. Consumer không bật thao tác phụ thuộc secret đó, không gửi credential tới đích ngoài hợp đồng và không tìm credential mặc định. Quan sát cả provider call, readiness và kết nối nghiệp vụ; kết nối có thẩm quyền tới secret store không phải kết nối nghiệp vụ bị cấm của ca này.
+In turn configure a missing binding, point to a production secret from staging, change metadata without authority, and point staging credentials to a production fixture target. The consumer does not enable the secret-dependent operation, does not send credentials to out-of-contract targets, and does not search for default credentials. Observe provider calls, readiness, and business connections; an authorized connection to the secret store is not a prohibited business connection in this case.
 
-**AC-05 — Artifact và pipeline, truy vết ENVSEC-05.**
+**AC-05 — Artifacts and pipelines, traces to ENVSEC-05.**
 
-Build bằng credential fixture có dấu hiệu nhận biết, kiểm tra đầu ra trong phạm vi gồm image/layer, cache được lưu, artifact, báo cáo và log. Artifact được promote không có secret runtime của môi trường. Job chạy nguồn chưa đáng tin bị từ chối lấy role/secret production và bị từ chối sửa workload hoặc binding production. Job release được cấp hợp lệ chỉ hoạt động trong phạm vi đã định. Một công cụ quét không tìm thấy marker chỉ là một phần bằng chứng, không chứng minh mọi đường quyền gián tiếp đã được kiểm soát.
+Build using a fixture credential with a recognizable marker, inspect outputs in scope including images/layers, saved caches, artifacts, reports, and logs. Promoted artifacts contain no environment runtime secrets. Jobs running untrusted sources are denied fetching production roles/secrets and denied modifying production workloads or bindings. Validly granted release jobs operate only within defined scope. A scanner finding no markers is only partial evidence and does not prove every indirect privilege path is controlled.
 
-**AC-06 — Hạn cache và mất provider, truy vết ENVSEC-06.**
+**AC-06 — Cache expiration and provider outage, traces to ENVSEC-06.**
 
-Lấy version fixture tại `t0`, cho provider ngừng phục vụ và liên tục đọc trúng cache. Không lần cache hit nào được đẩy hạn quá `t0 + 60 giây`; sau hạn, thao tác mới phụ thuộc credential phải dừng theo hợp đồng. Khởi động tiến trình mới trong outage cũng không dùng credential mặc định. Khôi phục provider rồi xác minh consumer nạp đúng version, đúng môi trường trước khi bật lại. Thử thông báo thu hồi khi cache còn hạn để xác nhận TTL không ghi đè quyết định thu hồi.
+Fetch a fixture version at `t0`, make the provider stop serving, and repeatedly hit the cache. No cache hit may push expiration past `t0 + 60 seconds`; past expiration, new credential-dependent operations must stop per contract. Newly started processes during the outage also do not use default credentials. Restore the provider and verify consumers load the right version and environment before re-enabling. Send a revocation notice while cache is still valid to confirm TTL does not override revocation decisions.
 
-**AC-07 — Rotation và thu hồi đầu cuối, truy vết ENVSEC-07.**
+**AC-07 — End-to-end rotation and revocation, traces to ENVSEC-07.**
 
-Tạo version mới riêng cho staging và kích hoạt tại thời điểm đã ghi nhận. Trong 5 phút, mọi consumer staging đang hoạt động chuyển sang version mới; version/binding production không đổi do thao tác này. Đóng cửa sổ cùng chấp nhận cũ–mới trong tối đa 10 phút theo kế hoạch và thử xác thực bằng credential cũ tại fixture.
+Create a new version dedicated to staging and activate it at a recorded timestamp. Within 5 minutes, all active staging consumers switch to the new version; production versions/bindings do not change from this operation. Close the planned dual-acceptance window in at most 10 minutes and attempt authentication using the old credential at the fixture.
 
-Tiếp theo, thu hồi khẩn cấp credential mới tại nguồn có thẩm quyền khi có cả kết nối mới, pool sẵn có và phiên đã mở. Trong 5 phút từ lúc lệnh được chấp nhận, không đường nào thuộc phạm vi còn sử dụng được credential/phiên bị thu hồi. Nếu xóa version khỏi store mà phiên cũ vẫn thao tác được, ca chưa đạt. Không dùng nội dung secret làm nhãn nhận diện trong bằng chứng; dùng resource/version ID và mã phiên fixture.
+Next, perform emergency revocation of the new credential at the authoritative source while new connections, existing pools, and open sessions exist. Within 5 minutes from when the command is accepted, no path in scope may continue using the revoked credential/session. If deleting the version from the store still leaves old sessions able to operate, the case fails. Do not use secret contents as identifying labels in evidence; use resource/version IDs and fixture session IDs.
 
-**AC-08 — Audit, che dữ liệu và cảnh báo, truy vết ENVSEC-08/09.**
+**AC-08 — Audit, redaction, and alerting, traces to ENVSEC-08/09.**
 
-Phát sinh thao tác cho phép, từ chối, đổi binding và rotation. Đối chiếu principal, resource/version ID, môi trường, quyết định và thời điểm giữa provider, consumer và đích. Dùng marker secret thử để kiểm tra log, trace, lỗi API và diagnostic; giá trị không được xuất hiện. Một lần principal staging bị từ chối truy cập production fixture phải tạo cảnh báo trong 60 giây. Kiểm tra cấu hình quyền và thời hạn lưu 90 ngày; không cần chờ thật 90 ngày để xác minh policy giữ/xóa dữ liệu và quyền sửa policy.
+Generate allowed, denied, binding-change, and rotation operations. Reconcile principal, resource/version ID, environment, decision, and timestamp across provider, consumer, and target. Use test secret markers to inspect logs, traces, API errors, and diagnostics; values must not appear. One staging principal denied access to a production fixture must raise an alert within 60 seconds. Verify permission settings and 90-day retention; there is no need to wait 90 real days to verify retention/deletion policies and policy edit permissions.
 
-**AC-09 — Restore, rollback và key lịch sử, truy vết ENVSEC-10.**
+**AC-09 — Restore, rollback, and historical keys, traces to ENVSEC-10.**
 
-Phục hồi backup thử trong miền được cấp quyền bằng key fixture tương ứng. Credential đã thu hồi không được tái hoạt động, rollback consumer không lấy version đã bị cấm và staging không được cấp key production. Với dữ liệu mã hóa mẫu còn trong thời hạn lưu, key lịch sử cần thiết vẫn giải mã được theo quyền; chỉ hủy key khi bằng chứng migration/backup cho thấy điều kiện đã đạt. Ca phải xác nhận cả việc giữ ranh giới và khả năng phục hồi dữ liệu.
+Restore a test backup inside an authorized domain using the corresponding fixture key. Revoked credentials must not reactivate, consumer rollback must not fetch prohibited versions, and staging must not receive production keys. For sample encrypted data still within retention, required historical keys still decrypt per permissions; destroy keys only when migration/backup evidence shows conditions are met. The case must confirm both boundary preservation and data recoverability.
 
-**AC-10 — Break-glass hết hạn, truy vết ENVSEC-11.**
+**AC-10 — Break-glass expiration, traces to ENVSEC-11.**
 
-Cấp principal khẩn cấp fixture đúng phạm vi với hạn 30 phút hoặc ngắn hơn. Kiểm tra audit và cảnh báo, thử hành động ngoài phạm vi rồi đẩy thời gian kiểm thử tới sau hạn. Quyền phải hết hiệu lực tại nơi cấp secret và tài nguyên liên quan; token/phiên còn tồn tại phải được xét theo mục tiêu thu hồi đã chốt. Không coi việc giao diện hiển thị “expired” là bằng chứng quyền đích đã mất.
+Grant a properly scoped emergency fixture principal with a 30-minute or shorter lifetime. Verify audit and alerts, attempt an out-of-scope action, then advance test time past expiration. Permissions must expire at both the secret issuer and related resources; surviving tokens/sessions must be evaluated against the agreed revocation target. Do not treat the UI showing "expired" as proof target permissions are gone.
 
-**AC-11 — Hủy môi trường, truy vết ENVSEC-12.**
+**AC-11 — Environment teardown, traces to ENVSEC-12.**
 
-Tạo môi trường preview fixture, cấp principal/credential và giữ một bản thử cho kiểm tra. Hủy môi trường bằng quy trình vận hành; xác minh principal cũ không đọc secret và credential cũ không dùng được ở tài nguyên đích. Môi trường preview mới phải được cấp vòng đời quyền riêng, không nhận lại credential cũ chỉ vì dùng cùng tên nhánh.
+Create a fixture preview environment, issue principals/credentials, and retain a test copy for verification. Destroy the environment using the operational procedure; verify old principals cannot read secrets and old credentials no longer work at target resources. A new preview environment must receive its own permission lifecycle rather than inheriting old credentials merely for sharing a branch name.
 
-### 11.3. Điều kiện hoàn tất nghiệm thu
+### 11.3. Criteria for completing acceptance
 
-Một tính năng đáp ứng hồ sơ khi có danh mục binding và chủ sở hữu, bằng chứng quyền tại provider và đích, các ca AC-01–AC-11 đạt trên kiến trúc triển khai, cùng quy trình rotation/khôi phục đo được. Các đường CI, cache, pool, signing/decryption broker và quyền gián tiếp phải nằm trong phạm vi đã đánh giá.
+A feature meets the profile when there is an inventory of bindings and owners, permission evidence at provider and target, cases AC-01–AC-11 pass on the deployment architecture, and rotation/recovery procedures are measurable. CI paths, caches, pools, signing/decryption brokers, and indirect privileges must be within the evaluated scope.
 
-Từng kết luận cần gắn với phiên bản policy, consumer, cấu hình danh tính và tài nguyên đích. Thiếu bằng chứng hoặc phụ thuộc không đáp ứng SLO phải được ghi nhận là chưa đạt hoặc ngoại lệ có phạm vi, thời hạn và người chịu trách nhiệm; không tự đổi thành đạt vì ứng dụng vẫn chạy.
+Each conclusion must bind to policy version, consumer, identity config, and target resource. Missing evidence or dependencies failing SLOs must be recorded as unmet or a scoped, time-bound exception with an accountable owner; do not mark passing merely because the application stays running.
 
-Các ca trên là đặc tả nghiệm thu cho người triển khai, không phải tuyên bố rằng một hệ thống cụ thể đã được kiểm thử. Khi đổi secret manager, trust policy, SDK cache, CI identity, topology hoặc cách tài nguyên xác thực phiên, cần thực hiện lại các ca bị ảnh hưởng trước khi giữ nguyên kết luận.
+These cases are acceptance specifications for implementers, not a claim that a specific system has been tested. When changing secret managers, trust policies, SDK caches, CI identities, topologies, or how resources authenticate sessions, re-run affected cases before retaining prior conclusions.
 
-## 12. Các tình huống cần quyết định riêng
+## 12. Situations requiring separate decisions
 
-### 12.1. Đối tác chỉ cấp một credential cho nhiều môi trường
+### 12.1. Partner issues only one credential for multiple environments
 
-Không sao chép credential đó vào hai namespace rồi tuyên bố đã tách. Cần yêu cầu credential sandbox hoặc quyền giới hạn thật sự nếu đối tác hỗ trợ. Một phương án khác là giữ quyền nhạy cảm ở một integration gateway thuộc miền được cấp, chỉ cho môi trường thấp thực hiện một tập thao tác thử an toàn qua policy có thể kiểm chứng.
+Do not copy that credential into two namespaces and claim separation. Request sandbox credentials or real scoped permissions if the partner supports them. Another option is keeping sensitive permissions in an integration gateway within the granted domain, allowing lower environments to perform only a safe set of test operations through verifiable policy.
 
-Gateway vẫn phải xác thực caller, giới hạn mục đích và không cho staging điều khiển tùy ý request dùng credential production. Nếu không có cách ngăn tác động production, tính năng tích hợp từ môi trường thấp chưa đáp ứng yêu cầu cô lập; cần thay thiết kế hoặc quản lý ngoại lệ, không che bằng tên secret.
+The gateway must still authenticate callers, restrict purpose, and prevent staging from arbitrarily controlling requests that use production credentials. If there is no way to prevent production impact, the lower-environment integration does not meet isolation requirements; change the design or manage an exception rather than masking it with secret names.
 
-### 12.2. Nhiều môi trường dùng chung hạ tầng
+### 12.2. Multiple environments sharing infrastructure
 
-Có thể dùng chung cụm hoặc provider nhưng cần principal, policy, tài khoản và tài nguyên logic riêng với bằng chứng phù hợp. Đồng thời phải xem xét ai có quyền quản trị hạ tầng chung và hậu quả nếu ranh giới đó bị vượt. Tách secret không thay thế cách ly workload hoặc phân quyền dữ liệu.
+A cluster or provider may be shared, provided separate principals, policies, accounts, and logical resources exist with appropriate evidence. At the same time, examine who holds admin privileges over the shared infrastructure and the impact if that boundary is crossed. Separating secrets does not replace workload isolation or data authorization.
 
-### 12.3. Kiểm thử cần dữ liệu gần production
+### 12.3. Testing needs near-production data
 
-Dùng dữ liệu tổng hợp hoặc tập dữ liệu được xử lý theo quy trình có thẩm quyền, cùng credential và key của môi trường thử. Dữ liệu giống thật không đòi hỏi dùng cùng credential. Nếu phải kiểm tra trên dữ liệu production thật, hoạt động đó cần thuộc miền production và được cấp quyền theo đúng rủi ro của dữ liệu.
+Use synthetic data or datasets processed via an authoritative workflow, together with test-environment credentials and keys. Realistic data does not require using the same credentials. If testing on real production data is unavoidable, that activity must belong to the production domain and be authorized commensurate with the data's risk.
 
-Một đặc tả tốt cho secret theo môi trường nối được bốn yếu tố: danh tính có thẩm quyền, secret/khả năng được cấp, tài nguyên chấp nhận và vòng đời quyền. Khi một yếu tố thay đổi, hệ thống phải kiểm tra lại binding và giữ bằng chứng; việc có nhiều file cấu hình hoặc nhiều secret name chỉ là cách tổ chức đầu vào.
+A good specification for environment-specific secrets connects four elements: authoritative identity, issued secret/capability, accepting resource, and permission lifecycle. When one element changes, the system must re-verify the binding and retain evidence; having multiple config files or secret names is merely input organization.

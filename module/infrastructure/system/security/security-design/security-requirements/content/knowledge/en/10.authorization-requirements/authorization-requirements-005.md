@@ -1,163 +1,163 @@
-# RBAC: Phân quyền dựa trên vai trò
+# RBAC: Role-Based Access Control
 
-## 1. Mục tiêu và phạm vi
+## 1. Purpose and scope
 
-**RBAC (Role-Based Access Control)** là mô hình kiểm soát truy cập trong đó quyền được gắn với vai trò, còn chủ thể được gán các vai trò phù hợp. Thay vì cấp từng quyền riêng lẻ cho từng người, tổ chức mô tả những nhóm trách nhiệm có ý nghĩa và quản lý việc ai được đảm nhiệm các trách nhiệm đó.
+**RBAC (Role-Based Access Control)** is an access control model in which permissions are attached to roles, and subjects are assigned appropriate roles. Instead of granting individual permissions one by one to each person, an organization describes meaningful groups of responsibilities and manages who takes on those responsibilities.
 
-Trong chương **Yêu cầu authorization**, học RBAC cần đi xa hơn việc tạo bảng người dùng và bảng vai trò. Mục tiêu là đặc tả được:
+In the **Authorization requirements** chapter, learning RBAC must go beyond creating a users table and a roles table. The goal is to specify:
 
-- Vai trò nào được làm những hành động nào.
-- Quyền có hiệu lực trên tenant, tài nguyên và thời gian nào.
-- Ai được cấp, sửa, thu hồi vai trò và theo quy trình nào.
-- Các ràng buộc nào phải tiếp tục đúng khi một người có nhiều vai trò.
-- Hệ thống thực thi quyết định ở đâu và hành xử thế nào khi không xác định được quyền.
-- Cách kiểm chứng rằng quyền thực tế phù hợp với yêu cầu và rủi ro.
+- Which roles are permitted to perform which actions.
+- Which tenants, resources, and timeframes permissions apply to.
+- Who is allowed to grant, edit, and revoke roles, and under which workflow.
+- Which constraints must continue to hold when one person holds multiple roles.
+- Where the system enforces decisions and how it behaves when permissions cannot be determined.
+- How to verify that effective permissions match requirements and risks.
 
-Bài học liên kết RBAC với mục tiêu của đặc tả yêu cầu bảo mật: chuyển rủi ro thành hành vi bắt buộc, có phạm vi rõ, đo được và có bằng chứng xác minh. Các giá trị thời gian và dữ liệu nghiệp vụ trong ví dụ đều là giả định minh họa, không phải ngưỡng áp dụng chung.
+This lesson links RBAC to security requirements specification goals: turning risks into mandatory, well-scoped, measurable behaviors backed by verification evidence. Timing values and business data in the examples are illustrative assumptions, not universal thresholds.
 
-## 2. Phân biệt xác thực, vai trò và quyết định phân quyền
+## 2. Distinguishing authentication, roles, and authorization decisions
 
-**Xác thực** xác định chủ thể đang tương tác và bằng chứng về danh tính. **Phân quyền** quyết định chủ thể đó có được thực hiện một hành động trên một tài nguyên cụ thể trong ngữ cảnh hiện tại hay không.
+**Authentication** identifies the interacting subject and verifies identity evidence. **Authorization** decides whether that subject is permitted to perform an action on a specific resource in the current context.
 
-Một token hợp lệ hoặc một phiên đăng nhập còn hạn không đồng nghĩa người dùng được phép gọi mọi chức năng.
+A valid token or unexpired login session does not mean the user is permitted to call every function.
 
-Ví dụ:
+Example:
 
 ```text
-Chủ thể: nhân viên U
-Vai trò: người đề nghị mua hàng
-Hành động: purchase_request.submit
-Tài nguyên: phiếu mua hàng P
-Ngữ cảnh: tenant A, phiên hiện tại, trạng thái phiếu
+Subject: employee U
+Role: purchase requester
+Action: purchase_request.submit
+Resource: purchase request P
+Context: tenant A, current session, request state
 ```
 
-Để cho phép hành động, hệ thống có thể phải xác nhận đồng thời:
+To allow the action, the system may need to confirm simultaneously:
 
-1. U đã được xác thực và tài khoản còn được phép hoạt động.
-2. Vai trò của U có quyền gửi phiếu.
-3. Vai trò đó có hiệu lực trong tenant A.
-4. P thực sự thuộc tenant A.
-5. U thỏa điều kiện nghiệp vụ liên quan đến P.
-6. Không có ràng buộc an toàn nào bị vi phạm.
+1. U is authenticated and the account is still permitted to operate.
+2. U's role has permission to submit requests.
+3. That role is effective in tenant A.
+4. P actually belongs to tenant A.
+5. U satisfies business conditions associated with P.
+6. No security constraints are violated.
 
-Tên vai trò chỉ trả lời một phần của bài toán. Những điều kiện như “chỉ sửa phiếu do mình tạo” hoặc “không được duyệt phiếu của chính mình” cần được mô tả riêng, vì chúng phụ thuộc vào thuộc tính hoặc quan hệ của tài nguyên.
+A role name answers only part of the problem. Conditions like “only edit requests created by self” or “cannot approve own requests” must be described separately, because they depend on resource attributes or relationships.
 
-### 2.1. Các khái niệm nền tảng
+### 2.1. Core concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Chủ thể | Người dùng hoặc danh tính dịch vụ thực hiện hành động | Nhân viên, worker xử lý báo cáo |
-| Vai trò | Nhóm trách nhiệm được đặt tên | Người đề nghị, người phê duyệt |
-| Hành động | Thao tác nghiệp vụ cần kiểm soát | Tạo, gửi, duyệt, xuất dữ liệu |
-| Tài nguyên | Đối tượng bị đọc hoặc thay đổi | Phiếu mua hàng, báo cáo, cấu hình |
-| Quyền | Cho phép một hành động trên một loại hoặc tập tài nguyên theo đặc tả | `purchase_request.approve` |
-| Gán vai trò | Liên kết chủ thể với vai trò và phạm vi có hiệu lực | U là người phê duyệt trong tenant A |
-| Phiên | Ngữ cảnh tương tác của chủ thể | Phiên web, phiên công cụ quản trị |
-| Ràng buộc | Điều kiện giới hạn việc gán, kích hoạt hoặc sử dụng quyền | Không được tự duyệt phiếu đã tạo |
+| Subject | User or service identity performing an action | Employee, report processing worker |
+| Role | Named group of responsibilities | Requester, approver |
+| Action | Business operation requiring control | Create, submit, approve, export data |
+| Resource | Object being read or modified | Purchase request, report, configuration |
+| Permission | Allowing an action on a type or set of resources per specification | `purchase_request.approve` |
+| Role assignment | Linking a subject to a role and effective scope | U is an approver in tenant A |
+| Session | Interaction context of the subject | Web session, admin tool session |
+| Constraint | Condition limiting assignment, activation, or use of permissions | Cannot self-approve created requests |
 
-Tên quyền nên gắn với hành động nghiệp vụ, có ý nghĩa ổn định. Những tên như `button_17_visible` hoặc `page_3_access` khó mô tả đầy đủ các thao tác thực tế, đặc biệt khi cùng chức năng xuất hiện qua API hoặc tác vụ nền.
+Permission names should tie to business actions with stable meanings. Names like `button_17_visible` or `page_3_access` poorly describe real operations, especially when the same function appears via APIs or background tasks.
 
-## 3. Mô hình RBAC cơ bản
+## 3. Basic RBAC model
 
-Ký hiệu đơn giản:
+Simple notation:
 
-- `U`: tập chủ thể.
-- `R`: tập vai trò.
-- `P`: tập quyền.
-- `UA`: quan hệ gán chủ thể vào vai trò.
-- `PA`: quan hệ gán quyền cho vai trò.
-- `S`: tập phiên, nếu hệ thống hỗ trợ ngữ nghĩa kích hoạt vai trò theo phiên.
+- `U`: set of subjects.
+- `R`: set of roles.
+- `P`: set of permissions.
+- `UA`: assignment relation mapping subjects to roles.
+- `PA`: assignment relation mapping permissions to roles.
+- `S`: set of sessions, if the system supports per-session role activation semantics.
 
-Trong mô hình cơ bản không có phân cấp, quyền đến từ những vai trò đang có hiệu lực đối với chủ thể. Một số hệ thống dùng ngay tất cả vai trò đã gán; hệ thống khác cho phép chủ thể chỉ kích hoạt một tập con trong phiên. Đặc tả phải chọn rõ cách hiểu.
-
-```text
-Chủ thể
-    → Vai trò được gán và còn hiệu lực
-    → Vai trò được kích hoạt, nếu có
-    → Quyền của các vai trò
-    → Kiểm tra phạm vi và ràng buộc
-    → Quyết định cho phép hoặc từ chối
-```
-
-Với lựa chọn mặc định là hợp các quyền cho phép:
+In the basic model without hierarchy, permissions come from roles currently active for the subject. Some systems use all assigned roles immediately; others allow the subject to activate only a subset within a session. Specifications must pick the interpretation explicitly.
 
 ```text
-QuyenUngVien(chuThe, phien)
-    = Hop quyen cua cac vai tro hop le trong phien
+Subject
+    → Assigned and currently valid roles
+    → Activated roles, if applicable
+    → Permissions of those roles
+    → Scope and constraint checks
+    → Allow or deny decision
 ```
 
-Quyền ứng viên chưa đủ để thực hiện hành động. Quyết định cuối vẫn cần kiểm tra tenant, tài nguyên, thời hạn và các ràng buộc áp dụng.
+With the default choice being the union of allow permissions:
 
-### 3.1. Không suy ra mức quyền từ tên hoặc thứ tự
+```text
+CandidatePermissions(subject, session)
+    = Union of permissions of valid roles in session
+```
 
-Một danh sách vai trò `USER`, `MANAGER`, `ADMIN` không tự tạo ra ngữ nghĩa:
+Candidate permissions are not yet sufficient to execute an action. The final decision still must check tenant, resource, expiration, and applicable constraints.
+
+### 3.1. Do not infer permission levels from names or ordering
+
+A list of roles `USER`, `MANAGER`, `ADMIN` does not automatically create the semantics:
 
 ```text
 ADMIN > MANAGER > USER
 ```
 
-Cần đặc tả chính xác quan hệ kế thừa nếu có. “Cấp cao hơn trong sơ đồ tổ chức” cũng không tự đồng nghĩa “được đọc mọi dữ liệu của cấp dưới”.
+Exact inheritance relationships, if any, must be specified. “Higher in the org chart” also does not automatically mean “permitted to read all subordinates' data.”
 
-Ví dụ, người quản trị thành viên có thể được cấp quyền quản lý membership nhưng không được đọc dữ liệu lương. Tách trách nhiệm này giúp hạn chế tác động khi tài khoản quản trị bị lạm dụng.
+For example, a membership admin may be granted permission to manage membership without being permitted to read payroll data. Separating these responsibilities limits blast radius if an admin account is abused.
 
-### 3.2. Quyền cấp trực tiếp và ngoại lệ
+### 3.2. Direct permission grants and exceptions
 
-Một hệ thống có thể hỗ trợ cả RBAC lẫn cấp quyền trực tiếp cho người dùng. Tuy nhiên, nếu yêu cầu là quản lý truy cập thông qua vai trò, các quyền cấp trực tiếp phải được cấm hoặc quản lý như ngoại lệ có phạm vi, chủ sở hữu và thời hạn.
+A system may support both RBAC and direct user permission grants. However, if the requirement is to manage access via roles, direct grants must be forbidden or managed as scoped exceptions with an owner and expiration.
 
-Nếu bỏ qua lớp cấp trực tiếp trong review, ma trận vai trò có thể trông đúng trong khi người dùng thực tế vẫn có quyền vượt ngoài ma trận.
+If direct grants are skipped during review, the role matrix may look right while users actually hold permissions beyond the matrix.
 
-## 4. Thiết kế danh mục vai trò và quyền
+## 4. Designing the role and permission catalog
 
-### 4.1. Bắt đầu từ hành động và rủi ro nghiệp vụ
+### 4.1. Start from actions and business risks
 
-Quy trình thiết kế có thể đi theo thứ tự:
+The design process can follow this sequence:
 
-1. Liệt kê tài sản và thao tác cần kiểm soát.
-2. Phân biệt quyền đọc, tạo, sửa, chuyển trạng thái, xuất dữ liệu và quản trị.
-3. Xác định trách nhiệm nào cần thực hiện từng thao tác.
-4. Nhóm quyền thành vai trò có ý nghĩa.
-5. Kiểm tra quyền tối thiểu và những tổ hợp trách nhiệm nguy hiểm.
-6. Xác định phạm vi và quy trình gán từng vai trò.
-7. Viết tiêu chí chấp nhận và ma trận kiểm thử.
+1. Inventory assets and operations needing control.
+2. Distinguish read, create, edit, state-transition, data export, and administrative permissions.
+3. Identify which responsibility needs to perform each operation.
+4. Group permissions into meaningful roles.
+5. Check least privilege and dangerous combinations of duties.
+6. Define scope and assignment workflows for each role.
+7. Write acceptance criteria and test matrices.
 
-Ví dụ, quyền xem một phiếu không tự bao gồm tải mọi tệp đính kèm hoặc xuất toàn bộ danh sách phiếu. Những hành động có tác động khác nhau cần được đánh giá riêng.
+For instance, permission to view a request does not automatically include downloading all attachments or exporting the entire list of requests. Actions with different impacts must be evaluated separately.
 
-### 4.2. Ví dụ danh mục quyền
+### 4.2. Example permission catalog
 
-| Mã quyền | Ý nghĩa |
+| Permission code | Meaning |
 |---|---|
-| `purchase_request.read` | Đọc phiếu trong phạm vi được cấp |
-| `purchase_request.create` | Tạo phiếu |
-| `purchase_request.edit_draft` | Sửa phiếu ở trạng thái nháp theo điều kiện |
-| `purchase_request.submit` | Gửi phiếu vào quy trình phê duyệt |
-| `purchase_request.approve` | Phê duyệt phiếu theo ràng buộc nghiệp vụ |
-| `purchase_request.export` | Xuất tập phiếu trong phạm vi được cấp |
-| `membership.manage` | Thực hiện các thao tác thành viên được phép |
-| `role_binding.propose` | Đề nghị gán hoặc thu hồi vai trò |
-| `role_binding.review` | Xem xét đề nghị thay đổi vai trò |
+| `purchase_request.read` | Read requests within granted scope |
+| `purchase_request.create` | Create requests |
+| `purchase_request.edit_draft` | Edit requests in draft status per conditions |
+| `purchase_request.submit` | Submit requests into the approval workflow |
+| `purchase_request.approve` | Approve requests per business constraints |
+| `purchase_request.export` | Export request sets within granted scope |
+| `membership.manage` | Perform permitted membership operations |
+| `role_binding.propose` | Propose granting or revoking roles |
+| `role_binding.review` | Review proposed role changes |
 
-Các mã trên mô tả hành động. Phạm vi dữ liệu và điều kiện của từng hành động phải được định nghĩa thêm. Không nên ngầm hiểu rằng có `read` đồng nghĩa được đọc toàn bộ tenant.
+These codes describe actions. Data scope and conditions for each action must be defined further. Do not implicitly assume holding `read` means reading the entire tenant.
 
-### 4.3. Ma trận vai trò và quyền
+### 4.3. Role and permission matrix
 
-| Vai trò | Đọc | Tạo/sửa nháp/gửi | Phê duyệt | Xuất | Quản lý thành viên | Đề nghị đổi vai trò | Xem xét đổi vai trò |
+| Role | Read | Create/edit draft/submit | Approve | Export | Manage members | Propose role change | Review role change |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| READER | Có | Không | Không | Không | Không | Không | Không |
-| REQUESTER | Có | Có, theo điều kiện | Không | Không | Không | Không | Không |
-| APPROVER | Có | Không | Có, theo điều kiện | Không | Không | Không | Không |
-| REPORT_EXPORTER | Có | Không | Không | Có, theo điều kiện | Không | Không | Không |
-| ACCESS_ADMIN | Không | Không | Không | Không | Có, trong phạm vi | Có | Không |
-| ACCESS_REVIEWER | Không | Không | Không | Không | Không | Không | Có |
+| READER | Yes | No | No | No | No | No | No |
+| REQUESTER | Yes | Yes, conditionally | No | No | No | No | No |
+| APPROVER | Yes | No | Yes, conditionally | No | No | No | No |
+| REPORT_EXPORTER | Yes | No | No | Yes, conditionally | No | No | No |
+| ACCESS_ADMIN | No | No | No | No | Yes, within scope | Yes | No |
+| ACCESS_REVIEWER | No | No | No | No | No | No | Yes |
 
-Ma trận là ví dụ thiết kế, chưa phải chính sách đầy đủ. Ví dụ, REQUESTER chỉ được sửa nháp thuộc quyền của mình; APPROVER chỉ duyệt được phiếu phù hợp với tenant và điều kiện nghiệp vụ.
+The matrix is a design example, not yet a complete policy. For instance, REQUESTER may only edit drafts they own; APPROVER may only approve requests matching tenant and business conditions.
 
-Việc ghi rõ “không” giúp phát hiện giả định vô thức rằng quản trị truy cập luôn có mọi quyền nghiệp vụ. Nếu quản trị cần đọc dữ liệu để hỗ trợ, phải có quyền riêng và quy trình phù hợp.
+Explicitly writing “No” helps uncover unconscious assumptions that access admins always have all business permissions. If admins need to read data for support, there must be a dedicated permission and proper workflow.
 
-## 5. Phạm vi quyền: tenant, tài nguyên và thời gian
+## 5. Permission scope: tenant, resource, and time
 
-### 5.1. Một gán vai trò phải có ngữ cảnh
+### 5.1. A role assignment must have context
 
-Một mô hình gán vai trò có thể gồm:
+A role binding model can include:
 
 ```text
 RoleBinding
@@ -173,280 +173,280 @@ RoleBinding
   version
 ```
 
-Các trường chỉ là mô hình minh họa. Không phải dự án nào cũng cần tất cả, nhưng những chiều phạm vi có ảnh hưởng đến quyết định phải được biểu diễn và kiểm tra rõ ràng.
+These fields are an illustrative model. Not every project needs all of them, yet every scope dimension affecting decisions must be explicitly represented and checked.
 
-**RBAC-SCOPE-01 — Gán vai trò có phạm vi**
+**RBAC-SCOPE-01 — Scoped role assignment**
 
-> Vai trò cấp trong một tenant chỉ được tạo quyền trong tenant đó. Hệ thống phải xác nhận tenant của tài nguyên từ nguồn đáng tin cậy và đối chiếu với gán vai trò đang có hiệu lực, không chỉ dựa vào `tenantId` do người gọi truyền vào.
+> A role granted within one tenant must only create permissions inside that tenant. The system must verify the resource's tenant from a trusted source and match it against active role bindings, rather than relying solely on a caller-supplied `tenantId`.
 
-Người dùng có thể chọn tenant trong giao diện, nhưng lựa chọn đó là đầu vào cần xác minh. Nó không tự chứng minh người dùng có membership hoặc quyền trong tenant đã chọn.
+Users can select a tenant in the UI, but that selection is an input requiring verification. It does not prove the user holds membership or roles in the chosen tenant.
 
-### 5.2. Quyền trên chức năng và quyền trên đối tượng
+### 5.2. Functional permissions vs. object permissions
 
-Hai câu hỏi khác nhau:
+Two different questions:
 
-- Chủ thể có quyền gọi chức năng phê duyệt không?
-- Chủ thể có quyền phê duyệt chính phiếu này không?
+- Does the subject have permission to call the approval function?
+- Does the subject have permission to approve this specific request?
 
-**RBAC-OBJECT-01 — Kiểm tra trên tài nguyên cụ thể**
+**RBAC-OBJECT-01 — Checking on a specific resource**
 
-> Với mỗi thao tác trên đối tượng, hệ thống phải kiểm tra đồng thời quyền hành động và phạm vi đối tượng. Biết mã đối tượng hoặc gửi được URL không được coi là bằng chứng được truy cập.
+> For every operation on an object, the system must simultaneously check action permission and object scope. Knowing an object ID or being able to send a URL must not be treated as evidence of access rights.
 
-Đối với danh sách, tìm kiếm, tổng hợp, tệp đính kèm và xuất dữ liệu, phạm vi cũng phải được áp dụng. Không chỉ bảo vệ API lấy chi tiết trong khi API danh sách vẫn trả dữ liệu ngoài phạm vi.
+For lists, searches, aggregations, attachments, and exports, scope must also be applied. Never protect only the detail-fetch API while the list API still returns out-of-scope data.
 
-### 5.3. Tránh bùng nổ vai trò
+### 5.3. Avoiding role explosion
 
-Nếu tạo các vai trò như `APPROVER_TENANT_A_DEPT_1_LIMIT_10M` rồi lặp lại theo mọi tổ hợp, danh mục có thể phát triển rất nhanh và khó review.
+If you create roles like `APPROVER_TENANT_A_DEPT_1_LIMIT_10M` and repeat across every combination, the catalog can grow rapidly and become hard to review.
 
-Một lựa chọn dễ quản lý hơn là giữ vai trò có ý nghĩa ổn định, gắn nó với phạm vi rõ và dùng ràng buộc thuộc tính khi cần. Khi quyết định phụ thuộc vào phòng ban, giá trị giao dịch hoặc quan hệ sở hữu, mô hình thực tế đang kết hợp RBAC với các điều kiện khác.
+A more manageable choice is keeping roles with stable meanings, binding them to clear scopes, and using attribute constraints when needed. When decisions depend on department, transaction value, or ownership relationships, the real model is combining RBAC with other conditions.
 
-Cần nói đúng điều đó trong thiết kế. Không thể chứng minh mọi kiểm soát đối tượng chỉ bằng việc đã có một cột `role`.
+State that honestly in the design. You cannot prove all object controls merely by having a `role` column.
 
-## 6. Phân cấp và kế thừa vai trò
+## 6. Role hierarchy and inheritance
 
-Phân cấp vai trò cho phép một vai trò có các quyền được kế thừa từ vai trò khác. Ví dụ:
+Role hierarchy allows one role to inherit permissions from another role. Example:
 
 ```mermaid
 flowchart TD
-    Q[REQUESTER] -->|Ke thua quyen| R[READER]
-    A[APPROVER] -->|Ke thua quyen| R
-    E[REPORT_EXPORTER] -->|Ke thua quyen| R
+    Q[REQUESTER] -->|Inherits permissions| R[READER]
+    A[APPROVER] -->|Inherits permissions| R
+    E[REPORT_EXPORTER] -->|Inherits permissions| R
 ```
 
-Trong ví dụ, REQUESTER kế thừa quyền đọc từ READER; APPROVER cũng kế thừa READER. REQUESTER và APPROVER không tự kế thừa lẫn nhau.
+In this example, REQUESTER inherits read permission from READER; APPROVER also inherits READER. REQUESTER and APPROVER do not inherit from each other.
 
-**RBAC-HIERARCHY-01 — Quan hệ kế thừa rõ và không có chu trình**
+**RBAC-HIERARCHY-01 — Explicit acyclic inheritance relationships**
 
-> Hệ thống phải xác định chiều kế thừa, tính quyền hiệu lực theo toàn bộ quan hệ kế thừa và từ chối thay đổi tạo chu trình. Kiểm tra quyền tối thiểu và xung đột phải xét quyền hiệu lực, không chỉ các quyền được gán trực tiếp.
+> The system must define inheritance direction, compute effective permissions across the entire inheritance graph, and reject changes creating cycles. Least-privilege and conflict checks must evaluate effective permissions, not only directly assigned permissions.
 
-Các trường hợp cần xem xét:
+Cases to consider:
 
-- Một vai trò cha được thêm quyền, làm tất cả vai trò kế thừa nhận thêm quyền.
-- Một vai trò tổng hợp gián tiếp nhận cả hai nhóm quyền đang bị phân tách.
-- Vai trò có phạm vi tenant nhưng kế thừa một quyền không được ràng buộc tenant.
-- Một thay đổi tên hoặc mã vai trò làm hệ thống thực thi khác với tài liệu.
+- A parent role gains a permission, causing all inheriting roles to gain that permission.
+- A composite role indirectly receives both sets of separated duties.
+- A tenant-scoped role inherits a permission lacking tenant constraints.
+- A role name or ID change causes runtime enforcement to diverge from documentation.
 
-Vì thay đổi một nút có thể ảnh hưởng nhiều chủ thể, sửa quan hệ kế thừa là thay đổi chính sách bảo mật. Cần xác định tập người và quyền bị tác động trước khi áp dụng.
+Because changing one node can affect many subjects, modifying inheritance relationships is a security policy change. Determine affected users and permissions before applying.
 
-Không nên tạo vai trò “cao nhất” có mọi quyền chỉ để đơn giản hóa phân cấp. Nếu thực sự cần quyền khẩn cấp hoặc quyền quản trị nền tảng, phải nêu rõ phạm vi và các ràng buộc riêng.
+Avoid creating a “top-level” role holding all permissions just to simplify hierarchy. If emergency or platform admin permissions are genuinely needed, state their scope and constraints separately.
 
-## 7. Phân tách nhiệm vụ và giới hạn quyền tổng hợp
+## 7. Separation of duties and limiting aggregated permissions
 
-### 7.1. Phân tách tĩnh
+### 7.1. Static separation
 
-**Static Separation of Duty (SSD)** giới hạn việc cùng một chủ thể được gán những vai trò xung đột.
+**Static Separation of Duty (SSD)** restricts the same subject from being assigned conflicting roles.
 
-Ví dụ, ACCESS_ADMIN được đề nghị thay đổi vai trò, còn ACCESS_REVIEWER xem xét các đề nghị đó. Thiết kế có thể cấm một người đồng thời giữ cả hai vai trò trong cùng tenant.
+For example, ACCESS_ADMIN proposes role changes while ACCESS_REVIEWER reviews those proposals. The design can forbid one person from simultaneously holding both roles in the same tenant.
 
-**RBAC-SSD-01 — Ngăn tổ hợp vai trò xung đột**
+**RBAC-SSD-01 — Preventing conflicting role combinations**
 
-> Hệ thống phải từ chối việc gán làm một chủ thể đồng thời có các vai trò xung đột trong cùng phạm vi được định nghĩa. Kiểm tra phải bao phủ gán trực tiếp, vai trò kế thừa, nhóm danh tính và các đường cấp quyền được hỗ trợ.
+> The system must reject assignments that give a subject conflicting roles within the same defined scope. Checks must cover direct grants, inherited roles, identity groups, and all supported provisioning paths.
 
-Nếu ràng buộc áp dụng theo tenant, người là ACCESS_ADMIN ở tenant A không nhất thiết bị cấm làm ACCESS_REVIEWER ở tenant B. Phạm vi này phải được quyết định theo mô hình rủi ro, không suy ra từ tên ràng buộc.
+If the constraint applies per tenant, someone who is ACCESS_ADMIN in tenant A is not necessarily forbidden from being ACCESS_REVIEWER in tenant B. That scope must be decided by risk model, not inferred from the constraint's name.
 
-### 7.2. Phân tách động theo phiên
+### 7.2. Dynamic separation per session
 
-**Dynamic Separation of Duty (DSD)** giới hạn những vai trò được kích hoạt đồng thời trong một phiên.
+**Dynamic Separation of Duty (DSD)** restricts which roles may be activated simultaneously within a session.
 
-Ví dụ, một người được gán cả vai trò vận hành và vai trò kiểm tra, nhưng chỉ được kích hoạt một trong hai trong cùng phiên.
+For example, someone is assigned both operator and auditor roles, yet may activate only one of the two in the same session.
 
-**RBAC-DSD-01 — Kích hoạt vai trò có kiểm soát**
+**RBAC-DSD-01 — Controlled role activation**
 
-> Nếu hỗ trợ kích hoạt vai trò theo phiên, hệ thống phải xác nhận vai trò được kích hoạt thuộc tập vai trò đã gán và còn hiệu lực, đồng thời từ chối tổ hợp kích hoạt vi phạm ràng buộc động.
+> If per-session role activation is supported, the system must verify that activated roles belong to currently valid assigned roles and reject activation combinations violating dynamic constraints.
 
-Không phải hệ thống nào cũng cần cơ chế kích hoạt vai trò. Nếu không có, đừng dùng thuật ngữ “đổi vai trò trên giao diện” như thể nó đã giảm quyền phía máy chủ. Hệ thống phải thực sự ràng buộc quyền hiệu lực của phiên hoặc yêu cầu.
+Not every system needs a role activation mechanism. If none exists, do not use the phrase “switching roles in the UI” as if it reduced server-side permissions. The system must genuinely constrain effective permissions of the session or request.
 
-### 7.3. Không tự duyệt là ràng buộc theo đối tượng và lịch sử
+### 7.3. No self-approval is an object- and history-based constraint
 
-Quy tắc:
+The rule:
 
-> Người tạo phiếu không được phê duyệt chính phiếu đó.
+> Request creators must not approve their own requests.
 
-không được bảo đảm chỉ bằng việc cấm kích hoạt REQUESTER và APPROVER cùng lúc. Một người vẫn có thể tạo phiếu ở phiên thứ nhất rồi chuyển sang phiên thứ hai để phê duyệt.
+is not guaranteed merely by forbidding simultaneous activation of REQUESTER and APPROVER. Someone could still create a request in a first session and switch to a second session to approve it.
 
-**RBAC-SOD-OBJECT-01 — Không tự phê duyệt**
+**RBAC-SOD-OBJECT-01 — No self-approval**
 
-> Khi phê duyệt phiếu, hệ thống phải so sánh danh tính người phê duyệt với người tạo được ghi nhận trên tài nguyên. Nếu cùng một chủ thể, thao tác phải bị từ chối bất kể vai trò hiện tại, phiên sử dụng hoặc thời điểm tạo phiếu.
+> When approving a request, the system must compare the approver's identity with the creator recorded on the resource. If it is the same subject, the operation must be denied regardless of current roles, session used, or request creation time.
 
-Trong ví dụ, người dùng có thể giữ cả REQUESTER và APPROVER để làm các công việc khác nhau, nhưng không được tự duyệt. Đây là một ràng buộc nghiệp vụ kết hợp với RBAC, khác với DSD thuần túy theo phiên.
+In the example, users can hold both REQUESTER and APPROVER to handle different requests, yet cannot self-approve. This is a business constraint combined with RBAC, distinct from pure session-based DSD.
 
-Nếu hệ thống có nhiều tài khoản cho cùng một con người, cần quyết định định danh nào được dùng cho phân tách nhiệm vụ. So sánh hai mã tài khoản không đủ nếu chính sách thực sự yêu cầu hai người độc lập. Phần này có thể cần liên kết danh tính và quy trình tổ chức bên ngoài mô hình RBAC cơ bản.
+If the system allows multiple accounts for the same human, decide which identity is used for separation of duties. Comparing two account IDs is insufficient if policy truly requires two independent humans. That may require identity linking and organizational processes outside basic RBAC.
 
-### 7.4. Kiểm tra cả trạng thái sau thay đổi
+### 7.4. Checking post-change state
 
-Hai yêu cầu gán vai trò đồng thời có thể vượt qua kiểm tra nếu mỗi yêu cầu đều chỉ nhìn trạng thái cũ.
+Two concurrent role-assignment requests can both pass checks if each looks only at old state.
 
-**RBAC-CONSTRAINT-ATOMIC-01 — Ràng buộc không bị vượt qua bởi cạnh tranh**
+**RBAC-CONSTRAINT-ATOMIC-01 — Constraints cannot be bypassed via concurrency**
 
-> Việc xác nhận và ghi nhận thay đổi gán vai trò phải bảo đảm trạng thái sau khi hoàn tất vẫn thỏa ràng buộc. Các yêu cầu đồng thời không được cùng tạo ra tổ hợp bị cấm chỉ vì từng yêu cầu được kiểm tra riêng.
+> Validating and committing role-binding changes must ensure the resulting state still satisfies constraints. Concurrent requests must not jointly create a forbidden combination merely because each was checked individually.
 
-Cơ chế thực hiện có thể là giao dịch, kiểm soát phiên bản hoặc cách bảo đảm tương đương. Tiêu chí quan trọng là thuộc tính cuối cùng được giữ, không phải tên một công nghệ.
+Enforcement mechanisms can be transactions, version checks, or equivalent guarantees. The critical criterion is preserving the final invariant, not the name of a technology.
 
-## 8. Quy tắc quyết định: hợp quyền, mặc định từ chối và lỗi
+## 8. Decision rules: permission union, deny by default, and errors
 
-### 8.1. Quyền từ nhiều vai trò
+### 8.1. Permissions from multiple roles
 
-Trong lựa chọn phổ biến, các quyền cho phép của những vai trò hợp lệ được hợp lại. Nhưng ràng buộc phải tiếp tục áp dụng sau khi hợp quyền.
+In the common choice, allow permissions of valid roles are unioned. Yet constraints must continue to apply after unioning.
 
 ```text
-ChoPhep
-  = CoQuyenUngVien
-    AND GanVaiTroConHieuLuc
-    AND DungPhamViTenantVaTaiNguyen
-    AND ThoaTrangThaiNghiepVu
-    AND KhongViPhamRangBuoc
+Allow
+  = HasCandidatePermission
+    AND RoleBindingStillValid
+    AND MatchesTenantAndResourceScope
+    AND SatisfiesBusinessState
+    AND NoConstraintViolated
 ```
 
-Nếu thiếu điều kiện bắt buộc, kết quả là từ chối.
+If a mandatory condition is missing, the outcome is deny.
 
-**RBAC-DEFAULT-01 — Mặc định từ chối**
+**RBAC-DEFAULT-01 — Deny by default**
 
-> Một hành động không có quyền cho phép phù hợp hoặc không xác nhận được điều kiện bắt buộc phải bị từ chối. Vai trò, quyền hoặc hành động không được nhận diện không được tự ánh xạ sang quyền rộng hơn.
+> An action lacking a matching allow permission or unable to verify mandatory conditions must be denied. Unrecognized roles, permissions, or actions must never map automatically to broader permissions.
 
-Không nên dùng điều kiện như “nếu không phải người dùng thường thì là quản trị viên”. Vai trò mới, dữ liệu lỗi hoặc chuỗi không hợp lệ có thể đi vào nhánh quyền cao ngoài dự kiến.
+Avoid conditions like “if not a regular user, treat as admin.” New roles, malformed data, or invalid strings could fall into the high-privilege branch unexpectedly.
 
-### 8.2. Quy tắc từ chối tường minh không tự có sẵn
+### 8.2. Explicit deny rules do not exist automatically
 
-RBAC không tự quy định một cơ chế `deny` chung cho mọi ứng dụng. Nếu hệ thống thêm quyền từ chối hoặc ngoại lệ, phải định nghĩa cách kết hợp:
+RBAC does not inherently define a universal `deny` mechanism for every application. If a system adds deny permissions or exceptions, define combination semantics:
 
-- Từ chối có ưu tiên hơn cho phép không?
-- Ngoại lệ áp dụng theo người, vai trò hay tài nguyên?
-- Kế thừa có mang theo từ chối không?
-- Nhiều chính sách cùng áp dụng thì kết quả nào thắng?
+- Does deny take precedence over allow?
+- Do exceptions apply by user, role, or resource?
+- Does inheritance propagate denials?
+- If multiple policies apply, which result wins?
 
-Trong ví dụ của bài, các quyền cho phép được hợp lại, còn vi phạm bất kỳ ràng buộc bắt buộc nào dẫn đến từ chối. Không có đường “vai trò khác cho phép nên bỏ qua không tự duyệt”.
+In the lesson's example, allow permissions union together, while violating any mandatory constraint results in denial. There is no branch saying “another role allows it so ignore no-self-approval.”
 
-### 8.3. Lỗi không được biến thành quyền
+### 8.3. Errors must not turn into permissions
 
-**RBAC-ERROR-01 — Hành vi lỗi xác định**
+**RBAC-ERROR-01 — Deterministic error behavior**
 
-> Với thao tác được bảo vệ, nếu không lấy được chính sách, thuộc tính tài nguyên hoặc trạng thái gán vai trò bắt buộc, hệ thống phải trả kết quả lỗi hoặc từ chối theo hợp đồng đã định và không thực hiện tác dụng phụ được bảo vệ.
+> For protected operations, if required policy, resource attributes, or role-binding state cannot be retrieved, the system must return an error or denial per defined contract and execute no protected side effects.
 
-Điều này không đồng nghĩa dừng toàn bộ hệ thống. Chức năng công khai có thể tiếp tục theo thiết kế riêng; thao tác yêu cầu bằng chứng quyền thì không được suy đoán cho phép.
+This does not mean halting the entire system. Public features can continue per their own design; operations requiring permission evidence must never guess allow.
 
-Nếu cho phép dùng bản chính sách cache khi nguồn chính lỗi, phải đặc tả tuổi tối đa, phạm vi thao tác và giới hạn thu hồi. “Cache vẫn có dữ liệu” chưa đủ chứng minh quyền hiện tại còn hợp lệ.
+If using cached policies when the primary source fails is permitted, specify maximum age, operation scope, and revocation limits. “The cache still has data” is insufficient to prove current permissions remain valid.
 
-## 9. Vòng đời vai trò và gán vai trò
+## 9. Lifecycle of roles and role assignments
 
-### 9.1. Cấp, thay đổi và thu hồi
+### 9.1. Granting, changing, and revoking
 
-Một đặc tả cần trả lời:
+A specification must answer:
 
-- Ai có thể đề nghị cấp vai trò?
-- Ai phê duyệt và ai là đối tượng được nhận?
-- Cần lý do, thời hạn hoặc bằng chứng nào?
-- Phê duyệt áp dụng cho phiên bản chính sách và phạm vi nào?
-- Vai trò có tự hết hạn không?
-- Khi rời tenant, nghỉ việc hoặc đổi trách nhiệm, những gán nào phải thu hồi?
-- Việc thu hồi có hiệu lực với phiên, token và tác vụ nền ra sao?
+- Who can propose granting a role?
+- Who approves and who is eligible to receive it?
+- What justification, duration, or evidence is needed?
+- Which policy version and scope does the approval apply to?
+- Do roles auto-expire?
+- Upon leaving a tenant, offboarding, or changing duties, which assignments must be revoked?
+- How does revocation take effect on sessions, tokens, and background tasks?
 
-**RBAC-LIFECYCLE-01 — Mọi đường thay đổi đều thực thi chính sách**
+**RBAC-LIFECYCLE-01 — All change paths enforce policy**
 
-> Giao diện quản trị, API, nhập hàng loạt, đồng bộ nhóm, công cụ vận hành và tác vụ tự động phải tuân thủ cùng ràng buộc cấp quyền có liên quan. Đường đồng bộ không được bỏ qua kiểm tra xung đột hoặc phạm vi chỉ vì không có tương tác người dùng.
+> Admin UI, APIs, bulk imports, group syncs, operational tools, and automated tasks must obey the same relevant authorization constraints. Sync paths must not skip conflict or scope checks merely because there is no user interaction.
 
-Nguồn nhóm bên ngoài có thể là đầu vào có thẩm quyền, nhưng phải xác định cách ánh xạ, người kiểm soát nguồn và cách xử lý khi dữ liệu nguồn sai hoặc không đồng bộ.
+External group sources can be authoritative inputs, yet mapping rules, source owners, and error handling when source data is wrong or out of sync must be specified.
 
-### 9.2. Quyền cấp vai trò khác với quyền sử dụng vai trò
+### 9.2. Authority to grant a role differs from permission to use a role
 
-Một người có thể được phép quản lý việc cấp APPROVER mà bản thân không được phê duyệt phiếu. Ngược lại, người được phê duyệt phiếu không nhất thiết được cấp vai trò đó cho người khác.
+Someone may be allowed to manage granting APPROVER without being permitted to approve requests themselves. Conversely, someone permitted to approve requests is not necessarily allowed to grant that role to others.
 
-**RBAC-DELEGATION-01 — Phạm vi quản trị được đặc tả riêng**
+**RBAC-DELEGATION-01 — Administrative scope specified separately**
 
-> Chủ thể quản trị chỉ được đề nghị hoặc thực hiện các thay đổi nằm trong tập vai trò, đối tượng nhận, tenant, phạm vi và thời hạn được ủy quyền. Quyền quản trị gán vai trò phải được đánh giá riêng với quyền nghiệp vụ của vai trò được cấp.
+> Administrative subjects may only propose or execute changes within their delegated set of roles, recipients, tenants, scopes, and durations. Role-assignment admin permissions must be evaluated separately from business permissions of the granted role.
 
-Không nên chỉ dùng quy tắc “người cấp phải có mọi quyền mình cấp” vì mô hình quản trị có thể cố ý tách hai trách nhiệm. Cần một chính sách ủy quyền rõ ràng.
+Avoid relying solely on “the grantor must hold every permission they grant” because governance models may intentionally separate those two duties. An explicit delegation policy is required.
 
-**RBAC-SELF-GRANT-01 — Ngăn tự nâng quyền ngoài quy trình**
+**RBAC-SELF-GRANT-01 — Prevent out-of-process self-elevation**
 
-> Người đề nghị không được tự phê duyệt thay đổi làm tăng quyền cho chính mình. Nếu quy trình yêu cầu hai người độc lập, hệ thống phải kiểm tra người đề nghị, người nhận và người phê duyệt theo định danh và phạm vi đã chọn.
+> Requesters must not self-approve changes increasing their own permissions. If workflows require two independent people, the system must verify requester, recipient, and approver per chosen identity and scope.
 
-Quy tắc hai người không tự loại bỏ thông đồng. Review rủi ro cần xem thêm việc tạo tài khoản phụ, sửa nhóm đồng bộ hoặc thay định nghĩa vai trò.
+A two-person rule does not automatically eliminate collusion. Risk reviews should also examine secondary account creation, editing synced groups, or altering role definitions.
 
-### 9.3. Sửa vai trò cũng là cấp quyền gián tiếp
+### 9.3. Editing a role is also indirect permission granting
 
-Một người không được gán vai trò cao nhưng được sửa quyền của vai trò mình đang giữ vẫn có thể tự tăng đặc quyền.
+Someone barred from assigning high roles who can still edit permissions on a role they hold can elevate their own privileges.
 
-**RBAC-ROLE-CHANGE-01 — Kiểm soát quyền hiệu lực sau sửa**
+**RBAC-ROLE-CHANGE-01 — Check effective permissions after edits**
 
-> Trước khi thay quyền hoặc quan hệ kế thừa của một vai trò, hệ thống phải xác định quyền hiệu lực và ràng buộc bị tác động. Thay đổi làm tăng đặc quyền phải tuân thủ quy trình quản trị tương ứng, có phiên bản và audit.
+> Before changing permissions or inheritance of a role, the system must determine affected effective permissions and constraints. Privilege-increasing changes must follow corresponding governance workflows, with versioning and audit.
 
-Nếu có đề nghị đang chờ phê duyệt, cần nêu rõ nó tham chiếu phiên bản nào. Không được phê duyệt một vai trò có nội dung A rồi âm thầm cấp phiên bản B với quyền rộng hơn.
+For pending approval proposals, specify which version they reference. Never approve a role with content A and silently apply version B with broader permissions.
 
-### 9.4. Vai trò tạm thời và truy cập khẩn cấp
+### 9.4. Temporary roles and emergency access
 
-Vai trò tạm thời nên có thời điểm bắt đầu, hết hạn, mục đích và chủ sở hữu. Hết hạn phải có hiệu lực ở quyết định phân quyền, không chỉ làm đổi nhãn trên giao diện.
+Temporary roles should have start time, expiration, purpose, and owner. Expiration must take effect in authorization decisions, not just change a UI label.
 
-Nếu cần quyền khẩn cấp, đặc tả riêng:
+If emergency permissions are needed, specify separately:
 
-- Điều kiện kích hoạt và danh tính được phép sử dụng.
-- Xác thực bổ sung hoặc phê duyệt phù hợp.
-- Phạm vi quyền và thời hạn tối đa.
-- Audit, cảnh báo và review sau sử dụng.
-- Cách thu hồi và xử lý khi phụ thuộc quản trị bị lỗi.
+- Activation conditions and permitted identities.
+- Appropriate step-up authentication or approval.
+- Permission scope and maximum duration.
+- Audit, alerts, and post-use review.
+- Revocation and handling when governance dependencies fail.
 
-Truy cập khẩn cấp không được tồn tại dưới dạng đường quản trị bí mật mà các lớp thực thi và audit không biết đến.
+Emergency access must never exist as a secret admin backdoor unknown to enforcement and audit layers.
 
-## 10. Điểm thực thi trong kiến trúc
+## 10. Enforcement points in the architecture
 
-Có thể phân biệt ba trách nhiệm:
+Three responsibilities can be distinguished:
 
-| Trách nhiệm | Nội dung |
+| Responsibility | Content |
 |---|---|
-| Quản lý chính sách | Định nghĩa vai trò, quyền, phân cấp, ràng buộc và phê duyệt thay đổi |
-| Ra quyết định | Đánh giá chủ thể, hành động, tài nguyên và ngữ cảnh theo chính sách |
-| Thực thi | Chặn hoặc cho phép hành động tại nơi tài nguyên được sử dụng |
+| Policy administration | Defining roles, permissions, hierarchies, constraints, and approving changes |
+| Decision making | Evaluating subject, action, resource, and context against policy |
+| Enforcement | Blocking or allowing actions where resources are used |
 
-Các trách nhiệm có thể nằm chung hoặc tách dịch vụ. Thiết kế cần chỉ rõ điểm nào chịu trách nhiệm cuối cho từng đường truy cập.
+These responsibilities may live together or in separate services. The design must identify which point holds final responsibility for each access path.
 
-### 10.1. Bảo vệ ở phía máy chủ
+### 10.1. Server-side protection
 
-**RBAC-ENFORCEMENT-01 — Bao phủ mọi đường truy cập**
+**RBAC-ENFORCEMENT-01 — Cover every access path**
 
-> API, worker, tác vụ theo lịch, luồng xuất dữ liệu và công cụ quản trị phải kiểm tra quyền tại điểm phù hợp trước thao tác được bảo vệ. Việc ẩn nút hoặc chặn điều hướng ở phía client không được coi là biện pháp thực thi phân quyền.
+> APIs, workers, scheduled tasks, data export flows, and admin tools must check permissions at appropriate points before protected operations. Hiding buttons or blocking navigation client-side does not count as authorization enforcement.
 
-Nếu gateway chỉ kiểm tra quyền chức năng, dịch vụ sở hữu tài nguyên vẫn cần xác nhận phạm vi đối tượng. Không thể kiểm tra tenant của một phiếu chỉ bằng một tên route nếu chưa có dữ liệu đáng tin cậy về phiếu đó.
+If a gateway checks only functional permissions, the resource-owning service still needs to verify object scope. You cannot verify a request's tenant solely from a route name without trustworthy data about that request.
 
-### 10.2. Token và cache quyền
+### 10.2. Tokens and permission caches
 
-**RBAC-REVOKE-01 — Giới hạn độ trễ thu hồi**
+**RBAC-REVOKE-01 — Bounded revocation latency**
 
-> Việc thu hồi gán vai trò phải làm mất quyền tương ứng trên các đường được bảo vệ trong thời gian tối đa đã thỏa thuận, kể cả khi phiên, token hoặc cache được tạo trước thời điểm thu hồi.
+> Revoking a role assignment must remove corresponding permissions across protected paths within the agreed maximum time, even if sessions, tokens, or caches were created before revocation.
 
-Ví dụ dự án có thể chọn giới hạn 60 giây từ lúc giao dịch thu hồi được ghi nhận thành công. Khi đó cần kiểm tra mọi instance, cache, token và worker liên quan theo cùng mốc thời gian.
+For example, a project may choose a 60-second limit from the moment the revocation transaction commits. All relevant instances, caches, tokens, and workers must then be tested against the same timeline.
 
-Một token có chữ ký hợp lệ chỉ chứng minh các claim được phát hành và chưa bị sửa theo cơ chế xác minh. Nếu token chứa vai trò cũ, cần có thiết kế phù hợp như thời hạn ngắn, kiểm tra phiên bản hoặc cơ chế thu hồi để đáp ứng mục tiêu.
+A validly signed token proves only the claims issued and that it was not tampered with per verification mechanism. If tokens carry stale roles, use an appropriate design like short lifetimes, version checks, or revocation mechanisms to meet goals.
 
-**RBAC-CACHE-01 — Cache giữ đúng phạm vi**
+**RBAC-CACHE-01 — Caches preserve proper scope**
 
-> Khóa và thời hạn cache quyết định phải bao gồm các yếu tố có thể làm thay đổi kết quả, như chủ thể, tenant, hành động, tài nguyên hoặc thuộc tính liên quan và phiên bản chính sách. Cơ chế vô hiệu hóa phải đáp ứng yêu cầu thu hồi.
+> Decision cache keys and lifetimes must include factors capable of changing outcomes, such as subject, tenant, action, relevant resource or attributes, and policy or permission version. Invalidation mechanisms must meet revocation requirements.
 
-Không phải mọi hệ thống đều cache từng đối tượng. Tuy nhiên, nếu quyết định phụ thuộc vào người tạo hoặc trạng thái phiếu, không được dùng lại một quyết định tổng quát đã bỏ qua những yếu tố đó.
+Not every system caches per object. However, if decisions depend on creator or request state, never reuse a coarse decision that omitted those factors.
 
-### 10.3. Tác vụ bất đồng bộ và danh tính dịch vụ
+### 10.3. Asynchronous tasks and service identities
 
-Worker có danh tính riêng để truy cập hạ tầng, đồng thời có thể thực hiện tác vụ thay cho một người. Phải phân biệt quyền kỹ thuật của worker với quyền nghiệp vụ của người yêu cầu.
+Workers have their own identity to access infrastructure while executing tasks on behalf of a person. Distinguish the worker's technical permissions from the requester's business permissions.
 
-**RBAC-ASYNC-01 — Ngữ cảnh ủy quyền không bị mất**
+**RBAC-ASYNC-01 — Delegation context is not lost**
 
-> Thông điệp tác vụ phải mang hoặc tham chiếu tới ngữ cảnh ủy quyền có thể xác minh. Worker phải áp dụng chính sách về thời điểm kiểm tra quyền đã được đặc tả, và không được dùng quyền hạ tầng rộng của mình để bỏ qua phạm vi nghiệp vụ.
+> Task messages must carry or reference verifiable delegation context. Workers must apply the specified permission-check timing policy and must not use broad infrastructure permissions to bypass business scope.
 
-Nhóm cần quyết định tác vụ dùng quyền hiện hành lúc thực hiện hay một ủy quyền đã chấp thuận từ trước có phạm vi và thời hạn riêng. Không nên mặc định hai cách là tương đương.
+The team must decide whether tasks use current permissions at runtime or a pre-approved delegation with its own scope and expiration. Do not assume the two are equivalent.
 
-### 10.4. Khoảng cách giữa kiểm tra và sử dụng
+### 10.4. Gap between time of check and time of use
 
-Phiếu có thể thay đổi trạng thái hoặc số tiền sau khi đã kiểm tra quyền nhưng trước lúc ghi nhận phê duyệt.
+A request may change state or amount after permissions were checked yet before approval is recorded.
 
-**RBAC-CONSISTENCY-01 — Quyết định gắn với trạng thái được sử dụng**
+**RBAC-CONSISTENCY-01 — Decisions bind to the state being used**
 
-> Nếu điều kiện phân quyền phụ thuộc vào trạng thái tài nguyên, thao tác phải bảo đảm điều kiện vẫn đúng tại thời điểm chuyển trạng thái được ghi nhận. Khi phát hiện phiên bản tài nguyên thay đổi, hệ thống phải đánh giá lại hoặc từ chối theo hợp đồng.
+> If authorization conditions depend on resource state, the operation must ensure conditions still hold at the moment state transition is recorded. When detecting that resource version changed, the system must re-evaluate or deny per contract.
 
-Giao dịch hoặc kiểm soát phiên bản có thể hỗ trợ yêu cầu này. Chỉ thực hiện kiểm tra ở một bước đầu không liên kết với lần ghi cuối có thể để lộ khoảng trống kiểm tra rồi sử dụng.
+Transactions or version control can support this requirement. Performing an early check disconnected from the final write can leave a time-of-check to time-of-use gap.
 
-## 11. Ví dụ xuyên suốt: hệ thống đề nghị mua hàng nhiều tenant
+## 11. End-to-end example: multi-tenant purchase request system
 
-### 11.1. Bối cảnh
+### 11.1. Context
 
-Hệ thống phục vụ tenant A và tenant B. Mỗi phiếu có:
+The system serves tenant A and tenant B. Each request has:
 
 ```text
 PurchaseRequest
@@ -458,115 +458,115 @@ PurchaseRequest
   version
 ```
 
-Danh tính người tạo được ghi từ ngữ cảnh đã xác thực, không lấy nguyên giá trị `createdBy` do client cung cấp.
+Creator identity is recorded from the verified authentication context, not taken directly from client-supplied `createdBy`.
 
-Giả định nghiệp vụ của ví dụ:
+Business assumptions of the example:
 
-- Vai trò nghiệp vụ có phạm vi phòng ban trong một tenant.
-- Quyền đọc kế thừa chỉ áp dụng trong phạm vi của gán vai trò tương ứng.
-- REQUESTER được tạo, sửa nháp của mình và gửi phiếu trong phạm vi được cấp.
-- APPROVER được duyệt phiếu đã gửi trong phạm vi được cấp, nhưng không được duyệt phiếu do chính mình tạo.
-- Một người có thể giữ REQUESTER và APPROVER để xử lý các phiếu khác nhau.
-- ACCESS_ADMIN và ACCESS_REVIEWER xung đột trong cùng tenant.
-- Quản trị thành viên không tự tạo quyền đọc hoặc phê duyệt phiếu.
-- Vai trò nghiệp vụ của tenant A không tạo quyền trên tenant B.
+- Business roles are scoped to a department within a tenant.
+- Inherited read permissions apply only within the scope of the corresponding role binding.
+- REQUESTER may create, edit own drafts, and submit requests within granted scope.
+- APPROVER may approve submitted requests within granted scope, but may not approve requests created by themselves.
+- One person may hold both REQUESTER and APPROVER to handle different requests.
+- ACCESS_ADMIN and ACCESS_REVIEWER conflict within the same tenant.
+- Membership administration does not automatically create permission to read or approve requests.
+- Business roles in tenant A grant no permissions in tenant B.
 
-Những giả định này là quyết định thiết kế của ví dụ. Với nghiệp vụ khác, phạm vi đọc hoặc điều kiện phê duyệt có thể khác và cần được đặc tả lại.
+These assumptions are design decisions of the example. For other businesses, read scopes or approval conditions may differ and must be specified anew.
 
-### 11.2. Mẫu yêu cầu đầy đủ
+### 11.2. Complete requirement sample
 
-**Mã:** RBAC-APPROVAL-01  
-**Nguồn rủi ro:** R-01 — Người không có thẩm quyền hoặc người tạo tự phê duyệt phiếu.  
-**Điểm thực thi:** Dịch vụ chuyển trạng thái phiếu, trên mọi đường gọi trực tiếp hoặc gián tiếp.
+**ID:** RBAC-APPROVAL-01  
+**Risk source:** R-01 — Unauthorized user or creator self-approving a request.  
+**Enforcement point:** Request state-transition service, across all direct or indirect call paths.
 
-**Phát biểu bắt buộc:**
+**Mandatory statement:**
 
-> Dịch vụ chỉ được chuyển một phiếu từ SUBMITTED sang APPROVED khi người gọi có quyền hiệu lực `purchase_request.approve` trên đúng tenant và phòng ban của phiếu, gán vai trò còn hiệu lực, người gọi khác người tạo phiếu và phiên bản phiếu dùng để đánh giá vẫn là phiên bản được chuyển trạng thái. Nếu bất kỳ điều kiện nào không được xác nhận, dịch vụ không được ghi nhận phê duyệt.
+> The service may transition a request from SUBMITTED to APPROVED only when the caller holds effective `purchase_request.approve` permission on the exact tenant and department of the request, the role binding is active, the caller differs from the request creator, and the request version used for evaluation remains the version being transitioned. If any condition is not confirmed, the service must not record an approval.
 
-**Tiêu chí chấp nhận:**
+**Acceptance criteria:**
 
-1. APPROVER hợp lệ duyệt được phiếu của người khác trong đúng phạm vi.
-2. REQUESTER không có quyền phê duyệt bị từ chối.
-3. Người có cả REQUESTER và APPROVER vẫn không tự duyệt phiếu mình.
-4. Dùng phiên khác hoặc đăng nhập lại không làm mất ràng buộc không tự duyệt.
-5. Thay mã phiếu sang tenant hoặc phòng ban ngoài phạm vi không tạo được phê duyệt.
-6. Phiếu không ở trạng thái SUBMITTED không được duyệt qua thao tác này.
-7. Thay đổi phiên bản phiếu trong lúc xử lý dẫn đến đánh giá lại hoặc từ chối đã định.
-8. Lỗi lấy chính sách hoặc dữ liệu bắt buộc không tạo tác dụng phụ phê duyệt.
-9. Có sự kiện phù hợp cho lần phê duyệt và các lần từ chối nhạy cảm; không ghi bí mật phiên.
+1. Valid APPROVER approves others' requests within proper scope.
+2. REQUESTER lacking approval permission is denied.
+3. User holding both REQUESTER and APPROVER still cannot self-approve own request.
+4. Using another session or re-logging in does not bypass the no-self-approval constraint.
+5. Swapping request ID to an out-of-scope tenant or department cannot approve.
+6. Requests not in SUBMITTED status cannot be approved via this operation.
+7. Request version changes during processing result in re-evaluation or defined denial.
+8. Policy retrieval or mandatory data failures produce no approval side effects.
+9. Appropriate events exist for approvals and sensitive denials; no session secrets logged.
 
-**Bằng chứng:** kiểm thử tích hợp các điều kiện trên, kiểm tra điểm thực thi quyền, kết quả kiểm thử đồng thời và đối chiếu trạng thái dữ liệu sau thao tác.
+**Evidence:** integration tests for the above conditions, enforcement point verification, concurrency test results, and post-operation data state verification.
 
-### 11.3. Luồng xử lý minh họa
-
-```text
-1. Xác thực chủ thể và ngữ cảnh phiên.
-2. Xác nhận ngữ cảnh tenant được chọn.
-3. Lấy phiếu cùng phiên bản từ nguồn dữ liệu đáng tin cậy.
-4. Xác định các gán vai trò đang có hiệu lực trong phạm vi liên quan.
-5. Tính quyền hiệu lực và kiểm tra purchase_request.approve.
-6. Đối chiếu tenant, phòng ban, người tạo và trạng thái phiếu.
-7. Ghi chuyển trạng thái theo cơ chế bảo đảm nhất quán.
-8. Ghi nhận sự kiện và trả kết quả theo hợp đồng.
-```
-
-Đây là thứ tự logic, không phải yêu cầu phải có đúng tám lời gọi tách biệt. Một triển khai có thể kết hợp nhiều bước trong giao dịch hoặc truy vấn, miễn vẫn giữ các thuộc tính được yêu cầu.
-
-Nếu dữ liệu bị từ chối, phản hồi công khai cần tuân thủ chính sách tiết lộ thông tin của ứng dụng. Ví dụ, có thể dùng phản hồi không phân biệt đối tượng không tồn tại với đối tượng ngoài phạm vi khi điều đó cần thiết. Chi tiết lý do nội bộ được giữ trong kênh có quyền truy cập phù hợp.
-
-### 11.4. Tình huống nhiều vai trò
-
-Người dùng U có:
+### 11.3. Illustrative processing flow
 
 ```text
-REQUESTER: tenant A, phòng ban D1
-APPROVER:  tenant A, phòng ban D1
+1. Authenticate subject and session context.
+2. Confirm selected tenant context.
+3. Fetch request along with version from trusted data source.
+4. Identify currently active role bindings in the relevant scope.
+5. Compute effective permissions and check purchase_request.approve.
+6. Verify tenant, department, creator, and request status.
+7. Write state transition with consistency-enforcing mechanism.
+8. Record event and return result per contract.
 ```
 
-U được tạo phiếu P1 ở A/D1. U cũng có thể duyệt phiếu P2 do V tạo ở A/D1. Tuy nhiên:
+This is a logical order, not a requirement for exactly eight separate calls. An implementation can combine steps in transactions or queries while preserving the required properties.
 
-- U không được duyệt P1 vì vi phạm ràng buộc không tự duyệt.
-- U không được duyệt phiếu ở A/D2 vì ngoài phạm vi.
-- U không được duyệt phiếu ở B/D1 vì sai tenant.
-- U không được sửa nháp của V chỉ vì có quyền phê duyệt.
-- Việc kích hoạt một vai trò khác không làm đổi người tạo đã ghi nhận trên P1.
+If data is denied, public responses must follow the application's information disclosure policy. For instance, use a response indistinguishable between nonexistent objects and out-of-scope objects when necessary. Detailed internal reasons are kept in channels with appropriate access.
 
-Ví dụ cho thấy quyền tổng hợp phải đi cùng ràng buộc theo hành động. Một vai trò bổ sung không được vô tình làm mất điều kiện bắt buộc.
+### 11.4. Multi-role scenario
 
-### 11.5. Gán vai trò có phê duyệt
+User U has:
 
-Quy trình minh họa:
+```text
+REQUESTER: tenant A, department D1
+APPROVER:  tenant A, department D1
+```
 
-1. ACCESS_ADMIN tạo đề nghị, nêu người nhận, vai trò, phạm vi, thời hạn và phiên bản vai trò.
-2. Hệ thống kiểm tra thẩm quyền đề nghị, phạm vi ủy quyền và xung đột có thể phát sinh.
-3. ACCESS_REVIEWER độc lập xem xét đề nghị; người xem xét không được là người đề nghị hoặc người hưởng thay đổi tăng quyền.
-4. Khi áp dụng, hệ thống kiểm tra lại ràng buộc và phiên bản; không dựa hoàn toàn vào kết quả lúc đề nghị.
-5. Gán vai trò được ghi nhận với mốc hiệu lực và audit.
-6. Cache hoặc cơ chế phát hành quyền được cập nhật theo mục tiêu độ trễ.
+U can create request P1 in A/D1. U can also approve request P2 created by V in A/D1. However:
 
-Nếu hai đề nghị riêng rẽ cùng tạo tổ hợp ACCESS_ADMIN và ACCESS_REVIEWER cho một người, bước áp dụng phải giữ được ràng buộc SSD ngay cả khi cả hai được xử lý đồng thời.
+- U cannot approve P1 because it violates the no-self-approval constraint.
+- U cannot approve requests in A/D2 because it is out of scope.
+- U cannot approve requests in B/D1 because it is the wrong tenant.
+- U cannot edit V's draft merely because they hold approval permission.
+- Activating a different role does not alter the creator recorded on P1.
 
-### 11.6. Hết hạn và thu hồi
+This example shows aggregated permissions must pair with per-action constraints. An additional role must never accidentally drop mandatory conditions.
 
-Ví dụ chọn thời gian thu hồi tối đa 60 giây:
+### 11.5. Role assignment with approval
 
-> Tính từ khi giao dịch thu hồi thành công, chậm nhất sau 60 giây mọi quyết định mới trên các đường được bảo vệ phải loại bỏ quyền đến từ gán vai trò đã thu hồi.
+Illustrative workflow:
 
-Đối với tác vụ dài và thao tác đang chạy, cần quy định điểm kiểm tra lại hoặc dừng phù hợp. Ví dụ, tác vụ xuất phải kiểm tra quyền trước truy vấn và trước khi cung cấp file; thao tác phê duyệt phải gắn quyết định với trạng thái được ghi nhận.
+1. ACCESS_ADMIN creates a proposal specifying recipient, role, scope, duration, and role version.
+2. System checks proposal authority, delegation scope, and potential conflicts.
+3. Independent ACCESS_REVIEWER reviews the proposal; reviewer cannot be the proposer or beneficiary of privilege escalation.
+4. At application time, the system re-checks constraints and version rather than relying entirely on results from proposal time.
+5. Role binding is recorded with effective timestamp and audit.
+6. Caches or permission-issuing mechanisms are updated per latency target.
 
-Thu hồi quyền không thể lấy lại nội dung mà người dùng đã đọc hoặc tải hợp lệ trước đó. Nếu có yêu cầu kiểm soát dữ liệu sau xuất, phải thiết kế thêm cơ chế và nêu rõ giới hạn thực tế.
+If two separate proposals jointly create an ACCESS_ADMIN and ACCESS_REVIEWER combination for one person, the application step must uphold the SSD constraint even when both are processed concurrently.
 
-## 12. Logging, audit và rà soát quyền
+### 11.6. Expiration and revocation
 
-### 12.1. Sự kiện quản trị quyền
+The example selects a 60-second maximum revocation time:
 
-**RBAC-AUDIT-01 — Truy vết thay đổi đặc quyền**
+> Measured from when the revocation transaction succeeds, at most 60 seconds later all new decisions on protected paths must exclude permissions originating from the revoked role binding.
 
-> Việc tạo, sửa, xóa vai trò; thay quyền hoặc phân cấp; đề nghị, phê duyệt, cấp, thu hồi và hết hạn gán vai trò phải có sự kiện audit. Sự kiện phải xác định được người thực hiện, đối tượng, phạm vi, thời điểm, kết quả, mã tương quan và phiên bản liên quan.
+For long-running tasks and in-flight operations, define appropriate re-check or cancellation points. For example, export tasks must check permissions before querying and before serving files; approval operations must bind decisions to recorded state.
 
-Đối với thay đổi nhạy cảm, cần đủ thông tin để xác định quyền nào đã thay đổi, người hưởng lợi và cơ sở phê duyệt. Không ghi mật khẩu, token hoặc toàn bộ nội dung dữ liệu nghiệp vụ vào sự kiện.
+Revoking permissions cannot take back content a user already read or downloaded validly beforehand. If post-export data control is required, design additional mechanisms and state practical limits clearly.
 
-Một cấu trúc minh họa:
+## 12. Logging, auditing, and access reviews
+
+### 12.1. Permission administration events
+
+**RBAC-AUDIT-01 — Traceability of privilege changes**
+
+> Creating, editing, or deleting roles; changing permissions or hierarchies; proposing, approving, granting, revoking, and expiring role bindings must emit audit events. Events must identify actor, target, scope, timestamp, outcome, correlation ID, and relevant versions.
+
+For sensitive changes, include enough information to determine which permissions changed, who benefited, and the approval basis. Do not log passwords, tokens, or full business data contents into events.
+
+An illustrative structure:
 
 ```json
 {
@@ -585,13 +585,13 @@ Một cấu trúc minh họa:
 }
 ```
 
-Thời điểm thực tế cần được ghi theo định dạng thống nhất. Quyền đọc và sửa kho audit cần tách phù hợp khỏi quyền quản trị vai trò để người thay quyền không dễ xóa dấu vết của chính mình.
+Actual timestamps must be recorded in a consistent format. Read and write permissions on the audit store should be separated appropriately from role admin permissions so someone changing permissions cannot easily erase their own tracks.
 
-### 12.2. Sự kiện quyết định truy cập
+### 12.2. Access decision events
 
-Với hành động nhạy cảm, sự kiện nên cho biết chủ thể, hành động, định danh tài nguyên, tenant, kết quả, mã lý do và phiên bản chính sách. Mức ghi nhận với hành động đọc số lượng lớn cần được lựa chọn theo rủi ro, chi phí và mục tiêu điều tra.
+For sensitive actions, events should indicate subject, action, resource ID, tenant, outcome, reason code, and policy version. Logging levels for high-volume read actions should be chosen based on risk, cost, and investigation goals.
 
-Không cần trả toàn bộ lý do nội bộ cho client. Một thông báo từ chối chung có thể phù hợp, trong khi audit lưu mã như:
+It is unnecessary to return all internal reasons to clients. A generic denial message may fit, while audit stores codes such as:
 
 ```text
 NO_APPLICABLE_PERMISSION
@@ -602,195 +602,195 @@ POLICY_UNAVAILABLE
 RESOURCE_VERSION_CHANGED
 ```
 
-Mã lý do phải có ý nghĩa ổn định và không chứa dữ liệu do client chèn tùy ý. Hệ thống cũng cần hành vi xác định nếu không ghi được sự kiện audit bắt buộc, chẳng hạn vùng đệm bền vững có giới hạn hoặc từ chối thao tác nhạy cảm theo chính sách.
+Reason codes must have stable meanings and contain no arbitrary client-injected data. The system also needs deterministic behavior if a mandatory audit event cannot be written, such as bounded durable buffering or denying sensitive operations per policy.
 
-### 12.3. Rà soát định kỳ
+### 12.3. Periodic reviews
 
-**RBAC-REVIEW-01 — Xác nhận quyền còn phù hợp**
+**RBAC-REVIEW-01 — Confirming permissions remain appropriate**
 
-> Các gán vai trò nhạy cảm phải được rà soát theo chu kỳ hoặc sự kiện được xác định, có chủ sở hữu xác nhận, kết quả và thời hạn xử lý quyền không còn phù hợp.
+> Sensitive role bindings must be reviewed on a defined schedule or event trigger, with owner confirmation, outcomes, and remediation deadlines for inappropriate permissions.
 
-Rà soát không chỉ hỏi “người này còn trong công ty không?”. Cần xem:
+Reviews do not just ask “is this person still at the company?” Check:
 
-- Người dùng còn thuộc tenant hoặc bộ phận tương ứng không.
-- Quyền có còn cần cho nhiệm vụ hiện tại không.
-- Vai trò đã thay đổi nội dung kể từ lần xác nhận trước chưa.
-- Có gán tạm thời chưa hết hạn đúng cách không.
-- Có quyền trực tiếp, nhóm đồng bộ hoặc vai trò kế thừa ngoài dự kiến không.
-- Tài khoản dịch vụ có còn được sử dụng và có chủ sở hữu không.
+- Whether the user still belongs to the corresponding tenant or department.
+- Whether permissions are still needed for current duties.
+- Whether the role changed contents since the last confirmation.
+- Whether any temporary bindings failed to expire properly.
+- Whether unexpected direct grants, synced groups, or inherited roles exist.
+- Whether service accounts are still used and have owners.
 
-Thời điểm rà soát nên phù hợp với độ nhạy cảm và tốc độ thay đổi trách nhiệm. Một báo cáo liệt kê vai trò mà không ai xác nhận hoặc xử lý chưa đủ chứng minh việc rà soát đã hoàn tất.
+Review cadence should fit sensitivity and how quickly duties change. A report listing roles that nobody confirms or acts upon is not proof a review was completed.
 
-## 13. Truy vết từ rủi ro đến bằng chứng
+## 13. Tracing from risks to evidence
 
-| Rủi ro | Yêu cầu chủ yếu | Điểm thực thi | Bằng chứng cần có |
+| Risk | Primary requirements | Enforcement point | Required evidence |
 |---|---|---|---|
-| R-01: người tạo tự duyệt phiếu | RBAC-SOD-OBJECT-01, RBAC-APPROVAL-01 | Chuyển trạng thái phiếu | Cùng người, khác phiên vẫn bị từ chối |
-| R-02: đọc hoặc duyệt chéo tenant | RBAC-SCOPE-01, RBAC-OBJECT-01 | API, truy vấn, worker, xuất dữ liệu | Thay đối tượng và tenant không trả dữ liệu hoặc tạo tác dụng phụ ngoài phạm vi |
-| R-03: quản trị tự tăng quyền | RBAC-DELEGATION-01, RBAC-SELF-GRANT-01 | Đề nghị, phê duyệt, sửa vai trò | Cấp ngoài ủy quyền và tự phê duyệt bị chặn |
-| R-04: quyền cũ tiếp tục có hiệu lực | RBAC-REVOKE-01, RBAC-CACHE-01 | Điểm ra quyết định, cache, token | Đo hiệu lực thu hồi qua nhiều instance trong hạn đã chọn |
-| R-05: kế thừa làm phát sinh quyền nguy hiểm | RBAC-HIERARCHY-01, RBAC-ROLE-CHANGE-01 | Quản lý định nghĩa vai trò | Kiểm tra quyền hiệu lực và xung đột sau thay đổi |
-| R-06: gán đồng thời tạo tổ hợp bị cấm | RBAC-SSD-01, RBAC-CONSTRAINT-ATOMIC-01 | Giao dịch gán vai trò | Trạng thái cuối luôn giữ ràng buộc |
-| R-07: đường nền bỏ qua phân quyền | RBAC-ENFORCEMENT-01, RBAC-ASYNC-01 | Worker, lịch chạy, nhập hàng loạt | Tác vụ giữ đúng ngữ cảnh và chính sách thời điểm kiểm tra |
-| R-08: lỗi phụ thuộc tạo nhánh cho phép | RBAC-ERROR-01 | Quyết định và thực thi | Thử lỗi không tạo hành động được bảo vệ |
-| R-09: thay quyền không có dấu vết | RBAC-AUDIT-01 | Kho sự kiện quản trị | Chuỗi đề nghị, phê duyệt, áp dụng và thu hồi có thể đối chiếu |
+| R-01: creator self-approves request | RBAC-SOD-OBJECT-01, RBAC-APPROVAL-01 | Request state transition | Same person, different session still denied |
+| R-02: cross-tenant read or approval | RBAC-SCOPE-01, RBAC-OBJECT-01 | APIs, queries, workers, exports | Swapping object and tenant returns no data or side effects outside scope |
+| R-03: admin self-elevates privileges | RBAC-DELEGATION-01, RBAC-SELF-GRANT-01 | Proposals, approvals, role edits | Out-of-delegation grants and self-approvals blocked |
+| R-04: stale permissions remain effective | RBAC-REVOKE-01, RBAC-CACHE-01 | Decision points, caches, tokens | Measure revocation effectiveness across instances within chosen deadline |
+| R-05: inheritance creates dangerous permissions | RBAC-HIERARCHY-01, RBAC-ROLE-CHANGE-01 | Role definition management | Verify effective permissions and conflicts after changes |
+| R-06: concurrent grants create forbidden combo | RBAC-SSD-01, RBAC-CONSTRAINT-ATOMIC-01 | Role-binding transaction | Final state always preserves constraints |
+| R-07: background paths bypass authorization | RBAC-ENFORCEMENT-01, RBAC-ASYNC-01 | Workers, schedulers, bulk imports | Tasks preserve context and check-timing policy |
+| R-08: dependency failure creates allow branch | RBAC-ERROR-01 | Decision and enforcement | Simulated failures trigger no protected actions |
+| R-09: privilege changes lack trail | RBAC-AUDIT-01 | Admin event store | Proposal, approval, application, and revocation chain reconcilable |
 
-Bảng truy vết giúp nhận diện một yêu cầu chưa có nơi thực thi hoặc một rủi ro chưa có cách kiểm chứng. Nó không thay thế nội dung đầy đủ của yêu cầu.
+Traceability tables help identify a requirement lacking an enforcement point or a risk lacking verification. They do not replace the full content of requirements.
 
-## 14. Thiết kế kiểm chứng cho RBAC
+## 14. Designing verification for RBAC
 
-### 14.1. Kiểm thử theo nhiều chiều
+### 14.1. Multi-dimensional testing
 
-Một bộ kiểm thử chỉ có “ADMIN được vào, USER không được vào” thường bỏ sót phần lớn yêu cầu. Cần kết hợp:
+A test suite with only “ADMIN allowed, USER denied” misses most requirements. Combine:
 
 ```text
-Chủ thể
-  × Vai trò hiệu lực
-  × Tenant và phạm vi
-  × Hành động
-  × Tài nguyên và trạng thái
-  × Thời điểm / phiên bản chính sách
-  × Đường truy cập
+Subject
+  × Effective roles
+  × Tenant and scope
+  × Action
+  × Resource and state
+  × Time / policy version
+  × Access path
 ```
 
-Không nhất thiết thử mọi tổ hợp bằng cùng một loại kiểm thử. Nhóm nên ưu tiên rủi ro, dùng dữ liệu đại diện và ghi rõ trường hợp nào được xác minh ở mức chính sách, tích hợp hoặc vận hành.
+Not every combination requires the same test level. Teams should prioritize risk, use representative data, and document which cases are verified at policy, integration, or operational levels.
 
-### 14.2. Ma trận tình huống trọng yếu
+### 14.2. Key scenario matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected observation |
 |---|---|
-| Người có quyền trên tài nguyên đúng phạm vi | Thao tác thành công đúng nghiệp vụ |
-| Chủ thể xác thực nhưng không có vai trò phù hợp | Từ chối, không có tác dụng phụ được bảo vệ |
-| Vai trò không được nhận diện hoặc dữ liệu gán không hợp lệ | Không ánh xạ sang quyền cao hơn |
-| Cùng vai trò nhưng khác tenant | Không được truy cập tài nguyên tenant kia |
-| Đúng tenant nhưng khác phòng ban ngoài phạm vi | Từ chối theo phạm vi đã cấp |
-| Có cả REQUESTER và APPROVER, duyệt phiếu của mình | Từ chối bất kể dùng cùng hay khác phiên |
-| Vai trò kế thừa quyền hợp lệ | Quyền có hiệu lực trong đúng phạm vi kế thừa |
-| Thêm quan hệ gây chu trình | Thay đổi bị từ chối, đồ thị cũ vẫn hợp lệ |
-| Kế thừa gián tiếp gây xung đột | Không được vượt qua kiểm tra chỉ vì không gán trực tiếp |
-| Hai yêu cầu gán vai trò xung đột chạy đồng thời | Trạng thái cuối không vi phạm SSD |
-| Gán vai trò hết hạn | Không dùng được quyền từ gán đó |
-| Thu hồi khi token và cache vẫn còn dữ liệu cũ | Mất quyền trong thời gian tối đa đã đặc tả |
-| Chuyển giữa API, worker và đường xuất | Không có đường bỏ qua phạm vi hoặc quyền |
-| Phiếu đổi trạng thái giữa kiểm tra và ghi | Không ghi phê duyệt trên điều kiện cũ không còn đúng |
-| Nguồn chính sách hoặc thuộc tính tài nguyên lỗi | Không tạo tác dụng phụ được bảo vệ |
-| Người quản trị sửa vai trò đang giữ để thêm quyền | Tuân thủ kiểm soát thay đổi đặc quyền và phê duyệt |
-| Người phê duyệt thay đổi vai trò cho chính mình | Bị xử lý theo ràng buộc độc lập đã chọn |
-| Thao tác quản trị qua nhập hàng loạt hoặc đồng bộ nhóm | Vẫn giữ phạm vi, xung đột và audit |
+| Permitted user on in-scope resource | Business operation succeeds properly |
+| Authenticated subject without matching role | Denied, no protected side effects |
+| Unrecognized role or invalid binding data | Does not map to higher permissions |
+| Same role but different tenant | Cannot access the other tenant's resources |
+| Right tenant but out-of-scope department | Denied per granted scope |
+| Holds both REQUESTER and APPROVER, approves own request | Denied regardless of same or different session |
+| Role with valid permission inheritance | Permission effective within proper inherited scope |
+| Adding relationship causing a cycle | Change rejected, old graph remains valid |
+| Indirect inheritance causing conflict | Cannot bypass checks merely because not directly assigned |
+| Two concurrent conflicting role-binding requests | Final state does not violate SSD |
+| Expired role binding | Permissions from that binding unusable |
+| Revocation while tokens and caches hold stale data | Loses permission within specified maximum time |
+| Switching across APIs, workers, and export paths | No path bypasses scope or permissions |
+| Request changes state between check and write | Does not record approval under stale, invalid conditions |
+| Policy source or resource attribute failure | Produces no protected side effects |
+| Admin edits currently held role to add permissions | Complies with privilege-change controls and approvals |
+| Approver modifies role changes for themselves | Handled per chosen independence constraints |
+| Admin operations via bulk import or group sync | Still preserves scope, conflicts, and auditing |
 
-Với thao tác bị từ chối, cần kiểm tra trạng thái dữ liệu, thông điệp và file phát sinh. Mã phản hồi lỗi chưa đủ nếu dữ liệu đã thay đổi trước khi phản hồi được tạo.
+For denied operations, check data state, emitted messages, and generated files. Error response codes are insufficient if data already changed before generating the response.
 
-### 14.3. Một kịch bản chấp nhận
+### 14.3. Sample acceptance scenario
 
 ```gherkin
-Feature: Khong tu phe duyet phieu mua hang
+Feature: No self-approval of purchase requests
 
-  Scenario: Nguoi tao doi phien nhung van khong duoc tu duyet
-    Given U co vai tro REQUESTER va APPROVER trong tenant A phong ban D1
-    And U da tao phieu P trong pham vi A va D1
-    And P dang o trang thai SUBMITTED
-    When U dang nhap bang mot phien khac
-    And U yeu cau phe duyet P
-    Then he thong tu choi phe duyet
-    And P van o trang thai SUBMITTED
-    And khong phat sinh su kien nghiep vu cho biet P da duoc duyet
-    And co su kien tu choi voi ly do noi bo phu hop
+  Scenario: Creator switches session yet still cannot self-approve
+    Given U holds roles REQUESTER and APPROVER in tenant A department D1
+    And U created request P within scope A and D1
+    And P is in SUBMITTED status
+    When U logs in with another session
+    And U requests to approve P
+    Then the system denies approval
+    And P remains in SUBMITTED status
+    And no business event is emitted indicating P was approved
+    And a denial event exists with an appropriate internal reason
 ```
 
-Đây là kịch bản yêu cầu, không phải bằng chứng rằng hệ thống đã được kiểm thử. Khi triển khai, nhóm phải gắn nó với bộ dữ liệu, môi trường, phiên bản và kết quả thực tế.
+This is a verification requirement scenario, not evidence that the system has been tested. During implementation, teams link it to dataset, environment, version, and actual results.
 
-### 14.4. Đo độ trễ thu hồi
+### 14.4. Measuring revocation latency
 
-Kế hoạch kiểm chứng mục tiêu 60 giây trong ví dụ:
+Verification plan for the 60-second target in the example:
 
-1. Cấp vai trò thử nghiệm và xác nhận quyền thực sự đang có hiệu lực.
-2. Tạo phiên hoặc token trước thời điểm thu hồi trên các đường liên quan.
-3. Ghi nhận mốc giao dịch thu hồi thành công.
-4. Tiếp tục gửi yêu cầu được bảo vệ qua các instance và thành phần có cache.
-5. Đối chiếu thời điểm quyết định cuối cùng còn dùng quyền đã thu hồi.
-6. Xác nhận sau giới hạn không còn đường được bảo vệ nào cho phép dựa trên gán đó.
-7. Thử thêm trường hợp mất sự kiện vô hiệu hóa cache hoặc nguồn quyền không phản hồi.
+1. Grant a test role and verify the permission is genuinely active.
+2. Create sessions or tokens before revocation across relevant paths.
+3. Record the timestamp of the successful revocation transaction.
+4. Continue sending protected requests across instances and cached components.
+5. Check the timestamp of the last decision still using the revoked permission.
+6. Confirm past the limit no protected path allows access based on that binding.
+7. Also test lost cache invalidation events or unresponsive permission sources.
 
-Các đồng hồ và mốc đo cần được thống nhất. Nếu chỉ quan sát giao diện quản trị đã bỏ tên vai trò, chưa thể kết luận API và worker đã thu hồi quyền.
+Clocks and measurement marks must be synchronized. Observing only that the admin UI removed the role name does not prove APIs and workers revoked the permission.
 
-### 14.5. Bằng chứng nên lưu
+### 14.5. Evidence to retain
 
-Một hồ sơ xác minh có thể gồm:
+A verification dossier may include:
 
-- Phiên bản ma trận vai trò, định nghĩa quyền và ràng buộc.
-- Phiên bản ứng dụng, chính sách, cấu hình và dữ liệu thử.
-- Tình huống được phép và bị từ chối.
-- Kết quả dữ liệu trước và sau thao tác.
-- Kết quả thử đồng thời, lỗi phụ thuộc và thu hồi.
-- Mã sự kiện hoặc tham chiếu audit đã loại bỏ bí mật.
-- Giới hạn của môi trường và những trường hợp chưa xác minh.
+- Role matrix version, permission definitions, and constraints.
+- Application, policy, configuration, and test data versions.
+- Allowed and denied scenarios.
+- Before- and after-operation data results.
+- Concurrency, dependency failure, and revocation test results.
+- Secret-scrubbed event IDs or audit references.
+- Environment limitations and unverified cases.
 
-Sự tồn tại của annotation kiểm tra vai trò hoặc một thư viện phân quyền không thay thế bằng chứng rằng mọi đường truy cập đều áp dụng đúng chính sách.
+The existence of role-check annotations or an authorization library does not replace evidence that every access path enforces the right policy.
 
-## 15. Những sai lầm thường gặp
+## 15. Common pitfalls
 
-| Sai lầm | Vì sao nguy hiểm? | Cách cải thiện |
+| Mistake | Why dangerous? | How to improve |
 |---|---|---|
-| Dùng một vai trò ADMIN cho mọi trách nhiệm | Quyền rộng và khó tách nhiệm vụ | Tách quản trị truy cập, dữ liệu và thao tác nghiệp vụ |
-| Coi tên chức danh là chính sách hoàn chỉnh | Chức danh không diễn tả hành động và phạm vi | Lập ma trận quyền và điều kiện theo trách nhiệm |
-| Chỉ kiểm tra ở giao diện | API hoặc tác vụ nền có thể được gọi trực tiếp | Thực thi phía máy chủ tại điểm dùng tài nguyên |
-| Chỉ kiểm tra quyền chức năng | Người có quyền có thể tác động đối tượng ngoài phạm vi | Kiểm tra tenant và đối tượng cụ thể |
-| Cấm hai vai trò cùng phiên để ngăn tự duyệt | Người dùng có thể đổi phiên hoặc đổi vai trò | Thêm ràng buộc theo người tạo và tài nguyên |
-| Kiểm tra xung đột chỉ trên gán trực tiếp | Kế thừa hoặc nhóm có thể tạo quyền tương đương | Xét quyền và vai trò hiệu lực |
-| Cho rằng token có chữ ký luôn chứa quyền hiện hành | Token có thể giữ gán đã thu hồi | Đối chiếu với yêu cầu độ trễ và thiết kế phiên bản, cache, thu hồi |
-| Chỉ bảo vệ API gán vai trò | Sửa vai trò hoặc đồng bộ nhóm vẫn có thể nâng quyền | Bao phủ mọi đường thay đổi đặc quyền |
-| Tạo một vai trò cho mọi tổ hợp thuộc tính | Danh mục khó quản trị và kiểm thử | Tách vai trò ổn định khỏi phạm vi và ràng buộc |
-| Đóng việc sau khi cập nhật ma trận | Ma trận chưa chứng minh triển khai đúng | Đóng theo bằng chứng tại mức cần thiết |
+| Using one ADMIN role for all duties | Broad permissions and hard to separate duties | Separate access admin, data access, and business operations |
+| Treating job titles as complete policies | Titles do not express actions and scope | Build permission matrices and conditions by duty |
+| Checking only in the UI | APIs or background tasks can be called directly | Enforce server-side at resource usage points |
+| Checking only functional permissions | Authorized users can hit out-of-scope objects | Check tenant and specific object |
+| Forbidding two roles in one session to stop self-approval | Users can switch sessions or switch roles | Add constraints by creator and resource |
+| Checking conflicts only on direct grants | Inheritance or groups can yield equivalent permissions | Check effective permissions and roles |
+| Assuming signed tokens always hold current permissions | Tokens can hold revoked bindings | Align with latency requirements and version, cache, revocation design |
+| Protecting only the role-grant API | Editing roles or syncing groups can still elevate privileges | Cover all privilege-changing paths |
+| Creating one role per attribute combination | Catalog becomes hard to govern and test | Separate stable roles from scope and constraints |
+| Closing work after updating the matrix | Matrix does not prove correct implementation | Close based on evidence at the required level |
 
-RBAC phù hợp khi trách nhiệm có thể nhóm thành những vai trò tương đối ổn định. Khi quyết định phụ thuộc nhiều vào thuộc tính, quan hệ hoặc trạng thái, cần kết hợp thêm cơ chế phù hợp và chỉ rõ phần trách nhiệm của từng cơ chế. Việc giữ tên RBAC không làm các điều kiện ngoài vai trò tự được thực thi.
+RBAC fits well when responsibilities group into relatively stable roles. When decisions depend heavily on attributes, relationships, or state, combine additional mechanisms and clarify each mechanism's responsibilities. Keeping the RBAC label does not cause non-role conditions to enforce themselves.
 
-## 16. Bài tập vận dụng
+## 16. Applied exercise
 
-Một hệ thống có ba vai trò: EMPLOYEE, MANAGER và ADMIN. MANAGER được kế thừa EMPLOYEE; ADMIN được kế thừa MANAGER. Người có ADMIN được sửa danh sách quyền của mọi vai trò.
+A system has three roles: EMPLOYEE, MANAGER, and ADMIN. MANAGER inherits EMPLOYEE; ADMIN inherits MANAGER. ADMIN holders may edit the permission lists of all roles.
 
-Nhóm dự án nêu các yêu cầu nghiệp vụ:
+The project team states these business requirements:
 
-- Nhân viên gửi đề nghị chi phí.
-- Quản lý duyệt đề nghị trong bộ phận.
-- Người tạo không được tự duyệt.
-- Quản trị tài khoản không được tự đọc dữ liệu chi phí.
-- Quyền quản lý bị thu hồi phải hết hiệu lực trong một khoảng thời gian xác định.
-- Có công cụ nhập hàng loạt vai trò và một worker xuất báo cáo.
+- Employees submit expense requests.
+- Managers approve requests in their department.
+- Creators cannot self-approve.
+- Account admins cannot automatically read expense data.
+- Revoked manager permissions must lose effect within a defined timeframe.
+- There is a bulk role import tool and a report export worker.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Chỉ ra những giả định chưa được định nghĩa và các quyền có thể bị cấp quá rộng.
-2. Đề xuất danh mục vai trò, quyền và phạm vi phù hợp hơn.
-3. Phân biệt ràng buộc gán vai trò, kích hoạt theo phiên và không tự duyệt theo đối tượng.
-4. Viết một yêu cầu cho thu hồi quyền, bao gồm mốc đo, các thành phần chịu ảnh hưởng và hành vi khi cache lỗi.
-5. Viết một yêu cầu ngăn việc sửa định nghĩa vai trò để tự nâng quyền.
-6. Lập tối thiểu sáu tình huống kiểm chứng, có API, nhập hàng loạt và worker.
-7. Xác định sự kiện audit cần có để giải thích ai đã cấp quyền cho ai và vì sao.
+1. Point out undefined assumptions and permissions that might be granted too broadly.
+2. Propose a more suitable catalog of roles, permissions, and scopes.
+3. Distinguish role-assignment constraints, per-session activation, and object-based no-self-approval.
+4. Write a requirement for permission revocation, including measurement mark, affected components, and behavior when caches fail.
+5. Write a requirement preventing editing role definitions to self-elevate.
+6. Create at least six verification scenarios covering APIs, bulk import, and workers.
+7. Specify audit events needed to explain who granted which permissions to whom and why.
 
-Gợi ý tự đối chiếu:
+Self-check hints:
 
-- ADMIN kế thừa MANAGER có thể vô tình tạo quyền đọc hoặc duyệt dữ liệu nghiệp vụ.
-- Cần định nghĩa “trong bộ phận” bằng nguồn thuộc tính và phạm vi đáng tin cậy.
-- Cấm kích hoạt hai vai trò cùng phiên không đủ ngăn một người tự duyệt qua hai phiên.
-- Quyền sửa vai trò có thể tạo quyền gián tiếp cho nhiều người.
-- Tác vụ nền phải có chính sách rõ về danh tính và thời điểm đánh giá quyền.
-- Độ trễ thu hồi phải được kiểm chứng ở nơi quyền thực sự được sử dụng.
+- ADMIN inheriting MANAGER may unintentionally create read or approval rights on business data.
+- “In their department” must be defined using trusted attribute sources and scopes.
+- Forbidding activating two roles in one session is insufficient to prevent someone from self-approving across two sessions.
+- Permission to edit roles can create indirect permissions for many people.
+- Background tasks need explicit policy on identity and permission-evaluation timing.
+- Revocation latency must be verified where permissions are actually used.
 
-## 17. Danh sách tự kiểm tra đặc tả RBAC
+## 17. RBAC specification self-checklist
 
-Trước khi chốt thiết kế, hãy xác nhận:
+Before finalizing the design, confirm:
 
-- Danh mục hành động nghiệp vụ có đủ rõ và không phụ thuộc vào tên nút giao diện.
-- Mỗi vai trò có chủ sở hữu, mục đích và tập quyền được xác định.
-- Phạm vi tenant, đối tượng và thời gian của gán vai trò được mô tả.
-- Quan hệ kế thừa và quyền hiệu lực được tính nhất quán.
-- Quy tắc hợp quyền, từ chối và xử lý lỗi không mâu thuẫn.
-- Phân tách nhiệm vụ áp dụng đúng cấp: gán, phiên hoặc đối tượng.
-- Cấp, sửa, thu hồi và hết hạn được kiểm soát trên mọi đường.
-- Quyền quản trị cấp vai trò được tách khỏi quyền sử dụng nghiệp vụ.
-- Cache, token và tác vụ nền đáp ứng yêu cầu thu hồi.
-- Mỗi rủi ro quan trọng có yêu cầu, điểm thực thi và bằng chứng kiểm chứng.
-- Audit cho phép đối chiếu quyết định mà không thu thập bí mật không cần thiết.
-- Thay đổi trách nhiệm, chính sách và kiến trúc có cơ chế đánh giá lại.
+- Is the business action catalog clear enough without relying on UI button names?
+- Does each role have a defined owner, purpose, and permission set?
+- Are tenant, object, and time scopes of role assignments described?
+- Are inheritance relationships and effective permissions computed consistently?
+- Are permission-combination, denial, and error-handling rules non-contradictory?
+- Does separation of duties apply at the right level: assignment, session, or object?
+- Are granting, editing, revoking, and expiration controlled across all paths?
+- Is role-grant administration separated from business usage permissions?
+- Do caches, tokens, and background tasks meet revocation requirements?
+- Does each critical risk have a requirement, enforcement point, and verification evidence?
+- Does auditing allow reconciling decisions without collecting unnecessary secrets?
+- Are re-evaluation mechanisms defined for changes in duties, policies, and architecture?
 
-Đặc tả RBAC có giá trị khi nhóm có thể đi từ **trách nhiệm nghiệp vụ → vai trò và quyền → phạm vi, ràng buộc → điểm thực thi → bằng chứng**. Chuỗi này giúp việc cấp quyền có thể giải thích, việc thu hồi có thể đo và những quyết định từ chối có thể kiểm chứng.
+An RBAC specification is valuable when the team can trace **business responsibilities → roles and permissions → scope and constraints → enforcement points → evidence**. This chain makes granting explainable, revocation measurable, and denials verifiable.

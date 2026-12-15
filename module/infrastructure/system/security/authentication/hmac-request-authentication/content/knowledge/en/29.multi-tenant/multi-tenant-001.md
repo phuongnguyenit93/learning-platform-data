@@ -1,12 +1,12 @@
-# Tenant trong authentication HMAC: ràng buộc danh tính, khóa ký và ranh giới dữ liệu đa khách hàng
+# Tenants in HMAC Authentication: Identity Binding, Signing Keys, and Multi-Tenant Data Boundaries
 
-> **Chương:** Multi-tenant  
-> **Bài học:** Tenant trong authentication  
-> **Module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — xác thực HTTP request bằng HMAC với shared secret và canonical request bảo vệ method, URI, header hoặc body theo hợp đồng ký. Bài này tập trung vào **tenant identity ở bước authentication**: cách gắn credential với tenant, cách bảo vệ tenant trong signed request, chống nhầm danh tính/định tuyến xuyên tenant, xử lý replay/idempotency, key rotation, proxy/gateway và phân biệt xác thực với phân quyền.
+> **Chapter:** Multi-tenant  
+> **Lesson:** Tenants in authentication  
+> **Module:** `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` — authenticating HTTP requests with HMAC using a shared secret and a canonical request protecting method, URI, headers, or body per the signing contract. This lesson focuses on **tenant identity at the authentication step**: how to bind credentials to tenants, how to protect the tenant in a signed request, preventing cross-tenant identity/routing confusion, handling replay/idempotency, key rotation, proxies/gateways, and distinguishing authentication from authorization.
 
-## 1. Bài toán: cùng một API phục vụ nhiều tenant
+## 1. The Problem: A Single API Serving Multiple Tenants
 
-Một dịch vụ thanh toán SaaS phục vụ hai merchant:
+A SaaS payment service serves two merchants:
 
 ```text
 Tenant merchant-a                      Tenant merchant-b
@@ -19,7 +19,7 @@ Tenant merchant-a                      Tenant merchant-b
               +-------- api.example.test ---+
 ```
 
-Client của merchant A gửi:
+Merchant A's client sends:
 
 ```http
 POST /v1/tenants/merchant-a/payments?orderId=42 HTTP/1.1
@@ -35,85 +35,85 @@ X-Signature: v1=<BASE64URL_HMAC_SHA256_TAG>
 {"amount":100000,"currency":"VND"}
 ```
 
-Điều gì xảy ra nếu caller thay `merchant-a` bằng `merchant-b` trong path, header hoặc query? Nếu verifier chỉ kiểm `HMAC(K_A, body)` và backend dùng `X-Tenant-Id` làm tenant context, một client hợp lệ của tenant A có thể tạo/đọc dữ liệu tenant B — **cross-tenant authorization bypass** hay một dạng *confused deputy*.
+What happens if the caller replaces `merchant-a` with `merchant-b` in the path, header, or query? If the verifier only checks `HMAC(K_A, body)` and the backend uses `X-Tenant-Id` as the tenant context, a legitimate client of tenant A can create/read tenant B's data — a **cross-tenant authorization bypass**, or a form of *confused deputy*.
 
-Để tránh, hệ thống phải trả lời **ba câu khác nhau**:
+To prevent this, the system must answer **three distinct questions**:
 
-1. **Ai đang chứng minh sở hữu secret?** Key ID tra tới một **credential** trong registry đáng tin; HMAC chứng minh possession của secret tương ứng.
-2. **Request đang yêu cầu thao tác trong tenant nào?** Tenant đích được xác định từ route/authority/resource theo contract, được **ràng buộc vào HMAC signing input** để không bị sửa sau khi ký.
-3. **Credential/principal đó có được thao tác trong tenant đích không?** Đây là **authorization**, phải kiểm bằng policy/membership/resource ownership tin cậy; không được suy từ tên tenant do caller tự khai.
+1. **Who is proving possession of the secret?** The Key ID resolves to a **credential** in a trusted registry; HMAC proves possession of the corresponding secret.
+2. **Which tenant is the request asking to operate in?** The target tenant is determined from the route/authority/resource per the contract and is **bound into the HMAC signing input** so it cannot be modified after signing.
+3. **Is that credential/principal permitted to operate in the target tenant?** This is **authorization**, which must be checked against trusted policies, memberships, or resource ownership; it must never be inferred from a caller-asserted tenant name.
 
-**Bất biến:** Một signature đúng không tự động cho phép tác động đến bất kỳ tenant nào. Một tenant ID được ký cũng **không tự nó chứng minh** caller có quyền đối với tenant đó. Nó chỉ chứng minh người giữ secret **đã ký chính giá trị đó**.
+**Invariant:** A valid signature does not automatically grant permission to act on any tenant. A signed tenant ID also **does not by itself prove** the caller has rights to that tenant. It only proves that the holder of the secret **signed that exact value**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tenant, principal, credential, key ID, requested tenant và resource owner.
-- Thiết kế mapping `keyId → authenticated credential → principal / tenant grants`.
-- Ký method, authority, path, query, tenant header và body để chặn sửa target.
-- Định nghĩa **tenant context** đáng tin qua gateway và backend.
-- Chống duplicate headers, host rewrite, parser differential và tenant parameter spoofing.
-- Cô lập replay store, idempotency store, quotas, secret lifecycle và authorization theo scope.
-- Thiết kế mô hình single-tenant credential và multi-tenant principal, cùng ưu/nhược.
-- Thực hành verifier Java 17+ có test tenant mismatch, replay, rotation, bad HMAC, revoked key và store outage.
-- Tạo ma trận kiểm thử nhiều tenant/multi-region qua proxy/gateway và database.
+- Distinguish tenant, principal, credential, key ID, requested tenant, and resource owner.
+- Design the mapping `keyId → authenticated credential → principal / tenant grants`.
+- Sign method, authority, path, query, tenant header, and body to block target tampering.
+- Define a trusted **tenant context** across the gateway and backend.
+- Defend against duplicate headers, host rewrites, parser differentials, and tenant parameter spoofing.
+- Isolate replay stores, idempotency stores, quotas, secret lifecycles, and authorization by scope.
+- Design single-tenant credential and multi-tenant principal models, along with their trade-offs.
+- Implement a Java 17+ verifier with tests for tenant mismatch, replay, rotation, bad HMAC, revoked keys, and store outages.
+- Build a multi-tenant/multi-region test matrix across proxies/gateways and databases.
 
-## 2. Ngôn ngữ chung: tenant ≠ principal ≠ credential
+## 2. Common Vocabulary: Tenant ≠ Principal ≠ Credential
 
-| Thuật ngữ | Ý nghĩa | Ví dụ | Ai là nguồn tin cậy? |
+| Term | Meaning | Example | Who Is the Source of Truth? |
 | --- | --- | --- | --- |
-| **Tenant** | Security/data boundary cho một tổ chức/khách hàng, thường có tài nguyên và chính sách riêng. | `merchant-a` | Tenant directory / authoritative control plane. |
-| **Principal** | Thực thể đã được xác thực: service account, client application hoặc user. | `integration-123` | Credential registry sau HMAC thành công. |
-| **Credential** | Một phương tiện chứng minh danh tính, gồm key ID, secret reference, lifecycle state, owner. | `cred-9f...` | Registry/secret manager có kiểm soát. |
-| **Key ID** | Opaque selector do caller đưa để verifier tìm credential. | `merchant-a-k1` | Input **chưa tin cậy** cho lookup; không phải secret. |
-| **Shared secret** | Bytes khóa dùng cho HMAC. | `K_A` | Phía client được cấp và server secret manager. |
-| **Requested tenant** | Tenant mà HTTP request muốn thao tác. | `merchant-b` trong path/header. | **Untrusted claim** cho đến khi được ký và kiểm quyền. |
-| **Tenant membership/grant** | Quan hệ cho phép principal thực hiện action/resource trong tenant. | `integration-123 → merchant-a:payments.write` | Authorization service/policy database. |
-| **Resource owner** | Tenant thật của order/payment theo business database. | `order-42.tenantId=merchant-a` | Dữ liệu business authoritative, không chỉ query string. |
-| **Verified tenant context** | Tenant đã được xác định và kiểm soát tại trust boundary. | `VerifiedContext(merchant-a, principal-A, ...)` | Kết quả **sau** authentication và authorization. |
+| **Tenant** | Security/data boundary for an organization/customer, typically with separate resources and policies. | `merchant-a` | Tenant directory / authoritative control plane. |
+| **Principal** | Authenticated entity: service account, client application, or user. | `integration-123` | Credential registry after successful HMAC. |
+| **Credential** | Means of proving identity, including key ID, secret reference, lifecycle state, and owner. | `cred-9f...` | Controlled registry/secret manager. |
+| **Key ID** | Opaque selector provided by the caller for the verifier to locate the credential. | `merchant-a-k1` | **Untrusted** input for lookup; not a secret. |
+| **Shared secret** | Key bytes used for HMAC. | `K_A` | Provisioned client side and server secret manager. |
+| **Requested tenant** | Tenant on which the HTTP request wants to operate. | `merchant-b` in path/header. | **Untrusted claim** until signed and authorized. |
+| **Tenant membership/grant** | Relationship allowing a principal to perform an action/resource operation in a tenant. | `integration-123 → merchant-a:payments.write` | Authorization service/policy database. |
+| **Resource owner** | Actual tenant owning an order/payment according to the business database. | `order-42.tenantId=merchant-a` | Authoritative business data, not just query string. |
+| **Verified tenant context** | Tenant identified and enforced at the trust boundary. | `VerifiedContext(merchant-a, principal-A, ...)` | Result **after** authentication and authorization. |
 
-### Ví dụ về bốn giá trị khác nhau
+### Example of Four Different Values
 
 ```text
-Header X-Key-Id:         merchant-a-k1      // caller khai
-Header X-Tenant-Id:      merchant-b         // caller khai
+Header X-Key-Id:         merchant-a-k1      // caller claimed
+Header X-Tenant-Id:      merchant-b         // caller claimed
 Path:                    /v1/tenants/merchant-b/payments
 Registry key lookup:     principal=merchant-A, tenant=merchant-a
 Business orderId=42:     owner=merchant-a
 ```
 
-Ngay cả khi người giữ K_A chủ động ký request tới merchant-b, hệ thống vẫn phải **deny cross-tenant** vì credential/principal không có quyền với merchant-b. Không được để việc “đã xác minh HMAC” biến dữ liệu `X-Tenant-Id` thành một quyết định cấp quyền.
+Even if the holder of `K_A` actively signs a request targeting `merchant-b`, the system must still **deny cross-tenant access** because the credential/principal has no permission for `merchant-b`. Never let "HMAC verified" turn `X-Tenant-Id` data into an authorization grant.
 
-### Tenant authentication vs tenant authorization
+### Tenant Authentication vs Tenant Authorization
 
-Một số tài liệu gọi việc gán tenant cho principal là *tenant authentication*. Cụ thể hơn:
+Some sources refer to assigning a tenant to a principal as *tenant authentication*. More specifically:
 
-- **Authentication:** Xác minh key ID và possession của shared secret; trả về principal/credential ID đáng tin.
-- **Tenant binding:** Kiểm tenant đích trong request khớp với credential scope hoặc grants, và bảo vệ tenant claim trong chữ ký.
-- **Authorization:** Kiểm action/role/resource ownership với tenant đã chọn, bao gồm các policy có thể thay đổi sau khi cấp credential.
+- **Authentication:** Verifying the key ID and possession of the shared secret; returning a trusted principal/credential ID.
+- **Tenant binding:** Checking that the target tenant in the request matches the credential scope or grants, and protecting the tenant claim inside the signature.
+- **Authorization:** Checking the action, role, and resource ownership against the selected tenant, including policies that may change after credential issuance.
 
-Trong mô hình **một credential chỉ thuộc một tenant**, mismatch tenant có thể bị từ chối rất sớm bằng policy. Trong mô hình **một principal có quyền nhiều tenant**, không thể chỉ so `requestedTenant == credential.tenant`; phải truy vấn **tenant grants** theo principal, action và resource.
+In a **single-tenant credential** model, a tenant mismatch can be rejected very early by policy. In a **multi-tenant principal** model, you cannot merely compare `requestedTenant == credential.tenant`; you must query **tenant grants** by principal, action, and resource.
 
-## 3. Ba mô hình gán credential cho tenant
+## 3. Three Models for Assigning Credentials to Tenants
 
-### 3.1. Mô hình A — Một credential cho một tenant (khuyến nghị dễ vận hành)
+### 3.1. Model A — One Credential per Tenant (Recommended for Operational Simplicity)
 
 ```text
 cred-A1 → keyId=ka-1, principal=service-A, tenant=merchant-a
 cred-B1 → keyId=kb-1, principal=service-B, tenant=merchant-b
 ```
 
-Ưu điểm:
+Pros:
 
-- Secret bị lộ chỉ ảnh hưởng **một tenant/credential scope** nếu authorization được thực thi đúng.
-- Registry tra được principal và tenant cố định ngay sau HMAC.
-- Replay namespace và rate limits có thể scope theo stable credential identity.
-- Rotation/revoke theo tenant độc lập; audit dễ phân biệt.
+- A compromised secret affects only **one tenant/credential scope** when authorization is properly enforced.
+- The registry resolves a fixed principal and tenant immediately after HMAC.
+- Replay namespaces and rate limits can be scoped to a stable credential identity.
+- Per-tenant rotation/revocation is independent; auditing is easy to separate.
 
-Nhược điểm: Một integration phục vụ 100 tenants có thể phải quản lý nhiều credentials, provisioning và rotation nhiều hơn.
+Cons: An integration serving 100 tenants may have to manage more credentials, provisioning, and rotations.
 
-### 3.2. Mô hình B — Một principal có nhiều credentials, mỗi credential chỉ một tenant
+### 3.2. Model B — One Principal with Multiple Credentials, Each for One Tenant
 
 ```text
 principal=integration-P
@@ -121,11 +121,11 @@ principal=integration-P
     cred-P-B → merchant-b, K_B
 ```
 
-Có thể phù hợp cho partner/SaaS integration. Principal chung nhưng secret của A và B khác nhau. Khi `cred-P-A` bị lộ, chỉ credential A được thu hồi; có thể giữ credential B đang ACTIVE.
+This can fit partner/SaaS integrations. The principal is shared, while secrets for A and B are distinct. If `cred-P-A` is compromised, only credential A is revoked; credential B can remain ACTIVE.
 
-**Đừng dựa vào principal ID duy nhất** để chọn tenant khi principal đa tenant; phải dùng **credential binding và requested resource/grants**.
+**Do not rely solely on the principal ID** to select the tenant when a principal is multi-tenant; use **credential binding and requested resources/grants**.
 
-### 3.3. Mô hình C — Một credential được phép dùng cho nhiều tenants
+### 3.3. Model C — One Credential Permitted for Multiple Tenants
 
 ```text
 credential=partner-global-k1
@@ -133,42 +133,42 @@ principal=integration-P
 allowedTenants={merchant-a, merchant-b}
 ```
 
-Có thể có lý do kinh doanh để dùng credential này, nhưng blast radius lớn: ai có shared key có thể ký request cho bất kỳ tenant nào trong allowed scope. Cần:
+There may be business reasons to use this credential, but its blast radius is large: anyone holding the shared key can sign requests for any tenant in the allowed scope. It requires:
 
-- Authenticated principal và **grants động** cho từng tenant/action/resource.
-- Tenant target nằm trong signed components, **không dùng unsigned X-Tenant-Id**.
-- Revocation, auditing và rate limiting được thiết kế trên credential **và tenant**.
-- Replay nonce namespace không chỉ dựa vào `requestedTenant`; một signing attempt phải có identity duy nhất dù caller đổi tenant.
-- Dễ cắt quyền từng tenant mà không cần thu hồi toàn key, nếu grants đủ mạnh.
+- Authenticated principal and **dynamic grants** per tenant/action/resource.
+- Target tenant included in signed components, **never using an unsigned X-Tenant-Id**.
+- Revocation, auditing, and rate limiting designed around both credential **and tenant**.
+- A replay nonce namespace not based solely on `requestedTenant`; a signing attempt must have a unique identity even if the caller switches tenants.
+- Easy revocation per tenant without revoking the entire key, provided grants are robust.
 
-**Bài thực hành Java ở dưới chọn mô hình A**, giúp minh họa rõ việc ràng buộc credential với tenant. Khi mở rộng sang C, thay chính sách so tenant bằng authorized membership/grant, **không** bỏ ký tenant.
+**The Java lab below chooses Model A**, which clearly illustrates binding a credential to a tenant. When extending to C, replace the tenant-matching policy with authorized membership/grant checks, and **never** stop signing the tenant.
 
-### Ma trận so sánh
+### Comparison Matrix
 
-| Mô hình | Key material | Blast radius khi secret lộ | Complexity | Quy tắc quyết định |
+| Model | Key Material | Blast Radius on Secret Leak | Complexity | Decision Rule |
 | --- | --- | --- | --- | --- |
-| A: per-tenant credential | Mỗi tenant một key | Thường nhỏ nếu authz đúng | Thấp-vừa | Credential tenant phải khớp requested tenant. |
-| B: partner nhiều per-tenant credentials | Mỗi tenant một key, chung principal có thể có | Cô lập theo từng key | Vừa | Dùng credential binding + tenant action policy. |
-| C: credential đa tenant | Một key cho tập tenants | Toàn bộ grants của key | Cao | Verify HMAC → grants theo principal/tenant/action/resource. |
+| A: per-tenant credential | One key per tenant | Typically small if authz is correct | Low–medium | Credential tenant must match requested tenant. |
+| B: partner with multiple per-tenant credentials | One key per tenant, shared principal possible | Isolated per key | Medium | Use credential binding + tenant action policy. |
+| C: multi-tenant credential | One key for a set of tenants | All grants of the key | High | Verify HMAC → grants by principal/tenant/action/resource. |
 
-## 4. Chọn nguồn tenant cho request: path, host, header hay token?
+## 4. Choosing the Request Tenant Source: Path, Host, Header, or Token?
 
-Một API có thể biểu diễn tenant bằng nhiều nơi:
+An API can represent the tenant in several places:
 
-| Vị trí | Ví dụ | Rủi ro chính |
+| Location | Example | Primary Risk |
 | --- | --- | --- |
-| Path | `/v1/tenants/merchant-a/payments` | Proxy rewrite/percent-encoding/path confusion; resource owner phải được xác minh. |
-| Host/subdomain | `merchant-a.api.example.test` | Host/`:authority` spoofing, reverse proxy mapping và custom domains. |
-| Header | `X-Tenant-Id: merchant-a` | Caller dễ sửa nếu không ký; duplicate/normalization. |
+| Path | `/v1/tenants/merchant-a/payments` | Proxy rewrite/percent-encoding/path confusion; resource owner must still be verified. |
+| Host/subdomain | `merchant-a.api.example.test` | Host/`:authority` spoofing, reverse proxy mapping, and custom domains. |
+| Header | `X-Tenant-Id: merchant-a` | Easily altered by caller if unsigned; duplicate/normalization issues. |
 | Query | `?tenant=merchant-a` | Parameter pollution, duplicate keys, percent-encoding. |
-| JSON body | `{"tenantId":"merchant-a"}` | Business parser có thể đọc khác verifier; body phải được ký. |
-| Registry/default tenant | `credential.tenantId` | Hợp lý cho key chỉ thuộc một tenant, nhưng không được bỏ qua target resource mismatch. |
+| JSON body | `{"tenantId":"merchant-a"}` | Business parser may read differently from verifier; body must be signed. |
+| Registry/default tenant | `credential.tenantId` | Reasonable for single-tenant keys, but target resource mismatch must not be ignored. |
 
-**Không tự cho phép tất cả cùng lúc mà không có precedence rule.** Nếu path nói A, header nói B và body nói C, chọn “cái cuối” là cách tạo ambiguity.
+**Do not allow all of them simultaneously without a precedence rule.** If the path says A, the header says B, and the body says C, picking "the last one" is a recipe for ambiguity.
 
-### Hợp đồng của bài
+### Lesson Contract
 
-Ví dụ `TENANT-HMAC-V1` yêu cầu:
+The `TENANT-HMAC-V1` example requires:
 
 ```text
 Path:              /v1/tenants/{tenant}/payments
@@ -177,13 +177,13 @@ Credential scope:  record.tenantId = {tenant}
 Authority:         api.example.test
 ```
 
-Nếu **path tenant** và **header tenant** khác, request bị từ chối theo policy; nếu chúng giống nhau nhưng credential thuộc tenant khác, request bị từ chối sau khi xác thực. Body có thể chứa order/payment fields, nhưng không được làm override tenant context đã được xác minh.
+If the **path tenant** and **header tenant** differ, the request is rejected by policy; if they agree but the credential belongs to a different tenant, the request is rejected after authentication. The body may contain order/payment fields, but must not override the verified tenant context.
 
-Với resource tồn tại (ví dụ `GET /orders/{id}`), cần kiểm `order.ownerTenantId` trong database, không chỉ tin path `/tenants/A`.
+For existing resources (e.g., `GET /orders/{id}`), check `order.ownerTenantId` in the database rather than trusting only the `/tenants/A` path.
 
-## 5. Hợp đồng HMAC phải ký tenant target, không chỉ body
+## 5. The HMAC Contract Must Sign the Target Tenant, Not Just the Body
 
-Thiết kế minh họa: 
+Illustrative design:
 
 ```http
 POST /v1/tenants/merchant-a/payments?orderId=42 HTTP/1.1
@@ -199,11 +199,11 @@ X-Signature: v1=<BASE64URL_NO_PADDING_TAG>
 {"amount":100000,"currency":"VND"}
 ```
 
-**Đây là request fixture, tag chưa được tính**. Timestamp/nonce cố định để minh họa và không dùng lại trong production.
+**This is a request fixture; the tag has not been computed.** Timestamp/nonce are fixed for illustration and must not be reused in production.
 
-### 5.1. Byte-level canonical request
+### 5.1. Byte-Level Canonical Request
 
-Với chính xác raw body ở ví dụ, signing input của bài có các dòng sau, nối bằng LF `\n` và **không có newline cuối**:
+For the exact raw body in the example, the signing input in this lesson has the following lines, joined by LF `\n` with **no trailing newline**:
 
 ```text
 POST
@@ -231,31 +231,31 @@ X-Signature =
     "v1=" + Base64URLNoPadding(rawTag)
 ```
 
-Full HMAC-SHA256 output 32 byte được Base64URL không padding thành **43 ký tự**, nên toàn `X-Signature` value dài 46 ký tự gồm `v1=`.
+The full 32-byte HMAC-SHA256 output encodes to **43 characters** in unpadded Base64URL, so the entire `X-Signature` value is 46 characters including `v1=`.
 
-Trong hợp đồng này:
+In this contract:
 
-- Method, authority, **path chứa tenant**, query, **X-Tenant-Id**, key ID, nonce, timestamp, idempotency key và body digest đều có mặt trong signature.
-- `signedHeaders` là danh sách cố định, không cho client bỏ tùy ý `x-tenant-id` hoặc `x-nonce`.
-- HMAC tag không ký chính nó.
-- Raw body hash dùng SHA-256 hex lowercase trên **chính bytes nhận được**, không dùng object sau khi parse/serialize lại.
-- URI/query fixture có định dạng cố định để tránh mơ hồ; production cần canonicalizer cho percent-encoding, duplicate keys và path normalization.
-- Mỗi security header là **đúng một field**, reject duplicate kể cả tên khác case trước framework coalesce.
-- Không “chuẩn hóa” tenant bằng cách silent lowercase/trim Unicode khác nhau ở các tầng; grammar của ví dụ chỉ chấp nhận ASCII lowercase slug.
+- Method, authority, **path containing the tenant**, query, **X-Tenant-Id**, key ID, nonce, timestamp, idempotency key, and body digest are all present in the signature.
+- `signedHeaders` is a fixed list; the client cannot arbitrarily omit `x-tenant-id` or `x-nonce`.
+- The HMAC tag does not sign itself.
+- Raw body hash uses lowercase hex SHA-256 over **the exact received bytes**, not an object after parsing and re-serializing.
+- The URI/query fixture uses a fixed format to avoid ambiguity; production needs a canonicalizer for percent-encoding, duplicate keys, and path normalization.
+- Each security header is **strictly a single field**; reject duplicates including case variants before framework coalescing.
+- Do not "normalize" the tenant with silent lowercasing/trimming or different Unicode handling across layers; the example grammar accepts only ASCII lowercase slugs.
 
-### 5.2. Vì sao ký tenant hai lần (trong path và header)?
+### 5.2. Why Sign the Tenant Twice (in Path and Header)?
 
-Đây là một **chủ ý giao thức của ví dụ**, không bắt buộc cho mọi thiết kế. Path tenant phục vụ routing/resource; header giúp middleware truyền tenant intent tường minh. Việc ký **cả hai** và yêu cầu chúng bằng nhau làm:
+This is an **intentional protocol choice in the example**, not mandatory for every design. The path tenant serves routing/resource identification; the header helps middleware convey explicit tenant intent. Signing **both** and requiring them to match ensures:
 
-- Proxy không thể thay một trong hai mà không làm HMAC sai.
-- Verifier không thể chọn tenant A trong khi business layer chọn tenant B dựa trên một field khác.
-- Cross-language clients có dữ liệu rõ để đối chiếu.
+- A proxy cannot alter one without invalidating the HMAC.
+- The verifier cannot pick tenant A while the business layer picks tenant B from another field.
+- Cross-language clients have explicit values to cross-check.
 
-Mặt trái là thêm một trường có thể gây mismatch nếu gateway tự thêm/sửa. Một API production có thể **chỉ dùng path tenant**, miễn là mọi lớp tin cùng nguồn và HMAC bảo vệ đúng target. Không nên thêm field dư rồi xử lý bằng precedence mơ hồ.
+The downside is an extra field that can cause mismatches if a gateway adds or alters headers. A production API may **use only the path tenant**, provided every layer trusts the same source and HMAC protects the exact target. Avoid adding redundant fields and resolving conflicts via ambiguous precedence rules.
 
-### 5.3. Tenant header không được trở thành một “admin override”
+### 5.3. The Tenant Header Must Not Become an "Admin Override"
 
-**Sai:**
+**Wrong:**
 
 ```java
 String tenant = request.getHeader("X-Tenant-Id");
@@ -263,9 +263,9 @@ database.setTenant(tenant);
 paymentService.createPayment(requestBody);
 ```
 
-Code trên **không xác minh** tenant header được HMAC ký, có khớp path/resource hay có được principal cấp quyền không.
+This code **does not verify** whether the tenant header was HMAC-signed, matches the path/resource, or is permitted for the principal.
 
-**Đúng về nguyên tắc:**
+**Right in principle:**
 
 ```text
 trustedCredential = verifyHmacAndRegistry(request)
@@ -279,13 +279,13 @@ verifiedTenant    = authorizeTenantBinding(
 businessService.execute(VerifiedContext(...))
 ```
 
-Chỉ một `VerifiedContext` được tạo bởi lớp tin cậy mới có quyền đặt tenant context cho downstream.
+Only a `VerifiedContext` created by the trusted layer has the authority to set the tenant context downstream.
 
-## 6. Threat model đa tenant: attacker có những quyền gì?
+## 6. Multi-Tenant Threat Model: What Capabilities Does an Attacker Have?
 
-### 6.1. Client A hợp lệ nhưng tò mò về tenant B
+### 6.1. Legitimate Client A Curious About Tenant B
 
-Attacker **biết K_A** vì là client thật của A. Họ có thể tự ký bất kỳ canonical request nào bằng K_A, bao gồm request tự khai tenant B. Không thể coi “HMAC hợp lệ” là lớp chống tenant traversal.
+The attacker **knows `K_A`** because they are a real client of A. They can sign any canonical request with `K_A`, including one claiming tenant B. "Valid HMAC" cannot be treated as a defense against tenant traversal.
 
 ```text
 Attacker K_A:
@@ -296,72 +296,72 @@ Attacker K_A:
   policy -> FORBIDDEN, no business effect
 ```
 
-**Phải có tenant binding/authorization check sau khi HMAC đúng**.
+**A tenant binding/authorization check is mandatory after a valid HMAC.**
 
-### 6.2. Proxy/middleware thay tenant sau khi ký
+### 6.2. Proxy/Middleware Changing Tenant After Signing
 
-Nếu gateway rewrite path từ A sang B, HMAC ở downstream sẽ fail **nếu verify trên target đúng như contract**. Nhưng nếu gateway verify trước rewrite rồi backend lại lấy tenant từ một `X-Tenant-Id` không đáng tin, có thể xảy ra **split-trust**.
+If a gateway rewrites the path from A to B, downstream HMAC verification will fail **if verified against the contract target**. However, if the gateway verifies before rewriting and the backend then reads tenant from an untrusted `X-Tenant-Id`, **split-trust** occurs.
 
-Kiểm soát:
+Controls:
 
-- Chọn **một trust boundary** xác định canonical request và tenant target.
-- Gateway có thể verify và chuyển **verified tenant context** qua kênh nội bộ được bảo vệ (mTLS/service identity, strip untrusted headers).
-- Backend không cho raw client `X-Tenant-Id` override tenant đã xác minh.
-- Nếu backend verify HMAC, phải có original target đáng tin hoặc không rewrite covered components trước verify.
+- Pick **a single trust boundary** that determines the canonical request and target tenant.
+- The gateway can verify and forward a **verified tenant context** over a protected internal channel (mTLS/service identity, stripping untrusted headers).
+- The backend must not allow a raw client `X-Tenant-Id` to override the verified tenant.
+- If the backend verifies the HMAC, it must receive the trusted original target or avoid rewriting covered components prior to verification.
 
-### 6.3. Hai tenants dùng cùng key ID
+### 6.3. Two Tenants Sharing the Same Key ID
 
 ```text
 tenant A: keyId = integration-k1
 tenant B: keyId = integration-k1
 ```
 
-Nếu registry lookup chỉ theo `keyId` và cho phép trùng, server có thể chọn secret hoặc principal không đúng. Hai thiết kế an toàn có thể chọn:
+If registry lookup uses only `keyId` and allows collisions, the server may select the wrong secret or principal. Two safe designs are available:
 
-1. **Global-unique opaque key ID**: một `keyId` ánh xạ duy nhất tới credential record; đơn giản nhất cho public HMAC API.
-2. **Composite key lookup** `(trustedTenantScope, keyId)`: chỉ khi tenant scope đã được xác lập đủ tin cậy và thiết kế routing/authorization không tạo vòng phụ thuộc. Cần tránh lấy raw unsigned tenant header làm selector có thể định tuyến tùy ý đến secrets của tenant khác.
+1. **Global-unique opaque key ID:** one `keyId` maps uniquely to a credential record; simplest for public HMAC APIs.
+2. **Composite key lookup** `(trustedTenantScope, keyId)`: only when the tenant scope has been reliably established and routing/authorization design avoids circular dependencies. Avoid using a raw unsigned tenant header as a selector that can arbitrarily route to other tenants' secrets.
 
-**Demo chọn key ID global-unique**, còn `tenantId` nằm trong record do registry trả về.
+**The demo uses globally unique key IDs**, with `tenantId` stored in the record returned by the registry.
 
-### 6.4. Tenant slug và Unicode/normalization
+### 6.4. Tenant Slugs and Unicode/Normalization
 
-Các chuỗi như `Merchant-A`, `merchant-a`, ký tự Unicode giống chữ Latin, percent-encoded path hoặc trailing spaces có thể được router, proxy và application diễn giải khác nhau.
+Strings like `Merchant-A`, `merchant-a`, Unicode lookalikes resembling Latin letters, percent-encoded paths, or trailing spaces can be interpreted differently by routers, proxies, and applications.
 
-Trong ví dụ:
+In the example:
 
 ```text
 tenantSlug = [a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?
 ```
 
-Đây là grammar **ASCII lowercase**, tối đa 32 ký tự, không dấu gạch ngang ở đầu/cuối. Một tenant có display name Unicode vẫn có thể có **opaque stable tenant ID** riêng; không dùng display name làm khóa bảo mật khi normalization giữa tầng khác nhau.
+This is an **ASCII lowercase** grammar, up to 32 characters, with no leading or trailing hyphens. A tenant with a Unicode display name can still have a separate **opaque stable tenant ID**; never use display names as security keys when normalization differs across layers.
 
-### 6.5. Tham số tenant bị lặp
+### 6.5. Duplicate Tenant Parameters
 
 ```http
 X-Tenant-Id: merchant-a
 x-tenant-id: merchant-b
 ```
 
-Tên field HTTP không phân biệt case, nên đây là **hai occurrences của một field**. Nếu gateway chọn first và backend chọn last, hai tầng có thể xác minh/ghi dữ liệu trong hai tenants khác nhau. Từ chối ngay tại ingress **trước khi** framework gộp.
+HTTP field names are case-insensitive, so these are **two occurrences of one field**. If the gateway picks the first and the backend picks the last, the two layers may authenticate/write data in two different tenants. Reject immediately at ingress **before** the framework merges them.
 
-### 6.6. Thay tenant qua body
+### 6.6. Substituting the Tenant via the Body
 
-Nếu request body chứa `"tenantId":"merchant-b"` nhưng path/header tenant A, API phải có policy:
+If the request body contains `"tenantId":"merchant-b"` while the path/header specifies tenant A, the API must enforce a policy:
 
-- Reject body tenant nếu field không được contract cho phép, hoặc
-- Kiểm field body trùng **verified tenant**, nếu schema cần giữ field đó.
+- Reject the body tenant if the field is not allowed by the contract, or
+- Verify the body field matches the **verified tenant** if the schema requires keeping that field.
 
-Một JSON parser có thể đọc duplicate keys khác nhau:
+A JSON parser may handle duplicate keys differently:
 
 ```json
 {"tenantId":"merchant-a","tenantId":"merchant-b"}
 ```
 
-Không dùng JSON body parser không thống nhất với verifier/authorization để quyết định tenant. Reject duplicate schema keys nếu semantics/contract không quy định rõ, và ký đúng raw bytes.
+Never rely on a JSON body parser that disagrees with the verifier/authorization layer to decide the tenant. Reject duplicate schema keys unless contract semantics explicitly define them, and sign the exact raw bytes.
 
-## 7. Credential registry: nguồn sự thật của tenant và principal
+## 7. Credential Registry: Source of Truth for Tenant and Principal
 
-Mô hình table logic:
+Logical table model:
 
 | credentialId | keyId | principalId | tenantId | secretRef | state | revision |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -369,16 +369,16 @@ Mô hình table logic:
 | `cred-A-2` | `merchant-a-k2` | `service-A` | `merchant-a` | `kv/.../merchant-a-k2` | PREPARED | 1 |
 | `cred-B-1` | `merchant-b-k1` | `service-B` | `merchant-b` | `kv/.../merchant-b-k1` | ACTIVE | 4 |
 
-**Quan trọng:**
+**Important:**
 
-- Header `X-Key-Id` là **untrusted selector**. Verifier chỉ lookup bằng grammar giới hạn, không coi chuỗi tên khóa chứng minh tenant.
-- Principal/tenant binding, key state và secretRef đến từ **control plane** có phân quyền.
-- Không nối raw keyId/tenant header thành Vault path. Registry phải trỏ tới path đã được provisioning, theo least privilege.
-- Mỗi key ID đại diện đúng **một** secret version/credential. Không thử secrets của tenant khác khi HMAC mismatch.
-- Khi rotate k1→k2 trong tenant A, principal/tenant binding có thể giữ nguyên, nhưng **credential identity** mới.
-- REVOKED state phải chặn requests mới ngay cả khi secret trong Vault/cache vẫn còn.
+- The `X-Key-Id` header is an **untrusted selector**. The verifier only looks up against a constrained grammar and never treats the key name string as proving the tenant.
+- Principal/tenant binding, key state, and `secretRef` come from an access-controlled **control plane**.
+- Never concatenate raw `keyId`/tenant headers into a Vault path. The registry must point to pre-provisioned paths following least privilege.
+- Each key ID represents exactly **one** secret version/credential. Never try other tenants' secrets on an HMAC mismatch.
+- When rotating `k1→k2` within tenant A, principal/tenant binding may remain the same, while the **credential identity** is new.
+- `REVOKED` state must block new requests even if the secret remains in Vault/cache.
 
-### PostgreSQL schema minh họa
+### Illustrative PostgreSQL Schema
 
 ```sql
 CREATE TABLE hmac_credentials (
@@ -400,11 +400,11 @@ CREATE INDEX idx_hmac_credential_tenant
     ON hmac_credentials (tenant_id, state);
 ```
 
-Sự tồn tại của `tenant_id` trong registry **không** loại bỏ authorization theo resource/operation. Khi credential của tenant A bị cấp sai quyền cross-tenant, HMAC vẫn đúng; application phải kiểm grants, ownership và resource scope riêng.
+The presence of `tenant_id` in the registry **does not** eliminate resource/operation-level authorization. When a credential of tenant A is mistakenly granted cross-tenant rights, the HMAC still passes; the application must check grants, ownership, and resource scope separately.
 
-### Policy cho multi-tenant principal
+### Policy for a Multi-Tenant Principal
 
-Một bảng grants độc lập:
+An independent grants table:
 
 ```sql
 CREATE TABLE principal_tenant_grants (
@@ -417,36 +417,36 @@ CREATE TABLE principal_tenant_grants (
 );
 ```
 
-Ví dụ principal có thể có quyền `payments.read` trên tenant A nhưng không có `payments.write`; grant phải được kiểm theo **operation thực nhận và tài nguyên thực**, không theo client-chosen scope tự do.
+For example, a principal may hold `payments.read` on tenant A without `payments.write`; grants must be checked against the **actual received operation and actual resource**, not an arbitrary client-chosen scope.
 
-## 8. Pipeline verifier an toàn trong hệ thống multi-tenant
+## 8. Secure Verifier Pipeline in a Multi-Tenant System
 
 ```mermaid
 flowchart TD
-    A["Ingress: strict HTTP field & target validation"] --> B{"Method/path/query/headers/body grammar hợp lệ?"}
-    B -->|Không| Z1["Reject malformed"]
-    B -->|Có| C["Global-unique keyId → trusted credential lookup"]
-    C --> D{"Credential ACTIVE/VERIFY_ONLY và secret hợp lệ?"}
-    D -->|Không| Z2["Reject authentication / fail closed"]
-    D -->|Có| E["Rebuild canonical bytes, HMAC-SHA256 verify"]
+    A["Ingress: strict HTTP field & target validation"] --> B{"Method/path/query/headers/body grammar valid?"}
+    B -->|No| Z1["Reject malformed"]
+    B -->|Yes| C["Global-unique keyId → trusted credential lookup"]
+    C --> D{"Credential ACTIVE/VERIFY_ONLY and secret valid?"}
+    D -->|No| Z2["Reject authentication / fail closed"]
+    D -->|Yes| E["Rebuild canonical bytes, HMAC-SHA256 verify"]
     E --> F{"Constant-time tag match?"}
-    F -->|Không| Z3["Reject authentication"]
-    F -->|Có| G{"Signed timestamp fresh?"}
-    G -->|Không| Z4["Reject stale"]
-    G -->|Có| H{"Shared atomic nonce claim?"}
-    H -->|Trùng| Z5["Reject replay"]
-    H -->|Store lỗi| Z6["Fail closed"]
-    H -->|Mới| I["Determine requested tenant from signed target"]
+    F -->|No| Z3["Reject authentication"]
+    F -->|Yes| G{"Signed timestamp fresh?"}
+    G -->|No| Z4["Reject stale"]
+    G -->|Yes| H{"Shared atomic nonce claim?"}
+    H -->|Duplicate| Z5["Reject replay"]
+    H -->|Store error| Z6["Fail closed"]
+    H -->|New| I["Determine requested tenant from signed target"]
     I --> J{"Credential binding/grants + resource owner + action?"}
-    J -->|Không| Z7["403 / no business effect"]
-    J -->|Có| K["Create VerifiedTenantContext"]
+    J -->|No| Z7["403 / no business effect"]
+    J -->|Yes| K["Create VerifiedTenantContext"]
     K --> L["Idempotency by stable principal+tenant+operation"]
     L --> M["Business transaction scoped to verified tenant"]
 ```
 
-**Thứ tự có thể thay đổi chút theo policy:** Có hệ thống kiểm tenant membership sau HMAC nhưng trước nonce claim để tránh tiêu thụ nonce cho request đã xác thực nhưng bị cấm; điều quan trọng là **không có request chưa vượt đủ các lớp** được chạy nghiệp vụ, không check idempotency cache để bypass authentication/authorization và không claim nonce trước HMAC hợp lệ.
+**Order may vary slightly by policy:** Some systems check tenant membership after HMAC but before claiming the nonce so an authenticated-but-forbidden request does not consume a nonce; what matters is that **no request bypassing any layer** executes business logic, idempotency cache lookups never bypass authentication/authorization, and nonces are never claimed before a valid HMAC.
 
-### 8.1. Sơ đồ trách nhiệm qua các service
+### 8.1. Responsibility Diagram Across Services
 
 ```mermaid
 sequenceDiagram
@@ -471,11 +471,11 @@ sequenceDiagram
     V->>B: Execute with VerifiedTenantContext A
 ```
 
-Nếu path tenant B nhưng credential tenant A, HMAC có thể **vẫn đúng** nếu client A tự ký cho B. Đó là lý do kết quả `FORBIDDEN` là một policy decision sau authentication, không phải “HMAC bị hỏng”.
+If the path specifies tenant B while the credential belongs to tenant A, the HMAC may **still be valid** if client A signed for B itself. That is why `FORBIDDEN` is a post-authentication policy decision, not a "broken HMAC."
 
-## 9. Tenant context: đối tượng đáng tin thay vì một String từ header
+## 9. Tenant Context: A Trusted Object Instead of a String from a Header
 
-Anti-pattern thường gặp:
+Common anti-pattern:
 
 ```java
 String tenant = request.getHeader("X-Tenant-Id");
@@ -487,9 +487,9 @@ try {
 }
 ```
 
-Dù `finally` giúp tránh rò `ThreadLocal` qua request tiếp theo, **tenant context đã được tạo từ untrusted header**. Nếu middleware chỉ dùng `tenant` để chọn DB schema, caller A có thể định tuyến vào schema B.
+Even though `finally` prevents `ThreadLocal` leakage to the next request, **the tenant context was created from an untrusted header**. If middleware merely uses `tenant` to select a DB schema, caller A can route into schema B.
 
-### Thiết kế đúng về trách nhiệm
+### Proper Separation of Responsibilities
 
 ```java
 record VerifiedTenantContext(
@@ -509,37 +509,37 @@ VerifiedTenantContext verifyAndAuthorize(
 }
 ```
 
-Đây là **interface sketch**, không phải code chạy độc lập. Point là construction của `VerifiedTenantContext` chỉ nằm sau security checks. Trong implementation thật có thể dùng constructor/private factory/package boundary và internal identity attestation để ngăn caller tự dựng context.
+This is an **interface sketch**, not standalone runnable code. The point is that constructing `VerifiedTenantContext` sits strictly behind security checks. A real implementation can use constructors/private factories/package boundaries and internal identity attestation to prevent callers from forging a context.
 
-### Thread-local và async
+### Thread-Local and Async
 
-Nếu framework dùng `ThreadLocal` cho tenant context:
+If a framework uses `ThreadLocal` for tenant context:
 
-- Luôn clear trong `finally`.
-- Không truyền implicit thread-local qua async thread pools mà không có context propagation an toàn.
-- Không coi MDC logging field là authorization context.
-- Với reactive pipelines, dùng framework request context/coroutine context có quy tắc riêng.
-- Đừng lấy tenant từ global mutable singleton “currentTenant”; concurrency sẽ gây cross-request leakage.
+- Always clear in `finally`.
+- Do not pass implicit thread-locals across async thread pools without safe context propagation.
+- Never treat an MDC logging field as an authorization context.
+- For reactive pipelines, use the framework's dedicated request context or coroutine context mechanism.
+- Never read tenant from a global mutable `currentTenant` singleton; concurrency will cause cross-request leakage.
 
-### Trusted header giữa gateway và backend
+### Trusted Headers Between Gateway and Backend
 
 ```http
 X-Verified-Tenant: merchant-a
 X-Verified-Principal: service-A
 ```
 
-Hai header này chỉ có ý nghĩa khi **gateway được tin cậy và backend không bị client gọi trực tiếp**. Gateway phải strip các header trùng tên từ Internet, set lại sau khi verify, bảo vệ kênh bằng mTLS/service identity hoặc signed internal assertion có audience/expiry/nonce phù hợp. Backend **không được** tin client-supplied fields giống như trusted internal identity.
+These two headers are meaningful only when **the gateway is trusted and the backend cannot be called directly by clients**. The gateway must strip identically named headers from the Internet, set them after verification, and protect the channel via mTLS/service identity or a signed internal assertion with appropriate audience/expiry/nonce. The backend **must not** trust client-supplied fields as internal verified identity.
 
-## 10. Authorization: ràng buộc tenant đến tận business resource
+## 10. Authorization: Binding the Tenant Down to the Business Resource
 
-Giả sử merchant A biết order ID của merchant B: `orderId=42`. Cùng một numeric ID có thể tồn tại ở nhiều tenants. Câu SQL sau rất nguy hiểm:
+Suppose merchant A knows merchant B's order ID: `orderId=42`. The same numeric ID can exist in multiple tenants. The following SQL statement is very dangerous:
 
 ```sql
--- SAI nếu order IDs không được bảo vệ/tra theo tenant.
+-- WRONG if order IDs are not guarded/queried by tenant.
 SELECT * FROM orders WHERE order_id = :orderId;
 ```
 
-Nên đưa tenant đã verified vào predicate:
+Put the verified tenant into the predicate:
 
 ```sql
 SELECT order_id, tenant_id, status
@@ -548,7 +548,7 @@ WHERE tenant_id = :verifiedTenant
   AND order_id = :orderId;
 ```
 
-Với thay đổi trạng thái:
+For state mutations:
 
 ```sql
 UPDATE payments
@@ -558,11 +558,11 @@ WHERE tenant_id = :verifiedTenant
   AND status = 'AUTHORIZED';
 ```
 
-Đừng tra bản ghi theo ID rồi kiểm tenant quá muộn nếu trong lúc đó đã chạy side effect, emit event hoặc log dữ liệu cho caller.
+Never fetch a record by ID and check the tenant too late if side effects, emitted events, or logged data for the caller have already occurred.
 
 ### 10.1. PostgreSQL Row-Level Security (RLS)
 
-RLS có thể là **defense in depth**:
+RLS can serve as **defense in depth**:
 
 ```sql
 ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
@@ -578,84 +578,84 @@ WITH CHECK (
 );
 ```
 
-**Nhưng** RLS không thay authentication/authorization:
+**However**, RLS does not replace authentication/authorization:
 
-- `app.tenant_id` chỉ được set từ **VerifiedTenantContext** sau khi đã authorize.
-- Với connection pool, dùng `SET LOCAL` **trong transaction** và cleanup đúng, tránh tenant A còn trong connection của tenant B.
-- Database roles/table owner/superuser/BYPASSRLS/security-definer có quy tắc riêng; phải cấu hình và test thực tế.
-- Nếu attacker có SQL injection hoặc quyền `SET` runtime config, RLS dùng custom setting không nên được xem là kiểm soát duy nhất.
-- Resource owner và action grants vẫn phải kiểm độc lập.
-- Một service-to-service call phải truyền authenticated tenant context qua kênh đáng tin, không tự mở RLS bằng raw header.
+- `app.tenant_id` must only be set from **VerifiedTenantContext** after authorization.
+- With connection pools, use `SET LOCAL` **inside a transaction** and clean up properly so tenant A does not remain on a connection reused by tenant B.
+- Database roles, table owners, superusers, `BYPASSRLS`, and `SECURITY DEFINER` have special rules that must be configured and tested in practice.
+- If an attacker has SQL injection or privileges to `SET` runtime settings, RLS relying on custom settings must not be treated as the sole control.
+- Resource ownership and action grants must still be checked independently.
+- A service-to-service call must propagate the authenticated tenant context over a trusted channel, never unlocking RLS from raw headers.
 
-### 10.2. Shared table, schema-per-tenant, database-per-tenant
+### 10.2. Shared Table, Schema-per-Tenant, Database-per-Tenant
 
-| Mô hình lưu trữ | Cách cô lập | Rủi ro authn/authz quan trọng |
+| Storage Model | Isolation Mechanism | Critical Authn/Authz Risks |
 | --- | --- | --- |
-| Shared tables + `tenant_id` | Predicates/RLS, indices composite. | Thiếu tenant predicate gây rò dữ liệu; policy phải bắt buộc. |
-| Schema per tenant | Select schema/search path theo verified tenant. | Schema name từ raw header, connection pool search_path leak. |
-| DB per tenant | Connection routing từ verified tenant. | Chọn DB theo untrusted tenant header, registry routing lỗi, credential reuse. |
+| Shared tables + `tenant_id` | Predicates/RLS, composite indices. | Missing tenant predicate causes data leak; policies must be mandatory. |
+| Schema per tenant | Select schema/`search_path` from verified tenant. | Schema name from raw header, connection pool `search_path` leak. |
+| DB per tenant | Connection routing from verified tenant. | Choosing DB from untrusted tenant header, faulty registry routing, credential reuse. |
 
-**HMAC không thay database isolation**; một request có signature đúng có thể dẫn tới truy vấn sai tenant nếu business layer mất verified context.
+**HMAC does not replace database isolation**; a request with a valid signature can still query the wrong tenant if the business layer loses its verified context.
 
-## 11. Replay database và namespace trong multi-tenant
+## 11. Replay Database and Namespace in Multi-Tenant Systems
 
-Replay protection chặn request đã ký bị gửi lại **nguyên signing attempt**. Ví dụ signed timestamp và 128-bit nonce:
+Replay protection prevents a signed request from being re-submitted as **the exact same signing attempt**. For example, a signed timestamp and 128-bit nonce:
 
 ```http
 X-Timestamp: 1767225600
 X-Nonce: 87a3d56ea72d40af89f5b68cb3e831d4
 ```
 
-Server chấp nhận freshness:
+The server accepts freshness within:
 
 \[
 N-P \le T \le N+F
 \]
 
-Trong đó `N` là server time, `P` past window, `F` future window. Một nonce đã claim cần giữ đến ít nhất:
+Where `N` is server time, `P` is the past window, and `F` is the future window. A claimed nonce must be retained until at least:
 
 \[
 \mathrm{expiresAt} = T + P + \mathrm{margin}
 \]
 
-### 11.1. Khóa replay store đề xuất
+### 11.1. Recommended Replay Store Key
 
 ```text
 replayKey = (stableCredentialIdentity, nonce)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 (cred-A-1, N1) = already claimed
 (cred-B-1, N1) = different credential / independent nonce domain
 ```
 
-Trong mô hình mỗi credential thuộc một tenant, stable credential identity có thể đã ngầm ràng buộc tenant. Nếu credential **multi-tenant**, không nên chỉ dùng `(requestedTenant, nonce)`: một attempt có thể được ký lại/sửa target trong các tình huống khác; namespace theo credential identity bảo vệ giả định **nonce dùng một lần cho credential**.
+In a single-tenant-per-credential model, the stable credential identity already implicitly binds the tenant. If a credential is **multi-tenant**, do not use only `(requestedTenant, nonce)`: an attempt might be re-signed or target-modified in other scenarios; namespacing by credential identity preserves the **one-time nonce per credential** invariant.
 
-Có thể bổ sung issuer/environment/domain separator vào replay key, nhưng phải chốt **scope thống nhất trong mọi verifier/gateway**. Nếu hai regions có replay stores không phối hợp, cùng request có thể được claim hai lần.
+Issuer/environment/domain separators can be added to the replay key, provided **a consistent scope is enforced across all verifiers/gateways**. If two regions have uncoordinated replay stores, the same request could be claimed twice.
 
-### 11.2. Không dùng raw key ID hoặc tenant tự khai làm toàn bộ trust boundary
+### 11.2. Do Not Rely on Raw Key ID or Self-Asserted Tenant as the Entire Trust Boundary
 
 ```text
 BAD:
   nonceKey = request.header("X-Tenant-Id") + ":" + nonce
-  -> untrusted namespace selector, có thể bị đổi nếu không ký.
+  -> untrusted namespace selector, mutable if unsigned.
 
 BETTER:
   nonceKey = credential.immutableId + ":" + nonce
-  -> identity từ registry sau HMAC verification.
+  -> identity from registry after HMAC verification.
 ```
 
-**Nhưng:** Bản thân replay key có nguồn gốc đáng tin không loại bỏ tenant authorization hoặc requirement tenant được ký.
+**However:** A trusted-origin replay key by itself does not eliminate tenant authorization or the requirement that the tenant be signed.
 
-### 11.3. Replay store lỗi có được chạy business không?
+### 11.3. Can Business Logic Run When the Replay Store Fails?
 
-Không. Khi endpoint bắt buộc anti-replay, lỗi timeout/unavailable/ambiguous claim phải **fail closed**. Không fallback qua per-pod `ConcurrentHashMap` nếu app có nhiều instances hoặc regions.
+No. When an endpoint requires anti-replay, timeouts, unavailability, or ambiguous claims must **fail closed**. Never fall back to a per-pod `ConcurrentHashMap` if the application runs across multiple instances or regions.
 
-## 12. Idempotency trong multi-tenant: cùng key, khác tenant
+## 12. Idempotency in Multi-Tenant Systems: Same Key, Different Tenant
 
-Idempotency-Key bảo vệ **business intent** qua retries. Giả sử:
+`Idempotency-Key` protects **business intent** across retries. Suppose:
 
 ```text
 Tenant A / order 42:
@@ -665,27 +665,27 @@ Tenant B / order 42:
   Idempotency-Key = order42-payment
 ```
 
-Hai strings giống nhau nhưng là **hai ý định nghiệp vụ độc lập**. Nếu chỉ key global theo `Idempotency-Key`, tenant A có thể va chạm record của tenant B, gây từ chối hoặc rò cached response.
+The two strings are identical yet represent **two independent business intents**. Keying globally solely by `Idempotency-Key` can cause tenant A to collide with tenant B's record, leading to rejections or cached response leaks.
 
-**Scope đề xuất:**
+**Recommended scope:**
 
 ```text
 (principalId, verifiedTenantId, logicalOperation, idempotencyKey)
 ```
 
-Kèm business fingerprint bao gồm tenant, operation, path/query/body/chính các tham số ảnh hưởng nghiệp vụ. Một attempt mới cùng business intent có **timestamp, nonce, signature mới**, nhưng **giữ Idempotency-Key**.
+Accompanied by a business fingerprint covering tenant, operation, path/query/body, and parameters affecting business state. A new attempt for the same business intent has a **new timestamp, nonce, and signature**, while **keeping the same Idempotency-Key**.
 
-| Tình huống | Hành vi đúng |
+| Scenario | Correct Behavior |
 | --- | --- |
-| Tenant A lần đầu POST `order42-payment`. | Atomic reserve owner cho A. |
-| A retry nonce mới, HMAC đúng, cùng body. | Return A outcome; không tạo payment hai lần. |
-| B dùng cùng raw idempotency key trên order riêng. | Namespace B độc lập; không thấy response A. |
-| A gửi cùng key nhưng khác amount. | Fingerprint conflict; không tạo effect mới. |
-| A rotate credential k1→k2, cùng stable principal và tenant. | Cùng idempotency record; không tạo payment khác. |
-| Caller B chưa authenticated biết idempotency key A. | Không lookup/trả cache response; authn/authz trước. |
-| Store unavailable, không thể reserve atomically. | Fail closed, không “cứ xử lý rồi cache sau”. |
+| Tenant A first POST `order42-payment`. | Atomically reserve ownership for A. |
+| A retries with new nonce, valid HMAC, same body. | Return A's outcome; do not create a second payment. |
+| B uses the same raw idempotency key on its own order. | B's namespace is independent; never sees A's response. |
+| A sends the same key with a different amount. | Fingerprint conflict; no new side effect. |
+| A rotates credential `k1→k2`, same stable principal and tenant. | Same idempotency record; no duplicate payment. |
+| Unauthenticated caller B knows A's idempotency key. | Do not look up or return cached response; authn/authz first. |
+| Store unavailable, unable to reserve atomically. | Fail closed, never "process first and cache later." |
 
-### Database uniqueness
+### Database Uniqueness
 
 ```sql
 CREATE TABLE tenant_idempotency (
@@ -703,11 +703,11 @@ CREATE TABLE tenant_idempotency (
 );
 ```
 
-Unique constraint và atomic reservation phải có **trước** side effect. Nếu payment DB và idempotency store ở transaction khác, còn cần recovery/reconciliation (external PSP key, outbox/unique business constraint) để tránh duplicate khi crash giữa commit và response persistence. **HMAC + replay + idempotency không tự cung cấp distributed exactly-once.**
+The unique constraint and atomic reservation must occur **before** side effects. If the payment DB and idempotency store live in separate transactions, recovery/reconciliation (external PSP keys, outbox/unique business constraints) is also needed to avoid duplicates on crashes between commit and response persistence. **HMAC + replay + idempotency do not by themselves provide distributed exactly-once semantics.**
 
-## 13. Key rotation, credential deletion và tenant isolation
+## 13. Key Rotation, Credential Deletion, and Tenant Isolation
 
-Giả sử tenant A có:
+Suppose tenant A has:
 
 ```text
 merchant-a-k1 -> principal A, tenant A, K_A1, state VERIFY_ONLY
@@ -715,27 +715,27 @@ merchant-a-k2 -> principal A, tenant A, K_A2, state ACTIVE
 merchant-b-k1 -> principal B, tenant B, K_B1, state ACTIVE
 ```
 
-Khi K_A1 bị nghi lộ:
+When `K_A1` is suspected of compromise:
 
-- Revoke `merchant-a-k1` trong registry và phân phối trạng thái tới mọi verifier.
-- Không revoke `merchant-b-k1` nếu không có bằng chứng liên quan.
-- Không cho K_A1 verify nữa dù Vault/cache vẫn chứa material.
-- Client A ký bằng K_A2 với timestamp/nonce/HMAC tag mới.
-- Replay store giữ nonce của K_A1 đến expiry theo freshness; không xóa sớm.
-- Idempotency history của A **không** được xóa vì key ID đổi: payment đã tạo dưới k1 vẫn phải nhận ra khi retry dưới k2.
-- Khi k1 bị purge, giữ tombstone/non-reuse key ID và audit phù hợp.
+- Revoke `merchant-a-k1` in the registry and propagate the state to all verifiers.
+- Do not revoke `merchant-b-k1` unless evidence links it to the compromise.
+- Disallow `K_A1` verification even if Vault/caches still retain the key material.
+- Client A signs with `K_A2` using fresh timestamps, nonces, and HMAC tags.
+- The replay store retains nonces of `K_A1` until freshness expiry; do not delete early.
+- A's idempotency history **must not** be cleared just because the key ID changed: payments created under `k1` must still be recognized when retried under `k2`.
+- When `k1` is purged, retain a tombstone/non-reuse record for the key ID and appropriate audit logs.
 
-### Tenant reassignment có nguy hiểm không?
+### Is Tenant Reassignment Dangerous?
 
-Một credential `cred-A-1` ban đầu gắn tenant A. Nếu admin sửa trực tiếp `tenant_id=A → B` mà giữ cùng shared secret, người đã được cấp K_A có thể bất ngờ được quyền ký request tenant B. Đây là **permission escalation qua credential migration**.
+A credential `cred-A-1` was originally bound to tenant A. If an admin directly edits `tenant_id=A → B` while keeping the same shared secret, whoever holds `K_A` suddenly gains the ability to sign requests for tenant B. This is **privilege escalation via credential migration**.
 
-**Chính sách khuyến nghị:** Coi tenant binding của credential là **bất biến**, hoặc thực hiện quy trình reissue/reprovision credential mới với secret mới và authorization approval rõ. Không “move tenant” chỉ bằng một SQL UPDATE khi principal/grants thay đổi.
+**Recommended policy:** Treat a credential's tenant binding as **immutable**, or run a formal reissue/reprovision workflow creating a new credential with a new secret and explicit authorization approval. Never "move a tenant" via a raw SQL `UPDATE` when principals/grants change.
 
-### Key ID trùng sau deletion
+### Duplicate Key IDs After Deletion
 
-Không tái cấp một key ID đã dùng cho tenant khác nếu registry thiết kế global-unique. Tombstone giúp ngăn resurrection, audit confusion và cached lookup nhầm principal.
+Never re-issue a previously used key ID to a different tenant if the registry uses globally unique IDs. Tombstones prevent resurrection, audit confusion, and cached lookups resolving to the wrong principal.
 
-## 14. Proxy/gateway, service mesh và tenant context
+## 14. Proxies/Gateways, Service Mesh, and Tenant Context
 
 ```mermaid
 flowchart LR
@@ -747,19 +747,19 @@ flowchart LR
     B --> D["Tenant-scoped DB / RLS"]
 ```
 
-Một proxy có thể:
+A proxy may:
 
-- Rewrite `/public/tenants/A/...` thành `/internal/...`.
-- Sửa `Host`/`:authority` trong HTTP/1.1↔HTTP/2.
-- Thêm `X-Forwarded-Host`, `X-Original-URI`, `X-Tenant-Id`.
-- Thay `Content-Type`, giải nén body hoặc serialize lại JSON.
-- Coalesce duplicate headers trước khi backend nhìn thấy.
+- Rewrite `/public/tenants/A/...` to `/internal/...`.
+- Modify `Host`/`:authority` across HTTP/1.1↔HTTP/2.
+- Add `X-Forwarded-Host`, `X-Original-URI`, `X-Tenant-Id`.
+- Alter `Content-Type`, decompress bodies, or re-serialize JSON.
+- Coalesce duplicate headers before the backend sees them.
 
-**Không ký raw HTTP framing**, nhưng phải ràng buộc semantic components đã thỏa thuận vào HMAC. Nếu gateway verify trước rewrite, backend chỉ được dựa vào **verified context qua trust channel**; nếu backend verify sau rewrite, phải có original signed target đáng tin.
+**Do not sign raw HTTP wire framing**, but bind the agreed semantic components into the HMAC. If the gateway verifies before rewriting, the backend must rely solely on the **verified context over a trusted channel**; if the backend verifies after rewriting, it must receive the trusted original signed target.
 
-### Hai mẫu triển khai
+### Two Deployment Patterns
 
-**Mẫu 1 — Gateway là verifier duy nhất:**
+**Pattern 1 — Gateway as Sole Verifier:**
 
 ```text
 Internet request
@@ -770,9 +770,9 @@ Internet request
   → DB access scoped to verified tenant
 ```
 
-Gateway phải strip các internal identity headers do Internet gửi, và backend phải ngăn đường truy cập trực tiếp bypass gateway.
+The gateway must strip internal identity headers sent from the Internet, and the backend must block direct access bypassing the gateway.
 
-**Mẫu 2 — Service tự verify:**
+**Pattern 2 — Service Self-Verification:**
 
 ```text
 Internet request
@@ -782,98 +782,98 @@ Internet request
   → Business uses verified context
 ```
 
-Không cho gateway claim nonce rồi service **claim lại như request mới**, vì request hợp lệ sẽ bị từ chối giả. Nếu có nhiều điểm xác minh, định nghĩa delegation và claim ownership rõ.
+Do not let the gateway claim the nonce and then have the service **claim it again as a new request**, or valid requests will be falsely rejected. If multiple verification points exist, clearly define delegation and claim ownership.
 
-### Custom domains
+### Custom Domains
 
-Tenant A có thể sở hữu `a.customer.example` còn tenant B có `b.customer.example`. Với hostname dùng làm tenant selector:
+Tenant A may own `a.customer.example` while tenant B owns `b.customer.example`. When hostnames act as tenant selectors:
 
-- Map **hostname đã xác minh** đến tenant bằng registry/domain ownership đáng tin.
-- Kiểm TLS/SNI/Host/`:authority` consistency theo trust model, không suy tenant chỉ từ `X-Forwarded-Host` Internet-supplied.
-- Canonical HMAC phải ràng buộc authority/tenant target và chống host confusion.
-- Không cho DNS/certificate/custom domain remapping tự cấp lại quyền của credential A trên tenant B.
+- Map the **verified hostname** to a tenant using a trusted registry/domain-ownership store.
+- Enforce TLS/SNI/Host/`:authority` consistency under the trust model; never infer the tenant solely from an Internet-supplied `X-Forwarded-Host`.
+- Canonical HMAC must bind the authority/tenant target and defend against host confusion.
+- Never allow DNS/certificate/custom-domain remapping to implicitly grant credential A rights on tenant B.
 
-## 15. Khi lỗi: tenant mismatch là 401 hay 403?
+## 15. On Errors: Is a Tenant Mismatch 401 or 403?
 
-Không có một mapping HTTP status tuyệt đối cho mọi API; contract phải phân biệt security outcomes.
+There is no single absolute HTTP status mapping for every API; the contract must distinguish security outcomes.
 
-| Tình huống | Kết quả nội bộ | Response tham khảo |
+| Scenario | Internal Outcome | Reference Response |
 | --- | --- | --- |
-| Request malformed, duplicate `X-Tenant-Id`, tenant slug sai. | `BAD_REQUEST`. | 400 hoặc 4xx phù hợp. |
-| Không có key ID/secret đúng, tag sai, key revoked. | `UNAUTHENTICATED`. | 401 theo scheme contract. |
-| Chữ ký đúng, requested tenant khác tenant mà credential được cấp. | `FORBIDDEN` hoặc masked not-found. | 403/404 theo privacy policy, không tạo side effect. |
-| Chữ ký đúng, tenant đúng nhưng principal thiếu `payments.write`. | `FORBIDDEN`. | 403. |
-| Path tenant và signed header tenant khác nhau. | `TENANT_CONFLICT` / malformed policy. | 400/409, không thực thi. |
-| Authenticated đúng tenant nhưng resource thuộc tenant khác. | `FORBIDDEN` hoặc not-found masking. | 403/404, không tiết lộ resource. |
-| Timestamp hết hạn. | `STALE`. | Authentication/freshness error. |
-| Nonce đã dùng. | `REPLAY`. | Reject, không duplicate side effect. |
+| Malformed request, duplicate `X-Tenant-Id`, invalid tenant slug. | `BAD_REQUEST`. | 400 or appropriate 4xx. |
+| Missing/incorrect key ID or secret, bad tag, revoked key. | `UNAUTHENTICATED`. | 401 per scheme contract. |
+| Valid signature, requested tenant differs from credential's assigned tenant. | `FORBIDDEN` or masked not-found. | 403/404 per privacy policy, no side effect. |
+| Valid signature, valid tenant, but principal lacks `payments.write`. | `FORBIDDEN`. | 403. |
+| Path tenant and signed header tenant differ. | `TENANT_CONFLICT` / malformed policy. | 400/409, not executed. |
+| Authenticated for the right tenant, but resource belongs to another tenant. | `FORBIDDEN` or not-found masking. | 403/404, do not disclose resource. |
+| Expired timestamp. | `STALE`. | Authentication/freshness error. |
+| Nonce already used. | `REPLAY`. | Reject, no duplicate side effect. |
 | Credential/nonce registry unavailable. | `UNAVAILABLE`. | 503, fail closed. |
-| Idempotency key conflict. | `IDEMPOTENCY_CONFLICT`. | 409 theo API contract. |
+| Idempotency key conflict. | `IDEMPOTENCY_CONFLICT`. | 409 per API contract. |
 
-**Không xây error oracle:** Caller tenant A không nên phân biệt được rõ “tenant B tồn tại và có payment 42” với “tenant B không tồn tại” nếu policy không cho phép. Có thể dùng generic errors bên ngoài, logs nội bộ có phân loại để chẩn đoán.
+**Do not build an error oracle:** Caller tenant A should not be able to distinguish "tenant B exists and owns payment 42" from "tenant B does not exist" unless policy permits. Return generic external errors while categorizing internal diagnostic logs.
 
-## 16. Quan sát, quota và abuse prevention trong multi-tenant
+## 16. Observability, Quotas, and Abuse Prevention in Multi-Tenant Systems
 
-Các metrics hữu ích:
+Useful metrics:
 
-| Metric | Điều cần phát hiện |
+| Metric | What It Detects |
 | --- | --- |
-| `hmac_auth_success_total` | Tổng số request có HMAC đúng theo credential class. |
-| `credential_tenant_mismatch_total` | Credential A ký đúng nhưng yêu cầu tenant B. |
-| `tenant_header_path_mismatch_total` | Header/path không nhất quán. |
+| `hmac_auth_success_total` | Total requests with valid HMAC by credential class. |
+| `credential_tenant_mismatch_total` | Credential A validly signed a request for tenant B. |
+| `tenant_header_path_mismatch_total` | Header/path inconsistency. |
 | `hmac_invalid_signature_total` | Wrong key/transport/canonicalization bugs. |
-| `tenant_authorization_denied_total` | Principal thiếu quyền action/resource. |
-| `tenant_replay_rejected_total` | Nonce lặp theo stable credential identity. |
-| `tenant_idempotency_replayed_total` | Retry same business intent trong cùng tenant. |
-| `credential_lookup_unavailable_total` | Registry/secret manager unavailable. |
-| `tenant_context_missing_total` | Downstream request không có verified tenant context. |
+| `tenant_authorization_denied_total` | Principal lacking action/resource permission. |
+| `tenant_replay_rejected_total` | Repeated nonce under a stable credential identity. |
+| `tenant_idempotency_replayed_total` | Retries of the same business intent within a tenant. |
+| `credential_lookup_unavailable_total` | Registry/secret manager unavailability. |
+| `tenant_context_missing_total` | Downstream request missing a verified tenant context. |
 | `tenant_context_leak_suspected_total` | Async/thread-local/connection-pool tenant leakage. |
-| `tenant_key_rotation_lag_seconds` | Client/server còn dùng state cũ trong rotation. |
-| `tenant_rate_limited_total` | Một tenant/client gây tải vượt budget. |
+| `tenant_key_rotation_lag_seconds` | Client/server still using old state during rotation. |
+| `tenant_rate_limited_total` | A tenant/client exceeding its traffic budget. |
 
-### Rate limit theo nguồn đáng tin
+### Rate Limiting from Trusted Sources
 
-Trước authentication, chỉ có các tín hiệu **untrusted** như IP, malformed key ID, claimed tenant; có thể rate limit theo ingress/IP/anonymous buckets để giảm abuse.
+Before authentication, only **untrusted** signals exist, such as IP, malformed key ID, and claimed tenant; rate limiting can use ingress/IP/anonymous buckets to curb abuse.
 
-Sau khi HMAC và tenant binding đạt, áp rate limits theo `principal/credential/verifiedTenantId`. **Không** để attacker khai `X-Tenant-Id=merchant-b` khiến quota của tenant B bị trừ trước khi xác minh — đó là **quota exhaustion cross-tenant**.
+Once HMAC and tenant binding pass, enforce rate limits by `principal/credential/verifiedTenantId`. **Never** let an attacker claiming `X-Tenant-Id=merchant-b` deplete tenant B's quota before verification — that is **cross-tenant quota exhaustion**.
 
 ### Logging
 
-- Không log shared secret, Vault token, full HMAC signature hoặc request body nhạy cảm.
-- Key ID có thể dùng trong audit hạn chế, tránh làm label high cardinality/khai thác enumeration.
-- Log verified principal/tenant **chỉ sau** authentication; phân biệt với claimed tenant input.
-- Include correlation ID, credential revision, authn/tenant binding/authz/replay decision, gateway route.
-- Không đưa raw tenant header vào mọi log như thể nó là danh tính đã xác thực.
+- Never log shared secrets, Vault tokens, full HMAC signatures, or sensitive request bodies.
+- Key IDs may appear in restricted audit logs; avoid exposing them as high-cardinality labels or enumeration vectors.
+- Log verified principal/tenant **only after** authentication; clearly separate them from claimed tenant input.
+- Include correlation ID, credential revision, authn/tenant-binding/authz/replay decisions, and gateway route.
+- Never log raw tenant headers everywhere as though they were authenticated identities.
 
 ---
 
-## 17. Java 17+: mô phỏng tenant binding trong verifier HMAC
+## 17. Java 17+: Simulating Tenant Binding in an HMAC Verifier
 
-Ví dụ sau có thể chạy offline với **JDK 17+**, chỉ dùng standard library. Nó tách rõ:
+The following example runs offline on **JDK 17+** using only the standard library. It cleanly separates:
 
-1. `X-Key-Id` là selector tới một credential global-unique trong trusted registry.
-2. Credential ánh xạ tới `credentialId`, `principalId`, `tenantId`, shared key và state.
-3. HMAC ký **path tenant** và `X-Tenant-Id`; payload/metadata khác cũng nằm trong canonical input.
-4. Verifier kiểm đúng tag, timestamp và nonce, sau đó đối chiếu **signed tenant intent** với credential tenant binding.
-5. Chỉ khi tất cả pass, verifier tạo `VerifiedTenantContext` để business dùng.
-6. Replay key theo **stable credential identity**, không theo raw tenant header.
-7. Idempotency scope minh họa khác nhau cho A/B nhưng không đổi khi rotate K1→K2 trong A.
-8. Credential bị thu hồi, lỗi registry/replay store đều **fail closed**.
-9. Dùng concurrency test bảo đảm hai attempts **cùng nonce của một credential** chỉ có một request được chấp nhận trong một JVM.
+1. `X-Key-Id` as a selector to a globally unique credential in a trusted registry.
+2. The credential mapping to `credentialId`, `principalId`, `tenantId`, shared key, and state.
+3. HMAC signing the **path tenant** and `X-Tenant-Id`; other payload/metadata fields are also in the canonical input.
+4. The verifier checking tag, timestamp, and nonce, then comparing the **signed tenant intent** against the credential tenant binding.
+5. Only when all pass does the verifier produce a `VerifiedTenantContext` for business use.
+6. Replay keying by **stable credential identity**, not by raw tenant header.
+7. Idempotency scoping differing between A and B while staying unchanged across `K1→K2` rotation in A.
+8. Revoked credentials and registry/replay store outages all **failing closed**.
+9. A concurrency test ensuring two attempts with **the same nonce on one credential** result in only one request accepted within a single JVM.
 
-### 17.1. Phạm vi của code
+### 17.1. Scope of the Code
 
-Chương trình **không phải HTTP server**. Class `Request` giả lập những trường đã được HTTP adapter lấy từ wire, và method/authority/query/Content-Type cố định để tránh nhầm với một canonicalizer tổng quát. Trong production:
+This program **is not an HTTP server**. The `Request` class simulates fields extracted from the wire by an HTTP adapter, and method/authority/query/Content-Type are fixed so it is not mistaken for a general canonicalizer. In production:
 
-- Adapter phải cung cấp đầy đủ header occurrences để reject duplicate trước khi merge.
-- Path/raw query phải tuân theo URI canonicalization policy chuẩn hóa rõ.
-- Credential/nonce stores phải dùng database/store **chia sẻ, bền vững và đủ consistency**.
-- Bước `TenantPolicy` phải tra grants, action và **business resource owner** thực sự.
-- Không chuyển `VerifiedTenantContext` xuống backend bằng một header Internet caller có thể tự đặt.
-- Idempotency phải atomic với workflow và recovery/transaction thật; code chỉ minh họa scope.
-- Test keys/epoch timestamps/nonce ở đây chỉ phục vụ test, tuyệt đối không dùng production.
+- The adapter must expose all header occurrences to reject duplicates before merging.
+- Path/raw query must follow a clearly standardized URI canonicalization policy.
+- Credential/nonce stores must use a **shared, durable database/store with sufficient consistency**.
+- The `TenantPolicy` step must evaluate grants, actions, and **actual business resource ownership**.
+- Never propagate `VerifiedTenantContext` to the backend via a header that an Internet caller could set.
+- Idempotency must be atomic with real workflows and recovery/transactions; the code only illustrates scope.
+- Test keys/epoch timestamps/nonces here are strictly for testing and must never be used in production.
 
-### 17.2. Mã Java hoàn chỉnh
+### 17.2. Complete Java Code
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -974,7 +974,7 @@ public final class MultiTenantHmacDemo {
         }
     }
 
-    // Model của HTTP adapter sau khi đã reject duplicate headers.
+    // Model of the HTTP adapter after rejecting duplicate headers.
     record Request(
             String method,
             String authority,
@@ -1028,7 +1028,7 @@ public final class MultiTenantHmacDemo {
         boolean claim(String scopedNonce, long expiresAt, long now);
     }
 
-    // CHỈ atomic trong 1 JVM; không thay DB/Redis shared replay store.
+    // Atomic ONLY within 1 JVM; does not replace a shared DB/Redis replay store.
     static final class LocalNonceStore implements NonceStore {
         private final ConcurrentHashMap<String, Long> used =
                 new ConcurrentHashMap<>();
@@ -1527,37 +1527,37 @@ public final class MultiTenantHmacDemo {
 }
 ```
 
-Chép khối Java vào file tên `MultiTenantHmacDemo.java` trên máy thực hành JDK 17+ và chạy:
+Copy the Java block into a file named `MultiTenantHmacDemo.java` on a JDK 17+ practice machine and run:
 
 ```bash
 javac MultiTenantHmacDemo.java
 java MultiTenantHmacDemo
 ```
 
-Kết quả kỳ vọng **nếu thực sự chạy và các assertions đạt**:
+Expected output **if actually run and assertions pass**:
 
 ```text
 PASS: tenant binding / HMAC / replay / isolation
 ```
 
-**Lưu ý kiểm chứng:** Đây là nội dung minh họa để người học biên dịch; bước viết Markdown không phải vòng build/Content QA. Ví dụ không chứa secret production, không gửi request HTTP thật và không xác minh các đặc tính distributed consistency.
+**Verification note:** This is illustrative material for learners to compile; writing Markdown is not a build/Content QA pass. The example contains no production secrets, sends no real HTTP requests, and does not verify distributed consistency properties.
 
-### 17.3. Đọc kết quả: điều gì thật sự được chứng minh?
+### 17.3. Reading the Results: What Is Actually Proven?
 
-| Test trong demo | Chứng minh | Không chứng minh |
+| Test in the Demo | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| A và B ký với credential/tenant riêng. | Principal/tenant context độc lập sau HMAC. | Multi-cluster authz/RLS thật. |
-| A sửa tenant header nhưng giữ signature. | Signed tenant value không thể tự sửa mà giữ tag. | Body parser/proxy mismatch ở hệ thống thật. |
-| A **tự ký** request đến B. | HMAC có thể pass, **policy vẫn FORBIDDEN**. | Quyền của principal đa tenant khi có grants động. |
-| Path và header không trùng dù ký đúng. | API phải reject contract ambiguity. | Tất cả chuẩn hóa URI ngoài fixture. |
-| A dùng B secret. | Key selector phải chỉ tới đúng key material. | Rò secret qua Vault/caches. |
-| A rotate k1→k2. | Business idempotency scope có thể ổn định theo principal/tenant. | Exactly-once payment khi có PSP/network crash. |
-| A-k1 revoked. | Registry state có thể chặn credential dù secret cũ còn. | Revoke propagation tức thời giữa regions. |
-| Replay atomic qua hai threads. | Một JVM không accept hai lần cùng credential+nonce. | Redis/DB failover, partitions hoặc đa region. |
+| A and B sign with separate credentials/tenants. | Principal/tenant contexts remain independent after HMAC. | Real multi-cluster authz/RLS. |
+| A modifies tenant header while keeping signature. | Signed tenant value cannot be altered while preserving the tag. | Body parser/proxy mismatches in real systems. |
+| A **signs its own** request to B. | HMAC can pass, while **policy still returns FORBIDDEN**. | Multi-tenant principal permissions under dynamic grants. |
+| Path and header disagree despite valid signature. | API must reject contract ambiguity. | All URI normalizations outside the fixture. |
+| A uses B's secret. | Key selector must point to the exact key material. | Secret leaks via Vault/caches. |
+| A rotates `k1→k2`. | Business idempotency scope remains stable by principal/tenant. | Exactly-once payment under PSP/network crashes. |
+| A-k1 revoked. | Registry state blocks the credential even if old secret remains. | Instant revocation propagation across regions. |
+| Atomic replay across two threads. | A single JVM does not accept the same credential+nonce twice. | Redis/DB failover, partitions, or multi-region setups. |
 
-### 17.4. Nâng cấp `TenantPolicy` cho multi-tenant principal
+### 17.4. Upgrading `TenantPolicy` for a Multi-Tenant Principal
 
-Một service integration có thể có grants:
+A service integration can hold grants:
 
 ```text
 principal integration-P:
@@ -1566,7 +1566,7 @@ principal integration-P:
   merchant-b : payments.write = DENY
 ```
 
-Một policy nâng cấp nên kiểm:
+An upgraded policy should check:
 
 ```java
 boolean mayCreatePayment(
@@ -1578,174 +1578,174 @@ boolean mayCreatePayment(
 }
 ```
 
-Không dùng một boolean client gửi như `admin=true` hoặc `tenant=merchant-b` để mở quyền. Khi grants thay đổi sau khi credential được cấp, policy phải phản ánh trạng thái **hiện tại** và có consistency/SLA tương ứng.
+Never use a client-sent boolean such as `admin=true` or `tenant=merchant-b` to unlock access. When grants change after credential issuance, the policy must reflect the **current** state with appropriate consistency and SLAs.
 
-## 18. Ma trận kiểm thử multi-tenant HMAC (70 tình huống)
+## 18. Multi-Tenant HMAC Test Matrix (70 Scenarios)
 
-Các tình huống cần chạy ở unit signer/verifier, registry integration, replay/idempotency DB, HTTP gateway và test nhiều instances/regions. Chỉ dùng fixture secret public, không dùng khóa production.
+Run these scenarios across unit signer/verifier tests, registry integration, replay/idempotency DB, HTTP gateway, and multi-instance/multi-region setups. Use only public fixture secrets, never production keys.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Result |
 | --- | --- | --- |
-| 1 | Tenant A có K_A, HMAC đúng và target A. | Authentication đạt, tenant binding/action policy pass. |
-| 2 | Tenant B có K_B, HMAC đúng và target B. | Authentication đạt, context tenant B. |
-| 3 | A và B dùng cùng raw Idempotency-Key. | Hai namespace business độc lập. |
-| 4 | A và B dùng cùng nonce text nhưng khác credentials. | Không nhầm replay giữa credentials. |
-| 5 | Replay nguyên signed attempt A. | Replay store từ chối. |
-| 6 | A sửa `X-Tenant-Id=A→B` sau signing. | HMAC mismatch. |
-| 7 | A sửa path `tenants/A→tenants/B` sau signing. | HMAC mismatch. |
-| 8 | A sửa method `POST→DELETE`. | Reject contract/HMAC. |
-| 9 | A sửa query `orderId=42→99`. | Reject HMAC. |
-| 10 | A sửa body amount, giữ tag. | HMAC mismatch. |
-| 11 | A sửa Content-Type, giữ tag. | HMAC mismatch. |
-| 12 | A sửa key ID, giữ tag. | HMAC mismatch hoặc key lookup sai. |
-| 13 | A tự ký target B bằng chính K_A. | HMAC đúng nhưng tenant binding **FORBIDDEN**. |
-| 14 | Path tenant A, header tenant B, được ký đúng. | Reject mismatch trước business. |
-| 15 | Body tenant B nhưng path/header A. | Reject hoặc check body tenant trùng verified context. |
-| 16 | JSON duplicate `tenantId` keys. | Reject ambiguity theo schema/parser policy. |
-| 17 | `X-Tenant-Id` thiếu. | Reject malformed/contract. |
-| 18 | Hai `X-Tenant-Id` occurrences. | Reject duplicate tại ingress. |
-| 19 | `X-Tenant-Id` tên field khác case. | Field name case-insensitive; cùng một field được đọc. |
-| 20 | `X-Tenant-Id` có Unicode homoglyph. | Reject strict ASCII slug, không nhầm tenant. |
-| 21 | Tenant slug có uppercase/trailing space/dấu gạch ở đầu. | Reject grammar nếu contract chỉ lowercase ASCII. |
-| 22 | Path percent-encoded slash/.. traversal. | Reject ambiguous route hoặc canonicalize nhất quán. |
-| 23 | Query duplicate `orderId`. | Reject/normalize theo contract đã ký, không parser split. |
-| 24 | Key ID global-unique lookup. | Tra chính xác một credential/principal. |
-| 25 | Key ID trùng ở registry. | Unique constraint chặn provisioning. |
-| 26 | Caller tạo key ID không có trong registry. | Reject authn; không xây Vault path tùy ý. |
-| 27 | K_A ký bằng K_B nhưng khai keyId A. | Reject authentication, không thử B fallback. |
-| 28 | Credential A bị revoked, secret vẫn ở Vault. | Reject authentication. |
-| 29 | A rotate k1→k2, cùng principal/tenant. | Key binding đúng, idempotency scope không đổi. |
-| 30 | A bị compromise, B credential riêng. | Có thể revoke A riêng, B không bị ảnh hưởng theo policy. |
-| 31 | Revoke event A chưa đến region B. | Test phát hiện stale acceptance; cần fencing/cô lập. |
-| 32 | Credential A được “move” sang tenant B mà không reissue. | Reject migration/authorization review. |
-| 33 | Principal P có grants A-write, B-read nhưng không B-write. | B payment POST bị từ chối. |
-| 34 | Principal P mất grant B-read sau phát hành key. | Authorization mới phải phản ánh deny. |
-| 35 | Tenant A gắn resource ID của B. | Business owner check từ chối. |
-| 36 | SQL query thiếu tenant predicate. | Integration security test fail. |
-| 37 | Shared-table RLS bật nhưng app set tenant từ raw header. | Security test phát hiện bypass; phải dùng verified tenant. |
-| 38 | Connection pool tái sử dụng connection A→B. | Không giữ `SET LOCAL`/search path cũ. |
-| 39 | Async task mất verified tenant context. | Reject/propagate an toàn, không default tenant. |
-| 40 | ThreadLocal tenant không clear. | Test phát hiện context leak giữa requests. |
-| 41 | Gateway strip signed tenant header. | Reject, không suy tenant từ untrusted fallback. |
-| 42 | Gateway rewrite signed authority/path. | Verifier mismatch hoặc dùng secure original-target contract. |
-| 43 | HTTP/1.1→HTTP/2, names lower-case. | Canonical semantics vẫn khớp. |
-| 44 | Gateway tự set `X-Verified-Tenant` sau HMAC. | Backend chỉ tin assertion qua authenticated internal channel. |
-| 45 | Internet caller gửi `X-Verified-Tenant=B`. | Gateway strip, không override trusted context. |
-| 46 | Backend bị gọi thẳng bỏ gateway. | Service auth/mTLS/network policy chặn bypass. |
-| 47 | Custom domain A bị map sang tenant B sai. | Test mapping/cert/authority reject; không route business B. |
-| 48 | `X-Forwarded-Host` do caller tự khai. | Không được quyết định trusted tenant. |
-| 49 | Header duplicate `X-Key-Id`/`X-Nonce`. | Reject before coalescing. |
-| 50 | HMAC sai nhưng nonce mới. | Không claim nonce trước signature check. |
-| 51 | Timestamp stale nhưng tag đúng. | Reject freshness. |
-| 52 | Timestamp/nonce bị sửa nhưng tag giữ nguyên. | HMAC mismatch. |
-| 53 | Nonce store outage. | Fail closed, không thực thi business. |
-| 54 | Two pods dùng per-process replay maps. | Cross-node replay test phát hiện double accept. |
-| 55 | Multi-region eventual replay replication. | Strong claim/routing hoặc fail closed, không double accept. |
-| 56 | Replay key chỉ gồm requested tenant/nonce. | Test phát hiện namespace do caller điều khiển. |
-| 57 | POST A retry nonce mới, same idem key/body. | Return business outcome cũ, không tạo P2. |
-| 58 | POST A retry nhưng amount khác, same idem key. | Fingerprint conflict. |
-| 59 | POST B cùng idem key như A. | B không được đọc cached outcome A. |
-| 60 | Lookup idempotency cache trước HMAC/authorization. | Security test fail; có nguy cơ rò dữ liệu. |
-| 61 | Idempotency DB unavailable. | Fail closed, không tạo effect không kiểm soát. |
-| 62 | Credential registry unavailable. | Fail closed; không tự accept keyID có vẻ hợp lệ. |
-| 63 | Secret manager trả secret không khớp key ID. | Reject; không thử secret tenant khác. |
-| 64 | Gateway rate limit theo raw tenant B trước authn. | Test phát hiện quota exhaustion cross-tenant. |
-| 65 | Rate limit sau authn theo verified tenant A. | Tính quota đúng tenant/principal đã xác minh. |
-| 66 | Logging claimed tenant như verified tenant. | Audit test phát hiện sai provenance. |
-| 67 | Admin tenant A cố rotate/revoke credential B. | Admin authorization deny. |
-| 68 | Tenant B request có HMAC đúng nhưng thiếu resource permission. | 403/404 theo contract, không side effect. |
-| 69 | Credential B keyId bị cấp lại sau PURGED ở tenant A. | Tombstone/global uniqueness chặn reuse. |
-| 70 | Proxy/body parser hiểu khác verifier về bytes/JSON fields. | Reject ambiguity, không execute khác signed intent. |
+| 1 | Tenant A with `K_A`, valid HMAC, and target A. | Authentication passes, tenant binding/action policy passes. |
+| 2 | Tenant B with `K_B`, valid HMAC, and target B. | Authentication passes, tenant B context. |
+| 3 | A and B use the same raw `Idempotency-Key`. | Two independent business namespaces. |
+| 4 | A and B use the same nonce text with different credentials. | No false replay across credentials. |
+| 5 | Replay exact signed attempt A. | Replay store rejects. |
+| 6 | A modifies `X-Tenant-Id=A→B` after signing. | HMAC mismatch. |
+| 7 | A modifies path `tenants/A→tenants/B` after signing. | HMAC mismatch. |
+| 8 | A changes method `POST→DELETE`. | Contract/HMAC rejection. |
+| 9 | A modifies query `orderId=42→99`. | HMAC rejection. |
+| 10 | A modifies body amount while keeping tag. | HMAC mismatch. |
+| 11 | A modifies Content-Type while keeping tag. | HMAC mismatch. |
+| 12 | A modifies key ID while keeping tag. | HMAC mismatch or wrong key lookup. |
+| 13 | A signs target B using its own `K_A`. | HMAC valid, but tenant binding returns **FORBIDDEN**. |
+| 14 | Path tenant A, header tenant B, both validly signed. | Reject mismatch before business logic. |
+| 15 | Body tenant B while path/header is A. | Reject or require body tenant to match verified context. |
+| 16 | JSON duplicate `tenantId` keys. | Reject ambiguity per schema/parser policy. |
+| 17 | Missing `X-Tenant-Id`. | Reject malformed/contract violation. |
+| 18 | Two `X-Tenant-Id` occurrences. | Reject duplicate at ingress. |
+| 19 | `X-Tenant-Id` with different header name casing. | Field names are case-insensitive; the same single field is read. |
+| 20 | `X-Tenant-Id` containing Unicode homoglyph. | Reject strict ASCII slug, avoid tenant confusion. |
+| 21 | Tenant slug with uppercase/trailing space/leading hyphen. | Reject grammar if contract allows lowercase ASCII only. |
+| 22 | Path with percent-encoded slash/`..` traversal. | Reject ambiguous route or canonicalize consistently. |
+| 23 | Duplicate query parameter `orderId`. | Reject/normalize per signed contract, avoid parser split. |
+| 24 | Global-unique Key ID lookup. | Resolves exact single credential/principal. |
+| 25 | Duplicate Key ID in registry. | Unique constraint blocks provisioning. |
+| 26 | Caller fabricates a key ID absent from registry. | Reject authn; do not construct arbitrary Vault paths. |
+| 27 | `K_A` payload signed with `K_B` while claiming `keyId` A. | Reject authentication, no fallback to B. |
+| 28 | Credential A revoked while secret remains in Vault. | Reject authentication. |
+| 29 | A rotates `k1→k2`, same principal/tenant. | Correct key binding, idempotency scope unchanged. |
+| 30 | A compromised while B has separate credential. | Revoke A independently; B remains unaffected per policy. |
+| 31 | Revoke event for A has not reached region B. | Test detects stale acceptance; requires fencing/isolation. |
+| 32 | Credential A "moved" to tenant B without reissue. | Reject during migration/authorization review. |
+| 33 | Principal P has A-write, B-read, but not B-write. | B payment POST is denied. |
+| 34 | Principal P loses B-read grant after key issuance. | Subsequent authorization must reflect denial. |
+| 35 | Tenant A supplies B's resource ID. | Business owner check denies. |
+| 36 | SQL query missing tenant predicate. | Integration security test fails. |
+| 37 | Shared-table RLS enabled, but app sets tenant from raw header. | Security test catches bypass; must use verified tenant. |
+| 38 | Connection pool reuses connection `A→B`. | Must not retain prior `SET LOCAL`/`search_path`. |
+| 39 | Async task loses verified tenant context. | Reject/propagate safely, never use a default tenant. |
+| 40 | `ThreadLocal` tenant not cleared. | Test detects context leak across requests. |
+| 41 | Gateway strips signed tenant header. | Reject; do not infer tenant from untrusted fallback. |
+| 42 | Gateway rewrites signed authority/path. | Verifier mismatch or secure original-target contract used. |
+| 43 | HTTP/1.1→HTTP/2 lowercasing of field names. | Canonical semantics still match. |
+| 44 | Gateway sets `X-Verified-Tenant` after HMAC. | Backend only trusts assertions over authenticated internal channel. |
+| 45 | Internet caller sends `X-Verified-Tenant=B`. | Gateway strips it; never overrides trusted context. |
+| 46 | Backend called directly bypassing gateway. | Service auth/mTLS/network policy blocks bypass. |
+| 47 | Custom domain A mis-mapped to tenant B. | Mapping/cert/authority test rejects; no routing to B's business logic. |
+| 48 | Caller-supplied `X-Forwarded-Host`. | Must not determine trusted tenant. |
+| 49 | Duplicate `X-Key-Id`/`X-Nonce` headers. | Reject before coalescing. |
+| 50 | Bad HMAC with fresh nonce. | Do not claim nonce before signature check. |
+| 51 | Stale timestamp with valid tag. | Reject freshness. |
+| 52 | Modified timestamp/nonce with original tag. | HMAC mismatch. |
+| 53 | Nonce store outage. | Fail closed, do not execute business logic. |
+| 54 | Two pods using per-process replay maps. | Cross-node replay test catches double acceptance. |
+| 55 | Multi-region eventual replay replication. | Strong claim/routing or fail closed, no double acceptance. |
+| 56 | Replay key includes only requested tenant/nonce. | Test catches caller-controlled namespace. |
+| 57 | POST A retried with new nonce, same idem key/body. | Return original business outcome, do not create P2. |
+| 58 | POST A retried with different amount, same idem key. | Fingerprint conflict. |
+| 59 | POST B with same idem key as A. | B must not read A's cached outcome. |
+| 60 | Idempotency cache lookup before HMAC/authorization. | Security test fails; data leak risk. |
+| 61 | Idempotency DB unavailable. | Fail closed, no uncontrolled side effects. |
+| 62 | Credential registry unavailable. | Fail closed; do not accept seemingly valid key IDs. |
+| 63 | Secret manager returns secret not matching key ID. | Reject; do not try another tenant's secret. |
+| 64 | Gateway rate-limits by raw tenant B before authn. | Test catches cross-tenant quota exhaustion. |
+| 65 | Rate-limit after authn by verified tenant A. | Accurately accounts quota to authenticated tenant/principal. |
+| 66 | Logging claimed tenant as verified tenant. | Audit test detects incorrect provenance. |
+| 67 | Tenant A admin attempts to rotate/revoke B's credential. | Admin authorization denies. |
+| 68 | Tenant B request has valid HMAC but lacks resource permission. | 403/404 per contract, no side effect. |
+| 69 | Credential B keyId re-issued after PURGED in tenant A. | Tombstone/global uniqueness blocks reuse. |
+| 70 | Proxy/body parser interprets bytes/JSON fields differently from verifier. | Reject ambiguity, do not execute differently from signed intent. |
 
-### Những assertions cần đo, không chỉ kiểm status code
+### Assertions to Measure Beyond HTTP Status Codes
 
-- Mỗi request thành công tạo **VerifiedTenantContext** từ credential/principal đáng tin, không dựa raw header.
-- Cross-tenant request được ký **đúng** bằng key A vẫn không được thao tác B nếu không có grant.
-- Database/service không phát sinh đọc/ghi dữ liệu tenant B khi request A bị deny.
-- Trùng field tên khác case bị reject trước parser/framework làm mất occurrences.
-- Một nonce chưa dùng trong credential A không làm false-replay ở credential B; nhưng một nonce A đã claim không được accept lần hai ở node khác.
-- Signature luôn bảo vệ tenant target và các thành phần method/URI/header/body theo contract.
-- Key rotation của cùng principal/tenant không làm reset idempotency.
-- Một lỗi store/credential/authorization không tạo business effect hoặc leak cached response.
-- Context qua async/thread-local/connection pool không lưu tenant trước đó.
-- No trusted tenant headers được phép đi từ Internet vào backend mà không xác thực kênh.
+- Every successful request creates a **VerifiedTenantContext** from a trusted credential/principal, not from raw headers.
+- A cross-tenant request **validly signed** with key A still cannot operate on B without a grant.
+- No reads or writes to tenant B's data occur in the database/service when A's request is denied.
+- Duplicate fields differing in case are rejected before the parser/framework drops occurrences.
+- An unused nonce in credential A does not cause a false replay in credential B; however, a claimed nonce in A is never accepted a second time on another node.
+- The signature always protects the target tenant and method/URI/header/body components per contract.
+- Key rotation for the same principal/tenant does not reset idempotency.
+- Any store/credential/authorization failure produces no business effect and leaks no cached response.
+- Context across async/thread-local/connection pools never retains a previous tenant.
+- No trusted tenant headers may pass from the Internet to the backend without channel authentication.
 
-## 19. Runbook triển khai tenant authentication trên API gateway
+## 19. Runbook for Deploying Tenant Authentication on an API Gateway
 
-### Giai đoạn A — Chốt thiết kế
+### Phase A — Finalize Design
 
-1. Chọn một tenant selector chính: path/authority/credential, hoặc định nghĩa rõ sự nhất quán nếu dùng nhiều.
-2. Chốt `tenantId` canonical (opaque stable ID/strict slug), case policy, URL normalization và duplicate handling.
-3. Chốt mô hình credential per-tenant hay multi-tenant partner với grants rõ.
-4. Đưa tenant selector/target resource vào signed components của HMAC.
-5. Chọn global-unique `keyId` và immutable credential identity; secretRef không từ raw client input.
-6. Tách authentication, replay, authorization, idempotency và business routing.
-7. Thiết kế error masking để caller không enumerate tenants/resources.
-8. Chọn consistency model cho credential revoke, grants update và nonce claim multi-region.
+1. Choose one primary tenant selector (path/authority/credential), or explicitly define consistency rules if multiple are used.
+2. Lock down canonical `tenantId` (opaque stable ID/strict slug), case policy, URL normalization, and duplicate handling.
+3. Choose per-tenant credentials or multi-tenant partner credentials with explicit grants.
+4. Put the tenant selector/target resource into HMAC signed components.
+5. Choose globally unique `keyId` and immutable credential identity; `secretRef` must never come from raw client input.
+6. Separate authentication, replay, authorization, idempotency, and business routing.
+7. Design error masking so callers cannot enumerate tenants/resources.
+8. Choose consistency models for credential revocation, grant updates, and multi-region nonce claims.
 
-### Giai đoạn B — Provision và tích hợp
+### Phase B — Provisioning and Integration
 
-1. Sinh per-tenant shared secrets bằng CSPRNG, cấp qua channel tin cậy.
-2. Lưu secrets trong Vault/secret manager với ACL least privilege và audit.
-3. Đăng ký keyId → principal/tenant/status/secretRef trong trusted registry.
-4. Client SDK ký frozen method/authority/path/query/headers/body; nonce mới mỗi attempt.
-5. Gateway reject duplicate headers và preserve verified target/identity.
-6. Backend dùng `VerifiedTenantContext`, kiểm resource owner và truy vấn có tenant predicate/RLS.
-7. Idempotency store có composite key gồm verified tenant; record retention theo business SLA.
+1. Generate per-tenant shared secrets via CSPRNG and provision over a trusted channel.
+2. Store secrets in Vault/secret manager with least-privilege ACLs and auditing.
+3. Register `keyId → principal/tenant/status/secretRef` in the trusted registry.
+4. Client SDK signs frozen method/authority/path/query/headers/body; fresh nonce per attempt.
+5. Gateway rejects duplicate headers and preserves verified target/identity.
+6. Backend uses `VerifiedTenantContext`, verifies resource ownership, and queries with tenant predicates/RLS.
+7. Idempotency store uses a composite key including the verified tenant; record retention matches business SLA.
 
-### Giai đoạn C — Kiểm thử và cutover
+### Phase C — Testing and Cutover
 
-1. Golden HMAC vectors cho tenant A và B, so byte-level canonical request giữa client/gateway/service.
-2. Thử ký đúng B bằng secret A: **HMAC đúng về key A nhưng tenant authorization phải deny**.
-3. Thử header/path không đồng nhất, duplicate headers, alternate Unicode/path encodings.
-4. Thử HTTP/1.1/HTTP/2, proxy rewrite, custom-domain mapping, redirects.
-5. Thử concurrent nonce claim nhiều pods và multi-region failure.
-6. Thử DB row ownership, RLS, connection pool và async context propagation.
-7. Thử rotation/revoke A không ảnh hưởng B, retry POST A qua k1→k2 không duplicate.
-8. Alert khi thấy tenant mismatch tăng bất thường hoặc service nhận request thiếu context.
+1. Golden HMAC vectors for tenants A and B, comparing byte-level canonical requests across client/gateway/service.
+2. Test validly signing B with secret A: **HMAC passes for key A, yet tenant authorization must deny**.
+3. Test header/path disagreement, duplicate headers, and alternate Unicode/path encodings.
+4. Test HTTP/1.1/HTTP/2, proxy rewrites, custom-domain mappings, and redirects.
+5. Test concurrent nonce claims across multiple pods and multi-region failures.
+6. Test DB row ownership, RLS, connection pooling, and async context propagation.
+7. Test rotation/revocation of A without impacting B, and POST A retries across `k1→k2` without duplicates.
+8. Alert on spikes in tenant mismatches or services receiving requests without context.
 
-### Giai đoạn D — Vận hành
+### Phase D — Operations
 
-- Audit credential grants/rotations/revokes theo tenant và principal.
-- Kiểm mapping custom domains, tenant reassignment và service-to-service identity.
-- Giám sát cross-tenant deny, missing tenant context, DB policy bypass và key lookup failures.
-- Khi có incident ở tenant A, giới hạn blast radius bằng revoke A, không mở quyền B để khắc phục.
-- Không tắt HMAC/body signature/replay checks để giải quyết mismatch proxy; phải sửa trust boundary.
+- Audit credential grants/rotations/revokes by tenant and principal.
+- Review custom domain mappings, tenant reassignments, and service-to-service identities.
+- Monitor cross-tenant denials, missing tenant contexts, DB policy bypasses, and key lookup failures.
+- During an incident in tenant A, contain blast radius by revoking A rather than opening access to B as a workaround.
+- Never disable HMAC/body signatures/replay checks to fix proxy mismatches; fix the trust boundary instead.
 
-## 20. Anti-patterns thường gặp
+## 20. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Cách thay thế |
+| Anti-Pattern | Risk | Alternative |
 | --- | --- | --- |
-| “Chữ ký hợp lệ thì tenant nào cũng được.” | Credential A có thể ký target B. | Tenant authorization theo credential/principal/action/resource. |
-| Header `X-Tenant-Id` tự trở thành `TenantContext`. | Cross-tenant spoofing/SQL routing. | Chỉ tạo verified tenant context sau HMAC + authz. |
-| Ký body nhưng không ký path/header tenant. | Attacker/proxy sửa target khi tag vẫn đúng. | Ký method, authority, target, tenant header và body theo contract. |
-| Chọn secret bằng raw tenant header + key ID. | Tenant-controlled secret lookup, key collision. | Global-unique key ID và trusted registry. |
-| Hai clients dùng cùng global key ID. | Principal confusion/cache collision. | Unique credential selector hoặc composite trusted scope. |
-| Cho key A fallback thử key B khi signature sai. | Credential confusion/downgrade. | Chỉ một key ID → đúng một secret. |
-| Dùng display name Unicode làm tenant security ID. | Normalization/homoglyph mismatch. | Opaque stable tenant ID và strict grammar. |
-| Gateway verify A nhưng backend route theo header B. | Split-trust và confused deputy. | Authenticated internal assertion; source of truth duy nhất. |
-| Dùng connection pool với tenant schema còn dư. | Cross-request data leak. | Transaction-scoped context + cleanup + tests. |
-| Coi RLS là authn/authz duy nhất. | Misconfiguration/SQL injection/session control. | HMAC, grants, tenant-scoped queries và RLS defense in depth. |
-| Replay key chỉ gồm nonce toàn cục. | False collision giữa credentials độc lập. | Namespace theo stable credential ID. |
-| Replay key chỉ gồm unsigned tenant. | Caller chọn namespace để bypass. | Key theo authenticated credential identity. |
-| Idempotency record toàn cục theo key string. | Collision/leak giữa tenants. | Scope principal+verified tenant+operation+key. |
-| Key rotation xóa history idempotency. | POST retry có thể tạo payment trùng. | Stable principal/tenant business intent. |
-| Quota theo raw X-Tenant-Id trước authentication. | Tenant A có thể đốt quota B. | Unauthenticated bucket trước, verified tenant bucket sau. |
-| Đưa trusted principal header từ Internet qua gateway. | Authentication bypass backend. | Strip/overwrite, internal mTLS/service assertion. |
-| Logs dùng claimed tenant như verified tenant. | Audit sai identity, khó điều tra. | Gắn provenance rõ và chỉ log verified context sau authn. |
-| Tắt tenant authz vì “đã có Vault/HMAC”. | Vault bảo vệ secret, không phân quyền resource. | Tách từng lớp bảo vệ. |
+| "If the signature is valid, any tenant is allowed." | Credential A can sign target B. | Tenant authorization by credential/principal/action/resource. |
+| `X-Tenant-Id` header becomes `TenantContext` directly. | Cross-tenant spoofing/SQL routing. | Create verified tenant context only after HMAC + authz. |
+| Signing the body without signing path/header tenant. | Attacker/proxy alters target while tag stays valid. | Sign method, authority, target, tenant header, and body per contract. |
+| Selecting secret via raw tenant header + key ID. | Tenant-controlled secret lookup, key collisions. | Globally unique key ID and trusted registry. |
+| Two clients using the same global key ID. | Principal confusion/cache collision. | Unique credential selector or trusted composite scope. |
+| Letting key A fall back to trying key B when signature fails. | Credential confusion/downgrade. | Strictly one key ID → exactly one secret. |
+| Using Unicode display name as tenant security ID. | Normalization/homoglyph mismatch. | Opaque stable tenant ID and strict grammar. |
+| Gateway verifies A while backend routes by header B. | Split-trust and confused deputy. | Authenticated internal assertion; single source of truth. |
+| Connection pool retaining stale tenant schema. | Cross-request data leak. | Transaction-scoped context + cleanup + tests. |
+| Treating RLS as sole authn/authz. | Misconfiguration/SQL injection/session control issues. | HMAC, grants, tenant-scoped queries, and RLS defense in depth. |
+| Replay key using only a global nonce. | False collisions across independent credentials. | Namespace by stable credential ID. |
+| Replay key using only an unsigned tenant. | Caller picks namespace to bypass checks. | Key by authenticated credential identity. |
+| Global idempotency record keyed solely by key string. | Cross-tenant collisions/leaks. | Scope by `principal + verified tenant + operation + key`. |
+| Key rotation wiping idempotency history. | POST retries can create duplicate payments. | Stable principal/tenant business intent. |
+| Rate-limiting by raw `X-Tenant-Id` before authentication. | Tenant A can exhaust B's quota. | Unauthenticated buckets before, verified tenant buckets after. |
+| Passing trusted principal headers from Internet through gateway. | Backend authentication bypass. | Strip/overwrite; internal mTLS/service assertion. |
+| Logs recording claimed tenant as verified tenant. | False audit identity, hard to investigate. | Record clear provenance and log verified context only after authn. |
+| Turning off tenant authz because "we already use Vault/HMAC." | Vault protects secrets, not resource authorization. | Separate each defense layer. |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập A — Threat model cho hai merchants
+### Exercise A — Threat Model for Two Merchants
 
-Với A và B có secrets riêng, lập sơ đồ keyId → credential → principal → tenant, request target → resource owner. Cho client A tự ký request đọc order thuộc B.
+With A and B having separate secrets, map out `keyId → credential → principal → tenant` and `request target → resource owner`. Have client A self-sign a request reading an order belonging to B.
 
-**Tiêu chí đạt:** HMAC có thể đúng nhưng tenant authorization deny; không có truy vấn business leak thông tin B.
+**Completion criteria:** HMAC may validate, yet tenant authorization denies; no business query leaks B's data.
 
-### Bài tập B — Thiết kế canonical tenant binding
+### Exercise B — Designing Canonical Tenant Binding
 
-Định nghĩa signing contract cho:
+Define a signing contract for:
 
 ```http
 POST /v1/tenants/merchant-a/payments?orderId=42
@@ -1753,149 +1753,149 @@ X-Tenant-Id: merchant-a
 X-Key-Id: merchant-a-k1
 ```
 
-Ghi byte-level canonical input, quy tắc duplicate header, percent-encoding, Unicode slug, timestamp/nonce và body digest. So golden fixtures qua Java với một signer độc lập.
+Specify byte-level canonical input, duplicate header rules, percent-encoding, Unicode slugs, timestamp/nonce, and body digest. Cross-check golden fixtures in Java against an independent signer.
 
-**Tiêu chí đạt:** Sửa bất kỳ target tenant component nào mà không ký lại đều HMAC mismatch; signed path/header disagreement bị reject.
+**Completion criteria:** Modifying any target tenant component without re-signing causes an HMAC mismatch; signed path/header disagreement is rejected.
 
-### Bài tập C — Authorization multi-tenant partner
+### Exercise C — Multi-Tenant Partner Authorization
 
-Thiết kế principal P có quyền A:payments.write, B:payments.read nhưng không B:payments.write. Một credential có thể dùng cho nhiều tenant theo policy.
+Design principal P with permissions `A:payments.write` and `B:payments.read`, but not `B:payments.write`. One credential may serve multiple tenants per policy.
 
-**Tiêu chí đạt:** Tenant vẫn được ký; action/grants/resource owner kiểm sau HMAC; P không được tạo payment trong B.
+**Completion criteria:** The tenant remains signed; action/grants/resource owner are checked after HMAC; P cannot create payments in B.
 
-### Bài tập D — Cross-tenant replay và idempotency
+### Exercise D — Cross-Tenant Replay and Idempotency
 
-Gửi hai requests từ A và B với nonce text giống nhau nhưng credential IDs khác. Sau đó retry POST A bằng key mới trong rotation, giữ Idempotency-Key và business intent.
+Send two requests from A and B with the same nonce text but different credential IDs. Then retry A's POST with a new key during rotation, keeping the same `Idempotency-Key` and business intent.
 
-**Tiêu chí đạt:** Không false replay giữa credentials; cùng credential+nonce bị reject; retry A không tạo payment thứ hai; B không đọc cached A outcome.
+**Completion criteria:** No false replay across credentials; same credential+nonce is rejected; A's retry does not create a second payment; B cannot read A's cached outcome.
 
-### Bài tập E — Gateway tenant context
+### Exercise E — Gateway Tenant Context
 
-Cho gateway verify HMAC rồi rewrite `/v1/tenants/A` thành internal route `/payments`. Thiết kế internal assertion chứa verified principal/tenant/operation với mTLS hoặc signed internal token, chống client spoofing.
+Have the gateway verify HMAC and rewrite `/v1/tenants/A` to internal route `/payments`. Design an internal assertion containing verified principal/tenant/operation via mTLS or a signed internal token, defending against client spoofing.
 
-**Tiêu chí đạt:** Backend không tin raw `X-Verified-Tenant` từ Internet, kiểm quyền trên verified context và resource ownership.
+**Completion criteria:** Backend rejects/ignores raw `X-Verified-Tenant` from the Internet and enforces permissions on the verified context and resource ownership.
 
-### Bài tập F — Database isolation
+### Exercise F — Database Isolation
 
-Trên PostgreSQL shared-table, viết tenant predicates/RLS có transaction-scoped tenant setting. Giả lập connection pool request A rồi B và SQL query thiếu tenant predicate.
+On a shared-table PostgreSQL database, write tenant predicates/RLS with a transaction-scoped tenant setting. Simulate connection pooling across request A then B, and a SQL query missing its tenant predicate.
 
-**Tiêu chí đạt:** Không có leak A↔B; database role và `SET LOCAL` được kiểm; application authorization không phụ thuộc hoàn toàn vào RLS.
+**Completion criteria:** No `A↔B` leak; database role and `SET LOCAL` are verified; application authorization does not rely solely on RLS.
 
-### Bài tập G — Credential compromise và rotation
+### Exercise G — Credential Compromise and Rotation
 
-K_A1 bị lộ, phải revoke trong khi B vẫn hoạt động. Provision K_A2 với secret mới và thử retry một payment đã commit dưới A1.
+`K_A1` is compromised and must be revoked while B continues operating. Provision `K_A2` with a new secret and attempt to retry a payment already committed under `A1`.
 
-**Tiêu chí đạt:** A1 không được authenticate sau revoke, B không bị revoke oan, A2 có tenant binding đúng, idempotency bảo toàn, không bypass qua gateway/cache.
+**Completion criteria:** `A1` cannot authenticate after revocation, B is not mistakenly revoked, `A2` has the right tenant binding, idempotency is preserved, and no bypass exists through gateways/caches.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Tenant ID được HMAC ký có chứng minh caller được quyền trên tenant đó không?
+**Question 1.** Does an HMAC-signed tenant ID prove the caller is authorized for that tenant?
 
-*Đáp án:* Không. Nó chứng minh người giữ key đã ký giá trị tenant. Quyền còn phụ thuộc credential binding, principal grants, action và resource owner.
+*Answer:* No. It proves the key holder signed that tenant value. Authorization still depends on credential binding, principal grants, action, and resource owner.
 
-**Câu 2.** Vì sao không lấy `X-Tenant-Id` làm tenant context ngay khi nhận HTTP request?
+**Question 2.** Why should `X-Tenant-Id` not be used as the tenant context immediately upon receiving an HTTP request?
 
-*Đáp án:* Caller tự kiểm soát header, có thể spoof tenant khác. Phải xác minh HMAC, tenant target và authorization rồi mới tạo verified context.
+*Answer:* The caller controls the header and can spoof another tenant. You must verify HMAC, target tenant, and authorization before constructing a verified context.
 
-**Câu 3.** Key ID có phải shared secret không?
+**Question 3.** Is a Key ID a shared secret?
 
-*Đáp án:* Không. Nó chỉ chọn credential record; possession of secret được chứng minh bằng HMAC và credential state.
+*Answer:* No. It only selects the credential record; possession of the secret is proven via HMAC and credential state.
 
-**Câu 4.** Ưu điểm của mỗi tenant một shared key là gì?
+**Question 4.** What are the advantages of one shared key per tenant?
 
-*Đáp án:* Blast radius nhỏ hơn, secret rotation/revoke/audit theo tenant độc lập và ánh xạ identity rõ hơn; vẫn cần authorization.
+*Answer:* Smaller blast radius, independent per-tenant secret rotation/revocation/auditing, and clearer identity mapping; authorization is still required.
 
-**Câu 5.** Một partner có thể có một principal trên nhiều tenants không?
+**Question 5.** Can a partner have a single principal across multiple tenants?
 
-*Đáp án:* Có. Nhưng phải có grants theo tenant/action/resource và signing contract bảo vệ target tenant. Không suy toàn quyền từ HMAC credential chung.
+*Answer:* Yes. However, explicit grants per tenant/action/resource and a signing contract protecting the target tenant are required. Never infer blanket permissions from a shared HMAC credential.
 
-**Câu 6.** Khi client A tự ký request cho tenant B bằng K_A, HMAC có thể đúng không?
+**Question 6.** When client A signs a request for tenant B using `K_A`, can the HMAC be valid?
 
-*Đáp án:* Có, vì client A sở hữu K_A. Verifier phải tiếp tục kiểm tenant binding/grants và từ chối nếu A không có quyền B.
+*Answer:* Yes, because client A owns `K_A`. The verifier must still evaluate tenant binding/grants and deny if A lacks permission on B.
 
-**Câu 7.** Vì sao path tenant và `X-Tenant-Id` phải đồng nhất nếu contract yêu cầu cả hai?
+**Question 7.** Why must the path tenant and `X-Tenant-Id` match if the contract requires both?
 
-*Đáp án:* Để proxy, verifier và business không chọn hai tenants khác nhau; signed disagreement phải bị reject.
+*Answer:* So the proxy, verifier, and business layer do not select two different tenants; signed disagreements must be rejected.
 
-**Câu 8.** Nếu gateway đổi `Host` hoặc URI sau client signing thì sao?
+**Question 8.** What happens if the gateway alters `Host` or URI after client signing?
 
-*Đáp án:* Signature mismatch nếu covered; phải verify tại trust boundary đúng hoặc chuyển target gốc qua channel bảo vệ. Không loại bỏ signed URI để dễ pass.
+*Answer:* Signature mismatch if covered; verify at the right trust boundary or pass the original target over a protected channel. Never drop the signed URI just to make verification pass.
 
-**Câu 9.** Hai `X-Tenant-Id` fields khác case có được chọn một không?
+**Question 9.** Can one of two `X-Tenant-Id` fields differing only in case be chosen?
 
-*Đáp án:* Không với contract một field; tên header case-insensitive và duplicate phải bị reject trước khi framework merge.
+*Answer:* Not under a single-field contract; header names are case-insensitive, and duplicates must be rejected before the framework merges them.
 
-**Câu 10.** Vì sao registry key ID global-unique hữu ích?
+**Question 10.** Why is a globally unique registry key ID useful?
 
-*Đáp án:* Một selector chỉ tới một credential, tránh nhầm secret/principal và không phải dựa vào tenant input chưa tin cậy để tìm key.
+*Answer:* One selector points to one credential, avoiding secret/principal confusion and eliminating reliance on untrusted tenant input to locate keys.
 
-**Câu 11.** Có được tìm secret bằng `kv/data/` + raw tenant/key ID do caller gửi không?
+**Question 11.** Should a secret be fetched by building `kv/data/` + raw tenant/key ID from the caller?
 
-*Đáp án:* Không. Tra trusted registry tới secretRef cố định và dùng Vault ACL least privilege.
+*Answer:* No. Look up a fixed `secretRef` from a trusted registry and enforce least-privilege Vault ACLs.
 
-**Câu 12.** Replay key nên theo `(tenantHeader, nonce)` hay `(credentialIdentity, nonce)`?
+**Question 12.** Should the replay key use `(tenantHeader, nonce)` or `(credentialIdentity, nonce)`?
 
-*Đáp án:* Thường theo stable credential identity sau authentication. Tenant header do caller đưa không nên tự chọn replay namespace; policy nonce một lần áp theo credential.
+*Answer:* Usually the stable credential identity after authentication. Caller-supplied tenant headers must not choose the replay namespace; one-time nonce policy applies per credential.
 
-**Câu 13.** Vì sao cùng nonce text giữa A và B không nhất thiết là replay?
+**Question 13.** Why is the same nonce text across A and B not necessarily a replay?
 
-*Đáp án:* Nonce có thể dùng một lần trong namespace **credential riêng**. Hai credentials độc lập có thể sinh trùng text mà không phải gửi lại cùng signed attempt.
+*Answer:* Nonces are one-time within a **credential's own** namespace. Two independent credentials can generate colliding strings without replaying the same signed attempt.
 
-**Câu 14.** Idempotency store có nên key chỉ bằng `Idempotency-Key` không?
+**Question 14.** Should the idempotency store be keyed solely by `Idempotency-Key`?
 
-*Đáp án:* Không trong multi-tenant API; tenant khác có thể cùng key string. Scope theo principal, verified tenant, operation và idempotency key, kèm fingerprint.
+*Answer:* Not in a multi-tenant API; different tenants can use the same key string. Scope by principal, verified tenant, operation, and idempotency key, along with a fingerprint.
 
-**Câu 15.** Khi rotate key A-k1→A-k2, idempotency record cũ có cần xóa không?
+**Question 15.** When rotating `A-k1→A-k2`, should old idempotency records be deleted?
 
-*Đáp án:* Không. Cùng principal/tenant/business intent cần trả về kết quả đã commit dù credential ký thay đổi.
+*Answer:* No. The same principal/tenant/business intent must return the committed outcome even when the signing credential changes.
 
-**Câu 16.** Vì sao RLS không thay thế HMAC và authorization?
+**Question 16.** Why does RLS not replace HMAC and authorization?
 
-*Đáp án:* RLS là hàng rào dữ liệu, không chứng minh credential holder và không quyết định mọi action/resource grants; cấu hình session roles và SQL injection còn có thể làm sai isolation.
+*Answer:* RLS is a data barrier; it does not prove credential possession and does not decide all action/resource grants; misconfigured session roles or SQL injection can also break isolation.
 
-**Câu 17.** Nếu request tenant B có HMAC đúng nhưng order thuộc tenant A, có được xử lý không?
+**Question 17.** If a tenant B request has a valid HMAC but the order belongs to tenant A, should it be processed?
 
-*Đáp án:* Không theo chính sách cô lập. Business phải kiểm resource owner trong nguồn dữ liệu đáng tin trước đọc/ghi/side effect.
+*Answer:* Not under an isolation policy. Business logic must verify resource ownership in a trusted data source before reads, writes, or side effects.
 
-**Câu 18.** Khi shared nonce store unavailable, có nên dùng local map riêng từng pod không?
+**Question 18.** When the shared nonce store is unavailable, should each pod fall back to a local map?
 
-*Đáp án:* Không với hệ thống multi-instance cần chống replay toàn cluster. Phải fail closed hoặc có shared atomic authority tương đương.
+*Answer:* No, not in a multi-instance system requiring cluster-wide anti-replay. It must fail closed or use an equivalent shared atomic authority.
 
-**Câu 19.** Gateway có thể chuyển verified tenant sang backend bằng raw header không?
+**Question 19.** Can the gateway pass the verified tenant to the backend via a raw header?
 
-*Đáp án:* Chỉ khi gateway strip header do caller gửi và kênh nội bộ được xác thực/bảo vệ, backend ngăn bypass và kiểm quyền thêm. Một header tên giống trusted không tự đáng tin.
+*Answer:* Only if the gateway strips caller-sent headers, the internal channel is authenticated/protected, the backend blocks bypasses, and additional authorization checks run. A header named like a trusted header is not inherently trustworthy.
 
-**Câu 20.** Tenant bị rò khóa có cần revoke mọi khách hàng khác không?
+**Question 20.** If one tenant leaks a key, must all other customers be revoked?
 
-*Đáp án:* Không mặc định. Với per-tenant credentials, revoke key bị ảnh hưởng và điều tra blast radius; tenants khác được giữ nguyên nếu không có bằng chứng lộ/cấu hình chung.
+*Answer:* Not by default. With per-tenant credentials, revoke the affected key and investigate blast radius; other tenants remain active unless evidence shows shared exposure/configuration.
 
-**Câu 21.** Vì sao quota theo raw tenant header trước HMAC là rủi ro?
+**Question 21.** Why is rate limiting by raw tenant header before HMAC risky?
 
-*Đáp án:* Caller A có thể gắn tên B để tiêu hao quota B. Trước authentication áp anonymous/IP control; sau authentication dùng verified tenant.
+*Answer:* Caller A can supply B's name to exhaust B's quota. Apply anonymous/IP controls before authentication, and verified tenant quotas after authentication.
 
-**Câu 22.** Authentication đúng có tự đủ quyền xóa credential tenant khác không?
+**Question 22.** Is valid authentication enough to delete another tenant's credential?
 
-*Đáp án:* Không. Admin operations phải có authentication và authorization riêng theo tenant/credential, có approval/audit thích hợp.
+*Answer:* No. Admin operations require dedicated authentication and authorization scoped by tenant/credential, with proper approvals and auditing.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): nền tảng HMAC và shared secret, không tự quy định tenant authorization.
-- [RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): test vectors xác nhận implementation HMAC-SHA256.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): method, header semantics, authentication và authorization.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): header names, pseudo-headers `:authority` và HTTP request mapping.
+- [RFC 2104 — HMAC: Keyed-Hashing for Message Authentication](https://www.rfc-editor.org/rfc/rfc2104): foundation of HMAC and shared secrets; does not define tenant authorization.
+- [RFC 4231 — HMAC-SHA-224/256/384/512 Test Vectors](https://www.rfc-editor.org/rfc/rfc4231): test vectors validating HMAC-SHA256 implementations.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, header semantics, authentication, and authorization.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): header names, `:authority` pseudo-headers, and HTTP request mapping.
 - [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): authority/path/query/percent-encoding.
-- [RFC 4648 — Base16, Base32, Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): Base64URL và canonical encoding.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): chuẩn HTTP signing với covered components, **khác** custom `TENANT-HMAC-V1` trong bài.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny-by-default, authorization ở từng resource/action.
-- [OWASP — API Security Top 10 (Broken Object Level Authorization)](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): rủi ro truy cập resource ID không thuộc tenant.
-- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): giới hạn quyền secret lookup theo workload/tenant.
-- [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html): RLS defense in depth theo verified tenant context.
+- [RFC 4648 — Base16, Base32, Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648): Base64URL and canonical encoding.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): standard HTTP signing with covered components, **distinct from** the custom `TENANT-HMAC-V1` in this lesson.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): least privilege, deny-by-default, authorization per resource/action.
+- [OWASP — API Security Top 10 (Broken Object Level Authorization)](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): risk of accessing resource IDs not belonging to the tenant.
+- [HashiCorp Vault — Policies](https://developer.hashicorp.com/vault/docs/concepts/policies): restricting secret lookups by workload/tenant.
+- [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html): RLS defense in depth using verified tenant context.
 - [PostgreSQL — INSERT / ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): atomic idempotency reservation/unique constraints.
-- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HmacSHA256 trên raw secret bytes.
-- [Oracle Java SE 17 — `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 body hash và so tag raw bytes.
-- [Oracle Java SE 17 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic nonce claim trong demo **một JVM**, không thay distributed store.
-- [Oracle Java SE 17 — `Clock`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): test signed timestamp freshness với đồng hồ UTC cố định.
+- [Oracle Java SE 17 — `javax.crypto.Mac`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Mac.html): HmacSHA256 over raw secret bytes.
+- [Oracle Java SE 17 — `MessageDigest`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/security/MessageDigest.html): SHA-256 body hash and raw-byte tag comparison.
+- [Oracle Java SE 17 — `ConcurrentHashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): atomic nonce claim in a **single-JVM** demo, not a replacement for a distributed store.
+- [Oracle Java SE 17 — `Clock`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/Clock.html): testing signed timestamp freshness against a fixed UTC clock.
 
-**Ghi nhớ:** **Tenant trong authentication không phải một chuỗi header để caller tự chọn quyền.** Hãy ánh xạ key ID đến **credential/principal đáng tin**, ràng buộc requested tenant với **method/authority/path/query/tenant header/body đã ký**, kiểm credential binding hoặc grants theo action và **resource owner**, rồi mới tạo **VerifiedTenantContext** cho backend. Replay namespace theo **stable credential identity**, idempotency scope theo **principal + verified tenant + operation + business key**, không theo raw tenant header hay keyId đơn lẻ. Key rotation/revoke, gateway rewrite, caching và database isolation đều phải bảo toàn trust boundary. **HMAC chứng minh secret possession; tenant binding và authorization quyết định phạm vi được phép** — thiếu lớp nào cũng có thể gây rò dữ liệu xuyên tenant.
+**Key Takeaway:** **A tenant in authentication is not a header string for the caller to pick permissions.** Map the key ID to a **trusted credential/principal**, bind the requested tenant with **signed method/authority/path/query/tenant header/body**, verify credential bindings or grants by action and **resource owner**, and only then construct a **VerifiedTenantContext** for the backend. Scope replay namespaces by **stable credential identity**, and idempotency by **principal + verified tenant + operation + business key**, never by raw tenant headers or standalone keyId. Key rotation/revocation, gateway rewrites, caching, and database isolation must all preserve the trust boundary. **HMAC proves secret possession; tenant binding and authorization determine the permitted scope** — missing any layer can cause cross-tenant data leakage.

@@ -1,20 +1,20 @@
-# WebSocket authorization
+# WebSocket Authorization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **WebSocket authorization** khác gì so với HTTP request thông thường, đặc biệt giữa **xác thực lúc handshake** và **cấp quyền cho từng message, subscription, resource và sự kiện gửi ra**.
-2. Phân biệt **authentication** (socket gắn với actor nào), **authorization** (actor được thực hiện action nào trên đối tượng/tenant nào) và **Origin validation** (giảm rủi ro Cross-Site WebSocket Hijacking).
-3. Thiết kế kiểm soát **subject – action – resource – context**, kết hợp RBAC, ABAC, owner/ACL, field-level và tenant isolation ở server, không tin room/channel ID, user ID hay role client tự khai.
-4. Xử lý **quyền thay đổi khi kết nối còn mở**: hết hạn session, revoke membership/ACL, chuyển tenant, unsubscribe/close, reconnect, worker và nhiều instance fan-out.
-5. Áp dụng PEP/PDP TypeScript, transaction và event delivery an toàn, phân tích BOLA/IDOR, BFLA, CSWSH, data leakage qua broadcast/presence và tạo ma trận kiểm thử.
+1. Explain how **WebSocket authorization** differs from ordinary HTTP requests, especially between **handshake authentication** and **authorizing individual messages, subscriptions, resources, and outbound events**.
+2. Distinguish **authentication** (which actor a socket belongs to), **authorization** (which actions that actor may perform on which objects/tenants), and **Origin validation** (mitigating Cross-Site WebSocket Hijacking).
+3. Design **subject – action – resource – context** controls combining RBAC, ABAC, owner/ACLs, field-level policies, and tenant isolation on the server, never trusting client-supplied room/channel IDs, user IDs, or roles.
+4. Handle **permission changes while connections stay open**: session expiry, membership/ACL revocation, tenant switching, unsubscribe/close, reconnects, workers, and multi-instance fan-out.
+5. Apply TypeScript PEP/PDP, safe transactions and event delivery, analyze BOLA/IDOR, BFLA, CSWSH, and broadcast/presence data leaks, and build test matrices.
 
-## 1. WebSocket authorization là gì?
+## 1. What Is WebSocket Authorization?
 
-WebSocket là một giao thức cho phép client và server trao đổi message **hai chiều** trên kết nối tồn tại lâu, thường bắt đầu bằng **HTTP Upgrade** rồi chuyển sang WebSocket frames. Ứng dụng chat, cộng tác tài liệu, thông báo, bảng điều khiển realtime và presence thường dùng WebSocket.
+WebSocket is a protocol enabling **bidirectional** message exchange over a long-lived connection, typically starting with an **HTTP Upgrade** before switching to WebSocket frames. Chat apps, document collaboration, notifications, real-time dashboards, and presence commonly use WebSockets.
 
-Ví dụ nền tảng cộng tác tài liệu đa tenant:
+Example multi-tenant document collaboration platform:
 
 ```text
 Tenant North:
@@ -24,49 +24,49 @@ Tenant North:
 Tenant South:
   D99: owner=Hòa, viewers=[Hòa], editors=[Hòa]
 
-Socket của Bình (viewer@North) gửi:
+Bình's socket (viewer@North) sends:
   {"type":"document.subscribe","tenantId":"North","documentId":"D42"}
-  -> có thể nhận thay đổi của D42 theo quyền đọc
+  -> may receive D42 updates per read permission
 
-Cùng socket gửi:
+Same socket sends:
   {"type":"document.subscribe","tenantId":"North","documentId":"D43"}
-  -> DENY nếu không có quyền D43
+  -> DENY if lacking D43 permission
 
-Socket gửi:
+Socket sends:
   {"type":"document.comment.create","tenantId":"North",
-   "documentId":"D42","text":"Chỉnh nội dung"}
-  -> DENY nếu Bình chỉ có quyền xem, không có quyền bình luận
+   "documentId":"D42","text":"Edit content"}
+  -> DENY if Bình only has read access, not comment permission
 ```
 
-Đã xác thực socket **không có nghĩa mọi message trên socket được phép**. Một socket có thể được quyền đọc D42 nhưng không đọc D43, được nhận notification nhưng không gửi comment, hoặc chỉ có quyền trong North chứ không phải South.
+An authenticated socket **does not mean every message on that socket is permitted**. One socket might be allowed to read D42 but not D43, receive notifications but not post comments, or operate in North but not South.
 
-**Hai lớp kiểm soát phải có đồng thời:**
+**Two control layers must exist together:**
 
-- **Connection-level:** cho phép thiết lập và duy trì kết nối cho một principal được xác thực, đúng origin/session/audience và còn hiệu lực.
-- **Operation-level:** với **mỗi message**, kiểm action, resource ID, tenant, trạng thái đối tượng, role/ACL hiện hành; với **mỗi outbound event**, bảo vệ danh sách người nhận và fields được phát.
+- **Connection-level:** permits establishing and maintaining a connection for an authenticated principal with valid origin/session/audience and active status.
+- **Operation-level:** on **every message**, verify action, resource ID, tenant, object state, and current roles/ACLs; on **every outbound event**, guard the recipient list and emitted fields.
 
-## 2. WebSocket không tự thừa kế mọi kiểm tra HTTP
+## 2. WebSockets Do Not Automatically Inherit All HTTP Checks
 
-HTTP truyền thống có thể đi qua middleware trên **từng request**. Với WebSocket, middleware HTTP thường chỉ chạy **lúc Upgrade**; các message sau đó được nhận bởi callback như `on("message",...)`.
+Traditional HTTP can run middleware on **every request**. With WebSockets, HTTP middleware normally runs **only at Upgrade**; subsequent messages arrive via callbacks like `on("message", ...)`.
 
-| Bước | HTTP API | WebSocket API |
+| Step | HTTP API | WebSocket API |
 | --- | --- | --- |
-| Kết nối/đăng nhập | Token/cookie theo request | Xác minh khi handshake và đánh giá lại trong vòng đời socket |
-| Chọn operation | HTTP method + route | `type`/event name từ message, phải map thành action do server định nghĩa |
-| Chọn tài nguyên | Path/query/body ID | Message payload, subscription ID, channel/room; đều là selector không đáng tin |
-| Kiểm quyền | Middleware/service PEP mỗi request | **Message-level PEP** và kiểm soát subscribe/publish/delivery |
-| Quyền thay đổi | Request sau có thể lấy permission mới | Socket cũ có thể tiếp tục sống lâu sau revoke nếu không revalidate |
-| Trả dữ liệu | Response của request | **Push** đến nhiều socket, cần authorize **từng recipient** |
-| Lỗi | HTTP 401/403/404 | HTTP lỗi trước upgrade; sau upgrade dùng protocol error/close có kiểm soát |
+| Connect/login | Token/cookie per request | Verified at handshake and re-evaluated across socket lifetime |
+| Action selection | HTTP method + route | Message `type`/event name, must map to server-defined action |
+| Resource selection | Path/query/body IDs | Message payload, subscription ID, channel/room; all untrusted selectors |
+| Permission check | Middleware/service PEP per request | **Message-level PEP** plus subscribe/publish/delivery controls |
+| Permission changes | Next request can fetch fresh permissions | Existing socket can outlive revocation unless revalidated |
+| Returning data | Request response | **Push** to multiple sockets; requires authorizing **each recipient** |
+| Errors | HTTP 401/403/404 | HTTP errors pre-upgrade; post-upgrade uses controlled protocol errors/closes |
 
-**Lỗi thường gặp:** “Gateway đã check JWT lúc mở socket, nên mọi `join-room`, `send-message` và `broadcast` tiếp theo đều an toàn”. Sai: message có thể nhắm vào tài nguyên khác; permission hoặc session có thể bị thu hồi giữa hai sự kiện.
+**Common mistake:** "The gateway checked the JWT when opening the socket, so all subsequent `join-room`, `send-message`, and `broadcast` calls are safe." Wrong: messages can target other resources, and permissions or sessions can be revoked between events.
 
-## 3. Handshake và các ranh giới tin cậy
+## 3. Handshake and Trust Boundaries
 
-Trình duyệt thường tạo kết nối:
+Browsers usually initiate connections via:
 
 ```js
-// Browser WebSocket API: không cung cấp cơ chế đặt mọi custom header.
+// Browser WebSocket API: provides no mechanism to set arbitrary custom headers.
 const socket = new WebSocket("wss://app.example.test/realtime");
 socket.onopen = () => {
   socket.send(JSON.stringify({
@@ -77,143 +77,143 @@ socket.onopen = () => {
 };
 ```
 
-Với WebSocket cổ điển, trình duyệt bắt đầu bằng một HTTP request có các header Upgrade/Connection và **Origin**. Nếu server chấp nhận, kết nối chuyển trạng thái sang WebSocket.
+In classic WebSockets, the browser starts with an HTTP request carrying Upgrade/Connection and **Origin** headers. If the server accepts, the connection switches to WebSocket.
 
 ```text
 Browser
   |
   | HTTPS/WSS TLS + HTTP Upgrade
   | Origin: https://app.example.test
-  | Cookie: <secure-session-cookie nếu browser gửi được>
+  | Cookie: <secure-session-cookie if browser sends it>
   v
 Gateway / WebSocket endpoint
-  | 1. Xác minh TLS, Host/trusted proxy, Origin allowlist
-  | 2. Xác minh session / one-time ticket / token phù hợp
-  | 3. Tạo ConnectionContext server-side
+  | 1. Verify TLS, Host/trusted proxy, Origin allowlist
+  | 2. Verify session / one-time ticket / appropriate token
+  | 3. Create server-side ConnectionContext
   v
 WebSocket message loop
   | 4. Validate schema + size + rate limit
   | 5. Map message.type -> action
   | 6. Load tenant, membership, object facts
-  | 7. PDP và PEP đối với subscribe/publish
+  | 7. PDP and PEP for subscribe/publish
   v
 Authorized data / events
 ```
 
-**Không tin các trường `userId`, `role`, `isAdmin`, `tenantId`, `ownerId` trong message như bằng chứng quyền.** Actor lấy từ session/token đã verify; tenant/document ID là đối tượng client *muốn* sử dụng, phải xác minh scope bằng PIP/DB.
+**Never trust `userId`, `role`, `isAdmin`, `tenantId`, or `ownerId` inside messages as proof of permission.** Actor identity comes from the verified session/token; tenant/document IDs are only what the client *requests* to use and must be scope-verified via PIP/DB.
 
-### WSS là cần thiết nhưng chưa đủ
+### WSS Is Necessary but Insufficient
 
-`wss://` bảo vệ truyền tải bằng TLS, chống nghe lén/chỉnh sửa trên đường truyền. Nó **không** thay xác thực session, kiểm origin, membership hoặc object ACL. Không gửi bearer token trong URL query, vì URL dễ xuất hiện trong server/proxy logs, analytics, crash reports và telemetry.
+`wss://` protects transport via TLS against eavesdropping and tampering. It **does not** replace session authentication, origin checks, memberships, or object ACLs. Never pass bearer tokens in URL query strings, as URLs easily appear in server/proxy logs, analytics, crash reports, and telemetry.
 
 ## 4. Cross-Site WebSocket Hijacking (CSWSH)
 
-**CSWSH** là tình huống một trang khác origin có thể mở WebSocket đến ứng dụng, **browser tự gửi cookie xác thực phù hợp**, còn server không kiểm tra nguồn tạo kết nối. Trang tấn công có thể đọc các push event hoặc gửi message nhân danh người dùng đang đăng nhập.
+**CSWSH** occurs when another origin can open a WebSocket to the application, **the browser automatically attaches matching authentication cookies**, and the server fails to verify the connection's origin. The attacking page can then read pushed events or send messages on the logged-in user's behalf.
 
-Ví dụ:
+Example:
 
 ```text
-1. Lan đã đăng nhập app.example.test (cookie session còn hoạt động).
-2. Lan mở trang malicious.example.
-3. Trang ấy gọi new WebSocket("wss://app.example.test/realtime").
-4. Nếu browser gửi cookie cho endpoint và server không kiểm Origin,
-   socket có thể được xác thực như Lan.
-5. Nếu server còn bỏ quyền ở message/subscription,
-   attacker có thể nhận dữ liệu private hoặc gửi thao tác.
+1. Lan is logged into app.example.test (active session cookie).
+2. Lan visits malicious.example.
+3. That page calls new WebSocket("wss://app.example.test/realtime").
+4. If the browser sends the cookie and the server skips Origin checks,
+   the socket authenticates as Lan.
+5. If the server also omits message/subscription permissions,
+   the attacker can receive private data or trigger actions.
 ```
 
-**Giảm thiểu theo nhiều lớp:**
+**Layered mitigations:**
 
-1. Chỉ chấp nhận **Origin từ allowlist cụ thể** khi browser dùng cookie/session auth; so sánh **scheme, host và port** sau xử lý chuẩn hóa an toàn, không dùng `endsWith("example.com")` hoặc wildcard tùy tiện.
-2. Dùng cookie `Secure`, `HttpOnly`, `SameSite` phù hợp với mô hình same-site/cross-site và chính sách CSRF. **SameSite không thay thế kiểm Origin**; “same-site” khác “same-origin”.
-3. Ràng buộc kết nối với session thật, CSRF/one-time ticket nếu cần, và không tự cho phép chỉ vì có cookie.
-4. **Authorize message và subscription** sau handshake; origin hợp lệ cũng không tự trao quyền tenant/object.
-5. Kiểm soát việc proxy/gateway ghi đè/xóa header không đáng tin, bảo vệ đường kết nối trực tiếp.
+1. Accept only **Origins on an explicit allowlist** when browsers use cookie/session auth; compare **scheme, host, and port** after safe normalization—never use `endsWith("example.com")` or arbitrary wildcards.
+2. Configure `Secure`, `HttpOnly`, and `SameSite` cookies suited to your same-site/cross-site model and CSRF policy. **SameSite does not replace Origin checks**; "same-site" differs from "same-origin."
+3. Bind connections to real sessions, CSRF/one-time tickets if needed, and never auto-allow solely because a cookie exists.
+4. **Authorize messages and subscriptions** post-handshake; a valid origin grants no tenant/object rights.
+5. Control proxy/gateway overriding or stripping of untrusted headers, and protect direct connection endpoints.
 
-**Origin header không phải authentication.** Client không phải trình duyệt có thể gửi Origin giả. Một request Origin hợp lệ từ script/curl không chứng minh caller là Lan. Origin validation nhằm chống trình duyệt bị lạm dụng bằng cookie; identity vẫn đến từ token/session đã xác minh.
+**The `Origin` header is not authentication.** Non-browser clients can forge Origin. A valid Origin from a script/curl does not prove the caller is Lan. Origin validation defends against browser cookie abuse; identity still comes from verified tokens/sessions.
 
-### CORS không phải giải pháp thay thế
+### CORS Is Not a Substitute
 
-WebSocket handshake không sử dụng cơ chế preflight CORS truyền thống của `fetch`/XHR để bảo vệ access theo cùng cách. Cấu hình `Access-Control-Allow-Origin` cho HTTP API **không tự áp quyền** cho WebSocket endpoint. Cần kiểm Origin tại WebSocket handshake và quản lý cookie/CSRF tùy phương án xác thực.
+WebSocket handshakes do not use traditional `fetch`/XHR CORS preflight protections in the same way. Configuring `Access-Control-Allow-Origin` for HTTP APIs **does not automatically secure** WebSocket endpoints. Enforce Origin checks on WebSocket handshakes and manage cookies/CSRF per your authentication scheme.
 
-## 5. Những cách xác thực WebSocket trong browser
+## 5. Approaches to Authenticating WebSockets in Browsers
 
-| Phương án | Cách dùng | Điều cần bảo vệ |
+| Approach | Usage | What to protect |
 | --- | --- | --- |
-| **Secure HttpOnly session cookie** | Browser gửi cookie khi đúng điều kiện | Origin allowlist, SameSite/CSRF, session expiry/revoke, server-side per-message authorization |
-| **Short-lived one-time WebSocket ticket** | Client xin ticket qua HTTPS đã xác thực, sử dụng lúc upgrade | Token single-use, TTL rất ngắn, bind actor/session/audience/origin, không log ticket |
-| **Auth-first message sau upgrade** | Socket ở trạng thái `pending`, client gửi proof ngay | Không gửi data/subscribe trước auth, timeout ngắn, giới hạn kích thước/rate, chống reauth privilege switch |
-| **Bearer token ở header** | Thuận tiện cho non-browser clients | Browser WebSocket API phổ thông không cho tự đặt header Authorization tùy ý; verifier phải đúng profile |
-| **Token ở subprotocol** | Một số hệ thống mã hóa proof qua `Sec-WebSocket-Protocol` | Dễ rò/log/echo và trộn semantics subprotocol; phải thiết kế an toàn nếu chọn, không dùng như mặc định |
-| **Token trong query string** | Dễ triển khai nhưng dễ lộ | Nên **tránh bearer token dài hạn** trong URL; với ticket ngắn hạn cũng phải chống log/replay |
+| **Secure HttpOnly session cookie** | Browser attaches cookie when rules allow | Origin allowlist, SameSite/CSRF, session expiry/revocation, server-side per-message authz |
+| **Short-lived one-time WebSocket ticket** | Client fetches ticket over authenticated HTTPS, uses at upgrade | Single-use token, very short TTL, bound to actor/session/audience/origin, never logged |
+| **Auth-first message post-upgrade** | Socket enters `pending` state, client sends proof immediately | Send no data/subscriptions pre-auth, short timeout, size/rate caps, prevent reauth privilege switching |
+| **Bearer token in header** | Convenient for non-browser clients | Standard browser WebSocket API cannot set arbitrary Authorization headers; verifier must match profile |
+| **Token in subprotocol** | Some systems encode proof in `Sec-WebSocket-Protocol` | Easy to leak/log/echo and conflate subprotocol semantics; design carefully if chosen, not default |
+| **Token in query string** | Easy to implement yet easily exposed | **Avoid long-lived bearer tokens** in URLs; even short-lived tickets need log/replay protection |
 
-**Một phương án mẫu trong bài:** Web app same-origin dùng **Secure HttpOnly session cookie**; server kiểm Origin chính xác, xác minh cookie và gắn actor vào `ConnectionContext` tại handshake. Không cần client gửi `userId` trong message. Nếu kiến trúc cross-origin hoặc cần step-up, có thể thêm short-lived one-time ticket có scope rõ, nhưng **ticket không thay per-message PEP**.
+**Pattern used in this lesson:** a same-origin web app uses **Secure HttpOnly session cookies**; the server verifies Origin exactly, validates the cookie, and binds the actor to `ConnectionContext` at handshake. Clients never need to send `userId` in messages. For cross-origin architectures or step-up needs, add a scoped short-lived one-time ticket—while remembering **tickets do not replace per-message PEPs**.
 
-Nếu ứng dụng dùng `auth-first message`, socket chỉ được phép nhận event `auth` trước khi xác thực; các message khác phải bị từ chối, pending connection có timeout, rate limit và tuyệt đối **không gửi room broadcast** khi chưa thành authenticated.
+If using an `auth-first message`, pending sockets may accept only `auth` events prior to authentication; reject all other messages, enforce pending timeouts and rate limits, and **never send room broadcasts** before authentication succeeds.
 
-## 6. Xác thực lúc mở socket khác trạng thái quyền về sau
+## 6. Authentication at Connect Differs from Later Permission State
 
-Một WebSocket có thể giữ mở nhiều phút hoặc nhiều giờ. Trong thời gian đó:
+A WebSocket can stay open for minutes or hours. Meanwhile:
 
-- Session của Lan hết hạn hoặc Lan đăng xuất.
-- Membership Bình ở North bị gỡ, role bị hạ hoặc ACL D42 bị revoke.
-- Tenant North bị suspended.
-- D42 chuyển owner, thay classification hoặc bị archived.
-- Ticket hỗ trợ hết hạn; service/workload identity bị vô hiệu.
-- Session security epoch thay đổi do khóa account hoặc incident.
+- Lan's session expires or Lan logs out.
+- Bình's membership in North is removed, role downgraded, or D42 ACL revoked.
+- Tenant North is suspended.
+- D42 changes owner, classification, or becomes archived.
+- A support ticket expires; a service/workload identity is disabled.
+- The session security epoch increments due to account lock or incident.
 
-**Không giữ một cờ `isAuthorized=true` bất biến sau handshake.** Khi message đến, phải revalidate theo hợp đồng độ mới; khi dữ liệu được push đến socket, phải có kiểm tra authorization phía người nhận hoặc cơ chế **subscription invalidation có bảo đảm rõ ràng**. Nếu chính sách cần revoke tức thời, token TTL hoặc cache 10 phút không đủ.
+**Never maintain an immutable `isAuthorized=true` flag after handshake.** When messages arrive, revalidate per freshness contract; when pushing data to sockets, check recipient authorization or enforce **subscription invalidation with clear guarantees**. If policy requires immediate revocation, long token TTLs or 10-minute caches are insufficient.
 
-### Token/session renewal trong khi socket đang mở
+### Token/Session Renewal While a Socket Is Open
 
-Với **cookie-based session**, một request HTTP làm mới cookie **không tự cập nhật** `ConnectionContext` của WebSocket đã mở. Nếu session bị đổi actor, epoch hoặc tenant, không được âm thầm gắn identity mới vào socket cũ. Cách đơn giản là **đóng và kết nối lại**, rồi xác thực từ đầu và subscribe lại những tài nguyên còn được phép.
+With **cookie-based sessions**, an HTTP request refreshing the cookie **does not automatically update** an already-open WebSocket's `ConnectionContext`. If the session changes actor, epoch, or tenant, never silently bind the new identity to the old socket. A simpler pattern is **closing and reconnecting**, authenticating fresh and re-subscribing to still-permitted resources.
 
-Nếu sản phẩm chọn **reauthentication trên socket** bằng một message đặc biệt, cần state machine riêng: xác minh proof mới từ IdP/AS, audience và anti-replay; chặn mọi subscription/push khi đang reauth; không cho một user thay `actorId`/`tenantId`/`sessionId` tùy ý; reset hoặc reauthorize toàn bộ subscription trước khi hoạt động tiếp. Token refresh **không kéo dài quyền** vượt thời hạn session/grant gốc. Đối với dữ liệu nhạy cảm, reconnect với handshaking mới thường dễ kiểm chứng hơn việc đổi identity ngay trên cùng kết nối.
+If a product implements **in-socket reauthentication** via a special message, build a dedicated state machine: verify fresh proof from IdP/AS, audience, and anti-replay; pause all subscriptions/pushes during reauth; forbid arbitrary `actorId`/`tenantId`/`sessionId` swaps; reset or reauthorize every subscription before resuming. Token refresh **never extends permissions** past the original session/grant limits. For sensitive data, reconnecting with a fresh handshake is easier to verify than swapping identities mid-connection.
 
-### Định nghĩa ba phạm vi thời gian
+### Defining Three Time Scopes
 
 ```text
 connectionLifetime
-  = <= hạn session xác thực / credential / policy
+  = <= auth session / credential / policy lifetime
 
 subscriptionLifetime
   = <= connectionLifetime
-    AND membership/object/ACL còn hợp lệ
+    AND membership/object/ACL remain valid
 
 messagePermission
-  = PERMIT tại điểm xử lý action với facts còn hiệu lực
+  = PERMIT at action processing time with valid facts
 ```
 
-Đây là mô hình tư duy, không thay thế các điều kiện boolean, expiry, security epoch và revalidation. Một socket còn mở về mặt TCP/WebSocket **không có nghĩa có quyền tiếp tục nhận sự kiện**.
+This is a mental model, not a substitute for boolean checks, expiry, security epochs, and revalidation. An open TCP/WebSocket connection **does not mean continued permission to receive events**.
 
-## 7. Action phải được định nghĩa theo nghiệp vụ WebSocket
+## 7. Actions Must Be Defined by WebSocket Business Semantics
 
-Một số action minh họa:
+Illustrative actions:
 
-| Message/event | Server action | Điều kiện cần |
+| Message/event | Server action | Required conditions |
 | --- | --- | --- |
-| `document.subscribe` | `document:subscribe` | Scope tenant và quyền **đọc** đúng document |
-| `document.unsubscribe` | `document:unsubscribe` | Chỉ bỏ subscription thuộc socket hiện tại |
-| `document.comment.create` | `document:comment:create` | Scope tenant, role editor, owner/editor ACL và status |
-| `document.presence.subscribe` | `document:presence:read` | Quyền xem presence, có thể hẹp hơn đọc tài liệu |
-| `document.typing` | `document:typing:send` | Quyền tương tác/presence theo policy, rate limit |
-| `admin.broadcast` | `tenant:announcement:send` | Permission admin riêng, không suy từ `document:subscribe` |
-| `document.owner.transfer` | `document:owner:transfer` | Workflow đặc biệt; không qua comment/update |
+| `document.subscribe` | `document:subscribe` | Tenant scope and **read** permission on exact document |
+| `document.unsubscribe` | `document:unsubscribe` | Remove only subscriptions owned by current socket |
+| `document.comment.create` | `document:comment:create` | Tenant scope, editor role, owner/editor ACL, and status |
+| `document.presence.subscribe` | `document:presence:read` | Presence-viewing right, possibly narrower than reading document |
+| `document.typing` | `document:typing:send` | Interaction/presence permission per policy, rate limit |
+| `admin.broadcast` | `tenant:announcement:send` | Dedicated admin permission, never inferred from `document:subscribe` |
+| `document.owner.transfer` | `document:owner:transfer` | Special workflow; never via comment/update |
 
-**Subscription không đồng nghĩa quyền ghi.** Bình có thể đọc D42 qua ACL, nhưng vẫn không được gửi comment hoặc sửa nội dung nếu chỉ là viewer. Ngược lại, một service có quyền phát message kỹ thuật lên bus không được quyết định thay cho actor bằng cách bỏ PEP.
+**Subscription does not imply write permission.** Bình can read D42 via ACL yet still cannot post comments or edit content as a mere viewer. Conversely, a service permitted to publish technical messages onto a bus must not decide on the actor's behalf by skipping the PEP.
 
-**Không để client tạo tên action tùy ý** (ví dụ `{"action":"document:read"}`) rồi ánh xạ vào hàm quản trị mạnh. Server parse `type` từ **enum có allowlist**, gán duy nhất action tương ứng và từ chối loại chưa biết.
+**Never let clients supply arbitrary action names** (like `{"action":"document:read"}`) mapped straight into privileged handlers. The server parses `type` from an **allowlisted enum**, assigns the sole corresponding action, and rejects unknown types.
 
-## 8. Tenant, document và room/channel ID là selector, không phải quyền
+## 8. Tenant, Document, and Room/Channel IDs Are Selectors, Not Permissions
 
-Thư viện Socket.IO thường có khái niệm **room**; WebSocket thuần không chuẩn hóa room, nhưng ứng dụng thường duy trì một map kết nối ↔ subscription hoặc channel trong Redis/pubsub.
+Libraries like Socket.IO offer **rooms**; raw WebSockets do not standardize rooms, though apps commonly map connections ↔ subscriptions or Redis/pubsub channels.
 
 ```text
-Không an toàn:
+Unsafe:
   client.joinRoom("tenant:South:document:D99")
   server.rooms.join(clientProvidedRoom)
 
-An toàn hơn:
+Safer:
   actor = identityFromVerifiedSession(socket)
   document = loadDocument(id="D42", tenant="North")
   authorize(actor, "document:subscribe", document, context)
@@ -221,22 +221,22 @@ An toàn hơn:
       server joins an internally constructed channel for D42@North
 ```
 
-Nếu hệ thống có các document ID trùng nhau giữa tenant, key room chỉ chứa `documentId` có thể trộn dữ liệu. Nên sử dụng namespace nội bộ không mơ hồ gồm **tenant + resource type + resource ID**, không nhận tên room từ client như một quyền đã được chấp thuận.
+If document IDs can collide across tenants, a room key using only `documentId` can mix data. Use unambiguous internal namespaces combining **tenant + resource type + resource ID**, never accepting client-supplied room names as approved permissions.
 
-**Quan trọng:** Server tạo room key sau `PERMIT` mới giải quyết **việc gia nhập**; nếu quyền bị thu hồi, socket có thể còn ở room và nhận fan-out. Phải có chính sách invalidate/kiểm quyền khi phát event.
+**Important:** Constructing room keys after `PERMIT` only secures **joining**; if permissions are revoked later, the socket may still sit in the room and receive fan-out. Enforce invalidation or per-event permission checks at delivery.
 
-### Kiểm soát cross-tenant và quyền đối tượng
+### Cross-Tenant and Object Access Controls
 
-| Cố gắng | Kết quả theo policy ví dụ |
+| Attempt | Outcome per example policy |
 | --- | --- |
-| Bình viewer North subscribe D42 được share | Có thể `PERMIT` |
-| Bình viewer North subscribe D43 private | `DENY`, dù cùng tenant |
-| Bình subscribe D99 tại South | `DENY` nếu không có membership/quyền South |
-| Bình biết tên room từ message của Lan | Không tự vào được room |
-| Client đổi `tenantId` từ North sang South trong payload | Không mượn role/ACL North |
-| Socket thuộc một tenant nhưng gắn room không có scope | Thiết kế sai, có nguy cơ cross-tenant leakage |
+| Bình viewer North subscribes to shared D42 | May `PERMIT` |
+| Bình viewer North subscribes to private D43 | `DENY`, even in same tenant |
+| Bình subscribes to D99 in South | `DENY` lacking South membership/permission |
+| Bình learns room name from Lan's message | Cannot join room independently |
+| Client changes `tenantId` from North to South in payload | Cannot borrow North role/ACL |
+| Socket belongs to one tenant yet joins unscoped room | Broken design, cross-tenant leak risk |
 
-## 9. Luồng an toàn: handshake, subscribe, publish và delivery
+## 9. Secure Flow: Handshake, Subscribe, Publish, and Delivery
 
 ```mermaid
 sequenceDiagram
@@ -253,43 +253,43 @@ sequenceDiagram
     B->>WS: subscribe North/D42
     WS->>DB: Load D42@North + Bình membership
     WS->>PDP: document:subscribe(Bình,D42,North)
-    PDP-->>WS: PERMIT nếu reader/owner/editor
-    WS->>WS: Lưu subscription server-side
+    PDP-->>WS: PERMIT if reader/owner/editor
+    WS->>WS: Store subscription server-side
     B->>WS: comment.create North/D42
     WS->>PDP: document:comment:create(Bình,D42)
-    PDP-->>WS: DENY nếu viewer
-    WS-->>B: error: forbidden; không ghi DB
-    BUS->>WS: D42 changed (event từ backend)
+    PDP-->>WS: DENY if viewer
+    WS-->>B: error: forbidden; DB untouched
+    BUS->>WS: D42 changed (backend event)
     WS->>PDP: Revalidate recipient Bình + subscription
     PDP-->>WS: PERMIT/DENY
-    WS-->>B: Chỉ push projection được phép nếu PERMIT
+    WS-->>B: Push only permitted projection if PERMIT
 ```
 
-**Không chỉ kiểm lúc subscribe:** Quyền có thể mất giữa subscribe và bus delivery; một mô hình push an toàn cần **đánh giá recipient tại lúc phát** hoặc có cơ chế invalidation mạnh với contract độ mới được kiểm thử.
+**Do not check only at subscribe:** permissions can disappear between subscribing and bus delivery; a safe push model either **re-evaluates recipients at send time** or enforces strong invalidation with a tested freshness contract.
 
-## 10. PEP/PDP/PIP/PAP trong WebSocket
+## 10. PEP/PDP/PIP/PAP in WebSockets
 
-| Vai trò | Ví dụ trong hệ thống realtime |
+| Role | Example in realtime systems |
 | --- | --- |
-| **PEP handshake** | Chặn Upgrade nếu session/cookie/token hoặc Origin không hợp lệ |
-| **PEP message** | Chặn `subscribe`, `comment`, `admin.broadcast` trước tác vụ |
-| **PEP outbound** | Chỉ phát event tới socket có quyền còn hiệu lực |
-| **PDP** | Quyết định theo actor/action/document/tenant/context, deny by default |
+| **Handshake PEP** | Blocks Upgrade if session/cookie/token or Origin is invalid |
+| **Message PEP** | Blocks `subscribe`, `comment`, `admin.broadcast` prior to execution |
+| **Outbound PEP** | Pushes events only to sockets with currently valid permissions |
+| **PDP** | Decides by actor/action/document/tenant/context, deny by default |
 | **PIP** | Membership, role, ACL, owner, session epoch, tenant status, resource state |
-| **PAP** | Định nghĩa policy version, role→permission, allowlist action, revoke/consistency policy |
+| **PAP** | Defines policy versions, role→permission, action allowlists, revocation/consistency policy |
 
-**Tách authentication với quyết định quyền:** `authenticatedSocket.actorId` là dữ kiện nhận dạng, còn `PDP(tenant, action, document)` mới có thể `PERMIT`. PEP phải cưỡng chế kết quả, không chỉ log quyết định rồi cho xử lý.
+**Separate authentication from permission decisions:** `authenticatedSocket.actorId` identifies the caller, whereas only `PDP(tenant, action, document)` can issue `PERMIT`. The PEP must enforce the result, never merely log and proceed.
 
-## 11. Mô hình dữ kiện TypeScript cho realtime
+## 11. TypeScript Fact Model for Realtime
 
-Ví dụ tiếp theo tập trung vào hai hành động:
+The next example focuses on two actions:
 
-- `document:subscribe`: đọc các sự kiện realtime của một document khi actor có owner/reader/editor ACL.
-- `document:comment:create`: tạo comment khi actor có role `editor` ở tenant và đồng thời là owner hoặc nằm trong editor ACL.
+- `document:subscribe`: read realtime events for a document when the actor has owner/reader/editor ACL.
+- `document:comment:create`: create a comment when the actor holds the `editor` role in the tenant and is owner or in the editor ACL.
 
-Đây là **policy minh họa**; một sản phẩm khác có thể cho viewer bình luận hoặc có workflow riêng cho restricted document. Điều bắt buộc là policy **tường minh và kiểm thử được**.
+This is an **illustrative policy**; another product might let viewers comment or enforce distinct workflows for restricted documents. What is mandatory is an **explicit, testable policy**.
 
-### 11.1. Types và facts đã xác minh
+### 11.1. Types and Verified Facts
 
 ```ts
 type Effect = "PERMIT" | "DENY";
@@ -308,13 +308,13 @@ type AuthSession = {
   securityEpoch: number;
 };
 type ConnectionContext = {
-  connectionId: string;      // Sinh tại server, không từ client.
-  verifiedActorId: string;   // Từ session verifier lúc handshake.
+  connectionId: string;      // Server-generated, never from client.
+  verifiedActorId: string;   // From session verifier at handshake.
   sessionId: string;
   sessionEpoch: number;
-  tenantId: string;          // Route chọn, đã kiểm membership lúc bắt đầu.
+  tenantId: string;          // Route-selected, membership checked at start.
   audience: "document-realtime";
-  origin: string;            // Đã kiểm với allowlist lúc Upgrade.
+  origin: string;            // Checked against allowlist at Upgrade.
   startedAtMs: number;
 };
 type Membership = {
@@ -340,10 +340,10 @@ type DocumentResource = {
   version: number;
 };
 type TrustedOperation = {
-  action: Action;            // Server gán từ type đã parse.
-  tenantId: string;          // Đã parse; check với conn.tenantId.
+  action: Action;            // Server-assigned from parsed type.
+  tenantId: string;          // Parsed; checked against conn.tenantId.
   documentId: string;
-  nowMs: number;             // Clock server tin cậy.
+  nowMs: number;             // Trusted server clock.
 };
 type AuthorizationFacts = {
   connection: ConnectionContext | null;
@@ -377,15 +377,15 @@ function validActorList(ids: unknown): ids is readonly string[] {
 }
 ```
 
-**Các type không tự xác minh runtime data.** `AuthSession` và actor phải đến từ identity/session store có thẩm quyền; `Membership` từ PIP; `DocumentResource` từ DB; `ConnectionContext` do server tạo. Trên đường Internet không cho client tự gửi một object giống các type này.
+**Types do not validate runtime data by themselves.** `AuthSession` and actors must come from authoritative identity/session stores; `Membership` from PIP; `DocumentResource` from DB; `ConnectionContext` created by the server. Never accept client-submitted objects resembling these types over the Internet.
 
-### 11.2. Không gán quyền global cho một connection
+### 11.2. Never Grant Global Permissions to a Connection
 
-Connection bind **một tenant** để thu hẹp trách nhiệm. Muốn chuyển tenant, client có thể phải mở kết nối mới qua route cho tenant mới, rồi được kiểm membership theo tenant ấy. Nếu sản phẩm cho một socket dùng nhiều tenant, mọi subscription/message vẫn cần đánh giá **scope từng tenant**, không dựa vào một role global `isAdmin`.
+Binding a connection to **one tenant** narrows blast radius. To switch tenants, clients may need to open a new connection via the new tenant's route and pass membership checks for that tenant. If a product allows multi-tenant sockets, every subscription/message must still evaluate **per-tenant scope**, never relying on a global `isAdmin` role.
 
-Trong code dưới đây, chỉ những event thuộc đúng `connection.tenantId` được xét. `origin` đã kiểm lúc handshake là **defense in depth** cho cookie-based browser access, không phải token danh tính.
+In the code below, only events belonging to `connection.tenantId` are evaluated. Handshake-verified `origin` provides **defense in depth** for cookie-based browser access, not an identity token.
 
-## 12. PDP TypeScript: mỗi operation phải được phân quyền
+## 12. TypeScript PDP: Every Operation Must Be Authorized
 
 ```ts
 function authorizeDocumentRealtime(f: AuthorizationFacts): Decision {
@@ -464,28 +464,28 @@ function authorizeDocumentRealtime(f: AuthorizationFacts): Decision {
 }
 ```
 
-### Đọc kết quả PDP cho đúng
+### Interpreting PDP Outcomes Correctly
 
-| Trường hợp | Kết quả |
+| Scenario | Outcome |
 | --- | --- |
-| Bình có reader ACL D42, viewer@North, session active | `document:subscribe` có thể `PERMIT` |
-| Bình chỉ viewer@North và reader D42, gửi comment | `DENY` |
-| Lan editor@North, owner D42, gửi comment | Có thể `PERMIT` |
-| Bình biết D43 nhưng không có ACL | `DENY` dù cùng tenant |
-| Hòa editor@South, nhắm D42@North | `DENY` |
-| Session bị revoke dù ACL D42 vẫn đúng | `DENY` |
-| D42 bị archived/restricted | `DENY` theo policy demo |
-| PIP/DB trả null hoặc lỗi | Không tạo `PERMIT` |
+| Bình has D42 reader ACL, viewer@North, active session | `document:subscribe` may `PERMIT` |
+| Bình is only viewer@North with D42 reader ACL, sends comment | `DENY` |
+| Lan editor@North, owner D42, sends comment | May `PERMIT` |
+| Bình knows D43 but lacks ACL | `DENY` despite same tenant |
+| Hòa editor@South, targets D42@North | `DENY` |
+| Session revoked even while D42 ACL remains | `DENY` |
+| D42 archived/restricted | `DENY` per demo policy |
+| PIP/DB returns null or errors | Never produces `PERMIT` |
 
-**Giới hạn của ví dụ:** PDP không làm network I/O, không quản lý socket, không tự ghi DB và không tự verify session cookie. Nó chỉ ra quyết định từ **facts đáng tin**. Một response `PERMIT` không đủ để đảm bảo quyền không bị thay đổi sau thời điểm kiểm tra; PEP cần consistency/revalidation tại lúc subscription, commit và send.
+**Example limitation:** the PDP performs no network I/O, does not manage sockets, writes nothing to DB, and does not verify session cookies itself. It only decides from **trusted facts**. A `PERMIT` response does not guarantee permissions won't change after check time; the PEP needs consistency/revalidation at subscription, commit, and send time.
 
-## 13. Handshake PEP: kiểm Origin, xác thực actor và giới hạn kết nối
+## 13. Handshake PEP: Checking Origin, Authenticating Actor, and Limiting Connections
 
-Một endpoint `wss://app.example.test/tenants/North/realtime` sử dụng session cookie như phương án minh họa. Browser API tự gửi cookie khi chính sách cookie cho phép. Origin phải trùng origin được cấu hình, không nhận wildcard.
+An endpoint `wss://app.example.test/tenants/North/realtime` uses session cookies as the illustrative mechanism. The browser API attaches cookies when cookie policy permits. Origin must match the configured origin, rejecting wildcards.
 
 ```ts
-// PSEUDOCODE kiểu Node HTTP Upgrade + ws.
-// Không phải chương trình chạy độc lập: helper và socket server chưa khai báo.
+// PSEUDOCODE styled like Node HTTP Upgrade + ws.
+// Not a standalone program: helpers and socket server undeclared.
 const ALLOWED_BROWSER_ORIGINS = new Set([
   "https://app.example.test",
 ]);
@@ -499,7 +499,7 @@ function isAllowedBrowserOrigin(originHeader: unknown): boolean {
         parsed.pathname !== "/" || parsed.search || parsed.hash) {
       return false;
     }
-    // So sánh origin chuẩn hóa gồm scheme/host/port, không suffix match.
+    // Compare normalized origin (scheme/host/port), not suffix match.
     return ALLOWED_BROWSER_ORIGINS.has(parsed.origin);
   } catch {
     return false;
@@ -507,7 +507,7 @@ function isAllowedBrowserOrigin(originHeader: unknown): boolean {
 }
 
 async function onHttpUpgrade(req, networkSocket, head) {
-  // Helper bao gồm TLS/trusted-proxy/Host policy và rate limits.
+  // Helpers cover TLS/trusted-proxy/Host policies and rate limits.
   const path = parseRealtimeUpgradeRouteStrict(req.url);
   const originHeader = req.headers.origin;
   if (!path.ok ||
@@ -521,8 +521,8 @@ async function onHttpUpgrade(req, networkSocket, head) {
 
   let verified;
   try {
-    // Bắt buộc kiểm session cookie: signature/session store/expiry.
-    // Cookie không phải permission trên tài liệu cụ thể.
+    // Mandatory session cookie check: signature/session store/expiry.
+    // Cookie is not permission on any specific document.
     verified = await verifySecureSessionCookie(req.headers.cookie);
   } catch {
     rejectUpgradeSafely(networkSocket, 503);
@@ -549,8 +549,8 @@ async function onHttpUpgrade(req, networkSocket, head) {
     return;
   }
 
-  // Bắt buộc chặn handshake chưa xác minh; không join room tự động.
-  // Helper phải limit max sockets / principal, idle/ping, message size.
+  // Must block unverified handshakes; never auto-join rooms.
+  // Helpers must cap max sockets / principal, idle/ping, message size.
   const conn: ConnectionContext = {
     connectionId: newServerConnectionId(),
     verifiedActorId: verified.subjectId,
@@ -565,15 +565,15 @@ async function onHttpUpgrade(req, networkSocket, head) {
 }
 ```
 
-**Lưu ý thực thi:** `URL` trong mã là một API chuẩn của runtime Node/browser, nhưng `parseRealtimeUpgradeRouteStrict` phải kiểm đúng path được hỗ trợ, không nhận arbitrary URL/query. Một proxy cần xác thực nguồn `X-Forwarded-*`; không tin header forwarded từ Internet để suy scheme/host. Với TLS termination ở gateway, backend phải biết **kênh proxy tin cậy** chứ không chỉ nhìn `req.socket.encrypted`.
+**Implementation note:** `URL` is a standard Node/browser runtime API, yet `parseRealtimeUpgradeRouteStrict` must check supported paths strictly and reject arbitrary URLs/queries. Proxies must authenticate `X-Forwarded-*` sources; never trust Internet-supplied forwarded headers for scheme/host. With TLS termination at a gateway, the backend must verify the **trusted proxy channel** rather than relying solely on `req.socket.encrypted`.
 
-**An toàn khi có độ trễ:** Bước verify session và membership có thể mất thời gian. Cần giới hạn **số pending upgrade, timeout, payload/header size**, ngắt socket khi client disconnect hoặc verification lỗi. Nếu quyền bị thu hồi ngay lúc Upgrade, contract phải xác định epoch/revalidation trước khi accept hoặc message đầu tiên; một snapshot cũ không tự bảo đảm revoke tức thời.
+**Safety under latency:** verifying sessions and memberships takes time. Cap **pending upgrades, timeouts, and payload/header sizes**, tearing down sockets on client disconnect or verification error. If permissions are revoked mid-Upgrade, contracts must define epoch/revalidation before accepting or handling the first message; stale snapshots do not guarantee instant revocation.
 
-**Không tự động join “tenant room”** cho toàn bộ sự kiện nhạy cảm chỉ vì actor là member. Việc join từng resource/subscription còn cần object-level PDP.
+**Never auto-join a "tenant room"** broadcasting all sensitive events merely because the actor is a member. Joining each resource/subscription still requires an object-level PDP.
 
-## 14. Message parser: không để người dùng tự quyết định action
+## 14. Message Parser: Never Let Users Choose Actions
 
-Thiết kế một protocol nhỏ, rõ ràng:
+Design a small, explicit protocol:
 
 ```ts
 type ClientRealtimeMessage =
@@ -598,31 +598,31 @@ type ClientRealtimeMessage =
       clientMessageId: string;
     };
 
-// PSEUDOCODE: strict parser kiểm decoded UTF-8/JSON và từng field.
+// PSEUDOCODE: strict parser validates decoded UTF-8/JSON and every field.
 function parseRealtimeMessageStrict(
   raw: unknown
 ): { ok: true; value: ClientRealtimeMessage } |
    { ok: false; reason: string } {
-  // 1. Chỉ chấp nhận text WebSocket frame kích thước <= 16 KiB.
-  // 2. JSON object, không null/array, không duplicate keys.
-  // 3. type phải là một trong 3 literal types đã định nghĩa.
-  // 4. requestId/tenantId/documentId có format + length rõ ràng.
-  // 5. Với comment: text <= 2000 ký tự, clientMessageId hợp lệ.
-  // 6. Reject unknown fields như actorId, role, ownerId, isAdmin,
+  // 1. Accept only text WebSocket frames <= 16 KiB.
+  // 2. JSON object, not null/array, no duplicate keys.
+  // 3. type must be one of the 3 defined literal types.
+  // 4. requestId/tenantId/documentId have explicit format + length bounds.
+  // 5. For comment: text <= 2000 chars, valid clientMessageId.
+  // 6. Reject unknown fields like actorId, role, ownerId, isAdmin,
   //    channelName, recipients, action, eventType, tenantOverride.
-  // 7. Nếu parser/decoder lỗi: trả {ok:false}, không side effect.
+  // 7. On parser/decoder error: return {ok:false}, zero side effects.
   return trustedRealtimeSchemaParser.parse(raw);
 }
 ```
 
-**Parser kiểu TypeScript không phải validator runtime.** Cần schema validation thực sự (và giới hạn message size ngay ở WebSocket library/proxy) để chống memory/CPU abuse trước khi parse JSON. Nếu JSON parser framework xử lý duplicate keys theo last-wins, cần quyết định rõ reject tại parsing layer hoặc đảm bảo canonical contract, tránh field confusion.
+**TypeScript types are not runtime validators.** Enforce real schema validation (and frame-size caps right at the WebSocket library/proxy) to prevent memory/CPU abuse before JSON parsing. If a JSON parser resolves duplicate keys via last-wins, reject duplicates at the parsing layer or enforce a canonical contract to avoid field confusion.
 
-Với `type="document.comment.create"`, server tự chọn `action="document:comment:create"`. Nếu client gửi `{"type":"document.subscribe","action":"document:owner:transfer"}` phải reject field trái phép, không tự ưu tiên hành động trong body.
+For `type="document.comment.create"`, the server assigns `action="document:comment:create"`. If a client sends `{"type":"document.subscribe","action":"document:owner:transfer"}`, reject the forbidden field rather than honoring body-supplied actions.
 
-## 15. Message PEP: lấy facts theo đúng socket, tenant và document
+## 15. Message PEP: Fetching Facts for the Exact Socket, Tenant, and Document
 
 ```ts
-// PSEUDOCODE: tên helper là hợp đồng cần implement.
+// PSEUDOCODE: helper names represent contracts to implement.
 async function authorizeRealtimeOperation(
   conn: ConnectionContext,
   action: Action,
@@ -635,7 +635,7 @@ async function authorizeRealtimeOperation(
   if (tenantId !== conn.tenantId) {
     throw new AuthorizationDenied("TENANT_SWITCH_ON_SOCKET_DENIED");
   }
-  // Dùng nguồn tin cậy, không nạp session/membership từ message body.
+  // Use trusted sources; never load session/membership from message body.
   const [session, actor, membership, tenant, document] =
     await Promise.all([
       sessionStore.getById(conn.sessionId),
@@ -660,19 +660,19 @@ async function authorizeRealtimeOperation(
 }
 ```
 
-**Promise.all không làm các nguồn dữ kiện nhất quán nguyên tử.** Nếu membership hoặc ACL được thu hồi trong lúc đọc song song, kết quả là snapshot ở những thời điểm khác nhau. Với action nhạy cảm hoặc yêu cầu revoke tức thời, cần **kiểm tra lại/epoch/CAS tại điểm ghi hoặc trước khi gửi dữ liệu**.
+**`Promise.all` does not make separate fact stores atomically consistent.** If a membership or ACL is revoked during parallel reads, snapshots can come from slightly different times. For sensitive actions or strict revocation requirements, perform **rechecks/epoch/CAS at write time or prior to sending data**.
 
-### Phân biệt lỗi
+### Distinguishing Errors
 
-- **PDP `DENY`:** không tạo subscription/comment; có thể trả event lỗi chung `FORBIDDEN` và audit lý do bên trong.
-- **PIP/DB timeout:** không `PERMIT`, trả lỗi dịch vụ an toàn hoặc đóng socket tùy policy.
-- **Message sai schema:** không gọi PIP/PDP cho một action do client tùy ý dựng; trả `INVALID_MESSAGE` hoặc đóng kết nối nếu lạm dụng.
-- **Session expired/revoked:** từ chối và nên chủ động đóng socket sau cleanup; một TCP connection tồn tại không cấp quyền.
+- **PDP `DENY`:** create no subscription/comment; return a generic `FORBIDDEN` error event and audit the internal reason.
+- **PIP/DB timeout:** never `PERMIT`; return a safe service error or close the socket per policy.
+- **Malformed message schema:** never call PIP/PDP on a client-fabricated action; return `INVALID_MESSAGE` or close the connection on abuse.
+- **Session expired/revoked:** reject and proactively close the socket after cleanup; an existing TCP connection grants zero rights.
 
-## 16. Subscribe và unsubscribe: quản lý danh sách người nhận phía server
+## 16. Subscribe and Unsubscribe: Server-Side Recipient Management
 
 ```ts
-// Các API socket/subscriptionStore là pseudocode.
+// Socket/subscriptionStore APIs are pseudocode.
 async function subscribeDocument(socket, conn, message) {
   let authz;
   try {
@@ -696,9 +696,9 @@ async function subscribeDocument(socket, conn, message) {
     return sendErrorSafely(socket, message.requestId, "FORBIDDEN");
   }
 
-  // Chỉ tạo subscription nội bộ sau PERMIT.
-  // Ràng buộc connectionId, tenantId, documentId, actorId và version.
-  // Helper kiểm tra lại quyền/epoch tại điểm tạo nếu policy yêu cầu.
+  // Create internal subscription only after PERMIT.
+  // Bind connectionId, tenantId, documentId, actorId, and versions.
+  // Helper rechecks permission/epoch at creation if policy requires.
   let subscribed = false;
   try {
     subscribed = await subscriptionStore.addAuthorized({
@@ -711,8 +711,8 @@ async function subscribeDocument(socket, conn, message) {
       requestId: message.requestId,
     });
   } catch (error) {
-    // Không tạo ACK giả; backend cần transaction/rollback phù hợp
-    // để lỗi storage không để lại subscription chưa authorize.
+    // Never emit fake ACK; backend needs transaction/rollback so
+    // storage errors never leave an unauthorized subscription behind.
     auditSubscriptionFailureSafely({ actorId: conn.verifiedActorId,
       tenantId: conn.tenantId, documentId: message.documentId, error });
     return sendErrorSafely(socket, message.requestId, "UNAVAILABLE");
@@ -727,7 +727,7 @@ async function unsubscribeDocument(socket, conn, message) {
   if (message.tenantId !== conn.tenantId) {
     return sendErrorSafely(socket, message.requestId, "FORBIDDEN");
   }
-  // Không được xóa subscription của socket/người dùng khác.
+  // Must never delete another socket's/user's subscription.
   try {
     await subscriptionStore.removeOwned({
       connectionId: conn.connectionId,
@@ -741,13 +741,13 @@ async function unsubscribeDocument(socket, conn, message) {
 }
 ```
 
-**Phân biệt unsubscribe và rút quyền:** Một actor có thể tự unsubscribe khỏi subscription của **chính socket** mà không cần quyền đọc object hiện còn; điều này giúp cleanup ngay cả khi quyền đã mất. Nhưng không được dùng `unsubscribe` để xóa room/subscription của người khác, của tenant khác hoặc thay ACL trong DB.
+**Distinguishing unsubscribe from revocation:** an actor may unsubscribe from their **own socket's** subscription without still holding read permission on the object; this aids cleanup even after losing access. Never allow `unsubscribe` to remove another user's room/subscription, cross tenants, or alter DB ACLs.
 
-**Không gửi history/snapshot trong ACK subscribe** nếu chưa áp object/field policy; ACK nên chỉ xác nhận kết quả. Nếu vừa join room vừa gửi snapshot, phải bảo đảm **snapshot và các event tiếp theo** đều được kiểm tra quyền và sắp thứ tự phù hợp.
+**Never embed history/snapshots inside subscribe ACKs** without enforcing object/field policies; ACKs should simply confirm status. If joining a room also sends a snapshot, ensure **both the snapshot and subsequent events** are authorized and properly ordered.
 
-## 17. Publish/comment: kiểm tra quyền trước ghi và tại lúc commit
+## 17. Publish/Comment: Authorizing Before Write and at Commit Time
 
-Một request comment:
+A comment request:
 
 ```json
 {
@@ -756,17 +756,17 @@ Một request comment:
   "clientMessageId": "cm-017",
   "tenantId": "North",
   "documentId": "D42",
-  "text": "Đã xem xét phần mô tả"
+  "text": "Reviewed the description section"
 }
 ```
 
-**Bình không được gửi comment** chỉ vì đã subscribe D42. Role viewer với reader ACL chỉ đáp ứng `document:subscribe`, không đáp ứng `document:comment:create`.
+**Bình cannot post comments** merely because he subscribed to D42. The viewer role with reader ACL satisfies only `document:subscribe`, not `document:comment:create`.
 
 ```ts
-// PSEUDOCODE; transaction helper bắt buộc implement thực tế.
+// PSEUDOCODE; transaction helper must be implemented for real.
 async function createDocumentComment(socket, conn, message) {
-  // 1. Parser đã giới hạn text/clientMessageId và reject field lạ.
-  // 2. actorId luôn từ conn, không từ message.
+  // 1. Parser already bounded text/clientMessageId and rejected extra fields.
+  // 2. actorId always comes from conn, never from message.
   let authz;
   try {
     authz = await authorizeRealtimeOperation(
@@ -790,11 +790,11 @@ async function createDocumentComment(socket, conn, message) {
   }
 
   try {
-    // Trong transaction helper: lock/conditional check đúng tenant/doc,
+    // Inside transaction helper: lock/conditionally verify tenant/doc,
     // actor membership, owner/editor ACL, doc status/version,
-    // session status/epoch còn hiệu lực theo consistency contract.
-    // Chỉ INSERT comment sau khi reauthorize tại commit.
-    // INSERT comment + audit/outbox cùng transaction.
+    // session status/epoch still valid per consistency contract.
+    // INSERT comment only after commit-time reauthorization.
+    // INSERT comment + audit/outbox in the same transaction.
     const committed = await createCommentWithAuthorizationRecheck({
       actorId: conn.verifiedActorId,
       sessionId: conn.sessionId,
@@ -809,7 +809,7 @@ async function createDocumentComment(socket, conn, message) {
       policyVersion: authz.decision.policyVersion,
     });
 
-    // ACK sau commit; không gửi bus event trực tiếp trước commit.
+    // ACK post-commit; never push bus events directly pre-commit.
     return sendAckSafely(
       socket, message.requestId, "COMMENT_COMMITTED", {
         commentId: committed.id,
@@ -827,23 +827,23 @@ async function createDocumentComment(socket, conn, message) {
 }
 ```
 
-**Đây là ví dụ hợp đồng**, không phải hàm đã có DB. `createCommentWithAuthorizationRecheck` phải tái xác minh các dữ kiện quan trọng tại điểm ghi; **chỉ truyền expected version chưa tự chứng minh reauthorization**. Nếu session store, membership PIP, document DB và outbox ở các hệ thống khác nhau, không thể gọi transaction một DB là bảo đảm nguyên tử toàn hệ thống; cần authorization epoch, kiểm nguồn authoritative và thiết kế consistency rõ.
+**This is a contract example**, not a DB-backed implementation. `createCommentWithAuthorizationRecheck` must re-verify key facts at write time; **passing expected versions alone does not prove reauthorization**. When the session store, membership PIP, document DB, and outbox sit across separate systems, a single DB transaction cannot provide global atomicity; use authorization epochs, authoritative source checks, and explicit consistency design.
 
-### SQL transaction minh họa
+### Illustrative SQL Transaction
 
 ```sql
 BEGIN;
 
--- Tải document đúng tenant; lock để kiểm ACL/owner/status hiện tại.
+-- Load document in right tenant; lock to verify current ACL/owner/status.
 SELECT id, tenant_id, owner_id, status, version
 FROM documents
 WHERE id = :document_id
   AND tenant_id = :tenant_id
 FOR UPDATE;
 
--- Service reauthorize actor/session/role/ACL bên trong giao thức
--- giao dịch có độ mới được bảo đảm (chi tiết phụ thuộc kiến trúc).
--- Không dựa chỉ vào clientMessageId, role trong body hay token cũ.
+-- Service reauthorizes actor/session/role/ACL within a transaction
+-- protocol providing guaranteed freshness (details depend on architecture).
+-- Never rely solely on clientMessageId, body roles, or stale tokens.
 
 INSERT INTO document_comments (
   id, tenant_id, document_id, actor_id, body, created_at
@@ -862,43 +862,43 @@ INSERT INTO document_event_outbox (
 COMMIT;
 ```
 
-Đây là **skeleton trình tự**, không chạy độc lập và **không** tự thể hiện bước application reauthorization/guard trước `INSERT`. Nếu bước kiểm quyền/ACL/version thất bại, **ROLLBACK** và **không insert comment/outbox**. Đặt constraint cho `(actor, tenant, document, clientMessageId)` hoặc fingerprint phù hợp để chống duplicate khi client retry; policy phải giới hạn phạm vi và TTL của idempotency.
+This is a **sequence skeleton**, not standalone runnable code, and does not itself show the application-level reauthorization/guard step prior to `INSERT`. If permission/ACL/version checks fail, **ROLLBACK** and **never insert the comment or outbox record**. Add a uniqueness constraint on `(actor, tenant, document, clientMessageId)` or a suitable fingerprint to prevent duplicates on client retries; policy must bound idempotency scope and TTL.
 
-**Text là input không đáng tin**: giới hạn kích thước, xử lý encoding, escape/render an toàn chống stored XSS ở client, kiểm soát mention/URL/file attachment và không ghi raw secrets. XSS có thể đánh cắp phiên hoặc mở socket có cookie của user, khiến việc authorization trở nên yếu.
+**Text is untrusted input**: cap length, handle encoding, escape/render safely against stored XSS on clients, govern mentions/URLs/file attachments, and never log raw secrets. XSS can hijack sessions or open authenticated sockets, undermining authorization.
 
-## 18. Outbound authorization: fan-out là nơi rất dễ rò dữ liệu
+## 18. Outbound Authorization: Fan-Out Is Where Leaks Happen Easily
 
-Nhiều hệ thống chỉ kiểm `subscribe` và `publish`, sau đó:
+Many systems check only `subscribe` and `publish`, and then do:
 
 ```ts
-// SAI: một thay đổi quyền có thể xảy ra sau lúc join room.
+// WRONG: permission changes may occur after joining the room.
 const room = "tenant:North:document:D42";
 roomManager.broadcast(room, fullDocumentRow);
 ```
 
-Rủi ro:
+Risks:
 
-- Bình bị revoke ACL D42 nhưng socket vẫn ở room.
-- Lan có quyền field nhạy cảm, Bình chỉ metadata; `fullDocumentRow` làm lộ PII/secret.
-- Room cache trộn `tenantId` hoặc message bus nhận resource ID không đáng tin.
-- Một event bắt nguồn từ tenant South bị định tuyến nhầm vào North.
-- Một subscription còn tồn tại sau khi session đóng hoặc socket disconnected.
+- Bình's D42 ACL was revoked while his socket remains in the room.
+- Lan has permission for sensitive fields while Bình sees only metadata; `fullDocumentRow` leaks PII/secrets.
+- Room caches mix `tenantId` or the message bus accepts untrusted resource IDs.
+- An event originating in tenant South is misrouted into North.
+- A subscription lingers after the session closes or socket disconnects.
 
-### Chiến lược an toàn
+### Safe Delivery Strategy
 
-1. Nhận **event nguồn đáng tin** từ transactional outbox/domain service, có tenant/resource/sequence hợp lệ; không tin bus payload từ nguồn bất kỳ.
-2. Lấy danh sách subscriber từ **server-side subscription store** đã được scope, không dùng recipients do client gửi.
-3. Trước khi gửi tới **mỗi socket**, xác thực session, tenant, membership, object ACL và quyền subscribe vẫn có hiệu lực (hoặc sử dụng **invalidation/lease với bảo đảm độ mới** đáp ứng yêu cầu).
-4. Tính **projection theo recipient**, không reuse response nhạy cảm dành cho actor khác.
-5. Nếu không `PERMIT`, **không gửi nội dung**, xóa subscription stale và cân nhắc đóng socket khi session hết hiệu lực.
-6. Áp queue/backpressure, bounded buffer và rate limit; không để một subscriber chậm giữ dữ liệu nhạy cảm treo vô hạn.
+1. Consume **trusted source events** from transactional outboxes/domain services with valid tenant/resource/sequence; never trust bus payloads from arbitrary producers.
+2. Read subscribers from a **scoped server-side subscription store**, never client-provided recipients.
+3. Before sending to **each socket**, verify that session, tenant, membership, object ACL, and subscribe rights remain valid (or enforce **invalidation/leases with guaranteed freshness** meeting requirements).
+4. Compute **per-recipient projections**, never reusing sensitive responses built for another actor.
+5. Without `PERMIT`, **send nothing**, remove the stale subscription, and consider closing the socket if the session is invalid.
+6. Apply queue/backpressure limits, bounded buffers, and rate limits; never let slow subscribers hold sensitive data queued indefinitely.
 
 ```ts
-// PSEUDOCODE: fan-out nhận event từ nguồn nội bộ đã xác thực.
+// PSEUDOCODE: fan-out consuming events from verified internal source.
 async function deliverDocumentEvent(trustedEvent) {
   const e = await verifyAndLoadCommittedDocumentEvent(trustedEvent);
   if (!e || e.eventType !== "document.comment.created") {
-    return; // Không nhận event type hoặc source lạ.
+    return; // Ignore unknown event types or sources.
   }
 
   const recipients = await subscriptionStore.listByDocument({
@@ -923,8 +923,8 @@ async function deliverDocumentEvent(trustedEvent) {
         continue;
       }
 
-      // Không lấy fullDocumentRow/event payload do publisher tự gửi.
-      // Tải projection từ trusted store theo quyền người nhận.
+      // Never take fullDocumentRow/event payload from publisher directly.
+      // Load projection from trusted store per recipient's permissions.
       const safeEvent = await loadAuthorizedEventProjection({
         eventId: e.eventId,
         tenantId: e.tenantId,
@@ -947,45 +947,45 @@ async function deliverDocumentEvent(trustedEvent) {
         documentId: e.documentId,
         error,
       });
-      // Không gửi event khi PIP/PDP/DB không xác minh được.
+      // Never send event when PIP/PDP/DB cannot verify.
     }
   }
 }
 ```
 
-**Hạn chế của code minh họa:** `loadAuthorizedEventProjection` phải thật sự kiểm quyền/field ở điểm lấy dữ liệu, và `sendWithBoundedQueue` phải xử lý trạng thái revoke giữa lúc enqueue và lúc flush ra mạng. Gọi PDP rồi đẩy vào queue bất đồng bộ không tự bảo đảm **không frame nào rời server sau một revoke đã commit**. Khi yêu cầu chặt, cần drop queued frames trên revoke, kiểm version/epoch ngay trước flush, đóng subscription và công bố điểm hiệu lực.
+**Limitations of the illustrative code:** `loadAuthorizedEventProjection` must genuinely enforce permissions/fields when reading data, and `sendWithBoundedQueue` must handle revocations occurring between enqueue and network flush. Calling the PDP and pushing onto an async queue does not guarantee **zero frames leave the server after a committed revocation**. When strictness demands it, drop queued frames upon revocation, recheck versions/epochs right before flushing, close subscriptions, and publish the effective cutoff.
 
-**Không thể thu hồi dữ liệu đã gửi.** Revoke chỉ có thể chặn các lần đọc/phát tiếp theo theo contract; event đã đến client trước revoke không thể bị “thu hồi” bằng việc xóa room sau đó.
+**Sent data cannot be recalled.** Revocation can only block subsequent reads/deliveries per contract; events delivered to the client prior to revocation cannot be "unsent" by removing the room afterward.
 
-## 19. Revocation và vòng đời kết nối kéo dài
+## 19. Revocation and Long-Lived Connection Lifecycles
 
-| Sự kiện | Kết quả cần có |
+| Event | Required outcome |
 | --- | --- |
-| User logout hoặc server session revoked | Không nhận message mới, không được push; cleanup subscriptions/close |
-| User account disabled | Không `PERMIT` dù WebSocket vẫn mở |
-| Membership North revoked | Không còn subscribe/publish North; ngắt subscriptions hiện có |
-| ACL D42 bị xóa | Không nhận D42 events hoặc thao tác D42 |
-| D42 archived/restricted | Hành động tương ứng bị từ chối, room được làm sạch |
-| Tenant North suspended | Chặn mọi hoạt động không được policy ngoại lệ |
-| Session securityEpoch tăng | Các connection context gắn epoch cũ trở nên không hợp lệ |
-| Role Bình viewer → editor | Không tự cấp comment nếu token/session scope khác còn giới hạn; PDP phải đánh giá lại |
-| Tenant switch trong UI | Không tái sử dụng quyền North cho South, tạo context mới/reauthorize |
-| Socket bị ngắt mạng | Server xóa subscription và state gắn socket, chống room leak |
+| User logs out or server session revoked | Accept no new messages, push no events; clean up subscriptions/close |
+| User account disabled | Never `PERMIT` even if WebSocket stays open |
+| North membership revoked | No further subscribe/publish in North; drop existing subscriptions |
+| D42 ACL deleted | Receive no D42 events and perform no D42 operations |
+| D42 archived/restricted | Matching actions denied, rooms cleaned up |
+| Tenant North suspended | Block all operations lacking policy exceptions |
+| Session `securityEpoch` incremented | Connection contexts bound to older epochs become invalid |
+| Bình role viewer → editor | Do not auto-enable comments if other token/session scopes restrict; PDP re-evaluates |
+| Tenant switch in UI | Do not reuse North permissions for South; create new context/reauthorize |
+| Socket disconnected | Server cleans up subscriptions and socket state, preventing ghost rooms |
 
-### Các cơ chế bổ trợ
+### Supporting Mechanisms
 
-**Connection expiry:** Server lưu `session.expiresAtMs` và có timer/heartbeat/tick để chủ động đóng kết nối gần deadline. **Timer không thay per-message revalidation**, vì nó có thể chạy muộn khi process bận hoặc node restart.
+**Connection expiry:** the server stores `session.expiresAtMs` and runs timers/heartbeats/ticks to proactively close connections near deadlines. **Timers do not replace per-message revalidation**, because timers can fire late under heavy load or across node restarts.
 
-**Revocation event:** IAM/PIP có thể phát message revoke để node WS remove rooms/close session. **Event bus bị chậm** là một cửa sổ stale; với dữ liệu nhạy cảm cần kiểm online hoặc epoch/lease đủ mạnh tại send.
+**Revocation events:** IAM/PIP can emit revocation messages so WS nodes leave rooms and close sessions. **Event bus lag** creates a staleness window; for sensitive data, enforce online checks or strong epoch/lease validation at send time.
 
-**Periodic reauthorization:** Dùng cho push thưa hoặc session dài để phát hiện grant thay đổi; **không thay** kiểm tại action nhạy cảm. Tần suất là một quyết định rủi ro và phải được kiểm thử.
+**Periodic reauthorization:** useful for sparse pushes or long sessions to catch changed grants; **does not replace** checks on sensitive actions. Frequency is a risk decision that must be tested.
 
-**Reconnect:** Một TCP socket mới phải thực hiện handshake và policy mới, không copy `isAuthorized` hoặc danh sách room từ socket cũ nếu không revalidate.
+**Reconnect:** a new TCP socket must run a fresh handshake and policy check—never copy `isAuthorized` or room lists from the old socket without revalidating.
 
-### Ví dụ invalidation khi revoke
+### Example Invalidation on Revocation
 
 ```ts
-// PSEUDOCODE: sự kiện revoke từ IAM/DB đã xác minh nguồn.
+// PSEUDOCODE: verified revocation event from IAM/DB.
 async function onTrustedAuthorizationRevoked(event) {
   const affected = await subscriptionStore.findAffected({
     tenantId: event.tenantId,
@@ -1003,36 +1003,36 @@ async function onTrustedAuthorizationRevoked(event) {
 }
 ```
 
-**WebSocket close code `1008`** có thể dùng để báo vi phạm chính sách; lý do close phải ngắn và không lộ resource/tenant/private ACL. Với dependency/server failure có thể dùng mã đóng phù hợp với contract (ví dụ `1011` cho lỗi server). `1006` là mã dành cho quan sát đóng bất thường, **không gửi** như một close frame.
+**WebSocket close code `1008`** can signal policy violations; keep close reasons concise and never leak resource/tenant/private ACL details. For dependency/server failures, use an appropriate contract code (such as `1011` for server errors). `1006` is reserved for observing abnormal closures and must **never be sent** in a close frame.
 
-## 20. Rate limiting, backpressure và các kiểm soát giao thức
+## 20. Rate Limiting, Backpressure, and Protocol Controls
 
-Authorization bảo vệ **ai được làm gì**; availability controls giới hạn **bao nhiêu và nhanh đến đâu**. WebSocket là kết nối dài nên một actor có thể giữ nhiều socket, gửi message lặp, subscribe nhiều room hoặc khiến queue bộ nhớ tăng không giới hạn.
+Authorization protects **who may do what**; availability controls cap **how much and how fast**. Because WebSockets are long-lived, one actor could hold many sockets, spam messages, join excessive rooms, or grow memory queues unboundedly.
 
-| Mối nguy | Kiểm soát phù hợp |
+| Threat | Appropriate control |
 | --- | --- |
-| Mở hàng nghìn handshake đồng thời | Limit theo IP/client/session/tenant, pending-upgrade timeout |
-| Gửi JSON rất lớn hoặc frame phân mảnh | Giới hạn kích thước sau decode/decompression, frame/message limits |
-| Compression bomb | Tắt/giới hạn permessage-deflate theo nguy cơ; kiểm kích thước sau giải nén |
-| Gửi hàng nghìn `subscribe` | Quota subscriptions/socket/tenant; kiểm quyền trước add |
-| Spam comment | Rate limit theo actor/tenant/document, anti-abuse, idempotency |
-| WebSocket reconnect loop | Exponential backoff ở client; server rate limit và auth kiểm lại |
-| Subscriber chậm | Bounded send queue, drop/close theo policy, không buffer vô hạn |
-| Ping/pong giữ quyền sống mãi | Ping đo liveness, không tự refresh session/authorization |
-| Nhiều event tới cùng document | Sequence/version/replay cursor có xác thực và scope |
+| Opening thousands of concurrent handshakes | Limit per IP/client/session/tenant, pending-upgrade timeouts |
+| Sending huge JSON or fragmented frames | Cap decoded/decompressed sizes, frame/message limits |
+| Compression bombs | Disable/limit `permessage-deflate` per risk; enforce post-decompression size caps |
+| Sending thousands of `subscribe` messages | Quotas on subscriptions per socket/tenant; check permissions before adding |
+| Comment spamming | Rate limits per actor/tenant/document, anti-abuse, idempotency |
+| WebSocket reconnect storms | Client exponential backoff; server rate limits and auth rechecks |
+| Slow subscribers | Bounded send queues, drop/close per policy, never buffer unboundedly |
+| Ping/pong keeping permissions alive forever | Ping measures liveness only, never refreshes sessions/authorization |
+| Many events hitting same document | Authenticated, scoped sequence/version/replay cursors |
 
-**Rate limit không thay authorization.** Một client được cho phép subscribe D42 một lần không được dùng kỹ thuật rate limiting để bypass ACL của D43. Đồng thời, một actor có quyền đúng vẫn có thể gây DoS nếu backend không giới hạn độ lớn và tốc độ xử lý.
+**Rate limiting does not replace authorization.** A client permitted to subscribe to D42 once must not abuse rate-limit gaps to bypass D43's ACL. Meanwhile, an authorized actor can still cause DoS if the backend lacks payload size and rate bounds.
 
-**Message format:** Khi hỗ trợ binary frames, file upload hoặc compression, cần protocol validator/allowlist riêng. Đừng parse binary bytes thành JSON tự do hoặc dựa vào `Content-Type` (WebSocket message không có header Content-Type của HTTP request).
+**Message formats:** when supporting binary frames, file uploads, or compression, add dedicated protocol validators/allowlists. Never blindly parse binary bytes as JSON or rely on `Content-Type` (WebSocket messages lack HTTP request `Content-Type` headers).
 
-## 21. Hệ thống phân tán: room/pubsub không phải cơ sở dữ liệu quyền
+## 21. Distributed Systems: Rooms/Pubsub Are Not Permission Databases
 
-Trong production, WebSocket thường chạy nhiều instance:
+In production, WebSockets typically run across multiple instances:
 
 ```mermaid
 flowchart TD
-    B1[Browser Bình] --> WS1[WS Node 1]
-    B2[Browser Lan] --> WS2[WS Node 2]
+    B1[Bình's Browser] --> WS1[WS Node 1]
+    B2[Lan's Browser] --> WS2[WS Node 2]
     WS1 --> PIP[Authz PIP / Session Store]
     WS2 --> PIP
     WS1 --> SUB[Subscription store / cache]
@@ -1045,38 +1045,38 @@ flowchart TD
     WS2 -->|Per-recipient PEP| B2
 ```
 
-**Không coi Redis pub/sub, Kafka topic hoặc socket room là một permission system.** Hệ thống messaging vận chuyển event, còn PEP/PDP phải kiểm ai được nhận event nào.
+**Never treat Redis pub/sub, Kafka topics, or socket rooms as a permission system.** Messaging systems transport events, while PEP/PDP must govern who may receive which event.
 
-- **Partition keys:** Dùng namespace tenant + resource type + resource ID, và authorization context phù hợp. Chống trộn key khi ID lặp giữa tenant.
-- **Trusted producer:** Kiểm producer/workload identity và schema; topic ngoài trust boundary không được tự làm event có quyền.
-- **Replay:** Nếu client yêu cầu lấy missed events từ `cursor/offset`, phải authorize historical data như đọc bình thường; cursor không phải capability đọc mọi event.
-- **Deduplication:** Event bus có thể deliver at-least-once; dùng `eventId`/version và đảm bảo không lặp tác vụ gây side effect.
-- **Ordering:** Sequence per document có thể quan trọng; reconnect/replay phải giữ đúng tenant và chính sách, không phát history khác tenant.
-- **Offline queue:** Đừng lưu message private vô hạn rồi đẩy khi user reconnect mà không kiểm quyền tại thời điểm phát.
-- **Fan-out consistency:** Nếu nhiều node chưa nhận revoke event cùng lúc, thiết kế phải nêu rõ cửa sổ stale và cách chặn dữ liệu nhạy cảm khi cần.
+- **Partition keys:** namespace by tenant + resource type + resource ID plus appropriate authorization context. Prevent key collisions when IDs repeat across tenants.
+- **Trusted producers:** verify producer/workload identity and schema; topics outside the trust boundary cannot assert authorized events.
+- **Replay:** if clients request missed events from a `cursor/offset`, authorize historical data just like regular reads; cursors are not capabilities to read arbitrary events.
+- **Deduplication:** event buses can deliver at-least-once; use `eventId`/versions and prevent duplicate side-effect processing.
+- **Ordering:** per-document sequence may matter; reconnect/replay must preserve tenant and policy bounds without emitting cross-tenant history.
+- **Offline queues:** never buffer private messages indefinitely and flush upon reconnect without rechecking permissions at delivery time.
+- **Fan-out consistency:** if multiple nodes receive revocation events at slightly different times, explicitly document the staleness window and enforce stricter checks for sensitive data.
 
-### Private message, presence và notification
+### Private Messages, Presence, and Notifications
 
-Không phải event nào cũng có quyền giống tài liệu. `user.online`, `typing`, `read-receipt` và `participant-joined` có thể tiết lộ danh tính, vị trí hoạt động hoặc cấu trúc dự án.
+Not all events share document permissions. `user.online`, `typing`, `read-receipt`, and `participant-joined` can leak identity, activity times, or project structure.
 
-**Ví dụ:** Bình được đọc nội dung D42 nhưng policy có thể không cho biết **ai khác đang xem** D42. Khi đó `document:subscribe` không tự mở `document:presence:read`. Presence event phải có action, audience, recipient ACL và dữ liệu tối thiểu của riêng nó.
+**Example:** Bình can read D42's content while policy forbids revealing **who else is viewing** D42. Then `document:subscribe` does not grant `document:presence:read`. Presence events require their own action, audience, recipient ACL, and minimal payload.
 
-Với tin nhắn cá nhân, server cần kiểm **sender được gửi cho recipient**, **recipient được nhận**, trạng thái block/membership/conversation và field projection; không dùng `socketId` do client gửi như một quyền gửi cho bất kỳ user nào.
+For direct messages, the server must verify **sender may message recipient**, **recipient may receive**, block/membership/conversation status, and field projections—never trusting a client-sent `socketId` to message arbitrary users.
 
-## 22. Giao thức lỗi và cách đóng kết nối an toàn
+## 22. Error Protocols and Safe Connection Closure
 
-Trong HTTP Upgrade có thể trả lỗi HTTP và **không** nâng cấp lên WebSocket:
+During HTTP Upgrade, return standard HTTP errors and **do not** upgrade to WebSocket:
 
-| Trường hợp handshake | Phản ứng |
+| Handshake case | Response |
 | --- | --- |
-| Origin không nằm trong allowlist browser | HTTP `403`; không upgrade |
-| Không có session/cookie hợp lệ | HTTP `401`; không upgrade |
-| Không có membership cho tenant đích | HTTP `403`/`404` theo contract; không upgrade |
-| Trusted verifier/PIP không hoạt động | HTTP `503`; fail closed |
-| Quá rate/connection limit | HTTP `429`/`503` tùy policy, không chiếm tài nguyên thêm |
-| Route/Host không hợp lệ | HTTP `400`/`404`, không tạo socket |
+| Origin not on browser allowlist | HTTP `403`; do not upgrade |
+| Missing/invalid session/cookie | HTTP `401`; do not upgrade |
+| No membership in target tenant | HTTP `403`/`404` per contract; do not upgrade |
+| Trusted verifier/PIP unavailable | HTTP `503`; fail closed |
+| Rate/connection limit exceeded | HTTP `429`/`503` per policy; allocate no further resources |
+| Invalid route/Host | HTTP `400`/`404`; create no socket |
 
-Sau handshake, không còn response HTTP thông thường cho mỗi frame. Có thể định nghĩa một **protocol error event** có `requestId` và mã an toàn:
+Post-handshake, there are no per-frame HTTP responses. Define a **protocol error event** carrying `requestId` and a safe code:
 
 ```json
 {
@@ -1086,159 +1086,159 @@ Sau handshake, không còn response HTTP thông thường cho mỗi frame. Có t
 }
 ```
 
-Không trả về `ownerId`, `readers`, chi tiết membership, approval, policy expression hoặc tồn tại của document khác tenant. Với session expired/revoked có thể đóng socket bằng `1008` (Policy Violation) và cleanup subscriptions; với lỗi server có thể đóng `1011`. Tên/mã lỗi là **hợp đồng ứng dụng**, không phải chuẩn WebSocket bắt buộc.
+Never return `ownerId`, `readers`, membership details, approvals, policy expressions, or cross-tenant document existence. On session expiry/revocation, close sockets with `1008` (Policy Violation) and clean up subscriptions; on server errors, close with `1011`. Error names/codes are **application contracts**, not mandatory WebSocket standards.
 
-**Tránh enumeration:** Nếu client hỏi D43 private, việc trả `DOCUMENT_NOT_FOUND` khác với `FORBIDDEN` có thể tiết lộ object tồn tại. Có thể dùng lỗi chung, giữ reason đầy đủ trong audit được bảo vệ. Phản hồi an toàn phụ thuộc threat model nhưng không được gửi dữ liệu trái quyền.
+**Avoiding enumeration:** if a client queries private D43, returning `DOCUMENT_NOT_FOUND` vs. `FORBIDDEN` can reveal object existence. Use generic error codes externally while keeping detailed reasons in protected audits. Safe responses depend on the threat model, yet must never return unauthorized data.
 
-## 23. Audit WebSocket: connection, operation và delivery outcome
+## 23. Auditing WebSockets: Connections, Operations, and Delivery Outcomes
 
-WebSocket dài hạn cần audit **nhiều giai đoạn**, không chỉ `connection opened`:
+Long-lived WebSockets require **multi-stage auditing**, not just `connection opened`:
 
-| Event | Metadata tối thiểu | Vì sao |
+| Event | Minimum metadata | Why |
 | --- | --- | --- |
-| `ws.connection.accepted` | actorId, sessionId fingerprint, tenant, origin, connectionId, issuedAt | Ai kết nối và từ đâu |
-| `ws.connection.denied` | origin category, lý do, requestId, network/rate metadata an toàn | Phát hiện CSWSH và probing |
-| `ws.subscription.allowed/denied` | actor, tenant, document, action, decision, policyVersion | Truy nguyên phòng/bản ghi nào được subscribe |
-| `ws.message.allowed/denied` | actor, action, target, requestId, reason | Phát hiện BOLA/BFLA |
-| `ws.comment.committed` | serverCommentId, actor, document, tenant, transaction/eventId | Phân biệt PERMIT với commit |
-| `ws.delivery.sent/blocked` | recipient, eventId, tenant/document, permission version, outcome | Kiểm soát push theo từng recipient |
-| `ws.subscription.revoked` | actor, resource, epoch/revocation reason | Quyền đã thay đổi |
-| `ws.connection.closed` | connectionId, actor, code, reason category | Tại sao kết thúc |
+| `ws.connection.accepted` | actorId, sessionId fingerprint, tenant, origin, connectionId, issuedAt | Who connected and from where |
+| `ws.connection.denied` | origin category, reason, requestId, safe network/rate metadata | Detect CSWSH and probing |
+| `ws.subscription.allowed/denied` | actor, tenant, document, action, decision, policyVersion | Trace which rooms/records were subscribed |
+| `ws.message.allowed/denied` | actor, action, target, requestId, reason | Detect BOLA/BFLA |
+| `ws.comment.committed` | serverCommentId, actor, document, tenant, transaction/eventId | Separate PERMIT from commit |
+| `ws.delivery.sent/blocked` | recipient, eventId, tenant/document, permission version, outcome | Track per-recipient pushes |
+| `ws.subscription.revoked` | actor, resource, epoch/revocation reason | Permissions changed |
+| `ws.connection.closed` | connectionId, actor, code, reason category | Why it terminated |
 
-**Không log** raw Cookie, Authorization token, one-time ticket, toàn bộ comment/document, private presence data hay message body không cần thiết. Event payload có thể chứa PII và credential do user nhập nhầm; cần minimize/redact ở cả tracing và error logging.
+**Never log** raw cookies, Authorization tokens, one-time tickets, full comments/documents, private presence data, or unneeded message bodies. Event payloads may contain PII or accidentally pasted credentials; minimize/redact across tracing and error logs.
 
-Audit nên ghi:
+Audits should record:
 
-- **actor thật** (server-verified) và workload nếu worker tác động thay user, không giả mạo `authorId` từ JSON.
-- **Tenant/action/resource** thật, không ghi mỗi room name.
-- **Decision** (PERMIT/DENY) tách khỏi **execution outcome** (`committed`, `not-sent`, `sent`, `failed`).
-- **Policy version, membership/ACL version hoặc authorization epoch** nếu có để điều tra stale permission.
-- **Correlation IDs**: `connectionId`, `requestId`, `eventId`, `clientMessageId` đã chuẩn hóa.
+- **Real actor** (server-verified) and workload when workers act for users—never spoofed `authorId` from JSON.
+- Real **tenant/action/resource**, not just room names.
+- **Decision** (PERMIT/DENY) separated from **execution outcome** (`committed`, `not-sent`, `sent`, `failed`).
+- **Policy version, membership/ACL version, or authorization epoch** where available to investigate stale permissions.
+- Normalized **correlation IDs**: `connectionId`, `requestId`, `eventId`, `clientMessageId`.
 
-Nếu `PDP PERMIT` nhưng comment insert rollback hoặc outbound send fail, không ghi sai outcome thành `comment committed` hoặc `delivered`. Với event quan trọng, DB comment và audit/outbox nên cùng transaction; việc vận chuyển audit riêng có thể chậm, cần monitoring và reconciliation.
+If the `PDP PERMIT` succeeds yet the comment insert rolls back or outbound send fails, never misreport the outcome as `comment committed` or `delivered`. For critical events, DB comments and audit/outbox writes should share a transaction; asynchronous audit shipping can lag and needs monitoring and reconciliation.
 
-## 24. Anti-pattern authorization đặc trưng cho WebSocket
+## 24. WebSocket-Specific Authorization Anti-Patterns
 
-| Thiết kế sai | Hậu quả | Cách sửa |
+| Flawed design | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm cookie/JWT lúc handshake | Quyền cũ còn sống suốt socket | Revalidate message/subscription/delivery và revoke |
-| Không kiểm Origin với cookie auth | CSWSH từ browser khác origin | Origin allowlist + session/CSRF defense |
-| Dùng CORS config như bằng chứng WS an toàn | WebSocket upgrade không được bảo vệ như preflight XHR | Kiểm Origin ở handshake |
-| Origin hợp lệ được xem là authentication | Non-browser giả Origin | Session/token verifier riêng |
-| Tin `userId`/`role` do message khai | Impersonation/escalation | Principal từ verified connection context |
-| Chấp nhận `roomId` do client tự chọn | Join room riêng/khác tenant | Resource scoped lookup + PDP rồi tạo room nội bộ |
-| Quyền subscribe đồng nghĩa quyền publish | Viewer ghi comment trái quyền | Action riêng và role/object permission |
-| `isAdmin` global trên socket | Admin North sửa South | Membership theo tenant/action/resource |
-| Room key chỉ `documentId` | Trộn đối tượng trùng ID giữa tenant | Namespace tenant + type + resource |
-| Kiểm ACL khi join, không khi push | Revoked user vẫn nhận event | Recipient PEP hoặc invalidation có bảo đảm |
-| `broadcast(room, fullEntity)` | Lộ field nhạy cảm cho viewer | Per-recipient authorized projection |
-| Publish event bus trước DB commit | Consumer nhận sự kiện ghi thất bại | Transactional outbox |
-| Worker tin event source bất kỳ | Phát event giả hoặc sai tenant | Authenticate producer, schema và domain event |
-| `getAuthorized=true` được cache vô hạn | Stale membership/ACL | Scoped cache + epoch/expiry/revalidation |
-| Token/cookie được truyền trong query URL | Credential lộ trong log | Secure cookie hoặc short one-time ticket |
-| Auth-first socket nhận room event trước auth | Lộ private push | Pending state không có quyền nhận dữ liệu |
-| Ping/pong refresh security session | Giữ quyền đã hết hạn | Ping đo connection liveness, không cấp quyền |
-| WebSocket parser nhận JSON không giới hạn | Memory/CPU DoS | Strict schema, max payload/frames/backpressure |
-| Unsubscribe cho phép `connectionId` tùy ý | Xóa subscription người khác | Chỉ remove subscription của current socket |
-| Dùng authorization HTTP REST nhưng GraphQL/WS bỏ qua | BFLA ở realtime endpoint | Service-level PEP chung |
-| Reconnect tự copy rooms của socket cũ | Privilege stale sau logout/revoke | Fresh auth + reauthorize subscriptions |
-| Presence/typing phát cho cả tenant | Lộ activity/identity | Presence action/recipient permissions riêng |
-| Trả `403` sau khi đã INSERT/comment/broadcast | Unauthorized side effects | Authorize trước và rollback/guard |
+| Checking cookie/JWT only at handshake | Stale permissions live for socket lifetime | Revalidate messages/subscriptions/deliveries and revoke |
+| Omitting Origin check with cookie auth | CSWSH from cross-origin browsers | Origin allowlist + session/CSRF defense |
+| Relying on HTTP CORS config as WS proof | WebSocket upgrade lacks XHR preflight protection | Validate Origin at handshake |
+| Treating valid Origin as authentication | Non-browser clients spoof Origin | Dedicated session/token verifier |
+| Trusting message-supplied `userId`/`role` | Impersonation/escalation | Principal from verified connection context |
+| Accepting client-chosen `roomId` | Joining private/cross-tenant rooms | Scoped lookup + PDP, then internal room key |
+| Subscription permission equals publish permission | Viewer posts comments unlawfully | Separate actions and role/object permissions |
+| Global `isAdmin` on socket | North admin modifies South | Per-tenant/action/resource membership checks |
+| Room key is `documentId` alone | Colliding IDs mix across tenants | Namespace tenant + type + resource |
+| Checking ACL at join, not push | Revoked user keeps receiving events | Recipient PEP or guaranteed invalidation |
+| `broadcast(room, fullEntity)` | Sensitive fields leaked to viewers | Per-recipient authorized projection |
+| Publishing to event bus pre-DB commit | Consumers see events for rolled-back writes | Transactional outbox |
+| Worker trusts arbitrary event sources | Dispatches forged or cross-tenant events | Authenticate producers, schemas, and domain events |
+| Caching `getAuthorized=true` forever | Stale memberships/ACLs | Scoped caches + epoch/expiry/revalidation |
+| Passing tokens/cookies in URL query | Credentials exposed in logs | Secure cookies or short-lived one-time tickets |
+| Auth-first socket receives room events pre-auth | Private pushes leaked | Pending state receives no data |
+| Ping/pong refreshes security session | Keeps expired permissions alive | Ping checks liveness only, never grants access |
+| WebSocket parser accepts unbounded JSON | Memory/CPU DoS | Strict schemas, max payload/frames/backpressure |
+| Unsubscribe takes arbitrary `connectionId` | Drops another user's subscriptions | Remove only current socket's subscriptions |
+| Enforcing authz on HTTP REST while GraphQL/WS skips | BFLA on realtime endpoints | Shared service-level PEP |
+| Reconnect auto-restores old socket's rooms | Stale privileges post-logout/revoke | Fresh auth + reauthorize subscriptions |
+| Presence/typing broadcast across whole tenant | Leaks activity/identities | Separate presence action/recipient permissions |
+| Returning `403` after INSERT/comment/broadcast | Unauthorized side effects | Authorize beforehand and rollback/guard |
 
-**Câu hỏi kiến trúc:** Sau khi Bình mất quyền xem D42, liệu anh ấy còn nhận `document.changed` hoặc `comment.preview` chỉ vì socket vẫn mở? Nếu có, handshake authorization không đủ.
+**Architectural question:** After Bình loses read access to D42, does he still receive `document.changed` or `comment.preview` simply because his socket remains open? If yes, handshake authorization is insufficient.
 
-## 25. Ma trận kiểm thử WebSocket authorization
+## 25. WebSocket Authorization Test Matrix
 
-**Fixture:** Lan active, `editor@North`, owner D42 và editor ACL của D42. Bình active, `viewer@North` và reader ACL D42, không có ACL D43. Minh là owner D43@North. Hòa active, `editor@South` và owner D99@South. Tenant North/South active, document đều `status=active/classification=standard`, các session còn hạn trừ khi case nói khác. WebSocket browser endpoint `wss://app.example.test/tenants/North/realtime` chỉ cho Origin `https://app.example.test`, dùng session cookie đã verify; server bind socket một tenant và per-message PDP. Mọi ca âm tính cần xác minh **không có data/event/side effect trái quyền**.
+**Fixtures:** Lan active, `editor@North`, owns D42 with editor ACL on D42. Bình active, `viewer@North` with reader ACL on D42, no ACL on D43. Minh owns D43@North. Hòa active, `editor@South` and owns D99@South. North/South tenants active, documents `status=active/classification=standard`, sessions valid unless noted. Browser WebSocket endpoint `wss://app.example.test/tenants/North/realtime` allows only Origin `https://app.example.test` with verified session cookies; server binds sockets to one tenant with per-message PDP. Every negative case must assert **zero unauthorized data/events/side effects**.
 
-| Ca | Tình huống | Kết quả mong đợi |
+| Case | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Bình handshake North đúng cookie + Origin + membership | Có thể accept kết nối, chưa tự subscribe D42 |
-| 2 | Bình subscribe D42 với session active | `PERMIT`, subscription nội bộ gắn actor/North/D42 |
-| 3 | Bình subscribe D43 private cùng North | `DENY`, không nhận D43 events |
-| 4 | Bình subscribe D99 ở South trên socket North | `DENY` vì tenant mismatch |
-| 5 | Hòa editor South dùng socket North/role South | `DENY` nếu không có membership North |
-| 6 | Bình dùng room key biết được từ Lan để join D43 | Không có quyền chỉ bằng room key |
-| 7 | Bình gửi comment tới D42 khi chỉ viewer | `DENY`, DB không insert |
-| 8 | Lan editor/owner D42 gửi comment hợp lệ | Có thể commit với audit/outbox |
-| 9 | Lan gửi `type=document.subscribe` kèm `action=owner.transfer` | Reject field lạ; không chuyển owner |
-| 10 | Bình gửi message `role=editor` hoặc `actorId=Lan` | Reject; principal vẫn là Bình |
-| 11 | User không có session cookie mở socket | HTTP `401`, không upgrade |
-| 12 | Cookie bị giả/chữ ký không hợp lệ | Reject trước upgrade |
-| 13 | Session cookie hợp lệ nhưng membership North đã revoke | Reject handshake hoặc deny operations; không còn quyền |
-| 14 | Cookie auth từ Origin `https://malicious.example` | Reject handshake, giảm CSWSH |
-| 15 | Origin `https://app.example.test.evil.example` | Reject, không suffix-match |
-| 16 | Origin `http://app.example.test` khác HTTPS allowlist | Reject |
-| 17 | Origin bị thiếu với browser cookie endpoint | Reject theo policy endpoint |
-| 18 | Non-browser client giả Origin allowed nhưng không có credential | Reject; Origin không phải authentication |
-| 19 | Server chỉ dùng CORS HTTP nhưng không kiểm Origin WS | Không đạt yêu cầu chống CSWSH |
-| 20 | Request TLS/Host/proxy context không đáng tin | Không accept bằng forwarded header tự khai |
-| 21 | Browser gửi `Authorization` custom header không hỗ trợ | Không dựa vào khả năng browser mặc định không có |
-| 22 | Token ở URL query bị log | Không đạt yêu cầu bí mật; chọn mô hình auth an toàn |
-| 23 | Auth-first socket gửi subscribe trước `auth` | Reject; không gửi private event |
-| 24 | Auth-first chờ vô hạn, không rate limit | Không đạt, cần pending-auth timeout/quota |
-| 25 | Session Bình hết hạn nhưng socket còn mở | Không cho message/delivery mới; close/cleanup |
-| 26 | Security epoch của Bình tăng sau revoke | Socket epoch cũ bị từ chối |
-| 27 | Bình unsubscribe D42 của chính socket | Remove own subscription; không sửa ACL |
-| 28 | Bình gửi unsubscribe với connectionId của Lan | Không xóa subscription Lan |
-| 29 | Bình bị revoke ACL D42 sau subscribe | Không tiếp tục nhận D42 event theo consistency contract |
-| 30 | Bình bị gỡ membership North sau subscribe | Không nhận/publish tại North |
-| 31 | Tenant North bị suspended | Operations/delivery bị từ chối theo policy |
-| 32 | D42 archived hoặc restricted | Không tiếp tục subscribe/comment theo demo policy |
-| 33 | D42 đổi owner/ACL trong lúc comment xử lý | Transaction recheck hoặc conflict, không ghi trái quyền |
-| 34 | Comment được insert nhưng outbox insert lỗi | Rollback nếu cùng transaction và audit bắt buộc |
-| 35 | Event được publish trước DB commit rồi rollback | Không đạt, event giả |
-| 36 | Client retry cùng `clientMessageId` sau mất ACK | Không insert comment trùng ngoài contract idempotency |
-| 37 | Client thay text comment quá giới hạn | Reject frame/message, không ghi |
-| 38 | Client gửi JSON malformed/null/array | Reject an toàn, không gọi action |
-| 39 | Client gửi type chưa được allowlist | Reject, không dispatch handler tùy ý |
-| 40 | Duplicate keys/encoded payload gây parser confusion | Reject hoặc xử lý canonical theo contract, không bypass |
-| 41 | Một actor mở 100.000 subscriptions | Quota/rate/backpressure chặn abuse |
-| 42 | Message compressed vượt giới hạn sau giải nén | Chặn, không dùng hết bộ nhớ |
-| 43 | Client gửi ping đều nhưng auth session hết hạn | Không gia hạn permission bằng ping |
-| 44 | Client disconnect bất ngờ | Cleanup socket/subscription, không giữ room ma |
-| 45 | Reconnect sau logout, client muốn restore D42 room | Không restore mà không xác minh lại |
-| 46 | Event bus nhận message `tenantId=South` từ publisher không tin cậy | Không fan-out cross-tenant |
-| 47 | Event D42 được push đến Bình đã revoke | Không đạt, phải kiểm recipient/invalidation |
-| 48 | Event D42 gửi `fullDocumentRow` có secret tới viewer Bình | Không đạt, per-recipient projection |
-| 49 | WS node 1 revoke, WS node 2 chưa nhận invalidation | Cửa sổ stale phải tuân thủ contract; không hứa revoke tức thì |
-| 50 | Subscription của D42 bị dùng để nhận D43 event | Không đạt, bind resource ID/type |
-| 51 | Room key chỉ `documentId`, ID trùng North/South | Không đạt, phải namespace và tenant-check |
-| 52 | Slow client làm outbound queue tăng vô hạn | Bounded queue, drop/close theo policy |
-| 53 | Presence của người khác được phát dù Bình không có quyền presence | Không đạt, action `presence:read` riêng |
-| 54 | WebSocket comment được tạo nhưng tác giả được ghi là user do body khai | Không đạt, actor phải từ session |
-| 55 | PIP/DB timeout lúc subscribe | Không `PERMIT`, không add subscription |
-| 56 | PIP timeout lúc fan-out | Không gửi event thiếu authorization |
-| 57 | PIP timeout lúc commit comment | Không ghi comment hoặc outbox |
-| 58 | API ACK `COMMENT_COMMITTED` trước DB commit rồi DB lỗi | Không đạt, ACK phải sau commit |
-| 59 | HTTP REST chặn comment, WS comment bypass policy | Không đạt, service authorization phải nhất quán |
-| 60 | Replay cursor của D42 được dùng để tải history D43 | `DENY`; cursor không phải capability |
-| 61 | Server audit log chứa raw cookie/WS ticket | Không đạt, rò credential |
-| 62 | `PERMIT` subscribe được ghi là `event delivered` dù delivery fail | Không đạt, decision khác execution outcome |
-| 63 | WebSocket gửi `1006` trong close frame | Không đúng protocol; dùng close code hợp lệ |
-| 64 | User khác có sessionId/connectionId của Lan và gọi stop/room operation | Không chiếm/điều khiển socket Lan chỉ bằng ID |
+| 1 | Bình handshakes North with valid cookie + Origin + membership | Accepts connection; does not auto-subscribe D42 |
+| 2 | Bình subscribes D42 with active session | `PERMIT`, internal subscription bound to actor/North/D42 |
+| 3 | Bình subscribes private D43 in North | `DENY`, receives no D43 events |
+| 4 | Bình subscribes D99 in South on North socket | `DENY` due to tenant mismatch |
+| 5 | Hòa South editor uses North socket / South role | `DENY` without North membership |
+| 6 | Bình uses room key learned from Lan to join D43 | Gains no access via room key |
+| 7 | Bình sends comment to D42 as viewer | `DENY`, DB inserts nothing |
+| 8 | Lan editor/owner of D42 sends valid comment | Commits with audit/outbox |
+| 9 | Lan sends `type=document.subscribe` with `action=owner.transfer` | Rejects unknown field; owner unchanged |
+| 10 | Bình sends message with `role=editor` or `actorId=Lan` | Rejected; principal stays Bình |
+| 11 | User opens socket without session cookie | HTTP `401`, no upgrade |
+| 12 | Forged cookie / invalid signature | Rejected before upgrade |
+| 13 | Valid session cookie, North membership revoked | Reject handshake or deny operations; zero permissions |
+| 14 | Cookie auth from Origin `https://malicious.example` | Handshake rejected, mitigates CSWSH |
+| 15 | Origin `https://app.example.test.evil.example` | Rejected, no suffix match |
+| 16 | Origin `http://app.example.test` vs. HTTPS allowlist | Rejected |
+| 17 | Missing Origin on browser cookie endpoint | Rejected per endpoint policy |
+| 18 | Non-browser client spoofs allowed Origin with no credentials | Rejected; Origin is not authentication |
+| 19 | Server configures HTTP CORS without WS Origin check | Fails CSWSH requirement |
+| 20 | Untrusted TLS/Host/proxy context | Does not accept self-declared forwarded headers |
+| 21 | Browser tries unsupported custom `Authorization` header | Do not rely on absent browser capability |
+| 22 | Token in query URL gets logged | Fails secrecy requirement; use safer auth model |
+| 23 | Auth-first socket sends subscribe before `auth` | Rejected; no private events sent |
+| 24 | Auth-first hangs indefinitely with no rate limit | Fails; needs pending-auth timeout/quota |
+| 25 | Bình's session expires while socket stays open | Blocks new messages/deliveries; closes/cleans up |
+| 26 | Bình's security epoch increments post-revocation | Old-epoch socket rejected |
+| 27 | Bình unsubscribes own socket from D42 | Removes own subscription; does not alter ACL |
+| 28 | Bình sends unsubscribe with Lan's `connectionId` | Does not drop Lan's subscription |
+| 29 | Bình's D42 ACL revoked post-subscribe | Stops receiving D42 events per consistency contract |
+| 30 | Bình's North membership removed post-subscribe | Neither receives nor publishes in North |
+| 31 | Tenant North suspended | Operations/deliveries denied per policy |
+| 32 | D42 archived or restricted | Further subscribe/comment denied per demo policy |
+| 33 | D42 owner/ACL changes mid-comment | Transaction recheck or conflict; no unauthorized write |
+| 34 | Comment inserted yet outbox insert fails | Rolls back if transactional and audit mandatory |
+| 35 | Event published pre-DB commit then rolled back | Fails, phantom event |
+| 36 | Client retries same `clientMessageId` after lost ACK | Does not duplicate comment beyond idempotency contract |
+| 37 | Client sends oversized comment text | Frame/message rejected, no write |
+| 38 | Client sends malformed/null/array JSON | Safely rejected, no action called |
+| 39 | Client sends un-allowlisted type | Rejected, no arbitrary handler dispatch |
+| 40 | Duplicate keys/encoded payload causes parser confusion | Rejected or canonicalized per contract; no bypass |
+| 41 | One actor opens 100,000 subscriptions | Quotas/rate limits/backpressure block abuse |
+| 42 | Compressed message exceeds limit post-decompression | Blocked without exhausting memory |
+| 43 | Client sends steady pings after auth session expires | Pings never extend permissions |
+| 44 | Client disconnects abruptly | Cleans up socket/subscriptions, no ghost rooms |
+| 45 | Reconnect after logout; client attempts restoring D42 room | Never restores without re-verifying |
+| 46 | Event bus receives `tenantId=South` from untrusted publisher | Never fans out cross-tenant |
+| 47 | D42 event pushed to revoked Bình | Fails; recipient check/invalidation required |
+| 48 | D42 event pushes secret-laden `fullDocumentRow` to viewer Bình | Fails; per-recipient projection required |
+| 49 | WS node 1 revokes, WS node 2 lags invalidation | Staleness window must match contract; never claim instant |
+| 50 | D42 subscription misused to receive D43 events | Fails; bind resource ID/type |
+| 51 | Room key uses `documentId` only, colliding across North/South | Fails; requires namespacing and tenant check |
+| 52 | Slow client grows outbound queue unboundedly | Bounded queue, drops/closes per policy |
+| 53 | Others' presence pushed when Bình lacks presence rights | Fails; separate `presence:read` action |
+| 54 | WebSocket comment saved with body-claimed author | Fails; actor must come from session |
+| 55 | PIP/DB times out at subscribe | Never `PERMIT`, adds no subscription |
+| 56 | PIP times out during fan-out | Suppresses unverified event |
+| 57 | PIP times out during comment commit | Writes neither comment nor outbox |
+| 58 | API sends `COMMENT_COMMITTED` ACK pre-DB commit then DB fails | Fails; ACK only post-commit |
+| 59 | HTTP REST blocks comment while WS comment bypasses policy | Fails; service authorization must be consistent |
+| 60 | D42 replay cursor used to fetch D43 history | `DENY`; cursor is not capability |
+| 61 | Server audit log contains raw cookie/WS ticket | Fails, credential exposure |
+| 62 | Subscribe `PERMIT` logged as `event delivered` when send fails | Fails, decision differs from execution outcome |
+| 63 | WebSocket sends `1006` in close frame | Violates protocol; send valid close code |
+| 64 | Another user uses Lan's `sessionId`/`connectionId` for stop/room ops | Cannot hijack/control Lan's socket via ID alone |
 
-### Kiểm thử theo lớp
+### Layered Testing Strategy
 
-1. **Handshake/security:** Origin exact-match, cookie/token verification, SameSite/cross-site test, TLS/trusted proxy, invalid Host, upgrade timeout và connection quota.
-2. **PDP unit:** actor/session/epoch, tenant membership, owner/ACL, object status, subscribe vs comment, unknown action, thiếu facts.
-3. **Protocol integration:** WebSocket frames thật, JSON parser/schema, binary/compression, IDs, duplicate fields, unauthorized room, ACK/error.
-4. **Business DB:** comment transaction, CAS/recheck khi revoke, idempotency, rollback/outbox, no write-on-deny.
-5. **Fan-out/delivery:** event source, recipient revalidation, per-recipient field projection, revoked subscription, cross-tenant/pubsub.
-6. **Concurrency:** role/ACL revoke giữa handshake-subscribe, subscribe-send, PDP-commit và node invalidation; network disconnect/reconnect.
-7. **Cross-entry:** REST, WebSocket, GraphQL, gRPC, queue/worker và replay API phải dùng equivalent authorization.
-8. **Privacy/availability:** presence, typing/read receipts, 403 enumeration, rate limit, slow consumers, trace/log/secret exposure.
+1. **Handshake/security:** exact-match Origin, cookie/token validation, SameSite/cross-site tests, TLS/trusted proxy, invalid Host, upgrade timeouts, and connection quotas.
+2. **PDP unit:** actor/session/epoch, tenant membership, owner/ACL, object status, subscribe vs. comment, unknown actions, missing facts.
+3. **Protocol integration:** real WebSocket frames, JSON parser/schema, binary/compression, IDs, duplicate fields, unauthorized rooms, ACKs/errors.
+4. **Business DB:** comment transactions, CAS/rechecks on revocation, idempotency, rollbacks/outboxes, no write-on-deny.
+5. **Fan-out/delivery:** event provenance, recipient revalidation, per-recipient field projections, revoked subscriptions, cross-tenant/pubsub.
+6. **Concurrency:** role/ACL revocation between handshake-subscribe, subscribe-send, PDP-commit, and node invalidation; network disconnects/reconnects.
+7. **Cross-entry:** REST, WebSockets, GraphQL, gRPC, queues/workers, and replay APIs must enforce equivalent authorization.
+8. **Privacy/availability:** presence, typing/read receipts, 403 enumeration, rate limits, slow consumers, trace/log/secret exposure.
 
-**Không dừng ở status hoặc error frame.** Với yêu cầu bị từ chối, phải quan sát **DB, outbox, danh sách room, event đến từng socket, cache và file/job**. Socket gửi `FORBIDDEN` nhưng vẫn broadcast nội dung đã bị cấm là lỗ hổng nghiêm trọng.
+**Never stop at status codes or error frames.** For denied requests, observe **DB, outboxes, room lists, frames arriving at every socket, caches, and files/jobs**. A socket returning `FORBIDDEN` while still broadcasting forbidden content is a critical vulnerability.
 
-## 26. Tự động hóa kiểm thử theo bất biến
+## 26. Automating Tests by Invariants
 
-### 26.1. Test PDP với oracle tách khỏi implementation
+### 26.1. Testing the PDP with an Implementation-Independent Oracle
 
-Ví dụ bộ dữ kiện test, nơi `makeTrustedFixture` cung cấp principal/session/membership/tenant/document **từ fixture giả lập**, không từ message JSON tự khai:
+Example test dataset where `makeTrustedRealtimeFixture` supplies principal/session/membership/tenant/document **from synthetic fixtures**, never self-declared message JSON:
 
 ```ts
-// PSEUDOCODE unit test: helpers/assert phải hiện thực trong test framework.
+// PSEUDOCODE unit test: helpers/assert must be implemented in test framework.
 const cases = [
   {
     actorId: "user:binh",
@@ -1284,109 +1284,109 @@ for (const testCase of cases) {
 }
 ```
 
-**Hạn chế:** Test PDP không chứng minh handshake, parser, room storage, giao dịch hoặc thực tế event có được đẩy tới socket hay không. Cần integration test bằng hai hoặc nhiều WebSocket clients trong môi trường test có DB và bus độc lập, quan sát outbound events của từng client.
+**Limitation:** PDP tests do not prove handshake, parser, room storage, transactions, or actual socket delivery work. Integration tests using two or more WebSocket clients against an independent DB and bus are required to observe each client's outbound events.
 
-### 26.2. Test end-to-end giữa hai socket
+### 26.2. Two-Socket End-to-End Test
 
 ```text
-Kết nối A: Lan@North, editor/owner D42
-Kết nối B: Bình@North, viewer/reader D42
+Connection A: Lan@North, editor/owner of D42
+Connection B: Bình@North, viewer/reader of D42
 
-1. A và B handshake đúng Origin/cookie.
-2. B subscribe D42 -> ACK SUBSCRIBED.
-3. A gửi comment hợp lệ -> DB comment + outbox commit.
-4. B nhận đúng projection "document.comment.created".
-5. Admin thu hồi reader ACL của Bình trên D42, commit.
-6. A gửi comment thứ hai.
-7. B KHÔNG nhận comment thứ hai, subscription bị gỡ hoặc deny.
-8. B thử tự comment -> FORBIDDEN, DB không thay đổi.
-9. B reconnect -> không tự được restore D42 subscription.
+1. A and B complete handshake with valid Origin/cookies.
+2. B subscribes D42 -> ACK SUBSCRIBED.
+3. A sends valid comment -> DB comment + outbox commit.
+4. B receives expected "document.comment.created" projection.
+5. Admin revokes Bình's reader ACL on D42 and commits.
+6. A sends a second comment.
+7. B DOES NOT receive the second comment; subscription removed or denied.
+8. B attempts to comment -> FORBIDDEN, DB untouched.
+9. B reconnects -> D42 subscription is not auto-restored.
 ```
 
-**Kiểm tra bằng DB và queue**, không chỉ chờ 100 ms rồi giả định không có event. Sử dụng test clock/event barriers và xác minh mốc revoke có hiệu lực theo contract; negative delivery test cần có cửa sổ quan sát hợp lý và kết quả hệ thống rõ ràng.
+**Verify against DB and queues**, rather than waiting 100 ms and assuming no event arrived. Use test clocks/event barriers and confirm revocation takes effect per contract; negative delivery tests need clear observation windows and explicit system outcomes.
 
-### 26.3. Các property-based/metamorphic invariants
+### 26.3. Property-Based / Metamorphic Invariants
 
-- **Actor binding:** Giữ mọi facts khác, thay `conn.verifiedActorId` thành principal không khớp session/actor → **không PERMIT**.
-- **Tenant monotonicity:** Đổi `op.tenantId` hoặc `doc.tenantId` ra ngoài tenant của socket → không PERMIT.
-- **Object isolation:** Nếu Bình không có ACL D43, việc thay `documentId=D42` sang `D43` không giữ PERMIT.
-- **Action non-equivalence:** `PERMIT document:subscribe` không suy ra `PERMIT document:comment:create`.
-- **Expiry/revocation:** `session.active=false`, epoch mismatch, membership expired hoặc tenant suspended → không PERMIT.
-- **Field minimization:** Thêm field mới vào entity/event schema không làm viewer tự nhận field chưa được cấp.
-- **No write on deny:** Bất kỳ comment request không được phép không tạo row comment, outbox hoặc ACK committed.
-- **No delivery on deny:** Nếu recipient không đủ quyền ở điểm send, không có private event/frame được gửi sau mốc revoke đã bảo đảm.
-- **Room containment:** Mọi subscription nội bộ phải mang `connectionId + tenantId + documentId` đúng facts đã verify; client string không trực tiếp làm key cho một room đặc quyền.
-- **Fail closed:** Timeout hoặc exception từ auth/session/PIP/PDP khi xử lý dữ liệu nhạy cảm không tạo `PERMIT`.
+- **Actor binding:** holding all other facts constant, changing `conn.verifiedActorId` to a principal mismatching session/actor → **never PERMIT**.
+- **Tenant monotonicity:** changing `op.tenantId` or `doc.tenantId` outside the socket's tenant → never PERMIT.
+- **Object isolation:** when Bình lacks D43 ACL, changing `documentId=D42` to `D43` never preserves PERMIT.
+- **Action non-equivalence:** `PERMIT document:subscribe` never implies `PERMIT document:comment:create`.
+- **Expiry/revocation:** `session.active=false`, epoch mismatch, expired membership, or suspended tenant → never PERMIT.
+- **Field minimization:** adding a new field to entity/event schemas never exposes ungranted fields to viewers.
+- **No write on deny:** any unauthorized comment request creates zero comment rows, outbox events, or committed ACKs.
+- **No delivery on deny:** if a recipient lacks permission at send time, zero private events/frames leave after the guaranteed revocation point.
+- **Room containment:** every internal subscription carries verified `connectionId + tenantId + documentId`; client strings never directly name privileged rooms.
+- **Fail closed:** auth/session/PIP/PDP timeouts or exceptions when handling sensitive data never produce `PERMIT`.
 
-Fuzz `Origin` với subdomain, default port, punycode/case normalization, URL có userinfo/path, malformed handshake; fuzz payload với JSON duplicate keys, nesting, long UTF-8, binary frames, compression, unknown message type, encoded tenant ID, spoofed `actorId`; fuzz concurrency giữa `subscribe` và ACL revoke, `publish` và document status change, `fan-out` và session expiry.
+Fuzz `Origin` with subdomains, default ports, punycode/case normalization, URLs with userinfo/paths, and malformed handshakes; fuzz payloads with duplicate JSON keys, deep nesting, long UTF-8, binary frames, compression, unknown message types, encoded tenant IDs, and spoofed `actorId`; fuzz concurrency between `subscribe` and ACL revocation, `publish` and document state changes, and `fan-out` and session expiry.
 
-## 27. Bài tập tình huống
+## 27. Case Study Exercise
 
-Một ứng dụng cộng tác có tenant North và South. D42 của Lan thuộc North, Bình được xem D42 nhưng không được tạo comment. D43 của Minh cũng thuộc North nhưng private. D99 của Hòa thuộc South. WebSocket của Bình được mở bằng cookie hợp lệ và Origin `https://app.example.test`; socket được bind vào North. Policy kiểm quyền ở message và lúc fan-out, không cấp quyền gửi chỉ vì subscribe.
+A collaboration app has tenants North and South. Lan's D42 is in North; Bình may view D42 but cannot comment. Minh's D43 is also in North and private. Hòa's D99 is in South. Bình's WebSocket opens with a valid cookie and Origin `https://app.example.test`; the socket binds to North. Policy checks permissions on messages and during fan-out, never granting write access from subscribe.
 
-Hãy trả lời:
+Answer the following:
 
-1. Bình mở socket và gửi `document.subscribe` cho D42. Điều gì cần kiểm ở handshake và ở message?
-2. Bình đổi `documentId` sang D43 mà vẫn ở North. Kết quả?
-3. Bình gửi `{"type":"document.comment.create","documentId":"D42","role":"editor"}`.
-4. Một trang `https://evil.example` thử mở `wss://app.example.test/...` khi browser có cookie phiên của Bình. Nguy cơ gì và kiểm tra nào chặn?
-5. Bình đã subscribe D42. Admin xóa reader ACL của Bình nhưng server chưa xóa room. Lan comment mới trên D42. Có được push tới Bình không?
-6. Bus gửi sự kiện với `tenantId=South`, `documentId=D99` đến WS node của North; message chưa được xác thực producer.
-7. Node WS gửi `fullDocumentRow` gồm cả token/PII tới room mà Lan và Bình cùng tham gia.
-8. Bình logout trên web, nhưng socket vẫn mở thêm 30 phút. Một heartbeat cứ 10 giây giúp giữ TCP active.
-9. Bình có quyền subscribe D42 nhưng gửi `unsubscribe` với `connectionId` của Lan.
-10. Worker nhận queue job gửi notification D42 sau khi membership Bình ở North bị revoke; worker có service account quyền DB cao.
-11. Bị mất ACK comment của Lan, client retry cùng `clientMessageId`. Làm sao tránh tạo comment hai lần?
-12. Khi PIP timeout trong `fan-out`, backend có nên gửi event trước rồi audit lỗi không?
+1. Bình opens a socket and sends `document.subscribe` for D42. What must be checked at handshake and on the message?
+2. Bình changes `documentId` to D43 while staying in North. What happens?
+3. Bình sends `{"type":"document.comment.create","documentId":"D42","role":"editor"}`.
+4. A site `https://evil.example` attempts to open `wss://app.example.test/...` while the browser holds Bình's session cookie. What is the risk and what stops it?
+5. Bình has subscribed to D42. Admin deletes Bình's reader ACL while the server has not yet removed him from the room. Lan posts a new comment on D42. Should it be pushed to Bình?
+6. The bus sends an event with `tenantId=South`, `documentId=D99` to a North WS node; the message lacks producer authentication.
+7. The WS node broadcasts `fullDocumentRow` containing tokens/PII to a room shared by Lan and Bình.
+8. Bình logs out on the web, yet the socket stays open another 30 minutes. A heartbeat every 10 seconds keeps TCP active.
+9. Bình is permitted to subscribe to D42, yet sends `unsubscribe` with Lan's `connectionId`.
+10. A worker receives a queue job to send a D42 notification after Bình's North membership is revoked; the worker uses a high-privilege DB service account.
+11. Lan's comment ACK is lost, so the client retries the same `clientMessageId`. How do we avoid creating duplicate comments?
+12. When PIP times out during `fan-out`, should the backend push the event first and audit the error afterward?
 
-**Đáp án tham khảo:**
+**Reference Answers:**
 
-| Câu | Kết luận | Lý do |
+| Question | Conclusion | Reason |
 | --- | --- | --- |
-| 1 | Handshake kiểm Origin/session/membership; message kiểm action D42/ACL/tenant | Connection authentication không thay object authorization |
-| 2 | `DENY` | BOLA/IDOR, Bình không có quyền D43 |
-| 3 | Reject schema hoặc `DENY` | Role client tự khai không có giá trị; viewer không được comment |
-| 4 | CSWSH | Cookie có thể được gửi tự động; exact Origin allowlist và cookie/session/CSRF controls |
-| 5 | **Không được gửi** sau mốc revoke theo contract | Room membership cũ không chứng minh quyền nhận sự kiện hiện tại |
-| 6 | Không fan-out | Event producer/source, tenant và resource phải được verify |
-| 7 | Không đạt | Cần projection từng recipient, không broadcast entity bí mật |
-| 8 | Không cho hoạt động trái quyền | Ping/heartbeat không thay session auth expiry/revoke |
-| 9 | Không xóa subscription của Lan | Chỉ thao tác trên state của socket hiện tại |
-| 10 | Revalidate quyền khi execute/delivery | Service credential không khuếch đại user grant |
-| 11 | Dùng idempotency key scoped và transaction/outbox | Retry không tạo side effect trùng |
-| 12 | **Không** | PIP không xác minh được → không PERMIT, không phát dữ liệu |
+| 1 | Handshake checks Origin/session/membership; message checks D42 action/ACL/tenant | Connection authentication does not replace object authorization |
+| 2 | `DENY` | BOLA/IDOR; Bình lacks D43 permissions |
+| 3 | Schema reject or `DENY` | Client-claimed roles carry zero weight; viewers cannot comment |
+| 4 | CSWSH | Cookies can attach automatically; exact Origin allowlist and cookie/session/CSRF controls |
+| 5 | **Must not send** past the contract revocation point | Stale room membership does not prove current read permission |
+| 6 | Do not fan out | Event producer/source, tenant, and resource must be verified |
+| 7 | Fails | Requires per-recipient projection, never broadcast confidential entities |
+| 8 | Must not stay authorized | Ping/heartbeat does not override session auth expiry/revocation |
+| 9 | Does not drop Lan's subscription | Only operate on current socket's state |
+| 10 | Revalidate permission at execute/delivery | Service credentials never amplify user grants |
+| 11 | Use scoped idempotency key and transaction/outbox | Retries do not duplicate side effects |
+| 12 | **No** | Unverifiable PIP → never PERMIT, disclose no data |
 
-### Bài thực hành mở rộng
+### Extended Practice
 
-Hãy thiết kế `document.presence.subscribe` tách khỏi `document.subscribe`. Presence payload chỉ gồm `displayName`, trạng thái online và thời điểm hoạt động được làm tròn. Xác định: permission mới, cách xác minh recipient, tenant/field restrictions, TTL của event, cơ chế không rò số lượng người đang xem private document, test khi ACL bị revoke và phương án tránh lộ presence qua `list rooms`.
+Design `document.presence.subscribe` separately from `document.subscribe`. Presence payloads contain only `displayName`, online status, and coarsened activity timestamps. Specify: the new permission, how recipients are verified, tenant/field restrictions, event TTL, how to avoid leaking viewer counts on private documents, tests when ACLs are revoked, and how to prevent leaking presence via `list rooms`.
 
-Một bài nâng cao khác: cung cấp `cursor` để client reconnect nhận missed events. Thiết kế xác minh cursor, quyền xem history theo **từng event/row**, hạn giữ dữ liệu và cách chặn replay sang tài liệu khác tenant.
+Another advanced exercise: provide a `cursor` so reconnecting clients receive missed events. Design cursor verification, **per-event/row** history read permissions, data retention bounds, and defenses against replaying events from another tenant's document.
 
-## 28. Checklist trước khi đưa WebSocket authorization vào production
+## 28. Pre-Production WebSocket Authorization Checklist
 
-- [ ] Định nghĩa **trusted handshake** với WSS/TLS, Host/proxy policy, Origin allowlist và session/token verifier.
-- [ ] Với browser cookie auth, cân nhắc **CSWSH, SameSite và CSRF**; không coi Origin là authentication.
-- [ ] Không đặt bearer token dài hạn trong URL/log; one-time ticket nếu dùng phải ngắn hạn/single-use.
-- [ ] Actor/server session/epoch đến từ nguồn tin cậy; không lấy `userId`/`role` từ message.
-- [ ] Socket bind đúng tenant/audience, giới hạn kết nối và session lifetime.
-- [ ] Mỗi `type` có **server action mapping**; parser schema strict và message-size/rate limits.
-- [ ] `subscribe` check actor/membership/object/tenant/ACL, không cho client join room tùy ý.
-- [ ] `publish/comment` check **action riêng** và reauthorize tại commit; không suy quyền từ subscribe.
-- [ ] `unsubscribe` chỉ xóa subscription của socket hiện tại, không sửa ACL/room của người khác.
-- [ ] Query/transaction có tenant+resource scope, optimistic/concurrency guard và idempotency.
-- [ ] Comment/event/outbox cùng commit nếu cần audit/atomic delivery; ACK chỉ sau commit.
-- [ ] Bus producer đáng tin, event schema/tenant verified, không fan-out raw client payload.
-- [ ] **Outbound PEP** kiểm recipient còn quyền và projection fields được phép tại send.
-- [ ] Presence/typing/read receipts có permission và privacy rule riêng.
-- [ ] Role/ACL/tenant/session revoke làm subscription mất quyền; session expired phải cleanup/close.
-- [ ] Reconnect/resubscribe/replay phải **authorize lại**, không restore permission stale.
-- [ ] Cache/rooms/pubsub keys không trộn principal/tenant/resource/action/version; kiểm thời hạn.
-- [ ] Backpressure và bounded queue; không giữ private messages vô hạn khi slow/disconnected.
-- [ ] Gateway và service-level WS PEP bảo vệ cả đường direct, không chỉ REST middleware.
-- [ ] Audit actor, tenant, document, action, decision và **execution outcome** riêng; không log credentials.
-- [ ] Test CSWSH, BOLA, BFLA, cross-tenant, revoked subscriber, field leak, concurrency, queue và error paths.
-- [ ] Negative tests xác minh **DB + event bus + per-socket outbound frames**, không chỉ lỗi trả về.
+- [ ] Define **trusted handshakes** with WSS/TLS, Host/proxy policy, Origin allowlist, and session/token verifier.
+- [ ] For browser cookie auth, account for **CSWSH, SameSite, and CSRF**; never treat Origin as authentication.
+- [ ] Never place long-lived bearer tokens in URLs/logs; one-time tickets (if used) must be short-lived and single-use.
+- [ ] Actor/server session/epoch come from trusted sources; never read `userId`/`role` from messages.
+- [ ] Sockets bind to the right tenant/audience with connection limits and bounded session lifetimes.
+- [ ] Every `type` has a **server action mapping**; strict schema parsers and message-size/rate limits enforced.
+- [ ] `subscribe` verifies actor/membership/object/tenant/ACL; clients cannot join arbitrary rooms.
+- [ ] `publish/comment` verifies a **separate action** and reauthorizes at commit; never inferred from subscribe.
+- [ ] `unsubscribe` removes only the current socket's subscription, never modifying ACLs or others' rooms.
+- [ ] Queries/transactions enforce tenant+resource scope, optimistic/concurrency guards, and idempotency.
+- [ ] Comments/events/outboxes commit together when atomic audit/delivery is required; ACKs follow commits.
+- [ ] Bus producers are trusted, event schemas/tenants verified, raw client payloads never fanned out.
+- [ ] **Outbound PEP** confirms recipient still holds permission and projects allowed fields at send time.
+- [ ] Presence/typing/read receipts enforce distinct permissions and privacy rules.
+- [ ] Role/ACL/tenant/session revocation invalidates subscriptions; expired sessions clean up and close.
+- [ ] Reconnects/resubscribes/replays **re-authorize**, never restoring stale permissions.
+- [ ] Cache/room/pubsub keys never mix principal/tenant/resource/action/version; verify TTLs.
+- [ ] Backpressure and bounded queues enforced; never retain private messages unboundedly for slow/disconnected clients.
+- [ ] Gateway and service-level WS PEPs guard direct paths too, not only REST middleware.
+- [ ] Audit actor, tenant, document, action, decision, and **execution outcome** separately; never log credentials.
+- [ ] Test CSWSH, BOLA, BFLA, cross-tenant, revoked subscribers, field leaks, concurrency, queues, and error paths.
+- [ ] Negative tests verify **DB + event bus + per-socket outbound frames**, not merely error responses.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-**WebSocket authorization phải bảo vệ toàn bộ vòng đời kết nối, không chỉ lúc HTTP Upgrade.** Xác thực session/token và kiểm Origin giúp thiết lập trust ban đầu, nhưng **mỗi message** vẫn cần PDP/PEP theo **subject – action – resource – context**, RBAC/ABAC, tenant, owner/ACL và trạng thái hiện hành. Quyền `subscribe` **không** cấp quyền `publish`; room/channel ID từ client chỉ là selector. Khi server **push** event, nó cũng phải kiểm quyền của **từng người nhận**, projection dữ liệu, revoke và thời gian hiệu lực. Gateway, cookie, WSS, room/pubsub và service account không thay thế object/field authorization. Hệ thống an toàn cần **deny by default, revalidation/consistency ở commit và delivery, audit, token/session revocation, rate limits và kiểm thử CSWSH/BOLA/BFLA/cross-tenant/fan-out leakage** trên cả WebSocket lẫn các đường REST/worker liên quan.
+**WebSocket authorization must protect the entire connection lifecycle, not just the HTTP Upgrade.** Verifying sessions/tokens and checking Origin establishes initial trust, yet **every message** still requires PDP/PEP evaluation by **subject – action – resource – context**, RBAC/ABAC, tenant, owner/ACL, and current state. `subscribe` permission **never** grants `publish`; client-supplied room/channel IDs are only selectors. When the server **pushes** events, it must verify **each recipient's** permissions, field projections, revocations, and validity windows. Gateways, cookies, WSS, rooms/pubsub, and service accounts do not replace object/field authorization. A secure system requires **deny by default, commit- and delivery-time revalidation/consistency, auditing, token/session revocation, rate limits, and testing for CSWSH/BOLA/BFLA/cross-tenant/fan-out leakage** across both WebSockets and related REST/worker paths.

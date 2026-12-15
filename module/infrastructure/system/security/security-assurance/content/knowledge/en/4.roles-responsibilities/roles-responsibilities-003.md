@@ -1,260 +1,260 @@
-# System owner: trách nhiệm sở hữu hệ thống trong security assurance
+# System Owner: System Ownership Responsibilities in Security Assurance
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **system owner (chủ sở hữu hệ thống)** chịu trách nhiệm về điều gì trong vòng đời hệ thống và vì sao vai trò này quan trọng đối với bảo mật.
-2. Phân biệt system owner với business owner, product owner, data owner, risk owner, control owner, đội phát triển, đội vận hành, security assurance và kiểm toán.
-3. Xác định phạm vi hệ thống, các phụ thuộc, ranh giới tin cậy và bằng chứng cần có trước khi đưa ra khẳng định về trạng thái bảo mật.
-4. Tổ chức trách nhiệm từ yêu cầu bảo mật, đánh giá rủi ro và thiết kế security controls đến kiểm thử, triển khai, giám sát, audit và khắc phục phát hiện.
-5. Xử lý đúng các trường hợp đa đội, dùng dịch vụ đám mây, thuê ngoài, thay đổi người sở hữu và quyết định chấp nhận rủi ro vượt thẩm quyền.
+1. Explain what a **system owner** is accountable for throughout the system lifecycle and why this role is critical to security.
+2. Distinguish the system owner from the business owner, product owner, data owner, risk owner, control owner, development team, operations team, security assurance, and audit.
+3. Define system scope, dependencies, trust boundaries, and required evidence before making assertions about security posture.
+4. Organize accountability from security requirements, risk assessment, and security control design through testing, deployment, monitoring, audits, and finding remediation.
+5. Properly handle multi-team setups, cloud services, outsourcing, ownership transitions, and risk acceptance decisions exceeding delegated authority.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là **đánh giá có bằng chứng** rằng hệ thống đáp ứng các mục tiêu bảo mật. System owner đóng vai trò kết nối hoạt động kỹ thuật với trách nhiệm quản trị: bảo đảm có phạm vi đánh giá rõ ràng, các yêu cầu và kiểm soát được giao người thực hiện, bằng chứng được thu thập và các khoảng trống được xử lý trong cả phát triển lẫn vận hành.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is **evidence-based assessment** that systems meet security objectives. The system owner connects technical execution with governance accountability: ensuring clear assessment scope, assigned owners for requirements and controls, collected evidence, and addressed gaps across both development and operations.
 
-## 1. System owner là ai?
+## 1. Who Is a System Owner?
 
-**System owner** là cá nhân hoặc vai trò được tổ chức chính thức giao **trách nhiệm giải trình về một hệ thống xác định** trong suốt vòng đời mà tổ chức quản lý hệ thống đó. Tùy cơ cấu, tên chức danh có thể là application owner, service owner, IT system owner hoặc platform owner; điều cần quan tâm là **phạm vi trách nhiệm và thẩm quyền được ghi nhận**, không phải tên gọi.
+A **system owner** is an individual or role formally assigned by the organization with **accountability for a defined system** throughout the lifecycle during which the organization manages that system. Depending on organizational structure, the title may be application owner, service owner, IT system owner, or platform owner; what matters is the **documented scope of responsibility and authority**, not the job title.
 
-Ở góc độ security assurance, system owner phải có khả năng trả lời:
+From a security assurance perspective, a system owner must be able to answer:
 
-- Hệ thống mình sở hữu là hệ thống nào, phục vụ mục tiêu gì và những thành phần nào thuộc phạm vi?
-- Hệ thống xử lý thông tin gì, mức nhạy cảm ra sao, kết nối tới bên nào và phụ thuộc những dịch vụ nào?
-- Mục tiêu bảo mật và yêu cầu áp dụng là gì? Ai chịu trách nhiệm triển khai từng **security control**?
-- Có bằng chứng nào chứng minh kiểm soát đã được triển khai đúng và **hoạt động hiệu quả** trên phiên bản/môi trường đang chạy?
-- Còn rủi ro, lỗ hổng, phát hiện audit, ngoại lệ và phụ thuộc nào chưa xử lý? Ai quyết định và khi nào phải xem xét lại?
-- Khi hệ thống thay đổi, xảy ra sự cố hoặc ngừng sử dụng, ai điều phối và bảo đảm các nghĩa vụ bảo mật tiếp tục được thực hiện?
+- Which system do I own, what objective does it serve, and which components are in scope?
+- What information does the system process, how sensitive is it, who does it connect to, and which services does it depend on?
+- What are the applicable security objectives and requirements? Who is accountable for implementing each **security control**?
+- What evidence proves that controls are properly implemented and **operating effectively** in the running version/environment?
+- What risks, vulnerabilities, audit findings, exceptions, and dependencies remain unresolved? Who decides and when must they be reviewed again?
+- When the system changes, experiences an incident, or is retired, who coordinates and ensures security obligations continue to be met?
 
-**Điểm cốt lõi:** System owner **chịu trách nhiệm về khả năng quản trị và chứng minh trạng thái an toàn của hệ thống trong phạm vi được giao**. Vai trò này không đòi hỏi tự viết mọi dòng mã, vận hành mọi máy chủ hay tự thực hiện tất cả bài kiểm thử.
+**Core point:** The system owner is **accountable for governing and substantiating the security state of the system within assigned scope**. This role does not require personally writing every line of code, operating every server, or executing every test.
 
-### 1.1. “Sở hữu” là trách nhiệm giải trình, không nhất thiết là quyền sở hữu pháp lý
+### 1.1. “Ownership” Is Accountability, Not Necessarily Legal Ownership
 
-Một doanh nghiệp có thể thuê hạ tầng, dùng SaaS hoặc thuê nhà thầu phát triển nhưng vẫn cần một **system owner nội bộ** cho hệ thống phục vụ hoạt động của mình. Chủ sở hữu phải biết phần nào do bên cung cấp kiểm soát, phần nào do tổ chức tự kiểm soát, và căn cứ nào có thể dùng để kiểm chứng cam kết của các bên.
+An enterprise may lease infrastructure, use SaaS, or hire contractors to build software, yet still requires an **internal system owner** for the system supporting its operations. That owner must know which parts are controlled by the vendor, which parts are controlled by the organization, and what basis can be used to verify each party's commitments.
 
-Tương tự, system owner có thể giao việc cho team vận hành hoặc control owner, nhưng cần theo dõi kết quả và bảo đảm lỗ hổng không bị bỏ quên giữa các nhóm.
+Similarly, the system owner may delegate tasks to operations teams or control owners, while tracking outcomes to ensure gaps do not fall between teams.
 
-### 1.2. Bốn loại trách nhiệm chính
+### 1.2. Four Main Categories of Responsibility
 
-| Nhóm trách nhiệm | Câu hỏi mà system owner phải trả lời | Kết quả mong đợi |
+| Responsibility Area | Questions the System Owner Must Answer | Expected Outputs |
 |---|---|---|
-| **Phạm vi và tài sản** | Hệ thống gồm gì, ai dùng, dữ liệu đi đâu, phụ thuộc ai? | Bản mô tả hệ thống, inventory, sơ đồ luồng dữ liệu và ranh giới |
-| **Yêu cầu và biện pháp** | Các mục tiêu bảo mật nào áp dụng, ai hiện thực hóa chúng? | Danh sách yêu cầu, security controls, phân vai, kế hoạch kiểm tra |
-| **Bằng chứng và rủi ro** | Những kiểm soát nào thực sự hoạt động và khoảng trống nào còn tồn tại? | Kết quả kiểm thử, audit, risk register, danh sách phát hiện |
-| **Vòng đời và thay đổi** | Khi phát hành, có sự cố hoặc ngừng vận hành, ai xử lý? | Biên bản review, hồ sơ triển khai, kế hoạch ứng phó, bàn giao/retirement |
+| **Scope and assets** | What comprises the system, who uses it, where does data flow, who does it depend on? | System description, inventory, data-flow and boundary diagrams |
+| **Requirements and measures** | Which security objectives apply, and who implements them? | Requirements list, security controls, role assignments, verification plan |
+| **Evidence and risk** | Which controls actually work, and what gaps still exist? | Test results, audits, risk register, findings list |
+| **Lifecycle and change** | Upon release, incident, or decommissioning, who handles it? | Review minutes, deployment records, response plans, handover/retirement |
 
-## 2. Phân biệt system owner với các vai trò liên quan
+## 2. Distinguishing the System Owner from Related Roles
 
-Trong thực tế, một người có thể kiêm nhiều vai trò, nhưng **trách nhiệm phải được phân định theo từng quyết định và hoạt động**. Bảng sau là mô hình minh họa; tổ chức có thể phân chia khác nếu quyền hạn và trách nhiệm vẫn nhất quán.
+In practice, one person may wear multiple hats, but **accountability must be delineated per decision and activity**. The table below is an illustrative model; organizations may divide duties differently provided authority and accountability remain consistent.
 
-| Vai trò | Đối tượng chịu trách nhiệm chính | Mối liên hệ với system owner |
+| Role | Primary Object of Accountability | Relationship to System Owner |
 |---|---|---|
-| **System owner** | Vòng đời và trạng thái quản trị của **một hệ thống xác định** | Điều phối tổng thể yêu cầu, triển khai, bằng chứng và khắc phục |
-| **Business owner** | Kết quả, giá trị và mục tiêu nghiệp vụ | Xác định tác động nghiệp vụ và ưu tiên; có thể đồng thời là system owner |
-| **Product owner** | Giá trị sản phẩm, backlog, phạm vi tính năng | Đưa yêu cầu bảo mật vào ưu tiên sản phẩm và tiêu chí nghiệm thu |
-| **Information / data owner** | Mục đích sử dụng, phân loại, quyền truy cập và vòng đời dữ liệu | Xác định mức bảo vệ mà hệ thống phải đáp ứng |
-| **Risk owner** | Việc quản lý và quyết định xử lý **một rủi ro cụ thể** ảnh hưởng đến mục tiêu được giao | Có thể khác system owner; phối hợp đánh giá rủi ro còn lại |
-| **Control owner** | Thiết kế/vận hành/bằng chứng của **một kiểm soát** | Cung cấp trạng thái và bằng chứng để system owner tổng hợp |
-| **Engineering / DevOps / Operations** | Thực hiện xây dựng, triển khai, cấu hình, vận hành và ứng phó theo phân công | Đảm nhiệm nhiều hoạt động thực thi và khắc phục |
-| **Security / GRC / Assurance** | Phương pháp đánh giá, tư vấn, kiểm tra và xác nhận theo nhiệm vụ | Cung cấp tiêu chí và đánh giá; có thể cần mức độc lập nhất định |
-| **Internal audit** | Đánh giá độc lập các hoạt động quản trị và kiểm soát | Kiểm tra kết luận và bằng chứng của các bên chịu trách nhiệm |
-| **Người có thẩm quyền chấp nhận rủi ro** | Quyết định chấp nhận rủi ro còn lại trong giới hạn được ủy quyền | Có thể là system owner, risk owner hoặc lãnh đạo cấp cao hơn |
+| **System owner** | Lifecycle and governance posture of **a defined system** | Coordinates overall requirements, implementation, evidence, and remediation |
+| **Business owner** | Business outcomes, value, and objectives | Defines business impact and priorities; may concurrently be system owner |
+| **Product owner** | Product value, backlog, feature scope | Incorporates security requirements into product priorities and acceptance criteria |
+| **Information / data owner** | Purpose of use, classification, access rights, and data lifecycle | Defines protection levels the system must satisfy |
+| **Risk owner** | Managing and deciding treatment for **a specific risk** affecting assigned objectives | May differ from system owner; collaborates on evaluating residual risk |
+| **Control owner** | Design/operation/evidence of **a control** | Supplies status and evidence for the system owner to synthesize |
+| **Engineering / DevOps / Operations** | Executing build, deploy, config, operations, and response as assigned | Carries out many implementation and remediation activities |
+| **Security / GRC / Assurance** | Assessment methodology, advisory, inspection, and verification per mandate | Provides criteria and evaluations; may require a degree of independence |
+| **Internal audit** | Independent assessment of governance and control activities | Examines conclusions and evidence from accountable parties |
+| **Risk acceptance authority** | Deciding to accept residual risk within delegated limits | May be system owner, risk owner, or higher leadership |
 
-**Tình huống dễ nhầm:** Một team Infrastructure vận hành cơ sở dữ liệu cho nhiều sản phẩm. Team này có thể là **control owner** của sao lưu và phân quyền DB dùng chung. Điều đó không có nghĩa trưởng nhóm Infrastructure tự động là **system owner** của mọi sản phẩm sử dụng cơ sở dữ liệu.
+**Common confusion:** An Infrastructure team operates databases for multiple products. That team may be the **control owner** for shared DB backups and access controls. That does not mean the Infrastructure lead is automatically the **system owner** for every product using the database.
 
-**Tình huống dễ nhầm khác:** Một system owner nhận kết quả kiểm thử xâm nhập có phát hiện nghiêm trọng. Họ phải bảo đảm có người xử lý, đánh giá tác động, báo cáo và chuyển cấp đúng lúc. Nhưng nếu chính sách yêu cầu hội đồng rủi ro phê duyệt mức rủi ro cao thì system owner **không tự có quyền chấp nhận** phát hiện chỉ vì hệ thống nằm trong phạm vi mình sở hữu.
+**Another common confusion:** A system owner receives a penetration test report with a critical finding. They must ensure someone addresses it, assess impact, report, and escalate promptly. However, if policy requires a risk committee to approve high-level risks, the system owner **does not have unilateral authority to accept** the finding merely because the system sits in their ownership scope.
 
-## 3. Xác định phạm vi và bổ nhiệm system owner
+## 3. Defining Scope and Appointing a System Owner
 
-Trước khi yêu cầu ai đó “chịu trách nhiệm bảo mật hệ thống”, tổ chức phải định nghĩa chính xác **hệ thống** được nhắc đến.
+Before asking someone to “be accountable for system security,” the organization must precisely define the **system** in question.
 
-### 3.1. Hồ sơ định danh hệ thống cần có
+### 3.1. Required System Identification Record
 
-Một hồ sơ tối thiểu nên ghi nhận:
+A minimum record should capture:
 
-| Trường thông tin | Ý nghĩa và ví dụ |
+| Field | Meaning and Example |
 |---|---|
-| **System ID, tên và mô tả** | `SYS-ORDER-01` – hệ thống quản lý đơn hàng |
-| **Mục tiêu nghiệp vụ và mức quan trọng** | Nhận đơn, cập nhật trạng thái, gửi sự kiện giao hàng; tác động nếu sai/hỏng |
-| **System owner và người thay thế** | Chức danh, cá nhân đang đảm nhiệm, đơn vị, kênh liên hệ và cơ chế bàn giao |
-| **Phạm vi thành phần** | Frontend, API, DB, hàng đợi, job nền, cấu hình, pipeline và môi trường liên quan |
-| **Dữ liệu và phân loại** | Đơn hàng, thông tin khách, địa chỉ giao hàng, lịch sử thao tác |
-| **Các ranh giới tin cậy** | Người dùng → API, API → DB, dịch vụ nội bộ → vendor, pipeline → production |
-| **Phụ thuộc và bên thứ ba** | Cloud, payment gateway, SMS provider, identity provider, kho dữ liệu |
-| **Môi trường / vùng triển khai** | Development, test, staging, production; khu vực lưu trữ/vận hành |
-| **Yêu cầu và nghĩa vụ** | Quy tắc truy cập, lưu giữ dữ liệu, khôi phục, ghi log, nghĩa vụ hợp đồng |
-| **Các đầu mối khác** | Business owner, data owner, risk owner, control owners, đội on-call |
-| **Lịch xem xét** | Ngày review gần nhất, ngày dự kiến review và sự kiện kích hoạt kiểm tra lại |
+| **System ID, name, and description** | `SYS-ORDER-01` – order management system |
+| **Business objective and criticality** | Receive orders, update status, emit shipping events; impact if incorrect/unavailable |
+| **System owner and deputy** | Role/title, current incumbent, unit, contact channels, and handover mechanism |
+| **Component scope** | Frontend, API, DB, queues, background jobs, configs, pipelines, and related environments |
+| **Data and classification** | Orders, customer info, shipping addresses, action history |
+| **Trust boundaries** | User → API, API → DB, internal service → vendor, pipeline → production |
+| **Dependencies and third parties** | Cloud, payment gateway, SMS provider, identity provider, data warehouse |
+| **Environments / deployment regions** | Development, test, staging, production; storage/operating regions |
+| **Requirements and obligations** | Access rules, data retention, recovery, logging, contractual obligations |
+| **Other points of contact** | Business owner, data owner, risk owner, control owners, on-call team |
+| **Review schedule** | Last review date, scheduled review date, and re-verification triggers |
 
-Định danh và phạm vi chính xác là điều kiện để kết luận có giá trị. Nếu kiểm thử chỉ bao phủ API phiên bản 2, không được lấy kết quả đó làm bằng chứng rằng toàn bộ hệ thống và luồng batch phiên bản 1 cũng an toàn.
+Accurate identification and scope are prerequisites for valid conclusions. If testing only covered API version 2, those results cannot be used as evidence that the entire system and version 1 batch flows are also secure.
 
-### 3.2. Phạm vi sở hữu và ranh giới tin cậy
+### 3.2. Ownership Scope and Trust Boundaries
 
-Xét hệ thống quản lý đơn hàng có kiến trúc đơn giản:
+Consider a simplified order management architecture:
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] -->|HTTPS| API["Order API"]
+    U["User"] -->|HTTPS| API["Order API"]
     API --> IDP["Identity provider"]
     API --> DB[("Order database")]
     API --> Q["Event queue"]
     Q --> W["Fulfillment worker"]
-    W --> SHIP["Đơn vị giao hàng"]
-    CI["CI/CD pipeline"] -. "Triển khai" .-> API
-    CI -. "Triển khai" .-> W
+    W --> SHIP["Shipping provider"]
+    CI["CI/CD pipeline"] -. "Deploys" .-> API
+    CI -. "Deploys" .-> W
     LOG["Audit / monitoring"] --- API
     LOG --- W
 ```
 
-System owner cần biết ai chịu trách nhiệm đối với:
+The system owner must know who is accountable for:
 
-1. **Quy tắc nghiệp vụ tại API:** Không đổi người nhận hàng sau khi đơn đã khóa, trừ khi có quy trình cho phép.
-2. **Phân quyền:** Người dùng chỉ thay đổi đơn hàng của mình; tài khoản nhân viên được giới hạn theo chức năng.
-3. **Truyền sự kiện:** Sự kiện gửi sang kho hoặc đối tác không làm đơn giao hai lần khi bị xử lý lặp.
-4. **Dữ liệu và khôi phục:** Bản sao lưu, truy cập DB, retention và đối chiếu sau khi khôi phục.
-5. **Chuỗi cung ứng phần mềm:** Quyền sửa pipeline, dependency, artifact, môi trường triển khai.
-6. **Ghi log và theo dõi:** Có bằng chứng truy vết thay đổi trạng thái và phát hiện lỗi.
-7. **Nhà cung cấp:** Khả năng kiểm tra nghĩa vụ bảo mật, SLA, thông báo sự cố và chia sẻ bằng chứng.
+1. **Business rules at the API:** Do not change the recipient after an order is locked, unless an authorized workflow permits it.
+2. **Authorization:** Users may only modify their own orders; staff accounts are restricted by function.
+3. **Event delivery:** Events sent to the warehouse or partner must not cause duplicate shipments on redelivery.
+4. **Data and recovery:** Backups, DB access, retention, and post-restore reconciliation.
+5. **Software supply chain:** Permissions to modify pipelines, dependencies, artifacts, and deployment environments.
+6. **Logging and monitoring:** Traceability evidence of state changes and error detection.
+7. **Vendors:** Ability to verify security obligations, SLAs, incident notifications, and evidence sharing.
 
-Không nhất thiết mọi thành phần đều có cùng chủ sở hữu. Có thể có **system owner chính của Order Management** và **system owner riêng của nền tảng Identity** hoặc platform dùng chung. Mối quan hệ phụ thuộc phải được ghi rõ: ai cung cấp kiểm soát nào, ai phụ thuộc vào kết quả, và ai chịu trách nhiệm khi có khoảng trống.
+Every component does not need the same owner. There can be a primary **Order Management system owner** and a separate **Identity platform system owner** or shared platform owner. Dependencies must be explicitly recorded: who provides which control, who relies on the result, and who is accountable when a gap occurs.
 
-### 3.3. Quy tắc bổ nhiệm và chuyển giao
+### 3.3. Appointment and Handover Rules
 
-Người được bổ nhiệm nên:
+The appointed individual should:
 
-- Hiểu hệ thống và những hậu quả chính khi hệ thống bị xâm phạm, thay đổi sai hoặc gián đoạn.
-- Có khả năng điều phối những đội cung cấp dịch vụ cho hệ thống.
-- Có quyền đề xuất nguồn lực, ưu tiên xử lý và đưa vấn đề lên cấp quyết định phù hợp.
-- Có kênh nhận thông tin về thay đổi, lỗ hổng, sự cố, kết quả kiểm thử và phát hiện kiểm toán.
-- Được ghi nhận bằng vai trò/chức danh **và người đang đảm nhiệm**, có người thay thế khi nghỉ phép hoặc chuyển công tác.
+- Understand the system and the main consequences if compromised, misconfigured, or disrupted.
+- Be able to coordinate teams delivering services to the system.
+- Have authority to request resources, prioritize remediation, and escalate issues to appropriate decision-makers.
+- Have channels to receive updates on changes, vulnerabilities, incidents, test results, and audit findings.
+- Be recorded by both role/title **and current individual**, with a designated deputy during leave or job transitions.
 
-Khi chuyển giao, cần kiểm đếm **các rủi ro mở, ngoại lệ còn hiệu lực, kiểm soát không đạt, phát hiện quá hạn, sự cố đang xử lý, tài sản/phụ thuộc và các quyết định đang chờ**. Việc chỉ thay tên người trên inventory mà không bàn giao nghĩa vụ và bằng chứng sẽ tạo ra khoảng trống trách nhiệm.
+During handover, one must inventory **open risks, active exceptions, failing controls, overdue findings, ongoing incidents, assets/dependencies, and pending decisions**. Simply changing a name in an inventory without handing over obligations and evidence creates an accountability gap.
 
-## 4. Trách nhiệm của system owner theo vòng đời hệ thống
+## 4. System Owner Responsibilities Across the System Lifecycle
 
-Vai trò này tồn tại từ khi hệ thống được hình thành đến khi dữ liệu, quyền truy cập và hạ tầng được xử lý xong lúc ngừng sử dụng.
+This role persists from system inception until data, access rights, and infrastructure are properly disposed of at retirement.
 
-| Giai đoạn | Việc system owner cần bảo đảm | Bằng chứng tiêu biểu |
+| Phase | What the System Owner Ensures | Typical Evidence |
 |---|---|---|
-| **Khởi tạo / mua sắm** | Có mục tiêu, ranh giới, người sở hữu, phân loại dữ liệu, đánh giá rủi ro sơ bộ và trách nhiệm nhà cung cấp | Hồ sơ hệ thống, yêu cầu ban đầu, risk assessment, hồ sơ lựa chọn vendor |
-| **Thiết kế** | Có yêu cầu bảo mật, threat modeling, quyết định kiến trúc và danh sách kiểm soát có người sở hữu | Sơ đồ luồng dữ liệu, threat model, bản thiết kế, control matrix |
-| **Phát triển / tích hợp** | Yêu cầu đi vào backlog, coding standards, review, kiểm thử và xử lý findings | Pull request, kết quả SAST/SCA, unit/integration test, ticket |
-| **Kiểm thử / chuẩn bị phát hành** | Có tiêu chí đạt, kiểm tra security controls, bằng chứng đúng phiên bản; rủi ro còn lại được đánh giá | Kết quả security test, bản tổng hợp findings, hồ sơ release |
-| **Triển khai** | Artifact, cấu hình, quyền và môi trường khớp bản được phê duyệt; có rollback phù hợp | Commit/build ID, deployment record, change approval, checklist |
-| **Vận hành** | Có người trực, giám sát, sao lưu/khôi phục, quản lý quyền, patching và xử lý sự cố | Alert/log, báo cáo access review, patch status, restore test |
-| **Thay đổi lớn** | Đánh giá lại rủi ro, phụ thuộc, data flow, kiểm soát và phạm vi kiểm thử | Change record, threat model cập nhật, regression test |
-| **Ngừng sử dụng** | Thu hồi quyền, thu hồi khóa/tài khoản, lưu trữ hoặc xóa dữ liệu theo nghĩa vụ và chấm dứt phụ thuộc | Decommission checklist, biên bản xóa/chuyển dữ liệu, xác nhận tắt dịch vụ |
+| **Initiation / procurement** | Clear objective, boundaries, owner, data classification, preliminary risk assessment, and vendor responsibilities | System record, initial requirements, risk assessment, vendor selection record |
+| **Design** | Security requirements, threat modeling, architectural decisions, and control list with owners | Data-flow diagrams, threat model, design docs, control matrix |
+| **Development / integration** | Requirements enter backlog, coding standards, reviews, testing, and finding resolution | Pull requests, SAST/SCA results, unit/integration tests, tickets |
+| **Testing / release readiness** | Passing criteria, security control checks, version-matched evidence; residual risk evaluated | Security test results, finding summary, release record |
+| **Deployment** | Artifacts, configs, permissions, and environments match approved version; suitable rollback exists | Commit/build ID, deployment record, change approval, checklist |
+| **Operations** | On-call coverage, monitoring, backup/restore, access management, patching, and incident handling | Alerts/logs, access review reports, patch status, restore tests |
+| **Major changes** | Reassess risks, dependencies, data flows, controls, and test scope | Change record, updated threat model, regression tests |
+| **Retirement** | Revoke permissions, revoke keys/accounts, archive or delete data per obligations, terminate dependencies | Decommission checklist, data deletion/transfer sign-off, service shutdown confirmation |
 
-**Lưu ý:** System owner chịu trách nhiệm **bảo đảm hoạt động được thực hiện và có bằng chứng**, còn người trực tiếp thực hiện có thể là engineering, QA, operations, bên cung cấp hoặc bộ phận security.
+**Note:** The system owner is accountable for **ensuring activities are executed and evidenced**, while direct execution may be performed by engineering, QA, operations, vendors, or security.
 
-### 4.1. Trước khi triển khai: điều kiện đưa vào vận hành
+### 4.1. Before Deployment: Readiness Conditions for Production
 
-Đối với một bản phát hành quan trọng, system owner nên xác nhận ít nhất:
+For a major release, the system owner should verify at minimum:
 
-1. Phạm vi thay đổi và các tài sản bị ảnh hưởng đã được xác định.
-2. Yêu cầu bảo mật quan trọng có test case và tiêu chí đạt rõ ràng.
-3. Kiểm tra quyền, dữ liệu đầu vào, toàn vẹn giao dịch, secrets, logging và khôi phục được thực hiện tương ứng với rủi ro.
-4. Những phát hiện chưa xử lý được đánh giá, có chủ thể chịu trách nhiệm, thời hạn và quyết định đúng thẩm quyền.
-5. Bản build thực tế được liên kết với mã nguồn, cấu hình, bằng chứng kiểm thử và bản sẽ triển khai.
-6. Có phương án giám sát, rollback và liên hệ khi phát hiện sự cố.
+1. Change scope and affected assets are defined.
+2. Critical security requirements have test cases and clear pass criteria.
+3. Checks for authorization, input validation, transaction integrity, secrets, logging, and recovery are performed proportional to risk.
+4. Open findings are evaluated with accountable owners, deadlines, and properly authorized decisions.
+5. The actual build is linked to source code, configuration, test evidence, and the deployed artifact.
+6. Monitoring, rollback plans, and incident contacts are in place.
 
-Điều kiện phát hành phải được tổ chức quy định dựa trên **mức rủi ro và tính trọng yếu**. Không phải hệ thống nào cũng phải dùng cùng một bộ công cụ hay số lượng kiểm thử; nhưng không được coi “pipeline màu xanh” là bằng chứng đủ khi các yêu cầu trọng yếu chưa được kiểm chứng.
+Release conditions must be set by the organization based on **risk level and materiality**. Not every system needs the same toolset or test volume; however, a “green pipeline” must never be accepted as sufficient evidence when critical requirements remain unverified.
 
-### 4.2. Trong vận hành: kiểm soát có thể mất hiệu lực
+### 4.2. In Operations: Controls Can Lose Effectiveness
 
-Một kiểm soát đạt trong môi trường test vẫn có thể không hoạt động trong production do cấu hình khác, tài khoản được cấp thêm quyền, phiên bản mới, data flow mới hoặc nhà cung cấp thay đổi hành vi.
+A control passing in a test environment can still fail in production due to differing configs, added account privileges, new versions, new data flows, or altered vendor behavior.
 
-System owner cần duy trì cơ chế để biết khi nào phải xem xét lại:
+The system owner must maintain mechanisms to know when to re-evaluate:
 
-- Có thay đổi lớn về kiến trúc, dữ liệu, API, đối tác, sản lượng hoặc mô hình phân quyền.
-- Xuất hiện lỗ hổng mới liên quan dependency hoặc thiết bị/hạ tầng đang dùng.
-- Một control owner báo không còn giám sát hoặc không đáp ứng cam kết.
-- Dịch vụ gặp sự cố, khôi phục thất bại, mất log hoặc phát hiện sai lệch dữ liệu.
-- Ngoại lệ hết hạn, findings quá hạn hoặc chủ thể quản lý thành phần thay đổi.
-- Có yêu cầu pháp lý, hợp đồng hoặc chính sách nội bộ mới áp dụng.
+- Major changes in architecture, data, APIs, partners, volume, or authorization models.
+- New vulnerabilities affecting active dependencies or infrastructure/appliances.
+- A control owner reports loss of monitoring or inability to meet commitments.
+- Service incidents, restore failures, lost logs, or detected data discrepancies.
+- Expired exceptions, overdue findings, or ownership changes for components.
+- Newly applicable legal, contractual, or internal policy requirements.
 
-## 5. Ma trận RACI cho security assurance của hệ thống
+## 5. RACI Matrix for System Security Assurance
 
-**RACI**: **R** (*Responsible*) là người thực hiện; **A** (*Accountable*) là người chịu trách nhiệm cuối cùng cho một hoạt động; **C** (*Consulted*) được tham vấn; **I** (*Informed*) được thông báo. Ma trận dưới đây chỉ là **minh họa**, cần điều chỉnh theo quy chế của từng tổ chức.
+**RACI**: **R** (*Responsible*) executes the work; **A** (*Accountable*) bears ultimate accountability for an activity; **C** (*Consulted*) provides input; **I** (*Informed*) is kept updated. The matrix below is **illustrative** and should be adapted to each organization's governance charter.
 
-| Hoạt động | System owner | Risk / business owner | Control / engineering owner | Security assurance | Cấp phê duyệt |
+| Activity | System Owner | Risk / Business Owner | Control / Engineering Owner | Security Assurance | Approval Authority |
 |---|---|---|---|---|---|
-| Duy trì inventory, phạm vi hệ thống và đầu mối | **A/R** | C | R | C | I |
-| Xác định mục tiêu bảo mật dựa trên tác động nghiệp vụ | R | **A** | C | C | I |
-| Thiết kế và hiện thực hóa kiểm soát kỹ thuật | A | C | **R** | C | I |
-| Tổ chức thu thập và liên kết bằng chứng toàn hệ thống | **A/R** | C | R | R/C | I |
-| Thực hiện đánh giá chuyên môn/kiểm thử được giao | C | I | R | **A/R** | I |
-| Đánh giá tác động và đề xuất xử lý một rủi ro cụ thể | R/C | **A/R** | C | C | I |
-| Phê duyệt chấp nhận rủi ro vượt hạn mức được giao | R/C | R | C | C | **A** |
-| Theo dõi triển khai hành động sửa lỗi ở các team | **A** | C | **R** | C | I |
-| Điều phối bảo mật khi thay đổi/retirement hệ thống | **A/R** | C | R | C | I |
+| Maintain inventory, system scope, and contacts | **A/R** | C | R | C | I |
+| Define security objectives based on business impact | R | **A** | C | C | I |
+| Design and implement technical controls | A | C | **R** | C | I |
+| Organize system-wide evidence collection and linking | **A/R** | C | R | R/C | I |
+| Perform assigned specialized assessment/testing | C | I | R | **A/R** | I |
+| Assess impact and propose treatment for a specific risk | R/C | **A/R** | C | C | I |
+| Approve risk acceptance exceeding delegated limits | R/C | R | C | C | **A** |
+| Track remediation implementation across teams | **A** | C | **R** | C | I |
+| Coordinate security during system changes/retirement | **A/R** | C | R | C | I |
 
-**Đọc ma trận đúng cách:** Một activity nên có **đầu mối A rõ ràng**. Cột system owner có thể là A khi chịu trách nhiệm quản trị thay đổi hoặc hoàn thiện bằng chứng; họ **không mặc nhiên** là A cho quyết định chấp nhận một rủi ro cụ thể nếu chính sách trao quyền cho risk owner hay cấp lãnh đạo khác. Kiểm thử độc lập cũng có thể do bộ phận assurance hoặc audit chịu trách nhiệm theo cơ chế riêng.
+**Reading the matrix properly:** Each activity should have **one clear A**. The system owner column may be A when governing change or consolidating evidence; they are **not automatically** A for accepting a specific risk if policy delegates that authority to a risk owner or higher executive. Independent testing may also fall to assurance or audit under a separate mandate.
 
-### 5.1. Khi hai system owners cùng phụ thuộc một control
+### 5.1. When Two System Owners Share Dependency on One Control
 
-Ví dụ Order API và Billing API cùng sử dụng dịch vụ Identity. Chủ sở hữu Identity có thể cung cấp bằng chứng về **MFA, quản lý khóa và khả năng sẵn sàng** của nền tảng. Tuy nhiên, chủ sở hữu Order API vẫn cần bằng chứng rằng **phân quyền đến từng đơn hàng** được áp dụng tại Order API. Bằng chứng MFA của Identity không chứng minh Order API không có lỗi IDOR.
+For example, Order API and Billing API both use the Identity service. The Identity owner can supply evidence regarding **MFA, key management, and platform availability**. However, the Order API owner still needs evidence that **per-order authorization** is enforced inside the Order API. Identity MFA evidence does not prove Order API lacks an IDOR flaw.
 
-Một cách phân ranh giới:
+One way to delineate boundaries:
 
-| Kiểm soát | Owner trực tiếp | Người tiêu thụ bằng chứng | Điểm phải xác minh thêm |
+| Control | Direct Owner | Evidence Consumer | Additional Verification Required |
 |---|---|---|---|
-| MFA cho tài khoản quản trị nền tảng | Identity control owner | Order system owner | Tài khoản truy cập Order có thực sự thuộc phạm vi bắt buộc MFA? |
-| Kiểm tra quyền truy cập đơn hàng | Order API control owner | Order system owner | Kiểm thử thay ID đơn của người dùng khác |
-| Sao lưu DB dùng chung | Database platform owner | Order system owner | Có khôi phục được **dữ liệu Order** với mục tiêu RPO/RTO đã thống nhất? |
-| Logging tập trung | Observability owner | Order system owner | Log nghiệp vụ có đầy đủ trường, được chuyển đến kho và có thể truy xuất? |
+| MFA for platform admin accounts | Identity control owner | Order system owner | Are accounts accessing Order actually within the enforced MFA scope? |
+| Order access authorization checks | Order API control owner | Order system owner | Testing substitution of another user's order ID |
+| Shared DB backups | Database platform owner | Order system owner | Can **Order data** be restored within agreed RPO/RTO targets? |
+| Centralized logging | Observability owner | Order system owner | Do business logs include required fields, reach storage, and remain searchable? |
 
-## 6. Từ mục tiêu bảo mật đến bằng chứng hệ thống
+## 6. From Security Objectives to System Evidence
 
-Muốn đưa ra kết luận assurance, system owner cần phối hợp xây dựng **chuỗi truy vết**:
+To reach an assurance conclusion, the system owner coordinates building a **traceability chain**:
 
 ```mermaid
 flowchart TD
-    A["Mục tiêu nghiệp vụ<br/>và mục tiêu bảo mật"] --> B["Rủi ro, giả định,<br/>yêu cầu có thể kiểm thử"]
-    B --> C["Security control<br/>và control owner"]
-    C --> D["Triển khai đúng phạm vi<br/>và phiên bản"]
-    D --> E["Kiểm thử, đánh giá,<br/>bằng chứng vận hành"]
-    E --> F{"Đã đạt tiêu chí?"}
-    F -- "Chưa" --> G["Finding / action plan<br/>và risk decision"]
+    A["Business objectives<br/>and security objectives"] --> B["Risks, assumptions,<br/>testable requirements"]
+    B --> C["Security controls<br/>and control owners"]
+    C --> D["Implementation matching<br/>scope and version"]
+    D --> E["Testing, assessment,<br/>operational evidence"]
+    E --> F{"Criteria met?"}
+    F -- "Not yet" --> G["Finding / action plan<br/>and risk decision"]
     G --> C
-    F -- "Đạt" --> H["Assurance conclusion<br/>với phạm vi/giới hạn"]
-    H --> I["Giám sát và tái đánh giá"]
+    F -- "Passed" --> H["Assurance conclusion<br/>with scope/limitations"]
+    H --> I["Monitoring and reassessment"]
     I --> B
 ```
 
-### 6.1. Ví dụ: một yêu cầu, nhiều loại bằng chứng
+### 6.1. Example: One Requirement, Multiple Evidence Types
 
-Giả sử mục tiêu của Order Management là: **người dùng không được xem hoặc sửa đơn hàng của người khác**.
+Suppose Order Management's objective is: **users must not view or modify another user's orders**.
 
-| Thành phần truy vết | Ví dụ cụ thể |
+| Traceability Component | Concrete Example |
 |---|---|
-| **Mục tiêu bảo mật** | Tính bí mật và toàn vẹn của đơn hàng theo quyền sở hữu |
-| **Rủi ro** | Người dùng thay `orderId` trên API và truy cập đơn không thuộc mình |
-| **Yêu cầu SEC-ORDER-01** | Mọi thao tác đọc/sửa đơn phải xác minh quyền đối với đúng đối tượng ở phía server |
-| **Control** | Policy kiểm tra quan hệ giữa authenticated subject và order owner |
+| **Security objective** | Confidentiality and integrity of orders based on ownership |
+| **Risk** | User alters `orderId` in API call and accesses an order not belonging to them |
+| **Requirement SEC-ORDER-01** | Every read/write order operation must verify server-side authorization for that exact object |
+| **Control** | Policy checking relationship between authenticated subject and order owner |
 | **Control owner** | Order API Engineering Lead |
-| **Bằng chứng thiết kế** | Sơ đồ API, chính sách phân quyền, review mô hình quyền |
-| **Bằng chứng kiểm thử** | Test đọc/sửa đơn thuộc người khác trả từ chối; không có thay đổi dữ liệu |
-| **Bằng chứng triển khai** | Build ID, commit, cấu hình và môi trường chứa phiên bản đã được kiểm thử |
-| **Bằng chứng vận hành** | Log quyết định từ chối, cảnh báo hành vi truy cập bất thường, đánh giá quyền định kỳ |
-| **Giới hạn kết luận** | Kiểm thử này chưa bảo đảm tính đúng đắn của mọi luồng xuất báo cáo hay batch; cần scope riêng |
+| **Design evidence** | API diagrams, authorization policy, permission model review |
+| **Testing evidence** | Tests reading/modifying another user's order return denial; no data modified |
+| **Deployment evidence** | Build ID, commit, config, and environment holding the tested version |
+| **Operational evidence** | Logs of denial decisions, alerts on anomalous access attempts, periodic access reviews |
+| **Conclusion limitations** | These tests do not yet guarantee correctness of all report exports or batch flows; separate scope needed |
 
-Đây là điểm phân biệt giữa **control exists** (có biện pháp), **control implemented** (đã triển khai) và **control effective** (đã chứng minh hiệu quả đối với trường hợp đe dọa trong phạm vi). System owner cần tránh thay thế bằng chứng hiệu quả bằng lời khẳng định từ nhóm triển khai.
+This distinguishes **control exists**, **control implemented**, and **control effective** (proven effective against in-scope threat scenarios). The system owner must avoid substituting assurances from the implementing team for effectiveness evidence.
 
-### 6.2. Các loại bằng chứng thường cần
+### 6.2. Types of Evidence Typically Required
 
-**Bằng chứng về thiết kế:** System context diagram, data-flow diagram, threat model, phân loại dữ liệu, yêu cầu bảo mật, đánh giá rủi ro, thiết kế access control, mã kiểm soát được review.
+**Design evidence:** System context diagrams, data-flow diagrams, threat models, data classification, security requirements, risk assessments, access control designs, reviewed control code.
 
-**Bằng chứng về triển khai:** Pull request, commit hash, bản build, artifact digest, thay đổi cấu hình, migration, change request, bản ghi triển khai và phê duyệt theo chính sách.
+**Implementation evidence:** Pull requests, commit hashes, builds, artifact digests, configuration changes, migrations, change requests, deployment records, and policy approvals.
 
-**Bằng chứng về hiệu quả:** Integration/security test, báo cáo pentest có phạm vi rõ, kết quả kiểm tra quyền, thử failover/restore, kết quả phân tích lỗ hổng, thử phát hiện và ứng phó sự cố, hoạt động đối soát.
+**Effectiveness evidence:** Integration/security tests, scoped pentest reports, permission check results, failover/restore tests, vulnerability analysis results, detection and incident response tests, reconciliation activities.
 
-**Bằng chứng về vận hành:** Access review, alert history, ticket sự cố, báo cáo patch, log kiểm toán, báo cáo nhà cung cấp, giám sát SLA/SLO, cuộc họp review risk register.
+**Operational evidence:** Access reviews, alert history, incident tickets, patch reports, audit logs, vendor reports, SLA/SLO monitoring, risk register review meetings.
 
-Mỗi bằng chứng cần trả lời được **kiểm soát nào**, **đối tượng nào**, **phiên bản/môi trường nào**, **khi nào**, **ai thực hiện/đánh giá**, **kết quả gì** và **giới hạn ở đâu**. Bằng chứng phải được bảo vệ khỏi sửa/xóa ngoài quyền và được lưu theo chính sách, không ghi thừa bí mật hoặc dữ liệu cá nhân.
+Each piece of evidence must answer **which control**, **which target**, **which version/environment**, **when**, **who executed/assessed**, **what result**, and **where limitations lie**. Evidence must be protected against unauthorized modification/deletion and retained per policy without unnecessarily storing secrets or personal data.
 
-### 6.3. Mẫu hồ sơ assurance cho system owner
+### 6.3. Sample Assurance Record for a System Owner
 
-Mẫu YAML dưới đây **chỉ minh họa cấu trúc thông tin**, không phải cấu hình công cụ hay mẫu bắt buộc theo một tiêu chuẩn cụ thể:
+The YAML sample below **only illustrates information structure**; it is not a tool configuration or mandatory template for a specific standard:
 
 ```yaml
 system:
@@ -298,177 +298,177 @@ assurance:
   nextReview: 2026-12-12
 ```
 
-Trạng thái `verified` chỉ có ý nghĩa khi **tiêu chí xác minh đã được định nghĩa** và liên kết bằng chứng thực tế. Mục `open-finding` cần có đầu mối, mức rủi ro, kế hoạch xử lý và theo dõi tới khi tái kiểm chứng. System owner không nên cho phép một báo cáo “đạt chung” che khuất các giới hạn scope hoặc kiểm soát quan trọng chưa đạt.
+The `verified` status only carries meaning when **verification criteria are defined** and linked to real evidence. An `open-finding` entry requires a contact, risk level, treatment plan, and tracking until re-verification. The system owner should not allow an “overall pass” report to obscure scope limitations or failing critical controls.
 
-## 7. Security controls và trách nhiệm điều phối
+## 7. Security Controls and Coordination Accountability
 
-System owner nên có danh mục những kiểm soát áp dụng cho hệ thống, nhưng **không cần tự làm owner của mọi kiểm soát**. Ví dụ cho một hệ thống API xử lý dữ liệu khách hàng:
+The system owner should maintain a catalog of controls applicable to the system, without **needing to personally own every control**. Example for an API system processing customer data:
 
-| Mục tiêu | Kiểm soát tiêu biểu | Control owner có thể phù hợp | Bằng chứng system owner cần nhận |
+| Objective | Typical Controls | Potentially Suitable Control Owner | Evidence System Owner Must Receive |
 |---|---|---|---|
-| Đúng người được truy cập | Authentication, authorization ở API, access review | IAM + API team | Chính sách quyền, kiểm thử IDOR, báo cáo review |
-| Dữ liệu không bị lộ | Phân loại, mã hóa đường truyền/lưu trữ, hạn chế truy cập | Data owner + platform | Cấu hình, kết quả kiểm tra phạm vi bảo vệ |
-| Dữ liệu không bị sửa sai | Transaction, ràng buộc dữ liệu, kiểm soát trạng thái, chống replay | Backend + DB team | Test trạng thái bất hợp lệ, concurrency, replay |
-| Dịch vụ có thể phục hồi | Backup, restore, failover, runbook | SRE / database owner | Kết quả restore test, RPO/RTO đạt được |
-| Có thể điều tra sự cố | Audit log, giám sát, cảnh báo, lưu vết | Application + observability | Log mẫu, tình trạng forwarding, thử cảnh báo |
-| Phát hành có kiểm soát | Review, SAST/SCA phù hợp, bảo vệ pipeline, artifact integrity | Engineering + DevSecOps | PR, kết quả scan đã xử lý, build/deploy record |
-| Secrets/keys được quản lý | Secret store, phân quyền, rotation, quy trình thu hồi | Platform/Security engineering | Cấu hình quyền, kiểm tra rotation/revocation |
-| Rủi ro vendor được theo dõi | Phân vai trách nhiệm, hợp đồng, báo cáo assurance, xử lý sự cố | Vendor manager / service owner | Ma trận trách nhiệm, báo cáo nhà cung cấp, ticket follow-up |
+| Right people gain access | Authentication, API authorization, access reviews | IAM + API team | Permission policies, IDOR tests, review reports |
+| Data is not exposed | Classification, encryption in transit/at rest, access restriction | Data owner + platform | Configurations, protection scope test results |
+| Data is not improperly altered | Transactions, data constraints, state checks, anti-replay | Backend + DB team | Invalid state, concurrency, and replay tests |
+| Service is recoverable | Backup, restore, failover, runbooks | SRE / database owner | Restore test results, achieved RPO/RTO |
+| Incidents are investigable | Audit logs, monitoring, alerts, trace trails | Application + observability | Sample logs, forwarding health, alert tests |
+| Controlled releases | Reviews, appropriate SAST/SCA, pipeline protection, artifact integrity | Engineering + DevSecOps | PRs, triaged scan results, build/deploy records |
+| Secrets/keys are managed | Secret store, permissions, rotation, revocation process | Platform / Security engineering | Permission configs, rotation/revocation checks |
+| Vendor risks are tracked | Responsibility split, contracts, assurance reports, incident handling | Vendor manager / service owner | Responsibility matrix, vendor reports, follow-up tickets |
 
-Các biện pháp và loại chứng cứ trên là **ví dụ lựa chọn theo rủi ro**. Không phải mọi hệ thống đều cần cùng một triển khai MFA, mTLS, HSM, SAST, pentest hay tần suất backup. Điều quan trọng là xác định rõ **yêu cầu nào áp dụng, vì sao, ai thực hiện, cách xác minh và cách đánh giá phần rủi ro còn lại**.
+The measures and evidence types above are **risk-based examples**. Not every system needs identical MFA, mTLS, HSM, SAST, pentest, or backup frequency. What matters is defining **which requirements apply, why, who executes, how to verify, and how residual risk is evaluated**.
 
-## 8. Hợp tác với security assurance và kiểm toán
+## 8. Working with Security Assurance and Audit
 
-### 8.1. Khi nhận kết quả kiểm thử hoặc finding
+### 8.1. Upon Receiving Test Results or Findings
 
-Một finding hữu ích cần có: **điều kiện gây lỗi, phạm vi, tài sản/tính năng bị ảnh hưởng, khả năng khai thác, tác động, cách tái hiện hoặc bằng chứng, mức nghiêm trọng, cách xử lý đề xuất**. System owner cần:
+A useful finding contains: **failure conditions, scope, affected assets/features, exploitability, impact, reproduction steps or evidence, severity, and recommended remediation**. The system owner must:
 
-1. Xác nhận finding liên quan đúng hệ thống, phiên bản và dữ liệu mà mình quản lý.
-2. Làm rõ tác động nghiệp vụ cùng business/risk owner; đánh giá những hệ thống liên kết cũng có thể chịu ảnh hưởng.
-3. Phân công **action owner** có đủ năng lực, hạn xử lý và tiêu chí xác minh.
-4. Phối hợp ưu tiên nguồn lực hoặc áp dụng kiểm soát bù trừ khi cần.
-5. Theo dõi tiến độ và nhận bằng chứng khắc phục trên đúng môi trường.
-6. Yêu cầu **retest** hoặc xác nhận độc lập theo chính sách trước khi đóng finding.
-7. Cập nhật risk register và chuyển cấp nếu rủi ro vượt ngưỡng hoặc thời hạn.
+1. Confirm the finding pertains to the exact system, version, and data they manage.
+2. Clarify business impact with business/risk owners; check whether connected systems may also be impacted.
+3. Assign a capable **action owner**, due date, and verification criteria.
+4. Coordinate resource prioritization or apply compensating controls when needed.
+5. Track progress and obtain remediation evidence in the proper environment.
+6. Require a **retest** or independent confirmation per policy before closing the finding.
+7. Update the risk register and escalate if risk exceeds thresholds or deadlines.
 
-Việc team kỹ thuật đóng ticket sau khi merge code **chưa đủ** chứng minh finding đã được khắc phục. Có thể bản sửa chưa được triển khai, không bao phủ tất cả luồng gọi, hoặc xuất hiện đường khai thác khác.
+Closing a ticket after the engineering team merges code is **insufficient** to prove a finding is remediated. The fix might not be deployed, might miss certain call paths, or might leave alternative exploit vectors.
 
-### 8.2. Khi một kiểm soát do nhà cung cấp vận hành
+### 8.2. When a Control Is Operated by a Vendor
 
-Ví dụ hệ thống sử dụng dịch vụ database managed trên cloud. Nhà cung cấp có thể chịu trách nhiệm bảo mật hạ tầng vật lý và một số lớp nền tảng theo hợp đồng; doanh nghiệp vẫn phải quản lý cấu hình IAM, quyền truy cập ứng dụng, phân loại dữ liệu, chính sách backup và hành vi truy cập trong phạm vi của mình.
+Suppose a system uses a cloud-managed database service. The vendor may be responsible for physical infrastructure security and certain platform layers by contract; the enterprise still must manage IAM configurations, application access rights, data classification, backup policies, and access behavior within its scope.
 
-System owner phải yêu cầu **mô hình phân chia trách nhiệm cụ thể** cho dịch vụ đang sử dụng, không chỉ viện dẫn khẩu hiệu “shared responsibility”. Với kiểm soát do vendor sở hữu, evidence có thể là báo cáo assurance, kết quả đánh giá vendor, mô tả kiểm soát, SLA hoặc log xuất từ dịch vụ. Cần xem **phạm vi, thời gian hiệu lực, ngoại lệ và khả năng áp dụng** vào hệ thống hiện tại.
+The system owner must demand a **concrete shared responsibility model** for the specific service used, not merely invoke the slogan “shared responsibility.” For vendor-owned controls, evidence may include assurance reports, vendor assessment results, control descriptions, SLAs, or exported service logs. One must check **scope, validity period, exceptions, and applicability** to the current system.
 
-Nếu vendor không cung cấp bằng chứng đủ tin cậy, cần ghi nhận **khoảng trống assurance**, xem xét kiểm soát bổ sung hoặc đưa rủi ro đến người có thẩm quyền. Không đánh đồng việc ký hợp đồng với chứng minh security objective đã được đáp ứng.
+If the vendor fails to supply trustworthy evidence, record an **assurance gap**, consider supplemental controls, or escalate the risk to authorized leadership. Do not equate signing a contract with proving security objectives are met.
 
-### 8.3. Khi có audit độc lập
+### 8.3. During an Independent Audit
 
-System owner có trách nhiệm phối hợp cung cấp hồ sơ đã được kiểm soát phiên bản, giải thích ranh giới hệ thống, nêu rõ người sở hữu từng security control và theo dõi phát hiện kiểm toán. Bộ phận audit phải duy trì quyền đưa ra kết luận độc lập; system owner không được tự loại bỏ finding, viết lại kết luận kiểm toán hoặc tạo chứng cứ bù không có căn cứ.
+The system owner is responsible for cooperating to supply version-controlled records, explaining system boundaries, identifying owners of each security control, and tracking audit findings. Audit must retain the right to issue independent conclusions; the system owner must not unilaterally dismiss findings, rewrite audit conclusions, or fabricate unsubstantiated compensating evidence.
 
-## 9. Quản lý rủi ro, ngoại lệ và quyền ra quyết định
+## 9. Risk Management, Exceptions, and Decision Authority
 
-**System owner không đương nhiên là risk owner của mọi rủi ro liên quan đến hệ thống**, cũng không đương nhiên là người được phép chấp nhận rủi ro. Chức danh có thể trùng nhau ở tổ chức nhỏ, nhưng từng quyết định vẫn phải theo giới hạn ủy quyền.
+**A system owner is not inherently the risk owner for every risk tied to the system**, nor are they inherently authorized to accept risk. Titles may overlap in small organizations, yet each decision must still respect delegation limits.
 
-| Việc xảy ra | Trách nhiệm của system owner | Quyền quyết định cần xác nhận |
+| Occurrence | System Owner Responsibility | Decision Authority to Confirm |
 |---|---|---|
-| Có lỗ hổng mới | Xác định phạm vi, yêu cầu đánh giá, phân công hành động, theo dõi | Ai xếp mức ưu tiên; ai cấp nguồn lực |
-| Control không đạt trước release | Ghi rõ bằng chứng thiếu, hệ quả, phương án giảm/dừng/giới hạn release | Ai được phép ký release hoặc cho phép ngoại lệ |
-| Cần trì hoãn vá vì phụ thuộc vendor | Đề xuất kiểm soát bù trừ, kế hoạch thời hạn, theo dõi vendor | Ai chấp nhận rủi ro còn lại và trong bao lâu |
-| Có sự cố bảo mật | Kích hoạt quy trình ứng phó, phối hợp khôi phục, lưu chứng cứ | Ai chỉ huy incident, phê duyệt thông báo và khôi phục |
-| Nghỉ việc/chuyển team | Bàn giao inventory, quyền, risk register, findings, ngoại lệ | Ai bổ nhiệm người sở hữu mới |
+| New vulnerability arises | Determine scope, request evaluation, assign actions, monitor | Who prioritizes; who allocates resources |
+| Control fails prior to release | Document missing evidence, consequences, options to narrow/halt/limit release | Who is authorized to sign off release or grant an exception |
+| Patch delay needed due to vendor dependency | Propose compensating controls, timeline plan, vendor follow-up | Who accepts residual risk and for how long |
+| Security incident occurs | Trigger response process, coordinate recovery, preserve evidence | Who commands incident, approves notifications and recovery |
+| Staff departure / team transfer | Hand over inventory, permissions, risk register, findings, exceptions | Who appoints the new owner |
 
-### 9.1. Hồ sơ chấp nhận rủi ro phải có
+### 9.1. Required Contents of a Risk Acceptance Record
 
-Nếu xử lý ngay không khả thi, system owner có thể **đề xuất** ngoại lệ, với các thông tin:
+If immediate remediation is infeasible, the system owner may **propose** an exception containing:
 
-- Mô tả rủi ro theo **nguyên nhân – sự kiện – tác động**, tài sản và mục tiêu bị ảnh hưởng.
-- Đánh giá rủi ro **hiện tại**, kiểm soát đang hoạt động và bằng chứng về hiệu quả; phân biệt với mức mục tiêu *sau khi* dự kiến sửa lỗi.
-- Phạm vi và môi trường áp dụng ngoại lệ, các thành phần **không** được bao phủ.
-- Các lựa chọn đã cân nhắc: sửa, giảm phạm vi, dừng phát hành, kiểm soát bù trừ, chuyển đổi dịch vụ.
-- Chủ thể chấp nhận rủi ro **đúng thẩm quyền**, căn cứ phê duyệt và yêu cầu tham vấn (nếu có).
-- Thời hạn hiệu lực, điều kiện phải tái đánh giá và hành động theo dõi.
+- Risk description following **cause – event – impact**, affected assets, and objectives.
+- **Current** risk evaluation, active controls, and effectiveness evidence; distinguished from the target level *after* planned remediation.
+- Scope and environments covered by the exception, plus components **not** covered.
+- Options considered: fix, reduce scope, halt release, compensating controls, service migration.
+- **Authorized** risk acceptor, approval rationale, and consultation requirements (if any).
+- Expiration date, reassessment trigger conditions, and follow-up actions.
 
-**Không phải mọi rủi ro đều có thể được chấp nhận bằng một chữ ký nội bộ**. Yêu cầu pháp lý hoặc nghĩa vụ bắt buộc không thể được miễn trừ nếu không có cơ chế được phép. Khi mức rủi ro vượt thẩm quyền của system owner, phải chuyển cấp và giữ nguyên trạng thái rủi ro cho đến khi có quyết định hợp lệ.
+**Not every risk can be accepted with an internal signature.** Legal requirements or mandatory obligations cannot be waived without an authorized mechanism. When risk exceeds the system owner's authority, it must be escalated while keeping the risk state open until a valid decision is made.
 
-## 10. Khi có sự cố: trách nhiệm hệ thống và bằng chứng
+## 10. During an Incident: System Accountability and Evidence
 
-Giả sử Order Management ghi nhận nhiều đơn hàng chuyển trạng thái sang `SHIPPED` dù dịch vụ vận chuyển không xác nhận nhận hàng. System owner cần phối hợp với incident commander hoặc người phụ trách sự cố theo quy trình:
+Suppose Order Management records numerous orders transitioning to `SHIPPED` even though the shipping service has not confirmed pickup. The system owner must coordinate with the incident commander or incident lead per procedure:
 
-1. **Xác định phạm vi:** Các đơn, khoảng thời gian, phiên bản, data flow và hệ thống phụ thuộc bị ảnh hưởng.
-2. **Giảm tác động:** Theo quyền hạn được giao, tạm dừng luồng lỗi, chặn xử lý tiếp, áp dụng kiểm soát tạm thời.
-3. **Giữ chứng cứ:** Log sự kiện, bản ghi thay đổi, trạng thái hàng đợi, thông tin triển khai, cấu hình và thời điểm; giới hạn người được truy cập chứng cứ.
-4. **Khôi phục và xác minh:** Đối soát với nhà vận chuyển, sửa trạng thái theo quy trình có phê duyệt, xác minh xử lý lặp/đến sai thứ tự.
-5. **Đánh giá nguyên nhân gốc:** Phân biệt lỗi nghiệp vụ, lỗi đồng thời, sự kiện trùng, lỗi vendor và xâm nhập có chủ đích.
-6. **Khắc phục lâu dài:** Bổ sung kiểm tra trạng thái, idempotency hoặc giám sát cần thiết; test hồi quy và xác minh trên bản triển khai.
-7. **Cập nhật assurance:** Gắn incident và test mới vào yêu cầu/kiểm soát, đánh giá lại rủi ro, cập nhật runbook, kiểm tra hệ thống liên quan.
+1. **Determine scope:** Affected orders, timeframe, versions, data flows, and dependent systems.
+2. **Reduce impact:** Within delegated authority, pause the faulty flow, block further processing, apply temporary controls.
+3. **Preserve evidence:** Event logs, change records, queue state, deployment info, configs, and timestamps; restrict access to evidence.
+4. **Recover and verify:** Reconcile with the carrier, correct states via an approved process, verify duplicate/out-of-order handling.
+5. **Assess root cause:** Distinguish business logic bugs, concurrency bugs, duplicate events, vendor faults, and intentional intrusion.
+6. **Long-term remediation:** Add state checks, idempotency, or required monitoring; regression test and verify on deployed version.
+7. **Update assurance:** Link the incident and new tests to requirements/controls, reassess risk, update runbooks, inspect related systems.
 
-System owner cần bảo đảm các bước hoàn tất và có đầu mối, **không tự thay thế vai trò điều hành sự cố, pháp chế hay truyền thông** nếu tổ chức đã giao những quyền quyết định này cho bộ phận khác.
+The system owner must ensure steps are completed and coordinated, **without replacing incident command, legal, or communications functions** if the organization assigns those decisions to other units.
 
-## 11. Tình huống tổng hợp: API đã được kiểm thử nhưng bản production khác cấu hình
+## 11. Synthesis Scenario: API Tested, Yet Production Config Differs
 
-Một ứng dụng bán hàng có Order API, database managed và dịch vụ Identity. Team QA đã kiểm thử và kết luận người dùng không thể đọc đơn hàng của người khác trên môi trường staging. Sau phát hành, một feature flag trên production bật đường API cũ không thực hiện cùng cơ chế kiểm tra đối tượng; hệ thống chưa có cảnh báo cho các truy cập bất thường.
+A commerce application has an Order API, a managed database, and an Identity service. QA tested and concluded users cannot read others' orders in staging. After release, a production feature flag enables a legacy API path lacking the same object-level check; the system lacks alerts for anomalous access.
 
-### 11.1. Vấn đề nằm ở đâu?
+### 11.1. Where Do the Issues Lie?
 
-- **Mục tiêu bảo mật:** Mọi truy cập đơn hàng phải kiểm tra quyền ở phía server, kể cả đường API cũ và feature flag.
-- **Khoảng trống đánh giá:** Bài kiểm thử trước phát hành chỉ bao phủ cấu hình staging và tuyến API mới.
-- **Khoảng trống điều phối:** Bản deploy và cấu hình production chưa được đối chiếu với phạm vi kết luận assurance.
-- **Rủi ro còn lại:** Một nhóm người dùng có thể khai thác đường API cũ để xem dữ liệu ngoài thẩm quyền.
+- **Security objective:** Every order access must enforce server-side authorization, including legacy API paths and feature flags.
+- **Assessment gap:** Pre-release tests covered only staging configuration and the new API route.
+- **Coordination gap:** Deployment and production configuration were not reconciled against the assurance conclusion's scope.
+- **Residual risk:** A subset of users could exploit the legacy API path to view unauthorized data.
 
-### 11.2. System owner phải tổ chức phản ứng gì?
+### 11.2. How Must the System Owner Organize the Response?
 
-| Bước | Việc cần làm | Bằng chứng hoàn tất |
+| Step | Action Required | Completion Evidence |
 |---|---|---|
-| Xác nhận phạm vi | Kiểm tra những đường API và feature flag đang bật trong production | Bản inventory tuyến API, cấu hình và deployment record |
-| Giảm rủi ro ngay | Tắt tuyến cũ hoặc chặn truy cập nếu được phép; áp dụng biện pháp khẩn cấp phù hợp | Change record, cấu hình thực tế, xác nhận không còn truy cập |
-| Phân công xử lý | Giao API owner khắc phục phân quyền và DevOps bổ sung kiểm tra drift | Ticket có owner, hạn, tiêu chí đạt |
-| Kiểm chứng | Test IDOR trên cả tuyến mới/cũ với cấu hình sản xuất hoặc môi trường tương đương được kiểm soát | Test report gắn commit/build/config và môi trường |
-| Cập nhật assurance | Điều chỉnh scope, tiêu chí release và đánh giá rủi ro còn lại | Risk register, biên bản review và quyết định đúng thẩm quyền |
-| Theo dõi sau sửa | Bổ sung log/cảnh báo, giám sát hành vi và tái đánh giá sau thay đổi | Dashboard, rule cảnh báo, kết quả thử cảnh báo |
+| Confirm scope | Check which API paths and feature flags are active in production | API route inventory, configs, and deployment records |
+| Reduce risk immediately | Disable legacy route or block access if authorized; apply appropriate emergency measures | Change record, actual config, confirmation access is closed |
+| Assign remediation | Assign API owner to fix authorization and DevOps to add drift checks | Ticket with owner, deadline, pass criteria |
+| Verify | Test IDOR on both new/legacy routes with production or controlled production-equivalent config | Test report tied to commit/build/config and environment |
+| Update assurance | Adjust scope, release criteria, and residual risk assessment | Risk register, review minutes, and properly authorized decisions |
+| Post-fix monitoring | Add logs/alerts, monitor behavior, and reassess after changes | Dashboards, alert rules, alert test results |
 
-Không thể dùng lại một kết quả **“staging passed”** như bằng chứng đầy đủ cho production nếu đường chạy và cấu hình khác nhau. Đồng thời, system owner phải phối hợp bên đánh giá để xác định phần nào của kết luận trước đó còn hiệu lực và phần nào cần kiểm tra bổ sung.
+A **“staging passed”** result cannot be reused as sufficient evidence for production if execution paths and configs differ. Meanwhile, the system owner must work with assessors to determine which parts of prior conclusions remain valid and which need supplemental testing.
 
-### 11.3. Tại sao đây là vấn đề quản trị, không chỉ là bug?
+### 11.3. Why Is This a Governance Issue, Not Just a Bug?
 
-Bug nằm ở cơ chế kiểm tra quyền, nhưng hậu quả kéo dài vì **không có sự liên kết đầy đủ giữa phạm vi kiểm thử, cấu hình triển khai, người chịu trách nhiệm kiểm soát và quyền quyết định phát hành**. System owner cần sửa cách phối hợp, ghi nhận và kiểm chứng để vấn đề tương tự không tái diễn.
+The bug resides in authorization logic, yet the prolonged impact stems from **inadequate alignment between test scope, deployment configuration, control accountability, and release decision authority**. The system owner must fix coordination, documentation, and verification so similar issues do not recur.
 
-## 12. Chỉ số và nhịp theo dõi
+## 12. Metrics and Monitoring Cadence
 
-Các chỉ số sau giúp system owner nhận biết **trạng thái trách nhiệm và chất lượng assurance**, thay vì chỉ đếm số ticket:
+These metrics help the system owner observe **accountability posture and assurance quality**, rather than merely counting tickets:
 
-| Chỉ số | Cách dùng |
+| Metric | Usage |
 |---|---|
-| **Tỷ lệ thành phần quan trọng có owner và dependency rõ ràng** | Phát hiện vùng không ai chịu trách nhiệm khi có lỗ hổng/sự cố |
-| **Tỷ lệ yêu cầu bảo mật trọng yếu có test và evidence gắn phiên bản** | Phát hiện tuyên bố “đã đạt” thiếu căn cứ trên bản đang chạy |
-| **Finding nghiêm trọng quá hạn / chưa retest** | Chuyển cấp và điều phối khắc phục đúng ưu tiên |
-| **Ngoại lệ sắp hết hạn hoặc không có owner** | Buộc xem xét lại, ngăn ngoại lệ tồn tại vô thời hạn |
-| **Thời gian từ phát hiện đến triage/khắc phục/xác minh** | Đánh giá khả năng phối hợp khi xử lý vấn đề |
-| **Tỷ lệ restore test đạt mục tiêu đã định** | Phân biệt “có backup” với “có thể phục hồi” |
-| **Tỷ lệ change/release có đầy đủ bằng chứng kiểm tra bắt buộc** | Phát hiện lỗ hổng quản trị trong chuỗi phát hành |
-| **Số lần phát hiện cấu hình lệch so với thiết kế được duyệt** | Hỗ trợ ưu tiên rà soát drift và kiểm soát triển khai |
+| **% of critical components with clear owners and dependencies** | Detects unowned areas during vulnerabilities/incidents |
+| **% of critical security requirements with version-bound tests and evidence** | Detects unsubstantiated “passed” claims on running builds |
+| **Overdue / un-retested critical findings** | Escalates and coordinates remediation according to priority |
+| **Exceptions nearing expiry or lacking an owner** | Forces reassessment, preventing indefinite exceptions |
+| **Time from discovery to triage / remediation / verification** | Evaluates cross-team coordination effectiveness |
+| **% of restore tests meeting defined targets** | Distinguishes “having backups” from “being able to recover” |
+| **% of changes/releases with complete mandatory verification evidence** | Surfaces governance gaps in the release chain |
+| **Number of config drift detections vs. approved design** | Helps prioritize drift reviews and deployment controls |
 
-Nên quy định **định nghĩa, nguồn dữ liệu, người chịu trách nhiệm, ngưỡng cảnh báo và cách xử lý khi vượt ngưỡng**. Một chỉ số đẹp không tự chứng minh hệ thống an toàn: số cảnh báo giảm có thể vì kiểm soát hiệu quả hơn, hoặc vì bộ thu log bị tắt.
+Define **definitions, data sources, accountable persons, alert thresholds, and breach handling**. A clean metric alone does not prove system security: falling alert counts might reflect better controls, or a disabled log collector.
 
-Nhịp xem xét phụ thuộc độ trọng yếu: một thay đổi lớn hoặc sự cố nên kích hoạt đánh giá lại ngay; còn inventory, quyền, findings và bằng chứng vận hành được xem xét theo chu kỳ tổ chức quy định. Các mức thời gian cụ thể cần xuất phát từ rủi ro và cam kết thực tế, không lấy ví dụ học tập làm chuẩn chung.
+Review cadence depends on materiality: a major change or incident should trigger immediate reassessment; inventory, permissions, findings, and operational evidence are reviewed on an organizationally defined schedule. Concrete intervals must stem from actual risk and commitments rather than treating learning examples as universal standards.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-### Bài tập 1 — Xác định system owner và ranh giới
+### Exercise 1 — Identifying the System Owner and Boundaries
 
-Một công ty sử dụng nền tảng bán hàng chạy trên cloud, đăng nhập qua Identity SaaS và giao hàng qua đối tác. Team Product quyết định tính năng, team Backend xây API, team SRE vận hành production, team Security thực hiện đánh giá.
+A company runs a commerce platform on the cloud, authenticates via Identity SaaS, and ships via a partner. Product decides features, Backend builds APIs, SRE operates production, and Security performs assessments.
 
-**Yêu cầu:** Chọn một vai trò phù hợp làm system owner nội bộ; xác định ba control owners và hai bằng chứng cần lấy từ nhà cung cấp. Giải thích vì sao người vận hành cloud hoặc người thực hiện pentest không tự động là system owner.
+**Task:** Select an appropriate internal system owner role; identify three control owners and two pieces of evidence needed from vendors. Explain why the cloud operator or pentester is not automatically the system owner.
 
-**Gợi ý:** Bắt đầu từ người được giao trách nhiệm tổng thể đối với hệ thống trong tổ chức, có kênh điều phối các team và có quyền chuyển cấp. Phân biệt kiểm soát API, IAM, sao lưu/khôi phục với trách nhiệm quản trị toàn hệ thống.
+**Hint:** Start with the role assigned overall system accountability inside the organization, with channels to coordinate teams and escalate. Distinguish API, IAM, and backup/restore controls from whole-system governance accountability.
 
-### Bài tập 2 — RACI và giới hạn quyết định
+### Exercise 2 — RACI and Decision Limits
 
-Security test phát hiện API có lỗi truy cập đơn hàng ngoài quyền. Engineering muốn trì hoãn sửa hai tháng để kịp phát hành; rủi ro được đánh giá **Cao** và system owner chỉ được phê duyệt ngoại lệ **Thấp** theo chính sách.
+Security tests uncover an API flaw permitting unauthorized order access. Engineering wants to delay fixing by two months to hit launch; risk is rated **High**, and policy only allows the system owner to approve **Low** exceptions.
 
-**Yêu cầu:** Gán người thực hiện phân tích, người lên kế hoạch khắc phục, người đánh giá lại rủi ro và người có thẩm quyền chấp nhận ngoại lệ. Mô tả một quyết định phát hành hợp lệ hoặc lý do phải tạm dừng.
+**Task:** Assign who analyzes, who plans remediation, who reassesses risk, and who holds authority to accept the exception. Describe a valid release decision or why release must pause.
 
-**Gợi ý:** System owner tổ chức xử lý và đưa vấn đề lên cấp có thẩm quyền; việc “đồng ý của team kỹ thuật” không thay thế chấp nhận rủi ro theo chính sách.
+**Hint:** The system owner organizes remediation and escalates to authorized leadership; “engineering team agreement” does not replace policy-compliant risk acceptance.
 
-### Bài tập 3 — Kiểm tra chất lượng bằng chứng
+### Exercise 3 — Checking Evidence Quality
 
-Một release ticket ghi `SEC-ORDER-01: PASS` và đính kèm ảnh chụp pipeline màu xanh. Sau đó auditor hỏi: “Đã kiểm tra đường API cũ trên production chưa?”.
+A release ticket states `SEC-ORDER-01: PASS` and attaches a screenshot of a green pipeline. Later an auditor asks: “Was the legacy API route tested in production?”.
 
-**Yêu cầu:** Liệt kê ít nhất sáu trường thông tin và bằng chứng còn thiếu để trả lời auditor một cách có thể kiểm tra lại.
+**Task:** List at least six fields and missing pieces of evidence needed to give the auditor a verifiable answer.
 
-**Gợi ý:** Cần phân biệt test case, đối tượng/đường API, commit/build, feature flag/cấu hình, môi trường, thời gian chạy, kết quả cụ thể, review, control owner và giới hạn phạm vi.
+**Hint:** Distinguish test cases, target/API paths, commit/build, feature flags/configs, environment, run timestamp, concrete results, review, control owner, and scope limitations.
 
-## 14. Checklist dành cho system owner
+## 14. Checklist for the System Owner
 
-Trước khi xác nhận trạng thái hệ thống, hãy tự hỏi:
+Before confirming system status, ask yourself:
 
-- **Phạm vi:** Inventory, data flows, dependencies, môi trường và owner đã cập nhật chưa?
-- **Mục tiêu:** Có biết rõ mục tiêu bí mật, toàn vẹn, sẵn sàng và các yêu cầu đặc thù hệ thống không?
-- **Phân vai:** Mỗi control, finding, sự cố và hành động khắc phục có người chịu trách nhiệm cụ thể không?
-- **Hiệu quả:** Có bằng chứng cho phiên bản **đang chạy**, thể hiện kiểm soát thực sự bảo vệ đúng rủi ro và đúng phạm vi không?
-- **Rủi ro:** Những phát hiện còn mở đã được đánh giá, theo dõi và chuyển cấp đúng thẩm quyền chưa?
-- **Ngoại lệ:** Quyết định chấp nhận rủi ro có căn cứ, phạm vi, điều kiện và ngày hết hạn không?
-- **Vận hành:** Giám sát, log, quản lý quyền, khôi phục và ứng phó sự cố có hoạt động và được kiểm tra không?
-- **Thay đổi:** Release, thay đổi kiến trúc, vendor hoặc người sở hữu có kích hoạt rà soát và bàn giao đầy đủ không?
-- **Audit:** Có thể truy vết **mục tiêu → rủi ro → yêu cầu → control → kiểm thử/bằng chứng → finding/khắc phục → kết luận** không?
+- **Scope:** Are inventory, data flows, dependencies, environments, and owners up to date?
+- **Objectives:** Are confidentiality, integrity, availability, and system-specific requirements clearly understood?
+- **Role clarity:** Does every control, finding, incident, and remediation action have a specific accountable owner?
+- **Effectiveness:** Is there evidence for the **running** version showing controls protect against the right risks within scope?
+- **Risks:** Are open findings assessed, tracked, and escalated to the right authority?
+- **Exceptions:** Do risk acceptance decisions have rationale, scope, conditions, and expiration dates?
+- **Operations:** Are monitoring, logging, access management, recovery, and incident response functioning and tested?
+- **Changes:** Do releases, architectural changes, vendor changes, or owner transitions trigger full reviews and handovers?
+- **Audit:** Can you trace **objective → risk → requirement → control → test/evidence → finding/remediation → conclusion**?
 
-System owner là đầu mối duy trì **trách nhiệm giải trình xuyên suốt vòng đời của hệ thống**. Đối với security assurance, giá trị thực tế của vai trò này thể hiện ở việc mọi mục tiêu bảo mật quan trọng đều có người chịu trách nhiệm, mọi kết luận có phạm vi và bằng chứng rõ ràng, và mọi phát hiện đều có đường xử lý đến khi được kiểm chứng lại.
+The system owner is the focal point sustaining **accountability across the system lifecycle**. For security assurance, this role's practical value shows when every critical security objective has an accountable owner, every conclusion states clear scope and evidence, and every finding has a path to resolution until re-verified.

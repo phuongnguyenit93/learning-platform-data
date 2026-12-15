@@ -1,185 +1,185 @@
-# Đánh giá residual risk
+# Assessing Residual Risk
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, bài học này thuộc chương **Thiết kế case study**. Bài học hướng dẫn cách đánh giá rủi ro còn lại sau khi các kiểm soát bảo mật đã được thiết kế hoặc triển khai. Đánh giá residual risk giúp xác định liệu rủi ro của một attack path còn nằm trong giới hạn tổ chức cho phép hay cần bổ sung kiểm soát, thay đổi kiến trúc, giảm exposure hoặc chuyển cấp quyết định.
+In module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, this lesson belongs to the **Case Study Design** chapter. It guides how to assess remaining risk after security controls have been designed or deployed. Assessing residual risk determines whether the risk of an attack path lies within organization-permitted limits or requires additional controls, architectural changes, exposure reduction, or escalation to higher decision authority.
 
-## 1. Residual risk là gì?
+## 1. What Is Residual Risk?
 
-**Residual risk** là phần rủi ro còn tồn tại sau khi đã tính đến các kiểm soát thực sự có hiệu lực. Kiểm soát có thể làm giảm khả năng xảy ra, giảm tác động, giới hạn phạm vi ảnh hưởng hoặc cải thiện khả năng phát hiện và khôi phục. Tuy nhiên, kiểm soát hiếm khi loại bỏ hoàn toàn mọi điều kiện của một threat scenario.
+**Residual risk** is the portion of risk that remains after accounting for controls that are actually in effect. Controls can reduce likelihood, lower impact, limit blast radius, or improve detection and recovery. However, controls rarely eliminate every precondition of a threat scenario completely.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Inherent risk:** rủi ro trước khi tính đến các kiểm soát.
-- **Control design:** mức độ phù hợp của thiết kế kiểm soát với threat scenario.
-- **Control effectiveness:** mức độ kiểm soát được triển khai, vận hành và duy trì đúng thiết kế.
-- **Residual risk:** rủi ro còn lại sau khi xem xét hiệu quả thực tế của các kiểm soát.
-- **Target risk:** mức rủi ro mong muốn sau các hành động dự kiến hoặc đang triển khai.
+- **Inherent risk:** risk before accounting for controls.
+- **Control design:** how well a control's design addresses the threat scenario.
+- **Control effectiveness:** how accurately the control is deployed, operated, and maintained as designed.
+- **Residual risk:** remaining risk after evaluating the actual effectiveness of controls.
+- **Target risk:** desired risk level after planned or in-flight actions.
 
-Một policy được viết trong tài liệu chưa chứng minh kiểm soát hoạt động. Một firewall rule có thể đúng về thiết kế nhưng chưa được áp dụng lên mọi instance; một alert có thể tồn tại nhưng không có người nhận; một MFA policy có thể không bao phủ service account. Residual risk phải dựa trên bằng chứng về trạng thái hiệu lực và khả năng vận hành.
+A written policy document does not prove a control operates. A firewall rule may be well-designed yet unapplied to every instance; an alert may exist with no recipient; an MFA policy may exclude service accounts. Residual risk must rest on evidence of effective state and operational capability.
 
-## 2. Vì sao cần đánh giá residual risk?
+## 2. Why Assess Residual Risk?
 
-Sau khi sửa một finding hoặc triển khai kiểm soát, hệ thống vẫn có thể còn đường tấn công thay thế, điều kiện khai thác khác hoặc tác động vượt dự kiến. Đánh giá residual risk giúp:
+After fixing a finding or deploying controls, a system may still retain alternative attack paths, other exploitation conditions, or greater-than-expected impact. Assessing residual risk helps:
 
-- Xác định kiểm soát đã giảm rủi ro đến mức nào.
-- Phát hiện các bước trong attack path vẫn có thể xảy ra.
-- Quyết định có cần remediation bổ sung hoặc containment không.
-- So sánh rủi ro còn lại với risk appetite và ngưỡng chấp nhận.
-- Xác định người có thẩm quyền quyết định và thời hạn review.
-- Ưu tiên nguồn lực cho các rủi ro có tác động lớn.
+- Measure how far controls reduced risk.
+- Spot steps in an attack path that remain feasible.
+- Decide whether additional remediation or containment is needed.
+- Compare remaining risk against risk appetite and acceptance thresholds.
+- Identify the authorized decision-maker and review deadline.
+- Prioritize resources toward high-impact risks.
 
-Không nên kết luận “đã an toàn” chỉ vì finding ban đầu đã được đóng. Một lỗ hổng có thể được vá nhưng credential đã bị lộ vẫn cần rotate; một endpoint có thể bị chặn ở gateway nhưng origin vẫn truy cập trực tiếp; một quyền IAM có thể được thu hẹp nhưng session cũ vẫn còn hiệu lực.
+Never conclude "now secure" simply because the initial finding was closed. A vulnerability may be patched while exposed credentials still require rotation; an endpoint may be blocked at the gateway while the origin remains directly reachable; an IAM permission may be narrowed while old sessions remain valid.
 
-## 3. Bắt đầu từ threat scenario và tài sản
+## 3. Starting from Threat Scenarios and Assets
 
-Residual risk cần được đánh giá theo một kịch bản cụ thể, không chỉ theo tên control. Ghi rõ:
+Residual risk must be evaluated per concrete scenario, not merely by control name. Clearly document:
 
-1. Tài sản và owner: service, API, dữ liệu, identity, network hoặc cloud resource nào bị ảnh hưởng?
-2. Threat actor: anonymous user, authenticated user, partner, insider hay compromised workload?
-3. Entry point: tác nhân bắt đầu từ đâu và có thể tiếp cận bằng cách nào?
-4. Attack path: các bước, quyền và trust boundary dẫn đến mục tiêu là gì?
-5. Impact: confidentiality, integrity, availability, quyền và phạm vi ảnh hưởng ra sao?
-6. Existing controls: kiểm soát nào được cho là làm giảm khả năng hoặc tác động?
-7. Evidence: dữ liệu nào chứng minh path và control đang hoạt động?
+1. Assets and owners: which services, APIs, data, identities, networks, or cloud resources are affected?
+2. Threat actor: anonymous user, authenticated user, partner, insider, or compromised workload?
+3. Entry point: where does the actor start and how can they reach it?
+4. Attack path: what steps, permissions, and trust boundaries lead to the goal?
+5. Impact: what are the confidentiality, integrity, availability, privilege, and blast radius impacts?
+6. Existing controls: which controls are believed to reduce likelihood or impact?
+7. Evidence: what data proves the path and controls are operating?
 
-Nếu phạm vi thay đổi giữa các môi trường hoặc tenant, đánh giá riêng từng phạm vi. Không gộp một API public với một API nội bộ nếu authentication, dữ liệu và quyền phía sau khác nhau.
+If scope differs across environments or tenants, assess each scope separately. Do not combine a public API with an internal API when authentication, data, and downstream permissions differ.
 
-## 4. Đánh giá inherent risk
+## 4. Assessing Inherent Risk
 
-Inherent risk mô tả mức rủi ro khi chưa tính các kiểm soát. Có thể đánh giá theo likelihood và impact, nhưng cần giải thích điều kiện thực tế.
+Inherent risk describes risk level before applying controls. It can be evaluated via likelihood and impact, provided practical conditions are explained.
 
-**Likelihood** có thể xem xét:
+**Likelihood** may consider:
 
-- Mức độ tiếp cận entry point và số lượng tác nhân có thể tương tác.
-- Độ phức tạp và điều kiện khai thác.
-- Khả năng có exploit, threat intelligence hoặc dấu hiệu khai thác thực tế.
-- Mức độ phổ biến của cấu hình yếu hoặc dependency bị ảnh hưởng.
-- Khả năng tác nhân có credential, tương tác người dùng hoặc quyền ban đầu cần thiết.
+- Entry point reachability and number of actors able to interact.
+- Exploitation complexity and preconditions.
+- Availability of exploits, threat intelligence, or active exploitation signals.
+- Prevalence of weak configurations or affected dependencies.
+- Likelihood the actor has required credentials, user interaction, or initial privileges.
 
-**Impact** có thể xem xét:
+**Impact** may consider:
 
-- Dữ liệu có thể bị đọc, sửa, xóa hoặc xuất.
-- Quyền đặc biệt có thể đạt được và hành động có thể thực hiện.
-- Dịch vụ, tenant, region hoặc quy trình nghiệp vụ bị ảnh hưởng.
-- Tác động tài chính, pháp lý, quyền riêng tư, hợp đồng và uy tín.
-- Khả năng lan sang hệ thống phụ thuộc hoặc tạo persistence.
-- Thời gian phát hiện, containment và khôi phục.
+- Data that can be read, modified, deleted, or exported.
+- Elevated privileges achievable and actions executable.
+- Affected services, tenants, regions, or business processes.
+- Financial, legal, privacy, contractual, and reputational impacts.
+- Potential to pivot into dependent systems or establish persistence.
+- Time needed to detect, contain, and recover.
 
-Không sử dụng điểm số kỹ thuật như một kết luận duy nhất. CVSS, EPSS, KEV hoặc threat intelligence có thể là đầu vào, nhưng cần đặt trong bối cảnh tài sản, exposure, reachability và kiểm soát của tổ chức.
+Do not treat a technical score as the sole conclusion. CVSS, EPSS, KEV, or threat intelligence can serve as inputs, yet must be placed in context of organizational assets, exposure, reachability, and controls.
 
-## 5. Đánh giá thiết kế và hiệu quả kiểm soát
+## 5. Assessing Control Design and Effectiveness
 
-Với mỗi control, đánh giá ít nhất ba khía cạnh:
+For each control, assess at least three dimensions:
 
-| Khía cạnh | Câu hỏi | Bằng chứng gợi ý |
+| Dimension | Question | Suggested Evidence |
 |---|---|---|
-| Thiết kế | Control có ngăn hoặc giảm đúng threat scenario không? | Architecture, policy, threat model, control specification |
-| Triển khai | Control có bao phủ đúng tài sản, phiên bản và môi trường không? | Runtime config, inventory, deployment record, policy evaluation |
-| Vận hành | Control có hoạt động liên tục, được giám sát và có owner không? | Test result, alert, audit log, maintenance record, incident drill |
+| Design | Does the control prevent or reduce the specific threat scenario? | Architecture, policies, threat model, control specification |
+| Deployment | Does the control cover the exact target assets, versions, and environments? | Runtime config, inventory, deployment records, policy evaluation |
+| Operation | Does the control run continuously, with monitoring and an owner? | Test results, alerts, audit logs, maintenance records, incident drills |
 
-Một kiểm soát có thể thất bại theo nhiều cách:
+A control can fail in multiple ways:
 
-- **Coverage gap:** chỉ áp dụng trên một số endpoint, region, tenant hoặc instance.
-- **Configuration drift:** cấu hình runtime lệch khỏi baseline hoặc IaC.
-- **Bypass path:** origin, IPv6, proxy, route cũ hoặc credential khác bỏ qua control.
-- **Detection gap:** sự kiện không tạo alert, alert không có owner hoặc log bị mất.
-- **Operational failure:** certificate hết hạn, agent dừng, policy không đồng bộ hoặc rule không được review.
-- **Dependency risk:** control phụ thuộc vào identity provider, DNS, cloud service hoặc bên thứ ba có rủi ro riêng.
+- **Coverage gap:** applied only to certain endpoints, regions, tenants, or instances.
+- **Configuration drift:** runtime configuration diverges from baseline or IaC.
+- **Bypass path:** origin, IPv6, proxy, old route, or alternate credential bypasses the control.
+- **Detection gap:** events fail to generate alerts, alerts lack owners, or logs are dropped.
+- **Operational failure:** expired certificates, stopped agents, unsynced policies, or unreviewed rules.
+- **Dependency risk:** control relies on an identity provider, DNS, cloud service, or third party carrying its own risks.
 
-Không cộng điểm hiệu quả cho một control chỉ dựa trên việc nó tồn tại. Nếu không có bằng chứng kiểm thử hoặc quan sát runtime, ghi rõ mức độ chưa xác minh và giữ bất định trong đánh giá residual risk.
+Never award effectiveness credit to a control merely for existing. Without testing or runtime observation evidence, document the unverified status and retain uncertainty in the residual risk rating.
 
-## 6. Xem xét tác động của từng loại control
+## 6. Examining the Impact of Each Control Type
 
-Kiểm soát có thể tác động đến likelihood hoặc impact theo cách khác nhau:
+Controls affect likelihood or impact differently:
 
-- **Preventive:** authentication, authorization, network segmentation, input validation và least privilege có thể chặn một hoặc nhiều bước của path.
-- **Detective:** audit log, alert, EDR và anomaly detection giúp phát hiện sớm nhưng không nhất thiết ngăn bước đầu tiên.
-- **Containment:** isolate workload, disable endpoint, revoke credential hoặc restrict egress giúp giới hạn phạm vi khi có sự cố.
-- **Recovery:** backup, restore, key rotation và disaster recovery giúp giảm thời gian hoặc hậu quả sau sự cố.
+- **Preventive:** authentication, authorization, network segmentation, input validation, and least privilege can block one or more steps along a path.
+- **Detective:** audit logs, alerts, EDR, and anomaly detection enable early discovery without necessarily blocking the first step.
+- **Containment:** workload isolation, disabling endpoints, credential revocation, or egress restrictions limit scope during an incident.
+- **Recovery:** backups, restores, key rotation, and disaster recovery reduce post-incident duration or consequence.
 
-Một control phát hiện không nên được coi như control ngăn chặn. Ví dụ, alert khi bucket bị mở public có thể giảm thời gian exposure nếu có người xử lý nhanh, nhưng không tự ngăn truy cập anonymous. Tương tự, backup giúp phục hồi dữ liệu nhưng không khôi phục bí mật đã bị lộ.
+A detective control must not be treated as a preventive control. For instance, an alert when a bucket becomes public can shorten exposure duration if responded to quickly, yet does not block anonymous access on its own. Similarly, backups restore data but do not un-expose leaked secrets.
 
-## 7. Đánh giá likelihood và impact sau kiểm soát
+## 7. Assessing Post-Control Likelihood and Impact
 
-Sau khi kiểm tra controls, đánh giá lại likelihood và impact theo cùng một threat scenario. Ghi rõ thay đổi nào làm giảm khả năng và thay đổi nào làm giảm hậu quả.
+After inspecting controls, re-evaluate likelihood and impact against the same threat scenario. Specify which changes lowered probability and which lowered consequence.
 
-Ví dụ bảng đánh giá định tính:
+Example qualitative rating table:
 
-| Mức | Likelihood | Impact |
+| Level | Likelihood | Impact |
 |---|---|---|
-| 1 — Rất thấp | Cần nhiều điều kiện hiếm, có nhiều rào cản đã kiểm chứng | Ảnh hưởng nhỏ, phạm vi giới hạn và dễ khôi phục |
-| 2 — Thấp | Có thể xảy ra nhưng cần điều kiện hoặc quyền khó đạt | Ảnh hưởng hạn chế đến một chức năng hoặc nhóm nhỏ |
-| 3 — Trung bình | Có đường tiếp cận thực tế, một số kiểm soát có thể bị vượt | Ảnh hưởng đáng kể đến một service hoặc nhóm dữ liệu |
-| 4 — Cao | Entry point dễ tiếp cận hoặc có exploit đáng tin cậy | Ảnh hưởng lớn đến dữ liệu, quyền hoặc dịch vụ quan trọng |
-| 5 — Rất cao | Đang bị khai thác hoặc điều kiện khai thác phổ biến và trực tiếp | Có thể gây mất dữ liệu lớn, kiểm soát hệ thống hoặc gián đoạn diện rộng |
+| 1 — Very Low | Requires multiple rare conditions and multiple verified barriers | Minor impact, limited scope, easily recoverable |
+| 2 — Low | Possible, but requires hard-to-obtain conditions or privileges | Limited impact to one function or small group |
+| 3 — Medium | Realistic access path exists; some controls may be bypassed | Significant impact to a service or dataset |
+| 4 — High | Accessible entry point or reliable exploit available | Major impact to critical data, privileges, or services |
+| 5 — Very High | Actively exploited or direct, common exploitation conditions | May cause massive data loss, system takeover, or widespread outage |
 
-Đây là thang minh họa; tổ chức cần định nghĩa tiêu chí và cách tính riêng. Không nhân likelihood với impact một cách máy móc nếu thang đo không có ý nghĩa định lượng. Ghi cả mức đánh giá, lý do, bằng chứng và độ tin cậy.
+This is an illustrative scale; organizations must define their own criteria and calculation methods. Do not mechanically multiply likelihood by impact if the scale lacks quantitative calibration. Record rating levels, rationale, evidence, and confidence.
 
-## 8. Đánh giá rủi ro tổng hợp và phụ thuộc
+## 8. Assessing Aggregate Risk and Dependencies
 
-Residual risk của một tài sản có thể đến từ nhiều attack path. Khi đánh giá tổng thể, cần xem xét:
+An asset's residual risk can arise from multiple attack paths. When assessing overall risk, examine:
 
-- Nhiều path có cùng dẫn đến một tài sản hoặc dữ liệu không?
-- Một control dùng chung có thể bị lỗi và làm nhiều path mở đồng thời không?
-- Credential hoặc identity provider có tạo một điểm tập trung quyền không?
-- Shared service, DNS, CI/CD hoặc cloud control plane có blast radius lớn không?
-- Các rủi ro riêng lẻ có thể kết hợp thành một chuỗi nghiêm trọng hơn không?
-- Có sự phụ thuộc giữa likelihood của các bước khiến việc cộng điểm bị sai lệch không?
+- Do multiple paths lead to the same asset or dataset?
+- Could a single shared control fail and open multiple paths simultaneously?
+- Does a credential or identity provider create a concentrated point of privilege?
+- Do shared services, DNS, CI/CD, or the cloud control plane carry a large blast radius?
+- Can individual risks chain into a more severe sequence?
+- Are step likelihoods interdependent in ways that skew simple score addition?
 
-Không cộng cơ học các điểm risk của từng finding để tạo điểm tổng. Xác định scenario tổng hợp, dependency và control dùng chung. Nếu một control là điểm lỗi tập trung, cần đánh giá riêng khả năng nó bị vô hiệu hóa và hậu quả trên nhiều tài sản.
+Do not mechanically add risk scores of individual findings to produce a total score. Identify composite scenarios, dependencies, and shared controls. If a control is a single point of failure, separately evaluate its likelihood of failing and multi-asset consequences.
 
-## 9. Bất định, giả định và confidence
+## 9. Uncertainty, Assumptions, and Confidence
 
-Đánh giá residual risk luôn có giới hạn dữ liệu. Ghi nhận:
+Residual risk assessments always face data limits. Document:
 
-- **Evidence:** cấu hình hiệu lực, log, trace, test result, policy và audit record.
-- **Assumption:** điều kiện được giả định nhưng chưa xác minh.
-- **Unknown:** phần chưa có dữ liệu hoặc không quan sát được.
-- **Confidence:** độ tin cậy của kết luận dựa trên chất lượng, độ mới và phạm vi bằng chứng.
-- **Time boundary:** thời điểm bằng chứng được thu thập và thời điểm cần review lại.
+- **Evidence:** effective configs, logs, traces, test results, policies, and audit records.
+- **Assumptions:** conditions assumed but unverified.
+- **Unknowns:** areas lacking data or observability.
+- **Confidence:** trust in the conclusion based on evidence quality, freshness, and scope.
+- **Time boundary:** when evidence was collected and when re-review is due.
 
-Ví dụ, không có log truy cập không chứng minh không có truy cập nếu log pipeline bị gián đoạn. Một scan pass không chứng minh tất cả instance đã được quét nếu inventory thiếu. Một policy được export từ control plane có thể không phản ánh rule ở host hoặc proxy.
+For instance, absent access logs do not prove zero access if the log pipeline broke. A passing scan does not prove all instances were scanned if the inventory is incomplete. A policy exported from the control plane may not reflect host or proxy rules.
 
-Khi confidence thấp, không tự động hạ residual risk. Cần thu thập thêm bằng chứng, tăng giám sát hoặc áp dụng biện pháp phòng ngừa cho đến khi bất định được giải quyết.
+When confidence is low, do not automatically lower residual risk. Gather more evidence, heighten monitoring, or apply precautionary measures until uncertainty is resolved.
 
-## 10. So sánh với risk appetite và ngưỡng chấp nhận
+## 10. Comparing Against Risk Appetite and Acceptance Thresholds
 
-**Risk appetite** là mức và loại rủi ro tổ chức sẵn sàng theo đuổi hoặc duy trì để đạt mục tiêu. **Risk tolerance** mô tả giới hạn cụ thể quanh mức đó cho một loại tài sản, quy trình hoặc thời gian.
+**Risk appetite** is the level and type of risk an organization is willing to pursue or retain to achieve objectives. **Risk tolerance** defines specific boundaries around that level for a given asset class, process, or timeframe.
 
-Để kết luận residual risk, xác định:
+To conclude residual risk, identify:
 
-1. Ngưỡng chấp nhận áp dụng cho tài sản và dữ liệu.
-2. Mức residual risk hiện tại và độ tin cậy của đánh giá.
-3. Yêu cầu pháp lý, hợp đồng, privacy và chính sách bắt buộc.
-4. Các ngoại lệ hoặc rủi ro tích lũy đã tồn tại trên cùng tài sản.
-5. Người có thẩm quyền quyết định và thời hạn review.
+1. Applicable acceptance thresholds for the asset and data.
+2. Current residual risk level and assessment confidence.
+3. Legal, contractual, privacy, and mandatory policy obligations.
+4. Existing exceptions or accumulated risks on the same asset.
+5. Authorized decision-maker and review deadline.
 
-Một rủi ro có thể nằm dưới ngưỡng kỹ thuật nhưng vẫn không được chấp nhận nếu vi phạm nghĩa vụ pháp lý hoặc hợp đồng. Người đề xuất control không tự có quyền chấp nhận residual risk; quyết định cần thuộc risk owner và cấp phê duyệt theo ma trận thẩm quyền.
+A risk may sit below a technical threshold yet remain unacceptable if it violates legal or contractual obligations. Control proposers do not have authority to accept residual risk themselves; the decision belongs to the risk owner and approvers per the authority matrix.
 
-## 11. Lập kế hoạch xử lý residual risk
+## 11. Planning Residual Risk Treatment
 
-Nếu residual risk vượt ngưỡng hoặc confidence không đủ, xem xét các lựa chọn:
+If residual risk exceeds thresholds or confidence is insufficient, evaluate options:
 
-- **Remediate:** sửa code, nâng cấp dependency, thu hẹp quyền hoặc thay cấu hình.
-- **Mitigate:** thêm WAF, segmentation, rate limit, monitoring hoặc xác thực tăng cường.
-- **Contain:** disable endpoint, isolate workload, revoke credential hoặc giới hạn egress.
-- **Avoid:** ngừng chức năng, loại bỏ tài sản hoặc chuyển sang thiết kế khác.
-- **Accept:** chấp nhận có thời hạn bởi người có thẩm quyền, kèm lý do và kiểm soát bù.
+- **Remediate:** fix code, upgrade dependencies, narrow permissions, or change configuration.
+- **Mitigate:** add WAF, segmentation, rate limits, monitoring, or strengthened authentication.
+- **Contain:** disable endpoints, isolate workloads, revoke credentials, or restrict egress.
+- **Avoid:** retire functionality, remove the asset, or adopt a different design.
+- **Accept:** time-bound acceptance by authorized approver, with rationale and compensating controls.
 
-Mỗi hành động cần owner, priority, due date, tiêu chí hoàn thành và phương pháp retest. Nếu chọn acceptance, ghi residual risk, compensating controls, approver, ngày hết hạn và trigger review. Không chuyển finding sang trạng thái đã khắc phục chỉ vì có kế hoạch hoặc đã được chấp nhận.
+Every action needs an owner, priority, due date, completion criteria, and retest method. If acceptance is chosen, record residual risk, compensating controls, approver, expiration date, and review triggers. Never mark a finding as remediated merely because a plan exists or risk was accepted.
 
-## 12. Ví dụ case study: residual risk của API nhiều tenant
+## 12. Case Study Example: Residual Risk of a Multi-Tenant API
 
-Một nền tảng SaaS có API công khai cho phép người dùng đọc hồ sơ. Review phát hiện service dùng database chung cho nhiều tenant. Finding ban đầu là nguy cơ user tenant A có thể đọc hồ sơ tenant B nếu object authorization bị thiếu.
+A SaaS platform exposes a public API allowing users to read profiles. Review finds the service uses a shared multi-tenant database. The initial finding is the risk that a tenant A user could read tenant B profiles if object authorization is missing.
 
-**Inherent risk:** entry point public, người dùng đã xác thực có thể thay đổi object ID; nếu service truy vấn database không ràng buộc tenant, dữ liệu khách hàng khác có thể bị lộ. Impact cao do dữ liệu nhạy cảm và nhiều tenant cùng sử dụng database.
+**Inherent risk:** public entry point, authenticated users can alter object IDs; if the service queries the database without tenant binding, other customers' data could be exposed. Impact is high due to sensitive data and multiple tenants sharing one database.
 
-**Controls được triển khai:** service lấy tenant context từ principal đã xác minh; query luôn ràng buộc tenant ID; authorization kiểm tra object ownership; response DTO loại trường nội bộ; audit log ghi principal, object và quyết định truy cập.
+**Deployed controls:** service derives tenant context from verified principal; queries always bind tenant ID; authorization checks object ownership; response DTO strips internal fields; audit logs capture principal, object, and access decisions.
 
-**Đánh giá hiệu quả:** code review xác nhận query predicate; test hai tenant thử nghiệm xác nhận user A không đọc được object của tenant B; runtime log cho thấy authorization denial được ghi nhận. Tuy nhiên, một endpoint export cũ chưa được kiểm thử và một batch service dùng chung query layer.
+**Effectiveness assessment:** code review confirms query predicates; two-tenant test suite confirms user A cannot read tenant B objects; runtime logs show authorization denials recorded. However, an old export endpoint remains untested and a batch service shares the query layer.
 
-**Residual risk:** path chính bị ngắt ở object authorization, nhưng export endpoint và batch service còn khoảng trống xác minh. Không kết luận rủi ro đã thấp trên toàn bộ nền tảng. Cần bổ sung test export, rà soát query layer dùng chung và kiểm tra principal của batch service. Trong thời gian đó, giới hạn quyền export và tăng audit cho endpoint liên quan.
+**Residual risk:** the primary path is broken at object authorization, yet the export endpoint and batch service still carry verification gaps. Do not conclude risk is low across the entire platform. Add export testing, inspect the shared query layer, and check the batch service's principal. Meanwhile, restrict export permissions and heighten auditing on related endpoints.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ```mermaid
 flowchart TD
@@ -191,29 +191,29 @@ flowchart TD
     EXP --> DB
 ```
 
-Sơ đồ thể hiện control đã xác minh trên path chính và khoảng trống ở path export. Kết luận cần gắn với phiên bản API, môi trường và bằng chứng tại thời điểm review.
+The diagram shows the verified control on the primary path and the gap on the export path. Conclusions must tie to API version, environment, and evidence at review time.
 
-## 13. Mẫu residual risk assessment record
+## 13. Residual Risk Assessment Record Template
 
-Một bản ghi đánh giá có thể gồm:
+An assessment record may include:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Risk ID | Mã rủi ro ổn định |
-| Asset / owner | Tài sản, môi trường và người chịu trách nhiệm |
-| Threat scenario | Tác nhân, entry point, attack path và mục tiêu |
-| Inherent likelihood/impact | Đánh giá trước kiểm soát và lý do |
-| Controls | Thiết kế, phạm vi và owner của từng kiểm soát |
-| Control evidence | Cấu hình hiệu lực, test, log và thời điểm |
-| Control effectiveness | Đánh giá thiết kế, triển khai và vận hành |
-| Residual likelihood/impact | Mức sau kiểm soát và cơ sở đánh giá |
-| Confidence / uncertainty | Bằng chứng thiếu, giả định và unknown |
-| Risk appetite comparison | Ngưỡng áp dụng và kết luận |
-| Decision | Remediate, mitigate, contain, avoid hoặc accept |
-| Action owner / due date | Người xử lý và thời hạn |
-| Approver / review date | Người có thẩm quyền và ngày đánh giá lại |
+| Risk ID | Stable risk identifier |
+| Asset / owner | Asset, environment, and accountable owner |
+| Threat scenario | Actor, entry point, attack path, and objective |
+| Inherent likelihood/impact | Pre-control assessment and rationale |
+| Controls | Design, scope, and owner of each control |
+| Control evidence | Effective config, tests, logs, and timestamps |
+| Control effectiveness | Assessment of design, deployment, and operation |
+| Residual likelihood/impact | Post-control levels and assessment basis |
+| Confidence / uncertainty | Missing evidence, assumptions, and unknowns |
+| Risk appetite comparison | Applicable threshold and conclusion |
+| Decision | Remediate, mitigate, contain, avoid, or accept |
+| Action owner / due date | Assignee and deadline |
+| Approver / review date | Authorized approver and re-assessment date |
 
-Ví dụ bản ghi:
+Example record:
 
 ```yaml
 risk_id: RR-API-021
@@ -242,52 +242,52 @@ owner: profile-platform-team
 review_trigger: export-test-and-query-layer-review
 ```
 
-Đây là ví dụ cấu trúc, không phải kết luận cho một hệ thống thật. Cần ghi rõ phạm vi, thời điểm và evidence; không dùng mức định tính như một phép tính chính xác nếu chưa có phương pháp hiệu chuẩn.
+This is a structural example, not a conclusion for a real system. Clearly state scope, timestamp, and evidence; do not treat qualitative levels as precise math without calibrated methodology.
 
-## 14. Theo dõi và đánh giá lại residual risk
+## 14. Tracking and Re-Assessing Residual Risk
 
-Residual risk có thể thay đổi khi threat, tài sản hoặc hiệu quả control thay đổi. Cần review lại khi:
+Residual risk can shift when threats, assets, or control effectiveness change. Re-review when:
 
-- Có exploit mới, threat intelligence mới hoặc dấu hiệu khai thác thực tế.
-- Endpoint mới được mở, dữ liệu mới được xử lý hoặc service chuyển môi trường.
-- Control bị tắt, drift, mất agent hoặc không còn owner.
-- Thay đổi IAM, network, DNS, API contract hoặc dependency.
-- Xuất hiện incident, near miss hoặc retest thất bại.
-- Ngoại lệ đến hạn, biện pháp bù không hoạt động hoặc risk appetite thay đổi.
-- Bằng chứng mới làm thay đổi confidence hoặc mức likelihood/impact.
+- New exploits, threat intelligence, or signs of active exploitation emerge.
+- New endpoints open, new data is processed, or services move environments.
+- Controls are disabled, drift, lose agents, or lose owners.
+- IAM, network, DNS, API contracts, or dependencies change.
+- Incidents, near misses, or failed retests occur.
+- Exceptions expire, compensating controls fail, or risk appetite changes.
+- New evidence alters confidence or likelihood/impact levels.
 
-Đặt lịch review theo mức rủi ro và trigger sự kiện. Một residual risk cao cần review thường xuyên hơn một rủi ro thấp đã có kiểm soát ổn định. Cập nhật risk register, attack path, control evidence và quyết định khi có thay đổi.
+Schedule reviews by risk level and event triggers. A high residual risk requires more frequent review than a low risk with stable controls. Update the risk register, attack paths, control evidence, and decisions upon changes.
 
-## 15. Kiểm thử chất lượng đánh giá residual risk
+## 15. Testing Residual Risk Assessment Quality
 
-Kiểm tra quy trình đánh giá bằng các tình huống:
+Test the assessment process using scenarios:
 
-1. Cung cấp một control chỉ tồn tại trong tài liệu nhưng chưa có runtime evidence; reviewer không được đánh giá nó là hiệu quả đã xác nhận.
-2. Chỉ kiểm thử một endpoint trong khi API có nhiều route/version; assessment phải ghi rõ coverage gap.
-3. Tắt log source hoặc agent; confidence và residual risk phải phản ánh telemetry gap.
-4. Cung cấp exploit mới cho cùng threat scenario; reviewer phải đánh giá lại likelihood.
-5. Thay đổi data classification hoặc thêm tenant; reviewer phải đánh giá lại impact và blast radius.
-6. Tạo một control dùng chung cho nhiều path; đánh giá phải xét failure mode và dependency tập trung.
-7. Cho một risk owner không đúng thẩm quyền phê duyệt; quy trình phải từ chối hoặc chuyển cấp.
-8. Đến ngày review của acceptance; hồ sơ phải được xem xét lại và cập nhật trạng thái.
-9. Retest phát hiện một path thay thế vẫn hoạt động; residual risk phải được nâng hoặc mở lại finding.
-10. Kiểm tra traceability từ threat scenario đến control, evidence, decision và action owner.
+1. Provide a control existing only in documentation without runtime evidence; reviewers must not mark it as confirmed effective.
+2. Test only one endpoint when an API has multiple routes/versions; assessment must note the coverage gap.
+3. Disable a log source or agent; confidence and residual risk must reflect the telemetry gap.
+4. Provide a new exploit for the same threat scenario; reviewers must re-evaluate likelihood.
+5. Change data classification or add tenants; reviewers must re-evaluate impact and blast radius.
+6. Create one shared control covering multiple paths; assessment must examine failure modes and centralized dependencies.
+7. Submit approval by an unauthorized risk owner; workflow must reject or escalate.
+8. Reach an acceptance review date; record must be re-examined and status updated.
+9. Retest discovers an alternative path still works; residual risk must be raised or finding reopened.
+10. Check traceability from threat scenario to controls, evidence, decision, and action owner.
 
-## 16. Checklist đánh giá residual risk
+## 16. Residual Risk Assessment Checklist
 
-- [ ] Threat scenario, asset, owner, entry point và attack path được xác định.
-- [ ] Inherent risk được đánh giá trước khi tính control.
-- [ ] Control design, deployment và operating effectiveness được xem xét riêng.
-- [ ] Bằng chứng phản ánh cấu hình hiệu lực và phạm vi thực tế.
-- [ ] Bypass path, shared dependency và coverage gap được đánh giá.
-- [ ] Residual likelihood và impact có lý do và confidence.
-- [ ] Unknown, assumption và thời điểm evidence được ghi rõ.
-- [ ] Risk appetite, tolerance và nghĩa vụ bắt buộc được đối chiếu.
-- [ ] Quyết định và thẩm quyền phê duyệt được xác định.
-- [ ] Finding còn lại có action owner, priority, due date và retest.
-- [ ] Acceptance có thời hạn, kiểm soát bù và trigger review.
-- [ ] Đánh giá được cập nhật khi threat, tài sản hoặc control thay đổi.
+- [ ] Threat scenario, asset, owner, entry point, and attack path are identified.
+- [ ] Inherent risk is assessed before accounting for controls.
+- [ ] Control design, deployment, and operating effectiveness are evaluated separately.
+- [ ] Evidence reflects effective configuration and actual scope.
+- [ ] Bypass paths, shared dependencies, and coverage gaps are evaluated.
+- [ ] Residual likelihood and impact have rationale and confidence.
+- [ ] Unknowns, assumptions, and evidence timestamps are clearly recorded.
+- [ ] Risk appetite, tolerance, and mandatory obligations are compared.
+- [ ] Decision and approval authority are identified.
+- [ ] Remaining findings have action owners, priorities, due dates, and retests.
+- [ ] Acceptances are time-bound with compensating controls and review triggers.
+- [ ] Assessment is updated when threats, assets, or controls change.
 
-## Kết luận
+## Conclusion
 
-Đánh giá residual risk cần bắt đầu từ threat scenario và tài sản, sau đó xác minh thiết kế, triển khai và hiệu quả vận hành của từng kiểm soát. Mức rủi ro còn lại phải phản ánh likelihood, impact, bằng chứng, bất định và các đường tấn công thay thế. So sánh với risk appetite giúp quyết định cần khắc phục, giảm thiểu, cô lập hay chấp nhận có thời hạn; review định kỳ và theo sự kiện giữ cho quyết định phù hợp khi hệ thống thay đổi.
+Residual risk assessment must begin from threat scenarios and assets, then verify the design, deployment, and operating effectiveness of each control. Remaining risk levels must reflect likelihood, impact, evidence, uncertainty, and alternative attack paths. Comparing against risk appetite determines whether to remediate, mitigate, contain, or grant time-bound acceptance; periodic and event-driven reviews keep decisions aligned as the system evolves.

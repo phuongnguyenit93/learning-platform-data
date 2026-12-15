@@ -1,39 +1,39 @@
-# Proxy trust boundary
+# Proxy Trust Boundary
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Proxy trust boundary là ranh giới xác định một thành phần được tin cậy để khẳng định điều gì về request, trong điều kiện kết nối và cấu hình nào. Trong một hệ thống HTTP có reverse proxy, gateway hoặc load balancer, ứng dụng có thể nhận thông tin về client, scheme và host qua các header chuyển tiếp. Những giá trị đó chỉ có ý nghĩa bảo mật khi nguồn phát biểu và đường truyền của chúng đã được kiểm soát.
+A proxy trust boundary defines what a component is trusted to assert about a request, under which connection and configuration conditions. In an HTTP system with reverse proxies, gateways, or load balancers, an application may receive info about clients, schemes, and hosts via forwarding headers. Those values hold security meaning only when their asserting source and transmission paths are controlled.
 
-Ví dụ, `X-Forwarded-For` có thể giúp ứng dụng biết địa chỉ client trước proxy. Nhưng nếu ứng dụng lấy bất kỳ giá trị nào của header này làm sự thật, một client có thể tự khai địa chỉ khác để ảnh hưởng bộ đếm, audit hoặc một quyết định dựa vào địa chỉ mạng.
+For example, `X-Forwarded-For` can help an application know the client address before the proxy. Yet if the application treats any value in this header as truth, a client can self-declare another address to influence counters, audits, or network-address-based decisions.
 
-Trong thiết kế yêu cầu bảo mật, câu “ứng dụng chạy sau proxy tin cậy” chưa đủ. Cần chỉ rõ proxy nào, được phép đặt trường nào, backend xác nhận nguồn bằng gì, dữ liệu từ ngoài ranh giới bị xử lý thế nào và hành vi khi chuỗi chuyển tiếp không hợp lệ.
+In security requirements design, saying "the application runs behind a trusted proxy" is insufficient. Which proxies, which fields they may set, how the backend verifies the source, how out-of-boundary data is handled, and behavior when forwarding chains are invalid must be explicitly specified.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt peer trực tiếp, client được suy ra và danh tính người dùng đã xác thực.
-- Mô hình hóa các hop và thẩm quyền của từng proxy đối với metadata.
-- Đặc tả xử lý `Forwarded`, các header `X-Forwarded-*` và header danh tính nội bộ.
-- Giữ ranh giới tin cậy khi có nhiều đường vào, thay đổi số hop hoặc TLS termination.
-- Viết tiêu chí nghiệm thu cho giả mạo metadata, truy cập trực tiếp backend và dữ liệu mâu thuẫn.
+- Distinguish direct peers, inferred clients, and authenticated user identities.
+- Model hops and each proxy's authority over metadata.
+- Specify handling of `Forwarded`, `X-Forwarded-*` headers, and internal identity headers.
+- Preserve trust boundaries across multiple entry paths, hop-count changes, or TLS termination.
+- Write acceptance criteria for metadata spoofing, direct backend access, and conflicting data.
 
-Bài tập trung vào hợp đồng tin cậy giữa các thành phần. Nó không thay tài liệu cấu hình riêng của từng sản phẩm hoặc các yêu cầu độc lập về authentication, authorization, TLS và phân tích cú pháp HTTP.
+This lesson focuses on trust contracts between components. It does not replace product-specific configuration docs or independent requirements on authentication, authorization, TLS, and HTTP parsing.
 
-## 2. Mô hình hóa đường đi và nguồn phát biểu
+## 2. Modeling paths and assertion sources
 
-### 2.1. Một request đi qua nhiều kết nối
+### 2.1. A request traverses multiple connections
 
-Xét mô hình minh họa:
+Consider the illustrative model:
 
 ```text
 Client C
     → Edge proxy E
     → Load balancer L
-    → Ứng dụng A
+    → Application A
 ```
 
-Ứng dụng A trực tiếp kết nối với L. Nếu có TLS giữa A và L, phiên đó xác thực và bảo vệ đoạn A/L theo cấu hình của nó; nó không tự chứng minh toàn bộ thông tin mà C từng gửi đã đúng.
+Application A connects directly with L. If TLS exists between A and L, that session authenticates and protects the A/L segment per its configuration; it does not prove all information C sent earlier is accurate.
 
-Có thể dùng các địa chỉ tài liệu để theo dõi ví dụ:
+Documentation addresses can be used to follow the example:
 
 ```text
 C: 198.51.100.24
@@ -41,44 +41,44 @@ E: 192.0.2.10
 L: 192.0.2.20
 ```
 
-Đây là địa chỉ minh họa, không phải cấu hình mạng của một hệ thống thực tế. Trong mô hình này, A cần biết peer trực tiếp là L và chỉ chấp nhận metadata theo hợp đồng của L, E cùng các ràng buộc đường vào đã xác định.
+These are illustrative addresses, not network configuration of a real system. In this model, A needs to know its direct peer is L and accept metadata only per the contract of L, E, and defined ingress constraints.
 
-### 2.2. Ba loại danh tính không được gộp chung
+### 2.2. Three types of identity that must not be conflated
 
-| Thông tin | Ý nghĩa | Không tự chứng minh |
+| Information | Meaning | Does not prove on its own |
 | --- | --- | --- |
-| Peer trực tiếp | Bên thiết lập kết nối đang đi vào thành phần nhận | Người dùng cuối là ai |
-| Địa chỉ client suy ra | Địa chỉ được khôi phục theo chuỗi proxy và policy | Chủ thể có quyền nghiệp vụ nào |
-| Danh tính ứng dụng | Người dùng hoặc dịch vụ đã được nhận diện theo cơ chế xác thực | Mọi metadata mạng trong request đều đáng tin |
+| Direct peer | Party establishing the inbound connection to the receiving component | Who the end user is |
+| Inferred client address | Address recovered via proxy chain and policy | Which business permissions the principal holds |
+| Application identity | User or service identified via authentication mechanism | That all network metadata in the request is trustworthy |
 
-Một địa chỉ private không đồng nghĩa là quản trị viên. Một request đi từ proxy được phép cũng không đồng nghĩa người dùng cuối được đọc mọi dữ liệu. Những kết luận đó cần các quy tắc độc lập.
+A private address does not mean administrator. A request arriving from a permitted proxy also does not mean the end user may read all data. Those conclusions need independent rules.
 
-### 2.3. Tin cậy phải gắn với một phát biểu cụ thể
+### 2.3. Trust must bind to a specific assertion
 
-Một edge proxy có thể được tin để xác nhận scheme của kết nối phía client và ghi địa chỉ peer mà nó quan sát. Nó chưa chắc có quyền tự xác định tenant nghiệp vụ hoặc role quản trị.
+An edge proxy may be trusted to confirm the client-facing connection's scheme and record the peer address it observed. It does not necessarily hold authority to determine business tenants or admin roles.
 
-Một gateway xác thực có thể được phép gửi danh tính đã kiểm chứng cho backend trong một hợp đồng riêng. Nhưng quyền đó cần điều kiện như danh tính gateway được xác nhận, header từ caller bị loại bỏ và backend không có đường vào bỏ qua gateway.
+An authentication gateway may be allowed to send verified identities to the backend under a dedicated contract. Yet that authority requires conditions such as verified gateway identity, stripped caller headers, and no backend ingress bypassing the gateway.
 
-Nên mô tả sự tin cậy theo dạng:
+Trust should be expressed as:
 
 ```text
-Thành phần nào được phép phát biểu về trường dữ liệu nào,
-qua kênh nào, và bên nhận phải kiểm tra điều kiện gì trước khi sử dụng?
+Which component is authorized to assert which data field,
+over which channel, and what conditions must the receiver check before using it?
 ```
 
-## 3. Header chuyển tiếp là dữ liệu có nguồn gốc, không phải bằng chứng tự thân
+## 3. Forwarding headers are sourced data, not self-proving evidence
 
-### 3.1. Forwarded và X-Forwarded-*
+### 3.1. Forwarded and X-Forwarded-*
 
-`Forwarded` là header chuẩn hóa để proxy chuyển các thông tin như `for`, `proto` và `host`. Tuy nhiên, RFC 7239 chỉ rõ dữ liệu này có thể bị thay đổi bởi các node, kể cả client, nên sự hiện diện hoặc cú pháp đúng không tự tạo tính tin cậy. [RFC 7239, mục 8.1](https://www.rfc-editor.org/rfc/rfc7239.html#section-8.1)
+`Forwarded` is the standardized header for proxies to pass info such as `for`, `proto`, and `host`. However, RFC 7239 explicitly states this data can be modified by nodes, including clients, so mere presence or valid syntax creates no trustworthiness. [RFC 7239, section 8.1](https://www.rfc-editor.org/rfc/rfc7239.html#section-8.1)
 
-Một giá trị minh họa:
+An illustrative value:
 
 ```http
 Forwarded: for=198.51.100.24;proto=https;host=portal.example.test
 ```
 
-Các hệ thống còn dùng họ header khác, chẳng hạn:
+Systems also use another header family, such as:
 
 ```http
 X-Forwarded-For: 198.51.100.24
@@ -86,24 +86,24 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: portal.example.test
 ```
 
-Không nên giả định hai dạng có cùng grammar, quy tắc chuỗi hoặc mức ưu tiên trong mọi thư viện. Hệ thống cần chọn hợp đồng được hỗ trợ và kiểm soát những dạng còn lại để các thành phần không rút ra kết luận khác nhau.
+Do not assume both forms share identical grammar, chaining rules, or precedence across all libraries. The system must select a supported contract and control remaining forms so components do not draw differing conclusions.
 
-### 3.2. Phân loại metadata theo mức ảnh hưởng
+### 3.2. Classifying metadata by impact level
 
-| Dữ liệu | Cách dùng có thể gặp | Điều cần kiểm soát |
+| Data | Common uses | What to control |
 | --- | --- | --- |
-| Địa chỉ client | Rate limit, audit, phát hiện bất thường | Nguồn địa chỉ và thuật toán xác định hop |
-| Scheme bên ngoài | Redirect, URL tự tham chiếu, xử lý phiên | Proxy nào xác nhận kết nối phía trước và những giá trị nào hợp lệ |
-| Host/authority | Chọn ứng dụng, liên kết tuyệt đối, cache | Danh mục host và ánh xạ route được phê duyệt |
-| Prefix/path gốc | Xây URL, routing sau rewrite | Phép biến đổi được cho phép và ngữ nghĩa nhất quán |
-| User/role/tenant nội bộ | Xác thực và phân quyền ở backend | Nguồn danh tính, kênh bảo vệ và phạm vi ủy quyền |
-| Request/trace ID | Liên kết log | Độ dài, định dạng, phạm vi tin cậy và tránh nhầm với danh tính |
+| Client address | Rate limiting, audits, anomaly detection | Address source and hop-determination algorithm |
+| External scheme | Redirects, self-referencing URLs, session handling | Which proxy confirms upstream connection and which values are valid |
+| Host/authority | App selection, absolute links, caching | Approved host catalog and route mappings |
+| Original prefix/path | URL construction, post-rewrite routing | Permitted transformations and consistent semantics |
+| Internal user/role/tenant | Backend auth and authorization | Identity source, protection channel, and delegation scope |
+| Request/trace ID | Log correlation | Length, format, trust scope, and avoiding confusion with identity |
 
-Không phải mọi metadata có cùng mức rủi ro. Một trường phục vụ chẩn đoán có thể được ghi nhận là dữ liệu tự khai, trong khi trường dùng để bỏ qua một kiểm tra bảo mật phải có căn cứ đáng tin cậy mạnh hơn.
+Not all metadata carries equal risk. A field used for diagnostics can be recorded as self-declared data, whereas a field used to bypass a security check requires stronger trustworthy grounding.
 
-### 3.3. Ví dụ dữ liệu client tự khai
+### 3.3. Example of client self-declared data
 
-Một request từ bên ngoài có thể chứa:
+An external request may contain:
 
 ```http
 GET /requirements HTTP/1.1
@@ -113,188 +113,188 @@ X-Forwarded-Proto: https
 X-User-Role: ADMIN
 ```
 
-Kỳ vọng của thiết kế an toàn là các trường tự khai này không biến caller thành localhost, không chứng minh kết nối ban đầu là HTTPS và không cấp role quản trị. Proxy ở ranh giới phải xử lý chúng theo hợp đồng trước khi tạo metadata mà các thành phần phía sau sử dụng.
+Secure design expects these self-declared fields neither turn the caller into localhost, nor prove the initial connection was HTTPS, nor grant admin roles. Boundary proxies must handle them per contract before generating metadata for downstream components.
 
-## 4. Thiết lập ranh giới tin cậy
+## 4. Establishing the trust boundary
 
-### 4.1. Xác nhận peer bằng thông tin không lấy từ chính header đang xét
+### 4.1. Verify peers using info not taken from the evaluated header itself
 
-Trước khi tin header chuyển tiếp, thành phần nhận phải biết request đến từ peer được phép. Căn cứ có thể gồm danh tính dịch vụ được xác thực bằng mTLS, chính sách mạng và địa chỉ nguồn quan sát từ kết nối theo mô hình triển khai.
+Before trusting forwarding headers, the receiving component must know the request came from a permitted peer. Grounds may include service identity authenticated via mTLS, network policies, and connection-observed source addresses per deployment model.
 
-Không dùng một header như `X-Trusted-Proxy: true` do caller có thể gửi để xác nhận chính caller. Nếu dùng chứng chỉ client, cần kiểm tra danh tính peer được phép làm proxy, không chỉ kiểm tra chứng chỉ do một CA nào đó ký.
+Never use a caller-sendable header like `X-Trusted-Proxy: true` to validate that same caller. If using client certificates, verify peer identities authorized to act as proxies, rather than just checking signatures from some CA.
 
-Một CIDR lớn chứa cả proxy lẫn workload không liên quan có thể mở rộng ranh giới quá mức. Danh sách nguồn được tin phải phản ánh đúng những thành phần có thẩm quyền đặt metadata theo hợp đồng.
+A broad CIDR containing both proxies and unrelated workloads can over-expand boundaries. The trusted source list must reflect exact components authorized to set metadata under contract.
 
-### 4.2. Giữ được peer gốc trước khi chuẩn hóa
+### 4.2. Preserve original peer before normalization
 
-Một module real-IP hoặc filter có thể thay thuộc tính địa chỉ request bằng địa chỉ client suy ra. Sau bước đó, tên trường quen thuộc như remote address có thể không còn là địa chỉ socket peer ban đầu.
+A real-IP module or filter may replace the request's address property with the inferred client address. Afterward, familiar field names like remote address may no longer be the original socket peer address.
 
-Yêu cầu triển khai cần chỉ rõ nơi lấy peer gốc và nơi lưu kết quả đã chuẩn hóa. Không quyết định “có tin proxy hay không” dựa trên một địa chỉ đã được khôi phục từ chính header cần kiểm tra.
+Implementation requirements must state where the original peer is retained and where normalized results are stored. Never decide "whether to trust the proxy" using an address already recovered from the very header being checked.
 
-### 4.3. Chặn đường vào bỏ qua ranh giới
+### 4.3. Block paths bypassing the boundary
 
-Nếu ứng dụng chỉ được nhận request qua L, listener phục vụ đó cần được bảo vệ để nguồn ngoài hợp đồng không đi trực tiếp tới backend rồi tự gửi metadata giả.
+If the application is only meant to receive requests via L, that serving listener must be protected so out-of-contract sources cannot hit the backend directly and send spoofed metadata.
 
-Các đường vào thường cần kiểm kê gồm địa chỉ trực tiếp của instance, listener quản trị, endpoint nội bộ, tuyến dự phòng và đường đi giữa các vùng. “URL công khai đi qua gateway” chưa chứng minh mọi cách tiếp cận backend đều đi qua gateway.
+Entry paths typically needing inventory include direct instance addresses, admin listeners, internal endpoints, backup routes, and cross-region paths. "Public URL goes through gateway" does not prove every way of reaching the backend passes through the gateway.
 
-Nếu hệ thống chủ động cho phép cả truy cập trực tiếp lẫn qua proxy, phải có hai nhánh xử lý rõ. Request trực tiếp không được hưởng mức tin cậy của metadata proxy chỉ vì header có mặt.
+If the system intentionally permits both direct and proxied access, two clear handling branches are required. Direct requests must not enjoy proxy metadata trust merely because headers are present.
 
-### 4.4. Bảo vệ kênh giữa các thành phần được tin
+### 4.4. Protect channels between trusted components
 
-Metadata đã được edge tạo vẫn có thể bị thay trên đường tới backend nếu các đoạn đó không được bảo vệ theo mô hình đe dọa. Cần xác định tính toàn vẹn và xác thực peer cho từng đoạn, không chỉ đoạn client tới edge.
+Edge-generated metadata can still be altered en route to the backend if those segments lack protection per the threat model. Integrity and peer authentication must be defined for every segment, not only client-to-edge.
 
-Một proxy được tin đã bị chiếm quyền cũng có thể phát biểu sai trong phạm vi nó được phép. Thiết kế ranh giới không loại bỏ trách nhiệm bảo vệ proxy, giới hạn thẩm quyền của nó và cung cấp bằng chứng điều tra.
+A compromised trusted proxy can also make false assertions within its permitted scope. Boundary design does not eliminate responsibility to harden proxies, limit their authority, and provide investigative evidence.
 
-## 5. Tạo metadata chuẩn ở điểm vào
+## 5. Generating canonical metadata at entry points
 
-### 5.1. Loại bỏ giá trị từ nguồn ngoài ranh giới
+### 5.1. Strip values from out-of-boundary sources
 
-Ở điểm chuyển từ nguồn không tin sang chuỗi do hệ thống kiểm soát, policy cần xác định những header phải được loại bỏ hoặc thiết lập lại. Tài liệu Spring nhấn mạnh phải xử lý cả `Forwarded` và họ `X-Forwarded-*` ở ranh giới, tránh để một dạng bị bỏ sót rồi được thành phần khác dùng. [Spring Framework: Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers)
+At the transition from untrusted sources to system-controlled chains, policy must specify which headers are stripped or reset. Spring documentation stresses handling both `Forwarded` and the `X-Forwarded-*` family at boundaries, avoiding leaving one form unstripped to be read by another component. [Spring Framework: Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers)
 
-Ví dụ policy của edge trực tiếp nhận client không được tin:
+Example policy for an edge directly receiving untrusted clients:
 
 ```text
-1. Xác định dữ liệu từ kết nối và listener thực tế.
-2. Kiểm tra authority theo danh mục host và route đã cấu hình.
-3. Loại bỏ metadata chuyển tiếp hoặc danh tính nội bộ do client tự gửi.
-4. Tạo lại những trường mà edge được phép khẳng định.
-5. Chuyển request tới peer phía sau qua kênh được bảo vệ.
+1. Determine data from actual connection and listener.
+2. Check authority against configured host and route catalog.
+3. Strip client-sent forwarding metadata or internal identities.
+4. Regenerate fields the edge is authorized to assert.
+5. Forward request to downstream peer over protected channel.
 ```
 
-Đây là policy minh họa, không phải một cấu hình bắt buộc cho mọi topology. Nếu phía trước edge còn có CDN được tin, cần xác thực CDN và định nghĩa chính xác phần metadata được chấp nhận từ nó. Không xóa tùy ý thông tin cần thiết rồi đoán lại ở backend.
+This is an illustrative policy, not a mandatory config for every topology. If a trusted CDN sits in front of the edge, authenticate the CDN and define precisely which metadata it is accepted to provide. Do not strip needed info arbitrarily only to guess it back at the backend.
 
-### 5.2. Không giữ một header phụ có thể tạo kết luận trái ngược
+### 5.2. Do not retain a secondary header that creates contradictory conclusions
 
-Giả sử proxy đặt lại `X-Forwarded-Proto` nhưng giữ nguyên `Forwarded` do client gửi, trong khi framework ưu tiên `Forwarded`. Thao tác làm sạch một header chưa tạo bảo đảm cho scheme mà ứng dụng sử dụng.
+Suppose a proxy resets `X-Forwarded-Proto` yet leaves client-sent `Forwarded` intact, while the framework prioritizes `Forwarded`. Sanitizing one header fails to assure the scheme the application uses.
 
-Policy cần liệt kê các dạng metadata thực sự được xử lý và quy tắc cho dạng không được hỗ trợ. Nếu cho phép nhiều nguồn tương đương, phải xác định cách đối chiếu và xử lý mâu thuẫn; không để mỗi thư viện tự chọn nguồn khác nhau.
+Policy must list metadata formats actually processed and rules for unsupported formats. If multiple equivalent sources are permitted, define reconciliation and conflict handling; never let individual libraries pick different sources.
 
-Tương tự, header nội bộ như user, role hoặc thông tin chứng chỉ client chỉ có ý nghĩa trong hợp đồng riêng. Một tên header nghe giống hạ tầng không tự làm nó đáng tin.
+Similarly, internal headers like user, role, or client certificate info carry meaning only within a dedicated contract. An infrastructure-sounding header name does not make itself trustworthy.
 
-### 5.3. Host và scheme phải đáp ứng hợp đồng độc lập
+### 5.3. Host and scheme must satisfy independent contracts
 
-`Host` hoặc `:authority` tham gia định tuyến ở tầng HTTP, nên không phải một định danh đã được phê duyệt chỉ vì request đã tới server. RFC 9110 lưu ý rủi ro thao túng host/port đối với định tuyến và cache. [RFC 9110, mục 7.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2)
+`Host` or `:authority` participates in HTTP-layer routing, so it is not an approved identifier just because the request reached the server. RFC 9110 notes host/port manipulation risks for routing and caching. [RFC 9110, section 7.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2)
 
-Hệ thống cần danh mục public authority hoặc ánh xạ tenant/host được kiểm soát. Nếu proxy rewrite host sang tên backend nội bộ, phép rewrite đó phải được ghi rõ; không bắt mọi host ở mọi hop phải giống nhau khi kiến trúc chủ động thay đổi chúng.
+Systems need a public authority catalog or controlled tenant/host mapping. If a proxy rewrites host to an internal backend service name, document that rewrite; do not force hosts at every hop to match when the architecture intentionally transforms them.
 
-Scheme bên ngoài được proxy xác nhận có thể khác cơ chế bảo vệ đoạn backend. Một giá trị `https` đáng tin cho đoạn client/edge vẫn không chứng minh edge/backend cũng dùng TLS.
+External schemes confirmed by proxies may differ from backend-segment protections. A trustworthy `https` value for client/edge still does not prove edge/backend uses TLS.
 
-### 5.4. Dữ liệu không hợp lệ không được nâng mức tin cậy
+### 5.4. Invalid data must not elevate trust levels
 
-Header có thể thiếu, có nhiều giá trị, quá dài, chứa token không hợp lệ hoặc không phù hợp với topology. Cần parser đúng với định dạng đã chọn và giới hạn tài nguyên xử lý.
+Headers may be missing, multi-valued, oversized, contain invalid tokens, or mismatch topology. Parsers matching the chosen format and processing resource bounds are required.
 
-Nếu thông tin bắt buộc cho một quyết định không xác định được, phải theo hành vi lỗi đã đặc tả. Không tự chọn một giá trị dễ dãi như localhost hoặc nội bộ để tiếp tục hành động cần mức tin cậy cao.
+If mandatory info for a decision cannot be determined, follow specified failure behavior. Never pick a permissive value like localhost or internal to proceed with high-trust actions.
 
-Một số định dạng có thể hợp lệ nhưng không cung cấp địa chỉ IP cụ thể. Cách dùng metadata cần phân biệt “không biết địa chỉ” với “được phép bỏ kiểm tra”.
+Some formats may be valid without providing a concrete IP address. Metadata usage must distinguish "address unknown" from "allowed to skip checks".
 
-## 6. Chuỗi client IP: phải có thuật toán gắn với topology
+## 6. Client IP chains: algorithms must bind to topology
 
-### 6.1. Ví dụ chuỗi do hai proxy kiểm soát
+### 6.1. Example chain controlled by two proxies
 
-Trong topology C → E → L → A, giả sử E thiết lập lại XFF thành địa chỉ C mà nó quan sát và L nối địa chỉ peer E vào cuối. A nhận:
+In topology `C → E → L → A`, suppose E resets XFF to C's address as it observed and L appends peer E's address at the end. A receives:
 
 ```text
-Peer trực tiếp của A: 192.0.2.20
+A's direct peer: 192.0.2.20
 
 X-Forwarded-For: 198.51.100.24, 192.0.2.10
 ```
 
-Kết quả mong muốn là địa chỉ client `198.51.100.24`, dựa trên đúng hợp đồng hai hop. Địa chỉ cuối trong XFF là E, không phải client; địa chỉ socket là L, cũng không phải client.
+The desired result is client address `198.51.100.24`, based on the exact two-hop contract. The last address in XFF is E, not client; the socket address is L, also not client.
 
-Không được dùng quy tắc chung “luôn chọn phần tử đầu” hoặc “luôn chọn phần tử cuối” cho mọi topology. Cần biết proxy nào đã ghi phần tử nào và request có thực sự đi qua các proxy đó hay không.
+Never use a blanket rule "always pick first element" or "always pick last element" across all topologies. You must know which proxy wrote which element and whether requests actually traversed those proxies.
 
-### 6.2. Duyệt từ phía peer đã biết
+### 6.2. Walk backward from the known peer
 
-Một mô hình xác định địa chỉ có thể bắt đầu từ peer trực tiếp đã được xác nhận, rồi xem chuỗi từ phía gần thành phần nhận và chỉ đi tiếp qua các hop thuộc phạm vi được tin. Khi gặp ranh giới không được tin, không được dùng các phần trước đó làm bằng chứng mạnh hơn.
+An address-resolution model can start from the verified direct peer, inspect the chain from the side nearest the receiver, and step backward only through hops within trusted scope. Upon hitting an untrusted boundary, earlier parts must not be used as stronger evidence.
 
-Ví dụ, nếu một thiết kế giữ cả tiền tố client tự khai, chuỗi có thể là:
+For instance, if a design retains client-declared prefixes, the chain might be:
 
 ```text
 203.0.113.66, 198.51.100.24, 192.0.2.10
 ```
 
-Ở đây `203.0.113.66` là giá trị minh họa do client tự khai. Thuật toán đúng theo mô hình đã chọn phải dừng tại ranh giới C, không lấy tiền tố đó để gán cho caller. Trong policy thiết lập lại tại E ở phần trước, tiền tố tự khai sẽ bị loại bỏ ngay ở E.
+Here `203.0.113.66` is an illustrative client-declared value. The correct algorithm under the chosen model must stop at C's boundary, never attributing that prefix to the caller. Under E's reset policy in the earlier section, the self-declared prefix would be stripped at E.
 
-Các sản phẩm có cách biểu diễn cấu hình khác nhau. Envoy có cơ chế dựa vào remote address, số hop được tin hoặc phát hiện origin theo CIDR; các tùy chọn này không thể được hiểu chỉ bằng tên header. [Envoy: X-Forwarded-For](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers#x-forwarded-for)
+Products express configurations differently. Envoy has mechanisms based on remote address, trusted hop count, or CIDR-based origin detection; these options cannot be understood by header name alone. [Envoy: X-Forwarded-For](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers#x-forwarded-for)
 
-### 6.3. Số hop cố định cần một đường đi cố định
+### 6.3. Fixed hop counts require fixed paths
 
-Một policy đếm từ phải theo N hop có thể phù hợp nếu mọi request thuộc listener đi qua đúng topology đã định nghĩa. Nếu tồn tại đường ngắn hơn hoặc một tuyến bỏ qua CDN, cùng N có thể chỉ tới một vị trí do caller điều khiển.
+A right-to-left N-hop counting policy works if all requests on that listener traverse the exact defined topology. If a shorter path exists or a route bypasses CDN, the same N can point into a caller-controlled slot.
 
-Vì vậy, thay đổi topology phải kéo theo đánh giá lại thuật toán. Không chỉ tăng số hop cho tới khi log hiển thị địa chỉ trông có vẻ đúng trong một request.
+Hence, topology changes must trigger re-evaluating the algorithm. Never merely increment hop counts until logs display an address that looks right in one request.
 
-### 6.4. Cấu hình real-IP không tự xác nhận mọi nguồn
+### 6.4. Real-IP configs do not authorize all sources automatically
 
-Ví dụ, NGINX tách việc khai báo nguồn được tin bằng `set_real_ip_from`, chọn header bằng `real_ip_header` và cách xử lý chuỗi bằng `real_ip_recursive`. Cần đọc ý nghĩa kết hợp của các cấu hình này thay vì chỉ bật một tùy chọn recursive. [NGINX: ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html)
+For example, NGINX separates declaring trusted sources with `set_real_ip_from`, choosing the header with `real_ip_header`, and chain handling with `real_ip_recursive`. Read the combined meaning of these configs rather than just enabling a recursive option. [NGINX: ngx_http_realip_module](https://nginx.org/en/docs/http/ngx_http_realip_module.html)
 
-Danh sách hop có thể được tin khi phân tích chuỗi và danh sách peer được phép đi vào listener là những điều kiện liên quan nhưng không thay thế nhau. Một hop xuất hiện hợp lệ trong chuỗi không có nghĩa được phép bỏ qua các lớp phía trước để kết nối trực tiếp.
+The list of hops trusted when parsing chains and the list of peers allowed to enter a listener are related conditions that do not replace one another. A hop appearing validly in a chain does not mean it is allowed to bypass prior layers to connect directly.
 
-## 7. Đặc tả yêu cầu bảo mật có thể kiểm chứng
+## 7. Specifying verifiable security requirements
 
-### 7.1. Yêu cầu nền tảng
+### 7.1. Baseline requirement
 
 ```text
-REQ-PROXY-01 — Nguồn tin cậy của request context
+REQ-PROXY-01 — Trust source of request context
 
-Ứng dụng chỉ được dùng metadata chuyển tiếp cho quyết định bảo mật khi
-request tới từ peer được phép, qua đường vào được phê duyệt và metadata
-đáp ứng hợp đồng về định dạng, nguồn phát biểu cùng topology.
+The application may use forwarding metadata for security decisions only when
+requests arrive from permitted peers, over approved entry paths, and metadata
+satisfies contracts for format, assertion source, and topology.
 
-Metadata từ caller ngoài ranh giới không được làm thay đổi danh tính,
-phạm vi quyền, nguồn client hoặc thuộc tính kết nối theo hướng nâng quyền.
+Metadata from out-of-boundary callers must not alter identity, permission scope,
+client origin, or connection properties in a privilege-escalating direction.
 
-Khi thiếu căn cứ bắt buộc, hệ thống phải xử lý theo nhánh lỗi đã đặc tả,
-không tự gán một ngữ cảnh có mức tin cậy cao hơn.
+When mandatory grounds are missing, the system must follow specified error
+branches rather than assigning a higher-trust context.
 ```
 
-### 7.2. Các yêu cầu theo ranh giới
+### 7.2. Per-boundary requirements
 
-| Mã | Nội dung yêu cầu | Bằng chứng nghiệm thu |
+| ID | Requirement content | Acceptance evidence |
 | --- | --- | --- |
-| REQ-PROXY-02 | Listener backend chỉ nhận các peer được phép theo mô hình triển khai; đường vào khác có policy độc lập | Kiểm tra mạng, danh tính peer và các tuyến dự phòng |
-| REQ-PROXY-03 | Điểm vào loại bỏ hoặc thiết lập lại toàn bộ dạng metadata ngoài ranh giới mà các thành phần có thể sử dụng | Giá trị trước/sau edge và request có nhiều họ header |
-| REQ-PROXY-04 | Client IP được suy ra bằng thuật toán gắn với topology; không chọn tùy ý phần tử trong chuỗi | Trường hợp tiền tố giả, thiếu hop và nhiều đường đi |
-| REQ-PROXY-05 | Scheme và authority được đối chiếu với listener, route và danh mục origin được phê duyệt | Redirect, liên kết tự tham chiếu và các giá trị mâu thuẫn |
-| REQ-PROXY-06 | Header danh tính nội bộ chỉ được chấp nhận từ thành phần có quyền khẳng định danh tính theo hợp đồng riêng | Request giả role/user, peer sai danh tính và kiểm tra quyền đối tượng |
-| REQ-PROXY-07 | Parser và thứ tự chuẩn hóa không để các thành phần ra quyết định trái ngược về cùng request | Kết quả qua filter, framework và nghiệp vụ |
-| REQ-PROXY-08 | Thông tin bắt buộc thiếu hoặc không hợp lệ không được dẫn tới nhánh mặc định tin cậy | Request lỗi metadata, lỗi xác thực peer và lỗi cấu hình |
-| REQ-PROXY-09 | Thay đổi topology hoặc cấu hình real-IP phải đánh giá lại hợp đồng và bằng chứng | Hồ sơ thay đổi, cấu hình có hiệu lực và kiểm chứng sau triển khai |
+| REQ-PROXY-02 | Backend listeners accept only peers permitted by deployment model; alternate ingress has independent policy | Network, peer identity, and backup path checks |
+| REQ-PROXY-03 | Entry points strip or reset all out-of-boundary metadata forms components could consume | Before/after edge values and requests with multiple header families |
+| REQ-PROXY-04 | Client IP is derived by a topology-bound algorithm; never arbitrarily pick chain elements | Spoofed prefix, missing hop, and multi-path cases |
+| REQ-PROXY-05 | Scheme and authority are reconciled against approved listeners, routes, and origin catalogs | Redirects, self-referencing links, and conflicting values |
+| REQ-PROXY-06 | Internal identity headers are accepted only from components authorized to assert identity under separate contracts | Spoofed role/user requests, wrong-identity peers, and object permission checks |
+| REQ-PROXY-07 | Parsers and normalization order prevent components from making contradictory decisions on the same request | Outcomes across filters, frameworks, and business logic |
+| REQ-PROXY-08 | Missing or invalid required info must not reach a default-trusted branch | Malformed metadata, peer auth error, and config error requests |
+| REQ-PROXY-09 | Topology or real-IP config changes require re-evaluating contracts and evidence | Change records, effective configs, and post-deployment checks |
 
-Mỗi yêu cầu cần có nhóm chịu trách nhiệm. Ví dụ, chặn truy cập trực tiếp có thể thuộc hạ tầng, nhưng việc framework khôi phục scheme hoặc ứng dụng dựng liên kết thuộc các lớp khác. Một file cấu hình ở proxy không đủ chứng minh toàn bộ hợp đồng đã đúng.
+Each requirement needs an accountable team. For instance, blocking direct access may belong to infrastructure, whereas framework scheme restoration or app link construction belongs to other layers. One proxy config file does not prove the entire contract is right.
 
-### 7.3. Xác định điều gì được phép khi thiếu metadata
+### 7.3. Define what is permitted when metadata is missing
 
-Một API công khai có thể tiếp tục xử lý khi không biết chính xác client IP, nếu nó dùng nguồn đếm và kiểm soát khác theo policy. Một thao tác chỉ dành cho đường vào đã xác thực proxy có thể phải bị từ chối hoàn toàn.
+A public API may keep processing when exact client IP is unknown if it uses other counters and controls per policy. An operation reserved for proxy-authenticated paths may need complete rejection.
 
-Hai hành vi trên đều cần được đặc tả. Không gọi mọi trường hợp thiếu IP là một lý do chung để cho phép hoặc từ chối mà không xét quyết định nào đang phụ thuộc vào IP đó.
+Both behaviors must be specified. Never treat missing IP as a blanket reason to allow or deny without checking which decision depends on that IP.
 
-Nếu có giá trị fallback, cần ghi nguồn và mức tin cậy. Địa chỉ peer quan sát được có thể là dữ liệu thật về kết nối hiện tại, nhưng không được đổi nhãn thành địa chỉ người dùng cuối nếu chưa có căn cứ.
+If fallback values exist, record source and trust level. Observed peer addresses may be factual data about the current connection, yet must not be relabeled as end-user addresses without basis.
 
-## 8. Tích hợp với ứng dụng Java
+## 8. Integrating with Java applications
 
-### 8.1. Chuẩn hóa một lần trước những thành phần phụ thuộc
+### 8.1. Normalize once before dependent components
 
-Một luồng tích hợp có thể là:
+An integration flow can be:
 
 ```text
-Nhận kết nối và giữ thông tin peer gốc
-    → xác nhận listener/peer thuộc hợp đồng
-    → phân tích metadata theo đúng định dạng được chọn
-    → áp dụng thuật toán topology và kiểm tra authority/scheme
-    → tạo request context kèm nguồn gốc
-    → chạy các thành phần cần context đã xác minh
-    → kiểm tra quyền nghiệp vụ và xử lý request
+Accept connection and preserve original peer info
+    → confirm listener/peer belongs to contract
+    → parse metadata in exact chosen format
+    → apply topology algorithm and verify authority/scheme
+    → build request context with provenance
+    → run components needing verified context
+    → check business permissions and process request
 ```
 
-Context nên phân biệt trường quan sát trực tiếp với trường được proxy khẳng định và trường được suy ra. Không để mỗi bộ lọc hoặc controller tự đọc raw header rồi tính lại theo một quy tắc khác.
+Context should separate directly observed fields from proxy-asserted fields and inferred fields. Never let individual filters or controllers read raw headers and recompute under differing rules.
 
-Trong Spring, `ForwardedHeaderFilter` có thể khôi phục các thuộc tính request từ header, còn chế độ `removeOnly` chỉ loại bỏ mà không sử dụng chúng. Các chức năng này không tự thay cho việc thiết lập ranh giới tin cậy ở hạ tầng và ở điểm vào. Cần đối chiếu API và thứ tự filter của phiên bản đang triển khai. [Spring Framework: ForwardedHeaderFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/ForwardedHeaderFilter.html)
+In Spring, `ForwardedHeaderFilter` can restore request properties from headers, while `removeOnly` mode strips without using them. These features do not replace establishing trust boundaries in infrastructure and at entry points. Check the API and filter ordering of the deployed version. [Spring Framework: ForwardedHeaderFilter](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/filter/ForwardedHeaderFilter.html)
 
-### 8.2. Giảm phụ thuộc vào host tự khai khi tạo liên kết nhạy cảm
+### 8.2. Reduce reliance on self-declared hosts when generating sensitive links
 
-Một cách giảm rủi ro là tạo liên kết bảo mật từ public origin đã cấu hình, thay vì dùng `Host` hoặc forwarded host chưa được kiểm chứng.
+One way to reduce risk is building security links from a configured public origin, rather than using unverified `Host` or forwarded hosts.
 
-Ví dụ Java dưới đây tạo liên kết xem xét yêu cầu bảo mật. Nó chỉ minh họa nguồn origin, không cấp quyền truy cập tài nguyên cho người mở liên kết:
+The Java example below creates a security-requirement review link. It illustrates only origin sourcing, granting no resource access permissions to whoever opens the link:
 
 ```java
 import java.net.URI;
@@ -319,191 +319,191 @@ public final class RequirementLinks {
 }
 ```
 
-Origin trong ví dụ là hằng số minh họa từ cấu hình được kiểm soát. Request có forwarded host khác không làm đổi đích của liên kết. Giá trị ID được đưa vào vị trí tham số query bằng cách biểu diễn phù hợp cho tham số đó.
+The origin in the example is an illustrative constant from controlled configuration. Requests with a different forwarded host do not change the link destination. The ID value is placed into the query parameter slot using encoding suitable for that slot.
 
-Trong hệ thống nhiều tenant có domain riêng, có thể lấy origin từ registry đã được quản lý và ánh xạ tenant đã xác minh. Không thay registry bằng giá trị domain mà caller tùy ý gửi trong cùng request.
+In multi-tenant systems with dedicated domains, origins can come from a managed registry mapped from a verified tenant. Never replace the registry with domain values callers arbitrarily send in the same request.
 
-### 8.3. Giữ độc lập các mục tiêu khác
+### 8.3. Keep other objectives independent
 
-Liên kết tới đúng origin vẫn cần authorization khi tài nguyên được mở. Cấu hình origin đúng cũng không xác nhận client IP, không bảo vệ mọi redirect và không chứng minh đoạn backend có TLS.
+Links to the right origin still need authorization when the resource is opened. Accurate origin config also does not verify client IPs, protect all redirects, or prove backend segments use TLS.
 
-Đối với cookie hoặc callback xác thực, cần có yêu cầu riêng cho đích, thuộc tính cookie và nguồn scheme/host được sử dụng. Không dùng một kết quả như `isSecure()` mà không biết framework đã tính thuộc tính đó từ kết nối thật hay metadata proxy.
+For cookies or authentication callbacks, separate requirements are needed for targets, cookie attributes, and used scheme/host sources. Do not rely on a result like `isSecure()` without knowing whether the framework computed it from the real connection or proxy metadata.
 
-## 9. Tính nhất quán giữa các lớp xử lý HTTP
+## 9. Consistency across HTTP processing layers
 
-### 9.1. Không chỉ có ranh giới tin cậy của header
+### 9.1. Header trust is not the only boundary
 
-Proxy và backend có thể hiểu khác nhau về path, method, cách rewrite hoặc ranh giới request. Khi một lớp áp dụng kiểm soát trên một biểu diễn còn lớp sau thực thi trên biểu diễn khác, kiểm soát ở lớp trước có thể không bảo vệ đúng thao tác sau cùng.
+Proxies and backends can disagree on paths, methods, rewrites, or request boundaries. When one layer enforces controls on one representation while the next executes on another, prior controls may fail to protect the final operation.
 
-RFC 9112 mô tả request smuggling là hệ quả của khác biệt phân tích giao thức giữa các bên nhận. Bài này không đi vào cách tạo các request đó, nhưng yêu cầu proxy/backend cần xem tính nhất quán phân tích cú pháp là một phần của ranh giới. [RFC 9112, mục 11.2](https://www.rfc-editor.org/rfc/rfc9112.html#section-11.2)
+RFC 9112 describes request smuggling as a consequence of protocol parsing differences between receivers. This lesson does not detail crafting such requests, yet proxy/backend requirements must treat parsing consistency as part of the boundary. [RFC 9112, section 11.2](https://www.rfc-editor.org/rfc/rfc9112.html#section-11.2)
 
-### 9.2. Đặc tả các phép biến đổi hợp lệ
+### 9.2. Specify valid transformations
 
-Nếu proxy bỏ prefix công khai hoặc đổi host thành tên dịch vụ nội bộ, cần mô tả phép biến đổi và những thành phần được quyền áp dụng. Header về path hoặc prefix gốc không được trở thành cách caller chỉ định một tuyến được bảo vệ khác.
+If a proxy strips a public prefix or rewrites host to an internal service name, document the transformation and which components are authorized to apply it. Headers about original paths or prefixes must not become a way for callers to target another protected route.
 
-Các điều kiện truy cập nên được đối chiếu với hành động và tài nguyên mà backend thực sự xử lý. Một ACL theo chuỗi URL ở gateway không thay kiểm tra quyền nghiệp vụ của action sau routing.
+Access conditions should align with the actions and resources the backend actually processes. A URL-string ACL at the gateway does not replace business permission checks on post-routing actions.
 
-### 9.3. Kiểm soát mâu thuẫn và tài nguyên parser
+### 9.3. Control conflicts and parser resources
 
-Hợp đồng nên xác định cách xử lý header lặp, chuỗi quá dài, số hop vượt giới hạn, IPv4/IPv6 và giá trị không thể diễn giải thành kiểu dữ liệu cần dùng. Giới hạn phải có lý do vận hành và kiểm chứng, không chỉ để parser không ném exception.
+Contracts should define handling of duplicate headers, overly long strings, hop counts exceeding limits, IPv4/IPv6, and values uninterpretable as required data types. Limits need operational rationale and verification, not just stopping parsers from throwing exceptions.
 
-Không tự viết một bộ tách chuỗi đơn giản rồi coi nó hỗ trợ mọi dạng của `Forwarded`. Những yếu tố như quoted value, port hoặc định danh không phải IP cần được xử lý theo định dạng đã chọn.
+Never write a naive string splitter and assume it supports all forms of `Forwarded`. Elements like quoted values, ports, or non-IP identifiers must be handled per chosen format.
 
-Với dữ liệu mâu thuẫn liên quan tới quyết định nhạy cảm, policy có thể yêu cầu từ chối hoặc loại bỏ nguồn ngoài hợp đồng. Điều quan trọng là mọi lớp phụ thuộc phải thấy cùng kết quả đã chuẩn hóa, không được một lớp tin `Forwarded` còn lớp khác tin giá trị trái ngược trong `X-Forwarded-*`.
+For conflicting data affecting sensitive decisions, policy may mandate rejecting or discarding out-of-contract sources. Crucially, all dependent layers must see the same normalized result—never one layer trusting `Forwarded` while another trusts a contradicting value in `X-Forwarded-*`.
 
-## 10. Ma trận nghiệm thu
+## 10. Acceptance matrix
 
-### 10.1. Tách kiểm tra cấu hình, nguồn và tác động
+### 10.1. Separate configuration, source, and impact checks
 
-Bằng chứng nên có ba phần: cấu hình cho biết ai được tin, quan sát xác nhận request thực tế đi qua đâu và kết quả chứng minh quyết định bảo mật không bị metadata tự khai thay đổi.
+Evidence should have three parts: configuration showing who is trusted, observations confirming where actual requests traverse, and results proving security decisions are unaltered by self-declared metadata.
 
-Một log hiển thị client IP đúng trong request bình thường chưa chứng minh chống giả mạo. Một firewall chặn truy cập trực tiếp cũng chưa chứng minh edge đã loại bỏ các header từ client.
+A log showing the right client IP in a normal request does not prove anti-spoofing. A firewall blocking direct access also does not prove the edge stripped client headers.
 
-| Tình huống | Kỳ vọng theo hợp đồng mẫu | Điều cần quan sát |
+| Scenario | Expectation per sample contract | What to observe |
 | --- | --- | --- |
-| Request qua đúng E và L, metadata hợp lệ | Khôi phục đúng context | Peer gốc, chain, scheme/host và kết quả suy ra |
-| Client gửi XFF giả trước khi tới E | Không điều khiển được client IP đã xác minh | Giá trị sau điểm làm sạch và khóa rate limit/audit tương ứng |
-| Client gửi cả Forwarded và X-Forwarded-* mâu thuẫn | Không có hai ngữ cảnh bảo mật trái ngược | Context tại các thành phần phụ thuộc |
-| Client tự gửi user/role/tenant nội bộ | Không được cấp quyền từ các trường đó | Danh tính thực tế và kết quả authorization |
-| Nguồn không được phép gọi trực tiếp backend | Bị chặn theo policy đường vào | Lớp mạng hoặc xác thực peer và việc không tạo tác động nghiệp vụ |
-| Peer có chứng chỉ hợp lệ nhưng không thuộc danh tính proxy được phép | Không được coi là proxy có thẩm quyền | Định danh certificate và quyết định của listener |
-| Header cần thiết thiếu hoặc sai định dạng | Theo nhánh lỗi/fallback đã đặc tả | Không xuất hiện giá trị localhost hoặc quyền nội bộ tự gán |
-| Host ngoài danh mục hoặc forwarded host giả | Không đổi route hoặc origin nhạy cảm ngoài hợp đồng | Redirect, liên kết và ánh xạ tenant/host |
-| Số hop thay đổi hoặc đi qua tuyến ngắn hơn | Không suy ra dữ liệu do caller kiểm soát là dữ liệu đã xác minh | Topology và kết quả thuật toán |
-| Request lỗi hoặc async dispatch đi qua đường xử lý khác | Cùng ranh giới nguồn tin cậy có hiệu lực | Context và phản hồi của đường xử lý tương ứng |
+| Request via exact E and L, valid metadata | Context restored accurately | Original peer, chain, scheme/host, and derived result |
+| Client sends spoofed XFF before reaching E | Cannot control verified client IP | Value post-sanitization and corresponding rate limit/audit key |
+| Client sends conflicting Forwarded and X-Forwarded-* | No two contradictory security contexts | Context across dependent components |
+| Client self-sends internal user/role/tenant | Granted no permissions from those fields | Actual identity and authorization result |
+| Unauthorized source calls backend directly | Blocked per ingress policy | Network or peer auth layer and zero business impact |
+| Peer holds valid cert yet lacks proxy identity | Not treated as authoritative proxy | Certificate identity and listener decision |
+| Required header missing or malformed | Follows specified error/fallback branch | No self-assigned localhost or internal privileges |
+| Unlisted host or spoofed forwarded host | Alters no routes or sensitive origins out of contract | Redirects, links, and tenant/host mappings |
+| Hop count changes or traverses shorter path | Never derives caller-controlled data as verified | Topology and algorithm outcome |
+| Error request or async dispatch takes another handling path | Same trust source boundary remains active | Context and responses of corresponding handling paths |
 
-Nếu policy chặn ở mạng hoặc TLS, không bắt buộc quan sát một HTTP status. Tiêu chí phải kiểm tra đúng lớp được thiết kế để từ chối request.
+If policy blocks at network or TLS layers, observing an HTTP status is not mandatory. Criteria must verify the exact layer designed to reject the request.
 
-### 10.2. Kịch bản chống giả mạo địa chỉ
-
-```text
-Given:
-  Client C tới ứng dụng theo đường E → L đã được cấu hình.
-  Rate limit hoặc audit sử dụng địa chỉ client từ context đã xác minh.
-  E trực tiếp quan sát địa chỉ nguồn của C theo mô hình thử nghiệm.
-
-When:
-  C gửi các request giống nhau nhưng thay giá trị X-Forwarded-For tự khai.
-
-Then:
-  Giá trị tự khai không tạo địa chỉ client đã xác minh mới.
-  Các request vẫn thuộc phạm vi đếm hoặc audit đúng theo policy.
-  Không có request nào được coi là localhost chỉ vì nội dung header.
-  Bằng chứng cho biết E đã tạo gì và L đã chuyển đổi gì.
-```
-
-Kịch bản phải cố định những điều kiện mà nó muốn so sánh. Nếu nguồn mạng thật cũng thay đổi, không thể chỉ từ kết quả khác nhau suy ra header đã điều khiển được địa chỉ.
-
-### 10.3. Kịch bản cho origin của liên kết
+### 10.2. Address anti-spoofing scenario
 
 ```text
 Given:
-  Chức năng tạo liên kết tuyệt đối dùng public origin đã phê duyệt.
+  Client C reaches the app via configured path E → L.
+  Rate limit or audit uses client address from verified context.
+  E directly observes C's source address under the test model.
 
 When:
-  Request gửi Host hoặc forwarded host khác với origin được phép.
+  C sends identical requests while varying self-declared X-Forwarded-For values.
 
 Then:
-  Request bị từ chối hoặc được xử lý theo ánh xạ đã đặc tả.
-  Liên kết, callback hoặc Location không mang origin do caller tùy chọn.
-  Không có dữ liệu nhạy cảm được gửi tới một host ngoài hợp đồng.
+  Self-declared values create no new verified client addresses.
+  Requests remain under accurate counting or audit scope per policy.
+  No request is treated as localhost merely from header contents.
+  Evidence shows what E generated and what L transformed.
 ```
 
-Trường hợp host backend nội bộ do proxy rewrite hợp lệ cần có đối chứng. Nếu không phân biệt phép rewrite chủ động với giả mạo, bộ kiểm chứng có thể từ chối cả request hợp lệ hoặc bỏ sót một ánh xạ sai.
+Scenarios must hold fixed the conditions being compared. If the real network source also changes, differing outcomes alone cannot prove headers controlled the address.
 
-### 10.4. Kiểm chứng mọi đường vào được phép
+### 10.3. Link origin scenario
 
-Cần bao phủ các listener, IPv4/IPv6, vùng triển khai, đường từ CDN và các tuyến dự phòng thuộc phạm vi. Danh sách có thể được chọn theo kiến trúc, nhưng phải có căn cứ cho phần nào được đại diện bằng cùng một kiểm chứng.
+```text
+Given:
+  Absolute-link generator uses approved public origin.
 
-Chỉ kiểm tra hostname công khai không phát hiện được một địa chỉ backend vẫn mở ngoài ý muốn. Ngược lại, chỉ chặn backend từ Internet không phát hiện được một workload nội bộ không có quyền nhưng vẫn nằm trong CIDR được tin quá rộng.
+When:
+  Requests send Host or forwarded host differing from permitted origin.
 
-## 11. Quan sát vận hành và vòng đời cấu hình
+Then:
+  Request is rejected or handled per specified mapping.
+  Links, callbacks, or Location carry no caller-chosen origin.
+  No sensitive data is sent to an out-of-contract host.
+```
 
-### 11.1. Ghi được nguồn gốc, không chỉ giá trị cuối
+Cases where proxies validly rewrite to internal backend hosts need controls. Without distinguishing intentional rewrites from spoofing, verification suites may reject valid requests or miss flawed mappings.
 
-Audit có thể cần peer trực tiếp hoặc danh tính proxy, client IP suy ra, policy/phiên bản cấu hình và mã lý do khi metadata không được chấp nhận. Các trường nên có tên phản ánh rõ nguồn, thay vì tất cả đều mang nhãn chung là client.
+### 10.4. Verify all permitted entry paths
 
-Không ghi nguyên secret, token hoặc dữ liệu chứng chỉ nhạy cảm vào log để chứng minh đường proxy. Raw header từ nguồn không tin cũng cần giới hạn độ dài và được biểu diễn an toàn để tránh làm sai cấu trúc log.
+Cover listeners, IPv4/IPv6, deployment regions, CDN paths, and in-scope backup routes. Lists can be sampled by architecture, yet rationale is needed for what shares representative coverage.
 
-Thông tin chuỗi proxy có thể tiết lộ cấu trúc mạng và dữ liệu cá nhân. Không phản chiếu nguyên chuỗi ra response cho client nếu không có nhu cầu được phê duyệt. [RFC 7239, mục 8.2–8.3](https://www.rfc-editor.org/rfc/rfc7239.html#section-8.2)
+Checking only the public hostname fails to detect an accidentally exposed backend address. Conversely, blocking backend access from the Internet fails to catch an unauthorized internal workload still sitting inside an overly broad trusted CIDR.
 
-### 11.2. Thay đổi topology là thay đổi bảo mật
+## 11. Operational observability and configuration lifecycle
 
-Thêm một CDN, bỏ một load balancer, thay TLS terminator hoặc chuyển sang một mesh có thể làm thay đổi số hop, nguồn kết nối quan sát được và metadata được tạo ở từng đoạn.
+### 11.1. Log provenance, not just final values
 
-Mỗi thay đổi cần cập nhật danh sách peer, hợp đồng trường dữ liệu và tiêu chí nghiệm thu. Một cấu hình số hop từng đúng không tự đúng sau khi rollout sang topology khác.
+Audits may need direct peer or proxy identity, inferred client IP, policy/config version, and reason codes when metadata is rejected. Fields should carry clear provenance-reflecting names rather than labeling everything generically as client.
 
-### 11.3. Rollback không được mở rộng tin cậy vô hạn
+Never log raw secrets, tokens, or sensitive certificate data to prove proxy paths. Raw headers from untrusted sources also need length bounds and safe encoding to avoid corrupting log structures.
 
-Khi có lỗi cấu hình, cần rollback về một trạng thái đã được phê duyệt và kiểm chứng. Không sửa nhanh bằng cách tin mọi CIDR, nhận mọi host hoặc chấp nhận header danh tính từ mọi nguồn.
+Proxy chain info can expose network topology and personal data. Never reflect full chains back in client responses without an approved need. [RFC 7239, sections 8.2–8.3](https://www.rfc-editor.org/rfc/rfc7239.html#section-8.2)
 
-Một ngoại lệ tạm cần có phạm vi và cách kết thúc. Nếu không giữ được điều kiện bắt buộc cho thao tác nhạy cảm, hành vi nên theo nhánh lỗi đã chốt thay vì tự tăng mức tin cậy để khôi phục lưu lượng.
+### 11.2. Topology changes are security changes
 
-### 11.4. Phân công theo ranh giới thực hiện
+Adding a CDN, removing a load balancer, swapping TLS terminators, or moving to a mesh can alter hop counts, observable connection sources, and metadata produced on each segment.
 
-| Thành phần | Trách nhiệm điển hình |
+Every change must update peer lists, data-field contracts, and acceptance criteria. A hop-count config that worked once does not stay right after rolling out to a different topology.
+
+### 11.3. Rollbacks must not expand trust unboundedly
+
+When configuration errors occur, roll back to an approved, verified state. Never hotfix by trusting all CIDRs, accepting all hosts, or accepting identity headers from all sources.
+
+Temporary exceptions need scope and retirement paths. If mandatory conditions for sensitive operations cannot be preserved, follow finalized error branches instead of raising trust levels to restore traffic.
+
+### 11.4. Assignment by enforcement boundary
+
+| Component | Typical responsibility |
 | --- | --- |
-| Nhóm hạ tầng biên | Xử lý metadata từ ngoài ranh giới, kiểm tra host và xác lập thuộc tính quan sát |
-| Nhóm mạng/nền tảng | Giới hạn đường vào và bảo vệ kênh giữa các proxy/backend |
-| Nhóm ứng dụng | Chuẩn hóa context đúng thứ tự, kiểm soát nguồn cho URL, audit và các quyết định phụ thuộc |
-| Nhóm xác thực/phân quyền | Định nghĩa hợp đồng danh tính được chuyển tiếp và giữ quyền nghiệp vụ độc lập |
-| Nhóm kiểm chứng | Xác nhận giả mạo không thay đổi quyết định, đồng thời bao phủ topology thực tế |
+| Edge infrastructure team | Strip out-of-boundary metadata, check hosts, establish observed attributes |
+| Network/platform team | Restrict entry paths and protect channels between proxies/backends |
+| Application team | Normalize context in right order, control sources for URLs, audits, dependent decisions |
+| Auth/authz team | Define forwarded identity contracts and keep business permissions independent |
+| Verification team | Confirm spoofing alters no decisions while covering real topologies |
 
-## 12. Những sai lầm cần tránh
+## 12. Mistakes to avoid
 
-### 12.1. Tin mọi địa chỉ private
+### 12.1. Trusting all private addresses
 
-Private address mô tả loại địa chỉ mạng, không chứng minh peer có quyền làm proxy hoặc cấp danh tính. Cần ranh giới nhỏ, rõ và gắn với thẩm quyền được giao.
+Private addresses describe network address types, not proving a peer is authorized to proxy or assert identity. Small, clear boundaries tied to delegated authority are needed.
 
-### 12.2. Dùng header để xác nhận chính header
+### 12.2. Using headers to validate headers themselves
 
-Một trường tự khai “internal”, “trusted” hoặc “admin” không thể tự tạo bằng chứng. Căn cứ phải đến từ kết nối, danh tính hoặc cơ chế được bảo vệ độc lập.
+Self-declared fields like "internal", "trusted", or "admin" cannot generate proof. Grounds must come from connections, identities, or independently protected mechanisms.
 
-### 12.3. Chọn phần tử đầu XFF vì đó là địa chỉ gốc
+### 12.3. Picking the first XFF element as the original address
 
-Tiền tố có thể do client tự gửi hoặc tới từ phần chuỗi chưa được xác minh. Cần thuật toán theo topology, không chỉ thứ tự nhìn thấy của danh sách.
+Prefixes may be client-sent or come from unverified chain segments. A topology-bound algorithm is needed, not merely list display order.
 
-### 12.4. Bật xử lý forwarded ở nhiều lớp mà không hiểu thứ tự
+### 12.4. Enabling forwarded handling in multiple layers without understanding order
 
-Container, proxy nội bộ và filter ứng dụng có thể cùng sửa thuộc tính request. Kết quả có thể bị xử lý lại hoặc mất peer gốc. Cần xác định một luồng chuẩn hóa và kiểm chứng context mà các lớp bảo mật thực sự dùng.
+Containers, internal proxies, and app filters can all alter request attributes. Results may be reprocessed or lose the original peer. Define one normalization flow and verify the context security layers actually consume.
 
-### 12.5. Cho rằng gateway đã kiểm tra thì backend không cần authorization
+### 12.5. Assuming gateway checks eliminate backend authorization
 
-Một ranh giới metadata đúng không cấp quyền đối tượng cho caller. Backend vẫn phải bảo vệ hành động và tài nguyên theo chủ thể đã được nhận diện.
+An accurate metadata boundary grants callers no object permissions. Backends must still protect actions and resources per identified principal.
 
-### 12.6. Đánh giá bằng một request có địa chỉ hiển thị đúng
+### 12.6. Evaluating using one request with a right-looking displayed address
 
-Điều đó mới chứng minh một đường đi bình thường. Bằng chứng cần cả request giả mạo, đường trực tiếp, chuỗi thiếu hop và những trường hợp mâu thuẫn liên quan.
+That proves only one normal path. Evidence needs spoofed requests, direct paths, missing-hop chains, and relevant conflicting cases.
 
-## 13. Hồ sơ yêu cầu mẫu
+## 13. Sample requirement record
 
-Một hồ sơ cho listener ứng dụng có thể viết:
+A record for an application listener can be written as:
 
 ```text
-Tài sản:
-  Tính toàn vẹn của request context dùng cho audit, rate limit, URL và quyền.
+Asset:
+  Integrity of request context used for audits, rate limits, URLs, and permissions.
 
 Topology:
-  Client → E → L → A; mọi tuyến khác có policy độc lập hoặc bị chặn.
+  Client → E → L → A; all other routes have independent policies or are blocked.
 
-Nguồn được tin:
-  A chỉ nhận metadata thuộc hợp đồng từ L đã được xác nhận.
-  E và L chỉ được phát biểu những trường đã được giao thẩm quyền.
-  Danh tính người dùng và quyền nghiệp vụ có hợp đồng riêng.
+Trusted sources:
+  A accepts contract metadata only from verified L.
+  E and L may assert only fields within delegated authority.
+  User identities and business permissions have separate contracts.
 
-Xử lý:
-  E loại bỏ metadata tự khai ngoài ranh giới và tạo phần chuẩn được phép.
-  L chuyển tiếp hoặc bổ sung đúng theo topology đã định nghĩa.
-  A giữ peer gốc, xác minh nguồn, phân tích chuỗi và tạo context thống nhất.
-  Host/scheme được đối chiếu với ánh xạ cấu hình và mục đích sử dụng.
+Processing:
+  E strips out-of-boundary self-declared metadata and generates permitted standard fields.
+  L forwards or appends strictly per defined topology.
+  A preserves original peer, verifies source, parses chain, and builds unified context.
+  Host/scheme are reconciled against config mappings and usage purpose.
 
-Nhánh lỗi:
-  Thiếu hoặc sai metadata không được tạo quyền nội bộ hay giá trị localhost.
-  Đường vào không được phép không được tới thao tác nghiệp vụ được bảo vệ.
+Error branch:
+  Missing or malformed metadata must never yield internal privileges or localhost values.
+  Unauthorized entry paths must not reach protected business actions.
 
-Bằng chứng:
-  Cấu hình peer/route, request trước và sau proxy, context đã chuẩn hóa,
-  thử giả mạo, truy cập trực tiếp, thay topology và tác động thực tế.
+Evidence:
+  Peer/route configs, pre- and post-proxy requests, normalized context,
+  spoofing tests, direct access, topology changes, and actual impact.
 ```
 
-Proxy trust boundary đáp ứng mục tiêu khi ứng dụng chỉ tin một phát biểu trong đúng phạm vi mà nguồn của nó có thẩm quyền và đã được xác nhận. Yêu cầu bảo mật phải nối được đường kết nối, nguồn metadata, phép chuẩn hóa và quyết định sử dụng dữ liệu, thay vì gắn mức tin cậy cho một header chỉ dựa trên tên của nó.
+Proxy trust boundary meets its objective when applications trust assertions strictly within the scope where their source holds authority and has been verified. Security requirements must connect connection paths, metadata sources, normalization, and data-usage decisions, rather than granting trust to a header based solely on its name.

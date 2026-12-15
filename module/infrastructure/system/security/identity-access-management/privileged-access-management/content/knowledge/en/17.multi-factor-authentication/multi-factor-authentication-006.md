@@ -1,145 +1,145 @@
-# Reauthentication theo rủi ro trong PAM
+# Risk-Based Reauthentication in PAM
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một quản trị viên đã đăng nhập bằng MFA không có nghĩa mọi thao tác đặc quyền của họ trong nhiều giờ sau đều có cùng mức độ tin cậy. Thiết bị có thể thay đổi trạng thái, phiên có thể bị chiếm dụng, hoặc công việc chuyển từ đọc thông tin sang tiết lộ credential quản trị sản xuất.
+An administrator having signed in with MFA does not mean all of their privileged operations over the next several hours carry the same level of trust. Device state can change, a session can be hijacked, or the task can shift from reading information to revealing production administrative credentials.
 
-**Reauthentication theo rủi ro** là việc yêu cầu bằng chứng xác thực mới khi độ tin cậy hiện tại không còn đáp ứng yêu cầu của một phiên hoặc hành động. Trong Privileged Access Management (PAM), cơ chế này giúp kiểm soát thời điểm kích hoạt quyền JIT, truy cập vault, mở phiên quản trị và thực hiện thao tác nhạy cảm.
+**Risk-based reauthentication** is requiring fresh authentication evidence when current trust no longer satisfies the requirements of a session or action. In Privileged Access Management (PAM), this mechanism helps control when JIT privileges are activated, vaults are accessed, administrative sessions are opened, and sensitive operations are executed.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt xác thực lại, tăng cường xác thực, làm mới token và cấp quyền.
-- Chọn tín hiệu rủi ro và điểm thực thi phù hợp với hành động đặc quyền.
-- Thiết kế yêu cầu về độ mới và mức bảo đảm của bằng chứng xác thực.
-- Ràng buộc kết quả xác thực lại với đúng người, phiên, tài sản và thao tác.
-- Xử lý rủi ro thay đổi, lỗi tích hợp, phiên đang hoạt động và thu hồi quyền.
-- Kiểm chứng cơ chế và lưu bằng chứng mà không thu thập bí mật xác thực.
+- Distinguish reauthentication, step-up authentication, token refresh, and authorization.
+- Choose risk signals and enforcement points suited to privileged actions.
+- Design freshness and assurance-level requirements for authentication evidence.
+- Bind reauthentication results to the right person, session, asset, and operation.
+- Handle changing risk, integration failures, active sessions, and privilege revocation.
+- Verify the mechanism and retain evidence without collecting authentication secrets.
 
-Các thời hạn, tên trường dữ liệu và chính sách trong bài là minh họa. Chúng không phải giá trị mặc định của một sản phẩm hay yêu cầu áp dụng chung cho mọi tổ chức.
+Durations, data field names, and policies in this lesson are illustrative. They are not default values of any product or universal requirements applicable to every organization.
 
-## 1. Vì sao MFA ở đầu phiên chưa đủ?
+## 1. Why Is MFA at Session Start Not Enough?
 
-Giả sử quản trị viên đăng nhập vào cổng PAM lúc 08:00 bằng MFA, đọc báo cáo trong hai giờ, rồi lúc 10:00 yêu cầu hiển thị mật khẩu tài khoản quản trị cơ sở dữ liệu sản xuất.
+Suppose an administrator signs in to the PAM portal at 08:00 using MFA, reads reports for two hours, and then at 10:00 requests to display the password for a production database admin account.
 
-Giữa hai thời điểm, có thể xảy ra:
+Between those two times, any of the following may occur:
 
-- Người dùng rời máy nhưng phiên vẫn mở.
-- Trình duyệt hoặc thiết bị bị điều khiển trái phép.
-- Token hoặc cookie phiên bị đánh cắp.
-- Thiết bị mất điều kiện bảo mật.
-- Người dùng chuyển sang một hành động có tác động lớn hơn nhiều.
-- Quyền, phê duyệt hoặc trạng thái danh tính đã thay đổi.
+- The user stepped away while the session remained open.
+- The browser or device came under unauthorized control.
+- Session tokens or cookies were stolen.
+- The device lost its compliant security posture.
+- The user moved to an action with much greater impact.
+- Permissions, approvals, or identity status changed.
 
-Một phiên hợp lệ lúc 08:00 là bằng chứng về trạng thái khi đó, không phải lời bảo đảm không giới hạn cho mọi hành động về sau.
+A valid session at 08:00 is evidence of the state at that moment, not an unlimited guarantee for every subsequent action.
 
-Tuy nhiên, yêu cầu MFA lặp lại cho mọi lần bấm cũng không tạo ra kiểm soát tốt. Nó có thể gây gián đoạn, làm người dùng quen chấp thuận thông báo và vẫn không giải quyết được thiết bị đã bị xâm nhập.
+However, prompting for MFA on every click does not create good control either. It can cause disruption, condition users into routinely approving prompts, and still fail to address an already-compromised device.
 
-Mục tiêu là đưa ra quyết định phù hợp tại điểm sử dụng quyền: tiếp tục với bằng chứng hiện có, yêu cầu xác thực mới, yêu cầu phương thức mạnh hơn, hoặc chặn và xử lý sự cố.
+The goal is to make the right decision at the point of privilege usage: proceed with existing evidence, require fresh authentication, require a stronger method, or block and handle an incident.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Khái niệm | Câu hỏi được giải quyết |
+| Concept | Question Addressed |
 |---|---|
-| Xác thực ban đầu | Ai đang tạo phiên đăng nhập? |
-| Reauthentication: xác thực lại | Có bằng chứng mới đủ tin cậy rằng người đó đang tiếp tục yêu cầu thao tác không? |
-| Step-up authentication: tăng cường xác thực | Bằng chứng có đáp ứng mức bảo đảm cao hơn mà hành động yêu cầu không? |
-| Làm mới token hoặc kéo dài phiên | Hệ thống có thể tiếp tục biểu diễn phiên theo cơ chế vòng đời đã thiết kế không? |
-| Authorization: quyết định cấp phép | Người này có được thực hiện hành động đó trên tài sản này, lúc này không? |
-| Phê duyệt công việc | Nhu cầu và phạm vi có được người có thẩm quyền chấp thuận không? |
+| Initial authentication | Who is creating the login session? |
+| Reauthentication | Is there fresh, trustworthy evidence that the person is continuing to request the operation? |
+| Step-up authentication | Does the evidence satisfy the higher assurance level required by the action? |
+| Token refresh or session extension | Can the system continue representing the session under its designed lifecycle mechanism? |
+| Authorization | Is this person permitted to perform this action on this asset right now? |
+| Work approval | Have the need and scope been approved by an authorized party? |
 
-Xác thực lại có thể dùng cùng phương thức nhưng tạo bằng chứng mới. Tăng cường xác thực có thể yêu cầu phương thức đáp ứng mức bảo đảm cao hơn. Hai việc có thể diễn ra cùng lúc, nhưng không đồng nghĩa.
+Reauthentication can use the same method while generating fresh evidence. Step-up authentication can require a method meeting a higher assurance level. The two can happen together, but they are not synonymous.
 
-Làm mới token không nhất thiết tạo một lần xác thực tương tác mới. Một token mới được phát hành từ phiên SSO cũ có thể vẫn dựa trên lần xác thực ban đầu cách đó nhiều giờ.
+Refreshing a token does not necessarily create a new interactive authentication. A new token issued from an older SSO session may still rely on an initial authentication from hours earlier.
 
-Xác thực lại thành công cũng không mở rộng quyền. Một quản trị viên chứng minh được danh tính vẫn phải đáp ứng least privilege, phê duyệt, cửa sổ JIT và những điều kiện truy cập khác.
+Successful reauthentication also does not expand permissions. An administrator who proves their identity must still satisfy least privilege, approvals, JIT windows, and other access conditions.
 
-### Ví dụ ngắn
+### Brief Examples
 
-- Người dùng vừa xác thực mạnh nhưng yêu cầu một tài sản không được duyệt: **từ chối quyền**, không chỉ hỏi MFA thêm lần nữa.
-- Người dùng có quyền hợp lệ nhưng bằng chứng xác thực quá cũ cho checkout bí mật: **yêu cầu xác thực lại**, rồi kiểm tra quyền một lần nữa trước khi tiết lộ.
-- Thiết bị có tín hiệu xâm nhập rõ ràng: **chặn hoặc cô lập theo chính sách**, không coi một lần MFA thành công là cách xóa tín hiệu đó.
+- A user just authenticated strongly yet requests an unapproved asset: **deny permission**, do not simply prompt for MFA again.
+- A user has valid permissions but authentication evidence is too old for secret checkout: **require reauthentication**, then check permissions once more before disclosure.
+- A device shows clear signs of compromise: **block or isolate per policy**, do not treat a successful MFA attempt as clearing that signal.
 
-## 3. Mô hình tin cậy: người, phiên, thiết bị và hành động
+## 3. Trust Model: User, Session, Device, and Action
 
-Quyết định không nên chỉ dựa vào việc tài khoản đã bật MFA. Cần kết hợp các chiều liên quan:
+Decisions should not rest solely on whether MFA is enabled for the account. Relevant dimensions must be combined:
 
-| Chiều | Câu hỏi cần đánh giá |
+| Dimension | Questions to Evaluate |
 |---|---|
-| Người dùng | Danh tính còn hoạt động, phương thức xác thực và tình trạng tài khoản có phù hợp không? |
-| Bằng chứng xác thực | Phương thức nào đã được xác minh và lần xác thực thực sự xảy ra khi nào? |
-| Phiên | Phiên hiện tại có bị thu hồi, đổi chủ thể hoặc xuất hiện dấu hiệu bị chiếm dụng không? |
-| Thiết bị | Thiết bị có đáp ứng điều kiện quản trị, kiểm soát và sức khỏe bảo mật không? |
-| Ngữ cảnh | Nguồn kết nối, thay đổi môi trường và hành vi có cần đánh giá thêm không? |
-| Hành động | Người dùng sắp làm gì, trên tài sản nào và tác động có thể lớn đến đâu? |
-| Quyền và phê duyệt | Grant, ticket, tài sản và cửa sổ sử dụng còn hợp lệ không? |
+| User | Is the identity active, and are the authentication method and account state appropriate? |
+| Authentication evidence | Which method was verified and when did authentication actually occur? |
+| Session | Has the current session been revoked, switched subjects, or shown signs of hijacking? |
+| Device | Does the device meet management, control, and security health conditions? |
+| Context | Do connection source, environment changes, and behavior warrant further evaluation? |
+| Action | What is the user about to do, on which asset, and how large could the impact be? |
+| Permissions and approval | Are the grant, ticket, asset, and usage window still valid? |
 
-Không phải triển khai nào cũng có đủ mọi tín hiệu. Chính sách phải nêu rõ tín hiệu nào bắt buộc, tín hiệu nào hỗ trợ và cách xử lý khi không có dữ liệu.
+Not every deployment has all signals. Policies must specify which signals are mandatory, which are supportive, and how missing data is handled.
 
-### 3.1. Những tín hiệu thường dùng
+### 3.1. Commonly Used Signals
 
-Có thể xem xét:
+Considerations may include:
 
-- Khoảng thời gian từ lần xác thực đáp ứng yêu cầu gần nhất.
-- Thay đổi thiết bị, trình duyệt hoặc trạng thái quản lý thiết bị.
-- Tín hiệu phát hiện sự cố tài khoản, phiên hoặc endpoint.
-- Thay đổi nguồn mạng hoặc vị trí ước lượng.
-- Truy cập loại tài sản nhạy cảm hơn thông thường.
-- Chuyển từ sử dụng phiên qua proxy sang nhận trực tiếp credential.
-- Thay đổi quyền, phê duyệt hoặc trạng thái danh tính.
-- Mẫu thử xác thực thất bại hoặc yêu cầu xác thực bất thường.
+- Elapsed time since the most recent authentication meeting requirements.
+- Changes in device, browser, or device management state.
+- Incident detection signals for the account, session, or endpoint.
+- Changes in network source or estimated location.
+- Accessing more sensitive asset classes than usual.
+- Switching from proxied session use to directly retrieving credentials.
+- Changes in permissions, approvals, or identity status.
+- Failed authentication patterns or unusual authentication requests.
 
-Địa chỉ IP và vị trí không đủ để khẳng định danh tính. NAT, VPN, nhà mạng di động hoặc proxy doanh nghiệp có thể làm nhiều người dùng chung địa chỉ hoặc làm vị trí thay đổi.
+IP address and location are insufficient to confirm identity. NAT, VPNs, mobile carriers, or corporate proxies can cause multiple users to share an address or cause locations to shift.
 
-Tín hiệu thiết bị cũng cần có nguồn và độ mới. Một bản ghi “đạt yêu cầu” từ lâu không thể thay thế trạng thái hiện tại nếu chính sách yêu cầu đánh giá mới.
+Device signals also require a source and freshness. An old "compliant" record cannot substitute for current state if policy requires fresh evaluation.
 
-### 3.2. Mức độ nhạy cảm của hành động
+### 3.2. Sensitivity of the Action
 
-Trong PAM, các hành động có thể cần yêu cầu khác nhau:
+In PAM, actions may require different requirements:
 
-| Hành động minh họa | Điểm cần cân nhắc |
+| Illustrative Action | Considerations |
 |---|---|
-| Xem danh mục tài sản được phép | Độ nhạy của thông tin hiển thị và điều kiện phiên |
-| Mở phiên đọc log được phê duyệt | Độ mới xác thực, tài sản và vai trò hạn chế |
-| Kích hoạt quyền quản trị sản xuất | Mức bảo đảm, JIT, phê duyệt và thiết bị |
-| Hiển thị hoặc xuất credential | Khả năng bí mật bị sao chép và sử dụng ngoài phiên |
-| Thay đổi chính sách PAM hoặc danh tính người phê duyệt | Tác động đến chính cơ chế kiểm soát |
-| Thực hiện thao tác phá hủy hoặc thay đổi diện rộng | Giới hạn quyền, phê duyệt và kiểm soát thao tác riêng |
+| Viewing permitted asset catalog | Sensitivity of displayed information and session conditions |
+| Opening an approved log-reading session | Authentication freshness, asset, and restricted role |
+| Activating production administrative privileges | Assurance level, JIT, approval, and device |
+| Displaying or exporting credentials | Potential for secrets to be copied and used outside the session |
+| Modifying PAM policy or approver identities | Impact on the control mechanism itself |
+| Performing destructive or wide-impact operations | Permission boundaries, approvals, and separate operation controls |
 
-Mức rủi ro không chỉ do tên hành động. Đọc log có thể tiết lộ dữ liệu nhạy cảm; một vai trò mang tên “support” có thể có quyền rộng. Cần hiểu ánh xạ quyền và dữ liệu thực tế.
+Risk level is not determined solely by action name. Reading logs can expose sensitive data; a role named `support` can hold broad permissions. Actual permission and data mappings must be understood.
 
-## 4. Thiết kế chính sách: tiếp tục, xác thực lại, tăng cường hay chặn
+## 4. Policy Design: Continue, Reauthenticate, Step Up, or Block
 
-Một mô hình quyết định tham khảo:
+A reference decision model:
 
 ```text
-Yêu cầu hành động đặc quyền
+Privileged action request
            |
            v
-Kiểm tra danh tính, quyền, phê duyệt và điều kiện bắt buộc
+Check identity, permissions, approvals, and mandatory conditions
            |
-           +--> Không hợp lệ / điều kiện cấm --> Từ chối và xử lý phù hợp
+           +--> Invalid / prohibitive condition --> Deny and handle appropriately
            |
            v
-Đánh giá rủi ro và bằng chứng xác thực
+Evaluate risk and authentication evidence
            |
-           +--> Đủ độ mới và mức bảo đảm --> Cho phép phạm vi đã kiểm tra
+           +--> Sufficient freshness and assurance --> Allow checked scope
            |
-           +--> Thiếu độ mới --> Xác thực lại
+           +--> Lacks freshness --> Reauthenticate
            |
-           +--> Thiếu mức bảo đảm --> Tăng cường bằng phương thức phù hợp
+           +--> Lacks assurance level --> Step up with appropriate method
            |
-           +--> Không thể đạt điều kiện --> Từ chối / đường xử lý được thiết kế
+           +--> Cannot meet conditions --> Deny / designed handling path
 ```
 
-Sau xác thực lại hoặc tăng cường, cần kiểm tra lại các điều kiện có thể đã thay đổi trước khi thực thi hành động.
+After reauthentication or step-up, conditions that may have changed must be re-checked before executing the action.
 
-### 4.1. Không để điểm số xóa điều kiện cấm
+### 4.1. Do Not Let Scores Override Prohibitive Conditions
 
-Có thể dùng mô hình rủi ro hoặc tập quy tắc để hỗ trợ quyết định. Tuy nhiên, điều kiện cấm như tài khoản bị khóa, grant hết hạn hoặc thiết bị được xác định bị xâm nhập không nên được “trung hòa” bởi các tín hiệu thuận lợi khác.
+A risk model or rule set can assist decisions. However, prohibitive conditions such as a locked account, expired grant, or confirmed compromised device should not be "neutralized" by other favorable signals.
 
-Nếu dùng điểm số, cần biết nguồn tín hiệu, cách cập nhật và giới hạn của mô hình. Không cần hiển thị một con số có vẻ chính xác nếu tổ chức không giải thích được nó dẫn đến hành động nào.
+If scoring is used, understand signal sources, update frequency, and model limits. Avoid displaying a seemingly precise number if the organization cannot explain which action it drives.
 
-### 4.2. Ví dụ chính sách mô tả
+### 4.2. Descriptive Policy Example
 
 ```yaml
 action_policy:
@@ -164,333 +164,333 @@ action_policy:
     revalidate_risk_conditions: true
 ```
 
-Đây là mô tả ý định chính sách, không phải schema có thể nạp vào một sản phẩm. Ngưỡng 120 giây là giả định của ví dụ, không phải một chuẩn áp dụng chung.
+This describes policy intent, not a schema loadable into a product. The 120-second threshold is an example assumption, not a universal standard.
 
-Nếu không có phương thức hoặc đường thực thi đáp ứng chính sách, cần xử lý rõ rằng hành động chưa thể được phép. Không tự hạ mức yêu cầu xuống một phương thức khác chỉ vì tích hợp chưa hỗ trợ.
+If no method or execution path satisfies policy, explicitly treat the action as not yet permitted. Do not automatically downgrade the requirement to another method solely because an integration lacks support.
 
-## 5. Độ mới xác thực và mức bảo đảm
+## 5. Authentication Freshness and Assurance Level
 
-### 5.1. Đo tuổi của lần xác thực thực sự
+### 5.1. Measuring the Age of the Actual Authentication
 
-Tuổi xác thực có thể được mô tả như sau:
+Authentication age can be expressed as:
 
 ```text
 authentication_age =
-    thời điểm quyết định tại máy chủ
-    - thời điểm xác thực đáng tin cậy đáp ứng phương thức yêu cầu
+    server-side decision time
+    - trustworthy authentication timestamp satisfying required method
 ```
 
-Thời điểm phát hành access token, thời điểm làm mới cookie hoặc thời điểm người dùng tải lại trang không tự là thời điểm xác thực mới.
+Access token issuance time, cookie refresh time, or page reload time are not fresh authentication timestamps by themselves.
 
-Trong tích hợp với IdP, PAM cần một hợp đồng rõ ràng về ý nghĩa của bằng chứng: chủ thể nào đã xác thực, khi nào, bằng phương thức nào và kết quả dành cho bên nhận nào. PAM phải kiểm tra bằng chứng từ nguồn tin cậy thay vì nhận một giá trị do trình duyệt tự gửi.
+When integrating with an IdP, PAM needs a clear contract on evidence semantics: which subject authenticated, when, by what method, and for which intended recipient. PAM must verify evidence from a trusted source rather than accepting a browser-submitted value.
 
-Nếu IdP trả về phiên SSO cũ mà không có bằng chứng đủ mới, yêu cầu xác thực lại chưa được đáp ứng, dù người dùng đã quay về giao diện PAM thành công.
+If the IdP returns an old SSO session without sufficiently fresh evidence, the reauthentication requirement has not been met even if the user returned to the PAM UI successfully.
 
-### 5.2. Mức bảo đảm phải phù hợp với phương thức
+### 5.2. Assurance Level Must Match the Method
 
-Không nên chỉ kiểm tra một nhãn “MFA đã bật”. Cần biết lần xác thực liên quan đã dùng phương thức được chấp nhận hay chưa.
+Do not merely check an "MFA enabled" label. It is necessary to know whether the relevant authentication used an accepted method.
 
-Phương thức chống phishing có thể giảm nguy cơ bằng chứng xác thực bị sử dụng tại một dịch vụ giả mạo. Tuy nhiên:
+Phishing-resistant methods can reduce the risk of authentication evidence being used at a spoofed service. However:
 
-- Không phải mọi hình thức MFA đều có cùng khả năng chống phishing.
-- Một phương thức mạnh không làm thiết bị đang bị điều khiển trở nên an toàn.
-- Bằng chứng xác thực cho dịch vụ không mặc nhiên là sự chấp thuận cho một thao tác nghiệp vụ cụ thể.
-- Khả năng ràng buộc người dùng, thiết bị và phiên phụ thuộc phương thức cùng cách tích hợp.
+- Not every form of MFA has the same phishing resistance.
+- A strong method does not make a compromised device safe.
+- Authentication evidence for a service is not implicitly approval for a specific business operation.
+- Binding between user, device, and session depends on the method and integration design.
 
-Các biện pháp như xác nhận số trong thông báo có thể giảm một số lỗi chấp thuận, nhưng không nên được tự động xem là tương đương mọi phương thức chống phishing.
+Measures such as number confirmation in notifications can reduce certain approval mistakes, but should not automatically be viewed as equivalent to all phishing-resistant methods.
 
-Tổ chức cần ánh xạ các phương thức được IdP xác minh sang yêu cầu của chính sách PAM. Không suy ra mức bảo đảm từ tên hiển thị tùy ý hoặc cờ do ứng dụng khách cung cấp.
+The organization must map IdP-verified methods to PAM policy requirements. Do not infer assurance levels from arbitrary display names or client-supplied flags.
 
-### 5.3. Xác thực gần đây không có hiệu lực toàn cục
+### 5.3. Recent Authentication Does Not Have Global Effect
 
-Người dùng vừa xác thực để mở phiên đọc log không nhất thiết đã đáp ứng chính sách tiết lộ mật khẩu quản trị hoặc thay đổi cấu hình vault.
+A user who just authenticated to open a log-reading session does not necessarily meet the policy for revealing an administrative password or modifying vault configuration.
 
-Có thể tái sử dụng bằng chứng xác thực trong một phạm vi và khoảng thời gian đã định nghĩa để tránh gián đoạn không cần thiết. Quyết định cho phép hành động vẫn phải được đánh giá riêng.
+Authentication evidence may be reused within a defined scope and timeframe to avoid unnecessary disruption. The decision to allow an action must still be evaluated separately.
 
-Không lưu một cờ chung `mfa_ok=true` vô thời hạn rồi áp dụng cho tất cả tài sản, phiên và hành động.
+Do not store a blanket `mfa_ok=true` flag indefinitely and apply it across all assets, sessions, and actions.
 
-## 6. Ràng buộc xác thực lại với đúng hành động
+## 6. Binding Reauthentication to the Exact Action
 
-Nếu xác thực lại tách rời thao tác đang chờ, có thể xảy ra tình huống người dùng xác thực cho một hành động nhưng hệ thống thực hiện hành động khác.
+If reauthentication is decoupled from the pending operation, a situation can arise where the user authenticates for one action while the system executes another.
 
-Một luồng tham khảo:
+A reference flow:
 
-1. Người dùng yêu cầu một hành động cụ thể.
-2. Máy chủ đánh giá quyền và rủi ro, xác định cần xác thực lại.
-3. Máy chủ tạo ngữ cảnh chờ có thời hạn với người dùng, phiên, tài sản và hành động.
-4. Người dùng được chuyển đến cơ chế xác thực đáng tin cậy.
-5. Máy chủ kiểm tra kết quả xác thực và liên kết về đúng ngữ cảnh chờ.
-6. Máy chủ đánh giá lại quyền, phê duyệt và rủi ro hiện hành.
-7. Chỉ thực thi hành động đã ràng buộc, trong phạm vi và thời hạn cho phép.
-8. Ghi nhận kết quả, tiêu thụ quyền sử dụng một lần nếu chính sách yêu cầu.
+1. The user requests a specific action.
+2. The server evaluates permissions and risk, determining reauthentication is needed.
+3. The server creates a time-bounded pending context with user, session, asset, and action.
+4. The user is directed to a trusted authentication mechanism.
+5. The server verifies the authentication result and links it back to the exact pending context.
+6. The server re-evaluates current permissions, approvals, and risk.
+7. Execute only the bound action, within the permitted scope and window.
+8. Record the outcome and consume single-use permission if required by policy.
 
-Ngữ cảnh chờ nên được quản lý phía máy chủ hoặc bảo vệ bằng cơ chế tương đương. Không tin cậy tài sản, vai trò hoặc hành động chỉ vì chúng nằm trong tham số trả về từ trình duyệt.
+Pending context should be managed server-side or protected by an equivalent mechanism. Do not trust the asset, role, or action merely because they appear in parameters returned from the browser.
 
-### 6.1. Những ràng buộc cần có
+### 6.1. Required Bindings
 
-| Ràng buộc | Mục đích |
+| Binding | Purpose |
 |---|---|
-| Đúng chủ thể | Kết quả của người A không dùng cho người B |
-| Đúng phiên | Giảm việc chuyển kết quả sang một phiên khác không được phép |
-| Đúng tài sản và hành động | Không dùng xác thực đọc log để tiết lộ một bí mật khác |
-| Đúng phạm vi và phiên bản yêu cầu | Không áp dụng cho nội dung đã bị sửa |
-| Thời hạn ngắn theo chính sách | Hạn chế sử dụng một kết quả cũ |
-| Mã tương quan hoặc thử thách duy nhất | Gắn phản hồi về lần yêu cầu đang chờ |
-| Chống sử dụng lại khi cần | Không thực hiện lại một hành động dùng một lần |
-| Đúng bên phát hành và bên nhận | Không chấp nhận bằng chứng dành cho một dịch vụ khác |
+| Right subject | User A's result cannot be used for User B |
+| Right session | Reduces transferring results to another unauthorized session |
+| Right asset and action | Prevents using log-reading authentication to reveal another secret |
+| Right request scope and version | Does not apply to modified contents |
+| Short lifetime per policy | Limits using a stale result |
+| Unique correlation ID or challenge | Ties response back to the pending request |
+| Replay prevention when needed | Prevents re-executing a single-use action |
+| Right issuer and audience | Rejects evidence intended for another service |
 
-Các ràng buộc trên cần được thực thi theo giao thức và thư viện phù hợp của hệ thống. Không tự thiết kế thuật toán mật mã chỉ để hiện thực một luồng xác thực lại.
+The bindings above must be enforced using the system's appropriate protocols and libraries. Do not invent custom cryptographic algorithms merely to implement a reauthentication flow.
 
-Nếu cần sự chấp thuận có nội dung giao dịch, phải có thiết kế hiển thị và ràng buộc nội dung tương ứng. Một lần chạm vào thiết bị xác thực không tự chứng minh người dùng đã nhìn thấy và đồng ý với toàn bộ lệnh quản trị phía sau.
+If transaction-content approval is required, corresponding display and content-binding design is necessary. A single touch on an authenticator does not prove the user saw and agreed to the full underlying administrative command.
 
-### 6.2. Kiểm tra cuối trước khi thực thi
+### 6.2. Final Check Before Execution
 
-Trong lúc người dùng xác thực, ticket có thể bị hủy, grant hết hạn hoặc thiết bị xuất hiện cảnh báo. Vì vậy kết quả xác thực thành công chỉ là một đầu vào của quyết định cuối.
+While the user authenticates, a ticket may be canceled, a grant may expire, or a device alert may fire. Therefore, a successful authentication result is only one input to the final decision.
 
-Ví dụ:
+For example:
 
 ```text
-Kết quả xác thực hợp lệ?
-  -> Ngữ cảnh chờ đúng người, phiên và hành động?
-  -> Kết quả còn mới và đạt mức bảo đảm?
-  -> Yêu cầu, grant, phê duyệt và điều kiện thiết bị còn hợp lệ?
-  -> Không có điều kiện cấm mới?
-  -> Thực thi đúng hành động và ghi kết quả.
+Valid authentication result?
+  -> Pending context matches person, session, and action?
+  -> Result still fresh and meets assurance level?
+  -> Request, grant, approval, and device conditions still valid?
+  -> No new prohibitive conditions?
+  -> Execute exact action and record outcome.
 ```
 
-Nếu điều kiện đã thay đổi, từ chối hoặc yêu cầu lại theo chính sách. Không “hoàn tất cho người dùng” bằng cách bỏ qua kiểm tra cuối vì họ vừa trải qua một bước MFA.
+If conditions have changed, deny or re-prompt per policy. Do not "complete it for the user" by skipping the final check just because they went through an MFA step.
 
-### 6.3. Hành động bất đồng bộ và lỗi từng phần
+### 6.3. Asynchronous Actions and Partial Failures
 
-Một tác vụ cấp quyền có thể được đưa vào hàng đợi sau xác thực lại nhưng chỉ chạy vài phút sau. Tác vụ cần kiểm tra các điều kiện còn hiệu lực khi thực sự cấp quyền.
+A provisioning task may be queued after reauthentication and run minutes later. The task must verify conditions remain valid when privileges are actually granted.
 
-Không để hàng đợi trở thành cách kéo dài vô hạn một kết quả xác thực ngắn hạn. Nếu cần cho phép một tác vụ cụ thể chạy sau, phạm vi và thời hạn thực thi phải được xác định rõ.
+Do not let a queue become a way to extend short-lived authentication evidence indefinitely. If a specific task must be allowed to run later, execution scope and time limits must be clearly defined.
 
-Cần xử lý phản hồi trùng, mất kết nối và thử lại sao cho không tạo thêm grant hoặc tiết lộ lại bí mật ngoài ý định. Việc tiêu thụ kết quả dùng một lần và thao tác tại hệ thống khác có thể không nằm trong một giao dịch nguyên tử; cần cơ chế trạng thái và đối soát phù hợp.
+Handle duplicate responses, dropped connections, and retries so they do not create extra grants or unintentionally re-expose secrets. Consuming a single-use result and operating on another system may not sit inside one atomic transaction; appropriate state and reconciliation mechanisms are needed.
 
-## 7. Điểm thực thi trong kiến trúc PAM
+## 7. Enforcement Points in PAM Architecture
 
-Xác thực lại cần được kiểm tra tại nơi có thể kiểm soát hành động thực tế, không chỉ nơi hiển thị thông báo.
+Reauthentication must be checked where actual actions are controlled, not only where prompts are displayed.
 
-| Điểm thực thi | Ví dụ kiểm soát |
+| Enforcement Point | Example Control |
 |---|---|
-| API hoặc dịch vụ vault | Kiểm tra trước khi hiển thị hoặc cấp credential |
-| Cơ chế cấp quyền JIT | Kiểm tra trước khi tạo grant hoặc thêm vai trò tạm |
-| Session broker/gateway | Kiểm tra trước khi mở hoặc nâng mức phiên |
-| Cổng quản trị PAM | Kiểm tra trước thay đổi cấu hình, vai trò hoặc chính sách |
-| Endpoint quản trị hạn chế | Kiểm tra trước những hành động đặc biệt nếu kiến trúc hỗ trợ |
+| Vault API or service | Check before revealing or issuing a credential |
+| JIT provisioning mechanism | Check before creating a grant or adding a temporary role |
+| Session broker/gateway | Check before opening or elevating a session |
+| PAM admin portal | Check before modifying configurations, roles, or policies |
+| Restricted admin endpoint | Check before special actions if supported by architecture |
 
-Nếu giao diện hỏi MFA nhưng API có thể được gọi trực tiếp mà không kiểm tra tương đương, kiểm soát có thể bị bỏ qua.
+If the UI prompts for MFA yet an API can be called directly without equivalent checks, the control can be bypassed.
 
-Một hệ thống đích không tích hợp không tự hiểu rằng phiên PAM cần xác thực lại. Cần cầu nối thực thi như gateway, agent, cơ chế grant hoặc chính sách tại đích.
+An unintegrated target system does not automatically know a PAM session needs reauthentication. An enforcement bridge such as a gateway, agent, grant mechanism, or target-side policy is required.
 
-### 7.1. Phiên đang mở và rủi ro thay đổi
+### 7.1. Active Sessions and Shifting Risk
 
-Có thể đánh giá lại theo sự kiện hoặc tại các điểm kiểm soát, thay vì chỉ theo lịch cố định. Tuy nhiên, “theo dõi liên tục” không có nghĩa mọi giao thức đều hỗ trợ tạm dừng từng lệnh để hỏi MFA.
+Re-evaluation can run on events or at checkpoints rather than solely on a fixed schedule. However, "continuous monitoring" does not mean every protocol supports pausing individual commands to prompt for MFA.
 
-Với phiên hiện hữu, chính sách cần nêu rõ:
+For active sessions, policy should specify:
 
-- Có chặn hành động nhạy cảm tiếp theo được không?
-- Có thể tạm khóa hoặc ngắt phiên qua broker không?
-- Những tiến trình hoặc kết nối trên máy đích có tiếp tục sau khi ngắt không?
-- Grant, token hoặc credential nào cần thu hồi thêm?
-- Ai xử lý nếu thao tác đang chạy có thể ảnh hưởng dịch vụ?
+- Can subsequent sensitive actions be blocked?
+- Can the session be paused or disconnected via the broker?
+- Do processes or connections on the target machine continue after disconnection?
+- Which grants, tokens, or credentials need additional revocation?
+- Who handles it if an in-progress operation could impact the service?
 
-Ngắt kết nối không tự hoàn tác thay đổi hoặc dừng mọi tác vụ nền. Cần có cách kiểm tra và xử lý tác động tại đích.
+Disconnecting does not automatically roll back changes or stop all background tasks. A way to check and handle target impact is needed.
 
-### 7.2. Tài khoản dịch vụ và công việc không có người tương tác
+### 7.2. Service Accounts and Unattended Jobs
 
-Không gắn một luồng MFA tương tác của người quản trị vào mọi tác vụ máy để rồi phải chia sẻ OTP hoặc giữ phiên người dùng sống vô hạn.
+Do not attach an administrator's interactive MFA flow to every machine task only to end up sharing OTPs or keeping user sessions alive indefinitely.
 
-Danh tính workload cần cơ chế xác thực, cấp quyền, credential và vòng đời phù hợp riêng. Khi một người yêu cầu hoặc thay đổi một tác vụ đặc quyền, có thể kiểm tra xác thực lại đối với hành động của người đó; quyền của tác vụ vẫn phải được giới hạn và kiểm soát riêng.
+Workload identities need their own appropriate authentication, authorization, credentials, and lifecycle mechanisms. When a human requests or modifies a privileged task, reauthentication can be checked for that human's action; the task's permissions must still be narrowly bounded and separately controlled.
 
-## 8. Gián đoạn, phục hồi và đường khẩn cấp
+## 8. Outages, Recovery, and Emergency Paths
 
-### 8.1. IdP hoặc dịch vụ rủi ro không sẵn sàng
+### 8.1. IdP or Risk Service Unavailable
 
-Cần thiết kế hành vi theo từng loại hành động. Với một hành động bắt buộc có bằng chứng xác thực mới, không thể coi việc dịch vụ xác thực lỗi là lý do tự động cho phép.
+Behavior must be designed by action type. For an action requiring fresh authentication evidence, an authentication service failure cannot be treated as a reason to automatically allow it.
 
-Nếu thiếu tín hiệu rủi ro bắt buộc, hệ thống cần phản ánh trạng thái chưa đủ điều kiện hoặc áp dụng đường xử lý đã được phê duyệt. Tín hiệu hỗ trợ bị chậm có thể được xử lý khác, nhưng phải có quy tắc về độ mới và giới hạn.
+If a mandatory risk signal is missing, the system must reflect an ineligible state or apply an approved handling path. Delayed supporting signals can be handled differently, provided rules on freshness and limits exist.
 
-Không nên mặc định rằng khi một dịch vụ hỗ trợ mất kết nối thì toàn bộ hoạt động quản trị luôn phải dừng hoặc luôn được tiếp tục. Cần quyết định trước theo loại quyền, mức rủi ro và khả năng vận hành an toàn.
+Do not assume that when a supporting service disconnects, all administrative activity must always halt or always continue. Decide in advance by privilege type, risk level, and safe operational capability.
 
-Với phiên đang hoạt động, hành vi khi mất thành phần phụ thuộc cũng cần được xác định và thử nghiệm: chặn nâng quyền, hạn chế hành động, thông báo người vận hành hoặc kết thúc theo điều kiện đã thiết kế.
+For active sessions, behavior when a dependency fails must also be defined and tested: blocking elevation, restricting actions, alerting operators, or terminating under designed conditions.
 
-### 8.2. Mất yếu tố xác thực
+### 8.2. Lost Authentication Factors
 
-Quy trình phục hồi phải xác minh người dùng bằng phương thức phù hợp và có người chịu trách nhiệm. Nếu chỉ một cuộc gọi helpdesk có thể vô hiệu hóa MFA mà không đủ kiểm soát, người tấn công sẽ nhắm vào đường đó.
+Recovery workflows must verify users with an appropriate method and accountable owners. If a single helpdesk call can disable MFA without adequate controls, attackers will target that path.
 
-Có thể chuẩn bị phương thức dự phòng được đăng ký và quản trị phù hợp. Khi mất hoặc nghi ngờ lộ yếu tố xác thực, cần xử lý credential, phiên hoặc thiết bị liên quan theo chính sách.
+Enrolled and properly governed backup methods can be prepared. When a factor is lost or suspected of exposure, handle related credentials, sessions, or devices per policy.
 
-Không gửi OTP, mã khôi phục hoặc khóa riêng vào ticket. Không chia sẻ yếu tố của một quản trị viên khác để hoàn tất công việc.
+Do not put OTPs, recovery codes, or private keys into tickets. Do not share another administrator's factor to get work done.
 
-### 8.3. Truy cập khẩn cấp
+### 8.3. Emergency Access
 
-Đường khẩn cấp cần được thiết kế và kiểm thử trước, với điều kiện kích hoạt, người chịu trách nhiệm, phạm vi, thời hạn và cách bảo vệ bằng chứng.
+Emergency paths must be designed and tested beforehand, with activation conditions, accountable owners, scope, time limits, and evidence protection.
 
-Một đường khẩn cấp có thể áp dụng điều kiện khác khi hạ tầng xác thực gặp sự cố, nhưng phải ghi nhận đúng rằng nó được dùng. Không đánh dấu như một lần xác thực theo chính sách chuẩn nếu bằng chứng tương ứng không tồn tại.
+An emergency path may apply different conditions when authentication infrastructure suffers an outage, yet it must accurately record that it was used. Do not mark it as a standard policy authentication if corresponding evidence does not exist.
 
-Sau sử dụng, cần rà soát, thu hồi quyền tạm, xử lý credential cần thiết và kiểm tra phiên hoặc dấu vết truy cập còn tồn tại.
+After use, review activity, revoke temporary privileges, handle necessary credentials, and inspect remaining sessions or access traces.
 
-### 8.4. Hạn chế thông báo và chống chấp thuận theo thói quen
+### 8.4. Limiting Prompts and Preventing Habitual Approvals
 
-Số lần yêu cầu xác thực cần có giới hạn và giải thích phù hợp. Người dùng nên thấy hành động nào đang cần xác thực, tài sản liên quan và cách xử lý nếu không phải mình yêu cầu.
+Authentication prompt frequency needs limits and proper explanations. Users should see which action needs authentication, the related asset, and how to handle prompts they did not initiate.
 
-Các yêu cầu lặp không mong đợi có thể là tín hiệu cần điều tra. Không tiếp tục gửi thông báo vô hạn cho đến khi người dùng chấp thuận.
+Unexpected repeated prompts can be a signal warranting investigation. Do not keep sending notifications endlessly until the user approves.
 
-Có thể giảm gián đoạn bằng cách tái sử dụng bằng chứng còn đủ mới trong phạm vi được phép, gộp những bước hợp lý và tránh tạo thử thách trùng. Cách này phải giữ được ràng buộc hành động và điều kiện chính sách, không biến thành một lần xác thực cho mọi quyền.
+Disruption can be reduced by reusing sufficiently fresh evidence within permitted scopes, grouping logical steps, and avoiding duplicate challenges. This must preserve action bindings and policy conditions rather than turning into one authentication for all privileges.
 
-## 9. Tình huống thực hành: từ đọc log đến checkout credential
+## 9. Practice Scenario: From Reading Logs to Checking Out a Credential
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Hà đăng nhập vào PAM từ máy trạm quản trị được quản lý. Chính sách minh họa quy định:
+Ha signs in to PAM from a managed admin workstation. The illustrative policy states:
 
-- Mở phiên đọc log cần bằng chứng xác thực phù hợp không quá 15 phút.
-- Hiển thị credential quản trị sản xuất cần phương thức MFA được chấp nhận là chống phishing và lần xác thực đáp ứng yêu cầu không quá hai phút.
-- Checkout vẫn cần phê duyệt và grant JIT còn hiệu lực.
-- Tín hiệu thiết bị bị xâm nhập sẽ chặn hành động đặc quyền theo chính sách.
-- Mọi kết quả xác thực cho hành động một lần phải gắn đúng ngữ cảnh.
+- Opening a log-reading session requires appropriate authentication evidence no older than 15 minutes.
+- Revealing a production admin credential requires an accepted phishing-resistant MFA method and a qualifying authentication no older than two minutes.
+- Checkout still requires valid approval and an active JIT grant.
+- A confirmed device compromise signal blocks privileged actions per policy.
+- All authentication results for single-use actions must bind to the exact context.
 
-Các ngưỡng này chỉ phục vụ tình huống, không phải khuyến nghị chung.
+These thresholds serve the scenario only, not general recommendations.
 
-### 9.2. Diễn biến
+### 9.2. Timeline
 
-| Thời điểm | Sự kiện | Quyết định phù hợp |
+| Time | Event | Appropriate Decision |
 |---|---|---|
-| 09:00 | Hà xác thực bằng phương thức đáp ứng chính sách | Tạo phiên và lưu bằng chứng xác thực đáng tin cậy |
-| 09:04 | Mở phiên đọc log đã được duyệt | Bằng chứng còn mới; kiểm tra quyền và các điều kiện còn lại |
-| 09:25 | Yêu cầu hiển thị một credential sản xuất | Yêu cầu xác thực lại vì chưa đáp ứng độ mới của hành động |
-| 09:26 | Xác thực lại thành công | Chưa tiết lộ ngay; kiểm tra ngữ cảnh và điều kiện hiện hành |
-| 09:26 | Phát hiện phê duyệt vừa bị hủy | Từ chối checkout dù xác thực vừa thành công |
-| 09:35 | Có yêu cầu mới được xử lý hợp lệ | Đánh giá lại theo trạng thái và thời hạn mới |
-| 09:36 | Nhận tín hiệu thiết bị bị xâm nhập đã được xác nhận | Chặn hành động; xử lý phiên và grant theo quy trình sự cố |
+| 09:00 | Ha authenticates using a policy-compliant method | Create session and store trustworthy authentication evidence |
+| 09:04 | Opens an approved log-reading session | Evidence still fresh; check permissions and remaining conditions |
+| 09:25 | Requests to display a production credential | Require reauthentication because action freshness is not met |
+| 09:26 | Reauthentication succeeds | Do not reveal immediately; check current context and conditions |
+| 09:26 | Discovers approval was just canceled | Deny checkout despite authentication just succeeding |
+| 09:35 | New valid request is processed | Re-evaluate per new state and deadlines |
+| 09:36 | Confirmed device compromise signal arrives | Block action; handle sessions and grants per incident procedure |
 
-Ở mốc 09:26, Hà đã chứng minh được danh tính bằng một bằng chứng mới nhưng không còn được phép thực hiện checkout. Xác thực và cấp phép trả lời hai câu hỏi khác nhau.
+At 09:26, Ha proved her identity with fresh evidence yet was no longer authorized to check out the credential. Authentication and authorization answer two different questions.
 
-### 9.3. Biến thể: đổi credential sau khi thử thách được tạo
+### 9.3. Variant: Swapping Credentials After Challenge Creation
 
-Hà khởi tạo xác thực lại cho credential A nhưng trước khi trả kết quả, trình duyệt gửi một yêu cầu thay đối tượng sang credential B.
+Ha initiates reauthentication for credential A, but before returning the result, the browser sends a request changing the target to credential B.
 
-Máy chủ phải đối chiếu ngữ cảnh đã ràng buộc. Kết quả cho A không được mở checkout B nếu chưa được đánh giá và xử lý phù hợp.
+The server must reconcile against the bound context. The result for A must not unlock checkout of B unless evaluated and handled appropriately.
 
-Cần dùng mã tham chiếu bí mật hoặc tài sản, không đưa giá trị credential thực vào tham số, thông báo hoặc log.
+Use secret or asset reference IDs; never pass actual credential values in parameters, messages, or logs.
 
-### 9.4. Biến thể: tab thứ hai và kết quả trùng
+### 9.4. Variant: Second Tab and Duplicate Results
 
-Hà mở hai tab cùng yêu cầu checkout. Nếu chính sách dùng một lần, mỗi hành động phải có trạng thái xác định; phản hồi lặp hoặc việc tải lại trang không được gây tiết lộ thêm ngoài ý định.
+Ha opens two tabs both requesting checkout. If policy is single-use, each action must have a deterministic state; duplicate responses or page reloads must not cause unintended extra disclosures.
 
-Nếu chính sách cho phép một lần xác thực đáp ứng nhiều hành động trong một khoảng ngắn, mỗi hành động vẫn phải qua kiểm tra quyền, đối tượng và rủi ro. Việc tái sử dụng bằng chứng phải là một quy tắc có giới hạn, không phải hệ quả vô tình của cache.
+If policy permits one authentication to satisfy multiple actions within a brief window, each action must still pass permission, target, and risk checks. Reusing evidence must be a bounded rule, not an accidental side effect of caching.
 
-### 9.5. Biến thể: thiết bị không còn đạt điều kiện
+### 9.5. Variant: Device No Longer Meets Conditions
 
-Sau lần MFA thành công, máy trạm mất trạng thái đáp ứng chính sách. Hỏi MFA thêm không làm máy trở lại đạt điều kiện.
+After successful MFA, the workstation loses compliant status. Prompting for MFA again does not make the machine compliant.
 
-Cần yêu cầu sử dụng đường hoặc thiết bị được phép, hoặc áp dụng đường khẩn cấp nếu đủ điều kiện. Nếu có dấu hiệu sự cố, cần xử lý theo mức độ thay vì chỉ hướng dẫn người dùng đăng nhập lại nhiều lần.
+Require using a permitted path or device, or apply an emergency path if eligible. If incident indicators exist, handle them per severity rather than instructing the user to repeatedly sign in again.
 
-## 10. Bằng chứng cần lưu
+## 10. Evidence to Retain
 
-Một hồ sơ quyết định nên liên kết được:
+A decision record should correlate:
 
 ```text
-Yêu cầu hành động
-  -> Trạng thái quyền, phê duyệt và tín hiệu rủi ro
-  -> Chính sách và lý do cần xác thực lại
-  -> Ngữ cảnh thử thách
-  -> Kết quả xác thực từ nguồn tin cậy
-  -> Kiểm tra cuối
-  -> Cho phép hoặc từ chối
-  -> Grant/phiên/thao tác và kết quả thu hồi khi có
+Action request
+  -> Permission state, approvals, and risk signals
+  -> Policy and reason reauthentication was required
+  -> Challenge context
+  -> Authentication outcome from trusted source
+  -> Final check
+  -> Allow or deny
+  -> Grant/session/operation and revocation results when applicable
 ```
 
-Những trường thông tin hữu ích gồm:
+Useful fields include:
 
-- Định danh người dùng, phiên, yêu cầu, tài sản và hành động.
-- Thời điểm quyết định, chính sách và lý do áp dụng.
-- Thời điểm xác thực thực sự, nhóm phương thức đã được xác minh và nguồn bằng chứng.
-- Tín hiệu rủi ro cần thiết cùng thời điểm hoặc độ mới.
-- Mã tương quan ngữ cảnh và kết quả, thời hạn, trạng thái tiêu thụ.
-- Kết quả kiểm tra quyền cuối cùng và lý do từ chối nếu có.
-- Mã grant, phiên PAM hoặc thao tác thực tế để đối chiếu.
+- User, session, request, asset, and action identifiers.
+- Decision timestamp, policy, and applied reason.
+- Actual authentication timestamp, verified method class, and evidence source.
+- Required risk signals along with timestamps or freshness.
+- Context and result correlation IDs, expiration, consumption state.
+- Final authorization check result and denial reason if any.
+- Grant ID, PAM session ID, or actual operation ID for reconciliation.
 
-Không ghi OTP, cookie phiên, access token, mã khôi phục hoặc nội dung bí mật vào log. Nếu cần lưu tham chiếu đến một bằng chứng nhạy cảm, phải bảo vệ và giới hạn truy cập phù hợp.
+Do not log OTPs, session cookies, access tokens, recovery codes, or secret contents. If a reference to sensitive evidence must be stored, protect it and restrict access appropriately.
 
-Tín hiệu vị trí, thiết bị và hành vi có thể liên quan đến thông tin cá nhân. Chỉ thu thập dữ liệu cần thiết, có mục đích và vòng đời lưu rõ ràng.
+Location, device, and behavioral signals may involve personal data. Collect only necessary data with clear purpose and retention lifecycles.
 
-Bằng chứng “xác thực lại thành công” chưa chứng minh một lệnh đã chạy. Cần log ở điểm thực thi để biết hành động có được cho phép và thực sự thực hiện hay không.
+Evidence of "reauthentication succeeded" does not prove a command ran. Logs at the enforcement point are needed to know whether the action was allowed and actually executed.
 
-### Chỉ số vận hành
+### Operational Metrics
 
-Có thể theo dõi tỷ lệ hành động nhạy cảm được kiểm tra, số lần yêu cầu xác thực theo loại hành động, lỗi tích hợp, độ trễ tín hiệu, tỷ lệ hủy, phản hồi trùng và trường hợp chặn sau xác thực thành công.
+Track the percentage of sensitive actions evaluated, authentication prompt counts by action type, integration errors, signal latency, cancellation rates, duplicate responses, and blocks occurring after successful authentication.
 
-Đánh giá cả gián đoạn người dùng và khả năng chặn đúng. Không giảm số thử thách bằng cách mở rộng thời hạn hoặc hạ mức bảo đảm mà không xem xét tác động.
+Evaluate both user disruption and accurate blocking capability. Do not reduce challenge counts by extending timeouts or lowering assurance without reviewing impact.
 
-## 11. Kiểm chứng cơ chế trước khi vận hành
+## 11. Verifying the Mechanism Before Production
 
-Thử nghiệm trên môi trường, tài khoản và tài sản được phép.
+Test within authorized environments, accounts, and assets.
 
-| Phép thử | Kết quả mong đợi |
+| Test | Expected Outcome |
 |---|---|
-| Token mới được phát hành từ phiên xác thực cũ | Không bị coi là xác thực mới nếu chưa có bằng chứng đáp ứng |
-| Trình duyệt gửi thời gian hoặc cờ MFA tự khai | Không được dùng làm căn cứ tin cậy |
-| Người dùng có quyền nhưng bằng chứng quá cũ | Yêu cầu xác thực lại đúng chính sách |
-| Bằng chứng mới nhưng phương thức chưa đạt | Không cho phép chỉ dựa vào độ mới |
-| Có xác thực mạnh nhưng thiếu phê duyệt | Từ chối hành động |
-| Grant hết hạn trong lúc xác thực | Kiểm tra cuối chặn thao tác |
-| Tài sản hoặc hành động thay đổi sau khi tạo ngữ cảnh | Không dùng kết quả cũ cho phạm vi mới |
-| Kết quả dành cho người, phiên hoặc bên nhận khác | Không được chấp nhận |
-| Kết quả dùng một lần được gửi lại | Không tạo thêm tác động ngoài chính sách |
-| API được gọi trực tiếp bỏ giao diện | Vẫn thực thi kiểm tra tương đương |
-| Tín hiệu xâm nhập đến sau MFA nhưng trước thao tác | Điều kiện cấm được áp dụng tại kiểm tra cuối |
-| Dịch vụ xác thực hoặc tín hiệu bắt buộc lỗi | Không âm thầm bỏ qua yêu cầu |
-| Hủy thử thách hoặc để quá hạn | Hành động vẫn chưa được cho phép |
-| Phiên bị ngắt do rủi ro | Kiểm tra thêm grant, token và trạng thái đích liên quan |
-| Một phiên giao thức cũ không hỗ trợ chặn từng hành động | Áp dụng đường kiểm soát khả thi đã thiết kế, không giả định khả năng không có |
+| New token issued from old authentication session | Not treated as fresh authentication without qualifying evidence |
+| Browser submits self-asserted timestamp or MFA flag | Not used as trusted grounds |
+| User has permissions but evidence is too old | Reauthentication required per policy |
+| Fresh evidence with insufficient method | Not allowed based on freshness alone |
+| Strong authentication yet missing approval | Action denied |
+| Grant expires during authentication | Final check blocks operation |
+| Asset or action modified after context creation | Old result cannot be used for new scope |
+| Result meant for another person, session, or audience | Rejected |
+| Single-use result replayed | Creates no additional impact beyond policy |
+| API called directly bypassing UI | Equivalent checks still enforced |
+| Compromise signal arrives after MFA but before operation | Prohibitive condition applied at final check |
+| Authentication service or mandatory signal fails | Requirement is not silently skipped |
+| Challenge canceled or allowed to expire | Action remains unpermitted |
+| Session disconnected due to risk | Inspect related grants, tokens, and target state |
+| Legacy protocol session does not support per-action blocking | Apply designed feasible control path rather than assuming nonexistent capability |
 
-Cần kiểm tra cả luồng hợp lệ để tránh làm quy trình không thể sử dụng. Khi một kiểm soát chưa được giao thức hoặc sản phẩm hỗ trợ, phải ghi rõ giới hạn và xử lý kiến trúc phù hợp trước khi coi mục tiêu đã đạt.
+Also test valid flows to avoid making procedures unusable. When a control is not yet supported by a protocol or product, document the limitation and address it architecturally before claiming the goal is met.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-**Chỉ kiểm tra tài khoản đã bật MFA.** Trạng thái đăng ký phương thức không chứng minh lần yêu cầu hiện tại có bằng chứng đủ mới và đủ mạnh.
+**Checking only whether MFA is enabled on the account.** Enrollment status does not prove the current request has sufficiently fresh and strong evidence.
 
-**Lấy tuổi token làm tuổi xác thực.** Token có thể được làm mới từ một phiên cũ. Cần thời điểm xác thực có ý nghĩa được nguồn tin cậy xác nhận.
+**Treating token age as authentication age.** Tokens can be refreshed from an old session. A meaningful authentication timestamp confirmed by a trusted source is required.
 
-**Hỏi MFA cho mọi tín hiệu bất thường.** Tín hiệu mạnh về xâm nhập hoặc điều kiện cấm cần hành động chặn và xử lý phù hợp.
+**Prompting for MFA on every anomaly signal.** Strong compromise indicators or prohibitive conditions require blocking and appropriate incident handling.
 
-**Chỉ kiểm soát trên giao diện.** Hành động thực tế qua API hoặc kênh quản trị khác phải chịu điều kiện tương đương.
+**Controlling only the UI.** Actual actions via APIs or other administrative channels must face equivalent conditions.
 
-**Dùng xác thực lại để thay phê duyệt hoặc JIT.** Người dùng xác thực thành công vẫn cần đúng quyền, đúng tài sản và đúng cửa sổ công việc.
+**Using reauthentication in place of approval or JIT.** A user who authenticates successfully still needs the right permissions, right asset, and right work window.
 
-**Giữ kết quả xác thực chung cho mọi hành động.** Cần phạm vi và thời hạn, cùng kiểm tra cấp phép cho từng thao tác.
+**Keeping a generic authentication result for all actions.** Scope and expiration are needed, along with authorization checks for each operation.
 
-**Cho rằng ngắt phiên là thu hồi hoàn tất.** Token, grant hoặc tác vụ tại máy đích có thể cần xử lý riêng.
+**Assuming disconnecting a session completes revocation.** Tokens, grants, or target-side tasks may require separate handling.
 
-**Vô hiệu hóa MFA khi helpdesk gặp khó khăn.** Phục hồi và khẩn cấp cần là các đường được thiết kế với trách nhiệm và bằng chứng rõ ràng.
+**Disabling MFA when helpdesk faces difficulties.** Recovery and emergency access must be designed paths with clear accountability and evidence.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Xác thực lại khác làm mới access token như thế nào?
-2. Bằng chứng vừa có nhưng phương thức yếu hơn yêu cầu thì có được checkout credential không?
-3. Vì sao xác thực lại thành công không thay thế phê duyệt quyền?
-4. Cần ràng buộc những gì để kết quả cho tài sản A không bị dùng cho tài sản B?
-5. Một thiết bị bị xác nhận xâm nhập có thể trở lại đáng tin chỉ bằng MFA không?
-6. Vì sao cần kiểm tra lại quyền sau khi người dùng hoàn tất thử thách?
-7. Ngắt một phiên PAM có bảo đảm dừng mọi tác vụ trên máy đích không?
-8. Những dữ liệu xác thực nào không nên ghi vào log?
+1. How does reauthentication differ from refreshing an access token?
+2. If evidence is fresh yet the method is weaker than required, can a credential be checked out?
+3. Why does successful reauthentication not replace privilege approval?
+4. What bindings are needed so a result for asset A cannot be used for asset B?
+5. Can a confirmed compromised device become trustworthy again through MFA alone?
+6. Why must permissions be re-checked after the user completes a challenge?
+7. Does disconnecting a PAM session guarantee all tasks on the target machine stop?
+8. Which authentication data should not be written into logs?
 
-### Gợi ý trả lời
+### Reference Answers
 
-1. Xác thực lại tạo bằng chứng mới đáp ứng yêu cầu; token mới có thể chỉ là kết quả kéo dài một phiên cũ.
-2. Không. Cần cả độ mới và mức bảo đảm phù hợp.
-3. Xác thực chứng minh danh tính; phê duyệt và cấp phép quyết định phạm vi công việc được làm.
-4. Chủ thể, phiên, tài sản, hành động, phạm vi, thời hạn và trạng thái sử dụng của ngữ cảnh.
-5. Không. Cần xử lý điều kiện thiết bị và sự cố theo chính sách.
-6. Grant, ticket, danh tính hoặc rủi ro có thể đã thay đổi trong lúc xác thực.
-7. Không. Cần xem kết nối, tiến trình, token và quyền còn tồn tại tại đích.
-8. OTP, token, cookie, mật khẩu, khóa riêng, mã khôi phục và các bí mật tương tự.
+1. Reauthentication produces fresh evidence satisfying requirements; a new token may simply result from extending an old session.
+2. No. Both freshness and the appropriate assurance level are required.
+3. Authentication proves identity; approval and authorization decide the scope of work permitted.
+4. Subject, session, asset, action, scope, expiration, and consumption state of the context.
+5. No. Device posture and incident handling must be addressed per policy.
+6. Grants, tickets, identity, or risk may have changed during authentication.
+7. No. Connections, processes, tokens, and permissions remaining on the target must be checked.
+8. OTPs, tokens, cookies, passwords, private keys, recovery codes, and similar secrets.
 
-## Kết luận
+## Conclusion
 
-Reauthentication theo rủi ro giúp PAM yêu cầu bằng chứng xác thực phù hợp tại thời điểm sử dụng quyền đặc biệt. Giá trị của cơ chế nằm ở khả năng đánh giá đúng hành động, hiểu độ mới và mức bảo đảm, ràng buộc kết quả với ngữ cảnh, rồi kiểm tra lại trước khi thực thi.
+Risk-based reauthentication enables PAM to demand appropriate authentication evidence at the moment special privileges are used. The value of the mechanism lies in accurately assessing the action, understanding freshness and assurance levels, binding outcomes to context, and re-checking conditions before execution.
 
-Khi kết hợp với least privilege, JIT/JEA, vault, kiểm soát phiên và thu hồi có bằng chứng, xác thực lại trở thành một phần của vòng đời quyền có thể kiểm chứng. Nó hỗ trợ quyết định tin cậy tại thời điểm cần thiết và vẫn giữ các điều kiện về quyền, phê duyệt và trạng thái hệ thống trong hiệu lực.
+When combined with least privilege, JIT/JEA, vaults, session controls, and verifiable revocation, reauthentication becomes part of a verifiable privilege lifecycle. It supports trust decisions when needed while keeping permissions, approvals, and system state conditions in force.

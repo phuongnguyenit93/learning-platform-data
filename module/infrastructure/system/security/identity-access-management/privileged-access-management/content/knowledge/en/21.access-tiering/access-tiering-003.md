@@ -1,346 +1,346 @@
-# Tier 2 workstation identity — Danh tính trong lớp quản trị máy trạm Tier 2
+# Tier 2 workstation identity — Identities in the Tier 2 workstation administration layer
 
-## 1. Hiểu phạm vi Tier 2 trước khi cấp quyền
+## 1. Understand Tier 2 scope before granting permissions
 
-Trong một mô hình phân tầng quản trị thường gặp:
+In a common administrative tiering model:
 
-- **Tier 0** bao gồm các thành phần và quyền có thể kiểm soát danh tính hoặc nền tảng tin cậy.
-- **Tier 1** bao gồm các hệ thống máy chủ, nền tảng và ứng dụng theo phạm vi tổ chức xác định.
-- **Tier 2** bao gồm máy trạm người dùng và công việc hỗ trợ, quản trị các endpoint thuộc lớp đó.
+- **Tier 0** includes components and permissions capable of controlling identity or the trust foundation.
+- **Tier 1** includes server systems, platforms, and applications according to organization-defined scope.
+- **Tier 2** includes user workstations and support/administration work on endpoints in that layer.
 
-Đây là mô hình khái niệm để thiết kế ranh giới tin cậy. Không phải mọi tổ chức hay nền tảng đều dùng cùng số tầng hoặc cùng cách phân loại. Trong bài học này, Tier 0 có mức tác động tới nền tảng tin cậy cao hơn Tier 2; số lớn hơn không có nghĩa quyền cao hơn.
+This is a conceptual model for designing trust boundaries. Not every organization or platform uses the same number of tiers or classification scheme. In this lesson, Tier 0 has higher impact on the trust foundation than Tier 2; a higher number does not mean higher privilege.
 
-**Tier 2 workstation identity** cần được xem ở nhiều lớp:
+**Tier 2 workstation identity** must be viewed across multiple layers:
 
-1. Danh tính thiết bị của máy trạm.
-2. Danh tính cá nhân dùng cho công việc thường ngày.
-3. Danh tính quản trị dùng để hỗ trợ máy trạm.
-4. Danh tính kỹ thuật của agent, dịch vụ hoặc công cụ quản lý endpoint.
-5. Tài khoản cục bộ trên từng máy.
+1. Device identity of the workstation.
+2. Individual identity used for daily work.
+3. Administrative identity used to support workstations.
+4. Technical identity of endpoint management agents, services, or tools.
+5. Local accounts on each machine.
 
-Nếu gộp các lớp này, tổ chức dễ nhầm rằng “máy đã được đăng ký” đồng nghĩa “người đang dùng máy được quản trị”, hoặc “quản trị viên máy trạm” đồng nghĩa “được quản trị máy chủ và danh tính”.
+Conflating these layers leads organizations to mistakenly assume “registered machine” equals “the person using the machine is administered”, or “workstation administrator” equals “permitted to administer servers and identities”.
 
-Trong PAM, mục tiêu là cho đội hỗ trợ làm đúng công việc trên máy trạm được giao, đồng thời ngăn credential và quyền vượt qua ranh giới phân tầng ngoài ý muốn.
+In PAM, the goal is to let support staff perform the right work on assigned workstations while preventing credentials and permissions from crossing tier boundaries unintentionally.
 
-## 2. Phân biệt các loại danh tính
+## 2. Distinguishing identity types
 
-### 2.1. Danh tính thiết bị
+### 2.1. Device identity
 
-Danh tính thiết bị biểu diễn một endpoint trong hệ thống quản lý hoặc hạ tầng danh tính. Tùy kiến trúc, nó có thể gắn với đối tượng máy, khóa, chứng thư hoặc cơ chế đăng ký thiết bị.
+A device identity represents an endpoint in a management system or identity infrastructure. Depending on architecture, it may be bound to a machine object, key, certificate, or device enrollment mechanism.
 
-Danh tính này có thể hỗ trợ xác định:
+This identity can help establish:
 
-- Thiết bị nào đang kết nối.
-- Nó có thuộc phạm vi quản lý không.
-- Khóa hoặc bằng chứng thiết bị có hợp lệ không.
-- Trạng thái và phân loại thiết bị theo nguồn có thẩm quyền.
+- Which device is connecting.
+- Whether it falls within management scope.
+- Whether device keys or evidence are valid.
+- Device state and classification from an authoritative source.
 
-Nó không tự xác nhận người đang thao tác là ai hoặc người đó có quyền gì.
+It does not by itself confirm who the active operator is or what permissions that person holds.
 
-Tên máy hoặc một header tự khai không phải bằng chứng đủ về danh tính thiết bị.
+A hostname or self-declared header is not sufficient evidence of device identity.
 
-### 2.2. Danh tính người dùng thường ngày
+### 2.2. Daily user identity
 
-Người dùng dùng danh tính này để đọc email, sử dụng ứng dụng và làm công việc nghiệp vụ.
+Users use this identity to read email, use applications, and perform business tasks.
 
-Tài khoản thường ngày không nên mặc nhiên có quyền quản trị cục bộ rộng hoặc quyền quản trị hạ tầng chỉ vì người sở hữu cũng làm công việc kỹ thuật.
+Daily accounts should not hold broad local administrator rights or infrastructure administration rights by default simply because the owner also performs technical work.
 
-Một người có thể được phân công nhiều trách nhiệm, nhưng cần tách cách sử dụng và quyền tương ứng. Danh tính thường ngày có phiên trên máy trạm tiếp xúc với nội dung từ nhiều nguồn, nên việc gắn thêm quyền đặc biệt cao làm tăng hậu quả khi máy bị ảnh hưởng.
+One person may be assigned multiple responsibilities, but usage and corresponding permissions must be separated. Daily identities hold sessions on workstations exposed to content from many sources, so attaching high privileges increases the consequences if the machine is compromised.
 
-### 2.3. Danh tính quản trị Tier 2
+### 2.3. Tier 2 administrative identity
 
-Đây là danh tính được dùng cho các tác vụ hỗ trợ máy trạm trong phạm vi cụ thể.
+This is the identity used for workstation support tasks within a specific scope.
 
-Ví dụ:
+For example:
 
-- Xem trạng thái endpoint được giao.
-- Triển khai một gói phần mềm đã được phê duyệt.
-- Chạy tác vụ sửa chữa được đóng gói.
-- Quản lý một số cấu hình của máy trạm.
-- Lấy credential cục bộ của một máy theo quy trình PAM.
-- Thực hiện một số thao tác khôi phục cho người dùng thường theo ủy quyền.
+- Viewing status of assigned endpoints.
+- Deploying an approved software package.
+- Running packaged remediation tasks.
+- Managing selected workstation configurations.
+- Retrieving a machine's local credentials through a PAM workflow.
+- Performing certain recovery operations for standard users under delegation.
 
-Quyền quản trị Tier 2 không tự bao gồm quyền trên máy chủ, CA, IdP, PAM hoặc tài khoản quản trị Tier 0/Tier 1.
+Tier 2 administrative rights do not automatically include rights on servers, CAs, IdPs, PAM, or Tier 0/Tier 1 administrative accounts.
 
-### 2.4. Danh tính của agent hoặc dịch vụ quản lý endpoint
+### 2.4. Endpoint management agent or service identity
 
-Một agent có thể chạy với quyền cao trên máy trạm để cập nhật, kiểm kê hoặc hỗ trợ. Danh tính của agent khác với người hỗ trợ.
+An agent may run with high privileges on workstations for patching, inventory, or support. The agent's identity differs from the support operator.
 
-Cần xác định:
+It is necessary to determine:
 
-- Agent xác thực tới dịch vụ điều khiển như thế nào.
-- Dịch vụ điều khiển được phép gửi loại tác vụ nào.
-- Ai được tạo, duyệt hoặc thay đổi tác vụ.
-- Phạm vi thiết bị của từng người vận hành.
-- Credential và token của agent được giới hạn ra sao.
+- How the agent authenticates to the control service.
+- Which types of tasks the control service is permitted to send.
+- Who can create, approve, or modify tasks.
+- Each operator's device scope.
+- How agent credentials and tokens are constrained.
 
-Nếu một nền tảng có thể chạy mã trên mọi PAW và hệ thống nhạy cảm, nền tảng đó có khả năng điều khiển lớn hơn một công cụ hỗ trợ endpoint thông thường. Phải phân loại theo khả năng thực tế.
+If a platform can execute code on every PAW and sensitive system, that platform carries greater control capability than an ordinary endpoint support tool. It must be classified by actual capability.
 
-### 2.5. Tài khoản quản trị cục bộ
+### 2.5. Local administrator account
 
-Tài khoản cục bộ tồn tại trên từng máy, không đồng nghĩa với tài khoản hỗ trợ trong directory.
+Local accounts exist on individual machines and are not synonymous with support accounts in the directory.
 
-Nếu nhiều máy dùng cùng một mật khẩu quản trị cục bộ, việc lộ một bí mật có thể ảnh hưởng nhiều endpoint. Cần quản lý credential riêng theo thiết bị, quyền truy xuất và vòng đời phù hợp.
+If multiple machines share the same local administrator password, exposing one secret can impact many endpoints. Per-device credential management, retrieval permissions, and proper lifecycles are needed.
 
-| Loại danh tính | Đại diện cho | Không tự chứng minh |
+| Identity type | Represents | Does not prove by itself |
 |---|---|---|
-| Thiết bị | Endpoint đã được đăng ký theo cơ chế | Người dùng đủ quyền quản trị |
-| Người dùng thường | Cá nhân làm công việc hằng ngày | Quyền quản trị máy trạm hoặc máy chủ |
-| Quản trị Tier 2 | Người thực hiện công việc hỗ trợ được giao | Quyền quản trị các tầng khác |
-| Agent hoặc workload | Thành phần kỹ thuật | Thẩm quyền tùy ý của người gửi tác vụ |
-| Tài khoản cục bộ | Chủ thể trên một máy | Danh tính cá nhân thực sự sử dụng nếu có dùng chung |
+| Device | Endpoint enrolled via mechanism | User has administrative rights |
+| Standard user | Individual performing daily work | Workstation or server administrative rights |
+| Tier 2 administrator | Person performing assigned support work | Administrative rights on other tiers |
+| Agent or workload | Technical component | Arbitrary authority of task sender |
+| Local account | Principal on one machine | Actual individual identity if shared |
 
-## 3. Ranh giới quan trọng: Tier 2 không phải nơi để dùng danh tính quyền cao hơn
+## 3. Critical boundary: Tier 2 is not the place to use higher-privilege identities
 
-### 3.1. Vì sao đăng nhập chéo tầng gây rủi ro?
+### 3.1. Why does cross-tier login introduce risk?
 
-Máy trạm người dùng có thể tiếp xúc với trình duyệt, tài liệu, ứng dụng và thiết bị ngoại vi. Khi tài khoản quản trị có phạm vi cao hơn đăng nhập vào endpoint đó, tùy cơ chế đăng nhập, máy có thể tiếp xúc với credential, token, phiên hoặc khả năng sử dụng danh tính.
+User workstations are exposed to browsers, documents, applications, and peripheral devices. When an administrative account with higher scope logs onto that endpoint, depending on sign-in mechanisms, the machine may gain exposure to credentials, tokens, sessions, or identity usage capabilities.
 
-Ngay cả khi không lấy được mật khẩu, một bên kiểm soát endpoint có thể tìm cách điều khiển phiên hoặc lợi dụng khả năng xác thực còn tồn tại.
+Even when a password cannot be extracted, a party controlling the endpoint may attempt to hijack the session or abuse remaining authentication capabilities.
 
-Vì vậy, không nên dùng tài khoản quản trị danh tính hoặc máy chủ để thực hiện việc hỗ trợ thông thường trên máy trạm.
+Therefore, identity or server administration accounts should not be used for routine support tasks on workstations.
 
-### 3.2. Tách danh tính theo nhiệm vụ
+### 3.2. Separating identities by duty
 
-Một người có thể có các danh tính minh họa:
+One person may have illustrative identities:
 
 ~~~text
-lan.work          → công việc thường ngày
-lan.support.t2    → hỗ trợ máy trạm thuộc phạm vi
-lan.ops.t1        → quản trị máy chủ được giao
-lan.identity.t0   → công việc quản trị danh tính được giao
+lan.work          → daily work
+lan.support.t2    → workstation support within scope
+lan.ops.t1        → assigned server administration
+lan.identity.t0   → assigned identity administration work
 ~~~
 
-Tên tài khoản chỉ giúp nhận diện. Ranh giới thực sự cần:
+Account names only assist recognition. Real boundaries require:
 
-- Phân quyền hiệu lực.
-- Giới hạn nơi đăng nhập hoặc sử dụng.
-- Kiểm soát đường quản trị.
-- Quản lý credential và phiên.
-- Quy định môi trường nguồn.
-- Giám sát và thu hồi.
+- Effective authorization.
+- Restrictions on where sign-in or usage is allowed.
+- Control over administrative paths.
+- Credential and session management.
+- Defined source environments.
+- Monitoring and revocation.
 
-Đổi tên tài khoản thành hậu tố t2 không làm quyền của nó tự giảm.
+Renaming an account with a `t2` suffix does not automatically reduce its permissions.
 
-### 3.3. Không có kế thừa tự động giữa các tầng
+### 3.3. No automatic inheritance across tiers
 
-Một tài khoản quản trị tầng nhạy cảm hơn không nên tự được dùng cho mọi tầng thấp hơn chỉ vì có quyền mạnh.
+A more sensitive tier administration account should not automatically be usable on all lower tiers merely because it holds strong rights.
 
-Khi cùng một người cần hỗ trợ máy trạm, họ dùng danh tính và đường hỗ trợ phù hợp với công việc đó. Điều này giúp tránh đưa danh tính có phạm vi cao vào môi trường có thể bị ảnh hưởng.
+When the same person needs to support a workstation, they use the identity and support path suited to that task. This avoids introducing high-scope identities into environments that could be compromised.
 
-Ngược lại, tài khoản Tier 2 không được tự nâng lên Tier 1 hoặc Tier 0 vì người sở hữu có trách nhiệm khác trong tổ chức.
+Conversely, a Tier 2 account must not be elevated to Tier 1 or Tier 0 simply because its owner holds other organizational responsibilities.
 
-### 3.4. Máy trạm quản trị không tự thuộc Tier 2
+### 3.4. Administrative workstations are not automatically Tier 2
 
-PAW là một máy trạm về hình thức, nhưng có thể được dùng để quản trị nền tảng danh tính hoặc hệ thống quan trọng.
+A PAW is a workstation in form, yet it may be used to administer the identity platform or critical systems.
 
-Nếu đội Tier 2 có quyền điều khiển một PAW đang giữ phiên Tier 0, họ có thể có đường tác động tới quyền cao hơn. Vì vậy cần phân loại theo chức năng và quan hệ điều khiển, không chỉ theo loại thiết bị.
+If the Tier 2 team has permission to control a PAW holding a Tier 0 session, they may gain an impact path to higher privileges. Therefore, classification must follow function and control relationships, not device form factor alone.
 
-Công cụ quản lý endpoint, nhóm thiết bị và quyền hỗ trợ phải loại trừ hoặc xử lý riêng các máy quản trị nhạy cảm theo mô hình của tổ chức.
+Endpoint management tools, device groups, and support permissions must exclude or specially handle sensitive administrative machines according to the organization's model.
 
-## 4. Thiết kế quyền cho danh tính hỗ trợ Tier 2
+## 4. Designing permissions for Tier 2 support identities
 
-### 4.1. Bắt đầu từ các tác vụ cụ thể
+### 4.1. Start from concrete tasks
 
-Không phải mọi việc hỗ trợ đều cần full local administrator.
+Not every support task requires full local administrator.
 
-Ví dụ:
+For example:
 
-| Nhu cầu | Cách biểu diễn quyền có thể phù hợp |
+| Need | Potentially suitable permission expression |
 |---|---|
-| Xem tình trạng máy | Đọc thông tin trạng thái được phép |
-| Cài ứng dụng chuẩn | Chạy tác vụ triển khai gói đã được quản trị |
-| Sửa một dịch vụ endpoint | Action có tham số và tài nguyên giới hạn |
-| Hỗ trợ phiên người dùng | Quyền điều khiển hoặc quan sát theo quy trình phù hợp |
-| Xem mật khẩu quản trị cục bộ | Checkout cho đúng thiết bị, có thời hạn và bằng chứng |
-| Khôi phục tài khoản thường | Action được ủy quyền, loại trừ danh tính đặc quyền |
+| View machine health | Read permitted status information |
+| Install standard application | Run managed package deployment task |
+| Fix an endpoint service | Parameterized and resource-constrained action |
+| Assist user session | Control or observe via appropriate workflow |
+| View local admin password | Scoped checkout for exact device, time-limited with evidence |
+| Recover standard account | Delegated action, excluding privileged identities |
 
-Các action phải được thực thi ở backend hoặc hệ thống đích. Một lời nhắc “chỉ dùng quyền admin để sửa lỗi” không tạo ra giới hạn kỹ thuật.
+Actions must be enforced on the backend or target system. A reminder to “only use admin rights to fix errors” creates no technical boundary.
 
-### 4.2. Giới hạn theo tập thiết bị
+### 4.2. Restrict by device set
 
-Quyền cần gắn với tập endpoint được giao, chẳng hạn theo đơn vị, địa điểm hoặc chức năng.
+Permissions must bind to assigned endpoint sets, such as by organizational unit, location, or function.
 
-Cần giữ đúng quan hệ:
+The exact relationship must be preserved:
 
 ~~~text
-Danh tính A được chạy action X trên tập thiết bị R
+Identity A is allowed to run action X on device set R
 ~~~
 
-Không hợp nhất riêng các action và các thiết bị từ nhiều grant rồi tạo ra mọi kết hợp rộng hơn.
+Do not merge actions and devices separately from multiple grants and create broader cross-combinations.
 
-Nếu phạm vi dựa vào group hoặc nhãn, phải kiểm soát ai được thay đổi membership hoặc nhãn. Người hỗ trợ không nên tự đưa một PAW nhạy cảm vào nhóm endpoint mình quản lý.
+If scope relies on groups or labels, control who can modify membership or labels. Support staff must not be able to place a sensitive PAW into the endpoint group they manage.
 
-### 4.3. JIT cho các quyền cần cao hơn
+### 4.3. JIT for higher needed privileges
 
-Khi cần quyền quản trị cục bộ rộng, có thể cấp theo JIT nếu nền tảng hỗ trợ:
+When broad local administrative rights are needed, they can be granted via JIT if supported by the platform:
 
-1. Người hỗ trợ tạo yêu cầu cho thiết bị và công việc cụ thể.
-2. Chủ thể có thẩm quyền phê duyệt nếu cần.
-3. PAM kiểm tra xác thực, thiết bị nguồn và cửa sổ.
-4. Quyền hoặc credential được cung cấp có giới hạn.
-5. Hoạt động được ghi nhận.
-6. Quyền, phiên và credential được xử lý khi kết thúc.
+1. Support operator creates a request for a specific device and task.
+2. Authorized approver approves if required.
+3. PAM verifies authentication, source device, and window.
+4. Permissions or credentials are provided with limits.
+5. Activity is recorded.
+6. Permissions, sessions, and credentials are processed upon completion.
 
-Phải phân biệt “đủ điều kiện yêu cầu” với “đang có quyền”. Một người thuộc nhóm hỗ trợ không nhất thiết cần quyền thường trực trên mọi endpoint.
+“Eligible to request” must be distinguished from “currently holding permissions”. Belonging to a support group does not mean requiring standing privileges across all endpoints.
 
-### 4.4. Hạn chế quyền tự mở rộng
+### 4.4. Restrict self-expansion capabilities
 
-Các khả năng sau cần được xem xét riêng:
+The following capabilities require separate scrutiny:
 
-- Thêm chính mình vào nhóm quản trị.
-- Thay đổi phạm vi thiết bị.
-- Sửa policy cấp quyền.
-- Triển khai script tùy ý tới mọi endpoint.
-- Đọc credential của toàn bộ máy.
-- Thay đổi nguồn hoặc cấu hình quản lý PAW.
-- Vô hiệu hóa ghi log hoặc bảo vệ endpoint.
+- Adding oneself to administrative groups.
+- Changing device scope.
+- Modifying authorization policies.
+- Deploying arbitrary scripts to all endpoints.
+- Reading credentials across all machines.
+- Altering PAW management sources or configurations.
+- Disabling logging or endpoint protection.
 
-Chúng có thể làm mất ranh giới của các action hỗ trợ còn lại.
+They can break the boundary of all remaining support actions.
 
-## 5. Ủy quyền khôi phục danh tính người dùng
+## 5. Delegating user identity recovery
 
-### 5.1. Password reset là một quyền có tác động lớn
+### 5.1. Password reset is a high-impact permission
 
-Đội hỗ trợ thường cần xử lý tài khoản người dùng. Tuy nhiên, quyền reset mật khẩu hoặc đăng ký lại MFA có thể dẫn tới kiểm soát danh tính đó.
+Support teams often need to handle user accounts. However, permissions to reset passwords or re-enroll MFA can lead to control over that identity.
 
-Cần giới hạn:
+Constraints are needed on:
 
-- Loại tài khoản được xử lý.
-- Tập người dùng thuộc phạm vi.
-- Các action được phép.
-- Quy trình xác minh người yêu cầu.
-- Các tài khoản và vai trò phải loại trừ.
-- Yêu cầu phê duyệt hoặc độc lập khi cần.
+- Account types handled.
+- User set in scope.
+- Permitted actions.
+- Requester verification procedures.
+- Accounts and roles that must be excluded.
+- Approval or independence requirements when needed.
 
-Không chỉ bảo vệ một nhóm có tên administrator. Danh tính nhạy cảm có thể có quyền qua group lồng nhau, role đám mây, ủy quyền hoặc hệ thống khác.
+Do not protect only a group named `administrator`. Sensitive identities may hold privileges through nested groups, cloud roles, delegations, or other systems.
 
-### 5.2. Không để hỗ trợ Tier 2 quản lý authenticator của danh tính tầng cao
+### 5.2. Do not let Tier 2 support manage authenticators of higher-tier identities
 
-Nếu một tài khoản hỗ trợ Tier 2 có thể thay yếu tố MFA hoặc reset mật khẩu của quản trị viên nền tảng tin cậy, nó có thể trở thành đường vượt tầng.
+If a Tier 2 support account can change MFA factors or reset the password of a core trust platform administrator, it can become a cross-tier path.
 
-Cần đánh giá quyền hiệu lực và các luồng khôi phục, không chỉ role trên giao diện chính.
+Effective permissions and recovery flows must be evaluated, not merely roles on the main UI.
 
-Ví dụ, loại trừ tài khoản Tier 0 ở form reset chưa đủ nếu cùng tài khoản hỗ trợ có thể gọi API khác thực hiện thao tác đó.
+For example, excluding Tier 0 accounts in a reset form is insufficient if the same support account can call another API to perform that operation.
 
-### 5.3. Danh tính thường ngày cũng có thể nhạy cảm
+### 5.3. Daily identities can also be sensitive
 
-Một tài khoản không mang hậu tố admin vẫn có thể:
+An account without an `admin` suffix can still:
 
-- Sở hữu ứng dụng.
-- Quản lý pipeline.
-- Giữ token triển khai.
-- Có quyền cấp cho workload.
-- Được truy cập dữ liệu quan trọng.
+- Own an application.
+- Manage a pipeline.
+- Hold deployment tokens.
+- Hold rights granted to a workload.
+- Access critical data.
 
-Vì vậy, phân loại cần dựa vào quyền thực tế và quan hệ điều khiển. Nhãn “người dùng thường” không thay thế việc kiểm tra các khả năng có thể dẫn tới đặc quyền.
+Therefore, classification must rely on actual permissions and control relationships. A “standard user” label does not replace checking capabilities that lead to privilege.
 
-## 6. Quản lý danh tính thiết bị và tài khoản cục bộ
+## 6. Managing device identities and local accounts
 
-### 6.1. Enrollment và nguồn có thẩm quyền
+### 6.1. Enrollment and authoritative sources
 
-Danh tính thiết bị cần được tạo qua quy trình đăng ký được quản trị. Cần biết:
+Device identities must be created through a governed enrollment process. You must know:
 
-- Ai được đưa thiết bị vào quản lý.
-- Ai được gán phân loại hoặc nhóm.
-- Khóa, chứng thư hoặc bí mật thiết bị được cấp thế nào.
-- Thiết bị gắn với chủ sở hữu và trạng thái vòng đời nào.
-- Điều kiện để được nhận chính sách hỗ trợ Tier 2.
+- Who can bring devices under management.
+- Who can assign classifications or groups.
+- How device keys, certificates, or secrets are issued.
+- Which owner and lifecycle state a device is bound to.
+- Conditions required to receive Tier 2 support policies.
 
-Không dùng tên máy do người dùng tự nhập làm căn cứ duy nhất. Một thiết bị mang tên giống máy đã được quản lý không tự có cùng danh tính.
+Do not use user-entered hostnames as the sole basis. A device bearing the same name as a managed machine does not automatically possess the same identity.
 
-### 6.2. Danh tính thiết bị không phải entitlement quản trị
+### 6.2. Device identity is not administrative entitlement
 
-Chứng minh một máy thuộc tổ chức có thể là điều kiện để truy cập. Nó không tự cho người dùng quyền quản trị máy khác hoặc gọi API đặc quyền.
+Proving a machine belongs to the organization may be an access condition. It does not by itself grant the user rights to administer other machines or call privileged APIs.
 
-Một quyết định vẫn cần kết hợp:
+A decision must still combine:
 
 ~~~text
-Danh tính người dùng hoặc workload
-    + danh tính và trạng thái thiết bị khi cần
+User or workload identity
+    + device identity and state when required
     + action
-    + tài nguyên
-    + điều kiện và thời gian
+    + resource
+    + conditions and time
 ~~~
 
-Thiết bị được quản lý nhưng người dùng không đủ quyền thì vẫn phải bị từ chối.
+A managed device whose user lacks sufficient permissions must still be denied.
 
-### 6.3. Credential quản trị cục bộ theo thiết bị
+### 6.3. Per-device local administrative credentials
 
-Nếu cần tài khoản quản trị cục bộ, nên quản lý bí mật riêng theo endpoint và kiểm soát việc truy xuất.
+If local administrative accounts are required, secrets should be managed separately per endpoint with controlled retrieval.
 
-Cần xác định:
+It is necessary to define:
 
-- Ai được lấy credential của máy nào.
-- Có phê duyệt hoặc lý do nào bắt buộc.
-- Credential được dùng qua PAM hay được tiết lộ.
-- Khi nào cần đổi hoặc thu hồi.
-- Cách cập nhật trạng thái vault và đích.
-- Cách phát hiện việc lấy nhiều credential bất thường.
+- Who can retrieve credentials for which machine.
+- What approvals or justifications are mandatory.
+- Whether credentials are used via PAM or disclosed.
+- When rotation or revocation is required.
+- How vault and target states are updated.
+- How abnormal bulk credential retrieval is detected.
 
-Một quyền xem mật khẩu cục bộ của toàn bộ tổ chức có phạm vi lớn hơn nhiều so với hỗ trợ một thiết bị.
+A permission to view local passwords across the entire organization has a vastly larger scope than supporting a single device.
 
-### 6.4. Đổi mật khẩu không tự đóng mọi phiên
+### 6.4. Rotating passwords does not automatically close all sessions
 
-Nếu credential đã được dùng để mở phiên, đổi mật khẩu có thể không chấm dứt phiên đó. Cần kiểm tra vòng đời phiên và token của hệ thống đích.
+If a credential was used to open a session, changing the password may not terminate that session. Target system session and token lifecycles must be checked.
 
-Khi kết thúc công việc hoặc có sự cố, phải xác minh các lớp liên quan thay vì chỉ thấy trạng thái “đã rotate” trong vault.
+Upon task completion or incident, related layers must be verified rather than relying only on a “rotated” status in the vault.
 
-### 6.5. Reimage, thay thiết bị và loại bỏ
+### 6.5. Reimaging, replacing, and decommissioning devices
 
-Khi xây dựng lại hoặc thay máy, cần xử lý danh tính cũ theo quy trình:
+When rebuilding or replacing a machine, legacy identities must be handled per procedure:
 
-- Vô hiệu hóa hoặc loại bỏ credential không còn dùng.
-- Cấp danh tính phù hợp cho thiết bị mới.
-- Tránh sao chép cùng private key hoặc bí mật thiết bị qua ảnh triển khai.
-- Cập nhật inventory, chủ sở hữu và phạm vi quản lý.
-- Bảo vệ hoặc xử lý dữ liệu theo vòng đời.
-- Giữ bằng chứng cần thiết trước khi xóa.
+- Disable or remove unused credentials.
+- Issue appropriate identities for the new device.
+- Avoid cloning the same private key or device secret across deployment images.
+- Update inventory, owner, and management scope.
+- Protect or dispose of data per lifecycle.
+- Retain necessary evidence prior to deletion.
 
-Một máy mới cùng tên không nên âm thầm được coi là chính thiết bị cũ chỉ dựa vào chuỗi tên.
+A new machine with the same hostname should not silently be treated as the exact old device based solely on the name string.
 
-## 7. Đường hỗ trợ qua PAM
+## 7. Support paths through PAM
 
-### 7.1. Nguồn quản trị phải được chấp nhận
+### 7.1. Administrative source must be accepted
 
-Tài khoản Tier 2 cần được dùng từ môi trường nguồn phù hợp với chính sách hỗ trợ, chẳng hạn một PAW hoặc môi trường quản trị được quản lý.
+Tier 2 accounts should be used from a source environment compliant with support policy, such as a PAW or managed administrative environment.
 
-Không kết luận mọi máy trạm Tier 2 đều đủ tin cậy để giữ credential quản trị của toàn bộ tập endpoint.
+Do not conclude every Tier 2 workstation is trustworthy enough to hold administrative credentials for the entire endpoint fleet.
 
-Mức bảo vệ của môi trường nguồn phải tương xứng với quyền được sử dụng. Đường quản lý chính môi trường đó cũng cần được xem xét.
+The source environment's protection level must match the permissions exercised. The management path of that source environment itself also needs review.
 
-### 7.2. Luồng tham chiếu
+### 7.2. Reference flow
 
 ~~~mermaid
 flowchart TD
-    A[Người hỗ trợ dùng danh tính Tier 2 riêng] --> B[Xác thực và kiểm tra môi trường nguồn]
-    B --> C[Chọn endpoint và action hỗ trợ]
-    C --> D[Phân giải danh tính, phân loại và phạm vi tài nguyên]
-    D --> E{Đúng phạm vi Tier 2 và đủ điều kiện?}
-    E -- Không --> F[Từ chối hoặc chuyển tuyến đúng thẩm quyền]
-    E -- Có --> G[Kiểm tra phê duyệt và cửa sổ]
-    G --> H[Cấp tác vụ, phiên hoặc credential có giới hạn]
-    H --> I[Ghi hoạt động và kết quả]
-    I --> J[Kết thúc, thu hồi và xác minh]
+    A[Support operator uses separate Tier 2 identity] --> B[Authenticate and verify source environment]
+    B --> C[Select endpoint and support action]
+    C --> D[Resolve identity, classification, and resource scope]
+    D --> E{Within Tier 2 scope and eligible?}
+    E -- No --> F[Deny or route to appropriate authority]
+    E -- Yes --> G[Verify approval and window]
+    G --> H[Grant bounded task, session, or credential]
+    H --> I[Record activity and outcome]
+    I --> J[End, revoke, and verify]
 ~~~
 
-### 7.3. Không đưa danh tính tầng cao vào endpoint để sửa lỗi
+### 7.3. Do not introduce higher-tier identities onto endpoints to fix errors
 
-Khi gặp tác vụ ngoài phạm vi, người hỗ trợ cần chuyển tuyến hoặc tạo yêu cầu phù hợp. Không đăng nhập bằng tài khoản Tier 0 hoặc Tier 1 trên máy người dùng chỉ để vượt một lỗi quyền.
+When encountering an out-of-scope task, the support operator must escalate or raise an appropriate request. Do not log in with a Tier 0 or Tier 1 account on a user machine merely to bypass a permission error.
 
-Nếu công cụ hỗ trợ có cơ chế môi giới xác thực hoặc giảm phơi nhiễm credential, vẫn phải kiểm tra hành vi thực tế. Không suy ra rằng mọi hình thức remote support đều không để lại token hoặc khả năng sử dụng danh tính trên đích.
+If the support tool offers credential brokering or exposure reduction, actual behavior must still be verified. Do not infer that all forms of remote support leave zero tokens or identity usage capabilities on the target.
 
-### 7.4. Giới hạn tác vụ và đường dữ liệu
+### 7.4. Constraining tasks and data paths
 
-Phiên hỗ trợ có thể cần kiểm soát clipboard, truyền file, drive redirection hoặc khả năng nhận credential. Các điều kiện này phải phù hợp công việc và khả năng thực thi.
+Support sessions may require controls over clipboard, file transfer, drive redirection, or credential forwarding. These conditions must fit the task and enforcement capability.
 
-Nếu chỉ cần chạy một tác vụ định sẵn, không nhất thiết cấp một desktop hoặc shell toàn quyền.
+If only a predefined task needs to run, a full desktop or unrestricted shell is not necessarily required.
 
-Ngược lại, nếu đã cấp một phiên toàn quyền, cần mô tả đúng mức quyền đó. Ghi log không tự biến phiên thành JEA.
+Conversely, if a full-privilege session was granted, describe that privilege level accurately. Logging does not by itself turn a session into JEA.
 
-## 8. Cấu hình chính sách minh họa
+## 8. Illustrative policy configuration
 
-Mô hình dưới đây chỉ diễn tả ý định, không phải cú pháp của một nền tảng cụ thể:
+The model below expresses intent only, not syntax of a specific platform:
 
 ~~~yaml
 tier2_support_policy:
@@ -381,9 +381,9 @@ tier2_support_policy:
     record_operator_and_target_identity: true
 ~~~
 
-Các ràng buộc như privileged_identities_excluded phải được thực thi trên quyền hiệu lực và mọi đường liên quan. Một bộ lọc trên giao diện không đủ.
+Constraints such as `privileged_identities_excluded` must be enforced on effective permissions and every related path. A UI filter alone is insufficient.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 authorize_tier2_support(connection, request):
@@ -410,188 +410,188 @@ authorize_tier2_support(connection, request):
     issue_bounded_support_operation(operator, action, target)
 ~~~
 
-Đoạn mã mô tả logic, chưa bao gồm mọi yêu cầu triển khai. Các phân loại và quyền phải đến từ nguồn có thẩm quyền; client không được tự đặt một cờ tier2 để được cấp quyền.
+The snippet illustrates logic and does not include every implementation requirement. Classifications and permissions must originate from authoritative sources; clients must not self-assert a `tier2` flag to receive authorization.
 
-## 9. Những đường vượt tầng thường bị bỏ sót
+## 9. Commonly overlooked cross-tier paths
 
-### 9.1. Nhóm lồng nhau và quyền ngoài directory chính
+### 9.1. Nested groups and permissions outside the primary directory
 
-Một tài khoản Tier 2 có thể gián tiếp thuộc nhóm rộng hoặc có role trong một nền tảng khác.
+A Tier 2 account may indirectly belong to a broad group or hold a role in another platform.
 
-Cần kiểm tra quyền hiệu lực, bao gồm:
+Effective permissions must be checked, including:
 
-- Membership trực tiếp và gián tiếp.
-- Role ứng dụng hoặc đám mây.
-- Quyền reset, thay MFA hoặc cấp credential.
-- Quyền sửa automation.
-- Quyền quản lý thiết bị và tác vụ triển khai.
-- Quyền thay nhãn hoặc phân loại tài nguyên.
+- Direct and indirect membership.
+- Application or cloud roles.
+- Reset, MFA replacement, or credential issuance permissions.
+- Automation modification permissions.
+- Device management and deployment task permissions.
+- Resource label or classification modification permissions.
 
-Một báo cáo chỉ kiểm tra nhóm có tên quen thuộc có thể bỏ sót quan hệ kiểm soát quan trọng.
+A report checking only familiar group names can miss critical control relationships.
 
-### 9.2. Nền tảng quản lý endpoint bao phủ PAW
+### 9.2. Endpoint management platform covering PAWs
 
-Nếu một người hỗ trợ có thể đẩy script tới PAW của quản trị viên danh tính, quyền đó có thể tác động tới Tier 0.
+If a support operator can push scripts to an identity administrator's PAW, that permission can impact Tier 0.
 
-Cần tách phạm vi, role, nguồn quản lý hoặc cơ chế kiểm soát phù hợp. Không chỉ đặt PAW vào một nhóm có tên khác nếu người Tier 2 vẫn sửa được membership của nhóm.
+Appropriate separation of scope, roles, management sources, or controls is needed. Merely placing PAWs in a differently named group is insufficient if Tier 2 personnel can still alter that group's membership.
 
-### 9.3. Tài khoản người dùng có phiên đặc quyền trên máy thường
+### 9.3. User accounts holding privileged sessions on regular machines
 
-Tách tài khoản không có ích đầy đủ nếu danh tính tầng cao vẫn được dùng trên máy thường.
+Account separation provides incomplete value if higher-tier identities are still used on regular machines.
 
-Cần kiểm tra nơi credential, token và phiên thực sự xuất hiện. Hành vi đăng nhập phải phù hợp với phân tầng đã thiết kế.
+Check where credentials, tokens, and sessions actually appear. Sign-in behavior must match the designed tiering.
 
-### 9.4. Công cụ chẩn đoán và điều khiển từ xa
+### 9.4. Diagnostic and remote control tools
 
-Quyền thu thập dữ liệu, điều khiển màn hình hoặc chạy tác vụ có thể tạo ảnh hưởng lớn. Phải phân loại theo khả năng thực tế, không chỉ tên “read-only support”.
+Permissions to collect data, control screens, or run tasks can create significant impact. Classification must reflect actual capabilities, not just a “read-only support” name.
 
-Ví dụ, quyền xem màn hình có thể tiếp xúc với dữ liệu nhạy cảm; quyền chạy công cụ chẩn đoán tùy ý có thể rộng hơn đọc trạng thái.
+For example, screen-viewing permissions may expose sensitive data; running arbitrary diagnostic tools may be broader than reading state.
 
-### 9.5. Credential dùng lại trên nhiều máy
+### 9.5. Credentials reused across multiple machines
 
-Một credential dùng chung tạo quan hệ tin cậy giữa các endpoint. Khi một máy bị ảnh hưởng, phạm vi tác động có thể lan sang máy khác.
+A shared credential creates a trust relationship across endpoints. When one machine is impacted, the blast radius can spread to others.
 
-Quản lý bí mật riêng, tác vụ có giới hạn và kiểm soát đường sử dụng giúp giảm rủi ro, nhưng vẫn cần kiểm tra quyền của tài khoản và khả năng truy cập thực tế.
+Per-machine secret management, constrained tasks, and usage-path controls reduce risk, yet account permissions and actual access paths still need verification.
 
-## 10. Bằng chứng và vòng đời danh tính Tier 2
+## 10. Evidence and lifecycle of Tier 2 identities
 
-### 10.1. Ghi nhận đúng chủ thể
+### 10.1. Recording the right principals
 
-Một phiên hỗ trợ cần liên kết được:
-
-~~~text
-Người được phân công hỗ trợ
-    → danh tính Tier 2 đã xác thực
-    → môi trường nguồn
-    → request và phê duyệt
-    → endpoint và danh tính thiết bị
-    → action hoặc phiên đích
-    → tài khoản kỹ thuật nếu có
-    → kết quả và thu hồi
-~~~
-
-Nếu dùng tài khoản cục bộ chung cho một máy, cần biết cá nhân nào đã lấy và sử dụng. Không ghi như thể hệ thống đích đã trực tiếp xác thực danh tính cá nhân nếu thực tế chỉ thấy tài khoản kỹ thuật.
-
-### 10.2. Sự kiện cần quan sát
-
-Ví dụ:
-
-- Danh tính Tier 0/Tier 1 xuất hiện trên endpoint Tier 2 ngoài chính sách.
-- Danh tính hỗ trợ Tier 2 cố dùng quyền trên tài nguyên khác tầng.
-- Lấy credential cục bộ của nhiều máy ngoài công việc dự kiến.
-- Thay đổi nhóm thiết bị hoặc phạm vi hỗ trợ.
-- Reset hoặc thay MFA cho một danh tính được bảo vệ.
-- Triển khai tác vụ tới PAW nhạy cảm.
-- Quyền JIT không được thu hồi hoàn tất.
-- Đăng nhập bằng danh tính đã ngừng phân công.
-
-Không ghi mật khẩu, token hoặc private key vào log. Bằng chứng phải đủ đối chiếu mà không tạo thêm kho bí mật.
-
-### 10.3. Thay đổi nhiệm vụ và nghỉ việc
-
-Khi người hỗ trợ chuyển nhóm hoặc ngừng công việc:
-
-- Thu hồi eligibility và grant không còn phù hợp.
-- Xử lý phê duyệt hoặc yêu cầu đang chờ.
-- Hủy phiên và token theo chính sách.
-- Xem credential đã được tiết lộ.
-- Thu hồi quyền trong các nền tảng liên quan.
-- Cập nhật người chịu trách nhiệm và ủy quyền.
-
-Khóa một tài khoản ở directory không tự bảo đảm mọi phiên hoặc credential trên đích đã hết hiệu lực.
-
-### 10.4. Rà soát định kỳ
-
-Rà soát nên kiểm tra quyền thực tế và mẫu sử dụng:
-
-- Ai còn cần hỗ trợ tập máy nào?
-- Quyền nào có thể thu hẹp thành action?
-- Có quyền rộng được cấp tạm nhưng chưa hết không?
-- Có endpoint nào bị phân loại sai?
-- Có công cụ quản lý nào tạo đường tới tầng cao hơn?
-- Có phiên của danh tính tầng cao trên máy thường không?
-
-Không chỉ xác nhận một danh sách tài khoản còn tồn tại.
-
-## 11. Xử lý khi một danh tính hoặc endpoint Tier 2 bị ảnh hưởng
-
-### 11.1. Xác định phạm vi tác động
-
-Một sự cố Tier 2 không nên bị xem nhẹ chỉ vì tên tầng. Máy trạm có thể giữ dữ liệu, token và phiên ứng dụng quan trọng.
-
-Cần xác định:
-
-- Danh tính người dùng và hỗ trợ nào đã xuất hiện.
-- Credential hoặc token nào có thể bị sử dụng.
-- Tài khoản cục bộ có dùng chung không.
-- Endpoint nào đã được quản trị.
-- Có quyền trên nền tảng khác không.
-- Có dấu hiệu sử dụng danh tính tầng cao trên máy không.
-- Có thay đổi group, policy hoặc tác vụ quản lý endpoint không.
-
-### 11.2. Khoanh vùng và thu hồi
-
-Theo quy trình ứng phó, có thể cần cô lập endpoint, chặn danh tính, thu hồi phiên hoặc quyền, xử lý credential và giữ bằng chứng.
-
-Nếu có nghi ngờ về credential tầng cao đã xuất hiện trên máy, phạm vi điều tra phải mở rộng tương ứng. Không chỉ đổi mật khẩu cục bộ rồi kết luận ranh giới tầng chưa bị ảnh hưởng.
-
-### 11.3. Khôi phục từ môi trường đáng tin cậy
-
-Việc xử lý danh tính và quyền nên được điều phối từ một môi trường còn đủ tin cậy.
-
-Có thể cần xây dựng lại máy, cấp lại danh tính thiết bị và xác minh baseline. Nếu nguồn quản lý hoặc triển khai bị ảnh hưởng, phải giải quyết nguồn đó trước khi coi thiết bị xây dựng lại là đáng tin.
-
-Sau khôi phục, kiểm tra cả đường hỗ trợ, quyền hiệu lực và các phiên còn tồn tại.
-
-## 12. Tình huống: helpdesk cần sửa máy người dùng
-
-Một nhân viên gặp lỗi ứng dụng trên laptop được quản lý. Người hỗ trợ có:
+A support session must link:
 
 ~~~text
-Danh tính thường: minh.work
-Danh tính hỗ trợ: minh.support.t2
-Phạm vi: endpoint của đơn vị được giao
-Action: đọc trạng thái và triển khai gói sửa chữa chuẩn
+Assigned support person
+    → authenticated Tier 2 identity
+    → source environment
+    → request and approval
+    → endpoint and device identity
+    → target action or session
+    → technical account if applicable
+    → outcome and revocation
 ~~~
 
-Quy trình:
+If a shared local account is used for a machine, it is necessary to know which individual retrieved and used it. Do not log as if the target system directly authenticated the individual identity when it actually saw only the technical account.
 
-1. Người hỗ trợ dùng môi trường nguồn được phê duyệt.
-2. Đăng nhập bằng minh.support.t2 và xác thực phù hợp.
-3. Chọn endpoint theo định danh từ inventory, không chỉ tên do người gọi cung cấp.
-4. PAM kiểm tra phạm vi thiết bị, action và điều kiện.
-5. Tác vụ sửa chữa chạy bằng cơ chế được quản lý.
-6. Danh tính người khởi tạo và danh tính thực thi được liên kết.
-7. Kết quả được ghi nhận và quyền tạm thời kết thúc.
+### 10.2. Events to observe
 
-Nếu cần local administrator, người hỗ trợ tạo yêu cầu bổ sung theo chính sách. Nếu endpoint thực tế là PAW quản trị danh tính bị phân loại sai, luồng Tier 2 phải bị chặn và chuyển đến tuyến phù hợp.
+Examples:
 
-Người hỗ trợ không dùng một tài khoản quản trị Tier 0 để vượt lỗi. Cũng không được reset MFA của người quản trị Tier 0 dưới danh nghĩa “khôi phục người dùng”.
+- Tier 0/Tier 1 identities appearing on Tier 2 endpoints outside policy.
+- Tier 2 support identities attempting to use permissions on cross-tier resources.
+- Retrieving local credentials for multiple machines outside expected work.
+- Changes to device groups or support scope.
+- Resetting or changing MFA for a protected identity.
+- Deploying tasks to sensitive PAWs.
+- JIT permissions not fully revoked.
+- Sign-ins using an unassigned identity.
 
-Tình huống này cho thấy ranh giới nằm ở quyền và đối tượng thực tế, không chỉ ở việc dùng một tài khoản khác tên.
+Do not log passwords, tokens, or private keys. Evidence must be sufficient for reconciliation without creating another secret store.
 
-## 13. Kiểm chứng trước khi áp dụng
+### 10.3. Role changes and offboarding
 
-Kiểm thử cần bao phủ danh tính, phạm vi, đường truy cập và vòng đời.
+When a support operator changes teams or leaves:
 
-| Ca kiểm thử | Kết quả cần đạt |
+- Revoke eligibility and grants that are no longer appropriate.
+- Process pending approvals or requests.
+- Terminate sessions and tokens per policy.
+- Review disclosed credentials.
+- Revoke permissions in related platforms.
+- Update accountable owners and delegations.
+
+Locking an account in the directory does not automatically guarantee all sessions or credentials on targets have expired.
+
+### 10.4. Periodic reviews
+
+Reviews should check actual permissions and usage patterns:
+
+- Who still needs to support which machine sets?
+- Which permissions can be narrowed to actions?
+- Are temporary broad permissions still active past their need?
+- Are any endpoints misclassified?
+- Do any management tools create paths to higher tiers?
+- Are there sessions of higher-tier identities on regular machines?
+
+Do not merely confirm that a list of accounts still exists.
+
+## 11. Handling compromise of a Tier 2 identity or endpoint
+
+### 11.1. Determining the impact scope
+
+A Tier 2 incident should not be dismissed lightly simply because of the tier name. Workstations can hold important data, tokens, and application sessions.
+
+It is necessary to determine:
+
+- Which user and support identities appeared.
+- Which credentials or tokens may have been used.
+- Whether local accounts were shared.
+- Which endpoints were administered.
+- Whether permissions existed on other platforms.
+- Whether there are signs of higher-tier identity usage on the machine.
+- Whether groups, policies, or endpoint management tasks were altered.
+
+### 11.2. Containment and revocation
+
+Per response procedures, it may be necessary to isolate endpoints, block identities, revoke sessions or permissions, handle credentials, and preserve evidence.
+
+If higher-tier credentials are suspected to have appeared on the machine, investigation scope must expand accordingly. Do not simply change local passwords and conclude tier boundaries were unaffected.
+
+### 11.3. Recovering from a trusted environment
+
+Identity and permission remediation should be coordinated from a sufficiently trusted environment.
+
+Rebuilding the machine, re-issuing device identity, and verifying baseline may be necessary. If the management or deployment source was compromised, resolve that source before treating rebuilt devices as trustworthy.
+
+After recovery, verify support paths, effective permissions, and remaining sessions.
+
+## 12. Scenario: helpdesk needs to fix a user machine
+
+An employee encounters an application error on a managed laptop. The support operator has:
+
+~~~text
+Standard identity: minh.work
+Support identity: minh.support.t2
+Scope: endpoints of assigned business unit
+Action: read status and deploy standard remediation package
+~~~
+
+Workflow:
+
+1. Support operator uses an approved source environment.
+2. Signs in with `minh.support.t2` and appropriate authentication.
+3. Selects the endpoint by inventory identifier, not solely by the name provided by the caller.
+4. PAM verifies device scope, action, and conditions.
+5. Remediation task executes via managed mechanism.
+6. Initiating identity and executing identity are linked.
+7. Outcome is recorded and temporary permissions terminate.
+
+If local administrator is needed, the support operator raises an additional request per policy. If the endpoint is actually a misclassified identity-administration PAW, the Tier 2 flow must block and route to the appropriate path.
+
+The support operator does not use a Tier 0 administration account to bypass the error. Nor may they reset a Tier 0 administrator's MFA under the guise of “user recovery”.
+
+This scenario illustrates that the boundary lies in actual permissions and objects, not merely in using differently named accounts.
+
+## 13. Pre-deployment verification
+
+Testing must cover identity, scope, access paths, and lifecycle.
+
+| Test case | Required outcome |
 |---|---|
-| Tài khoản thường yêu cầu action hỗ trợ | Không tự có quyền của danh tính Tier 2 |
-| Thiết bị hợp lệ nhưng người dùng không đủ quyền | Bị từ chối |
-| Client tự khai tên hoặc tầng thiết bị | Không thay thế được nguồn phân loại đáng tin cậy |
-| Danh tính Tier 2 chọn endpoint ngoài phạm vi | Bị chặn |
-| Có action trên máy A và action khác trên máy B | Không tạo ra mọi tổ hợp quyền mới |
-| Danh tính Tier 2 yêu cầu quản trị máy chủ hoặc IdP | Không được cấp ngoài thẩm quyền |
-| Danh tính tầng cao cố đăng nhập endpoint Tier 2 | Bị chặn hoặc phát hiện đúng chính sách đã thiết kế |
-| PAW nhạy cảm xuất hiện trong nhóm máy thường | Được phát hiện và không âm thầm mở quyền hỗ trợ |
-| Người hỗ trợ sửa membership để mở rộng phạm vi | Không tự cấp quyền ngoài quy trình |
-| Reset hoặc thay MFA của danh tính được bảo vệ | Bị chặn trên cả giao diện và các đường liên quan |
-| Lấy mật khẩu cục bộ của máy không được giao | Bị từ chối |
-| JIT hết hạn khi phiên còn mở | Quyền và phiên được xử lý theo cơ chế công bố |
-| Đổi mật khẩu cục bộ sau sử dụng | Xác minh cả credential mới và phiên cũ liên quan |
-| Reimage hoặc thay thiết bị | Không giữ lại danh tính, khóa hoặc quyền cũ ngoài ý định |
-| Nhân sự chuyển nhiệm vụ | Quyền hiệu lực và các nền tảng liên quan được cập nhật |
-| Endpoint bị nghi xâm nhập | Có thể khoanh vùng, thu hồi và giữ bằng chứng |
-| Kiểm tra log | Có liên kết người, thiết bị, request và đích; không lộ bí mật |
+| Standard account requests support action | Does not inherently possess Tier 2 identity permissions |
+| Valid device but user lacks permission | Denied |
+| Client self-declares name or device tier | Cannot replace authoritative classification sources |
+| Tier 2 identity selects out-of-scope endpoint | Blocked |
+| Holds action on machine A and another action on machine B | Does not generate arbitrary new permission combinations |
+| Tier 2 identity requests server or IdP administration | Not granted outside authority |
+| Higher-tier identity attempts login on Tier 2 endpoint | Blocked or detected per designed policy |
+| Sensitive PAW appears in standard machine group | Detected and does not silently open support access |
+| Support operator edits membership to expand scope | Cannot self-grant out-of-process access |
+| Reset or replace MFA of protected identity | Blocked across UI and related paths |
+| Retrieve local password of unassigned machine | Denied |
+| JIT expires while session remains open | Permissions and session handled per published mechanism |
+| Rotate local password after use | Verify both new credential and related old sessions |
+| Reimage or replace device | Does not retain unintended legacy identity, keys, or rights |
+| Personnel changes duties | Effective permissions and related platforms are updated |
+| Suspected endpoint compromise | Can contain, revoke, and preserve evidence |
+| Inspect logs | Links person, device, request, and target; exposes no secrets |
 
-Quản lý danh tính Tier 2 giúp đội hỗ trợ làm việc trên máy trạm mà không kéo quyền quản trị cao hơn vào cùng môi trường. Ranh giới đó cần được thể hiện bằng quyền hiệu lực, nơi sử dụng danh tính, phạm vi thiết bị, cơ chế PAM và quy trình thu hồi có thể kiểm chứng.
+Managing Tier 2 identities enables support teams to work on workstations without pulling higher administrative privileges into the same environment. That boundary must be expressed through effective permissions, identity usage locations, device scope, PAM controls, and verifiable revocation procedures.

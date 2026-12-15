@@ -1,16 +1,16 @@
 # Third-party retention
 
-## 1. Tình huống mở đầu: dữ liệu đã xóa nội bộ nhưng vẫn tồn tại ở nhà cung cấp
+## 1. Opening scenario: deleted internally, still alive at the vendor
 
-Một nền tảng học tập dùng nhiều dịch vụ ngoài để vận hành:
+A learning platform relies on several external services to operate:
 
-- **Email delivery provider** nhận địa chỉ email, mã mẫu thông báo và trạng thái gửi.
-- **Assessment vendor** xử lý kết quả đánh giá, nhận `learner_ref`, bài làm và điểm để tính chứng chỉ.
-- **Analytics SaaS** nhận sự kiện học tập để đo mức hoàn thành.
-- **Object storage/backup provider** giữ tài liệu, exports và snapshots.
-- **AI provider** nhận một phần nội dung hỗ trợ để hỗ trợ phân loại yêu cầu, tùy cấu hình dịch vụ/hợp đồng.
+- **Email delivery provider** receives email addresses, notification template IDs, and delivery statuses.
+- **Assessment vendor** grades evaluations, receiving `learner_ref`, submissions, and scores to compute certificates.
+- **Analytics SaaS** ingests learning events to measure completion.
+- **Object storage/backup provider** stores documents, exports, and snapshots.
+- **AI provider** receives excerpts of support content to help triage requests, depending on service configuration and contracts.
 
-Khi học viên yêu cầu xóa dữ liệu liên hệ không còn cần thiết, đội backend thực hiện:
+When a learner asks to delete unneeded contact details, the backend team runs:
 
 ```sql
 UPDATE learning.learner_profile
@@ -19,56 +19,56 @@ WHERE tenant_ref = :verified_tenant_ref
   AND learner_ref = :authorized_learner_ref;
 ```
 
-Đây là thay đổi trạng thái **ở một bảng nguồn**, không phải bằng chứng mọi bản sao đã bị xóa. Email delivery provider có thể giữ recipient trong contact list và delivery logs; analytics SaaS có bảng events chứa stable user token; assessment vendor có PDF/CSV exports; một subprocessor lưu backups; một webhook retry queue giữ payload cũ; và hợp đồng với một vendor khác cho phép giữ audit records thêm một khoảng thời gian có căn cứ.
+That updates state **in one source table** — it does not prove every copy vanished. The email delivery provider may keep the recipient in contact lists and delivery logs; the analytics SaaS holds event tables tagged with a stable user token; the assessment vendor holds PDF/CSV exports; a subprocessor retains backups; a webhook retry queue preserves stale payloads; and another vendor's contract authorizes holding audit logs longer on documented grounds.
 
-Sự cố không nằm ở SQL sai. Vấn đề là **vòng đời dữ liệu vượt qua ranh giới tổ chức nhưng quy trình retention chỉ theo dõi database nội bộ**.
+The flaw is not broken SQL. The flaw is that **the data lifecycle crosses organizational boundaries while retention processes only track internal databases**.
 
-**Third-party retention** là quản trị việc **thu thập, lưu giữ, giới hạn mục đích, thời hạn, xóa/ẩn danh, bảo quản có căn cứ và xác minh trạng thái dữ liệu** khi dữ liệu của tổ chức được chuyển đến hoặc do đối tác/nhà cung cấp/bên xử lý phụ nắm giữ. Trọng tâm không chỉ là điều khoản “vendor shall delete data” mà là liên kết chính sách với hệ thống thực tế, data lineage, hợp đồng, API, backups, subprocessors, quyền truy cập và bằng chứng.
+**Third-party retention** governs **collection, storage, purpose limitation, retention durations, deletion/anonymization, grounded preservation, and state verification** whenever organizational data flows to or resides with partners, vendors, or subprocessors. It goes beyond a contract clause stating `"vendor shall delete data"` to tie policy to real systems, data lineage, contracts, APIs, backups, subprocessors, access controls, and evidence.
 
-Bài thuộc chương **Third-party** của module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`: thiết kế chính sách phân loại, tối thiểu hóa dữ liệu từ kiểm kê/gắn nhãn đến mục đích/phạm vi chia sẻ, masking, hạn chế thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn vòng đời. Ở đây, third-party retention là **điểm nối giữa data minimization, sharing controls, data-processing agreements và deletion verification**.
+This lesson sits in the **Third-party** chapter of `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`: designing classification and data minimization policies from inventory and labeling through purpose/sharing boundaries, masking, collection limits, retention, deletion, and safeguarding logs, copies, and test fixtures end-to-end. Here, third-party retention serves as **the bridge connecting data minimization, sharing controls, data-processing agreements, and deletion verification**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt data controller, processor/service provider, independent controller, joint-controller scenario và subprocessor theo vai trò **thực tế** trong từng hoạt động xử lý, không suy từ tên vendor.
-2. Thiết kế inventory dữ liệu đi ra ngoài với categories, purpose, data subjects, recipients, region, access paths, copies, backups và subprocessors.
-3. Phân biệt **retention duration, trigger, legal/policy basis, active use, archive, backup purge, deletion SLA, attestation và verification**.
-4. Xây policy tối thiểu hóa trước khi chuyển giao và kiểm soát onward transfers.
-5. Định nghĩa hợp đồng/DPA và đánh giá vendor capabilities thay vì phụ thuộc lời cam kết chung chung.
-6. Thiết kế retention clock có phiên bản, holds/exceptions, purpose expiry, contract termination và data subject request orchestration.
-7. Kiểm soát vendor SaaS APIs, event/webhook payloads, logs, subprocessor caches, backups, exports, AI training/retention options.
-8. Triển khai ví dụ SQL, YAML, Java/Spring Boot, scheduled disposition, retry/idempotency và evidence không chứa PII.
-9. Đánh giá case studies, positive/negative tests, vendor incident workflow, monitoring, metrics và checklist.
+1. Distinguish data controller, processor/service provider, independent controller, joint-controller scenarios, and subprocessors by **actual** activity-specific roles rather than vendor names.
+2. Design outbound data inventories covering categories, purposes, data subjects, recipients, regions, access paths, copies, backups, and subprocessors.
+3. Distinguish **retention duration, triggers, legal/policy bases, active use, archives, backup purge, deletion SLAs, attestations, and verification**.
+4. Craft pre-transfer minimization policies and govern onward transfers.
+5. Structure contracts/DPAs and evaluate vendor capabilities instead of relying on generic promises.
+6. Design versioned retention clocks, holds/exceptions, purpose expiry, contract terminations, and data subject request orchestration.
+7. Control vendor SaaS APIs, event/webhook payloads, logs, subprocessor caches, backups, exports, and AI training/retention options.
+8. Implement SQL, YAML, and Java/Spring Boot examples for scheduled disposition, retries/idempotency, and PII-free evidence.
+9. Evaluate case studies, positive/negative tests, vendor incident workflows, monitoring, metrics, and checklists.
 
-## 2. Third party và phạm vi trách nhiệm xử lý
+## 2. Third parties and processing responsibility boundaries
 
-### 2.1. Không phải mọi “bên thứ ba” có cùng tư cách
+### 2.1. Not every "third party" holds the same legal standing
 
-| Vai trò theo ngữ cảnh | Đặc điểm nghiệp vụ | Hệ quả với retention |
+| Contextual role | Operational characteristics | Impact on retention |
 | --- | --- | --- |
-| **Tổ chức quyết định mục đích/cách xử lý** | Xác định vì sao/như thế nào dữ liệu được dùng | Cần có chính sách, governance và giám sát recipient phù hợp |
-| **Processor/service provider** | Xử lý thay mặt bên giao dữ liệu theo instructions và điều khoản áp dụng | Có thể ràng buộc retention/deletion, subprocessors, hỗ trợ yêu cầu và evidence |
-| **Subprocessor** | Nhà cung cấp do processor sử dụng để thực hiện một phần xử lý | Cần quản trị chain, thông báo/phê duyệt khi áp dụng và điều khoản downstream |
-| **Independent controller** | Tự quyết một số mục đích/cách xử lý theo vai trò thực tế | Không thể giả định một API delete từ bên gửi bao phủ mọi nghĩa vụ giữ/xóa độc lập |
-| **Joint controllers / cùng quyết định** | Các bên cùng tham gia xác định mục đích/cách xử lý trong hoạt động cụ thể | Cần phân định trách nhiệm và dữ liệu giữa các bên |
-| **Data recipient/vendor kỹ thuật** | Nhận dữ liệu qua API, file, messaging hoặc support portal | Cần inventory thực tế; tên dịch vụ không xác định vai trò pháp lý |
+| **Organization determining purposes/means** | Decides why and how data is used | Must enforce policies, governance, and recipient oversight |
+| **Processor/service provider** | Processes on the sender's behalf per instructions and contract | Can bind retention/deletion, subprocessors, request support, and evidence |
+| **Subprocessor** | Provider engaged by a processor to handle part of processing | Requires chain governance, change notices/approvals, and downstream terms |
+| **Independent controller** | Determines certain purposes/means autonomously in practice | Cannot assume sender delete APIs override independent statutory hold/delete duties |
+| **Joint controllers** | Parties jointly deciding purposes/means for an activity | Must allocate responsibilities and data handling clearly |
+| **Technical data recipient/vendor** | Receives data via APIs, files, messaging, or support portals | Requires actual inventory; service brand never defines legal role |
 
-Các thuật ngữ và nghĩa vụ chính xác phụ thuộc quy định pháp luật, hợp đồng và hoạt động xử lý. **Một vendor có thể đóng nhiều vai trò cho các tập dữ liệu hoặc mục đích khác nhau.** Không tự gán “mọi SaaS là processor”, cũng không coi contract label là quyết định pháp lý cuối cùng.
+Exact terminology and duties depend on applicable law, contracts, and processing operations. **One vendor can play multiple roles across different datasets or purposes.** Never label every SaaS a "processor," and never treat a contract title as the final legal truth.
 
-### 2.2. Ví dụ trong learning platform
+### 2.2. Learning platform examples
 
-Email vendor có thể được thuê để gửi thông báo tài khoản theo instructions; một payment provider có thể có nghĩa vụ giữ giao dịch theo luật/quy định áp dụng; một vendor analytics có thể xử lý thay mặt tổ chức hoặc sử dụng một số thông tin theo mục đích được định nghĩa riêng. Cần xem **purpose và data flow cụ thể**.
+An email vendor may act under instructions to send account notices; a payment provider may hold statutory duties to retain transaction logs; an analytics vendor might process strictly on your behalf or leverage specific signals under distinct defined purposes. Examine **exact purposes and data flows**.
 
-### 2.3. Shared responsibility không phải chia đều trách nhiệm
+### 2.3. Shared responsibility is not equal split
 
-Tổ chức chủ hệ thống có thể cần yêu cầu vendor xóa một trường; vendor phải vận hành controls tương ứng nếu nghĩa vụ áp dụng; subprocessor phải nhận các yêu cầu phù hợp. Trách nhiệm vẫn phải được chứng minh bằng **contract, workflow và evidence**, không phải câu “vendor lo rồi”.
+The platform owner may need to request field deletion; the vendor must run corresponding controls where obligated; subprocessors must receive aligned requests. Accountability still demands **contracts, workflows, and evidence**, never `"the vendor handles it."`
 
-### 2.4. Onward transfer
+### 2.4. Onward transfers
 
-Nếu vendor A chuyển data đến vendor B để xử lý email metrics hoặc lưu backups, một bản gốc ở A được xóa không chứng minh bản tại B đã được xử lý. Contract cần điều kiện onward transfer/subprocessing, danh sách recipients, địa điểm, retention, notification/change management và deletion support khi phù hợp.
+If Vendor A forwards data to Vendor B for email metrics or backup storage, deleting the primary copy at A does not establish disposal at B. Contracts must address onward transfers/subprocessing, recipient lists, locations, retention, change notices, and deletion support.
 
-### 2.5. Các đường chuyển dữ liệu
+### 2.5. Data transfer pathways
 
 ```mermaid
 flowchart LR
@@ -89,97 +89,97 @@ flowchart LR
     USERS --> APP
 ```
 
-Mũi tên chỉ khả năng luồng trong ví dụ, không khẳng định mọi vendor thực tế đều dùng chain này. Cần đối chiếu với tài liệu/thực tế triển khai theo permission.
+Arrows depict illustrative potential flows, not assertions about all live vendors. Always cross-check real documentation and runtime behavior with proper authorization.
 
-### 2.6. “Do chúng ta thu thập” khác “do chúng ta kiểm soát được”
+### 2.6. "We collected it" differs from "we control it"
 
-Một partner có thể nhận data hợp lệ nhưng không cung cấp API xóa record đơn lẻ. Điều đó ảnh hưởng lựa chọn vendor, minimization trước transfer, contract, retention capability, deadline, incident handling và kiến trúc lưu trữ. Không thiết kế quy trình chỉ với assumption “mọi vendor DELETE theo subject ID được”.
+A partner may legitimately receive data while offering zero per-record delete APIs. That shapes vendor selection, pre-transfer minimization, contracts, retention capabilities, SLAs, incident handling, and storage design. Never design workflows assuming every vendor supports `DELETE` by subject ID.
 
-### 2.7. Thay vendor và đổi vai trò
+### 2.7. Swapping vendors and changing roles
 
-Contract renewal, chuyển nhà cung cấp hoặc thay purpose dùng data là retention event. Trước khi migration cần phân biệt copy cho migration, old-provider disposition, new-provider purpose, overlap/dual-run window và termination verification. Không để legacy SaaS account giữ dữ liệu vô thời hạn sau cutover.
+Contract renewals, vendor migrations, or purpose shifts constitute retention events. Plan migration copies, legacy-provider disposition, new-provider purposes, dual-run windows, and termination verification upfront — never let retired SaaS accounts hoard data indefinitely post-cutover.
 
-### 2.8. Không giới hạn ở nhà cung cấp SaaS
+### 2.8. Beyond SaaS providers
 
-Third parties có thể là nhà tích hợp API, outsourcing support, trường học đối tác, nhà cung cấp vận chuyển tài liệu, contractors, freelancer, subprocessor, external AI tool, nhà nghiên cứu nhận extract. **Mọi recipient giữ dữ liệu** đều cần nằm trong phạm vi nếu có retention obligation liên quan.
+Third parties include API integrators, outsourced support, partner schools, document couriers, contractors, freelancers, subprocessors, external AI tools, and external researchers receiving extracts. **Every recipient holding data** falls in scope whenever retention duties apply.
 
-## 3. Các mốc thời gian không nên đánh đồng
+## 3. Milestones that must never be conflated
 
-### 3.1. Thuật ngữ cốt lõi
+### 3.1. Core terminology
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Collection/transfer time** | Lần dữ liệu tới vendor | API event delivered |
-| **Purpose expiry** | Mục đích cụ thể không còn cần | Campaign completed |
-| **Retention start trigger** | Mốc bắt đầu tính duration | Case closure, contract end |
-| **Retention expiry** | Hết thời hạn giữ theo policy tại thời điểm áp dụng | `expires_at` |
-| **Processing cessation** | Dừng sử dụng tích cực | Recipient unsubscribed |
-| **Deletion initiation** | Gửi/nhận yêu cầu disposition | Vendor delete request created |
-| **Vendor execution acknowledged** | Vendor xác nhận hành động | API/ticket returned accepted/completed |
-| **Verification time** | Kiểm tra postcondition trong scope | Vendor object no longer retrievable |
-| **Backup expiration** | Bản sao có vòng đời tách | Snapshot cycle ended |
-| **Legal/preservation hold** | Dừng một số thao tác xóa theo authority | Dispute evidence scoped hold |
-| **Contract termination** | Chấm dứt quan hệ hợp đồng | Offboard provider |
-| **Access revoke** | Ngăn quyền đọc/chia sẻ tiếp | Credential/link disabled |
+| **Collection/transfer time** | When data arrives at the vendor | API event delivered |
+| **Purpose expiry** | Specific purpose ends | Campaign completed |
+| **Retention start trigger** | Event starting the retention timer | Case closed, contract ended |
+| **Retention expiry** | End of policy-defined storage term | `expires_at` |
+| **Processing cessation** | Stopping active business use | Recipient unsubscribed |
+| **Deletion initiation** | Sending/receiving disposition request | Vendor delete request queued |
+| **Vendor execution acknowledged** | Vendor confirms receipt/action | API/ticket returned accepted/completed |
+| **Verification time** | Postcondition checked in scope | Object no longer retrievable via API |
+| **Backup expiration** | Recovery copies hit separate lifecycle end | Snapshot window elapsed |
+| **Legal/preservation hold** | Authority pausing certain deletions | Scoped dispute evidence hold |
+| **Contract termination** | Commercial relationship ends | Vendor offboarding |
+| **Access revocation** | Blocking further reads/shares | Credentials/links disabled |
 
-**API trả HTTP 202** có thể chỉ là “accepted for processing”, không chứng minh đã xóa, càng không chứng minh backup purge. **Ngừng sử dụng** cũng khác xóa vật lý. Mỗi stage cần timestamp/status riêng.
+**HTTP 202** often means `"accepted for processing"`, proving neither execution nor backup purge. **Ceasing use** also differs from physical deletion. Track each stage with distinct timestamps and statuses.
 
-### 3.2. Trigger quan trọng hơn một con số
+### 3.2. Triggers matter more than bare numbers
 
-Policy “giữ 90 ngày” chưa đầy đủ nếu không biết tính từ **khi nào**: lúc event được tạo, gửi, vendor nhận, learner rút consent (nếu applicable), case đóng, hợp đồng chấm dứt hay preservation hold được giải tỏa. Những mốc này khác nhau trong retry/restore/migration.
+Saying `"retain 90 days"` stays ambiguous until anchored to a start trigger: event creation, transmission, vendor receipt, consent withdrawal (where applicable), case closure, contract termination, or hold release. Retries, restores, and migrations shift these timestamps differently.
 
-### 3.3. Không tự đặt thời hạn pháp lý
+### 3.3. Never invent statutory durations
 
-Bài dùng các durations minh họa để giải thích thiết kế; **không khẳng định một quốc gia/ngành phải giữ hoặc xóa dữ liệu trong một số ngày cố định**. Thời hạn thực tế do luật/quy định, nghĩa vụ hợp đồng, data owner và mục đích cụ thể quyết định; có thể khác theo data category, region và vai trò xử lý.
+This guide uses illustrative durations to teach architecture; **it never asserts any country or sector mandates a fixed day count**. Real periods derive from law, contractual duties, data owners, and exact purposes — varying by data category, region, and processing role.
 
-### 3.4. Retention không được “cứ kéo dài khi vendor nhận lại”
+### 3.4. Retries must not endlessly extend retention
 
-Một message được retry hoặc warehouse resync cùng bản ghi cũ không mặc nhiên tạo retention clock mới. Nên định nghĩa stable original-event/purpose trigger và idempotency; nếu trigger hợp lệ thật sự thay đổi, ghi rule/version/authority rõ.
+Re-sending a message or resyncing a warehouse row must never reset the retention clock. Anchor clocks to immutable original-event or purpose triggers plus idempotency; if a valid trigger genuinely updates, log the rule, version, and authority explicitly.
 
-### 3.5. Time zone và calendar arithmetic
+### 3.5. Time zones and calendar arithmetic
 
-Dùng timestamp có time zone rõ (thường UTC để phối hợp API), xác định precision, calendar durations vs exact elapsed periods, leap day/time-zone changes và SLA clock. Một policy “xóa sau ngày kết thúc hợp đồng” cần xác định giờ, địa phương, ngày làm việc nếu có và grace period có căn cứ, không dựa vào server local timezone mơ hồ.
+Store timestamps with explicit time zones (typically UTC for API coordination), precision, calendar-day vs elapsed-hour rules, leap-day/DST shifts, and SLA clocks. `"Delete after contract end"` requires exact timestamps, local jurisdictions, business-day rules if applicable, and documented grace periods rather than vague server local clocks.
 
-### 3.6. Processing vs backup copies
+### 3.6. Active processing vs backup copies
 
-Vendor có thể xóa live dataset ngay nhưng backup immutable chỉ hết hạn theo vòng đời. Contract nên xác định cách ngăn active use, lịch backup expiry, restore reconciliation và exceptions; không cho vendor nói “đã xóa” một cách mơ hồ nếu còn giữ recoverable backups.
+Vendors can purge live datasets promptly while immutable backups expire strictly on snapshot schedules. Contracts and policies should specify active-use blocks, backup expiry schedules, restore reconciliation, and exceptions — never let vendors vaguely claim `"deleted"` while holding live recoverable backups.
 
-### 3.7. Retention vs access to historical logs
+### 3.7. Retention vs historical log access
 
-Delivery logs, request IDs, billing records, security audit events có thể thuộc mục đích/thời hạn khác với email recipient list hoặc nội dung body. Phải hạn lưu raw payload nếu metadata đủ; không cố xóa audit bắt buộc nếu có nghĩa vụ hợp lệ, cũng không giữ raw PII vô hạn vì “audit”.
+Delivery logs, request IDs, billing histories, and security audits follow different purposes and lifecycles than mailing lists or raw message bodies. Strip raw payloads whenever metadata suffices; never blindly purge mandatory audit trails, nor hoard raw PII indefinitely under `"audit."`
 
-### 3.8. Data accuracy/correction
+### 3.8. Data accuracy and corrections
 
-Retained data sai (ví dụ điểm đã sửa) có thể cần correction propagation hoặc ngăn sử dụng version cũ. Retention compliance không đủ khi vendor lưu sai trạng thái trong analytics/report; data quality và lifecycle phải liên kết.
+Retaining inaccurate data (such as corrected grades) demands correction propagation or blocking stale versions. Retention governance fails if vendors serve stale grades in reports; data quality and lifecycle remain coupled.
 
-## 4. Data minimization trước khi chuyển cho third party
+## 4. Data minimization before transferring to third parties
 
-### 4.1. Câu hỏi đầu tiên là có cần chuyển không?
+### 4.1. First question: do we even need to transfer?
 
-Nếu notification vendor chỉ cần email để gửi một thông báo, không chuyển điểm, ngày sinh, ghi chú hỗ trợ và identity document ref. Nếu analytics chỉ cần cohort completion count, không gửi từng learner record rồi mong vendor aggregate sau.
+If a notification vendor needs only an email to deliver an alert, omit grades, birth dates, support notes, and identity-document refs. If analytics needs cohort completion counts, compute aggregates locally rather than shipping raw learner histories upstream.
 
 ### 4.2. Purpose–data matrix
 
-| Vendor use case | Dữ liệu tối thiểu có thể cần | Nên loại khỏi payload |
+| Vendor use case | Minimum potentially required data | Exclude from payload |
 | --- | --- | --- |
-| Gửi thông báo tài khoản | Scoped recipient/contact, template ID, locale nếu cần | Grades, health/support notes, documents |
-| Xác minh chứng chỉ có authority | CertificateRef/approved claims | Full transcript, account credential |
-| Thống kê hoàn thành | Approved aggregates, course group/time bucket | Raw learner names/emails |
-| Tính kết quả assessment | Authorized answer/attempt refs, rubric cần thiết | Billing/support history |
-| Hỗ trợ lỗi kỹ thuật | Safe reasonCode, requestRef, bounded traces | Full HTTP request body/DB dump |
-| AI phân loại support case | Approved minimized text/redacted features | Auth tokens, attachments không cần, extra PII |
-| Cloud backup | Explicit asset/data scope và retention | Unneeded replicas/caches |
+| Account notifications | Scoped contact, template ID, locale if needed | Grades, health/support notes, documents |
+| Authorized certificate check | `CertificateRef`/approved claims | Full transcripts, account credentials |
+| Completion analytics | Vetted aggregates, course group/time bucket | Raw learner names/emails |
+| Assessment grading | Authorized answer/attempt refs, required rubric | Billing/support histories |
+| Technical error triage | Safe `reasonCode`, `requestRef`, bounded traces | Full HTTP bodies / DB dumps |
+| AI support triage | Approved minimized/redacted text | Auth tokens, extra attachments, excess PII |
+| Cloud backups | Explicit asset/data scopes and retention | Needless replicas/caches |
 
-Đây là ví dụ; **required field** phải được business owner và privacy/security owner đánh giá theo vendor capabilities và purpose thực.
+These are illustrative examples; **required fields** must be vetted by business, privacy, and security owners against vendor capabilities and real purposes.
 
-### 4.3. Field projection ở source
+### 4.3. Source-side field projection
 
 ```java
-// Anti-pattern: serialize entity đầy đủ sang vendor.
+// Anti-pattern: serialize full entity to vendor.
 vendorClient.sendNotification(learnerProfileEntity);
 ```
 
-Thay bằng DTO riêng, explicit mapper, trusted purpose/actor/resource context và kiểm output:
+Replace with purpose-built DTOs, explicit mappers, trusted purpose/actor/resource context, and output verification:
 
 ```java
 package com.example.learning.partner;
@@ -192,46 +192,46 @@ public record NotificationDispatchV2(
 ) {}
 ```
 
-Nếu vendor cần raw address tại boundary gửi, dùng purpose-bound contact lookup/secured channel trong scope phù hợp; không gửi full profile cho cả analytics và notification để tiện code.
+If raw addresses are required at the dispatch edge, resolve via scoped contact lookups over authorized channels rather than dumping full profiles into both analytics and notifications for coding convenience.
 
-### 4.4. Pseudonyms vẫn có thể linkable
+### 4.4. Pseudonyms can still remain linkable
 
-`SHA-256(email)` hoặc stable opaque `learnerRef` không tự anonymous: có thể dictionary attack, cross-event linkage hoặc mapping trong một hệ thống khác. Keyed HMAC/tokenization có thể giảm rủi ro trong một threat model, nhưng output vẫn có thể cần classification/retention/rights.
+`SHA-256(email)` or opaque `learnerRef` is not automatically anonymous: dictionary attacks, cross-event linking, and external lookup tables break privacy. Keyed HMACs or tokenization reduce risks in defined threat models yet outputs still require classification, retention, and subject rights governance.
 
-### 4.5. Aggregation và small cells
+### 4.5. Aggregation and small cells
 
-`COUNT(DISTINCT learner_ref)` per course có thể làm giảm raw records chuyển đi, nhưng một nhóm một người hoặc nhiều báo cáo chồng lấn có thể tiết lộ thuộc tính. Cần disclosure assessment, suppression/aggregation/DP đúng kỹ thuật nếu phù hợp; không chỉ đặt tên report “anonymous”.
+`COUNT(DISTINCT learner_ref)` per course lowers transfer exposure, yet single-person cells or overlapping queries still reveal individuals. Apply disclosure reviews, suppression, rounding, or differential privacy where warranted — never call a report `"anonymous"` on name alone.
 
-### 4.6. Free text và attachments
+### 4.6. Free text and attachments
 
-Support chat, survey free text, PDF, video, OCR và JSON blobs có thể chứa thông tin ngoài ý định. Dùng allowlist, restricted preprocessing, redaction có kiểm và human review khi cần; nếu vendor chỉ cần mã lỗi, không chuyển full support narrative.
+Support chat logs, survey fields, PDFs, videos, OCR outputs, and JSON blobs harbor unexpected secrets and PII. Apply allowlists, restricted preprocessing, vetted redaction, and human review when needed — if a vendor needs an error code, omit the full narrative.
 
-### 4.7. Vendor logs và retry queues là recipients
+### 4.7. Vendor logs and retry queues are recipients
 
-Ngay cả payload tối thiểu vẫn có thể vào vendor HTTP logs, message retries, monitoring, DLQ, support tickets và backups. Đánh giá chúng trong data transfer và retention inventory, không chỉ primary vendor database.
+Even minimal payloads land inside vendor HTTP logs, retries, monitoring tools, DLQs, support tickets, and backups. Include them in transfer and retention inventories rather than stopping at the vendor's primary database.
 
-### 4.8. Hạn retention bằng cách không gửi dữ liệu
+### 4.8. Simplify downstream retention by omitting excess fields upfront
 
-Cách giảm khó khăn deletion downstream hiệu quả nhất thường là **không gửi fields không cần ngay từ đầu**. Projection/restricted purpose APIs tốt hơn xây workflow xóa hàng trăm bản sao do full payload share.
+The surest cure for complex downstream deletion is **not transferring needless fields upfront**. Strict projections and purpose-bound APIs beat engineering cleanup jobs across hundreds of derived copies.
 
-## 5. Third-party data inventory và lineage
+## 5. Third-party data inventory and lineage
 
-### 5.1. Inventory không dừng ở danh sách hợp đồng
+### 5.1. Inventories go beyond contract lists
 
-Một vendor record cần liên kết tới:
+Each vendor entry should tie together:
 
-- Legal entity/service/product/API endpoint.
+- Legal entity, service, product tier, API endpoint.
 - Purpose, processing role, contract/DPA/terms version.
-- Data owner, security/privacy reviewer.
-- Categories/classification, data subject population, tenants/regions.
-- Transfer methods/field sets, source/output schema versions.
-- Storage regions, subprocessors và allowed onward transfers.
-- Active tables, logs, backups, caches, exports, support systems.
-- Retention policy refs, triggers và holds/exceptions.
-- Data subject request/delete/return capability và verification mechanism.
-- Credential/role/recipient access, offboarding procedure.
+- Data owner, security and privacy reviewers.
+- Categories/classifications, data subjects, tenants/regions.
+- Transfer methods/field contracts, source/output schema versions.
+- Storage regions, subprocessors, authorized onward transfers.
+- Active stores, logs, backups, caches, exports, support systems.
+- Retention policy refs, triggers, holds/exceptions.
+- Data subject request/delete/return capabilities and verification methods.
+- Credentials, roles, recipient access, offboarding procedures.
 
-### 5.2. Dataflow minh họa
+### 5.2. Illustrative dataflow
 
 ```mermaid
 flowchart TD
@@ -253,60 +253,60 @@ flowchart TD
     B --> SP
 ```
 
-Đây là đồ hình nghiệp vụ minh họa. Muốn sử dụng thực tế phải xác định lineage từng field, copy, event version, retention owner và quyền truy cập.
+This diagram illustrates conceptual business flows. Live governance requires field-level lineage, copy inventories, event versions, retention owners, and access controls.
 
-### 5.3. Stable subject reference
+### 5.3. Stable subject references
 
-Trong nội bộ có thể dùng `subjectRef` để điều phối deletion, nhưng không dùng raw email/national ID làm khóa correlation qua các vendors. Token mapping phải được bảo vệ, versioned và có lifecycle. Stable pseudonym vẫn là dữ liệu có thể linkable; không công bố token registry.
+Internally, coordinate deletions using `subjectRef` rather than raw emails or national IDs across vendors. Protect, version, and lifecycle-manage token mappings. Even opaque stable pseudonyms remain linkable and must never be published openly.
 
 ### 5.4. Data product lineage
 
-Một `riskScore` do vendor AI tính từ support notes vẫn có thể nhạy cảm; phải ghi source/purpose/model version, output/store/retention và mapping với người học. Deletion của input không tự chứng minh derived output hoặc training artifacts đã được xử lý.
+An AI-derived `riskScore` computed from support notes remains sensitive; track source, purpose, model version, storage, retention, and subject linkage. Deleting the input never proves derived outputs or training artifacts were handled.
 
-### 5.5. Subprocessor chain
+### 5.5. Subprocessor chains
 
-Catalog cần ghi chain vendor A → subprocessor B → storage C ở mức có bằng chứng. Một vendor có thể chỉ công bố nhóm subprocessors chứ không chi tiết dữ liệu từng nơi; đó là **coverage limitation** cần contract/capability review, không tự điền giả dữ liệu.
+Catalog Vendor A -> Subprocessor B -> Storage C at evidenced confidence levels. Vendors disclosing only broad subprocessor groups create a **coverage limitation** needing contract/capability review — never invent unverified links.
 
 ### 5.6. Historical recipients
 
-Khi đã ngừng dùng vendor cũ, records/exports có thể còn ở đó. Inventory không chỉ xem active integrations; phải có offboarded vendor inventory, legacy retention obligations và deletion evidence, nếu không historical transfer biến mất khỏi dashboard.
+Retired vendors may retain legacy records and exports. Inventories must cover offboarded vendors, legacy retention duties, and deletion receipts so historical flows never vanish from governance dashboards.
 
-### 5.7. Data residency không phải retention
+### 5.7. Data residency is not retention
 
-Vendor lưu dữ liệu tại region được duyệt vẫn có thể giữ quá hạn; vendor nói “xóa tự động” nhưng backup chuyển vùng cũng cần review. Region, access, contract và deletion là nhiều control dimensions độc lập.
+Data stored inside an approved region can still linger past expiry; `"auto-delete"` promises might skip cross-region backups. Residency, access, contracts, and deletion remain independent control planes.
 
-### 5.8. Inventory completeness
+### 5.8. Inventory honesty
 
-Nếu thiếu observability đối với email vendor log store, không ghi “0 records retained”; ghi `UNKNOWN_VENDOR_STORE`, owner và review date. Metrics phải phân biệt known stores với unobservable copies.
+When lacking telemetry into a vendor's email log store, never mark `"0 records retained"`; record `UNKNOWN_VENDOR_STORE`, an owner, and a review date. Metrics must keep observable stores separate from blind spots.
 
-## 6. Retention matrix theo mục đích, loại dữ liệu và recipient
+## 6. Retention matrix by purpose, data category, and recipient
 
-### 6.1. Ma trận minh họa
+### 6.1. Illustrative matrix
 
-| Data product | Recipient | Purpose | Trigger | Disposition/kiểm tra |
+| Data product | Recipient | Purpose | Trigger | Disposition / check |
 | --- | --- | --- | --- | --- |
-| Notification contact | Email vendor | Gửi account message | Gửi xong / subscription ended theo policy | Xóa list/campaign copy, logs theo policy riêng |
-| Delivery status | Email vendor | Retry/support, evidence | Delivery event hoặc case closure | Retain minimal metadata, expire detail |
-| Assessment submission | Grading vendor | Chấm bài theo contract | Grading final/appeal window kết thúc | Delete raw attempts/attachments, evidence |
-| Certificate reference | Certificate partner | Verify valid certificate | Certificate expiry/revocation/context | Revoke shared access, xử lý claims/storage |
-| Product event | Analytics SaaS | Usage aggregate | Event timestamp/purpose expiry | Delete per-subject events hoặc approved aggregate transformation |
-| Support excerpt | AI provider | Approved triage | Case closure/processing completion | Delete input/output/history theo capability/contract |
-| Backup copy | Storage subprocessor | Disaster recovery | Snapshot creation/lifecycle | Backup expiration + restore controls |
-| Legal/security evidence | Relevant party | Preservation có căn cứ | Hold release / obligation event | Restricted retention, review, not routine reuse |
+| Notification contact | Email vendor | Account messaging | Delivery complete / unsubscribed per policy | Delete list/campaign copy; logs follow separate rule |
+| Delivery status | Email vendor | Retries/support/evidence | Delivery event or case closure | Retain minimal metadata; expire details |
+| Assessment submission | Grading vendor | Contracted grading | Final grade / appeal window closes | Delete raw attempts/attachments; capture evidence |
+| Certificate reference | Certificate partner | Verify valid credential | Certificate expiry/revocation/context | Revoke shared access; handle claims/storage |
+| Product events | Analytics SaaS | Usage aggregates | Event timestamp / purpose end | Delete per-subject events or aggregate cleanly |
+| Support excerpt | AI provider | Approved triage | Case closure / processing complete | Delete input/output/history per capability/contract |
+| Backup copy | Storage subprocessor | Disaster recovery | Snapshot creation / lifecycle | Backup expiry + restore guards |
+| Legal/security evidence | Relevant party | Grounded preservation | Hold release / obligation end | Restricted access/retention; no routine reuse |
 
-Không gắn durations như quy định thật vào bảng mẫu. Đơn vị xử lý có thể là field, record, case, campaign, topic partition, file hoặc data product, nên mỗi dòng phải xác định **unit of retention** và semantics.
+Never mistake sample rows for mandatory statutory timelines. Retention operates per field, record, case, campaign, topic partition, file, or data product — specify the **unit of retention** and exact semantics on every row.
 
-### 6.2. Retention tối thiểu là theo nhu cầu hợp lệ
+### 6.2. Minimum retention tracks valid need
 
-Một vendor cung cấp chính sách “tối đa 24 tháng” không có nghĩa tổ chức cần giữ 24 tháng. Nếu mục đích hoàn tất sớm, chọn duration ngắn hơn khi contract/capability cho phép; nếu có nghĩa vụ giữ lâu hơn, ghi basis và giới hạn active uses.
+A vendor offering `"up to 24 months"` does not compel holding data for 24 months. Pick shorter windows once purposes end whenever contracts/tools support it; where longer holds apply, record the basis and restrict active processing.
 
-### 6.3. Mức hạt “xóa một người” có thể không đủ
+### 6.3. Per-person deletion granularity may fail
 
-Một support ticket chứa ghi chú về **hai** người; một report group gồm nhiều learners; một attachment có nội dung liên quan bên thứ ba. Nếu nhận deletion request từ một subject, cần scope/rights assessment để tránh xóa dữ liệu người khác hoặc giữ PII không có căn cứ. Vendor capability phải phù hợp record/field/redaction cần thiết.
+A support ticket mentions **two** people; a cohort report covers multiple learners; attachments involve third parties. Fulfilling one subject's erasure request requires scoping/redaction to avoid wiping unrelated people's records or retaining ungrounded PII. Vendor tooling must match required row/field/redaction granularity.
 
-### 6.4. Event time khác vendor ingest time
+### 6.4. Event time vs vendor ingest time
 
-Analytics events có `occurred_at` và `ingested_at`; retry có thể làm ingest muộn. Policy tính retention từ event timestamp thì ingest muộn không tự cho thêm duration, nhưng cần late-arrival handling và clock trust. Nếu duration tính theo collection time, ghi rõ và đánh giá có phù hợp purpose.
+Analytics events track both `occurred_at` and `ingested_at`; network retries delay ingestion. When policies anchor to event time, late arrival must not extend retention — enforce late-arrival policies and trusted clocks. Whenever retention starts at collection time, document that choice and validate fit for purpose.
 
 ### 6.5. Versioning
 
@@ -328,128 +328,128 @@ third_party_retention_policy:
   review_state: APPROVED_FOR_DEFINED_SCOPE
 ```
 
-YAML chỉ minh họa catalog/retention policy, không tự được vendor thực thi. `CONTRACT_APPROVED_DURATION` trỏ tới value/version được phê duyệt, không tự định nghĩa một số ngày.
+YAML represents catalog/policy intent, not automatic vendor execution. `CONTRACT_APPROVED_DURATION` points to an approved versioned value rather than hardcoding magic day counts.
 
 ### 6.6. Output transformations
 
-Nếu vendor chỉ giữ approved aggregate đã được đánh giá disclosure, một số raw records có thể hết purpose trước. Không hạ classification/retention của stable token, embeddings hoặc rare-cohort report chỉ vì đã có transform.
+Even when vendors convert raw histories into approved disclosure-checked aggregates, original raw inputs often expire sooner. Never downgrade classification or retention on stable tokens, embeddings, or rare-cohort outputs just because a transform ran.
 
 ### 6.7. Incompatible vendor retention
 
-Vendor có minimum/mandatory retention vượt policy business của tổ chức. Các khả năng:
+Sometimes a vendor enforces mandatory minimums exceeding your business policy. Options include:
 
-- Không chuyển data category đó.
-- Dùng provider khác hoặc self-hosted option.
-- Chuyển only aggregated/pseudonymized/minimized data sau assessment.
-- Đàm phán term/capability.
-- Có legal/contract review nếu độc lập phải giữ dữ liệu.
-- Chặn integration đến khi risk/authority được giải quyết.
+- Not sending that data category.
+- Choosing an alternate provider or self-hosting.
+- Sending only vetted aggregates/pseudonymized/minimized subsets.
+- Negotiating custom terms/capabilities.
+- Performing legal/contract review if independent retention duties exist.
+- Blocking integration until risks and authorities resolve.
 
-Không ghi “policy=30 days” nếu vendor thực tế chỉ có account-level deletion cuối hợp đồng hoặc không hỗ trợ verify.
+Never log `"policy=30 days"` when the vendor actually only deletes entire accounts at contract termination or blocks verification.
 
 ### 6.8. Policy efficacy
 
-Một dòng catalog hoàn hảo vẫn chưa đủ khi HTTP SDK gửi raw learner profile, vendor log plaintext hoặc data subject mapping sai. Cần kiểm actual payloads, vendor controls, retention jobs và evidence, không chỉ policy documentation.
+Perfect catalog entries fail if SDKs still emit full profiles, vendors log plaintext, or subject ID mappings collide. Inspect live payloads, vendor configs, retention jobs, and evidence — not just documentation.
 
-## 7. Hợp đồng và Data Processing Agreement (DPA)
+## 7. Contracts and Data Processing Agreements (DPAs)
 
-### 7.1. DPA là kiểm soát quản trị, không là lệnh xóa
+### 7.1. DPAs are governance controls, not delete commands
 
-DPA hoặc hợp đồng xử lý dữ liệu mô tả quyền/nghĩa vụ phù hợp với vai trò và pháp luật áp dụng. Để thực thi third-party retention, điều khoản cần đủ cụ thể về categories, purpose, instructions, security, subprocessors, retention/return/deletion, incident support, audit/evidence và termination. Không có DPA mẫu nào tự đáp ứng mọi loại vendor/luật.
+DPAs define rights and obligations suited to party roles and governing laws. To operationalize third-party retention, clauses must specify categories, purposes, instructions, security, subprocessors, retention/return/deletion, incident support, audit/evidence, and termination. No single template covers all vendors or jurisdictions.
 
-### 7.2. Những điều khoản cần hỏi rõ
+### 7.2. Clauses requiring explicit answers
 
-| Nhóm | Câu hỏi kiểm soát |
+| Group | Control questions |
 | --- | --- |
-| Purpose | Vendor được dùng data cho mục đích nào? Có dùng product improvement/training không? |
-| Data inventory | Các fields/attachments/derived data nào nhận? |
-| Retention | Bắt đầu lúc nào, theo loại dữ liệu gì, tối đa bao lâu? |
-| Active vs archival | Khi nào ngừng sử dụng? Backups/logs giữ đến khi nào? |
-| Return/delete | Khi chấm dứt có lựa chọn trả lại/xóa/ẩn danh nào? |
-| Timelines | Yêu cầu được acknowledge, execute, verify theo SLA nào? |
-| Subprocessors | Ai nhận onward transfer, đổi subprocessor được thông báo/chấp thuận thế nào? |
-| Evidence | Report, API status, audit, certification hoặc independent audit scope nào? |
-| Deletion exceptions | Security/legal hold và regulatory preservation được xử lý thế nào? |
-| Incidents | Notify/support investigation, log access và remediation ra sao? |
-| Data subjects | Cơ chế hỗ trợ requests/correction/portability khi applicable? |
-| Exit | Revoke credentials, purge copies, migrate safely và chứng minh termination thế nào? |
+| Purpose | What purposes are permitted? Are product improvement/training allowed? |
+| Data inventory | Which exact fields, attachments, and derived artifacts are ingested? |
+| Retention | When do clocks start, by category, and for what maximum window? |
+| Active vs archival | When does active use stop? How long do backups/logs persist? |
+| Return/delete | Upon exit, what return, deletion, or anonymization choices exist? |
+| Timelines | By what SLAs are requests acknowledged, executed, and verified? |
+| Subprocessors | Who receives onward flows; how are changes notified/approved? |
+| Evidence | Which reports, API statuses, audits, certifications, or scopes are available? |
+| Exceptions | How are security holds, legal holds, and regulatory archives handled? |
+| Incidents | Notification timelines, log access, investigation help, and remediation? |
+| Data subjects | How are access, correction, and portability requests assisted where applicable? |
+| Exit | Credential revocation, copy purge, safe migration, and termination proof? |
 
-### 7.3. “Delete upon request” chưa đủ
+### 7.3. "Delete upon request" is insufficient
 
-Hỏi thêm: request đi qua API/ticket? Có version? Hỗ trợ subject ID hay dataset ID? Có xóa contact lists, raw event store, search indexes, attachments, logs và subprocessors? Khi không thể xóa trực tiếp do backup immutable thì ngăn sử dụng/timeline/restore guard là gì? Evidence nào chứng minh mỗi stage?
+Ask specifically: API or support ticket? Versioned? By subject ID or entire dataset? Does it purge contact lists, raw event stores, search indexes, attachments, logs, and subprocessors? For immutable backups, how are active reuse blocked, expiry tracked, and restores guarded? Which evidence proves each stage?
 
-### 7.4. “Delete or return” cần semantics
+### 7.4. "Delete or return" requires clear semantics
 
-Trả lại dữ liệu cho tổ chức không đồng nghĩa vendor đã xóa bản của họ. Một bản export phục vụ exit lại tạo new copy cần classification/retention. Contract cần điều khoản **return**, **remaining copies**, **backup handling**, **access termination** và **attestation** với ngoại lệ có căn cứ.
+Returning data to you never proves the vendor wiped its own copies. Exit exports themselves spawn new copies requiring classification and retention. Contracts must explicitly cover **return**, **surviving copies**, **backup handling**, **access termination**, and **attestations** alongside valid exceptions.
 
 ### 7.5. Subprocessor flow-down
 
-Nếu processor thuê subprocessor, các nghĩa vụ bảo vệ, trợ giúp xóa/retention tương thích cần có trong chain khi pháp luật/hợp đồng yêu cầu. Không tự coi danh sách trên website là bằng chứng mọi subprocessor xóa đúng dữ liệu/đúng lúc; xem governance, evidence và practical feasibility.
+When processors engage subprocessors, commensurate safeguards and retention/deletion assistance must flow down the chain where law/contracts require. Never treat a public webpage list as proof every subprocessor purges data on schedule; evaluate governance, evidence, and feasibility.
 
-### 7.6. Audit rights và evidence
+### 7.6. Audit rights and evidence
 
-Không phải tổ chức nào cũng được xem từng disk/backup của vendor. Contract có thể dùng third-party assurance report, deletion certificate, API audit, questionnaires, spot checks hoặc case-specific verification. Phải ghi rõ **độ mạnh và giới hạn** của evidence, không tuyên bố kiểm physical purge nếu chỉ nhận email cam kết.
+Customers rarely get to inspect vendor disks directly. Agreements rely on third-party assurance reports, deletion certificates, API audits, questionnaires, spot checks, or scoped verifications. Document **evidence strength and limits** — never claim verified physical erasure from one assurance email.
 
-### 7.7. Breach và retention
+### 7.7. Breaches and retention
 
-Nếu vendor từng nhận/sao chép dữ liệu vượt scope, không chỉ gửi delete request là xong. Có thể cần incident assessment, evidence preservation, affected downstream recipients, credentials, obligations và kế hoạch remediation. Hợp đồng nên hỗ trợ timely notice/access logs và cooperation.
+Whenever vendors collect or copy data beyond scope, sending a delete command is never enough. Trigger incident assessments, preserve evidence, check downstream recipients, rotate credentials, evaluate notification duties, and remediate root causes. Contracts should mandate prompt notices, log access, and cooperation.
 
-### 7.8. Contract changes
+### 7.8. Contract updates
 
-Vendor có thể cập nhật Terms of Service, DPA, subprocessor list hoặc default retention options. Cần owner theo dõi, version compare, risk re-review, integration configuration check và xử lý compatibility; không dựa vào một bản DPA khi onboarding mãi mãi.
+Vendors revise Terms of Service, DPAs, subprocessor lists, and retention defaults. Assign owners to watch diffs, re-assess risks, verify live tenant settings, and manage compatibility rather than trusting onboarding paperwork forever.
 
-## 8. Vendor due diligence và capability testing
+## 8. Vendor due diligence and capability testing
 
-### 8.1. Giấy tờ không thay thực nghiệm
+### 8.1. Paperwork never replaces testing
 
-Đánh giá trước onboarding không chỉ hỏi “vendor có chứng nhận bảo mật không?”. Cần kiểm một workflow end-to-end trên **synthetic subject**:
+Pre-onboarding reviews must run an end-to-end test using a **synthetic subject**:
 
-1. Gửi một record giả bằng approved API/contract.
-2. Tìm được record ở đúng vendor scope.
-3. Gửi deletion/retention instruction.
-4. Xác định acknowledged vs completed.
-5. Verify state bằng một đường truy xuất độc lập được hỗ trợ.
-6. Kiểm logs/exports/subprocessors/backups theo mức vendor cho phép.
-7. Đánh giá documented limitations.
+1. Transmit a synthetic record through the approved API/contract.
+2. Locate the record inside the proper vendor scope.
+3. Submit a deletion/retention instruction.
+4. Distinguish acknowledged vs completed status.
+5. Verify state independently through a supported query path.
+6. Check logs, exports, subprocessors, and backups within permitted visibility.
+7. Document all observed limitations.
 
 ### 8.2. Capability matrix
 
-| Năng lực vendor | Ví dụ status | Thiếu năng lực dẫn đến |
+| Vendor capability | Sample status | Consequence of missing capability |
 | --- | --- | --- |
-| Field-level projection at ingest | YES/NO/UNKNOWN | Overcollection |
-| Per-subject delete | YES/NO/PARTIAL | Không thực hiện scoped deletion |
-| Per-tenant separation | YES/NO/PARTIAL | Cross-tenant exposure |
-| Retention configuration | RECORD/TOPIC/ACCOUNT/NONE | Không đáp ứng policy granular |
-| Logs/diagnostics retention | DOCUMENTED/UNKNOWN | Hidden copies |
-| Backups expiry policy | DOCUMENTED/VERIFIED/UNKNOWN | Khó chứng minh disposal |
-| Subprocessor inventory | VERSIONED/PARTIAL | Onward transfer gap |
-| API async job status | PRESENT/ABSENT | Ack không đủ |
-| Export before termination | PROVIDED/PARTIAL | Exit/migration issues |
+| Pre-ingest field projection | YES/NO/UNKNOWN | Overcollection |
+| Per-subject deletion | YES/NO/PARTIAL | Cannot execute granular erasure |
+| Multi-tenant separation | YES/NO/PARTIAL | Cross-tenant leakage risk |
+| Retention configuration | RECORD/TOPIC/ACCOUNT/NONE | Fails granular retention policy |
+| Log/diagnostic retention | DOCUMENTED/UNKNOWN | Hidden copies persist |
+| Backup expiry policy | DOCUMENTED/VERIFIED/UNKNOWN | Disposal hard to prove |
+| Subprocessor inventory | VERSIONED/PARTIAL | Onward transfer blind spots |
+| Async job status APIs | PRESENT/ABSENT | Receipt ACKs remain ambiguous |
+| Pre-termination export | PROVIDED/PARTIAL | Exit/migration friction |
 | Deletion evidence | ATTESTATION/READBACK/AUDIT | Verification uncertainty |
-| Data use for training | OFF/CONTRACT-RESTRICTED/UNKNOWN | Secondary use risk |
+| Data use for training | OFF/CONTRACT-RESTRICTED/UNKNOWN | Secondary reuse exposure |
 | Regional processing | APPROVED/PARTIAL/UNKNOWN | Residency/transfer issues |
 
-### 8.3. Trạng thái UNKNOWN là hợp lệ
+### 8.3. `UNKNOWN` is a valid state
 
-Nếu vendor không mô tả một loại backup retention, không kết luận không có backups. Đặt `UNKNOWN`, ghi action owner và decision: block, mitigate, accept risk theo authority hoặc chọn provider khác. Đừng điền giả “COMPLIANT”.
+If a vendor omits backup retention details, never infer zero backups. Mark `UNKNOWN`, assign an owner, and decide: block, mitigate, formally accept risk under authority, or choose another vendor. Never rubber-stamp `COMPLIANT`.
 
-### 8.4. Test deletion bằng synthetic canary
+### 8.4. Synthetic canary deletion testing
 
-Tạo record `SYNTH-LEARNER-RETENTION-017` ở test account, sau đó xác nhận API/portal không còn trả record sau workflow. Đây là test **retrievability trong phạm vi**, không chứng minh toàn disk/backup/subprocessor đã scrub.
+Seed `SYNTH-LEARNER-RETENTION-017` in a test account, run the workflow, and verify APIs/portals no longer return the record. This proves **retrievability within tested scope** — not scrub proof across every physical disk, backup, or subprocessor.
 
-### 8.5. Vendor shared tenancy
+### 8.5. Shared multi-tenant vendors
 
-Một vendor lưu nhiều khách hàng trong shared infrastructure; không nhất thiết cho customer xóa physical blocks tức thời. Cần xem logical isolation, API-level deletion, cryptographic/key separation nếu applicable, backup lifecycle và trust model, tránh yêu cầu/khẳng định không khả thi.
+Shared vendor infrastructure cannot wipe physical storage blocks instantaneously per customer row. Assess logical isolation, API deletion, cryptographic key separation where supported, backup lifecycles, and trust models without demanding impossible actions.
 
 ### 8.6. Capability drift
 
-Vendor version update có thể đổi retention defaults, data regions, SDK behavior, fields forwarded hoặc audit endpoints. Re-test sau thay đổi đáng kể, đặc biệt khi thêm AI capabilities, session replay hoặc extra subprocessors.
+Vendor upgrades shift retention defaults, processing regions, SDK collection, forwarded fields, and audit endpoints. Re-test after significant vendor changes — especially AI rollouts, session replay tools, or added subprocessors.
 
 ### 8.7. Audit sampling
 
-Chọn mẫu đã được phép (ưu tiên synthetic hoặc governed identifiers), đối chiếu vendor data inventory với internal transfer ledger và requests. Không dùng random real learner data vào vendor test account để “kiểm retention”.
+Using approved samples (preferably synthetics or governed identifiers), reconcile vendor inventories against internal transfer ledgers and requests. Never push live customer records into vendor sandboxes just to test retention.
 
-### 8.8. Quyết định dùng vendor
+### 8.8. Vendor onboarding verdicts
 
 ```text
 APPROVED_WITH_SCOPE:
@@ -464,11 +464,11 @@ DENIED:
   prohibited secondary use or no viable retention control
 ```
 
-Không coi một nhãn `APPROVED` vĩnh viễn cho mọi dataset và mục đích tương lai.
+Never let `APPROVED` turn into an eternal pass covering all future datasets and purposes.
 
-## 9. Triggers và retention clock có thể thực thi
+## 9. Executable triggers and retention clocks
 
-### 9.1. Mô hình hóa policy như một hàm
+### 9.1. Modeling policy as a pure decision function
 
 ```text
 retentionDecision = evaluate(
@@ -490,31 +490,31 @@ retentionDecision = evaluate(
 -> verificationRequired
 ```
 
-Nếu thiếu các inputs quyết định, không tự cho xóa hoặc tự gia hạn dữ liệu vô hạn. Tạo `REVIEW_REQUIRED` với reason và owner; restricted access trong lúc chờ.
+When inputs are missing, neither auto-delete nor auto-extend indefinitely. Emit `REVIEW_REQUIRED` with reasons and owners while restricting access in the interim.
 
-### 9.2. Không dùng created_at duy nhất
+### 9.2. Never rely solely on `created_at`
 
-Một notification `created_at` có thể trước thời điểm gửi thật; case closure khác date event; contract termination khác campaign end. Thiết kế trigger định nghĩa theo data category và purpose, không hardcode “delete everything 30 days after updated_at”.
+A notification `created_at` can precede transmission; case closures differ from event dates; contract termination differs from campaign end. Bind triggers explicitly per data category and purpose rather than hardcoding `"purge 30 days after updated_at."`
 
-### 9.3. Time precision và late events
+### 9.3. Time precision and late events
 
-Nếu vendor nhận late-arrival event sau khi original purpose expired, nên reject/no-op hoặc xử lý theo approved late-event policy. Không refresh TTL chỉ vì retry; event ID/version nên hỗ trợ idempotency.
+If a vendor receives a delayed event after the original purpose expired, reject/no-op or process per an approved late-event policy. Retries must never reset TTLs; event IDs/versions should enforce idempotency.
 
-### 9.4. Holds precedence
+### 9.4. Hold precedence
 
-Một preservation hold có thể ngăn một số hành động xóa nhưng **không mở quyền xử lý thường ngày**. Separate permissions: `mayRetainForHold`, `mayUseForBusinessPurpose`, `mayExport`. Hold cần scoped record/category/target/time, reason, reviewer/expiry/recheck.
+Preservation holds pause certain deletions without authorizing ongoing business use. Separate flags: `mayRetainForHold`, `mayUseForBusinessPurpose`, `mayExport`. Bind holds to exact records/categories/targets, timeboxes, reasons, reviewers, and expiry/recheck dates.
 
-### 9.5. Policy-version effective time
+### 9.5. Policy-version effective dates
 
-Khi hợp đồng vendor v2 đổi retention so với v1, phải quyết dữ liệu cũ áp v1/v2 theo thỏa thuận và nghĩa vụ. Không retroactively rewrite history không có căn cứ; record decisionRef, effective policy, migration plan và evidence.
+When Contract v2 changes retention terms from v1, define explicitly whether historical rows follow v1 or v2 under contracts and law. Never silently rewrite historical records; log `decisionRef`, active policy, migration rules, and evidence.
 
-### 9.6. Time of vendor deletion request
+### 9.6. Measuring vendor deletion request timestamps
 
-Nếu provider có SLA xử lý từ lúc nhận request, phải ghi `request_sent_at`/`vendor_ack_at` cùng `execution_due_at` từ semantics đúng. Một request nội bộ được queue nhưng chưa deliver không là “vendor nhận”.
+Where vendor SLAs start on receipt, log both `request_sent_at` and `vendor_ack_at` alongside SLA-compliant `execution_due_at`. A locally queued request still waiting in an outbox does not count as vendor receipt.
 
-### 9.7. Contract termination trigger
+### 9.7. Contract termination triggers
 
-Offboarding có thể yêu cầu:
+Offboarding workflows typically require:
 
 ```text
 terminationEffectiveAt
@@ -526,49 +526,49 @@ terminationEffectiveAt
     -> close with evidence and unresolved gaps
 ```
 
-Không chờ tới expiration một object ngẫu nhiên nếu contract yêu cầu hành động ở mốc khác.
+Never wait around for some arbitrary object TTL when contract termination triggers immediate exit actions.
 
 ### 9.8. Overdue handling
 
-Khi `executionDueAt` đã qua nhưng vendor chưa hoàn tất, trạng thái `OVERDUE` cần escalation, containment (stop new sharing, revoke rights nếu cần), owner và breach/contract assessment. Không tự đổi `COMPLETED` khi timeout.
+Once `executionDueAt` passes unresolved, transition to `OVERDUE`, escalate, contain (stop new sharing, revoke tokens if needed), notify owners, and trigger breach/contract reviews. Never auto-flip `OVERDUE` to `COMPLETED` on timeout.
 
-## 10. Legal hold, regulatory preservation và exceptions
+## 10. Legal holds, regulatory preservation, and exceptions
 
-### 10.1. Retention ngoại lệ có phạm vi
+### 10.1. Scoped retention exceptions
 
-Một dữ liệu có thể cần giữ do nghĩa vụ luật, tranh chấp, security investigation hoặc contractual records; loại và thời hạn tùy jurisdiction/context. Một hold phải có authority/owner, category/subject/scope, start, review cadence, permitted use, release condition và vendor notification semantics.
+Legal obligations, disputes, security investigations, or contractual records may require preserving data; types and durations vary by jurisdiction and context. Holds require an authority/owner, category/subject/scope, start date, review cadence, permitted actions, release condition, and vendor notification rules.
 
-### 10.2. Phân biệt giữ với sử dụng
+### 10.2. Separate retention from active usage
 
-Nếu vendor phải giữ security logs để đáp ứng nghĩa vụ có căn cứ, họ không tự được phép dùng chúng để marketing, train model hoặc tạo profile thương mại. Chính sách nên **limit active processing** kể cả khi deletion bị tạm hoãn.
+If a vendor must preserve security logs on grounded obligations, that does not authorize feeding them into marketing, model training, or commercial profiling. **Restrict active processing** whenever deletions are paused.
 
-### 10.3. Multiple policies conflict
+### 10.3. Resolving overlapping policies
 
-Một record thuộc assessment evidence và notification contact; một trường có thể có trigger khác nhau theo purpose. Tránh hai rule xóa chồng chéo gây mất bằng chứng hoặc giữ thừa contact. Phân tách records/fields khi có thể, lập policy precedence và exception decision.
+A single record might carry assessment evidence alongside notification contacts; distinct fields carry separate triggers. Avoid conflicting deletion rules wiping needed evidence or hoarding excess contacts. Split records/fields where practical, define clear policy precedence, and record exception decisions.
 
-### 10.4. Không dùng hold blanket
+### 10.4. Ban blanket holds
 
-Một hold cho dispute một chứng chỉ không phải lý do giữ mọi dữ liệu học viên/analytics của tất cả tenants vô hạn. Scope xuống đúng data categories/subjects/recipients khi feasible, ghi review/expiry.
+A dispute over one learner's certificate never justifies freezing deletion for every student and analytics dataset across all tenants forever. Narrow holds to exact categories, subjects, and recipients with scheduled reviews and expiries.
 
-### 10.5. Cross-vendor hold
+### 10.5. Cross-vendor holds
 
-Nếu chứng cứ nằm tại vendor A và backup subprocessor B, cần truyền instructions đến đúng parties, track acknowledgments và restricted uses. Không giả định email gửi vendor A tự làm B áp dụng hold.
+If relevant records sit in Vendor A and backup Subprocessor B, propagate hold notices to the right entities, capture ACKs, and enforce usage limits. Never assume emailing Vendor A magically puts Subprocessor B on hold.
 
 ### 10.6. Hold release
 
-Khi release, re-evaluate retention policy tại thời điểm áp dụng. Không tự xóa ngay nếu còn obligation khác, cũng không để record ở `HOLD_RELEASED` nhưng không có follow-up disposition.
+Upon release, re-evaluate retention policy at that timestamp. Neither blind-delete immediately if another obligation applies, nor leave records stranded in `HOLD_RELEASED` with zero next steps.
 
-### 10.7. Exception có hạn
+### 10.7. Time-boxed exceptions
 
-Một exception để hỗ trợ migration có thể yêu cầu dual-run 14 ngày (con số minh họa), nhưng cần owner, approval, purpose, recipient scope, expiry và rollback. Không để `temporaryException=true` không có end condition.
+A migration exception might allow a 14-day dual run (illustrative number), backed by owner, approval, purpose, recipient scope, expiry, and rollback plan. Never ship `temporaryException=true` without an end condition.
 
-### 10.8. Audit exception
+### 10.8. Auditing exceptions
 
-Ghi `holdRef/exceptionRef`, reviewer, policyVersion, affected vendor/dataRef và decision/outcome mà không raw content. Một audit trail có thể thuộc retention riêng; tránh biến registry thành nơi lưu toàn PII.
+Log `holdRef`/`exceptionRef`, reviewer, `policyVersion`, affected vendor/dataRef, and outcomes without copying raw content. Governance audit stores carry their own retention; avoid turning exception ledgers into PII warehouses.
 
-## 11. Kiến trúc orchestration cho third-party retention
+## 11. Orchestration architecture for third-party retention
 
-### 11.1. Các khối chức năng
+### 11.1. Core building blocks
 
 ```mermaid
 flowchart TD
@@ -593,25 +593,25 @@ flowchart TD
     CASE --> AUD
 ```
 
-Sơ đồ mang tính kiến trúc. Adapter không có quyền tùy ý xóa mọi dữ liệu; phải kiểm approval/policy/scope, vendor API permission, idempotency và expected outcome. Đường từ subprocessor là **bằng chứng theo năng lực và hợp đồng**, không mặc định có direct API.
+Architecturally, adapters hold zero unilateral authority to wipe arbitrary data — they verify approvals, policies, scopes, vendor API permissions, idempotency, and expected outcomes. Subprocessor links generally yield **contract/capability assurances** rather than direct API calls.
 
 ### 11.2. Separation of concerns
 
-- **Policy engine:** Quyết khi nào được/không được xóa, có nghĩa vụ giữ nào.
-- **Catalog:** Ai đã nhận fields, bản nào, mục đích gì, downstream copies nào.
-- **Disposition case:** Kết nối một yêu cầu tới nhiều vendor targets và versions.
-- **Vendor adapter:** Chuyển instruction sang API/ticket/form semantics cụ thể.
-- **Verifier:** Kiểm evidence và postconditions theo mỗi vendor.
-- **Ledger:** Ghi decision, target state, retry, hold, exceptions và audit.
-- **Escalation workflow:** Xử lý quá hạn/không khả thi/partial results.
+- **Policy engine:** Decides whether deletion/retention/holds apply.
+- **Catalog:** Tracks who received which fields, versions, purposes, and downstream copies.
+- **Disposition case:** Coordinates one request across multiple vendor targets and versions.
+- **Vendor adapter:** Translates instructions into vendor API/ticket/form semantics.
+- **Verifier:** Checks postconditions and evidence per vendor.
+- **Ledger:** Persists decisions, target states, retries, holds, exceptions, and audits.
+- **Escalation workflow:** Handles overdues, unsupported capabilities, and partial states.
 
-### 11.3. Không lưu full PII trong deletion command
+### 11.3. Keep full PII out of deletion commands
 
-Một command nội bộ có thể chỉ chứa `caseRef`, `subjectRef`, `vendorRef`, `scopeRef`, `action`, `policyVersionRef`. Vendor API nếu yêu cầu email nên resolve tại adapter có quyền với protected token mapping, không phát email khắp queue/broker/logs.
+Internal commands need only `caseRef`, `subjectRef`, `vendorRef`, `scopeRef`, `action`, and `policyVersionRef`. Whenever vendor APIs demand an email address, the privileged adapter resolves it via protected token mappings inside its trusted boundary instead of broadcasting emails across brokers and logs.
 
-### 11.4. Per-target cases
+### 11.4. Per-target tracking
 
-Một user deletion request có thể chạm ba vendors và bốn categories. Track nhiều target:
+One user erasure request may span three vendors and four data categories. Track targets independently:
 
 ```text
 CASE-017
@@ -624,25 +624,25 @@ CASE-017
 overall -> PARTIAL, not COMPLETED
 ```
 
-Ví dụ không có kết quả thực; dùng để học cách không gộp các status không đồng nhất.
+This illustrative output demonstrates never collapsing mixed target states into false completion.
 
-### 11.5. Vendor API asynchronous semantics
+### 11.5. Asynchronous vendor APIs
 
-Một API có thể trả `202 Accepted` và `job_id`; phải poll/callback có quyền để biết `RUNNING/FAILED/COMPLETED`. HTTP 204 đôi khi báo không có nội dung nhưng semantics còn phụ thuộc API contract; không tự xem status code là proof physical purge.
+When APIs return `202 Accepted` plus `job_id`, poll or await authenticated callbacks to observe `RUNNING/FAILED/COMPLETED`. HTTP 204 semantics also depend on exact API contracts — never treat HTTP status codes as proof of physical erasure.
 
 ### 11.6. Event idempotency
 
-Retries, broker redelivery và network timeouts có thể gửi cùng deletion request nhiều lần. Có stable `idempotencyKey`/case-target identifier nếu vendor hỗ trợ, reconcile operation IDs và safe retries. Không tạo extra deletion of unrelated resources do mapping thay đổi.
+Retries, broker redeliveries, and timeouts resend identical commands. Pass stable `idempotencyKey`/case-target identifiers where supported, reconcile vendor operation IDs, and ensure safe retries without hitting unrelated resources if mappings shift.
 
-### 11.7. Race with legal hold
+### 11.7. Race conditions with legal holds
 
-Hold có thể xuất hiện sau lúc case được scheduled nhưng trước dispatch. Re-check authoritative hold/policy **ngay trước thực thi**, sử dụng transactional guards/version compare nơi có thể. Không chỉ kiểm một lần ở lúc tạo case.
+Legal holds can appear between job scheduling and external execution. Revalidate authoritative holds and policies **immediately prior to dispatch** via transactional/version guards rather than relying on a single creation-time check.
 
 ### 11.8. Outcome semantics
 
-Đừng gộp `VENDOR_ACKNOWLEDGED`, `VENDOR_OPERATION_COMPLETED`, `LOGICAL_NON_RETRIEVABILITY_VERIFIED`, `BACKUP_EXPIRY_ASSURED` và `PHYSICAL_PURGE_ATTESTED`. Các mức evidence khác nhau và không luôn đạt được; hệ thống cần trình bày trung thực.
+Never merge `VENDOR_ACKNOWLEDGED`, `VENDOR_OPERATION_COMPLETED`, `LOGICAL_NON_RETRIEVABILITY_VERIFIED`, `BACKUP_EXPIRY_ASSURED`, and `PHYSICAL_PURGE_ATTESTED`. Each represents a distinct confidence tier and must be reported honestly.
 
-## 12. Trạng thái disposition và xử lý không đồng bộ
+## 12. Disposition states and asynchronous handling
 
 ### 12.1. State machine
 
@@ -670,45 +670,45 @@ stateDiagram-v2
     VERIFIED_IN_SCOPE --> [*]
 ```
 
-Đây là mô hình minh họa, không phải mọi vendor phải có các trạng thái này. Một target `PARTIAL` có thể là thực sự đã xóa live data nhưng chưa xác minh backup, không tự quay lại `READY` nếu retry có hại.
+This model is illustrative; not every vendor matches all transitions. A `PARTIAL` target (live data purged while backups remain unverified) must not loop back to `READY` if blind retries cause harm.
 
-### 12.2. Không được tự “success by timeout”
+### 12.2. Never mark "success by timeout"
 
-Nếu vendor chưa trả kết quả đến hạn, trạng thái `UNKNOWN/OVERDUE` chứ không phải `SUCCESS`. Escalation theo contract and risk; recheck status và stop new transfers nếu cần. Silent timeout có thể làm dashboard đẹp nhưng dữ liệu còn.
+If a vendor misses SLA deadlines without replying, transition to `UNKNOWN/OVERDUE` rather than `SUCCESS`. Escalate per contracts and risk, re-check states, and pause new transfers if needed. Silent timeouts fake green dashboards while data lingers.
 
-### 12.3. Phân biệt retryable và non-retryable
+### 12.3. Retryable vs non-retryable outcomes
 
-| Trường hợp | Hướng xử lý |
+| Case | Handling |
 | --- | --- |
-| 429/rate limited | Backoff theo contract/Retry-After, không spam |
-| 500/transient | Retry với idempotency/limits |
-| 401/403 | Kiểm credentials/authorization, không loop vô hạn |
-| 404 not found | Chỉ coi là desired state nếu scope/ID/API semantics đã xác minh |
-| 202 async accepted | Poll/fetch job result |
-| Schema/version mismatch | Quarantine/review mapping |
-| Hold appeared | Pause and re-evaluate |
-| Vendor account terminated | Dùng contract-supported offboarding path, not assume API |
-| Vendor says unsupported | Escalate / mitigation / legal review |
+| 429 / rate limited | Back off per contract / `Retry-After`; avoid flooding |
+| 500 / transient error | Retry with idempotency keys and limits |
+| 401 / 403 | Inspect credentials/authorization; avoid infinite loops |
+| 404 Not Found | Accept as desired state only if scope/ID/API semantics are verified |
+| 202 async accepted | Poll or track async job state |
+| Schema/version mismatch | Quarantine and review mapping |
+| Hold appeared | Pause immediately and re-evaluate |
+| Vendor account closed | Follow contractual offboarding path; do not trust API calls |
+| Vendor reports unsupported | Escalate / mitigate / legal review |
 
-### 12.4. 404 không đủ chứng minh
+### 12.4. 404 alone is inconclusive
 
-Một vendor có thể trả 404 cho caller không quyền, sai tenant, sai region hoặc wrong ID. Read-after-delete cần xác minh **đúng subject mapping, identity, scope, path và timing**; một empty result do permission filtering không chứng minh delete.
+Vendors return 404 for wrong credentials, tenant mismatches, region mismatches, or bad IDs. Read-after-delete checks must prove **exact subject mapping, authorized credentials, scope, endpoint path, and timing** — an empty response caused by permission filtering proves zero deletion.
 
 ### 12.5. At-least-once delivery
 
-Queues/outbox thường hướng tới reliable at-least-once delivery. Consumer phải idempotent; vendor response có thể về sau khi process crash. Không claim exactly-once end-to-end chỉ vì dùng outbox.
+Outboxes and queues generally guarantee at-least-once delivery. Consumers must stay idempotent and tolerate replies arriving after process restarts — never claim end-to-end exactly-once semantics just for using an outbox.
 
-### 12.6. Idempotent delete không đồng nghĩa ghi history sai
+### 12.6. Idempotent deletions must preserve accurate history
 
-Lệnh DELETE cùng subject lặp lại có thể safe nếu vendor implements idempotence; nhưng mỗi attempt phải có requestRef/response/status, không tạo duplicate audit “verified”. Nếu vendor có cascade khác, review target mapping.
+Repeated DELETE commands for the same subject can succeed idempotently, yet each attempt requires distinct `requestRef`/response/status tracking without emitting duplicate `"verified"` audit records. Review mapping if vendor endpoints cascade deletes.
 
-### 12.7. Cancellation
+### 12.7. Cancellations
 
-Nếu request bị phát hiện sai chủ thể/hold trước khi vendor thực hiện, có thể cần hủy khi API hỗ trợ. Một số vendor async jobs không hủy được; trạng thái `CANNOT_CANCEL` cần escalation. Không đảo ngược bằng re-upload raw data trừ khi có authority và nghiệp vụ rõ.
+If wrong identity or new holds surface before vendor execution, cancel via API where supported. Many async vendor jobs cannot cancel, requiring `CANNOT_CANCEL` escalation. Never "undo" by re-uploading raw PII unless explicitly authorized and necessary.
 
-### 12.8. Per-target verification
+### 12.8. Per-target completion rules
 
-Overall completion policy có thể yêu cầu:
+Overall completion requires:
 
 ```text
 all in-scope required targets:
@@ -718,11 +718,11 @@ all in-scope required targets:
 no UNKNOWN or OVERDUE target silently marked complete
 ```
 
-Một exception không phải “xóa xong”; báo retention/exceptions riêng trong final status.
+Approved retention exceptions do not equal `"erased"`; report exceptions and remaining gaps explicitly.
 
-## 13. SQL schema quản lý vendor retention
+## 13. SQL schema for governing vendor retention
 
-### 13.1. Các bảng minh họa
+### 13.1. Illustrative tables
 
 ```sql
 CREATE TABLE third_party_retention_case (
@@ -762,13 +762,13 @@ CREATE INDEX idx_third_party_target_due
     );
 ```
 
-Đây là schema dạy học, **không phải sản phẩm sẵn sàng triển khai**. Production cần constraints, enum/taxonomy validation, access controls/RLS nếu multi-tenant, decision history append-only, encryption/tokenization for `vendor_subject_ref` và keys, idempotency, migration, audit, cleanup và concurrency rules.
+This is a teaching schema, **not production-ready DDL**. Production needs constraints, enum checks, multi-tenant RLS/access controls, append-only decision histories, encryption/tokenization on `vendor_subject_ref`, idempotency keys, auditing, and concurrency engineering.
 
-### 13.2. Hạn PII trong ledger
+### 13.2. Minimizing PII inside ledgers
 
-`subject_ref` và `vendor_subject_ref` có thể linkable; ledger không nên lưu email/phone/identity numbers trực tiếp. Nếu vendor cần email làm lookup, giữ token map trong restricted service; có protected reference, access logging và retention. **Không coi opaque ID là anonymous**.
+`subject_ref` and `vendor_subject_ref` remain linkable; keep raw emails, phones, and national IDs out of ledgers. If vendor APIs need emails, resolve via restricted lookup services with access logging and retention. **Opaque IDs are not anonymous.**
 
-### 13.3. Tìm targets đến hạn
+### 13.3. Querying due targets
 
 ```sql
 SELECT target_ref, case_ref, vendor_ref,
@@ -781,13 +781,13 @@ ORDER BY execution_due_at NULLS LAST
 LIMIT 100;
 ```
 
-Chỉ là candidate discovery. Điều kiện phải kiểm authoritative holds, state/version, recipient capability và permission **trước dispatch**; cần tránh scheduler race/duplicate claims.
+This performs candidate discovery only. Still verify authoritative holds, state/versions, capabilities, and permissions **prior to dispatch** while guarding against concurrent scheduler claims.
 
-### 13.4. Row locking và claim
+### 13.4. Row locking and claiming
 
 ```sql
--- PostgreSQL ví dụ: transaction scope và schema constraints
--- phải được thiết kế, không claim đây là workflow hoàn chỉnh.
+-- PostgreSQL example: transaction scope and schema constraints
+-- must be engineered; do not claim this is a complete workflow.
 BEGIN;
 
 SELECT target_ref, case_ref, vendor_ref, data_scope_ref
@@ -799,14 +799,14 @@ FOR UPDATE SKIP LOCKED
 LIMIT 50;
 
 -- Application rechecks hold/policy before state transition.
--- UPDATE claimed rows and INSERT outbox records trong cùng transaction.
+-- UPDATE claimed rows and INSERT outbox records in the same transaction.
 
 COMMIT;
 ```
 
-`SKIP LOCKED` hỗ trợ workers tranh chấp rows; nó không bảo đảm mọi external delete exactly once. Nếu policy/hold stored ở system khác, cần versioned re-check/compensating workflow.
+`SKIP LOCKED` coordinates competing workers without guaranteeing global exactly-once external deletion. When policies/holds live externally, enforce versioned rechecks and compensating workflows.
 
-### 13.5. Event/outbox
+### 13.5. Events/outbox
 
 ```sql
 CREATE TABLE third_party_disposition_outbox (
@@ -822,7 +822,7 @@ CREATE TABLE third_party_disposition_outbox (
 );
 ```
 
-`payload_json` không chứa full data subject details. Include minimal safe refs và policy binding, protected storage/DB roles/retention; adapter resolves vendor IDs only in trusted boundary. Nếu outbox ở DB khác với case tables, atomicity assumptions đổi.
+`payload_json` excludes full subject details, carrying only safe refs and policy bindings protected by strict storage/DB roles and retention; adapters resolve vendor IDs inside trusted boundaries. Note atomicity semantics change if outboxes sit in separate databases from case tables.
 
 ### 13.6. Evidence ledger
 
@@ -840,19 +840,19 @@ CREATE TABLE third_party_retention_evidence (
 );
 ```
 
-Một bảng evidence chỉ đủ làm index metadata. Audit append-only/tamper resistance, protected raw evidence attachments nếu có, review authority và lifecycle phải triển khai riêng. Không ghi raw email/certificate payload trong evidence table.
+This table indexes metadata only; production requires append-only/tamper-evident storage, protected raw evidence attachments where needed, review authorization, and dedicated lifecycles. Never store raw emails or certificate payloads here.
 
 ### 13.7. Referential cleanup
 
-Không xóa ledger record chỉ vì target verified, vì cần chứng minh disposition theo policy/audit. Ngược lại, không giữ raw identifiers/payload vô hạn để thuận tiện reconciliation. Tách retention của metadata evidence với source content.
+Do not delete ledger entries immediately upon target verification — you need proof of compliance with policy/audits. Conversely, do not hoard raw identifiers/payloads forever for reconciliation convenience. Separate metadata-evidence lifecycles from source content.
 
-### 13.8. Trạng thái hợp lệ
+### 13.8. Enforcing valid states
 
-Enum values có thể chuẩn hóa bằng check constraints/reference tables, foreign keys cho vendorRef/policyRef và allowed transitions bằng service logic/DB guards. Không để mọi actor update `target_state='VERIFIED'` bằng SQL trực tiếp.
+Lock down allowed values via check constraints or reference tables, foreign keys for `vendorRef`/`policyRef`, and service/DB state-transition guards. Never permit arbitrary actors to update `target_state='VERIFIED'` directly in SQL.
 
-## 14. Java/Spring Boot: contract của retention orchestrator
+## 14. Java/Spring Boot: retention orchestrator contracts
 
-### 14.1. Thông điệp nội bộ tối thiểu
+### 14.1. Minimal internal commands
 
 ```java
 package com.example.learning.retention;
@@ -868,9 +868,9 @@ public record VendorDispositionCommand(
 ) {}
 ```
 
-Các strings là references được kiểm trong server, không do client bất kỳ tự chỉ định; `commandRef` dùng cho idempotency/correlation, không chứa email. Không serialize learner profile/bài làm vào command.
+Strings hold server-verified references rather than arbitrary client inputs; `commandRef` supports idempotency and correlation without containing emails. Never serialize learner profiles or submissions into commands.
 
-### 14.2. Các kết quả không nên gộp
+### 14.2. Never collapse outcomes
 
 ```java
 package com.example.learning.retention;
@@ -888,9 +888,9 @@ public enum VendorOutcomeType {
 }
 ```
 
-Enum chỉ minh họa state semantics; business workflow thực tế cần exact mapping từ HTTP status/vendor payload và evidence policy. Không tự xem `EXECUTION_CONFIRMED_BY_VENDOR` là `VERIFIED_NOT_RETRIEVABLE_IN_SCOPE`.
+This enum illustrates state semantics; production needs strict mapping from HTTP responses, vendor payloads, and evidence rules. Never turn `EXECUTION_CONFIRMED_BY_VENDOR` into `VERIFIED_NOT_RETRIEVABLE_IN_SCOPE` automatically.
 
-### 14.3. Vendor adapter
+### 14.3. Vendor adapter interface
 
 ```java
 package com.example.learning.retention;
@@ -904,7 +904,7 @@ public interface VendorRetentionAdapter {
 }
 ```
 
-Các types `ApprovedVendorInstruction`, `VendorDispatchResult`, `ApprovedVendorVerification`, `VendorVerificationResult` là interfaces/domain records **ứng dụng cần tự triển khai**, không phải Spring Boot built-ins. Adapter không tự quyết purpose/hold; nó thực thi instruction đã ràng buộc quyền, scope và version.
+`ApprovedVendorInstruction`, `VendorDispatchResult`, `ApprovedVendorVerification`, and `VendorVerificationResult` are application domain types **to implement yourself**, not Spring Boot built-ins. Adapters never pick purposes or evaluate holds — they execute instructions strictly bound by permission, scope, and version.
 
 ### 14.4. Orchestrator skeleton
 
@@ -952,31 +952,31 @@ public final class ThirdPartyRetentionOrchestrator {
 }
 ```
 
-Code chỉ là skeleton để thảo luận boundary; không đầy đủ compile/run. Production cần secure credentials, timeout/retry/backoff/circuit breaker, transactional outbox, concurrency/hold race protection, durable state transitions, audit integrity, vendor response validation và verify stage. **Không** truyền full PII vào logs khi vendor API lỗi.
+This skeleton illustrates component boundaries only; it will not compile or run standalone. Production needs credential vaults, timeouts/retries/backoff/circuit breakers, transactional outboxes, concurrency/hold-race protection, durable state transitions, audit integrity, response validation, and verification stages. **Never** leak raw PII into error logs on vendor API failures.
 
-### 14.5. Trust của subject mapping
+### 14.5. Trustworthy subject mappings
 
-Vendor có thể dùng `email`, `contact_id` hoặc `external_user_id`. Adapter phải tra mapping của **đúng tenant/subject/vendor/version** trong restricted store, không lấy từ untrusted HTTP query. Tránh xóa sai người do re-used ID/tenant collision.
+Vendors key records by `email`, `contact_id`, or `external_user_id`. Adapters must look up **tenant/subject/vendor/version-scoped mappings** inside restricted stores rather than untrusted HTTP inputs to avoid colliding IDs across tenants.
 
-### 14.6. Deadline tính từ semantics
+### 14.6. SLA-accurate deadline tracking
 
-`DispatchReceipt` phải ghi stage, ví dụ `QUEUED`/`VENDOR_ACKNOWLEDGED`, chứ không set `DELETED=true`. Deadline của SLA nên dùng đúng trigger (vendor received vs request created) và policy/contract version.
+`DispatchReceipt` logs exact stages (`QUEUED` / `VENDOR_ACKNOWLEDGED`), never flipping `DELETED=true`. SLA clocks bind to exact contract triggers (vendor ACK vs request sent) and policy/contract versions.
 
 ### 14.7. Secret handling
 
-API credentials của vendor nằm trong secret manager phù hợp; không nhúng vào deletion command, HTTP debug logs, message headers hoặc audit. Chỉ cấp adapter quyền xóa/query đúng datasets; không dùng một vendor-admin key cho mọi workflow nếu có granular scopes.
+Store vendor API keys inside proper secret managers; omit them from deletion commands, HTTP debug logs, headers, and audits. Issue least-privilege delete/query scopes per dataset instead of reusing global vendor-admin keys everywhere.
 
 ### 14.8. Failure isolation
 
-Nếu vendor B bị outage, không đánh dấu vendor A thành failed và không trì hoãn xóa có thể thực hiện ở các targets khác. Case aggregate giữ PARTIAL cho tới khi các targets đạt expected states/exceptions.
+Vendor B suffering an outage must neither mark Vendor A failed nor stall valid deletions elsewhere. Aggregate cases remain `PARTIAL` until every target reaches an expected outcome or documented exception.
 
-## 15. Java/Spring Boot: scheduler, clock và kiểm soát race
+## 15. Java/Spring Boot: schedulers, clocks, and race control
 
-### 15.1. Scheduler là trigger, không là authority
+### 15.1. Schedulers trigger checks — they are not authorities
 
-`@Scheduled` có thể tìm records đến hạn nhưng không được tự bỏ qua policy/holds. Trong distributed cluster, nhiều instances có thể chạy cùng lúc; dùng durable claim/lease/idempotency, transaction/locking, revalidation. Không rely vào một local Boolean.
+`@Scheduled` scans for due targets without overriding policies or holds. In clustered deployments, coordinate workers via durable claims/leases/idempotency, locks, and revalidation rather than local Booleans.
 
-### 15.2. Định nghĩa clock và cutoff
+### 15.2. Injectable clocks and cutoffs
 
 ```java
 package com.example.learning.retention;
@@ -1002,9 +1002,9 @@ public final class RetentionClock {
 }
 ```
 
-Inject `Clock` để test boundary/time zones. Một duration thực tế có thể theo calendar/business rules cần model riêng; không tự cộng `Duration.ofDays` cho mọi contract.
+Inject `Clock` to deterministically test boundary/time-zone cutoffs. Real calendar/business-day rules may require dedicated date math instead of blindly adding `Duration.ofDays`.
 
-### 15.3. Ví dụ scheduler orchestration
+### 15.3. Scheduler orchestration example
 
 ```java
 package com.example.learning.retention;
@@ -1022,8 +1022,8 @@ public final class VendorRetentionScheduler {
         this.outbox = outbox;
     }
 
-    // Delay 60 giây chỉ minh họa; production cần cấu hình,
-    // concurrency-safe claiming và backoff per vendor.
+    // 60-second delay is illustrative only; production requires configuration,
+    // concurrency-safe claiming and per-vendor backoff.
     @Scheduled(fixedDelay = 60000)
     public void scheduleDueTargets() {
         for (var target : claims.claimDueTargets()) {
@@ -1033,43 +1033,43 @@ public final class VendorRetentionScheduler {
 }
 ```
 
-`DueTargetClaimService` và `DispositionOutboxWriter` phải implement cùng transaction/claim semantics, no duplicate commands, safety rechecks và durable audit. Không triển khai external API call trong một DB lock transaction kéo dài. Service cần được Spring quản lý, scheduling enabled và security-configured thì annotation mới thực thi như dự định.
+`DueTargetClaimService` and `DispositionOutboxWriter` must execute within consistent claim/transaction boundaries, deduplicate commands, revalidate safety, and log durable audits. Never hold DB locks open across external HTTP calls. Spring must manage the bean with scheduling enabled and security configured properly.
 
-### 15.4. Race khi hold xuất hiện
+### 15.4. Race when legal holds arrive late
 
-`claims.claimDueTargets()` kiểm hold, nhưng hold có thể được thêm trước khi outbox dispatch. Dispatcher **re-evaluate** authoritative hold/version trước external call; nếu vendor job đã accepted và không cancel được, escalate và ghi precise state. Không claim zero race chỉ bằng một DB lock nội bộ.
+Even if `claimDueTargets()` checked holds, a new hold can land before outbox dispatch. Dispatchers **revalidate** authoritative holds/versions right before calling vendor APIs; if an uncancellable vendor job already launched, escalate and record exact state. Never assume an internal DB lock eliminates external races.
 
-### 15.5. Event-driven vs periodic
+### 15.5. Event-driven vs periodic reconciliation
 
-Một purpose-expiry event có thể enqueue disposal nhanh; periodic reconciliation phát hiện misses, stale jobs và vendor drift. Kết hợp hai cơ chế thường đáng tin hơn một trigger duy nhất, nhưng cần dedup/idempotency và stable mapping.
+Purpose-expiry events drive fast enqueueing; periodic reconciliation catches missed events, stalled jobs, and vendor drift. Combining both improves reliability alongside deduplication, idempotency, and stable mappings.
 
-### 15.6. Batch size và rate limiting
+### 15.6. Batch sizing and rate limits
 
-Vendor API có quotas. Queue theo priority/deadline/vendor, backoff có jitter, rate-limit/Retry-After theo hợp đồng, không làm ngập hệ thống hay bỏ qua SLA. Đo age/overdue để escalation kịp.
+Respect vendor quotas using priority/deadline/vendor queues, jittered backoff, and contract-aligned `Retry-After` throttling without starving SLAs. Monitor overdue ages for timely escalation.
 
 ### 15.7. Optimistic versioning
 
-Một target record có `version` và `policyVersionRef` giúp detect policy/data scope thay đổi. Bản sample SQL chưa có version column; khi production implement cần add version/check constraints và consistency with vendor operations. Không assume no race.
+Adding `version` and `policyVersionRef` catches mid-flight policy or scope updates. Production schemas must enforce optimistic version checks and consistency with external vendor operations.
 
-### 15.8. Verifier độc lập
+### 15.8. Independent verifiers
 
-Dispatcher của adapter gửi request, verifier có thể query vendor state/read-after-delete với credentials/scopes riêng phù hợp. Nó không nên chỉ đọc `last_http_200` từ dispatcher và tuyên bố PASS. Nếu API không hỗ trợ, evidence loại khác với limitation rõ.
+Dispatchers send commands; verifiers check vendor states or read-after-delete independently with properly scoped credentials rather than trusting `last_http_200 -> PASS`. Where APIs omit readback, record the exact assurance tier and limitation.
 
-## 16. Verification và các mức bằng chứng xóa
+## 16. Verification and deletion evidence tiers
 
-### 16.1. Điều có thể quan sát
+### 16.1. What can actually be observed
 
-| Bằng chứng | Khẳng định được | Không chứng minh được |
+| Evidence | What it supports | What it does not prove |
 | --- | --- | --- |
-| Request accepted ID | Vendor nhận instruction theo semantics | Đã thực thi |
-| Job completed status | Job đạt trạng thái vendor báo | Tất cả logs/backups/subprocessors đã purge |
-| Read-after-delete returns absent | Record không truy xuất qua query/scope đó | Physical erasure toàn hệ thống |
-| Vendor signed attestation | Vendor cam kết hoàn tất theo phạm vi | Internal disk state mà customer không thấy |
-| Independent assurance | Controls/period được kiểm theo scope report | Mọi individual subject deletion |
-| Backup expiry confirmation | Một backup/lifecycle policy áp dụng | Mọi bản sao off-system đã xóa |
-| Subprocessor completion notice | Downstream party báo xử lý | Không còn unknown subprocessors |
+| Request accepted ID | Vendor received instruction per API semantics | Actual execution |
+| Job completed status | Job finished per vendor status | Logs/backups/subprocessors purged |
+| Read-after-delete absent | Record unretrievable via tested query/scope | System-wide physical erasure |
+| Signed vendor attestation | Contractual/formal commitment within scope | Hidden internal disk state |
+| Independent assurance | Audited controls/periods within report scope | Individual subject deletion proof |
+| Backup expiry confirmation | Snapshot lifecycle rule applied | Offline/off-system copies erased |
+| Subprocessor completion notice | Downstream party reported action | Zero unknown subprocessors remain |
 
-Verification phải **nêu đúng phạm vi và hạn chế**, không dùng từ `physically erased` nếu chỉ có HTTP 404.
+Verification reports must state **exact scope and limits** — never claim `physically erased` based solely on HTTP 404.
 
 ### 16.2. Evidence metadata
 
@@ -1090,41 +1090,41 @@ Verification phải **nêu đúng phạm vi và hạn chế**, không dùng từ
 }
 ```
 
-Toàn bộ IDs synthetic. `rawPersonalValuesLogged:false` là claim cần kiểm ở actual audit sink, không tự chứng minh privacy. `PARTIAL` đúng vì backup chưa kiểm.
+All IDs are synthetic. `rawPersonalValuesLogged: false` must be confirmed against actual log sinks rather than trusted as metadata claims. `PARTIAL` accurately flags unverified backups.
 
-### 16.3. Independent verifier
+### 16.3. Independent verifiers
 
-Nếu read-after-delete dùng cùng API token không có quyền đọc ngay từ đầu, 404 là false evidence. Verifier cần chứng minh quyền/scope/tenant tương ứng trước và sau, vendor ID mapping chính xác và vendor consistency window đã được xét.
+If read-after-delete runs using a token that never had read privileges in the first place, HTTP 404 proves nothing. Verifiers must validate pre- and post-deletion privileges, tenant/scope bindings, exact vendor ID mappings, and consistency windows.
 
 ### 16.4. Eventual consistency
 
-Một provider có nhiều replicas/indexes có thể xóa không đồng bộ. Verify sau một khoảng có căn cứ theo API/documented consistency, có retry/recheck/expiry; không coi response tức thì lúc write là toàn bộ read models đã cập nhật.
+Replicas and search indexes propagate deletes asynchronously. Verify after documented consistency windows with bounded retries — never assume an immediate write ACK cleared all read models.
 
 ### 16.5. Certification vs independent observation
 
-Vendor có thể không cho query internal backups. Lúc đó chỉ có contract-backed attestation hoặc audit report theo scope. Hãy báo `ASSURED_BY_VENDOR_ATTESTATION` với mức assurance phù hợp, không nâng thành `CUSTOMER_VERIFIED_PHYSICAL_PURGE`.
+When vendors bar querying internal backups, rely on contract-backed attestations or scoped audit reports. Label these `ASSURED_BY_VENDOR_ATTESTATION` honestly instead of upgrading them to `CUSTOMER_VERIFIED_PHYSICAL_PURGE`.
 
 ### 16.6. Audit integrity
 
-Evidence cần actor/service identity, target, time, policy/contract version, method, outcome, limitations, reviewer và reference tới protected attachment khi cần. Bảo vệ quyền sửa/ghi đè logs, append-only/tamper-evident controls khi phù hợp, retention riêng.
+Records must bind acting principal/service, target, timestamp, policy/contract version, method, outcome, limitations, reviewer, and references to restricted attachments. Protect audit stores against tampering with append-only/WORM controls and dedicated retention.
 
-### 16.7. Data subject communication
+### 16.7. Communicating with data subjects
 
-Nếu phải thông báo trạng thái yêu cầu cho người học, không nói “đã xóa mọi nơi” khi chỉ có một số targets verified. Có thể diễn đạt đúng stage, exception được phép và thời hạn theo policy; xử lý nghĩa vụ thông báo theo pháp luật áp dụng.
+When updating learners on erasure requests, never claim `"erased everywhere"` if only some targets verified. State verified stages, valid exceptions, and timelines accurately per applicable law and contracts.
 
-### 16.8. Coverage và unknown
+### 16.8. Coverage and `UNKNOWN`
 
-Khi không biết một vendor có subprocessor backup không, `UNKNOWN` là observation, không là bằng chứng noncompliance hay evidence of no copies. Owner cần follow-up/capability review, và aggregate status không được lặng lẽ chuyển PASS.
+Not knowing whether a vendor backs up to subprocessors marks `UNKNOWN` — an observation requiring follow-up, neither proof of violation nor proof of zero copies. Never silently fold `UNKNOWN` into aggregate `PASS` counts.
 
-## 17. Backups, immutable storage, logs và restore
+## 17. Backups, immutable storage, logs, and restores
 
-### 17.1. Live deletion ≠ total erasure
+### 17.1. Live deletion != total erasure
 
-Một record bị xóa khỏi vendor CRM có thể còn trong incremental backup, transaction logs, search index, analytics warehouse, troubleshooting logs và object versioning. Bản sao có life cycles riêng, không tự xóa theo primary API.
+Removing a record from a vendor CRM leaves incremental backups, transaction logs, search indexes, analytics warehouses, debug logs, and object versions untouched unless explicitly addressed. Copies follow separate lifecycles.
 
 ### 17.2. Immutable backups
 
-Đôi khi backup không thể chỉnh một record mà không ảnh hưởng integrity/recovery. Contract/policy cần xác định backup retention, encryption/access, không sử dụng cho active processing, khi nào hết hạn và restore guard. Không tự tuyên bố “zero recoverable bytes” trong khi immutable backups còn.
+Immutability prevents surgical row edits inside recovery snapshots. Specify backup retention, encryption/access isolation, zero active reuse, expiry windows, and restore guards — never claim `"zero recoverable bytes"` while immutable snapshots live.
 
 ### 17.3. Restore anti-resurrection
 
@@ -1141,33 +1141,33 @@ flowchart TD
     ISO --> REC --> CHECK --> LIVE
 ```
 
-Nếu vendor chỉ cung cấp high-level restore attestation, lưu mức assurance thực và hạn chế. Không tự giả định khách hàng có quyền can thiệp trực tiếp restore nội bộ của vendor.
+Where vendors offer only high-level restore attestations, document exact confidence and limits rather than pretending customers run direct vendor restores.
 
-### 17.4. Logs và security audit
+### 17.4. Logs and security audits
 
-Một vendor có thể giữ delivery/error/security logs vì legitimate purpose khác. Tách raw payload khỏi metadata. Hạn quyền, redaction, TTL/hold và onward transfer. Không biến ngoại lệ logs thành giữ nguyên email/body vô hạn.
+Vendors may retain delivery, error, or security logs for distinct grounded purposes. Strip raw payloads from metadata, enforce tight ACLs, redaction, TTLs/holds, and onward-transfer limits — never turn log retention into indefinite email/body hoarding.
 
-### 17.5. Search/cache/CDN
+### 17.5. Search, caches, and CDNs
 
-Deleted subject có thể còn trong search index, cache, CDN preview, event stream hoặc offline export. Data lineage và vendor verification scope cần nhắc rõ; nếu API không thể liệt kê, contract/capability review phải ghi UNKNOWN.
+Erased subjects often linger in search indexes, caches, CDN previews, event streams, or offline exports. Track these explicitly in lineage and verification scopes, flagging `UNKNOWN` whenever APIs cannot inspect them.
 
-### 17.6. Object versions và signed links
+### 17.6. Object versions and signed links
 
-Revoke signed URL chỉ ngăn future access ở scope đó; không xóa file đã tải hoặc old object versions. Một file `certificate.pdf` có thể được versioned và có preview caches. Làm rõ logical deletion, version purge và recipient copies.
+Revoking a signed URL blocks future link access; it neither erases already downloaded files nor purges old object versions or preview caches. Address logical deletion, version purges, and recipient copies separately.
 
 ### 17.7. Cryptographic erasure
 
-Xóa key phù hợp có thể hỗ trợ cryptographic erasure khi keys thực sự tách biệt, không còn bản decryptable, backups/key escrow được xét và thuật toán/controls đáp ứng threat model. Không tuyên bố “xóa KMS alias = toàn bộ data đã được xóa an toàn” khi shared key hoặc key backups còn.
+Key destruction supports crypto-erasure only when keys are strictly segregated, zero decryptable copies or escrowed keys remain, and cryptographic controls hold under your threat model. Deleting one KMS alias never proves erasure if shared keys or backups linger.
 
 ### 17.8. Third-party constraints
 
-Khách hàng có thể không điều khiển vendor backup trực tiếp. Thiết kế phải dựa documented lifecycle, contract terms, audit/attestation và khả năng stop processing; không yêu cầu các công cụ bên ngoài giả lập root access vào vendor cloud.
+Customers rarely control vendor backup engines directly. Base governance on documented lifecycles, contracts, assurances/audits, and halting upstream ingestion rather than pretending external tools grant root access inside vendor clouds.
 
-## 18. Subprocessors, onward transfers và shadow copies
+## 18. Subprocessors, onward transfers, and shadow copies
 
-### 18.1. Chuỗi trách nhiệm
+### 18.1. Chain of accountability
 
-Một integration có thể đi:
+Integrations frequently span multiple hops:
 
 ```mermaid
 flowchart LR
@@ -1182,43 +1182,43 @@ flowchart LR
     V1 -. "Only with authorized transfer" .-> EX
 ```
 
-Điểm khó: vendor A có thể đáp ứng deletion ở active database nhưng subprocessor B giữ backups hoặc logs. Cần contract flow-down, documented subprocessors, change notices và evidence.
+Even if Vendor A deletes live DB rows, Subprocessor B may keep backups or logs. Enforce flow-down clauses, subprocessor inventories, change notices, and evidence collection.
 
-### 18.2. Vendor subprocessor change
+### 18.2. Vendor subprocessor updates
 
-Một SaaS bổ sung analytics SDK/observability subprocessor có thể làm dữ liệu được chuyển tới nơi mới mà tổ chức chưa review. Subscribe change notification theo contract, đối chiếu data categories/regions/purposes và re-assess trước khi continuing transfers nếu cần.
+When a SaaS adds an analytics SDK or observability subprocessor, data flows shift silently. Monitor contractual change notices, inspect impacted categories/regions/purposes, and re-assess before continuing transfers.
 
 ### 18.3. Shadow IT
 
-Nhân viên upload CSV học viên vào external spreadsheet/AI service, không nằm trong vendor catalog. Third-party retention phải kết hợp DLP/egress monitoring, procurement/access controls, incident response và training; policy chỉ theo approved vendors sẽ bỏ rò outside channels.
+Staff exporting learner CSVs into unapproved spreadsheets or external AI tools bypass vendor catalogs entirely. Pair DLP/egress monitoring, procurement/IAM guardrails, incident playbooks, and training so retention covers unapproved channels too.
 
-### 18.4. Email attachments và shared drives
+### 18.4. Email attachments and shared drives
 
-Một vendor nhận file qua email, chia sẻ lại vào team drive hoặc support ticket. Đây là recipients/copies có deletion controls khó hơn API SaaS; cần alternative secure transfer, access expiry, file inventory và confirmation. Không dùng “email tự mất sau 30 ngày” khi không có evidence.
+Vendors forwarding attachments into team drives or helpdesk tickets lose API-level delete guarantees. Switch to scoped secure portals, expiring links, file tracking, and explicit confirmations — never assume `"emails auto-expire in 30 days"` without proof.
 
-### 18.5. Contractual restrictions
+### 18.5. Contractual constraints
 
-Không giả định vendor được onward transfer vô hạn. Hạn mục đích, categories, locations, independent use/training và conditions trong contract; xem cả technical controls (API permissions, no raw data to logs) và audit.
+Never assume unlimited onward transfers. Constrain purposes, categories, regions, secondary reuse/training, and subprocessor conditions contractually alongside runtime API permissions, log sanitization, and audits.
 
 ### 18.6. Legacy subprocessors
 
-Khi vendor đổi subprocessor, old provider có thể còn exports/backups. Retention obligations lịch sử không mất chỉ vì danh sách current subprocessors đã cập nhật; giữ termination/disposition evidence.
+Switching subprocessors leaves exports and backups with the outgoing vendor. Keep historical disposition duties and exit evidence alive rather than scrubbing retired subprocessors from inventory.
 
-### 18.7. Data subject mapping across chain
+### 18.7. Cross-chain subject mapping
 
-Vendor A biết contactId; B chỉ biết object storage key; C biết eventRef. Deletion orchestration cần lineage/mapping giữa refs mà không log raw PII. Nếu không map được copies, phải ghi unknown và remediation; không tuyên bố “mọi nơi đã xóa”.
+Vendor A keys on `contactId`, B on object keys, C on `eventRef`. Orchestrators need protected cross-ref lineage without dumping raw PII into logs; flag unmapped copies `UNKNOWN` and escalate rather than asserting `"deleted everywhere."`
 
-### 18.8. Đánh giá vendor proof
+### 18.8. Evaluating vendor assurances
 
-Một attestation “all subprocessors comply” có thể hữu ích ở mức governance nhưng không là direct per-record observation. Ghi scope, contract version và confidence; với high-risk purposes có thể yêu cầu thêm assurance và controls.
+Blanket statements like `"all subprocessors comply"` supply high-level governance only — never per-record runtime observation. Record exact scope, contract version, and confidence; require stronger assurances for high-risk flows.
 
-## 19. Third-party SaaS, API payloads và event retention
+## 19. Third-party SaaS, API payloads, and event retention
 
-### 19.1. Chuyển dữ liệu qua nhiều surfaces
+### 19.1. Transfers span the entire envelope
 
-Một API call có thể chứa dữ liệu trong URL, query, headers, JSON body, multipart attachment, webhook reply, error response và HTTP client log. Vendor có thể lưu request metadata, debugging traces, analytics events, retries hoặc support captures ngoài primary record. Retention review cần xem **toàn transfer envelope**, không chỉ table phía vendor.
+API calls carry data in URLs, query params, headers, JSON bodies, multipart uploads, webhook callbacks, error responses, and HTTP client logs. Vendors persist request traces, debug dumps, retries, and support captures outside primary tables — include the **entire envelope** in retention reviews.
 
-### 19.2. API response và webhook events
+### 19.2. API and webhook events
 
 ```json
 {
@@ -1231,42 +1231,42 @@ Một API call có thể chứa dữ liệu trong URL, query, headers, JSON body
 }
 ```
 
-Message mẫu chỉ mang minimal refs. Nếu provider yêu cầu raw email tại dispatch, boundary tương ứng phải có secure credential/scope và logging policy; không tự append learner profile vào webhook body để tiện debug.
+Keep shared messages minimal. Whenever dispatch requires raw emails, resolve securely at the protected edge and sanitize logs — never stuff full learner profiles into webhook bodies for debugging convenience.
 
 ### 19.3. Vendor SDK defaults
 
-SDK có thể tự gửi device IDs, IP, user attributes, stack traces, session replay hoặc telemetry. Xem actual SDK configuration/network output; tắt unnecessary fields/modules theo purpose. “Chúng ta không gọi API field email” chưa đủ nếu auto-capture ở browser/server SDK.
+Browser and server SDKs frequently auto-capture device IDs, IPs, attributes, stack traces, session replays, and telemetry. Inspect live network traffic and disable unnecessary collection — never assume `"we didn't call the email API"` stops SDK leakage.
 
-### 19.4. Signed URLs và object references
+### 19.4. Signed URLs and object references
 
-Một URL ký dùng tải certificate có thể là bearer capability; gửi qua vendor logs/broker sẽ tăng recipients. Hạn scope/TTL, tránh raw URLs trong log, phân quyền asset truy xuất và có revoke; link expiry không xóa offline file.
+Signed certificate URLs act as bearer secrets; logging them across brokers/vendor logs multiplies exposure. Enforce short TTLs, scoped objects, zero URL logging, asset ACLs, and revocation while remembering link expiry never deletes downloaded files.
 
-### 19.5. Event keys và stable IDs
+### 19.5. Event keys and stable IDs
 
-Một `learner_hash` dùng làm Kafka key vẫn linkable; retention của event stream có thể dài hơn purpose. Design keys theo minimal routing needs và classify key/header/payload; không dựa vào “chỉ event metadata” để hạ data sensitivity.
+Using `learner_hash` as a Kafka partition key keeps streams linkable across long topic lifecycles. Design routing keys minimally, classify headers/keys/payloads alike, and never downgrade sensitivity simply for being `"event metadata."`
 
-### 19.6. Vendor API data reconciliation
+### 19.6. Periodic ledger reconciliation
 
-Source có thể xóa contact, vendor vẫn giữ địa chỉ từ đợt gửi trước. Định kỳ đối chiếu transfer ledger/deliveries với vendor accessible records theo quyền, không export full records ngược trở lại chỉ để so. Dùng safe counts/refs và scoped tests.
+Sources delete contacts while vendors still hold mailing-list entries. Reconcile transfer ledgers against vendor state via safe counts/refs and scoped checks rather than exporting full vendor datasets back home just to diff them.
 
-### 19.7. Không cho 2 chiều “sync” tái tạo dữ liệu đã xóa
+### 19.7. Blocking two-way sync resurrection
 
-Nếu vendor contact bị xóa nhưng source CRM còn copy stale, một nightly sync có thể re-upload. Cần authoritative disposition/tombstone state ở ingestion, version/last-write semantics và reconciliation; không chỉ gửi delete một lần.
+A stale CRM sync can push a deleted contact straight back into a cleaned vendor list. Enforce authoritative tombstones, version fences, last-write rules, and ingestion gates rather than one-shot DELETE scripts.
 
-### 19.8. Webhook delivery logs
+### 19.8. Webhook retry logs
 
-Retry job thường giữ original payload để retry. Nếu purpose expired hoặc subject deleted, job phải re-evaluate send permission, tránh gửi lại contact/stale data. Logs cần TTL, minimal fields và hạn recipient access.
+Retry queues cache original payloads. Before replaying stale retries after purpose expiry or erasure, recheck send permissions and strip raw fields from logs with tight TTLs.
 
-## 20. Analytics và cloud data warehouses của vendor
+## 20. Analytics and vendor cloud data warehouses
 
-### 20.1. Đừng nhầm dashboard với raw datasets
+### 20.1. Dashboards mask underlying raw rows
 
-Một SaaS dashboard chỉ hiển thị aggregate nhưng upstream events có `learner_ref`, `course_id`, precise timestamp và device metadata. Vendor vẫn giữ per-person records có thể linkable; deletion phải xét raw event store, derived tables, extracts và exports.
+A SaaS chart showing only aggregates often runs atop raw event tables containing `learner_ref`, `course_id`, exact timestamps, and device IDs. Deletions must reach raw stores, derived tables, extracts, and exports.
 
-### 20.2. Data minimization tại nguồn
+### 20.2. Source-side minimization
 
 ```sql
--- Query minh họa trong restricted source compute.
+-- Illustrative query inside restricted source compute.
 SELECT
     course_group,
     date_trunc('quarter', completed_at) AS quarter_start,
@@ -1277,51 +1277,51 @@ WHERE tenant_ref = :verified_tenant_ref
 GROUP BY course_group, date_trunc('quarter', completed_at);
 ```
 
-Không xuất `learner_ref` cho third-party nếu chỉ cần counts; nhưng small cells/overlapping filters vẫn cần disclosure review. Query dùng data source/columns giả định, không phải SQL áp lên production không có kiểm tra.
+Keep `learner_ref` internal when partners only need counts, while auditing small cells and overlapping filters for re-identification. Validate all queries against live schemas and controls.
 
-### 20.3. Derived/inferred attributes
+### 20.3. Derived and inferred attributes
 
-`dropout_risk_score`, `predicted_graduation` hoặc embeddings của support notes có thể sensitive; retention không tự giảm vì output không có name/email. Ghi lineage của features, model training snapshots, online stores, exports, inference logs.
+Scores like `dropout_risk_score`, `predicted_graduation`, or note embeddings stay sensitive despite lacking names/emails. Track lineage across features, training snapshots, online stores, exports, and inference logs.
 
 ### 20.4. Partition expiration
 
-Vendor warehouse có partition/object TTL; phải xác định granularity và điều gì xảy ra nếu một record chưa đến hạn trong partition có người đã hết hạn, hoặc ngược lại. Không xóa toàn partition để giải quyết một request nếu gây mất dữ liệu phải giữ; cũng không giữ hết partition vô hạn vì vài records ngoại lệ.
+Warehouses purge by partition/object TTL; verify granularity when records inside one partition expire at different rates. Neither drop whole partitions carrying records under active obligations, nor freeze whole partitions indefinitely for a few held rows.
 
-### 20.5. Historical data versions
+### 20.5. Historical versions
 
-Time travel, snapshots, materialized views, BI cache và cold storage có thể chứa earlier versions. Contract/capability review cần tính các snapshots vào lifecycle, và restore/reconciliation ngăn deleted records xuất hiện lại.
+Time-travel tables, snapshots, materialized views, BI caches, and cold storage preserve prior versions. Include them in contract/capability reviews and enforce restore guards against resurrecting deleted records.
 
-### 20.6. Differential privacy và anonymization
+### 20.6. Differential privacy and anonymization
 
-Một vendor báo “anonymous analytics” cần bằng chứng về methods/outputs, contribution bounds/ε/δ nếu dùng DP đúng nghĩa, audience/context và linkability. Hash IDs hoặc “aggregate score” không tự chứng minh đã vô danh; không miễn retention governance dựa marketing label.
+Claims of `"anonymous analytics"` demand proof of methods, privacy budgets ($\varepsilon/\delta$) where true DP applies, release context, and linkability checks. Hashed IDs or `"aggregate scores"` alone do not waive retention duties.
 
 ### 20.7. Dashboard exports
 
-CSV/XLSX/PDF exports có thể chứa hidden sheets, metadata, exact cohorts hoặc per-person IDs. Một user của vendor có quyền export có thể tạo offline copy. Retention policy phải bao phủ export permissions, storage/recipients và deletion limitations.
+CSV/XLSX/PDF exports carry hidden sheets, document metadata, exact cohorts, or per-user IDs into offline storage. Govern export permissions, storage/recipients, and deletion limits.
 
-### 20.8. Stop future events
+### 20.8. Halting future ingestion
 
-Khi learner opt-out hoặc purpose expiry, chỉ xóa historical vendor events mà chưa disable collection pipeline có thể làm event mới xuất hiện. Xử lý đồng thời **ingestion gate**, device SDK tracking, tokens và data deletion.
+Purging old vendor events while leaving SDK trackers enabled immediately repopulates records. Couple deletion with **ingestion gates, SDK opt-outs, and token revocation**.
 
-## 21. Third-party AI/LLM và retention của prompts, outputs, training
+## 21. Third-party AI/LLMs: prompts, outputs, and training retention
 
-### 21.1. Những nơi data có thể đi qua
+### 21.1. Data paths across AI workflows
 
-Trong AI-assisted support, thông tin có thể xuất hiện ở:
+AI-assisted support can scatter data across:
 
-- Prompt/request body và attachments.
-- Tool call input/output và retrieved documents.
-- Vendor inference logs, abuse/security monitoring hoặc support traces theo terms.
-- Temporary cache và stored conversation/history nếu feature được bật.
-- Training/evaluation datasets hoặc product-improvement workflow **chỉ khi conditions/terms/permissions thực sự cho phép**.
-- Generated summaries, embeddings/vector indexes, model features.
-- Subprocessors và backup/restore copies.
+- Prompts, request bodies, and file attachments.
+- Tool inputs/outputs and retrieved RAG documents.
+- Vendor inference logs, abuse/security monitoring, and traces per terms.
+- Prompt caches and stored conversation histories when enabled.
+- Training/eval datasets or product-improvement pipelines **strictly where terms/permissions genuinely allow**.
+- Generated summaries, embeddings/vector indexes, and model features.
+- Subprocessors and backup/restore snapshots.
 
-Không giả định mọi AI provider luôn dùng inputs để train hay luôn giữ prompt một số ngày; policies/capabilities khác theo sản phẩm, tài khoản, hợp đồng và thời điểm.
+Never assume all AI providers always train on prompts or always drop them after fixed days — defaults vary by product, tier, contract, and time.
 
-### 21.2. Pre-transfer reduction
+### 21.2. Pre-transfer minimization
 
-Một support triage model có thể chỉ cần:
+A support triage model often needs only:
 
 ```json
 {
@@ -1333,73 +1333,73 @@ Một support triage model có thể chỉ cần:
 }
 ```
 
-Không kèm raw account token, email, full gradebook, uploaded ID document, prior support history nếu không cần. Tránh xây “debug mode” tự append whole transcript.
+Omit auth tokens, emails, full gradebooks, uploaded ID docs, and unrelated ticket histories — and never ship `"debug modes"` dumping entire transcripts.
 
-### 21.3. Contract về training/secondary use
+### 21.3. Training and secondary-use terms
 
-Xác định vendor dùng data cho inference only hay có thêm training/evaluation/product improvement, opt-out/retention controls, deletion semantics và exceptions. Không tin vào một UI toggle nếu API endpoint khác hoặc service plan khác có terms khác; lấy approved contract/config version.
+Verify whether vendors process strictly for inference or retain rights for training, evaluation, and product improvement, checking opt-out toggles, deletion behavior, and exceptions. Never rely solely on a console toggle when API endpoints or service tiers carry different terms; verify approved contracts and live config versions.
 
-### 21.4. Model weights không như database rows
+### 21.4. Model weights differ from database rows
 
-Xóa input record không tự chứng minh model không còn ảnh hưởng từ dữ liệu từng được dùng để train; kỹ thuật unlearning/retraining có giới hạn. Không tuyên bố “xóa prompt = model đã quên hoàn toàn”; ghi rõ vendor capability, assessment và contractual obligations.
+Purging a prompt input never proves a trained model forgot the influence of prior training samples; machine unlearning remains limited. Never claim `"prompt deleted = 100% forgotten by model"` — document vendor capabilities, risks, and contractual protections accurately.
 
-### 21.5. Embeddings và RAG stores
+### 21.5. Embeddings and RAG stores
 
-Vector embeddings/chunks có thể chứa hoặc suy ra thông tin cá nhân; vector database và search indexes thường là bản sao của source docs. Deletion workflow nên có source document ID → chunk IDs → vector index → cache/log/backup lineage, pre-retrieval access control và reindex.
+Embeddings and text chunks expose or leak source records; vector DBs act as persistent copies. Link `source doc ID -> chunk IDs -> vector index -> caches/logs/backups`, enforce pre-retrieval ACLs, and propagate re-indexing on deletes.
 
-### 21.6. Model outputs vẫn được giữ
+### 21.6. Model outputs persist independently
 
-Generated support summary có thể chứa PII đã trích từ notes, dù raw prompt hết hạn. Output phải có classification/purpose/retention/recipient riêng; xóa input không tự xóa mọi downstream summaries.
+Generated ticket summaries can retain extracted PII long after raw prompts expire. Assign separate classifications, purposes, retention schedules, and recipient controls to AI outputs.
 
-### 21.7. Eval/test sets
+### 21.7. Eval and test sets
 
-Nếu vendor/client đưa prompt production vào benchmark để debug, nó tạo training/evaluation-like copy có lifecycle riêng. Ưu tiên synthetic test cases hoặc protected redacted samples; test artifacts không được miễn retention.
+Reusing live customer prompts in QA benchmarks creates persistent training-like copies. Prefer synthetic tests or strictly scrubbed redactions — test datasets are never exempt from retention.
 
 ### 21.8. Capability gaps
 
-Nếu provider chỉ hỗ trợ account-wide deletion thay vì per-subject/prompt deletion, đây là design constraint quan trọng trước khi chuyển data. Có thể dùng provider khác, stateless/minimal API, shorter scopes, extra isolation; hoặc không dùng vendor cho data category đó.
+If an AI vendor only supports account-wide wipes rather than per-prompt deletion, recognize that constraint before onboarding: switch vendors, choose stateless/zero-retention tiers, shorten data scopes, isolate contexts, or decline transmitting that data category.
 
-## 22. Data subject requests và hệ thống nhiều bên
+## 22. Data subject requests across multi-party ecosystems
 
-### 22.1. Không phải yêu cầu nào cũng là “xóa hết”
+### 22.1. Requests extend beyond "wipe everything"
 
-Các requests có thể về access, correction, deletion, restriction, objection hoặc portability theo luật/contract/purpose. Nên có workflow triage xác minh identity/authority, loại dữ liệu, parties, exceptions, response deadlines và rights applicable.
+Requests span access, correction, deletion, restriction, objection, and portability under applicable laws, contracts, and purposes. Triage identity/authority, data categories, parties, valid exceptions, deadlines, and exact rights upfront.
 
-### 22.2. Phân biệt control của tổ chức với vendor
+### 22.2. Separating organization control from vendor duties
 
-Nếu user muốn xóa account, nội bộ có thể ngừng use/purge contact; vendor độc lập có thể có nghĩa vụ riêng. Cần map obligations/roles, không hứa thay cho independent controller nếu không có authority hoặc verification.
+Closing an internal user account wipes company records, whereas an independent-controller vendor keeps statutory autonomy. Map roles and obligations accurately without making promises beyond your authority.
 
-### 22.3. Identity verification và chống xóa sai người
+### 22.3. Identity verification against wrongful deletions
 
-Một email gửi tới support “hãy xóa learner@example.test” không tự chứng minh người gửi có quyền. Quy trình phải xác minh subject/authorized representative, đúng tenant/account và scope, tránh xóa người khác. Không tạo deletion command dựa vào email body chưa xác minh.
+An inbound email saying `"delete learner@example.test"` proves nothing about sender authority. Verify data-subject identity or authorized representation plus exact tenant/account scope before dispatching destructive commands.
 
-### 22.4. Dữ liệu nhiều người
+### 22.4. Multi-subject records
 
-Một support note chứa tên hai người hoặc group report chứa nhiều learners. Xóa từng subject có thể cần redaction/segregation thay vì xóa toàn report. Đánh giá rights, retention obligations và data integrity; không dùng “delete all matching text” máy móc.
+Tickets naming two learners or shared cohort exports require scoped redaction or segregation rather than blindly erasing unrelated users' records or keeping ungrounded PII. Avoid naive `"delete all text matches."`
 
-### 22.5. Corrected data
+### 22.5. Data corrections
 
-Nếu grade bị sửa, vendor assessment report có thể vẫn giữ version cũ. Đánh giá correction propagation, audit record retention và re-issue certificate, không xem việc xóa record cũ là toàn bộ xử lý.
+Grade corrections require updating vendor reports and re-issuing certificates rather than simply erasing prior records and leaving stale versions visible.
 
-### 22.6. Cross-tenant requests
+### 22.6. Cross-tenant scoping
 
-SubjectRef phải được scoped với tenant/processor/controller context. Không dùng stable learner ID trùng giữa tenants rồi delete ở vendor wrong tenant. Test collisions, verified actor và data-mapping version.
+Bind `SubjectRef` tightly to tenant/processor/controller contexts so shared learner IDs across tenants never erase another tenant's records. Test ID collisions, actor checks, and versioned mappings.
 
-### 22.7. Chứng nhận trạng thái
+### 22.7. Honest status reporting
 
-Trả lời người dùng có thể nêu data categories đã xử lý, nơi còn hợp lệ vì exceptions và hành động đang chờ, theo nghĩa vụ/contract. Không tiết lộ details của những subject khác hoặc internal security systems trong response.
+Inform individuals accurately which categories were handled, where valid retention exceptions apply, and what remains pending under law/contracts — without leaking third-party data or internal security architectures.
 
-### 22.8. Quy trình khi vendor không đáp ứng
+### 22.8. When vendors fail to respond
 
-Escalate theo DPA/SLA, document limitations, hạn transfers, mitigate exposure, review obligations và lựa chọn vendor; không tự trả “completed” vì nội bộ đã hoàn tất.
+Escalate under DPA/SLAs, record limitations, curb onward transfers, mitigate exposure, reassess vendor fit, and never falsely mark `"completed"` just because internal cleanup finished.
 
-## 23. Vendor offboarding, contract termination và migration
+## 23. Vendor offboarding, contract termination, and migration
 
-### 23.1. Mọi exit cần một data disposition plan
+### 23.1. Every exit needs a disposition plan
 
-Offboarding vendor là việc dừng sử dụng sản phẩm **và** xử lý những dữ liệu đã gửi. Cần inventory active/historical datasets, exports, admins, credentials, subprocessors, backups, evidence và new recipient.
+Offboarding means ending tool usage **plus** disposing of all transmitted data across active/historical tables, exports, admins, credentials, subprocessors, backups, evidence, and replacement vendors.
 
-### 23.2. Kế hoạch theo giai đoạn
+### 23.2. Phased exit plan
 
 ```mermaid
 flowchart TD
@@ -1415,29 +1415,29 @@ flowchart TD
     RETURN --> REVOKE --> DELETE --> VERIFY --> CLOSE
 ```
 
-Không phải mọi migration đi theo đúng thứ tự; có thể overlap để continuity. Nhưng **không được quên stop new ingestion**, exit artifacts và post-termination obligations.
+Phases may overlap for business continuity, yet **never forget halting new ingestion**, securing exit artifacts, and closing post-termination obligations.
 
-### 23.3. Dual-run
+### 23.3. Dual-run migrations
 
-Chạy vendor A và B đồng thời tạo hai nơi lưu; có thể cần time-bound exception/approval với intended data fields, owner, expiry và deletion tasks. Không giữ vendor A mãi để “phòng trường hợp rollback”.
+Running Vendors A and B concurrently doubles copies; secure time-boxed exceptions specifying exact fields, owners, expiries, and cleanup jobs rather than keeping Vendor A alive indefinitely `"for rollback."`
 
-### 23.4. Return/export copy
+### 23.4. Return and migration exports
 
-Export để chuyển sang vendor B có thể chứa toàn bộ học viên; data minimization, encryption, integrity, limited staff access, destination clearance và short TTL áp cho staging transfer files. Không đưa vào shared drive/CI artifacts.
+Bulk migration exports carry full learner cohorts; apply field minimization, encryption, integrity hashes, strict staff ACLs, verified targets, and tight TTLs — never dump them onto shared drives or CI storage.
 
-### 23.5. Revoke credentials không bằng xóa dữ liệu
+### 23.5. Revoking keys != deleting data
 
-Disable API keys và webhook subscriptions ngăn truy cập/chuyển data tiếp trong một số scope; không purge vendor storage, consumer copies, customer downloads hay backups. Đây là action riêng cần evidence riêng.
+Disabling API keys and webhooks blocks future access/ingestion without deleting vendor tables, consumer copies, downloads, or backups. Execute revocation and copy disposition as separate tracked steps with separate evidence.
 
-### 23.6. Subprocessor history
+### 23.6. Subprocessor histories
 
-Old vendor có thể đã gửi data cho cloud processor/analytics subprocessor; offboarding plan phải ghi follow-on handling và available assurances. Không xóa vendor khỏi inventory ngay khi tài khoản đóng nếu obligations còn.
+Outgoing vendors may have forwarded records to hosting/analytics subprocessors. Keep offboarded vendors inside governance inventories until historical copies and assurances close cleanly.
 
-### 23.7. Contract post-termination rights
+### 23.7. Post-termination contractual duties
 
-Một số nghĩa vụ hỗ trợ audit, security, billing hoặc luật có thể tiếp tục sau termination. Phân biệt restricted preservation với normal active processing và kiểm hết hạn/review. Không suy “contract kết thúc là mọi bytes xóa tức thì” nếu exceptions có căn cứ.
+Audit, security, billing, or statutory obligations can extend past termination. Restrict access strictly to preservation purposes with clear review/expiry triggers — never falsely claim `"every byte auto-purged at termination"` when valid exceptions hold.
 
-### 23.8. Exit closure
+### 23.8. Exit closure reporting
 
 ```yaml
 vendor_offboarding_result:
@@ -1452,80 +1452,80 @@ vendor_offboarding_result:
   final_state: CLOSED_WITH_OPEN_ASSURANCE_ITEMS
 ```
 
-Ví dụ cho thấy có thể đóng vận hành phần đã xong nhưng **không báo toàn bộ data physically purged**. Phải giữ owner và due dates cho open assurance items.
+Operational closure can proceed while transparently tracking unverified backups or partial subprocessor assurances under assigned owners and due dates.
 
-## 24. Security, monitoring và audit của bên nhận dữ liệu
+## 24. Security, monitoring, and audits of data recipients
 
-### 24.1. Security controls là điều kiện hỗ trợ retention
+### 24.1. Security enforces retention boundaries
 
-Nếu third party có quyền ghi thêm data dù retention job đã xóa, policy thất bại. Hạn quyền API upload/append, token, topic access và ongoing sync; kiểm source/publisher lẫn vendor ingestion. Encryption giúp bảo vệ bytes, nhưng không tự hạn thời hạn lưu.
+Retention jobs fail whenever unauthorized pipelines or tokens keep writing records. Restrict upload/append permissions, API scopes, broker access, and ongoing syncs across both source publishers and vendor ingestion. Encryption protects bytes; policies, contracts, and vendor controls restrict lifespan.
 
 ### 24.2. Access-control matrix
 
-| Principal | Hoạt động cần | Không được mặc định |
+| Principal | Necessary operation | Forbidden by default |
 | --- | --- | --- |
-| App notification publisher | Send approved minimal dispatch | Read all vendor contact lists |
-| Vendor retention adapter | Lookup/delete scoped records | Admin all tenants/products |
-| Human investigator | View case-safe evidence | Download whole user dataset |
-| Vendor support agent | Technical metadata cho case | Full raw learner data |
-| Security auditor | Audit events/contract refs | Raw credentials hoặc private notes |
-| Exit/migration worker | Export approved assets | Ignore expired/historical data |
+| App notification publisher | Emit approved minimal dispatches | Read entire vendor contact lists |
+| Vendor retention adapter | Lookup/delete scoped records | Administer all tenants/products |
+| Human investigator | View case-safe evidence | Download whole user datasets |
+| Vendor support agent | Technical case metadata | View full raw learner histories |
+| Security auditor | Audit events and contract refs | Read raw credentials or private notes |
+| Exit/migration worker | Export approved assets | Bypass expiry/historical rules |
 
-Áp principle least privilege, scoped tokens/keys, rotation và access reviews; quyền thay đổi khi contract kết thúc hoặc people leave roles.
+Enforce least privilege, scoped tokens/keys, periodic rotation, and access reviews, revoking grants immediately upon role changes or contract exits.
 
-### 24.3. Data in transit và at rest
+### 24.3. Data in transit and at rest
 
-Dùng TLS/mTLS hoặc secure channel theo architecture; encryption at rest, key custody/rotation, access policies. Nhưng vendor được phép decrypt có thể dùng data lâu hơn; retention/secondary use phải được enforce bằng policy, contract và vendor controls, không chỉ crypto.
+Enforce TLS/mTLS, storage encryption, key custody, rotation, and ACLs. Yet vendors authorized to decrypt plaintext still pose retention/secondary-use risks enforceable only via policy, contracts, and vendor controls.
 
-### 24.4. Logs, DLP và query exposure
+### 24.4. Logs, DLP, and query leaks
 
-Một HTTP API gửi contact payload tối thiểu nhưng reverse proxy/WAF/APM có thể log query string/body. Kiểm actual emitted logs và data collection endpoints; tránh raw email/score/auth tokens trong tracing baggage, metrics labels và support tickets. DLP findings nên ghi safe refs, không copy matched PII vào alert.
+Reverse proxies, WAFs, and APMs often log URLs/bodies missed by app code. Audit live log sinks, strip emails/scores/tokens from tracing baggage and metrics labels, and ensure DLP alerts store safe refs without cloning raw PII.
 
-### 24.5. Permissions của evidence
+### 24.5. Evidence permissions
 
-Evidence ledger và deletion certificates có thể tiết lộ vendor names, subject mapping, security operations hoặc personal data. Phân quyền, integrity/audit, retention riêng; không public by default. Một file PDF chứng nhận delete có danh sách emails không nên được upload vào shared ticket.
+Evidence ledgers and deletion certificates reveal vendors, subject mappings, security operations, and personal refs. Apply dedicated ACLs, tamper checks, and retention — never drop PDF certificates containing customer email lists into public tickets.
 
 ### 24.6. Vendor incident assistance
 
-Nếu vendor báo breach hoặc mất log coverage, retention assurance thay đổi: cần scope affected data/regions/subprocessors, protect evidence, pause transfers nếu rủi ro, xử lý credentials và legal/contract notifications. Đừng xóa forensic evidence trước khi authority review.
+Vendor breaches or log blackouts degrade retention confidence: immediately scope affected records/regions/subprocessors, protect forensic evidence, pause risky transfers, rotate credentials, and address legal notices without prematurely wiping held forensic artifacts.
 
-### 24.7. Monitoring downstream access
+### 24.7. Monitoring downstream exports
 
-Một service user có quyền export datasets từ vendor có thể tạo offline copies không được catalog biết. Access logs, export approvals, egress/DLP và recipient inventory giúp phát hiện, nhưng coverage không tuyệt đối. Báo rõ source of evidence và gaps.
+Users holding export rights inside vendor SaaS tools generate untracked offline files. Correlate access logs, export approvals, egress/DLP telemetry, and inventories while explicitly reporting blind spots.
 
-### 24.8. Contract alone không chặn incidents
+### 24.8. Contracts alone fail without verification
 
-Điều khoản giữ trong 30 ngày (giả lập) có thể không được hệ thống cấu hình nếu admin thay settings hoặc product upgrade. Kiểm effective tenant configuration, API output, deletion job evidence, access permissions và alerts.
+A `"30-day retention"` clause goes unenforced if tenant admins alter toggles or vendor upgrades reset defaults. Continuously check live tenant configs, API outputs, job receipts, permissions, and alerts.
 
-## 25. Metrics và chứng minh hiệu lực retention
+## 25. Metrics and proving retention effectiveness
 
-### 25.1. Hai chiều báo cáo
+### 25.1. Two reporting dimensions
 
-1. **Governance coverage:** Vendor/data/policy/contract/owner/subprocessor đã được inventory/review đến đâu?
-2. **Execution coverage:** Requests, actual vendor outcomes, backup assurance, overdue work, positive/negative verification đã đến đâu?
+1. **Governance coverage:** How completely are vendors, datasets, policies, contracts, owners, and subprocessors inventoried and reviewed?
+2. **Execution coverage:** How reliably do requests run, vendors respond, backups expire, overdue tasks clear, and positive/negative verifications pass?
 
-Một vendor có DPA hoàn chỉnh vẫn chưa chứng minh deletion jobs chạy đúng.
+Having complete DPAs says nothing about whether live deletion jobs actually succeed.
 
-### 25.2. Bảng metrics
+### 25.2. Metrics table
 
-| Chỉ số | Giải thích | Hạn chế |
+| Metric | Explanation | Limitation |
 | --- | --- | --- |
-| `approved_vendor_inventory_ratio` | Vendors được review / known vendors | Shadow IT có thể thiếu |
-| `vendor_dataflow_mapping_coverage` | Flows có classification/purpose refs | Mapping có thể stale |
-| `retention_policy_binding_coverage` | Targets có policy đúng version | Không bảo đảm vendor thi hành |
-| `vendor_subprocessor_unknown_count` | Chains chưa rõ | Không tự chứng minh unauthorized transfer |
-| `deletion_requests_pending` | Instructions chưa completed | Có thể có holds hợp lệ |
-| `vendor_ack_latency` | Thời gian vendor acknowledge | ACK khác execution |
-| `verification_latency` | Thời gian kiểm postcondition | Phụ thuộc consistency/method |
-| `overdue_target_count` | Target quá due | Cần phân loại exception |
-| `partial_cases_count` | Có targets chưa resolved | Không tự là breach |
-| `unverified_backup_copy_count` | Backup assurance thiếu | Không chứng minh physical bytes còn |
-| `old_provider_open_items` | Issues sau offboarding | Có thể có lawful retention |
-| `recreated_deleted_subject_findings` | Sync/replay gây resurrection | Test/sampling coverage giới hạn |
-| `unauthorized_new_data_fields` | SDK/schema tăng fields | Chưa đo actual exposure |
-| `approved_vendor_training_uses` | AI secondary uses được phép | Cần actual config/contract check |
+| `approved_vendor_inventory_ratio` | Reviewed vendors / known vendors | Shadow IT can sit outside denominator |
+| `vendor_dataflow_mapping_coverage` | Flows carrying classification/purpose refs | Mappings go stale over time |
+| `retention_policy_binding_coverage` | Targets bound to current policy versions | Does not confirm vendor runtime |
+| `vendor_subprocessor_unknown_count` | Unverified subprocessor chains | Not proof of unauthorized transfer |
+| `deletion_requests_pending` | Open unresolved instructions | May reflect valid holds |
+| `vendor_ack_latency` | Time until vendor acknowledges | ACK differs from execution |
+| `verification_latency` | Time to confirm postconditions | Depends on consistency/method |
+| `overdue_target_count` | Targets past SLA deadlines | Requires separating exceptions |
+| `partial_cases_count` | Cases with unresolved targets | Not automatically a breach |
+| `unverified_backup_copy_count` | Copies lacking backup assurance | Does not prove bytes remain |
+| `old_provider_open_items` | Open duties post-offboarding | May carry lawful retention |
+| `recreated_deleted_subject_findings` | Sync/replay resurrection detections | Limited by sampling coverage |
+| `unauthorized_new_data_fields` | Extra fields emitted by SDK/schema drift | Does not directly measure volume |
+| `approved_vendor_training_uses` | Authorized AI secondary uses | Requires live config/contract audits |
 
-### 25.3. Denominator minh bạch
+### 25.3. Transparent denominators
 
 ```text
 Known approved third parties: 12
@@ -1540,65 +1540,65 @@ Pending/unknown/overdue: 22
 Overall assurance: PARTIAL
 ```
 
-Các số liệu synthetic. Không cộng “verified” với “exception” thành “everything deleted”. Unknown vendor flows không biến thành zero.
+All figures synthetic. Never merge `"verified"` and `"exception"` into `"100% erased,"` and never silently drop unknown vendor flows from counts.
 
 ### 25.4. Risk-weighted prioritization
 
-Ưu tiên vendors có:
+Prioritize vendors handling:
 
-- Raw PII, identity docs, sensitive academic results hoặc secrets.
-- Large-volume exports và multi-tenant shared data.
-- Long retention, unclear backups, missing subprocessors.
-- Irreversible external sharing/offline files.
-- Per-subject deletion unavailable.
-- AI training/secondary processing ambiguity.
-- Breach history/control deficiencies theo evidence.
+- Raw PII, ID docs, sensitive academic records, or secrets.
+- High-volume exports and shared multi-tenant pools.
+- Long retention windows, opaque backups, or unmapped subprocessors.
+- Irreversible external shares and offline downloads.
+- Zero per-subject deletion support.
+- Ambiguous AI training or secondary-use settings.
+- Prior breach histories or control weaknesses.
 
-Không coi mọi vendor bằng nhau chỉ vì đều có contract.
+Never weigh every vendor identically just because all signed standard agreements.
 
 ### 25.5. Continuous reconciliation
 
-So sánh:
+Cross-check:
 
-- Internal transfer/outbox logs với known vendor ingestion.
-- Source deletions/purpose expiry với vendor target states.
-- Approved fields với SDK/events actual payload.
-- Vendor current config và DPA/terms version.
-- Vendor subprocessors/list và approved recipient set.
+- Internal transfer/outbox logs against known vendor ingestion.
+- Source deletions/purpose expiries against live vendor target states.
+- Approved field contracts against actual SDK/webhook payloads.
+- Live vendor settings against current DPA/terms versions.
+- Vendor subprocessor lists against approved recipient sets.
 
-Giữ truy vấn tối thiểu, bảo vệ reconciliation metadata; không dùng full exports thường kỳ khi counts/IDs đủ.
+Keep reconciliation queries minimal and protected rather than pulling full bulk exports weekly just to compare rows.
 
 ### 25.6. Alerts
 
-Nên alert khi deletion quá hạn, vendor API 401/403 hoặc retry exhaustion, backup assurance unknown quá lâu, new vendor/subprocessor, policy drift, old provider vẫn nhận events, raw PII xuất hiện ở integration logs, post-delete record reappears.
+Trigger alerts on overdue deletions, repeated 401/403 or exhausted retries, prolonged missing backup assurances, new subprocessors, policy drift, retired vendors still receiving events, raw PII appearing in integration logs, and post-delete subject resurrection.
 
 ### 25.7. SLA reporting
 
-Báo riêng **request creation**, **vendor acceptance**, **execution**, **verification**, **backup expiry**. Một con số “average deletion time” nếu không nêu mốc bắt đầu/kết thúc sẽ gây hiểu sai về compliance. Dùng event-based metrics với scope và contract version.
+Report **request creation, vendor acceptance, execution, verification, and backup expiry** separately. Reporting a bare `"average deletion time"` without start/end definitions misleads compliance stakeholders. Tie metrics to exact scopes and contract versions.
 
-### 25.8. Limitations/unknowns
+### 25.8. Limitations and unknowns
 
-Nếu không có quyền kiểm vendor backups hoặc vendor chỉ cấp attestation annual, đó là assurance limitation. Không tự khẳng định thất bại hay thành công tuyệt đối. Có thể tăng controls trước transfer, contract obligations và vendor review frequency theo risk.
+Inability to audit vendor backups directly or relying on annual attestations are real assurance limits — neither automatic failure nor full certainty. Respond with stronger upstream minimization, tight contract duties, and higher review cadence commensurate with risk.
 
-## 26. Case study A: Notification vendor còn contact sau khi account bị đóng
+## 26. Case study A: Notification vendor retains contacts post-closure
 
-### 26.1. Bối cảnh
+### 26.1. Background
 
-Email provider A có contact list, suppression list và delivery logs. Nền tảng học tập xóa `learner_profile.email` khi account đóng và gửi một webhook `AccountClosed`, nhưng webhook không gọi deletion API. Provider vẫn có contact record từ campaign cũ.
+Email Vendor A holds contact lists, suppression lists, and delivery logs. Upon account closure, the learning platform nulls `learner_profile.email` and emits `AccountClosed`, yet never calls the vendor's delete endpoint — leaving contacts sitting in legacy campaign lists.
 
-### 26.2. Mục đích và dữ liệu
+### 26.2. Purposes and data analysis
 
-| Data scope | Initial purpose | Lifecycle question |
+| Data scope | Initial purpose | Lifecycle questions |
 | --- | --- | --- |
-| Contact address | Gửi thông báo tài khoản | Còn cần sau account close không? |
-| Delivery status | Retry/support/audit | Có thể giữ metadata thay raw address? |
-| Suppression entry | Chặn gửi sai/không mong muốn | Cần giữ minimal suppression proof hay xóa? |
-| Email body/header | Gửi template | Vendor logging/retention thế nào? |
-| Message retries | Deliver pending job | Đã dừng gửi sau purpose expiry? |
+| Contact address | Send account messages | Still needed post-account closure? |
+| Delivery status | Retries/support/audit | Can metadata replace raw addresses? |
+| Suppression entry | Block unwanted messages | Retain minimal hashed/scoped proof or purge? |
+| Email body/headers | Render template | What logging/retention runs at vendor? |
+| Message retries | Deliver queued alerts | Halted immediately on purpose expiry? |
 
-Suppression list có thể có vai trò bảo vệ để không gửi liên lạc không được phép; không tự xóa mù quáng và khiến vendor gửi lại. Cần hiểu luật/purpose/vendor semantics, tối thiểu hóa và hạn use.
+Suppression entries serve a defensive purpose blocking unlawful emails; blind deletion risks re-emailing unsubscribed users. Understand legal rules, vendor semantics, minimization, and usage restrictions.
 
-### 26.3. Thiết kế sai
+### 26.3. Flawed original design
 
 ```text
 Internal account deletion: SUCCESS
@@ -1608,20 +1608,20 @@ Backup retention: UNKNOWN
 Case reported to learner: "Everything deleted"
 ```
 
-Đây là báo cáo sai. Thực thi tại source không bao phủ vendor.
+This misleads the user — source SQL deletes do not wipe external vendors.
 
-### 26.4. Thiết kế lại
+### 26.4. Redesigned architecture
 
-1. Data catalog link `learner_ref` ↔ vendor contactId theo tenant.
-2. Purpose expiry phát case và targets riêng contact/delivery logs/retry queue.
-3. Policy evaluator kiểm exceptions (ví dụ minimal opt-out suppression).
-4. Adapter gọi vendor API đúng account/dataset/version.
-5. Poll job hoặc query state để verify active list không retrievable.
-6. Ghi backup/log assurance riêng theo contract.
-7. Ngừng future sync, retries/scheduled campaign gửi tới subject.
-8. Report partial/verified đúng scope, không hứa quá mức.
+1. Catalog links `learner_ref` <-> tenant-scoped vendor `contactId`.
+2. Purpose expiry spawns discrete case targets for contacts, delivery logs, and retry queues.
+3. Policy evaluator checks exceptions (e.g., minimal opt-out suppression proofs).
+4. Adapter invokes vendor delete API under exact account/dataset/version.
+5. Polls job status or queries readback confirming active contact lists exclude the subject.
+6. Tracks vendor backup/log assurances separately per contract.
+7. Disables future syncs, retries, and campaigns targeting that subject.
+8. Reports `PARTIAL`/`VERIFIED` strictly per scope without overpromising.
 
-### 26.5. Event payload tối thiểu
+### 26.5. Minimal event payload
 
 ```json
 {
@@ -1634,43 +1634,43 @@ Case reported to learner: "Everything deleted"
 }
 ```
 
-Không gửi raw email vào topic chung. Adapter authorized resolve vendorId/token, còn credential ở protected secret store.
+Keep raw emails off shared topics; authorized adapters resolve vendor IDs locally using credentials stored in protected secret vaults.
 
 ### 26.6. Verification
 
-- Active contact list không còn record trong scope expected.
-- Scheduled/retry job không gửi tiếp.
-- Vendor logs/backup policy được ghi riêng và có evidence tùy capability.
-- Internal sync không re-upload contact.
-- Suppression/exceptions có reason/expiry/owner.
-- Không có raw address trong retention ledger/logs.
+- Active contact list no longer returns the record in tested scope.
+- Scheduled jobs and retries stop sending.
+- Vendor logs and backup policies carry separate tracked evidence per capability.
+- Internal syncs do not re-upload deleted contacts.
+- Suppression/exceptions log exact rationale, expiry, and owners.
+- Zero raw addresses leak into retention ledgers or logs.
 
 ### 26.7. Negative tests
 
-Test learner A/tenant A không làm xóa contact B; deleted A không bị nightly sync tái tạo; HTTP 202 không tự mark verified; 404 do wrong auth không qua; retry cùng commandRef không gây sai side effects; hold thực sự tạm dừng disposition đúng scope.
+Confirm deleting Learner A in Tenant A spares Tenant B; verify nightly syncs cannot resurrect A; keep HTTP 202 out of `VERIFIED`; fail 404 tests using wrong credentials; confirm repeated `commandRef` calls stay idempotent; verify holds pause only matching targets.
 
-### 26.8. Bài học
+### 26.8. Lesson
 
-**Xóa contact ở nguồn không xóa vendor contact list hay retry payload**. Đồng thời, xóa mọi record không phân biệt có thể phá suppression/security purpose hợp lệ. Retention phải được model theo **từng mục đích, field và vendor store**.
+**Source contact erasure never wipes vendor contact lists or retry queues** — while indiscriminate wiping risks destroying valid suppression/security duties. Model retention per **purpose, field, and vendor store**.
 
-## 27. Case study B: Assessment vendor giữ dữ liệu điểm và chứng chỉ sau hết hợp đồng
+## 27. Case study B: Assessment vendor retains grades and certificates post-contract
 
-### 27.1. Bối cảnh
+### 27.1. Background
 
-Vendor chấm bài nhận `learner_ref`, answer scripts, rubric và grade outcomes. Một partner chứng chỉ nhận certificate claims, PDF/file refs và API verification. Khi hợp đồng assessment kết thúc, tổ chức chuyển sang vendor mới. Team migration chỉ export một bản gradebook và thu hồi API key cũ.
+An assessment vendor ingests `learner_ref`, answer scripts, rubrics, and grades; a certificate partner handles claims, PDFs, and verification APIs. Switching to a new grading vendor, the migration team exported one gradebook and revoked old API keys.
 
-### 27.2. Rủi ro còn lại
+### 27.2. Residual risks
 
-- Old vendor còn raw submissions, attachments và generated reports.
-- Certificate validation API vẫn accessible hoặc PDFs đã phát hành có offline copies.
-- Subprocessor backup chứa old database.
-- Vendor support tickets giữ trích đoạn bài làm.
-- SSO access bị disable nhưng vendor admin workspace chưa closed.
-- Analytics/export job cũ vẫn gửi data từ webhook queue.
+- Legacy vendor retains raw submissions, attachments, and exports.
+- Old certificate verification APIs stay live or issued PDFs circulate offline.
+- Subprocessor backups hold full old databases.
+- Support tickets retain submission excerpts.
+- SSO disabled yet vendor admin workspaces remain open.
+- Stale webhook retry queues still push grade events.
 
-### 27.3. Data categories và nghĩa vụ
+### 27.3. Data categories and duties
 
-`learner_ref` là stable linkable ID; `answer_script` và `score` là academic records; `certificate_doc` có thể chứa tên/định danh; `vendor_security_audit` có purpose riêng. Cần đánh giá retained records cho grade appeals/security/legal requirements theo policy, không tự xóa mọi trường ngay lập tức hoặc giữ mọi thứ “just in case”.
+`learner_ref` links subjects; `answer_script` and `score` constitute academic records; `certificate_doc` carries identities; vendor audits hold separate purposes. Weigh retention needs for grade appeals, academic integrity, and legal duties carefully — neither wipe required records rashly nor keep everything `"just in case."`
 
 ### 27.4. Offboarding plan
 
@@ -1694,11 +1694,11 @@ assessment_vendor_exit:
     - CERTIFICATE_VERIFICATION_CONTINUITY
 ```
 
-Chỉ minh họa planning, không tự chạy.
+Illustrative planning blueprint only.
 
-### 27.5. Integrity không được hy sinh
+### 27.5. Never sacrifice integrity
 
-Khi migrate scores, kiểm đúng người, tenant, khóa học, version/chấm lại, certificate status và appeals. Không dùng randomization làm mất tính chính xác trong dữ liệu nghiệp vụ thật; nếu muốn test, dùng synthetic fixtures.
+During grade migrations, verify exact learner, tenant, course, regrade version, certificate state, and open appeals. Never apply destructive randomization to live business records — run testing strictly on synthetic fixtures.
 
 ### 27.6. Exit evidence
 
@@ -1712,34 +1712,34 @@ Support ticket attachments: VERIFY_PENDING
 Overall: PARTIAL / OPEN_ITEMS
 ```
 
-Không gọi all erased vì grade certificate purpose hợp lệ còn hoặc attachments chưa kiểm. Thông tin về offline certificates đã tải có limitations riêng.
+Do not report `"all erased"` while valid certificate records stay retained or support attachments await review. Downloaded offline PDFs carry documented limitations.
 
 ### 27.7. Negative tests
 
-Old vendor API credentials không còn được dùng, nhưng protected records/hold vẫn truy cập được bởi authority nếu cần. New vendor không nhận unrelated support/identity data. Re-run old webhook không tái tạo grade record. A/B tenant mapping không va chạm. Downloaded migration file có expiry và cleanup verified.
+Confirm old API keys fail yet authorized staff still access preserved appeal archives safely; verify new vendor omits unrelated support/ID fields; verify replayed old webhooks cannot recreate grade records; verify multi-tenant IDs never collide; verify staging migration dumps expire and clean up cleanly.
 
-### 27.8. Bài học
+### 27.8. Lesson
 
-**Offboarding cần vừa giữ đúng dữ liệu có nghĩa vụ, vừa chấm dứt active sharing và xử lý bản sao cũ.** Revoke API key là access control, không phải retention completion.
+**Offboarding must preserve obligated data accurately while cutting live sharing and disposing of legacy copies.** Revoking API keys is an access control — not finished retention work.
 
-## 28. Case study C: Analytics/AI vendor và nguy cơ không xóa được dữ liệu dẫn xuất
+## 28. Case study C: Analytics/AI vendors and risks with unerasable derived data
 
-### 28.1. Bối cảnh
+### 28.1. Background
 
-Learning platform gửi raw events có `learner_hash`, `course_id`, `submitted_at` và `support_summary` vào analytics SaaS, đồng thời tạo embeddings từ support notes ở một AI/vector service. Người học rút khỏi optional analytics purpose. Tổ chức ngừng gửi events mới nhưng không biết data trong features, training experiments, vector indexes, report exports và vendor logs đã được xử lý chưa.
+A platform ships `learner_hash`, `course_id`, `submitted_at`, and `support_summary` to an analytics SaaS, plus embeddings of support notes to an AI/vector provider. A learner opts out of optional analytics. The platform stops sending new events yet has no idea whether derived features, training tests, vector indexes, CSV exports, and logs were handled.
 
-### 28.2. Vấn đề ban đầu
+### 28.2. Initial flaws
 
-`learner_hash` vẫn linkable; `course_id` hiếm + timestamps có thể tái nhận diện; vector/summary có thể chứa nội dung PII; SaaS dashboards chỉ hiện aggregate không chứng minh raw events không tồn tại. Provider AI terms về prompt retention/training tùy product/config chưa được review ở phiên bản đang chạy.
+`learner_hash` remains linkable; rare `course_id` + timestamps re-identify learners; vector summaries embed raw PII; aggregate charts hide raw upstream rows. Meanwhile, the AI vendor's live prompt-retention and training terms were never reviewed for the running product tier.
 
 ### 28.3. Pre-transfer redesign
 
-- Tắt optional tracking khi purpose không còn.
-- Dùng aggregate approved metrics tại source nếu đủ.
-- Không đưa raw support notes vào analytics dataset.
-- Hạn RAG corpus, input fields, prompt logs và tool outputs.
-- Lưu lineage: source → event/token → feature store → vector chunks → outputs.
-- Review secondary use/training terms theo service/contract version.
+- Disable optional tracking immediately upon opt-out/purpose expiry.
+- Aggregate vetted metrics at source whenever sufficient.
+- Strip raw support notes from analytics feeds.
+- Minimize RAG corpora, prompt fields, prompt logs, and tool outputs.
+- Maintain lineage: `source -> event/token -> feature store -> vector chunks -> outputs`.
+- Audit secondary-use/training toggles per running service/contract version.
 
 ### 28.4. Retention workflow
 
@@ -1761,46 +1761,46 @@ flowchart LR
     STOP --> BACK --> EVI
 ```
 
-### 28.5. Models khác row-store
+### 28.5. Models differ from row stores
 
-Nếu data đã được dùng train model, deletion/unlearning cần capability review. Không hứa model weights không còn influence chỉ vì vector record đã xóa; nêu rõ giới hạn và lựa chọn ngăn future use, retraining/unlearning nếu phù hợp với thực tế vendor.
+If data already influenced trained model weights, evaluate unlearning limits honestly. Never promise model weights forgot an individual merely because a vector row vanished — document constraints, disable future training reuse, and evaluate retraining/unlearning if feasible.
 
 ### 28.6. Evidence matrix
 
-| Target | Evidence khả dụng | Hạn chế |
+| Target | Available evidence | Limitations |
 | --- | --- | --- |
-| Raw analytics events | API delete job + scoped readback | Có thể chưa xét cold copies |
-| Feature store | Index lookup by versioned feature keys | Có thể thiếu offline snapshots |
-| Vector index | Chunk ID count/readback | Không tự xử lý model weights |
-| Prompts/logs | Vendor attestation/config | Không phải luôn per-prompt visibility |
-| Training experiments | Contract/product-specific capability | Không hứa unlearning tuyệt đối |
-| Backups | Vendor lifecycle assurance | Không direct physical verification |
+| Raw analytics events | API delete job + scoped readback | May omit cold archive copies |
+| Feature store | Lookup by versioned feature keys | Offline training snapshots may linger |
+| Vector index | Chunk count / readback checks | Does not touch model weights |
+| Prompts/logs | Vendor attestations/settings | Rarely per-prompt customer visibility |
+| Training experiments | Product/contract-specific capabilities | Cannot guarantee complete unlearning |
+| Backups | Vendor lifecycle assurances | Zero direct physical inspection |
 
 ### 28.7. Negative tests
 
-Một user đã opt-out không phát events mới; nightly ingestion không re-create; unknown version không tự public; synthetic note có canary không lộ sang partner index; deletion job accepted không thành verified; backup/model limitations được report.
+Opted-out users emit zero fresh events; nightly jobs do not resurrect; unknown versions fail closed; synthetic canary notes stay absent from partner indexes; accepted deletion jobs stay distinct from verified; backup/model gaps appear openly in reports.
 
-### 28.8. Bài học
+### 28.8. Lesson
 
-**Third-party retention cho analytics/AI phải bao phủ raw inputs, outputs, features, vectors, logs và khả năng tái tạo**, không dừng ở bảng subject profile; model weights có đặc tính khác database rows nên cần nói đúng khả năng kiểm chứng.
+**Third-party retention for analytics/AI spans raw inputs, outputs, features, vectors, logs, and regeneration loops** — far beyond profile tables — and model weights demand honest statements of verification limits.
 
-## 29. Incident response khi vendor giữ dữ liệu quá hạn hoặc xử lý trái mục đích
+## 29. Incident response for vendor over-retention or purpose misuse
 
-### 29.1. Tín hiệu
+### 29.1. Warning signals
 
-- Vendor vẫn trả personal data sau khi deletion đã báo completed.
-- New SDK tự gửi thêm email/device IDs không nằm trong approved field contract.
-- Old provider vẫn nhận webhook sau termination.
-- Subprocessor mới được thêm mà không qua review theo contract.
-- AI vendor lưu prompt/logs hoặc dùng data theo điều khoản khác approved processing purpose.
-- Backup restore làm deleted subject reappear.
-- Vendor admin/export account tải nhiều records ngoài purpose.
-- Deletion API credential expired khiến jobs overdue.
-- DPA/retention config không khớp current vendor service version.
+- Vendor still returns personal data after reported deletion completion.
+- Upgraded SDK silently ships emails or device IDs beyond approved field contracts.
+- Offboarded provider still receives webhooks post-termination.
+- New subprocessor added without contractual review.
+- AI vendor logs prompts or trains under terms outside approved purposes.
+- Backup restore revives deleted subjects.
+- Vendor admin/export account bulk-downloads records out of purpose.
+- Expired deletion API credentials cause SLA backlogs.
+- Live vendor settings drift out of sync with DPA/retention policies.
 
-Không phải finding nào cũng chứng minh vi phạm pháp luật hay unauthorized disclosure; cần scope, evidence, role và obligations assessment.
+Not every signal confirms statutory violation or unauthorized disclosure — assess exact scope, evidence, roles, and duties carefully.
 
-### 29.2. Quy trình
+### 29.2. Workflow
 
 ```mermaid
 flowchart TD
@@ -1817,31 +1817,31 @@ flowchart TD
     DET --> SC --> CON --> EVI --> MAP --> RES --> FIX --> TEST --> OBL --> CLOSE
 ```
 
-Containment có thể diễn ra song song với evidence preservation. Không chờ điều tra xong mới ngừng field overcollection đang diễn ra, nhưng tránh xóa chứng cứ có hold hợp lệ.
+Containment runs alongside evidence preservation: stop ongoing overcollection immediately without wiping forensic proof under valid holds.
 
 ### 29.3. Credential compromise
 
-Nếu vendor API token lộ trong logs, rotate/revoke theo incident policy, xác định quyền cụ thể và phạm vi sử dụng có evidence. Không copy token vào email/chat để trao đổi. Một token đã revoke không xóa dataset/vendor copy đã tạo trước.
+When vendor API tokens leak into logs, rotate/revoke per incident runbooks and trace exact scope and observed usage without pasting tokens into chats/emails. Remember revoking tokens never purges vendor datasets created earlier.
 
 ### 29.4. Vendor unavailability
 
-Vendor bị outage và không thực thi deletion: giữ target ở `RETRY_PENDING/OVERDUE/UNKNOWN`, stop/limit new transfers theo risk, escalate contract contacts và ghi time-based SLA stage. Không tự “completed” vì queue đã gửi.
+During vendor outages blocking deletions, hold targets at `RETRY_PENDING` / `OVERDUE` / `UNKNOWN`, pause risky upstream transfers, escalate via vendor contacts, and track SLA windows rather than falsely marking `"completed"` on queue enqueue.
 
-### 29.5. Third-party breach
+### 29.5. Third-party breaches
 
-Nếu vendor báo breach, cần phân biệt data từng được gửi, có thể còn lưu, actual impacted scope, subprocessors, export/access logs, unknown coverage và obligations. Dùng protected case evidence; không yêu cầu vendor gửi full personal dataset qua public ticket để “xác minh”.
+When vendors announce breaches, separate data originally transmitted, data plausibly still retained, confirmed impacted scope, subprocessors, access/export logs, blind spots, and notification duties. Protect evidence securely rather than asking vendors to ship raw customer files across public tickets for `"verification."`
 
 ### 29.6. Historical data
 
-Sửa retention setting từ hôm nay không tự xóa historic backups/exports. Phải xử lý versioned assets, old DPA/terms, recipients và copies trong incident scope; phân biệt chính sách hiện tại với thời kỳ xảy ra lỗi.
+Fixing retention configs today leaves historical backups and exports intact. Trace versioned assets, legacy DPAs, recipients, and historical copies active during the incident window rather than auditing only today's settings.
 
-### 29.7. Có thể cần pháp lý/hợp đồng
+### 29.7. Legal and contractual reviews
 
-Luật/quy định, nghĩa vụ báo cáo, legal hold, data subject rights và trách nhiệm controllers/processors khác theo jurisdiction/context. Không áp một deadline giả định cho mọi sự cố. Security/privacy/legal owners xác định scope và timing.
+Reporting duties, statutory deadlines, legal holds, subject rights, and controller/processor obligations vary by jurisdiction and contract. Security/privacy/legal owners determine scope and timelines without hardcoding arbitrary universal deadlines.
 
-### 29.8. Đóng incident đúng mức
+### 29.8. Accurate incident closure
 
-Một case có thể kết thúc phần kỹ thuật và giữ các assurance items còn theo dõi. Báo:
+An incident can conclude technical fixes while leaving monitored assurance items open:
 
 ```text
 confirmed finding: vendor contact active after deletion due
@@ -1853,115 +1853,115 @@ legal review: COMPLETED_FOR_THIS_CASE
 remaining action: review on stated due date
 ```
 
-Không biến `PARTIAL` thành `ALL_COPIES_PURGED` vì muốn dashboard xanh.
+Never turn `PARTIAL` into `ALL_COPIES_PURGED` just to make executive dashboards green.
 
-## 30. Ma trận kiểm thử chấp nhận Third-party retention
+## 30. Third-party retention acceptance testing matrix
 
-### 30.1. Inventory, purpose và contract
+### 30.1. Inventory, purpose, and contracts
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| Vendor inventory | Approved vendors được list | Có owner/role/purpose |
-| Shadow vendor | Unapproved file share được phát hiện | Incident/triage, không coi catalog complete |
-| Purpose mismatch | Analytics vendor nhận support note | Reject/contain |
-| Field projection | Notification payload có grade | Contract test fail |
-| Unknown field | SDK thêm deviceId | REVIEW_REQUIRED |
-| New subprocessor | Vendor notice cập nhật | Review impact/region/purpose |
-| Vendor role changed | New independent use clause | Legal/privacy reassessment |
-| DPA version drift | Terms updated | Re-review current config/contract |
-| Data residency change | New region | Transfer/security review |
-| Retention unsupported | Vendor không delete per subject | Block/mitigate under authority |
-| Training defaults | AI feature bật secondary use | Check approved terms/config |
-| Contract terminated | New calls còn gửi data | Stop and incident |
-| Offboarded vendors | Old dataset còn | Track open disposition |
+| Vendor inventory | Approved vendors cataloged | Owners, roles, and purposes recorded |
+| Shadow vendor | Unapproved file share spotted | Trigger incident triage; mark catalog incomplete |
+| Purpose mismatch | Analytics vendor receives support note | Reject and contain |
+| Field projection | Notification payload carries grade | Contract test fails |
+| Unknown field | SDK adds `deviceId` | `REVIEW_REQUIRED` |
+| New subprocessor | Vendor notice updates list | Impact/region/purpose review |
+| Vendor role shift | New independent-use clause | Legal/privacy reassessment |
+| DPA version drift | Terms updated silently | Re-review live configs vs contract |
+| Residency change | Vendor shifts region | Transfer/security review triggered |
+| Retention unsupported | Vendor lacks per-subject delete | Block/mitigate under authority |
+| Training defaults | AI feature enables secondary use | Verify approved terms/settings |
+| Contract terminated | New calls still transmit data | Halt immediately; incident opened |
+| Offboarded vendors | Historical dataset persists | Open disposition tracked |
 
-### 30.2. Policy/clock/triggers/holds
+### 30.2. Policies, clocks, triggers, and holds
 
-| Test | Input | Kết quả |
+| Test | Input | Expected outcome |
 | --- | --- | --- |
-| Purpose completed | Notification delivered | Correct policy evaluation |
-| Original vs retry timestamp | Same event redelivered | Retention clock not refreshed wrongly |
-| Delayed ingestion | Old event late | Late-event rule applied |
-| Missing trigger | No caseClosedAt | REVIEW_REQUIRED, not arbitrary date |
-| Timezone boundary | Daylight/calendar change | Correct cutoff |
-| Leap-day rule | Calendar-based duration | Deterministic expected date |
-| Legal hold | Hold active | Disposition paused only in scope |
-| Hold release | Hold removed | Policy re-evaluated |
-| Overlapping obligations | Same field 2 purposes | Correct precedence/segregation |
-| Policy v1→v2 | Existing old records | Effective-version semantics documented |
-| Exception expiry | Temporary migration hold | Escalate/trigger disposition |
-| Unknown legal basis | Ambiguous preservation | Review rather than blind delete/retain |
-| Wrong trigger | Contract end vs event time | Detection/decision correction |
+| Purpose ended | Notification delivered | Accurate policy decision |
+| Original vs retry timestamp | Event redelivered | Retention clock does not reset |
+| Delayed ingestion | Old event arrives late | Late-event policy applies |
+| Missing trigger | Absent `caseClosedAt` | `REVIEW_REQUIRED`, no arbitrary date |
+| Timezone boundaries | DST / calendar cutovers | Deterministic cutoff |
+| Leap-day rule | Calendar-based durations | Exact expected due date |
+| Legal hold | Hold active | Disposition pauses strictly in scope |
+| Hold release | Hold lifted | Re-evaluate policy cleanly |
+| Overlapping rules | Same field across 2 purposes | Clean precedence/segregation |
+| Policy v1 -> v2 | Legacy records exist | Effective-version rule honored |
+| Exception expiry | Migration hold ends | Escalate and trigger disposition |
+| Ambiguous basis | Unclear preservation rule | Review instead of blind wipe/keep |
+| Wrong trigger | Contract end vs event timestamp | Correction flagged |
 
-### 30.3. Orchestration và vendor API
+### 30.3. Orchestration and vendor APIs
 
-| Test | Tình huống | Kết quả |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| No authority | Caller sends vendor delete | Denied, audit |
-| Wrong tenant mapping | A maps to B vendor ID | Prevent deletion |
-| Target stale | Contract/policy version changed | Reject/re-evaluate |
-| Hold race | Hold created after claim | Dispatch re-check blocks |
-| Concurrent scheduler | Two workers claim same target | At-most-one claim/duplicate-safe |
-| Outbox rollback | Case creation transaction fails | No orphan publish |
-| Duplicate command | Same commandRef twice | Idempotent target effect |
-| 202 accepted | Vendor async job | NOT verified yet |
-| 204 no content | Ambiguous endpoint semantics | Contract-specific interpretation |
-| 404 wrong credentials | Readback absent | Must not count verified |
-| Rate limit 429 | Many targets | Backoff and deadline monitoring |
-| 401/403 | Credential invalid | Escalation, no infinite spam |
-| Network timeout | Response unknown | Reconcile before dangerous retry |
-| Vendor job failed | Explicit failure | RETRY/PARTIAL, not success |
-| Vendor account closed | API unavailable | Contract offboarding path |
-| Policy service outage | Unknown authorization | Safe failure |
-| Retry after hold | Hold status changed | Revalidate |
+| Lacks authority | Unprivileged caller requests vendor delete | Denied and audited |
+| Wrong tenant mapping | Tenant A resolves Tenant B vendor ID | Cross-tenant deletion blocked |
+| Stale target | Contract/policy version shifted | Reject and re-evaluate |
+| Hold race | Hold placed between claim and dispatch | Pre-dispatch recheck blocks |
+| Concurrent schedulers | Two workers race on same target | Safe claiming; no duplicates |
+| Outbox rollback | Case creation fails mid-tx | Zero orphan commands published |
+| Duplicate command | Same `commandRef` sent twice | Idempotent target behavior |
+| 202 accepted | Vendor async job started | Not marked verified yet |
+| 204 no content | Ambiguous endpoint behavior | Apply contract-verified semantics |
+| 404 bad credentials | Readback fails from auth issue | Must not count as verified |
+| Rate limit 429 | Burst targets hit quota | Backoff + SLA deadline tracking |
+| 401/403 | Invalid credential | Escalate without retry storms |
+| Network timeout | Ambiguous outcome | Reconcile before unsafe retry |
+| Vendor job failed | Explicit failure reported | `RETRY`/`PARTIAL`, never success |
+| Vendor account closed | APIs offline | Execute contractual offboarding path |
+| Policy service down | Unreachable authority | Fail safe |
+| Retry after hold | Hold state flipped | Revalidate cleanly |
 
-### 30.4. Verification và evidence
+### 30.4. Verification and evidence
 
-| Test | Tình huống | Kết quả |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| Read-after-delete | Correct tenant/id/scope | Non-retrievable in tested scope |
-| Wrong scope verifier | Query wrong region | UNKNOWN, not PASS |
-| Eventual consistency | Index delayed | Verify after documented window |
-| Vendor attestation | No API to inspect backup | ASSURED_BY_ATTESTATION, not physical proof |
-| Partial records | Contact gone, logs stay | PARTIAL/exception |
-| Unknown backup | Vendor no info | UNKNOWN_BACKUP_COVERAGE |
-| Subprocessor reply | A says B done | State evidence type/limits |
-| Audit raw PII | Retention log has email | Test fail |
-| Evidence replay | Same certificate reused for unrelated case | Reject scope mismatch |
-| Manual “done” flag | Operator overrides without proof | Restricted/approved workflow |
-| Approved exception | Hold data retained | Explicit exception state |
-| Completion report | Target still pending | Overall not deleted |
+| Read-after-delete | Valid tenant, ID, and scope | Non-retrievable in tested scope |
+| Wrong-scope verifier | Queried wrong region | `UNKNOWN`, never `PASS` |
+| Eventual consistency | Search index propagation lag | Re-verify post consistency window |
+| Vendor attestation | Zero backup inspection APIs | `ASSURED_BY_ATTESTATION`, not physical proof |
+| Partial disposition | Contact wiped, logs remain | `PARTIAL`/documented exception |
+| Unknown backups | Vendor silent on backups | `UNKNOWN_BACKUP_COVERAGE` |
+| Subprocessor reply | A claims B purged | Record evidence tier and limits |
+| PII in audit | Email logged inside retention ledger | Test fails |
+| Evidence replay | Reusing old certificate across cases | Reject scope mismatch |
+| Manual `"done"` flag | Operator overrides lacking proof | Restricted/approved workflow enforced |
+| Approved exception | Held data preserved | Explicit exception state |
+| Aggregate reporting | Pending target remains | Overall not marked deleted |
 
-### 30.5. Downstream/copies/lifecycle
+### 30.5. Downstream copies and lifecycle
 
-| Test | Tình huống | Kết quả |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| Scheduled sync | Deleted subject re-uploaded | Gate blocks |
-| Kafka replay | Historical event resurfaces | Tombstone/reconciliation |
-| Read replica | Vendor deletion asynchronous | Convergence checked |
-| Search index | Raw data gone, index hit remains | Additional disposition |
-| Immutable backup | Restore old snapshot | Reapply deletion ledger before service |
-| Object versioning | Delete current file only | Historical versions tracked |
-| Signed link | URL revoked | Not claim offline copies erased |
-| Shared drive export | Old CSV exists | Inventory/recipient follow-up |
-| Vendor logs | Raw email in proxy traces | Separate retention controls |
-| Subprocessor | Old storage remains | Contract assurance tracked |
-| Offboarding | Old webhook subscription | Disable and verify |
-| Migration temp file | Full gradebook export | TTL/cleanup and restricted access |
-| AI feature store | Input deleted | Feature/embedding lineage evaluated |
-| Model weights | Vendor says unlearning done | Capability/evidence limitations recorded |
+| Scheduled sync | Deleted user re-uploaded | Ingestion gate blocks |
+| Kafka replay | Old event re-emits | Tombstone/ledger blocks resurrection |
+| Read replicas | Async vendor delete propagation | Verify convergence |
+| Search index | Raw record gone, index still matches | Execute downstream disposition |
+| Immutable backup | Stale snapshot restored | Reapply deletion ledger pre-serving |
+| Object versions | Deleted current key only | Track prior versions |
+| Signed link | URL revoked | Do not claim offline downloads erased |
+| Shared drive CSV | Stale export exists | Inventory and recipient follow-up |
+| Vendor logs | Raw emails inside proxy logs | Enforce separate log retention |
+| Subprocessors | Old storage buckets survive | Track contractual assurance |
+| Offboarding | Stale webhook stays wired | Disable and negative-test |
+| Migration temp file | Full gradebook staging dump | Strict TTL, cleanup, restricted ACL |
+| AI feature store | Input deleted | Audit feature/embedding lineage |
+| Model weights | Vendor claims unlearning done | Record capability/evidence bounds |
 
-### 30.6. Positive cases
+### 30.6. Positive test cases
 
-Controls không chỉ chặn:
+Controls preserve valid operations:
 
-- Vendor được phép nhận đúng minimal event và gửi thông báo.
-- Grade vendor giữ evidence hợp lệ trong purpose/hold, nhưng không dùng unrelated marketing.
-- Contact subject được xóa sau purpose expiry khi không còn reason giữ.
-- Retry vendor API idempotent, audit state không mâu thuẫn.
-- Scoped read-after-delete xác nhận record absent đúng ID/account.
-- Aggregated partner report được duyệt vẫn cung cấp utility và privacy constraints.
-- Offboarding chuyển dữ liệu hợp lệ, kiểm integrity và dừng nguồn cũ.
+- Authorized vendors receive minimal events and send notifications reliably.
+- Grading vendors preserve appeal evidence under active scope without marketing reuse.
+- Contacts purge cleanly after purpose expiry when zero retention grounds survive.
+- Idempotent retries avoid conflicting audit states.
+- Scoped read-after-delete confirms record absence cleanly.
+- Vetted aggregate partner reports preserve utility and privacy.
+- Offboarding migrates legitimate data intact while halting legacy ingress.
 
 ### 30.7. Synthetic test fixtures
 
@@ -1987,9 +1987,9 @@ retention_integration_fixture:
   forbid_real_personal_data: true
 ```
 
-Không dùng người thật/production credentials để kiểm thử deletion end-to-end. Với vendor sandbox, xác minh dữ liệu giả không bị route sang production và xác định sandbox retention/terms.
+Never test end-to-end deletion with real users or live credentials. When targeting vendor sandboxes, confirm synthetics stay isolated from production and check sandbox retention rules.
 
-### 30.8. Trạng thái test
+### 30.8. Test status taxonomy
 
 ```text
 PASS: expected postcondition observed in the tested scope
@@ -1999,274 +1999,274 @@ REVIEW_REQUIRED: contract/authority/exception unresolved
 NOT_APPLICABLE: scoped out with documented reason
 ```
 
-Không xếp UNKNOWN thành PASS hay FAILED theo cảm tính; cần owner và next action cho gap.
+Never fudge `UNKNOWN` into `PASS` or `FAIL` arbitrarily — assign owners and follow-ups for every gap.
 
-## 31. Những nhầm lẫn thường gặp
+## 31. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách tiếp cận |
+| Misconception | Why it is wrong | Proper approach |
 | --- | --- | --- |
-| “Database đã xóa thì vendor cũng xóa.” | Copies/queues/logs độc lập | Third-party lineage và disposition |
-| “Vendor là SaaS nên họ tự chịu hết.” | Vai trò/pháp luật/contract phụ thuộc purpose | RACI + DPA/capability |
-| “Mọi vendor đều là processor.” | Có thể independent/joint controller | Phân tích vai trò theo activity |
-| “Một DPA áp cho mọi mục đích.” | Terms/roles/categories thay đổi | Purpose/version-specific review |
-| “Có DPA tức hệ thống đã enforce.” | Contract khác runtime | Verify API/config/actual outputs |
-| “Vendor gửi email xóa xong là physical purge.” | Attestation có phạm vi/giới hạn | Ghi exact evidence type |
-| “HTTP 202 nghĩa đã xóa.” | Chỉ accepted job | Poll/verify |
-| “HTTP 404 nghĩa đã xóa.” | Có thể wrong ID/scope/permissions | Verify identity + retrievability |
-| “Không tìm thấy trong API là không còn backup.” | Hidden archives/replicas | Backup assurance separately |
-| “Xóa file primary tức hết mọi object versions.” | Versioning/replicas/exports | Per-target verification |
-| “Revoke signed URL tức file bị xóa.” | Access revoke khác delete | Track remaining copies |
-| “Hết hợp đồng thì mọi dữ liệu xóa ngay.” | May have justified post-term obligations | Exit plan + exceptions |
-| “Trả data lại cho mình nghĩa vendor xóa.” | Return creates new copy, vendor may retain | Return/deletion separate |
-| “Subprocessors luôn tự nhận deletion.” | Chain/contract and tooling vary | Flow-down + evidence |
-| “Danh sách subprocessor hiện tại đủ lịch sử.” | Previous recipients/copies remain | Versioned historical inventory |
-| “Vùng lưu trữ được duyệt = retention compliant.” | Region không hạn duration | Separate location/TTL/access |
-| “Không có email thì anonymous.” | Stable IDs/QIs/embeddings linkable | Context/risk assessment |
-| “SHA-256 email làm public dữ liệu.” | Dictionary and linkage risk | Purpose-scoped token/HMAC review |
-| “Aggregate luôn an toàn.” | Small groups/cross-release | Disclosure review |
-| “AI provider luôn dùng mọi prompt train.” | Terms/config khác theo product | Verify current contract/settings |
-| “AI provider không bao giờ train.” | Không thể suy mọi account/service | Verify exact product/terms |
-| “Xóa prompt nghĩa model quên 100%.” | Model weights/history/derivatives khác row-store | Capability/limitations |
-| “Vector float[] không phải personal data.” | May encode semantic/linkability | Derived classification |
-| “SDK chỉ thu fields mình gọi.” | Auto-collection có thể bật | Inspect actual network output |
-| “Partner chỉ có dashboard aggregate.” | Raw events ở upstream | Inventory underlying stores |
-| “Retention là một TTL cho mọi dataset.” | Multiple purposes/legal duties | Matrix per category and trigger |
-| “Clock tính từ updated_at luôn đúng.” | Retry/update khác trigger hợp lệ | Explicit event/purpose trigger |
-| “Một retry cho thêm retention window.” | Có thể kéo dài vô hạn | Preserve original semantics |
-| “Hết purpose nghĩa xóa cả audit bắt buộc.” | Nghĩa vụ giữ có thể khác | Minimal justified exceptions |
-| “Legal hold cho phép dùng data cho marketing.” | Hold chỉ preservation | Separate processing rights |
-| “Legal hold có thể blanket vô hạn.” | Scope/owner/review cần rõ | Scoped, time-reviewed hold |
-| “SubjectRef opaque là không nhạy.” | Linkable + mapping | Restricted ledger/catalog |
-| “Dùng email làm deletion key tiện hơn.” | PII trong commands/logs | Protected lookup at adapter |
-| “Chỉ cần role có delete API là đủ.” | Wrong account/tenant risk | Verified mapping/resource scope |
-| “Một deletion job luôn exactly-once.” | Networks/retries/worker crash | Idempotency/reconciliation |
-| “Queue message sent nghĩa vendor received.” | Transport failure/gaps | Distinct timestamps/stages |
-| “Giao dịch DB đảm bảo cả vendor API atomic.” | External system không ở cùng transaction | Outbox + eventual consistency |
-| “SQL SKIP LOCKED giải quyết mọi race.” | Hold/policy đổi ngoài transaction | Dispatch revalidation |
-| “Không thấy record sau delete nghĩa hết mọi nơi.” | Query scope/replicas/backups limited | Partial evidence |
-| “Không phản hồi sau SLA nghĩa vendor đã xử lý.” | Unknown/overdue | Escalate, never auto-PASS |
-| “Cứ xóa tất cả theo subjectRef là đúng.” | Multi-subject records/other holds | Scoped decision and accuracy |
-| “Xóa stale grade luôn tốt.” | Academic integrity/appeal evidence | Correct retention obligations |
-| “Tắt webhook là xong offboarding.” | Historical data still stored | Exit disposition and proof |
-| “Old provider không còn active = zero copies.” | Backups, logs, exports, subprocessors | Historical inventory |
-| “CI unit test mock API là full deletion verification.” | Chưa test vendor semantics/copies | Integration + assurance scope |
-| “Vendor audit report chứng minh từng record đã purge.” | Audit covers controls/time window | Match evidence type |
-| “0 overdue items là full compliance.” | Unknown vendors/coverage gaps | Denominator and risk review |
-| “Không có DLP alert nghĩa không có shadow transfer.” | Detection coverage/false negatives | Inventory and human process |
-| “Mọi data subject request phải xóa mọi thứ.” | Rights, identity, exceptions vary | Case-specific lawful decision |
-| “Nên log full email để chứng minh đã xóa.” | Ledger tạo PII copy mới | Safe refs/attestation |
-| “Khi vendor incident thì xóa evidence ngay.” | Có hold/forensic obligations | Contain and preserve minimum |
-| “Một contract v1 approval tự áp cho v2.” | Terms/dataflow/capability changed | Version-bound review |
+| "Source DB deleted -> vendor deleted too." | Copies, queues, and logs are decoupled | Map third-party lineage and disposition |
+| "SaaS vendors bear full responsibility alone." | Roles/laws/contracts depend on purpose | Define RACI + DPA + capabilities |
+| "Every vendor is a processor." | Some act as independent/joint controllers | Assess roles per activity |
+| "One DPA covers every purpose." | Terms, roles, and categories shift | Versioned purpose-specific reviews |
+| "Signing a DPA proves runtime enforcement." | Contracts differ from live configs | Verify APIs, settings, and outputs |
+| "Vendor confirmation email equals physical purge." | Attestations carry narrow scope/limits | Record exact evidence type |
+| "HTTP 202 means deleted." | Means only async job queued | Poll and verify postconditions |
+| "HTTP 404 means deleted." | Could signal wrong ID, scope, or auth | Validate identity and retrievability |
+| "Absent via API means zero backups." | Hidden snapshots and replicas persist | Track backup assurance independently |
+| "Primary file delete removes all object versions." | Versioning, replicas, and exports survive | Verify per target |
+| "Revoking signed URLs deletes files." | Access revocation != copy erasure | Track offline/downloaded copies |
+| "Contract expiry deletes everything instantly." | Valid post-term obligations may apply | Run structured exit plans + exceptions |
+| "Returning data proves vendor purged theirs." | Return spawns a copy; vendor may retain | Separate return and deletion verification |
+| "Subprocessors automatically cascade deletes." | Chains, contracts, and APIs vary | Enforce flow-down terms + evidence |
+| "Today's subprocessor webpage covers history." | Former processors keep old copies | Maintain versioned historical registers |
+| "Approved storage region equals compliant retention." | Residency never caps duration | Track locations, TTLs, and access separately |
+| "Omitting email guarantees anonymity." | Stable IDs, QIs, and embeddings link back | Perform context/risk reviews |
+| "SHA-256 of emails makes data public." | Vulnerable to dictionary/linkage attacks | Apply keyed HMAC/token governance |
+| "Aggregates are always safe." | Small cells and overlap re-identify | Run disclosure reviews |
+| "AI vendors train on every prompt." | Policies vary by tier/contract/config | Check live contract and account settings |
+| "AI vendors never train." | Cannot generalize blindly across tiers | Verify exact SKU/terms |
+| "Deleting prompts makes models forget 100%." | Model weights differ from DB rows | Document unlearning capabilities/limits |
+| "Float[] vectors aren't personal data." | Encode semantic/linkable meaning | Classify and govern derived vectors |
+| "SDKs collect only fields we pass explicitly." | Auto-capture may collect devices/traces | Inspect real outbound network traffic |
+| "Partner holds only dashboard aggregates." | Raw upstream events power charts | Inventory underlying stores |
+| "Retention is one fixed TTL everywhere." | Purposes and laws dictate varying rules | Maintain category/trigger matrices |
+| "Clocks anchored to `updated_at` always work." | Retries and updates shift `updated_at` | Anchor to explicit event/purpose triggers |
+| "Retries reset retention timers." | Extends lifetime endlessly | Preserve original triggers |
+| "Purpose expiry wipes mandatory audits." | Audit duties often follow separate rules | Define minimal grounded exceptions |
+| "Legal hold permits marketing reuse." | Holds allow preservation only | Segregate preservation from active use |
+| "Blanket holds can stay forever." | Over-retains unrelated cohorts | Scope holds and schedule reviews |
+| "Opaque `SubjectRef` isn't sensitive." | Still linkable via mapping tables | Lock down ledgers and catalogs |
+| "Emails make convenient deletion queue keys." | Spreads raw PII across queues/logs | Resolve protected tokens inside adapters |
+| "Holding a delete API role is sufficient." | Wrong tenant/account wipe risks | Verify mappings, scopes, negative tests |
+| "Deletion jobs always execute exactly once." | Networks, retries, and crashes interfere | Enforce idempotency and reconciliation |
+| "Queue enqueue equals vendor receipt." | Transport failures and delays happen | Separate timestamps and stages |
+| "DB transactions make vendor API calls atomic." | External APIs sit outside DB transactions | Use outboxes + eventual consistency |
+| "SQL `SKIP LOCKED` solves every race." | Holds/policies mutate outside local txs | Revalidate right before dispatch |
+| "Missing search result proves total erasure." | Scope/replica/backup limits hide copies | Record partial evidence honestly |
+| "Vendor silent past SLA means completed." | Unresolved gaps sit `UNKNOWN`/`OVERDUE` | Escalate; never auto-PASS |
+| "Wipe everything matching `subjectRef` blindly." | Multi-subject records and holds collide | Apply scoped decisions and accuracy |
+| "Deleting old grades is always good." | Destroys appeal/integrity records | Match authentic retention duties |
+| "Disabling webhooks completes offboarding." | Historical datasets stay at vendor | Execute full exit disposition |
+| "Retired vendor equals zero copies." | Backups, logs, exports, subprocessors linger | Retain historical tracking |
+| "CI unit mocks prove live vendor deletion." | Fails to test real vendor semantics/copies | Run sandbox integration + assurance reviews |
+| "Vendor audit report proves per-record erasure." | Audits sample controls over periods | Match exact evidence tier |
+| "Zero overdue targets means 100% compliance." | Unknown vendors and blind spots hide gaps | Track full denominators and risks |
+| "Zero DLP alerts means zero shadow sharing." | Detectors miss encrypted/offline channels | Pair inventories with process governance |
+| "Every data subject request wipes everything." | Rights, identities, and exceptions vary | Execute case-specific lawful decisions |
+| "Log full emails to prove we deleted them." | Spawns fresh PII copies in audit logs | Use safe refs and scoped attestations |
+| "Wipe all evidence on vendor incident." | Breaches demand preservation holds | Contain and retain minimum forensics |
+| "Contract v1 approval carries over to v2." | Terms, flows, and features changed | Enforce version-bound reviews |
 
-## 32. Câu hỏi thường gặp
+## 32. Frequently asked questions
 
-**Q1. Third-party retention khác internal retention?** Internal retention kiểm data ở systems do tổ chức vận hành; third-party retention thêm vendor responsibilities, contracts, processors/subprocessors, limited observability, external APIs/copies và verification.
+**Q1. How does third-party retention differ from internal retention?** Internal retention governs organization-run systems; third-party retention adds vendor duties, contracts, processor/subprocessor chains, partial visibility, external APIs/copies, and remote verification.
 
-**Q2. Vendor có phải luôn là processor?** Không. Vai trò phụ thuộc mục đích/cách xử lý và luật/hợp đồng; một tổ chức có thể có nhiều vai trò ở các workflows.
+**Q2. Is a vendor always a processor?** No. Roles hinge on processing purposes/means, contracts, and law; one company can hold differing roles across distinct workflows.
 
-**Q3. DPA có phải bằng chứng mọi data đã được xóa?** Không. DPA là legal/governance mechanism, còn execution evidence cần API/workflow/attestation/verification.
+**Q3. Does a DPA prove all data was deleted?** No. A DPA provides legal governance; operational proof requires APIs, workflows, attestations, and scoped verification.
 
-**Q4. Retention trigger là gì?** Mốc bắt đầu tính thời hạn, ví dụ purpose completion, record creation hoặc contract termination theo policy cụ thể.
+**Q4. What is a retention trigger?** The milestone starting a retention timer — e.g., purpose completion, record creation, or contract termination under policy.
 
-**Q5. “Giữ 30 ngày” đủ mô tả retention chưa?** Chưa; cần data scope, trigger, action, exceptions, verification và contract capabilities. Con số chỉ minh họa nếu chưa xác định basis.
+**Q5. Is "retain 30 days" a complete policy?** No; specify data scope, start trigger, disposition action, exceptions, verification, and vendor capabilities. Numbers without context remain illustrative.
 
-**Q6. Xóa source DB có làm vendor xóa không?** Không tự động, trừ khi integration workflow thực sự thông báo/điều phối và vendor thực thi đúng scope.
+**Q6. Does deleting our source DB purge vendor data?** Never automatically, unless wired workflows notify/coordinate and the vendor executes within exact scope.
 
-**Q7. API deletion trả 202 nghĩa là gì?** Thường là request accepted cho xử lý, không tự chứng minh execution/verification; xem exact API contract.
+**Q7. What does HTTP 202 from a delete endpoint mean?** Usually queued/accepted for processing — not proven execution or verification; inspect the exact API contract.
 
-**Q8. 204 có chắc mọi bản sao đã purge?** Không. HTTP status chỉ thể hiện semantics endpoint; backups/logs/subprocessors cần review riêng.
+**Q8. Does HTTP 204 confirm all copies are purged?** No. HTTP codes reflect endpoint semantics only; evaluate backups, logs, and subprocessors independently.
 
-**Q9. Vendor API trả 404 thì record đã xóa?** Có thể do wrong account, tenant, permissions hoặc ID. Verify scope, credential, mapping và expected state.
+**Q9. If a vendor API returns 404, was the record deleted?** Could stem from wrong account, tenant, permissions, or ID. Verify scope, credentials, mappings, and expected state.
 
-**Q10. Có cần xóa data trong vendor backups ngay không?** Phụ thuộc khả năng, policy, luật/hợp đồng và backup lifecycle. Cần restricted access, expiry/reconciliation, không tuyên bố physical purge khi chưa có bằng chứng.
+**Q10. Must vendor backups be wiped immediately per record?** Depends on technical feasibility, policies, laws/contracts, and backup cycles. Enforce access restrictions, expiry tracking, and restore reconciliation — never claim physical purge unproven.
 
-**Q11. Vendor không hỗ trợ per-user delete thì sao?** Re-evaluate vendor suitability, data minimization, alternative design/provider, contract/capability và legal basis; không đánh dấu completed bằng cách bỏ qua.
+**Q11. What if a vendor lacks per-user deletion?** Re-evaluate vendor suitability, minimize data upfront, explore alternate designs/vendors, review contracts/legal bases, and never fake completion by skipping it.
 
-**Q12. Subprocessor là ai?** Một bên được vendor processor dùng xử lý dữ liệu theo chain; obligations và notification phụ thuộc vai trò/law/contract.
+**Q12. What is a subprocessor?** A downstream provider engaged by a processor along the processing chain; duties and notifications depend on roles, laws, and contracts.
 
-**Q13. Tổ chức có thể kiểm trực tiếp subprocessor disk không?** Thường không; có thể dựa assurance/audit/contract theo scope, nói rõ giới hạn và tăng controls nếu risk cao.
+**Q13. Can organizations inspect subprocessor physical disks directly?** Rarely; rely on scoped assurance reports, audits, and contracts while documenting limits and tightening upstream controls for high-risk data.
 
-**Q14. Vendor gửi deletion certificate thì đủ chưa?** Là một evidence type, cần kiểm phạm vi, authority, data categories, date, assumptions và những copies ngoại lệ; không tự là forensic proof physical purge.
+**Q14. Is a vendor deletion certificate sufficient?** It is one evidence type requiring checks for scope, authority, categories, dates, assumptions, and excluded copies — not forensic disk proof.
 
-**Q15. Independent controller có phải làm theo mọi lệnh xóa của bên gửi?** Không tự động; cần xét vai trò và nghĩa vụ độc lập theo luật/hợp đồng. Không hứa thay điều vendor không thuộc authority của mình.
+**Q15. Must an independent controller obey every sender delete order?** Not automatically; independent statutory roles and obligations apply. Never promise deletions outside your legal authority.
 
-**Q16. Hold có nghĩa gì?** Preservation exception có căn cứ, giới hạn scope/review, không cho phép unrelated business use.
+**Q16. What is a hold?** A grounded preservation exception bounded by scope and review that never unlocks unrelated commercial processing.
 
-**Q17. Một record nhiều mục đích thì retention tính thế nào?** Cần map purpose/categories và obligations, có thể tách records/fields/archives hoặc áp policy precedence và restricted use.
+**Q17. How do we handle one record serving multiple purposes?** Map all purposes/categories and obligations, segregate fields/records/archives where feasible, or apply clear policy precedence alongside strict access restrictions.
 
-**Q18. Consent withdrawal luôn xóa toàn bộ vendor data?** Không thể khái quát; xem mục đích, lawful basis, exceptions và rights applicable. Nhưng phải dừng xử lý theo purpose không còn được phép.
+**Q18. Does consent withdrawal always erase all vendor data?** Cannot generalize; check purposes, lawful bases, exceptions, and applicable rights — while stopping processing for the withdrawn purpose.
 
-**Q19. Retention có tự refresh khi event retry?** Không mặc định; phải theo trigger policy, tránh kéo dài data vô hạn do re-delivery.
+**Q19. Should retries reset retention clocks?** Not by default; anchor to valid triggers so retries never stretch retention indefinitely.
 
-**Q20. Dùng UTC có giải quyết hết deadline không?** Giúp lưu timestamp nhất quán; vẫn phải định nghĩa calendar days, business days, timezone legal trigger và leap/daylight scenarios.
+**Q20. Does storing timestamps in UTC solve deadline math?** It normalizes storage, yet policies must still define calendar vs business days, legal timezone boundaries, and leap/DST edge cases.
 
-**Q21. Có nên đưa raw email vào deletion event?** Hạn tối đa; dùng safe subject/target refs trong queue, vendor adapter resolve trong trusted boundary nếu API cần.
+**Q21. Should deletion commands carry raw email addresses?** Minimize aggressively; queue safe subject/target refs and resolve emails inside trusted adapters only when vendor APIs mandate it.
 
-**Q22. Opaque ID có anonymous không?** Không, nếu vẫn linkable/mappable đến subject; bảo vệ như sensitive reference.
+**Q22. Are opaque IDs anonymous?** No, if mappable back to individuals; protect them as linkable references.
 
-**Q23. Vendor SDK analytics có thể thu gì?** Theo config/product có thể có IDs, IP, device data, events, custom attributes. Cần kiểm actual network traffic/fields, không chỉ docs.
+**Q23. What can vendor analytics SDKs collect?** Depending on configs/products: device IDs, IPs, events, and custom attributes. Audit live network traffic rather than reading marketing docs alone.
 
-**Q24. Aggregated reports có thể giữ lâu hơn raw data?** Có thể nếu disclosure assessment và purpose/contract cho phép; không tự public chỉ vì là aggregate.
+**Q24. Can aggregates live longer than raw records?** Often yes once vetted by disclosure assessments and contracts/purposes — never publish blindly just because values are counts.
 
-**Q25. Hash email đủ để tránh rights/retention không?** Không. Linkability/dictionary risks vẫn có; xử lý theo context.
+**Q25. Does hashing emails waive retention/rights?** No. Dictionary and cross-system linkage risks keep them in scope.
 
-**Q26. Xóa prompt khỏi API provider có xóa model weights?** Không thể suy; training/unlearning khác row deletion, capability/terms cần review.
+**Q26. Does deleting an API prompt purge AI model weights?** Never assume so; training/unlearning differs from row deletion and demands capability/terms verification.
 
-**Q27. Có phải AI vendor luôn dùng input để train?** Không; chính sách phụ thuộc sản phẩm/contract/settings/version. Cần xác minh current option.
+**Q27. Do all AI vendors train on inputs?** No; policies vary by SKU, contract, config, and version. Verify live account options.
 
-**Q28. Vector embeddings cần retention không?** Có thể có vì derived data có linkability/inference risk; quản lý source-to-chunk-to-index lineage.
+**Q28. Do vector embeddings require retention lifecycles?** Typically yes due to linkability and inference risk; manage `source -> chunk -> index` lineage cleanly.
 
-**Q29. Nếu chỉ dùng vendor dashboard, có raw data không?** Có thể vendor vẫn lưu events; kiểm dataflow, not UI alone.
+**Q29. If we only look at dashboards, does the vendor still store raw rows?** Frequently yes; trace upstream ingestion flows rather than judging by UI charts.
 
-**Q30. Offboarding kết thúc khi đã revoke API key?** Không. Cần stop transfers, export/migrate đúng scope, disposition historical data và assurance.
+**Q30. Does revoking API keys finish offboarding?** No. Stop new ingestion, export/migrate cleanly, dispose of historical data, and verify assurances.
 
-**Q31. Có thể giữ data ở old vendor để rollback?** Chỉ nếu time-bound purpose/authority rõ, controls và expiry; không blanket indefinite.
+**Q31. Can we leave data with an old vendor "just in case for rollback"?** Only under explicit time-boxed authority, strict access controls, and scheduled disposal — never indefinitely.
 
-**Q32. Vendor backup restore có thể làm deleted records trở lại?** Có nếu không reconcile deletion ledger/tombstones; cần restore guard theo năng lực vendor.
+**Q32. Can vendor backup restores resurrect deleted records?** Yes unless reconciled against deletion ledgers/tombstones; demand restore guards aligned with vendor capabilities.
 
-**Q33. Evidence ledger có được chứa email không?** Nên lưu safe refs, scope, outcome, contract/policy versions; nếu direct ID thật cần, dùng protected mapping với quyền/TTL phù hợp.
+**Q33. Should evidence ledgers store raw emails?** Store safe refs, scopes, outcomes, and policy/contract versions; keep any mandatory direct-ID mappings inside strictly governed vaults.
 
-**Q34. Khi vendor không trả lời thì đánh dấu gì?** UNKNOWN/OVERDUE/ESCALATION, không PASS; cần owner và next action.
+**Q34. How should unresponsive vendors be flagged?** Mark `UNKNOWN`/`OVERDUE`/`ESCALATION`, never `PASS`; assign owners and follow-ups.
 
-**Q35. Exactly-once delivery có chắc không?** Không tự có với queues/outbox/external API; dùng idempotency, durable state và reconciliation.
+**Q35. Is exactly-once deletion delivery guaranteed?** No across queues and external APIs; build idempotency, durable state tracking, and reconciliation.
 
-**Q36. Làm sao tránh xóa sai tenant?** Verified actor/resource/tenant mapping, versioned vendor ID, authorization, negative tests và scope recheck trước dispatch.
+**Q36. How do we avoid deleting the wrong tenant's data?** Bind verified actor/resource/tenant mappings, versioned vendor IDs, strict authorization, negative tests, and pre-dispatch rechecks.
 
-**Q37. Tại sao cần kiểm hold lại ngay trước dispatch?** Hold/policy có thể thay đổi sau scheduling; một quyết định cũ không nên tự điều khiển hành động destructive.
+**Q37. Why recheck legal holds immediately before dispatch?** Holds or policies change between queuing and execution; stale scheduling decisions must not trigger improper wipes.
 
-**Q38. Tại sao cần audit theo target?** Một case có nhiều vendors/stores/copies với trạng thái khác nhau; aggregate “done” che gaps.
+**Q38. Why track outcomes per target instead of per case?** One request spans multiple vendors/stores/copies moving at different speeds; global `"done"` masks open gaps.
 
-**Q39. Nếu read-after-delete trả không có dữ liệu thì đã chứng minh gì?** Không retrievable theo chính query/identity/scope/thời điểm đã kiểm; không phải physical purge mọi backups.
+**Q39. What does a clean read-after-delete check actually prove?** That the tested record is unretrievable via that exact query, identity, scope, and timestamp — not physical purge across all backups.
 
-**Q40. Vendor attest khác customer verify?** Attestation là cam kết/assurance có phạm vi; customer verify dựa observation trong quyền của họ. Ghi loại evidence chính xác.
+**Q40. How do vendor attestations differ from customer verification?** Attestations are vendor assurances within stated bounds; customer verification rests on direct authorized observation. Label evidence accurately.
 
-**Q41. Nếu một subprocessor unknown thì có nghĩa breach?** Không tự động; là coverage gap cần review/mitigation, không chứng minh có hay không unauthorized transfer.
+**Q41. Does an `UNKNOWN` subprocessor prove a breach?** Not automatically; it marks a governance gap demanding review and risk mitigation without assuming disclosure.
 
-**Q42. Shadow IT xử lý sao?** Discovery/DLP/procurement/governance, stop unapproved sharing, assess recipient copies/incident và đưa vào inventory.
+**Q42. How should Shadow IT be handled?** Combine discovery, DLP, procurement, and governance to halt unapproved flows, scope existing copies/incidents, and catalog valid needs.
 
-**Q43. Có thể xóa mọi delivery logs không?** Cần phân biệt raw content, security/transaction evidence, obligations và minimal metadata; quyết định theo purpose/law/contract.
+**Q43. Must we purge every delivery log immediately?** Distinguish raw payloads, security/transaction evidence, statutory duties, and minimal metadata per purpose/law/contract.
 
-**Q44. Khi vendor báo breach cần làm gì?** Contain active transfers/access, scope affected records/regions/subprocessors, preserve minimum evidence, assess legal notifications và fix controls.
+**Q44. What comes first when a vendor reports a breach?** Contain active transfers/access, scope affected data/regions/subprocessors, preserve minimal forensic evidence, assess statutory notices, and fix root causes.
 
-**Q45. Một hợp đồng mới tự áp cho dữ liệu cũ?** Không mặc định; phải có policy version/effective rules và legal/contract review.
+**Q45. Do new contracts apply retroactively to historical records?** Never by default; establish explicit policy-version effective rules and legal/contract sign-off.
 
-**Q46. Retention KPIs đẹp có chứng minh compliance?** Không nếu không rõ denominator, unknown vendors, audit coverage và actual execution.
+**Q46. Do green retention KPIs prove compliance?** Not without honest denominators, coverage of unknown vendors, audit scope, and live execution verification.
 
-**Q47. Cần test vendor deletion như thế nào?** Synthetic records, controlled API call, asynchronous status, scoped readback và limitation notes; không dùng real subject data tùy tiện.
+**Q47. How should we test vendor deletion safely?** Use synthetic records, authorized API calls, async polling, scoped readbacks, and honest limitation notes — never casual production PII.
 
-**Q48. Có nên đặt một duration chung cho mọi vendor?** Không nếu categories/purposes/regulations khác; cần retention matrix và trigger semantics.
+**Q48. Should every vendor share one universal retention period?** No when categories, purposes, and regulations differ; maintain granular matrices and explicit triggers.
 
-**Q49. Data subject cần được thông báo gì?** Theo rights/contract/luật áp dụng; tránh hứa deletion beyond evidence và không lộ dữ liệu của người khác.
+**Q49. What should we communicate to data subjects?** Follow applicable rights/contracts/laws transparently without overclaiming erasure beyond evidence or leaking others' data.
 
-**Q50. Bước đầu tiên để triển khai là gì?** Inventory vendors/dataflows/roles/purposes, giảm fields transfer, lập contract/retention matrix và kiểm deletion capability trước khi kết nối production.
+**Q50. What is the first practical step?** Inventory vendors, data flows, roles, and purposes; cut unnecessary fields pre-transfer; establish contract/retention matrices; and verify deletion capabilities before production launch.
 
-## 33. Bài tập thực hành theo chủ đề
+## 33. Topic-based practice exercises
 
-Giả sử một nền tảng học tập có Spring Boot/PostgreSQL, Kafka events, email provider A, assessment vendor B, analytics SaaS C, AI provider D và cloud storage/subprocessors. Chỉ sử dụng **data synthetic và vendor sandbox được phê duyệt**; không gọi API xóa production users khi chưa có quyền.
+Assume a learning platform running Spring Boot/PostgreSQL, Kafka events, Email Provider A, Assessment Vendor B, Analytics SaaS C, AI Provider D, and cloud storage/subprocessors. Use **exclusively synthetic data and approved sandboxes**; never run destructive production calls unapproved.
 
-### 33.1. Vai trò, purpose và inventory
+### 33.1. Roles, purposes, and inventory
 
-1. Phân biệt processor, subprocessor, independent controller trong từng hoạt động xử lý.
-2. Tạo vendor inventory gồm purpose, recipients, roles và legal/contract version.
-3. Lập dataflow map từ learner profile đến email vendor và backups.
-4. Tìm các trường không cần trong payload gửi notification provider.
-5. Xác định categories của grade/answer script/certificate PDF.
-6. Đánh giá có nên gửi support free-text toàn phần cho AI provider.
-7. Tạo một subprocessor chain A→B→C có historical copies.
-8. Nêu vì sao retention không chỉ là contract expiry.
-9. Lập danh sách shadow sharing channels ngoài approved SaaS.
-10. Đề xuất cách kiểm vendor SDK tự thu IP/device IDs.
-11. Phân tích case vendor là independent controller cho một mục đích.
-12. Tạo data lineage cho `learner_ref → event_token → feature_vector`.
-13. Phân biệt active dataset, log, backup, export và offline copy.
-14. Mô tả khi data residency compliant vẫn retention overdue.
-15. Thiết kế data inventory record có trạng thái UNKNOWN cho unobserved stores.
+1. Distinguish processor, subprocessor, and independent controller across concrete processing operations.
+2. Build a vendor inventory linking purposes, recipients, roles, and contract versions.
+3. Diagram dataflows from learner profiles through the email vendor to backups.
+4. Strip superfluous fields from notification payloads.
+5. Classify grades, answer scripts, and certificate PDFs.
+6. Assess whether raw support free-text should reach the AI provider.
+7. Model a chain A -> B -> C preserving historical copies.
+8. Explain why retention spans far beyond contract expiry.
+9. List likely shadow sharing channels outside approved SaaS tools.
+10. Design verification checks catching SDK auto-collection of IPs/device IDs.
+11. Analyze a scenario where a vendor acts as independent controller for one secondary purpose.
+12. Map lineage for `learner_ref -> event_token -> feature_vector`.
+13. Contrast active datasets, logs, backups, exports, and offline copies.
+14. Describe how a residency-compliant vendor can still violate retention limits.
+15. Design an inventory schema marking unobservable vendor stores `UNKNOWN`.
 
-### 33.2. Retention rules và hợp đồng
+### 33.2. Retention rules and contracts
 
-16. Thiết kế retention matrix cho contact, delivery logs, grades và certificate.
-17. Phân biệt event timestamp, ingestion timestamp và purpose completion.
-18. Tính/giải thích deadline quanh timezone/calendar-day boundary theo policy giả lập.
-19. Mô phỏng retry event không được refresh TTL ngoài quy tắc.
-20. Lập review request khi vendor minimum retention vượt business policy.
-21. Thiết kế DPA checklist về delete/return/subprocessor/backups.
-22. Đặt câu hỏi vendor về data in security logs và support tickets.
-23. Phân biệt legal hold với secondary-use permission.
-24. Tạo một scoped hold cho assessment appeal, không blanket all learners.
-25. Thiết kế quy trình release hold và re-evaluate retention.
-26. Giải thích vì sao một data subject request không xóa unrelated persons.
-27. Thiết kế condition ngừng future ingestion khi purpose expires.
-28. Giải thích vì sao DPA approval v1 không tự áp cho new AI feature v2.
-29. Xây vendor capability matrix khi không có per-record delete.
-30. Thiết kế graceful offboarding có migration và data disposition.
+16. Build a retention matrix covering contacts, delivery logs, grades, and certificates.
+17. Contrast event timestamps, ingestion timestamps, and purpose completions.
+18. Compute deadlines across timezone and calendar-day cutoffs under illustrative policies.
+19. Simulate event retries verifying TTLs never reset improperly.
+20. Draft review steps when vendor minimum retention exceeds business policy.
+21. Build a DPA review checklist covering deletion, return, subprocessors, and backups.
+22. Formulate vendor questions probing data inside security logs and helpdesk tickets.
+23. Contrast legal holds with secondary-use permissions.
+24. Scope a legal hold strictly to one grade appeal without freezing all learners.
+25. Design a hold-release workflow that re-evaluates active retention policies.
+26. Explain why one subject's request must not wipe unrelated co-mentioned people.
+27. Specify ingestion-gate cutoffs stopping fresh writes upon purpose expiry.
+28. Explain why DPA v1 approval does not cover new AI Feature v2.
+29. Build a vendor capability matrix handling absent per-record delete APIs.
+30. Design graceful vendor offboarding combining migration integrity and copy disposition.
 
 ### 33.3. Technical orchestration
 
-31. Thiết kế caseRef và per-vendor targetRef không chứa email.
-32. Vẽ state machine có READY, HOLD, DISPATCHED, ACK, VERIFY, PARTIAL.
-33. Viết SQL DDL cho retention case, target, evidence và outbox.
-34. Viết query tìm due targets và nêu rủi ro race/historical holds.
-35. Giải thích cách `FOR UPDATE SKIP LOCKED` hỗ trợ claim, không bảo đảm exactly-once.
-36. Thiết kế Java `VendorRetentionAdapter` và contracts trả stage rõ ràng.
-37. Inject `Clock` vào retention scheduler để test deterministic time.
-38. Mô phỏng vendor API trả HTTP 202 và asynchronous job failure.
-39. Mô phỏng HTTP 404 do wrong vendor credentials, không được PASS.
-40. Mô phỏng API 429 với backoff và overdue escalation.
-41. Thiết kế idempotencyKey/case-target identity cho retries.
-42. Kiểm hold được thêm sau claim nhưng trước dispatch.
-43. Viết test cho vendor ID mapping va chạm giữa tenants.
-44. Thiết kế audit event không chứa raw subject details.
-45. Đề xuất method verify khi vendor không có read API.
+31. Design `caseRef` and vendor-scoped `targetRef` formats omitting raw emails.
+32. Diagram a state machine spanning `READY`, `HOLD`, `DISPATCHED`, `ACK`, `VERIFY`, and `PARTIAL`.
+33. Author SQL DDL for retention cases, targets, evidence, and outboxes.
+34. Write SQL queries selecting due targets while explaining hold-race risks.
+35. Explain how `FOR UPDATE SKIP LOCKED` coordinates workers without guaranteeing exactly-once API calls.
+36. Design a Java `VendorRetentionAdapter` interface emitting clear disposition stages.
+37. Inject `Clock` into a retention scheduler for deterministic boundary tests.
+38. Simulate HTTP 202 async responses plus failed polling jobs.
+39. Simulate HTTP 404 caused by invalid credentials, ensuring the verifier never marks `PASS`.
+40. Simulate HTTP 429 rate limits with backoff and overdue escalations.
+41. Design `idempotencyKey`/case-target keys preventing duplicate retry damage.
+42. Demonstrate catching a late legal hold inserted between claiming and dispatching.
+43. Write tests catching cross-tenant vendor ID collisions.
+44. Design audit log events excluding raw subject payloads.
+45. Propose verification strategies for vendors lacking readback APIs.
 
-### 33.4. Copies, AI và incident response
+### 33.4. Copies, AI, and incident response
 
-46. Vẽ restore flow chống re-create deleted contacts từ snapshot.
-47. Phân biệt direct read-after-delete với vendor backup attestation.
-48. Kiểm subprocessor B còn data sau vendor A delete.
-49. Thiết kế cleanup cho old provider offboarding exports.
-50. Mô tả cryptographic erasure khi shared keys không tách per dataset.
-51. Đánh giá nguy cơ từ stable hashed email trong analytics events.
-52. Thiết kế policy cho report cohort size một người.
-53. Liệt kê nơi AI prompt/output/chunk/embedding có thể được giữ.
-54. Nêu giới hạn của unlearning/weights khi xóa một prompt.
-55. Thiết kế training/secondary-use terms check cho AI vendor.
-56. Mô phỏng vendor notification API leak token vào support log.
-57. Viết incident report phân biệt possible vs confirmed disclosure.
-58. Đánh giá một CSV export mà partner đã tải offline.
-59. Tạo metrics có mẫu số rõ về unknown subprocessors/overdue targets.
-60. Báo cáo trường hợp vendor live data verified nhưng backup unknown.
+46. Diagram DR restore flows blocking deleted contact resurrection.
+47. Contrast direct read-after-delete verification against vendor backup attestations.
+48. Audit Subprocessor B copies remaining after Vendor A reports deletion.
+49. Design TTL and cleanup workflows for migration staging exports.
+50. Critique cryptographic erasure when datasets share keys.
+51. Assess re-identification risks in analytics feeds carrying hashed emails.
+52. Draft disclosure rules handling single-person cohort cells.
+53. Enumerate every store capable of holding AI prompts, outputs, chunks, and embeddings.
+54. Explain model weight unlearning limits following prompt deletion.
+55. Build verification checks for AI vendor training/secondary-use settings.
+56. Simulate a notification integration leaking bearer tokens into support logs.
+57. Author an incident summary separating confirmed vs plausible exposure.
+58. Assess residual risk on offline partner CSV downloads.
+59. Build KPI formulas keeping unknown subprocessors and overdue targets in explicit denominators.
+60. Report honestly when live vendor stores verify cleanly while backups stay `UNKNOWN`.
 
-### 33.5. Bài tập phân tích tình huống
+### 33.5. Scenario analysis exercises
 
-**Tình huống 1:** Email vendor trả 204 cho DELETE contact nhưng record vẫn xuất hiện trong suppression list. Hãy xác định: dữ liệu gì còn, purpose giữ, contract/API semantics, verification method, và liệu đây là bug hay documented exception.
+**Scenario 1:** Email vendor returns HTTP 204 for contact deletion yet keeps the address on its suppression list. Identify remaining data, preservation purpose, contract/API semantics, verification path, and whether this signals a bug or documented necessity.
 
-**Tình huống 2:** Assessment vendor muốn giữ raw answer scripts vô thời hạn để improve grading. Hãy đánh giá purpose limitation, lawful basis/contract, data minimization, role, approval và lựa chọn thay thế synthetic/aggregate.
+**Scenario 2:** An assessment vendor asks to retain raw answer scripts indefinitely to improve its grading models. Evaluate purpose limitation, legal/contract basis, minimization, roles, approvals, and synthetic/aggregate alternatives.
 
-**Tình huống 3:** Analytics SaaS chỉ cho xóa cả tenant, không xóa một learner. Hãy thiết kế phương án trước transfer, khi nhận rights request, hạn về vendor capability, và cách diễn đạt trạng thái cho requester.
+**Scenario 3:** An analytics SaaS supports tenant-wide deletion only, lacking single-learner deletes. Design pre-transfer protections, rights-request handling, vendor-capability mitigations, and honest requester communication.
 
-**Tình huống 4:** Old provider đã bị revoke API key, nhưng Kafka replay service lại gửi events qua webhook cũ sau khi re-enable account. Đề xuất kiểm source ingestion gate, event epoch, tombstone, contract termination và negative tests.
+**Scenario 4:** An offboarded provider's API key was revoked, yet a Kafka replay job replays events after an account re-enable. Design source ingestion gates, event epochs, tombstones, contract termination enforcement, and negative tests.
 
-**Tình huống 5:** Vendor xác nhận backup theo lịch hết hạn nhưng không chia sẻ internal proof per-object. Xác định loại assurance, rủi ro còn, kiểm soát bổ sung, và các câu không được tuyên bố chắc chắn.
+**Scenario 5:** A vendor confirms scheduled backup expiry yet refuses per-object proof. Classify the assurance tier, residual risks, compensating controls, and claims you must never assert.
 
-### 33.6. Tiêu chí đánh giá
+### 33.6. Evaluation criteria
 
-Một bài làm đạt khi:
+Solutions pass when they demonstrate:
 
-- Có các bên, processing roles, purposes và data categories rõ.
-- Retention start trigger, expiry, exceptions và verification được định nghĩa.
-- Phân biệt active use, backups/logs, return/export và vendor termination.
-- Không gửi raw PII qua command/event/audit nếu không thật cần.
-- Có identity/tenant/policy version/hold re-evaluation và idempotency.
-- Đánh giá subprocessors/hidden copies theo evidence scope.
-- Test cả unauthorized action và allowed business continuity.
-- Kết luận VERIFIED/PARTIAL/UNKNOWN trung thực, không tự biến ACK thành purge.
-- Không xóa nhầm dữ liệu có legal obligation hoặc làm dữ liệu đã xóa sống lại.
+- Clear parties, processing roles, purposes, and data categories.
+- Explicit start triggers, expiries, exceptions, and verification rules.
+- Clear boundaries between active processing, backups/logs, return exports, and vendor exits.
+- Minimal commands/events/audits excluding raw PII unless strictly essential.
+- Authoritative identity/tenant/policy-version/hold rechecks and idempotency.
+- Honest assessment of subprocessors and hidden copies scoped to evidence.
+- Verification covering both unauthorized paths and business continuity.
+- Honest `VERIFIED`/`PARTIAL`/`UNKNOWN` reporting without turning ACKs into physical purges.
+- Zero unlawful destruction of held records or silent resurrection of deleted subjects.
 
-## 34. Mini-lab tổng hợp: điều phối xóa dữ liệu ở ba vendors
+## 34. Comprehensive mini-lab: coordinating retention across three vendors
 
-### 34.1. Mục đích
+### 34.1. Objective
 
-Xây một lab giả lập gồm learning platform, ba mock vendors, retention ledger và webhook/outbox. Không cần tài khoản vendor thật; dùng fake API responses và synthetic IDs để kiểm orchestration, policy và verification.
+Build a sandbox simulation containing the learning platform, three mock vendors, a retention ledger, and webhooks/outboxes. Rely strictly on mock APIs and synthetic IDs to verify orchestration, policy enforcement, and verification without real vendor accounts.
 
 ### 34.2. Synthetic records
 
@@ -2287,9 +2287,9 @@ Xây một lab giả lập gồm learning platform, ba mock vendors, retention l
 }
 ```
 
-Không dùng email/phone thật; không cho mock token registry tự tạo public mapping giữa learnerRef và identity. Synthetic record đủ tái hiện multi-vendor flows.
+Use zero real emails/phones and prevent mock registries from leaking live identity links. Synthetics suffice to exercise end-to-end multi-vendor flows.
 
-### 34.3. Tạo policy rules
+### 34.3. Policy rules
 
 ```yaml
 lab_retention_rules:
@@ -2309,11 +2309,9 @@ lab_retention_rules:
     derived_copy_check: true
 ```
 
-Contract giả lập chưa có duration thực; lab dùng fake clock/case events theo rules và không bịa legal deadlines.
+Simulated contracts omit real statutory durations; use injected clocks and case events without inventing legal deadlines.
 
-### 34.4. Các trạng thái fake vendor
-
-Mock:
+### 34.4. Mock vendor behaviors
 
 ```text
 notification:
@@ -2330,28 +2328,28 @@ analytics:
   derived feature -> remains until separate disposition
 ```
 
-### 34.5. Workflow thực hành
+### 34.5. Execution walkthrough
 
-1. Tạo vendor catalog, processing purpose và approved field contracts.
-2. Seed synthetic external IDs trong mock providers.
-3. Tạo retention cases theo purpose expiry/opt-out/hold.
-4. Generate minimal outbox commands cho từng vendor target.
-5. Re-evaluate policy trước dispatch.
-6. Mock notification DELETE 202, poll completed, verify readback.
-7. Mock assessment hold, không gửi destructive action trước release.
-8. Mock analytics 429, retry idempotently rồi verify raw+derived scopes.
-9. Simulate worker crash sau API success trước state update, reconcile.
-10. Simulate same learner ID ở tenant B, phải không xóa B.
-11. Simulate late data event re-upload và test ingestion gate.
-12. Simulate vendor backup unknown, aggregate case phải PARTIAL.
-13. Generate safe audit entries không chứa email/grade/raw API secrets.
-14. Export summary với per-target status và evidenceRefs.
-15. Introduce contract version drift; verify case requires re-evaluation.
-16. Add a new fake subprocessor and mark lineage REVIEW_REQUIRED.
-17. Simulate offboarding: stop ingestion, revoke credentials, dispose copies.
-18. Test restored vendor snapshot không rehydrate deleted subject.
-19. Document remaining unknowns không false-PASS.
-20. Review policy adequacy for each data category.
+1. Populate vendor catalogs, purposes, and field contracts.
+2. Seed synthetic external IDs across mock providers.
+3. Generate retention cases across purpose expiry, opt-out, and holds.
+4. Enqueue minimal outbox commands per vendor target.
+5. Re-evaluate policies right before dispatch.
+6. Run notification `DELETE 202 -> poll -> readback`.
+7. Hit assessment `409 hold active`, blocking deletion until formal release.
+8. Handle analytics `429 -> idempotent retry -> 202`, then check both raw and derived copies.
+9. Simulate worker crashes post-API success prior to DB commit, verifying clean reconciliation.
+10. Test matching `learnerRef` inside Tenant B, verifying Tenant B stays untouched.
+11. Inject delayed re-upload events and confirm ingestion gates reject resurrection.
+12. Simulate unknown vendor backups and verify aggregate status reports `PARTIAL`.
+13. Confirm zero raw emails, scores, or API secrets enter outboxes, audits, or error logs.
+14. Export case summaries showing per-target states and `evidenceRefs`.
+15. Inject contract version drift and confirm cases trigger re-evaluation.
+16. Add a new mock subprocessor and verify lineage flags `REVIEW_REQUIRED`.
+17. Run offboarding: halt ingestion, revoke keys, dispose of legacy copies.
+18. Restore a mock snapshot verifying deleted subjects cannot rehydrate.
+19. Document remaining unknowns transparently without false `PASS` flags.
+20. Review policy sufficiency per data category.
 
 ### 34.6. Expected output
 
@@ -2378,187 +2376,187 @@ lab_case_result:
   overall_state: PARTIAL_WITH_JUSTIFIED_RETENTION
 ```
 
-`PARTIAL_WITH_JUSTIFIED_RETENTION` phản ánh cả hold hợp lệ và kiểm chứng chưa đủ, không có nghĩa toàn bộ source data đã bị xóa. Tổ chức có thể xây aggregate reporting taxonomy chi tiết theo nhu cầu.
+`PARTIAL_WITH_JUSTIFIED_RETENTION` reflects both grounded holds and pending verification — never implying all source records vanished. Adapt exact summary states cleanly to institutional taxonomies.
 
-### 34.7. Negative tests cốt lõi
+### 34.7. Core negative tests
 
-- Client ngoài không thể tạo `ApprovedVendorInstruction`.
-- Vendor A credential không xóa target B.
-- Wrong ID/tenant trả 404 không được count verified.
-- Hold xuất hiện giữa scheduled và dispatch khiến action bị chặn.
-- Retry cùng commandRef không tạo duplicated effects.
-- Unknown subprocessor/backup không tự PASS.
-- Raw email không xuất hiện ở outbox/audit/error log.
-- Provider offline không khiến case bị “completed by timeout”.
+- External callers cannot forge `ApprovedVendorInstruction`.
+- Vendor A credentials cannot erase Tenant B targets.
+- HTTP 404 caused by bad ID/tenant never marks `VERIFIED`.
+- Holds arriving between scheduling and dispatch block execution.
+- Retried `commandRef` never duplicates side effects.
+- Unknown subprocessors/backups never auto-PASS.
+- Raw emails never leak into outboxes, audits, or error traces.
+- Offline vendors never flip to `"completed"` via timeouts.
 
-### 34.8. Kết luận lab
+### 34.8. Lab takeaway
 
-Đánh giá không chỉ số lần DELETE API thành công mà là **đúng dữ liệu, đúng quyền, đúng policy/hold, đúng vendor, đúng timeframe, và đúng bằng chứng cho từng bản sao**. Mục tiêu lab là hiểu các state boundaries trước khi triển khai trong production.
+Success is measured not by raw `DELETE` count, but by **targeting the exact data, enforcing permissions/holds, hitting the exact vendor within SLAs, and capturing honest per-copy evidence**. Master these state boundaries before touching production.
 
-## 35. Checklist triển khai Third-party retention
+## 35. Implementation checklist for third-party retention
 
-### A. Inventory và classification
+### A. Inventory and classification
 
-- [ ] Đã liệt kê vendors đang hoạt động, offboarded vendors còn obligations và known shadow transfers.
-- [ ] Đã xác định processing role theo hoạt động cụ thể: controller, processor, subprocessor hoặc vai trò khác phù hợp.
-- [ ] Đã ghi business purpose và categories/classification cho mỗi dataflow.
-- [ ] Đã ghi source assets/fields, API/events/attachments, schema version và transfer channel.
-- [ ] Đã ghi recipient audiences, regions, service product/config/contract versions.
-- [ ] Đã xem vendor logs, backups, indexes, caches, exports, retry queues và support systems.
-- [ ] Đã có historical subprocessor mapping hoặc UNKNOWN khi chưa xác minh.
-- [ ] Đã đánh giá stable IDs, QIs, hash/token, embeddings và inferred outputs.
-- [ ] Đã phân biệt production, sandbox, staging và test data có nguồn gốc production.
-- [ ] Có owner, reviewer, next review và risk tier cho mỗi vendor data product.
+- [ ] Cataloged active vendors, offboarded vendors with live duties, and known shadow transfers.
+- [ ] Identified activity-specific processing roles: controller, processor, subprocessor, or other applicable role.
+- [ ] Recorded business purposes and data categories/classifications per dataflow.
+- [ ] Mapped source assets/fields, APIs/events/attachments, schema versions, and channels.
+- [ ] Recorded audiences, regions, service SKUs, configurations, and contract versions.
+- [ ] Covered vendor logs, backups, indexes, caches, exports, retry queues, and support tooling.
+- [ ] Mapped historical subprocessors or flagged `UNKNOWN` where unverified.
+- [ ] Evaluated stable IDs, quasi-identifiers, hashes/tokens, embeddings, and derived inferences.
+- [ ] Separated production, sandbox, staging, and production-derived QA fixtures.
+- [ ] Assigned owners, reviewers, review dates, and risk tiers per vendor data product.
 
-### B. Purpose limitation và minimization
+### B. Purpose limitation and minimization
 
-- [ ] Không chuyển dữ liệu ngoài purpose được phê duyệt.
-- [ ] Field projection/DTO/event schema giới hạn đúng fields ở source.
-- [ ] Không serializing whole entities cho vendor chỉ cần một status.
-- [ ] Không đưa raw email/phone/grade/support notes vào topic chung nếu không cần.
-- [ ] Có kiểm nested JSON/free text/attachments/headers/keys và signed URLs.
-- [ ] Có kiểm actual SDK/browser/server event fields, không chỉ API docs.
-- [ ] Dynamic fields và new SDK features phải qua privacy review.
-- [ ] Aggregate outputs có small-group/linkage disclosure review.
-- [ ] Vendor AI training/secondary use được ràng buộc theo product/contract version.
-- [ ] Khi purpose expired, có cách stop future ingress, không chỉ delete old records.
+- [ ] Blocked transfers outside approved purposes.
+- [ ] Enforced source-side field projections, DTOs, and narrow event schemas.
+- [ ] Stopped serializing whole entities when vendors only need statuses.
+- [ ] Kept raw emails, phones, grades, and support notes off shared topics.
+- [ ] Inspected nested JSON, free text, attachments, headers, partition keys, and signed URLs.
+- [ ] Verified actual browser/server SDK payloads rather than reading API docs alone.
+- [ ] Routed dynamic fields and new SDK modules through privacy reviews.
+- [ ] Checked aggregate outputs for small-cohort and linkage disclosure risks.
+- [ ] Bound vendor AI training and secondary uses to verified SKU/contract versions.
+- [ ] Wired ingestion blocks upon purpose expiry rather than deleting old rows alone.
 
-### C. Retention policies và hợp đồng
+### C. Retention policies and contracts
 
-- [ ] Ma trận retention xác định category, recipient, purpose và unit of retention.
-- [ ] Có explicit trigger, duration rule, deadline, time zone/calendar semantics.
-- [ ] Đã phân biệt active processing vs archive/logs/backups.
-- [ ] Data owner/security/privacy/legal reviewers phù hợp đã phê duyệt theo scope.
-- [ ] DPA/contract terms mô tả return/deletion, subprocessors và evidence khi applicable.
-- [ ] SLA phân biệt request accepted, operation executed và postcondition verified.
-- [ ] Đã đánh giá independent controller và justified retention exceptions.
-- [ ] Legal/preservation hold có authority, scope, purpose, review và release condition.
-- [ ] Đã xem khả năng vendor minimum retention vượt intended policy.
-- [ ] Khi terms/DPA thay đổi, có diff review và policy effective-version mapping.
-- [ ] Có documented escalation khi vendor unsupported/unavailable.
+- [ ] Retention matrix defines categories, recipients, purposes, and exact retention units.
+- [ ] Specified start triggers, duration rules, deadlines, timezones, and calendar semantics.
+- [ ] Separated active processing lifecycles from archival/log/backup windows.
+- [ ] Obtained scoped approvals from data, security, privacy, and legal owners.
+- [ ] Verified DPA/contract clauses for return/deletion, subprocessors, and evidence where applicable.
+- [ ] Distinguished SLAs for request acceptance, execution, and verification.
+- [ ] Evaluated independent controllers and grounded retention exceptions.
+- [ ] Bound legal/preservation holds to authorities, scopes, purposes, reviews, and release rules.
+- [ ] Reviewed gaps where vendor minimum retention exceeds organizational policy.
+- [ ] Tracked ToS/DPA diffs and mapped effective policy versions cleanly.
+- [ ] Documented escalations whenever vendors lack support or go offline.
 
 ### D. Technical orchestration
 
-- [ ] Retention cases có caseRef, tenantRef, subjectRef và policyVersionRef.
-- [ ] Mỗi vendor/store/subject scope có target status tách biệt.
-- [ ] Vendor ID mapping được bảo vệ, không dùng raw email trong queue/log.
-- [ ] Requests đến từ verified actor/authority/workload identity.
-- [ ] Scheduler claim và dispatch revalidate authoritative hold/policy.
-- [ ] Concurrent workers không gây duplicate unsafe actions.
-- [ ] Outbox/queues idempotent, retry/backoff theo vendor API semantics.
-- [ ] 202/204/404 được diễn giải theo contract, không auto-VÉRIFIED.
-- [ ] Có distinction request sent, accepted, executed, verified và backup assurance.
-- [ ] Không auto “completed by timeout” hoặc khi vendor API down.
-- [ ] API credentials scoped, rotation/expiry và secrets không lộ qua error logs.
-- [ ] Error paths không in vendor response body chứa PII/credentials.
+- [ ] Cases track `caseRef`, `tenantRef`, `subjectRef`, and `policyVersionRef`.
+- [ ] Each vendor/store/subject scope tracks independent target states.
+- [ ] Protected vendor ID mappings keep raw emails out of queues and logs.
+- [ ] Commands originate strictly from verified actors, authorities, and workload identities.
+- [ ] Scheduler claims and dispatchers revalidate authoritative holds and policies.
+- [ ] Distributed workers prevent duplicate unsafe actions.
+- [ ] Idempotent outboxes/queues apply vendor-aligned backoff retries.
+- [ ] Interpreted HTTP 202/204/404 strictly by contract rather than auto-`VERIFIED`.
+- [ ] Separated sent, accepted, executed, verified, and backup assurance states.
+- [ ] Prohibited timeout-driven `"completion"` when APIs fail or hang.
+- [ ] Scoped and rotated API secrets safely without leaking into error logs.
+- [ ] Prevented error paths from echoing vendor PII/secret responses.
 
-### E. Evidence, retention và deletion assurance
+### E. Evidence, retention, and deletion assurance
 
-- [ ] Evidence ledger ghi actor, target, operation, timing, policy/contract version.
-- [ ] Không lưu full personal values làm audit proof nếu safe refs đủ.
-- [ ] Verifier kiểm đúng tenant/vendor ID/account/region và retrievability scope.
-- [ ] Đã xem eventual consistency/read replica/index delays.
-- [ ] Có per-target evidence type: ACK, job status, readback, attestation, audit.
-- [ ] Không tuyên bố physical purge từ một API 404 hoặc signed certificate chung chung.
-- [ ] Backups/immutability, restore anti-resurrection và object versions được review.
-- [ ] Subprocessor assurance có scope, limitation và open follow-up khi cần.
-- [ ] Approved exceptions được tách khỏi “deleted” trong dashboard.
-- [ ] Vendor reports/exports/offline copies có recipient/retention assessment.
-- [ ] DSR/correction và multiple-data-subject scenarios được xử lý đúng authority.
-- [ ] Evidences có integrity, access controls, TTL/hold phù hợp.
+- [ ] Ledgers record actors, targets, actions, timings, and policy/contract versions.
+- [ ] Replaced raw personal values in audit proof with safe refs whenever possible.
+- [ ] Verifiers check exact tenants, vendor IDs, accounts, regions, and retrievability scopes.
+- [ ] Accounted for eventual consistency across replicas and search indexes.
+- [ ] Recorded exact per-target evidence tiers: ACK, job status, readback, attestation, audit.
+- [ ] Barred `"physical purge"` claims from bare HTTP 404s or generic letters.
+- [ ] Reviewed backups/immutability, restore anti-resurrection, and object versioning.
+- [ ] Documented subprocessor assurance scope, limits, and follow-ups.
+- [ ] Kept approved retention exceptions strictly separate from `"deleted"` metrics.
+- [ ] Assessed vendor reports, exports, and offline files for recipients and lifecycles.
+- [ ] Handled DSRs, corrections, and multi-subject files cleanly under authority.
+- [ ] Secured evidence stores with integrity controls, ACLs, and dedicated TTLs/holds.
 
-### F. Offboarding và incident response
+### F. Offboarding and incident response
 
-- [ ] Exit plan dừng new transfers, subscriptions, SDK events và scheduled sync.
-- [ ] Approved return/migration export có integrity, minimization và cleanup.
-- [ ] Revoke credentials/accounts không bị báo nhầm là deletion completion.
-- [ ] Old vendor backups/logs/subprocessors vẫn được theo dõi khi chưa disposed.
-- [ ] Có incident playbook khi over-retention, unauthorized use hoặc data leak.
-- [ ] Khi sự cố xảy ra có containment và preservation of necessary evidence.
-- [ ] Vendor incident assistance/notification roles được ghi rõ.
-- [ ] Hạn offline exports và support-ticket raw attachments.
-- [ ] Data region, cross-border transfer và vendor subprocessor changes có review.
-- [ ] Không đưa raw dumps/subject lists sang public tickets hoặc external AI mặc định.
+- [ ] Exit plans halt new transfers, subscriptions, SDK telemetry, and scheduled syncs.
+- [ ] Migration/return exports undergo integrity checks, minimization, and cleanup.
+- [ ] Never equated credential revocation with deletion completion.
+- [ ] Tracked legacy vendor backups, logs, and subprocessors until disposition closes.
+- [ ] Maintained incident playbooks for over-retention, misuse, and vendor breaches.
+- [ ] Ensured incidents trigger immediate containment plus protected evidence preservation.
+- [ ] Documented clear vendor incident notification/assistance roles.
+- [ ] Curbed offline exports and raw ticket attachments.
+- [ ] Reviewed residency shifts, cross-border paths, and subprocessor changes.
+- [ ] Barred pasting raw dumps or user lists into public tickets or external AI tools.
 
-### G. Kiểm thử và monitoring
+### G. Testing and monitoring
 
-- [ ] Có synthetic vendor integration test cho deletion lifecycle.
-- [ ] Negative tests wrong subject/tenant/credential, hold race và policy drift.
-- [ ] Tests phân biệt 202 accepted vs actually verified; 404 permission filtering.
-- [ ] Test time zone/calendar boundary và late-event retry không refresh TTL sai.
-- [ ] Test outbox crash/retries/idempotency/overdue escalation.
-- [ ] Test backups/restores/stream replay không hồi sinh subject đã xóa.
-- [ ] Test vendor output fields không tự tăng khi SDK/schema change.
-- [ ] Test AI features/vector indexes và logs nếu nằm trong dataflow.
-- [ ] Positive tests legitimate vendor processing và justified retention exceptions.
-- [ ] Có metrics với denominator vendor/dataflow/target rõ; UNKNOWN không = PASS.
-- [ ] Có alert overdue targets, vendor 401/403, unreviewed subprocessors, shadow sharing.
-- [ ] Báo cáo cuối ghi **điều thực sự xác minh được, evidence type, phạm vi, và phần chưa quan sát được**.
+- [ ] Executed synthetic vendor integration tests across the full deletion lifecycle.
+- [ ] Executed negative tests for wrong subjects/tenants/credentials, hold races, and policy drift.
+- [ ] Verified distinctions between 202 accepted vs verified, plus auth-scoped 404s.
+- [ ] Tested timezone/calendar cutoffs and retry events without broken TTL resets.
+- [ ] Tested outbox crashes, retries, idempotency, and overdue escalations.
+- [ ] Verified backups, restores, and stream replays block erased-subject resurrection.
+- [ ] Verified schema/SDK updates cannot inject unauthorized fields automatically.
+- [ ] Tested AI features, vector indexes, and logs wherever present.
+- [ ] Executed positive tests verifying valid vendor processing and grounded retention holds.
+- [ ] Built metrics with honest denominators across vendors/flows/targets; `UNKNOWN != PASS`.
+- [ ] Enabled alerts for overdue targets, 401/403 spikes, unreviewed subprocessors, and shadow sharing.
+- [ ] Reports clearly document **verified scope, evidence types, limits, and unobservable blind spots**.
 
-## 36. Lộ trình đưa chính sách vào vận hành
+## 36. Operational rollout roadmap
 
-### 36.1. Giai đoạn 1 — Inventory và chặn dữ liệu dư thừa
+### 36.1. Phase 1 — Inventory and curb unnecessary sharing
 
-Ưu tiên các vendors có nhiều PII/records nhạy: notification, assessment, analytics, cloud storage, AI. Lấy dataflow thực tế thay vì chỉ vendor procurement list, kiểm field projection/SDK output, bỏ các fields không cần và audit access. Chưa biết subprocessors phải được đánh dấu UNKNOWN, không tự bỏ qua.
+Prioritize vendors handling heavy PII or sensitive records: notifications, assessments, analytics, cloud storage, AI. Build inventories from live dataflows rather than procurement sheets alone, inspect SDK/projection outputs, drop unnecessary fields, and audit access. Flag unverified subprocessors `UNKNOWN` rather than ignoring them.
 
-**Kết quả kiểm được:** vendor inventory có owners/role/purpose; trường nhạy ngoài contract bị chặn hoặc đã có remediation; có danh sách legacy/shadow stores chưa rõ.
+**Exit check:** vendor inventory has owners/roles/purposes; out-of-contract sensitive fields blocked or queued for fix; legacy/shadow stores cataloged openly.
 
-### 36.2. Giai đoạn 2 — Retention matrix và contract binding
+### 36.2. Phase 2 — Retention matrix and contract binding
 
-Liên kết data category/purpose đến retention trigger, legal/contract basis, active use limits, backups/logs, deletion capability và exceptions. Review DPA/vendor settings theo product/version. Không cố áp một số ngày chung hoặc bịa compliance deadlines.
+Link data categories and purposes to retention triggers, legal/contractual bases, active-use restrictions, backups/logs, deletion capabilities, and exceptions. Audit live vendor terms/settings per SKU and version. Never invent arbitrary day counts or compliance deadlines.
 
-**Kết quả kiểm được:** từng data product có policy version/owner/effective timeframe; mọi mandatory unknown có review state và deadline.
+**Exit check:** every data product holds versioned policies, owners, and effective windows; mandatory unknowns hold review owners and target dates.
 
-### 36.3. Giai đoạn 3 — Orchestrator và adapters
+### 36.3. Phase 3 — Orchestrator and adapters
 
-Xây per-target case state machine, stable refs, outbox/scheduler, vendor-specific mappings, approved credentials và retry policy. Re-check holds ngay trước destructive action; không chuyển PII trong queue nếu adapter có thể resolve securely.
+Implement per-target case state machines, safe refs, outboxes/schedulers, vendor-specific ID mappings, scoped secrets, and retry policies. Revalidate holds immediately pre-dispatch and keep raw PII out of queues whenever adapters can resolve safely.
 
-**Kết quả kiểm được:** synthetic test cho 202→poll, 429, 401, wrong 404, hold race, duplicate delivery, no-access và late events.
+**Exit check:** synthetic suites passing across `202 -> poll`, `429`, `401`, wrong `404`, hold races, duplicate deliveries, access denials, and late events.
 
-### 36.4. Giai đoạn 4 — Verification và evidence
+### 36.4. Phase 4 — Verification and evidence
 
-Tạo evidence ledger theo stage/scope, vendor readback khi có, attestation khi chỉ có assurance, backup lifecycle/restore guard và thresholds cho OVERDUE/PARTIAL/UNKNOWN. Không ép mọi evidence về một Boolean deleted.
+Deploy stage/scope-aware evidence ledgers, supported readbacks, scoped attestations, backup lifecycle/restore guards, and alerts for `OVERDUE`/`PARTIAL`/`UNKNOWN`. Never flatten evidence into one `deleted` Boolean.
 
-**Kết quả kiểm được:** dashboard phân biệt ACK, EXECUTED, VERIFIED_IN_SCOPE, RETAINED_EXCEPTION, BACKUP_ASSURANCE, UNKNOWN; incident contacts rõ.
+**Exit check:** dashboards clearly separate `ACK`, `EXECUTED`, `VERIFIED_IN_SCOPE`, `RETAINED_EXCEPTION`, `BACKUP_ASSURANCE`, and `UNKNOWN`; incident escalations ready.
 
-### 36.5. Giai đoạn 5 — Subprocessor/offboarding
+### 36.5. Phase 5 — Subprocessors and offboarding
 
-Kiểm change notifications và historical recipients, thiết kế exit plan theo từng vendor, stop new ingest, migrations và old provider disposition. Kết hợp procurement, IAM, vendor management, security/privacy/legal và data engineering.
+Track vendor change notices and historical recipients, draft per-vendor exit playbooks, enforce ingestion cutoffs, validate migrations, and close legacy datasets cleanly alongside procurement, IAM, security/privacy/legal, and data engineering.
 
-**Kết quả kiểm được:** offboarded vendor không còn nhận data; migration copies được hạn; old provider open obligations được theo dõi với evidence, không biến mất khỏi inventory.
+**Exit check:** offboarded vendors receive zero fresh events; migration staging files remain bounded; outgoing vendors' lingering duties stay tracked with evidence.
 
-### 36.6. Giai đoạn 6 — Continuous operations
+### 36.6. Phase 6 — Continuous operations
 
-Định kỳ reconcile retention ledger với vendor state, transfer logs, SDK/capability configs và subprocessors. Test synthetic canary, alert drift/overdue, review access/retention scope, incident learnings và data product versions.
+Reconcile retention ledgers periodically against live vendor states, transfer logs, SDK configs, and subprocessor lists. Run synthetic canary probes, drift/overdue alerts, access/retention audits, post-incident lessons, and data-product reviews.
 
-**Kết quả kiểm được:** có test coverage, evidence freshness và owners; rate of unknown items giảm theo risk nhưng không false-PASS.
+**Exit check:** high test coverage, fresh evidence, clear owners; declining unknown counts without fake `PASS` conversions.
 
 ### 36.7. Maturity levels
 
-| Mức | Thực tế quan sát |
+| Level | Observed practice |
 | --- | --- |
-| Ad hoc | Hợp đồng chung, deletion qua email, không target inventory |
-| Documented | Vendor/data categories, retention matrix, owners |
-| Controlled | Field minimization, approvals, scoped API workflows |
-| Verified | Per-target stage/evidence, SLA/exception/backup distinctions |
-| Adaptive | Automated drift/capability tests, incident/offboarding and continuous reconciliation |
+| Ad hoc | Generic contracts, email delete requests, no target inventory |
+| Documented | Vendors/categories cataloged, retention matrix drafted, owners named |
+| Controlled | Source field minimization, approvals, scoped API workflows |
+| Verified | Per-target stages/evidence, SLA/exception/backup tracking separated |
+| Adaptive | Automated drift/capability testing, offboarding/incident drills, continuous reconciliation |
 
-Thang mức chỉ là gợi ý lập kế hoạch, không phải chứng nhận tuân thủ hoặc chuẩn quốc tế cụ thể.
+Use this ladder for planning only — never as a formal compliance certification or international standard.
 
-### 36.8. Quy tắc quyết định khi không chắc chắn
+### 36.8. Decision rule under uncertainty
 
-Khi một vendor retention capability chưa xác minh, nên có **authority và decision**: tạm dừng high-risk transfer, giảm data, chọn alternative, xin thêm assurance hoặc chấp thuận rủi ro theo policy thích hợp. Không mặc định fail open, không khẳng định “vendor hoàn toàn đã xóa” khi chưa có evidence; đồng thời không vội xóa dữ liệu giữ hợp lệ vì đoán hạn.
+When a vendor's retention capability stays unverified, require an **authoritative governance decision**: halt high-risk transfers, minimize data, pick an alternate design/vendor, secure stronger assurances, or document formal risk acceptance under policy. Never fail open blindly, never assert `"vendor deleted everything"` without proof, and never rashly wipe records held under valid legal duties.
 
-## 37. Ghi nhớ
+## 37. Key takeaways
 
-**Third-party retention là việc quản lý một vòng đời dữ liệu vượt ra ngoài quyền kiểm soát trực tiếp của tổ chức.** Muốn bảo vệ dữ liệu người học, cần biết **gửi cái gì, cho ai, vì mục đích gì, trong bao lâu, tới những bản sao và subprocessors nào, điều kiện nào cho phép giữ/xóa, bằng chứng nào xác nhận từng hành động**. Một dòng `status: DELETED` trong database nội bộ hoặc một response `202 Accepted` từ vendor chỉ mô tả một trạng thái hẹp.
+**Third-party retention means governing data lifecycles outside your organization's direct operational control.** Protecting learner data demands knowing **what is sent, to whom, why, for how long, across which copies and subprocessors, under what retention/deletion conditions, and with which proof per step**. A single `status: DELETED` internally or an external `202 Accepted` proves only one narrow link.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chuỗi thực hành cốt lõi là **kiểm kê nguồn và recipients → phân loại/minimize trước chuyển giao → xác định role/purpose/contract và data lineage → định nghĩa retention trigger/version/holds/backup obligations → phát lệnh disposition đúng subject/tenant/vendor qua trusted adapter → retry/idempotency và dừng tái thu thập → xác minh đúng scope và ghi evidence type → theo dõi historical copies/subprocessors/vendor offboarding → audit/incident/metrics/review liên tục**.
+Within `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, follow the end-to-end discipline: **inventory sources and recipients -> classify and minimize pre-transfer -> bind roles, purposes, contracts, and lineage -> define versioned retention triggers, holds, and backup rules -> dispatch scoped instructions via trusted adapters -> enforce idempotency and block re-ingestion -> verify per target and tag evidence tiers -> govern historical copies, subprocessors, and offboarding -> monitor continuously through audits, incidents, metrics, and reviews**.
 
-Ba ranh giới phải luôn rõ:
+Keep three boundaries sharp at all times:
 
-1. **“Đã yêu cầu” không phải “vendor đã thực thi”; “đã thực thi ở live store” không phải “mọi bản sao đã purge”.** Ghi stage riêng cùng bằng chứng tương ứng.
-2. **Retention exception không đồng nghĩa được tiếp tục sử dụng dữ liệu cho mọi mục đích.** Hold/obligation phải có authority, scope, purpose, review và limited access.
-3. **Unknown không phải compliant cũng không tự là confirmed breach.** Vendor backups, subprocessors, offline exports hoặc model effects không quan sát được phải có uncertainty, owner và bước theo dõi; không báo một kết quả rộng hơn evidence.
+1. **"Requested" != "vendor executed"; "executed on live DB" != "all copies purged."** Record exact stages and matching evidence.
+2. **Retention exceptions never unlock unlimited processing.** Holds and statutory duties demand authority, tight scopes, narrow purposes, scheduled reviews, and restricted access.
+3. **`UNKNOWN` is neither compliant nor a proven breach.** Where vendor backups, subprocessors, offline downloads, or model internals stay unobservable, report uncertainty, assign owners, and track follow-ups rather than claiming more than the evidence supports.
 
-**Tài liệu tham khảo định hướng:** NIST Privacy Framework và hướng dẫn quản trị nhà cung cấp, OWASP API Security/Authorization/Logging/Data Protection Cheat Sheets, các chuẩn/practices xử lý dữ liệu và privacy-by-design liên quan, PostgreSQL và Spring Boot/Java docs, vendor-specific DPA/subprocessor/retention/deletion API documentation, cloud backups/restore/AI product data use terms. Các ví dụ SQL, Java, YAML, JSON, Mermaid, IDs, SLA và tình huống trong bài **chỉ dùng cho học tập**, không phải code production sẵn dùng, bằng chứng tuân thủ hay lời tư vấn pháp lý. Cần xác minh quy định, hợp đồng, quyền truy cập và khả năng thực thi ở phiên bản dịch vụ cụ thể trước khi triển khai.
+**Reference reading:** NIST Privacy Framework and vendor governance guidance; OWASP API Security, Authorization, Logging, and Data Protection Cheat Sheets; relevant privacy-by-design standards and practices; PostgreSQL and Spring Boot/Java documentation; vendor-specific DPA, subprocessor, retention, and deletion API specifications; plus cloud backup/restore and AI data-use terms. All SQL, Java, YAML, JSON, Mermaid, IDs, SLAs, and scenarios herein are **strictly illustrative for learning** — never copy-paste production code, compliance proof, or legal advice. Always verify applicable regulations, contracts, permissions, and live service capabilities before deployment.

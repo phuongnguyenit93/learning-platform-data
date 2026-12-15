@@ -1,149 +1,149 @@
-# Xác định lệnh đã chạy
+# Identify Executed Commands
 
-## 1. Mục tiêu điều tra trong sự cố PAM
+## 1. Investigation Objective in a PAM Incident
 
-Khi một phiên đặc quyền bị nghi ngờ có hành vi bất thường, câu hỏi “người dùng đã chạy lệnh gì?” thường là điểm khởi đầu. Câu trả lời phục vụ những quyết định cụ thể: cô lập tài sản nào, thu hồi quyền nào, credential nào cần luân chuyển, phạm vi dữ liệu nào cần kiểm tra và bằng chứng nào cần giữ lại.
+When a privileged session is suspected of anomalous behavior, the question "what commands did the user run?" is often the starting point. The answer supports concrete decisions: which assets to isolate, which privileges to revoke, which credentials to rotate, which data scope to inspect, and which evidence to preserve.
 
-Trong Privileged Access Management (PAM), cần nối được danh tính đã xác thực với phiên truy cập, tài khoản đích, ngữ cảnh quyền và hoạt động trên tài sản. Một dòng chữ xuất hiện trong bản ghi terminal chưa đủ để hoàn thành chuỗi này. Người dùng có thể gõ rồi xóa, một lệnh có thể bị chính sách từ chối, script có thể chạy nhiều thao tác con, còn một yêu cầu API có thể tiếp tục xử lý sau khi phiên PAM đã đóng.
+In Privileged Access Management (PAM), the authenticated identity must be linked to the access session, target account, privilege context, and asset activity. A line of text appearing in a terminal recording does not suffice to complete this chain. A user might type and delete characters, a command might be blocked by policy, a script might spawn multiple sub-operations, and an API request might continue executing after the PAM session closes.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt ý định, dữ liệu đầu vào, yêu cầu được chấp nhận, thực thi và tác động đã quan sát.
-- Chọn nguồn bằng chứng phù hợp cho phiên tương tác, phiên qua proxy và tác vụ tự động.
-- Dựng timeline có danh tính, tài sản, mức quyền, quan hệ tiến trình và sai số thời gian.
-- Xử lý các điểm khó như shell builtin, pipeline, script, truy cập nhiều chặng và thiếu log.
-- Viết kết luận có dẫn chiếu tới bằng chứng và nêu rõ điều chưa xác định.
+- Distinguish intent, input data, accepted requests, execution, and observed effects.
+- Choose appropriate evidence sources for interactive sessions, proxied sessions, and automated tasks.
+- Construct timelines containing identities, assets, privilege levels, process relationships, and time tolerances.
+- Handle tricky cases such as shell builtins, pipelines, scripts, multi-hop access, and missing logs.
+- Write conclusions citing evidence and explicitly stating unknowns.
 
-Mục tiêu là tái dựng hoạt động từ bằng chứng đã thu thập trong phạm vi sự cố. Việc chạy lại lệnh nghi vấn trên production có thể thay đổi hiện trường và không phải là phương pháp xác nhận lịch sử thực thi.
+The goal is reconstructing activity from evidence collected within incident scope. Re-running suspicious commands in production can alter the scene and is not a method for verifying historical execution.
 
-## 2. “Đã chạy” có nhiều mức ý nghĩa
+## 2. "Executed" Has Multiple Levels of Meaning
 
-### 2.1. Tách các mệnh đề cần chứng minh
+### 2.1. Separate Claims Requiring Proof
 
-Giả sử bản ghi terminal có dòng:
+Suppose a terminal recording displays:
 
 ```text
 sudo /usr/bin/systemctl reload inventory-demo.service
 ```
 
-Từ dòng đó, có thể phát sinh nhiều mệnh đề khác nhau. Mỗi mệnh đề cần bằng chứng riêng.
+Multiple distinct claims arise from that line. Each claim requires its own evidence.
 
-| Mệnh đề | Bằng chứng có thể hỗ trợ | Giới hạn cần giữ lại |
+| Claim | Potential Supporting Evidence | Limitations to Retain |
 |---|---|---|
-| Chuỗi ký tự xuất hiện trong phiên | Bản ghi màn hình hoặc luồng terminal | Có thể là output, nội dung được dán hoặc dòng bị chỉnh sửa |
-| Chuỗi được gửi tới shell | Bản ghi input có ranh giới và ngữ nghĩa thu thập rõ ràng | Không tự chứng minh shell chấp nhận hoặc chạy xong |
-| Yêu cầu nâng quyền được chấp thuận | Sự kiện PAM/sudo có kết quả và tài khoản đích | Không tự chứng minh thao tác nghiệp vụ thành công |
-| Chương trình được thực thi | Telemetry thực thi tiến trình gắn với host, đối số và định danh tiến trình | Phụ thuộc độ đầy đủ và ngữ nghĩa của nguồn thu thập |
-| Chương trình báo thành công | Sự kiện kết thúc, exit status hoặc phản hồi ứng dụng | Thành công của chương trình không luôn đồng nghĩa mục tiêu nghiệp vụ đạt được |
-| Dịch vụ nhận thao tác reload | Log dịch vụ hoặc hệ thống quản lý dịch vụ liên quan | Cần phân biệt yêu cầu được nhận và cấu hình mới thực sự có hiệu lực |
-| Thay đổi nằm ngoài phê duyệt | Đối chiếu ticket, JIT/JEA, cửa sổ truy cập và phạm vi được cấp | Phê duyệt và kết quả thực thi là hai nhóm bằng chứng khác nhau |
+| Character string appeared in session | Screen recording or terminal stream | Could be output, pasted text, or an edited line |
+| String was sent to shell | Input capture with clear collection boundaries and semantics | Does not prove the shell accepted or finished running it |
+| Privilege elevation request approved | PAM/sudo event showing outcome and target account | Does not prove business operation succeeded |
+| Program executed | Process execution telemetry with host, arguments, and process ID | Depends on collector completeness and semantics |
+| Program reported success | Exit event, exit status, or application response | Program success does not always equal desired business outcome |
+| Service received reload action | Service logs or relevant service manager logs | Must distinguish request received from new config actually active |
+| Change exceeded approval | Cross-check ticket, JIT/JEA, access window, and granted scope | Approval and execution outcome are two distinct evidence sets |
 
-Không nên gộp cả bảng thành một trường nhị phân `executed=true` nếu hệ thống chưa định nghĩa rõ ý nghĩa của trường đó.
+Do not collapse this entire table into a boolean `executed=true` field unless the system explicitly defines that field's exact meaning.
 
-### 2.2. Một cách ghi nhận mức xác nhận
+### 2.2. A Way to Record Verification Levels
 
-Có thể dùng các nhãn nội bộ sau trong hồ sơ điều tra:
+Investigation records can use internal labels such as:
 
 ```text
-OBSERVED_INPUT       Có bằng chứng về đầu vào của phiên.
-REQUEST_ACCEPTED     Có bằng chứng yêu cầu được tầng kiểm soát chấp nhận.
-EXECUTION_OBSERVED   Có bằng chứng phù hợp về thực thi.
-RESULT_REPORTED     Có kết quả do chương trình hoặc dịch vụ báo về.
-EFFECT_CORROBORATED  Có nguồn bổ sung xác nhận tác động liên quan.
-UNRESOLVED           Chưa đủ bằng chứng để kết luận mệnh đề đang xét.
+OBSERVED_INPUT       Evidence exists of session input.
+REQUEST_ACCEPTED     Evidence exists that control layer accepted the request.
+EXECUTION_OBSERVED   Suitable evidence exists of execution.
+RESULT_REPORTED      Outcome reported by program or service.
+EFFECT_CORROBORATED  Additional source confirms related impact.
+UNRESOLVED           Insufficient evidence to conclude the claim under review.
 ```
 
-Đây là quy ước cho bài học, không phải schema mặc định của mọi sản phẩm PAM. Với hành động bị từ chối, ghi rõ `decision=denied`; với nguồn thiếu dữ liệu, ghi `unknown` và nguyên nhân. Không dùng `false` để thay cho “không biết”.
+This is a lesson convention, not a mandatory schema across all PAM products. For denied actions, record `decision=denied`; for missing sources, record `unknown` and the reason. Never use `false` to mean "unknown."
 
-Các nhãn cũng không phải một chiếc thang bắt buộc có đủ mọi bậc. Có thể có telemetry thực thi nhưng mất bản ghi input. Trong trường hợp đó vẫn có thể xác nhận tiến trình đã thực thi, trong khi nguồn gốc thao tác từ phiên nào còn chưa chắc chắn.
+Nor are these labels a mandatory ladder where every rung must appear. Process telemetry may exist while input recordings are missing. In that case, process execution can still be confirmed while which session originated it remains uncertain.
 
-## 3. Bản đồ nguồn bằng chứng
+## 3. Map of Evidence Sources
 
-### 3.1. Mỗi nguồn trả lời một phần câu hỏi
+### 3.1. Each Source Answers Part of the Question
 
-| Nguồn | Giá trị điều tra | Điều không nên tự suy ra |
+| Source | Investigative Value | What Not to Infer Automatically |
 |---|---|---|
-| Log đăng nhập và cấp phiên PAM | Principal, MFA, yêu cầu truy cập, tài sản đích, tài khoản được cấp, session ID | Chủ thể vật lý luôn là người sở hữu danh tính đó |
-| Log command của gateway/proxy | Yêu cầu nhìn thấy tại tầng kiểm soát, quyết định cho phép hoặc từ chối | Mọi hoạt động trên đích đều đi qua tầng này |
-| Session recording | Diễn biến tương tác, output, thông báo lỗi, các mốc trong phiên | Mỗi dòng hiển thị đều là lệnh được thực thi |
-| Telemetry thực thi của hệ điều hành/EDR | Chương trình, đối số nếu được thu thập, quan hệ cha-con, danh tính thực thi | Telemetry luôn đầy đủ, không bị cắt ngắn hoặc gián đoạn |
-| Log sudo hoặc cơ chế nâng quyền tương đương | Yêu cầu chuyển quyền, tài khoản nguồn/đích, quyết định chính sách | Mọi lệnh chạy trong shell đặc quyền đều được ghi riêng |
-| Log shell/script được cấu hình trước | Nội dung script hoặc các thành phần thực thi mà cơ chế đó quan sát | Có đầy đủ ở mọi máy hoặc ghi lại mọi biến đã giải quyết |
-| Audit của database, cloud hoặc ứng dụng | Hành động ngữ nghĩa, đối tượng đích, request ID, kết quả xử lý | Chuỗi command trên máy khách được lưu nguyên vẹn |
-| Dấu vết file, cấu hình, dịch vụ và kết nối | Tác động hoặc trạng thái có thể đối chiếu | Chỉ có một nguyên nhân duy nhất tạo ra trạng thái đó |
-| Shell history | Gợi ý để tìm hành động và mở rộng truy vấn | Là bản ghi đầy đủ, chống sửa đổi và đủ để quy kết |
+| PAM login and session issuance logs | Principal, MFA, access request, target asset, granted account, session ID | Physical actor is always the identity owner |
+| Gateway/proxy command logs | Requests visible at control layer, allow or deny decisions | All activity on target passed through this layer |
+| Session recordings | Interactive progression, output, error messages, session milestones | Every displayed line was an executed command |
+| OS/EDR execution telemetry | Program, arguments if captured, parent-child links, execution identity | Telemetry is always complete, untruncated, and uninterrupted |
+| Sudo or privilege escalation logs | Elevation requests, source/target accounts, policy decisions | Every command run inside an elevated shell is logged individually |
+| Pre-configured shell/script logs | Script content or executed items observed by that mechanism | Complete across all hosts or captures all resolved variables |
+| Database, cloud, or app audits | Semantic actions, target objects, request IDs, processing outcomes | Client-side command strings are preserved verbatim |
+| File, config, service, and network artifacts | Corroborating effects or states | Only one unique cause produced that state |
+| Shell history | Leads for finding actions and expanding queries | Complete, tamper-proof record sufficient for attribution |
 
-Ưu tiên kiểm tra ngữ nghĩa thu thập của nguồn thực tế. “Command log” có thể là input thô, dòng đã được shell hook ghi lại, một quyết định chính sách hoặc bản tóm tắt từ recording. Tên trường giống nhau không bảo đảm ý nghĩa giống nhau.
+Prioritize checking collection semantics of actual sources. "Command log" might mean raw input, lines captured by a shell hook, policy decisions, or a summary extracted from recordings. Identical field names do not guarantee identical meanings.
 
-### 3.2. Recording và process telemetry bổ sung cho nhau
+### 3.2. Recordings and Process Telemetry Complement Each Other
 
-Recording thường giải thích ngữ cảnh: người vận hành xem file nào, gặp thông báo gì, chuyển sang công cụ nào. Process telemetry có thể giúp xác nhận chương trình nào được thực thi dưới danh tính nào. Audit của dịch vụ đích giúp xác định yêu cầu đã tạo ra tác động gì.
+Recordings often explain context: which files an operator viewed, what errors appeared, which tools they switched to. Process telemetry helps verify which program ran under which identity. Target service audits clarify what impact the request produced.
 
-Ba bản sao của cùng một sự kiện không trở thành ba nguồn độc lập. Nếu SIEM, dashboard PAM và báo cáo tải xuống đều lấy từ cùng gateway, chúng có thể cùng phụ thuộc một cảm biến. Hồ sơ cần ghi cả nguồn hiển thị lẫn nguồn phát sinh ban đầu.
+Three copies of the same event do not constitute three independent sources. If SIEM, the PAM dashboard, and downloadable reports all pull from the same gateway, they may depend on one sensor. Records should note both the viewing source and the original generating source.
 
-### 3.3. Phân biệt phạm vi ghi nhận và phạm vi sự cố
+### 3.3. Distinguish Recording Scope from Incident Scope
 
-Một phiên SSH được PAM ghi lại không có nghĩa mọi truy cập tới host đều được ghi lại. Cần xét các kênh có thể cùng tồn tại: phiên khác, tài khoản dịch vụ, tác vụ lịch, công cụ quản lý cấu hình, API, console hoặc truy cập khẩn cấp.
+An SSH session recorded by PAM does not mean all host access was recorded. Consider coexisting channels: other sessions, service accounts, scheduled tasks, configuration management tools, APIs, consoles, or emergency access.
 
-Nếu cấu hình chỉ ghi video cho phiên RDP, khả năng tìm command bằng text có thể hạn chế. Nếu proxy chỉ quan sát SSH, hoạt động tiếp theo qua kết nối database hoặc cloud API có thể cần nguồn audit khác. Các giới hạn này phải xuất hiện trong kết luận thay vì bị che bằng một danh sách command có vẻ đầy đủ.
+If configuration records only RDP video, text-based command searching may be limited. If a proxy observes only SSH, subsequent database connections or cloud API calls may require other audit sources. These limits must appear in conclusions rather than being masked behind a seemingly complete command list.
 
-## 4. Gắn lệnh với danh tính và ngữ cảnh quyền
+## 4. Binding Commands to Identities and Privilege Contexts
 
-### 4.1. Dựng chuỗi danh tính trước khi quy kết
+### 4.1. Build the Identity Chain Before Attributing
 
-Một mô hình liên kết thường gặp là:
+A common linkage model is:
 
 ```mermaid
 flowchart LR
-    A[Principal xác thực] --> B[Yêu cầu JIT hoặc ticket]
-    B --> C[Phiên PAM]
-    C --> D[Tài khoản trên tài sản đích]
-    D --> E[Ngữ cảnh quyền hiệu lực]
-    E --> F[Shell hoặc tiến trình]
-    F --> G[Thao tác trên tài sản hoặc dịch vụ]
+    A[Authenticated principal] --> B[JIT request or ticket]
+    B --> C[PAM session]
+    C --> D[Account on target asset]
+    D --> E[Effective privilege context]
+    E --> F[Shell or process]
+    F --> G[Operation on asset or service]
 ```
 
-Ở mỗi cạnh cần có bằng chứng liên kết. Session ID của PAM thường không tự xuất hiện trong tất cả log hệ điều hành; phải sử dụng mapping, sự kiện đăng nhập, kết nối hoặc telemetry phù hợp. Khi chỉ liên kết được bằng thời gian và tài khoản dùng chung, mức chắc chắn thấp hơn khi có khóa tương quan được ghi rõ.
+Each edge requires linking evidence. PAM Session IDs often do not appear automatically in all OS logs; use mappings, login events, connections, or suitable telemetry. Linking solely via timestamps and shared accounts yields lower certainty than explicit correlation keys.
 
-Ví dụ: principal `ops.lan` mở phiên `PAM-S-0241`, PAM sử dụng tài khoản đích `pam-maint`, sau đó tài khoản này nâng quyền thành `root`. Báo cáo nên ghi riêng cả ba vai trò. Chỉ ghi “root thực hiện” sẽ mất dấu principal ban đầu; chỉ ghi “Lan thực hiện” có thể vượt quá bằng chứng nếu credential hoặc phiên của principal bị chiếm dụng.
+Example: principal `ops.lan` opens session `PAM-S-0241`, PAM uses target account `pam-maint`, which then elevates to `root`. Reports should record all three roles separately. Writing only "root executed" loses the original principal; writing only "Lan executed" may exceed evidence if the principal's credentials or session were hijacked.
 
-### 4.2. Các trường quan trọng
+### 4.2. Important Fields
 
-Một bản ghi hoạt động nên giữ được, khi nguồn có cung cấp:
+An activity record should retain, when provided by sources:
 
-- Principal đã xác thực và phương thức xác thực liên quan.
-- Mã yêu cầu truy cập, ticket, phê duyệt và thời hạn JIT/JEA.
-- Session ID, connection ID và tài khoản mà PAM sử dụng trên đích.
-- Định danh tài sản ổn định, hostname tại thời điểm sự cố và ngữ cảnh tenant/container nếu có.
-- Danh tính đăng nhập, danh tính tiến trình và quyền hiệu lực khi hành động xảy ra.
-- Định danh tiến trình, tiến trình cha, shell, thư mục làm việc và executable.
-- Đối số hoặc chuỗi command với mô tả rõ nguồn và tình trạng cắt ngắn/che dữ liệu.
-- Event ID/request ID, thời gian gốc, nguồn bằng chứng và vị trí trích dẫn.
+- Authenticated principal and associated authentication method.
+- Access request ID, ticket, approval, and JIT/JEA duration.
+- Session ID, connection ID, and account used by PAM on target.
+- Stable asset identifier, hostname at incident time, and tenant/container context if applicable.
+- Login identity, process identity, and effective privileges when action occurred.
+- Process identifier, parent process, shell, working directory, and executable.
+- Arguments or command strings with explicit source descriptions and truncation/redaction status.
+- Event ID/request ID, raw timestamps, evidence source, and citation offset.
 
-PID có thể được tái sử dụng. Một số PID trên một host không phải định danh vĩnh viễn. Khi có thể, dùng định danh tiến trình của cảm biến hoặc kết hợp host, lần khởi động, PID và thời gian bắt đầu. Tương tự, tên host, IP và tên tài khoản có thể thay đổi hoặc được dùng lại.
+PIDs can be reused. A numeric PID on a host is not a permanent identifier. Where possible, use sensor process instance IDs or combine host, boot instance, PID, and start time. Similarly, hostnames, IPs, and account names can change or be reused.
 
-### 4.3. Tài khoản dịch vụ và pipeline tự động
+### 4.3. Service Accounts and Automated Pipelines
 
-Với automation, actor có thể là workload thay vì người gõ terminal. Chuỗi cần tìm có thể là:
+For automation, the actor may be a workload rather than a person typing at a terminal. The chain to trace may be:
 
 ```text
-Người phê duyệt hoặc sự kiện kích hoạt
+Approver or triggering event
 → pipeline run
 → runner/workload identity
-→ lần lấy secret hoặc token
-→ kết nối đích
-→ tiến trình hoặc API request
+→ secret or token retrieval
+→ target connection
+→ process or API request
 ```
 
-Secret được checkout không chứng minh một command cụ thể đã chạy. Pipeline báo thành công cũng chưa chứng minh mọi thao tác nhạy cảm trong job đều được phê duyệt. Cần giữ pipeline run ID, phiên bản job, artifact/script tương ứng và request ID của hệ thống đích.
+A checked-out secret does not prove a specific command ran. A pipeline reporting success does not prove every sensitive operation inside the job was approved. Retain pipeline run IDs, job versions, corresponding artifacts/scripts, and target system request IDs.
 
-## 5. Bảo toàn dữ liệu trước khi diễn giải
+## 5. Preserving Data Before Interpretation
 
-### 5.1. Tách bản gốc và dữ liệu dẫn xuất
+### 5.1. Separate Originals from Derived Data
 
-Giữ bản xuất gốc của log, recording, metadata phiên và các artifact liên quan theo quy trình bằng chứng của tổ chức. Ghi nhận ai thu thập, từ nguồn nào, thời điểm nào, phạm vi truy vấn nào và công cụ nào được dùng. Việc lọc, đổi timezone, che secret hoặc trích transcript phải tạo dữ liệu dẫn xuất có thể truy ngược tới bản gốc.
+Retain raw exports of logs, recordings, session metadata, and related artifacts per organizational evidence workflows. Record who collected them, from which source, when, with which query scope, and using which tool. Filtering, timezone conversion, secret redaction, or transcript extraction must create derived data traceable back to originals.
 
-Một manifest bằng chứng có thể chứa:
+An evidence manifest may contain:
 
 ```yaml
 evidenceId: E-PAM-0241-01
@@ -153,89 +153,89 @@ sessionId: PAM-S-0241
 collectionTimeUtc: "2026-05-18T09:00:00Z"
 collector: ir-analyst-02
 collectionScope: "Full session export with metadata"
-sha256: "<SHA-256 thực tế của artifact đã thu thập>"
+sha256: "<Actual SHA-256 of collected artifact>"
 originalTimeZone: "UTC"
 derivedArtifacts:
   - transcript-redacted-v1
 ```
 
-Placeholder trong ví dụ phải được thay bằng dữ liệu thu thập thực tế. Hash giúp kiểm tra artifact có thay đổi kể từ lần băm hay không; hash tự nó không chứng minh nguồn phát sinh là đáng tin cậy hoặc log đầy đủ từ trước khi thu thập.
+Placeholders in examples must be replaced by actual collected data. Hashes verify whether an artifact changed since hashing; hashing alone does not prove the generating source is trustworthy or logs were complete before collection.
 
-### 5.2. Giữ dữ liệu thời gian gốc
+### 5.2. Retain Original Time Data
 
-Nên lưu riêng:
+Store separately:
 
 ```text
-event_time_raw        Thời gian được nguồn ghi.
-event_time_utc        Thời gian quy đổi, nếu đủ thông tin.
-ingest_time_utc       Thời điểm hệ thống tập trung nhận sự kiện.
-clock_offset         Độ lệch đã đo hoặc ước lượng, nếu có.
-time_uncertainty     Khoảng sai số và cơ sở xác định.
+event_time_raw        Timestamp recorded by source.
+event_time_utc        Converted timestamp, if sufficient info exists.
+ingest_time_utc       When central system received the event.
+clock_offset          Measured or estimated skew, if available.
+time_uncertainty      Error margin and basis for determination.
 ```
 
-Không sắp xếp theo thời điểm ingest rồi coi đó là thứ tự thực thi. Log có thể được đệm, chuyển tiếp muộn hoặc đến không theo thứ tự. Nếu hai sự kiện nằm trong khoảng sai số của đồng hồ, không khẳng định thứ tự nhân quả chỉ dựa vào vài mili giây chênh lệch.
+Never sort by ingest time and treat it as execution order. Logs can be buffered, forwarded late, or arrive out of order. If two events fall within clock error margins, do not assert causal order from a few milliseconds' difference.
 
-### 5.3. Dữ liệu command có thể chứa secret
+### 5.3. Command Data May Contain Secrets
 
-Đối số, biến môi trường, output và recording có thể chứa token, password, khóa hoặc dữ liệu cá nhân. Bản gốc cần được bảo vệ bằng quyền truy cập theo vụ việc và ghi audit truy cập. Bản làm việc hoặc báo cáo rộng hơn nên che dữ liệu theo quy trình, đồng thời giữ liên kết tới bằng chứng gốc và mô tả phần đã che.
+Arguments, environment variables, output, and recordings may contain tokens, passwords, keys, or personal data. Originals must be protected with case-scoped access controls and access auditing. Working copies or broader reports should redact data per procedure while retaining links to raw evidence and noting redacted portions.
 
-Không đưa command chưa được xử lý vào ticket có đông người xem, dịch vụ phân tích không được phê duyệt hoặc công cụ AI ngoài phạm vi điều tra. Nếu phát hiện credential đã lộ, chuyển thông tin cho nhánh xử lý credential của sự cố; việc che trong báo cáo không làm credential cũ trở lại an toàn.
+Never paste raw commands into broadly viewable tickets, unapproved analytics services, or out-of-scope AI tools. If exposed credentials are discovered, route details to the incident's credential-handling track; redacting in reports does not make old credentials safe again.
 
-## 6. Quy trình xác định lệnh đã chạy
+## 6. Workflow for Identifying Executed Commands
 
-### Bước 1 — Chốt câu hỏi và cửa sổ điều tra ban đầu
+### Step 1 — Lock Down the Question and Initial Investigation Window
 
-Ví dụ câu hỏi: “Trong phiên `PAM-S-0241`, có hoạt động đặc quyền nào thay đổi dịch vụ inventory trên `app-demo-02` ngoài phạm vi ticket không?”
+Example question: "During session `PAM-S-0241`, did any privileged activity modify the inventory service on `app-demo-02` outside ticket scope?"
 
-Xác định phiên, tài sản, tài khoản, khoảng thời gian và hành động cần kiểm chứng. Mở rộng cửa sổ hợp lý trước/sau phiên để tìm đăng nhập liên quan, tiến trình khởi phát sớm và tác vụ tiếp tục chạy muộn. Ghi rõ đây là phạm vi tìm kiếm ban đầu, có thể điều chỉnh theo bằng chứng.
+Identify the session, asset, account, timeframe, and actions to verify. Expand the window reasonably before and after the session to catch related logins, early processes, and lingering tasks. Explicitly note this is the initial search scope, adjustable per evidence.
 
-### Bước 2 — Kiểm tra độ phủ của nguồn
+### Step 2 — Check Source Coverage
 
-Xác nhận recording có đủ đầu/cuối phiên không, audit có hoạt động trong cửa sổ đó không, có dấu hiệu cảm biến ngừng gửi hay log bị cắt không. Phân biệt “truy vấn không trả kết quả” với “nguồn đã ghi đầy đủ và không có sự kiện phù hợp”.
+Confirm whether recordings cover session start/end, whether audits ran during that window, and whether sensors stopped sending or logs truncated. Distinguish "query returned zero results" from "source logged completely and no matching event occurred."
 
-Nếu chỉ có history và video rời rạc, kết quả nên là danh sách ứng viên kèm mức xác nhận. Không đặt tên báo cáo là “toàn bộ command đã thực thi” khi chưa có cơ sở về độ phủ.
+If only fragmented history and video exist, output a candidate list with verification levels. Never title a report "complete list of executed commands" without coverage grounding.
 
-### Bước 3 — Nối phiên PAM với hoạt động trên đích
+### Step 3 — Link PAM Session to Target Activity
 
-Đối chiếu session metadata với sự kiện đăng nhập, tài khoản, địa chỉ/connection ID và định danh host. Xét các phiên đồng thời dùng chung tài khoản hoặc đi qua cùng gateway. Một IP gateway có thể đại diện nhiều phiên, vì vậy không dùng IP làm khóa duy nhất để quy command cho principal.
+Cross-check session metadata with login events, accounts, connection addresses/IDs, and host identifiers. Account for concurrent sessions sharing an account or traversing the same gateway. One gateway IP may represent many sessions, so never use IP as the sole key to attribute commands to a principal.
 
-Sau đó nối shell hoặc tiến trình đầu phiên với các tiến trình con. Nếu không nối được một cạnh, giữ nó ở trạng thái chưa xác định thay vì bổ sung cạnh chỉ để sơ đồ trông hoàn chỉnh.
+Next, connect the initial session shell or process to child processes. If an edge cannot be connected, leave it undetermined rather than inventing links to make a diagram look complete.
 
-### Bước 4 — Lập danh sách hoạt động ứng viên
+### Step 4 — Compile Candidate Activities
 
-Thu thập các bản ghi liên quan từ recording, command audit, process telemetry và audit dịch vụ. Với mỗi hoạt động, giữ chuỗi gốc và nguồn phát sinh. Chỉ tạo chuỗi chuẩn hóa để tìm kiếm hoặc so sánh trên một bản dẫn xuất.
+Gather relevant records from recordings, command audits, process telemetry, and service audits. For each activity, preserve the raw string and originating source. Create normalized strings for searching or comparison only on derived copies.
 
-Một command trên terminal có thể tương ứng nhiều tiến trình; nhiều sự kiện audit có thể cùng mô tả một lần thực thi. Đừng ép quan hệ một dòng terminal bằng một sự kiện hệ điều hành.
+One terminal line may correspond to multiple processes; multiple audit events may describe a single execution. Avoid forcing a 1:1 mapping between terminal lines and OS events.
 
-### Bước 5 — Giải thích cách command được thực thi
+### Step 5 — Explain How the Command Executed
 
-Xem xét shell, executable, thư mục làm việc, biến, alias/function, script và quyền hiệu lực tại thời điểm đó. Đối số của chương trình ngoài thường phản ánh bước giải quyết đã diễn ra trước khi chương trình được thực thi, trong phạm vi nguồn có ghi lại. Chuỗi input của shell và tập đối số thu được có thể khác nhau một cách hợp lệ.
+Examine shell, executable, working directory, variables, aliases/functions, scripts, and effective privileges at that time. External program arguments often reflect expansions already resolved before execution, within what the source captures. Shell input strings and captured argument vectors can legitimately differ.
 
-Không dùng trạng thái hiện tại của host để khẳng định trạng thái tại thời điểm sự cố. File script, symlink, biến môi trường, PATH hoặc binary có thể đã thay đổi. Khi cần nội dung lịch sử, tìm snapshot, artifact triển khai hoặc bản thu thập phù hợp về thời gian và kiểm tra tính liên quan.
+Do not use the host's current state to assert state at incident time. Script files, symlinks, environment variables, `PATH`, or binaries may have changed. When historical content is needed, locate appropriately timed snapshots, deployment artifacts, or captures and verify relevance.
 
-### Bước 6 — Đối chiếu kết quả và tác động
+### Step 6 — Cross-Check Outcomes and Effects
 
-Tìm sự kiện hoàn tất, output, audit ứng dụng và dấu vết thay đổi. Ghi riêng tác động được xác nhận và tác động vẫn là giả thuyết. Một request được chấp nhận có thể trả về job ID để xử lý bất đồng bộ; cần theo dõi job đó thay vì coi phản hồi ban đầu là kết quả cuối cùng.
+Look for completion events, output, application audits, and change traces. Record confirmed effects separately from hypothesized effects. An accepted request may return a job ID for asynchronous processing; track that job rather than treating the initial response as the final outcome.
 
-Với command chạy nền, scheduler hoặc service được khởi phát, tiếp tục truy dấu ngoài thời điểm đóng phiên. Thu hồi quyền JIT hoặc kết thúc phiên PAM không tự chứng minh mọi tiến trình, token hoặc tác vụ được khởi tạo trước đó đều đã dừng.
+For background commands, schedulers, or triggered services, continue tracing past session closure. Revoking JIT rights or terminating a PAM session does not prove all previously spawned processes, tokens, or tasks stopped.
 
-### Bước 7 — Ghi kết luận có thể kiểm tra lại
+### Step 7 — Document Verifiable Conclusions
 
-Mỗi nhận định cần dẫn tới artifact và event/offset tương ứng. Báo cáo nên cho phép người khác tìm lại dữ liệu, hiểu cách liên kết và nhận biết khoảng trống mà không phải tin vào trí nhớ của analyst.
+Each finding should point to corresponding artifacts and event/offset locations. Reports should allow others to retrieve data, understand linkage bases, and recognize gaps without trusting the analyst's memory.
 
-Nếu bằng chứng mới làm thay đổi kết luận, giữ lịch sử phiên bản phân tích. Đừng sửa dữ liệu gốc để đồng bộ với câu chuyện mới.
+If new evidence alters conclusions, keep analysis version history. Never modify raw data to align with an updated narrative.
 
-## 7. Những cấu trúc khiến việc đọc command dễ sai
+## 7. Constructs That Easily Mislead Command Reading
 
-### 7.1. Dòng terminal không phải lúc nào cũng là đầu vào cuối cùng
+### 7.1. Terminal Lines Are Not Always Final Input
 
-Terminal có thể chứa ký tự điều khiển, backspace, thao tác di chuyển con trỏ, dán nhiều dòng và nội dung ứng dụng toàn màn hình. Khi replay, chuỗi nhìn thấy trên màn hình có thể khác chuỗi byte được gửi hoặc dòng cuối cùng mà shell xử lý.
+Terminals can contain control characters, backspaces, cursor movements, multi-line pastes, and full-screen TUI applications. On replay, text seen on screen may differ from byte streams sent or the final line processed by the shell.
 
-Không loại bỏ toàn bộ ký tự điều khiển bằng một biểu thức đơn giản rồi xem transcript mới là bằng chứng gốc. Nếu tạo transcript dễ đọc, ghi công cụ/phiên bản, phương pháp xử lý và offset của recording. Đối chiếu bằng nguồn có ngữ nghĩa rõ hơn khi mệnh đề thực thi là quan trọng.
+Do not strip all control characters with a naive regex and treat the resulting transcript as raw evidence. When producing readable transcripts, log tool/version, processing method, and recording offsets. Corroborate with clearer-semantics sources when execution claims matter.
 
-### 7.2. Shell builtin, function và script
+### 7.2. Shell Builtins, Functions, and Scripts
 
-Ví dụ:
+Example:
 
 ```sh
 cd /srv/inventory-demo
@@ -243,73 +243,73 @@ export REGION=lab
 printf '%s\n' "$REGION" | sort
 ```
 
-Tùy shell và cấu hình, một số thao tác có thể được xử lý bên trong shell, không tạo một lần thực thi chương trình ngoài tương ứng. Vì vậy, chỉ tìm process creation theo tên `cd` hoặc `export` có thể bỏ sót hoạt động ảnh hưởng tới ngữ cảnh của các lệnh sau.
+Depending on shell and configuration, some operations execute inside the shell without spawning a corresponding external program execution. Searching process creation only for `cd` or `export` may miss activity that shaped subsequent commands' context.
 
-Một script tên `maintenance.sh` cũng không mô tả toàn bộ hành vi. Nội dung script, tham số, file được nạp, chương trình con và nhánh điều kiện đều có thể ảnh hưởng kết quả. Nếu chỉ biết script đã chạy mà không có phiên bản nội dung tại thời điểm đó, hãy nói rõ giới hạn này.
+A script named `maintenance.sh` likewise does not describe its full behavior. Script contents, parameters, sourced files, child programs, and conditional branches all shape outcomes. If you only know the script ran without having its content version at that time, state that limitation explicitly.
 
-Không chạy `source` hoặc thực thi artifact nghi vấn trên máy điều tra để “xem nó làm gì”. Phân tích tĩnh trên bản sao và các kỹ thuật phân tích động được phê duyệt trong môi trường cô lập là những hoạt động riêng, không thay thế bằng chứng lịch sử.
+Never `source` or execute suspicious artifacts on an investigation machine "to see what it does." Static analysis on copies and approved dynamic analysis in isolated sandboxes are separate activities, not substitutes for historical evidence.
 
-### 7.3. Pipeline, điều kiện và chuyển hướng
+### 7.3. Pipelines, Conditionals, and Redirections
 
-Trong một dòng có pipeline, các thành phần có thể chạy ở nhiều tiến trình. Một exit status cuối dòng không tự mô tả kết quả từng thành phần; ngữ nghĩa còn phụ thuộc shell và các tùy chọn đang có hiệu lực.
+In a pipelined line, components may execute across multiple processes. A single exit status at line end does not describe each component's outcome; semantics depend on the shell and active options.
 
-Với `A && B`, việc thấy chuỗi input chứa B không chứng minh B đã chạy. Với `A || B`, cần biết kết quả A và ngữ cảnh xử lý. Chuyển hướng file có thể được shell xử lý trước khi chương trình ngoài thực thi; vì thế việc chương trình báo lỗi không luôn đồng nghĩa chưa có tác động nào lên file.
+With `A && B`, seeing B in the input string does not prove B ran. With `A || B`, A's outcome and shell context are needed. File redirections may be processed by the shell before the external program executes; thus a program failing does not always mean zero file impact occurred.
 
-Điều tra cần quan sát từng hành động có ý nghĩa, không chỉ tìm từ khóa trên toàn dòng command. Khi dữ liệu không đủ để giải quyết nhánh hoặc kết quả từng phần, giữ nhận định ở mức phù hợp.
+Investigations must observe each meaningful action rather than keyword-searching entire command lines. When data cannot resolve branches or partial outcomes, keep claims appropriately scoped.
 
-### 7.4. Lệnh bọc và phiên đặc quyền lồng nhau
+### 7.4. Wrappers and Nested Privileged Sessions
 
-Một bản ghi cho thấy người dùng mở shell đặc quyền chỉ xác nhận ranh giới chuyển quyền được quan sát. Các command bên trong có thể cần process telemetry, I/O recording hoặc audit bổ sung. Không suy rằng quyền kiểm soát command ở bước mở shell tự áp dụng tương đương cho mọi hoạt động trong shell đó.
+A log showing a user opening a privileged shell only confirms the observed elevation boundary. Commands inside may need process telemetry, I/O recording, or additional audits. Do not assume command controls at shell launch apply identically to everything run inside that shell.
 
-Khi phiên đi từ gateway tới host A rồi sang host B, command nhìn thấy trên A có thể chỉ là yêu cầu mở kết nối. Cần bằng chứng tại B để xác nhận hoạt động tiếp theo. Gắn tài sản đích cho từng sự kiện, thay vì dùng host của phiên đầu tiên cho toàn bộ timeline.
+When a session hops from gateway to host A and then to host B, commands seen on A may merely be connection-opening requests. Target evidence on B is needed to confirm subsequent activity. Tag the exact target asset per event rather than assigning the first hop's host to the entire timeline.
 
-### 7.5. PowerShell, RDP, database và cloud API
+### 7.5. PowerShell, RDP, Databases, and Cloud APIs
 
-Với PowerShell, cmdlet và hành động trong runspace có thể diễn ra trong một tiến trình tồn tại sẵn. Chỉ có command line khởi động tiến trình PowerShell sẽ không đủ để tái dựng toàn bộ hoạt động. Cần đối chiếu telemetry script/module nếu đã được cấu hình và audit của tài nguyên đích.
+For PowerShell, cmdlets and runspace actions can occur inside an existing process. Launch command lines of the PowerShell process alone will not reconstruct full activity. Cross-check script/module telemetry if configured and target resource audits.
 
-Với RDP, thao tác GUI có thể tạo thay đổi mà không có dòng command do người dùng gõ. Session video hỗ trợ nhận biết thao tác, nhưng audit hệ thống hoặc ứng dụng mới giúp kiểm chứng các thay đổi cụ thể.
+For RDP, GUI actions can make changes without typed command lines. Session video helps identify actions, while system or application audits verify specific modifications.
 
-Với database, cần gắn truy vấn với phiên kết nối và danh tính database; tài khoản hệ điều hành khởi chạy client không luôn là principal mà database ghi nhận. Với cloud API, theo request ID, workload identity, hành động API, tài nguyên và kết quả xử lý. Không bắt mọi hoạt động này phải có hình thức command của shell.
+For databases, tie queries to connection sessions and database identities; the OS account launching the client is not always the principal logged by the database. For cloud APIs, trace request IDs, workload identities, API actions, resources, and processing results. Avoid forcing all such activities into a shell-command mold.
 
-## 8. Ví dụ tái dựng một phiên có command đặc quyền
+## 8. Example Reconstruction of a Privileged Command Session
 
-### 8.1. Tình huống
+### 8.1. Scenario
 
-Ticket `CHG-LAB-42` cấp cho `ops.lan` quyền vào `app-demo-02` để kiểm tra trạng thái dịch vụ. Trong phiên `PAM-S-0241`, hệ thống phát cảnh báo liên quan thao tác reload dịch vụ. Nhóm ứng phó cần xác định có thực thi ngoài phạm vi phê duyệt hay không.
+Ticket `CHG-LAB-42` granted `ops.lan` access to `app-demo-02` to check service status. During session `PAM-S-0241`, monitoring alerted on a service reload action. The response team must determine whether execution exceeded approved scope.
 
-Ví dụ dưới đây sử dụng dữ liệu giả lập, thời gian đã được biểu diễn ở UTC. Trong điều tra thật, phải giữ thời gian gốc và ghi nhận sai số trước khi so sánh các nguồn.
+The example below uses synthetic data with times represented in UTC. In real investigations, preserve raw times and note skew before comparing sources.
 
-| Thời gian UTC | Nguồn / mã bằng chứng | Quan sát |
+| Time UTC | Source / Evidence ID | Observation |
 |---|---|---|
-| 08:10:00 | PAM / P1 | Principal `ops.lan` được mở `PAM-S-0241` bằng tài khoản đích `pam-maint` |
-| 08:10:03 | Host / H1 | Đăng nhập vào `app-demo-02`; mapping phiên và kết nối đã được đối chiếu |
-| 08:12:01 | Recording / R1@00:02:01 | Hiển thị dòng `systemctl status inventory-demo.service` và output trạng thái |
-| 08:12:02 | Host / H2 | Quan sát thực thi `/usr/bin/systemctl` với đối số `status`, `inventory-demo.service` |
-| 08:15:10 | Recording / R1@00:05:10 | Input chứa yêu cầu `sudo /usr/bin/systemctl reload inventory-demo.service` |
-| 08:15:10 | Privilege audit / S1 | Yêu cầu nâng quyền tương ứng được chấp thuận cho tài khoản đích `root` |
-| 08:15:11 | Host / H3 | Quan sát thực thi `/usr/bin/systemctl` với đối số `reload`, `inventory-demo.service`; ngữ cảnh quyền hiệu lực là `root` |
-| 08:15:11 | Service audit / V1 | Dịch vụ nhận yêu cầu reload tương ứng; kết quả xử lý được ghi thành công |
-| 08:18:00 | PAM / P2 | Phiên đóng |
+| 08:10:00 | PAM / P1 | Principal `ops.lan` opened `PAM-S-0241` using target account `pam-maint` |
+| 08:10:03 | Host / H1 | Logged into `app-demo-02`; session and connection mappings reconciled |
+| 08:12:01 | Recording / R1@00:02:01 | Displayed `systemctl status inventory-demo.service` and status output |
+| 08:12:02 | Host / H2 | Observed execution of `/usr/bin/systemctl` with args `status`, `inventory-demo.service` |
+| 08:15:10 | Recording / R1@00:05:10 | Input contained `sudo /usr/bin/systemctl reload inventory-demo.service` |
+| 08:15:10 | Privilege audit / S1 | Corresponding elevation request approved for target account `root` |
+| 08:15:11 | Host / H3 | Observed execution of `/usr/bin/systemctl` with args `reload`, `inventory-demo.service`; effective privilege context `root` |
+| 08:15:11 | Service audit / V1 | Service received corresponding reload request; outcome logged as succeeded |
+| 08:18:00 | PAM / P2 | Session closed |
 
-### 8.2. Kết luận theo từng mệnh đề
+### 8.2. Conclusions per Claim
 
-Về thực thi, R1, S1 và H3 hỗ trợ kết luận yêu cầu reload đã đi qua ranh giới nâng quyền và chương trình đã được thực thi dưới quyền `root`. V1 hỗ trợ kết luận dịch vụ đã xử lý reload thành công theo nội dung mà log dịch vụ ghi nhận.
+Regarding execution, R1, S1, and H3 support concluding the reload request crossed the elevation boundary and the program executed as `root`. V1 supports concluding the service processed the reload successfully per service log content.
 
-Về phạm vi phê duyệt, cần đọc bản ticket/phê duyệt có hiệu lực tại thời điểm đó và đối chiếu chính sách truy cập. Nếu ticket chỉ cho kiểm tra trạng thái, reload là hành động cần được xem xét như vượt phạm vi được duyệt. Kết luận này không tự chứng minh ý đồ phá hoại hoặc chứng minh principal không bị chiếm dụng.
+Regarding approval scope, read the ticket/approval active at that time and compare with access policy. If the ticket only permitted status checks, reload requires review as exceeding approved scope. This conclusion does not by itself prove malicious intent or prove the principal was not hijacked.
 
-Về tác động nghiệp vụ, chưa thể nói toàn bộ cấu hình mong muốn đã được áp dụng hoặc không có gián đoạn chỉ vì V1 báo reload thành công. Muốn kết luận rộng hơn cần dữ liệu cấu hình, trạng thái vận hành và nguồn giám sát liên quan.
+Regarding business impact, one cannot claim all desired configuration took effect or no disruption occurred merely because V1 reported reload success. Broader conclusions require config data, operational state, and relevant monitoring sources.
 
-### 8.3. Nếu thiếu H3 thì viết gì?
+### 8.3. What to Write if H3 Were Missing?
 
-Nếu chỉ có input R1 và log cho phép S1, kết luận phù hợp là: “Quan sát yêu cầu reload và quyết định nâng quyền chấp thuận; chưa có bằng chứng trực tiếp từ nguồn thực thi để xác nhận chương trình đã chạy trong tập dữ liệu được cung cấp.”
+With only input R1 and authorization log S1, an appropriate conclusion is: "Observed reload request and approved elevation decision; no direct execution-source evidence exists in the provided dataset to confirm the program ran."
 
-Nếu vẫn có V1, có thể xác nhận dịch vụ đã xử lý một reload, nhưng mức chắc chắn khi gắn tác động đó với chính phiên này phụ thuộc khóa tương quan và khả năng tồn tại tác nhân khác. Hai sự kiện xảy ra gần nhau là căn cứ tìm kiếm, chưa tự tạo thành quan hệ nhân quả.
+If V1 still exists, one can confirm the service processed a reload, though certainty tying that effect specifically to this session depends on correlation keys and potential other actors. Two events occurring close in time are search leads, not automatic causality.
 
-## 9. Mẫu dữ liệu phân tích và truy vấn trên bản xuất
+## 9. Analysis Data Model and Querying Exports
 
-### 9.1. Lưu quan sát riêng với kết luận
+### 9.1. Store Observations Separately from Conclusions
 
-Một bản ghi dẫn xuất có thể được tổ chức như sau:
+A derived record can be structured as:
 
 ```json
 {
@@ -333,13 +333,13 @@ Một bản ghi dẫn xuất có thể được tổ chức như sau:
 }
 ```
 
-Đây là schema minh họa, không phải khẳng định các trường tồn tại trong sản phẩm cụ thể. Khi nguồn không cung cấp đối số hoặc danh tính hiệu lực, để trống có giải thích; không tái tạo giá trị như thể cảm biến đã quan sát được.
+This is an illustrative schema, not an assertion that these fields exist in a given product. When sources omit arguments or effective identities, leave blank with explanation; never reconstruct values as though sensors observed them.
 
-Nên có phần nguồn gốc cho mỗi trường dẫn xuất nếu nhiều nguồn cùng đóng góp. Ví dụ, `principal` đến từ PAM, `effective_identity` đến từ host, còn `effect_state` là đánh giá dựa trên audit dịch vụ. Nhờ đó, người đọc phân biệt dữ liệu nguồn với kết luận của analyst.
+Include provenance per derived field when multiple sources contribute. For instance, `principal` came from PAM, `effective_identity` from host, and `effect_state` is an assessment based on service audit. That lets readers distinguish source facts from analyst conclusions.
 
-### 9.2. Ví dụ lọc JSON Lines đã chuẩn hóa
+### 9.2. Example Query on Normalized JSON Lines
 
-Giả sử tổ chức đã xuất một file JSON Lines được chuẩn hóa theo schema phân tích, có các trường `event_time_utc`, `session_id`, `source`, `event_type`, `event_id` và `execution_state`. Trên bản sao làm việc, có thể dùng truy vấn chỉ đọc sau để xem sự kiện của một phiên:
+Suppose the organization exported a normalized JSON Lines file matching an analysis schema, with fields `event_time_utc`, `session_id`, `source`, `event_type`, `event_id`, and `execution_state`. On a working copy, a read-only query can inspect events for one session:
 
 ```sh
 jq -s --arg sid 'PAM-S-0241' '
@@ -356,111 +356,111 @@ jq -s --arg sid 'PAM-S-0241' '
 ' ./working-copy/events.normalized.jsonl
 ```
 
-Truy vấn này chỉ lọc và trình bày dữ liệu; nó không xác nhận quan hệ nhân quả hoặc độ đầy đủ của nguồn. Cách sắp xếp chuỗi thời gian ở ví dụ đòi hỏi dữ liệu đã cùng một định dạng UTC có độ chính xác nhất quán. Với tập dữ liệu lớn, chọn công cụ phù hợp thay vì nạp toàn bộ bằng `-s`.
+This query only filters and displays data; it does not verify causality or source completeness. String sorting on timestamps here requires consistent UTC formatting and precision. For large datasets, choose suitable streaming tools rather than slurping everything with `-s`.
 
-Chỉ lọc theo `session_id` cũng có thể bỏ sót sự kiện chưa được gắn mapping. Cần có truy vấn bổ sung theo host, tài khoản, tiến trình, request ID và cửa sổ thời gian để tìm ứng viên chưa được liên kết. Không tự gắn session ID cho các ứng viên đó chỉ để chúng xuất hiện trong báo cáo.
+Filtering solely by `session_id` can also miss unmapped events. Run supplemental queries by host, account, process, request ID, and time window to locate unlinked candidates. Never assign a session ID to candidates merely to make them appear in a report.
 
-Nội dung log phải được coi là dữ liệu. Không đưa chuỗi command từ log vào `eval`, shell hoặc một công cụ thực thi để phân tích. Khi trích giá trị hiển thị, chú ý ký tự điều khiển và dữ liệu nhạy cảm trong kết quả.
+Treat log content strictly as data. Never feed command strings from logs into `eval`, shells, or execution engines for analysis. When displaying extracted values, watch for control characters and sensitive data in output.
 
-## 10. Xử lý thiếu dữ liệu và bằng chứng mâu thuẫn
+## 10. Handling Missing Data and Conflicting Evidence
 
-### 10.1. Không thấy sự kiện thực thi
+### 10.1. Execution Event Not Seen
 
-Các giả thuyết cần phân biệt gồm: command không được gửi, bị từ chối, được shell xử lý nội bộ, chạy ở tài sản khác, nằm ngoài phạm vi cảm biến, log bị mất hoặc truy vấn chưa đúng. Danh sách này là hướng kiểm tra, không phải kết luận mặc định.
+Hypotheses to distinguish include: command never submitted, denied, handled internally by shell, ran on another asset, outside sensor scope, log lost, or flawed query. This list guides checks, not default conclusions.
 
-Đối chiếu cấu hình thu thập tại thời điểm sự cố, tình trạng cảm biến, bộ lọc, retention, phạm vi tài khoản và cửa sổ thời gian. Một khoảng log yên lặng có thể phản ánh thiếu telemetry chứ không phản ánh không có hoạt động.
+Compare collection configs at incident time, sensor health, filters, retention, account scope, and time windows. A quiet log interval may reflect missing telemetry rather than lack of activity.
 
-### 10.2. Recording và log tiến trình không khớp
+### 10.2. Recording and Process Logs Mismatch
 
-Khác biệt có thể đến từ shell expansion, alias, command bị cắt ngắn, nhiều command trong cùng dòng, tài sản khác hoặc lỗi mapping phiên. Cần kiểm tra chuỗi gốc, nguồn thu thập và quá trình chuẩn hóa trước khi kết luận log đã bị sửa.
+Differences may stem from shell expansion, aliases, truncated commands, multiple commands on one line, different assets, or session mapping errors. Check raw strings, collection sources, and normalization steps before concluding logs were tampered with.
 
-Ví dụ input sử dụng tên ngắn `systemctl`, nhưng nguồn thực thi ghi đường dẫn `/usr/bin/systemctl`. Hai chuỗi khác nhau chưa phải mâu thuẫn. Ngược lại, nếu đường dẫn quan sát thuộc binary khác với giả định ban đầu, đó là một điểm cần điều tra chứ không nên tự sửa về tên công cụ quen thuộc.
+For example, input uses short name `systemctl`, while execution source logs `/usr/bin/systemctl`. Two differing strings are not a contradiction. Conversely, if the observed path belongs to a different binary than assumed, investigate that discrepancy rather than normalizing it back to a familiar tool name.
 
-### 10.3. Thời gian bị lệch hoặc sự kiện trùng lặp
+### 10.3. Skewed Clocks or Duplicate Events
 
-Ghi nhận độ lệch đồng hồ bằng nguồn đáng tin cậy nếu có. Chỉ điều chỉnh trên dữ liệu dẫn xuất và giữ cách tính. Khi không đo được độ lệch, sử dụng khoảng thời gian và quan hệ nhân quả có bằng chứng thay vì tạo độ chính xác giả.
+Document clock offsets using reliable sources where available. Apply adjustments only to derived data while keeping calculation details. When offset cannot be measured, use time intervals and evidenced causal links rather than fabricating false precision.
 
-Với sự kiện trùng lặp, giữ nguồn gốc và khóa gộp rõ ràng. Không gộp chỉ bằng chuỗi command và timestamp tới giây vì hai lần thực thi hợp lệ có thể giống nhau. Cũng không đếm nhiều bản chuyển tiếp của một event thành nhiều lần chạy.
+For duplicate events, preserve provenance and clear deduplication keys. Never deduplicate solely on command string and second-precision timestamp because two legitimate runs can match. Nor count multiple forwards of a single event as multiple executions.
 
-### 10.4. Bằng chứng về danh tính không đủ
+### 10.4. Insufficient Identity Evidence
 
-Tài khoản dùng chung, phiên không có MFA phù hợp hoặc credential bị lộ có thể làm giảm khả năng quy kết đến con người. Khi đó vẫn có thể xác định tài khoản và tiến trình đã thực thi, nhưng phải tách kết luận về chủ thể điều khiển khỏi kết luận về hoạt động kỹ thuật.
+Shared accounts, sessions without proper MFA, or exposed credentials reduce confidence in attributing actions to a specific human. Account and process execution can still be established, but conclusions about the controlling actor must be separated from technical activity conclusions.
 
-Các bước như xác minh endpoint nguồn, token, lịch sử xác thực và dấu hiệu chiếm phiên có thể thuộc những nhánh điều tra liên quan. Không kéo dài câu “tài khoản X thực thi” thành “người X cố ý thực hiện” khi chưa có bằng chứng tương ứng.
+Checking source endpoints, tokens, auth history, and session hijacking signs may belong to related investigation tracks. Never stretch "account X executed" into "person X intentionally performed" without matching evidence.
 
-## 11. Bàn giao kết quả để hỗ trợ ứng phó
+## 11. Handing Off Results to Support Response
 
-Một danh sách command chỉ có giá trị vận hành khi người xử lý hiểu tài sản, quyền, tác động và giới hạn của nó. Với mỗi hoạt động quan trọng, nên bàn giao một đơn vị thông tin có cấu trúc:
+A command list only holds operational value when responders understand assets, privileges, impacts, and limits. For each significant activity, hand off a structured unit of information:
 
 ```text
-Hoạt động: ACT-0241-03
-Mệnh đề: Quan sát thực thi systemctl reload trên app-demo-02.
-Danh tính: principal ops.lan → pam-maint → quyền hiệu lực root.
-Thời gian: 08:15:11Z; xem ghi nhận sai số tại hồ sơ timeline.
-Bằng chứng: R1@00:05:10, S1, H3, V1.
-Cơ sở liên kết: mapping phiên, quan hệ tiến trình, sự kiện dịch vụ.
-Kết quả: Dịch vụ báo xử lý reload thành công.
-Phạm vi phê duyệt: Ticket chỉ cho kiểm tra trạng thái; cần xử lý lệch phạm vi.
-Chưa xác định: Tác động nghiệp vụ và danh tính người trực tiếp điều khiển.
-Hướng xử lý liên quan: Đối chiếu cấu hình, kiểm tra tác vụ còn tồn tại,
-                      đánh giá thu hồi phiên/quyền theo điều phối sự cố.
+Activity: ACT-0241-03
+Claim: Observed execution of systemctl reload on app-demo-02.
+Identity: principal ops.lan → pam-maint → effective privilege root.
+Time: 08:15:11Z; see skew notes in timeline record.
+Evidence: R1@00:05:10, S1, H3, V1.
+Linkage basis: session mapping, process relationship, service event.
+Outcome: Service logged reload succeeded.
+Approval scope: Ticket allowed status check only; handle scope deviation.
+Undetermined: Business impact and identity of direct human controller.
+Related follow-up: Reconcile configuration, check surviving tasks,
+                   evaluate session/privilege revocation per incident coordination.
 ```
 
-Quyết định cô lập, thu hồi, luân chuyển credential hoặc phục hồi phải dựa trên điều phối sự cố và mức rủi ro đã xác định. Kết quả phân tích command cung cấp căn cứ cho các quyết định này; bản thân nó không tự chứng minh rằng mọi session, tiến trình hoặc quyền liên quan đã được xử lý.
+Decisions to isolate, revoke, rotate credentials, or recover must rely on incident coordination and assessed risk. Command analysis grounds those decisions; by itself, it does not prove all related sessions, processes, or privileges have been addressed.
 
-Nên tách ba phần trong báo cáo: quan sát từ nguồn, diễn giải của analyst và đề xuất hành động. Khi chuyển dữ liệu cho kiểm toán, giữ tham chiếu tới nguồn gốc, thông tin thu thập và lịch sử xử lý bằng chứng, đồng thời áp dụng quyền truy cập phù hợp với dữ liệu nhạy cảm trong command.
+Separate reports into three parts: source observations, analyst interpretation, and recommended actions. When handing data to audit, keep source references, collection details, and chain-of-custody records, applying access controls suited to sensitive data inside commands.
 
-## 12. Lỗi thường gặp và cách điều chỉnh
+## 12. Common Mistakes and Corrections
 
-| Lỗi | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Dùng shell history làm danh sách thực thi đầy đủ | Bỏ sót hoặc quy kết sai hoạt động | Dùng history làm đầu mối và đối chiếu nguồn khác |
-| Coi dòng trên video là command đã chạy | Nhầm output, dòng đã sửa hoặc yêu cầu bị từ chối | Xác định ngữ nghĩa recording và tìm bằng chứng thực thi |
-| Chỉ tìm theo tài khoản `root` | Mất principal ban đầu và quan hệ nâng quyền | Giữ chuỗi principal, tài khoản đích, quyền hiệu lực |
-| Gán mọi sự kiện từ IP gateway cho một phiên | Trộn nhiều người hoặc nhiều phiên | Sử dụng mapping phiên và khóa tương quan bổ sung |
-| Dựa vào exit code để kết luận toàn bộ tác động | Bỏ qua pipeline, tác vụ bất đồng bộ hoặc hiệu ứng phụ | Kiểm tra kết quả từng phần và audit tài nguyên đích |
-| Dùng nội dung script hiện tại để mô tả quá khứ | Suy sai hành vi tại thời điểm sự cố | Tìm artifact có phiên bản và mốc thời gian phù hợp |
-| Sửa transcript gốc khi làm sạch dữ liệu | Mất khả năng kiểm chứng | Giữ bản gốc và tạo bản dẫn xuất có phương pháp |
-| Xem hết phiên PAM là hết thực thi | Bỏ sót tiến trình nền, token hoặc job còn sống | Theo dõi các đối tượng đã được khởi phát |
-| Xem không có log là không có hành động | Kết luận vượt khả năng thu thập | Báo rõ độ phủ và khoảng trống telemetry |
-| Chạy lại command để xác minh | Thay đổi hiện trường hoặc tạo tác động mới | Phân tích bản sao và đối chiếu bằng chứng lịch sử |
+| Using shell history as a full execution list | Misses or misattributes activity | Use history as a lead and corroborate with other sources |
+| Treating lines on video as run commands | Confuses output, edited lines, or denied requests | Check recording semantics and find execution evidence |
+| Searching only by `root` account | Loses initial principal and elevation links | Maintain chain of principal, target account, effective privileges |
+| Attributing all gateway IP events to one session | Mixes multiple users or sessions | Use session mappings and extra correlation keys |
+| Relying on exit code to conclude full impact | Misses pipelines, async tasks, or side effects | Check partial results and target resource audits |
+| Using current script contents to describe the past | Misinterprets behavior at incident time | Locate versioned, appropriately timed artifacts |
+| Editing raw transcripts when cleaning data | Loses verifiability | Preserve originals and create method-logged derivatives |
+| Treating end of PAM session as end of execution | Misses surviving background processes, tokens, or jobs | Track spawned objects |
+| Treating missing logs as no action | Conclusions exceed collection capability | Report coverage and telemetry gaps explicitly |
+| Re-running commands to verify | Alters scene or creates new impact | Analyze copies and cross-check historical evidence |
 
-## 13. Bài tập thực hành có hướng dẫn
+## 13. Guided Practice Exercises
 
-### Tình huống A — Có input và quyết định từ chối
+### Scenario A — Input Exists Alongside a Deny Decision
 
-Bạn có recording cho thấy input yêu cầu một thao tác đặc quyền. Log gateway cùng correlation ID ghi `decision=denied`. Telemetry đích được cung cấp không có sự kiện thực thi tương ứng, nhưng chưa có báo cáo về độ phủ cảm biến.
+A recording shows input requesting a privileged action. Gateway logs with the same correlation ID record `decision=denied`. Provided target telemetry contains no matching execution event, yet no sensor coverage report exists.
 
-Hãy viết một kết luận hai câu, phân biệt điều đã quan sát và điều chưa được chứng minh.
+Write a two-sentence conclusion separating what was observed from what remains unproven.
 
-Hướng giải: Có thể xác nhận yêu cầu xuất hiện và bị gateway từ chối theo bằng chứng hiện có. Không nên kết luận mọi cách thực hiện hành động đều không xảy ra trên đích, vì chưa đánh giá độ phủ và các kênh truy cập khác. Ghi rõ chưa có sự kiện thực thi tương ứng trong tập dữ liệu đã xem.
+Guidance: You can confirm the request appeared and was denied by the gateway per available evidence. Do not conclude no way of executing the action occurred on target, because coverage and alternate access paths remain unassessed. Explicitly note no matching execution event appeared in the reviewed dataset.
 
-### Tình huống B — Hai phiên dùng chung một tài khoản
+### Scenario B — Two Sessions Sharing One Account
 
-Hai principal mở phiên đồng thời tới cùng host bằng tài khoản đích `pam-admin`. Một sự kiện thực thi chỉ chứa tên tài khoản, thời gian và PID; chưa có mapping tới tiến trình shell hoặc session.
+Two principals open concurrent sessions to the same host using target account `pam-admin`. An execution event contains only account name, timestamp, and PID; no mapping to shell process or session exists yet.
 
-Hãy xác định phần nào có thể báo cáo ngay và phần nào cần bổ sung bằng chứng.
+Identify what can be reported immediately and what requires more evidence.
 
-Hướng giải: Có thể báo cáo hoạt động kỹ thuật của tài khoản và tiến trình theo nguồn quan sát. Chưa đủ cơ sở gán cho một principal cụ thể chỉ bằng khoảng thời gian trùng. Cần tìm định danh đăng nhập, kết nối, cây tiến trình, session metadata hoặc khóa tương quan thích hợp; nếu vẫn thiếu, giữ kết luận về principal ở mức chưa xác định.
+Guidance: Technical activity of the account and process can be reported per observed sources. Overlapping time windows alone lack basis to assign it to a specific principal. Seek login IDs, connections, process trees, session metadata, or suitable correlation keys; if still missing, keep principal attribution undetermined.
 
-### Tình huống C — Script còn chạy sau khi phiên đóng
+### Scenario C — Script Continues After Session Closure
 
-Nguồn thực thi cho thấy phiên đặc quyền khởi phát một job. PAM ghi phiên đóng lúc 10:00, còn audit dịch vụ đích ghi job tạo thay đổi lúc 10:03.
+Execution sources show the privileged session launched a job. PAM logs session closure at 10:00, while target service audits log the job making a change at 10:03.
 
-Hãy giải thích vì sao thời điểm đóng phiên không loại trừ thay đổi sau đó.
+Explain why session end time does not rule out the later change.
 
-Hướng giải: Vòng đời của phiên truy cập và vòng đời job có thể khác nhau. Cần đối chiếu job ID, tiến trình, danh tính và request ID để liên kết thay đổi với job được khởi phát. Nếu liên kết được, mở rộng timeline tới hoạt động sau phiên và bàn giao thông tin về job, token hoặc quyền còn tồn tại cho nhánh ứng phó liên quan.
+Guidance: Access session lifecycles and job lifecycles can differ. Cross-check job ID, processes, identities, and request IDs to link the change to the launched job. If linked, extend the timeline to post-session activity and hand off details on surviving jobs, tokens, or privileges to relevant response tracks.
 
-### Tình huống D — Chỉ còn nội dung script mới
+### Scenario D — Only Updated Script Contents Remain
 
-Bạn biết `maintenance.sh` đã được thực thi lúc 14:00. File hiện tại được sửa lúc 15:00, còn artifact triển khai tại 14:00 chưa tìm thấy.
+You know `maintenance.sh` executed at 14:00. The current file was modified at 15:00, while the 14:00 deployment artifact is not yet located.
 
-Hướng giải: Báo cáo rằng một script tại đường dẫn quan sát đã được thực thi theo nguồn hiện có. Không khẳng định nội dung hiện tại là nội dung đã chạy lúc 14:00. Tìm nguồn lịch sử phù hợp, như artifact triển khai hoặc snapshot; nếu không có, ghi giới hạn về hành vi bên trong script và tiếp tục đối chiếu tiến trình con, audit dịch vụ và tác động đã quan sát.
+Guidance: Report that a script at the observed path executed per available sources. Never assert current contents were what ran at 14:00. Search historical sources like deployment artifacts or snapshots; if absent, document the limit on internal script behavior and continue cross-checking child processes, service audits, and observed effects.
 
-## 14. Tiêu chí của một kết quả điều tra dùng được
+## 14. Criteria for Usable Investigation Results
 
-Kết quả tốt phải trả lời được: hoạt động nào được quan sát, xảy ra ở tài sản nào, dưới ngữ cảnh quyền nào, liên kết với phiên và principal bằng cách nào, có tác động gì được xác nhận, và phần nào còn thiếu bằng chứng.
+Good output must answer: what activity was observed, on which asset, under what privilege context, how it links to sessions and principals, what impact is confirmed, and where evidence is missing.
 
-Trước khi bàn giao, kiểm tra rằng mọi khẳng định quan trọng có tham chiếu; thời gian và khóa tương quan có cơ sở; dữ liệu gốc được bảo toàn; secret được xử lý theo phạm vi chia sẻ; các hành động bị từ chối không bị trộn với hành động đã thực thi; và các tác vụ vượt ra ngoài vòng đời phiên đã được xem xét.
+Before handoff, verify every key claim has citations; timestamps and correlation keys are grounded; raw data is preserved; secrets are handled per sharing scope; denied actions are not conflated with executed actions; and tasks outliving session lifecycles were examined.
 
-Xác định lệnh đã chạy trong sự cố PAM là xây dựng một chuỗi bằng chứng có thể kiểm tra lại. Danh sách command là một phần của chuỗi đó, cùng với danh tính, quyền, tiến trình, tài sản, kết quả và những giới hạn được ghi rõ.
+Identifying executed commands in a PAM incident means constructing a verifiable chain of evidence. The command list is one part of that chain, alongside identities, privileges, processes, assets, outcomes, and explicitly stated limitations.

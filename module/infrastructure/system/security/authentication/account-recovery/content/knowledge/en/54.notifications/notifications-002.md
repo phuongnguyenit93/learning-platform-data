@@ -1,172 +1,172 @@
 # Recovery completion notification
 
-## 1. Thông báo hoàn tất có vai trò gì?
+## 1. What role does a completion notification play?
 
-Thông báo hoàn tất khôi phục tài khoản cho chủ tài khoản biết một thay đổi nhạy cảm đã xảy ra. Người thực hiện hợp lệ có thể xác nhận kết quả; người không thực hiện có cơ hội nhận ra dấu hiệu chiếm đoạt và yêu cầu hỗ trợ.
+An account recovery completion notification informs the account owner that a sensitive change has occurred. A legitimate actor can confirm the outcome; someone who did not perform it has an opportunity to spot signs of takeover and request support.
 
-Trong một hệ thống hỗ trợ khôi phục mật khẩu, MFA, passkey hoặc thiết bị xác thực, thông báo phải nói rõ điều gì đã được khôi phục. “Đã đặt lại mật khẩu” khác với “đã thay thiết bị MFA”, và cả hai đều không mặc nhiên có nghĩa mọi phiên truy cập cũ đã bị thu hồi.
+In a system supporting recovery for passwords, MFA, passkeys, or authentication devices, the notification must clearly state what was recovered. “Password reset” differs from “MFA device replaced,” and neither implicitly means all old access sessions were revoked.
 
-Cần phân biệt ba thông điệp:
+Three messages must be distinguished:
 
-| Thông điệp | Sự kiện được xác nhận |
+| Message | Confirmed event |
 | --- | --- |
-| Đã nhận yêu cầu khôi phục | Hệ thống tiếp nhận một yêu cầu, chưa khẳng định người gửi là chủ tài khoản |
-| Đang chờ xác minh hoặc chờ hết thời gian trì hoãn | Quy trình còn điều kiện phải hoàn thành |
-| Khôi phục đã hoàn tất | Những thay đổi bắt buộc của chính thao tác đó đã được ghi nhận có hiệu lực theo hợp đồng nghiệp vụ |
+| Recovery request received | The system received a request, without asserting the sender is the account owner |
+| Waiting for verification or waiting out delay period | The workflow still has conditions to complete |
+| Recovery completed | The mandatory changes of that exact operation have been recorded as effective under the business contract |
 
-Một liên kết khôi phục được gửi thành công chưa phải bằng chứng quá trình khôi phục đã hoàn tất. Người dùng mở email, nhập đúng một OTP hoặc vượt qua một bước xác minh cũng chưa đủ nếu vẫn còn bước bắt buộc.
+A successfully sent recovery link is not proof that the recovery process has completed. Opening an email, entering a correct OTP, or passing a verification step is also insufficient if mandatory steps remain.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password) khuyến nghị gửi email sau khi mật khẩu được đặt lại và không gửi mật khẩu trong email. Bài này mở rộng thiết kế thông báo cho các dạng khôi phục khác trong cùng module; các mô hình trạng thái và ví dụ bên dưới là đề xuất thiết kế, không phải schema bắt buộc của OWASP hay NIST.
+The [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password) recommends sending an email after a password is reset and never sending the password in the email. This article extends notification design to other recovery forms in the same module; the state models and examples below are design proposals, not mandatory schemas of OWASP or NIST.
 
-## 2. Chọn đúng thời điểm phát sự kiện hoàn tất
+## 2. Choosing the right time to emit the completion event
 
-Bất biến cần bảo vệ là:
+The invariant to protect is:
 
-> Thông báo hoàn tất phải dựa trên kết quả nghiệp vụ đã được ghi nhận, không dựa trên dự định thực hiện hoặc một phản hồi tạm thời.
+> A completion notification must be based on a committed business outcome, not on an intent to act or a transient response.
 
-Ví dụ, một thao tác thay MFA sau khi mất điện thoại có thể yêu cầu: xác minh đủ bằng chứng, ràng buộc phương thức mới, vô hiệu hóa phương thức bị mất, tiêu thụ quyền khôi phục dùng một lần và áp dụng chính sách session. Chỉ phát sự kiện hoàn tất khi các điều kiện được định nghĩa cho thao tác đó đã đạt.
+For example, an MFA replacement operation after losing a phone may require: verifying sufficient evidence, binding the new method, disabling the lost method, consuming the single-use recovery grant, and applying session policy. Emit the completion event only when the conditions defined for that operation have been met.
 
-Không bắt buộc mọi sản phẩm có cùng danh sách điều kiện. Điều bắt buộc về mặt thiết kế là trạng thái cuối, thông báo và hành vi thực tế phải thống nhất.
+Every product does not need the exact same list of conditions. What is mandatory from a design standpoint is that the final state, notification, and actual behavior must be consistent.
 
-Nếu credential và session nằm ở hai hệ thống khác nhau, cần xác định ranh giới rõ ràng:
+If credentials and sessions reside in two different systems, define a clear boundary:
 
-- Nếu thu hồi session là điều kiện hoàn tất, quy trình còn chờ khi hệ thống session chưa xác nhận điều kiện đó.
-- Nếu sản phẩm cho phép hoàn tất thay credential trước và theo dõi thu hồi riêng, thông báo phải mô tả chính xác phần đã xong và phần đang xử lý.
-- Không viết “mọi thiết bị đã đăng xuất” chỉ vì một lệnh thu hồi đã được đưa vào hàng đợi.
-- Không gọi MFA hoặc passkey “đã được khôi phục” nếu mới hoàn tất xác minh danh tính mà chưa ràng buộc phương thức sử dụng được.
+- If session revocation is a completion condition, the workflow remains pending while the session system has not confirmed that condition.
+- If the product allows credential replacement to complete first and tracks revocation separately, the notification must accurately describe what finished and what is still processing.
+- Do not write “all devices have been signed out” merely because a revocation command was enqueued.
+- Do not call MFA or a passkey “recovered” if only identity verification completed without binding a usable method.
 
-Một thao tác bị rollback không được để lại thông báo hoàn tất. Một thao tác đã commit nhưng client mất kết nối vẫn có thể đã hoàn tất; việc gửi lại request cần đối chiếu kết quả đã lưu thay vì tạo thêm một sự kiện thành công cho cùng lần thay đổi.
+A rolled-back operation must never leave behind a completion notification. A committed operation where the client lost connection may still have completed; retrying the request should reconcile against the stored outcome instead of emitting another success event for the same change.
 
-## 3. Gửi đến kênh nào để chủ tài khoản có thể nhận biết?
+## 3. Which channels should receive it so the account owner can notice?
 
-Nếu kẻ tấn công thay email rồi hệ thống chỉ báo cho email vừa thay, thông báo có thể chỉ đến tay kẻ tấn công. Việc chọn người nhận vì thế là một quyết định bảo mật.
+If an attacker changes the email and the system only notifies the newly changed email, the notification may reach only the attacker. Recipient selection is therefore a security decision.
 
-Kênh thông báo nên được lấy từ dữ liệu tài khoản có thẩm quyền theo chính sách đã xác định. Không lấy địa chỉ nhận trực tiếp từ tham số của request hoàn tất.
+Notification channels should be resolved from authoritative account data under a defined policy. Do not take the recipient address directly from parameters of the completion request.
 
-Một chính sách có thể xem xét:
+A policy may consider:
 
-| Kênh hoặc địa chỉ | Điều cần quyết định |
+| Channel or address | What must be decided |
 | --- | --- |
-| Email thông báo đã được xác nhận trước sự kiện | Có còn phù hợp để gửi cảnh báo và có bị đánh dấu mất quyền kiểm soát không? |
-| Kênh phụ độc lập đã đăng ký | Có thể tăng khả năng chủ tài khoản nhận ra sự kiện khi kênh chính bị mất không? |
-| Email hoặc số điện thoại mới trong quy trình | Đã được xác minh, được phép nhận loại thông báo nào và có cần cảnh báo riêng cho thay đổi liên hệ không? |
-| Push đến thiết bị từng được tin cậy | Thiết bị có thể chính là thiết bị bị mất; nội dung nào được phép hiện trên màn hình khóa? |
-| Thông báo trong ứng dụng | Có ích sau khi đăng nhập nhưng không đủ để tiếp cận người đang mất toàn bộ khả năng đăng nhập |
+| Notification email confirmed before the event | Is it still suitable for alerts and has it been marked compromised? |
+| Registered independent secondary channel | Can it increase the chance the account owner notices the event when the primary channel is lost? |
+| New email or phone number in the workflow | Has it been verified, what notification types is it allowed to receive, and is a separate contact-change alert needed? |
+| Push to a previously trusted device | The device itself might be the lost one; what content is permitted on the lock screen? |
+| In-app notification | Useful after sign-in, but insufficient to reach someone who lost all ability to sign in |
 
-Không tự động khôi phục một địa chỉ cũ hoặc tái cấp quyền cho phương thức cũ chỉ để gửi cảnh báo. Một địa chỉ lịch sử có thể đã bị bỏ vì mất quyền kiểm soát; lịch sử tồn tại không đồng nghĩa hiện tại còn an toàn.
+Do not automatically restore an old address or re-grant access to an old method just to send an alert. A historical address may have been abandoned due to loss of control; its presence in history does not mean it is currently safe.
 
-[NIST SP 800-63B-4, mục 4.6](https://pages.nist.gov/800-63-4/sp800-63b/events/#notification) mô tả việc thông báo độc lập cho các sự kiện như khôi phục tài khoản. Trong phạm vi tiêu chuẩn này, hệ thống phải hỗ trợ ít nhất hai địa chỉ thông báo và gửi tới các địa chỉ đã lưu, với quy định riêng cho địa chỉ bưu chính. Thông báo phải hướng dẫn rõ cách liên hệ khi người nhận phủ nhận sự kiện. Sản phẩm áp dụng NIST cần đọc đầy đủ các điều kiện này; không thể suy ra đáp ứng tiêu chuẩn chỉ từ việc gửi một email.
+[NIST SP 800-63B-4, Section 4.6](https://pages.nist.gov/800-63-4/sp800-63b/events/#notification) describes independent notification for events such as account recovery. Within that standard's scope, the system must support at least two notification addresses and send to stored addresses, with specific provisions for postal addresses. Notifications must clearly instruct recipients how to contact support when repudiating the event. Products applying NIST must read all of these conditions in full; compliance cannot be inferred merely from sending one email.
 
-Đối với thiết kế minh họa trong bài, danh sách người nhận được quyết định cùng sự kiện hoàn tất và lưu dưới dạng tham chiếu có phiên bản, được bảo vệ. Nếu đến lúc gửi phát hiện kênh đã bị đánh dấu không an toàn, xử lý theo chính sách thay vì âm thầm đổi sang một địa chỉ vừa được bổ sung.
+For the illustrative design in this article, the recipient list is determined together with the completion event and stored as a protected, versioned reference. If at send time the channel is found to be marked unsafe, handle it according to policy rather than silently switching to a newly added address.
 
-## 4. Nội dung đủ để nhận biết, ít dữ liệu nhạy cảm
+## 4. Content sufficient for recognition, minimal sensitive data
 
-Người nhận cần hiểu sự kiện và biết bước tiếp theo. Họ không cần nhận toàn bộ hồ sơ khôi phục.
+Recipients need to understand the event and know the next step. They do not need the entire recovery dossier.
 
-Một thông báo thường cần các thông tin sau:
+A notification typically needs the following information:
 
-| Thành phần | Ví dụ và giới hạn |
+| Element | Example and limits |
 | --- | --- |
-| Tên dịch vụ | Giúp người nhận nhận diện tài khoản liên quan |
-| Tài khoản được che bớt | Dùng biệt danh hoặc định danh che bớt; cân nhắc riêng tư trên từng kênh |
-| Thay đổi đã hoàn tất | “Đã đặt lại mật khẩu” hoặc “Đã thay phương thức MFA” |
-| Thời điểm sự kiện | Ghi ngày, giờ và múi giờ rõ ràng; phân biệt với thời điểm email đến |
-| Tác động đến quyền truy cập | Chỉ nêu việc thu hồi hoặc hạn chế thực sự đã có hiệu lực |
-| Hành động nếu không thực hiện | Chỉ dẫn truy cập ứng dụng hoặc kênh hỗ trợ chính thức |
-| Mã tham chiếu hỗ trợ | Không mang quyền đăng nhập và không tự cấp quyền xem dữ liệu |
+| Service name | Helps the recipient identify the relevant account |
+| Masked account | Use an alias or masked identifier; consider privacy per channel |
+| Completed change | “Password has been reset” or “MFA method has been replaced” |
+| Event timestamp | State date, time, and time zone clearly; distinguish from email arrival time |
+| Impact on access | Mention only revocations or restrictions that have actually taken effect |
+| Action if not performed by recipient | Instructions to access the official app or support channel |
+| Support reference code | Carries no login privilege and grants no data-viewing privilege |
 
-Không đưa vào thông báo hoàn tất:
+Do not include in a completion notification:
 
-- Mật khẩu mới, OTP, mã khôi phục dự phòng hoặc seed của ứng dụng MFA.
-- Token đặt lại mật khẩu, token của phiên khôi phục hoặc liên kết đăng nhập tự động.
-- Private key của passkey hoặc dữ liệu bí mật của thiết bị xác thực.
-- Ảnh giấy tờ, câu trả lời xác minh hoặc mô tả chi tiết bằng chứng danh tính.
-- Cookie, authorization header hoặc nội dung request dùng để khôi phục.
+- New passwords, OTPs, backup recovery codes, or MFA app seeds.
+- Password reset tokens, recovery session tokens, or auto-login links.
+- Passkey private keys or secret data of authentication devices.
+- ID document images, verification answers, or detailed descriptions of identity evidence.
+- Cookies, authorization headers, or request payloads used for recovery.
 
-Vị trí gần đúng hoặc mô tả thiết bị chỉ nên xuất hiện khi có dữ liệu đủ tin cậy và có ích. IP không chứng minh ai đã thực hiện; định vị IP có thể sai vì VPN hoặc mạng di động. Không biến suy đoán vị trí thành một khẳng định chắc chắn.
+Approximate location or device description should appear only when backed by sufficiently reliable and useful data. IP addresses do not prove who performed an action; IP geolocation can be inaccurate due to VPNs or mobile networks. Do not turn location guesses into definitive claims.
 
-SMS và push có không gian hạn chế và dễ hiện trên màn hình khóa. Có thể dùng thông điệp ngắn, hướng người nhận mở ứng dụng chính thức để xem chi tiết sau khi được xác thực phù hợp.
+SMS and push have limited space and easily appear on lock screens. Short messages can be used, directing recipients to open the official app to view details after appropriate authentication.
 
-## 5. Mẫu thông báo hoàn tất
+## 5. Completion notification template
 
-Ví dụ dưới đây dành cho thao tác đặt lại mật khẩu đã hoàn tất; thông tin thời gian và mã tham chiếu chỉ mang tính minh họa.
+The example below is for a completed password reset; timestamps and reference codes are illustrative only.
 
 ```text
-Tiêu đề: Mật khẩu tài khoản của bạn đã được đặt lại
+Subject: Your account password has been reset
 
-Mật khẩu của tài khoản có định danh p*** đã được đặt lại
-lúc 14:20 ngày 24/11/2026, múi giờ UTC+07:00.
+The password for the account identified as p*** was reset
+at 14:20 on 2026-11-24, UTC+07:00.
 
-Nếu bạn thực hiện thao tác này:
-Hãy đăng nhập qua ứng dụng hoặc trang web chính thức bằng mật khẩu mới.
-Bạn có thể xem lại các phương thức xác thực trong mục Bảo mật.
+If you performed this action:
+Sign in through the official app or website using your new password.
+You can review your authentication methods in the Security section.
 
-Nếu bạn không thực hiện thao tác này:
-Hãy mở ứng dụng hoặc tự truy cập trang web chính thức,
-chọn Trợ giúp > Bảo mật tài khoản và báo cáo sự kiện.
-Nếu không thể đăng nhập, sử dụng kênh hỗ trợ công khai
-được công bố trên trang web chính thức.
+If you did not perform this action:
+Open the app or navigate directly to the official website,
+select Help > Account Security, and report the event.
+If you cannot sign in, use the public support channel
+published on the official website.
 
-Mã tham chiếu hỗ trợ: REC-EXAMPLE-2048
+Support reference: REC-EXAMPLE-2048
 
-Chúng tôi không yêu cầu bạn trả lời thư bằng mật khẩu,
-OTP hoặc mã khôi phục.
+We will never ask you to reply to this message with your password,
+OTP, or recovery codes.
 ```
 
-Mẫu không nói “bỏ qua nếu không phải bạn”. Người không thực hiện chính là người cần có chỉ dẫn ứng phó rõ nhất.
+The template does not say “ignore if this wasn't you.” Someone who did not perform the action is precisely the person who needs the clearest response instructions.
 
-Với thay MFA hoặc passkey, thay mô tả sự kiện bằng đúng phương thức đã được thay đổi. Chỉ bổ sung câu “các phiên cũ đã bị thu hồi” nếu hệ thống có căn cứ xác nhận điều đó theo phạm vi đã nêu.
+For MFA or passkey replacement, replace the event description with the exact method that was changed. Add “old sessions have been revoked” only if the system has confirmed evidence of that within the stated scope.
 
-Thông báo không nên tự đăng nhập người nhận. OWASP cũng khuyến nghị người dùng đăng nhập qua cơ chế thông thường sau khi đặt lại mật khẩu, thay vì tự tạo phiên đăng nhập từ bước khôi phục. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password)
+Notifications should not automatically log the recipient in. OWASP also recommends having users sign in via the normal mechanism after resetting a password, rather than automatically creating a session from the recovery step. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password)
 
-## 6. Liên kết báo cáo không được trở thành đường khôi phục thứ hai
+## 6. Reporting links must not become a second recovery path
 
-Một nút “Tôi không thực hiện” có thể giúp người dùng phản ứng nhanh, nhưng cần xác định nó được phép làm gì.
+A “I did not do this” button can help users react quickly, but what it is allowed to do must be defined.
 
-Nhận được thông báo không tự chứng minh người đọc là chủ tài khoản. Email có thể được chuyển tiếp, số điện thoại có thể thuộc người khác và phần mềm quét liên kết có thể truy cập URL trước người nhận.
+Receiving a notification does not by itself prove the reader is the account owner. Emails can be forwarded, phone numbers can belong to someone else, and link-scanning software can visit URLs before the recipient does.
 
-Một thiết kế thận trọng có thể dùng liên kết chỉ mở trang hướng dẫn hoặc trang tiếp nhận báo cáo. Máy chủ vẫn phải kiểm tra quyền phù hợp trước các thao tác nhạy cảm.
+A cautious design can use a link that only opens an instruction page or report-intake page. The server must still check appropriate permissions before sensitive actions.
 
-Các giới hạn quan trọng:
+Important boundaries:
 
-1. Không dùng yêu cầu GET để trực tiếp đổi credential, khôi phục phương thức cũ hoặc vô hiệu hóa toàn tài khoản.
-2. Không cho phép một mã tham chiếu công khai thay thế xác minh danh tính.
-3. Không hoàn tác credential mới bằng cách khôi phục credential có thể đã bị lộ.
-4. Không biến một liên kết thông báo có thể chuyển tiếp thành phiên có đầy đủ quyền.
-5. Bảo vệ thao tác ghi khỏi CSRF, giới hạn lạm dụng và yêu cầu xác nhận phù hợp với mức tác động.
+1. Do not use GET requests to directly change credentials, restore old methods, or disable the entire account.
+2. Do not allow a public reference code to substitute for identity verification.
+3. Do not undo new credentials by restoring credentials that may already be compromised.
+4. Do not turn a forwardable notification link into a full-privilege session.
+5. Protect write operations against CSRF, rate-limit abuse, and require confirmation commensurate with impact.
 
-Có thể cần tiếp nhận báo cáo ngay cả khi chủ tài khoản không đăng nhập được. Luồng tiếp nhận đó chỉ ghi nhận nghi vấn và kích hoạt xử lý theo rủi ro; nó không tự cấp quyền kiểm soát tài khoản.
+Reports may need to be accepted even when the account owner cannot sign in. That intake flow only records the suspicion and triggers risk-based handling; it does not grant account control.
 
-Nếu chính sách cho phép hạn chế tạm thời khi nhận báo cáo, phải đánh giá nguy cơ kẻ khác sử dụng chức năng này để gây từ chối dịch vụ. Mức hạn chế, điều kiện xác minh, thời hạn và cách hỗ trợ cần được xác định trước.
+If policy allows temporary restrictions upon receiving a report, evaluate the risk of others using this feature to cause denial of service. Restriction levels, verification conditions, durations, and support procedures must be defined in advance.
 
-Đường dẫn trong thông báo phải được tạo từ cấu hình miền được tin cậy, không từ URL tùy ý do người gọi cung cấp. Không đặt bí mật trong tham số chỉ để liên kết “tiện lợi hơn”.
+Links in notifications must be built from trusted domain configuration, not from arbitrary URLs supplied by callers. Do not place secrets in parameters just to make the link “more convenient.”
 
-## 7. Gắn thông báo với kết quả bằng outbox
+## 7. Binding notifications to outcomes with an outbox
 
-Không nên gửi email thành công trước khi transaction thay đổi tài khoản commit. Nếu transaction rollback, email đã gửi không thể được thu hồi như một bản ghi SQL.
+Do not send a success email before the account-modifying transaction commits. If the transaction rolls back, a sent email cannot be rolled back like a SQL row.
 
-Ngược lại, chỉ gọi dịch vụ email sau commit mà không lưu ý định gửi có thể làm mất thông báo nếu tiến trình dừng giữa hai bước.
+Conversely, simply calling the email service after commit without persisting the send intent can lose the notification if the process crashes between the two steps.
 
-[Transactional outbox của AWS](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) giải quyết khoảng trống ghi dữ liệu và phát sự kiện bằng cách lưu sự kiện cùng transaction với thay đổi nghiệp vụ, rồi chuyển tiếp sau commit. Cơ chế chuyển tiếp có thể lặp, nên bên xử lý phải quản lý trùng lặp.
+[AWS Transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) bridges the gap between writing data and emitting events by storing the event in the same transaction as the business change, then relaying it after commit. The relay mechanism can repeat deliveries, so handlers must manage duplicates.
 
-Áp dụng vào bài này:
+Applied to this article:
 
 ```text
-Trong đơn vị ghi hoàn tất:
-  xác nhận điều kiện khôi phục đã đạt
-  ghi các thay đổi bảo mật thuộc cùng phạm vi transaction
-  chuyển request sang trạng thái cuối phù hợp
-  ghi sự kiện RecoveryCompleted và ý định thông báo
+In the completion write unit:
+  confirm recovery conditions are met
+  persist security changes within the same transaction scope
+  transition request to the appropriate terminal state
+  write RecoveryCompleted event and notification intent
 COMMIT
 
-Sau commit:
-  bộ chuyển tiếp đọc sự kiện đã commit
-  bộ gửi nhận danh sách đích theo chính sách
-  tạo thông điệp tối thiểu và gửi
-  theo dõi kết quả riêng cho từng đích và từng kênh
+After commit:
+  relay reads committed event
+  sender resolves destination list per policy
+  generate minimal message and send
+  track results separately per destination and per channel
 ```
 
-Sự kiện minh họa:
+Illustrative event:
 
 ```yaml
 eventId: evt_example_7d2
@@ -177,74 +177,74 @@ completedAt: "2026-11-24T07:20:00Z"
 changeKind: MFA_REPLACED
 securityRevision: 12
 recipientPlanRef: rp_example_22_v1
-templateVersion: recovery-completed-vi-3
+templateVersion: recovery-completed-en-3
 ```
 
-Các định danh chỉ là ví dụ. Payload không mang token, OTP, mật khẩu hoặc bằng chứng danh tính. Tham chiếu người nhận cần phân quyền truy cập; nếu lưu địa chỉ trực tiếp thì phải bảo vệ dữ liệu đó và có thời hạn lưu phù hợp.
+Identifiers are examples only. The payload carries no tokens, OTPs, passwords, or identity evidence. Recipient references require access control; if addresses are stored directly, protect that data and apply an appropriate retention period.
 
-Không có trường nào trong sự kiện tự chứng minh việc thu hồi session đã có hiệu lực ở hệ thống khác. Nếu thông báo cần nêu kết quả đó, phải lấy từ dữ liệu có thẩm quyền tương ứng.
+No field in the event proves by itself that session revocation has taken effect in another system. If the notification needs to state that outcome, it must come from the corresponding authoritative data.
 
-## 8. Theo dõi gửi, retry và trùng lặp
+## 8. Tracking sends, retries, and duplicates
 
-Kết quả khôi phục và kết quả chuyển thông báo là hai chiều trạng thái khác nhau.
+Recovery outcome and notification delivery outcome are two separate state dimensions.
 
-| Trạng thái thông báo minh họa | Ý nghĩa |
+| Illustrative notification status | Meaning |
 | --- | --- |
-| PENDING | Ý định gửi đã được ghi nhưng chưa được xử lý |
-| PROVIDER_ACCEPTED | Nhà cung cấp đã nhận yêu cầu, chưa chứng minh người dùng đã nhận |
-| DELIVERED | Có tín hiệu chuyển phát theo định nghĩa của kênh |
-| RETRY_SCHEDULED | Lỗi tạm thời đang được thử lại có giới hạn |
-| FAILED_PERMANENT | Lỗi không thể tiếp tục xử lý tự động theo chính sách |
-| UNKNOWN | Chưa xác định được kết quả lần gửi trước |
+| PENDING | Send intent recorded but not yet processed |
+| PROVIDER_ACCEPTED | Provider accepted the request; does not prove user received it |
+| DELIVERED | A delivery signal exists as defined by the channel |
+| RETRY_SCHEDULED | Transient error undergoing bounded retry |
+| FAILED_PERMANENT | Error that cannot continue automatic processing under policy |
+| UNKNOWN | Outcome of the previous send attempt not yet determined |
 
-Ngay cả DELIVERED cũng không chứng minh chủ tài khoản đã đọc hoặc đồng ý. Tracking pixel, lượt mở thư và lượt truy cập liên kết đều không phải bằng chứng xác thực.
+Even `DELIVERED` does not prove the account owner read or consented. Tracking pixels, email opens, and link visits are not authentication evidence.
 
-Khóa chống lặp có thể bao gồm `eventId + recipientRef + channel + templatePurpose`. Khóa chỉ theo tài khoản có thể vô tình nuốt mất thông báo của một sự kiện hoàn tất mới.
+Deduplication keys may include `eventId + recipientRef + channel + templatePurpose`. Keying only by account could accidentally swallow notifications for a new completion event.
 
-Nếu dịch vụ gửi đã nhận yêu cầu nhưng bộ gửi mất phản hồi, việc gửi lại có thể tạo bản sao. Dùng idempotency key của nhà cung cấp khi được hỗ trợ và quản lý trạng thái nội bộ; không mặc định tuyên bố email được gửi đúng một lần.
+If the sending service accepted the request but the sender lost the response, resending can create a duplicate. Use the provider's idempotency key when supported and manage internal state; do not assume or claim emails are delivered exactly once.
 
-Retry cần phân biệt lỗi tạm thời, lỗi địa chỉ và lỗi chính sách. Áp dụng backoff có jitter, giới hạn thử lại và cảnh báo khi tồn đọng vượt ngân sách vận hành. Các ngưỡng là cấu hình của sản phẩm, không phải con số phổ quát.
+Retries must distinguish transient errors, address errors, and policy errors. Apply backoff with jitter, retry caps, and alerts when backlog exceeds operational budgets. Thresholds are product configurations, not universal constants.
 
-Khi một đích thất bại, không đánh dấu cả nhóm là đã gửi. Có thể sử dụng kênh thay thế đã được phép hoặc chuyển xử lý vận hành; không gửi sang địa chỉ tùy ý do người gọi cung cấp để “cứu” thông báo.
+When one destination fails, do not mark the whole group as sent. Allowed alternate channels or operational escalation can be used; do not send to an arbitrary caller-supplied address to “rescue” the notification.
 
-Nếu thông báo đến muộn, vẫn giữ thời điểm sự kiện gốc và cho phép đối chiếu trạng thái mới nhất qua kênh chính thức. Đừng thay thời gian hoàn tất bằng thời gian retry hoặc ngụ ý trạng thái tài khoản hiện tại vẫn giống thời điểm sự kiện.
+If a notification arrives late, preserve the original event timestamp and allow checking the latest state via official channels. Do not replace the completion time with the retry time or imply the current account state is still identical to the event time.
 
-## 9. Chống lạm dụng và bảo vệ dấu vết vận hành
+## 9. Abuse prevention and operational audit protection
 
-Một đối tượng có thể tạo nhiều yêu cầu khôi phục để gây mệt mỏi cảnh báo. Thông báo bắt đầu và thông báo hoàn tất nên có loại sự kiện và ngân sách xử lý riêng, để lưu lượng yêu cầu chưa xác minh không làm biến mất cảnh báo về thay đổi thực sự đã xảy ra.
+An actor may generate many recovery requests to cause alert fatigue. Initiation notifications and completion notifications should have separate event types and processing budgets so unverified request traffic does not drown out alerts about actual changes that occurred.
 
-Các biện pháp có thể phối hợp gồm:
+Measures that can be combined include:
 
-- Chỉ sinh sự kiện hoàn tất từ chuyển trạng thái hợp lệ tại máy chủ.
-- Chống xử lý lặp cùng sự kiện nhưng vẫn phân biệt những lần hoàn tất khác nhau.
-- Giới hạn yêu cầu gửi lại từ giao diện; không cho một request tùy ý gửi thư tới nhiều người.
-- Theo dõi độ trễ từ `completedAt` đến lần gửi đầu, tuổi sự kiện tồn đọng và tỷ lệ lỗi theo kênh.
-- Cảnh báo nội bộ khi kênh thông báo bị lỗi kéo dài.
-- Xác minh nguồn và tính toàn vẹn callback của nhà cung cấp, xử lý callback lặp và hạn chế quyền cập nhật.
-- Giới hạn quyền đọc nội dung thông báo và dữ liệu liên hệ; không ghi bí mật khôi phục vào log.
+- Emit completion events only from valid server-side state transitions.
+- Deduplicate repeated processing of the same event while still distinguishing different completions.
+- Rate-limit resend requests from the UI; do not allow an arbitrary request to email multiple people.
+- Monitor latency from `completedAt` to first send, backlog age, and failure rates per channel.
+- Alert operations internally when a notification channel suffers prolonged failures.
+- Verify the source and integrity of provider callbacks, handle duplicate callbacks, and restrict update permissions.
+- Restrict read access to notification content and contact data; never log recovery secrets.
 
-Nếu dùng callback chuyển phát, cập nhật theo định nghĩa trạng thái của kênh và thứ tự sự kiện có thể kiểm chứng. Một callback cũ đến muộn không nên ghi đè tùy tiện kết quả mới hơn.
+If delivery callbacks are used, update according to the channel's status definitions and verifiable event ordering. A stale callback arriving late should not arbitrarily overwrite a newer outcome.
 
-Lỗi gửi thông báo không phải lý do tự động làm token đã tiêu thụ hợp lệ trở lại hoặc khôi phục phương thức xác thực bị mất. Khôi phục nghiệp vụ đã commit cần được giữ nhất quán; vấn đề chuyển phát được retry, đối chiếu và xử lý theo chính sách.
+Notification send failure is not a reason to automatically make a consumed token valid again or restore a lost authentication method. Committed business recovery must remain consistent; delivery issues are retried, reconciled, and handled under policy.
 
-## 10. Tình huống áp dụng
+## 10. Applied scenarios
 
-### Mất điện thoại, thay MFA thành công
+### Lost phone, MFA replaced successfully
 
-Lan mất thiết bị MFA và hoàn tất quy trình xác minh theo chính sách. Hệ thống ràng buộc phương thức mới, xử lý phương thức bị mất, tiêu thụ quyền khôi phục và đạt các điều kiện hoàn tất.
+Lan loses her MFA device and completes the verification flow under policy. The system binds the new method, handles the lost method, consumes the recovery grant, and satisfies completion conditions.
 
-Một sự kiện được ghi cùng kết quả. Thông báo được lập cho các kênh đã được phép theo chính sách của tài khoản. Nội dung nêu việc thay MFA, thời điểm thực hiện và đường liên hệ nếu Lan phủ nhận. Nó không chứa secret MFA hay mã dự phòng mới.
+An event is recorded alongside the outcome. Notifications are created for allowed channels per account policy. The content states the MFA replacement, timestamp, and contact path if Lan repudiates it. It contains no MFA secret or new backup codes.
 
-### Người thực hiện cũng thay email
+### The actor also changed the email
 
-Không mặc định gửi duy nhất đến email mới. Chính sách phải quyết định các đích cảnh báo độc lập, xét độ tin cậy và trạng thái của từng địa chỉ. Việc xác minh email mới và việc thông báo hoàn tất khôi phục là hai mục đích riêng.
+Do not assume sending only to the new email. Policy must determine independent alert destinations, considering the trustworthiness and status of each address. Verifying the new email and notifying recovery completion are two separate purposes.
 
-### Nhà cung cấp email gặp sự cố
+### Email provider experiences an outage
 
-Kết quả khôi phục và ý định thông báo đã được lưu. Bộ gửi ghi nhận lỗi tạm thời, lên lịch retry và theo dõi kênh phụ nếu chính sách cho phép. Giao diện có thể xác nhận phần khôi phục đã hoàn tất mà không tuyên bố email đã tới người dùng.
+The recovery outcome and notification intent are already persisted. The sender records a transient error, schedules retries, and tracks secondary channels if policy allows. The UI can confirm that recovery completed without claiming the email has reached the user.
 
-### Người nhận phủ nhận sự kiện
+### Recipient repudiates the event
 
-Người nhận tự mở ứng dụng hoặc trang hỗ trợ chính thức và cung cấp mã tham chiếu. Hệ thống tiếp nhận báo cáo, áp dụng quy trình bảo vệ tài khoản theo rủi ro và yêu cầu bằng chứng phù hợp trước khi cấp lại quyền. Việc phủ nhận không tự động hoàn tác mọi thay đổi.
+The recipient opens the official app or support page directly and provides the reference code. The system accepts the report, applies risk-based account protection workflows, and requires appropriate evidence before re-granting access. Repudiation does not automatically roll back all changes.
 
-Một thông báo hoàn tất hữu ích nối kết ba việc: phản ánh đúng thay đổi đã xảy ra, tiếp cận chủ tài khoản qua kênh phù hợp và cung cấp cách ứng phó an toàn khi sự kiện không được họ thực hiện.
+A useful completion notification connects three things: accurately reflecting the change that occurred, reaching the account owner through appropriate channels, and providing a safe response path if they did not perform the event.

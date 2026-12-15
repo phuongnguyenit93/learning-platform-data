@@ -1,22 +1,22 @@
-# Không truyền secret vào context: Giới hạn dữ liệu và quyền của template engine
+# Do not pass secrets into context: Limiting template engine data and privileges
 
-## 1. Vì sao template context có thể trở thành nơi làm lộ secret?
+## 1. Why can template context become a place where secrets leak?
 
-**Template engine** kết hợp một **template** (khuôn mẫu có cú pháp như biến, vòng lặp hoặc điều kiện) với một **render context** (tập dữ liệu và đối tượng được cung cấp cho quá trình render) để tạo HTML, email, tài liệu hoặc văn bản khác.
+A **template engine** combines a **template** (a pattern with syntax like variables, loops, or conditionals) with a **render context** (a set of data and objects supplied to the rendering process) to produce HTML, emails, documents, or other text.
 
-Ví dụ template email:
+Example email template:
 
 ```jinja2
-<p>Xin chào {{ customer_name }}!</p>
-<p>Đơn hàng {{ order_number }} đã được xác nhận.</p>
+<p>Hello {{ customer_name }}!</p>
+<p>Order {{ order_number }} has been confirmed.</p>
 ```
 
-Khi server cung cấp `customer_name="Lan"` và `order_number="D-1042"`, template dùng các giá trị ấy để tạo nội dung. Nhưng nếu server vô tình đưa thêm `database_password`, `api_key`, `session_secret` hoặc cả đối tượng cấu hình ứng dụng vào context, template có thể có **đường truy cập tới bí mật** không cần thiết cho việc hiển thị.
+When the server supplies `customer_name="Lan"` and `order_number="D-1042"`, the template uses those values to generate content. However, if the server accidentally passes `database_password`, `api_key`, `session_secret`, or the entire application config object into the context, the template gains an **access path to secrets** unnecessary for display.
 
-Một ví dụ thiết kế rủi ro:
+Risky design example:
 
 ```python
-# KHÔNG AN TOÀN nếu source template có thể do người ngoài sửa.
+# UNSAFE if template source can be modified externally.
 template_source = user_supplied_template
 
 html = env.from_string(template_source).render(
@@ -27,77 +27,77 @@ html = env.from_string(template_source).render(
 )
 ```
 
-Trong một engine hỗ trợ tra cứu biến bằng cú pháp `{{ ... }}`, template do người dùng kiểm soát có thể chỉ cần tham chiếu **tên biến đã được truyền** để đưa một giá trị vào kết quả render. Không cần có khả năng vượt sandbox hoặc thực thi lệnh hệ điều hành mới gây rò rỉ.
+In an engine supporting variable lookup via `{{ ... }}` syntax, a user-controlled template can simply reference **a passed variable name** to include that value in the rendered output. Neither a sandbox escape nor OS command execution is needed to cause a leak.
 
-**Nguyên tắc trung tâm: không đưa secret vào template context nếu chức năng render không cần và không được phép xuất secret đó.** Thực hiện **data minimization trước khi render**, thay vì phụ thuộc vào việc che chuỗi sau render hoặc tin rằng template chắc chắn không nhắc đến biến bí mật.
+**Central principle: do not put secrets into template context if the rendering feature does not need and is not permitted to output those secrets.** Perform **data minimization before rendering**, rather than relying on post-render string masking or assuming the template will never mention the secret variable.
 
-Bài thuộc chương **Template injection** trong module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu lỗ hổng injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi ở SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng các phương pháp tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài này tập trung vào **bí mật và quyền được cung cấp qua render context**, một lớp giảm tác động quan trọng nhưng **không thay thế việc ngăn template injection ngay từ nguồn**.
+This lesson belongs to the **Template injection** chapter in the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module studies injection vulnerabilities when untrusted data is interpreted as commands, queries, or executable syntax in SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, along with parameterization, output encoding, testing, and contextual defenses. This lesson focuses on **secrets and privileges supplied via render context**, an important impact-reduction layer that **does not replace preventing template injection at the source**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, người học có thể:
+After this lesson, the learner can:
 
-1. Phân biệt **template source**, **render context**, **global variables**, **helpers/filters** và **kết quả render**.
-2. Giải thích vì sao một template không đáng tin cậy có thể làm lộ secret mà không cần sandbox escape.
-3. Phân loại dữ liệu nào **được phép hiển thị** và dữ liệu/đối tượng nào **không bao giờ nên vào context**.
-4. Tạo **DTO/view model allowlist** chỉ có field cần thiết thay vì truyền toàn bộ domain object, request hoặc config.
-5. Xử lý secret ở **tầng service đáng tin cậy bên ngoài template**, kiểm soát capability của helper và runtime.
-6. Kiểm thử rò rỉ qua output, errors, logs, cache, email, client hydration, include/partial và template globals.
-7. Phân biệt giải pháp bảo vệ secret với chống SSTI, authorization, HTML escaping, sandboxing và quản trị tài nguyên.
+1. Distinguish **template source**, **render context**, **global variables**, **helpers/filters**, and **rendered output**.
+2. Explain why an untrusted template can leak secrets without a sandbox escape.
+3. Classify which data is **permitted to be displayed** and which data/objects **must never enter context**.
+4. Build **allowlisted DTOs/view models** with only needed fields instead of passing entire domain objects, requests, or configs.
+5. Handle secrets at the **trusted service layer outside the template**, controlling helper and runtime capabilities.
+6. Test for leaks through output, errors, logs, cache, email, client hydration, includes/partials, and template globals.
+7. Distinguish secret protection from SSTI prevention, authorization, HTML escaping, sandboxing, and resource management.
 
-## 2. Render context là một phần của ranh giới tin cậy
+## 2. Render context is part of the trust boundary
 
-Một template engine có thể nhận nhiều loại đầu vào:
+A template engine can receive several types of input:
 
-- **Template source:** tệp HTML/email do developer viết, tệp CMS, template do khách hàng tùy chỉnh hoặc đoạn được tạo động.
-- **Variables trong context:** `name`, `order`, `invoice`, `recipient`, `settings`.
-- **Globals:** đối tượng/biến tự có trong môi trường render mà không cần truyền từng lần.
-- **Filters/helpers/functions:** những hàm chuyển định dạng, lookup tài nguyên, truy vấn DB hoặc thực hiện hành động.
-- **Loader/includes:** khả năng nạp template khác, đôi khi theo đường dẫn hoặc tên được tính động.
-- **Runtime:** quyền của tiến trình, file, environment, network, secret manager và những dịch vụ mà engine có thể tiếp cận.
-- **Output sink:** HTML, email, PDF, log, JSON, HTML attribute, JavaScript hoặc một template khác.
+- **Template source:** developer-written HTML/email files, CMS files, customer-customized templates, or dynamically generated snippets.
+- **Variables in context:** `name`, `order`, `invoice`, `recipient`, `settings`.
+- **Globals:** objects/variables automatically present in the render environment without being passed each time.
+- **Filters/helpers/functions:** functions that format values, look up resources, query DBs, or perform actions.
+- **Loader/includes:** ability to load other templates, sometimes by dynamically computed paths or names.
+- **Runtime:** privileges of the process, files, environment, network, secret manager, and services reachable by the engine.
+- **Output sink:** HTML, email, PDF, log, JSON, HTML attribute, JavaScript, or another template.
 
-Khi dùng template do người ngoài kiểm soát, cần trả lời: **template được quyền nhìn thấy những giá trị nào và có thể gọi những thao tác nào?**
+When using externally controlled templates, you must answer: **which values is the template authorized to see and which operations can it invoke?**
 
 ```mermaid
 flowchart TD
-    A["Người dùng / đối tác / nội dung CMS"] --> B["Template hoặc dữ liệu chưa tin cậy"]
+    A["User / partner / CMS content"] --> B["Untrusted template or data"]
     C["Application service"] --> D["Domain object, request, config, secret"]
-    D --> E{"Chọn dữ liệu cho view"}
-    E -->|"Truyền nguyên object/config"| F["Render context quá rộng"]
-    E -->|"Allowlist trường công khai"| G["View DTO tối thiểu"]
+    D --> E{"Select data for view"}
+    E -->|"Pass raw object/config"| F["Overly broad render context"]
+    E -->|"Allowlist public fields"| G["Minimal view DTO"]
     B --> H["Template engine"]
     F --> H
     G --> H
     I["Globals, helpers, loader, runtime"] --> H
     H --> J["HTML / email / artifact / log"]
-    J --> K{"Ai đọc được kết quả?"}
-    K --> L["Người nhận, hệ thống ngoài, cache, client"]
+    J --> K{"Who can read the output?"}
+    K --> L["Recipient, external system, cache, client"]
 ```
 
-**Không nên coi context là “biến cục bộ vô hại”.** Trong nhiều engine, template có thể truy cập thuộc tính object, một số method, helper hoặc cấu trúc lồng nhau. Nếu context chứa một đối tượng quá giàu quyền, diện tích dữ liệu mà template có thể quan sát hoặc tác động có thể lớn hơn nhiều so với các biến hiện lên trong template hiện tại.
+**Do not treat context as "harmless local variables."** In many engines, templates can access object properties, certain methods, helpers, or nested structures. If context holds an overprivileged object, the surface of data the template can observe or affect can be far broader than the variables visible in the current template.
 
-## 3. Có hai tình huống đe dọa khác nhau
+## 3. Two distinct threat scenarios
 
-### 3.1. Template source đáng tin, dữ liệu chưa tin cậy
+### 3.1. Trusted template source, untrusted data
 
-Ví dụ developer kiểm soát tệp `receipt.html`, còn khách hàng chỉ nhập `displayName`. Thiết kế thông thường là:
+For instance, developers control `receipt.html`, while customers only enter `displayName`. The normal design is:
 
 ```python
-template = env.get_template("receipt.html")  # tên tệp cố định
+template = env.get_template("receipt.html")  # fixed filename
 html = template.render(display_name=customer_input)
 ```
 
-Nếu `display_name` là dữ liệu đơn thuần và engine render **như giá trị**, chuỗi chứa cú pháp như `{{ something }}` không mặc nhiên trở thành template source mới. Tuy nhiên đầu ra vẫn cần **escaping theo ngữ cảnh** để tránh XSS nếu là HTML.
+If `display_name` is plain data and the engine renders it **as a value**, a string containing syntax like `{{ something }}` does not inherently become a new template source. However, output still needs **contextual escaping** to prevent XSS if it is HTML.
 
-Mấu chốt: **không biên dịch dữ liệu thành template lần thứ hai**. Nếu sau render có bước `from_string` hoặc tương đương trên nội dung người dùng, ranh giới thay đổi.
+Key point: **do not compile data as a template a second time**. If a `from_string` or equivalent step follows rendering on user content, the boundary shifts.
 
-### 3.2. Template source bị người ngoài kiểm soát
+### 3.2. Externally controlled template source
 
-Ví dụ một hệ thống cho khách hàng tự tạo email template, hoặc CMS lưu một phần template mà người dùng có quyền sửa. Khi đó các biến trong context trở thành **những dữ liệu mà tác giả template có thể tìm cách sử dụng** theo tính năng engine.
+For example, a system lets customers create custom email templates, or a CMS stores template fragments editable by users. Variables in context then become **data that the template author can attempt to access** using engine features.
 
 ```python
-# Nguy hiểm: template_source là nguồn do đối tác có thể sửa.
+# Dangerous: template_source comes from a partner-editable source.
 html = env.from_string(template_source).render(
     public_name=customer.public_name,
     internal_account=customer,
@@ -105,51 +105,51 @@ html = env.from_string(template_source).render(
 )
 ```
 
-Nếu engine cho template truy cập `mail_api_key`, một template không đáng tin không cần “khai thác RCE” để khiến bí mật xuất hiện trong nội dung email. Nếu template có thể truy cập thêm method/helper hoặc đối tượng ứng dụng, mức ảnh hưởng còn có thể lớn hơn.
+If the engine lets the template access `mail_api_key`, an untrusted template needs no "RCE exploit" to include the secret in email content. If the template can access additional methods/helpers or application objects, impact can be even greater.
 
-| Tình huống | Rủi ro chính | Biện pháp then chốt |
+| Scenario | Primary risk | Core control |
 | --- | --- | --- |
-| Template do developer kiểm soát, data từ user | XSS/output injection nếu escaping sai | Template cố định, variable binding, output encoding đúng context |
-| Template source do user/đối tác sửa | SSTI hoặc đọc context ngoài ý định | Không biên dịch template tự do nếu có thể; schema hẹp, context tối thiểu |
-| Template được nạp từ database | Second-order template injection | Xem quyền sửa template và nguồn lưu trữ; không coi bản ghi DB là trusted code |
-| Template có globals/helper giàu quyền | Lộ dữ liệu hoặc thao tác vượt quyền | Giới hạn/kiểm tra helper và globals |
-| Môi trường render chứa secret | SSTI có thể lan sang runtime | Isolate renderer, loại secret và quyền không cần |
-| Kết quả render đưa cho browser/email | Rò rỉ trực tiếp hoặc XSS | Phân quyền người nhận, output safety và cache scope |
+| Developer-controlled template, user data | XSS/output injection if escaping is wrong | Fixed template, variable binding, contextual output encoding |
+| User/partner-editable template source | SSTI or unintended context reads | Avoid free-form template compilation if possible; narrow schema, minimal context |
+| Template loaded from database | Second-order template injection | Review template edit permissions and storage origin; do not treat DB records as trusted code |
+| Template has privileged globals/helpers | Data leakage or unauthorized actions | Restrict/inspect helpers and globals |
+| Render environment holds secrets | SSTI can pivot to runtime | Isolate renderer, remove unneeded secrets and privileges |
+| Rendered output sent to browser/email | Direct exposure or XSS | Recipient authorization, output safety, and cache scoping |
 
-**Hai lớp bảo vệ bổ sung:** không đưa secret vào context giúp giảm mức lộ nếu template bị kiểm soát; **không cho dữ liệu không tin cậy trở thành template source** mới là phòng vệ cốt lõi chống SSTI ở chỗ tạo template.
+**Two complementary layers:** excluding secrets from context reduces exposure if a template is controlled; **preventing untrusted data from becoming template source** is the core defense against SSTI at template creation.
 
-## 4. Những loại secret và dữ liệu nhạy cảm không nên truyền vào template
+## 4. Types of secrets and sensitive data that must not enter templates
 
-### 4.1. Secret hạ tầng và tài khoản máy
+### 4.1. Infrastructure secrets and machine accounts
 
-Những ví dụ rõ ràng:
+Obvious examples:
 
-- Database password và connection string có chứa mật khẩu.
-- API key, bearer token, OAuth refresh token, private key và signing key.
-- SMTP password, cloud access key, service-account credential.
-- Session signing/encryption secret, JWT signing key, webhook secret.
-- Secret manager client có quyền đọc nhiều bí mật.
-- Runtime environment chứa credential và thông tin cấu hình đặc quyền.
-- Service-to-service token cấp quyền gọi API nội bộ.
-- Tài khoản quản trị hoặc khóa dùng để xuất bản, xóa hay thanh toán.
+- Database passwords and connection strings containing passwords.
+- API keys, bearer tokens, OAuth refresh tokens, private keys, and signing keys.
+- SMTP passwords, cloud access keys, service-account credentials.
+- Session signing/encryption secrets, JWT signing keys, webhook secrets.
+- Secret manager clients authorized to read multiple secrets.
+- Runtime environments holding credentials and privileged configuration.
+- Service-to-service tokens granting internal API access.
+- Administrative accounts or keys for publishing, deleting, or billing.
 
-**Một template hiển thị hóa đơn thường không cần biết bí mật nào trong danh sách trên.** Nếu một chức năng cần gửi email, phần gọi mail service dùng credential ở **service layer**, không nên chuyển SMTP/API key vào template.
+**An invoice display template normally needs to know none of the secrets above.** If a feature must send an email, the mail-service call uses credentials in the **service layer** rather than passing SMTP/API keys into the template.
 
-### 4.2. Dữ liệu nhạy cảm của người dùng
+### 4.2. Sensitive user data
 
-Không chỉ “secret” dạng password mới cần bảo vệ. Context còn có thể chứa:
+It is not only password-like "secrets" that need protection. Context can also hold:
 
-- Thông tin định danh hoặc tài chính ngoài phạm vi người nhận.
-- Số điện thoại, địa chỉ, hồ sơ nội bộ, ghi chú riêng.
-- Thông tin tenant hoặc khách hàng khác.
-- Kết quả kiểm tra rủi ro/điểm tín dụng, trạng thái kiểm duyệt.
-- Session state, token CSRF, audit metadata, policy nội bộ.
+- Identity or financial info outside the recipient's scope.
+- Phone numbers, addresses, internal profiles, private notes.
+- Info belonging to other tenants or customers.
+- Risk check results/credit scores, moderation statuses.
+- Session state, CSRF tokens, audit metadata, internal policies.
 
-Một giá trị có thể **không phải secret hạ tầng** nhưng vẫn **không được phép công khai cho người nhận hiện tại**. Vì vậy phải có cả **data minimization** lẫn **authorization theo người xem và trường dữ liệu**.
+A value may **not be an infrastructure secret** yet still **must not be disclosed to the current recipient**. Therefore both **data minimization** and **viewer- and field-level authorization** are required.
 
-### 4.3. Đối tượng có quyền cao nguy hiểm hơn một string
+### 4.3. High-privilege objects are riskier than strings
 
-Ngay cả khi không trực tiếp chứa mật khẩu, những đối tượng sau có thể tạo đường truy cập tới dữ liệu hoặc quyền:
+Even without directly containing passwords, the following objects can provide access paths to data or privileges:
 
 ```text
 request / session / application / app_config
@@ -159,42 +159,42 @@ service_container / dependency_injector
 file_storage / admin_client / logger
 ```
 
-Tùy engine, object có thể bộc lộ các thuộc tính, quan hệ lồng nhau hoặc method. **Tránh chuyển nguyên đối tượng** khi template chỉ cần 2–3 trường hiển thị.
+Depending on the engine, objects can expose properties, nested relationships, or methods. **Avoid passing whole objects** when the template only needs 2–3 display fields.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```python
 html = env.get_template("profile.html").render(
-    user=full_user_record,       # có thể gồm trường nội bộ
-    request=request,             # có thể chứa header/cookie
-    app=application,             # có thể truy cập config/services
-    config=application_config,   # có thể gồm secret
+    user=full_user_record,       # may include internal fields
+    request=request,             # may contain headers/cookies
+    app=application,             # may access config/services
+    config=application_config,   # may contain secrets
 )
 ```
 
-Một lựa chọn an toàn hơn là chuyển **view model thuần dữ liệu**, ví dụ `display_name` và `public_bio` đã được kiểm tra quyền.
+A safer choice is passing a **data-only view model**, such as authorized `display_name` and `public_bio`.
 
-## 5. Quy tắc vàng: allowlist field, không blacklist tên secret
+## 5. Golden rule: allowlist fields, do not blacklist secret names
 
-Một mẫu sai:
+A flawed pattern:
 
 ```python
-# Không nên lấy toàn bộ record rồi chỉ xóa vài key.
+# Do not take the whole record and merely remove a few keys.
 context = dict(user_record)
 context.pop("password", None)
 context.pop("api_key", None)
 html = template.render(context)
 ```
 
-Vì sao chưa đủ?
+Why is this insufficient?
 
-1. Bản ghi có thể có `password_hash`, `refresh_token`, `secret_note` hoặc một field mới chưa được biết.
-2. Một thuộc tính lồng nhau có thể chứa bí mật mà bộ lọc phẳng bỏ qua.
-3. Field được thêm trong tương lai có thể tự được truyền vào template mà không có review bảo mật.
-4. Người dùng có thể không có quyền xem **một trường không phải secret hệ thống**.
-5. Object reference hoặc helper trong context có thể giúp truy cập dữ liệu từ nơi khác.
+1. The record may have `password_hash`, `refresh_token`, `secret_note`, or a newly introduced unknown field.
+2. Nested attributes may hold secrets missed by a flat filter.
+3. Fields added in the future can automatically pass into templates without security review.
+4. A user may lack permission to view **a field that is not a system secret**.
+5. Object references or helpers in context can provide access to data elsewhere.
 
-**Allowlist** hoạt động ngược lại: chỉ đưa vào đúng các giá trị được định nghĩa từ trước cho nghiệp vụ và người nhận.
+**Allowlisting** works in reverse: include only the exact values predefined for the business task and recipient.
 
 ```python
 view = {
@@ -204,17 +204,17 @@ view = {
 html = template.render(view=view)
 ```
 
-Hai field có thể dễ kiểm tra khi review, và việc thêm field nhạy cảm vào database **không tự mở rộng context**.
+Two fields are easy to inspect during review, and adding sensitive fields to the database **does not automatically expand the context**.
 
-### “Dùng DTO” chưa đủ nếu DTO chứa object sống
+### "Using a DTO" is not enough if the DTO holds live objects
 
-Một DTO có kiểu không nên giữ tham chiếu tới entity/database session hoặc một object tùy ý với property/method động. Với template không đáng tin, ưu tiên cấu trúc dữ liệu **thuần và tối thiểu**: string, number, boolean, danh sách và mapping giới hạn trường. Tránh callable, service object, ORM relationship có lazy load, request/session và object có side effect khi đọc thuộc tính.
+A typed DTO should not retain references to entities/database sessions or arbitrary objects with dynamic properties/methods. For untrusted templates, prefer **pure and minimal** data structures: strings, numbers, booleans, lists, and field-bounded mappings. Avoid callables, service objects, lazy-loaded ORM relationships, requests/sessions, and objects with side effects on attribute reads.
 
-Nếu DTO lồng nhau, áp dụng allowlist **từng cấp**; không đơn giản làm `dict(entity.__dict__)` hoặc `vars(entity)` rồi đưa vào render.
+If a DTO is nested, apply allowlisting **at every level**; do not simply do `dict(entity.__dict__)` or `vars(entity)` and pass it to render.
 
-## 6. Ví dụ Python/Jinja2: context trước và sau khi sửa
+## 6. Python/Jinja2 example: context before and after fixing
 
-### 6.1. Thiết kế dễ rò rỉ
+### 6.1. Leak-prone design
 
 ```python
 import os
@@ -231,19 +231,19 @@ def render_custom_receipt(untrusted_template: str, user, order) -> str:
     )
 ```
 
-Ở thiết kế này:
+In this design:
 
-- `untrusted_template` trở thành **template source**.
-- `db_url` và `mail_key` là **bí mật không có lý do nghiệp vụ để xuất hiện trong hóa đơn**.
-- Hai object `user` và `order` có thể chứa field riêng hoặc quan hệ dữ liệu mà template không nên đọc.
-- `Environment()` không tự tạo ranh giới bảo mật giữa tác giả template và các biến đã truyền.
-- Nếu template được gửi cho người nhận hoặc lưu cache/log, bí mật có thể ra khỏi hệ thống.
+- `untrusted_template` becomes **template source**.
+- `db_url` and `mail_key` are **secrets with no business reason to appear on a receipt**.
+- The `user` and `order` objects may hold private fields or data relationships the template should not read.
+- `Environment()` does not create a security boundary between template authors and passed variables.
+- If the template output is sent to recipients or saved to cache/logs, secrets can leave the system.
 
-Đừng sửa lỗi bằng cách bật HTML autoescaping rồi giữ nguyên context. **Escaping bảo vệ cú pháp HTML**; nó không làm giá trị secret bị che hoặc cấm template tham chiếu secret.
+Do not attempt to fix this by enabling HTML autoescaping while keeping the same context. **Escaping protects HTML syntax**; it neither masks secret values nor prevents templates from referencing secrets.
 
-### 6.2. Thiết kế dùng template cố định và view DTO
+### 6.2. Design using a fixed template and view DTO
 
-Giả sử một ứng dụng quản lý hóa đơn dùng template do developer kiểm soát. Ví dụ sau sử dụng Jinja2 standalone và trường hiển thị do server chọn.
+Suppose an invoice management app uses a developer-controlled template. The following example uses standalone Jinja2 and server-selected display fields.
 
 ```python
 from dataclasses import dataclass
@@ -271,14 +271,14 @@ class Actor:
     tenant_id: str
 
 def build_public_invoice_view(invoice: Invoice, actor: Actor) -> dict:
-    # Policy minh họa: chỉ chủ sở hữu trong cùng tenant được xem.
+    # Illustrative policy: only owner within the same tenant can view.
     if (
         invoice.tenant_id != actor.tenant_id
         or invoice.owner_id != actor.user_id
     ):
         raise PermissionError("Invoice not accessible")
 
-    # Các trường được đưa ra đều có mục đích hiển thị.
+    # Exposed fields all serve display purposes.
     return {
         "invoice_id": invoice.id,
         "customer_name": invoice.customer_display_name,
@@ -301,34 +301,34 @@ def render_invoice(invoice: Invoice, actor: Actor) -> str:
     return template.render(invoice=view)
 ```
 
-Giả sử `invoice.html` nằm trong thư mục **chỉ developer/deploy pipeline đáng tin cậy có quyền sửa**:
+Assume `invoice.html` sits in a directory **editable solely by developers/trusted deploy pipelines**:
 
 ```jinja2
-<h1>Hóa đơn {{ invoice.invoice_id }}</h1>
-<p>Khách hàng: {{ invoice.customer_name }}</p>
-<p>Số tiền: {{ invoice.amount }} {{ invoice.currency }}</p>
+<h1>Invoice {{ invoice.invoice_id }}</h1>
+<p>Customer: {{ invoice.customer_name }}</p>
+<p>Amount: {{ invoice.amount }} {{ invoice.currency }}</p>
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-1. **Template source cố định:** client không quyết định một đoạn Jinja2 được biên dịch.
-2. **Context tối thiểu:** chỉ một mapping `invoice` chứa bốn giá trị có mục đích hiển thị.
-3. **Phân quyền trước render:** kiểm tra tenant và owner trước khi xây view. Đây là chính sách minh họa; một ứng dụng có chia sẻ hóa đơn hoặc role kế toán cần ACL thích hợp hơn.
-4. **Không đưa secret vào context:** `internal_note` và các service credential không có trong mapping.
-5. **HTML autoescape:** giảm rủi ro dữ liệu hiển thị bị hiểu như HTML ở những vị trí mà autoescaping hỗ trợ.
-6. **StrictUndefined:** biến template không được cung cấp sẽ tạo lỗi, giúp phát hiện phụ thuộc ngầm trong template; **không phải cơ chế ngăn SSTI hoặc bảo vệ secret**.
-7. **Không trao callable/service object:** template nhận giá trị hiển thị, không có quyền gọi repository hoặc secret manager qua biến đã truyền.
+1. **Fixed template source:** the client cannot decide a Jinja2 snippet to be compiled.
+2. **Minimal context:** only one `invoice` mapping holding four display-purpose values.
+3. **Authorization before rendering:** checks tenant and owner before building the view. This is an illustrative policy; applications with invoice sharing or accounting roles require an appropriate ACL.
+4. **No secrets in context:** `internal_note` and service credentials are absent from the mapping.
+5. **HTML autoescape:** reduces risk of display data being treated as HTML in positions supported by autoescaping.
+6. **StrictUndefined:** missing template variables raise errors, catching hidden template dependencies; **it is not an SSTI prevention or secret-protection mechanism**.
+7. **No callables/service objects provided:** template receives display values, lacking rights to call repositories or secret managers via passed variables.
 
-**Giới hạn của ví dụ:** đây là standalone Jinja2 `Environment`. Framework có thể **bổ sung global variables hoặc context processors** mặc định, nên không thể kết luận mọi ứng dụng dùng Jinja2 đều chỉ có các biến trong `render(...)`. Phải kiểm tra đầy đủ môi trường, global, extension, loader, filters và quyền process. Tên template cố định còn phải được bảo vệ khỏi bị người ngoài sửa trên filesystem.
+**Example limitations:** this is a standalone Jinja2 `Environment`. Frameworks may **inject global variables or context processors** by default, so one cannot conclude every Jinja2 application has only the variables in `render(...)`. The entire environment, globals, extensions, loaders, filters, and process privileges must be checked. Fixed template names must also be protected from external modification on the filesystem.
 
-### 6.3. Đừng tạo view bằng phép spread hoặc copy toàn bộ record
+### 6.3. Do not build views by spreading or copying entire records
 
 ```python
-# KHÔNG NÊN: việc thêm field mới có thể tự đưa nó vào template.
+# DO NOT: adding a new field automatically exposes it to the template.
 view = invoice.__dict__
 html = template.render(invoice=view)
 
-# NÊN: xác định chính xác danh sách field công khai.
+# DO: explicitly specify the exact list of public fields.
 view = {
     "invoice_id": invoice.id,
     "customer_name": invoice.customer_display_name,
@@ -336,72 +336,72 @@ view = {
 html = template.render(invoice=view)
 ```
 
-Ngay cả một domain entity đã được ORM kiểm tra kiểu và lưu an toàn vẫn có thể chứa field hoặc method không được phép xuất cho template. **Dữ liệu đã đi qua database không tự trở thành public.**
+Even a domain entity type-checked by an ORM and safely stored can hold fields or methods unauthorized for template output. **Data having passed through a database does not automatically become public.**
 
-## 7. Secret không chỉ đến từ đối số `render(...)`
+## 7. Secrets do not come solely from `render(...)` arguments
 
-Một sai lầm tinh vi là rà soát duy nhất code:
+A subtle mistake is inspecting only the code:
 
 ```python
 template.render(name=display_name)
 ```
 
-rồi kết luận template chỉ thấy `name`. Trong nhiều hệ sinh thái, template có thể có **môi trường và biến ngầm**.
+and concluding the template sees only `name`. In many ecosystems, templates have **implicit environments and variables**.
 
-### 7.1. Globals và context processors
+### 7.1. Globals and context processors
 
-Một framework có thể tự cung cấp `request`, `session`, đối tượng `user`, `config`, localization helpers hoặc các giá trị qua context processor.
+A framework may automatically provide `request`, `session`, `user` objects, `config`, localization helpers, or values via context processors.
 
-Ví dụ với Flask/Jinja2, tùy cách khởi tạo và phiên bản, những biến toàn cục như `config`, `request`, `session` hoặc `g` có thể nằm trong môi trường template. `config` có thể chứa khóa cấu hình nhạy cảm nếu tổ chức lưu secret trong đó. Vì thế, **chỉ việc không truyền `config` ở lệnh `render_template(...)` chưa đủ để bảo đảm template không thấy nó**.
+For example, in Flask/Jinja2, depending on setup and version, globals like `config`, `request`, `session`, or `g` may exist inside the template environment. `config` can hold sensitive configuration keys if an organization stores secrets there. Thus, **merely omitting `config` from `render_template(...)` does not guarantee the template cannot see it**.
 
-Cần:
+Required steps:
 
-- Kiểm kê tất cả global variables/context processors/extension được đăng ký.
-- Không đăng ký `secret_manager`, `app`, `db_session` hoặc cấu hình đặc quyền làm global cho template không đáng tin.
-- Đánh giá những biến mặc định của framework theo phiên bản thực tế.
-- Nếu muốn cho user tự soạn template, ưu tiên một **môi trường render tách biệt**, không kế thừa context toàn cục giàu quyền của web framework.
-- Áp dụng tests thực tế dưới môi trường production-like, không chỉ unit test riêng một lệnh `render`.
+- Inventory all registered global variables/context processors/extensions.
+- Do not register `secret_manager`, `app`, `db_session`, or privileged configs as globals for untrusted templates.
+- Evaluate framework default variables for the actual version in use.
+- If letting users author templates, prefer a **separate render environment** that does not inherit the web framework's privileged global context.
+- Run realistic tests in a production-like environment, not just unit tests on a single `render` call.
 
-### 7.2. Filters và helpers
+### 7.2. Filters and helpers
 
-Ví dụ một helper có khả năng đọc dữ liệu:
+Example helper capable of reading data:
 
 ```python
-# PSEUDOCODE CẦN TRÁNH nếu template do đối tác tự soạn.
+# PSEUDOCODE TO AVOID if templates are partner-authored.
 env.globals["load_any_report"] = service.load_report
 env.globals["get_setting"] = application_config.get
 ```
 
-Các hàm có thể **không chứa trực tiếp mật khẩu** trong context, nhưng vẫn cấp **năng lực truy xuất dữ liệu hoặc secret** cho template. Ngay cả nếu user không thể truy cập secret qua biến `mail_key`, một helper `get_setting("MAIL_KEY")` có thể làm lộ cùng bí mật.
+Functions may **not directly contain passwords** in context, yet still grant **the capability to retrieve data or secrets** to templates. Even if a user cannot read a secret via a `mail_key` variable, a `get_setting("MAIL_KEY")` helper can leak the same secret.
 
-Thiết kế an toàn hơn:
-- Chỉ cấp các helper **thuần định dạng** như định dạng số/ngày với dữ liệu đã được phép.
-- Nếu helper cần đọc dữ liệu, kiểm tra **principal, action, resource và context** trên từng lần gọi.
-- Không cung cấp API tổng quát `read_file(path)`, `query(sql)`, `fetch(url)`, `get_secret(name)` cho template do user kiểm soát.
-- Giới hạn số lần gọi, độ trễ và lượng dữ liệu trả về; tránh DoS qua helper.
-- Đối với báo cáo, cân nhắc **tiền xử lý dữ liệu ở service layer**, rồi render thuần túy thay vì cho template query trực tiếp.
+Safer design:
+- Provide only **pure formatting** helpers like number/date formatting on authorized data.
+- If a helper must read data, verify **principal, action, resource, and context** on every call.
+- Do not provide generic APIs like `read_file(path)`, `query(sql)`, `fetch(url)`, or `get_secret(name)` to user-controlled templates.
+- Bound call counts, latency, and returned data volume; prevent DoS through helpers.
+- For reports, consider **preprocessing data at the service layer**, then rendering purely instead of letting templates query directly.
 
-### 7.3. Includes, layouts và partials
+### 7.3. Includes, layouts, and partials
 
-Một template đáng tin có thể include layout hoặc partial. Nhưng nếu tên file template hoặc nội dung partial do client lựa chọn mà không có allowlist, ranh giới tin cậy lại thay đổi.
+A trusted template may include layouts or partials. However, if the template filename or partial content is client-selectable without an allowlist, the trust boundary shifts again.
 
 ```jinja2
-{# Ví dụ nguồn template chỉ nên dùng tên cố định hoặc đã được allowlist. #}
+{# Example template source should use only fixed or allowlisted names. #}
 {% include "partials/receipt-footer.html" %}
 ```
 
-Nếu sản phẩm cho chọn giao diện, server có thể map mã `compact`/`detailed` sang **những template có sẵn**. Không cho raw path hoặc template code từ request đi vào loader. Kiểm tra cả khả năng template được nạp từ DB/CMS, cache hoặc phần mở rộng của engine.
+If a product allows theme selection, the server can map codes like `compact`/`detailed` to **pre-existing templates**. Do not let raw paths or template code from requests enter the loader. Also check whether templates can be loaded from DB/CMS, caches, or engine extensions.
 
-## 8. Dùng secret bên ngoài template như thế nào?
+## 8. How should secrets be used outside templates?
 
-**Không đưa secret vào render context** không có nghĩa ứng dụng không được sử dụng secret cho tác vụ chính đáng. Đúng là giữ secret ở **tầng dịch vụ đáng tin**, dùng cho thao tác có quyền, trong khi template chỉ nhận nội dung cần hiển thị.
+**Excluding secrets from render context** does not mean applications cannot use secrets for legitimate tasks. The right practice is keeping secrets in the **trusted service layer** for authorized operations, while templates receive only content needed for display.
 
-### 8.1. Ví dụ gửi email xác nhận
+### 8.1. Confirmation email sending example
 
-Thiết kế không tốt:
+Poor design:
 
 ```python
-# Không nên để template có mail credential.
+# Do not give templates mail credentials.
 html = template.render(
     customer_name=customer.display_name,
     smtp_password=smtp_password,
@@ -409,76 +409,76 @@ html = template.render(
 )
 ```
 
-Thiết kế phù hợp hơn:
+More appropriate design:
 
 ```python
 def send_order_confirmation(order, customer, mail_service, renderer):
-    # Trước đó đã kiểm tra actor/action và tính hợp lệ của giao dịch.
+    # Actor/action and transaction validity were verified beforehand.
     view = {
         "display_name": customer.public_display_name,
         "order_number": order.public_order_number,
         "total_text": order.formatted_total,
     }
 
-    # Renderer chỉ nhận dữ liệu hiển thị.
+    # Renderer receives only display data.
     html = renderer.render_trusted(
         template_name="order-confirmation.html",
         context={"order": view},
     )
 
-    # Credential được mail_service quản lý, không nằm trong context.
+    # Credentials are managed by mail_service, absent from context.
     mail_service.send_html(
         recipient=customer.verified_email,
-        subject="Xác nhận đơn hàng",
+        subject="Order confirmation",
         html=html,
     )
 ```
 
-Trong ví dụ này, `renderer.render_trusted` và `mail_service.send_html` là giao diện minh họa của ứng dụng. Dữ liệu email người nhận, quyền gửi, tần suất và nội dung cần được xác minh ở service layer. **Không cấp cho template một helper `send_mail(...)` có quyền tùy ý gửi tới mọi địa chỉ**.
+In this example, `renderer.render_trusted` and `mail_service.send_html` are illustrative application interfaces. Recipient email addresses, sending permissions, frequency, and content must be verified at the service layer. **Do not give templates a `send_mail(...)` helper capable of sending arbitrarily to any address**.
 
-### 8.2. Ký dữ liệu và tạo URL có chữ ký
+### 8.2. Signing data and generating signed URLs
 
-Nếu ứng dụng cần ký một giao dịch, **private key/HMAC signing key không đi vào template**. Tầng dịch vụ có quyền dùng khóa để tạo một kết quả phù hợp, ví dụ chữ ký hoặc URL theo chính sách, rồi quyết định có công bố kết quả đó cho người nhận hay không.
+If an application needs to sign a transaction, **private keys/HMAC signing keys do not enter the template**. An authorized service layer uses the key to produce an appropriate result, such as a signature or policy-compliant URL, and then decides whether to disclose that result to the recipient.
 
-Chú ý: **chữ ký, signed URL hoặc token ngắn hạn có thể chính là một bearer capability**. Chúng không được coi là “public” chỉ vì khác private key. Nếu buộc phải hiển thị:
-- Giới hạn phạm vi tài nguyên và quyền.
-- Đặt thời hạn ngắn hợp lý, chống replay khi nghiệp vụ cần.
-- Kiểm soát đối tượng nhận, cách phân phối, cache và log.
-- Không đưa token có quyền cao vào nội dung/URL mà bên thứ ba có thể thu thập.
-- Không biến cơ chế ký thành helper tùy ý cho template do user kiểm soát.
+Note: **signatures, signed URLs, or short-lived tokens can themselves be bearer capabilities**. They must not be treated as "public" merely because they differ from private keys. If displaying them is unavoidable:
+- Scope resources and privileges narrowly.
+- Set reasonably short expirations, with replay protection when required by business rules.
+- Control intended recipients, distribution, caching, and logging.
+- Do not place high-privilege tokens into content/URLs collectible by third parties.
+- Do not turn signing mechanisms into arbitrary helpers for user-controlled templates.
 
-**Giới hạn quyền theo tác vụ** quan trọng hơn việc đặt một token dưới tên biến có vẻ vô hại.
+**Scoping privileges to the task** matters more than placing a token under a benign-sounding variable name.
 
-## 9. Phân biệt “secret không nên có trong context” với token được thiết kế để gửi cho browser
+## 9. Distinguishing "secrets that do not belong in context" from tokens designed for the browser
 
-Không phải mọi giá trị trông giống token đều phải bị cấm xuất ra HTML trong mọi hoàn cảnh. Chẳng hạn **CSRF token** trong một số kiến trúc được thiết kế để đưa vào form của **chính phiên trình duyệt đó**. Nó vẫn là dữ liệu nhạy cảm theo ngữ cảnh, phải được phát hành đúng cách và không tiết lộ cho phiên/người dùng khác.
+Not every token-like value must be banned from HTML output in all circumstances. For example, a **CSRF token** in some architectures is designed to be placed into forms of **that same browser session**. It remains contextually sensitive data, must be issued properly, and must not be disclosed to other sessions/users.
 
-So sánh:
+Comparison:
 
-| Giá trị | Có thể xuất cho người nhận? | Điều kiện |
+| Value | Can be output to recipient? | Conditions |
 | --- | --- | --- |
-| Database password | **Không** | Chỉ dùng nội bộ qua cơ chế quản lý secret |
-| JWT/private signing key | **Không** | Chỉ dùng cho service ký/xác minh đáng tin |
-| Cloud access key dài hạn | **Không** | Không đưa vào template/email/client |
-| SMTP/API secret của mailer | **Không** | Gửi email tại service layer |
-| Display name công khai | Có thể | Theo quyền và output encoding |
-| Giá đơn hàng của người mua | Có thể có điều kiện | Đúng chủ thể, đơn hàng và field authorization |
-| CSRF token dành cho form hiện tại | Có thể theo thiết kế | Gắn phiên và mục đích; không lộ sang origin/người khác |
-| Signed download URL ngắn hạn | Có thể theo chính sách | Đúng phạm vi, thời hạn, người nhận và kênh truyền |
-| Access token của hệ thống khác | Thường không | Nếu client buộc phải dùng, cần thiết kế scope/khả năng riêng và review |
-| Session cookie/refresh token | Không đưa vào nội dung tùy ý | Kiểm soát cookie, session và cơ chế xác thực |
+| Database password | **No** | Internal use only via secret management |
+| JWT/private signing key | **No** | Trusted signing/verification service only |
+| Long-lived cloud access key | **No** | Never put in templates/emails/clients |
+| Mailer SMTP/API secret | **No** | Send emails at service layer |
+| Public display name | Possibly | Per permissions and output encoding |
+| Buyer's order price | Conditionally | Correct subject, order, and field authorization |
+| CSRF token for current form | Possibly per design | Bound to session and purpose; not leaked to other origins/users |
+| Short-lived signed download URL | Possibly per policy | Right scope, expiry, recipient, and channel |
+| Access token for another system | Usually no | If client strictly needs it, requires dedicated scope/capability design and review |
+| Session cookie/refresh token | Do not output into arbitrary content | Control cookies, sessions, and auth mechanisms |
 
-Bảng giúp tránh một kết luận quá đơn giản: **“không truyền secret” phải dựa trên mục đích, người nhận và quyền**, nhưng không vì tồn tại một token dành cho client mà được phép đưa **server master secret** vào context.
+This table helps avoid overly simplistic rules: **"do not pass secrets" must be grounded in purpose, recipient, and permissions**, while the existence of a client-facing token never justifies putting **server master secrets** into context.
 
-## 10. Template sandbox không làm secret trong context trở nên an toàn
+## 10. Template sandboxes do not make secrets in context safe
 
-Một số template engine có **sandbox mode** hạn chế cách template truy cập thuộc tính, gọi hàm hoặc sử dụng một số biểu thức. Đây là lớp bảo vệ hữu ích khi bắt buộc phải chạy template do nguồn ngoài soạn, nhưng không nên hiểu nó là **ranh giới tuyệt đối**.
+Some template engines offer a **sandbox mode** restricting how templates access properties, call functions, or use certain expressions. This is a useful layer when running externally authored templates is unavoidable, yet must not be seen as an **absolute boundary**.
 
-Ngay cả khi sandbox hoạt động đúng phạm vi thiết kế, nếu ứng dụng đưa `api_key` trực tiếp thành biến được phép đọc thì template vẫn có thể hiển thị giá trị đó **mà không cần escape**.
+Even when a sandbox works as designed, if an application passes `api_key` directly as a readable variable, the template can still display its value **without escaping the sandbox**.
 
 ```python
-# Ví dụ để giải thích giới hạn, KHÔNG phải khuyến nghị
-# cho phép chạy template tùy ý.
+# Example to explain limitations, NOT a recommendation
+# to allow running arbitrary templates.
 from jinja2.sandbox import SandboxedEnvironment
 
 sandbox = SandboxedEnvironment(autoescape=True)
@@ -488,71 +488,71 @@ html = sandbox.from_string(untrusted_template).render(
 )
 ```
 
-Ở ví dụ này, chính người phát triển đã trao biến `internal_secret` cho template. `autoescape=True` sẽ escape một số ký tự đặc biệt trong HTML, **không làm mất nội dung của giá trị secret**.
+In this example, the developer personally handed `internal_secret` to the template. `autoescape=True` will escape certain special characters in HTML, **without erasing the secret's content**.
 
-Các nguy cơ khác gồm:
-- Rủi ro từ **phiên bản/cấu hình sandbox**, extension hoặc helper tùy biến.
-- Đối tượng host có thuộc tính/method được cho phép nhưng quá nhiều quyền.
-- Side effect hoặc truy cập dữ liệu qua callable được exposed.
-- Tính toán quá lớn làm cạn CPU/RAM hoặc tạo output không giới hạn.
-- Template dùng loader hoặc capability mà chính sách chưa giới hạn.
-- Secret nằm trong process environment dù không trực tiếp ở context, nếu xảy ra SSTI tiến tới code execution.
+Other dangers include:
+- Risks from **sandbox version/configuration**, extensions, or custom helpers.
+- Host objects having allowed properties/methods that carry excessive privileges.
+- Side effects or data access via exposed callables.
+- Heavy computations exhausting CPU/RAM or creating unbounded output.
+- Templates using loaders or capabilities not yet restricted by policy.
+- Secrets residing in the process environment even when absent from context, if SSTI escalates to code execution.
 
-**Đừng dùng “đã bật sandbox” làm lý do được đưa secret vào context.** Dữ liệu không được phép xem thì không xuất hiện trong phạm vi xử lý của mã/template chưa tin cậy.
+**Do not use "sandbox enabled" as an excuse to pass secrets into context.** Data unauthorized to be viewed must never enter the processing scope of untrusted code/templates.
 
-## 11. Chống SSTI tại nguồn khác với giảm hậu quả rò rỉ
+## 11. Preventing SSTI at the source differs from reducing leak impact
 
-Có ba lớp phòng vệ cần phân biệt:
+Three defensive layers must be distinguished:
 
-1. **Ngăn injection:** không biên dịch input chưa tin cậy thành template source; sử dụng template cố định và binding dữ liệu.
-2. **Giảm phạm vi lộ dữ liệu:** chỉ cho context chứa field được phép; không chuyển secret, object/host API đặc quyền.
-3. **Giảm phạm vi runtime:** renderer riêng với OS identity, filesystem, network, secret và tài nguyên được giới hạn.
+1. **Prevent injection:** do not compile untrusted input into template source; use fixed templates and data binding.
+2. **Limit exposure scope:** allow only authorized fields in context; do not pass secrets or privileged objects/host APIs.
+3. **Limit runtime scope:** isolated renderer with restricted OS identity, filesystem, network, secrets, and resources.
 
-Nếu chỉ thực hiện lớp 2, một lỗ hổng SSTI nghiêm trọng vẫn có thể truy cập **môi trường runtime** theo khả năng engine và host. Ví dụ tiến trình render có biến môi trường chứa credential; bỏ credential khỏi `render(...)` làm giảm rủi ro đọc trực tiếp qua context, nhưng **không chứng minh rằng mã thực thi được trong runtime không thể lấy credential bằng đường khác**.
+If only layer 2 is implemented, a severe SSTI flaw can still access the **runtime environment** depending on engine and host capabilities. For instance, if the rendering process holds environment variables containing credentials, removing credentials from `render(...)` lowers direct context reads, yet **does not prove code executed in the runtime cannot fetch credentials by another route**.
 
-Với những template không tin cậy thực sự phải được xử lý, cân nhắc kiến trúc:
+When untrusted templates genuinely must be processed, consider this architecture:
 
 ```mermaid
 flowchart LR
-    A["API xác thực, kiểm tra quyền"] --> B["Dựng view DTO allowlist"]
-    B --> C["Renderer không có secret"]
-    D["Template đáng tin hoặc DSL hẹp"] --> C
-    C --> E["HTML/email body có giới hạn"]
-    E --> F["Output review / store có ACL"]
+    A["API authenticates, checks permissions"] --> B["Build allowlisted view DTO"]
+    B --> C["Secret-free renderer"]
+    D["Trusted template or narrow DSL"] --> C
+    C --> E["Bounded HTML/email body"]
+    E --> F["Output review / ACL-protected store"]
     F --> G["Mailer/trusted publisher"]
     H["Secret manager"] --> G
-    I["Secret + DB privileged service"] --> A
+    I["Secrets + DB privileged service"] --> A
 ```
 
-Ở đây mailer có secret riêng và thực hiện hành động **sau render**, không trao credential hoặc khả năng gửi thư tùy ý cho renderer. Một kiến trúc thực tế cần làm rõ authentication giữa các service, quota và phân quyền kết quả; sơ đồ minh họa **tách trách nhiệm**, không phải bảo đảm tự động chống mọi lỗi.
+Here the mailer holds its own secrets and acts **after rendering**, without granting credentials or arbitrary email-sending capabilities to the renderer. Real architectures must clarify inter-service authentication, quotas, and output authorization; the diagram illustrates **separation of responsibilities**, not an automatic guarantee against every flaw.
 
-## 12. Tách renderer thành môi trường ít quyền
+## 12. Isolating the renderer into a low-privilege environment
 
-Khi cần hỗ trợ template bên ngoài, **render process** không nên mặc định chạy cùng quyền với web backend chứa credential và toàn bộ domain data.
+When external templates must be supported, the **render process** should not by default run with the same privileges as the web backend holding credentials and full domain data.
 
-Một chính sách thực thi thích hợp có thể gồm:
+An appropriate execution policy may include:
 
-- **Không truyền secret qua environment hoặc biến context** của renderer.
-- Chỉ đưa **input view đã lọc** cho đúng tác vụ/người dùng.
-- Tài khoản hệ điều hành ít quyền, không mount thư mục cấu hình hoặc private keys.
-- Filesystem riêng/readonly theo mức cần; không cho đọc secret hoặc dữ liệu job khác.
-- Network deny theo mặc định nếu renderer không cần egress.
-- Không cấp trực tiếp database credential, secret manager client hoặc service token.
-- Giới hạn CPU, RAM, số process, thời gian, output size và concurrency.
-- Sandbox/VM/container/namespace thích hợp với threat model, kèm patch/quản lý runtime.
-- Thư mục template, extension và helper chỉ được sửa qua quy trình triển khai tin cậy.
-- Khi hoàn thành, xóa hoặc thu hồi workspace và capability đã cấp.
+- **No secrets passed via environment variables or context** of the renderer.
+- Supplying only **filtered view input** for the specific task/user.
+- Low-privilege OS account, without mounting configuration directories or private keys.
+- Separate/read-only filesystem as needed; disallow reading secrets or other jobs' data.
+- Default-deny network if the renderer needs no egress.
+- No direct database credentials, secret manager clients, or service tokens granted.
+- Limits on CPU, RAM, process count, duration, output size, and concurrency.
+- Sandbox/VM/container/namespaces suited to the threat model, alongside patching/runtime management.
+- Template directories, extensions, and helpers modifiable solely via trusted deployment pipelines.
+- Upon completion, clean up or revoke workspaces and granted capabilities.
 
-**Sandbox không tuyệt đối.** Container, VM, engine sandbox, AST restriction và network policy đều có thể bị cấu hình sai hoặc chứa lỗ hổng. Mục tiêu là giảm tác động của sự cố bằng **nhiều ranh giới độc lập**.
+**Sandboxes are not absolute.** Containers, VMs, engine sandboxes, AST restrictions, and network policies can all be misconfigured or contain bugs. The goal is to minimize incident impact via **multiple independent boundaries**.
 
-Nếu renderer chỉ phục vụ template do developer viết, tách service có thể không cần thiết cho mọi ứng dụng. Nhưng chính sách **không đưa secret vào view context** vẫn hữu ích vì hạn chế lỗi render, log, dump và thay đổi template trong tương lai.
+If the renderer serves only developer-written templates, separating into an isolated service may be unnecessary for every app. Yet the policy of **excluding secrets from view contexts** remains helpful because it limits rendering bugs, logs, dumps, and future template edits.
 
-## 13. Node.js: không truyền `process.env`, request hoặc service container vào locals
+## 13. Node.js: do not pass `process.env`, requests, or service containers into locals
 
-Với nhiều template engine trong Node.js, **locals/data object** là tập biến mà template có thể sử dụng. Một cách gọi rủi ro:
+In many Node.js template engines, the **locals/data object** is the set of variables a template can use. A risky call:
 
 ```javascript
-// Không phù hợp với template source không tin cậy.
+// Unsuitable for untrusted template source.
 const data = {
   customer: customerRecord,
   request: req,
@@ -564,9 +564,9 @@ const data = {
 const html = renderTemplate(templateSource, data);
 ```
 
-Ngoài các secret trong `process.env`, `req` có thể chứa headers/cookies; `customerRecord` có field riêng; `services` có thể có các hàm gọi backend.
+Besides secrets in `process.env`, `req` may hold headers/cookies; `customerRecord` has private fields; `services` may have backend-calling functions.
 
-Ví dụ dùng Nunjucks với template cố định:
+Example using Nunjucks with a fixed template:
 
 ```javascript
 import nunjucks from "nunjucks";
@@ -599,15 +599,15 @@ function renderReceipt(record, actor) {
 }
 ```
 
-Ở đây giả định `record` và `actor` đã được server xác thực/tra cứu phù hợp; template `receipt.njk` chỉ do developer/deployment kiểm soát. **Cần audit `env.addGlobal`, custom filters, extensions, loaders và mọi locals khác** trong ứng dụng thật. `autoescape` là phòng vệ HTML, không phải quyền truy cập dữ liệu và không bảo đảm không có SSTI ở template source do người ngoài sửa.
+Here it is assumed `record` and `actor` have been properly authenticated/looked up by the server; `receipt.njk` is controlled solely by developers/deployment. **Audit `env.addGlobal`, custom filters, extensions, loaders, and any other locals** in real applications. `autoescape` is an HTML defense, not data access authorization and not a guarantee against SSTI in externally editable template sources.
 
-Với Express hoặc các framework tương tự, xem xét `res.locals` và middleware có thêm những object mặc định. Không truyền nguyên `req`/`res`, `process.env` hoặc DI container tới template chỉ để “cho tiện”.
+In Express or similar frameworks, inspect `res.locals` and middleware that inject default objects. Do not pass raw `req`/`res`, `process.env`, or DI containers to templates simply "for convenience."
 
-## 14. Java/Thymeleaf và các template engine khác: cùng một nguyên tắc
+## 14. Java/Thymeleaf and other template engines: the same principle
 
-Dù dùng Java, Python, Node.js, Ruby, PHP hay một engine template riêng, câu hỏi bảo mật luôn tương tự: **những biến, object và method nào được phép xuất hiện trong phạm vi render?**
+Whether using Java, Python, Node.js, Ruby, PHP, or a custom template engine, the security question stays similar: **which variables, objects, and methods are allowed inside rendering scope?**
 
-Ví dụ Java/Thymeleaf ở mức service:
+Service-level Java/Thymeleaf example:
 
 ```java
 import java.util.Locale;
@@ -618,28 +618,28 @@ context.setVariable("customerName", customerPublicName);
 context.setVariable("orderNumber", publicOrderNumber);
 context.setVariable("totalText", formattedTotal);
 
-// templateEngine được cấu hình trước với template resolver đáng tin.
-// Không truyền ApplicationContext, DataSource, request, secret hay entity thô.
+// templateEngine is preconfigured with a trusted template resolver.
+// Do not pass ApplicationContext, DataSource, request, secrets, or raw entities.
 String html = templateEngine.process("order-receipt", context);
 ```
 
-Điểm cần kiểm tra ngoài đoạn code:
+Points to verify outside the snippet:
 
-- **Template resolver** nạp source từ đâu, ai có quyền sửa?
-- **Expression language** có thể truy cập method/type/object nào?
-- Context còn biến nào được framework hoặc integration thêm vào?
-- Có helper/bean nào làm thao tác đặc quyền hoặc đọc secret?
-- Có autoescape/output encoding theo vị trí HTML/attribute/JS/URL không?
-- Có giới hạn output, thời gian và loop/resource không?
-- Có phân quyền người nhận và field trước khi render không?
+- Where does the **template resolver** load source from, and who has write permission?
+- Which methods/types/objects can the **expression language** access?
+- What other variables does the framework or integration inject into context?
+- Do any helpers/beans perform privileged operations or read secrets?
+- Is there contextual autoescape/output encoding for HTML/attributes/JS/URLs?
+- Are there limits on output, time, and loops/resources?
+- Are recipients and fields authorized prior to rendering?
 
-Một engine “logic-less” hoặc “sandboxed” có thể có bề mặt nhỏ hơn ở một số trường hợp, nhưng không được giả định rằng **mọi feature/helper của nó không thể rò rỉ dữ liệu**. Nếu giá trị bí mật được cung cấp như biến hợp lệ và template có thể hiển thị biến, bí mật vẫn có thể xuất hiện.
+A "logic-less" or "sandboxed" engine may have a smaller surface in some cases, yet one cannot assume **none of its features/helpers can leak data**. If a secret value is provided as a valid variable and the template can display variables, the secret can still appear.
 
-## 15. Cho phép người dùng tùy chỉnh thông điệp: dùng placeholder DSL hẹp
+## 15. Letting users customize messages: use a narrow placeholder DSL
 
-Nhiều sản phẩm chỉ cần cho người dùng tùy chỉnh câu chữ email: chèn tên, mã đơn và thời gian. Nhu cầu đó **không đòi cho họ viết Jinja2/XQuery/JavaScript hoặc template code tổng quát**.
+Many products only need users to customize email wording: inserting names, order codes, and times. That requirement **does not require letting them write Jinja2/XQuery/JavaScript or general-purpose template code**.
 
-Một giải pháp đơn giản là **ngôn ngữ placeholder hữu hạn**, chẳng hạn Python `string.Template`, với mapping chỉ có field được phép:
+A simple solution is a **finite placeholder language**, such as Python's `string.Template`, with a mapping containing strictly allowed fields:
 
 ```python
 from string import Template
@@ -656,87 +656,87 @@ def render_custom_message(
     if not (1 <= len(raw_template) <= MAX_TEMPLATE_CHARS):
         raise ValueError("Template length outside policy")
 
-    # Context không chứa secret và không có object/service.
+    # Context contains no secrets and no objects/services.
     values = {
         "customer_name": public_name,
         "order_number": public_order_number,
     }
 
-    # string.Template hỗ trợ placeholder như $customer_name;
-    # nó không đánh giá cú pháp Python hay Jinja2.
+    # string.Template supports placeholders like $customer_name;
+    # it does not evaluate Python or Jinja2 syntax.
     try:
         return Template(raw_template).substitute(values)
     except (KeyError, ValueError) as exc:
         raise ValueError("Unsupported template placeholder") from exc
 ```
 
-Ví dụ người dùng cung cấp:
+User-supplied example:
 
 ```text
-Xin chào $customer_name, đơn hàng $order_number đã được xác nhận.
+Hello $customer_name, order $order_number has been confirmed.
 ```
 
-Chương trình chỉ thay hai placeholder đã khai báo. Nếu template yêu cầu `$DATABASE_PASSWORD`, `substitute` không tìm thấy key và trả lỗi có kiểm soát.
+The program substitutes only the two declared placeholders. If the template requests `$DATABASE_PASSWORD`, `substitute` finds no key and returns a controlled error.
 
-**Giới hạn:** `string.Template` là bộ thay thế chuỗi, không phải cơ chế phân quyền và không tự escape HTML. Nếu kết quả được đưa vào HTML, vẫn cần output encoding theo vị trí đích; nếu email là HTML, không chèn văn bản thô vào một template HTML nguy hiểm. Cần giới hạn độ dài của **cả giá trị thay thế lẫn output**, xử lý Unicode, ký tự điều khiển và phân quyền để người dùng chỉ tạo thông điệp cho đối tượng được phép.
+**Limitations:** `string.Template` is a string substitutor, not an authorization mechanism, and does not auto-escape HTML. If the output enters HTML, contextual output encoding is still needed; if the email is HTML, do not insert raw text into a dangerous HTML template. Length limits must apply to **both substitution values and output**, handling Unicode, control characters, and permissions so users create messages only for authorized objects.
 
-Điểm ưu việt của DSL hẹp: người dùng có thể tùy chỉnh nội dung, nhưng **không được lập trình vòng lặp, truy cập thuộc tính, gọi hàm, include file hoặc truy vấn dịch vụ**.
+Advantage of a narrow DSL: users can customize content, yet **cannot program loops, access attributes, call functions, include files, or query services**.
 
-## 16. Ngay cả dữ liệu công khai cũng cần kiểm tra quyền tại thời điểm render
+## 16. Even public data requires authorization checks at render time
 
-Giả sử một email template chỉ có biến `customer_name` và `order_total`. Hai giá trị ấy có thể không phải secret hệ thống, nhưng người gọi có được xem **đơn hàng này** không?
+Suppose an email template contains only `customer_name` and `order_total`. Those two values might not be system secrets, yet is the caller authorized to view **this specific order**?
 
-Một chính sách đúng cần xác định:
+A proper policy must define:
 
-- **Subject:** ai tạo yêu cầu và ai là người nhận?
-- **Action:** xem, gửi email, xuất PDF hay tải lại?
-- **Resource:** đơn hàng/hóa đơn thuộc tenant và owner nào?
-- **Context:** trạng thái giao dịch, chia sẻ dữ liệu, chính sách field?
-- **Output channel:** gửi cho địa chỉ nào, lưu ở bucket nào, cache theo ai?
+- **Subject:** who initiated the request and who is the recipient?
+- **Action:** viewing, emailing, exporting PDF, or re-downloading?
+- **Resource:** which tenant and owner does the order/invoice belong to?
+- **Context:** transaction status, data sharing, field policies?
+- **Output channel:** which address receives it, which bucket stores it, who shares the cache?
 
-Ví dụ một API nhận `invoiceId` rồi render PDF. Dù template chỉ có view DTO public, nếu service cho user A nhập ID hóa đơn của user B và nhận PDF thì đây là **BOLA/IDOR**, không phải SSTI.
+For example, an API takes `invoiceId` and renders a PDF. Even if the template holds only a public view DTO, if the service lets user A enter user B's invoice ID and receive the PDF, that is **BOLA/IDOR**, not SSTI.
 
-### 16.1. Đừng tin người nhận do client tự chọn
+### 16.1. Do not trust client-selected recipients
 
-Nếu backend gửi email cho địa chỉ `recipientEmail` từ request mà không kiểm tra quan hệ quyền, người dùng có thể yêu cầu gửi thông tin tài chính của người khác tới một hộp thư họ kiểm soát. **Không đưa secret vào template context** giúp giảm rò credential, nhưng **không ngăn lộ dữ liệu nghiệp vụ cho sai người nhận**.
+If the backend sends email to `recipientEmail` from a request without checking permission relationships, a user can request sending someone else's financial details to a mailbox they control. **Excluding secrets from template context** reduces credential leaks, yet **does not prevent exposing business data to the wrong recipient**.
 
-Chỉ gửi dữ liệu được phép, tới kênh/người nhận đã được xác minh. Với tác vụ queue chạy sau đó, cân nhắc kiểm tra lại trạng thái quyền và địa chỉ nhận ở thời điểm thực hiện.
+Send only authorized data to verified channels/recipients. For queued tasks executed later, consider re-checking permission status and recipient address at execution time.
 
-## 17. Output encoding không phải cơ chế giữ bí mật
+## 17. Output encoding is not a secrecy mechanism
 
-Một đoạn template:
+A template snippet:
 
 ```jinja2
 <p>{{ customer_name }}</p>
 ```
 
-Nếu engine tự escape HTML, dữ liệu như dấu nhỏ hơn, dấu và hoặc dấu nháy có thể được biến đổi để không tạo markup nguy hiểm ở những vị trí phù hợp. Đó là **phòng ngừa XSS**, không phải quy tắc lựa chọn dữ liệu.
+If the engine auto-escapes HTML, data such as less-than signs, ampersands, or quotes can be transformed so they do not create dangerous markup in suitable positions. That is **XSS prevention**, not a data selection rule.
 
-Nếu `customer_name` bị gán nhầm thành một API key, autoescape vẫn có thể xuất **nội dung key**. Dấu ký tự có thể được thay, nhưng người xem vẫn đọc được giá trị.
+If `customer_name` is mistakenly assigned an API key, autoescape will still output **the key's contents**. Special characters may be encoded, yet the viewer still reads the value.
 
-Các lưu ý khi dùng output:
-- Không trộn secret vào HTML, HTML comments, hidden input, data attributes hay inline JavaScript.
-- Không nhúng dữ liệu nội bộ vào client-side hydration JSON với suy nghĩ “CSS đã ẩn phần hiển thị”.
-- Đối với HTML attribute, JavaScript string, URL và CSS, **escaping cần đúng context**, không coi một hàm HTML escape duy nhất bảo vệ mọi sink.
-- Không dùng `|safe`, `Markup` hoặc disable autoescaping với input chưa tin cậy nếu không có lý do và quy trình kiểm soát phù hợp.
-- Không double-render HTML/JS output như template source ở bước tiếp theo.
+Output usage notes:
+- Do not mix secrets into HTML, HTML comments, hidden inputs, data attributes, or inline JavaScript.
+- Do not embed internal data into client-side hydration JSON thinking "CSS hides the display."
+- For HTML attributes, JavaScript strings, URLs, and CSS, **escaping must match context**; do not treat a single HTML escape function as protecting every sink.
+- Do not use `|safe`, `Markup`, or disable autoescaping on untrusted input without clear justification and appropriate controls.
+- Do not double-render HTML/JS output as template source in a subsequent step.
 
-**Dữ liệu đáng lẽ không được phép xuất thì phải bị loại trước render**, không chỉ được escape hay ẩn trong giao diện.
+**Data not permitted to be output must be excluded prior to rendering**, not merely escaped or hidden in the UI.
 
-## 18. Rò rỉ qua errors, logs, tracing và debug tools
+## 18. Leaks via errors, logs, tracing, and debug tools
 
-Một template không cần cố tình hiển thị secret mới khiến secret lộ. Những đường phụ thường bị bỏ sót:
+A template does not have to intentionally display a secret to leak it. Commonly overlooked side channels:
 
-1. **Error page:** traceback/debug view hiển thị context variables hoặc object repr.
-2. **Logging:** code ghi toàn bộ `context` hoặc `request` khi render lỗi.
-3. **Tracing/APM:** instrumentation tự thu attributes/payload có secret.
-4. **Cache:** HTML/PDF chứa dữ liệu riêng được cache dưới key không scope theo user.
-5. **Email previews:** nội dung dùng dữ liệu production được hiển thị cho nhóm không có quyền.
-6. **Snapshot tests:** test artifact vô tình lưu credential thật trong repository/CI logs.
-7. **Crash dump:** process memory có secret, kể cả khi không render ra output.
-8. **Client hydration:** JSON state, data attributes hoặc source map chứa thông tin nội bộ.
+1. **Error pages:** tracebacks/debug views displaying context variables or object reprs.
+2. **Logging:** code logging the entire `context` or `request` on render failures.
+3. **Tracing/APM:** instrumentation automatically capturing attributes/payloads containing secrets.
+4. **Caching:** HTML/PDF containing private data cached under keys unscoped by user.
+5. **Email previews:** content using production data shown to unauthorized teams.
+6. **Snapshot tests:** test artifacts accidentally committing real credentials into repositories/CI logs.
+7. **Crash dumps:** process memory holding secrets, even when never rendered into output.
+8. **Client hydration:** JSON state, data attributes, or source maps containing internal info.
 
-Mẫu cần tránh:
+Pattern to avoid:
 
 ```python
 try:
@@ -746,7 +746,7 @@ except Exception:
     raise
 ```
 
-Mẫu giảm lộ thông tin hơn:
+Pattern reducing exposure:
 
 ```python
 try:
@@ -760,103 +760,103 @@ except Exception:
     raise
 ```
 
-`safe_job_id` phải là định danh không chứa token/bí mật; đừng log raw request hoặc raw template source nếu nó có thể chứa dữ liệu nhạy cảm. **Masking/redaction ở log là phòng vệ bổ sung**: tốt nhất là secret không vào render context và không vào bản ghi lỗi ngay từ đầu.
+`safe_job_id` must be an identifier free of tokens/secrets; do not log raw requests or raw template sources if they may contain sensitive data. **Log masking/redaction is a supplementary defense**: ideally secrets never enter render context or error records in the first place.
 
-### Debug mode và template inspection
+### Debug mode and template inspection
 
-Các công cụ debug có thể có chức năng xem biến, biểu thức hoặc stack frame. Không bật giao diện debug có quyền truy cập context cho người ngoài hoặc trên hệ production không được bảo vệ. Nếu cần quan sát render, xuất metadata tối thiểu như template ID, thời gian, status và lượng output, không xuất toàn bộ giá trị context.
+Debug tools may feature inspecting variables, expressions, or stack frames. Do not enable debug UIs with context access for external users or on unprotected production systems. If rendering observability is needed, emit minimal metadata like template ID, duration, status, and output volume, without emitting full context values.
 
-## 19. Cache, job queue và nhiều tenant: secret có thể lộ dù render đúng
+## 19. Caching, job queues, and multi-tenancy: secrets can leak despite proper rendering
 
-### 19.1. Cache HTML theo người dùng
+### 19.1. Per-user HTML caching
 
-Giả sử một trang hóa đơn được render đúng cho user A nhưng cache key chỉ là `/invoice/42`, trong khi quyền truy cập thay đổi theo user/tenant. Nếu cache không kiểm tra quyền trước khi trả hoặc không scope đúng, user khác có thể nhận nội dung của A.
+Suppose an invoice page is rendered properly for user A, yet the cache key is only `/invoice/42`, while access rights vary by user/tenant. If the cache does not check permissions before serving or is improperly scoped, other users may receive A's content.
 
-**Template context tối thiểu không sửa logic cache sai.** Cần bảo đảm kết quả riêng tư được cache theo principal/tenant/resource/permission phù hợp, hoặc không dùng shared cache với dữ liệu nhạy cảm.
+**Minimal template context does not fix broken cache logic.** Ensure private results are cached appropriately by principal/tenant/resource/permission, or do not use shared caches for sensitive data.
 
-### 19.2. Job render chạy bất đồng bộ
+### 19.2. Asynchronous render jobs
 
-Một job queue có thể lưu view model để worker tạo PDF/email sau vài phút. Nếu queue lưu nguyên object `request` hoặc `userRecord` kèm token, bí mật có thể đi qua message broker, log, dead-letter queue hoặc hệ thống quan sát.
+A job queue may store a view model for a worker to generate PDFs/emails minutes later. If the queue stores raw `request` or `userRecord` objects with tokens, secrets can travel through message brokers, logs, dead-letter queues, or observability systems.
 
-Nên:
-- Đưa vào job **ID tài nguyên và thông tin nhiệm vụ tối thiểu**, không gửi secret/whole request.
-- Worker tra dữ liệu và kiểm tra quyền/trạng thái ở thời điểm chạy khi cần.
-- Chỉ dựng view DTO ngay trước render.
-- Giới hạn thời hạn lưu job, retry và dữ liệu trong dead-letter queue.
-- Không lưu kết quả riêng tư ở storage có ACL chung.
-- Kiểm tra quyền khi gửi email hoặc tải artifact, không chỉ lúc tạo job.
+Best practices:
+- Put **resource IDs and minimal task info** into jobs, without sending secrets/whole requests.
+- Workers fetch data and verify permissions/status at runtime when needed.
+- Build the view DTO strictly just before rendering.
+- Bound job retention periods, retries, and data in dead-letter queues.
+- Do not store private outputs in storage with shared ACLs.
+- Check permissions when sending emails or downloading artifacts, not only at job creation.
 
-### 19.3. Template và cache có thể đổi theo thời gian
+### 19.3. Templates and caches can change over time
 
-Một template từng do developer kiểm soát có thể được chuyển sang CMS cho marketing quản lý. Khi **quyền sửa template thay đổi**, threat model cũng thay đổi. Hãy review lại toàn bộ context/globals/filters/loader trước khi cho phép một đối tượng ít tin cậy chỉnh template, thay vì mặc định cấu hình cũ vẫn an toàn.
+A template once developer-controlled may later be moved into a CMS for marketing to manage. When **template editing permissions change**, the threat model changes too. Re-review the entire context/globals/filters/loader setup before letting less-trusted actors edit templates, rather than assuming the old configuration remains safe.
 
-## 20. Template source được lưu trong database vẫn có thể gây second-order injection
+## 20. Database-stored template source can still cause second-order injection
 
-Một ví dụ thường gặp:
+A common scenario:
 
 ```text
-Bước 1: Người dùng lưu mẫu email vào database.
-Bước 2: Ứng dụng đọc mẫu ở một worker khác.
-Bước 3: Worker biên dịch mẫu như template source.
-Bước 4: Worker truyền context và render email.
+Step 1: User saves email template into database.
+Step 2: Application reads template in another worker.
+Step 3: Worker compiles template as template source.
+Step 4: Worker passes context and renders email.
 ```
 
-Nếu mẫu có thể sửa bởi user/đối tác, bước 3 là **đưa nội dung chưa tin cậy vào template interpreter**. Việc mẫu đã được lưu thành công với prepared statement **không khiến nó trở thành trusted template**.
+If the template is editable by users/partners, step 3 **feeds untrusted content into the template interpreter**. That the template was safely saved via a prepared statement **does not turn it into a trusted template**.
 
-Biện pháp:
-1. Chỉ cho phép mẫu được viết bằng **DSL placeholder giới hạn**, hoặc yêu cầu review trước khi xuất bản.
-2. Version và ghi nhận quyền sửa template.
-3. Không cung cấp secret/globals/privileged helper cho renderer.
-4. Tách renderer và hạn chế runtime nếu mẫu có tính năng lập trình.
-5. Giới hạn độ phức tạp, kích thước và thời gian render.
-6. Kiểm tra output và quyền của người nhận.
+Controls:
+1. Allow only templates written in a **restricted placeholder DSL**, or require review prior to publishing.
+2. Version and audit template edit permissions.
+3. Do not expose secrets/globals/privileged helpers to the renderer.
+4. Isolate the renderer and restrict runtime if templates support programming features.
+5. Limit complexity, size, and render duration.
+6. Validate outputs and recipient permissions.
 
-**Stored template injection** có thể không bộc lộ khi template được lưu, mà chỉ gây hậu quả lúc một worker có quyền cao render lại sau đó. Đây là lý do kiểm soát **đường sử dụng** quan trọng như kiểm tra đầu vào.
+**Stored template injection** may stay dormant when saved, triggering consequences only when a high-privilege worker renders it later. That is why controlling **the point of use** matters as much as validating input.
 
-## 21. Bản chất prompt injection cũng cảnh báo về việc cấp thừa context
+## 21. Prompt injection similarly warns against over-granting context
 
-Trong workflow sử dụng LLM, một “prompt template” có thể chứa dữ liệu trích từ file, web page, ticket, email hoặc output của tool. Những dữ liệu đó có thể mang chỉ thị không đáng tin. Tuy cơ chế khác với SSTI, nguyên tắc **giảm quyền của ngữ cảnh** vẫn rất quan trọng:
+In LLM workflows, a "prompt template" may include data extracted from files, web pages, tickets, emails, or tool outputs. That data can carry untrusted instructions. Although the mechanism differs from SSTI, the principle of **minimizing context privileges** remains vital:
 
-- Không chèn API key, mật khẩu hoặc service token vào prompt chỉ để model “biết cách gọi API”.
-- Không coi một đoạn văn bản được gắn vào prompt là chỉ thị có thẩm quyền.
-- Tool execution phải kiểm tra schema, principal, action, resource và quyền **bằng code**, không dựa trên lời hứa của model.
-- Nếu model tạo email/HTML/template, coi output là dữ liệu chưa tin cậy và render/encode ở sink thích hợp.
-- Nếu model tạo template source hoặc mã, phải áp dụng chính sách sandbox/DSL và không trao secret của backend cho môi trường thực thi.
+- Do not insert API keys, passwords, or service tokens into prompts merely so the model "knows how to call the API."
+- Do not treat text embedded into a prompt as authoritative instructions.
+- Tool execution must check schemas, principals, actions, resources, and permissions **in code**, not relying on model promises.
+- If a model produces emails/HTML/templates, treat output as untrusted data and render/encode at appropriate sinks.
+- If a model produces template source or code, enforce sandbox/DSL policies and do not grant backend secrets to the execution environment.
 
-Đây là một điểm liên hệ trong module injection prevention; nó **không đồng nhất** prompt injection với cú pháp Jinja2 hay các phương thức khai thác SSTI cụ thể.
+This is a cross-reference within the injection prevention module; it **does not equate** prompt injection with Jinja2 syntax or specific SSTI exploitation techniques.
 
-## 22. Kiểm thử: chứng minh secret không nằm trong context và đường rò khác
+## 22. Testing: proving secrets are absent from context and side channels
 
-Kiểm thử nên có nhiều lớp, không chỉ một test “trang HTML không chứa chữ password”.
+Testing should be multi-layered, not merely a single test checking "HTML page does not contain the word password."
 
-### 22.1. Ma trận kiểm thử
+### 22.1. Testing matrix
 
-| Tình huống | Thuộc tính cần chứng minh | Kỳ vọng |
+| Scenario | Property to prove | Expected |
 | --- | --- | --- |
-| Render hóa đơn hợp lệ | View DTO tối thiểu | Chỉ có field được công bố |
-| Domain entity có `internal_note` | Field allowlist | Không có trong context/output |
-| Entity thêm field `refresh_token` | Chống lộ khi schema thay đổi | Không tự xuất hiện trong context |
-| Template tham chiếu biến `mail_api_key` | Không cấp secret | Không có secret khả dụng trong context |
-| App đăng ký secret qua template global | Global audit | Bị phát hiện và loại bỏ |
-| Template có helper `get_secret` | Capability audit | Không được cấp cho template ngoài |
-| Template từ CMS do user sửa | Template trust boundary | Chỉ DSL/nguồn được cho phép |
-| Template yêu cầu placeholder ngoài danh sách | DSL allowlist | Từ chối |
-| Client gửi chuỗi giống Jinja2 syntax làm tên | Value vs source | Không được đánh giá thành template source |
-| User A yêu cầu hóa đơn user B | Authorization | Bị từ chối trước render |
-| Người nhận email không được phép | Recipient authorization | Không gửi dữ liệu |
-| Debug view có context variables | Error handling | Không lộ dữ liệu nhạy cảm |
-| Log khi render lỗi | Logging hygiene | Không ghi secret/full context |
-| Cache key thiếu tenant/role | Cache isolation | Không trả dữ liệu của người khác |
-| Job bất đồng bộ mang credential | Data minimization | Job không chứa secret |
-| Render HTML có user input `<` và `&` | XSS/output encoding | Không tạo markup/script ngoài ý định |
-| Template gọi helper nhiều lần | Availability | Có giới hạn tài nguyên |
-| Sandbox renderer có env secret | Runtime isolation | Không có secret trong môi trường renderer |
-| Output được nạp lại làm template source | Double-render injection | Không biên dịch lại dữ liệu |
-| Nâng cấp engine/framework | Regression | Context/globals/filters được review lại |
+| Valid invoice render | Minimal view DTO | Only published fields present |
+| Domain entity has `internal_note` | Field allowlist | Absent from context/output |
+| Entity gains `refresh_token` | Leak resistance on schema change | Does not auto-appear in context |
+| Template references `mail_api_key` | No secrets supplied | No secret available in context |
+| App registers secret via template global | Global audit | Detected and removed |
+| Template has `get_secret` helper | Capability audit | Not granted to external templates |
+| User-edited CMS template | Template trust boundary | Only permitted DSL/sources |
+| Template requests unlisted placeholder | DSL allowlist | Rejected |
+| Client sends Jinja2-like string as name | Value vs. source | Not evaluated as template source |
+| User A requests user B's invoice | Authorization | Denied before render |
+| Unauthorized email recipient | Recipient authorization | Data not sent |
+| Debug view shows context variables | Error handling | No sensitive data exposed |
+| Log on render error | Logging hygiene | Does not record secrets/full context |
+| Cache key lacks tenant/role | Cache isolation | Does not return another's data |
+| Async job carries credentials | Data minimization | Job contains no secrets |
+| HTML render with `<` and `&` user input | XSS/output encoding | Does not create unintended markup/scripts |
+| Template calls helper repeatedly | Availability | Resource limits enforced |
+| Sandbox renderer has env secrets | Runtime isolation | No secrets in renderer environment |
+| Output fed back as template source | Double-render injection | Data not recompiled |
+| Engine/framework upgrade | Regression | Context/globals/filters re-reviewed |
 
-### 22.2. Unit test chính xác tập field
+### 22.2. Unit testing exact field sets
 
-Với `build_public_invoice_view` ở mục 6:
+For `build_public_invoice_view` in Section 6:
 
 ```python
 from decimal import Decimal
@@ -903,11 +903,11 @@ def test_other_tenant_cannot_build_view():
         )
 ```
 
-**Điểm mạnh:** test assert chính xác tập field cho phép, không chỉ kiểm tra một tên secret. Khi thêm trường trong entity, view không tự thay đổi nếu hàm vẫn chọn field rõ ràng. Nhưng test này chưa kiểm tra **template globals**, helper, runtime environment hoặc output leakage; cần những bài test riêng.
+**Strength:** the test asserts the exact set of permitted fields, not merely checking for one secret name. When fields are added to the entity, the view does not silently change if the function continues picking fields explicitly. However, this test does not check **template globals**, helpers, runtime environments, or output leakage; separate tests are required.
 
-### 22.3. Test render output bằng canary giả
+### 22.3. Testing render output with a dummy canary
 
-Có thể dùng một **giá trị đánh dấu giả không phải credential thật** để phát hiện đường rò:
+A **dummy marker value that is not a real credential** can be used to detect leak paths:
 
 ```python
 def test_render_does_not_expose_internal_note():
@@ -927,28 +927,28 @@ def test_render_does_not_expose_internal_note():
     assert "INV-42" in html
 ```
 
-Test này chỉ chứng minh một đường render với một dữ liệu cụ thể. Không kết luận rằng mọi bí mật đã được bảo vệ chỉ vì marker không xuất hiện: **secret có thể đi qua globals, filter, logs, request state, cache hoặc đường render khác**. Dùng canary test kết hợp audit cấu trúc context và integration test trong môi trường tương đương production.
+This test only proves a single render path with specific data. Do not conclude all secrets are protected merely because the marker did not appear: **secrets can travel via globals, filters, logs, request state, caches, or other render paths**. Combine canary tests with context-structure audits and integration tests in a production-equivalent environment.
 
-### 22.4. Test template do người dùng tạo
+### 22.4. Testing user-created templates
 
-Nếu dùng `render_custom_message` từ mục 15:
+Using `render_custom_message` from Section 15:
 
 ```python
 import pytest
 
 def test_custom_message_allows_public_placeholders():
     text = render_custom_message(
-        "Chào $customer_name, đơn $order_number",
+        "Hello $customer_name, order $order_number",
         public_name="Lan",
         public_order_number="D-1042",
     )
-    assert text == "Chào Lan, đơn D-1042"
+    assert text == "Hello Lan, order D-1042"
 
 
 def test_custom_message_rejects_unknown_secret_placeholder():
     with pytest.raises(ValueError):
         render_custom_message(
-            "Khóa: $MAIL_API_KEY",
+            "Key: $MAIL_API_KEY",
             public_name="Lan",
             public_order_number="D-1042",
         )
@@ -963,49 +963,49 @@ def test_custom_message_rejects_oversized_template():
         )
 ```
 
-Bài test này chứng minh ngôn ngữ placeholder hẹp không có biến bí mật trong mapping. Cần tiếp tục kiểm tra output encoding, độ dài giá trị và quyền người dùng được phép tạo/gửi thông điệp.
+This test suite proves the narrow placeholder language has no secret variables in its mapping. You still need to verify output encoding, value length limits, and user authorization to create/send messages.
 
-### 22.5. Integration test với context thật của framework
+### 22.5. Integration tests with real framework contexts
 
-Kiểm tra trên một render stack đã cấu hình thực tế:
+Check against an actually configured rendering stack:
 
-1. Liệt kê globals/context processors/filters/extensions và nguồn template.
-2. Dùng một template test chỉ có thể truy cập những biến được phê duyệt; xác minh cấu hình không expose secret/config/service object.
-3. Render với user/tenant khác nhau; kiểm tra output và cache không chéo quyền.
-4. Buộc render lỗi trong môi trường test; kiểm tra response, logs, traces và dead-letter queue không chứa giá trị canary.
-5. Với async worker, xác nhận payload job **không chứa raw request hoặc credential**.
-6. Kiểm tra email preview/test rendering không gửi dữ liệu production cho người không có quyền.
-7. Khi engine hỗ trợ sandbox, test giới hạn gọi helper, file/network, output size và timeout.
-8. Kiểm tra raw user input giống template syntax **không được evaluate lần nữa** ở bất kỳ bước nào.
-9. Nếu có signed URL/CSRF token được chủ đích gửi cho browser, xác minh scope và nơi lộ thông tin.
-10. Sau nâng cấp framework/extension, chạy lại regression test vì tập global/helper có thể thay đổi.
+1. Enumerate globals/context processors/filters/extensions and template sources.
+2. Use a test template capable only of accessing approved variables; verify the configuration does not expose secrets/configs/service objects.
+3. Render across different users/tenants; verify outputs and caches do not cross permissions.
+4. Force render errors in the test environment; verify responses, logs, traces, and dead-letter queues contain no canary values.
+5. For async workers, verify job payloads **contain no raw requests or credentials**.
+6. Check email previews/test renders do not send production data to unauthorized parties.
+7. When engines support sandboxes, test limits on helper calls, file/network, output size, and timeouts.
+8. Verify raw user input resembling template syntax **is not re-evaluated** at any step.
+9. If signed URLs/CSRF tokens are intentionally sent to browsers, verify scope and exposure points.
+10. After framework/extension upgrades, rerun regression tests since global/helper sets can change.
 
-Để test runtime, dùng credential **giả** hoặc môi trường cô lập; không đặt bí mật production vào bản ghi, snapshot hay bộ test chỉ để kiểm tra rằng chúng không bị lộ.
+For runtime tests, use **dummy** credentials or isolated environments; never place production secrets in records, snapshots, or test suites solely to check they do not leak.
 
-## 23. Bảo vệ trước tình huống log/debug lộ biến mới
+## 23. Protecting against logs/debugging leaking newly added variables
 
-Một vấn đề dài hạn: ban đầu template chỉ có `user.name` và `user.email`. Sau một lần thay đổi domain model, đối tượng `user` được thêm `mfa_backup_codes` hoặc `password_reset_token`. Nếu render truyền **nguyên user object**, template không đổi nhưng phạm vi dữ liệu nhìn thấy đã rộng hơn.
+A long-term issue: initially a template uses only `user.name` and `user.email`. After a domain model change, the `user` object gains `mfa_backup_codes` or `password_reset_token`. If rendering passes **the entire user object**, the template remains unchanged yet the visible data scope has widened.
 
-Một test mang tính bảo vệ tương lai nên:
+Future-proofing tests should:
 
-- Assert **danh sách field cố định** mà builder cung cấp.
-- Tránh truyền object domain rich vào renderer, kể cả với template trusted nếu không cần.
-- Không cho global helper trả về full user/account/config.
-- Đánh dấu field nhạy cảm trong model và xem xét đường đi đến logging/render/serialization.
-- Kiểm tra thay đổi template source và quyền sửa nó khi tích hợp CMS.
-- Review data-flow mỗi khi tính năng gửi email/PDF/báo cáo được mở rộng.
+- Assert the **fixed list of fields** provided by the builder.
+- Avoid passing rich domain objects into renderers, even for trusted templates if unneeded.
+- Prevent global helpers from returning full user/account/config objects.
+- Tag sensitive fields in models and review paths reaching logging/rendering/serialization.
+- Inspect template source changes and edit permissions when integrating a CMS.
+- Review data flows whenever email/PDF/report sending features expand.
 
-**Allowlist tạo ra cơ chế “mặc định không công khai” cho field mới**, trong khi blacklist liên tục phải chạy theo tất cả kiểu dữ liệu có thể xuất hiện.
+**Allowlists establish a "default private" mechanism for new fields**, whereas blacklists continuously chase every new data type that may appear.
 
-## 24. Tình huống thực tế: cho cửa hàng tùy chỉnh email đơn hàng
+## 24. Real-world scenario: letting stores customize order emails
 
-Một nền tảng nhiều cửa hàng cho phép quản trị viên từng cửa hàng sửa nội dung email xác nhận mua hàng. Hệ thống có:
-- Dữ liệu người mua, đơn hàng và giá.
-- Secret kết nối mail provider và payment provider.
-- Nhiều tenant, mỗi tenant có mẫu email riêng.
-- Worker chạy nền để gửi email.
+A multi-store platform lets each store's administrator edit purchase confirmation email content. The system has:
+- Buyer, order, and pricing data.
+- Mail provider and payment provider connection secrets.
+- Multiple tenants, each with its own email template.
+- Background workers sending emails.
 
-**Thiết kế dễ mắc lỗi:**
+**Error-prone design:**
 
 ```python
 template_source = db.load_store_template(store_id)
@@ -1021,69 +1021,69 @@ html = env.from_string(template_source).render(
 mail_client.send(recipient_email, html)
 ```
 
-Những ranh giới bị gộp:
-- Template source đến từ database nhưng **người sửa là quản trị viên cửa hàng**, không phải developer của nền tảng.
-- Context chứa entity giàu dữ liệu và những object/secret đặc quyền của dịch vụ.
-- Quyền tenant của template và quyền người nhận có thể chưa được kiểm tra.
-- Render chạy trong cùng tiến trình có credential gửi mail và thanh toán.
+Collapsed boundaries:
+- Template source comes from the database yet **its editors are store administrators**, not platform developers.
+- Context holds rich entities and privileged service objects/secrets.
+- Template tenant rights and recipient permissions may be unchecked.
+- Rendering runs inside the same process holding mail and payment credentials.
 
-**Thiết kế tốt hơn:**
+**Better design:**
 
-1. **Xác thực/ủy quyền:** người sửa template chỉ được sửa mẫu của cửa hàng họ quản lý; hành động xuất bản được audit.
-2. **Ngôn ngữ hẹp:** cho phép placeholder `customer_name`, `order_number`, `total_text`; không cho viết Jinja2 source tùy ý nếu nghiệp vụ không cần.
-3. **View DTO:** lấy đúng dữ liệu từ đơn hàng đã được kiểm tra tenant/owner, rồi chuyển thành string hiển thị.
-4. **Context allowlist:** không có `payment_client`, `mail_api_key`, `app.config`, raw request, customer entity hoặc secret nào.
-5. **Tách render và gửi:** renderer chỉ trả nội dung; mailer trusted cầm credential và có quyền gửi tới recipient đã kiểm tra.
-6. **Giới hạn:** template size, placeholder count, output length, thời gian, số lần gửi và retry.
-7. **Bảo vệ dữ liệu:** email chứa thông tin chỉ gửi tới đúng người nhận; preview không dùng dữ liệu thật ngoài quyền.
-8. **Output safety:** nếu email HTML, escape nội dung động đúng vị trí; không coi marker `safe` là authorization.
-9. **Chính sách cache/job:** key kết quả theo store/order/recipient, dữ liệu job tối thiểu, retry không làm lộ credential.
-10. **Kiểm thử:** đối tác thử placeholder ngoài danh sách, canary secret, dữ liệu của cửa hàng khác, render lỗi và email preview.
+1. **Authentication/authorization:** template editors can edit only templates of stores they manage; publishing actions are audited.
+2. **Narrow language:** permit placeholders `customer_name`, `order_number`, `total_text`; disallow arbitrary Jinja2 source if business requirements do not need it.
+3. **View DTO:** extract strictly data from tenant/owner-verified orders, then convert to display strings.
+4. **Context allowlist:** exclude `payment_client`, `mail_api_key`, `app.config`, raw requests, customer entities, or any secrets.
+5. **Separate rendering and sending:** renderer returns only content; trusted mailer holds credentials and permissions to send to verified recipients.
+6. **Limits:** template size, placeholder count, output length, duration, send count, and retries.
+7. **Data protection:** emails with sensitive details go only to the right recipients; previews never use unauthorized real data.
+8. **Output safety:** for HTML emails, escape dynamic content in place; never treat `safe` markers as authorization.
+9. **Cache/job policy:** key results by store/order/recipient, minimal job data, retries without leaking credentials.
+10. **Testing:** test unlisted placeholders, canary secrets, cross-store data, render errors, and email previews.
 
-### Câu hỏi vận dụng
+### Practice questions
 
-- Một template chỉ chứa `{{ customer_name }}` nhưng context có `mail_api_key`: vì sao vẫn là thiết kế cần sửa?
-- Bật `autoescape=True` có làm bí mật không đọc được khi template tham chiếu biến secret không?
-- Vì sao bỏ `mail_api_key` khỏi `render(...)` vẫn chưa đủ nếu framework cung cấp `config` qua global?
-- Tại sao DTO chỉ có string hiển thị an toàn hơn một ORM object nguyên vẹn?
-- Nếu helper `getSetting(name)` có thể đọc secret, việc không truyền biến secret riêng có đủ không?
-- Nếu email được render chính xác nhưng gửi sai địa chỉ, đó là loại lỗi gì?
-- Vì sao một template được lưu trong database vẫn có thể là input không tin cậy?
-- Khi renderer là container, điều gì xảy ra nếu vẫn mount secret và mở network tới backend?
-- Nếu CSRF token cần xuất trong form của chính user, nguyên tắc nào giúp phân biệt nó với signing key của server?
-- Khi khách hàng tự soạn thông điệp, vì sao một placeholder DSL thường phù hợp hơn `eval` hoặc một template language tổng quát?
+- A template contains only `{{ customer_name }}` yet context has `mail_api_key`: why must this design still be fixed?
+- Does enabling `autoescape=True` make secrets unreadable when a template references a secret variable?
+- Why is removing `mail_api_key` from `render(...)` insufficient if the framework provides `config` globally?
+- Why is a DTO with display strings safer than an intact ORM object?
+- If a `getSetting(name)` helper can read secrets, is omitting dedicated secret variables sufficient?
+- If an email renders properly yet is sent to the wrong address, what class of flaw is that?
+- Why can a database-stored template still be untrusted input?
+- When the renderer runs in a container, what happens if secrets are still mounted and network access to the backend remains open?
+- If a CSRF token must be output inside a user's own form, what principle separates it from a server signing key?
+- When customers compose messages, why is a placeholder DSL usually better suited than `eval` or a general-purpose template language?
 
-## 25. Checklist code review
+## 25. Code review checklist
 
-Trước khi triển khai một tính năng render template, hãy trả lời:
+Before deploying a template rendering feature, answer:
 
-1. **Ai kiểm soát template source?** Developer, CMS editor, đối tác, end user hay AI-generated output?
-2. **Có biên dịch dữ liệu không đáng tin thành source?** `from_string`, `compile`, expression evaluation, dynamic include?
-3. **Tập field trong context có được allowlist không**, hay đang dùng `vars`, `__dict__`, spread nguyên object?
-4. **Có secret hoặc credential nào trong context**: API key, DB URL, session secret, signing key, token đặc quyền?
-5. **Có rich object nào có thể đọc thêm secret/dữ liệu**: request, app, config, ORM entity, repository, secret manager?
-6. **Globals/context processors/filters/helpers** có expose dữ liệu hoặc function vượt quyền không?
-7. **Template loader** có thể nạp file/tài liệu do người ngoài sửa hoặc chọn đường dẫn tự do không?
-8. **Context có được tạo sau authorization** trên subject, action, resource và field không?
-9. **Người nhận/output channel** có quyền xem dữ liệu render không?
-10. **Renderer runtime có secret trong environment/mount** dù không truyền qua biến không?
-11. **Nếu buộc chạy template ngoài**, có DSL/sandbox/isolation và quota phù hợp không?
-12. **Output encoding** có đúng ngữ cảnh HTML, attribute, JS, URL, email/PDF không?
-13. **Có double-render hoặc lưu template source trong DB** dẫn đến second-order injection không?
-14. **Lỗi render, log, trace, dump, cache, preview, job payload** có thể lộ full context không?
-15. **Token cố ý gửi cho browser** đã được review về scope, expiry, recipient và kênh truyền chưa?
-16. **Khi domain object thêm field mới**, context có tự mở rộng không?
-17. **Có test canary/negative tests** xác minh secret không xuất hiện ở output và globals không cấp quyền không?
-18. **Quyền runtime và capability của renderer** có đủ tối thiểu để một lỗi SSTI không lan sang DB/OS/network?
+1. **Who controls template source?** Developers, CMS editors, partners, end users, or AI-generated output?
+2. **Is untrusted data compiled into source?** `from_string`, `compile`, expression evaluation, dynamic includes?
+3. **Are context fields allowlisted**, or using `vars`, `__dict__`, spreading entire objects?
+4. **Are there secrets or credentials in context**: API keys, DB URLs, session secrets, signing keys, privileged tokens?
+5. **Are there rich objects that can read more secrets/data**: requests, apps, configs, ORM entities, repositories, secret managers?
+6. **Do globals/context processors/filters/helpers** expose out-of-scope data or functions?
+7. **Can the template loader** load externally editable files/docs or pick paths freely?
+8. **Is context built after authorization** over subject, action, resource, and fields?
+9. **Is the recipient/output channel** authorized to view the rendered data?
+10. **Does the renderer runtime hold secrets in environment/mounts** even when not passed as variables?
+11. **If running external templates is unavoidable**, are DSL/sandbox/isolation and quotas in place?
+12. **Is output encoding** right for HTML, attributes, JS, URLs, emails/PDFs?
+13. **Is there double-rendering or DB-stored template source** leading to second-order injection?
+14. **Can render errors, logs, traces, dumps, caches, previews, or job payloads** leak the full context?
+15. **Have tokens intentionally sent to browsers** been reviewed for scope, expiry, recipient, and transmission channel?
+16. **When domain objects gain new fields**, does the context auto-expand?
+17. **Are there canary/negative tests** verifying secrets do not appear in output and globals grant no excess privileges?
+18. **Are the renderer's runtime privileges and capabilities** minimal enough that an SSTI flaw cannot pivot to DB/OS/network?
 
-Checklist này cần được áp dụng **khi chức năng thay đổi**, đặc biệt lúc chuyển một template từng trusted sang dạng cho người dùng hoặc đối tác tự chỉnh sửa.
+This checklist must be applied **whenever features change**, especially when transitioning a formerly trusted template to user- or partner-editable status.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Không truyền secret vào context** là nguyên tắc tối thiểu hóa dữ liệu và quyền của template engine: **template chỉ được thấy những giá trị mà người nhận và chức năng thực sự cần**. Một template do người ngoài kiểm soát không thể hiển thị trực tiếp một secret mà ứng dụng không cấp vào scope của nó; song phải kiểm tra thêm globals, helpers, loader và runtime vì đây cũng có thể là đường tới secret.
+**Do not pass secrets into context** is the principle of minimizing template engine data and privileges: **templates must see only the values that recipients and the feature genuinely need**. An externally controlled template cannot directly display a secret that the application never places in its scope; yet one must also check globals, helpers, loaders, and runtime because these can also provide paths to secrets.
 
-Thiết kế ưu tiên **template source cố định + data binding + DTO allowlist + authorization trước render**, thay vì truyền cả request/config/entity/secret cho tiện. Nếu cần cho người dùng tùy chỉnh, cân nhắc một **placeholder DSL giới hạn** trước khi cho chạy template language tổng quát. Nếu không thể tránh template ngoài, dùng **renderer ít quyền, không secret, hạn filesystem/network và tài nguyên**, kèm test phạm vi quyền và output.
+Prefer **fixed template source + data binding + DTO allowlist + pre-render authorization**, instead of passing full requests/configs/entities/secrets for convenience. If user customization is needed, consider a **restricted placeholder DSL** before running a general-purpose template language. If external templates are unavoidable, use a **low-privilege, secret-free renderer with filesystem/network and resource limits**, paired with scope and output tests.
 
-Cuối cùng, việc **không đưa secret vào context không thay thế phòng chống SSTI, sandbox isolation, output encoding hoặc authorization**. Một giá trị dù được escape vẫn có thể là secret; một template dù được sandbox vẫn có thể dùng những quyền được host cấp; một bản HTML dù đúng nội dung vẫn có thể bị gửi sai người nhận.
+Finally, **excluding secrets from context does not replace SSTI prevention, sandbox isolation, output encoding, or authorization**. An escaped value can still be a secret; a sandboxed template can still abuse host-granted privileges; valid HTML content can still be sent to the wrong recipient.
 
-Khi review, hãy hỏi: **“Template này thực sự cần nhìn thấy những giá trị nào, và có bất kỳ biến, global, helper hay quyền runtime nào cho phép nó đọc nhiều hơn mức đã được người nhận cho phép không?”**
+During review, ask: **"Which values does this template genuinely need to see, and do any variables, globals, helpers, or runtime privileges let it read more than what the recipient is authorized to access?"**

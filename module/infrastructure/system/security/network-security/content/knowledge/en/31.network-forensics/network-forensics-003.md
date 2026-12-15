@@ -1,112 +1,112 @@
-# Phân tích flow để dựng communication graph
+# Analyzing Flows to Build a Communication Graph
 
-## 1. Communication graph giải quyết câu hỏi nào?
+## 1. What Questions Does a Communication Graph Solve?
 
-Trong **điều tra số trên mạng (network forensics)**, một câu hỏi thường gặp là: *thiết bị nào đã liên lạc với thiết bị nào, vào lúc nào, bằng giao thức nào và với lượng lưu lượng bao nhiêu?* Trả lời câu hỏi này giúp khoanh vùng tài sản liên quan, dựng lại trình tự sự kiện, phát hiện kết nối xuyên phân đoạn và xác định phần chứng cứ cần kiểm tra sâu hơn.
+In **network forensics**, a common question is: *which device communicated with which device, when, over which protocol, and with how much traffic?* Answering this helps scope involved assets, reconstruct event sequences, detect cross-segment connections, and identify which evidence warrants deeper inspection.
 
-**Flow** là bản ghi tóm tắt lưu lượng đã quan sát. Tùy công nghệ, nó mô tả các gói cùng tập thuộc tính như địa chỉ IP nguồn và đích, giao thức, cổng, thời gian, số gói, số byte, trạng thái TCP hoặc hành động firewall. Một bản ghi có thể biểu diễn **một chiều** hoặc **hai chiều**, và nhiều bản ghi có thể thuộc cùng một phiên do exporter chia theo thời gian. Flow chủ yếu chứa **metadata**, không tiết lộ toàn bộ nội dung ứng dụng.
+A **flow** is a summary record of observed traffic. Depending on the technology, it describes packets sharing attributes such as source and destination IP addresses, protocol, ports, timestamps, packet counts, byte counts, TCP state, or firewall action. A record may represent **unidirectional** or **bidirectional** traffic, and multiple records may belong to the same session when split across time by an exporter. Flows primarily contain **metadata** and do not reveal full application content.
 
-**Communication graph (đồ thị liên lạc)** dùng các **đỉnh (nodes)** biểu diễn thực thể và **cạnh có hướng (directed edges)** biểu diễn lưu lượng giữa các thực thể trong một khoảng thời gian. Chuyển flow thành graph giúp nhìn thấy nhóm kết nối mà từng dòng log riêng lẻ khó thể hiện, chẳng hạn một máy lần lượt kết nối nhiều đích TCP/445, nhiều thiết bị cùng gọi một máy chủ mới, hoặc luồng ra ngoài Internet tăng bất thường.
+A **communication graph** uses **nodes (vertices)** to represent entities and **directed edges** to represent traffic between entities within a time interval. Converting flows into a graph highlights connection clusters that individual log lines obscure—for instance, a single host sequentially connecting to multiple TCP/445 targets, multiple devices calling a new server, or an unusual surge in outbound Internet flows.
 
-Bài học thuộc module **SECURITY_NETWORK_SECURITY**, gắn việc phân tích lưu lượng với phân đoạn mạng, firewall, VPN, IDS/IPS, DNS và hạ tầng đám mây. Mục tiêu của đồ thị là tạo **bản đồ quan hệ liên lạc có thể kiểm chứng**, từ đó hỗ trợ giám sát xâm nhập và điều tra. Bản thân một cạnh trên graph chưa chứng minh có hành vi tấn công.
+This lesson belongs to the **SECURITY_NETWORK_SECURITY** module, connecting traffic analysis with network segmentation, firewalls, VPNs, IDS/IPS, DNS, and cloud infrastructure. The goal of the graph is to produce a **verifiable communication map** that supports intrusion monitoring and investigation. A single edge on a graph does not by itself prove an attack.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Đọc và phân biệt NetFlow/IPFIX, sFlow, Zeek và cloud flow logs.
-- Chuẩn hóa dữ liệu, khắc phục các sai lệch do thời gian, NAT, lấy mẫu và nhiều điểm thu.
-- Chọn kiểu đỉnh, cạnh, trọng số và cửa sổ thời gian phù hợp với câu hỏi điều tra.
-- Tự dựng graph có hướng từ các flow mẫu bằng Python và xuất Graphviz DOT.
-- Phân tích fan-out, các đích mới, cạnh giữa vùng bảo mật và sự biến đổi theo thời gian.
-- Từ graph hình thành giả thuyết, tìm chứng cứ đối chiếu và báo cáo giới hạn kết luận.
+- Read and distinguish NetFlow/IPFIX, sFlow, Zeek, and cloud flow logs.
+- Normalize data and address distortions caused by time, NAT, sampling, and multiple collection points.
+- Choose node types, edges, weights, and time windows suited to the investigative question.
+- Build a directed graph from sample flows using Python and export Graphviz DOT.
+- Analyze fan-out, new destinations, cross-security-zone edges, and changes over time.
+- Formulate hypotheses from a graph, seek corroborating evidence, and report conclusion limits.
 
-## 2. Những nguồn flow có thể sử dụng
+## 2. Flow Sources Available for Use
 
-| Nguồn | Đặc điểm | Lưu ý khi phân tích |
+| Source | Characteristics | Analytical Notes |
 | --- | --- | --- |
-| **NetFlow** | Exporter trên router/switch/thiết bị mạng xuất bản ghi tổng hợp luồng | Version và cách cấu hình quyết định số trường; cache timeout có thể chia một kết nối thành nhiều record |
-| **IPFIX** | Truyền bản ghi với information elements và template | Lưu template, exporter, observation domain và ý nghĩa từng bộ đếm; trường mở rộng có thể khác nhau |
-| **sFlow** | Lấy mẫu gói kèm bộ đếm giao diện | Thường không phải toàn bộ phiên; thiếu quan sát không có nghĩa là không có liên lạc |
-| **Zeek conn.log** | Tóm tắt kết nối, hướng orig/resp, trạng thái, thời lượng, byte và gói | Phải hiểu các trường orig/resp và ý nghĩa byte của Zeek trước khi so sánh với exporter khác |
-| **Cloud flow logs** | Thống kê lưu lượng ở các tài nguyên mạng đám mây | Khoảng tổng hợp, dữ liệu bị bỏ qua, action và vị trí thu khác nhau theo nền tảng |
-| **Firewall, VPN và proxy logs** | Có thể cung cấp rule, action, NAT, user, phiên và ứng dụng | Là nguồn đối chiếu bổ trợ, không nhất thiết có cùng ngữ nghĩa với flow thô |
+| **NetFlow** | Exporters on routers/switches/network appliances emit aggregated flow records | Version and configuration determine available fields; cache timeouts can split one connection into multiple records |
+| **IPFIX** | Transmits records using information elements and templates | Record template, exporter, observation domain, and counter semantics; extended fields may vary |
+| **sFlow** | Packet sampling paired with interface counters | Usually does not capture all sessions; absence of observation does not mean absence of communication |
+| **Zeek conn.log** | Connection summary, orig/resp direction, state, duration, bytes, and packets | Must understand Zeek's orig/resp fields and byte semantics before comparing with other exporters |
+| **Cloud flow logs** | Traffic statistics on cloud network resources | Aggregation intervals, dropped data, actions, and collection points vary by platform |
+| **Firewall, VPN, and proxy logs** | May provide rules, actions, NAT, users, sessions, and applications | Supplementary corroboration sources; do not necessarily share the exact semantics of raw flows |
 
-Ví dụ, trường **orig_bytes** và **resp_bytes** của Zeek không mặc nhiên tương ứng trực tiếp với hai bộ đếm byte từ NetFlow. Cần hiểu đơn vị, chiều và phạm vi byte của **từng nguồn** trước khi cộng số liệu hoặc vẽ độ dày cạnh.
+For example, Zeek's **orig_bytes** and **resp_bytes** fields do not automatically correspond directly to two byte counters from NetFlow. Understand the units, direction, and byte scope of **each source** before summing metrics or scaling edge thickness.
 
-Thông thường, flow không thể tự trả lời: nội dung tệp đã truyền là gì, ai trực tiếp vận hành thiết bị, dữ liệu có nhạy cảm hay không, hoặc một yêu cầu HTTPS có thành công ở mức nghiệp vụ hay không. Muốn trả lời phải kết hợp PCAP được thu thập hợp lệ, proxy/DNS logs, log xác thực, EDR, hệ thống quản lý tài sản và nhật ký ứng dụng.
+Typically, flows cannot independently answer: what file content was transferred, who physically operated the device, whether data was sensitive, or whether an HTTPS request succeeded at the business level. Answering those requires lawfully collected PCAPs, proxy/DNS logs, authentication logs, EDR, asset management systems, and application logs.
 
-### 2.1. Schema chuẩn hóa đề xuất
+### 2.1. Recommended Normalized Schema
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **start_time**, **end_time** | Xác định thời điểm và khoảng hoạt động; quy về UTC khi tổng hợp nhiều nguồn |
-| **src_ip**, **dst_ip** | Hai đầu lưu lượng tại điểm quan sát, chưa chắc là danh tính thiết bị cuối cùng |
-| **src_port**, **dst_port**, **protocol** | Phân biệt dịch vụ/giao thức, định danh flow TCP/UDP |
-| **bytes**, **packets** | Trọng số cạnh; phải ghi định nghĩa chiều và cách đếm |
-| **tcp_flags**, **conn_state** | Dấu hiệu thiết lập hoặc kết thúc kết nối khi nguồn hỗ trợ |
-| **exporter_id**, **observation_point** | Truy ngược nơi đo và xử lý record quan sát trùng |
-| **sampling_rate**, **record_type** | Nhận diện dữ liệu lấy mẫu, mức độ đầy đủ và kiểu bản ghi |
-| **ingress_if**, **egress_if**, **action** | Hỗ trợ xác định đường đi/chính sách nếu được thu thập |
-| **asset_id**, **src_zone**, **dst_zone** | Thông tin làm giàu từ kiểm kê/CMDB, DHCP, inventory |
-| **source_record_id**, **case_id** | Liên kết cạnh với chứng cứ gốc và vụ điều tra |
+| **start_time**, **end_time** | Determine timestamps and activity intervals; convert to UTC when aggregating multiple sources |
+| **src_ip**, **dst_ip** | Two traffic endpoints at the observation point; not necessarily final device identities |
+| **src_port**, **dst_port**, **protocol** | Distinguish services/protocols and identify TCP/UDP flows |
+| **bytes**, **packets** | Edge weights; must document direction and counting definitions |
+| **tcp_flags**, **conn_state** | Connection establishment or teardown indicators where supported by the source |
+| **exporter_id**, **observation_point** | Trace measurement point and handle duplicate observed records |
+| **sampling_rate**, **record_type** | Identify sampled data, completeness level, and record type |
+| **ingress_if**, **egress_if**, **action** | Assist in determining path/policy if collected |
+| **asset_id**, **src_zone**, **dst_zone** | Enrichment from CMDB, DHCP, and asset inventory |
+| **source_record_id**, **case_id** | Link edges back to raw evidence and the investigative case |
 
-Nếu giao thức là ICMP hoặc giao thức không dùng TCP/UDP port, cần dùng các trường tương ứng (như ICMP type/code), không tự tạo cổng ảo rồi coi như giao thức TCP.
+If the protocol is ICMP or another protocol without TCP/UDP ports, use the appropriate fields (such as ICMP type/code); do not invent synthetic ports and treat them like TCP.
 
-### 2.2. Hiểu đúng chiều của bản ghi
+### 2.2. Understanding Record Direction Properly
 
-Với **flow một chiều**, mũi tên nguồn → đích phản ánh chiều lưu lượng tại điểm thu. Với bản ghi hai chiều, cần xác định rõ bên khởi tạo (*originator*) và bên phản hồi (*responder*); không mặc định có hai record riêng. Các đếm byte theo hướng phản hồi không nên tự động cộng vào chiều đi nếu mục tiêu điều tra là xác định nguồn phát sinh lưu lượng.
+For **unidirectional flows**, the source → destination arrow reflects traffic direction at the collection point. For bidirectional records, clearly identify the *originator* and *responder*; do not assume two separate records exist. Response-direction byte counts should not be blindly added to the outbound direction if the investigative goal is to identify traffic originators.
 
-**Nguồn trong flow không đồng nghĩa kẻ tấn công.** DNS resolver, hệ thống cập nhật, bộ giám sát hoặc ứng dụng backend có thể tự chủ động kết nối tới nhiều dịch vụ hợp lệ. Ngược lại, hệ thống đã bị xâm nhập có thể xuất hiện ở phía đích nếu đang bị điều khiển từ bên ngoài.
+**Being the source in a flow does not equal being an attacker.** DNS resolvers, update servers, monitoring agents, or backend applications routinely initiate connections to many legitimate services. Conversely, a compromised system may appear on the destination side if controlled externally.
 
-## 3. Quy trình từ bản ghi đến đồ thị
+## 3. Process from Records to Graph
 
 ~~~mermaid
 flowchart LR
-    A["Thu NetFlow / IPFIX / sFlow / Zeek / Cloud"] --> B["Bảo toàn dữ liệu gốc"]
-    B --> C["Chuẩn hóa field và thời gian"]
-    C --> D["Đánh dấu thiếu, sampling, record trùng"]
-    D --> E["Làm giàu NAT, DHCP, DNS, tài sản, zone"]
-    E --> F["Chọn node, edge, thời gian, trọng số"]
-    F --> G["Tổng hợp communication graph"]
-    G --> H["So baseline, tìm thay đổi đáng chú ý"]
-    H --> I["Kiểm chứng bằng log, PCAP, EDR và chính sách"]
+    A["Collect NetFlow / IPFIX / sFlow / Zeek / Cloud"] --> B["Preserve raw data"]
+    B --> C["Normalize fields and time"]
+    C --> D["Flag gaps, sampling, duplicates"]
+    D --> E["Enrich NAT, DHCP, DNS, assets, zones"]
+    E --> F["Select nodes, edges, time, weights"]
+    F --> G["Aggregate communication graph"]
+    G --> H["Compare baseline, find notable changes"]
+    H --> I["Verify with logs, PCAP, EDR, and policy"]
 ~~~
 
-### Bước 1 — Chọn câu hỏi điều tra
+### Step 1 — Choose the Investigative Question
 
-Một graph IP → IP phù hợp khi muốn biết máy trạm có liên lạc với những đích nào. Một graph **zone → zone** hữu ích để phát hiện luồng vượt phân đoạn; graph **service → service** thích hợp để hiểu phụ thuộc ứng dụng. Nếu cần dựng trình tự di chuyển ngang, giữ các cạnh với timestamp hoặc tách thành nhiều graph theo cửa sổ nhỏ.
+An IP → IP graph fits when you want to see which destinations a workstation contacted. A **zone → zone** graph is useful for spotting cross-segment flows; a **service → service** graph suits understanding application dependencies. To reconstruct lateral movement sequences, retain timestamped edges or split into multiple small-window graphs.
 
-Đừng chọn graph chỉ vì dễ vẽ. Hãy xác định trước **đỉnh là gì, cạnh biểu diễn điều gì, thời điểm nào, nguồn nào và trọng số tính ra sao**. Với các nguồn khác nhau, cần lập bảng ánh xạ field rõ ràng.
+Do not pick a graph type just because it is easy to draw. Define upfront **what nodes are, what edges represent, which timeframe, which sources, and how weights are calculated**. For heterogeneous sources, build an explicit field mapping table.
 
-### Bước 2 — Bảo toàn và chuẩn hóa
+### Step 2 — Preserve and Normalize
 
-1. **Giữ raw logs**: ghi nguồn, thời gian thu, phương pháp xuất, định danh tệp, giá trị hash và người thực hiện; tạo bản dẫn xuất riêng để phân tích.
-2. **Đồng nhất thời gian**: chuẩn hóa múi giờ về UTC, kiểm tra NTP, clock skew, độ trễ export và khoảng log bị mất. Lưu cả event time và collection time nếu có.
-3. **Đồng nhất giao thức và địa chỉ**: xử lý IPv4/IPv6, cách biểu diễn protocol, cổng, byte và packet; không gộp TCP/53 và UDP/53 chỉ vì cùng số cổng.
-4. **Xử lý trùng có căn cứ**: một gói có thể được nhiều exporter quan sát. Dựa trên observation point, interface, thời gian, bộ đếm và record ID. **Không xóa một flow chỉ vì trùng 5-tuple**: nhiều kết nối khác nhau có thể dùng lại cùng tổ hợp địa chỉ/cổng.
-5. **Giữ dấu hiệu không chắc chắn**: sampling, record thiếu trường, phiên chưa hoàn chỉnh, các đếm không xác định và hướng quan sát phải được gắn cờ.
-6. **Làm giàu theo thời gian**: ánh xạ IP với thiết bị, VLAN/zone, chủ hệ thống, DHCP lease, NAT và lịch sử DNS tại **thời điểm xảy ra sự kiện**, tránh dùng thông tin hiện tại để suy ngược sai.
+1. **Keep raw logs:** record source, collection time, export method, file ID, hash, and collector; create a separate derived copy for analysis.
+2. **Unify time:** normalize timezones to UTC, check NTP, clock skew, export latency, and log gap windows. Retain both event time and collection time if available.
+3. **Unify protocols and addresses:** handle IPv4/IPv6, protocol representations, ports, bytes, and packets; do not merge TCP/53 and UDP/53 merely because they share a port number.
+4. **Deduplicate with justification:** a single packet may be seen by multiple exporters. Rely on observation point, interface, timing, counters, and record IDs. **Do not drop a flow simply due to a duplicate 5-tuple**: distinct connections can reuse the same address/port combination.
+5. **Preserve uncertainty markers:** sampling, incomplete fields, unfinished sessions, unknown counters, and observation direction must be flagged.
+6. **Enrich in time:** map IPs to devices, VLANs/zones, system owners, DHCP leases, NAT, and DNS history at **the time of the event**, avoiding erroneous backward inference from current state.
 
-**NAT và điểm thu:** một IP công cộng có thể biểu diễn hàng trăm thiết bị, một load balancer có thể ẩn nhiều backend và một máy có thể có nhiều địa chỉ. Muốn gán flow cho người dùng hoặc máy cụ thể phải đối chiếu NAT translation, timestamp, port, VPN/IdP log và inventory. Kết luận gắn danh tính cần có mức tin cậy tương ứng.
+**NAT and collection points:** a single public IP can represent hundreds of devices, a load balancer can hide many backends, and a host can hold multiple addresses. Attributing a flow to a specific user or host requires correlating NAT translations, timestamps, ports, VPN/IdP logs, and inventory. Identity attributions must carry corresponding confidence levels.
 
-**Sampling:** nếu dữ liệu đến từ sFlow, không xem số record hay tổng byte quan sát như giá trị đầy đủ. Có thể ước lượng theo thông số lấy mẫu khi phương pháp cho phép, nhưng phải chú thích sai số. Dùng nguồn lấy mẫu để xác định khu vực cần đào sâu, rồi kiểm tra nguồn khác trước khi kết luận.
+**Sampling:** if data comes from sFlow, do not treat observed record counts or byte totals as complete figures. You may estimate using sampling parameters when methodologically sound, but must annotate error margins. Use sampled sources to pinpoint areas for deeper inspection, then verify with other sources before concluding.
 
-## 4. Thiết kế đồ thị
+## 4. Graph Design
 
-Ta ký hiệu đồ thị có hướng trong cửa sổ thời gian W:
+We denote a directed graph over time window W as:
 
 \[
 G_W=(V_W,E_W),\qquad W=[t_0,t_1)
 \]
 
-Ở đây, **V** là tập node (IP, asset, service hoặc zone theo quyết định phân tích), còn **E** là tập cạnh phát sinh từ flow được quan sát trong W. Nếu hai node giao tiếp qua nhiều dịch vụ, nên giữ nhiều cạnh hoặc một cạnh kèm cấu trúc tách biệt theo giao thức/cổng.
+Here, **V** is the set of nodes (IP, asset, service, or zone depending on analytical choice), and **E** is the set of edges derived from flows observed within W. If two nodes communicate over multiple services, retain separate edges or an edge structure partitioned by protocol/port.
 
-Ví dụ, khóa tổng hợp một cạnh:
+For example, an aggregation key for an edge:
 
 \[
 e=(src,\ dst,\ protocol,\ dstPort,\ W)
 \]
 
-Các thuộc tính thường gặp:
+Common edge attributes:
 
 \[
 \begin{aligned}
@@ -117,25 +117,25 @@ first_e &= \min_f(start(f)),\quad last_e=\max_f(end(f))
 \end{aligned}
 \]
 
-**records_e là số bản ghi flow, không nhất thiết là số phiên TCP.** Exporter có thể chia một phiên thành nhiều record do active timeout. Tổng byte chỉ có ý nghĩa khi các nguồn đã dùng cùng cách đếm và đã tránh đếm trùng.
+**records_e is the count of flow records, not necessarily the count of TCP sessions.** An exporter may split one session into multiple records due to active timeouts. Summing bytes is only valid when sources use identical counting semantics and duplicates have been removed.
 
-| Lựa chọn | Hữu ích cho | Điều cần tránh |
+| Design Choice | Useful For | What to Avoid |
 | --- | --- | --- |
-| Có hướng A → B | Quan hệ nguồn–đích và vai trò trong kết nối | Dùng graph vô hướng rồi suy ra bên khởi tạo |
-| Cạnh theo protocol/port | Phân biệt SMB, SSH, HTTPS, DNS | Gộp mọi dịch vụ vào một cạnh rồi mất ngữ cảnh |
-| Trọng số byte hoặc packet | Đo mức độ lưu lượng | Đánh đồng traffic lớn với tấn công; cộng byte khác ngữ nghĩa |
-| Trọng số record | Nhìn cường độ bản ghi quan sát | Coi số record bằng số kết nối thành công |
-| Cửa sổ 5–15 phút | Dựng diễn biến một sự cố ngắn | Kết luận dựa trên cửa sổ quá thưa |
-| Cửa sổ ngày/tuần | Xây baseline, cấu trúc liên lạc dài hạn | Che khuất trình tự thời gian |
-| Đỉnh theo zone/VPC/VLAN | Kiểm tra chính sách phân đoạn | Đồng nhất IP với zone dù đã thay đổi tại thời điểm sự cố |
+| Directed A → B | Source–destination relationships and connection roles | Using an undirected graph and guessing the initiator |
+| Edges by protocol/port | Distinguishing SMB, SSH, HTTPS, DNS | Merging all services into one edge and losing context |
+| Byte or packet weight | Measuring traffic volume | Equating high volume with attacks; summing bytes with mismatched semantics |
+| Record weight | Observing record intensity | Treating record count as successful connection count |
+| 5–15 minute windows | Reconstructing short incident progression | Drawing conclusions from overly coarse windows |
+| Day/week windows | Building baselines and long-term communication structure | Obscuring chronological ordering |
+| Nodes by zone/VPC/VLAN | Checking segmentation policy | Equating an IP with a zone when assignments changed at incident time |
 
-Flow kéo dài qua nhiều cửa sổ có thể được **gán cho cửa sổ bắt đầu**, hoặc giữ interval và truy vấn các cửa sổ giao nhau. Cần nêu quy tắc nhất quán; không chia đều byte theo thời gian nếu không biết phân bố lưu lượng thực tế.
+Flows spanning multiple windows can be **assigned to the starting window**, or kept as intervals and queried across intersecting windows. State the rule consistently; do not split bytes evenly across time without knowing actual traffic distribution.
 
-## 5. Ví dụ: từ flow đến communication graph
+## 5. Example: From Flows to Communication Graph
 
-Giả sử thu được các record một chiều đã chuẩn hóa, không trùng, từ cùng một điểm quan sát, dùng cùng ngữ nghĩa byte. Các IP 10.10.x.x là địa chỉ riêng và 198.51.100.42 là địa chỉ dành cho tài liệu. Khoảng điều tra là **09:00–09:15 ngày 28/11/2026, UTC+07**.
+Suppose we collect normalized, deduplicated unidirectional records from a single observation point using consistent byte semantics. The 10.10.x.x IPs are private addresses and 198.51.100.42 is a documentation address. The investigation window is **09:00–09:15 on 2026-11-28, UTC+07**.
 
-| Giờ | IP nguồn | IP đích | Dịch vụ | Byte quan sát |
+| Time | Source IP | Destination IP | Service | Observed Bytes |
 | --- | --- | --- | --- | ---: |
 | 09:00 | 10.10.10.21 | 10.10.20.11 | TCP/443 | 12.288 |
 | 09:02 | 10.10.10.21 | 10.10.20.21 | TCP/443 | 102.400 |
@@ -145,18 +145,18 @@ Giả sử thu được các record một chiều đã chuẩn hóa, không trù
 | 09:08 | 10.10.10.21 | 198.51.100.42 | TCP/443 | 83.886.080 |
 | 09:09 | 10.10.20.21 | 10.10.30.21 | TCP/5432 | 2.097.152 |
 
-Graph tương ứng:
+Corresponding graph:
 
 ~~~mermaid
 flowchart LR
-    W["10.10.10.21 | Máy trạm"]
-    IDP["10.10.20.11 | Dịch vụ xác thực"]
-    APP["10.10.20.21 | Ứng dụng"]
+    W["10.10.10.21 | Workstation"]
+    IDP["10.10.20.11 | Auth Service"]
+    APP["10.10.20.21 | Application"]
     DB["10.10.30.21 | Database"]
     H1["10.10.30.11"]
     H2["10.10.30.12"]
     H3["10.10.30.13"]
-    EXT["198.51.100.42 | Bên ngoài"]
+    EXT["198.51.100.42 | External"]
     W -->|"443"| IDP
     W -->|"443"| APP
     W -->|"445"| H1
@@ -166,11 +166,11 @@ flowchart LR
     APP -->|"5432"| DB
 ~~~
 
-Trong cửa sổ này, máy 10.10.10.21 có **6 đích khác nhau** (*out-degree = 6*), trong đó **3 đích TCP/445**. Nó cũng tạo flow tới một địa chỉ bên ngoài với khoảng 80 MiB byte được quan sát. Đó là tín hiệu đáng chú ý nếu máy này bình thường chỉ truy cập vài ứng dụng; **chưa đủ để kết luận quét mạng, di chuyển ngang hay rò rỉ dữ liệu**.
+Within this window, host 10.10.10.21 has **6 distinct destinations** (*out-degree = 6*), including **3 TCP/445 destinations**. It also generated a flow to an external address with roughly 80 MiB of observed bytes. That is a noteworthy signal if this host normally accesses only a few applications; it is **not yet enough to conclude network scanning, lateral movement, or data exfiltration**.
 
-### 5.1. Ví dụ Python chuẩn thư viện
+### 5.1. Standard-Library Python Example
 
-Đoạn Python 3 dưới đây nhận CSV minh họa và tạo cạnh có hướng với trọng số tổng byte và số record. Mỗi record được gán vào cửa sổ 15 phút theo thời điểm bắt đầu. Kết quả được in dạng bảng và Graphviz DOT để có thể vẽ bằng công cụ tương ứng.
+The Python 3 snippet below takes illustrative CSV data and builds directed edges weighted by total bytes and record count. Each record is assigned to a 15-minute window based on its start time. Results are printed as a table and Graphviz DOT format for rendering with appropriate tools.
 
 ~~~python
 import csv
@@ -191,7 +191,7 @@ sample_csv = """start_time,src_ip,dst_ip,protocol,dst_port,bytes
 def time_bucket(iso_value):
     dt = datetime.fromisoformat(iso_value)
     if dt.tzinfo is None:
-        raise ValueError("Timestamp phải có thông tin múi giờ")
+        raise ValueError("Timestamp must include timezone information")
     dt = dt.astimezone(timezone.utc)
     return dt.replace(
         minute=(dt.minute // 15) * 15,
@@ -203,7 +203,7 @@ for row in csv.DictReader(StringIO(sample_csv)):
     byte_count = int(row["bytes"])
     port = int(row["dst_port"])
     if byte_count < 0 or not 0 <= port <= 65535:
-        raise ValueError("Flow có dữ liệu không hợp lệ")
+        raise ValueError("Flow contains invalid data")
     edge = (
         time_bucket(row["start_time"]),
         row["src_ip"], row["dst_ip"],
@@ -225,129 +225,129 @@ for (window, src, dst, proto, port), metrics in sorted(edges.items()):
 print("}")
 ~~~
 
-Mẫu trên minh họa cách tổng hợp, **không phải một parser NetFlow/Zeek đầy đủ**. Với dữ liệu thật phải thêm xác thực địa chỉ IPv4/IPv6, nhận diện exporter, NAT, sampling, luồng vượt cửa sổ, trường hợp record không có port và cơ chế truy vết từng cạnh về record gốc. Graphviz DOT là định dạng mô tả graph; có thể xuất sang ảnh hoặc dùng thư viện/graph database để truy vấn.
+This snippet illustrates aggregation and is **not a complete NetFlow/Zeek parser**. Production data requires IPv4/IPv6 validation, exporter identification, NAT handling, sampling, cross-window flows, portless records, and traceability from each edge back to original records. Graphviz DOT is a graph description format that can be rendered to images or queried using graph libraries/databases.
 
-## 6. Phân tích graph phục vụ network forensics
+## 6. Graph Analysis for Network Forensics
 
-### 6.1. Chỉ số quan trọng
+### 6.1. Key Metrics
 
-- **Out-degree(u)**: số đích khác nhau mà node u có cạnh đi tới, hữu ích để xem một máy giao tiếp rộng đến đâu.
-- **In-degree(u)**: số nguồn khác nhau có cạnh tới u, hữu ích để tìm máy chủ hoặc dịch vụ có nhiều client.
-- **Fan-out theo port/protocol**: số đích mà một nguồn truy cập qua dịch vụ cụ thể, ví dụ TCP/445, TCP/22 hoặc UDP/53.
-- **Edge weight**: tổng byte/gói hoặc số record theo định nghĩa đã thống nhất.
-- **New peers**: đích mới so với baseline cho cùng máy/vai trò và khung giờ tương đương.
-- **Cross-zone edges**: lưu lượng giữa các phân đoạn; phải đối chiếu với danh sách luồng được phép.
-- **Community/connected component**: nhóm node liên kết với nhau; hữu ích để thấy cụm dịch vụ hoặc thay đổi cấu trúc.
-- **Betweenness**: vị trí trung gian trong *đồ thị liên lạc*, **không tự chứng minh node đó đã chuyển tiếp gói tin** nếu cạnh chỉ biểu diễn phiên giữa các host.
+- **Out-degree(u)**: number of distinct destinations to which node u has outgoing edges, useful for seeing how broadly a host communicates.
+- **In-degree(u)**: number of distinct sources with edges pointing to u, useful for spotting servers or services with many clients.
+- **Fan-out by port/protocol**: number of destinations a source accesses over a specific service, e.g., TCP/445, TCP/22, or UDP/53.
+- **Edge weight**: total bytes/packets or record count per agreed definition.
+- **New peers**: destinations unseen relative to the baseline for the same host/role and comparable time window.
+- **Cross-zone edges**: traffic across segments; must be compared against approved flow lists.
+- **Community/connected component**: groups of interconnected nodes; helpful for spotting service clusters or structural shifts.
+- **Betweenness**: intermediary position in the *communication graph*, which **does not prove the node forwarded packets** if edges only represent sessions between hosts.
 
-Các chỉ số phụ thuộc cách dựng graph. Một DNS resolver hoặc proxy có degree cao là đặc điểm bình thường theo chức năng; trong khi máy người dùng bất ngờ kết nối nhiều máy quản trị có thể cần xem lại. Baseline nên so theo **loại thiết bị, giờ làm việc, ngày trong tuần, tác vụ batch, lịch backup và đợt triển khai**.
+Metrics depend on how the graph is built. A DNS resolver or proxy having high degree is normal for its function, whereas a user workstation suddenly connecting to multiple admin hosts may warrant review. Baselines should compare **device type, business hours, day of week, batch jobs, backup schedules, and deployment windows**.
 
-### 6.2. Các mẫu hình và giả thuyết
+### 6.2. Patterns and Hypotheses
 
-| Mẫu trên graph | Giả thuyết cần kiểm tra | Nguồn xác minh |
+| Pattern on Graph | Hypothesis to Test | Verification Sources |
 | --- | --- | --- |
-| Một máy nối nhiều đích mới qua TCP/445/22 | Hoạt động quản trị, khảo sát máy khác hoặc di chuyển ngang | EDR, SMB/SSH logs, firewall, danh sách tác vụ được phê duyệt |
-| Nhiều máy cùng kết nối một IP ngoài mới | C2, dịch vụ cập nhật hay API mới | DNS lịch sử, proxy, TLS metadata, danh mục nhà cung cấp |
-| Cạnh tới cùng đích xuất hiện rất đều | Health check, đồng bộ hoặc beacon | Chuỗi thời gian, lịch tác vụ, log endpoint và ứng dụng |
-| Byte egress tăng đột ngột | Backup, cập nhật hay khả năng rò rỉ dữ liệu | DLP/proxy, audit log, lịch backup, chủ dịch vụ |
-| Cạnh giữa hai zone vốn bị chặn | Cấu hình policy sai, điểm thu nằm trước firewall hoặc vi phạm phân đoạn | Firewall action, route/ACL, NAT, sơ đồ điểm đo |
-| In-degree một máy tăng mạnh | Dịch vụ mới, tăng tải hoặc dò quét | Log máy chủ, thao tác rollout, trạng thái TCP, metrics |
+| One host connects to many new targets over TCP/445/22 | Administrative task, host discovery, or lateral movement | EDR, SMB/SSH logs, firewall, approved task list |
+| Multiple hosts connect to a single new external IP | C2, update service, or new API | Historical DNS, proxy, TLS metadata, vendor catalog |
+| Edge to same destination appears very regularly | Health check, sync, or beacon | Time series, task schedules, endpoint and app logs |
+| Sudden spike in egress bytes | Backup, update, or potential data leakage | DLP/proxy, audit logs, backup schedule, service owner |
+| Edge between two blocked zones | Misconfigured policy, sensor placed before firewall, or segmentation breach | Firewall action, routes/ACLs, NAT, measurement diagram |
+| Sharp rise in a host's in-degree | New service, load spike, or scanning | Server logs, rollout actions, TCP states, metrics |
 
-Không quy kết ý định dựa trên một cổng hoặc lượng byte. Một flow chỉ có SYN và không có phản hồi có thể là thử kết nối thất bại, nhưng cũng có thể do đường đi bất đối xứng khiến điểm đo không thấy gói trả lời. Phải kiểm tra topology, nơi quan sát và nguồn bổ sung.
+Do not infer intent from a single port or byte count. A flow with only SYN and no response may be a failed connection attempt, or asymmetric routing may hide the return packets from the sensor. Check topology, observation point, and supplementary sources.
 
-### 6.3. Giữ trật tự thời gian
+### 6.3. Preserving Chronological Order
 
-Nếu gộp cả ngày thành một graph, hai kết nối cách nhau 12 giờ sẽ trông như đồng thời. Để dựng lại sự cố, cần:
+Merging an entire day into one graph makes two connections 12 hours apart look simultaneous. To reconstruct an incident:
 
-1. Chọn thời điểm bắt đầu, kết thúc và sai số đồng hồ cho sự kiện.
-2. Dựng các graph liên tiếp theo cửa sổ 5 hoặc 15 phút.
-3. So cạnh **mới xuất hiện**, biến mất, tăng trọng số, vượt zone.
-4. Truy vết một đường liên lạc theo thứ tự timestamp; tránh suy luận nguyên nhân nếu trình tự không phù hợp.
-5. Đối chiếu thời điểm login, thay đổi quyền, IDS alert, DNS request, chính sách firewall và sự kiện EDR.
+1. Define start time, end time, and clock uncertainty for the event.
+2. Build sequential graphs over 5- or 15-minute windows.
+3. Compare edges **newly appearing**, disappearing, increasing in weight, or crossing zones.
+4. Trace communication paths in timestamp order; avoid causal inference if sequencing is inconsistent.
+5. Correlate login times, privilege changes, IDS alerts, DNS requests, firewall policies, and EDR events.
 
-Hãy giữ khả năng mở từ cạnh tổng hợp về **từng record gốc**, vì graph là công cụ chỉ đường để điều tra, không thay thế chứng cứ chi tiết.
+Always retain the ability to drill down from an aggregated edge to **individual raw records**, because the graph is an investigative navigation aid, not a replacement for detailed evidence.
 
-## 7. Ca điều tra minh họa
+## 7. Illustrative Investigative Case
 
-**Tình huống:** SOC nhận cảnh báo endpoint 10.10.10.21 có hoạt động lệch baseline. Nhóm cần đánh giá các liên lạc tại 09:00–09:15 và xác định hệ thống nào phải được rà soát tiếp.
+**Scenario:** The SOC receives an alert that endpoint 10.10.10.21 shows activity deviating from its baseline. The team must evaluate communications during 09:00–09:15 and determine which systems require follow-up review.
 
-**Bước 1 — Khóa phạm vi:** Xác định mốc thời gian, timezone, điểm thu và loại flow; kiểm kê log còn thiếu hoặc có sampling. Bảo toàn dữ liệu gốc, ghi hash và metadata nguồn.
+**Step 1 — Lock Scope:** Define timestamps, timezone, collection point, and flow type; inventory missing or sampled logs. Preserve raw data, recording hashes and source metadata.
 
-**Bước 2 — Gắn danh tính:** Tra DHCP/asset inventory và lịch sử VPN/NAT để biết 10.10.10.21 tương ứng thiết bị nào tại thời điểm sự cố. Không coi địa chỉ IP là định danh người dùng.
+**Step 2 — Assign Identity:** Query DHCP/asset inventory and VPN/NAT history to determine which device held 10.10.10.21 at incident time. Never treat an IP address as a user identity.
 
-**Bước 3 — Dựng graph:** Từ ví dụ, máy có 6 peer, trong đó có 3 host qua TCP/445, sau đó liên lạc tới một IP ngoài với lượng byte quan sát tương đối lớn.
+**Step 3 — Build Graph:** From the example, the host has 6 peers, including 3 over TCP/445, followed by communication to an external IP with a relatively large observed byte volume.
 
-**Bước 4 — Đặt giả thuyết:** (A) máy thực hiện tác vụ quản trị/backup hợp lệ; (B) máy bị lợi dụng để kết nối ngang và truyền dữ liệu ra ngoài. Chưa đủ chứng cứ để chọn một trong hai.
+**Step 4 — Formulate Hypotheses:** (A) the host ran a legitimate administrative/backup task; (B) the host was leveraged for lateral connections and outbound data transfer. Evidence is not yet sufficient to choose one over the other.
 
-**Bước 5 — Kiểm chứng:** Kiểm tra EDR để biết process mở kết nối; đối chiếu SMB/server logs và chứng cứ đăng nhập, DNS/proxy logs của IP bên ngoài, lịch job backup và rule firewall. Kiểm tra TLS/ứng dụng nếu dữ liệu hợp lệ có sẵn. Không gắn nhãn “đánh cắp dữ liệu” chỉ vì TCP/443 có 80 MiB.
+**Step 5 — Verify:** Check EDR for the process opening the connections; cross-check SMB/server logs and login evidence, DNS/proxy logs for the external IP, backup job schedules, and firewall rules. Inspect TLS/app logs if lawfully available. Do not label this "data theft" solely because TCP/443 carried 80 MiB.
 
-**Bước 6 — Hành động và ghi nhận:** Nếu là tác vụ hợp lệ, bổ sung baseline và ghi rõ chứng cứ. Nếu có dấu hiệu xâm nhập đủ mạnh, chuyển sang quy trình ứng phó sự cố, cô lập theo phạm vi được phê duyệt và bảo toàn dấu vết. Nêu rõ phát hiện nào đã xác nhận và điểm nào vẫn chưa giải thích.
+**Step 6 — Act and Document:** If legitimate, update baselines and record supporting evidence. If strong compromise indicators emerge, transition to incident response, isolate within approved scope, and preserve traces. Clearly distinguish confirmed findings from unexplained gaps.
 
-Mẫu kết quả báo cáo:
+Sample report output:
 
 ~~~text
 Case ID: NF-2026-EXAMPLE
-Khoảng thời gian: 2026-11-28 09:00–09:15 +07:00
-Nguồn: flow exporter A, collector B, EDR, firewall (mã record gốc)
-Node trọng tâm: 10.10.10.21 (asset mapping theo timestamp)
-Quan sát: ba đích TCP/445; 80 MiB tới 198.51.100.42
-Baseline: chờ xác minh theo nhóm thiết bị
-Giả thuyết: job hợp lệ hoặc hành vi cần điều tra
-Xác minh tiếp: EDR, SMB, DNS/proxy, IdP/VPN, lịch công việc
-Giới hạn: flow không chứng minh nội dung dữ liệu hoặc ý định
-Trạng thái: đang xác minh
+Timeframe: 2026-11-28 09:00–09:15 +07:00
+Sources: flow exporter A, collector B, EDR, firewall (raw record IDs)
+Focal node: 10.10.10.21 (timestamped asset mapping)
+Observations: three TCP/445 targets; 80 MiB to 198.51.100.42
+Baseline: pending verification per device group
+Hypotheses: legitimate job or behavior requiring investigation
+Next verification: EDR, SMB, DNS/proxy, IdP/VPN, job schedules
+Limitations: flows do not prove data content or intent
+Status: under verification
 ~~~
 
-## 8. Chất lượng dữ liệu và giới hạn kết luận
+## 8. Data Quality and Conclusion Limits
 
-| Vấn đề | Sai lệch có thể xảy ra | Cách giảm thiểu |
+| Issue | Potential Distortion | Mitigation |
 | --- | --- | --- |
-| Cache timeout / record chia nhỏ | Đếm record thành nhiều kết nối giả | Phân biệt records và sessions; kiểm tra thời gian/5-tuple/TCP |
-| Nhiều điểm thu cùng flow | Byte/cạnh bị tính hai lần | Theo dõi observation point và phương pháp loại trùng |
-| Lấy mẫu, mất log | Thiếu cạnh và sai trọng số | Đánh dấu chất lượng, đối chiếu nguồn chi tiết hơn |
-| NAT, proxy, VPN, load balancer | Không xác định được host hoặc client gốc | Tra NAT translations, IdP, inventory, log phiên theo thời gian |
-| IP động hoặc dùng lại | Đồ thị gán sai tài sản | Tra lịch DHCP lease và thay đổi IP |
-| Đồng hồ lệch, timezone sai | Đảo thứ tự sự kiện | Quy đổi UTC và ghi bất định timestamp |
-| Đường đi bất đối xứng | Thiếu chiều trả lời | Kiểm tra topology, exporter và các điểm quan sát bổ sung |
-| Gán ứng dụng từ port | Nhầm HTTPS/DNS với phần mềm cụ thể | Xác minh bằng DNS, proxy, ứng dụng hoặc TLS metadata |
-| Chỉ có allowed flows | Không thấy kết nối bị chặn | Dùng thêm firewall deny logs và security events |
-| Gộp sớm theo subnet/ngày | Mất định danh và chuỗi sự kiện | Giữ dữ liệu record, tạo graph nhiều mức chi tiết |
+| Cache timeout / split records | Counting one session as multiple fake connections | Distinguish records from sessions; inspect timing/5-tuple/TCP |
+| Multiple collection points for same flow | Double-counting bytes/edges | Track observation points and deduplication method |
+| Sampling, missing logs | Missing edges and skewed weights | Flag data quality, correlate with higher-detail sources |
+| NAT, proxy, VPN, load balancer | Unable to identify original host or client | Check NAT translations, IdP, inventory, time-bounded session logs |
+| Dynamic or reused IPs | Graph attributes wrong asset | Check DHCP lease and IP change history |
+| Skewed clocks, wrong timezone | Inverted event ordering | Convert to UTC and document timestamp uncertainty |
+| Asymmetric paths | Missing return direction | Check topology, exporters, and additional observation points |
+| Port-based app inference | Confusing HTTPS/DNS with specific software | Verify via DNS, proxy, app logs, or TLS metadata |
+| Allowed flows only | Blocked attempts invisible | Add firewall deny logs and security events |
+| Early aggregation by subnet/day | Loss of identities and event sequences | Retain record-level data; build multi-granularity graphs |
 
-**Bảo toàn chứng cứ:** Flow, graph và báo cáo có thể chứa địa chỉ nội bộ, cấu trúc kết nối và thông tin cá nhân. Giữ bản gốc có hash, lịch sử xử lý, quyền truy cập hạn chế, thời hạn lưu phù hợp và khả năng truy ngược từ cạnh về record. Khi có sai số hoặc lỗ hổng dữ liệu, ghi rõ chúng thay vì trình bày graph như bức tranh hoàn chỉnh của mọi trao đổi trên mạng.
+**Evidence preservation:** Flows, graphs, and reports may contain internal addresses, connection structures, and personal data. Keep hashed originals, processing history, restricted access controls, appropriate retention, and edge-to-record traceability. When errors or data gaps exist, state them explicitly rather than presenting the graph as a complete picture of all network exchanges.
 
-## 9. Playbook áp dụng lại
+## 9. Reusable Playbook
 
 ~~~text
 INPUT:
-  Khoảng điều tra, IP/asset/zone trọng tâm, nguồn flow và baseline
-  Thông tin exporter, sampling, NAT, DHCP, chính sách phân đoạn
+  Investigation window, focal IP/asset/zone, flow sources, and baseline
+  Exporter details, sampling, NAT, DHCP, segmentation policy
 
-1. Thu và bảo toàn dữ liệu gốc; ghi provenance.
-2. Chuẩn hóa field, thời gian, chiều và bộ đếm.
-3. Kiểm tra trùng, thiếu, lấy mẫu và mức độ tin cậy.
-4. Chọn node/edge, window và cách tính trọng số.
-5. Dựng graph; giữ đường truy vết về từng flow.
-6. Tính degree, fan-out theo port, new peers và cross-zone.
-7. So baseline phù hợp với vai trò và lịch công việc.
-8. Điều tra cạnh đáng chú ý qua firewall, DNS, EDR, PCAP,
-   log xác thực và tài liệu chủ dịch vụ.
-9. Phân biệt sự kiện đã thấy, giả thuyết và kết luận đã xác minh.
-10. Lưu graph, bằng chứng, giới hạn và quyết định xử lý.
+1. Collect and preserve raw data; record provenance.
+2. Normalize fields, time, direction, and counters.
+3. Check duplicates, gaps, sampling, and confidence level.
+4. Select nodes/edges, window, and weighting method.
+5. Build graph; maintain traceability back to each flow.
+6. Compute degree, per-port fan-out, new peers, and cross-zone edges.
+7. Compare against baseline suited to role and schedule.
+8. Investigate notable edges via firewall, DNS, EDR, PCAP,
+   authentication logs, and service owner docs.
+9. Separate observed facts, hypotheses, and verified conclusions.
+10. Store graph, evidence, limitations, and handling decisions.
 
 OUTPUT:
-  Communication graph có định nghĩa rõ; danh sách cạnh ưu tiên
-  và báo cáo phát hiện có thể kiểm chứng, truy vết.
+  Well-defined communication graph; prioritized edge list
+  and verifiable, traceable findings report.
 ~~~
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao out-degree của một DNS resolver có thể cao mà không phải dấu hiệu dò quét?
-2. Một exporter ghi hai record cùng 5-tuple cách nhau vài phút. Vì sao không thể khẳng định đó là hai phiên TCP độc lập?
-3. Nếu IP bên ngoài là NAT gateway, cần nguồn dữ liệu nào để xác định máy gốc?
-4. Làm sao xác minh một cạnh từ VLAN người dùng tới VLAN database có thật sự vượt chính sách?
-5. Graph thể hiện 80 MiB ra Internet. Từ flow, ta **chưa thể** kết luận những điều gì?
-6. Vì sao cần tách graph thành nhiều cửa sổ khi điều tra khả năng di chuyển ngang?
+1. Why might a DNS resolver have a high out-degree without indicating scanning?
+2. An exporter logs two records with the same 5-tuple a few minutes apart. Why can't we conclude they are two independent TCP sessions?
+3. If the external IP is a NAT gateway, which data sources are needed to identify the originating host?
+4. How do you verify whether an edge from a user VLAN to a database VLAN truly violated policy?
+5. The graph shows 80 MiB going out to the Internet. From flows alone, what can we **not yet** conclude?
+6. Why should a graph be split into multiple windows when investigating potential lateral movement?
 
-**Gợi ý:** (1) Vai trò DNS cần liên lạc với nhiều đích, hãy so baseline. (2) Exporter có thể chia phiên vì timeout. (3) NAT translation, session/VPN/IdP logs theo timestamp và asset inventory. (4) Kiểm tra điểm thu, route, ACL, firewall action và rule được phê duyệt. (5) Không biết nội dung, loại dữ liệu, ý định hoặc danh tính người điều khiển. (6) Phải giữ thứ tự sự kiện để nhận diện kết nối mới và kiểm chứng chuỗi hành vi.
+**Hints:** (1) DNS role requires contacting many targets; compare against baseline. (2) Exporters may split sessions due to timeouts. (3) NAT translations, timestamped session/VPN/IdP logs, and asset inventory. (4) Check collection point, routes, ACLs, firewall actions, and approved rules. (5) Content, data classification, intent, or operator identity remain unknown. (6) Event ordering must be preserved to spot new connections and verify behavioral sequences.
 
-**Ghi nhớ:** Một communication graph chỉ đáng tin khi node, edge, thời gian, trọng số, chất lượng nguồn và đường truy vết chứng cứ đều được định nghĩa rõ. Phân tích graph giúp **ưu tiên câu hỏi điều tra**; kết luận xâm nhập phải dựa trên chứng cứ đối chiếu từ nhiều nguồn và bối cảnh vận hành.
+**Remember:** A communication graph is only trustworthy when nodes, edges, timeframes, weights, source quality, and evidence traceability are clearly defined. Graph analysis helps **prioritize investigative questions**; compromise conclusions must rest on corroborated evidence from multiple sources and operational context.

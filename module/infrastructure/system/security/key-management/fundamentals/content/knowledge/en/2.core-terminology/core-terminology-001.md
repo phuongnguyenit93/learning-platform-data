@@ -1,180 +1,180 @@
-# Key (Khóa mật mã)
+# Key (Cryptographic Key)
 
-## 1. Key là gì?
+## 1. What Is a Key?
 
-**Key (khóa mật mã)** là giá trị được thuật toán mật mã sử dụng để thực hiện một thao tác như mã hóa, giải mã, ký số, xác minh chữ ký hoặc dẫn xuất bí mật dùng chung. Thuật toán thường được công khai; tính an toàn phụ thuộc vào thuật toán được thiết kế đúng, khóa đủ mạnh và cách quản lý khóa.
+A **key (cryptographic key)** is a value used by a cryptographic algorithm to perform an operation such as encryption, decryption, digital signing, signature verification, or deriving a shared secret. The algorithm is typically public; security depends on a properly designed algorithm, a sufficiently strong key, and how the key is managed.
 
-Ví dụ, trong hệ thống lưu hồ sơ khách hàng:
+For example, in a system storing customer records:
 
-- Dữ liệu được mã hóa bằng AES-GCM với một **khóa bí mật đối xứng**. Người có quyền giải mã cần đúng khóa ấy.
-- Dịch vụ ký một thông điệp bằng **khóa riêng tư (private key)**; bên nhận dùng **khóa công khai (public key)** tương ứng để xác minh chữ ký.
-- Một hệ thống quản lý khóa (KMS) hoặc mô-đun bảo mật phần cứng (HSM) có thể giữ khóa gốc và cho phép ứng dụng sử dụng khóa qua thao tác được cấp quyền, hạn chế việc lộ vật liệu khóa.
+- Data is encrypted using AES-GCM with a **symmetric secret key**. Anyone authorized to decrypt needs that exact key.
+- A service signs a message with a **private key**; the recipient uses the corresponding **public key** to verify the signature.
+- A Key Management System (KMS) or Hardware Security Module (HSM) can hold the root key and allow applications to use the key through authorized operations, limiting exposure of the key material.
 
-Một khóa không đồng nghĩa với mật khẩu, chứng chỉ số, mã định danh khóa hay thuật toán mã hóa. Những khái niệm này liên quan nhau nhưng có chức năng và rủi ro khác nhau.
+A key is not synonymous with a password, digital certificate, key identifier, or encryption algorithm. These concepts are related, but they have different functions and risks.
 
-> **Nguyên tắc cốt lõi:** Bảo vệ dữ liệu đã mã hóa sẽ thất bại nếu kẻ tấn công lấy được khóa giải mã tương ứng, hoặc có quyền yêu cầu dịch vụ giải mã thay mình. Vì vậy, bảo mật khóa bao gồm cả bảo vệ giá trị khóa **và** kiểm soát quyền sử dụng khóa.
+> **Core principle:** Protection of encrypted data fails if an attacker obtains the corresponding decryption key, or gains permission to ask a service to decrypt on their behalf. Therefore, key security encompasses both protecting the key value **and** controlling permission to use the key.
 
-## 2. Những thuộc tính cần hiểu về một khóa
+## 2. Attributes to Understand About a Key
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| Vật liệu khóa (key material) | Các bit thật sự dùng trong phép toán mật mã; có thể là bí mật hoặc công khai tùy loại khóa | 256 bit được sinh ngẫu nhiên cho AES-256 |
-| Thuật toán | Quy định khóa được sử dụng như thế nào | AES-256-GCM, Ed25519, RSA-OAEP |
-| Mục đích sử dụng (key usage) | Phép toán được phép thực hiện | Encrypt/decrypt, sign/verify, wrap/unwrap |
-| Mã định danh (key ID) | Tên hoặc tham chiếu để tìm khóa | ID của khóa trong KMS |
-| Phiên bản (key version) | Phân biệt vật liệu khóa trước và sau khi xoay vòng | v1, v2 |
-| Trạng thái | Khóa còn được sử dụng hay đã bị vô hiệu hóa, thu hồi hoặc hủy | Active, disabled, pending deletion |
-| Chủ thể quản lý và quyền truy cập | Ai được tạo, dùng, xoay vòng, xem metadata hoặc hủy khóa | Dịch vụ thanh toán chỉ có quyền giải mã cho một phạm vi |
+| Key material | The actual bits used in cryptographic operations; may be secret or public depending on key type | 256 randomly generated bits for AES-256 |
+| Algorithm | Specifies how the key is used | AES-256-GCM, Ed25519, RSA-OAEP |
+| Key usage | Operations permitted to be performed | Encrypt/decrypt, sign/verify, wrap/unwrap |
+| Key ID | Name or reference to locate the key | ID of the key in KMS |
+| Key version | Distinguishes key material before and after rotation | v1, v2 |
+| State | Whether the key is still in use or has been disabled, revoked, or destroyed | Active, disabled, pending deletion |
+| Managing principal and access permissions | Who can create, use, rotate, view metadata, or destroy the key | Payment service only has decrypt permission for one scope |
 
-**Key ID/alias không phải key material**: biết tên của khóa không mặc nhiên có quyền thực hiện phép toán với khóa. Ngược lại, chỉ che giấu Key ID cũng không phải biện pháp bảo vệ khóa.
+**Key ID/alias is not key material**: knowing a key's name does not automatically grant permission to perform operations with the key. Conversely, merely hiding the Key ID is not a key protection measure either.
 
-Độ dài khóa và mức an toàn là hai khái niệm cần phân biệt:
+Key length and security level are two concepts that must be distinguished:
 
-- AES-128 sử dụng khóa 128 bit; AES-256 sử dụng khóa 256 bit. Độ dài này nói về không gian khóa của thuật toán đối xứng, không bảo đảm toàn hệ thống đạt mức an toàn tương ứng nếu nonce bị tái sử dụng, khóa bị lộ hoặc quyền truy cập cấu hình sai.
-- Khóa RSA dài 3072 bit không thể so sánh trực tiếp với khóa AES dài 256 bit. Kích thước khóa của các họ thuật toán khác nhau không biểu thị cùng một độ mạnh bảo mật.
-- Khóa phải được tạo bằng **bộ sinh số ngẫu nhiên dùng cho mật mã (CSPRNG)** hoặc quy trình dẫn xuất khóa thích hợp. Một chuỗi dễ đoán dù dài vẫn là khóa yếu.
+- AES-128 uses a 128-bit key; AES-256 uses a 256-bit key. This length refers to the key space of the symmetric algorithm and does not guarantee that the entire system achieves a corresponding security level if a nonce is reused, the key is exposed, or access permissions are misconfigured.
+- A 3072-bit RSA key cannot be compared directly to a 256-bit AES key. Key sizes across different algorithm families do not represent the same security strength.
+- A key must be generated using a **Cryptographically Secure Pseudorandom Number Generator (CSPRNG)** or an appropriate key derivation process. A predictable string, even if long, is still a weak key.
 
-## 3. Phân loại khóa theo cách sử dụng
+## 3. Classification of Keys by Usage
 
-| Loại khóa | Ai cần giữ bí mật? | Vai trò điển hình | Lưu ý |
+| Key Type | Who Needs to Keep It Secret? | Typical Role | Notes |
 |---|---|---|---|
-| **Symmetric key** (khóa đối xứng) | Mọi bên được quyền mã hóa/giải mã | AES-GCM bảo vệ bản ghi, tệp, dữ liệu lưu trữ | Cùng khóa phục vụ cả mã hóa và giải mã; khó phân phối an toàn khi có nhiều bên |
-| **Public key** (khóa công khai) | Không cần bí mật, nhưng cần xác thực đúng chủ sở hữu | Mã hóa đến người nhận, xác minh chữ ký, trao đổi khóa | Công khai không có nghĩa là có thể tin bất kỳ khóa nào được gửi đến |
-| **Private key** (khóa riêng tư) | Chủ sở hữu hoặc hệ thống bảo vệ khóa | Giải mã trong sơ đồ phù hợp; ký số; tham gia thỏa thuận khóa | Lộ private key có thể dẫn đến giả mạo hoặc mất bí mật tùy chức năng |
-| **Data Encryption Key (DEK)** | Chỉ thành phần cần xử lý dữ liệu | Mã hóa dữ liệu thực tế, thường bằng AES-GCM | Có thể là khóa riêng cho đối tượng, tệp, phiên hoặc nhóm dữ liệu |
-| **Key Encryption Key (KEK)** | Dịch vụ/quy trình quản lý khóa được ủy quyền | Mã hóa hoặc bọc (wrap) DEK | Nên có phạm vi quyền và vòng đời riêng với DEK |
-| **Root/master key** | Miền tin cậy quản lý khóa | Bảo vệ các khóa cấp dưới | Tên gọi phụ thuộc hệ thống; không phải cứ gọi là master key thì là vật liệu khóa xuất ra được |
+| **Symmetric key** | Every party authorized to encrypt/decrypt | AES-GCM protecting records, files, stored data | The same key serves both encryption and decryption; hard to distribute securely among many parties |
+| **Public key** | Does not need to be secret, but its true owner must be authenticated | Encrypting to a recipient, verifying signatures, key exchange | Being public does not mean any key sent can be trusted |
+| **Private key** | The owner or key-protection system | Decrypting in an appropriate scheme; digital signing; participating in key agreement | Private key compromise can lead to forgery or loss of confidentiality depending on function |
+| **Data Encryption Key (DEK)** | Only the component that needs to process data | Encrypting actual data, typically with AES-GCM | Can be a dedicated key per object, file, session, or data group |
+| **Key Encryption Key (KEK)** | Authorized key management service/process | Encrypting or wrapping a DEK | Should have a separate permission scope and lifecycle from the DEK |
+| **Root/master key** | Key management trust domain | Protecting subordinate keys | Naming depends on the system; being called a master key does not automatically mean exportable key material |
 
-**Cặp khóa bất đối xứng** bao gồm public key và private key có quan hệ toán học. Không phải mọi cặp khóa đều hỗ trợ mọi phép toán:
+An **asymmetric key pair** consists of a mathematically related public key and private key. Not every key pair supports every operation:
 
-- **Ed25519** thường dùng cho chữ ký số; không dùng cặp khóa Ed25519 để mã hóa dữ liệu bằng AES hoặc RSA.
-- **X25519** thường dùng trong thỏa thuận khóa: kết hợp khóa riêng của một bên và khóa công khai của bên kia để tính bí mật chung, rồi dùng KDF thích hợp để tạo khóa phục vụ giao thức.
-- **RSA-OAEP** là sơ đồ mã hóa bất đối xứng; **RSA-PSS** là sơ đồ ký số. Không đánh đồng hai mục đích chỉ vì đều liên quan đến RSA.
+- **Ed25519** is typically used for digital signatures; do not use an Ed25519 key pair to encrypt data with AES or RSA.
+- **X25519** is typically used in key agreement: combining one party's private key and the other party's public key to compute a shared secret, then using an appropriate KDF to derive keys for the protocol.
+- **RSA-OAEP** is an asymmetric encryption scheme; **RSA-PSS** is a digital signature scheme. Do not equate the two purposes simply because both involve RSA.
 
-Một cặp khóa có thể được mô tả bằng thuật toán, mục đích, danh tính chủ sở hữu, chính sách truy cập và thời hạn sử dụng. Metadata giúp quản trị; vật liệu private key vẫn phải được bảo vệ riêng.
+A key pair can be described by its algorithm, purpose, owner identity, access policy, and validity period. Metadata aids governance; the private key material itself must still be protected separately.
 
-## 4. Key khác gì những thuật ngữ dễ nhầm?
+## 4. How Is a Key Different from Easily Confused Terms?
 
-| Thuật ngữ | Khác với key ở điểm nào? | Hậu quả khi nhầm lẫn |
+| Term | How Is It Different from a Key? | Consequences of Confusion |
 |---|---|---|
-| **Password/passphrase** | Bí mật do người dùng đặt, thường có entropy thấp hơn khóa sinh ngẫu nhiên | Dùng thẳng mật khẩu làm khóa AES khiến khóa dễ bị đoán |
-| **Salt** | Giá trị thường công khai, dùng trong hàm dẫn xuất từ mật khẩu để chống việc dùng chung kết quả và hỗ trợ chống bảng tra cứu | Giữ kín salt không thay thế việc chọn KDF phù hợp |
-| **IV/nonce** | Giá trị phụ trợ cần thỏa yêu cầu riêng của chế độ mã hóa; với AES-GCM, nonce phải **không trùng cho cùng một khóa** | Tái sử dụng nonce với cùng khóa GCM có thể làm lộ thông tin và phá tính xác thực |
-| **AAD** (Additional Authenticated Data) | Dữ liệu không mã hóa nhưng được kiểm tra tính toàn vẹn trong AEAD | Không kiểm tra đúng AAD có thể gây nhầm phạm vi bản ghi hoặc tenant |
-| **Digital certificate** | Chứng chỉ liên kết public key với một danh tính thông qua cơ chế tin cậy/chữ ký | Nhận public key không được xác thực có thể dẫn đến tấn công thay thế khóa |
-| **Key ID / alias** | Tham chiếu đến khóa, không phải khóa | Thấy ID không có nghĩa sở hữu quyền giải mã |
-| **Access token** | Thông tin ủy quyền truy cập API; có thể được ký bằng một khóa nhưng bản thân token không phải khóa ký | Rò token và rò khóa ký đòi hỏi phương án ứng phó khác nhau |
+| **Password/passphrase** | A user-chosen secret, usually with lower entropy than a randomly generated key | Using a password directly as an AES key makes the key easy to guess |
+| **Salt** | A typically public value used in password derivation functions to prevent shared outputs and help resist lookup tables | Keeping a salt secret does not replace choosing an appropriate KDF |
+| **IV/nonce** | An auxiliary value that must satisfy specific encryption mode requirements; for AES-GCM, the nonce must be **unique for the same key** | Reusing a nonce with the same GCM key can leak information and break authenticity |
+| **AAD** (Additional Authenticated Data) | Unencrypted data whose integrity is verified in AEAD | Failing to verify AAD properly can cause record or tenant scope confusion |
+| **Digital certificate** | A certificate binding a public key to an identity through a trust/signature mechanism | Accepting an unauthenticated public key can lead to key substitution attacks |
+| **Key ID / alias** | A reference to a key, not the key itself | Seeing an ID does not mean possessing decryption rights |
+| **Access token** | API access authorization credential; it may be signed by a key, but the token itself is not a signing key | Token leakage and signing key leakage require different incident response plans |
 
-Khi cần tạo khóa từ mật khẩu, dùng **password-based KDF** phù hợp như Argon2id, scrypt hoặc PBKDF2 được cấu hình theo bối cảnh, với salt duy nhất và tham số đủ tốn tài nguyên. Khi đã có bí mật mật mã chất lượng cao và cần dẫn xuất nhiều khóa theo mục đích, dùng KDF như HKDF với phân tách ngữ cảnh. Không băm một mật khẩu một lần rồi coi kết quả là khóa mạnh.
+When a key needs to be derived from a password, use an appropriate **password-based KDF** such as Argon2id, scrypt, or PBKDF2 configured for the context, with a unique salt and sufficiently resource-intensive parameters. When you already have a high-quality cryptographic secret and need to derive multiple purpose-specific keys, use a KDF such as HKDF with context separation. Do not hash a password once and treat the result as a strong key.
 
-## 5. Khóa tham gia các phép toán như thế nào?
+## 5. How Do Keys Participate in Operations?
 
-### 5.1. Mã hóa đối xứng và tính toàn vẹn
+### 5.1. Symmetric Encryption and Integrity
 
-Với **AES-GCM** (một chế độ mã hóa có xác thực, AEAD), đầu vào thường gồm khóa bí mật, nonce và bản rõ; có thể có AAD. Đầu ra gồm bản mã và thẻ xác thực (authentication tag).
+With **AES-GCM** (an Authenticated Encryption with Associated Data mode, AEAD), inputs typically include a secret key, a nonce, and plaintext; AAD may also be provided. Outputs consist of ciphertext and an authentication tag.
 
 ~~~text
 AES-GCM.encrypt(key, nonce, plaintext, aad)
     -> ciphertext + authentication_tag
 
 AES-GCM.decrypt(key, nonce, ciphertext, tag, aad)
-    -> plaintext, hoặc lỗi xác thực
+    -> plaintext, or authentication error
 ~~~
 
-Để giải mã thành công, bên nhận phải có đúng khóa, nonce, tag và AAD. **Nonce thường được lưu kèm bản mã, không cần giữ bí mật**, nhưng phải tuân thủ quy tắc duy nhất đối với cùng khóa. Nonce 96 bit và tag 128 bit là cấu hình phổ biến của AES-GCM; chọn cách sinh nonce và giới hạn số lượng bản mã theo thiết kế hệ thống để tránh va chạm. Không dùng lại nonce với cùng khóa kể cả khi bản rõ khác nhau.
+To decrypt successfully, the recipient must have the exact key, nonce, tag, and AAD. **The nonce is usually stored alongside the ciphertext and does not need to be kept secret**, but it must adhere to the uniqueness rule for the same key. A 96-bit nonce and 128-bit tag are a common AES-GCM configuration; choose a nonce generation strategy and limit the number of ciphertexts per key according to system design to avoid collisions. Do not reuse a nonce with the same key even when the plaintext differs.
 
-### 5.2. Mã hóa bất đối xứng
+### 5.2. Asymmetric Encryption
 
-Trong một sơ đồ mã hóa bất đối xứng phù hợp, người gửi dùng **public key của người nhận** để mã hóa một dữ liệu nhỏ hoặc khóa phiên; người nhận dùng **private key** để giải mã. Hệ thống thực tế thường kết hợp bất đối xứng với đối xứng để xử lý dữ liệu lớn hiệu quả hơn.
+In an appropriate asymmetric encryption scheme, the sender uses the **recipient's public key** to encrypt a small piece of data or a session key; the recipient uses their **private key** to decrypt. Real-world systems typically combine asymmetric and symmetric encryption to handle large data more efficiently.
 
-Điểm dễ bỏ sót là **tính xác thực của public key**: phải xác nhận public key thật sự thuộc về người nhận (chứng chỉ, PKI, kênh xác thực hoặc cơ chế tin cậy khác). Nếu không, kẻ tấn công có thể đưa public key của họ thay vào.
+An easily overlooked point is the **authenticity of the public key**: you must verify that the public key genuinely belongs to the recipient (via certificate, PKI, authenticated channel, or another trust mechanism). Otherwise, an attacker can substitute their own public key.
 
-### 5.3. Chữ ký số
+### 5.3. Digital Signatures
 
 ~~~text
 signature = Sign(private_key, message)
 valid     = Verify(public_key, message, signature)
 ~~~
 
-Chữ ký số kiểm tra tính toàn vẹn và nguồn gốc theo mô hình tin cậy của khóa; **không tự mã hóa nội dung để giữ bí mật**. Khóa ký cần được bảo vệ nghiêm ngặt vì người chiếm được private key có thể tạo chữ ký giả mạo. Khi phát hiện lộ khóa ký, cần thu hồi lòng tin, thay khóa, cập nhật nơi xác minh và đánh giá các chữ ký đã phát hành.
+Digital signatures verify integrity and origin according to the key's trust model; they **do not encrypt the content to preserve confidentiality**. Signing keys must be strictly protected because anyone who obtains the private key can forge signatures. When a signing key compromise is detected, trust must be revoked, the key replaced, verifiers updated, and previously issued signatures evaluated.
 
-### 5.4. Thỏa thuận khóa và dẫn xuất khóa
+### 5.4. Key Agreement and Key Derivation
 
-Trong các giao thức như (EC)DH, hai bên đóng góp khóa riêng và trao đổi khóa công khai để tính bí mật chung. Bí mật đó thường được đưa qua **KDF**, kết hợp ngữ cảnh giao thức, để có các khóa phiên thích hợp. Không nên lấy trực tiếp chuỗi đầu ra trung gian làm khóa ứng dụng khi giao thức yêu cầu dẫn xuất.
+In protocols such as (EC)DH, two parties contribute their private keys and exchange public keys to compute a shared secret. That secret is typically passed through a **KDF**, combined with protocol context, to produce appropriate session keys. Intermediate output bytes should not be used directly as application keys when the protocol requires derivation.
 
-## 6. Vòng đời của một key
+## 6. Lifecycle of a Key
 
-Quản lý khóa hiệu quả bắt đầu trước khi khóa được dùng và chỉ kết thúc khi không còn bản sao hay khả năng sử dụng trái phép.
+Effective key management begins before a key is used and ends only when no copies or unauthorized usage capabilities remain.
 
 ~~~mermaid
 flowchart LR
-    A["Sinh hoặc dẫn xuất khóa"] --> B["Cấp phát và kích hoạt"]
-    B --> C["Sử dụng và giám sát"]
-    C --> D["Xoay vòng / thay khóa"]
-    D --> E["Ngừng dùng để tạo dữ liệu mới"]
-    E --> F["Thu hồi / vô hiệu hóa"]
-    F --> G["Hủy theo chính sách lưu giữ"]
+    A["Generate or derive key"] --> B["Provision and activate"]
+    B --> C["Use and monitor"]
+    C --> D["Rotate / replace key"]
+    D --> E["Stop using for new data"]
+    E --> F["Revoke / disable"]
+    F --> G["Destroy per retention policy"]
     D --> C
 ~~~
 
-| Giai đoạn | Việc cần thực hiện | Câu hỏi cần trả lời |
+| Phase | Actions to Take | Questions to Answer |
 |---|---|---|
-| Tạo (generation) | Sinh khóa bằng CSPRNG/HSM hoặc dẫn xuất bằng KDF phù hợp; gán mục đích và thuật toán | Khóa có đủ mạnh và tạo trong môi trường tin cậy không? |
-| Cấp phát (distribution/provisioning) | Trao khóa hoặc quyền sử dụng khóa qua kênh bảo mật và được xác thực | Có ai nhận được khóa ngoài đối tượng được cấp quyền không? |
-| Lưu trữ (storage) | Giữ khóa trong KMS/HSM, kho bí mật hoặc cơ chế bảo vệ thích hợp; hạn chế bản sao | Khóa xuất hiện ở cấu hình, log, bản sao lưu hay repository không? |
-| Sử dụng (usage) | Phân quyền theo thao tác, xác thực dịch vụ gọi, giới hạn phạm vi sử dụng, ghi sự kiện kiểm toán | Ai được gọi decrypt, sign, unwrap? |
-| Xoay vòng (rotation) | Tạo phiên bản mới, chuyển tác vụ tạo mới sang phiên bản đó, lên kế hoạch xử lý dữ liệu cũ | Bản mã cũ sẽ được giải mã bằng phiên bản nào? |
-| Thu hồi/vô hiệu hóa (revocation/disablement) | Chặn sử dụng khóa khi lộ, thay đổi nhân sự, quyền hoặc chính sách | Có đường cấp quyền phụ, cache hay bản sao nào chưa được kiểm soát không? |
-| Lưu giữ và hủy (retention/destruction) | Giữ khóa cũ đúng thời gian cần giải mã dữ liệu còn hợp lệ; hủy có kiểm soát khi hết nhu cầu | Bản sao lưu, bản sao dự phòng và dữ liệu lưu trữ dài hạn xử lý ra sao? |
+| Generation | Generate the key using a CSPRNG/HSM or derive with an appropriate KDF; assign purpose and algorithm | Is the key strong enough and generated in a trusted environment? |
+| Distribution/provisioning | Deliver the key or key usage permission over a secure, authenticated channel | Can anyone other than authorized principals receive the key? |
+| Storage | Keep the key in a KMS/HSM, secret store, or appropriate protection mechanism; limit copies | Does the key appear in configs, logs, backups, or repositories? |
+| Usage | Enforce operation-level permissions, authenticate calling services, restrict usage scope, log audit events | Who is allowed to call decrypt, sign, unwrap? |
+| Rotation | Create a new version, switch new creation tasks to that version, plan handling for old data | Which version will decrypt old ciphertexts? |
+| Revocation/disablement | Block key usage upon compromise, personnel changes, permission changes, or policy updates | Are there secondary grant paths, caches, or uncontrolled copies? |
+| Retention/destruction | Retain old keys for as long as needed to decrypt valid data; perform controlled destruction when no longer needed | How are backups, replicas, and long-term archived data handled? |
 
-**Xoay vòng ≠ thu hồi ≠ hủy:**
+**Rotation ≠ revocation ≠ destruction:**
 
-- **Xoay vòng**: bắt đầu sử dụng vật liệu khóa mới theo chính sách hoặc sau sự cố. Có thể vẫn cần phiên bản cũ để đọc dữ liệu lịch sử.
-- **Thu hồi/vô hiệu hóa**: ngăn khóa tiếp tục được sử dụng. Với public key đã phân phối, cần cập nhật các bên kiểm tra chữ ký/chứng chỉ; chỉ vô hiệu hóa trong một kho nội bộ chưa chắc ngăn được mọi bên ngoài tiếp tục tin khóa.
-- **Hủy**: làm vật liệu khóa không còn khả dụng. Nếu dữ liệu chỉ tồn tại dưới dạng bản mã phụ thuộc khóa đã hủy thì dữ liệu đó có thể mất vĩnh viễn. Hủy khóa để xóa dữ liệu bằng mật mã (cryptographic erasure) chỉ đáng tin khi đã đánh giá các bản sao, cache, backup và nơi còn giữ bản rõ.
+- **Rotation**: starting to use new key material per policy or after an incident. Old versions may still be needed to read historical data.
+- **Revocation/disablement**: preventing a key from continuing to be used. For distributed public keys, signature/certificate verifiers must be updated; merely disabling in an internal store may not prevent external parties from continuing to trust the key.
+- **Destruction**: rendering key material unusable. If data exists only as ciphertext dependent on a destroyed key, that data may be permanently lost. Destroying keys for cryptographic erasure is only reliable after evaluating copies, caches, backups, and places where plaintext is still held.
 
-Mỗi khóa cần một **cryptoperiod** (khoảng thời gian sử dụng được quy định) phù hợp với mục đích, rủi ro và yêu cầu vận hành. Không có chu kỳ xoay vòng duy nhất đúng cho mọi loại khóa.
+Each key requires a **cryptoperiod** (a defined usage time span) suited to its purpose, risk, and operational requirements. There is no single rotation interval right for every key type.
 
-## 7. Key trong kiến trúc KMS, HSM và envelope encryption
+## 7. Keys in KMS, HSM, and Envelope Encryption Architectures
 
-**KMS (Key Management Service/System)** quản lý vòng đời và chính sách sử dụng khóa, thường cung cấp API, IAM, kiểm toán, rotation và tích hợp ứng dụng. **HSM (Hardware Security Module)** cung cấp môi trường phần cứng được thiết kế để bảo vệ khóa và thực hiện phép toán mật mã; KMS có thể sử dụng HSM bên dưới. Không phải mọi khóa trong KMS đều được phép xuất vật liệu thô.
+A **KMS (Key Management Service/System)** manages key lifecycle and usage policies, typically providing APIs, IAM, auditing, rotation, and application integration. An **HSM (Hardware Security Module)** provides a hardware environment designed to protect keys and execute cryptographic operations; a KMS may use an HSM underneath. Not every key in a KMS is allowed to have its raw material exported.
 
-**Envelope encryption** (mã hóa phong bì) dùng phân cấp khóa để mã hóa dữ liệu ở quy mô lớn:
+**Envelope encryption** uses a key hierarchy to encrypt data at scale:
 
-1. Ứng dụng được ủy quyền yêu cầu KMS tạo DEK hoặc tạo DEK bằng nguồn ngẫu nhiên thích hợp. Trong mô hình KMS GenerateDataKey, dịch vụ có thể trả về **DEK dạng rõ** tạm thời cùng **DEK đã được mã hóa** dưới khóa quản lý.
-2. Ứng dụng dùng DEK dạng rõ để mã hóa dữ liệu cục bộ bằng AEAD, chẳng hạn AES-GCM.
-3. Ứng dụng lưu **ciphertext + nonce + tag + encrypted DEK + key ID/version + metadata cần thiết**. DEK dạng rõ chỉ tồn tại trong bộ nhớ trong thời gian cần thiết; không lưu hay log nó.
-4. Khi đọc, dịch vụ có quyền gọi KMS để giải mã/unwrap encrypted DEK, rồi dùng DEK vừa khôi phục để giải mã dữ liệu và kiểm tra tag/AAD.
+1. An authorized application asks KMS to generate a DEK or generates a DEK using an appropriate random source. In the KMS GenerateDataKey model, the service may return a temporary **plaintext DEK** along with an **encrypted DEK** under a managed key.
+2. The application uses the plaintext DEK to encrypt data locally with AEAD, such as AES-GCM.
+3. The application stores **ciphertext + nonce + tag + encrypted DEK + key ID/version + necessary metadata**. The plaintext DEK resides in memory only for as long as needed; do not store or log it.
+4. When reading, an authorized service calls KMS to decrypt/unwrap the encrypted DEK, then uses the recovered DEK to decrypt the data and verify the tag/AAD.
 
 ~~~mermaid
 flowchart TB
-    K["KMS / KEK được bảo vệ"] -->|"Tạo hoặc bọc DEK"| W["Encrypted DEK"]
-    D["DEK tạm trong bộ nhớ"] -->|"AES-GCM"| C["Dữ liệu mã hóa + nonce + tag"]
-    K -.->|"Cấp DEK tạm theo quyền"| D
-    W --> S["Kho dữ liệu"]
+    K["KMS / Protected KEK"] -->|"Generate or wrap DEK"| W["Encrypted DEK"]
+    D["Temporary DEK in memory"] -->|"AES-GCM"| C["Encrypted data + nonce + tag"]
+    K -.->|"Issue temporary DEK per permission"| D
+    W --> S["Data store"]
     C --> S
 ~~~
 
-Ví dụ một hồ sơ trong kho đối tượng có thể lưu:
+For example, a record in an object store might save:
 
 ~~~yaml
 keyId: kms-key-for-customer-records
 keyVersion: v3
-encryptedDataKey: "<base64 cua DEK da boc>"
-nonce: "<base64 nonce AES-GCM>"
-ciphertextWithTag: "<base64 ban ma va tag>"
+encryptedDataKey: "<base64 of wrapped DEK>"
+nonce: "<base64 AES-GCM nonce>"
+ciphertextWithTag: "<base64 ciphertext and tag>"
 algorithm: AES-256-GCM
 ~~~
 
-Đây là **metadata minh họa**, không phải định dạng chuẩn chung của mọi KMS. Hệ thống thực tế phải ràng buộc đúng ID khóa, mục đích, tenant và ngữ cảnh mã hóa; với AEAD, các trường nhận dạng quan trọng có thể được đưa vào AAD để chống tráo đổi dữ liệu giữa các ngữ cảnh.
+This is **illustrative metadata**, not a universal standard format across all KMSs. Real-world systems must properly bind the key ID, purpose, tenant, and encryption context; with AEAD, critical identifying fields can be included in AAD to prevent swapping data across contexts.
 
-**Xoay vòng KEK không nhất thiết đòi hỏi mã hóa lại toàn bộ dữ liệu**: trong kiến trúc phù hợp, có thể giải bọc DEK được bảo vệ bởi KEK cũ rồi bọc lại bằng KEK mới (rewrap), trong khi bản mã dữ liệu giữ nguyên. **Thay DEK** thường yêu cầu giải mã dữ liệu bằng DEK cũ và mã hóa lại bằng DEK mới. Nếu nhà cung cấp KMS duy trì các phiên bản khóa cũ để giải mã, phải kiểm tra chính sách và cách quản lý phiên bản của dịch vụ cụ thể.
+**Rotating a KEK does not necessarily require re-encrypting all data**: in a suitable architecture, DEKs protected by the old KEK can be unwrapped and re-wrapped under the new KEK (rewrap), while data ciphertexts remain unchanged. **Replacing a DEK** typically requires decrypting the data with the old DEK and re-encrypting it with the new DEK. If the KMS provider retains old key versions for decryption, you must check the specific service's policies and version management behavior.
 
-HSM/KMS không thay cho thiết kế quyền truy cập: một dịch vụ có quyền decrypt rộng, bị chiếm quyền hoặc bị lạm dụng vẫn có thể làm lộ bản rõ dù key material không bao giờ rời HSM.
+An HSM/KMS does not replace access control design: a service with broad decrypt permissions that gets compromised or abused can still expose plaintext even though the key material never leaves the HSM.
 
-## 8. Ví dụ Java: một khóa AES-GCM được tạo và sử dụng
+## 8. Java Example: Creating and Using an AES-GCM Key
 
-Ví dụ sau minh họa **sinh khóa đối xứng và mã hóa có xác thực trong một lần chạy** bằng Java Cryptography Architecture (JCA). Khóa chỉ nằm trong bộ nhớ; đây là ví dụ học thuật, **không** phải giải pháp lưu khóa bền vững cho ứng dụng thực tế.
+The following example illustrates **symmetric key generation and authenticated encryption in a single run** using the Java Cryptography Architecture (JCA). The key exists only in memory; this is an educational example, **not** a persistent key storage solution for real-world applications.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -187,13 +187,13 @@ import javax.crypto.spec.GCMParameterSpec;
 
 public class KeyExample {
     public static void main(String[] args) throws Exception {
-        // Sinh 256 bit khóa từ nguồn ngẫu nhiên phù hợp cho mật mã.
+        // Generate 256 key bits from a cryptographically suitable random source.
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256);
         SecretKey dek = generator.generateKey();
 
-        // GCM yêu cầu nonce không trùng với cùng một khóa.
-        byte[] nonce = new byte[12]; // 96 bit
+        // GCM requires a unique nonce for the same key.
+        byte[] nonce = new byte[12]; // 96 bits
         new SecureRandom().nextBytes(nonce);
 
         byte[] aad = "tenant=42;record=17".getBytes(StandardCharsets.UTF_8);
@@ -204,7 +204,7 @@ public class KeyExample {
         encryptor.updateAAD(aad);
         byte[] ciphertextWithTag = encryptor.doFinal(plaintext);
 
-        // Khi đọc lại phải cung cấp đúng khóa, nonce và AAD.
+        // When reading back, must provide the exact key, nonce, and AAD.
         Cipher decryptor = Cipher.getInstance("AES/GCM/NoPadding");
         decryptor.init(Cipher.DECRYPT_MODE, dek, new GCMParameterSpec(128, nonce));
         decryptor.updateAAD(aad);
@@ -218,74 +218,74 @@ public class KeyExample {
 }
 ~~~
 
-Điểm cần rút ra từ đoạn mã:
+Key takeaways from the code snippet:
 
-- **Khóa** là biến dek kiểu SecretKey; nonce, AAD và bản mã là những thành phần khác.
-- Bên nhận phải dùng đúng **cùng một khóa** để giải mã AES-GCM. Thay khóa, nonce, AAD hoặc sửa bản mã/tag thường khiến giải mã thất bại do lỗi xác thực.
-- Bản mã phải được lưu với nonce và tag (trong JCA, kết quả doFinal thường chứa bản mã kèm tag). Không lưu dek dạng rõ cùng bản mã trong hệ thống sản xuất.
-- Khi cần mã hóa nhiều thông điệp bằng cùng khóa, phải có chiến lược bảo đảm nonce duy nhất và giới hạn vận hành phù hợp; sinh ngẫu nhiên 96 bit có xác suất va chạm tăng theo số lần sử dụng, nên không xem là đảm bảo tuyệt đối ở mọi quy mô.
-- Khi triển khai thực tế, ứng dụng cần KMS/HSM hoặc cơ chế quản lý khóa tương đương, phân quyền, quản lý phiên bản, kế hoạch phục hồi và xóa dữ liệu nhạy cảm khỏi bộ nhớ trong giới hạn kỹ thuật cho phép.
+- The **key** is the `dek` variable of type `SecretKey`; nonce, AAD, and ciphertext are separate components.
+- The recipient must use the exact **same key** to decrypt AES-GCM. Changing the key, nonce, AAD, or modifying the ciphertext/tag normally causes decryption to fail with an authentication error.
+- The ciphertext must be stored with the nonce and tag (in JCA, the `doFinal` output typically contains the ciphertext combined with the tag). Do not store plaintext `dek` alongside ciphertext in production systems.
+- When encrypting multiple messages with the same key, there must be a strategy ensuring unique nonces and appropriate operational limits; 96-bit random generation has a collision probability that increases with usage count, so it should not be treated as an absolute guarantee at all scales.
+- In production deployments, applications need KMS/HSM or an equivalent key management mechanism, authorization, version management, a recovery plan, and clearing sensitive data from memory within technical limits.
 
-## 9. Thiết kế kiểm soát truy cập và kiểm toán quanh key
+## 9. Designing Access Control and Auditing Around Keys
 
-Khóa thường được bảo vệ qua **quyền thực hiện thao tác** thay vì cho mọi ứng dụng đọc các byte thô. Một chính sách tốt nên chỉ rõ:
+Keys are typically protected via **operation permissions** rather than allowing every application to read raw bytes. A good policy should specify:
 
-- **Ai** được gọi: danh tính workload/dịch vụ, con người hoặc vai trò có xác thực, không chia sẻ một tài khoản quản trị cho mọi ứng dụng.
-- **Được làm gì**: phân biệt create, encrypt, decrypt, sign, verify, rotate, disable, schedule deletion và quản trị policy. Người được dùng khóa không mặc nhiên được đổi chính sách hoặc xóa khóa.
-- **Với khóa nào và trong ngữ cảnh nào**: khóa dành cho sản xuất không dùng chung tùy tiện với môi trường thử nghiệm; tách tenant, ứng dụng và mục đích theo nhu cầu rủi ro.
-- **Kiểm tra ra sao**: ghi nhật ký hoạt động KMS/HSM gồm danh tính gọi, thao tác, key ID, thời gian, kết quả và ngữ cảnh được phép; không ghi private key, DEK dạng rõ, mật khẩu hoặc bản rõ nhạy cảm vào log.
+- **Who** can call: authenticated workload/service identities, humans, or roles, without sharing one administrative account across all applications.
+- **What they can do**: distinguish between create, encrypt, decrypt, sign, verify, rotate, disable, schedule deletion, and policy administration. Someone allowed to use a key is not automatically allowed to change its policy or delete it.
+- **Which key and in what context**: keys intended for production must not be arbitrarily shared with test environments; separate tenants, applications, and purposes according to risk needs.
+- **How to audit**: log KMS/HSM activity including caller identity, operation, key ID, timestamp, outcome, and permitted context; do not log private keys, plaintext DEKs, passwords, or sensitive plaintext.
 
-Chính sách **least privilege** (đặc quyền tối thiểu), phân tách nhiệm vụ quản trị và sử dụng khóa, cảnh báo thao tác bất thường, giới hạn tốc độ và rà soát quyền định kỳ đều quan trọng. Log mã hóa/giải mã có thể chứa metadata nhạy cảm, nên bản thân hệ thống kiểm toán cũng cần được kiểm soát truy cập và thời hạn lưu giữ phù hợp.
+**Least privilege** policies, separation of duties between key administration and key usage, anomalous operation alerts, rate limiting, and periodic permission reviews are all important. Encryption/decryption logs can contain sensitive metadata, so the audit system itself also requires access controls and appropriate retention periods.
 
-## 10. Rủi ro khi quản lý key sai
+## 10. Risks of Mismanaging Keys
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Hard-code khóa trong source, tệp cấu hình hoặc image | Người đọc repository, artifact hay backup có thể chiếm khóa | Cấp quyền dùng khóa qua KMS/secret store; quét và xử lý bí mật rò rỉ |
-| Log hoặc truyền DEK/private key dạng rõ không cần thiết | Mở thêm đường rò rỉ ngoài vùng bảo vệ chính | Hạn chế xuất khóa, dùng TLS, chặn log và xóa bản sao tạm |
-| Tái sử dụng nonce với cùng khóa AES-GCM | Có thể phá bí mật và xác thực của dữ liệu | Thiết kế nonce duy nhất cho từng lần mã hóa với mỗi khóa |
-| Dùng một khóa cho nhiều tenant hoặc mục đích không liên quan | Sự cố ở một phạm vi lan sang phạm vi khác | Phân tách khóa, chính sách và ngữ cảnh dẫn xuất |
-| Chỉ đổi Key ID nhưng giữ nguyên key material | Không giải quyết lộ vật liệu khóa | Xác minh rotation thực sự tạo vật liệu/phiên bản mới |
-| Hủy khóa cũ trước khi chuyển đổi dữ liệu | Không đọc được bản mã cũ, gây mất dữ liệu | Kiểm kê dữ liệu, rewrap/re-encrypt, diễn tập khôi phục trước khi hủy |
-| Không có quy trình thu hồi khóa bị lộ | Kẻ tấn công tiếp tục giải mã hoặc giả mạo chữ ký | Vô hiệu hóa, thay khóa, phân phối thông tin thu hồi và điều tra |
-| Tin public key chưa được xác thực | Có thể mã hóa cho nhầm người hoặc xác minh chữ ký sai đối tượng | Xác thực chứng chỉ/khóa và ràng buộc danh tính |
-| KMS cấp quyền decrypt quá rộng | Kẻ có quyền ứng dụng có thể yêu cầu giải mã hàng loạt | Giới hạn phạm vi và quyền, theo dõi bất thường, tách nhiệm vụ |
-| Mất backup khóa hoặc giữ bản sao không kiểm soát | Mất dữ liệu hoặc tồn tại khóa tưởng đã hủy | Backup được bảo vệ, kiểm thử phục hồi, quản lý mọi bản sao |
+| Hard-coding keys in source code, config files, or images | Anyone who can read the repository, artifact, or backup can obtain the key | Grant key usage permissions via KMS/secret store; scan for and remediate leaked secrets |
+| Logging or transmitting plaintext DEKs/private keys unnecessarily | Opens extra leakage paths outside the primary protection boundary | Restrict key export, use TLS, block logging, and clear temporary copies |
+| Reusing a nonce with the same AES-GCM key | Can break confidentiality and authenticity of the data | Design unique nonces per encryption operation for each key |
+| Using one key for multiple tenants or unrelated purposes | An incident in one scope spreads to other scopes | Separate keys, policies, and derivation contexts |
+| Changing only the Key ID while keeping the same key material | Does not resolve key material compromise | Verify rotation actually creates new material/versions |
+| Destroying old keys before migrating data | Cannot read old ciphertexts, causing data loss | Inventory data, rewrap/re-encrypt, rehearse recovery before destruction |
+| Having no revocation process for compromised keys | Attackers continue to decrypt or forge signatures | Disable, replace keys, distribute revocation info, and investigate |
+| Trusting unauthenticated public keys | May encrypt to the wrong party or verify signatures for the wrong subject | Authenticate certificates/keys and bind identities |
+| KMS granting overly broad decrypt permissions | An attacker with application access can request bulk decryption | Limit scope and permissions, monitor anomalies, separate duties |
+| Losing key backups or keeping uncontrolled copies | Data loss or persistence of keys thought to be destroyed | Protected backups, tested recovery, and management of all copies |
 
-Khi nghi khóa đã lộ, chỉ tạo khóa mới là chưa đủ. Cần xác định dữ liệu/chữ ký nào chịu ảnh hưởng, chặn quyền tiếp tục sử dụng khóa cũ, chuyển đổi dữ liệu hoặc xác thực, xử lý cache/bản sao và giám sát dấu hiệu lạm dụng. Mức độ khẩn cấp tùy loại khóa: mất private key ký số gây rủi ro giả mạo khác với mất DEK mã hóa dữ liệu.
+When a key is suspected of compromise, merely creating a new key is not enough. You must identify which data/signatures are affected, block continued usage of the old key, migrate data or verification, handle caches/copies, and monitor for signs of abuse. Urgency depends on key type: losing a signing private key carries a forgery risk different from losing a data-encrypting DEK.
 
-## 11. Ví dụ thiết kế: hệ thống lưu hồ sơ nhiều khách hàng
+## 11. Design Example: Multi-Tenant Customer Record Storage System
 
-Giả sử ứng dụng lưu hàng triệu hồ sơ thuộc nhiều tenant:
+Suppose an application stores millions of records belonging to multiple tenants:
 
-1. Mỗi hồ sơ hoặc nhóm hồ sơ có DEK được sinh bằng CSPRNG, theo ranh giới cô lập đã chọn; ứng dụng dùng AES-GCM để mã hóa.
-2. DEK được KMS bảo vệ bằng KEK, còn bản mã, nonce, tag, encrypted DEK và phiên bản được lưu ở kho dữ liệu.
-3. Danh tính dịch vụ chỉ được sử dụng các thao tác giải bọc DEK cần thiết cho tenant và môi trường của mình; yêu cầu giải mã gắn với việc kiểm tra quyền truy cập hồ sơ.
-4. Tenant ID và record ID được ràng buộc bằng AAD hoặc ngữ cảnh mã hóa được xác thực để hạn chế tráo đổi bản mã giữa các hồ sơ.
-5. Sự kiện sử dụng khóa được kiểm toán. Khi xoay KEK, hệ thống hỗ trợ rewrap DEK và giữ khả năng truy cập dữ liệu cũ theo kế hoạch; khi lộ DEK, hệ thống đánh giá tập hồ sơ liên quan để mã hóa lại.
+1. Each record or group of records has a DEK generated by a CSPRNG, following the chosen isolation boundary; the application uses AES-GCM to encrypt.
+2. The DEK is protected by KMS using a KEK, while ciphertext, nonce, tag, encrypted DEK, and version are stored in the data store.
+3. A service identity is only permitted to use the DEK unwrapping operations needed for its tenant and environment; decryption requests are tied to record access permission checks.
+4. Tenant ID and record ID are bound using AAD or an authenticated encryption context to restrict ciphertext swapping between records.
+5. Key usage events are audited. When rotating the KEK, the system supports rewrapping DEKs and preserving access to old data as planned; when a DEK is compromised, the system evaluates the relevant set of records for re-encryption.
 
-Thiết kế này cho thấy **khóa không phải một chuỗi bí mật nằm rời rạc**. Khóa là một tài sản được gắn với thuật toán, mục đích, danh tính, phiên bản, quyền truy cập và vòng đời.
+This design shows that **a key is not an isolated secret string**. A key is an asset bound to an algorithm, purpose, identity, version, access permissions, and lifecycle.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Bản mã AES-GCM đi kèm nonce. Có cần giữ kín nonce như khóa không?
+**Question 1.** AES-GCM ciphertext is accompanied by a nonce. Does the nonce need to be kept secret like the key?
 
-**Trả lời:** Không nhất thiết giữ bí mật nonce. Điều bắt buộc là không được lặp nonce với cùng khóa và phải đảm bảo tính toàn vẹn/cấu trúc của dữ liệu liên quan.
+**Answer:** The nonce does not necessarily need to be kept secret. What is mandatory is never repeating a nonce with the same key and ensuring the integrity/structure of related data.
 
-**Câu 2.** Xoay KEK có luôn bắt buộc mã hóa lại toàn bộ dữ liệu gốc không?
+**Question 2.** Does rotating a KEK always require re-encrypting all original data?
 
-**Trả lời:** Không. Với envelope encryption phù hợp, có thể rewrap DEK dưới KEK mới; thay DEK mới thường đòi hỏi mã hóa lại dữ liệu.
+**Answer:** No. With proper envelope encryption, DEKs can be rewrapped under the new KEK; replacing a DEK usually requires re-encrypting the data.
 
-**Câu 3.** Nếu private key nằm trong HSM thì ứng dụng có chắc chắn không làm lộ bản rõ không?
+**Question 3.** If a private key resides in an HSM, is the application guaranteed not to leak plaintext?
 
-**Trả lời:** Không. Ứng dụng được quyền giải mã hoặc ký có thể bị lạm dụng. Vẫn phải giới hạn thao tác, xác thực người gọi và kiểm toán.
+**Answer:** No. An application with decrypt or sign permissions can still be abused. Operations must still be restricted, callers authenticated, and actions audited.
 
-**Câu 4.** Đổi tên khóa từ v1 sang v2 có được xem là rotation không?
+**Question 4.** Is renaming a key from v1 to v2 considered rotation?
 
-**Trả lời:** Không nếu chỉ đổi nhãn. Rotation cần thay vật liệu khóa hoặc phiên bản mật mã theo cơ chế thực tế và kế hoạch chuyển đổi tương ứng.
+**Answer:** Not if it is only a label change. Rotation requires replacing the key material or cryptographic version via an actual mechanism and a corresponding transition plan.
 
-**Câu 5.** Chữ ký số có làm thông điệp trở nên bí mật không?
+**Question 5.** Does a digital signature make a message confidential?
 
-**Trả lời:** Không. Chữ ký số hỗ trợ xác thực và toàn vẹn; bí mật nội dung cần cơ chế mã hóa thích hợp.
+**Answer:** No. Digital signatures support authentication and integrity; content confidentiality requires an appropriate encryption mechanism.
 
-**Ghi nhớ:** Khi gặp thuật ngữ **key**, hãy hỏi: khóa này là loại nào, dùng cho phép toán gì, ai có quyền sử dụng, vật liệu khóa nằm ở đâu, phiên bản hiện tại là gì, và điều gì xảy ra khi khóa bị lộ, hết hạn hoặc bị hủy? Đó là nền tảng để kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, phân quyền và kiểm toán trong một hệ thống quản lý khóa an toàn.
+**Remember:** Whenever you encounter the term **key**, ask: what type of key is this, what operation is it used for, who has permission to use it, where does the key material reside, what is the current version, and what happens when the key is compromised, expired, or destroyed? That is the foundation for connecting symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, authorization, and auditing in a secure key management system.

@@ -1,202 +1,202 @@
-# Network boundary là gì và xác định như thế nào?
+# What is a network boundary and how is it defined?
 
-Một hệ thống có thể chạy trên nhiều mạng và môi trường khác nhau: Internet, mạng văn phòng, mạng cloud, cụm Kubernetes, trung tâm dữ liệu, kết nối VPN và mạng của đối tác. Các thành phần này không nên được xem như một vùng duy nhất. Mỗi vùng có tài sản, người dùng, mức độ phơi lộ và quy tắc kết nối riêng. **Network boundary (ranh giới mạng)** là điểm phân chia giữa các vùng mạng hoặc miền kết nối, nơi chính sách quyết định lưu lượng nào được phép đi qua, theo hướng nào và với điều kiện nào.
+A system can run across many different networks and environments: the Internet, office networks, cloud networks, Kubernetes clusters, data centers, VPN connections, and partner networks. These components should not be treated as a single zone. Each zone has its own assets, users, exposure levels, and connectivity rules. A **network boundary** is the dividing point between network zones or connectivity domains where policy determines which traffic is allowed to pass, in which direction, and under what conditions.
 
-Trong quản lý attack surface, ranh giới mạng giúp trả lời những câu hỏi thực tế: tài sản nào có thể được tiếp cận từ Internet; máy chủ nào có thể kết nối đến cơ sở dữ liệu; workload nào được gọi dịch vụ quản trị cloud; kết nối của đối tác đi vào vùng nào; và một tài khoản hoặc máy trạm bị xâm phạm có thể tiếp cận đến đâu. Việc lập bản đồ các ranh giới này giúp kiểm kê điểm tiếp xúc, xác định phạm vi kiểm thử, phát hiện kết nối thừa và ưu tiên thu hẹp đường đi của tác nhân.
+In attack surface management, network boundaries help answer practical questions: which assets are reachable from the Internet; which servers can connect to databases; which workloads can call cloud management services; which zone partner connections enter; and how far a compromised account or workstation can reach. Mapping these boundaries helps inventory exposure points, define testing scope, detect redundant connections, and prioritize narrowing an actor's paths.
 
-## 1. Ranh giới mạng, vùng mạng và chu vi mạng
+## 1. Network boundary, network zone, and network perimeter
 
-Các khái niệm có liên quan nhưng không đồng nghĩa:
+These concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Network zone (vùng mạng)** | Tập hợp tài sản có đặc điểm kết nối hoặc chính sách truy cập tương tự | Vùng public, vùng ứng dụng, vùng dữ liệu, vùng quản trị |
-| **Network boundary (ranh giới mạng)** | Điểm hoặc lớp kiểm soát phân tách các vùng và áp dụng chính sách lưu lượng | Firewall giữa vùng ứng dụng và vùng dữ liệu; security group giới hạn kết nối đến máy chủ |
-| **Network perimeter (chu vi mạng)** | Ranh giới được dùng để mô tả phạm vi mạng của một tổ chức hoặc hệ thống so với bên ngoài | Kết nối từ Internet vào mạng doanh nghiệp |
-| **Network segmentation (phân đoạn mạng)** | Cách chia mạng thành các vùng nhỏ hơn và giới hạn kết nối giữa chúng | Tách mạng người dùng, máy chủ, quản trị và cơ sở dữ liệu |
-| **Trust boundary (ranh giới tin cậy)** | Điểm mà dữ liệu, danh tính hoặc quyền chuyển giữa các miền có mức tin cậy khác nhau | Dịch vụ nhận dữ liệu từ đối tác hoặc workload sử dụng danh tính cloud |
+| **Network zone** | A group of assets sharing similar connectivity characteristics or access policies | Public zone, application zone, data zone, administration zone |
+| **Network boundary** | A point or control layer separating zones and enforcing traffic policies | Firewall between the application zone and data zone; security group restricting connections to a server |
+| **Network perimeter** | A boundary used to describe the network scope of an organization or system relative to the outside | Connections from the Internet into the corporate network |
+| **Network segmentation** | The practice of dividing a network into smaller zones and restricting connectivity between them | Separating user, server, administrative, and database networks |
+| **Trust boundary** | Point where data, identities, or permissions cross between domains of differing trust levels | A service receiving data from a partner or a workload using a cloud identity |
 
-Ranh giới mạng thường hỗ trợ thực thi một ranh giới tin cậy, nhưng hai khái niệm không hoàn toàn trùng nhau. Hai workload có thể nằm trong cùng subnet nhưng vẫn thuộc các miền tin cậy khác nhau vì dùng danh tính, dữ liệu hoặc chủ sở hữu khác nhau. Ngược lại, một ranh giới tin cậy có thể được thực thi bằng nhiều lớp: mạng, danh tính, xác thực ở tầng ứng dụng và chính sách dữ liệu.
+Network boundaries often support enforcing a trust boundary, though the two concepts do not overlap completely. Two workloads may reside in the same subnet yet still belong to different trust domains because they use different identities, data, or owners. Conversely, a trust boundary may be enforced across multiple layers: network, identity, application-layer authentication, and data policies.
 
-Ranh giới mạng cũng không nhất thiết là một bức tường vật lý. Nó có thể là firewall, router, route table, security group, network policy, gateway, private endpoint hoặc một tổ hợp các cơ chế cloud. Trong kiến trúc hiện đại, một ứng dụng có thể không có một chu vi duy nhất; các dịch vụ được phân tán qua nhiều tài khoản cloud, vùng mạng và nhà cung cấp.
+A network boundary also does not have to be a physical wall. It can be a firewall, router, route table, security group, network policy, gateway, private endpoint, or a combination of cloud mechanisms. In modern architectures, an application may not have a single perimeter; services are distributed across multiple cloud accounts, network zones, and providers.
 
-## 2. Những loại ranh giới mạng cần đưa vào bản đồ
+## 2. Types of network boundaries to include in the map
 
-Khi khảo sát bề mặt tấn công, hãy phân loại ranh giới theo hướng lưu lượng và mục đích kết nối. Một hệ thống thường có nhiều loại cùng tồn tại.
+When surveying the attack surface, classify boundaries by traffic direction and connection purpose. A system typically has several types coexisting.
 
-### 2.1. Ranh giới vào từ Internet (north-south ingress)
+### 2.1. Internet ingress boundaries (north-south ingress)
 
-Đây là nơi lưu lượng từ Internet hoặc mạng bên ngoài đi vào hệ thống. Các thành phần thường gặp gồm DNS, CDN, WAF, load balancer, API gateway, reverse proxy, firewall biên và cổng VPN.
+This is where traffic from the Internet or external networks enters the system. Common components include DNS, CDN, WAF, load balancers, API gateways, reverse proxies, perimeter firewalls, and VPN gateways.
 
-Với mỗi điểm vào, cần ghi nhận tên miền hoặc địa chỉ được công bố, giao thức và cổng, dịch vụ đích, môi trường, cơ chế lọc, yêu cầu xác thực ở các lớp liên quan và chủ sở hữu. Cần phân biệt một địa chỉ IP công khai với một dịch vụ thực sự có thể truy cập: firewall, định tuyến, listener và cấu hình gateway đều ảnh hưởng đến khả năng tiếp cận.
+For each entry point, record the published domain name or address, protocol and port, target service, environment, filtering mechanisms, authentication requirements at relevant layers, and owner. Distinguish a public IP address from an actually reachable service: firewalls, routing, listeners, and gateway configurations all affect reachability.
 
-### 2.2. Ranh giới giữa các vùng nội bộ (east-west)
+### 2.2. Boundaries between internal zones (east-west)
 
-Lưu lượng east-west là lưu lượng giữa các máy chủ, dịch vụ hoặc workload bên trong môi trường. Ví dụ: frontend gọi backend, backend truy vấn cơ sở dữ liệu, dịch vụ đơn hàng gửi thông điệp đến message broker hoặc workload gọi dịch vụ quản lý bí mật.
+East-west traffic is traffic between servers, services, or workloads inside the environment. Examples: frontend calling backend, backend querying a database, order service sending messages to a message broker, or workloads calling a secrets management service.
 
-Một mạng nội bộ phẳng cho phép nhiều thành phần kết nối tự do có thể làm tăng phạm vi ảnh hưởng khi một máy bị xâm phạm. Vì vậy, cần xác định những nhóm tài sản nào thực sự cần giao tiếp, giao thức nào được dùng và kết nối có bị giới hạn theo nguồn, đích hay danh tính workload hay không.
+A flat internal network allowing many components to connect freely can increase the blast radius when one machine is compromised. Therefore, determine which asset groups genuinely need to communicate, which protocols are used, and whether connections are restricted by source, destination, or workload identity.
 
-### 2.3. Ranh giới ra ngoài (egress)
+### 2.3. Outbound boundaries (egress)
 
-Egress là lưu lượng từ hệ thống đi đến Internet, đối tác hoặc dịch vụ bên ngoài. Các kết nối này có thể phục vụ cập nhật phần mềm, gửi email, gọi API thanh toán, tải package hoặc gửi dữ liệu đến nền tảng phân tích.
+Egress is traffic leaving the system to the Internet, partners, or external services. These connections may serve software updates, sending emails, calling payment APIs, downloading packages, or sending data to analytics platforms.
 
-Nếu mọi máy chủ đều được phép kết nối tùy ý ra Internet, một workload bị chiếm quyền có thể dễ dàng liên lạc với hạ tầng bên ngoài hoặc gửi dữ liệu ra ngoài. Bản đồ cần ghi rõ nguồn được phép đi ra, đích hoặc nhóm đích, giao thức, mục đích nghiệp vụ, cách kiểm soát DNS/proxy và nơi lưu log. Danh sách đích cho phép nên có chủ sở hữu và được rà soát định kỳ.
+If every server is allowed to connect arbitrarily to the Internet, a compromised workload can easily contact external infrastructure or exfiltrate data. The map must clearly state allowed outbound sources, destinations or destination groups, protocols, business purposes, DNS/proxy controls, and where logs are stored. The list of permitted destinations should have an owner and be reviewed periodically.
 
-### 2.4. Ranh giới quản trị và điều khiển
+### 2.4. Administrative and control boundaries
 
-Kênh quản trị thường có quyền tác động lớn hơn lưu lượng ứng dụng thông thường. Ví dụ gồm SSH, RDP, bastion host, VPN quản trị, cloud console, API control plane, Kubernetes API server và giao diện thiết bị mạng.
+Administrative channels typically carry higher impact privileges than normal application traffic. Examples include SSH, RDP, bastion hosts, administrative VPNs, cloud consoles, control plane APIs, Kubernetes API servers, and network device interfaces.
 
-Nên tách đường quản trị khỏi đường phục vụ người dùng, giới hạn nguồn truy cập, yêu cầu xác thực mạnh và ghi nhận hoạt động. Không nên để giao diện quản trị có thể truy cập rộng chỉ vì nó nằm trong mạng nội bộ. Cần kiểm kê cả đường truy cập khẩn cấp và tài khoản có đặc quyền.
+Separate administrative paths from user-serving paths, restrict access sources, require strong authentication, and log activities. Do not leave management interfaces broadly reachable simply because they sit on the internal network. Inventory emergency access paths and privileged accounts as well.
 
-### 2.5. Ranh giới giữa cloud, trung tâm dữ liệu và đối tác
+### 2.5. Boundaries across cloud, data centers, and partners
 
-Trong môi trường hybrid hoặc multi-cloud, ranh giới có thể nằm ở VPN site-to-site, kết nối dedicated, transit gateway, VPC/VNet peering, private link hoặc gateway kết nối đối tác. Cần xác định hai phía sở hữu kết nối, dải địa chỉ, định tuyến, chính sách lọc, cơ chế xác thực và trách nhiệm vận hành.
+In hybrid or multi-cloud environments, boundaries may lie at site-to-site VPNs, dedicated connections, transit gateways, VPC/VNet peering, private links, or partner integration gateways. Identify both parties owning the connection, address ranges, routing, filtering policies, authentication mechanisms, and operational responsibilities.
 
-Kết nối riêng tư không đồng nghĩa với tin cậy tuyệt đối. Một kết nối private có thể đưa lưu lượng từ mạng của đối tác vào gần tài sản nội bộ; phạm vi được quảng bá và quyền truy cập cần được giới hạn theo mục đích.
+A private connection does not equate to absolute trust. A private connection can bring traffic from a partner's network close to internal assets; advertised ranges and access permissions must be limited to the intended purpose.
 
-### 2.6. Ranh giới trong container và Kubernetes
+### 2.6. Boundaries in containers and Kubernetes
 
-Trong nền tảng container, ranh giới có thể xuất hiện giữa node, namespace, pod, service và control plane. Cần xem xét network policy, ingress controller, service exposure, quyền truy cập API server, kết nối đến metadata service và đường ra ngoài của pod.
+In container platforms, boundaries can appear between nodes, namespaces, pods, services, and the control plane. Examine network policies, ingress controllers, service exposure, API server access permissions, connections to metadata services, and pod egress paths.
 
-Namespace là cơ chế tổ chức tài nguyên; bản thân việc đặt hai workload ở hai namespace khác nhau không tự động chứng minh rằng lưu lượng giữa chúng đã bị chặn. Phải kiểm tra chính sách mạng và hành vi thực tế của plugin mạng đang sử dụng.
+A namespace is a resource organization mechanism; merely placing two workloads in different namespaces does not automatically prove traffic between them is blocked. Network policies and the actual behavior of the network plugin in use must be verified.
 
-## 3. Xác định ranh giới mạng từ kiến trúc và cấu hình thực tế
+## 3. Defining network boundaries from architecture and actual configuration
 
-Sơ đồ kiến trúc là điểm khởi đầu, nhưng không đủ để kết luận phạm vi truy cập. Ranh giới có thể thay đổi do route table, rule firewall, security group, peering, listener hoặc cấu hình tự động được triển khai sau khi sơ đồ được tạo. Nên kết hợp nhiều nguồn bằng chứng và ghi lại thời điểm xác minh.
+Architecture diagrams are a starting point, but insufficient on their own to conclude access scope. Boundaries can change due to route tables, firewall rules, security groups, peering, listeners, or automated configurations deployed after the diagram was created. Combine multiple evidence sources and record the verification timestamp.
 
-### Bước 1: Chốt phạm vi khảo sát
+### Step 1: Lock down survey scope
 
-Ghi rõ hệ thống, tài khoản cloud, môi trường, vùng địa lý, mạng, cụm và tổ chức liên quan. Phân biệt production với development, staging, sandbox và mạng quản trị. Xác định những mạng của nhà cung cấp hoặc đối tác có kết nối đến phạm vi đang khảo sát.
+Specify the systems, cloud accounts, environments, geographic regions, networks, clusters, and organizations involved. Distinguish production from development, staging, sandbox, and management networks. Identify vendor or partner networks connected to the surveyed scope.
 
-Phạm vi cần mô tả cả những tài sản nằm ngoài quyền sở hữu trực tiếp nhưng có kết nối hoặc có khả năng ảnh hưởng đến hệ thống. Ghi rõ giả định và giới hạn quyền quan sát để tránh coi một phần chưa kiểm kê là không tồn tại.
+The scope must also describe assets outside direct ownership that connect to or can affect the system. Document assumptions and visibility limits to avoid treating an uninventoried portion as nonexistent.
 
-### Bước 2: Thu thập danh mục vùng và thành phần kết nối
+### Step 2: Collect the catalog of zones and connectivity components
 
-Đối chiếu sơ đồ mạng, CMDB hoặc danh mục tài sản với dữ liệu từ cloud account, VPC/VNet, subnet, route table, firewall, security group, load balancer, DNS, VPN, proxy, gateway và nền tảng container. Bổ sung các kết nối của đối tác, nhà cung cấp và hệ thống SaaS có liên quan.
+Reconcile network diagrams, CMDB, or asset catalogs with data from cloud accounts, VPCs/VNets, subnets, route tables, firewalls, security groups, load balancers, DNS, VPNs, proxies, gateways, and container platforms. Add relevant partner, vendor, and SaaS connections.
 
-Với mỗi vùng, ghi tên, mục đích, môi trường, dải địa chỉ hoặc định danh mạng, chủ sở hữu, mức độ quan trọng, tài sản chính và cách kết nối với vùng khác. Không cần đưa mọi địa chỉ IP vào tài liệu tổng quan nếu chúng được quản lý trong hệ thống kiểm kê chuyên dụng; cần có tham chiếu đủ rõ để tra cứu.
+For each zone, record name, purpose, environment, address range or network identifier, owner, criticality, key assets, and how it connects to other zones. Not every IP address needs to be listed in the overview document if managed in a dedicated inventory system; include clear enough references for lookup.
 
-### Bước 3: Ghi nhận luồng đi qua từng ranh giới
+### Step 3: Record flows crossing each boundary
 
-Với mỗi luồng, xác định nguồn, đích, chiều đi, giao thức, cổng, mục đích, danh tính liên quan, dữ liệu được truyền và cơ chế kiểm soát. Phân biệt luồng được yêu cầu bởi nghiệp vụ với luồng chỉ tồn tại do cấu hình mặc định hoặc lịch sử triển khai.
+For each flow, identify source, destination, direction, protocol, port, purpose, associated identity, transmitted data, and control mechanisms. Distinguish business-required flows from flows existing only due to default configurations or deployment history.
 
-Một rule cho phép `0.0.0.0/0` đến một listener không tự mô tả toàn bộ khả năng tiếp cận. Cần đối chiếu listener, định tuyến, rule ở các lớp mạng, chính sách gateway và cấu hình dịch vụ đích. Tương tự, một rule nội bộ rộng có thể tạo kết nối ngoài dự kiến giữa nhiều vùng.
+A rule allowing `0.0.0.0/0` to a listener does not fully describe reachability on its own. Cross-check listeners, routing, rules across network layers, gateway policies, and target service configurations. Similarly, an overly broad internal rule can create unintended connections across multiple zones.
 
-### Bước 4: Xác định điểm kiểm soát và chủ sở hữu
+### Step 4: Identify control points and owners
 
-Đánh dấu nơi chính sách được thực thi: firewall vật lý hoặc ảo, ACL, security group, network ACL, cloud firewall, network policy, proxy, WAF hay gateway. Ghi rõ nhóm chịu trách nhiệm thay đổi rule, nhóm sở hữu tài sản đích và quy trình phê duyệt kết nối.
+Mark where policies are enforced: physical or virtual firewalls, ACLs, security groups, network ACLs, cloud firewalls, network policies, proxies, WAFs, or gateways. Record the team responsible for changing rules, the team owning destination assets, and the connection approval process.
 
-Nếu một luồng đi qua nhiều lớp kiểm soát, hãy ghi lại từng lớp có ý nghĩa. Không giả định một firewall duy nhất bảo vệ toàn bộ đường đi.
+If a flow traverses multiple control layers, document each meaningful layer. Do not assume a single firewall protects the entire path.
 
-### Bước 5: Đối chiếu với trạng thái đang chạy
+### Step 5: Reconcile against running state
 
-So sánh tài liệu với cấu hình được triển khai và dữ liệu quan sát hợp lệ như flow log, firewall log, DNS log hoặc telemetry từ nền tảng. Xác minh những kết nối được mô tả là cần thiết có đang hoạt động và những kết nối bị cấm không xuất hiện ngoài dự kiến.
+Compare documentation with deployed configurations and authorized observational data such as flow logs, firewall logs, DNS logs, or platform telemetry. Verify that connections documented as necessary are active and prohibited connections do not appear unexpectedly.
 
-Việc quét hoặc thử kết nối chủ động chỉ được thực hiện trên dải địa chỉ, thời gian và hệ thống đã được cho phép. Với tài sản của đối tác hoặc nhà cung cấp, cần có phạm vi và sự chấp thuận tương ứng.
+Active scanning or connection testing may only be performed on authorized address ranges, time windows, and systems. For partner or vendor assets, obtain corresponding scope and approval.
 
-## 4. Mẫu thông tin cần ghi cho một ranh giới mạng
+## 4. Information template for a network boundary
 
-Một bản đồ có ích phải cho biết không chỉ ranh giới nằm ở đâu mà còn chính sách nào đang áp dụng và ai chịu trách nhiệm. Có thể dùng cấu trúc sau trong CMDB, hệ thống quản lý cấu hình hoặc tài liệu kiến trúc:
+A useful map must show not only where the boundary lies, but also which policies apply and who is accountable. The following structure can be used in a CMDB, configuration management system, or architecture documentation:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 |---|---|
-| Boundary ID và tên | Định danh duy nhất, tên dễ nhận biết |
-| Vùng nguồn và vùng đích | Hai miền mạng được phân tách |
-| Tài sản liên quan | Gateway, firewall, workload hoặc dịch vụ đi qua ranh giới |
-| Hướng lưu lượng | Ingress, egress hoặc east-west; một chiều hay hai chiều |
-| Giao thức và cổng | Chỉ rõ giao thức, cổng và listener liên quan |
-| Mục đích | Nhu cầu nghiệp vụ hoặc vận hành của kết nối |
-| Chính sách | Rule cho phép/chặn, điều kiện nguồn, đích và danh tính |
-| Dữ liệu và mức độ nhạy cảm | Loại dữ liệu có thể đi qua ranh giới |
-| Chủ sở hữu | Nhóm quản lý mạng và chủ sở hữu dịch vụ |
-| Bằng chứng | Nguồn cấu hình, log hoặc ticket phê duyệt |
-| Lần xác minh gần nhất | Thời điểm, người xác minh và kết quả |
+| Boundary ID and name | Unique identifier, recognizable name |
+| Source zone and destination zone | Two separated network domains |
+| Related assets | Gateways, firewalls, workloads, or services crossing the boundary |
+| Traffic direction | Ingress, egress, or east-west; one-way or two-way |
+| Protocol and port | Specify protocols, ports, and relevant listeners |
+| Purpose | Business or operational need for the connection |
+| Policy | Allow/deny rules, source, destination, and identity conditions |
+| Data and sensitivity level | Types of data allowed to cross the boundary |
+| Owners | Network management team and service owners |
+| Evidence | Configuration source, logs, or approval tickets |
+| Last verified | Timestamp, verifier, and outcome |
 
-Ví dụ, thay vì ghi “backend được kết nối database”, hãy mô tả “nhóm workload backend production được phép mở kết nối TCP đến listener cơ sở dữ liệu production trên cổng đã được phê duyệt; các mạng người dùng và workload development không có đường kết nối tương ứng; rule do nhóm nền tảng quản lý và được xác minh bằng cấu hình cùng flow log”. Mô tả cụ thể giúp người đọc đánh giá được phạm vi truy cập và kiểm tra được bằng chứng.
+For example, instead of writing "backend can connect to database," describe "the production backend workload group is permitted to open TCP connections to the production database listener on the approved port; user networks and development workloads have no corresponding connection path; rules are managed by the platform team and verified via configuration and flow logs." Concrete descriptions allow readers to evaluate access scope and inspect evidence.
 
-## 5. Ví dụ: phân vùng mạng cho một cửa hàng trực tuyến
+## 5. Example: network zoning for an online store
 
-Giả sử một cửa hàng trực tuyến có website công khai, API, dịch vụ đơn hàng, cơ sở dữ liệu, hệ thống quản trị và pipeline triển khai. Có thể mô hình hóa các vùng và luồng chính như sau:
+Suppose an online store has a public website, API, order service, database, administrative system, and deployment pipeline. The primary zones and flows can be modeled as follows:
 
 ~~~mermaid
 flowchart LR
-    Internet["Internet / khách hàng"] --> Edge["Vùng biên: CDN, WAF, Load Balancer"]
-    Edge --> App["Vùng ứng dụng: Web và API"]
-    App --> Data["Vùng dữ liệu: Database"]
-    App --> Queue["Vùng tích hợp: Message Broker"]
-    Queue --> Worker["Vùng xử lý: Worker"]
+    Internet["Internet / customers"] --> Edge["Edge zone: CDN, WAF, Load Balancer"]
+    Edge --> App["Application zone: Web and API"]
+    App --> Data["Data zone: Database"]
+    App --> Queue["Integration zone: Message Broker"]
+    Queue --> Worker["Processing zone: Worker"]
     Worker --> Data
-    Admin["Mạng quản trị / Bastion"] --> Control["Control Plane / máy chủ quản trị"]
+    Admin["Admin network / Bastion"] --> Control["Control Plane / admin servers"]
     Control --> App
-    Partner["Mạng đối tác thanh toán"] --> PartnerGW["Gateway tích hợp"]
+    Partner["Payment partner network"] --> PartnerGW["Integration gateway"]
     PartnerGW --> App
     CI["CI/CD"] --> Registry["Artifact Registry"]
     Registry --> App
 ~~~
 
-Sơ đồ trên là mô hình khái niệm. Khi triển khai, một vùng có thể trải qua nhiều subnet hoặc tài khoản cloud, và một thành phần có thể có nhiều giao diện mạng. Cần bổ sung chi tiết định tuyến và chính sách thực tế trước khi dùng sơ đồ làm căn cứ thay đổi cấu hình.
+The diagram above is a conceptual model. When deployed, one zone may span multiple subnets or cloud accounts, and a component may have multiple network interfaces. Actual routing and policy details must be added before using the diagram as the basis for configuration changes.
 
-Một số câu hỏi cần trả lời cho mô hình này:
+Questions to answer for this model:
 
-- Internet có thể kết nối trực tiếp đến database hoặc worker không, hay chỉ đến listener ở vùng biên?
-- API có thể truy cập mọi cổng của database hay chỉ listener cần thiết?
-- Worker có được phép kết nối Internet tùy ý không, hay chỉ đến các dịch vụ đã phê duyệt?
-- Kết nối đối tác có bị giới hạn ở gateway tích hợp và các API cần dùng không?
-- Mạng quản trị có tách khỏi đường truy cập của khách hàng không? Ai được phép vào bastion?
-- Pipeline có thể truy cập control plane hoặc máy chủ production bằng quyền nào?
+- Can the Internet connect directly to the database or workers, or only to listeners in the edge zone?
+- Can the API access every port on the database or only the required listener?
+- Are workers allowed arbitrary Internet access, or only to approved services?
+- Are partner connections restricted to the integration gateway and required APIs?
+- Is the administrative network separated from customer access paths? Who is allowed into the bastion?
+- Under what privileges can the pipeline access the control plane or production servers?
 
-### Một đường tấn công có thể phát sinh từ ranh giới quá rộng
+### An attack path that can arise from overly broad boundaries
 
-Giả sử một máy chủ ứng dụng bị xâm phạm. Nếu rule mạng cho phép mọi máy trong subnet ứng dụng kết nối đến tất cả cổng của database, tác nhân có thể thử tiếp cận nhiều dịch vụ dữ liệu hơn nhu cầu của ứng dụng. Nếu cùng subnet còn chứa worker có quyền cao, phạm vi di chuyển ngang có thể tiếp tục mở rộng.
+Suppose an application server is compromised. If network rules allow every machine in the application subnet to connect to all ports on the database, an actor can probe more data services than the application requires. If the same subnet also hosts highly privileged workers, lateral movement can expand further.
 
-Khi đó, vấn đề không chỉ là máy chủ ứng dụng có lỗ hổng. Cấu hình ranh giới đã tạo điều kiện để một điểm bị xâm phạm tiếp cận nhiều tài sản khác. Có thể giảm đường đi bằng cách tách nhóm workload, giới hạn nguồn và đích, chỉ cho phép giao thức cần thiết, dùng danh tính dịch vụ phù hợp và giám sát các kết nối bất thường. Kiểm soát mạng bổ trợ cho xác thực và phân quyền ở tầng ứng dụng; nó không thay thế việc kiểm tra quyền trên từng yêu cầu và từng dữ liệu.
+In that scenario, the issue is not solely that the application server had a vulnerability. Boundary configuration enabled a single compromised point to reach many other assets. Paths can be reduced by separating workload groups, restricting sources and destinations, allowing only necessary protocols, using appropriate service identities, and monitoring anomalous connections. Network controls complement application-layer authentication and authorization; they do not replace checking permissions on every request and every piece of data.
 
-## 6. Nguyên tắc thiết kế ranh giới mạng an toàn
+## 6. Principles for secure network boundary design
 
-Khi thiết kế hoặc rà soát ranh giới, hãy áp dụng các nguyên tắc sau:
+When designing or reviewing boundaries, apply the following principles:
 
-1. **Chỉ mở kết nối có mục đích rõ ràng.** Mỗi luồng cần có lý do nghiệp vụ, chủ sở hữu và đích đến xác định.
-2. **Mặc định từ chối, cho phép theo nhu cầu.** Rule rộng hoặc tạm thời cần có thời hạn, người chịu trách nhiệm và kế hoạch thu hồi.
-3. **Giới hạn cả ingress và egress.** Kiểm soát lưu lượng đi vào giúp giảm điểm tiếp xúc; kiểm soát lưu lượng đi ra giúp hạn chế liên lạc ngoài dự kiến và đường rò rỉ dữ liệu.
-4. **Phân đoạn theo chức năng và mức độ quan trọng.** Tách vùng người dùng, ứng dụng, dữ liệu, quản trị, build và môi trường thử nghiệm khi có khác biệt về quyền hoặc rủi ro.
-5. **Giảm khả năng di chuyển ngang.** Một workload chỉ nên tiếp cận những dịch vụ nó cần, kể cả khi các thành phần cùng nằm trong mạng riêng.
-6. **Bảo vệ riêng đường quản trị.** Dùng nguồn truy cập giới hạn, xác thực mạnh, ghi log và quy trình cấp quyền phù hợp.
-7. **Kết hợp mạng với danh tính.** Xác minh danh tính workload hoặc người dùng ở những nơi phù hợp; vị trí mạng không phải bằng chứng duy nhất để tin cậy.
-8. **Theo dõi thay đổi và cấu hình lệch chuẩn.** Rule mới, peering mới, route mới hoặc dịch vụ chuyển sang public cần được phát hiện, phê duyệt và cập nhật bản đồ.
+1. **Only open connections with a clear purpose.** Every flow must have a business justification, owner, and defined destination.
+2. **Deny by default, permit by need.** Broad or temporary rules need an expiration, an accountable person, and a revocation plan.
+3. **Restrict both ingress and egress.** Controlling inbound traffic reduces exposure; controlling outbound traffic limits unintended communications and data exfiltration paths.
+4. **Segment by function and criticality.** Separate user, application, data, administrative, build, and test zones when privileges or risks differ.
+5. **Reduce lateral movement.** A workload should reach only the services it needs, even when components share a private network.
+6. **Protect administrative paths separately.** Use restricted access sources, strong authentication, logging, and proper access provisioning processes.
+7. **Combine networking with identity.** Verify workload or user identity where appropriate; network location is not sole proof of trust.
+8. **Monitor changes and configuration drift.** New rules, peering, routes, or services becoming public must be detected, approved, and updated in the map.
 
-Không phải mọi hệ thống đều cần chia thành thật nhiều subnet hoặc áp dụng cùng một sản phẩm kiểm soát. Thiết kế cần cân bằng mức cô lập, độ phức tạp vận hành, độ trễ, tính sẵn sàng và khả năng quan sát. Điều quan trọng là mỗi đường kết nối quan trọng đều có mục đích, phạm vi và người chịu trách nhiệm rõ ràng.
+Not every system needs to be split into a huge number of subnets or use the exact same control product. Design must balance isolation level, operational complexity, latency, availability, and observability. What matters is that every significant connection path has a clear purpose, scope, and accountable owner.
 
-## 7. Xác minh và theo dõi ranh giới theo thời gian
+## 7. Verifying and tracking boundaries over time
 
-Ranh giới mạng có thể thay đổi khi triển khai dịch vụ mới, thêm subnet, mở listener, cập nhật route, kết nối tài khoản cloud hoặc cấp quyền cho đối tác. Vì vậy, việc lập bản đồ cần gắn với vòng đời thay đổi.
+Network boundaries can change when deploying new services, adding subnets, opening listeners, updating routes, connecting cloud accounts, or granting partner access. Therefore, mapping must be tied to the change lifecycle.
 
-Một quy trình rà soát thực tế có thể gồm:
+A practical review process can include:
 
-- **Trước thay đổi:** xác định vùng nguồn, vùng đích, giao thức, mục đích, chủ sở hữu và tác động đến các ranh giới hiện có.
-- **Khi phê duyệt:** kiểm tra rule có giới hạn đúng nguồn/đích, có thời hạn nếu chỉ phục vụ tạm thời và có phương án rollback.
-- **Sau triển khai:** đối chiếu cấu hình thực tế, kiểm tra kết nối cần thiết và xác nhận các đường không được phép vẫn bị chặn.
-- **Định kỳ:** rà soát rule không còn được sử dụng, đích egress không rõ chủ sở hữu, kết nối đối tác hết hạn và quyền quản trị quá rộng.
-- **Khi có sự cố:** dùng bản đồ và log để xác định các vùng có thể đã tiếp cận, sau đó thu hẹp phạm vi điều tra theo bằng chứng.
+- **Before change:** identify source zone, destination zone, protocol, purpose, owner, and impact on existing boundaries.
+- **Upon approval:** verify rules constrain the proper source/destination, have an expiration if temporary, and have a rollback plan.
+- **After deployment:** reconcile actual configuration, test required connectivity, and confirm unauthorized paths remain blocked.
+- **Periodically:** review unused rules, unowned egress destinations, expired partner connections, and overly broad administrative access.
+- **During incidents:** use the map and logs to identify zones potentially reached, then narrow the investigation scope based on evidence.
 
-Một số chỉ số hỗ trợ quản lý gồm số luồng được phê duyệt nhưng chưa có chủ sở hữu, số rule cho phép nguồn hoặc đích quá rộng, số kết nối public chưa được xác nhận, số kết nối tạm thời quá hạn và tỷ lệ ranh giới có bằng chứng xác minh gần đây. Các chỉ số này cần được xem cùng mức độ quan trọng của tài sản và chất lượng dữ liệu; số rule giảm không tự động chứng minh hệ thống an toàn hơn.
+Helpful management metrics include the number of approved flows without an owner, rules permitting overly broad sources or destinations, unverified public connections, overdue temporary connections, and the percentage of boundaries with recent verification evidence. These metrics must be evaluated alongside asset criticality and data quality; fewer rules alone do not prove a system is more secure.
 
-## 8. Sai lầm thường gặp
+## 8. Common mistakes
 
-- **Cho rằng mạng nội bộ là đáng tin cậy:** máy nội bộ, tài khoản VPN hoặc workload vẫn có thể bị xâm phạm.
-- **Chỉ xem xét lưu lượng đi vào:** bỏ qua egress và các kết nối east-west có thể tạo đường tấn công đáng kể.
-- **Coi subnet là ranh giới bảo mật hoàn chỉnh:** subnet chỉ là một phần của kiến trúc; cần xác minh route, rule và chính sách thực thi.
-- **Nhầm kết nối riêng tư với kết nối an toàn:** private peering hoặc VPN vẫn cần giới hạn dải mạng, dịch vụ và danh tính.
-- **Bỏ qua control plane:** đường quản trị cloud, Kubernetes và CI/CD có thể tác động đến nhiều tài sản dù không phục vụ lưu lượng người dùng.
-- **Không kiểm tra cấu hình đang chạy:** sơ đồ cũ có thể không phản ánh rule hoặc kết nối hiện tại.
-- **Không gắn chủ sở hữu và thời điểm rà soát:** rule tồn tại lâu sau khi nhu cầu ban đầu kết thúc.
-- **Dựa hoàn toàn vào firewall:** kiểm soát mạng không thay thế xác thực, phân quyền, mã hóa và kiểm soát ở tầng ứng dụng.
+- **Assuming the internal network is trusted:** internal machines, VPN accounts, or workloads can still be compromised.
+- **Examining only inbound traffic:** ignoring egress and east-west connections can leave significant attack paths open.
+- **Treating a subnet as a complete security boundary:** a subnet is only part of the architecture; routes, rules, and enforcement policies must be verified.
+- **Confusing a private connection with a secure connection:** private peering or VPNs still require restricting network ranges, services, and identities.
+- **Overlooking the control plane:** cloud, Kubernetes, and CI/CD management paths can impact many assets without serving user traffic.
+- **Failing to check running configurations:** outdated diagrams may not reflect current rules or connections.
+- **Omitting owners and review dates:** rules persist long after the original need ends.
+- **Relying entirely on firewalls:** network controls do not replace authentication, authorization, encryption, and application-layer controls.
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-1. Một API chỉ được công bố qua load balancer có những ranh giới mạng nào cần ghi nhận từ Internet đến dịch vụ đích?
-2. Vì sao cần kiểm soát cả lưu lượng east-west và egress khi một máy chủ ứng dụng bị xâm phạm?
-3. Một kết nối VPN từ đối tác vào cloud có đủ căn cứ để cho phép truy cập toàn bộ subnet nội bộ không? Cần bổ sung những thông tin nào?
-4. Hai pod nằm ở hai namespace khác nhau có chắc chắn bị cô lập mạng không? Bạn sẽ xác minh bằng nguồn cấu hình và bằng chứng nào?
-5. Khi một rule firewall tạm thời được mở để xử lý sự cố, những thông tin nào cần lưu để bảo đảm rule được rà soát và thu hồi?
+1. For an API published only behind a load balancer, which network boundaries must be documented from the Internet to the target service?
+2. Why must both east-west and egress traffic be controlled if an application server is compromised?
+3. Is a VPN connection from a partner into the cloud sufficient grounds to allow access to an entire internal subnet? What additional information is needed?
+4. Are two pods in different namespaces guaranteed to be network-isolated? Which configuration sources and evidence would you use to verify?
+5. When a temporary firewall rule is opened for incident response, what information must be recorded to ensure the rule is reviewed and revoked?
 
-Khi trả lời được các câu hỏi này, bạn có thể mô tả ranh giới mạng như những điểm phân chia có chính sách giữa các vùng kết nối, xác định các luồng được phép đi qua và đánh giá phạm vi tiếp cận của từng tài sản. Đây là nền tảng để kiểm kê attack surface trên mạng, giới hạn đường di chuyển của tác nhân và duy trì phạm vi kiểm thử phù hợp khi kiến trúc thay đổi.
+Once you can answer these questions, you can describe network boundaries as policy-enforced dividing points between connectivity zones, identify permitted flows, and evaluate each asset's reachability scope. This provides the foundation for inventorying network attack surfaces, limiting actor movement paths, and maintaining proper testing scope as architectures evolve.

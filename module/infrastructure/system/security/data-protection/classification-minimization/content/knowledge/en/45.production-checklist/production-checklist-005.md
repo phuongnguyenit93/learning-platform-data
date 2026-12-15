@@ -1,201 +1,201 @@
-# Đã gán data owner: checklist production xác minh quyền sở hữu và trách nhiệm dữ liệu
+# Data Owner Assigned: Production Checklist Verifying Data Ownership and Accountability
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học **Đã gán data owner**, người học có thể:
+After the **Data owner assigned** lesson, learners will be able to:
 
-1. Giải thích vì sao **có data owner thực sự được xác minh** là một production gate cho chương trình phân loại và tối thiểu hóa dữ liệu, khác với ô owner không rỗng.
-2. Phân biệt **data owner**, business/process owner, data steward, technical/system owner, security lead, privacy officer, legal/DPO khi áp dụng, vendor owner và production incident commander.
-3. Xây dựng **owner registry** với stable principal/group reference, organizational authority, domain, asset/copy scope, effective dates, delegate, backup, acceptance và evidence.
-4. Đo **coverage của ownership** trên data inventory độc lập, bao gồm bảng/cột, events, exports, logs, search, analytics, AI/RAG, SaaS, backup, test clones và dữ liệu derived.
-5. Thiết kế quy trình **assignment, owner acknowledgement, challenge, attestation, escalation, revalidation và succession** cho assets có nhiều team hoặc không còn chủ sở hữu.
-6. Kiểm tra data owner có thực sự xác nhận **classification, necessity, purpose, recipient, access policy, retention/legal hold, deletion và copy lineage** hay không; không đẩy mọi quyết định pháp lý/kỹ thuật lên một chức danh.
-7. Tạo **go/no-go criteria** cho production release, migration, new schema, recipient, AI feature và decommission; phân biệt chưa có owner, owner chưa xác nhận, owner không có authority và owner hết hiệu lực.
-8. Minh họa với **Mermaid, SQL, YAML, Java/Spring Boot-style pseudocode, Gherkin, synthetic scenarios và dashboard metrics**.
-9. Phát hiện các anti-pattern như **orphaned data, shared inbox/alias làm owner, auto-approve, owner mặc định cho tất cả, không có delegate, vendor bị nhầm là accountable owner, owner tự sign off high-risk exception**.
-10. Chuẩn bị **runbook production readiness, incident/on-call, ownership transfer, exception expiry và periodic assurance** với evidence không làm lộ dữ liệu cá nhân.
+1. Explain why **having a genuinely verified data owner** is a production gate for a data classification and minimization program, differing from a non-empty owner cell.
+2. Distinguish **data owner**, business/process owner, data steward, technical/system owner, security lead, privacy officer, legal/DPO where applicable, vendor owner, and production incident commander.
+3. Build an **owner registry** with stable principal/group references, organizational authority, domain, asset/copy scope, effective dates, delegates, backups, acceptance, and evidence.
+4. Measure **ownership coverage** against an independent data inventory, covering tables/columns, events, exports, logs, search, analytics, AI/RAG, SaaS, backups, test clones, and derived data.
+5. Design workflows for **assignment, owner acknowledgement, challenge, attestation, escalation, revalidation, and succession** for multi-team or ownerless assets.
+6. Verify whether the data owner actually confirmed **classification, necessity, purpose, recipients, access policy, retention/legal hold, deletion, and copy lineage**, without pushing all legal/technical decisions onto one title.
+7. Create **go/no-go criteria** for production releases, migrations, new schemas, recipients, AI features, and decommissioning; distinguish missing owners, unconfirmed owners, owners lacking authority, and expired owners.
+8. Illustrate with **Mermaid, SQL, YAML, Java/Spring Boot-style pseudocode, Gherkin, synthetic scenarios, and dashboard metrics**.
+9. Detect anti-patterns such as **orphaned data, shared inbox/alias as owner, auto-approval, one default owner for everything, missing delegates, mistaking a vendor for the accountable owner, and owner self-signing high-risk exceptions**.
+10. Prepare **runbooks for production readiness, incident/on-call, ownership transfer, exception expiry, and periodic assurance** with evidence that does not expose personal data.
 
-> **Tiêu chí cốt lõi:** “Đã gán data owner” chỉ đạt khi một authority được xác minh **chấp nhận trách nhiệm cho đúng tập dữ liệu và hoạt động xử lý**, có quyền ra quyết định trong phạm vi được giao, có kênh liên hệ/escalation thực tế và có evidence còn hiệu lực. Một trường dữ liệu ownerName khác NULL **không** đủ để chứng minh production-ready.
+> **Core Criterion:** “Data owner assigned” passes only when a verified authority **accepts accountability for the exact dataset and processing activity**, holds decision rights within the assigned scope, has working contact/escalation channels, and has valid current evidence. A non-NULL `ownerName` field is **not** enough to prove production readiness.
 
-Bài thuộc chương **Checklist production** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**: thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, mục đích sử dụng, phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa và bảo vệ logs/bản sao/dữ liệu thử nghiệm trong suốt vòng đời.
+This lesson belongs to the **Production checklist** chapter of module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**: designing data classification and minimization policies from inventorying, sensitivity labeling, usage purposes, and sharing scope to masking, collection restriction, retention, deletion, and protecting logs/copies/test data across the entire lifecycle.
 
-**Giới hạn:** Vai trò và quyền quyết định của data owner phụ thuộc tổ chức, quy định, hợp đồng và hệ thống. “Data owner” trong bài là một **vai trò accountability được tổ chức định nghĩa**, không mặc nhiên là controller/processor theo pháp luật hoặc chủ thể có quyền sở hữu pháp lý đối với dữ liệu cá nhân. Các thời hạn, labels, mẫu policy và ví dụ là học liệu; phải được người có thẩm quyền phê duyệt trước khi áp dụng production. Nội dung không khuyến khích đọc raw dữ liệu ngoài quyền để xác minh owner.
+**Limitations:** Data owner roles and decision rights depend on the organization, regulations, contracts, and systems. “Data owner” in this lesson is an **organization-defined accountability role**, not automatically the legal controller/processor or an entity holding legal property rights over personal data. Timeframes, labels, policy templates, and examples are educational material and must be approved by an authorized person before production use. The content does not encourage reading raw data outside authorized permissions to verify owners.
 
-## 1. Checklist production “Đã gán data owner” nghĩa là gì?
+## 1. What does the “Data owner assigned” production checklist mean?
 
-Một điều kiện readiness yêu cầu mỗi **data asset hoặc processing flow trong scope** phải được liên kết với người/nhóm có trách nhiệm **được công nhận, còn hoạt động và có quyền quyết định phù hợp**, không để dữ liệu trôi nổi giữa team product, engineering và vendors.
+A readiness condition requiring every **in-scope data asset or processing flow** to be linked to an **acknowledged, active person/group with appropriate decision authority**, preventing data from floating unaccountably between product, engineering, and vendors.
 
-### 1.1. Owner là trách nhiệm, không chỉ metadata
+### 1.1. Ownership is accountability, not just metadata
 
-Tên trong data catalog dùng để biết hỏi ai. Nhưng nếu người đó chưa chấp thuận, đã nghỉ việc, không có quyền quyết định classification/retention hoặc không biết asset là gì, gate chưa đạt.
+A name in a data catalog tells you whom to ask. Yet if that person has not accepted it, left the company, lacks authority over classification/retention, or does not know what the asset is, the gate fails.
 
-### 1.2. Kiểm đúng phạm vi
+### 1.2. Verify the exact scope
 
-Một người sở hữu Orders domain không tự sở hữu support attachments, raw Kafka replay, vendor AI logs hoặc backup phục hồi. Registry cần rõ asset/field/copy/processing scopes và owners phối hợp.
+Someone owning the Orders domain does not automatically own support attachments, raw Kafka replays, vendor AI logs, or recovery backups. The registry must state asset/field/copy/processing scopes and coordinating owners explicitly.
 
-### 1.3. Không đồng nhất với “đã gán người vận hành”
+### 1.3. Do not equate with “operator assigned”
 
-Database administrator có thể backup/restore, nhưng không nhất thiết có thẩm quyền quyết business purpose hay dữ liệu nào cần xóa theo luật. Technical operator và accountable data owner có thể khác.
+A database administrator can run backups/restores, yet does not necessarily hold authority over business purposes or which data must be deleted by law. Technical operators and accountable data owners may differ.
 
-### 1.4. Production gate khác compliance certificate
+### 1.4. A production gate differs from a compliance certificate
 
-Một ownership gate đạt là **đầu vào quản trị quan trọng**; nó không chứng minh data được thu đúng mục đích, control đã thực thi, vendor đã xóa mọi bản sao hoặc toàn tổ chức tuân thủ mọi luật.
+Passing an ownership gate is a **critical governance input**; it does not prove data was collected for the right purpose, controls are enforced, vendors deleted all copies, or the entire organization complies with all laws.
 
-### 1.5. Tại sao chủ đề quan trọng?
+### 1.5. Why does this topic matter?
 
-Khi customer yêu cầu xóa dữ liệu, DLP phát hiện field mới, logs rò PII hoặc team muốn dùng tickets để AI training, không có owner khiến review bị treo, exception vượt scope hoặc dữ liệu bị copy để “giải quyết tạm”.
+When a customer requests data deletion, DLP flags a new field, logs leak PII, or a team wants to use tickets for AI training, lacking an owner causes reviews to stall, exceptions to exceed scope, or data to be copied as a “temporary workaround”.
 
-### 1.6. Output phải reviewable
+### 1.6. Outputs must be reviewable
 
-Một kết quả tốt gồm assetRef, accountableOwnerRef, delegation/backup, scope, acceptedAt, verified authority, reviewed purposes/labels/retention, copy coverage, approval version, reviewDueAt và unresolved findings.
+A sound result contains assetRef, accountableOwnerRef, delegation/backup, scope, acceptedAt, verified authority, reviewed purposes/labels/retention, copy coverage, approval version, reviewDueAt, and unresolved findings.
 
-## 2. Các câu hỏi PASS/FAIL trước go-live
+## 2. PASS/FAIL questions before go-live
 
-| Câu hỏi | Evidence tối thiểu | Khi nào chưa đạt |
+| Question | Minimum evidence | When not yet passed |
 |---|---|---|
-| Có inventory assets/flows thuộc scope? | Independent source list + catalog diff | Chỉ liệt kê tables mà quên outputs/copies |
-| Mỗi asset có accountable owner? | Approved owner registry | ownerRef NULL/placeholder |
-| Owner là thực thể hợp lệ? | Directory/HR role hoặc authority registry được phép | User nghỉ việc, deactivated, group vô chủ |
-| Owner đã biết/chấp nhận? | Explicit acknowledgement, effective scope | Chỉ auto-assign từ người tạo table |
-| Owner có thẩm quyền? | Role/mandate, delegation | Developer tự approve lawful purpose |
-| Owner hiểu dữ liệu? | Reviewed semantic categories/fields | Không biết field chứa gì |
-| Mục đích có owner quyết? | Processing activity and necessity record | “Just in case” không được challenge |
-| Label và data handling được review? | Label version/owner decision | Blanket PUBLIC/UNKNOWN |
-| Retention/hold có authority? | Approved lifecycle references | TTL theo tag chung không có legal review |
-| External recipients/copies có owner? | Data-flow and vendor schedule | SFTP/SaaS logs không ai quản |
-| Có operational contact/deputy? | Working escalation/channel | Single ex-employee address |
-| Có effective evidence? | Runtime/API/DB/egress/lifecycle test refs | Policy được ký nhưng gateway gửi thừa |
-| Có kế hoạch revalidation? | Review triggers and due dates | Assign một lần rồi bỏ |
-| Exception được kiểm soát? | Scope/approver/expiry/mitigation | Tạm bỏ owner requirement vô hạn |
+| Are in-scope assets/flows inventoried? | Independent source list + catalog diff | Listing only tables while forgetting outputs/copies |
+| Does every asset have an accountable owner? | Approved owner registry | ownerRef NULL/placeholder |
+| Is the owner a valid entity? | Authorized directory/HR role or authority registry | Departed user, deactivated, ownerless group |
+| Does the owner know and accept? | Explicit acknowledgement, effective scope | Auto-assigned solely from table creator |
+| Does the owner have authority? | Role/mandate, delegation | Developer self-approving lawful purpose |
+| Does the owner understand the data? | Reviewed semantic categories/fields | Unaware what fields contain |
+| Do purposes have deciding owners? | Processing activity and necessity record | “Just in case” left unchallenged |
+| Are labels and data handling reviewed? | Label version/owner decision | Blanket PUBLIC/UNKNOWN |
+| Do retention/holds have authority? | Approved lifecycle references | Generic TTL tag lacking legal review |
+| Do external recipients/copies have owners? | Data-flow and vendor schedule | SFTP/SaaS logs unmanaged |
+| Is there an operational contact/deputy? | Working escalation/channel | Single ex-employee address |
+| Is there effective evidence? | Runtime/API/DB/egress/lifecycle test refs | Policy signed yet gateway over-sends |
+| Is there a revalidation plan? | Review triggers and due dates | Assigned once and abandoned |
+| Are exceptions controlled? | Scope/approver/expiry/mitigation | Temporarily waiving owner requirement indefinitely |
 
-### 2.1. Một câu hỏi có thể có nhiều mức kết quả
+### 2.1. A single question can have tiered outcomes
 
-Dùng PASS_VERIFIED, PASS_WITH_LIMITATIONS, FAIL_BLOCKER, REVIEW_REQUIRED, NOT_APPLICABLE_WITH_REASON và UNKNOWN. Không nhồi mọi thứ thành bool ownerAssigned=true.
+Use PASS_VERIFIED, PASS_WITH_LIMITATIONS, FAIL_BLOCKER, REVIEW_REQUIRED, NOT_APPLICABLE_WITH_REASON, and UNKNOWN. Do not cram everything into a boolean `ownerAssigned=true`.
 
-### 2.2. PASS không có nghĩa mọi risk bằng không
+### 2.2. PASS does not mean zero risk
 
-Nếu provider internal backups không xem trực tiếp, owner có thể chịu trách nhiệm theo dõi contractual/attested scope. Report limitations thay vì tự nhận đã verify từng byte.
+If provider internal backups cannot be directly inspected, the owner may remain accountable for monitoring the contractual/attested scope. Report limitations instead of claiming byte-level verification.
 
 ### 2.3. Risk-based gate
 
-Một product launch thu new sensitive categories hoặc chuyển raw data sang vendor cần stricter ownership/evidence so với một static public help page đã review. Không phải vì risk thấp mà bỏ authority.
+A product launch collecting new sensitive categories or transferring raw data to a new vendor requires stricter ownership/evidence than a reviewed static public help page. Low risk does not mean discarding authority.
 
-### 2.4. Release còn có các gates khác
+### 2.4. Releases also have other gates
 
-Ownership gate không thay vulnerability, privacy-by-design, consent/legal assessment, fieldset tests, security review, incident readiness, accessibility hay business quality checks.
+An ownership gate does not replace vulnerability, privacy-by-design, consent/legal assessment, fieldset tests, security review, incident readiness, accessibility, or business quality checks.
 
-### 2.5. Evidence phải time-bound
+### 2.5. Evidence must be time-bound
 
-Một owner chấp nhận vào T1 không tự chứng minh vẫn phù hợp sau reorg, schema V2, new AI purpose, new subprocessor hoặc ngày hết delegation.
+An owner acceptance at T1 does not prove continued validity after a reorg, schema V2, new AI purpose, new subprocessor, or delegation expiry.
 
-## 3. Data owner là ai, làm gì và không làm gì?
+## 3. Who is a data owner, and what do they do or not do?
 
-### 3.1. Accountable owner cho một data domain/asset
+### 3.1. Accountable owner for a data domain/asset
 
-Data owner có thể là người đại diện nghiệp vụ có quyền xác định domain semantics, data quality objectives, classification, use requirements và quyết định disposition theo quy trình được tổ chức giao.
+A data owner can be a business representative authorized to define domain semantics, data quality objectives, classification, usage requirements, and disposition decisions under organization-assigned processes.
 
-### 3.2. Các trách nhiệm thường gặp
+### 3.2. Typical responsibilities
 
-- Xác nhận **dữ liệu nào thuộc phạm vi**, semantics và nguồn tạo.
-- Gắn với processing activities và accountable business owners.
-- Review data categories, sensitivity labels, field-level needs.
-- Phản biện overcollection, unnecessary copies, irrelevant fields.
-- Tham gia phê duyệt/đề xuất access, sharing recipients và acceptable projections theo authority.
-- Phối hợp legal/privacy về retention, holds, deletion và subject rights.
-- Duy trì owner/delegate khi org changes.
-- Định hướng remediation khi incident xảy ra.
-- Cung cấp attestations và evidence cho audit/review.
+- Confirm **which data is in scope**, its semantics, and origin sources.
+- Link with processing activities and accountable business owners.
+- Review data categories, sensitivity labels, and field-level needs.
+- Challenge overcollection, unnecessary copies, and irrelevant fields.
+- Participate in approving/proposing access, sharing recipients, and acceptable projections per authority.
+- Coordinate with legal/privacy on retention, holds, deletion, and subject rights.
+- Maintain owner/delegate continuity across org changes.
+- Direct remediation when incidents occur.
+- Provide attestations and evidence for audits/reviews.
 
-### 3.3. Không tự là data subject “chủ sở hữu dữ liệu”
+### 3.3. Not the data subject as “owner of personal data”
 
-Một công ty gọi nhân viên là data owner **không** xóa quyền của subject hoặc nghĩa vụ của organization/controller. Data owner chịu accountability **nội bộ**, không có quyền tùy ý bán/chia sẻ personal data.
+Calling an employee a data owner **does not** erase subject rights or organization/controller obligations. A data owner carries **internal accountability**, with no right to arbitrarily sell or share personal data.
 
-### 3.4. Không nhất thiết viết SQL/policy
+### 3.4. Does not necessarily write SQL/policies
 
-Engineering/SRE có thể thực thi; data steward quản catalog; security thiết kế PEP/controls; owner chịu trách nhiệm quyết định chuyên môn/nguồn lực theo charter và hợp tác xác minh.
+Engineering/SRE can implement; data stewards manage the catalog; security designs PEPs/controls; the owner is accountable for domain decisions/resources per charter and cooperating on verification.
 
-### 3.5. Không tự quyết legal validity
+### 3.5. Does not unilaterally decide legal validity
 
-Legal/DPO khi áp dụng xác định/đánh giá nghĩa vụ; approval nội bộ không tạo lawful basis hoặc miễn mandatory rights/holds. Data owner phải tìm đúng function có thẩm quyền.
+Legal/DPO where applicable determine/assess obligations; internal approval does not create a lawful basis or waive mandatory rights/holds. The data owner must engage the right authorized functions.
 
-### 3.6. Không tự đọc mọi raw records
+### 3.6. Does not automatically read all raw records
 
-Accountability không cấp READ_ALL. Owner có thể xác nhận thông qua metadata, data dictionary, protected/synthetic samples và scoped evidence; raw read theo least privilege.
+Accountability does not grant READ_ALL. Owners can validate using metadata, data dictionaries, protected/synthetic samples, and scoped evidence; raw reads follow least privilege.
 
-## 4. Phân biệt các vai trò lân cận
+## 4. Distinguishing adjacent roles
 
-| Vai trò | Trách nhiệm chính | Không thay thế |
+| Role | Primary responsibility | Does not replace |
 |---|---|---|
-| Data owner | Accountable semantics, ownership và domain data decisions theo charter | Legal controller, system admin |
-| Business/process owner | Mục đích nghiệp vụ/necessity và outcome | Field classification reviewer khi thiếu expertise |
-| Data steward | Catalog, quality, label maintenance, phối hợp owners | Final authority nếu chưa được ủy quyền |
-| System/application owner | Dịch vụ, availability, deployment, app lifecycle | Data-purpose/retention decision |
-| Database/platform owner | Hạ tầng, backup, permissions technical | Data subject/legal requirements |
+| Data owner | Accountable semantics, ownership, and domain data decisions per charter | Legal controller, system admin |
+| Business/process owner | Business purpose/necessity and outcomes | Field classification reviewer when lacking expertise |
+| Data steward | Catalog, quality, label maintenance, owner coordination | Final authority unless delegated |
+| System/application owner | Service, availability, deployment, app lifecycle | Data-purpose/retention decisions |
+| Database/platform owner | Infrastructure, backups, technical permissions | Data subject/legal requirements |
 | Security control owner | Threats, IAM, DLP, incident containment | Business necessity |
-| Privacy officer | Advice/challenge, governance, incident/rights coordination | Owner của mọi dataset |
-| DPO nếu được bổ nhiệm | Nhiệm vụ riêng theo luật áp dụng | Người tự quyết mọi business purposes |
-| Legal counsel/compliance | Nghĩa vụ pháp lý, contracts, holds | Technical runtime enforcement |
-| Vendor/procurement owner | Terms, contract lifecycle/subprocessors | Full visibility của provider internals |
-| Processor/operator | Xử lý theo role/instructions phù hợp | Accountable controller business purpose |
-| Incident commander/on-call | Điều phối ứng phó vận hành | Permanent data owner designation |
+| Privacy officer | Advice/challenge, governance, incident/rights coordination | Owner of every dataset |
+| DPO if appointed | Distinct statutory duties under applicable law | Person deciding all business purposes |
+| Legal counsel/compliance | Legal obligations, contracts, holds | Technical runtime enforcement |
+| Vendor/procurement owner | Terms, contract lifecycle/subprocessors | Full visibility of provider internals |
+| Processor/operator | Processes per appropriate role/instructions | Accountable controller business purpose |
+| Incident commander/on-call | Coordinates operational response | Permanent data owner designation |
 
-### 4.1. Một người có thể giữ nhiều vai trò?
+### 4.1. Can one person hold multiple roles?
 
-Có thể trong tổ chức nhỏ nếu charter và independence/conflict rules cho phép. Đối với high-risk approval cần separation-of-duties hoặc compensating review; đặc biệt lưu ý statutory DPO constraints khi áp dụng.
+Possible in small organizations if charter and independence/conflict rules allow. High-risk approvals require separation of duties or compensating reviews; pay particular attention to statutory DPO constraints where applicable.
 
-### 4.2. Không có data owner vì “có DBA” là lỗi phổ biến
+### 4.2. Lacking a data owner because “we have a DBA” is a common mistake
 
-DBA biết restore process nhưng không phải người quyết schema field cần thiết cho marketing, retention của support attachment hoặc vendor training terms.
+A DBA knows restore procedures, yet is not the person deciding which schema fields are necessary for marketing, retention of support attachments, or vendor training terms.
 
-### 4.3. Không có data owner vì “privacy team đã duyệt” cũng sai
+### 4.3. Lacking a data owner because “privacy team approved” is also wrong
 
-Privacy review không tự biến privacy officer thành owner của toàn domain. Business owner vẫn phải giải trình purpose và trách nhiệm.
+A privacy review does not turn the privacy officer into the owner of an entire domain. Business owners must still justify purpose and accountability.
 
-### 4.4. Vendor làm operator không đồng nghĩa owner nội bộ
+### 4.4. Vendor acting as operator does not replace internal owner
 
-Vendor giữ dữ liệu hoặc cung cấp SaaS API không có nghĩa tổ chức được miễn owner cho flow đó. Contract roles phải được đánh giá độc lập theo thực tế và luật.
+A vendor holding data or providing a SaaS API does not exempt the organization from having an internal owner for that flow. Contract roles must be assessed independently based on facts and law.
 
-### 4.5. Reviewer, requester và approver phải xác định
+### 4.5. Reviewer, requester, and approver must be distinct
 
-Người tạo asset không nên tự ghi “reviewed by data owner” nếu owner chưa acknowledged hoặc không có authority. Audit cần identity đã xác minh và nguồn approval.
+An asset creator should not write “reviewed by data owner” if the owner never acknowledged it or lacks authority. Audits need verified identity and approval provenance.
 
-## 5. Owner khác contact, assignee và operator
+## 5. Owner vs. contact, assignee, and operator
 
-### 5.1. Named owner chưa đủ
+### 5.1. A named owner is insufficient
 
-ownerEmail=user@example.invalid có thể là demo, alias cũ, forwarding mailbox hoặc không còn user trong directory. Validation phải kiểm **principal/group identity và role**.
+`ownerEmail=user@example.invalid` may be a demo address, old alias, forwarding mailbox, or inactive directory user. Validation must check **principal/group identity and role**.
 
-### 5.2. Team/group owner khi nào hợp lý?
+### 5.2. When is a team/group owner reasonable?
 
-Một accountable team có thể hợp lệ nếu governance charter cho phép và có:
-- Named accountable lead/authority.
-- Group membership/maintainers được kiểm.
-- Working on-call/delegate route.
-- Escalation path và service ownership.
-- Ownership acceptance trên đúng scope.
+An accountable team can be valid if the governance charter allows and includes:
+- A named accountable lead/authority.
+- Audited group membership/maintainers.
+- Working on-call/delegate routing.
+- Escalation paths and service ownership.
+- Ownership acceptance over the exact scope.
 - Review when lead/membership changes.
 
-Group string “team-data” không có authority/liveness evidence thì chưa đủ.
+A group string `team-data` without authority/liveness evidence is insufficient.
 
-### 5.3. Contact vs accountable
+### 5.3. Contact vs. accountable
 
-Contact hỗ trợ routing ticket; accountable owner chịu quyết định/giải trình. Một Slack channel có thể là contact, không thể tự ký legal/data disposition.
+A contact supports ticket routing; an accountable owner makes decisions and bears accountability. A Slack channel can be a contact, never signing off legal/data disposition.
 
-### 5.4. Operator vs decision maker
+### 5.4. Operator vs. decision maker
 
-Migration engineer thực thi approved fieldset; backup admin vận hành restore; data owner xác nhận dữ liệu cần thiết và lifecycle cùng legal/business. Không tách vai trò dễ tạo self-approval.
+A migration engineer executes an approved fieldset; a backup admin operates restores; the data owner confirms necessary data and lifecycle alongside legal/business. Failing to separate roles easily creates self-approval.
 
 ### 5.5. Delegation
 
-Owner có thể ủy quyền data steward review labels trong scope, nhưng delegation phải có authority, validity, permitted actions, evidence, expiry và owner accountability rõ.
+An owner may delegate label review in scope to a data steward, yet delegation needs explicit authority, validity, permitted actions, evidence, expiry, and owner accountability.
 
-### 5.6. Owner escalation khi mất liên lạc
+### 5.6. Owner escalation when unreachable
 
-Nếu owner không còn active, không chọn người cuối cùng commit vào repo làm owner tự động. Tạo owner_reassignment finding, restricted interim processing và escalation tới business governance authority.
+If an owner is no longer active, do not auto-assign the last repo committer as owner. Create an `owner_reassignment` finding, apply restricted interim processing, and escalate to the business governance authority.
 
-## 6. Scope gán ownership: một owner cho cái gì?
+## 6. Ownership assignment scope: one owner for what?
 
-### 6.1. Có nhiều đối tượng cần owner
+### 6.1. Many objects require ownership
 
 ~~~text
 Business domain / processing activity
@@ -215,29 +215,29 @@ Data deletion/retention lifecycle
 
 ### 6.2. Ownership hierarchy
 
-Domain owner có thể làm accountable mặc định cho assets con nếu **định nghĩa và verify inheritance**, nhưng exceptions/field-specific owners phải rõ. Không tự quy mọi child và copies cho parent khi business purpose khác.
+A domain owner may act as default accountable owner for child assets if **inheritance is defined and verified**, yet exceptions/field-specific owners must be clear. Never assign all children and copies to a parent automatically when business purposes differ.
 
-### 6.3. Asset/copy có thể khác technical operator
+### 6.3. Asset/copy may differ from technical operator
 
-Orders DB thuộc data owner Commerce; Logs/APM service do SRE vận hành; customer export do Support sử dụng và vendor giữ. Có thể cần một accountable data/business owner cho original data **và** operational owner cho secondary processing.
+Orders DB belongs to Commerce data owner; Logs/APM services are operated by SRE; customer exports are used by Support and held by a vendor. You may need an accountable data/business owner for original data **and** operational owners for secondary processing.
 
-### 6.4. Một dataset dùng nhiều purposes
+### 6.4. One dataset serving multiple purposes
 
-Customer data phục vụ order fulfillment và security audit có processing owners khác nhau. Data-owner registry phải hỗ trợ mapping tới activities/recipient, không dùng một name để cho mọi purpose.
+Customer data serving order fulfillment and security auditing has different processing owners. The data-owner registry must support mapping to activities/recipients rather than using one name to authorize every purpose.
 
-### 6.5. Field cấp cao rủi ro
+### 6.5. High-risk fields
 
-Một bảng có status và identityToken; data owner của Orders có thể phải tham vấn Payments/security steward về token handling, nhưng release không thể coi entire table safe vì status thấp.
+A table has status and identityToken; the Orders data owner may need to consult Payments/security stewards on token handling, and a release cannot treat the entire table as safe simply because status is low-risk.
 
 ### 6.6. Historical owners
 
-Để phân tích giao dịch xảy ra tại T1, cần biết owner/authority ở T1, không chỉ current owner. Không overwrite history khi reassignment.
+To investigate a transaction from T1, you need the owner/authority at T1, not merely the current owner. Never overwrite history during reassignment.
 
-## 7. Data inventory là mẫu số của ownership coverage
+## 7. Data inventory is the denominator of ownership coverage
 
-### 7.1. Không đếm owner nếu chưa biết assets
+### 7.1. Do not count owners without knowing assets
 
-Một data catalog có 300 assets và owner cho đủ 300, nhưng CMDB/cloud/broker scan cho thấy còn 80 unknown assets. Báo “100% owner assigned” mà không ghi independent source coverage là false green.
+A data catalog has 300 assets and owners for all 300, while CMDB/cloud/broker scans reveal 80 unknown assets. Reporting “100% owner assigned” without stating independent source coverage is a false green.
 
 ### 7.2. Independent inventory sources
 
@@ -249,56 +249,56 @@ Một data catalog có 300 assets và owner cho đủ 300, nhưng CMDB/cloud/bro
 - Scheduled jobs/ETL, BI data products.
 - Logs, APM, search/vector stores.
 - Backup/DR/tape inventories.
-- SaaS contract/account/feature registry.
+- SaaS contract/account/feature registries.
 - File shares, SFTP, export jobs, test clones.
 - Data discovery sensor health and access scope.
 
 ### 7.3. Metadata-first
 
-Tìm owners qua tags, IAM, job owner, source docs, lineage, historical change records và business process contacts. Không phải full-export raw customer tables để xác định ai phụ trách.
+Find owners via tags, IAM, job owners, source docs, lineage, historical change records, and business process contacts. Never run full exports of raw customer tables just to figure out who is in charge.
 
-### 7.4. Discovery results có uncertainty
+### 7.4. Discovery results carry uncertainty
 
-Một source connector 403 không chứng minh không có data/owner; mark UNREACHABLE, owner assignment pending và independent denominator gap.
+A source connector returning 403 does not prove no data/owner exists; mark UNREACHABLE, owner assignment pending, and independent denominator gap.
 
-### 7.5. Có cả assets mới trong release
+### 7.5. Include new assets introduced in the release
 
-Một schema V2 thêm field contactAddress hoặc new event consumer phải được map owner/purpose trước go-live. Không dựa “parent object đã có owner” nếu new sensitivity/purpose material khác.
+A schema V2 adding `contactAddress` or a new event consumer must have owner/purpose mapped before go-live. Do not rely on “the parent object already has an owner” if new sensitivity/purpose differs materially.
 
 ### 7.6. Inventory freshness
 
-Ngay trước cutover, diff source/target schema và asset manifests với approved baseline. Tags/owners trong catalog có thể stale do reorg hay emergency exports.
+Right before cutover, diff source/target schemas and asset manifests against the approved baseline. Catalog tags/owners can go stale after reorgs or emergency exports.
 
-## 8. Ownership coverage: mẫu số, phạm vi và chất lượng
+## 8. Ownership coverage: denominator, scope, and quality
 
-### 8.1. Không chỉ đo tỷ lệ khác NULL
+### 8.1. Do not measure only non-NULL rates
 
-Một công thức ban đầu:
+An initial formula:
 
 \[
 \operatorname{OwnerCoverage}_{\mathrm{verified}} =
-\frac{\#\{\text{in-scope assets có owner hiệu lực, có thẩm quyền và đã chấp nhận}\}}
-{\#\{\text{in-scope assets được nhận diện qua inventory độc lập}\}}
+\frac{\#\{\text{in-scope assets with valid, authorized, accepted owners}\}}
+{\#\{\text{in-scope assets identified via independent inventory}\}}
 \]
 
-Chỉ số cần thời điểm, owner scope, inclusion criteria và source visibility; nếu denominator chưa đáng tin, báo coverage limits.
+Metrics require point in time, owner scope, inclusion criteria, and source visibility; if the denominator is unreliable, report coverage limits.
 
-### 8.2. Coverage có nhiều lớp
+### 8.2. Coverage has multiple layers
 
-| Layer | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Discovered coverage | Các assets nào đã thấy? |
-| Owner reference coverage | Có ownerRef không? |
-| Directory validity | Owner identity còn active? |
-| Authority coverage | Có quyền với domain/action? |
-| Acceptance coverage | Owner đã nhận? |
-| Classification coverage | Semantics/labels được review? |
-| Purpose coverage | Activities và necessity có owner? |
-| Lifecycle coverage | Copies/retention/deletion có trách nhiệm? |
-| Effective control coverage | PEP có thực thi decisions? |
-| Escalation coverage | Có deputy/contact và fallback? |
+| Discovered coverage | Which assets have been seen? |
+| Owner reference coverage | Is there an ownerRef? |
+| Directory validity | Is the owner identity active? |
+| Authority coverage | Does it hold authority over the domain/action? |
+| Acceptance coverage | Did the owner accept? |
+| Classification coverage | Are semantics/labels reviewed? |
+| Purpose coverage | Do activities and necessity have owners? |
+| Lifecycle coverage | Do copies/retention/deletion have accountability? |
+| Effective control coverage | Do PEPs enforce decisions? |
+| Escalation coverage | Are deputies/contacts and fallbacks present? |
 
-### 8.3. Ví dụ minh họa
+### 8.3. Illustrative example
 
 ~~~text
 Independent source inventory: 25 systems
@@ -312,23 +312,23 @@ Unknown copies/recipient paths: tracked separately
 Result: not full production ownership coverage
 ~~~
 
-Số liệu giả lập, không phản ánh hiện trạng thật. Không lấy 940/1,150 rồi gọi toàn bộ data estate đã hoàn tất.
+Numbers are synthetic and do not reflect a real environment. Never take 940/1,150 and claim the entire data estate is complete.
 
-### 8.4. Một denominator có thể thay đổi
+### 8.4. Denominators can shift
 
-Khi discovery tìm thêm shadow dataset, tỷ lệ có thể giảm dù owner program tốt lên. Report absolute counts, independent new discoveries, last scan success và unexplored areas.
+When discovery uncovers another shadow dataset, the percentage may drop even as the owner program improves. Report absolute counts, independent new discoveries, last scan success, and unexplored areas.
 
 ### 8.5. Criticality weighting
 
-Có thể theo dõi critical/high sensitivity source coverage riêng để ưu tiên; đừng làm mất số lượng orphan assets low-risk trong báo cáo tổng.
+You can track critical/high-sensitivity source coverage separately for prioritization; never drop low-risk orphan counts from aggregate reporting.
 
-### 8.6. Không thưởng KPI bằng gán bừa
+### 8.6. Never incentivize KPIs via blind assignment
 
-Nếu thưởng 100% ownerRef non-null, teams có thể gán ADMIN_DEFAULT cho mọi asset. Đo acceptance, authority, behavior và unresolved obligations.
+If rewarded for 100% non-null ownerRef, teams may assign `ADMIN_DEFAULT` to every asset. Measure acceptance, authority, behavior, and unresolved obligations.
 
-## 9. Evidence để kết luận “đã gán”
+## 9. Evidence to conclude “assigned”
 
-### 9.1. Những thông tin tối thiểu
+### 9.1. Minimum information
 
 ~~~text
 OwnerAssignmentRef
@@ -349,54 +349,54 @@ EvidenceKind and protected EvidenceRef
 KnownUnknowns and exceptional handling
 ~~~
 
-### 9.2. Acceptance phải mang tính chủ động
+### 9.2. Acceptance must be active
 
-“Đã gán” không phải chỉ create metadata row. Owner acknowledgement có thể qua governed workflow, signed change request, approved committee record hoặc authoritative service charter.
+“Assigned” is not merely creating a metadata row. Owner acknowledgement can flow through a governed workflow, signed change request, approved committee record, or authoritative service charter.
 
-### 9.3. Evidence loại nào đáng tin?
+### 9.3. Which evidence types are trustworthy?
 
-- **DECLARED:** Developer điền owner string.
+- **DECLARED:** Developer filled in an owner string.
 - **DIRECTORY_VALIDATED:** Verified active principal/group.
-- **AUTHORITY_CONFIRMED:** Role/domain scope hợp lệ.
-- **ACCEPTED:** Owner acknowledgement về asset/processing scope.
-- **REVIEWED:** Purpose/labels/lifecycle decisions trong scope.
-- **CONFIGURED:** Runtime control gắn owner approval.
-- **OBSERVED:** Runtime tests/effective access trong scope.
-- **ATTESTED:** Vendor/third-party reports có scope.
-- **UNKNOWN/PARTIAL:** Không đủ visibility.
+- **AUTHORITY_CONFIRMED:** Role/domain scope valid.
+- **ACCEPTED:** Owner acknowledged asset/processing scope.
+- **REVIEWED:** Purpose/labels/lifecycle decisions in scope.
+- **CONFIGURED:** Runtime control bound to owner approval.
+- **OBSERVED:** Runtime tests/effective access in scope.
+- **ATTESTED:** Vendor/third-party reports with scope.
+- **UNKNOWN/PARTIAL:** Insufficient visibility.
 
-Không tự nâng DECLARED thành ACCEPTED hay CONFIGURED thành OBSERVED.
+Never auto-promote DECLARED to ACCEPTED or CONFIGURED to OBSERVED.
 
-### 9.4. Evidence cần giới hạn privacy
+### 9.4. Evidence requires privacy limits
 
-Lưu opaque assetRef, owner role, policyRef, decisionRef; không lưu raw customer emails, full document scans hoặc production access tokens trong ownership register.
+Store opaque assetRefs, owner roles, policyRefs, decisionRefs; never store raw customer emails, full document scans, or production access tokens in the ownership register.
 
-### 9.5. Tình trạng stale evidence
+### 9.5. Stale evidence
 
-Một owner acceptance năm trước không tự bao trùm new AI training feature, new vendor export hoặc new legal conditions. Review due/trigger và approval binding tới version.
+An owner acceptance from last year does not cover a new AI training feature, new vendor export, or new legal conditions. Review due/triggers and approvals must bind to versions.
 
-### 9.6. Bằng chứng sống
+### 9.6. Live evidence
 
-Test routing escalation contact, owner membership validity và incident communication; một alias tồn tại trên giấy nhưng không ai nhận được email là operational gap.
+Test escalation contact routing, owner membership validity, and incident communication; an alias existing on paper that delivers mail to no one is an operational gap.
 
-## 10. Data owner phải xác nhận dữ liệu gì và vì sao
+## 10. What the data owner must confirm and why
 
-### 10.1. Không chỉ ký cho một tên bảng
+### 10.1. Do not just sign for a table name
 
-Owner nên xem:
-- Asset/field semantics và business criticality.
-- Data subject categories, sensitivity và privacy harm.
-- Source systems/lineage và derived representations.
+Owners should examine:
+- Asset/field semantics and business criticality.
+- Data subject categories, sensitivity, and privacy harm.
+- Source systems/lineage and derived representations.
 - Processing purpose/necessity, lawful review needs.
 - Authorized access/action/recipient/tenant scopes.
-- Retention trigger, legal hold, deletion and restore.
+- Retention triggers, legal holds, deletion, and restore.
 - Quality/fidelity for legitimate use.
-- Vendor, AI, analytics, SFTP and logs copies.
+- Vendor, AI, analytics, SFTP, and log copies.
 - Change/succession conditions.
 
-### 10.2. Necessity matrix minh họa
+### 10.2. Illustrative necessity matrix
 
-| Use case | Owner cần xác nhận | Không mặc nhiên cần |
+| Use case | Owner must confirm | Not needed by default |
 |---|---|---|
 | Order status notice | orderRef, status, approved channel | Full customer profile |
 | Delivery assignment | Minimal stop/contact for assigned order | Payment token, fraud note |
@@ -406,101 +406,101 @@ Owner nên xem:
 | Synthetic testing | Generated fixtures with relationships | Production clone |
 | AI summary | Scoped ticket excerpt/recipient | Raw attachments/model training by default |
 
-### 10.3. Owner không tự đặt lawful basis
+### 10.3. Owners do not establish lawful basis alone
 
-Business/data owner giải thích purpose và necessity; legal/appropriate authority xác định nghĩa vụ theo luật và contracts khi cần. Không thay phân tích bằng một checkbox “legal=true”.
+Business/data owners explain purpose and necessity; legal/appropriate authorities determine statutory and contractual obligations where needed. Never replace analysis with a checkbox `legal=true`.
 
-### 10.4. Overcollection cần được challenge
+### 10.4. Overcollection must be challenged
 
-“Có dữ liệu nên lưu để dùng sau” chưa phải business justification. Owner có thể yêu cầu omit/aggregate/tokenize, purpose review và retention plan.
+“We already have the data so keep it for later” is not business justification. Owners may demand omit/aggregate/tokenize, purpose reviews, and retention plans.
 
-### 10.5. Protected handling của dữ liệu bắt buộc
+### 10.5. Protected handling of mandatory data
 
-Data minimization không được xóa records cần lưu hợp lệ hoặc phá business continuity; owner phối hợp legal và kỹ thuật để giữ đúng scope, hạn chế use không cần.
+Data minimization must not delete records legally required or break business continuity; owners partner with legal and engineering to maintain exact scope and restrict unnecessary uses.
 
-### 10.6. Một owner có thể yêu cầu tư vấn chuyên môn
+### 10.6. An owner may consult specialists
 
-Owner của Orders không bắt buộc tự xác định secrets rotation hoặc luật retention từng quốc gia; trách nhiệm là bảo đảm các quyết định được chuyển tới đúng function và theo dõi outcome.
+The Orders owner is not required to personally define secrets rotation or retention laws in every country; accountability means ensuring decisions reach the right functions and tracking outcomes.
 
-## 11. RACI cho readiness và toàn vòng đời dữ liệu
+## 11. RACI for readiness and the full data lifecycle
 
-RACI minh họa với **DO** = data owner, **BO** = process/business owner, **DS** = data steward, **ENG** = engineering/platform, **SEC** = security, **PO** = privacy, **LEG** = legal, **VEND** = vendor management, **EXEC** = risk/executive authority. **A** accountable, **R** responsible, **C** consulted, **I** informed. Chọn A cuối cùng theo charter/authority đúng, không coi bảng là luật bắt buộc.
+Illustrative RACI with **DO** = data owner, **BO** = process/business owner, **DS** = data steward, **ENG** = engineering/platform, **SEC** = security, **PO** = privacy, **LEG** = legal, **VEND** = vendor management, **EXEC** = risk/executive authority. **A** accountable, **R** responsible, **C** consulted, **I** informed. Choose the final A per proper charter/authority; do not treat the table as mandatory law.
 
-| Hoạt động | A | R | C | I |
+| Activity | A | R | C | I |
 |---|---|---|---|---|
-| Gán owner cho data domain | Governance executive | Data governance/BO | DO, PO | SEC |
-| Chấp nhận ownership asset | DO được bổ nhiệm | DO, DS | BO, ENG | PO |
-| Kiểm kê fields/copies | DO theo policy | DS, ENG | SEC, PO | BO |
-| Xác định business purpose | BO | BO | DO, LEG, PO | ENG |
-| Phân loại semantics/labels | DO | DS, DO | PO, SEC, BO | ENG |
-| Chọn minimal fieldset | BO | BO, ENG | DO, PO | SEC |
-| Quyết định nghĩa vụ retention/hold | Đúng authority theo luật/charter | LEG, BO, DO | PO, ENG | SEC |
-| Thực thi retention/deletion | Lifecycle technical owner | ENG/SRE | DO, LEG, PO | BO |
-| Phê duyệt external recipients | Đúng authority theo hoạt động | BO, VEND, LEG | DO, PO, SEC | ENG |
-| Thiết kế RBAC/ABAC/PEP | Security/technical owner | ENG, SEC | DO, PO | BO |
-| Kiểm test negative/positive | QA/test owner | QA, ENG | DO, SEC, PO | BO |
-| Phát hiện owner mất hiệu lực | Data governance owner | Directory sync, DS | DO, ENG | BO |
+| Assign owner to data domain | Governance executive | Data governance/BO | DO, PO | SEC |
+| Accept asset ownership | Designated DO | DO, DS | BO, ENG | PO |
+| Inventory fields/copies | DO per policy | DS, ENG | SEC, PO | BO |
+| Define business purpose | BO | BO | DO, LEG, PO | ENG |
+| Classify semantics/labels | DO | DS, DO | PO, SEC, BO | ENG |
+| Select minimal fieldset | BO | BO, ENG | DO, PO | SEC |
+| Decide retention/hold obligations | Proper authority per law/charter | LEG, BO, DO | PO, ENG | SEC |
+| Enforce retention/deletion | Lifecycle technical owner | ENG/SRE | DO, LEG, PO | BO |
+| Approve external recipients | Proper authority per activity | BO, VEND, LEG | DO, PO, SEC | ENG |
+| Design RBAC/ABAC/PEPs | Security/technical owner | ENG, SEC | DO, PO | BO |
+| Run positive/negative tests | QA/test owner | QA, ENG | DO, SEC, PO | BO |
+| Detect invalidated owners | Data governance owner | Directory sync, DS | DO, ENG | BO |
 | Reassign owner | Governance executive/authority | BO, DS | PO, SEC | ENG |
 | Emergency containment | Incident commander | SEC/SRE | DO, PO, LEG | EXEC |
-| External risk acceptance hợp lệ | Authorized risk owner | Requesting BO | PO, LEG, SEC, DO | Audit |
+| Valid external risk acceptance | Authorized risk owner | Requesting BO | PO, LEG, SEC, DO | Audit |
 
-### 11.1. Một data owner không thể là A cho mọi hoạt động
+### 11.1. One data owner cannot be A for every activity
 
-Data owner có thể accountable domain semantics; nhưng việc khai báo purpose, chấp nhận legal risk hoặc điều phối incident thuộc những authorities khác theo charter.
+A data owner may be accountable for domain semantics, while declaring purpose, accepting legal risk, or coordinating incidents belongs to other authorities per charter.
 
-### 11.2. Mỗi flow cần ma trận nhỏ
+### 11.2. Every flow needs a micro-matrix
 
-Một API đẩy customerEmail sang vendor phải ghi ai sở hữu source, ai quyết định purpose, ai phê duyệt recipient, ai vận hành gateway, ai theo dõi deletion. Chỉ có một dòng owner cho database chưa đủ.
+An API pushing `customerEmail` to a vendor must record who owns the source, who decides purpose, who approves recipients, who operates the gateway, and who tracks deletion. A single owner row for the database is insufficient.
 
-### 11.3. Tách chấp thuận ownership khỏi phê duyệt use
+### 11.3. Separate ownership acceptance from use approval
 
-Owner chấp nhận Orders table không đồng nghĩa duyệt một use case AI training mới. Cần approval version/scope cụ thể.
+An owner accepting the Orders table does not approve a new AI training use case. Specific version/scope approvals are required.
 
-### 11.4. Kiểm xung đột lợi ích
+### 11.4. Check conflicts of interest
 
-Người yêu cầu mở READ_ALL không nên tự tạo grant, approve exception và verify policy của mình trong high-risk case; bổ sung independent reviewer hoặc compensating control.
+Someone requesting READ_ALL should not create the grant, approve their own exception, and verify their own policy in high-risk cases; add an independent reviewer or compensating control.
 
 ### 11.5. Operational escalation
 
-Khi primary DO offline, deputy có thể xử lý severity triage trong scope; legal decisions vẫn phải tới legal authority, không mặc nhiên chuyển mọi quyền cho deputy.
+When the primary DO is offline, a deputy may handle severity triage in scope; legal decisions must still reach legal authority rather than transferring all powers to the deputy automatically.
 
-### 11.6. RACI là sống
+### 11.6. RACI is living
 
-Reorg, team split, merger, vendor transfer, new platform owner hoặc decommission đều trigger review bảng RACI và effective contacts.
+Reorgs, team splits, mergers, vendor transfers, new platform owners, or decommissioning all trigger reviewing the RACI and effective contacts.
 
-## 12. Shared datasets: nhiều bên dùng, ai là accountable owner?
+## 12. Shared datasets: used by many teams, who is accountable?
 
-### 12.1. Một data asset có thể phục vụ nhiều hoạt động
+### 12.1. One data asset can serve multiple activities
 
-Customer profile được Orders, Support, Fraud và Analytics sử dụng. Nếu mỗi team tự nhận data owner cho toàn dataset, classification và retention decisions có thể xung đột.
+Customer profiles are used by Orders, Support, Fraud, and Analytics. If every team claims to be data owner for the whole dataset, classification and retention decisions will conflict.
 
-### 12.2. Mô hình parent data owner + processing owners
+### 12.2. Parent data owner + processing owners model
 
-Một accountable source data owner cho semantic integrity/master data; các processing owners chịu trách nhiệm purpose/recipient/fieldsets riêng. Định nghĩa boundary và escalation nếu disagree.
+One accountable source data owner for semantic integrity/master data; processing owners accountable for distinct purposes/recipients/fieldsets. Define boundaries and escalation when disagreements arise.
 
-### 12.3. Owner theo data product
+### 12.3. Ownership by data product
 
-Với data mesh hoặc data product, team xuất bản có thể chịu trách nhiệm schema/quality/access contracts; bên tiêu thụ chịu trách nhiệm use purpose và derived copies. Không tự tuyên bố ownership của source chuyển hoàn toàn khi share.
+In data mesh or data products, publishing teams can own schema/quality/access contracts; consumers own usage purposes and derived copies. Do not claim source ownership transfers completely upon sharing.
 
-### 12.4. Không chọn đồng sở hữu mơ hồ
+### 12.4. Avoid ambiguous co-ownership
 
-Hai người cùng ghi A mà không biết ai quyết khi conflict tạo deadlock. Chỉ định final decision authority cho **mỗi decision type**; multiple reviewers/consulted vẫn hợp lý.
+Two people marked A without knowing who breaks ties creates deadlocks. Designate final decision authority for **each decision type**; multiple reviewers/consulted parties remain reasonable.
 
 ### 12.5. Shared retention
 
-Support records và security audit events trong cùng database có retention anchors khác. Nếu chỉ có owner cho database, thiếu owners cho purpose-dependent schedules dẫn đến delete sai.
+Support records and security audit events inside the same database have different retention anchors. Having only a database owner without purpose-dependent schedule owners causes improper deletions.
 
-### 12.6. Khi team bất đồng
+### 12.6. When teams disagree
 
-Escalate qua governance charter và record dissent, alternatives, legal constraints, accepted scope/time. Không dùng last-writer-wins trên metadata registry để quyết privacy obligations.
+Escalate via the governance charter and record dissent, alternatives, legal constraints, and accepted scope/time. Never use last-writer-wins on a metadata registry to settle privacy obligations.
 
-## 13. Derived datasets, ETL và data product ownership
+## 13. Derived datasets, ETL, and data product ownership
 
-### 13.1. Owner không tự được inherit mù quáng
+### 13.1. Ownership is not blindly inherited
 
-Một Orders source qua ETL thành marketing audience, BI aggregate hoặc ML features. Source data owner vẫn liên quan lineage, nhưng downstream purpose, recipients và derived retention cần accountable owners riêng.
+An Orders source becomes marketing audiences, BI aggregates, or ML features via ETL. The source data owner remains tied via lineage, yet downstream purposes, recipients, and derived retention need distinct accountable owners.
 
-### 13.2. Lineage sơ đồ
+### 13.2. Lineage diagram
 
 ~~~mermaid
 flowchart LR
@@ -516,33 +516,33 @@ flowchart LR
     B --> V
 ~~~
 
-### 13.3. Metadata nên đi cùng dữ liệu
+### 13.3. Metadata should travel with the data
 
-assetRef, source ownerRef, transformVersion, owner of output, classification state, purpose/recipient, retention, copy locations, last verified date. Không nhét raw personal identifiers vào lineage registry.
+assetRef, source ownerRef, transformVersion, output owner, classification state, purpose/recipient, retention, copy locations, last verified date. Never embed raw personal identifiers in the lineage registry.
 
-### 13.4. Derived không luôn là public
+### 13.4. Derived is not always public
 
-Pseudonyms, embeddings, summaries và small-cohort aggregates có thể vẫn liên quan cá nhân. Downstream owner phải đánh giá linkability, re-identification và allowed use.
+Pseudonyms, embeddings, summaries, and small-cohort aggregates may still relate to individuals. Downstream owners must evaluate linkability, re-identification, and allowed use.
 
-### 13.5. Owner của ETL job khác owner dữ liệu
+### 13.5. ETL job owner differs from data owner
 
-Data engineer vận hành job có thể chịu trách nhiệm retry/availability; nhưng không tự có thẩm quyền dùng raw source cho mục đích mới. Technical handover và data approval khác nhau.
+A data engineer operating a job owns retries/availability, yet does not hold authority to use raw sources for a new purpose. Technical handover and data approval are distinct.
 
-### 13.6. Khi output chưa có owner
+### 13.6. When output lacks an owner
 
-Nếu AI feature output chứa personal data mà không có owner/purpose/retention policy, production gate có thể phải giữ feature ở synthetic-only hoặc restricted review mode, thay vì tự gán owner của source.
+If an AI feature output holds personal data without an owner/purpose/retention policy, the production gate may keep the feature in synthetic-only or restricted review mode rather than auto-assigning the source owner.
 
-## 14. Events, topics, CDC và queues: ownership không chỉ ở database
+## 14. Events, topics, CDC, and queues: ownership isn't just databases
 
-### 14.1. Event có producer và consumer
+### 14.1. Events have producers and consumers
 
-Producer sở hữu schema/fieldset; consuming team sở hữu processing activity/copy/recipient; platform team quản broker; source data owner xác nhận data categories/meaning.
+Producers own schema/fieldsets; consuming teams own processing activities/copies/recipients; platform teams manage brokers; source data owners confirm data categories/meanings.
 
-### 14.2. Đừng dùng topic owner = platform admin
+### 14.2. Do not set topic owner = platform admin
 
-SRE có thể tạo Kafka topic, không quyết raw before-image được gửi cho third-party consumer nào. Gắn data/processing owner và platform operator riêng.
+SRE can provision a Kafka topic, yet does not decide which third-party consumer receives raw before-images. Record data/processing owners and platform operators separately.
 
-### 14.3. Metadata tối thiểu
+### 14.3. Minimum metadata
 
 ~~~text
 TopicRef / SchemaVersion / ProducerOwnerRef
@@ -555,131 +555,131 @@ ExternalConnectors/RecipientPolicyRefs
 SchemaReviewAt / IncidentEscalationRoute
 ~~~
 
-### 14.4. CDC có lịch sử nhạy cảm
+### 14.4. CDC carries sensitive history
 
-Before-images có thể chứa values đã đổi/xóa. Data owner phải cùng platform/lifecycle owner xem replay/delete/retention; source classification không tự bảo vệ broad topics.
+Before-images can contain altered/deleted values. Data owners must coordinate with platform/lifecycle owners on replay/deletion/retention; source classification alone does not protect broad topics.
 
-### 14.5. Consumer drop sau poll không phải bảo vệ
+### 14.5. Consumer dropping after poll is not protection
 
-Nếu unapproved consumer nhận raw bytes trước khi drop, exposure đã xảy ra. Trách nhiệm phải đặt tại producer/channel permissions và approved minimal event contract.
+If an unapproved consumer receives raw bytes before dropping them, exposure already occurred. Accountability belongs at producer/channel permissions and approved minimal event contracts.
 
-### 14.6. Schema v2 trigger ownership review
+### 14.6. Schema v2 triggers ownership review
 
-New field contactPhone trong event đã có owner ở v1 không có nghĩa field v2 được phép export. Bind labels and approvals to versioned schema.
+A new `contactPhone` field in an event whose v1 had an owner does not mean v2 is approved for export. Bind labels and approvals to versioned schemas.
 
-## 15. Files, object storage, exports và shadow data
+## 15. Files, object storage, exports, and shadow data
 
-### 15.1. File share không có owner là failure
+### 15.1. An ownerless file share is a failure
 
-SMB/NFS, old SFTP directory hoặc object bucket chứa CSV exports có thể được tạo bởi người đã nghỉ. Không gán owner là “file system” hay một email alias không ai duy trì.
+SMB/NFS shares, old SFTP directories, or object buckets holding CSV exports may have been created by departed staff. Never assign owner as “file system” or an unmaintained email alias.
 
-### 15.2. Storage owner khác data owner
+### 15.2. Storage owner differs from data owner
 
-Cloud storage platform owner quản encryption/versioning, data owner quyết dataset semantics/purpose, export owner quản recipients và lifecycle. Có thể cùng một người ở quy mô nhỏ, nhưng phải ghi vai trò cụ thể.
+Cloud storage platform owners manage encryption/versioning, data owners decide dataset semantics/purpose, and export owners manage recipients and lifecycles. In small teams one person may wear multiple hats, yet specific roles must be recorded.
 
-### 15.3. Object versioning tạo nhiều copies
+### 15.3. Object versioning creates multiple copies
 
-Object current version đã masked nhưng older versions còn raw fields. Owner assignment phải cover copy/retention/restore và known restrictions; không tự nói file “đã sạch” từ current tag.
+Current object versions may be masked while older versions hold raw fields. Owner assignments must cover copies/retention/restore and known restrictions; never call a file “clean” from its current tag.
 
 ### 15.4. SFTP recipients
 
-File export có destination, contract and approval owner. Khi partner hết hợp đồng, data owner cùng vendor owner xác định return/delete/retention scope; không chỉ delete source file.
+File exports have destinations, contracts, and approval owners. When a partner contract ends, data owners and vendor owners determine return/deletion/retention scope, rather than merely deleting source files.
 
-### 15.5. Metadata không đủ cho mọi file
+### 15.5. Metadata is not enough for every file
 
-Filename có thể đánh lạc hướng; file contents/attachments cần protected sampling khi approved. Nếu chưa inspect, mark content UNKNOWN và assign investigation owner, không tự classify PUBLIC.
+Filenames can mislead; file contents/attachments require protected sampling when approved. If uninspected, mark content UNKNOWN and assign an investigation owner rather than classifying PUBLIC.
 
-### 15.6. Decommission shadow stores
+### 15.6. Decommissioning shadow stores
 
-Một dataset không có owner và không có usage 90 ngày không tự được delete; cần retention/legal hold review. Cũng không được move sang new data lake vì không ai phản đối.
+An ownerless dataset unused for 90 days must not be auto-deleted; retention/legal hold reviews are needed. Nor should it be moved into a new data lake simply because nobody objected.
 
-## 16. Logs, telemetry, support và incident evidence
+## 16. Logs, telemetry, support, and incident evidence
 
-### 16.1. Ai sở hữu logs?
+### 16.1. Who owns logs?
 
-Application/product owner chịu trách nhiệm data content generated; SRE/platform vận hành logging pipeline; security vận hành SIEM; privacy/legal xem purpose/retention obligations. Một log service tag INTERNAL không trả lời full responsibilities.
+Application/product owners own generated data content; SRE/platform operate logging pipelines; security operates SIEM; privacy/legal review purpose/retention obligations. A log service tagged INTERNAL does not answer full accountability.
 
 ### 16.2. Log fieldsets
 
-Safe telemetry thường dùng eventRef, action, service, policyVersion, resultCode; cần avoid full Authorization header, customer email, raw error body, SQL bind parameters hoặc attachments theo policy.
+Safe telemetry typically uses eventRef, action, service, policyVersion, resultCode; avoid full Authorization headers, customer emails, raw error bodies, SQL bind parameters, or attachments per policy.
 
-### 16.3. Error path là một producer khác
+### 16.3. Error paths are another producer
 
-App success path đã minimal nhưng exception middleware dump RequestEntity. Data owner/source app owner phải nhận responsibility for hidden copy và review logging contracts khi deploy changes.
+App success paths may be minimal while exception middleware dumps RequestEntity. Data owners/source app owners must own hidden copies and review logging contracts upon deployment changes.
 
-### 16.4. Incident evidence cần custodian
+### 16.4. Incident evidence needs a custodian
 
-Raw forensic evidence nếu thật cần phải thuộc protected evidence store với case owner, access, retention and hold. Không đưa toàn production dump vào general governance board.
+Raw forensic evidence, if genuinely required, belongs in a protected evidence store with case owner, access, retention, and holds. Never paste full production dumps onto a general governance board.
 
-### 16.5. Support ticket có unstructured personal data
+### 16.5. Support tickets contain unstructured personal data
 
-Ticket owner/team có thể là process owner, nhưng source data semantics, attached documents, viewers, forwarding email và closure retention phải được kiểm; không dùng status “owner exists” để bỏ kiểm recipient.
+Ticket owners/teams may be process owners, yet source semantics, attached documents, viewers, email forwarding, and closure retention must be checked; do not use “owner exists” to skip recipient checks.
 
-### 16.6. Privacy officer không phải default owner của mọi logs
+### 16.6. Privacy officer is not the default owner of all logs
 
-PO có vai trò điều phối risk; technical logs content owners và security/ops owners cần chịu trách nhiệm controls, không dồn tất cả về privacy officer rồi không ai sửa code.
+POs coordinate risk; technical log content owners and security/ops owners own controls—do not dump everything onto the privacy officer while nobody fixes code.
 
-## 17. Backups, snapshots và disaster recovery ownership
+## 17. Backups, snapshots, and disaster recovery ownership
 
-### 17.1. Backup có operator riêng
+### 17.1. Backups have distinct operators
 
-DR team chịu recoverability/key/restore procedure; data/business owner chịu trách nhiệm dữ liệu, retention/holds cần được legal/lifecycle authority review. Mỗi snapshot phải có source owner lineage.
+The DR team owns recoverability/keys/restore procedures; data/business owners own the data; retention/holds require legal/lifecycle authority review. Each snapshot must carry source owner lineage.
 
-### 17.2. Không xóa owner khi app đã retire
+### 17.2. Do not remove owners when an app retires
 
-Old backups/tapes có thể còn trong approved recovery window và chứa personal records. Duy trì lifecycle/DR owner hoặc chuyển owner đến governance archive function có authority.
+Old backups/tapes may still sit within an approved recovery window holding personal records. Maintain a lifecycle/DR owner or transfer ownership to an authorized governance archive function.
 
 ### 17.3. Restoration can resurrect outdated rights
 
-Old snapshot có deleted records, revoked permissions hoặc outdated labels. DR owner áp current deletion/restriction/hold state trước phục vụ; data owner review semantics và fallout.
+Old snapshots contain deleted records, revoked permissions, or outdated labels. DR owners apply current deletion/restriction/hold states before serving; data owners review semantics and fallout.
 
-### 17.4. Evidence levels cho backup
+### 17.4. Evidence levels for backups
 
-BACKUP_CATALOGED, RESTORE_TESTED, RETENTION_CONFIGURED, PER_TARGET_VERIFIED, PROVIDER_ATTESTED, UNVERIFIED không phải cùng một trạng thái.
+BACKUP_CATALOGED, RESTORE_TESTED, RETENTION_CONFIGURED, PER_TARGET_VERIFIED, PROVIDER_ATTESTED, and UNVERIFIED are distinct states.
 
 ### 17.5. Legal holds
 
-Owner không tự override scoped valid hold để giảm storage. Chính sách cần xác định preservation decision authority, subject/request handling và release of hold, không mặc định forever.
+Owners cannot unilaterally override valid scoped holds to save storage. Policy must define preservation decision authority, subject/request handling, and hold release, avoiding indefinite defaults.
 
 ### 17.6. Third-party backup internals
 
-Nếu SaaS không expose byte-level deletion, owner vẫn phải theo dõi contract/assurance và unknown residual scope. Không phát hành chứng nhận “mọi bản sao đã xóa” chỉ vì vendor API trả 202.
+If a SaaS does not expose byte-level deletion, owners still track contracts/assurance and unknown residual scope. Never issue “all copies erased” certificates just because a vendor API returned 202.
 
-## 18. Test, staging và developer copies ownership
+## 18. Test, staging, and developer copies ownership
 
-### 18.1. TEST không có nghĩa không có personal data
+### 18.1. TEST does not mean free of personal data
 
-Database được restore từ production vào staging vẫn có real content. QA/test owner chịu vận hành environment; data owner/source owner cùng privacy/security phải approve creation/sanitization and retention.
+Databases restored from production into staging still hold real content. QA/test owners operate the environment; data/source owners alongside privacy/security must approve creation/sanitization and retention.
 
 ### 18.2. Synthetic-first
 
-Ưu tiên fixtures tự tạo với fake subjects/tenants, nonworking secrets, dummy domains và business relations; không copy raw production để test classification cho nhanh.
+Prefer generated fixtures with fake subjects/tenants, nonworking secrets, dummy domains, and business relationships; never copy raw production to test classification faster.
 
-### 18.3. Nếu buộc dùng production-derived subset
+### 18.3. When production-derived subsets are unavoidable
 
-Cần authorized purpose, owner decision, source-side transform, row/field scope, isolated access, provenance, retention và cleanup. Test environment owner không tự bypass source data obligations.
+Requires authorized purpose, owner decision, source-side transforms, row/field scope, isolated access, provenance, retention, and cleanup. Test environment owners do not bypass source data obligations.
 
-### 18.4. CI artifacts cũng là copies
+### 18.4. CI artifacts are also copies
 
-Logs, screenshots, failed test reports, crash dumps, pipeline caches có thể giữ personal data. Build/release owner và data owner phải biết scope, copies, cleanup/incident paths.
+Logs, screenshots, failed test reports, crash dumps, and pipeline caches can retain personal data. Build/release owners and data owners must know scopes, copies, and cleanup/incident paths.
 
-### 18.5. Ownership handoff khi QA project đóng
+### 18.5. Ownership handoff when QA projects close
 
-Test clone không còn team nhưng vẫn trong cloud project là orphaned sensitive data. Có cleanup authority và per-target verification trước closure.
+A test clone left in a cloud project after a team disbands is orphaned sensitive data. Require cleanup authority and per-target verification prior to closure.
 
 ### 18.6. Positive utility
 
-Sanitized fixtures phải giữ field/relationships cần cho unit/integration tests; test data controls quá thô có thể làm chất lượng QA thấp và team tìm workarounds.
+Sanitized fixtures must retain fields/relationships needed for unit/integration tests; overly coarse test controls degrade QA quality and push teams toward workarounds.
 
-## 19. SaaS, external vendors và subprocessors
+## 19. SaaS, external vendors, and subprocessors
 
-### 19.1. Không gán vendor thành data owner nội bộ rồi bỏ việc
+### 19.1. Do not assign a vendor as internal data owner and walk away
 
-Tổ chức vẫn cần accountable owner cho processing activity và contract controls, bên cạnh vendor's responsibilities theo từng role/terms thực tế.
+The organization still needs an accountable owner for the processing activity and contract controls, alongside the vendor's responsibilities under actual roles/terms.
 
-### 19.2. Từng feature có thể tạo bản sao khác
+### 19.2. Each feature can create distinct copies
 
-CRM, analytics dashboard, AI inference, optional training, support screenshots và provider telemetry có data categories/retention khác. Owner của CRM ticket use không tự approve AI training.
+CRMs, analytics dashboards, AI inference, optional training, support screenshots, and provider telemetry carry distinct data categories/retentions. A CRM ticket owner does not automatically approve AI training.
 
 ### 19.3. Vendor processing schedule
 
@@ -689,64 +689,64 @@ CRM, analytics dashboard, AI inference, optional training, support screenshots v
 | Data categories/subjects | Source owner attestation |
 | Business purpose | BO decision |
 | Permitted actions | Contract/purpose schedule |
-| Recipient/subprocessors/regions | Vendor/legal review |
+| Recipients/subprocessors/regions | Vendor/legal review |
 | Logs/backups/AI use | Feature-specific capability evidence |
-| Retention/return/delete | Contract and per-target outcome |
+| Retention/return/deletion | Contract and per-target outcomes |
 | Security/incident contacts | Effective escalation paths |
 | Change notifications | Named internal owner, deadlines |
 | Exit/decommission | Accountable cleanup/verification owner |
 
-### 19.4. Khi vendor đổi terms/subprocessor
+### 19.4. When vendors change terms/subprocessors
 
-Trigger a fresh processing owner review, contract/legal engagement và effective config confirmation. Không chỉ email “FYI” cho nhóm đã nghỉ.
+Trigger a fresh processing owner review, contract/legal engagement, and effective config confirmation. Never just send an “FYI” email to a disbanded group.
 
 ### 19.5. Limited provider visibility
 
-Provider-managed logs/backups có thể chỉ được attested, không direct verified. Ghi scope, effective version và unknowns; owner vẫn chịu follow-up, không invent evidence.
+Provider-managed logs/backups may only be attested, not directly verified. Record scope, effective version, and unknowns; owners still handle follow-up without inventing evidence.
 
 ### 19.6. Cross-border processing
 
-Storage region, remote support access, subprocessors và inference endpoints có thể khác nhau. Data owner phối hợp legal/vendor/platform, không tự kết luận transfer lawfulness từ label/cloud region picker.
+Storage regions, remote support access, subprocessors, and inference endpoints may differ. Data owners partner with legal/vendor/platform, never concluding transfer lawfulness from a cloud region picker label.
 
 ## 20. AI/analytics derived data ownership
 
-### 20.1. Prompt, retrieval, embedding và model output là assets
+### 20.1. Prompts, retrievals, embeddings, and model outputs are assets
 
-Một AI ticket summary có thể tạo prompts, inference logs, cached completions, embeddings, evaluation data và training datasets với owners/recipients khác. Không chỉ giao "model owner" và bỏ source data owner.
+An AI ticket summary can generate prompts, inference logs, cached completions, embeddings, evaluation data, and training datasets with different owners/recipients. Do not assign only a “model owner” and ignore source data owners.
 
 ### 20.2. RAG access
 
-Knowledge base chứa docs của tenant A/B. AI owner chịu retrieval pipeline; source/data owner xác định document class/permissions; service auth phải enforce current tenant/record/field access trước khi chunk vào model context.
+A knowledge base holds docs from tenants A/B. The AI owner owns the retrieval pipeline; source/data owners define document classes/permissions; service auth must enforce current tenant/record/field access before injecting chunks into model context.
 
-### 20.3. Inference không đồng nghĩa training
+### 20.3. Inference does not mean training
 
-Business owner của support có thể approve scoped summarization; separate training/evaluation purpose cần authority, legal/vendor terms và lifecycle review. AI feature owner không tự upgrade permissions.
+Support business owners may approve scoped summarization; separate training/evaluation purposes need authority, legal/vendor terms, and lifecycle reviews. AI feature owners cannot unilaterally upgrade permissions.
 
-### 20.4. Derived data vẫn linkable
+### 20.4. Derived data remains linkable
 
-Embeddings/hash/aggregate có thể tái định danh trong một số bối cảnh. Downstream data owner không tự declare anonymous; cần reviewer/assurance phù hợp actual data and use.
+Embeddings/hashes/aggregates can re-identify individuals in certain contexts. Downstream data owners cannot declare anonymity unilaterally; reviews/assurance matching actual data and use are required.
 
-### 20.5. Data deletion và model limitations
+### 20.5. Data deletion and model limitations
 
-Xóa source rows không tự chứng minh model checkpoints đã quên dữ liệu từng train. Owner cần factual ability matrix và provider/evaluation constraints, không tự cam kết universal erasure.
+Deleting source rows does not prove model checkpoints forgot training data. Owners need factual capability matrices and provider/evaluation constraints, without promising universal erasure.
 
-### 20.6. Production gate cho feature AI
+### 20.6. Production gate for AI features
 
-Trước enable raw customer content: verify accountable source/processing/AI owners, approved fieldset, actual recipient, safe logs, model terms, retrieval ACL, retention/deletion, positive and negative synthetic tests.
+Before enabling raw customer content: verify accountable source/processing/AI owners, approved fieldsets, actual recipients, safe logs, model terms, retrieval ACLs, retention/deletion, and synthetic positive/negative tests.
 
-## 21. Orphaned data: owner không tồn tại hoặc không nhận trách nhiệm
+## 21. Orphaned data: owner absent or refusing responsibility
 
-### 21.1. Dấu hiệu orphaned
+### 21.1. Signs of orphaned data
 
-- ownerRef trỏ tới principal DISABLED/DELETED.
-- Owner là shared mailbox không có accountable lead.
-- Asset vẫn active nhưng team đã giải thể.
-- Source table hoặc data product xuất hiện ngoài catalog.
-- Vendor exit completed nhưng export/backup không còn internal contact.
-- Owner được auto-assign từ deployer và chưa acknowledged.
-- Mỗi team đều nói "team khác phụ trách".
+- `ownerRef` points to a DISABLED/DELETED principal.
+- Owner is a shared mailbox lacking an accountable lead.
+- Asset remains active after the team disbanded.
+- Source table or data product appears outside the catalog.
+- Vendor exit completed yet exports/backups lack an internal contact.
+- Owner was auto-assigned from deployer and never acknowledged.
+- Every team says “another team owns it”.
 
-### 21.2. Triage trước production
+### 21.2. Pre-production triage
 
 ~~~mermaid
 flowchart TD
@@ -763,36 +763,36 @@ flowchart TD
     I -- "Yes" --> J["Scoped go-live with evidence and re-review"]
 ~~~
 
-### 21.3. Không tự xóa orphan data
+### 21.3. Do not auto-delete orphan data
 
-Owner không biết không có nghĩa data hết purpose/retention. Kiểm holds, law, downstream obligations và availability trước disposal. Restricted archive/quarantine có thể là interim treatment khi hợp lệ.
+An unknown owner does not mean data passed its purpose/retention. Check holds, laws, downstream obligations, and availability before disposal. Restricted archives/quarantine can serve as interim treatment when valid.
 
-### 21.4. Tìm owner bằng metadata
+### 21.4. Finding owners via metadata
 
-CMDB, contract, repo/team service manifests, historical access/job metadata và data lineage là clues. Người cuối sửa ETL chưa chắc có business authority.
+CMDB, contracts, repo/team service manifests, historical access/job metadata, and data lineage are clues. Whoever last edited an ETL job does not necessarily hold business authority.
 
 ### 21.5. Interim ownership
 
-Một governance authority có thể chỉ định interim accountable coordinator trong thời gian điều tra, nhưng không tự biến interim contact thành người được phê duyệt new raw external sharing. Ghi boundary, duration, escalation.
+A governance authority can appoint an interim accountable coordinator during investigation, without turning that interim contact into someone authorized to approve new raw external sharing. Record boundaries, duration, and escalation.
 
-### 21.6. Production decision
+### 21.6. Production decisions
 
-New high-risk processing với owner UNKNOWN là blocker cho hoạt động chưa có authority. Existing critical service cần containment/continuity plan theo charter; không tắt bừa toàn bộ production và cũng không tiếp tục xuất raw không được phép.
+New high-risk processing with owner UNKNOWN blocks the unauthorized activity. Existing critical services need containment/continuity plans per charter—neither blindly shutting down all production nor continuing unapproved raw exports.
 
-## 22. Authority validation: owner có thẩm quyền thật không?
+## 22. Authority validation: does the owner hold genuine authority?
 
-### 22.1. Identity validity không đủ
+### 22.1. Identity validity is insufficient
 
-Principal active trong directory vẫn có thể là intern, consultant hoặc engineer không được giao quyền quyết mục đích của payroll. Cần role/mandate scope.
+A directory principal active today could be an intern, consultant, or engineer not authorized to decide payroll purposes. Role/mandate scope is required.
 
 ### 22.2. Authority matrix
 
-| Decision | Required authority type | Ghi chú |
+| Decision | Required authority type | Notes |
 |---|---|---|
 | Accept source asset ownership | Data governance/business domain mandate | Owner aware and accountable |
 | Confirm field semantics/classification | Verified data owner/steward delegation | Consult privacy/security |
-| Determine business purpose/necessity | Accountable processing owner | Không đồng nghĩa lawful basis |
-| Review legal/notice/transfer duties | Authorized legal/privacy/DPO role where required | Không thay bằng owner checkbox |
+| Determine business purpose/necessity | Accountable processing owner | Does not equal lawful basis |
+| Review legal/notice/transfer duties | Authorized legal/privacy/DPO role where required | Not replaced by owner checkbox |
 | Approve external recipient use | Designated business/legal/vendor authority | Contract/feature-specific |
 | Accept residual operational risk | Designated risk authority | Cannot override mandatory laws |
 | Grant technical IAM access | IAM control authority under approved business policy | Check purpose/tenant/action |
@@ -800,42 +800,42 @@ Principal active trong directory vẫn có thể là intern, consultant hoặc e
 | Restore a backup | DR/recovery authority and data restrictions | Reconcile current state |
 | Release production feature | Authorized release owner after all required gates | Owner alone not enough |
 
-### 22.3. Delegation phải có scope
+### 22.3. Delegations must be scoped
 
-A delegate có thể review documentation nhưng không có quyền approve unrestricted exports. Registry cần delegationRole, allowedDecisionTypes, asset/processing scope, effectiveFrom/Until.
+A delegate may review documentation without holding authority to approve unrestricted exports. The registry needs delegationRole, allowedDecisionTypes, asset/processing scope, and effectiveFrom/Until.
 
-### 22.4. Hợp lệ theo thời gian
+### 22.4. Time-bound validity
 
-Nếu owner được luân chuyển department trước cutover, acceptance cũ có thể không còn authority. Check current directory + role/organizational mandates với point-in-time evidence.
+If an owner transferred departments before cutover, older acceptances may lack current authority. Check current directory + role/organizational mandates with point-in-time evidence.
 
-### 22.5. Không tin dữ liệu từ client
+### 22.5. Do not trust client data
 
-Request body ownerRef=CEO hoặc approvedBy=security không tạo authorization. Resolve owner and approver từ trusted source, authenticated principal và policy service.
+Request body `ownerRef=CEO` or `approvedBy=security` creates no authorization. Resolve owners and approvers from trusted sources, authenticated principals, and policy services.
 
-### 22.6. Kiểm conflict of interest
+### 22.6. Check conflicts of interest
 
-Owner có thể đề xuất broad access vì deadline, nhưng high-impact exceptions phải có independent privacy/security/legal review khi policy yêu cầu. Owner approval không tự xóa finding.
+An owner may request broad access to meet a deadline, yet high-impact exceptions need independent privacy/security/legal review when policy requires. Owner approval alone does not clear findings.
 
-## 23. Owner acceptance workflow và attestation
+## 23. Owner acceptance workflow and attestation
 
-### 23.1. Các bước chuẩn
+### 23.1. Standard steps
 
-1. Asset được discover với schema/source/copy graph.
-2. Governance xác định candidate owner từ authoritative organizational domain.
-3. Hệ thống gửi assignment scope an toàn (không raw personal data).
-4. Người được đề nghị kiểm asset/processing mapping và quyền hạn.
-5. Owner accept, reject hoặc request clarification.
-6. Nếu accept, review classification/processing purposes/retention dependencies.
-7. Approval workflow ghi verified identity, acceptedAt và effective policy version.
-8. Technical controllers bind owner data vào change/release review.
-9. Periodic re-attestation hoặc triggered review khi scope thay đổi.
-10. Handover khi owner chuyển role/leave.
+1. Asset is discovered with schema/source/copy graph.
+2. Governance identifies candidate owner from authoritative organizational domain.
+3. System sends a safe assignment scope (no raw personal data).
+4. Nominee reviews asset/processing mapping and authorities.
+5. Owner accepts, rejects, or requests clarification.
+6. Upon acceptance, reviews classifications/processing purposes/retention dependencies.
+7. Approval workflow records verified identity, acceptedAt, and effective policy version.
+8. Technical controllers bind owner data to change/release reviews.
+9. Periodic re-attestation or triggered reviews when scope shifts.
+10. Handover when owner changes roles or leaves.
 
-### 23.2. Không auto-accept để tăng coverage
+### 23.2. Never auto-accept to boost coverage
 
-Auto-populate candidate từ source repository OWNER file hoặc cloud tag có thể hữu ích nhưng state phải là PROPOSED hoặc DIRECTORY_VALIDATED, không phải ACCEPTED nếu chưa có accepted authority.
+Auto-populating candidates from a repo OWNER file or cloud tag helps, yet state must remain PROPOSED or DIRECTORY_VALIDATED, never ACCEPTED without accepted authority.
 
-### 23.3. Định nghĩa một acknowledgement hữu ích
+### 23.3. Defining a useful acknowledgement
 
 ~~~text
 AssignmentRef: DEMO_OWNER_ASSIGNMENT_A
@@ -853,59 +853,59 @@ EffectiveUntil: per policy
 ExcludedScopes: third-party AI training, unrelated CRM datasets
 ~~~
 
-### 23.4. Owner có quyền reject assignment
+### 23.4. Owners have the right to reject assignments
 
-Nếu người được gán không sở hữu dataset, cho reject với lý do và proposed authoritative route. Không ép người không có quyền ký để giải quyết blocker trên dashboard.
+If the nominee does not own the dataset, let them reject with reason and propose an authoritative route. Never pressure unauthorized people to sign just to clear a dashboard blocker.
 
-### 23.5. Attestation không chứng minh runtime security
+### 23.5. Attestation does not prove runtime security
 
-Owner đã ký DATA_CORRECT nhưng gateway có thể serialize extra fields. Technical controls cần independent integration tests và observed evidence.
+An owner signed DATA_CORRECT while the gateway serializes extra fields. Technical controls require independent integration tests and observed evidence.
 
-### 23.6. Evidence không phải một file scan raw
+### 23.6. Evidence is not a raw scan dump
 
-Metadata, decisionRefs, protected case evidence, synthetic fixtures và safe test sinks đủ cho đa số review; raw data access khi cần phải scoped và auditable.
+Metadata, decisionRefs, protected case evidence, synthetic fixtures, and safe test sinks suffice for most reviews; raw data access when required must be scoped and auditable.
 
-## 24. Data classification và label ownership readiness
+## 24. Data classification and label ownership readiness
 
-### 24.1. Owner biết fields nào?
+### 24.1. Which fields does the owner know?
 
-Một bảng có orderRef, status, customerEmail, fraudNote và authToken. Owner phải xác nhận data semantics hoặc engage stewards, không chỉ gắn table=INTERNAL.
+A table holds orderRef, status, customerEmail, fraudNote, and authToken. Owners must confirm data semantics or engage stewards, rather than just labeling `table=INTERNAL`.
 
 ### 24.2. Classification acceptance questions
 
-- Có approved taxonomy version?
-- Source/nested fields mới đã discover?
-- Có semantic category và sensitivity phù hợp không?
-- Có UNKNOWN/DISPUTED/STALE fields?
-- Data owner có xử lý trường hợp detector FP/FN?
-- Labels có propagate theo lineage sang events/exports/copies?
-- Có output-specific labels sau aggregate/pseudonymize?
-- Có content/attachment notes nằm ngoài known schema?
-- Có actual enforcement ở API/DB/DLP ngoài catalog không?
+- Is there an approved taxonomy version?
+- Have new source/nested fields been discovered?
+- Are semantic categories and sensitivities appropriate?
+- Are there UNKNOWN/DISPUTED/STALE fields?
+- Do data owners handle detector FP/FN cases?
+- Do labels propagate via lineage to events/exports/copies?
+- Are there output-specific labels post-aggregation/pseudonymization?
+- Are content/attachment notes outside known schemas?
+- Is there actual enforcement at API/DB/DLP beyond the catalog?
 
 ### 24.3. Conservative container protection
 
-Raw mixed dataset có thể cần high-protection storage label, nhưng purpose-specific status view vẫn chỉ xuất approved safe fields. Owner không được chọn một label cho mọi purpose rồi bỏ kiểm.
+A raw mixed dataset may require a high-protection storage label, while a purpose-specific status view outputs only approved safe fields. Owners must not pick one label for all purposes and skip checks.
 
-### 24.4. Candidate không tự approved
+### 24.4. Candidates are not self-approved
 
-Một PII detector báo contact-like string hoặc orderRef nhầm gov ID cần verified owner/oracle review. Cũng không tự downgrade high-risk data vì một false positive.
+A PII detector flagging contact-like strings or mistaking orderRef for a gov ID needs verified owner/oracle review. Likewise never downgrade high-risk data over one false positive.
 
-### 24.5. Tạm thời UNKNOWN
+### 24.5. Temporary UNKNOWN
 
-Nếu new field chưa review, external raw egress thường phải restrict/defer theo approved policy. Ghi review owner/deadline, không dùng UNKNOWN như exemption vĩnh viễn.
+If a new field is unreviewed, external raw egress usually must be restricted/deferred per approved policy. Record review owner/deadline; never use UNKNOWN as a permanent exemption.
 
 ### 24.6. Positive utility
 
-Over-masking legitimate orderRef có thể phá support; cần positive and negative synthetic tests. Owner xác nhận business fields thực sự cần, security xác minh không mở cổng cho sensitive data.
+Over-masking legitimate orderRef can break support; synthetic positive and negative tests are needed. Owners confirm genuinely needed business fields; security verifies sensitive gates stay closed.
 
-## 25. Purpose, necessity và allowed recipient ownership
+## 25. Purpose, necessity, and allowed recipient ownership
 
-### 25.1. Cùng data class có nhiều uses
+### 25.1. Same data class, multiple uses
 
-Một contactEmail được xử lý cho transactional message, support, marketing hoặc AI training là các hoạt động khác nhau. Owner assignment cần map activityRef và decision authorities, không coi source ownership là approval mọi use.
+A `contactEmail` processed for transactional messages, support, marketing, or AI training represents distinct activities. Owner assignments must map `activityRef` and decision authorities, never treating source ownership as approval for all uses.
 
-### 25.2. Checklist processing activity
+### 25.2. Processing activity checklist
 
 ~~~text
 ActivityRef and business outcome
@@ -921,31 +921,31 @@ Security, masking, logging and testing controls
 Change review and exception process
 ~~~
 
-### 25.3. Source owner và recipient owner
+### 25.3. Source owner vs. recipient owner
 
-Owner của Orders source xác nhận field semantics; owner của Notification pipeline xác nhận approved minimal message và vendor recipient policy. Không tự dùng source ownerRef để chứng minh vendor terms hợp lệ.
+The Orders source owner confirms field semantics; the Notification pipeline owner confirms approved minimal messages and vendor recipient policies. Never use the source ownerRef alone to prove vendor terms are valid.
 
-### 25.4. Not necessary fields không được migrate “phòng khi cần”
+### 25.4. Unnecessary fields must not be migrated “just in case”
 
-Data owner/business owner challenge full-profile export; thay bằng source-side aggregate, token, minimal projection hoặc no collection nếu đạt legitimate outcome.
+Data/business owners challenge full-profile exports, substituting source-side aggregates, tokens, minimal projections, or non-collection when legitimate outcomes still work.
 
-### 25.5. Consent/subject restrictions thay đổi theo thời gian
+### 25.5. Consent/subject restrictions change over time
 
-Owner cần biết system xử lý revoked permissions, opt-outs, assignment changes, queue retries. Sensitivity label không tự encode eligibility.
+Owners must understand how the system handles revoked permissions, opt-outs, assignment changes, and queue retries. Sensitivity labels do not encode eligibility.
 
 ### 25.6. New purpose = new review
 
-AI training, profiling, third-party enrichment hoặc marketing analytics không mặc nhiên kế thừa approval của order fulfillment; gate phản ánh current versioned activity scope.
+AI training, profiling, third-party enrichment, or marketing analytics do not inherit order fulfillment approvals by default; the gate reflects current versioned activity scopes.
 
-## 26. Access authorization và data owner involvement
+## 26. Access authorization and data owner involvement
 
-### 26.1. Owner xác nhận who-needs-what
+### 26.1. Owners confirm who-needs-what
 
-Owner có thể đề xuất roles/fieldsets theo nghiệp vụ, nhưng identity/IAM/ABAC logic phải do security/engineering triển khai và test.
+Owners may propose business roles/fieldsets, while identity/IAM/ABAC logic must be implemented and tested by security/engineering.
 
-### 26.2. Một role cần resource/tenant scope
+### 26.2. Roles need resource/tenant scope
 
-SUPPORT_ROLE đọc assigned ticket không đồng nghĩa toàn CRM; ORDER_OWNER đọc own order status không đọc order khác cùng INTERNAL label.
+`SUPPORT_ROLE` reading assigned tickets does not grant the entire CRM; `ORDER_OWNER` reading own order status cannot read other orders sharing an INTERNAL label.
 
 ### 26.3. Access review evidence
 
@@ -961,92 +961,92 @@ LastUsed / observed effective permissions
 Review owner and nextReviewAt
 ~~~
 
-### 26.4. READ không bằng EXPORT
+### 26.4. READ does not equal EXPORT
 
-Một người có quyền xem một ticket có thể vẫn không được CSV export, send to Slack hoặc enable AI provider. Data owner/business owner phải phân biệt operations.
+Someone permitted to view one ticket may still be barred from CSV export, sending to Slack, or enabling AI providers. Data/business owners must distinguish operations.
 
 ### 26.5. Break-glass
 
-Emergency scoped access cần purpose/case, duration, authorized approval, observed audit, post-use review và revocation. Owner consent chưa tự cho phép root shell dump.
+Emergency scoped access requires purpose/case, duration, authorized approval, observed audit, post-use review, and revocation. Owner consent alone never authorizes a root shell dump.
 
 ### 26.6. Owner self-access
 
-Một data owner không cần superuser mặc định để ký reviews. Use metadata/protected evidence and JIT scoped access when necessary, tránh tạo privileged path không kiểm soát.
+A data owner does not need default superuser access to sign reviews. Use metadata/protected evidence and JIT scoped access when required, avoiding uncontrolled privileged paths.
 
-## 27. Retention, deletion và legal hold owner readiness
+## 27. Retention, deletion, and legal hold owner readiness
 
-### 27.1. Owner phải biết lifecycle obligations
+### 27.1. Owners must know lifecycle obligations
 
-Dữ liệu có thể ở primary, replica, cache, search, warehouse, queue/DLQ, logs, SFTP export, SaaS, test clone và backup. Owner assignment cần accountability cho full lifecycle, dù từng backend có operator riêng.
+Data can reside in primaries, replicas, caches, search, warehouses, queues/DLQs, logs, SFTP exports, SaaS, test clones, and backups. Owner assignments require full lifecycle accountability, even when backends have separate operators.
 
-### 27.2. Retention không phải một TTL theo nhãn
+### 27.2. Retention is not a label-driven TTL
 
-Purpose, data category, time anchor, exception, hold và copy type quyết định schedule; legal authority review khi cần. Gắn owner rồi đặt retention=FOREVER không phải kiểm soát.
+Purpose, data category, time anchor, exceptions, holds, and copy types dictate schedules; legal authority reviews when needed. Assigning an owner and setting `retention=FOREVER` is not governance.
 
-### 27.3. Legal hold
+### 27.3. Legal holds
 
-Nếu approved hold gắn một subset, owner/LEGAL/technical phải preserve đúng scope nhưng restrict ordinary use; không hủy hold để đạt cleanup metric.
+If an approved hold covers a subset, owner/LEGAL/technical must preserve exact scope while restricting ordinary uses; never drop holds to hit cleanup metrics.
 
-### 27.4. Deletion request
+### 27.4. Deletion requests
 
-Data owner tham gia xác định source/derived targets, processors và limitations; privacy ops/legal xác định rights/conditions, platform thực thi và verify. Một DELETE 202 không chứng minh all backups erased.
+Data owners help identify source/derived targets, processors, and limitations; privacy ops/legal determine rights/conditions; platform executes and verifies. A DELETE 202 never proves all backups are erased.
 
 ### 27.5. Restore reconciliation
 
-DR owner phục hồi historical snapshot có thể mở revoked grants hoặc data đã xóa. Current deletion/restriction/consent/label policies phải được áp trước phục vụ.
+DR operators restoring historical snapshots risk reopening revoked grants or deleted data. Current deletion/restriction/consent/label policies must be applied prior to serving.
 
 ### 27.6. Closure evidence
 
-Ghi per target VERIFIED_ACTIVE_DELETED, RESTRICTED, PROVIDER_ATTESTED, BACKUP_RESIDUAL, UNKNOWN; có owner theo dõi residuals, không báo universal physical erasure chưa chứng minh.
+Record per target VERIFIED_ACTIVE_DELETED, RESTRICTED, PROVIDER_ATTESTED, BACKUP_RESIDUAL, UNKNOWN; keep owners tracking residuals rather than claiming unproven universal physical erasure.
 
-## 28. Production change triggers: khi phải revalidate owner
+## 28. Production change triggers: when owners must revalidate
 
-| Trigger | Vì sao cần owner review |
+| Trigger | Why owner review is needed |
 |---|---|
 | New source/table/field | New semantics/sensitivity |
 | New nested JSON key | May bypass approved schema |
 | New ETL transform/data product | New derived purpose/owner |
 | New Kafka consumer/CDC | Expanded recipients/replay |
-| New SaaS/AI feature | Contract, logging/training uses |
+| New SaaS/AI feature | Contracts, logging/training uses |
 | New region/subprocessor | Transfer/recipient scope |
 | New production test clone | Raw data proliferation |
 | New backup/restore pipeline | Retention and current restrictions |
 | Data subject rights/deletion change | Lifecycle ownership |
-| New role/tenant access pattern | Over-broad authorization |
+| New role/tenant access pattern | Overbroad authorization |
 | Department reorg/team split | Existing owner authority stale |
-| Owner leaves/suspension | Need succession |
+| Owner departure/suspension | Succession needed |
 | New legal hold/release | Preservation and disposition |
 | Incident or audit finding | Remediation owner and review |
-| Migration/cutover/decommission | Transfer ownership/copies |
+| Migration/cutover/decommission | Ownership/copy transfer |
 | Long-lived exception expiry | Review current risk/controls |
 
-### 28.1. Trigger detection nên tự động hóa metadata
+### 28.1. Trigger detection should automate metadata
 
-Schema diff, directory events, infrastructure inventory, contract notices, IAM changes và owner acceptance due dates tạo review tasks. Nhưng outputs cần người có authority quyết semantic/legal conditions.
+Schema diffs, directory events, infrastructure inventories, contract notices, IAM changes, and owner acceptance due dates generate review tasks. Yet outputs need authorized humans for semantic/legal conditions.
 
-### 28.2. Changes không tự cập nhật scope
+### 28.2. Changes do not auto-update scope
 
-Một source owner cho dataset V1 chưa chấp thuận output dataset V2 cho marketing; do not silently add to approved registry.
+A source owner for dataset V1 has not accepted output dataset V2 for marketing; never silently insert into the approved registry.
 
-### 28.3. Risk-tier review
+### 28.3. Risk-tier reviews
 
-Low-risk change có thể dùng standard approved patterns; high-impact processing requires deeper review. No blanket waive for critical unknown sensitive transfers.
+Low-risk changes may use standard approved patterns; high-impact processing demands deeper review. No blanket waivers for critical unknown sensitive transfers.
 
-### 28.4. CI gate và runtime monitor khác
+### 28.4. CI gates differ from runtime monitors
 
-Code review không thấy manual SFTP, cloud console export hoặc vendor toggle. Ownership drift cần continuous monitoring ngoài Git.
+Code reviews miss manual SFTPs, cloud console exports, or vendor toggles. Ownership drift needs continuous monitoring beyond Git.
 
-### 28.5. Handover trước deploy
+### 28.5. Handover before deployment
 
-Nếu owner không thể review release và không có delegate, có thể defer high-risk feature hoặc dùng constrained safe baseline. Không tự assign bất kỳ developer có mặt để ký.
+If an owner cannot review a release and has no delegate, defer high-risk features or stay on a constrained safe baseline. Never assign whichever developer happens to be online to sign off.
 
-### 28.6. Timeline thực tế
+### 28.6. Realistic timelines
 
-Business deadlines không làm legal restrictions biến mất. Đưa alternatives: synthetic pilot, minimal feature, restricted staging hoặc phased release theo authority.
+Business deadlines do not make legal restrictions vanish. Offer alternatives: synthetic pilots, minimal features, restricted staging, or phased releases per authority.
 
-## 29. Production go/no-go model cho owner assignment
+## 29. Production go/no-go model for owner assignments
 
-### 29.1. States nên tách
+### 29.1. States to keep separate
 
 ~~~text
 NOT_DISCOVERED
@@ -1065,44 +1065,44 @@ EXCEPTION_TIMEBOXED
 NOT_APPLICABLE_WITH_APPROVED_REASON
 ~~~
 
-### 29.2. OwnerVerified không phải chỉ check một state
+### 29.2. OwnerVerified is more than checking one state
 
-Gate còn cần matching asset/schema/processing scope, accessible escalation route, high-risk review obligations, no unresolved severe finding và effective config evidence theo risk.
+Gates also require matching asset/schema/processing scopes, accessible escalation routes, high-risk review obligations, zero unresolved severe findings, and effective config evidence matching risk.
 
 ### 29.3. Go-live decision table
 
 | Owner state | Processing risk/scope | Candidate outcome |
 |---|---|---|
 | VERIFIED_CURRENT + required approvals/tests pass | Approved current flow | ALLOW_SCOPED |
-| OWNER_PROPOSED chưa accept | New external sensitive transfer | BLOCK/DEFER |
+| OWNER_PROPOSED unaccepted | New external sensitive transfer | BLOCK/DEFER |
 | OWNER_EXPIRED | New high-risk use | BLOCK + reassign |
 | OWNER_UNKNOWN | Existing critical service | Escalate + interim safe continuity |
 | Owner accepted, new schema unreviewed | Additional fields export | BLOCK_NEW_FIELDS |
 | Valid delegated owner, current scope | Standard internal use | ALLOW under approved policy |
-| Vendor internal copy not directly visible | Existing contracted feature | ATTESTED/UNKNOWN + follow-up |
+| Vendor internal copy uninspectable directly | Existing contracted feature | ATTESTED/UNKNOWN + follow-up |
 | Scoped exception approved, current and legal | Explicit narrow handling | CONDITIONAL with expiry |
 | Exception request violates mandatory condition | Any | REJECT |
-| All owner data valid but PEP test fail | Any material risk | FAIL technical release gate |
+| All owner data valid yet PEP test fails | Any material risk | FAIL technical release gate |
 
-### 29.4. No unconditional allow by metadata
+### 29.4. No unconditional allow via metadata
 
-Boolean ownerAssigned=true does not open raw transfer without current purpose/recipient/fieldset/authorization.
+Boolean `ownerAssigned=true` never opens raw transfers without current purpose/recipient/fieldset/authorization.
 
 ### 29.5. No unconditional shutoff of legitimate production
 
-If a low-impact catalog contact changes, operationally critical approved flows may use bounded fallback under policy; high-risk new uses must not silently fail-open.
+If a low-impact catalog contact changes, operationally critical approved flows may use bounded fallbacks under policy; high-risk new uses must never fail-open silently.
 
 ### 29.6. Gate evidence should be contextual
 
-DecisionRef, sourceSnapshot/schemaVersion, ownerAssignmentRef, verified role, purposeRef, recipientRef, policyVersion, testRefs, exceptions, current date and unverified scopes.
+DecisionRef, sourceSnapshot/schemaVersion, ownerAssignmentRef, verified role, purposeRef, recipientRef, policyVersion, testRefs, exceptions, current date, and unverified scopes.
 
 ## 30. Owner exception management
 
-### 30.1. Khi nào dùng exception?
+### 30.1. When are exceptions used?
 
-Ví dụ một legacy asset có business purpose bắt buộc nhưng authority handover đang chờ; temporary restricted archive may be necessary. Một exception **không** làm unknown owner trở thành verified owner.
+For instance, a legacy asset has a mandatory business purpose while authority handover is pending; a temporary restricted archive may be needed. An exception **never** turns an unknown owner into a verified owner.
 
-### 30.2. Record yêu cầu
+### 30.2. Required record
 
 ~~~text
 ExceptionRef and requester
@@ -1118,25 +1118,25 @@ Actual technical enforcement evidence
 Temporary copies/deletion/cleanup plan
 ~~~
 
-### 30.3. Không hợp thức hóa wrong purpose
+### 30.3. Never legitimize improper purposes
 
-Risk authority không thể cho phép processing trái luật chỉ bằng “exception accepted”. Legal/contract obligations vẫn áp dụng.
+Risk authority cannot authorize unlawful processing via “exception accepted”. Legal/contract obligations still apply.
 
-### 30.4. Exception không được vĩnh viễn
+### 30.4. Exceptions are never permanent
 
-Một owner.UNKNOWN exemption có expiry, tracking và forced reassessment. “Migration only” phải ghi destination, fields, retention/holds và rights trong scope.
+An `owner.UNKNOWN` exemption requires expiry, tracking, and forced reassessment. “Migration only” must specify destination, fields, retention/holds, and rights in scope.
 
 ### 30.5. Independent review
 
-Requester không nên tự approve exception high-impact. PO/SEC/LEGAL challenge tùy risk và policy; final authority theo charter.
+Requesters should not self-approve high-impact exceptions. PO/SEC/LEGAL challenge per risk and policy; final authority per charter.
 
-### 30.6. Closure phải verify backend
+### 30.6. Closure must verify the backend
 
-Exception EXPIRED nhưng old service IAM grant vẫn có thể hoạt động. Reconcile actual permissions, recipients và prior raw copies, không chỉ update registry.
+An exception marked EXPIRED may leave an old service IAM grant active. Reconcile actual permissions, recipients, and prior raw copies rather than only updating the registry.
 
-## 31. SQL: data asset và owner registry
+## 31. SQL: data asset and owner registry
 
-Đây là **PostgreSQL-like schema minh họa** cho metadata. Không lưu raw personal records, credentials hay contract secrets; production cần thêm IAM, row-level authorization, unique active scopes, audit immutability, migrations, concurrency/temporal rules, foreign keys và legal retention.
+This is an **illustrative PostgreSQL-like metadata schema**. Never store raw personal records, credentials, or contract secrets; production needs IAM, row-level authorization, unique active scopes, audit immutability, migrations, concurrency/temporal rules, foreign keys, and legal retention.
 
 ### 31.1. Independent asset registry
 
@@ -1191,21 +1191,21 @@ CREATE TABLE data_owner_assignment (
 );
 ~~~
 
-### 31.4. Không coi principal_reference là free-form email
+### 31.4. Never treat principal_reference as free-form email
 
-Trong hệ thống thật, principal_ref resolve tới directory identity đã xác thực. Email/alias có thể thay đổi hoặc tái sử dụng; không dùng display name làm durable owner key.
+In real systems, `principal_ref` resolves to a verified directory identity. Emails/aliases can change or be recycled; never use display names as durable owner keys.
 
-### 31.5. Có thể cần multiple assignments
+### 31.5. Multiple assignments may be required
 
-Shared dataset có process-specific owner và source owner; production cần rules về primary accountable owner per decision scope, uniqueness và conflict resolution.
+Shared datasets have process-specific owners and source owners; production needs rules for primary accountable owner per decision scope, uniqueness, and conflict resolution.
 
-### 31.6. Không cho update lịch sử bằng overwrite
+### 31.6. Do not mutate history via overwrites
 
-Khi owner chuyển team, lưu prior assignment effectiveUntil/history và create new version. Để audit T1 phải biết authority tại T1.
+When an owner changes teams, preserve prior assignment `effectiveUntil`/history and create a new version. Auditing T1 requires knowing who held authority at T1.
 
-## 32. SQL: owner acceptance, metadata gaps và hiệu lực
+## 32. SQL: owner acceptance, metadata gaps, and validity
 
-### 32.1. Tìm assets không có current accepted assignment
+### 32.1. Finding assets without a current accepted assignment
 
 ~~~sql
 SELECT a.asset_reference, a.asset_kind, a.source_system_reference
@@ -1230,9 +1230,9 @@ WHERE a.discovery_state = 'DISCOVERED'
   );
 ~~~
 
-**Giới hạn:** Đây là candidate gap report, chưa kiểm owner_scope phù hợp activity, source schema version, conflicts, re-review triggers và approval authority thực. Không dùng nguyên truy vấn làm single authorization PEP.
+**Limitations:** This is a candidate gap report and does not check whether `owner_scope` matches the activity, source schema version, conflicts, re-review triggers, or actual approval authority. Never use the query directly as a single authorization PEP.
 
-### 32.2. Owner assignments hết hạn
+### 32.2. Expired owner assignments
 
 ~~~sql
 SELECT assignment_reference, asset_reference, owner_state,
@@ -1247,9 +1247,9 @@ WHERE (
 );
 ~~~
 
-Review due không mặc nhiên làm legal ownership vô hiệu, nhưng cần governance process quyết có block, restricted mode hay re-attestation.
+A due review does not automatically invalidate legal ownership, yet governance must decide between blocking, restricted mode, or re-attestation.
 
-### 32.3. Candidate owner inactive
+### 32.3. Inactive candidate owner
 
 ~~~sql
 SELECT o.assignment_reference, o.asset_reference,
@@ -1261,19 +1261,19 @@ WHERE o.owner_state = 'ACCEPTED'
   AND auth.directory_validation_state <> 'ACTIVE_VERIFIED';
 ~~~
 
-### 32.4. Không xóa asset chỉ vì owner không hợp lệ
+### 32.4. Do not delete an asset solely because its owner is invalid
 
-Tạo orphan finding; preserve source/lineage metadata theo retention, restrict risky new use và assign reassignment authority.
+Create an orphan finding; preserve source/lineage metadata per retention, restrict risky new uses, and assign reassignment authority.
 
-### 32.5. Số lượng asset có owner và nguồn chưa quét
+### 32.5. Count of owned assets vs. unscanned sources
 
-Query registry chỉ biết assets đã ghi. Đối chiếu independent source inventory/connector health để không quảng cáo 100% khi shadow datasets nằm ngoài denominator.
+Querying the registry sees only recorded assets. Reconcile against independent source inventories/connector health so you never claim 100% while shadow datasets sit outside the denominator.
 
-### 32.6. SQL readiness check không thay policy
+### 32.6. SQL readiness checks do not replace policies
 
-Trusted role/mandate, scope evaluation, purpose, recipient and fieldset version phải được kiểm ở service/PDP; SQL filter hiện tại chỉ hỗ trợ audit.
+Trusted roles/mandates, scope evaluation, purpose, recipients, and fieldset versions must be enforced at services/PDPs; these SQL filters only assist audits.
 
-## 33. SQL: processing owner, copy responsibility và evidence
+## 33. SQL: processing owner, copy responsibility, and evidence
 
 ### 33.1. Processing activities
 
@@ -1313,7 +1313,7 @@ CREATE TABLE governed_data_flow_responsibility (
 );
 ~~~
 
-### 33.3. Tìm flows có owner source nhưng chưa có owner copy
+### 33.3. Finding flows with source owner yet missing copy owner
 
 ~~~sql
 SELECT
@@ -1327,29 +1327,29 @@ WHERE r.derived_or_copy_asset_reference IS NOT NULL
        OR r.copy_evidence_state IN ('UNKNOWN', 'UNVERIFIED'));
 ~~~
 
-Không yêu cầu technical operator riêng trong mọi mô hình; query chỉ là cue review nếu org policy cần. Accountable data owner và execution owner phải phân biệt.
+Not every model requires a separate technical operator; this query acts as a review cue if org policy requires it. Accountable data owners and execution owners must stay distinct.
 
-### 33.4. Evidence references không nên chứa raw data
+### 33.4. Evidence references must not contain raw data
 
-Storage location/contract fields có thể business sensitive; dùng role-scoped protected reference, không log S3 signed URLs hoặc actual secrets.
+Storage location/contract fields can be business-sensitive; use role-scoped protected references, never logging S3 signed URLs or actual secrets.
 
-### 33.5. Multi-tenancy of registry
+### 33.5. Multi-tenancy of the registry
 
-Một shared governance service cần authorization cho organizations/tenants và decision types; metadata của tenant B không tự hiển thị cho A dù cả hai cùng classification INTERNAL.
+A shared governance service needs authorization across organizations/tenants and decision types; tenant B's metadata must never appear to A even if both share classification INTERNAL.
 
 ### 33.6. Temporal consistency
 
-Khi kiểm một export xảy ra tại T1, resolve owner/grants/purpose/decision versions đúng hiệu lực tại T1; không dùng current approvals để hợp thức hóa actions trong quá khứ.
+When checking an export from T1, resolve owner/grants/purpose/decision versions effective at T1; never use current approvals to retroactively validate past actions.
 
-## 34. YAML: production readiness gate cho data owner
+## 34. YAML: production readiness gate for data owners
 
-Đây là **policy-as-code mẫu** để minh họa, không phải cấu hình native của một framework compliance hay bằng chứng đã được deploy.
+This is **sample policy-as-code** for illustration, not a native configuration of a compliance framework or proof of deployment.
 
 ~~~yaml
 policy_id: DATA_OWNER_PRODUCTION_READINESS_V1
 module: SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION
-chapter: Checklist production
-lesson: Đã gán data owner
+chapter: Production checklist
+lesson: Data owner assigned
 approval_state: NEEDS_REVIEW
 
 scope:
@@ -1432,27 +1432,27 @@ review_triggers:
   - CUTOVER_OR_DECOMMISSION
 ~~~
 
-### 34.1. Không coi YAML status là quyền
+### 34.1. Never mistake YAML status for permission
 
-approval_state NEEDS_REVIEW có nghĩa mẫu chưa được duyệt. Runtime phải hỏi trusted owner/authority/purpose registries, không tin payload x-privacy-approved=true.
+`approval_state NEEDS_REVIEW` means the template is unapproved. Runtime must query trusted owner/authority/purpose registries, never trusting a payload `x-privacy-approved=true`.
 
-### 34.2. Block rule nên bám actual data flow
+### 34.2. Block rules must track actual data flows
 
-Nếu control chỉ kiểm dashboard nhưng exporter không kết nối PDP, policy không ngăn leakage. Kiểm producer/consumer/serializer/side effects ở actual test sinks.
+If a control only checks a dashboard while the exporter bypasses the PDP, the policy does not prevent leakage. Verify producers/consumers/serializers/side effects at actual test sinks.
 
-### 34.3. Lifecycle có nhiều owners
+### 34.3. Lifecycles have multiple owners
 
-Data owner không nhất thiết tự execute snapshots purge; cần DR/platform operators và evidence/reporting, tránh status ownerAssigned PASS nhưng deletion unknown.
+Data owners do not necessarily execute snapshot purges themselves; DR/platform operators and evidence/reporting are needed, avoiding `ownerAssigned PASS` while deletion remains unknown.
 
-### 34.4. Lawfulness không thể mã hóa thành string tự đặt
+### 34.4. Lawfulness cannot be encoded as an arbitrary string
 
-Internal APPROVED không tự thay legal requirements; legal/DPO/contract authority theo jurisdiction phải tham gia khi cần.
+Internal APPROVED does not replace legal requirements; legal/DPO/contract authorities per jurisdiction must engage when required.
 
-### 34.5. Bảo đảm positive workflow
+### 34.5. Ensure positive workflows continue
 
-Đặt owner requirement strict nhưng có safe fallback cho authorized critical internal operations theo policy, để không gây outage do HR directory tạm unavailable; không được fail-open new high-risk export.
+Enforce strict owner requirements alongside safe fallbacks for authorized critical internal operations per policy, preventing outages if the HR directory is briefly unavailable—while never failing open on new high-risk exports.
 
-## 35. Java/Spring Boot-style: verify owner assignment
+## 35. Java/Spring Boot-style: verifying owner assignments
 
 ### 35.1. Trusted models
 
@@ -1512,25 +1512,25 @@ public OwnerReadiness verifyCurrentOwnership(
 }
 ~~~
 
-### 35.3. Không tự suy việc đã verify auth từ class name
+### 35.3. Do not assume auth was verified from a class name
 
-VerifiedWorkloadIdentity phải được tạo từ trusted auth context, không deserialize trực tiếp untrusted JSON. Principal/mandate resolution cần current directory và policy validation.
+`VerifiedWorkloadIdentity` must be constructed from a trusted auth context, never deserialized directly from untrusted JSON. Principal/mandate resolution needs current directory and policy validation.
 
-### 35.4. Ownership gate không phải egress allow
+### 35.4. Ownership gate is not an egress allow
 
-Một return VERIFIED chưa đủ cho transfer; purpose, legal/recipient, classification, access, retention và actual payload controls cần gates khác.
+Returning VERIFIED is insufficient for transfers; purpose, legal/recipient, classification, access, retention, and actual payload controls require separate gates.
 
-### 35.5. Invalid owner and operational fallback
+### 35.5. Invalid owners and operational fallbacks
 
-Nếu registry unavailable, log safe status UNKNOWN; áp approved decision về defer, restricted internal mode hoặc signed cached review có revocation/time bounds. Không tự phát hành raw data ra external recipient.
+If the registry is unavailable, log safe status UNKNOWN; apply approved decisions regarding deferring, restricted internal mode, or signed cached reviews with revocation/time bounds. Never emit raw data to external recipients automatically.
 
 ### 35.6. Concurrency/time-bound state
 
-Owner có thể bị revoked giữa approval và side-effect; với queued exports cần re-check current grant và policy khi gửi, hoặc thiết kế transactional authorization/revocation semantics.
+Owners can be revoked between approval and side effects; queued exports must re-check current grants and policies upon dispatch, or implement transactional authorization/revocation semantics.
 
-## 36. Java: kết hợp ownership và data-flow gate
+## 36. Java: combining ownership and data-flow gates
 
-### 36.1. Tách các loại quyết định
+### 36.1. Separating decision types
 
 ~~~java
 record ApprovedTransferPlan(
@@ -1584,25 +1584,25 @@ public TransferReceipt sendMinimalOrderStatus(
 }
 ~~~
 
-### 36.3. Missing owner không là missing data
+### 36.3. Missing owner does not mean missing data
 
-Nếu owner verification fail, không xuất full source entity để tiếp tục workflow. Deny/defer particular unsafe side effect, preserve legitimate safe operations theo plan nếu có.
+If owner verification fails, never emit the full source entity just to keep the workflow going. Deny/defer the specific unsafe side effect while preserving legitimate safe operations per plan where available.
 
-### 36.4. Không lấy owner do caller chỉ định
+### 36.4. Do not read caller-specified owners
 
-Thay vì read ownerRef từ HTTP request, resolve authoritative assignment by asset/activity/scope/version. Client không được ký giả mạo owner acceptance.
+Instead of reading `ownerRef` from an HTTP request, resolve the authoritative assignment by asset/activity/scope/version. Clients cannot forge owner acceptance.
 
-### 36.5. Không đủ nếu validator chạy sau send
+### 36.5. Running validators after send is insufficient
 
-Owner policy và data field gates phải chạy trước irreversible external transfer. Async outbox/retry phải đảm bảo grant còn hiệu lực theo policy tại thời điểm delivery.
+Owner policy and data field gates must run prior to irreversible external transfers. Async outboxes/retries must verify grants remain valid per policy at delivery time.
 
-### 36.6. Code chỉ là pseudocode
+### 36.6. Code is purely pseudocode
 
-Classes, repositories, exceptions, transaction handling, IAM, PDP, test gateway và Spring wiring chưa được hiện thực. Không tự coi code snippet đã deploy hoặc đã đáp ứng luật.
+Classes, repositories, exceptions, transaction handling, IAM, PDP, test gateways, and Spring wiring are unimplemented. Never treat code snippets as deployed or legally compliant.
 
 ## 37. JUnit-style: owner gate tests
 
-### 37.1. Owner missing blocks new sensitive export
+### 37.1. Missing owner blocks new sensitive export
 
 ~~~java
 @Test
@@ -1683,136 +1683,136 @@ void validOwnershipSupportsLegitimateStatusRead() {
 
 ### 37.6. Test harness activation
 
-Negative marker absence không đủ nếu gateway/source không chạy. Positive synthetic event chứng minh active connector, data flow và observer trước khi kiểm no-leak.
+Absence of a negative marker proves nothing if the gateway/source never ran. A positive synthetic event proves active connectors, data flows, and observers before checking for no-leaks.
 
-### 37.7. Không dùng raw production subjects
+### 37.7. Do not use raw production subjects
 
-Fixtures có fake orders, fake tenants, inert tokens và dummy domains. Tests cần enforce semantics thật nhưng không tạo production data copies mới.
+Fixtures use fake orders, fake tenants, inert tokens, and dummy domains. Tests must enforce real semantics without generating new production data copies.
 
-## 38. Ma trận 90 tình huống kiểm thử production ownership
+## 38. Matrix of 90 production ownership test scenarios
 
-Bảng này là **test specification** với nguồn, principals và records synthetic. Nó không khẳng định các tests đã chạy, cũng không thay đánh giá pháp lý hay vận hành của hệ thống thật.
+This table is a **test specification** using synthetic sources, principals, and records. It does not claim these tests have run, nor replace legal or operational evaluations of a real system.
 
-| ID | Tình huống | Expected result |
+| ID | Scenario | Expected result |
 |---|---|---|
-| OA01 | Source database có trong CMDB nhưng không catalog | Inventory gap/owner triage |
-| OA02 | Catalog có 100 assets owner, independent inventory có 130 | Không báo 100% estate coverage |
-| OA03 | Connector bị 403 nhưng báo zero orphan assets | Health/coverage FAIL |
-| OA04 | Scanner mới tìm một hidden object bucket | Assign responsible triage owner |
+| OA01 | Source database in CMDB yet absent from catalog | Inventory gap/owner triage |
+| OA02 | Catalog lists 100 owned assets, independent inventory finds 130 | Do not report 100% estate coverage |
+| OA03 | Connector gets 403 yet reports zero orphan assets | Health/coverage FAIL |
+| OA04 | New scanner discovers hidden object bucket | Assign responsible triage owner |
 | OA05 | OwnerRef NULL | NOT_READY |
-| OA06 | ownerRef string UNKNOWN_OWNER | Không coi verified |
-| OA07 | ownerRef trỏ nhân viên đã nghỉ | Reassignment required |
-| OA08 | Owner là mailing list không có named lead | Authority/acceptance gap |
-| OA09 | Owner group có verified accountable lead và active delegation | Allowed per charter |
-| OA10 | Directory principal active nhưng không có domain mandate | AUTHORITY_PENDING |
-| OA11 | Owner được auto-assign từ last Git committer | PROPOSED not ACCEPTED |
-| OA12 | Owner reject vì không biết dataset | Re-triage |
-| OA13 | Owner accepts đúng asset, current scope | Ownership evidence PASS |
-| OA14 | Owner accepts Orders V1 nhưng V2 thêm sensitive field | Re-review |
-| OA15 | Owner approval hết hiệu lực trước release | Block new high-risk use |
-| OA16 | Owner được chuyển team không còn authority | Reassignment |
-| OA17 | Owner accepted nhưng contact unreachable | Escalation readiness FAIL |
+| OA06 | ownerRef string UNKNOWN_OWNER | Do not treat as verified |
+| OA07 | ownerRef points to departed employee | Reassignment required |
+| OA08 | Owner is mailing list lacking named lead | Authority/acceptance gap |
+| OA09 | Owner group has verified accountable lead and active delegation | Allowed per charter |
+| OA10 | Directory principal active yet lacks domain mandate | AUTHORITY_PENDING |
+| OA11 | Owner auto-assigned from last Git committer | PROPOSED not ACCEPTED |
+| OA12 | Owner rejects assignment unaware of dataset | Re-triage |
+| OA13 | Owner accepts right asset, current scope | Ownership evidence PASS |
+| OA14 | Owner accepts Orders V1 yet V2 adds sensitive field | Re-review |
+| OA15 | Owner approval expires prior to release | Block new high-risk use |
+| OA16 | Owner changes teams losing authority | Reassignment |
+| OA17 | Owner accepted yet contact unreachable | Escalation readiness FAIL |
 | OA18 | Primary owner out, valid scoped deputy active | Continuity path allowed |
-| OA19 | Deputy được giao label review nhưng approve vendor raw export | DENY authority mismatch |
-| OA20 | Client gửi header ownerApproved=true | Untrusted, cannot authorize |
-| OA21 | Developer trực tiếp insert APPROVED state | Protected workflow enforcement |
-| OA22 | Hai owner cùng accountable A cho same decision | Resolve governance conflict |
-| OA23 | Source data owner rõ, AI output owner không có | Derived activity review pending |
-| OA24 | Orders DB DBA được ghi là business owner | Role mismatch |
-| OA25 | Privacy officer là default owner mọi dataset | Accountable business ownership gap |
+| OA19 | Deputy delegated label review approves vendor raw export | DENY authority mismatch |
+| OA20 | Client sends header ownerApproved=true | Untrusted, cannot authorize |
+| OA21 | Developer directly inserts APPROVED state | Protected workflow enforcement |
+| OA22 | Two owners both marked A for same decision | Resolve governance conflict |
+| OA23 | Source data owner clear, AI output owner absent | Derived activity review pending |
+| OA24 | Orders DB DBA listed as business owner | Role mismatch |
+| OA25 | Privacy officer set as default owner for all datasets | Accountable business ownership gap |
 | OA26 | Legal reviews retention, data owner tracks obligations | Complementary roles recorded |
-| OA27 | Vendor là ownerRef thay mọi nội bộ | Need internal accountable owner |
-| OA28 | Orphan support archive có legal hold | Preserve scoped; do not auto-delete |
-| OA29 | Old inactive data product có unknown purpose | Restricted triage/disposition |
+| OA27 | Vendor listed as ownerRef replacing all internal owners | Need internal accountable owner |
+| OA28 | Orphan support archive under legal hold | Preserve scoped; do not auto-delete |
+| OA29 | Old inactive data product has unknown purpose | Restricted triage/disposition |
 | OA30 | Standard public reference asset has reviewed owner and policy | Valid lightweight PASS |
 | OA31 | Single owner of shared dataset, processing owners mapped separately | Scope PASS |
-| OA32 | Sales team tự dùng customer data cho new purpose | Separate purpose approval |
+| OA32 | Sales team reuses customer data for new purpose | Separate purpose approval |
 | OA33 | Source owner accepts source, third-party copy ownership missing | Downstream gap |
-| OA34 | ETL job operator được coi là AI training decision maker | Wrong authority |
-| OA35 | Broker platform admin owns topic but not payload semantics | Missing data owner |
-| OA36 | Kafka new consumer outside approved scope | Recipient review |
+| OA34 | ETL job operator treated as AI training decision maker | Wrong authority |
+| OA35 | Broker platform admin owns topic, not payload semantics | Missing data owner |
+| OA36 | New Kafka consumer outside approved scope | Recipient review |
 | OA37 | New event field added without owner semantic review | Field review gate |
-| OA38 | DLQ retains raw before-image without lifecycle owner | Copy ownership finding |
+| OA38 | DLQ retains raw before-images without lifecycle owner | Copy ownership finding |
 | OA39 | Shared topic leaks tenant B to A | Authorization gate fail |
-| OA40 | Kafka consumer discards B only after delivery | Not confidentiality proof |
-| OA41 | SFTP export owner expired contract | Recipient/exit review |
+| OA40 | Kafka consumer drops B only post-delivery | Not confidentiality proof |
+| OA41 | SFTP export owner contract expired | Recipient/exit review |
 | OA42 | File share inherited broad access; data owner exists | Security gate still FAIL |
-| OA43 | Object old version contains raw PII | Version/copy responsibility |
-| OA44 | Object public tag from uploader used as authority | Do not trust |
-| OA45 | SQL table classified INTERNAL but secret field present | Owner label review |
-| OA46 | Label candidate high-confidence but no approval | CANDIDATE state |
+| OA43 | Old object version contains raw PII | Version/copy responsibility |
+| OA44 | Uploader's public tag on object used as authority | Do not trust |
+| OA45 | SQL table classified INTERNAL yet secret field present | Owner label review |
+| OA46 | High-confidence label candidate lacking approval | CANDIDATE state |
 | OA47 | Owner reviewed false-positive orderRef regex | Narrow rule remediation |
 | OA48 | High-risk positive fixture after FP tuning | Sensitive detection preserved |
-| OA49 | Support agent reads unassigned case due same class | Deny cross-resource |
+| OA49 | Support agent reads unassigned case of same class | Deny cross-resource |
 | OA50 | Assigned agent reads minimal approved case | Positive functionality PASS |
 | OA51 | Source owner confirmed; API sends full entity | Technical data minimization FAIL |
 | OA52 | Owner approved status-only fieldset | Minimal transfer PASS |
-| OA53 | Owner accepts purpose but legal condition not reviewed | Legal gate pending |
+| OA53 | Owner accepts purpose yet legal condition unreviewed | Legal gate pending |
 | OA54 | Full raw customer profile sent to AI training without new purpose | DENY |
 | OA55 | AI inference approved with minimal ticket excerpt | Purpose-scoped PASS |
 | OA56 | RAG retrieval brings tenant B data into context | Retrieval ACL FAIL |
-| OA57 | Embeddings treated anonymous based solely on absence of names | Linkability review |
-| OA58 | Test DB named TEST but derived from production | Provenance/classification |
+| OA57 | Embeddings treated anonymous solely due to absent names | Linkability review |
+| OA58 | Test DB named TEST yet derived from production | Provenance/classification |
 | OA59 | Synthetic QA fixture with verified provenance | Positive QA path |
-| OA60 | CI artifact stores customer JSON outside approved retention | Copy/lifecycle finding |
+| OA60 | CI artifact stores customer JSON past approved retention | Copy/lifecycle finding |
 | OA61 | Error logger copies bearer token to APM | Security/observability owner action |
 | OA62 | Scanner finding writes raw PII to ticket | Secondary disclosure FAIL |
-| OA63 | Backup metadata owner points old decommissioned service | DR owner succession |
+| OA63 | Backup metadata owner points to decommissioned service | DR owner succession |
 | OA64 | Restore old snapshot with revoked user privileges | Current IAM reconcile |
 | OA65 | Restore resurrects subject deleted after snapshot | Current deletion state |
-| OA66 | Provider backup internal erasure not inspectable | ATTESTED/UNKNOWN |
-| OA67 | Delete primary success, search cache remains | Per-target lifecycle PARTIAL |
-| OA68 | Data owner exists but retention lacks anchor | Lifecycle approval pending |
-| OA69 | Legal hold one record, cleanup deletes entire archive | Incorrect disposition |
-| OA70 | Hold used to keep all records indefinitely | Overbroad retention finding |
+| OA66 | Provider backup internal erasure uninspectable | ATTESTED/UNKNOWN |
+| OA67 | Primary delete succeeds, search cache remains | Per-target lifecycle PARTIAL |
+| OA68 | Data owner exists yet retention lacks anchor | Lifecycle approval pending |
+| OA69 | Legal hold on one record, cleanup deletes whole archive | Incorrect disposition |
+| OA70 | Hold used to retain all records indefinitely | Overbroad retention finding |
 | OA71 | DSAR arrives, no owner for downstream export | Routing gap |
-| OA72 | DSAR valid request but deadline hardcoded global | Applicable rule review |
+| OA72 | Valid DSAR yet deadline hardcoded globally | Applicable rule review |
 | OA73 | New vendor subprocessor feature; owner acceptance stale | Change review |
-| OA74 | Different regions/support access routes not mapped | Transfer visibility pending |
+| OA74 | Distinct regions/support access routes unmapped | Transfer visibility pending |
 | OA75 | Risk owner accepts mandatory unlawful processing | Invalid acceptance |
 | OA76 | Requester self-approves high-risk orphan exception | Separation-of-duties FAIL |
 | OA77 | Time-boxed exception expires; IAM grant still active | Effective revocation FAIL |
-| OA78 | Owner accepted but policyVersion differs effective gateway | Drift finding |
+| OA78 | Owner accepted yet policyVersion differs from gateway | Drift finding |
 | OA79 | Owner rejects assignment; workflow silently marks accepted | Acceptance audit FAIL |
 | OA80 | Directory outage + cached signed bounded owner decision | Safe fallback only by policy |
 | OA81 | Directory outage causes allow-all new raw export | FAIL |
 | OA82 | Owner changes during async queued external transfer | Revalidate at side effect |
-| OA83 | Owner handover without backup for critical pipeline | Continuity finding |
-| OA84 | Reorg changes domain mandate and reviewers | Re-attestation trigger |
-| OA85 | Decommissioned source but backup/copy remains | Ownership cannot vanish |
+| OA83 | Owner handover lacking backup on critical pipeline | Continuity finding |
+| OA84 | Reorg shifts domain mandate and reviewers | Re-attestation trigger |
+| OA85 | Source decommissioned yet backups/copies remain | Ownership cannot vanish |
 | OA86 | Dashboard 100% non-null owner fields, many placeholders | Verified coverage FAIL |
-| OA87 | Scanner disabled; no owner issues reported | Health canary FAIL |
-| OA88 | Owner validity PASS but positive order workflow always 403 | Functional gate FAIL |
-| OA89 | Owner validity PASS but fake sensitive marker leaked | Egress gate FAIL |
+| OA87 | Scanner disabled; zero owner issues reported | Health canary FAIL |
+| OA88 | Owner validity PASS yet positive order workflow always 403 | Functional gate FAIL |
+| OA89 | Owner validity PASS yet fake sensitive marker leaked | Egress gate FAIL |
 | OA90 | Verified scoped ownership + approved use + effective positive/negative tests | Production-ready within scope |
 
-### 38.1. Ba lớp oracle
+### 38.1. Three oracle layers
 
-- **Owner oracle:** Authority/identity/acceptance/assetScope hiện hành.
-- **Policy oracle:** Purpose/fieldset/recipient/legal/retention đã duyệt.
-- **Runtime oracle:** Actual API/DB/broker/test sink/traces/deletion outcomes.
+- **Owner oracle:** Current authority/identity/acceptance/assetScope.
+- **Policy oracle:** Approved purpose/fieldset/recipient/legal/retention.
+- **Runtime oracle:** Actual API/DB/broker/test sink/trace/deletion outcomes.
 
-Một test pass lớp đầu không suy hai lớp còn lại pass.
+A test passing the first layer does not imply the remaining two pass.
 
 ### 38.2. Synthetic-first
 
-Sử dụng fake subject IDs, inert credentials, dummy emails thuộc example.invalid, fake tenants. Đừng lấy real customer data để test lookup của owner.
+Use fake subject IDs, inert credentials, dummy emails under example.invalid, and fake tenants. Never pull real customer data to test owner lookups.
 
-### 38.3. Positive controls bắt buộc
+### 38.3. Positive controls are mandatory
 
-Gate block mọi data dù owner chưa ký làm negative pass; test legitimate approved flow phải có source hoạt động, recipient nhận đúng minimal payload và owner authority hợp lệ.
+A gate blocking all data even before owners sign passes negatively; legitimate approved flow tests must show working sources, recipients getting minimal payloads, and valid owner authority.
 
-### 38.4. False negatives ở ownership catalog
+### 38.4. False negatives in the ownership catalog
 
-Scanner chỉ liệt kê known assets, bỏ shadow data; owner coverage 100% trở thành false green. So independent denominator, last successful scan và unverified areas.
+A scanner enumerating only known assets misses shadow data; 100% owner coverage becomes false green. Check independent denominators, last successful scans, and unverified areas.
 
-### 38.5. Classification khác ownership
+### 38.5. Classification differs from ownership
 
-Một source đã có data owner không có nghĩa tất cả fields đã được gắn nhãn đúng hoặc every purpose legal. Test separate gates, tránh owner-only permit.
+A source having a data owner does not mean all fields are accurately labeled or every purpose is lawful. Test separate gates, avoiding owner-only permits.
 
-### 38.6. Test coverage theo boundaries
+### 38.6. Boundary-specific test coverage
 
-Database, file shares, SaaS, provider internal backups và AI models có capabilities khác nhau. Nếu chưa trực tiếp test, báo NOT_RUN/ATTESTED/UNKNOWN, không ghi PASS nhờ mocked provider.
+Databases, file shares, SaaS, provider internal backups, and AI models have differing capabilities. If untested directly, report NOT_RUN/ATTESTED/UNKNOWN rather than marking PASS via mocked providers.
 
 ## 39. Gherkin: owner production-readiness gate
 
@@ -1924,36 +1924,36 @@ Feature: Every material production data flow has accountable ownership
     And raw evidence remains in a protected case store
 ~~~
 
-### 39.1. Đây là đặc tả chưa tự chạy
+### 39.1. This specification is not self-executing
 
-Cần step definitions, test registry/directory, authorization evaluator, synthetic fixtures, safe broker/HTTP/file sinks và policy-controlled exceptions. Mock-only tests không chứng minh hiệu lực production.
+Requires step definitions, test registry/directory, authorization evaluator, synthetic fixtures, safe broker/HTTP/file sinks, and policy-controlled exceptions. Mock-only tests do not prove production effectiveness.
 
-### 39.2. Không coi mock owner là legal authorization
+### 39.2. Do not treat mock owners as legal authorization
 
-Một fixture "legalApproved=true" chỉ mô phỏng decision đã được approved; luật, hợp đồng và quyền data subjects thực tế vẫn cần người có thẩm quyền đánh giá.
+A fixture `legalApproved=true` only simulates an approved decision; actual laws, contracts, and data subject rights still require authorized evaluation.
 
-### 39.3. Sink activation phải có chứng cứ
+### 39.3. Sink activation requires proof
 
-Nếu transfer không chạy, negative "no secret leaked" không xác minh policy. Một positive marker có mục đích rõ phải đi qua pipeline kiểm thử hoạt động.
+If the transfer never executed, negative “no secret leaked” does not verify the policy. A purposeful positive marker must traverse the active test pipeline before checking no-leaks.
 
-### 39.4. Không biến production tests thành dữ liệu mới phải bảo vệ
+### 39.4. Do not turn production tests into new data requiring protection
 
-Log test metadata/opaque references; không đính raw real PII/credentials vào CI, support tickets hay báo cáo governance.
+Log test metadata/opaque references; never attach raw real PII/credentials to CI, support tickets, or governance reports.
 
-## 40. Metrics và dashboard ownership readiness
+## 40. Ownership readiness metrics and dashboards
 
-### 40.1. Một tỷ lệ ownerRef != NULL không đủ
+### 40.1. Non-NULL ownerRef percentage is insufficient
 
-Tách **gán**, **xác minh identity**, **authority**, **acceptance**, **policy scope**, **technical enforcement**, **visibility** để tránh dashboard xanh giả.
+Separate **assignment**, **identity verification**, **authority**, **acceptance**, **policy scope**, **technical enforcement**, and **visibility** to prevent false green dashboards.
 
-### 40.2. Các metrics minh họa
+### 40.2. Illustrative metrics
 
-| Metric | Denominator/ý nghĩa |
+| Metric | Denominator/meaning |
 |---|---|
 | Discovered asset coverage | Independent expected source inventory |
-| Non-null owner reference share | Discovered assets; chỉ là sơ bộ |
+| Non-null owner reference share | Discovered assets; preliminary only |
 | Verified active owner share | Identity + authority validated |
-| Accepted ownership share | Correct current asset/activity scopes |
+| Accepted ownership share | Exact current asset/activity scopes |
 | High-sensitivity owner gaps | Critical/high-impact assets |
 | Orphaned data assets | No currently accountable owner |
 | Unreachable/unscanned sources | Outside actual observation |
@@ -1971,32 +1971,32 @@ Tách **gán**, **xác minh identity**, **authority**, **acceptance**, **policy 
 | Exception age and expiry | Temporary ownership risk |
 | Owner escalation response health | Contact/deputy operational readiness |
 
-### 40.3. Mẫu công thức
+### 40.3. Sample formula
 
 \[
 \operatorname{VerifiedOwnerCoverage} =
-\frac{\text{in-scope assets có current accepted owner có authority}}
+\frac{\text{in-scope assets with current accepted authorized owners}}
 {\text{independently discovered in-scope assets}}
 \times 100\%
 \]
 
-Công thức không thể đo invisible assets; báo separate source discovery gaps/last scans/unknowns.
+The formula cannot measure invisible assets; report separate source discovery gaps/last scans/unknowns.
 
-### 40.4. Owner liveness không đo bằng ticket count
+### 40.4. Owner liveness is not measured by ticket count
 
-Contact response time, current role, acceptance và successful escalation routing quan trọng hơn chỉ số "có ai trong channel".
+Contact response times, current roles, acceptance, and successful escalation routing matter more than “someone is in the channel”.
 
-### 40.5. Zero orphan findings có thể đáng ngờ
+### 40.5. Zero orphan findings can be suspicious
 
-Nếu scanner không truy cập broker hay SaaS, zero không chứng minh mọi source có owner. Canary + connector health and independent reconciliation.
+If a scanner cannot access a broker or SaaS, zero does not prove all sources have owners. Use canaries + connector health and independent reconciliation.
 
-### 40.6. Quality không chỉ số owner
+### 40.6. Quality is not just owner count
 
-Nhiều owners nhưng mọi source tự gán same executive mặc định có thể không đạt governance. Review actual domain authority, owner acknowledgements, decisions và high-risk sample audits.
+Many owners where every source defaults to the same executive fails governance. Review actual domain authority, owner acknowledgements, decisions, and high-risk sample audits.
 
-## 41. CI/CD và release gates cho data ownership
+## 41. CI/CD and release gates for data ownership
 
-### 41.1. Gate thiết kế
+### 41.1. Gate design
 
 ~~~mermaid
 flowchart TD
@@ -2014,55 +2014,55 @@ flowchart TD
 
 ### 41.2. Pre-merge
 
-Schema diff new fields, owner metadata validity, purpose-to-field contract, no full-entity serialization fallback, test fixtures, DLP/masking class. Không tạo friction không cần thiết cho purely unrelated code changes.
+Schema diffs for new fields, owner metadata validity, purpose-to-field contracts, no full-entity serialization fallbacks, test fixtures, DLP/masking classes. Avoid unnecessary friction for purely unrelated code changes.
 
 ### 41.3. Pre-deploy
 
-Owner authority/acceptance re-check, deployment schema/dataset inventory, recipient policy/contract, signed decisions, access permissions, staging/test-data provenance, retention/deletion/DR readiness.
+Re-check owner authority/acceptance, deployment schema/dataset inventory, recipient policies/contracts, signed decisions, access permissions, staging/test-data provenance, and retention/deletion/DR readiness.
 
 ### 41.4. After deploy
 
-Runtime checks of actual egress, effective policy IAM, connector health, new vendor toggle, unowned copies, and unresolved exceptions. Git CI không thấy console/manual data exports.
+Runtime checks of actual egress, effective IAM policies, connector health, new vendor toggles, unowned copies, and unresolved exceptions. Git CI cannot see console/manual data exports.
 
-### 41.5. Production gate must be typed
+### 41.5. Production gates must be typed
 
-OWNERSHIP_PASS không thay PRIVACY_PASS, LEGAL_PASS, SECURITY_PASS, BUSINESS_FUNCTION_PASS; mỗi gate có evidence and scope, final release decision combines them.
+`OWNERSHIP_PASS` does not replace `PRIVACY_PASS`, `LEGAL_PASS`, `SECURITY_PASS`, or `BUSINESS_FUNCTION_PASS`; each gate carries evidence and scope, and the final release decision combines them.
 
-### 41.6. Emergency change
+### 41.6. Emergency changes
 
-Có thể dùng documented emergency process với authorized incident/release command, timeboxed risk treatment và retrospective review, không giả owner assignment completed nếu chưa biết.
+A documented emergency process with authorized incident/release command, timeboxed risk treatment, and retrospective review may apply—never pretending owner assignment completed when unknown.
 
 ### 41.7. False positive handling
 
-Một scanner gán sai data owner (false ownership gap) cần evidence để resolve đúng scope, không disable global owner checks. Giữ synthetic cases phát hiện real orphan assets.
+A scanner misassigning a data owner (false ownership gap) needs evidence to resolve exact scope rather than disabling global owner checks. Retain synthetic cases that detect real orphan assets.
 
-## 42. Runbook W1: kiểm tra owner trước khi mở production
+## 42. Runbook W1: verifying owners before opening production
 
-### 42.1. Đầu vào bắt buộc
+### 42.1. Mandatory inputs
 
-- Release/featureRef và business outcome.
+- Release/featureRef and business outcome.
 - Asset/source/derived/copy inventory, schema versions.
-- Current owner assignments và authority registry.
-- Processing purposes, recipients và data fieldsets.
-- Classification/labels và unknown fields.
-- Retention, holds, deletion and backup/restore plans.
-- Latest source scan health và test evidence.
+- Current owner assignments and authority registry.
+- Processing purposes, recipients, and data fieldsets.
+- Classifications/labels and unknown fields.
+- Retention, holds, deletion, and backup/restore plans.
+- Latest source scan health and test evidence.
 - Exception register, risk owners, incident contacts.
 
-### 42.2. Trình tự
+### 42.2. Sequence
 
-1. Xác minh release thực sự chạm dữ liệu hay chỉ thay đổi không liên quan.
-2. Đối chiếu independent inventory với data catalog, tìm orphan assets/copies.
-3. Validate active owner principal/group, role/mandate, scope và expiry.
-4. Check explicit owner acceptance and current schema/purpose version.
+1. Verify whether the release actually touches data or only unrelated changes.
+2. Reconcile independent inventory with the data catalog, locating orphan assets/copies.
+3. Validate active owner principal/group, role/mandate, scope, and expiry.
+4. Verify explicit owner acceptance and current schema/purpose version.
 5. Confirm source and downstream processing/copy owner mapping.
-6. Check purpose/necessity/recipient authority, legal/privacy review khi cần.
-7. Review classification UNKNOWN, sensitive fields, access and masking.
-8. Verify retention/time anchors/legal holds/deletion/copy responsibility.
-9. Check synthetic positive + negative tests at actual data boundaries.
-10. Check live monitoring, incident routing and available deputy.
-11. Evaluate unresolved findings and timeboxed exceptions.
-12. Produce signed decision record and release readiness, with limitations.
+6. Verify purpose/necessity/recipient authority, plus legal/privacy review when needed.
+7. Review classification UNKNOWNs, sensitive fields, access, and masking.
+8. Verify retention/time anchors/legal holds/deletion/copy accountability.
+9. Run synthetic positive + negative tests at actual data boundaries.
+10. Check live monitoring, incident routing, and available deputies.
+11. Assess unresolved findings and timeboxed exceptions.
+12. Produce a signed decision record and release readiness, with limitations.
 
 ### 42.3. Production gate output
 
@@ -2083,106 +2083,106 @@ Readiness: CONDITIONAL_TO_DECLARED_SCOPE
 DecisionAuthorityRef: DEMO_RELEASE_AUTHORITY
 ~~~
 
-Đây là báo cáo synthetic, không chứng nhận hệ thống thật; trạng thái CONDITIONAL cần conditions được ghi và theo dõi.
+This is a synthetic report and does not certify a real system; state CONDITIONAL requires conditions to be recorded and tracked.
 
-### 42.4. Khi phát hiện orphan
+### 42.4. When an orphan is discovered
 
-Không tự cho phép external transfer. Gắn governance coordinator, evidence, owner candidate, deadline và interim restriction; xử lý existing critical flows theo authority/runbook.
+Never automatically permit external transfers. Attach a governance coordinator, evidence, owner candidate, deadline, and interim restrictions; handle existing critical flows per authority/runbook.
 
-### 42.5. Khi owner đã ký nhưng runtime test fail
+### 42.5. When owner signed yet runtime test fails
 
-Release vẫn fail. Owner assignment chỉ là một gate; actual leakage, excessive access hoặc legitimate workflow breakage phải khắc phục riêng.
+Release still fails. Owner assignment is only one gate; actual leakage, excessive access, or broken legitimate workflows must be remediated separately.
 
-### 42.6. Handover evidence cho operations
+### 42.6. Handover evidence for operations
 
-SRE, security, privacy and business owners cần biết runbooks, escalation, current fields/recipients, known residuals và how to stop unsafe egress without deleting required data.
+SRE, security, privacy, and business owners need runbooks, escalations, current fields/recipients, known residuals, and procedures to halt unsafe egress without deleting required data.
 
-## 43. Runbook W2: bàn giao owner khi nhân sự hoặc tổ chức thay đổi
+## 43. Runbook W2: owner handover upon personnel or org changes
 
-### 43.1. Trigger
+### 43.1. Triggers
 
-Owner nghỉ/chuyển team, service được bán/chuyển, dữ liệu merge/split domains, data product chuyển nền tảng, third party exit hoặc legal/entity responsibility đổi.
+Owner leaves/changes teams, service is sold/transferred, data merges/splits domains, data product switches platforms, third party exits, or legal/entity responsibility shifts.
 
-### 43.2. Bước bàn giao
+### 43.2. Handover steps
 
-1. Ghi effective date of role change và assets/activities/copies affected.
-2. Snapshot assignments, mandates, approvals, unresolved issues and sensitive classifications.
-3. Xác định candidate successor có thực quyền trong domain.
-4. Kiểm current access/role và độc lập reviewers.
-5. New owner xem scope, purposes, sensitive fields, retention, held data, recipients, incidents và vendor obligations.
-6. New owner accepts through authorized workflow, không chỉ trả lời chat.
-7. Update data ownership map, escalation/deputy, asset catalog/lineage and processing contracts.
-8. Kiểm old owner privileges revoked/scoped as needed.
+1. Record effective date of role change and affected assets/activities/copies.
+2. Snapshot assignments, mandates, approvals, unresolved issues, and sensitive classifications.
+3. Identify a candidate successor with real authority in the domain.
+4. Check current access/roles and reviewer independence.
+5. New owner reviews scope, purposes, sensitive fields, retention, held data, recipients, incidents, and vendor obligations.
+6. New owner accepts through an authorized workflow, not merely a chat reply.
+7. Update data ownership map, escalation/deputy, asset catalog/lineage, and processing contracts.
+8. Verify old owner privileges are revoked/scoped as needed.
 9. Reconcile pending subject rights, legal holds, deletion/backup duties.
-10. Re-run high-risk owner gate and actual positive/negative tests khi cần.
-11. Record old/new effective windows, evidence, risk and follow-up.
-12. Tránh gap: nếu chưa có successor, assign interim governance handling with limits và escalation.
+10. Re-run high-risk owner gates and actual positive/negative tests where needed.
+11. Record old/new effective windows, evidence, risk, and follow-up.
+12. Avoid gaps: if no successor yet exists, assign interim governance handling with limits and escalation.
 
-### 43.3. Không xóa old records
+### 43.3. Do not delete old records
 
-Owner history là chứng cứ cho quyết định tại thời điểm cũ. Lưu theo approved governance retention; không overwrite acceptedBy để mọi quyết định quá khứ trông như người mới ký.
+Owner history is evidence for decisions at past points in time. Retain per approved governance retention; never overwrite `acceptedBy` so past decisions look signed by the new person.
 
-### 43.4. Không cho new owner tự inherit broad access
+### 43.4. Do not let new owners inherit broad access automatically
 
-Một successor chấp nhận accountability không tự được access raw PII. IAM grants vẫn theo least privilege, purpose and action scope.
+A successor accepting accountability does not automatically gain raw PII access. IAM grants still follow least privilege, purpose, and action scope.
 
 ### 43.5. Pending owners
 
-Nếu new owner chưa accept, mark REASSIGNMENT_IN_PROGRESS; new high-risk purposes deferred. Không gán full production system PUBLIC hoặc stale owner mặc định.
+If the new owner has not accepted, mark REASSIGNMENT_IN_PROGRESS and defer new high-risk purposes. Never default the entire production system to PUBLIC or a stale owner.
 
 ### 43.6. Proof of continuity
 
-Test escalation route/on-call, authority signature and one synthetic change-review path. Một email forwarding đang hoạt động không chứng minh quyền quyết định hợp lệ.
+Test escalation routes/on-call, authority signatures, and one synthetic change-review path. Active email forwarding does not prove valid decision authority.
 
-## 44. Runbook W3: xử lý sự cố khi owner không rõ
+## 44. Runbook W3: handling incidents when owner is unknown
 
-### 44.1. Ví dụ sự cố
+### 44.1. Incident example
 
-Một old SFTP job vẫn gửi khách hàng CSV cho external vendor, nhưng data catalog ghi owner là nhân viên đã nghỉ và không có contract owner.
+An old SFTP job still sends customer CSVs to an external vendor, yet the data catalog lists a departed employee as owner and no contract owner exists.
 
-### 44.2. Ứng phó
+### 44.2. Response
 
-1. Tạo incident/finding with source, time, classification candidate, recipient và observed evidence.
-2. Không copy raw CSV vào ticket/Slack để tìm owner.
-3. Nhờ security/incident commander đánh giá containment: stop unsafe transfer, revoke credentials hoặc restrict path theo authority.
-4. Xác định business process/source through lineage and independent inventory.
-5. Lấy legal/vendor/privacy review khi data disclosure hoặc contract issues có khả năng.
-6. Assign accountable incident/temporary coordinator, không giả đó là permanent data owner.
-7. Tìm current business data owner, verify mandate and acceptance.
-8. Reconstruct data categories, affected subjects/recipients, scope và copies.
-9. Remediate source/export/permissions, evaluate historical vendor copies, backups and logs.
-10. Chạy synthetic positive/negative tests: approved business transfer vẫn làm được, raw forbidden fields không đi.
-11. Record confirmed/suspected/unknown facts, residuals, owner and next actions.
-12. Update ownership registry, controls, contract/retention and release gates.
+1. Create an incident/finding with source, time, classification candidate, recipient, and observed evidence.
+2. Do not copy raw CSVs into tickets/Slack to hunt for an owner.
+3. Have security/incident commander assess containment: halt unsafe transfers, revoke credentials, or restrict paths per authority.
+4. Identify business process/source via lineage and independent inventory.
+5. Engage legal/vendor/privacy review when data disclosure or contract issues are plausible.
+6. Assign an accountable incident/temporary coordinator without mistaking them for the permanent data owner.
+7. Locate the current business data owner, verify mandate and acceptance.
+8. Reconstruct data categories, affected subjects/recipients, scope, and copies.
+9. Remediate source/exports/permissions; assess historical vendor copies, backups, and logs.
+10. Run synthetic positive/negative tests: approved business transfers still succeed while forbidden raw fields stay blocked.
+11. Record confirmed/suspected/unknown facts, residuals, owner, and next actions.
+12. Update ownership registry, controls, contracts/retention, and release gates.
 
-### 44.3. Điều chưa rõ phải được báo
+### 44.3. Unknowns must be reported
 
-Nếu old recipients đã download CSV nhưng không thể kiểm nội dung nội bộ của họ, report provider-confirmed/attested/unknown, không bảo “đã xóa hoàn toàn” dựa internal source cleanup.
+If old recipients already downloaded CSVs and their internal storage cannot be inspected, report provider-confirmed/attested/unknown—never say “completely erased” based solely on internal source cleanup.
 
-### 44.4. Owner recovery khác breach determination
+### 44.4. Owner recovery differs from breach determination
 
-Owner missing là governance gap; disclosure assessment cần facts. Không kết luận mỗi orphan asset là privacy breach, nhưng không trì hoãn containment khi có credible risk.
+A missing owner is a governance gap; disclosure assessment requires facts. Do not automatically conclude every orphan asset is a privacy breach, yet never delay containment when credible risk exists.
 
-### 44.5. Legal hold và evidence
+### 44.5. Legal holds and evidence
 
-Bảo toàn đúng scoped evidence under authority, không xóa logs chỉ vì muốn sửa dashboard. Restrict ordinary use, retention/deletion quyết theo proper roles.
+Preserve exact scoped evidence under authority; never delete logs just to clean up dashboards. Restrict ordinary use; retention/deletion follow proper roles.
 
-### 44.6. Sau sự cố
+### 44.6. Post-incident
 
-Review RACI, catalog discovery, release gates, owner liveness, shared vendor contacts và unknown copies. Không chỉ thay ownerEmail rồi đóng ticket.
+Review RACI, catalog discovery, release gates, owner liveness, shared vendor contacts, and unknown copies. Do not simply swap `ownerEmail` and close the ticket.
 
-## 45. Runbook W4: reassessment định kỳ và tránh stale ownership
+## 45. Runbook W4: periodic reassessment and preventing stale ownership
 
-### 45.1. Cadence gợi ý theo risk
+### 45.1. Risk-based suggested cadence
 
-- Critical/high-impact flows: event-driven review và periodic attestation ngắn hơn.
-- Standard internal data products: review theo change cycle/regular governance.
-- Retired source: lifecycle ownership đến khi last obligations/copies kết thúc.
-- High-impact outsourced/AI activity: review khi provider terms/feature/data categories change.
+- Critical/high-impact flows: event-driven reviews and shorter periodic attestations.
+- Standard internal data products: review per change cycle/regular governance.
+- Retired sources: lifecycle ownership until final obligations/copies end.
+- High-impact outsourced/AI activities: review when provider terms/features/data categories change.
 
-Không có một chu kỳ ngày universal theo luật; xác định trong approved governance policy, risk/operational capacity.
+There is no universal statutory day cycle; define intervals in approved governance policies based on risk and operational capacity.
 
-### 45.2. Dữ liệu kiểm tra định kỳ
+### 45.2. Periodic inspection checklist
 
 ~~~text
 Owner effective and accepted?
@@ -2198,15 +2198,15 @@ Pending exceptions expired and grants revoked?
 Scanner source coverage/health accurate?
 ~~~
 
-### 45.3. Review bằng data và evidence
+### 45.3. Review with data and evidence
 
-Data owner không cần nhận raw PII dump mỗi quý. Dùng metadata diffs, synthetic test results, safe incident summaries, lineage/protected samples.
+Data owners do not need quarterly raw PII dumps. Use metadata diffs, synthetic test results, safe incident summaries, and lineage/protected samples.
 
-### 45.4. Không ép ký attestations khi không đủ evidence
+### 45.4. Do not force signatures on attestations lacking evidence
 
-Nếu provider internal backup không xem được hoặc source scanner bị 403, owner ghi limitation, evidence kind và follow-up; không ký “fully verified”.
+If provider internal backups cannot be viewed or a source scanner hit 403, the owner records the limitation, evidence type, and follow-up—never signing “fully verified”.
 
-### 45.5. Mẫu kết quả
+### 45.5. Sample output
 
 ~~~text
 Ownership check: ACCEPTED_AND_CURRENT
@@ -2220,17 +2220,17 @@ Existing approved order status: ALLOWED_WITH_SCOPED_POLICY
 Next actions: owner + technical control deadlines
 ~~~
 
-### 45.6. Metrics gắn hành động
+### 45.6. Actionable metrics
 
-Backlog age, high-risk orphan flows, expiry and recipient drift nên có owner, due dates, priorities; không chỉ báo dashboard pie chart.
+Backlog age, high-risk orphan flows, expiries, and recipient drift should carry owners, due dates, and priorities rather than merely decorating a dashboard pie chart.
 
-## 46. Case study: go-live Order Platform có nhiều owner và bản sao
+## 46. Case study: Order Platform go-live with multiple owners and copies
 
-### 46.1. Bối cảnh synthetic
+### 46.1. Synthetic context
 
-Một Order Platform gồm Spring Boot Orders API, PostgreSQL-like Orders DB, Kafka events, reporting warehouse, customer support CRM, Redis cache, object attachments, SaaS notification provider, APM logs, backup/DR và AI support summary.
+An Order Platform includes Spring Boot Orders API, PostgreSQL-like Orders DB, Kafka events, reporting warehouse, customer support CRM, Redis cache, object attachments, SaaS notification provider, APM logs, backup/DR, and AI support summaries.
 
-### 46.2. Lúc đầu team báo “PASS: đã gán data owner”
+### 46.2. Initial team claim: “PASS: data owner assigned”
 
 ~~~text
 orders.ownerEmail: orders-team@example.invalid
@@ -2244,14 +2244,14 @@ retention owner: "DEFAULT"
 source inventory coverage: NOT_RECORDED
 ~~~
 
-Các chuỗi là synthetic. Vấn đề: aliases chưa có accepted principal/authority, vendor không thay business owner, backups không có owner, default retention chưa reviewed.
+Strings are synthetic. Issues: aliases lack accepted principals/authority, vendor cannot replace internal business owner, backups lack owners, default retention is unreviewed.
 
-### 46.3. Independent inventory phát hiện
+### 46.3. What independent inventory uncovered
 
-| Asset/processing | Phát hiện | Missing owner dimension |
+| Asset/processing | Finding | Missing owner dimension |
 |---|---|---|
 | Orders source database | Raw status, contact, payment token references | Domain acceptance/schema review |
-| OrderUpdated event | v2 thêm shippingAddress | Schema/recipient review |
+| OrderUpdated event | v2 added shippingAddress | Schema/recipient review |
 | Warehouse raw landing | Personal fields | Derived/processing owner |
 | KPI aggregate | Reviewed counts | BI data-product owner |
 | Support CRM | Text attachments and support exports | Business/contract owner |
@@ -2262,9 +2262,9 @@ Các chuỗi là synthetic. Vấn đề: aliases chưa có accepted principal/au
 | QA staging | Production-derived clone | Provenance and cleanup owner |
 | Old partner SFTP | Still scheduled | Recipient and decommission owner |
 
-### 46.4. Nhu cầu nghiệp vụ
+### 46.4. Business needs
 
-Khách hàng xem own order status, support xử lý assigned cases, delivery partner nhận minimal status/stop, analytics cần approved aggregates, AI có thể summary case nếu review riêng. Không use new model training mặc định.
+Customers view own order status, support handles assigned cases, delivery partners receive minimal status/stops, analytics needs approved aggregates, and AI may summarize cases if reviewed separately. No new model training by default.
 
 ### 46.5. Ownership graph
 
@@ -2285,11 +2285,11 @@ flowchart TD
     G --> AI
 ~~~
 
-### 46.6. Mapping sau remediation
+### 46.6. Post-remediation mapping
 
 | Scope | Accountable owner | Technical operator | Review |
 |---|---|---|---|
-| ORDERS_SOURCE_V3 | Orders domain owner verified | Orders API/DB | Labels, purpose, retention |
+| ORDERS_SOURCE_V3 | Verified Orders domain owner | Orders API/DB | Labels, purpose, retention |
 | ORDER_STATUS_VIEW_V2 | Orders processing owner | Orders API | Fieldset/tenant authorization |
 | DELIVERY_EVENT_V2 | Delivery activity owner | Kafka producer/gateway | Recipient/data categories |
 | KPI_AGGREGATE_V2 | Analytics data-product owner | ETL/warehouse | Aggregation/linkability |
@@ -2297,10 +2297,9 @@ flowchart TD
 | SUPPORT_AI_INFERENCE | Support AI activity owner | AI service | Inference terms/RAG ACL |
 | RAW_LOGS_APM | Application data owner with SRE | SRE platform | Safe logging/retention |
 | ORDER_BACKUP_DR | Orders domain lifecycle owner | DR team | Restore/delete reconciliation |
-| STAGING_PROD_CLONE | Source owner + QA processing owner | QA/platform | Sanitization/cleanup |
 | LEGACY_SFTP_EXPORT | Contract/process owner | Batch operator | Recipient/cutover closure |
 
-### 46.7. Chấp thuận ownership mẫu
+### 46.7. Sample ownership acceptance
 
 ~~~text
 AssignmentRef: DEMO_OWN_ORDERS_V3
@@ -2316,43 +2315,43 @@ Deputy: DEMO_ORDER_DEPUTY
 CutoverRequirement: revalidate Kafka V2 and backup handling
 ~~~
 
-### 46.8. Những điểm vẫn blocker sau owner mapping
+### 46.8. Blockers remaining after owner mapping
 
-- Kafka v2 có shippingAddress chưa được duyệt recipient fieldset.
-- AI feature chưa rõ provider logging/training terms.
-- Old test clone chưa có proof sanitization.
-- Backup restore chưa kiểm current deletion/role restrictions.
-- SFTP job cũ còn active sau cutover.
+- Kafka v2 contains `shippingAddress` with unapproved recipient fieldset.
+- AI feature lacks clear provider logging/training terms.
+- Old test clone lacks proof of sanitization.
+- Backup restore has not verified current deletion/role restrictions.
+- Old SFTP job remains active post-cutover.
 
-OwnerAssigned có thể PASS cho một số assets, nhưng overall go-live chưa đủ PASS cho new sensitive flows.
+`OwnerAssigned` may PASS for certain assets, yet overall go-live is not ready to PASS for new sensitive flows.
 
 ### 46.9. Technical fixes
 
-- Typed minimal DTO cho status/assigned delivery.
-- Producer-side field projection, broker ACL/tenant isolation.
-- Source-side aggregation, raw warehouse restricted.
-- Safe logger allowlist và failure-path tests.
-- Synthetic QA fixtures thay clone, cleanup theo authorized runbook.
+- Typed minimal DTOs for status/assigned delivery.
+- Producer-side field projections, broker ACLs/tenant isolation.
+- Source-side aggregations, raw warehouse restricted.
+- Safe logger allowlists and failure-path tests.
+- Synthetic QA fixtures replacing clones, cleaned up per authorized runbook.
 - DR restore gated by current IAM/deletion/retention state.
 - AI feature synthetic-only until specific approval.
-- Old vendor SFTP removed or documented/approved according to lifecycle.
+- Old vendor SFTP removed or documented/approved per lifecycle.
 
 ### 46.10. Synthetic acceptance cases
 
-1. Owner of Orders active, accepted, correct V3 scope.
-2. Vendor listed but internal accountable processor owner verified.
+1. Orders owner active, accepted, matching V3 scope.
+2. Vendor listed yet internal accountable processor owner verified.
 3. Support actor A cannot fetch tenant B tickets.
-4. Customer sees approved own status, no payment token fields.
+4. Customer sees approved own status, zero payment token fields.
 5. Delivery test sink receives minimal fields, nothing extra.
 6. AI training endpoint receives no raw support tickets.
 7. Metadata/source inventory finds orphan old SFTP export.
-8. Ownership reassign on old maintainer disable.
-9. Old backup restored in isolated mode, current deletion/permissions applied.
+8. Ownership reassigns upon old maintainer disablement.
+9. Old backup restored in isolated mode, current deletions/permissions applied.
 10. Legitimate business operations continue after field/owner gates.
-11. DLP/log tests detect fake sensitive marker on negative routes.
-12. Metrics show unverified provider backup rather than 100% green.
+11. DLP/log tests detect fake sensitive markers on negative routes.
+12. Metrics expose unverified provider backups rather than 100% green.
 
-### 46.11. Báo cáo release ví dụ
+### 46.11. Example release report
 
 ~~~text
 Scope: ORDER_PLATFORM_MIGRATION_V3
@@ -2368,80 +2367,80 @@ DR restore/deletion reconciliation: PENDING_TEST
 Overall readiness: PARTIAL / BLOCK_NEW_HIGH_RISK_FEATURES
 ~~~
 
-### 46.12. Bài học
+### 46.12. Takeaways
 
-Gán owner không phải cuối quy trình mà là **đầu mối xác định ai có quyền phản biện, quyết định và chịu trách nhiệm** khi dữ liệu mới, bản sao, mục đích hay rủi ro phát sinh. Một production release chỉ đạt trong scope được verify, không phải vì mọi bảng đều có chuỗi email owner.
+Assigning an owner is not the end of the process; it is the **anchor determining who holds authority to challenge, decide, and bear accountability** when new data, copies, purposes, or risks arise. A production release passes only within verified scope, not because every table row has an owner email string.
 
-## 47. Các trường hợp biên khi xác định owner
+## 47. Edge cases when identifying owners
 
-### 47.1. Một data domain có nhiều legal entities
+### 47.1. One data domain across multiple legal entities
 
-Một group company có thể dùng shared platform với separate controllers/processing roles. Owner nội bộ phải map đúng entity/processing activity/contract, không chọn một company-wide executive rồi suy thay mọi responsibilities.
+A corporate group may run a shared platform with separate controllers/processing roles. Internal owners must map accurately to entities/processing activities/contracts rather than picking one company-wide executive to cover all responsibilities.
 
-### 47.2. Shared data product giữa nhiều regions
+### 47.2. Shared data products across multiple regions
 
-Có thể có global source data owner và regional process owners do local purposes/recipients khác. Reporting line và escalation khi conflicting policy cần rõ; không có một owner string để tự cho cross-border transfer.
+There may be a global source data owner and regional process owners due to differing local purposes/recipients. Reporting lines and conflict escalation must be explicit; one owner string never auto-authorizes cross-border transfers.
 
-### 47.3. Delegated stewardship và outsourced governance
+### 47.3. Delegated stewardship and outsourced governance
 
-External consultant có thể quản catalog hoặc đề xuất labels, nhưng organizational accountable authority và legal role phải có evidence. Không tự chuyển toàn bộ obligations sang hợp đồng vendor.
+External consultants may maintain catalogs or propose labels, yet organizational accountable authority and legal roles require evidence. Never offload all obligations onto a vendor contract.
 
-### 47.4. Data chủ yếu là public nhưng có personal logs
+### 47.4. Data primarily public with personal logs
 
-Một public product catalog vẫn có author/editor metadata, access logs hoặc subscriber activity. Một owner cho public content có thể chưa đủ cho analytics log data; cần phân biệt related assets.
+A public product catalog still carries author/editor metadata, access logs, or subscriber activity. A public content owner may be insufficient for analytics log data; separate related assets.
 
-### 47.5. Đối tượng chỉ tồn tại theo thời gian thực
+### 47.5. Transient real-time objects
 
-Transient request body, streaming event, ephemeral cache hoặc in-memory inference prompt cũng là processing/copy paths. Owner assignment theo activity/schema và service boundaries thay vì cố tạo catalog row cho từng event.
+Transient request bodies, streaming events, ephemeral caches, or in-memory inference prompts are still processing/copy paths. Assign ownership by activity/schema and service boundaries instead of forcing a catalog row per event.
 
-### 47.6. Asset đồng nhất có inherited owner hợp lệ
+### 47.6. Homogeneous assets with valid inherited ownership
 
-Không bắt buộc named owner riêng cho từng CSV file khi policy đã quy định owner inheritance trên well-scoped folder/data product, có bounded semantics, runtime evidence và exceptions. Test inheritance gaps và source drift.
+Individual named owners are unnecessary for every CSV file if policy defines owner inheritance over a well-scoped folder/data product, with bounded semantics, runtime evidence, and exceptions. Test inheritance gaps and source drift.
 
-### 47.7. Owner có thể là nhóm nhưng không phải “mọi người”
+### 47.7. Owners can be groups, not “everyone”
 
-Một governance-approved team/group owner có named accountable lead và delegation, thời hạn và deputy. Một alias data-team@example.invalid được điền mặc định cho mọi asset không đủ.
+A governance-approved team/group owner has a named accountable lead and delegation, expiry, and deputy. An alias like `data-team@example.invalid` pasted globally is insufficient.
 
-### 47.8. Chủ sở hữu tạm trong sự cố
+### 47.8. Temporary owners during incidents
 
-Incident commander có thể điều phối containment trước khi xác định permanent business owner, theo quyền được giao. Interim owner không tự có quyền approve unrelated marketing exports.
+An incident commander may coordinate containment before identifying the permanent business owner per delegated authority. Interim owners do not gain authority to approve unrelated marketing exports.
 
-### 47.9. Backup immutable
+### 47.9. Immutable backups
 
-Không có granular deletion không có nghĩa không có owner. DR, business data owner và legal authority cần retention/restore constraints, residual windows và honest physical erasure limitations.
+Lacking granular deletion does not mean lacking an owner. DR, business data owners, and legal authorities must establish retention/restore constraints, residual windows, and honest physical erasure limits.
 
-### 47.10. Tài sản không còn dùng nhưng vẫn có nghĩa vụ
+### 47.10. Unused assets with active obligations
 
-Không có active API calls không có nghĩa được xóa. Data owner/lifecycle archive owner phải tiếp tục tồn tại cho records trong retention hoặc legal hold.
+Zero active API calls does not permit deletion. Data owners/lifecycle archive owners must persist for records within retention or under legal holds.
 
-### 47.11. Phân biệt ownership và property rights
+### 47.11. Ownership vs. property rights
 
-Trường hợp "data owner" có thể gây hiểu nhầm rằng công ty sở hữu dữ liệu cá nhân theo nghĩa tuyệt đối. Trong tài liệu governance, giải thích đây là accountability role; quyền/obligations của subjects/organizations vẫn áp dụng.
+“Data owner” can mislead people into thinking the company owns personal data in an absolute sense. Governance documentation must clarify it is an accountability role; subject/organization rights and obligations still apply.
 
-### 47.12. Khi legal/designation không rõ
+### 47.12. Unclear legal/designation roles
 
-Privacy officer/DPO/legal counsel involvement phải dựa áp dụng thực tế, không tự tuyên bố statutory compliance. Ghi UNKNOWN với responsible qualified reviewer, không điền approved để qua gate.
+Privacy officer/DPO/legal counsel involvement must reflect actual applicability, never declaring statutory compliance casually. Record UNKNOWN with a qualified responsible reviewer rather than filling in approved to pass a gate.
 
-## 48. Đánh giá audit: chứng minh cái gì và không chứng minh cái gì?
+## 48. Audit assessment: what does it prove and not prove?
 
-### 48.1. Các cấp bằng chứng
+### 48.1. Evidence tiers
 
-| Evidence | Có thể chứng minh | Không thể tự chứng minh |
+| Evidence | Can prove | Cannot self-prove |
 |---|---|---|
-| OwnerName non-null | Metadata đã khai báo | Identity/current authority |
-| Directory ACTIVE | Principal còn active | Domain mandate |
-| MandateRef approved | Delegation có phạm vi | Owner đã tiếp nhận asset |
-| AcceptedAt signed | Owner đã đồng ý trong scope | Classification/purpose đúng |
-| Data dictionary reviewed | Semantics được xem | Gateway fieldset thực thi |
-| PurposeRef approved | Một activity có decision | Mọi third-party use được phép |
-| IAM configured | Policy được cấu hình | Effective runtime permissions |
-| Integration negative test | Forbidden marker không lộ trong test scope | Không có mọi leak production |
-| Positive test | Business minimal flow hoạt động | Không có hidden backup copies |
-| Vendor attestation | Provider xác nhận trong stated scope | Byte-level self-verification |
-| Source scan healthy | Connector hoàn thành declared scope | Unseen shadow assets không tồn tại |
-| Closure review | Known findings xử lý theo evidence | Zero future risk |
+| OwnerName non-null | Metadata declared | Identity/current authority |
+| Directory ACTIVE | Principal is active | Domain mandate |
+| MandateRef approved | Scoped delegation exists | Owner accepted the asset |
+| AcceptedAt signed | Owner agreed within scope | Classification/purpose accurate |
+| Data dictionary reviewed | Semantics inspected | Gateway enforces fieldset |
+| PurposeRef approved | One activity has a decision | Every third-party use allowed |
+| IAM configured | Policy configured | Effective runtime permissions |
+| Integration negative test | Forbidden marker absent in test scope | Zero leaks across all production |
+| Positive test | Minimal business flow works | No hidden backup copies |
+| Vendor attestation | Provider confirms within stated scope | Byte-level self-verification |
+| Source scan healthy | Connector completed declared scope | Unseen shadow assets do not exist |
+| Closure review | Known findings handled per evidence | Zero future risk |
 
-### 48.2. Audit packet tối thiểu
+### 48.2. Minimum audit packet
 
 ~~~text
 AssessmentRef and release scope
@@ -2458,100 +2457,100 @@ Unverified provider/legacy copies with follow-up
 Authorized release decision and next review
 ~~~
 
-### 48.3. Evidence phải được bảo vệ
+### 48.3. Evidence must be protected
 
-Owner metadata và data-map paths có thể tiết lộ business structure; không đính customer names, government IDs, credentials, real raw payloads vào audit packet.
+Owner metadata and data-map paths can reveal business architecture; never attach customer names, government IDs, credentials, or real raw payloads to audit packets.
 
-### 48.4. Sampling vs exhaustive proof
+### 48.4. Sampling vs. exhaustive proof
 
-Review 20 high-risk records có thể tạo bằng chứng trong sample, không chứng minh all 20 million rows không có unsupported fields. Report sampling method, limits và synthetic corroboration.
+Reviewing 20 high-risk records yields sample evidence, not proof that all 20 million rows lack unsupported fields. Report sampling methods, limits, and synthetic corroboration.
 
 ### 48.5. External provider claims
 
-Vendor report về hosting security không tự chứng minh deletion/training settings cho exact product feature. Scope/effective date và gaps cần người phụ trách.
+A vendor's hosting security report does not prove deletion/training settings for a specific product feature. Scope/effective dates and gaps need accountable owners.
 
-### 48.6. Không dùng green label thay result
+### 48.6. Never substitute green labels for results
 
-Một release có owner READY nhưng legal/provider/technical UNKNOWN thì overall state phải cho thấy partial readiness và decision required.
+A release with READY owners yet UNKNOWN legal/provider/technical status must display partial readiness and required decisions overall.
 
-## 49. Anti-pattern production khi gán data owner
+## 49. Production anti-patterns in assigning data owners
 
-| Anti-pattern | Hệ quả | Khắc phục |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm ownerRef không NULL | Fake coverage | Authority/acceptance verification |
-| Gán owner mặc định cho tất cả assets | Không ai chịu domain thực | Business ownership mapping |
-| Last committer = owner | Nhầm operator và decision authority | Mandate and acceptance |
-| Data owner = DBA | Purpose/retention không rõ | RACI |
-| Data owner = privacy officer cho mọi dataset | Governance role bị quá tải | Domain owners |
-| Vendor là owner duy nhất | Internal accountability bị thiếu | Processing/vendor owner |
-| Không cho owner từ chối assignment | Rubber-stamp | Reject/reassign workflow |
-| Owner group không có lead | Escalation dead end | Verified team authority |
-| Owner active nhưng role không có quyền | False approval | Validate mandate |
-| Owner nghỉ việc không cập nhật | Stale approval | Directory/reorg triggers |
-| Accepted V1 áp luôn V2 | Schema creep | Versioned scope |
-| Source owner áp mọi derived output | AI/BI purpose creep | Downstream ownership |
-| DB owner mà bỏ topic/DLQ | Unowned raw copies | Lineage and broker map |
-| Data owner không rõ retention | Over/under-retention | Owner + legal/lifecycle policy |
-| Một label cho mọi fields | Wrong masking/access | Field-level review |
-| Không có owner thì delete ngay | Hold/records harm | Authorized disposition |
-| Không có owner thì copy hết | Overcollection | Restricted triage |
-| Owner có READ_ALL mặc định | Secondary exposure | Least privilege |
-| Owner tự ký mọi exceptions | Conflict of interest | Separation of duties |
-| Group owner shared mailbox hết hạn | Silent orphan | Operational contact tests |
-| Owner assignment không có expiry/review | Role drift | Event-driven re-attestation |
-| CI chỉ đọc owner.yml | Console/SaaS exports unseen | Runtime monitoring |
+| Checking only ownerRef non-NULL | Fake coverage | Authority/acceptance verification |
+| Defaulting one owner for all assets | Nobody actually owns domains | Business ownership mapping |
+| Last committer = owner | Confuses operator with decision authority | Mandate and acceptance |
+| Data owner = DBA | Purpose/retention unclear | RACI |
+| Data owner = privacy officer for all datasets | Governance role overloaded | Domain owners |
+| Vendor as sole owner | Internal accountability missing | Processing/vendor owner |
+| Preventing owners from rejecting assignments | Rubber-stamping | Reject/reassign workflow |
+| Owner group lacking a lead | Escalation dead end | Verified team authority |
+| Active owner whose role lacks authority | False approval | Validate mandate |
+| Departed owner left un-updated | Stale approval | Directory/reorg triggers |
+| V1 acceptance auto-applied to V2 | Schema creep | Versioned scope |
+| Source owner covers all derived outputs | AI/BI purpose creep | Downstream ownership |
+| DB owner while omitting topics/DLQs | Unowned raw copies | Lineage and broker map |
+| Data owner unaware of retention | Over/under-retention | Owner + legal/lifecycle policy |
+| Single label for all fields | Wrong masking/access | Field-level review |
+| Ownerless so immediately delete | Hold/records harm | Authorized disposition |
+| Ownerless so copy everything | Overcollection | Restricted triage |
+| Owner gets READ_ALL by default | Secondary exposure | Least privilege |
+| Owner self-signs all exceptions | Conflict of interest | Separation of duties |
+| Group owner shared mailbox expires | Silent orphan | Operational contact tests |
+| Owner assignment lacks expiry/review | Role drift | Event-driven re-attestation |
+| CI checks only owner.yml | Console/SaaS exports unseen | Runtime monitoring |
 | Owner accepted = legal basis | Wrong authority | Separate legal review |
-| Owner accepted = production ready | Security controls chưa test | Typed release gates |
-| Label candidate = approved | FP/FN propagate | Reviewed oracle |
-| Consent thay đổi không update workflow | Purpose misuse | Eligibility checks |
-| Old backup không owner sau migration | Resurrection/retention gaps | DR handover |
-| Test clone được gọi synthetic | Raw production copies | Provenance verification |
-| Logs/APM không có data owner | Uncontrolled telemetry | Data-flow ownership |
-| AI model owner phê duyệt raw training | Secondary use | Separate activity review |
-| Vendor backup API trả 202 = erased | Unsupported claim | Scoped assurance |
-| Scanner 403 nhưng dashboard 0 orphan | False green | Health and denominator |
-| Production test chỉ check deny | Deny-all passes | Positive business tests |
-| QA dùng raw customer data | New privacy incident risk | Synthetic-first |
-| Owner signing không lưu versions | Không audit past decisions | Immutable-ish history |
-| Exception expiry chỉ sửa DB row | IAM grant còn | Effective reconciliation |
-| Decommission source xóa owner | Copies mồ côi | Lifecycle closure |
-| Handover bằng email không authority | Untrusted acceptance | Verified approval workflow |
-| KPI thưởng 100% gán owner | Gán bừa | Weighted verified coverage |
-| Nhiều owner đều là A | Decision deadlock | One authority per decision scope |
+| Owner accepted = production ready | Security controls untested | Typed release gates |
+| Candidate label = approved | FP/FN propagate | Reviewed oracle |
+| Consent changes without updating workflows | Purpose misuse | Eligibility checks |
+| Old backup ownerless post-migration | Resurrection/retention gaps | DR handover |
+| Test clone called synthetic | Raw production copies | Provenance verification |
+| Logs/APM lack data owners | Uncontrolled telemetry | Data-flow ownership |
+| AI model owner approves raw training | Secondary use | Separate activity review |
+| Vendor backup API returns 202 = erased | Unsupported claim | Scoped assurance |
+| Scanner 403 yet dashboard 0 orphans | False green | Health and denominator |
+| Production tests check only deny | Deny-all passes | Positive business tests |
+| QA uses raw customer data | New privacy incident risk | Synthetic-first |
+| Owner signing discards versions | Cannot audit past decisions | Immutable-ish history |
+| Exception expiry updates only DB row | IAM grant persists | Effective reconciliation |
+| Source decommission deletes owner | Orphaned copies | Lifecycle closure |
+| Handover via email without authority | Untrusted acceptance | Verified approval workflow |
+| KPI rewards 100% owner assignment | Blind assignment | Weighted verified coverage |
+| Multiple owners all marked A | Decision deadlock | One authority per decision scope |
 
-## 50. Bài tập thực hành: tạo production ownership gate
+## 50. Hands-on exercise: building a production ownership gate
 
-**Bối cảnh:** Một hệ thống Spring Boot Commerce đa tenant có Orders, CRM SupportTickets, Kafka events, BI, SFTP delivery partner, model summarizer, APM logs, nightly database snapshots và staging copy từ production. Catalog hiện có ownerName ở database level nhưng chưa có accepted mandate.
+**Context:** A multi-tenant Spring Boot Commerce system has Orders, CRM SupportTickets, Kafka events, BI, an SFTP delivery partner, a model summarizer, APM logs, nightly database snapshots, and a production-derived staging copy. The catalog currently holds `ownerName` at the database level without accepted mandates.
 
-### 50.1. Nhiệm vụ
+### 50.1. Tasks
 
-1. Viết khác biệt giữa DataOwner, BusinessOwner, DataSteward, TechnicalOwner và PrivacyOfficer.
-2. Tạo independent inventory từ CMDB/database/broker/buckets/vendor registry.
-3. Xác định những assets/copies không thể catalog trực tiếp và evidence limits.
-4. Chọn stable ownerPrincipalRef, mandateRef, acceptedAt/effectiveUntil.
-5. Thiết kế owner group lead/delegate và liveness probe.
-6. Tạo hai synthetic tenants và minimal classification matrix.
-7. Mapping owners cho source Orders, support CRM, BI output và Kafka consumers.
-8. Xây processing purpose/necessity matrix cho STATUS/DELIVERY/AI.
-9. Xác định owner của logs, backups, staging và vendor exit.
-10. Thiết kế RACI cho deletion/subject rights/retention/holds.
-11. Viết SQL governed_data_asset, owner_authority, assignment và missing-owner query.
-12. Viết YAML gate cho high-risk new external transfer.
-13. Viết Java pseudocode verify owner before egress.
-14. Test untrusted owner header bị bỏ qua.
-15. Test owner DISABLED và owner acceptance V1 không áp schema V2.
-16. Test one valid owner nhưng unapproved purpose vẫn bị deny.
-17. Test legitimate approved order status endpoint remains functional.
-18. Test cross-tenant resource authorization và sensitive field omission.
-19. Test Kafka DLQ/raw event copy owner và retention.
-20. Test AI training feature không kế thừa inference approval.
-21. Thiết kế temporary orphan exception với authority/expiry.
-22. Viết 3 Gherkin negative cases và 3 positive cases.
-23. Lập dashboard metrics, including unreachable sources.
-24. Lập incident runbook khi old SFTP job phát hiện owner inactive.
-25. Viết go/no-go report có evidence levels và residual copy limitations.
+1. Distinguish DataOwner, BusinessOwner, DataSteward, TechnicalOwner, and PrivacyOfficer.
+2. Build an independent inventory from CMDB/databases/brokers/buckets/vendor registries.
+3. Identify assets/copies that cannot be directly cataloged and their evidence limits.
+4. Select stable ownerPrincipalRef, mandateRef, acceptedAt/effectiveUntil.
+5. Design owner group leads/delegates and liveness probes.
+6. Create two synthetic tenants and a minimal classification matrix.
+7. Map owners for Orders source, support CRM, BI outputs, and Kafka consumers.
+8. Build a processing purpose/necessity matrix for STATUS/DELIVERY/AI.
+9. Identify owners of logs, backups, staging, and vendor exit.
+10. Design RACI for deletion/subject rights/retention/holds.
+11. Write SQL for `governed_data_asset`, `owner_authority`, `assignment`, and missing-owner queries.
+12. Write a YAML gate for high-risk new external transfers.
+13. Write Java pseudocode verifying owner before egress.
+14. Test that untrusted owner headers are ignored.
+15. Test DISABLED owners and that V1 owner acceptance does not apply to schema V2.
+16. Test that a valid owner with an unapproved purpose is still denied.
+17. Test that legitimate approved order status endpoints remain functional.
+18. Test cross-tenant resource authorization and sensitive field omission.
+19. Test Kafka DLQ/raw event copy owners and retention.
+20. Test that AI training features do not inherit inference approval.
+21. Design a temporary orphan exception with authority/expiry.
+22. Write 3 Gherkin negative cases and 3 positive cases.
+23. Build dashboard metrics, including unreachable sources.
+24. Draft an incident runbook when an old SFTP job reveals an inactive owner.
+25. Write a go/no-go report with evidence tiers and residual copy limitations.
 
-### 50.2. Gợi ý đáp án
+### 50.2. Answer guide
 
 ~~~text
 Source ownership:
@@ -2576,117 +2575,117 @@ Reporting:
   independent inventory denominator, scanner health, unknowns
 ~~~
 
-### 50.3. Tiêu chí nghiệm thu
+### 50.3. Acceptance criteria
 
-- No default fake owner or untrusted client owner approval.
+- No default fake owners or untrusted client owner approvals.
 - Acceptance from verified authority for exact asset/activity/version.
 - Owner responsibility distinct from technical operator/legal decisions.
-- Orphan or stale ownership triggers defined governance workflow.
+- Orphan or stale ownership triggers defined governance workflows.
 - Source and downstream data copies mapped.
-- Purpose, labels, retention and recipient decisions independently reviewed.
+- Purpose, labels, retention, and recipient decisions independently reviewed.
 - No unauthorized raw external egress and no deny-all functional regression.
-- Current owner, policy and deletion state considered at side effects/restore.
+- Current owner, policy, and deletion states enforced at side effects/restore.
 - Source and provider visibility limits reported honestly.
 - No real personal data used in test fixtures.
 
-## 51. Checklist production: Đã gán data owner
+## 51. Production checklist: Data owner assigned
 
-Checklist áp dụng theo **asset/processing/copy scope** của release; một kết quả PASS chỉ có nghĩa trong phạm vi và thời điểm đã chứng minh.
+The checklist applies to the release's **asset/processing/copy scope**; a PASS result holds only within the proven scope and point in time.
 
-### 51.1. Discovery và phạm vi
+### 51.1. Discovery and scope
 
-- [ ] Business release/activity scope đã xác định.
-- [ ] Có independent asset inventory, không chỉ catalog tự khai báo.
-- [ ] Database, fields/nested paths và unstructured contents trong scope.
-- [ ] Events/CDC/DLQ và consumer data flows được xét.
-- [ ] BI/analytics/AI/RAG outputs có copy/lineage map.
-- [ ] Logs/APM/support attachments và test artifacts được xét.
-- [ ] Backups, DR, snapshots và restored copies được xét.
-- [ ] External SaaS/vendor/SFTP recipients có owner contact.
-- [ ] Source scan health và unreachable sources được báo.
+- [ ] Business release/activity scope defined.
+- [ ] Independent asset inventory exists, not solely self-declared catalog entries.
+- [ ] Databases, fields/nested paths, and unstructured contents in scope.
+- [ ] Events/CDC/DLQs and consumer data flows considered.
+- [ ] BI/analytics/AI/RAG outputs have copy/lineage maps.
+- [ ] Logs/APM/support attachments and test artifacts considered.
+- [ ] Backups, DR, snapshots, and restored copies considered.
+- [ ] External SaaS/vendor/SFTP recipients have owner contacts.
+- [ ] Source scan health and unreachable sources reported.
 - [ ] Asset/schema/policy versions recorded.
 
-### 51.2. Identity và authority
+### 51.2. Identity and authority
 
-- [ ] Mỗi material asset có owner principal/group reference.
-- [ ] Directory identity đang active/được xác minh.
-- [ ] Owner có organizational/domain mandate hiện hành.
-- [ ] Scope ownership khớp asset, processing activity và decision type.
-- [ ] Owner đã accept rõ ràng, không auto-assign rồi PASS.
-- [ ] EffectiveFrom/Until và review due được ghi.
-- [ ] Không dùng ownerName placeholder/default global.
-- [ ] Group owner có named accountable authority/maintainer.
-- [ ] Có escalation route/backup/deputy phù hợp criticality.
-- [ ] Owner không có default READ_ALL chỉ vì chức danh.
-- [ ] Không tự giả mạo owner approval qua client headers.
-- [ ] Có conflict-of-interest review cho high-risk decisions.
-- [ ] Có owner succession khi personnel/org changes.
-- [ ] Có history để biết decision owner tại thời điểm trước.
+- [ ] Every material asset has an owner principal/group reference.
+- [ ] Directory identity is active/verified.
+- [ ] Owner holds current organizational/domain mandate.
+- [ ] Ownership scope matches asset, processing activity, and decision type.
+- [ ] Owner explicitly accepted, never auto-assigned to PASS.
+- [ ] EffectiveFrom/Until and review due dates recorded.
+- [ ] No placeholder/global default ownerName used.
+- [ ] Group owners have named accountable authorities/maintainers.
+- [ ] Escalation routes/backups/deputies match criticality.
+- [ ] Owners do not receive default READ_ALL solely by title.
+- [ ] Cannot spoof owner approvals via client headers.
+- [ ] Conflict-of-interest reviews exist for high-risk decisions.
+- [ ] Owner succession defined for personnel/org changes.
+- [ ] History preserved to identify decision owners at past points in time.
 
 ### 51.3. Data governance decisions
 
-- [ ] Field semantics và classification có owner review.
-- [ ] UNKNOWN/UNLABELED không tự PUBLIC.
-- [ ] Business purpose có BO và necessity matrix.
-- [ ] Source data owner khác downstream processing owner khi cần.
-- [ ] Approved fieldsets/recipients theo purpose and action.
-- [ ] Legal/notice/consent/transfer assessment được thực hiện khi áp dụng.
-- [ ] Data owner approval không tự được coi legal basis.
-- [ ] Access per tenant/record/field/action/recipient.
-- [ ] Masking/redaction phù hợp utility và sensitivity.
-- [ ] Data collection tối thiểu, không copy full entity mặc định.
-- [ ] New vendor/AI training purpose được review riêng.
-- [ ] Data lineage và derived copies có accountability.
-- [ ] Contract/subprocessor/region changes có review triggers.
+- [ ] Field semantics and classifications reviewed by owners.
+- [ ] UNKNOWN/UNLABELED never defaulted to PUBLIC.
+- [ ] Business purposes have BOs and necessity matrices.
+- [ ] Source data owners separated from downstream processing owners where needed.
+- [ ] Approved fieldsets/recipients bound to purpose and action.
+- [ ] Legal/notice/consent/transfer assessments performed where applicable.
+- [ ] Data owner approval never treated as a lawful basis on its own.
+- [ ] Access scoped by tenant/record/field/action/recipient.
+- [ ] Masking/redaction aligned with utility and sensitivity.
+- [ ] Data collection minimized; no full entities copied by default.
+- [ ] New vendor/AI training purposes reviewed separately.
+- [ ] Data lineage and derived copies carry accountability.
+- [ ] Contract/subprocessor/region changes have review triggers.
 
-### 51.4. Retention, deletion và recovery
+### 51.4. Retention, deletion, and recovery
 
-- [ ] Có retention policy với anchor, purpose, data class và authority.
-- [ ] Legal holds có scope, review và preservation handling.
-- [ ] Deletion workflow có per-target owner và evidence.
-- [ ] Cache/search/queue/log/warehouse copies trong lifecycle graph.
-- [ ] Backup/DR operator và data owner trách nhiệm riêng được xác định.
-- [ ] Restore áp current restrictions, IAM và deletion/consent status.
-- [ ] Test/staging clone provenance, sanitization và cleanup được review.
-- [ ] Vendor internal copies hạn chế visibility được ghi ATTESTED/UNKNOWN.
-- [ ] Không claim physical erase chưa được verify.
-- [ ] Decommission source không làm orphan retention backups.
+- [ ] Retention policies have anchors, purposes, data classes, and authority.
+- [ ] Legal holds have scopes, reviews, and preservation handling.
+- [ ] Deletion workflows have per-target owners and evidence.
+- [ ] Cache/search/queue/log/warehouse copies included in lifecycle graph.
+- [ ] Backup/DR operator and data owner responsibilities defined separately.
+- [ ] Restores enforce current restrictions, IAM, and deletion/consent status.
+- [ ] Test/staging clone provenance, sanitization, and cleanup reviewed.
+- [ ] Vendor internal copies with limited visibility recorded as ATTESTED/UNKNOWN.
+- [ ] Never claim unverified physical erasure.
+- [ ] Source decommissioning does not leave retention backups orphaned.
 
-### 51.5. Enforcement và production verification
+### 51.5. Enforcement and production verification
 
-- [ ] Release owner assignment/current scope gate đạt.
-- [ ] Egress gateway/API/DB/broker áp policy thực tế.
-- [ ] Synthetic negative tests không tiết lộ forbidden data.
-- [ ] Synthetic positive tests vẫn có legit business output.
-- [ ] Cross-tenant checks hoạt động.
-- [ ] Test harness xác nhận actual source and sink activation.
-- [ ] Error, retry, DLQ và log paths được kiểm.
-- [ ] Owner/recipient/fieldset approval gắn version.
-- [ ] Current IAM/export grants được đối chiếu approved policy.
-- [ ] Async side effects xem xét revocation/ownership timing.
-- [ ] Scanner health và independent coverage denominator rõ.
-- [ ] Exceptions có scope/approver/expiry/cleanup verification.
-- [ ] Incident on-call/owner escalation đã kiểm thông.
-- [ ] Report tách DECLARED/ACCEPTED/OBSERVED/UNKNOWN.
-- [ ] No unresolved material blocker/owner gap within approved scope.
-- [ ] Go/no-go signoff bởi đúng release/risk authority.
-- [ ] Học liệu này chưa được coi là chứng nhận production/legal QA.
+- [ ] Release owner assignment/current scope gate passes.
+- [ ] Egress gateways/APIs/DBs/brokers enforce real policies.
+- [ ] Synthetic negative tests expose no forbidden data.
+- [ ] Synthetic positive tests preserve legitimate business outputs.
+- [ ] Cross-tenant checks function properly.
+- [ ] Test harnesses verify actual source and sink activation.
+- [ ] Error, retry, DLQ, and log paths tested.
+- [ ] Owner/recipient/fieldset approvals version-pinned.
+- [ ] Current IAM/export grants reconciled against approved policies.
+- [ ] Async side effects account for revocation/ownership timing.
+- [ ] Scanner health and independent coverage denominators explicit.
+- [ ] Exceptions have scope/approvers/expiry/cleanup verification.
+- [ ] Incident on-call/owner escalations verified end-to-end.
+- [ ] Reports separate DECLARED/ACCEPTED/OBSERVED/UNKNOWN.
+- [ ] No unresolved material blockers/owner gaps within approved scope.
+- [ ] Go/no-go signed off by the proper release/risk authority.
+- [ ] This educational material is not yet treated as production/legal QA certification.
 
-## 52. Tổng kết
+## 52. Summary
 
-**“Đã gán data owner”** là một điều kiện **quản trị có thể chứng minh** trước khi đưa luồng dữ liệu vào production. Nó đòi hỏi nhiều hơn một tên người hoặc nhóm trong bảng metadata: phải có **inventory, identity, mandate, acceptance, scope, continuity, processing decisions và evidence thực tế**.
+**“Data owner assigned”** is a **demonstrable governance condition** before promoting data flows to production. It demands far more than a person or group name in a metadata table: it requires **inventory, identity, mandate, acceptance, scope, continuity, processing decisions, and real evidence**.
 
-Mười nguyên tắc ghi nhớ:
+Ten principles to remember:
 
-1. **Tìm đủ tài sản trước khi đếm owners.** Independent inventory và source health quyết định coverage có đáng tin không.
-2. **Chọn đúng trách nhiệm.** Data owner không đồng nghĩa DBA, technical operator, privacy officer, DPO hay legal controller.
-3. **Xác minh authority và acceptance.** Email/group tag hoặc last commit chỉ là candidate, không tự là quyền phê duyệt.
-4. **Gắn owner vào scope và thời gian.** Asset, fieldset, processing activity, recipient, copy, policy version và effective dates phải rõ.
-5. **Đảm bảo downstream ownership.** Kafka, BI, SaaS, AI, logs, test clones và backups không tự được covered chỉ vì source DB có owner.
-6. **Đặt purpose và data minimization riêng.** Có owner không tự cho phép collect/export/training/retention tùy ý.
-7. **Kiểm control thực tế.** Owner approval không chứng minh source serializer, tenant auth, retention job hay vendor egress an toàn.
-8. **Phòng owner stale/orphan.** Reorg, departure, new fields và decommission phải trigger reassignment/review.
-9. **Giữ business continuity và security cùng lúc.** Block unapproved high-risk transfers nhưng test legitimate minimal flows, không dùng deny-all để tạo dashboard xanh.
-10. **Báo đúng evidence.** Đã khai báo, đã chấp nhận, đã cấu hình, đã quan sát và chưa kiểm được là những mức khác nhau.
+1. **Find all assets before counting owners.** Independent inventory and source health determine whether coverage is trustworthy.
+2. **Assign the right accountability.** Data owners are not DBAs, technical operators, privacy officers, DPOs, or legal controllers.
+3. **Verify authority and acceptance.** Email/group tags or last commits are only candidates, not approval authority.
+4. **Bind owners to scope and time.** Assets, fieldsets, processing activities, recipients, copies, policy versions, and effective dates must be explicit.
+5. **Ensure downstream ownership.** Kafka, BI, SaaS, AI, logs, test clones, and backups are not covered merely because the source DB has an owner.
+6. **Keep purpose and data minimization distinct.** Having an owner does not authorize arbitrary collection/export/training/retention.
+7. **Verify real controls.** Owner approval does not prove source serializers, tenant auth, retention jobs, or vendor egress are safe.
+8. **Prevent stale/orphan owners.** Reorgs, departures, new fields, and decommissioning must trigger reassignment/reviews.
+9. **Maintain business continuity alongside security.** Block unapproved high-risk transfers while testing legitimate minimal flows; never use deny-all to fake green dashboards.
+10. **Report accurate evidence.** Declared, accepted, configured, observed, and uninspected are distinct levels.
 
-**Ghi nhớ:** Khi kiểm production và thấy cột owner đã có giá trị, chưa thể đánh dấu ngay **“Đã gán data owner: PASS”**. Hãy hỏi: **“Ai thực sự có trách nhiệm và thẩm quyền cho đúng asset/processing scope này, người đó đã chấp nhận và còn hiệu lực không, có ai chịu trách nhiệm các bản sao/recipients, những quyết định về purpose/classification/retention nào đã được review, tests nào chứng minh hệ thống đang làm đúng và ai sẽ xử lý khi điều kiện thay đổi?”**. Chỉ khi có câu trả lời với evidence và escalation phù hợp, ownership mới là **một production control sống**, không phải một ô đánh dấu trong bảng checklist.
+**Takeaway:** When reviewing production and seeing the owner column populated, never immediately mark **“Data owner assigned: PASS”**. Ask: **“Who genuinely holds accountability and authority for this exact asset/processing scope, have they accepted and remained active, who owns the copies/recipients, which purpose/classification/retention decisions were reviewed, which tests prove the system behaves properly, and who handles changes when conditions shift?”** Only with evidence-backed answers and proper escalation does ownership become a **living production control**, not just a box on a checklist.

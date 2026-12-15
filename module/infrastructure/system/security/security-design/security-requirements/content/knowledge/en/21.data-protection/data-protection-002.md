@@ -1,152 +1,152 @@
 # Data minimization
 
-## 1. Tối thiểu hóa dữ liệu phải trở thành quyết định thiết kế
+## 1. Data minimization must become a design decision
 
-**Data minimization**, hay tối thiểu hóa dữ liệu, là lựa chọn và giới hạn dữ liệu cần xử lý để hoàn thành một mục đích đã xác định. Quyết định này liên quan đến trường dữ liệu, độ chi tiết, số đối tượng, tần suất thu thập, thời gian tồn tại và nơi nhận dữ liệu. Trong thiết kế yêu cầu bảo mật, phát biểu “chỉ thu thập dữ liệu cần thiết” phải được chuyển thành hợp đồng mà người triển khai và người nghiệm thu có thể hiểu giống nhau.
+**Data minimization** is the selection and limitation of data processed to fulfill a defined purpose. This decision covers data fields, granularity, subject scope, collection frequency, retention duration, and data destinations. In security requirements design, the statement “collect only necessary data” must be translated into a contract that implementers and acceptance testers interpret identically.
 
-W3C đặt nguyên tắc giới hạn dữ liệu trao đổi theo nhu cầu của người dùng và khuyến khích thiết kế API để giảm dữ liệu phải yêu cầu. Phạm vi của nguyên tắc này bao gồm cả dữ liệu chưa được coi là định danh hoặc nhạy cảm. [W3C Privacy Principles — Data Minimization](https://www.w3.org/TR/privacy-principles/#data-minimization)
+The W3C sets the principle of limiting exchanged data to user needs and encourages designing APIs to reduce data requested. The scope of this principle includes data not yet considered identifying or sensitive. [W3C Privacy Principles — Data Minimization](https://www.w3.org/TR/privacy-principles/#data-minimization)
 
-Một yêu cầu còn mơ hồ:
+A still-vague requirement:
 
-> Dịch vụ đăng ký hội thảo phải bảo vệ thông tin cá nhân và chỉ lưu thông tin cần thiết.
+> The workshop registration service must protect personal information and store only necessary information.
 
-Một yêu cầu có thể triển khai:
+An implementable requirement:
 
-> Với mục đích đếm số đăng ký theo hội thảo và ngày, sự kiện chuyển sang hệ thống thống kê chỉ được chứa `eventId`, `workshopId`, `registrationDay` và loại thay đổi bộ đếm. Sự kiện không được chứa email, tên hiển thị, mã tài khoản hoặc toàn bộ hồ sơ đăng ký. Cơ chế chống đếm trùng phải có phạm vi và thời hạn riêng, không được tự bổ sung định danh người dùng vào kho thống kê.
+> For the purpose of counting registrations by workshop and day, events sent to the statistics system may contain only `eventId`, `workshopId`, `registrationDay`, and counter delta type. Events must not contain email, display name, account ID, or the full registration profile. Deduplication mechanisms must have separate scope and expiration and must not automatically add user identifiers into the statistics store.
 
-Yêu cầu thứ hai chỉ ra mục đích, biên hệ thống, tập dữ liệu và một tình huống dễ làm mở rộng dữ liệu ngoài dự kiến. Nhờ đó có thể nối rủi ro với thiết kế, hợp đồng sự kiện và tiêu chí kiểm thử.
+The second requirement identifies the purpose, system boundary, dataset, and a scenario prone to unintended data expansion. This links risks to design, event contracts, and test criteria.
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Giải thích vì sao từng trường dữ liệu cần tồn tại cho từng mục đích.
-- Chọn cách giảm dữ liệu từ lúc thu thập đến khi tạo bản sao và kết thúc thời hạn lưu.
-- Viết yêu cầu đo được cho API, sự kiện, log, công cụ hỗ trợ và khôi phục dữ liệu.
-- Xác định bằng chứng cần thu để nghiệm thu, cùng giới hạn của bằng chứng đó.
+- Explain why each data field needs to exist for each purpose.
+- Choose ways to reduce data from collection through copy creation and end of retention.
+- Write measurable requirements for APIs, events, logs, support tools, and data recovery.
+- Identify evidence to collect for acceptance, along with the limits of that evidence.
 
-## 2. “Tối thiểu” luôn đi cùng “đủ cho mục đích”
+## 2. “Minimal” always goes with “adequate for the purpose”
 
-Tập dữ liệu nhỏ nhất về số cột chưa chắc là tập dữ liệu phù hợp. Một hệ thống bỏ thời điểm xảy ra sự kiện và kết quả xác thực khỏi nhật ký có thể mất khả năng điều tra chiếm tài khoản. Một hệ thống giữ toàn bộ nội dung yêu cầu trong nhiều năm để “phục vụ điều tra” lại có thể tạo một kho dữ liệu thừa lớn hơn cơ sở dữ liệu nghiệp vụ.
+The dataset with the fewest columns is not necessarily the right dataset. A system that drops event timestamps and authentication outcomes from logs may lose the ability to investigate account takeovers. A system that keeps full request payloads for years “for investigation” may create a redundant data store larger than the operational database.
 
-Hướng dẫn của ICO về data minimisation nhấn mạnh ba yếu tố: dữ liệu phải đủ để thực hiện mục đích, có liên quan đến mục đích và được giới hạn ở mức cần thiết. Đây là một cách đặt câu hỏi hữu ích khi đặc tả kỹ thuật; việc xác định nghĩa vụ pháp lý cụ thể cần căn cứ bối cảnh áp dụng. [ICO — Principle (c): Data minimisation](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/data-protection-principles/a-guide-to-the-data-protection-principles/data-minimisation/)
+ICO guidance on data minimisation emphasizes three elements: data must be adequate to fulfill the purpose, relevant to the purpose, and limited to what is necessary. This is a useful framing when writing technical specifications; determining specific legal obligations requires considering the applicable context. [ICO — Principle (c): Data minimisation](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/data-protection-principles/a-guide-to-the-data-protection-principles/data-minimisation/)
 
-Với mỗi đề xuất thu thập dữ liệu, cần trả lời:
+For each proposed data collection, answer:
 
-1. Quyết định hoặc chức năng nào thực sự cần dữ liệu này?
-2. Nếu bỏ trường đó, chức năng thất bại theo cách nào?
-3. Có thể dùng một kết quả suy ra, độ chi tiết thấp hơn hoặc một truy vấn tại thời điểm cần dùng hay không?
-4. Dữ liệu phải xuất hiện ở những thành phần nào và tồn tại đến sự kiện nào?
-5. Bằng chứng nào cho thấy cách giảm dữ liệu vẫn đáp ứng chức năng và kiểm soát rủi ro?
+1. Which decision or feature genuinely needs this data?
+2. If the field is removed, in what way does the feature fail?
+3. Can a derived result, lower granularity, or a just-in-time query be used instead?
+4. In which components must the data appear, and until what event does it exist?
+5. What evidence shows that data reduction still satisfies functionality and controls risk?
 
-Ví dụ, nếu tính năng chỉ cần chọn ngôn ngữ giao diện, một mã ngôn ngữ do người dùng chọn thường phù hợp hơn việc thu địa chỉ nhà và suy ra ngôn ngữ từ địa chỉ. Nếu tính năng cần gửi hàng đến một địa điểm, mã ngôn ngữ lại không thể thay thế địa chỉ giao nhận. Cùng một trường có thể hợp lý trong luồng này và dư thừa trong luồng khác.
+For example, if a feature only needs to select a UI language, a user-selected language code is usually more appropriate than collecting a home address and inferring language from the address. If the feature needs to ship goods to a location, a language code cannot replace a shipping address. The same field can be justified in one flow and redundant in another.
 
-“Có thể hữu ích sau này”, “đã có sẵn trong entity” và “nhà cung cấp cho phép gửi thêm” không phải là đặc tả mục đích. Một nhu cầu dự phòng có cơ sở, chẳng hạn điều tra hành vi lạm dụng cụ thể, vẫn phải nêu dữ liệu, phạm vi, thời hạn và người chịu trách nhiệm.
+“Might be useful later,” “already exists in the entity,” and “the provider lets us send more” are not purpose specifications. A justified contingency need, such as investigating specific abuse behavior, must still state the data, scope, duration, and accountable owner.
 
-## 3. Các chiều cần giới hạn
+## 3. Dimensions to constrain
 
-Đếm số trường chỉ là một góc nhìn. Một hệ thống còn có thể thu quá thường xuyên, giữ quá lâu hoặc chia sẻ một bản ghi nhỏ cho quá nhiều nơi.
+Counting fields is only one perspective. A system can also collect too frequently, retain too long, or distribute a small record to too many places.
 
-| Chiều cần xem xét | Câu hỏi thiết kế | Ví dụ quyết định |
+| Dimension to consider | Design question | Decision example |
 |---|---|---|
-| Phạm vi trường | Chức năng cần thuộc tính nào? | Trang hỗ trợ gửi thư cần trạng thái gửi, không cần ngày sinh |
-| Độ chi tiết | Cần giá trị chính xác đến đâu? | Báo cáo theo ngày không mặc định cần thời điểm từng lượt nhấp |
-| Phạm vi đối tượng | Cần dữ liệu của ai? | Quy trình cấp chứng nhận chỉ hỏi tên in chứng nhận của người yêu cầu |
-| Tần suất | Cần quan sát bao nhiêu lần? | Chỉ ghi thay đổi trạng thái thay vì chụp toàn bộ hồ sơ mỗi phút |
-| Thời gian | Sau sự kiện nào dữ liệu hết cần thiết? | Bản xuất tạm có hạn sử dụng tính từ lúc tạo |
-| Bản sao | Dữ liệu được nhân sang đâu? | Sự kiện chỉ chứa mã tham chiếu cần thiết, không sao chép hồ sơ |
-| Người nhận | Ai cần trường nào cho mục đích nào? | Đơn vị thống kê nhận số đếm, đơn vị gửi thư nhận địa chỉ nhận thư |
-| Khả năng liên kết | Có thể ghép thông tin giữa các ngữ cảnh không? | Tránh dùng một định danh theo dõi chung cho mọi bên nhận |
+| Field scope | Which attributes does the feature need? | A mail-delivery support page needs delivery status, not date of birth |
+| Granularity | How precise does the value need to be? | Daily reports do not by default need the timestamp of every click |
+| Subject scope | Whose data is needed? | Certificate issuance asks only for the certificate name from the requester |
+| Frequency | How often is observation needed? | Record state changes instead of snapshotting the entire profile every minute |
+| Duration | After what event is the data no longer needed? | Temporary exports have an expiration counted from creation |
+| Copies | Where is data replicated? | Events contain only required reference IDs, not copied profiles |
+| Recipients | Who needs which fields for what purpose? | Statistics unit receives counts; mailing unit receives delivery addresses |
+| Linkability | Can information be correlated across contexts? | Avoid using one shared tracking identifier across all recipients |
 
-Giảm độ chi tiết không bảo đảm loại bỏ mọi rủi ro. Một vùng địa lý rộng đi cùng lịch sử thời gian dày đặc và những dữ liệu khác vẫn có thể làm lộ hành vi. W3C lưu ý rằng tính nhạy cảm phụ thuộc ngữ cảnh và việc truy vấn lặp lại có thể làm mất tác dụng của việc giảm độ chính xác vị trí. [W3C Privacy Principles — Sensitive Information](https://www.w3.org/TR/privacy-principles/#sensitive-information)
+Reducing granularity does not guarantee eliminating all risk. A broad geographic region combined with dense timestamps and other data can still expose behavior. The W3C notes that sensitivity depends on context and that repeated queries can defeat reductions in location precision. [W3C Privacy Principles — Sensitive Information](https://www.w3.org/TR/privacy-principles/#sensitive-information)
 
-Khi đánh giá một phương án, hãy xem cả dữ liệu quan sát trực tiếp lẫn thông tin có thể suy ra. Nhãn “thường xuyên tham gia lớp phục hồi chức năng”, dù được tạo từ mã sự kiện, có thể nhạy cảm hơn nhiều trường đầu vào riêng lẻ.
+When evaluating an option, examine both directly observed data and inferable information. A label like “frequently attends rehabilitation classes,” even when generated from event codes, can be more sensitive than many individual input fields.
 
-## 4. Tình huống xuyên suốt: đăng ký hội thảo trực tuyến
+## 4. Running scenario: online workshop registration
 
-Giả sử một nền tảng cho phép người đã đăng nhập đăng ký hội thảo. Người đăng ký có thể xem thông tin tham gia trong tài khoản; họ có thể chọn nhận thêm email nhắc lịch. Ban tổ chức cần số lượng đăng ký theo ngày. Nhóm hỗ trợ cần biết vì sao một lần gửi nhắc lịch thất bại. Việc cấp chứng nhận tham gia là một tính năng tùy chọn, có luồng riêng.
+Suppose a platform lets signed-in users register for workshops. Registrants can view participation info in their account; they can also opt in to receive reminder emails. Organizers need registration counts by day. Support teams need to know why a reminder delivery failed. Issuing participation certificates is an optional feature with its own flow.
 
-Các giả định thiết kế trong ví dụ:
+Design assumptions in the example:
 
-- Dịch vụ tài khoản đã quản lý thông tin đăng nhập và địa chỉ email đã xác minh theo chính sách riêng.
-- Dịch vụ đăng ký dùng mã tham chiếu tài khoản để xác định người đăng ký; mã này vẫn được quản lý như dữ liệu có khả năng liên kết với cá nhân.
-- Email nhắc lịch là lựa chọn riêng; đăng ký hội thảo không đòi hỏi bật lựa chọn này.
-- Không có nhu cầu nghiệp vụ đã được phê duyệt cho ngày sinh, số giấy tờ tùy thân, địa chỉ nhà hoặc vị trí GPS.
-- Mọi con số về thời hạn trong ví dụ bên dưới là giả định để minh họa đặc tả, không phải thời hạn chuẩn cho các hệ thống khác.
+- The account service already manages login credentials and verified email addresses under its own policy.
+- The registration service uses an account reference ID to identify the registrant; this ID is still governed as data linkable to an individual.
+- Reminder emails are a separate opt-in choice; registering for a workshop does not require enabling this option.
+- There is no approved business need for date of birth, government ID number, home address, or GPS location.
+- All duration numbers in the examples below are hypothetical to illustrate specification, not standard durations for other systems.
 
-### 4.1. Tách mục đích trước khi chọn trường
+### 4.1. Separate purposes before selecting fields
 
-| Mã mục đích | Kết quả cần đạt | Dữ liệu có thể cần | Dữ liệu không được đưa vào chỉ vì tiện |
+| Purpose code | Outcome to achieve | Data likely needed | Data not included merely for convenience |
 |---|---|---|---|
-| P-REG | Quản lý đăng ký và quyền tham gia hội thảo | Mã đăng ký, hội thảo, tham chiếu tài khoản, trạng thái, mốc thời gian cần thiết | Hồ sơ đầy đủ của tài khoản |
-| P-REMIND | Gửi email nhắc lịch khi người dùng đã chọn | Tham chiếu đăng ký, lựa chọn nhận thư, mẫu thư; địa chỉ được giải quyết lúc gửi | Ngày sinh, địa chỉ nhà, toàn bộ lịch sử học |
-| P-COUNT | Đếm đăng ký theo hội thảo và ngày | Hội thảo, ngày, thay đổi bộ đếm; thông tin chống trùng có giới hạn nếu cần | Email, tên, tham chiếu tài khoản |
-| P-SUPPORT | Xử lý sự cố gửi nhắc lịch | Mã đăng ký hoặc tác vụ, mã lỗi phân loại, thời điểm và trạng thái gửi | Toàn bộ thư, token truy cập, bản sao hồ sơ |
-| P-CERT | Tạo chứng nhận khi có yêu cầu | Tên in trên chứng nhận và dữ liệu xác nhận tham gia được đặc tả riêng | Tự thu tên pháp lý của mọi người ngay khi đăng ký |
+| P-REG | Manage registrations and workshop access | Registration ID, workshop, account reference, status, required timestamps | Full account profile |
+| P-REMIND | Send reminder emails when opted in | Registration reference, opt-in choice, mail template; address resolved at send time | Date of birth, home address, full learning history |
+| P-COUNT | Count registrations by workshop and day | Workshop, day, counter delta; bounded deduplication info if needed | Email, name, account reference |
+| P-SUPPORT | Troubleshoot reminder delivery issues | Registration or task ID, categorized error code, send time and status | Full email body, access tokens, profile copy |
+| P-CERT | Issue certificates upon request | Name printed on certificate and separately specified attendance verification data | Auto-collecting legal names from everyone at registration |
 
-Một dữ liệu có thể phục vụ nhiều mục đích, nhưng mỗi mục đích phải được giải thích riêng. Sự tồn tại của email trong dịch vụ tài khoản không có nghĩa mọi dịch vụ được phép đọc hoặc sao chép email đó.
+One piece of data may serve multiple purposes, but each purpose must be justified separately. The existence of email in the account service does not mean every service is allowed to read or copy that email.
 
-### 4.2. Lập bản ghi quyết định cho từng trường
+### 4.2. Record decisions for each field
 
-Một bản ghi quyết định tối thiểu cần có:
+A minimal decision record should contain:
 
 ```yaml
 field: accountRef
 purpose: P-REG
-reason: Xác định đăng ký thuộc tài khoản nào để thực thi quyền tham gia
-source: Danh tính đã được máy chủ xác thực
-precision: Mã tham chiếu nội bộ trong phạm vi nền tảng
-collection_event: Tạo đăng ký
+reason: Identify which account owns a registration to enforce participation permissions
+source: Server-authenticated identity
+precision: Internal platform-scoped reference ID
+collection_event: Registration creation
 storage: registration_store
 recipients:
   - registration_service
-retention_rule: Theo thời hạn hồ sơ đăng ký đã được phê duyệt
+retention_rule: Per approved registration record retention period
 excluded_destinations:
   - workshop_count_warehouse
   - generic_application_log
 owner: registration_service_owner
-evidence: Hợp đồng lưu trữ, hợp đồng sự kiện và kết quả kiểm chứng luồng
+evidence: Storage contract, event contract, and flow verification results
 ```
 
-Đây là cấu trúc minh họa cho tài liệu thiết kế. Trong một đặc tả đã chốt, `retention_rule` phải trỏ tới quy tắc cụ thể có mốc bắt đầu, hạn hoàn tất và phạm vi bản sao; không được để một câu chung chung thay cho chính sách chưa quyết định.
+This is an illustrative structure for design documentation. In a finalized specification, `retention_rule` must point to a concrete rule with an anchor event, completion deadline, and copy scope; a generic phrase must not stand in for an undecided policy.
 
-Nếu không tìm được mục đích cho một trường, lựa chọn mặc định là chưa thêm trường vào hợp đồng thu thập. Người đề xuất cần làm rõ nhu cầu trước khi tạo thêm nơi chứa dữ liệu.
+If no purpose can be found for a field, the default choice is not to add the field to the collection contract. The requester must clarify the need before creating another place that stores data.
 
-## 5. Vẽ luồng dữ liệu đến hết các nơi nhận
+## 5. Map data flows all the way to every destination
 
-Một trường đã biến mất khỏi màn hình vẫn có thể nằm trong gateway log, hàng đợi, trace, kho tìm kiếm hoặc bản xuất hỗ trợ. Vì vậy cần mô tả luồng dữ liệu theo từng biên, bao gồm cả đường lỗi.
+A field that has disappeared from the UI can still sit in gateway logs, queues, traces, search stores, or support exports. Therefore, data flows must be described across every boundary, including error paths.
 
 ```mermaid
 flowchart LR
-    U[Người đăng ký] --> A[API đăng ký]
-    A --> R[Kho đăng ký]
-    A --> E[Sự kiện đăng ký tối thiểu]
-    E --> C[Bộ đếm theo hội thảo và ngày]
-    A --> Q[Tác vụ nhắc lịch bằng tham chiếu]
-    Q --> W[Worker gửi thư]
-    W --> I[Dịch vụ tài khoản]
-    W --> M[Nhà cung cấp gửi thư]
-    W --> L[Sự kiện kết quả đã chọn trường]
-    L --> S[Màn hình hỗ trợ có phân quyền]
+    U[Registrant] --> A[Registration API]
+    A --> R[Registration store]
+    A --> E[Minimal registration event]
+    E --> C[Counter by workshop and day]
+    A --> Q[Reference-based reminder task]
+    Q --> W[Mail worker]
+    W --> I[Account service]
+    W --> M[Mail provider]
+    W --> L[Field-selected outcome event]
+    L --> S[Permissioned support screen]
 ```
 
-Sơ đồ chỉ thể hiện luồng chính. Bản thiết kế thực tế còn phải ghi nhận cache, retry, hàng đợi lỗi, lịch sao lưu và bản sao ở nhà cung cấp. Dịch vụ tài khoản chỉ trả dữ liệu liên hệ cho worker khi có yêu cầu gửi hợp lệ, đúng đối tượng và đúng mục đích.
+This diagram shows only the main flow. Actual design must also document caches, retries, error queues, backup schedules, and copies at the provider. The account service returns contact data to the worker only for a valid send request for the right subject and purpose.
 
-Với mỗi mũi tên, cần nêu:
+For each arrow, specify:
 
-- Tập trường được phép chuyển và ngữ nghĩa của chúng.
-- Bên tạo, bên nhận và điều kiện cho phép chuyển.
-- Dữ liệu nào được lưu tại bên nhận, dữ liệu nào chỉ tồn tại trong xử lý tạm.
-- Chính sách retry, thời hạn tác vụ và thời hạn bản sao lỗi.
-- Điểm quan sát để chứng minh hợp đồng được thực thi.
+- Permitted fields transferred and their semantics.
+- Producer, consumer, and conditions allowing transfer.
+- Which data is persisted at the recipient vs. kept only in transient processing.
+- Retry policy, task expiration, and error-copy retention.
+- Observation points to prove the contract is enforced.
 
-Ví dụ, hàng đợi nhắc lịch có thể chỉ cần `taskId`, `registrationId`, `templateId`, `scheduledAt` và `expiresAt`. Worker tra địa chỉ nhận tại thời điểm gửi. Cách này giảm số bản sao email và tránh gửi đến địa chỉ cũ đã được thay đổi, nhưng phải xử lý cả trường hợp tài khoản không còn hợp lệ, người dùng đã bỏ lựa chọn nhận thư hoặc hội thảo đã kết thúc.
+For example, the reminder queue may need only `taskId`, `registrationId`, `templateId`, `scheduledAt`, and `expiresAt`. The worker resolves the recipient address at send time. This reduces email copies and avoids sending to an outdated address after a change, while still requiring handling for cases where the account is no longer valid, the user opted out, or the workshop has already ended.
 
-Giới hạn dữ liệu trong hàng đợi không tự loại bỏ dữ liệu khỏi nhà cung cấp email. Nhà cung cấp vẫn cần địa chỉ và nội dung thư để thực hiện tác vụ. Hợp đồng tích hợp phải nêu dữ liệu được gửi, chế độ lưu thư, dữ liệu callback, người được xem và thời hạn lưu ở phía đó. Không chèn thông tin riêng tư không cần thiết vào tiêu đề thư, metadata hoặc nhãn chiến dịch.
+Limiting data in the queue does not remove data from the email provider. The provider still needs the address and message content to deliver the mail. The integration contract must state data sent, mail retention mode, callback data, who can view it, and retention duration on that side. Do not embed unnecessary private information into email headers, metadata, or campaign tags.
 
-## 6. Thực thi tại đầu vào và đầu ra API
+## 6. Enforce at API inputs and outputs
 
-### 6.1. Chặn thu thập thừa từ hợp đồng đầu vào
+### 6.1. Block excess collection at the input contract
 
-Đầu vào đăng ký không cần nhận lại toàn bộ hồ sơ tài khoản. Một hợp đồng minh họa có thể là:
+Registration input does not need to accept the full account profile again. An illustrative contract might be:
 
 ```json
 {
@@ -155,21 +155,21 @@ Giới hạn dữ liệu trong hàng đợi không tự loại bỏ dữ liệu 
 }
 ```
 
-Máy chủ lấy danh tính từ ngữ cảnh xác thực đã kiểm chứng. Không tin `accountRef` do client tự thêm. Các thuộc tính như email, tên đầy đủ, ngày sinh hoặc `isOrganizer` không thuộc hợp đồng này.
+The server obtains identity from the verified authentication context. It does not trust an `accountRef` added by the client. Attributes like email, full name, date of birth, or `isOrganizer` are not part of this contract.
 
-Một chính sách phù hợp cho ví dụ là từ chối thuộc tính ngoài hợp đồng với lỗi có mã cố định; không đưa tên trường tùy ý hoặc giá trị gốc vào thông báo được log. Với API cần tương thích mở rộng, có thể chọn bỏ qua thuộc tính chưa biết, nhưng phải ghi rõ cách bảo đảm chúng không được bind vào entity, lưu trữ hoặc ghi log. Việc chọn chính sách phải nhất quán với hợp đồng phiên bản API.
+A suitable policy for the example is to reject out-of-contract properties with a fixed-code error; do not place arbitrary field names or raw values into logged messages. For APIs needing forward compatibility, unknown properties may be ignored, provided the specification states how to ensure they are never bound into entities, stored, or logged. Policy choice must be consistent with the API versioning contract.
 
-Kiểm tra schema sau khi nhận body chỉ ngăn dữ liệu đi sâu hơn; hệ thống vẫn đã tiếp nhận các byte đó. Bởi vậy còn cần giới hạn kích thước request, cấu hình gateway và tắt thu toàn bộ body ở các lớp quan sát. Một annotation validation trên DTO không kiểm soát được log của reverse proxy hay agent theo dõi đã chạy trước đó.
+Validating the schema after receiving the body only prevents data from going deeper; the system has already ingested those bytes. Thus, request size limits, gateway configuration, and disabling full-body capture in observability layers are also required. A validation annotation on a DTO does not control reverse-proxy logs or monitoring agents that run earlier.
 
-Ô nhập tự do và file đính kèm cũng là kênh thu thập dữ liệu. Dòng nhắc “không nhập thông tin nhạy cảm” có ích nhưng không đủ để bảo đảm người dùng làm đúng. Thiết kế nên thay ô mô tả bằng danh mục lỗi khi đáp ứng được nhu cầu, giới hạn độ dài và tệp, hạn chế quyền đọc, đồng thời có quy trình xử lý nội dung ngoài dự kiến. Không dùng regex như bằng chứng rằng mọi dữ liệu nhạy cảm đã bị loại bỏ.
+Free-text inputs and file attachments are also collection channels. A prompt saying “do not enter sensitive information” helps but does not guarantee users comply. Designs should replace description boxes with error categories when that meets the need, limit length and file types, restrict read permissions, and define procedures for unexpected content. Do not use regex as proof that all sensitive data has been stripped.
 
-### 6.2. Chọn trường đầu ra ở máy chủ
+### 6.2. Select output fields on the server
 
-Màn hình hỗ trợ gửi thư trong ví dụ chỉ cần trạng thái và mốc xử lý. Nó không cần email đầy đủ hoặc tên của người đăng ký. Không serialize toàn bộ entity rồi để giao diện ẩn các trường không dùng.
+The mail-delivery support screen in the example needs only status and processing timestamps. It does not need the registrant's full email or name. Do not serialize the entire entity and let the UI hide unused fields.
 
-OWASP khuyến nghị chọn rõ thuộc tính được trả về, kiểm tra quyền ở mức thuộc tính và giữ cấu trúc phản hồi theo nhu cầu nghiệp vụ của endpoint. [OWASP API3:2023 — Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/)
+OWASP recommends explicitly selecting returned properties, enforcing property-level authorization, and keeping response structures aligned with endpoint business needs. [OWASP API3:2023 — Broken Object Property Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa3-broken-object-property-level-authorization/)
 
-Ví dụ kiểu dữ liệu Java cho một phép chiếu đầu ra:
+Java type example for an output projection:
 
 ```java
 import java.time.Instant;
@@ -201,19 +201,19 @@ final class SupportProjectionExample {
 }
 ```
 
-Ví dụ chỉ minh họa tập trường; nó chưa thực thi xác thực, phân quyền hoặc truy vấn dữ liệu. Lớp dịch vụ phải kiểm tra quyền truy cập đăng ký, phạm vi tổ chức và mục đích hỗ trợ trước khi cung cấp `SupportRow`. Truy vấn nên lấy đúng các cột cần dùng thay vì tải cả hồ sơ chứa email vào bộ nhớ chỉ để bỏ đi khi trả response.
+This example illustrates only the field set; it does not implement authentication, authorization, or data querying. The service layer must verify registration access permissions, organization scope, and support purpose before providing `SupportRow`. Queries should fetch only the needed columns rather than loading the entire profile containing email into memory just to discard it when returning the response.
 
-UUID vẫn có thể liên kết với người đăng ký và không phải bằng chứng được phép truy cập. Tối thiểu hóa phản hồi và phân quyền truy cập đối tượng phải cùng tồn tại.
+UUIDs can still correlate to a registrant and are not proof of access permission. Response minimization and object-level authorization must coexist.
 
-Các đường xuất dữ liệu khác cũng cần hợp đồng tương đương: GraphQL chỉ cho chọn các trường được phép, CSV hỗ trợ có tập cột riêng, webhook theo mục đích của bên nhận và trang quản trị có phép chiếu theo tác vụ. Không coi endpoint nội bộ là nơi mặc định được trả mọi trường.
+Other data export paths also need equivalent contracts: GraphQL must allow selecting only permitted fields, support CSVs have their own column sets, webhooks match recipient purpose, and admin pages use task-scoped projections. Do not treat internal endpoints as places permitted by default to return all fields.
 
-## 7. Log và telemetry phải có tập trường riêng
+## 7. Logs and telemetry must have their own field sets
 
-Log thường biến một dữ liệu được bảo vệ chặt trong nghiệp vụ thành dữ liệu tìm kiếm được bởi nhiều nhóm. Các câu lệnh ghi toàn bộ request, response, entity, exception context hoặc callback của nhà cung cấp có thể tạo bản sao thừa mà thiết kế ban đầu không tính đến.
+Logs often turn tightly protected business data into data searchable by many teams. Statements logging full requests, responses, entities, exception contexts, or provider callbacks can create extra copies the original design never accounted for.
 
-OWASP liệt kê access token, mật khẩu, khóa mã hóa và nhiều dữ liệu cá nhân nhạy cảm trong nhóm thông tin không nên được ghi trực tiếp vào log. Đồng thời, log cần đủ sự kiện và ngữ cảnh để thực hiện mục đích giám sát. [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+OWASP lists access tokens, passwords, encryption keys, and many types of sensitive personal data among information that should not be written directly to logs. At the same time, logs need enough events and context to serve monitoring goals. [OWASP Logging Cheat Sheet — Data to exclude](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Với một lần gửi nhắc lịch thất bại, có thể thiết kế sự kiện riêng:
+For a failed reminder delivery, a dedicated event can be designed:
 
 ```json
 {
@@ -225,267 +225,267 @@ Với một lần gửi nhắc lịch thất bại, có thể thiết kế sự 
 }
 ```
 
-Các giá trị trên là dữ liệu minh họa. `providerCode` được ánh xạ về danh mục của hệ thống; không sao chép thông báo lỗi tự do có thể kèm địa chỉ nhận thư. `taskId` là tham chiếu được quản lý, có thời hạn và quyền truy cập; không mặc định coi nó là dữ liệu vô danh.
+The values above are illustrative data. `providerCode` is mapped to a system catalog; do not copy free-form error messages that might include the recipient address. `taskId` is a governed reference with expiration and access controls; do not treat it as anonymous data by default.
 
-Yêu cầu cho luồng này cần bao gồm cả các lớp bên ngoài ứng dụng:
+Requirements for this flow must cover layers outside the application too:
 
-- Gateway và HTTP client không ghi body hay header chứa thông tin xác thực của luồng gửi thư.
-- Trace dùng tên operation ổn định, tránh đưa email hoặc token vào span name, baggage và attribute tùy ý.
-- Metric dùng nhãn có tập giá trị giới hạn như nhóm kết quả; không dùng email hoặc mã từng người làm nhãn.
-- Retry và hàng đợi lỗi không đính kèm bản chụp entity để giúp debug.
-- Chế độ chẩn đoán tăng cường có phạm vi, thời hạn, người phê duyệt và cấu hình trường riêng.
+- Gateways and HTTP clients do not log bodies or headers containing credentials for the mail flow.
+- Traces use stable operation names, avoiding emails or tokens in span names, baggage, and arbitrary attributes.
+- Metrics use labels with bounded value sets such as outcome categories; do not use emails or per-person IDs as labels.
+- Retries and error queues do not attach entity snapshots for debugging convenience.
+- Enhanced diagnostic mode has scope, duration, approver, and separate field configuration.
 
-Không thay yêu cầu này bằng “mask dữ liệu khi hiển thị log”. Nếu bản gốc đã được gửi và lưu ở nền tảng log, việc che trên giao diện chỉ giới hạn một đường xem. Quyết định giảm trường nên được thực thi trước lần chuyển đến nơi nhận không cần dữ liệu đó.
+Do not replace this requirement with “mask data when viewing logs.” If the original payload has already been sent and stored in the logging platform, masking in the UI only restricts one viewing path. Field-reduction decisions should be enforced before transfer to destinations that do not need that data.
 
-Đối với sự kiện an ninh, cần giữ tập thông tin tối thiểu nhưng đủ cho mô hình đe dọa đã xác định: loại hành động, thời điểm, kết quả, phạm vi tài nguyên và tham chiếu cần thiết để điều tra. Quyết định giữ địa chỉ IP, định danh tác nhân hoặc dữ liệu tương quan phải có mục đích và thời hạn cụ thể; không xóa toàn bộ bằng chứng bảo mật chỉ để làm nhỏ log.
+For security events, retain the minimal information sufficient for the defined threat model: action type, timestamp, outcome, resource scope, and references needed for investigation. Decisions to retain IP addresses, actor identifiers, or correlation data must have specific purposes and durations; do not strip all security evidence just to shrink logs.
 
-## 8. Giới hạn thời gian trên toàn bộ vòng đời
+## 8. Constrain duration across the entire lifecycle
 
-### 8.1. Đặc tả thời hạn bằng mốc và hạn hoàn tất
+### 8.1. Specify durations with anchors and completion deadlines
 
-“Lưu trong 30 ngày” chưa đủ rõ nếu không biết 30 ngày được tính từ lúc tạo, lúc kết thúc hội thảo hay lần sửa cuối. Cần phân biệt:
+“Retain for 30 days” is not clear enough without knowing whether 30 days runs from creation, workshop end, or last update. Distinguish:
 
-- **Mốc phát sinh thời hạn:** sự kiện nghiệp vụ bắt đầu tính thời gian.
-- **Thời điểm hết nhu cầu:** sau thời điểm này dữ liệu không còn phục vụ mục đích được ghi nhận.
-- **Hạn thực thi:** khoảng trễ tối đa để các hệ thống xử lý việc xóa hoặc biến đổi.
-- **Phạm vi hoàn tất:** kho chính, cache, chỉ mục, bản xuất, hàng đợi và bên nhận nào đã được xử lý.
-- **Ngoại lệ:** dữ liệu nào bị giữ lại, theo quyết định nào, đến khi nào và ai có quyền truy cập.
+- **Anchor event:** the business event that starts the clock.
+- **End-of-need time:** after this time, the data no longer serves its recorded purpose.
+- **Execution deadline:** maximum lag for systems to process deletion or transformation.
+- **Completion scope:** which primary stores, caches, indexes, exports, queues, and recipients have been processed.
+- **Exceptions:** which data is retained, under what decision, until when, and who has access.
 
-Bảng dưới là chính sách giả định của ví dụ, cần được chủ sở hữu nghiệp vụ và dữ liệu quyết định trước khi áp dụng:
+The table below is a hypothetical policy for the example and must be decided by business and data owners before use:
 
-| Nhóm dữ liệu | Mốc kết thúc nhu cầu trong ví dụ | Hạn thực thi minh họa | Phạm vi và lưu ý |
+| Data group | End-of-need anchor in the example | Illustrative execution deadline | Scope and notes |
 |---|---|---|---|
-| Tác vụ nhắc lịch chưa chạy | Thời điểm bắt đầu hội thảo | Ngừng thực thi ngay khi quá hạn; dọn bản ghi tác vụ trong 24 giờ | Worker kiểm tra hạn cả khi retry và replay |
-| Kết quả gửi phục vụ hỗ trợ | 14 ngày sau khi kết thúc hội thảo | Xóa khỏi kho kết quả và chỉ mục trong 24 giờ tiếp theo | Sự kiện an ninh riêng áp dụng chính sách riêng |
-| Bản xuất hỗ trợ tạm | 24 giờ sau khi tạo | Chặn tải khi hết hạn; xóa object trong 24 giờ tiếp theo | Bao gồm phiên bản object và bản sao do hệ thống tạo |
-| Hồ sơ đăng ký phục vụ quản lý và điều chỉnh sau sự kiện | 30 ngày sau khi kết thúc hội thảo | Xử lý kho trực tuyến và cache trong 24 giờ tiếp theo | Nhu cầu xử lý điều chỉnh phải được ghi rõ trong P-REG |
-| Kho chống xử lý trùng sự kiện đếm | Kết thúc cửa sổ replay được hỗ trợ | Theo hạn dọn đã phê duyệt cho cửa sổ đó | Chỉ chứa định danh sự kiện cần thiết, không hồ sơ người dùng |
+| Unexecuted reminder tasks | Workshop start time | Stop executing immediately once past due; purge task records within 24 hours | Workers check expiration on retries and replays as well |
+| Delivery results for support | 14 days after workshop ends | Delete from results store and index within the next 24 hours | Separate security events follow a separate policy |
+| Temporary support exports | 24 hours after creation | Block downloads upon expiration; delete object within the next 24 hours | Includes object versions and system-created copies |
+| Registration records for post-event management and adjustments | 30 days after workshop ends | Process online store and cache within the next 24 hours | Adjustment needs must be explicitly recorded in P-REG |
+| Deduplication store for counting events | End of supported replay window | Per approved purge deadline for that window | Contains only required event IDs, no user profiles |
 
-Tại thời điểm đặc tả sản phẩm, cửa sổ replay và hạn dọn phải có giá trị cụ thể. Không thể coi dòng “theo cửa sổ được hỗ trợ” là tiêu chí nghiệm thu cuối cùng nếu vận hành chưa có cửa sổ đó.
+At product specification time, the replay window and purge deadline must have concrete values. “Per supported window” cannot be treated as a final acceptance criterion if operations has not established that window.
 
-Thời hạn xóa vật lý và thời hạn ngừng cho người dùng tải là hai điều kiện khác nhau. Một URL đã hết hạn không chứng minh object đã bị xóa. Ngược lại, tác vụ xóa chạy theo lô không cho phép endpoint tiếp tục cung cấp dữ liệu đã hết thời hạn truy cập.
+Physical deletion deadlines and user-download cutoffs are two distinct conditions. An expired URL does not prove the object was deleted. Conversely, batch deletion jobs do not allow endpoints to keep serving data whose access period has expired.
 
-### 8.2. Tính cả đường lỗi và bản sao phục hồi
+### 8.2. Account for error paths and recovery copies
 
-Một quyết định xóa cần xử lý các trường hợp sau:
+A deletion decision must address the following cases:
 
-1. Kho chính đã xóa nhưng cache hoặc chỉ mục vẫn trả bản cũ.
-2. Hàng đợi lỗi còn payload chứa dữ liệu đã hết nhu cầu.
-3. Consumer tạm ngừng rồi khởi động lại, ghi dữ liệu cũ trở lại.
-4. Bản xuất đã được tạo nhưng chưa tải, hoặc đã được chia sẻ sang nơi khác.
-5. Bản sao lưu còn bản ghi cũ và có thể được phục hồi sau này.
+1. Primary store deleted, yet cache or index still returns the old record.
+2. Error queue still holds payloads containing data past its end-of-need time.
+3. Temporarily paused consumer restarts and writes old data back.
+4. Export was created but never downloaded, or was already shared elsewhere.
+5. Backups still contain old records and may be restored later.
 
-Với backup bất biến, thiết kế phải nêu thời hạn hết hạn của backup, quyền tiếp cận trong thời gian còn lưu và cách xử lý khi phục hồi. Có thể cần giữ một tập dấu xóa tối thiểu để áp dụng lại trước khi mở hệ thống cho sử dụng. Tập dấu xóa đó cũng có mục đích, trường dữ liệu, quyền truy cập và thời hạn riêng; không được âm thầm trở thành lịch sử người dùng vĩnh viễn.
+For immutable backups, the design must state backup expiration, access permissions during retention, and handling upon restore. It may be necessary to maintain a minimal deletion-marker set to reapply before opening the system for use. That marker set also has its own purpose, data fields, access permissions, and expiration; it must not silently become a permanent user history.
 
-Không báo “đã xóa mọi bản sao ngay lập tức” nếu kiến trúc thực tế chỉ mới xóa kho trực tuyến và chờ backup hết hạn. Trạng thái xử lý nên phân biệt rõ những phạm vi đã hoàn tất, còn chờ và được giữ theo ngoại lệ. `deleted = true` trong bảng nghiệp vụ chỉ là một dấu trạng thái nếu dữ liệu gốc vẫn còn đọc được.
+Do not report “all copies deleted immediately” if the architecture actually only deletes online stores and waits for backups to expire. Processing status should clearly separate scopes completed, pending, and retained under exception. `deleted = true` in a business table is just a status flag if the source data remains readable.
 
-Một ngoại lệ giữ dữ liệu để điều tra hoặc đáp ứng nghĩa vụ áp dụng phải xác định đúng bản ghi và trường cần giữ. Nó không tự mở rộng thành quyền giữ toàn bộ kho hoặc tiếp tục dùng dữ liệu cho thống kê sản phẩm. Cần có chủ sở hữu, căn cứ quyết định, hạn xem xét và hạn chế truy cập riêng.
+An exception to retain data for investigation or applicable obligations must identify the exact records and fields to keep. It does not automatically expand into permission to keep the entire store or continue using the data for product analytics. It requires an owner, decision basis, review deadline, and dedicated access restrictions.
 
-## 9. Phân biệt với các biện pháp liên quan
+## 9. Distinguish from related measures
 
-| Biện pháp | Điều nó thực hiện | Điều cần kiểm tra thêm cho tối thiểu hóa |
+| Measure | What it does | What else to check for minimization |
 |---|---|---|
-| Mã hóa | Hạn chế việc đọc dữ liệu khi thiếu khóa phù hợp | Trường đó có cần tồn tại, được giải mã ở đâu và lưu bao lâu? |
-| Che trên giao diện | Giảm thông tin hiển thị trong một màn hình | API, bộ nhớ trình duyệt và kho phía sau có còn bản đầy đủ? |
-| Pseudonymization | Thay định danh bằng một giá trị khác | Ai liên kết lại được, có dùng chung định danh giữa các mục đích không? |
-| Tổng hợp | Chuyển bản ghi chi tiết thành kết quả nhóm | Nhóm có quá nhỏ hoặc có thể suy ngược qua truy vấn lặp không? |
-| Phân quyền | Giới hạn chủ thể được truy cập dữ liệu | Người được cấp quyền có nhận nhiều trường hơn tác vụ cần không? |
-| Giới hạn thời gian lưu | Giới hạn khoảng tồn tại dữ liệu | Dữ liệu thừa có cần được thu thập ngay từ đầu không? |
+| Encryption | Restricts reading data without the right key | Does the field need to exist, where is it decrypted, and how long is it kept? |
+| UI masking | Reduces information shown on one screen | Do the API, browser memory, and backend stores still hold the full copy? |
+| Pseudonymization | Replaces an identifier with another value | Who can re-link it, and is the same identifier shared across purposes? |
+| Aggregation | Turns detailed records into group results | Are groups too small, or can values be inferred via repeated queries? |
+| Authorization | Limits subjects permitted to access data | Do authorized users receive more fields than the task requires? |
+| Retention limits | Limits how long data exists | Did redundant data need to be collected in the first place? |
 
-### 9.1. Băm email không tự làm dữ liệu trở thành vô danh
+### 9.1. Hashing emails does not automatically make data anonymous
 
-Một giá trị băm xác định của email vẫn có thể dùng để nối các sự kiện của cùng người. Người có tập địa chỉ ứng viên còn có thể tính băm để so sánh. Việc bỏ cột tên khỏi một bảng do đó không đủ để chứng minh không còn khả năng nhận diện.
+A deterministic hash of an email can still link events belonging to the same person. Anyone with a set of candidate addresses can also compute hashes to compare. Removing the name column from a table is therefore insufficient to prove identifiability is gone.
 
-Nếu cần một định danh thay thế để tương quan trong phạm vi cụ thể, có thể thiết kế mã ngẫu nhiên có bảng ánh xạ được bảo vệ hoặc một phép biến đổi có khóa theo chính sách mật mã. Cách chọn phụ thuộc mục đích và mô hình đe dọa. Cả hai vẫn cần kiểm soát khả năng liên kết, người được truy cập, cách quản lý ánh xạ hoặc khóa và thời hạn sử dụng. Không gắn nhãn “anonymous” chỉ vì dữ liệu không hiển thị email.
+If a substitute identifier is needed for correlation within a specific scope, a random code with a protected mapping table or a keyed transformation under cryptographic policy can be designed. The choice depends on purpose and threat model. Both still require controlling linkability, authorized accessors, mapping or key management, and usage duration. Do not label data “anonymous” just because email is not displayed.
 
-W3C mô tả dữ liệu de-identified với mức tin cậy cao rằng không thể nhận diện người trực tiếp hoặc gián tiếp, kể cả khi kết hợp với thông tin sẵn có khác. Yêu cầu này vượt xa việc thay một cột định danh. [W3C Privacy Principles — De-identified Data](https://www.w3.org/TR/privacy-principles/#de-identified-data)
+The W3C describes de-identified data as providing high confidence that an individual cannot be identified directly or indirectly, even when combined with other available information. This requirement goes far beyond replacing an identifier column. [W3C Privacy Principles — De-identified Data](https://www.w3.org/TR/privacy-principles/#de-identified-data)
 
-### 9.2. Tổng hợp cần xét cả khả năng truy vấn
+### 9.2. Aggregation must consider query capabilities
 
-Kho đếm theo hội thảo và ngày có thể không cần tham chiếu tài khoản. Tuy vậy, một báo cáo về hội thảo rất ít người, kết hợp danh sách tham dự công khai, vẫn có thể lộ thông tin. Người nhận báo cáo có thể so sánh hai bộ lọc gần nhau để suy ra đóng góp của một người.
+A store counting by workshop and day may not need account references. However, a report on a workshop with very few people, combined with a public attendee list, can still leak information. A report recipient could compare two similar filters to deduce one person's contribution.
 
-Tùy rủi ro, hợp đồng báo cáo có thể yêu cầu giảm chiều lọc, tăng độ rộng thời gian, giới hạn truy vấn hoặc chỉ công bố nhóm đủ lớn. Ngưỡng số người đơn lẻ không phải bảo đảm vô danh cho mọi tập dữ liệu. Mọi tuyên bố về mức bảo vệ phải phù hợp với nguồn dữ liệu phụ và quyền truy vấn thực tế.
+Depending on risk, the reporting contract may require reducing filter dimensions, widening time intervals, limiting queries, or publishing only sufficiently large groups. A single group-size threshold does not guarantee anonymity for every dataset. Any claim about protection level must align with auxiliary data sources and actual query permissions.
 
-Với P-COUNT, còn phải giữ đúng nghĩa nghiệp vụ của số đếm. Đặc tả cần quyết định đếm lượt tạo đăng ký hay số đăng ký còn hiệu lực, và việc hủy đăng ký tác động ngày nào. Cơ chế chống trùng có thể dùng `eventId` trong kho riêng có thời hạn theo cửa sổ replay; không cần thêm email để chống trùng. Nếu giữ khả năng replay vô hạn thì không được tự giả định một cache chống trùng ngắn hạn vẫn bảo đảm số đếm đúng.
+For P-COUNT, the business meaning of the count must also be preserved. The specification must decide whether to count registration creations or currently active registrations, and which day a cancellation affects. Deduplication can use `eventId` in a dedicated store bounded by the replay window; email is not needed for deduplication. If infinite replay capability is kept, do not assume a short-lived deduplication cache still guarantees accurate counts.
 
-## 10. Chuyển rủi ro thành bộ yêu cầu có thể truy vết
+## 10. Translate risks into a traceable requirement set
 
-Một mẫu yêu cầu hữu ích có các thành phần:
+A useful requirement template contains these elements:
 
 ```text
-ID và mục đích
-Rủi ro cần giảm
-Phạm vi dữ liệu và thành phần
-Hành vi bắt buộc hoặc bị cấm
-Thời điểm/điều kiện áp dụng
-Tiêu chí nghiệm thu
-Bằng chứng cần thu
-Chủ sở hữu và quy tắc ngoại lệ
+ID and purpose
+Risk to reduce
+Data and component scope
+Mandatory or prohibited behavior
+Timing/applicability conditions
+Acceptance criteria
+Evidence to collect
+Owner and exception rules
 ```
 
-Các yêu cầu dưới đây là đề xuất cho tình huống hội thảo. Chúng minh họa cách đặc tả, không phải kết quả kiểm thử đã chạy.
+The requirements below are proposals for the workshop scenario. They illustrate how to specify requirements, not executed test results.
 
-### DM-01 — Giới hạn đầu vào đăng ký
+### DM-01 — Constrain registration input
 
-**Mục đích:** P-REG và lựa chọn P-REMIND. **Rủi ro:** thu thêm hồ sơ hoặc cho client chỉ định chủ sở hữu đăng ký.
+**Purpose:** P-REG and P-REMIND opt-in. **Risk:** collecting extra profile fields or letting clients assign registration ownership.
 
-API tạo đăng ký chỉ chấp nhận `workshopId` và `emailReminder` trong body; danh tính lấy từ ngữ cảnh xác thực. Thuộc tính ngoài hợp đồng bị từ chối bằng lỗi đã định nghĩa. Luồng xử lý lỗi không phản chiếu giá trị ngoài hợp đồng vào response hoặc log. Danh sách trường của API phải được thực thi tại runtime, không chỉ ghi trong tài liệu.
+The create-registration API accepts only `workshopId` and `emailReminder` in the body; identity comes from the verified authentication context. Out-of-contract properties are rejected with a defined error. Error handling does not reflect out-of-contract values into responses or logs. The API field allowlist must be enforced at runtime, not just documented.
 
-**Nghiệm thu:** request hợp lệ tạo đăng ký cho đúng người đã xác thực. Request bổ sung email, ngày sinh, `accountRef` hoặc thuộc tính quản trị không tạo bản ghi và không làm thay đổi tài khoản khác. Các tầng gateway, ứng dụng và quan sát không lưu body bị từ chối. Hạn kích thước request được kiểm chứng riêng để bao phủ giai đoạn trước validation.
+**Acceptance:** valid requests create registrations for the authenticated user. Requests adding email, date of birth, `accountRef`, or administrative properties create no records and modify no other accounts. Gateway, application, and observability layers do not store rejected bodies. Request size limits are verified separately to cover stages prior to validation.
 
-**Bằng chứng:** hợp đồng API, chính sách parser/binding, quan sát các đường thành công và bị từ chối với dữ liệu tổng hợp. **Chủ sở hữu:** nhóm dịch vụ đăng ký.
+**Evidence:** API contract, parser/binding configuration, and observation of accepted and rejected paths using synthetic data. **Owner:** registration service team.
 
-### DM-02 — Giải quyết địa chỉ nhận theo tác vụ gửi hợp lệ
+### DM-02 — Resolve recipient address only for valid delivery tasks
 
-**Mục đích:** P-REMIND. **Rủi ro:** sao chép email vào nhiều kho hoặc gửi thư sau khi lựa chọn đã thay đổi.
+**Purpose:** P-REMIND. **Risk:** copying emails into multiple stores or sending mail after preferences change.
 
-Hàng đợi chỉ lưu các trường tác vụ đã phê duyệt, không chứa email hay nội dung hồ sơ. Trước mỗi lần gửi, worker xác minh tác vụ chưa hết hạn, đăng ký còn hiệu lực và người dùng vẫn chọn nhận nhắc lịch; sau đó yêu cầu dịch vụ tài khoản giải quyết địa chỉ nhận trong phạm vi tác vụ được phép. Worker không được truy vấn tùy ý địa chỉ của tài khoản khác.
+The queue stores only approved task fields, containing no emails or profile content. Before each send, the worker verifies the task has not expired, the registration remains valid, and the user still opts in to reminders; it then asks the account service to resolve the recipient address within the permitted task scope. The worker must not arbitrarily query addresses of other accounts.
 
-**Nghiệm thu:** hủy lựa chọn trước khi worker xử lý ngăn một lần gửi mới. Retry sau thời điểm bắt đầu hội thảo không gửi thư. Payload hàng đợi thường và hàng đợi lỗi không chứa email. Nếu nhà cung cấp đã nhận tác vụ trước lúc người dùng thay đổi lựa chọn, trạng thái phải phản ánh giới hạn hủy thực tế và xử lý theo hợp đồng tích hợp; không hứa thu hồi được thư đã gửi.
+**Acceptance:** opting out before worker processing prevents a new send. Retries after workshop start time send no mail. Normal and error queue payloads contain no emails. If the provider already accepted the task before the user changed preferences, status must reflect actual cancellation limits and follow the integration contract; do not promise recalling already-sent mail.
 
-**Bằng chứng:** hợp đồng message, quyền gọi dịch vụ tài khoản, dấu vết xử lý tác vụ và payload tích hợp. **Chủ sở hữu:** nhóm thông báo phối hợp nhóm tài khoản.
+**Evidence:** message contracts, account-service call permissions, task processing traces, and integration payloads. **Owner:** notifications team with account team.
 
-### DM-03 — Giới hạn dữ liệu cho thống kê
+### DM-03 — Limit data for statistics
 
-**Mục đích:** P-COUNT. **Rủi ro:** tạo kho lịch sử hành vi có thể liên kết người dùng cho một nhu cầu chỉ cần số đếm.
+**Purpose:** P-COUNT. **Risk:** creating a user-linkable behavioral history store for a need that requires only counts.
 
-Sự kiện thống kê chỉ chứa `eventId`, `workshopId`, `registrationDay` và loại thay đổi bộ đếm. `eventId` phục vụ chống trùng trong cửa sổ replay đã đặc tả. Kho tổng hợp không giữ hồ sơ người đăng ký; kho chống trùng tách riêng quyền truy cập và thời hạn. Schema sự kiện không cho phép trường tùy ý.
+Statistics events contain only `eventId`, `workshopId`, `registrationDay`, and counter delta type. `eventId` supports deduplication within the specified replay window. The aggregation store holds no registrant profiles; the deduplication store isolates access permissions and expiration. Event schemas disallow arbitrary fields.
 
-**Nghiệm thu:** thêm trường email hoặc tham chiếu tài khoản bị chặn trước khi phát sự kiện vào luồng thống kê. Sự kiện phát lại trong cửa sổ hỗ trợ không làm sai kết quả. Kiểm chứng cả các tình huống retry, hủy đăng ký và thứ tự sự kiện theo ngữ nghĩa bộ đếm đã chốt. Người đọc báo cáo không được truy cập kho chống trùng hoặc nguồn hồ sơ chỉ vì có quyền xem số đếm.
+**Acceptance:** adding email or account reference fields is blocked before emitting events into the statistics stream. Replayed events within the supported window do not corrupt results. Verify retries, cancellations, and event ordering per finalized counter semantics. Report readers cannot access the deduplication store or profile sources just because they can view counts.
 
-**Bằng chứng:** hợp đồng sự kiện, cấu hình quyền của consumer, mẫu dữ liệu tổng hợp và tình huống phát lại. **Chủ sở hữu:** nhóm thống kê cùng nhóm phát sự kiện.
+**Evidence:** event contracts, consumer permission configs, synthetic data samples, and replay scenarios. **Owner:** statistics team and event-producing team.
 
-### DM-04 — Giới hạn phản hồi hỗ trợ
+### DM-04 — Limit support responses
 
-**Mục đích:** P-SUPPORT. **Rủi ro:** hỗ trợ viên xem dữ liệu không cần cho việc xử lý gửi thư.
+**Purpose:** P-SUPPORT. **Risk:** support agents viewing data unnecessary for troubleshooting mail delivery.
 
-Endpoint kiểm tra trạng thái gửi trả `registrationId`, `deliveryStatus` và `lastAttemptAt` cho một đăng ký mà người gọi được phép hỗ trợ. Truy vấn chọn các cột tương ứng; không serialize entity đầy đủ. Mọi nhu cầu cần thêm trường phải được xét theo tác vụ cụ thể.
+The delivery-status endpoint returns `registrationId`, `deliveryStatus`, and `lastAttemptAt` for a registration the caller is authorized to support. Queries select the corresponding columns; do not serialize full entities. Any request for extra fields must be evaluated against a specific task.
 
-**Nghiệm thu:** response không có email, tên đầy đủ, token hoặc dữ liệu hồ sơ ngoài hợp đồng, kể cả khi entity nguồn có thêm trường mới. Yêu cầu với đăng ký ngoài phạm vi được phân quyền không trả dữ liệu. Luồng xuất hỗ trợ tuân theo tập trường riêng đã phê duyệt.
+**Acceptance:** responses contain no email, full name, token, or out-of-contract profile data, even when new fields are added to the source entity. Requests for registrations outside authorized scope return no data. Support export flows adhere to a separately approved field set.
 
-**Bằng chứng:** hợp đồng response, phép chiếu truy vấn, kiểm chứng quyền đối tượng và quan sát bản xuất. **Chủ sở hữu:** nhóm công cụ hỗ trợ.
+**Evidence:** response contracts, query projections, object-level authorization checks, and export inspection. **Owner:** support tools team.
 
-### DM-05 — Giới hạn telemetry mà vẫn đủ bằng chứng
+### DM-05 — Limit telemetry while keeping sufficient evidence
 
-**Mục đích:** P-SUPPORT và mục đích giám sát an ninh được đặc tả riêng. **Rủi ro:** dữ liệu riêng tư và bí mật lan sang nền tảng quan sát.
+**Purpose:** P-SUPPORT and separately specified security monitoring purposes. **Risk:** private data and secrets spreading into the observability platform.
 
-Luồng đăng ký và gửi nhắc lịch không ghi request/response body, địa chỉ email hoặc thông tin xác thực vào telemetry thông thường. Mã lỗi nhà cung cấp phải được ánh xạ sang tập giá trị được phép trước khi ghi. Sự kiện an ninh cần thiết được ghi với schema riêng, quyền truy cập và thời hạn riêng.
+Registration and reminder flows do not write request/response bodies, email addresses, or credentials to standard telemetry. Provider error codes must be mapped to an allowlisted value set before logging. Required security events are logged under a dedicated schema, access permissions, and retention period.
 
-**Nghiệm thu:** dữ liệu tổng hợp đánh dấu email và token không xuất hiện trong gateway log, application log, trace, crash report hoặc hàng đợi lỗi thuộc phạm vi kiểm chứng. Các lỗi timeout, validation, callback không hợp lệ và provider error vẫn tạo được sự kiện phân loại cần thiết mà không mang giá trị gốc ngoài hợp đồng.
+**Acceptance:** synthetic marker emails and tokens do not appear in gateway logs, application logs, traces, crash reports, or error queues within verification scope. Timeouts, validation errors, invalid callbacks, and provider errors still produce required categorized events without carrying out-of-contract raw values.
 
-**Bằng chứng:** cấu hình thu thập, schema sự kiện và kết quả quan sát các đích đã liệt kê. **Chủ sở hữu:** nhóm dịch vụ cùng nhóm nền tảng quan sát.
+**Evidence:** collection configurations, event schemas, and inspection of the listed destinations. **Owner:** service teams and observability platform team.
 
-### DM-06 — Thực thi thời hạn và ngăn dữ liệu quay trở lại
+### DM-06 — Enforce deadlines and prevent data resurrection
 
-**Mục đích:** giới hạn thời gian tồn tại theo từng nhóm dữ liệu. **Rủi ro:** còn bản sao quá hạn hoặc replay/restore tái tạo dữ liệu đã xóa.
+**Purpose:** limit lifetime per data group. **Risk:** expired copies remaining or replays/restores recreating deleted data.
 
-Các nhóm dữ liệu áp dụng mốc và hạn hoàn tất đã phê duyệt. Tác vụ dọn dẹp phải có khả năng chạy lại an toàn, ghi kết quả tối thiểu, báo lỗi và tiếp tục xử lý phần chưa hoàn tất. Dữ liệu đã hết thời hạn truy cập không được phục vụ chỉ vì tác vụ dọn vật lý chưa hoàn thành. Khôi phục backup và replay phải áp dụng quyết định xóa hoặc thời hạn trước khi mở lại dữ liệu.
+Data groups apply approved anchors and completion deadlines. Cleanup tasks must be safely re-runnable, record minimal results, report errors, and resume unfinished portions. Data past its access expiration must not be served merely because physical cleanup has not finished. Backup restores and replays must apply deletion or expiration decisions before reopening data.
 
-**Nghiệm thu:** bản ghi sát hai phía mốc thời gian có hành vi đúng; lỗi dọn cache không được báo hoàn tất toàn bộ; retry không tái tạo dữ liệu quá hạn. Kịch bản phục hồi có bằng chứng áp dụng lại quyết định xóa. Backup chưa hết hạn phải được ghi nhận theo chính sách và hạn chế truy cập, không được báo là đã xóa vật lý.
+**Acceptance:** records on either side of time boundaries behave correctly; cache cleanup errors are never reported as full completion; retries do not recreate expired data. Recovery scenarios provide evidence of reapplying deletion decisions. Unexpired backups are documented per policy with restricted access, not reported as physically deleted.
 
-**Bằng chứng:** cấu hình thời hạn, báo cáo công việc dọn dẹp theo phạm vi, kịch bản replay và phục hồi. **Chủ sở hữu:** nhóm dịch vụ phối hợp nhóm lưu trữ và vận hành.
+**Evidence:** expiration configs, scoped cleanup job reports, replay and recovery drills. **Owner:** service teams in coordination with storage and operations teams.
 
-## 11. Thiết kế bằng chứng nghiệm thu
+## 11. Designing acceptance evidence
 
-Một hợp đồng trường dữ liệu có thể đúng trên tài liệu nhưng sai khi chạy. Mặt khác, một lần tìm kiếm không thấy email trong log cũng không đủ chứng minh mọi đường xử lý đều an toàn. Cần kết hợp nhiều loại bằng chứng.
+A data field contract can look right on paper yet fail at runtime. Conversely, one search finding no email in logs is not enough to prove every processing path is safe. Multiple kinds of evidence must be combined.
 
-| Loại bằng chứng | Nó giúp trả lời gì? | Giới hạn cần ghi nhận |
+| Evidence type | What it helps answer | Limits to record |
 |---|---|---|
-| Hợp đồng đầu vào/đầu ra/sự kiện | Tập trường nào đã được thống nhất? | Không tự chứng minh thực thi tại runtime |
-| Truy vấn và cấu hình binding | Thành phần có chọn đúng trường không? | Có thể bỏ sót middleware và đường lỗi |
-| Quan sát với dữ liệu tổng hợp | Dữ liệu thực sự tới những đích nào trong kịch bản? | Phụ thuộc kịch bản, sampling và thời gian thu |
-| Kiểm tra dữ liệu lưu và bản xuất | Kho nào còn giữ giá trị ngoài hợp đồng? | Bộ quét không nhận diện được mọi dạng dữ liệu |
-| Thử thời hạn, replay và restore | Quy tắc vòng đời có được thực thi không? | Không bao phủ đích hoặc backup chưa đưa vào phạm vi |
-| Đối chiếu cấu hình triển khai | Môi trường đang chạy có theo thiết kế không? | Cấu hình có thể thay đổi sau thời điểm chụp |
+| Input/output/event contracts | Which field sets were agreed upon? | Does not prove runtime enforcement |
+| Queries and binding configs | Do components select the right fields? | May miss middleware and error paths |
+| Observation with synthetic data | Which destinations does data actually reach in scenarios? | Depends on scenario, sampling, and collection window |
+| Inspection of stored data and exports | Which stores still hold out-of-contract values? | Scanners cannot recognize every data format |
+| Expiration, replay, and restore tests | Are lifecycle rules enforced? | Does not cover un-scoped destinations or backups |
+| Deployment configuration audit | Does the running environment match the design? | Configs can drift after the snapshot point |
 
-### 11.1. Dùng dữ liệu tổng hợp có dấu hiệu nhận biết
+### 11.1. Use recognizable synthetic data
 
-Có thể dùng địa chỉ minh họa như `min-check-482@example.invalid`, một chuỗi đánh dấu trong trường bị cấm và token giả không có quyền truy cập. Mục đích là tìm xem những giá trị đó có lan sang nơi không được phép hay không, không phải đưa dữ liệu cá nhân thật vào một hệ thống kiểm thử.
+Illustrative addresses like `min-check-482@example.invalid`, a marker string in a forbidden field, and fake tokens with no real permissions can be used. The goal is to check whether those values leak into disallowed locations, not to inject real personal data into a test system.
 
-Các đích quan sát cần được liệt kê trước: kho đăng ký, kho thống kê, cache, hàng đợi thường, hàng đợi lỗi, gateway log, trace, báo cáo lỗi và bản xuất. Với tích hợp ngoài, dùng môi trường hoặc phương thức mô phỏng phù hợp; không gửi dữ liệu kiểm thử ngoài quy trình được phép.
+Observation destinations should be listed beforehand: registration store, statistics store, cache, normal queues, error queues, gateway logs, traces, error reports, and exports. For external integrations, use appropriate test environments or mocks; do not send test data outside authorized procedures.
 
-Nếu trace bị sampling hoặc log chưa đến đủ, kết luận phải ghi rõ giới hạn. “Không thấy trong các bản ghi đã thu” khác với bằng chứng rằng đường xử lý đó không bao giờ ghi dữ liệu. Schema nghiêm ngặt và kiểm soát ngay tại nơi phát giúp bổ sung cho quan sát.
+If traces are sampled or logs arrive incompletely, conclusions must explicitly note those limits. “Not seen in collected records” differs from proof that the path never logs data. Strict schemas and controls at emission points complement observation.
 
-### 11.2. Tập tình huống cần có trong kế hoạch
+### 11.2. Scenarios needed in the test plan
 
-- Luồng đăng ký thành công có và không có lựa chọn nhắc lịch.
-- Client gửi thêm trường hoặc cố gán chủ sở hữu đăng ký khác.
-- Provider trả lỗi có chứa địa chỉ nhận trong thông báo tự do.
-- Worker lỗi rồi retry; tác vụ chuyển sang hàng đợi lỗi.
-- Người dùng thay đổi lựa chọn hoặc địa chỉ trước lần gửi tiếp theo.
-- Đăng ký hoặc tác vụ hết hạn đúng lúc consumer xử lý.
-- Kho chính xóa thành công nhưng một đích phụ tạm ngừng.
-- Phục hồi từ backup có dữ liệu trước thời điểm quyết định xóa.
-- Entity được bổ sung một trường nhạy cảm trong khi API hỗ trợ giữ hợp đồng cũ.
+- Successful registration flows with and without reminder opt-in.
+- Client sending extra fields or trying to assign another registration owner.
+- Provider returning errors containing the recipient address in free-form text.
+- Worker failing and retrying; task moving to the error queue.
+- User changing opt-in choice or address before the next send.
+- Registration or task expiring right as the consumer processes it.
+- Primary store succeeding at deletion while a secondary destination is temporarily down.
+- Restoring from a backup containing data prior to a deletion decision.
+- Entity gaining a sensitive field while the support API preserves the old contract.
 
-Mỗi tình huống phải có cả bằng chứng giảm dữ liệu lẫn bằng chứng chức năng vẫn đúng. Chẳng hạn, không gửi email khi người dùng chưa chọn là hành vi đúng; không gửi được mọi email do thiếu dữ liệu cần thiết là lỗi chức năng.
+Every scenario must include both data-reduction evidence and functional-correctness evidence. For instance, not sending email when a user has not opted in is correct behavior; failing to send any email due to missing required data is a functional defect.
 
-## 12. Theo dõi bằng chỉ số có mẫu số rõ ràng
+## 12. Track using metrics with clear denominators
 
-Không nên dùng duy nhất chỉ số “số cột đã xóa”. Một nhóm có thể xóa cột khỏi cơ sở dữ liệu nhưng để dữ liệu ở log; nhóm khác có thể giảm độ chi tiết và số nơi nhận mà không thay số cột.
+Do not rely solely on a “number of columns removed” metric. One team might drop a database column while leaving the data in logs; another might reduce granularity and destination count without changing column count.
 
-Các chỉ số có ích gồm:
+Useful metrics include:
 
-| Chỉ số | Cách hiểu |
+| Metric | How to interpret |
 |---|---|
-| Tỷ lệ trường có quyết định mục đích | Số trường có đủ mục đích, chủ sở hữu và quy tắc vòng đời / số trường trong phạm vi kiểm kê |
-| Tỷ lệ đích nhận có hợp đồng trường | Số đích có schema và chính sách lưu / tổng số đích đã nhận diện |
-| Bản ghi trực tuyến quá hạn | Số bản ghi chưa có ngoại lệ hợp lệ nhưng còn tồn tại sau hạn hoàn tất |
-| Độ trễ thực thi xóa theo đích | Khoảng thời gian từ mốc yêu cầu đến hoàn tất tại từng đích |
-| Ngoại lệ chưa được xem xét đúng hạn | Số ngoại lệ còn hiệu lực kỹ thuật nhưng đã quá ngày rà soát |
-| Phát hiện dữ liệu ngoài hợp đồng | Số lần phát hiện, đích bị ảnh hưởng và thời gian xử lý |
+| Percentage of fields with purpose decisions | Fields with complete purpose, owner, and lifecycle rules / fields in inventory scope |
+| Percentage of destinations with field contracts | Destinations with schemas and retention policies / total identified destinations |
+| Overdue online records | Records without valid exceptions still existing past completion deadline |
+| Deletion execution latency by destination | Time elapsed from request anchor to completion at each destination |
+| Exceptions overdue for review | Technically active exceptions past their review date |
+| Out-of-contract data detections | Detection count, affected destinations, and remediation time |
 
-Mẫu số phải có phiên bản và thời điểm xác lập. “100% đích có chính sách” chỉ có ý nghĩa với tập đích đã biết; nó không chứng minh đã khám phá toàn bộ hệ thống. Bản thân chỉ số cũng không nên chứa định danh người dùng làm nhãn. Khi cần điều tra một bản ghi, dùng kênh truy vấn có phân quyền thay vì biến kho metric thành kho hồ sơ mới.
+Denominators must be versioned and timestamped. “100% of destinations have policies” applies only to known destinations; it does not prove the entire system has been discovered. Metrics themselves must not use user identifiers as labels. When investigating a specific record, use an authorized query channel rather than turning the metrics store into a new profile store.
 
-## 13. Quản lý thay đổi và dữ liệu đã tồn tại
+## 13. Managing changes and existing data
 
-Tối thiểu hóa phải bao phủ cả schema tương lai và dữ liệu đã có. Một thay đổi thiết kế thường cần đi theo trình tự:
+Minimization must cover both future schemas and existing data. A design change typically follows this sequence:
 
-1. Chốt mục đích và tập trường mới, xác định mọi producer, consumer và bản sao bị ảnh hưởng.
-2. Cập nhật bên nhận để dùng được hợp đồng tối thiểu, kiểm tra đường lỗi và chức năng bắt buộc.
-3. Ngừng phát hoặc ngừng thu trường thừa tại nguồn; ngăn phiên bản cũ tiếp tục bổ sung dữ liệu đó.
-4. Xử lý dữ liệu lịch sử theo phạm vi, thời hạn và ngoại lệ đã phê duyệt.
-5. Theo dõi các đích còn chờ, các bản sao phục hồi và khả năng rollback làm thu thập trở lại.
+1. Finalize the new purpose and field set; identify all affected producers, consumers, and copies.
+2. Update recipients to use the minimal contract; verify error paths and required functions.
+3. Stop emitting or collecting excess fields at the source; prevent old versions from re-populating that data.
+4. Process historical data per approved scope, deadlines, and exceptions.
+5. Monitor pending destinations, recovery copies, and rollback paths that might resume collecting the field.
 
-Không coi triển khai DTO mới là đã xử lý xong dữ liệu cũ. Cũng không xóa tùy tiện dữ liệu đang cần cho chức năng hoặc nghĩa vụ đã xác định. Quyết định phải ghi rõ tập bản ghi, trường, thời điểm, tác động và bằng chứng hoàn tất.
+Do not assume deploying a new DTO finishes handling old data. Nor should you arbitrarily delete data still needed for identified functions or obligations. Decisions must specify records, fields, timing, impact, and completion evidence.
 
-Khi một tính năng mới cần thêm dữ liệu, bản thay đổi yêu cầu cần giải thích vì sao phương án ít dữ liệu hơn không đủ. Ví dụ, tính năng chứng nhận có thể bổ sung tên in trên chứng nhận ở bước người dùng yêu cầu cấp. Điều đó không tự cho phép mở trường tên pháp lý bắt buộc cho mọi đăng ký từ trước.
+When a new feature needs more data, the requirement change must explain why a lower-data option is insufficient. For example, a certificate feature can ask for the certificate name when the user requests issuance. That does not authorize making legal name mandatory for all prior registrations.
 
-Một ngoại lệ kỹ thuật, chẳng hạn cần tạm tăng thông tin chẩn đoán để xử lý sự cố, phải có tối thiểu:
+A technical exception—such as temporarily increasing diagnostics during an incident—must specify at minimum:
 
-- Sự cố và câu hỏi cần trả lời.
-- Trường bổ sung, nguồn và đích nhận chính xác.
-- Phạm vi đối tượng, thời gian bắt đầu và thời điểm tự kết thúc.
-- Quyền truy cập, trách nhiệm dọn bản sao và bằng chứng hoàn tất.
-- Người quyết định theo thẩm quyền của tổ chức.
+- The incident and question to answer.
+- Exact added fields, sources, and destinations.
+- Subject scope, start time, and automatic end time.
+- Access permissions, copy cleanup responsibility, and completion evidence.
+- Authorized decision maker within the organization.
 
-Hết ngoại lệ phải đóng được kênh thu thập, không chỉ đóng ticket. Nếu dữ liệu bổ sung vẫn nằm trong cấu hình debug, snapshot hoặc kho hỗ trợ thì nghĩa vụ xử lý dữ liệu chưa kết thúc.
+Ending an exception requires closing the collection channel, not just closing a ticket. If extra data remains in debug configs, snapshots, or support stores, data-handling obligations are not finished.
 
-## 14. Những cách làm dễ tạo cảm giác hoàn tất sai
+## 14. Practices that create a false sense of completion
 
-| Cách làm | Vì sao chưa đạt yêu cầu | Hướng điều chỉnh |
+| Practice | Why it falls short | Corrective direction |
 |---|---|---|
-| Gửi cả entity rồi ẩn cột trên giao diện | Client đã nhận dữ liệu ngoài nhu cầu | Chiếu trường và thực thi quyền tại máy chủ |
-| Chỉ mã hóa mọi trường | Vẫn thu và giữ dữ liệu thừa | Quyết định sự cần thiết trước, rồi bảo vệ dữ liệu cần giữ |
-| Đổi email thành băm và gọi là vô danh | Có thể liên kết hoặc đối chiếu với tập ứng viên | Mô hình hóa khả năng nhận diện và giới hạn tương quan |
-| Xóa kho chính nhưng giữ DLQ vô hạn | Bản sao chứa dữ liệu cũ vẫn tồn tại | Đặc tả vòng đời cả retry, DLQ và replay |
-| Bật ghi body khi cần debug | Mở thêm luồng thu thập ngoài hợp đồng | Chọn trường chẩn đoán, giới hạn phạm vi và thời gian |
-| Thu thêm vì trường là tùy chọn | Tùy chọn không giải thích mục đích | Chỉ đưa vào biểu mẫu khi có nhu cầu rõ ràng |
-| Dùng “không tìm thấy PII” làm bằng chứng duy nhất | Bộ quét có thể bỏ sót dữ liệu dẫn xuất hoặc mã hóa | Kết hợp hợp đồng, luồng dữ liệu và quan sát thực thi |
-| Xóa mọi định danh khỏi log an ninh | Có thể mất ngữ cảnh điều tra cần thiết | Đặc tả tập bằng chứng đủ dùng với quyền và thời hạn |
+| Sending entire entities and hiding columns in UI | Client already received unneeded data | Project fields and enforce permissions on the server |
+| Only encrypting all fields | Still collects and retains excess data | Decide necessity first, then protect needed data |
+| Hashing emails and calling them anonymous | Can still be linked or matched against candidate sets | Model identifiability and restrict correlation |
+| Deleting primary store while keeping DLQ forever | Copies with old data persist | Specify lifecycle for retries, DLQs, and replays |
+| Enabling body logging when debugging | Opens an out-of-contract collection stream | Select diagnostic fields, constrain scope and duration |
+| Collecting extra fields because they are optional | Optionality does not justify purpose | Add to forms only with a clear need |
+| Using “no PII found” as sole evidence | Scanners can miss derived or encrypted data | Combine contracts, data flows, and runtime observation |
+| Removing all identifiers from security logs | May lose required investigative context | Specify an adequate evidence set with permissions and retention |
 
-## 15. Bài tập áp dụng
+## 15. Practice exercise
 
-Một nhóm muốn cải thiện P-SUPPORT bằng cách thêm email, tên đầy đủ, địa chỉ IP, nội dung request và toàn bộ callback của nhà cung cấp vào mỗi tác vụ nhắc lịch. Lý do được đưa ra là hỗ trợ viên sẽ có đủ thông tin trong một màn hình.
+A team wants to improve P-SUPPORT by adding email, full name, IP address, request body, and full provider callbacks to every reminder task. Their rationale is that support agents will have everything on one screen.
 
-Hãy lập một đề xuất thay thế gồm các phần sau:
+Develop an alternative proposal containing:
 
-1. Câu hỏi hỗ trợ cần trả lời, chẳng hạn thư chưa được lên lịch, tác vụ hết hạn hay nhà cung cấp tạm từ chối.
-2. Tập trường tối thiểu trả lời được từng câu hỏi và nơi phải tra cứu khi thực sự cần thêm dữ liệu.
-3. Hợp đồng riêng cho tác vụ gửi, sự kiện kết quả, response hỗ trợ và nhật ký an ninh.
-4. Mốc hết nhu cầu, hạn thực thi và phạm vi bản sao cho từng nhóm.
-5. Hai tình huống lỗi có thể làm dữ liệu lan ra ngoài hợp đồng và bằng chứng để phát hiện.
+1. Support questions that need answering, such as whether mail was not scheduled, the task expired, or the provider temporarily rejected it.
+2. The minimal field set answering each question and where to look up extra data only when truly needed.
+3. Separate contracts for delivery tasks, outcome events, support responses, and security logs.
+4. End-of-need anchors, execution deadlines, and copy scopes for each group.
+5. Two failure scenarios that could leak data outside the contract and evidence to detect them.
 
-Một phương án có cơ sở có thể dùng mã tác vụ, trạng thái, thời điểm và mã lỗi đã phân loại cho màn hình thường dùng; quyền truy vấn dữ liệu liên hệ bổ sung chỉ xuất hiện ở tác vụ có nhu cầu được xác định. Phương án phải chứng minh hỗ trợ viên vẫn giải quyết được sự cố, thay vì chỉ chứng minh đã bớt trường.
+A well-grounded option might use task ID, status, timestamp, and categorized error codes on the regular screen; permission to query additional contact data appears only for tasks with an identified need. The proposal must demonstrate that support agents can still resolve incidents, not merely that fields were removed.
 
-Tiêu chuẩn của một yêu cầu tối thiểu hóa tốt là giải thích được **dữ liệu nào, cho mục đích nào, ở đâu, đến khi nào, ai chịu trách nhiệm và chứng minh bằng cách nào**. Những câu trả lời đó cần theo được dữ liệu qua cả luồng thành công, đường lỗi, bản sao và phục hồi.
+The standard of a good minimization requirement is explaining **which data, for which purpose, where, until when, who is accountable, and how it is proven**. Those answers must follow data through happy paths, error paths, copies, and recovery.

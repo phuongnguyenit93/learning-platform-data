@@ -1,8 +1,8 @@
-# Khởi tạo Mac trong Java để ký HTTP request bằng HMAC
+# Initializing Mac in Java to Sign an HTTP Request with HMAC
 
-## 1. Khởi tạo `Mac` là bước gì trong quá trình ký request?
+## 1. What step is `Mac` initialization in request signing?
 
-Khi xác thực HTTP request bằng HMAC, bên gửi cần tính một **Message Authentication Code (MAC)** từ **shared secret** và **canonical request bytes**. Trong Java, API chuẩn để thực hiện phép tính đó là `javax.crypto.Mac` thuộc **Java Cryptography Architecture (JCA)**. Trước khi gọi `update(...)` hoặc `doFinal(...)`, đối tượng `Mac` **phải được khởi tạo bằng một khóa tương thích**.
+When authenticating HTTP requests with HMAC, the sender must compute a **Message Authentication Code (MAC)** from a **shared secret** and **canonical request bytes**. In Java, the standard API for this computation is `javax.crypto.Mac` from the **Java Cryptography Architecture (JCA)**. Before calling `update(...)` or `doFinal(...)`, the `Mac` object **must be initialized with a compatible key**.
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -11,117 +11,117 @@ mac.init(key);
 byte[] signatureBytes = mac.doFinal(canonicalRequestBytes);
 ```
 
-Bốn dòng trên giải quyết bốn nhiệm vụ khác nhau:
+Those four lines perform four distinct tasks:
 
-1. `Mac.getInstance("HmacSHA256")`: chọn **thuật toán MAC** và implementation do một JCA provider cung cấp.
-2. `new SecretKeySpec(secretBytes, "HmacSHA256")`: đóng gói **byte khóa bí mật** theo tên thuật toán tương thích.
-3. `mac.init(key)`: nạp khóa, đưa đối tượng `Mac` vào trạng thái **đã khởi tạo, sẵn sàng nhận dữ liệu**.
-4. `mac.doFinal(canonicalRequestBytes)`: tính MAC bằng khóa vừa nạp và các byte thông điệp; trả về **byte array của MAC**, không phải hex hay Base64.
+1. `Mac.getInstance("HmacSHA256")`: selects the **MAC algorithm** and an implementation provided by a JCA provider.
+2. `new SecretKeySpec(secretBytes, "HmacSHA256")`: wraps the **secret key bytes** under a compatible algorithm name.
+3. `mac.init(key)`: loads the key, putting the `Mac` object into an **initialized state ready to accept data**.
+4. `mac.doFinal(canonicalRequestBytes)`: computes the MAC using the loaded key and message bytes, returning the **MAC byte array**, not hex or Base64.
 
-Bài **Khởi tạo Mac** thuộc chương **Ký request** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Trong module này, người học thiết kế **HMAC request authentication** với shared secret và canonical request gồm **HTTP method, URI, signed headers và/hoặc body** theo hợp đồng; đồng thời thực hành xác minh chữ ký, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và phân biệt **authentication** với **authorization**. Vì vậy, trọng tâm của bài là **khởi tạo `Mac` đúng cách trong luồng ký/xác minh HTTP**, không chỉ tính HMAC cho một chuỗi bất kỳ.
+The **Initializing Mac** lesson belongs to the **Signing Requests** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. In this module, learners design **HMAC request authentication** with a shared secret and a canonical request containing **HTTP method, URI, signed headers, and/or body** per contract, while practicing signature verification, replay protection via timestamp/nonce, key rotation, proxy/gateway testing, and distinguishing **authentication** from **authorization**. Accordingly, the focus of this lesson is **properly initializing `Mac` within an HTTP signing/verification flow**, not merely computing HMAC over an arbitrary string.
 
-### `Mac` khác `MessageDigest` như thế nào?
+### How does `Mac` differ from `MessageDigest`?
 
-| API JCA | Đầu vào | Kết quả | Vai trò trong request signing |
+| JCA API | Input | Output | Role in request signing |
 | --- | --- | --- | --- |
-| `MessageDigest.getInstance("SHA-256")` | Body bytes, **không có secret** | SHA-256 digest 32 byte | Tính `bodyDigest` để đưa vào canonical request. |
-| `Mac.getInstance("HmacSHA256")` | **Secret key** và canonical request bytes | HMAC 32 byte | Xác thực request và bảo vệ integrity của các trường đã ký. |
-| `SecretKeySpec` | Byte khóa và tên thuật toán | Đối tượng `SecretKey` | Cung cấp khóa cho `Mac.init`; bản thân nó **không tạo chữ ký**. |
+| `MessageDigest.getInstance("SHA-256")` | Body bytes, **no secret** | 32-byte SHA-256 digest | Computes `bodyDigest` to include in the canonical request. |
+| `Mac.getInstance("HmacSHA256")` | **Secret key** and canonical request bytes | 32-byte HMAC | Authenticates the request and protects integrity of signed fields. |
+| `SecretKeySpec` | Key bytes and algorithm name | `SecretKey` object | Supplies the key to `Mac.init`; by itself it **does not create a signature**. |
 
-**Lỗi phổ biến:** tính `SHA-256(secret || request)` bằng `MessageDigest` rồi gọi kết quả là HMAC. Đây **không phải** thuật toán HMAC chuẩn. Hãy dùng `Mac` và `HmacSHA256`; JCA thực hiện cấu trúc HMAC bên trong.
+**Common mistake:** computing `SHA-256(secret || request)` with `MessageDigest` and calling the result HMAC. That is **not** the standard HMAC algorithm. Use `Mac` and `HmacSHA256`; JCA implements the HMAC construction internally.
 
-## 2. Chuỗi trạng thái của một đối tượng `Mac`
+## 2. State lifecycle of a `Mac` object
 
 ```mermaid
 flowchart LR
-    A["Chọn algorithm và JCA provider"] --> B["Mac.getInstance"]
-    B --> C["Mac chưa init"]
+    A["Select algorithm and JCA provider"] --> B["Mac.getInstance"]
+    B --> C["Uninitialized Mac"]
     C --> D["SecretKeySpec / SecretKey"]
     D --> E["mac.init(key)"]
-    E --> F["Mac đã init"]
-    F --> G["update hoặc doFinal(message)"]
-    G --> H["Nhận MAC bytes"]
-    H --> I["Mac được reset về trạng thái sau init"]
+    E --> F["Initialized Mac"]
+    F --> G["update or doFinal(message)"]
+    G --> H["Receive MAC bytes"]
+    H --> I["Mac resets to post-init state"]
     I --> G
 ```
 
-Một số điểm phải hiểu trước khi ký HTTP request:
+Key facts to know before signing HTTP requests:
 
-- `Mac.getInstance` **chưa cấp key**. Gọi `doFinal` trên `Mac` chưa được khởi tạo dẫn tới lỗi trạng thái.
-- `mac.init(key)` là **bước bắt buộc để gắn secret với thuật toán**. Khóa phải có thuật toán/phần tử key material phù hợp với provider đã chọn.
-- `mac.update(bytes)` đưa thêm dữ liệu vào phép tính MAC hiện tại. `doFinal()` kết thúc và trả kết quả. Có thể gọi `doFinal(message)` cho một message byte array đã chuẩn bị xong.
-- Sau `doFinal`, đối tượng được đưa về trạng thái **đã khởi tạo với khóa đó** để tính MAC khác. Tuy nhiên, **không chia sẻ cùng một instance `Mac` đang mutable giữa các thread/request**.
-- Gọi `mac.reset()` xóa trạng thái message đang tích lũy nhưng **không chọn khóa mới**; khi đổi key phải `init` với key mới. Không nhầm `reset` với key rotation.
-- `mac.getMacLength()` cho biết độ dài MAC của algorithm/provider, ví dụ `HmacSHA256` thường cho **32 byte**. Hợp đồng ký cần chốt **độ dài và encoding**, không tùy ý cắt ngắn mà không thiết kế riêng.
+- `Mac.getInstance` **does not provide a key**. Calling `doFinal` on an uninitialized `Mac` causes a state exception.
+- `mac.init(key)` is the **mandatory step that binds the secret to the algorithm**. The key must have an algorithm and key material suitable for the chosen provider.
+- `mac.update(bytes)` feeds more data into the ongoing MAC calculation. `doFinal()` finishes it and returns the result. You can call `doFinal(message)` directly for a prepared message byte array.
+- After `doFinal`, the object returns to the **initialized state with that key** to compute another MAC. However, **never share a single mutable `Mac` instance across threads or requests**.
+- Calling `mac.reset()` clears accumulated message state but **does not select a new key**; changing keys requires `init` with the new key. Do not confuse `reset` with key rotation.
+- `mac.getMacLength()` reports the MAC length for the algorithm/provider; for example, `HmacSHA256` yields **32 bytes**. The signing contract should pin **length and encoding**, never arbitrarily truncating without explicit design.
 
-Ví dụ tương đương trong **một phép tính**:
+Equivalent ways to compute **a single MAC**:
 
 ```java
-// Cách A: truyền toàn bộ canonical bytes một lần
+// Option A: pass all canonical bytes at once
 byte[] a = mac.doFinal(canonicalBytes);
 
-// Cách B: khi message lớn và đã reset/khởi tạo đúng:
+// Option B: when the message is large and Mac is properly reset/initialized:
 mac.update(part1);
 mac.update(part2);
 byte[] b = mac.doFinal();
 ```
 
-Hai cách chỉ cho kết quả giống nhau nếu `canonicalBytes` **đúng bằng** `part1 || part2`, dùng cùng secret và cùng algorithm. Không nên gọi `update` rồi `doFinal(canonicalBytes)` nếu không cố ý MAC của **cả phần đã update lẫn canonicalBytes**.
+Both produce the same result only if `canonicalBytes` **equals** `part1 || part2` using the same secret and algorithm. Do not call `update` and then `doFinal(canonicalBytes)` unless you intentionally want the MAC of **both the updated bytes and `canonicalBytes`**.
 
-## 3. Chọn thuật toán trước khi khởi tạo: server quyết định, không phải header tùy ý
+## 3. Choosing the algorithm before initialization: server decides, not an arbitrary header
 
-Một HTTP request có thể khai báo:
+An HTTP request might declare:
 
 ```http
 X-Signature-Version: hmac-http-v1
 X-Key-Id: client-a-2026-11
 ```
 
-Các header đó **do client gửi**, chưa được tin cậy trước khi MAC xác minh thành công. Server được phép dùng chúng làm **đầu vào tra cứu có kiểm soát**, nhưng **không** để client chọn thuật toán tùy ý:
+Those headers are **sent by the client** and untrusted until MAC verification succeeds. The server may use them as **controlled lookup inputs**, but **never** let the client pick an arbitrary algorithm:
 
 ```java
-// KHÔNG NÊN LÀM:
+// DO NOT DO THIS:
 Mac mac = Mac.getInstance(request.getHeader("X-Algorithm"));
 ```
 
-Thay vào đó, định nghĩa **registry cố định**:
+Instead, define a **fixed registry**:
 
 | Signature version | MAC algorithm | Canonical schema | Signature encoding |
 | --- | --- | --- | --- |
-| `hmac-http-v1` (profile bài này) | `HmacSHA256` | `HMAC-HTTP-REQUEST-V1` + method/URI/headers/body digest | 64 ký tự lowercase hex |
-| Một phiên bản tương lai | Chỉ thay khi có hợp đồng mới | Có thể thay field hoặc normalization | Quy tắc version mới được công bố |
+| `hmac-http-v1` (this lesson's profile) | `HmacSHA256` | `HMAC-HTTP-REQUEST-V1` + method/URI/headers/body digest | 64 lowercase hex characters |
+| Future version | Changed only under a new contract | May change fields or normalization | Published new version rules |
 
-Những thay đổi liên quan canonical schema, thuật toán MAC, cách encode signature hoặc cách canonical hóa URL/header/body cần được **version hóa**. Server tra `X-Key-Id`, kiểm tra key còn hoạt động, đúng service/tenant/audience và **được phép sử dụng version khai báo**. Nếu MAC mismatch, **không tự thử các version yếu hơn hoặc thử nhiều secret**.
+Changes to canonical schema, MAC algorithm, signature encoding, or URL/header/body canonicalization must be **versioned**. The server looks up `X-Key-Id`, verifies the key is active, matches service/tenant/audience, and is **permitted to use the declared version**. On MAC mismatch, **do not fall back to weaker versions or try multiple secrets**.
 
-**Tên thuật toán trong JCA** cho ví dụ là `"HmacSHA256"`, không phải `"SHA-256"`, `"SHA256"` hay chuỗi tên header do client cung cấp. `MessageDigest.getInstance("SHA-256")` dùng để hash body; `Mac.getInstance("HmacSHA256")` dùng để tính HMAC.
+The **JCA algorithm name** for this example is `"HmacSHA256"`, not `"SHA-256"`, `"SHA256"`, or a client-supplied header string. `MessageDigest.getInstance("SHA-256")` hashes the body; `Mac.getInstance("HmacSHA256")` computes the HMAC.
 
-### Lựa chọn JCA provider
+### JCA provider selection
 
-`Mac.getInstance("HmacSHA256")` yêu cầu JCA tìm một provider có hỗ trợ thuật toán. Có thể chọn provider theo chính sách môi trường, nhưng **không nên tự fallback sang MAC yếu hơn** khi provider không hỗ trợ HmacSHA256. Những lỗi như `NoSuchAlgorithmException`, `InvalidKeyException` hoặc provider lỗi phải được xử lý **fail closed** và theo dõi như vấn đề cấu hình.
+`Mac.getInstance("HmacSHA256")` asks JCA to locate a provider supporting the algorithm. You may select a provider per environment policy, but **never automatically fall back to a weaker MAC** if the provider lacks HmacSHA256. Errors such as `NoSuchAlgorithmException`, `InvalidKeyException`, or provider failures must be handled **fail closed** and alerted as configuration issues.
 
-Nếu triển khai trong môi trường có yêu cầu tuân thủ chuyên biệt, dùng **provider và key management đã được phê duyệt**, chạy kiểm thử interoperability/golden vectors. Không khẳng định mọi provider có cùng hành vi ngoài phần đã chuẩn hóa nếu code phụ thuộc extension riêng.
+When deploying in environments with specialized compliance requirements, use **approved providers and key management**, and run interoperability/golden-vector tests. Do not assume all providers behave identically beyond standardized specifications if code relies on provider-specific extensions.
 
-## 4. Khởi tạo khóa HMAC đúng cách
+## 4. Initializing the HMAC key properly
 
-Đầu vào của `SecretKeySpec` là **byte khóa**, không phải “tên key”, không phải chuỗi key ID:
+The input to `SecretKeySpec` is **key bytes**, not a "key name" and not a key ID string:
 
 ```java
-byte[] secretBytes = ...; // Đọc từ credential store/secret manager.
+byte[] secretBytes = ...; // Read from credential store / secret manager.
 SecretKeySpec hmacKey = new SecretKeySpec(secretBytes, "HmacSHA256");
 Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(hmacKey);
 ```
 
-Các yêu cầu cần thực hiện:
+Requirements to enforce:
 
-1. **Key material đủ entropy:** với profile demo, cấp secret ngẫu nhiên **32 byte** từ CSPRNG hoặc hệ thống cấp phát khóa được quản lý. Đây là **chính sách ví dụ**, không phải yêu cầu rằng HMAC-SHA256 không thể hoạt động với khóa ngắn hơn. Khóa dễ đoán (mật khẩu người dùng, timestamp, email hoặc chuỗi có format cố định) là không phù hợp.
-2. **Client và server phải có cùng bytes:** nếu key được lưu dạng Base64, **decode Base64 thành bytes trước `Mac.init`**; không dùng UTF-8 bytes của chính chuỗi Base64.
-3. **Key ID khác secret:** `X-Key-Id` dùng để tra khóa từ store; gửi key ID trong request là bình thường, gửi shared secret là không chấp nhận được.
-4. **Không hard-code secrets:** không đưa key vào source, Git, cấu hình công khai, log, URL hoặc body; dùng secret manager, KMS/HSM hoặc kho credential phù hợp.
-5. **Đúng phạm vi và vòng đời:** tách secret giữa tenant, service và môi trường. Khi rotate, key ID mới trỏ tới secret mới; key cũ bị hạn chế/sunset và có thể revoke ngay.
-6. **Không tạo key mới ngẫu nhiên ở mỗi lần verify:** nếu server sinh key ngẫu nhiên thay vì tra cùng credential đã cấp cho client, signature sẽ không thể khớp.
+1. **Sufficient key material entropy:** for the demo profile, provision a **32-byte** random secret from a CSPRNG or managed key provisioning system. This is an **example policy**, not a claim that HMAC-SHA256 cannot operate with shorter keys. Guessable keys (user passwords, timestamps, emails, or fixed-format strings) are unsuitable.
+2. **Client and server must hold the exact same bytes:** if the key is stored as Base64, **decode Base64 into bytes before `Mac.init`**; do not use the UTF-8 bytes of the Base64 string itself.
+3. **Key ID is distinct from secret:** `X-Key-Id` is used to look up the key in the store; sending the key ID in a request is normal, whereas sending the shared secret is unacceptable.
+4. **Never hard-code secrets:** do not place keys in source code, Git, public configuration, logs, URLs, or bodies; use a secret manager, KMS/HSM, or appropriate credential store.
+5. **Proper scoping and lifecycle:** separate secrets across tenants, services, and environments. On rotation, the new key ID points to the new secret; the old key is restricted/sunset and can be revoked immediately.
+6. **Never generate a fresh random key on every verify:** if the server generates a random key instead of looking up the exact credential provisioned to the client, the signature can never match.
 
-Tạo secret demo **chỉ để phát hành credential một lần**:
+Generating a demo secret **for one-time credential issuance only**:
 
 ```java
 import java.security.SecureRandom;
@@ -131,10 +131,10 @@ byte[] newSecret = new byte[32];
 new SecureRandom().nextBytes(newSecret);
 String secretForSecureProvisioning =
         Base64.getEncoder().encodeToString(newSecret);
-// Chuyển qua kênh cấp khóa được bảo vệ, không in/log lên production.
+// Deliver over a protected key-provisioning channel; never print/log in production.
 ```
 
-Khi đã có secret dạng Base64 trong **secret manager**:
+Once a Base64 secret is stored in a **secret manager**:
 
 ```java
 byte[] keyBytes = Base64.getDecoder().decode(storedBase64Secret);
@@ -142,13 +142,13 @@ Mac mac = Mac.getInstance("HmacSHA256");
 mac.init(new SecretKeySpec(keyBytes, "HmacSHA256"));
 ```
 
-Chỉ dùng cách decode này nếu **định dạng lưu khóa đã được xác định là Base64 chuẩn**; nếu kho khóa dùng Base64URL hoặc raw bytes thì phải dùng đúng định dạng. `SecretKeySpec` là wrapper cho key bytes, không phải chức năng sinh khóa, mã hóa hay xác minh tính mạnh của secret. Trong Java, key bytes có thể lưu trong memory; hạn chế số bản sao, quản lý thời gian lưu và không log chúng. Xóa tạm các mảng khi có thể chỉ là **giảm rủi ro best-effort**, không bảo đảm toàn bộ bản sao trong JVM đã bị xóa.
+Use this decoding only if the **key storage format is explicitly defined as standard Base64**; if the keystore uses Base64URL or raw bytes, use the matching format. `SecretKeySpec` is a wrapper for key bytes, not a key generator, encryption function, or secret strength validator. In Java, key bytes can linger in memory; minimize copies, manage retention, and never log them. Zeroing temporary arrays where possible is only **best-effort risk reduction**, not a guarantee that every copy in the JVM has been cleared.
 
-## 5. Xây canonical request trước khi gọi `doFinal`
+## 5. Building the canonical request before calling `doFinal`
 
-Đối tượng `Mac` **không có khái niệm HTTP**. Nó nhận đúng **byte[] message** mà ứng dụng cung cấp. Vì vậy bước `init` đúng nhưng canonical request sai vẫn dẫn đến chữ ký sai, hoặc nghiêm trọng hơn, bỏ sót trường quan trọng khỏi phần được bảo vệ.
+A `Mac` object **has no concept of HTTP**. It receives only the exact **`byte[]` message** supplied by the application. Thus, a correct `init` step paired with a wrong canonical request still produces a bad signature, or worse, omits critical fields from protection.
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```http
 POST /v1/payments?dryRun=false HTTP/1.1
@@ -158,20 +158,20 @@ X-Key-Id: client-a-2026-11
 X-Signature-Version: hmac-http-v1
 X-Timestamp: 2026-11-28T02:05:00Z
 X-Nonce: Fu8VpE7PXoZbsE9ycmGoGQ
-X-Signature: <64 ký tự hex thường>
+X-Signature: <64 lowercase hex chars>
 
 {"account":"A123","amount":250000}
 ```
 
-Hợp đồng ký `hmac-http-v1` dưới đây là **minh họa tự định nghĩa**, không phải cú pháp mặc định của HTTP. Bên gửi và bên nhận cùng thống nhất:
+The `hmac-http-v1` signing contract below is a **custom educational example**, not default HTTP syntax. Sender and receiver agree on:
 
-- **Method:** chính xác `POST`.
-- **Audience/origin:** `https://api.example.test`, lấy từ destination/routing đã cấu hình tin cậy; không tùy tiện tin `Host` hay `X-Forwarded-Host` do người gửi chỉnh sửa.
-- **Raw request target:** `/v1/payments?dryRun=false`. Không tự reorder query, decode `%2F`, bỏ segment hoặc normalize giữa signing và verification.
-- **Signed header values:** `Content-Type`, `X-Key-Id`, `X-Signature-Version`, `X-Timestamp`, `X-Nonce` **đúng một giá trị**, đúng cú pháp và không chứa CR/LF. Adapter từ chối duplicate/canonical ambiguities.
-- **Body:** hash `SHA-256` trên **body bytes thực sự sẽ được ứng dụng xử lý**, sau khi gỡ HTTP transfer framing; trong profile này không dùng `Content-Encoding`/body transform.
-- **MAC:** `HmacSHA256` full length 32 byte, lowercase hex 64 ký tự; không cắt ngắn MAC.
-- **Framing canonical:** mỗi dòng nối bằng LF (`0A`), UTF-8, **không có LF cuối cùng**; dòng prefix là domain separator `HMAC-HTTP-REQUEST-V1`.
+- **Method:** exact `POST`.
+- **Audience/origin:** `https://api.example.test`, taken from trusted configured destination/routing; never blindly trust a sender-editable `Host` or `X-Forwarded-Host`.
+- **Raw request target:** `/v1/payments?dryRun=false`. Do not reorder queries, decode `%2F`, strip segments, or normalize between signing and verification.
+- **Signed header values:** `Content-Type`, `X-Key-Id`, `X-Signature-Version`, `X-Timestamp`, `X-Nonce` with **exactly one value**, valid syntax, and no CR/LF. The adapter rejects duplicates and canonical ambiguities.
+- **Body:** `SHA-256` hash over the **body bytes actually processed by the application**, after stripping HTTP transfer framing; this profile forbids `Content-Encoding`/body transforms.
+- **MAC:** full-length 32-byte `HmacSHA256`, 64 lowercase hex characters; no MAC truncation.
+- **Canonical framing:** lines joined by LF (`0A`), UTF-8, **no trailing LF**; prefix line is the domain separator `HMAC-HTTP-REQUEST-V1`.
 
 Canonical message:
 
@@ -185,12 +185,12 @@ x-key-id:client-a-2026-11
 x-signature-version:hmac-http-v1
 x-timestamp:2026-11-28T02:05:00Z
 x-nonce:Fu8VpE7PXoZbsE9ycmGoGQ
-<64 ký tự lowercase hex của SHA-256(bodyBytes)>
+<64 lowercase hex chars of SHA-256(bodyBytes)>
 ```
 
-**Dòng cuối chỉ là placeholder**. Khi thực hiện phải thay bằng digest thật, không ký dấu `<` hoặc `>`. `X-Signature` **không nằm trong canonical** vì đó là kết quả được tạo **sau** `Mac.doFinal`.
+**The last line is a placeholder only.** At runtime it must be replaced with the real digest without signing `<` or `>`. `X-Signature` **is not in the canonical text** because it is the output produced **after** `Mac.doFinal`.
 
-Luồng ký:
+Signing flow:
 
 ```mermaid
 sequenceDiagram
@@ -198,31 +198,31 @@ sequenceDiagram
     participant K as Credential store
     participant M as JCA Mac
     participant S as HTTP server
-    C->>C: Serialize body bytes một lần
-    C->>C: Tạo timestamp và nonce mới
-    C->>K: Lấy secret đúng key ID
+    C->>C: Serialize body bytes once
+    C->>C: Generate timestamp and fresh nonce
+    C->>K: Fetch secret for key ID
     K-->>C: Secret bytes
     C->>C: SHA-256(body bytes) + canonical UTF-8 bytes
     C->>M: Mac.getInstance + init(secret)
     C->>M: doFinal(canonicalBytes)
     M-->>C: Signature bytes
     C->>S: Request + body + X-Signature
-    S->>S: Tái tính canonical, verify MAC, replay, authorization
+    S->>S: Recompute canonical, verify MAC, replay, authorization
 ```
 
-Không được ký một body snapshot nhưng để `HttpClient` serialize JSON lại khác bytes sau đó. Hãy serialize **một lần**, ký trên đúng bytes sẽ gửi và giữ nguyên URI/signed headers tới khi gửi.
+Never sign one body snapshot and let `HttpClient` re-serialize JSON into different bytes afterward. Serialize **once**, sign over the exact bytes to be sent, and keep the URI and signed headers unchanged until transmission.
 
-## 6. Ví dụ Java 17 hoàn chỉnh: khởi tạo `Mac`, ký và xác minh request
+## 6. Complete Java 17 example: initializing `Mac`, signing, and verifying a request
 
-Đoạn chương trình dưới đây minh họa các điểm chính:
+The program below illustrates the core points:
 
-- `newMac(secret)` chọn `HmacSHA256`, tạo `SecretKeySpec` và gọi **`mac.init`** trước `doFinal`.
-- Mỗi lần ký/xác minh tạo **một instance `Mac` riêng**; không chia sẻ trạng thái mutable giữa request hoặc thread.
-- `canonicalBytes` tính digest của **body snapshot** và xây message đúng thứ tự.
-- `sign` tạo `X-Signature` từ canonical bytes; `verify` tự tính lại MAC, kiểm tra key/version, timestamp và nonce.
-- Demo thay body nhưng giữ chữ ký cũ để chứng minh integrity; lần gửi lại giữ nguyên nonce để chứng minh MAC đúng **chưa đủ chống replay**.
+- `newMac(secret)` selects `HmacSHA256`, creates `SecretKeySpec`, and calls **`mac.init`** before `doFinal`.
+- Each sign/verify operation creates a **separate `Mac` instance**; no mutable state is shared across requests or threads.
+- `canonicalBytes` computes the digest of the **body snapshot** and builds the message in the exact order.
+- `sign` produces `X-Signature` from canonical bytes; `verify` recomputes the MAC and checks key/version, timestamp, and nonce.
+- The demo alters the body while keeping the old signature to demonstrate integrity; re-sending with the same nonce demonstrates that a valid MAC **alone is not enough to prevent replay**.
 
-**Ranh giới ví dụ:** HTTP adapter giả định đã từ chối duplicate signed headers, header chứa CR/LF, body compression, request smuggling, path/query mơ hồ, và cung cấp `trustedOrigin` từ routing tin cậy. Demo chỉ hỗ trợ **một endpoint cố định**. `NonceStore` giả lập trong `main` chỉ lưu bộ nhớ, **không có TTL và không dùng chung giữa các instance**; production phải thay bằng atomic distributed store có TTL. Key demo do `SecureRandom` tạo, không lấy từ key store thật.
+**Example boundaries:** the HTTP adapter is assumed to have already rejected duplicate signed headers, headers containing CR/LF, body compression, request smuggling, and ambiguous paths/queries, and to provide `trustedOrigin` from trusted routing. The demo supports only **one fixed endpoint**. The mock `NonceStore` in `main` is in-memory only, **with no TTL and not shared across instances**; production must replace it with an atomic distributed store with TTL. The demo key is generated by `SecureRandom`, not fetched from a real keystore.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -251,7 +251,7 @@ public final class HmacRequestMacInitializationDemo {
     private static final Duration NONCE_TTL = Duration.ofMinutes(11);
     private static final HexFormat HEX = HexFormat.of();
 
-    // Body được copy vào record và khi đọc ra: tránh sửa từ bên ngoài.
+    // Body is copied on record construction and access to prevent external mutation.
     public record Request(
             String method, String rawTarget, String trustedOrigin,
             String contentType, String keyId, String version,
@@ -279,15 +279,15 @@ public final class HmacRequestMacInitializationDemo {
     }
 
     public interface NonceStore {
-        // Production: insert-if-absent nguyên tử, dùng chung, có TTL.
+        // Production: atomic insert-if-absent, shared, with TTL.
         boolean claim(String keyId, String nonce, Duration ttl);
     }
 
-    // Đây là bước trọng tâm: chỉ dùng algorithm do profile quy định.
+    // Core step: use only the profile-mandated algorithm.
     private static Mac newMac(byte[] secret)
             throws GeneralSecurityException {
         if (secret == null || secret.length < 32) {
-            // Chính sách tối thiểu 32 byte entropy từ credential store.
+            // Policy: minimum 32 bytes of entropy from credential store.
             throw new IllegalArgumentException("Weak/missing HMAC secret");
         }
         Mac mac = Mac.getInstance(ALGORITHM);
@@ -301,7 +301,7 @@ public final class HmacRequestMacInitializationDemo {
 
     public static byte[] canonicalBytes(Request r)
             throws GeneralSecurityException {
-        byte[] body = r.body(); // Snapshot đã được adapter giữ nguyên.
+        byte[] body = r.body(); // Snapshot preserved by adapter.
         String bodyDigest = HEX.formatHex(
                 MessageDigest.getInstance("SHA-256").digest(body));
         String canonical = String.join("\n",
@@ -324,7 +324,7 @@ public final class HmacRequestMacInitializationDemo {
         return mac.doFinal(canonicalBytes(r));
     }
 
-    // Client: signer dùng bytes sẽ được gửi trên HTTP.
+    // Client: signer uses exact bytes to be sent over HTTP.
     public static Request sign(Request unsigned, byte[] secret)
             throws GeneralSecurityException {
         String signature = HEX.formatHex(calculateMac(unsigned, secret));
@@ -335,7 +335,7 @@ public final class HmacRequestMacInitializationDemo {
                 unsigned.body(), signature);
     }
 
-    // Server: key đã được lookup từ server-side credential store.
+    // Server: key has been looked up from server-side credential store.
     public static boolean verify(
             Request r, Credential credential,
             NonceStore nonceStore, Clock clock)
@@ -372,7 +372,7 @@ public final class HmacRequestMacInitializationDemo {
                 || Duration.between(clock.instant(), issuedAt)
                         .abs().compareTo(MAX_SKEW) > 0) return false;
 
-        // Mọi điều kiện credential đều đến từ server-side policy.
+        // All credential conditions come from server-side policy.
         if (!credential.active()
                 || !r.keyId().equals(credential.keyId())
                 || !ORIGIN.equals(credential.allowedOrigin())
@@ -385,20 +385,20 @@ public final class HmacRequestMacInitializationDemo {
         byte[] received = HEX.parseHex(r.signatureHex());
         if (!MessageDigest.isEqual(expected, received)) return false;
 
-        // Chỉ claim nonce sau MAC đúng; không xử lý trước khi claim xong.
+        // Claim nonce only after MAC succeeds; do not process before claim finishes.
         return nonceStore.claim(r.keyId(), r.nonce(), NONCE_TTL);
-        // Sau true: business handler VẪN PHẢI authorization theo resource.
+        // After true: business handler MUST STILL enforce resource authorization.
     }
 
     public static void main(String[] args) throws Exception {
-        // Demo cấp credential 32 byte ngẫu nhiên, không in secret ra log.
+        // Demo provisioning of 32 random bytes; never print secret to logs.
         byte[] secret = new byte[32];
         SecureRandom rng = new SecureRandom();
         rng.nextBytes(secret);
         Credential credential = new Credential("client-a-2026-11",
                 secret, true, ORIGIN, Set.of(VERSION));
 
-        // Timestamp thực, nonce mới 24 byte ngẫu nhiên.
+        // Real timestamp, fresh 24-byte random nonce.
         byte[] nonceBytes = new byte[24];
         rng.nextBytes(nonceBytes);
         String nonce = Base64.getUrlEncoder().withoutPadding()
@@ -414,11 +414,11 @@ public final class HmacRequestMacInitializationDemo {
                 timestamp, nonce, body, "");
         Request signed = sign(unsigned, secret);
 
-        // Chỉ dùng test in-memory, không TTL, không dùng ở production.
+        // In-memory test only, no TTL, not for production use.
         Set<String> seen = ConcurrentHashMap.newKeySet();
         NonceStore demoNonces = (id, n, ttl) -> seen.add(id + ":" + n);
 
-        // Tamper: giữ MAC cũ, thay body bytes.
+        // Tamper: keep old MAC, alter body bytes.
         Request tampered = new Request(signed.method(),
                 signed.rawTarget(), signed.trustedOrigin(),
                 signed.contentType(), signed.keyId(), signed.version(),
@@ -439,9 +439,9 @@ public final class HmacRequestMacInitializationDemo {
 }
 ```
 
-### Phân tích các dòng khởi tạo quan trọng
+### Analyzing the key initialization lines
 
-<escape>Trong hàm</escape> `newMac`:
+<escape>In</escape> `newMac`:
 
 ```java
 Mac mac = Mac.getInstance(ALGORITHM);
@@ -449,18 +449,18 @@ SecretKeySpec key = new SecretKeySpec(secret, ALGORITHM);
 mac.init(key);
 ```
 
-- `ALGORITHM` là hằng do **signature profile của server** quyết định, không phải một giá trị tùy ý của HTTP caller.
-- `secret` phải là **byte khóa thật** từ credential có key ID được xác minh theo policy. Với các request khác nhau, secret có thể khác do tenant hoặc key rotation.
-- `Mac.init` chuẩn bị trạng thái nội bộ cho **một khóa**. Không được thay secret bằng `keyId.getBytes(UTF_8)`; key ID là định danh công khai, không phải secret.
-- `mac.getMacLength() == 32` kiểm tra kỳ vọng của profile `HmacSHA256`. Kiểm tra này không thay cho policy về độ dài và entropy của secret.
-- `mac.doFinal(canonicalBytes(r))` tính MAC trên **bytes do ứng dụng dựng lại từ request**, không nhận nguyên chuỗi canonical do client tự gửi rồi ký lại chuỗi đó.
-- `HexFormat.of().formatHex(...)` tạo lowercase hex mặc định. Việc đổi sang Base64 hoặc uppercase hex mà không đổi hợp đồng khiến verifier từ chối đúng cách.
+- `ALGORITHM` is a constant determined by the **server's signature profile**, not an arbitrary value from the HTTP caller.
+- `secret` must be the **actual key bytes** from the credential whose key ID is verified against policy. Different requests may have different secrets due to tenant isolation or key rotation.
+- `Mac.init` prepares internal state for **one key**. Never replace the secret with `keyId.getBytes(UTF_8)`; the key ID is a public identifier, not a secret.
+- `mac.getMacLength() == 32` checks the expectation of the `HmacSHA256` profile. This check does not replace policy on secret length and entropy.
+- `mac.doFinal(canonicalBytes(r))` computes the MAC over **bytes reconstructed by the application from the request**, never trusting a canonical string sent directly by the client and re-signing it.
+- `HexFormat.of().formatHex(...)` produces lowercase hex by default. Switching to Base64 or uppercase hex without updating the contract causes the verifier to properly reject it.
 
-**Điểm giới hạn của demo:** nó nhận `Credential` đã được lookup sẵn và `Request` đã được HTTP adapter kiểm tra. Một backend thật cần **đếm/từ chối signed headers trùng**, chống parser ambiguity, giới hạn body trước khi giữ trong memory, xác định raw URI/authority tin cậy và fail closed khi secret store hoặc nonce store lỗi. Tất cả những bước đó phải diễn ra trước khi business handler có side effect.
+**Demo limitations:** it accepts a pre-looked-up `Credential` and a `Request` already checked by the HTTP adapter. A real backend must **count/reject duplicate signed headers**, prevent parser ambiguity, bound body size before buffering in memory, establish trusted raw URI/authority, and fail closed if the secret store or nonce store errors. All of those steps must occur before any business handler causes side effects.
 
-## 7. Kiểm thử riêng `Mac.getInstance` / `Mac.init` bằng test vector
+## 7. Testing `Mac.getInstance` / `Mac.init` independently with a test vector
 
-Trước khi debug canonical HTTP request, nên chứng minh **implementation HMAC** đang hoạt động đúng trên một vector độc lập. Ví dụ dưới đây là test case HMAC-SHA256 với khóa gồm **20 byte 0x0b** và message ASCII `Hi There`, có kết quả kỳ vọng chuẩn:
+Before debugging canonical HTTP requests, prove that your **HMAC implementation** works correctly on an independent vector. Below is the HMAC-SHA256 test case with a **20-byte `0x0b` key** and ASCII message `Hi There`, which has a standard expected output:
 
 ```text
 key:    0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b
@@ -469,7 +469,7 @@ HMAC-SHA256:
 b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
 ```
 
-Chạy độc lập:
+Standalone run:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -500,13 +500,13 @@ public class MacInitializationVector {
 }
 ```
 
-**Vì sao test vector dùng 20 byte trong khi profile HTTP yêu cầu secret 32 byte?** Vector này kiểm tra **đúng thuật toán** và API `Mac`; HMAC-SHA256 vẫn có thể tính với khóa ngắn hơn. Còn **ít nhất 32 byte ngẫu nhiên** là yêu cầu **chính sách cấp khóa mới** trong hợp đồng HTTP minh họa. Không được dùng test vector làm credential production.
+**Why does the test vector use 20 bytes while the HTTP profile requires a 32-byte secret?** This vector checks the **algorithm** and `Mac` API; HMAC-SHA256 can still be computed with shorter keys. Requiring **at least 32 random bytes** is a **new-key provisioning policy** in the illustrative HTTP contract. Never use a test vector as a production credential.
 
-Nếu test vector trên thất bại, hãy kiểm tra tên thuật toán, encoding của message, bytes key và provider JCA trước khi điều tra HTTP URI/query/body. Nếu vector PASS nhưng chữ ký HTTP vẫn không khớp, khả năng cao là vấn đề **canonical request, charset, signed headers, body bytes hoặc secret mapping**, chứ không phải phép HMAC.
+If the test vector above fails, check the algorithm name, message encoding, key bytes, and JCA provider before investigating HTTP URI/query/body. If the vector PASSES yet HTTP signatures still mismatch, the cause is most likely **canonical request, charset, signed headers, body bytes, or secret mapping**, not the HMAC operation itself.
 
-### Khi nào nên dùng `update` thay cho `doFinal(message)`?
+### When should you use `update` instead of `doFinal(message)`?
 
-Với canonical message ngắn, `doFinal(canonicalBytes)` rõ ràng và giảm lỗi. Nếu message được tạo từ nhiều byte buffers, có thể dùng:
+For short canonical messages, `doFinal(canonicalBytes)` is clear and less error-prone. If a message is assembled from multiple byte buffers, you can use:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -518,18 +518,18 @@ mac.update(pathBytes);
 byte[] signature = mac.doFinal();
 ```
 
-Khi đó trách nhiệm của code là đảm bảo **byte nối theo thứ tự** đúng hợp đồng: `prefixBytes || methodBytes || delimiterBytes || pathBytes` phải giống chính xác `canonicalBytes`. Mọi trường phải có **phân cách/độ dài không mơ hồ**, nếu không hai cách nối có thể tạo cùng chuỗi dù field boundaries khác nhau. Đối với bài này, hãy ưu tiên xây canonical UTF-8 bytes rõ ràng rồi gọi một lần `doFinal`.
+In that case, the code is responsible for ensuring **bytes are concatenated in order** matching the contract: `prefixBytes || methodBytes || delimiterBytes || pathBytes` must equal `canonicalBytes` exactly. Every field must have **unambiguous delimiters/lengths**, otherwise two concatenations could yield the same byte stream despite different field boundaries. For this lesson, prefer building explicit canonical UTF-8 bytes and calling `doFinal` once.
 
-Nếu cần hash body lớn, có thể stream từng đoạn vào **`MessageDigest` cho body**, lưu body ở snapshot/buffer được bảo vệ, rồi đưa **digest hex đã tính** vào canonical HMAC. **Không tự động gọi `mac.update(bodyChunk)` song song với phần canonical đã được định nghĩa chứa body digest**; như vậy sẽ tạo một **giao thức ký khác**.
+If you need to hash a large body, stream chunks into **`MessageDigest` for the body**, store the body in a protected snapshot/buffer, and then put the **computed hex digest** into the canonical HMAC. **Never spontaneously call `mac.update(bodyChunk)` alongside a canonical request already defined to contain a body digest**; doing so creates a **different signing protocol**.
 
-## 8. Lifecycle, thread safety và hiệu năng của `Mac`
+## 8. Lifecycle, thread safety, and performance of `Mac`
 
-### Đối tượng `Mac` không phải singleton cho tất cả request
+### A `Mac` object is not a singleton for all requests
 
-Một thiết kế có vẻ tiết kiệm nhưng sai:
+A seemingly efficient but broken design:
 
 ```java
-// Sai: một Mac mutable chia sẻ cho các request concurrent.
+// Wrong: a mutable Mac shared across concurrent requests.
 static final Mac SHARED_MAC = createAndInitSomehow();
 
 byte[] sign(byte[] request) {
@@ -537,19 +537,19 @@ byte[] sign(byte[] request) {
 }
 ```
 
-`Mac` tích lũy trạng thái khi `update` và `doFinal`, có thể được khởi tạo lại bằng khóa khác. Nó **không có cam kết thread-safe chung**. Hai request có thể xen lẫn các lời gọi và tạo MAC từ trạng thái không đúng, hoặc một request vô tình dùng khóa của tenant khác.
+`Mac` accumulates state across `update` and `doFinal`, and can be re-initialized with another key. It carries **no general thread-safety guarantee**. Two requests can interleave calls and compute a MAC from corrupted state, or one request can accidentally use another tenant's key.
 
-Lựa chọn phù hợp:
+Appropriate choices:
 
-- **Mỗi request một `Mac` mới:** `getInstance` → `init` → `doFinal`. Đây là cách demo chọn, dễ kiểm toán và tránh shared mutable state.
-- **Tối ưu có kiểm soát:** có thể cache factory/config hoặc sử dụng pool theo từng key/provider khi có đo đạc, nhưng phải tránh chia sẻ instance concurrent, bảo đảm reset/init đúng key, tránh key stale sau rotation và quản lý lifetime secret. Chỉ tối ưu khi có benchmark thực tế.
-- **Không giữ `Mac` trong `static` toàn cục** cho mọi user/tenant. `Mac.reset()` không thay đổi secret; không thể dùng `reset` để thay cho `init(newKey)`.
+- **One fresh `Mac` per request:** `getInstance` → `init` → `doFinal`. This is the approach chosen in the demo—easy to audit and avoids shared mutable state.
+- **Controlled optimization:** you may cache factory/config or pool per key/provider when backed by measurements, but must prevent concurrent instance sharing, guarantee proper reset/init with the right key, avoid stale keys after rotation, and manage secret lifetimes. Optimize only with real benchmarks.
+- **Never hold a global `static` `Mac`** across all users/tenants. `Mac.reset()` does not change the secret; `reset` cannot substitute for `init(newKey)`.
 
-Nếu server phải xác minh hàng chục nghìn request mỗi giây, hiệu năng còn phụ thuộc **HMAC, xây canonical request, đọc body, lookup secret, phân tán nonce store và JSON parsing**. Tối ưu `Mac.getInstance` riêng lẻ mà bỏ qua chính sách khóa hoặc concurrency sẽ làm mất an toàn nhanh hơn lợi ích đạt được.
+If a server must verify tens of thousands of requests per second, performance also depends on **HMAC, canonical request construction, body reading, secret lookup, distributed nonce store, and JSON parsing**. Optimizing `Mac.getInstance` in isolation while ignoring key policy or concurrency undermines security faster than it improves throughput.
 
-### Client và server có thể tạo cùng `Mac` như thế nào?
+### How do client and server produce the same `Mac`?
 
-Đây là cách đối chiếu:
+Here is the side-by-side comparison:
 
 ```text
 Client                                        Server
@@ -567,128 +567,128 @@ send lowercase hex                 decode lowercase hex + compare bytes
                                    timestamp/nonce + authorization
 ```
 
-Cùng algorithm nhưng khác secret, khác charset, thiếu một LF, đổi path/query, thay body hoặc chọn sai signature version đều có thể dẫn đến MAC khác. Để debug, trước hết so **canonical bytes trong golden fixtures test**; không log shared secrets hoặc payload thực của người dùng.
+Using the same algorithm with a different secret, different charset, missing LF, altered path/query, modified body, or wrong signature version will yield a different MAC. To debug, first compare **canonical bytes in golden fixture tests**; never log shared secrets or real user payloads.
 
-## 9. Lỗi thường gặp khi khởi tạo `Mac` và cách xử lý
+## 9. Common `Mac` initialization mistakes and how to handle them
 
-| Lỗi | Biểu hiện | Cách khắc phục |
+| Mistake | Symptom | Fix |
 | --- | --- | --- |
-| Gọi `doFinal` trước `init`. | Exception trạng thái hoặc không có MAC hợp lệ. | Luôn `getInstance` → `init(key)` → `doFinal(message)`. |
-| Gọi `Mac.getInstance("SHA-256")`. | `NoSuchAlgorithmException` hoặc không chọn đúng MAC. | Dùng `HmacSHA256`; `SHA-256` chỉ dành cho `MessageDigest`. |
-| Tạo `SecretKeySpec` từ UTF-8 của Base64 secret. | Client/server có key bytes khác. | Decode Base64 thành raw secret bytes trước `init`. |
-| Dùng `X-Key-Id` làm secret. | Dữ liệu công khai, có thể bị giả mạo chữ ký. | Key ID chỉ để lookup; secret lấy từ credential store. |
-| Key thiếu/sai hoặc key bị revoke. | HMAC mismatch hoặc credential bị chặn. | Kiểm tra key status, tenant, route, version; rotate/revoke theo policy. |
-| Dùng algorithm từ header do client chọn. | Downgrade hoặc cấu hình bị lợi dụng. | Map signature version từ registry cố định; allowlist per credential. |
-| Reuse `Mac` giữa các thread. | Chữ ký chập chờn, trạng thái/khóa xen lẫn. | Tạo instance riêng cho mỗi phép tính, hoặc pool an toàn theo policy. |
-| Gọi `update` rồi `doFinal(message)` không chủ ý. | MAC bao gồm bytes cũ **và** message mới. | Xây message một lần hoặc kiểm soát state; `reset` đúng lúc. |
-| So sánh hex signature bằng so sánh chuỗi thông thường. | Không theo pattern so sánh MAC an toàn. | Decode đúng encoding/độ dài; dùng `MessageDigest.isEqual` trên bytes. |
-| Cắt HMAC còn một vài byte hoặc đổi sang hex hoa. | Signature sai profile, hoặc giảm mức bảo vệ nếu truncation quá ngắn. | Dùng MAC full 32 byte, lowercase hex theo hợp đồng; truncation chỉ khi được thiết kế/đánh giá riêng. |
-| Ký `body.toString()` hoặc `Map.toString()`. | Bytes không phải HTTP payload thực gửi. | Serialize một lần, ký trên snapshot bytes cuối cùng. |
-| Proxy thay path, header hoặc giải nén body. | Canonical mismatch dù `Mac.init` đúng. | Cố định contract và ranh giới xác minh trước/sau gateway. |
-| Header ký xuất hiện hai lần. | Verifier và handler có thể chọn khác giá trị. | Reject duplicate signed headers trước canonicalization. |
-| Nonce không được kiểm tra. | HMAC đúng nhưng request cũ có thể replay. | Ký timestamp/nonce, kiểm tra freshness và claim atomic nonce. |
-| Provider/key store hoặc nonce store gặp lỗi. | Không thể xác minh an toàn. | **Fail closed**; không bỏ qua HMAC hay replay check để request thành công. |
+| Calling `doFinal` before `init`. | State exception or no valid MAC. | Always `getInstance` → `init(key)` → `doFinal(message)`. |
+| Calling `Mac.getInstance("SHA-256")`. | `NoSuchAlgorithmException` or wrong primitive selected. | Use `HmacSHA256`; `SHA-256` is for `MessageDigest` only. |
+| Creating `SecretKeySpec` from UTF-8 of Base64 secret. | Client and server get different key bytes. | Decode Base64 to raw secret bytes before `init`. |
+| Using `X-Key-Id` as the secret. | Public data; signatures can be forged. | Key ID is only for lookup; fetch secret from credential store. |
+| Missing/wrong or revoked key. | HMAC mismatch or credential blocked. | Check key status, tenant, route, version; rotate/revoke per policy. |
+| Taking algorithm from client-chosen header. | Downgrade or configuration abuse. | Map signature version from a fixed registry; allowlist per credential. |
+| Reusing `Mac` across threads. | Intermittent signatures, interleaved state/keys. | Create a separate instance per calculation, or pool safely per policy. |
+| Unintended `update` before `doFinal(message)`. | MAC covers old bytes **and** new message. | Build message once or manage state; `reset` properly. |
+| Comparing hex signatures with normal string equality. | Does not follow safe MAC comparison patterns. | Decode exact encoding/length; use `MessageDigest.isEqual` on bytes. |
+| Truncating HMAC to a few bytes or switching to uppercase hex. | Signature violates profile, or weakens protection if truncated too short. | Use full 32-byte MAC, lowercase hex per contract; truncate only if explicitly designed/reviewed. |
+| Signing `body.toString()` or `Map.toString()`. | Bytes are not the actual HTTP payload sent. | Serialize once, sign the final byte snapshot. |
+| Proxy alters path, headers, or decompresses body. | Canonical mismatch even with correct `Mac.init`. | Pin contract and verification boundary before/after gateway. |
+| Signed header appears twice. | Verifier and handler may pick different values. | Reject duplicate signed headers before canonicalization. |
+| Nonce not checked. | Valid HMAC yet old requests can be replayed. | Sign timestamp/nonce, check freshness, and claim nonce atomically. |
+| Provider, keystore, or nonce store fails. | Cannot verify safely. | **Fail closed**; never skip HMAC or replay checks to let a request succeed. |
 
-### Xử lý exception không được “thành công giả”
+### Exception handling must not "fail open"
 
-Trong Java, những exception liên quan đến `Mac`/credential phải được đưa vào đường xử lý **từ chối request an toàn**:
+In Java, exceptions related to `Mac` or credentials must route into a **safe request-rejection** path:
 
 ```java
 try {
     Mac mac = Mac.getInstance("HmacSHA256");
     mac.init(new SecretKeySpec(secretBytes, "HmacSHA256"));
     byte[] macBytes = mac.doFinal(canonicalBytes);
-    // Tiếp tục so sánh MAC, kiểm tra nonce và authorization.
+    // Continue to MAC comparison, nonce check, and authorization.
 } catch (java.security.GeneralSecurityException
          | IllegalArgumentException ex) {
-    // Log error category/trace ID, không log secret hay raw body.
-    // Request bị từ chối hoặc báo lỗi dịch vụ theo policy; KHÔNG accept.
+    // Log error category/trace ID; never log secret or raw body.
+    // Request is rejected or returns service error per policy; DO NOT accept.
     throw new IllegalStateException("HMAC verification unavailable", ex);
 }
 ```
 
-Mã ví dụ chọn ném exception cho tầng HTTP xử lý; một hệ thống thật phải chuyển lỗi một cách phù hợp với API contract và tránh tiết lộ liệu một `X-Key-Id` có tồn tại hay không. Phân biệt request sai cú pháp, signature không hợp lệ, lỗi kho khóa và thiếu quyền để vận hành/giám sát nhưng **không hiển thị chi tiết mật mã nhạy cảm cho caller**.
+The example code chooses to throw an exception for the HTTP layer to handle; a real system must translate errors consistently with its API contract and avoid leaking whether an `X-Key-Id` exists. Distinguish malformed syntax, invalid signature, keystore errors, and missing permissions for operations/monitoring without **exposing sensitive cryptographic details to the caller**.
 
-## 10. Tác động của HTTP gateway, replay và key rotation đến bước `init`
+## 10. Impact of HTTP gateways, replay, and key rotation on `init`
 
 ```mermaid
 flowchart TD
-    A["HTTP request đến ingress"] --> B["Validate parsing, target, headers, body size"]
-    B --> C{"Key ID, version, route hợp lệ?"}
-    C -->|Không| R["Reject"]
-    C -->|Có| D["Lookup secret ở credential store"]
-    D --> E["Dựng canonical request từ bytes thực nhận"]
+    A["HTTP request arrives at ingress"] --> B["Validate parsing, target, headers, body size"]
+    B --> C{"Valid key ID, version, route?"}
+    C -->|No| R["Reject"]
+    C -->|Yes| D["Look up secret in credential store"]
+    D --> E["Build canonical request from actually received bytes"]
     E --> F["Mac.getInstance -> SecretKeySpec -> init"]
-    F --> G["doFinal(canonicalBytes) và compare"]
-    G --> H{"MAC khớp?"}
-    H -->|Không| R
-    H -->|Có| I["Kiểm tra timestamp và atomic nonce claim"]
-    I --> J{"Fresh và chưa replay?"}
-    J -->|Không| R
-    J -->|Có| K["Authorization + business handler"]
+    F --> G["doFinal(canonicalBytes) and compare"]
+    G --> H{"MAC matches?"}
+    H -->|No| R
+    H -->|Yes| I["Check timestamp and atomic nonce claim"]
+    I --> J{"Fresh and not replayed?"}
+    J -->|No| R
+    J -->|Yes| K["Authorization + business handler"]
 ```
 
-**Gateway và proxy:** bước `Mac.init` chỉ xử lý thuật toán/khóa; nó **không nhận biết** rằng gateway đã sắp query, rewrite path, hợp nhất signed headers hoặc đổi body. Nếu verifier tính canonical từ dữ liệu đã transform còn client ký dữ liệu gốc, chữ ký khác. Hãy kiểm thử xuyên gateway và đảm bảo **dữ liệu handler xử lý chính là dữ liệu đã được xác minh**.
+**Gateways and proxies:** `Mac.init` handles only the algorithm and key; it is **unaware** if a gateway sorted query parameters, rewrote the path, merged signed headers, or altered the body. If the verifier builds the canonical request from transformed data while the client signed the original data, signatures will differ. Test through the gateway and ensure **the data processed by the handler is the exact data that was verified**.
 
-**Replay:** ký `X-Timestamp` và `X-Nonce` chỉ làm hai trường không bị sửa mà giữ nguyên MAC. Một request cũ **nguyên vẹn** vẫn có cùng MAC. Server phải kiểm tra timestamp trong cửa sổ (ví dụ ±5 phút) và `nonceStore.claim(keyId, nonce)` bằng **insert-if-absent nguyên tử** trên storage dùng chung. Nếu nonce đã dùng, từ chối dù MAC đúng. Với cửa sổ ±5 phút, TTL khoảng 11 phút ở demo giúp giữ nonce qua gần 10 phút tối đa sau lần đến đầu tiên; hệ thống thật cần xét clock skew và cấu hình thích hợp.
+**Replay:** signing `X-Timestamp` and `X-Nonce` only prevents those two fields from being altered without breaking the MAC. A **verbatim** old request still carries the same MAC. The server must check the timestamp within a window (e.g., ±5 minutes) and call `nonceStore.claim(keyId, nonce)` using **atomic insert-if-absent** on shared storage. If the nonce has already been used, reject even when the MAC is valid. With a ±5-minute window, the ~11-minute TTL in the demo retains the nonce for nearly the maximum 10 minutes after first arrival; real systems must account for clock skew and configure accordingly.
 
-**Key rotation:** sau khi cấp secret mới, client chọn **key ID mới**, còn server phải lookup secret tương ứng rồi gọi `mac.init(newKey)` ở **instance mới**. `reset()` trên instance đã nạp key cũ **không** đổi sang key mới. Trong giai đoạn chuyển tiếp, policy có thể cho phép hai key ID khác nhau, nhưng **không thử hàng loạt khóa** để cứu request có signature sai. Key bị revoke phải bị chặn ngay cả khi phép HMAC toán học vẫn tính đúng.
+**Key rotation:** after provisioning a new secret, the client picks the **new key ID**, and the server must look up the matching secret and call `mac.init(newKey)` on a **new instance**. Calling `reset()` on an instance loaded with the old key **does not** switch to the new key. During transition periods, policy may permit two distinct key IDs, but **never brute-force a list of keys** to rescue a request with a bad signature. Revoked keys must be blocked even if the HMAC math still computes cleanly.
 
-**Phân quyền:** MAC hợp lệ chỉ chứng minh **người gọi nắm shared secret tương ứng** và các trường đã ký giữ tính toàn vẹn. Nó không tự cấp quyền cho account/tenant hay xác nhận giao dịch hợp lệ. Sau `verify`, vẫn phải kiểm tra authorization, hạn mức, idempotency, business validation, và sử dụng HTTPS/TLS để mã hóa lưu lượng và xác minh server.
+**Authorization:** a valid MAC proves only that **the caller holds the corresponding shared secret** and that the signed fields retained integrity. It does not grant permission for an account/tenant or validate business transactions. After `verify`, you must still enforce authorization, quotas, idempotency, business validation, and use HTTPS/TLS to encrypt traffic and authenticate the server.
 
-## 11. Ma trận kiểm thử khởi tạo Mac và ký request
+## 11. Test matrix for `Mac` initialization and request signing
 
-Để tách lỗi JCA khỏi lỗi HTTP, xây hai nhóm test: **cryptographic fixture** độc lập và **canonical HTTP request fixture** chứa đầy đủ canonical bytes, body bytes, secret test, header values và MAC kỳ vọng.
+To isolate JCA errors from HTTP errors, build two test groups: standalone **cryptographic fixtures** and **canonical HTTP request fixtures** containing full canonical bytes, body bytes, test secret, header values, and expected MAC.
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 | --- | --- |
-| Vector HMAC-SHA256 khóa 20 byte 0x0b, message `Hi There`. | Đúng digest `b0344c61...` của test vector ở mục 7. |
-| `newMac` với secret 32 byte đúng entropy/policy. | `init` thành công; `getMacLength() == 32`. |
-| `newMac` với secret `null` hoặc 0 byte. | Từ chối, không MAC bằng khóa trống. |
-| `newMac` với secret 20 byte theo profile HTTP demo. | Từ chối theo **policy 32 byte**, dù vector HMAC ngắn hơn có thể hoạt động. |
-| `Mac.doFinal` khi chưa gọi `init`. | Lỗi trạng thái; không có chữ ký hợp lệ. |
-| Tạo MAC với key bytes thật vs UTF-8 của chuỗi Base64 tương ứng. | Hai MAC khác; chỉ raw secret bytes từ đúng encoding hợp đồng được chấp nhận. |
-| Đổi `HmacSHA256` thành `HmacSHA512` không đổi profile. | Verifier từ chối vì không đúng thuật toán/độ dài của version. |
-| Tạo `Mac` riêng cho hai request concurrent. | Không có shared mutable state; chữ ký được tính độc lập. |
-| Gọi `update(part1)`, `update(part2)`, `doFinal()` và so với `doFinal(part1 || part2)`. | Cùng MAC nếu bytes và secret giống nhau. |
-| Chữ ký hợp lệ trên đúng canonical HTTP bytes. | MAC khớp; tiếp tục kiểm tra freshness, nonce, authorization. |
-| Đổi một byte body hoặc đổi số tiền, giữ MAC. | MAC không khớp. |
-| Đổi path `/v1/payments`, query `dryRun` hoặc method `POST`. | Từ chối do contract hoặc MAC mismatch. |
-| Thêm hoặc đổi khoảng trắng JSON sau khi client ký. | Digest body đổi, MAC cũ thất bại. |
-| Header ký trùng hoặc khác cú pháp so với contract. | HTTP adapter từ chối trước khi đưa vào `Mac`. |
-| Thay `X-Key-Id` sang key khác hoặc key đã revoke. | Từ chối theo key lookup/scope và HMAC/policy. |
-| Chỉ đổi `X-Signature-Version` sang phiên bản cũ. | Từ chối; không fallback thuật toán/canonical schema. |
-| Request ký đúng nhưng timestamp hết hạn. | Từ chối theo freshness. |
-| Request ký đúng được gửi lại với nonce cũ. | MAC vẫn có thể đúng nhưng nonce store từ chối. |
-| MAC đúng, caller không có quyền thao tác account. | Authorization từ chối. |
-| Gateway rewrite path/query, nén/giải nén body, đổi signed header. | Test end-to-end phát hiện mismatch hoặc dữ liệu xử lý không nhất quán. |
-| KMS, JCA provider hoặc nonce store lỗi. | **Fail closed** và ghi log lỗi an toàn. |
+| HMAC-SHA256 vector with 20-byte `0x0b` key, message `Hi There`. | Matches `b0344c61...` test vector from section 7. |
+| `newMac` with 32-byte secret meeting entropy/policy. | `init` succeeds; `getMacLength() == 32`. |
+| `newMac` with `null` or 0-byte secret. | Rejected; no MAC computed with an empty key. |
+| `newMac` with 20-byte secret under demo HTTP profile. | Rejected by the **32-byte policy**, even though shorter HMAC vectors can run. |
+| `Mac.doFinal` before `init` is called. | State error; no valid signature produced. |
+| MAC computed with real key bytes vs UTF-8 of corresponding Base64 string. | Two different MACs; only raw secret bytes from the contract encoding are accepted. |
+| Switching `HmacSHA256` to `HmacSHA512` without changing profile. | Verifier rejects due to wrong algorithm/length for the version. |
+| Separate `Mac` instances for two concurrent requests. | No shared mutable state; signatures computed independently. |
+| `update(part1)`, `update(part2)`, `doFinal()` vs `doFinal(part1 || part2)`. | Identical MAC if bytes and secret match. |
+| Valid signature over exact canonical HTTP bytes. | MAC matches; proceeds to freshness, nonce, and authorization checks. |
+| Modify one body byte or amount while keeping MAC. | MAC mismatch. |
+| Alter path `/v1/payments`, query `dryRun`, or method `POST`. | Rejected due to contract violation or MAC mismatch. |
+| Add or change JSON whitespace after client signs. | Body digest changes; old MAC fails. |
+| Duplicate signed header or syntax violating contract. | HTTP adapter rejects before passing to `Mac`. |
+| Swap `X-Key-Id` to another key or a revoked key. | Rejected by key lookup/scope and HMAC/policy. |
+| Change only `X-Signature-Version` to an older version. | Rejected; no algorithm/canonical schema fallback. |
+| Properly signed request with expired timestamp. | Rejected by freshness check. |
+| Properly signed request re-sent with an old nonce. | MAC may still match, but nonce store rejects. |
+| Valid MAC, caller lacks permission on account. | Authorization denies. |
+| Gateway rewrites path/query, compresses/decompresses body, or alters signed header. | End-to-end test detects mismatch or inconsistent processed data. |
+| KMS, JCA provider, or nonce store errors. | **Fail closed** and safely log the error. |
 
-### Bài tập thực hành
+### Practice exercises
 
-1. Tạo một `Mac` bằng `Mac.getInstance("HmacSHA256")` rồi thử gọi `doFinal` **trước** `init`. Quan sát exception và sửa bằng `SecretKeySpec`.
-2. Đọc một test secret **32 byte** dưới dạng Base64 và decode thành bytes. Thử ký với UTF-8 của chuỗi Base64 để xác định khác biệt.
-3. Chạy test vector `Hi There` để xác minh implementation HMAC-SHA256 độc lập với HTTP; giải thích vì sao vector 20 byte không phủ định key policy 32 byte của profile.
-4. Dùng code `HmacRequestMacInitializationDemo`, in **hex của canonical bytes trong môi trường test** và so với một fixture cố định. Thay method, URI, `Content-Type` và một byte body.
-5. Thử hai worker thread cùng dùng **một instance `Mac` mutable** trong unit test có kiểm soát, sau đó sửa để mỗi thread/request có instance riêng. Không dùng shared mutable MAC ở production.
-6. Giả lập rotation: cấp key ID mới với secret mới, ký bằng key cũ và verify bằng key mới. Chỉ ra vì sao `mac.reset()` không thể thay cho `mac.init(newKey)`.
-7. Gửi lại request cùng timestamp/nonce hai lần. Phân biệt **MAC verification**, **replay protection** và **authorization**.
-8. Chạy request qua gateway có path rewrite hoặc header normalization; ghi lại canonical bytes phía client/ingress/backend bằng **test fixture không nhạy cảm** và xác định hop gây lệch.
+1. Create a `Mac` via `Mac.getInstance("HmacSHA256")` and attempt `doFinal` **before** `init`. Observe the exception and fix it using `SecretKeySpec`.
+2. Read a **32-byte** test secret encoded as Base64 and decode it into bytes. Try signing with the UTF-8 bytes of the Base64 string to confirm the difference.
+3. Run the `Hi There` test vector to verify the HMAC-SHA256 implementation independently of HTTP; explain why the 20-byte vector does not invalidate the profile's 32-byte key policy.
+4. Using `HmacRequestMacInitializationDemo`, print the **hex of canonical bytes in a test environment** and compare against a fixed fixture. Mutate method, URI, `Content-Type`, and one body byte.
+5. Let two worker threads share **one mutable `Mac` instance** in a controlled unit test, then fix it so each thread/request gets its own instance. Never use shared mutable MAC in production.
+6. Simulate rotation: provision a new key ID with a new secret, sign with the old key, and verify with the new key. Explain why `mac.reset()` cannot replace `mac.init(newKey)`.
+7. Send a request with the same timestamp and nonce twice. Distinguish **MAC verification**, **replay protection**, and **authorization**.
+8. Route a request through a gateway that performs path rewriting or header normalization; record canonical bytes at client/ingress/backend using **non-sensitive test fixtures** and pinpoint which hop introduces divergence.
 
-## 12. Checklist trước khi triển khai
+## 12. Pre-deployment checklist
 
-- [ ] Signature version ánh xạ **cố định** đến `HmacSHA256`, canonical schema, cách encode/dài MAC và policy khóa.
-- [ ] Secret được cấp phát từ CSPRNG/credential store, đủ entropy; byte khóa được lấy đúng encoding, không nhầm `X-Key-Id` với secret.
-- [ ] Mỗi phép ký/xác minh gọi `Mac.getInstance`, tạo `SecretKeySpec`, **`mac.init(key)`**, rồi `doFinal(canonicalBytes)`; không dùng hash tự chế thay HMAC.
-- [ ] Không chia sẻ `Mac` mutable đồng thời, không để key stale khi rotation; `reset` không thay key.
-- [ ] Canonical request ràng buộc method, raw target/URI, audience, signed headers, body digest, timestamp, nonce và version theo contract.
-- [ ] Serialize body **một lần**; ký đúng byte thực gửi và xác minh đúng snapshot handler sẽ xử lý.
-- [ ] HTTP adapter chặn duplicate signed headers, parsing nhập nhằng, path/query rewrite không được thỏa thuận, content transformation ngoài contract.
-- [ ] `Mac.doFinal` trả byte array; định dạng signature và độ dài được kiểm tra, so sánh MAC dạng byte bằng hàm phù hợp.
-- [ ] Verifier chọn key/profile theo allowlist server; không thử nhiều key hoặc downgrade khi signature mismatch.
-- [ ] Timestamp được ký và kiểm tra; nonce được ký và claim nguyên tử trên storage dùng chung có TTL phù hợp.
-- [ ] Lỗi provider, key lookup, nonce store phải **fail closed**; log không được chứa secret/body nhạy cảm.
-- [ ] HMAC xác thực credential và integrity, **không thay thế authorization** hay HTTPS/TLS server identity.
-- [ ] Có test vector JCA độc lập, golden HTTP fixtures và negative tests xuyên gateway, key rotation, replay, concurrency.
+- [ ] Signature version maps **statically** to `HmacSHA256`, canonical schema, MAC encoding/length, and key policy.
+- [ ] Secrets are provisioned from a CSPRNG/credential store with sufficient entropy; key bytes are decoded in the right format, never confusing `X-Key-Id` with the secret.
+- [ ] Every sign/verify operation calls `Mac.getInstance`, creates `SecretKeySpec`, calls **`mac.init(key)`**, and then `doFinal(canonicalBytes)`; never use a custom hash instead of HMAC.
+- [ ] No concurrent sharing of mutable `Mac` instances, and no stale keys after rotation; `reset` does not change keys.
+- [ ] Canonical request binds method, raw target/URI, audience, signed headers, body digest, timestamp, nonce, and version per contract.
+- [ ] Body is serialized **once**; sign the exact bytes transmitted and verify the exact snapshot the handler will process.
+- [ ] HTTP adapter blocks duplicate signed headers, ambiguous parsing, unagreed path/query rewrites, and out-of-contract content transformations.
+- [ ] `Mac.doFinal` returns a byte array; signature format and length are validated, and MAC bytes are compared using an appropriate byte comparison function.
+- [ ] Verifier selects key/profile via server allowlist; never tries multiple keys or downgrades on signature mismatch.
+- [ ] Timestamp is signed and validated; nonce is signed and claimed atomically on shared storage with an appropriate TTL.
+- [ ] Provider, key lookup, and nonce store errors **fail closed**; logs must not contain secrets or sensitive bodies.
+- [ ] HMAC authenticates credentials and integrity, **never replacing authorization** or HTTPS/TLS server identity.
+- [ ] Independent JCA test vectors, golden HTTP fixtures, and negative tests cover gateways, key rotation, replay, and concurrency.
 
-**Điểm cần nhớ:** Khởi tạo `Mac` đúng cách là **chọn thuật toán do signature profile quy định, lấy đúng secret bytes, tạo `SecretKeySpec` và gọi `mac.init(key)` trước khi `doFinal(canonicalRequestBytes)`**. Đối tượng `Mac` không hiểu HTTP và không được dùng chung mutable giữa nhiều request. Tính đúng thuật toán vẫn chưa đủ: canonical request, body snapshot, key scope, timestamp/nonce, gateway behavior và authorization phải cùng nhất quán để chữ ký bảo vệ đúng thao tác thực thi.
+**Key takeaway:** Proper `Mac` initialization means **selecting the algorithm mandated by the signature profile, loading the exact secret bytes, creating `SecretKeySpec`, and calling `mac.init(key)` before `doFinal(canonicalRequestBytes)`**. The `Mac` object does not understand HTTP and must not be shared mutably across requests. Getting the algorithm right is still not enough: canonical request, body snapshot, key scope, timestamp/nonce, gateway behavior, and authorization must all align so the signature protects the actual operation executed.

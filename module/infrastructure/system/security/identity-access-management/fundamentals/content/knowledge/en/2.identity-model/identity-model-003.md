@@ -1,188 +1,188 @@
 # Verified identity
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong một hệ thống quản lý danh tính và quyền truy cập (IAM), người dùng có thể khai tên, email, số điện thoại hoặc tổ chức mà họ thuộc về. Hệ thống cần phân biệt **thông tin được khai báo** với **thông tin đã được kiểm chứng theo một quy trình xác định**. Sự phân biệt này ảnh hưởng đến đăng nhập, khôi phục tài khoản, liên kết danh tính, cấp phát tài khoản và quyết định truy cập.
+In an identity and access management (IAM) system, users can declare their name, email, phone number, or the organization they belong to. The system must distinguish **declared information** from **information verified through a defined process**. This distinction affects sign-in, account recovery, identity linking, account provisioning, and access decisions.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Hiểu verified identity trong phạm vi một mô hình định danh.
-- Phân biệt xác minh danh tính, xác minh thuộc tính, xác thực và cấp quyền.
-- Mô tả một kết quả xác minh bằng chủ thể, thuộc tính, bằng chứng, nguồn xác minh và thời điểm.
-- Thiết kế vòng đời xác minh mà không gắn nhãn “đã xác minh” cho toàn bộ tài khoản một cách mơ hồ.
-- Nhận diện rủi ro khi dùng email đã xác minh, dữ liệu từ nhà cung cấp danh tính hoặc bằng chứng cũ.
+- Understand verified identity within the scope of an identity model.
+- Distinguish identity proofing, attribute verification, authentication, and authorization.
+- Describe a verification result by subject, attribute, evidence, verification source, and timestamp.
+- Design a verification lifecycle without vaguely labeling an entire account as "verified."
+- Recognize risks when relying on verified emails, data from identity providers, or stale evidence.
 
-## 1. Verified identity có nghĩa là gì?
+## 1. What does verified identity mean?
 
-**Verified identity là danh tính mà một hoặc nhiều khẳng định về nó đã được kiểm chứng theo một quy trình và phạm vi cụ thể.** Giá trị của kết quả phụ thuộc vào điều đã được kiểm chứng, cách kiểm chứng, bên thực hiện và điều kiện sử dụng kết quả đó.
+**A verified identity is an identity for which one or more claims about it have been verified according to a specific process and scope.** The value of the result depends on what was verified, how it was verified, who performed the verification, and the conditions under which that result is used.
 
-Trong sản phẩm khác nhau, nhãn “verified” có thể mang ý nghĩa khác nhau. Vì vậy, không nên coi đây là một trạng thái có cùng bảo đảm trong mọi hệ thống.
+Across different products, a "verified" label can carry different meanings. Therefore, it should not be treated as a status carrying the same assurance across all systems.
 
-Ví dụ:
+For example:
 
-- Ứng dụng đã kiểm tra người dùng có thể nhận mã tại một địa chỉ email.
-- Doanh nghiệp đã đối chiếu tài khoản với hồ sơ nhân sự từ nguồn có thẩm quyền.
-- Một quy trình đã kiểm tra bằng chứng để liên kết người đăng ký với danh tính ngoài đời thực.
-- Dịch vụ đã xác minh một workload có thể sử dụng khóa riêng tương ứng với danh tính được cấp.
+- An application checked that the user can receive a code at an email address.
+- An enterprise reconciled the account against an HR record from an authoritative source.
+- A workflow checked evidence to link the registrant to a real-world identity.
+- A service verified that a workload can use the private key corresponding to an issued identity.
 
-Các kết quả này không tương đương. Xác minh email không chứng minh họ tên pháp lý. Việc có hồ sơ nhân sự không tự chứng minh người đang gửi request là đúng nhân viên đó. Chứng minh quyền sử dụng một khóa không tự chứng minh mọi thuộc tính của tổ chức sở hữu khóa.
+These outcomes are not equivalent. Verifying an email does not prove a legal name. Having an HR record does not automatically prove the person sending a request is that employee. Proving ability to use a key does not automatically prove all attributes of the organization owning the key.
 
-Một cách diễn đạt có ích hơn câu “người dùng đã được xác minh” là:
+A more useful phrasing than "the user is verified" is:
 
-> Hệ thống đã xác minh khẳng định nào, về chủ thể nào, bằng phương pháp nào, vào thời điểm nào và được phép dựa vào kết quả đó cho mục đích gì?
+> Which claim did the system verify, about which subject, by which method, at what time, and for what purpose is it permitted to rely on that result?
 
-### 1.1. Claim là đơn vị cần hiểu rõ
+### 1.1. A claim is the unit to understand clearly
 
-**Claim** là một khẳng định về chủ thể, chẳng hạn:
-
-```text
-identity-42 có email liên hệ là lan@example.invalid
-identity-42 là nhân viên đang hoạt động của organization-a
-workload-17 thuộc ứng dụng xử lý hóa đơn trong môi trường production
-```
-
-Mỗi claim có nguồn và mức độ tin cậy riêng. Tên hiển thị do người dùng tự nhập, email đã hoàn thành thử thách và trạng thái nhân viên lấy từ hệ thống nhân sự không nên được xử lý như các dữ liệu có cùng bảo đảm.
-
-Verified identity không có nghĩa mọi claim trên hồ sơ đều đã được xác minh. Cũng không có nghĩa hệ thống biết toàn bộ sự thật về con người hoặc workload đằng sau tài khoản.
-
-### 1.2. Xác minh luôn có giới hạn
-
-Một kết quả xác minh thường chỉ hỗ trợ một kết luận hẹp:
+A **claim** is an assertion about a subject, such as:
 
 ```text
-Đã hoàn thành thử thách gửi tới email X tại thời điểm T.
+identity-42 has contact email lan@example.invalid
+identity-42 is an active employee of organization-a
+workload-17 belongs to the invoice-processing application in production
 ```
 
-Nó không tự hỗ trợ những kết luận rộng hơn như:
+Each claim has its own source and trust level. A display name entered by the user, an email that completed a challenge, and an employee status fetched from the HR system should not be treated as data with identical assurance.
+
+Verified identity does not mean every claim on the profile has been verified. Nor does it mean the system knows every fact about the human or workload behind the account.
+
+### 1.2. Verification always has limits
+
+A verification result typically supports only a narrow conclusion:
 
 ```text
-Người này có tên pháp lý đúng như hồ sơ.
-Email X chỉ có một người sử dụng.
-Người này sẽ luôn kiểm soát email X.
-Người này được quyền quản trị tổ chức dùng tên miền của X.
+Completed a challenge sent to email X at time T.
 ```
 
-Giữ đúng giới hạn của bằng chứng là yêu cầu quan trọng khi đưa kết quả xác minh vào chính sách IAM.
+It does not automatically support broader conclusions such as:
 
-## 2. Phân biệt các khái niệm gần nhau
+```text
+This person's legal name matches the profile.
+Email X has only a single user.
+This person will always control email X.
+This person has authority to administer the organization using X's domain.
+```
 
-| Khái niệm | Câu hỏi chính | Ví dụ | Điều chưa thể suy ra |
+Keeping evidence within its proper bounds is an essential requirement when incorporating verification results into IAM policies.
+
+## 2. Distinguishing closely related concepts
+
+| Concept | Primary question | Example | What cannot yet be inferred |
 | --- | --- | --- | --- |
-| Khai báo danh tính | Chủ thể nói mình là ai, có thuộc tính gì? | Người đăng ký nhập email và họ tên | Các giá trị đó là đúng |
-| Xác minh thuộc tính | Có cơ sở tin thuộc tính cụ thể này không? | Hoàn thành thử thách gửi qua email | Danh tính ngoài đời thực đã được kiểm chứng |
-| Kiểm chứng danh tính, thường gọi là identity proofing | Có đủ bằng chứng liên kết người đăng ký với danh tính được khai báo không? | Quy trình kiểm tra bằng chứng và liên kết bằng chứng với người đăng ký | Mọi phiên đăng nhập tương lai đều an toàn |
-| Xác thực, authentication | Người đang truy cập có chứng minh được quan hệ với danh tính hoặc thông tin xác thực đã đăng ký không? | Đăng nhập bằng passkey, mật khẩu hoặc cơ chế phù hợp | Người đó có mọi quyền trên hệ thống |
-| Liên kết danh tính, federation | Ứng dụng có thể chấp nhận khẳng định nào từ một bên cung cấp danh tính? | Đăng nhập qua nhà cung cấp danh tính của doanh nghiệp | Mọi thuộc tính do bên đó gửi đều phù hợp để cấp quyền |
-| Cấp quyền, authorization | Chủ thể được thực hiện hành động nào trên tài nguyên nào? | Cho phép đọc hồ sơ thuộc dự án được giao | Danh tính đã được kiểm chứng ngoài đời thực |
+| Identity claim | Who does the subject say they are, and what attributes do they have? | Registrant enters email and full name | That those values are true |
+| Attribute verification | Is there a basis to trust this specific attribute? | Completing a challenge sent via email | That real-world identity has been verified |
+| Identity verification, often called identity proofing | Is there sufficient evidence linking the registrant to the claimed identity? | Process of checking evidence and binding it to the registrant | That all future sign-in sessions are secure |
+| Authentication | Does the accessing party prove a relationship with the registered identity or credentials? | Signing in with a passkey, password, or suitable mechanism | That the person has all permissions in the system |
+| Identity federation | Which claims can the application accept from an identity provider? | Signing in via an enterprise identity provider | That all attributes sent by that party are suitable for authorization |
+| Authorization | Which actions may the subject perform on which resources? | Allowing reading records belonging to an assigned project | That real-world identity has been verified |
 
-### 2.1. MFA không đồng nghĩa với kiểm chứng danh tính ngoài đời thực
+### 2.1. MFA does not mean real-world identity proofing
 
-MFA làm tăng bảo đảm của quá trình xác thực theo các yếu tố và cơ chế được sử dụng. Tuy nhiên, một tài khoản được tạo dưới tên giả vẫn có thể đăng nhập bằng nhiều yếu tố.
+MFA increases the assurance of the authentication process according to the factors and mechanisms used. However, an account created under a fake name can still sign in with multiple factors.
 
-Ngược lại, một người đã trải qua quy trình kiểm chứng danh tính vẫn có thể mất quyền kiểm soát thông tin xác thực. Bằng chứng lúc đăng ký không thay thế việc bảo vệ đăng nhập, phiên và khôi phục tài khoản.
+Conversely, a person who has gone through an identity proofing process can still lose control of their credentials. Evidence at registration does not replace protecting sign-in, sessions, and account recovery.
 
-Do đó, cần mô tả riêng:
+Therefore, it is necessary to describe separately:
 
-- Mức tin cậy về việc danh tính được gắn với đúng chủ thể.
-- Mức tin cậy của lần xác thực hoặc phiên hiện tại.
-- Mức tin cậy của nguồn và quá trình truyền khẳng định giữa các hệ thống.
+- Confidence that the identity is bound to the right subject.
+- Confidence in the current authentication event or session.
+- Confidence in the source and transmission of assertions across systems.
 
-Các chiều này có liên quan nhưng không thay thế nhau.
+These dimensions are related, yet do not replace one another.
 
-### 2.2. Chữ ký hợp lệ không biến mọi nội dung thành sự thật
+### 2.2. A valid signature does not turn every content into truth
 
-Chữ ký hoặc cơ chế bảo vệ thông điệp có thể giúp xác định nguồn phát hành và phát hiện sửa đổi, khi được kiểm tra đúng trong quan hệ tin cậy đã cấu hình.
+A signature or message-protection mechanism can help identify the issuer and detect tampering when verified properly within a configured trust relationship.
 
-Nếu bên phát hành cho người dùng tự nhập họ tên mà không kiểm chứng, một token được ký đúng vẫn có thể mang họ tên tự khai. Bên nhận cần biết ý nghĩa của claim và quy trình mà bên phát hành thực sự đã áp dụng.
+If the issuer lets users enter their full name without checking it, a properly signed token can still carry a self-declared full name. The relying party needs to know the meaning of the claim and the process the issuer actually applied.
 
-Nói cách khác, phải phân biệt **thông điệp thực sự đến từ nguồn đã tin cậy** với **nguồn đó đã kiểm chứng khẳng định theo mức yêu cầu**.
+In other words, you must distinguish **the message genuinely came from a trusted source** from **that source verified the assertion to the required level**.
 
-## 3. Tách chủ thể, định danh đăng nhập và thuộc tính đã xác minh
+## 3. Separating subject, login identifier, and verified attributes
 
-Trong mô hình định danh, một chủ thể có thể có nhiều cách đăng nhập và nhiều thuộc tính liên hệ. Không nên dùng một email làm đại diện cho tất cả các khái niệm này.
+In an identity model, a subject can have multiple sign-in methods and multiple contact attributes. One email should not be used as a proxy for all of these concepts.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Chủ thể nội bộ: identity-42
-├── Tài khoản nội bộ: account-81
-├── Liên kết với nhà cung cấp danh tính: issuer-a + subject-963
-├── Email hiện tại: lan@example.invalid
-│   └── Kết quả xác minh: verification-107
-└── Tư cách thành viên: organization-a
-    └── Nguồn có thẩm quyền: hệ thống nhân sự của organization-a
+Internal subject: identity-42
+├── Internal account: account-81
+├── Link to identity provider: issuer-a + subject-963
+├── Current email: lan@example.invalid
+│   └── Verification result: verification-107
+└── Membership: organization-a
+    └── Authoritative source: organization-a's HR system
 ```
 
-Trong sơ đồ này:
+In this diagram:
 
-- `identity-42` là định danh nội bộ để gắn các quan hệ của chủ thể.
-- Email là một thuộc tính có thể thay đổi.
-- Liên kết với nhà cung cấp danh tính là một quan hệ đăng nhập riêng.
-- Tư cách thành viên tổ chức là một khẳng định có vòng đời riêng.
-- Kết quả xác minh phải gắn với đúng thuộc tính và giá trị đã kiểm chứng.
+- `identity-42` is the internal identifier to attach the subject's relationships.
+- Email is a mutable attribute.
+- The link to an identity provider is a separate login relationship.
+- Organization membership is an assertion with its own lifecycle.
+- The verification result must be bound to the exact attribute and value that were verified.
 
-Nếu email đổi, không nên tạo ra một con người mới chỉ vì chuỗi email thay đổi. Cũng không được chuyển nguyên kết quả xác minh email cũ sang giá trị mới.
+If the email changes, a new person should not be created merely because the email string changed. Nor may the old email's verification result be carried over unchanged to the new value.
 
-### 3.1. Một con người có thể có nhiều tài khoản
+### 3.1. One person can have multiple accounts
 
-Một người có thể dùng tài khoản nhân viên, tài khoản quản trị đặc quyền và tài khoản thử nghiệm. Việc xác minh quan hệ của một tài khoản không tự động chứng minh quan hệ của những tài khoản khác.
+One person can use an employee account, a privileged admin account, and a test account. Verifying the relationship of one account does not automatically prove the relationships of the other accounts.
 
-Ngược lại, hai tài khoản có tên hiển thị giống nhau chưa đủ cơ sở để kết luận chúng thuộc cùng một người. Bất kỳ quyết định hợp nhất hoặc liên kết tài khoản nào cũng cần một quy trình và bằng chứng phù hợp.
+Conversely, two accounts having the same display name is not sufficient grounds to conclude they belong to the same person. Any decision to merge or link accounts requires an appropriate process and evidence.
 
-### 3.2. Tư cách thành viên tenant là một quan hệ riêng
+### 3.2. Tenant membership is a separate relationship
 
-Trong ứng dụng nhiều tenant, xác minh rằng người dùng kiểm soát một email không tự chứng minh người đó được gia nhập một tenant cụ thể.
+In a multi-tenant application, verifying that a user controls an email does not by itself prove that person is permitted to join a specific tenant.
 
-Tên miền email có thể là tín hiệu đầu vào cho một quy trình đã được quản trị cấu hình, nhưng không tự cấp quyền quản trị hoặc tư cách thành viên. Cần có nguồn xác nhận phù hợp, chẳng hạn lời mời hợp lệ, hệ thống nhân sự hoặc cấu hình liên kết danh tính được tenant phê duyệt.
+An email domain can serve as an input signal for an administrator-configured workflow, yet does not automatically grant admin privileges or membership. There must be an appropriate confirming source, such as a valid invitation, an HR system, or a tenant-approved federation configuration.
 
-## 4. Những loại xác minh thường gặp và phạm vi bảo đảm
+## 4. Common types of verification and scope of assurance
 
-### 4.1. Xác minh địa chỉ email hoặc số điện thoại
+### 4.1. Email address or phone number verification
 
-Thử thách gửi qua email hoặc điện thoại có thể hỗ trợ kết luận rằng bên hoàn thành thử thách có khả năng nhận hoặc sử dụng kênh đó tại thời điểm kiểm tra, với các giới hạn của cơ chế đã dùng.
+A challenge sent via email or phone can support the conclusion that the party completing the challenge has the ability to receive or use that channel at the time of the check, within the limitations of the mechanism used.
 
-Kết quả này không bảo đảm kênh chỉ có một người dùng. Hộp thư có thể được chia sẻ hoặc chuyển tiếp. Số điện thoại có thể được tái cấp. Kênh cũng có thể bị chiếm đoạt sau khi xác minh.
+This result does not guarantee that the channel has only one user. Mailboxes can be shared or forwarded. Phone numbers can be reassigned. Channels can also be hijacked after verification.
 
-Do đó, `emailVerified = true` cần được hiểu là một kết quả có phạm vi cụ thể, gắn với đúng địa chỉ email. Nó không nên được diễn giải thành “mọi thông tin của chủ thể đều đáng tin” hoặc “có thể dùng email này để thực hiện mọi thao tác nhạy cảm”.
+Therefore, `emailVerified = true` must be understood as a result with a specific scope, bound to that exact email address. It should not be interpreted as "all information about the subject is trustworthy" or "this email can be used for every sensitive operation."
 
-### 4.2. Kiểm chứng danh tính ngoài đời thực
+### 4.2. Real-world identity proofing
 
-Một quy trình identity proofing có thể xem xét:
+An identity proofing workflow may examine:
 
-- Bằng chứng có phù hợp và có dấu hiệu hợp lệ không?
-- Thông tin trong bằng chứng có nhất quán với các nguồn được chấp nhận không?
-- Có đủ cơ sở liên kết người đang tham gia quy trình với danh tính trong bằng chứng không?
+- Is the evidence appropriate and does it show signs of validity?
+- Is the information in the evidence consistent with accepted sources?
+- Is there sufficient basis to link the person participating in the workflow to the identity in the evidence?
 
-Việc chỉ nhận một ảnh tài liệu chưa tự chứng minh đã trả lời đủ các câu hỏi trên. Bản chụp có thể không chính xác, không còn giá trị hoặc thuộc về người khác.
+Merely receiving a photo of a document does not by itself prove the above questions have been adequately answered. A capture may be inaccurate, no longer valid, or belong to someone else.
 
-Mức bằng chứng và quy trình cần tương ứng với mục đích sử dụng. Một diễn đàn có thể chỉ cần tài khoản và kênh liên hệ; một quy trình truy cập nhạy cảm có thể cần kiểm chứng chặt hơn. Không có yêu cầu chung rằng mọi hệ thống IAM đều phải thu giấy tờ cá nhân.
+The level of evidence and process must match the intended use. A forum may only need an account and a contact channel; a sensitive access workflow may need stricter verification. There is no universal requirement that every IAM system collect personal identity documents.
 
-### 4.3. Xác minh quan hệ với tổ chức
+### 4.3. Verifying organizational affiliation
 
-Khẳng định “là nhân viên đang hoạt động” có thể dựa trên nguồn có thẩm quyền của doanh nghiệp. Quan hệ đó khác với việc người dùng chỉ có một email mang tên miền công ty.
+The assertion "is an active employee" can rely on the enterprise's authoritative source. That relationship differs from a user merely having an email with the company's domain.
 
-Cần xác định rõ:
+It must be clearly defined:
 
-- Nguồn nào được phép xác nhận tư cách thành viên?
-- Khẳng định áp dụng cho tổ chức hoặc tenant nào?
-- Độ trễ cập nhật khi chuyển vị trí hoặc nghỉ việc là bao lâu?
-- Việc mất tư cách thành viên tác động đến cấp phát tài khoản và quyền ra sao?
+- Which source is authorized to confirm membership?
+- Which organization or tenant does the assertion apply to?
+- What is the update latency upon role transfer or offboarding?
+- How does losing membership affect account provisioning and permissions?
 
-Một xác nhận từng đúng ở thời điểm vào làm không thể thay thế việc quản lý trạng thái nhân sự hiện tại.
+A confirmation that was true at onboarding cannot replace managing current employment status.
 
-### 4.4. Xác minh danh tính workload
+### 4.4. Workload identity verification
 
-Với workload, chủ thể có thể là dịch vụ, tiến trình hoặc tác vụ tự động. Việc chứng minh khả năng sử dụng khóa tương ứng có thể xác thực quan hệ với thông tin xác thực đã cấp.
+For workloads, the subject can be a service, process, or automated job. Proving the ability to use the corresponding key can authenticate the relationship with the issued credentials.
 
-Để tin thêm rằng workload thuộc đúng ứng dụng, môi trường hoặc tài khoản hạ tầng, hệ thống còn cần một cơ chế cấp phát và nguồn thuộc tính đáng tin. Tên dịch vụ do workload tự gửi không phải bằng chứng đủ.
+To further trust that the workload belongs to the right application, environment, or infrastructure account, the system also needs a trusted provisioning mechanism and attribute source. A service name self-submitted by the workload is not sufficient evidence.
 
-Ngay cả khi danh tính workload đã được xác minh, quyền của nó vẫn phải giới hạn theo trách nhiệm. Một dịch vụ được nhận diện đúng không vì thế được đọc mọi bí mật hoặc truy cập dữ liệu của mọi tenant.
+Even when a workload identity has been verified, its permissions must still be restricted by responsibility. A properly identified service is not thereby permitted to read every secret or access every tenant's data.
 
-## 5. Mô hình hóa một kết quả xác minh
+## 5. Modeling a verification result
 
-Một cờ `verified` ở cấp tài khoản dễ làm mất thông tin cần thiết. Thay vào đó, có thể lưu kết quả xác minh như một đối tượng có phạm vi rõ ràng.
+An account-level `verified` flag easily loses essential context. Instead, verification results can be stored as objects with clear scope.
 
-Ví dụ dưới đây là mô hình dữ liệu minh họa của ứng dụng, không phải schema bắt buộc của một tiêu chuẩn:
+The example below is an illustrative application data model, not a mandatory standard schema:
 
 ```json
 {
@@ -200,45 +200,45 @@ Ví dụ dưới đây là mô hình dữ liệu minh họa của ứng dụng, 
 }
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `subjectId` | Chủ thể mà kết quả được gắn vào |
-| `claimName` và `verifiedValue` | Chính xác thuộc tính và giá trị đã kiểm chứng |
-| `attributeVersion` | Phiên bản thuộc tính để phát hiện kết quả không còn khớp dữ liệu hiện tại |
-| `status` | Trạng thái của kết quả theo vòng đời do ứng dụng định nghĩa |
-| `verifierId` | Thành phần hoặc tổ chức thực hiện xác minh |
-| `method` | Phương pháp đã dùng, với ý nghĩa được tài liệu hóa |
-| `verifiedAt` | Thời điểm hoàn thành việc xác minh |
-| `validUntil` | Hạn hiệu lực nếu chính sách đặt ra |
-| `evidenceRef` | Tham chiếu tới dấu vết hoặc bằng chứng được quản lý riêng |
+| `subjectId` | Subject to which the result is attached |
+| `claimName` and `verifiedValue` | Exact attribute and value that were verified |
+| `attributeVersion` | Attribute version to detect results that no longer match current data |
+| `status` | Status of the result under the application-defined lifecycle |
+| `verifierId` | Component or organization that performed verification |
+| `method` | Method used, with documented semantics |
+| `verifiedAt` | Timestamp when verification completed |
+| `validUntil` | Expiration time if mandated by policy |
+| `evidenceRef` | Reference to separately managed trail or evidence |
 
-`validUntil = null` trong ví dụ chỉ có nghĩa không đặt hạn tĩnh ở trường này. Nó không có nghĩa kết quả chắc chắn còn phù hợp mãi mãi. Thay đổi giá trị, thu hồi hoặc thay đổi chính sách vẫn có thể khiến kết quả không được chấp nhận.
+`validUntil = null` in the example simply means no static expiration was set in this field. It does not mean the result is guaranteed to remain suitable forever. Value changes, revocation, or policy changes can still render the result unacceptable.
 
-### 5.1. Tách bằng chứng, kết quả và quyết định sử dụng
+### 5.1. Separating evidence, result, and usage decision
 
-Ba thành phần này có trách nhiệm khác nhau:
+These three components have distinct responsibilities:
 
-1. **Bằng chứng hoặc dấu vết**: điều gì đã được kiểm tra và quy trình diễn ra ra sao.
-2. **Kết quả xác minh**: khẳng định nào đã được chấp nhận, về ai, bằng phương pháp nào.
-3. **Quyết định sử dụng**: kết quả đó có đủ cho thao tác hiện tại không.
+1. **Evidence or trail**: what was checked and how the process unfolded.
+2. **Verification result**: which assertion was accepted, about whom, and by which method.
+3. **Usage decision**: whether that result is sufficient for the current operation.
 
-Một kết quả có thể đủ để gửi thông báo thông thường nhưng chưa đủ để liên kết hai tài khoản hoặc khôi phục quyền quản trị. Chính sách sử dụng không nên bị ẩn trong một cờ dùng chung.
+A result may be sufficient to send routine notifications yet insufficient to link two accounts or recover administrative privileges. Usage policies should not be hidden inside a shared flag.
 
-### 5.2. Ghi nhận mức bảo đảm theo tiêu chí rõ ràng
+### 5.2. Recording assurance levels by explicit criteria
 
-Nếu hệ thống dùng nhãn như `basic` hoặc `enhanced`, phải mô tả cụ thể quy trình và điều kiện của từng nhãn. Không nên giả định “mức 2” của nhà cung cấp A tương đương “mức 2” của nhà cung cấp B.
+If the system uses labels such as `basic` or `enhanced`, it must document the concrete workflow and conditions for each label. Do not assume provider A's "level 2" is equivalent to provider B's "level 2."
 
-Ứng dụng cần biết nguồn nào được chấp nhận cho loại claim nào và yêu cầu nào. Việc ánh xạ mức bảo đảm là một phần của chính sách tin cậy, không chỉ là so sánh hai chuỗi giống nhau.
+The application must know which source is accepted for which claim types and requirements. Mapping assurance levels is part of trust policy, not simply comparing two matching strings.
 
-## 6. Quy trình minh họa: xác minh và đổi email
+## 6. Illustrative workflow: verifying and changing email
 
-Giả sử tài khoản `account-81` đã có email A được xác minh. Người dùng muốn đổi sang email B.
+Suppose account `account-81` already has a verified email A. The user wants to change to email B.
 
-Mục tiêu của quy trình là chứng minh khả năng nhận thử thách tại **B**, gắn đúng kết quả với **chủ thể đang đổi email**, đồng thời không làm sai trạng thái của A khi B còn chờ xác minh.
+The goal of the workflow is to prove the ability to receive challenges at **B**, bind the result accurately to the **subject changing the email**, and avoid corrupting A's status while B is still pending verification.
 
-### 6.1. Tách email hiện tại và email đang chờ
+### 6.1. Separating current email and pending email
 
-Một trạng thái có thể là:
+A state representation could be:
 
 ```text
 subjectId: identity-42
@@ -249,42 +249,42 @@ pendingEmailVersion: 4
 pendingVerification: challenge-209
 ```
 
-Không nên ghi B đè lên A rồi giữ nguyên cờ `emailVerified = true`. Cách làm đó sẽ gắn kết quả của A sang giá trị chưa được kiểm chứng là B.
+Do not overwrite A with B while keeping the `emailVerified = true` flag. That approach attaches A's result to the unverified value B.
 
-Tùy sản phẩm, có thể tạm thời giữ A làm kênh liên hệ đang hoạt động cho tới khi hoàn tất chuyển đổi. Chính sách phải xác định rõ khi nào A ngừng được dùng và B bắt đầu được dùng cho đăng nhập, thông báo hoặc khôi phục.
+Depending on the product, A may temporarily remain the active contact channel until the transition completes. Policy must clearly define when A stops being used and B begins being used for sign-in, notifications, or recovery.
 
-### 6.2. Các bước chính
+### 6.2. Main steps
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Dịch vụ tài khoản
-    participant M as Kênh email mới
-    participant V as Kho trạng thái xác minh
-    U->>A: Yêu cầu đổi email sang B
-    A->>A: Kiểm tra phiên và điều kiện thay đổi
-    A->>V: Tạo thử thách gắn với chủ thể, B và phiên bản
-    A->>M: Gửi thử thách có thời hạn
-    U->>A: Hoàn thành thử thách
-    A->>V: Kiểm tra bằng chứng, thời hạn và trạng thái dùng
-    A->>A: Đối chiếu B với yêu cầu đổi email hiện tại
-    A->>V: Tiêu thụ thử thách và ghi kết quả nhất quán
-    A-->>U: Thông báo kết quả chuyển đổi
+    participant U as User
+    participant A as Account Service
+    participant M as New Email Channel
+    participant V as Verification State Store
+    U->>A: Request email change to B
+    A->>A: Check session and change preconditions
+    A->>V: Create challenge bound to subject, B, and version
+    A->>M: Send time-limited challenge
+    U->>A: Complete challenge
+    A->>V: Verify proof, expiration, and usage status
+    A->>A: Match B against current email change request
+    A->>V: Consume challenge and record result consistently
+    A-->>U: Notify transition outcome
 ```
 
-Trong quy trình này:
+In this workflow:
 
-- Người dùng không tự đặt trạng thái xác minh qua payload.
-- Thử thách gắn với đúng chủ thể, giá trị đích, mục đích và phiên bản thay đổi.
-- Thử thách có thời hạn; việc thử sai hoặc gửi lại cần được kiểm soát.
-- Bằng chứng bí mật cần được bảo vệ; với token ngẫu nhiên do server cấp, có thể lưu giá trị băm phù hợp để kiểm tra thay vì lưu nguyên token.
-- Việc đánh dấu đã dùng và chuyển trạng thái phải chống xử lý lặp hoặc chạy đua.
+- The user does not set verification status themselves via payload.
+- The challenge is bound to the exact subject, target value, purpose, and change version.
+- Challenges have an expiration; incorrect attempts or resends must be controlled.
+- Secret proof must be protected; for server-issued random tokens, an appropriate hash can be stored for comparison instead of storing the raw token.
+- Marking as consumed and transitioning state must prevent replay or race conditions.
 
-Yêu cầu xác thực lại hoặc tăng mức xác thực trước khi đổi kênh quan trọng phụ thuộc chính sách rủi ro. Hoàn thành thử thách tại B chỉ chứng minh khả năng sử dụng B theo phương pháp đó; nó không tự chứng minh người yêu cầu có quyền sửa tài khoản đích.
+Whether re-authentication or step-up authentication is required before changing a critical channel depends on risk policy. Completing a challenge at B only proves ability to use B under that method; it does not by itself prove the requester has authority to modify the target account.
 
-### 6.3. Mã giả cho bước xác nhận
+### 6.3. Pseudocode for the confirmation step
 
-Đoạn sau mô tả trách nhiệm kiểm tra, không phải mã nguồn hoàn chỉnh hoặc yêu cầu phải dùng một công nghệ cụ thể:
+The following describes verification responsibilities, not complete source code or a requirement to use a specific technology:
 
 ```text
 function confirmPendingEmail(presentedChallengeId, presentedProof):
@@ -319,236 +319,236 @@ function confirmPendingEmail(presentedChallengeId, presentedProof):
     commit transaction
 ```
 
-Các điều kiện `require` chỉ cho phép tiếp tục khi kiểm tra thành công. Luồng thất bại phải không thay đổi email hoặc tạo kết quả xác minh thành công; số lần thử sai cần được ghi nhận theo cơ chế nhất quán phù hợp.
+The `require` conditions only allow proceeding when checks succeed. Failure paths must neither change the email nor create a successful verification result; failed attempt counts must be recorded via an appropriate consistent mechanism.
 
-Mã giả bỏ qua chi tiết gửi lại thử thách, giới hạn tần suất và giao diện báo lỗi. Những trách nhiệm đó vẫn cần được thiết kế khi triển khai.
+The pseudocode omits challenge resend details, rate limiting, and error UI. Those responsibilities still need to be designed during implementation.
 
-### 6.4. Vì sao phải gắn phiên bản?
+### 6.4. Why bind a version?
 
-Giả sử người dùng yêu cầu đổi A sang B, sau đó đổi ý và yêu cầu A sang C. Liên kết xác nhận B cũ vẫn có thể được mở sau đó.
+Suppose the user requests changing A to B, then changes their mind and requests A to C. The old confirmation link for B can still be opened later.
 
-Nếu hệ thống chỉ kiểm tra token “đúng” rồi đánh dấu email hiện tại là đã xác minh, kết quả của B có thể bị áp dụng nhầm cho C. Đối chiếu giá trị và phiên bản giúp ngăn việc đó. Chính sách gửi lại hoặc thay đổi địa chỉ cũng cần quy định thử thách cũ nào bị vô hiệu hóa.
+If the system only checks that the token is "valid" and marks the current email as verified, B's result could be mistakenly applied to C. Matching both value and version prevents that. Resend or address-change policies must also specify which old challenges are invalidated.
 
-### 6.5. Hết hạn thử thách khác với hết hiệu lực kết quả
+### 6.5. Challenge expiration differs from result expiration
 
-Thử thách có thời hạn để giới hạn cơ hội sử dụng bằng chứng đang chờ. Sau khi hoàn tất, kết quả xác minh có vòng đời riêng.
+A challenge has an expiration to limit the window for using pending proof. After completion, the verification result has its own lifecycle.
 
-Không nên dùng cùng một trường `expiresAt` mà không phân biệt nó là hạn của mã xác nhận, của kết quả xác minh hay của phiên đăng nhập. Ba thời hạn này phục vụ ba mục đích khác nhau.
+Do not use a single `expiresAt` field without distinguishing whether it is the expiration of the confirmation code, the verification result, or the login session. These three lifetimes serve three different purposes.
 
-## 7. Khi chấp nhận kết quả từ nhà cung cấp danh tính
+## 7. When accepting results from an identity provider
 
-Ứng dụng có thể nhận claim từ nhà cung cấp danh tính qua SSO hoặc cơ chế liên kết danh tính. Lúc này có hai lớp kiểm tra:
+An application may receive claims from an identity provider via SSO or identity federation mechanisms. There are two layers of checks here:
 
-1. Thông điệp có được chấp nhận đúng theo giao thức và quan hệ tin cậy không?
-2. Các claim trong thông điệp có ý nghĩa và mức bảo đảm phù hợp với mục đích sử dụng không?
+1. Is the message properly accepted according to the protocol and trust relationship?
+2. Do the claims inside the message have semantics and an assurance level suitable for the intended use?
 
-### 7.1. Kiểm tra thông điệp trước khi dùng claim
+### 7.1. Verify the message before using claims
 
-Việc giải mã một token để đọc JSON không phải là xác minh token. Thành phần nhận phải thực hiện quy trình kiểm tra của giao thức, thường bằng thư viện phù hợp và cấu hình đúng.
+Decoding a token to read JSON is not verifying the token. The receiving component must perform the protocol's verification procedure, typically using a suitable library and proper configuration.
 
-Tùy loại thông điệp và luồng, các kiểm tra liên quan có thể gồm nguồn phát hành, bên nhận dự kiến, thời hạn, bảo vệ mật mã và sự liên kết với yêu cầu đăng nhập ban đầu. Một chữ ký hợp lệ từ bên phát hành không được ứng dụng tin cậy vẫn không đủ để chấp nhận danh tính.
+Depending on the message type and flow, relevant checks may include issuer, intended audience, expiration, cryptographic protection, and binding to the initial login request. A valid signature from an issuer not trusted by the application is still not enough to accept the identity.
 
-Không nên lấy một trường do client tự gửi trong JSON rồi xử lý như claim đã được nhà cung cấp danh tính xác nhận.
+Do not take a field self-submitted by the client in JSON and treat it as a claim confirmed by the identity provider.
 
-### 7.2. Hiểu đúng `email_verified`
+### 7.2. Understanding `email_verified` correctly
 
-Trong OpenID Connect, có thể gặp claim `email_verified`. Giá trị `true` thể hiện nhà cung cấp danh tính khẳng định đã thực hiện bước xác minh quyền kiểm soát email theo ngữ nghĩa của claim đó.
+In OpenID Connect, you may encounter the `email_verified` claim. A value of `true` indicates that the identity provider asserts it performed an email-control verification step according to that claim's semantics.
 
-Khi dùng claim này, ứng dụng vẫn cần biết:
+When using this claim, the application still needs to know:
 
-- Claim có nằm trong thông điệp đã được kiểm tra đúng không?
-- Nhà cung cấp danh tính có được tin cậy cho loại khẳng định này không?
-- Email nào đi kèm kết quả và kết quả có phù hợp với dữ liệu hiện tại không?
-- Mục đích đang xử lý có cần bảo đảm mạnh hơn xác minh email không?
+- Is the claim inside a properly verified message?
+- Is the identity provider trusted for this type of assertion?
+- Which email accompanies the result and does it match current data?
+- Does the purpose being processed require stronger assurance than email verification?
 
-Không có claim không phải là có bằng chứng xác minh. `email_verified = true` cũng không chứng minh người dùng là quản trị viên tenant, nhân viên đang hoạt động hoặc có họ tên pháp lý như hồ sơ.
+Absence of the claim is not proof of verification. Nor does `email_verified = true` prove the user is a tenant administrator, an active employee, or holds the legal name on the profile.
 
-Claim này không có nghĩa toàn bộ danh tính đã trải qua identity proofing. Nó cũng không tự cung cấp thời điểm xác minh email nếu thông điệp không có thông tin tương ứng theo cơ chế đã thống nhất.
+This claim does not mean the entire identity underwent identity proofing. Nor does it automatically provide the email verification timestamp unless the message includes corresponding information under an agreed mechanism.
 
-### 7.3. Dùng định danh của bên phát hành đúng phạm vi
+### 7.3. Using the issuer's identifier in the right scope
 
-Ứng dụng thường ánh xạ danh tính liên kết dựa trên bên phát hành và định danh chủ thể mà bên đó cung cấp, thay vì lấy email làm khóa gốc.
+Applications typically map federated identities based on the issuer and the subject identifier provided by that issuer, rather than using email as the root key.
 
-Trong bối cảnh OIDC, cặp `iss` và `sub` có vai trò quan trọng trong ánh xạ này. Tuy nhiên, định danh chủ thể có thể có phạm vi theo ứng dụng hoặc nhóm ứng dụng tùy cấu hình. Không nên giả định một người luôn có cùng `sub` ở mọi client.
+In the OIDC context, the `iss` and `sub` pair plays a key role in this mapping. However, subject identifiers may be scoped per application or group of applications depending on configuration. Do not assume one person always has the same `sub` across all clients.
 
-Cần giữ nguyên ranh giới nguồn phát hành và quan hệ tin cậy khi ánh xạ. Chuỗi `sub` giống nhau từ hai bên phát hành khác nhau không chứng minh đó là cùng một chủ thể.
+Issuer boundaries and trust relationships must be preserved when mapping. Identical `sub` strings from two different issuers do not prove they are the same subject.
 
-### 7.4. Không tự động liên kết tài khoản chỉ vì trùng email
+### 7.4. Do not automatically link accounts just because emails match
 
-Giả sử tài khoản nội bộ có email `lan@example.invalid`. Một bên phát hành khác gửi một danh tính có cùng email. Việc trùng chuỗi email, kể cả có cờ đã xác minh, chưa tự trả lời được:
+Suppose an internal account has email `lan@example.invalid`. Another issuer sends an identity with the same email. Matching email strings, even with a verified flag, does not by itself answer:
 
-- Ai có thẩm quyền khẳng định quan hệ với tài khoản nội bộ?
-- Hai kết quả có cùng ý nghĩa, độ mới và nguồn tin cậy không?
-- Email có bị tái cấp hoặc dùng chung không?
-- Liên kết sẽ làm lộ dữ liệu hoặc quyền của tài khoản nào?
+- Who has authority to assert the relationship with the internal account?
+- Do both results share the same meaning, freshness, and trusted source?
+- Could the email have been reassigned or shared?
+- Which account's data or permissions would linking expose?
 
-Liên kết tài khoản cần một chính sách riêng, chẳng hạn chứng minh quyền kiểm soát các tài khoản liên quan hoặc một quy trình di chuyển có kiểm soát. Không nên để phép so sánh email tự quyết định việc hợp nhất danh tính và quyền.
+Account linking requires a dedicated policy, such as proving control over the involved accounts or a controlled migration process. Email comparison should not automatically decide identity and permission merges.
 
-## 8. Vòng đời của kết quả xác minh
+## 8. Lifecycle of a verification result
 
-Xác minh là một quá trình có thể thay đổi trạng thái. Một mô hình cục bộ có thể dùng:
+Verification is a process that can change state. A local model might use:
 
-| Trạng thái | Ý nghĩa minh họa |
+| Status | Illustrative meaning |
 | --- | --- |
-| `PENDING` | Đang chờ hoàn thành quy trình |
-| `VERIFIED` | Quy trình hoàn tất và kết quả được chấp nhận theo phạm vi đã ghi nhận |
-| `FAILED` | Một lần thực hiện không đạt điều kiện |
-| `EXPIRED` | Thử thách hoặc kết quả hết hạn theo loại đối tượng và chính sách tương ứng |
-| `REVOKED` | Kết quả bị thu hồi hoặc không còn được chấp nhận |
-| `SUPERSEDED` | Kết quả được thay bằng một phiên bản mới |
+| `PENDING` | Awaiting completion of the workflow |
+| `VERIFIED` | Workflow completed and result accepted within the recorded scope |
+| `FAILED` | An attempt failed to meet conditions |
+| `EXPIRED` | Challenge or result expired per the corresponding object type and policy |
+| `REVOKED` | Result was revoked or is no longer accepted |
+| `SUPERSEDED` | Result was replaced by a newer version |
 
-Các tên này là lựa chọn thiết kế của ví dụ. Không bắt buộc dùng chung một bảng trạng thái cho thử thách và kết quả; thường nên phân biệt chúng để tránh nhập nhằng.
+These names are illustrative design choices. It is not mandatory to share one status table for both challenges and results; they should usually be separated to avoid ambiguity.
 
-### 8.1. Những sự kiện cần xét lại kết quả
+### 8.1. Events that require re-evaluating a result
 
-- Giá trị thuộc tính thay đổi, chẳng hạn đổi email.
-- Nguồn có thẩm quyền thay đổi tư cách thành viên tổ chức.
-- Có dấu hiệu tài khoản hoặc kênh liên hệ bị chiếm đoạt.
-- Nguồn xác minh không còn được tin cậy cho loại claim đó.
-- Kết quả quá cũ so với yêu cầu của thao tác hiện tại.
-- Phát hiện quy trình trước đó gắn sai bằng chứng với chủ thể.
+- The attribute value changes, such as changing an email.
+- An authoritative source changes organizational membership.
+- There are signs the account or contact channel was compromised.
+- The verification source is no longer trusted for that claim type.
+- The result is too stale for the requirements of the current operation.
+- A prior workflow is discovered to have bound evidence to the wrong subject.
 
-Không phải mọi sự kiện đều làm mất hiệu lực mọi claim. Đổi email không tự làm sai ngày sinh đã được kiểm chứng; nghỉ việc không tự làm sai kết quả kiểm chứng tên. Cần cập nhật đúng phạm vi bị ảnh hưởng.
+Not every event invalidates every claim. Changing an email does not invalidate a verified date of birth; leaving a job does not invalidate a name verification result. Updates must target the exact affected scope.
 
-### 8.2. Lưu lịch sử nhưng không dùng lịch sử như trạng thái hiện tại
+### 8.2. Retain history without treating history as current state
 
-Một kết quả cũ có thể cần được giữ cho kiểm toán. Tuy nhiên, “từng được xác minh” khác với “đang có một kết quả được chấp nhận cho quyết định này”.
+An old result may need to be retained for auditing. However, "was once verified" differs from "currently has an accepted result for this decision."
 
-Mô hình tốt cho phép phân biệt:
-
-```text
-Đã xác minh email A trong quá khứ.
-Email hiện tại là B.
-Chưa có kết quả được chấp nhận cho B.
-```
-
-Nếu chỉ dùng trường `verifiedAt` ở cấp người dùng mà không gắn với giá trị, hệ thống dễ diễn giải lịch sử của A thành bằng chứng cho B.
-
-### 8.3. Phiên và token có thể mang trạng thái cũ
-
-Nếu phiên hoặc token chứa claim đã xác minh, việc cập nhật cơ sở dữ liệu không tự sửa mọi bản sao đang tồn tại.
-
-Cần xác định cơ chế cập nhật hoặc vô hiệu hóa phù hợp: thời hạn phiên, thời hạn token, kiểm tra trạng thái phía server hoặc cơ chế thu hồi mà kiến trúc hỗ trợ. Đối với quyết định nhạy cảm, phải biết ứng dụng đang dùng dữ liệu hiện tại hay một ảnh chụp trước đó.
-
-Việc một kết quả bị thu hồi có tác động đến phiên, kênh khôi phục hoặc quyền nào phải được định nghĩa rõ. Không nên giả định mọi thành phần tự đồng bộ tức thời.
-
-## 9. Dùng verified identity trong quyết định truy cập
-
-Kết quả xác minh là đầu vào của chính sách, không phải giấy phép truy cập chung.
-
-Ví dụ một quy tắc truy cập cổng nội bộ có thể yêu cầu đồng thời:
+A good model allows distinguishing:
 
 ```text
-Chủ thể đã được xác thực theo yêu cầu của thao tác.
-Tư cách thành viên tổ chức đang hoạt động, từ nguồn được chấp nhận.
-Chủ thể có quyền thực hiện action trong tenant tương ứng.
-Tài nguyên thuộc phạm vi mà chủ thể được cấp quyền.
-Các điều kiện phiên và ngữ cảnh khác đều đạt.
+Verified email A in the past.
+Current email is B.
+No accepted result exists for B yet.
 ```
 
-Email đã xác minh không thay thế các điều kiện này. RBAC có thể cung cấp quyền qua vai trò; ABAC có thể xét thêm claim và thuộc tính. Dù dùng cơ chế nào, phải giữ đúng ý nghĩa và độ mới của đầu vào.
+If only a user-level `verifiedAt` field is used without binding to a value, the system easily misinterprets A's history as evidence for B.
 
-### 9.1. Không đủ bằng chứng khác với đã xác minh thất bại
+### 8.3. Sessions and tokens can carry stale state
 
-Hệ thống nên phân biệt:
+If sessions or tokens contain verified claims, updating the database does not automatically fix every existing copy.
 
-- Chưa có kết quả xác minh.
-- Kết quả đã hết hạn hoặc không còn khớp thuộc tính.
-- Kết quả từ nguồn không được chấp nhận cho mục đích này.
-- Quy trình hiện tại thất bại.
-- Không lấy được dữ liệu do lỗi hạ tầng.
+Appropriate update or invalidation mechanisms must be defined: session lifetime, token lifetime, server-side status checks, or revocation mechanisms supported by the architecture. For sensitive decisions, you must know whether the application is using current data or a prior snapshot.
 
-Các tình huống đó có thể cần thông báo và cách xử lý khác nhau. Tuy nhiên, nếu thao tác bắt buộc có một kết quả xác minh được chấp nhận, việc không xác định được điều kiện đó không được tự biến thành cho phép.
+How a revoked result affects sessions, recovery channels, or permissions must be clearly defined. Do not assume all components synchronize instantaneously.
 
-### 9.2. Quyền xác nhận phải được kiểm soát riêng
+## 9. Using verified identity in access decisions
 
-Nếu có quy trình xác minh thủ công, thao tác phê duyệt kết quả cũng là một protected operation. Cần biết ai được xem bằng chứng, ai được phê duyệt, phê duyệt loại claim nào và trong phạm vi nào.
+A verification result is a policy input, not a blanket access pass.
 
-Không nên cấp cho mọi nhân viên hỗ trợ khả năng sửa trực tiếp `verified = true`. Một giao diện quản trị vẫn phải có kiểm tra quyền phía server, lý do thay đổi và dấu vết kiểm toán phù hợp.
+For example, an internal portal access rule might simultaneously require:
 
-## 10. Những lỗi thiết kế thường gặp
+```text
+Subject is authenticated as required for the operation.
+Organizational membership is active, from an accepted source.
+Subject has permission to perform action in the corresponding tenant.
+Resource is within the scope granted to the subject.
+Other session and context conditions are satisfied.
+```
 
-| Lỗi | Hệ quả | Nguyên tắc xử lý |
+A verified email does not replace these conditions. RBAC can supply permissions via roles; ABAC can additionally examine claims and attributes. Whichever mechanism is used, the exact meaning and freshness of inputs must be preserved.
+
+### 9.1. Insufficient evidence differs from failed verification
+
+The system should distinguish:
+
+- No verification result yet.
+- Result expired or no longer matches the attribute.
+- Result from a source not accepted for this purpose.
+- Current workflow failed.
+- Unable to retrieve data due to infrastructure error.
+
+These situations may require different messages and handling. However, if an operation requires an accepted verification result, failing to determine that condition must not default to allowing access.
+
+### 9.2. Confirmation authority must be controlled separately
+
+If there is a manual verification workflow, approving a result is also a protected operation. It must be known who can view evidence, who can approve, which claim types they can approve, and within what scope.
+
+Not every support agent should be granted the ability to directly edit `verified = true`. An administrative UI must still enforce server-side authorization checks, change reasons, and an appropriate audit trail.
+
+## 10. Common design mistakes
+
+| Mistake | Consequence | Handling principle |
 | --- | --- | --- |
-| Client gửi `verified: true` và server lưu nguyên | Người gọi tự tạo kết quả xác minh | Chỉ thành phần được ủy quyền mới tạo hoặc chuyển trạng thái xác minh |
-| Đổi email nhưng giữ cờ đã xác minh | Kết quả gắn nhầm giá trị | Ràng buộc kết quả với giá trị và phiên bản cụ thể |
-| Thử thách không gắn chủ thể hoặc mục đích | Dùng bằng chứng cho tài khoản hoặc thao tác khác | Ràng buộc chủ thể, giá trị, mục đích và thời hạn |
-| Token xác minh được dùng lại | Một bằng chứng tạo nhiều hiệu ứng ngoài dự kiến | Tiêu thụ một lần với kiểm soát đồng thời |
-| Tin mọi token có chữ ký đúng | Chấp nhận nguồn hoặc bên nhận không phù hợp | Kiểm tra đầy đủ theo giao thức và cấu hình tin cậy |
-| Trùng email thì hợp nhất tài khoản | Gộp nhầm danh tính, dữ liệu và quyền | Dùng quy trình liên kết tài khoản có bằng chứng phù hợp |
-| Đã xác minh thì cấp quyền rộng | Tăng đặc quyền ngoài mục đích | Vẫn kiểm tra action, resource, tenant và điều kiện quyền |
-| Không cập nhật khi nhân viên nghỉ việc | Quyền dựa trên quan hệ đã chấm dứt | Quản lý vòng đời claim và các quyền phụ thuộc |
-| Dùng mọi kết quả xác minh như nhau | Chấp nhận bằng chứng yếu cho yêu cầu mạnh | Định nghĩa chính sách theo claim, nguồn, phương pháp và độ mới |
+| Client sends `verified: true` and server saves it directly | Callers fabricate verification results | Only authorized components create or transition verification state |
+| Changing email while keeping the verified flag | Result bound to the wrong value | Bind result to a specific value and version |
+| Challenge not bound to subject or purpose | Using proof for another account or operation | Bind subject, value, purpose, and expiration |
+| Verification token reused | Single proof triggers multiple unintended effects | Consume once with concurrency control |
+| Trusting any token with a valid signature | Accepting inappropriate issuer or audience | Validate fully per protocol and trust configuration |
+| Merging accounts on matching email | Wrongly merging identities, data, and permissions | Use an account-linking workflow with appropriate evidence |
+| Granting broad permissions once verified | Privilege escalation beyond intended purpose | Still check action, resource, tenant, and permission conditions |
+| Not updating when an employee leaves | Permissions based on a terminated relationship | Manage claim lifecycle and dependent permissions |
+| Treating all verification results equally | Accepting weak evidence for strong requirements | Define policies by claim, source, method, and freshness |
 
-### 10.1. Khôi phục tài khoản có thể làm suy yếu toàn bộ bảo đảm
+### 10.1. Account recovery can undermine all assurances
 
-Một tài khoản được kiểm chứng kỹ lúc đăng ký vẫn có thể bị chiếm nếu quy trình khôi phục chỉ dựa vào thông tin công khai hoặc một kênh cũ không còn đáng tin.
+An account thoroughly verified at registration can still be taken over if the recovery workflow relies only on public information or an old channel that is no longer trustworthy.
 
-Phải xem xét vòng đời liên tục: đăng ký, xác minh, gắn thông tin xác thực, đăng nhập, đổi kênh liên hệ và khôi phục. Đường thay thế yếu hơn có thể cho phép một người khác tiếp quản tài khoản mà không trải qua quy trình ban đầu.
+The continuous lifecycle must be considered: registration, verification, binding credentials, sign-in, changing contact channels, and recovery. A weaker alternative path can allow someone else to take over the account without going through the initial process.
 
-Khi nhân viên hỗ trợ thay đổi kênh hoặc liên kết danh tính, quy trình đó cũng cần bằng chứng và thẩm quyền tương ứng với tác động.
+When support staff change channels or identity links, that workflow also requires evidence and authority commensurate with its impact.
 
-### 10.2. Thông báo lỗi và nhật ký cũng cần có phạm vi
+### 10.2. Error messages and logs also need scoping
 
-Thông báo quá chi tiết có thể tiết lộ email có tài khoản hay không hoặc trạng thái kiểm chứng của một người. Mức thông tin trả về phải phù hợp với đối tượng nhận và chính sách bảo vệ dữ liệu.
+Overly detailed messages can disclose whether an email has an account or a person's verification status. The level of detail returned must fit the recipient and data-protection policies.
 
-Nhật ký nội bộ có thể cần mã lý do để điều tra, nhưng không nên ghi mã xác nhận, token bí mật hoặc toàn bộ bằng chứng nhạy cảm. Kết quả xác minh có thể chứa dữ liệu cá nhân, vì vậy quyền đọc nhật ký và bản ghi này cũng cần được kiểm soát.
+Internal logs may need reason codes for investigation, yet should not record verification codes, secret tokens, or full sensitive evidence. Verification results can contain personal data, so read permissions for these logs and records must also be controlled.
 
-## 11. Bảo vệ dữ liệu trong quá trình xác minh
+## 11. Protecting data during verification
 
-Thu thập nhiều dữ liệu không tự làm kết quả xác minh đáng tin hơn. Hệ thống cần biết từng dữ liệu phục vụ bước kiểm tra nào và có thật sự cần giữ lại không.
+Collecting more data does not automatically make a verification result more trustworthy. The system needs to know which check each piece of data serves and whether it truly needs to be retained.
 
-Các quyết định thiết kế cần bao gồm:
+Design decisions should cover:
 
-- Chỉ thu bằng chứng phù hợp với mục đích và mức bảo đảm cần đạt.
-- Tách kết quả dùng trong vận hành khỏi bằng chứng nhạy cảm lưu riêng.
-- Giới hạn ai được xem, xử lý hoặc sửa bằng chứng và kết quả.
-- Xác định thời hạn lưu và cách xử lý khi kết thúc nhu cầu sử dụng.
-- Có dấu vết cho thao tác xem, phê duyệt hoặc thu hồi quan trọng.
-- Có đường xử lý trường hợp không hoàn thành được phương pháp thông thường, với tiêu chí và kiểm soát rõ ràng.
+- Collect only evidence suited to the purpose and required assurance level.
+- Separate operationally used results from separately stored sensitive evidence.
+- Restrict who can view, process, or modify evidence and results.
+- Define retention periods and handling when the business need ends.
+- Maintain trails for sensitive view, approval, or revocation operations.
+- Provide a fallback path when normal methods cannot be completed, with clear criteria and controls.
 
-Một `evidenceRef` không có nghĩa mọi dịch vụ được phép truy xuất bằng chứng gốc. Dịch vụ nghiệp vụ có thể chỉ cần kết quả phù hợp, còn tài liệu hoặc dữ liệu chi tiết nằm trong phạm vi truy cập hẹp hơn.
+Having an `evidenceRef` does not mean every service is allowed to retrieve the original evidence. Business services may only need the appropriate result, while documents or detailed data reside within a narrower access scope.
 
-## 12. Ví dụ tổng hợp
+## 12. Comprehensive example
 
-Lan tạo tài khoản trên cổng cộng tác của một doanh nghiệp. Xét các bước sau:
+Lan creates an account on an enterprise collaboration portal. Consider the following steps:
 
-| Bước | Điều hệ thống biết thêm | Điều chưa được tự suy ra |
+| Step | What the system learns | What is not automatically inferred |
 | --- | --- | --- |
-| Lan nhập họ tên và email | Có dữ liệu do người đăng ký khai báo | Họ tên hoặc email đã được kiểm chứng |
-| Lan hoàn thành thử thách email | Có kết quả về khả năng sử dụng email đó theo quy trình | Lan là nhân viên của doanh nghiệp |
-| Nguồn nhân sự xác nhận Lan đang hoạt động | Có khẳng định về quan hệ với tổ chức | Lan được xem mọi dự án |
-| Lan đăng nhập bằng cơ chế có MFA | Có thêm bảo đảm về lần xác thực theo cơ chế sử dụng | Mọi claim trên hồ sơ đều đã được kiểm chứng |
-| Quản trị viên giao vai trò cho dự án P | Có quyền trong phạm vi đã giao | Quyền tự mở rộng sang dự án Q |
-| Lan đổi sang email mới | Có yêu cầu thay đổi thuộc tính | Kết quả của email cũ tự áp dụng cho email mới |
-| Lan nghỉ việc | Quan hệ nhân sự cần được cập nhật theo nguồn có thẩm quyền | Các phiên và quyền ở mọi hệ thống đã tự bị thu hồi ngay lập tức |
+| Lan enters full name and email | Has registrant-declared data | That full name or email has been verified |
+| Lan completes email challenge | Has result regarding ability to use that email under the workflow | That Lan is an employee of the enterprise |
+| HR source confirms Lan is active | Has assertion about relationship with the organization | That Lan may view all projects |
+| Lan signs in with an MFA mechanism | Has additional assurance for the authentication event under the mechanism used | That every claim on the profile has been verified |
+| Admin assigns role for project P | Has permissions within the assigned scope | That permissions automatically extend to project Q |
+| Lan changes to a new email | Has an attribute change request | That the old email's result automatically applies to the new email |
+| Lan leaves the company | HR relationship must be updated from the authoritative source | That sessions and permissions across all systems were revoked instantaneously |
 
-Ví dụ cho thấy kết quả xác minh, trạng thái xác thực, quan hệ tổ chức và quyền truy cập phải phối hợp với nhau. Mỗi thành phần có nguồn, thời điểm và vòng đời riêng.
+The example shows that verification results, authentication status, organizational relationships, and access permissions must work together. Each component has its own source, timestamp, and lifecycle.
 
-## 13. Tự kiểm tra mức hiểu
+## 13. Self-check questions
 
-### Câu hỏi 1: Email đã xác minh có chứng minh tên thật không?
+### Question 1: Does a verified email prove a real name?
 
-**Trả lời:** Không. Nó hỗ trợ kết luận về email theo phương pháp đã dùng. Muốn tin họ tên đã được kiểm chứng, cần một kết quả và quy trình phù hợp cho claim đó.
+**Answer:** No. It supports a conclusion about the email under the method used. To trust that a full name has been verified, an appropriate result and process for that claim are required.
 
-### Câu hỏi 2: Một token được ký đúng có làm `verified = true` đáng tin không?
+### Question 2: Does a properly signed token make `verified = true` trustworthy?
 
-**Trả lời:** Chưa đủ. Cần kiểm tra thông điệp đúng theo giao thức, nguồn có được tin cậy không, claim `verified` có nghĩa gì và quy trình xác minh có đáp ứng mục đích đang xử lý không.
+**Answer:** Not enough on its own. You must validate the message per protocol, check whether the source is trusted, what the `verified` claim means, and whether the verification process satisfies the purpose being handled.
 
-### Câu hỏi 3: Hai tài khoản có cùng email đã xác minh có nên tự động gộp không?
+### Question 3: Should two accounts with the same verified email be automatically merged?
 
-**Trả lời:** Không nên quyết định chỉ từ sự trùng khớp đó. Cần kiểm soát việc liên kết, nguồn khẳng định, phạm vi danh tính và quyền đối với các tài khoản liên quan. Email có thể dùng chung, đổi chủ hoặc được tái cấp.
+**Answer:** You should not decide based solely on that match. Linking, asserting source, identity scope, and permissions for the involved accounts must be controlled. Emails can be shared, change owners, or be reassigned.
 
-### Câu hỏi 4: Xác minh từ năm trước còn dùng được không?
+### Question 4: Is a verification from last year still usable?
 
-**Trả lời:** Phụ thuộc claim, thay đổi đã xảy ra và chính sách độ mới. Cần biết kết quả còn khớp giá trị hiện tại không, có bị thu hồi không và thao tác hiện tại có chấp nhận phương pháp cũng như thời điểm đó không.
+**Answer:** It depends on the claim, changes that occurred, and freshness policy. You need to know whether the result still matches the current value, has not been revoked, and whether the current operation accepts that method and timestamp.
 
-### Câu hỏi 5: Một workload đã chứng minh được khóa riêng có được đọc mọi bí mật không?
+### Question 5: Can a workload that proved its private key read all secrets?
 
-**Trả lời:** Không. Chứng minh quan hệ với thông tin xác thực giúp nhận diện workload. Quyền đọc bí mật vẫn phải giới hạn theo danh tính, phạm vi tài nguyên và trách nhiệm của workload.
+**Answer:** No. Proving the relationship with credentials helps identify the workload. Secret-reading permissions must still be restricted by workload identity, resource scope, and responsibilities.
 
-## Kết luận
+## Conclusion
 
-Verified identity cần được hiểu qua các khẳng định cụ thể đã được kiểm chứng. Một kết quả hữu ích phải gắn đúng chủ thể, thuộc tính, giá trị, nguồn, phương pháp và thời điểm; đồng thời có vòng đời khi dữ liệu hoặc quan hệ tin cậy thay đổi.
+Verified identity must be understood through specific verified claims. A useful result must accurately bind subject, attribute, value, source, method, and timestamp, while having a lifecycle when data or trust relationships change.
 
-Khi giữ rõ những ranh giới đó, hệ thống có thể dùng kết quả xác minh làm đầu vào cho đăng nhập, liên kết danh tính, cấp phát tài khoản và chính sách truy cập. Xác thực phiên hiện tại và kiểm tra quyền trên tài nguyên vẫn là các trách nhiệm cần được thực hiện riêng trong toàn bộ vòng đời IAM.
+By keeping these boundaries clear, a system can use verification results as inputs for sign-in, identity linking, account provisioning, and access policy. Authenticating the current session and checking resource permissions remain separate responsibilities to be enforced throughout the entire IAM lifecycle.

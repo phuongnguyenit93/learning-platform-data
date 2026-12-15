@@ -1,47 +1,47 @@
-# Plugin: kiểm kê và bảo vệ bề mặt tấn công của tiện ích mở rộng
+# Plugin: inventorying and securing the extension attack surface
 
-**Plugin** là thành phần phần mềm mở rộng chức năng của một ứng dụng hoặc nền tảng thông qua một giao diện tích hợp được định nghĩa trước. Plugin có thể chạy trong tiến trình của ứng dụng, trong sandbox, trên máy chủ của nhà cung cấp, trong browser, IDE, CI/CD runner hoặc dưới dạng dịch vụ riêng giao tiếp qua API. Plugin thường được cài đặt từ marketplace, package registry, repository nội bộ hoặc do đội phát triển tự xây dựng.
+A **plugin** is a software component that extends the functionality of an application or platform through a predefined integration interface. Plugins can run inside the application's process, inside a sandbox, on a vendor's server, in a browser, IDE, CI/CD runner, or as a separate service communicating over an API. Plugins are typically installed from a marketplace, package registry, internal repository, or built by an internal development team.
 
-Trong quản lý bề mặt tấn công, **plugin surface** gồm catalog và nguồn phân phối, publisher, package/artifact, manifest, quyền được yêu cầu, cơ chế cài đặt và cập nhật, runtime, API, secret, dữ liệu mà plugin có thể đọc/ghi, network egress, callback/webhook và đường quản trị. Một plugin nhỏ có thể kế thừa quyền của host application hoặc nhận token có phạm vi rộng. Nếu plugin bị xâm phạm, lỗi trong plugin hoặc tài khoản publisher có thể trở thành đường truy cập vào dữ liệu, danh tính, mạng và tài nguyên của tổ chức.
+In attack surface management, the **plugin surface** encompasses the catalog and distribution source, publisher, package/artifact, manifest, requested permissions, installation and update mechanisms, runtime, APIs, secrets, data the plugin can read/write, network egress, callbacks/webhooks, and administration paths. A small plugin can inherit the host application's privileges or receive broadly scoped tokens. If a plugin is compromised, a flaw in the plugin or publisher account can become an access path into organizational data, identities, networks, and resources.
 
-Không thể kết luận plugin an toàn chỉ vì nó có mặt trong marketplace, có nhiều lượt cài đặt hoặc được ký. Chữ ký giúp xác minh nguồn phát hành theo trust policy; nó không chứng minh mã không có lỗ hổng hay publisher không bị xâm phạm. Cần xác định chính xác plugin làm gì, chạy ở đâu, được cấp quyền nào, giao tiếp với hệ thống nào và ai chịu trách nhiệm cho vòng đời của nó.
+One cannot conclude a plugin is safe merely because it appears in a marketplace, has many installations, or is signed. Signatures help verify the release source against a trust policy; they do not prove the code has no vulnerabilities or that the publisher has not been compromised. It is necessary to determine exactly what the plugin does, where it runs, which permissions it is granted, which systems it communicates with, and who is accountable for its lifecycle.
 
-## 1. Plugin trong bề mặt tấn công supply chain
+## 1. Plugins in the supply chain attack surface
 
-Plugin cho phép host application bổ sung chức năng mà không phải đưa toàn bộ mã tích hợp vào lõi sản phẩm. Ví dụ gồm extension của trình duyệt/IDE, plugin cho hệ thống quản trị nội dung, integration cho nền tảng SaaS, package mở rộng cho CI/CD, module của server, connector dữ liệu và add-on cho ứng dụng doanh nghiệp.
+Plugins allow a host application to add functionality without embedding all integration code into the core product. Examples include browser/IDE extensions, content management system plugins, SaaS platform integrations, CI/CD extension packages, server modules, data connectors, and enterprise application add-ons.
 
-Plugin có thể thực hiện các hoạt động sau:
+Plugins can perform the following activities:
 
-- Đọc hoặc thay đổi nội dung trong host application.
-- Truy cập file, workspace, repository, document hoặc database được host cung cấp.
-- Gọi API nội bộ hoặc dịch vụ bên thứ ba bằng credential được cấp.
-- Nhận event và thực thi callback khi có thay đổi.
-- Thêm endpoint, command, UI action, job hoặc webhook.
-- Đọc context người dùng, tenant, project hoặc session.
-- Gửi telemetry, log, dữ liệu nghiệp vụ hoặc file ra ngoài.
-- Tự cập nhật hoặc tải dependency trong lúc cài đặt/chạy.
+- Read or modify content inside the host application.
+- Access files, workspaces, repositories, documents, or databases provided by the host.
+- Call internal APIs or third-party services using granted credentials.
+- Receive events and execute callbacks upon changes.
+- Add endpoints, commands, UI actions, jobs, or webhooks.
+- Read user, tenant, project, or session contexts.
+- Send telemetry, logs, business data, or files externally.
+- Self-update or download dependencies during installation/execution.
 
-Plugin mở rộng attack surface vì nó tạo thêm code path, identity, package, quyền và luồng dữ liệu. Một plugin có quyền đọc mọi repository có thể làm tăng đáng kể tác động của một lỗi trong plugin. Một plugin có quyền quản trị workspace có thể thay đổi pipeline hoặc cấu hình production. Một plugin chỉ hiển thị UI vẫn có thể gửi dữ liệu đến server của publisher hoặc tạo request bằng session của người dùng.
+Plugins expand the attack surface because they add code paths, identities, packages, permissions, and data flows. A plugin with read access to all repositories can significantly amplify the impact of a bug inside the plugin. A plugin with workspace admin rights can alter pipelines or production configurations. A plugin that only renders UI can still transmit data to the publisher's server or issue requests using the user's session.
 
-### 1.1. Phân biệt plugin, extension, integration và connector
+### 1.1. Distinguishing plugins, extensions, integrations, and connectors
 
-Tên gọi khác nhau giữa các nền tảng. Về kiểm kê, cần quan tâm khả năng thực tế thay vì tên sản phẩm:
+Terminology varies across platforms. For inventorying, focus on actual capabilities rather than product names:
 
-| Loại | Cách hoạt động thường gặp | Bề mặt cần kiểm tra |
+| Type | Typical operation | Surface to inspect |
 |---|---|---|
-| In-process plugin | Nạp module vào tiến trình host | Quyền process, memory, filesystem và dependency |
-| Sandboxed extension | Chạy trong sandbox/runtime riêng | Permission grant, message bridge và sandbox escape |
-| Browser/IDE extension | Chạy trong browser hoặc editor | Host permissions, workspace/file access, token và network |
-| SaaS integration | Dịch vụ ngoài gọi API của host hoặc ngược lại | OAuth scope, webhook, data sharing và vendor identity |
-| CI/CD plugin/action | Chạy trong workflow hoặc runner | Runner state, secret, token permission và artifact integrity |
-| Server connector | Kết nối data source hoặc hệ thống nội bộ | Database/API credential, egress và tenant boundary |
-| Native module | Thư viện hoặc binary được nạp vào host | Quyền hệ điều hành, ABI, memory safety và update chain |
+| In-process plugin | Loads module into host process | Process privileges, memory, filesystem, and dependencies |
+| Sandboxed extension | Runs in a separate sandbox/runtime | Permission grants, message bridge, and sandbox escape |
+| Browser/IDE extension | Runs in browser or editor | Host permissions, workspace/file access, tokens, and network |
+| SaaS integration | External service calls host API or vice versa | OAuth scopes, webhooks, data sharing, and vendor identity |
+| CI/CD plugin/action | Runs inside workflows or runners | Runner state, secrets, token permissions, and artifact integrity |
+| Server connector | Connects data sources or internal systems | Database/API credentials, egress, and tenant boundaries |
+| Native module | Library or binary loaded into host | OS privileges, ABI, memory safety, and update chain |
 
-Một plugin có thể kết hợp nhiều kiểu: UI extension gửi request đến backend của publisher, backend dùng OAuth token để gọi SaaS API, rồi webhook kích hoạt một job khác. Inventory cần mô tả toàn bộ chuỗi đó.
+A single plugin can combine multiple models: a UI extension sends requests to a publisher's backend, the backend uses an OAuth token to call a SaaS API, and a webhook triggers another job. The inventory must describe that entire chain.
 
-## 2. Kiến trúc plugin và trust boundary
+## 2. Plugin architecture and trust boundaries
 
-Một kiến trúc điển hình gồm người quản trị hoặc người dùng chọn plugin, catalog cung cấp metadata và package, installer xác minh rồi cài plugin, runtime khởi tạo plugin và host cấp context/API theo quyền. Plugin có thể giao tiếp với dịch vụ bên ngoài hoặc gửi event về host.
+A typical architecture involves an administrator or user selecting a plugin, the catalog providing metadata and packages, the installer verifying and installing the plugin, the runtime initializing the plugin, and the host providing context/APIs according to permissions. The plugin may communicate with external services or send events back to the host.
 
 ```mermaid
 flowchart LR
@@ -58,379 +58,379 @@ flowchart LR
     F --> K
 ```
 
-Các trust boundary cần xác định:
+Trust boundaries to identify:
 
-- Từ marketplace/catalog đến package source và publisher.
-- Từ package đã tải đến installer và host runtime.
-- Từ host application đến plugin process/sandbox.
-- Từ plugin đến host API, file, secret và user context.
-- Từ plugin/backend đến dịch vụ bên thứ ba và mạng nội bộ.
-- Từ người dùng cài plugin đến admin/organization policy.
-- Từ pipeline build plugin đến package được phát hành.
-- Từ cơ chế auto-update đến plugin version đang chạy.
+- From marketplace/catalog to package source and publisher.
+- From downloaded package to installer and host runtime.
+- From host application to plugin process/sandbox.
+- From plugin to host APIs, files, secrets, and user context.
+- From plugin/backend to third-party services and internal networks.
+- From the user installing the plugin to admin/organization policy.
+- From the plugin build pipeline to the published package.
+- From the auto-update mechanism to the running plugin version.
 
-Plugin có thể chạy với quyền của người dùng hiện tại, quyền của host process hoặc service identity riêng. Ba mô hình này có tác động khác nhau. Cần xác minh runtime thực tế và không suy luận mức cô lập chỉ từ việc plugin chạy trong process/container riêng.
+A plugin can run with the current user's privileges, the host process's privileges, or a dedicated service identity. These three models have different impacts. Verify the actual runtime and do not infer isolation levels solely because a plugin runs in a separate process/container.
 
-## 3. Kiểm kê plugin surface
+## 3. Inventorying the plugin surface
 
-Inventory phải bao gồm plugin đang cài, plugin được phép cài, plugin đã bị vô hiệu hóa nhưng còn credential, plugin do đội nội bộ phát triển và integration chạy ngoài nền tảng. Một plugin có thể được cài ở cấp user, project, workspace, organization hoặc toàn hệ thống.
+The inventory must include installed plugins, approved plugins, disabled plugins that still hold credentials, internally developed plugins, and integrations running outside the platform. A plugin can be installed at the user, project, workspace, organization, or system-wide level.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Group | Fields to record | Questions to answer |
 |---|---|---|
-| Định danh | Plugin ID, name, version, host platform | Thành phần nào đang được sử dụng? |
-| Publisher | Organization, maintainer, contact, reputation | Ai chịu trách nhiệm phát hành? |
-| Source | Marketplace, registry, Git repository, internal feed | Package đến từ đâu? |
-| Artifact | Package digest, signature, provenance, build ID | Có thể xác minh đúng artifact không? |
-| Install scope | User, project, workspace, tenant, organization | Plugin được cài ở phạm vi nào? |
-| Runtime | In-process, sandbox, remote service, runner | Mã chạy ở đâu và dưới identity nào? |
-| Permissions | Host API, file, network, data, admin scope | Plugin có thể làm gì? |
-| Identity | User context, service account, OAuth client | Plugin gọi hệ thống bằng danh tính nào? |
-| Secrets | Token, key, certificate, secret reference | Credential nào được cấp và lưu ở đâu? |
-| Data flow | Source, destination, event, telemetry | Dữ liệu nào rời host? |
-| Network | Domains, IPs, ports, webhook, egress | Plugin giao tiếp với ai? |
-| Dependencies | Libraries, SDK, native module, transitive package | Thành phần nào ảnh hưởng runtime? |
-| Update | Auto-update, channel, version policy | Ai có thể thay đổi mã đang chạy? |
-| Operations | Owner, support, incident contact, SLA | Ai xử lý sự cố? |
-| Lifecycle | Active, disabled, deprecated, expiry | Khi nào cần rà soát hoặc gỡ bỏ? |
+| Identity | Plugin ID, name, version, host platform | Which component is in use? |
+| Publisher | Organization, maintainer, contact, reputation | Who is responsible for publishing? |
+| Source | Marketplace, registry, Git repository, internal feed | Where does the package come from? |
+| Artifact | Package digest, signature, provenance, build ID | Can the exact artifact be verified? |
+| Install scope | User, project, workspace, tenant, organization | At what scope is the plugin installed? |
+| Runtime | In-process, sandbox, remote service, runner | Where does the code run and under what identity? |
+| Permissions | Host APIs, files, network, data, admin scopes | What can the plugin do? |
+| Identity | User context, service account, OAuth client | Under which identity does the plugin call systems? |
+| Secrets | Tokens, keys, certificates, secret references | Which credentials are issued and where are they stored? |
+| Data flow | Source, destination, events, telemetry | What data leaves the host? |
+| Network | Domains, IPs, ports, webhooks, egress | Who does the plugin communicate with? |
+| Dependencies | Libraries, SDKs, native modules, transitive packages | Which components affect the runtime? |
+| Update | Auto-update, channel, version policy | Who can modify the running code? |
+| Operations | Owner, support, incident contact, SLA | Who handles incidents? |
+| Lifecycle | Active, disabled, deprecated, expiry | When is review or removal required? |
 
-### 3.1. Nguồn phát hiện
+### 3.1. Discovery sources
 
-Kết hợp plugin manager/marketplace, host application admin API, endpoint management, browser/IDE policy, package registry, software inventory, CI/CD configuration, OAuth application inventory, secret manager, network egress logs và audit trail. Đối chiếu danh sách được phê duyệt với plugin thực tế trên từng user/workspace/host.
+Combine plugin managers/marketplaces, host application admin APIs, endpoint management, browser/IDE policies, package registries, software inventories, CI/CD configurations, OAuth application inventories, secret managers, network egress logs, and audit trails. Reconcile the approved list against actual plugins across each user/workspace/host.
 
-Không chỉ kiểm tra plugin đang hoạt động. Plugin disabled có thể còn OAuth grant, API token, webhook hoặc dữ liệu đã chia sẻ. Plugin bị gỡ có thể vẫn còn service account, scheduled job hoặc callback. Ghi nhận cả plugin cài thủ công, plugin sideload, plugin nội bộ và extension được phân phối qua policy.
+Do not inspect only active plugins. Disabled plugins may still hold OAuth grants, API tokens, webhooks, or previously shared data. Uninstalled plugins may leave behind service accounts, scheduled jobs, or callbacks. Record manually installed plugins, sideloaded plugins, internal plugins, and policy-distributed extensions.
 
-### 3.2. Shadow plugin
+### 3.2. Shadow plugins
 
-Shadow plugin là plugin được cài hoặc sử dụng mà đội quản trị không biết hoặc chưa phê duyệt. Nó có thể xuất hiện qua marketplace cá nhân, package cài trực tiếp, extension browser hoặc integration do một team tự tạo. Phát hiện bằng inventory endpoint, admin audit, OAuth grants và network telemetry; không dựa duy nhất vào danh sách cài đặt trung tâm.
+A shadow plugin is a plugin installed or used without the administration team's knowledge or approval. It can appear via personal marketplaces, directly installed packages, browser extensions, or integrations built independently by a team. Detect them via endpoint inventories, admin audits, OAuth grants, and network telemetry; do not rely solely on central installation lists.
 
-## 4. Publisher, marketplace và nguồn package
+## 4. Publishers, marketplaces, and package sources
 
-Marketplace có thể cung cấp metadata, review, rating, quyền được yêu cầu và cơ chế ký. Tuy nhiên, marketplace là một nguồn phân phối, không phải bằng chứng bảo đảm an toàn. Publisher có thể bị chiếm tài khoản, package có thể bị thay đổi, dependency có thể bị cài cắm hoặc bản cập nhật mới có thể mở rộng quyền.
+Marketplaces can provide metadata, reviews, ratings, requested permissions, and signing mechanisms. However, a marketplace is a distribution channel, not a safety guarantee. Publisher accounts can be compromised, packages can be modified, dependencies can be tampered with, or new updates can expand permissions.
 
-Khi đánh giá publisher:
+When evaluating a publisher:
 
-- Xác minh danh tính tổ chức/nhà phát triển và kênh hỗ trợ chính thức.
-- Kiểm tra lịch sử phát hành, thay đổi maintainer và ownership transfer.
-- Xem quyền được yêu cầu và so sánh với chức năng công bố.
-- Kiểm tra security policy, vulnerability disclosure và quy trình phản hồi sự cố.
-- Xem dependency, build provenance, chữ ký và cách phát hành update.
-- Kiểm tra lịch sử CVE/advisory và thời gian khắc phục.
-- Xác định dịch vụ backend, subprocessor và dữ liệu được chia sẻ.
-- Đánh giá điều khoản retention, deletion, residency và sử dụng dữ liệu.
+- Verify organization/developer identity and official support channels.
+- Check release history, maintainer changes, and ownership transfers.
+- Review requested permissions and compare against advertised functionality.
+- Check security policies, vulnerability disclosure, and incident response processes.
+- Inspect dependencies, build provenance, signatures, and update release mechanisms.
+- Check CVE/advisory history and remediation timelines.
+- Identify backend services, subprocessors, and shared data.
+- Evaluate data retention, deletion, residency, and usage terms.
 
-Lượt cài đặt, đánh giá và huy hiệu marketplace chỉ là tín hiệu tham khảo. Không dùng chúng thay cho review quyền, data flow và bằng chứng supply chain.
+Installation counts, ratings, and marketplace badges are reference signals only. Do not use them as substitutes for reviewing permissions, data flows, and supply chain evidence.
 
-### 4.1. Package source và namespace
+### 4.1. Package sources and namespaces
 
-Ưu tiên catalog/registry được tổ chức kiểm soát hoặc nguồn chính thức đã xác minh. Với package nội bộ, bảo vệ namespace, quyền publish và quy trình transfer ownership. Tránh cài package từ tên gần giống plugin phổ biến hoặc link trong issue/chat mà không xác minh publisher. Pin version/digest khi nền tảng hỗ trợ và ghi rõ kênh stable/beta/nightly.
+Prefer organization-controlled catalogs/registries or verified official sources. For internal packages, protect namespaces, publish permissions, and ownership transfer processes. Avoid installing packages with names similar to popular plugins or links in issues/chats without verifying the publisher. Pin versions/digests where supported by the platform and specify stable/beta/nightly channels.
 
-### 4.2. Plugin nội bộ
+### 4.2. Internal plugins
 
-Plugin do nội bộ phát triển vẫn cần threat model, review code, kiểm tra dependency, signing, release process và owner. Không mặc định plugin nội bộ an toàn vì nằm trong repository private; contributor, build runner hoặc package registry có thể bị xâm phạm.
+Internally developed plugins still require threat modeling, code reviews, dependency checks, signing, release processes, and owners. Do not assume internal plugins are safe simply because they reside in private repositories; contributors, build runners, or package registries can be compromised.
 
-## 5. Manifest và permission model
+## 5. Manifests and permission models
 
-Manifest mô tả metadata, entry point, version, dependency và quyền plugin yêu cầu. Permission có thể là đọc file, sửa workspace, truy cập tab/browser, gọi host API, nhận event, quản lý user, truy cập repository hoặc gửi request đến domain bên ngoài.
+A manifest describes metadata, entry points, versions, dependencies, and permissions requested by the plugin. Permissions can include reading files, editing workspaces, accessing browser tabs, calling host APIs, receiving events, managing users, accessing repositories, or sending requests to external domains.
 
-Một manifest cần được rà soát theo nguyên tắc least privilege:
+A manifest must be reviewed under the principle of least privilege:
 
-- Quyền nào cần cho chức năng chính và quyền nào chỉ phục vụ tiện ích phụ?
-- Có thể thay quyền rộng bằng quyền theo resource hoặc thao tác không?
-- Quyền có được yêu cầu ngay khi cài hay chỉ khi người dùng gọi tính năng?
-- Có thể thu hồi từng permission mà không gỡ toàn bộ plugin không?
-- Permission có được mở rộng sau update mà không cần approval mới không?
-- Plugin có nhận dữ liệu hoặc event ngoài phạm vi user đang thao tác không?
-- Có quyền truy cập toàn bộ workspace/repository khi chỉ cần một project không?
+- Which permissions are essential for core functionality and which serve secondary conveniences?
+- Can broad permissions be replaced with resource- or action-specific permissions?
+- Are permissions requested immediately at install time or only when the user invokes a feature?
+- Can individual permissions be revoked without uninstalling the entire plugin?
+- Can permissions expand after an update without new approval?
+- Does the plugin receive data or events outside the scope of the user currently operating?
+- Does it hold access to an entire workspace/repository when only one project is needed?
 
-Không chấp nhận wildcard permission nếu chức năng có thể hoạt động với scope hẹp. Permission cần được mô tả bằng ngôn ngữ dễ hiểu cho admin/user và có thể đối chiếu với API thực tế mà plugin gọi.
+Reject wildcard permissions if functionality can operate with narrow scopes. Permissions must be described in clear terms for admins/users and reconcilable against the actual APIs called by the plugin.
 
-### 5.1. Permission khác nhau giữa host platforms
+### 5.1. Permission differences across host platforms
 
-Tên permission không đồng nghĩa giữa các nền tảng. `read`, `storage`, `host`, `workspace`, `repository` hoặc `admin` có thể bao phủ phạm vi rất khác nhau. Cần tra cứu semantics theo phiên bản host/plugin API đang sử dụng, ghi lại resource/action cụ thể và xác minh bằng telemetry hoặc policy test.
+Permission names are not synonymous across platforms. `read`, `storage`, `host`, `workspace`, `repository`, or `admin` can cover very different scopes. Look up semantics for the specific host/plugin API version in use, document exact resources/actions, and verify through telemetry or policy tests.
 
-### 5.2. Permission escalation khi cập nhật
+### 5.2. Permission escalation during updates
 
-Một plugin có thể ban đầu chỉ yêu cầu đọc dữ liệu, sau đó thêm quyền ghi hoặc truy cập domain mới. So sánh manifest và permission diff giữa các phiên bản. Nếu scope mở rộng, yêu cầu review và approval tương ứng; không tự động chấp nhận chỉ vì plugin đã được cài từ trước.
+A plugin may initially request only read access, then later add write permissions or access to new domains. Compare manifest and permission diffs across versions. If scope expands, require corresponding review and approval; do not automatically accept simply because the plugin was previously installed.
 
-## 6. Plugin runtime và isolation
+## 6. Plugin runtime and isolation
 
-Mức độ cô lập phụ thuộc host platform và kiểu plugin. Plugin in-process thường có thể truy cập API và tài nguyên của process theo quyền runtime; sandboxed plugin có thể bị giới hạn bởi capability broker; remote plugin chạy ở hạ tầng publisher nhưng vẫn nhận dữ liệu/token từ host.
+Isolation levels depend on the host platform and plugin type. In-process plugins can usually access process APIs and resources according to runtime privileges; sandboxed plugins can be constrained by a capability broker; remote plugins run on publisher infrastructure yet still receive data/tokens from the host.
 
-Các biện pháp theo kiến trúc:
+Architectural controls:
 
-- Ưu tiên sandbox/capability model với quyền được cấp tường minh.
-- Tách plugin có độ tin cậy khác nhau khỏi cùng process hoặc runner khi có thể.
-- Chạy dưới user/service identity riêng, không dùng quyền admin của host.
-- Giới hạn filesystem, process spawning, device, IPC và environment variable.
-- Giới hạn CPU, memory, thread, file descriptor và thời gian thực thi.
-- Áp dụng seccomp/LSM/container policy phù hợp khi plugin chạy trên server.
-- Không mount Docker socket, host filesystem hoặc credential store vào plugin nếu không cần.
-- Kiểm soát communication bridge giữa plugin và host bằng schema/API allowlist.
-- Thu hồi capability khi plugin bị disable hoặc uninstall.
+- Prefer sandbox/capability models with explicitly granted permissions.
+- Separate plugins of differing trust levels from sharing the same process or runner where possible.
+- Run under a dedicated user/service identity rather than host admin privileges.
+- Restrict filesystem, process spawning, devices, IPC, and environment variables.
+- Limit CPU, memory, threads, file descriptors, and execution time.
+- Apply appropriate seccomp/LSM/container policies when plugins run on servers.
+- Do not mount the Docker socket, host filesystem, or credential stores into plugins unless required.
+- Control the communication bridge between plugin and host using schema/API allowlists.
+- Revoke capabilities when a plugin is disabled or uninstalled.
 
-Container hoặc process riêng không tự bảo đảm isolation nếu dùng chung kernel, filesystem, socket hoặc identity có quyền rộng. Với remote plugin, cần đánh giá data residency, backend security và credential delegation giống một SaaS integration.
+A separate container or process does not automatically guarantee isolation if sharing the kernel, filesystem, sockets, or broad identities. For remote plugins, evaluate data residency, backend security, and credential delegation like a SaaS integration.
 
 ### 6.1. Host API broker
 
-Host API broker là lớp trung gian cho phép plugin yêu cầu một thao tác cụ thể thay vì truy cập tài nguyên trực tiếp. Broker cần xác thực plugin identity, kiểm tra permission theo resource/action, validate input, giới hạn rate và audit kết quả. Không để plugin tự khai báo user/tenant hoặc truyền object ID tùy ý mà host không kiểm tra quyền.
+A host API broker is an intermediary layer allowing plugins to request specific operations instead of directly accessing resources. The broker must authenticate plugin identity, check resource/action permissions, validate inputs, enforce rate limits, and audit results. Do not let plugins self-declare users/tenants or pass arbitrary object IDs without host authorization checks.
 
-### 6.2. Browser và IDE extension
+### 6.2. Browser and IDE extensions
 
-Browser/IDE extension có thể yêu cầu quyền đọc trang web, clipboard, tab, file workspace, terminal hoặc repository. Một extension có quyền đọc mọi trang có thể quan sát session/data nhạy cảm; extension IDE có quyền chạy task/terminal có thể thực thi mã trong workspace. Cần xem host permission, content script scope, command activation, workspace trust, update channel và khả năng extension gửi dữ liệu ra ngoài.
+Browser/IDE extensions may request permission to read web pages, clipboards, tabs, workspace files, terminals, or repositories. An extension able to read all pages can observe sensitive sessions/data; an IDE extension able to run tasks/terminals can execute code in the workspace. Inspect host permissions, content script scopes, command activation, workspace trust, update channels, and the extension's ability to exfiltrate data.
 
-## 7. Data flow và quyền truy cập dữ liệu
+## 7. Data flows and data access permissions
 
-Plugin có thể đọc dữ liệu từ host, biến đổi, lưu cache và gửi đến backend của publisher hoặc dịch vụ thứ ba. Cần lập bản đồ data flow để biết dữ liệu nào rời khỏi ranh giới tổ chức.
+Plugins can read data from the host, transform it, cache it, and send it to a publisher's backend or third-party service. Map data flows to know what data leaves organizational boundaries.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Plugin đọc dữ liệu nào: nội dung, metadata, file, message, user profile hay secret?
-- Dữ liệu đến từ user hiện tại, tenant hiện tại hay nhiều tenant?
-- Dữ liệu có được gửi đến publisher, analytics hoặc subprocessor không?
-- Có gửi toàn bộ document/repository trong khi chỉ cần metadata không?
-- Dữ liệu được mã hóa khi truyền và lưu trữ không?
-- Cache/log/telemetry có chứa PII, token hoặc nội dung nhạy cảm không?
-- Ai có thể truy cập dữ liệu sau khi plugin gửi đi?
-- Khi uninstall, dữ liệu ở backend plugin có được xóa theo yêu cầu không?
+- What data does the plugin read: content, metadata, files, messages, user profiles, or secrets?
+- Does the data come from the current user, current tenant, or multiple tenants?
+- Is data sent to the publisher, analytics, or subprocessors?
+- Is an entire document/repository sent when only metadata is needed?
+- Is data encrypted in transit and at rest?
+- Do caches/logs/telemetry contain PII, tokens, or sensitive content?
+- Who can access data after the plugin sends it?
+- Upon uninstallation, is data on the plugin backend deleted upon request?
 
 ### 7.1. Data minimization
 
-Chỉ cấp dữ liệu cần cho chức năng. Ưu tiên field/record scope, chọn resource cụ thể và lọc event ở host trước khi gửi. Không gửi toàn bộ workspace hoặc conversation nếu plugin chỉ cần một file hoặc một hành động. Pseudonymization có thể giảm khả năng nhận diện nhưng không phải lúc nào cũng loại bỏ dữ liệu cá nhân; cần xem khả năng liên kết lại.
+Provide only data necessary for functionality. Prefer field/record scopes, select specific resources, and filter events on the host before sending. Do not send an entire workspace or conversation if the plugin only needs one file or action. Pseudonymization can reduce identifiability but does not always eliminate personal data; consider re-identification risk.
 
-### 7.2. Tenant và user context
+### 7.2. Tenant and user context
 
-Với ứng dụng multi-tenant, plugin không được dùng tenant ID do client/plugin tự khai báo làm bằng chứng quyền. Host phải ràng buộc token và context với principal đã xác minh, kiểm tra object-level authorization và giới hạn dữ liệu theo tenant. Nếu một plugin backend phục vụ nhiều tổ chức, cần phân tách credential, storage và key theo tenant phù hợp.
+In multi-tenant applications, plugins must not use a client- or plugin-asserted tenant ID as proof of authorization. The host must bind tokens and context to a verified principal, enforce object-level authorization, and scope data by tenant. If a plugin backend serves multiple organizations, segregate credentials, storage, and keys per tenant accordingly.
 
-### 7.3. Dữ liệu nhạy cảm và secret
+### 7.3. Sensitive data and secrets
 
-Không chuyển password, private key, bearer token hoặc session cookie cho plugin nếu chức năng không thực sự cần. Nếu plugin cần OAuth access, cấp scope tối thiểu và token có thời hạn; ưu tiên token audience/resource-specific. Không để plugin ghi secret vào log, analytics, crash report hoặc cache không bảo vệ.
+Do not pass passwords, private keys, bearer tokens, or session cookies to plugins unless truly required for functionality. If a plugin needs OAuth access, grant minimal scopes and short-lived tokens; prefer audience/resource-specific tokens. Prevent plugins from writing secrets into logs, analytics, crash reports, or unprotected caches.
 
-## 8. OAuth, API token và delegated identity
+## 8. OAuth, API tokens, and delegated identity
 
-Plugin thường dùng OAuth hoặc API token để gọi host API và dịch vụ bên thứ ba. Consent screen cần mô tả rõ scope, client identity, redirect URI và dữ liệu được truy cập.
+Plugins commonly use OAuth or API tokens to call host APIs and third-party services. Consent screens must clearly describe scopes, client identity, redirect URIs, and accessed data.
 
-Kiểm soát cần có:
+Required controls:
 
-- Dùng OAuth authorization code flow với PKCE cho public client khi phù hợp.
-- Xác minh redirect URI chính xác; không cho redirect wildcard tùy ý.
-- Dùng state/nonce và kiểm tra issuer/audience theo giao thức.
-- Giới hạn scope theo resource/action, tránh scope admin hoặc wildcard.
-- Dùng access token ngắn hạn; refresh token được bảo vệ và rotation theo khả năng provider.
-- Không đặt token trong URL, browser local storage không bảo vệ hoặc log.
-- Ràng buộc token với user/tenant/resource và kiểm tra quyền ở mỗi API call.
-- Thu hồi grant/token khi uninstall, disable hoặc offboard publisher.
-- Tách OAuth client theo environment và plugin deployment.
+- Use the OAuth authorization code flow with PKCE for public clients where appropriate.
+- Verify exact redirect URIs; disallow arbitrary wildcard redirects.
+- Use `state`/`nonce` and validate issuer/audience per the protocol.
+- Restrict scopes by resource/action, avoiding admin or wildcard scopes.
+- Use short-lived access tokens; protect and rotate refresh tokens as supported by the provider.
+- Do not place tokens in URLs, unprotected browser local storage, or logs.
+- Bind tokens to users/tenants/resources and check permissions on every API call.
+- Revoke grants/tokens upon uninstall, disable, or publisher offboarding.
+- Separate OAuth clients per environment and plugin deployment.
 
-### 8.1. User-delegated và app-only permission
+### 8.1. User-delegated and app-only permissions
 
-User-delegated token hoạt động trong phạm vi quyền của user đã consent; app-only token có thể hoạt động bằng quyền của ứng dụng/service principal và có phạm vi rộng hơn. Cần ghi rõ plugin dùng loại nào. Không nâng app-only permission lên quyền tenant-wide chỉ để tránh yêu cầu consent người dùng.
+User-delegated tokens operate within the permissions of the consenting user; app-only tokens can operate with application/service principal privileges and hold broader scope. Document which type a plugin uses. Do not escalate app-only permissions to tenant-wide privileges merely to bypass user consent prompts.
 
-### 8.2. Consent và admin approval
+### 8.2. Consent and admin approval
 
-Với plugin được triển khai toàn tổ chức, admin cần xem publisher, scope, data flow, tenant impact và cách thu hồi. Consent nên gắn với phiên bản/plugin client đã kiểm tra; nếu publisher thay scope hoặc client identity, yêu cầu review lại. Người dùng cuối không nên tự cấp quyền admin-wide qua consent cá nhân.
+For organization-wide plugins, admins need visibility into publisher, scopes, data flows, tenant impact, and revocation steps. Consent should bind to the reviewed plugin version/client; if the publisher alters scopes or client identity, require re-review. End users should not be able to grant admin-wide privileges via personal consent.
 
-## 9. Network egress, callback và webhook
+## 9. Network egress, callbacks, and webhooks
 
-Plugin có thể mở kết nối outbound đến API của publisher, analytics, update server hoặc domain do cấu hình điều khiển. Một plugin bị xâm phạm có thể dùng egress để gửi dữ liệu ra ngoài hoặc truy cập dịch vụ nội bộ nếu network không được giới hạn.
+Plugins can open outbound connections to publisher APIs, analytics, update servers, or config-controlled domains. A compromised plugin can use egress to exfiltrate data or access internal services if the network is unrestricted.
 
-Các kiểm soát:
+Controls:
 
-- Ghi nhận domain, port, protocol và mục đích của từng luồng egress.
-- Allowlist destination khi kiến trúc hỗ trợ; giới hạn outbound của server/plugin runner.
-- Chặn truy cập metadata service, loopback, link-local và private network nếu không cần.
-- Kiểm tra DNS resolution và redirect khi plugin fetch URL do user/config cung cấp.
-- Dùng TLS với certificate/hostname validation.
-- Webhook receiver xác minh signature, timestamp và chống replay.
-- Giới hạn webhook event type, tenant, payload size và retry.
-- Không cho plugin mở listener/public endpoint ngoài thiết kế được duyệt.
-- Theo dõi destination mới, traffic tăng đột biến và DNS anomaly.
+- Document domains, ports, protocols, and purposes of each egress flow.
+- Allowlist destinations where supported by architecture; restrict outbound traffic from servers/plugin runners.
+- Block access to metadata services, loopback, link-local, and private networks unless necessary.
+- Verify DNS resolution and redirects when plugins fetch user/config-supplied URLs.
+- Use TLS with certificate/hostname validation.
+- Webhook receivers must verify signatures, timestamps, and prevent replay.
+- Limit webhook event types, tenants, payload sizes, and retries.
+- Prevent plugins from opening unapproved listeners/public endpoints outside design.
+- Monitor new destinations, traffic spikes, and DNS anomalies.
 
-Nếu plugin có chức năng fetch URL, import document hoặc preview link, cần đánh giá SSRF. Validate URL sau parse chuẩn, kiểm tra DNS/IP, redirect và egress policy; không dựa chỉ vào blocklist hostname.
+If a plugin has URL fetch, document import, or link preview features, assess SSRF. Validate URLs after canonical parsing, inspect DNS/IPs, redirects, and egress policies; do not rely solely on hostname blocklists.
 
-## 10. Plugin dependency và software supply chain
+## 10. Plugin dependencies and software supply chain
 
-Plugin thường phụ thuộc thư viện, SDK, native binary, package manager hoặc remote service. Một dependency bị xâm phạm có thể thay đổi hành vi plugin mà publisher không sửa mã ứng dụng chính.
+Plugins often depend on libraries, SDKs, native binaries, package managers, or remote services. A compromised dependency can alter plugin behavior without the publisher modifying main application code.
 
-Kiểm soát:
+Controls:
 
-- Lock dependency và pin version/digest/commit theo khả năng hệ sinh thái.
-- Dùng registry/namespace được quản lý; tránh dependency confusion và typosquatting.
-- Kiểm tra dependency bắc cầu và package post-install script.
-- Quét lỗ hổng và license; theo dõi advisory sau khi cài.
-- Dùng SBOM để ghi nhận thành phần trong plugin artifact.
-- Xác minh chữ ký và provenance của release nếu publisher cung cấp.
-- Bảo vệ build runner, signing key và release credential của plugin.
-- Không tải mã động từ URL mutable khi plugin chạy, trừ khi có kiểm soát và xác minh riêng.
-- Có quy trình xử lý dependency bị compromise và phát hành bản thay thế.
+- Lock dependencies and pin versions/digests/commits as supported by the ecosystem.
+- Use managed registries/namespaces; prevent dependency confusion and typosquatting.
+- Inspect transitive dependencies and package post-install scripts.
+- Scan for vulnerabilities and licenses; monitor advisories post-installation.
+- Use SBOMs to record components inside plugin artifacts.
+- Verify release signatures and provenance if provided by the publisher.
+- Protect plugin build runners, signing keys, and release credentials.
+- Do not dynamically load code from mutable URLs at plugin runtime without dedicated controls and verification.
+- Maintain a process to handle compromised dependencies and issue replacements.
 
-Plugin marketplace có thể đóng gói dependency nhưng không nhất thiết hiển thị toàn bộ build input. Với plugin quan trọng, yêu cầu publisher cung cấp SBOM, vulnerability disclosure, build provenance hoặc bằng chứng tương đương theo mức rủi ro.
+Plugin marketplaces may bundle dependencies without displaying all build inputs. For critical plugins, require publishers to provide SBOMs, vulnerability disclosures, build provenance, or equivalent evidence commensurate with risk.
 
-## 11. Signing, integrity và xác minh artifact
+## 11. Signing, integrity, and artifact verification
 
-Package signing giúp xác minh artifact được ký bởi một key hoặc publisher được tin cậy. Integrity check giúp phát hiện package bị thay đổi. Provenance mô tả nguồn và quy trình build. Những bằng chứng này bổ sung cho nhau nhưng không chứng minh mã không có lỗ hổng.
+Package signing helps verify an artifact was signed by a trusted key or publisher. Integrity checks detect package tampering. Provenance describes the source and build process. These pieces of evidence complement one another but do not prove code is vulnerability-free.
 
-Khi cài hoặc cập nhật plugin:
+When installing or updating a plugin:
 
-- Lấy package từ source đã đăng ký.
-- Xác minh publisher identity và signature theo trust store chính thức.
-- So sánh digest với metadata/release record đáng tin cậy.
-- Kiểm tra version, platform compatibility và permission diff.
-- Ghi package digest, signer, version, timestamp và install actor.
-- Từ chối package không rõ nguồn hoặc integrity verification thất bại.
-- Bảo vệ trust store và quy trình thêm publisher/key mới.
-- Xác minh lại khi restore từ cache, mirror hoặc backup.
+- Fetch packages from registered sources.
+- Verify publisher identity and signature against official trust stores.
+- Compare digests against trusted metadata/release records.
+- Verify version, platform compatibility, and permission diffs.
+- Record package digest, signer, version, timestamp, and install actor.
+- Reject packages from unknown sources or failing integrity verification.
+- Protect the trust store and the process for adding new publishers/keys.
+- Re-verify when restoring from cache, mirror, or backup.
 
-Không tự động tin chữ ký nếu key không được gắn với publisher đã xác minh hoặc key đã bị thu hồi. Khi publisher chuyển quyền sở hữu hoặc thay signing key, cần xác minh ngoài băng và đánh giá lại trust.
+Do not automatically trust a signature if the key is not bound to a verified publisher or if the key has been revoked. When a publisher transfers ownership or rotates signing keys, verify out-of-band and re-evaluate trust.
 
-## 12. Cài đặt, phê duyệt và quản trị plugin
+## 12. Installation, approval, and plugin governance
 
-Quyền cài plugin có thể cho phép thực thi code hoặc cấp quyền truy cập dữ liệu. Tổ chức cần quyết định ai được cài, cài ở phạm vi nào và loại plugin nào được phép.
+Plugin installation privileges can enable code execution or grant data access. Organizations must decide who can install plugins, at what scope, and which plugin types are allowed.
 
-Các kiểm soát:
+Controls:
 
-- Dùng allowlist plugin/publisher cho môi trường có dữ liệu nhạy cảm.
-- Hạn chế sideload hoặc cài package từ URL tùy ý.
-- Yêu cầu admin approval cho plugin có quyền rộng hoặc triển khai toàn organization.
-- Tách quyền cài đặt khỏi quyền quản trị host application.
-- Dùng policy để chặn plugin không được duyệt hoặc version quá cũ.
-- Kiểm tra permission diff khi cài lần đầu và khi update.
-- Có quy trình exception với owner, lý do, scope và expiry.
-- Ghi audit actor, plugin ID/version, package digest, scope và consent.
-- Có thể disable/revoke plugin tập trung khi có sự cố.
+- Use plugin/publisher allowlists for environments with sensitive data.
+- Restrict sideloading or installing packages from arbitrary URLs.
+- Require admin approval for broadly privileged or organization-wide plugins.
+- Separate installation rights from host application administration rights.
+- Enforce policies to block unapproved plugins or outdated versions.
+- Inspect permission diffs at initial install and during updates.
+- Maintain an exception process with owner, justification, scope, and expiry.
+- Audit actor, plugin ID/version, package digest, scope, and consent.
+- Support centralized disabling/revoking of plugins during incidents.
 
-### 12.1. Cài theo user và cài toàn tổ chức
+### 12.1. User-level vs. organization-wide installation
 
-Plugin cài theo user có thể chỉ truy cập dữ liệu user đó, nhưng vẫn có thể dùng session hoặc dữ liệu được chia sẻ. Plugin cài toàn tổ chức thường có blast radius lớn hơn, đặc biệt khi dùng app-only permission hoặc admin consent. Không suy ra phạm vi quyền chỉ từ nơi plugin được cài; kiểm tra token và host API scope thực tế.
+User-installed plugins may only access that user's data, yet can still leverage sessions or shared data. Organization-wide plugins typically carry a larger blast radius, especially when using app-only permissions or admin consent. Do not infer permission scope solely from where a plugin is installed; verify actual tokens and host API scopes.
 
-### 12.2. Quy trình phê duyệt
+### 12.2. Approval workflow
 
-Review nên ghi nhận chức năng, publisher, permissions, data flow, dependencies, runtime, update policy, support contact, retention và cách thu hồi. Với plugin có quyền đọc repository, mail, document hoặc tenant-wide data, cần security/privacy review theo chính sách tổ chức.
+Reviews should document functionality, publisher, permissions, data flows, dependencies, runtime, update policy, support contact, retention, and revocation procedures. For plugins able to read repositories, email, documents, or tenant-wide data, require security/privacy reviews per organizational policy.
 
-## 13. Update channel và quản lý phiên bản
+## 13. Update channels and version management
 
-Auto-update giúp nhận bản vá nhanh nhưng cũng là đường đưa mã mới vào runtime. Nếu update server hoặc publisher bị chiếm, plugin có thể tự nhận phiên bản độc hại. Nếu tắt update hoàn toàn, plugin có thể giữ lỗ hổng đã biết.
+Auto-updates deliver patches quickly but are also a vector for introducing new code into runtime. If an update server or publisher is compromised, a plugin may pull a malicious version automatically. If updates are disabled completely, a plugin may retain known vulnerabilities.
 
-Một chính sách cập nhật cần:
+An update policy must:
 
-- Phân biệt stable, beta, preview và nightly channel.
-- Pin hoặc giới hạn version trong môi trường quan trọng khi phù hợp.
-- Kiểm tra signature, digest và publisher mỗi lần update.
-- So sánh permission/manifest/dependency diff.
-- Thử bản mới trên pilot group hoặc staging trước rollout rộng.
-- Theo dõi crash, network, API call và data access sau update.
-- Có cơ chế rollback đến package đã xác minh nếu host hỗ trợ.
-- Ghi nhận version thực tế trên từng user/host/workspace.
-- Thu hồi release hoặc block version bị xâm phạm.
+- Distinguish stable, beta, preview, and nightly channels.
+- Pin or restrict versions in critical environments where appropriate.
+- Verify signatures, digests, and publishers on every update.
+- Compare permission/manifest/dependency diffs.
+- Test new versions on a pilot group or staging prior to broad rollout.
+- Monitor crashes, network traffic, API calls, and data access post-update.
+- Support rolling back to a verified package if supported by the host.
+- Record actual versions across each user/host/workspace.
+- Revoke releases or block compromised versions.
 
-Không coi rollback là đủ nếu plugin đã gửi dữ liệu ra ngoài hoặc tạo credential mới. Khi nghi ngờ compromise, cần revoke token, webhook, session và quyền đã cấp, sau đó điều tra dữ liệu bị truy cập.
+Do not treat rollback as sufficient if a plugin has exfiltrated data or created new credentials. When compromise is suspected, revoke tokens, webhooks, sessions, and granted permissions, then investigate accessed data.
 
-## 14. Runtime configuration và feature exposure
+## 14. Runtime configuration and feature exposure
 
-Plugin có thể nhận config từ host, file local, environment variable, remote service hoặc admin console. Cần xác định precedence và nguồn tin cậy. Không cho user-controlled config thay đổi endpoint, secret reference hoặc permission scope mà không validation.
+Plugins can receive configuration from the host, local files, environment variables, remote services, or admin consoles. Determine precedence and trusted sources. Prevent user-controlled configs from altering endpoints, secret references, or permission scopes without validation.
 
-Các điểm cần kiểm tra:
+Points to check:
 
-- Plugin có thể tự tải module hoặc script khác không?
-- Có thể đổi API base URL, telemetry destination hoặc update channel không?
-- Có thể bật debug mode hoặc logging nhạy cảm không?
-- Có thể nhận event từ tenant khác không?
-- Có thể sửa host setting hoặc security policy không?
-- Config có schema/version và validation không?
-- Runtime có áp dụng thay đổi atomically và audit không?
+- Can the plugin dynamically load other modules or scripts?
+- Can it alter API base URLs, telemetry destinations, or update channels?
+- Can it enable debug mode or sensitive logging?
+- Can it receive events from other tenants?
+- Can it modify host settings or security policies?
+- Does the config have schema/versioning and validation?
+- Does the runtime apply changes atomically and audit them?
 
-Không để plugin tự cấp thêm quyền cho chính nó. Permission grant phải được host/admin policy kiểm soát, không phụ thuộc vào cấu hình do plugin cung cấp.
+Never let a plugin grant itself additional permissions. Permission grants must be controlled by host/admin policy, independent of plugin-supplied configuration.
 
-## 15. Logging, telemetry và giám sát hành vi
+## 15. Logging, telemetry, and behavior monitoring
 
-Cần quan sát plugin đang thực hiện hành vi gì và liệu hành vi đó có phù hợp với chức năng đã phê duyệt. Audit của host cần ghi cài đặt, update, permission grant, API call nhạy cảm và uninstall. Runtime telemetry có thể ghi network destination, file access hoặc event usage tùy nền tảng.
+Organizations need visibility into what plugins are doing and whether their behavior aligns with approved functionality. Host audits must record installs, updates, permission grants, sensitive API calls, and uninstalls. Runtime telemetry can record network destinations, file access, or event usage depending on the platform.
 
-Thông tin nên ghi nhận:
+Information to record:
 
-- Plugin ID, version, publisher, package digest và runtime instance.
-- User/admin actor, install scope và approval/exception reference.
-- Permission được yêu cầu, cấp, thay đổi hoặc thu hồi.
-- OAuth client/grant/scope và thời điểm token được cấp/thu hồi.
-- API/resource action nhạy cảm và tenant context đã xác minh.
-- Network destination, protocol, volume và event type theo policy.
-- Update channel, previous/new version và signature result.
-- Crash, runtime error, resource usage và sandbox violation.
-- Uninstall/disable event và trạng thái cleanup.
+- Plugin ID, version, publisher, package digest, and runtime instance.
+- User/admin actor, install scope, and approval/exception reference.
+- Permissions requested, granted, modified, or revoked.
+- OAuth client/grant/scope and token issuance/revocation timestamps.
+- Sensitive API/resource actions and verified tenant context.
+- Network destinations, protocols, volumes, and event types per policy.
+- Update channel, previous/new version, and signature results.
+- Crashes, runtime errors, resource usage, and sandbox violations.
+- Uninstall/disable events and cleanup status.
 
-Không ghi token, session cookie, private key hoặc payload nhạy cảm vào log. Giới hạn telemetry theo mục đích và retention; dữ liệu quan sát cũng có thể chứa thông tin cá nhân.
+Do not write tokens, session cookies, private keys, or sensitive payloads into logs. Limit telemetry by purpose and retention; observational data may also contain personal information.
 
-Các cảnh báo hữu ích:
+Useful alerts:
 
-- Plugin mới được cài hoặc cài ở phạm vi organization.
-- Publisher, signer hoặc package digest thay đổi ngoài quy trình.
-- Permission được mở rộng sau update.
-- Plugin gọi API hoặc đọc dữ liệu ngoài baseline.
-- Destination/domain mới hoặc egress tăng đột biến.
-- OAuth grant mới, token scope tăng hoặc refresh token bất thường.
-- Plugin cố truy cập secret, file hoặc tenant ngoài scope.
-- Runtime crash, sandbox violation hoặc resource usage bất thường.
-- Plugin bị gỡ nhưng credential/webhook/service account còn tồn tại.
+- New plugin installed or installed at organization scope.
+- Publisher, signer, or package digest changes outside process.
+- Permissions expanded following an update.
+- Plugin calls APIs or reads data outside baseline.
+- New destinations/domains or sudden egress spikes.
+- New OAuth grants, expanded token scopes, or anomalous refresh token activity.
+- Plugin attempts to access secrets, files, or tenants outside scope.
+- Runtime crashes, sandbox violations, or abnormal resource usage.
+- Plugin uninstalled while credentials/webhooks/service accounts persist.
 
-## 16. Kiểm thử plugin có phạm vi
+## 16. Scoped plugin testing
 
-Kiểm thử cần xác định host application/version, plugin ID/version, publisher, user/project/tenant, permission, API và môi trường thuộc phạm vi. Dùng test tenant, tài khoản thử nghiệm và dữ liệu giả; không cài plugin chưa đánh giá vào môi trường chứa dữ liệu production.
+Testing must define the host application/version, plugin ID/version, publisher, user/project/tenant, permissions, APIs, and environments in scope. Use test tenants, test accounts, and synthetic data; do not install unevaluated plugins into environments holding production data.
 
-Các bước xác minh phù hợp:
+Appropriate verification steps:
 
-1. Đối chiếu plugin inventory với danh sách được phê duyệt và host runtime.
-2. Xác minh publisher, package source, signature, digest và release metadata.
-3. So sánh manifest/permission giữa các phiên bản.
-4. Kiểm tra plugin chỉ nhận scope/resource cần thiết.
-5. Xác minh user/tenant context không thể bị giả mạo để truy cập dữ liệu khác.
-6. Kiểm tra OAuth redirect URI, scope, token storage và revoke behavior.
-7. Quan sát network egress và xác minh destination theo policy.
-8. Kiểm tra dữ liệu telemetry/log có chứa PII, secret hoặc nội dung không cần thiết không.
-9. Kiểm tra sandbox, filesystem, process, workspace và host API boundary theo khả năng nền tảng.
-10. Thử update lên bản test và xác minh permission diff/approval/signature.
-11. Kiểm tra disable/uninstall có thu hồi token, webhook, scheduled task và cache không.
-12. Xác minh audit có actor, version, digest, scope và approval.
-13. Kiểm tra alert khi plugin gọi resource hoặc domain ngoài baseline.
+1. Reconcile the plugin inventory against the approved list and host runtime.
+2. Verify publisher, package source, signature, digest, and release metadata.
+3. Compare manifests/permissions across versions.
+4. Verify the plugin receives only necessary scopes/resources.
+5. Verify user/tenant context cannot be spoofed to access other data.
+6. Check OAuth redirect URIs, scopes, token storage, and revocation behavior.
+7. Observe network egress and verify destinations against policy.
+8. Check whether telemetry/log data contains PII, secrets, or unnecessary content.
+9. Test sandbox, filesystem, process, workspace, and host API boundaries as supported by the platform.
+10. Test updating to a test version and verify permission diff/approval/signature checks.
+11. Verify disable/uninstall revokes tokens, webhooks, scheduled tasks, and caches.
+12. Verify audits contain actor, version, digest, scope, and approval.
+13. Test alerts when a plugin calls out-of-baseline resources or domains.
 
-Không thử sandbox escape, exfiltrate dữ liệu thật hoặc gọi API tenant khác trên production. Dùng fixture và test environment để xác minh authorization, isolation và egress. Nếu cần kiểm thử mã plugin, dùng static/dynamic analysis trong môi trường cách ly và tuân thủ scope đã phê duyệt.
+Do not attempt sandbox escapes, exfiltrate real data, or call other tenants' APIs in production. Use fixtures and test environments to verify authorization, isolation, and egress. If plugin code inspection is required, use static/dynamic analysis in an isolated environment and adhere to approved scope.
 
-## 17. Attack path thường gặp
+## 17. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động có thể xảy ra |
+| Starting point | Weak condition | Potential impact path |
 |---|---|---|
-| Tài khoản publisher bị chiếm | Marketplace tự động phân phối update | Phát hành plugin độc hại → cài lên nhiều host |
-| Plugin có wildcard permission | Host không giới hạn API/file scope | Lỗi plugin → đọc hoặc sửa dữ liệu vượt nhu cầu |
-| OAuth grant rộng | Token tenant-wide hoặc app-only | Backend plugin truy cập nhiều dữ liệu tổ chức |
-| Browser/IDE extension bị xâm phạm | Có quyền đọc trang/workspace/terminal | Thu thập session hoặc mã nguồn → gửi ra ngoài |
-| Dependency bị cài cắm | Build không pin/verify package | Mã độc chạy trong plugin runtime |
-| Update channel mutable | Không kiểm tra signature/permission diff | Phiên bản mới mở rộng quyền hoặc thay behavior |
-| Remote plugin service bị chiếm | Host gửi dữ liệu/token cho backend | Dữ liệu tổ chức bị truy cập hoặc chuyển tiếp |
-| Webhook không xác minh | Không signature/replay protection | Event giả kích hoạt hành động hoặc import dữ liệu |
-| Plugin có SSRF/URL fetch | Egress không giới hạn | Truy cập metadata/private service từ host network |
-| Uninstall không revoke | Token/webhook vẫn hoạt động | Truy cập tiếp tục sau khi plugin bị gỡ |
+| Compromised publisher account | Marketplace auto-distributes updates | Malicious plugin published → installed across many hosts |
+| Plugin holds wildcard permissions | Host does not restrict API/file scopes | Plugin flaw → reads or modifies data beyond needs |
+| Broad OAuth grant | Tenant-wide or app-only token | Plugin backend accesses extensive organizational data |
+| Compromised browser/IDE extension | Access to pages/workspace/terminal | Harvests sessions or source code → exfiltrates externally |
+| Compromised dependency | Build does not pin/verify packages | Malware executes inside plugin runtime |
+| Mutable update channel | No signature/permission diff checks | New version expands permissions or alters behavior |
+| Compromised remote plugin service | Host sends data/tokens to backend | Organizational data accessed or forwarded |
+| Unverified webhooks | Missing signature/replay protection | Spoofed events trigger actions or import data |
+| Plugin with SSRF/URL fetch | Unrestricted egress | Accesses metadata/private services from host network |
+| Uninstall lacks revocation | Tokens/webhooks remain active | Access continues after plugin removal |
 
-Các đường này phụ thuộc kiến trúc và quyền thực tế. Một plugin chạy remote không trực tiếp có quyền filesystem của host nhưng vẫn có thể nhận token hoặc dữ liệu mà host gửi. Một plugin sandbox không có nghĩa mọi API do host expose đều an toàn; broker và authorization vẫn cần được kiểm tra.
+These paths depend on architecture and actual permissions. A remote plugin lacks direct host filesystem access yet can still receive tokens or data sent by the host. A sandboxed plugin does not mean every host-exposed API is safe; brokers and authorization still require verification.
 
-## 18. Ưu tiên phát hiện và hướng xử lý
+## 18. Detection prioritization and remediation guidance
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation |
 |---|---|---|
-| Plugin không rõ publisher/source | Khó xác minh mã và update | Disable theo quy trình, xác minh nguồn và thay bằng bản tin cậy |
-| Plugin yêu cầu wildcard/admin scope | Blast radius lớn khi bị xâm phạm | Giảm scope, giới hạn install và yêu cầu approval |
-| Management/API token nằm trong plugin client | Credential có thể bị trích xuất | Thu hồi/rotate và chuyển sang delegated identity phù hợp |
-| Plugin gửi dữ liệu đến domain không khai báo | Rò rỉ dữ liệu hoặc C2 | Chặn egress, điều tra data flow và publisher |
-| Không xác minh signature/digest | Package có thể bị thay trên đường phân phối | Enforce integrity verification và trusted publisher policy |
-| Auto-update không review permission diff | Quyền mở rộng ngoài ý muốn | Approval cho scope change và staged rollout |
-| Plugin dùng chung service account | Khó giới hạn và quy trách nhiệm | Identity riêng theo plugin/tenant/function |
-| Remote plugin nhận dữ liệu/secret quá mức | Vendor compromise gây lộ dữ liệu | Data minimization, token scope hẹp và contract controls |
-| Không có tenant binding server-side | Truy cập chéo tenant | Context đã xác minh và object-level authorization |
-| Webhook không có signature/replay control | Event giả hoặc lặp | Xác minh chữ ký, timestamp, nonce/event ID |
-| Plugin disabled nhưng OAuth grant còn hiệu lực | Credential vẫn cho phép truy cập | Revoke grant/token và xóa webhook/service account |
-| Không có owner hoặc expiry | Plugin cũ không được rà soát | Gán owner, review date và lifecycle policy |
+| Unknown publisher/source plugin | Difficult to verify code and updates | Disable per process, verify source, and replace with trusted version |
+| Plugin requests wildcard/admin scope | Large blast radius upon compromise | Reduce scope, restrict installation, and require approval |
+| Management/API tokens inside plugin client | Credentials can be extracted | Revoke/rotate and switch to appropriate delegated identity |
+| Plugin sends data to undeclared domain | Data leakage or C2 | Block egress, investigate data flow and publisher |
+| Unverified signature/digest | Package may be tampered with in transit | Enforce integrity verification and trusted publisher policy |
+| Auto-update without permission diff review | Unintended privilege expansion | Require approval for scope changes and staged rollout |
+| Plugins sharing a service account | Difficult to restrict and attribute | Separate identities per plugin/tenant/function |
+| Remote plugin receives excessive data/secrets | Vendor compromise exposes data | Data minimization, narrow token scopes, and contractual controls |
+| Missing server-side tenant binding | Cross-tenant access | Verified context and object-level authorization |
+| Webhooks lack signature/replay controls | Spoofed or replayed events | Verify signatures, timestamps, and nonces/event IDs |
+| Disabled plugin has active OAuth grants | Credentials still allow access | Revoke grants/tokens and delete webhooks/service accounts |
+| Missing owner or expiry | Stale plugins go unreviewed | Assign owner, review date, and lifecycle policy |
 
-Ưu tiên cao với plugin có quyền admin, đọc dữ liệu nhạy cảm, truy cập repository/workspace, quản lý identity, chạy trên CI runner hoặc gửi dữ liệu đến dịch vụ ngoài. Plugin ít quyền vẫn cần kiểm tra update source, data flow và dependency.
+Prioritize plugins holding admin privileges, reading sensitive data, accessing repositories/workspaces, managing identities, running on CI runners, or transmitting data to external services. Low-privilege plugins still require checking update sources, data flows, and dependencies.
 
-## 19. Ví dụ inventory và approval policy
+## 19. Example inventory and approval policy
 
-Ví dụ YAML sau mô tả plugin tích hợp quản lý issue với quyền đọc/ghi một project cụ thể. Các giá trị chỉ minh họa cấu trúc inventory.
+The following YAML example describes an issue-management integration plugin with read/write access to a specific project. Values illustrate inventory structure only.
 
 ```yaml
 plugin:
@@ -482,11 +482,11 @@ plugin:
     status: active
 ```
 
-Metadata trên không tự chứng minh permission hoặc network control đang được enforce. Cần xác minh manifest, token grant, runtime API calls, DNS/egress và audit từ host thực tế. Nếu plugin yêu cầu thêm quyền hoặc đổi publisher, phải đánh giá lại trước khi update.
+The metadata above does not by itself prove permissions or network controls are enforced. Verify manifests, token grants, runtime API calls, DNS/egress, and audits from the actual host. If the plugin requests additional permissions or changes publisher, re-evaluate prior to updating.
 
-## 20. Ví dụ quy trình cấp quyền tối thiểu
+## 20. Example least-privilege authorization flow
 
-Pseudocode sau minh họa host kiểm tra plugin identity và permission trước khi cấp một thao tác. API thực tế phụ thuộc nền tảng:
+The pseudocode below illustrates the host checking plugin identity and permissions before granting an operation. Actual APIs depend on the platform:
 
 ```python
 def invoke_plugin_action(plugin_id, principal, resource_id, action, payload):
@@ -516,53 +516,53 @@ def invoke_plugin_action(plugin_id, principal, resource_id, action, payload):
     return result
 ```
 
-Đây là cấu trúc minh họa. Trong triển khai thật, cần chống race condition giữa kiểm tra và thực thi, giới hạn payload/rate, xác minh plugin runtime identity và không để plugin tự quyết định tenant hoặc permission. Artifact verification cần gắn với version đang chạy, không chỉ package name.
+This is an illustrative structure. In production implementations, prevent race conditions between check and execution, enforce payload/rate limits, verify plugin runtime identity, and never let the plugin determine tenant or permissions. Artifact verification must bind to the running version, not solely the package name.
 
-## 21. Vòng đời và quản lý thay đổi
+## 21. Lifecycle and change management
 
-Plugin có thể thay đổi owner, publisher, permission, dependency, endpoint, backend service hoặc update channel. Gỡ plugin khỏi UI không nhất thiết thu hồi OAuth grant, token, webhook hay dữ liệu đã gửi. Vì vậy, lifecycle cần bao phủ cả host và hệ thống bên ngoài.
+Plugins can change owners, publishers, permissions, dependencies, endpoints, backend services, or update channels. Removing a plugin from the UI does not necessarily revoke OAuth grants, tokens, webhooks, or previously sent data. Therefore, the lifecycle must cover both the host and external systems.
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
-1. **Đề xuất:** ghi mục đích, ứng dụng host, owner và nhóm người dùng.
-2. **Inventory:** xác minh publisher, source, artifact, version và dependency.
-3. **Threat model:** xác định runtime, permission, identity, data flow và network.
-4. **Privacy/security review:** đánh giá dữ liệu, subprocessor, retention và quyền truy cập.
-5. **Phê duyệt:** giới hạn install scope, permission và update policy.
-6. **Cài đặt:** xác minh signature/digest, ghi audit và cấp token tối thiểu.
-7. **Vận hành:** theo dõi version, permission, egress, API call và incident.
-8. **Cập nhật:** so sánh manifest, dependency, publisher và artifact; thử trên pilot group.
-9. **Rà soát:** xác minh owner, business need, grant, endpoint và exception expiry.
-10. **Gỡ bỏ:** disable plugin, revoke OAuth/token, xóa webhook/job, thu hồi secret và xử lý dữ liệu theo policy.
+1. **Proposal:** record purpose, host application, owner, and user group.
+2. **Inventory:** verify publisher, source, artifact, version, and dependencies.
+3. **Threat model:** identify runtime, permissions, identity, data flows, and network.
+4. **Privacy/security review:** evaluate data, subprocessors, retention, and access rights.
+5. **Approval:** restrict install scope, permissions, and update policy.
+6. **Installation:** verify signature/digest, record audit, and grant minimal tokens.
+7. **Operations:** monitor versions, permissions, egress, API calls, and incidents.
+8. **Updates:** compare manifest, dependencies, publisher, and artifacts; test on a pilot group.
+9. **Review:** verify owner, business need, grants, endpoints, and exception expiries.
+10. **Removal:** disable plugin, revoke OAuth/tokens, delete webhooks/jobs, revoke secrets, and handle data per policy.
 
-Các thay đổi cần kích hoạt review gồm publisher transfer, signer rotation, permission expansion, dependency lớn, backend endpoint mới, thay đổi data category, install scope mới, SDK/API version change và incident/advisory. Ngoại lệ cần owner, lý do, scope, kiểm soát bù và ngày hết hạn.
+Changes triggering re-review include publisher transfers, signer rotations, permission expansions, major dependencies, new backend endpoints, data category changes, new install scopes, SDK/API version changes, and incidents/advisories. Exceptions require an owner, justification, scope, compensating controls, and expiration date.
 
-## 22. Checklist kiểm kê plugin
+## 22. Plugin inventory checklist
 
-- [ ] Đã liệt kê plugin theo user, project, workspace, tenant và organization.
-- [ ] Đã phát hiện plugin sideload, shadow plugin, plugin nội bộ và plugin disabled.
-- [ ] Publisher, package source, owner và support contact được xác minh.
-- [ ] Version, digest, signature, provenance và dependency được ghi nhận.
-- [ ] Manifest và permission được review theo chức năng thực tế.
-- [ ] Permission wildcard/admin được hạn chế và có approval riêng.
-- [ ] Permission diff được kiểm tra mỗi lần update.
-- [ ] Runtime model, sandbox và host API broker được hiểu rõ.
-- [ ] Plugin chạy dưới identity riêng hoặc quyền user được giới hạn đúng scope.
-- [ ] Data flow, telemetry, backend service và subprocessor được lập bản đồ.
-- [ ] Tenant/user context được xác minh server-side; object-level authorization được enforce.
-- [ ] Secret/token không bị nhúng vào plugin package, log hoặc client storage không bảo vệ.
-- [ ] OAuth redirect, scope, token lifetime, storage và revocation được kiểm soát.
-- [ ] Network egress, webhook, callback và URL fetch được allowlist/validate.
-- [ ] Dependency được pin, quét và theo dõi advisory; SBOM có khi phù hợp.
-- [ ] Package signature/digest được xác minh từ trust source đáng tin.
-- [ ] Cài đặt toàn organization cần admin/security approval theo policy.
-- [ ] Auto-update có channel, staged rollout, permission review và rollback.
-- [ ] Audit ghi install/update/permission/API/disable/uninstall và actor.
-- [ ] Có cảnh báo cho destination mới, scope expansion và hành vi bất thường.
-- [ ] Uninstall thu hồi token, webhook, service account và scheduled job liên quan.
-- [ ] Plugin có owner, review date, expiry và quy trình incident/offboarding.
-- [ ] Kiểm thử chỉ dùng host, plugin, account, tenant và dữ liệu thuộc phạm vi được duyệt.
+- [ ] Plugins listed across user, project, workspace, tenant, and organization levels.
+- [ ] Sideloaded plugins, shadow plugins, internal plugins, and disabled plugins discovered.
+- [ ] Publishers, package sources, owners, and support contacts verified.
+- [ ] Versions, digests, signatures, provenance, and dependencies recorded.
+- [ ] Manifests and permissions reviewed against actual functionality.
+- [ ] Wildcard/admin permissions restricted and subject to separate approval.
+- [ ] Permission diffs inspected on every update.
+- [ ] Runtime model, sandbox, and host API broker clearly understood.
+- [ ] Plugins run under dedicated identities or properly scoped user permissions.
+- [ ] Data flows, telemetry, backend services, and subprocessors mapped.
+- [ ] Tenant/user context verified server-side; object-level authorization enforced.
+- [ ] Secrets/tokens not embedded in plugin packages, logs, or unprotected client storage.
+- [ ] OAuth redirects, scopes, token lifetimes, storage, and revocation controlled.
+- [ ] Network egress, webhooks, callbacks, and URL fetches allowlisted/validated.
+- [ ] Dependencies pinned, scanned, and monitored for advisories; SBOM present where appropriate.
+- [ ] Package signatures/digests verified against trusted sources.
+- [ ] Organization-wide installations require admin/security approval per policy.
+- [ ] Auto-updates use channels, staged rollouts, permission reviews, and rollbacks.
+- [ ] Audits log installs/updates/permissions/APIs/disables/uninstalls and actors.
+- [ ] Alerts exist for new destinations, scope expansions, and anomalous behaviors.
+- [ ] Uninstallation revokes related tokens, webhooks, service accounts, and scheduled jobs.
+- [ ] Plugins have owners, review dates, expiries, and incident/offboarding processes.
+- [ ] Testing uses only approved hosts, plugins, accounts, tenants, and data in scope.
 
-## Kết luận
+## Conclusion
 
-Plugin mở rộng chức năng nhưng đồng thời thêm mã, dependency, danh tính, quyền và luồng dữ liệu vào hệ thống. Kiểm kê cần xác định publisher, nguồn package, manifest, runtime, permission, OAuth grant, secret, network egress, backend và update channel. Cần cấp quyền tối thiểu, tách tenant context, bảo vệ host API broker, xác minh artifact và permission diff, giới hạn egress, theo dõi hành vi và thu hồi đầy đủ credential khi disable/uninstall. Marketplace, chữ ký và sandbox là các lớp hỗ trợ; chúng không thay thế việc đánh giá chức năng, data flow và quyền thực tế. Khi mỗi plugin có owner, mục đích, phạm vi, bằng chứng integrity và vòng đời rõ ràng, tổ chức có thể giảm nguy cơ plugin trở thành đường truy cập ngoài kiểm soát vào dữ liệu và hạ tầng.
+Plugins extend functionality while introducing code, dependencies, identities, permissions, and data flows into the system. Inventorying must identify publishers, package sources, manifests, runtimes, permissions, OAuth grants, secrets, network egress, backends, and update channels. Enforce least privilege, isolate tenant contexts, protect host API brokers, verify artifacts and permission diffs, restrict egress, monitor behavior, and thoroughly revoke credentials when disabling/uninstalling. Marketplaces, signatures, and sandboxes are supporting layers; they do not replace evaluating actual functionality, data flows, and privileges. When every plugin has a clear owner, purpose, scope, integrity evidence, and lifecycle, an organization can reduce the risk of plugins becoming an uncontrolled access vector to data and infrastructure.

@@ -1,95 +1,95 @@
 # Configuration validation
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Configuration validation là việc kiểm tra một cấu hình có thỏa mãn các ràng buộc đã đặc tả trước khi hệ thống sử dụng cấu hình đó. Trong chương Configuration security, mục tiêu bảo mật là ngăn một thay đổi cấu hình làm mất xác thực, mở rộng quyền truy cập, sử dụng sai nguồn định danh, bỏ sót nhật ký bắt buộc hoặc làm hệ thống không thể phục hồi an toàn.
+Configuration validation is the checking of whether a configuration satisfies specified constraints before the system uses that configuration. In the Configuration security chapter, the security goal is to prevent a configuration change from disabling authentication, expanding access permissions, using the wrong identity source, omitting mandatory logs, or leaving the system unable to recover securely.
 
-Một file YAML đọc được chưa chứng minh cấu hình an toàn. Giá trị `session.maxLifetimeSeconds: 86400` có thể đúng kiểu số nguyên nhưng vượt giới hạn phiên mà hệ thống chấp nhận. Hai giá trị hợp lệ riêng lẻ cũng có thể mâu thuẫn, chẳng hạn thời gian hết hạn do không hoạt động lớn hơn thời gian sống tối đa của phiên.
+A readable YAML file does not prove a configuration is secure. A value like `session.maxLifetimeSeconds: 86400` may be a valid integer yet exceed the session limit accepted by the system. Two individually valid values can also conflict, such as an idle timeout exceeding the maximum session lifetime.
 
-Trong đặc tả yêu cầu bảo mật, validation phải trả lời được:
+In a security requirements specification, validation must answer:
 
-- Cấu hình nào được phép tồn tại trong từng ngữ cảnh triển khai?
-- Ràng buộc nào được kiểm tra bằng máy, tại điểm nào?
-- Điều gì xảy ra khi một cấu hình không hợp lệ hoặc không thể xác minh?
-- Bằng chứng nào cho thấy đúng cấu hình đã được kiểm tra và kích hoạt?
+- Which configurations are permitted to exist in each deployment context?
+- Which constraints are machine-checked, and at what point?
+- What happens when a configuration is invalid or cannot be verified?
+- What evidence shows that the right configuration was validated and activated?
 
-Bài học dùng ví dụ một dịch vụ xử lý đơn hàng. Các con số và chính sách bên dưới là **hợp đồng minh họa cho dịch vụ này**, cần được lựa chọn lại theo mô hình đe dọa và nhu cầu vận hành của hệ thống thực tế.
+This lesson uses an order-processing service as an example. The numbers and policies below are **illustrative contracts for this service** and must be re-selected based on the threat model and operational needs of the actual system.
 
-## 2. Từ rủi ro đến bất biến cấu hình
+## 2. From risks to configuration invariants
 
-Rủi ro cấu hình thường xuất phát từ lỗi thao tác, cách diễn giải khác nhau giữa các công cụ, nguồn ghi đè không được kiểm soát hoặc quyền sửa cấu hình bị lạm dụng.
+Configuration risks often stem from operational mistakes, differing interpretations across tools, uncontrolled override sources, or abuse of configuration modification permissions.
 
-| Tình huống | Hậu quả có thể xảy ra | Bất biến cần đặc tả |
+| Scenario | Possible consequence | Invariant to specify |
 | --- | --- | --- |
-| Một biến môi trường đặt `requireAuthentication=false` | Người chưa xác thực gọi API được bảo vệ | Mọi cấu hình hoạt động của dịch vụ phải yêu cầu xác thực cho API được bảo vệ |
-| Đổi nhà phát hành token sang địa chỉ do người sửa tự chọn | Hệ thống tin token không thuộc miền định danh dự kiến | Issuer và audience phải thuộc tập được phê duyệt cho môi trường triển khai |
-| Tăng thời gian sống phiên vượt chính sách | Phiên bị đánh cắp có hiệu lực lâu hơn mức chấp nhận | Thời gian sống phải dương và không vượt mức tối đa được phê duyệt |
-| Tắt audit để xử lý sự cố | Mất dấu vết hành vi đặc quyền | Các sự kiện audit bắt buộc phải có tuyến ghi đáp ứng chính sách |
-| Hai thành phần hiểu khóa YAML trùng khác nhau | Kiểm tra và chạy sử dụng hai giá trị khác nhau | Khóa trùng bị từ chối ngay khi phân tích từng nguồn |
-| Chỉ cập nhật được một phần cấu hình đang chạy | Xác thực và phân quyền dùng các phiên bản không tương thích | Kích hoạt toàn bộ một snapshot đã kiểm tra như một đơn vị |
-| Khôi phục bản cũ chứa khóa đã thu hồi | Quay lại trạng thái không còn an toàn | Rollback phải được đánh giá theo chính sách và trạng thái thu hồi hiện tại |
+| An environment variable sets `requireAuthentication=false` | Unauthenticated callers invoke protected APIs | Every active configuration of the service must require authentication for protected APIs |
+| Changing the token issuer to an editor-chosen address | System trusts tokens outside the intended identity domain | Issuer and audience must belong to the approved set for the deployment environment |
+| Increasing session lifetime beyond policy | Stolen sessions remain valid longer than acceptable | Lifetime must be positive and not exceed the approved maximum |
+| Disabling audit to troubleshoot an incident | Loss of trail for privileged actions | Mandatory audit events must have a logging route meeting policy |
+| Two components interpret duplicate YAML keys differently | Validation and runtime use two different values | Duplicate keys are rejected immediately when parsing each source |
+| Only part of the running configuration gets updated | Authentication and authorization use incompatible versions | Activate an entire validated snapshot as a single unit |
+| Restoring an old version containing a revoked key | Reverting to an insecure state | Rollback must be evaluated against current policy and revocation status |
 
-Một yêu cầu tốt nêu điều kiện, hành vi bắt buộc và bằng chứng kiểm tra được. “Cấu hình phải an toàn” chưa đủ. “Dịch vụ từ chối kích hoạt cấu hình có `access.defaultDecision` khác `deny`; kiểm thử phải xác nhận phiên bản đang chạy không thay đổi khi cập nhật bị từ chối” là một yêu cầu có thể xác minh.
+A good requirement states conditions, mandatory behavior, and testable evidence. "Configuration must be secure" is insufficient. "The service rejects activating a configuration whose `access.defaultDecision` differs from `deny`; tests must confirm the running version does not change when an update is rejected" is a verifiable requirement.
 
-Validator cũng có giới hạn tin cậy. Nếu cùng một chủ thể có thể tùy ý sửa cả cấu hình ứng viên lẫn bộ quy tắc phê duyệt, họ có thể làm cho thay đổi nguy hiểm vượt qua kiểm tra. Quyền sửa schema, chính sách, danh sách cho phép và chương trình validation cần được bảo vệ tương ứng với ảnh hưởng của chúng.
+Validators also have trust boundaries. If the same principal can arbitrarily modify both the candidate configuration and the approval ruleset, they can push dangerous changes past validation. Permissions to modify schemas, policies, allowlists, and validation code must be protected proportionally to their impact.
 
-## 3. Những lớp kiểm tra cần phân biệt
+## 3. Validation layers to distinguish
 
-### 3.1. Cú pháp và giới hạn đầu vào
+### 3.1. Syntax and input limits
 
-Parser cần phát hiện tài liệu sai cú pháp, khóa trùng và cấu trúc vượt giới hạn cho phép. Đặc tả phải giới hạn kích thước tài liệu, độ sâu lồng nhau, độ dài chuỗi và số phần tử theo khả năng của hệ thống. Nếu dùng YAML, cần cấu hình parser để không khởi tạo đối tượng tùy ý từ tag và kiểm soát việc mở rộng alias.
+The parser must detect malformed documents, duplicate keys, and structures exceeding permitted limits. The specification must bound document size, nesting depth, string length, and element counts according to system capacity. If YAML is used, configure the parser not to instantiate arbitrary objects from tags and control alias expansion.
 
-Kiểm tra khóa trùng phải diễn ra **trước khi parser làm mất thông tin đó**. Một schema chạy trên map đã bị ghi đè không thể phát hiện chắc chắn rằng nguồn ban đầu chứa hai khóa cùng tên.
+Duplicate key checking must occur **before the parser discards that information**. A schema running on an already-overwritten map cannot reliably detect that the original source contained two keys with the same name.
 
-### 3.2. Cấu trúc, kiểu và miền giá trị
+### 3.2. Structure, types, and value domains
 
-Schema hoặc bộ ràng buộc tương đương xác định:
+A schema or equivalent constraint set defines:
 
-- Các trường bắt buộc và các trường được phép xuất hiện.
-- Kiểu dữ liệu, đơn vị đo và cách biểu diễn.
-- Giá trị liệt kê, khoảng hợp lệ và giới hạn độ dài.
-- Cách xử lý trường không biết và phiên bản schema không được hỗ trợ.
-- Ý nghĩa của trường bị thiếu, giá trị `null`, chuỗi rỗng và giá trị mặc định.
+- Required fields and permitted fields.
+- Data types, units of measurement, and representations.
+- Enumerated values, valid ranges, and length limits.
+- Handling of unknown fields and unsupported schema versions.
+- Meaning of absent fields, `null` values, empty strings, and default values.
 
-Ví dụ, `audit.enabled` phải là boolean thật. Nếu hợp đồng không cho phép ép kiểu ngầm thì chuỗi `"false"` bị từ chối, dù một công cụ binding nào đó có thể chuyển nó thành boolean.
+For example, `audit.enabled` must be a true boolean. If the contract prohibits implicit type coercion, the string `"false"` is rejected, even if some binding tool would convert it to a boolean.
 
-Với trường liên quan bảo mật, không nên âm thầm bỏ qua khóa lạ. Lỗi gõ `requireAuthenticaton` phải được báo rõ, thay vì khiến người vận hành tưởng rằng yêu cầu xác thực đã được cấu hình.
+For security-related fields, unknown keys should not be silently ignored. A typo like `requireAuthenticaton` must be clearly reported rather than letting operators assume authentication was configured.
 
-### 3.3. Ngữ nghĩa và quan hệ giữa các trường
+### 3.3. Semantics and cross-field relationships
 
-Kiểu dữ liệu không đủ để chứng minh:
+Data types alone are insufficient to prove:
 
 - `0 < idleTimeoutSeconds <= maxLifetimeSeconds <= 900`.
-- `requireAuthentication` phải bật khi API có dữ liệu riêng tư.
-- `defaultDecision` phải là `deny`.
-- `audit.enabled=true` phải đi cùng một tuyến ghi audit được phê duyệt.
-- Một loại thông tin xác thực phải đi cùng đúng loại tham chiếu khóa.
+- `requireAuthentication` must be enabled when the API handles private data.
+- `defaultDecision` must be `deny`.
+- `audit.enabled=true` must be paired with an approved audit destination route.
+- A credential type must be paired with the matching key reference type.
 
-Các quan hệ này phải được kiểm tra trên **cấu hình hiệu lực**, sau khi kết hợp các nguồn và áp dụng các giá trị mặc định được phép.
+These relationships must be checked on the **effective configuration**, after combining sources and applying permitted defaults.
 
-### 3.4. Ngữ cảnh triển khai
+### 3.4. Deployment context
 
-Cấu hình hợp lệ ở một môi trường chưa chắc hợp lệ ở môi trường khác. Issuer thử nghiệm không được tự động trở thành issuer sản xuất.
+A configuration valid in one environment is not necessarily valid in another. A test issuer must not automatically become a production issuer.
 
-Ngữ cảnh dùng để chọn chính sách phải đến từ nguồn triển khai đáng tin cậy. Không dùng chính trường `environment` trong cấu hình ứng viên làm căn cứ duy nhất để hạ yêu cầu bảo mật. Nếu người sửa cấu hình có thể đổi `production` thành `development`, họ không được vì thế mà bỏ qua chính sách sản xuất.
+The context used to select policy must come from a trusted deployment source. Do not rely solely on the `environment` field inside the candidate configuration to relax security requirements. If a config editor can change `production` to `development`, they must not thereby bypass production policy.
 
-### 3.5. Tham chiếu và điều kiện vận hành
+### 3.5. References and operational conditions
 
-Tham chiếu tới khóa, chứng thư, nơi nhận audit hoặc dịch vụ định danh cần được kiểm tra về tính phù hợp:
+References to keys, certificates, audit destinations, or identity services must be checked for suitability:
 
-- Có thuộc tài nguyên, tenant và môi trường được phê duyệt không?
-- Phiên bản tài nguyên có còn được phép sử dụng không?
-- Quyền truy cập có đủ và nằm trong phạm vi cần thiết không?
-- Khóa hoặc chứng thư có thỏa điều kiện hiệu lực tại thời điểm sử dụng không?
-- Điều kiện vận hành có cho phép cung cấp chức năng được bảo vệ không?
+- Do they belong to the approved resource, tenant, and environment?
+- Is the resource version still permitted for use?
+- Are access permissions sufficient and within the required scope?
+- Do keys or certificates meet validity conditions at the time of use?
+- Do operational conditions permit providing the protected functionality?
 
-Phân biệt hai kết quả: **cấu hình vi phạm chính sách** và **chưa thể xác minh điều kiện phụ thuộc**. Một tham chiếu đúng định dạng nhưng kho bí mật tạm thời không truy cập được không đồng nghĩa với sai schema; cũng không đủ cơ sở để công bố ứng dụng đã sẵn sàng.
+Distinguish two outcomes: **configuration violates policy** and **dependency conditions cannot yet be verified**. A syntactically valid reference whose secret store is temporarily unreachable does not equate to a schema error; nor is it sufficient basis to declare the application ready.
 
-Kiểm tra tại một thời điểm không bảo đảm tài nguyên sẽ luôn sẵn sàng hoặc luôn hợp lệ. Hệ thống vẫn cần kiểm tra khi sử dụng, xử lý thu hồi và chính sách ứng phó với lỗi trong thời gian chạy.
+Checking at a single point in time does not guarantee the resource will always remain available or valid. The system still needs runtime checks at time of use, revocation handling, and runtime failure policies.
 
-## 4. Ví dụ cấu hình và hợp đồng của dịch vụ
+## 4. Example configuration and service contract
 
-Đây là cấu hình ứng viên minh họa. Các tham chiếu chỉ là định danh do nền tảng quản lý, không phải giá trị bí mật:
+This is an illustrative candidate configuration. References are platform-managed identifiers, not secret values:
 
 ```yaml
 schemaVersion: 1
@@ -116,95 +116,95 @@ credentials:
   signingKeyRef: secrets/orders/production/signing-key
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Dịch vụ triển khai ở production theo ngữ cảnh do nền tảng triển khai cấp.
-2. Issuer và audience phải khớp danh sách được phê duyệt riêng cho dịch vụ và môi trường đó.
-3. Mọi API được bảo vệ yêu cầu xác thực; quyết định phân quyền mặc định là từ chối.
-4. Giao diện quản trị không được công khai bằng cấu hình `adminPublic=true`.
-5. Thời gian sống tối đa của phiên nằm trong khoảng 1–900 giây; thời gian không hoạt động dương và không lớn hơn thời gian sống tối đa.
-6. Audit bắt buộc phải bật và dùng đích được phê duyệt.
-7. Tham chiếu khóa phải thuộc đúng dịch vụ, môi trường và phiên bản đang được phép sử dụng.
+1. The service is deployed in production per context supplied by the deployment platform.
+2. Issuer and audience must match the list approved specifically for that service and environment.
+3. All protected APIs require authentication; default authorization decision is deny.
+4. The admin interface must not be made public via `adminPublic=true`.
+5. Maximum session lifetime is in the range 1–900 seconds; idle timeout is positive and does not exceed maximum lifetime.
+6. Audit must be enabled and use an approved destination.
+7. Key references must belong to the right service, environment, and currently permitted version.
 
-Các trường trên chỉ mô tả một phần của kiến trúc. Ví dụ, `adminPublic=false` không thay thế phân quyền quản trị và các giới hạn mạng đã đặc tả ở lớp triển khai. Validator phải kiểm tra những đầu vào liên quan, còn thiết kế kiểm soát phải chỉ rõ thành phần thực sự cưỡng chế từng bất biến.
+These fields describe only part of the architecture. For instance, `adminPublic=false` does not replace admin authorization and network limits specified at the deployment layer. The validator checks the relevant inputs, while control design must specify which component actually enforces each invariant.
 
-Giới hạn 900 giây chỉ có ý nghĩa khi thành phần quản lý phiên thực sự áp dụng nó. Nếu hệ thống còn chấp nhận token do bên khác cấp, cần đặc tả riêng các điều kiện chấp nhận token, thời gian hiệu lực và cơ chế thu hồi; không mặc định coi một trường cấu hình phiên là đã kiểm soát toàn bộ token.
+The 900-second limit is meaningful only when the session management component actually enforces it. If the system also accepts tokens issued by another party, token acceptance conditions, validity periods, and revocation mechanisms must be specified separately; do not assume a session configuration field controls all tokens.
 
-## 5. Viết yêu cầu bảo mật có thể nghiệm thu
+## 5. Writing verifiable security requirements
 
-Mỗi yêu cầu nên có mã định danh, rủi ro liên quan, điểm cưỡng chế và tiêu chí chấp nhận. Bảng sau minh họa cách chuyển hợp đồng ở trên thành yêu cầu cụ thể.
+Each requirement should have an identifier, associated risk, enforcement point, and acceptance criteria. The table below illustrates turning the contract above into concrete requirements.
 
-| Mã | Yêu cầu | Tiêu chí chấp nhận và bằng chứng |
+| ID | Requirement | Acceptance criteria and evidence |
 | --- | --- | --- |
-| SEC-CFG-01 | Mọi nguồn cấu hình phải được phân tích bằng quy tắc cú pháp thống nhất; từ chối khóa trùng, trường lạ và schema không hỗ trợ | Các mẫu sai tương ứng bị từ chối trước kích hoạt; lỗi chỉ ra mã và đường dẫn trường |
-| SEC-CFG-02 | Chính sách môi trường phải được chọn từ ngữ cảnh triển khai đáng tin cậy | Trên production, đổi `environment` trong ứng viên không cho phép áp dụng chính sách development |
-| SEC-CFG-03 | Cấu hình hiệu lực phải yêu cầu xác thực, dùng phân quyền mặc định từ chối và không công khai quản trị | Mỗi thay đổi vi phạm bị từ chối; không có lần xử lý yêu cầu mới nào dùng cấu hình đó |
-| SEC-CFG-04 | Giới hạn phiên phải thỏa `0 < idle <= max <= 900` giây | Các trường hợp 0, âm, 901 và `idle > max` thất bại; các giá trị biên hợp lệ vượt qua kiểm tra này |
-| SEC-CFG-05 | Issuer, audience, đích audit và tham chiếu khóa phải thuộc tập được phê duyệt cho ngữ cảnh hiện tại | Giá trị khác môi trường hoặc ngoài danh sách cho phép bị từ chối, kể cả khi đúng định dạng |
-| SEC-CFG-06 | Không được kích hoạt ứng viên thiếu điều kiện audit hoặc thông tin xác thực bắt buộc | Kiểm thử chứng minh không công bố sẵn sàng hoặc kích hoạt bản mới khi thiếu các điều kiện đã quy định |
-| SEC-CFG-07 | Việc kích hoạt phải sử dụng nguyên vẹn snapshot đã kiểm tra và chỉ thành công khi phiên bản nền còn phù hợp | Kiểm thử cập nhật cạnh tranh không tạo trạng thái trộn; mỗi yêu cầu dùng một snapshot nhất quán |
-| SEC-CFG-08 | Khi cập nhật bị từ chối, chỉ được giữ bản đang chạy nếu bản đó vẫn hợp lệ theo chính sách hiện tại | Kiểm thử phân biệt bản cũ còn hiệu lực với bản đã bị thu hồi hoặc hết hạn |
-| SEC-CFG-09 | Kết quả validation phải quan sát được mà không lộ bí mật | Có phiên bản, mã lỗi và đường dẫn trường; không có token, mật khẩu, nội dung khóa hoặc toàn bộ cấu hình trong log |
-| SEC-CFG-10 | Rollback phải được kiểm tra lại theo chính sách hiện tại và có thẩm quyền phù hợp | Bản cũ chứa khóa đã thu hồi không được kích hoạt dù từng vượt qua kiểm tra |
+| SEC-CFG-01 | Every configuration source must be parsed using uniform syntax rules; reject duplicate keys, unknown fields, and unsupported schemas | Corresponding invalid samples are rejected before activation; errors indicate code and field path |
+| SEC-CFG-02 | Environment policy must be selected from trusted deployment context | In production, changing `environment` in the candidate does not allow applying development policy |
+| SEC-CFG-03 | Effective configuration must require authentication, use default-deny authorization, and keep admin non-public | Every violating change is rejected; no new request processing uses that configuration |
+| SEC-CFG-04 | Session limits must satisfy `0 < idle <= max <= 900` seconds | Cases 0, negative, 901, and `idle > max` fail; valid boundary values pass this check |
+| SEC-CFG-05 | Issuer, audience, audit destination, and key reference must belong to the approved set for the current context | Values from another environment or outside the allowlist are rejected, even if well-formed |
+| SEC-CFG-06 | Candidates missing required audit conditions or authentication info must not be activated | Tests prove readiness is not published and new versions do not activate when specified conditions are absent |
+| SEC-CFG-07 | Activation must use the validated snapshot intact and succeed only while the base version remains valid | Concurrent update tests produce no mixed states; each request uses one consistent snapshot |
+| SEC-CFG-08 | When an update is rejected, the running version may be kept only if it still satisfies current policy | Tests distinguish a valid prior version from one that is revoked or expired |
+| SEC-CFG-09 | Validation outcomes must be observable without exposing secrets | Includes version, error code, and field path; no tokens, passwords, key contents, or full configs in logs |
+| SEC-CFG-10 | Rollbacks must be re-validated against current policy and have proper authority | An old version containing a revoked key cannot be activated even if it previously passed validation |
 
-“Có log lỗi” không phải tiêu chí đủ cho SEC-CFG-09. Hợp đồng cần nêu các trường được ghi, nơi nhận, quyền đọc, thời gian lưu và cách kiểm thử không rò rỉ. Tương tự, ngưỡng cảnh báo số lần validation thất bại cần được thống nhất theo vận hành của dịch vụ.
+"Has error logs" is not sufficient criteria for SEC-CFG-09. The contract must state logged fields, destination, read permissions, retention period, and leak testing approach. Likewise, alert thresholds for repeated validation failures must be agreed upon per service operations.
 
-### Ví dụ tiêu chí theo Given/When/Then
+### Example Given/When/Then criteria
 
 ```text
 Given:
-  Dịch vụ production đang dùng cấu hình thế hệ 41.
-  Chính sách giới hạn thời gian sống phiên tối đa là 900 giây.
+  The production service is using configuration generation 41.
+  Policy limits maximum session lifetime to 900 seconds.
 
 When:
-  Ứng viên thế hệ 42 đặt maxLifetimeSeconds = 901.
+  Candidate generation 42 sets maxLifetimeSeconds = 901.
 
 Then:
-  Ứng viên bị từ chối với mã SESSION_MAX_OUT_OF_RANGE.
-  Thế hệ hoạt động vẫn là 41 nếu nó còn hợp lệ.
-  Không có yêu cầu mới nào quan sát cấu hình thế hệ 42.
-  Sự kiện từ chối chứa phiên bản và tên trường, không chứa bí mật.
+  The candidate is rejected with code SESSION_MAX_OUT_OF_RANGE.
+  Active generation remains 41 if it is still valid.
+  No new request observes generation 42 configuration.
+  The rejection event contains version and field name, and no secrets.
 ```
 
-Các tiêu chí này kiểm tra cả kết quả validation lẫn tác động của nó lên hệ thống.
+These criteria test both the validation outcome and its impact on the system.
 
-## 6. Kiểm tra cấu hình hiệu lực sau khi kết hợp nguồn
+## 6. Validating effective configuration after merging sources
 
-Một dịch vụ có thể đọc cấu hình từ file nền, file môi trường, biến môi trường, tham số khởi chạy và hệ thống cấu hình tập trung. Kiểm tra riêng từng nguồn vẫn có thể bỏ sót giá trị ghi đè nguy hiểm.
+A service may read configuration from a base file, environment file, environment variables, launch arguments, and a centralized configuration system. Checking each source individually can still miss dangerous overrides.
 
-Ví dụ:
+Example:
 
 ```text
-File nền:
+Base file:
   access.requireAuthentication = true
 
-Nguồn ghi đè:
+Override source:
   access.requireAuthentication = false
 
-Kết quả thực sự mà ứng dụng sử dụng:
+Effective result actually used by the application:
   access.requireAuthentication = false
 ```
 
-Quy trình cần đặc tả rõ:
+The pipeline must clearly specify:
 
-1. Những nguồn nào được phép cung cấp từng nhóm trường.
-2. Thứ tự ưu tiên và quy tắc thay thế object, list, giá trị rỗng.
-3. Giá trị mặc định nào được phép áp dụng, trong môi trường nào.
-4. Cách phân biệt thiếu trường với chủ ý xóa giá trị.
-5. Cách lưu nguồn gốc của giá trị hiệu lực để điều tra.
-6. Điểm validation cuối cùng trước khi cấu hình được sử dụng.
+1. Which sources are authorized to supply each field group.
+2. Precedence order and rules for replacing objects, lists, and empty values.
+3. Which default values may be applied, and in which environments.
+4. How to distinguish an absent field from an intentional value removal.
+5. How to record the provenance of effective values for investigation.
+6. The final validation checkpoint before configuration is used.
 
-Một giá trị mặc định chỉ nên được dùng khi hợp đồng cho phép thiếu trường. Giá trị đã được cung cấp nhưng sai không được âm thầm thay bằng mặc định. Với trường bắt buộc như tham chiếu khóa của production, thiếu giá trị phải dẫn đến kết quả từ chối hoặc chưa sẵn sàng theo chính sách đã định.
+A default value should be used only when the contract permits a missing field. A provided but invalid value must not be silently replaced with a default. For required fields such as a production key reference, a missing value must result in rejection or unreadiness per defined policy.
 
-Có thể lưu nguồn gốc theo dạng `field -> source-id`, nhưng không vì thế ghi lại toàn bộ giá trị nhạy cảm. Quyền cung cấp cấu hình cũng phải được giới hạn: nếu một nguồn không được phép quyết định issuer thì giá trị issuer từ nguồn đó phải bị từ chối, thay vì chỉ dựa vào thứ tự ưu tiên.
+Provenance may be recorded as `field -> source-id`, without logging full sensitive values. Authority to supply configuration must also be restricted: if a source is not authorized to set the issuer, an issuer value from that source must be rejected rather than relying solely on precedence order.
 
-Các lớp kiểm tra nên dùng cùng quy tắc chuẩn hóa và cùng biểu diễn mà runtime sử dụng. Tránh việc CI kiểm tra chuỗi trước khi thay biến, trong khi ứng dụng chạy một giá trị khác sau khi thay biến hoặc đọc nguồn bổ sung.
+Validation layers should use the same normalization rules and the same representation used by runtime. Avoid having CI check strings prior to variable substitution while the application runs a different value after substitution or reading additional sources.
 
-## 7. Ví dụ Java: kiểm tra ngữ nghĩa trên cấu hình đã có kiểu
+## 7. Java example: semantic validation on typed configuration
 
-Ví dụ dùng Java 17 trở lên và thư viện chuẩn. Đoạn mã minh họa một phần validation, sau khi parser đã kiểm tra cú pháp, khóa trùng, trường lạ và binder đã chuyển dữ liệu thành kiểu rõ ràng.
+This example uses Java 17+ and standard libraries. The snippet illustrates part of validation after the parser has checked syntax, duplicate keys, and unknown fields and a binder has converted data into explicit types.
 
-`Rules` đến từ chính sách đáng tin cậy của môi trường triển khai, không do ứng viên cấu hình tự cấp. Các giá trị `Duration` được binder tạo từ số giây theo hợp đồng.
+`Rules` comes from the deployment environment's trusted policy, not from the candidate configuration itself. `Duration` values are created by the binder from seconds per contract.
 
 ```java
 import java.net.URI;
@@ -315,163 +315,163 @@ public final class SecurityConfigValidator {
 }
 ```
 
-Với ví dụ production, bên khởi tạo chính sách cung cấp issuer `https://id.example.com/realms/orders`, audience `orders-api` và `Duration.ofSeconds(900)`.
+For the production example, the policy initializer supplies issuer `https://id.example.com/realms/orders`, audience `orders-api`, and `Duration.ofSeconds(900)`.
 
-Một số điểm thiết kế cần giữ:
+Design points to preserve:
 
-- Kiểm tra issuer kết hợp cấu trúc URI và tập giá trị được phê duyệt. Chỉ kiểm tra bắt đầu bằng `https://` hoặc có chứa tên miền là không đủ.
-- Cách biểu diễn và so sánh issuer phải được thống nhất với thành phần xác thực. Không tùy tiện bỏ path, port hoặc dấu gạch chéo để “chuẩn hóa” thành một định danh khác.
-- Lỗi chỉ trả về tên trường và mã lỗi do chương trình định nghĩa; không ghép nguyên giá trị đầu vào vào thông báo.
-- Dùng `Duration` để làm rõ đại lượng thời gian; binder vẫn phải từ chối số không biểu diễn được, sai đơn vị hoặc sai kiểu.
-- `List.copyOf` và các trường bất biến giúp giữ kết quả kiểm tra ổn định sau khi trả về.
+- Issuer validation combines URI structure and the approved value set. Simply checking for `https://` prefix or domain containment is insufficient.
+- Issuer representation and comparison must match the authentication component. Do not arbitrarily strip paths, ports, or trailing slashes to "normalize" into a different identifier.
+- Errors return only field names and program-defined error codes; do not interpolate raw input values into messages.
+- Use `Duration` to make time quantities explicit; the binder must still reject unrepresentable numbers, wrong units, or wrong types.
+- `List.copyOf` and immutable fields help keep validation outcomes stable after return.
 
-Đây chưa phải toàn bộ validator của cấu hình YAML ở phần trước. Đoạn mã chưa thực hiện kiểm tra quyền nguồn cấu hình, `adminPublic`, phiên bản schema, đích audit, tham chiếu khóa hoặc trạng thái phụ thuộc. Các yêu cầu đó phải được triển khai trong pipeline tương ứng, không được coi là đã đáp ứng chỉ vì hàm trên trả về danh sách rỗng.
+This is not the complete validator for the earlier YAML configuration. The snippet does not yet check configuration source authority, `adminPublic`, schema version, audit destination, key reference, or dependency state. Those requirements must be implemented in the corresponding pipeline and must not be considered satisfied merely because this function returns an empty list.
 
-## 8. Pipeline kiểm tra và kích hoạt
+## 8. Validation and activation pipeline
 
-Một quy trình tham khảo:
+A reference pipeline:
 
 ```text
-Nguồn được phép + giới hạn tài liệu
-  -> phân tích nghiêm ngặt từng nguồn
-  -> kết hợp theo quy tắc ưu tiên đã công bố
-  -> tạo cấu hình hiệu lực và thông tin nguồn gốc
-  -> kiểm tra schema và chuyển sang kiểu rõ ràng
-  -> kiểm tra ngữ nghĩa và chính sách theo ngữ cảnh
-  -> kiểm tra tham chiếu, phiên bản và điều kiện vận hành
-  -> tạo snapshot bất biến
-  -> kích hoạt toàn bộ snapshot nếu điều kiện phiên bản còn đúng
-  -> ghi nhận kết quả và phiên bản đang hoạt động
+Authorized sources + document limits
+  -> strict parsing of each source
+  -> merge per published precedence rules
+  -> produce effective configuration and provenance info
+  -> schema validation and conversion to explicit types
+  -> semantic and context-aware policy validation
+  -> validate references, versions, and operational conditions
+  -> build immutable snapshot
+  -> activate entire snapshot if version preconditions still hold
+  -> record outcome and active version
 ```
 
-### 8.1. Không đọc lại nguồn có thể đổi sau validation
+### 8.1. Do not re-read mutable sources after validation
 
-Nếu validator kiểm tra file A rồi runtime mở lại đường dẫn đó, nội dung có thể đã thay đổi giữa hai lần đọc. Cần kích hoạt đúng dữ liệu đã kiểm tra, hoặc dùng cơ chế phiên bản bất biến có bảo đảm tương đương.
+If the validator checks file A and then runtime reopens that path, contents may have changed between the two reads. Activate the exact validated data, or use an immutable versioning mechanism with equivalent guarantees.
 
-Tương tự, tham chiếu khóa mang nghĩa “latest” có thể trỏ tới một phiên bản khác lúc sử dụng. Khi kiến trúc cần tính nhất quán, hãy phân giải tới phiên bản cụ thể và ràng buộc snapshot với phiên bản đó. Trạng thái thu hồi vẫn phải được kiểm soát theo chính sách hiện hành.
+Similarly, a key reference meaning "latest" may point to a different version at time of use. When architecture requires consistency, resolve to a specific version and bind the snapshot to that version. Revocation status must still be controlled under current policy.
 
-### 8.2. Cập nhật cạnh tranh
+### 8.2. Concurrent updates
 
-Hai ứng viên có thể cùng được kiểm tra dựa trên thế hệ 41. Sau khi ứng viên thứ nhất kích hoạt thế hệ 42, ứng viên còn lại không được tự động ghi đè bằng kết quả kiểm tra dựa trên trạng thái cũ.
+Two candidates may both be validated against generation 41. After the first candidate activates generation 42, the remaining candidate must not automatically overwrite it using validation results based on stale state.
 
-Có thể dùng kiểm tra phiên bản có điều kiện khi commit. Nếu phiên bản cấu hình nền hoặc phiên bản chính sách đã đổi, cần đánh giá lại theo quy trình. Một `AtomicReference` có thể hỗ trợ thay snapshot trong một tiến trình Java, nhưng không tự giải quyết đồng bộ nhiều tiến trình, nhiều instance hoặc một hệ thống phân tán.
+Conditional version checking at commit time can be used. If the base configuration version or policy version has changed, re-evaluate through the pipeline. An `AtomicReference` can assist snapshot swapping within one Java process, but does not by itself solve synchronization across multiple processes, multiple instances, or a distributed system.
 
-Mỗi yêu cầu nên lấy một snapshot nhất quán theo ranh giới xử lý đã định. Nếu liên tục đọc cấu hình mới ở từng bước, cùng một yêu cầu có thể xác thực bằng phiên bản cũ nhưng phân quyền bằng phiên bản mới. Với thay đổi thu hồi khẩn cấp, đặc tả riêng điểm kiểm tra và thời hạn áp dụng cần thiết.
+Each request should obtain one consistent snapshot at a defined processing boundary. If new configuration is re-read at every step, the same request could authenticate with an old version yet authorize with a new version. For emergency revocation changes, specify separate checkpoints and required enforcement deadlines.
 
-### 8.3. Phiên bản và khả năng truy vết
+### 8.3. Versioning and traceability
 
-Cần phân biệt:
+Distinguish:
 
-- `schemaVersion`: cấu trúc dữ liệu mà phần mềm hiểu.
-- Thế hệ cấu hình: thứ tự hoặc định danh của một bản cấu hình.
-- Phiên bản chính sách: tập quy tắc được dùng để đánh giá.
-- Phiên bản tài nguyên tham chiếu: khóa, chứng thư hoặc cấu hình phụ thuộc đã được ràng buộc.
+- `schemaVersion`: data structure understood by the software.
+- Configuration generation: sequence or identifier of a configuration revision.
+- Policy version: set of rules used for evaluation.
+- Referenced resource version: bound key, certificate, or dependent configuration.
 
-Có thể ghi dấu vân tay trên biểu diễn chuẩn hóa của **phần cấu hình được phép công khai** để đối chiếu bản đã kiểm tra với bản hoạt động. Không băm toàn bộ bí mật rồi coi kết quả đó là dữ liệu công khai; bí mật có không gian giá trị nhỏ vẫn có thể bị đoán. Các định danh tài nguyên nhạy cảm cũng cần được hạn chế ghi log theo chính sách.
+A fingerprint can be recorded over a canonical representation of the **publicly permittable portion of configuration** to reconcile the validated version with the active version. Do not hash all secrets and treat the result as public data; low-entropy secrets can still be guessed. Sensitive resource identifiers must also have restricted logging per policy.
 
-Chữ ký hoặc checksum có thể hỗ trợ xác minh nguồn gốc và tính toàn vẹn trong thiết kế phù hợp. Chúng không chứng minh cấu hình thỏa chính sách, cũng không tự ngăn việc phát lại một bản cũ không còn an toàn.
+Signatures or checksums can support source verification and integrity in an appropriate design. They do not prove configuration satisfies policy, nor do they automatically prevent replaying an older, no-longer-secure version.
 
-## 9. Xử lý lỗi khi khởi động và khi thay đổi
+## 9. Failure handling at startup and on change
 
-### 9.1. Lần khởi động đầu tiên
+### 9.1. Initial startup
 
-Nếu chưa có cấu hình hợp lệ:
+If no valid configuration exists yet:
 
-- Không công bố sẵn sàng cung cấp các chức năng được bảo vệ.
-- Không tự bật chế độ cho phép truy cập để ứng dụng “chạy được”.
-- Trả kết quả lỗi có cấu trúc qua kênh vận hành được phép.
-- Chỉ cho phép kiểm tra chẩn đoán tối thiểu theo chính sách truy cập riêng.
+- Do not declare readiness to serve protected functions.
+- Do not automatically enable an access-permitting mode so the application "can run."
+- Return structured error output via an authorized operations channel.
+- Allow only minimal diagnostic checks under a separate access policy.
 
-Một dịch vụ có thể dừng tiến trình hoặc giữ tiến trình sống để chờ điều kiện phụ thuộc, tùy thiết kế. Cả hai cách đều cần bảo đảm không phục vụ chức năng mà yêu cầu bảo mật chưa được đáp ứng. Trạng thái sống của tiến trình và trạng thái sẵn sàng phục vụ cần được phân biệt.
+A service may terminate the process or keep the process alive waiting for dependency conditions, depending on design. Both approaches must ensure functions whose security requirements are unmet are not served. Process liveness and serving readiness must be distinguished.
 
-### 9.2. Ứng viên mới không hợp lệ
+### 9.2. Invalid new candidate
 
-Khi đang chạy với một bản hợp lệ, ứng viên sai phải bị từ chối trước kích hoạt. Giữ bản đang chạy chỉ phù hợp khi bản đó vẫn thỏa chính sách hiện tại và các tài nguyên liên quan chưa hết hiệu lực hoặc bị thu hồi.
+While running with a valid version, an invalid candidate must be rejected prior to activation. Retaining the running version is appropriate only when that version still satisfies current policy and related resources have neither expired nor been revoked.
 
-Không có quy tắc an toàn chung rằng “cứ giữ bản tốt gần nhất”. Nếu khóa của bản đó đã bị thu hồi, hệ thống phải áp dụng hành vi hạn chế hoặc dừng chức năng được bảo vệ theo yêu cầu đã đặc tả.
+There is no universal safe rule to "just keep the last known good version." If that version's key has been revoked, the system must apply restrictive behavior or halt protected functionality per specified requirements.
 
-### 9.3. Phụ thuộc tạm thời không sẵn sàng
+### 9.3. Temporarily unavailable dependencies
 
-Ví dụ đích audit không truy cập được. Hợp đồng phải lựa chọn rõ liệu:
+For example, the audit destination is unreachable. The contract must make an explicit choice whether:
 
-- Có bộ đệm bền vững đã được phê duyệt và còn đủ dung lượng để đáp ứng nghĩa vụ audit.
-- Hay cần từ chối thao tác bắt buộc phải có audit khi không thể bảo đảm ghi nhận.
+- An approved durable buffer exists with sufficient capacity to meet audit obligations.
+- Or operations requiring audit must be rejected when recording cannot be guaranteed.
 
-Không tự động bỏ qua audit. Nếu cho phép dùng bộ đệm, cần đặc tả giới hạn, quyền truy cập, bảo vệ nội dung, hành vi khi đầy và điều kiện chuyển dữ liệu tới đích. Kiểm tra một kết nối thành công lúc khởi động không thay thế các yêu cầu này.
+Do not silently skip audit. If buffering is permitted, specify limits, access permissions, content protection, full-buffer behavior, and conditions for flushing data to the destination. A successful connection check at startup does not replace these requirements.
 
 ### 9.4. Rollback
 
-Rollback là một lần đề xuất cấu hình mới theo hướng dùng lại nội dung cũ. Nó cần đi qua validation với chính sách hiện tại, quyền thực hiện phù hợp và bằng chứng truy vết.
+Rollback is a new configuration proposal aiming to reuse old content. It must go through validation against current policy, proper execution authority, and traceability evidence.
 
-Cơ chế chống phát lại bản cũ cần cho phép quy trình rollback được ủy quyền theo thiết kế. Không nên dùng một quy tắc số phiên bản đơn giản rồi buộc người vận hành vô hiệu hóa validator để phục hồi. Bản từng hoạt động tốt vẫn phải bị từ chối nếu chứa khóa đã thu hồi hoặc giá trị không còn được phép.
+Anti-replay mechanisms for old versions must allow authorized rollback procedures by design. Do not use a simplistic version-number rule that forces operators to disable the validator to recover. A version that once worked well must still be rejected if it contains a revoked key or values no longer permitted.
 
-## 10. Thiết kế kiểm thử từ yêu cầu
+## 10. Designing tests from requirements
 
-Kiểm thử phải chứng minh cả cấu hình hợp lệ được chấp nhận và cấu hình vi phạm không thể trở thành trạng thái hoạt động.
+Testing must prove both that valid configurations are accepted and that violating configurations cannot become the active state.
 
-| Nhóm kiểm tra | Dữ liệu hoặc tình huống | Kết quả mong đợi |
+| Test group | Data or scenario | Expected outcome |
 | --- | --- | --- |
-| Đường đi hợp lệ | Cấu hình mẫu, tham chiếu và điều kiện phụ thuộc hợp lệ | Tạo và kích hoạt được snapshot; có định danh bản hoạt động |
-| Biên thời gian | `max=900, idle=900` | Vượt qua quy tắc thời gian của hợp đồng minh họa |
-| Vượt biên | `max=901`, hoặc `idle=301, max=300` | Từ chối với mã lỗi tương ứng |
-| Thiếu và sai kiểu | Thiếu trường bắt buộc; boolean là chuỗi | Từ chối trước sử dụng; không âm thầm áp giá trị khác |
-| Khóa lạ | Viết nhầm `requireAuthenticaton` | Từ chối khóa không được hỗ trợ |
-| Khóa trùng | Một nguồn có hai khóa `audit.enabled` khác nhau | Parser từ chối trước bước kết hợp nguồn |
-| Nguồn ghi đè | File nền bật xác thực; biến môi trường tắt xác thực | Cấu hình hiệu lực bị từ chối |
-| Giả mạo môi trường | Ứng viên tự khai development trên triển khai production | Không hạ chính sách; từ chối bất tương thích |
-| Issuer không được phép | Đổi host, path hoặc issuer của môi trường khác | Từ chối dù vẫn là URL HTTPS hợp lệ |
-| Tham chiếu không hợp lệ | Khóa thuộc dịch vụ khác, đã hết hạn hoặc bị thu hồi | Không kích hoạt ứng viên |
-| Lỗi phụ thuộc | Kho khóa hoặc đích audit không khả dụng | Áp dụng đúng trạng thái chưa sẵn sàng hoặc hạn chế đã đặc tả |
-| Cập nhật cạnh tranh | Hai bản cùng dựa trên một thế hệ | Không ghi đè ngoài điều kiện phiên bản; không trộn snapshot |
-| Nội dung đổi sau kiểm tra | Nguồn bị thay trước khi runtime đọc | Runtime chỉ dùng snapshot đã kiểm tra hoặc từ chối thay đổi |
-| Rollback không còn hợp lệ | Bản cũ dùng khóa đã thu hồi | Từ chối rollback |
-| Giới hạn tài liệu | Vượt kích thước, độ sâu hoặc giới hạn parser đã công bố | Từ chối có kiểm soát, không làm cạn tài nguyên xử lý |
-| Không lộ bí mật | Đầu vào có giá trị nhạy cảm và cố ý gây lỗi | Log, thông báo và metric không chứa giá trị đó |
+| Valid path | Valid sample config, references, and dependency conditions | Snapshot created and activated; active version identifier recorded |
+| Time boundaries | `max=900, idle=900` | Passes the illustrative contract's timing rules |
+| Out-of-bounds | `max=901`, or `idle=301, max=300` | Rejected with corresponding error code |
+| Missing and mistyped | Missing required field; string boolean | Rejected before use; no silent substitution |
+| Unknown keys | Misspelled `requireAuthenticaton` | Unsupported key rejected |
+| Duplicate keys | One source contains two different `audit.enabled` keys | Parser rejects before source merging step |
+| Override source | Base file enables auth; env var disables auth | Effective configuration is rejected |
+| Environment spoofing | Candidate declares development on production deployment | Policy not lowered; mismatch rejected |
+| Unapproved issuer | Change host, path, or use another environment's issuer | Rejected even though it is a valid HTTPS URL |
+| Invalid reference | Key belonging to another service, expired, or revoked | Candidate is not activated |
+| Dependency failure | Key store or audit destination unavailable | Specified unready or restricted state is applied |
+| Concurrent updates | Two versions based on the same generation | No unconditional overwrite of version; no mixed snapshots |
+| Content changed post-check | Source modified before runtime reads it | Runtime uses only validated snapshot or rejects change |
+| Invalidated rollback | Old version uses a revoked key | Rollback rejected |
+| Document limits | Exceeds published size, depth, or parser limits | Controlled rejection without exhausting processing resources |
+| No secret leakage | Input has sensitive values and intentionally triggers error | Logs, messages, and metrics do not contain those values |
 
-Với mỗi phép thử âm, cần quan sát cả phiên bản đang hoạt động và hành vi truy cập. Chỉ xác nhận có thông báo lỗi chưa chứng minh cấu hình xấu không được dùng.
+For each negative test, observe both the active version and access behavior. Simply confirming an error message exists does not prove the bad configuration is not being used.
 
-Các tầng kiểm thử có thể bao gồm:
+Testing layers can include:
 
-- Kiểm thử quy tắc thuần để kiểm tra miền giá trị và quan hệ giữa trường.
-- Kiểm thử parser và binding để phát hiện khác biệt biểu diễn.
-- Kiểm thử tích hợp để kiểm tra tham chiếu, trạng thái sẵn sàng và quá trình kích hoạt.
-- Kiểm thử qua API để xác nhận xác thực, phân quyền và quản lý phiên thực sự thực thi hợp đồng.
-- Kiểm thử vận hành cho rollback, thu hồi, phụ thuộc gián đoạn và phát hiện bản cấu hình không khớp.
+- Pure rule tests to verify value domains and cross-field relationships.
+- Parser and binding tests to detect representation discrepancies.
+- Integration tests to verify references, readiness state, and activation flow.
+- API-level tests to confirm authentication, authorization, and session management actually enforce the contract.
+- Operational tests for rollback, revocation, intermittent dependencies, and configuration mismatch detection.
 
-Không cần lặp toàn bộ quy tắc ở mọi tầng. Mỗi tầng nên chứng minh một ranh giới mà các tầng khác chưa chứng minh được.
+There is no need to repeat every rule at every layer. Each layer should prove a boundary that other layers have not yet proven.
 
-## 11. Liên kết với kiến trúc và vòng đời phát triển
+## 11. Linking with architecture and development lifecycle
 
-Ví dụ chuỗi truy vết:
+Example traceability chain:
 
-| Rủi ro | Yêu cầu | Điểm cưỡng chế trong kiến trúc | Bằng chứng |
+| Risk | Requirement | Architectural enforcement point | Evidence |
 | --- | --- | --- | --- |
-| R-01: bỏ xác thực do nguồn ghi đè | SEC-CFG-03 | Validator cấu hình hiệu lực và lớp xác thực | Test ghi đè bị từ chối; API được bảo vệ từ chối yêu cầu chưa xác thực |
-| R-02: chấp nhận miền định danh ngoài dự kiến | SEC-CFG-05 | Chính sách issuer theo môi trường và bộ kiểm tra token | Test cấu hình issuer lạ; test token có issuer không được phép |
-| R-03: không còn dấu vết thao tác đặc quyền | SEC-CFG-06 | Kiểm tra tuyến audit và chính sách xử lý khi mất đích | Test điều kiện sẵn sàng, bộ đệm và hành vi khi không bảo đảm audit |
-| R-04: trạng thái bảo mật không nhất quán khi reload | SEC-CFG-07 | Snapshot bất biến và cơ chế kích hoạt có điều kiện | Test cập nhật cạnh tranh, kiểm tra phiên bản dùng trong một yêu cầu |
+| R-01: auth disabled via override source | SEC-CFG-03 | Effective config validator and authentication layer | Override test rejected; protected API denies unauthenticated requests |
+| R-02: accepting unintended identity domain | SEC-CFG-05 | Per-environment issuer policy and token verifier | Unapproved issuer config test; unapproved issuer token test |
+| R-03: loss of trail for privileged actions | SEC-CFG-06 | Audit route check and destination-loss handling policy | Readiness, buffer, and behavior tests when audit cannot be guaranteed |
+| R-04: inconsistent security state on reload | SEC-CFG-07 | Immutable snapshot and conditional activation mechanism | Concurrent update test, per-request version verification |
 
-Trong thiết kế, đội ngũ thống nhất các bất biến và nguồn tin cậy. Khi triển khai, họ hiện thực schema, validator, nguồn tham chiếu và cơ chế kích hoạt. CI kiểm tra trước các ứng viên có thể xác minh, còn cổng triển khai đánh giá các ràng buộc gắn với môi trường thực.
+In design, teams agree on invariants and trusted sources. In implementation, they build schemas, validators, reference sources, and activation mechanisms. CI pre-checks verifiable candidates, while deployment gates evaluate constraints tied to the real environment.
 
-Runtime vẫn phải kiểm tra đúng đầu vào thực tế mà nó nhận, vì các giá trị có thể được cung cấp hoặc ghi đè sau CI. Bằng chứng phát hành cần liên kết bản ứng dụng, bản cấu hình và bản chính sách phù hợp với mức truy vết của tổ chức.
+Runtime must still validate the actual inputs it receives, because values can be supplied or overridden after CI. Release evidence must link the application build, configuration version, and policy version commensurate with organizational traceability levels.
 
-Khi bổ sung hoặc bỏ một trường bảo mật, cần xem xét tương thích giữa phiên bản ứng dụng và schema. Có thể cần một giai đoạn triển khai chuyển tiếp được đặc tả rõ. Âm thầm bỏ qua trường mới trên instance cũ có thể khiến cùng một lần phát hành tạo ra hai cách thực thi bảo mật khác nhau.
+When adding or removing a security field, examine compatibility between application versions and schemas. A clearly specified transitional deployment phase may be needed. Silently ignoring a new field on older instances can cause a single release to produce two different security behaviors.
 
-Theo dõi cấu hình thay đổi ngoài quy trình giúp phát hiện drift. Validation kiểm tra tính chấp nhận được của ứng viên; kiểm soát quyền thay đổi, cơ chế phân phối và phát hiện drift bổ sung cho nó trong vận hành.
+Monitoring out-of-process configuration changes helps detect drift. Validation checks candidate acceptability; change access controls, distribution mechanisms, and drift detection complement it in operations.
 
-## 12. Lỗi thường gặp và cách hoàn thiện đặc tả
+## 12. Common pitfalls and how to improve specifications
 
-| Lỗi trong đặc tả hoặc triển khai | Cách hoàn thiện |
+| Specification or implementation flaw | Improvement |
 | --- | --- |
-| Chỉ nói “file phải đúng YAML” | Bổ sung schema, ngữ nghĩa, ngữ cảnh, tham chiếu và hành vi kích hoạt |
-| Kiểm tra từng file nhưng không kiểm tra sau merge | Đặt validation bắt buộc trên cấu hình hiệu lực |
-| Tự sửa giá trị nguy hiểm về mặc định | Từ chối giá trị đã cung cấp nhưng sai; chỉ dùng mặc định theo hợp đồng |
-| Để ứng viên tự quyết định môi trường và danh sách phê duyệt | Tách nguồn ngữ cảnh và chính sách đáng tin cậy khỏi quyền sửa ứng viên |
-| Tin rằng kiểm tra CI là đủ | Kiểm tra đầu vào thực tế tại ranh giới triển khai và sử dụng |
-| Log toàn bộ cấu hình khi có lỗi | Dùng mã lỗi, đường dẫn trường và metadata được phép công khai |
-| Từ chối reload nhưng vẫn cập nhật vài thành phần | Kích hoạt snapshot theo đơn vị đã đặc tả, không sửa dần trạng thái dùng chung |
-| Cho rằng bản từng hợp lệ luôn có thể rollback | Kiểm tra lại chính sách, hiệu lực và thu hồi hiện tại |
-| Dùng hash hoặc chữ ký thay cho kiểm tra chính sách | Kiểm tra riêng nguồn gốc, tính toàn vẹn, tính mới và tính chấp nhận được |
-| Coi validator là đủ để chống mọi chủ thể có quyền quản trị | Bảo vệ cả đường thay đổi chính sách, validator và cơ chế cưỡng chế |
+| Merely saying "file must be valid YAML" | Add schema, semantics, context, references, and activation behavior |
+| Validating individual files without post-merge validation | Place mandatory validation on the effective configuration |
+| Auto-correcting dangerous values to defaults | Reject provided but invalid values; use defaults only per contract |
+| Letting candidates determine their own environment and allowlists | Separate trusted context and policy sources from candidate edit permissions |
+| Believing CI checks are enough | Validate actual inputs at deployment and usage boundaries |
+| Logging the entire configuration on error | Use error codes, field paths, and publicly permittable metadata |
+| Rejecting reload yet updating a few components | Activate snapshots per specified unit; never incrementally mutate shared state |
+| Assuming previously valid versions can always be rolled back | Re-check current policy, validity, and revocation status |
+| Using hashes or signatures instead of policy checks | Separately verify provenance, integrity, freshness, and acceptability |
+| Treating the validator as sufficient against any admin principal | Also protect policy change paths, the validator, and enforcement mechanisms |
 
-Một đặc tả đủ dùng phải cho phép người triển khai xây dựng validator, người kiểm thử xác định kết quả kỳ vọng và người vận hành biết cách xử lý thất bại. Khi rủi ro được liên kết với bất biến, điểm cưỡng chế và bằng chứng, configuration validation trở thành một phần kiểm chứng được của thiết kế bảo mật.
+An adequate specification enables implementers to build the validator, testers to determine expected outcomes, and operators to handle failures. When risks are linked to invariants, enforcement points, and evidence, configuration validation becomes a verifiable part of security design.

@@ -1,34 +1,34 @@
-# `typ` trong JOSE Header và cách phân biệt JWT theo mục đích sử dụng
+# `typ` in the JOSE Header and Distinguishing JWTs by Intended Use
 
-## 1. Vấn đề: Một JWT hợp lệ chưa chắc là JWT đúng mục đích
+## 1. The Problem: A Valid JWT Is Not Necessarily the Right JWT
 
-JSON Web Token (JWT) là định dạng biểu diễn các claim có thể được bảo vệ bằng chữ ký/MAC (JWS) hoặc mã hóa (JWE). Nó không tự quy định token phải dùng để đăng nhập, gọi API, làm mới phiên hay thông báo sự kiện. Trong một hệ thống, nhiều loại JWT có thể cùng được phát hành bởi một issuer, dùng cùng thuật toán hoặc thậm chí cùng khóa.
+A JSON Web Token (JWT) is a format for representing claims that can be protected with a signature/MAC (JWS) or encryption (JWE). It does not inherently dictate whether the token is meant for logging in, calling an API, refreshing a session, or delivering an event notification. Within a single system, multiple types of JWTs may be issued by the same issuer, using the same algorithm or even the same key.
 
-Ví dụ, một hệ thống có thể phát hành:
+For example, a system might issue:
 
-- **ID token** để ứng dụng khách (client) nhận thông tin về sự kiện xác thực người dùng.
-- **Access token** để một API quyết định có cho phép yêu cầu truy cập tài nguyên hay không.
-- **Refresh token** để client xin token mới tại máy chủ cấp quyền, nếu hệ thống chọn biểu diễn refresh token bằng JWT.
-- **Security event token** để truyền thông báo sự kiện bảo mật cho bên tiếp nhận.
-- **DPoP proof JWT** để chứng minh bên gửi đang sở hữu khóa riêng gắn với một yêu cầu HTTP.
+- An **ID token** for a client application to receive information about a user authentication event.
+- An **access token** for an API to decide whether to permit a resource access request.
+- A **refresh token** for a client to request new tokens at the authorization server, if the system chooses to represent refresh tokens as JWTs.
+- A **security event token** to transmit security event notifications to a receiver.
+- A **DPoP proof JWT** to prove that the sender possesses a private key bound to an HTTP request.
 
-Một JWT có chữ ký đúng vẫn có thể là **sai loại token** đối với API đang nhận nó. Đây là nguy cơ *cross-JWT confusion*: kẻ tấn công dùng một token được cấp hợp lệ cho ngữ cảnh A để thử truy cập ngữ cảnh B.
+A JWT with a valid signature can still be the **wrong token type** for the receiving API. This is the risk of *cross-JWT confusion*: an attacker uses a token legitimately issued for context A to attempt access in context B.
 
-Tham số JOSE Header **`typ`** hỗ trợ khai báo loại đối tượng/token nhằm tách các ngữ cảnh sử dụng. Tuy nhiên, `typ` **không phải cơ chế xác thực hoặc cấp quyền tự thân**. Bên nhận cần chính sách xác minh riêng cho từng loại JWT.
+The JOSE Header parameter **`typ`** helps declare the object/token type to separate usage contexts. However, `typ` is **not a self-sufficient authentication or authorization mechanism**. The recipient needs a distinct verification policy for each JWT type.
 
-> Nguyên tắc: Chỉ chấp nhận token khi **đúng dạng bảo vệ, đúng loại, đúng nguồn phát hành, đúng người nhận, đúng claim và đúng mục đích nghiệp vụ**. Chữ ký hợp lệ là điều kiện cần nhưng chưa đủ.
+> Principle: Accept a token only when it has the **right protection format, right type, right issuer, right audience, right claims, and right business purpose**. A valid signature is necessary but not sufficient.
 
-## 2. `typ` là gì?
+## 2. What Is `typ`?
 
-`typ` (*type*) là một JOSE Header Parameter dùng để khai báo **media type của đối tượng JOSE hoàn chỉnh**. Với JWT, nó thường được dùng để biểu thị loại JWT hoặc profile mà ứng dụng cần xử lý.
+`typ` (*type*) is a JOSE Header Parameter used to declare the **media type of the complete JOSE object**. For JWTs, it is commonly used to indicate the JWT type or profile that the application needs to process.
 
-Ví dụ một JWS Compact JWT:
+Example of a JWS Compact JWT:
 
 ```text
 BASE64URL(protected-header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Protected header có thể là:
+The protected header might be:
 
 ```json
 {
@@ -38,46 +38,46 @@ Protected header có thể là:
 }
 ```
 
-Ý nghĩa của các trường:
+Field meanings:
 
-| Tham số | Mục đích | Điều cần nhớ |
+| Parameter | Purpose | What to Remember |
 | --- | --- | --- |
-| `alg` | Thuật toán được dùng cho chữ ký/MAC trong JWS; quản lý khóa trong JWE | Phải khớp allowlist và khóa tin cậy do bên xác minh cấu hình |
-| `typ` | Loại đối tượng JOSE/JWT theo quy ước hoặc profile | Giúp phân biệt ngữ cảnh, nhưng phải được ứng dụng kiểm tra |
-| `kid` | Gợi ý định danh khóa | Chỉ tra cứu trong bộ khóa tin cậy; không xác định mục đích token |
-| `cty` | *Content type*: loại nội dung **bên trong** đối tượng JOSE | Khác `typ`; đặc biệt quan trọng với JWT lồng nhau |
+| `alg` | Algorithm used for signature/MAC in JWS; key management in JWE | Must match the verifier's configured allowlist and trusted key |
+| `typ` | JOSE/JWT object type per convention or profile | Helps separate contexts, but must be validated by the application |
+| `kid` | Key identifier hint | Look up only in a trusted key set; does not define token purpose |
+| `cty` | *Content type*: type of content **inside** the JOSE object | Distinct from `typ`; especially important for nested JWTs |
 
-Trong JOSE, `typ` là **gợi ý dành cho ứng dụng**: bộ xử lý JOSE chung có thể không tự kiểm tra hoặc không diễn giải nó. Vì thế, không thể giả định rằng thư viện báo “verify thành công” đồng nghĩa với `typ` phù hợp.
+In JOSE, `typ` is an **application-level hint**: a generic JOSE processor might not validate or interpret it automatically. Therefore, you cannot assume that a library reporting "verification succeeded" implies `typ` is appropriate.
 
-Các giá trị `typ` dùng cú pháp media type; ở những trường hợp phù hợp, tiền tố `application/` có thể được lược bỏ. Ví dụ, profile OAuth 2.0 JWT access token tại RFC 9068 dùng `at+jwt` (hoặc dạng đầy đủ `application/at+jwt`). Bên nhận cần chuẩn hóa và so khớp theo **quy định của profile** mà mình thực sự hỗ trợ, không tự suy luận loại token từ một chuỗi gần giống.
+Values for `typ` use media type syntax; where appropriate, the `application/` prefix may be omitted. For example, the OAuth 2.0 JWT access token profile in RFC 9068 uses `at+jwt` (or the full form `application/at+jwt`). The recipient must normalize and match according to the **rules of the profile** it actually supports, rather than guessing token types from similar-looking strings.
 
-### `typ` có bắt buộc không?
+### Is `typ` Mandatory?
 
-Không có yêu cầu phổ quát rằng **mọi JWT đều phải mang `typ`**. RFC 7519 xem việc dùng `typ` là tùy chọn trong JWT tổng quát, nhưng một số profile hoặc giao thức cụ thể yêu cầu giá trị nhất định.
+There is no universal requirement that **every JWT must carry `typ`**. RFC 7519 treats `typ` as optional for general JWTs, though specific profiles or protocols require specific values.
 
-Hai hệ quả:
+Two consequences:
 
-1. Với **profile quy định `typ`**, bên nhận cần kiểm tra đúng giá trị đã định nghĩa. Ví dụ, JWT access token theo RFC 9068 có quy định cụ thể về `typ`.
-2. Với **token cũ không có `typ`** mà giao thức cho phép, bên nhận vẫn phải có các quy tắc độc lập để phân biệt; không nên mở rộng một endpoint thành “nhận mọi JWT” chỉ vì thiếu `typ`.
+1. For a **profile that specifies `typ`**, the recipient must check the exact defined value. For example, JWT access tokens under RFC 9068 have explicit requirements for `typ`.
+2. For **legacy tokens without `typ`** permitted by a protocol, the recipient must still have independent rules to distinguish them; an endpoint must not be widened to "accept any JWT" simply because `typ` is absent.
 
-Để chống nhầm lẫn giữa các loại JWT mới, thực hành tốt là **explicit typing**: dùng giá trị `typ` tường minh và thiết kế bộ quy tắc chấp nhận riêng, lý tưởng là các quy tắc **loại trừ lẫn nhau**.
+To prevent confusion across new JWT types, a good practice is **explicit typing**: use explicit `typ` values and design separate, ideally **mutually exclusive**, acceptance rule sets.
 
-## 3. Phân biệt các loại JWT thường gặp
+## 3. Distinguishing Common JWT Types
 
-| Loại token | Ai dùng và để làm gì? | Ví dụ `typ` | Điều kiện phân biệt quan trọng |
+| Token Type | Who Uses It and Why? | Example `typ` | Key Distinguishing Conditions |
 | --- | --- | --- | --- |
-| **Access token dạng JWT** | Resource server/API kiểm tra quyền truy cập tài nguyên | `at+jwt` theo RFC 9068 | Đúng issuer, `aud` dành cho API, thời hạn, scope/quyền và profile |
-| **ID token** | Client trong OpenID Connect nhận thông tin về phiên xác thực | Có thể là `JWT` hoặc không khai báo, tùy yêu cầu giao thức/profile | `aud` là client dự kiến, nonce và các điều kiện OIDC thích hợp; không dùng như access token |
-| **Refresh token** | Client gửi tới token endpoint để xin token mới | Không có `typ` chuẩn chung áp dụng cho mọi refresh token | Đúng token endpoint, client, trạng thái thu hồi/xoay vòng và ràng buộc phiên |
-| **Security Event Token (SET)** | Bộ tiếp nhận sự kiện xử lý thông báo bảo mật | `secevent+jwt` theo RFC 8417 | Đúng bên gửi, bên nhận, tập `events` được phép và cơ chế chống phát lại |
-| **DPoP proof JWT** | Bên nhận kiểm chứng quyền sở hữu khóa gắn với yêu cầu HTTP | `dpop+jwt` theo RFC 9449 | Khóa công khai trong proof, `htm`, `htu`, `iat`, `jti`, nonce nếu yêu cầu; ràng buộc với access token khi áp dụng |
-| **JWT theo profile nội bộ** | Phục vụ một luồng nghiệp vụ cụ thể | Giá trị riêng được quy ước và quản trị | Chính sách tường minh cho mục đích, issuer, audience, claims và khóa |
+| **JWT Access Token** | Resource server/API checking resource access permissions | `at+jwt` per RFC 9068 | Valid issuer, API-targeted `aud`, lifetime, scopes/permissions, and profile |
+| **ID Token** | Client in OpenID Connect receiving info about an authentication session | May be `JWT` or omitted depending on protocol/profile requirements | `aud` is the intended client, nonce, and applicable OIDC checks; never use as an access token |
+| **Refresh Token** | Client sending to the token endpoint to obtain new tokens | No universal standard `typ` across all refresh tokens | Valid token endpoint, client, revocation/rotation state, and session binding |
+| **Security Event Token (SET)** | Event receiver processing security notifications | `secevent+jwt` per RFC 8417 | Valid sender, receiver, allowed `events` set, and replay protection |
+| **DPoP Proof JWT** | Recipient verifying proof of key possession bound to an HTTP request | `dpop+jwt` per RFC 9449 | Public key in proof, `htm`, `htu`, `iat`, `jti`, nonce if required; bound to access token when applicable |
+| **Internal-Profile JWT** | Serving a specific business workflow | Custom governed value | Explicit policy for purpose, issuer, audience, claims, and keys |
 
-**Chú ý về phạm vi:** Access token và refresh token không nhất thiết là JWT. OAuth cho phép các cách biểu diễn khác, thường là chuỗi opaque. ID token là JWT trong OpenID Connect, còn `at+jwt` được dùng cho access token theo **profile RFC 9068**, không nên coi đó là yêu cầu bắt buộc với tất cả hệ thống phát hành access token dạng JWT.
+**Scope note:** Access tokens and refresh tokens do not have to be JWTs. OAuth allows other representations, commonly opaque strings. ID tokens are JWTs in OpenID Connect, whereas `at+jwt` applies to access tokens under the **RFC 9068 profile** and should not be treated as a mandatory requirement for all systems issuing JWT access tokens.
 
-### 3.1. Access token dành cho API
+### 3.1. Access Tokens for APIs
 
-API tài nguyên là nơi xác minh access token. Nếu giao thức chọn RFC 9068, ví dụ protected header:
+The resource API is where access tokens are verified. If the protocol adopts RFC 9068, an example protected header is:
 
 ```json
 {
@@ -87,7 +87,7 @@ API tài nguyên là nơi xác minh access token. Nếu giao thức chọn RFC 9
 }
 ```
 
-Payload minh họa:
+Illustrative payload:
 
 ```json
 {
@@ -101,11 +101,11 @@ Payload minh họa:
 }
 ```
 
-API `orders-api` cần kiểm tra `aud`, issuer, chữ ký, hạn sử dụng, loại token và các quyền cần thiết để đọc đơn hàng. Giá trị `scope` chỉ là dữ liệu đầu vào để áp dụng chính sách; bản thân việc xuất hiện chuỗi `orders:read` không làm token trở nên đáng tin nếu chữ ký hoặc bối cảnh sử dụng sai.
+`orders-api` must check `aud`, issuer, signature, expiration, token type, and the required permissions to read orders. The `scope` value is only policy input data; the mere presence of `orders:read` does not make the token trustworthy if the signature or usage context is wrong.
 
-### 3.2. ID token dùng cho client
+### 3.2. ID Tokens for Clients
 
-Trong OpenID Connect, ID token chứng minh cho **client được chỉ định** những thông tin về sự kiện xác thực tại OpenID Provider. Ví dụ:
+In OpenID Connect, an ID token proves to a **designated client** details about an authentication event at the OpenID Provider. Example:
 
 ```json
 {
@@ -118,53 +118,53 @@ Trong OpenID Connect, ID token chứng minh cho **client được chỉ định*
 }
 ```
 
-ID token có thể được phát hành từ cùng issuer và dùng cùng khóa với access token. Dù chữ ký hợp lệ, API `orders-api` **phải từ chối** token có `aud: "web-client"` vì nó không dành cho API. Client khi kiểm tra ID token phải áp dụng các quy tắc OpenID Connect tương ứng, bao gồm `aud`, `azp` khi cần, thời gian, `nonce` trong luồng yêu cầu và những điều kiện khác theo profile.
+An ID token may be issued by the same issuer and signed with the same key as an access token. Even if the signature is valid, `orders-api` **must reject** a token with `aud: "web-client"` because it is not intended for the API. When validating an ID token, the client must enforce the corresponding OpenID Connect rules, including `aud`, `azp` when applicable, timestamps, `nonce` in flows that require it, and other profile conditions.
 
-Không chuyển ID token thành “vé gọi API” chỉ vì payload chứa `sub` hoặc thông tin người dùng.
+Never turn an ID token into an "API call ticket" just because its payload contains `sub` or user attributes.
 
-### 3.3. Refresh token dành cho token endpoint
+### 3.3. Refresh Tokens for the Token Endpoint
 
-Refresh token cho phép client yêu cầu cấp token mới theo chính sách của authorization server. Nó có thể là chuỗi opaque hoặc được biểu diễn bằng JWT, nhưng **không có một giá trị `typ` chung bảo đảm mọi refresh token đều được nhận diện đúng**.
+A refresh token allows a client to request new tokens per the authorization server's policy. It may be an opaque string or represented as a JWT, but **there is no single universal `typ` value that guarantees every refresh token is recognized correctly**.
 
-Nếu một tổ chức dùng JWT làm refresh token, token endpoint cần có quy tắc riêng về loại token, danh tính client, phiên, thời hạn, trạng thái thu hồi và xoay vòng (rotation) nếu áp dụng. Resource server/API thông thường **không được chấp nhận refresh token** như access token. Chỉ kiểm tra chữ ký không đủ để phát hiện token đã bị thu hồi hoặc đã dùng qua một lần xoay vòng.
+If an organization uses JWTs as refresh tokens, the token endpoint must enforce dedicated rules for token type, client identity, session, lifetime, revocation status, and rotation where applicable. Regular resource servers/APIs **must not accept refresh tokens** as access tokens. Checking the signature alone is not enough to detect whether a token has been revoked or already consumed during rotation.
 
-### 3.4. JWT dành cho sự kiện hoặc chứng minh quyền sở hữu khóa
+### 3.4. JWTs for Events or Proof of Possession
 
-**Security Event Token** mang các sự kiện được định nghĩa theo profile; nó không đại diện cho quyền gọi API của người dùng. Cần xác minh người phát sự kiện, người nhận, loại sự kiện hợp lệ và kiểm soát phát lại.
+A **Security Event Token** carries profile-defined events; it does not represent user authorization to call APIs. The receiver must verify the event issuer, receiver, valid event types, and replay controls.
 
-**DPoP proof JWT** dùng để chứng minh bên yêu cầu sở hữu khóa riêng. Khác với access token, proof cần được đối chiếu với **phương thức HTTP** (`htm`), **URI đích** (`htu`), thời gian (`iat`), định danh chống phát lại (`jti`), nonce theo yêu cầu và liên kết với access token nếu có. `typ: "dpop+jwt"` không biến DPoP proof thành access token và không thay thế những điều kiện kiểm chứng nói trên.
+A **DPoP proof JWT** proves the requester holds a private key. Unlike an access token, the proof must be checked against the **HTTP method** (`htm`), **target URI** (`htu`), timestamp (`iat`), replay-prevention identifier (`jti`), required nonce, and binding to the access token when present. `typ: "dpop+jwt"` does not turn a DPoP proof into an access token or replace those verification checks.
 
-## 4. Tấn công dùng nhầm loại JWT (cross-JWT confusion)
+## 4. Cross-JWT Confusion Attacks
 
-Giả sử một hệ thống có hai nơi sử dụng token:
+Suppose a system has two token consumers:
 
 ```text
 OpenID Connect Client
-  - Nhận ID token
-  - Mong đợi: aud = web-client
+  - Receives ID token
+  - Expects: aud = web-client
 
 Orders Resource Server
-  - Nhận access token
-  - Mong đợi: typ = at+jwt, aud = orders-api
+  - Receives access token
+  - Expects: typ = at+jwt, aud = orders-api
 ```
 
-Kẻ tấn công có một ID token hợp lệ dành cho `web-client` và gửi ID token ấy vào API đơn hàng. Nếu API chỉ kiểm tra “chữ ký hợp lệ + chưa hết hạn”, token có thể bị dùng nhầm. Đây là lỗ hổng **sai mục đích sử dụng token**; nó vẫn tồn tại ngay cả khi thuật toán chữ ký và khóa hoàn toàn an toàn.
+An attacker holds a valid ID token intended for `web-client` and sends that ID token to the orders API. If the API only checks "valid signature + not expired," the token can be misused. This is a **token purpose confusion** vulnerability; it persists even when the signature algorithm and keys are completely secure.
 
-Cách xử lý đúng:
+Proper handling:
 
-1. API chọn **chính sách access token** dựa trên endpoint và cấu hình tin cậy, trước khi quyết định chấp nhận token.
-2. API xác minh chữ ký với issuer và khóa được phép.
-3. API kiểm tra `typ` theo profile đang dùng (ví dụ `at+jwt`), `aud = orders-api`, issuer, thời hạn và các claim/quy tắc cấp quyền cần thiết.
-4. Token mang `typ` không hợp lệ, có `aud` dành cho client, hoặc không đáp ứng profile đều bị từ chối.
+1. The API selects an **access token policy** based on the endpoint and trust configuration before deciding to accept a token.
+2. The API verifies the signature against an allowed issuer and key.
+3. The API checks `typ` per the active profile (e.g., `at+jwt`), `aud = orders-api`, issuer, expiration, and required authorization claims/rules.
+4. Tokens carrying an invalid `typ`, a client-targeted `aud`, or failing profile requirements are rejected.
 
-**Thay đổi riêng `typ` không giải quyết được tấn công.** Header của JWS được bảo vệ bởi chữ ký, nên một bên không giữ khóa ký thường không thể sửa `typ` của token hiện có mà vẫn giữ chữ ký đúng. Nhưng nếu bộ phát hành ký nhiều loại token có cấu trúc chồng lấn, hoặc bộ xác minh không kiểm tra `typ` và `aud`, lỗi phân biệt ngữ cảnh vẫn xảy ra.
+**Changing `typ` alone does not enable or prevent every attack.** Because a JWS header is protected by the signature, a party without the signing key generally cannot alter `typ` on an existing token while keeping the signature valid. However, if an issuer signs multiple token types with overlapping structures, or if the verifier fails to check `typ` and `aud`, context-confusion flaws still occur.
 
-## 5. Thiết kế chính sách riêng cho mỗi loại JWT
+## 5. Designing Separate Policies per JWT Type
 
-Một bộ xác minh an toàn cần xác định **trước** mình đang nhận loại token nào. Ví dụ:
+A secure verifier must know **in advance** which token type it expects to receive. Example:
 
 ```yaml
-# Ví dụ khái niệm; không phải định dạng cấu hình chuẩn
+# Conceptual example; not a standard configuration format
 verificationProfiles:
   ordersApiAccessToken:
     expectedSerialization: JWS-Compact
@@ -195,46 +195,46 @@ verificationProfiles:
     requireAllowedEventType: true
 ```
 
-Trong cấu hình minh họa:
+In this illustrative configuration:
 
-- Mỗi nhóm có **mục đích** và quy tắc nhận token riêng. `typePolicy: oidc-client-profile` biểu thị chính sách tuân theo profile OIDC, vì ID token không có một `typ` bắt buộc duy nhất cho mọi triển khai.
-- Các thuật toán, khóa và issuer được cấu hình từ phía bên nhận. `typ`, `kid` hoặc `iss` tự khai trong token không có quyền thêm issuer hay khóa tin cậy mới.
-- `aud` phân biệt bên nhận dự kiến. Khi một claim như `aud` có thể là chuỗi hoặc mảng theo chuẩn, bộ xác minh phải xử lý đầy đủ các dạng hợp lệ trong phạm vi profile.
-- Các claim cũng phải có **ý nghĩa khác nhau** theo loại token. Ví dụ `scope` ở access token không được suy diễn thành quyền API từ ID token.
+- Each group has its own **purpose** and acceptance rules. `typePolicy: oidc-client-profile` represents a policy following the OIDC profile, as ID tokens do not mandate a single `typ` across all implementations.
+- Algorithms, keys, and issuers are configured on the recipient side. Self-declared `typ`, `kid`, or `iss` values inside a token cannot introduce new trusted issuers or keys.
+- `aud` distinguishes the intended recipient. When a claim like `aud` can be either a string or an array per the standard, the verifier must handle all valid forms allowed by the profile.
+- Claims must also carry **distinct semantics** by token type. For instance, `scope` in an access token must not be inferred as API permissions from an ID token.
 
-Để giảm lỗi cross-JWT confusion, có thể kết hợp nhiều ranh giới:
+To mitigate cross-JWT confusion, multiple boundaries can be combined:
 
-| Biện pháp | Giảm nguy cơ nào? |
+| Control | What Risk Does It Reduce? |
 | --- | --- |
-| `typ` tường minh theo profile | Cho phép từ chối sớm token thuộc loại khác |
-| `aud` khác nhau giữa client và API | Ngăn token cấp cho bên nhận A được sử dụng ở bên nhận B |
-| Claim bắt buộc và quy tắc xác minh riêng | Ngăn coi cùng một payload là hợp lệ ở nhiều luồng |
-| Issuer hoặc khóa ký riêng khi phù hợp | Hạn chế phạm vi ảnh hưởng giữa các loại token |
-| Endpoint và handler riêng | Giảm khả năng nhầm giữa access/refresh/event/proof token |
-| Thời hạn, trạng thái thu hồi và chống phát lại | Kiểm soát cách sử dụng phù hợp với từng loại token |
+| Explicit `typ` per profile | Enables early rejection of tokens belonging to other types |
+| Distinct `aud` between clients and APIs | Prevents tokens issued for recipient A from being accepted at recipient B |
+| Required claims and separate validation rules | Prevents the same payload from being valid across multiple flows |
+| Separate issuers or signing keys when appropriate | Limits blast radius across token types |
+| Dedicated endpoints and handlers | Reduces confusion among access/refresh/event/proof tokens |
+| Lifetime, revocation status, and replay protection | Enforces usage controls tailored to each token type |
 
-Không phải lúc nào cũng cần issuer hoặc khóa riêng, nhưng **bộ quy tắc nhận token phải loại trừ các loại không được phép**. Các profile có thể chia sẻ công nghệ JWT nhưng không nên chia sẻ một hàm “verify mọi JWT rồi tin payload”.
+Separate issuers or keys are not always required, but **token acceptance rules must exclude unauthorized types**. Profiles may share JWT technology, yet they should never share a single "verify any JWT and trust its payload" function.
 
-## 6. Luồng xác minh JWT theo mục đích sử dụng
+## 6. Purpose-Aware JWT Verification Flow
 
 ```mermaid
 flowchart TD
-    A["Nhận token tại endpoint"] --> B["Chọn profile xác minh theo ngữ cảnh tin cậy"]
-    B --> C["Kiểm tra cấu trúc, giới hạn kích thước, parse JOSE Header"]
-    C --> D{"typ/cty đúng profile?"}
-    D -- Không --> X["Từ chối"]
-    D -- Có --> E{"alg và khóa nằm trong chính sách?"}
-    E -- Không --> X
-    E -- Có --> F["Xác minh JWS hoặc xử lý JWE theo profile"]
-    F --> G{"Bảo vệ mật mã hợp lệ?"}
-    G -- Không --> X
-    G -- Có --> H["Kiểm tra iss, aud, exp, nbf và các claim bắt buộc"]
-    H --> I{"Đúng loại và mục đích nghiệp vụ?"}
-    I -- Không --> X
-    I -- Có --> J["Chấp nhận cho đúng endpoint và quyền"]
+    A["Receive token at endpoint"] --> B["Select verification profile from trusted context"]
+    B --> C["Check structure, size limits, parse JOSE Header"]
+    C --> D{"typ/cty matches profile?"}
+    D -- No --> X["Reject"]
+    D -- Yes --> E{"alg and key within policy?"}
+    E -- No --> X
+    E -- Yes --> F["Verify JWS or process JWE per profile"]
+    F --> G{"Cryptographic protection valid?"}
+    G -- No --> X
+    G -- Yes --> H["Check iss, aud, exp, nbf, and required claims"]
+    H --> I{"Right type and business purpose?"}
+    I -- No --> X
+    I -- Yes --> J["Accept for the intended endpoint and permissions"]
 ```
 
-Mã giả mô tả việc xác minh access token cho một API:
+Pseudocode illustrating access token verification for an API:
 
 ```text
 function verifyOrdersRequest(request):
@@ -260,26 +260,26 @@ function verifyOrdersRequest(request):
     return authenticatedRequestContext(claims)
 ```
 
-Đây là mã giả để biểu đạt các **điều kiện bảo mật**, không phải API của một thư viện cụ thể. Nếu cho phép nhiều issuer, token có thể cung cấp `iss` chưa xác minh như một *gợi ý định tuyến* tới **tập issuer tin cậy đã cấu hình**, nhưng bộ xác minh vẫn phải kiểm tra issuer một lần nữa sau khi xác minh mật mã. Không tải khóa từ URL bất kỳ do token tự khai.
+This pseudocode expresses **security conditions**, not a specific library API. If multiple issuers are allowed, a token may supply an unverified `iss` as a *routing hint* to the **configured trusted issuer set**, but the verifier must still check the issuer again after cryptographic verification. Never fetch keys from an arbitrary URL self-declared by the token.
 
-## 7. `typ` khác gì `cty`?
+## 7. How Does `typ` Differ from `cty`?
 
-Hai trường này dễ bị nhầm vì đều liên quan đến “type”:
+These two fields are easily confused because both relate to "type":
 
-| Tham số | Mô tả | Ví dụ |
+| Parameter | Description | Examples |
 | --- | --- | --- |
-| `typ` | Loại **đối tượng JOSE hoàn chỉnh** | `JWT`, `at+jwt`, `dpop+jwt` |
-| `cty` | Loại **nội dung payload bên trong đối tượng JOSE** | `JWT` khi payload là JWT lồng nhau |
+| `typ` | Type of the **complete JOSE object** | `JWT`, `at+jwt`, `dpop+jwt` |
+| `cty` | Type of the **payload content inside the JOSE object** | `JWT` when the payload is a nested JWT |
 
-Ở JWT thông thường chỉ có một lớp JWS, thường **không cần `cty`**. Khi một JWT được ký rồi mã hóa, ta có cấu trúc lồng nhau:
+In a standard single-layer JWS JWT, **`cty` is normally unnecessary**. When a JWT is signed and then encrypted, you get a nested structure:
 
 ```text
-JWE (bên ngoài)
-    payload được giải mã = JWS Compact (bên trong)
-                                payload = claims JSON
+JWE (outer)
+    decrypted payload = JWS Compact (inner)
+                            payload = JSON claims
 ```
 
-Ví dụ protected header bên ngoài của JWE:
+Example outer JWE protected header:
 
 ```json
 {
@@ -289,7 +289,7 @@ Ví dụ protected header bên ngoài của JWE:
 }
 ```
 
-Protected header của JWS bên trong có thể là:
+The inner JWS protected header might be:
 
 ```json
 {
@@ -299,79 +299,79 @@ Protected header của JWS bên trong có thể là:
 }
 ```
 
-Theo RFC 7519, khi áp dụng **nested JWT**, `cty` của lớp bao ngoài phải biểu thị `JWT`. Tuy vậy, `cty: "JWT"` chỉ nói payload là một JWT khác; nó **không xác định** JWT bên trong là access token hay ID token. Bên nhận cần kiểm tra quy tắc mã hóa và nguồn khóa cho JWE, sau đó kiểm tra JWS bên trong, `typ` và các claim theo profile.
+Per RFC 7519, when using a **nested JWT**, `cty` of the outer wrapper must indicate `JWT`. However, `cty: "JWT"` only states that the payload is another JWT; it **does not specify** whether the inner JWT is an access token or an ID token. The recipient must verify encryption rules and key sources for the JWE, then inspect the inner JWS, `typ`, and claims according to the profile.
 
-Đối với JWE, `alg` là thuật toán quản lý/thỏa thuận khóa còn `enc` là thuật toán mã hóa nội dung. Giải mã thành công không tự động chứng minh danh tính bên phát hành; yêu cầu xác thực nguồn phát hành phải được đáp ứng bằng cấu trúc và chính sách phù hợp (ví dụ chữ ký JWS bên trong).
+For JWE, `alg` is the key management/agreement algorithm and `enc` is the content encryption algorithm. Successful decryption does not automatically prove the issuer's identity; issuer authentication requirements must be satisfied through the proper structure and policy (such as the inner JWS signature).
 
-## 8. Những điều `typ` không thể bảo đảm
+## 8. What `typ` Cannot Guarantee
 
-### 8.1. `typ` có thể do người gửi tự đặt
+### 8.1. `typ` Can Be Set by the Sender
 
-JOSE Header là dữ liệu đầu vào chưa tin cậy cho đến khi bảo vệ mật mã được kiểm tra. Với JWS Compact, toàn bộ protected header nằm trong dữ liệu có chữ ký; với JWE, tính toàn vẹn của protected header được bảo đảm bởi quá trình giải mã có xác thực. **Không cấp quyền chỉ dựa trên `typ` trước các bước này.**
+The JOSE Header is untrusted input until cryptographic protection is verified. With JWS Compact, the entire protected header is part of the signed input; with JWE, protected header integrity is ensured by authenticated decryption. **Never grant access based solely on `typ` before these steps.**
 
-Khi dùng JWS JSON Serialization có header được bảo vệ và không được bảo vệ, một ứng dụng có yêu cầu bảo mật về `typ` phải đặt và kiểm tra nó trong **protected header**; tránh trường hợp các giá trị mâu thuẫn hoặc nội dung header không được bảo vệ bị tin nhầm. Từ chối thuộc tính JSON trùng lặp/mâu thuẫn và những dạng serialization không được profile hỗ trợ.
+When using JWS JSON Serialization with protected and unprotected headers, an application with security requirements on `typ` must place and verify it in the **protected header**; avoid scenarios where conflicting values or unprotected header contents are mistakenly trusted. Reject duplicate/conflicting JSON properties and serialization formats unsupported by the profile.
 
-### 8.2. `typ: "JWT"` còn quá chung
+### 8.2. `typ: "JWT"` Is Too Generic
 
-`JWT` chỉ mô tả họ định dạng. ID token và access token đều có thể xuất hiện với `typ: "JWT"` trong các hệ thống khác nhau. Do đó, nếu ứng dụng cần phân biệt loại token, `typ: "JWT"` **không đủ**; phải dựa thêm vào profile, issuer, audience, claim bắt buộc và ranh giới sử dụng.
+`JWT` only describes the format family. Both ID tokens and access tokens can appear with `typ: "JWT"` across different systems. Hence, if an application needs to distinguish token types, `typ: "JWT"` is **insufficient**; it must also rely on profile, issuer, audience, required claims, and usage boundaries.
 
-### 8.3. `typ` không thay thế `aud`, chữ ký hoặc quyền truy cập
+### 8.3. `typ` Does Not Replace `aud`, Signatures, or Permissions
 
-Một token khai `typ: "at+jwt"` vẫn phải có chữ ký đúng, issuer được tin cậy, audience trùng API và quyền thích hợp. Ngược lại, token có chữ ký đúng nhưng khai `typ: "dpop+jwt"` vẫn không thể trở thành access token bằng cách đặt ở HTTP `Authorization: Bearer`.
+A token declaring `typ: "at+jwt"` must still have a valid signature, trusted issuer, matching API audience, and appropriate permissions. Conversely, a validly signed token declaring `typ: "dpop+jwt"` still cannot become an access token simply by placing it in HTTP `Authorization: Bearer`.
 
-### 8.4. Không tự tạo giá trị `typ` rồi coi là chuẩn chung
+### 8.4. Do Not Invent `typ` Values and Treat Them as Universal Standards
 
-Giá trị kiểu `my-refresh+jwt` hoặc `internal-session+jwt` có thể dùng trong giao thức nội bộ nếu có đặc tả rõ ràng và tránh xung đột với type khác. Chúng **không** trở thành chuẩn phổ quát chỉ nhờ có đuôi `+jwt`. Khi tích hợp giữa các bên, dùng chính xác tên media type và quy tắc nhận token mà profile đã thống nhất.
+Values like `my-refresh+jwt` or `internal-session+jwt` can be used in internal protocols if clearly specified and kept free of conflicts with other types. They do **not** become universal standards merely by having a `+jwt` suffix. When integrating across parties, use the exact media type names and token acceptance rules agreed upon in the profile.
 
-## 9. Cách thiết kế và di chuyển sang explicit typing
+## 9. Designing and Migrating to Explicit Typing
 
-Với một hệ thống hiện có nhiều loại JWT, có thể thực hiện theo trình tự:
+For an existing system with multiple JWT types, you can proceed in order:
 
-1. **Lập bảng loại token**: token nào được phát hành, ai nhận, điểm cuối nào chấp nhận, format JWS/JWE, issuer, audience, khóa và claim liên quan.
-2. **Định nghĩa profile riêng**: loại JWT nào có `typ` bắt buộc, giá trị hợp lệ, claim bắt buộc, thuật toán, khóa và mục đích cấp quyền.
-3. **Cập nhật bên phát hành**: phát hành `typ` tường minh theo chuẩn phù hợp; giữ các giá trị `aud`, claim và loại token nhất quán.
-4. **Cập nhật bên xác minh**: chọn profile theo ngữ cảnh tin cậy và từ chối các loại JWT khác; kiểm tra `typ` trong phần được bảo vệ cùng các điều kiện xác minh còn lại.
-5. **Kiểm thử tương thích**: xác định rõ các token cũ có thể thiếu `typ`; chỉ cho phép giai đoạn chuyển tiếp ở những endpoint được quản trị với ranh giới và thời hạn xác định.
-6. **Theo dõi từ chối**: ghi nhận mã nguyên nhân như sai `typ`, sai `aud`, sai issuer, sai chữ ký hoặc sai quyền. Tránh ghi log toàn bộ token hay dữ liệu nhạy cảm.
+1. **Inventory token types:** what tokens are issued, who receives them, which endpoints accept them, JWS/JWE format, issuer, audience, keys, and relevant claims.
+2. **Define separate profiles:** which JWT types require `typ`, valid values, required claims, algorithms, keys, and authorization purposes.
+3. **Update the issuer:** emit explicit `typ` per the appropriate standard; keep `aud`, claims, and token type consistent.
+4. **Update the verifier:** select profiles from trusted context and reject other JWT types; validate `typ` in the protected part alongside all other verification conditions.
+5. **Compatibility testing:** clearly identify legacy tokens that may lack `typ`; permit a transition window only on governed endpoints with explicit boundaries and deadlines.
+6. **Monitor rejections:** record reason codes such as wrong `typ`, wrong `aud`, wrong issuer, invalid signature, or insufficient permissions. Avoid logging full tokens or sensitive data.
 
-Tại bất kỳ thời điểm nào, một token chỉ nên được chấp nhận trong **những ngữ cảnh mà chính sách cấp phép rõ ràng**. Không thêm `typ` vào header theo cách bỏ qua tương thích giao thức hiện tại; đặc biệt, ID token phải tuân theo OpenID Connect và các profile ràng buộc của hệ thống.
+At any point, a token should be accepted only in **contexts explicitly permitted by policy**. Do not add `typ` to headers in a way that breaks existing protocol compatibility; in particular, ID tokens must follow OpenID Connect and the system's bound profiles.
 
-## 10. Bộ ca kiểm thử chống dùng nhầm loại token
+## 10. Test Suite Against Token Type Confusion
 
-Giả sử `orders-api` chỉ chấp nhận JWT access token theo RFC 9068 với `typ: "at+jwt"`, issuer `https://identity.example` và audience `orders-api`.
+Suppose `orders-api` only accepts RFC 9068 JWT access tokens with `typ: "at+jwt"`, issuer `https://identity.example`, and audience `orders-api`.
 
-| Đầu vào | Kết quả mong đợi và lý do |
+| Input | Expected Result and Reason |
 | --- | --- |
-| Access token đúng `typ`, chữ ký, issuer, audience, hạn và quyền | **Chấp nhận** |
-| Token `typ: "JWT"`, chữ ký đúng, `aud: "orders-api"` | **Từ chối** nếu endpoint bắt buộc profile `at+jwt` |
-| ID token hợp lệ, `aud: "web-client"` | **Từ chối** vì sai audience và mục đích |
-| DPoP proof với `typ: "dpop+jwt"` | **Từ chối** vì sai loại; proof không là access token |
-| SET với `typ: "secevent+jwt"` | **Từ chối** vì token sự kiện không cấp quyền API |
-| Token có `typ: "at+jwt"` nhưng chữ ký sai | **Từ chối** vì `typ` không chứng minh tính xác thực |
-| Token có `typ: "at+jwt"`, chữ ký đúng nhưng `aud` khác | **Từ chối** vì không dành cho API |
-| Token thiếu `typ` | **Từ chối** theo chính sách profile bắt buộc `typ` |
-| Token có hai trường `typ` mâu thuẫn hoặc header không được bảo vệ | **Từ chối** nếu vi phạm quy tắc protected header/parse nghiêm ngặt |
-| Token có `typ` đúng nhưng thiếu claim profile bắt buộc | **Từ chối** |
-| JWE lồng JWS nhưng không tuân theo quy tắc `cty`, `typ` hoặc thứ tự bảo vệ | **Từ chối** |
-| Refresh token JWT được gửi vào API | **Từ chối** vì sai điểm cuối và loại token |
+| Access token with valid `typ`, signature, issuer, audience, lifetime, and permissions | **Accept** |
+| Token with `typ: "JWT"`, valid signature, `aud: "orders-api"` | **Reject** if the endpoint requires the `at+jwt` profile |
+| Valid ID token, `aud: "web-client"` | **Reject** (wrong audience and purpose) |
+| DPoP proof with `typ: "dpop+jwt"` | **Reject** (wrong type; a proof is not an access token) |
+| SET with `typ: "secevent+jwt"` | **Reject** (event tokens do not grant API access) |
+| Token with `typ: "at+jwt"` but invalid signature | **Reject** (`typ` does not prove authenticity) |
+| Token with `typ: "at+jwt"`, valid signature, but different `aud` | **Reject** (not intended for this API) |
+| Token missing `typ` | **Reject** under a profile policy requiring `typ` |
+| Token with two conflicting `typ` fields or an unprotected header | **Reject** for violating protected-header/strict-parsing rules |
+| Token with valid `typ` but missing required profile claims | **Reject** |
+| JWE wrapping JWS that violates `cty`, `typ`, or protection ordering rules | **Reject** |
+| JWT refresh token sent to the API | **Reject** (wrong endpoint and token type) |
 
-Nên bổ sung các ca kiểm thử “chéo”: lấy **mỗi loại JWT** hợp lệ do hệ thống phát hành, thử gửi tới **mọi endpoint nhận JWT khác**, và xác nhận tất cả cặp ngoài thiết kế đều bị từ chối.
+Add "cross-type" test cases: take **each valid JWT type** issued by the system, send it to **every other JWT-accepting endpoint**, and verify that all unintended combinations are rejected.
 
-## 11. Tóm tắt cần ghi nhớ
+## 11. Summary of Key Takeaways
 
-- `typ` là tham số JOSE Header khai báo **loại đối tượng/token**; nó hỗ trợ phân biệt access token, DPoP proof, security event token và các profile khác.
-- `typ` **không bắt buộc với mọi JWT**, nhưng có thể bắt buộc trong một profile; chẳng hạn `at+jwt` với OAuth 2.0 JWT Access Token Profile.
-- `typ: "JWT"` không đủ để phân biệt mọi mục đích. Cần kết hợp **profile, issuer, audience, thuật toán/khóa, claim và ngữ cảnh nghiệp vụ**.
-- `cty` mô tả **payload bên trong**, đặc biệt `cty: "JWT"` với nested JWT; không thay thế `typ`.
-- Không nhận ID token làm access token, refresh token làm access token hoặc DPoP proof làm bearer token chỉ vì tất cả đều có dạng JWT.
-- Bộ xử lý JWT phải xác minh mật mã và áp dụng chính sách **riêng, loại trừ lẫn nhau** cho từng mục đích sử dụng.
+- `typ` is a JOSE Header parameter declaring the **object/token type**; it helps distinguish access tokens, DPoP proofs, security event tokens, and other profiles.
+- `typ` is **not mandatory for all JWTs**, though it can be required within a profile—such as `at+jwt` for the OAuth 2.0 JWT Access Token Profile.
+- `typ: "JWT"` is insufficient to distinguish all purposes. Combine **profile, issuer, audience, algorithm/key, claims, and business context**.
+- `cty` describes the **inner payload**, notably `cty: "JWT"` for nested JWTs; it does not replace `typ`.
+- Never accept an ID token as an access token, a refresh token as an access token, or a DPoP proof as a bearer token just because all are JWTs.
+- A JWT processor must verify cryptography and enforce **separate, mutually exclusive** policies for each intended use.
 
-### Tài liệu tham khảo chuẩn
+### Standards References
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JOSE Header và tính toàn vẹn của protected header.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JOSE Header trong JWE, `alg` và `enc`.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `typ`, `cty`, nested JWT và các claim.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): explicit typing, chống cross-JWT confusion và ràng buộc ngữ cảnh xác minh.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile access token và giá trị `at+jwt`.
-- [RFC 8417 — Security Event Token (SET)](https://www.rfc-editor.org/rfc/rfc8417): token thông báo sự kiện bảo mật.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): `dpop+jwt` và điều kiện kiểm chứng proof.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JOSE Header and protected header integrity.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JOSE Header in JWE, `alg`, and `enc`.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `typ`, `cty`, nested JWTs, and claims.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): explicit typing, preventing cross-JWT confusion, and verification context binding.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token profile and `at+jwt` value.
+- [RFC 8417 — Security Event Token (SET)](https://www.rfc-editor.org/rfc/rfc8417): security event notification tokens.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): `dpop+jwt` and proof verification conditions.

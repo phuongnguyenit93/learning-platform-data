@@ -1,115 +1,115 @@
-# Architecture Decision (Quyết định kiến trúc)
+# Architecture Decision
 
-## 1. Vì sao cần quyết định kiến trúc có cấu trúc?
+## 1. Why Do Architecture Decisions Need Structure?
 
-Một nền tảng SaaS quản lý hóa đơn phục vụ hàng trăm doanh nghiệp phải chọn cách cô lập dữ liệu giữa tenants, xác thực người dùng, kết nối dịch vụ, lưu khóa mã hóa và xử lý sự kiện bất đồng bộ. Có nhiều phương án đều có thể chạy được: dùng một database chung với tenant identifier, tách schema, tạo database riêng cho từng khách hàng hoặc tách cloud account theo tenant.
+An invoice-management SaaS serving hundreds of businesses must decide how to isolate tenant data, authenticate users, connect services, store encryption keys, and process asynchronous events. Multiple designs can work: a shared database with a tenant identifier, separate schemas, per-tenant databases, or separate cloud accounts per tenant.
 
-Nếu quyết định chỉ dựa trên thói quen của đội kỹ thuật hoặc một benchmark hiệu năng, những hệ quả như **cross-tenant data exposure, quyền vận hành quá rộng, khó khôi phục, chi phí migration và phụ thuộc nhà cung cấp** có thể chỉ xuất hiện sau khi hệ thống đã có dữ liệu thật.
+If the choice rests solely on engineering habit or a single performance benchmark, consequences like **cross-tenant data exposure, overly broad operational privileges, difficult recovery, migration costs, and vendor lock-in** may surface only after real customer data is on board.
 
-**Architecture decision (quyết định kiến trúc)** là lựa chọn có chủ đích giữa các phương án thiết kế có ảnh hưởng đáng kể tới cấu trúc, hành vi, chất lượng, rủi ro và khả năng phát triển của hệ thống. Một quyết định tốt phải nêu rõ **bối cảnh, mục tiêu, các yếu tố chi phối, phương án đã cân nhắc, lý do chọn, trade-offs, hệ quả, rủi ro còn lại, người chịu trách nhiệm và điều kiện đánh giá lại**.
+An **architecture decision** is a deliberate choice among design options that materially shapes a system’s structure, behavior, qualities, risks, and evolution. A sound decision documents **context, objectives, decision drivers, options considered, rationale, trade-offs, consequences, residual risks, accountable owners, and reassessment conditions**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, quyết định kiến trúc cần hỗ trợ việc chứng minh hệ thống đáp ứng mục tiêu bảo mật. Vì vậy, quyết định không dừng ở câu “chọn công nghệ X”; nó phải nối:
+In the **SECURITY_SECURITY_ASSURANCE** module, architecture decisions must help prove the system meets security objectives. Thus, a decision cannot stop at “choose technology X”; it must connect:
 
 **Business context → quality/security attributes → constraints and risks → options → decision → controls → verification → evidence → reassessment.**
 
-Quyết định có thể ảnh hưởng nhiều năm tới cách bảo vệ dữ liệu, danh tính, khóa, hạ tầng, vận hành và chi phí. Ghi lại quyết định giúp đội hiện tại hiểu lý do, giúp reviewer kiểm tra giả định và giúp đội tương lai biết **khi nào quyết định còn phù hợp, khi nào cần thay đổi**.
+Decisions can shape for years how data, identities, keys, infrastructure, operations, and costs are managed. Recording decisions helps current teams understand intent, helps reviewers test assumptions, and helps future teams know **when a decision still holds and when it must change**.
 
-> Một quyết định kiến trúc không chỉ trả lời “chọn gì”; nó phải giải thích “vì sao lựa chọn này phù hợp trong bối cảnh đã nêu, chấp nhận hệ quả nào và kiểm chứng bằng cách nào”.
+> An architecture decision does not only answer “what was chosen”; it explains “why this choice fits the stated context, which consequences are accepted, and how it is verified.”
 
-## 2. Architecture decision là gì và không phải là gì?
+## 2. What Is—and Is Not—an Architecture Decision?
 
-Một quyết định kiến trúc thường có phạm vi ảnh hưởng vượt một dòng code hoặc một thay đổi cấu hình nhỏ. Nó có thể thay đổi:
+An architecture decision typically spans far beyond a single line of code or minor config tweak. It can reshape:
 
-- Ranh giới giữa các hệ thống, services, modules hoặc teams.
-- Cách dữ liệu được lưu, truyền, phân vùng, mã hóa, chia sẻ và xóa.
-- Cách danh tính được xác thực, liên kết và phân quyền.
-- Cách workload, network, cloud accounts và môi trường được cô lập.
-- Cách phần mềm được build, ký, phát hành và triển khai.
-- Cách hệ thống phát hiện sự cố, phục hồi và đáp ứng mục tiêu availability.
-- Khả năng mở rộng, hiệu năng, chi phí, khả năng thay nhà cung cấp và độ phức tạp vận hành.
+- Boundaries across systems, services, modules, or teams.
+- How data is stored, transmitted, partitioned, encrypted, shared, and deleted.
+- How identities are authenticated, linked, and authorized.
+- How workloads, networks, cloud accounts, and environments are isolated.
+- How software is built, signed, released, and deployed.
+- How systems detect incidents, recover, and meet availability targets.
+- Scalability, performance, cost, provider portability, and operational complexity.
 
-| Hoạt động/tài liệu | Mục đích | Quan hệ với architecture decision |
+| Activity/artifact | Purpose | Relationship to architecture decision |
 | --- | --- | --- |
-| **Architecture decision** | Chọn phương án và ghi lý do/hệ quả. | Là đối tượng chính cần quản trị. |
-| **Architecture Decision Record (ADR)** | Lưu quyết định theo cấu trúc có thể tra cứu. | Là hiện vật ghi lại decision. |
-| **Architecture diagram** | Mô tả cấu trúc, thành phần và luồng. | Cung cấp góc nhìn hỗ trợ quyết định. |
-| **Threat model** | Xác định threats, attack paths và mitigations. | Cung cấp đầu vào bảo mật cho decision. |
-| **Architecture review** | Đánh giá thiết kế và evidence theo tiêu chí. | Kiểm tra decision và việc thực hiện. |
-| **Implementation design** | Mô tả cách hiện thực cụ thể. | Triển khai decision thành code/config. |
-| **Runbook/standard** | Hướng dẫn vận hành hoặc yêu cầu áp dụng lặp lại. | Có thể là hệ quả hoặc constraint của decision. |
-| **Change request** | Đề xuất thay đổi hệ thống. | Có thể kích hoạt decision mới hoặc thay decision cũ. |
+| **Architecture decision** | Select an option and record rationale/consequences. | The core object being governed. |
+| **Architecture Decision Record (ADR)** | Capture the decision in a searchable structure. | The artifact recording the decision. |
+| **Architecture diagram** | Depict structure, components, and flows. | Provides views supporting the decision. |
+| **Threat model** | Identify threats, attack paths, and mitigations. | Supplies security inputs for the decision. |
+| **Architecture review** | Evaluate design and evidence against criteria. | Validates the decision and its execution. |
+| **Implementation design** | Detail specific realization. | Translates the decision into code/config. |
+| **Runbook/standard** | Operational guide or repeatable rule. | Can be a consequence or constraint of the decision. |
+| **Change request** | Proposed system change. | May trigger a new decision or revise an old one. |
 
-Không phải mọi lựa chọn kỹ thuật đều cần ADR. Đổi tên biến hoặc sửa một câu SQL không ảnh hưởng đáng kể tới kiến trúc thường không cần. Nhưng thay authorization model, database isolation, identity provider, key management, event delivery hoặc cloud account boundary có thể cần decision record vì hệ quả lan rộng và khó đảo ngược.
+Not every technical choice needs an ADR. Renaming a variable or tweaking one SQL statement with no broader impact rarely needs one. Changing an authorization model, database isolation, identity provider, key management, event delivery, or cloud account boundary typically warrants a decision record because consequences are wide and hard to reverse.
 
-## 3. Khi nào một quyết định đủ quan trọng để ghi lại?
+## 3. When Is a Decision Significant Enough to Record?
 
-Một decision đáng ghi lại khi nó có một hoặc nhiều đặc điểm:
+A decision merits recording when it carries one or more of these traits:
 
-1. Ảnh hưởng nhiều service, nhóm phát triển hoặc nhóm vận hành.
-2. Làm thay đổi trust boundary, data flow, identity hoặc quyền đặc biệt.
-3. Ảnh hưởng dữ liệu nhạy cảm, dữ liệu cá nhân, khóa hoặc tài sản quan trọng.
-4. Tạo phụ thuộc lâu dài vào vendor, protocol, framework hoặc nền tảng.
-5. Có trade-off đáng kể giữa security, availability, performance, cost và maintainability.
-6. Khó đảo ngược hoặc migration có chi phí/rủi ro lớn.
-7. Cần phê duyệt, chấp nhận rủi ro hoặc chứng minh với auditor/khách hàng.
-8. Đã từng có nhiều phương án tranh luận hoặc có giả định cần theo dõi.
-9. Có thể trở thành mẫu thiết kế được tái sử dụng cho nhiều hệ thống.
+1. Impacts multiple services, dev teams, or ops teams.
+2. Alters a trust boundary, data flow, identity, or privileged access.
+3. Touches sensitive data, personal data, keys, or critical assets.
+4. Creates long-term dependency on a vendor, protocol, framework, or platform.
+5. Involves material trade-offs across security, availability, performance, cost, and maintainability.
+6. Is hard to reverse or carries high migration cost/risk.
+7. Requires formal approval, risk acceptance, or customer/auditor assurance.
+8. Triggered substantive debate across options or rests on monitored assumptions.
+9. Could serve as a reusable pattern across multiple systems.
 
-### Decision significance scale minh họa
+### Illustrative decision significance scale
 
-| Mức | Đặc điểm | Ví dụ | Hồ sơ phù hợp |
+| Level | Characteristics | Example | Appropriate artifact |
 | --- | --- | --- | --- |
-| **Local** | Ảnh hưởng hẹp, dễ đảo ngược, rủi ro thấp. | Chọn thư viện format ngày cho một module. | Pull request/design note. |
-| **Component** | Ảnh hưởng một service hoặc data flow. | Chọn cache strategy cho endpoint. | ADR ngắn, test/impact notes. |
-| **System** | Ảnh hưởng nhiều service, security boundary hoặc lifecycle. | Chọn mô hình tenant isolation. | ADR đầy đủ, threat analysis, review. |
-| **Enterprise/platform** | Ảnh hưởng nhiều sản phẩm, tổ chức hoặc nhà cung cấp. | Chuẩn identity federation toàn công ty. | Architecture decision package, governance và assurance. |
+| **Local** | Narrow scope, easily reversible, low risk. | Picking a date-formatting library for one module. | Pull request/design note. |
+| **Component** | Affects one service or data flow. | Picking a cache strategy for an endpoint. | Short ADR, test/impact notes. |
+| **System** | Spans multiple services, security boundaries, or lifecycles. | Selecting a tenant isolation model. | Full ADR, threat analysis, review. |
+| **Enterprise/platform** | Impacts multiple products, organizations, or providers. | Company-wide identity federation standard. | Architecture decision package, governance, and assurance. |
 
-Đây là thang phân loại minh họa. Tổ chức cần định nghĩa ngưỡng và điều kiện bắt buộc ghi ADR theo risk appetite, chính sách và mức độ quan trọng của hệ thống.
+This scale is illustrative. Organizations must define thresholds and mandatory ADR criteria based on risk appetite, policy, and system criticality.
 
-## 4. Những yếu tố chi phối quyết định (decision drivers)
+## 4. Decision Drivers
 
-Không thể chọn kiến trúc chỉ theo một tiêu chí. Một quyết định phải nêu **điều gì quan trọng nhất trong bối cảnh cụ thể**.
+Architecture cannot be chosen on a single metric. Every decision must state **what matters most in the specific context**.
 
-| Driver | Câu hỏi | Ví dụ |
+| Driver | Question | Example |
 | --- | --- | --- |
-| **Security** | Threat nào cần giảm, trust boundary nào phải bảo vệ? | Ngăn truy cập chéo tenant, giảm quyền admin. |
-| **Privacy** | Dữ liệu nào được xử lý, ai nhận, mục đích và retention? | Giảm trường gửi sang analytics. |
-| **Availability** | Hệ thống chịu được failure nào và cần phục hồi bao lâu? | Multi-zone, queue durability, DR. |
-| **Integrity** | Giao dịch và dữ liệu cần nhất quán ở mức nào? | Idempotency cho payment/export jobs. |
-| **Performance** | Latency, throughput và concurrency mục tiêu? | Cache, partitioning, asynchronous processing. |
-| **Scalability** | Tăng tenant, dữ liệu và traffic ảnh hưởng ra sao? | Shared DB so với DB per tenant. |
-| **Operability** | Ai triển khai, giám sát, khắc phục và on-call? | Số database, key rotation, runbook. |
-| **Maintainability** | Có thể sửa, nâng cấp và kiểm thử không? | Module boundaries, schema versioning. |
-| **Cost** | Chi phí hạ tầng, license, vendor và migration? | Dedicated environment cho khách hàng lớn. |
-| **Interoperability** | Có cần tương thích IdP, API hoặc hệ thống cũ? | OIDC/SAML, event schemas. |
-| **Portability** | Có thể chuyển cloud/provider hoặc công nghệ không? | Managed database so với self-hosted. |
-| **Compliance/contract** | Có yêu cầu bắt buộc theo phạm vi nào? | Data residency, auditability, retention. |
-| **Time to market** | Thời gian triển khai và phụ thuộc? | Dùng managed service để rút ngắn vận hành. |
-| **Reversibility** | Nếu sai, đổi phương án có khó không? | Vendor-specific data model hoặc key format. |
+| **Security** | Which threats must be reduced; which trust boundaries protected? | Prevent cross-tenant reads; narrow admin rights. |
+| **Privacy** | What data is processed, who receives it, for what purpose and retention? | Minimize fields sent to analytics. |
+| **Availability** | Which failures must be tolerated and how fast must recovery happen? | Multi-zone, queue durability, DR. |
+| **Integrity** | What consistency level do transactions and data require? | Idempotency for payment/export jobs. |
+| **Performance** | Target latency, throughput, and concurrency? | Caching, partitioning, async processing. |
+| **Scalability** | How do rising tenants, data, and traffic affect design? | Shared DB vs. DB per tenant. |
+| **Operability** | Who deploys, monitors, fixes, and carries on-call? | Database count, key rotation, runbooks. |
+| **Maintainability** | Can it be modified, upgraded, and tested cleanly? | Module boundaries, schema versioning. |
+| **Cost** | Infrastructure, licenses, vendors, and migration costs? | Dedicated environments for enterprise customers. |
+| **Interoperability** | Compatibility needed with IdPs, APIs, or legacy systems? | OIDC/SAML, event schemas. |
+| **Portability** | Can cloud/providers or tech stacks be swapped? | Managed database vs. self-hosted. |
+| **Compliance/contract** | Which scoped obligations are mandatory? | Data residency, auditability, retention. |
+| **Time to market** | Delivery timeline and dependencies? | Using managed services to cut ops setup. |
+| **Reversibility** | If wrong, how hard is it to switch paths? | Vendor-specific data models or key formats. |
 
-### Phân biệt constraint, driver và preference
+### Distinguishing constraints, drivers, and preferences
 
-- **Constraint:** điều kiện bắt buộc, ví dụ phải triển khai trong cloud account đã được tổ chức phê duyệt.
-- **Decision driver:** yếu tố được dùng để so sánh phương án, ví dụ blast radius hoặc RTO.
-- **Preference:** điều đội ngũ thích, ví dụ quen một framework. Preference có thể có giá trị nhưng không được ngụy trang thành yêu cầu bảo mật.
+- **Constraint:** mandatory condition, e.g., must deploy within an organization-approved cloud account.
+- **Decision driver:** criterion used to compare options, e.g., blast radius or RTO.
+- **Preference:** what the team likes, e.g., familiarity with a framework. Preferences can matter, yet must never masquerade as security requirements.
 
-Một ADR tốt nêu rõ **constraint nào đã được xác minh**, driver nào được ưu tiên và preference nào chỉ là cân nhắc phụ.
+A strong ADR identifies **which constraints are verified**, which drivers take priority, and which preferences are secondary.
 
-## 5. Quy trình ra quyết định kiến trúc
+## 5. Architecture Decision Process
 
-Một quy trình có thể dùng cho decision có ảnh hưởng đáng kể:
+A repeatable process for significant decisions:
 
-1. **Xác định vấn đề:** điều gì cần quyết định, vì sao ngay lúc này?
-2. **Chốt context và scope:** hệ thống, actors, data, environment, constraints và phụ thuộc.
-3. **Xác định quality attributes:** security, privacy, availability, performance, operability và cost.
-4. **Mô hình hóa rủi ro:** threat scenarios, impact, likelihood, assumptions và existing controls.
-5. **Tạo phương án thực tế:** ít nhất một phương án hiện tại, các lựa chọn thay thế và phương án không làm gì nếu phù hợp.
-6. **Đặt tiêu chí so sánh:** ưu tiên, trọng số nếu có cơ sở, ngưỡng bắt buộc và tiêu chí loại.
-7. **Đánh giá trade-offs:** chi phí, độ phức tạp, failure modes, lock-in, migration và blast radius.
-8. **Chọn và ghi decision:** rationale, rejected options, consequences, controls, owner và trạng thái.
-9. **Review/approve theo thẩm quyền:** tham vấn security, privacy, operations, product và risk owner khi cần.
-10. **Triển khai và kiểm chứng:** tests, configuration, runtime evidence, ADR linkage.
-11. **Theo dõi và đánh giá lại:** trigger, assumption expiry, incident và change.
+1. **Define the problem:** what needs deciding, and why now?
+2. **Establish context and scope:** systems, actors, data, environments, constraints, and dependencies.
+3. **Identify quality attributes:** security, privacy, availability, performance, operability, and cost.
+4. **Model risk:** threat scenarios, impact, likelihood, assumptions, and existing controls.
+5. **Generate viable options:** at least baseline/current state, real alternatives, and do-nothing if relevant.
+6. **Set comparison criteria:** priorities, justified weights if used, mandatory gates, and disqualifiers.
+7. **Evaluate trade-offs:** costs, complexity, failure modes, lock-in, migration, and blast radius.
+8. **Choose and document decision:** rationale, rejected options, consequences, controls, owner, and status.
+9. **Review/approve per authority:** consult security, privacy, operations, product, and risk owners as needed.
+10. **Implement and verify:** tests, configuration, runtime evidence, ADR linkage.
+11. **Monitor and reassess:** triggers, assumption expiry, incidents, and changes.
 
 ~~~mermaid
 flowchart TD
@@ -129,569 +129,569 @@ flowchart TD
     L -- "No" --> K
 ~~~
 
-### Không bắt đầu bằng tên công nghệ
+### Do not start with a technology name
 
-Nếu câu hỏi là “Có nên dùng Kubernetes?”, cần làm rõ vấn đề: cần orchestration, isolation, scaling, portability hay tiêu chuẩn vận hành nào? Nếu câu hỏi là “Có nên dùng service mesh?”, phải nêu yêu cầu identity-aware traffic, mTLS, telemetry, policy và chi phí vận hành. Công nghệ là một **phương án**, không phải mục tiêu.
+If the question is “Should we use Kubernetes?”, clarify the underlying problem first: orchestration, isolation, scaling, portability, or operational standardization? If the question is “Should we adopt a service mesh?”, state requirements for identity-aware traffic, mTLS, telemetry, policies, and operational overhead. Technology is an **option**, not an objective.
 
-## 6. Phân tích context trước khi so sánh phương án
+## 6. Analyzing Context Before Comparing Options
 
-Context cần đủ cụ thể để người không tham gia cuộc họp có thể hiểu quyết định sau này.
+Context must be detailed enough for someone absent from the meeting to understand the decision later.
 
 ### Context checklist
 
-- Business capability và user journeys liên quan.
-- Hệ thống, services, modules và data assets trong scope.
-- Data classification, privacy impact và data lifecycle.
+- Business capabilities and relevant user journeys.
+- In-scope systems, services, modules, and data assets.
+- Data classification, privacy impact, and data lifecycle.
 - Actors: users, admins, workloads, vendors, partners.
 - Trust boundaries: public/internal, tenant, account, region, organization.
-- Existing architecture, legacy dependencies và constraints.
-- Volume, latency, availability, recovery và growth expectations.
-- Threat scenarios, incidents hoặc audit findings liên quan.
-- Standards, contracts và legal obligations đã xác định.
-- Assumptions chưa được kiểm chứng và owner xác minh.
+- Existing architecture, legacy dependencies, and constraints.
+- Volume, latency, availability, recovery, and growth projections.
+- Related threat scenarios, incidents, or audit findings.
+- Identified standards, contracts, and legal obligations.
+- Unverified assumptions and owners responsible for verifying them.
 
-### Ví dụ context chưa đủ
+### Example of insufficient context
 
-“Chúng ta cần database nhanh hơn.”
+“We need a faster database.”
 
-Context tốt hơn sẽ nói rõ hệ thống hóa đơn đang gặp query latency nào, tenant growth, write/read ratio, consistency requirements, data classification, backup/restore, tenant isolation, operational capacity và migration constraints. Khi đó phương án có thể là index, read replica, partitioning, cache, database upgrade hoặc tách workload — thay vì mặc định thay toàn bộ database.
+Better context details current invoice query latencies, tenant growth, read/write ratios, consistency needs, data classification, backup/restore, tenant isolation, operational capacity, and migration constraints. Then options may include indexing, read replicas, partitioning, caching, DB upgrades, or workload splitting—instead of blindly swapping databases.
 
-## 7. Xác định security objectives và quality attributes
+## 7. Defining Security Objectives and Quality Attributes
 
-Security objectives phải được viết thành **kết quả mong muốn**, sau đó chuyển thành requirements có thể kiểm tra.
+Write security objectives as **desired outcomes**, then convert them into testable requirements.
 
-| Objective | Câu hỏi kiến trúc | Requirement minh họa |
+| Objective | Architectural question | Illustrative requirement |
 | --- | --- | --- |
-| **Confidentiality** | Ai được đọc dữ liệu và qua đường nào? | User chỉ đọc objects thuộc scope được cấp quyền. |
-| **Integrity** | Ai được tạo/sửa và hệ thống phát hiện thay đổi thế nào? | Event giả/sửa trái phép bị từ chối hoặc phát hiện. |
-| **Availability** | Failure nào được chịu đựng và phục hồi? | Dịch vụ phục hồi trong RTO/RPO đã duyệt. |
-| **Authenticity** | Danh tính user/service được xác minh thế nào? | Chỉ issuer và workload identity được tin cậy. |
-| **Accountability** | Có thể truy nguyên hành động quan trọng? | Export/admin/key events có audit và correlation. |
-| **Isolation** | Một tenant hoặc service bị compromise ảnh hưởng tới đâu? | Worker không có quyền đọc dữ liệu ngoài nhiệm vụ. |
-| **Privacy** | Dữ liệu có được dùng đúng mục đích và tối thiểu? | Analytics chỉ nhận fields đã được duyệt. |
-| **Recoverability** | Có thể khôi phục dữ liệu và quyền sau sự cố? | Restore drill với key dependencies thành công. |
+| **Confidentiality** | Who may read data and via which path? | Users read only objects within granted scope. |
+| **Integrity** | Who may create/modify and how are changes detected? | Forged or tampered events are rejected or detected. |
+| **Availability** | Which failures are tolerated and recovered from? | Service recovers within approved RTO/RPO. |
+| **Authenticity** | How are user/service identities verified? | Only trusted issuers and workload identities accepted. |
+| **Accountability** | Can critical actions be attributed? | Export/admin/key events emit audited correlation. |
+| **Isolation** | How far does compromising a tenant or service reach? | Worker cannot read data outside assigned task. |
+| **Privacy** | Is data used strictly for purpose and minimized? | Analytics receives only approved fields. |
+| **Recoverability** | Can data and access be restored post-incident? | Restore drills with key dependencies succeed. |
 
-### Security requirement phải testable
+### Security requirements must be testable
 
-Tránh viết “hệ thống phải an toàn”. Một requirement tốt nên có actor/principal, action, resource/data scope, conditions và trust assumptions, expected allow/deny/failure behavior, test method và evidence.
+Avoid “the system must be secure.” Specify actor/principal, action, resource/data scope, conditions and trust assumptions, expected allow/deny/failure behavior, test method, and evidence.
 
-Ví dụ: “Export Worker chỉ xử lý job được tạo từ principal đã xác minh; tenant và resource scope lấy từ job record do server quản lý; job bị sửa tenant hoặc replay ngoài idempotency window phải bị từ chối và tạo audit event.”
+Example: “Export Worker processes only jobs created by verified principals; tenant and resource scope come from server-managed job records; jobs with altered tenants or replayed outside the idempotency window must be rejected and audited.”
 
-## 8. Sinh phương án và tránh lựa chọn giả
+## 8. Generating Options and Avoiding Strawmen
 
-Phương án phải đủ khác biệt để so sánh, nhưng không cần liệt kê mọi công nghệ trên thị trường.
+Options should differ meaningfully enough for comparison without listing every product on the market.
 
-### Một tập phương án cân bằng
+### Balanced option set
 
-1. **Baseline/current state:** giữ kiến trúc hiện tại và cải thiện controls.
-2. **Incremental change:** thay đổi một phần, giảm rủi ro/migration.
-3. **Alternative architecture:** thay đổi cấu trúc hoặc boundary.
-4. **Managed solution:** chuyển một phần trách nhiệm cho provider.
-5. **Defer/no change:** chỉ khi cần đánh giá tác động của việc trì hoãn.
+1. **Baseline/current state:** retain existing architecture and strengthen controls.
+2. **Incremental change:** partial evolution reducing migration risk.
+3. **Alternative architecture:** structural or boundary redesign.
+4. **Managed solution:** shift selected duties to a provider.
+5. **Defer/no change:** when evaluating the impact of waiting.
 
-### Tránh strawman
+### Avoid strawmen
 
-Không mô tả phương án A với mọi ưu điểm và phương án B chỉ bằng những nhược điểm. Mỗi phương án cần được đánh giá theo **cùng drivers, cùng scope và cùng threat assumptions**.
+Never depict Option A solely with pros and Option B solely with cons. Evaluate every option under the **same drivers, scope, and threat assumptions**.
 
-### Kiểm tra tính khả thi
+### Feasibility checks
 
-- Có thể triển khai với năng lực và thời gian thực tế?
-- Có dependency, license, region hoặc service quota?
-- Có hỗ trợ backup, export, migration và exit?
-- Có thể vận hành, monitor, debug và audit?
-- Có tương thích yêu cầu bảo mật/riêng tư?
-- Có thể thử bằng prototype hoặc spike trước khi cam kết?
+- Can it ship with real team skills and timelines?
+- Are there dependency, license, region, or service quota limits?
+- Does it support backups, exports, migrations, and exit?
+- Can it be operated, monitored, debugged, and audited?
+- Is it compatible with security/privacy obligations?
+- Can a prototype or spike validate unknowns before committing?
 
-Nếu không có đủ dữ liệu, ghi rõ uncertainty và tạo **time-boxed experiment**. Không dùng benchmark nhỏ làm bằng chứng cho tải production nếu workload khác biệt.
+When data is lacking, note uncertainty explicitly and run a **time-boxed experiment**. Never treat a tiny synthetic benchmark as proof of production capacity if workloads differ.
 
-## 9. Đánh giá trade-offs và hệ quả
+## 9. Evaluating Trade-Offs and Consequences
 
-Một phương án hiếm khi tối ưu mọi tiêu chí. Decision record cần ghi **lợi ích, chi phí, rủi ro, phụ thuộc và hậu quả dài hạn**.
+Few options optimize every driver. Document **benefits, costs, risks, dependencies, and long-term consequences**.
 
-| Loại hệ quả | Câu hỏi |
+| Consequence category | Questions |
 | --- | --- |
-| **Security** | Attack surface, blast radius, privilege, trust và detection thay đổi ra sao? |
-| **Privacy** | Data recipients, purpose, retention và khả năng thực hiện quyền thay đổi thế nào? |
-| **Availability** | Failure domains, single points, RTO/RPO và dependency? |
-| **Integrity** | Consistency, ordering, replay, reconciliation và audit? |
-| **Performance** | Latency, throughput, resource usage và scaling? |
-| **Operability** | Ai trực, ai nâng cấp, cần kỹ năng và runbooks nào? |
-| **Cost** | Hạ tầng, license, network egress, nhân lực và migration? |
-| **Portability** | Lock-in, API-specific design, data export và exit strategy? |
-| **Complexity** | Số thành phần, policy, failure modes và khả năng debug? |
-| **Migration** | Cutover, dual-write, rollback, data conversion và downtime? |
-| **Governance** | Owner, approvals, auditability và policy exceptions? |
+| **Security** | How do attack surface, blast radius, privileges, trust, and detection shift? |
+| **Privacy** | How do recipients, purpose, retention, and individual rights fulfillment change? |
+| **Availability** | Failure domains, single points of failure, RTO/RPO, and dependencies? |
+| **Integrity** | Consistency, ordering, replay, reconciliation, and auditing? |
+| **Performance** | Latency, throughput, resource footprint, and scaling? |
+| **Operability** | Who runs on-call, upgrades, skills, and runbooks needed? |
+| **Cost** | Infrastructure, licensing, network egress, staffing, and migration? |
+| **Portability** | Lock-in, provider-specific APIs, data exports, and exit strategy? |
+| **Complexity** | Component count, policies, failure modes, and debuggability? |
+| **Migration** | Cutover, dual-writes, rollback, data conversion, and downtime? |
+| **Governance** | Owners, approvals, auditability, and policy exceptions? |
 
-### Không che trade-off bằng điểm số
+### Never mask trade-offs behind scores
 
-Một bảng chấm điểm có thể giúp thảo luận nhưng không thay thế lý do. Ví dụ phương án database per tenant có thể giảm blast radius, nhưng nếu đội không đủ năng lực vận hành hàng nghìn database, backup/patching có thể trở nên không nhất quán. Cần nêu **rủi ro của chính phương án được chọn**, không chỉ rủi ro của phương án bị loại.
+Scoring tables help structure discussion but never replace rationale. For instance, database-per-tenant shrinks blast radius, yet if the team lacks automation to run thousands of databases, backups and patching can fracture inconsistently. Document **risks of the chosen option itself**, not just of rejected options.
 
-## 10. Security-first decision analysis
+## 10. Security-First Decision Analysis
 
-Mỗi phương án nên được kiểm tra bằng một tập câu hỏi bảo mật:
+Evaluate every option against a security checklist:
 
-1. **Threat coverage:** phương án giảm threat nào và còn threat nào?
-2. **Trust boundaries:** có thêm boundary, bridge hoặc trusted component mới?
-3. **Identity:** principal nào được tạo, xác minh, ủy quyền và thu hồi?
-4. **Authorization:** quyền được kiểm tra ở điểm nào, có bypass/async path?
-5. **Data protection:** dữ liệu, bản sao, keys và logs được bảo vệ ra sao?
-6. **Isolation:** blast radius nếu một service, account hoặc tenant bị compromise?
-7. **Secure failure:** khi IdP, KMS, DNS, broker hoặc vendor lỗi, hệ thống phản ứng thế nào?
-8. **Detection:** có telemetry để phát hiện abuse và xác minh controls?
-9. **Recovery:** backup, DR, key recovery và incident response có khả thi?
-10. **Verification:** requirement có thể kiểm thử trước và sau release?
+1. **Threat coverage:** which threats does the option mitigate, and which remain?
+2. **Trust boundaries:** does it add new boundaries, bridges, or trusted components?
+3. **Identity:** which principals are created, verified, delegated, and revoked?
+4. **Authorization:** where are permissions checked; are there bypass or async paths?
+5. **Data protection:** how are primary data, copies, keys, and logs protected?
+6. **Isolation:** what is the blast radius if one service, account, or tenant is compromised?
+7. **Secure failure:** how does the system react when IdP, KMS, DNS, broker, or vendors fail?
+8. **Detection:** does telemetry capture abuse and verify controls?
+9. **Recovery:** are backups, DR, key recovery, and incident response workable?
+10. **Verification:** can requirements be tested pre- and post-release?
 
-### Threat modeling theo phương án
+### Threat modeling per option
 
-Không chỉ threat model kiến trúc hiện tại. Một lựa chọn mới có thể tạo attack path mới. Ví dụ chuyển từ synchronous API sang event-driven có thể giảm latency và coupling, nhưng bổ sung queue permissions, replay, dead-letter data, consumer inventory và retry semantics.
+Do not threat-model only the existing architecture. A new choice introduces new attack paths. Switching from synchronous APIs to event-driven design may cut latency and coupling, while adding queue permissions, replays, DLQ data exposure, consumer inventory, and retry semantics.
 
-### Tách mitigation thật khỏi giả định
+### Separate real mitigations from assumptions
 
-“Worker chạy trong private subnet” là một thuộc tính mạng. Nó không chứng minh worker có identity đúng, tenant scope đúng hoặc không bị gọi từ workload khác. Một mitigation chỉ được tính là hiệu quả khi **điều kiện thực thi và evidence** được xác định.
+“The worker runs in a private subnet” is a network trait. It does not prove the worker holds the right identity, tenant scope, or protection from sibling workloads. A mitigation counts as effective only once **enforcement conditions and evidence** are established.
 
-## 11. Decision matrix: sử dụng đúng cách
+## 11. Decision Matrices: Proper Use
 
-Ma trận giúp so sánh có cấu trúc. Trước khi gán điểm, phải xác định tiêu chí bắt buộc và tiêu chí có thể đánh đổi, thang điểm có định nghĩa, trọng số có cơ sở, nguồn evidence/ước lượng, ngưỡng loại phương án và người phê duyệt.
+Matrices aid structured comparison. Before scoring, define mandatory gates vs. trade-off criteria, explicit scale definitions, justified weights, evidence/estimate sources, disqualifying thresholds, and approvers.
 
-### Ví dụ ma trận tenant isolation
+### Example tenant isolation matrix
 
-Giả sử hệ thống đang đánh giá bốn phương án: shared schema, separate schema, database per tenant và account/project per tenant. Bảng dưới đây là **minh họa định tính**, không phải kết luận cho mọi SaaS.
+Suppose a system compares four options: shared schema, separate schemas, database per tenant, and account/project per tenant. This table is a **qualitative illustration**, not a universal verdict for all SaaS platforms.
 
-| Tiêu chí | Shared schema | Separate schema | DB per tenant | Account/project per tenant |
+| Criterion | Shared schema | Separate schema | DB per tenant | Account/project per tenant |
 | --- | --- | --- | --- | --- |
-| Isolation potential | Thấp hơn, phụ thuộc query/policy. | Trung bình, phụ thuộc grants/routing. | Cao hơn ở tầng database. | Có thể cao hơn ở control plane. |
-| Operational complexity | Thấp hơn lúc đầu. | Trung bình. | Cao khi tenant tăng. | Rất cao nếu quản trị thủ công. |
-| Cost | Thường thấp. | Thường thấp-trung bình. | Tăng theo số tenant/tài nguyên. | Có thể cao hơn đáng kể. |
-| Backup/restore granularity | Cần logic tenant-aware. | Có thể chọn schema nhưng phức tạp. | Có thể theo database. | Có thể tách account/region. |
-| Cross-tenant blast radius | Có thể rộng nếu query sai. | Giảm một số lỗi nhưng shared DB vẫn còn. | Hẹp hơn ở database layer. | Có thể hẹp hơn nhưng shared control plane vẫn còn. |
-| Migration effort | Thấp ban đầu, khó tách sau nếu coupling cao. | Trung bình. | Cao nếu từ shared schema. | Cao nhất nếu phải tái cấu trúc platform. |
-| Assurance burden | Cần test scoping mọi đường. | Cần test schema grants/routing. | Cần test provisioning, key, backup và isolation. | Cần test org/account IAM, networking và central ops. |
+| Isolation potential | Lower; relies on queries/policies. | Moderate; relies on grants/routing. | Higher at database tier. | Potentially higher at control plane. |
+| Operational complexity | Lower initially. | Moderate. | High as tenant count grows. | Very high if managed manually. |
+| Cost | Typically low. | Typically low–moderate. | Grows with tenant/resource count. | Can be substantially higher. |
+| Backup/restore granularity | Needs tenant-aware logic. | Schema-level possible, yet complex. | Per-database possible. | Separate accounts/regions possible. |
+| Cross-tenant blast radius | Wide if a query misses scope. | Reduces some bugs; shared DB remains. | Narrower at DB layer. | Narrower, yet shared control plane remains. |
+| Migration effort | Low early; hard to split later if tightly coupled. | Moderate. | High coming from shared schema. | Highest if platform restructuring needed. |
+| Assurance burden | Test scoping across all paths. | Test schema grants/routing. | Test provisioning, keys, backups, isolation. | Test org/account IAM, networking, central ops. |
 
-Không nên cộng “cao hơn” thành một điểm tổng nếu chưa có rubric. Một requirement bắt buộc như data isolation có thể **loại phương án** không đáp ứng được, dù phương án đó rẻ và nhanh.
+Never sum “higher” ratings into a total score without a defined rubric. A mandatory requirement like data isolation can **disqualify an option** outright even if it is cheap and fast.
 
-## 12. Reversibility và mức cam kết của quyết định
+## 12. Reversibility and Decision Commitment
 
-| Loại | Đặc điểm | Cách quản trị |
+| Type | Characteristics | Governance |
 | --- | --- | --- |
-| **Reversible** | Có thể đổi nhanh, dữ liệu/clients ít phụ thuộc. | Prototype, feature flag, metric và rollback. |
-| **Costly to reverse** | Có migration, compatibility hoặc vận hành phức tạp. | ADR đầy đủ, staged rollout, export/rollback plan. |
-| **Hard to reverse** | Tạo lock-in, thay data model, trust boundary hoặc key format lâu dài. | Review cấp cao, proof-of-concept, exit strategy, risk approval. |
-| **Irreversible/destructive** | Có thể mất dữ liệu hoặc khả năng giải mã. | Phê duyệt đặc biệt, backup/restore proof, safety gate và evidence. |
+| **Reversible** | Fast to swap; minimal data/client coupling. | Prototypes, feature flags, metrics, and rollbacks. |
+| **Costly to reverse** | Involves migrations, compatibility, or ops complexity. | Full ADR, staged rollouts, export/rollback plans. |
+| **Hard to reverse** | Creates lock-in, changes data models, trust boundaries, or long-lived key formats. | Senior review, PoCs, exit strategies, risk approvals. |
+| **Irreversible/destructive** | Risks data loss or permanent decryption failure. | Special approvals, backup/restore proofs, safety gates, and evidence. |
 
-Nếu chưa chắc về lựa chọn, ưu tiên **giữ các đường thay đổi mở**: abstraction có ích, data export, schema versioning, provider adapters, key envelope versioning và contract tests. Tuy nhiên, abstraction quá mức cũng tạo complexity và có thể làm mờ security boundary.
+When uncertain, prefer **keeping change paths open**: clean abstractions, data exports, schema versioning, provider adapters, key envelope versioning, and contract tests. Still, excessive abstraction adds complexity and can blur security boundaries.
 
-Nếu trì hoãn sẽ khiến dữ liệu nhạy cảm được lưu vào cấu trúc khó migration hoặc tạo trust boundary yếu, có thể cần quyết định sớm dù còn uncertainty. Khi đó cần **time-boxed validation, guardrails và explicit assumptions**, thay vì chờ thông tin hoàn hảo.
+If delaying causes sensitive data to land in hard-to-migrate stores or weak trust boundaries, decide early despite uncertainty. Pair early choices with **time-boxed validation, guardrails, and explicit assumptions** rather than waiting for perfect information.
 
-## 13. Decision lifecycle và trạng thái
+## 13. Decision Lifecycle and Statuses
 
-| Status | Ý nghĩa | Điều kiện chuyển |
+| Status | Meaning | Transition condition |
 | --- | --- | --- |
-| **Proposed** | Đang đề xuất, chưa có quyết định. | Có context, options và owner để review. |
-| **Under review** | Các bên đang xem xét trade-offs/risk. | Nhận comments, evidence và approvals cần thiết. |
-| **Accepted** | Phương án được chọn theo thẩm quyền. | Rationale, consequences, conditions và owner rõ. |
-| **Accepted with conditions** | Chọn có điều kiện hoặc control bắt buộc. | Conditions, deadlines, evidence và risk authority ghi rõ. |
-| **Rejected** | Không chọn phương án. | Rationale và lý do loại được ghi. |
-| **Superseded** | Có decision mới thay thế. | Liên kết ADR mới và migration/transition plan. |
-| **Deprecated** | Không còn dùng nhưng cần ghi nhận lịch sử. | Phạm vi dừng và dependency đã xử lý. |
-| **Withdrawn** | Đề xuất bị rút trước khi quyết định. | Ghi lý do và các công việc liên quan. |
+| **Proposed** | Suggested, undecided. | Context, options, and owner ready for review. |
+| **Under review** | Stakeholders weighing trade-offs/risks. | Collecting comments, evidence, and approvals. |
+| **Accepted** | Selected by authorized body. | Rationale, consequences, conditions, and owner clear. |
+| **Accepted with conditions** | Selected subject to mandatory conditions or controls. | Conditions, deadlines, evidence, and risk authority recorded. |
+| **Rejected** | Option not selected. | Rationale and rejection reasons recorded. |
+| **Superseded** | Replaced by a newer decision. | Linked to new ADR and migration/transition plan. |
+| **Deprecated** | Retired while retained for history. | Retirement scope and dependencies addressed. |
+| **Withdrawn** | Proposal pulled prior to decision. | Reason and follow-ups recorded. |
 
-Không đổi ADR cũ thành Accepted sau khi triển khai chỉ để làm hồ sơ đẹp. Nếu quyết định đã thay đổi, tạo **decision mới và liên kết decision cũ**, giữ lịch sử để biết tại sao hệ thống có trạng thái hiện tại.
+Never silently rewrite an old ADR to match what ended up built just for neat records. When decisions change, create a **new decision linked to the old one**, preserving history so teams know how the system reached its current state.
 
-## 14. Architecture Decision Record (ADR): cấu trúc chuẩn
+## 14. Architecture Decision Record (ADR): Standard Structure
 
-Một ADR cần đủ ngắn để được đọc và đủ chi tiết để kiểm tra lại. Cấu trúc phổ biến:
+An ADR should be concise enough to read and detailed enough to audit. Common sections:
 
-1. **ID và title:** định danh duy nhất, tên quyết định.
-2. **Status/date/owners:** trạng thái, ngày, người đề xuất/quyết định.
-3. **Context:** vấn đề, business drivers, scope và constraints.
-4. **Decision drivers:** tiêu chí và thứ tự ưu tiên.
-5. **Options considered:** phương án, ưu/nhược và lý do loại.
-6. **Decision:** phương án đã chọn và phạm vi áp dụng.
-7. **Rationale:** vì sao phương án đáp ứng drivers.
-8. **Consequences:** positive, negative, trade-offs và dependencies.
-9. **Security/privacy impact:** threats, controls, data flows và residual risk.
-10. **Implementation/verification:** tasks, tests, evidence và owner.
-11. **Assumptions/open questions:** điều chưa xác minh.
-12. **Review triggers:** sự kiện làm quyết định cần đánh giá lại.
-13. **References:** diagrams, threat models, requirements và decisions liên quan.
+1. **ID and title:** unique identifier, clear decision name.
+2. **Status/date/owners:** status, date, proposer/deciders.
+3. **Context:** problem, business drivers, scope, and constraints.
+4. **Decision drivers:** criteria and priority ordering.
+5. **Options considered:** alternatives, pros/cons, and rejection reasons.
+6. **Decision:** chosen option and scope of applicability.
+7. **Rationale:** how the choice satisfies drivers.
+8. **Consequences:** positive, negative, trade-offs, and dependencies.
+9. **Security/privacy impact:** threats, controls, data flows, and residual risk.
+10. **Implementation/verification:** tasks, tests, evidence, and owner.
+11. **Assumptions/open questions:** unverified items.
+12. **Review triggers:** events requiring reassessment.
+13. **References:** diagrams, threat models, requirements, and related decisions.
 
-### Ví dụ ADR ngắn
+### Short ADR example
 
-**ADR-024 — Chọn mô hình lưu trữ dữ liệu tenant**
+**ADR-024 — Select tenant data storage isolation model**
 
 - **Status:** Accepted with conditions.
-- **Context:** SaaS hóa đơn cần onboarding nhanh cho nhiều doanh nghiệp, dữ liệu có classification Confidential.
+- **Context:** Invoice SaaS needs fast onboarding for many businesses; data classification is Confidential.
 - **Drivers:** tenant isolation, operability, cost, backup/restore, migration.
-- **Options:** shared schema; separate schema; DB per tenant; account/project per tenant.
-- **Decision:** dùng shared schema cho nhóm tenant tiêu chuẩn với tenant-scoped queries và database policy; tenant có yêu cầu isolation/contract đặc biệt được đánh giá theo tier riêng.
-- **Rationale:** đáp ứng scale và khả năng vận hành hiện tại nếu controls được kiểm chứng.
-- **Consequences:** query/cache/job/export phải giữ tenant context; blast radius của shared DB vẫn còn.
-- **Conditions:** negative tests xuyên API/worker/export; policy review; restore và audit coverage.
-- **Residual risk:** lỗi shared service có thể ảnh hưởng nhiều tenant; risk owner theo dõi.
-- **Reassessment:** thay data classification, customer contract, tenant volume hoặc xuất hiện cross-tenant incident.
+- **Options:** shared schema; separate schemas; DB per tenant; account/project per tenant.
+- **Decision:** use shared schema for standard tenants with tenant-scoped queries and database policies; customers with special isolation/contract needs evaluate under a separate tier.
+- **Rationale:** fits current scale and operational capacity provided controls are verified.
+- **Consequences:** queries/caches/jobs/exports must preserve tenant context; shared DB blast radius remains.
+- **Conditions:** negative tests across API/worker/export; policy reviews; restore and audit coverage.
+- **Residual risk:** shared-service flaws can affect multiple tenants; monitored by risk owner.
+- **Reassessment:** changes in data classification, customer contracts, tenant volume, or any cross-tenant incident.
 
-Đây là **quyết định giả định để học**, không phải khuyến nghị mặc định cho mọi hệ thống. Trong thực tế phải xác minh yêu cầu hợp đồng, pháp lý, kiến trúc và năng lực vận hành.
+This is a **hypothetical teaching decision**, not a default recommendation for every platform. Real projects must verify contracts, laws, architecture, and operational capacity.
 
-## 15. Ghi nhận options và rejected alternatives
+## 15. Documenting Options and Rejected Alternatives
 
-Ghi phương án bị loại là một phần quan trọng của decision record. Nó giúp tránh lặp lại tranh luận và cho biết **giả định nào khiến phương án chưa phù hợp**.
+Recording rejected options is crucial in decision records. It prevents rehashing settled debates and captures **which assumptions made an alternative unsuitable**.
 
-Mỗi option nên có cách hoạt động và phạm vi, security/privacy posture, availability/performance/cost, complexity và skill requirements, migration/rollback, vendor dependencies và exit, risks/assumptions, evidence như prototype, benchmark, test, provider docs hoặc expert review.
+Each option should document behavior and scope, security/privacy posture, availability/performance/cost, complexity and skill demands, migration/rollback, vendor lock-in and exit, risks/assumptions, and supporting evidence (prototypes, benchmarks, tests, provider docs, or expert reviews).
 
-Một phương án bị loại hôm nay có thể phù hợp khi điều kiện thay đổi. Ví dụ DB per tenant bị loại do chi phí khi có 100 tenants, nhưng có thể phù hợp khi khách hàng enterprise yêu cầu dedicated isolation. Ghi rõ **lý do loại và trigger xem lại** giúp quyết định không trở thành giáo điều.
+An option rejected today may fit when conditions shift. For example, DB-per-tenant rejected for cost at 100 tenants may fit later when enterprise customers demand dedicated isolation. Recording **rejection reasons and review triggers** keeps decisions pragmatic rather than dogmatic.
 
-## 16. Architecture decision cho tenant isolation
+## 16. Architecture Decisions for Tenant Isolation
 
-Đây là quyết định có ảnh hưởng trực tiếp đến confidentiality, blast radius, backup, vận hành và khả năng mở rộng.
+This choice directly shapes confidentiality, blast radius, backups, operations, and scalability.
 
-### Các phương án
+### Options
 
-1. **Shared database/shared schema:** mọi tenant dùng chung schema, mỗi row có tenant identifier.
-2. **Shared database/separate schema:** phân tách logic bằng schema.
-3. **Database per tenant:** mỗi tenant có database riêng.
-4. **Dedicated account/project/cluster:** tách thêm hạ tầng và control plane theo mô hình cloud.
+1. **Shared database/shared schema:** all tenants share schemas; each row holds a tenant identifier.
+2. **Shared database/separate schemas:** logical separation via schemas.
+3. **Database per tenant:** each tenant has a dedicated database.
+4. **Dedicated account/project/cluster:** separate infrastructure and control planes per cloud model.
 
-### Những câu hỏi cần trả lời
+### Questions to answer
 
-- Threat model có attacker nào: user, worker, DBA, cloud admin, compromised service?
-- Một lỗi query, cache, export hoặc analytics có thể ảnh hưởng bao nhiêu tenants?
-- Có RLS hoặc query scoping; ai có thể bypass?
-- Connection pool và background jobs gắn tenant context thế nào?
-- Search index, logs, backup và export có isolation tương tự không?
-- Có yêu cầu dedicated key, data residency hoặc contractual isolation?
-- Provisioning, patching, backup, restore và deletion được tự động hóa tới đâu?
-- Ai kiểm tra effective access và drift?
+- Which attackers are in the threat model: users, workers, DBAs, cloud admins, compromised services?
+- How many tenants can a single bug in queries, caches, exports, or analytics expose?
+- Are RLS or query scoping present; who can bypass them?
+- How do connection pools and background jobs bind tenant context?
+- Do search indexes, logs, backups, and exports match isolation strength?
+- Are dedicated keys, data residency, or contractual isolation required?
+- How automated are provisioning, patching, backups, restores, and deletions?
+- Who verifies effective access and configuration drift?
 
-### Controls theo lựa chọn shared schema
+### Controls under the shared-schema choice
 
-- Tenant context lấy từ principal đã xác minh.
-- Repository/query luôn giới hạn tenant; không tin tenant ID từ client.
-- Có database constraints/policies nếu phù hợp để defense in depth.
-- Cache key, search filters, exports và background jobs giữ tenant scope.
-- Service identities và database grants được giới hạn.
-- Tests negative cross-tenant ở mọi data path.
-- Audit event có actor/resource/outcome nhưng giảm dữ liệu nhạy cảm.
-- Monitoring phát hiện truy cập chéo, bulk export và policy drift.
+- Derive tenant context from verified principals.
+- Always scope repositories/queries by tenant; never trust client tenant IDs.
+- Apply database constraints/policies where suitable for defense in depth.
+- Preserve tenant scope across cache keys, search filters, exports, and background jobs.
+- Constrain service identities and database grants.
+- Run negative cross-tenant tests across all data paths.
+- Audit actor/resource/outcome while minimizing sensitive data.
+- Monitor for cross-tenant probes, bulk exports, and policy drift.
 
-Nếu database per tenant nhưng analytics warehouse gom dữ liệu mọi tenant vào một bảng chung, kiến trúc tổng thể vẫn có shared boundary. Cần đánh giá **toàn bộ data lifecycle và các bản sao**.
+Even with database-per-tenant, if an analytics warehouse merges all tenants into one shared table, the overall architecture still has a shared boundary. Assess **the entire data lifecycle and all copies**.
 
-## 17. Decision cho identity architecture
+## 17. Decisions for Identity Architecture
 
-Một hệ thống có thể chọn local identities, enterprise federation, centralized identity broker hoặc kết hợp. Quyết định ảnh hưởng login, provisioning, account recovery, role mapping, session, availability và trách nhiệm với IdP.
+Systems may pick local identities, enterprise federation, a central identity broker, or a hybrid. This choice governs logins, provisioning, account recovery, role mapping, sessions, availability, and IdP responsibilities.
 
-| Option | Lợi ích | Trade-offs |
+| Option | Benefits | Trade-offs |
 | --- | --- | --- |
-| **Local account** | Tự chủ luồng, phù hợp nhóm user nhỏ hoặc external users. | Password/reset/MFA và lifecycle do ứng dụng quản lý; tăng attack surface. |
-| **Enterprise federation** | Khách hàng quản lý authentication và lifecycle của nhân viên. | Phụ thuộc IdP, mapping, trust configuration và federation incident. |
-| **Central identity broker** | Chuẩn hóa nhiều IdPs và policy. | Broker trở thành dependency quan trọng; cần availability, trust và key management. |
-| **Hybrid** | Phù hợp nhiều nhóm user. | Nhiều authentication paths, policy consistency và account linking phức tạp. |
+| **Local accounts** | Full flow control; fits small cohorts or external users. | App manages passwords/resets/MFA and lifecycle; larger attack surface. |
+| **Enterprise federation** | Customers manage employee authentication and lifecycle. | Dependent on external IdPs, mappings, trust configs, and federation incidents. |
+| **Central identity broker** | Normalizes multiple IdPs and policies. | Broker becomes a critical dependency needing HA, trust, and key governance. |
+| **Hybrid** | Suits diverse user populations. | Multiple auth paths, policy consistency, and account-linking complexity. |
 
-### Drivers và requirements
+### Drivers and requirements
 
-- Issuer/client/tenant trust được đăng ký và quản lý.
-- Token/response validation gồm issuer, audience, signature, state/nonce hoặc protocol-specific protections.
-- Identity binding dùng stable subject trong issuer context.
-- Role mapping không tự nâng quyền từ group claim không tin cậy.
-- JIT/SCIM provisioning và deprovisioning có audit.
-- Session revocation, account recovery và break-glass.
-- IdP outage có hành vi rõ, không mở fallback yếu.
-- Service-to-service identity được quản lý riêng với user identity.
+- Register and govern issuer/client/tenant trust.
+- Validate tokens/responses for issuer, audience, signature, state/nonce, or protocol-specific protections.
+- Bind identities using stable subjects within issuer context.
+- Prevent role mappings from auto-escalating via untrusted group claims.
+- Audit JIT/SCIM provisioning and deprovisioning.
+- Address session revocation, account recovery, and break-glass.
+- Define IdP outage behavior without opening weak fallbacks.
+- Manage service-to-service identities separately from human identities.
 
-Thêm IdP, thay issuer/certificate, đổi subject mapping, thay role claims, incident federation hoặc yêu cầu MFA mới đều có thể kích hoạt decision review.
+Adding an IdP, rotating issuers/certificates, changing subject mappings, altering role claims, federation incidents, or new MFA rules can trigger decision reviews.
 
-## 18. Decision cho synchronous API hay event-driven architecture
+## 18. Decisions for Synchronous APIs vs. Event-Driven Architecture
 
 | Driver | Synchronous request/response | Event-driven/asynchronous |
 | --- | --- | --- |
-| Coupling | Caller phụ thuộc availability/latency của callee. | Giảm coupling thời điểm, nhưng phụ thuộc broker/consumer. |
-| Response | Kết quả trực tiếp hoặc lỗi ngay. | Thường trả accepted; kết quả cuối đến sau. |
-| Failure | Timeout/retry có thể tạo duplicate. | Retry, replay, DLQ và backlog cần thiết kế. |
-| Security boundary | API authentication/authorization. | Thêm producer, broker, consumer và worker identities. |
-| Data exposure | Request/response và API logs. | Payload có thể tồn tại trong topic, retry, DLQ và nhiều consumer. |
-| Ordering/consistency | Có thể đồng bộ trong transaction scope. | Event ordering, eventual consistency và reconciliation. |
-| Operations | Tracing call chain. | Correlation, lag, consumer health và replay operations. |
+| Coupling | Caller depends on callee availability/latency. | Reduces temporal coupling, yet introduces broker/consumer dependency. |
+| Response | Immediate outcome or error. | Typically returns accepted; final outcome arrives later. |
+| Failure | Timeouts/retries can cause duplicates. | Retries, replays, DLQs, and backlogs need design. |
+| Security boundary | API authentication/authorization. | Adds producer, broker, consumer, and worker identities. |
+| Data exposure | Request/response and API logs. | Payloads persist in topics, retries, DLQs, and multiple consumers. |
+| Ordering/consistency | Synchronous within transaction scope. | Event ordering, eventual consistency, and reconciliation. |
+| Operations | Call-chain tracing. | Correlation, lag, consumer health, and replay operations. |
 
-Khi chọn event-driven, ADR phải xác định event schema, owner, versioning và data minimization; producer/consumer authorization và topic isolation; tenant context và nguồn tin cậy của job; message integrity, replay/idempotency, ordering và duplicate handling; retention, DLQ, redaction, backup và deletion; monitoring lag, poison messages, consumer failures; ai được replay hoặc purge messages; evidence cho flow từ publish tới side effect cuối.
+When choosing event-driven architecture, the ADR must specify event schemas, owners, versioning, and data minimization; producer/consumer authorization and topic isolation; tenant context and trusted job sources; message integrity, replay/idempotency, ordering, and duplicate handling; retention, DLQs, redaction, backups, and deletion; lag monitoring, poison messages, and consumer failures; who may replay or purge messages; and end-to-end evidence from publish to final side effect.
 
-**Event-driven không tự an toàn hoặc mở rộng tốt hơn.** Nó chuyển một số rủi ro từ request chain sang message lifecycle và consumer governance.
+**Event-driven is not inherently safer or more scalable.** It shifts risks from request chains into message lifecycles and consumer governance.
 
-## 19. Decision cho database, cache và data platform
+## 19. Decisions for Databases, Caching, and Data Platforms
 
-Database decision cần xem **consistency, isolation, backup, recovery, data model, access, encryption và operational skills**.
+Database choices require weighing **consistency, isolation, backups, recovery, data models, access, encryption, and operational skills**.
 
-Các lựa chọn thường gặp gồm relational database cho transactions và constraints, document database cho dữ liệu linh hoạt, key-value store cho access patterns cụ thể, search engine cho truy vấn/index, data warehouse/lake cho analytics và cache để giảm latency/tải nguồn.
+Common tools include relational databases for transactions and constraints, document stores for flexible schemas, key-value stores for specific access patterns, search engines for queries/indexing, warehouses/lakes for analytics, and caches to cut latency and load.
 
-Không chọn database chỉ vì một benchmark tổng quát. Cần đo workload thật, consistency requirements, transaction boundaries, query patterns và failure modes.
+Never pick a database from a generic benchmark alone. Measure real workloads, consistency needs, transaction boundaries, query patterns, and failure modes.
 
 ### Security/privacy implications
 
-- Database role và application authorization có tách không?
-- Encryption/key ownership và backup/restore?
-- Row-level/tenant isolation có test?
-- Search index có filter và access control đồng bộ?
-- Cache key có bao gồm tenant/permission context?
-- Analytics có nhận fields ngoài mục đích?
-- Data retention/deletion có propagate tới bản sao?
-- Replication/CDC có mở thêm recipient hoặc region?
+- Are database roles separated from application authorization?
+- Encryption/key ownership and backup/restore?
+- Are row-level/tenant isolation tests in place?
+- Do search indexes keep filters and access controls synchronized?
+- Do cache keys include tenant/permission context?
+- Does analytics receive fields beyond purpose?
+- Do retention and deletion propagate to copies?
+- Does replication/CDC introduce new recipients or regions?
 
-Cache có thể giữ dữ liệu nhạy cảm lâu hơn kỳ vọng hoặc trả nhầm tenant nếu cache key không chứa scope cần thiết. ADR nên ghi TTL, invalidation, encryption nếu phù hợp, permission-aware cache strategy, stale data behavior và tests cross-tenant.
+Caches can hold sensitive data longer than intended or serve wrong tenants if keys omit needed scopes. ADRs should specify TTLs, invalidation, encryption where appropriate, permission-aware cache strategies, stale data handling, and cross-tenant tests.
 
-## 20. Decision cho cloud deployment và account boundaries
+## 20. Decisions for Cloud Deployment and Account Boundaries
 
-Một lựa chọn cloud architecture thường gồm single account/project với nhiều environments; tách production/non-production accounts/projects; central shared services và delegated administration; dedicated account/project cho từng sản phẩm/tenant/regulated workload; hoặc hybrid/multi-cloud.
+Cloud architecture options typically span single account/project with multiple environments; separate production/non-production accounts/projects; central shared services with delegated administration; dedicated accounts/projects per product/tenant/regulated workload; or hybrid/multi-cloud.
 
-### Các drivers
+### Drivers
 
-Isolation, blast radius, centralized governance, billing, data residency, IAM complexity, network connectivity, logging, backup, service availability và skill/cost.
+Isolation, blast radius, centralized governance, billing, data residency, IAM complexity, network connectivity, logging, backups, availability, and skills/cost.
 
-ADR cần chỉ rõ provider quản lý control nào, khách hàng chịu trách nhiệm cấu hình gì, evidence nào được provider cung cấp và phần nào phải kiểm tra ở account/runtime của tổ chức.
+ADRs must specify which controls the provider manages, what the customer configures, which evidence the provider supplies, and what must be checked in organizational accounts/runtimes.
 
-**Multi-cloud không tự giảm rủi ro.** Thêm cloud provider có thể tăng resilience hoặc giảm phụ thuộc, nhưng cũng thêm IAM models, network paths, key systems, logging formats, policy drift và vận hành. Cần có lý do cụ thể và phương án kiểm chứng từng nền tảng.
+**Multi-cloud does not automatically lower risk.** Adding providers can boost resilience or cut lock-in, while multiplying IAM models, network paths, key systems, log formats, policy drift, and ops burden. Justify it clearly with platform-by-platform verification plans.
 
-## 21. Decision cho cryptography và key management
+## 21. Decisions for Cryptography and Key Management
 
-Các lựa chọn có thể gồm provider-managed encryption at rest, customer-managed KMS keys, application-layer envelope encryption, field-level encryption/tokenization, HSM-backed signing hoặc key operations, và dedicated key scope theo service/tenant.
+Options include provider-managed encryption at rest, customer-managed KMS keys, application-layer envelope encryption, field-level encryption/tokenization, HSM-backed signing or key operations, and dedicated key scopes per service/tenant.
 
-| Driver | Câu hỏi |
+| Driver | Questions |
 | --- | --- |
-| Threat model | Cần bảo vệ trước mất storage, cloud operator, application compromise hay insider? |
-| Key control | Ai tạo, dùng, rotate, disable và destroy key? |
-| Separation | Có tách key admin khỏi data access? |
-| Data lifecycle | Backup, archive, export và old ciphertext phụ thuộc key nào? |
-| Performance | KMS call latency, throughput, quotas và caching? |
-| Recovery | Có khôi phục được key và dữ liệu khi region/account lỗi? |
-| Agility | Có thể migrate algorithm/provider và đọc dữ liệu cũ? |
-| Evidence | Có effective policy, denied-use tests, audit và restore drills? |
+| Threat model | Protecting against storage theft, cloud operators, app compromise, or insiders? |
+| Key control | Who creates, uses, rotates, disables, and destroys keys? |
+| Separation | Is key administration separated from data access? |
+| Data lifecycle | Which keys do backups, archives, exports, and old ciphertexts depend on? |
+| Performance | KMS call latency, throughput, quotas, and caching? |
+| Recovery | Can keys and data be recovered during region/account faults? |
+| Agility | Can algorithms/providers migrate while reading older data? |
+| Evidence | Effective policies, denied-use tests, audits, and restore drills? |
 
-Một key riêng cho mỗi tenant có thể giảm blast radius nhưng tăng key inventory, quota, provisioning và rotation burden. Key chung có thể phù hợp trong một số mô hình nhưng đòi hỏi controls về authorization, context và isolation. **Không có lựa chọn phổ quát nếu chưa có threat model và requirements.**
+Per-tenant keys reduce blast radius yet increase key inventories, quotas, provisioning, and rotation overhead. Shared keys fit some models provided strict authorization, context, and isolation controls apply. **There is no universal choice without threat models and requirements.**
 
-## 22. Decision cho API gateway, service mesh và network controls
+## 22. Decisions for API Gateways, Service Meshes, and Network Controls
 
-### API gateway
+### API gateways
 
-Phù hợp với ingress policies, authentication integration, routing, rate limiting và telemetry. Tuy nhiên, gateway không thay authorization theo object trong service và không thể là điểm kiểm soát duy nhất nếu có internal callers hoặc async jobs.
+Well-suited for ingress policies, authentication integration, routing, rate limits, and telemetry. Still, gateways do not replace object authorization inside services and cannot be the sole gate if internal callers or async jobs exist.
 
-### Service mesh
+### Service meshes
 
-Có thể cung cấp mTLS, service identity, traffic policy và telemetry giữa workloads. Trade-offs gồm control-plane dependency, certificate lifecycle, policy complexity, debugging và failure modes. mTLS xác thực workload theo trust model nhưng **không tự quyết định service được phép thao tác trên dữ liệu nào**.
+Can supply mTLS, service identity, traffic policies, and telemetry across workloads. Trade-offs include control-plane dependency, certificate lifecycles, policy complexity, debugging, and failure modes. mTLS authenticates workloads under a trust model, yet **does not decide which data a service may act upon**.
 
 ### Network segmentation
 
-Có thể giảm lateral movement và giới hạn ingress/egress. Nhưng network rules dễ drift và không thay application authorization. Cần test effective routes/policies, DNS, egress và các đường quản trị.
+Curbs lateral movement and narrows ingress/egress. Still, network rules drift easily and never replace application authorization. Test effective routes/policies, DNS, egress, and admin paths.
 
-ADR cần nêu threats mà gateway/mesh/network policy giải quyết; identity và authorization còn thực thi ở đâu; TLS termination và các chặng truyền; bypass paths như direct service access/admin port/alternate ingress; failure khi control plane/certificate provider không khả dụng; monitoring, policy rollout, rollback và evidence.
+ADRs must state which threats the gateway/mesh/network rules address; where identity and authorization still execute; TLS termination and hops; bypass paths such as direct service access, admin ports, or alternate ingress; behavior when control planes/CAs fail; and monitoring, rollout, rollback, and evidence.
 
-## 23. Decision cho modular monolith hay microservices
+## 23. Decisions for Modular Monoliths vs. Microservices
 
-| Tiêu chí | Modular monolith | Microservices |
+| Criterion | Modular monolith | Microservices |
 | --- | --- | --- |
-| Deployment | Một artifact/deployment unit hoặc ít đơn vị hơn. | Nhiều services deploy độc lập. |
-| Network boundary | Nhiều tương tác trong process. | Nhiều service-to-service flows. |
-| Data ownership | Có thể dùng chung database nhưng module boundaries cần rõ. | Có thể sở hữu data riêng, nhưng consistency/integration phức tạp. |
-| Operational complexity | Thường thấp hơn lúc đầu. | Cao hơn do service discovery, observability, deployment và on-call. |
-| Blast radius | Process lỗi có thể ảnh hưởng nhiều modules. | Có thể cô lập hơn nếu boundaries và dependencies đúng. |
-| Security | Giảm một số network attack surfaces nhưng cần module authorization. | Có nhiều identity/network policies, secrets và APIs cần quản trị. |
-| Scalability | Scale thường theo application unit. | Có thể scale theo service, với chi phí vận hành. |
+| Deployment | One artifact/deployment unit or fewer units. | Many independently deployed services. |
+| Network boundary | Mostly in-process interactions. | Many service-to-service network flows. |
+| Data ownership | May share database while requiring clear module boundaries. | Separate data ownership possible, yet consistency/integration grow complex. |
+| Operational complexity | Usually lower initially. | Higher due to service discovery, observability, deployment, and on-call. |
+| Blast radius | Process faults can affect multiple modules. | Can isolate better if boundaries and dependencies are sound. |
+| Security | Fewer network surfaces, yet needs module authorization. | More identity/network policies, secrets, and APIs to govern. |
+| Scalability | Scales typically by application unit. | Scales per service at higher operational cost. |
 
-Microservices không mặc định an toàn hơn vì mỗi service có boundary. Nếu mọi service dùng cùng credential admin, cùng database quyền rộng và không có service identity, boundary chỉ tồn tại trên sơ đồ.
+Microservices are not automatically safer simply because boxes have boundaries. If every service shares one admin credential, one over-privileged database, and no service identities, boundaries exist only on slides.
 
-Modular monolith không mặc định kém an toàn. Module boundaries, dependency rules, authorization, data ownership và deployment controls có thể được kiểm chứng. Quyết định phải phù hợp quy mô tổ chức và khả năng vận hành.
+Modular monoliths are not automatically insecure. Module boundaries, dependency rules, authorization, data ownership, and deployment controls can all be verified. Match the choice to organizational scale and operational maturity.
 
-## 24. Decision cho build, artifact và deployment
+## 24. Decisions for Build, Artifacts, and Deployment
 
-Software supply chain là một phần của kiến trúc bảo mật. Quyết định cần xác định:
+Software supply chain is part of secure architecture. Decisions must specify:
 
-- Build chạy ở đâu, ai có thể thay pipeline?
-- CI runner có ephemeral, isolation và egress restrictions?
-- Dependencies được pin, kiểm tra và cập nhật thế nào?
-- Artifact có provenance, SBOM và signature?
-- Signing keys được bảo vệ, rotation và audit ra sao?
-- Ai được deploy production, có tách build/deploy identities?
-- Rollback và verification sau deploy?
-- IaC/policy changes có review và drift detection?
+- Where builds run and who can alter pipelines.
+- Whether CI runners are ephemeral, isolated, and egress-restricted.
+- How dependencies are pinned, scanned, and updated.
+- Whether artifacts carry provenance, SBOMs, and signatures.
+- How signing keys are protected, rotated, and audited.
+- Who can deploy to production and whether build/deploy identities are separated.
+- Post-deploy rollbacks and verification.
+- Review and drift detection for IaC/policy changes.
 
-| Option | Ưu điểm | Trade-offs |
+| Option | Pros | Trade-offs |
 | --- | --- | --- |
-| Shared CI runners | Dễ quản lý và tiết kiệm tài nguyên. | Cross-project contamination, secrets và network scope. |
-| Ephemeral isolated runners | Giảm persistence và cross-job contamination. | Chi phí, startup time, quản lý cache. |
-| Central deployment controller | Governance và audit tập trung. | Control plane trở thành dependency quan trọng. |
-| Per-team deployment credentials | Tự chủ đội nhóm. | Permission drift và khó audit tập trung. |
+| Shared CI runners | Simpler management and resource efficiency. | Cross-project contamination, shared secrets, and wide network scope. |
+| Ephemeral isolated runners | Reduces persistence and cross-job contamination. | Cost, startup latency, cache management. |
+| Central deployment controller | Unified governance and auditing. | Control plane becomes a critical dependency. |
+| Per-team deploy credentials | Team autonomy. | Permission drift and harder central auditing. |
 
-Một ADR tốt không chỉ chọn công cụ CI; nó định nghĩa **trust chain từ source tới artifact tới production** và các phép kiểm chứng.
+A good ADR does not merely name a CI tool; it defines the **trust chain from source to artifact to production** and its verification checks.
 
-## 25. Decision cho observability, audit và incident response
+## 25. Decisions for Observability, Auditing, and Incident Response
 
-Một hệ thống cần telemetry đủ để phát hiện/điều tra nhưng không tạo thêm dữ liệu nhạy cảm ngoài mục đích.
+Systems need enough telemetry to detect and investigate without creating unnecessary sensitive data stores.
 
-### Các quyết định cần ghi
+### Decisions to record
 
-- Event nào là security/audit event?
-- Log/trace/metric chứa field nào, có PII/secret không?
-- Correlation giữa actor, request, job, object và service ra sao?
-- Log được chuyển tới đâu, ai là vendor/recipient?
-- Ai có quyền xem, export, xóa và thay retention?
-- Có chống sửa/xóa log khi phù hợp?
-- Health monitoring có phát hiện nguồn im lặng và ingestion lag?
-- Incident response có runbook, owner, evidence preservation và escalation?
+- Which events count as security/audit events?
+- Which fields appear in logs/traces/metrics; is PII/secret exposure blocked?
+- How are actors, requests, jobs, objects, and services correlated?
+- Where do logs ship, and who are the vendors/recipients?
+- Who may read, export, delete, and alter retention?
+- Is tamper/deletion protection applied where appropriate?
+- Does health monitoring catch silent sources and ingestion lag?
+- Do incident responses have runbooks, owners, evidence preservation, and escalation?
 
-Log quá ít khiến điều tra thiếu dữ kiện; log quá nhiều có thể làm tăng privacy risk, chi phí và blast radius khi kho log bị lộ. Quyết định cần **data minimization, threat-driven event design và test**.
+Too little logging blinds investigations; too much logging inflates privacy risks, costs, and breach impact if log stores leak. Balance with **data minimization, threat-driven event design, and testing**.
 
-## 26. ADR và liên kết với security architecture review
+## 26. ADRs and Alignment with Security Architecture Reviews
 
-ADR ghi lại lựa chọn; **security architecture review** đánh giá quyết định và hệ quả theo yêu cầu. Hai hiện vật cần tham chiếu nhau.
+ADRs record choices; **security architecture reviews** evaluate decisions and consequences against requirements. Both artifacts must cross-reference each other.
 
-| ADR chứa | Review kiểm tra |
+| ADR contains | Review verifies |
 | --- | --- |
-| Context, scope và drivers. | Có đầy đủ assets, actors, flows và constraints? |
-| Options và rationale. | Có xem xét phương án khả thi và trade-offs cân bằng? |
-| Threats/security implications. | Threat model có bao phủ boundary/attack paths? |
-| Controls và consequences. | Controls đặt đúng nơi, có owner và failure behavior? |
-| Assumptions. | Assumptions nào chưa xác minh và có cách kiểm tra? |
-| Verification plan. | Tests/evidence có đủ cho design và operation? |
-| Approval/status. | Người phê duyệt có thẩm quyền, residual risk có owner? |
-| Reassessment triggers. | Có cơ chế kích hoạt review lại khi điều kiện đổi? |
+| Context, scope, and drivers. | Are assets, actors, flows, and constraints complete? |
+| Options and rationale. | Were viable options and balanced trade-offs evaluated? |
+| Threats/security implications. | Does the threat model cover boundaries/attack paths? |
+| Controls and consequences. | Are controls well-placed with owners and failure behaviors? |
+| Assumptions. | Which assumptions lack verification and how will they be tested? |
+| Verification plan. | Are tests/evidence adequate for design and operation? |
+| Approval/status. | Do approvers hold authority; does residual risk have an owner? |
+| Reassessment triggers. | Are mechanisms defined to re-review when conditions shift? |
 
-ADR nói “đã chấp nhận rủi ro” không tự hợp thức hóa một control bắt buộc bị thiếu. Risk acceptance cần đúng thẩm quyền và không thể ghi đè các yêu cầu pháp lý/hợp đồng/chuẩn bắt buộc. Review cần ghi **điều kiện và evidence**, không chỉ kiểm tra chữ ký.
+An ADR stating “risk accepted” does not excuse a missing mandatory control. Risk acceptance requires proper authority and cannot override laws, contracts, or mandatory baselines. Reviews must record **conditions and evidence**, not just signatures.
 
-## 27. Evidence cho một quyết định kiến trúc
+## 27. Evidence for an Architecture Decision
 
-Một quyết định có thể được lập luận hợp lý nhưng chưa đủ cơ sở nếu thiếu dữ liệu thực tế. Evidence nên phù hợp từng loại claim.
+A decision may sound logical yet remain unsubstantiated without real data. Match evidence to claim type.
 
-| Loại claim | Evidence hỗ trợ |
+| Claim type | Supporting evidence |
 | --- | --- |
-| Option đáp ứng throughput/latency. | Workload model, benchmark có thể tái lập, test ở cấu hình gần production. |
-| Isolation đáp ứng threat. | Threat model, IAM/DB policy, negative cross-tenant tests. |
-| Managed service có control cần thiết. | Provider documentation/attestation đúng service/region/time và config của customer. |
-| Key design an toàn. | Key inventory, policies, crypto review, denied-use tests, restore drills. |
-| Event architecture không mất dữ liệu. | Failure injection có kiểm soát, outbox/reconciliation tests, backlog metrics. |
-| Vendor đáp ứng yêu cầu. | Contract, data flow, assurance reports trong scope và customer-side configuration. |
-| Migration có thể rollback. | Prototype, migration rehearsal, data reconciliation và rollback test. |
-| Quyết định giảm rủi ro. | Risk comparison có rationale, controls đã triển khai, test và residual risk assessment. |
+| Option meets throughput/latency. | Workload models, reproducible benchmarks, near-prod testing. |
+| Isolation mitigates threats. | Threat models, IAM/DB policies, negative cross-tenant tests. |
+| Managed service has needed controls. | Provider docs/attestations for exact service/region/period plus customer config. |
+| Key design is secure. | Key inventories, policies, crypto reviews, denied-use tests, restore drills. |
+| Event architecture loses no data. | Controlled failure injection, outbox/reconciliation tests, backlog metrics. |
+| Vendor meets requirements. | Contracts, data flows, scoped assurance reports, and customer-side configuration. |
+| Migration can roll back. | Prototypes, migration rehearsals, data reconciliation, and rollback tests. |
+| Decision reduces risk. | Reasoned risk comparisons, deployed controls, tests, and residual risk assessments. |
 
-### Chất lượng evidence
+### Evidence quality
 
-- **Relevance:** đúng claim, option và requirement.
-- **Completeness:** bao phủ population, flow, version và điều kiện cần.
-- **Accuracy:** phương pháp, nguồn và observed result đáng tin.
-- **Freshness:** phù hợp release, provider, configuration và thời kỳ.
-- **Provenance:** biết ai/công cụ nào thu thập và từ đâu.
-- **Repeatability:** có thể chạy lại hoặc kiểm tra lại.
-- **Independence:** mức độc lập phù hợp với mức rủi ro.
-- **Limitations:** ghi rõ phần chưa đo, giả định và sample.
+- **Relevance:** matches the exact claim, option, and requirement.
+- **Completeness:** covers target population, flows, versions, and conditions.
+- **Accuracy:** trustworthy methods, sources, and observed results.
+- **Freshness:** matches current release, provider, config, and period.
+- **Provenance:** traceable collector, tool, and origin.
+- **Repeatability:** can be rerun or re-verified.
+- **Independence:** independence level matched to risk.
+- **Limitations:** explicitly states unmeasured areas, assumptions, and samples.
 
-Một benchmark chạy trên laptop không đủ chứng minh production capacity; một screenshot policy không đủ chứng minh effective permissions; một tài liệu vendor không đủ chứng minh cấu hình account của khách hàng.
+A laptop benchmark does not prove production capacity; a policy screenshot does not prove effective permissions; vendor docs do not prove your account configuration.
 
-## 28. Claim–Argument–Evidence cho Architecture decision
+## 28. Claim–Argument–Evidence for Architecture Decisions
 
-### Claim mẫu
+### Sample claim
 
-“Mô hình tenant isolation được chọn cho Invoice SaaS đáp ứng yêu cầu bảo mật và vận hành trong phạm vi tenant tiêu chuẩn, với các controls và verification đã định nghĩa; các trường hợp cần isolation cao hơn được xử lý qua decision path riêng.”
+“The tenant isolation model selected for Invoice SaaS meets security and operational requirements within the standard tenant scope under defined controls and verification; higher-isolation needs follow a dedicated decision path.”
 
 ### Argument
 
-1. Business context, classification, threat model và requirements xác định mức isolation cần thiết.
-2. Các phương án được so sánh trên cùng drivers và điều kiện.
-3. Phương án được chọn có controls ở API, worker, database, cache, export và analytics.
-4. Controls có owner, test cases và evidence.
-5. Operational capacity, backup/restore và migration được đánh giá.
-6. Assumptions, exceptions và triggers được quản trị.
+1. Business context, classification, threat model, and requirements define needed isolation.
+2. Options are compared under identical drivers and conditions.
+3. The selected option deploys controls across API, worker, database, cache, export, and analytics.
+4. Controls have owners, test cases, and evidence.
+5. Operational capacity, backup/restore, and migration are evaluated.
+6. Assumptions, exceptions, and triggers are governed.
 
 ### Evidence
 
-- Versioned ADR và architecture diagrams.
-- Threat model/risk assessment.
-- Decision matrix và prototype results.
-- Security requirements/control mapping.
-- Code/IaC/config review và negative tests.
+- Versioned ADRs and architecture diagrams.
+- Threat models/risk assessments.
+- Decision matrices and prototype outcomes.
+- Security requirements/control mappings.
+- Code/IaC/config reviews and negative tests.
 - Production verification, logs, access reviews.
 - Migration/restore drills.
-- Risk acceptance, findings, retest và reassessment records.
+- Risk acceptances, findings, retests, and reassessment records.
 
-### Điều gì bác bỏ claim?
+### What refutes the claim?
 
-- Test cross-tenant đọc được dữ liệu ngoài scope.
-- Production config khác ADR hoặc có quyền wildcard ngoài kiểm soát.
-- Benchmark không đại diện workload thực.
-- Backup/restore không hoạt động do decision bỏ qua key dependencies.
-- Vendor/data flow không có trong scope nhưng nhận dữ liệu nhạy cảm.
+- Cross-tenant tests reading out-of-scope data.
+- Production config diverging from ADR or holding uncontrolled wildcard grants.
+- Benchmarks unrepresentative of real workloads.
+- Backups/restores failing due to overlooked key dependencies.
+- Out-of-scope vendors/flows receiving sensitive data.
 
-Khi evidence trái chiều xuất hiện, decision phải được xem xét lại; không được coi ADR là bằng chứng quyết định ban đầu luôn đúng.
+When contradicting evidence emerges, reopen the decision; never treat an ADR as infallible proof the original choice remains right.
 
-## 29. Ví dụ ADR đầy đủ: chọn mô hình tenant isolation cho Invoice SaaS
+## 29. Full ADR Example: Selecting Tenant Isolation for Invoice SaaS
 
 ### ADR-024 — Tenant data isolation model
 
 **Status:** Accepted with conditions.
 
-**Context:** Invoice SaaS phục vụ doanh nghiệp nhỏ và vừa. Mỗi tenant có hóa đơn, thông tin liên hệ và tài liệu PDF. Hệ thống cần onboarding nhanh, chi phí có thể dự báo và hỗ trợ khách hàng có yêu cầu isolation khác nhau.
+**Context:** Invoice SaaS serves small and medium businesses. Each tenant stores invoices, contacts, and PDF documents. The platform needs rapid onboarding, predictable costs, and support for varying customer isolation requirements.
 
-**Problem:** Chọn cách phân vùng dữ liệu và quyền sao cho hạn chế cross-tenant exposure, có thể backup/restore, đáp ứng nhu cầu tăng trưởng và vận hành được với năng lực hiện tại.
+**Problem:** Choose a data and access partitioning model that curbs cross-tenant exposure, supports backup/restore, scales with growth, and operates cleanly within current team capacity.
 
 **Decision drivers:**
 
-1. Ngăn truy cập chéo tenant.
-2. Giới hạn blast radius của lỗi service hoặc query.
-3. Có thể kiểm chứng quyền ở API, worker, export và data platform.
-4. Backup/restore và deletion theo tenant khả thi.
-5. Chi phí và vận hành phù hợp với quy mô hiện tại.
-6. Có đường nâng cấp sang isolation mạnh hơn khi khách hàng yêu cầu.
+1. Prevent cross-tenant access.
+2. Limit blast radius of service or query defects.
+3. Verify permissions across API, worker, export, and data platforms.
+4. Support tenant-scoped backups, restores, and deletions.
+5. Match cost and ops overhead to current scale.
+6. Keep an upgrade path to stronger isolation when customers require it.
 
 **Options considered:**
 
 - A: Shared DB/shared schema.
-- B: Shared DB/separate schema.
+- B: Shared DB/separate schemas.
 - C: Database per tenant.
-- D: Dedicated account/project/cluster cho tenant.
+- D: Dedicated account/project/cluster per tenant.
 
-**Decision:** Chọn A cho tier tiêu chuẩn với điều kiện tenant context được lấy từ principal đã xác minh, mọi data access được scope theo tenant, background jobs và exports có kiểm tra riêng, cache/search/analytics được bao phủ, và negative tests chạy trong CI. Các khách hàng có yêu cầu isolation cao hoặc ràng buộc hợp đồng riêng sẽ được đánh giá theo tier/decision riêng; không tự động đưa vào A.
+**Decision:** Select A for the standard tier provided tenant context derives from verified principals, all data accesses scope by tenant, background jobs and exports enforce independent checks, cache/search/analytics are covered, and negative tests run in CI. Customers requiring higher isolation or special contractual terms follow a dedicated tier/decision rather than defaulting into A.
 
-**Rationale:** Phương án A phù hợp vận hành và chi phí ở quy mô hiện tại nếu controls được thực thi ở tất cả data paths. Việc thiết kế tenant-aware repositories, schema constraints/policies phù hợp và data contracts làm giảm nguy cơ lỗi logic. Phương án có thể nâng cấp theo nhu cầu, nhưng migration cần được kiểm soát.
+**Rationale:** Option A matches operational and cost constraints at current scale if controls are enforced across every data path. Tenant-aware repositories, database policies/constraints, and data contracts mitigate logic errors. Upgrading remains possible later through controlled migrations.
 
 **Consequences:**
 
-- Shared database vẫn là failure domain chung.
-- Query, cache, export, event, backup và support tools phải giữ tenant context.
-- Data owner và platform owner phải duy trì inventory/lineage.
-- Provisioning/backup/restore cần có test ở cả tenant-level và platform-level.
-- Onboarding khách hàng mới phải tạo metadata và policies theo chuẩn.
+- Shared database remains a common failure domain.
+- Queries, caches, exports, events, backups, and support tools must retain tenant context.
+- Data and platform owners must maintain inventory/lineage.
+- Provisioning/backup/restore need tests at both tenant and platform levels.
+- Onboarding new customers must provision standardized metadata and policies.
 
 **Security requirements:**
 
-- SAR-TEN-01: User chỉ đọc/sửa object thuộc tenant được cấp quyền.
-- SAR-TEN-02: Worker chỉ xử lý job có tenant/resource scope được server xác minh.
-- SAR-TEN-03: Download file yêu cầu authorization và giới hạn thời gian.
-- SAR-TEN-04: Consumer analytics chỉ nhận fields được duyệt.
-- SAR-TEN-05: Service identities không có quyền ngoài nhiệm vụ.
-- SAR-TEN-06: Backup/restore và deletion có thể đối soát theo scope.
+- SAR-TEN-01: Users read/modify only objects within granted tenants.
+- SAR-TEN-02: Workers execute only jobs with server-verified tenant/resource scope.
+- SAR-TEN-03: File downloads enforce authorization and time limits.
+- SAR-TEN-04: Analytics consumers receive only approved fields.
+- SAR-TEN-05: Service identities hold zero privileges outside assigned duties.
+- SAR-TEN-06: Backups/restores and deletions are reconcilable by scope.
 
 **Verification plan:**
 
 - Cross-tenant API/search/export negative tests.
 - Forged tenant/job and replay tests.
-- Effective DB/IAM/storage permission review.
+- Effective DB/IAM/storage permission reviews.
 - Cache key and data lineage tests.
-- Restore drill và deletion verification.
-- Runtime monitoring for denied cross-tenant access.
+- Restore drills and deletion verification.
+- Runtime monitoring for denied cross-tenant accesses.
 
 **Risks/limitations:**
 
-- Shared DB compromise hoặc lỗi logic có thể ảnh hưởng nhiều tenants.
-- Một số bản sao analytics/backup có thể có lifecycle khác.
-- Khả năng phát hiện truy cập sai phụ thuộc log coverage.
+- Shared DB compromise or logic bugs can impact multiple tenants.
+- Some analytics/backup copies may have distinct lifecycles.
+- Unauthorized-access detection relies on log coverage.
 
 **Owners:** Solution Architect, Invoice Service Owner, Data Platform Owner, Security Control Owner.
 
-**Risk owner:** người được tổ chức ủy quyền cho customer data risk.
+**Risk owner:** person authorized by the organization for customer data risk.
 
-**Reassessment triggers:** cross-tenant incident, tenant growth vượt capacity, thay data classification, khách hàng yêu cầu dedicated isolation, thay cloud/data platform, audit finding nghiêm trọng.
+**Reassessment triggers:** cross-tenant incident, tenant count exceeding capacity, data classification change, customer request for dedicated isolation, cloud/data platform shift, or critical audit finding.
 
-**Approval conditions:** Chỉ coi decision được triển khai đạt khi controls, negative tests và runtime evidence trong scope có kết quả phù hợp; trước đó trạng thái là Accepted with conditions / Implementation pending.
+**Approval conditions:** Consider the decision implemented successfully only once controls, negative tests, and runtime evidence in scope satisfy criteria; until then, status stays Accepted with conditions / Implementation pending.
 
-Đây là ADR giả định để minh họa cách lập luận. Trong dự án thực, các yêu cầu và kết luận phải được xác nhận bằng data, contract, threat model và evidence thật.
+This is a hypothetical ADR illustrating structured reasoning. In real projects, verify requirements and conclusions using live data, contracts, threat models, and evidence.
 
-## 30. Java/Spring: quyết định kiến trúc cho module boundaries và authorization
+## 30. Java/Spring: Architectural Decisions on Module Boundaries and Authorization
 
-Một quyết định có thể quy định **service layer sở hữu business authorization**, repository chỉ cung cấp truy vấn theo tenant/resource và controller không tự quyết định quyền dựa trên client fields.
+A decision may mandate that **the service layer owns business authorization**, repositories provide only tenant/resource-scoped queries, and controllers never decide permissions from client-supplied fields.
 
 ~~~java
 @Service
@@ -725,21 +725,21 @@ public class InvoiceQueryService {
 }
 ~~~
 
-### Quyết định này cần nêu rõ
+### What this decision must specify
 
-- VerifiedPrincipal được tạo từ đâu và được xác minh thế nào?
-- Service method có được gọi qua Spring Security proxy/interceptor phù hợp?
-- Repository có query tenant-scoped và test negative?
-- Worker/export/batch có dùng cùng policy hay cần decision khác?
-- DTO có loại bỏ trường ngoài purpose?
-- Cache/search index có giữ tenant scope?
-- Có audit và monitoring cho denied access?
+- Where is `VerifiedPrincipal` constructed and how is it verified?
+- Are service methods invoked through the proper Spring Security proxies/interceptors?
+- Do repositories enforce tenant-scoped queries with negative tests?
+- Do workers/exports/batches share this policy or require a separate decision?
+- Do DTOs strip out-of-purpose fields?
+- Do caches and search indexes preserve tenant scope?
+- Are denied accesses audited and monitored?
 
-Đoạn code chỉ minh họa một cách hiện thực. Một quyết định kiến trúc không thể được chứng minh bằng code snippet; cần code review, integration tests, configuration và runtime evidence.
+Code snippets illustrate only one implementation detail. An architecture decision cannot be proven by a code snippet alone; require code reviews, integration tests, configuration checks, and runtime evidence.
 
-## 31. Mẫu ADR YAML có thể quản trị bằng hệ thống
+## 31. YAML ADR Template for Automated Governance
 
-Mẫu dưới đây minh họa cấu trúc dữ liệu cho decision record. Đây không phải metadata của module và không phải schema bắt buộc của một công cụ:
+The template below illustrates data structure for a decision record. It is neither module metadata nor a mandatory tool schema:
 
 ~~~yaml
 adr:
@@ -821,67 +821,67 @@ adr:
     - "platform_migration"
 ~~~
 
-Một hồ sơ thực cần thêm approval records, decision history, evidence IDs có thật, version, links được quản trị, thời hạn và status transition. Không ghi secret, private key hoặc dữ liệu cá nhân thật vào ADR.
+Real records add approval trails, decision history, genuine evidence IDs, versions, governed links, deadlines, and status transitions. Never store secrets, private keys, or real personal data in ADRs.
 
-## 32. Governance: ai đề xuất, ai quyết định và ai chấp nhận rủi ro?
+## 32. Governance: Who Proposes, Decides, and Accepts Risk?
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Decision proposer** | Mô tả vấn đề, context, options và evidence ban đầu. |
-| **Solution/system architect** | Điều phối phương án, dependencies, views và trade-offs. |
-| **Security architect** | Phân tích threat, requirements, security controls và residual risk. |
-| **Data/privacy owner** | Xem data purpose, classification, flows, retention và nghĩa vụ privacy. |
-| **Platform/operations owner** | Đánh giá operability, availability, recovery, monitoring và capacity. |
-| **Product/business owner** | Ưu tiên business drivers và chấp nhận tác động nghiệp vụ trong thẩm quyền. |
-| **Architecture board/reviewer** | Review consistency, standards, cross-system impact và decision quality. |
-| **Independent assurance** | Đánh giá evidence, testability và control effectiveness. |
-| **Risk owner** | Quyết định residual risk/exception theo thẩm quyền. |
-| **Implementation owner** | Triển khai decision, cập nhật artifacts và chứng minh kết quả. |
+| **Decision proposer** | Frame problem, context, options, and initial evidence. |
+| **Solution/system architect** | Coordinate options, dependencies, views, and trade-offs. |
+| **Security architect** | Analyze threats, requirements, security controls, and residual risk. |
+| **Data/privacy owner** | Review data purpose, classification, flows, retention, and privacy obligations. |
+| **Platform/operations owner** | Assess operability, availability, recovery, monitoring, and capacity. |
+| **Product/business owner** | Prioritize business drivers and accept business impacts within authority. |
+| **Architecture board/reviewer** | Review consistency, standards, cross-system impact, and decision quality. |
+| **Independent assurance** | Evaluate evidence, testability, and control effectiveness. |
+| **Risk owner** | Decide residual risks/exceptions within authority. |
+| **Implementation owner** | Implement decision, update artifacts, and demonstrate results. |
 
-### RACI minh họa
+### Illustrative RACI
 
-**R** = thực hiện; **A** = chịu trách nhiệm cuối cùng; **C** = tham vấn; **I** = thông báo.
+**R** = Responsible; **A** = Accountable; **C** = Consulted; **I** = Informed.
 
-| Hoạt động | Proposer/Architect | Security | Data/Privacy | Operations | Risk owner |
+| Activity | Proposer/Architect | Security | Data/Privacy | Operations | Risk owner |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Xác định context/options | **A/R** | C | C | C | I |
+| Define context/options | **A/R** | C | C | C | I |
 | Threat/risk analysis | R | **A/R** | C | C | I |
 | Privacy/data flow impact | C | C | **A/R** | C | I |
 | Operability/DR assessment | C | C | I | **A/R** | I |
-| Decision approval theo governance | R | C | C | C | **A** |
-| Implement và verification | C | C | C | **A/R** | I |
+| Decision approval per governance | R | C | C | C | **A** |
+| Implement and verify | C | C | C | **A/R** | I |
 | Residual risk acceptance | C | C | C | C | **A/R** |
 
-RACI phải điều chỉnh theo cơ cấu thực tế. Người đề xuất có thể trình bày rationale nhưng không mặc nhiên có quyền phê duyệt ngoại lệ hoặc chấp nhận rủi ro ngoài thẩm quyền.
+Adapt RACI to organizational reality. Proposers present rationale, yet do not automatically hold authority to approve exceptions or accept risk beyond their remit.
 
-## 33. Decision debt và quản lý các quyết định cũ
+## 33. Decision Debt and Managing Aging Decisions
 
-**Decision debt** xuất hiện khi quyết định quan trọng không được ghi lại, giả định đã hết hạn, hoặc implementation không còn khớp với rationale ban đầu.
+**Decision debt** accumulates when critical decisions go unrecorded, assumptions expire, or implementations drift away from original rationale.
 
-### Dấu hiệu
+### Warning signs
 
-- Nhiều service triển khai cùng một chức năng theo cách khác nhau.
-- Team không biết tại sao dùng vendor/protocol/identity model hiện tại.
-- ADR nói một điều nhưng production config khác.
-- Không ai sở hữu key, certificate, trust boundary hoặc exception.
-- Migration/exit plan không còn khả thi.
-- Một incident lặp lại vì assumption cũ không được kiểm tra.
-- Decision record không có links tới code/config/test.
+- Multiple services implement the same concern inconsistently.
+- Teams do not know why the current vendor, protocol, or identity model was picked.
+- ADRs say one thing while production configs do another.
+- Nobody owns keys, certificates, trust boundaries, or exceptions.
+- Migration/exit plans are no longer viable.
+- Incidents recur because stale assumptions went unchecked.
+- Decision records lack links to code, configs, and tests.
 
-### Cách giảm decision debt
+### Reducing decision debt
 
-1. Duy trì ADR index theo system/domain và trạng thái.
-2. Liên kết ADR với architecture diagrams, repos, deployment và controls.
-3. Định kỳ review các decisions có risk cao hoặc phụ thuộc thay đổi nhanh.
-4. Đánh dấu Superseded/Deprecated và trỏ tới decision thay thế.
-5. Kiểm tra implementation drift và các assumptions.
-6. Tạo remediation cho decision không còn đáp ứng requirements.
+1. Maintain an ADR index by system/domain and status.
+2. Link ADRs to architecture diagrams, repos, deployments, and controls.
+3. Periodically review high-risk decisions or fast-changing dependencies.
+4. Mark old records `Superseded`/`Deprecated` and link replacements.
+5. Check implementation drift and active assumptions.
+6. Remediate decisions no longer meeting requirements.
 
-Không cần biến mọi ADR thành tài liệu dài hàng chục trang. **Chất lượng rationale và khả năng trace** quan trọng hơn độ dài.
+ADRs need not become twenty-page essays. **Rationale quality and traceability** matter far more than length.
 
 ## 34. Continuous Architecture Decision Assurance
 
-Một decision cần được đánh giá lại khi context, threat hoặc assumptions thay đổi.
+Decisions require reassessment when context, threats, or assumptions shift.
 
 ~~~mermaid
 flowchart TD
@@ -897,156 +897,156 @@ flowchart TD
     I --> A
 ~~~
 
-### Trigger cần theo dõi
+### Triggers to watch
 
-- Business scale, workload, tenant count hoặc data classification thay đổi.
-- Thêm user group, identity provider, vendor, region hoặc data recipient.
-- Threat landscape hoặc vulnerability ảnh hưởng giả định của decision.
-- Incident, audit finding hoặc test failure.
-- Key/crypto protocol, network topology hoặc cloud platform thay đổi.
-- Provider deprecates service/API, thay contract hoặc thay region availability.
-- Cost/latency/capacity vượt ngưỡng đã dùng khi lựa chọn.
-- RTO/RPO, compliance obligation hoặc customer contract thay đổi.
-- Một assumption không còn đúng hoặc không thể thu thập evidence.
+- Changes in business scale, workloads, tenant count, or data classification.
+- New user groups, identity providers, vendors, regions, or data recipients.
+- Threats or vulnerabilities invalidating decision assumptions.
+- Incidents, audit findings, or test failures.
+- Changes in keys/crypto protocols, network topology, or cloud platforms.
+- Providers deprecating services/APIs, altering contracts, or changing regional availability.
+- Cost/latency/capacity crossing thresholds used when choosing.
+- Changes in RTO/RPO, compliance obligations, or customer contracts.
+- An assumption turns false or evidence can no longer be collected.
 
-### Metrics có thể kích hoạt reassessment
+### Metrics that can trigger reassessment
 
-- Error rate, latency, queue lag, capacity và recovery time.
-- Cross-tenant denial anomalies hoặc privileged access.
-- Cost per tenant, cost of operations và vendor egress.
+- Error rates, latency, queue lag, capacity, and recovery time.
+- Cross-tenant denial anomalies or privileged accesses.
+- Cost per tenant, ops cost, and vendor egress.
 - Key/certificate rotation failures.
-- Open findings và exception age.
+- Open findings and exception age.
 - Data flow/consumer drift.
-- Dependency vulnerabilities và supply-chain incidents.
+- Dependency vulnerabilities and supply-chain incidents.
 
-### Fitness functions cho decision
+### Fitness functions for decisions
 
-Có thể tự động hóa các điều kiện như không cho tạo public storage ngoài baseline, không cho workload dùng wildcard admin, yêu cầu mọi data flow có owner, hoặc bắt buộc production deployment liên kết ADR. Nhưng fitness function không thể thay người đánh giá **trade-offs và threat model**.
+Checks can be automated to forbid unapproved public storage, ban wildcard admin roles on workloads, require owners on data flows, or link production deployments to ADRs. Still, fitness functions cannot replace humans weighing **trade-offs and threat models**.
 
-## 35. Architecture decision và residual risk
+## 35. Architecture Decisions and Residual Risk
 
-Một decision có thể chọn phương án giảm rủi ro nhưng vẫn còn phần không thể loại bỏ hoàn toàn.
+A decision may lower risk while leaving portions that cannot be eliminated completely.
 
-### Cần ghi riêng
+### Track separately
 
-- **Inherent/current risk:** rủi ro theo bối cảnh trước hoặc ngoài controls, theo phương pháp tổ chức.
-- **Current residual risk:** mức rủi ro còn lại với controls thực sự đang vận hành.
-- **Target residual risk:** mức dự kiến sau khi các controls/mitigations được triển khai và retest.
-- **Accepted risk:** phần risk được người có thẩm quyền chấp nhận trong scope/thời hạn cụ thể.
+- **Inherent/current risk:** contextual risk before or outside controls per organizational methodology.
+- **Current residual risk:** remaining risk with actually operating controls.
+- **Target residual risk:** projected level after controls/mitigations are implemented and retested.
+- **Accepted risk:** risk accepted by authorized authority within explicit scope and duration.
 
-### Một acceptance record cần có
+### An acceptance record needs
 
-1. Decision/requirement và risk scenario.
-2. Affected assets, flows, environments và tenants.
-3. Existing controls có bằng chứng.
-4. Reason không thể xử lý ngay và các phương án đã cân nhắc.
-5. Compensating controls, owner và cách kiểm chứng.
-6. Risk owner, approval, expiry/review date.
-7. Trigger để rút acceptance.
-8. Retest criteria và target state.
+1. Decision/requirement and risk scenario.
+2. Affected assets, flows, environments, and tenants.
+3. Existing controls backed by evidence.
+4. Rationale why immediate resolution isn’t feasible and options evaluated.
+5. Compensating controls, owner, and verification method.
+6. Risk owner, approval, and expiry/review date.
+7. Triggers revoking acceptance.
+8. Retest criteria and target state.
 
-Risk acceptance **không tự làm một yêu cầu bắt buộc biến mất**. Nếu có nghĩa vụ pháp lý, hợp đồng hoặc baseline bắt buộc, cần xử lý theo cơ chế có thẩm quyền và tư vấn phù hợp.
+Risk acceptance **does not erase mandatory requirements**. Legal, contractual, or mandatory baseline obligations require formal governance handling and appropriate counsel.
 
-## 36. Anti-patterns khi ra quyết định kiến trúc
+## 36. Anti-Patterns in Making Architecture Decisions
 
-| Anti-pattern | Hậu quả | Cách cải thiện |
+| Anti-pattern | Consequence | Better practice |
 | --- | --- | --- |
-| **HiPPO decision** – chọn theo ý kiến người có chức vụ cao nhất. | Bỏ qua evidence và rủi ro. | Ghi drivers, options, rationale và review có căn cứ. |
-| **Technology-first** – chọn sản phẩm trước khi hiểu vấn đề. | Công nghệ không giải quyết đúng requirement. | Bắt đầu từ context và quality attributes. |
-| **One-option ADR** – chỉ ghi phương án đã chọn. | Không biết trade-offs hoặc phương án thay thế. | Ghi options thực tế và rejected reasons. |
-| **Security theater** – dùng tên control nhưng không xác định threat. | Cảm giác an toàn giả. | Map threat→requirement→control→test. |
-| **Unbounded exception** – chấp nhận rủi ro không có expiry. | Risk tồn tại vô thời hạn. | Scope, owner, expiry, review trigger. |
-| **Architecture by diagram only** | Sơ đồ không phản ánh runtime. | Đối chiếu code, IaC, config và telemetry. |
-| **Score manipulation** | Trọng số/điểm được chỉnh để hợp thức hóa phương án. | Định nghĩa rubric trước và giữ evidence. |
-| **No rejected alternatives** | Lặp tranh luận và quên điều kiện cũ. | Lưu rationale và trigger đánh giá lại. |
-| **ADR as approval stamp** | Chữ ký bị hiểu là control đã triển khai. | Tách decision acceptance và implementation verification. |
-| **Big design up front** | Trì hoãn học hỏi và khóa chặt lựa chọn. | Prototype/time-boxed experiments và decision timing. |
-| **No owner** | Không ai duy trì controls/assumptions. | Chỉ định decision, implementation và risk owners. |
-| **No superseding record** | Lịch sử bị mất, rationale không truy được. | Tạo ADR mới, link và giữ decision cũ. |
-| **Ignoring operational capacity** | Kiến trúc tốt trên giấy nhưng vận hành sai. | Review skill, on-call, automation, runbook và cost. |
-| **Averaging away critical risk** | Một lỗi nghiêm trọng bị che bởi nhiều tiêu chí tốt. | Dùng mandatory gates và risk-based decisions. |
+| **HiPPO decision** – deciding by highest-paid person’s opinion. | Ignores evidence and risk. | Record drivers, options, rationale, and evidence-based reviews. |
+| **Technology-first** – picking products before understanding the problem. | Tech fails to satisfy true requirements. | Start from context and quality attributes. |
+| **One-option ADR** – recording only the chosen option. | Hides trade-offs and alternatives. | Record realistic options and rejection reasons. |
+| **Security theater** – naming controls without identifying threats. | False sense of security. | Map threat → requirement → control → test. |
+| **Unbounded exception** – accepting risk with no expiry. | Risk lingers indefinitely. | Scope, owner, expiry, review triggers. |
+| **Architecture by diagram only** | Diagrams diverge from runtime. | Reconcile code, IaC, config, and telemetry. |
+| **Score manipulation** | Weights/scores tweaked to justify pre-picked choice. | Lock rubrics upfront and preserve evidence. |
+| **No rejected alternatives** | Endless re-debates and forgotten constraints. | Save rationale and reassessment triggers. |
+| **ADR as approval stamp** | Signatures mistaken for deployed controls. | Separate decision acceptance from implementation verification. |
+| **Big design up front** | Delays learning and locks in rigid choices. | Prototypes/time-boxed experiments and timely decisions. |
+| **No owner** | Nobody maintains controls/assumptions. | Assign decision, implementation, and risk owners. |
+| **No superseding record** | History lost, rationale untraceable. | Issue new ADR, link, and retain prior decision. |
+| **Ignoring operational capacity** | Pretty design on paper fails in ops. | Review skills, on-call, automation, runbooks, and cost. |
+| **Averaging away critical risk** | Severe flaw masked by good scores elsewhere. | Enforce mandatory gates and risk-based decisions. |
 
-## 37. Checklist trước khi chấp nhận một Architecture Decision
+## 37. Checklist Before Accepting an Architecture Decision
 
-1. **Problem:** vấn đề và lý do cần quyết định có rõ?
-2. **Context:** hệ thống, actors, data, flows, constraints và dependencies được mô tả?
-3. **Drivers:** security, privacy, availability, performance, cost và operability có thứ tự ưu tiên?
-4. **Threats:** attacker capabilities, trust boundaries và abuse cases đã được xem?
-5. **Requirements:** mục tiêu có testable criteria, owner và traceability?
-6. **Options:** có các phương án khả thi, rejected alternatives và baseline/no-change?
-7. **Fair comparison:** các option được so trên cùng drivers và evidence?
-8. **Trade-offs:** consequences, blast radius, migration, lock-in và operational burden rõ?
-9. **Reversibility:** có rollback, export, exit strategy và decision timing phù hợp?
-10. **Controls:** mỗi risk quan trọng có control, owner, failure behavior?
-11. **Verification:** positive/negative/failure tests và evidence plan?
-12. **Governance:** proposer, reviewer, approver và risk owner đúng thẩm quyền?
-13. **Assumptions:** điều chưa xác minh có owner và deadline?
-14. **Residual risk:** current/target/accepted risk được phân biệt?
-15. **Implementation:** có release linkage, migration plan và runtime verification?
-16. **Lifecycle:** ADR có status, references, superseding link và reassessment triggers?
+1. **Problem:** is the problem and why it needs deciding now clear?
+2. **Context:** are systems, actors, data, flows, constraints, and dependencies described?
+3. **Drivers:** are security, privacy, availability, performance, cost, and operability prioritized?
+4. **Threats:** were attacker capabilities, trust boundaries, and abuse cases analyzed?
+5. **Requirements:** do goals have testable criteria, owners, and traceability?
+6. **Options:** are viable choices, rejected options, and baseline/no-change covered?
+7. **Fair comparison:** are options evaluated under identical drivers and evidence?
+8. **Trade-offs:** are consequences, blast radius, migration, lock-in, and ops burden clear?
+9. **Reversibility:** are rollbacks, exports, exit strategies, and decision timing suitable?
+10. **Controls:** does every major risk have controls, owners, and failure behavior?
+11. **Verification:** are positive/negative/failure tests and evidence plans defined?
+12. **Governance:** do proposer, reviewer, approver, and risk owner hold proper authority?
+13. **Assumptions:** do unverified assumptions have owners and deadlines?
+14. **Residual risk:** are current, target, and accepted risks separated?
+15. **Implementation:** are release links, migration plans, and runtime checks planned?
+16. **Lifecycle:** does the ADR specify status, references, superseding links, and reassessment triggers?
 
-## 38. Bài tập tình huống và gợi ý giải
+## 38. Scenario Exercises and Solution Guidance
 
-### Bài tập A — Chọn database theo benchmark
+### Exercise A — Picking a database from a single benchmark
 
-Đội chọn database X vì benchmark nội bộ nhanh hơn 30%, nhưng không đánh giá backup, tenant isolation, data export và năng lực vận hành.
+A team picks Database X because an internal benchmark ran 30% faster, without assessing backups, tenant isolation, data exports, or operational skill.
 
-**Gợi ý:** Bổ sung workload profile, consistency, data classification, isolation threat model, backup/restore, key management, migration và operator skills. Benchmark cần tái lập trên workload gần production; không dùng một con số duy nhất thay quyết định đa tiêu chí.
+**Guidance:** Add workload profiles, consistency, data classification, isolation threat modeling, backup/restore, key management, migrations, and operator skills. Benchmarks must be reproducible on near-production workloads; never let one number override multi-driver analysis.
 
-### Bài tập B — Chọn shared schema để giảm chi phí
+### Exercise B — Picking shared schema to cut costs
 
-SaaS dùng một bảng chung với tenant identifier. Không có test cho worker, cache và export.
+A SaaS shares one table with a tenant identifier. No tests exist for workers, caches, or exports.
 
-**Gợi ý:** Ghi rationale chi phí nhưng phân tích blast radius; tenant context phải được tin cậy từ server, scoping ở API/repository/worker, cache/search/export, DB policy khi phù hợp và negative tests. Nếu không chứng minh được yêu cầu isolation, phương án chưa đủ cơ sở chấp nhận.
+**Guidance:** Document cost rationale while analyzing blast radius; derive tenant context server-side, scope API/repository/workers, cover caches/search/exports, apply DB policies where helpful, and add negative tests. Without proving isolation requirements, the option lacks basis for acceptance.
 
-### Bài tập C — Dùng service mesh để giải quyết mọi authorization
+### Exercise C — Using a service mesh for all authorization
 
-Đội tin mTLS trong mesh nghĩa là service A có thể gọi service B và được đọc mọi dữ liệu.
+The team believes mTLS in the mesh means Service A can call Service B and read any data.
 
-**Gợi ý:** mTLS xác thực workload/kênh theo trust configuration; authorization nghiệp vụ và tenant/resource scope vẫn cần. ADR phải tách network identity khỏi permission, kiểm tra service policy, application authz và failure mode.
+**Guidance:** mTLS authenticates workloads/channels under trust configuration; business and tenant/resource authorization remain necessary. The ADR must separate network identity from permissions and check service policies, app authz, and failure modes.
 
-### Bài tập D — Chọn vendor không có exit plan
+### Exercise D — Picking a vendor with no exit plan
 
-Một dịch vụ managed lưu dữ liệu và key theo format riêng. Đội chọn vì triển khai nhanh nhưng chưa đánh giá export, migration và key portability.
+A managed service stores data and keys in a proprietary format. The team picks it for fast launch without checking exports, migrations, or key portability.
 
-**Gợi ý:** Xem lock-in, data export, format/version, key ownership, recovery, contract, region và termination. Tạo prototype export/restore và exit strategy trước khi đưa dữ liệu quan trọng vào.
+**Guidance:** Assess lock-in, data exports, formats/versions, key ownership, recovery, contracts, regions, and termination. Prototype export/restore and exit strategies before loading critical data.
 
-### Bài tập E — ADR ghi accepted nhưng chưa triển khai
+### Exercise E — ADR marked accepted without tests
 
-Architecture board đã duyệt ADR yêu cầu mọi download có authorization, nhưng release chưa có negative tests.
+The architecture board approved an ADR requiring authorization on all downloads, yet the release ships without negative tests.
 
-**Gợi ý:** Decision accepted không đồng nghĩa implementation verified. Giữ trạng thái điều kiện/pending evidence; hoàn tất control, test wrong principal/tenant/expired link, đối chiếu runtime trước khi kết luận assurance.
+**Guidance:** Decision accepted does not mean implementation verified. Maintain conditional/pending-evidence status; finish controls, test wrong principal/tenant/expired links, and reconcile runtime before claiming assurance.
 
-### Bài tập F — Rejected option không được ghi
+### Exercise F — Rejected option never recorded
 
-Một năm sau, team khác đề xuất database per tenant và không biết phương án này từng bị loại do backup cost và quota.
+A year later, another team proposes database-per-tenant unaware it was previously rejected due to backup cost and quotas.
 
-**Gợi ý:** ADR cần ghi rejected options, rationale, evidence và trigger xem lại. Điều kiện hiện tại có thể đã khác; không bác bỏ phương án cũ chỉ vì quyết định trước đây.
+**Guidance:** ADRs must record rejected options, rationale, evidence, and review triggers. Current conditions may have shifted; do not reject an option blindly solely because of an old decision.
 
-### Bài tập G — Risk acceptance vô thời hạn
+### Exercise G — Indefinite risk acceptance
 
-Một legacy service dùng HTTP nội bộ. Risk owner ký chấp nhận nhưng không có compensating controls, owner kỹ thuật hoặc ngày review.
+A legacy service uses internal HTTP. A risk owner signs acceptance with no compensating controls, technical owner, or review date.
 
-**Gợi ý:** Acceptance không đầy đủ. Cần xác định data/threat/segment, đánh giá TLS hoặc control thay thế, scope và expiry, monitoring, owner, migration plan và retest. Nếu yêu cầu bắt buộc không cho phép ngoại lệ, cần escalation.
+**Guidance:** Acceptance is incomplete. Identify data/threats/segments, evaluate TLS or substitute controls, set scope and expiry, monitoring, owner, migration plan, and retests. If mandatory obligations forbid exceptions, escalate.
 
-### Bài tập H — Một scorecard che critical failure
+### Exercise H — Scorecard masking a critical failure
 
-Phương án có điểm trung bình cao nhưng không đáp ứng yêu cầu phục hồi dữ liệu đã được phê duyệt.
+An option scores a high average yet fails approved data recovery requirements.
 
-**Gợi ý:** Mandatory requirement là gate, không được bù bằng cost/performance. Cần loại phương án hoặc thiết kế bổ sung; chỉ chấp nhận ngoại lệ nếu đúng thẩm quyền và không vi phạm nghĩa vụ bắt buộc.
+**Guidance:** Mandatory requirements act as gates and cannot be traded off for cost/performance. Disqualify the option or redesign additions; accept exceptions only with proper authority and zero violation of mandatory obligations.
 
-### Bài tập I — Context thay đổi nhưng ADR cũ vẫn được dùng
+### Exercise I — Context shifted while old ADR stays active
 
-ADR chọn shared database cho 50 tenants. Hệ thống nay phục vụ 5.000 tenants và có khách hàng yêu cầu dedicated region.
+An ADR picked a shared database for 50 tenants. The platform now serves 5,000 tenants and enterprise clients request dedicated regions.
 
-**Gợi ý:** Decision drivers và assumptions đã đổi. Kích hoạt reassessment, đo capacity/cost/isolation, xem tiering hoặc migration, ghi ADR mới và liên kết ADR cũ.
+**Guidance:** Decision drivers and assumptions have changed. Trigger reassessment, measure capacity/cost/isolation, examine tiering or migration, write a new ADR, and link the old one.
 
-### Bài tập J — Event-driven được chọn nhưng không ai sở hữu DLQ
+### Exercise J — Event-driven chosen without a DLQ owner
 
-ADR mô tả broker và worker, nhưng không chỉ định ai được replay/purge dead-letter messages có dữ liệu khách hàng.
+An ADR describes brokers and workers, yet specifies nobody to replay/purge dead-letter messages containing customer data.
 
-**Gợi ý:** Decision chưa hoàn chỉnh về operability, data lifecycle và authorization. Xác định owner, purpose, ACL, retention, replay approval, idempotency, audit, redaction và deletion evidence.
+**Guidance:** The decision is incomplete on operability, data lifecycle, and authorization. Assign owner, purpose, ACLs, retention, replay approvals, idempotency, auditing, redaction, and deletion evidence.
 
-## Kết luận
+## Conclusion
 
-**Architecture decision** là lựa chọn có chủ đích giữa các phương án kiến trúc dựa trên bối cảnh, mục tiêu, constraints, threats và trade-offs. Một quyết định có chất lượng cần ghi rõ **vấn đề, drivers, options, rationale, consequences, security/privacy impact, owner, controls, verification, residual risk và trigger đánh giá lại**. ADR giữ lại lịch sử và lý do để người khác có thể hiểu, kiểm tra và thay thế quyết định khi điều kiện đổi. Trong **SECURITY_SECURITY_ASSURANCE**, giá trị của quyết định nằm ở khả năng nối lựa chọn kiến trúc với security requirements, controls, tests và evidence; một ADR được chấp nhận chưa chứng minh implementation đã đạt. **Chỉ kết luận quyết định được bảo đảm khi phương án đã chọn được kiểm chứng trong phạm vi và thời kỳ rõ ràng, các giả định được quản trị và rủi ro còn lại có chủ sở hữu**.
+An **architecture decision** is a deliberate choice among architectural options grounded in context, goals, constraints, threats, and trade-offs. A quality decision captures **problem, drivers, options, rationale, consequences, security/privacy impact, owners, controls, verification, residual risk, and reassessment triggers**. ADRs preserve history and reasoning so others can understand, inspect, and replace decisions as conditions evolve. In **SECURITY_SECURITY_ASSURANCE**, a decision’s value lies in tying architectural choices to security requirements, controls, tests, and evidence; an accepted ADR alone does not prove implementation succeeded. **Conclude a decision is assured only when the chosen option is verified within clear scope and period, assumptions are governed, and residual risks have accountable owners**.

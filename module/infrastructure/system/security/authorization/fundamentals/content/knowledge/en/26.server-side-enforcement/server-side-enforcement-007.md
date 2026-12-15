@@ -1,47 +1,47 @@
-# Không dựa vào URL khó đoán: thực thi phân quyền phía server
+# Do Not Rely on Hard-to-Guess URLs: Server-Side Authorization Enforcement
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một tài nguyên có URL dài như `/api/courses/7b4e9a32-68c9-49db-bbea-6a25db2d1371` không trở nên an toàn chỉ vì người ngoài khó đoán chính xác ID. Nếu một user **không có quyền** nhưng vẫn đọc, sửa, tải hoặc xóa tài nguyên khi biết URL, hệ thống đang dựa vào **sự khó đoán của đường dẫn** thay vì kiểm tra authorization.
+A resource with a long URL such as `/api/courses/7b4e9a32-68c9-49db-bbea-6a25db2d1371` does not become secure simply because outsiders struggle to guess the exact ID. If an **unauthorized** user can still read, modify, download, or delete the resource once they know the URL, the system is relying on **URL unpredictability** rather than authorization checks.
 
-**“Không dựa vào URL khó đoán”** là nguyên tắc: **tên đường dẫn, ID ngẫu nhiên, URL không công bố, giao diện ẩn liên kết hoặc độ khó tìm ra endpoint không được xem là bằng chứng người gọi được cấp quyền**. Hành động trên tài nguyên riêng tư cần được **server** xác thực principal, xác định canonical action, tải resource authoritative, đánh giá policy theo **subject–action–resource–context** và chặn ở PEP trước khi có side effect trái quyền.
+**"Do not rely on hard-to-guess URLs"** is the principle that **path names, random IDs, unpublished URLs, hidden UI links, or endpoint obscurity must never be treated as proof that the caller is authorized**. Actions on private resources require the **server** to authenticate the principal, identify the canonical action, load the authoritative resource, evaluate policy over **subject–action–resource–context**, and block at the PEP before any unauthorized side effects occur.
 
-Bài thuộc chương **Server-side enforcement** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung kết hợp authentication/authorization, RBAC, ABAC, quyền cấp đối tượng và tenant, policy management, kiểm toán và kiểm thử truy cập. Ngoại lệ quan trọng cũng được phân tích: **secret sharing link / bearer capability** có thể là một phương thức cấp quyền chủ đích, nhưng phải được thiết kế như **credential có giới hạn**, chứ không được ngộ nhận mọi URL khó đoán đều là authorization.
+This lesson belongs to the **Server-side enforcement** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It integrates authentication/authorization, RBAC, ABAC, object-level and tenant permissions, policy management, auditing, and access testing. An important exception is also examined: a **secret sharing link / bearer capability** can be an intentional authorization mechanism, but it must be designed as a **bounded credential**, rather than mistaking every hard-to-guess URL for authorization.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **khó dò ID** và **có quyền truy cập**, cùng rủi ro security through obscurity.
-2. Phân biệt identifier thường, UUID/ULID, ID tuần tự và **link capability** chứa token bí mật.
-3. Nhận diện lỗi **BOLA/IDOR, BFLA, tenant isolation và field-level authorization** khi truy cập bằng URL.
-4. Thiết kế bảo vệ REST/GraphQL, trang chi tiết, API download, collection, export và worker.
-5. Viết policy với **RBAC/ABAC/object ownership/tenant** và thực thi qua PEP/PDP/PIP, truy vấn DB và transaction guard.
-6. Hiểu rò rỉ URL qua lịch sử trình duyệt, log, Referer, analytics, cache, file chia sẻ và bên thứ ba.
-7. Kiểm thử bằng principal khác quyền với **cùng ID thật**, không cần đoán hoặc brute-force ID.
-8. Thiết kế link công khai có TTL, scope, revocation, kiểm toán và giới hạn để giảm nguy cơ lạm dụng.
+1. Explain the difference between **ID unpredictability** and **valid access permission**, along with the risks of security through obscurity.
+2. Distinguish ordinary identifiers, UUIDs/ULIDs, sequential IDs, and **capability links** holding secret tokens.
+3. Recognize **BOLA/IDOR, BFLA, tenant isolation, and field-level authorization** flaws when accessing via URLs.
+4. Design protection across REST/GraphQL, detail pages, download APIs, collections, exports, and workers.
+5. Write policies with **RBAC/ABAC/object ownership/tenant** and enforce via PEP/PDP/PIP, DB queries, and transaction guards.
+6. Understand URL leaks via browser history, logs, `Referer`, analytics, caches, shared files, and third parties.
+7. Test using differently privileged principals against the **exact same real ID**, without guessing or brute-forcing IDs.
+8. Design public links with TTL, scope, revocation, auditing, and limits to reduce abuse risk.
 
-## 1. URL không phải một quyết định cấp quyền
+## 1. A URL Is Not an Authorization Decision
 
-Một endpoint thường dùng một URL như **địa chỉ định vị tài nguyên**:
+An endpoint typically uses a URL as a **resource locator address**:
 
 ```http
 GET /api/tenants/tenant-A/courses/course-42
 Authorization: Bearer <access-token>
 ```
 
-URL giúp server biết **tài nguyên nào được yêu cầu**. Token/session (nếu hợp lệ) giúp server biết **ai đang gọi**. Nhưng cả hai vẫn **chưa đủ**: người gọi phải được **ủy quyền cho action trên tài nguyên đó**.
+The URL tells the server **which resource is requested**. The token/session (if valid) tells the server **who is calling**. Yet both together are **still insufficient**: the caller must be **authorized for the action on that resource**.
 
 ```text
-Request:       user An gọi GET /courses/course-42
-Authentication: xác minh An là ai
-Authorization:  An có course:read trên course-42,
-                trong tenant tương ứng, tại ngữ cảnh hiện hành?
-Execution:      chỉ trả field/dòng được phép nếu Permit
+Request:        user An calls GET /courses/course-42
+Authentication: verifies who An is
+Authorization:  does An have course:read on course-42,
+                in the right tenant, under current context?
+Execution:      return only permitted fields/rows if Permit
 ```
 
-Nếu server chỉ làm:
+If the server simply does:
 
 ```ts
-// SAI: biết ID hợp lệ là lấy được tài nguyên.
+// WRONG: knowing a valid ID retrieves the resource.
 app.get("/api/courses/:courseId", async (req, res) => {
   const course = await courseRepo.findById(req.params.courseId);
   if (!course) return res.sendStatus(404);
@@ -49,105 +49,105 @@ app.get("/api/courses/:courseId", async (req, res) => {
 });
 ```
 
-thì bất kỳ ai gọi đúng URL đều có thể nhận dữ liệu, kể cả khi ID là UUID. ID có thể đã lộ qua email, ticket, export, ảnh chụp, log, giao diện, link được chuyển tiếp hoặc một API khác.
+then anyone calling the exact URL can receive the data, even if the ID is a UUID. IDs can leak via emails, tickets, exports, screenshots, logs, UIs, forwarded links, or another API.
 
-**Tiêu chí an toàn:** dù user biết chính xác URL, hệ thống vẫn từ chối khi thiếu quyền.
+**Security criterion:** even when a user knows the exact URL, the system must deny when permissions are lacking.
 
-## 2. Security through obscurity và defense in depth
+## 2. Security Through Obscurity and Defense in Depth
 
-**Security through obscurity** là việc kỳ vọng hệ thống an toàn vì cấu trúc, URL hoặc endpoint khó bị tìm ra. Sự khó đoán có thể làm giảm tần suất dò tìm ngẫu nhiên nhưng **không đáp ứng yêu cầu kiểm soát truy cập**.
+**Security through obscurity** is expecting a system to be safe because its structure, URLs, or endpoints are hard to discover. Unpredictability can reduce random scanning, yet **never satisfies access-control requirements**.
 
-| Cách làm | Giúp gì? | Không giải quyết được gì? |
+| Practice | What Does It Help? | What Does It Not Solve? |
 | --- | --- | --- |
-| URL không được link công khai | Giảm khả năng nhìn thấy trực tiếp | Người biết URL vẫn có thể gọi |
-| UUID ngẫu nhiên | Khó enumerate theo dãy số nếu sinh đúng | Không biết actor có quyền hay không |
-| ID dài/opaque | Giảm tiết lộ logic nội bộ, khó đoán | Không chặn rò rỉ hoặc chuyển tiếp URL |
-| Ẩn nút ở UI | Hướng dẫn người dùng, giảm thao tác sai | Không bảo vệ API bị gọi trực tiếp |
-| Đổi tên `/admin` thành chuỗi lạ | Có thể giảm truy cập không chủ đích | Không có authorization nếu ai đó tìm ra |
-| Rate limiting | Giảm thử hàng loạt, abuse | Một request trái quyền nhưng đúng URL vẫn thành công |
-| WAF/API gateway | Lọc một số lưu lượng bất thường | Không thay được policy object/tenant của domain |
+| Unlinked URLs | Reduces direct visibility | Anyone knowing the URL can still call it |
+| Random UUIDs | Hard to enumerate sequentially when generated properly | Does not know whether the actor has permission |
+| Long/opaque IDs | Reduces internal logic leakage, hard to guess | Does not stop URL leaks or forwarding |
+| Hiding UI buttons | Guides users, reduces accidental clicks | Does not protect directly called APIs |
+| Renaming `/admin` to a strange string | May reduce casual unintended hits | Zero authorization once someone discovers it |
+| Rate limiting | Slows bulk probing and abuse | One unauthorized request with a known URL still succeeds |
+| WAF/API gateway | Filters certain anomalous traffic | Cannot replace domain object/tenant policies |
 
-Có thể dùng URL opaque và rate limit như **lớp phòng vệ bổ sung**. Nhưng nguyên tắc chính là **deny access khi không có Permit đáng tin**, ngay cả với ID hoàn toàn chính xác.
+Opaque URLs and rate limits can serve as **supplementary defenses**. However, the core principle is **denying access without a trustworthy Permit**, even for an exact valid ID.
 
-### Ví dụ thực tế từ nền tảng học tập
+### Real-World Example from a Learning Platform
 
-Một ứng dụng học tập có đường dẫn:
+A learning app has the path:
 
 ```text
 /courses/ba047d6b-6bb0-4f48-ae0a-4ba9ae06d0b2/private-results
 ```
 
-Nếu giáo viên thuộc khóa học A gửi nhầm link này cho học viên không thuộc khóa học, hệ thống phải chặn phần kết quả riêng tư. Việc link đã gửi nhầm không được tự tạo authorization — trừ khi sản phẩm **chủ đích** phát hành một bearer sharing capability cho nội dung đó, với policy riêng (xem phần sau).
+If an instructor in course A accidentally sends this link to a student not enrolled in the course, the system must block the private results. Sharing the wrong link must never automatically create authorization—unless the product **intentionally** issues a bearer sharing capability for that content with its own dedicated policy (discussed later).
 
-## 3. Threat model: khi URL đúng rơi vào tay người sai
+## 3. Threat Model: When the Exact URL Falls into the Wrong Hands
 
-Đừng giả định attacker phải brute-force hàng triệu UUID. Một user có thể nhận URL qua những con đường hợp lệ hoặc vô tình:
+Never assume an attacker must brute-force millions of UUIDs. A user can obtain URLs through ordinary or accidental channels:
 
-- Người có quyền **chuyển tiếp link** trong chat hoặc email.
-- URL xuất hiện trong screenshot, tài liệu nội bộ, lịch sử trình duyệt hoặc ticket.
-- API list/search hay GraphQL trả ID vượt scope.
-- Một bản export có tham chiếu đến tài nguyên ngoài tenant.
-- URL bị ghi vào server log, analytics hoặc hệ thống quan sát khác.
-- Link được mở qua ứng dụng bên thứ ba hoặc trình duyệt có extension.
-- Một tài khoản từng được cấp quyền nhưng **đã bị thu hồi** vẫn lưu bookmark.
-- Một ID xuất hiện trong thông báo, webhook hoặc message queue.
-- Người dùng đoán ID tuần tự, nhưng đây **không phải cách khai thác duy nhất**.
+- An authorized user **forwards a link** in chat or email.
+- The URL appears in screenshots, internal docs, browser history, or support tickets.
+- List/search APIs or GraphQL return out-of-scope IDs.
+- An export file references resources outside the tenant.
+- The URL is recorded in server logs, analytics, or observability tools.
+- The link is opened in a third-party app or a browser with extensions.
+- An account that previously held permissions but **was revoked** keeps an old bookmark.
+- An ID appears in notifications, webhooks, or message queues.
+- Users guess sequential IDs—though that is **not the only exploitation vector**.
 
-### Các chủ thể kiểm thử cần có
+### Principals Needed in Testing
 
 ```text
-anonymous        Không session
-viewerA          Được đọc course 42 thuộc tenant A
-editorA          Được sửa nội dung course 42, không publish
-publisherA       Được publish course 42 khi đủ điều kiện ABAC
-unrelatedUserA   Member tenant A nhưng không liên quan course 42
-viewerB          Member tenant B, không thuộc tenant A
-revokedUserA     Trước có quyền, nay bị thu hồi
-adminA           Admin tenant A, không mặc nhiên admin tenant B
-workerService    Danh tính hạ tầng cho job được ủy quyền
+anonymous        No session
+viewerA          Permitted to read course 42 in tenant A
+editorA          Permitted to edit course 42 content, not publish
+publisherA       Permitted to publish course 42 when ABAC conditions hold
+unrelatedUserA   Member of tenant A, unrelated to course 42
+viewerB          Member of tenant B, not in tenant A
+revokedUserA     Previously held permissions, now revoked
+adminA           Admin of tenant A, not implicitly admin of tenant B
+workerService    Infrastructure identity for authorized jobs
 ```
 
-Một test đúng trọng tâm là lấy **ID resource đã tồn tại và được biết trước trong fixture**, rồi thử dùng token của user không đủ quyền. Không cần kiểm thử brute-force ngoài hệ thống được phép.
+A well-targeted test takes an **existing, known resource ID from the fixture** and tests with an under-privileged user's token. No brute-forcing outside authorized systems is needed.
 
-## 4. BOLA/IDOR: biết ID nhưng không có quyền trên object
+## 4. BOLA/IDOR: Knowing the ID Without Permission on the Object
 
-**Broken Object Level Authorization (BOLA)**, thường liên quan **Insecure Direct Object Reference (IDOR)**, xảy ra khi endpoint chấp nhận một tham chiếu tài nguyên nhưng không kiểm tra người gọi có quyền với **đúng đối tượng đó** hay không.
+**Broken Object Level Authorization (BOLA)**, often linked with **Insecure Direct Object Reference (IDOR)**, occurs when an endpoint accepts a caller-controlled resource reference without verifying the caller holds permission on **that exact object**.
 
 ```http
 GET /api/enrollments/enrollment-19
-Authorization: Bearer <token-cua-hoc-vien-khac>
+Authorization: Bearer <other-student-token>
 ```
 
-Một học viên khác có thể biết `enrollment-19` vì link được chia sẻ. Nếu backend lấy bản ghi theo ID rồi trả điểm, số điện thoại hoặc ghi chú riêng tư, đó là lỗi object-level authorization.
+Another student might know `enrollment-19` via a shared link. If the backend fetches the record by ID and returns grades, phone numbers, or private notes, that is an object-level authorization flaw.
 
-| Trường hợp | Authentication | Object-level authorization | Kết quả |
+| Scenario | Authentication | Object-Level Authorization | Result |
 | --- | --- | --- | --- |
-| An xem enrollment của An | Đúng | Đúng theo policy | Có thể Permit |
-| Bình xem enrollment riêng của An | Đúng | Sai | Deny/404 |
-| Anonymous xem enrollment của An | Thiếu | Không hợp lệ | 401 hoặc response công khai riêng |
-| Teacher của course khác xem enrollment của An | Đúng | Sai assignment/course | Deny/404 |
-| Teacher được phân công xem điểm chưa công bố | Đúng | Còn phụ thuộc field/action | Chỉ dữ liệu được phép |
+| An views An's own enrollment | Valid | Valid per policy | May Permit |
+| Binh views An's private enrollment | Valid | Invalid | Deny/404 |
+| Anonymous views An's enrollment | Missing | Invalid | 401 or dedicated public response |
+| Teacher from another course views An's enrollment | Valid | Wrong assignment/course | Deny/404 |
+| Assigned teacher views unpublished grades | Valid | Still depends on field/action | Only permitted data |
 
-**Không nhầm BOLA với thiếu authentication:** endpoint có thể yêu cầu token hợp lệ mà vẫn có BOLA nếu mọi user đã login được dùng mọi ID.
+**Do not confuse BOLA with missing authentication:** an endpoint can require a valid token and still suffer from BOLA if any logged-in user can access any ID.
 
-### BOLA cũng xảy ra với ID ngẫu nhiên
+### BOLA Also Occurs with Random IDs
 
-Một request lấy đúng một UUID thuộc người khác vẫn phải bị chặn. UUID cải thiện xác suất đoán ngẫu nhiên nhưng không thay thế `ownerId`, `assignment`, `tenantId` và policy.
+A request targeting an exact UUID belonging to someone else must still be blocked. UUIDs lower random-guessing odds, yet do not replace `ownerId`, `assignment`, `tenantId`, and policy.
 
-## 5. BFLA: URL admin bí mật không bảo vệ chức năng quyền cao
+## 5. BFLA: Secret Admin URLs Do Not Protect Privileged Functions
 
-Không chỉ object-level. Những chức năng như `course:publish`, `grade:finalize`, `membership:assign_role`, `policy:publish` phải có **function-level authorization**.
+Object-level is not alone. Functions such as `course:publish`, `grade:finalize`, `membership:assign_role`, and `policy:publish` require **function-level authorization**.
 
-Ví dụ:
+For example:
 
 ```http
 POST /api/internal/9c18ce/course-42/publish
-Authorization: Bearer <token-viewer>
+Authorization: Bearer <viewer-token>
 ```
 
-Dù đường dẫn chứa `9c18ce` không công bố, viewer không được publish. Nếu endpoint chỉ check login hoặc cho rằng “không ai biết route”, đó là **Broken Function Level Authorization (BFLA)**.
+Even though the path containing `9c18ce` is unpublished, a viewer may not publish. If the endpoint only checks login or assumes "nobody knows the route," that is **Broken Function Level Authorization (BFLA)**.
 
-### Hành động nghiệp vụ không phụ thuộc tên route
+### Business Actions Do Not Depend on Route Names
 
 ```text
 POST /api/v2/courses/42/publish
@@ -157,12 +157,12 @@ GraphQL mutation publishCourse
 Worker PublishCourseJob
 ```
 
-Nếu các đường này cuối cùng đều công bố khóa học, chúng phải được map đúng vào **canonical action `course:publish`** và kiểm tra cùng ranh giới. Đổi route khó nhớ không vá được đường API legacy hoặc GraphQL gọi thẳng repository.
+If all these paths end up publishing the course, they must map to the **canonical action `course:publish`** and enforce at the same boundary. Giving a route an obscure name never patches legacy APIs or GraphQL resolvers calling repositories directly.
 
-### Tránh action do client tự khai
+### Avoid Client-Declared Actions
 
 ```ts
-// SAI: client tự chọn action "read" rồi backend thực hiện publish.
+// WRONG: client picks action "read" while backend runs publish.
 const decision = await authorize({
   actor: req.user,
   action: req.body.action,
@@ -174,34 +174,34 @@ if (decision === "Permit") {
 }
 ```
 
-Server phải tự biết handler đang thực hiện `course:publish`. Không coi `req.body.action`, route alias hoặc tên operation GraphQL do client đặt là nguồn thẩm quyền.
+The server must know on its own that the handler performs `course:publish`. Never treat `req.body.action`, route aliases, or client-chosen GraphQL operation names as authority.
 
-## 6. UUID, ULID, ID tuần tự và token bí mật không giống nhau
+## 6. UUID, ULID, Sequential IDs, and Secret Tokens Are Not the Same
 
-Một identifier là **cách gọi tên đối tượng**. Một credential/capability là **bằng chứng cho phép thực hiện một quyền** khi được xác minh theo policy.
+An identifier is **how an object is named**. A credential/capability is **proof permitting an action** when verified against policy.
 
-| Loại | Dùng cho | Có tự cấp quyền không? |
+| Type | Used For | Grants Permission Itself? |
 | --- | --- | --- |
-| ID tuần tự như `1234` | Primary key/URL | Không |
-| UUID v4 ngẫu nhiên | ID opaque, khó enumerate hơn | **Không** |
-| UUID v7, ULID | ID có tính thứ tự thời gian ở một mức nhất định | **Không** |
-| Slug như `lap-trinh-web` | Đường dẫn thân thiện | Không |
-| Hash của metadata | Lookup, integrity tùy thiết kế | Không nếu không gắn policy |
-| Token chia sẻ ngẫu nhiên bí mật | Bearer capability cho action/resource cụ thể | **Có thể**, nếu thiết kế như credential |
-| Signed URL object storage | Capability giới hạn truy cập object/operation | **Có thể**, trong phạm vi chữ ký, hạn dùng và permission nguồn |
-| Access token JWT/OAuth | Trình bày thẩm quyền tới API theo claims | Phải verify issuer/audience/scope/time và authorization cần thiết |
+| Sequential ID like `1234` | Primary key/URL | No |
+| Random UUID v4 | Opaque ID, harder to enumerate | **No** |
+| UUID v7, ULID | Time-ordered IDs to a degree | **No** |
+| Slug like `lap-trinh-web` | Friendly path | No |
+| Metadata hash | Lookup, integrity depending on design | No unless bound to policy |
+| Secret random share token | Bearer capability for specific action/resource | **Possibly**, if designed as a credential |
+| Object storage signed URL | Capability limiting object/operation access | **Possibly**, within signature, expiry, and source permissions |
+| JWT/OAuth access token | Presents authority to API via claims | Must verify issuer/audience/scope/time and required authorization |
 
-**Không đánh giá quyền qua định dạng ID**. Một UUID có xác suất đoán thấp vẫn có thể bị lộ và không mang ý nghĩa “ai sở hữu resource”. Ngược lại, một token bí mật có entropy đủ mạnh, được phát hành qua một quyết định cấp quyền và chỉ dùng cho phạm vi hẹp có thể là một **bearer authorization mechanism** hợp lệ.
+**Never judge permissions by ID format**. Even a low-collision UUID can leak and carries no semantics of "who owns the resource." Conversely, a secret token with sufficient entropy, issued via an authorization decision and scoped narrowly, can be a valid **bearer authorization mechanism**.
 
-### UUID không bảo đảm bí mật vĩnh viễn
+### UUIDs Do Not Guarantee Permanent Secrecy
 
-Một URL UUID có thể xuất hiện ở nơi khác; ID cũng có thể bị sao chép sau khi người dùng mất quyền. **Kiểm tra authorization mỗi lần** cần thiết nếu tài nguyên được bảo vệ bởi danh tính, membership, role và trạng thái hiện hành.
+A UUID URL can appear elsewhere; IDs can also be copied before a user loses access. **Authorization must be checked every time** when resources are protected by current identity, membership, roles, and state.
 
-## 7. Bất biến bảo mật: mọi entry point phải được chặn
+## 7. Security Invariant: Every Entry Point Must Be Gated
 
-Một cách phát biểu:
+Stated formally:
 
-> Với mọi request đi vào chức năng F và mọi đường dẫn thực thi E, nếu không có **Permit hợp lệ** cho subject–action–resource–context thì F **không được tiết lộ dữ liệu hoặc tạo side effect trái quyền**.
+> For every request entering function F and every execution path E, without a **valid Permit** for subject–action–resource–context, F **must neither disclose protected data nor cause unauthorized side effects**.
 
 ```text
 For each entryPoint E that reaches business function F:
@@ -219,51 +219,51 @@ For each entryPoint E that reaches business function F:
       enforceDecisionAndExecutionGuards()
 ```
 
-### Ba lớp phải kiểm tra
+### Three Layers to Verify
 
-| Lớp | Mục tiêu | Quan sát |
+| Layer | Goal | Observation |
 | --- | --- | --- |
-| **PDP** | Policy Deny đúng user thiếu quyền | Unit test theo role/owner/tenant |
-| **PEP** | Route/service không chạy chức năng nếu Deny | Integration test HTTP/GraphQL/worker |
-| **Execution** | Không ghi, enqueue, gửi email, tạo file trước khi Deny | DB/outbox/queue/storage snapshot |
+| **PDP** | Policy accurately Denies under-privileged users | Unit tests across role/owner/tenant |
+| **PEP** | Route/service does not invoke function on Deny | HTTP/GraphQL/worker integration tests |
+| **Execution** | No writes, enqueues, emails, or files prior to Deny | DB/outbox/queue/storage snapshots |
 
-**Một HTTP 403 không chứng minh không có side effect.** Có hệ thống ghi DB hoặc gửi job trước khi middleware trả lỗi. Test âm tính phải so trạng thái trước/sau, đồng thời cho phép audit Deny hợp lệ.
+**An HTTP 403 does not prove zero side effects.** Some systems write to the DB or push jobs before middleware returns the error. Negative tests must compare state before and after, while still allowing valid Deny audits.
 
-## 8. Đặt PEP đúng ranh giới server-side
+## 8. Placing PEPs at the Right Server-Side Boundaries
 
-**Policy Enforcement Point (PEP)** là nơi kiểm tra quyết định quyền và chặn thực thi. Có thể có nhiều PEP phối hợp:
+A **Policy Enforcement Point (PEP)** checks the authorization decision and blocks execution. Multiple PEPs can work together:
 
 ```mermaid
 flowchart TD
-    U[Client biết URL chính xác] --> G[API gateway / authentication]
+    U[Client knowing exact URL] --> G[API gateway / authentication]
     G --> H[REST / GraphQL / RPC handler PEP]
     H --> S[Domain service authorization guard]
     S --> D[PDP: subject-action-resource-context]
     D --> P[PIP: role, membership, owner, tenant, status]
     D -->|Permit| R[Scoped repository / transaction]
-    D -->|Deny / lỗi| X[Không thực thi]
+    D -->|Deny / error| X[Do not execute]
     R --> O[Database + outbox]
     W[Worker / queue] --> S
 ```
 
-- **Authentication:** xác định principal hoặc workload thật, không tự quyết định mọi quyền.
-- **PIP:** tải thuộc tính đáng tin như tenant, role, membership, owner, assignment, status.
-- **PDP:** trả Permit/Deny/NotApplicable/Indeterminate theo policy.
-- **PEP:** thực thi kết quả trên các đường gọi.
-- **PAP:** quản lý canonical actions, policy version, quyền role và cách kết hợp rule.
+- **Authentication:** identifies the real principal or workload, without deciding all permissions.
+- **PIP:** loads trusted attributes such as tenant, roles, membership, owner, assignments, status.
+- **PDP:** returns Permit/Deny/NotApplicable/Indeterminate per policy.
+- **PEP:** enforces the result across call paths.
+- **PAP:** manages canonical actions, policy versions, role permissions, and rule-combining semantics.
 
-### Middleware route là hữu ích nhưng không đủ
+### Route Middleware Is Useful but Insufficient
 
 ```ts
 router.post("/courses/:id/publish",
   requireAction("course:publish"), publishHandler);
 ```
 
-Nếu API v1 hoặc worker gọi thẳng `publishRepository()` mà bỏ qua middleware, vẫn có bypass. Cần đặt **guard ở domain service nhạy cảm**, hoặc cung cấp API service chỉ cho phép business command được ủy quyền thực sự. Repository thường cũng nên có tenant/resource constraints.
+If API v1 or a worker calls `publishRepository()` directly bypassing middleware, a bypass still exists. Place **guards on sensitive domain services**, or expose service APIs that permit only truly authorized business commands. Repositories should normally enforce tenant/resource constraints too.
 
-## 9. Tenant-aware access: URL tenant cũng không chứng minh quyền
+## 9. Tenant-Aware Access: URL Tenant Does Not Prove Permission Either
 
-Xét user An có `publisher` ở tenant A và `viewer` ở tenant B.
+Consider user An with `publisher` in tenant A and `viewer` in tenant B.
 
 ```text
 Request:
@@ -276,114 +276,114 @@ Source of truth:
   course-99.tenantId = tenant-B
 ```
 
-**Server không được** kết luận thuộc tenant A chỉ vì path và body trùng nhau. Tenant authoritative phải lấy từ course repository. Tương tự, role phải được tải **trong đúng tenant của resource**, không gộp role toàn account.
+**The server must not** conclude the course belongs to tenant A just because path and body agree. The authoritative tenant must come from the course repository. Likewise, roles must be loaded **in the resource's real tenant**, never merged across the entire account.
 
 ```text
-Permit course:publish khi:
-  authn actor hợp lệ
+Permit course:publish when:
+  valid authn actor
   AND requestedTenant == course.tenantId
   AND activeMembership(actor, course.tenantId)
-  AND publisher thuộc roles(actor, course.tenantId)
-  AND actor được phân công course cụ thể
+  AND publisher in roles(actor, course.tenantId)
+  AND actor is assigned to that specific course
   AND course.status == approved
-  AND approval nghiệp vụ còn hiệu lực
+  AND business approval remains valid
 ```
 
-### Không lấy `tenantId` từ query để làm DB security context chưa xác minh
+### Never Use Query `tenantId` as an Unverified DB Security Context
 
 ```ts
-// SAI: tenant context được client quyết định.
+// WRONG: tenant context is chosen by the client.
 const tenant = req.query.tenantId;
 const rows = await db.courses.findMany({
   where: { tenantId: tenant },
 });
 ```
 
-Đối với collection, phải xác minh tenant actor được phép truy cập trước khi đưa vào query; đối với resource ID cụ thể, cần đối chiếu tenant của resource với tenant đang được yêu cầu.
+For collections, verify which tenant the actor may access before querying; for specific resource IDs, cross-check the resource's tenant against the requested tenant.
 
-### Role theo tenant
+### Per-Tenant Roles
 
-| Actor | Role tenant A | Role tenant B | Course tenant B |
+| Actor | Tenant A Role | Tenant B Role | Tenant B Course |
 | --- | --- | --- | --- |
-| An | Publisher | Viewer | Không publish chỉ vì role ở A |
-| Bình | Tenant admin | Không member | Không quản lý membership của B |
-| Chi | Viewer | Publisher | Có thể publish ở B nếu assignment/ABAC đủ |
+| An | Publisher | Viewer | Cannot publish solely via A's role |
+| Binh | Tenant admin | Not a member | Cannot manage B's memberships |
+| Chi | Viewer | Publisher | May publish in B if assignment/ABAC hold |
 
-**Admin của một tenant không phải admin toàn hệ thống.** Ngay cả platform admin cũng cần một policy có action, scope, mục đích và audit riêng; không dùng `isStaff` làm bypass tuyệt đối.
+**An admin of one tenant is not a system-wide admin.** Even platform admins need dedicated policies specifying action, scope, purpose, and auditing; never use `isStaff` as an unconditional bypass.
 
-## 10. Ownership, assignment và quan hệ theo đối tượng
+## 10. Ownership, Assignments, and Object-Level Relations
 
-Trong cùng tenant, quyền truy cập có thể khác nhau theo object:
+Within the same tenant, access can differ by object:
 
 ```text
 tenant A:
-  course-42: An là editor
-  course-43: An chỉ viewer
-  course-44: An không có relation
+  course-42: An is editor
+  course-43: An is only viewer
+  course-44: An has no relation
 ```
 
-Nếu An biết cả ba URL, `course:update_content` chỉ có thể Permit với course 42 (và còn phụ thuộc status). Không đủ khi server chỉ check:
+Even if An knows all three URLs, `course:update_content` can Permit only course 42 (and still depends on status). It is insufficient when the server checks only:
 
 ```ts
-// SAI: editor ở tenant A không tự được sửa mọi course của A.
+// WRONG: an editor in tenant A cannot automatically edit all courses in A.
 if (actor.rolesAtTenant.includes("editor")) {
   return updateCourse(courseId, patch);
 }
 ```
 
-Một chính sách kết hợp:
+A combined policy:
 
 ```text
-membership tenant active
+active tenant membership
 AND RBAC action entitlement
 AND (object owner OR explicit editor assignment OR ReBAC editor relation)
 AND ABAC resource.status == draft
-AND field allowlist chỉ cho nội dung
+AND field allowlist for content only
 ```
 
-### ReBAC và URL
+### ReBAC and URLs
 
-Grant `course:42#editor@group:editors-A#member` có thể cho thành viên nhóm quyền biên tập course 42. Nhưng việc thuộc nhóm `editors-A` không tự mở course 43 nếu **không có quan hệ grant liên kết với course 43**.
+A grant `course:42#editor@group:editors-A#member` may give group members editor rights on course 42. Yet belonging to `editors-A` does not open course 43 if **no grant relationship links to course 43**.
 
-**Không suy quyền từ việc hai object cùng tenant, cùng prefix URL hoặc cùng parent name.** Quan hệ nào được truyền quyền phải được policy định nghĩa.
+**Never infer permission because two objects share a tenant, URL prefix, or parent name.** Which relations propagate permissions must be explicitly defined by policy.
 
-## 11. Quyền đọc và quyền ghi phải được kiểm tra riêng
+## 11. Read and Write Permissions Must Be Checked Separately
 
-Một URL có thể được chia sẻ để xem metadata nhưng không để sửa hoặc xuất dữ liệu.
+A URL may be shared to view metadata without granting editing or exporting.
 
-| Action | Chứng cứ cần thiết | Không được suy từ |
+| Action | Required Evidence | Never Infer From |
 | --- | --- | --- |
-| `course:read` | Viewer/editor/owner relation, tenant, visibility | Biết course ID |
-| `course:update_content` | Editor/owner, draft, allowed fields | Đã từng đọc course |
-| `course:publish` | Publisher, assignment, approval | URL publish tồn tại |
-| `grade:read_private` | Teacher/learner đúng enrollment, field scope | Đã xem danh sách course |
-| `grade:finalize` | Permission riêng, workflow/SoD nếu cần | Có quyền sửa draft |
-| `report:export` | Action, dataset, tenant, row/field scope | Có quyền preview |
-| `membership:assign_role` | Admin action và delegation ceiling | Có thể xem member list |
-| `policy:publish` | PAP permission và approval | Có URL policy editor |
+| `course:read` | Viewer/editor/owner relation, tenant, visibility | Knowing course ID |
+| `course:update_content` | Editor/owner, draft, allowed fields | Previously reading course |
+| `course:publish` | Publisher, assignment, approval | Publish URL existing |
+| `grade:read_private` | Teacher/learner in exact enrollment, field scope | Seeing course list |
+| `grade:finalize` | Dedicated permission, workflow/SoD if needed | Having draft edit access |
+| `report:export` | Action, dataset, tenant, row/field scope | Having preview access |
+| `membership:assign_role` | Admin action and delegation ceiling | Viewing member list |
+| `policy:publish` | PAP permission and approval | Knowing policy editor URL |
 
-### HTTP method cũng không phải chính sách
+### HTTP Methods Are Not Policies Either
 
-Nếu `POST /courses/42/publish` được bảo vệ nhưng `PATCH /courses/42` với `{"status":"published"}` không bị lọc, quyền publish vẫn bị vượt qua. **Tính năng nghiệp vụ thật** quyết định action, không chỉ tên route hoặc method.
+If `POST /courses/42/publish` is guarded yet `PATCH /courses/42` with `{"status":"published"}` goes unfiltered, publish permissions are still bypassed. **Actual business behavior** dictates the action, not just route names or HTTP methods.
 
-## 12. Nested resources: ID con phải thuộc đúng parent
+## 12. Nested Resources: Child ID Must Belong to the Right Parent
 
-Một lỗi phổ biến:
+A common bug:
 
 ```http
 GET /api/courses/course-42/submissions/submission-99
 ```
 
-Backend kiểm tra actor có quyền course 42 rồi gọi `submissionRepo.findById("submission-99")`, nhưng submission 99 thực tế thuộc course khác/tenant khác.
+The backend checks that the actor has access to `course-42`, then fetches `submission-99` by ID without verifying **submission-99 belongs to course-42** or that the user has access to `submission-99` (when it actually belongs to another course/tenant).
 
 ```text
-Bắt buộc:
+Required:
   submission.courseId == course.id
   submission.tenantId == course.tenantId
-  actor có quyền đối với submission/action/fields
+  actor has permission for submission/action/fields
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT s.submission_id, s.course_id, s.tenant_id, s.content
@@ -396,15 +396,15 @@ WHERE s.submission_id = :submission_id
   AND s.tenant_id = :verified_tenant_id;
 ```
 
-Query này chỉ chứng minh **ràng buộc tài nguyên/tenant**. Nó **chưa chứng minh** actor được phép đọc submission. Phải kết hợp với PEP/PDP và field-level restrictions.
+This query proves only **resource/tenant binding**. It **does not yet prove** the actor is permitted to read the submission. Combine it with PEP/PDP and field-level restrictions.
 
-### Đừng quên path có nhiều ID
+### Watch Paths with Multiple IDs
 
-Đối với `/tenants/A/courses/42/students/19/grades/77`, cần xác minh quan hệ course–student–grade. Nếu chỉ kiểm tra tenant, actor vẫn có thể xem dữ liệu của một học viên khác trong cùng tenant.
+For `/tenants/A/courses/42/students/19/grades/77`, verify the course–student–grade chain. Checking only the tenant still allows an actor to view another student's data inside the same tenant.
 
-## 13. Collection/list/search không dùng một URL object để chặn
+## 13. Collections/Lists/Searches Do Not Rely on a Single Object URL
 
-Với `GET /api/courses`, không có course ID cụ thể. Server cần cấp quyền **collection scope**, rồi query đúng tập dòng và field.
+For `GET /api/courses`, there is no single course ID. The server must authorize **collection scope**, then query only permitted rows and fields.
 
 ```sql
 SELECT c.course_id, c.title, c.status
@@ -424,24 +424,24 @@ ORDER BY c.course_id
 LIMIT :page_size;
 ```
 
-**Không đủ** khi check user là tenant member rồi trả tất cả private courses trong tenant. Query phải tuân theo policy collection: visibility/owner/assignment/relations.
+**Checking that the user is a tenant member and returning all private courses in the tenant is not enough.** Queries must follow collection policies: visibility/owner/assignment/relations.
 
-### Những nguồn rò rỉ phụ
+### Secondary Leakage Channels
 
-- `totalCount`/pagination đếm cả object ngoài scope.
-- Search/autocomplete hiển thị tên học viên hoặc khóa học riêng tư.
-- Filter/sort trên field nhạy cảm cho phép suy thông tin.
-- Export chạy query khác với API list.
-- GraphQL nested relations hoặc DataLoader cache lấy row chưa được lọc.
-- API analytics trả aggregate từ nhiều tenant ngoài scope.
+- `totalCount`/pagination counting out-of-scope objects.
+- Search/autocomplete surfacing private student names or course titles.
+- Filtering/sorting on sensitive fields allowing data inference.
+- Exports running a different query than the list API.
+- GraphQL nested relations or DataLoader caches fetching unfiltered rows.
+- Analytics APIs returning cross-tenant aggregates outside scope.
 
-Dù URL từng object khó đoán, **collection endpoint có thể tiết lộ toàn bộ ID**. Hãy bảo vệ cả list/search/aggregate, không chỉ detail.
+Even when individual object URLs are hard to guess, **collection endpoints can disclose every ID**. Protect list/search/aggregate endpoints, not only detail endpoints.
 
-## 14. Server-side implementation: mô hình dữ liệu và chính sách
+## 14. Server-Side Implementation: Data Models and Policy
 
-Ví dụ TypeScript dưới đây minh họa một HTTP API dùng session đã xác thực. Các repository và framework interfaces là **hợp đồng minh họa**, không phải chương trình độc lập có thể chạy nguyên xi.
+The TypeScript example below illustrates an HTTP API using an authenticated session. Repository and framework interfaces are **illustrative contracts**, not a standalone runnable program.
 
-### 14.1. Dữ liệu đáng tin
+### 14.1. Trusted Data
 
 ```ts
 type CourseAction =
@@ -452,7 +452,7 @@ type CourseAction =
 type TenantRole = "viewer" | "editor" | "publisher" | "tenant_admin";
 
 type VerifiedIdentity = {
-  userId: string; // Từ authentication layer, không phải body.
+  userId: string; // From authentication layer, never body.
 };
 
 type TenantMembership = {
@@ -497,9 +497,9 @@ type Decision =
   | { effect: "Deny"; reason: string };
 ```
 
-**Trust boundary:** `VerifiedCourseContext` chỉ được tạo bằng authentication + PIP/repository ở backend. Client không thể cung cấp `roles`, `relations` hay `approvalValid` để tự tạo Permit.
+**Trust boundary:** `VerifiedCourseContext` may only be constructed via backend authentication + PIP/repositories. Clients cannot supply `roles`, `relations`, or `approvalValid` to self-issue Permits.
 
-### 14.2. Tải context theo resource authoritative
+### 14.2. Loading Context by Authoritative Resource
 
 ```ts
 async function resolveCourseContext(
@@ -507,7 +507,7 @@ async function resolveCourseContext(
   requestedTenantId: string,
   courseId: string,
 ): Promise<VerifiedCourseContext | null> {
-  // Course ID trong URL chỉ xác định đối tượng cần kiểm tra.
+  // Course ID in the URL only identifies the object to check.
   const course: Course | null = await courseRepo.findById(courseId);
 
   if (!course || course.tenantId !== requestedTenantId) {
@@ -529,7 +529,7 @@ async function resolveCourseContext(
     return null;
   }
 
-  // Repository phải tự bảo vệ object/tenant/relationship integrity.
+  // Repositories must preserve object/tenant/relationship integrity.
   const [relations, assigned] = await Promise.all([
     relationRepo.activeForUserAndCourse({
       tenantId: course.tenantId,
@@ -567,9 +567,9 @@ async function resolveCourseContext(
 }
 ```
 
-Ví dụ giả định `requestedTenantId` đến từ path và được so với resource. Với endpoint không chứa tenant trong path, resolver có thể tải resource trước rồi dùng **course.tenantId** để lấy membership. Nếu resource/PIP lỗi, handler phải **fail closed**, không trả `null` rồi thử một default tenant cho phép.
+This example assumes `requestedTenantId` comes from the path and is compared against the resource. For endpoints without tenant in the path, the resolver can load the resource first and use **`course.tenantId`** to look up membership. If resource/PIP fails, the handler must **fail closed**, never returning `null` and falling back to a default permissive tenant.
 
-### 14.3. PDP: role + owner/relation + trạng thái
+### 14.3. PDP: Role + Owner/Relation + State
 
 ```ts
 function decideCourseAction(
@@ -613,24 +613,24 @@ function decideCourseAction(
 }
 ```
 
-Ở ví dụ này, course `tenant_visible` có thể được mọi **active tenant member** đọc; resolver đã kiểm tra membership. Đừng chuyển điều kiện này nguyên xi vào endpoint public/anonymous. `publisher` chỉ là quyền ứng viên: vẫn cần assignment, trạng thái và approval.
+In this example, `tenant_visible` courses can be read by any **active tenant member**; the resolver already verified membership. Do not copy this condition verbatim into public/anonymous endpoints. `publisher` is only a candidate role: assignment, status, and approval are still required.
 
-### 14.4. Không ghép user ID vào URL để xác nhận sở hữu
+### 14.4. Never Compare Two URL/Query IDs to Verify Ownership
 
-Cách sau là sai:
+This pattern is wrong:
 
 ```ts
-// SAI: userId trong URL cũng do client kiểm soát.
+// WRONG: userId in URL is also client-controlled.
 if (req.params.userId === req.query.ownerId) {
   return res.json(await loadPrivateRecord(req.params.recordId));
 }
 ```
 
-Cần so identity từ authentication với owner/relationship từ repository **trên resource đã chọn**, không so hai tham số cùng lấy từ request.
+Compare authenticated identity against repository owner/relationship **on the selected resource**, never two parameters both read from the request.
 
-## 15. PEP handler: dù biết UUID cũng không vượt quyền
+## 15. PEP Handler: Knowing the UUID Still Cannot Bypass Permissions
 
-Endpoint cho course read:
+Course read endpoint:
 
 ```ts
 async function getCourse(
@@ -652,7 +652,7 @@ async function getCourse(
     return res.sendStatus(503);
   }
 
-  // Có thể trả 404 để không tiết lộ đối tượng ngoài scope.
+  // May return 404 to avoid disclosing out-of-scope objects.
   if (!ctx) return res.sendStatus(404);
 
   const decision = decideCourseAction(ctx, "course:read");
@@ -661,7 +661,7 @@ async function getCourse(
     return res.sendStatus(404);
   }
 
-  // Không serialize toàn bộ DB row với field nhạy cảm.
+  // Do not serialize entire DB row containing sensitive fields.
   return res.status(200).json({
     id: ctx.course.id,
     title: await courseRepo.readAuthorizedTitle(ctx.course.id),
@@ -670,35 +670,35 @@ async function getCourse(
 }
 ```
 
-Code minh họa một **backend contract**; `RequestContext`, `ResponseContext` và repositories cần được triển khai theo framework thật. Query lấy title phải cùng tenant/resource được xác minh hoặc nhận row đã tải nhất quán; không được gọi một repository mở quyền riêng biệt chỉ vì handler đã Permit.
+This code illustrates a **backend contract**; `RequestContext`, `ResponseContext`, and repositories must be implemented in the real framework. The query reading `title` must share the verified tenant/resource scope or read from the already-loaded consistent row; never call a separate unrestricted repository merely because the handler returned Permit.
 
-### Vì sao cần kiểm tra cả response?
+### Why Also Check the Response?
 
-Một endpoint có thể từ chối update nhưng vẫn trả một row với `privateNotes` hoặc `studentEmails` do serializer mặc định. **Field-level authorization** phải giới hạn những gì được đọc, kể cả với actor được phép xem metadata.
+An endpoint might block updates yet still return a row containing `privateNotes` or `studentEmails` due to a default serializer. **Field-level authorization** must restrict what is read, even for actors permitted to view metadata.
 
-### PEP ở domain service
+### PEP in Domain Services
 
-Nếu `getCourse` được bảo vệ mà GraphQL gọi thẳng `courseRepo.findById` rồi trả dữ liệu, bảo mật vẫn không hoàn chỉnh. Domain service nên cung cấp những method **đã ràng buộc quyền và scope**, thay vì cho mọi caller gọi repository thô.
+If `getCourse` is protected while GraphQL calls `courseRepo.findById` directly and returns data, security remains incomplete. Domain services should expose methods **already bound to permissions and scope**, instead of letting every caller invoke raw repositories.
 
-## 16. Cập nhật nội dung: protected action và transaction guards
+## 16. Updating Content: Protected Actions and Transaction Guards
 
-Một editor có thể sửa tiêu đề course đang draft, nhưng không được gửi body thay `tenantId`, `ownerId` hoặc `status`.
+An editor may update a draft course's title, but must not send a body changing `tenantId`, `ownerId`, or `status`.
 
 ```http
 PATCH /api/tenants/tenant-A/courses/course-42/content
 Content-Type: application/json
 
 {
-  "title": "Khóa học mới",
+  "title": "New course",
   "status": "published",
   "tenantId": "tenant-B",
   "ownerId": "attacker"
 }
 ```
 
-Nếu server dùng `update(req.body)`, một permission thấp trở thành publish/transfer/owner assignment. Đây là **mass assignment** kết hợp field/function-level bypass.
+If the server runs `update(req.body)`, a lower permission escalates into publish/transfer/owner assignment. That is **mass assignment** combined with field/function-level bypass.
 
-### Parser chỉ nhận field nội dung
+### Parser Accepting Only Content Fields
 
 ```ts
 type ContentPatch = {
@@ -739,9 +739,9 @@ function parseContentPatch(body: unknown): ParseResult {
 }
 ```
 
-Production cần validation chi tiết hơn: Unicode length, empty values, content format, size và nghiệp vụ. Nhưng **allowlist tại server** là cốt lõi; TypeScript type và UI hide field không ngăn client gửi JSON khác.
+Production code needs richer validation: Unicode length, empty values, content format, sizes, and business rules. Yet **server-side allowlisting** is core; TypeScript types and hidden UI fields do not stop clients from sending extra JSON.
 
-### Handler chỉ thực thi khi Permit
+### Handler Executes Only on Permit
 
 ```ts
 async function updateCourseContent(
@@ -770,8 +770,8 @@ async function updateCourseContent(
   const decision = decideCourseAction(ctx, "course:update_content");
   if (decision.effect !== "Permit") return res.sendStatus(403);
 
-  // Contract: repository phải tái kiểm tra tenant/owner/relation,
-  // trạng thái, permission và version tại commit theo policy.
+  // Contract: repository must re-verify tenant/owner/relation,
+  // status, permission, and version at commit per policy.
   const outcome = await courseService.updateContentWithGuards({
     actorId: ctx.actorId,
     tenantId: ctx.tenantId,
@@ -790,18 +790,18 @@ async function updateCourseContent(
 }
 ```
 
-**Tên `updateContentWithGuards` không tự bảo đảm quyền.** Implementation phải thật sự kiểm tra các điều kiện tương ứng, bao gồm quan hệ editor còn active và tenant/resource không đổi trái quyền. Việc đưa các field `expected*Version` vào lệnh gọi không thay thế consistency thực.
+**The name `updateContentWithGuards` does not enforce permissions by itself.** Its implementation must genuinely check those conditions, including active editor relation and unchanged tenant/resource permissions. Passing `expected*Version` arguments does not replace real consistency enforcement.
 
-## 17. SQL: bảo vệ ranh giới resource và tenant tại tầng dữ liệu
+## 17. SQL: Protecting Resource and Tenant Boundaries at the Data Layer
 
-Một truy vấn theo ID đơn lẻ:
+A single-ID query:
 
 ```sql
--- SAI nếu dùng cho dữ liệu riêng tư mà không có kiểm tra quyền khác.
+-- WRONG if used for private data without other permission checks.
 SELECT * FROM courses WHERE course_id = :course_id;
 ```
 
-Tốt hơn cho resource tenant-scoped:
+Better for tenant-scoped resources:
 
 ```sql
 SELECT course_id, tenant_id, status, version
@@ -810,9 +810,9 @@ WHERE course_id = :course_id
   AND tenant_id = :verified_tenant_id;
 ```
 
-Nhưng query này **chỉ bảo vệ tenant binding**: nếu actor thuộc A nhưng không được đọc course 42 riêng tư tại A, vẫn cần object-level relation/policy.
+Yet this query **protects only tenant binding**: if an actor belongs to A but cannot read private course 42 in A, object-level relation/policy is still required.
 
-### Query xác nhận quyền relation khi đọc
+### Query Verifying Relation Permission on Read
 
 ```sql
 SELECT c.course_id, c.title
@@ -841,9 +841,9 @@ WHERE c.course_id = :course_id
   );
 ```
 
-Đây là một SQL mẫu để minh họa **row scoping**. Với thành viên hết hạn, nested groups, role/action cụ thể và field-level constraints, cần điều kiện bổ sung. DB tables và columns là giả định; không sao chép nguyên xi khi schema thực tế khác.
+This is a sample SQL query illustrating **row scoping**. Expired memberships, nested groups, specific roles/actions, and field-level constraints require additional predicates. DB tables and columns are hypothetical; never copy verbatim when your real schema differs.
 
-### Transaction guard cho thao tác ghi
+### Transaction Guard for Writes
 
 ```sql
 UPDATE courses
@@ -855,11 +855,11 @@ WHERE tenant_id = :verified_tenant_id
   AND version = :expected_course_version;
 ```
 
-Câu UPDATE này **chưa kiểm tra actor, owner/editor relation hoặc membership hiện hành**. Nó chỉ là **một phần** của guard. Hệ thống phải tái xác minh những điều kiện còn lại ở điểm ghi, trong một transaction/cơ chế nhất quán phù hợp, tránh dùng Permit cũ khi role đã revoked.
+This `UPDATE` **does not yet check actor, owner/editor relation, or current membership**. It is only **part** of the guard. The system must re-verify the remaining conditions at write time within an appropriate transaction/consistency mechanism, avoiding stale Permits after role revocation.
 
-## 18. Row-Level Security là defense in depth, không phải toàn bộ authorization
+## 18. Row-Level Security Is Defense in Depth, Not Complete Authorization
 
-PostgreSQL RLS có thể giới hạn hàng theo tenant khi cấu hình đúng. Ví dụ **mang tính minh họa**:
+PostgreSQL RLS can filter rows by tenant when configured correctly. **Illustrative** example:
 
 ```sql
 ALTER TABLE courses ENABLE ROW LEVEL SECURITY;
@@ -872,39 +872,39 @@ FOR SELECT USING (
 );
 ```
 
-Cần chú ý:
+Pay attention to:
 
-1. `app.tenant_id` chỉ được server đặt từ **tenant context đã xác minh**; client không được tự chạy SQL đặt tenant.
-2. DB role ứng dụng không có `BYPASSRLS`/superuser quyền cao gây bypass; xem cả table owner và `FORCE ROW LEVEL SECURITY`.
-3. Connection pool không giữ setting tenant của request trước.
-4. RLS policies khác cùng bảng có thể kết hợp theo **OR** nếu là permissive; một policy rộng hơn có thể làm rò hàng dù policy tenant ở trên đúng. Cần review toàn bộ kết hợp permissive/restrictive.
-5. Cần kiểm tra permissions của function, view, background job, migration/maintenance connections và các đường truy vấn.
-6. RLS theo tenant **không tự quyết định** `course:publish` hay `grade:finalize` hoặc quyền field-level.
+1. `app.tenant_id` is set only by the server from **verified tenant context**; clients must never run SQL setting the tenant.
+2. App DB role lacks `BYPASSRLS` or superuser privileges; check table ownership and `FORCE ROW LEVEL SECURITY`.
+3. Connection pools do not leak the prior request's tenant setting.
+4. Other RLS policies on the same table combine via **OR** if permissive; a broader policy can leak rows even when the tenant policy above is strict. Review the full permissive/restrictive composition.
+5. Check privileges on functions, views, background jobs, migration/maintenance connections, and all query paths.
+6. Tenant-based RLS **does not decide** `course:publish`, `grade:finalize`, or field-level permissions.
 
-Không coi một cơ sở dữ liệu có RLS là lý do bỏ qua policy server: **tenant isolation và business authorization phải được tích hợp**, không chỉ giao cho một SQL setting.
+Never treat an RLS-enabled database as an excuse to skip server policies: **tenant isolation and business authorization must work together**, not be delegated solely to one SQL setting.
 
-## 19. URL download/export: biết đường dẫn file không tạo quyền tải
+## 19. Download/Export URLs: Knowing the File Path Does Not Grant Download Permission
 
-Một API có thể bảo vệ `POST /reports/export` nhưng trả file tại:
+An API may protect `POST /reports/export` yet serve the file at:
 
 ```text
 /downloads/7cbfae8e-9df7-4b3b-bd9d-a992a343b4a5.csv
 ```
 
-Nếu đường dẫn tải file chỉ kiểm tra ID có tồn tại, bất kỳ người giữ URL đều tải được dữ liệu, kể cả sau khi quyền export của chủ file bị thu hồi.
+If the file download path checks only whether the ID exists, anyone holding the URL can download the data, even after the owner's export permission was revoked.
 
-### Export và download là hai action
+### Export and Download Are Two Actions
 
-| Giai đoạn | Authorization cần có |
+| Stage | Required Authorization |
 | --- | --- |
-| `report:preview` | Dataset row/field scope dành cho người xem |
-| `report:export` | Quyền tạo bản sao dữ liệu, có thể cần approval |
-| Worker export | Actor/delegation còn hợp lệ hoặc capability giới hạn |
-| `report:download` | Quyền với **file cụ thể**, tenant, owner, expiry |
-| File/object storage | Không để object public chỉ vì key khó đoán |
-| Link chia sẻ | Nếu có, policy capability riêng, không chỉ file UUID |
+| `report:preview` | Dataset row/field scope for the viewer |
+| `report:export` | Permission to generate a copy of data, possibly requiring approval |
+| Export worker | Valid remaining actor/delegation or bounded capability |
+| `report:download` | Permission on **that specific file**, tenant, owner, expiry |
+| File/object storage | Never make objects public merely because keys are hard to guess |
+| Share link | If offered, dedicated capability policy, not just file UUID |
 
-Một file export cần metadata tin cậy:
+An export file needs trusted metadata:
 
 ```text
 fileId
@@ -922,60 +922,60 @@ sharingPolicy / download policy
 ```text
 GET /api/reports/files/{fileId}/download
 
-1. Xác thực actor hoặc xác minh capability dành riêng file.
-2. Tải file metadata authoritative.
-3. Xác minh tenant, owner/access grant, status/TTL.
-4. Chỉ trả stream hoặc phát hành signed URL có scope ngắn sau Permit.
-5. Audit file download và kết quả.
+1. Authenticate actor or verify file-specific capability.
+2. Load authoritative file metadata.
+3. Verify tenant, owner/access grant, status/TTL.
+4. Only after Permit stream data or issue short-scoped signed URL.
+5. Audit file download and outcome.
 ```
 
-Không cho storage bucket/object công khai toàn bộ vì file name là UUID. Storage prefix như `tenant-A/exports/file-77.csv` không phải authorization.
+Never leave a storage bucket/object globally public because filenames are UUIDs. Storage prefixes such as `tenant-A/exports/file-77.csv` are not authorization.
 
-## 20. Ngoại lệ: secret sharing link là một bearer capability
+## 20. Exception: A Secret Sharing Link Is a Bearer Capability
 
-Đến đây cần phân biệt quan trọng.
+Here an important distinction is needed.
 
-**URL có một token ngẫu nhiên thực sự bí mật** có thể được thiết kế để **quyền được chứng minh bằng possession của token**, ví dụ người dùng tạo link chia sẻ chỉ đọc một tài liệu trong 30 phút. Đây là một **quyết định chính sách** chứ không phải mặc định của mọi resource URL.
+**A URL containing a genuinely secret random token** can be designed so **access is proven by possession of the token**—for example, a user creating a 30-minute read-only share link for a document. That is an **intentional policy decision**, not the default for all resource URLs.
 
-Ví dụ:
+For example:
 
 ```text
 Private identifier URL:
   /documents/document-42
-  -> Cần authn + ACL/relationship theo user.
+  -> Requires authn + user-based ACL/relationship.
 
 Explicit capability link:
   /share/v1/<high-entropy-secret-token>
-  -> Server verify token, scope, TTL, revocation,
+  -> Server verifies token, scope, TTL, revocation,
      allowed action/resource/conditions.
 ```
 
-| Thuộc tính | Private resource URL với UUID | Explicit bearer capability URL |
+| Attribute | Private Resource URL with UUID | Explicit Bearer Capability URL |
 | --- | --- | --- |
-| Mục đích | Định danh object | Cho truy cập theo grant giới hạn |
-| Bí mật URL có là điều kiện? | **Không** | **Có**, nếu policy chủ đích |
-| Issuer/grant | Không nhất thiết | Phải có authority phát hành |
-| Scope hành động | Do RBAC/ABAC/ACL quyết định | Gắn rõ với token |
-| TTL/revocation | Theo permission người dùng | Phải định nghĩa TTL và cách thu hồi |
-| Ai có URL được dùng? | Chỉ người có quyền khác | Người giữ token đủ điều kiện theo policy, có thể cần thêm authn |
-| Rủi ro khi URL lộ | Lộ ID, nhưng PEP vẫn chặn | Token bị lộ **có thể cấp quyền** |
-| Cách xử lý | Không coi URL là bí mật | Bảo vệ token như một credential |
+| Purpose | Identifies object | Grants access under a bounded grant |
+| Is URL secrecy a condition? | **No** | **Yes**, when intentionally designed by policy |
+| Issuer/grant | Not necessarily | Must have issuing authority |
+| Action scope | Decided by RBAC/ABAC/ACL | Explicitly bound to token |
+| TTL/revocation | Follows user permissions | Must define TTL and revocation path |
+| Who with URL can use it? | Only otherwise authorized users | Token holder meeting policy, optionally plus authn |
+| Risk if URL leaks | ID leaked, yet PEP still blocks | Leaked token **may grant access** |
+| Handling | Do not treat URL as secret | Protect token like a credential |
 
-**Không phủ nhận bearer capability:** signed URLs và magic/share links có thể hợp lệ. Nhưng đây là thiết kế **authn/authz bằng possession của secret**, cần entropy, scope, expiration, audience, revocation, monitoring và chính sách sử dụng phù hợp.
+**Do not dismiss bearer capabilities:** signed URLs and magic/share links can be completely legitimate. Yet they represent **authn/authz by possession of a secret**, requiring adequate entropy, scope, expiration, audience, revocation, monitoring, and usage policies.
 
-### Khi không nên dùng chỉ bearer link
+### When Not to Use a Bearer-Only Link
 
-- Dữ liệu rất nhạy cảm hoặc có yêu cầu xác minh danh tính người nhận.
-- Thao tác ghi/xóa/cấp role, thay điểm, thay thông tin tài khoản.
-- Dữ liệu cần audit theo người nhận cụ thể chứ không chỉ theo link.
-- Quyền cần thu hồi tức thì trên nhiều hệ thống mà token offline chưa hỗ trợ.
-- Khả năng chuyển tiếp link trái phép là rủi ro không chấp nhận được.
+- Highly sensitive data or scenarios requiring recipient identity verification.
+- Write/delete/role-grant operations, grade changes, or account edits.
+- Data requiring per-recipient audit attribution rather than link-level auditing.
+- Permissions needing instant multi-system revocation not supported by offline tokens.
+- Unacceptable risk from unauthorized link forwarding.
 
-Lúc đó có thể yêu cầu **cả token và authentication** hoặc không dùng share link.
+In those cases, require **both token and authentication** or avoid share links.
 
-## 21. Thiết kế capability link có scope và thời hạn
+## 21. Designing Scoped and Time-Bounded Capability Links
 
-Một grant chia sẻ có thể chứa:
+A share grant might contain:
 
 ```text
 grantId = share-77
@@ -985,23 +985,23 @@ action = document:read
 issuedBy = user:An
 expiresAt = 2026-12-01T15:00:00Z
 status = active
-maxUses = 1 (nếu cần)
+maxUses = 1 (if needed)
 revocationRevision = 4
 tokenHash = SHA256(randomSecret)
 ```
 
-Token thật chỉ phát cho người được cấp một lần theo workflow. Database có thể lưu **hash** của token đủ entropy để giảm nguy cơ lộ secret nếu DB đọc được; với token ngẫu nhiên cryptographically secure, hash nhanh phù hợp mô hình lookup, khác password entropy thấp thường cần password KDF.
+The actual token is given to the recipient once during issuance. The database can store a **hash** of a high-entropy token to reduce secret exposure if the DB is read; for cryptographically random high-entropy tokens, fast hashes suit lookup models, unlike low-entropy passwords which require password KDFs.
 
-### Token phải khó đoán thật sự
+### Tokens Must Be Truly Unpredictable
 
-- Sinh bằng cryptographically secure random generator, không dùng `Math.random()`.
-- Token có entropy phù hợp mức rủi ro; ví dụ **32 byte ngẫu nhiên** cho bearer link.
-- Không dùng email, timestamp, ID tuần tự, mã dễ suy hoặc base64 của object ID làm secret.
-- Không dùng UUID của object làm vừa identifier vừa bearer permission.
-- Token cần bind vào **grant/action/resource/tenant/expiry**, không chỉ kiểm tra chuỗi “đúng định dạng”.
-- Rate limit, monitoring và phát hiện brute-force là phòng vệ bổ sung.
+- Generate using a cryptographically secure random generator, never `Math.random()`.
+- Size token entropy to the risk; e.g., **32 random bytes** for a bearer link.
+- Never use emails, timestamps, sequential IDs, guessable codes, or Base64-encoded object IDs as secrets.
+- Never reuse the object's primary UUID as both identifier and bearer permission.
+- Bind the token to **grant/action/resource/tenant/expiry**, rather than checking only string format.
+- Rate limiting, monitoring, and brute-force detection add complementary defense.
 
-### Ví dụ Node.js: sinh secret và lưu hash
+### Node.js Example: Generating Secret and Storing Hash
 
 ```ts
 import { randomBytes, createHash } from "node:crypto";
@@ -1025,147 +1025,147 @@ function hashPresentedToken(rawToken: string): string {
 }
 ```
 
-**Giới hạn:** code mới sinh token/hash, **chưa phát hành grant hoặc cấp quyền**. Issuer phải xác thực người tạo link, kiểm tra `document:share_link` trên resource, lưu grant có scope/TTL, audit và chỉ sau đó trả token qua kênh phù hợp.
+**Limitation:** this code only generates tokens/hashes; **it does not issue grants or check permissions**. The issuer must authenticate the link creator, verify `document:share_link` on the resource, persist the scoped/TTL grant, audit, and only then deliver the token over an appropriate channel.
 
-### Khi dùng link
+### When Using the Link
 
 ```text
-1. Nhận token bí mật.
-2. Validate encoding/length, hash token và tìm grant authoritative.
-3. Kiểm tra grant active, chưa hết hạn/revoked/consumed.
-4. Kiểm tra grant trỏ đúng document và tenant.
-5. Chỉ cho action document:read (không update/delete).
-6. Kiểm tra resource còn được phép share theo platform policy.
-7. Với one-time link: consume atomically cùng thao tác theo contract.
-8. Trả dữ liệu giới hạn, no-store khi cần; audit access.
+1. Receive secret token.
+2. Validate encoding/length, hash token, and look up authoritative grant.
+3. Verify grant is active, unexpired, unrevoked, and unconsumed.
+4. Verify grant points to the exact document and tenant.
+5. Permit only document:read (not update/delete).
+6. Verify resource is still shareable under platform policy.
+7. For one-time links: consume atomically with the operation per contract.
+8. Return limited data, with no-store when needed; audit access.
 ```
 
-Trường hợp `maxUses=1` phải tăng usage **nguyên tử**: hai request đồng thời không được mỗi request thấy `uses=0` rồi cùng thành công nếu policy chỉ cho một lần.
+For `maxUses=1`, increment usage **atomically**: two concurrent requests must never both observe `uses=0` and both succeed when policy allows only one use.
 
-## 22. Signed URL của object storage: là credential có hạn, không phải ID
+## 22. Object Storage Signed URLs Are Bounded Credentials, Not IDs
 
-Một storage service có thể cung cấp presigned URL cho một object với method và thời hạn giới hạn. Khi URL được phát hành và người giữ dùng nó, authorization dựa trên **chữ ký hợp lệ và quyền/scope của issuer** theo cơ chế storage.
+A storage service can issue a presigned URL for an object with bounded HTTP method and expiry. Once issued and presented by a holder, authorization relies on **valid signature and the issuer's privileges/scope** under the storage mechanism.
 
-Điều cần phân biệt:
+Key distinctions:
 
-- **Bản thân URL ký sẵn là bearer capability**. Ai có URL thường có thể dùng trong thời hạn và các điều kiện mà storage áp dụng, không nhất thiết phải đăng nhập ứng dụng.
-- Vì vậy, **bước phát hành** presigned URL phải được server authorization bảo vệ theo user, file, tenant, action.
-- Scope nên hẹp: chỉ object, operation (ví dụ GET), loại file và TTL phù hợp.
-- Không cho user chọn storage key tùy ý rồi server ký bằng quyền service account.
-- Cần chính sách revoke/giảm thời hạn nếu nội dung nhạy cảm; có hệ thống không thể thu hồi từng URL ngay mà cần vô hiệu credential/object hoặc proxy qua gateway có kiểm tra.
-- Audit issuance và download khi có thể; storage access log có thể có giới hạn actor attribution.
+- **A signed URL itself is a bearer capability**. Anyone holding the URL can usually use it within its validity window and storage conditions without necessarily logging into the application.
+- Therefore, **the issuance step** of a presigned URL must be guarded by server authorization for user, file, tenant, and action.
+- Keep scope narrow: exact object, operation (e.g., GET), file type, and short TTL.
+- Never let users pick arbitrary storage keys and have the server sign them using service-account privileges.
+- Have a revocation/short-TTL policy for sensitive content; some storage backends cannot revoke single URLs immediately without rotating credentials, deleting objects, or proxying via an authorizing gateway.
+- Audit issuance and downloads where possible; storage access logs may have limited actor attribution.
 
-### Ví dụ phát hành đúng quy trình
+### Proper Issuance Workflow Example
 
 ```text
 Client requests download file-77
   -> authenticate user
-  -> find file-77 metadata (tenant, owner, state)
+  -> load file-77 metadata (tenant, owner, state)
   -> authorize report:download on file-77
-  -> create short-lived GET-only signed URL for exact storage object
+  -> generate short-lived GET-only signed URL for exact storage object
   -> return URL
 ```
 
-Không làm:
+Do not do this:
 
 ```text
 GET /sign?objectKey=tenant-B/private/file-88
-  -> service account ký mọi key bất kỳ
+  -> service account signs any arbitrary key
 ```
 
-Với nhu cầu thu hồi theo membership tại **mỗi lần tải**, một download gateway stream dữ liệu sau authz có thể phù hợp hơn phát URL sống lâu.
+When membership-based revocation must take effect on **every download**, a streaming download gateway running authz per request may fit better than issuing long-lived URLs.
 
-## 23. Các kênh lộ URL và token nhạy cảm
+## 23. Leakage Channels for URLs and Sensitive Tokens
 
-Với **URL identifier thông thường**, rò URL không được tạo quyền. Với **bearer capability**, rò URL có thể là rò credential.
+With **ordinary identifier URLs**, leaking a URL must never grant permission. With **bearer capabilities**, leaking a URL is leaking a credential.
 
-| Kênh | Rủi ro | Giảm thiểu |
+| Channel | Risk | Mitigation |
 | --- | --- | --- |
-| Browser history | Người khác trên máy có thể mở link | Tránh long-lived bearer links, session hygiene |
-| Referer header | URL chứa token có thể bị đưa sang trang ngoài | Referrer-Policy phù hợp, không nhúng third-party từ trang token |
-| Access/proxy logs | Raw URL/query string có token được ghi | Redact token, kiểm soát log/retention |
-| Analytics | URL đầy đủ gửi cho third party | Loại bỏ secret khỏi tracking |
-| Screenshots/support tickets | Link được sao chép hoặc chụp lại | Chặn/che secret trong tài liệu |
-| Email/chat forwarding | Người nhận khác có thể dùng bearer link | TTL, giới hạn người nhận, authn bổ sung |
-| Link preview bot | Có thể truy cập link trước người dùng | Không thực hiện mutation qua GET, quy tắc one-time hợp lý |
-| Browser extensions | Có thể đọc URL/content theo quyền extension | Giới hạn TTL và scope |
-| Shared caches/CDN | Nội dung riêng được cache cho người khác | Cache-Control và authorization-aware caching |
-| Error monitoring | Stack trace lưu full URL | Sanitize telemetry |
-| Redirect | Token lộ qua URL chuyển tiếp | Tránh redirect kèm bearer token |
+| Browser history | Another user on the machine opens the link | Avoid long-lived bearer links, session hygiene |
+| `Referer` header | Token-bearing URL sent to external sites | Set appropriate `Referrer-Policy`, avoid third-party embeds on token pages |
+| Access/proxy logs | Raw URL/query strings with tokens logged | Redact tokens, control log access/retention |
+| Analytics | Full URL sent to third parties | Strip secrets from tracking |
+| Screenshots/support tickets | Links copied or captured | Block/mask secrets in documentation |
+| Email/chat forwarding | Other recipients can use bearer link | Short TTL, recipient limits, extra authn |
+| Link preview bots | May fetch link before user | Never mutate via GET, sensible one-time rules |
+| Browser extensions | May read URLs/content per extension rights | Limit TTL and scope |
+| Shared caches/CDNs | Private content cached for others | `Cache-Control` and authorization-aware caching |
+| Error monitoring | Stack traces capture full URLs | Sanitize telemetry |
+| Redirects | Token leaked via redirect URLs | Avoid redirecting with bearer tokens |
 
-### Referrer-Policy và đường dẫn không có third-party
+### `Referrer-Policy` and Third-Party-Free Pages
 
-Nếu trang mở bằng secret URL tải tài nguyên từ domain khác, một số cấu hình Referer hoặc analytics có thể gửi thông tin URL. Có thể dùng `Referrer-Policy: no-referrer` cho trang capability nhạy cảm và hạn chế third-party resources. Dù browser hiện đại có chính sách mặc định riêng, đừng dựa hoàn toàn vào mặc định nếu token là credential.
+If a page opened via secret URL loads assets from external domains, certain Referer or analytics settings can leak the URL. Use `Referrer-Policy: no-referrer` on sensitive capability pages and restrict third-party assets. Although modern browsers have safer defaults, never rely solely on browser defaults when tokens act as credentials.
 
-### Tránh đặt token lâu dài trong URL
+### Avoid Long-Lived Tokens in URLs
 
-Cookie/session bảo vệ phù hợp hoặc flow đổi **one-time URL token thành session ngắn hạn** có thể giảm việc secret nằm trong address bar/log/history, nhưng bản thân bước exchange cũng phải an toàn (CSRF, token fixation, expiry, session binding, privacy). Không coi việc đổi token thành cookie là phép tự động làm hết mọi rủi ro.
+Properly secured cookies/sessions or exchanging a **one-time URL token for a short-lived session** keeps secrets out of address bars, logs, and history—though the exchange flow itself must protect against CSRF, token fixation, expiry bypass, session binding flaws, and privacy leaks. Never treat exchanging a token for a cookie as automatic immunity from all risks.
 
-## 24. Cache, CDN, proxy và page metadata
+## 24. Caches, CDNs, Proxies, and Page Metadata
 
-Một hệ thống có thể PEP đúng ở API nhưng vô tình **cache response riêng tư** rồi phục vụ cho user khác.
+A system can enforce a strict PEP at the API yet accidentally **cache private responses** and serve them to another user.
 
 ```text
 User An: GET /courses/course-42/grades -> 200 private data
-Shared cache: key chỉ dựa trên URL
-User Bình: GET cùng URL -> nhận response cache của An
+Shared cache: key based solely on URL
+User Binh: GET same URL -> receives An's cached response
 ```
 
-Bài toán này không được sửa bằng cách đổi URL dài hơn; cần **cache isolation**.
+This cannot be fixed by making the URL longer; it needs **cache isolation**.
 
-### Bảo vệ cache
+### Cache Protections
 
-- Với dữ liệu có tính cá nhân hoặc bearer token, cân nhắc `Cache-Control: private, no-store` hoặc cấu hình thích hợp.
-- Shared cache/CDN phải có key theo tenant/identity/authorization context nếu có cache riêng và được phép; nếu không, **không cache**.
-- Không để CDN bỏ qua Authorization/Cookie rồi trả dữ liệu theo path chung.
-- GraphQL DataLoader/SSR cache phải tách theo request/tenant/subject; không tái dùng object đã được serialize với field quyền cao.
-- Khi role, membership, owner hoặc policy thay đổi, invalidate cache Permit/response theo dependency hoặc version.
-- Kiểm tra `ETag`, `304 Not Modified` và conditional requests không tiết lộ dữ liệu ngoài scope hoặc bỏ qua authorization.
+- For personalized data or bearer tokens, consider `Cache-Control: private, no-store` or suitable settings.
+- Shared caches/CDNs must key by tenant/identity/authorization context when caching private data is allowed; otherwise, **do not cache**.
+- Never let a CDN strip `Authorization`/`Cookie` and serve data by path alone.
+- GraphQL DataLoader/SSR caches must isolate per request/tenant/subject; never reuse objects serialized with elevated field access.
+- When roles, memberships, owners, or policies change, invalidate Permit/response caches by dependency or version.
+- Check that `ETag`, `304 Not Modified`, and conditional requests never leak out-of-scope existence or bypass authorization.
 
-### Trang HTML và metadata
+### HTML Pages and Metadata
 
-Dù API bảo vệ nội dung, SSR/HTML có thể lộ ID, title hoặc dữ liệu nhạy cảm trong:
+Even when APIs protect content, SSR/HTML can still leak IDs, titles, or sensitive data in:
 
 - SEO/Open Graph metadata.
 - JSON bootstrap state.
-- Prefetch payload.
-- Error/debug page.
-- Client-side route manifest.
-- Source maps với config nhạy cảm.
+- Prefetch payloads.
+- Error/debug pages.
+- Client-side route manifests.
+- Source maps containing sensitive config.
 
-Không nên đưa dữ liệu không được phép vào HTML rồi “ẩn bằng CSS”. **Server phải lọc trước khi serialize**, kể cả khi nội dung không nhìn thấy ngay.
+Never embed unauthorized data into HTML and "hide it with CSS." **The server must filter before serialization**, even for visually hidden content.
 
-## 25. Không dùng GET để thay đổi dữ liệu chỉ vì URL bí mật
+## 25. Never Use GET to Mutate Data Just Because the URL Is Secret
 
-Một link dạng:
+A link such as:
 
 ```text
 https://app.example.invalid/approve?secret=<token>
 ```
 
-rất nguy hiểm nếu GET **tự động approve/delete/transfer** khi link được mở bởi người dùng, link scanner hoặc preview bot.
+is dangerous if `GET` **automatically approves/deletes/transfers** when opened by a user, link scanner, or preview bot.
 
-### Phân biệt mở link với xác nhận action
+### Separate Opening a Link from Confirming an Action
 
-Với action nhạy cảm:
+For sensitive actions:
 
-1. GET có thể hiển thị màn hình xác nhận/thông tin giới hạn, không thực hiện mutation.
-2. Người dùng xác thực hoặc trình bày capability phù hợp và **chủ động** xác nhận qua POST/command.
-3. Kiểm tra authorization, CSRF khi dùng cookie, one-time token/status/version.
-4. Commit atomically, audit, chặn replay.
+1. `GET` may display a confirmation screen / limited info without mutating state.
+2. The user authenticates or presents the valid capability and **actively confirms** via POST/command.
+3. Check authorization, CSRF if cookie-based, one-time token/status/version.
+4. Commit atomically, audit, prevent replay.
 
-**Secret URL cũng không làm GET mutation an toàn.** Một công cụ preview link có thể vô tình kích hoạt trước người nhận. Với magic login link hoặc một luồng exchange có semantics khác, cần thiết kế cẩn thận chống prefetch, CSRF và replay theo threat model.
+**Secret URLs do not make GET mutations safe.** Link preview tools can inadvertently trigger them ahead of the recipient. For magic login links or exchange flows with different semantics, design carefully against prefetching, CSRF, and replay per threat model.
 
-### CORS và CSRF
+### CORS and CSRF
 
-- **CORS không phải authorization**: browser đọc response cross-origin bị giới hạn không có nghĩa request server đã bị chặn hoặc dữ liệu không bị lộ qua kênh khác.
-- **CSRF** bảo vệ request dựa vào ambient credentials như cookie, không thay policy object/tenant.
-- **SameSite cookie** hữu ích nhưng không đủ thay xác thực action và anti-CSRF strategy trong mọi cấu hình.
-- Endpoint dùng bearer token trong header vẫn phải kiểm tra scope và permission, không được suy vì “không dùng cookie” là an toàn hoàn toàn.
+- **CORS is not authorization**: restricting browser cross-origin reads does not mean server requests were blocked or data cannot leak through another client.
+- **CSRF** protects requests relying on ambient credentials like cookies, never replacing object/tenant policies.
+- **`SameSite` cookies** help, yet are insufficient alone for action authentication and anti-CSRF across all setups.
+- Header-based bearer token endpoints still require scope and permission checks; never assume "no cookies" equals complete safety.
 
-## 26. Worker, queue, webhook và service-to-service cũng phải kiểm tra
+## 26. Workers, Queues, Webhooks, and Service-to-Service Must Check Too
 
-Một API HTTP có guard chặt nhưng worker có thể bị yêu cầu xử lý một ID từ queue:
+An HTTP API can have tight guards while a worker pulls an ID from a queue:
 
 ```json
 {
@@ -1176,166 +1176,166 @@ Một API HTTP có guard chặt nhưng worker có thể bị yêu cầu xử lý
 }
 ```
 
-Nếu service account worker có quyền trên mọi tenant và tin `isAuthorized=true`, một người dùng quyền thấp có thể tạo job làm thay quyền cao (**confused deputy**).
+If the worker's service account holds permissions across all tenants and trusts `isAuthorized=true`, a low-privilege user can trigger high-privilege actions (**confused deputy**).
 
-### Policy cho job
+### Job Policy
 
-| Thành phần | Cần xác minh |
+| Element | Must Verify |
 | --- | --- |
-| Producer | Ai được enqueue action đó? |
-| Workload identity | Service gọi/worker có credential đáng tin? |
-| Business actor | Người dùng/đơn vị nào yêu cầu action? |
-| Delegation/capability | Có chứng cứ ủy nhiệm đúng actor/action/resource/tenant/TTL? |
-| Resource | Tenant/status/version từ repository |
-| Execution | Policy còn hiệu lực theo cam kết, transaction guard |
-| Retry | Không chạy lại sau revoke/expire hoặc commit trùng |
-| Audit | Ghi actor nghiệp vụ và workload, decision và outcome |
+| Producer | Who is allowed to enqueue that action? |
+| Workload identity | Does the calling service/worker present trusted credentials? |
+| Business actor | Which user/unit requested the action? |
+| Delegation/capability | Is there verified delegation matching actor/action/resource/tenant/TTL? |
+| Resource | Tenant/status/version from the repository |
+| Execution | Policy still valid per commitment, transaction guard |
+| Retry | Does not re-run post-revocation/expiry or duplicate commits |
+| Audit | Records business actor and workload, decision, and outcome |
 
-Một queue message chứa resource UUID hoặc case ID **không mang theo authorization** nếu không có capability/ủy nhiệm đáng tin. Worker cần được xây như một PEP độc lập hoặc gọi domain service luôn kiểm quyền.
+A queue message containing a resource UUID or case ID **carries no authorization** without a trusted capability/delegation. Build workers as independent PEPs or have them call always-enforcing domain services.
 
-### Webhook
+### Webhooks
 
-Nếu hệ thống nhận callback có tài nguyên ID, cần xác thực sender/chữ ký sự kiện phù hợp, tenant/resource binding và action policy. Không tin chỉ vì callback URL là một chuỗi bí mật khó đoán; webhook secret có thể là credential và cần rotation, scope, replay protection riêng.
+When receiving callbacks containing resource IDs, verify sender authenticity / event signature, tenant/resource binding, and action policy. Never trust a callback merely because its URL is a hard-to-guess secret string; webhook secrets are credentials needing separate rotation, scope, and replay protection.
 
-## 27. Rate limiting, log và phát hiện dò tài nguyên
+## 27. Rate Limiting, Logging, and Detecting Resource Probing
 
-ID opaque hữu ích để giảm enumerate tự động, còn rate limiting/WAF giúp giảm abuse. Nhưng **đây là defense in depth**.
+Opaque IDs help curb automated enumeration, while rate limiting/WAFs help reduce abuse. Still, **these are defense in depth**.
 
-Một hệ thống nên theo dõi:
+A system should monitor:
 
-- Tỷ lệ `Deny/404` tăng mạnh theo một actor hoặc IP.
-- Một token truy vấn nhiều object không thuộc scope.
-- Cross-tenant ID/membership mismatch liên tục.
-- Request tới endpoint legacy/admin không được phép.
-- Tần suất cấp hoặc sử dụng share link bất thường.
-- Repeated download failures và link token revoked/expired.
-- API trả Deny nhưng phát hiện side effect nghiệp vụ.
+- Spikes in `Deny/404` rates per actor or IP.
+- One token querying many out-of-scope objects.
+- Repeated cross-tenant ID/membership mismatches.
+- Requests hitting unauthorized legacy/admin endpoints.
+- Unusual rates of share-link issuance or usage.
+- Repeated download failures and revoked/expired link tokens.
+- APIs returning Deny while business side effects still occurred.
 
-Không cần lộ nguyên secret URL/token trong log. Có thể dùng trace ID và mã lỗi, cùng hash/token ID không có khả năng tự cấp quyền. Đừng dựa vào sự hiện diện của log để thay authorization guard.
+Never log full secret URLs/tokens verbatim. Use trace IDs and error codes, alongside hashes or token IDs incapable of self-granting access. Never rely on logging in place of authorization guards.
 
-### Không leak existence qua error response
+### Do Not Leak Existence via Error Responses
 
-Một API có thể chọn:
+An API may choose:
 
 ```text
-401 khi chưa xác thực
-403 khi xác thực nhưng không có quyền
-404 khi muốn che giấu resource ngoài scope
-503 khi PDP/PIP không thể xác minh vì lỗi hạ tầng
-409 khi resource/permission version xung đột
+401 when unauthenticated
+403 when authenticated but unauthorized
+404 when hiding existence of out-of-scope resources
+503 when PDP/PIP cannot verify due to infrastructure failure
+409 when resource/permission version conflicts
 ```
 
-`403` hay `404` là lựa chọn contract/visibility policy; **điều cốt lõi là không tiết lộ nội dung hoặc gây tác dụng trái quyền**. Hãy nhất quán về body, metadata và sự tồn tại khi cần chống enumeration; không trả object title ở response lỗi hoặc khác biệt quá rõ qua endpoints phụ.
+`403` vs. `404` is a contract/visibility-policy choice; **the core rule is never leaking content or causing unauthorized effects**. Keep bodies, metadata, and existence signals consistent when preventing enumeration; never return object titles in error responses or expose glaring discrepancies across secondary endpoints.
 
-Đừng vì dùng `404` mà bỏ kiểm tra quyền. Một route `404` đơn giản do không tồn tại không chứng minh route có resource thật sẽ Deny.
+Never skip permission checks just because you return `404`. A simple `404` on a non-existent route does not prove routes with real resources will Deny.
 
-## 28. Fail closed: không có Permit đáng tin thì không thực thi
+## 28. Fail Closed: Do Not Execute Without a Trustworthy Permit
 
-Một policy engine có thể trả nhiều trạng thái:
+A policy engine can return multiple states:
 
-| Trạng thái | Nghĩa | Hành vi an toàn |
+| State | Meaning | Safe Behavior |
 | --- | --- | --- |
-| `Permit` | Có quyền hợp lệ trên context đáng tin | Thực thi kèm obligations và guards |
-| `Deny` | Không đủ quyền | Không thực thi |
-| `NotApplicable` | Không có policy áp dụng | Không tự cho phép |
-| `Indeterminate` | Không quyết định được | Không thực thi |
-| PDP timeout | Nguồn quyết định không phản hồi | Không thực thi, lỗi phù hợp |
-| PIP không tải được membership | Không chứng minh được actor có quyền | Không cấp role mặc định |
-| Resource repo lỗi/thiếu tenant | Không biết resource authoritative | Không đoán theo header/client |
-| Policy version không hợp lệ | Không chứng minh Permit | Không fallback sang rule mở rộng |
-| Cache Permit expired | Quyết định cũ không đáng tin | Không dùng vô thời hạn |
+| `Permit` | Valid permission over trusted context | Execute with obligations and guards |
+| `Deny` | Insufficient permission | Do not execute |
+| `NotApplicable` | No matching policy | Never self-allow |
+| `Indeterminate` | Unable to decide | Do not execute |
+| PDP timeout | Decision source unresponsive | Do not execute, appropriate error |
+| PIP fails to load membership | Cannot prove actor holds permission | Never grant default role |
+| Resource repo error / missing tenant | Authoritative resource unknown | Never guess from client headers |
+| Invalid policy version | Cannot prove Permit | Never fall back to broader rules |
+| Expired cached Permit | Old decision untrustworthy | Never extend indefinitely |
 
-Ví dụ sai:
+Wrong examples:
 
 ```ts
-// SAI: policy service lỗi thì cho phép vì URL là UUID.
+// WRONG: policy service fails, allow because URL is a UUID.
 const allowed = await authorize(ctx).catch(() => true);
 
-// SAI: Deny mới chặn; undefined/NotApplicable đi tiếp.
+// WRONG: block only on Deny; undefined/NotApplicable proceeds.
 if (decision?.effect !== "Deny") {
   await updateCourse();
 }
 ```
 
-**Fail closed không đồng nghĩa mọi lỗi đều là 403**; lỗi kỹ thuật có thể là 503 và race là 409. Nhưng không có Permit đáng tin thì **không cập nhật, phát event, gửi mail, tạo file hoặc tiết lộ dữ liệu riêng tư**.
+**Fail closed does not mean every error returns 403**; infrastructure errors can return 503 and races 409. Yet without a trustworthy Permit, **never update, emit events, send emails, generate files, or disclose private data**.
 
-## 29. TOCTOU và thu hồi quyền sau khi URL đã được chia sẻ
+## 29. TOCTOU and Revoking Access After a URL Was Shared
 
-Quyền thay đổi theo thời gian: user có thể được mời, bị remove khỏi course, role bị thu hồi, course đổi tenant hoặc approval hết hạn.
+Permissions change over time: users are invited, removed from courses, roles revoked, courses moved between tenants, or approvals expire.
 
 ```text
-t0: An là editor course-42, biết URL.
-t1: PDP trả Permit cho PATCH content.
-t2: Admin remove An khỏi nhóm editor.
-t3: Request đang chạy tiếp tục commit update.
+t0: An is editor of course-42 and knows the URL.
+t1: PDP returns Permit for PATCH content.
+t2: Admin removes An from the editor group.
+t3: In-flight request proceeds to commit the update.
 ```
 
-Nếu policy yêu cầu quyền còn hợp lệ tại commit, đây là **time-of-check/time-of-use (TOCTOU)**.
+If policy requires permissions to hold at commit, this is **time-of-check/time-of-use (TOCTOU)**.
 
-### Những cách kiểm soát
+### Controls
 
-- Dùng transaction/row lock, expected version và guard trên resource.
-- Tái kiểm tra membership, role, owner/relationship và approval theo consistency contract.
-- Nếu quyền nằm ở service khác, dùng revision/lease hoặc cơ chế bảo đảm cam kết thu hồi.
-- Không tái dùng Permit cache ngoài TTL hoặc sau graph/policy revision mới.
-- Đảm bảo outbox/event chỉ được tạo trong transaction thành công.
-- Audit phân biệt PDP Permit lúc `t1` với `Conflict/NotExecuted` ở `t3`.
+- Use transactions/row locks, expected versions, and resource guards.
+- Re-check membership, roles, owner/relationships, and approvals per consistency contract.
+- If permissions live in another service, use revisions/leases or mechanisms enforcing the revocation commitment.
+- Never reuse cached Permits beyond TTL or across newer graph/policy revisions.
+- Ensure outbox/events are written only inside successful transactions.
+- Audit distinguishes PDP Permit at `t1` from `Conflict/NotExecuted` at `t3`.
 
-Một câu `UPDATE ... WHERE tenant_id = ? AND version = ?` **không đủ** nếu role/editor grant bị revoke nhưng query không xét. Hãy kiểm thử đúng thứ tự race bằng barrier/hook thay vì dựa vào `sleep(100)`.
+A single `UPDATE ... WHERE tenant_id = ? AND version = ?` **is insufficient** if a revoked editor grant is not checked by that query. Test race ordering using deterministic barriers/hooks rather than relying on `sleep(100)`.
 
-### URL bookmark cũ
+### Old URL Bookmarks
 
-Khi An mất quyền nhưng vẫn có bookmark course 42, request lần sau phải bị từ chối theo chính sách hiện hành. **Không có nguyên tắc nào cho phép giữ quyền chỉ vì user từng được biết URL**.
+Once An loses permissions while keeping a bookmark to course 42, subsequent requests must be denied under current policy. **No principle grants ongoing access merely because a user once knew the URL.**
 
-## 30. Ma trận kiểm thử: không cần đoán URL để phát hiện BOLA
+## 30. Test Matrix: Detecting BOLA Without Guessing URLs
 
 Fixture:
 
 ```text
 tenant A:
-  course-42: draft, editor An, viewer Bình
-  course-43: approved, publisher Chi, không chia sẻ cho An
-  enrollment-19: thuộc course-42, học viên Dũng
+  course-42: draft, editor An, viewer Binh
+  course-43: approved, publisher Chi, not shared with An
+  enrollment-19: belongs to course-42, student Dung
 
 tenant B:
   course-99: private, owner Hoa
-  enrollment-90: thuộc course-99
+  enrollment-90: belongs to course-99
 
-principal:
-  An: editor course-42 ở tenant A
-  Bình: viewer course-42 ở tenant A
-  Chi: publisher được phân công course-43 ở tenant A
-  Hoa: owner course-99 tenant B
-  revokedAn: An sau khi editor relation bị thu hồi
+principals:
+  An: editor of course-42 in tenant A
+  Binh: viewer of course-42 in tenant A
+  Chi: assigned publisher for course-43 in tenant A
+  Hoa: owner of course-99 in tenant B
+  revokedAn: An after editor relation was revoked
 ```
 
-### Object/function/tenant tests
+### Object/Function/Tenant Tests
 
-| Actor | Request với **ID thật** | Kỳ vọng |
+| Actor | Request with **Real ID** | Expected |
 | --- | --- | --- |
-| An | GET course-42 | Có thể Permit |
-| An | PATCH nội dung course-42 draft | Có thể Permit |
-| Bình | PATCH nội dung course-42 | Deny |
-| An | GET course-43 private, chưa được share | Deny/404 |
+| An | GET course-42 | May Permit |
+| An | PATCH content of draft course-42 | May Permit |
+| Binh | PATCH content of course-42 | Deny |
+| An | GET private, unshared course-43 | Deny/404 |
 | An | POST publish course-43 | Deny |
-| Chi | POST publish course-43 approved | Có thể Permit |
-| An | GET course-99 tenant B | Deny/404 |
-| Hoa | GET course-99 tenant B | Có thể Permit |
-| An | GET enrollment-90 tenant B | Deny/404 |
-| Bình | GET điểm riêng enrollment-19 của Dũng | Deny theo field/object policy |
-| Anonymous | GET private course UUID | Không tiết lộ nội dung |
-| revokedAn | PATCH course-42 dùng bookmark cũ | Deny |
-| An | PATCH status=published qua content API | Reject mass assignment |
-| An | GET list/search có course tenant B | Không trả object/count sai |
-| Worker thiếu delegated grant | Publish course-43 | Không thực thi |
-| PIP timeout | GET private course-42 | Không tự cho phép |
-| Cache response user khác | GET cùng URL private | Không nhận dữ liệu sai actor |
+| Chi | POST publish approved course-43 | May Permit |
+| An | GET tenant B course-99 | Deny/404 |
+| Hoa | GET tenant B course-99 | May Permit |
+| An | GET tenant B enrollment-90 | Deny/404 |
+| Binh | GET Dung's private grades on enrollment-19 | Deny per field/object policy |
+| Anonymous | GET private course UUID | Discloses no content |
+| revokedAn | PATCH course-42 using old bookmark | Deny |
+| An | PATCH status=published via content API | Reject mass assignment |
+| An | GET list/search containing tenant B courses | Returns no unauthorized objects/counts |
+| Worker lacking delegated grant | Publish course-43 | Does not execute |
+| PIP timeout | GET private course-42 | Never self-allows |
+| Another user's cached response | GET same private URL | Never receives wrong actor's data |
 
-**Có positive controls**: nếu mọi API đều trả 500, negative tests có thể xanh giả. Phải xác nhận một actor có quyền thật truy cập được; và actor thiếu quyền bị chặn **trên chính resource đang tồn tại**.
+**Include positive controls**: if every endpoint returns 500, negative tests can pass falsely. Confirm authorized actors succeed, and unauthorized actors are blocked **on the exact same existing resource**.
 
-## 31. Unit test TypeScript: policy không phụ thuộc độ khó đoán ID
+## 31. TypeScript Unit Tests: Policy Independent of ID Unpredictability
 
-Ví dụ dùng Vitest, khởi tạo input đã được resolver đáng tin xác minh.
+Example using Vitest, constructing inputs verified by trusted resolvers.
 
 ```ts
 import { describe, it, expect } from "vitest";
@@ -1399,20 +1399,20 @@ describe("opaque URL is not authorization", () => {
 });
 ```
 
-Ở đây `course42.id` cố ý là UUID dài. Không ca test nào cần tạo UUID khác hay đoán ID: **quyền đến từ actor/action/resource/context**, không đến từ hình thức ID.
+Here `course42.id` is intentionally a long UUID. None of the test cases generates another UUID or guesses IDs: **access comes from actor/action/resource/context**, never from ID shape.
 
-**Lưu ý:** unit test pure PDP chưa chứng minh handler có thực sự gọi PDP, PIP lấy đúng tenant hoặc DB không ghi trước khi bị từ chối.
+**Note:** pure PDP unit tests do not prove handlers actually invoke the PDP, PIP loads the right tenant, or the DB avoids writing before denial.
 
-## 32. Integration test: Deny và no-side-effect cùng một URL
+## 32. Integration Tests: Deny and No-Side-Effect on the Exact Same URL
 
-Test API cần chạy qua authentication/authorization thực và kiểm chứng kết quả nghiệp vụ.
+API tests must run through real authentication/authorization and assert business state.
 
 ```ts
 import request from "supertest";
 import { expect, it } from "vitest";
 
-// Fixture test server phải tạo session/token qua authn đáng tin.
-// Tên các method dưới đây là interface giả định của repository dự án.
+// Test server fixture must issue sessions/tokens via trusted authn.
+// Method names below are hypothetical project repository interfaces.
 it("viewer knowing course UUID cannot update course", async () => {
   const courseId = "7b4e9a32-68c9-49db-bbea-6a25db2d1371";
   const before = await testRepo.course(courseId);
@@ -1422,7 +1422,7 @@ it("viewer knowing course UUID cannot update course", async () => {
     .patch("/api/tenants/tenant-A/courses/" +
       courseId + "/content")
     .set("Authorization", "Bearer " + tokens.viewerBinh)
-    .send({ title: "Nội dung trái quyền" });
+    .send({ title: "Unauthorized content" });
 
   expect([403, 404]).toContain(response.status);
   expect(await testRepo.course(courseId)).toEqual(before);
@@ -1437,149 +1437,149 @@ it("editor can update allowed field on same UUID", async () => {
     .patch("/api/tenants/tenant-A/courses/" +
       courseId + "/content")
     .set("Authorization", "Bearer " + tokens.editorAn)
-    .send({ title: "Tiêu đề hợp lệ" });
+    .send({ title: "Valid title" });
 
   expect(response.status).toBe(204);
   expect((await testRepo.course(courseId)).title)
-    .toBe("Tiêu đề hợp lệ");
+    .toBe("Valid title");
 });
 ```
 
-Reset fixture giữa các test. Với side effect bất đồng bộ, so cả queue/outbox/file/email test sink. **Không tự suy test PASS từ HTTP 403** nếu trạng thái dữ liệu thay đổi.
+Reset fixtures between tests. For asynchronous side effects, compare queues/outboxes/files/email test sinks too. **Never infer a test PASSED from HTTP 403** if underlying state changed.
 
-### Dùng cùng UUID để test mọi role
+### Test Every Role Against the Exact Same UUID
 
-Một test hiệu quả:
+An effective pattern:
 
 ```text
-Resource course UUID X đã tồn tại:
-  role viewer -> read Permit, update Deny
-  role editor -> update draft Permit, publish Deny
-  role publisher nhưng unassigned -> publish Deny
-  publisher assigned + approved -> publish Permit
-  user tenant B -> read/update Deny
+Existing resource course UUID X:
+  viewer role -> read Permit, update Deny
+  editor role -> update draft Permit, publish Deny
+  publisher role but unassigned -> publish Deny
+  assigned publisher + approved -> publish Permit
+  tenant B user -> read/update Deny
   revoked role -> update Deny
 ```
 
-Điều này kiểm tra policy thay vì mức độ khó đoán ID.
+This verifies policy rather than ID guesswork.
 
-## 33. Kiểm thử capability link, signed URL và cache
+## 33. Testing Capability Links, Signed URLs, and Caching
 
-Khi sản phẩm **có chức năng chia sẻ bằng link**, cần bộ kiểm thử riêng với semantics bearer capability.
+When a product **supports link sharing**, dedicate a test suite to bearer-capability semantics.
 
-| Ca | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| Không có token | Không truy cập dữ liệu riêng tư |
-| Token ngẫu nhiên chính xác, active, đúng resource/action | Có thể Permit theo share policy |
-| Token sai một ký tự | Deny |
-| Token expired | Deny |
-| Token revoked | Deny |
-| Token của document A dùng cho document B | Deny |
-| Token read-only dùng PATCH/DELETE | Deny |
-| Token tenant A được dùng để truy cập object tenant B | Deny |
-| Token one-time gửi đồng thời hai request | Không vượt giới hạn uses |
-| Issuer mất quyền share và policy yêu cầu revoke | Deny |
-| Token xuất hiện trong logs | Phải được redact/giới hạn |
-| Cache của token A trả response cho token B | Không được |
-| Download signed URL method khác GET | Bị chặn theo scope storage |
-| Signed URL đã hết hạn | Storage/gateway từ chối theo chính sách |
-| Link preview bot gọi GET | Không tự thực hiện mutation trái ý muốn |
-| Share token được chuyển tiếp | Hành vi theo bearer policy hoặc authn recipient binding |
-| Có `Referrer-Policy` phù hợp | Không rò token sang third party theo test |
+| No token | No access to private data |
+| Exact, active random token for right resource/action | May Permit per share policy |
+| Token off by one character | Deny |
+| Expired token | Deny |
+| Revoked token | Deny |
+| Document A token used on Document B | Deny |
+| Read-only token used for PATCH/DELETE | Deny |
+| Tenant A token used to reach Tenant B object | Deny |
+| Concurrent two requests on one-time bearer token | Does not exceed `maxUses` |
+| Issuer loses share permission and policy requires revocation | Deny |
+| Token appears in logs | Redacted/restricted |
+| Cached response for token A served to token B | Forbidden |
+| Signed download URL used with method other than GET | Blocked by storage scope |
+| Expired signed URL | Storage/gateway denies per policy |
+| Link preview bot issues GET | Triggers no unintended mutations |
+| Share token forwarded | Follows bearer policy or recipient authn binding |
+| Proper `Referrer-Policy` set | Token does not leak to third parties in tests |
 
-### Không dùng URL “đúng” làm bằng chứng actor đã được xác minh
+### Never Treat a "Valid" URL as Proof of a Verified Actor
 
-Khi policy sử dụng bearer token mà **không yêu cầu login**, audit có thể chỉ xác định **share grant/token ID và request metadata**, không thể khẳng định chính xác ai là người đã sử dụng link. Nếu sản phẩm cần attribution theo người, phải yêu cầu authentication và bind recipient đúng cách.
+When policy accepts a bearer token **without login**, audits may identify only **the share grant/token ID and request metadata**, unable to verify exactly which human used the link. If the product requires per-person attribution, require authentication and bind the recipient explicitly.
 
-## 34. Checklist review và lỗi cần tránh
+## 34. Review Checklist and Pitfalls to Avoid
 
-### Những lỗi thường gặp
+### Common Mistakes
 
-1. **“ID là UUID nên không cần permission.”** — Sai: ID có thể lộ hoặc được người khác gửi.
-2. **“UI đã ẩn nút Admin.”** — Sai: endpoint vẫn có thể được gọi trực tiếp.
-3. **“API yêu cầu đăng nhập.”** — Chưa đủ: cần object/action/tenant scope.
-4. **“User có role editor trong tenant.”** — Chưa đủ: object có thể không được giao.
-5. **“Path tenant A trùng body tenant A.”** — Chưa đủ: resource thực tế có thể thuộc B.
-6. **“GET list an toàn vì ID từng item khó đoán.”** — Sai: list có thể lộ ID và dữ liệu.
-7. **“Chỉ có một URL tải file bí mật.”** — Nếu không thiết kế capability, biết link có thể tải dữ liệu.
-8. **“Có signed URL thì không cần kiểm soát issuance.”** — Sai: server ký chỉ sau khi authorizes exact file/action.
-9. **“403 chứng minh không có lỗi.”** — Sai nếu DB/job/event đã thay đổi trước Deny.
-10. **“CORS chặn mọi truy cập trái phép.”** — Sai: CORS là chính sách browser, không phải authorization của API.
-11. **“RLS tenant là đủ.”** — Sai nếu cần row/field/business function policy; cấu hình RLS cũng có thể bị mở bởi policy khác.
-12. **“Worker nội bộ luôn đáng tin.”** — Sai nếu service account làm thay user không kiểm authorization.
-13. **“Token link có thể sống vô thời hạn.”** — Nguy hiểm khi URL là bearer credential.
-14. **“Không cần kiểm tra URL đã có trong bookmark.”** — Sai: quyền có thể đã bị thu hồi.
-15. **“Unknown PDP result coi như Allow.”** — Sai: fail closed.
-16. **“Một middleware bảo vệ đủ mọi route.”** — Sai nếu GraphQL/legacy/RPC bypass domain guard.
+1. **"ID is a UUID so no permission check needed."** — Wrong: IDs can leak or be sent by others.
+2. **"UI hid the Admin button."** — Wrong: endpoints can still be called directly.
+3. **"API requires login."** — Insufficient: needs object/action/tenant scope.
+4. **"User has editor role in tenant."** — Insufficient: object may not be assigned.
+5. **"Path tenant A matches body tenant A."** — Insufficient: actual resource may belong to B.
+6. **"GET list is safe because item IDs are hard to guess."** — Wrong: list itself exposes IDs and data.
+7. **"Just a secret file download URL."** — Without capability design, knowing the link downloads the data.
+8. **"Using signed URLs means no issuance control needed."** — Wrong: server signs only after authorizing exact file/action.
+9. **"403 proves there is no bug."** — Wrong if DB/job/event mutated before Deny.
+10. **"CORS blocks all unauthorized access."** — Wrong: CORS is a browser policy, not API authorization.
+11. **"Tenant RLS suffices."** — Wrong when row/field/business-function policies are needed; another permissive RLS policy can also open rows.
+12. **"Internal workers are always trusted."** — Wrong when service accounts act on behalf of users without checking authorization.
+13. **"Link tokens can live forever."** — Dangerous when URLs act as bearer credentials.
+14. **"No need to re-check bookmarked URLs."** — Wrong: permissions may have been revoked.
+15. **"Treat unknown PDP results as Allow."** — Wrong: fail closed.
+16. **"One middleware protects all routes."** — Wrong if GraphQL/legacy/RPC bypass domain guards.
 
-### Checklist pull request
+### Pull Request Checklist
 
-- [ ] Mỗi endpoint/action nhạy cảm có canonical action rõ ràng.
-- [ ] Authentication principal/workload thực sự được kiểm chứng.
-- [ ] PIP tải resource tenant/owner/assignment từ nguồn authoritative.
-- [ ] PEP/PDP kiểm tra action + object/tenant/context.
-- [ ] Create sử dụng parent/collection scope, không tin tenantId body.
-- [ ] List/search/aggregate/export được lọc theo row/field.
-- [ ] Mọi route REST v1/v2/GraphQL/RPC/worker có enforcement tương đương.
-- [ ] Input DTO không cho mass assignment field đặc quyền.
-- [ ] DB transaction giữ lại authorization invariants khi ghi.
-- [ ] Error response không tiết lộ dữ liệu ngoài quyền.
-- [ ] Cache/CDN/session response không chia sẻ sai principal/tenant.
-- [ ] Share/signed URL được phát hành có thẩm quyền, giới hạn scope/TTL/revocation.
-- [ ] Audit decision/outcome và actor/action/resource/tenant; không ghi raw secrets.
-- [ ] Unit + integration + negative + positive + concurrency tests đã được chạy.
+- [ ] Every sensitive endpoint/action has an explicit canonical action.
+- [ ] Principal/workload authentication is genuinely verified.
+- [ ] PIP loads resource tenant/owner/assignment from authoritative sources.
+- [ ] PEP/PDP checks action + object/tenant/context.
+- [ ] Create uses parent/collection scope, never trusting body `tenantId`.
+- [ ] List/search/aggregate/export filter by row and field.
+- [ ] All REST v1/v2/GraphQL/RPC/worker routes enforce equivalently.
+- [ ] Input DTOs prevent mass assignment of privileged fields.
+- [ ] DB transactions preserve authorization invariants during writes.
+- [ ] Error responses disclose no out-of-scope data.
+- [ ] Caches/CDNs/sessions never share responses across wrong principals/tenants.
+- [ ] Share/signed URLs are issued with proper authority, scope, TTL, and revocation.
+- [ ] Audits log decisions/outcomes and actor/action/resource/tenant; no raw secrets logged.
+- [ ] Unit + integration + negative + positive + concurrency tests have passed.
 
-Checklist là mẫu review, không phải chứng cứ hệ thống đã qua kiểm tra. Cần báo cáo đúng test thực sự chạy.
+Checklists are review guides, not proof a system was tested. Report only tests that actually ran.
 
-## 35. Bài tập thực hành
+## 35. Practice Exercises
 
-Hệ thống học tập đa tenant có:
+A multi-tenant learning platform has:
 
 ```text
 Tenant A:
-  course-42 (UUID X): draft, editor An, viewer Bình
-  course-43 (UUID Y): approved, publisher Chi được phân công
-  enrollment-19: học viên Dũng, điểm riêng tư
+  course-42 (UUID X): draft, editor An, viewer Binh
+  course-43 (UUID Y): approved, assigned publisher Chi
+  enrollment-19: student Dung, private grades
 
 Tenant B:
   course-99 (UUID Z): private, owner Hoa
-  report-file-77: export chứa dữ liệu học viên B
+  report-file-77: export containing tenant B student data
 
-Các endpoint:
+Endpoints:
   GET    /api/tenants/:tenantId/courses/:id
   PATCH  /api/tenants/:tenantId/courses/:id/content
   POST   /api/tenants/:tenantId/courses/:id/publish
   GET    /api/reports/files/:fileId/download
   POST   /api/reports/files/:fileId/share-link
   GET    /share/:token
-  GraphQL publishCourse và worker export
+  GraphQL publishCourse and export worker
 ```
 
-Thực hiện:
+Tasks:
 
-1. **Lập threat model:** chỉ ra ít nhất năm cách user có thể biết đúng URL mà không có quyền.
-2. **Viết policy:** RBAC/ABAC/ReBAC/tenant cho `course:read`, `update_content`, `publish`, `report:download`.
-3. **Sửa handler lỗi:** thay `courseRepo.findById(req.params.id)` công khai bằng resolver actor/resource/context + PDP/PEP.
-4. **Bảo vệ nested resource:** course ID và enrollment ID phải khớp tenant/course thật, tránh BOLA.
-5. **Thiết kế query collection:** chỉ trả dòng/field được phép và `totalCount` đúng scope.
-6. **Thiết kế write transaction:** tái kiểm tra editor relation, course version/status và tenant khi role bị thu hồi trước commit.
-7. **Thiết kế capability link:** token bí mật đủ entropy, issuer permission, document/file scope, TTL, revocation, one-time semantics nếu cần.
-8. **Bảo vệ download:** so sánh authenticated download gateway với signed URL và điều kiện sử dụng phù hợp.
-9. **Kiểm tra rò rỉ:** Referrer, history, analytics, logs, CDN, ETag và SSR bootstrap payload.
-10. **Kiểm thử 12+ ca:** dùng **cùng UUID thật** cho actor đủ/thiếu quyền, cross-tenant, cache, worker, expired link và fault injection.
-11. **Thiết kế audit:** actor, action, resource, tenant, permission source, policy version, authorization decision và outcome; tránh log secret.
-12. **Trình bày bug report:** một viewer biết URL course-private nhưng GET trả dữ liệu. Nêu expected/observed, root cause, patch và regression test.
+1. **Build a threat model:** identify at least five ways a user can learn an exact URL without having permission.
+2. **Write policies:** RBAC/ABAC/ReBAC/tenant rules for `course:read`, `update_content`, `publish`, and `report:download`.
+3. **Fix a vulnerable handler:** replace open `courseRepo.findById(req.params.id)` with actor/resource/context resolution + PDP/PEP.
+4. **Protect nested resources:** course ID and enrollment ID must match the real tenant/course, preventing BOLA.
+5. **Design a collection query:** return only permitted rows/fields and accurate scoped `totalCount`.
+6. **Design a write transaction:** re-check editor relation, course version/status, and tenant when a role is revoked before commit.
+7. **Design a capability link:** high-entropy secret token, issuer permission, document/file scope, TTL, revocation, and one-time semantics if needed.
+8. **Protect downloads:** compare an authenticated download gateway vs. signed URLs and when each is appropriate.
+9. **Audit leakage paths:** Referrer, history, analytics, logs, CDN, ETag, and SSR bootstrap payloads.
+10. **Design 12+ tests:** use **the exact same real UUIDs** across authorized/unauthorized actors, cross-tenant, caches, workers, expired links, and fault injection.
+11. **Design auditing:** actor, action, resource, tenant, permission source, policy version, authorization decision, and outcome; avoid logging secrets.
+12. **Write a bug report:** a viewer knows a private course URL and GET returns data. State expected/observed behavior, root cause, patch, and regression test.
 
-### Câu hỏi tự đánh giá
+### Self-Check Question
 
-**Tình huống:** Để bảo vệ điểm học viên, nhóm phát triển đổi URL từ `/grades/123` sang `/grades/4dc57c51-38f1-431d-9d59-1a9a22f4fb92`. Backend vẫn chỉ kiểm tra “request có session hợp lệ”, sau đó lấy bản ghi theo ID và trả điểm. Một học viên vô tình nhận được URL của bạn cùng lớp.
+**Scenario:** To protect student grades, a dev team changed URLs from `/grades/123` to `/grades/4dc57c51-38f1-431d-9d59-1a9a22f4fb92`. The backend still checks only "request has a valid session," then fetches the record by ID and returns the grade. A student accidentally receives a classmate's URL.
 
-**Đáp án:** Đây vẫn là lỗi **BOLA/IDOR**. UUID chỉ giảm khả năng dò ID, không chứng minh người giữ URL được xem điểm. Backend phải xác thực học viên, tải enrollment/grade authoritative, kiểm tra owner/teacher assignment và tenant, field permission, sau đó trả đúng dữ liệu được phép. Nếu user không đủ quyền, Deny/404 và không tiết lộ nội dung; cần regression test dùng **chính URL UUID đã biết** với token của hai học viên khác nhau.
+**Answer:** This is still **BOLA/IDOR**. The UUID only reduces ID guessing; it does not prove the holder is authorized to view the grade. The backend must authenticate the student, load the authoritative enrollment/grade, verify owner/instructor assignment, tenant, and field permissions, and return only permitted data. If unauthorized, Deny/404 without revealing content; add a regression test calling the **exact known UUID URL** with two different students' tokens.
 
-## Ghi nhớ
+## Key Takeaways
 
-**URL, UUID, slug hoặc đường dẫn bí mật không thay thế authorization.** Một người biết URL không có nghĩa họ được đọc, sửa, xóa, công bố hoặc tải dữ liệu. Đối với tài nguyên riêng tư, **server** phải kiểm tra **subject–action–resource–context**, role, quan hệ đối tượng, tenant, status và policy hiệu lực ở mọi entry point; frontend ẩn liên kết hay rate limit chỉ là hỗ trợ.
+**URLs, UUIDs, slugs, or secret paths do not replace authorization.** Knowing a URL does not mean a user may read, edit, delete, publish, or download data. For private resources, the **server** must enforce **subject–action–resource–context**, roles, object relations, tenant, status, and active policies across every entry point; hidden UI links or rate limits are only supporting layers.
 
-**Bearer capability/signed URL là ngoại lệ có thiết kế**, không phải sự biện hộ cho việc bỏ kiểm tra quyền: token phải là credential được phát hành bởi chủ thể có thẩm quyền, có scope, entropy, TTL, revocation, giới hạn chuyển tiếp và chống rò rỉ. Cần phân biệt rõ **URL định danh** với **URL cấp quyền theo possession**.
+**Bearer capabilities/signed URLs are intentional exceptions**, not an excuse to skip checks: tokens must be credentials issued by an authorized actor, with explicit scope, entropy, TTL, revocation, forwarding limits, and leak protections. Distinguish **locator URLs** from **possession-based capability URLs**.
 
-Cuối cùng, chỉ có **PEP/PDP/PIP ở server, query/transaction guards, fail closed, audit và kiểm thử cả side effect** mới chứng minh rằng biết chính xác đường dẫn vẫn không thể vượt qua quyền truy cập.
+Ultimately, only **server-side PEP/PDP/PIP, query/transaction guards, fail-closed behavior, auditing, and testing side effects** prove that knowing the exact URL still cannot bypass access control.

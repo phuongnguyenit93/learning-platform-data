@@ -1,78 +1,78 @@
-# Vector chuẩn và kiểm tra liên thông với bộ triển khai độc lập
+# Standard Test Vectors and Interoperability Testing with Independent Implementations
 
-Một thư viện JWT có thể tạo và xác minh token thành công trong chính môi trường của nó nhưng vẫn không tương thích với thư viện khác. Khác biệt có thể nằm ở cách mã hóa Base64url, tạo signing input, biểu diễn chữ ký ECDSA, xử lý JWK, diễn giải header, kiểm tra claims hoặc áp dụng policy cho thuật toán. **Standard test vector** cung cấp đầu vào và kết quả tham chiếu có thể tái lập; **interoperability testing** xác nhận các bộ triển khai độc lập hiểu và xử lý cùng một token theo cách nhất quán.
+A JWT library may generate and verify tokens successfully within its own environment yet still fail to interoperate with another library. Differences may lie in Base64url encoding, signing input construction, ECDSA signature representation, JWK handling, header interpretation, claim validation, or algorithm policy enforcement. **Standard test vectors** provide reproducible reference inputs and expected outputs; **interoperability testing** confirms that independent implementations understand and process the same token consistently.
 
-Bài này thuộc chương **Kiểm thử bảo mật** của module **Security - JSON Web Token (JWT)**. Nội dung tập trung vào kiểm thử chuẩn JOSE/JWT và khả năng liên thông giữa các triển khai độc lập, áp dụng cho hệ thống bảo mật nói chung, không phụ thuộc ngôn ngữ lập trình hay framework.
+This lesson belongs to the **Security Testing** chapter of the **Security - JSON Web Token (JWT)** module. The content focuses on JOSE/JWT standard compliance testing and interoperability across independent implementations, applicable to security systems in general without depending on any specific programming language or framework.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt test vector của thuật toán mật mã, JOSE và token profile.
-2. Tổ chức bộ known-answer, positive, negative và interoperability vectors.
-3. Kiểm tra JWS, JWE, JWK/JWKS, JWT claims và các profile liên quan.
-4. Xây dựng test harness dùng các implementation độc lập làm producer và consumer.
-5. Phát hiện khác biệt trong serialization, encoding, parser, algorithm policy và key selection.
-6. Thiết kế mutation test, differential test và regression suite.
-7. Báo cáo rõ một lỗi thuộc primitive, JOSE, profile, policy hay cấu hình môi trường.
+1. Distinguish between test vectors for cryptographic primitives, JOSE, and token profiles.
+2. Organize suites of known-answer, positive, negative, and interoperability vectors.
+3. Test JWS, JWE, JWK/JWKS, JWT claims, and related profiles.
+4. Build a test harness using independent implementations as producers and consumers.
+5. Detect discrepancies in serialization, encoding, parsers, algorithm policies, and key selection.
+6. Design mutation tests, differential tests, and regression suites.
+7. Clearly report whether a defect belongs to the cryptographic primitive, JOSE, profile, policy, or environment configuration.
 
-Phạm vi bao gồm JWS/JWE compact serialization, JWK/JWKS, registered claims và một số profile phổ biến như OAuth JWT Access Token và DPoP. Mỗi hệ thống chỉ cần kiểm thử các thuật toán và profile mà nó tuyên bố hỗ trợ; không phải mọi implementation đều phải hỗ trợ mọi JOSE algorithm.
+The scope covers JWS/JWE compact serialization, JWK/JWKS, registered claims, and common profiles such as OAuth JWT Access Token and DPoP. Each system only needs to test the algorithms and profiles it claims to support; not every implementation is required to support every JOSE algorithm.
 
-## 2. Các loại test vector
+## 2. Types of Test Vectors
 
-Một bộ kiểm thử tốt cần nhiều loại vector vì mỗi loại trả lời một câu hỏi khác nhau.
+A strong test suite needs multiple types of vectors because each type answers a different question.
 
-| Loại | Đầu vào | Kết quả mong đợi |
+| Type | Input | Expected Result |
 | --- | --- | --- |
-| Known-answer test (KAT) | Key, message, parameters và vector chuẩn cố định | Output phải khớp chính xác giá trị tham chiếu |
-| Positive vector | Token hợp lệ theo một profile | Được chấp nhận và trả về claims/kết quả đúng |
-| Negative vector | Token sai chữ ký, claim, header hoặc key | Bị từ chối theo đúng reason/policy |
-| Interoperability vector | Token do implementation A tạo, implementation B xử lý | B xác minh/giải mã đúng nếu cả hai hỗ trợ cùng profile |
-| Mutation vector | Một trường của vector hợp lệ bị thay đổi | Chỉ biến thể bị ảnh hưởng phải thất bại |
-| Regression vector | Input từng gây lỗi | Lỗi cũ không xuất hiện lại |
-| Fuzz/property vector | Input được sinh hoặc biến đổi có kiểm soát | Không crash, treo, vượt giới hạn hoặc chấp nhận sai |
+| Known-answer test (KAT) | Fixed key, message, parameters, and standard vector | Output must match the reference value exactly |
+| Positive vector | Valid token conforming to a profile | Accepted and returns the expected claims/result |
+| Negative vector | Token with invalid signature, claim, header, or key | Rejected according to the expected reason/policy |
+| Interoperability vector | Token generated by implementation A, processed by implementation B | B verifies/decrypts properly if both support the same profile |
+| Mutation vector | A single field of a valid vector is modified | Only the affected variant must fail |
+| Regression vector | Input that previously caused a bug | The previous bug does not reappear |
+| Fuzz/property vector | Controlled generated or mutated inputs | No crashes, hangs, resource limit violations, or false acceptances |
 
-KAT xác minh thuật toán hoặc thao tác chuẩn có đúng với ví dụ tham chiếu hay không. Interoperability test xác minh hai bộ triển khai thực sự giao tiếp được. Một implementation có thể pass KAT nhưng vẫn fail interop vì profile, parser hoặc cấu hình khác nhau.
+KAT verifies whether an algorithm or standard operation matches a reference example. Interoperability testing verifies whether two implementations can actually communicate. An implementation may pass KAT yet still fail interop due to differences in profile, parser, or configuration.
 
-## 3. Phân tầng kiểm thử
+## 3. Layered Testing
 
-Không nên gom mọi thất bại thành “JWT invalid”. Tách test theo lớp giúp tìm đúng nguyên nhân:
+All failures should not be lumped into "JWT invalid". Separating tests by layer helps pinpoint the root cause:
 
-1. **Cryptographic primitive:** HMAC, RSA, ECDSA, EdDSA, AES-GCM, AES-CBC-HMAC và phép hash.
-2. **JOSE serialization:** protected header, Base64url, signing input, compact/general serialization và AAD.
-3. **Key representation:** JWK, key type, curve, key operations, thumbprint và JWKS selection.
-4. **JWT semantics:** `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` và token type.
-5. **Token profile:** OAuth access token, OIDC ID Token, DPoP hoặc profile riêng.
-6. **Application policy:** authorization, tenant boundary, revocation, clock skew và error handling.
-7. **Deployment path:** reverse proxy, TLS termination, cache, key rotation và nhiều instance.
+1. **Cryptographic primitive:** HMAC, RSA, ECDSA, EdDSA, AES-GCM, AES-CBC-HMAC, and hash functions.
+2. **JOSE serialization:** protected header, Base64url, signing input, compact/general serialization, and AAD.
+3. **Key representation:** JWK, key type, curve, key operations, thumbprint, and JWKS selection.
+4. **JWT semantics:** `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, and token type.
+5. **Token profile:** OAuth access token, OIDC ID Token, DPoP, or custom profiles.
+6. **Application policy:** authorization, tenant boundary, revocation, clock skew, and error handling.
+7. **Deployment path:** reverse proxy, TLS termination, cache, key rotation, and multiple instances.
 
-Một test crypto thành công không chứng minh issuer/audience validation đúng. Một token có chữ ký hợp lệ cũng không chứng minh token phù hợp với API hoặc profile đang xử lý.
+A passing cryptographic test does not prove that issuer/audience validation is correct. A token with a valid signature also does not prove that the token is appropriate for the API or profile being processed.
 
-## 4. Nguồn test vector chuẩn
+## 4. Standard Test Vector Sources
 
-Ưu tiên lấy vector trực tiếp từ tài liệu chuẩn hoặc bộ conformance test được duy trì chính thức. Các nguồn quan trọng:
+Prefer obtaining vectors directly from standard specifications or officially maintained conformance test suites. Important sources:
 
-| Tài liệu | Nội dung vector hoặc quy tắc cần kiểm thử |
+| Document | Vector Content or Rules to Test |
 | --- | --- |
-| RFC 7515 — JWS | Ví dụ chữ ký, signing input và JWS serialization trong Appendix A |
-| RFC 7516 — JWE | Ví dụ mã hóa, protected header, encrypted key, IV, ciphertext và authentication tag trong Appendix A |
-| RFC 7517 — JWK | Cấu trúc JWK/JWKS và key metadata |
-| RFC 7518 — JWA | Thuật toán HMAC, RSA, ECDSA, AES Key Wrap, AES-GCM và AES-CBC-HMAC |
-| RFC 7519 — JWT | Compact token, registered claims và cách diễn giải claims |
-| RFC 7638 — JWK Thumbprint | Vector tính thumbprint JWK |
-| RFC 7797 — JWS Unencoded Payload | `b64`, `crit` và detached/unencoded payload khi được hỗ trợ |
-| RFC 8037 — CFRG Elliptic Curve Signatures | EdDSA trong JOSE |
-| RFC 8725 — JWT Best Current Practices | Negative cases, algorithm policy và token confusion |
-| RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens | Access-token profile và type validation |
-| RFC 9449 — DPoP | Proof JWT, request binding, nonce và access-token hash |
+| RFC 7515 — JWS | Signature examples, signing input, and JWS serialization in Appendix A |
+| RFC 7516 — JWE | Encryption examples, protected header, encrypted key, IV, ciphertext, and authentication tag in Appendix A |
+| RFC 7517 — JWK | JWK/JWKS structure and key metadata |
+| RFC 7518 — JWA | HMAC, RSA, ECDSA, AES Key Wrap, AES-GCM, and AES-CBC-HMAC algorithms |
+| RFC 7519 — JWT | Compact tokens, registered claims, and claim interpretation |
+| RFC 7638 — JWK Thumbprint | JWK thumbprint calculation vectors |
+| RFC 7797 — JWS Unencoded Payload | `b64`, `crit`, and detached/unencoded payload when supported |
+| RFC 8037 — CFRG Elliptic Curve Signatures | EdDSA in JOSE |
+| RFC 8725 — JWT Best Current Practices | Negative cases, algorithm policy, and token confusion |
+| RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens | Access-token profile and type validation |
+| RFC 9449 — DPoP | Proof JWT, request binding, nonce, and access-token hash |
 
-Vector trong RFC có thể là ví dụ minh họa chuẩn chứ không phải toàn bộ compliance suite. Cần đọc đúng algorithm/profile section, giữ nguyên key và byte sequence, đồng thời ghi rõ phiên bản tài liệu hoặc test corpus đã dùng.
+Vectors in an RFC may be standard illustrative examples rather than a complete compliance suite. Read the exact algorithm/profile section, preserve the exact key and byte sequence, and record the version of the document or test corpus used.
 
-Không tự chép lại vector bằng tay nếu có thể lấy bản gốc. Một ký tự bị đổi trong key, Base64url hoặc payload sẽ làm kết quả không còn là vector chuẩn.
+Do not transcribe vectors manually if the original source can be retrieved. A single altered character in a key, Base64url string, or payload invalidates the standard vector.
 
-## 5. Thiết kế test fixture có thể tái lập
+## 5. Designing Reproducible Test Fixtures
 
-Mỗi vector nên có metadata đủ để một implementation độc lập tái chạy:
+Each vector should include enough metadata for an independent implementation to re-run it:
 
 ~~~yaml
 id: jws-rs256-valid-001
@@ -93,69 +93,69 @@ notes:
   - "Fixed public test key; never use production credentials."
 ~~~
 
-Đây là schema minh họa, không phải định dạng bắt buộc. Một fixture thực tế nên ghi:
+This is an illustrative schema, not a mandatory format. A practical fixture should record:
 
-- ID duy nhất và mô tả mục tiêu.
-- Nguồn chuẩn, phiên bản, section hoặc hash của corpus.
-- Token profile và algorithm policy.
-- Key material test, key type, curve hoặc certificate.
-- Input byte chính xác; không chỉ lưu JSON đã parse.
-- Thời gian tham chiếu cố định cho `exp`, `nbf` và `iat`.
-- Kết quả mong đợi: accept, reject hoặc expected output cụ thể.
-- Lý do test và lớp đang được kiểm tra.
-- Implementation/version đã chạy và kết quả.
+- Unique ID and objective description.
+- Standard source, version, section, or corpus hash.
+- Token profile and algorithm policy.
+- Test key material, key type, curve, or certificate.
+- Exact input bytes; do not store only parsed JSON.
+- Fixed reference time for `exp`, `nbf`, and `iat`.
+- Expected outcome: accept, reject, or specific expected output.
+- Test rationale and layer under test.
+- Implementation/version executed and its result.
 
-Không dùng production private key, refresh token, access token hoặc dữ liệu cá nhân thật trong fixture. Test key phải tách biệt và có thể công khai.
+Never use production private keys, refresh tokens, access tokens, or real personal data in fixtures. Test keys must be isolated and safe to publish.
 
-## 6. Kiểm thử primitive mật mã
+## 6. Testing Cryptographic Primitives
 
-Trước khi kiểm thử JWT end-to-end, xác minh primitive và provider crypto bằng vector phù hợp. Nếu primitive sai, lỗi có thể lan sang mọi token.
+Before testing JWT end-to-end, verify primitives and crypto providers with appropriate vectors. If a primitive is flawed, errors can propagate to every token.
 
 ### 6.1. HMAC
 
-Với HS256, HS384 và HS512:
+For HS256, HS384, and HS512:
 
-- Kiểm tra key bytes, message bytes, hash function và output đúng độ dài.
-- Xác nhận signer và verifier dùng cùng secret theo profile.
-- Thay đổi một bit của message hoặc signature phải làm verification thất bại.
-- Key quá yếu hoặc không đáp ứng policy phải bị từ chối khi cấp/cấu hình.
-- So sánh MAC theo constant-time primitive phù hợp; không tự viết phép so sánh dễ lộ timing.
+- Verify key bytes, message bytes, hash function, and exact output length.
+- Confirm that signer and verifier use the same secret according to the profile.
+- Changing a single bit of the message or signature must cause verification to fail.
+- Weak keys or keys failing policy requirements must be rejected at issuance/configuration time.
+- Compare MACs using an appropriate constant-time primitive; do not write custom comparisons prone to timing leaks.
 
-Không nhầm chuỗi secret được encode Base64 với chính byte của secret. Fixture phải nói rõ key là raw bytes, Base64url text hay một dạng import khác.
+Do not confuse a Base64-encoded secret string with the raw secret bytes themselves. Fixtures must explicitly state whether the key is raw bytes, Base64url text, or another import format.
 
-### 6.2. RSA và RSA-PSS
+### 6.2. RSA and RSA-PSS
 
-Kiểm tra:
+Verify:
 
-- RS256/RS384/RS512 dùng đúng hash và RSA signature scheme.
-- PS256/PS384/PS512 dùng RSA-PSS với salt length bằng độ dài output của hash tương ứng và parameters theo JWA.
-- Public/private key import/export nhất quán.
-- Key size đáp ứng policy và key type đúng với `alg`.
-- Signature bị sửa, cắt ngắn hoặc dùng key khác phải thất bại.
+- RS256/RS384/RS512 use the correct hash and RSA signature scheme.
+- PS256/PS384/PS512 use RSA-PSS with salt length equal to the corresponding hash output length and parameters per JWA.
+- Public/private key import/export is consistent.
+- Key size meets policy and key type matches `alg`.
+- Modified, truncated, or mismatched-key signatures must fail.
 
-RSA-PSS có randomness nên hai lần ký cùng message có thể tạo signature khác nhau. Interop test nên xác minh chữ ký, không mặc định so sánh chuỗi signature byte-for-byte với một signer khác, trừ khi vector cố định parameters và output tham chiếu cụ thể.
+RSA-PSS incorporates randomness, so signing the same message twice can produce different signatures. Interop tests should verify the signature rather than expecting byte-for-byte identical signature strings from different signers, unless the vector fixes specific parameters and reference outputs.
 
 ### 6.3. ECDSA
 
-JWS biểu diễn chữ ký ECDSA bằng phép nối hai số nguyên cố định độ dài `R || S`, không phải ASN.1 DER sequence thường thấy trong một số API crypto.
+JWS represents an ECDSA signature as the concatenation of two fixed-length integers `R || S`, not the ASN.1 DER sequence commonly seen in some crypto APIs.
 
-Kiểm tra:
+Verify:
 
-- Curve tương ứng với thuật toán JOSE, ví dụ P-256 cho ES256.
-- Độ dài chữ ký đúng hai phần R và S.
-- Chuyển đổi DER ↔ JOSE raw signature nếu crypto provider yêu cầu.
-- Reject signature sai độ dài, giá trị R/S ngoài miền hoặc signature bị sửa.
-- Không nhầm ES256 với thuật toán ECDSA dùng curve/hash khác.
+- Curve matches the JOSE algorithm, e.g., P-256 for ES256.
+- Signature length matches the two parts R and S.
+- Conversion between DER and JOSE raw signature if required by the crypto provider.
+- Reject signatures with invalid length, out-of-range R/S values, or modified bytes.
+- Do not confuse ES256 with ECDSA algorithms using other curves/hashes.
 
-ECDSA signer có thể tạo signature khác nhau cho cùng message do nonce ký. Test liên thông nên kiểm tra xác minh hai chiều thay vì yêu cầu hai implementation sinh ra cùng chuỗi signature.
+ECDSA signers may produce different signatures for the same message due to signing nonces. Interoperability tests should check bidirectional verification rather than requiring two implementations to emit the exact same signature string.
 
 ### 6.4. EdDSA
 
-Nếu hỗ trợ EdDSA, kiểm tra đúng curve/key type và thuật toán theo RFC 8037, định dạng public/private JWK, signature length và negative vectors. Không suy luận rằng một implementation hỗ trợ Ed25519 chỉ vì nó hỗ trợ một thuật toán có tên chung là EdDSA.
+If EdDSA is supported, verify the exact curve/key type and algorithm per RFC 8037, public/private JWK format, signature length, and negative vectors. Do not infer that an implementation supports Ed25519 solely because it supports an algorithm generically named EdDSA.
 
-## 7. JWS known-answer và interoperability
+## 7. JWS Known-Answer and Interoperability Testing
 
-JWS compact serialization gồm ba phần:
+JWS compact serialization consists of three parts:
 
 ~~~text
 BASE64URL(protected-header)
@@ -165,67 +165,67 @@ BASE64URL(payload)
 BASE64URL(signature)
 ~~~
 
-Signing input được xác định từ ASCII bytes của:
+The signing input is defined from the ASCII bytes of:
 
 ~~~text
 BASE64URL(protected-header) + "." + BASE64URL(payload)
 ~~~
 
-Verifier phải xác minh đúng byte sequence đã được ký. Không parse JSON rồi serialize lại header/payload trước khi xác minh, vì thứ tự member, whitespace, escape hoặc encoding có thể làm byte sequence thay đổi.
+The verifier must verify the exact byte sequence that was signed. Do not parse JSON and re-serialize the header/payload before verification, because member order, whitespace, escaping, or encoding changes can alter the byte sequence.
 
-### 7.1. Positive vectors
+### 7.1. Positive Vectors
 
-- Vector JWS chuẩn từ RFC 7515 với key và payload cố định.
-- Token do signer A tạo được verifier B chấp nhận.
-- Token do signer B tạo được verifier A chấp nhận.
-- Token có protected header và claims đúng profile.
-- JWS có payload rỗng hoặc payload chứa Unicode nếu profile cho phép.
-- General/flattened serialization nếu hệ thống tuyên bố hỗ trợ.
+- Standard JWS vectors from RFC 7515 with fixed keys and payloads.
+- Token generated by signer A is accepted by verifier B.
+- Token generated by signer B is accepted by verifier A.
+- Token with protected header and claims matching the profile.
+- JWS with empty payload or Unicode payload if permitted by the profile.
+- General/flattened serialization if the system claims to support it.
 
-### 7.2. Negative vectors
+### 7.2. Negative Vectors
 
-- Thay một byte của protected header, payload hoặc signature.
-- Dùng public key khác hoặc secret khác.
-- Signature sai encoding hoặc sai độ dài.
-- `alg` không nằm trong allowlist.
-- Header có `crit` không được hỗ trợ.
-- `kid` không tồn tại hoặc mơ hồ trong JWKS.
-- Duplicate JOSE header parameter hoặc claim name theo policy parser.
-- Token sai số segment hoặc có Base64url malformed.
+- Modifying a single byte of the protected header, payload, or signature.
+- Using a different public key or a different secret.
+- Signature with invalid encoding or invalid length.
+- `alg` not in the allowlist.
+- Header containing an unsupported `crit` parameter.
+- Non-existent or ambiguous `kid` in JWKS.
+- Duplicate JOSE header parameter or claim name per parser policy.
+- Token with wrong segment count or malformed Base64url.
 
 ### 7.3. Base64url
 
-Compact JOSE dùng Base64url encoding theo quy tắc chuẩn, không dùng alphabet Base64 thông thường và không thêm padding `=` trong serialized segments. Test parser với:
+Compact JOSE uses Base64url encoding according to standard rules, without the regular Base64 alphabet and without appending `=` padding in serialized segments. Test the parser with:
 
-- Ký tự `+` và `/` thay cho `-` và `_`.
-- Padding thừa hoặc thiếu theo strictness policy.
-- Ký tự ngoài alphabet.
-- Segment rỗng ở vị trí không hợp lệ.
-- Encoding không canonical hoặc dữ liệu decode bị cắt.
+- Characters `+` and `/` instead of `-` and `_`.
+- Extra or missing padding according to strictness policy.
+- Characters outside the alphabet.
+- Empty segments in invalid positions.
+- Non-canonical encoding or truncated decoded data.
 
-Định nghĩa rõ parser có chấp nhận biến thể tương thích nào. Không để các implementation trong cùng hệ thống diễn giải một chuỗi theo các byte khác nhau.
+Clearly define which compatibility variants, if any, the parser accepts. Never allow implementations within the same system to interpret a single string into different byte sequences.
 
-## 8. JWS header và JSON parser edge cases
+## 8. JWS Header and JSON Parser Edge Cases
 
-Protected header là JSON, nhưng parser có thể khác nhau ở các trường hợp bất thường.
+The protected header is JSON, yet parsers can diverge on unusual edge cases.
 
-Kiểm thử:
+Test:
 
-- Header thiếu `alg`.
-- `alg` là null, number, array hoặc object thay vì string.
-- `kid` sai kiểu hoặc quá dài.
-- Duplicate `alg`, `kid`, `crit` hoặc member khác.
-- JSON malformed, trailing data hoặc nesting quá sâu.
-- Unicode escape và tên member có cách biểu diễn khác nhau.
-- Header chứa `jku`, `x5u`, `b64` hoặc `crit` không được profile hỗ trợ.
+- Header missing `alg`.
+- `alg` as null, number, array, or object instead of string.
+- `kid` of wrong type or excessive length.
+- Duplicate `alg`, `kid`, `crit`, or other members.
+- Malformed JSON, trailing data, or excessive nesting depth.
+- Unicode escapes and differently represented member names.
+- Header containing `jku`, `x5u`, `b64`, or `crit` unsupported by the profile.
 
-RFC JWT cho phép parser xử lý duplicate claim name theo một trong các cách: từ chối token hoặc dùng member xuất hiện cuối cùng theo thứ tự từ vựng. Để tránh parser differential giữa các implementation, profile bảo mật nên chọn chính sách rõ ràng; từ chối duplicate member là lựa chọn nghiêm ngặt, dễ kiểm thử.
+The JWT RFC allows parsers to handle duplicate claim names in one of two ways: reject the token or use the lexically last occurring member. To prevent parser differentials across implementations, security profiles should establish an explicit policy; rejecting duplicate members is a strict and easily testable choice.
 
-Không chấp nhận duplicate header/claim theo cách implementation A dùng giá trị đầu còn implementation B dùng giá trị cuối. Đây là nguồn tạo ra xác minh khác nhau giữa gateway và backend.
+Never accept duplicate headers/claims where implementation A uses the first value while implementation B uses the last value. This is a common source of verification discrepancies between a gateway and a backend.
 
-## 9. JWE known-answer và interoperability
+## 9. JWE Known-Answer and Interoperability Testing
 
-JWE compact serialization có năm phần:
+JWE compact serialization has five parts:
 
 ~~~text
 protected-header
@@ -239,165 +239,165 @@ ciphertext
 authentication-tag
 ~~~
 
-Protected header được Base64url encode. Với compact JWE, Additional Authenticated Data (AAD) là ASCII bytes của encoded protected header. Thay đổi header có thể làm authentication tag không còn hợp lệ.
+The protected header is Base64url-encoded. For compact JWE, Additional Authenticated Data (AAD) is the ASCII bytes of the encoded protected header. Modifying the header must invalidate the authentication tag.
 
-### 9.1. Positive vectors
+### 9.1. Positive Vectors
 
-- Vector JWE chuẩn từ RFC 7516 Appendix A.
-- Key management algorithm và content encryption algorithm đúng cặp.
-- Giải mã bằng implementation khác với cùng recipient key.
-- Direct encryption, key wrapping hoặc key agreement nếu profile hỗ trợ.
-- JWE lồng trong JWT/JWE nested structure nếu hệ thống tuyên bố hỗ trợ.
+- Standard JWE vectors from RFC 7516 Appendix A.
+- Valid pairing of key management algorithm and content encryption algorithm.
+- Decryption by another implementation using the same recipient key.
+- Direct encryption, key wrapping, or key agreement if supported by the profile.
+- JWE nested inside a JWT/JWE nested structure if the system claims to support it.
 
-### 9.2. Negative vectors
+### 9.2. Negative Vectors
 
-- Sai recipient key hoặc encrypted key.
-- Thay protected header hoặc AAD.
-- Thay IV, ciphertext hoặc authentication tag.
-- Authentication tag bị cắt hoặc sai độ dài.
-- Content encryption algorithm không được phép.
-- Key management algorithm không tương thích với key type.
-- JWE sai số segment hoặc có encoding malformed.
+- Wrong recipient key or encrypted key.
+- Modified protected header or AAD.
+- Modified IV, ciphertext, or authentication tag.
+- Truncated or wrong-length authentication tag.
+- Disallowed content encryption algorithm.
+- Key management algorithm incompatible with key type.
+- JWE with wrong segment count or malformed encoding.
 
-JWE có authenticated encryption phải xác minh authentication tag trước khi trả plaintext cho caller. Không để plaintext chưa xác thực đi vào parser hoặc business logic.
+JWE using authenticated encryption must verify the authentication tag before returning plaintext to the caller. Never allow unauthenticated plaintext to enter parsers or business logic.
 
-### 9.3. CBC-HMAC và GCM
+### 9.3. CBC-HMAC and GCM
 
-Với AES-CBC-HMAC, kiểm thử đúng thứ tự encrypt-then-MAC, cách chia key material, MAC input và tag truncation theo JWA. Với AES-GCM, kiểm tra nonce/IV, AAD, ciphertext và tag.
+For AES-CBC-HMAC, test the exact encrypt-then-MAC order, key material splitting, MAC input, and tag truncation per JWA. For AES-GCM, verify nonce/IV, AAD, ciphertext, and tag.
 
-Không tái sử dụng IV/nonce trong production theo cách vi phạm yêu cầu của thuật toán. Vector cố định có thể dùng IV cố định để tái lập kết quả trong môi trường test, nhưng không được sao chép cấu hình đó thành production key/nonce policy.
+Never reuse IVs/nonces in production in violation of algorithm requirements. Fixed vectors may use a fixed IV to reproduce results in a test environment, but that configuration must never be copied into production key/nonce policy.
 
-## 10. JWK và JWKS interoperability
+## 10. JWK and JWKS Interoperability
 
-JWK mô tả key material và metadata; JWKS là tập hợp JWK. Cùng một key có thể được biểu diễn hoặc import theo nhiều định dạng ở các crypto provider khác nhau.
-
-Kiểm thử:
-
-- JWK RSA public parameters và EC/OKP public parameters.
-- `kty`, `crv`, `alg`, `use`, `key_ops`, `kid`.
-- Private member không được xuất hiện trong public JWKS.
-- JWK thumbprint theo RFC 7638.
-- JWK import/export giữa hai implementation.
-- JWKS có nhiều key trong thời gian rotation.
-- Unknown hoặc duplicate `kid`.
-- Key type, curve, use và key_ops không phù hợp với thuật toán.
-
-Verifier không được chọn key chỉ vì `kid` khớp. Phải kiểm tra issuer trust context, thuật toán allowlist, key type và metadata phù hợp. Nếu có nhiều candidate tương thích hoặc không có candidate, từ chối theo policy thay vì chọn phần tử đầu tiên.
-
-### 10.1. JWK thumbprint
-
-RFC 7638 định nghĩa cách tạo thumbprint từ tập member JWK được chọn theo `kty`. Test vector cần giữ nguyên:
-
-- JWK public parameters.
-- Canonical member set và thứ tự serialization được quy định.
-- Hash function.
-- Base64url encoding.
-
-Không hash JSON JWK tùy ý theo thứ tự property mà runtime trả về. Cách serialize thông thường có thể khác giữa implementation và tạo thumbprint không tương thích.
-
-## 11. JWT claims và token profile
-
-Chữ ký hợp lệ chỉ chứng minh token không bị sửa bởi bên không có signing key. Resource server vẫn phải kiểm tra claims và profile.
-
-| Trường hợp | Kết quả mong đợi |
-| --- | --- |
-| `iss` khớp chính xác issuer được cấu hình | Tiếp tục |
-| `iss` sai hoặc không được tin cậy | Reject |
-| `aud` là string hoặc array có chứa đúng audience của resource server | Tiếp tục |
-| `aud` không chứa resource server hiện tại | Reject |
-| `exp` đã đến hoặc vượt thời điểm hết hạn theo policy | Reject |
-| `nbf` nằm trong tương lai ngoài leeway | Reject |
-| `iat` vượt maximum token age hoặc nằm tương lai bất hợp lý | Reject theo profile |
-| Thiếu claim bắt buộc của token profile | Reject |
-| `typ` sai hoặc token thuộc profile khác | Reject |
-| Token có scope hợp lệ nhưng thiếu quyền nghiệp vụ | Authentication có thể hợp lệ; authorization phải từ chối |
-
-Test thời gian phải dùng clock cố định hoặc injectable clock. Không dựa vào giờ máy thật để tạo vector ổn định.
-
-### 11.1. Token substitution và cross-JWT confusion
-
-Tạo vector trong đó một token có chữ ký hợp lệ nhưng thuộc mục đích khác:
-
-- ID Token được gửi đến API thay access token.
-- Access token được dùng ở endpoint yêu cầu token profile khác.
-- Token từ issuer A được gửi đến verifier của issuer B.
-- Token có audience cho service A được gửi đến service B.
-- Token có `typ` hoặc claim profile không đúng.
-
-Verifier phải phân biệt token theo issuer, audience, type và profile; không chỉ kiểm tra “signature valid”.
-
-### 11.2. OAuth JWT Access Token
-
-Nếu hệ thống hỗ trợ RFC 9068, kiểm thử access-token profile theo các claim và header yêu cầu của profile, bao gồm `typ` là `at+jwt` theo cách đặc tả quy định, issuer/audience, client/subject context và các claim bắt buộc tương ứng. Không áp dụng profile này cho mọi JWT chung nếu hệ thống không tuyên bố dùng nó.
-
-## 12. Kiểm thử thời gian và clock skew
-
-Tạo vector tại các mốc biên:
-
-- Thời điểm ngay trước `exp`.
-- Chính xác tại `exp`.
-- Ngay sau `exp`.
-- Ngay trước `nbf` phải bị từ chối; tại hoặc sau `nbf` có thể được chấp nhận nếu các kiểm tra khác đạt.
-- `iat` trong tương lai.
-- Token age đúng ngưỡng maximum age và vượt ngưỡng một đơn vị thời gian.
-- Clock skew âm/dương ở các verifier khác nhau.
-
-Ghi rõ leeway trong test metadata. Hai implementation có thể mặc định leeway khác nhau; interoperability yêu cầu cấu hình cùng policy, không chỉ cùng token.
-
-Không để leeway lớn che lỗi đồng bộ thời gian. Nếu một verifier chấp nhận token lâu hơn verifier khác, đo đúng khoảng chênh lệch và đánh giá tác động bảo mật.
-
-## 13. Negative test cho thuật toán và key confusion
-
-Các vector cần có:
-
-- `alg: none` khi profile yêu cầu chữ ký.
-- Thuật toán không nằm trong allowlist.
-- HMAC token được gửi đến endpoint chỉ cho phép RSA/ECDSA hoặc ngược lại.
-- Dùng RSA public key bytes làm HMAC secret.
-- RSA-PSS token với parameters không đúng JWA.
-- Key type/curve không khớp `alg`.
-- Key có `use=enc` được dùng để xác minh chữ ký.
-- `key_ops` không cho phép verify.
-- `kid` trỏ đến key của issuer/tenant khác.
-- JWKS thay đổi giữa các lần fetch hoặc cache chứa key cũ.
-
-Kết quả mong đợi là từ chối rõ ràng, không thử thuật toán khác, không dùng default key và không fallback sang bearer token.
-
-## 14. `crit`, `b64` và extension handling
-
-JOSE cho phép extension qua protected header parameters. Parameter trong `crit` đánh dấu các extension mà recipient phải hiểu và xử lý.
-
-Kiểm thử:
-
-- `crit` thiếu parameter được liệt kê.
-- `crit` chứa extension không được hỗ trợ.
-- Extension được khai báo nhưng không nằm trong protected header theo yêu cầu.
-- `b64=false` theo RFC 7797 khi implementation hỗ trợ unencoded payload.
-- `b64=false` nhưng thiếu `b64` trong `crit`.
-- Producer và consumer hiểu khác nhau về detached payload.
-
-Nếu profile không hỗ trợ extension, verifier phải từ chối token có critical extension không hiểu. Không bỏ qua `crit` rồi tiếp tục xác minh như thể extension không tồn tại.
-
-Không bật unencoded payload chỉ để tăng tương thích nếu hệ thống không cần. Khi hỗ trợ, test signing input chính xác và detached payload handling theo RFC 7797.
-
-## 15. Nested JWT và phân biệt JWS/JWE
-
-Nested JWT có thể được ký rồi mã hóa hoặc mã hóa rồi ký theo cấu trúc được profile cho phép. Header `cty` và `typ` giúp mô tả nội dung, nhưng verifier vẫn phải áp dụng đúng quy tắc nesting.
+JWK describes key material and metadata; JWKS is a set of JWKs. The same key may be represented or imported in multiple formats across different crypto providers.
 
 Test:
 
-- JWS bên trong JWE theo đúng thứ tự được profile hỗ trợ.
-- JWE chứa plaintext không phải JWT.
-- JWS hợp lệ nhưng không được phép ở vị trí nested.
-- Sai `cty`, `typ` hoặc token profile.
-- Token chỉ được ký khi endpoint yêu cầu mã hóa, hoặc ngược lại.
-- Thay đổi một lớp phải làm xác minh lớp đó thất bại.
+- RSA public parameters and EC/OKP public parameters in JWK.
+- `kty`, `crv`, `alg`, `use`, `key_ops`, `kid`.
+- Private members must not appear in public JWKS.
+- JWK thumbprint per RFC 7638.
+- JWK import/export between two implementations.
+- JWKS containing multiple keys during rotation.
+- Unknown or duplicate `kid`.
+- Key type, curve, use, and key_ops incompatible with the algorithm.
 
-Không tự động parse bất kỳ plaintext giải mã nào thành JWT. Xác minh outer layer, kiểm tra content type, rồi mới xử lý inner token theo profile đã định.
+The verifier must not select a key solely because `kid` matches. It must verify the issuer trust context, algorithm allowlist, key type, and matching metadata. If multiple compatible candidates exist or none exist, reject according to policy rather than picking the first element.
 
-## 16. Interoperability matrix giữa các implementation
+### 10.1. JWK Thumbprint
 
-Tạo ma trận producer/consumer để không chỉ kiểm thử từng thư viện riêng:
+RFC 7638 defines how to compute a thumbprint from a selected subset of JWK members according to `kty`. Test vectors must preserve:
+
+- Public JWK parameters.
+- Canonical member set and specified serialization order.
+- Hash function.
+- Base64url encoding.
+
+Do not hash arbitrary JWK JSON in whatever property order the runtime happens to emit. Standard serialization may differ across implementations and produce incompatible thumbprints.
+
+## 11. JWT Claims and Token Profiles
+
+A valid signature only proves the token was not modified by a party lacking the signing key. The resource server must still validate claims and profile rules.
+
+| Case | Expected Result |
+| --- | --- |
+| `iss` matches the configured issuer exactly | Proceed |
+| `iss` is wrong or untrusted | Reject |
+| `aud` is a string or array containing the resource server's exact audience | Proceed |
+| `aud` does not contain the current resource server | Reject |
+| `exp` has been reached or passed according to policy | Reject |
+| `nbf` is in the future beyond leeway | Reject |
+| `iat` exceeds maximum token age or is unreasonably in the future | Reject per profile |
+| Required claim of the token profile is missing | Reject |
+| `typ` is wrong or token belongs to another profile | Reject |
+| Token has valid scope but lacks business permission | Authentication may succeed; authorization must deny |
+
+Time-based tests must use a fixed clock or injectable clock. Do not rely on the real system clock to build stable vectors.
+
+### 11.1. Token Substitution and Cross-JWT Confusion
+
+Create vectors where a token has a valid signature but belongs to a different purpose:
+
+- An ID Token sent to an API in place of an access token.
+- An access token used at an endpoint expecting another token profile.
+- A token from issuer A sent to issuer B's verifier.
+- A token whose audience is service A sent to service B.
+- A token with an incorrect `typ` or profile claims.
+
+The verifier must distinguish tokens by issuer, audience, type, and profile; do not check only "signature valid".
+
+### 11.2. OAuth JWT Access Token
+
+If the system supports RFC 9068, test the access-token profile against its required claims and header parameters, including `typ` as `at+jwt` as specified, issuer/audience, client/subject context, and the corresponding required claims. Do not apply this profile to every generic JWT if the system does not claim to use it.
+
+## 12. Testing Time and Clock Skew
+
+Create vectors at boundary points:
+
+- Immediately before `exp`.
+- Exactly at `exp`.
+- Immediately after `exp`.
+- Immediately before `nbf` must be rejected; at or after `nbf` may be accepted if other checks pass.
+- `iat` in the future.
+- Token age exactly at the maximum age threshold and exceeding it by one time unit.
+- Positive and negative clock skew across different verifiers.
+
+Explicitly record leeway in test metadata. Two implementations may have different default leeway values; interoperability requires configuring the same policy, not just the same token.
+
+Do not let large leeway mask clock synchronization errors. If one verifier accepts a token longer than another, measure the exact discrepancy and assess the security impact.
+
+## 13. Negative Tests for Algorithm and Key Confusion
+
+Vectors should include:
+
+- `alg: none` when the profile requires a signature.
+- Algorithms not in the allowlist.
+- HMAC token sent to an endpoint allowing only RSA/ECDSA or vice versa.
+- Using RSA public key bytes as an HMAC secret.
+- RSA-PSS token with parameters not conforming to JWA.
+- Key type/curve not matching `alg`.
+- Key with `use=enc` used for signature verification.
+- `key_ops` not permitting verify.
+- `kid` pointing to a key of another issuer/tenant.
+- JWKS changing between fetches or cache holding stale keys.
+
+The expected outcome is an explicit rejection without trying other algorithms, using a default key, or falling back to a bearer token.
+
+## 14. `crit`, `b64`, and Extension Handling
+
+JOSE permits extensions via protected header parameters. Parameters in `crit` mark extensions that the recipient must understand and process.
+
+Test:
+
+- `crit` missing a listed parameter.
+- `crit` containing an unsupported extension.
+- Extension declared but not placed in the protected header as required.
+- `b64=false` per RFC 7797 when the implementation supports unencoded payloads.
+- `b64=false` missing `b64` in `crit`.
+- Producer and consumer disagreeing on detached payloads.
+
+If the profile does not support extensions, the verifier must reject tokens containing unknown critical extensions. Do not ignore `crit` and continue verification as if the extension did not exist.
+
+Do not enable unencoded payloads solely for compatibility if the system does not need them. When supported, test exact signing input and detached payload handling per RFC 7797.
+
+## 15. Nested JWT and Distinguishing JWS/JWE
+
+A nested JWT may be signed then encrypted or encrypted then signed according to the structure allowed by the profile. The `cty` and `typ` headers help describe the content, but the verifier must still enforce the nesting rules.
+
+Test:
+
+- JWS inside JWE in the exact order supported by the profile.
+- JWE containing non-JWT plaintext.
+- Valid JWS that is not allowed in the nested position.
+- Wrong `cty`, `typ`, or token profile.
+- Signed-only token sent when the endpoint requires encryption, or vice versa.
+- Modifying any single layer must cause verification of that layer to fail.
+
+Do not automatically parse arbitrary decrypted plaintext as a JWT. Verify the outer layer, check the content type, and only then process the inner token according to the defined profile.
+
+## 16. Interoperability Matrix Across Implementations
+
+Build a producer/consumer matrix rather than testing each library in isolation:
 
 | Producer | Consumer | JWS | JWE | JWK/JWKS | Claims/profile |
 | --- | --- | --- | --- | --- | --- |
@@ -406,241 +406,241 @@ Tạo ma trận producer/consumer để không chỉ kiểm thử từng thư vi
 | Implementation A | Implementation C | Pass/Fail | Pass/Fail | Pass/Fail | Pass/Fail |
 | Implementation C | Implementation A | Pass/Fail | Pass/Fail | Pass/Fail | Pass/Fail |
 
-Ít nhất hai implementation phải độc lập ở mức thư viện hoặc crypto backend. Nếu signer và verifier cùng gọi một thư viện lõi hoặc cùng một adapter có bug, kết quả pass không đủ chứng minh interoperability.
+At least two implementations must be independent at the library or crypto backend level. If signer and verifier both invoke the same core library or share the same buggy adapter, a pass result is insufficient to prove interoperability.
 
-### 16.1. Kiểm thử hai chiều
+### 16.1. Bidirectional Testing
 
-Với mỗi profile/algorithm:
+For each profile/algorithm:
 
-1. A ký, B xác minh.
-2. B ký, A xác minh.
-3. A mã hóa, B giải mã.
-4. B mã hóa, A giải mã.
-5. A xuất JWK/JWKS, B import và dùng.
-6. B xuất JWK/JWKS, A import và dùng.
+1. A signs, B verifies.
+2. B signs, A verifies.
+3. A encrypts, B decrypts.
+4. B encrypts, A decrypts.
+5. A exports JWK/JWKS, B imports and uses.
+6. B exports JWK/JWKS, A imports and uses.
 
-Không phải mọi profile đều hỗ trợ mọi hướng hoặc thuật toán. Đánh dấu rõ unsupported theo capability matrix thay vì ghi nhầm thành pass.
+Not every profile supports every direction or algorithm. Mark unsupported combinations explicitly in the capability matrix rather than misreporting them as passes.
 
-### 16.2. Không so sánh token string một cách máy móc
+### 16.2. Avoid Mechanical String Comparison of Tokens
 
-Một số thuật toán ký có randomness, chẳng hạn ECDSA hoặc RSA-PSS. Hai signer có thể tạo token string khác nhau nhưng cả hai đều hợp lệ. Với các trường hợp đó:
+Some signing algorithms involve randomness, such as ECDSA or RSA-PSS. Two signers can emit different token strings that are both valid. In such cases:
 
-- So sánh header/payload theo byte sequence hoặc semantics được profile quy định.
-- Xác minh chữ ký của từng token ở consumer độc lập.
-- Không yêu cầu signature bytes bằng nhau nếu thuật toán không deterministic.
-- Với vector KAT cố định, so sánh output đúng theo vector tham chiếu.
+- Compare header/payload according to the byte sequence or semantics defined by the profile.
+- Verify each token's signature on an independent consumer.
+- Do not require identical signature bytes if the algorithm is non-deterministic.
+- For fixed KAT vectors, compare outputs strictly against the reference vector.
 
-## 17. Differential testing
+## 17. Differential Testing
 
-Differential testing đưa cùng một input vào nhiều implementation và so sánh kết quả. Mục tiêu là tìm ra parser hoặc verifier diễn giải khác nhau.
+Differential testing feeds the same input into multiple implementations and compares their results. The goal is to find parsers or verifiers that interpret inputs differently.
 
-Input nên bao gồm:
+Inputs should include:
 
-- Token hợp lệ và token chỉ sai một chi tiết.
-- Header/claims có member trùng.
-- JSON whitespace, thứ tự member và escape khác nhau.
+- Valid tokens and tokens differing in a single detail.
+- Headers/claims with duplicate members.
+- Different JSON whitespace, member ordering, and escapes.
 - Base64url padding/character edge cases.
-- NumericDate ở ranh giới.
-- JWK có metadata thiếu, thừa hoặc xung đột.
-- JWKS có duplicate/ambiguous `kid`.
-- Header extension và critical parameters.
+- Boundary NumericDate values.
+- JWKs with missing, extra, or conflicting metadata.
+- JWKS with duplicate/ambiguous `kid`.
+- Header extensions and critical parameters.
 
-Khi kết quả khác nhau:
+When results diverge:
 
-1. Xác định hành vi nào được RFC/profile yêu cầu.
-2. Xác định khác biệt do parser, crypto backend, configuration hay policy.
-3. Không mặc định đa số implementation là đúng.
-4. Lưu input tối giản tái lập được.
-5. Tạo regression vector sau khi xác định cách xử lý chuẩn.
+1. Determine which behavior is required by the RFC/profile.
+2. Identify whether the difference stems from the parser, crypto backend, configuration, or policy.
+3. Do not assume the majority of implementations is right.
+4. Save a minimal reproducible input.
+5. Create a regression vector once standard behavior is established.
 
-## 18. Mutation và property-based testing
+## 18. Mutation and Property-Based Testing
 
-Từ một vector hợp lệ, tạo các biến thể có kiểm soát bằng cách thay đổi từng phần:
+From a valid vector, generate controlled variants by changing one piece at a time:
 
-- Một byte của signature.
-- Một ký tự Base64url.
-- Một claim hoặc JOSE header parameter.
-- Một byte của key, IV, ciphertext hoặc tag.
-- Một giá trị `iss`, `aud`, `exp`, `nbf` hoặc `typ`.
-- Một JWK member như `kty`, `crv`, `use`, `key_ops` hoặc `kid`.
+- One byte of the signature.
+- One Base64url character.
+- One claim or JOSE header parameter.
+- One byte of the key, IV, ciphertext, or tag.
+- One value of `iss`, `aud`, `exp`, `nbf`, or `typ`.
+- One JWK member such as `kty`, `crv`, `use`, `key_ops`, or `kid`.
 
-Property mong đợi:
+Expected properties:
 
-- Thay payload sau khi ký phải làm JWS verification thất bại.
-- Thay protected header làm signing input thay đổi và chữ ký cũ không còn hợp lệ.
-- Thay JWE AAD, IV, ciphertext hoặc tag phải làm authenticated decryption thất bại.
-- Key không tương thích không được chọn chỉ vì `kid` khớp.
-- Parser không được crash, treo hoặc cấp phát bộ nhớ không giới hạn với input malformed.
-- Một token bị từ chối không được gây side effect nghiệp vụ.
+- Modifying the payload after signing must cause JWS verification to fail.
+- Modifying the protected header changes the signing input and invalidates the old signature.
+- Modifying JWE AAD, IV, ciphertext, or tag must cause authenticated decryption to fail.
+- An incompatible key must not be selected solely because `kid` matches.
+- The parser must not crash, hang, or allocate unbounded memory on malformed inputs.
+- A rejected token must not produce any business side effects.
 
-Fuzzing cần giới hạn kích thước, thời gian và tài nguyên. Khi phát hiện crash, lưu seed/input tối giản và phiên bản implementation để tái lập.
+Fuzzing must bound size, time, and resources. When a crash is found, save the minimal seed/input and implementation version for reproduction.
 
-## 19. Kiểm thử key rotation, JWKS cache và nhiều instance
+## 19. Testing Key Rotation, JWKS Cache, and Multiple Instances
 
-Một bộ test chỉ dùng một key cố định chưa đủ cho production.
+A test suite using only a single fixed key is insufficient for production.
 
-Mô phỏng:
+Simulate:
 
-1. JWKS ban đầu có key K1; token T1 được ký bằng K1.
-2. Issuer công bố K2 với `kid` mới trong thời gian overlap.
-3. Token T2 được ký bằng K2.
-4. Consumer nhận T2 khi cache vẫn chỉ có K1.
-5. Consumer refresh JWKS đúng issuer và xác minh T2.
-6. Sau thời gian overlap, issuer bỏ K1.
-7. Consumer cập nhật cache và từ chối token K1 theo policy hết hạn/retirement.
+1. Initial JWKS contains key K1; token T1 is signed with K1.
+2. Issuer publishes K2 with a new `kid` during the overlap window.
+3. Token T2 is signed with K2.
+4. Consumer receives T2 while its cache still holds only K1.
+5. Consumer refreshes JWKS for the right issuer and verifies T2.
+6. After the overlap window, the issuer removes K1.
+7. Consumer updates its cache and rejects K1 tokens per expiration/retirement policy.
 
-Kiểm tra thêm:
+Also verify:
 
-- Nhiều instance refresh cùng lúc có single-flight hoặc cooldown phù hợp.
-- Unknown `kid` không gây fetch storm.
-- Cache key có issuer/profile scope.
-- JWKS endpoint timeout, lỗi TLS, redirect hoặc trả JSON sai được xử lý fail closed.
-- Một instance có cache mới và instance khác có cache cũ không tạo ra hành vi nguy hiểm.
-- Không dùng key cũ vô thời hạn khi JWKS không thể refresh.
+- Multiple instances refreshing concurrently use appropriate single-flight or cooldown controls.
+- Unknown `kid` does not trigger a fetch storm.
+- Cache keys are scoped by issuer/profile.
+- JWKS endpoint timeouts, TLS errors, redirects, or malformed JSON responses fail closed.
+- One instance holding a fresh cache and another holding a stale cache do not cause dangerous behavior.
+- Old keys are not used indefinitely when JWKS cannot be refreshed.
 
-## 20. Kiểm thử profile DPoP và sender-constrained token
+## 20. Testing DPoP and Sender-Constrained Token Profiles
 
-Nếu hệ thống hỗ trợ DPoP hoặc mTLS-bound token, thêm test chuyên biệt:
+If the system supports DPoP or mTLS-bound tokens, add dedicated tests:
 
 **DPoP**
 
-- `cnf.jkt` khớp public JWK thumbprint trong proof.
-- Proof signature hợp lệ và dùng key bất đối xứng được phép.
-- `htm`, `htu`, `iat`, `jti`, `ath` và nonce đúng.
-- Proof cũ hoặc `jti` đã dùng bị từ chối theo replay policy.
-- Proof từ key khác không thể dùng với access token hiện tại.
-- Thiếu proof không được fallback thành bearer nếu profile yêu cầu DPoP.
+- `cnf.jkt` matches the public JWK thumbprint in the proof.
+- Proof signature is valid and uses an allowed asymmetric key.
+- `htm`, `htu`, `iat`, `jti`, `ath`, and nonce are valid.
+- Stale proofs or previously used `jti` values are rejected per replay policy.
+- Proofs from another key cannot be used with the current access token.
+- Missing proof must not fall back to bearer authentication if the profile requires DPoP.
 
 **mTLS**
 
-- Client certificate đúng thumbprint với `cnf.x5t#S256`.
-- Certificate sai, hết hạn hoặc bị revoke bị từ chối theo policy.
-- TLS termination proxy chỉ chuyển metadata đã xác minh.
-- Header certificate do client tự khai không được tin.
+- Client certificate matches the thumbprint in `cnf.x5t#S256`.
+- Wrong, expired, or revoked certificates are rejected per policy.
+- TLS termination proxy forwards only verified metadata.
+- Self-asserted certificate headers from the client are not trusted.
 
-Nếu không hỗ trợ các profile này, đánh dấu capability là unsupported; không tạo test pass giả bằng cách bỏ qua sender-constraining.
+If these profiles are not supported, mark the capability as unsupported; never create fake passing tests by skipping sender-constraining checks.
 
-## 21. Test harness và quy trình chạy
+## 21. Test Harness and Execution Workflow
 
-Một harness liên thông nên có các thành phần:
+An interoperability harness should include these components:
 
-- **Vector store:** lưu input, key test, metadata, nguồn chuẩn và expected result.
-- **Producer adapters:** gọi implementation tạo JWS/JWE/JWK.
-- **Consumer adapters:** gọi implementation độc lập xác minh/giải mã/import.
-- **Clock control:** cung cấp thời gian cố định cho claims.
-- **Key fixtures:** public/private test keys và certificate test.
-- **Result normalizer:** chuẩn hóa pass, reject, unsupported và lỗi môi trường.
-- **Evidence collector:** ghi phiên bản, cấu hình, reason code và thời gian chạy.
+- **Vector store:** stores inputs, test keys, metadata, standard sources, and expected results.
+- **Producer adapters:** invoke implementations to create JWS/JWE/JWK.
+- **Consumer adapters:** invoke independent implementations to verify/decrypt/import.
+- **Clock control:** supplies fixed time for claims.
+- **Key fixtures:** public/private test keys and test certificates.
+- **Result normalizer:** normalizes pass, reject, unsupported, and environment errors.
+- **Evidence collector:** records versions, configurations, reason codes, and execution timestamps.
 
-Quy trình:
+Workflow:
 
-1. Xác định token profile và capability matrix.
-2. Nạp RFC vectors nguyên bản và kiểm tra integrity của fixture.
-3. Chạy KAT cho primitive/JOSE.
-4. Chạy positive và negative profile tests.
-5. Chạy producer-consumer interoperability hai chiều.
-6. Chạy mutation, differential và fuzz tests có giới hạn.
-7. Chạy rotation/cache/deployment tests.
-8. Phân loại failure và lưu regression vector.
-9. Tạo báo cáo theo implementation version và cấu hình.
+1. Define token profiles and the capability matrix.
+2. Load verbatim RFC vectors and verify fixture integrity.
+3. Run KATs for primitives/JOSE.
+4. Run positive and negative profile tests.
+5. Run bidirectional producer-consumer interoperability tests.
+6. Run bounded mutation, differential, and fuzz tests.
+7. Run rotation/cache/deployment tests.
+8. Triage failures and save regression vectors.
+9. Generate reports per implementation version and configuration.
 
-Không thay đổi nhiều biến cùng lúc trong một test case. Khi một vector thất bại, hãy tạo biến thể chỉ thay một yếu tố để khoanh vùng nguyên nhân.
+Do not change multiple variables at once in a single test case. When a vector fails, create single-factor variants to isolate the root cause.
 
-## 22. Phân loại kết quả và báo cáo
+## 22. Result Classification and Reporting
 
-Mỗi kết quả nên thuộc một trạng thái rõ:
+Each result should belong to an explicit status:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| PASS | Hành vi đúng với vector và policy |
-| FAIL | Hành vi sai hoặc chấp nhận token không hợp lệ |
-| REJECT_EXPECTED | Token âm bị từ chối đúng |
-| UNSUPPORTED | Implementation không tuyên bố hỗ trợ capability/profile này |
-| ENVIRONMENT_ERROR | Test không chạy được do key store, network, clock hoặc dependency |
-| INCONCLUSIVE | Không đủ bằng chứng để kết luận |
+| PASS | Behavior matches the vector and policy |
+| FAIL | Incorrect behavior or invalid token accepted |
+| REJECT_EXPECTED | Negative token properly rejected |
+| UNSUPPORTED | Implementation does not claim to support this capability/profile |
+| ENVIRONMENT_ERROR | Test could not run due to key store, network, clock, or dependency |
+| INCONCLUSIVE | Insufficient evidence to draw a conclusion |
 
-Báo cáo nên có:
+Reports should include:
 
-- Implementation, version, crypto provider và cấu hình algorithm.
-- Vector ID, nguồn chuẩn, profile và expected outcome.
+- Implementation, version, crypto provider, and algorithm configuration.
+- Vector ID, standard source, profile, and expected outcome.
 - Producer/consumer direction.
-- Kết quả thực tế và reason code.
-- Input đã được redacted nếu có dữ liệu nhạy cảm.
-- Bước tái lập ngắn gọn.
-- Mức độ ảnh hưởng và regression test liên quan.
+- Actual outcome and reason code.
+- Redacted inputs if sensitive data is present.
+- Concise reproduction steps.
+- Impact severity and related regression tests.
 
-Không ghi production token, private key, client secret hoặc dữ liệu cá nhân vào artifact kiểm thử. Log test cũng cần được bảo vệ nếu chứa test credential có thể truy cập môi trường thật.
+Never write production tokens, private keys, client secrets, or personal data into test artifacts. Test logs must also be protected if they contain test credentials capable of accessing real environments.
 
-## 23. Lỗi kiểm thử thường gặp
+## 23. Common Testing Pitfalls
 
-| Anti-pattern | Hậu quả | Cách xử lý |
+| Anti-pattern | Consequence | Mitigation |
 | --- | --- | --- |
-| Chỉ test signer và verifier cùng một thư viện | Bug chung không bị phát hiện | Dùng implementation độc lập |
-| Chỉ test token do chính hệ thống tạo | Không phát hiện khác biệt encoding/parser | Import vector chuẩn và token từ producer khác |
-| So sánh mọi token string byte-for-byte | Báo lỗi giả với thuật toán randomized | Xác minh chữ ký và semantics; chỉ so output chính xác cho KAT |
-| Dùng giờ máy thật | Test thời gian flaky | Fixed/injectable clock |
-| Chỉ có positive tests | Token sai có thể vẫn được chấp nhận | Negative, mutation và profile-confusion vectors |
-| Dùng cùng parser cho gateway và backend | Parser differential không được phát hiện | Test bằng parser/implementation độc lập |
-| Không ghi phiên bản thư viện | Không tái lập được kết quả | Ghi version và crypto provider |
-| Tự sửa vector RFC | Mất giá trị tham chiếu | Lưu nguyên bản và kiểm tra hash |
-| Dùng production key trong fixture | Rò rỉ credential | Chỉ dùng test key công khai |
-| Bỏ qua test vì capability unsupported nhưng vẫn báo pass | Báo cáo sai mức tương thích | Phân loại UNSUPPORTED |
-| Chỉ test một instance/cache mới | Bỏ sót rotation và cache inconsistency | Test nhiều instance và cache state khác nhau |
-| Bỏ qua negative test side effect | Token bị từ chối sau khi nghiệp vụ đã chạy | Xác nhận reject xảy ra trước side effect |
+| Testing signer and verifier from the same library only | Shared bugs go undetected | Use independent implementations |
+| Testing only tokens produced by the system itself | Encoding/parser differences go undetected | Import standard vectors and tokens from other producers |
+| Comparing every token string byte-for-byte | False failures with randomized algorithms | Verify signatures and semantics; compare exact outputs only for KAT |
+| Using the real system clock | Flaky time-based tests | Fixed/injectable clock |
+| Having only positive tests | Invalid tokens may still be accepted | Negative, mutation, and profile-confusion vectors |
+| Using the same parser for gateway and backend | Parser differentials remain hidden | Test with independent parsers/implementations |
+| Not recording library versions | Results cannot be reproduced | Record version and crypto provider |
+| Manually editing RFC vectors | Loses reference validity | Keep verbatim copies and verify hashes |
+| Using production keys in fixtures | Credential leakage | Use public test keys only |
+| Skipping unsupported capabilities yet reporting pass | Misrepresents compatibility | Classify as UNSUPPORTED |
+| Testing only one instance with a warm cache | Misses rotation and cache inconsistency | Test multiple instances and varied cache states |
+| Ignoring side effects on negative tests | Token rejected after business logic ran | Verify rejection occurs before side effects |
 
-## 24. Checklist kiểm thử chuẩn và liên thông
+## 24. Standards and Interoperability Testing Checklist
 
-**Vector và fixture**
+**Vectors and fixtures**
 
-- [ ] Có nguồn RFC/profile rõ ràng và vector được giữ nguyên.
-- [ ] Fixture có ID, key, algorithm, clock, expected result và version.
-- [ ] Không dùng production key/token hoặc dữ liệu cá nhân thật.
-- [ ] Có KAT, positive, negative, mutation và regression vectors.
+- [ ] Clear RFC/profile sources with vectors preserved verbatim.
+- [ ] Fixtures include ID, key, algorithm, clock, expected result, and version.
+- [ ] No production keys/tokens or real personal data used.
+- [ ] KAT, positive, negative, mutation, and regression vectors included.
 
 **JWS/JWE/JWK**
 
-- [ ] JWS signing input và Base64url được kiểm thử theo byte chính xác.
-- [ ] HMAC, RSA, RSA-PSS, ECDSA và EdDSA được kiểm tra nếu hỗ trợ.
-- [ ] ECDSA raw signature encoding được kiểm tra.
-- [ ] JWE AAD, IV, ciphertext và authentication tag được kiểm tra.
-- [ ] JWK/JWKS import, metadata, thumbprint và key selection được kiểm tra.
-- [ ] Unknown/duplicate `kid`, `crit` và malformed JSON được kiểm thử.
+- [ ] JWS signing input and Base64url tested byte-for-byte.
+- [ ] HMAC, RSA, RSA-PSS, ECDSA, and EdDSA tested if supported.
+- [ ] ECDSA raw signature encoding tested.
+- [ ] JWE AAD, IV, ciphertext, and authentication tag tested.
+- [ ] JWK/JWKS import, metadata, thumbprint, and key selection tested.
+- [ ] Unknown/duplicate `kid`, `crit`, and malformed JSON tested.
 
-**JWT semantics và profile**
+**JWT semantics and profiles**
 
-- [ ] `iss`, `aud`, `exp`, `nbf`, `iat`, `typ` và maximum age được kiểm tra.
-- [ ] Có test token substitution và cross-JWT confusion.
-- [ ] Profile-specific claims và headers được kiểm tra.
-- [ ] Không dùng chữ ký hợp lệ làm điều kiện chấp nhận duy nhất.
+- [ ] `iss`, `aud`, `exp`, `nbf`, `iat`, `typ`, and maximum age tested.
+- [ ] Token substitution and cross-JWT confusion tests included.
+- [ ] Profile-specific claims and headers tested.
+- [ ] Valid signature alone is never treated as the sole acceptance condition.
 
 **Interoperability**
 
-- [ ] Có ít nhất hai implementation độc lập.
-- [ ] Có producer-consumer test hai chiều.
-- [ ] Không yêu cầu signature byte equality với thuật toán randomized.
-- [ ] Có differential test và mutation/fuzz test.
-- [ ] Có capability matrix và trạng thái UNSUPPORTED rõ ràng.
+- [ ] At least two independent implementations included.
+- [ ] Bidirectional producer-consumer tests included.
+- [ ] Signature byte equality not required for randomized algorithms.
+- [ ] Differential tests and mutation/fuzz tests included.
+- [ ] Capability matrix and explicit UNSUPPORTED status maintained.
 
-**Vận hành**
+**Operations**
 
-- [ ] Có test key rotation, JWKS refresh, cache và nhiều instance.
-- [ ] Có test clock skew, outage và timeout.
-- [ ] Token bị từ chối không gây side effect.
-- [ ] Báo cáo ghi implementation version, vector ID và evidence.
-- [ ] Regression suite chạy lại khi nâng thư viện hoặc crypto provider.
+- [ ] Key rotation, JWKS refresh, caching, and multi-instance tests included.
+- [ ] Clock skew, outage, and timeout tests included.
+- [ ] Rejected tokens cause zero side effects.
+- [ ] Reports record implementation version, vector ID, and evidence.
+- [ ] Regression suite re-runs when upgrading libraries or crypto providers.
 
-## 25. Tài liệu chuẩn tham khảo
+## 25. Standard Reference Documents
 
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS compact serialization và ví dụ trong Appendix A.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE compact serialization, AAD và ví dụ trong Appendix A.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và key metadata.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): thuật toán và parameters JOSE.
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims và JWT processing.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JWS compact serialization and examples in Appendix A.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE compact serialization, AAD, and examples in Appendix A.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and key metadata.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms and parameters.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): claims and JWT processing.
 - [RFC 7638 — JSON Web Key (JWK) Thumbprint](https://www.rfc-editor.org/rfc/rfc7638): canonical JWK thumbprint.
-- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): `b64`, `crit` và unencoded payload.
-- [RFC 8037 — CFRG Elliptic Curve Signatures](https://www.rfc-editor.org/rfc/rfc8037): EdDSA trong JOSE.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): thực hành xác minh JWT an toàn.
+- [RFC 7797 — JWS Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): `b64`, `crit`, and unencoded payloads.
+- [RFC 8037 — CFRG Elliptic Curve Signatures](https://www.rfc-editor.org/rfc/rfc8037): EdDSA in JOSE.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): secure JWT verification practices.
 - [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access-token profile.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof và replay protection.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): DPoP proof and replay protection.
 
-**Ghi nhớ:** vector chuẩn xác nhận hành vi ở một lớp; interoperability test xác nhận các implementation độc lập có thể trao đổi token theo cùng profile. Hãy kiểm thử cả hai chiều, giữ nguyên byte sequence và nguồn vector, bao phủ positive lẫn negative cases, kiểm soát clock/key/cache, rồi phân loại rõ PASS, FAIL, UNSUPPORTED và lỗi môi trường.
+**Remember:** standard vectors validate behavior at a single layer; interoperability tests confirm that independent implementations can exchange tokens under the same profile. Test both directions, preserve exact byte sequences and vector sources, cover both positive and negative cases, control clock/keys/caches, and clearly classify PASS, FAIL, UNSUPPORTED, and environment errors.

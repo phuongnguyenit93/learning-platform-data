@@ -1,383 +1,383 @@
-# Assurance và risk trong bảo mật hệ thống
+# Assurance and Risk in System Security
 
-## 1. Vì sao security assurance phải bắt đầu từ risk?
+## 1. Why Must Security Assurance Start From Risk?
 
-Một hệ thống có thể vượt qua nhiều bài kiểm thử bảo mật nhưng vẫn không an toàn trước những rủi ro quan trọng nhất của tổ chức. Ví dụ: nhóm phát triển quét mã nguồn và không tìm thấy thư viện có lỗ hổng nghiêm trọng, trong khi API vẫn cho phép người dùng của tổ chức A đọc dữ liệu học tập của tổ chức B. Kết quả quét là một **bằng chứng có ích**, nhưng không đủ để chứng minh mục tiêu **chỉ người được cấp quyền mới xem được dữ liệu** đã đạt.
+A system can pass many security tests yet still remain insecure against an organization's most critical risks. For example, a development team scans source code and finds no vulnerable dependencies with critical flaws, while an API still permits users in Organization A to read learning data belonging to Organization B. The scan result is **useful evidence**, yet insufficient to prove the objective **only authorized users can view data** has been met.
 
-**Risk (rủi ro bảo mật)** trả lời: *Điều gì có thể xảy ra, vì sao, với khả năng và hậu quả như thế nào?* **Security assurance (bảo đảm an ninh dựa trên bằng chứng)** trả lời: *Dựa vào đâu và với mức tin cậy nào, chúng ta có thể kết luận rằng những rủi ro đó đang được kiểm soát ở mức chấp nhận được?*
+**Risk** answers: *What could go wrong, why, with what likelihood, and with what consequences?* **Security assurance** answers: *On what basis and with what level of confidence can we conclude that those risks are controlled at an acceptable level?*
 
-Security assurance không bảo đảm hệ thống tuyệt đối không thể bị tấn công. Nó tạo ra một **lập luận có thể kiểm chứng** rằng các mục tiêu bảo mật được thỏa mãn trong phạm vi, điều kiện và thời điểm xác định, nhờ yêu cầu rõ ràng, security controls phù hợp và bằng chứng đánh giá hiệu lực của chúng. Vì mối đe dọa và hệ thống luôn thay đổi, mức tin cậy ấy cũng cần được xem xét liên tục.
+Security assurance does not guarantee a system can never be attacked. It builds a **verifiable argument** that security objectives are satisfied within a defined scope, conditions, and point in time, through clear requirements, appropriate security controls, and evidence evaluating their effectiveness. Because threats and systems constantly evolve, that confidence must also be reviewed continuously.
 
-Trong chương **Tổng quan security assurance**, chủ đề này đặt nền tảng cho chương trình đánh giá liên tục: đi từ phân tích rủi ro, xác định yêu cầu và controls, đến kiểm thử, audit, xử lý phát hiện và theo dõi rủi ro còn lại trong phát triển lẫn vận hành.
+In the **Security Assurance Overview** chapter, this topic lays the foundation for a continuous evaluation program: moving from risk analysis, defining requirements and controls, to testing, audits, handling findings, and tracking residual risk across development and operations.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt *risk*, *control*, *assurance claim* và *assurance evidence*.
-2. Dùng rủi ro làm căn cứ lựa chọn yêu cầu bảo mật, controls và mức độ kiểm chứng.
-3. Nhận diện sự khác nhau giữa rủi ro ban đầu, rủi ro còn lại và sự thiếu chắc chắn về mức rủi ro.
-4. Xây dựng chuỗi truy vết từ mục tiêu bảo mật đến bằng chứng và quyết định chấp nhận hoặc xử lý rủi ro.
-5. Đề xuất hoạt động assurance xuyên suốt thiết kế, phát triển, triển khai và vận hành.
+1. Distinguish *risk*, *control*, *assurance claim*, and *assurance evidence*.
+2. Use risk as the basis for selecting security requirements, controls, and verification rigor.
+3. Recognize the difference between inherent risk, residual risk, and uncertainty about risk levels.
+4. Build a traceability chain from security objectives to evidence and decisions to accept or treat risk.
+5. Propose assurance activities across design, development, deployment, and operations.
 
-## 2. Các khái niệm cốt lõi
+## 2. Core Concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ trong nền tảng học tập |
+| Concept | Question to Answer | Example in a Learning Platform |
 |---|---|---|
-| **Asset** (tài sản) | Cái gì cần được bảo vệ? | Hồ sơ người học, điểm bài kiểm tra, token phiên, khả năng truy cập dịch vụ |
-| **Security objective** (mục tiêu) | Trạng thái bảo mật mong muốn là gì? | Chỉ người có quyền mới xem được kết quả học tập của một tổ chức |
-| **Threat** (mối đe dọa) | Tác nhân hoặc sự kiện nào có thể gây hại? | Người dùng cố truy cập hồ sơ thuộc tổ chức khác |
-| **Vulnerability/weakness** (điểm yếu) | Điều kiện nào khiến đe dọa thành hiện thực? | Backend chỉ kiểm tra đăng nhập, không kiểm tra quyền trên từng đối tượng |
-| **Risk** (rủi ro) | Kịch bản gây hại có khả năng xảy ra và tác động gì? | Rò rỉ kết quả học tập xuyên tổ chức làm mất tính bí mật và niềm tin |
-| **Security requirement** (yêu cầu) | Hệ thống phải đáp ứng tiêu chí cụ thể nào? | Mọi truy cập dữ liệu phải kiểm tra cả danh tính, vai trò và phạm vi tổ chức |
-| **Security control** (biện pháp kiểm soát) | Điều gì ngăn chặn, phát hiện hoặc xử lý sự cố? | Kiểm tra quyền tại tầng dịch vụ, ràng buộc tenant tại truy vấn dữ liệu, ghi audit log |
-| **Assurance claim** (luận điểm bảo đảm) | Chúng ta muốn chứng minh điều gì? | Không thể đọc kết quả của tenant khác thông qua API đã xác định |
-| **Evidence** (bằng chứng) | Dữ liệu nào hỗ trợ hoặc bác bỏ luận điểm? | Kết quả kiểm thử truy cập trái phép, cấu hình policy, review truy vấn, audit log |
-| **Residual risk** (rủi ro còn lại) | Sau khi áp dụng controls, còn điều gì có thể xảy ra? | Sai lệch policy ở endpoint mới hoặc lỗi cấu hình chưa được phát hiện |
+| **Asset** | What needs protection? | Learner profiles, quiz scores, session tokens, service availability |
+| **Security objective** | What is the desired security state? | Only authorized people can view a given organization's learning results |
+| **Threat** | Which actor or event could cause harm? | A user attempting to access profiles belonging to another organization |
+| **Vulnerability/weakness** | Which condition allows the threat to materialize? | Backend checks only login, omitting per-object authorization |
+| **Risk** | What harmful scenario is likely and what is its impact? | Cross-organization leakage of learning results harming confidentiality and trust |
+| **Security requirement** | Which concrete criteria must the system satisfy? | Every data access must check identity, role, and organization scope |
+| **Security control** | What prevents, detects, or handles incidents? | Service-layer permission checks, tenant constraints in data queries, audit logging |
+| **Assurance claim** | What do we want to prove? | Results of another tenant cannot be read through the defined APIs |
+| **Evidence** | What data supports or refutes the claim? | Unauthorized access test results, policy config, query review, audit logs |
+| **Residual risk** | After controls are applied, what could still happen? | Policy drift on a new endpoint or an undiscovered configuration flaw |
 
-**Risk không đồng nghĩa với vulnerability.** Một điểm yếu là điều kiện có thể bị khai thác; rủi ro mô tả *kịch bản và hậu quả trong bối cảnh tài sản, tác nhân, khả năng khai thác và controls*. Một lỗ hổng có điểm kỹ thuật cao chưa chắc tạo rủi ro kinh doanh cao trong mọi môi trường; ngược lại, một lỗi phân quyền đơn giản có thể tạo rủi ro rất cao nếu làm lộ dữ liệu nhạy cảm trên diện rộng.
+**Risk is not synonymous with vulnerability.** A weakness is a condition that can be exploited; risk describes *the scenario and consequences in the context of assets, actors, exploitability, and controls*. A vulnerability with a high technical score does not necessarily pose high business risk in every environment; conversely, a simple authorization bug can create severe risk if it exposes sensitive data broadly.
 
-**Compliance cũng không đồng nghĩa với assurance.** Việc đánh dấu đã tuân thủ một quy định hoặc checklist chỉ cung cấp một phần bằng chứng. Muốn kết luận kiểm soát hiệu quả, cần kiểm tra nó có phù hợp với mối đe dọa thực tế, được triển khai chính xác và hoạt động ổn định hay không.
+**Compliance is also not synonymous with assurance.** Checking off adherence to a regulation or checklist provides only partial evidence. To conclude a control is effective, you must verify whether it fits real threats, is implemented accurately, and operates reliably.
 
-## 3. Risk management và security assurance liên kết như thế nào?
+## 3. How Do Risk Management and Security Assurance Connect?
 
-Quản lý rủi ro (*risk management*) xác định, phân tích, ưu tiên, xử lý, theo dõi và đưa ra quyết định về rủi ro. Security assurance cung cấp mức tin cậy có căn cứ để kiểm tra các giả định và kết luận của quá trình đó. Hai hoạt động tạo thành một vòng phản hồi:
+*Risk management* identifies, analyzes, prioritizes, treats, monitors, and makes decisions regarding risk. Security assurance provides justified confidence to test the assumptions and conclusions of that process. Together, they form a feedback loop:
 
 ```mermaid
 flowchart TD
-    A["Tài sản, bối cảnh, mục tiêu bảo mật"] --> B["Nhận diện threat và điểm yếu"]
-    B --> C["Ước lượng, ưu tiên risk"]
-    C --> D["Yêu cầu và security controls"]
-    D --> E["Assurance claims và tiêu chí kiểm chứng"]
-    E --> F["Thu thập, đánh giá bằng chứng"]
-    F --> G{"Bằng chứng đủ, controls hiệu quả?"}
-    G -- "Chưa" --> H["Khắc phục, thử lại, cập nhật risk"]
+    A["Assets, context, security objectives"] --> B["Identify threats and weaknesses"]
+    B --> C["Estimate and prioritize risks"]
+    C --> D["Requirements and security controls"]
+    D --> E["Assurance claims and verification criteria"]
+    E --> F["Collect and evaluate evidence"]
+    F --> G{"Sufficient evidence, effective controls?"}
+    G -- "Not yet" --> H["Remediate, retest, update risk"]
     H --> D
-    G -- "Có" --> I["Đánh giá residual risk"]
-    I --> J{"Được người có thẩm quyền chấp nhận?"}
-    J -- "Không" --> H
-    J -- "Có" --> K["Triển khai, giám sát, tái đánh giá"]
+    G -- "Yes" --> I["Assess residual risk"]
+    I --> J{"Accepted by authorized party?"}
+    J -- "No" --> H
+    J -- "Yes" --> K["Deploy, monitor, reassess"]
     K --> B
 ```
 
-Ví dụ: một tổ chức đánh giá nguy cơ *credential stuffing* (kẻ tấn công sử dụng thông tin đăng nhập rò rỉ từ nơi khác) ở mức cao. Nhóm đặt yêu cầu hạn chế đăng nhập tự động, triển khai giới hạn tốc độ, phát hiện bất thường và xác thực đa yếu tố theo ngữ cảnh. Security assurance kiểm tra từng control qua test, cấu hình đang chạy, dữ liệu giám sát và thử nghiệm có kiểm soát. Nếu rule giới hạn tốc độ chỉ áp dụng ở một node nhưng không có hiệu lực trên toàn cụm, bằng chứng sẽ **làm thay đổi đánh giá rủi ro** và dẫn đến khắc phục.
+Example: an organization rates the risk of *credential stuffing* (attackers using credentials leaked elsewhere) as high. The team sets requirements to restrict automated logins, implements rate limiting, anomaly detection, and contextual multi-factor authentication. Security assurance checks each control via tests, live configurations, monitoring data, and controlled testing. If the rate-limiting rule applies only on a single node rather than cluster-wide, the evidence **alters the risk assessment** and drives remediation.
 
-Điểm cốt lõi: **risk quyết định cần kiểm chứng cái gì và sâu đến đâu; assurance làm sáng tỏ mức rủi ro thực sự đã được kiểm soát đến đâu**.
+Key principle: **risk dictates what needs verification and how deeply; assurance clarifies how much risk has actually been controlled**.
 
-## 4. Đánh giá rủi ro để thiết kế hoạt động assurance
+## 4. Assessing Risk to Design Assurance Activities
 
-### 4.1. Xác định phạm vi, tài sản và bối cảnh
+### 4.1. Defining Scope, Assets, and Context
 
-Không nên bắt đầu bằng một danh sách công cụ quét. Trước hết hãy ghi rõ:
+Do not start with a list of scanning tools. First state clearly:
 
-- **Hệ thống/phạm vi:** dịch vụ, API, môi trường production hoặc staging, thành phần bên thứ ba và ranh giới tin cậy.
-- **Tài sản và thuộc tính bảo mật:** *confidentiality* (bí mật), *integrity* (toàn vẹn), *availability* (sẵn sàng), cùng khả năng truy vết hay quyền riêng tư khi liên quan.
-- **Luồng dữ liệu:** dữ liệu xuất phát từ đâu, ai xử lý, lưu ở đâu và đi qua ranh giới quyền hạn nào.
-- **Tác nhân và mối đe dọa:** người dùng ngoài hệ thống, người dùng nội bộ, tài khoản bị chiếm, lỗi tích hợp, thao tác vận hành.
-- **Mức chịu đựng rủi ro:** giới hạn hậu quả hoặc mức tiếp xúc được tổ chức và chủ sở hữu rủi ro phê duyệt.
+- **System/scope:** services, APIs, production or staging environments, third-party components, and trust boundaries.
+- **Assets and security properties:** *confidentiality*, *integrity*, *availability*, plus traceability or privacy when applicable.
+- **Data flows:** where data originates, who processes it, where it is stored, and which authorization boundaries it crosses.
+- **Actors and threats:** external users, internal users, compromised accounts, integration faults, operational actions.
+- **Risk tolerance:** consequence or exposure limits approved by the organization and risk owner.
 
-Phạm vi phải nhất quán giữa nhận định rủi ro và kết quả kiểm chứng. Một bài test chạy trên staging với policy khác production không thể tự động chứng minh cấu hình production an toàn.
+Scope must stay consistent between risk statements and verification results. A test run on staging with policies differing from production cannot automatically prove production configuration is secure.
 
-### 4.2. Mô tả rủi ro thành kịch bản có thể kiểm chứng
+### 4.2. Describing Risk as a Testable Scenario
 
-Mẫu đơn giản:
+Simple template:
 
-> Do **[tác nhân/sự kiện]** khai thác **[điểm yếu/điều kiện]** tại **[tài sản/luồng dữ liệu]**, **[sự cố]** có thể xảy ra và dẫn đến **[hậu quả đối với tổ chức/người dùng]**.
+> Due to **[actor/event]** exploiting **[weakness/condition]** at **[asset/data flow]**, **[incident]** may occur and lead to **[consequences for the organization/users]**.
 
-**Mô tả yếu:** “Có rủi ro API”.
+**Weak description:** "There is an API risk."
 
-**Mô tả tốt:** “Người dùng tenant A thay đổi ID trên endpoint xem kết quả, backend thiếu kiểm tra tenant tại truy vấn dữ liệu, nên có thể đọc kết quả của tenant B, gây lộ thông tin học tập và vi phạm chính sách truy cập”.
+**Good description:** "A tenant A user alters the ID on the results-viewing endpoint; because the backend omits tenant verification in the data query, they can read tenant B's results, exposing learning data and violating access policy."
 
-Mô tả tốt cho phép biến kịch bản thành yêu cầu, test âm tính (*negative test*) và bằng chứng có thể tái hiện.
+A good description turns scenarios into requirements, *negative tests*, and reproducible evidence.
 
-### 4.3. Ước lượng likelihood và impact
+### 4.3. Estimating Likelihood and Impact
 
-Một cách phổ biến là sử dụng thang bán định lượng 1–5. Đây chỉ là **mô hình ưu tiên minh họa**, không phải xác suất đo được hay quy định chung của tiêu chuẩn.
+A common approach uses a semi-quantitative 1–5 scale. This is merely an **illustrative prioritization model**, not measured probability or a universal standard rule.
 
-| Điểm | Likelihood — khả năng xảy ra trong kỳ đánh giá | Impact — hậu quả nếu xảy ra |
+| Score | Likelihood — probability of occurring in evaluation period | Impact — consequences if it occurs |
 |---|---|---|
-| 1 | Rất hiếm; đòi hỏi điều kiện khó đạt | Không đáng kể; ảnh hưởng cục bộ, hồi phục dễ |
-| 2 | Ít khả năng; có nhiều rào cản | Thấp; ảnh hưởng hạn chế, ít gián đoạn |
-| 3 | Có thể xảy ra; có đường khai thác khả thi | Trung bình; ảnh hưởng một nhóm người dùng hoặc quy trình |
-| 4 | Dễ xảy ra; đối tượng bị phơi lộ đáng kể | Cao; gián đoạn hoặc lộ dữ liệu đáng kể |
-| 5 | Rất dễ xảy ra; nhiều tác nhân có thể khai thác | Rất cao; tác động diện rộng hoặc tổn thất nghiêm trọng |
+| 1 | Very rare; requires hard-to-meet conditions | Negligible; localized impact, easy recovery |
+| 2 | Unlikely; significant barriers exist | Low; limited impact, minimal disruption |
+| 3 | Possible; feasible exploitation path exists | Medium; affects a group of users or processes |
+| 4 | Likely; target has substantial exposure | High; significant disruption or data exposure |
+| 5 | Very likely; multiple actors can easily exploit | Very high; widespread impact or severe loss |
 
-Trong ví dụ này, `risk_score = likelihood × impact`, từ 1 đến 25. Tổ chức có thể đặt ngưỡng minh họa: **1–5 thấp**, **6–11 trung bình**, **12–19 cao**, **20–25 rất cao**. Phải ghi rõ lý do chấm điểm, nguồn dữ liệu, thời hạn xem xét, người đánh giá và cơ chế hiệu chỉnh theo thực tế.
+In this example, `risk_score = likelihood × impact`, from 1 to 25. An organization might set illustrative thresholds: **1–5 low**, **6–11 medium**, **12–19 high**, **20–25 very high**. Scoring rationale, data sources, review deadlines, assessors, and real-world calibration mechanisms must be recorded.
 
-Đừng xem điểm nhân là chân lý toán học: thang 1–5 mang tính thứ bậc; một rủi ro hiếm nhưng có hậu quả thảm họa vẫn có thể cần ưu tiên đặc biệt. Khi đủ dữ liệu có thể dùng phân tích kịch bản hoặc định lượng sâu hơn. Trong mọi trường hợp, kết quả chỉ đáng tin cậy khi các giả định được công khai.
+Do not treat multiplied scores as mathematical truth: a 1–5 scale is ordinal; a rare risk with catastrophic impact may still demand top priority. When sufficient data exists, scenario analysis or deeper quantitative methods can be used. In all cases, results are reliable only when assumptions are made explicit.
 
-### 4.4. Phân biệt inherent risk và residual risk
+### 4.4. Distinguishing Inherent Risk and Residual Risk
 
-- **Inherent risk (rủi ro ban đầu):** đánh giá trong kịch bản chưa tính tác dụng của nhóm controls đang xem xét; cách đặt giả định phải được nêu rõ.
-- **Residual risk (rủi ro còn lại):** rủi ro sau khi đã xét đến các controls được triển khai **và mức hiệu quả thực tế được chứng minh**.
-- **Uncertainty (độ bất định):** mức thiếu thông tin về likelihood, impact hoặc hiệu quả control. Không có bằng chứng kiểm chứng không đồng nghĩa rủi ro thấp.
+- **Inherent risk:** assessed in the scenario prior to accounting for the effects of the control group under consideration; how assumptions are framed must be explicitly stated.
+- **Residual risk:** risk remaining after accounting for deployed controls **and their verified actual effectiveness**.
+- **Uncertainty:** lack of information regarding likelihood, impact, or control effectiveness. Lacking verification evidence does not equate to low risk.
 
-Ví dụ có giả định minh họa:
+Illustrative hypothetical example:
 
-| ID / kịch bản | Rủi ro ban đầu | Controls dự kiến | Rủi ro còn lại *nếu control hiệu quả* | Trạng thái assurance |
+| ID / Scenario | Inherent Risk | Planned Controls | Residual Risk *If Controls Effective* | Assurance Status |
 |---|---|---|---|---|
-| R-01: truy cập dữ liệu xuyên tenant | L=3, I=5 ⇒ **15 (cao)** | Policy trên mọi API; kiểm tra tenant trong query; negative tests | L=1, I=5 ⇒ **5 (thấp)** | Chưa thể xác nhận mức 5 nếu endpoint mới chưa được test |
-| R-02: credential stuffing | L=4, I=4 ⇒ **16 (cao)** | MFA theo ngữ cảnh, rate limit phân tán, cảnh báo | L=2, I=4 ⇒ **8 (trung bình)** | Cần kiểm tra lưu lượng thực và hiệu lực trên toàn cụm |
+| R-01: cross-tenant data access | L=3, I=5 ⇒ **15 (high)** | Policy across all APIs; tenant filter in queries; negative tests | L=1, I=5 ⇒ **5 (low)** | Cannot confirm level 5 if a new endpoint is untested |
+| R-02: credential stuffing | L=4, I=4 ⇒ **16 (high)** | Contextual MFA, distributed rate limiting, alerting | L=2, I=4 ⇒ **8 (medium)** | Must verify live traffic and cluster-wide enforcement |
 
-Controls thường làm giảm khả năng xảy ra hoặc phạm vi tác động, nhưng **không có quy tắc trừ điểm tự động** từ rủi ro ban đầu. Trong R-01, mức tác động vẫn là 5 vì nếu lộ dữ liệu thì hậu quả không biến mất; mức likelihood 1 chỉ hợp lý sau khi có bằng chứng cho thấy đường khai thác đã được ngăn chặn. Khi hiệu quả chưa được xác nhận, ghi rõ *residual risk dự kiến/chưa xác minh*, không báo cáo như kết quả đã đạt.
+Controls usually reduce likelihood or impact scope, yet **there is no automatic point-deduction rule** from inherent risk. In R-01, impact remains 5 because if data leaks, consequences do not vanish; a likelihood of 1 is justified only after evidence shows exploitation paths are blocked. When effectiveness is unconfirmed, mark *expected/unverified residual risk* rather than reporting it as achieved.
 
-## 5. Biến risk thành security requirements, controls và assurance claims
+## 5. Turning Risk Into Security Requirements, Controls, and Assurance Claims
 
-Một control hữu ích phải nối trực tiếp với mục tiêu và kịch bản rủi ro. Có thể phân loại:
+A useful control links directly to objectives and risk scenarios. Controls can be categorized as:
 
-- **Preventive:** ngăn ngừa sự kiện, như xác thực, phân quyền theo đối tượng, mã hóa, cấu hình an toàn.
-- **Detective:** phát hiện bất thường hoặc vi phạm, như audit log, giám sát truy cập, cảnh báo thay đổi policy.
-- **Corrective/recovery:** giới hạn hậu quả và phục hồi, như thu hồi phiên, vá lỗi, khôi phục từ bản sao lưu, quy trình ứng phó.
-- **Compensating:** biện pháp thay thế có lý do khi chưa triển khai được control mục tiêu; phải kiểm chứng khả năng giảm cùng rủi ro chứ không chỉ ghi tên trong checklist.
+- **Preventive:** stop events from happening, such as authentication, object-level authorization, encryption, secure configuration.
+- **Detective:** spot anomalies or violations, such as audit logs, access monitoring, policy-change alerts.
+- **Corrective/recovery:** limit consequences and restore, such as session revocation, patching, backup restoration, response procedures.
+- **Compensating:** justified alternative measures when target controls cannot yet be deployed; must be verified to mitigate the same risk rather than merely listed on a checklist.
 
-Phân loại giúp bảo đảm không chỉ có một lớp phòng vệ. Ví dụ: phân quyền chặn truy cập trái phép, audit log giúp phát hiện hành vi đáng ngờ, quy trình thu hồi quyền và thông báo sự cố giúp giảm tác động sau khi phát hiện.
+Categorization helps ensure defense does not rely on a single layer. For example, authorization blocks unauthorized access, audit logs detect suspicious activity, and revocation plus incident notification limit impact after detection.
 
-### Ma trận truy vết
+### Traceability Matrix
 
-| Từ risk đến evidence | Ví dụ cho R-01: truy cập xuyên tenant |
+| From Risk to Evidence | Example for R-01: Cross-Tenant Access |
 |---|---|
-| **Risk statement** | Người dùng có thể đọc kết quả của tenant khác qua endpoint dùng ID do client cung cấp |
-| **Security objective** | Bảo vệ tính bí mật và tách biệt dữ liệu giữa các tenant |
-| **Requirement REQ-01** | Mọi API đọc kết quả phải xác thực chủ thể và kiểm tra quyền trên tổ chức lẫn đối tượng dữ liệu |
-| **Control CTRL-01** | Policy tại tầng dịch vụ và điều kiện tenant trong truy vấn dữ liệu; từ chối mặc định nếu không đủ quyền |
-| **Assurance claim CLM-01** | Với tập endpoint và vai trò đã liệt kê, tài khoản tenant A không thể đọc kết quả tenant B |
-| **Evidence EV-01** | Test tích hợp âm tính có ID đối tượng tenant B, chạy trên bản build mục tiêu, tất cả trả 403/404 theo hợp đồng API |
-| **Evidence EV-02** | Review mã nguồn/policy chứng minh mọi đường truy cập dữ liệu đều qua kiểm soát quyền |
-| **Evidence EV-03** | Kiểm tra cấu hình production và audit log cho yêu cầu bị từ chối trên môi trường tương ứng |
-| **Acceptance criterion** | Không có đường truy cập ngoài phạm vi quyền; test và review hợp lệ, đủ bao phủ; phát hiện còn mở được xử lý hoặc chấp thuận có điều kiện |
+| **Risk statement** | A user can read results of another tenant via an endpoint using a client-supplied ID |
+| **Security objective** | Protect confidentiality and data isolation between tenants |
+| **Requirement REQ-01** | Every API reading results must authenticate the subject and check permissions on both organization and data object |
+| **Control CTRL-01** | Service-layer policy and tenant predicate in data queries; default deny on insufficient privilege |
+| **Assurance claim CLM-01** | Across listed endpoints and roles, tenant A accounts cannot read tenant B results |
+| **Evidence EV-01** | Negative integration tests with tenant B object IDs, run on target build, all returning 403/404 per API contract |
+| **Evidence EV-02** | Source/policy review proving all data access paths go through authorization checks |
+| **Evidence EV-03** | Production configuration check and audit logs for denied requests in the corresponding environment |
+| **Acceptance criterion** | No access paths outside permission scope; tests and reviews valid with sufficient coverage; open findings remediated or conditionally approved |
 
-Một yêu cầu chỉ ghi “hệ thống phải an toàn” rất khó đánh giá. Yêu cầu tốt chỉ ra **đối tượng, hành vi, điều kiện, kết quả mong đợi và cách chứng minh**. Tương tự, claim “đã dùng Spring Security” chỉ nói về công nghệ, không chứng minh mọi endpoint và luồng dữ liệu đều thực thi phân quyền đúng.
+A requirement stating only "the system must be secure" is hard to evaluate. A good requirement specifies **target, behavior, conditions, expected outcome, and proof method**. Similarly, claiming "we use Spring Security" describes technology, not that every endpoint and data flow enforces authorization properly.
 
-## 6. Assurance case: lập luận và bằng chứng phải khớp
+## 6. Assurance Case: Arguments and Evidence Must Align
 
-**Assurance case** là cấu trúc nối một hoặc nhiều luận điểm bảo mật với lý do và bằng chứng xác nhận chúng, đồng thời ghi rõ phạm vi, giả định và giới hạn.
+An **assurance case** structures one or more security claims with reasons and confirming evidence, while explicitly stating scope, assumptions, and limitations.
 
-Ví dụ:
+Example:
 
 ```text
-CLAIM: Dữ liệu kết quả học tập được cô lập giữa các tenant
+CLAIM: Learning result data is isolated between tenants
   |
-  +-- ARGUMENT: Mỗi đường truy cập đều kiểm tra quyền đối tượng/tenant
-  |     +-- EVIDENCE: Ma trận API -> policy; review backend; test âm tính
+  +-- ARGUMENT: Every access path enforces object/tenant authorization
+  |     +-- EVIDENCE: API -> policy matrix; backend review; negative tests
   |
-  +-- ARGUMENT: Policy hoạt động đúng trên hệ thống triển khai
-  |     +-- EVIDENCE: Bản cấu hình; smoke test sau triển khai; audit log
+  +-- ARGUMENT: Policy operates properly on the deployed system
+  |     +-- EVIDENCE: Config file; post-deploy smoke tests; audit logs
   |
-  +-- ASSUMPTIONS: Danh mục endpoint đầy đủ; token được xác minh đúng
-  +-- LIMITATIONS: Chưa kiểm chứng integration mới với kho dữ liệu đối tác
+  +-- ASSUMPTIONS: Endpoint catalog is complete; tokens are properly verified
+  +-- LIMITATIONS: New integration with partner data warehouse not yet verified
 ```
 
-Nếu xuất hiện endpoint mới nhưng chưa có trong ma trận, claim cần được **thu hẹp hoặc tạm đánh dấu chưa chứng minh**, dù các test hiện tại đều xanh. Đây là khác biệt quan trọng giữa *đã thực hiện test* và *có đủ cơ sở kết luận an toàn*.
+If a new endpoint appears that is not yet in the matrix, the claim must be **narrowed or temporarily marked unverified**, even if all existing tests are green. This is the crucial difference between *having run tests* and *having sufficient basis to conclude security*.
 
-### Đánh giá chất lượng evidence
+### Evaluating Evidence Quality
 
-| Tiêu chí | Câu hỏi kiểm chứng | Dấu hiệu bằng chứng yếu |
+| Criterion | Verification Question | Signs of Weak Evidence |
 |---|---|---|
-| **Relevance — liên quan** | Có thực sự kiểm tra claim và rủi ro được nêu? | Scan dependency được dùng để chứng minh quyền truy cập đúng |
-| **Coverage — độ bao phủ** | Có đủ vai trò, đường đi, biên dữ liệu, API và môi trường? | Chỉ kiểm thử một endpoint trong nhiều endpoint tương tự |
-| **Correctness — đúng đắn** | Phương pháp, expected result, dữ liệu test có đáng tin? | Test chỉ kiểm tra status 200 mà bỏ qua dữ liệu trả về |
-| **Freshness — tính cập nhật** | Bằng chứng áp dụng cho phiên bản và cấu hình đang chạy? | Pen test từ phiên bản cũ sau khi kiến trúc đã đổi |
-| **Integrity & provenance — toàn vẹn và nguồn gốc** | Ai tạo, khi nào, với bản build nào, kết quả có thể bị sửa? | Ảnh chụp màn hình không có commit, thời gian hay môi trường |
-| **Independence — tính độc lập phù hợp** | Mức độ đánh giá khách quan có tương ứng độ nghiêm trọng? | Người xây dựng control tự xác nhận mà không có phản biện với rủi ro trọng yếu |
-| **Repeatability — tái thực hiện** | Có thể chạy lại hoặc đối chiếu một cách nhất quán? | Kết luận thủ công không ghi điều kiện, bước test và đầu ra |
+| **Relevance** | Does it actually test the stated claim and risk? | Dependency scan used to prove access permissions are correct |
+| **Coverage** | Are enough roles, paths, data boundaries, APIs, and environments covered? | Testing only one endpoint out of many similar endpoints |
+| **Correctness** | Are methodology, expected results, and test data trustworthy? | Test checks only status 200 while ignoring returned data |
+| **Freshness** | Does evidence apply to the currently running version and configuration? | Pentest from an old version after architecture changed |
+| **Integrity & provenance** | Who created it, when, on which build, and could results be altered? | Screenshot lacking commit, timestamp, or environment |
+| **Appropriate independence** | Does objectivity match severity? | Control builder self-approves without scrutiny on a material risk |
+| **Repeatability** | Can it be rerun or reconciled consistently? | Manual conclusion missing conditions, test steps, and outputs |
 
-Không có một loại evidence nào đủ cho mọi claim. **Tài liệu thiết kế** cho thấy ý định; **source review và cấu hình** cho thấy triển khai; **automated test, kiểm thử độc lập** cho thấy hành vi trong điều kiện đã thử; **monitoring/audit log** cho thấy một phần hành vi thực tế theo thời gian. Chúng bổ sung cho nhau và đều có giới hạn.
+No single type of evidence suffices for every claim. **Design documents** show intent; **source reviews and configs** show implementation; **automated tests and independent testing** show behavior under tested conditions; **monitoring/audit logs** show partial live behavior over time. They complement one another and each carries limits.
 
-Một bộ bằng chứng tốt thường chứa: ID claim/control, phiên bản và commit của thành phần, môi trường, thời điểm chạy, phạm vi test, người hoặc hệ thống thực hiện, kết quả kỳ vọng/thực tế, link artifact, phát hiện còn mở và người phê duyệt quyết định.
+A strong evidence bundle typically includes: claim/control IDs, component version and commit, environment, execution timestamp, test scope, executing person or system, expected/actual outcomes, artifact links, open findings, and decision approver.
 
-## 7. Ví dụ xuyên suốt: bảo vệ kết quả học tập trên nền tảng Java
+## 7. End-to-End Example: Protecting Learning Results on a Java Platform
 
-Giả sử một nền tảng học tập Java phục vụ nhiều tổ chức. Backend dùng Spring Boot; API trả kết quả bài kiểm tra cho người học và giảng viên. Mỗi kết quả thuộc đúng một `tenant_id`. Tổ chức lo ngại người dùng đổi tham số `tenantId` hoặc `learnerId` trong URL để truy cập kết quả ngoài phạm vi quyền.
+Suppose a Java learning platform serves multiple organizations. The backend uses Spring Boot; an API returns quiz results to learners and instructors. Every result belongs to exactly one `tenant_id`. The organization is concerned that a user might modify `tenantId` or `learnerId` parameters in the URL to access out-of-scope results.
 
-### 7.1. Risk và tiêu chí kiểm soát
+### 7.1. Risk and Control Criteria
 
-- **Tài sản:** kết quả học tập cá nhân và dữ liệu tổ chức.
-- **Threat:** người dùng đã xác thực thử ID thuộc tenant khác; token bị lạm dụng cũng là trường hợp cần xem xét.
-- **Điểm yếu giả định:** backend dựa vào ID do client cung cấp mà không so với phạm vi tenant trong danh tính và chính sách truy cập.
-- **Impact:** lộ dữ liệu, sai lệch ranh giới tổ chức, khiếu nại và chi phí ứng phó.
-- **Mục tiêu:** không trả dữ liệu của tenant B cho tài khoản chỉ có quyền ở tenant A.
-- **Controls:** xác minh token, kiểm tra quyền trong service layer, ràng buộc tenant trong truy vấn, kiểm thử âm tính, ghi log truy cập bị từ chối.
+- **Asset:** personal learning results and organizational data.
+- **Threat:** authenticated user tries IDs belonging to another tenant; token abuse must also be considered.
+- **Assumed weakness:** backend relies on client-supplied IDs without comparing against tenant scope in identity and access policy.
+- **Impact:** data exposure, breached organizational boundaries, complaints, and incident response costs.
+- **Objective:** never return tenant B data to an account authorized only in tenant A.
+- **Controls:** token verification, service-layer permission checks, tenant constraint in queries, negative testing, logging denied access.
 
-Trong Spring Security, annotation ở tầng service có thể diễn đạt yêu cầu (minh họa, chưa phải cấu hình hoàn chỉnh):
+In Spring Security, a service-layer annotation can express the requirement (illustrative, not a complete configuration):
 
 ```java
 @PreAuthorize("@tenantAccess.canReadResults(authentication, #tenantId, #learnerId)")
 public ResultDto getResult(String tenantId, String learnerId) {
-    // Repository vẫn phải lọc theo tenantId đã được kiểm tra.
+    // Repository must still filter by the verified tenantId.
     return resultRepository.findForTenantAndLearner(tenantId, learnerId)
         .orElseThrow(ResultNotFoundException::new);
 }
 ```
 
-Điều kiện `canReadResults(...)` phải dựa trên danh tính và quyền được **xác minh phía server**, không tin một claim hoặc header tùy ý từ client. Method security phải được bật và bao phủ đúng luồng gọi; truy vấn dữ liệu phải duy trì phạm vi tenant. Cần xét cả API xuất báo cáo, truy vấn batch, cache và tác vụ nền có thể bỏ qua service method. Đây là những giả định phải kiểm chứng trong assurance.
+The `canReadResults(...)` condition must rely on identity and permissions **verified server-side**, never trusting an arbitrary claim or header from the client. Method security must be enabled and properly cover call flows; data queries must preserve tenant scope. Report-export APIs, batch queries, caches, and background jobs that could bypass service methods must also be examined. These are assumptions that assurance must verify.
 
-### 7.2. Chuyển thành test có thể thu thập evidence
+### 7.2. Translating Into Evidence-Collecting Tests
 
-| Tình huống | Kết quả mong đợi | Bằng chứng |
+| Scenario | Expected Outcome | Evidence |
 |---|---|---|
-| Người học tenant A đọc kết quả của chính họ | Thành công theo quyền và hợp đồng API | Integration test với identity A và dữ liệu A |
-| Người học tenant A đọc kết quả người học tenant B | Bị từ chối hoặc che giấu tài nguyên đúng chính sách | Negative integration test; xác nhận không có dữ liệu B trong body |
-| Giảng viên A đọc kết quả của người học A mà họ được phân quyền | Thành công trong phạm vi quyền được cấp | Test kết hợp vai trò, tổ chức và quan hệ với người học |
-| Giảng viên A cố đọc dữ liệu B dù đổi ID trong URL | Bị từ chối | Test đổi `tenantId` và `learnerId` cùng lúc và từng biến |
-| Endpoint export hoặc batch được thêm sau này | Cùng chính sách cô lập dữ liệu | API inventory, review endpoint mới, test regression |
-| Một yêu cầu bị từ chối khi chạy production | Không lộ dữ liệu, sự kiện có thể truy vết an toàn | Log có correlation ID, loại hành động, kết quả; không ghi token/dữ liệu bí mật |
+| Tenant A learner reads own results | Succeeds per permissions and API contract | Integration test with identity A and data A |
+| Tenant A learner reads tenant B learner's results | Denied or resource hidden per policy | Negative integration test; confirm no B data in body |
+| Tenant A instructor reads assigned tenant A learner's results | Succeeds within granted scope | Test combining role, organization, and learner relationship |
+| Tenant A instructor tries reading B data by altering URL IDs | Denied | Tests altering `tenantId` and `learnerId` together and separately |
+| Export or batch endpoint added later | Same data-isolation policy | API inventory, new endpoint review, regression tests |
+| Denied request in production | No data leaked; event safely traceable | Log with correlation ID, action type, result; no tokens/secrets logged |
 
-Test âm tính phải kiểm tra cả **mã trạng thái và nội dung trả về**. Hệ thống có thể chọn HTTP 403 hoặc 404 tùy chính sách tránh tiết lộ tài nguyên; điều quyết định là không trả dữ liệu ngoài phạm vi quyền và hành vi đúng hợp đồng đã công bố.
+Negative tests must check both **status code and response payload**. A system may choose HTTP 403 or 404 depending on resource-enumeration policy; the decisive factor is returning no out-of-scope data and behaving per the published contract.
 
-### 7.3. Risk register và kế hoạch evidence
+### 7.3. Risk Register and Evidence Plan
 
-Một bản ghi tối thiểu có thể được quản lý như YAML hoặc trong công cụ theo dõi rủi ro:
+A minimal record can be managed in YAML or a risk tracking tool:
 
 ```yaml
 id: R-01
-scenario: "Tenant A đọc kết quả học tập thuộc tenant B qua API"
-asset: "Kết quả học tập theo tenant"
-owner: "Chủ sở hữu dịch vụ kết quả học tập"
+scenario: "Tenant A reads learning results belonging to tenant B via API"
+asset: "Tenant-scoped learning results"
+owner: "Learning Results Service Owner"
 inherent_risk:
   likelihood: 3
   impact: 5
   score: 15
 controls:
   - id: CTRL-01
-    description: "Kiểm tra quyền theo đối tượng và tenant"
+    description: "Object and tenant-level permission check"
   - id: CTRL-02
-    description: "Lọc tenant tại truy vấn dữ liệu"
+    description: "Tenant filtering in data queries"
 assurance:
   claim: "CLM-01"
-  criteria: "Không có đọc xuyên tenant ở toàn bộ API trong phạm vi"
+  criteria: "No cross-tenant reads across any in-scope API"
   evidence_required:
-    - "Danh mục endpoint và mapping chính sách"
-    - "Negative integration tests theo vai trò và tenant"
-    - "Review query, cấu hình và smoke test sau triển khai"
+    - "Endpoint catalog and policy mapping"
+    - "Negative integration tests across roles and tenants"
+    - "Query, config review, and post-deploy smoke tests"
   evidence_status: "PARTIAL"
 residual_risk:
   estimated_score_if_controls_verified: 5
   status: "UNVERIFIED"
-next_action: "Bổ sung test cho endpoint export và đánh giá lại"
+next_action: "Add tests for export endpoint and reassess"
 ```
 
-Ví dụ này **không khẳng định hệ thống thực đã đạt score 5**. Trường `evidence_status: PARTIAL` và `status: UNVERIFIED` cho thấy còn thiếu kiểm chứng. Người quản lý rủi ro chỉ nên ra quyết định với bối cảnh, giả định và khoảng trống minh bạch.
+This example **does not claim the system actually achieved a score of 5**. `evidence_status: PARTIAL` and `status: UNVERIFIED` show verification is still incomplete. Risk managers should decide only with transparent context, assumptions, and gaps.
 
-### 7.4. Khi evidence không đạt
+### 7.4. When Evidence Fails
 
-Giả sử test phát hiện endpoint export không kiểm tra tenant. Hành động đúng gồm:
+Suppose tests reveal the export endpoint lacks tenant checks. Proper action includes:
 
-1. Tạo finding liên kết `R-01`, `CTRL-01` và `CLM-01`; ghi đường khai thác, phạm vi, tác động và bằng chứng tái hiện.
-2. Xử lý nguy cơ trước mắt theo độ nghiêm trọng (chẳng hạn vô hiệu hóa tạm export hoặc giới hạn truy cập), phân công người chịu trách nhiệm và hạn xử lý.
-3. Sửa logic phân quyền và truy vấn; thêm regression test cho lớp endpoint tương tự.
-4. Kiểm chứng lại trên bản build và môi trường phù hợp, lưu artifact để truy vết.
-5. Đánh giá lại likelihood/residual risk, cập nhật claim và trình quyết định chấp nhận khi các điều kiện đã đủ.
+1. Create a finding linked to `R-01`, `CTRL-01`, and `CLM-01`; record exploit path, scope, impact, and reproducible evidence.
+2. Address immediate danger per severity (e.g., temporarily disable export or restrict access), assign an accountable person and deadline.
+3. Fix authorization and query logic; add regression tests for similar endpoint classes.
+4. Re-verify on the appropriate build and environment, saving artifacts for traceability.
+5. Reassess likelihood/residual risk, update the claim, and submit an acceptance decision once conditions are met.
 
-Đóng ticket vì code đã merge là chưa đủ: **finding được đóng khi hiệu lực sửa lỗi đã được xác minh**, hoặc còn tồn tại theo một quyết định ngoại lệ được phê duyệt rõ ràng.
+Closing a ticket because code merged is insufficient: **a finding is closed when fix effectiveness is verified**, or remains open under an explicitly approved exception decision.
 
-## 8. Ưu tiên assurance theo mức rủi ro
+## 8. Prioritizing Assurance by Risk Level
 
-Nguồn lực đánh giá có hạn, vì vậy độ sâu và tần suất assurance nên tương xứng với:
+Evaluation resources are finite, so assurance depth and cadence should scale with:
 
-- **Mức độ nghiêm trọng và phạm vi ảnh hưởng:** tài sản nhạy cảm, dữ liệu diện rộng, khả năng gián đoạn dịch vụ.
-- **Khả năng phơi lộ:** API Internet-facing, quyền cao, tích hợp bên thứ ba, bề mặt tấn công mới.
-- **Độ bất định:** kiến trúc chưa được kiểm chứng, thiếu test, thiếu quan sát, control mới triển khai.
-- **Tần suất thay đổi:** chính sách phân quyền, IAM, hạ tầng và endpoint biến động liên tục.
-- **Độ tin cậy của evidence hiện có:** test có bao phủ không, kết quả có mới và gắn với phiên bản đang chạy không.
+- **Severity and blast radius:** sensitive assets, broad data exposure, service disruption potential.
+- **Exposure:** Internet-facing APIs, high privileges, third-party integrations, new attack surfaces.
+- **Uncertainty:** unverified architecture, missing tests, lack of observability, newly deployed controls.
+- **Rate of change:** constantly shifting authorization policies, IAM, infrastructure, and endpoints.
+- **Reliability of existing evidence:** do tests cover it, are results fresh and tied to the running version?
 
-| Tình huống minh họa | Hoạt động assurance tương xứng |
+| Illustrative Situation | Proportional Assurance Activity |
 |---|---|
-| Thay đổi nội dung tĩnh, không ảnh hưởng đường truy cập hay dữ liệu nhạy cảm | Review thay đổi; chạy bộ kiểm thử nền phù hợp |
-| Sửa policy truy cập dữ liệu nhiều tenant | Threat-model delta, review độc lập, test quyền âm tính và regression, xác minh deployment |
-| Thêm dịch vụ xác thực hoặc tích hợp identity provider | Kiểm tra thiết kế, token validation, cấu hình, kịch bản tấn công, test tích hợp và vận hành |
-| Phát hiện truy cập trái phép hoặc control quan trọng thất bại | Điều tra, giảm thiểu ngay, mở rộng kiểm thử, đánh giá lại risk và bằng chứng trước khi đóng finding |
+| Static content change affecting no access paths or sensitive data | Change review; run appropriate baseline test suite |
+| Modifying multi-tenant data access policy | Threat-model delta, independent review, negative and regression permission tests, deployment verification |
+| Adding authentication service or identity provider integration | Design review, token validation, configuration, attack scenarios, integration and operational tests |
+| Unauthorized access detected or critical control fails | Investigate, mitigate immediately, expand testing, reassess risk and evidence before closing finding |
 
-**Risk-based assurance không có nghĩa bỏ hẳn kiểm tra với phần được chấm “thấp”.** Các kiểm soát nền như quản lý dependency, quản lý secret, logging, backup và kiểm soát thay đổi vẫn cần duy trì. Phân loại rủi ro giúp chọn mức độ đánh giá bổ sung và mức độc lập cần thiết.
+**Risk-based assurance does not mean skipping checks on items scored "low."** Baseline controls like dependency management, secret management, logging, backups, and change control must still be maintained. Risk classification helps determine extra assessment depth and required independence.
 
-## 9. Tích hợp assurance liên tục vào SDLC và vận hành
+## 9. Integrating Assurance Continuously Into SDLC and Operations
 
-| Giai đoạn | Hoạt động risk | Hoạt động assurance | Artifact nên lưu |
+| Stage | Risk Activities | Assurance Activities | Artifacts to Retain |
 |---|---|---|---|
-| Khởi tạo/yêu cầu | Xác định tài sản, bối cảnh, risk appetite, kịch bản quan trọng | Rà soát yêu cầu an ninh và tiêu chí chấp nhận có thể test | Risk register, requirements, owner |
-| Thiết kế | Phân tích trust boundary, threat modeling, lựa chọn control | Review kiến trúc, kiểm tra mô hình phân quyền và giả định | Sơ đồ data flow, quyết định thiết kế, claim |
-| Phát triển | Đánh giá risk khi thay đổi mã, dependency, API | Code review, static analysis, dependency/secret scan, unit và integration tests | Kết quả pipeline gắn commit, coverage của kịch bản |
-| Trước phát hành | Ước lượng residual risk, xử lý finding trọng yếu | Security regression, dynamic test phù hợp, đối chiếu cấu hình và bằng chứng | Release evidence, danh sách finding và quyết định |
-| Vận hành | Theo dõi thay đổi đe dọa, cấu hình, tấn công và tác động | Alert, audit log, posture/config checks, exercise khôi phục, review quyền | Dashboard, log, kết quả diễn tập, risk review |
-| Khi có sự cố/ngoại lệ | Cập nhật likelihood, impact và phạm vi ảnh hưởng | Điều tra nguyên nhân, đánh giá controls thất bại, retest | Incident record, corrective action, evidence mới |
+| Initiation/requirements | Identify assets, context, risk appetite, key scenarios | Review security requirements and testable acceptance criteria | Risk register, requirements, owner |
+| Design | Analyze trust boundaries, threat modeling, select controls | Architecture review, verify permission model and assumptions | Data flow diagrams, design decisions, claims |
+| Development | Assess risk on changes to code, dependencies, APIs | Code review, static analysis, dependency/secret scans, unit & integration tests | Pipeline results tied to commits, scenario coverage |
+| Pre-release | Estimate residual risk, handle material findings | Security regression, appropriate dynamic tests, reconcile configs and evidence | Release evidence, finding list and decisions |
+| Operations | Monitor changes in threats, configs, attacks, and impact | Alerts, audit logs, posture/config checks, recovery exercises, access reviews | Dashboards, logs, drill results, risk reviews |
+| Upon incident/exception | Update likelihood, impact, and blast radius | Root-cause investigation, assess failed controls, retest | Incident records, corrective actions, new evidence |
 
-Tự động hóa thích hợp cho những điều kiện có thể lặp lại: build không đạt nếu test phân quyền trọng yếu thất bại, dependency xuất hiện rủi ro vượt ngưỡng theo policy, hoặc cấu hình lệch chuẩn đã phê duyệt. Tuy nhiên, pipeline xanh không thay thế đánh giá thiết kế và threat modeling; nhiều sai lệch về nghiệp vụ, phân quyền, ranh giới tin cậy vẫn cần phân tích có ngữ cảnh.
+Automation suits repeatable conditions: failing builds when critical authorization tests fail, when dependencies exceed policy risk thresholds, or when configurations drift from approved baselines. However, a green pipeline does not replace design reviews and threat modeling; many business, authorization, and trust-boundary flaws still require contextual analysis.
 
-### Trigger để phải tái đánh giá
+### Triggers Requiring Reassessment
 
-Một kết luận assurance có “hạn sử dụng” gắn với bối cảnh. Cần xem xét lại khi thay đổi API, role, luồng dữ liệu, nhà cung cấp, cách triển khai, dependency hoặc khi phát hiện tấn công, lỗi kiểm soát và yêu cầu mới. Có thể kết hợp **chu kỳ cố định** (theo mức rủi ro) với **trigger theo sự kiện** để tránh dựa mãi vào bằng chứng cũ.
+An assurance conclusion has an "expiration" tied to context. Re-evaluate when APIs, roles, data flows, vendors, deployment methods, or dependencies change, or when attacks, control failures, or new requirements emerge. You can combine **fixed cadences** (by risk level) with **event-driven triggers** to avoid relying indefinitely on stale evidence.
 
-## 10. Risk treatment, risk acceptance và trách nhiệm
+## 10. Risk Treatment, Risk Acceptance, and Accountability
 
-Sau khi đánh giá, người có thẩm quyền có thể lựa chọn:
+After evaluation, authorized decision-makers may choose:
 
-1. **Mitigate/Reduce:** giảm likelihood hoặc impact bằng controls và xác minh hiệu quả.
-2. **Avoid:** bỏ hoạt động hoặc thiết kế tạo ra rủi ro không thể chấp nhận.
-3. **Transfer/Share:** phân chia một phần hậu quả hoặc trách nhiệm theo hợp đồng, bảo hiểm hay nhà cung cấp; **không làm rủi ro kỹ thuật tự biến mất**.
-4. **Accept:** chấp thuận phần rủi ro còn lại trong giới hạn thẩm quyền, có ghi lý do, thời hạn, điều kiện và cơ chế rà soát.
+1. **Mitigate/Reduce:** lower likelihood or impact via controls and verify effectiveness.
+2. **Avoid:** eliminate the activity or design creating unacceptable risk.
+3. **Transfer/Share:** shift part of consequences or responsibility via contracts, insurance, or vendors; **does not make technical risk disappear on its own**.
+4. **Accept:** approve remaining residual risk within authorized limits, recording rationale, duration, conditions, and review mechanisms.
 
-**Risk owner** chịu trách nhiệm quyết định xử lý/chấp nhận theo thẩm quyền của tổ chức. **Engineering/control owner** triển khai và vận hành control; **security/assurance** hỗ trợ đánh giá, kiểm chứng và phản biện; **audit** có thể đánh giá độc lập tùy mô hình quản trị. Không nên để cùng một cá nhân tự tạo, tự xác nhận và tự chấp thuận rủi ro nghiêm trọng mà không có cơ chế kiểm tra phù hợp.
+The **risk owner** is responsible for treatment/acceptance decisions per organizational authority. **Engineering/control owners** implement and operate controls; **security/assurance** supports evaluation, verification, and challenge; **audit** can perform independent evaluation depending on governance model. One individual should not single-handedly build, verify, and accept a critical risk without appropriate checks and balances.
 
-Biên bản risk acceptance cần nêu ít nhất: ID kịch bản, phạm vi, mức rủi ro còn lại và giả định, bằng chứng hiện có/thiếu, controls bù đắp, nguyên nhân chưa xử lý triệt để, người phê duyệt, ngày hết hạn và trigger đánh giá lại. **Ngoại lệ không có ngày rà soát** dễ trở thành lỗ hổng kéo dài.
+A risk acceptance record should specify at minimum: scenario ID, scope, residual risk level and assumptions, available/missing evidence, compensating controls, reason full remediation was deferred, approver, expiration date, and reassessment triggers. **Exceptions without review dates** easily turn into permanent vulnerabilities.
 
-### Khi nào chưa nên chấp nhận?
+### When Not to Accept Yet
 
-- Chưa xác định rõ tài sản, hệ thống hoặc người chịu trách nhiệm.
-- Đánh giá residual risk chỉ dựa trên việc control “đã có trong thiết kế”, chưa kiểm chứng hoạt động.
-- Phát hiện nghiêm trọng chưa có biện pháp giảm thiểu, chủ sở hữu hoặc kế hoạch xử lý.
-- Bằng chứng cũ, thiếu phạm vi production hoặc xung đột với dữ liệu vận hành.
-- Quyết định nằm ngoài risk appetite hoặc vượt thẩm quyền người phê duyệt.
+- Asset, system, or accountable owner is not clearly identified.
+- Residual risk rating relies solely on a control "existing in design," without operational verification.
+- Critical findings lack mitigation, owners, or remediation plans.
+- Evidence is stale, lacks production scope, or conflicts with operational data.
+- Decision falls outside risk appetite or exceeds the approver's authority.
 
-Khi chưa đủ dữ liệu, nên ghi trạng thái **chưa xác minh**, bổ sung đánh giá và quyết định giảm thiểu tạm thời phù hợp; không tự động đổi nhãn rủi ro thành “đã chấp nhận”.
+When data is insufficient, mark status as **unverified**, perform supplementary evaluation, and decide on appropriate temporary mitigations; never automatically flip a risk label to "accepted."
 
-## 11. Các sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm? | Cách khắc phục |
+| Mistake | Why Is It Dangerous? | Remediation |
 |---|---|---|
-| Xem danh sách công cụ scan là toàn bộ assurance | Bỏ sót lỗi business logic, authorization và luồng dữ liệu | Bắt đầu từ risk scenario/claim rồi chọn phương pháp kiểm chứng |
-| Dùng số lượng test pass làm “điểm an toàn” | Test có thể không bao phủ đường khai thác thực | Theo dõi độ bao phủ theo risk, role, API và trust boundary |
-| Giảm điểm risk chỉ vì đã cài control | Control có thể cấu hình sai hoặc không hoạt động trên production | Dùng evidence hiệu lực; phân biệt dự kiến và đã xác minh |
-| Chỉ kiểm chứng ở thời điểm release | Drift, thay đổi quyền hoặc mối đe dọa mới có thể làm kết luận lỗi thời | Theo dõi liên tục và tái đánh giá theo trigger |
-| Chấp nhận risk không có owner hoặc thời hạn | Không ai theo dõi ngoại lệ và phát hiện trở nên tồn đọng | Gắn owner, thời hạn, điều kiện và trigger hết hiệu lực |
-| Tin rằng chứng nhận tuân thủ đồng nghĩa hệ thống an toàn tuyệt đối | Compliance chỉ phản ánh phạm vi và tiêu chí đánh giá nhất định | Đối chiếu bằng chứng với mục tiêu và rủi ro riêng của hệ thống |
+| Treating a list of scan tools as full assurance | Misses business logic, authorization, and data flow flaws | Start from risk scenarios/claims, then choose verification methods |
+| Using passing test counts as a "security score" | Tests may fail to cover actual exploit paths | Track coverage by risk, role, API, and trust boundary |
+| Lowering risk scores simply because a control was installed | Controls may be misconfigured or inactive in production | Use effectiveness evidence; distinguish planned from verified |
+| Verifying only at release time | Drift, permission changes, or new threats can make conclusions stale | Monitor continuously and reassess on triggers |
+| Accepting risks without owners or deadlines | Nobody tracks exceptions and findings become permanent backlog | Attach owner, deadline, conditions, and expiration triggers |
+| Believing compliance certification means absolute security | Compliance reflects only specific scope and assessment criteria | Reconcile evidence against the system's specific objectives and risks |
 
-## 12. Checklist áp dụng cho một thay đổi có ảnh hưởng bảo mật
+## 12. Checklist for a Security-Affecting Change
 
-Trước khi thông qua một thay đổi liên quan đến dữ liệu, quyền truy cập hoặc hạ tầng, người phụ trách có thể tự hỏi:
+Before approving a change affecting data, access permissions, or infrastructure, the responsible person can ask:
 
-- [ ] Đã xác định tài sản, bối cảnh và risk owner?
-- [ ] Kịch bản rủi ro mô tả cụ thể tác nhân, điểm yếu, sự kiện và hậu quả?
-- [ ] Đã ghi giả định cho likelihood/impact và mức độ bất định?
-- [ ] Có yêu cầu bảo mật đo được và mapping đến controls?
-- [ ] Mỗi claim quan trọng có tiêu chí chấp nhận và evidence phù hợp?
-- [ ] Evidence gắn phiên bản, môi trường, thời điểm, phạm vi, nguồn tạo và kết quả?
-- [ ] Các trường hợp âm tính, biên quyền và đường đi thay thế đã được xem xét?
-- [ ] Findings có severity, owner, hạn xử lý và kết quả retest?
-- [ ] Residual risk dựa trên hiệu lực control đã kiểm chứng?
-- [ ] Quyết định xử lý/chấp nhận đúng thẩm quyền, có lịch hoặc trigger tái đánh giá?
+- [ ] Are assets, context, and risk owner identified?
+- [ ] Does the risk scenario specify actor, weakness, event, and consequences?
+- [ ] Are assumptions for likelihood/impact and uncertainty documented?
+- [ ] Are there measurable security requirements mapped to controls?
+- [ ] Does each critical claim have acceptance criteria and suitable evidence?
+- [ ] Is evidence tied to version, environment, timestamp, scope, provenance, and outcome?
+- [ ] Have negative cases, permission boundaries, and alternative paths been considered?
+- [ ] Do findings have severity, owner, due date, and retest results?
+- [ ] Is residual risk based on verified control effectiveness?
+- [ ] Are treatment/acceptance decisions made under proper authority, with review schedule or reassessment triggers?
 
-Checklist là công cụ hỗ trợ nhớ việc; **chất lượng kết luận vẫn phụ thuộc tính đúng đắn và đầy đủ của bằng chứng đối với từng kịch bản rủi ro**.
+A checklist aids memory; **conclusion quality still depends on the accuracy and completeness of evidence for each risk scenario**.
 
-## 13. Câu hỏi tự ôn tập
+## 13. Self-Review Questions
 
-1. Vì sao “không có kết quả cảnh báo từ SAST” không đủ để chứng minh API đã ngăn truy cập dữ liệu xuyên tenant?
-2. Với một control đã triển khai nhưng chưa kiểm chứng trên production, nên ghi nhận residual risk và assurance status thế nào?
-3. Một bản kết quả pen test sáu tháng trước còn phù hợp khi nhóm vừa thay identity provider và bổ sung endpoint export không? Cần evidence bổ sung gì?
-4. Trường hợp nào rủi ro có likelihood thấp nhưng impact rất cao vẫn phải được ưu tiên assurance?
-5. Nếu một negative test phát hiện lỗi phân quyền, cần những điều kiện nào để đóng finding và cập nhật risk register?
+1. Why is "no alerts from SAST" insufficient to prove an API prevents cross-tenant data access?
+2. For a control deployed but not yet verified in production, how should residual risk and assurance status be recorded?
+3. Is a six-month-old pentest report still valid after the team swaps identity providers and adds an export endpoint? What supplementary evidence is required?
+4. When must a risk with low likelihood yet very high impact still receive high assurance priority?
+5. If a negative test uncovers an authorization bug, what conditions are needed to close the finding and update the risk register?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Risk** nêu kịch bản có thể gây hại, mức độ ưu tiên và giới hạn tổ chức có thể chịu đựng.
-- **Security assurance** đưa ra kết luận có phạm vi và bằng chứng về việc requirements/controls kiểm soát các kịch bản đó đến đâu.
-- Một chuỗi truy vết hữu ích là **risk → objective/requirement → control → claim → evidence → residual risk → decision → monitoring**.
-- Bằng chứng phải liên quan, đủ bao phủ, đúng, cập nhật, truy vết được và có mức độc lập tương xứng.
-- Assurance là hoạt động **liên tục theo thay đổi và rủi ro**, không phải một lần kiểm tra để khẳng định hệ thống an toàn vĩnh viễn.
+- **Risk** states harmful scenarios, priority levels, and organizational tolerance limits.
+- **Security assurance** delivers scoped, evidence-backed conclusions on how well requirements/controls manage those scenarios.
+- A useful traceability chain is **risk → objective/requirement → control → claim → evidence → residual risk → decision → monitoring**.
+- Evidence must be relevant, sufficiently scoped, accurate, fresh, traceable, and have proportional independence.
+- Assurance is a **continuous activity following change and risk**, not a one-time check claiming eternal security.
 
-### Tài liệu tham khảo định hướng
+### Reference Guidance
 
-- **NIST SP 800-30 Rev. 1 — Guide for Conducting Risk Assessments:** phương pháp xác định và đánh giá rủi ro bảo mật.
-- **NIST SP 800-53 Rev. 5 — Security and Privacy Controls for Information Systems and Organizations:** thư viện controls để lựa chọn và đánh giá theo bối cảnh.
-- **ISO/IEC 27005 — Information security risk management:** hướng dẫn quản lý rủi ro an toàn thông tin.
-- **OWASP ASVS — Application Security Verification Standard:** danh mục yêu cầu/kiểm chứng có thể tham chiếu khi xây dựng tiêu chí assurance cho ứng dụng web.
+- **NIST SP 800-30 Rev. 1 — Guide for Conducting Risk Assessments:** methodology for identifying and assessing security risks.
+- **NIST SP 800-53 Rev. 5 — Security and Privacy Controls for Information Systems and Organizations:** control library for contextual selection and evaluation.
+- **ISO/IEC 27005 — Information security risk management:** guidance on information security risk management.
+- **OWASP ASVS — Application Security Verification Standard:** requirements/verification catalog usable when defining web application assurance criteria.
 
-Các tài liệu trên cung cấp khung tham khảo; mức rủi ro, cách chấm điểm và ngưỡng chấp nhận trong bài là **ví dụ minh họa**, cần được tổ chức xác định lại theo hệ thống, quy định và bối cảnh riêng.
+The documents above provide reference frameworks; risk levels, scoring methods, and acceptance thresholds in this lesson are **illustrative examples** and must be defined by each organization based on its specific system, regulations, and context.

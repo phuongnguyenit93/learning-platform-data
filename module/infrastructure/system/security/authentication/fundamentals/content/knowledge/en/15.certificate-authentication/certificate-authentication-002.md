@@ -1,58 +1,58 @@
-# Client certificate — Xác thực client bằng chứng chỉ số
+# Client Certificate — Client Authentication with Digital Certificates
 
-> **Chương:** Certificate authentication  
-> **Chủ đề:** Client certificate
+> **Chapter:** Certificate authentication  
+> **Topic:** Client certificate
 
-**Client certificate** là chứng chỉ số mà một client trình bày để chứng minh danh tính của mình với server. Trong HTTPS thông thường, client xác minh chứng chỉ của server; với **mutual TLS (mTLS)**, server còn yêu cầu và kiểm tra chứng chỉ của client. Client phải chứng minh đang kiểm soát khóa riêng tương ứng trong quá trình bắt tay TLS. Vì vậy, xác thực client bằng chứng chỉ không phải là gửi một tệp chứng chỉ lên API, mà là kết hợp **chuỗi chứng chỉ đáng tin cậy, danh tính kỳ vọng và proof of possession** trong một giao thức bảo mật.
+A **client certificate** is a digital certificate presented by a client to prove its identity to a server. In standard HTTPS, the client verifies the server's certificate; with **mutual TLS (mTLS)**, the server also requests and verifies the client's certificate. The client must prove that it controls the corresponding private key during the TLS handshake. Therefore, authenticating a client with a certificate is not a matter of uploading a certificate file to an API, but rather combining a **trusted certificate chain, expected identity, and proof of possession** within a security protocol.
 
-Client có thể là trình duyệt của nhân viên, ứng dụng desktop/mobile, thiết bị được quản lý, máy POS hoặc một workload/microservice. Mỗi loại chủ thể cần quy trình cấp phát và ánh xạ danh tính khác nhau. Một chứng chỉ hợp lệ chỉ xác lập danh tính theo chính sách cấp chứng chỉ; nó **không tự cấp quyền** đọc dữ liệu, gọi API hay thực hiện giao dịch.
+A client may be an employee's browser, a desktop/mobile application, a managed device, a POS terminal, or a workload/microservice. Each type of subject requires a different provisioning and identity mapping workflow. A valid certificate only establishes identity according to the certificate issuance policy; it **does not by itself grant permission** to read data, call APIs, or execute transactions.
 
-Bài học đặt client certificate trong phạm vi **SECURITY_AUTHENTICATION_FUNDAMENTALS**: mô hình hóa ranh giới tin cậy, lựa chọn danh tính, kiểm chứng X.509, vận hành mTLS, bảo vệ khóa riêng, xử lý proxy/TLS termination, thu hồi và liên kết với phiên/token.
+This lesson situates client certificates within **SECURITY_AUTHENTICATION_FUNDAMENTALS**: modeling trust boundaries, selecting identities, X.509 validation, operating mTLS, protecting private keys, handling proxies/TLS termination, revocation, and linking with sessions/tokens.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt xác thực server bằng server certificate với xác thực client bằng client certificate.
-2. Mô tả luồng TLS/mTLS và giải thích client chứng minh sở hữu khóa riêng như thế nào.
-3. Kiểm tra certificate chain, trust anchor, SAN, Key Usage, EKU, thời hạn và trạng thái thu hồi.
-4. Ánh xạ client certificate thành principal nội bộ theo nguồn, phạm vi và tenant.
-5. Thiết kế cấp phát, cài đặt, gia hạn, rotation và thu hồi client certificate.
-6. Xử lý an toàn TLS termination tại load balancer/API gateway và việc chuyển danh tính tới backend.
-7. Phân biệt client authentication với authorization, certificate pinning, bearer token và session.
-8. Xây dựng test plan cho certificate sai, khóa không khớp, chứng chỉ hết hạn, proxy header giả và quyền truy cập vượt phạm vi.
+1. Distinguish server authentication via server certificates from client authentication via client certificates.
+2. Describe the TLS/mTLS flow and explain how the client proves possession of the private key.
+3. Validate certificate chains, trust anchors, SAN, Key Usage, EKU, validity periods, and revocation status.
+4. Map a client certificate to an internal principal based on source, scope, and tenant.
+5. Design issuance, installation, renewal, rotation, and revocation for client certificates.
+6. Securely handle TLS termination at load balancers/API gateways and identity forwarding to backends.
+7. Distinguish client authentication from authorization, certificate pinning, bearer tokens, and sessions.
+8. Build a test plan for wrong certificates, mismatched keys, expired certificates, spoofed proxy headers, and out-of-scope access.
 
-## 2. Client certificate dùng để làm gì?
+## 2. What are client certificates used for?
 
-Client certificate phù hợp khi server cần xác thực một thiết bị, ứng dụng hoặc workload bằng mật mã khóa công khai thay vì chỉ dựa vào password/API key dùng chung.
+Client certificates are appropriate when a server needs to authenticate a device, application, or workload using public-key cryptography rather than relying solely on shared passwords or API keys.
 
-| Chủ thể client | Ví dụ | Mục tiêu |
+| Client subject | Example | Goal |
 | --- | --- | --- |
-| **Người dùng** | Nhân viên dùng smart card hoặc certificate trên thiết bị quản lý | Xác thực người dùng trong môi trường doanh nghiệp |
-| **Trình duyệt** | Browser chọn certificate cá nhân khi truy cập cổng nội bộ | Xác thực client ở lớp TLS |
-| **Thiết bị** | Máy kiosk, thiết bị y tế, thiết bị IoT | Chứng minh thiết bị được cấp và quản lý |
-| **Ứng dụng** | Ứng dụng desktop/native được cấp certificate | Xác thực một client cụ thể theo chính sách |
-| **Workload/service** | Microservice gọi API nội bộ | Xác thực service-to-service và giới hạn danh tính |
-| **Đối tác tích hợp** | Hệ thống đối tác kết nối B2B | Xác thực kênh và client thuộc đối tác đã đăng ký |
+| **User** | Employee using a smart card or certificate on a managed device | Authenticate users in an enterprise environment |
+| **Browser** | Browser selects a personal certificate when accessing an internal portal | Authenticate the client at the TLS layer |
+| **Device** | Kiosk, medical device, IoT device | Prove the device is provisioned and managed |
+| **Application** | Desktop/native application issued a certificate | Authenticate a specific client per policy |
+| **Workload/service** | Microservice calling an internal API | Service-to-service authentication and identity scoping |
+| **Integration partner** | Partner system connecting B2B | Authenticate the channel and client belonging to a registered partner |
 
-Một certificate có thể đại diện cho **một thiết bị**, **một workload** hoặc **một người dùng**. Không được nhập nhằng các loại principal này. Nếu certificate xác thực thiết bị laptop, server không nên tự suy ra người đang ngồi trước laptop là nhân viên cụ thể nào nếu chưa có bước liên kết danh tính người dùng.
+A certificate may represent **a device**, **a workload**, or **a user**. These principal types must never be conflated. If a certificate authenticates a laptop device, the server must not automatically infer which specific employee is sitting in front of the laptop without a user identity linking step.
 
-### 2.1. Server certificate và client certificate
+### 2.1. Server certificate and client certificate
 
-| Thuộc tính | Server certificate | Client certificate |
+| Attribute | Server certificate | Client certificate |
 | --- | --- | --- |
-| Ai trình bày? | Server | Client |
-| Ai xác minh? | Client | Server |
-| Mục đích phổ biến | Chứng minh server identity, thường serverAuth | Chứng minh client identity, thường clientAuth |
-| Danh tính thường kiểm tra | DNS SAN/hostname hoặc identity server kỳ vọng | URI SAN, DNS SAN, subject hoặc mapping theo policy |
-| Proof of possession | Server chứng minh giữ private key trong TLS handshake | Client chứng minh giữ private key trong TLS handshake |
-| Trust policy | Trust store của client | Trust store/client CA policy của server |
+| Who presents it? | Server | Client |
+| Who verifies it? | Client | Server |
+| Common purpose | Proves server identity, typically serverAuth | Proves client identity, typically clientAuth |
+| Commonly checked identity | DNS SAN/hostname or expected server identity | URI SAN, DNS SAN, subject, or policy-based mapping |
+| Proof of possession | Server proves holding private key in TLS handshake | Client proves holding private key in TLS handshake |
+| Trust policy | Client's trust store | Server's trust store/client CA policy |
 
-Một client xác minh server certificate đúng không có nghĩa server cũng đã xác minh client. **HTTPS một chiều** vẫn có thể bảo vệ kênh nhưng không xác thực danh tính client ở lớp chứng chỉ.
+A client properly verifying a server certificate does not mean the server has also verified the client. **One-way HTTPS** still protects the channel but does not authenticate the client's identity at the certificate layer.
 
-## 3. mTLS: client certificate được dùng trong TLS như thế nào?
+## 3. mTLS: how are client certificates used in TLS?
 
-Trong TLS thông thường, server gửi chứng chỉ để client xác minh tên server và chuỗi tin cậy. Trong mTLS, server yêu cầu client trình bày certificate; client gửi chuỗi cần thiết và chứng minh sở hữu private key tương ứng.
+In standard TLS, the server sends a certificate so the client can verify the server's name and trust chain. In mTLS, the server requests the client to present a certificate; the client sends the required chain and proves possession of the corresponding private key.
 
 ~~~mermaid
 sequenceDiagram
@@ -61,67 +61,67 @@ sequenceDiagram
     participant T as Trust policy
     C->>S: ClientHello
     S-->>C: ServerHello + Server Certificate + proof
-    C->>T: Xác minh server chain và server identity
-    T-->>C: Kết quả kiểm tra
+    C->>T: Verify server chain and server identity
+    T-->>C: Verification result
     S-->>C: CertificateRequest
-    C->>S: Client Certificate (nếu được chọn)
+    C->>S: Client Certificate (if selected)
     C->>S: CertificateVerify (proof of possession)
     C->>S: Finished
-    S->>T: Xác minh client chain, purpose, SAN, trạng thái
-    T-->>S: Kết quả theo trust policy
-    S->>S: Ánh xạ certificate -> principal
-    S-->>C: Hoàn tất TLS và cho phép request tiếp tục
+    S->>T: Verify client chain, purpose, SAN, status
+    T-->>S: Result per trust policy
+    S->>S: Map certificate -> principal
+    S-->>C: Complete TLS and allow request to proceed
 ~~~
 
-Sơ đồ lược bớt một số thông điệp và chi tiết phiên bản TLS. Trong TLS 1.3, CertificateVerify ký dữ liệu gắn với handshake transcript; chữ ký chứng minh client giữ private key trong **phiên bắt tay hiện tại**. TLS 1.2 có trình tự và chi tiết khác. Triển khai phải dựa trên thư viện TLS chuẩn, không tự xây dựng handshake theo sơ đồ khái niệm.
+The diagram omits some TLS messages and version-specific details. In TLS 1.3, CertificateVerify signs data bound to the handshake transcript; the signature proves the client holds the private key during the **current handshake**. TLS 1.2 has a different sequence and details. Implementations must rely on standard TLS libraries, not hand-rolled handshakes based on conceptual diagrams.
 
-### 3.1. Server yêu cầu certificate ở đâu?
+### 3.1. Where does the server request the certificate?
 
-Server gửi thông điệp **CertificateRequest** theo chính sách TLS. Nó có thể cung cấp gợi ý CA được chấp nhận và các thuật toán chữ ký phù hợp. Client có thể:
+The server sends a **CertificateRequest** message according to TLS policy. It can provide hints of accepted CAs and supported signature algorithms. The client can:
 
-- Chọn certificate phù hợp từ kho chứng chỉ của hệ điều hành, smart card hoặc thiết bị;
-- Gửi certificate chain cần thiết và proof of possession;
-- Không có certificate phù hợp hoặc người dùng hủy chọn, khiến handshake bị từ chối hoặc tiếp tục như client chưa xác thực, tùy cấu hình server.
+- Select a matching certificate from the OS certificate store, smart card, or device;
+- Send the required certificate chain and proof of possession;
+- Have no matching certificate or have the user cancel selection, causing the handshake to be rejected or continue as an unauthenticated client, depending on server configuration.
 
-Với endpoint yêu cầu mTLS bắt buộc, server phải từ chối nếu không có client identity hợp lệ. Không nên cấu hình certificate optional rồi vô tình cho phép truy cập nhạy cảm khi client không trình bày chứng chỉ.
+For endpoints requiring mandatory mTLS, the server must reject connections without a valid client identity. Do not configure certificates as optional and inadvertently allow sensitive access when a client presents no certificate.
 
-### 3.2. Chứng minh sở hữu khóa riêng
+### 3.2. Proving possession of the private key
 
-Certificate chứa public key. Client sử dụng private key để ký phần dữ liệu handshake theo TLS; server xác minh chữ ký bằng public key trong certificate. Private key không được gửi qua mạng. Chỉ sao chép certificate công khai không đủ để giả mạo client.
+The certificate contains the public key. The client uses the private key to sign handshake data per TLS; the server verifies the signature using the public key in the certificate. The private key is never sent over the network. Merely copying the public certificate is not enough to impersonate the client.
 
-Tuy nhiên, nếu private key bị trích xuất hoặc thiết bị bị chiếm quyền sử dụng khóa, kẻ tấn công có thể tạo kết nối mới bằng certificate đó. Proof of possession chứng minh khả năng dùng khóa, không chứng minh thiết bị đang an toàn hay người dùng đang có mặt.
+However, if the private key is extracted or a device is compromised to allow key usage, an attacker can establish new connections with that certificate. Proof of possession proves the ability to use the key; it does not prove that the device is secure or that the user is physically present.
 
-## 4. Kiểm tra client certificate
+## 4. Validating client certificates
 
-Server cần kiểm tra cả **độ tin cậy mật mã** và **danh tính ứng dụng mong đợi**. Một certificate được ký bởi CA nào đó không có nghĩa nó được phép đại diện cho bất kỳ client nào.
+The server needs to check both **cryptographic trust** and the **expected application identity**. A certificate signed by some CA does not mean it is authorized to represent any client.
 
-### 4.1. Các bước xác minh chính
+### 4.1. Key verification steps
 
-1. **Xây dựng chain:** từ leaf certificate qua intermediate CA tới trust anchor được cấu hình cho client authentication.
-2. **Kiểm tra chữ ký và constraints:** xác minh chữ ký từng mắt xích, Basic Constraints, path length, Key Usage, extension critical và Name Constraints.
-3. **Kiểm tra thời hạn:** notBefore/notAfter của các chứng chỉ liên quan và đồng hồ hệ thống.
-4. **Kiểm tra mục đích:** EKU có cho phép client authentication không; Key Usage có phù hợp với chữ ký không.
-5. **Kiểm tra danh tính:** SAN hoặc mapping phải khớp principal kỳ vọng, đúng trust domain/tenant.
-6. **Kiểm tra trạng thái:** áp dụng CRL, OCSP, denylist hoặc chính sách certificate ngắn hạn theo mức rủi ro.
-7. **Kiểm tra proof of possession:** TLS handshake phải chứng minh client giữ private key tương ứng.
-8. **Ánh xạ principal:** chuyển kết quả đã xác minh thành danh tính nội bộ có phạm vi rõ ràng.
+1. **Build the chain:** from the leaf certificate through intermediate CAs to a trust anchor configured for client authentication.
+2. **Check signatures and constraints:** verify signatures on each link, Basic Constraints, path length, Key Usage, critical extensions, and Name Constraints.
+3. **Check validity period:** notBefore/notAfter of the relevant certificates and the system clock.
+4. **Check purpose:** does EKU permit client authentication; is Key Usage suitable for signatures?
+5. **Check identity:** SAN or mapping must match the expected principal and the right trust domain/tenant.
+6. **Check status:** apply CRL, OCSP, denylist, or short-lived certificate policy based on risk level.
+7. **Check proof of possession:** the TLS handshake must prove the client holds the corresponding private key.
+8. **Map principal:** translate the verified result into a clearly scoped internal identity.
 
-Các thư viện TLS/PKIX có thể thực hiện phần lớn kiểm tra chain, nhưng ứng dụng vẫn cần kiểm tra **client identity kỳ vọng** và policy riêng. Không tắt certificate verification để làm kết nối “chạy được”.
+TLS/PKIX libraries can perform most chain checks, but the application still needs to validate the **expected client identity** and its own policy. Never disable certificate verification just to make a connection "work."
 
-### 4.2. Subject, SAN và danh tính client
+### 4.2. Subject, SAN, and client identity
 
-Các trường thường được dùng:
+Commonly used fields:
 
-| Trường | Cách dùng | Lưu ý |
+| Field | Usage | Notes |
 | --- | --- | --- |
-| **Subject** | Thông tin nhận diện trong chứng chỉ | CN không nên là cơ chế duy nhất để xác định client |
-| **DNS SAN** | Tên DNS của máy hoặc workload | Kiểm tra đúng loại tên và trust domain |
-| **URI SAN** | Định danh workload/service hoặc principal theo quy ước | Phải có namespace và quy tắc cấp phát được quản lý |
-| **IP SAN** | Địa chỉ IP khi kiến trúc thực sự cần | IP có thể thay đổi; thường không phải định danh service bền vững |
-| **Issuer + Serial** | Nhận diện một chứng chỉ cụ thể | Hữu ích cho inventory/revocation; không phải principal lâu dài |
-| **Fingerprint** | Dấu vân tay certificate | Phù hợp pinning/inventory trong phạm vi cụ thể; thay đổi khi certificate thay |
+| **Subject** | Identifying information inside the certificate | CN should not be the sole mechanism to identify a client |
+| **DNS SAN** | DNS name of a host or workload | Verify the exact name type and trust domain |
+| **URI SAN** | Workload/service or principal identifier by convention | Must have a governed namespace and issuance rules |
+| **IP SAN** | IP address when architecture genuinely requires it | IPs can change; usually not a durable service identifier |
+| **Issuer + Serial** | Identifies a specific certificate | Useful for inventory/revocation; not a long-term principal |
+| **Fingerprint** | Certificate fingerprint | Suitable for pinning/inventory in a specific scope; changes when the certificate changes |
 
-Ví dụ mapping cho workload:
+Mapping example for a workload:
 
 ~~~text
 Verified certificate:
@@ -136,126 +136,126 @@ Identity mapping:
   tenant_scope: platform-internal
 ~~~
 
-Đây là dữ liệu minh họa. Không cấp quyền chỉ từ chuỗi CN hoặc SAN nếu certificate không đến từ CA được phép và không được kiểm tra đúng profile. Với client là con người, mapping có thể cần subject ID nội bộ và quy trình enrollment người dùng; với workload, principal thường đại diện service chứ không phải nhân viên vận hành.
+This is illustrative data. Do not grant permissions solely from a CN or SAN string if the certificate did not come from an authorized CA and was not validated against the proper profile. For human clients, mapping may require an internal subject ID and a user enrollment process; for workloads, the principal typically represents a service rather than an operations engineer.
 
-### 4.3. EKU và Key Usage
+### 4.3. EKU and Key Usage
 
-Certificate client thường cần **Extended Key Usage** phù hợp với client authentication (OID clientAuth) và Key Usage cho phép mục đích chữ ký theo thuật toán/chính sách. Một certificate chỉ được phát hành cho server authentication không nên được chấp nhận làm client credential nếu policy yêu cầu phân tách mục đích.
+Client certificates typically require an **Extended Key Usage** suited for client authentication (OID clientAuth) and Key Usage permitting signing according to the algorithm/policy. A certificate issued solely for server authentication should not be accepted as a client credential if policy requires purpose separation.
 
-Nếu EKU không có hoặc có nhiều mục đích, cách xử lý phụ thuộc profile và policy PKI. Hệ thống nên quy định rõ loại certificate nào được phép dùng ở từng endpoint; không suy luận mọi certificate từ một CA đều có thể làm cả server lẫn client.
+If EKU is absent or contains multiple purposes, handling depends on the PKI profile and policy. The system should explicitly define which certificate types are allowed on each endpoint; do not assume every certificate from a CA can act as both server and client.
 
-## 5. Trust store và giới hạn CA được phép
+## 5. Trust store and restricting allowed CAs
 
-Server cần một **trust store** hoặc cấu hình trust anchor cho client authentication. Đây là quyết định quản trị: tổ chức tin những CA nào được phép cấp client identity trong phạm vi nào.
+The server needs a **trust store** or trust anchor configuration for client authentication. This is a governance decision: which CAs the organization trusts to issue client identities and within what scope.
 
-Các nguyên tắc:
+Principles:
 
-- Tách trust store client certificate khỏi trust policy dùng cho server certificate nếu yêu cầu nghiệp vụ khác nhau.
-- Giới hạn issuer/intermediate/profile có thể cấp danh tính client, thay vì tin toàn bộ CA hệ điều hành một cách vô điều kiện.
-- Quản lý root/intermediate certificate và thay đổi trust bundle qua quy trình được kiểm soát, có audit.
-- Dùng Name Constraints hoặc policy mapping nếu cần giới hạn namespace danh tính.
-- Không tin root chỉ vì client gửi nó trong chain; trust anchor phải đến từ cấu hình đáng tin cậy.
-- Kiểm tra thuật toán chữ ký, kích thước khóa và profile theo chính sách hiện hành.
+- Separate the client certificate trust store from the trust policy used for server certificates if business requirements differ.
+- Restrict which issuers/intermediates/profiles can issue client identities, rather than unconditionally trusting the entire OS CA store.
+- Manage root/intermediate certificates and trust bundle changes through a controlled, audited process.
+- Use Name Constraints or policy mapping when identity namespaces need to be restricted.
+- Never trust a root solely because the client sends it in the chain; trust anchors must come from trusted configuration.
+- Enforce signature algorithms, key sizes, and profiles per current policy.
 
-Một CA nội bộ có thể cấp certificate cho nhiều mục đích. Nếu cùng một CA cấp server, client, code signing và thiết bị, endpoint client authentication cần giới hạn profile/issuer/eku/SAN để tránh certificate của mục đích khác bị chấp nhận nhầm.
+An internal CA may issue certificates for many purposes. If the same CA issues certificates for servers, clients, code signing, and devices, client authentication endpoints must restrict profile/issuer/EKU/SAN so certificates for other purposes are not mistakenly accepted.
 
-## 6. Ánh xạ certificate thành principal nội bộ
+## 6. Mapping a certificate to an internal principal
 
-Sau khi TLS xác minh certificate, ứng dụng cần xác định **principal** mà certificate đại diện. Bước này không được để client tự khai danh tính.
+After TLS verifies the certificate, the application must determine the **principal** that the certificate represents. This step must never let the client self-declare its identity.
 
-### 6.1. Các cách ánh xạ
+### 6.1. Mapping approaches
 
-| Cách ánh xạ | Ưu điểm | Rủi ro/giới hạn |
+| Approach | Advantages | Risks/limitations |
 | --- | --- | --- |
-| **SAN URI/DNS → principal** | Danh tính rõ, có thể ổn định theo namespace | Cần quy tắc cấp và thu hồi namespace |
-| **Issuer + Subject** | Dùng thuộc tính X.509 phổ biến | Subject có thể không duy nhất hoặc thay đổi |
-| **Issuer + Serial** | Nhận diện chính xác một certificate | Renewal tạo serial mới; cần cập nhật mapping |
-| **Fingerprint → principal** | Ràng buộc chặt với certificate cụ thể | Rotation đòi hỏi cập nhật; khó vận hành số lượng lớn |
-| **Certificate → inventory/device record** | Phù hợp thiết bị được quản lý | Cần inventory authoritative và đồng bộ trạng thái |
+| **SAN URI/DNS → principal** | Clear identity, can be stable per namespace | Requires namespace issuance and revocation rules |
+| **Issuer + Subject** | Uses standard X.509 attributes | Subject may not be unique or may change |
+| **Issuer + Serial** | Uniquely identifies a specific certificate | Renewal creates a new serial; mapping must be updated |
+| **Fingerprint → principal** | Tightly bound to a specific certificate | Rotation requires updates; hard to operate at scale |
+| **Certificate → inventory/device record** | Suitable for managed devices | Requires authoritative inventory and status sync |
 
-Không có một cách mapping phù hợp mọi chủ thể. Với workload, URI SAN có namespace rõ thường hữu ích; với thiết bị, có thể ánh xạ tới device record; với người dùng, cần quy trình enrollment liên kết certificate với user ID nội bộ.
+No single mapping fits every subject. For workloads, a URI SAN with a clear namespace is often useful; for devices, mapping to a device record works well; for users, an enrollment workflow is needed to link the certificate to an internal user ID.
 
-### 6.2. Không nhầm thiết bị với người dùng
+### 6.2. Do not confuse devices with users
 
-Một laptop có certificate thiết bị hợp lệ chỉ chứng minh thiết bị được cấp/đăng ký theo chính sách. Nhiều người có thể sử dụng cùng máy. Nếu nghiệp vụ cần xác định nhân viên cụ thể, cần thêm user authentication hoặc cơ chế đăng nhập phù hợp; không gán danh tính người dùng chỉ từ device certificate.
+A laptop with a valid device certificate only proves the device was provisioned/registered per policy. Multiple people may use the same machine. If business logic requires identifying a specific employee, additional user authentication or a suitable login mechanism is required; do not assign a user identity solely from a device certificate.
 
-Ngược lại, certificate người dùng trên smart card cần có quy trình xác minh danh tính và bảo vệ PIN/khóa. Một chứng chỉ được cấp cho nhân viên không tự chứng minh người đang sử dụng thẻ là nhân viên đó nếu thẻ/PIN bị cho mượn hoặc thiết bị bị chiếm.
+Conversely, a user certificate on a smart card requires an identity verification workflow and PIN/key protection. A certificate issued to an employee does not by itself prove that the person currently using the card is that employee if the card/PIN is lent out or the device is compromised.
 
-### 6.3. Tenant và namespace
+### 6.3. Tenants and namespaces
 
-Trong SaaS đa tenant, mapping phải ràng buộc tenant hoặc trust domain. Không cho phép client có certificate thuộc tenant A gửi một SAN trùng tên service ở tenant B rồi nhận quyền của B. Quy tắc uniqueness cần được xác định rõ: trong issuer, trust domain, tenant hay toàn hệ thống.
+In multi-tenant SaaS, mapping must bind the tenant or trust domain. Never allow a client with a certificate from tenant A to send a SAN matching a service name in tenant B and receive B's permissions. Uniqueness rules must be explicitly defined: within issuer, trust domain, tenant, or system-wide.
 
-## 7. TLS termination tại load balancer và API gateway
+## 7. TLS termination at load balancers and API gateways
 
-Nhiều kiến trúc kết thúc TLS tại ingress, load balancer hoặc API gateway. Khi đó gateway là thành phần thực sự nhìn thấy và xác minh client certificate. Backend phía sau chỉ nhận kết quả được chuyển tiếp.
+Many architectures terminate TLS at an ingress, load balancer, or API gateway. In that setup, the gateway is the component that actually sees and verifies the client certificate. Backend services behind it receive only the forwarded result.
 
 ~~~mermaid
 flowchart LR
     C["Client + certificate/private key"] -->|"mTLS"| G["Gateway / TLS terminator"]
     G -->|"Verify chain, SAN, EKU, proof"| I["Identity mapping"]
     I -->|"Trusted principal context"| B["Backend API"]
-    B -->|"Authorization theo resource"| P["Policy engine"]
-    X["Internet client"] -.->|"Header giả X-Client-Cert"| G
-    G -.->|"Phải xóa/ghi đè header do client gửi"| B
+    B -->|"Authorization by resource"| P["Policy engine"]
+    X["Internet client"] -.->|"Spoofed header X-Client-Cert"| G
+    G -.->|"Must strip/overwrite client-sent headers"| B
 ~~~
 
-Nếu gateway chuyển danh tính qua header như X-Client-Cert, X-Forwarded-Client-Cert hoặc header nội bộ tương đương, cần kiểm soát:
+If the gateway forwards identity via headers such as X-Client-Cert, X-Forwarded-Client-Cert, or an equivalent internal header, controls are required:
 
-1. Gateway **xóa mọi header cùng tên** từ request bên ngoài trước khi tự tạo header tin cậy.
-2. Backend chỉ nhận kết nối từ gateway được xác thực, tốt nhất qua mạng/kênh nội bộ được bảo vệ và service identity rõ ràng.
-3. Backend không được truy cập trực tiếp từ Internet theo đường bỏ qua gateway.
-4. Header phải có định dạng và ngữ nghĩa cố định; không nhận certificate tùy ý từ header rồi tự coi là đã qua TLS verification.
-5. Gateway phải chuyển đúng principal/assurance cần thiết và bảo vệ tính toàn vẹn của dữ liệu chuyển tiếp.
-6. Backend vẫn kiểm tra authorization theo action, resource, tenant và trạng thái tài khoản.
+1. The gateway **strips all headers with the same name** from external requests before creating the trusted header.
+2. The backend accepts connections only from authenticated gateways, ideally over a protected internal network/channel with clear service identity.
+3. The backend must not be directly reachable from the Internet via a path bypassing the gateway.
+4. Headers must have a fixed format and semantics; never accept an arbitrary certificate from a header and treat it as having passed TLS verification.
+5. The gateway must forward the accurate principal/assurance required and protect the integrity of forwarded data.
+6. The backend still enforces authorization by action, resource, tenant, and account status.
 
-**Không tin header do client tự gửi.** Nếu backend nhận được request từ client trực tiếp, kẻ tấn công có thể tự đặt X-Client-Cert: admin hoặc một chuỗi certificate giả. TLS nội bộ giữa gateway và backend giúp xác thực gateway, nhưng cần cấu hình backend chỉ tin header từ gateway đó.
+**Never trust headers sent by the client.** If the backend can receive requests directly from a client, an attacker can set X-Client-Cert: admin or a forged certificate string. Internal TLS between the gateway and backend authenticates the gateway, but the backend must still be configured to trust those headers only from that gateway.
 
-### 7.1. End-to-end mTLS và re-encryption
+### 7.1. End-to-end mTLS and re-encryption
 
-Một số kiến trúc gateway kết thúc mTLS bên ngoài rồi tạo kết nối TLS/mTLS mới tới backend. Khi đó backend xác thực **gateway**, không trực tiếp xác thực certificate gốc của client. Nếu cần chuyển danh tính client, phải có một assertion/header được gateway xác minh và ký/bảo vệ theo hợp đồng tin cậy.
+Some gateway architectures terminate external mTLS and open a new TLS/mTLS connection to the backend. In that case, the backend authenticates the **gateway**, not directly the client's original certificate. If client identity must be passed through, there must be a gateway-verified assertion/header signed or protected under a trust contract.
 
-Nếu yêu cầu backend tự xác minh client certificate gốc, cần kiến trúc TLS passthrough hoặc end-to-end mTLS phù hợp. Không được tuyên bố “mTLS xuyên suốt” khi thực tế có hai phiên TLS độc lập và backend chỉ nhìn thấy gateway.
+If the backend is required to verify the original client certificate itself, TLS passthrough or true end-to-end mTLS is needed. Do not claim "end-to-end mTLS" when there are actually two independent TLS sessions and the backend only sees the gateway.
 
-## 8. Client certificate trên trình duyệt và thiết bị người dùng
+## 8. Client certificates on browsers and user devices
 
-Với browser, server có thể yêu cầu client certificate trong TLS handshake. Trình duyệt hoặc hệ điều hành có thể hiển thị hộp thoại chọn certificate nếu có nhiều chứng chỉ phù hợp. Trải nghiệm phụ thuộc hệ điều hành, browser, kho chứng chỉ và cách CA được cấu hình.
+With browsers, the server can request a client certificate during the TLS handshake. The browser or OS may display a certificate selection dialog if multiple matching certificates exist. The experience depends on the OS, browser, certificate store, and how CAs are configured.
 
-### 8.1. Những điểm cần thiết kế
+### 8.1. Design considerations
 
-- **Enrollment:** chứng chỉ được cấp sau khi xác minh người dùng/thiết bị và quyền nhận certificate.
-- **Cài đặt:** private key nên được giữ trong smart card, TPM, secure enclave hoặc kho khóa của hệ điều hành khi khả thi.
-- **Chọn chứng chỉ:** CA hint và certificate profile giúp browser chọn đúng chứng chỉ; không nên để người dùng phải đoán giữa nhiều chứng chỉ không rõ mục đích.
-- **PIN/biometric:** có thể dùng để mở khóa private key trên thiết bị; server không nhận PIN như password của tài khoản.
-- **Thiết bị dùng chung:** certificate trên máy dùng chung không chứng minh ai đang sử dụng; cần user login bổ sung hoặc chính sách phiên phù hợp.
-- **Mất thiết bị/thẻ:** phải có quy trình thu hồi certificate và chặn truy cập; chỉ xóa certificate trong browser không đủ nếu private key đã bị sao chép.
+- **Enrollment:** certificates are issued after verifying the user/device and eligibility to receive the certificate.
+- **Installation:** private keys should be kept in a smart card, TPM, secure enclave, or OS keystore when feasible.
+- **Certificate selection:** CA hints and certificate profiles help the browser choose the right certificate; users should not have to guess among unclear certificates.
+- **PIN/biometric:** can be used to unlock the private key on the device; the server does not receive the PIN as an account password.
+- **Shared devices:** a certificate on a shared machine does not prove who is using it; additional user login or an appropriate session policy is needed.
+- **Lost device/card:** there must be a process to revoke the certificate and block access; merely deleting the certificate in the browser is insufficient if the private key was copied.
 
-### 8.2. Certificate và định danh người dùng
+### 8.2. Certificates and user identity
 
-Nếu certificate được gắn với một nhân viên, server có thể ánh xạ sang user ID nội bộ sau khi kiểm tra issuer, SAN/subject và trạng thái enrollment. Cần quy định khi nhân viên đổi đơn vị, nghỉ việc, thay thẻ hoặc được cấp lại certificate. Email hoặc tên hiển thị trong certificate không nên là khóa nội bộ duy nhất.
+If a certificate is tied to an employee, the server can map it to an internal user ID after checking the issuer, SAN/subject, and enrollment status. Policies must cover what happens when an employee changes departments, leaves the company, replaces a card, or is reissued a certificate. Email or display name in a certificate should not serve as the sole internal key.
 
-### 8.3. Giới hạn của browser client certificate
+### 8.3. Limitations of browser client certificates
 
-Client certificate có thể phù hợp cổng nội bộ hoặc thiết bị doanh nghiệp được quản lý, nhưng việc triển khai rộng cho người dùng công khai có thể phức tạp: cấp chứng chỉ, cài đặt, hỗ trợ nhiều thiết bị, thay thiết bị, recovery và thu hồi. Cần so sánh trải nghiệm với passkey/WebAuthn và các phương thức khác trước khi chọn.
+Client certificates can fit internal portals or managed corporate devices, but broad deployment to public users can be complex: provisioning, installation, multi-device support, device replacement, recovery, and revocation. Compare the user experience with passkeys/WebAuthn and other methods before choosing.
 
-## 9. Client certificate cho API và service-to-service
+## 9. Client certificates for APIs and service-to-service
 
-mTLS thường được dùng giữa microservice, workload và API gateway. Mỗi service có certificate riêng, giúp server phân biệt caller và tránh một API key dùng chung cho toàn bộ hệ thống.
+mTLS is commonly used between microservices, workloads, and API gateways. Each service has its own certificate, helping servers distinguish callers and avoiding a single shared API key across the entire system.
 
-### 9.1. Nguyên tắc cấp certificate cho workload
+### 9.1. Principles for issuing workload certificates
 
-- Cấp một danh tính riêng cho mỗi workload/service hoặc nhóm có ranh giới tin cậy thực sự giống nhau.
-- Không đóng gói private key production vào source repository hoặc container image dùng chung.
-- Sinh khóa trong môi trường workload hoặc hệ thống quản lý khóa; ưu tiên khóa không xuất được nếu hạ tầng hỗ trợ.
-- Cấp certificate qua enrollment có kiểm soát quyền SAN/URI, tenant và EKU.
-- Dùng thời hạn phù hợp, tự động renewal/rotation và giám sát certificate sắp hết hạn.
-- Thu hồi hoặc chặn principal khi workload bị deprovision hoặc có dấu hiệu lộ khóa.
-- Giới hạn quyền API theo principal và resource; không cấp quyền rộng chỉ vì mTLS thành công.
+- Issue a distinct identity per workload/service or group that genuinely shares the same trust boundary.
+- Never bundle production private keys into source repositories or shared container images.
+- Generate keys inside the workload environment or key management system; prefer non-exportable keys if infrastructure supports them.
+- Issue certificates through enrollment with controlled authority over SAN/URI, tenant, and EKU.
+- Use appropriate lifetimes, automated renewal/rotation, and monitoring for expiring certificates.
+- Revoke or block the principal when a workload is deprovisioned or key compromise is suspected.
+- Restrict API permissions by principal and resource; never grant broad permissions simply because mTLS succeeded.
 
-### 9.2. Không dùng một certificate cho nhiều service không liên quan
+### 9.2. Do not share one certificate across unrelated services
 
-Nếu nhiều service chia sẻ một private key/certificate, server không thể phân biệt chính xác service nào đang gọi. Khi một service bị chiếm, kẻ tấn công có thể mạo danh các service còn lại. Tách credential theo workload làm giảm phạm vi ảnh hưởng và hỗ trợ audit tốt hơn.
+If multiple services share a single private key/certificate, the server cannot accurately tell which service is calling. When one service is compromised, an attacker can impersonate all the others. Separating credentials per workload reduces blast radius and improves auditing.
 
-### 9.3. Ví dụ authorization
+### 9.3. Authorization example
 
 ~~~text
 Verified client certificate:
@@ -276,36 +276,36 @@ Result:
   DENY issue_refund
 ~~~
 
-Ví dụ cho thấy certificate giúp xác định caller; policy quyết định caller được làm gì. Không đưa role vào certificate như một quyền vĩnh viễn nếu role có thể thay đổi thường xuyên và cần thu hồi nhanh.
+The example shows that the certificate identifies the caller; the policy decides what the caller can do. Do not embed roles into a certificate as permanent permissions if roles can change frequently and need fast revocation.
 
-## 10. Client certificate và access token
+## 10. Client certificates and access tokens
 
-Một ứng dụng có thể xác thực client bằng mTLS rồi dùng access token cho các API. Cần hiểu token có ràng buộc với certificate hay chỉ là bearer token.
+An application may authenticate a client via mTLS and then use access tokens for APIs. It is important to understand whether the token is bound to the certificate or is just a bearer token.
 
-| Kiểu | Cách sử dụng | Rủi ro |
+| Type | Usage | Risk |
 | --- | --- | --- |
-| **Bearer token sau mTLS** | Client dùng mTLS khi lấy token; API nhận bearer token | Token bị lấy cắp có thể được dùng từ client khác nếu không có sender constraint |
-| **Certificate-bound access token** | Token có confirmation claim gắn với certificate client; API kiểm tra token và certificate trên kênh mTLS | Cần xác minh đúng thumbprint và bảo vệ ranh giới proxy |
-| **Session cookie sau client certificate login** | Browser xác thực bằng certificate rồi dùng cookie cho các request tiếp theo | Cookie vẫn có thể bị đánh cắp; certificate ban đầu không bảo vệ session tự động |
+| **Bearer token after mTLS** | Client uses mTLS when obtaining the token; API accepts the bearer token | A stolen token can be used from another client without sender constraint |
+| **Certificate-bound access token** | Token has a confirmation claim bound to the client certificate; API checks both token and certificate over mTLS | Requires verifying the exact thumbprint and protecting proxy boundaries |
+| **Session cookie after client certificate login** | Browser authenticates with certificate then uses cookie for subsequent requests | Cookie can still be stolen; initial certificate does not automatically protect the session |
 
-Với mô hình certificate-bound token, resource server kiểm tra chữ ký/issuer/audience/exp/scope và đối chiếu certificate thực sự dùng trên kết nối với ràng buộc token (ví dụ thumbprint theo chuẩn áp dụng). Không chỉ tin claim cnf do client gửi. Nếu gateway kết thúc mTLS, cách backend nhận bằng chứng về certificate cần được bảo vệ và thiết kế rõ.
+In the certificate-bound token model, the resource server verifies the signature/issuer/audience/exp/scope and matches the certificate actually used on the connection against the token binding (for example, thumbprint per the applicable standard). Never simply trust a cnf claim sent by the client. If a gateway terminates mTLS, how the backend receives proof of the certificate must be protected and clearly designed.
 
-**JWT có chữ ký hợp lệ không có nghĩa token chưa bị đánh cắp.** Nếu token là bearer, người giữ token có thể dùng nó trong phạm vi cho phép. Sender-constrained token giảm rủi ro này nhưng không thay thế bảo vệ private key, kiểm tra authorization và thu hồi.
+**A JWT with a valid signature does not mean the token has not been stolen.** If the token is a bearer token, whoever possesses it can use it within its allowed scope. Sender-constrained tokens reduce this risk but do not replace private key protection, authorization checks, and revocation.
 
-## 11. Vòng đời client certificate
+## 11. Client certificate lifecycle
 
-Certificate credential cần vòng đời được quản lý như một phần của identity lifecycle.
+Certificate credentials require a managed lifecycle as part of the identity lifecycle.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Enrollment: Xác minh subject và quyền xin cấp
-    Enrollment --> Issued: CA phát hành
-    Issued --> Active: Cài đặt và ánh xạ principal
-    Active --> Renewal: Gần hết hạn
-    Renewal --> Active: Certificate mới được xác minh và chuyển đổi
-    Active --> Revoked: Khóa lộ / thiết bị mất / chấm dứt tin cậy
-    Active --> Expired: Hết notAfter
-    Active --> Deprovisioned: Chủ thể/workload ngừng hoạt động
+    [*] --> Enrollment: Verify subject and issuance authority
+    Enrollment --> Issued: CA issues certificate
+    Issued --> Active: Install and map principal
+    Active --> Renewal: Approaching expiration
+    Renewal --> Active: New certificate verified and cut over
+    Active --> Revoked: Key compromised / device lost / trust terminated
+    Active --> Expired: Past notAfter
+    Active --> Deprovisioned: Subject/workload retired
     Revoked --> [*]
     Expired --> [*]
     Deprovisioned --> [*]
@@ -313,154 +313,154 @@ stateDiagram-v2
 
 ### 11.1. Enrollment
 
-1. Xác định chủ thể: user, device, partner hay workload.
-2. Xác minh quyền nhận danh tính/SAN theo nguồn có thẩm quyền.
-3. Sinh key pair ở nơi sử dụng; private key không cần rời thiết bị nếu dùng CSR.
-4. Tạo CSR và gửi tới registration/issuance service.
-5. Kiểm tra quyền xin cấp, profile, SAN, EKU, Key Usage và thời hạn.
-6. CA ký và trả leaf certificate/chain.
-7. Cài đặt certificate và cấu hình trust; kiểm tra kết nối thật trước khi đưa vào sử dụng.
-8. Ghi inventory metadata như principal, issuer, serial, fingerprint, ngày hết hạn và trạng thái.
+1. Identify the subject: user, device, partner, or workload.
+2. Verify authority to receive the identity/SAN against an authoritative source.
+3. Generate the key pair where it will be used; the private key does not need to leave the device when using CSRs.
+4. Create a CSR and submit it to the registration/issuance service.
+5. Verify issuance authority, profile, SAN, EKU, Key Usage, and validity period.
+6. The CA signs and returns the leaf certificate/chain.
+7. Install the certificate and configure trust; test a real connection before putting into service.
+8. Record inventory metadata such as principal, issuer, serial, fingerprint, expiration date, and status.
 
-CSR chứng minh người yêu cầu kiểm soát khóa riêng tương ứng với public key trong yêu cầu, nhưng **không tự chứng minh họ được phép nhận SAN**. Enrollment authority phải xác minh quyền cấp danh tính riêng.
+A CSR proves that the requester controls the private key corresponding to the public key in the request, but **does not prove they are authorized to receive the SAN**. The enrollment authority must verify identity issuance authority separately.
 
-### 11.2. Renewal và rotation
+### 11.2. Renewal and rotation
 
-Renewal cấp certificate mới trước khi certificate cũ hết hạn. Rotation có thể thay cả cặp khóa. Quy trình cần:
+Renewal issues a new certificate before the old one expires. Rotation may also replace the key pair. The workflow needs:
 
-- Cảnh báo trước hạn và có thời gian dự phòng cho lỗi cấp phát;
-- Tạo khóa mới khi policy yêu cầu rekey hoặc khóa cũ có rủi ro;
-- Kiểm tra certificate mới: chain, SAN, EKU, thời hạn và mapping;
-- Chuyển client/server theo giai đoạn, có khoảng overlap kiểm soát;
-- Thu hồi/ngừng dùng certificate cũ sau khi chuyển đổi;
-- Cập nhật inventory, trust bundle và cảnh báo vận hành.
+- Pre-expiration alerts and buffer time for issuance failures;
+- New key generation when policy requires rekeying or the old key carries risk;
+- Validation of the new certificate: chain, SAN, EKU, validity period, and mapping;
+- Phased client/server cutover with a controlled overlap window;
+- Revocation/decommissioning of the old certificate after cutover;
+- Updates to inventory, trust bundles, and operational alerts.
 
-Không giữ certificate cũ vô thời hạn chỉ để tránh gián đoạn. Khoảng overlap phải có mục đích và ngày kết thúc.
+Do not keep old certificates indefinitely just to avoid disruption. Overlap periods must have a specific purpose and end date.
 
-### 11.3. Revocation và deprovisioning
+### 11.3. Revocation and deprovisioning
 
-Các cơ chế phổ biến:
+Common mechanisms:
 
-- **CRL:** danh sách chứng chỉ bị thu hồi được bên kiểm tra tải/đọc theo chu kỳ;
-- **OCSP:** truy vấn trạng thái certificate qua responder;
-- **Short-lived certificates:** giảm thời gian credential bị chấp nhận sau khi mất kiểm soát;
-- **Application denylist/status check:** chặn principal hoặc certificate cụ thể ở lớp ứng dụng.
+- **CRL:** list of revoked certificates periodically downloaded/read by verifiers;
+- **OCSP:** querying certificate status via a responder;
+- **Short-lived certificates:** reduces the window during which a credential remains accepted after loss of control;
+- **Application denylist/status check:** blocking specific principals or certificates at the application layer.
 
-Hỗ trợ và hành vi khi OCSP/CRL không truy cập được phụ thuộc TLS stack và cấu hình. Cần quy định fail-open/fail-closed theo rủi ro. Một chứng chỉ bị thu hồi không nhất thiết làm đóng ngay các kết nối TLS đã thiết lập hoặc token đã phát hành. Khi cần thu hồi nhanh, phải phối hợp **TLS connection lifecycle, session/token revocation và application authorization**.
+Support and behavior when OCSP/CRL is unreachable depend on the TLS stack and configuration. Fail-open/fail-closed behavior must be defined according to risk. A revoked certificate does not necessarily terminate already-established TLS connections or previously issued tokens immediately. When rapid revocation is needed, **TLS connection lifecycle, session/token revocation, and application authorization** must be coordinated.
 
-Deprovisioning cần dừng cấp certificate mới, thu hồi/chặn certificate đang dùng, xóa hoặc vô hiệu private key trên thiết bị nếu có thể, cập nhật principal mapping và xử lý quyền/token/phiên liên quan. Chỉ đánh dấu workload inactive trong inventory mà không chặn verifier chưa chắc đã ngăn được truy cập.
+Deprovisioning requires halting new certificate issuance, revoking/blocking active certificates, deleting or disabling the private key on the device if possible, updating principal mappings, and handling associated permissions/tokens/sessions. Merely marking a workload inactive in an inventory without blocking it at verifiers may not prevent access.
 
-## 12. Bảo vệ private key client
+## 12. Protecting client private keys
 
-Private key là bí mật cần bảo vệ; certificate công khai có thể được gửi qua TLS handshake nhưng private key không được gửi.
+The private key is a secret that must be protected; the public certificate can be sent over the TLS handshake, but the private key must never be sent.
 
-Biện pháp:
+Measures:
 
-- Dùng TPM, HSM, smart card, secure enclave hoặc keystore của hệ điều hành khi khả thi;
-- Hạn chế quyền tiến trình được phép dùng khóa;
-- Không lưu khóa riêng trong source code, container image, log, ticket hoặc kho artifact chia sẻ;
-- Không dùng chung khóa giữa môi trường dev/staging/production;
-- Có quy trình backup/escrow nếu nghiệp vụ yêu cầu, kèm quyền truy cập và audit nghiêm ngặt;
-- Rotate/rekey khi nghi ngờ bị lộ; chỉ đổi certificate nhưng giữ nguyên khóa đã lộ là chưa đủ;
-- Kiểm soát thiết bị bị mất, bị jailbreak/root hoặc không còn tuân thủ chính sách.
+- Use a TPM, HSM, smart card, secure enclave, or OS keystore when feasible;
+- Restrict process permissions allowed to use the key;
+- Never store private keys in source code, container images, logs, tickets, or shared artifact repositories;
+- Never share keys across dev/staging/production environments;
+- Maintain backup/escrow procedures if business requires them, with strict access controls and auditing;
+- Rotate/rekey when compromise is suspected; replacing only the certificate while keeping a compromised key is insufficient;
+- Maintain controls for lost, jailbroken/rooted, or non-compliant devices.
 
-Một tệp PFX/PKCS#12 có mật khẩu vẫn có thể bị sao chép và giải mã nếu mật khẩu yếu hoặc file bị lộ. Không xem việc đặt password cho file khóa là tương đương với phần cứng bảo vệ private key không xuất được.
+A password-protected PFX/PKCS#12 file can still be copied and decrypted if the password is weak or the file is exposed. Do not treat putting a password on a key file as equivalent to hardware-backed non-exportable private key protection.
 
-## 13. Session resumption và ranh giới xác thực
+## 13. Session resumption and authentication boundaries
 
-TLS session resumption giúp giảm chi phí handshake. Tuy nhiên, hệ thống phải hiểu chính sách client authentication khi một kết nối được tiếp tục từ session cũ. Không nên giả định mọi lần resumption đều thực hiện lại đầy đủ client certificate validation và proof như một handshake mới theo cách ứng dụng mong muốn.
+TLS session resumption reduces handshake overhead. However, the system must understand the client authentication policy when a connection resumes from an old session. Do not assume every resumption re-executes full client certificate validation and proof like a fresh handshake in the way the application expects.
 
-Thiết kế cần xem xét:
+Design considerations:
 
-- TLS library/server xử lý client-auth state khi resumption thế nào;
-- Thời hạn session ticket và cách thu hồi/rotate ticket keys;
-- Certificate có thể bị thu hồi trong khi TLS session còn được tiếp tục hay không;
-- Backend có kiểm tra trạng thái principal/session hiện tại cho hành động nhạy cảm không;
-- Khi policy hoặc membership thay đổi, làm thế nào vô hiệu hóa phiên cũ.
+- How the TLS library/server handles client-auth state on resumption;
+- Session ticket lifetime and how ticket keys are revoked/rotated;
+- Whether a certificate can be revoked while a TLS session can still be resumed;
+- Whether the backend checks current principal/session status for sensitive actions;
+- How old sessions are invalidated when policies or memberships change.
 
-Không dùng session resumption để kéo dài quyền của một certificate đã mất hiệu lực hoặc principal đã bị deprovision. Hành vi cụ thể phụ thuộc TLS version, server implementation và cấu hình; phải kiểm thử với stack thực tế.
+Do not let session resumption extend the permissions of an invalidated certificate or deprovisioned principal. Exact behavior depends on TLS version, server implementation, and configuration; it must be tested against the actual stack.
 
-## 14. Lỗi triển khai thường gặp
+## 14. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách phòng ngừa |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ kiểm tra certificate được ký bởi một CA bất kỳ | Chấp nhận client không có thẩm quyền | Trust store và issuer policy giới hạn |
-| Không kiểm tra SAN/danh tính kỳ vọng | Certificate hợp lệ của client khác bị dùng | Kiểm tra đúng SAN type/value và namespace |
-| Chấp nhận EKU không phù hợp | Certificate server hoặc mục đích khác được dùng làm client | Kiểm tra clientAuth và Key Usage theo profile |
-| Dùng CN làm role | Tên trong certificate biến thành quyền nghiệp vụ | Mapping principal và authorization riêng |
-| Một private key dùng chung nhiều service | Một service bị chiếm có thể giả mạo các service khác | Credential riêng cho từng workload |
-| Private key nằm trong container image | Mọi nơi có image có thể lấy khóa | Enrollment runtime/secret manager/HSM |
-| Tin header client certificate từ Internet | Kẻ tấn công tự khai identity qua header | Gateway xóa/ghi đè header và backend xác thực gateway |
-| Backend truy cập được trực tiếp, bỏ qua gateway | Bỏ qua xác thực client ở proxy | Network policy và service authentication |
-| Bỏ qua revocation hoặc không theo dõi hạn | Credential mất hiệu lực vẫn được chấp nhận | CRL/OCSP/short TTL/denylist và monitoring |
-| Nghĩ mTLS tự cấp quyền API | Client hợp lệ truy cập vượt phạm vi | Authorization theo action/resource/tenant |
-| Giữ session/token sau deprovision | Principal đã ngừng hoạt động vẫn truy cập | Session/token revocation và policy check |
-| Chỉ pin fingerprint mà không có rotation plan | Thay certificate gây outage hoặc buộc tắt kiểm tra | Pinning có overlap và quy trình cập nhật trust |
+| Checking only that the certificate is signed by any CA | Unauthorized clients accepted | Restricted trust store and issuer policy |
+| Not checking SAN/expected identity | Valid certificate of another client is accepted | Verify exact SAN type/value and namespace |
+| Accepting inappropriate EKU | Server or other-purpose certificate used as client | Check clientAuth and Key Usage per profile |
+| Using CN as a role | Name in certificate becomes business permission | Separate principal mapping and authorization |
+| Sharing one private key across multiple services | One compromised service can impersonate others | Separate credentials per workload |
+| Embedding private key in container image | Anyone with the image can extract the key | Runtime enrollment/secret manager/HSM |
+| Trusting client certificate headers from the Internet | Attackers self-declare identity via headers | Gateway strips/overwrites headers and backend authenticates gateway |
+| Backend directly reachable, bypassing gateway | Bypasses client authentication at proxy | Network policies and service authentication |
+| Ignoring revocation or not tracking expiration | Invalidated credentials remain accepted | CRL/OCSP/short TTL/denylist and monitoring |
+| Assuming mTLS automatically grants API permissions | Valid clients access out-of-scope resources | Authorization by action/resource/tenant |
+| Retaining sessions/tokens after deprovisioning | Deactivated principals retain access | Session/token revocation and policy checks |
+| Pinning fingerprints with no rotation plan | Certificate replacement causes outages or forces disabling checks | Pinning with overlap and trust update procedures |
 
-## 15. Ví dụ xuyên suốt: workload gọi API nội bộ
+## 15. End-to-end example: workload calling an internal API
 
-Một nền tảng học tập có report-worker gọi billing-api để đọc tổng hợp thanh toán. Cả hai service chạy trong hạ tầng nội bộ. Hệ thống dùng CA nội bộ cấp certificate riêng cho từng workload.
+A learning platform has `report-worker` calling `billing-api` to read billing summaries. Both services run in internal infrastructure. The system uses an internal CA to issue distinct certificates for each workload.
 
-### 15.1. Luồng xác thực
+### 15.1. Authentication flow
 
-1. Workload identity service xác minh report-worker đang chạy trong môi trường được phép và cấp certificate với URI SAN tương ứng.
-2. report-worker giữ private key trong môi trường runtime/keystore; certificate public được cài cùng chain cần thiết.
-3. report-worker kết nối tới billing-api qua mTLS; trước tiên xác minh server certificate và DNS SAN của billing-api.
-4. billing-api yêu cầu client certificate, kiểm tra trust chain, clientAuth EKU, SAN URI, thời hạn, trạng thái và proof of possession.
-5. billing-api ánh xạ SAN URI thành principal svc_report_worker.
-6. Authorization policy cho phép read_billing_summary trong tenant và course được phân công; từ chối issue_refund.
-7. Khi report-worker bị xóa hoặc nghi lộ khóa, hệ thống ngừng cấp mới, thu hồi/chặn certificate cũ, xử lý phiên/token và audit các request liên quan.
+1. The workload identity service verifies `report-worker` is running in an authorized environment and issues a certificate with the corresponding URI SAN.
+2. `report-worker` holds its private key in its runtime/keystore environment; the public certificate is installed with the required chain.
+3. `report-worker` connects to `billing-api` over mTLS; first it verifies the server certificate and DNS SAN of `billing-api`.
+4. `billing-api` requests a client certificate and validates the trust chain, `clientAuth` EKU, SAN URI, validity period, status, and proof of possession.
+5. `billing-api` maps the SAN URI to principal `svc_report_worker`.
+6. Authorization policy permits `read_billing_summary` within assigned tenants and courses; denies `issue_refund`.
+7. When `report-worker` is deleted or key compromise is suspected, the system halts new issuance, revokes/blocks the old certificate, handles sessions/tokens, and audits related requests.
 
-### 15.2. Những câu hỏi cần trả lời
+### 15.2. Questions to answer
 
-- Ai có quyền xin certificate mang URI SAN của report-worker?
-- Có thể tạo một certificate khác với cùng SAN từ CA khác được server tin không?
-- Backend có nhận header danh tính từ client trực tiếp không?
-- Nếu gateway kết thúc mTLS, backend xác thực gateway như thế nào?
-- Nếu certificate bị thu hồi, kết nối hiện hữu và access token cũ bị xử lý ra sao?
-- Nếu một container image bị sao chép, private key có bị mang theo không?
+- Who is authorized to request a certificate bearing the URI SAN of `report-worker`?
+- Can another certificate with the same SAN be issued by another CA trusted by the server?
+- Does the backend accept identity headers directly from clients?
+- If a gateway terminates mTLS, how does the backend authenticate the gateway?
+- If the certificate is revoked, how are existing connections and old access tokens handled?
+- If a container image is copied, is the private key carried along with it?
 
-Các câu hỏi này xác định liệu certificate authentication có thật sự gắn với một workload được quản lý hay chỉ là một tệp chứng chỉ được chia sẻ.
+These questions determine whether certificate authentication is genuinely tied to a managed workload or is merely a shared certificate file.
 
-## 16. Kiểm thử client certificate authentication
+## 16. Testing client certificate authentication
 
-Kiểm thử trong môi trường được phép, với CA và client test riêng.
+Test in an authorized environment with dedicated test CAs and clients.
 
-| Nhóm | Trường hợp | Kết quả mong đợi |
+| Category | Case | Expected result |
 | --- | --- | --- |
-| No certificate | Client không trình bày certificate ở endpoint mTLS bắt buộc | Handshake/request bị từ chối |
-| Unknown CA | Certificate chain không dẫn tới trust anchor được phép | Từ chối |
-| Expired/not yet valid | Certificate ngoài khoảng hiệu lực | Từ chối |
-| Wrong SAN | Chain hợp lệ nhưng SAN không phải identity kỳ vọng | Từ chối |
-| Wrong EKU/Key Usage | Certificate không phù hợp client authentication | Từ chối |
-| Wrong private key | Client không chứng minh được quyền kiểm soát public key trong certificate | Handshake thất bại |
-| Revoked certificate | Certificate đã bị thu hồi theo cơ chế/policy đang bật | Từ chối theo chính sách |
-| Wrong tenant | Certificate của tenant A yêu cầu resource tenant B | Authentication có thể hợp lệ nhưng authorization phải DENY |
-| Shared certificate | Hai service dùng chung identity ngoài policy | Phát hiện/không cho phép theo enrollment policy |
-| Forged proxy header | Client tự gửi X-Client-Cert hoặc principal header | Gateway xóa/ghi đè; backend không tin header giả |
-| Direct backend access | Client bỏ qua gateway và gọi backend | Bị chặn hoặc yêu cầu xác thực service hợp lệ |
-| Deprovision | Workload đã bị xóa nhưng certificate chưa hết hạn | Bị chặn bởi revocation/status/denylist theo yêu cầu |
-| Resumption | TLS session được resume sau khi principal bị thu hồi | Hành vi đúng policy; không duy trì quyền trái phép |
-| Authorization | Certificate hợp lệ gọi endpoint không có quyền | Trả về deny/403 |
+| No certificate | Client presents no certificate on mandatory mTLS endpoint | Handshake/request rejected |
+| Unknown CA | Certificate chain does not lead to an allowed trust anchor | Rejected |
+| Expired/not yet valid | Certificate outside validity window | Rejected |
+| Wrong SAN | Valid chain, but SAN is not the expected identity | Rejected |
+| Wrong EKU/Key Usage | Certificate unsuitable for client authentication | Rejected |
+| Wrong private key | Client fails to prove control of the certificate's public key | Handshake fails |
+| Revoked certificate | Certificate revoked per enabled mechanism/policy | Rejected per policy |
+| Wrong tenant | Tenant A's certificate requests tenant B's resource | Authentication may succeed, but authorization must DENY |
+| Shared certificate | Two services share an identity outside policy | Detected/disallowed per enrollment policy |
+| Forged proxy header | Client sends X-Client-Cert or principal header | Gateway strips/overwrites; backend does not trust forged header |
+| Direct backend access | Client bypasses gateway and calls backend | Blocked or requires valid service authentication |
+| Deprovision | Workload deleted while certificate is not yet expired | Blocked by revocation/status/denylist as required |
+| Resumption | TLS session resumed after principal is revoked | Behaves per policy; does not maintain unauthorized access |
+| Authorization | Valid certificate calls unauthorized endpoint | Returns deny/403 |
 
-### 16.1. Kiểm tra metadata bằng OpenSSL
+### 16.1. Inspecting metadata with OpenSSL
 
-Các lệnh dưới đây chỉ giúp xem metadata và kiểm tra sơ bộ chain trong môi trường thử nghiệm. Không in hoặc chia sẻ private key.
+The commands below only inspect metadata and perform preliminary chain checks in a test environment. Never print or share private keys.
 
 ~~~bash
-# Xem Subject, Issuer, validity và extensions
+# View Subject, Issuer, validity, and extensions
 openssl x509 -in client.crt -noout -text
 
-# Xem SAN và các thông tin cơ bản
+# View SAN and basic information
 openssl x509 -in client.crt -noout -subject -issuer -dates -ext subjectAltName -ext extendedKeyUsage
 
-# Kiểm tra leaf theo mục đích TLS client với CA đã chỉ định
+# Verify leaf for TLS client purpose with the specified CA
 openssl verify -purpose sslclient -CAfile root-ca.crt -untrusted intermediate-ca.crt client.crt
 ~~~
 
-Kết quả OK không chứng minh client đang giữ private key, principal được phép truy cập API hoặc certificate chưa bị thu hồi theo cơ chế trực tuyến. Cần kiểm tra các phần còn lại bằng TLS endpoint và policy thực tế.
+An OK result does not prove that the client holds the private key, that the principal is authorized to access the API, or that the certificate has not been revoked via online checks. The remaining aspects must be verified against the actual TLS endpoint and policy.
 
-### 16.2. Kiểm tra mTLS với endpoint thử nghiệm
+### 16.2. Testing mTLS with a test endpoint
 
 ~~~bash
 openssl s_client \
@@ -472,47 +472,47 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Lệnh minh họa kết nối TLS với client certificate. Trong môi trường thực tế cần dùng file thử nghiệm, quyền truy cập khóa phù hợp, kiểm tra hostname server theo công cụ hỗ trợ và xác minh chính sách ở API. Không dùng certificate/khóa production để thử nghiệm tùy tiện.
+The command illustrates a TLS connection with a client certificate. In practice, use test files, appropriate key access permissions, server hostname verification as supported by the tool, and verify policies at the API. Do not use production certificates/keys for ad-hoc testing.
 
-## 17. Checklist production
+## 17. Production checklist
 
-1. **Client là ai?** Người, thiết bị, ứng dụng, workload hay đối tác; danh tính được cấp trong namespace nào?
-2. **Ai được quyền cấp?** Enrollment xác minh subject và quyền yêu cầu SAN/EKU ra sao?
-3. **Trust store:** Server chỉ tin CA/profile nào? Có tách mục đích client và server không?
-4. **Chain:** Chữ ký, Basic Constraints, Key Usage, EKU, thời hạn và extension critical được kiểm tra đầy đủ không?
-5. **Identity mapping:** SAN/issuer/subject được ánh xạ sang principal nội bộ thế nào? Có ràng buộc tenant không?
-6. **Proof of possession:** mTLS handshake được kiểm tra bởi TLS stack chuẩn; private key không gửi qua mạng?
-7. **Key protection:** Khóa được giữ trong TPM/HSM/keystore hoặc secret manager phù hợp; không nằm trong image/repository?
-8. **TLS termination:** Gateway xóa header giả, backend xác thực gateway và không có đường bypass?
-9. **Authorization:** Principal chỉ có quyền action/resource cần thiết; certificate hợp lệ không tự cấp role?
-10. **Lifecycle:** Enrollment, renewal, rekey, rotation, revocation và deprovisioning có owner và lịch vận hành?
-11. **Session/token:** Resumption, session cookie, refresh/access token được xử lý khi certificate/principal bị thu hồi?
-12. **Monitoring:** Có inventory issuer/serial/fingerprint/expiry và cảnh báo certificate sắp hết hạn, lỗi chain, SAN mismatch?
-13. **Incident response:** Có playbook khi mất thiết bị, lộ private key, CA compromise hoặc certificate bị cấp sai?
-14. **Testing:** Đã kiểm tra certificate sai, header giả, bypass gateway, cross-tenant và quyền không được phép?
+1. **Who is the client?** User, device, application, workload, or partner; in which namespace is the identity issued?
+2. **Who is authorized to issue?** How does enrollment verify the subject and authority to request SAN/EKU?
+3. **Trust store:** Which CAs/profiles does the server trust? Are client and server purposes separated?
+4. **Chain:** Are signatures, Basic Constraints, Key Usage, EKU, validity period, and critical extensions thoroughly checked?
+5. **Identity mapping:** How are SAN/issuer/subject mapped to internal principals? Is tenant binding enforced?
+6. **Proof of possession:** Is the mTLS handshake verified by a standard TLS stack; is the private key kept off the wire?
+7. **Key protection:** Are keys held in TPM/HSM/keystore or an appropriate secret manager; kept out of images/repositories?
+8. **TLS termination:** Does the gateway strip spoofed headers, does the backend authenticate the gateway, and are there no bypass paths?
+9. **Authorization:** Does the principal have only necessary action/resource permissions; does a valid certificate never auto-grant roles?
+10. **Lifecycle:** Do enrollment, renewal, rekeying, rotation, revocation, and deprovisioning have owners and operational schedules?
+11. **Session/token:** How are resumption, session cookies, and refresh/access tokens handled when a certificate/principal is revoked?
+12. **Monitoring:** Is there an inventory of issuer/serial/fingerprint/expiry and alerts for expiring certificates, chain errors, and SAN mismatches?
+13. **Incident response:** Is there a playbook for lost devices, compromised private keys, CA compromise, or mis-issued certificates?
+14. **Testing:** Have wrong certificates, spoofed headers, gateway bypass, cross-tenant access, and unauthorized permissions been tested?
 
-## 18. Bài tập tình huống
+## 18. Case study exercise
 
-Một API nội bộ bật mTLS tại gateway. Gateway xác minh certificate client do một CA nội bộ cấp, sau đó gửi X-Client-CN tới backend. Backend tin mọi request có header này. Tất cả workload dùng chung một certificate mang CN internal-service. Certificate có hạn ba năm và private key được đóng gói trong container image. Khi một service bị xóa, không có quy trình thu hồi certificate hoặc token đã phát hành.
+An internal API enables mTLS at the gateway. The gateway verifies client certificates issued by an internal CA, then sends X-Client-CN to the backend. The backend trusts every request containing this header. All workloads share a single certificate with CN internal-service. The certificate has a three-year lifetime, and the private key is baked into the container image. When a service is deleted, there is no process to revoke the certificate or issued tokens.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định ít nhất **tám rủi ro** trong xác thực client, ánh xạ principal và vòng đời credential.
-2. Thiết kế lại trust boundary giữa client, gateway và backend.
-3. Chọn SAN/namespace và quy tắc mapping cho từng workload.
-4. Đề xuất bảo vệ private key và cấp certificate tự động mà không nhúng khóa vào image.
-5. Thiết kế deprovisioning có tác động tới certificate, TLS session, session/token và quyền API.
-6. Viết test cho header giả, client không có certificate, SAN sai, certificate hết hạn và workload hợp lệ gọi endpoint không có quyền.
+1. Identify at least **eight risks** in client authentication, principal mapping, and credential lifecycle.
+2. Redesign the trust boundary between client, gateway, and backend.
+3. Choose SAN/namespaces and mapping rules for each workload.
+4. Propose private key protection and automated certificate issuance without embedding keys in images.
+5. Design deprovisioning covering certificates, TLS sessions, sessions/tokens, and API permissions.
+6. Write tests for spoofed headers, clients without certificates, wrong SANs, expired certificates, and valid workloads calling unauthorized endpoints.
 
-**Gợi ý đối chiếu:** backend chỉ tin gateway được xác thực; gateway xóa header client gửi; mỗi workload có identity/certificate riêng; SAN được cấp qua enrollment authority; private key được giữ ở runtime/keystore; policy tách authentication và authorization; revocation/denylist/TTL và token revocation phải có hành vi được kiểm thử.
+**Review hints:** the backend trusts only an authenticated gateway; the gateway strips client-sent headers; each workload has its own identity/certificate; SANs are issued via an enrollment authority; private keys are kept in runtime/keystores; policy separates authentication and authorization; revocation/denylist/TTL and token revocation must have tested behaviors.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-- **Client certificate** là chứng chỉ X.509 mà client trình bày để server xác thực; client phải chứng minh giữ private key trong TLS handshake.
-- mTLS xác thực hai phía ở lớp truyền tải. Kiểm tra chain thôi chưa đủ: cần kiểm tra **SAN/danh tính kỳ vọng, EKU, thời hạn, trạng thái và trust policy**.
-- Certificate hợp lệ chỉ xác định principal theo quy tắc cấp phát. **Authorization** vẫn phải kiểm tra action, resource, tenant và trạng thái hiện thời.
-- Khi TLS kết thúc ở gateway, backend chỉ tin danh tính chuyển tiếp nếu gateway được xác thực, header giả đã bị xóa và không có đường bypass.
-- Private key cần được bảo vệ, tách theo workload và có vòng đời enrollment, renewal, rotation, revocation, deprovisioning.
-- Certificate, TLS session, access token và session cookie có vòng đời khác nhau; thu hồi một thành phần không tự động thu hồi mọi thành phần còn lại.
+- A **client certificate** is an X.509 certificate presented by a client for server authentication; the client must prove possession of the private key during the TLS handshake.
+- mTLS provides mutual authentication at the transport layer. Validating the chain alone is not enough: **SAN/expected identity, EKU, validity period, status, and trust policy** must also be verified.
+- A valid certificate only identifies a principal per issuance rules. **Authorization** must still check action, resource, tenant, and current status.
+- When TLS terminates at a gateway, the backend trusts the forwarded identity only if the gateway is authenticated, spoofed headers are stripped, and no bypass paths exist.
+- Private keys must be protected, separated per workload, and managed through enrollment, renewal, rotation, revocation, and deprovisioning lifecycles.
+- Certificates, TLS sessions, access tokens, and session cookies have different lifecycles; revoking one component does not automatically revoke all others.
 
-Client certificate trở thành một cơ chế xác thực đáng tin khi tổ chức kiểm soát được **ai được cấp danh tính, khóa riêng được bảo vệ ra sao, server xác minh client nào, principal được phép làm gì và quyền bị chấm dứt như thế nào**.
+Client certificates become a trustworthy authentication mechanism when an organization controls **who is issued an identity, how private keys are protected, which clients the server verifies, what principals are allowed to do, and how access is terminated**.
